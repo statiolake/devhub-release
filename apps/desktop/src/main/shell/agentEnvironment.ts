@@ -8,13 +8,11 @@ import type { Runtime } from "../runtime/runtime.js";
 import type { AgentSessionCommand } from "../terminal/ports.js";
 
 /**
- * What an Agent's process adds to its environment for its shell: Claude
- * Code's bash or zsh where the machine has neither (`Runtime.claudeShell`),
- * and nothing for any other kind of Agent, which asks for no particular shell.
+ * Only Claude Code asks for a shell of its own choosing
+ * (`Runtime.claudeShell`).
  */
 export function agentShellEnvironment(
 	kind: AgentProfile["kind"],
-	/** Asked for only for a Claude Agent. */
 	runtime: () => Pick<Runtime, "claudeShell">,
 ): Promise<Readonly<Record<string, string>>> {
 	return kind === "claude" ? runtime().claudeShell() : Promise.resolve({});
@@ -31,7 +29,6 @@ export function underShell(
 	return { ...cli, env: { ...shell, ...cli.env } };
 }
 
-/** `command` with `env` over its own (an Agent's ssh variables); the same object for none. */
 export function withEnvironment(
 	command: AgentSessionCommand,
 	env: Readonly<Record<string, string>> | undefined,
@@ -41,10 +38,8 @@ export function withEnvironment(
 		: { ...command, env: { ...command.env, ...env } };
 }
 
-/** What a session is told of its role and subject in (`orchestrator/sessionContext.ts`). */
 export const CONTEXT_VARIABLE = "DEVHUB_CONTEXT";
 
-/** `command` with `DEVHUB_CONTEXT` set to `context`, when there is one. */
 export function withContext(
 	command: AgentSessionCommand,
 	context: string | undefined,

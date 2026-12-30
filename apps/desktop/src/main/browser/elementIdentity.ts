@@ -116,7 +116,7 @@ export const IDENTIFY_SOURCE = `function () {
     selector: selector,
     xpath: "/" + parts.join("/"),
     tag: el.localName,
-    text: text.slice(0, 200)
+    text: text.length > 200 ? text.slice(0, 200) + "…" : text
   };
 }`;
 

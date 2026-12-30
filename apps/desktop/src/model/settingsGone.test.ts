@@ -1,5 +1,3 @@
-/** What a reset deletes that the person made (`settingsGone.ts`). */
-
 import { describe, expect, it } from "vitest";
 import { defaultConfig, parseConfig } from "./config.js";
 import { goneByReset } from "./settingsGone.js";

@@ -1,26 +1,21 @@
-/**
- * What a task asks of the person now: its open questions, and the one its
- * composer answers.
- */
-
 import { standingOn } from "../../ipc/boardReading";
 import type { EscalationWire, TaskWire } from "../../ipc/orchestratorBoard";
 
 import { answerSubject, type AnswerSubject } from "./orchestratorMemory";
 import { useReducer } from "react";
 
-/**
- * A task's open questions, oldest first: what stands on it for the master
- * (`whatStands`) — none while a trouble stands there.
- */
+/** Oldest first; none while a trouble stands there (`whatStands`). */
 export function openQuestions(task: TaskWire): readonly EscalationWire[] {
   return standingOn(task).escalations;
 }
 
+export function answeredNow(task: TaskWire): AnswerSubject | undefined {
+  return answerSubject(task, openQuestions(task)[0]);
+}
+
 /**
- * What a task's composer answers (`answerSubject`), drawn again when the
- * person sends, discards or puts aside an answer (`settled`): the only
- * moves of it that are not an update of the board.
+ * `answeredNow`, drawn again when the person sends, discards or puts aside an
+ * answer (`settled`): the only moves of it that are not an update of the board.
  */
 export function useAnswerSubject(task: TaskWire): {
   readonly subject: AnswerSubject | undefined;
@@ -28,7 +23,7 @@ export function useAnswerSubject(task: TaskWire): {
 } {
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   return {
-    subject: answerSubject(task, openQuestions(task)[0]),
+    subject: answeredNow(task),
     settled: redraw,
   };
 }

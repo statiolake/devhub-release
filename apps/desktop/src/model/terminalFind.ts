@@ -1,11 +1,10 @@
 /**
  * Where a query is on a terminal's rows: read by the pty host over every row
- * its engine keeps (`main/ptyHost/ptyFind.ts`), and by the page over the
- * screen it draws, which marks what is found there. A line that wraps is one
- * line, and each wide character is one character of it.
+ * its engine keeps (`main/ptyHost/ptyFind.ts`), and by the page over the screen
+ * it draws.
  */
 
-import { foldCase, nextMatch, type FindOptions } from "./find.js";
+import { asCompared, nextMatch, type FindOptions } from "./find.js";
 import {
   lineBottom,
   textAt,
@@ -31,8 +30,8 @@ export function foundOnLine(
     for (let x = 0; x < rows.width; x++) text += textAt(rows, x, y);
   }
   text = text.trimEnd();
-  const folded = options.caseSensitive ? text : foldCase(text);
-  const wanted = options.caseSensitive ? query : foldCase(query);
+  const folded = asCompared(text, options);
+  const wanted = asCompared(query, options);
   const cellAt = (offset: number): Cell => {
     let row = begins.length - 1;
     while ((begins[row] ?? 0) > offset) row--;
@@ -57,7 +56,6 @@ export function foundOnLine(
   return found;
 }
 
-/** Every match on rows `0`…`height - 1`: a screen's. */
 export function foundOnRows(
   rows: Rows,
   query: string,

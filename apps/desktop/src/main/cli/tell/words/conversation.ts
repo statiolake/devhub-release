@@ -2,12 +2,14 @@
  * A conversation as `agent read` shows it, and what of it a reader is owed.
  */
 
+import type { TellAgentStatus } from "./agent.js";
 import { grouped } from "../../../../model/amounts.js";
 import {
 	answerLine,
 	persistedNote,
 	saidIn,
 	callTitleText,
+	commandPrinted,
 } from "../../../../model/conversation.js";
 import type { AgentId } from "../../../../model/ids.js";
 import { cutTo } from "../../../../model/cutText.js";
@@ -22,18 +24,36 @@ export function isAgentOutput(entry: TranscriptEntry): boolean {
 	return entry.kind !== "user" && entry.kind !== "answer";
 }
 
-/** The entries after `cursor`; a cursor that is gone (a rewind, a compaction) leaves them all. */
-export function entriesAfter(
+/** Undefined: `cursor` is gone (a rewind, a compaction). */
+export function startAfter(
+	entries: readonly TranscriptEntry[],
+	cursor: string,
+): number | undefined {
+	const at = entries.findIndex((entry) => entry.id === cursor);
+	return at < 0 ? undefined : at + 1;
+}
+
+/** A `cursor` that is gone leaves them all. */
+function entriesAfter(
 	entries: readonly TranscriptEntry[],
 	cursor: string | undefined,
 ): readonly TranscriptEntry[] {
 	if (cursor === undefined) return entries;
-	const at = entries.findIndex((entry) => entry.id === cursor);
-	return at < 0 ? entries : entries.slice(at + 1);
+	return entries.slice(startAfter(entries, cursor));
 }
 
-/** What a reader that has read up to `cursor` is owed. */
-export function unreadOutput(
+export function unreadSpan(
+	entries: readonly TranscriptEntry[],
+	cursor: string | undefined,
+): NonNullable<TellAgentStatus["unread"]> {
+	return {
+		entries: unreadOutput(entries, cursor).length,
+		since: cursor ?? null,
+		cursor: entries.at(-1)?.id ?? null,
+	};
+}
+
+function unreadOutput(
 	entries: readonly TranscriptEntry[],
 	cursor: string | undefined,
 ): readonly TranscriptEntry[] {
@@ -45,10 +65,8 @@ export function clip(text: string): string {
 }
 
 /**
- * One entry as `agent read` shows it. `text` is its line: clipped, unless
- * `full`, and then saying so and how to read it whole (`--entry`); `json`
- * is the same without that note. `length` is the whole text's, in
- * characters, and `truncated` whether `text` is less than it.
+ * `text`, when clipped, says so and how to read it whole (`--entry`); `json` is
+ * the same without that note. `length` is the whole text's, in characters.
  */
 export function entryView(
 	entry: TranscriptEntry,
@@ -65,8 +83,7 @@ export function entryView(
 	const whole = entryText(entry, true);
 	if (whole === undefined) return undefined;
 	const length = [...whole].length;
-	if (full) return { text: whole, json: whole, truncated: false, length };
-	const short = entryText(entry, false) ?? "";
+	const short = full ? whole : (entryText(entry, false) ?? "");
 	if (short === whole)
 		return { text: whole, json: whole, truncated: false, length };
 	return {
@@ -77,7 +94,6 @@ export function entryView(
 	};
 }
 
-/** A tool's output as text: what it printed, said once each. */
 function toolOutputText(output: ToolOutput | undefined): string {
 	if (output === undefined) return "";
 	return output
@@ -113,7 +129,6 @@ function toolOutputText(output: ToolOutput | undefined): string {
 		.trim();
 }
 
-/** An entry's text: clipped, or (`whole`) all of it, a tool's output too. */
 function entryText(entry: TranscriptEntry, whole: boolean): string | undefined {
 	const cut = whole ? (text: string) => text.trim() : clip;
 	switch (entry.kind) {
@@ -121,8 +136,10 @@ function entryText(entry: TranscriptEntry, whole: boolean): string | undefined {
 			return `> ${cut(entry.text)}`;
 		case "answer":
 			return `> (answered) ${entry.answers.map(answerLine).join("; ")}`;
-		case "command":
-			return `$ ${entry.line ?? ""}${entry.output === undefined ? "" : `\n${cut(entry.output)}`}`;
+		case "command": {
+			const printed = commandPrinted(entry);
+			return `$ ${entry.line ?? ""}${printed === undefined ? "" : `\n${cut(printed)}`}`;
+		}
 		case "assistant": {
 			const text = saidIn(entry);
 			return text === "" ? undefined : cut(text);

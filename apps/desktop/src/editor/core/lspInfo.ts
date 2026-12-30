@@ -1,21 +1,13 @@
 /**
- * `:lsp info`'s text (`ex/commands/lsp.ts`): the page writes it again into
- * its output buffer while that is open (`page/controller.ts`).
+ * `:lsp info`'s text (`ex/commands/lsp.ts`).
  */
 
 import { columns } from "./columns";
 import type { LspInfoView } from "./context";
 import { ADD_SERVER, SERVER_INFO } from "./languageFeatures";
 
-/** `:lsp info` with no server anywhere and nothing keeping one away. */
 export const NO_LANGUAGE_SERVERS = `このワークスペースには言語サーバーが設定されていません。:${ADD_SERVER} で、このファイルの言語のものを設定に追加できます`;
 
-/**
- * `:lsp info`'s text: the buffer, then every server as it stands for it
- * (its language's first) with the reason when it is not serving it and the
- * notifications its part does not hear (`Ignored`, when one does), then what keeps other
- * servers away and what more are to come from. One line when there is nothing at all.
- */
 export function lspInfoText(view: LspInfoView): string {
   if ([view.rows, view.problems, view.waits].every((one) => one.length === 0))
     return NO_LANGUAGE_SERVERS;
@@ -23,7 +15,6 @@ export function lspInfoText(view: LspInfoView): string {
     ...view.rows.filter((row) => row.forLanguage),
     ...view.rows.filter((row) => !row.forLanguage),
   ];
-  // A column for the notifications a part does not hear, when one says some.
   const ignoring = rows.some((row) => (row.ignored ?? []).length > 0);
   const number = (value: number | undefined): string =>
     value === undefined ? "-" : String(value);

@@ -1,8 +1,6 @@
 /**
- * The Orchestrator's board, drawn from the document's Model: the board reads
- * the whole snapshot (`OrchestratorScreen.tsx`), so this is the one view
- * that is drawn again with every snapshot, and it is drawn only on the
- * Orchestrator's row.
+ * The one view drawn again with every snapshot, as the board reads the whole of
+ * it (`OrchestratorScreen.tsx`); it is drawn only on the Orchestrator's row.
  */
 
 import { useModel } from "../model/documentModel";

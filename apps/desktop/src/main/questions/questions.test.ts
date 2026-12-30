@@ -1,11 +1,5 @@
-/**
- * The one register of questions: words in, words out, and what nobody
- * answered told apart from the person's no.
- */
-
-import { pageId } from "../../model/pageId.js";
 import { HandClock } from "../../model/clock.testKit.js";
-import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
+import { anAgentId, aPaneId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
 	askForPage,
@@ -135,7 +129,7 @@ describe("a question about panes", () => {
 		who: THE_PERSON,
 		act: anAct(),
 		workspaceId: aWorkspaceId("w1"),
-		about: [pageId("rpane0001"), pageId("rpane0002")],
+		about: [aPaneId("rpane0001"), aPaneId("rpane0002")],
 		what: "閉じる",
 		title: "閉じる",
 		question: "",
@@ -143,7 +137,7 @@ describe("a question about panes", () => {
 		cliRefusal: undefined,
 	} as const;
 
-	it("asked again by the person is the one that stands; of other panes, or by an Agent, another", async () => {
+	it("asked again by the person is the one that stands; of other panes, in another Workspace, or by an Agent, another", async () => {
 		const { questions, drawn, again } = questionsFor();
 		const { id } = questions.put(close);
 		const second = questions.put(close);
@@ -154,10 +148,11 @@ describe("a question about panes", () => {
 		});
 		expect(again).toEqual(["0"]);
 		expect(drawn).toHaveLength(1);
-		questions.put({ ...close, about: [pageId("rpane0003")] });
+		questions.put({ ...close, about: [aPaneId("rpane0003")] });
+		questions.put({ ...close, workspaceId: aWorkspaceId("w2") });
 		questions.put({ ...close, who: "fix-login", act: undefined });
 		questions.put({ ...close, who: "fix-login", act: undefined });
-		expect(questions.standing()).toHaveLength(4);
+		expect(questions.standing()).toHaveLength(5);
 	});
 
 	it("goes with the last of them, or their Workspace", async () => {
@@ -165,19 +160,19 @@ describe("a question about panes", () => {
 		const { answer } = questions.put(close);
 		questions.panesLeft(
 			aWorkspaceId("w1"),
-			[pageId("rpane0001"), pageId("rpane0002"), pageId("rpane0003")],
-			[pageId("rpane0002"), pageId("rpane0003")],
+			[aPaneId("rpane0001"), aPaneId("rpane0002"), aPaneId("rpane0003")],
+			[aPaneId("rpane0002"), aPaneId("rpane0003")],
 		);
 		questions.panesLeft(
 			aWorkspaceId("w2"),
-			[pageId("rpane0001"), pageId("rpane0002")],
+			[aPaneId("rpane0001"), aPaneId("rpane0002")],
 			[],
 		);
 		expect(questions.standing()).toHaveLength(1);
 		questions.panesLeft(
 			aWorkspaceId("w1"),
-			[pageId("rpane0002"), pageId("rpane0003")],
-			[pageId("rpane0003")],
+			[aPaneId("rpane0002"), aPaneId("rpane0003")],
+			[aPaneId("rpane0003")],
 		);
 		expect(await answer).toEqual({ kind: "unanswered", why: "withdrawn" });
 		questions.put(close);
@@ -260,7 +255,6 @@ describe("a question the browser pane draws", () => {
 			why: "withdrawn",
 		});
 		expect(await second.answer).toEqual({ kind: "unanswered", why: "gone" });
-		// Taken down once: there is nothing left to take.
 		questions.withdraw(first.id, "gone");
 		expect(questions.standing()).toEqual([]);
 		expect(drawn).toEqual([]);

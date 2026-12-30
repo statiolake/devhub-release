@@ -1,5 +1,3 @@
-/** What a model says of itself (`AppModel.snapshot`), for a test of what reads it: whole, made by a model. */
-
 import { addRunningAgent, claude } from "./agents.testKit.js";
 import {
   AppModel,
@@ -10,7 +8,7 @@ import {
 import type { AgentId, WorkspaceId } from "./ids.js";
 import { localWorkspace } from "./workspaces.testKit.js";
 
-/** An idle Claude Agent of `workspace`, but for what is said `over` it. */
+/** Idle. */
 export function anAgentSnapshot(
   id: AgentId,
   workspace: WorkspaceId,
@@ -21,7 +19,7 @@ export function anAgentSnapshot(
   return { ...model.snapshot().workspaces[0]!.agents[0]!, ...over };
 }
 
-/** A Workspace of no Agents at `path` on this machine, but for what is said `over` it. */
+/** On this machine, with no Agents. */
 export const aWorkspaceSnapshot = (
   id: WorkspaceId,
   path: string,
@@ -31,7 +29,7 @@ export const aWorkspaceSnapshot = (
   ...over,
 });
 
-/** A model of `workspaces`, the first of them its Scratch. */
+/** The first of `workspaces` is its Scratch. */
 export const anAppSnapshot = (
   workspaces: readonly WorkspaceSnapshot[],
   over: Partial<AppSnapshot> = {},

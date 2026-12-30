@@ -1,16 +1,8 @@
-// A right area's requests keep working while the window's document loads
-// frames and pages of its own: DevHub from
-// this checkout on the harness profile (`test/harness/app.mjs`).
-//
-// The built-in browser opened from a link, a second Workspace's, and a frame
-// put in the document (the diagrams frame, an extension's) each load in the
-// document without it starting over; main must not take that for the
-// document starting over and end every region it had mounted
-// (`RegionInstances.restart`), which left the document asking for a right
-// area main no longer knew: "there is no side region N in the window",
-// raised to the person at every request after.
-//
-//   scripts/with-xvfb.sh node test/app/side-regions.mjs   (after the build)
+// A right area's requests keep working while the window's document loads frames
+// and pages of its own. Each loads in the document without it starting over;
+// main taking that for the document starting over would end every region it had
+// mounted (`RegionInstances.restart`), and leave the document asking for a
+// right area main no longer knows.
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -22,8 +14,9 @@ import {
   originOf,
   sendPage,
 } from "../harness/drive.mjs";
+import { DIAGRAMS_PAGE } from "../../src/model/origins.ts";
 
-const run = await newRun("dh-side-");
+const run = await newRun();
 const { paths, port } = run;
 const { check } = run;
 const { targets, drawn, workspaceNamed, openLink } = windowOf(port);
@@ -36,8 +29,7 @@ const app = await run.start();
 
 try {
   const doc = await drawn();
-  // Every notice the person is shown, as the document hears them; and a
-  // mark that is gone if the document ever starts over.
+  // The mark is gone if the document ever starts over.
   await doc.evaluate(`(() => {
     window.__seen = [];
     window.__stayed = true;
@@ -49,11 +41,7 @@ try {
   })()`);
   const raised = () =>
     doc.evaluate(`window.__seen.filter((one) => /region/.test(one))`);
-  /**
-   * Every right area main answers for, by instance: each id asked what it
-   * draws (one main ended is never answered, and one it never made is
-   * refused; neither is in the list).
-   */
+  /** Every right area main answers for, by instance. */
   const askEverySide = () =>
     doc.evaluate(`(async () => {
       const ask = async (id) => {
@@ -94,15 +82,13 @@ try {
       );
       await doc.evaluate(`(() => {
         const frame = document.createElement("iframe");
-        frame.src = "devhub-app://diagrams/mermaid-frame.html";
+        frame.src = ${JSON.stringify(DIAGRAMS_PAGE)};
         frame.style.display = "none";
         document.body.append(frame);
         return true;
       })()`);
       await until("the frame loaded", async () =>
-        (await targets()).some((t) =>
-          t.url.startsWith("devhub-app://diagrams/"),
-        ),
+        (await targets()).some((t) => t.url.startsWith(DIAGRAMS_PAGE)),
       );
       await openLink(`${site}/c`, workspaceB);
       await until("the third page", async () =>
@@ -116,7 +102,6 @@ try {
         "the document never started over",
       );
       const after = await askEverySide();
-      // Every right area answered before still does, by the same instance.
       for (const [id, workspaceId] of before)
         assert.ok(
           after.some(([one, its]) => one === id && its === workspaceId),
@@ -124,16 +109,14 @@ try {
         );
       assert.ok(after.length >= 2, `two right areas: ${JSON.stringify(after)}`);
       assert.deepEqual(await raised(), [], "no region failure raised");
-      // Still works: a request of the right area on screen is answered.
       const shown = await doc.evaluate(`(async () => {
         const ids = ${JSON.stringify(after.map(([id]) => id))};
         for (const id of ids) await window.devhub.pageHost(id).getKnownAddresses(1).catch((e) => { throw new Error(id + ": " + e.message); });
         return true;
       })()`);
       assert.equal(shown, true);
-      // A right area's message (no answer: a throw in main for it was an
-      // uncaught exception, and DevHub ended) for every instance the
-      // document had: the app is still there, and still answers.
+      // A message has no answer: a throw in main for it is an uncaught
+      // exception, and ends DevHub.
       await doc.evaluate(`(() => {
         for (const id of ${JSON.stringify([...before, ...after].map(([id]) => id))})
           window.devhub.pageHost(id).startPageHostPages();

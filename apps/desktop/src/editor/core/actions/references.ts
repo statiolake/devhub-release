@@ -1,17 +1,10 @@
 /**
- * `references`: the references to the symbol at the primary cursor as a result
- * list below the window, and `documentSymbols`, the buffer's symbols in the page's
- * picker (`docs/language-servers.md` "Features, keys and how each is
- * drawn").
- *
- * The list always opens, even for one reference (`<CR>` on a line
- * opens it); the declaration is included. No answer is `<server>: 参照が見つかりません`; a server's error is the
- * command's. Without a server for the feature each says so
- * (`rust の言語サーバーはどれも参照を提供していません`).
+ * `references` and `documentSymbols` (`docs/language-servers.md` "Features,
+ * keys and how each is drawn"). The list of references always opens, even for
+ * one; the declaration is included.
  */
 
-import { uncoded } from "../../../model/vimErrors";
-import { serves } from "../languageFeatures";
+import { notFound, serves } from "../languageFeatures";
 import { DEADLINE_MS } from "../pending";
 import { defineAction } from "../registry";
 import { go } from "./definition";
@@ -36,7 +29,7 @@ export const documentSymbols = defineAction({
       pending,
       (after, symbols) => {
         if (symbols.length === 0) {
-          after.error(uncoded(`${pending.server}: シンボルが見つかりません`));
+          after.error(notFound(pending.server, "シンボル"));
           return;
         }
         after.pickers.symbols(symbols);

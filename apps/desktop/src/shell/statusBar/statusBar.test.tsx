@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The window's one status bar (`docs/design-language.md`, "Status bar"):
- * the registry a page's items are in, the order they are drawn in, what
- * leaves when room is short, a switch, an item's own card.
- */
-
 import { POINTER, terminalHintSource } from "./hintSource";
 import "@testing-library/jest-dom/vitest";
 import { readdirSync, readFileSync } from "node:fs";
@@ -70,11 +64,22 @@ const drawn = () =>
     (one) => (one as HTMLElement).dataset["item"],
   );
 
-/** Grants the settings give, none set on the holder itself. */
 const fromSettings = <G extends Grant>(...on: readonly G[]): HeldGrants<G> => ({
   on,
   here: [],
 });
+
+const AGENT_LABELS = [
+  "Full Session",
+  "プライベート",
+  "ファイルを確かめずに送る",
+  "ファイルを確かめずに受け取る",
+  "ログイン情報を入力する",
+  "コマンドにシークレットを渡す",
+  "SSH を使う",
+  "ほかのエージェントに横で聞く",
+];
+const TERMINAL_LABELS = ["画面を読む", "文字を打つ", "確かめずに実行する"];
 
 describe("the status bar's order", () => {
   it("draws the left from the left edge and the right towards the right edge, the mode first", () => {
@@ -199,7 +204,6 @@ describe("the status bar", () => {
     const button = document.querySelector<HTMLElement>(
       '[data-item="agent-access.grants"]',
     )!;
-    // How many are on; which ones is the tooltip's and the card's.
     expect(button).toHaveTextContent(/^許可1$/u);
     expect(button.querySelector(".status-bar-count")).toHaveTextContent("1");
     expect(button).toHaveAttribute(
@@ -214,16 +218,9 @@ describe("the status bar", () => {
     fireEvent.click(button);
     const menu = screen.getByRole("menu", { name: "Claude の許可" });
     const rows = [...menu.querySelectorAll('[role="menuitemcheckbox"]')];
-    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
-      "Full Session",
-      "プライベート",
-      "ファイルを確かめずに送る",
-      "ファイルを確かめずに受け取る",
-      "ログイン情報を入力する",
-      "コマンドにシークレットを渡す",
-      "SSH を使う",
-      "ほかのエージェントに横で聞く",
-    ]);
+    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(
+      AGENT_LABELS,
+    );
     expect(rows.map((row) => row.getAttribute("aria-checked"))).toEqual([
       "false",
       "true",
@@ -234,7 +231,6 @@ describe("the status bar", () => {
       "false",
       "false",
     ]);
-    // The browser's a group of the one list, the others two.
     expect(
       [...menu.querySelectorAll(".mac-menu-intro")].map(
         (one) => one.textContent,
@@ -252,7 +248,6 @@ describe("the status bar", () => {
       ["private", false],
       ["secrets_for_programs", true],
     ]);
-    // The menu stays open: several checks in one visit.
     expect(screen.getByRole("menu")).toBeInTheDocument();
   });
 
@@ -292,7 +287,7 @@ describe("the status bar", () => {
       screen.getByRole("menuitem", { name: /すべて設定に戻す/u }),
     );
     expect(reset).toHaveBeenCalledTimes(1);
-    // The row goes: the keys stay in the card, which Escape closes.
+    // The row goes, and the keys stay in the card, which Escape closes.
     expect(
       screen.getByRole("menuitemcheckbox", { name: "Full Session" }),
     ).toHaveFocus();
@@ -348,18 +343,7 @@ describe("the status bar", () => {
     expect(one.text).toBe("許可1");
     expect(all.text).toBe(`許可${String(AGENT_GRANTS.length)}`);
     expect(all.text).toHaveLength(one.text.length);
-    // Every grant that is on is named where there is room for it.
-    for (const label of [
-      "Full Session",
-      "プライベート",
-      "ファイルを確かめずに送る",
-      "ファイルを確かめずに受け取る",
-      "ログイン情報を入力する",
-      "コマンドにシークレットを渡す",
-      "SSH を使う",
-      "ほかのエージェントに横で聞く",
-    ])
-      expect(all.title).toContain(label);
+    for (const label of AGENT_LABELS) expect(all.title).toContain(label);
     const terminal = words(
       terminalGrantsItem(
         "zsh",
@@ -370,7 +354,7 @@ describe("the status bar", () => {
       ),
     );
     expect(terminal.text).toBe(`許可${String(TERMINAL_GRANTS.length)}`);
-    for (const label of ["画面を読む", "文字を打つ", "確かめずに実行する"])
+    for (const label of TERMINAL_LABELS)
       expect(terminal.title).toContain(label);
   });
 
@@ -396,11 +380,9 @@ describe("the status bar", () => {
       name: "zsh でエージェントに許可すること",
     });
     const rows = [...menu.querySelectorAll('[role="menuitemcheckbox"]')];
-    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
-      "画面を読む",
-      "文字を打つ",
-      "確かめずに実行する",
-    ]);
+    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(
+      TERMINAL_LABELS,
+    );
     expect(rows.map((row) => row.getAttribute("aria-checked"))).toEqual([
       "true",
       "true",
@@ -561,11 +543,11 @@ describe("a card's place in the bar", () => {
   });
 
   it("gives way along the bar, only as far as the card needs to be whole inside it, the tail still on the item's middle", () => {
-    // A bar 500 wide: 292 of room, and the card is 440. Its edge moves in
-    // to 52, so its far edge is on the bar's far inset (500 - 52 - 440 = 8).
+    // 292 of room, and the card is 440: its edge moves in to 52, so its far
+    // edge is on the bar's far inset (500 - 52 - 440 = 8).
     const place = fittedPlace(hung, 440, 500, INSET);
     expect(place).toEqual({ id: "x", edge: "right", at: 52, tail: 178 });
-    // The item's middle is where it was: 200 + 30 from the bar's edge.
+    // From the bar's edge: 200 + 30.
     expect(place.at + place.tail).toBe(hung.at + hung.tail);
     // One pixel short of room moves it one pixel.
     expect(fittedPlace(hung, 293, 500, INSET).at).toBe(199);
@@ -575,8 +557,7 @@ describe("a card's place in the bar", () => {
     const place = fittedPlace(hung, 484, 500, INSET);
     expect(place.at).toBe(INSET);
     expect(place.at + 484).toBe(500 - INSET);
-    // The card's own limit is the bar between its insets; nothing wider
-    // is ever measured, and it still starts on the inset.
+    // Wider than the card's own limit lets it be.
     expect(fittedPlace(hung, 600, 500, INSET).at).toBe(INSET);
     expect(
       fittedPlace({ ...hung, edge: "left", at: 0 }, 100, 500, INSET).at,
@@ -588,8 +569,7 @@ describe("a card's place in the bar", () => {
       item("mode", "left", 0),
       item("github", "right", 0, { card: <p>the card</p> }),
     ]);
-    // A bar 500 wide whose item is 60 wide, 200 in from the right, with a
-    // card that is drawn 440 wide.
+    // The item is 60 wide, 200 in from the right.
     const box = (left: number, width: number) =>
       ({
         left,
@@ -645,14 +625,11 @@ describe("a card's place in the bar", () => {
     expect(card).toMatch(
       /--status-card-room: calc\(\s*100vh - var\(--titlebar-height\) - var\(--statusline-height\) - 2 \*\s*var\(--inset\) - var\(--space-2\)\s*\);/u,
     );
-    // The card clips nothing (its tail hangs outside it): what it holds
-    // gives way to its box and scrolls there.
     expect(card).not.toMatch(/overflow/u);
     const held = rule(SHEET, ":where(.status-bar-card) > *");
     expect(held).toContain("min-width: 0;");
     expect(held).toContain("overflow-y: auto;");
-    // An extension's page states the float's size and takes the card's
-    // room: the room is said once.
+    // The room is said once.
     const page = rule(SHEET, ".status-page-card");
     expect(page).toContain("width: var(--float-width);");
     expect(page).toContain(
@@ -666,8 +643,8 @@ describe("a card's place in the bar", () => {
     const menu = rule(css, ".mac-menu");
     expect(menu).toContain("max-width: min(100%, var(--float-width));");
     expect(menu).toContain("overflow-y: auto;");
-    // A float of its own is in its opener's box, which is no measure of
-    // the room: the window is.
+    // A float of its own is in its opener's box, which is no measure of the
+    // room.
     expect(rule(css, ".mac-float.mac-menu")).toContain(
       "max-width: min(var(--float-width), calc(100vw - 2 * var(--gutter)));",
     );
@@ -769,7 +746,6 @@ describe("the hint: where a link leads", () => {
       middle: "/a",
       tail: "",
     });
-    // A path: its end (the file's name) stays.
     expect(
       hintParts("/work/project/apps/desktop/src/shell/statusBar/registry.ts:12")
         .tail,
@@ -812,9 +788,6 @@ describe("the hint: where a link leads", () => {
   });
 });
 
-// `docs/design-language.md`, "Status bar": a session's settings (model,
-// effort, permission mode, context) are the composer's, all of them; none
-// is a status item, so no one of them stands alone in the bar.
 describe("a session's settings", () => {
   it("are drawn by the conversation itself, which registers no status item", () => {
     const folder = join(__dirname, "..", "conversation");

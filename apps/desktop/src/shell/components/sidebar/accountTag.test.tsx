@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * An Agent row's line keeps only what fits whole (`.row-text`), so the order
- * is what is lost first: the account and API tags go before the model.
- */
-
 import { bareSnapshot } from "../../snapshot.fixture";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";

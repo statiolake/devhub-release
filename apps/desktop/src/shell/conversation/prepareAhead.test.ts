@@ -1,15 +1,8 @@
 // @vitest-environment jsdom
 
-/**
- * What the conversations one act can show next would open on, formatted
- * ahead: only while the page is quiet, one answer at a time, those of the
- * Workspace on view first, and each once for each time it changed.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AHEAD_TREES, PrepareAhead, PREPARE_QUIET_MS } from "./prepareAhead";
 
-/** Past the quiet and the wait for an idle page. */
 const SOON = PREPARE_QUIET_MS + 100;
 
 let ahead: PrepareAhead;

@@ -1,7 +1,7 @@
 /**
  * The few glyphs the conversation draws, as inline SVG in `currentColor`, so
- * they take the colour and the size (`1em`) of the text around them and wear
- * the theme with it. Decorative: the control they sit in carries the name.
+ * they take the colour and the size (`1em`) of the text around them.
+ * Decorative: the control they sit in carries the name.
  */
 
 import {
@@ -94,7 +94,6 @@ export function ArrowUpIcon() {
   );
 }
 
-/** What sends a message: an arrow up, today. */
 export function SendIcon() {
   return <ArrowUpIcon />;
 }
@@ -119,7 +118,6 @@ export function ChevronRightIcon() {
   return <Icon>{CHEVRON_SIGN.right}</Icon>;
 }
 
-/** Fill the pane: corners pushed out to the edges. */
 export function MaximizeIcon() {
   return (
     <Icon>
@@ -128,7 +126,6 @@ export function MaximizeIcon() {
   );
 }
 
-/** A column beside: a frame with its right part set apart. */
 export function ColumnIcon() {
   return (
     <Icon>
@@ -138,7 +135,6 @@ export function ColumnIcon() {
   );
 }
 
-/** A diagram's "Show source": the code it is drawn from. */
 export function CodeIcon() {
   return (
     <Icon>
@@ -147,7 +143,6 @@ export function CodeIcon() {
   );
 }
 
-/** A diagram's source's "Show diagram": boxes and the edge between them. */
 export function DiagramIcon() {
   return (
     <Icon>
@@ -158,7 +153,6 @@ export function DiagramIcon() {
   );
 }
 
-/** A Markdown block's source's "Show preview": a page with lines of text. */
 export function DocumentIcon() {
   return (
     <Icon>
@@ -168,7 +162,6 @@ export function DocumentIcon() {
   );
 }
 
-/** A Marp deck's source's "Show slides": a slide on its stand. */
 export function SlidesIcon() {
   return (
     <Icon>
@@ -178,12 +171,10 @@ export function SlidesIcon() {
   );
 }
 
-/** The previous slide. */
 export function ChevronLeftIcon() {
   return <Icon>{CHEVRON_SIGN.left}</Icon>;
 }
 
-/** Save to a file: an arrow down into a tray. */
 export function DownloadIcon() {
   return (
     <Icon>
@@ -192,7 +183,6 @@ export function DownloadIcon() {
   );
 }
 
-/** A diff's "Show inline": its lines one under another. */
 export function RowsIcon() {
   return (
     <Icon>
@@ -202,7 +192,6 @@ export function RowsIcon() {
   );
 }
 
-/** A diff's source's "Show changes": a line taken out, a line put in. */
 export function DiffIcon() {
   return (
     <Icon>
@@ -211,7 +200,6 @@ export function DiffIcon() {
   );
 }
 
-/** A chart's source's "Show chart": bars on a baseline. */
 export function ChartIcon() {
   return (
     <Icon>
@@ -220,7 +208,6 @@ export function ChartIcon() {
   );
 }
 
-/** A page's source's "Show page": a browser window. */
 export function ShowPageIcon() {
   return (
     <Icon>

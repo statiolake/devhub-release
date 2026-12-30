@@ -2,7 +2,6 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { inkSpan } from "./cursorInk";
 
-/** A grid of `rows` rows of cells (a wide character's second cell is ""). */
 function gridOf(rows: readonly string[][]) {
   return {
     width: rows[0]?.length ?? 0,

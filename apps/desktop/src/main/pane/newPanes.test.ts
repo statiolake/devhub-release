@@ -1,23 +1,40 @@
+import { laidWith } from "../../model/layout.testKit.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
-import { workspaceRoot } from "../../model/location.js";
 import { sessionId } from "../../model/ids.js";
 import type { NamedWorkspace } from "../../model/workspaceNames.js";
 import {
-	aPageId,
 	anAgentProfileId,
-	aBrowserTabId,
+	anExtension,
+	aPageId,
 } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { LockedRefusal, single, split } from "../../model/layoutTree.js";
-import type { WorkspaceLayout } from "../../model/layoutShape.js";
+import type { WorkspacePages } from "../../model/workspacePages.js";
 import { Refusal } from "../../model/refusal.js";
 import { helpText } from "../../model/commandLine.js";
 import { PANE_DECLARATION } from "../../model/paneCommands.js";
 import { readApart, terminalFolder } from "./newPanes.js";
 import type { AskRow } from "./paneQuestions.js";
-import { agent, person, PROFILES, setup, W } from "./paneService.testKit.js";
+import {
+	ALPHA,
+	own,
+	agent,
+	LEFT,
+	pageIn,
+	person,
+	PROFILES,
+	RIGHT,
+	setup,
+	W,
+} from "./paneService.testKit.js";
 import type { Variant } from "./ports.js";
-import { machineOfHost, THIS_MACHINE } from "../../model/machineId.js";
+import { machineOfHost } from "../../model/machineId.js";
+
+/** An earlier session of Claude, gone on with in a new Agent. */
+const GO_ON = {
+	kind: "agent",
+	agent: { profile: "claude", resume: sessionId("s-1") },
+} as const;
 
 describe("what a new pane shows", () => {
 	it("a kind that makes nothing new on demand, pointing at --choose", async () => {
@@ -38,13 +55,13 @@ describe("what a new pane shows", () => {
 			["split", "right", "--kind", "agent"],
 			person,
 		);
-		expect(panes.acts).toEqual(["split %1 right new agent"]);
+		expect(panes.acts).toEqual(["split %1 right new agent {}"]);
 	});
 
 	it("a new pane is a terminal, in the folder of the pane it is made from", async () => {
 		const { service, panes } = setup();
 		panes.panes = panes.panes!.map((one) =>
-			one.id === "rperson01"
+			one.id === LEFT
 				? { ...one, program: { ...one.program!, cwd: "/w/api" } }
 				: one,
 		);
@@ -68,8 +85,14 @@ describe("what a new pane shows", () => {
 		const { service, panes, questions } = setup(() => Promise.resolve(2));
 		panes.makes = ["terminal", "agent"];
 		panes.things = [
-			{ of: "browser", page: aBrowserTabId(7), label: "docs" },
-			{ of: "group", page: "group", label: "グループ" },
+			{
+				page: { id: aPageId("tab7"), content: { kind: "browser" } },
+				label: "docs",
+			},
+			{
+				page: { id: aPageId("group"), content: { kind: "group" } },
+				label: "グループ",
+			},
 		];
 		await service.runWords("pane", ["split", "left", "--choose"], person);
 		expect(questions[0]).toMatchObject({
@@ -81,7 +104,7 @@ describe("what a new pane shows", () => {
 				{ label: "グループ" },
 			],
 		});
-		expect(panes.acts).toEqual(["split %1 left browser:7"]);
+		expect(panes.acts).toEqual(["split %1 left browser:tab7"]);
 	});
 
 	it("--choose offers the Workspace's files, and one taken opens in an Editor", async () => {
@@ -125,25 +148,20 @@ describe("what a new pane shows", () => {
 		};
 		panes.before = [
 			{
-				of: "agent",
-				id: "resume:claude:s-1",
+				word: "resume:claude:s-1",
 				label: "Fix it",
 				english: "Resume Agent: Fix it",
 				detail: "エージェントを再開 · Claude · main",
 				session,
-				what: {
-					kind: "new",
-					of: "agent",
-					agent: { profile: "claude", resume: sessionId("s-1") },
-				},
+				start: GO_ON,
 			},
 		];
 		await service.runWords("pane", ["tab", "new", "--choose"], person);
 		expect(questions[0]?.rows).toEqual([
-			{ label: "新しいターミナル", english: "New Terminal", of: "terminal" },
+			{ label: "新しいターミナル", english: "New Terminal", glyph: "terminal" },
 			{
 				label: "Fix it",
-				of: "agent",
+				glyph: "agent",
 				english: "Resume Agent: Fix it",
 				detail: "エージェントを再開 · Claude · main",
 				session,
@@ -160,14 +178,9 @@ describe("what a new pane shows", () => {
 		let open = true;
 		panes.before = [
 			{
-				of: "agent",
-				id: "resume:claude:s-1",
+				word: "resume:claude:s-1",
 				goes: () => open,
-				what: {
-					kind: "new",
-					of: "agent",
-					agent: { profile: "claude", resume: sessionId("s-1") },
-				},
+				start: GO_ON,
 			},
 		];
 		const answer = await service.runWords(
@@ -198,21 +211,16 @@ describe("what a new pane shows", () => {
 		);
 		await nextMoment();
 		expect(questions[0]?.rows).toEqual([
-			{ label: "新しいターミナル", english: "New Terminal", of: "terminal" },
+			{ label: "新しいターミナル", english: "New Terminal", glyph: "terminal" },
 		]);
 		// The sessions' column is declared with the question, before they come.
 		expect(questions[0]?.sessionPreview).toBe(true);
 		read([
 			{
-				of: "agent",
-				id: "resume:claude:s-1",
+				word: "resume:claude:s-1",
 				label: "Fix it",
 				english: "Resume Agent: Fix it",
-				what: {
-					kind: "new",
-					of: "agent",
-					agent: { profile: "claude", resume: sessionId("s-1") },
-				},
+				start: GO_ON,
 			},
 		]);
 		await nextMoment();
@@ -238,7 +246,7 @@ describe("what a new pane shows", () => {
 		panes.before = new Refusal("the machine did not answer");
 		await service.runWords("pane", ["tab", "new", "--choose"], person);
 		expect(questions[0]?.rows).toEqual([
-			{ label: "新しいターミナル", english: "New Terminal", of: "terminal" },
+			{ label: "新しいターミナル", english: "New Terminal", glyph: "terminal" },
 			{
 				label: "以前のセッション",
 				english: "Earlier Sessions",
@@ -275,16 +283,20 @@ describe("what a new pane shows", () => {
 		await service.runWords("pane", ["split", "left", "--choose"], person);
 		expect(questions.map((one) => one.rows)).toEqual([
 			[
-				{ label: "新しいターミナル", english: "New Terminal", of: "terminal" },
+				{
+					label: "新しいターミナル",
+					english: "New Terminal",
+					glyph: "terminal",
+				},
 				{
 					label: "新しいエージェント: Claude",
 					english: "New Agent: Claude",
-					of: "agent",
+					glyph: "agent",
 				},
 				{
 					label: "新しいエージェント: Codex",
 					english: "New Agent: Codex",
-					of: "agent",
+					glyph: "agent",
 				},
 			],
 		]);
@@ -297,7 +309,7 @@ describe("what a new pane shows", () => {
 			person,
 		);
 		expect(questions).toHaveLength(1);
-		expect(panes.acts[1]).toBe("split %1 right new agent");
+		expect(panes.acts[1]).toBe("split %1 right new agent {}");
 	});
 
 	it("a new Agent's start given on the line, as agent new's flags, asks nothing", async () => {
@@ -344,13 +356,18 @@ describe("what a new pane shows", () => {
 		await service.runWords("pane", ["tab", "new", "--same"], person);
 		// A kind with nothing of its own to make shows the same page.
 		panes.panes = panes.panes!.map((one) =>
-			one.id === "rperson01"
+			one.id === LEFT
 				? (() => {
 						const { program: _none, ...rest } = one;
 						return {
 							...rest,
-							of: "page" as const,
-							page: "review",
+							page: {
+								id: aPageId("review"),
+								content: {
+									kind: "extension" as const,
+									extension: anExtension("me/review"),
+								},
+							},
 							label: "Review",
 						};
 					})()
@@ -361,7 +378,7 @@ describe("what a new pane shows", () => {
 		expect(panes.acts).toEqual([
 			'split %1 right {"command":[],"keep":false,"cwd":"/w"}',
 			'tab {"command":[],"keep":false,"cwd":"/w"}',
-			"split %1 down page:review",
+			"split %1 down extension:review",
 		]);
 	});
 
@@ -375,7 +392,7 @@ describe("what a new pane shows", () => {
 		await service.runWords("pane", ["tab", "new"], person);
 		// --cwd names a folder of the machine's: the machine's shell there.
 		await service.runWords("pane", ["split", "down", "--cwd", "/tmp"], person);
-		// A pane with no pane of its own: the Workspace's default.
+		// A pane with no place of its own: the Workspace's default.
 		panes.contexts = { terminal: {} };
 		await service.runWords("pane", ["split", "down"], person);
 		expect(panes.acts).toEqual([
@@ -444,20 +461,13 @@ describe("the rows of what goes in a new pane", () => {
 });
 
 describe("where a new terminal starts", () => {
-	const alpha: NamedWorkspace = {
-		id: W,
-		name: "alpha",
-		root: workspaceRoot("/w"),
-		machine: THIS_MACHINE,
-		scratch: false,
-	};
 	it("is --cwd, read against the asking command's folder when relative", () => {
-		expect(terminalFolder("/srv", agent, alpha)).toBe("/srv");
-		expect(terminalFolder("../x", agent, alpha)).toBe("/w/x");
-		expect(terminalFolder(undefined, agent, alpha)).toBe("/w/sub");
+		expect(terminalFolder("/srv", agent, ALPHA)).toBe("/srv");
+		expect(terminalFolder("../x", agent, ALPHA)).toBe("/w/x");
+		expect(terminalFolder(undefined, agent, ALPHA)).toBe("/w/sub");
 	});
 	it("is not a folder of another machine", () => {
-		const beta: NamedWorkspace = { ...alpha, machine: machineOfHost("box") };
+		const beta: NamedWorkspace = { ...ALPHA, machine: machineOfHost("box") };
 		expect(terminalFolder(undefined, agent, beta)).toBeUndefined();
 		expect(() => terminalFolder("x", agent, beta)).toThrow(
 			/絶対パスで渡してください/u,
@@ -472,18 +482,19 @@ describe("where a new terminal starts", () => {
 
 describe("a pane the person asks for in a locked tab", () => {
 	// The person's panes, as a locked tab's two.
-	const locked = (): WorkspaceLayout => {
+	const locked = (): WorkspacePages => {
 		const two = split(
-			single({ id: aPageId("rperson01"), of: "terminal" }),
-			aPageId("rperson01"),
+			single({ id: LEFT, pageId: pageIn(LEFT) }),
+			LEFT,
 			"right",
-			{ id: aPageId("rperson02"), of: "terminal" },
+			{ id: RIGHT, pageId: pageIn(RIGHT) },
 			{ focus: false },
 		);
-		return { ...two, tabs: [{ ...two.tabs[0]!, locked: true }] };
+		return laidWith({
+			...two,
+			tabs: [{ ...two.tabs[0]!, locked: true }],
+		});
 	};
-	const own = { ...person, own: true };
-
 	it("with their own hand is refused as a locked tab's refusal, before anything is asked or made", async () => {
 		const { service, panes, questions } = setup();
 		panes.tree = locked();

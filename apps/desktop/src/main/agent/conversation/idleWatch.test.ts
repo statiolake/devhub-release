@@ -1,8 +1,3 @@
-/**
- * What a conversation does by the clock: it goes on after a usage limit,
- * compacts before its cache ends, and puts an idle CLI to sleep.
- */
-
 import {
 	claudeMessage,
 	claudeResult,
@@ -46,7 +41,6 @@ describe("a turn a usage limit stopped", () => {
 	/** When the five-hour window resets, in epoch seconds as the CLI says it. */
 	const RESETS = 1_800_000_000;
 	const DUE = RESETS * 1000 + RESET_MARGIN_MS;
-	/** An hour before the reset. */
 	const BEFORE = RESETS * 1000 - 3_600_000;
 
 	/** What the CLI prints when a limit stops the turn under way; `null`, a refusal that names no reset. */
@@ -79,7 +73,6 @@ describe("a turn a usage limit stopped", () => {
 		);
 	};
 
-	/** One DevHub's conversation on `host`, going on after a limit as `settings` say. */
 	async function following(
 		host: FakeHost,
 		clock: HandClock,
@@ -115,7 +108,6 @@ describe("a turn a usage limit stopped", () => {
 
 	const resume = (conversation: AgentConversation) =>
 		conversation.reading().transcript.limitResume;
-	/** What was decided about its stops, as the journal keeps it. */
 	const kept = (host: FakeHost) =>
 		host.inLog.flatMap(({ line }) => {
 			const own = ownLineOf(line);
@@ -369,7 +361,7 @@ describe("a turn a usage limit stopped", () => {
 		await again.stop();
 	});
 
-	it("says so, and writes nothing, when CLI がリセット時刻を知らせていません。続けるにはメッセージを送ってください", async () => {
+	it("says so, and writes nothing, when the CLI names no reset", async () => {
 		const { host, clock, conversation } = await stopped(RESUME_ON, null);
 		expect(resume(conversation)).toEqual({
 			kind: "unscheduled",
@@ -447,7 +439,6 @@ describe("asleep after the compaction before the cache expires", () => {
 		},
 	};
 
-	/** One DevHub's conversation on `host`, keeping the cache on `clock`. */
 	async function following(host: FakeHost, clock: HandClock) {
 		const conversation = conversationWith({
 			host,
@@ -490,7 +481,7 @@ describe("asleep after the compaction before the cache expires", () => {
 		expect(said(host)).toEqual(["first", "/compact", "again"]);
 		const { transcript } = conversation.reading();
 		expect(transcript.session.sessionId).toBe("s-1");
-		expect(transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(transcript.state).toEqual({ kind: "ready", turn: "none" });
 		await conversation.stop();
 	});
 
@@ -622,7 +613,6 @@ describe("asleep after sitting idle for the limit", () => {
 		host.lose();
 		await settle();
 		expect(conversation.reading().lost?.code).toBe("stream_lost");
-		// Nothing is put to sleep while the host cannot be reached.
 		expect(conversation.sleepDueAt()).toBeUndefined();
 		conversation.reattach();
 		await settle();
@@ -642,7 +632,7 @@ describe("asleep after sitting idle for the limit", () => {
 		const clock = new HandClock(Date.now());
 		const conversation = await following(host, clock);
 		expect(conversation.reading().transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "none",
 		});
 		await later(clock, HOUR);
@@ -665,16 +655,10 @@ describe("asleep after sitting idle for the limit", () => {
 		const conversation = await following(host, clock);
 		await conversation.submit("first", []);
 		await settle();
-		host.print(
-			JSON.stringify({
-				...claudeResult(),
-				subtype: "error_during_execution",
-				is_error: true,
-			}),
-		);
+		host.print(JSON.stringify(claudeResult("the CLI could not")));
 		await settle();
 		expect(conversation.reading().transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "none",
 		});
 		await later(clock, HOUR);
@@ -760,7 +744,6 @@ describe("asleep after sitting idle for the limit", () => {
 					"待機中のこのエージェントの CLI を止めてメモリを空けられなかったため、CLI はまだ動いています: エージェントの CLI に書き込めませんでした。",
 			},
 		});
-		// Not tried again and again while it sits.
 		await later(clock, 3 * HOUR);
 		expect(host.sleeps).toEqual([]);
 		await conversation.submit("again", []);
@@ -819,8 +802,7 @@ describe("asleep after sitting idle for the limit", () => {
 		const host = first.host;
 		host.elapse(2 * 3600);
 		host.age = 0;
-		// Followed as the round follows every GUI Agent it finds: no page,
-		// no message, nothing asked of it.
+		// No page, no message, nothing asked of it.
 		const clock = new HandClock(Date.now());
 		const again = await following(host, clock);
 		await later(clock, 0);
@@ -950,8 +932,7 @@ describe("asleep after sitting idle for the limit", () => {
 		expect(host.sleeps).toEqual([]);
 		await later(clock, 1000);
 		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
-		// Asleep, nothing the stopped CLI ran is drawn as running, here and
-		// for a DevHub that reads the journal again.
+		// Here, and for a DevHub that reads the journal again.
 		const call = (reading: { transcript: { entries: readonly unknown[] } }) =>
 			reading.transcript.entries.find(
 				(each) => (each as { id: string }).id === "tool:toolu_bg",

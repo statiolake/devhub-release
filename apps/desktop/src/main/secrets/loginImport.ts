@@ -1,27 +1,7 @@
 /**
- * Saved passwords brought in from the person's Chrome or Edge, made DevHub
- * login entries (`docs/secrets.md`, "Importing from Chrome or Edge"): each
- * one an ordinary entry of `logins.json` whose password is in DevHub's
- * store, in the namespace `devhub://web` (`LOGINS_NAMESPACE`).
- * There is no other kind of login: once in, an imported entry is edited,
- * listed, matched and filled as one the person added by hand.
- *
- * - **A new one** is `devhub://web/<site>-<n>`: the site the sheet showed
- *   it under (`model/site.ts`), and the first number no entry and
- *   no stored value of the namespace has. Its record: the origin, the user
- *   id, and the hint `imported from <browser>（<profile>）`.
- * - **One already there** — an entry of `devhub://web` for the same origin
- *   and user id, from an earlier import or by hand — is told before
- *   anything is written (`planLoginImport`). With the same password there is
- *   nothing to do. With another, DevHub's may be the newer one, and is gone
- *   once replaced: the person says so of each. A replaced one keeps its
- *   reference and its other hints, and has the import's hint added when it
- *   lacks it. So importing again never doubles.
- *   Entries of another namespace are the person's own and never touched.
- *
- * No value is in what this returns or throws: which logins, that two
- * passwords differ, and the first failure's words (which name the entry,
- * never its password).
+ * Saved passwords brought in from the person's Chrome or Edge, made ordinary
+ * login entries (`docs/secrets.md`, "Importing from Chrome or Edge"). No value
+ * is in what this returns or throws.
  */
 
 import { siteOf } from "../../model/site.js";
@@ -36,31 +16,22 @@ import {
 	addLogin,
 	isLoginOf,
 	type LoginBook,
+	type LoginName,
 	type LoginRecord,
 } from "./logins.js";
 import { putSecret, type SecretStore } from "./secretStore.js";
 import { SecretValue } from "./secretValue.js";
 
-/** Whose saved password it is: what names a login to the person. */
-export interface LoginName {
-	/** The origin it is for: `https://console.example.test`. */
-	readonly origin: string;
-	readonly user: string;
-}
-
-/** What DevHub has of a login before it is brought in. */
 export type LoginStanding =
 	/** No password. `ref`: an entry of its is there, whose password is not. */
 	| { readonly kind: "new"; readonly ref?: string }
-	/** The same password. */
 	| { readonly kind: "same"; readonly ref: string }
 	/** Another password, or one that cannot be read, so not known to be the same. */
 	| { readonly kind: "differs"; readonly ref: string };
 
 /**
- * What DevHub has of each login to bring in, in their order. `unread`: why
- * its logins cannot be read, and what to do. Nothing is known of any then, so
- * none can be brought in.
+ * `unread`: why DevHub's logins cannot be read, and what to do. Nothing is
+ * known of any then, so none can be brought in.
  */
 export interface LoginPlan<T> {
 	readonly logins: readonly {
@@ -70,17 +41,13 @@ export interface LoginPlan<T> {
 	readonly unread: string | undefined;
 }
 
-/** One saved password to bring in, decrypted: a new one, or one the person had replaced. */
 export interface ImportedLogin extends LoginName {
 	readonly password: SecretValue;
 	readonly standing: Exclude<LoginStanding, { readonly kind: "same" }>;
 }
 
-/** How saving went. */
 export interface LoginImportTally {
-	/** How many DevHub had no password of. */
 	readonly added: number;
-	/** The logins whose password in DevHub was replaced. */
 	readonly replaced: readonly LoginName[];
 	/** Logins not saved, with the first one's words. */
 	readonly failed: number;
@@ -90,20 +57,15 @@ export interface LoginImportTally {
 /** How many of the store's passwords are read at once: each is a process of its own on a Mac. */
 const READS_AT_ONCE = 8;
 
-/** The hint an imported entry carries: where it came from. */
 export function importHint(source: string): string {
 	return `imported from ${source}`;
 }
 
-/**
- * A store name of `site` with the number `n`: always a `SECRET_NAME`.
- */
 export function importedName(site: string, n: number): string {
 	const suffix = `-${String(n)}`;
 	return `${nameWords(site, SECRET_NAME_MAX - suffix.length) || "site"}${suffix}`;
 }
 
-/** Those of `records` in `namespace`. */
 function entriesOf(
 	records: readonly LoginRecord[],
 	namespace: string,
@@ -112,15 +74,13 @@ function entriesOf(
 }
 
 /**
- * What DevHub has of each of `logins` before any is brought in. The
- * passwords are compared here, in main; `passwordOf` is asked only
- * for a login DevHub has an entry of (undefined: it does not decrypt, which
- * is said as it is tried).
+ * `passwordOf` is asked only for a login DevHub has an entry of (undefined: it
+ * does not decrypt, which is said as it is tried).
  *
- * An entry stands for one login: two saved passwords of one user on two
- * origins an entry lists both of are two entries, not one overwritten by the
- * other. Those that are the same find theirs first, so an entry whose
- * password a login has is never offered to be replaced by another's.
+ * An entry stands for one login: two saved passwords of one user on two origins
+ * an entry lists both of are two entries, not one overwritten by the other.
+ * Those that are the same find theirs first, so an entry whose password a login
+ * has is never offered to be replaced by another's.
  */
 export async function planLoginImport<T extends LoginName>(
 	book: LoginBook,
@@ -204,7 +164,7 @@ export async function planLoginImport<T extends LoginName>(
  * Put `password` in place of the one `record` has. The record first, as an
  * entry is added (`addLogin`): one that cannot be written leaves the password
  * that is there. The store puts the new one whole over the old
- * (`SecretStore.set`), so there is never a moment with neither.
+ * (`SecretStore.set`).
  */
 async function replacePassword(
 	book: LoginBook,

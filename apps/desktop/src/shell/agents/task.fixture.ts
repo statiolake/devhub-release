@@ -1,22 +1,16 @@
+import { anEscalationId, aTaskId } from "../../model/ids.testKit";
+import type { EscalationNumber } from "../../model/orchestrationNumbers";
 import { aTaskWire } from "../../ipc/orchestratorBoard.testKit";
-import {
-  taskId,
-  escalationId,
-  type TaskId,
-} from "../../model/orchestrationIds";
+import type { TaskId } from "../../model/ids";
 import type { EscalationWire, TaskWire } from "../../ipc/orchestratorBoard";
 import type { TaskState, TaskStateKind } from "../../model/taskState";
 
-/**
- * A task's overrides: its plan in part, and its state in full or by its kind
- * alone. What is left out is derived.
- */
+/** What is left out is derived. */
 export type TaskOverrides = Omit<Partial<TaskWire>, "plan" | "state"> & {
   readonly plan?: Partial<TaskWire["plan"]>;
   readonly state?: TaskState | TaskStateKind;
 };
 
-/** A state by its kind alone: 待機 on what is before it, 未読 on a read under way, 放置 until the next pass. */
 export function stateOf(kind: TaskStateKind): TaskState {
   switch (kind) {
     case "waiting":
@@ -31,10 +25,9 @@ export function stateOf(kind: TaskStateKind): TaskState {
 }
 
 /**
- * A task as the board carries it, for tests: runnable, no links, no
- * agents, no questions, unless `overrides` say otherwise. Its state, unless
- * given: 処理中 with an agent at work, 待機 when what is before it is not
- * satisfied, else 確認中 (a leader turn about it).
+ * Runnable, with no links, agents or questions, unless `overrides` say
+ * otherwise. Its state, unless given: 処理中 with an agent at work, 待機 when
+ * what is before it is not satisfied, else 確認中.
  */
 export function taskWire(overrides: TaskOverrides = {}): TaskWire {
   const atWork = (overrides.agents ?? []).some(
@@ -48,7 +41,7 @@ export function taskWire(overrides: TaskOverrides = {}): TaskWire {
         ? "waiting"
         : "checking");
   return aTaskWire({
-    id: taskId(1),
+    id: aTaskId(1),
     title: "ログイン画面の 500 エラーを直す",
     ...overrides,
     state: typeof state === "string" ? stateOf(state) : state,
@@ -56,13 +49,14 @@ export function taskWire(overrides: TaskOverrides = {}): TaskWire {
   });
 }
 
-/** A question on task `taskId`, open unless `overrides` answer or withdraw it. */
+/** Open, unless `overrides` answer or withdraw it. */
 export function questionWire(
   overrides: Partial<EscalationWire> = {},
 ): EscalationWire {
   return {
-    id: escalationId(1),
-    taskId: taskId(1),
+    id: anEscalationId(1),
+    number: 1 as EscalationNumber,
+    taskId: aTaskId(1),
     title: "どちらの方法で直すか",
     state: "open",
     origin: "member",
@@ -80,7 +74,6 @@ export function questionWire(
   };
 }
 
-/** A task 回答待ち on one open question. */
 export function askingTask(
   id: TaskId,
   overrides: TaskOverrides = {},
@@ -88,7 +81,7 @@ export function askingTask(
   return taskWire({
     id,
     state: "answer",
-    escalations: [questionWire({ id: escalationId(id), taskId: id })],
+    escalations: [questionWire({ taskId: id })],
     ...overrides,
   });
 }

@@ -1,7 +1,7 @@
 /**
- * A place in a TOML document: the steps to it, a table's key or a list's
- * index. Who finds something there, who writes there and who is asked about it
- * pass the steps; a sentence says them (`spelled`), and nothing reads that back.
+ * A place in a TOML document: the steps to it, a table's key or a list's index.
+ * Code passes the steps; a sentence says them (`spelled`), and nothing reads
+ * that back.
  */
 
 import { sameList } from "./sameList.js";
@@ -11,18 +11,17 @@ import { renderKey } from "./tomlValue.js";
 export type TomlStep = string | number;
 export type TomlPath = readonly TomlStep[];
 
-/** What is at `path` of `document`, undefined where there is nothing. */
-export function itemAt(document: unknown, path: TomlPath): unknown {
-  return path.reduce<unknown>(
-    (at, step) =>
-      typeof at === "object" && at !== null
-        ? (at as Record<string | number, unknown>)[step]
-        : undefined,
-    document,
-  );
+/** What is one `step` into `at`: under a key of its own, or in a place of the list; undefined where there is nothing. */
+export function stepInto(at: unknown, step: TomlStep): unknown {
+  return typeof at === "object" && at !== null && Object.hasOwn(at, step)
+    ? (at as Record<TomlStep, unknown>)[step]
+    : undefined;
 }
 
-/** The table or list of `document` the last step of `path` is in; undefined where there is none. */
+export function itemAt(document: unknown, path: TomlPath): unknown {
+  return path.reduce(stepInto, document);
+}
+
 export function holderIn(
   document: unknown,
   path: TomlPath,

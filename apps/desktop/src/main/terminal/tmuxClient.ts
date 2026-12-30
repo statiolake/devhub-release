@@ -1,8 +1,6 @@
 /**
- * One tmux command, run: the client every tmux DevHub runs is, the
- * environment it runs in, how long it may take and how much it may say, and
- * what its failure is, in tmux's words. A server that goes away under a
- * command DevHub did not end it with is told of here (`serverLost`).
+ * One tmux command, run: its environment, how long it may take and how much it
+ * may say, and its failure in tmux's words.
  */
 
 import type {
@@ -31,27 +29,21 @@ import { cutTo } from "../../model/cutText.js";
 import { programWhy, STDERR_KEPT } from "../../model/programSaid.js";
 import { shellQuoteArgv } from "../../model/shellQuote.js";
 import { limitLength } from "../../model/amounts.js";
+import { succeeded } from "../../model/endedWords.js";
 
 /**
- * The most a tmux command can be, in bytes: what `tmuxCommandBytes` counts.
+ * The most a tmux command can be, in bytes, as `tmuxCommandBytes` counts them.
  *
- * A tmux client sends its command to the server as one imsg, and an imsg is
- * at most `MAX_IMSGSIZE` (16384) bytes, its 16-byte header and the 4-byte
- * `struct msg_command` included; the rest is the argv after the global
- * options, each argument with its NUL. Over it the client refuses before the
- * server sees anything: `command too long` past 16380, `failed to send
- * command` between that and this (tmux 3.7c, `client.c` and `imsg_create`;
- * measured by bisection against the tmux DevHub ships: 16364 sent, 16365
- * refused).
- *
- * So nothing whose size the person decides — a charter, a system prompt, a
- * profile's arguments — is put on a tmux command line: a session's command is
- * a file (`launchScripts.ts`), and this is the guard that says so when something
- * else is (`TmuxClient.run`).
+ * A tmux client sends its command to the server as one imsg, and an imsg is at
+ * most `MAX_IMSGSIZE` (16384) bytes, its 16-byte header and the 4-byte
+ * `struct msg_command` included; the rest is the argv after the global options,
+ * each argument with its NUL. Over it the client refuses before the server sees
+ * anything: `command too long` past 16380, `failed to send command` between
+ * that and this (tmux 3.7c, `client.c` and `imsg_create`; measured by bisection
+ * against the tmux DevHub ships: 16364 sent, 16365 refused).
  */
 export const TMUX_COMMAND_LIMIT = 16_364;
 
-/** The bytes a tmux client sends for `command` (`TMUX_COMMAND_LIMIT`). */
 export function tmuxCommandBytes(command: readonly string[]): number {
 	return command.reduce(
 		(total, argument) => total + Buffer.byteLength(argument, "utf8") + 1,
@@ -61,15 +53,7 @@ export function tmuxCommandBytes(command: readonly string[]): number {
 
 const MAX_STDERR_LINE = 200;
 
-/**
- * How much of an answer tmux is allowed to give, and what an over-long one is.
- *
- * A failure, not a truncation: what tmux answers is *identity* — a session
- * list cut off halfway is not a shorter list of sessions, it is a wrong one,
- * and DevHub would go on to act on the difference. The sentence is composed in
- * tmux's own vocabulary because tmux is the only thing this cap is ever
- * applied to.
- */
+/** More than this is a failure, not cut short (`ExecOverflow` says why). */
 const TMUX_LIMITS: ExecLimits = {
 	stdoutBytes: MAX_OUTPUT_BYTES,
 	stderrBytes: STDERR_KEPT,
@@ -80,43 +64,37 @@ const TMUX_LIMITS: ExecLimits = {
 };
 
 /**
- * What tmux was asked to do, in the word a diagnostic should use.
- *
- * The command's name, after any flags: `kill-session`, `capture-pane`, `list-sessions`.
- * Several commands sharing one client queue are named by the one the queue is
- * for: the first that is not an option set for it (`new-session` after the
- * `history-limit` it is made with).
+ * The command's name, for a diagnostic. Several commands sharing one client
+ * queue are named by the one the queue is for: the first that is not there for
+ * it (`new-session` after the `history-limit` it is made with, `send-keys` after
+ * the `copy-mode` it is taken out of).
  */
 export function tmuxSubcommand(args: readonly string[]): string {
 	const first = args.findIndex((argument) => !argument.startsWith("-"));
 	const names = args.filter((_, at) => at === first || args[at - 1] === ";");
-	return names.find((name) => name !== "set-option") ?? names[0] ?? "tmux";
+	return (
+		names.find((name) => name !== "set-option" && name !== "copy-mode") ??
+		names[0] ??
+		"tmux"
+	);
 }
 
-/** The refusal a non-zero exit of this subcommand raises. */
 function tmuxRefusal(subcommand: string, stderr: Buffer): PortFailure {
 	const said = cutTo(programWhy(stderr), MAX_STDERR_LINE);
+	const [why, whyShown] =
+		said === "" ? ["", ""] : [`: ${said}`, `（tmux: ${said}）`];
 	return portFailure("failed", {
-		reason:
-			said === ""
-				? {
-						message: `tmux \`${subcommand}\` failed.`,
-						shown: `tmux の ${subcommand} が失敗しました。`,
-					}
-				: {
-						message: `tmux \`${subcommand}\` failed: ${said}`,
-						shown: `tmux の ${subcommand} が失敗しました（tmux: ${said}）。`,
-					},
+		reason: {
+			message: `tmux \`${subcommand}\` failed${why || "."}`,
+			shown: `tmux の ${subcommand} が失敗しました${whyShown}。`,
+		},
 	});
 }
 
 /**
- * A timeout, told which command fell silent and how long DevHub waited.
- *
- * Only one that has not already been described: a `timed_out` raised further
- * in — by a nested command that was already named — is its own answer and is
- * passed through unchanged, so a diagnostic names the command that actually
- * stopped answering rather than the outermost one.
+ * A timeout, told which command fell silent and how long DevHub waited. One
+ * already described, by a nested command, is passed through: a diagnostic names
+ * the command that actually stopped answering, not the outermost one.
  */
 function tmuxSilence(
 	error: unknown,
@@ -134,42 +112,28 @@ function tmuxSilence(
 }
 
 /**
- * One tmux command's result, with the refusal it would raise.
+ * Every caller reads `success` itself, as a non-zero exit is sometimes an
+ * answer (`noServer`), and raises `refusal` when it decides it was a failure:
+ * lazy, because a refusal is rare and a `PortFailure` captures a stack.
  *
- * The refusal is built at the one place that knows both what was asked for and
- * what tmux said about it; a throw site forty lines away knows neither. Every
- * caller reads `success` itself — a non-zero exit is sometimes an answer
- * rather than a failure (`noServer`) — and raises this when it decides the
- * exit really was a failure.
- *
- * A client that never reached a server because its socket cannot be used is
- * not a result at all: the client throws that failure instead of returning
- * one, so no caller can read it as a foreign server's answer.
- *
- * Lazy, because a refusal is rare and a `PortFailure` captures a stack.
+ * A socket that cannot be used throws instead, so that no caller reads it as a
+ * foreign server's answer.
  */
 export interface TmuxOutput extends ExecResult {
-	/** It ended with 0. */
 	readonly success: boolean;
-	/** The command failed because there is no server (`serverReach`). */
 	readonly noServer: boolean;
-	/**
-	 * Of those, the server was there and went away under the command
-	 * (`serverReach`'s `server_lost`).
-	 */
+	/** `serverReach`'s `server_lost`; `noServer` is true too. */
 	readonly serverLost: boolean;
 	refusal(): PortFailure;
 }
 
 export interface TmuxClientOptions {
-	/** The machine tmux runs on. */
 	readonly host: Runtime;
 	readonly tmux: TmuxProgram;
-	/** The configured `runtimes.tmux_args`, each one DevHub passes on. */
+	/** `runtimes.tmux_args`, each one DevHub passes on. */
 	readonly args: readonly string[];
-	/** The client's working directory: the home on that machine. */
+	/** The home on that machine: every client's working directory. */
 	readonly home: string;
-	/** The machine's own environment. */
 	readonly environment: Readonly<Record<string, string | undefined>>;
 	/** The PATH a pane gets, over the machine's; undefined when it is that. */
 	readonly panePath: (base: string | undefined) => string | undefined;
@@ -179,19 +143,17 @@ export interface TmuxClientOptions {
 
 /** A tmux client to be started on a PTY or a pipe of its own. */
 export interface AttachedClient extends MachineCommand {
-	/** The home on the machine it runs on. */
 	readonly cwd: string;
 }
 
 export class TmuxClient {
 	private readonly args: readonly string[];
 	/**
-	 * The sockets whose server DevHub may itself have ended: a command that
-	 * ends something (`kill-*`) is under way there, or has been and no command
-	 * has succeeded there since. Ending the last session ends the server, so
-	 * a server going away under a command there may be the end DevHub gave
-	 * it, and is not reported as a death; a command that succeeds afterwards
-	 * shows the server outlived the kill.
+	 * The sockets whose server DevHub may itself have ended: a command that ends
+	 * something (`kill-*`) is under way there, or has been and no command has
+	 * succeeded there since. A server going away under a command there may be the
+	 * end DevHub gave it (`serverReach`), and is not reported as a death; a
+	 * command that succeeds afterwards shows the server outlived the kill.
 	 */
 	private readonly endingOn = new Map<
 		SocketName,
@@ -199,9 +161,9 @@ export class TmuxClient {
 	>();
 
 	constructor(private readonly o: TmuxClientOptions) {
-		// `-u`: tmux's answers are DevHub's protocol (its separators are
-		// control characters), and a tmux that finds no UTF-8 locale — a host
-		// whose ssh carries none — writes each of them as `_`.
+		// `-u`: without a UTF-8 locale, as on a host whose ssh carries none, tmux
+		// writes each of the control characters DevHub separates its answers with
+		// as `_`.
 		this.args = ["-u", ...o.args];
 	}
 
@@ -210,7 +172,7 @@ export class TmuxClient {
 		return this.endingOn.has(socket);
 	}
 
-	/** The tmux on that machine; throws the sentence for why there is none. */
+	/** Throws the sentence for why there is none. */
 	executable(): Extract<TmuxProgram, { kind: "resolved" }> {
 		if (this.o.tmux.kind === "unavailable") {
 			throw portFailure("unavailable", { reason: this.o.tmux.reason });
@@ -223,7 +185,7 @@ export class TmuxClient {
 		args: readonly string[],
 		cancel: CancellationToken,
 		deadline: OperationDeadline,
-		/** What the client reads (`source-file -`): never argv, which `ps` shows. */
+		/** What the client reads (`source-file -`; `serverEnvironmentSource` says why). */
 		stdin?: Uint8Array,
 	): Promise<TmuxOutput> {
 		const ending = tmuxSubcommand(args).startsWith("kill-");
@@ -290,10 +252,7 @@ export class TmuxClient {
 		);
 	}
 
-	/**
-	 * A program beside the server, on its machine and in the environment its
-	 * clients run in (`ps`, a script): not tmux.
-	 */
+	/** A program beside the server, not tmux (`ps`, a script). */
 	exec(
 		argv: readonly string[],
 		cancel: CancellationToken,
@@ -310,18 +269,8 @@ export class TmuxClient {
 	}
 
 	/**
-	 * The one choke point every tmux DevHub runs goes through.
-	 *
-	 * Both halves of "what went wrong" are known here and only here — the
-	 * subcommand, from the argv about to be run, and tmux's own words, from the
-	 * stderr that comes back — so both halves of the diagnostic are composed
-	 * here: a timeout is named on the way out, a socket tmux could not use is
-	 * thrown on the way out (`serverReach`), and a refusal is carried on the
-	 * result for whichever caller decides the exit was a failure.
-	 *
-	 * `command` is what the client sends the server — the argv after the
-	 * global options — and one over `TMUX_COMMAND_LIMIT` is refused here, by
-	 * size, rather than run for tmux to refuse it as `command too long`.
+	 * Every tmux DevHub runs goes through here, where the subcommand and tmux's
+	 * own words are both known: each failure is worded here.
 	 */
 	private async send(
 		options: readonly string[],
@@ -341,9 +290,8 @@ export class TmuxClient {
 		const answer = await this.o.host
 			.exec({
 				argv: [this.executable().path, ...this.args, ...options, ...command],
-				// The client's working directory must stay usable even when a
-				// workspace has been deleted; session creation still receives its
-				// target root through tmux's explicit `-c` argument.
+				// Not the Workspace's folder, which may have been deleted: a pane's
+				// folder is tmux's own `-c`.
 				cwd: this.o.home,
 				env,
 				...(stdin === undefined ? {} : { stdin }),
@@ -354,7 +302,7 @@ export class TmuxClient {
 			.catch((error: unknown) => {
 				throw tmuxSilence(error, subcommand, deadline);
 			});
-		const success = answer.code === 0;
+		const success = succeeded(answer);
 		const reach = success ? undefined : serverReach(answer.stderr);
 		if (reach?.kind === "socket_unusable") throw reach.failure;
 		return {
@@ -366,20 +314,7 @@ export class TmuxClient {
 		};
 	}
 
-	/**
-	 * The client's environment: this machine's, and what a pane here must get.
-	 *
-	 * Two things are true of every tmux client DevHub starts, so both are said
-	 * here and nowhere else.
-	 *
-	 * It is not nested in the tmux DevHub was launched from (`notNested`).
-	 *
-	 * And the PATH a pane DevHub creates will have is the *client's* PATH —
-	 * tmux takes it from the client that created the session, over the server's
-	 * environment and over `new-session -e` alike — so the pane's PATH is
-	 * stated here, on the client, and not as a session variable that a pane
-	 * will never read. See `PaneTools.path`.
-	 */
+	/** This machine's, with the PATH a pane here gets (`PaneTools.path`). */
 	environment(): Record<string, string | undefined> {
 		const env = notNested({
 			...this.o.environment,
@@ -390,12 +325,6 @@ export class TmuxClient {
 		return env;
 	}
 
-	/**
-	 * What a client attached to `session` for a PTY of DevHub's is started
-	 * as: the same environment every other tmux client runs in — this
-	 * machine's own, plus what the executable needs to be itself — with the
-	 * terminal's own `TERM` and `COLORTERM` on it.
-	 */
 	attached(socket: SocketName, session: string): AttachedClient {
 		return {
 			file: this.executable().path,
@@ -405,7 +334,6 @@ export class TmuxClient {
 		};
 	}
 
-	/** What a person types on this machine to run `args` on the server of `socket`. */
 	personCommand(socket: SocketName, args: readonly string[]): string {
 		const tmux = this.o.tmux.kind === "resolved" ? this.o.tmux.path : "tmux";
 		return shellQuoteArgv([tmux, ...this.args, "-L", socket, ...args]);

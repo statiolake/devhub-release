@@ -1,11 +1,5 @@
-/**
- * An Agent's own key/value pairs in its row's tooltip: quiet `key: value`
- * lines after what the row leads with, and nothing for an Agent with none.
- */
-
-import { aWorkspaceId } from "../../../model/ids.testKit";
+import { aTaskId, aWorkspaceId } from "../../../model/ids.testKit";
 import { agentRow } from "../../../ipc/appShell.testKit";
-import { taskId } from "../../../model/orchestrationIds";
 import { taskWire } from "../../agents/task.fixture";
 import { describe, expect, it } from "vitest";
 import type { AgentWire } from "../../../ipc/appShell";
@@ -68,7 +62,7 @@ describe("an Agent's metadata in its tooltip", () => {
     const lines = agentTooltipFacts(
       agent({ managed: true }),
       { needsAction: "agent_untasked" },
-      taskWire({ id: taskId(12), title: "ログイン修正", state: "waiting" }),
+      taskWire({ id: aTaskId(12), title: "ログイン修正", state: "waiting" }),
     ).map((fact) => [fact.icon, fact.text]);
     expect(lines).toEqual(
       expect.arrayContaining([
@@ -80,15 +74,14 @@ describe("an Agent's metadata in its tooltip", () => {
       agentTooltipFacts(
         agent({ managed: true }),
         undefined,
-        taskWire({ id: taskId(3), title: "A", state: "processing" }),
+        taskWire({ id: aTaskId(3), title: "A", state: "processing" }),
       ).map((fact) => [fact.icon, fact.text]),
     ).toContainEqual(["orchestrator", "%3 (進行中): A"]);
-    // Nobody moves it: the △, as its row's mark.
     expect(
       agentTooltipFacts(
         agent({ managed: true }),
         undefined,
-        taskWire({ id: taskId(4), title: "B", state: "neglected" }),
+        taskWire({ id: aTaskId(4), title: "B", state: "neglected" }),
       ).map((fact) => [fact.icon, fact.text]),
     ).toContainEqual(["orchestratorNeedsAction", "%4 (放置): B"]);
   });
@@ -99,7 +92,7 @@ describe("an Agent's metadata in its tooltip", () => {
         agent({ managed: true }),
         undefined,
         taskWire({
-          id: taskId(3),
+          id: aTaskId(3),
           title: "A",
           state: "processing",
           queued: true,

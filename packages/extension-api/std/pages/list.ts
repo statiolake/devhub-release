@@ -88,7 +88,6 @@ export function listModel(options: ListModelOptions): ListModel {
       const resolved = resolveRows(
         group.items.map(plain),
         rowState,
-        false,
         parents,
         // Rows of a collapsed section are not on screen: resolved into a scratch order.
         sectionCollapsed ? [] : visible,

@@ -1,9 +1,4 @@
-/**
- * The SSH wire encoding (RFC 4251, section 5) that the agent protocol, the
- * OpenSSH private key format and public key blobs are written in: `uint32`
- * big-endian, `string` as a length and its bytes, `mpint` as a string of a
- * two's-complement big-endian integer, `boolean` as one byte.
- */
+/** The SSH wire encoding (RFC 4251, section 5). */
 
 function withoutLeadingZeros(bytes: Buffer): Buffer {
 	let start = 0;
@@ -11,7 +6,7 @@ function withoutLeadingZeros(bytes: Buffer): Buffer {
 	return bytes.subarray(start);
 }
 
-/** Reads one message from its start; every read past its end throws. */
+/** Every read past the message's end throws. */
 export class WireReader {
 	readonly #bytes: Buffer;
 	#at = 0;
@@ -20,7 +15,6 @@ export class WireReader {
 		this.#bytes = bytes;
 	}
 
-	/** Bytes not read yet. */
 	get left(): number {
 		return this.#bytes.length - this.#at;
 	}
@@ -53,23 +47,21 @@ export class WireReader {
 		return this.string().toString("utf8");
 	}
 
-	/** An `mpint`, as the unsigned big-endian bytes of a non-negative integer. */
+	/** The unsigned big-endian bytes of a non-negative integer. */
 	mpint(): Buffer {
 		return withoutLeadingZeros(this.string());
 	}
 
-	/** What is left, read. */
 	rest(): Buffer {
 		return this.#take(this.left);
 	}
 
-	/** `count` bytes, raw. */
+	/** With no length before them. */
 	raw(count: number): Buffer {
 		return this.#take(count);
 	}
 }
 
-/** Writes one message, field by field. */
 export class WireWriter {
 	readonly #parts: Buffer[] = [];
 
@@ -97,7 +89,7 @@ export class WireWriter {
 		return this;
 	}
 
-	/** An `mpint` of the unsigned big-endian `value`: leading zeros dropped, a zero added before a high bit. */
+	/** `value`: unsigned big-endian. */
 	mpint(value: Buffer): this {
 		const trimmed = withoutLeadingZeros(value);
 		return this.string(

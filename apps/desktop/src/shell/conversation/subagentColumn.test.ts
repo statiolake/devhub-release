@@ -1,8 +1,3 @@
-/**
- * The column's sizes and folds, as numbers: how a sash moves them, where they
- * stop, and what a double-click puts back.
- */
-
 import { describe, expect, it } from "vitest";
 import { entryId } from "../../model/conversation";
 import {
@@ -127,7 +122,6 @@ describe("a pane that leaves the column", () => {
     ]);
     expect(left.folded.size).toBe(0);
     expect(left.width).toBe(450);
-    // Back again, it arrives at an ordinary size, open.
     expect(weightOf(left, C)).toBe(200);
     expect(left.folded.has(C)).toBe(false);
   });

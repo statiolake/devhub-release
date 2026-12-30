@@ -1,7 +1,7 @@
 /**
- * `value` under `key` in `map`, the last in it, keeping at most `most`: for
- * what comes without end and may never be taken back (what a server names).
- * The oldest is let go for it, and answered.
+ * `value` under `key` in `map`, the last in it, for what comes without end and
+ * may never be taken back (what a server names). The oldest is let go for it,
+ * and answered.
  */
 export function setCapped<K, V>(
   map: Map<K, V>,

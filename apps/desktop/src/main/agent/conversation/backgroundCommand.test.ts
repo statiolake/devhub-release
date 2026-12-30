@@ -6,14 +6,12 @@
  * the real Claude adapter and conversation.
  */
 
-import { anAgentId } from "../../../model/ids.testKit.js";
 import { conversationWith } from "./ports.testKit.js";
 import {
 	reapHostGroups,
 	spawnHostGroup,
 	noHostInPlace,
 } from "./hostGroups.testKit.js";
-import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -25,15 +23,10 @@ import {
 import { LocalRuntime } from "../../runtime/local.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import { hostOn } from "./conversationHost.js";
-import { agentStateDirectory, guiAgentCli } from "./hostCommand.js";
+import { guiAgentCli } from "./hostCommand.js";
 import { HostLink } from "./hostLink.js";
 import { idle, until } from "./conversation.testKit.js";
-import {
-	scratchHome,
-	removeScratch,
-	FAKE_CLAUDE,
-	hostedCli,
-} from "./hostedAgent.testKit.js";
+import { scratchAgent, FAKE_CLAUDE, hostedCli } from "./hostedAgent.testKit.js";
 
 const FIXTURE = fileURLToPath(
 	new URL(
@@ -44,7 +37,6 @@ const FIXTURE = fileURLToPath(
 
 afterEach(() => {
 	reapHostGroups();
-	removeScratch();
 });
 
 const BUILD = entryId("tool:toolu_b1");
@@ -57,13 +49,7 @@ function build(transcript: Transcript): ToolEntry {
 
 describe("Run in Background through a real host", () => {
 	it("asks the fake Claude to move the waiting command, and the turn goes on while it runs", async () => {
-		const home = scratchHome("devhub-background-");
-		const directory = agentStateDirectory(
-			home,
-			"0123456789ab",
-			anAgentId("00000000-0000-4000-8000-0000000000b8"),
-		);
-		mkdirSync(directory, { recursive: true });
+		const { directory } = scratchAgent("devhub-background-");
 		const profile = FAKE_CLAUDE;
 		const command = hostedCli(directory, profile);
 		spawnHostGroup(command.file, command.args, {

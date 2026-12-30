@@ -1,9 +1,3 @@
-/**
- * What a listing of a CLI's earlier sessions knows beyond the CLI's own store
- * (`ListingContext`): the repository's worktrees, and what DevHub keeps of
- * each session (`sessionMetaKeeper.ts`).
- */
-
 import type { KnownSession } from "../../model/pastSession.js";
 import type { StateBesidesModel } from "./savedState.js";
 import {
@@ -20,13 +14,11 @@ import { gitIn, type GitCommandOn } from "./git.js";
 import type { SessionMetaKeeper } from "./sessionMetaKeeper.js";
 
 export interface SessionListingPorts {
-	/** Where the worktrees removed are kept. */
 	readonly saved: () => Pick<StateBesidesModel, "current">;
 	readonly sessionMeta: () => Pick<SessionMetaKeeper, "known">;
 	readonly gitCommand: GitCommandOn;
 }
 
-/** What a listing of the sessions of `kind`'s CLI in `root` knows. */
 export type SessionListing = (
 	runtime: Runtime,
 	root: string,
@@ -34,11 +26,10 @@ export type SessionListing = (
 ) => Promise<ListingContext>;
 
 /**
- * The repository's worktrees are read so another branch's sessions are listed
- * with it. A folder git says is in no repository lists its own; a git that
- * cannot be asked (none on the machine, a refusal, a timeout) refuses the
- * listing with its reason, in every list that reads through here, rather
- * than leaving the other worktrees' sessions out without a word.
+ * A folder git says is in no repository lists its own; a git that cannot be
+ * asked (none on the machine, a refusal, a timeout) refuses the listing with
+ * its reason, in every list that reads through here, rather than leaving the
+ * other worktrees' sessions out without a word.
  */
 export function sessionListing(ports: SessionListingPorts): SessionListing {
 	return async (runtime, root, kind) => {

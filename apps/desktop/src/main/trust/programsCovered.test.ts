@@ -1,22 +1,7 @@
-/**
- * `FolderTrust.programsCovered`: which programs a Workspace's settings name
- * may run, against real repositories (git) and real links. The rule
- * (`docs/language-servers.md`, "A program in a folder"): no program in a
- * folder or repository that is not trusted runs, by whatever path it is
- * named, and what cannot be told counts as not trusted.
- */
+/** Against real repositories (git) and real links. */
 import { anExecResult } from "../runtime/runtime.testKit.js";
 import { command } from "../shell/gitRepository.testKit.js";
-import { anAgentId } from "../../model/ids.testKit.js";
-import {
-	mkdir,
-	mkdtemp,
-	realpath,
-	rm,
-	symlink,
-	writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { localRuntime } from "../runtime/registry.js";
@@ -25,12 +10,13 @@ import type { ExecResult, Runtime } from "../runtime/runtime.js";
 import { runGit } from "../shell/git.js";
 import { readFolderIdentity, readWorkTree } from "./folderIdentity.js";
 import { FolderTrust } from "./folderTrust.js";
-import { grantedPlaces } from "./programPlaces.js";
+import { ASKER, aTrustStart, trustsAll } from "./folderTrust.testKit.js";
+import { grantedPlaces, programPlacesFrom } from "./programPlaces.js";
 import { settingsPath } from "../../model/menuPath.js";
 import type { McpProbe } from "./mcpIdentity.js";
 import { Refusal } from "../../model/refusal.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
-/** The trust kept at `path`, but for what is `given`. */
 function loadTrust(
 	path: Parameters<typeof FolderTrust.load>[0],
 	given: Partial<Parameters<typeof FolderTrust.load>[1]> &
@@ -44,18 +30,10 @@ function loadTrust(
 	});
 }
 
-/** The Agent that asks, where which it is does not matter. */
-const ASKER = {
-	waits: "agent" as const,
-	agentId: anAgentId("agent-1"),
-	name: "Reviewer",
-};
-
-/** Settings ▸ Trust, as the reasons name it. */
 const TRUST = settingsPath("Trust");
 
 let root: string;
-/** An untrusted repository, a Workspace's folder in most cases. */
+/** Untrusted: a Workspace's folder in most cases. */
 let work: string;
 /** A monorepo, its Workspace a subfolder of it. */
 let mono: string;
@@ -63,7 +41,6 @@ let mono: string;
 let other: string;
 /** A clone that is trusted. */
 let mine: string;
-/** A folder in no repository. */
 let plain: string;
 
 async function repository(path: string, files: readonly string[]) {
@@ -78,7 +55,7 @@ async function repository(path: string, files: readonly string[]) {
 }
 
 beforeAll(async () => {
-	root = await realpath(await mkdtemp(join(tmpdir(), "devhub-programs-")));
+	root = makeTempDir("devhub-programs-");
 	work = join(root, "work");
 	mono = join(root, "mono");
 	other = join(root, "other");
@@ -107,27 +84,18 @@ beforeAll(async () => {
 });
 afterAll(() => rm(root, { recursive: true, force: true }));
 
-/** Trust as the app keeps it, over a scratch file, with real git. */
+/** Over a scratch file, with real git. */
 function trust(): FolderTrust {
 	return loadTrust(join(root, `trust-${String(Math.random())}.json`), {
-		ask: (request) =>
-			Promise.resolve({
-				kind: "answered",
-				answers: request.items.map(() => ({ trusted: true })),
-			}),
+		ask: trustsAll,
 		workTree: (_runtime, directory) => readWorkTree(command, directory),
 	}).trust;
 }
 
-/** `folder` granted as an Agent's start would grant it (its repository, or itself). */
+/** As an Agent's start would grant it. */
 async function granted(folder: string): Promise<FolderTrust> {
 	const one = trust();
-	await one.check(localRuntime(), folder, ASKER, {
-		cli: "claude",
-		partial: true,
-		keepsOut: () => Promise.resolve(false),
-		env: {},
-	});
+	await one.check(localRuntime(), folder, ASKER, aTrustStart());
 	expect(await one.trustOf(localRuntime(), folder)).toMatchObject({
 		trusted: true,
 	});
@@ -212,12 +180,7 @@ describe("FolderTrust.programsCovered", () => {
 
 	it("takes a trusted folder's programs and a trusted clone's, but not an untrusted clone inside it", async () => {
 		const folderTrust = await granted(work);
-		await folderTrust.check(localRuntime(), mine, ASKER, {
-			cli: "claude",
-			partial: true,
-			keepsOut: () => Promise.resolve(false),
-			env: {},
-		});
+		await folderTrust.check(localRuntime(), mine, ASKER, aTrustStart());
 		const answers = await covered(folderTrust, work, [
 			join(work, ".venv", "bin", "python"),
 			join(work, "ruff"),
@@ -261,11 +224,8 @@ describe("FolderTrust.programsCovered", () => {
 		const elsewhere = loadTrust(
 			join(root, `trust-${String(Math.random())}.json`),
 			{
-				ask: (request) =>
-					Promise.resolve({
-						kind: "answered",
-						answers: request.items.map(() => ({ trusted: true })),
-					}), // The same top, another git directory: not the folder's repository.
+				ask: trustsAll,
+				// The same top, another git directory: not the folder's repository.
 				workTree: async (_runtime, directory) => {
 					const tree = await readWorkTree(command, directory);
 					return directory === join(work, "src") && tree.kind === "repository"
@@ -274,12 +234,7 @@ describe("FolderTrust.programsCovered", () => {
 				},
 			},
 		).trust;
-		await elsewhere.check(localRuntime(), work, ASKER, {
-			cli: "claude",
-			partial: true,
-			keepsOut: () => Promise.resolve(false),
-			env: {},
-		});
+		await elsewhere.check(localRuntime(), work, ASKER, aTrustStart());
 		expect(await covered(folderTrust, work, [program])).toEqual([undefined]);
 		expect(await covered(elsewhere, work, [program])).toEqual([
 			`リポジトリ ${work} の中にあり、そのリポジトリは信頼されていません（${TRUST}）`,
@@ -490,10 +445,13 @@ describe("FolderTrust.programsCovered", () => {
 				{ type: "bind", source: join(plain, "other"), destination: "/other" },
 			]),
 		});
-		const judge = async (toolchain: ReturnType<typeof at>) =>
+		const judge = async (
+			toolchain: ReturnType<typeof at>,
+			runtime = localRuntime(),
+		) =>
 			(
 				await folderTrust.programsCovered(
-					localRuntime(),
+					runtime,
 					work,
 					["/any/program"],
 					toolchain,
@@ -506,6 +464,13 @@ describe("FolderTrust.programsCovered", () => {
 			/そのリポジトリは信頼されていません/u,
 		);
 		expect(await judge(at("/plain/gone"))).toMatch(/判断できなかった/u);
+		// Where it really is cannot be told, which is not that it is not there.
+		const unread = Object.assign(Object.create(localRuntime()) as Runtime, {
+			realpath: () => Promise.reject(new Error("connection reset")),
+		});
+		expect(await judge(at("/usr/bin", "/plain/there"), unread)).toMatch(
+			/判断できなかった/u,
+		);
 	});
 
 	it("tells how a folder in a container stands by where the container's own links lead", async () => {
@@ -535,5 +500,36 @@ describe("FolderTrust.programsCovered", () => {
 			},
 		);
 		expect(standing).toMatchObject({ trusted: false, realFolder: other });
+	});
+
+	it("cannot tell how a folder in a container's volume stands", async () => {
+		const folderTrust = await granted(work);
+		await expect(
+			folderTrust.trustOfRoot(localRuntime(), work, "/ws/node_modules/x", {
+				runtime: {
+					names: { container: "box" },
+					realpath: (path) => Promise.resolve(path),
+					exec: () =>
+						Promise.resolve(
+							anExecResult({
+								stdout: `${"/ws/node_modules/x\u00001\u0000".repeat(3)}end\u0000`,
+							}),
+						),
+				},
+				folder: "/ws",
+				paths: pathMapFromMounts([
+					{ type: "bind", source: work, destination: "/ws" },
+					{ type: "volume", source: "nm", destination: "/ws/node_modules" },
+				]),
+			}),
+		).rejects.toThrow(/どこのものか判断できません/u);
+	});
+
+	it("reads no answer that does not say that it ended", () => {
+		const places = "/a\u00000\u0000".repeat(3);
+		expect(programPlacesFrom(`${places}end\u0000`, 1)).toHaveLength(1);
+		expect(() => programPlacesFrom(`${places}en\u0000`, 1)).toThrow(
+			/not to its end/u,
+		);
 	});
 });

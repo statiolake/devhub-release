@@ -1,31 +1,11 @@
 /**
- * Dragging a row to somewhere else in the Sidebar.
+ * Dragging a row to somewhere else in the Sidebar: which row is under the
+ * pointer, which half of it, and therefore which gap it means. Where a row may
+ * go is `model/workspaceOrder.ts`'s, for the pointer and the keyboard alike.
  *
- * **The rule about where a row may go is not here.** It is in
- * `model/workspaceOrder.ts`, which is the same rule `Alt+↑` steps through and
- * the same rule the projection applies — so a drop the pointer cannot make is a
- * step the keyboard cannot take either, and neither of them can produce an
- * order the list would silently undo. What is here is only the part that is
- * about a pointer: which row is under it, which half of that row, and therefore
- * which gap between rows it means.
- *
- * # A gap is named by the row after it
- *
- * A list of n rows has n+1 gaps, and only n of them can be named by a row. So a
- * gap is "in front of this row", and the one gap left over — the bottom of the
- * list — is `undefined`. That is the same spelling `placeWorkspace` and
- * `placeAgent` take, which is why nothing has to be translated between the
- * pointer and the model.
- *
- * # Only the rows a row may land among are targets
- *
- * Not every row is a place to drop. A worktree may move within its repository's
- * group and nowhere else; a repository moves among the other repositories,
- * carrying its worktrees; an Agent moves among the Agents of its own workspace;
- * and Scratch does not move at all. So the rows that are not siblings of what
- * is being dragged are not targets, and the Sidebar dims them — the lit part of
- * the list *is* the range, which is a thing a person can see rather than a rule
- * they have to be told.
+ * A list of n rows has n+1 gaps: a gap is "in front of this row", and the
+ * bottom of the list is `undefined`, as `placeWorkspace` and `placeAgent` take
+ * it.
  */
 
 import type { UserIntent } from "../../../model/intents";
@@ -50,12 +30,8 @@ import {
 } from "../../../model/workspaceOrder";
 
 /**
- * What is being dragged.
- *
- * A workspace row or an Agent row, which are the only two kinds of row that
- * move. Scratch is not one of them and never becomes one: it is the first row
- * by definition, not by arrangement, so every Workspace lane and every order
- * sent is over `sidebarWorkspaces(snapshot).rows`, which it is not in.
+ * Scratch never is: it is the first row by definition, not by arrangement, so
+ * it is not in `sidebarWorkspaces(snapshot).rows`.
  */
 export type DragSource =
   | { readonly kind: "workspace"; readonly id: WorkspaceId }
@@ -65,7 +41,6 @@ export type DragSource =
       readonly workspaceId: WorkspaceId;
     };
 
-/** Every row of a group, in order — a group being contiguous on screen. */
 function agentsOf(
   snapshot: AppSnapshotWire,
   workspaceId: WorkspaceId,
@@ -88,10 +63,10 @@ function agentLaneOf(
 }
 
 /**
- * The rows this one may be dropped among, in the order they are drawn.
- *
- * Itself included: it is one of its own siblings, and leaving it out would make
- * "the gap in front of the row below me" a gap that does not exist.
+ * The rows this one may be dropped among, in the order they are drawn: a
+ * worktree within its repository's group, a repository (carrying its worktrees)
+ * among the others, an Agent among its Workspace's. Itself included, or "the
+ * gap in front of the row below me" would not exist.
  */
 export function dropLane(
   snapshot: AppSnapshotWire,
@@ -105,17 +80,9 @@ export function dropLane(
   ).map((workspace) => workspace.id);
 }
 
-/** The half of a row the pointer is over. */
 export type RowHalf = "top" | "bottom";
 
-/**
- * Which gap the pointer means, given the row it is over and where in it.
- *
- * The top half of a row is the gap in front of it and the bottom half is the
- * gap behind it, which is the gap in front of the *next* row — and at the end
- * of the range there is no next row, which is the bottom gap and is
- * `undefined`. `"none"` is a row that is not a place this may be dropped.
- */
+/** `"none"` is a row that is not a place this may be dropped. */
 export function gapUnder(
   lane: readonly RowId[],
   rowId: RowId,
@@ -128,26 +95,20 @@ export function gapUnder(
 }
 
 /**
- * Which gap the pointer means over *any* row — forgiving where the group rules
- * allow it, the way a file tree or a browser's tabs are.
+ * Which gap the pointer means over *any* row, forgiving where the group rules
+ * allow it, the way a file tree or a browser's tabs are. A row that is not in
+ * the lane, but belongs to a group in it, still means a gap of the lane:
+ * - A worktree row under a repository that is moving among repositories means
+ *   the gap *after* its group. Over the last group's last worktree, the bottom
+ *   of the list, nothing else could mean "move to the end".
+ * - A repository's own row, over which one of its worktrees is dragged, is
+ *   above every gap that worktree may use: it means the first of them. So does
+ *   an Agent's own Workspace's row.
+ * - Scratch, above every other row, is the start of the list for a row that
+ *   moves among the top-level rows.
  *
- * A row of the lane is `gapUnder`. A row that is not, but belongs to a group in
- * the lane, still means a gap of that lane rather than nothing:
- *
- * - A worktree row under a repository that is moving among repositories is
- *   part of that repository's group on screen, so it means the gap *after* the
- *   group — and the last group's last worktree, which is the bottom of the
- *   list, is the end. Nothing else could have meant "move to the end" there:
- *   the visually last row was not a place to drop at all.
- * - A repository's own row, over which one of its worktrees is being dragged,
- *   is above every gap that worktree may use: it means the first of them.
- * - An Agent dragged over its own Workspace's row means the first of its
- *   Agents, symmetrically with the end.
- * - Scratch, above every other row, is the top edge: the start of the list
- *   for a row that moves among the top-level rows.
- *
- * Anything else — another group, another Workspace's Agents — is still
- * `"none"`: a group is never split and an Agent never leaves its Workspace.
+ * Anything else is `"none"`: a group is never split and an Agent never leaves
+ * its Workspace.
  */
 export function gapOver(
   snapshot: AppSnapshotWire,
@@ -162,8 +123,6 @@ export function gapOver(
     return rowId === source.workspaceId ? lane[0] : "none";
   }
   const rows = sidebarWorkspaces(snapshot).rows;
-  // Scratch, the row above every other: the top edge, for a row that moves
-  // among the top-level rows — the start of the list.
   if (rowId === snapshot.scratchWorkspaceId) {
     return lane[0] === rows[0]?.id ? lane[0] : "none";
   }
@@ -184,13 +143,10 @@ export function gapOver(
 }
 
 /**
- * Which gap a pointer at `clientY` means when it is over no row at all — the
+ * Which gap a pointer at `clientY` means when it is over no row at all (the
  * empty space under the last row, the band above the first, the rule between
- * Scratch and the workspaces — given where the lane's rows are drawn.
- *
- * A gap is in front of the first row whose middle is below the pointer, and
- * under all of them is the end: so anywhere below the list is "move to the
- * end" and anywhere above it is "move to the start", whatever the distance.
+ * Scratch and the workspaces): whatever the distance, below the list is the end
+ * and above it the start.
  */
 export function gapAtY(
   lane: readonly { readonly id: RowId; readonly rect: DOMRect }[],
@@ -212,36 +168,47 @@ export function edgeScroll(
   zone = 28,
   most = 12,
 ): number {
+  const pace = (depth: number) =>
+    Math.ceil((most * Math.min(zone, depth)) / zone);
   if (clientY < region.top + zone) {
-    const depth = Math.min(zone, region.top + zone - clientY);
-    return -Math.ceil((most * depth) / zone);
+    return -pace(region.top + zone - clientY);
   }
   if (clientY > region.bottom - zone) {
-    const depth = Math.min(zone, clientY - (region.bottom - zone));
-    return Math.ceil((most * depth) / zone);
+    return pace(clientY - (region.bottom - zone));
   }
   return 0;
 }
 
-/** Which half of a row a pointer at `clientY` is in. */
 export function halfOf(rect: DOMRect, clientY: number): RowHalf {
   return clientY < rect.top + rect.height / 2 ? "top" : "bottom";
 }
 
+type Reordering = Extract<
+  UserIntent,
+  { kind: "reorder_workspaces" | "reorder_agents" }
+>;
+
+const agentsReordered = (
+  workspaceId: WorkspaceId,
+  order: ReturnType<typeof placeAgent>,
+): Reordering | undefined =>
+  order === undefined
+    ? undefined
+    : { kind: "reorder_agents", workspaceId, order };
+const workspacesReordered = (
+  order: ReturnType<typeof placeWorkspace>,
+): Reordering | undefined =>
+  order === undefined ? undefined : { kind: "reorder_workspaces", order };
+
 /**
- * The intent a drop comes to, or nothing when it comes to nothing.
- *
- * Nothing is a real answer, and the ordinary one: a row let go in the gap it
- * was already in has not moved, and raising an intent for it would put a
- * revision on the wire for a gesture that changed the list not at all.
+ * Nothing for a row let go in the gap it was already in: an intent would put a
+ * revision on the wire for a gesture that changed nothing.
  */
 export function dropIntent(
   snapshot: AppSnapshotWire,
   source: DragSource,
   before: RowId | undefined,
-):
-  | Extract<UserIntent, { type: "reorder_workspaces" | "reorder_agents" }>
-  | undefined {
+): Reordering | undefined {
   if (source.kind === "agent") {
     const order = placeAgent(
       agentsOf(snapshot, source.workspaceId),
@@ -249,13 +216,7 @@ export function dropIntent(
       source.id,
       before,
     );
-    return order === undefined
-      ? undefined
-      : {
-          type: "reorder_agents",
-          workspaceId: source.workspaceId,
-          order,
-        };
+    return agentsReordered(source.workspaceId, order);
   }
   const order = placeWorkspace(
     sidebarWorkspaces(snapshot).rows,
@@ -263,18 +224,12 @@ export function dropIntent(
     source.id,
     before,
   );
-  return order === undefined
-    ? undefined
-    : { type: "reorder_workspaces", order };
+  return workspacesReordered(order);
 }
 
 /**
- * A row from the id the tree walks it by (`treeItem.ts`).
- *
- * The Sidebar's roving tab stop already identifies a row this way, and reusing
- * it is what lets `Alt+↑` act on the row the keyboard is *on* rather than on
- * the row that happens to be selected — which in a tree a person is walking are
- * two different rows.
+ * A row from the id the tree walks it by (`treeItem.ts`), so that `Alt+↑` acts
+ * on the row the keyboard is *on* rather than on the one that is selected.
  */
 export function sourceOfTreeItem(
   snapshot: AppSnapshotWire,
@@ -291,20 +246,14 @@ export function sourceOfTreeItem(
 }
 
 /**
- * One step up or down, as the intent it comes to.
- *
- * The keyboard's whole half of rearranging, and it is the drop rule with the
- * gap chosen for it: `moveWorkspace` and `moveAgent` are `placeWorkspace` and
- * `placeAgent` aimed at the neighbouring gap, so a step the pointer could not
- * have made is a step this cannot make either. Nothing at the ends of the
- * range, which is a no-op and not a wrap — one keystroke that jumped the length
- * of the Sidebar would be a keystroke nobody could aim.
+ * One step up or down, as the intent it comes to. Nothing at the ends of the
+ * range.
  */
 export function moveIntent(
   snapshot: AppSnapshotWire,
   source: DragSource,
   direction: MoveDirection,
-): ReturnType<typeof dropIntent> {
+): Reordering | undefined {
   if (source.kind === "agent") {
     const order = moveAgent(
       agentsOf(snapshot, source.workspaceId),
@@ -312,9 +261,7 @@ export function moveIntent(
       source.id,
       direction,
     );
-    return order === undefined
-      ? undefined
-      : { type: "reorder_agents", workspaceId: source.workspaceId, order };
+    return agentsReordered(source.workspaceId, order);
   }
   const order = moveWorkspace(
     sidebarWorkspaces(snapshot).rows,
@@ -322,7 +269,5 @@ export function moveIntent(
     source.id,
     direction,
   );
-  return order === undefined
-    ? undefined
-    : { type: "reorder_workspaces", order };
+  return workspacesReordered(order);
 }

@@ -25,6 +25,9 @@ export const FOUND_IN = "検出場所";
 // (`hiddenValues`).
 const TARGET = "接続先";
 const HEADERS = "ヘッダー";
+/** Trusting a folder and all below it. */
+export const TRUST_BELOW = "フォルダ以下をすべて信頼";
+
 const RUNS = "実行";
 const FOLDER = "フォルダ";
 const ENVIRONMENT = "環境";

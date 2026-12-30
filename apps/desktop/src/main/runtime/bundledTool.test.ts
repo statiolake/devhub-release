@@ -1,19 +1,15 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { BundledToolDelivery } from "./bundledTool.js";
 import { sha256Hex } from "../../model/sha256.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("the devhub command delivered from inside the app", () => {
 	let root: string;
 	beforeEach(async () => {
-		root = await mkdtemp(join(tmpdir(), "devhub-bundled-"));
+		root = makeTempDir("devhub-bundled-");
 	});
-	afterEach(async () => {
-		await rm(root, { recursive: true, force: true });
-	});
-
 	async function build(binaries: Record<string, string>, sums = binaries) {
 		for (const [platform, text] of Object.entries(binaries)) {
 			await mkdir(join(root, platform), { recursive: true });

@@ -9,7 +9,7 @@
 
 let down = false;
 
-/** Hears the button from here on, for the file about to run. */
+/** For the file about to run. */
 export function followMouse(): void {
   down = false;
   window.addEventListener("mousedown", () => (down = true), true);
@@ -17,7 +17,7 @@ export function followMouse(): void {
     window.addEventListener(up, () => (down = false), true);
 }
 
-/** Lets go of the button the test before left down: React hears it on a root of its own. */
+/** React hears it on a root of its own. */
 export async function releaseMouse(): Promise<void> {
   if (!down) return;
   const { createRoot } = await import("react-dom/client");

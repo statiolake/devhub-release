@@ -1,24 +1,16 @@
 /**
  * What `/usr/bin/security` says, by how it ends and by what it prints of a
- * value (`valueIn`).
+ * value (`docs/secrets.md`, "What the Keychain does not tell").
  *
- * A command of it ends with the Keychain's own status, an `OSStatus`, of which
- * a process's exit code keeps the low byte. That is so by its source (`main`
- * returns what the command did: `SecurityTool/macOS/security.c` in Apple's
- * open-source `Security`), and not said by its man page. The statuses, and
- * what each means, are the `errSec…` of `SecBase.h`; `security error -25300`
- * prints what one means.
- *
- * One of them is an answer: there is no such item. With any other the item may
- * well be there, and is never said to be missing: the Keychain is locked, the
- * person cancelled what it asked, it refused, or `security` did not run.
+ * One of its statuses is an answer: there is no such item. With any other the
+ * item may well be there, and is never said to be missing.
  */
 
 import { exitCodeWords } from "../../model/endedWords.js";
 import { programSaid } from "../../model/programSaid.js";
 import { utf8Of } from "../../model/utf8.js";
 
-/** The exit code a command that came to `status` ends with. */
+/** A process's exit code keeps the low byte. */
 const exitOf = (status: number): number => status & 0xff;
 
 /** `errSecItemNotFound`: 44. */
@@ -46,7 +38,6 @@ const UNSAID: ReadonlyMap<number, string> = new Map([
 	],
 ]);
 
-/** How a run of `security` ended. */
 export interface SecurityEnd {
 	readonly code: number;
 	/** What it printed as errors, a value among them: for `whyRefused` and `valueIn` alone. */
@@ -67,8 +58,8 @@ function saidBy(stderr: string): readonly string[] {
 }
 
 /**
- * Whether it ended with there being no such item. A search that could not be
- * begun ends with the same code: only its line tells it apart.
+ * A search that could not be begun ends with the same code: only its line tells
+ * it apart.
  */
 export function isNotThere(end: SecurityEnd): boolean {
 	return (
@@ -98,8 +89,7 @@ export function whyRefused(end: SecurityEnd): string {
  * `keychain_utilities.c`): `password: "<text>"` for one of printable ASCII with
  * no backslash, nothing after the colon for an empty one, and for any other
  * `password: 0x<hex>`, what of it is ASCII after that. Which it is, the form
- * says, never the look of the value; `-w` prints the hex alone, as it prints a
- * value that is those digits. What cannot be read by this is a `problem`.
+ * says, never the look of the value.
  */
 export function valueIn(
 	stderr: string,

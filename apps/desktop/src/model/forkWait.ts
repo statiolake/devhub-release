@@ -1,29 +1,25 @@
 /**
- * A fork of the main leader's session, as it is told outside the pool that
- * runs it (`ForkPool`), and what a delivery waiting for its leader turn waits
- * for, in words: in English where `orchestrator forks` prints it, in Japanese
- * to the person, on its line among the main leader's background tasks.
+ * A fork of the main leader's session, as it is told outside the pool that runs
+ * it (`ForkPool`), and what its delivery waits for, in words: in English where
+ * `orchestrator forks` prints it, in Japanese to the person, on its line among
+ * the main leader's background tasks.
  */
 
-import type { TaskId } from "./orchestrationIds.js";
+import type { AgentId, TaskId } from "./ids.js";
 import { clockTime } from "./clockTime.js";
-import type { AgentId } from "./ids.js";
 import type { Reason } from "./refusal.js";
 
-/** The key of the `n`th delivery the pool took: `fork-12`. */
+/** The key of the `n`th delivery the pool took. */
 export const forkKey = (n: number): string => `fork-${String(n)}`;
 
-/** Whether `key` is one `forkKey` makes. */
 export const isForkKey = (key: string): boolean => /^fork-\d+$/u.test(key);
 
 export interface ForkedDelivery {
-  /** `fork-N`, N its place in the order they came: what `routeOrchestratorFork` names it by. */
+  /** What `routeOrchestratorFork` names it by. */
   readonly key: string;
   /** 「!12 の対応」. */
   readonly label: string;
-  /** The tasks it is about. */
-  readonly tasks: readonly TaskId[];
-  /** When DevHub took it. */
+  readonly taskIds: readonly TaskId[];
   readonly queuedAt: number;
   /** The person's own words: dropped only when they confirm it. */
   readonly person?: boolean;
@@ -32,8 +28,8 @@ export interface ForkedDelivery {
 }
 
 export interface QueuedFork extends ForkedDelivery {
-  readonly state: "queued";
-  /** Why it does not start now (the pump's own reason). */
+  readonly kind: "queued";
+  /** Why it does not start now. */
   readonly held: ForkWait;
 }
 
@@ -41,42 +37,43 @@ interface StartedFork extends ForkedDelivery {
   readonly startedAt: number;
 }
 
-/** Its agent is being started. */
 export interface StartingFork extends StartedFork {
-  readonly state: "starting";
+  readonly kind: "starting";
 }
 
 export interface WorkingFork extends StartedFork {
-  readonly state: "working";
-  /** Its agent: its transcript is shown in the leader's conversation. The leader itself, for one it carries. */
+  readonly kind: "working";
+  /**
+   * Its transcript is shown in the leader's conversation. The leader itself,
+   * for one it carries.
+   */
   readonly agentId: AgentId;
   /** The tool it runs or the last line it wrote. */
   readonly activity?: string;
 }
 
-/** Its turn failed, and its delivery is held for the person: to give to the leader, or to drop. */
+/** Its delivery is held for the person: to give to the leader, or to drop. */
 export interface FailedFork extends StartedFork {
-  readonly state: "failed";
-  /** Its agent, when one had started: its transcript says why. */
+  readonly kind: "failed";
+  /** Where one had started: its transcript says why. */
   readonly agentId?: AgentId;
   readonly endedAt: number;
   readonly failure: Reason;
 }
 
 /**
- * A fork DevHub made of the orchestrator's session for one delivery
- * (`main/orchestrator/forks.ts`). Made anew from the pool at each reading and
- * never kept: the pool alone says how a fork stands. One that is done, or
- * whose delivery went to the leader or was dropped, is not told any more.
+ * Made for one delivery (`main/orchestrator/forks.ts`). Told anew from the pool
+ * at each reading and never kept: the pool alone says how a fork stands. One
+ * that is done, or whose delivery went to the leader or was dropped, is not
+ * told any more.
  */
 export type Fork = QueuedFork | StartingFork | WorkingFork | FailedFork;
 
-/** `fork`'s agent, while it has one. */
 export const agentOfFork = (fork: Fork): AgentId | undefined =>
   "agentId" in fork ? fork.agentId : undefined;
 
 export type ForkWait =
-  /** No profile can run a leader before `until` (ms since the epoch). */
+  /** Ms since the epoch. */
   | { readonly kind: "no_profile"; readonly until: number }
   /** The Orchestrator's mode is off, and it goes only while it is on. */
   | { readonly kind: "mode_off" }
@@ -97,7 +94,6 @@ export type ForkWait =
   | { readonly kind: "prompt_cache" }
   /** The main leader's init turn, whose session it is forked from. */
   | { readonly kind: "leader_init" }
-  /** Nothing: it starts now. */
   | { readonly kind: "starting" };
 
 export function forkWaitEnglish(wait: ForkWait): string {
@@ -124,7 +120,7 @@ export function forkWaitEnglish(wait: ForkWait): string {
 /** What a turn or a task waits for while the network is away. */
 export const NETWORK_WAITED_FOR = "ネットワーク待ち";
 
-/** Under its line. `now`: ms since the epoch (`clockTime`). */
+/** What is said under its line. `now`: ms since the epoch. */
 export function forkWaitSaid(wait: ForkWait, now: number): string {
   switch (wait.kind) {
     case "no_profile":

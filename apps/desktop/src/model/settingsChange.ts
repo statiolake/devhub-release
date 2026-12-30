@@ -4,8 +4,8 @@
  * made to the settings as they are by then (`withEdits`): main does, for the
  * file, and the Settings window, for what it draws until main has answered.
  *
- * An entry of a list is known by what it is (`entryNames`), never by its
- * place: what somebody else added above it does not make it another one.
+ * An entry of a list is known by what it is (`entryNames`), never by its place:
+ * what somebody else added above it does not make it another one.
  */
 
 import { isRecord, keysInOrder } from "./record.js";
@@ -14,45 +14,43 @@ import { ConfigError } from "./configError.js";
 import type { ResetRows } from "./settingsReset.js";
 import { entryName, type TomlPath } from "./tomlPath.js";
 
-/** A step to an entry of a list, by its name there (`entryNames`). */
 export interface EntryStep {
   readonly entry: string;
 }
 
-/** Where a change is: the keys, and the entries of lists, down to it. */
 export type SettingsPath = readonly (string | EntryStep)[];
 
-/** One thing changed at a place. */
 export type SettingsEdit =
-  /** The key, or the entry, there is `value`. */
   | { readonly kind: "set"; readonly at: SettingsPath; readonly value: unknown }
-  /** The key, or the entry, there goes. */
   | { readonly kind: "remove"; readonly at: SettingsPath }
-  /** The list there has `value` too, before its entry `before`; last, without one. */
+  /** Before the list's entry `before`; last, without one. */
   | {
       readonly kind: "add";
       readonly at: SettingsPath;
       readonly value: unknown;
       readonly before?: string;
     }
-  /** The entry there is before the entry `before` of its list; last, without one. */
+  /** Before the entry `before` of its list; last, without one. */
   | {
       readonly kind: "move";
       readonly at: SettingsPath;
       readonly before?: string;
     };
 
-/** One change of the Settings window: taken whole, or refused whole. */
+/** Taken whole, or refused whole. */
 export type SettingsChange =
   | { readonly kind: "edit"; readonly edits: readonly SettingsEdit[] }
-  /** The settings of these rows are DevHub's defaults again (`settingsReset.ts`). */
+  /**
+   * The settings of these rows are DevHub's defaults again
+   * (`settingsReset.ts`).
+   */
   | { readonly kind: "reset"; readonly rows: ResetRows }
   /** The entry DevHub runs without, of the problem at this path, goes from the file. */
   | { readonly kind: "deleteLeftOut"; readonly path: TomlPath }
   /** The value in force is written in place of the one there that cannot be read. */
   | { readonly kind: "writeInForce"; readonly path: TomlPath };
 
-/** What is at `P` in a `T`; `never`: `P` is no place of it. */
+/** `never`: `P` is no place of a `T`. */
 type ValueAt<T, P extends readonly string[]> = P extends readonly [
   infer K extends string,
   ...infer R extends readonly string[],
@@ -62,7 +60,6 @@ type ValueAt<T, P extends readonly string[]> = P extends readonly [
     : never
   : T;
 
-/** The key at `at` is `value`; undefined: it is unset. */
 export function setTo<const P extends readonly string[]>(
   at: P,
   value: ValueAt<Config, P>,
@@ -77,19 +74,19 @@ export function putAt(at: SettingsPath, value: unknown): SettingsEdit {
     : { kind: "set", at, value };
 }
 
-/** What `one` says, whatever the order of its keys. */
+/** Whatever the order of its keys. */
 function saying(one: unknown): string {
   return JSON.stringify(one, keysInOrder);
 }
 
-/** The name of one entry of a list: the text it is, its own name (`entryName`), or all it says. */
 function listEntryName(one: unknown): string {
   return typeof one === "string" ? one : (entryName(one) ?? saying(one));
 }
 
 /**
- * The name of each entry of `list`, in order. Of entries that are the same
- * (two arguments), the second is the second of that name.
+ * The name of each entry of `list`: the text it is, its own name (`entryName`),
+ * or all it says. Of entries that are the same (two arguments), the second is
+ * the second of that name.
  */
 export function entryNames(list: readonly unknown[]): readonly string[] {
   const seen = new Map<string, number>();
@@ -101,7 +98,6 @@ export function entryNames(list: readonly unknown[]): readonly string[] {
   });
 }
 
-/** What makes the list `before`, which is at `at`, the list `after`. */
 export function listEdits(
   at: SettingsPath,
   before: readonly unknown[],
@@ -140,9 +136,8 @@ export function listEdits(
 }
 
 /**
- * What makes the table `before`, which is at `at`, the table `after`: each key
- * that differs. A table of names in it is one value where they come in another
- * order (a name given another keeps its place).
+ * Each key that differs. A table of names in it is one value where they come in
+ * another order (a name given another keeps its place).
  */
 export function keyEdits(
   at: SettingsPath,
@@ -173,7 +168,7 @@ export function keyEdits(
   });
 }
 
-/** `config` with each of `edits` made to it, in order; throws where one is of a thing that is not there. */
+/** Throws where an edit is of a thing that is not there. */
 export function withEdits(
   config: Config,
   edits: readonly SettingsEdit[],
@@ -233,7 +228,6 @@ function placed(
   return [...list.slice(0, at), one, ...list.slice(at)];
 }
 
-/** The names on the way to what `edit` changes: a table's keys, an entry's own name. */
 const stepNames = ({ at }: SettingsEdit): string[] =>
   at.map((step) => (typeof step === "string" ? step : step.entry));
 

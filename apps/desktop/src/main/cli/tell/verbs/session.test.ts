@@ -1,7 +1,3 @@
-/**
- * `devhub --tell session list|meta`, and a listed session resumed.
- */
-
 import type { PastSession } from "../../../../model/pastSession.js";
 import { aWorkspaceId, anAgentId } from "../../../../model/ids.testKit.js";
 import { workspaceRoot } from "../../../../model/location.js";
@@ -31,10 +27,20 @@ describe("session list and agent resume", () => {
 		const { service, ports } = withSessions();
 		const answer = await viaSocket(
 			service,
-			["session", "list", "--workspace", "w1", "--limit", "3"],
+			[
+				"session",
+				"list",
+				"--workspace",
+				"f0000000-0000-4000-8000-000000000001",
+				"--limit",
+				"3",
+			],
 			coordinator,
 		);
-		expect(ports.calls).toEqual(["sessions w1 claude", "sessions w1 codex"]);
+		expect(ports.calls).toEqual([
+			"sessions f0000000-0000-4000-8000-000000000001 claude",
+			"sessions f0000000-0000-4000-8000-000000000001 codex",
+		]);
 		expect(answer.message.split("\n")).toEqual([
 			'x1dd-0001  codex  1 時間前  "Refactor the store"',
 			'c1aa-0001  claude  2 時間前  "Fix the login timeout"  branch 12-fix',
@@ -42,7 +48,7 @@ describe("session list and agent resume", () => {
 			"(ほかに 1 件: --limit)",
 		]);
 		expect(answer.data).toMatchObject({
-			workspaceId: "w1",
+			workspaceId: "f0000000-0000-4000-8000-000000000001",
 			more: 1,
 			sessions: [
 				{ id: "x1dd-0001", profile: "codex", resumable: true },
@@ -61,14 +67,18 @@ describe("session list and agent resume", () => {
 		const { service, ports } = withSessions();
 		ports.past.set("codex", new Error("codex is not installed"));
 		const answer = await viaSocket(service, ["session", "list"], self);
-		expect(ports.calls[0]).toBe("sessions w1 claude");
+		expect(ports.calls[0]).toBe(
+			"sessions f0000000-0000-4000-8000-000000000001 claude",
+		);
 		expect(answer.message).toContain(
 			"(codex のセッションを読めませんでした: codex is not installed)",
 		);
 		expect(answer.message).toContain('"Elsewhere"  in /tmp/other  not open');
 		ports.calls = [];
 		await viaSocket(service, ["session", "list", "--profile", "claude"], self);
-		expect(ports.calls).toEqual(["sessions w1 claude"]);
+		expect(ports.calls).toEqual([
+			"sessions f0000000-0000-4000-8000-000000000001 claude",
+		]);
 		await expect(
 			viaSocket(service, ["session", "list", "--profile", "nope"], self),
 		).rejects.toThrow(/「nope」というエージェントプロファイルはありません/);
@@ -83,7 +93,7 @@ describe("session list and agent resume", () => {
 		const { service, ports } = withSessions();
 		const unknown = {
 			machine: THIS_MACHINE,
-			agentId: anAgentId("ffff9999-0000"),
+			agentId: anAgentId("ffff9999-0000-4000-8000-000000000000"),
 			workspaceId: undefined,
 		};
 		await expect(
@@ -97,20 +107,30 @@ describe("session list and agent resume", () => {
 			["session", "list", "--workspace", "scratch", "--profile", "claude"],
 			unknown,
 		);
-		expect(ports.calls).toEqual(["sessions scratch-id claude"]);
+		expect(ports.calls).toEqual([
+			"sessions f0000000-0000-4000-8000-00000000005c claude",
+		]);
 	});
 
 	it("resumes one in a new GUI agent, the picker's way, by id or a prefix", async () => {
 		const { service, ports } = withSessions();
 		const answer = await viaSocket(
 			service,
-			["agent", "resume", "c2bb", "--workspace", "w1", "--name", "API again"],
+			[
+				"agent",
+				"resume",
+				"c2bb",
+				"--workspace",
+				"f0000000-0000-4000-8000-000000000001",
+				"--name",
+				"API again",
+			],
 			coordinator,
 		);
 		expect(ports.calls).toEqual([
-			"sessions w1 claude",
-			"sessions w1 codex",
-			"resume w1 claude c2bb-0002",
+			"sessions f0000000-0000-4000-8000-000000000001 claude",
+			"sessions f0000000-0000-4000-8000-000000000001 codex",
+			"resume f0000000-0000-4000-8000-000000000001 claude c2bb-0002",
 			"rename resumed-agent API again",
 		]);
 		expect(answer.message).toBe(
@@ -118,10 +138,11 @@ describe("session list and agent resume", () => {
 		);
 		ports.calls = [];
 		await viaSocket(service, ["agent", "resume", "x1dd-0001"], self);
-		expect(ports.calls.at(-1)).toBe("resume w1 codex x1dd-0001");
+		expect(ports.calls.at(-1)).toBe(
+			"resume f0000000-0000-4000-8000-000000000001 codex x1dd-0001",
+		);
 	});
 
-	/** PAST with metadata kept for two stopped sessions and a running one. */
 	function withMeta() {
 		const made = withSessions();
 		const [login, api, elsewhere] = PAST["claude"]!;
@@ -191,11 +212,17 @@ describe("session list and agent resume", () => {
 		const { service, ports } = withMeta();
 		const answer = await viaSocket(
 			service,
-			["agent", "resume", "c2bb", "--workspace", "w1"],
+			[
+				"agent",
+				"resume",
+				"c2bb",
+				"--workspace",
+				"f0000000-0000-4000-8000-000000000001",
+			],
 			coordinator,
 		);
 		expect(ports.calls.slice(2)).toEqual([
-			"resume w1 claude c2bb-0002",
+			"resume f0000000-0000-4000-8000-000000000001 claude c2bb-0002",
 			"rename resumed-agent API",
 			"meta resumed-agent parent orch-1",
 		]);
@@ -206,6 +233,51 @@ describe("session list and agent resume", () => {
 			name: "API",
 			meta: { parent: "orch-1" },
 		});
+	});
+
+	it("gives an agent that goes on with a session of DevHub's own its pairs without the mark", async () => {
+		const { service, ports } = withMeta();
+		const [first, ...others] = ports.past.get("claude") as PastSession[];
+		ports.past.set("claude", [
+			{ ...first!, meta: { purpose: "delivery", parent: "orch-1" } },
+			...others,
+		]);
+		const answer = await viaSocket(
+			service,
+			[
+				"agent",
+				"resume",
+				first!.id,
+				"--workspace",
+				"f0000000-0000-4000-8000-000000000001",
+			],
+			coordinator,
+		);
+		expect(ports.calls.filter((call) => call.startsWith("meta "))).toEqual([
+			"meta resumed-agent parent orch-1",
+		]);
+		expect(answer.data).toMatchObject({ meta: { parent: "orch-1" } });
+		expect(answer.message).not.toContain("purpose");
+	});
+
+	it("lets nobody write or take off a pair of DevHub's own", async () => {
+		const { service, ports } = withMeta();
+		for (const key of ["parent", "purpose"])
+			for (const words of [
+				["set", key, "delivery"],
+				["unset", key],
+			])
+				await expect(
+					viaSocket(service, ["session", "meta", "c1aa", ...words], self),
+				).rejects.toThrow(new RegExp(`^${key} は.*DevHub だけが付ける`, "u"));
+		await expect(
+			viaSocket(service, ["session", "meta", "c1aa", "unset", "purpose"], self),
+		).rejects.toThrow(
+			"devhub --tell agent resume c1aa-0001 --workspace f0000000-0000-4000-8000-000000000001 --profile claude で",
+		);
+		expect(
+			ports.calls.filter((call) => call.startsWith("session-meta")),
+		).toEqual([]);
 	});
 
 	it("edits a stopped session's metadata, checked as an agent's is", async () => {
@@ -240,7 +312,6 @@ describe("session list and agent resume", () => {
 			session: "c1aa-0001",
 			meta: { parent: "orch-1", issue: "12" },
 		});
-		// The item linkage is set by hand only as an item URL.
 		await expect(
 			viaSocket(
 				service,
@@ -308,7 +379,7 @@ describe("session list and agent resume", () => {
 });
 
 describe("session list and agent resume beyond the caller's workspace", () => {
-	/** w1 at /src/app, w2 at /src/api; sessions of other folders besides. */
+	/** f0000000-0000-4000-8000-000000000001 at /src/app, f0000000-0000-4000-8000-000000000002 at /src/api; sessions of other folders besides. */
 	function withFolders() {
 		const made = setup();
 		made.advance(10 * 3_600_000);
@@ -316,7 +387,7 @@ describe("session list and agent resume beyond the caller's workspace", () => {
 		made.ports.spaces = [
 			...made.ports.spaces,
 			workspace({
-				id: aWorkspaceId("w2"),
+				id: aWorkspaceId("f0000000-0000-4000-8000-000000000002"),
 				name: "api",
 				root: workspaceRoot("/src/api"),
 				selected: false,
@@ -369,11 +440,22 @@ describe("session list and agent resume beyond the caller's workspace", () => {
 		const { service, ports } = withFolders();
 		const other = await viaSocket(
 			service,
-			["session", "list", "--workspace", "w2"],
+			[
+				"session",
+				"list",
+				"--workspace",
+				"f0000000-0000-4000-8000-000000000002",
+			],
 			self,
 		);
-		expect(ports.calls).toEqual(["sessions w2 claude", "sessions w2 codex"]);
-		expect(other.data).toMatchObject({ scope: "workspace", workspaceId: "w2" });
+		expect(ports.calls).toEqual([
+			"sessions f0000000-0000-4000-8000-000000000002 claude",
+			"sessions f0000000-0000-4000-8000-000000000002 codex",
+		]);
+		expect(other.data).toMatchObject({
+			scope: "workspace",
+			workspaceId: "f0000000-0000-4000-8000-000000000002",
+		});
 
 		ports.calls = [];
 		const folder = await viaSocket(
@@ -396,14 +478,15 @@ describe("session list and agent resume beyond the caller's workspace", () => {
 				{ id: "c4dd-0004", folder: "/src/tools", openWorkspaceId: null },
 			],
 		});
-		// An open folder is its workspace's listing.
 		ports.calls = [];
 		await viaSocket(
 			service,
 			["session", "list", "--workspace", "/src/api"],
 			self,
 		);
-		expect(ports.calls[0]).toBe("sessions w2 claude");
+		expect(ports.calls[0]).toBe(
+			"sessions f0000000-0000-4000-8000-000000000002 claude",
+		);
 
 		ports.calls = [];
 		const all = await viaSocket(service, ["session", "list", "--all"], self);
@@ -412,18 +495,25 @@ describe("session list and agent resume beyond the caller's workspace", () => {
 			"sessions-in everywhere local:/src/app codex",
 		]);
 		expect(all.message.split("\n")).toEqual([
-			'c1aa-0001  claude  2 時間前  "Fix the login timeout"  branch 12-fix  in /src/app  open as w1',
+			'c1aa-0001  claude  2 時間前  "Fix the login timeout"  branch 12-fix  in /src/app  open as f0000000-0000-4000-8000-000000000001',
 			'c4dd-0004  claude  3 時間前  "Tidy the tools"  branch main  in /src/tools  not open  parent=orch-1',
-			'c5ee-0005  claude  4 時間前  "Rate limits"  branch main  in /src/api  open as w2  parent=orch-1',
+			'c5ee-0005  claude  4 時間前  "Rate limits"  branch main  in /src/api  open as f0000000-0000-4000-8000-000000000002  parent=orch-1',
 			'c6ff-0006  claude  6 時間前  "Old worktree"  branch 14-retry  in /src/api_14-retry  not open',
 		]);
 		expect(all.data).toMatchObject({
 			scope: "all",
 			workspaceId: null,
 			sessions: [
-				{ id: "c1aa-0001", openWorkspaceId: "w1" },
+				{
+					id: "c1aa-0001",
+					openWorkspaceId: "f0000000-0000-4000-8000-000000000001",
+				},
 				{ id: "c4dd-0004", openWorkspaceId: null },
-				{ id: "c5ee-0005", folder: "/src/api", openWorkspaceId: "w2" },
+				{
+					id: "c5ee-0005",
+					folder: "/src/api",
+					openWorkspaceId: "f0000000-0000-4000-8000-000000000002",
+				},
 				{ id: "c6ff-0006", folder: "/src/api_14-retry" },
 			],
 		});
@@ -452,7 +542,13 @@ describe("session list and agent resume beyond the caller's workspace", () => {
 			),
 		).rejects.toThrow(/\/src\/nowhere はこのマシンにありません/);
 		expect(
-			parseTellArguments(["session", "list", "--all", "--workspace", "w1"]),
+			parseTellArguments([
+				"session",
+				"list",
+				"--all",
+				"--workspace",
+				"f0000000-0000-4000-8000-000000000001",
+			]),
 		).toMatchObject({ kind: "invalid", message: /give one/ });
 		expect(parseTellArguments(["session", "list", "--all"])).toMatchObject({
 			kind: "tell",
@@ -479,9 +575,9 @@ describe("session list and agent resume beyond the caller's workspace", () => {
 			self,
 		);
 		expect(ports.calls).toEqual([
-			"sessions w1 claude",
+			"sessions f0000000-0000-4000-8000-000000000001 claude",
 			"sessions-in everywhere local:/src/app claude",
-			"resume w2 claude c5ee-0005",
+			"resume f0000000-0000-4000-8000-000000000002 claude c5ee-0005",
 			"meta resumed-agent parent orch-1",
 		]);
 		expect(answer.message).toContain(
@@ -499,8 +595,8 @@ describe("session list and agent resume beyond the caller's workspace", () => {
 			coordinator,
 		);
 		expect(ports.calls).toEqual([
-			"sessions scratch-id claude",
-			"sessions scratch-id codex",
+			"sessions f0000000-0000-4000-8000-00000000005c claude",
+			"sessions f0000000-0000-4000-8000-00000000005c codex",
 			"sessions-in everywhere local:/scratch/today claude",
 			"sessions-in everywhere local:/scratch/today codex",
 			"resume-in local:/src/tools claude c4dd-0004",
@@ -513,13 +609,11 @@ describe("session list and agent resume beyond the caller's workspace", () => {
 			name: "tools",
 			meta: { parent: "orch-1" },
 		});
-		// Opened in the Sidebar, unselected; nothing else moved.
 		expect(ports.spaces.map((one) => [one.id, one.selected])).toEqual([
 			...before,
 			["opened-3", false],
 		]);
 		expect(ports.calls.some((call) => call.startsWith("focus"))).toBe(false);
-		// --workspace <path> looks there directly.
 		ports.calls = [];
 		ports.spaces = ports.spaces.filter((one) => one.id !== "opened-3");
 		await viaSocket(
@@ -545,7 +639,7 @@ describe("session list and agent resume beyond the caller's workspace", () => {
 			"resume-in local:/src/api claude c6ff-0006 worktree /src/api_14-retry (gone)",
 		);
 		expect(answer.message).toContain("/src/api_14-retry で");
-		// A listing told about the clone places it itself: resumed from there.
+		// A listing told about the clone places it itself.
 		ports.calls = [];
 		ports.pastIn.set("here /src/tools claude", [
 			{
@@ -566,8 +660,7 @@ describe("session list and agent resume beyond the caller's workspace", () => {
 		expect(ports.calls).toContain(
 			"resume-in local:/src/tools claude c7aa-0007 worktree /src/tools_15-x (gone)",
 		);
-		// No branch recorded: made again all the same, on a branch cut anew
-		// (named after its folder, `sessionWorktree.ts`).
+		// No branch recorded (`sessionWorktree.ts`).
 		ports.pastIn.set("everywhere /src/app claude", [
 			{
 				...PAST["claude"]![0]!,
@@ -587,52 +680,36 @@ describe("session list and agent resume beyond the caller's workspace", () => {
 		);
 	});
 
+	const GONE_WORKTREES = {
+		id: sessionId("c9cc-0009"),
+		title: "Which clone",
+		updatedAt: 1,
+		cwd: "/src/my_app_17-z",
+		branch: "17-z",
+		resumableHere: false,
+	};
+	const RESUME_IT = ["agent", "resume", "c9cc", "--profile", "claude"];
+
 	it("refuses a target more than one clone could take, naming them, and resumes with --workspace", async () => {
 		const { service, ports } = withFolders();
 		// /src/my and /src/my_app both name /src/my_app_17-z as a worktree of theirs.
 		ports.paths.set("/src/my", "directory");
 		ports.paths.set("/src/my_app", "directory");
-		ports.pastIn.set("everywhere /src/app claude", [
-			{
-				id: sessionId("c9cc-0009"),
-				title: "Which clone",
-				updatedAt: 1,
-				cwd: "/src/my_app_17-z",
-				branch: "17-z",
-				resumableHere: false,
-			},
-		]);
-		const refused = viaSocket(
-			service,
-			["agent", "resume", "c9cc", "--profile", "claude"],
-			self,
-		);
+		ports.pastIn.set("everywhere /src/app claude", [GONE_WORKTREES]);
+		const refused = viaSocket(service, RESUME_IT, self);
 		await expect(refused).rejects.toThrow(
 			"--workspace を付けてください: セッション c9cc-0009 が動いた /src/my_app_17-z はもうなく、チェックアウトし直せるクローンが複数あります:\n  --workspace /src/my\n  --workspace /src/my_app",
 		);
 		expect(ports.calls.filter((call) => call.startsWith("resume"))).toEqual([]);
 		ports.pastIn.set("here /src/my_app claude", [
 			{
-				id: sessionId("c9cc-0009"),
-				title: "Which clone",
-				updatedAt: 1,
-				cwd: "/src/my_app_17-z",
-				branch: "17-z",
-				resumableHere: false,
+				...GONE_WORKTREES,
 				worktree: { path: "/src/my_app_17-z", branch: "17-z", present: false },
 			},
 		]);
 		await viaSocket(
 			service,
-			[
-				"agent",
-				"resume",
-				"c9cc",
-				"--workspace",
-				"/src/my_app",
-				"--profile",
-				"claude",
-			],
+			[...RESUME_IT, "--workspace", "/src/my_app"],
 			self,
 		);
 		expect(ports.calls.at(-1)).toBe(
@@ -644,36 +721,14 @@ describe("session list and agent resume beyond the caller's workspace", () => {
 		const { service, ports } = withFolders();
 		ports.paths.set("/src/my", "directory");
 		ports.paths.set("/src/my_app", "directory");
-		// Removed outside DevHub: the clone's listing does not have it, the
-		// listing of every folder does.
-		ports.pastIn.set("everywhere /src/app claude", [
-			{
-				id: sessionId("c9cc-0009"),
-				title: "Which clone",
-				updatedAt: 1,
-				cwd: "/src/my_app_17-z",
-				branch: "17-z",
-				resumableHere: false,
-			},
-		]);
-		await expect(
-			viaSocket(
-				service,
-				["agent", "resume", "c9cc", "--profile", "claude"],
-				self,
-			),
-		).rejects.toThrow(/--workspace を付けてください/);
+		// Removed outside DevHub: only the listing of every folder has it.
+		ports.pastIn.set("everywhere /src/app claude", [GONE_WORKTREES]);
+		await expect(viaSocket(service, RESUME_IT, self)).rejects.toThrow(
+			/--workspace を付けてください/,
+		);
 		await viaSocket(
 			service,
-			[
-				"agent",
-				"resume",
-				"c9cc",
-				"--workspace",
-				"/src/my_app",
-				"--profile",
-				"claude",
-			],
+			[...RESUME_IT, "--workspace", "/src/my_app"],
 			self,
 		);
 		expect(ports.calls.at(-1)).toBe(

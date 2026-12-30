@@ -1,4 +1,4 @@
-import { taskId, escalationId } from "./orchestrationIds.js";
+import { anEscalationId, aTaskId, anEscalationNumber } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   CAUSE_WORDS_LIMIT,
@@ -17,9 +17,10 @@ import { wrong } from "./fake.testKit.js";
 
 const asked = () =>
   createEscalation(
-    escalationId(4),
+    anEscalationId(4),
+    anEscalationNumber(4),
     {
-      taskId: taskId(7),
+      taskId: aTaskId(7),
       title: "本番DBマイグレーション承認",
       markdown: "## 決めてほしいこと\n流してよいか\n",
       options: ["承認する", "見送る"],
@@ -93,9 +94,10 @@ describe("an escalation: one question, one answer", () => {
 
   it("takes 「OK」 as the quick reply of a question with no options, and refuses it where there are options", () => {
     const plain = createEscalation(
-      escalationId(5),
+      anEscalationId(5),
+      anEscalationNumber(5),
       {
-        taskId: taskId(7),
+        taskId: aTaskId(7),
         title: "鍵を置いたか",
         markdown: "置いたら教えてください",
         origin: "member",
@@ -141,9 +143,10 @@ describe("an escalation: one question, one answer", () => {
   it("checks what it is given", () => {
     const make = (patch: object) =>
       createEscalation(
-        escalationId(1),
+        anEscalationId(1),
+        anEscalationNumber(1),
         {
-          taskId: taskId(1),
+          taskId: aTaskId(1),
           title: "t",
           markdown: "b",
           origin: "leader",
@@ -176,32 +179,36 @@ describe("an escalation: one question, one answer", () => {
       origin: "devhub",
       kind: "question",
     } as const;
-    for (const taskId of [undefined, 0, 1.5, -1])
+    for (const taskId of [undefined, "", "3", 3])
       expect(() =>
         createEscalation(
-          escalationId(9),
+          anEscalationId(9),
+          anEscalationNumber(9),
           { ...request, taskId: wrong(taskId) },
           100,
         ),
       ).toThrow(/^DevHub bug: escalation !9 is on no task/u);
     expect(
-      createEscalation(escalationId(9), { ...request, taskId: taskId(3) }, 100)
-        .taskId,
-    ).toBe(3);
+      createEscalation(
+        anEscalationId(9),
+        anEscalationNumber(9),
+        { ...request, taskId: aTaskId(3) },
+        100,
+      ).taskId,
+    ).toBe(aTaskId(3));
   });
 
   it("round-trips through the file, and refuses one that does not read", () => {
     const one = answerEscalation(asked(), "承認する", 200);
     expect(escalationFrom(JSON.parse(JSON.stringify(one)), "e")).toEqual(one);
-    // Every escalation is on a task: one on none, or on no real one, is
-    // refused (a file of version 7 is converted first, `migrateTasksV7`).
+    // A file of version 7 is converted first (`migrateTasksV7`).
     const { taskId: _taskId, ...untasked } = one;
     void _taskId;
     expect(() =>
       escalationFrom(JSON.parse(JSON.stringify(untasked)), "e"),
-    ).toThrow(/task is not a positive whole number/u);
+    ).toThrow(/is on no task/u);
     expect(() => escalationFrom({ ...one, taskId: 0 }, "e")).toThrow(
-      /task is not a positive whole number/u,
+      /is on no task/u,
     );
     expect(() => escalationFrom({ ...one, question: undefined }, "e")).toThrow(
       /no question/u,

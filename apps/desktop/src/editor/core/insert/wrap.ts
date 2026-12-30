@@ -1,24 +1,9 @@
 /**
  * What typing does with the comment leader and the text width (`:help
  * fo-table`, `docs/editor.md` "Formatting and joining"), by the rules of
- * `textFormat.ts`:
- *
- * - **Auto-wrap** (`autoWrap`): a character (or an IME commit) typed past
- *   `editor.text_width` breaks the line, Neovim's `internal_format`: in a
- *   line comment with `editor.auto_wrap_comments` the new line starts with
- *   the leader, any other line with `editor.auto_wrap_text` takes the
- *   line's indent (with `editor.format_numbered_lists`, a list item's text
- *   column). A blank typed does not wrap, and with
- *   `editor.auto_wrap_long_lines` off the line the insert started on does
- *   not when it was too long already (`insertStart`).
- * - **The comment leader on a new line** (`leadersAt`):
- *   `<CR>` with `editor.comment_leader_on_enter` and `o` `O` with
- *   `editor.comment_leader_on_open` start the new line with the leader of
- *   the line it came from.
- *
- * Both run inside the key's own command, so `.` (which types the insert
- * again through the same entries) does them again, and undo takes them with
- * the insert.
+ * `textFormat.ts`. Both run inside the key's own command, so `.` (which types
+ * the insert again through the same entries) does them again, and undo takes
+ * them with the insert.
  */
 
 import { graphemes } from "../../../model/graphemes";
@@ -29,15 +14,20 @@ import type { InsertContext, Placement, Pos } from "../context";
 import { formatSettings } from "../options/formatoptions";
 import { defineHook, defineInsertAction, defineState } from "../registry";
 import { cellsOf, isBlank } from "../text";
-import { continuationPrefix, leaderAt, wrapLine } from "../textFormat";
+import {
+  continuationPrefix,
+  leaderAt,
+  wrapLine,
+  tokenEnd,
+} from "../textFormat";
 import { COMMIT_KEY } from "../keys";
 
 // ---- where the insert started ------------------------------------------------------
 
 /**
- * The line each cursor's insert started on and its width then
- * (`editor.auto_wrap_long_lines`): taken when the insert types its first
- * character, as the line was before it.
+ * For `editor.auto_wrap_long_lines`: the line each cursor's insert started on,
+ * taken when the insert types its first character, with its width as the line
+ * was before it.
  */
 export const insertStart = defineState<
   readonly { readonly lineNumber: number; readonly cells: number }[] | undefined
@@ -47,7 +37,7 @@ export const insertStart = defineState<
   init: () => undefined,
 });
 
-/** A new mode, a new insert: its start is taken at its first character (`autoWrap`). */
+/** A new insert's start is taken at its first character (`autoWrap`). */
 export const insertStartMode = defineHook({
   id: "insert.wrapStartMode",
   on: "mode",
@@ -58,7 +48,6 @@ export const insertStartMode = defineHook({
 
 // ---- auto-wrap -----------------------------------------------------------------------
 
-/** Break each cursor's line that `typed`, just typed, took past the text width. */
 export function autoWrap(ctx: InsertContext, typed: string): void {
   const settings = formatSettings(ctx);
   const width = settings.textWidth;
@@ -121,8 +110,8 @@ export function autoWrap(ctx: InsertContext, typed: string): void {
 }
 
 /**
- * The cursors after the engine's own edits in insert mode: those `placed`
- * where they say, the others where Monaco had them, moved by the edits.
+ * The cursors `placed` where they say, the others where Monaco had them, moved
+ * by the edits.
  */
 function placeLive(
   ctx: InsertContext,
@@ -139,7 +128,7 @@ function placeLive(
   );
 }
 
-/** An IME commit in insert mode (Monaco has typed it): wrapped as a typed character is. */
+/** Monaco has typed it. */
 export const insertCommit = defineInsertAction({
   id: "insertCommit",
   keys: [COMMIT_KEY],
@@ -152,9 +141,8 @@ export const insertCommit = defineInsertAction({
 // ---- the comment leader on a new line ------------------------------------------------
 
 /**
- * The leader (the token and its blanks, as written) each cursor's new line
- * would continue: of the cursor's line when the cursor is past its token,
- * else none.
+ * The token and its blanks, as written, of each cursor's line when the cursor
+ * is past its token, else none.
  */
 export function leadersAt(
   ctx: InsertContext,
@@ -164,13 +152,11 @@ export function leadersAt(
   return places.map(({ lineNumber, column }) => {
     const line = ctx.buffer.getLineContent(lineNumber);
     const leader = leaderAt(line, tokens);
-    if (!leader || column - 1 < leader.start + leader.token.length)
-      return undefined;
+    if (!leader || column - 1 < tokenEnd(leader)) return undefined;
     return line.slice(leader.start, leader.end);
   });
 }
 
-/** The host's line break at every cursor; with `leaders`, a line comment's goes on on the new line (`leadersAt`). */
 export function newlineWithLeaders(ctx: InsertContext, leaders: boolean): void {
   const each = leaders
     ? leadersAt(

@@ -1,38 +1,14 @@
 /**
- * Where a subagent's work is drawn: inline in the card of the call that
- * started it, in a column beside the conversation, or filling the pane.
+ * Where a subagent's work is drawn: in the card of the call that started it, in
+ * the column beside the conversation, or filling the pane (`docs/agent-gui.md`,
+ * "Subagents" and "An Agent shown as a subagent"). Its entries are drawn in
+ * exactly one of those places at a time, so a request card, a selection or a
+ * find hit is never in two of them.
  *
- * A subagent is a vendor's (`SubagentEntry`: a call of this conversation
- * started it and its entries are in this transcript) or an Agent shown in
- * this conversation (`ChildAgent`: DevHub started it, and it has a
- * conversation of its own), or the conversation's side questions
- * (`SidePane`), there while the person has them open. All are placed, listed,
- * folded, maximized and left by the same acts; what differs is only what is under the header. No
- * call started a child Agent, so it has no card: it is reached from the
- * background tasks, and is nowhere else while it is not in the column.
- *
- * One rule places every subagent, and its entries are drawn in exactly one
- * of those places at a time, so a request card, a selection or a Cmd+F hit is
- * never in two of them:
- *
- * - Maximized: the one subagent the person maximized fills the pane, the
- *   conversation and the column set aside until they switch back.
- * - Beside: when the pane is wide enough, a listed subagent is in the column.
- * - Inline: everywhere else, in its card, as it always was.
- *
- * One selection says which subagents the column lists, in transcript order: a
- * subagent until it ends (running, or idle and able to run again), unless
- * the person took it out with the card's Beside toggle. One that ends leaves,
- * whatever the person chose; it is reached from its card, as every other one
- * is, and one at work also from the background tasks under the composer.
- *
- * The column is laid out as VS Code lays out its views (`subagentColumn.ts`):
- * a sash on its edge sets its width, a sash between two open panes shares
- * their height, and a pane folds to its header in its place, the open ones
- * taking the room.
- *
- * A narrow pane has no column, so a subagent is either inline or maximized.
- * A maximized one's header has the way back to the conversation.
+ * A subagent is a vendor's (`SubagentEntry`), an Agent shown in this
+ * conversation (`ChildAgent`) or the conversation's side questions
+ * (`SidePane`). All are placed, listed, folded, maximized and left by the same
+ * acts; what differs is only what is under the header.
  */
 
 import { useWithin } from "./ConversationContext";
@@ -72,14 +48,17 @@ export type SubagentEntry = ToolEntry & {
   readonly spawns: NonNullable<ToolEntry["spawns"]>;
 };
 
-/** An Agent shown in this conversation, as a subagent (`AgentWire.parent`). */
+/** An Agent shown in this conversation (`shell/agents/childAgents.tsx`). */
 export interface ChildAgent {
   readonly kind: "agent";
-  /** The Agent's id: no entry of the transcript has it. */
+  /**
+   * The Agent's id: no entry of the transcript has it, and no call started it,
+   * so it has no card.
+   */
   readonly id: EntryId;
   readonly spawns: Pick<SubagentEntry["spawns"], "label" | "state">;
-  /** Its status, and what the mark does not say of it, while its Agent is there. */
   readonly mark: SaidStatus;
+  /** What the mark does not say of it, while its Agent is there. */
   readonly note: string | undefined;
   /** It needs the person: a question, a permission, a secret. */
   readonly asking: boolean;
@@ -95,9 +74,8 @@ export interface ChildAgent {
 }
 
 /**
- * The conversation's side questions (`SideQuestions.tsx`), placed as a
- * subagent while the person has them open. They never end, so they stay until
- * closed.
+ * The conversation's side questions (`SideQuestions.tsx`). They never end, so
+ * they stay until the person closes them.
  */
 export interface SidePane {
   readonly kind: "aside";
@@ -105,7 +83,7 @@ export interface SidePane {
   readonly spawns: Pick<SubagentEntry["spawns"], "label" | "state">;
   /** What the one that answers may do, in a word. */
   readonly tag: string | undefined;
-  /** What else its header offers. */
+  /** In its header. */
   readonly acts: ReactNode;
   readonly close: () => void;
   /** What is under the header; `hidden`: the conversation is, or the pane is folded. */
@@ -116,7 +94,6 @@ export type Subagent = SubagentEntry | ChildAgent | SidePane;
 
 export const NO_CHILD_AGENTS: readonly ChildAgent[] = [];
 
-/** `child` once its Agent is gone. */
 function endedChild(child: ChildAgent): ChildAgent {
   return child.ended
     ? child
@@ -128,17 +105,13 @@ function endedChild(child: ChildAgent): ChildAgent {
       };
 }
 
-/** Every call that started a subagent, at any depth, in transcript order. */
 export function subagentsOf(transcript: Transcript): readonly SubagentEntry[] {
   return transcript.entries.filter((entry): entry is SubagentEntry =>
     isSpawn(entry),
   );
 }
 
-/**
- * The subagents the column lists, in transcript order: each one that has not
- * ended, unless the person took it out.
- */
+/** The subagents the column lists; `chosen`: what the person put in or took out. */
 export function listedSubagents<S extends Subagent>(
   subagents: readonly S[],
   chosen: ReadonlyMap<EntryId, boolean>,
@@ -150,25 +123,18 @@ export function listedSubagents<S extends Subagent>(
 
 export interface SubagentLayout {
   readonly wide: boolean;
-  /** Every subagent: the calls that started one (`subagentsOf`), then the child Agents and the side questions. */
   readonly all: readonly Subagent[];
-  /** The subagents the column lists: `listedSubagents`. */
   readonly listed: readonly Subagent[];
-  /** The subagent filling the pane, or undefined while the conversation does. */
+  /** Undefined while the conversation fills the pane. */
   readonly maximized: Subagent | undefined;
-  /** The subagents in the column: the listed ones, while it is shown. */
   readonly beside: readonly Subagent[];
   readonly placeOf: (id: EntryId) => SubagentPlace;
-  /** Fill the pane with a subagent, or with the conversation (undefined). */
   readonly maximize: (id: EntryId | undefined) => void;
-  /** Put a subagent in the column, or take it out. */
   readonly setBeside: (id: EntryId, beside: boolean) => void;
-  /** The column's sizes and folds. */
   readonly column: ColumnState;
   readonly changeColumn: (change: (state: ColumnState) => ColumnState) => void;
 }
 
-/** The pane's width, as the browser lays it out. */
 function useWide(surface: RefObject<HTMLElement | null>): boolean {
   const [wide, setWide] = useState(false);
   useLayoutEffect(() => {
@@ -212,10 +178,8 @@ export function useSubagentLayout(
     () => new Map(),
   );
 
-  // One that ends while it fills the pane is being read: it stays until the
-  // person leaves. A vendor's is still a call of the transcript, unless its
-  // turn was taken back, and then it fills nothing; a child Agent is gone,
-  // and is kept here.
+  // A vendor's is still a call of the transcript, unless its turn was taken
+  // back, and then it fills nothing; a child Agent is gone, and is kept here.
   const filling = useRef<Subagent | undefined>(undefined);
   const maximized = useMemo(() => {
     const last = filling.current;
@@ -247,8 +211,6 @@ export function useSubagentLayout(
   }, []);
 
   const [storedColumn, changeColumn] = useState<ColumnState>(INITIAL_COLUMN);
-  // A pane that left the column takes its size and fold with it, now, so it
-  // comes back open at an ordinary size.
   const column = withPanesOf(
     storedColumn,
     new Set(listed.map((each) => each.id)),
@@ -301,19 +263,16 @@ export function useLayoutStore(): ValueStore<SubagentLayout> {
   return useWithin(SubagentLayoutContext, "a subagent");
 }
 
-/** The whole layout, drawn again whenever any of it changes. */
 export function useSubagentPlacement(): SubagentLayout {
   const store = useLayoutStore();
   return useSyncExternalStore(store.subscribe, store.get);
 }
 
-/** Where the call `id`'s subagent is drawn, drawn again only when that changes. */
 export function useSubagentPlace(id: EntryId): SubagentPlace {
   const store = useLayoutStore();
   return useSyncExternalStore(store.subscribe, () => store.get().placeOf(id));
 }
 
-/** Whether the pane is wide enough for the column. */
 export function useSubagentsWide(): boolean {
   const store = useLayoutStore();
   return useSyncExternalStore(store.subscribe, () => store.get().wide);

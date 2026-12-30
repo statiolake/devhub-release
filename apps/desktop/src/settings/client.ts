@@ -1,5 +1,3 @@
-/** The Settings window's bridge (`preload/settings.ts`), as its page reaches it. */
-
 import { preloaded } from "../shell/bridge";
 import type { SettingsApi } from "../ipc/settings";
 

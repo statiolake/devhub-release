@@ -1,9 +1,7 @@
 /**
- * A file's change, drawn wherever a conversation shows one: what a tool call
- * or a request changes (`FileDiffs`), and a diff somebody wrote
- * (`DiffPreview.tsx`). A line looks the same in both: numbered as its hunk
- * says, the removed on red and the added on green, in the colours of the
- * file's language where DevHub colours it (`highlight.ts`).
+ * A file's change, drawn wherever a conversation shows one: what a tool call or
+ * a request changes (`FileDiffs`), and a diff somebody wrote
+ * (`DiffPreview.tsx`).
  */
 
 import { useMemo, type ReactNode } from "react";
@@ -24,7 +22,6 @@ import { extensionOf } from "./previewKinds";
 import { useColouring } from "./render/useRendered";
 import { Tokens } from "./Tokens";
 
-/** A line's number in the file before or after, where the diff has any to give. */
 function LineNumber({ at }: { readonly at: number | undefined }) {
   return (
     <span className="conversation-diff-number" aria-hidden="true">
@@ -157,9 +154,8 @@ export function DiffFile({
 }
 
 /**
- * What a call or a request changes, file by file: each file's path (relative
- * to the Agent's directory when inside it) is a link to it at its first
- * changed hunk.
+ * What a call or a request changes, file by file: each file's path is a link to
+ * it at its first changed hunk.
  */
 export function FileDiffs({ files }: { readonly files: readonly FileDiff[] }) {
   const cwd = useAgentCwd();

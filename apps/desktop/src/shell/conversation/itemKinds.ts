@@ -1,21 +1,10 @@
 /**
- * Which of GitHub's two numbered things a reference is — a pull request or an
- * Issue — for the references the page draws as links (`issueLinks.tsx`), so
- * a link says, and opens, the one it is.
+ * Drawing asks nothing itself: the hook asks after it has drawn, and the answer
+ * draws the link again.
  *
- * GitHub numbers both in one sequence, so `#12` alone cannot say; main reads
- * it (`readItemKinds`: GitHub's `issues/12`, REST). One `ItemKinds` per
- * document asks, batches and remembers: every reference drawn in a tick is
- * asked about in one request, and an answer is kept for as long as the
- * document is open — a number is a pull request or an Issue for good. Until
- * main has answered, a link is drawn with no mark and opens `/issues/12`,
- * which GitHub sends on to the pull request when 12 is one; the mark comes
- * when the answer does. Drawing asks nothing itself: the hook asks after it
- * has drawn, and the answer draws the link again.
- *
- * `unknown` (DevHub is not signed in to GitHub) and a refusal (said, once
- * for its batch, through `reportFailure`) are asked about again only after
- * `KIND_ASK_AGAIN_MS`, when a link of that number is drawn again.
+ * `unknown` (DevHub is not signed in to GitHub, or GitHub refused) is asked
+ * about again only after `KIND_ASK_AGAIN_MS`, when a link of that number is
+ * drawn again.
  */
 
 import {
@@ -30,14 +19,11 @@ import type { ItemKindWire } from "../../ipc/links";
 import { type IssueReference, itemId } from "../../model/github";
 import { AskedInBatches } from "./askedInBatches";
 
-/** How long a kind not known is left before it is asked about again. */
 export const KIND_ASK_AGAIN_MS = 60_000;
 
-/** At most this many references in one request. */
 const BATCH = 100;
 
 export class ItemKinds {
-  /** A reference's key → what main said, and when (for `unknown`). */
   readonly #kinds: AskedInBatches<IssueReference, ItemKindWire>;
 
   constructor(
@@ -62,10 +48,6 @@ export class ItemKinds {
     return this.#kinds.known(itemId(item))?.answer;
   }
 
-  /**
-   * Ask about `item` in the next batch, unless it is known, being asked, or
-   * not known since less than `KIND_ASK_AGAIN_MS` ago.
-   */
   want(item: IssueReference): void {
     const key = itemId(item);
     const known = this.#kinds.known(key);
@@ -77,7 +59,6 @@ export class ItemKinds {
     this.#kinds.ask(key, item);
   }
 
-  /** `listener` is called when what `item` is may have changed. */
   subscribe(item: IssueReference, listener: () => void): () => void {
     return this.#kinds.subscribe(itemId(item), listener);
   }

@@ -1,24 +1,17 @@
 /**
- * `std/watch`'s rule, over the few things it needs of the place (`WatchPorts`),
- * so that it can be held to it without a file system that misbehaves on
- * cue. Not exported by the package: `index.ts` is `@devhub/api/std/watch`.
+ * `std/watch`'s rule, which `index.ts` tells, over the few things it needs of
+ * the place (`WatchPorts`), so that it can be held to it without a file system
+ * that misbehaves on cue. Not exported by the package.
  *
- * - **`fs.watch` where it works.** The targets are watched; a change is an
- *   event under one of them that `relevant` keeps.
- * - **Else a poll.** When arming throws (no recursive watch, the inotify
- *   limit, a file system with none), or an armed watch fails, the targets
- *   are polled every `pollMs`, by comparing a snapshot of them.
- * - **"Works" is checked, not assumed.** Every `checkMs` a snapshot is taken
- *   while the watch is armed. A snapshot that changed with no event since
- *   the last one (and none within the settle time after) is a watch that
- *   gives nothing, as on a network or FUSE mount whose writes come from
- *   elsewhere: the watch is closed and the targets are polled.
- * - **Settled.** `onSettled` runs `settleMs` after the last change of a
- *   burst (the Review tab's 500 ms), never twice at once: a change while it
- *   runs runs it again once it is done.
+ * An armed watch is not assumed to work: a snapshot that changed with no event
+ * since the last one, nor within the settle time after, is a watch that gives
+ * nothing, and the targets are polled.
  */
 
-/** The Review tab's rule: read 500 ms after the last change. */
+/**
+ * How long after its last change a burst has settled, in milliseconds, as for
+ * the Review tab.
+ */
 export const SETTLE_MS = 500;
 /** The poll's interval, the place's cadence: a remote Runtime's `HEAD` poll. */
 export const POLL_MS = 2000;
@@ -104,8 +97,7 @@ export async function startWatch(
       return;
     }
     running = true;
-    // A throw or a rejection from `onSettled` is the caller's, and is not
-    // caught here: it reaches the part's host as any other would.
+    // Not caught: what `onSettled` throws is the caller's.
     void Promise.resolve()
       .then(onSettled)
       .finally(() => {

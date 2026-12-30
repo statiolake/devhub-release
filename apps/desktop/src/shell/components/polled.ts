@@ -1,7 +1,6 @@
 /**
- * What a window shows of something that goes on moving: asked for again while
- * the window can be seen, and not at all while it is hidden, minimised or
- * covered (Chromium says `hidden` for each).
+ * What a window shows of something that goes on moving, not asked for while the
+ * window is hidden, minimised or covered (Chromium says `hidden` for each).
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -9,17 +8,17 @@ import type { Wording } from "../../model/notice";
 import { failureNotice } from "../failure";
 
 export interface Polled<T> {
-  /** The last answer, the one before while another question is asked. */
+  /** The one before while another question is asked. */
   readonly value: T | undefined;
-  /** Why there is none yet: the readings go on, and `again` is one now. */
+  /** Why there is none yet. The readings go on. */
   readonly failure: Wording | undefined;
   readonly again: () => void;
 }
 
 /**
- * Asks now, and `everyMs` after each answer, one at a time; another `ask` is
- * another question, asked at once. Until something has been read a failure is
- * the surface's to show (`failure`); later ones are said over what is shown
+ * One at a time, `everyMs` after each answer; another `ask` is another
+ * question, asked at once. Until something has been read a failure is the
+ * surface's to show (`failure`); later ones are said over what is shown
  * (`onError`), under `unread`.
  */
 export function usePolled<T>(

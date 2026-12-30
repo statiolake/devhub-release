@@ -1,12 +1,7 @@
 /**
- * The conversation's Markdown renderer, set up for the Orchestrator screen's
- * left pane — a task's request, an escalation's thread — where
- * nothing is a conversation: links, copies and diagrams go through the
- * bridge; a file it draws (`![…](path)`) is read on this Mac, relative to
- * `cwd`. A file path in it is a link when it names a file under any of the
- * task's folders (`bases`, first match wins), and opens in the editor of the
- * open Workspace that holds it — else in the Editor of the Orchestrator
- * row's Workspace.
+ * The conversation's Markdown renderer, set up for the Orchestrator's board (a
+ * task's request, an escalation's body), where nothing is a conversation. Where
+ * its paths and files are looked for is `docs/orchestrator.md`, "Pictures".
  */
 
 import type { WorkspaceWire } from "../../ipc/appShell";
@@ -35,26 +30,22 @@ import { stripSlashes } from "../../model/pathNames";
 import "../conversation/conversation.css";
 import { resolveInFolders } from "../../model/foldersInTurn";
 
-/**
- * Where a thread's file paths are looked for and opened, beyond its `cwd`:
- * the task's other folders, and the open Workspaces on this Mac.
- */
+/** Where a thread's file paths are looked for and opened, beyond its `cwd`. */
 export interface ThreadPlaces {
   /** Folders on this Mac a relative path may be relative to, in order. */
   readonly bases: readonly string[];
-  /** The open Workspaces on this Mac: a file under one opens in its editor. */
+  /** The open ones on this Mac. */
   readonly workspaces: readonly Pick<WorkspaceWire, "id" | "root">[];
   /**
-   * The task's GitHub repository (from its linked Issues and pull
-   * requests): where a bare `#12` in the text is numbered. Without one
-   * a bare `#12` is plain text; `owner/repo#12` is a link either way.
+   * The one of the task's linked Issues and pull requests: where a bare `#12`
+   * in the text is numbered. Without one a bare `#12` is plain text.
    */
   readonly repository?: RepositoryReference;
 }
 
 const NO_PLACES: ThreadPlaces = { bases: [], workspaces: [] };
 
-/** The open Workspace a file or folder is in, the nearest one: a Workspace's own folder is in the one around it. */
+/** The nearest one: a Workspace's own folder is in the one around it. */
 export function workspaceHolding(
   workspaces: ThreadPlaces["workspaces"],
   path: string,
@@ -67,11 +58,8 @@ export function workspaceHolding(
 }
 
 /**
- * What the conversation's renderer asks of the page, for an escalation's
- * thread: links, copies and diagrams through the bridge; a file path is
- * looked up in the task's folders (`places`).
- * Nothing here sends anything to an agent — the composer below is the
- * board's own.
+ * Nothing here sends anything to an agent: the composer below is the board's
+ * own.
  */
 function useThreadActions(
   places: ThreadPlaces,
@@ -86,9 +74,8 @@ function useThreadActions(
       ),
       ...pageActions(),
       openLink: (url, where) => bridge.openLink(url, linkTarget, where),
-      // On this Mac, through the conversation's own readers, whether or not
-      // the agent is still there: an escalation's pictures are copied into
-      // its own folder when it is raised.
+      // On this Mac, whether or not the agent is still there: an escalation's
+      // pictures are copied into its own folder when it is raised.
       resolvePaths: (cwd, paths) =>
         resolveInFolders(
           (base, some) => bridge.resolveEscalationPaths(base, some),
@@ -98,17 +85,14 @@ function useThreadActions(
         ),
       readEmbedFile: (path) => bridge.readEscalationEmbed(path),
       embedSignature: (path) => bridge.escalationEmbedSignature(path),
-      // In the Editor of the open Workspace that holds it, as a
-      // `devhub:file` link goes; a file in none of them, in the Editor of
-      // the Orchestrator row's Workspace.
       openFile: (path, range) => {
         const workspace = workspaceHolding(places.workspaces, path);
         if (workspace !== undefined)
           return bridge.openLinkedFile(workspace, path, range);
         return bridge.openOrchestratorFile(path, range);
       },
-      // On this Mac, as the paths are found: in the browser of the open
-      // Workspace that holds it, else the Orchestrator row's.
+      // In the browser of the open Workspace that holds it, else the
+      // Orchestrator row's.
       openFileIn: (path, where) => {
         const workspace = workspaceHolding(places.workspaces, path);
         return bridge.openFileInBrowser(
@@ -123,9 +107,8 @@ function useThreadActions(
 }
 
 /**
- * The thread's actions around what is no thread: a composer's attached
- * pictures, whose thumbnails open in the lightbox and copy and save from
- * their menu as a message's do (`ImageView`).
+ * For a composer's attached pictures, whose thumbnails open in the lightbox and
+ * copy and save from their menu as a message's do (`ImageView`).
  */
 export function ThreadActions({ children }: { readonly children: ReactNode }) {
   const reportFailure = useAgentsPart("reportFailure");
@@ -141,20 +124,15 @@ interface RichTextProps {
   readonly source: string;
   /** What a relative path in it is relative to first. */
   readonly cwd?: string;
-  /** Where else a path is looked for, and where a file opens. */
   readonly places?: ThreadPlaces;
-  /** Where its links open: its task's Workspace (`taskLinkTarget`). */
+  /** Its task's Workspace (`taskLinkTarget`). */
   readonly linkTarget?: LinkTarget;
 }
 
 /**
- * The conversation's renderer, set up for a thread outside a conversation.
- * An escalation's pictures are drawn where its body places them, as any
- * picture in Markdown is: nothing is listed under it.
- *
- * Drawn again only when what it says changed: the board's every revision
- * hands down new objects, and the Markdown under it is the heaviest thing a
- * popover or a task page draws.
+ * Drawn again only when what it says changed: the board's every revision hands
+ * down new objects, and the Markdown under it is the heaviest thing a popover
+ * or a task page draws.
  */
 export const RichText = memo(function RichText({
   source,
@@ -165,7 +143,7 @@ export const RichText = memo(function RichText({
   const reportFailure = useAgentsPart("reportFailure");
   const same = useSameShape(places);
   const actions = useThreadActions(same, reportFailure, linkTarget);
-  // The clones DevHub knows (empty until the first round).
+  // Empty until the first round.
   const rows = useAgentsPart("repositoryStatus").workspaces;
   const issues = useMemo(
     () => ({
@@ -175,8 +153,6 @@ export const RichText = memo(function RichText({
     }),
     [same.repository, rows],
   );
-  // What the links named is kept across a change of places: the new reader
-  // starts from the old one's answers and checks them again in place.
   const previous = useRef<PathLinks | undefined>(undefined);
   const links = useMemo(() => {
     const next = new PathLinks(actions.resolvePaths, actions.reportFailure);

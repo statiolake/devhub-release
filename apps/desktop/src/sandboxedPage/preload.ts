@@ -1,6 +1,5 @@
 /**
- * A sandboxed page's preload (`main/sandboxedPage.ts`): the bridge for
- * main's messages and their ports, and nothing else. The page has no Node
+ * A sandboxed page's preload (`main/sandboxedPage.ts`): the page has no Node
  * and no way to main but the ports it is given.
  */
 

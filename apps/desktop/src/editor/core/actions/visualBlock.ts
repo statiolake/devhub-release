@@ -1,34 +1,22 @@
 /**
  * Visual-block mode (`:help blockwise-visual`, `docs/editor.md` "Multiple
- * cursors"): `<C-v>`, `O`, block `I A` and `r`. `$` is the motion's (it
- * leaves `wantX` at `"eol"`, and the block then goes to every line's end);
- * `d y c` and the block registers are the operators', put is `put.ts`'s.
+ * cursors"): `<C-v>`, `O`, block `I A` and `r`. `$` is the motion's (it leaves
+ * `wantX` at `"eol"`); `d y c` and the block registers are the operators', put
+ * is `put.ts`'s.
  *
- * - `<C-v>` starts blockwise visual mode in normal mode (every cursor starts
- *   a rectangle, so N cursors are N rectangles); in another visual mode it
- *   switches to this one, and in this one it leaves. A count is not used.
- * - `O` moves to the other corner of the same line, sideways; in the other
- *   visual modes it is `o`.
- * - `I` `A` start insert mode with **one cursor per line of the block**: at
- *   its left edge, or after its right edge (`$A`: at every line end). `I`
- *   leaves out a line too short to reach the block, `A` pads it with spaces
- *   first (except after `$`). Typing is multi-cursor typing, and `<Esc>`
- *   keeps the cursors, a second `<Esc>` collapses them. In
- *   the other visual modes `I` is at the start of the first line, `A` after
- *   the text selected. They are operators bound in visual mode
- *   (Vim's OP_INSERT, OP_APPEND), so `.` repeats them, with what was typed,
- *   on a block of the same size at each cursor.
- * - `r{char}` replaces every character of the selection (all three visual
- *   modes; a block leaves a short line's missing cells alone) and leaves
- *   visual mode, the cursor at the top left. An operator too: `.` repeats it
- *   on the same amount of text. `r<CR>` fails: Vim puts the character CR in
- *   the text for each, which the buffer here cannot hold (it is a line's end).
+ * `I` `A` and `r` are operators bound in visual mode, so that `.` repeats them
+ * (Vim's OP_INSERT, OP_APPEND, OP_REPLACE). Outside a block `I` is at the start
+ * of the first line, `A` after the text selected.
+ *
+ * `r<CR>` fails: Vim puts the character CR in the text for each, which the
+ * buffer here cannot hold (it is a line's end).
  */
 
 import { graphemes } from "../../../model/graphemes";
 import { rangeInLine } from "../../../model/rangeInLine";
 import { toEndOf } from "../change";
-import { rangeStart } from "../types";
+import { insertAt } from "../operators/change";
+import { rangeStart, turned } from "../types";
 import type { ChangeContext, OperatorTarget, Placement, Pos } from "../context";
 import { tabstop } from "../options/indent";
 import { defineAction, defineOperator } from "../registry";
@@ -72,7 +60,7 @@ export const visualBlockOtherCorner = defineAction({
               head: sideways(c.head, c.anchor),
               anchor: sideways(c.anchor, c.head),
             }
-          : { head: c.anchor, anchor: c.head },
+          : turned(c),
       ),
       ctx.cursors.primary,
     );
@@ -81,42 +69,14 @@ export const visualBlockOtherCorner = defineAction({
 
 // ---- I A -------------------------------------------------------------------------
 
-/*
- * Block `I` `A` and visual `r` are operators bound in visual mode only (as
- * Vim's OP_INSERT, OP_APPEND, OP_REPLACE): the engine gives them the
- * selections as targets, and `.` gives them the same amount of text from
- * each cursor.
- */
-
-/** Insert mode at `places` (by the target's cursor), the cursors of one block's lines among them. */
-function startAt(
-  ctx: ChangeContext,
-  targets: readonly OperatorTarget[],
-  placesOf: (target: OperatorTarget) => Placement[],
-): void {
-  const all: Placement[] = [];
-  let primary = 0;
-  for (const target of targets) {
-    if (target.cursor === ctx.cursors.primary) primary = all.length;
-    all.push(...placesOf(target));
-  }
-  if (all.length === 0) {
-    ctx.fail();
-    return;
-  }
-  ctx.placeCursors(all, Math.min(primary, all.length - 1));
-  ctx.startInsert();
-}
-
 function blockInsert(
   ctx: ChangeContext,
   targets: readonly OperatorTarget[],
   append: boolean,
 ): void {
   const size = ctx.option(tabstop);
-  startAt(ctx, targets, (target): Placement[] => {
+  insertAt(ctx, targets, (target) => {
     if (target.type !== "block") {
-      // `I` is before the first line, `A` after the text selected.
       const { start, end } = linesOf(target);
       if (!append) return [{ lineNumber: start, column: 1 }];
       return [
@@ -131,7 +91,7 @@ function blockInsert(
     }
     const places: Placement[] = [];
     if (!append) {
-      return reachedBy(target).map(rangeStart);
+      return reachedBy(ctx.buffer, target, size).map(rangeStart);
     }
     const toEol = target.toEol;
     // The right edge: where the ranges end on the lines that reach it.
@@ -195,10 +155,9 @@ export const visualReplaceChar = defineOperator({
     }
     const same = (text: string) => typed.repeat(graphemes(text).length);
     ctx.markChanged(targets);
-    for (const target of targets) {
-      for (const range of targetSpans(ctx, target))
-        ctx.edit(range, same(ctx.buffer.getValueInRange(range)));
+    for (const range of targetSpans(ctx, targets))
+      ctx.edit(range, same(ctx.buffer.getValueInRange(range)));
+    for (const target of targets)
       ctx.placeCursor(target.cursor, startOf(target));
-    }
   },
 });

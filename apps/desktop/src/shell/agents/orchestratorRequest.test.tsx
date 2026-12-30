@@ -1,21 +1,8 @@
 // @vitest-environment jsdom
 
-/**
- * A request to the orchestrator: its composer (opened by the command, from
- * the keys or the palette; sent with ⌘Return, closed with Esc), and
- * the 待機 task it makes on the board.
- */
-
-// @vitest-environment jsdom
-
-/**
- * A request to the orchestrator: its composer (opened by the command, from
- * the keys or the palette; sent with ⌘Return, closed with Esc), and
- * the 待機 task it makes on the board.
- */
-
+import { aTaskId } from "../../model/ids.testKit.js";
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
-import { taskId, type TaskId } from "../../model/orchestrationIds";
+import type { TaskId } from "../../model/ids";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -38,8 +25,6 @@ import { Refusal } from "../../model/refusal";
 import { boardBridge } from "./quietBridge.testKit.js";
 import { bareSnapshot } from "../snapshot.fixture.js";
 import { openAt } from "../../ipc/appShell.testKit.js";
-
-/** The platform's `field:submit` chord: Command on the Mac, Control off it. */
 
 const setOrchestratorMode = vi.fn(() => Promise.resolve());
 const sendOrchestratorRequest = vi.fn(() => Promise.resolve());
@@ -87,7 +72,6 @@ function mount(board: Partial<OrchestratorBoardWire>, task?: TaskId) {
       <OrchestratorBoard
         snapshot={bareSnapshot({
           workspaces: [openAt("o", "/o", "orch")],
-          // A task's own view, as 開く leaves it.
           orchestratorView:
             task === undefined
               ? undefined
@@ -147,10 +131,9 @@ describe("the request composer", () => {
     expect(send).toHaveFocus();
   });
 
-  it("opens from the command, sends with ⌘Return, and gives the keyboard back to the board on Esc", async () => {
+  it("opens from the command, sends with `field:submit`, and gives the keyboard back to the board on Esc", async () => {
     mount({});
     const board = screen.getByRole("region", { name: "Orchestrator のボード" });
-    // The board draws no button for it: the command is the way in.
     expect(
       screen.queryByRole("button", {
         name: "Orchestrator への新しいリクエスト",
@@ -162,8 +145,6 @@ describe("the request composer", () => {
     });
     const field = screen.getByRole("textbox", { name: "リクエスト" });
     expect(field).toHaveFocus();
-    // A popup at its tier, over the Terminal tab's terminal region while it
-    // is open (`stacking.test.ts`).
     expect(screen.getByRole("dialog")).toHaveClass(
       "orchestrator-request-composer",
     );
@@ -206,12 +187,12 @@ describe("a request on the board", () => {
     const board = {
       tasks: [
         taskWire({
-          id: taskId(4),
+          id: aTaskId(4),
           title: "ログを調べる",
           request: { text: "ログを調べる", at: Date.now() },
         }),
         taskWire({
-          id: taskId(5),
+          id: aTaskId(5),
           title: "CSV を直す",
           request: { text: "CSV を直す", at: Date.now(), sentAt: Date.now() },
         }),
@@ -220,20 +201,16 @@ describe("a request on the board", () => {
     mount(board);
     expect(screen.getByRole("button", { name: /ログを調べる/u })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /ログを調べる/u }));
-    // The popover names the task and keeps no row for the request: its
-    // words, whose they are and whether they were sent are on the task's
-    // own view.
     expect(screen.getByRole("dialog")).toHaveTextContent("ログを調べる");
     expect(screen.getByRole("dialog")).not.toHaveTextContent("リクエスト");
-    // There is no lane of requests apart from the tasks.
     expect(screen.queryByRole("region", { name: "リクエスト" })).toBeNull();
     cleanup();
-    mount(board, taskId(4));
+    mount(board, aTaskId(4));
     expect(document.querySelector(".orchestrator-reading")).toHaveTextContent(
       /あなた · リクエスト.*送信待ち/u,
     );
     cleanup();
-    mount(board, taskId(5));
+    mount(board, aTaskId(5));
     expect(
       document.querySelector(".orchestrator-reading"),
     ).not.toHaveTextContent("送信待ち");
@@ -241,7 +218,7 @@ describe("a request on the board", () => {
 });
 
 describe("the leader's memory editor", () => {
-  it("opens from the command with the list as text, saves with ⌘Return on the digest it opened on, and shows a refusal", async () => {
+  it("opens from the command with the list as text, saves with `field:submit` on the digest it opened on, and shows a refusal", async () => {
     mount({ memory: { text: "本番はマスターに聞く", digest: "d1" } });
     expect(screen.queryByRole("dialog")).toBeNull();
     act(() => {

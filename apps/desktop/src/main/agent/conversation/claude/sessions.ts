@@ -1,13 +1,11 @@
 /**
- * Claude's sessions, as DevHub lists, previews, finds and carries them.
- *
- * Claude has no listing command. It keeps each session as JSONL under
- * `<config>/projects/<cwd with every non-alphanumeric character as ->/`,
- * which is read here; a session is copied to another folder's name there
+ * Claude's sessions, read from its files (docs/agent-gui.md, "Resuming an
+ * earlier session"). A session is copied to another folder's name there
  * (`carryClaudeSession`), and no file of Claude's is ever changed.
  */
 
-import { PROBE_LIMITS } from "../../../runtime/remoteScript.js";
+import { randomUUID } from "node:crypto";
+import { briefly } from "../../../runtime/briefly.js";
 import { newestFirst } from "../../../../model/pastSession.js";
 import { momentIn } from "../../../../model/clockTime.js";
 import type {
@@ -20,6 +18,7 @@ import {
 	statOf,
 	whyFailed,
 } from "../../../runtime/machineScript.js";
+import { TAKE_NAME } from "../../../runtime/takeName.js";
 import { MAY_BE_SPOKEN_AWK, recordedWords } from "./spoken.js";
 import type { SessionId } from "../../../../model/ids.js";
 import {
@@ -44,6 +43,7 @@ import {
 	notTold,
 	mustAnswer,
 	type ProfileOnMachine,
+	repositoryAsked,
 } from "../sessionReading.js";
 import type { SessionFolders } from "../../claudeAccounts.js";
 import type { Runtime } from "../../../runtime/runtime.js";
@@ -52,8 +52,9 @@ import { CancellationToken } from "../../../terminal/ports.js";
 import { SessionNotResumable } from "../failures.js";
 import { baseName, parentPath } from "../../../../model/pathNames.js";
 import { STDERR_KEPT } from "../../../../model/programSaid.js";
+import { succeeded } from "../../../../model/endedWords.js";
+import { asString } from "../../../../model/record.js";
 
-/** A Claude session file's end, as its last messages. Exported for its tests. */
 export function claudePreview(text: string): readonly PreviewLine[] {
 	const lines: PreviewLine[] = [];
 	for (const record of tailRecords(text)) {
@@ -71,9 +72,8 @@ export function installSessionFolders(folders: SessionFolders | undefined) {
 }
 
 /**
- * Where a CLI started with `profile`'s own environment keeps its state:
- * `CLAUDE_CONFIG_DIR`, the profile's before the machine's. Not where a session
- * is: its Agent may have run on another account (`claudeSessionProject`).
+ * Not where a session is: its Agent may have run on another account
+ * (`claudeSessionProject`).
  */
 export async function claudeConfigDirectory(
 	runtime: Runtime,
@@ -106,7 +106,7 @@ export async function claudeSessionProject(
 	return `${claudeProjects(config)}/${project}`;
 }
 
-/** The accounts whose folders `profile`'s sessions are in; none: its own alone. */
+/** None: its own alone. */
 const sharedAccounts = (at: ProfileOnMachine) =>
 	at.profile.id === undefined
 		? []
@@ -116,15 +116,13 @@ const sharedAccounts = (at: ProfileOnMachine) =>
 /**
  * The newest session files in `$1` — down to depth `$2`: 1 for one project's
  * directory, 2 for every project's under `projects/` — each as a record
- * separator and its id, the directory its file is in (`.` at depth 1), then
- * its last timestamp, the directory it ran in, the git branch it was last on
- * (the last `gitBranch`), its last `custom-title` line
- * (the name a person gave it with `/rename` or `--name`), its last `ai-title`
- * line, and how many candidate first messages follow (the
- * first few `user` lines, each whole). Which of those somebody said is
- * `recordedWords`'s to tell; awk only passes over the ones that plainly are not
- * (`MAY_BE_SPOKEN_AWK`), so that they do not use up the few. A directory that is not there is one Claude never ran in: no
- * sessions.
+ * separator and its id, the directory its file is in (`.` at depth 1), then its
+ * last timestamp, the directory it ran in, the git branch it was last on (the
+ * last `gitBranch`), its last `custom-title` line (the name a person gave it
+ * with `/rename` or `--name`), its last `ai-title` line, and how many candidate
+ * first messages follow (the first few `user` lines, each whole). awk passes
+ * over the ones that plainly are nobody's words (`MAY_BE_SPOKEN_AWK`), so that
+ * they do not use up the few.
  *
  * Newest by modification time, across directories: `stat` through `find -exec +` so that no number of files is an argument
  * list too long. awk rather than reading every file here, because a session's
@@ -218,7 +216,6 @@ export async function listClaudeSessions(
 	return listed.flat().sort(newestFirst).slice(0, SESSIONS_READ);
 }
 
-/** The sessions in one config dir, of those `holds` says are to be read there. */
 async function listedIn(
 	runtime: Runtime,
 	configDir: string,
@@ -226,10 +223,9 @@ async function listedIn(
 	holds?: (session: SessionId, project: string) => boolean,
 ): Promise<readonly PastSession[]> {
 	const here = `${claudeProjects(configDir)}/${claudeProjectName(cwd)}`;
-	// A repository's sessions are read across its checkouts' directories,
-	// which are siblings under `projects/`.
-	const across = scope === "here" && repository !== undefined;
-	const directory = scope === "here" && !across ? here : parentPath(here);
+	const across = repositoryAsked({ scope, repository });
+	const onlyHere = scope === "here" && across === undefined;
+	const directory = onlyHere ? here : parentPath(here);
 	const what = `DevHub は ${directory} の Claude のセッションを一覧できませんでした`;
 	const answer = await askMachine(
 		runtime,
@@ -237,8 +233,8 @@ async function listedIn(
 	)({
 		argv: machineScript(CLAUDE_LISTING_SCRIPT, [
 			directory,
-			scope === "here" && !across ? "1" : "2",
-			...(across ? claudeRepositoryProjects(cwd, repository) : []),
+			onlyHere ? "1" : "2",
+			...(across === undefined ? [] : claudeRepositoryProjects(cwd, across)),
 		]),
 		deadline: OperationDeadline.in(15_000),
 		cancel: new CancellationToken(),
@@ -323,14 +319,14 @@ export function parseClaudeListing(
 	return sessions;
 }
 
-/** The words of the field (`"cwd":"…"`) the listing picked out of session `id`'s file; undefined for none. */
+/** The field is as the script picks it out: `"cwd":"…"`. */
 function listedWord(
 	id: SessionId,
 	field: string | undefined,
 ): string | undefined {
 	if (!field) return undefined;
 	const [word] = Object.values(listedRecord(id, `{${field}}`) ?? {});
-	return typeof word === "string" ? word : undefined;
+	return asString(word);
 }
 
 /**
@@ -351,10 +347,9 @@ function listedRecord(
 }
 
 /**
- * A session's title, in the precedence the Agent SDK gives a session's
- * display name: the name a person gave it (its last `custom-title` line),
- * else the title Claude generated (its last `ai-title` line), else its first
- * prompt.
+ * A session's title, in the precedence the Agent SDK gives a session's display
+ * name: the name a person gave it (its last `custom-title` line), else the
+ * title Claude generated (its last `ai-title` line), else its first prompt.
  */
 function titleOf(
 	id: SessionId,
@@ -369,7 +364,6 @@ function titleOf(
 	);
 }
 
-/** The text under `key` of a listed line of type `type`, if there is one. */
 function recordText(
 	id: SessionId,
 	line: string | undefined,
@@ -383,14 +377,6 @@ function recordText(
 		: undefined;
 }
 
-/**
- * Whether Claude still keeps session `session` for `root`: its file is there.
- *
- * What `Cmd+Q Cmd+Shift+T` asks before it starts a closed Agent again on its
- * session (`model/recentlyClosed.ts`), so a session that is gone is said
- * rather than handed to a CLI that would refuse it in a pane. Codex keeps
- * threads where no cheap question finds them; its launch says so itself.
- */
 export async function claudeSessionPresent(
 	at: ProfileOnMachine,
 	root: string,
@@ -407,35 +393,44 @@ export async function claudeSessionPresent(
 	return (await runtime.stat(claudeSessionFile(directory, session))) === "file";
 }
 
-/** The session, as `CARRY_SCRIPT` is handed it. */
 const CARRIED = "$3";
 
 /**
  * Copy session `$3`'s file from project `$1` (and the session's own folder of
  * subagent and tool records, when there is one) into `$2`, unless `$2` has it
- * already.
+ * already. Each is made whole aside, under a name with `$4` in it, and then
+ * takes its own (`TAKE_NAME`). The file is the last: where it is, all of the
+ * session is. An empty one is no session, but what a command killed as it took
+ * the name left.
  */
-const CARRY_SCRIPT = `from="${claudeSessionFile("$1", CARRIED)}" to="${claudeSessionFile("$2", CARRIED)}"
+const CARRY_SCRIPT = `${TAKE_NAME}
+from="${claudeSessionFile("$1", CARRIED)}" to="${claudeSessionFile("$2", CARRIED)}"
 [ -f "$from" ] || { echo "there is no $from" >&2; exit 66; }
-[ -e "$to" ] && exit 0
+[ -s "$to" ] && exit 0
 mkdir -p -- "$2" || exit 73
-cp -p -- "$from" "$to" || exit 74
-from="${claudeSessionFolder("$1", "$3")}" to="${claudeSessionFolder("$2", "$3")}"
-[ ! -d "$from" ] || [ -e "$to" ] || cp -Rp -- "$from" "$to" || exit 75
+aside="$2/.devhub-carry-$4"
+trap 'rm -rf -- "$aside"' EXIT
+trap 'exit 1' HUP INT TERM
+carry() {
+	if [ -d "$1" ]; then cp -Rp -- "$1" "$aside"; else cp -p -- "$1" "$aside"; fi || exit "$3"
+	settle "$aside" "$2"
+	case $? in
+	0) ;;
+	2) if [ -d "$1" ] || [ -s "$2" ]; then rm -rf -- "$aside"; else mv -f -- "$aside" "$2" || exit "$3"; fi;;
+	*) printf '%s\\n' "$why" >&2; exit "$3";;
+	esac
+}
+records="${claudeSessionFolder("$1", CARRIED)}" kept="${claudeSessionFolder("$2", CARRIED)}"
+[ ! -d "$records" ] || [ -e "$kept" ] || carry "$records" "$kept" 75
+carry "$from" "$to" 74
 `;
 
 /**
- * Make Claude session `session`, which ran in `from`, one Claude can resume
- * in `to`.
- *
- * Claude finds a session by the directory it is kept under — the directory
- * it ran in, escaped (`claudeProjectName`) — and resumes only what is
- * under the one it is started in, so a session whose worktree was removed
- * and made again somewhere else is not there for it. The session's file is
- * copied under `to`'s name, and the original is left where it was: it is the
- * CLI's record, and the folder it names may come back. Nothing is done when
- * `to` keeps it already — the same folder, or a copy made before. The copy is
- * made in the config dir that holds the session.
+ * Make Claude session `session`, which ran in `from`, one Claude can resume in
+ * `to`: Claude resumes only what is kept under the directory it is started in
+ * (`claudeProjectName`), so a session whose worktree was removed and made again
+ * somewhere else is not there for it. The original is left where it was: it is
+ * the CLI's record, and the folder it names may come back.
  */
 export async function carryClaudeSession(
 	at: ProfileOnMachine,
@@ -452,12 +447,10 @@ export async function carryClaudeSession(
 		runtime,
 		what,
 	)({
-		argv: machineScript(CARRY_SCRIPT, [source, target, session]),
-		deadline: OperationDeadline.in(30_000),
-		cancel: new CancellationToken(),
-		limits: PROBE_LIMITS,
+		argv: machineScript(CARRY_SCRIPT, [source, target, session, randomUUID()]),
+		...briefly(30_000),
 	});
-	if (answer.code !== 0) {
+	if (!succeeded(answer)) {
 		throw new SessionNotResumable(notTold(runtime, what, whyFailed(answer)));
 	}
 }

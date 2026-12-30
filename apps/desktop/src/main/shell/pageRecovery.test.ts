@@ -212,7 +212,7 @@ describe("a child process gone", () => {
 	});
 });
 
-/** A page's contents as `supervisePage` listens to them. */
+/** What `supervisePage` listens to. */
 function fakePage() {
 	const events = new EventEmitter();
 	const page = Object.assign(events, {

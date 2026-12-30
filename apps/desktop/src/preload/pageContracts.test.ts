@@ -1,19 +1,8 @@
 /*
- * One page, one entry, one preload, one bridge.
- *
- * A main window is one document (`index.html`, `preload/shell.ts`); Settings,
- * the Task Manager and the Token Manager are windows of their own, each its
- * own page. The preload *is* the enforcement: a member a page does not own
- * is not refused at runtime, it is absent, which TypeScript can say and a
- * running page cannot work around. That only holds while the correspondence
- * holds — so this asserts the lists that have to agree, what each page's
- * preload gives it (the preload run, and its bridge read: `exposed.testKit.ts`),
- * and the containment rule that makes a bridge a page's own.
- *
- * The failure it exists to catch is quiet in both directions. A page added to
- * `vite.config.ts` and forgotten in `build-preloads.mjs` loads with no
- * `window.devhub` at all; a bridge imported from a second page's module graph
- * is a page spelling members main never meant it to have.
+ * The lists of pages that have to agree. A page added to `vite.config.ts` and
+ * forgotten in `build-preloads.mjs` loads with no `window.devhub` at all; a
+ * bridge imported from a second page's module graph is a page spelling members
+ * main never meant it to have.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -31,7 +20,6 @@ afterEach(() => {
 const read = (relative: string): string =>
 	readFileSync(fileURLToPath(new URL(relative, import.meta.url)), "utf8");
 
-/** Every DevHub page, by the name its preload and bridge share. */
 const PAGES = [
 	"shell",
 	"settings",
@@ -40,7 +28,6 @@ const PAGES = [
 	"pageOverlay",
 ] as const;
 
-/** Which HTML entry each page is served from, where it is not its own name. */
 const ENTRY: Partial<Record<(typeof PAGES)[number], string>> = {
 	shell: "index",
 	taskManager: "task-manager",
@@ -50,7 +37,6 @@ const ENTRY: Partial<Record<(typeof PAGES)[number], string>> = {
 
 const entryOf = (page: string) => ENTRY[page as (typeof PAGES)[number]] ?? page;
 
-/** Each page's entry module, under `src/`. */
 const ENTRIES = {
 	shell: "shell/start.ts",
 	settings: "settings/main.tsx",
@@ -59,7 +45,6 @@ const ENTRIES = {
 	pageOverlay: "pageOverlay/main.tsx",
 } as const;
 
-/** Where each page names its own bridge, under `src/`. */
 const BRIDGES = {
 	shell: "shell/window/bridge.ts",
 	settings: "settings/client.ts",
@@ -68,10 +53,8 @@ const BRIDGES = {
 	pageOverlay: "pageOverlay/client.ts",
 } as const;
 
-/** What every page has: a way to say it failed, and the theme. */
 const EVERY_PAGE = ["onTheme", "raiseFailure"];
 
-/** What the page of a window has besides: whether the window is the key one. */
 const EVERY_WINDOW = ["onTheme", "onWindowKey", "raiseFailure"];
 
 /**
@@ -153,7 +136,7 @@ const SLICES = {
 	Record<string, readonly string[]>
 >;
 
-/** Each page's preload, by a path the related tests are found by. */
+/** By a path the related tests are found by. */
 const PRELOADS = {
 	shell: () => import("./shell.js"),
 	settings: () => import("./settings.js"),
@@ -162,7 +145,6 @@ const PRELOADS = {
 	pageOverlay: () => import("./pageOverlay.js"),
 } as const satisfies Record<(typeof PAGES)[number], () => Promise<unknown>>;
 
-/** What a page's preload gives it: the names of each global. */
 async function given(
 	page: (typeof PAGES)[number],
 ): Promise<Record<string, readonly string[]>> {
@@ -191,10 +173,6 @@ describe("the pages, and what each of them may say", () => {
 		}
 	});
 
-	/**
-	 * One document per window: the entries the window's parts were each
-	 * loaded from once are gone, and nothing builds them.
-	 */
 	it("has no entry for a part of the window", () => {
 		const config = read("../../vite.config.ts");
 		for (const part of [
@@ -253,9 +231,8 @@ describe("the pages, and what each of them may say", () => {
 	});
 
 	/**
-	 * No page closes a terminal: that is main's (`Cmd+Q X`, the CLI, exit).
-	 * The document's Editor and page hosts are read too, each a bridge of
-	 * its own.
+	 * No page closes a terminal: that is main's (`close_selection`, the CLI,
+	 * exit).
 	 */
 	it("gives no page a way to close a terminal pane", async () => {
 		const { devhub } = await given("shell");

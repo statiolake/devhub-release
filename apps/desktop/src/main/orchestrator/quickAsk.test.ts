@@ -1,7 +1,18 @@
+import type { OtherEscalation } from "../../model/escalations.js";
 import { limitLength } from "../../model/amounts.js";
-import { aRunningTask } from "../../model/conversation.testKit.js";
-import { anAgentId } from "../../model/ids.testKit.js";
-import { taskId, escalationId } from "../../model/orchestrationIds.js";
+import {
+	aRunningTask,
+	agentSaid,
+	theySaid,
+	turnOver,
+} from "../../model/conversation.testKit.js";
+import {
+	anAgentId,
+	anEscalationId,
+	aTaskId,
+	anEscalationNumber,
+	aTaskNumber,
+} from "../../model/ids.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // No quick_text step runs a program of its own: each is a GUI session.
@@ -38,16 +49,19 @@ import {
 	relatedPrompt,
 	type QuickSessionPorts,
 } from "./quickAsk.js";
-import {
-	agentSaid,
-	theySaid,
-	turnOver,
-} from "../../model/conversation.testKit.js";
 
-const candidates = [
-	{ id: escalationId(3), taskId: taskId(1), title: "本番DB" },
-	{ id: escalationId(7), taskId: taskId(2), title: "リリース日" },
-];
+const anOther = (
+	number: number,
+	task: number,
+	title: string,
+): OtherEscalation => ({
+	id: anEscalationId(number),
+	number: anEscalationNumber(number),
+	taskId: aTaskId(task),
+	taskNumber: aTaskNumber(task),
+	title,
+});
+const candidates = [anOther(3, 1, "本番DB"), anOther(7, 2, "リリース日")];
 
 const ready = (
 	entries: readonly TranscriptEntry[],
@@ -56,7 +70,7 @@ const ready = (
 ): Transcript => ({
 	...EMPTY_TRANSCRIPT,
 	entries,
-	state: { phase: "ready", turn },
+	state: { kind: "ready", turn },
 	backgroundTasks,
 });
 const search: RunningTask = aRunningTask({
@@ -66,8 +80,8 @@ const search: RunningTask = aRunningTask({
 });
 
 /**
- * DevHub's sessions as a test sees them: each started session answers its
- * own first message with `answer(prompt)` after `readsBefore` reads.
+ * As a test sees them: each started session answers its own first message with
+ * `answer(prompt)` after `readsBefore` reads.
  */
 function sessions(
 	answer: (prompt: string) => string,
@@ -163,7 +177,7 @@ describe("a quick_text step is a GUI session of its own", () => {
 						dropped: [],
 						backgroundTasks: [],
 						state: {
-							phase: "broken",
+							kind: "broken",
 							failure: { code: "not_signed_in", detail: "Not logged in" },
 						},
 					}),
@@ -244,12 +258,12 @@ describe("a quick_text step is a GUI session of its own", () => {
 
 	it("asks with the answer and every candidate, and reads back only candidates' ids", () => {
 		const prompt = relatedPrompt(
-			{ id: escalationId(1), title: "移行", text: "月曜に" },
+			{ number: anEscalationNumber(1), title: "移行", text: "月曜に" },
 			candidates,
 		);
 		expect(prompt).toContain("月曜に");
-		expect(prompt).toContain("!7: %2 「リリース日」");
-		expect(relatedIds("7, 99", candidates)).toEqual([7]);
+		expect(prompt).toContain("!7「リリース日」 (%2)");
+		expect(relatedIds("7, 99", candidates)).toEqual([anEscalationId(7)]);
 		expect(relatedIds("NONE", candidates)).toEqual([]);
 		expect(relatedIds("None.", candidates)).toEqual([]);
 		expect(relatedIds("I am not sure", candidates)).toBeUndefined();

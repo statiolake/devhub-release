@@ -1,7 +1,6 @@
 /**
- * The orchestrator's work in the Sidebar, as it is drawn: which lane each item
- * is in is the rule of `ipc/orchestratorLanes.ts`;
- * what is here is how a change of lane is held back and settled.
+ * The orchestrator's work in the Sidebar (`ipc/orchestratorLanes.ts`), and how
+ * a change of lane is held back.
  */
 
 import { sameMap } from "../../../model/sameMap";
@@ -16,22 +15,21 @@ export {
   type OrchestratorItem,
 } from "../../../ipc/orchestratorLanes";
 
-/** Where each item stands, by key: what the Sidebar has drawn. */
+/** Where each item stands, by key. */
 export type Arrangement = ReadonlyMap<string, LaneId>;
 
 export function arrangementOf(items: readonly OrchestratorItem[]): Arrangement {
   return new Map(items.map((item) => [item.key, item.lane]));
 }
 
-/** Whether two arrangements draw the same rows in the same lanes. */
 export function sameArrangement(a: Arrangement, b: Arrangement): boolean {
   return sameMap(a, b);
 }
 
 /**
- * What to draw while a change waits (`useSettledArrangement`): the items as
- * they are now, each in the lane it was drawn in; an item that has gone is
- * gone (it cannot be drawn), and one that has not been drawn yet waits.
+ * What to draw while a change waits (`useSettledArrangement`): each item in the
+ * lane it was drawn in. One that has gone cannot be drawn, and one not drawn
+ * yet waits.
  */
 export function heldArrangement(
   shown: Arrangement,

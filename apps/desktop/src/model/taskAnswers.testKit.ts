@@ -9,10 +9,10 @@
  * combinations that have it. A change of an answer is a change of that file.
  */
 
+import { anEscalationId, aTaskId, aTroubleId } from "./ids.testKit.js";
 import { linkId } from "./github.js";
 import { anAnswerDelivery } from "./tasks.testKit.js";
 import { aFailedAct } from "./failedAct.testKit.js";
-import { troubleId, taskId, escalationId } from "./orchestrationIds.js";
 import type { FailedAct, TaskAct } from "./failedAct.js";
 import { judge, loopCondition, loopStep, type LoopAction } from "./loop.js";
 import type { Rung } from "./row.js";
@@ -50,7 +50,6 @@ import {
 } from "./wait.js";
 import { holdsEscalation } from "./waitReports.js";
 
-/** One task's facts at one moment, as plainly as they can be said. */
 export interface World {
   readonly holder:
     | "live"
@@ -66,7 +65,6 @@ export interface World {
   readonly leaderTurn?: "going" | "no profile" | undefined;
   readonly screener: boolean;
   readonly rereading: boolean;
-  /** What of its own holds it, but for who holds it. */
   readonly held?:
     | "cleanup"
     | "usage"
@@ -106,7 +104,6 @@ export interface World {
   readonly stood: boolean;
 }
 
-/** Its member at rest, everything read, nothing due. */
 const REST: World = {
   holder: "live",
   working: false,
@@ -276,11 +273,11 @@ const causeNamed = (name: string): Cause =>
 
 function troublesOf(world: World): readonly Trouble[] {
   const still = {
-    subject: taskSubject(taskId(1)),
+    subject: taskSubject(aTaskId(1)),
     kind: "task_stalled",
     marks: { kind: "failed", act: "send" },
   } as const;
-  const elsewhere = { id: troubleId(9), taskId: taskId(2) };
+  const elsewhere = { id: aTroubleId(9), taskId: aTaskId(2) };
   return [
     ...(world.before === "trouble" ? [aTrouble()] : []),
     ...(world.before === "stall" ? [aTrouble(still)] : []),
@@ -288,8 +285,8 @@ function troublesOf(world: World): readonly Trouble[] {
       ? []
       : [
           aTrouble(causeCondition(causeNamed(world.known)), {
-            id: troubleId(8),
-            tasks: [taskId(1)],
+            id: aTroubleId(8),
+            taskIds: [aTaskId(1)],
             seen: { at: 0 },
           }),
         ]),
@@ -305,7 +302,6 @@ function troublesOf(world: World): readonly Trouble[] {
   ];
 }
 
-/** `world` as the rules read a task. */
 function momentOf(world: World): TaskMoment {
   const moment = taskMoment({
     task: aTask({
@@ -343,7 +339,7 @@ function momentOf(world: World): TaskMoment {
           ]
         : [],
     answers: world.answerDue
-      ? [anAnswerDelivery({ escalation: escalationId(3), title: "質問" })]
+      ? [anAnswerDelivery({ escalationId: anEscalationId(3), title: "質問" })]
       : [],
     event:
       world.event === undefined ? undefined : aRow("no_progress", world.event),
@@ -355,12 +351,12 @@ function momentOf(world: World): TaskMoment {
     escalations: [
       ...(world.before === "escalation" ? [anEscalation()] : []),
       ...(world.unshown === "draft"
-        ? [anEscalation({ id: escalationId(2), draft: {} })]
+        ? [anEscalation({ id: anEscalationId(2), draft: {} })]
         : []),
       ...(world.unshown === "screener's" || world.unshown === "leader's"
         ? [
             anEscalation({
-              id: escalationId(2),
+              id: anEscalationId(2),
               screening: {},
               ...(world.unshown === "leader's" ? { screener: SCREENED } : {}),
             }),
@@ -396,7 +392,7 @@ function dueWords(moment: TaskMoment): string {
   if (due === undefined) return "-";
   const on: Wait = due.on;
   if (due.overdue)
-    return `REPORT ${waitKey(causeOf(on, moment.now.leader !== undefined) ?? on)}${holdsEscalation(on) ? ", its escalation first" : ""}`;
+    return `REPORT ${waitKey(causeOf(on, moment.now.leader) ?? on)}${holdsEscalation(on) ? ", its escalation first" : ""}`;
   if (isStep(on)) return stepWords(on);
   switch (on.kind) {
     case "retry":
@@ -415,7 +411,6 @@ const actionWords = (one: LoopAction) =>
       ? `instruct by ${one.via}`
       : one.kind;
 
-/** Everything answered of `world`, in one line. */
 export function answerOf(world: World): string {
   const moment = momentOf(world);
   const state = taskStateOf(moment);
@@ -429,7 +424,6 @@ export function answerOf(world: World): string {
   ].join(" | ");
 }
 
-/** The table: each answer, and the combinations that have it, in their order. */
 export function answersTable(): string {
   const by = new Map<string, string[]>();
   for (const [name, world] of worlds()) {
@@ -442,7 +436,6 @@ export function answersTable(): string {
     .concat("\n");
 }
 
-/** The answer of each combination, as `table` has it. */
 export function readTable(table: string): ReadonlyMap<string, string> {
   const out = new Map<string, string>();
   let answer = "";

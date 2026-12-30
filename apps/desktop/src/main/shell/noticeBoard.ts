@@ -1,78 +1,13 @@
 /**
- * Every notice DevHub raises, owned by main: the one entry, and the one list.
+ * Every notice DevHub raises, owned by main: the one entry, and the one list,
+ * the notices on screen and the notification history both. Everything about how
+ * a notice behaves is decided here, never where it is raised.
+ * `docs/window-and-pages.md` has the rules ("Failures go one way: `report` and
+ * `resolve`", "The notification history") and `docs/design-language.md`
+ * ("Notice and notice history") those of a notice bound to a condition.
  *
- * `report` says something to the person; `resolve` says it no longer holds.
- * Everything about how a notice behaves is decided here, never where it is
- * raised:
- *
- * 1. A report with a `key` that is open raises no new notice. It updates the
- *    words and the actions of the entry in place. That is the level trigger:
- *    a sweep that fails on every pass is one notice while it fails.
- * 2. `resolve(key)` closes the entry. The next report under that key is a new
- *    notice: it recurred.
- * 3. A report with no `key` is an event: a new notice each time, but one said
- *    again as it is on screen (the same refused key pressed again: the same
- *    words, the same buttons) is that notice, said once more. It answers the
- *    press where it stands (`ToastWire.again`: it moves once, and its time
- *    starts anew), and is never a second copy.
- * 4. A notice leaves the screen when its time is up (`general.notice_seconds`),
- *    an error as an info. It also leaves when the person puts it away (×,
- *    Escape, `Cmd+Q Shift+D`), when a newer one needs its place (at most
- *    `NOTICE_STACK_LIMIT` on screen; a one-line info replaces the one before
- *    it), or when it closes.
- * 5. Leaving the screen closes nothing: the entry is in the notification
- *    history with the same words and the same buttons, pressable there for
- *    as long as the fact holds. An event closes once one of its actions was
- *    pressed (the person acted on it); a fact when it is resolved.
- * 6. An action is a closure held here, in main. Pressing it runs it. One that
- *    fails is reported in its turn (an action's own failure is never
- *    swallowed); a caller whose retry fails again reports under the same key,
- *    which is still open, so nothing flickers.
- * 7. What the program itself said about a failure (`technical`) is not a
- *    sentence for the person: it goes to the journal, and the notice offers
- *    「詳細をコピー」 for a bug report (a one-line info has no buttons).
- *
- * 8. A fact may say what putting it away means to who said it (`putAway`:
- *    a page's notice the page lets the person close). It runs when the
- *    person puts the toast away (×, Escape, `Cmd+Q Shift+D`) or clears the
- *    history while it stands; the time running out is not the person.
- *    A fact said again that the person has already seen said (`quiet`, a
- *    page's notice declared again as it was) is not drawn on screen again:
- *    the entry it had in the history is open again, or, gone from it, a new
- *    one is kept there, read.
- *
- * 9. A notice bound to a condition (`conditions`) is apart from all of the
- *    above: it is there exactly while its condition holds, never put away
- *    by the clock or a newer one, and it is not an entry of the history (it
- *    is never missed, and a condition that comes and goes would fill it).
- *    Each source says its whole set, a pure function of its facts, whenever
- *    they move; a notice is keyed by its condition. One that shows progress
- *    (a build under way, a sign-in waiting on the person) is one of these.
- *    It is drawn while it holds, but while what it is about is in front of
- *    the person (`inView`) and once the person put it away (×, Escape,
- *    `Cmd+Q Shift+D`): put away, it stays away for as long as its condition
- *    holds, and a condition that holds again is a new notice, on screen.
- *
- * 10. A standing note (`once`) is a fact that waits for nothing and may stand
- *    for good (a file DevHub does not read): it also stands where it belongs, a
- *    page of Settings or the Editor's status bar, so the notice only tells the
- *    person of it. It is on screen once for each state of its cause,
- *    whatever DevHub was restarted in between (`SaidStates`); said again in
- *    the same state it is `quiet` (rule 8), and in another it is on screen
- *    again, open already or not. `resolve` ends the cause, so what comes
- *    after is another; `withdraw` only takes the note down.
- *
- * 11. The facts one source knows are said whole (`standing`), as its
- *    conditions are: what is no longer among them is resolved, and one said
- *    again in the same words is no news. It is left as the person left it,
- *    put away or cleared from the history, until its words move. Unlike a
- *    condition, the person and the clock may take it off the screen, and it
- *    is in the history.
- *
- * The page that draws the notices (`toasts.html`) is told the ones on screen,
- * whole, whenever they change, and when it (re)starts listening. The
- * notification history (the title bar's bell, `Cmd+Q M`) is this list too,
- * newest first: every notice raised, an info as an error.
+ * What the program itself said of a failure (`technical`) goes to the journal,
+ * and the notice offers 「詳細をコピー」 for it (a one-line info has no buttons).
  */
 
 import { sameList } from "../../model/sameList.js";
@@ -100,9 +35,11 @@ import { handedOut } from "../secrets/handedOut.js";
 import { RETRY_LABEL } from "../../model/noticeWords.js";
 import { Refusal } from "../../model/refusal.js";
 
-/** A button on a notice of the board's. */
 export interface BoardAction extends NoticeAction {
-	/** `typed`: what is in the notice's input, when this button is the one it is for. */
+	/**
+	 * `typed`: what is in the notice's input, when this button is the one it is
+	 * for.
+	 */
 	readonly run: (typed?: NoticeTypedWire) => unknown;
 	/** Pressing it leaves an event open: it did not answer the notice. */
 	readonly keeps?: true;
@@ -111,19 +48,16 @@ export interface BoardAction extends NoticeAction {
 }
 
 /**
- * A failure's 「再試行」: `run` is the operation that failed, captured where it
- * failed, run again as it was. Only for an operation safe to run twice (it
- * reads, writes the same thing, or opens the same thing); one whose second
- * run could do something else offers none.
+ * A failure's 「再試行」. Only for an operation safe to run twice: it reads,
+ * writes the same thing, or opens the same thing.
  */
 export function retryAction(run: () => unknown): BoardAction {
 	return { label: RETRY_LABEL, run };
 }
 
-/** How many notices are on screen at once; the older ones are in the history. */
 export const NOTICE_STACK_LIMIT = 3;
 
-/** What `report` takes: an event (no `key`), or a fact for as long as it holds (rules 1 to 3). */
+/** What `report` takes: an event (no `key`), or a fact for as long as it holds. */
 export interface BoardNotice extends Notice<BoardAction> {
 	/**
 	 * What kind of notice it is, for the journal, where its key names one of
@@ -131,29 +65,30 @@ export interface BoardNotice extends Notice<BoardAction> {
 	 */
 	readonly kind?: string;
 	/**
-	 * What the person putting it away means (rule 8): run once, as they
-	 * do. A fact's only (with `key`).
+	 * What the person putting it away means to who said it (a page's notice the
+	 * page lets the person close). Run once, as they put the toast away or clear
+	 * the history while it stands; its time running out is not the person. A
+	 * fact's only (with `key`).
 	 */
 	readonly putAway?: () => unknown;
 	/**
-	 * Already seen said, as it is (rule 8): its entry in the history is open
-	 * again (or a new one kept there), neither drawn nor unread. An update
-	 * of one open is as ever.
+	 * The person has already seen it said, as it is (a page's notice declared
+	 * again as it was): it is not drawn, and the entry it had in the history is
+	 * open again, or, gone from there, a new one is kept, read. An update of one
+	 * open is as ever.
 	 */
 	readonly quiet?: true;
 	/**
-	 * It is a standing note (rule 10), and this is the state of its cause, in
-	 * any text: on screen once for each. A fact's only (with `key`).
+	 * It is a standing note, and this is the state of its cause, in any text: on
+	 * screen once for each. A fact's only (with `key`).
 	 */
 	readonly once?: string;
 }
 
-/** A fact among those its source says whole (rule 11). */
 export type FactNotice = BoardNotice & { readonly key: string };
 
-/** The states of the standing notes' causes the person was told (rule 10). */
+/** The states of the standing notes' causes that the person was told. */
 export interface SaidStates {
-	/** Whether what was last said under `key` was said in this state. */
 	holds(key: string, state: string): boolean;
 	keep(key: string, state: string): void;
 	drop(key: string): void;
@@ -170,41 +105,34 @@ function saidThisRun(): SaidStates {
 }
 
 /**
- * A notice on screen exactly while its condition holds (rule 9): keyed by
- * the condition, so the same condition is the same notice as its words
- * move.
+ * A notice on screen exactly while its condition holds; the same `key` is the
+ * same condition, and the same notice as its words move.
  */
 export interface ConditionNotice extends Notice<BoardAction> {
 	readonly key: string;
-	/**
-	 * What it is about is on screen now: it holds, and is not drawn. The
-	 * same notice is drawn again when it is not (unless put away, rule 9).
-	 */
+	/** What it is about is on screen now: it holds, and is not drawn. */
 	readonly inView?: true;
 }
 
 interface Entry {
 	readonly id: number;
 	readonly key: string | undefined;
-	/** `BoardNotice.kind`. */
 	readonly kind: string | undefined;
 	readonly at: number;
-	/** What it says and offers; its buttons go as it closes. */
+	/** Its buttons go as it closes. */
 	said: Said;
-	/** What the person putting it away means (rule 8). */
 	putAway: (() => unknown) | undefined;
-	/** There exactly while its condition holds (rule 9). */
+	/** On screen for as long as its condition holds (`conditions`). */
 	bound: boolean;
 	/** Bound, and put away by the person: off screen while it holds. */
 	away: boolean;
 	open: boolean;
 	shown: boolean;
 	unread: boolean;
-	/** How many times an event was said again while it was on screen (rule 3). */
+	/** How many times an event was said again while it was on screen. */
 	again: number;
 }
 
-/** A notice's content, whole: its level said, and its buttons, none or more. */
 interface Said extends Notice<BoardAction> {
 	readonly level: NoticeLevel;
 	readonly actions: readonly BoardAction[];
@@ -222,7 +150,10 @@ function saidOf(notice: Notice<BoardAction>): Said {
 	};
 }
 
-/** Whether `a` is on screen as `b` is: its input and its buttons' labels too. */
+/**
+ * Of what is on screen: the input and the buttons' labels too, not what they
+ * do.
+ */
 function drawnAlike(a: Said, b: Said): boolean {
 	return (
 		sameWording(a, b) &&
@@ -240,18 +171,15 @@ function sameSaid(a: Said, b: Said): boolean {
 		sameWording(a, b) &&
 		a.input === undefined &&
 		b.input === undefined &&
-		// What a button does is a closure: the same one, or another act (a retry
-		// is of the one operation that failed).
+		// What a button does is a closure: the same one, or another act.
 		sameList(a.actions, b.actions, (one, other) => one.run === other.run)
 	);
 }
 
-/** One line, and no condition's: a newer one takes its place. */
 function passing(entry: Entry): boolean {
 	return !entry.bound && isOneLine(entry.said);
 }
 
-/** What an entry is in the journal, as it is raised and as it is retracted. */
 const journalled = ({ key, kind, id }: Pick<Entry, "key" | "kind" | "id">) =>
 	({
 		code: kind ?? key ?? "event",
@@ -260,26 +188,24 @@ const journalled = ({ key, kind, id }: Pick<Entry, "key" | "kind" | "id">) =>
 		identity: key ?? `#${String(id)}`,
 	}) as const;
 
-/** How many entries the history keeps; the oldest closed ones go first. */
 export const NOTICE_HISTORY_LIMIT = 100;
 
 export interface NoticeBoardOptions {
 	/** The toasts or the history changed: tell the page, and the bell. */
 	readonly changed: () => void;
 	readonly journal: NoticeJournal;
-	/** Put text on the clipboard: 「詳細をコピー」. */
 	readonly copy: (text: string) => unknown;
 	readonly clock?: () => number;
-	/** Kept across restarts (`saidNotices.ts`); absent: for this run. */
+	/** Absent: for this run. */
 	readonly said?: SaidStates;
 }
 
 export class NoticeBoard {
 	readonly #entries: Entry[] = [];
 	readonly #open = new Map<string, Entry>();
-	/** The notices bound to conditions, by their source and key (rule 9). */
+	/** By their source and key. */
 	readonly #bound = new Map<string, Map<string, Entry>>();
-	/** The facts said whole, by their source and key, as last said (rule 11). */
+	/** By their source and key, as last said. */
 	readonly #standing = new Map<string, ReadonlyMap<string, FactNotice>>();
 	#nextId = 1;
 	readonly #o: NoticeBoardOptions;
@@ -291,8 +217,8 @@ export class NoticeBoard {
 	}
 
 	/**
-	 * Say it (see the rules above), masked: it is drawn, kept, journalled and
-	 * copied (`secrets/handedOut.ts`). Returns the entry's id.
+	 * Say it, masked: it is drawn, kept, journalled and copied
+	 * (`secrets/handedOut.ts`). Returns the entry's id.
 	 */
 	report(notice: BoardNotice): number {
 		const { key, putAway } = notice;
@@ -311,8 +237,6 @@ export class NoticeBoard {
 			if (told === "now" || !alike) this.#o.changed();
 			return open.id;
 		}
-		// Said again as it was: the entry it had is open again, where it is
-		// in the history, rather than a second one.
 		const again =
 			key === undefined || !quiet
 				? undefined
@@ -359,7 +283,7 @@ export class NoticeBoard {
 		return entry.id;
 	}
 
-	/** A new entry of the history, the newest, open and not shown yet. */
+	/** The newest of the history, open and not shown yet. */
 	#added(
 		key: string | undefined,
 		said: Entry["said"],
@@ -381,9 +305,9 @@ export class NoticeBoard {
 	}
 
 	/**
-	 * A standing note's state is told now, or was before; `undefined` for any
-	 * other notice, which leaves what a note under its key had said: a file
-	 * that broke and was mended has the entries it had.
+	 * `undefined` for a notice that is no standing note, which leaves what a note
+	 * under its key had said: a file that broke and was mended has the entries it
+	 * had.
 	 */
 	#told(
 		key: string | undefined,
@@ -395,16 +319,16 @@ export class NoticeBoard {
 		return "now";
 	}
 
-	/** It no longer holds: closed, off the screen, its actions gone. */
+	/** The fact under `key` no longer holds. */
 	resolve(key: string): void {
 		this.#said.drop(key);
 		this.withdraw(key);
 	}
 
 	/**
-	 * Nobody is to be told of it here any more, though its cause stands (rule
-	 * 10: the folder it is about was closed): `resolve`, and what was said of
-	 * it is remembered.
+	 * Nobody is to be told of it here any more, though its cause stands (the
+	 * folder it is about was closed): `resolve`, and what was said of it is
+	 * remembered.
 	 */
 	withdraw(key: string): void {
 		const entry = this.#open.get(key);
@@ -413,12 +337,7 @@ export class NoticeBoard {
 		this.#o.changed();
 	}
 
-	/**
-	 * The notices bound to conditions that `source` says hold now, its whole
-	 * set (rule 9): one whose condition came is on screen, one still holding
-	 * takes its words and buttons in place, one no longer said is gone. Masked
-	 * as every notice is (`report`).
-	 */
+	/** The notices bound to conditions that `source` says hold now, its whole set. */
 	conditions(source: string, notices: readonly ConditionNotice[]): void {
 		const before = this.#bound.get(source) ?? new Map<string, Entry>();
 		const now = new Map<string, Entry>();
@@ -452,7 +371,7 @@ export class NoticeBoard {
 			if (now.has(key)) continue;
 			entry.open = false;
 			entry.shown = false;
-			this.#entries.splice(this.#entries.indexOf(entry), 1);
+			this.#drop(entry);
 			changed = true;
 		}
 		if (now.size === 0) this.#bound.delete(source);
@@ -461,8 +380,8 @@ export class NoticeBoard {
 	}
 
 	/**
-	 * The facts `source` says hold now, its whole set (rule 11): one no longer
-	 * among them is resolved, one said again takes its buttons in place. One
+	 * The facts `source` says hold now, its whole set. One said again in the same
+	 * words is left as the person left it; its buttons are taken in place. One
 	 * `quiet` is so as it comes: its words moving afterwards are news.
 	 */
 	standing(source: string, notices: readonly FactNotice[]): void {
@@ -484,11 +403,10 @@ export class NoticeBoard {
 	}
 
 	/**
-	 * Put a notice that is open back on screen, by its key or by the id
-	 * `report` gave: the person arrived where it is the answer (a Tailscale
-	 * sign-in, on going to its machine; a failure, on pressing what the system
-	 * told them of it). One still on screen, or not open, is left as it is;
-	 * but a fact of a set (rule 11) that was cleared from the history still
+	 * Put a notice that is open back on screen, by its key or by the id `report`
+	 * gave: the person arrived where it is the answer (a Tailscale sign-in, on
+	 * going to its machine; a failure, on pressing what the system told them of
+	 * it). A fact of a set (`standing`) that was cleared from the history still
 	 * holds, and is said again.
 	 */
 	again(of: string | number): void {
@@ -507,8 +425,8 @@ export class NoticeBoard {
 	}
 
 	/**
-	 * Clear the history: every entry that is not on screen goes, and a fact
-	 * among them is closed, so that it is said anew if it is reported again.
+	 * Every entry that is not on screen goes from the history, and a fact among
+	 * them is closed, so that it is said anew if it is reported again.
 	 */
 	clear(): void {
 		const gone = this.#entries.filter((entry) => !entry.shown);
@@ -518,7 +436,7 @@ export class NoticeBoard {
 			if (entry.open && entry.putAway !== undefined)
 				putAway.push(entry.putAway);
 			if (entry.open) this.#close(entry, "cleared");
-			this.#entries.splice(this.#entries.indexOf(entry), 1);
+			this.#drop(entry);
 		}
 		this.#o.changed();
 		for (const run of putAway) this.#putAway(run);
@@ -528,14 +446,13 @@ export class NoticeBoard {
 		return this.#entries.find((each) => each.id === id);
 	}
 
-	/** Whether a fact is standing under `key`. */
 	holds(key: string): boolean {
 		return this.#open.has(key);
 	}
 
 	/**
-	 * Add an action to an entry that is still open, by the id `report` gave:
-	 * for a caller that learns what to offer only after the failure was said.
+	 * For a caller that learns what to offer only after the failure was said: `id`
+	 * is what `report` gave.
 	 */
 	offer(id: number, action: BoardAction): void {
 		const entry = this.#entry(id);
@@ -580,9 +497,8 @@ export class NoticeBoard {
 	}
 
 	/**
-	 * Its time ran out, or the person put it away: off the screen. One
-	 * bound to a condition is not the clock's, and the person's stays away
-	 * while its condition holds (rule 9).
+	 * Off the screen. One bound to a condition is not the clock's, and the
+	 * person's stays away while its condition holds.
 	 */
 	hide(id: number, reason: NoticeHidden): void {
 		const entry = this.#entry(id);
@@ -596,7 +512,6 @@ export class NoticeBoard {
 			this.#putAway(entry.putAway);
 	}
 
-	/** Run what putting a fact away means; its failure is said in its turn. */
 	#putAway(run: () => unknown): void {
 		const failed = (error: unknown): void => {
 			this.report({
@@ -612,13 +527,12 @@ export class NoticeBoard {
 		}
 	}
 
-	/** `Cmd+Q Shift+D`: the newest toast on screen, put away. */
+	/** `dismiss_alert`. */
 	dismissNewest(): void {
 		const newest = this.#entries.find((each) => each.shown);
 		if (newest !== undefined) this.hide(newest.id, "person");
 	}
 
-	/** The pointer or the keyboard reached a toast. */
 	seen(id: number): void {
 		const entry = this.#entry(id);
 		if (entry === undefined || !entry.unread) return;
@@ -627,9 +541,9 @@ export class NoticeBoard {
 	}
 
 	/**
-	 * The history was opened: everything in it is seen, and what was on
-	 * screen leaves it, since the history shows the same notice with the same
-	 * buttons and the two would lie one over the other.
+	 * The history was opened: what was on screen leaves it, since the history
+	 * shows the same notice with the same buttons and the two would lie one over
+	 * the other.
 	 */
 	readAll(): void {
 		let changed = false;
@@ -642,10 +556,18 @@ export class NoticeBoard {
 		if (changed) this.#o.changed();
 	}
 
-	/** The notices on screen, oldest first (the newest is drawn last). */
+	/** The newest first. */
+	#onScreen(): Entry[] {
+		return this.#entries.filter((entry) => entry.shown);
+	}
+
+	#drop(entry: Entry): void {
+		this.#entries.splice(this.#entries.indexOf(entry), 1);
+	}
+
+	/** Oldest first: the newest is drawn last. */
 	toasts(): ToastWire[] {
-		return this.#entries
-			.filter((entry) => entry.shown)
+		return this.#onScreen()
 			.reverse()
 			.map((entry) => ({
 				id: entry.id,
@@ -656,7 +578,6 @@ export class NoticeBoard {
 			}));
 	}
 
-	/** An entry as it is drawn, on screen and in the history. */
 	#drawn(entry: Entry): Notice<NoticeButton> {
 		const { summary, detail, level } = entry.said;
 		return {
@@ -667,7 +588,7 @@ export class NoticeBoard {
 		};
 	}
 
-	/** An open entry's input, its button's index among the buttons drawn. */
+	/** Its button's index is that among the buttons drawn. */
 	#input(entry: Entry): Pick<ToastWire, "input"> {
 		const { input, actions } = entry.said;
 		if (input === undefined || !entry.open) return {};
@@ -675,7 +596,6 @@ export class NoticeBoard {
 		return action < 0 ? {} : { input: { ...input, action } };
 	}
 
-	/** The notification history, newest first. */
 	history(): NotificationHistoryEntry[] {
 		return this.#entries
 			.filter((entry) => !entry.bound)
@@ -687,14 +607,13 @@ export class NoticeBoard {
 			}));
 	}
 
-	/** How many entries the person has not seen: the bell's count. */
 	unread(): number {
 		return this.#entries.filter((entry) => entry.unread && !entry.bound).length;
 	}
 
 	/**
-	 * An entry's buttons while it is open: 「詳細をコピー」 where there is more
-	 * to copy than is drawn, then its own, the notice's answer last.
+	 * An entry's buttons while it is open: 「詳細をコピー」 where there is more to
+	 * copy than is drawn, then its own, the notice's answer last.
 	 */
 	#actions(entry: Entry): readonly BoardAction[] {
 		if (!entry.open) return [];
@@ -713,9 +632,8 @@ export class NoticeBoard {
 	}
 
 	/**
-	 * On screen, making room: a one-line info takes the place of the one
-	 * before it (answers do not pile up), and past the stack's limit the
-	 * oldest that the time would take anyway goes to the history.
+	 * On screen, making room: past the stack's limit the oldest that the time
+	 * would take anyway goes to the history.
 	 */
 	#show(entry: Entry): void {
 		entry.shown = true;
@@ -723,11 +641,10 @@ export class NoticeBoard {
 			for (const other of this.#entries)
 				if (other !== entry && other.shown && passing(other))
 					other.shown = false;
-		const shown = this.#entries.filter((each) => each.shown);
+		const shown = this.#onScreen();
 		for (
 			let index = shown.length - 1;
-			index >= 0 &&
-			this.#entries.filter((each) => each.shown).length > NOTICE_STACK_LIMIT;
+			index >= 0 && this.#onScreen().length > NOTICE_STACK_LIMIT;
 			index -= 1
 		) {
 			const oldest = shown[index];
@@ -759,7 +676,6 @@ export class NoticeBoard {
 
 	#actionFailed(action: BoardAction, error: unknown): void {
 		const summary = `${action.label}を実行できませんでした。`;
-		// A refusal's words are for the person; any other's are the program's.
 		this.report(
 			error instanceof Refusal
 				? { summary, detail: error.shown }

@@ -1,6 +1,6 @@
 /**
- * A page DevHub filled a secret into, until it goes: every way its contents
- * could reach the Agent that drives it (`documentGuard.ts`, "Locked").
+ * Every way what a page a secret was filled into holds could reach the Agent
+ * that drives it.
  */
 
 import { loopTurn } from "../../model/waiting.testKit.js";
@@ -11,6 +11,7 @@ vi.mock("./clipboardKept.js", () => ({
 	keepClipboard: async () => undefined,
 }));
 import { fakeOf } from "../../model/fake.testKit.js";
+import { debuggedPage } from "./debugger.testKit.js";
 import { DebuggerMux } from "./debuggerMux.js";
 import {
 	callRefusal,
@@ -24,27 +25,13 @@ import { pageSnapshot, pressKey } from "./pageHands.js";
 
 /** A page's debugger: what Chromium says (`says`), and what it was sent. */
 function page() {
-	let hear: (...event: unknown[]) => void = () => undefined;
-	let attached = false;
 	const sent: string[] = [];
+	const debugged = debuggedPage((method, params, session) => {
+		sent.push([session, method, JSON.stringify(params)].join(" ").trim());
+		return {};
+	}, false);
 	const mux = new DebuggerMux(
-		{
-			isDestroyed: () => false,
-			debugger: {
-				attach: () => (attached = true),
-				detach: () => (attached = false),
-				isAttached: () => attached,
-				on: (event: string, listener: never) => {
-					if (event === "message") hear = listener;
-				},
-				sendCommand: (method: string, params?: object, session = "") => {
-					sent.push(
-						[session, method, JSON.stringify(params ?? {})].join(" ").trim(),
-					);
-					return Promise.resolve({});
-				},
-			},
-		},
+		debugged.page,
 		fakeOf<GuestPage>("GuestPage", {
 			sendInputEvent: () => sent.push("a key"),
 			insertText: () => {
@@ -53,13 +40,7 @@ function page() {
 			},
 		}),
 	);
-	return {
-		mux,
-		sent,
-		says: (method: string, params: object = {}, session = "") => {
-			hear(undefined, method, params, session);
-		},
-	};
+	return { mux, sent, says: debugged.says };
 }
 
 /** What one client of the page has been told. */

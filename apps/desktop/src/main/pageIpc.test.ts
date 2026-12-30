@@ -232,7 +232,6 @@ describe("the guard every handler is registered through", () => {
 			throw new Error("tmux could not be started: DevHub is quitting");
 		});
 		const handler = fake.handlers.get("devhub:pane:shown")!;
-		// Before the runtimes are let go of, a failure is a failure.
 		await expect(
 			handler(event("devhub-app://shell/index.html")) as Promise<unknown>,
 		).rejects.toThrow(/DevHub is quitting/u);
@@ -273,7 +272,6 @@ describe("the guard every handler is registered through", () => {
 	});
 
 	it("names every failure of a handler, carrying its cause", async () => {
-		// The catch-all logs its cause's stack; not this test's to show.
 		hushed("error");
 		const fake = fakeIpc();
 		const handlers = new Map<string, InvokeListener>();
@@ -291,24 +289,20 @@ describe("the guard every handler is registered through", () => {
 		).catch((error: unknown) => error);
 		expect(failure).toBeInstanceOf(NamedFailure);
 		expect((failure as NamedFailure).wire.code).toBe("unexpected_failure");
-		// The channel is the program's word: logged, never in the sentence.
 		expect((failure as NamedFailure).wire.summary).toBe(
 			APP_ERROR_SUMMARY.unexpected_failure,
 		);
 		expect((failure as NamedFailure).wire.detail).toContain("the disk is full");
 		expect((failure as NamedFailure).cause).toBe(cause);
 
-		// A failure already worded crosses as itself.
 		await expect(
 			Promise.resolve(fake.handlers.get("devhub:voice:begin")!(page)),
 		).rejects.toBe(worded);
 
-		// The phone's way in (`pageIpcHandler`) gets the same words.
 		await expect(
 			Promise.resolve(handlers.get("devhub:browser:act")!(page)),
 		).rejects.toBeInstanceOf(NamedFailure);
 
-		// A refused sender is not a failure of the request: its own sentence.
 		expect(() =>
 			fake.handlers.get("devhub:browser:act")!(
 				event("https://evil.test/", { session: "browser" }),
@@ -331,7 +325,6 @@ describe("the guard every handler is registered through", () => {
 
 	it("words a failure the same way for a call that reaches the work without IPC", () => {
 		const failure = requestFailure(new Error("gone"), "devhub:conversation:x");
-		// The channel is the program's word: logged, never in the sentence.
 		expect(failure.wire.summary).toBe(APP_ERROR_SUMMARY.unexpected_failure);
 		const worded = namedFailureAt("file_not_found");
 		expect(requestFailure(worded, "devhub:x")).toBe(worded);
@@ -469,9 +462,8 @@ describe("the guard every handler is registered through", () => {
 	});
 
 	describe("once DevHub has closed its pages on the way out", () => {
-		// What crashed a quit while busy: a page's message, queued as the
-		// window went, reached a handler that asked for the window
-		// (`shell/lifecycle.ts`). The door is shut instead, by design.
+		// A page's message, queued as the window went, once reached a handler that
+		// asked for the window and crashed a busy quit.
 		function closing() {
 			const fake = fakeIpc();
 			let closed = false;
@@ -552,15 +544,12 @@ describe("the guard every handler is registered through", () => {
 });
 
 /**
- * Whether a source names Electron's `ipcMain` in its code — as an
- * identifier, a property, a binding or a string — whatever the comments
- * say. Read by the parser, not by a pattern, so a new spelling of the same
- * reach (a destructuring across lines, an alias, `electron["ipcMain"]`, a
- * re-export) cannot slip past it. Nothing outside `pageIpc.ts` has a reason
- * to say the word: the guarded registrations are `ipc`.
+ * Read by the parser, not by a pattern, so a new spelling of the same reach (a
+ * destructuring across lines, an alias, `electron["ipcMain"]`, a re-export)
+ * cannot slip past it, and a comment is none.
  */
 function namesIpcMain(path: string, text: string): boolean {
-	// Only a file that has the word at all can name it; most do not.
+	// Most files do not have the word at all.
 	if (!text.includes("ipcMain")) return false;
 	const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false);
 	const visit = (node: ts.Node): boolean => {
@@ -576,11 +565,6 @@ function namesIpcMain(path: string, text: string): boolean {
 	return visit(source);
 }
 
-/**
- * Every IPC handler of DevHub's main process goes through `pageIpc`: a
- * file that reaches Electron's `ipcMain` any other way — a new handler
- * registered on it unguarded — fails here.
- */
 describe("no handler outside the guard", () => {
 	const files = shippedSources().filter(({ path }) => path.startsWith("main/"));
 
@@ -629,9 +613,6 @@ describe("no handler outside the guard", () => {
 		expect(raw.map(({ path }) => path)).toEqual([]);
 	});
 
-	// A browser tab's zoom was the one web contents' own IPC; it is now its
-	// element's CSS zoom in the document, and a tab's one preload asks
-	// nothing of main (`preload/tabPage.ts`).
 	it("answers no web contents' own IPC: every handler is behind the guard", () => {
 		const scoped = files.filter(({ text }) =>
 			/\.ipc\s*\.\s*(on|once|handle|handleOnce)\s*\(/u.test(text),

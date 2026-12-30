@@ -7,7 +7,6 @@ export function builtin(name: string) {
   return theme;
 }
 
-/** What a window wears of a theme, with the colours a test names its own. */
 export const aPalette = (over: Partial<ShellPalette> = {}): ShellPalette => ({
   ...shellPaletteOfTheme(builtin("DevHub Dark")),
   ...over,

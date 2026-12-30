@@ -1,38 +1,20 @@
 /**
- * Main's side of the process host (`entry.ts`): a `ChildRunner` whose
- * children are started in a utility process instead of on main's thread.
+ * Main's side of the process host (`entry.ts`): the children of `runBounded`
+ * and `openByteStream`, started in a utility process because `spawn` held
+ * main's thread (`docs/decisions/processes.md`, record 1).
  *
- * `spawn` is synchronous, and on Linux it forks: measured from main, with
- * its few hundred megabytes mapped, one spawn held main's thread for about
- * 8 ms (2 ms from a small Node process), and main starts tmux, git and the
- * Agents' host scripts several times a second — the largest single item in
- * main's profile (docs/decisions/processes.md, record 1). Here a
- * run costs main one message each way.
- *
- * Nothing about a run's meaning moves: `runBounded` keeps the deadline, the
- * cancellation and which failure wins, and ends a run with `kill`.
- *
- * It is also a `StreamRunner` (`terminal/streamRun.ts`): the long-lived
- * streams `openByteStream` starts — a remote Agent's journal over `ssh -T`
- * — are its children too. A stream handed a sink (a port to the process that
- * reads it), a source (one that writes its stdin) or a link (numbered ports
- * framed over both) has those ports transferred with it and never sends main
- * a byte of them; one without a sink or a link sends its chunks here.
- *
- * **When the host is gone.** A host that exits fails the runs it held, the
- * way a child that died would (a `spawn-error`, so `runBounded` reports a
- * failed command, and a stream's `ended` a failed stream, which its reader
- * attaches again), and the next run starts a new one. A host that keeps
- * dying is given up on (`process/supervised.ts`): runs and streams go back
- * to starting here, in main, until `restart`, and the person is told so
- * (`PROCESS_HOST_GIVEN_UP`). The host holds nothing between runs, so starting
- * it again is safe at any time: what was started here ends here, and the next
- * run is the new host's.
+ * A host that exits fails the runs it held with a `spawn-error`, the way a
+ * child that died would, so a stream's reader attaches again. It holds nothing
+ * between runs, so starting it again is safe at any time.
  */
 
 import { KeptChunks } from "../terminal/keptChunks.js";
 import { endedAs } from "../../model/endedWords.js";
-import { GIVEN_UP_WORDS, GOES_ON_SLOWER } from "../../model/restartBudget.js";
+import {
+	GIVEN_UP_WORDS,
+	GOES_ON_SLOWER,
+	givenUpSummary,
+} from "../../model/restartBudget.js";
 import { HELPERS } from "../process/helpers.js";
 import {
 	helperEntry,
@@ -62,26 +44,21 @@ import { OWN_SSH } from "../terminal/ownSsh.js";
 import { streamTransferOf, type FromHost, type ToHost } from "./protocol.js";
 import { definedEnvironment } from "../terminal/command.js";
 
-/** The process host as its client talks to it. */
 export type HostProcess = HelperProcess<ToHost, FromHost>;
 
 export type ProcessHostLauncher = HelperLauncher<ToHost, FromHost>;
 
 export const PROCESS_HOST_ENTRY = helperEntry("processHost");
 
-/** The process host as an Electron utility process. */
 export const electronHostLauncher: ProcessHostLauncher = utilityProcess(
 	PROCESS_HOST_ENTRY,
 	HELPERS.processHost.serviceName,
 );
 
-/**
- * What the person is told once it is given up on: a fact until it is started
- * again, which `restart` is the button for.
- */
+/** A fact until it is started again, which `restart` is the button for. */
 export const PROCESS_HOST_GIVEN_UP = {
 	key: "process-host-given-up",
-	summary: `DevHub の${HELPERS.processHost.label}が停止しました。`,
+	summary: givenUpSummary(HELPERS.processHost.label),
 	detail: `${GIVEN_UP_WORDS}コマンドは DevHub 本体から起動するので、ターミナル、Git、エージェントは${GOES_ON_SLOWER}プロセスを再起動すると元に戻ります。`,
 	restart: "プロセスを再起動",
 } as const;
@@ -97,9 +74,7 @@ interface Streaming {
 }
 
 export interface ProcessHostRunner extends ChildRunner, StreamRunner {
-	/** `SupervisedProcess.onGaveUp`: runs and streams start in main from now on. */
 	onGaveUp(listener: () => void): () => void;
-	/** `SupervisedProcess.restart`: the next run or stream is a new host's. */
 	restart(): void;
 	/**
 	 * Settled once every run and stream the host was told to kill has been:
@@ -190,7 +165,7 @@ export function processHostRunner(
 		}
 	};
 
-	/** Started by the next run or stream: a host with nothing to run is not missed. */
+	/** A host with nothing to run is not missed. */
 	const host = new SupervisedProcess<ToHost, FromHost>({
 		name: "process host",
 		launch,
@@ -245,8 +220,6 @@ export function processHostRunner(
 			const exit = new Promise<StreamExit>((resolve) => {
 				settle = resolve;
 			});
-			// Chunks for a reader here, kept until it asks: the host sends them
-			// as they come, with no say from the reader in how fast.
 			const chunks = new KeptChunks<Uint8Array>();
 			if (!reading) chunks.end();
 			streams.set(id, {
@@ -273,7 +246,8 @@ export function processHostRunner(
 					transfer.length === 0 ? undefined : transfer,
 				);
 			} catch (failure: unknown) {
-				// Never sent (a port that cannot be transferred): nothing to wait for.
+				// The port could not be transferred, so it was never sent: nothing to wait
+				// for.
 				streams.delete(id);
 				throw failure;
 			}

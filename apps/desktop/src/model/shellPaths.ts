@@ -7,7 +7,7 @@
  * where the name goes; both take the variable's name from here.
  */
 
-/** The variable that holds the command's path `index` (from 0). */
+/** `index`: from 0. */
 export function shellPathVariable(index: number): string {
   return `devhub_path_${String(index + 1)}`;
 }

@@ -1,13 +1,6 @@
-/**
- * A link clicked in DevHub brings forward the tab already showing its page
- * rather than opening another (`tabReuse.ts`, `docs/browser.md`): which
- * addresses are the same page, which tab answers, and what the browser does
- * with it. Chromium's views are stood in for.
- */
-
-import type { BrowserTabId } from "../../model/browserTabId.js";
-import { anAgentId, aBrowserTabId } from "../../model/ids.testKit.js";
-import { aKeptTabs } from "./browserFile.testKit.js";
+import type { PageId } from "../../model/ids.js";
+import { anAgentId, aPageId } from "../../model/ids.testKit.js";
+import { aKeptTab, keptWith } from "./browserFile.testKit.js";
 import {
 	FakeContents,
 	openOf,
@@ -18,11 +11,10 @@ import {
 } from "./containers.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 
-/** One that keeps what it was told to load. */
 class LoadingContents extends FakeContents {
 	loads: string[] = [];
 	reloads = 0;
-	/** What its page's `window.open` and links with a target meet. */
+	/** What the page's `window.open` and links with a target meet. */
 	openHandler: ((details: unknown) => unknown) | undefined;
 	override setWindowOpenHandler = (handler: (details: unknown) => unknown) => {
 		this.openHandler = handler;
@@ -48,7 +40,6 @@ import { pageOf } from "./types.js";
 import { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
 import type { BrowserTab } from "./types.js";
 
-/** No file reaches a page in these tests. */
 const PR = "https://github.com/acme/app/pull/12";
 
 describe("the same page", () => {
@@ -90,19 +81,19 @@ describe("the same page", () => {
 		expect(samePageKey("file:///w/other.html")).not.toBe(report);
 		expect(
 			linkTabAction(
-				[{ id: aBrowserTabId(4), url: report, container: FULL_SESSION }],
+				[{ id: aPageId("tab4"), url: report, container: FULL_SESSION }],
 				undefined,
 				report,
 				FULL_SESSION,
 			),
-		).toEqual({ kind: "activate", id: 4 });
+		).toEqual({ kind: "activate", id: aPageId("tab4") });
 	});
 });
 
 describe("which tab answers a link", () => {
 	const SECRET: BrowserContainer = { kind: "secret", number: 1 };
 	const tab = (
-		id: BrowserTabId,
+		id: PageId,
 		url: string,
 		container: BrowserContainer = FULL_SESSION,
 	) => ({
@@ -114,8 +105,8 @@ describe("which tab answers a link", () => {
 	it("opens a tab when none shows the page", () => {
 		expect(
 			linkTabAction(
-				[tab(aBrowserTabId(1), `${PR}/files`)],
-				aBrowserTabId(1),
+				[tab(aPageId("tab1"), `${PR}/files`)],
+				aPageId("tab1"),
 				PR,
 				FULL_SESSION,
 			),
@@ -130,8 +121,8 @@ describe("which tab answers a link", () => {
 	it("never matches across containers", () => {
 		expect(
 			linkTabAction(
-				[tab(aBrowserTabId(1), PR, { kind: "secret", number: 2 })],
-				aBrowserTabId(1),
+				[tab(aPageId("tab1"), PR, { kind: "secret", number: 2 })],
+				aPageId("tab1"),
 				PR,
 				FULL_SESSION,
 			),
@@ -140,30 +131,30 @@ describe("which tab answers a link", () => {
 		});
 		expect(
 			linkTabAction(
-				[tab(aBrowserTabId(1), PR), tab(aBrowserTabId(2), PR, SECRET)],
-				aBrowserTabId(1),
+				[tab(aPageId("tab1"), PR), tab(aPageId("tab2"), PR, SECRET)],
+				aPageId("tab1"),
 				PR,
 				SECRET,
 			),
 		).toEqual({
 			kind: "activate",
-			id: 2,
+			id: aPageId("tab2"),
 		});
 	});
 
 	it("prefers the tab in front, else the first in the strip", () => {
 		const tabs = [
-			tab(aBrowserTabId(1), PR),
-			tab(aBrowserTabId(2), "https://example.com/"),
-			tab(aBrowserTabId(3), PR),
+			tab(aPageId("tab1"), PR),
+			tab(aPageId("tab2"), "https://example.com/"),
+			tab(aPageId("tab3"), PR),
 		];
-		expect(linkTabAction(tabs, aBrowserTabId(3), PR, FULL_SESSION)).toEqual({
+		expect(linkTabAction(tabs, aPageId("tab3"), PR, FULL_SESSION)).toEqual({
 			kind: "activate",
-			id: 3,
+			id: aPageId("tab3"),
 		});
-		expect(linkTabAction(tabs, aBrowserTabId(2), PR, FULL_SESSION)).toEqual({
+		expect(linkTabAction(tabs, aPageId("tab2"), PR, FULL_SESSION)).toEqual({
 			kind: "activate",
-			id: 1,
+			id: aPageId("tab1"),
 		});
 	});
 
@@ -171,45 +162,45 @@ describe("which tab answers a link", () => {
 		const there = `${PR}#issuecomment-1`;
 		expect(
 			linkTabAction(
-				[tab(aBrowserTabId(1), PR)],
-				aBrowserTabId(1),
+				[tab(aPageId("tab1"), PR)],
+				aPageId("tab1"),
 				there,
 				FULL_SESSION,
 			),
 		).toEqual({
 			kind: "activate",
-			id: 1,
+			id: aPageId("tab1"),
 			navigate: there,
 		});
 		expect(
 			linkTabAction(
-				[tab(aBrowserTabId(1), there)],
-				aBrowserTabId(1),
+				[tab(aPageId("tab1"), there)],
+				aPageId("tab1"),
 				there,
 				FULL_SESSION,
 			),
 		).toEqual({
 			kind: "activate",
-			id: 1,
+			id: aPageId("tab1"),
 		});
 		expect(
 			linkTabAction(
-				[tab(aBrowserTabId(1), there)],
-				aBrowserTabId(1),
+				[tab(aPageId("tab1"), there)],
+				aPageId("tab1"),
 				PR,
 				FULL_SESSION,
 			),
 		).toEqual({
 			kind: "activate",
-			id: 1,
+			id: aPageId("tab1"),
 		});
 	});
 });
 
 interface Attach {
 	sessions?: Map<string, Electron.Session>;
-	/** The tabs that came forward for the person (`cameForward`), by id. */
-	forward?: number[];
+	/** By id (`cameForward`). */
+	forward?: PageId[];
 }
 
 function browser(attach: Attach = {}) {
@@ -233,7 +224,7 @@ function browser(attach: Attach = {}) {
 				});
 				sessions.set(partition, session);
 				return { session, partition };
-			}, // Where the tabs' pages are made (`tabViews.ts`), stood in for.
+			},
 			pages: {
 				make: (partition) =>
 					pageMadeAs(new LoadingContents(sessions.get(partition))),
@@ -320,11 +311,9 @@ describe("a link to a tab not in the strip yet", () => {
 
 	it("is a kept tab of the last run not loaded yet, which the link loads", async () => {
 		const impl = browser();
-		impl.reopen(
-			aKeptTabs({ urls: [PR], ids: [aBrowserTabId(7)], titles: ["PR 12"] }),
-		);
+		impl.reopen(keptWith(aKeptTab(7, PR, "PR 12")));
 		const opened = await impl.openOrActivate(`${PR}/`, FULL_SESSION);
-		expect(opened.id).toBe(7);
+		expect(opened.id).toBe(aPageId("tab7"));
 		expect(impl.tabs()).toHaveLength(1);
 		expect(opened.unloaded).toBeUndefined();
 		expect(contentsOf(opened).loads).toEqual([PR]);
@@ -335,25 +324,22 @@ describe("the tabs kept from the last run", () => {
 	const A = "https://example.com/a";
 	const B = "https://example.com/b";
 
-	it("are made at once, in their order under their ids with their kept titles, the one in front in front, and load nothing", () => {
+	it("are made at once, in their order under their ids and numbers with their kept titles, the one in front in front, and load nothing", () => {
 		const impl = browser();
-		impl.reopen(
-			aKeptTabs({
-				urls: [A, B],
-				ids: [aBrowserTabId(3), aBrowserTabId(5)],
-				titles: ["A", "B"],
-				front: 1,
-			}),
-		);
-		expect(impl.tabs().map((tab) => tab.id)).toEqual([3, 5]);
-		expect(impl.activeTab()?.id).toBe(5);
+		impl.reopen({
+			tabs: [aKeptTab(3, A, "A"), aKeptTab(5, B, "B")],
+			frontId: aPageId("tab5"),
+		});
+		expect(impl.tabs().map((tab) => [tab.id, tab.number])).toEqual([
+			[aPageId("tab3"), 3],
+			[aPageId("tab5"), 5],
+		]);
+		expect(impl.activeTab()?.id).toBe(aPageId("tab5"));
 		expect(impl.tabs().map((tab) => contentsOf(tab).loads)).toEqual([[], []]);
 		expect(impl.tabs().map((tab) => impl.shownPage(tab))).toEqual([
 			{ url: A, title: "A" },
 			{ url: B, title: "B" },
 		]);
-		// Nothing of a page is in the area's place: the pane says it is not
-		// loaded yet.
 		expect(impl.pageShown()).toBeUndefined();
 	});
 
@@ -363,24 +349,21 @@ describe("the tabs kept from the last run", () => {
 			id: anAgentId("a1"),
 			label: "agent",
 		});
-		const added: number[] = [];
+		const added: PageId[] = [];
 		agent.onTabAdded((tab) => added.push(tab.id));
-		impl.reopen(
-			aKeptTabs({ urls: [A], ids: [aBrowserTabId(3)], titles: ["A"] }),
-		);
+		impl.reopen(keptWith(aKeptTab(3, A, "A")));
 		const [tab] = agent.tabs();
 		expect(agent.tabs().map(pageOf)).toEqual([{ url: A, title: "A" }]);
 		expect(tab!.unloaded).toEqual({ url: A, title: "A" });
 		expect(contentsOf(tab!).loads).toEqual([]);
 		expect(added).toEqual([]);
-		// The gate: loaded first, once, however many roads ask meanwhile.
+		// Loaded first, once, however many roads ask meanwhile.
 		const first = agent.ready(tab!);
 		const second = agent.ready(tab!);
 		await Promise.all([first, second]);
 		expect(contentsOf(tab!).loads).toEqual([A]);
 		expect(tab!.unloaded).toBeUndefined();
-		expect(added).toEqual([3]);
-		// Loaded, the gate is open at once and loads nothing again.
+		expect(added).toEqual([aPageId("tab3")]);
 		await agent.ready(tab!);
 		expect(contentsOf(tab!).loads).toEqual([A]);
 	});
@@ -391,9 +374,7 @@ describe("the tabs kept from the last run", () => {
 			id: anAgentId("a1"),
 			label: "agent",
 		});
-		impl.reopen(
-			aKeptTabs({ urls: [A], ids: [aBrowserTabId(3)], titles: ["A"] }),
-		);
+		impl.reopen(keptWith(aKeptTab(3, A, "A")));
 		const tab = impl.tabs()[0]!;
 		expect(agent.tabs()).toEqual([]);
 		await expect(agent.ready(tab)).rejects.toThrow();
@@ -403,19 +384,14 @@ describe("the tabs kept from the last run", () => {
 	it("load their kept page once shown, or the person's address or reload in their toolbar", () => {
 		const impl = browser();
 		impl.reopen(
-			aKeptTabs({
-				urls: [A, B, PR],
-				ids: [aBrowserTabId(1), aBrowserTabId(2), aBrowserTabId(3)],
-				titles: ["A", "B", "PR"],
-			}),
+			keptWith(aKeptTab(1, A, "A"), aKeptTab(2, B, "B"), aKeptTab(3, PR, "PR")),
 		);
 		const [a, b, pr] = impl.tabs();
 		impl.shown(a!);
 		impl.navigate(b!, "https://example.com/elsewhere");
 		impl.reload(pr!);
 		expect(contentsOf(a!).loads).toEqual([A]);
-		// Its first page is the address entered, not the kept one too.
-		// The kept one is behind it.
+		// The kept page is behind the address entered.
 		expect(contentsOf(b!).loads).toEqual([]);
 		expect(contentsOf(b!).restored).toEqual([
 			{
@@ -428,7 +404,6 @@ describe("the tabs kept from the last run", () => {
 		]);
 		expect(contentsOf(pr!).loads).toEqual([PR]);
 		expect(contentsOf(pr!).reloads).toBe(0);
-		// Shown again once loaded: nothing more.
 		impl.shown(a!);
 		expect(contentsOf(a!).loads).toEqual([A]);
 	});

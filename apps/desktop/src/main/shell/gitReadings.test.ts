@@ -1,7 +1,4 @@
-/**
- * What git says of a repository, against real ones: the answers are git's, and
- * a mock of it would only prove that this file agrees with itself.
- */
+/** What git says of a repository, asked of real ones. */
 
 import { aMachine, anExecResult } from "../runtime/runtime.testKit.js";
 import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
@@ -32,12 +29,10 @@ import {
 	parent,
 	repository,
 	eachWithARepository,
+	ISSUE_128,
 } from "./gitRepository.testKit.js";
 
 eachWithARepository();
-
-/** The work a worktree is made for: Issue #128. */
-const ISSUE_128 = { kind: "issue", number: 128 } as const;
 
 describe("what is not committed, and where a name is", () => {
 	it("tells an untracked file also where the person's git leaves them out", async () => {
@@ -163,16 +158,13 @@ describe("reading a repository", () => {
 	it("names a branch by its own name where a tag has it too", async () => {
 		await runGit(command, ["tag", "v1"], { cwd: repository });
 		await runGit(command, ["switch", "-c", "v1"], { cwd: repository });
-		// The two clocks of the Sidebar read the one branch: named two ways it
-		// would look switched at every look.
+		// As the Sidebar's two clocks read it: named two ways it would look switched
+		// at every look.
 		expect((await readRepository(command, repository))?.branch).toBe("v1");
 		expect(await readBranch(command, repository)).toBe("v1");
 	});
 
 	it("says nothing at all about a plain folder", async () => {
-		// Most of DevHub works on folders, so this is an ordinary answer and not a
-		// failure — but only for *this* reason. Any other way git can fail still
-		// throws, because a broken repository is not a boring fact.
 		const plain = join(parent, "plain");
 		await mkdir(plain);
 		expect(await readRepository(command, plain)).toBeUndefined();
@@ -242,8 +234,7 @@ describe("git worktree list", () => {
 	});
 
 	it("reads the all-zero head of a checkout with no commits as unborn", () => {
-		// What git prints for a clone of an empty repository: the branch is
-		// named and checked out, and there is no commit under it.
+		// What git prints for a clone of an empty repository.
 		expect(
 			parseWorktrees(
 				[
@@ -265,7 +256,7 @@ describe("git worktree list", () => {
 });
 
 describe("the name a branch has on the remote", () => {
-	/** A bare repository to push to, added under a name. */
+	/** A bare repository to push to, added as the remote `name`. */
 	async function addRemote(name: string): Promise<string> {
 		const path = join(parent, `${name.replace(/\//gu, "_")}.git`);
 		await runGit(command, ["init", "--bare", "-b", "main", path]);
@@ -284,10 +275,7 @@ describe("the name a branch has on the remote", () => {
 	});
 
 	it("is the upstream when `push.default=simple` refuses to answer", async () => {
-		// The default `push.default` declines to push a branch whose remote name
-		// differs from its local one, so `%(push)` is empty for exactly the
-		// branches whose remote name has to be looked up. The upstream still says
-		// it.
+		// `%(push)` is empty here.
 		await addRemote("origin");
 		await runGit(command, ["config", "push.default", "simple"], {
 			cwd: repository,
@@ -307,9 +295,7 @@ describe("the name a branch has on the remote", () => {
 	});
 
 	it("is the push destination and not the upstream in a fork", async () => {
-		// A fork tracks `upstream/main` and pushes to `origin/<branch>`. Reading
-		// the upstream first would answer `main` here — somebody else's trunk —
-		// for every branch in every fork.
+		// A fork tracks `upstream/main` and pushes to `origin/<branch>`.
 		await addRemote("origin");
 		const source = await addRemote("upstream");
 		await runGit(command, ["push", "upstream", "main"], { cwd: repository });
@@ -338,8 +324,7 @@ describe("the name a branch has on the remote", () => {
 
 	it("keeps the whole branch name when the remote's own name has a slash", async () => {
 		// `refs/remotes/my/fork/release-2` has one more leading component than
-		// `refs/remotes/origin/release-2`, so a fixed strip count answers
-		// `fork/release-2` — a branch nobody has.
+		// `refs/remotes/origin/release-2`.
 		await addRemote("my/fork");
 		await runGit(command, ["push", "my/fork", "main:release-2"], {
 			cwd: repository,
@@ -352,8 +337,6 @@ describe("the name a branch has on the remote", () => {
 			["branch", "--set-upstream-to=my/fork/release-2", "local-name"],
 			{ cwd: repository },
 		);
-		// Pushed there, so it is the push destination that answers: an upstream
-		// on a remote other than `origin` is not taken on its own.
 		await runGit(command, ["config", "push.default", "upstream"], {
 			cwd: repository,
 		});
@@ -364,10 +347,8 @@ describe("the name a branch has on the remote", () => {
 
 	it("is not the trunk a new worktree's branch was started from", async () => {
 		// `git worktree add -b feature/… origin/main` makes the new branch track
-		// `origin/main` (git's default `branch.autoSetupMerge`). Under
-		// `push.default=simple` `%(push)` is then empty, and taking the upstream
-		// in its place answered `main` for every such branch — so the row
-		// showed whatever pull request had ever been opened from `main`.
+		// `origin/main` (git's default `branch.autoSetupMerge`), and
+		// `push.default=simple` leaves `%(push)` empty.
 		await addRemote("origin");
 		await runGit(command, ["push", "-u", "origin", "main"], {
 			cwd: repository,
@@ -409,8 +390,7 @@ describe("the name a branch has on the remote", () => {
 	});
 
 	it("is not a branch of a remote other than the one the branch is pushed to", async () => {
-		// A fork's branch tracking `upstream/main` with no push remote set:
-		// `main` there is somebody else's trunk, not this branch's head.
+		// A fork's branch tracking `upstream/main` with no push remote set.
 		await addRemote("origin");
 		await addRemote("upstream");
 		await runGit(command, ["push", "upstream", "main"], { cwd: repository });
@@ -432,9 +412,8 @@ describe("the name a branch has on the remote", () => {
 	});
 
 	it("is not another Issue's branch that a new branch was started from", async () => {
-		// `feature/130-…` made from `origin/feature/128-…` tracks it and sits at
-		// the same commit; taking the upstream answered `feature/128-…`, and the
-		// row showed #128's pull request as #130's own.
+		// `feature/130-…` made from `origin/feature/128-…` tracks it and sits at the
+		// same commit.
 		await addRemote("origin");
 		await runGit(command, ["push", "origin", "main:feature/128-tidy"], {
 			cwd: repository,
@@ -460,8 +439,7 @@ describe("the name a branch has on the remote", () => {
 	});
 
 	it("is not another Issue's branch even when `%(push)` names it", async () => {
-		// `push.default=upstream` answers `%(push)` with the upstream, so the
-		// same mistake came through the first door as well.
+		// `push.default=upstream` answers `%(push)` with the upstream.
 		await addRemote("origin");
 		await runGit(command, ["push", "origin", "main:feature/128-tidy"], {
 			cwd: repository,
@@ -493,11 +471,6 @@ describe("the name a branch has on the remote", () => {
 	});
 });
 
-/**
- * "Not a repository" and "nothing to compare" are quiet answers; git that
- * cannot run in the repository is a failure, and is never read as one of
- * them (`ask`).
- */
 describe("a quiet answer is not a swallowed failure", () => {
 	const broken: GitCommand = { ...command, git: "/nonexistent/git" };
 
@@ -526,7 +499,7 @@ describe("a quiet answer is not a swallowed failure", () => {
 		expect(await readAhead(command, clone, "main")).toBeUndefined();
 		expect(await readAhead(command, repository, "HEAD")).toBeUndefined();
 		expect(await readAhead(command, repository, undefined)).toBeUndefined();
-		// A branch with no commit yet lists nothing.
+		// A branch with no commit yet.
 		expect(await readAhead(command, repository, "unborn")).toBeUndefined();
 		const plain = join(parent, "plain");
 		await mkdir(plain);
@@ -575,7 +548,7 @@ describe("a quiet answer is not a swallowed failure", () => {
 			ORCHESTRATOR_LOCK_REASON,
 		);
 		expect(await lockOf()).toBeUndefined();
-		// Somebody else's says that it is to stay, with a reason or without.
+		// Somebody else's, with a reason or without.
 		for (const reason of ["on a disk that is not always there", ""]) {
 			await lock(...(reason === "" ? [] : ["--reason", reason]));
 			await expect(

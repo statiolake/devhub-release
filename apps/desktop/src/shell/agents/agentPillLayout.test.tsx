@@ -1,9 +1,6 @@
 /*
- * An Agent's pill with what it runs on, laid out by DevHub's own
- * Electron at many widths: a fact is whole or not there at all — the effort
- * goes first, then the model, and only then is the name cut — and the
- * state's words (停止中 · 再開できる) stay whole. Captures the pills light and
- * dark into `.spike/layout`.
+ * Laid out by DevHub's own Electron at many widths, light and dark into
+ * `.spike/layout`.
  */
 import { needs } from "../../model/needs.testKit";
 import { join } from "node:path";
@@ -35,7 +32,6 @@ function pill(stopped: boolean, size?: "small"): string {
   );
 }
 
-/** The pill in a line `width` wide, the element of class `measured` measured. */
 function line(width: number, html: string, measured: string): string {
   return `<div style="width:${width}px;display:flex">${html.replace(
     `class="${measured}"`,
@@ -118,8 +114,8 @@ describe("an Agent's pill, laid out", needs(lacksLayout), () => {
         expect(chip.height, where).toBe(20);
         expect(chip.width, where).toBeLessThanOrEqual(width);
         const [, nameBox, , words] = chip.parts;
-        // The first line's own item, then the facts. A fact is on that
-        // line — whole inside the facts' box — or on a clipped one: never cut.
+        // The first line's own item, then the facts. A fact is on that line,
+        // whole inside the facts' box, or on a clipped one.
         const [first, ...parts] = box.parts;
         expect(box.height, where).toBeCloseTo(first!.height, 0);
         const shown = parts.map((fact, at) => {
@@ -140,18 +136,15 @@ describe("an Agent's pill, laid out", needs(lacksLayout), () => {
           return visible;
         });
         const [model, effort] = shown;
-        // The effort never without the model; no fact while the name is cut.
         if (effort) expect(model, where).toBe(true);
         const nameWhole = nameBox!.width >= whole[1]!.width - 0.5;
         if (model) expect(nameWhole, where).toBe(true);
-        // The state's words never give way.
         if (stopped)
           expect(words!.width, where).toBeCloseTo(whole[3]!.width, 0);
         seen.push(
           `${model ? "m" : ""}${effort ? "e" : ""}${nameWhole ? "" : "…"}`,
         );
       }
-      // Every stage is passed through, in order, as the line narrows.
       expect([...new Set(seen)], name).toEqual(["me", "m", "", "…"]);
     }
   }, 90_000);

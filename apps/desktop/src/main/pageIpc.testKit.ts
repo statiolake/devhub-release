@@ -1,5 +1,3 @@
-/** Who answers a page's IPC (`pageIpc.ts`), kept by channel, for a test that asks as a page does. */
-
 import { fakeOf } from "../model/fake.testKit.js";
 import type { PageIpc } from "./pageIpc.js";
 
@@ -31,9 +29,9 @@ export function heardIpc() {
 				listeners.set(channel, answer);
 			},
 		}),
-		/** The channels asked with `ask`, in the order they were registered. */
+		/** Those asked with `ask`, in the order they were registered. */
 		answered: (): readonly string[] => [...handlers.keys()],
-		/** `sender` asks; what is thrown at once is refused all the same, as it is over IPC. */
+		/** What is thrown at once is refused all the same, as it is over IPC. */
 		ask: async (
 			sender: unknown,
 			call: Asked,
@@ -48,7 +46,7 @@ export function heardIpc() {
 	};
 }
 
-/** The event of a message from `sender`'s main frame. */
+/** From `sender`'s main frame. */
 const asking = (sender: unknown) => ({
 	sender,
 	senderFrame: (sender as { mainFrame?: unknown } | null | undefined)

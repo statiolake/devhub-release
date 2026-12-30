@@ -114,7 +114,6 @@ describe("the watch on working members: waiting where it should not", () => {
 	) {
 		let activity = "[assistant] 待つ";
 		const asked: string[] = [];
-		/** The turns DevHub interrupted (`interruptTurn`), by agent. */
 		const stops: string[] = [];
 		const run = world({
 			summarize: (prompt) => {
@@ -173,10 +172,10 @@ describe("the watch on working members: waiting where it should not", () => {
 		expect(text).toContain("escalation new");
 		// A wait that is needed is a 困りごと: the one line every notice ends with.
 		expect(text).toContain(
-			injected("trouble_line", { WHAT: "通知", TASK: String(w.task.id) }),
+			injected("trouble_line", { WHAT: "通知", TASK: String(w.task.number) }),
 		);
 		expect(text).not.toContain("禁止");
-		// The verdict is said with the task, as task show says it, and is not kept in it.
+		// Said with the task, as task show says it, and not kept in it.
 		const judged = w.run.store.task(w.task.id)!;
 		expect(w.run.service.board.taskWire(judged).waitVerdict).toMatchObject({
 			verdict: "background",

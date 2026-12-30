@@ -1,10 +1,10 @@
 /**
- * The conversation of an Agent that has ended, open to be read: a task's,
- * read from its CLI's stored session (`agents/EndedConversation`), and an
- * Agent shown in another's conversation that ended while the person read it
- * there, on what the page held of it (`agents/ConversationPane`). Both are
- * the surface a live one is drawn by, with a bar where the composer would
- * be; what they may do and say is here.
+ * The conversation of an Agent that has ended, open to be read: a task's, read
+ * from its CLI's stored session (`agents/EndedConversation`), and an Agent
+ * shown in another's conversation that ended while the person read it there, on
+ * what the page held of it (`agents/ConversationPane`). Both are the surface a
+ * live one is drawn by; what they may do and say in the composer's place is
+ * here.
  */
 
 import type { ReactNode } from "react";
@@ -15,7 +15,6 @@ import type { ConversationActions } from "./ConversationContext";
 import { noAgentActions } from "./agentAsks";
 import { pageActions } from "./pageActions";
 
-/** Where the composer would be: that it has ended, and what can be done about it. */
 export function EndedBar({
   words,
   children,
@@ -50,8 +49,7 @@ export function endedActions(
     ...noAgentActions(cannotRun),
     ...pageActions(),
     openLink: (url, where) => shellBridge().openLink(url, undefined, where),
-    // Its files are where it ran, which only the running Agent reads: a file
-    // not drawn yet says so.
+    // Its files are where it ran, which only the running Agent reads.
     filesGone: `${name} が${STOPPED_WORD}のため、このファイルは読めません。`,
     openFile: cannotRun,
     reportFailure,

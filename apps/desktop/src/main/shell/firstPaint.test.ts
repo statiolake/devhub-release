@@ -1,5 +1,3 @@
-/** When a window of DevHub's appears by itself (`firstPaint.ts`). */
-
 import { hushed } from "../../model/console.testKit.js";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";

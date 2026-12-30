@@ -1,8 +1,7 @@
 /*
- * The item link with its facts, laid out by DevHub's own Electron in
- * a line of a popover and in a transcript's prose, where a text link's rule
- * reaches every `a`: one line, the chip's height. Captured light and dark
- * into `.spike/layout` — the underline is under the label alone.
+ * Laid out by DevHub's own Electron in a line of a popover and in a
+ * transcript's prose, where a text link's rule reaches every `a`, light and
+ * dark into `.spike/layout`.
  */
 import { needs } from "../../model/needs.testKit";
 import { gitHubItemUrl } from "../../model/github";

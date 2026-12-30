@@ -20,17 +20,15 @@ import { isDevhubLink } from "../../model/devhubLink";
 import { DevhubLink } from "../conversation/DevhubLink";
 
 /**
- * Words with every URL in them a link chip (`findUrls`, the conversation's
- * own detector): a gate's note, a met gate's record — 「Waiting forの対象とか
- * url にできるのはして」 — and a task's title where it is words, not inside
- * a button (its node, a popover's row: the press is the button's).
+ * A gate's note, a met gate's record, or a task's title where it is words, not
+ * inside a button (its node, a popover's row: the press is the button's).
  */
 export function LinkedWords({
   text,
   target,
 }: {
   readonly text: string;
-  /** Where they open: the task's Workspace (`taskLinkTarget`). */
+  /** The task's Workspace (`taskLinkTarget`). */
   readonly target?: LinkTarget | undefined;
 }) {
   return (
@@ -51,16 +49,14 @@ export function LinkedWords({
   );
 }
 
-/** A gate's targets that open, as chips (`PlanNodeWire.urls`). */
 export function TargetChips({
   urls,
   target,
   except,
 }: {
   readonly urls: readonly string[] | undefined;
-  /** The task's Workspace, where they open (`taskLinkTarget`). */
   readonly target: LinkTarget | undefined;
-  /** Items shown already, as rows of the task's (`taskItems`). */
+  /** Shown already, as rows of the task's (`taskItems`). */
   readonly except?: ReadonlySet<GitHubItemId>;
 }) {
   const shown =
@@ -78,7 +74,6 @@ export function TargetChips({
   );
 }
 
-/** A row's click, Enter and right-click menu: the item in DevHub's browser. */
 export function useItemMenus(
   target?: LinkTarget,
 ): (url: string) => Required<ItemRowMenu> {
@@ -102,7 +97,6 @@ export function useItemMenus(
   });
 }
 
-/** A link of a task or a question: a `devhub:` chip, or a URL with its label. */
 export function LinkChip({
   link,
   label: given,
@@ -110,14 +104,12 @@ export function LinkChip({
 }: {
   readonly link: string;
   readonly label: string | undefined;
-  /** Its task's Workspace, whose browser it opens in (`taskLinkTarget`). */
   readonly target?: LinkTarget | undefined;
 }) {
   const menuOf = useItemMenus(target);
   const read = useBoardTitles().item(link)?.title;
   if (isDevhubLink(link)) return <DevhubLink href={link} />;
   const label = given ?? read;
-  // The conversation's link menu: the two browsers, Copy Link (`linkMenu.ts`).
   const menu = menuOf(link);
   return (
     <a

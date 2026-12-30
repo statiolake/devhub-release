@@ -1,12 +1,7 @@
 /**
- * A ```markdown (or ```md) block, or a Markdown file an answer embeds, drawn
- * as the document it is: by the conversation's own renderer, one level deeper
- * (`renderMarkdown`, `MAX_PREVIEW_DEPTH`), in a frame of its own so it reads
- * as a document quoted in the answer rather than as more of the answer.
- *
- * The copy puts the Markdown on the clipboard as its text, with the drawn
- * document beside it as HTML: an editor pastes the source, a document or a
- * mail pastes it formatted. A right-click offers the source alone.
+ * A ```markdown (or ```md) block, or a Markdown file an answer embeds, drawn as
+ * the document it is, in a frame of its own so it reads as a document quoted in
+ * the answer rather than as more of the answer.
  */
 
 import { memo, useRef } from "react";
@@ -17,8 +12,8 @@ import type { PreviewProps } from "./Preview";
 import { COPY_SOURCE, headerLanguage, PreviewFigure } from "./PreviewFigure";
 
 /**
- * The drawn document as HTML for another application: what it reads, without
- * the controls the conversation draws around blocks (headers, buttons).
+ * The drawn document as HTML for another application, without the controls the
+ * conversation draws around blocks.
  */
 export function richHtmlOf(element: HTMLElement): string {
   const copy = element.cloneNode(true) as HTMLElement;

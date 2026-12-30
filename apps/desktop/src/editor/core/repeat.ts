@@ -1,13 +1,4 @@
-/**
- * `.` and the insert log (`docs/editor.md` "Undo, change grouping and `.`").
- *
- * The last change is the last repeatable `Command` (the resolved operator,
- * motion or text object, count, register and character arguments) and, if
- * it entered insert mode, the **insert log**: the keys typed in the insert
- * and each IME commit as text. `.` runs the command again at every current
- * cursor and replays the log through the same insert-mode entries
- * (`Engine.repeatLast`). A count before `.` replaces the command's count.
- */
+/** `.` and the insert log (`docs/editor.md` "Undo, change grouping and `.`"). */
 
 import type { Command } from "./parser";
 import type { Key } from "./types";
@@ -25,11 +16,9 @@ export type InsertLogItem =
 
 export interface ChangeRecord {
   readonly command: Command;
-  /** What was typed, when the command entered insert mode. */
   readonly log?: readonly InsertLogItem[];
 }
 
-/** `command` with `count` in place of its own. */
 export function withCount(command: Command, count: number): Command {
   return { ...command, count };
 }

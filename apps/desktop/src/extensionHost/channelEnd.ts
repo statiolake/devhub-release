@@ -13,7 +13,6 @@ export class ChannelEnd {
     return this.#open;
   }
 
-  /** An end closed already closes whoever listens. */
   listen(onMessage: (message: unknown) => void, onClose: () => void): void {
     this.#onMessage = onMessage;
     this.#onClose = onClose;
@@ -24,7 +23,6 @@ export class ChannelEnd {
     for (const message of this.#early.splice(0)) onMessage(message);
   }
 
-  /** A message that came; dropped once this is closed. */
   received(message: unknown): void {
     if (!this.#open) return;
     if (this.#onMessage === undefined) this.#early.push(message);

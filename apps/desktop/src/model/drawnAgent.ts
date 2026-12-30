@@ -12,11 +12,10 @@ import { unreadByPerson } from "./sidebarOrder.js";
 export type DrawnAgent = Pick<Agent, "status" | "unread">;
 
 /**
- * An Agent's status as it is drawn: its own, with what the Agents shown in
- * its conversation (`children`, `AppModel.parentOf`) add to it, as a
- * vendor's own subagents add to theirs (`conversationStatus`). One that
- * needs the person is a question in this conversation, and one at work is
- * work this Agent has going in the background.
+ * Its own, with what the Agents shown in its conversation (`children`,
+ * `AppModel.parentOf`) add to it, as a vendor's own subagents add to theirs:
+ * one that needs the person is a question in this conversation, and one at work
+ * is work this Agent has going in the background.
  */
 export function drawnStatus(
   agent: Pick<Agent, "status">,
@@ -29,7 +28,6 @@ export function drawnStatus(
     : agent.status;
 }
 
-/** `agent` as it is drawn; `direct`: the person is in direct talk with it. */
 export function drawnAgent(
   agent: Pick<Agent, "status" | "managed" | "unread">,
   children: readonly Pick<Agent, "status">[],

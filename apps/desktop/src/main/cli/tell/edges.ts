@@ -8,39 +8,55 @@ import {
 	isTaskRef,
 	type NodeRef,
 	type PlanEdge,
-	taskRef,
+	nodeKey,
 } from "../../../model/plan.js";
-import type { TaskId } from "../../../model/orchestrationIds.js";
+import type { TaskNumber } from "../../../model/orchestrationNumbers.js";
+import type { TypedNode } from "../../../model/tellArguments.js";
 import type { TellCommand } from "./command.js";
+import { isOneOf } from "../../../model/oneOf.js";
+
+const EDGES_VERBS = ["task-after", "task-before", "task-deps-set"] as const;
 
 export type EdgesCommand = Extract<
 	TellCommand,
-	{ verb: "task-after" | "task-before" | "task-deps-set" }
+	{ verb: (typeof EDGES_VERBS)[number] }
 >;
+
+export function setsEdges(command: TellCommand): command is EdgesCommand {
+	return isOneOf(EDGES_VERBS, command.verb);
+}
 
 export interface EdgesChange {
 	readonly add: readonly PlanEdge[];
 	readonly remove: readonly PlanEdge[];
 }
 
-/** The tasks `task deps set` names: those whose edges it sets, and what they come after. */
+/** Those whose edges it sets, and what they come after. */
 export const tasksOfSets = (
 	command: Extract<EdgesCommand, { verb: "task-deps-set" }>,
-): readonly TaskId[] => [
+): readonly TaskNumber[] => [
 	...new Set(command.sets.flatMap((one) => [one.id, ...one.after])),
 ];
 
-/** `after`: what stands right before a task now. */
+/** The nodes a command names, as the plan has them now. */
+export interface EdgesPlace {
+	/** Refused where there is none. */
+	node(typed: TypedNode): NodeRef;
+	/** What stands right before a node. */
+	after(ref: NodeRef): readonly NodeRef[];
+}
+
 export function edgesChange(
 	command: EdgesCommand,
-	after: (id: TaskId) => readonly NodeRef[],
+	{ node, after }: EdgesPlace,
 ): EdgesChange {
+	const taskNode = (number: TaskNumber) => node({ kind: "task", number });
 	if (command.verb !== "task-deps-set") {
-		const self = taskRef(command.id);
-		const edges = command.refs.map((ref) =>
+		const self = taskNode(command.id);
+		const edges = command.refs.map((typed) =>
 			command.verb === "task-after"
-				? { from: ref, to: self }
-				: { from: self, to: ref },
+				? { from: node(typed), to: self }
+				: { from: self, to: node(typed) },
 		);
 		return command.remove === true
 			? { add: [], remove: edges }
@@ -49,12 +65,14 @@ export function edgesChange(
 	const add: PlanEdge[] = [];
 	const remove: PlanEdge[] = [];
 	for (const one of command.sets) {
-		const to = taskRef(one.id);
+		const to = taskNode(one.id);
 		// Its gates stay as they are.
-		const now = new Set(after(one.id).filter(isTaskRef));
-		const wanted = new Set(one.after.map((id) => taskRef(id)));
-		for (const from of now) if (!wanted.has(from)) remove.push({ from, to });
-		for (const from of wanted) if (!now.has(from)) add.push({ from, to });
+		const now = after(to).filter(isTaskRef);
+		const wanted = one.after.map(taskNode);
+		const lacks = (all: readonly NodeRef[], ref: NodeRef) =>
+			!all.some((each) => nodeKey(each) === nodeKey(ref));
+		for (const from of now) if (lacks(wanted, from)) remove.push({ from, to });
+		for (const from of wanted) if (lacks(now, from)) add.push({ from, to });
 	}
 	return { add, remove };
 }

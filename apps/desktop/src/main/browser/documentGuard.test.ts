@@ -1,4 +1,3 @@
-import { aBrowserTabId } from "../../model/ids.testKit.js";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -33,7 +32,7 @@ function page(
 	};
 }
 
-/** Everything standing taken off, as a refused fill does; the commands it takes. */
+/** As a refused fill does; answers the commands it took. */
 async function takeOff(guard: DocumentGuard) {
 	const sent: [string, unknown][] = [];
 	guard.on({
@@ -58,7 +57,7 @@ async function script(guard: DocumentGuard, identifier: string) {
 function group() {
 	const guards = [1, 2, 3].map(() => new DocumentGuard(() => 0));
 	guards.forEach((guard, at) => {
-		guard.made(aBrowserTabId(at + 1), guards[at - 1]);
+		guard.made(at + 1, guards[at - 1]);
 	});
 	return guards as [DocumentGuard, DocumentGuard, DocumentGuard];
 }
@@ -218,7 +217,6 @@ describe("what an Agent did to a tab's document", () => {
 		expect(guard.locked()).toBe(false);
 		guard.hear("Page.frameNavigated", back, undefined);
 		expect(guard.locked()).toBe(true);
-		// Which fields hold it is not known.
 		expect(guard.filled()).toBeUndefined();
 	});
 
@@ -249,8 +247,8 @@ describe("what an Agent did to a tab's document", () => {
 	});
 
 	it("says of every command that changes what a page is made of that it does", () => {
-		// By name: a setter of the page's own domains leaves nothing as it was.
-		// The few that do say so here.
+		// A setter of the page's own domains changes what the page is made of, but
+		// for the few named here.
 		expect(
 			[...PAGE_METHODS]
 				.filter((method) =>
@@ -325,7 +323,7 @@ describe("what an Agent did to a tab's document", () => {
 		for (const url of ["https://app.example.com/", "https://example.com/"])
 			expect(asked(url)).toEqual(["Runtime.evaluate", "Runtime.evaluate"]);
 		expect(asked("https://example.net/")).toEqual([undefined, undefined]);
-		// What a command names is touched, wherever it was sent.
+		// Other sites than the page's, by what the commands name.
 		tabs[0].agentCommand("Network.setCookie", {
 			name: "a",
 			value: "b",
@@ -357,7 +355,7 @@ describe("what an Agent did to a tab's document", () => {
 		const goes = (url: string, frame: object = {}) => {
 			guard.hear("Page.frameNavigated", { frame: { url, ...frame } }, "");
 		};
-		// Sent while the page goes, it runs in the one that comes.
+		// Sent as the page goes.
 		let answer = (): void => undefined;
 		guard.agentCommand("Runtime.evaluate");
 		const sent = guard.sending(
@@ -505,7 +503,7 @@ describe("what an Agent did to a tab's document", () => {
 			clears: "co.de",
 		});
 		expect(touched("https://b.glitch.me/")).toBeUndefined();
-		// A cookie of the suffix itself reaches them all.
+		// A cookie of the suffix itself.
 		sites.keep(["glitch.me"], { what: "y", at: 2 });
 		expect(touched("https://b.glitch.me/")).toEqual({
 			what: "y",
@@ -562,7 +560,7 @@ describe("what an Agent did to a tab's document", () => {
 			asks: true,
 			clears: "example.com",
 		});
-		// A page kept whole from before goes on with what was in it.
+		// A page kept whole from before the clearing comes back.
 		goes("about:blank");
 		expect(sites.cleared("example.com", sites.times("example.com"))).toBe(true);
 		goes("https://example.com/", "BackForwardCacheRestore");
@@ -607,7 +605,7 @@ describe("what an Agent did to a tab's document", () => {
 					one !== filled[from],
 				);
 			}
-			// Another's document coming does not end it, and is told.
+			// Another's document comes, and is told.
 			const beside = filled[(from + 1) % 3]!;
 			beside.hear("Page.frameNavigated", NAVIGATED, undefined);
 			expect(beside.told("Page.frameNavigated", NAVIGATED)).toBe(NAVIGATED);
@@ -621,14 +619,14 @@ describe("what an Agent did to a tab's document", () => {
 		const [first, second, third] = group();
 		third.lock([1]);
 		const late = new DocumentGuard();
-		late.made(aBrowserTabId(4), first);
+		late.made(4, first);
 		expect(late.locked()).toBe(true);
 		second.gone();
 		expect(first.locked()).toBe(true);
 		third.gone();
 		expect(first.locked()).toBe(false);
 		const alone = new DocumentGuard();
-		alone.made(aBrowserTabId(5), undefined);
+		alone.made(5, undefined);
 		first.agentCommand("Runtime.evaluate");
 		expect(late.touched()?.tab).toBe(1);
 		expect(alone.touched()).toBeUndefined();
@@ -665,8 +663,8 @@ describe("what an Agent did to a tab's document", () => {
 			new DocumentGuard(() => 0),
 			new DocumentGuard(() => 0),
 		];
-		opener.made(aBrowserTabId(1));
-		popup.made(aBrowserTabId(2), opener);
+		opener.made(1);
+		popup.made(2, opener);
 		opener.agentCommand("Runtime.evaluate");
 		goes(opener);
 		expect(opener.touched()?.tab).toBe(2);
@@ -678,7 +676,7 @@ describe("what an Agent did to a tab's document", () => {
 			asks: true,
 		};
 		for (const one of [opener, popup]) expect(one.touched()).toEqual(doubt);
-		// No reload of either tells more, while both are there.
+		// Loaded anew once more, and both there still.
 		goes(opener);
 		goes(popup);
 		expect(popup.touched()).toEqual(doubt);
@@ -721,7 +719,11 @@ describe("what an Agent did to a tab's document", () => {
 		expect(
 			second.told("Network.requestWillBeSent", {
 				type: "Document",
-				request: { url: "https://example.com/", postData: "x" },
+				request: {
+					url: "https://example.com/",
+					postData: "x",
+					postDataEntries: [{ bytes: "eA==" }],
+				},
 			}),
 		).toEqual({ type: "Document", request: { url: "https://example.com/" } });
 		const body = (requestId: string) => () => {
@@ -729,9 +731,9 @@ describe("what an Agent did to a tab's document", () => {
 		};
 		expect(body("L")).toThrow(/本文は渡しません/u);
 		expect(body("other")).not.toThrow();
-		// One whose document was not heard come: which request it was is not known.
+		// One whose document was not heard come.
 		const late = new DocumentGuard();
-		late.made(aBrowserTabId(4), first);
+		late.made(4, first);
 		expect(() => {
 			late.agentCommand("Network.getRequestPostData", { requestId: "other" });
 		}).toThrow(/本文は渡しません/u);
@@ -739,7 +741,7 @@ describe("what an Agent did to a tab's document", () => {
 
 	it("says which tab stands in a fill's way, and to open the page in a tab of its own", () => {
 		const said = touchedRefusal(
-			{ what: "Runtime.evaluate", at: 0, tab: aBrowserTabId(7) },
+			{ what: "Runtime.evaluate", at: 0, tab: 7 },
 			"fill-login",
 			[],
 		);
@@ -772,7 +774,10 @@ describe("what an Agent did to a tab's document", () => {
 	});
 });
 
-/** Named as a setter, they are about the debugger, the log or the speed, or take off what an Agent put there. */
+/**
+ * Named as setters, they are about the debugger, the log or the speed, or take
+ * off what an Agent put there.
+ */
 const LEAVES_BY_NAME_ALONE = [
 	"DOM.setInspectedNode",
 	"DOM.setNodeStackTracesEnabled",

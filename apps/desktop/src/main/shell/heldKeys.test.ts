@@ -50,9 +50,8 @@ describe("a key typed again", () => {
 
 describe("the keys held for a placement", () => {
 	/**
-	 * A window's keys: what is typed again comes back through `hold` as
-	 * Electron sends it (`before-input-event`), where `does` is what the
-	 * key does (a split places the keyboard).
+	 * A window's keys: what is typed again comes back through `hold` as Electron
+	 * sends it (`before-input-event`), and what is not held does `does`.
 	 */
 	function held(
 		does: (keyDown: string, keys: HeldKeys) => void = () => undefined,
@@ -116,9 +115,7 @@ describe("the keys held for a placement", () => {
 		expect(keys.hold(keyDown("b", "KeyB"))).toBe(true);
 		expect(typed).toEqual([]);
 		keys.landed(sequence);
-		// One at a time: the next after the first came through.
 		expect(typed).toEqual(["keyDown:a", "char:a"]);
-		// A key typed meanwhile is behind those waiting.
 		expect(keys.hold(keyDown("c", "KeyC"))).toBe(true);
 		settle();
 		expect(typed).toEqual([
@@ -147,8 +144,7 @@ describe("the keys held for a placement", () => {
 	});
 
 	it("delivers a key only after every placement before it landed: two splits and a character", () => {
-		// `s` splits: it places the keyboard on a new pane.
-		// Its placement comes after a wait of the command's own.
+		// `s` splits; the pane it makes is placed after a wait of the command's own.
 		let panes = 1;
 		const placing: (() => void)[] = [];
 		const { keys, typed, settle, said } = held((typedKey, all) => {
@@ -159,16 +155,15 @@ describe("the keys held for a placement", () => {
 				all.placed(`pane ${String(panes)}`);
 			});
 		});
-		// The first split, typed with nothing waiting; then, before its
-		// pane has the focus, a second split and a character.
+		// The first split was typed with nothing waiting; before its pane has the
+		// focus come a second split and a character.
 		const first = keys.placed("pane 2");
 		panes = 2;
 		expect(keys.hold(keyDown("s", "KeyS"))).toBe(true);
 		expect(keys.hold(keyDown("x", "KeyX"))).toBe(true);
 		keys.landed(first);
 		settle();
-		// The second split ran in the first's pane; the character waits
-		// for it to place the keyboard, then for the pane it made.
+		// The second split ran in the first's pane.
 		expect(typed).toEqual(["keyDown:s", "char:s"]);
 		placing.shift()?.();
 		settle();
@@ -182,14 +177,13 @@ describe("the keys held for a placement", () => {
 
 	it("holds the keys after a command that may place the keyboard, until it places or ends", () => {
 		const { keys, typed, settle, said, pass, bounded } = held();
-		// It ended having placed nothing: the keys go where the focus is.
+		// It ended having placed nothing.
 		const ended = keys.began();
 		expect(keys.hold(keyDown("a", "KeyA"))).toBe(true);
 		ended();
 		settle();
 		expect(typed).toEqual(["keyDown:a", "char:a"]);
-		// It placed the keyboard and went on (a PTY being made): the keys
-		// wait for the landing, not for its end.
+		// It placed the keyboard and went on (a PTY being made).
 		const later = keys.began();
 		expect(keys.hold(keyDown("b", "KeyB"))).toBe(true);
 		const sequence = keys.placed("pane 2");
@@ -198,7 +192,7 @@ describe("the keys held for a placement", () => {
 		expect(typed).toEqual(["keyDown:a", "char:a", "keyDown:b", "char:b"]);
 		later();
 		expect(bounded()).toBe(false);
-		// One that goes on past the bound is slow, not wrong: nothing said.
+		// One that goes on past the bound.
 		keys.began();
 		expect(keys.hold(keyDown("c", "KeyC"))).toBe(true);
 		pass();
@@ -212,12 +206,10 @@ describe("the keys held for a placement", () => {
 		const { keys, typed, settle, pass } = held();
 		const ended = keys.began();
 		keys.landed(keys.placed("question", true));
-		// While it stands the keys are its own.
 		expect(keys.unsettled()).toBe(false);
 		expect(keys.hold(keyDown("n", "KeyN"))).toBe(false);
 		pass();
-		// Answered: what had the keys before has them, and is not where the
-		// command leads.
+		// Answered: what had the keys before has them.
 		keys.landed(keys.placed("pane 1"));
 		expect(keys.unsettled()).toBe(true);
 		expect(keys.hold(keyDown("h", "KeyH"))).toBe(true);
@@ -240,7 +232,7 @@ describe("the keys held for a placement", () => {
 		keys.landed(keys.placed("trust it?", true));
 		keys.landed(keys.placed("pane 1"));
 		expect(keys.unsettled()).toBe(true);
-		// The person put the focus somewhere: the command is not waited for.
+		// The person put the focus somewhere.
 		keys.release();
 		expect(keys.unsettled()).toBe(false);
 		ended();
@@ -279,10 +271,9 @@ describe("the keys held for a placement", () => {
 		expect(said).toEqual([
 			{ placement: "pane 7", sequence: 1, landed: 0, keys: 2 },
 		]);
-		// The keyboard answers again, and nothing more waits.
 		expect(keys.hold(keyDown("c", "KeyC"))).toBe(false);
 		expect(bounded()).toBe(false);
-		// The landing said late is not a wait's end any more.
+		// The landing said late.
 		keys.landed(1);
 		expect(typed).toHaveLength(4);
 	});

@@ -1,34 +1,6 @@
 /**
- * The orchestrator's Workspaces whose work is done, put away (the person:
- * 「完了タスクは消して … ずっとのこっているので、消そう」). There is no 完了
- * lane: a managed Workspace that nothing about is open
- * (`doneWork.ts`) is closed by DevHub once it has stayed done for
- * `WORKSPACE_CLOSE_DELAY_MS` (the orchestrator may be about to start its
- * follow-up).
- *
- * Its folder goes with it only where it is a worktree DevHub made for the
- * orchestrator's side and a task's agent ran there (`FinishedWork`): what is in
- * such a one does not keep it (the person: 「未コミットの変更が
- * あるといってもオーケストレーターやエージェントが作ったものなのでいらん
- * はず。サイドバーに出てないやつは削除して閉じよう」). Uncommitted and
- * untracked files are the agents' leftovers and are discarded — the log
- * says which — and unpushed commits stay on the branch, which removing a
- * worktree keeps. Any other folder is kept, and the person is told where it
- * is: what is in it may be theirs.
- *
- * What keeps the Workspace open: an agent in it at work, starting or
- * awaiting an answer (it is not done for long); text typed in its Editor and
- * not saved, which is the person's whoever made the folder (an Agent writes
- * files, never a buffer), so a close asks about it and none is made by the
- * clock until it is saved or dropped; a program running in a terminal the
- * person opened, theirs in the same way (a shell at its prompt loses nothing,
- * and what an Agent opened ends with its work); or its being among the person's rows
- * too — the person opened it (`pinned`) or their own agents
- * are in it (「人側のサイドバーに表示されているなら残し」). Such a one is never
- * closed here: with no managed agent left it leaves the orchestrator's side
- * and stays the person's (`main/shell/unheldWorkspaces.ts` closes it, its
- * folder kept, once it is on neither side and its last agent has gone).
- * Those stay in 待機 marked 要整理, with the reason (`tidyReason`).
+ * The orchestrator's Workspaces whose work is done, put away
+ * (`docs/orchestrator.md`, "The orchestrator's work in the Sidebar").
  */
 
 import { firstOf } from "../../model/cutText.js";
@@ -44,35 +16,31 @@ import {
 } from "../../model/doneWorkspace.js";
 import { reasonOf } from "../../model/failure.js";
 import type { Clock } from "../../model/clock.js";
-import { UNCOMMITTED, UNPUSHED } from "../../model/closeInspection.js";
+import { UNCOMMITTED, UNPUSHED } from "../../model/workAtRisk.js";
 import type { Reason } from "../../model/refusal.js";
 import type { BoardWire } from "./boardWire.js";
 
-/** What a close came to. */
 export interface AutoClosed {
 	/** Why it did not close; undefined: it closed. */
 	readonly problem?: Reason;
-	/** The uncommitted and untracked paths discarded with the worktree. */
+	/** The uncommitted and untracked paths, gone with the worktree. */
 	readonly discarded?: readonly string[];
-	/** Its folder, when it was kept. */
 	readonly kept?: string;
 }
 
 export interface AutoClosePorts {
-	/** The managed Workspaces in the done state now. */
 	readonly done: () => readonly DoneWorkspace[];
-	/** Close it, its worktree removed with whatever is in it, or its folder kept. */
+	/** Its worktree removed with whatever is in it, or its folder kept. */
 	readonly close: (workspace: DoneWorkspace) => Promise<AutoClosed>;
-	/** Off the orchestrator's side (a mixed one with no managed agent left). */
+	/** A mixed one with no managed agent left: off the orchestrator's side. */
 	readonly release: (workspace: DoneWorkspace) => void;
-	/** The reasons changed: 要整理 on its row. */
 	readonly reasons: BoardWire["setTidy"];
-	/** A line for `orchestrator events`. */
+	/** For `orchestrator events`. */
 	readonly note: (line: string, event: Record<string, unknown>) => void;
 	readonly after: Clock["after"];
 }
 
-/** The log line of a close: what went, and what stays on the branch. */
+/** What went, and what stays on the branch. */
 export function autoCloseLogLine(
 	workspace: DoneWorkspace,
 	closed: AutoClosed,
@@ -114,7 +82,7 @@ export class AutoCloser {
 		);
 	}
 
-	/** The done Workspaces read again: each closable one armed, the rest said why. */
+	/** Each closable one armed, the rest said why. */
 	observe(): void {
 		const done = this.ports.done();
 		const ids = new Set<WorkspaceId>(done.map((one) => one.id));
@@ -146,12 +114,12 @@ export class AutoCloser {
 		}
 	}
 
-	/** The 要整理 reasons, by Workspace id. */
+	/** 要整理. */
 	reasons(): ReadonlyMap<WorkspaceId, string> {
 		return this.#reasons;
 	}
 
-	/** Re-checked at the end of the delay: still done and closable, closed. */
+	/** At the end of the delay: still done and closable, closed. */
 	async #closeIfStill(id: WorkspaceId): Promise<void> {
 		const workspace = this.ports.done().find((one) => one.id === id);
 		if (workspace === undefined || tidyReason(workspace) !== undefined) {

@@ -1,13 +1,12 @@
 /**
  * The API an extension is written against
- * (`packages/extension-api/devhub.d.ts`, `@devhub/api`) as messages: each
- * member with the capability it needs, and what the broker sends back. A
- * test holds the two together.
+ * (`packages/extension-api/devhub.d.ts`, `@devhub/api`) as messages. A test
+ * holds the two together.
  */
 
 import type { Capability } from "../../../../../packages/extension-api/devhub.js";
 
-/** The one extension API this DevHub has (`@devhub/api`'s `apiVersion`). No shims. */
+/** `@devhub/api`'s `apiVersion`: the one this DevHub has, with no shims. */
 export const EXTENSION_API_VERSION = 5;
 
 /**
@@ -46,7 +45,6 @@ export type ApiMemberKind =
 export type ArgumentKind =
   /** The Workspace the member is of, by its id: the part's own, or any with `workspaces` (`workspaceRefusal`). */
   | "workspace"
-  /** A Workspace the part serves, by its id, and no other: its own, or for a `ui` part one it has a page open in. */
   | "served"
   /** An Agent, by its id, of a Workspace the part serves. */
   | "agent"
@@ -70,7 +68,6 @@ export interface ApiMember {
   readonly kind: ApiMemberKind;
   /** What the broker checks; `null` for what a part may always do with its own extension. */
   readonly capability: Capability | null;
-  /** Its arguments in order; one that is not here is a `size`. */
   readonly takes: readonly ArgumentKind[];
   /** Main answers it, given the caller's Workspace and the arguments as they came. */
   readonly byMain: boolean;
@@ -208,7 +205,7 @@ export function isApiMember(name: string): name is ApiMemberName {
   return Object.hasOwn(API_MEMBERS, name);
 }
 
-/** The member a part named, when there is one. */
+/** Undefined: a part named what is none. */
 export function memberNamed(name: string): ApiMember | undefined {
   return isApiMember(name) ? API_MEMBERS[name] : undefined;
 }
@@ -243,11 +240,9 @@ export const BROKER_MESSAGES = {
   "ui.didChangeActive": { for: "ui.onDidChangeActive" },
   "ui.didChangeTheme": { for: "ui.onDidChangeTheme" },
   "languages.notification": { for: "languages.onNotification" },
-  /** The server's request, to `onRequest`: its answer. */
   "languages.serverRequest": { for: "languages.onRequest" },
   /** DevHub's message to the server, to `middleware`'s `send`: the params to send. */
   "languages.send": { for: "languages.middleware" },
-  /** What came from the server, to `middleware`'s `receive`: what DevHub reads. */
   "languages.receive": { for: "languages.middleware" },
   /** Before its server starts: the launch, to `resolveLaunch`'s hook: the launch to use. */
   "languages.launch": { for: "languages.resolveLaunch" },
@@ -257,7 +252,6 @@ export const BROKER_MESSAGES = {
   Record<string, { readonly for: ApiMemberName | null }>
 >;
 
-/** The messages that answer `member`. */
 export function messagesFor(member: ApiMemberName): readonly string[] {
   return Object.entries(BROKER_MESSAGES)
     .filter(([, message]) => message.for === member)

@@ -1,18 +1,14 @@
-/**
- * `devhub --tell settings check`.
- */
-
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseTellArguments } from "../command.js";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setup, viaSocket, outside } from "../service.testKit.js";
+import { makeTempDir } from "../../../../model/temp.testKit.js";
 
 describe("settings check", () => {
 	it("checks a settings file through DevHub's parser: a bad value, a retired key refused", async () => {
 		const { ports, service } = setup();
-		const dir = mkdtempSync(join(tmpdir(), "dh-settings-check-"));
+		const dir = makeTempDir("dh-settings-check-");
 		try {
 			const good = join(dir, "settings.toml");
 			writeFileSync(good, 'version = 4\n[appearance]\nmode = "dark"\n');
@@ -58,7 +54,6 @@ describe("settings check", () => {
 
 			const retired = join(dir, "retired.toml");
 			writeFileSync(retired, 'version = 4\n[general]\neditor = "code"\n');
-			// Refused by name, as an unknown key is, saying why it went.
 			await expect(
 				viaSocket(
 					service,
@@ -76,7 +71,7 @@ describe("settings check", () => {
 
 	it("reads no file on DevHub's machine for who asks: the text is what they sent", async () => {
 		const { service } = setup();
-		const dir = mkdtempSync(join(tmpdir(), "dh-settings-check-"));
+		const dir = makeTempDir("dh-settings-check-");
 		try {
 			const file = join(dir, "settings.toml");
 			writeFileSync(file, "version = 4\nonly_here = 1\n");
@@ -96,14 +91,13 @@ describe("settings check", () => {
 
 	it("checks the settings tree's files as their readers take them: editor-settings.toml beside, a Workspace's own, one file by its name", async () => {
 		const { ports, service } = setup();
-		const dir = mkdtempSync(join(tmpdir(), "dh-settings-tree-"));
+		const dir = makeTempDir("dh-settings-tree-");
 		try {
 			const settings = join(dir, "settings.toml");
 			writeFileSync(settings, 'version = 4\n[appearance]\nmode = "dark"\n');
 			ports.settingsPath = settings;
 			const editor = join(dir, "editor-settings.toml");
 			ports.editorSettingsPath = editor;
-			// Not there: nothing for every Workspace, and that is fine.
 			const none = await viaSocket(service, ["settings", "check"], outside);
 			expect(none.message).toBe(
 				`${settings}: OK。DevHub はこのまま読み込めます。\n${editor}: ありません。全ワークスペース共通の設定はありません。`,
@@ -113,7 +107,6 @@ describe("settings check", () => {
 			expect(ok.message).toContain(
 				`${editor}: OK (DevHub はすべて受け付けます)。`,
 			);
-			// A key it would not take fails the check, though settings.toml loads.
 			writeFileSync(editor, '"gopls.staticcheck" = true\n');
 			await expect(
 				viaSocket(service, ["settings", "check"], outside),
@@ -124,14 +117,12 @@ describe("settings check", () => {
 			await expect(
 				viaSocket(service, ["settings", "check"], outside),
 			).rejects.toThrow(`${editor}: 読み込みません: `);
-			// What belongs in settings.toml is read by nobody here.
 			writeFileSync(editor, "[editor]\ntab_width = 2\n");
 			await expect(
 				viaSocket(service, ["settings", "check"], outside),
 			).rejects.toThrow(
 				`${editor}: editor.tab_width は settings.toml に書く項目です。ここでは使いません`,
 			);
-			// Held to what the extensions declare, as a read is.
 			ports.rules = {
 				declared: [
 					{
@@ -149,7 +140,6 @@ describe("settings check", () => {
 			);
 			writeFileSync(editor, "");
 
-			// A Workspace's own files, as its hosts read them.
 			const root = ports.spaces[0]!.root;
 			const id = ports.spaces[0]!.id;
 			ports.treeProblems.set(id, [
@@ -178,7 +168,6 @@ describe("settings check", () => {
 				viaSocket(service, ["settings", "check", "--workspace", id], outside),
 			).rejects.toThrow(`${root}/.devhub/editor-settings.toml: not read: x`);
 
-			// One file, by its path in the folder, or as --as says.
 			mkdirSync(join(dir, ".vscode"));
 			const vscode = join(dir, ".vscode", "settings.json");
 			writeFileSync(vscode, '{ "[go]": {}, "x": 1 }');
@@ -209,7 +198,7 @@ describe("settings check", () => {
 			await expect(
 				viaSocket(service, ["settings", "check", "--file", draft], outside),
 			).rejects.toThrow(/DevHub が名前で判別できる設定ファイル/u);
-			// A repository's file: whether it is read is its folder's to say.
+			// Whether a repository's file is read is its folder's to say.
 			const devhub = join(dir, ".devhub");
 			mkdirSync(devhub);
 			const own = join(devhub, "editor-settings.toml");

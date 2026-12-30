@@ -1,8 +1,3 @@
-/**
- * What a task links: its Issue and its pull requests, each said once
- * however many URLs name it.
- */
-
 import {
   type GitHubItemId,
   itemId,
@@ -13,11 +8,10 @@ import type { TaskPullWire, TaskWire } from "../../ipc/orchestratorBoard";
 import { cardItemsOf } from "../../model/tasks.js";
 
 /**
- * A task's Issue and pull requests, as it shows them: its one controlling
- * Issue (the one it links, else the first; a task links one Issue), any
- * other Issue the data has — an anomaly, said once — and its pull requests,
- * each item once, however many URLs name it; `keys` is every item's
+ * A task's Issue and pull requests, as it shows them; `keys` is every item's
  * identity, for the chips that would say one again.
+ *
+ * The rule is `docs/orchestrator.md`, "Issue and pull request rows".
  */
 export function taskItems(task: TaskWire): {
   readonly issue: NamedItem | undefined;
@@ -29,7 +23,7 @@ export function taskItems(task: TaskWire): {
   return { issue: task.issue, pulls, keys };
 }
 
-/** Links but those naming one of `keys` (`taskItems`): said once. */
+/** What names one of `keys` (`taskItems`) is shown already. */
 export function linksBesides(
   links: readonly string[],
   keys: ReadonlySet<GitHubItemId>,

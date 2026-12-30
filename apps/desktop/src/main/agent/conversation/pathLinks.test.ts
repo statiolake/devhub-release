@@ -1,18 +1,12 @@
 import { anExecResult } from "../../runtime/runtime.testKit.js";
 import { spawnSync } from "node:child_process";
-import {
-	mkdirSync,
-	mkdtempSync,
-	rmSync,
-	symlinkSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExecRequest, ExecResult } from "../../runtime/runtime.js";
 import { resolvePathCandidates, type PathMachine } from "./pathLinks.js";
 import { resolveInFolders } from "../../../model/foldersInTurn.js";
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
 /** A machine whose programs run here, for real, with its home where the test says. */
 function machine(
@@ -37,13 +31,12 @@ function machine(
 describe("resolvePathCandidates", () => {
 	let root: string;
 	beforeEach(() => {
-		root = mkdtempSync(join(tmpdir(), "devhub-path-links-"));
+		root = makeTempDir("devhub-path-links-");
 		mkdirSync(join(root, "src"));
 		writeFileSync(join(root, "src", "a.ts"), "");
 		writeFileSync(join(root, "notes with space.md"), "");
 		symlinkSync(join(root, "src", "a.ts"), join(root, "link.ts"));
 	});
-	afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 	it("answers each path with its file, absolute, or null", async () => {
 		const answers = await resolvePathCandidates(machine(root), root, [
@@ -62,7 +55,6 @@ describe("resolvePathCandidates", () => {
 			`${root}/src/a.ts`,
 			`${root}/src/a.ts`,
 			null,
-			// A folder is not a file to open.
 			null,
 			`${root}/link.ts`,
 			`${root}/notes with space.md`,
@@ -100,14 +92,13 @@ describe("resolvePathCandidates", () => {
 describe("resolveInFolders", () => {
 	let root: string;
 	beforeEach(() => {
-		root = mkdtempSync(join(tmpdir(), "devhub-path-folders-"));
+		root = makeTempDir("devhub-path-folders-");
 		for (const one of ["orch", "wt-a/src", "wt-b/src"])
 			mkdirSync(join(root, one), { recursive: true });
 		writeFileSync(join(root, "wt-a", "src", "a.ts"), "");
 		writeFileSync(join(root, "wt-b", "src", "a.ts"), "");
 		writeFileSync(join(root, "wt-b", "src", "b.ts"), "");
 	});
-	afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 	it("looks for a relative path in each folder in turn, the first that has it winning; an absolute one once", async () => {
 		const host = machine(root);

@@ -1,9 +1,8 @@
 /**
- * The moment at launch the first terminal is drawn, as its page tells the
- * pty host of the first frame it drew: what the person waits for after the
- * window. Work that is on nobody's way but would compete with it (the
- * startup sweep, `AppController.sweepOnceDrawn`) waits for it, or for
- * `waitMs` at most, so a launch with no terminal to show is not held up.
+ * The moment at launch the first terminal is drawn: what the person waits for
+ * after the window. Work that is on nobody's way but would compete with it
+ * waits for it, or for `waitMs` at most, so a launch with no terminal to show
+ * is not held up.
  */
 
 import { startupTrace } from "../diagnostics/startupTrace.js";
@@ -11,7 +10,6 @@ import { startupTrace } from "../diagnostics/startupTrace.js";
 let attached = false;
 const waiting = new Set<() => void>();
 
-/** A page has drawn a terminal (`PtyHostClientOptions.drawn`). */
 export function terminalShown(): void {
 	if (attached) return;
 	attached = true;
@@ -21,7 +19,6 @@ export function terminalShown(): void {
 	for (const fn of ready) fn();
 }
 
-/** `fn` once the first terminal is drawn, or after `waitMs`. */
 export function afterFirstTerminal(fn: () => void, waitMs: number): void {
 	if (attached) {
 		fn();

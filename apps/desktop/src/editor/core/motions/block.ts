@@ -1,14 +1,11 @@
 /**
- * Sentences, paragraphs and sections (`:help (`, `{`, `[[`): `( )` move by
- * sentence, `{ }` by paragraph (a line with no characters), `[[ ]] [] ][`
- * by section (a line starting with `{` or `}`). These follow Vim's
- * `findsent` (`textWalk.ts`) and `findpar` step by step. Every cursor moves
- * by itself.
+ * Sentences, paragraphs and sections (`:help (`, `{`, `[[`), after Vim's
+ * `findsent` (`textWalk.ts`) and `findpar` step by step.
  */
 
 import type { MotionContext, MotionResult } from "../context";
 import { defineMotion } from "../registry";
-import { type At, findSentence, TextWalk } from "../textWalk";
+import { type At, findSentence, TextWalk, posOf, atOf } from "../textWalk";
 import { firstNonBlankIndex, lastGraphemeStart } from "../text";
 import { type Cursor, type Pos, charwise } from "../types";
 
@@ -18,10 +15,10 @@ interface Paragraph extends Readonly<At> {
 }
 
 /**
- * Vim's `findpar`: the line `count` paragraphs (or sections, by `what`:
- * "" for paragraphs, `{` or `}`) on; `both` also stops at a `}` line.
+ * Vim's `findpar`. `what`: "" for paragraphs, `{` or `}` for sections; `both`
+ * also stops at a `}` line.
  */
-function findParagraph(
+export function findParagraph(
   ctx: MotionContext,
   fromLine: number,
   forward: boolean,
@@ -60,18 +57,20 @@ function sentence(forward: boolean) {
     cursor: Cursor,
     count: number,
   ): Pos | undefined => {
-    const at = findSentence(new TextWalk(ctx.buffer), forward ? 1 : -1, count, {
-      line: cursor.head.lineNumber,
-      col: cursor.head.column - 1,
-    });
+    const at = findSentence(
+      new TextWalk(ctx.buffer),
+      forward ? 1 : -1,
+      count,
+      atOf(cursor.head),
+    );
     if (!at) return undefined;
-    const len = ctx.buffer.getLineContent(at.line).length;
+    const text = ctx.buffer.getLineContent(at.line);
     // only an operator may reach the end of a line (`d)` at the last sentence)
     const c =
-      ctx.operator === undefined && at.col >= len && len > 0
-        ? lastGraphemeStart(ctx.buffer.getLineContent(at.line))
+      ctx.operator === undefined && at.col >= text.length && text !== ""
+        ? lastGraphemeStart(text)
         : at.col;
-    return { lineNumber: at.line, column: c + 1 };
+    return posOf({ line: at.line, col: c });
   };
 }
 
@@ -109,7 +108,7 @@ function paragraph(forward: boolean) {
     );
     if (!r) return undefined;
     return {
-      pos: { lineNumber: r.line, column: r.col + 1 },
+      pos: posOf(r),
       type: charwise(r.inclusive),
     };
   };
@@ -155,7 +154,7 @@ function section(forward: boolean, what: "{" | "}") {
         ? firstNonBlankIndex(ctx.buffer.getLineContent(r.line))
         : r.col;
     return {
-      pos: { lineNumber: r.line, column: col + 1 },
+      pos: posOf({ line: r.line, col }),
       type: charwise(r.inclusive),
     };
   };

@@ -1,18 +1,6 @@
-/**
- * Chrome's and Edge's profiles found from their `Local State`, and a
- * cookie store read through a copy that is gone when the read is done.
- */
-
-import {
-	mkdirSync,
-	mkdtempSync,
-	readdirSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
 	browserDirectory,
 	CHROMIUM_BROWSERS,
@@ -22,15 +10,14 @@ import {
 	readCookieStore,
 	readLoginStore,
 } from "./chromiumStore.js";
+import { ownTemporaryPlace } from "../temporaryFolder.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 let home = "";
 beforeEach(() => {
-	home = mkdtempSync(join(tmpdir(), "devhub-chromium-test-"));
+	home = makeTempDir("devhub-chromium-test-");
+	ownTemporaryPlace(join(home, "own"));
 });
-afterEach(() => {
-	rmSync(home, { recursive: true, force: true });
-});
-
 const [chrome, edge] = CHROMIUM_BROWSERS as [
 	(typeof CHROMIUM_BROWSERS)[number],
 	(typeof CHROMIUM_BROWSERS)[number],
@@ -141,7 +128,6 @@ describe("reading a store", () => {
 		const store = join(home, "Cookies");
 		writeFileSync(store, "the store");
 		writeFileSync(`${store}-journal`, "its journal");
-		const before = new Set(readdirSync(tmpdir()));
 		const copies: string[] = [];
 		const fake =
 			(
@@ -227,10 +213,7 @@ describe("reading a store", () => {
 			),
 		).rejects.toThrow(/形式が想定と違います/u);
 		expect(copies).toHaveLength(2);
-		const left = readdirSync(tmpdir()).filter(
-			(name) => !before.has(name) && name.startsWith("devhub-browser-store-"),
-		);
-		expect(left).toEqual([]);
+		expect(readdirSync(join(home, "own", "temporary"))).toEqual([]);
 	});
 
 	it("reads Chromium's schema with node:sqlite", async () => {
@@ -285,7 +268,6 @@ describe("reading a password store", () => {
 				x'', '', 'https://never.example.test/', 0, 1, 0);
 		`);
 		database.close();
-		const before = new Set(readdirSync(tmpdir()));
 		const read = await readLoginStore(store);
 		expect(read).toEqual([
 			{
@@ -295,10 +277,7 @@ describe("reading a password store", () => {
 				encrypted: new Uint8Array([0x76, 0x31, 0x30, 0x01, 0x02]),
 			},
 		]);
-		const left = readdirSync(tmpdir()).filter(
-			(name) => !before.has(name) && name.startsWith("devhub-browser-store-"),
-		);
-		expect(left).toEqual([]);
+		expect(readdirSync(join(home, "own", "temporary"))).toEqual([]);
 	});
 
 	it("says a logins table of another shape", async () => {

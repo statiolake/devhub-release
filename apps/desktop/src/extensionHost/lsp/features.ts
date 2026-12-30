@@ -1,14 +1,10 @@
 /**
- * What each feature is in the protocol: the request it is asked by
- * (`REQUESTS`), and, read from the protocol package's own declaration of
- * that request, the server capability that offers it, the client capability
- * that announces it and the method that registers it. So what a server
- * provides is read by one rule, whether its `initialize` says it or a
- * registration does.
+ * What each feature is in the protocol. What a server provides is read by one
+ * rule, whether its `initialize` says it or a registration does.
  */
 
 import type { LspClientFeature } from "../../model/languageServerTable.js";
-import { isRecord, stringsIn } from "../../model/record.js";
+import { isRecord, filledStringsIn } from "../../model/record.js";
 import {
   CodeActionRequest,
   CompletionRequest,
@@ -38,7 +34,6 @@ import {
   TRIGGERED_FEATURES,
 } from "../../model/languageRequests.js";
 
-/** What the package declares of a request. */
 interface DeclaredRequest {
   readonly method: string;
   /** The method it is registered by, where that is another. */
@@ -72,12 +67,10 @@ const REQUESTS: Readonly<Record<RequestFeature, DeclaredRequest>> = {
   semanticTokensRange: SemanticTokensRangeRequest,
 };
 
-/** The method `feature` is asked by. */
 export function methodOf(feature: RequestFeature): string {
   return REQUESTS[feature].method;
 }
 
-/** A feature as a server offers it. */
 interface Offered {
   readonly feature: RequestFeature;
   /** The key of the server's capabilities it is under (`renameProvider`). */
@@ -117,34 +110,34 @@ function pathOf(capability: string | undefined): string[] {
   return capability?.split(".") ?? [];
 }
 
-/** Whether a capability's (or a registration's) `options` offer `one`. */
 function offers({ option }: Offered, options: unknown): boolean {
   if (option === undefined) return true;
   const value = isRecord(options) ? options[option] : undefined;
   return isOffered(value);
 }
 
-/** Whether the value a server gives an option it may give options of its own offers it: `true` or `{…}`. */
-export function isOffered(value: unknown): boolean {
+function isOffered(value: unknown): boolean {
   return value === true || isRecord(value);
 }
 
+export function isProvided(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== false;
+}
+
 /**
- * What a server's `initialize` capabilities provide. Diagnostics are pushed
- * (`publishDiagnostics`), so every running server provides them.
+ * Diagnostics are pushed (`publishDiagnostics`), so every running server
+ * provides them.
  */
 export function featuresOf(capabilities: unknown): Set<Feature> {
   const features = new Set<Feature>(["diagnostics"]);
   if (!isRecord(capabilities)) return features;
   for (const one of OFFERED) {
     const value = capabilities[one.provider];
-    if (value === undefined || value === null || value === false) continue;
-    if (offers(one, value)) features.add(one.feature);
+    if (isProvided(value) && offers(one, value)) features.add(one.feature);
   }
   return features;
 }
 
-/** The features a `client/registerCapability` registration adds. */
 export function featuresOfRegistration(
   method: string,
   options: unknown,
@@ -161,14 +154,13 @@ function triggerList(options: unknown): string[] | undefined {
     ...new Set(
       ["triggerCharacters", "retriggerCharacters"].flatMap((key) => {
         const value = options[key];
-        return stringsIn(value).filter((one) => one !== "");
+        return filledStringsIn(value);
       }),
     ),
   ];
   return list.length > 0 ? list : undefined;
 }
 
-/** Each triggered feature's characters in the options `optionsOf` finds for it. */
 function triggersIn(optionsOf: (one: Offered) => unknown): LspTriggers {
   const triggers: Partial<Record<TriggeredFeature, string[]>> = {};
   for (const feature of TRIGGERED_FEATURES) {
@@ -179,14 +171,12 @@ function triggersIn(optionsOf: (one: Offered) => unknown): LspTriggers {
   return triggers;
 }
 
-/** The trigger characters of a server's `initialize` capabilities, by feature. */
 export function triggersOf(capabilities: unknown): LspTriggers {
   return triggersIn(({ provider }) =>
     isRecord(capabilities) ? capabilities[provider] : undefined,
   );
 }
 
-/** The trigger characters a `client/registerCapability` registration adds. */
 export function triggersOfRegistration(
   method: string,
   options: unknown,
@@ -196,12 +186,6 @@ export function triggersOfRegistration(
   );
 }
 
-/**
- * The features a server's `disable` switches off (`[editor.language_servers.*]`),
- * named by the client capability that announces them: never asked of it,
- * whatever it says it provides. A name DevHub asks no server yet
- * (`inlayHint`, `codeLens`, …) switches off none of today's.
- */
 export function disabledFeatures(
   disable: readonly LspClientFeature[],
 ): ReadonlySet<Feature> {

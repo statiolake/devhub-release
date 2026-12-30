@@ -1,8 +1,4 @@
-/**
- * A side question of an ACP agent's (`asideSessions.ts`), through its
- * adapter: asked on a fork where the agent advertises one, and kept apart
- * from the conversation.
- */
+/** `AsideSessions` through its adapter. */
 
 import { anAside } from "../../../../model/aside.testKit.js";
 import { ConversationRefused } from "../failures.js";
@@ -15,17 +11,10 @@ import {
 } from "../../../../model/conversation.js";
 import { ASIDE_NEEDS_TOOLS, ASIDE_UNSUPPORTED } from "../aside.js";
 import type { AdapterStep } from "../protocolAdapter.js";
-import { AcpAdapter } from "./adapter.js";
-
-const OPTIONS = {
-	clientVersion: "0.1.0",
-	cwd: "/home/user/project",
-	resumeSessionId: undefined,
-	kind: "acp",
-} as const;
+import { acpAdapter } from "./adapter.testKit.js";
 
 class Harness {
-	readonly adapter = new AcpAdapter(OPTIONS);
+	readonly adapter = acpAdapter("acp");
 	transcript: Transcript = EMPTY_TRANSCRIPT;
 	readonly lines: { readonly sent: boolean; readonly line: string }[] = [];
 
@@ -77,7 +66,7 @@ function open(offered: object): Harness {
 function asked(offered: object = { fork: {}, close: {} }) {
 	const harness = open(offered);
 	const asides: ConversationEvent = {
-		type: "asides",
+		kind: "asides",
 		asides: [anAside({ id: "aside-1", question: "Which file?", at: 1 })],
 	};
 	harness.transcript = applyEvent(harness.transcript, asides);
@@ -150,7 +139,7 @@ describe("a side question of an ACP agent's", () => {
 		});
 		harness.update("side", chunk("late"));
 		expect(harness.transcript.entries).toEqual([]);
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 	});
 
 	it("deletes the fork where the agent can", () => {
@@ -220,14 +209,14 @@ describe("a side question of an ACP agent's", () => {
 			id: "aside/aside-1/turn",
 			result: { stopReason: "end_turn" },
 		});
-		const again = new AcpAdapter(OPTIONS);
+		const again = acpAdapter("acp");
 		const answers = harness.lines.flatMap(({ sent, line }) =>
 			(sent ? again.sent(line) : again.received(line)).events.filter(
-				(event) => event.type === "aside-answer",
+				(event) => event.kind === "aside-answer",
 			),
 		);
 		expect(answers).toEqual([
-			{ type: "aside-answer", id: "aside-1", outcome: outcome(harness) },
+			{ kind: "aside-answer", id: "aside-1", outcome: outcome(harness) },
 		]);
 	});
 });

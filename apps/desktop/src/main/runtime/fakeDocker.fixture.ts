@@ -5,20 +5,15 @@ import { ContainerToolchains, type ContainerMachine } from "./container.js";
 import { noDelivery } from "./toolDelivery.testKit.js";
 
 /**
- * A `docker` that is a script, over a state directory (`container.test.ts`,
- * the Editor's container files' test): `ps` and `inspect` answer what a test
- * wrote there, `start` clears a stopped container, and `exec -i [-u <user>]
- * <id> /bin/sh -c <script>` runs the script on this machine, with the
- * container's own `$HOME`. What Docker itself says was checked against a live
- * Engine 29.9.3 and is written into the script's sentences.
+ * A `docker` that is a script, over a state directory. What Docker itself says
+ * was checked against a live Engine 29.9.3 and is written into the script's
+ * sentences.
  *
- * The state directory: `log` (every argv), `ps` (`docker ps`'s rows),
- * `ps-all` (`docker ps --all`'s),
- * `inspect-<id>.json`, and the markers `down` (no daemon), `stopped-<id>`
- * and `gone-<id>`.
+ * The state directory: `log` (every argv), `ps` (`docker ps`'s rows), `ps-all`
+ * (`docker ps --all`'s), `inspect-<id>.json`, and the markers `down` (no
+ * daemon), `stopped-<id>` and `gone-<id>`.
  */
 
-/** `docker` on the machine, as a script over a state directory. */
 function fakeDockerScript(state: string): string {
 	return `#!/bin/sh
 state='${state}'
@@ -59,7 +54,6 @@ exit 2
 `;
 }
 
-/** A container the fake `docker` answers for. */
 export interface FakeContainer {
 	readonly id: string;
 	readonly name: string;
@@ -74,9 +68,8 @@ export interface FakeContainer {
 }
 
 /**
- * Write what the fake `docker` answers: `listed` in `docker ps`, `evenStopped`
- * in `docker ps --all`, and every one of `all` to `docker inspect` (a stopped
- * one marked so).
+ * `listed` is in `docker ps`, `evenStopped` in `docker ps --all`, and every one
+ * of `all` can be inspected.
  */
 export async function fakeContainers(
 	state: string,
@@ -111,7 +104,6 @@ export async function fakeContainers(
 	}
 }
 
-/** The fake `docker` in `state` (made when it is not there), and the toolchains DevHub makes with it. */
 export async function fakeDocker(state: string) {
 	await mkdir(state, { recursive: true });
 	const docker = join(state, "docker");
@@ -120,14 +112,12 @@ export async function fakeDocker(state: string) {
 	return {
 		docker,
 		toolchains,
-		/** The toolchain of the container named `name`, for a Workspace at `folder` of `machine`. */
 		named: (name: string, machine: ContainerMachine, folder = "/src/api") =>
 			toolchains.toolchainFor({
 				machine,
 				folder,
 				attachment: containerAttachment({ ref: { by: "name", name } }),
 			}),
-		/** Every argv it was run with, a line each. */
 		log: () => readFile(join(state, "log"), "utf8"),
 	};
 }

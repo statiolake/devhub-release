@@ -1,13 +1,7 @@
-/**
- * DevHub's secrets, put together (`secretsWiring.ts`): what is made when, who
- * is told of a change and in what order, and what a missing one leads to.
- * What each part does is its own test's (`main/secrets/`).
- */
-
 import { hushed } from "../../model/console.testKit.js";
 import { anAgentId } from "../../model/ids.testKit.js";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdirSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultConfig } from "../../model/config.js";
@@ -17,6 +11,7 @@ import { questionsFor } from "../questions/questions.testKit.js";
 import { quietNotices } from "./notices.testKit.js";
 import { ChangedOutside, type RunningSettings } from "./runningSettings.js";
 import { unasked } from "../../model/fake.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 // Never the home folder of who runs this.
 vi.mock("node:os", async (original) => ({
@@ -38,18 +33,20 @@ const { SecretsWiring } = await import("./secretsWiring.js");
 /** A test value: no secret. */
 const VALUE = "value-for-tests-only";
 const KEY = secretRef("devhub://work/openai-api-key") as DevhubRef;
-/** A key an earlier DevHub gave an Agent as an argument: nothing reads it. */
+/**
+ * As an earlier DevHub kept a key it gave an Agent as an argument: nothing
+ * reads it.
+ */
 const UNREAD = secretRef(
 	"devhub://local/agent-550e8400-e29b-41d4-a716-4466554400a0.arg-token",
 ) as DevhubRef;
 
 let folder = "";
 beforeEach(() => {
-	folder = mkdtempSync(join(tmpdir(), "devhub-secrets-wiring-"));
+	folder = makeTempDir("devhub-secrets-wiring-");
 	vi.mocked(homedir).mockReturnValue(folder);
 });
 afterEach(() => {
-	rmSync(folder, { recursive: true, force: true });
 	vi.restoreAllMocks();
 });
 
@@ -97,7 +94,6 @@ describe("a part of DevHub's secrets", () => {
 		expect(readdirSync(folder)).toEqual([]);
 		expect(secrets.credentials).toBe(secrets.credentials);
 		expect(secrets.desk).toBe(secrets.desk);
-		// The register is heard once, by whoever first asked for the logins.
 		expect(heard).toHaveBeenCalledTimes(1);
 	});
 

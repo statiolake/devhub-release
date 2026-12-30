@@ -1,22 +1,7 @@
 /**
  * macOS's privacy refusals of DevHub's own file accesses, said in the
- * notification center (`docs/mac-privacy.md`).
- *
- * Every file access of DevHub's on the person's behalf that can reach a
- * guarded place (the Editor, the file tree, a drop's copy, the workspace
- * picker's walk, the built-in browser's local file) hands its failure here
- * with what it was doing (`saw`), whatever else it does with it: the
- * operation still says its own failure where it says it, and this adds the
- * cause. Which failure is a refusal is decided in one place
- * (`model/macPrivacy.ts`); this keeps one notice per place for as long as
- * it is refused (its key: a refusal said again updates it in place), with
- * the button that opens the pane in System Settings, and closes it once
- * DevHub can read the place again: looked at when DevHub comes back to the
- * front (`recheck`), which is where the person comes from after turning
- * the switch on.
- *
- * Before the app can draw a notice, what was seen is held and said the
- * moment it can (`attach`).
+ * notification center (`docs/mac-privacy.md`). Before the app can draw a
+ * notice, what was seen is held and said the moment it can (`attach`).
  */
 
 import { readdir } from "node:fs/promises";
@@ -34,7 +19,6 @@ import { type PrivacyPane } from "../../model/privacyPanes.js";
 import { failureText } from "../../model/failure.js";
 import type { NoticeBoard } from "./noticeBoard.js";
 
-/** Whether listing `place` is refused with EPERM now: the look both ways. */
 async function refused(place: string): Promise<boolean> {
 	try {
 		await readdir(place);
@@ -44,9 +28,7 @@ async function refused(place: string): Promise<boolean> {
 	}
 }
 
-/** What the notices need of the app: the board, and the pane's command. */
 export interface PrivacyBoard extends Pick<NoticeBoard, "report" | "resolve"> {
-	/** Run the command that opens `pane` in System Settings. */
 	openPane(pane: PrivacyPane): void;
 }
 
@@ -70,17 +52,14 @@ export class PrivacyRefusals {
 		} = { platform: process.platform, home: homedir },
 	) {}
 
-	/** Say every refusal from now on on `board` (and those before, at once). */
 	attach(board: PrivacyBoard): void {
 		this.#board = board;
 		for (const one of this.#early.splice(0)) this.#say(one);
 	}
 
 	/**
-	 * A failure of `feature`'s file access (at `path`, when the failure
-	 * names no path of its own): said when it is a privacy refusal, and
-	 * nothing otherwise. Only for accesses on this Mac: a Workspace's files
-	 * on another machine are that machine's.
+	 * `path`, when the failure names no path of its own. Only for accesses on this
+	 * Mac: a Workspace's files on another machine are that machine's.
 	 */
 	saw(feature: PrivacyFeature, failure: unknown, path?: string): void {
 		const refusal = privacyRefusal(failure, {
@@ -98,10 +77,8 @@ export class PrivacyRefusals {
 	}
 
 	/**
-	 * Said only once the place itself is seen refused: a place DevHub can
-	 * list is allowed, and the EPERM had another cause (a locked file),
-	 * which the operation's own failure says. The same look as `recheck`'s,
-	 * so a notice it would close is never raised.
+	 * Said only once the place itself is seen refused (`docs/mac-privacy.md`).
+	 * The same look as `recheck`'s, so a notice it would close is never raised.
 	 */
 	async #confirm(seen: Seen): Promise<void> {
 		if (!this.#standing.has(privacyNoticeKey(seen.refusal))) {
@@ -111,17 +88,12 @@ export class PrivacyRefusals {
 		else this.#say(seen);
 	}
 
-	/**
-	 * Look again at each place refused: one DevHub can list now is allowed,
-	 * and its notice closes (and one gone, a volume unplugged, is no
-	 * refusal any more). One still refused stays as it is.
-	 */
+	/** A place that is gone (a volume unplugged) is no refusal any more. */
 	async recheck(): Promise<void> {
 		if (this.#checking || this.#standing.size === 0) return;
 		this.#checking = true;
 		try {
 			for (const [key, refusal] of [...this.#standing]) {
-				// Still refused: the notice already says so.
 				if (await refused(refusal.place)) continue;
 				this.#standing.delete(key);
 				this.#board?.resolve(key);
@@ -143,8 +115,8 @@ export class PrivacyRefusals {
 			actions: [
 				{
 					label: OPEN_PRIVACY_SETTINGS_LABEL,
-					// A fact: pressing it closes nothing, the notice stands
-					// until the place can be read (`recheck`).
+					// Pressing it closes nothing: the notice stands until the place can be
+					// read.
 					run: () => {
 						board.openPane(refusal.pane);
 					},
@@ -154,5 +126,4 @@ export class PrivacyRefusals {
 	}
 }
 
-/** The one: every file access of DevHub's hands its failures to it. */
 export const privacyRefusals = new PrivacyRefusals();

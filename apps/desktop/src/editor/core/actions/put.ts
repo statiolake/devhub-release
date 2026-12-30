@@ -1,31 +1,10 @@
 /**
- * Put (`:help put`): `p P gp gP ]p [p ]P [P`. The register's value is spread
- * over the cursors (`ctx.registers.forPut`: one value each when the counts
- * match, otherwise the whole register at every cursor), and every cursor puts
- * its own, as one batch.
+ * Put (`:help put`, `:help blockwise-register`). The value is spread over the
+ * cursors (`Registers.forPut`), and all they put is one batch.
  *
- * - `p` / `P`: after / before the cursor (characterwise) or below / above
- *   its line (linewise). The cursor ends on the last character of a one-line
- *   characterwise text, at the start of a longer one, and on the first
- *   non-blank of the first new line of a linewise text.
- * - `gp` / `gP`: the same, with the cursor just after the new text (a
- *   linewise one: the line after it, or the last line when it ends the
- *   buffer).
- * - `]p` puts below like `p`, `[p` `]P` `[P` above like `P`, each with a
- *   linewise text moved to the indent of the cursor's line (the first line
- *   gets that indent, the others keep their distance from it). A
- *   characterwise text is put as by `p` / `P`.
- *
- * A count puts the text that many times.
- *
- * A block value (`:help blockwise-register`) goes in a column: from the
- * cursor's screen column (after its cell for `p`, at it for `P`), each of
- * its lines on the line below the last, new lines added at the end of the
- * buffer. A line that is too short is padded with spaces up to the column;
- * a tab the column falls in is turned to spaces. Every piece is padded to the
- * block's width where text follows it, and a count repeats the block along
- * the line. The cursor ends at the top left of the new text (`gp` `gP`: just
- * after its last line).
+ * A block's line that is too short is padded with spaces up to the column, and
+ * a tab the column falls in is turned to spaces; a piece is padded to the
+ * block's width only where text follows it.
  */
 
 import { lineWithin } from "../buffer";
@@ -33,6 +12,7 @@ import { compareRangesUsingEnds, overlapIn } from "../cursors";
 import { rangeInLine } from "../../../model/rangeInLine";
 import { vimError } from "../../../model/vimErrors";
 import type { ChangeContext, EditRef, Pos, RegisterValue } from "../context";
+import { toLineOf } from "../change";
 import { shownAsOne } from "../closedFold";
 import { expandtab, tabstop } from "../options/indent";
 import { defineAction } from "../registry";
@@ -40,42 +20,40 @@ import {
   cellsAt,
   cellsOf,
   colOfVcol,
-  nextGrapheme,
-  previousGrapheme,
   vcolOf,
-  indentOf,
   blanksTo,
+  columnPast,
+  indentCells,
+  withoutIndent,
 } from "../text";
-import { firstNonBlankOf, insertLines } from "../targets";
+import { insertLines, beforeGrapheme } from "../targets";
 import { indentOfCells } from "../textFormat";
 import { rangeEnd, rangeStart, type Range } from "../types";
 
 interface PutKind {
-  /** Above the line / before the cursor. */
   readonly before: boolean;
-  /** `gp` `gP`: the cursor goes after the new text. */
+  /** `gp` `gP`. */
   readonly cursorEnd?: boolean;
-  /** `]p` `[p` ...: a linewise text takes the indent of the cursor's line. */
+  /** `]p` `[p` `[P` `]P`. */
   readonly fixIndent?: boolean;
 }
 
-/** `lines` moved so the first one has the indent of `reference`. */
+/**
+ * The first line gets the indent of `reference`; the others keep their distance
+ * from it.
+ */
 function reindent(
   ctx: ChangeContext,
   lines: readonly string[],
   reference: string,
 ): string[] {
   const size = ctx.option(tabstop);
-  const width = (line: string) => {
-    const indent = indentOf(line);
-    return cellsOf(indent, size);
-  };
-  const delta = width(reference) - width(lines[0]);
+  const delta = indentCells(reference, size) - indentCells(lines[0], size);
   return lines.map((line) => {
     if (line === "") return line;
-    const target = Math.max(0, width(line) + delta);
+    const target = Math.max(0, indentCells(line, size) + delta);
     const indent = indentOfCells(target, size, ctx.option(expandtab));
-    return indent + line.slice(indentOf(line).length);
+    return indent + withoutIndent(line);
   });
 }
 
@@ -94,21 +72,26 @@ export function putLines(
   const reference = ctx.buffer.getLineContent(lineNumber);
   const put = kind.fixIndent ? reindent(ctx, lines, reference) : lines;
   const all = Array.from({ length: count }, () => put).flat();
-  const above = kind.before ? lineNumber : lineNumber + 1;
-  // Below the last line, the text begins with that line's end.
-  const lead = above > ctx.buffer.getLineCount() ? 1 : 0;
-  const edit = insertLines(ctx, above, all);
-  ctx.placeCursor(cursor, (after) => {
-    const first = after.rangeOf(edit).startLineNumber + lead;
-    if (kind.cursorEnd) {
-      return {
-        lineNumber: lineWithin(after.buffer, first + all.length),
-        column: 1,
-      };
-    }
-    return firstNonBlankOf(after.buffer, first);
-  });
+  const edit = insertLines(ctx, kind.before ? lineNumber : lineNumber + 1, all);
+  ctx.placeCursor(
+    cursor,
+    kind.cursorEnd
+      ? (after) => ({
+          lineNumber: lineWithin(after.buffer, after.linesOf(edit).end + 1),
+          column: 1,
+        })
+      : toLineOf(edit),
+  );
 }
+
+const putColumn = (
+  ctx: Pick<ChangeContext, "buffer">,
+  at: Pos,
+  { before }: PutKind,
+): number =>
+  before
+    ? at.column
+    : columnPast(ctx.buffer.getLineContent(at.lineNumber), at.column);
 
 function putChars(
   ctx: ChangeContext,
@@ -119,20 +102,16 @@ function putChars(
   kind: PutKind,
 ): void {
   const { lineNumber } = at;
-  const line = ctx.buffer.getLineContent(lineNumber);
-  const column =
-    kind.before || line === ""
-      ? at.column
-      : nextGrapheme(line, at.column - 1) + 1;
-  const text = lines.join("\n").repeat(count);
+  const column = putColumn(ctx, at, kind);
+  const text = charsPut(lines, count);
   const edit = ctx.edit(rangeInLine(lineNumber, column, column), text);
   placeAtPut(ctx, cursor, edit, lines, text, kind.cursorEnd);
 }
 
-/**
- * The cursor after a characterwise put (`edit`, its `text`): on the last
- * character, at the start of several lines, or past the text (`end`).
- */
+/** Each time goes on on the last line of the one before. */
+export const charsPut = (lines: readonly string[], count: number): string =>
+  lines.join("\n").repeat(count);
+
 export function placeAtPut(
   ctx: ChangeContext,
   cursor: number,
@@ -145,15 +124,10 @@ export function placeAtPut(
     const range = after.rangeOf(edit);
     if (end) return rangeEnd(range);
     if (text === "" || lines.length > 1) return rangeStart(range);
-    const last = after.buffer.getLineContent(range.endLineNumber);
-    return {
-      lineNumber: range.endLineNumber,
-      column: previousGrapheme(last, range.endColumn - 1) + 1,
-    };
+    return beforeGrapheme(after.buffer, rangeEnd(range));
   });
 }
 
-/** One row of a block put: its edit, and what the edit's text has around the piece. */
 interface BlockRow {
   readonly edit: EditRef;
   /** Characters of the edit's text before the piece (padding, a split tab's spaces). */
@@ -183,13 +157,11 @@ export function putBlock(
 ): void {
   const size = ctx.option(tabstop);
   const width = Math.max(...rows.map((row) => cellsOf(row, size)));
-  const here = ctx.buffer.getLineContent(at.lineNumber);
-  let column = 0;
-  if (here !== "") {
-    column = kind.before
-      ? vcolOf(here, at.column - 1, size)
-      : vcolOf(here, nextGrapheme(here, at.column - 1), size);
-  }
+  const column = vcolOf(
+    ctx.buffer.getLineContent(at.lineNumber),
+    putColumn(ctx, at, kind) - 1,
+    size,
+  );
   const piece = (row: string, follows: boolean): string => {
     const padded = row + blanksTo(width, row, size);
     return padded.repeat(count - 1) + (follows ? padded : row);
@@ -286,7 +258,6 @@ export function putBlock(
   });
 }
 
-/** What the command's register holds, to put; undefined once it is said that it holds nothing. */
 export function valueToPut(
   ctx: ChangeContext,
   register = ctx.register,

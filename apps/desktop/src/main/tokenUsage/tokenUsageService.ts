@@ -1,26 +1,10 @@
 /**
  * Keeps every request to a model that was used (`usageStore.ts`), and answers
- * reports from it (`model/tokenReport.ts`).
+ * reports from it (`model/tokenReport.ts`): `docs/token-manager.md`, "Where the
+ * numbers come from".
  *
- * **Two sayings of a request.** An Agent's own CLI is heard as it answers
- * (`heard`), on any machine: its request is counted at once. The transcripts
- * are read too, and complete it: a CLI run outside DevHub is in them alone, and
- * so is what a subagent's answer came to in the end, which the live output of
- * its CLI may give as of when it began.
- *
- * Main keeps no timer for the transcripts: a reading is asked for — by the
- * Token Manager while it is visible, by `devhub --tell usage --by …`, by a sum
- * of the API's spend — and one reading at a time is made, a second ask waiting
- * on the one under way. A reading lists each CLI folder's transcripts and
- * reads each file only from where it was last read, at most `CHUNK_BYTES` of
- * it, so a first reading of months of transcripts catches up over a few
- * readings rather than holding one up (the source says it is `catchingUp`).
- *
- * **SSH hosts are read less often**: through the host's `Runtime`, at most
- * every `REMOTE_EVERY_MS`; this Mac's folders at every reading.
- *
- * **Who ran a session** is kept with it: what DevHub saw an Agent run, so a
- * session's tokens stay the Agent's after it is closed and after a restart.
+ * One reading of the transcripts at a time is made, a second ask waiting on the
+ * one under way.
  */
 
 import { WaitingWrites } from "../storage/waitingWrites.js";
@@ -75,16 +59,16 @@ import type { Billed } from "./importEarlier.js";
 import type { OwnedSession, UsageStore } from "./usageStore.js";
 import { DAY_MS } from "../../model/clock.js";
 
-/** How much of one file one reading reads. */
+/** Of one file, in one reading. */
 export const CHUNK_BYTES = 4 * 1024 * 1024;
-/** How much one reading reads of one source, at most. */
+/** Of one source, in one reading. */
 const SOURCE_BUDGET_BYTES = {
 	local: 96 * 1024 * 1024,
 	remote: 16 * 1024 * 1024,
 };
-/** An SSH host's folders are read again no sooner than this. */
+/** For an SSH host's folders. */
 export const REMOTE_EVERY_MS = 60_000;
-/** How long after its last line a transcript is looked at still: 35 days. */
+/** Since its last line. */
 export const TRANSCRIPTS_BACK_MS = 35 * DAY_MS;
 
 export interface TokenSource {
@@ -92,46 +76,39 @@ export interface TokenSource {
 	readonly machine: TranscriptMachine;
 }
 
-/** A CLI of this machine whose folder could not be told, so that nothing of it is read. */
+/** Its folder could not be told, so nothing of it is read. */
 export interface LostSource {
 	readonly cli: TokenCli;
 	readonly lost: string;
 }
 
-/** What a report needs of the app besides the requests. */
 export interface TokenReportContext
 	extends Pick<TokenReportInput, "tasks" | "workspaces">,
 		Partial<Pick<TokenReportInput, "ownerOf">>,
 		Pick<TokenReport, "extraUsage"> {
 	readonly resets: PlanResets;
-	/** This month on the API, where it is used: the report carries `api`. */
+	/** Only where the API is used. */
 	readonly api?: {
-		/** The month's credit as last read (`apiSpend.ts`). */
 		readonly credit: ApiCredit;
 	};
 }
 
 export interface TokenUsageDeps {
-	/** Every folder to read, now. */
 	sources(): Promise<readonly (TokenSource | LostSource)[]>;
 	readonly store: UsageStore;
-	/** Where the store is, as the person is told of one that cannot be written. */
+	/** As the person is told of a store that cannot be written. */
 	readonly path: string;
-	/** Take in what an earlier DevHub kept, before the first reading. */
 	earlier(store: UsageStore): Promise<void>;
-	/** Which requests of a transcript the API key paid for. */
 	readonly billed: Billed;
 	now(): number;
 }
 
-/** What an Agent's CLI was heard to use. */
 export interface HeardUse extends Pick<OwnedSession, "cli" | "owner"> {
 	readonly request: LiveRequest;
-	/** The API key paid for it. */
 	readonly api: boolean;
 }
 
-/** What `path`, under `cli`'s root, is the transcript of; undefined: not one. */
+/** Undefined: `path` is no transcript. */
 export function transcriptOfFile(
 	cli: TokenCli,
 	root: string,
@@ -142,7 +119,6 @@ export function transcriptOfFile(
 	return session === undefined ? undefined : { session };
 }
 
-/** One folder of one CLI on one machine. */
 export const sourceKey = (root: TranscriptRoot) =>
 	`${root.machine}\u0000${root.cli}\u0000${root.root}`;
 /** Why what Claude used on the machine of `sources` is not all read. */
@@ -159,10 +135,10 @@ function unreadOf(
 	return reading ? { kind: "reading" } : undefined;
 }
 
-/** When the other machines' transcripts are read: once it is time again, or at once. */
+/** Once it is time again, or at once. */
 export type RemoteRead = "due" | "now";
 
-/** A piece of a transcript that was read, and where the reading of its file stood before it. */
+/** With where the reading of its file stood before it. */
 interface TranscriptPart {
 	readonly root: TranscriptRoot;
 	readonly file: ListedFile;
@@ -172,6 +148,12 @@ interface TranscriptPart {
 	readonly state: TranscriptState;
 }
 
+const nextLength = ({
+	file,
+	start,
+}: Pick<TranscriptPart, "file" | "start">): number =>
+	Math.min(CHUNK_BYTES, file.bytes - start);
+
 export class TokenUsageService {
 	readonly #status = new Map<string, TokenSourceState>();
 	readonly #remoteAt = new Map<string, number>();
@@ -179,9 +161,12 @@ export class TokenUsageService {
 	readonly #labelsAsked = new Set<string>();
 	#earlier: Promise<void> | undefined;
 	#reading: Promise<void> | undefined;
-	/** Heard, and in the store or waiting to be. */
+	/** In the store or waiting to be. */
 	readonly #heard: WaitingWrites<HeardUse>;
-	/** Why this machine's Claude transcripts are not all read; the first reading is one to come. */
+	/**
+	 * Why this machine's Claude transcripts are not all read; the first reading is
+	 * one to come.
+	 */
 	#unread: SpendUnread | undefined = { kind: "reading" };
 
 	constructor(private readonly deps: TokenUsageDeps) {
@@ -203,20 +188,20 @@ export class TokenUsageService {
 		});
 	}
 
-	/** Every request kept, the oldest first. */
+	/** The oldest first. */
 	records(): readonly UsageRecord[] {
 		return [...this.deps.store.requests(0, Number.MAX_SAFE_INTEGER)];
 	}
 
 	/**
-	 * Requests an Agent's CLI just answered: kept at once. What cannot be
-	 * written waits in memory and is tried again (`unwrittenFiles.ts`).
+	 * What cannot be written waits in memory and is tried again
+	 * (`unwrittenFiles.ts`).
 	 */
 	heard(uses: readonly HeardUse[]): void {
 		this.#heard.add(uses);
 	}
 
-	/** What DevHub sees each Agent run now: kept as the session's owner. */
+	/** Kept as the session's owner. */
 	observe(running: readonly Omit<OwnedSession, "machine">[]): void {
 		this.deps.store.owned(
 			running.map(({ cli, session, owner }) => ({
@@ -233,13 +218,10 @@ export class TokenUsageService {
 	}
 
 	/**
-	 * What DevHub's API key paid for between `from` and `to`, at list price
-	 * (`tokenPrices.ts`): DevHub's own use, nothing else.
-	 *
-	 * Summed from what is kept so far, at once; who asks has the transcripts
-	 * read on (`refresh`, `apiSpend.ts`). A sum that is not whole says so
-	 * (`unread`): this machine's first reading is not over, one failed, or the
-	 * store could not be read.
+	 * At list price, summed from what is kept so far, at once; who asks has the
+	 * transcripts read on (`refresh`). A sum that is not whole says so (`unread`):
+	 * this machine's first reading is not over, one failed, or the store could not
+	 * be read.
 	 */
 	apiBilledCost(
 		from: number,
@@ -266,14 +248,16 @@ export class TokenUsageService {
 		}
 	}
 
-	/** Over once the spend's transcripts have been read to their end, or could not be. */
+	/**
+	 * Over once the spend's transcripts have been read to their end, or could not
+	 * be.
+	 */
 	async spendRead(): Promise<void> {
 		if (this.#unread === undefined) return;
 		do await this.refresh();
 		while (this.#unread?.kind === "reading");
 	}
 
-	/** One reading: this Mac's folders, and the hosts' when they are due. */
 	refresh(options: { readonly remote?: RemoteRead } = {}): Promise<void> {
 		if (this.#reading) return this.#reading;
 		const reading = this.#read(options.remote ?? "due").finally(() => {
@@ -307,7 +291,6 @@ export class TokenUsageService {
 						...(catchingUp ? { catchingUp: true } : {}),
 					});
 				} catch (error: unknown) {
-					// Said with the source; the next reading tries again.
 					this.#status.set(key, {
 						...source.root,
 						files: this.#filesOf(source.root),
@@ -319,7 +302,6 @@ export class TokenUsageService {
 				}
 			}),
 		);
-		// Sources no longer asked about are not said.
 		const asked = new Set(sources.map((source) => sourceKey(source.root)));
 		for (const key of this.#status.keys())
 			if (!asked.has(key)) this.#status.delete(key);
@@ -336,7 +318,6 @@ export class TokenUsageService {
 		return this.deps.store.filesUnder(machine, cli, root);
 	}
 
-	/** Whether some of its files are left to read. */
 	async #readSource(source: TokenSource): Promise<boolean> {
 		const { root } = source;
 		const days = Math.ceil(TRANSCRIPTS_BACK_MS / DAY_MS) + 1;
@@ -348,7 +329,6 @@ export class TokenUsageService {
 			const of = transcriptOfFile(root.cli, root.root, file.path);
 			if (of === undefined) continue;
 			const known = store.file(root.machine, file.path);
-			// One shorter than it was read was rewritten: read from its start.
 			const from =
 				known === undefined || file.bytes < known.readTo ? undefined : known;
 			const start = from?.readTo ?? 0;
@@ -364,7 +344,7 @@ export class TokenUsageService {
 		let left = false;
 		const batches: (typeof wanted)[] = [[]];
 		for (const one of wanted) {
-			const length = Math.min(CHUNK_BYTES, one.file.bytes - one.start);
+			const length = nextLength(one);
 			if (spent + length > budget) {
 				left = true;
 				break;
@@ -372,10 +352,7 @@ export class TokenUsageService {
 			if (one.start + length < one.file.bytes) left = true;
 			spent += length;
 			const batch = batches[batches.length - 1]!;
-			const size = batch.reduce(
-				(sum, b) => sum + Math.min(CHUNK_BYTES, b.file.bytes - b.start),
-				0,
-			);
+			const size = batch.reduce((sum, b) => sum + nextLength(b), 0);
 			if (size + length > READ_BUDGET_BYTES) batches.push([one]);
 			else batch.push(one);
 		}
@@ -385,7 +362,7 @@ export class TokenUsageService {
 			const requests: ReadRequest[] = batch.map((one) => ({
 				path: one.file.path,
 				offset: one.start,
-				length: Math.min(CHUNK_BYTES, one.file.bytes - one.start),
+				length: nextLength(one),
 			}));
 			const labels = new Map<string, string>();
 			for (const one of batch) {
@@ -474,7 +451,6 @@ export class TokenUsageService {
 		return [...this.#status.values()];
 	}
 
-	/** A report, from what is kept so far. */
 	report(query: TokenQuery, context: TokenReportContext): TokenReport {
 		const now = this.deps.now();
 		const ownerOf: OwnerOfSession = (key) =>

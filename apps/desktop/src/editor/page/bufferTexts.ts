@@ -1,7 +1,6 @@
 /**
  * The buffers' text models (`docs/editor.md` "Files on the Workspace's
- * machine", "Large files"): one per loaded buffer, made empty for a file and
- * made again from its text once it is read, and what changes one from
+ * machine", "Large files"): one per loaded buffer, and what changes one from
  * outside the engines, every window's cursors on it carried through.
  *
  * Only an engine's call, or what is run by `changing`, changes a model; a
@@ -16,23 +15,21 @@ import { clampPos } from "../core/cursors";
 import type { OptionStore } from "../core/optionStore";
 import { cursorsThrough, outsideEdit, reload } from "../core/reload";
 import type { CursorPlaces, TextEdit } from "../core/types";
-import { bufferOf, type BufferEntry, type WindowId } from "../session/model";
+import { bufferOf, type BufferEntry } from "../session/model";
+import type { PageId } from "../../model/ids";
 import type { Mounted } from "./editorWindows";
 import { loadingFile } from "./files";
 import { Loaded } from "./loaded";
 import type { EditorController } from "./controller";
 import type { EditorPersistence } from "./editorPersistence";
 
-/** What the texts need of the controller (`EditorController.textsTarget`). */
 export interface BufferTextsTarget
   extends Pick<EditorController, "session" | "run"> {
   readonly options: OptionStore;
-  readonly mounted: ReadonlyMap<WindowId, Mounted>;
-  /** A text kept for buffer `number` is still to come back over its file's (`EditorPersistence.keeps`). */
+  readonly mounted: ReadonlyMap<PageId, Mounted>;
   readonly keeps: EditorPersistence["keeps"];
 }
 
-/** The language of a file, by its name; plain text without one. */
 function languageFor(entry: BufferEntry): string {
   return entry.list?.language ?? languageForPath(entry.file?.path);
 }
@@ -43,25 +40,21 @@ export class BufferTexts {
   /** Models no buffer has any more, until the engines have let go of them (`disposeLeft`). */
   private readonly left: monaco.editor.ITextModel[] = [];
   private inside = 0;
-  /** Changes to a model made outside an engine call: none may happen. */
   outsideChanges = 0;
   /** An IME composition is under way: Monaco types it into the model itself. */
   composing = false;
 
   constructor(private readonly editor: BufferTextsTarget) {
-    // `editor.language`: the text model's language, `:set editor.language` its `setModelLanguage`.
     editor.options.bind(
       "editor.language",
       filetypeBinding((buffer) => this.loaded.get(buffer.id)?.model),
     );
   }
 
-  /** The loaded buffers. */
   get models(): ReadonlyMap<BufferId, Loaded> {
     return this.loaded;
   }
 
-  /** Run `f`, which may change a model: an engine's call, or what changes one from outside them. */
   changing<T>(f: () => T): T {
     this.inside += 1;
     try {
@@ -90,7 +83,6 @@ export class BufferTexts {
     return loaded;
   }
 
-  /** Buffer `number` has no text any more; its model goes at `disposeLeft`. */
   unload(number: BufferId): void {
     const old = this.loaded.get(number);
     if (old === undefined) return;
@@ -98,15 +90,12 @@ export class BufferTexts {
     this.loaded.delete(number);
   }
 
-  /** The models left go: no engine on the call stack uses them now. */
+  /** To be called when no engine on the call stack uses them. */
   disposeLeft(): void {
     for (const model of this.left.splice(0)) model.dispose();
   }
 
-  /**
-   * A text model for buffer `number`: its language (`language`, else the
-   * file name's), the startup options, the count of outside changes.
-   */
+  /** `language`: undefined, the file name's. */
   private newModel(
     number: BufferId,
     text: string,
@@ -116,8 +105,6 @@ export class BufferTexts {
     const model = monaco.editor.createModel(text, language);
     const buffer = new MonacoBuffer(number, model);
     this.editor.options.attach(buffer);
-    // A new language (`:set editor.language`, a rename): the values looked
-    // up by it, in the model's own indent options too.
     model.onDidChangeLanguage(() => {
       this.editor.options.attach(buffer);
     });
@@ -132,13 +119,10 @@ export class BufferTexts {
 
   /**
    * A file buffer's text, as it is read: a new model made from it, not
-   * `setValue` on the empty one, since Monaco decides a model's large-file
-   * mode (no tokens, no wrapping, no folding: `isTooLargeForTokenization`)
-   * only when it makes it. The new model keeps the old one's indent options
-   * (a file's indentation is not detected: `:set` decides it) and its
-   * language (a `:set editor.language` holds over a reload), and its undo
-   * starts at this text. The windows on it start again (`gen`), and the old
-   * model goes once they have let go of it.
+   * `setValue` on the empty one (`docs/editor.md` "Large files"). The new model
+   * keeps the old one's indent options (a file's indentation is not detected:
+   * `:set` decides it) and its language (a `:set editor.language` holds over a
+   * reload), and its undo starts at this text.
    */
   retext(loaded: Loaded, text: string): void {
     const old = loaded.model;
@@ -162,7 +146,6 @@ export class BufferTexts {
     this.left.push(old);
   }
 
-  /** The windows whose engines are on `loaded`'s text. */
   private windowsOn(loaded: Loaded): Mounted[] {
     return [...this.editor.mounted.values()].filter(
       (m) => m.model === loaded.model && m.gen === loaded.gen,
@@ -170,8 +153,8 @@ export class BufferTexts {
   }
 
   /**
-   * Change `loaded`'s text by `change`, given the text and the cursors an
-   * undo of it goes back to; each window's cursors on it, before the change.
+   * Changes `loaded`'s text by `change`, given the text and the cursors an undo
+   * of it goes back to; returns each window's cursors on it, before the change.
    */
   private changeText(
     loaded: Loaded,
@@ -196,8 +179,8 @@ export class BufferTexts {
   }
 
   /**
-   * Make `loaded`'s text `text` as one undo step of the least line edits
-   * (`core/reload.ts`): the edits, and each window's cursors before them.
+   * Makes `loaded`'s text `text` as one undo step (`core/reload.ts`): the
+   * edits, and each window's cursors before them.
    */
   become(
     loaded: Loaded,
@@ -214,8 +197,8 @@ export class BufferTexts {
   }
 
   /**
-   * A language server's edits to a buffer (`EditTarget.edit`): one undo
-   * step (`outsideEdit`), every window's cursors on it carried through.
+   * `batches` to `buffer` (`outsideEdit`), every window's cursors on it carried
+   * through.
    */
   edit(buffer: BufferId, batches: readonly (readonly TextEdit[])[]): void {
     const loaded = this.loaded.get(buffer);
@@ -263,9 +246,8 @@ export class BufferTexts {
 
   /**
    * Text added at the end of a list buffer in the session
-   * (`listBuffer.append`): into its model with no undo step and not
-   * modified; when it follows, each window whose cursor was on the last
-   * line goes to the new last line.
+   * (`listBuffer.append`): into its model with no undo step and not modified.
+   * What follows the end: `docs/extensions.md`, "The Editor API".
    */
   appendToList(buffer: BufferId, text: string, follow: boolean): void {
     const loaded = this.loaded.get(buffer);

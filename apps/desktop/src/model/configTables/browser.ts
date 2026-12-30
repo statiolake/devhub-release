@@ -4,10 +4,11 @@ import { type ConfigTable, setting } from "./declare.js";
 
 /**
  * `[browser]`: what every Agent may do with its Workspace's built-in browser
- * until the person checks or unchecks a grant of its own (nothing by default),
- * and when a tab no one uses is put to sleep.
+ * until the person checks or unchecks a grant of its own, and when a tab no one
+ * uses is put to sleep.
  */
 export const BROWSER = {
+  kind: "table",
   name: "browser",
   keys: {
     agent_access: agentAccess(BROWSER_GRANTS, {
@@ -15,7 +16,7 @@ export const BROWSER = {
       of: "エージェントが内蔵ブラウザでしてよいことの既定",
       commands: "コマンド browser_access_*",
       besides:
-        '"fill_logins" のログイン情報は [credentials] sources のもの（docs/secrets.md）。"full_session" か "private" がなければ、エージェントはブラウザを使えない。マスター自身はいつでもどのコンテナも開ける。',
+        '"fill_logins" のログイン情報は [credentials] sources のもの（docs/secrets.md）。"full_session" か "private" がなければ、エージェントはブラウザを使えない。',
       example: ["private"],
     }),
     sleep_minutes: setting(
@@ -34,6 +35,7 @@ export const BROWSER = {
       },
     ),
     mode: {
+      kind: "moved",
       moved:
         '`[browser] agent_access` に、エージェントに許可することの名前の並びで書きます: `"full"` は `["full_session", "private"]`、`"secret"` は `["private"]` です。`"off"` は既定と同じなので、何も書く必要はありません。',
     },

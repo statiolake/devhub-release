@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 
-/** What Tab goes to in a part of a page. */
-
 import { expect, it } from "vitest";
 import { tabStops } from "./tabStops";
 

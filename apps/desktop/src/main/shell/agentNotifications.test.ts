@@ -1,3 +1,9 @@
+import {
+	anAgentId,
+	aWorkspaceId,
+	aTabId,
+	aSplitId,
+} from "../../model/ids.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	AgentNotifier,
@@ -8,7 +14,7 @@ import {
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
 import { ownSessionMeta } from "../../model/ownSessions.js";
 import type { AppModel } from "../../model/appModel.js";
-import { type AgentId, agentId, workspaceId } from "../../model/ids.js";
+import { type AgentId } from "../../model/ids.js";
 import {
 	type AgentRoundReading,
 	NO_INJECTION,
@@ -24,16 +30,15 @@ import { WAIT_CHECK_MS } from "../../model/waitVerdict.js";
 import { CUT_SENTENCE } from "../../model/stoppedAgent.js";
 
 const FOLDER = "/src/repo";
-const W1 = workspaceId("550e8400-e29b-41d4-a716-4466554400d0");
-const A1 = agentId("550e8400-e29b-41d4-a716-4466554400e0");
-const A2 = agentId("550e8400-e29b-41d4-a716-4466554400e1");
+const W1 = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400d0");
+const A1 = anAgentId("550e8400-e29b-41d4-a716-4466554400e0");
+const A2 = anAgentId("550e8400-e29b-41d4-a716-4466554400e1");
 let model: AppModel;
 let maintenance = false;
 let cut = false;
 let direct = false;
 const sent: AgentNotification[] = [];
 
-/** One Agent of the person's own, the window behind another app. */
 function theModel(): AppModel {
 	const made = scratchModel();
 	made.addWorkspace(localWorkspace(FOLDER, W1));
@@ -51,13 +56,12 @@ function make(): AgentNotifier {
 	});
 }
 
-/** A round read the Agent: `status`, and what stands of `maintenance` and `cut`. */
 function reads(status: AgentStatus, id: AgentId = A1): void {
 	const reading: AgentRoundReading = {
 		activity: " did\n it ",
 		injection: NO_INJECTION,
 		...(maintenance
-			? { standing: { at: "turn" as const, turnFor: "upkeep" as const } }
+			? { standing: { kind: "turn" as const, turnFor: "upkeep" as const } }
 			: {}),
 		...(cut
 			? {
@@ -116,7 +120,6 @@ describe("agent notifications", () => {
 		maintenance = false;
 		go(n, "idle");
 		expect(sent).toHaveLength(0);
-		// A real turn after it still does.
 		go(n, "working");
 		go(n, "idle");
 		expect(sent.map((one) => one.kind)).toEqual(["finished"]);
@@ -255,22 +258,28 @@ describe("agent notifications", () => {
 
 	it("is quiet of an agent on screen beside the one with the keys, which is not unread either", () => {
 		addRunningAgent(model, W1, A2, claude, "none");
-		const [one, two] = allPanes(model.terminalLayout(W1)!);
-		model.setTerminalLayout(W1, {
-			active: 0,
-			tabs: [
-				{
-					focused: two!.id,
-					root: {
-						kind: "split",
-						axis: "row",
-						children: [
-							{ node: one!, weight: 1 },
-							{ node: two!, weight: 1 },
-						],
+		const pages = model.pages(W1);
+		const [one, two] = allPanes(pages.layout);
+		model.setPages(W1, {
+			...pages,
+			layout: {
+				activeId: aTabId("both"),
+				tabs: [
+					{
+						id: aTabId("both"),
+						focusedId: two!.id,
+						root: {
+							kind: "split",
+							id: aSplitId("beside"),
+							axis: "row",
+							children: [
+								{ node: one!, weight: 1 },
+								{ node: two!, weight: 1 },
+							],
+						},
 					},
-				},
-			],
+				],
+			},
 		});
 		model.selectContext({ kind: "agent", agentId: A2 });
 		model.setWindowFocused(true);

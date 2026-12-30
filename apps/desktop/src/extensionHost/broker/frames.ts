@@ -1,24 +1,4 @@
-/**
- * The broker's served directories (`docs/extensions.md`, "Web
- * frames"). `frames.serve(dir)` from a `machine` or `toolchain` part
- * is a call that holds a subscription: the broker answers the source a
- * `frame` node names (`{ served, path: "index.html" }`) and asks that
- * subscription for each file a frame of the extension's page wants
- * (`frames.read`), so the bytes come from the part's own process, under its
- * own permissions, over the port mesh.
- *
- * - **The id** is the broker's, the same for one extension, role,
- *   Workspace and directory every time: a part started again (a crash, the
- *   Workspace active again) serves it again under the id its
- *   page's tree already names.
- * - **Who may read** a served id: a page of the same extension, in the
- *   Workspace whose part served it. Nothing else names it.
- * - **A part that is not running** is said, never waited on: stopped while
- *   its Workspace is inactive, or not running at all.
- * - A `ui` part serves nothing: it has no files (a frame of its own uses
- *   the extension's `page/`, `{ page }`).
- */
-
+import type { ExtensionKey } from "../../model/page.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import type { PlacedPart } from "../../ipc/extensionBroker.js";
 import { refused, partOf } from "../../ipc/extensionHost.js";
@@ -28,9 +8,7 @@ import type { Caller } from "../../ipc/extensionAccess.js";
 import type { MemberServices } from "./subscriptions.js";
 import { placedPartKey, placedPartOf } from "./placedPart.js";
 
-/** What the served directories need of the broker. */
 export interface FramesBroker extends Pick<MemberServices, "serve" | "ask"> {
-  /** Whether `workspace` is inactive and its parts stopped. */
   suspended(workspace: WorkspaceId): boolean;
 }
 
@@ -88,9 +66,8 @@ export class BrokerFrames {
     return { served: id, path: "index.html" };
   }
 
-  /** A file of served directory `id` for a page of `repository` in `workspace`: base64. */
   async read(
-    repository: string,
+    repository: ExtensionKey,
     workspace: WorkspaceId,
     id: string,
     path: string,

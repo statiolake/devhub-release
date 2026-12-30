@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
-"""The pinned upstream files DevHub's tools are built from: what one is, and fetching it.
+"""The pinned upstream files DevHub's tools are built from, and fetching them.
 
-Each tool's build script (`build_tmux.py`, `build_bash.py`,
-`build_openssh.py`) states its files as `Source`s (and bash its `Patch`es).
-`build_tools.py` fetches them for a build, and `third_party.py` for the
-source a release attaches. How a file is fetched, and from where, is no part
-of a tool's key (`build_recipe.py`): only its sha256 is, and `fetch` hands on
-nothing else.
+How a file is fetched, and from where, is no part of a tool's key (`build_recipe.py`):
+only its sha256 is, and `fetch` hands on nothing else.
 """
 
 from __future__ import annotations
@@ -24,10 +20,8 @@ from typing import Protocol
 
 
 class Pinned(Protocol):
-	"""Anything fetched by `fetch`: a file name, where it comes from, and its digest.
-
-	A `Source` is one; so is one of bash's upstream patches (`build_bash.py`),
-	which is a file to apply rather than a tree to build.
+	"""A `Source`, or one of bash's upstream patches (`build_bash.py`), which is a
+	file to apply rather than a tree to build.
 	"""
 
 	@property
@@ -42,13 +36,9 @@ class Pinned(Protocol):
 
 @dataclass(frozen=True)
 class Source:
-	"""One pinned upstream tarball.
-
-	`sha256` is not a convenience. A tool's build downloads archives over the
-	network and links their contents into a binary that DevHub then installs on
-	other people's machines; a pin without a checksum is a promise that whoever
-	serves the file today serves the same bytes as yesterday, and there is no
-	reason to make that promise for anyone.
+	"""One pinned upstream tarball. `sha256` is not a convenience: what is
+	downloaded is linked into a binary DevHub installs on other people's
+	machines.
 	"""
 
 	name: str
@@ -77,20 +67,17 @@ class Source:
 
 
 def pins(sources: Iterable[Pinned]) -> dict[str, str]:
-	"""What a recipe says of its files: each one's name and sha256, and not where it comes from."""
 	return {source.archive: source.sha256 for source in sources}
 
 
 DOWNLOAD_ATTEMPTS = 6
 
-# How long a server may say nothing, while connecting or in the middle of a
-# file, before it counts as one that could not answer. Without it a connection
-# that goes quiet holds the build for ever.
+# Without it a connection that goes quiet, while connecting or in the middle of
+# a file, holds the build for ever.
 SILENCE_SECONDS = 60
 
-# How many files are asked for at once. bash is 21 of them (its release and one
-# per patch), from one server: enough that their round trips are not one after
-# another, few enough to be a polite client of it.
+# Enough that the round trips for bash's files are not one after another, few
+# enough to be a polite client of the one server they come from.
 DOWNLOADS_AT_ONCE = 6
 
 
@@ -100,23 +87,15 @@ MIRRORS = {"https://ftp.gnu.org/gnu/": "https://ftpmirror.gnu.org/gnu/"}
 
 
 def addresses(url: str) -> list[str]:
-	"""Where the file at `url` is: there first, then at the mirrors of its server."""
 	return [url, *(there + url.removeprefix(here) for here, there in MIRRORS.items() if url.startswith(here))]
 
 
 def download(url: str, wait=time.sleep, opener=urllib.request.urlopen, say=print) -> bytes:
-	"""The body of `url`, asked again when the server could not answer now.
-
-	ftp.gnu.org and GitHub's release downloads answer 502, 503 or 504 now and
-	then; one such answer failed a CI job that builds these from source. A
-	5xx, a network error, a body that ends early or `SILENCE_SECONDS` of
-	nothing is asked again, five times more, twice as late each time: about a
-	minute of waiting in all, as one spell of 504s outlasted 14 s.
-	Where the server has a mirror (`MIRRORS`) it is asked every other time, as
-	a server can be out of reach for longer than that; what a mirror does not
-	have is asked of the server again. Any other answer is final, and so is a
-	proxy's refusal to connect: no other address is tried past it. `fetch` checks what comes back against its
-	pin, so asking again can never hand on different bytes.
+	"""Asked again, when and as often as `apps/desktop/scripts/download.mjs` says; here a body that ends
+	early or `SILENCE_SECONDS` of nothing is asked again too. Where the server has a mirror
+	(`MIRRORS`) it is asked every other time, as a server can be out of reach for longer than that;
+	what a mirror does not have is asked of the server again. Any other answer is final, and so is a
+	proxy's refusal to connect: no other address is tried past it.
 	"""
 	asked = addresses(url)
 	for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
@@ -139,9 +118,7 @@ def download(url: str, wait=time.sleep, opener=urllib.request.urlopen, say=print
 
 
 def fetch(source: Pinned, cache: Path, say=print) -> Path:
-	"""Download one pinned archive, or reuse the one already verified.
-
-	A cached file is checksummed again rather than trusted for being present:
+	"""A cached file is checksummed again rather than trusted for being present:
 	the cache is a directory on a build machine, and the pin is the only thing
 	that says what these bytes are.
 	"""
@@ -169,6 +146,5 @@ def fetch(source: Pinned, cache: Path, say=print) -> Path:
 
 
 def fetch_all(sources: Iterable[Pinned], cache: Path, say=print) -> list[Path]:
-	"""`fetch` for every one of `sources`, `DOWNLOADS_AT_ONCE` at a time; the first failure is raised."""
 	with ThreadPoolExecutor(max_workers=DOWNLOADS_AT_ONCE) as pool:
 		return list(pool.map(lambda source: fetch(source, cache, say), sources))

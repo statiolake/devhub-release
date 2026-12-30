@@ -1,22 +1,17 @@
 /**
  * The socket the `devhub` command talks to.
  *
- * One request per connection: a line of JSON in, a line of JSON out, close —
- * except that an answer asking the command for what only it can read (`--tell`'s
- * piped text, its `--attach` files) leaves the connection open for the request
- * again. Nothing is streamed and nothing is kept, so a client that dies
- * mid-request costs one socket and no state.
+ * One request per connection: a line of JSON in, a line of JSON out, close. But
+ * an answer asking the command for what only it can read (`--tell`'s piped
+ * text, its `--attach` files) leaves the connection open for the request again,
+ * and a `toolchain` streams (`serveToolchain`). Nothing is kept, so a client
+ * that dies mid-request costs one socket and no state.
  *
- * Every failure becomes `{ ok: false, message }` and is *printed by the CLI* —
- * that is the report, not a log line nobody reads. A handler that throws is
- * reported in its own words (`failureAnswer`); the connection is never left
- * hanging and the error is never swallowed.
+ * Every failure becomes `{ ok: false, message }` and is *printed by the CLI*:
+ * that is the report, not a log line nobody reads.
  *
  * The socket is there before what answers it is: a request that comes while
- * DevHub starts is held until it has (`devhubStart.ts`), in `answerParsed`,
- * `answerTell` and `serveToolchain`, and its command is told so first
- * (`ControlHeld`). What needs nothing of DevHub (a ping, a command line read
- * and refused, `--tell help`) is answered at once.
+ * DevHub starts is held (`devhubStart.ts`).
  */
 
 import { megabytes } from "../../model/amounts.js";
@@ -52,19 +47,16 @@ import type { CliOpens } from "../shell/cliOpens.js";
 const MIB = 1024 * 1024;
 
 /**
- * Longer than any request DevHub sends — a `tell` carrying its `--attach`
- * files (`MAX_TOTAL` at most, a third longer as base64) the longest, with
- * room for its words and what is around the files; short enough that nothing
- * accumulates. In whole MiB, as its refusal says it.
+ * Longer than any request DevHub sends (the longest is a `tell` carrying its
+ * `--attach` files, a third longer as base64, with room for its words and what
+ * is around the files); short enough that nothing accumulates. In whole MiB, as
+ * its refusal says it.
  */
 const MAX_REQUEST_BYTES = (Math.ceil((MAX_TOTAL * 4) / 3 / MIB) + 2) * MIB;
 
 /**
  * The far end of a `toolchain` request: the `devhub` command, as the handler
- * sees it. `send` carries the command's output; what the command sends (its
- * stdin and the end of it) is `onInput`; `onClose` is the command going away
- * (it was interrupted, or its pane died) and the handler stops what it
- * started.
+ * sees it.
  */
 export interface ToolchainConnection {
 	/** False: the command has not taken what it was sent yet (`drained`). */
@@ -74,59 +66,46 @@ export interface ToolchainConnection {
 	/** Once the command has taken what it was sent, or is gone. */
 	drained(): Promise<void>;
 	/**
-	 * Ask the command for its stdin: its bytes, then `null` once. Nothing of it
-	 * is sent before, so a program that is not there yet has nothing kept for
-	 * it, and the connection is read all along: a command that leaves is
-	 * noticed however much it has to send. There is one listener.
+	 * Ask the command for its stdin: its bytes, then `null` once. Nothing of it is
+	 * sent before, so a program that is not there yet has nothing kept for it, and
+	 * the connection is read all along: a command that leaves is noticed however
+	 * much it has to send. There is one listener.
 	 */
 	onInput(listener: (bytes: Uint8Array | null) => void): void;
 	onClose(listener: () => void): void;
 }
 
-/** The command that asks, to one whose answer may have to wait. */
+/**
+ * The command that asked, on its connection. `gone` also ends what is under way
+ * for it: interrupted, killed or its pane closed, what it waits for is given up
+ * and a question put to the person for it is withdrawn.
+ */
 export interface AskingCommand extends StartWaiter {
-	/** It waits from now on, for what `why` says; undefined: for the start. */
+	/** `why`: what it waits for; undefined: DevHub's start. */
 	readonly held: (why?: string) => void;
 }
 
 /**
- * What answers each request. `machine` is the one the request came from, by
- * the socket it came to (`hostRoads.ts`): the paths in it are that machine's.
+ * `machine` is the one the request came from, by the socket it came to
+ * (`hostRoads.ts`): the paths in it are that machine's.
  */
 export interface ControlHandlers {
-	/** Bring DevHub to the front, and change nothing else. */
 	readonly activate: CliOpens["activate"];
-	/** A folder or a file. Answers with the text the CLI prints. */
+	/** Answers with the text the CLI prints. */
 	readonly open: CliOpens["open"];
 	/**
-	 * A `--wait` ended: its editor was closed. Answers with the text the CLI
-	 * would print if anyone were reading it.
+	 * A `--wait` ended: its editor was closed. Answers with what the CLI would
+	 * print if anyone were reading it.
 	 */
 	waitEnded(waitMarkerPath: string, machine: MachineId): Promise<string>;
-	/** `devhub --agent`; `asker` and `connection` as for `tell`. */
 	readonly addAgent: CliRequests["addAgent"];
 	version(): Promise<string>;
-	/** One reading of the app's own cost, as JSON. */
 	metrics(): Promise<string>;
-	/** `devhub clipboard copy`: put `text` on this Mac's clipboard. */
 	readonly clipboardWrite: CliRequests["clipboardWrite"];
-	/** `devhub clipboard paste`: this Mac's clipboard, or a refusal (thrown). */
 	readonly clipboardRead: CliRequests["clipboardRead"];
-	/**
-	 * `devhub toolchain -- <cmd>`: run it and stream it through
-	 * `connection`; answers with the exit status, or throws the sentence the
-	 * command prints.
-	 */
+	/** Answers with the exit status, or throws the sentence the command prints. */
 	readonly toolchain: CliRequests["toolchain"];
-	/**
-	 * `devhub --tell`: see `tell/service.ts`. `asker` is the asking
-	 * command: its `gone` aborts when it goes away before it is answered —
-	 * interrupted, killed, its connection closed: what waits on its behalf (a
-	 * `browser ask`) is withdrawn then. `connection` is the command's, for who runs it
-	 * (`whoConnected.ts`).
-	 */
 	readonly tell: CliTell["tell"];
-	/** The task of whoever asks, for a refusal to name: undefined where none is known. */
 	readonly taskOf: CliTell["taskOf"];
 }
 
@@ -137,20 +116,19 @@ export interface ControlServer {
 
 /**
  * How a connection to a socket with nobody behind it fails: none there, one a
- * run that ended left (the command's `Dial` takes the same two for a DevHub
- * that does not run, `cli/socket.go`), or a file that is no socket.
+ * run that ended left (`cli/socket.go` takes the same two for a DevHub that
+ * does not run), or a file that is no socket.
  */
 const DIAL_NOBODY: readonly string[] = ["ENOENT", "ECONNREFUSED", "ENOTSOCK"];
 
 /**
  * Take the socket path over, or refuse.
  *
- * A socket file left behind by a crash answers nothing; a socket file with a
- * live DevHub behind it means two mains share one user-data directory, which
- * is the state the single-instance claim exists to prevent. The first is
- * cleared, the second is a startup failure and says so. Which it is is said by
- * the refusal alone (`DIAL_NOBODY`): one that fails otherwise (a DevHub too busy
- * to take a connection) is not nobody.
+ * A socket file left behind by a crash is cleared; one with a live DevHub
+ * behind it means two mains share one user-data directory, which the
+ * single-instance claim exists to prevent. Only the refusals of `DIAL_NOBODY`
+ * say that nobody is there: a DevHub too busy to take a connection fails
+ * otherwise.
  */
 async function claimSocketPath(socketPath: string): Promise<void> {
 	privateDirectory(dirname(socketPath));
@@ -177,10 +155,6 @@ async function claimSocketPath(socketPath: string): Promise<void> {
 	}
 }
 
-/**
- * Opens the socket `machine`'s requests come to: from here one is heard, and
- * answered once `start` is over.
- */
 export async function startControlServer(
 	socketPath: string,
 	start: DevhubStart<ControlHandlers>,
@@ -198,8 +172,7 @@ export async function startControlServer(
 			resolve();
 		});
 	});
-	// Per-user, and only this user: the directory is 0700, made or found
-	// (`claimSocketPath`), and the socket 0600.
+	// The directory is 0700 (`claimSocketPath`).
 	chmodSync(socketPath, PRIVATE_FILE);
 	console.log(
 		`[devhub] control socket of ${machine} listening on ${socketPath}`,
@@ -216,10 +189,7 @@ export async function startControlServer(
 	};
 }
 
-/**
- * How many times one connection is asked again after an answer that asked for
- * something: the command answers the piped text and the files once each.
- */
+/** The command answers the piped text and the files once each. */
 const MAX_REQUESTS_PER_CONNECTION = 3;
 
 function serve(
@@ -227,22 +197,18 @@ function serve(
 	start: DevhubStart<ControlHandlers>,
 	machine: MachineId,
 ): void {
-	// The request arrives in chunks; they are kept as they came and joined
-	// once, when the newline is in, and only the newest chunk is searched for
-	// it. A 36 MB `--attach` request is then read in time linear in its size —
-	// a string grown by `+=` and searched from the start on every chunk was
-	// quadratic: tens of seconds of main's time for one large attachment.
+	// The chunks are kept as they came and joined once, when the newline is in,
+	// and only the newest is searched for it: a string grown by `+=` and searched
+	// from the start on every chunk was quadratic, tens of seconds of main's time
+	// for one 36 MB `--attach`.
 	let chunks: string[] = [];
 	let length = 0;
 	let requests = 0;
 	let busy = false;
 	let closed = false;
-	/** Set once the request is a `toolchain`: lines now are its input. */
+	/** Set once the request is a `toolchain`: what comes now is its input. */
 	let streaming: ((chunk: string) => void) | undefined;
 	const closeListeners: (() => void)[] = [];
-	// The asking command gone (its connection closed): a tell still at work
-	// for it is told (`ControlHandlers.tell`'s `gone`), and one that waits
-	// for DevHub's start is dropped.
 	const gone = new AbortController();
 	closeListeners.push(() => {
 		gone.abort();
@@ -262,9 +228,8 @@ function serve(
 	const answer = (response: ControlResponse) => {
 		if (closed) return;
 		const line = `${JSON.stringify(response)}\n`;
-		// An answer that asks the command for its piped text or its files
-		// leaves the connection open for the request again: on a host, a new
-		// connection is a new channel on the ssh connection, and a round trip.
+		// On a host, a new connection is a new channel on the ssh connection, and a
+		// round trip.
 		if (asksAgain(response) && requests < MAX_REQUESTS_PER_CONNECTION) {
 			socket.write(line);
 			busy = false;
@@ -311,7 +276,7 @@ function serve(
 		try {
 			request = parseControlRequest(line);
 		} catch (error) {
-			void answer({ ok: false, message: failureSaid(error) });
+			void answer(refusedFor(error));
 			return;
 		}
 		if (request.kind === "toolchain") {
@@ -346,17 +311,15 @@ function serve(
 }
 
 /**
- * One `toolchain` connection: the request's answer is a stream of frames
- * (`ToolchainFrame`), and what the command sends after it is its stdin. The
- * returned function takes the socket's chunks from then on.
+ * One `toolchain` connection. The returned function takes the socket's chunks
+ * from then on.
  *
- * The command going (the socket closing before the handler is done) is the
- * handler's to act on: a build must not outlive the pane that asked for it.
- * A line that is not input ends the connection, which does the same, and the
- * command is told why: a host's `devhub` is replaced when this DevHub first
- * reaches the host, and until then one of another version, which sends its
- * stdin unasked, reaches this DevHub over an ssh connection that outlived the
- * one before.
+ * The command going before the handler is done is the handler's to act on: a
+ * build must not outlive the pane that asked for it. A line that is not input
+ * ends the connection, which does the same, and the command is told why: a
+ * host's `devhub` is replaced when this DevHub first reaches the host, and
+ * until then one of another version, which sends its stdin unasked, reaches
+ * this DevHub over an ssh connection that outlived the one before.
  */
 function serveToolchain(
 	request: Extract<ControlRequest, { kind: "toolchain" }>,
@@ -369,10 +332,10 @@ function serveToolchain(
 ): (chunk: string) => void {
 	let pending = "";
 	let over = false;
-	/** What takes the command's stdin, once it was asked for. */
+	/** Undefined until the stdin was asked for. */
 	let input: ((bytes: Uint8Array | null) => void) | undefined;
 	const write = (frame: ToolchainFrame): boolean =>
-		over || socket.write(`${JSON.stringify(frame)}\n`);
+		over || socket.write(lineOf(frame));
 	const connection: ToolchainConnection = {
 		send: write,
 		drained: () =>
@@ -419,7 +382,7 @@ function serveToolchain(
 						: Buffer.from(parsed.stdin, "base64");
 			} catch (error) {
 				console.error(`[devhub] toolchain input: ${failureText(error)}`);
-				finishWith({ ok: false, message: failureSaid(error) });
+				finishWith(refusedFor(error));
 				// Not when the command leaves: what it started ends now.
 				socket.destroySoon();
 				return;
@@ -431,7 +394,7 @@ function serveToolchain(
 		if (over) return;
 		over = true;
 		finish();
-		socket.end(`${JSON.stringify(frame)}\n`);
+		socket.end(lineOf(frame));
 	};
 	start
 		.ended(waiter)
@@ -441,16 +404,22 @@ function serveToolchain(
 				finishWith({ ok: true, code });
 			},
 			(error: unknown) => {
-				finishWith({ ok: false, message: failureSaid(error) });
+				finishWith(refusedFor(error));
 			},
 		);
 	return feed;
 }
 
-/** A failure's words, as the command that met it prints them, masked. */
+const lineOf = (frame: ToolchainFrame): string => `${JSON.stringify(frame)}\n`;
+
+/** As the command that met it prints it, masked. */
 function failureSaid(failure: unknown): string {
 	return handedOut.masked(failureAnswer(failure));
 }
+
+/** That nothing was done. */
+const refusedFor = (failure: unknown) =>
+	({ ok: false, message: failureSaid(failure) }) as const;
 
 /** An answer the command replies to on the same connection. */
 function asksAgain(response: ControlResponse): boolean {
@@ -462,15 +431,8 @@ function asksAgain(response: ControlResponse): boolean {
 }
 
 /**
- * One request, answered — the whole protocol, with no socket in it.
- *
- * Exported because it is the part worth testing on its own: everything the
- * dispatch decides (which handler, what a thrown handler becomes, how a
- * resolve's two outcomes are spelled on the wire) is a function of a line of
- * text and a start that is over, and a test that had to bind a unix socket to
- * reach it would be a test about unix sockets. The socket's own properties —
- * the framing, its mode, a stale file — are tested through the real one, which
- * is the other half of the same file.
+ * The whole protocol for one line, with no socket in it: for the tests of what
+ * the dispatch decides.
  */
 export async function answerControlRequest(
 	line: string,
@@ -481,7 +443,7 @@ export async function answerControlRequest(
 	try {
 		request = parseControlRequest(line);
 	} catch (error) {
-		return { ok: false, message: failureSaid(error) };
+		return refusedFor(error);
 	}
 	// One line with no connection: nobody to go away, or to be told it waits.
 	return answerParsed(request, machine, start, {
@@ -490,7 +452,6 @@ export async function answerControlRequest(
 	});
 }
 
-/** `answerControlRequest` once the line is parsed. */
 async function answerParsed(
 	request: ControlRequest,
 	machine: MachineId,
@@ -498,16 +459,11 @@ async function answerParsed(
 	waiter: AskingCommand,
 	connection?: Socket,
 ): Promise<ControlResponse> {
-	// Answered here rather than by a handler, and that is the point: what
-	// is being asked is whether there is a DevHub behind this socket, and
-	// an answer that depended on the app being able to do something would
-	// be a different question with the same name. See `protocol.ts`.
 	if (request.kind === "ping")
 		return start.over
 			? { ok: true, message: "DevHub is running." }
 			: { ok: true, message: "DevHub is starting.", starting: true };
 	try {
-		// Its words are read before DevHub is waited for.
 		if (request.kind === "tell")
 			return await answerTell(request, machine, start, waiter, connection);
 		const handlers = await start.ended(waiter);
@@ -554,18 +510,13 @@ async function answerParsed(
 				};
 		}
 	} catch (error) {
-		return { ok: false, message: failureSaid(error) };
+		return refusedFor(error);
 	}
 }
 
 /**
- * `devhub --tell`'s words, parsed here and run.
- *
- * What the command does with each answer is in the answer: `usage` is a
- * refusal of the command line (exit 2), `stdin` asks for what is piped in,
- * and `json` says which of `message` and `data` to print — including for a
- * failure of the operation itself, which is why that is caught here rather
- * than by the caller's catch.
+ * `devhub --tell`'s words, parsed here and run. A failure of the operation is
+ * caught here rather than by the caller, for its answer to say `json` too.
  */
 async function answerTell(
 	request: Extract<ControlRequest, { kind: "tell" }>,
@@ -574,8 +525,6 @@ async function answerTell(
 	waiter: AskingCommand,
 	connection: Socket | undefined,
 ): Promise<ControlResponse> {
-	// The words as typed: nothing left out is filled from the session's
-	// context (the CLI is strict, docs/devhub-cli.md).
 	const words = tellFromWords(
 		request.argv,
 		request.cwd,
@@ -585,7 +534,6 @@ async function answerTell(
 		request.tty,
 	);
 	const from = { origin: request.origin, machine };
-	// A refusal of the words waits for no start: before it, no task is known.
 	const refused = async (message: string) =>
 		withTroubleLine(
 			message,

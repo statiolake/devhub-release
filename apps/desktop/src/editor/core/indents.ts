@@ -3,7 +3,7 @@
 import { rangeInLine } from "../../model/rangeInLine";
 import type { ChangeContext } from "./context";
 import { expandtab, tabstop } from "./options/indent";
-import { indentOf, vcolOf } from "./text";
+import { indentOf, indentCells } from "./text";
 import { indentAnew, indentOfCells } from "./textFormat";
 
 /**
@@ -35,9 +35,8 @@ function shiftIndent(
 ): boolean {
   const text = ctx.buffer.getLineContent(lineNumber);
   if (text === "") return false;
-  const indent = indentOf(text);
-  const cells = vcolOf(text, indent.length, ctx.option(tabstop));
-  return setIndent(ctx, lineNumber, cells + delta) !== indent;
+  const cells = indentCells(text, ctx.option(tabstop));
+  return setIndent(ctx, lineNumber, cells + delta) !== indentOf(text);
 }
 
 /** The indent of a new line that goes on from `text` ('autoindent'): as wide as `text`'s, written by the settings. */
@@ -50,19 +49,26 @@ export const newLineIndent = (
     insertSpaces: ctx.option(expandtab),
   });
 
-/** Line `lineNumber`'s indent `cells` wide, returned; no edit when it is already that. */
 export function setIndent(
   ctx: Pick<ChangeContext, "buffer" | "edit" | "option">,
   lineNumber: number,
   cells: number,
 ): string {
-  const indent = indentOf(ctx.buffer.getLineContent(lineNumber));
   const next = indentOfCells(
     Math.max(0, cells),
     ctx.option(tabstop),
     ctx.option(expandtab),
   );
+  writeIndent(ctx, lineNumber, next);
+  return next;
+}
+
+export function writeIndent(
+  ctx: Pick<ChangeContext, "buffer" | "edit">,
+  lineNumber: number,
+  next: string,
+): void {
+  const indent = indentOf(ctx.buffer.getLineContent(lineNumber));
   if (next !== indent)
     ctx.edit(rangeInLine(lineNumber, 1, indent.length + 1), next);
-  return next;
 }

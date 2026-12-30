@@ -1,4 +1,11 @@
-import type { OwnWait } from "../../model/waitReports.js";
+import {
+	type OwnWait,
+	causeReport,
+	holdsEscalation,
+	onCause,
+	ownReport,
+	type OnCause,
+} from "../../model/waitReports.js";
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { sameJson } from "../../model/jsonValue.js";
 import { failureText } from "../../model/failure.js";
@@ -8,26 +15,20 @@ import {
 	taskCondition,
 	waitText,
 } from "../../model/condition.js";
-import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
+import type { TaskId } from "../../model/ids.js";
+import { taskMark } from "../../model/orchestrationNumbers.js";
 import {
 	type GitHubItemId,
 	gitHubItemUrl,
 	itemId,
 } from "../../model/github.js";
-import type { Troubles } from "./troubles.js";
+import type { Troubles, TroubleRequest } from "./troubles.js";
 import { isDraft } from "../../model/escalations.js";
-import type { Task } from "../../model/tasks.js";
+import { type Task, cardItemsOf } from "../../model/tasks.js";
 import { cardsOf } from "../../model/cardTree.js";
 import { rowsOf } from "../../model/row.js";
 import type { Stood, TaskMoment } from "../../model/taskMoment.js";
 import { dueOf } from "../../model/taskState.js";
-import {
-	causeReport,
-	holdsEscalation,
-	onCause,
-	ownReport,
-	type OnCause,
-} from "../../model/waitReports.js";
 import {
 	causeCondition,
 	causeOf,
@@ -57,10 +58,8 @@ import {
 	type TroubleHandling,
 } from "../../model/troubles.js";
 import type { TaskStore } from "./taskStore.js";
-import { cardItemsOf } from "../../model/tasks.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import { passedOn } from "../../model/passTimes.js";
-import type { TroubleRequest } from "./troubles.js";
 import type { KindReadings } from "./conditions.js";
 import type { TaskCards } from "./taskCards.js";
 import type { CardReads } from "./cardReads.js";
@@ -83,10 +82,10 @@ interface OnOneCause {
 
 export interface StalledTasksPorts
 	extends Pick<OrchestratorLoop, "leader" | "now" | "publish" | "observe"> {
-	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "cardReadAt" | "log">;
 	readonly store: Pick<
 		TaskStore,
+		| "taskMark"
 		| "openTaskOf"
 		| "promote"
 		| "release"
@@ -138,10 +137,7 @@ export class StalledTasks {
 				return (
 					failed !== undefined &&
 					needsPerson(failed) &&
-					causeOf(
-						{ kind: "retry", failed },
-						this.ports.leader() !== undefined,
-					) === undefined
+					causeOf({ kind: "retry", failed }, this.ports.leader()) === undefined
 				);
 			},
 		},
@@ -181,18 +177,13 @@ export class StalledTasks {
 	}
 
 	/**
-	 * What the pass has to bring on for a task (`dueOf`), before it acts
-	 * (docs/orchestrator.md, "放置 is said with what acts next") — the one
-	 * place that keeps 放置 from being a resting state. A step still due is
-	 * counted as standing; what is overdue — whatever the task's state — is
-	 * put before the person now: its own escalation when that is what stands
-	 * still (`#showStalled`); else, on a cause others share (`causeOf`), the
-	 * task is among those reported together once the pass has read them all
-	 * (`sayCauses`); else its own report (`#raiseOwn`). No report on it
-	 * holds the task (`holdsNothing`): the passes go on trying, and it goes
-	 * once one finds the task moving. While the network is away nothing is
-	 * read here: what stood stands as it did. Whether it was put before the
-	 * person by this call (the pass moves on).
+	 * What the pass has to bring on for a task (`dueOf`), before it acts: the one
+	 * place that keeps 放置 from being a resting state. What is overdue is put
+	 * before the person now: its own escalation when that is what stands still
+	 * (`#showStalled`); else, on a cause others share, with them once the pass has
+	 * read them all (`sayCauses`); else its own report (`#raiseOwn`). While the
+	 * network is away nothing is read here: what stood stands as it did. Whether
+	 * it was put before the person by this call (the pass moves on).
 	 */
 	step(moment: TaskMoment): boolean {
 		if (moment.now.away) return false;
@@ -205,7 +196,7 @@ export class StalledTasks {
 			return false;
 		}
 		const { on } = due;
-		const cause = causeOf(on, moment.now.leader !== undefined);
+		const cause = causeOf(on, moment.now.leader);
 		if (cause === undefined) overdue.set(task.id, waitKey(on));
 		else overdue.delete(task.id);
 		if (holdsEscalation(on) && this.#showStalled(moment, !isStep(on))) {
@@ -227,10 +218,6 @@ export class StalledTasks {
 		return (on.kind === "retry" || isStep(on)) && this.#raiseOwn(task, on);
 	}
 
-	/**
-	 * What `moment`'s task is due (`dueOf`), its step counted as standing for as
-	 * long as the passes have found the same one.
-	 */
 	#counted(moment: TaskMoment): Due | undefined {
 		const { id } = moment.task;
 		const found = dueOf(moment);
@@ -264,7 +251,7 @@ export class StalledTasks {
 			const cause = troubleOpen(one) ? causeReported(one.condition) : undefined;
 			const was = troubleOn(one, task.id)
 				? "stands"
-				: one.resting?.includes(task.id) === true
+				: one.restingIds?.includes(task.id) === true
 					? "rests"
 					: undefined;
 			if (cause === undefined || was === undefined) continue;
@@ -321,11 +308,8 @@ export class StalledTasks {
 
 	/**
 	 * The one report of each cause several tasks stand still on, as this pass
-	 * found them (`step`, docs/orchestrator.md, "One cause, one report"):
-	 * raised with the first of them, its tasks and its words kept as they are
-	 * now — its words as they were while all of them rest —, closed by its
-	 * reading once it has none (`ShownEscalations.closeGone`). A leader turn about no task that
-	 * no profile can run is on the アプリ内通知.
+	 * found them (docs/orchestrator.md, "One cause, one report"). Its words are
+	 * kept as they were while all of its tasks rest.
 	 */
 	sayCauses(): void {
 		// Not read by this pass: they stand as they did.
@@ -336,12 +320,12 @@ export class StalledTasks {
 		const reported = (cause: Cause) =>
 			this.ports.troubles().standing(causeCondition(cause));
 		for (const { cause, tasks: on } of this.#found.values()) {
-			const ids = (how: OnCause) =>
-				[...on].flatMap(([id, each]) => (each === how ? [id] : []));
-			const tasks = ids("stands")
-				.sort((a, b) => a - b)
-				.flatMap((id) => store.task(id) ?? []);
-			const resting = ids("rests");
+			const those = (how: OnCause) =>
+				[...on]
+					.flatMap(([id, each]) => (each === how ? (store.task(id) ?? []) : []))
+					.sort((a, b) => a.number - b.number);
+			const tasks = those("stands");
+			const resting = those("rests").map((one) => one.id);
 			const open = reported(cause);
 			const first = tasks[0];
 			if (first === undefined) {
@@ -352,8 +336,8 @@ export class StalledTasks {
 			const held = this.ports.leaderTurns.forks.held();
 			this.#raiseLevel({
 				taskId: first.id,
-				tasks: tasks.map((one) => one.id),
-				...(resting.length === 0 ? {} : { resting }),
+				taskIds: tasks.map((one) => one.id),
+				...(resting.length === 0 ? {} : { restingIds: resting }),
 				blocking: true,
 				origin: "devhub",
 				condition: causeCondition(cause),
@@ -370,13 +354,13 @@ export class StalledTasks {
 		const noProfile = reported({ kind: "no_profile" });
 		this.ports.ownFailures.observeNoProfile(
 			noProfile !== undefined &&
-				(noProfile.seen !== undefined || (noProfile.tasks ?? []).length > 0),
+				(noProfile.seen !== undefined || (noProfile.taskIds ?? []).length > 0),
 		);
 	}
 
 	/** Task `task`'s failures that stand on `cause`: its acts', and its unread cards'. */
 	#failuresOn(task: Task, cause: Cause): readonly FailedAct[] {
-		const leader = this.ports.leader() !== undefined;
+		const leader = this.ports.leader();
 		const unread = this.ports.cardReads.unreadFailure(task);
 		return [
 			...(task.failedActs ?? []),
@@ -395,11 +379,9 @@ export class StalledTasks {
 	}
 
 	/**
-	 * Task `task`, which cannot go on without the person for a cause of its own
-	 * (`on`), put before them: DevHub's trouble on it, saying what was tried
-	 * and what the person can do (`ownReport`). Level: one stands per wait,
-	 * for as long as the passes find it, and one on an act that fails on says
-	 * its last try and its next.
+	 * The task's own report (`ownReport`). Level: one stands per wait, for as long
+	 * as the passes find it, and one on an act that fails on says its last try and
+	 * its next.
 	 */
 	#raiseOwn(task: Task, on: OwnWait): boolean {
 		const store = this.ports.store;
@@ -449,9 +431,9 @@ export class StalledTasks {
 		const stands = raised.trouble;
 		const revised = (stands.revisions?.length ?? 0) > 0;
 		const on =
-			request.tasks === undefined
+			request.taskIds === undefined
 				? stands
-				: (onTasks(stands, request.tasks, request.resting) ?? stands);
+				: (onTasks(stands, request.taskIds, request.restingIds) ?? stands);
 		const { reason: _was, ...rest } = on;
 		void _was;
 		const now: Trouble = {
@@ -464,18 +446,16 @@ export class StalledTasks {
 		return false;
 	}
 
-	/** Report `was` as `now` says it, written only when that says something else. */
 	#setLevel(was: Trouble, now: Trouble): void {
 		if (!sameJson(now, was)) this.ports.store.setTrouble(was.id, () => now);
 	}
 
 	/**
-	 * `now`'s task's escalation that nobody brings on (`unshownOf`)
-	 * brought on by DevHub: a draft shown though its raiser has not stopped
-	 * (a member's goes to its screening, as any), one nobody judges put on the
-	 * board as it is. It is the report: no trouble says beside it that it
-	 * stood. `judging`: only one being judged, whose judge cannot be reached —
-	 * a draft waits on its raiser, not on them. Whether there was one.
+	 * `now`'s task's escalation that nobody brings on (`unshownOf`) brought on by
+	 * DevHub: a draft shown though its raiser has not stopped (a member's goes to
+	 * its screening, as any), one nobody judges put on the board as it is.
+	 * `judging`: only one being judged, whose judge cannot be reached — a draft
+	 * waits on its raiser, not on them. Whether there was one.
 	 */
 	#showStalled({ task, escalations }: TaskMoment, judging: boolean): boolean {
 		const store = this.ports.store;
@@ -487,20 +467,17 @@ export class StalledTasks {
 		else store.release(one.id, "devhub", SCREENING_STALLED_NOTE, now);
 		this.#stood.delete(task.id);
 		this.ports.host.log(
-			`[escalation] ${escalationRef(one.id)} (${taskMark(task.id)}, ${one.kind}) stood still: ${isDraft(one) ? "its draft shown by DevHub, its raiser not stopped" : "not judged, put on the board by DevHub"}`,
+			`[escalation] ${escalationRef(one.number)} (${taskMark(task.number)}, ${one.kind}) stood still: ${isDraft(one) ? "its draft shown by DevHub, its raiser not stopped" : "not judged, put on the board by DevHub"}`,
 		);
 		this.ports.publish();
 		return true;
 	}
 
 	/**
-	 * A button on a report that tasks stand still, each of `on` with the acts
-	 * of it that keep failing (none: a step that stood). Both set off what
-	 * stands still again: the step counted afresh, its re-read and its last
-	 * words read anew. Of an act that keeps failing, 「再試行」 tries it now —
-	 * a delivery held for the leader is given to it —, and says so again at
-	 * once if that fails; 「閉じる」 takes its failures off, as if it had never
-	 * failed. 「再試行」 reads the tasks' cards now too.
+	 * A button on a report that tasks stand still, each of `on` with the acts of
+	 * it that keep failing (none: a step that stood). Both set off what stands
+	 * still again: the step counted afresh, its re-read and its last words read
+	 * anew. 「再試行」 reads the tasks' cards now too.
 	 */
 	again(
 		on: ReadonlyMap<TaskId, ReadonlySet<TaskAct>>,
@@ -513,7 +490,7 @@ export class StalledTasks {
 			this.#stood.delete(id);
 			this.#overdue?.delete(id);
 			// A re-read that fails is what its own try makes again.
-			if (!acts.has("read")) this.ports.rereads.freshDone(id);
+			if (!acts.has("read")) this.ports.rereads.freshDone({ kind: "task", id });
 			for (const row of rowsOf(store.rows(), id))
 				this.ports.telling.forgetWords(row);
 			if (acts.size === 0) continue;
@@ -532,7 +509,7 @@ export class StalledTasks {
 		}
 		this.ports.observe();
 		if (how === "close" || open.length === 0) return;
-		const names = open.map(([id]) => taskMark(id)).join(", ");
+		const names = open.map(([id]) => this.ports.store.taskMark(id)).join(", ");
 		void this.ports.cardReads
 			.readCards({
 				operation: `「${TROUBLE_BUTTONS.retry}」 on ${names} standing still`,
@@ -552,15 +529,10 @@ export class StalledTasks {
 			);
 	}
 
-	/**
-	 * 「再試行」 on `report`, of `cause`, for every task it stands on
-	 * (`again`): the cards that could not be read are read again; the
-	 * leader turns no profile could run are started again. The report stays:
-	 * it ends by what the tries show.
-	 */
+	/** 「再試行」 on `report`, of `cause`, for every task it stands on. */
 	causeAgain(report: Trouble, cause: Cause): void {
 		const now = this.ports.now();
-		const tasks = (report.tasks ?? [report.taskId]).flatMap(
+		const tasks = (report.taskIds ?? [report.taskId]).flatMap(
 			(id) => this.ports.store.task(id) ?? [],
 		);
 		const cards = cardsOf(tasks);
@@ -579,7 +551,6 @@ export class StalledTasks {
 			this.ports.cardReads.readDue({ read: items, unread: items });
 	}
 
-	/** How long the passes have found task `id`'s next step due and not done. */
 	stood(id: TaskId): Stood | undefined {
 		return this.#stood.get(id);
 	}
@@ -589,13 +560,11 @@ export class StalledTasks {
 		this.#stood.delete(id);
 	}
 
-	/** Only what is held of a task that is open is kept. */
 	keep(open: (id: TaskId) => boolean): void {
 		for (const map of [this.#stood, this.#overdue ?? new Map<TaskId, string>()])
 			for (const id of [...map.keys()]) if (!open(id)) map.delete(id);
 	}
 
-	/** What it holds by task (`OrchestratorService.retainedCounts`). */
 	retained(): Readonly<Record<string, number>> {
 		return { stood: this.#stood.size, overdue: this.#overdue?.size ?? 0 };
 	}

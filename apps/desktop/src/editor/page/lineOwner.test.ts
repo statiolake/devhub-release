@@ -1,9 +1,7 @@
 // @vitest-environment jsdom
-/**
- * The command line (`lineOwner.ts`), in the Editor's page driven whole
- * (`controller.testKit.ts`).
- */
+/** The command line (`lineOwner.ts`), in the Editor's page driven whole. */
 
+import { aWindow } from "../core/tree.testKit";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   settled,
@@ -14,8 +12,8 @@ import {
   pageUnderJsdom,
   type TestEditor,
 } from "./controller.testKit";
-import { forgetPersonBindings, setPersonBindings } from "./personKeymap";
-import { placeTables } from "./placeTables.testKit";
+import { forgetPersonBindings } from "./personKeymap";
+import { personHas } from "./placeTables.testKit";
 
 pageUnderJsdom();
 afterEach(() => {
@@ -24,17 +22,15 @@ afterEach(() => {
 
 /** The person has these keys of the Editor's for something else. */
 function rebound(...rows: readonly (readonly [string, string, string])[]) {
-  setPersonBindings({
-    bindings: rows.map(([place, key, command], at) => ({
+  personHas(
+    rows.map(([place, key, command], at) => ({
       keys: [key],
       place,
       command,
       args: [],
       source: ["keybindings", at],
-    })),
-    taken: [],
-    places: placeTables(),
-  } as Parameters<typeof setPersonBindings>[0]);
+    })) as Parameters<typeof personHas>[0],
+  );
 }
 
 /** What stands over `buffer`'s text, and its answers. */
@@ -68,7 +64,7 @@ describe("the line's own acts, with the person's `:` and `<C-o>` for something e
     rebound(["normal", ":", "motion:right"]);
     e.press("破棄して閉じる");
     await settled();
-    expect(e.take()).toContain("pane close editor:1 --top --force");
+    expect(e.take()).toContain(`pane close editor:${aWindow(1)} --top --force`);
   });
 
   it("and only from the command that asked: what came before it on its line was done", async () => {
@@ -81,7 +77,7 @@ describe("the line's own acts, with the person's `:` and `<C-o>` for something e
       e.press(answer);
       await settled();
       const did = e.take().join("\n");
-      expect(did).toContain("pane close editor:1");
+      expect(did).toContain(`pane close editor:${aWindow(1)}`);
       expect(did).not.toContain("!!");
     }
   });
@@ -199,7 +195,7 @@ describe("the command line", () => {
       "host save",
       "windows a.txt",
       "modified ",
-      "pane close editor:1 --top",
+      `pane close editor:${aWindow(1)} --top`,
     ]);
   });
 
@@ -211,7 +207,7 @@ describe("the command line", () => {
     e.take();
     e.line("bd 1");
     // No window shows it: its page says it, wherever the person is.
-    expect(e.take()).toEqual(["notices 1: unsaved:1"]);
+    expect(e.take()).toEqual([`notices ${aWindow(1)}: unsaved:1`]);
     e.press("保存して閉じる");
     await settled();
     const did = e.take();
@@ -292,7 +288,7 @@ describe("the command line", () => {
   it("goes with its window's change to another", async () => {
     const e = await editor({ files: { [A]: ONE, [B]: "bee\nsea\n" } });
     const second = await e.open(B);
-    e.place(1);
+    e.place(aWindow(1));
     e.keys(":");
     const line = e.drawLine();
     e.place(second);
@@ -369,7 +365,6 @@ describe("the command line", () => {
     e.keys("/");
     e.drawLine().submit("th");
     expect(e.cursor).toEqual([3, 1]);
-    // No match is said by the line as it is typed: nothing after.
     e.keys("/");
     e.drawLine().submit("nosuch");
     expect(e.controller.chrome.now().awaited).toBeUndefined();

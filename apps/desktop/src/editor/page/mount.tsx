@@ -1,27 +1,21 @@
 /**
- * A Workspace's Editor (`docs/editor.md` "The page"), mounted in its region
- * of the window's document: one per Workspace with an Editor window in its
- * layout tree. Its windows are the tree's places (`docs/decisions/layout.md`,
- * step 4): each is drawn in its place's slot (`window/slots.ts`), and the
- * region itself is laid over the tree's area, drawing only what floats.
+ * A Workspace's Editor (`docs/editor.md` "The page"), mounted in its region of
+ * the window's document. Its windows are the layout tree's places: each is
+ * drawn in its place's slot (`window/slots.ts`), and the region itself is laid
+ * over the tree's area, drawing only what floats.
  *
- * It asks main where it starts (the Workspace's folder and its kept
- * session) and waits for the theme the document wears, defined before any
- * editor exists, so no frame is drawn in Monaco's default theme. Then the
- * controller (`controller.ts`) makes the windows, each window's listeners
- * (`monaco/input.ts`) give every key to the current window's engine, and
- * React draws the chrome (`Chrome.tsx`). It reads the tree (its tabs, the
- * place with the keyboard) and answers its asks: a window for a new place,
- * windows ended with theirs.
+ * It waits for the theme the document wears, defined before any editor exists,
+ * so no frame is drawn in Monaco's default theme.
  *
- * Everything it hears, it hears on its own elements: the document holds
- * every region, and a key, a paste or a composition in another region is
- * not the Editor's.
+ * Everything it hears, it hears on its own elements: the document holds every
+ * region, and a key, a paste or a composition in another region is not the
+ * Editor's.
  */
 
 import { uncoded } from "../../model/vimErrors";
-import type { WindowId } from "../../model/editorIds";
+import type { PageId } from "../../model/ids";
 import { ownBuffer } from "../session/ownBuffers";
+import type { WorkspaceId } from "../../model/ids";
 import { machineFile } from "../../model/workspaceFile";
 import { markPage } from "../../shell/pageMarks";
 import { StrictMode } from "react";
@@ -46,7 +40,7 @@ import {
   isModified,
 } from "../session/model";
 import type { TreeTabs } from "../session/treeTabs";
-import { isHtmlFile } from "../../model/fileOpeners";
+import { isHtmlFile, ONLY_HTML } from "../../model/fileOpeners";
 
 import { FileAsks } from "./FileAsks";
 import { EmptyWindows } from "./EmptyWindows";
@@ -71,16 +65,14 @@ import { registerLineOpener } from "./lineLayer";
 import { onExtensionHostEnd } from "./hosts";
 import "./editor.css";
 import { failureWords } from "../../shell/failure";
-import { TEXT_FILES } from "../../model/figures";
 
-/** What the document's CSP refused, as it was refused. */
 const cspViolations: string[] = [];
-/** Every error that reached the document (an engine command that threw, rethrown). */
+/** An engine command that threw is rethrown to reach it. */
 const errors: string[] = [];
 let watching = false;
 
 /**
- * Once per document: what the probe reports. (Monaco's own cancellations
+ * What the probe reports, heard once per document. (Monaco's own cancellations
  * are dropped by the document's entry, before its root failure handler:
  * `ignoreMonacoCancellations`.)
  */
@@ -96,30 +88,27 @@ function watchDocument(): void {
 }
 
 export interface EditorMountOptions {
-  /** Its instance: the extension hosts' ports are marked with it. */
+  /** The extension hosts' ports are marked with it. */
   readonly instance: number;
   /**
-   * Hear the Workspace's layout tree as the window reads it: now, then each
+   * The Workspace's layout tree as the window reads it: told now, then at each
    * change. The result stops hearing.
    */
   readonly tree: (listener: (tree: TreeTabs) => void) => () => void;
   /**
-   * The key of a window's page: what its status items (`Chrome`) and its
-   * page notices (`declarePageNotices`) are registered under.
+   * The key a window's page has: its status items (`Chrome`) and its page
+   * notices (`declarePageNotices`) are registered under it.
    */
-  readonly statusKey: (window: WindowId) => string;
-  /** A server's extension's page as the card over its word (`Chrome`). */
+  readonly statusKey: (window: PageId) => string;
+  readonly workspaceId: WorkspaceId;
   readonly pageCard?: DrawStatusPage;
-  /** Hear the slots of this Workspace's Editor windows (`watchSlots`). */
+  /** The slots of this Workspace's Editor windows (`watchSlots`). */
   readonly slots: (
-    listener: (window: WindowId, element: HTMLElement | undefined) => void,
+    listener: (window: PageId, element: HTMLElement | undefined) => void,
   ) => () => void;
 }
 
-/**
- * Start a Workspace's Editor in `container`, on its half of the bridge.
- * Resolves once it is drawn, to what stops it when its region goes.
- */
+/** Resolves once the Editor is drawn, to what stops it when its region goes. */
 export async function mountEditor(
   container: HTMLElement,
   bridge: EditorBridge,
@@ -132,22 +121,24 @@ export async function mountEditor(
   windowsLayer.className = "devhub-editor-held";
   page.append(windowsLayer);
   container.append(page);
-  // What the page draws over the places — the question, the float, the
-  // pickers — floats out of the windows' frames: drawn in the window's
-  // float layer, over the page's box (`shell/window/floats.ts`).
+  // What the page draws over the places is drawn in the window's float layer,
+  // over the page's box (`page.css`).
   const chromeSlot = floatSlot(page);
   const chromeLayer = document.createElement("div");
   chromeLayer.className = "devhub-editor-page devhub-editor-chrome";
   chromeSlot.element.append(chromeLayer);
 
-  /** The first window's background as its editor was made, before any frame. */
+  /** As its editor was made, before any frame. */
   let firstBackground: string | undefined;
 
   let theme: EditorThemeWire | undefined;
-  /** The controller, once made: a theme after the first is worn by it. */
+  /**
+   * Undefined until the controller is made: a theme after the first is worn by
+   * it.
+   */
   const started: { controller?: EditorController } = {};
-  // The theme is the document's, worn once for every Monaco it draws (the
-  // window's document: `ShellDocument`); the Editor follows it.
+  // The theme is the document's, worn once for every Monaco it draws
+  // (`ShellDocument`).
   const firstTheme = new Promise<EditorThemeWire>((resolve) => {
     let first = true;
     const heard = (): void => {
@@ -165,16 +156,15 @@ export async function mountEditor(
     heard();
   });
 
-  /** While set, files are read once it settles (the probe's `holdReads`: a window whose file is still being read). */
+  /** While set, files are read once it settles (the probe's `holdReads`). */
   let readsHeld: Promise<void> | undefined;
 
   const [where, worn] = await Promise.all([
     bridge.getEditorStart(),
     firstTheme,
   ]);
-  // Each window's keys are heard on its frame (`listenFrame`), as the
-  // page's on the page: from the controller's first window on, once the
-  // listener below is made.
+  // A window's keys are heard on its frame from the controller's first window
+  // on, once the listener below is made.
   const listened = new Map<HTMLElement, { dispose(): void } | undefined>();
   const listening: {
     on?: (element: HTMLElement) => { dispose(): void };
@@ -270,14 +260,11 @@ export async function mountEditor(
     },
   );
   started.controller = controller;
-  // A notice's button pressed: the page runs its closure (`notices.ts`).
   bridge.onEditorNoticeAction(({ handle, index }) => {
     controller.notices.act(handle, index);
   });
-  // The extension hosts: the Editor's ends come as window messages from
-  // the preload, the port transferred with each and marked with this
-  // Editor's instance; then it asks for its Workspace's hosts, which ends
-  // any it had and starts new ones.
+  // The Editor's ends come as window messages from the preload, each with its
+  // port. Asking for the Workspace's hosts ends any it had and starts new ones.
   onExtensionHostEnd(options.instance, (end, channel) => {
     controller.hosts.connect(end, channel);
   });
@@ -285,7 +272,6 @@ export async function mountEditor(
     controller.hosts.state(state);
   });
   bridge.startExtensionHosts();
-  // The file tree: drawn in its window (`session/ownBuffers.ts`).
   const tree = new FileTree(
     where.root,
     {
@@ -305,13 +291,12 @@ export async function mountEditor(
       remote: where.remote,
     },
     controller,
-    // As the page this one replaces left it (its page discarded).
+    // As the page this one replaces left it.
     where.fileTree,
   );
   bridge.onEditorDirectoryChanged((change) => {
     tree.listingChanged(change);
   });
-  // The pickers: their keys are taken before the engine's.
   const pickerPorts: PickerPorts = {
     search: (request) => {
       bridge.searchEditorFiles(request);
@@ -342,8 +327,7 @@ export async function mountEditor(
       return true;
     },
   };
-  // Whoever has the keys draws the filled caret (`EditorWindows.syncActive`);
-  // the tree's place and its search are counted on its window's status bar.
+  // Whoever has the keys draws the filled caret (`EditorWindows.syncActive`).
   controller.treeStatus = () => {
     const { cursor, rows } = tree.view();
     const search = tree.searchCount();
@@ -363,7 +347,6 @@ export async function mountEditor(
   bridge.onEditorFileChanged((change) => {
     controller.files.fileChanged(change);
   });
-  // What each window's tab wears of it: its buffer unsaved, its file's state.
   let markedPages = new Set<string>();
   const markPages = () => {
     const { windows } = controller.session;
@@ -385,8 +368,8 @@ export async function mountEditor(
   bridge.onEditorGit((reading) => {
     controller.git.heard(reading);
   });
-  // The files main opens here, held until now (`opens.ts`): once the
-  // page has read the tree, which says the window each opens in.
+  // The files main opens here are held until now: the tree says the window each
+  // opens in.
   void treeRead.then(() =>
     followOpens(controller, {
       // Heard before the held ones are taken: none falls between.
@@ -401,17 +384,15 @@ export async function mountEditor(
       },
     }),
   );
-  // The Markdown preview (`toggle_markdown_preview`, the command line or a chord).
   const preview = new PreviewWindowsModel(controller);
   bridge.onEditorToggleMarkdownPreview(() => {
     preview.toggle();
   });
   const offFind = followOwnFind(controller);
-  // `open_in_builtin_browser` / `open_in_system_browser`: the current
-  // window's file, when it is an HTML file on the Workspace's machine
-  // (`model/fileOpeners.ts`); main refuses one on another machine.
+  // The current window's file is opened when it is an HTML file on the
+  // Workspace's machine; main refuses one on another machine.
   const NOT_HTML = uncoded(
-    `HTML ファイルではありません: ブラウザで開けるのは ${TEXT_FILES.html.join(" / ")} のファイルです`,
+    `HTML ファイルではありません: ブラウザで開ける${ONLY_HTML}`,
   );
   bridge.onEditorOpenInBrowser((where) => {
     const s = controller.session;
@@ -426,7 +407,6 @@ export async function mountEditor(
       .catch(controller.floatPorts.reportFailure);
   });
   const previewPorts: PreviewWindowPorts = {
-    // As a float's: the engine's clipboard follows, a failure is the root's.
     writeClipboard: controller.floatPorts.writeClipboard,
     openLink: (url) => bridge.openEditorLink(url),
     resolvePaths: (cwd, paths) => bridge.resolveEditorPaths(cwd, paths),
@@ -434,16 +414,14 @@ export async function mountEditor(
     embedSignature: (path) => bridge.editorEmbedSignature(path),
     reportFailure: controller.floatPorts.reportFailure,
   };
-  // The settings' global layers: as main has them, then each change.
   bridge.onEditorSettings((layers) => {
     controller.setSettingLayers(layers);
   });
-  // An extension's info or log, from the command line.
   bridge.onEditorShowExtension((show) => {
     void controller.showExtension(show.repository, show.what);
   });
-  // Quitting, or this page about to be discarded: what is not sent yet
-  // goes now (the page gets no pagehide), and where each window is.
+  // Quitting, or this page about to be discarded: the page gets no pagehide, so
+  // what is not sent yet goes now.
   bridge.onEditorFlush(() => {
     controller.persistence.flushSave();
     bridge.editorFlushed(
@@ -452,16 +430,11 @@ export async function mountEditor(
       tree.kept(),
     );
   });
-  // The tree: its tabs and the place with the keyboard (`places.set`), and
-  // where this Workspace's windows are drawn (`setSlot`) — while this page
-  // is the Workspace's (`stop`).
   const offTree = options.tree((now) => {
     controller.places.set(now);
     readTree();
   });
-  // What is dropped on a window drawn at its place (`drops.ts`): each is a
-  // page, its handling declared under its page's key while it is drawn.
-  const dropped = new Set<number>();
+  const dropped = new Set<PageId>();
   const offSlots = options.slots((window, element) => {
     controller.setSlot(window, element);
     const key = options.statusKey(window);
@@ -480,12 +453,12 @@ export async function mountEditor(
             controller.windows.mounted.get(window)?.buffer ===
             ownBuffer(controller.session, "files"),
           where.remote,
+          options.workspaceId,
         ),
       );
     }
-    // The keyboard placed on its place before its frame was there
-    // (`window/keyboard.ts`): it lands now, where the Editor may put it
-    // (`EditorController.focus`).
+    // The keyboard was placed on the window's place before its frame was there
+    // (`window/keyboard.ts`).
     const m = controller.windows.mounted.get(window);
     if (
       element !== undefined &&
@@ -494,36 +467,37 @@ export async function mountEditor(
     )
       controller.focus();
   });
-  // The tree's asks: a window for a place it makes, windows it ended.
   const answerAsk = async (ask: EditorPaneAskWire) => {
     try {
       if (ask.kind === "open") {
-        const window = controller.openWindowFor({
+        controller.openWindowFor(ask.window, {
           ...(ask.buffer === undefined ? {} : { buffer: ask.buffer }),
-          ...(ask.from === undefined ? {} : { from: ask.from }),
+          ...(ask.fromId === undefined ? {} : { fromId: ask.fromId }),
           ...(ask.file === undefined ? {} : { file: ask.file }),
         });
         controller.places.report();
-        bridge.answerEditorPane(ask.id, { window });
+        bridge.answerEditorPane(ask.id, { kind: "done" });
       } else if (ask.kind === "save") {
         const left = await controller.saveFor(ask.windows);
         controller.places.report();
         bridge.answerEditorPane(
           ask.id,
           left === undefined
-            ? { done: true }
+            ? { kind: "done" }
             : {
-                error: `「${left}」を保存できなかったため、閉じていません。理由はエディタに出ています。`,
+                kind: "refused",
+                message: `「${left}」を保存できなかったため、閉じていません。理由はエディタに出ています。`,
               },
         );
       } else {
         controller.closeWindowsFor(ask.windows, ask.force);
         controller.places.report();
-        bridge.answerEditorPane(ask.id, { done: true });
+        bridge.answerEditorPane(ask.id, { kind: "done" });
       }
     } catch (error) {
       bridge.answerEditorPane(ask.id, {
-        error: failureWords(error),
+        kind: "refused",
+        message: failureWords(error),
       });
     }
   };
@@ -560,17 +534,18 @@ export async function mountEditor(
     },
     cursors: () => controller.current().view.insert.cursors(),
   };
-  // The keys: the tree's while its window has the focus (made from the
-  // new-page picker, `<D-q>h` goes to it like any pane).
+  // The tree has the keys while its window has the focus.
   const editorIdle = () => controller.windows.current?.engine.idle === true;
-  // The file tree's window: every key the tree's but the window's own
-  // (the command line).
+  // Every key is the tree's but the window's own (the command line).
   const toTree = (key: string) => tree.focused && editorIdle() && key !== ":";
   const toEngine = (key: string) => {
     controller.target.handleKey(key);
     preview.search();
   };
-  /** Whether text given to the page is the engine's: nothing over the text has the keys. */
+  /**
+   * Text given to the page is the engine's when nothing over the text has the
+   * keys.
+   */
   const takesCommits = () =>
     !tree.focused && !pickers.open && !controller.diskDiff.shown;
   const target: InputTarget = {
@@ -593,12 +568,11 @@ export async function mountEditor(
         tree.handleKey(key);
         return;
       }
-      // The Markdown preview's window: its scroll keys, the rest the engine's.
+      // Its scroll keys are the preview's, the rest the engine's.
       if (preview.current && editorIdle()) {
         for (const one of preview.key(key)) toEngine(one);
         return;
       }
-      // Compared with the disk, the window's keys are the view's.
       if (editorIdle() && controller.diskDiff.key(key)) return;
       if (pickers.resultKey(key)) return;
       toEngine(key);
@@ -607,8 +581,6 @@ export async function mountEditor(
       if (takesCommits()) controller.target.handleCommit(text);
     },
   };
-  // What is heard on the page and on each window's frame: the keys, the
-  // pastes and drops, the compositions, the clipboard read again.
   listening.on = (root: HTMLElement) => {
     const input = listenInput({
       // A key with the focus on the element itself (the keyboard placed on
@@ -619,10 +591,10 @@ export async function mountEditor(
       // `[terminal] mac_option_is_meta` is the terminal's; the Editor's
       // Option types its character (an option of its own is later's).
       optionIsMeta: () => false,
-      // A picker's, the find bar's and a float's fields take their own keys, pastes and
-      // drops. (The command line is not in the page: `lineLayer.ts`.)
-      // A drop on the file tree is the tree's (`fileTree/tree.ts`). Words
-      // selected on the page (a preview's) are copied by the page itself.
+      // A picker's, the find bar's and a float's fields take their own keys,
+      // pastes and drops, and a drop on the file tree is the tree's. (The
+      // command line is not in the page: `lineLayer.ts`.) Words selected on the
+      // page (a preview's) are copied by the page itself.
       passThrough: (event) =>
         (event.type === "drop" && overTree(event.target)) ||
         copiesWords(event) ||
@@ -653,11 +625,10 @@ export async function mountEditor(
       )
         void controller.clipboard.refresh();
     };
-    // The middle button pastes nothing anywhere in the Editor: Chromium on
-    // Linux pastes the X primary selection on its release into the focused
-    // input, which is the editor's even when the press was on the chrome,
-    // and would reach the engine as a GUI paste (`<D-v>`). A Mac has no
-    // such paste.
+    // Chromium on Linux pastes the X primary selection on the middle button's
+    // release into the focused input, which is the editor's even when the press
+    // was on the chrome, and would reach the engine as a GUI paste
+    // (`docs/editor.md` "The mouse").
     const middle = (event: MouseEvent) => {
       if (event.button === 1) event.preventDefault();
     };
@@ -683,8 +654,7 @@ export async function mountEditor(
   };
   listenAll(true);
   listenOn(page);
-  // The window regaining the focus while it is in the Editor: the clipboard
-  // read again.
+  // The window has the focus again while it is in the Editor.
   window.addEventListener("focus", () => {
     const active = document.activeElement;
     if (active !== null && controller.owns(active))
@@ -727,8 +697,6 @@ export async function mountEditor(
       />
     </StrictMode>,
   );
-  // `<D-q>:` with the keys in this Editor (its page, a window's frame at
-  // its place, or the place's region) opens the line here, as `:` does.
   registerLineOpener(
     (at) => controller.owns(at) || controller.drawnIn(at),
     () => {
@@ -762,9 +730,8 @@ export async function mountEditor(
     },
   });
 
-  // Its region gone (the Workspace's pages discarded, or the page made
-  // again): it no longer hears the tree or the slots — the Workspace's
-  // next Editor does — and its windows leave the places they were drawn.
+  // Its region is gone: the Workspace's next Editor hears the tree and the
+  // slots.
   return () => {
     offTree();
     offSlots();

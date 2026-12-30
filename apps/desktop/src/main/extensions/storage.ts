@@ -1,21 +1,10 @@
 /**
- * What an extension keeps (`ctx.storage`, `workspace.storage`;
- * `docs/extensions.md`, "The API"): main's, on this Mac,
- * `<userData>/extensions/storage/<owner>__<repo>.json`. One file per
- * extension: its DevHub-wide keys and, per Workspace (its folder on its
- * machine, so a container attached or not is the same Workspace), its own.
- *
- * - Values are JSON, at most `MAX_VALUE_BYTES` serialized; a key is a
- *   non-empty string. Setting `undefined` removes the key.
- * - A write replaces the file whole, off main's thread, and "set" means on
- *   disk (`storage/coalescedFile.ts`): sets made at once share a write. A
- *   file that cannot be read or parsed is an error said with its path, never
- *   an empty store: the next write would otherwise destroy what the person
- *   may still repair.
- * - It is the extension's: `forget` does not touch it. A secret is never
- *   kept here (`secrets.ts`).
+ * What an extension keeps (`docs/extensions.md`, "Secrets, settings and storage
+ * for parts"): one file per extension, on this Mac. A secret is never kept here
+ * (`secrets.ts`).
  */
 
+import type { ExtensionKey } from "../../model/page.js";
 import {
 	machineIdOf,
 	isMachineId,
@@ -59,7 +48,6 @@ export function workspaceKey(
 	return `${machineIdOf(machine)}\u0000${folder}`;
 }
 
-/** `workspaceKey`'s machine and folder again. */
 export function parseWorkspaceKey(
 	key: string,
 ): Pick<WorkspaceInfo, "machine" | "folder"> {
@@ -82,12 +70,11 @@ function checkKey(key: unknown): asserts key is string {
 
 /** A key written (`undefined` `workspace`: the extension's own). */
 export type StorageSetListener = (
-	repository: string,
+	repository: ExtensionKey,
 	workspace: string | undefined,
 	key: string,
 ) => void;
 
-/** An extension's store, and the file that follows it. */
 interface Kept {
 	readonly stored: Stored;
 	readonly file: CoalescedFile;
@@ -109,7 +96,7 @@ function decodeStored(value: unknown): Stored {
 
 export class ExtensionStorage {
 	readonly #root: string;
-	readonly #cache = new Map<string, Promise<Kept>>();
+	readonly #cache = new Map<ExtensionKey, Promise<Kept>>();
 	readonly #didSet: StorageSetListener | undefined;
 	/** The Workspaces' data on its way, one after another (`move`). */
 	readonly #moves: Turns<this> = new Map();
@@ -120,11 +107,11 @@ export class ExtensionStorage {
 		this.#didSet = didSet;
 	}
 
-	#path(repository: string): string {
+	#path(repository: ExtensionKey): string {
 		return join(this.#root, `${repository.replace("/", "__")}.json`);
 	}
 
-	#load(repository: string): Promise<Kept> {
+	#load(repository: ExtensionKey): Promise<Kept> {
 		return keptUnlessFailed(this.#cache, repository, async () => {
 			const path = this.#path(repository);
 			const { value } = await readJsonFileAsync(path, decodeStored, {
@@ -147,7 +134,7 @@ export class ExtensionStorage {
 
 	/** `workspace` is a `workspaceKey`; absent for the extension's own. */
 	async get(
-		repository: string,
+		repository: ExtensionKey,
 		workspace: string | undefined,
 		key: unknown,
 	): Promise<JsonValue | undefined> {
@@ -162,7 +149,7 @@ export class ExtensionStorage {
 	}
 
 	async set(
-		repository: string,
+		repository: ExtensionKey,
 		workspace: string | undefined,
 		key: unknown,
 		value: JsonValue | undefined,
@@ -193,12 +180,11 @@ export class ExtensionStorage {
 	}
 
 	/**
-	 * A Workspace's folder went from `from` to `to` (`workspaceKey`s; the person
-	 * said where): what every extension keeps of it goes along, one that is
-	 * off now too. Where the new place kept a key already, that value stays
-	 * under the old one: neither is lost. What is asked for meanwhile waits,
-	 * so an extension never finds the new place empty. Throws once every file
-	 * was tried: one that cannot be read costs only its own extension's.
+	 * A Workspace's folder went from `from` to `to` (`workspaceKey`s): what every
+	 * extension keeps of it goes along, one that is off now too. What is asked
+	 * for meanwhile waits, so an extension never finds the new place empty.
+	 * Throws once every file was tried: one that cannot be read costs only its
+	 * own extension's.
 	 */
 	move(from: string, to: string): Promise<void> {
 		return inTurn(this.#moves, this, () => this.#move(from, to));
@@ -216,7 +202,7 @@ export class ExtensionStorage {
 				const repository = /^([^_]+)__(.+)\.json$/u.exec(name);
 				if (repository === null) return;
 				const { stored, file } = await this.#load(
-					`${repository[1]!}/${repository[2]!}`,
+					`${repository[1]!}/${repository[2]!}` as ExtensionKey,
 				);
 				const goes = stored.workspaces[from];
 				if (goes === undefined) return;
@@ -236,7 +222,7 @@ export class ExtensionStorage {
 
 	/** Each Workspace (its `workspaceKey`) that keeps `key`, and its value. */
 	async entries(
-		repository: string,
+		repository: ExtensionKey,
 		key: unknown,
 	): Promise<readonly (readonly [string, JsonValue])[]> {
 		checkKey(key);

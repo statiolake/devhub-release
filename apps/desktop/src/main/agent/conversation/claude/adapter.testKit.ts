@@ -213,7 +213,7 @@ export function skippedLines(adapter: ClaudeAdapter): string[] {
 export function stillGoesOn(adapter: ClaudeAdapter): void {
 	adapter.received(result());
 	expect(adapter.transcript.state).toMatchObject({
-		phase: "ready",
+		kind: "ready",
 		turn: "none",
 	});
 	expect(adapter.transcript.entries.at(-1)).toMatchObject({
@@ -273,3 +273,9 @@ export const historyOf =
 	(adapter: ClaudeAdapter) =>
 	(record: Record<string, unknown>): ReturnType<ClaudeAdapter["received"]> =>
 		adapter.received(json({ type: "devhub_history", record }));
+
+/** A `system` line of the session's, of `subtype`. */
+export const systemLine = (
+	subtype: string,
+	fields: Record<string, unknown> = {},
+): string => json({ type: "system", subtype, session_id: SESSION, ...fields });

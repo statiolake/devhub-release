@@ -1,28 +1,14 @@
 /**
- * Where the Orchestrator screen's left pane was, for the next time it is
- * shown: the tab, the task open over the questions or the diagram, how far
- * it was scrolled, and which question each unsent answer is to. The words are
- * in the page's book of drafts (`draftBook.ts`).
+ * Where the Orchestrator's board was, for the next time it is shown. The words
+ * are in the page's book of drafts (`draftBook.ts`).
  *
- * The left pane unmounts whenever the Orchestrator row is not selected
- * (`AgentsApp`), but this page lives for the session, so a module is enough:
- * coming back — Back (prefix+h), the Sidebar's row, `focus orchestrator` —
- * mounts the pane again, and it reads this. A restart starts on the board; of
- * all this only the words the person has not sent are there again, which main
- * keeps (`boardDrafts.ts`). Only the tab is also kept in `sessionStorage`, so it
- * survives a reload of the page as it did before.
- *
- * A task open here is a place of its own in Back and
- * Forward (`orchestratorHistory.ts`, `docs/window-and-pages.md`): the model
- * keeps which one each entry showed, and this memory is what the pane draws
- * from when no snapshot says otherwise.
+ * The pane unmounts whenever the Orchestrator row is not selected, but the page
+ * lives for the session, so a module is enough. After a restart only the words
+ * the person has not sent are there again, which main keeps (`boardDrafts.ts`).
  */
 
-import type {
-  TaskId,
-  EscalationId,
-  TroubleId,
-} from "../../model/orchestrationIds";
+import { boardPublished } from "../../ipc/boardReading";
+import type { TaskId, EscalationId, TroubleId } from "../../model/ids";
 import type {
   EscalationWire,
   OrchestratorBoardWire,
@@ -48,19 +34,17 @@ export interface ThreadScroll {
 }
 
 export interface OrchestratorMemory {
-  /** Per task. */
   readonly scroll: Map<TaskId, ThreadScroll>;
   /** What main kept of the board's drafts is in the page's book (`takeBoardDrafts`). */
   told: boolean;
   /**
-   * Each question the person has an unsent answer to, as the board had it last:
-   * one held is not on the wire until it stands again.
+   * The question of each unsent answer, as the board had it last: one held is
+   * not on the wire until it stands again.
    */
   readonly questions: Map<EscalationId, EscalationWire>;
   /**
-   * The answers put aside by the person while the question is held
-   * (「あとで続ける」): kept, but not what the composer is about until it
-   * stands again.
+   * Put aside by the person while the question is held (「あとで続ける」):
+   * kept, but not what the composer is about until it stands again.
    */
   readonly parked: Set<EscalationId>;
   /**
@@ -94,7 +78,6 @@ export function forgetOrchestratorMemory(
   takeBoardDrafts(kept);
 }
 
-/** What main kept of the board's drafts, as the page starts. */
 export function takeBoardDrafts(kept: readonly BoardDraft[]): void {
   for (const { of, words, pictures } of kept) {
     wordsWritten(of, words);
@@ -103,7 +86,6 @@ export function takeBoardDrafts(kept: readonly BoardDraft[]): void {
   memory.told = true;
 }
 
-/** The board's drafts the page has. */
 export function boardDraftsHere(): readonly BoardDraft[] {
   return draftsHere().flatMap(({ at, words, pictures }) =>
     at.kind !== "field" && isBoardDraft(at)
@@ -113,24 +95,18 @@ export function boardDraftsHere(): readonly BoardDraft[] {
 }
 
 /**
- * What a finished task left here, let go: everything kept per task (its
- * scroll, its unsent words and their pictures, its "sent") is kept only
- * while the board still shows that task. A closed task holds nothing
- * (docs/orchestrator.md, "Completion"). A
- * board main has not published yet (revision 0: the page's first, or no
- * orchestrator) says nothing of what is open, and lets nothing go.
+ * Everything kept per task is kept only while the board still shows that task
+ * (`docs/orchestrator.md`, "Completion").
  *
- * An unsent answer is the person's: it goes with its task, never with its
- * question leaving the board (held behind something stronger, it is not on
- * the wire; it comes back). What it is about is said in its composer
- * (`answerSubject`). That a task ended with words unsent is main's to know and
- * to say, whose drafts they are (`main/drafts/leftUnsent.ts`); here only the
- * page's own copy goes. Its pictures are answered, for the page to let go of.
+ * An unsent answer goes with its task, never with its question leaving the
+ * board. That a task ended with words unsent is main's to know and to say
+ * (`main/drafts/leftUnsent.ts`); here only the page's own copy goes. Its
+ * pictures are answered, for the page to let go of.
  */
 export function releaseOrchestratorMemory(
   board: Pick<OrchestratorBoardWire, "revision" | "tasks">,
 ): readonly DraftPicture[] {
-  if (board.revision === 0) return [];
+  if (!boardPublished(board)) return [];
   const open = new Set(board.tasks.map((one) => one.id));
   const gone = (taskId: TaskId) => !open.has(taskId);
   const pictures: DraftPicture[] = [];
@@ -144,7 +120,7 @@ export function releaseOrchestratorMemory(
       memory.parked.delete(id);
     }
   for (const draft of boardDraftsHere())
-    if ("task" in draft.of && gone(draft.of.task)) {
+    if ("taskId" in draft.of && gone(draft.of.taskId)) {
       pictures.push(...draft.pictures);
       forgetDraft(draft.of);
     }
@@ -154,25 +130,19 @@ export function releaseOrchestratorMemory(
 /** Why the question an unsent answer is about cannot take it now. */
 export type AnswerGone = "held" | "answered" | "withdrawn";
 
-/** What a task's composer answers, and whether it can be sent now. */
 export interface AnswerSubject {
   /** The question: as the board has it, else as it was written to. */
   readonly question: EscalationWire;
-  /**
-   * Undefined: it stands open on the board, and the answer goes. Else the
-   * words stay, and the composer says why they cannot go.
-   */
+  /** Undefined: it stands open on the board, and the answer goes. */
   readonly gone?: AnswerGone;
 }
 
 /**
- * The question a task's composer answers (`QuestionDetails`, `TaskView`):
- * the one the person has an unsent answer to (not put aside), whatever
- * stands on the task now; else what stands (`standing`). Only the person
- * moves it off a question they are writing to — sending, or discarding
- * or putting aside their words; an update of the board changes how the
- * question stands, never which one is drawn.
- * Read at each drawing from the page's book (`draftBook.ts`).
+ * The question a task's composer answers: the one the person has an unsent
+ * answer to (not put aside), else what stands (`standing`). Only the person
+ * moves it off a question they are writing to, never an update of the board
+ * (`docs/orchestrator.md`, "An answer being written is the person's until they
+ * let it go").
  */
 export function answerSubject(
   task: TaskWire,
@@ -180,8 +150,8 @@ export function answerSubject(
 ): AnswerSubject | undefined {
   const drafts: EscalationWire[] = [];
   for (const { of } of boardDraftsHere()) {
-    if (of.kind !== "escalation" || of.task !== task.id) continue;
-    const id = of.escalation;
+    if (of.kind !== "escalation" || of.taskId !== task.id) continue;
+    const id = of.escalationId;
     const now = task.escalations.find((one) => one.id === id);
     if (now !== undefined) memory.questions.set(id, now);
     // One the board has not shown since the page started has yet to stand.

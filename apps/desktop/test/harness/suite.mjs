@@ -11,7 +11,6 @@ const { app, protocol } = createRequire(import.meta.url)("electron");
 
 const told = (error) => String(error?.stack ?? error);
 
-/** Says how many failed, a suite's last line, and gives it back. */
 export const sayFailed = (failed) => {
   console.log(failed === 0 ? "# all passed" : `# ${String(failed)} failed`);
   return failed;
@@ -113,7 +112,6 @@ export function suite({ only, seconds: each, before, after, stuck }) {
         await after?.(lost);
       }
     },
-    /** How many failed, said last. */
     ended() {
       return sayFailed(failed);
     },

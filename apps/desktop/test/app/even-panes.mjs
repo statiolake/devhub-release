@@ -1,27 +1,22 @@
-// The panes of a row share its width evenly as panes come and go, and a
-// pane that only came and went leaves the row as it was
-// (`docs/decisions/layout.md`, "A row is evened as panes come and go"): DevHub from this checkout
-// on the harness profile (`test/harness/app.mjs`), a page of the built-in
-// browser opened beside a terminal as a link opens it, the seams dragged
-// with X's pointer, the widths read off the window. While the panes travel,
-// no pane's page is drawn over another's (`docs/pane-motion.md`).
-//
-//   scripts/with-xvfb.sh node test/app/even-panes.mjs   (after the build)
+// `docs/panes.md`, "A row is evened as panes come and go", in the app: a page of the
+// built-in browser opened beside a terminal as a link opens it, the seams dragged with X's
+// pointer, the widths read off the window. While the panes travel, no pane's page is drawn over
+// another's (`docs/pane-motion.md`).
 import { laidOut } from "../harness/onScreen.mjs";
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import {
+  atRest,
   newRun,
-  until,
   windowOf,
-  windowPlace,
+  pointAt,
   xdotool,
   originOf,
   sendPage,
 } from "../harness/drive.mjs";
 
-const run = await newRun("dh-even-");
+const run = await newRun();
 const { paths, port } = run;
 const { check } = run;
 const { drawn, workspaceNamed, paneAct, openLink } = windowOf(port);
@@ -34,8 +29,7 @@ const app = await run.start({
   size: [1600, 900],
 });
 
-// Each frame, every page drawn and the part of it that is seen: its box
-// (as its transform has it now) less its clip. Read in a task after the
+// What is seen of a page is its box less its clip, read in a task after the
 // frame's callbacks, which write the clip (`window/paneGlide.ts`). A browser
 // page's place is not one of them: its view is placed at once.
 const SAMPLER = `(() => {
@@ -62,38 +56,25 @@ try {
   const workspace = await workspaceNamed("alpha");
   app.newTab(paths.workspaceA);
 
-  /** A pane command, as the Workspace's tree runs it. */
   const act = (...words) => paneAct(workspace, words);
-  /** The panes of the tab on screen, left to right then down: id and size. */
   const panes = () =>
     doc.evaluate(`[...document.querySelectorAll(".pane-edge")]
       .filter((e) => e.closest("[data-hidden]") === null)
       .map((e) => { const b = e.getBoundingClientRect(); return { id: e.dataset.pane, x: b.x, y: b.y, width: Math.round(b.width), height: Math.round(b.height) }; })
       .filter((one) => one.width > 0)
       .sort((a, b) => a.x - b.x || a.y - b.y)`);
-  /** Whether a pane is on its way: a late frame leaves it where it was, which is no rest. */
+  /** A late frame leaves a pane where it was, which is no rest. */
   const moving = () =>
     doc.evaluate(
       `[...document.querySelectorAll(".pane-edge")].some((e) => e.getAnimations().length > 0)`,
     );
-  /** The panes once there are `count` and nothing moves. */
-  const settled = async (count) => {
-    let last = "";
-    return until(
+  const settled = (count) =>
+    atRest(
       `${String(count)} panes at rest`,
-      async () => {
-        if (await moving()) return undefined;
-        const now = await panes();
-        const said = JSON.stringify(now);
-        const still = said === last;
-        last = said;
-        return still && now.length === count ? now : undefined;
-      },
+      async () => ((await moving()) ? undefined : panes()),
+      (now) => now.length === count,
       15_000,
-    ).catch(async (error) => {
-      throw new Error(`${error.message}; the panes: ${last}`);
-    });
-  };
+    );
   const widths = (all) => all.map((one) => one.width);
   const even = (sizes, what) =>
     assert.ok(
@@ -106,9 +87,7 @@ try {
         sizes.every((one, i) => Math.abs(one - wanted[i]) <= 1),
       `${what}: ${sizes.join(", ")}, where they were ${wanted.join(", ")}`,
     );
-  /** A page opened as a link in the Workspace is: beside the pane with the keys. */
   const openPage = (path) => openLink(`${site}${path}`, workspace);
-  /** The seam after pane `index` dragged by `dx` with X's pointer. */
   const drag = async (index, dx) => {
     const seam = await doc.evaluate(`(() => {
       const all = [...document.querySelectorAll(".pane-border")]
@@ -119,14 +98,7 @@ try {
       const r = all[${String(index)}];
       return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
     })()`);
-    const at = windowPlace();
-    const to = (x) =>
-      xdotool(
-        "mousemove",
-        "--sync",
-        String(Math.round(at.x + x)),
-        String(Math.round(at.y + seam.y)),
-      );
+    const to = (x) => pointAt(x, seam.y);
     to(seam.x);
     await sleep(200);
     xdotool("mousedown", "1");

@@ -13,17 +13,34 @@ import {
   workspaceOf,
   type PaneRequest,
 } from "./paneCommands.js";
-import { mintPageId } from "./pageId.js";
+import { aPageId, aPaneId } from "./ids.testKit.js";
+import { mintId, type PaneId } from "./ids.js";
+import type { Invocation } from "./commandLine.js";
+import { Refusal } from "./refusal.js";
+
+const PANE = aPaneId("11111111-1111-4111-8111-111111111111");
+const OTHER = aPaneId("22222222-2222-4222-8222-222222222222");
+const PAGE = aPageId("33333333-3333-4333-8333-333333333333");
+const LEFT = { kind: "position", where: "left", tab: { kind: "on-screen" } };
+
+/** What was asked, or the words it is refused in. */
+function asked(invocation: Invocation): PaneRequest | string {
+  try {
+    return paneRequest(invocation);
+  } catch (error) {
+    if (error instanceof Refusal) return error.message;
+    throw error;
+  }
+}
 
 const TABLE = { all: () => PANE_DECLARATIONS };
 
-/** A line typed at `:`, read into a request (or its refusal). */
+/** A line typed at `:`. */
 function typed(line: string): PaneRequest | string {
   const read = readLine(TABLE, line);
   if (read.kind !== "run")
     return read.kind === "refused" ? read.message : read.kind;
-  const request = paneRequest(read.invocation);
-  return "error" in request ? request.error : request;
+  return asked(read.invocation);
 }
 
 /** The same words as `devhub --tell pane …` or a binding's args send them. */
@@ -34,23 +51,35 @@ function told(name: "pane" | "term", ...words: string[]): PaneRequest | string {
   );
   if (read.kind !== "run")
     return read.kind === "refused" ? read.message : read.kind;
-  const request = paneRequest(read.invocation);
-  return "error" in request ? request.error : request;
+  return asked(read.invocation);
 }
 
 describe("selectors", () => {
   it("reads ids, focused, self and positions, in a tab or the one on screen", () => {
-    expect(readSelector("rab12cd34")).toEqual({ kind: "id", id: "rab12cd34" });
+    expect(readSelector(PANE)).toEqual({ kind: "id", id: PANE });
     expect(readSelector("focused")).toEqual({ kind: "focused" });
     expect(readSelector("self")).toEqual({ kind: "self" });
     expect(readSelector("bottom-right")).toEqual({
       kind: "position",
       where: "bottom-right",
+      tab: { kind: "on-screen" },
     });
     expect(readSelector("t2/left")).toEqual({
       kind: "position",
       where: "left",
-      tab: 1,
+      tab: { kind: "number", number: 2 },
+    });
+  });
+
+  it("reads a page by its kind: by its id, or by what a person calls it", () => {
+    expect(readSelector(`browser:${PAGE}`)).toEqual({
+      kind: "page",
+      pageId: PAGE,
+    });
+    expect(readSelector("editor:3")).toEqual({
+      kind: "page-called",
+      pageKind: "editor",
+      label: "3",
     });
   });
 
@@ -63,22 +92,20 @@ describe("selectors", () => {
       "rABCDEFGH",
       "r123",
     ])
-      expect(readSelector(bad)).toMatchObject({
-        error: expect.stringContaining("はペーンを指していません"),
-      });
+      expect(() => readSelector(bad)).toThrow(/はペーンを指していません/u);
   });
 });
 
 describe("sizes", () => {
   it("reads cells, steps and shares", () => {
-    expect(readSize("40")).toEqual({ cells: 40 });
-    expect(readSize("+5")).toEqual({ step: 5 });
-    expect(readSize("-5")).toEqual({ step: -5 });
-    expect(readSize("30%")).toEqual({ percent: 30 });
+    expect(readSize("40")).toEqual({ kind: "cells", cells: 40 });
+    expect(readSize("+5")).toEqual({ kind: "step", step: 5 });
+    expect(readSize("-5")).toEqual({ kind: "step", step: -5 });
+    expect(readSize("30%")).toEqual({ kind: "percent", percent: 30 });
   });
   it("refuses the rest", () => {
     for (const bad of ["0", "100%", "+5%", "x", "4.5"])
-      expect(readSize(bad)).toHaveProperty("error");
+      expect(() => readSize(bad)).toThrow(Refusal);
   });
 });
 
@@ -108,7 +135,7 @@ describe("pane", () => {
       kind: "split",
       direction: "right",
       of: { kind: "focused" },
-      size: { percent: 30 },
+      size: { kind: "percent", percent: 30 },
       focus: true,
       page: {
         kind: "terminal",
@@ -182,7 +209,7 @@ describe("pane", () => {
         start: { profile: "codex", name: "fix", model: "m1" },
       },
     });
-    // How it is shown is its profile's kind's: no flag chooses it.
+    // How it is shown is its profile's kind's.
     for (const flag of ["--gui", "--tui"])
       expect(told("pane", "split", "right", "--kind", "agent", flag)).toMatch(
         new RegExp(`${flag} というフラグはありません`, "u"),
@@ -203,12 +230,15 @@ describe("pane", () => {
     });
     expect(told("pane", "tab", "next")).toEqual({
       kind: "tab-select",
-      tab: "next",
+      tab: { kind: "next" },
     });
-    expect(told("pane", "tab", "3")).toEqual({ kind: "tab-select", tab: 2 });
+    expect(told("pane", "tab", "3")).toEqual({
+      kind: "tab-select",
+      tab: { kind: "number", number: 3 },
+    });
     expect(told("pane", "tab", "move", "1")).toEqual({
       kind: "tab-move",
-      to: 0,
+      to: { kind: "number", number: 1 },
     });
     expect(told("pane", "tab", "rename", "build", "logs")).toEqual({
       kind: "tab-rename",
@@ -224,35 +254,37 @@ describe("pane", () => {
   it("reads moves to an edge, a new tab and tab N", () => {
     expect(told("pane", "move", "left", "new-tab")).toEqual({
       kind: "move",
-      pane: { kind: "position", where: "left" },
-      to: "new-tab",
+      pane: LEFT,
+      to: { kind: "new-tab" },
     });
-    expect(told("pane", "move", "rab12cd34", "tab", "2")).toEqual({
+    expect(told("pane", "move", PANE, "tab", "2")).toEqual({
       kind: "move",
-      pane: { kind: "id", id: "rab12cd34" },
-      to: { tab: 1 },
+      pane: { kind: "id", id: PANE },
+      to: { kind: "tab", tab: { kind: "number", number: 2 } },
     });
-    // Beside a pane named, on that side of it (a drag's drop on its half).
-    expect(
-      told("pane", "move", "rab12cd34", "down", "--of", "rcd34ef56"),
-    ).toEqual({
+    // A drag's drop on the half of a pane.
+    expect(told("pane", "move", PANE, "down", "--of", OTHER)).toEqual({
       kind: "move",
-      pane: { kind: "id", id: "rab12cd34" },
-      to: { beside: { kind: "id", id: "rcd34ef56" }, side: "down" },
+      pane: { kind: "id", id: PANE },
+      to: { kind: "beside", of: { kind: "id", id: OTHER }, side: "down" },
     });
-    expect(
-      told("pane", "move", "rab12cd34", "new-tab", "--of", "rcd34ef56"),
-    ).toBe("--of には側を付けてください: left、right、up、down");
-    // Along a whole edge of another tab (a drag's drop on that tab's edge).
-    expect(told("pane", "move", "rab12cd34", "left", "--tab", "2")).toEqual({
+    expect(told("pane", "move", PANE, "new-tab", "--of", OTHER)).toBe(
+      "--of には側を付けてください: left、right、up、down",
+    );
+    // A drag's drop on the edge of another tab.
+    expect(told("pane", "move", PANE, "left", "--tab", "2")).toEqual({
       kind: "move",
-      pane: { kind: "id", id: "rab12cd34" },
-      to: { tab: 1, side: "left" },
+      pane: { kind: "id", id: PANE },
+      to: {
+        kind: "tab-edge",
+        tab: { kind: "number", number: 2 },
+        side: "left",
+      },
     });
-    expect(
-      told("pane", "move", "rab12cd34", "left", "--tab=2", "--of=rcd34ef56"),
-    ).toBe("--of はペーン、--tab はタブを指します。どちらかにしてください");
-    expect(told("pane", "move", "rab12cd34", "left", "--tab", "x")).toBe(
+    expect(told("pane", "move", PANE, "left", "--tab=2", `--of=${OTHER}`)).toBe(
+      "--of はペーン、--tab はタブを指します。どちらかにしてください",
+    );
+    expect(told("pane", "move", PANE, "left", "--tab", "x")).toBe(
       "--tab: x は 1 以上の整数ではありません",
     );
   });
@@ -260,16 +292,13 @@ describe("pane", () => {
   it("reads a whole tab put into another", () => {
     expect(told("pane", "tab", "join", "2", "left")).toEqual({
       kind: "tab-join",
-      tab: 1,
-      side: "left",
+      tab: { kind: "number", number: 2 },
+      to: { kind: "tab-edge", tab: { kind: "on-screen" }, side: "left" },
     });
-    expect(
-      told("pane", "tab", "join", "2", "down", "--of", "rcd34ef56"),
-    ).toEqual({
+    expect(told("pane", "tab", "join", "2", "down", "--of", OTHER)).toEqual({
       kind: "tab-join",
-      tab: 1,
-      side: "down",
-      of: { kind: "id", id: "rcd34ef56" },
+      tab: { kind: "number", number: 2 },
+      to: { kind: "beside", of: { kind: "id", id: OTHER }, side: "down" },
     });
   });
 
@@ -277,12 +306,12 @@ describe("pane", () => {
     expect(told("pane", "resize", "self", "--width", "+4")).toEqual({
       kind: "resize",
       pane: { kind: "self" },
-      width: { step: 4 },
+      width: { kind: "step", step: 4 },
     });
     expect(told("pane", "resize", "self")).toMatch(/--width か --height/);
   });
 
-  it("switches what a view shows: the pane and the thing by its id", () => {
+  it("switches what a pane shows: the pane, and the page as it is typed", () => {
     expect(told("pane", "switch", "focused", "12")).toEqual({
       kind: "switch",
       pane: { kind: "focused" },
@@ -307,7 +336,7 @@ describe("pane", () => {
         /"type"、"keys"、"paste"、"capture"、"wait"、"run"、"signal"/u,
       );
     expect(told("pane", "close")).toMatch(
-      /^pane の pane（ペーン: id（r…、pane list の）/u,
+      /^pane の pane（ペーン: id（pane list の）/u,
     );
   });
 
@@ -317,7 +346,7 @@ describe("pane", () => {
       ask: "a1",
       answer: "pane",
     });
-    // Any word reads: the question says which of its words answer it.
+    // The question says which of its words answer it.
     expect(told("pane", "answer", "a1", "terminal")).toEqual({
       kind: "answer",
       ask: "a1",
@@ -336,7 +365,7 @@ describe("pane", () => {
       told(
         "pane",
         "access",
-        "rab12cd34",
+        PANE,
         "--settings",
         "--run",
         "on",
@@ -345,14 +374,14 @@ describe("pane", () => {
       ),
     ).toEqual({
       kind: "access",
-      pane: { kind: "id", id: "rab12cd34" },
+      pane: { kind: "id", id: PANE },
       settings: true,
       set: [
         { grant: "read", on: false },
         { grant: "run", on: true },
       ],
     });
-    expect(typeof told("pane", "access", "rab12cd34", "--type", "maybe")).toBe(
+    expect(typeof told("pane", "access", PANE, "--type", "maybe")).toBe(
       "string",
     );
   });
@@ -377,10 +406,7 @@ describe("term", () => {
     });
   });
 
-  /**
-   * Whether an argument is JSON follows from its declared type: none of
-   * these is declared a list or an object, so each is what was written.
-   */
+  /** None of these is declared a list or an object, so each is what was written. */
   const AS_WRITTEN = [
     "[ -f x ] && echo y",
     "[80, 100]",
@@ -473,7 +499,6 @@ describe("term", () => {
         text: "a -",
       });
     }
-    // Keys are never piped in.
     for (const words of [["-"], ["--", "-"]])
       expect(told("term", "keys", "self", ...words)).toEqual({
         kind: "keys",
@@ -510,12 +535,12 @@ describe("term", () => {
     expect(told("term", "capture", "self")).toEqual({
       kind: "capture",
       pane: { kind: "self" },
-      range: { lines: 200 },
+      range: { kind: "lines", lines: 200 },
       ansi: false,
     });
     expect(told("term", "capture", "self", "--screen", "--ansi")).toMatchObject(
       {
-        range: "screen",
+        range: { kind: "screen" },
         ansi: true,
       },
     );
@@ -555,7 +580,7 @@ describe("term", () => {
   it("signals by name only", () => {
     expect(told("term", "signal", "left", "INT")).toEqual({
       kind: "signal",
-      pane: { kind: "position", where: "left" },
+      pane: LEFT,
       signal: "INT",
     });
     expect(typeof told("term", "signal", "left", "9")).toBe("string");
@@ -564,17 +589,17 @@ describe("term", () => {
 
 describe("the declarations", () => {
   it("read every line one way", () => {
-    // `pane` and `term` take no line two signatures accept: helpText lists them all.
+    // `helpText` lists them all: `pane` and `term` take no line two signatures
+    // accept.
     expect(helpText(PANE_DECLARATION)).toContain("pane split");
     expect(helpText(TERM_DECLARATION)).toContain("term capture");
   });
 
   it("say which lines only read, by what they ask and not by their first word", () => {
     const reads = (name: "pane" | "term", ...words: string[]) => {
-      const asked = readPaneArgs(name, words);
-      if ("error" in asked || asked.kind === "help")
-        throw new Error(JSON.stringify(asked));
-      return readsOnly(asked);
+      const read = readPaneArgs(name, words);
+      if (read.kind !== "request") throw new Error(JSON.stringify(read));
+      return readsOnly(read.request);
     };
     for (const at of [[], ["--workspace", "w"], ["--workspace=w"]]) {
       expect(reads("pane", ...at, "list")).toBe(true);
@@ -584,7 +609,7 @@ describe("the declarations", () => {
       expect(reads("pane", ...at, "split", "right")).toBe(false);
       expect(reads("term", ...at, "keys", "self", "<CR>")).toBe(false);
     }
-    // A Workspace named as a verb is a Workspace.
+    // A Workspace named as a verb.
     expect(reads("term", "--workspace", "capture", "type", "self", "x")).toBe(
       false,
     );
@@ -628,10 +653,10 @@ describe("where a pane is in its tab", () => {
   });
 });
 
-describe("page ids", () => {
+describe("pane ids", () => {
   it("are what a selector reads as an id", () => {
     for (let i = 0; i < 50; i++)
-      expect(readSelector(mintPageId())).toMatchObject({ kind: "id" });
+      expect(readSelector(mintId<PaneId>())).toMatchObject({ kind: "id" });
   });
 });
 
@@ -640,15 +665,17 @@ describe("pane broadcast", () => {
     expect(told("pane", "broadcast", "on")).toEqual({
       kind: "broadcast",
       to: "on",
+      tab: { kind: "on-screen" },
     });
     expect(told("pane", "broadcast", "off", "--tab", "2")).toEqual({
       kind: "broadcast",
       to: "off",
-      tab: 1,
+      tab: { kind: "number", number: 2 },
     });
     expect(typed("pane broadcast toggle")).toEqual({
       kind: "broadcast",
       to: "toggle",
+      tab: { kind: "on-screen" },
     });
   });
 
@@ -670,7 +697,7 @@ describe("pane fix", () => {
     });
     expect(told("pane", "fix", "on", "left")).toEqual({
       kind: "fix",
-      pane: { kind: "position", where: "left" },
+      pane: LEFT,
       to: "on",
     });
   });

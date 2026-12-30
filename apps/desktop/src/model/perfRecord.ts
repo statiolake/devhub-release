@@ -1,20 +1,17 @@
 /**
- * What made DevHub slow just now, kept as it happens: the slowest recent
- * interactions of the window (input to the next paint), the long frames
- * around them, the requests main answered meanwhile and how late main's own
- * event loop ran (`devhub --tell perf`). The person cannot make a slow
- * moment happen again on demand, so it is kept, and read when they say it
- * was slow.
+ * What made DevHub slow just now (`devhub --tell perf`), kept as it happens:
+ * the person cannot make a slow moment happen again on demand, so it is read
+ * when they say it was slow.
  *
- * Cheap by design, never in the way: fixed rings of small records filled by
- * the browser's own performance entries (Event Timing, long animation
- * frames) and a stopwatch around each request; no I/O, nothing per event
- * beyond a push. It gates nothing.
+ * Cheap by design, never in the way: fixed rings of small records filled by the
+ * browser's own performance entries (Event Timing, long animation frames) and a
+ * stopwatch around each request; no I/O, nothing per event beyond a push. It
+ * gates nothing.
  */
 
 import { timeOfDay } from "./clockTime.js";
 
-/** A fixed ring: the last `size` items, oldest first. */
+/** It keeps the last `size` items. */
 export class Ring<T> {
   readonly #items: (T | undefined)[];
   #next = 0;
@@ -39,36 +36,28 @@ export class Ring<T> {
   }
 }
 
-/**
- * One interaction of a page (Event Timing): from the input to the paint
- * after its handlers, in ms. Times are ms since the epoch.
- */
+/** One interaction of a page (Event Timing). `at` is in ms since the epoch. */
 export interface PerfInteraction {
   readonly at: number;
-  /** The input: `pointerdown`, `click`, `keydown`, … */
+  /** `pointerdown`, `click`, `keydown`, … */
   readonly kind: string;
   /** What it was on, in a few words (a region, an element's class). */
   readonly target: string;
-  /** Input to next paint. */
+  /** From the input to the next paint. */
   readonly totalMs: number;
-  /** Before its handlers ran: the page busy with something else. */
+  /** Before its handlers ran: the page was busy with something else. */
   readonly inputDelayMs: number;
-  /** Its handlers. */
   readonly handlersMs: number;
-  /** After its handlers to the paint: the rendering of what they changed. */
+  /** From its handlers to the paint: the rendering of what they changed. */
   readonly presentationMs: number;
 }
 
-/**
- * A long animation frame of a page (≥ 50 ms): how it was spent. Times are
- * ms since the epoch.
- */
+/** A long animation frame of a page (≥ 50 ms). `at` is in ms since the epoch. */
 export interface PerfFrame {
   readonly at: number;
   readonly durationMs: number;
-  /** Scripts run in it (handlers, timers, IPC replies), summed. */
+  /** Of the scripts run in it (handlers, timers, IPC replies), summed. */
   readonly scriptMs: number;
-  /** Style and layout. */
   readonly styleLayoutMs: number;
   /** The rest of rendering: rAF callbacks and the update before style. */
   readonly renderMs: number;
@@ -76,34 +65,32 @@ export interface PerfFrame {
   readonly topScript?: string;
 }
 
-/** A request main answered (an `invoke`): which, when it came, how long it took. */
+/** A request main answered (an `invoke`). */
 export interface PerfRequest {
   readonly at: number;
   readonly channel: string;
   readonly ms: number;
 }
 
-/** Main's event loop late by `lagMs` ms at `at` (a timer that fired late). */
+/** A timer of main's event loop that fired late. */
 export interface PerfLag {
   readonly at: number;
   readonly lagMs: number;
 }
 
-/** A page's rings, as it hands them to main. */
 export interface PagePerf {
   readonly page: string;
   readonly interactions: readonly PerfInteraction[];
   readonly frames: readonly PerfFrame[];
 }
 
-/** How late an event loop ran (`main/loopDelay.ts`): percentiles, in ms. */
+/** How late an event loop ran (`main/loopDelay.ts`), in ms. */
 export interface LoopLateness {
   readonly p50: number;
   readonly p99: number;
   readonly max: number;
 }
 
-/** Main's rings. */
 export interface MainPerf {
   readonly requests: readonly PerfRequest[];
   readonly lags: readonly PerfLag[];
@@ -111,7 +98,6 @@ export interface MainPerf {
   readonly loop?: LoopLateness;
 }
 
-/** How many of the slowest interactions the report shows. */
 export const PERF_SHOWN = 12;
 
 const ms = (value: number): string => `${String(Math.round(value))}ms`;
@@ -126,12 +112,15 @@ function within<T extends { readonly at: number }>(
   return items.filter((one) => one.at <= to && one.at + length(one) >= from);
 }
 
+/** The `most` that took longest, the longest first. */
+const longest = <T extends { readonly ms: number }>(
+  requests: readonly T[],
+  most: number,
+): T[] => [...requests].sort((a, b) => b.ms - a.ms).slice(0, most);
+
 /**
- * The report: the slowest recent interactions, slowest first, each with
- * where its time went — before its handlers, in them, in rendering; the
- * long frames inside it split into script, style and layout, and the rest
- * of rendering; the requests main answered meanwhile; main's lateness —
- * then main's event loop overall.
+ * The slowest recent interactions, slowest first, each with where its time
+ * went, then main's event loop overall.
  */
 export function formatPerfReport(
   pages: readonly PagePerf[],
@@ -163,7 +152,7 @@ export function formatPerfReport(
     const requests = within(main.requests, one.at, end, (r) => r.ms);
     if (requests.length > 0) {
       const sum = requests.reduce((total, r) => total + r.ms, 0);
-      const top = [...requests].sort((a, b) => b.ms - a.ms).slice(0, 3);
+      const top = longest(requests, 3);
       lines.push(
         `    IPC ${String(requests.length)} 件（main で計 ${ms(sum)}）: ${top.map((r) => `${r.channel} ${ms(r.ms)}`).join(", ")}`,
       );
@@ -185,9 +174,7 @@ export function formatPerfReport(
     lines.push(
       `main のイベントループ遅延: 中央値 ${ms(main.loop.p50)}, p99 ${ms(main.loop.p99)}, 最大 ${ms(main.loop.max)}`,
     );
-  const slowRequests = [...main.requests]
-    .sort((a, b) => b.ms - a.ms)
-    .slice(0, 5);
+  const slowRequests = longest(main.requests, 5);
   if (slowRequests.length > 0)
     lines.push(
       `main で遅かった IPC: ${slowRequests.map((r) => `${r.channel} ${ms(r.ms)}（${timeOfDay(r.at, "milliseconds")}）`).join(", ")}`,

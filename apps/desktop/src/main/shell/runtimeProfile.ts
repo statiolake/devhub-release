@@ -8,7 +8,7 @@ import { deliveredDirectory } from "../runtime/machineHome.js";
 import { net } from "electron";
 import { homedir } from "node:os";
 import { bundledSshBuild, bundledSshPath } from "../runtime/bundledSsh.js";
-import { bundledToolDelivery } from "../runtime/bundledTool.js";
+import { BundledToolDelivery } from "../runtime/bundledTool.js";
 import { setRuntimeProfile } from "../runtime/registry.js";
 import { devhubProduct } from "../product.js";
 import { CLI_BUILDS } from "./appRoot.js";
@@ -16,15 +16,13 @@ import { hostToolDelivery } from "./hostToolDelivery.js";
 import type { SecretsWiring } from "./secretsWiring.js";
 
 /**
- * Whether this computer has a network now: the one reading, for the machines
- * reached over ssh (`RuntimeProfile.online`) and for the Orchestrator
- * (`networkWatch.ts`).
+ * The one reading of whether this computer has a network, for the machines
+ * reached over ssh and for the Orchestrator.
  */
 export function online(): boolean {
 	return net.isOnline();
 }
 
-/** `ssh`: the SSH secrets, once there are any (`secretsWiring.ts`). */
 export function tellRuntimeProfile(
 	userDataPath: string,
 	ssh: () => SecretsWiring["ssh"] | undefined,
@@ -32,35 +30,24 @@ export function tellRuntimeProfile(
 	setRuntimeProfile({
 		userDataDirectory: userDataPath,
 		home: homedir(),
-		// Where the tmux, the bash and the `devhub` DevHub puts on a host
-		// come from: the app itself, which carries every Linux
-		// architecture's. Facts about the build, not things a person
-		// configures — and read here for the same reason the profile is
-		// passed in at all.
+		// Out of the app itself, which carries every Linux architecture's.
 		tmux: hostToolDelivery("tmux"),
-		// The bash Claude Code runs in there.
 		bash: hostToolDelivery("bash"),
-		// The ripgrep the Editor's search runs there.
 		rg: hostToolDelivery("rg"),
-		// The Node the extension host runs on there.
 		node: hostToolDelivery("node"),
-		// The `devhub` command, from this app's own build of it.
-		devhub: bundledToolDelivery(
+		devhub: new BundledToolDelivery(
 			"devhub",
 			deliveredDirectory("devhub"),
 			CLI_BUILDS,
 		),
-		// The ssh every SSH Workspace runs: the app's own OpenSSH, at the
-		// version this build pins. A build that pins none is refused at the
-		// first ssh, saying so (`sshClient.ts`).
+		// A build that pins no version is refused at the first ssh, saying so
+		// (`sshClient.ts`).
 		ssh: {
 			path: bundledSshPath(),
 			version: devhubProduct().opensshVersion ?? "",
 			build: bundledSshBuild(),
 		},
-		// `[[ssh.keys]]` and the askpass for every SSH Workspace's ssh
-		// (`secrets/ssh/sshSecrets.ts`), asked at each ssh: they are
-		// made after this, before any runtime is.
+		// Asked at each ssh: the secrets are made after this, before any runtime is.
 		sshSecrets: {
 			connection: (host, names, hostKeys, identityAgent) =>
 				ssh()?.connection(host, names, hostKeys, identityAgent) ?? {

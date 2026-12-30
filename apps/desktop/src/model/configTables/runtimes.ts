@@ -8,7 +8,6 @@ import {
   type TableValues,
 } from "./declare.js";
 
-/** A program as the file names it: a name the PATH is searched for, an absolute path, or one from `~`. */
 export function programRefusal(value: string): ValueRefusal | undefined {
   if (!isArgument(value)) return { code: "invalid_string" };
   const valid =
@@ -18,13 +17,14 @@ export function programRefusal(value: string): ValueRefusal | undefined {
 
 export const PROGRAM = ": 絶対パス、~/...、または PATH 上の名前";
 
-/** A tmux socket's name (`tmux -L <name>`): no separator or space, which would make it another socket or another argument. */
 const SOCKET_NAME_LENGTH = 64;
 
-/** What a tmux socket's name is, in words. */
+/**
+ * No separator or space, which would make it another socket or another argument
+ * (`tmux -L <name>`).
+ */
 export const SOCKET_NAME = `英字、数字、ドット、ダッシュ、アンダースコアの ${String(SOCKET_NAME_LENGTH)} 文字まで`;
 
-/** Whether `value` is `SOCKET_NAME`. */
 export function isValidSocketName(value: string): boolean {
   return (
     value.length > 0 &&
@@ -33,7 +33,7 @@ export function isValidSocketName(value: string): boolean {
   );
 }
 
-/** The arguments DevHub's tmux may be given, and what each does: any other could point it at another server. */
+/** Any other argument could point DevHub's tmux at another server. */
 export const TMUX_ARGUMENTS: ReadonlyMap<string, string> = new Map([
   ["-u", "UTF-8 を強制"],
   ["-2", "256 色を強制"],
@@ -43,11 +43,12 @@ export function isSafeTmuxArgument(argument: string): boolean {
   return TMUX_ARGUMENTS.has(argument);
 }
 
-/** `[runtimes]`: the programs DevHub runs, and its tmux server. */
 export const RUNTIMES = {
+  kind: "table",
   name: "runtimes",
   keys: {
     shell: {
+      kind: "moved",
       moved:
         "ターミナルで動くシェルは `[terminal] shell` に書きます（書かなければ、マシンのログインシェル）。このキーはターミナルのシェルを変えておらず、`/bin/zsh` は DevHub が既定として書いていた値です。",
     },
@@ -63,7 +64,6 @@ export const RUNTIMES = {
         row: { label: "Git", name: "Git コマンド", mono: true },
       },
     ),
-    /** The person's 1Password CLI (`main/secrets/sources/op.ts`). */
     op: setting(
       { type: "string" },
       {
@@ -117,10 +117,12 @@ export const RUNTIMES = {
       },
     ),
     tmux: {
+      kind: "removed",
       removed:
         "DevHub はアプリに入っている自分の tmux を使い（SSH ホストでも同じものを使います）、PATH 上の tmux は使いません。",
     },
     herdr: {
+      kind: "removed",
       removed:
         "エージェントは DevHub 自身のソケット上の tmux セッションなので、別のエージェントランタイムを指定する必要はありません。実行するプログラムは各プロファイルの `command` です。",
     },

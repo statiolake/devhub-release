@@ -1,13 +1,16 @@
-import { edgeJson } from "../../plan.js";
+import { migrateTasksV11 } from "./version11.js";
+import type { Task } from "../../tasks.js";
+import { aNumberedAgentId } from "../../ids.testKit.js";
+import {
+  storedTask,
+  written,
+  drawnEdges,
+  kitIdOf,
+  storedFile,
+} from "../stored.testKit.js";
 import { itemAt } from "../../github.testKit.js";
-import { taskId, type TaskId } from "../../orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import { withOneIssuePerTask } from "./oneIssuePerTask.js";
-import {
-  tasksFromJson,
-  TASKS_FILE_VERSION,
-  tasksJson,
-} from "../current/file.js";
 
 const I1 = "https://github.com/acme/app/issues/1";
 const I2 = "https://github.com/acme/app/issues/2";
@@ -15,37 +18,19 @@ const I3 = "https://github.com/acme/tracker/issues/3";
 const P1 = "https://github.com/acme/app/pull/10";
 const P2 = "https://github.com/acme/app/pull/20";
 
-/** A task as a file from before one controlling Issue kept it. */
-function task(id: number, patch: Record<string, unknown> = {}) {
-  return {
-    id,
-    title: `T${String(id)}`,
-    rev: 1,
-    premiseRev: 1,
-    agents: [],
-    createdAt: 1,
-    updatedAt: 1,
-    priority: 10 - id,
-    ...patch,
-  };
-}
+const task = (id: number, patch: Record<string, unknown> = {}) =>
+  storedTask(id, { priority: 10 - id, ...patch });
 
-/** The file as read (`parsed`) and as `tasksFromJson` reads it. */
 function stored(
   tasks: Record<string, unknown>[],
   edges: { from: string; to: string }[] = [],
 ) {
-  const parsed = {
-    version: TASKS_FILE_VERSION,
+  const parsed = storedFile(11, {
     nextTask: Math.max(...tasks.map((one) => one["id"] as number)) + 1,
-    nextEscalation: 1,
     tasks,
-    escalations: [],
-    gates: [],
-    nextGate: 1,
     edges,
-  };
-  return { parsed, file: tasksFromJson(parsed) };
+  });
+  return { parsed, file: migrateTasksV11(parsed, kitIdOf).file };
 }
 
 describe("one controlling Issue per task, on load", () => {
@@ -57,7 +42,14 @@ describe("one controlling Issue per task, on load", () => {
           links: [I1, P1, I2, P2, I3],
           linkLabels: { [P2]: "fix" },
           relations: { under: [{ pr: P2, issue: I2 }], notUnder: [] },
-          agents: [{ agentId: "a", name: "a", sessions: [], boundAt: 1 }],
+          agents: [
+            {
+              agentId: aNumberedAgentId(1),
+              name: "a",
+              sessions: [],
+              boundAt: 1,
+            },
+          ],
           scope: ["src"],
           deadline: { at: 100, setAt: 1, weight0: 1 },
         }),
@@ -74,45 +66,41 @@ describe("one controlling Issue per task, on load", () => {
       notices,
       said,
     } = withOneIssuePerTask(parsed, file, 50);
-    const byId = new Map(after.tasks.map((one) => [one.id, one]));
-    expect(byId.get(taskId(1))).toMatchObject({
+    const byNumber = new Map<number, Task>(
+      after.tasks.map((one) => [one.number, one]),
+    );
+    expect(byNumber.get(1)).toMatchObject({
       issue: itemAt(I1),
       pulls: [itemAt(P1)],
       rev: 2,
     });
-    expect(byId.get(taskId(1))!.agents).toHaveLength(1);
-    expect(byId.get(taskId(1))).not.toHaveProperty("relations");
-    expect(byId.get(taskId(4))).toMatchObject({
+    expect(byNumber.get(1)!.agents).toHaveLength(1);
+    expect(byNumber.get(1)).not.toHaveProperty("relations");
+    expect(byNumber.get(4)).toMatchObject({
       title: "まとめ (acme/app#2)",
       issue: itemAt(I2),
       pulls: [itemAt(P2)],
       agents: [],
       deadline: { at: 100 },
     });
-    expect(byId.get(taskId(4))).not.toHaveProperty("scope");
-    expect(byId.get(taskId(4))).not.toHaveProperty("linkLabels");
-    expect(byId.get(taskId(5))).toMatchObject({
+    expect(byNumber.get(4)).not.toHaveProperty("scope");
+    expect(byNumber.get(4)).not.toHaveProperty("linkLabels");
+    expect(byNumber.get(5)).toMatchObject({
       title: "まとめ (acme/tracker#3)",
       issue: itemAt(I3),
       pulls: [],
     });
     // Just below %1, in order, above %2.
-    const p = (id: TaskId) => byId.get(id)!.priority!;
-    expect(p(taskId(1))).toBeGreaterThan(p(taskId(4)));
-    expect(p(taskId(4))).toBeGreaterThan(p(taskId(5)));
-    expect(p(taskId(5))).toBeGreaterThan(p(taskId(2)));
+    const p = (task: number) => byNumber.get(task)!.priority!;
+    expect(p(1)).toBeGreaterThan(p(4));
+    expect(p(4)).toBeGreaterThan(p(5));
+    expect(p(5)).toBeGreaterThan(p(2));
     // Its place in the plan copied: after what %1 is after, before what is after %1.
-    expect(after.edges.map(edgeJson)).toEqual(
-      expect.arrayContaining([
-        { from: "t2", to: "t4" },
-        { from: "t4", to: "t3" },
-        { from: "t2", to: "t5" },
-        { from: "t5", to: "t3" },
-      ]),
+    expect(drawnEdges(after)).toEqual(
+      expect.arrayContaining(["%2 → %4", "%4 → %3", "%2 → %5", "%5 → %3"]),
     );
-    expect(after.nextTask).toBe(6);
-    // Every pull request stays under its task's Issue: the pull-request
-    // sync settles it against GitHub, as any task's. Nothing waits apart.
+    expect(after.nextNumbers.task).toBe(6);
+    // Every pull request stays under its task's Issue. Nothing waits apart.
     expect(after).not.toHaveProperty("linkChecks");
     // The label dropped is a line of the log of its own.
     expect(said.slice(1)).toEqual([
@@ -128,7 +116,7 @@ describe("one controlling Issue per task, on load", () => {
         .map((one) => one.text),
     ).toEqual(notices);
     // Idempotent: a file converted keeps no links the old way.
-    const again = JSON.parse(JSON.stringify(tasksJson(after))) as unknown;
+    const again = written(after);
     expect(withOneIssuePerTask(again, after, 60)).toEqual({
       file: after,
       notices: [],

@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The notification history as the person meets it: the bell's float, every
- * notice this run newest first as main sent them, each with what the notice
- * had — its mark, its words, its buttons — and when.
- */
-
 import { readFileSync } from "node:fs";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -158,8 +152,7 @@ describe("the notification history", () => {
   });
 
   it("draws no dim of its own around the float", () => {
-    // A float's layer is clear: only a dialog dims the window. jsdom does
-    // not cascade, so the rule itself is read.
+    // jsdom does not cascade, so the rule itself is read.
     const css = readSheet("src/shell/styles/macos.css");
     const rule = /\.picker-layer \{([^}]*)\}/.exec(css)?.[1];
     expect(rule).toBeDefined();

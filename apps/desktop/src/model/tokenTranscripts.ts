@@ -1,30 +1,7 @@
 /**
- * The token usage in Claude's and Codex's transcripts, line by line.
- *
- * Each CLI writes its own JSONL, and both say a request's usage more than once:
- *
- * - **Claude** (`<config>/projects/<cwd>/<session>.jsonl`, and a subagent's
- *   own file under `<session>/subagents/agent-<id>.jsonl`) writes one
- *   `assistant` line per content block of a response, every one of them with
- *   the whole response's `message.usage`. So a request is its `message.id`
- *   (else its `requestId`, else the line's `uuid`), and its usage is the
- *   largest of each count across its lines — a stream that wrote an early
- *   block with a smaller `output_tokens` is not counted twice nor short. A
- *   resumed or forked session's file copies the earlier lines with their ids,
- *   so the id is kept across files too (`main/tokenUsage/usageStore.ts`). Lines marked
- *   `isSidechain` (a subagent's, written inline by older versions, or in its
- *   own file) are the subagent's. `<synthetic>` lines, which no request
- *   made, carry no usage.
- * - **Codex** (`<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-*-<thread>.jsonl`)
- *   writes `event_msg` lines of type `token_count`, each with the thread's
- *   running total and the last request's usage — and writes it again when
- *   only the rate limits changed. So a request is the thread and the running
- *   total it brought the thread to: one key per new total, a repeat is the
- *   same key. Codex's `input_tokens` includes its `cached_input_tokens`;
- *   here input is the uncached part. Codex has no cache writes. The model is
- *   the latest `turn_context`'s.
- *
- * Pure: text in, usage out. What a file has been read up to is the caller's.
+ * The token usage in Claude's and Codex's transcripts, line by line: which
+ * lines say it, and what makes a request one though its usage is said more than
+ * once, is in `docs/token-manager.md`, "Where the numbers come from".
  */
 
 import { finiteNumber } from "./jsonValue.js";
@@ -37,15 +14,16 @@ import type { UsageEvent } from "./tokenRequest.js";
 /** What a message Claude Code wrote itself (an error, an interruption) names as its model. */
 export const SYNTHETIC_MODEL = "<synthetic>";
 
-/** The model of a request Codex named none for. */
 export const CODEX_MODEL_UNSAID = "codex";
 
-/** One request of Codex's: the thread, and the running total it brought it to. */
 export function codexRequestKey(thread: string, total: number): string {
   return `${thread}:${String(total)}`;
 }
 
-/** A request's counts as Codex says them: its input includes what was cached, and it has no cache writes. */
+/**
+ * A request's counts as Codex says them (`docs/token-manager.md`, "Where the
+ * numbers come from").
+ */
 export function codexCounts(said: {
   readonly inputTokens: number;
   readonly cachedInputTokens: number;
@@ -77,7 +55,7 @@ export interface TranscriptState {
   readonly session?: string;
   /** Codex: the model of the latest `turn_context`. */
   readonly model?: string;
-  /** A line longer than a read was being passed over: skip to its end. */
+  /** A line longer than a whole read was being passed over: skip to its end. */
   readonly skipToLine?: true;
 }
 
@@ -92,7 +70,6 @@ function parse(line: string): Record<string, unknown> | undefined {
   try {
     return asRecord(JSON.parse(line));
   } catch {
-    // A line cut short or not JSON says nothing about usage.
     return undefined;
   }
 }
@@ -113,7 +90,6 @@ export const CLAUDE_USAGE = {
   write1h: "ephemeral_1h_input_tokens",
 } as const;
 
-/** Claude's `message.usage`, as counts. */
 export function claudeCounts(usage: Record<string, unknown>): TokenCounts {
   const write = count(usage[CLAUDE_USAGE.cacheWrite]);
   const split = asRecord(usage[CLAUDE_USAGE.split]);
@@ -132,14 +108,13 @@ export function claudeCounts(usage: Record<string, unknown>): TokenCounts {
   };
 }
 
-/** Whether nothing was used. */
 export const emptyCounts = (counts: TokenCounts): boolean =>
   allTokens(counts) === 0;
 
 /** The model of what was used with none named: it has no price, and counts at the dearest. */
 export const UNNAMED_MODEL = "unknown";
 
-/** What one `usage` of Claude's says was used, at the speed it says; undefined: nothing. */
+/** What one `usage` of Claude's says was used; undefined: nothing. */
 export function claudeUsed(
   usage: Record<string, unknown>,
 ): Pick<UsageEvent, "counts" | "fast"> | undefined {

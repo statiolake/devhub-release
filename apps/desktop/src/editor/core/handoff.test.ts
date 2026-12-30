@@ -1,15 +1,8 @@
-/**
- * Keys fed after a command changed the current window (`docs/editor.md`
- * "Buffers, windows, tab pages", the session port): the rest goes on in
- * the new current window's engine (`CreateEngine.elsewhere`), as the page
- * gives it: a macro's `<C-w>w x`, the rest of an ex line (`:b 2 | s///`),
- * fed or not as it was where it started.
- */
-
 import { machineFile } from "../../model/workspaceFile";
 import { VIM_WINDOW_ENTRIES } from "./windowKeys.testKit";
 import { describe, expect, it } from "vitest";
-import { currentWindowId, type Session, type WindowId } from "../session/model";
+import { currentWindowId, type Session } from "../session/model";
+import type { PageId } from "../../model/ids";
 import { openPath } from "../session/open";
 import { goToWindow, openWindow } from "../session/windows";
 import { builtinRegistry } from "./builtins";
@@ -26,7 +19,7 @@ import { OptionStore } from "./optionStore";
 import { RegisterStore } from "./registers";
 import { StringBuffer } from "./stringBuffer";
 import { FakeView } from "./fakeView.testKit";
-import { must, FakeTree, oneWindow } from "./tree.testKit";
+import { must, FakeTree, oneWindow, aWindow } from "./tree.testKit";
 import type { Pos } from "./types";
 
 // `<C-w>w` as Vim has it: the Editor binds no window key by default.
@@ -34,13 +27,13 @@ const registry = builtinRegistry("mac").with(VIM_WINDOW_ENTRIES);
 
 /**
  * A session (`session`), a text per buffer number, and an engine per window
- * made when the window is first asked for, at `at` of its number or 1:1;
+ * made when the window is first asked for, at `at` of it or 1:1;
  * keys typed go to the current window's engine, as the page gives them.
  */
 function editor(
   session: Session,
   texts: Readonly<Record<number, string>>,
-  at: Readonly<Record<number, Pos>> = {},
+  at: Readonly<Partial<Record<PageId, Pos>>> = {},
 ) {
   const tree = new FakeTree(session);
   const store = tree.store;
@@ -70,7 +63,7 @@ function editor(
     string,
     { engine: Engine; services: ExecutorServices }
   >();
-  const engineOf = (window: WindowId) => {
+  const engineOf = (window: PageId) => {
     const win = store.state.windows.get(window);
     if (!win) throw new Error(`no window ${String(window)}`);
     const key = `${String(window)}:${String(win.buffer)}`;
@@ -102,11 +95,11 @@ function editor(
     store,
     tree,
     /** The tree answers the oldest pane command: the keyboard went to `window`. */
-    went: (window: WindowId) =>
+    went: (window: PageId) =>
       tree.answer((now) => goToWindow(now, window, { place: false })),
     shared,
     text: (n: number) => bufferOf(n).getValue(),
-    engineOf: (w: WindowId) => engineOf(w).engine,
+    engineOf: (w: PageId) => engineOf(w).engine,
     current,
     keys(typed: string) {
       for (const key of parseKeys(typed)) current().handleKey(key);
@@ -118,10 +111,9 @@ function editor(
   };
 }
 
-/** Windows 1 and 2 on buffer 1, window 1 current. */
 function twoWindows(): Session {
-  const s = must(openPath(oneWindow(), { file: machineFile("a") }));
-  return must(openWindow(s, { from: 1 }).step);
+  const s = oneWindow("a");
+  return must(openWindow(s, aWindow(2), { from: aWindow(1) }));
 }
 
 describe("fed keys after a window change", () => {
@@ -129,28 +121,28 @@ describe("fed keys after a window change", () => {
     const e = editor(
       twoWindows(),
       { 1: "abc\nxyz\nmno" },
-      { 2: { lineNumber: 3, column: 1 } },
+      { [aWindow(2)]: { lineNumber: 3, column: 1 } },
     );
     // Recorded as typed: <C-w>w goes to window 2, x deletes there.
     e.keys("qa<C-w>wxq");
     expect(e.tree.sent).toEqual([["focus", "next"]]);
     // Held until the tree has answered.
     expect(e.text(1)).toBe("abc\nxyz\nmno");
-    await e.went(2);
+    await e.went(aWindow(2));
     expect(e.text(1)).toBe("abc\nxyz\nno");
     e.keys("<C-w>w");
-    await e.went(1);
-    expect(currentWindowId(e.store.state)).toBe(1);
+    await e.went(aWindow(1));
+    expect(currentWindowId(e.store.state)).toBe(aWindow(1));
     expect(e.shared.registers.get("a")?.values).toEqual([["<C-w>wx"]]);
     e.keys("@a");
-    await e.went(2);
+    await e.went(aWindow(2));
     expect(e.text(1)).toBe("abc\nxyz\no");
-    expect(currentWindowId(e.store.state)).toBe(2);
+    expect(currentWindowId(e.store.state)).toBe(aWindow(2));
   });
 
   it(":normal's keys after a window change run there, at N cursors", async () => {
     const e = editor(twoWindows(), { 1: "abc\nxyz\nmno" });
-    e.engineOf(2).handleViewCursors({
+    e.engineOf(aWindow(2)).handleViewCursors({
       cursors: [2, 3].map((line) => {
         const pos = { lineNumber: line, column: 1 };
         return { head: pos, anchor: pos };
@@ -158,23 +150,23 @@ describe("fed keys after a window change", () => {
       primary: 0,
     });
     e.line("normal <C-w>wx");
-    await e.went(2);
+    await e.went(aWindow(2));
     expect(e.text(1)).toBe("abc\nyz\nno");
     expect(e.text(1)).not.toBe("bc\nxyz\nmno");
   });
 
   it("the rest of an ex line runs in the buffer the window came to show", () => {
-    let s = must(openPath(oneWindow(), { file: machineFile("b") }));
+    let s = oneWindow("b");
     s = must(openPath(s, { file: machineFile("a") }));
     const e = editor(s, { 1: "one", 2: "foo" });
-    expect(currentWindowId(e.store.state)).toBe(1);
+    expect(currentWindowId(e.store.state)).toBe(aWindow(1));
     e.line("b 1 | s/o/0/g");
     expect(e.text(1)).toBe("0ne");
     expect(e.text(2)).toBe("foo");
   });
 
   it("fed there as it was fed here: a macro's ex line cannot ask after the change", () => {
-    let s = must(openPath(oneWindow(), { file: machineFile("b") }));
+    let s = oneWindow("b");
     s = must(openPath(s, { file: machineFile("a") }));
     const e = editor(s, { 1: "one", 2: "foo" });
     e.shared.registers.yank("c", {
@@ -182,7 +174,7 @@ describe("fed keys after a window change", () => {
       values: [[":b 1|s/o/0/gc<CR>"]],
     });
     e.keys("@c");
-    expect(currentWindowId(e.store.state)).toBe(1);
+    expect(currentWindowId(e.store.state)).toBe(aWindow(1));
     expect(e.current().question).toBeUndefined();
     expect(e.text(1)).toBe("one");
     expect(e.text(2)).toBe("foo");

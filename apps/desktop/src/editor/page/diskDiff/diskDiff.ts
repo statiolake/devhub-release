@@ -1,16 +1,11 @@
 /**
- * A file that changed on disk under unsaved changes, compared with what the
- * person has (「差分を見る」 of the question `BufferFiles` asks, `docs/editor.md`
- * "External change"): the disk's text left, the Editor's right, on the
- * `diffView` extension pages have, over the text of the window. The
- * question's answers are in its own row, so the diff is not under them.
- *
- * It is a page of its own surface, with no extension behind it: what its
- * buttons and keys do is `act`. It shows what is there now (the disk read
- * again, the buffer typed in from another window) and ends with the
- * question.
+ * The comparison with the disk (`docs/editor.md` "External change"), a page of
+ * its own surface with no extension behind it: what its buttons and keys do is
+ * `act`. It shows what is there now (the disk read again, the buffer typed in
+ * from another window) and ends with the question it answers.
  */
 
+import type { ExtensionKey } from "../../../model/page";
 import type { ShownBuffer } from "../editorWindows";
 import { stopFrom } from "../../core/stops";
 import type { KeyedEntry } from "../../core/keymapTables";
@@ -35,13 +30,10 @@ import { lineOf } from "../../core/gitLines";
 import type { EditorController } from "../controller";
 import type { PageClipboard } from "../pageClipboard";
 
-/** The action of the toolbar's button for the answer at `at`. */
 const answerAction = (at: number): string => `answer:${String(at)}`;
 
-/** The diff's region, the page's own. */
 const VIEW = "diff";
 
-/** What the diff needs of the page's controller. */
 export interface DiskDiffTarget
   extends Pick<
     EditorController,
@@ -56,20 +48,19 @@ export interface DiskDiffTarget
   readonly nameOf: EditorController["nameOf"];
   readonly say: PageSurface["say"];
   readonly writeClipboard: PageClipboard["put"];
-  /** The current window leaves insert or visual mode, and what floats over it goes, as `<Esc>` does. */
+  /** What floats over the current window goes too, as `<Esc>` does. */
   toNormal(): void;
 }
 
-/** What is compared: a buffer, in the window it is drawn over. */
 interface Compared extends ShownBuffer {
   readonly page: ExtensionPage;
-  /** The disk's text, and the change it was read for (`BufferFiles.conflictOf`). */
+  /** `hash` is the change `disk` was read for (`BufferFiles.conflictOf`). */
   disk: string;
   hash: string;
   readonly typed: monaco.IDisposable;
 }
 
-/** The surface of a page with no extension: what happens on it is `heard`'s. */
+/** The surface of a page with no extension. */
 class OwnSurface extends PageSurface {
   constructor(
     private readonly heard: (name: string, item: ActionItem) => void,
@@ -89,6 +80,9 @@ class OwnSurface extends PageSurface {
   }
 }
 
+/** The Editor's own page, under no extension: what a failure of it names. */
+const OWNER = "ディスクとの差分" as ExtensionKey;
+
 export class DiskDiff {
   private readonly surface = new OwnSurface((name, item) => {
     this.act(name, item);
@@ -107,7 +101,6 @@ export class DiskDiff {
     this.surface.writeClipboard = (text) => controller.writeClipboard(text);
   }
 
-  /** The page drawn over `window`'s text while it shows `buffer`, if one is. */
   over(shown: ShownBuffer): ExtensionPage | undefined {
     const c = this.compared;
     return c?.window === shown.window && c.buffer === shown.buffer
@@ -115,7 +108,7 @@ export class DiskDiff {
       : undefined;
   }
 
-  /** What `window`'s status line says while it is drawn over it: the view's, not the text's under it. */
+  /** The view's, not the text's under it. */
   statusOf(shown: ShownBuffer): ViewStatus | undefined {
     return this.over(shown)?.viewStatus(VIEW);
   }
@@ -125,13 +118,12 @@ export class DiskDiff {
     return this.current !== undefined;
   }
 
-  /** The current window's, when the keys are its. */
   private get current(): ExtensionPage | undefined {
     const win = currentWindowIfAny(this.controller.session);
     return win && this.over({ window: win.id, buffer: win.buffer });
   }
 
-  /** Compare `buffer` with its file: over the window that shows it, the current one first. */
+  /** Over the window that shows it, the current one first. */
   async show(buffer: BufferId): Promise<void> {
     const { controller } = this;
     const hash = controller.files.conflictOf(buffer);
@@ -157,7 +149,7 @@ export class DiskDiff {
     this.compared = {
       buffer,
       window,
-      page: this.surface.open(`disk:${String(buffer)}`, "ディスクとの差分"),
+      page: this.surface.open(`disk:${String(buffer)}`, OWNER),
       disk,
       hash,
       typed: model.onDidChangeContent(() => {
@@ -172,7 +164,6 @@ export class DiskDiff {
     controller.statusChanged();
   }
 
-  /** Put away: the text is under it. */
   close(): void {
     if (this.compared === undefined) return;
     this.end();
@@ -180,7 +171,10 @@ export class DiskDiff {
     this.controller.focus();
   }
 
-  /** After anything changed: it ends with the question, and reads a file that changed once more again. */
+  /**
+   * After anything changed: it ends with the question, and a file that changed
+   * once more is read again.
+   */
   sync(): void {
     const c = this.compared;
     if (c === undefined) return;
@@ -201,9 +195,8 @@ export class DiskDiff {
   }
 
   /**
-   * A key in its window: the view's (its read-only Vim), but for `:` and
-   * `CTRL-W`, which are the window's (`:w!`, `:e!`, another window).
-   * Whether it was taken.
+   * Whether the view took `key`. `:` and `<C-w>` are the window's (`:w!`,
+   * `:e!`, another window).
    */
   key(key: Key): boolean {
     const page = this.current;
@@ -212,7 +205,6 @@ export class DiskDiff {
     return true;
   }
 
-  /** `entry` asked for in its window, by no key: the view does it. Whether there is one. */
   does(entry: KeyedEntry): boolean {
     const page = this.current;
     page?.inView((engine) => {
@@ -287,13 +279,13 @@ export class DiskDiff {
     }
   }
 
-  /** Drawn, its lines compared: the cursor is on the first change. */
+  /** Its lines are compared: the cursor goes to the first change. */
   begin(): void {
     const c = this.compared;
     if (c !== undefined) this.go(c, 1, { line: 0 });
   }
 
-  /** To the next change from the cursor, or the previous, on its side; round at the ends, as `]c` in the text. */
+  /** Round at the ends, as `]c` in the text. */
   private go(
     c: Compared,
     by: 1 | -1,

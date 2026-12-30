@@ -36,13 +36,11 @@ import { resolvePathCandidates } from "../agent/conversation/pathLinks.js";
 import { resolveInFolders } from "../../model/foldersInTurn.js";
 import { openAgent } from "./openNamed.js";
 
-/** What the answers are made of. */
 export interface ConversationAnswerParts {
 	readonly model: () => AppModel;
 	readonly projection: Projection;
 	readonly settings: Pick<RunningSettings, "config" | "change">;
 	readonly conversations: GuiConversations;
-	/** Where the conversations run: the pages' ports to it. */
 	readonly engine: EngineClient;
 	readonly drafts: Drafts;
 	readonly notices: ConversationIpcOptions["notices"];
@@ -50,7 +48,6 @@ export interface ConversationAnswerParts {
 	readonly closeQuestions: CloseQuestions;
 	readonly agentProfiles: AgentProfiles;
 	readonly worktreeResume: WorktreeResume;
-	/** The open Agent a session is on, gone to (`AskedAgents.held`). */
 	readonly held: AskedAgents["held"];
 	readonly holder: OpenSessions["holder"];
 	readonly linkedFiles: LinkedFiles;
@@ -87,9 +84,7 @@ export function conversationAnswers(
 	return {
 		pageIpc: pageIpc(),
 		phoneIpc: phoneIpc(),
-		// `/resume` gives an Agent back what the session it goes on with was
-		// known by. A session another Agent is on
-		// is that one's: the person is taken there.
+		// A session another Agent is on is that one's: the person is taken there.
 		conversations: {
 			...conversations,
 			resume: async (agentId, session) => {
@@ -108,20 +103,12 @@ export function conversationAnswers(
 		cliOf: (agentId) => openAgent(model(), agentId).profile.kind,
 		pagePorts: enginePagePorts(engine),
 		page: () => shellDocument(),
-		// `/restart` of an Agent that is not idle is a question first
-		// (`Coordinator.askAbout`), and the page that asked cannot draw
-		// it: it goes to the one sheet the Sidebar's Restart Session and
-		// the chord's go to.
 		restart: (agentId) => closeQuestions.restartAgent(agentId),
-		// The profile picker: the same restart from another profile of
-		// its CLI, asked about on the same sheet.
 		profileChoices: (agentId) => agentProfiles.choicesFor(agentId),
 		switchProfile: (agentId, profileId) =>
 			closeQuestions.switchProfile(agentId, profileId),
-		// `/resume` on another worktree's session: there, in a new Agent.
 		resumeElsewhere: (agentId, session) =>
 			worktreeResume.resumeAgentSessionElsewhere(agentId, session),
-		// 「API で続ける」/「待つ」 on an Agent Claude's 5-hour limit stopped.
 		answerApiAsk: (agentId, choice) => {
 			billing.apiFallback.answer(agentId, choice);
 			projection.publish();
@@ -152,7 +139,6 @@ export function conversationAnswers(
 				? undefined
 				: cliDefaultsOf(kind, args, settings.config.agents[kind]);
 		},
-		// A default is DevHub's: `[agents.<cli>]` in `settings.toml`.
 		setCliDefault: async (agentId, which, value) => {
 			const kind = cliOf(agentId);
 			if (kind === undefined)
@@ -167,7 +153,6 @@ export function conversationAnswers(
 				},
 			}));
 		},
-		// The person's own words to an Agent: the orchestrator watches them.
 		personSent: (agentId) => directTalk.personSent(agentId),
 	};
 }

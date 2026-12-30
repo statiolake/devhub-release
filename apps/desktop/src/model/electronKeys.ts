@@ -3,7 +3,6 @@
  * menu's accelerator.
  */
 
-/** The keys it calls otherwise than `KeyboardEvent.key` does. */
 const OWN_NAMES: Readonly<Record<string, string>> = {
   ArrowUp: "Up",
   ArrowDown: "Down",
@@ -14,7 +13,14 @@ const OWN_NAMES: Readonly<Record<string, string>> = {
   "+": "Plus",
 };
 
-/** Electron's name for the key a `KeyboardEvent.key` names. */
 export function electronKeyName(key: string): string {
   return OWN_NAMES[key] ?? key;
 }
+
+/** By `KeyboardEvent.key`, as Electron's input events name one that is held. */
+export const ELECTRON_MODIFIERS = {
+  Alt: "alt",
+  Control: "control",
+  Meta: "meta",
+  Shift: "shift",
+} as const;

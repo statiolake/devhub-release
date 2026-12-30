@@ -1,65 +1,24 @@
-/**
- * `:tabnew :tabe :tabc :tabn :tabp :tabN :tabfir :tabl :tabm :tabs`
- * through the command line: the tabs are the layout tree's
- * (`docs/decisions/layout.md`, step 4), each command the pane command that
- * does it, and the tabs read as the page last heard the tree.
- */
-
-import { aPageId, aBrowserTabId } from "../../../../model/ids.testKit";
+import { aTreeTab, aTreePane } from "../../../session/treeTabs.testKit";
+import { aPtyId } from "../../../../model/ids.testKit";
 import { describe, expect, it } from "vitest";
 import { setModified } from "../../../session/session.testKit";
 import type { TreeTabs } from "../../../session/treeTabs";
-import { FakeTree, oneWindow } from "../../tree.testKit";
+import { FakeTree, oneWindow, aWindow } from "../../tree.testKit";
 import { vim as harness } from "../../vim.testKit";
+
+const terminal = (id: string, label: string) =>
+  aTreePane(id, { kind: "terminal", ptyId: aPtyId(id) }, label);
 
 /** Four tabs, the third (index 2) on screen; window 1 is in the third. */
 const FOUR: TreeTabs = {
   tabs: [
-    {
-      panes: [
-        {
-          id: aPageId("%1"),
-          of: "terminal",
-          page: aPageId("%1"),
-          label: "zsh",
-        },
-      ],
-      focused: aPageId("%1"),
-    },
-    {
-      panes: [
-        {
-          id: aPageId("%2"),
-          of: "browser",
-          page: aBrowserTabId(1),
-          label: "docs",
-        },
-      ],
-      focused: aPageId("%2"),
-    },
-    {
-      panes: [
-        { id: aPageId("%3"), of: "editor", page: 1, label: "a" },
-        {
-          id: aPageId("%4"),
-          of: "terminal",
-          page: aPageId("%4"),
-          label: "make",
-        },
-      ],
-      focused: aPageId("%3"),
-    },
-    {
-      panes: [
-        {
-          id: aPageId("%5"),
-          of: "terminal",
-          page: aPageId("%5"),
-          label: "git",
-        },
-      ],
-      focused: aPageId("%5"),
-    },
+    aTreeTab(terminal("%1", "zsh")),
+    aTreeTab(aTreePane("%2", { kind: "browser" }, "docs")),
+    aTreeTab(
+      aTreePane("%3", { kind: "editor" }, "a", aWindow(1)),
+      terminal("%4", "make"),
+    ),
+    aTreeTab(terminal("%5", "git")),
   ],
   active: 2,
 };
@@ -194,7 +153,7 @@ describe(":tabc", () => {
       "nothing was closed: %4 (make): a program is running. --force closes it anyway.",
     );
     expect(JSON.stringify(v.engine.message)).toContain("a program is running");
-    expect(t.store.state.windows.has(1)).toBe(true);
+    expect(t.store.state.windows.has(aWindow(1))).toBe(true);
   });
 });
 

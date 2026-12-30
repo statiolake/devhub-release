@@ -1,13 +1,16 @@
 /**
- * What a turn of an agent's conversation is, for the orchestrator: whose
- * turns DevHub can read at all (`turnReadable`, why a terminal is refused
- * the orchestrator, and why nothing is told to one nor waits for it).
+ * What a turn of an agent's conversation is, for the orchestrator.
+ *
  * A turn ends only by a turn's end that answers what was written, or by a
  * message dropped, by name (`Transcript.dropped`): the transcript is the
  * account.
  */
 import { UNKNOWN_REASON } from "./failure.js";
-import { type AgentPresentation, TERMINAL_KINDS } from "./agentProfile.js";
+import {
+  type AgentPresentation,
+  TERMINAL_KINDS,
+  GUI_PROFILE,
+} from "./agentProfile.js";
 import {
   type Transcript,
   type TranscriptEntry,
@@ -17,16 +20,16 @@ import {
   ownWords,
   type UserEntry,
   isMessage,
+  isOwnEntry,
 } from "./conversation.js";
 import { accountAfter } from "./devhubEscalation.js";
 import { firstSaid } from "./cutText.js";
 import type { Reason } from "./refusal.js";
+import { START_ANEW } from "./resumeObstacle.js";
 
 /**
- * Whether DevHub can read an agent's turns: a GUI agent's conversation says
- * what became of every word; a terminal's screen says nothing DevHub can
- * hold a turn to. Only such an agent is the orchestrator's to manage or a
- * task's to bind (`docs/orchestrator.md`).
+ * Whether DevHub can read an agent's turns (`docs/orchestrator.md`, "The
+ * orchestrator's side starts GUI agents only").
  */
 export function turnReadable(agent: {
   readonly presentation: AgentPresentation;
@@ -34,59 +37,52 @@ export function turnReadable(agent: {
   return agent.presentation === "gui";
 }
 
-/** Whether `agent`, if it is open at all, has a conversation (`turnReadable`). */
 export function hasConversation(
   agent: Parameters<typeof turnReadable>[0] | undefined,
 ): boolean {
   return agent !== undefined && turnReadable(agent);
 }
 
-/**
- * Why a terminal agent is refused the orchestrator, for `what` (what was
- * refused, a noun phrase): said the same by the CLI and DevHub's own UI.
- */
+/** Of a terminal Agent. */
+export const TURNS_UNREAD = "DevHub はそのターンの内容を読めないため";
+
+const startAGuiOne = (): string =>
+  `${GUI_PROFILE} (${TERMINAL_KINDS} 以外) で${START_ANEW}。`;
+
+/** Why a terminal agent is refused the orchestrator, for `what`, a noun phrase. */
 export function terminalAgentRefusal(what: string): string {
-  return `${what}: ターミナル (TUI) のエージェントは Orchestrator の管理下に置けません — DevHub はそのターンの内容を読めないため、いつ動いているかも、渡した言葉がどうなったかもわかりません。代わりに、GUI のあるプロファイル (${TERMINAL_KINDS} 以外) で新しいエージェントを始めてください。新しい GUI エージェントにはターミナルの会話は引き継がれません。`;
+  return `${what}: ターミナル (TUI) のエージェントは Orchestrator の管理下に置けません — ${TURNS_UNREAD}、いつ動いているかも、渡した言葉がどうなったかもわかりません。代わりに、${startAGuiOne()}新しい GUI エージェントにはターミナルの会話は引き継がれません。`;
 }
 
 /**
  * Why DevHub neither tells a terminal agent anything nor waits for it, for
- * `what` (what was refused): its state is never known (`turnReadable`), so
- * words queued for it would wait for good, and so would whoever waits. Said
- * the same wherever it is asked, before anything is made for it; what was
+ * `what`: its state is never known, so words queued for it would wait for good,
+ * and so would whoever waits. Asked before anything is made for it; what was
  * left undone is the caller's to add.
  */
 export function unfollowedRefusal(what: string): string {
-  return `${what}: 自分で指定したコマンドを動かすターミナルのエージェントで、いつ言葉を受け付けるか、いつ作業を終えたかが DevHub には分かりません。伝えることは、マスターがそのエージェントのターミナルに直接入力します。DevHub から伝えたり、終わるのを待ったりするには、GUI のあるプロファイル (${TERMINAL_KINDS} 以外) で新しいエージェントを始めてください。`;
+  return `${what}: 自分で指定したコマンドを動かすターミナルのエージェントで、いつ言葉を受け付けるか、いつ作業を終えたかが DevHub には分かりません。伝えることは、マスターがそのエージェントのターミナルに直接入力します。DevHub から伝えたり、終わるのを待ったりするには、${startAGuiOne()}`;
 }
 
-/**
- * The turn that answered the message at `asked` (a top-level message:
- * words, or a command line), as the transcript says it: over once a turn
- * ended after it, with how the last such turn ended, and its words — the
- * last top-level assistant text after it, up to the next top-level message
- * (a turn of someone else's). Tool calls, their output, thinking and
- * subagents are not its words. A fork's turn (`forkTurnOf`) and a group
- * turn (`main/group/`) are read so.
- */
+/** The turn that answered a top-level message, as the transcript says it. */
 export interface TurnWords {
   readonly over: boolean;
-  /** Its last words after the message so far (undefined: none). */
+  /**
+   * Its last top-level assistant text, up to the next top-level message (a turn
+   * of someone else's); undefined: none so far.
+   */
   readonly text: string | undefined;
-  /** How the last turn after it ended; undefined while none has. */
+  /** How the last turn after the message ended; undefined while none has. */
   readonly outcome?: TurnOutcome;
   /**
-   * What the agent did after the message, to the end of its conversation
-   * as read (`accountAfter`: what it was told since, its words, its
-   * calls) — not cut at the next message, unlike `text`. Read where a
-   * report quotes it (`wordsAfterTold`, a fork's turn); absent elsewhere.
+   * What the agent did after the message, to the end of its conversation as
+   * read (`accountAfter`), unlike `text`. Absent where no report quotes it.
    */
   readonly did?: string;
 }
 
-/** Whether it is a message of the conversation itself: words, or a command line; not a subagent's. */
 export function isTopMessage(entry: TranscriptEntry): boolean {
-  return isMessage(entry) && entry.parent === null;
+  return isMessage(entry) && isOwnEntry(entry);
 }
 
 export function turnWordsAfter(
@@ -109,7 +105,6 @@ export function turnWordsAfter(
   };
 }
 
-/** Whether `entry` is something told the Agent that carries `line`. */
 export function isToldLine(
   entry: TranscriptEntry,
   line: string,
@@ -117,7 +112,6 @@ export function isToldLine(
   return isTold(entry) && entry.text.includes(line);
 }
 
-/** `turnWordsAfter`, with the account the turn gave of itself if it gave one. */
 export function turnAfter(
   entries: readonly TranscriptEntry[],
   asked: number,
@@ -130,11 +124,8 @@ export function turnAfter(
 }
 
 /**
- * The turn that took words `told` an agent was written (a rung of the
- * ladder): `turnWordsAfter` the last
- * top-level message that carries them — matched by their first line, as
- * a delivery may wrap them. Undefined: no message of the conversation
- * carries them.
+ * `turnAfter` the last message that carries words `told`, matched by their
+ * first line, as a delivery may wrap them. Undefined: none does.
  */
 export function wordsAfterTold(
   entries: readonly TranscriptEntry[],
@@ -149,7 +140,6 @@ export function wordsAfterTold(
   return undefined;
 }
 
-/** What words told an agent are found by (`wordsAfterTold`): their first line. */
 export function toldLine(told: string): string {
   return firstSaid(told);
 }
@@ -167,7 +157,7 @@ export function noAnswer(
   turn: TurnWords | undefined,
 ): Reason | undefined {
   if (turn?.outcome === "completed") return undefined;
-  if (state.phase === "broken") {
+  if (state.kind === "broken") {
     const why = brokenWords(state.failure);
     return {
       message: `its session broke (${why})`,

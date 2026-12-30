@@ -1,5 +1,3 @@
-/** The MCP servers of a Codex thread. */
-
 import { describe, expect, it } from "vitest";
 import { MAIN, ready, type Harness } from "./adapter.testKit.js";
 

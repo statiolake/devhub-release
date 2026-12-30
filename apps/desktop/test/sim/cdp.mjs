@@ -13,9 +13,8 @@
 // another page);
 // `tell(args)` / `cli(args)` run `devhub --tell ...` / `devhub ...` as the
 // person would, from the scratch HOME, and return the output. Console errors
-// and page errors are printed at the end. A step reads state; to act as a
-// person would, use real X input (`x.sh`) rather than page.click where the
-// thing under test is focus, chords or hit areas.
+// and page errors are printed at the end.
+
 import { setTimeout as sleep } from "node:timers/promises";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -42,7 +41,7 @@ if (targets.some((one) => one.type === "page" && one.url === "")) {
 const browser = await chromium.connectOverCDP(`http://127.0.0.1:${state.port}`);
 const ctx = browser.contexts()[0];
 const pages = ctx.pages().filter((p) => !p.url().startsWith("devtools"));
-// The views are pages in any order (the tooltip layer is often first).
+// The views are pages in any order.
 const pageOf = (name) =>
   pages.find((p) => new URL(p.url()).pathname === `/${name}.html`);
 const page = pageOf("index") ?? pages[0] ?? ctx.pages()[0];

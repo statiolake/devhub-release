@@ -17,10 +17,6 @@ import { closedConfig, closedConfigSaid } from "./configPermissions.js";
 import { checkSettingsText, readConfig } from "./configReading.js";
 import { CONFIG_SCHEMA_VERSION } from "./configTables/index.js";
 
-/**
- * A file read entry by entry: an entry DevHub cannot use costs that
- * entry, said with its key and why; every other entry applies.
- */
 describe("readConfig", () => {
   function read(text: string) {
     const { config, problems } = readConfig(parseConfigText(text));
@@ -71,11 +67,6 @@ describe("readConfig", () => {
     expect(config.runtimes.git).toBe("/opt/tools/git");
   });
 
-  /**
-   * The grants a holder starts with (`[terminal]`, `[browser]`, `[secrets]`,
-   * `[ssh]` `agent_access`) fail closed, by one rule: the default is for a file
-   * without the key; a key that is there and cannot be read gives nothing.
-   */
   describe("a key of default grants that cannot be read", () => {
     const KEYS = [
       {
@@ -134,7 +125,6 @@ describe("readConfig", () => {
             code: "invalid_type",
             path: `${table}.agent_access`,
           });
-          // How it is written, then what holds until it is.
           expect(problems[0]?.hint).toContain("名前の配列です");
           expect(problems[0]?.hint).toContain("`[]`");
           expect(problems[0]?.hint).toContain("何も許可しません");
@@ -195,11 +185,6 @@ describe("readConfig", () => {
     });
   });
 
-  /**
-   * The other keys that open something, by the same rule: one that is
-   * there and cannot be read is its strictest value, never its default
-   * (`PERMISSIONS`).
-   */
   describe("a permission that is no list of grants and cannot be read", () => {
     const KEYS = [
       {
@@ -216,7 +201,7 @@ describe("readConfig", () => {
           "[agents.claude]\nmode = 3",
         ],
         strictest: "default",
-        says: 'いちばん厳しいモード "default" で始めます（DevHub の既定の "auto" は使いません）',
+        says: 'いちばん厳しいモード "default" で始めます（DevHub の既定は使いません）',
         of: (config: Config): unknown => config.agents.claude.mode,
       },
       {
@@ -287,18 +272,12 @@ describe("readConfig", () => {
     });
   });
 
-  /**
-   * `[agents] ask_before_commands`: more commands asked before is stricter,
-   * so there is no one strictest list. A list that cannot be read asks
-   * before the whole built-in list and every command of it that reads.
-   */
   describe("the commands asked before, when the list cannot be read", () => {
     const BUILT_IN = ["ssh", "scp", "sftp", "rsync", "mosh"];
     const asked = (value: string) =>
       read(settings(`[agents]\nask_before_commands = ${value}\n`));
 
     it("asks before the built-in list whole and what of the list reads: nothing is taken off", () => {
-      // "ssh" and the rest taken off, "git push" added, beside rule syntax.
       const { config, problems } = asked('["git push", "ssh *"]');
       expect(config.agents.ask_before_commands).toEqual([
         ...BUILT_IN,
@@ -312,7 +291,6 @@ describe("readConfig", () => {
       expect(problems[0]?.hint).toContain(
         "DevHub の既定の一覧（ssh、scp、sftp、rsync、mosh）のすべてと、書かれた中で読み取れたコマンドの前で確認します（一覧から何も外しません）。",
       );
-      // The list is not left out: what is in force is in the sentence.
       expect(problems[0]?.entry).toBeUndefined();
     });
 
@@ -337,11 +315,6 @@ describe("readConfig", () => {
     });
   });
 
-  /**
-   * The same rule above a key: what cannot be read is the least it can
-   * mean, whether it is a permission, a table that holds some, or the
-   * file (`PERMISSIONS`, `closedEntry`).
-   */
   describe("a table that holds permissions and cannot be read", () => {
     it("gives each of its permissions its strictest value, never its default, and says which", () => {
       const { config, problems } = read(settings("terminal = 5\n"));
@@ -380,7 +353,6 @@ describe("readConfig", () => {
       expect(agents.config.agents.ask_before_commands).toEqual(
         defaultConfig().agents.ask_before_commands,
       );
-      // What opens nothing in it reads as its default.
       expect(agents.config.agents.claude.model).toBe(
         defaultConfig().agents.claude.model,
       );
@@ -419,8 +391,8 @@ describe("readConfig", () => {
 
   describe("what DevHub runs on without a file it can read", () => {
     it("is the defaults with every permission at its strictest value: each written out here loads, and is what it gives", () => {
-      // The launch runs on this when the file does not read: a value the
-      // strict reading refused would keep DevHub from starting.
+      // The launch runs on this when the file does not read: a value the strict
+      // reading refused would keep DevHub from starting.
       const written = parseConfig(
         [
           `version = ${String(CONFIG_SCHEMA_VERSION)}`,
@@ -449,7 +421,6 @@ describe("readConfig", () => {
         ].join("\n"),
       );
       expect(closedConfig()).toEqual(written);
-      // Less than the defaults, which are for a file without the keys.
       expect(closedConfig().terminal.agent_access).toEqual([]);
       expect(defaultConfig().terminal.agent_access).toEqual(["read", "type"]);
       expect(closedConfig().appearance).toEqual(defaultConfig().appearance);
@@ -568,8 +539,7 @@ describe("readConfig", () => {
         '[extensions."me/tool.js"]\nversion = "v 1"\n[extensions."me/other"]\nversion = "v1"\n',
       ),
     );
-    // `version` cannot be done without: the extension is left out whole,
-    // said once, at the key that was wrong.
+    // `version` cannot be done without.
     expect(problems).toEqual([
       {
         code: "invalid_extension",

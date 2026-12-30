@@ -64,7 +64,6 @@ describe("a language server's package that could not be installed", () => {
 	});
 
 	it("is installed again from its button: gone at the press, back only when it failed again", async () => {
-		// The same failure is not said twice by whoever says it.
 		const again = setup(() => undefined);
 		again.packages.of(aWorkspaceId("w1"), [failed("gopls")]);
 		await again.retry();

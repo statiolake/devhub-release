@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { HandFrames } from "../frames.testKit";
-import type { PageId } from "../../model/pageId";
+import { type PaneId } from "../../model/ids";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PANE_MS, POINT_TO_POINT, Transition } from "./paneMotion";
 import { runTogether } from "./paneGlide";
@@ -26,7 +26,7 @@ describe("a transition's one clock", () => {
     const element = document.createElement("div");
     const over = vi.fn();
     const run = runTogether(
-      new Transition<PageId>(ms, []),
+      new Transition<PaneId>(ms, []),
       [upper, lower],
       [
         {

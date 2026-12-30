@@ -1,9 +1,6 @@
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
-import {
-	taskMark,
-	taskTag,
-	type TaskId,
-} from "../../model/orchestrationIds.js";
+import type { TaskId } from "../../model/ids.js";
+import { taskMark, taskTag } from "../../model/orchestrationNumbers.js";
 import { CARD_ACCESS_WORDS } from "../../model/projectStatus.js";
 import type { Ledger } from "./ledger.js";
 import {
@@ -17,7 +14,7 @@ import {
 import { CardGoneError } from "./cardGone.js";
 import { dateTime } from "../../model/clockTime.js";
 import { failureText, reasonOf } from "../../model/failure.js";
-import type { Task } from "../../model/tasks.js";
+import { type Task, cardItemsOf } from "../../model/tasks.js";
 import type { LinkedDue } from "./githubItems.js";
 import type { Gate } from "../../model/plan.js";
 import {
@@ -48,7 +45,6 @@ import type { TaskStore } from "./taskStore.js";
 import { type Reason, Refusal } from "../../model/refusal.js";
 import { because } from "../../model/notice.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
-import { cardItemsOf } from "../../model/tasks.js";
 import { unreadRoots, type TaskCards } from "./taskCards.js";
 import type { TaskActs } from "./taskActs.js";
 import type { OwnFailures } from "./ownFailures.js";
@@ -56,15 +52,13 @@ import type { CardRereads } from "./cardRereads.js";
 import { isRateLimited } from "../shell/githubHttp.js";
 
 /**
- * How many cards are read on demand at once (`#readCards`): a line about every
- * assigned Issue asks for each of them, and GitHub refuses who asks for much
- * at one moment.
+ * A line about every assigned Issue asks for each of them, and GitHub refuses
+ * who asks for much at one moment.
  */
 const CARDS_AT_ONCE = 10;
 
 export interface CardReadsPorts
 	extends Pick<OrchestratorLoop, "now" | "observe"> {
-	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "readCard" | "log">;
 	readonly store: Pick<
 		TaskStore,
@@ -78,7 +72,6 @@ export interface CardReadsPorts
 	readonly rereads: () => CardRereads;
 }
 
-/** What `readCards` is asked to read, and for what. */
 export interface CardRead {
 	readonly operation: string;
 	readonly tasks?: readonly TaskId[];
@@ -86,13 +79,12 @@ export interface CardRead {
 	readonly fresh?: true;
 	readonly linksOnly?: true;
 	/**
-	 * A card that cannot be read is no failure (nothing raised, nothing
-	 * thrown): the reasons come back, for the caller to say them.
+	 * Nothing raised, nothing thrown: the reasons come back, for the caller to say
+	 * them.
 	 */
 	readonly tolerate?: true;
 }
 
-/** A card that could not be read, and why. */
 interface UnreadCard {
 	readonly item: GitHubItem;
 	readonly reason: Reason;
@@ -102,37 +94,29 @@ interface UnreadCard {
 	readonly limited?: true;
 }
 
-/** A card whose read failed, and the failure. */
 interface FailedRead {
 	readonly item: GitHubItem;
 	readonly error: unknown;
 }
 
 /**
- * The cards GitHub is asked for one by one: for an operation that needs them,
- * for a line about to be told, and for the linked ones no pass has read; and
- * those that could not be read, tried again.
+ * The cards GitHub is asked for one by one, and those that could not be read,
+ * tried again.
  */
 export class CardReads {
 	constructor(private readonly ports: CardReadsPorts) {}
 
 	/**
 	 * The cards an operation needs, read first (`docs/orchestrator.md`, "One
-	 * controlling Issue"): each root card of `tasks`' trees, and each of `links`
-	 * (the ones about to be linked), that GitHub has not been read for is
-	 * read now, that one card (`readCard`), so the gate rule, the tree and
-	 * the lane set run on real facts. A card that cannot be read is fatal:
-	 * DevHub raises 「困りごと:」 for it on every open task linking it
-	 * (or `tasks`), superseding what is pending there (`#cardReadFailed`),
-	 * and this throws the reason. The observe loop calls it only tolerant,
-	 * for the cards the passes have not read (`readDue`, `#readUnreadPulls`).
+	 * controlling Issue"): each root card of `tasks`, and each of `links`, not
+	 * read yet, so the gate rule and the tree run on real facts. One that cannot
+	 * be read throws the reason, unless tolerated.
 	 *
-	 * `fresh`, for an operation that refuses by a card's state or lane (`task
-	 * done`, `task drop`, the gate rule): the first round reads every card of
-	 * the tasks' lane sets again, read or not, so a reading that lags behind
-	 * GitHub never refuses what GitHub allows. The one path of every such
-	 * refusal; a card that cannot be read fails as above, never refused on
-	 * the old reading.
+	 * `fresh`, for an operation that refuses by a card's state or lane
+	 * (`cardNeeds` in `main/cli/tell/verbs/task.ts` says which): the first round
+	 * reads every card again, read or not, so a reading that lags behind GitHub
+	 * never refuses what GitHub allows. The one path of every such refusal; a card
+	 * that cannot be read fails as above, never refused on the old reading.
 	 */
 	async readCards(request: CardRead): Promise<readonly UnreadCard[]> {
 		// A fresh read is one a telling about its tasks may rest on too
@@ -188,17 +172,17 @@ export class CardReads {
 				const first = failures[0]!;
 				const next = `DevHub は読めるまで読み直します。URL と、${CARD_ACCESS_WORDS}を確かめてください。${failures.length > 1 ? `ほかに ${String(failures.length - 1)} 件のカードも読めませんでした。` : ""}`;
 				const why = reasonOf(first.error);
-				const url = gitHubItemUrl(first.item);
+				const unread = `DevHub は GitHub から ${gitHubItemUrl(first.item)} を読めませんでした`;
 				throw new Refusal(
-					`${request.operation}: DevHub は GitHub から ${url} を読めませんでした: ${why.message}。${next}`,
-					`DevHub は GitHub から ${url} を読めませんでした: ${why.shown}\n${next}`,
+					`${request.operation}: ${unread}: ${why.message}。${next}`,
+					`${unread}: ${why.shown}\n${next}`,
 				);
 			}
 		}
 		return unreadable;
 	}
 
-	/** Card `item` read, once fewer than `CARDS_AT_ONCE` are being read. */
+	/** Waits until fewer than `CARDS_AT_ONCE` are being read. */
 	async #readCard(item: GitHubItem): Promise<void> {
 		while (this.#cardsReading >= CARDS_AT_ONCE)
 			await new Promise<void>((go) => {
@@ -213,12 +197,11 @@ export class CardReads {
 		}
 	}
 
-	/** How many cards are being read on demand now, and those that wait to be (`#readCard`). */
+	/** How many now, and those that wait to be. */
 	#cardsReading = 0;
 
 	readonly #cardsWaiting: (() => void)[] = [];
 
-	/** Every card of the lane sets of `request`'s open tasks, and its links. */
 	freshCards(
 		request: Pick<CardRead, "tasks" | "links">,
 	): readonly GitHubItem[] {
@@ -228,7 +211,7 @@ export class CardReads {
 		);
 	}
 
-	/** The cards `request` needs that GitHub has not been read for. */
+	/** Those GitHub has not been read for. */
 	#unreadCards(
 		request: Pick<CardRead, "tasks" | "links">,
 	): readonly GitHubItem[] {
@@ -238,7 +221,10 @@ export class CardReads {
 		).filter((item) => byKey?.get(itemId(item)) === undefined);
 	}
 
-	/** The cards `ofTask` names of each of `request`'s open tasks, and its links, each once. */
+	/**
+	 * Those `ofTask` names of each of `request`'s open tasks, and its links, each
+	 * once.
+	 */
 	#cards(
 		request: Pick<CardRead, "tasks" | "links">,
 		ofTask: (task: Task) => Iterable<GitHubItemId>,
@@ -253,10 +239,8 @@ export class CardReads {
 	}
 
 	/**
-	 * A card an operation needed could not be read (`readCards`): the
-	 * operation is refused with why (by its caller), and the card is kept as
-	 * one that cannot be read (`cardUnread`) until a read of it succeeds.
-	 * While it is unread its task's cards are unknown: nothing is told on it.
+	 * Kept as one that cannot be read until a read of it succeeds. While it is
+	 * unread its task's cards are unknown: nothing is told on it.
 	 */
 	#cardReadFailed(
 		request: Pick<CardRead, "operation" | "tasks">,
@@ -273,14 +257,8 @@ export class CardReads {
 
 	/**
 	 * The pull requests GitHub relates to an open task's Issue
-	 * (`docs/orchestrator.md`, "One controlling Issue") — the Issue's closing
-	 * pull requests and Development links, as read — attached to the task's
-	 * record, a convenience beside `task link`. Attached only: the record
-	 * is the fact, and nothing is taken off it for GitHub lacking the
-	 * relation. One no reading has is read
-	 * on demand, once a launch (`#readUnreadPulls`): GitHub answering that
-	 * it is not there or not this token's detaches it, said with why; a
-	 * failure that may pass leaves it as it is.
+	 * (`docs/orchestrator.md`, "One controlling Issue"), attached to the task's
+	 * record. Attached only.
 	 */
 	syncPulls(): void {
 		const facts = this.ports.cards.cardFacts();
@@ -303,19 +281,15 @@ export class CardReads {
 		this.#readUnreadPulls(unread);
 	}
 
-	/**
-	 * The pull requests asked of GitHub on demand this launch, by key,
-	 * while an open task holds them (`#readUnreadPulls`, `OrchestratorService.#release`).
-	 */
+	/** By key, while an open task holds them. */
 	readonly #pullsRead = new Set<GitHubItemId>();
 
 	/**
-	 * The open tasks' pull requests no reading has (`pulls`), read on demand,
-	 * once each a launch. GitHub answering for the card itself — not found,
-	 * or no access (`CardGoneError`) — detaches it from every open task
-	 * holding it, said in the log and to the main leader with GitHub's
-	 * words; any other failure (the rate limit, a timeout, GitHub's error)
-	 * leaves it as it is, unread, for the sweep to read again (`readDue`).
+	 * The open tasks' pull requests no reading has, read on demand, once each a
+	 * launch. GitHub answering for the card itself — not found, or no access —
+	 * detaches it from every open task holding it, said in the log and to the main
+	 * leader with GitHub's words; any other failure leaves it as it is, unread,
+	 * for the sweep to read again (`readDue`).
 	 */
 	#readUnreadPulls(pulls: readonly GitHubItem[]): void {
 		const fresh = pulls.filter((pull) => {
@@ -348,7 +322,7 @@ export class CardReads {
 							now,
 						);
 						this.ports.host.log(
-							`[devhub] orchestrator: ${taskMark(task.id)}'s pull request ${gitHubItemUrl(one.item)} was detached: it is not on GitHub or not this token's to read (${one.reason.message}).`,
+							`[devhub] orchestrator: ${taskMark(task.number)}'s pull request ${gitHubItemUrl(one.item)} was detached: it is not on GitHub or not this token's to read (${one.reason.message}).`,
 						);
 						told.push(
 							`- ${taskTag(task)}: PR ${issueName(one.item)} を外した: GitHub で見つからないか、読めない (${one.reason.message})`,
@@ -367,34 +341,28 @@ export class CardReads {
 		);
 	}
 
-	/** The linked cards read on demand by the sweep (`readDue`) now, by key. */
+	/** By key. */
 	readonly #dueReading = new Set<GitHubItemId>();
 
-	/** The cards whose `github_unread` was said and stands. */
 	readonly #unreadableSaid = new Set<GitHubItemId>();
 
 	/**
-	 * The linked cards whose read on demand failed (`readDue`), by key:
-	 * it and the failure, counted as an act's (`failedAct.ts`) — until
-	 * one is read, or no longer unread or linked.
+	 * By key: it and the failure, counted as an act's (`failedAct.ts`) — until one
+	 * is read, or no longer unread or linked.
 	 */
 	readonly #unreadable = new Map<
 		GitHubItemId,
 		{ readonly item: GitHubItem; readonly failed: FailedAct }
 	>();
 
-	/** The rate limit last said holding the reads on demand (logged once). */
+	/** Logged once. */
 	#dueHeld: string | undefined;
 
 	/**
-	 * The linked cards the passes have not read, read now (`LinkedDue.read`):
-	 * the operations' path (`readCards`, one `readCard` a card, tolerant), as
-	 * the loop sweeps the tasks — GitHub is read transparently, the passes
-	 * only make it rarer. A card read is projected again (the source's
-	 * `polled`); one that failed is kept with GitHub's words (`cardUnread`),
-	 * and is the tasks' to report (`StalledTasks.step`). The rate limit is no failure: the
-	 * card is read after its reset (`held`, logged once). Nothing is read
-	 * while this computer has no network.
+	 * The linked cards the passes have not read, read now (docs/orchestrator.md,
+	 * "Read on demand, as the loop sweeps"). One that failed is the tasks' to
+	 * report (`StalledTasks.step`). Nothing is read while this computer has no
+	 * network.
 	 */
 	readDue(due: LinkedDue): void {
 		if (due.held !== this.#dueHeld && due.held !== undefined)
@@ -433,7 +401,7 @@ export class CardReads {
 						changed = this.#unreadable.delete(key) || changed;
 						continue;
 					}
-					// The rate limit is a wait, not a failure: read after its reset.
+					// The rate limit: read after its reset.
 					if (failure.limited === true) {
 						this.ports.host.log(
 							`[devhub] github-unread: ${gitHubItemUrl(item)} waits for the rate limit: ${failure.reason.message}`,
@@ -464,10 +432,8 @@ export class CardReads {
 	}
 
 	/**
-	 * The read of linked card `item` failed with `reason` (`gone`: GitHub
-	 * answered that it is not there for this token): counted on the card, but
-	 * not what the network's absence did. Whether the tasks over it have
-	 * something new to say.
+	 * Counted on the card, but not what the network's absence did. Whether the
+	 * tasks over it have something new to say.
 	 */
 	cardUnread(item: GitHubItem, reason: Reason, gone: boolean): boolean {
 		if (this.ports.network.excuses()) {
@@ -493,7 +459,6 @@ export class CardReads {
 		return was === undefined || (needsPerson(failed) && !needsPerson(was));
 	}
 
-	/** The failed read that keeps a card of task `task`'s unread, when one does. */
 	unreadFailure(task: Task): FailedAct | undefined {
 		return shownFailure(
 			[...cardTreeOf(task).cards].flatMap(
@@ -502,7 +467,6 @@ export class CardReads {
 		);
 	}
 
-	/** What the reading of task `task`'s cards waits on, while one is not read (`unreadOn`). */
 	unreadWait(task: Task): UnreadWait {
 		return unreadOn(this.unreadFailure(task), {
 			at: this.ports.now(),
@@ -511,7 +475,7 @@ export class CardReads {
 		});
 	}
 
-	/** Why `reading` of task `task`'s workflow decides no step, and what will, as an Agent reads it. */
+	/** As an Agent reads it. */
 	undecidedWords(
 		task: Task,
 		reading: Exclude<WorkflowReading, { kind: "matched" }>,
@@ -520,10 +484,9 @@ export class CardReads {
 	}
 
 	/**
-	 * The cards a read failed for (`readDue`, an operation's
-	 * `#cardReadFailed`, the re-read before a line, `CardRereads.freshRow`), let go once
-	 * read, or no longer linked nor waited for by a line, whose own re-read
-	 * goes with its row; the rest said (`#sayUnreadable`). Level: each pass.
+	 * The cards a read failed for, let go once read, or no longer linked nor
+	 * waited for by a line, whose own re-read goes with its row; the rest said.
+	 * Level: each pass.
 	 */
 	observeUnreadable(due: LinkedDue | undefined): void {
 		const rows = new Set(this.ports.store.rows().map(conditionKey));
@@ -542,12 +505,8 @@ export class CardReads {
 	}
 
 	/**
-	 * Each card DevHub cannot read from GitHub that only a gate or a line to
-	 * the leader waits on, no open task (`github_unread`): DevHub's own
-	 * failure, on the アプリ内通知 one per card — its URL, GitHub's words and
-	 * when — with 「再試行」 reading it again now; taken down once it is read, or
-	 * waited for no more. A task's is
-	 * the task's: 未読 meanwhile, and reported on it (`StalledTasks.step`).
+	 * The rest of the cards DevHub cannot read, on no open task
+	 * (docs/orchestrator.md, "DevHub's own failures").
 	 */
 	#sayUnreadable(): void {
 		const tasks = cardsOf(this.ports.store.tasks());
@@ -584,9 +543,8 @@ export class CardReads {
 	}
 
 	/**
-	 * The open tasks' cards (each one's Issue and its pull
-	 * requests): read by URL beside the population, so a merged or closed
-	 * one is seen and a gate waiting on it is met.
+	 * Read by URL beside the population, so a merged or closed one is seen and a
+	 * gate waiting on it is met.
 	 */
 	taskItems(): readonly GitHubItem[] {
 		return distinctItems([
@@ -596,19 +554,18 @@ export class CardReads {
 		]);
 	}
 
-	/** Whether a card that could not be read may be asked for again now. */
 	due(item: GitHubItem): boolean {
 		return (
 			this.ports.now() >= (this.#unreadable.get(itemId(item))?.failed.next ?? 0)
 		);
 	}
 
-	/** The rate limit that holds the reads on demand, in words. */
+	/** In words. */
 	get held(): string | undefined {
 		return this.#dueHeld;
 	}
 
-	/** The network is back at `now`: each card that could not be read is tried now (`readAllUnreadable`). */
+	/** Each card that could not be read is tried now. */
 	networkBack(now: number): void {
 		for (const [key, one] of this.#unreadable)
 			this.#unreadable.set(key, {
@@ -617,15 +574,14 @@ export class CardReads {
 			});
 	}
 
-	/** Every card that could not be read, read again. */
 	readAllUnreadable(): void {
 		const items = [...this.#unreadable.values()].map((one) => one.item);
 		if (items.length > 0) this.readDue({ read: items, unread: items });
 	}
 
 	/**
-	 * Of `cards`, those that could not be read for `cause`: tried now, and
-	 * given to the caller to read them (`readDue`).
+	 * Of `cards`, those that could not be read for `cause`: tried now, and given
+	 * to the caller to read them.
 	 */
 	tryNow(
 		cards: ReadonlySet<GitHubItemId>,
@@ -650,19 +606,16 @@ export class CardReads {
 		return items;
 	}
 
-	/** A pull request read on demand is remembered while an open task holds it (`#readUnreadPulls`). */
 	keepPulls(holding: ReadonlySet<GitHubItemId>): void {
 		for (const key of [...this.#pullsRead])
 			if (!holding.has(key)) this.#pullsRead.delete(key);
 	}
 
-	/** What it holds by card (`OrchestratorService.retainedCounts`). */
 	retained(): Readonly<Record<string, number>> {
 		return { pullsRead: this.#pullsRead.size };
 	}
 }
 
-/** The Issues and pull requests a gate waits on. */
 export function gateItems(
 	gate: Pick<Gate, "conditions">,
 ): readonly GitHubItem[] {

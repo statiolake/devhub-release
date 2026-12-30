@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * What a field is given, and what it cannot take: the very sources run on the
- * page's element (`pageFill.ts`), run here on jsdom's document.
+ * What a field is given, and what it cannot take: the sources `pageFill.ts`
+ * runs on the page's element, run here on jsdom's document.
  */
 import { describe, expect, it, vi } from "vitest";
 import type { MuxClient } from "./debuggerMux.js";

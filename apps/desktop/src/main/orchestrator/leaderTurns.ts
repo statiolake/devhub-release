@@ -1,3 +1,4 @@
+import { WORDS_DROPPED_ONLY } from "../../model/verbCards.js";
 import { turnReadable } from "../../model/turns.js";
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { cutTo, firstSaid } from "../../model/cutText.js";
@@ -10,18 +11,10 @@ import type { Ledger } from "./ledger.js";
 import type { DirectTalk } from "./directTalk.js";
 import type { TaskStates } from "./taskStates.js";
 import { eventStands, type EventStandsPorts } from "./eventStands.js";
-import {
-	gateMark,
-	taskMark,
-	parseMarkedTaskId,
-	type EscalationId,
-	type GateId,
-	type TaskId,
-	type TaskIdOrNone,
-} from "../../model/orchestrationIds.js";
+import type { AgentId, EscalationId, GateId, TaskId } from "../../model/ids.js";
+import { parseMarkedTaskNumber } from "../../model/orchestrationNumbers.js";
 import { escalationRef } from "../../model/raised.js";
 import type { Agent } from "../../model/agent.js";
-import type { AgentId } from "../../model/ids.js";
 import { statusTold } from "../../model/memberState.js";
 import {
 	screeningContext,
@@ -41,7 +34,7 @@ import type { EscalationCause } from "../../model/escalations.js";
 import { unsentRequest, type Task } from "../../model/tasks.js";
 import type { RungTaker } from "../../model/row.js";
 import { NetworkWatch } from "./networkWatch.js";
-import type { TaskStore } from "./taskStore.js";
+import type { Marks, TaskStore } from "./taskStore.js";
 import {
 	gatesAsked,
 	type DevHubVersionChange,
@@ -73,7 +66,6 @@ export interface LeaderTurnsPorts
 		OrchestratorLoop,
 		"now" | "observe" | "publish" | "schedule" | "leader"
 	> {
-	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
 		| "forks"
@@ -89,6 +81,13 @@ export interface LeaderTurnsPorts
 	>;
 	readonly store: Pick<
 		TaskStore,
+		| "taskNumber"
+		| "escalationNumber"
+		| "gateNumber"
+		| "taskMark"
+		| "troubleMark"
+		| "gateMark"
+		| "escalationMark"
 		| "answerTaken"
 		| "createTask"
 		| "escalation"
@@ -113,31 +112,24 @@ export interface LeaderTurnsPorts
 	readonly answerCopies: AnswerCopies;
 	readonly states: () => TaskStates;
 	readonly directTalk: () => DirectTalk;
-	/** DevHub's version, when it is not the one the leader last started on. */
 	readonly upgraded: () => DevHubVersionChange | undefined;
 	readonly tasks: () => TaskPlan;
 	readonly reviews: () => PlanReview;
 	readonly ownFailures: () => OwnFailures;
 }
 
-/** Those of `events` that name no task. */
 const ofNoTask = (
 	events: readonly OrchestratorEvent[],
 ): readonly OrchestratorEvent[] =>
 	events.filter((event) => eventTasks([event]).length === 0);
 
-/**
- * Who carries a leader's turn, and what comes of it: the pool of turns
- * (`forks.ts`), the orchestrator assigned, restarted and let go, what a turn
- * was about, a turn that is over — the one place what it carried is
- * consumed — and one that failed.
- */
+/** Who carries a leader's turn (`forks.ts`), and what comes of it. */
 export class LeaderTurns {
 	constructor(private readonly ports: LeaderTurnsPorts) {
 		const { host } = this.ports;
 		const { forks } = host;
 		const read = (text: string) => readWords(host.wordsReading, text);
-		const unread = (words: UnreadWords, taskId: TaskIdOrNone): void => {
+		const unread = (words: UnreadWords, taskId?: TaskId): void => {
 			this.ports.troubles().unreadWords(words, taskId);
 		};
 		this.#routerWords = new RouterWords({
@@ -145,7 +137,7 @@ export class LeaderTurns {
 			read,
 			tell: (agentId, text) => this.ports.memory.deliver(agentId, { text }),
 			unread: (words) => {
-				unread(words, 0);
+				unread(words);
 			},
 			now: () => this.ports.now(),
 			log: host.log,
@@ -154,10 +146,7 @@ export class LeaderTurns {
 			...forks,
 			readWords: read,
 			unread,
-			// A fork of the main leader is a copy of its conversation: one made
-			// while that conversation lacks the memory (a compaction since it
-			// was last given) gets it in its first message. The main leader
-			// still gets it with its own next message (`LeaderMemory.#memoryFor`).
+			// The main leader still gets it with its own next message.
 			start: (request) =>
 				forks.start(
 					request.purpose === undefined
@@ -168,8 +157,6 @@ export class LeaderTurns {
 						: request,
 				),
 			enabled: () => host.settings().fork_deliveries,
-			// DevHub's fixed routing: a gate check alone on
-			// `gate_checker`, anything else on the router's own model.
 			purposeFor: (events) =>
 				deliveryPurpose(events.map((event) => event.type)),
 			exhausted: () => {
@@ -188,8 +175,7 @@ export class LeaderTurns {
 					},
 				});
 			},
-			// Never swallowed: a leader turn that did not finish is kept on the
-			// tasks it was about (`#leaderTurnFailed`); its delivery goes to the
+			// Never swallowed: kept on the tasks it was about; its delivery goes to the
 			// router, at once or after its hold.
 			failed: (failure) => {
 				const what = reasonIn(
@@ -220,15 +206,13 @@ export class LeaderTurns {
 						  events.some((one) => one.type === "timer.review_plan")
 						? { kind: "mode_off" }
 						: undefined,
-			// No session to fork: the router's init turn, whatever the mode
-			// — what asks for it (the person's words, a pinned task) runs in
-			// off too. The start's own init, owed while off, is this one.
+			// Whatever the mode: what asks for it (the person's words, a pinned task)
+			// runs in off too. The start's own init, owed while off, is this one.
 			needsSession: () => {
 				const init = this.#initOwed ?? { type: "devhub.init" };
 				this.#initOwed = undefined;
 				this.ports.events.turn(init);
 			},
-			// Let go with the orchestrator: nothing consumed, said again.
 			letGo: (events) => {
 				this.ports.events.dropped(events, "released");
 			},
@@ -252,24 +236,15 @@ export class LeaderTurns {
 		});
 	}
 
-	/**
-	 * Every leader turn: a fork of the orchestrator's session per delivery,
-	 * or the router itself carrying it (`forks.ts`).
-	 */
 	readonly forks: ForkPool;
 
-	/** The main leader's turns on DevHub's messages, read for the master (`leaderWords.ts`). */
 	readonly #routerWords: RouterWords;
 
-	/** The forks: waiting, running, and the last few that ended. */
 	forkList(): readonly Fork[] {
 		return this.forks.list();
 	}
 
-	/**
-	 * The person drops a waiting delivery, or a failed one held (取り消し,
-	 * `orchestrator forks drop`). Their own words only with `words`.
-	 */
+	/** Their own words only with `words`. */
 	dropFork(key: string, words = false): void {
 		const forks = this.forks;
 		const outcome = forks.dropWaiting(key, { words });
@@ -278,12 +253,9 @@ export class LeaderTurns {
 				`${key} は待っている配信でも、失敗して取ってある配信でもありません (orchestrator forks で一覧できます)。`,
 			);
 		if (outcome === "person")
-			throw new Refusal(
-				`${key} はマスター自身の言葉です。捨てるのは --words を付けたときだけです。`,
-			);
+			throw new Refusal(`${key} は捨てていません (${WORDS_DROPPED_ONLY})。`);
 	}
 
-	/** Every waiting delivery but the person's own words: dropped. */
 	dropWaitingForks(): readonly string[] {
 		return this.forks.dropAllWaiting();
 	}
@@ -306,14 +278,10 @@ export class LeaderTurns {
 	}
 
 	/**
-	 * The person handed `agentId` over to the orchestrator from DevHub's
-	 * window (the row menu's Manage with Orchestrator, `Cmd+Q Shift+M`): the
-	 * orchestrator is told, as a message of its own (`person.manage_agent`),
-	 * with what it needs to adopt the agent — its name, Workspace and
-	 * `branch`, its status, the task it is bound to, the person's last
-	 * message to it. Not for `agent manage` (the orchestrator's own word)
-	 * and never about the orchestrator itself. Called once the flag has
-	 * moved.
+	 * The person handed `agentId` over to the orchestrator from DevHub's window.
+	 * Not for `agent manage` (the orchestrator's own word) and never about the
+	 * orchestrator itself. Called once the flag has moved. With no orchestrator it
+	 * is told to no one.
 	 */
 	handedOver(agentId: AgentId, branch?: string): Promise<void> {
 		return unlessLetGo(() => this.#handedOver(agentId, branch));
@@ -343,15 +311,12 @@ export class LeaderTurns {
 			status: statusTold(agent),
 			...(task === undefined
 				? {}
-				: { task: { id: task.id, title: task.title } }),
+				: { task: { id: task.id, number: task.number, title: task.title } }),
 			...(request === undefined || request.length === 0 ? {} : { request }),
 		});
 	}
 
-	/**
-	 * How many leader turns may run at once now, one of `events` among them
-	 * (`leaderTurnCap`).
-	 */
+	/** One of `events` among them. */
 	forkCap(events: readonly OrchestratorEvent[] = []): number {
 		return leaderTurnCap(
 			this.ports.mode.mode,
@@ -359,7 +324,6 @@ export class LeaderTurns {
 		);
 	}
 
-	/** The slot limit now (`runningCap`). */
 	slotLimit(): number {
 		return runningCap(
 			this.ports.mode.mode,
@@ -367,11 +331,9 @@ export class LeaderTurns {
 		);
 	}
 
-	/** Whether a delivery is about a pinned task: the one rule's test. */
 	pinnedEvents(events: readonly OrchestratorEvent[]): boolean {
-		// Off with a pin: the gates' check goes too (it carries only the
-		// gates before pinned tasks, `PlanReview.readPlan`). The plan review does not:
-		// it is the whole plan's, and off sends no more than the pinned tasks.
+		// Off with a pin: the gates' check goes too (it carries only the gates before
+		// pinned tasks, `PlanReview.readPlan`), but never the plan review.
 		if (
 			this.ports.mode.mode === "off" &&
 			this.ports.tasks().anyPinned() &&
@@ -386,8 +348,8 @@ export class LeaderTurns {
 					one.type === "devhub.gate_overdue" &&
 					this.ports
 						.reviews()
-						.overdue.find((gate) => gate.id === one.gate)
-						?.blocks.some((id) => this.ports.tasks().pinned(id)) === true,
+						.overdue.find((gate) => gate.id === one.gate.id)
+						?.blockedIds.some((id) => this.ports.tasks().pinned(id)) === true,
 			)
 		)
 			return true;
@@ -395,9 +357,9 @@ export class LeaderTurns {
 	}
 
 	/**
-	 * The person's request, from the board's +: a task made with their
-	 * words (its title their first line), and the words delivered at once as
-	 * theirs, off included — kept on the task until an orchestrator runs.
+	 * The person's request, from the board's +: a task made with their words,
+	 * delivered at once as theirs, off included — kept on the task until an
+	 * orchestrator runs.
 	 */
 	request(text: string): Task {
 		const trimmed = text.trim();
@@ -418,12 +380,9 @@ export class LeaderTurns {
 	}
 
 	/**
-	 * The person's requests not yet taken (`request.sentAt`: set when the
-	 * leader turn that carried one is over, `#turnOver`), as a row of the
-	 * ledger: each that no leader turn carries now and the dispatcher would
-	 * take (an orchestrator runs, `[orchestrator] events` lets it through)
-	 * goes now — a launch, one kept from before a restart, one let go with
-	 * its orchestrator.
+	 * The person's requests not yet taken (`request.sentAt`) that no leader turn
+	 * carries now and the dispatcher would take: a launch, one kept from before a
+	 * restart, one let go with its orchestrator.
 	 */
 	releaseRequests(): void {
 		for (const one of this.ports.store.tasks()) {
@@ -431,7 +390,7 @@ export class LeaderTurns {
 			if (request === undefined) continue;
 			const event: OrchestratorEvent = {
 				type: "person.new_request",
-				task: { id: one.id, title: one.title },
+				task: { id: one.id, number: one.number, title: one.title },
 				text: request.text,
 			};
 			if (
@@ -445,21 +404,15 @@ export class LeaderTurns {
 		}
 	}
 
-	/** Assign the orchestrator agent, and tell it it has started. */
 	assign(agentId: AgentId, initPrompt?: string): void {
 		this.ports.store.setOrchestrator(agentId);
-		// What waits for a leader is this orchestrator's now: a clean
-		// restart's carried queue, and anything left waiting for one that
-		// went without a release (a plan review queued for a router
-		// that had ended stayed queued, with free slots, after `orchestrator
-		// start`).
-		// Its init, a router turn of the pool ahead of everything waiting
-		// (`ForkPool.offer`; the start's own words, `--prompt`, in it): a
-		// fork waits for that turn, and asks for no second init. Offered
-		// before what waits is tried.
+		// What waits for a leader is this orchestrator's now: a clean restart's
+		// carried queue, and anything left waiting for one that went without a
+		// release. Its init is offered before what waits is tried, so a fork waits
+		// for that turn and asks for no second init.
 		this.#carrying = false;
 		this.forks.retarget(agentId);
-		// `init` reads the board: the first review is an interval away.
+		// Init reads the board: the first review is an interval away.
 		this.ports.reviews().started(this.ports.now());
 		const upgraded = this.ports.upgraded();
 		this.#initOwed = {
@@ -497,27 +450,19 @@ export class LeaderTurns {
 	/** Between `carryAcrossRestart` and the next `assign`. */
 	#carrying = false;
 
-	/**
-	 * The orchestrator is restarted (`restart.ts`): the leader turns at work are
-	 * stopped and their deliveries wait again, to go to the restarted one
-	 * (`ForkPool.requeueRunning`). How many went back.
-	 */
 	requeueLeaderTurns(): number {
 		return this.forks.requeueRunning();
 	}
 
 	/**
-	 * A clean restart is about to stop the orchestrator: what waits for a
-	 * leader turn is kept through its `release`, for the one `assign` names next.
+	 * What waits for a leader turn is kept through the `release` a clean restart
+	 * makes, for the orchestrator `assign` names next.
 	 */
 	carryAcrossRestart(): void {
 		this.#carrying = true;
 	}
 
-	/**
-	 * The person's "deliver to the router instead" on fork `key` that failed:
-	 * the orchestrator itself is sent its delivery now.
-	 */
+	/** On the person's word: fork `key`, which failed. */
 	routeFork(key: string): void {
 		if (!this.forks.routeFailed(key))
 			throw new Refusal(
@@ -525,7 +470,6 @@ export class LeaderTurns {
 			);
 	}
 
-	/** When a handler last acted on each subject (`task 7`, `escalation 5`). */
 	readonly #handledAt = {
 		tasks: new Map<TaskId, number>(),
 		escalations: new Map<EscalationId, number>(),
@@ -533,10 +477,9 @@ export class LeaderTurns {
 
 	/**
 	 * A leader turn changed something about these subjects (`devhub --tell`, its
-	 * own subject or another's): a delivery about them still waiting, queued
-	 * before now, is dropped at dequeue rather than handled again
-	 * (`#staleForFork`). An agent counts for the open task it is bound to
-	 * (as it was typed: `named`, or `%T`).
+	 * own subject or another's): a delivery about them queued before now is
+	 * dropped at dequeue rather than handled again (`#staleForFork`). An agent
+	 * counts for the open task it is bound to (as it was typed: `named`, or `%T`).
 	 */
 	leaderTurnActed(
 		acts: Partial<Omit<Subjects, "gates">> & {
@@ -546,18 +489,18 @@ export class LeaderTurns {
 		const at = this.ports.now();
 		const tasks = new Set(acts.tasks ?? []);
 		for (const agent of acts.agents ?? []) {
-			const typed = parseMarkedTaskId(agent);
-			const task =
-				typed ??
-				this.ports.store.tasks().find(
-					(one) =>
-						named(
-							one.agents,
-							agent,
-							(bound) => bound.agentId,
-							(bound) => bound.name === agent,
-						).length > 0,
-				)?.id;
+			const typed = parseMarkedTaskNumber(agent);
+			const task = this.ports.store.tasks().find(
+				typed !== undefined
+					? (one) => one.number === typed
+					: (one) =>
+							named(
+								one.agents,
+								agent,
+								(bound) => bound.agentId,
+								(bound) => bound.name === agent,
+							).length > 0,
+			)?.id;
 			if (task !== undefined) tasks.add(task);
 		}
 		for (const id of tasks) this.#handledAt.tasks.set(id, at);
@@ -565,35 +508,29 @@ export class LeaderTurns {
 			this.#handledAt.escalations.set(id, at);
 	}
 
-	/** Whether `agentId` is a fork DevHub made of the orchestrator's session. */
 	isFork(agentId: AgentId): boolean {
 		return this.forks.isFork(agentId);
 	}
 
-	/** Whether `agentId` leads: the orchestrator itself, or a fork of its session. */
 	leads(agentId: AgentId): boolean {
 		return (
 			agentId === this.ports.store.orchestratorAgentId || this.isFork(agentId)
 		);
 	}
 
-	/** A running handler's context (`sessionContext.ts`). */
 	forkContext(agentId: AgentId): SessionContext | undefined {
 		return this.forks.contextOf(agentId);
 	}
 
-	/** `orchestrator forks stop`: a running handler stopped. */
 	stopFork(key: string): boolean {
 		return this.forks.stop(key);
 	}
 
 	/**
-	 * What an escalation raised by `raisedBy` was raised in: the delivery
-	 * the fork was handling (and whether in its follow-up); for the router,
-	 * what the turns it carries now are on (`routerEvents`) — never what an earlier,
-	 * ended turn was on — else its conversation with the person;
-	 * none when it is not known — never a guess, never "unknown" shown to
-	 * the person.
+	 * What an escalation raised by `raisedBy` was raised in: the delivery the fork
+	 * was handling; for the router, what the turns it carries now are on, never
+	 * what an earlier, ended turn was on, else its conversation with the person;
+	 * none when it is not known, never a guess.
 	 */
 	causeOf(raisedBy: AgentId | undefined): EscalationCause | undefined {
 		const fork =
@@ -616,16 +553,15 @@ export class LeaderTurns {
 	}
 
 	/**
-	 * Each task a leader turn made, and the leader turn (its delivery key, `fork-3`,
-	 * or `router`): 確認中 under it — never 放置, never nagged — until
-	 * its pass ends, so the owner it gives the task (`agent new --task`,
-	 * `task bind`) in the same pass is never raced by a delivery about the
-	 * new task to another leader turn. Set in the same store transaction that
-	 * makes the task.
+	 * Each task a leader turn made, and that turn's delivery key: 確認中 under it
+	 * until its pass ends, so the owner it gives the task (`agent new --task`,
+	 * `task bind`) in the same pass is never raced by a delivery about the new
+	 * task to another leader turn. Set in the same store transaction that makes
+	 * the task.
 	 */
 	readonly #madeIn = new Map<TaskId, string>();
 
-	/** Whether the handler that made a task (`#madeIn`) is still at it; one gone is forgotten. */
+	/** One whose handler is gone is forgotten. */
 	madeHandling(): readonly TaskId[] {
 		const out: TaskId[] = [];
 		for (const [id, key] of this.#madeIn) {
@@ -635,7 +571,7 @@ export class LeaderTurns {
 		return out;
 	}
 
-	/** The router's context for the CLI: a timer's turn lets it make an ephemeral task. */
+	/** A timer's turn lets the router make an ephemeral task. */
 	routerContext(): SessionContext {
 		const router = this.ports.store.orchestratorAgentId;
 		const events = router === undefined ? [] : this.forks.routerEvents(router);
@@ -651,12 +587,11 @@ export class LeaderTurns {
 	}
 
 	/**
-	 * A leader turn on `events` that failed, `what` in words: kept on each
-	 * task it was about (`TaskActs.actFailed`, `leader_turn`: said again by the passes
-	 * at its time, or at `next`, when the router is given it). Of the events
-	 * about no task it is DevHub's own failure `key`, on the アプリ内通知, with
-	 * what DevHub `did` and 「再試行」 (`retry`) — unless the network was away,
-	 * which `retry` waits for.
+	 * A leader turn on `events` that failed, `what` in words: kept on each task it
+	 * was about, tried again at its time or at `next`, when the router is given
+	 * it. Of the events about no task it is DevHub's own failure `key`, with what
+	 * DevHub `did` and 「再試行」 (`retry`) — unless the network was away, which
+	 * `retry` waits for.
 	 */
 	#leaderTurnFailed(
 		key: string,
@@ -695,9 +630,8 @@ export class LeaderTurns {
 	}
 
 	/**
-	 * A router turn that failed (`#leaderTurnFailed`): the rows it carried
-	 * are marked so (`#turnOver`), and told again on that rung — about a task
-	 * at its failure's time (`OrchestratorService.#pass`), about none on its 「再試行」.
+	 * The rows it carried are marked failed (`#turnOver`), and told again on that
+	 * rung — about a task at its failure's time, about none on its 「再試行」.
 	 */
 	#routerTurnFailed(
 		kind: RouterTurnFault,
@@ -721,14 +655,9 @@ export class LeaderTurns {
 	}
 
 	/**
-	 * A leader turn on `events` left the pool for good (`ForkPorts.over`,
-	 * `TurnEnd`): the one place what a turn carries is consumed, in one
-	 * write — the person's answer taken off its task (and the nag that was
-	 * for the condition before it), their instruction likewise, a request marked taken, the plan
-	 * review's time (when it was asked) kept; the rows of the ledger they say are said, unless it
-	 * went stale (they no longer stand). Until then none of it is due
-	 * (`ForkPool.carrying`, `carries`): a restart, or a turn let go with
-	 * its orchestrator, leaves it all due, and it is said again.
+	 * What a turn carries is consumed here (`ForkPorts.over`), in one write. Until
+	 * then none of it is due (`ForkPool.carrying`): a restart, or a turn let go
+	 * with its orchestrator, leaves it all due, and it is said again.
 	 */
 	#turnOver(
 		events: readonly OrchestratorEvent[],
@@ -738,9 +667,8 @@ export class LeaderTurns {
 		const store = this.ports.store;
 		const now = this.ports.now();
 		store.transaction(() => {
-			// A router turn that failed (its words lost, or never acted on):
-			// the person's words (answers, instructions, requests) and the plan
-			// review were not read — due again, as when the router goes with words not taken.
+			// The person's words (answers, instructions, requests) and the plan review
+			// were not read: due again, as when the router goes with words not taken.
 			if (how !== "failed")
 				for (const event of events) {
 					if (event.type === "person.answered")
@@ -757,10 +685,8 @@ export class LeaderTurns {
 						this.ports.reviews().reviewRan(now);
 					}
 				}
-			// Each row a turn carried is told on the leader's rung, with the
-			// words that turn said; by a turn that failed, marked so: nobody
-			// read it, and it is told on that rung again at its failure's time
-			// (`#routerTurnFailed`, `OrchestratorService.#pass`).
+			// On the leader's rung, with the words that turn said; by a turn that
+			// failed, marked so.
 			const said =
 				how === "stale"
 					? []
@@ -784,8 +710,7 @@ export class LeaderTurns {
 	}
 
 	/**
-	 * What a delivery of the dispatcher's becomes: a turn of the pool, and,
-	 * for the person's answers in it, the one telling of each to the main
+	 * For the person's answers in it, also the one telling of each to the main
 	 * leader.
 	 */
 	forward(
@@ -797,14 +722,12 @@ export class LeaderTurns {
 			events.length === 1 && carriesPersonWords(events[0]!)
 				? { words: texts.length }
 				: {};
-		// The main leader carrying an answer itself is told, after
-		// the words (as DevHub's, not the person's), what it does with
-		// them — as its copy would have told it (`answered_next`).
+		// After the words, as DevHub's, not the person's.
 		const next =
 			this.forks.carrier(agentId, { texts, events }) === "router"
 				? events.flatMap((event) =>
 						event.type === "person.answered"
-							? [answeredNext(event.escalationId)]
+							? [answeredNext(event.number)]
 							: [],
 					)
 				: [];
@@ -815,9 +738,8 @@ export class LeaderTurns {
 		});
 		for (const event of events) {
 			if (event.type !== "person.answered") continue;
-			// Each agent gets the answer once: the main leader carrying
-			// it has it in this delivery; carried by a fork, it is told
-			// in one message — the escalation's summary and the words.
+			// The main leader carrying it has the answer in this delivery; carried by a
+			// fork, it is told in one message.
 			if (carrier === "router")
 				this.ports.answerCopies.leaderHasAnswer(event.escalationId);
 			else
@@ -830,13 +752,7 @@ export class LeaderTurns {
 		}
 	}
 
-	/**
-	 * Task `id` was made by the leader turn `by` (its delivery key, or
-	 * `router`), whose it is until its pass ends (`#madeIn`).
-	 */
 	madeBy(id: TaskId, by: string): void {
-		// The router making it is in a turn now: the one it carries,
-		// or one of its own (`routerTurnKey`).
 		const router = this.ports.store.orchestratorAgentId;
 		this.#madeIn.set(
 			id,
@@ -846,7 +762,6 @@ export class LeaderTurns {
 		);
 	}
 
-	/** The roster moved: the turns under way read against it. */
 	observe(agents: readonly Agent[]): void {
 		this.forks.observe(agents);
 		this.#routerWords.observe(
@@ -854,7 +769,6 @@ export class LeaderTurns {
 		);
 	}
 
-	/** Only what is still there is kept: an open task's, a kept escalation's. */
 	keep(open: (id: TaskId) => boolean): void {
 		const { tasks, escalations } = this.#handledAt;
 		for (const id of [...tasks.keys()]) if (!open(id)) tasks.delete(id);
@@ -862,7 +776,6 @@ export class LeaderTurns {
 			if (this.ports.store.escalation(id) === undefined) escalations.delete(id);
 	}
 
-	/** How many entries each keyed structure holds (`OrchestratorService.retainedCounts`). */
 	retained(): Readonly<Record<string, number>> {
 		const { tasks, escalations } = this.#handledAt;
 		return {
@@ -873,32 +786,31 @@ export class LeaderTurns {
 }
 
 /**
- * A delivery as an escalation's cause: its event or state types, and each
- * with its subject in words — `gate.check (gate 5 「Bob の承認」)`,
- * `gate.check gate=5`, `person.answered !3`, the person's words.
+ * Its event or state types, each with its subject in words — `gate.check (gate
+ * 5 「Bob の承認」)`, `person.answered !3`.
  */
 export function deliveryCause(
 	events: readonly OrchestratorEvent[],
-	store: Pick<TaskStore, "gate">,
+	store: Pick<TaskStore, "gate"> & Marks,
 ): Pick<EscalationCause, "kinds" | "words"> | undefined {
 	if (events.length === 0) return undefined;
 	const gate = (id: GateId) => {
 		const one = store.gate(id);
-		return `${gateMark(id)}${one === undefined ? "" : ` ${termsShort(one.conditions)}`}`;
+		return `${store.gateMark(id)}${one === undefined ? "" : ` ${termsShort(one.conditions)}`}`;
 	};
 	const words = events.map((event): string => {
 		if (event.type === "gate.check")
 			return `gate.check (${gatesAsked(event).map(gate).join("、")})`;
 		if (event.type === "person.answered")
-			return `person.answered ${escalationRef(event.escalationId)}`;
+			return `person.answered ${escalationRef(event.number)}`;
 		if (event.type === "devhub.gate_overdue")
-			return `${event.type} (${gate(event.gate)})`;
+			return `${event.type} (${gate(event.gate.id)})`;
 		if (isPersonInput(event))
-			return `マスターの言葉 (${event.type} ${subjectWords(subjectOf(event))})`;
+			return `マスターの言葉 (${event.type} ${subjectWords(subjectOf(event), store)})`;
 		const subject = subjectOf(event);
 		return event.type === "devhub.init" || event.type === "timer.review_plan"
 			? event.type
-			: `${event.type} ${subjectWords(subject)}`;
+			: `${event.type} ${subjectWords(subject, store)}`;
 	});
 	return {
 		kinds: [...new Set(events.map((event) => event.type))],
@@ -906,9 +818,8 @@ export function deliveryCause(
 	};
 }
 
-/** A subject (`task 7`, `agent a1`) as a line names it: `%7`, `agent=a1`. */
-function subjectWords(subject: TurnSubject): string {
+function subjectWords(subject: TurnSubject, marks: Marks): string {
 	return subject.kind === "task"
-		? taskMark(subject.id)
+		? marks.taskMark(subject.id)
 		: turnSubjectKey(subject).replace(" ", "=");
 }

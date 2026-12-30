@@ -2,7 +2,7 @@
  * What a key press is, apart from which key: the page's rules for all of them.
  */
 
-import { graphemes } from "./graphemes.js";
+import { isOneCharacter } from "./graphemes.js";
 import { hostPlatform } from "./keyNotation.js";
 import type { KeyInput } from "./vimKeys.js";
 
@@ -16,34 +16,56 @@ export function isChord(
   return event.metaKey || event.ctrlKey || event.altKey;
 }
 
-/** Whether the key is pressed alone, no other held with it: a control's own key. */
+/** Whether the key is pressed alone: a control's own key. */
 export function isAlone(
   event: Pick<KeyInput, "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
 ): boolean {
   return !isChord(event) && !event.shiftKey;
 }
 
-/** Whether `key` presses the control that has the keys, as a click does. */
-export function pressesControl(key: string): boolean {
-  return key === "Enter" || key === " ";
+/**
+ * What a key does to the control that has the keys: Return and Space press it,
+ * as a click does; `held` is one of them still down, whose press was made.
+ */
+export function pressesControl(
+  event: Pick<KeyInput, "key" | "metaKey" | "ctrlKey" | "altKey"> & {
+    readonly repeat: boolean;
+  },
+): "press" | "held" | undefined {
+  if (isChord(event) || (event.key !== "Enter" && event.key !== " "))
+    return undefined;
+  return event.repeat ? "held" : "press";
 }
 
-/** Whether `key` is what a key press types, one character, and not a key's name (`Enter`). */
+export type Axis = "vertical" | "horizontal" | "both";
+
+const ARROWS: Readonly<Record<string, readonly [Axis, 1 | -1]>> = {
+  ArrowDown: ["vertical", 1],
+  ArrowUp: ["vertical", -1],
+  ArrowRight: ["horizontal", 1],
+  ArrowLeft: ["horizontal", -1],
+};
+
+export function arrowBy(key: string, axis: Axis): 1 | -1 | undefined {
+  const [along, by] = ARROWS[key] ?? [];
+  return axis === "both" || axis === along ? by : undefined;
+}
+
+/** Whether `key` is one character, and not a key's name (`Enter`). */
 export function typesCharacter(key: string): boolean {
-  return graphemes(key).length === 1;
+  return isOneCharacter(key);
 }
 
-/** Whether what a key press types is one character of ASCII that shows. */
 export function typesAscii(key: string): boolean {
   return /^[\x21-\x7e]$/u.test(key);
 }
 
-/** The letter printed on the key of a press's `code`, a capital, whatever the layout types there. */
+/** A capital, whatever the layout types on the key. */
 export function letterOfCode(code: string): string | undefined {
   return /^Key([A-Z])$/u.exec(code)?.[1];
 }
 
-/** Whether the platform's own command key is held, alone of the two: Command on a Mac, Control elsewhere. */
+/** Command on a Mac, Control elsewhere, alone of the two. */
 export function commandHeld(
   event: Pick<KeyInput, "metaKey" | "ctrlKey">,
 ): boolean {
@@ -63,7 +85,6 @@ export function chordKey(event: Pick<KeyInput, "key" | "code">): string {
     : (letterOfCode(event.code)?.toLowerCase() ?? event.key);
 }
 
-/** Whether `event` is on `letter`'s key, with neither Option nor Shift. */
 function onLetter(
   event: Pick<KeyInput, "key" | "code" | "altKey" | "shiftKey">,
   letter: string,

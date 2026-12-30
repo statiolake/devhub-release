@@ -3,19 +3,14 @@
  * (`trust/folderTrust.ts`), read and written. The shapes in it are known here
  * alone; what is handed on is the grants themselves.
  *
- * What a server was trusted as is stored as far as it may be shown
- * (`masked`), and read so again: a value written when less counted as a secret
- * is masked as the file is read, and the file written back without it.
+ * What a server was trusted as is stored as far as it may be shown (`masked`),
+ * and read so again: a value written when less counted as a secret is masked as
+ * the file is read, and the file written back without it.
  *
- * It is version 4. Version 3 keyed a server by how much of its values was
- * shown; its servers are keyed anew by the same values, and nobody is asked
- * about one again. What the earlier versions remembered is not honored any
- * more: a version-1 folder grant (a folder `granted-before`, settled or not), a
- * version-2 approval of a folder's whole MCP and hook configuration, and one
- * still kept unexpanded in a version-3 file (`legacyConfigs`), are dropped as
- * the file is read, each with a line naming its folder (`dropped`), and the
- * file is written back without them: that folder is asked about again at its
- * next open, the safe direction.
+ * Version 3 keyed a server by how much of its values was shown; its servers are
+ * keyed anew by the same values, and nobody is asked about one again. What
+ * becomes of the earlier versions' grants is `docs/agent-gui.md`'s ("Grants in
+ * an older form of the file").
  */
 
 import { momentIn } from "../../model/clockTime.js";
@@ -61,13 +56,14 @@ import {
 	type LeaveOut,
 	readJsonFile,
 	refuseNewer,
+	readInPart,
 } from "./jsonFile.js";
 import { machineWhere } from "../../model/machineName.js";
 import { isAbsolutePath } from "../../model/pathNames.js";
+import { jsonFileText } from "../../model/jsonFileText.js";
 
 const VERSION = 4;
 
-/** What the file holds. */
 export interface TrustRemembered {
 	readonly grants: readonly TrustGrant[];
 	/** What hidden values are hashed with: this file's own, never leaving it. */
@@ -78,33 +74,18 @@ function nothingRemembered(): TrustRemembered {
 	return { grants: [], salt: randomBytes(32).toString("hex") };
 }
 
-/** What came of reading the file (`readFolderTrust`). */
 export interface FolderTrustRead {
 	readonly remembered: TrustRemembered;
-	/** Why it was not read, for the person. */
 	readonly refused: FileSaid | undefined;
 	/** What an earlier version remembered and this one does not, a line each for the log. */
 	readonly dropped: readonly string[];
 }
 
-/**
- * What is remembered at `path`, nothing when there is no file yet. What an
- * earlier version remembered is dropped, one line each in `dropped` for the
- * caller to log, and the file is written back at once. A file that
- * does not read is moved aside to `<path>.corrupt`, a newer DevHub's left as it
- * is and nothing remembered over it, and everything is asked
- * again; `refused` says so, for the caller to tell the person.
- */
 export function readFolderTrust(path: string): FolderTrustRead {
-	const { value, refused } = readJsonFile(
-		path,
-		decode,
-		"どのフォルダももう一度確認します",
-	);
+	const read = readJsonFile(path, decode, "どのフォルダももう一度確認します");
+	const { value, refused } = read;
 	const remembered = value ?? nothingRemembered();
-	// Without a record that did not read too: the next start has nothing of it
-	// to say again.
-	if (value !== undefined && (value.rewrite || refused !== undefined))
+	if (value?.rewrite === true || readInPart(read))
 		writeFolderTrust(path, remembered);
 	return {
 		remembered,
@@ -113,7 +94,6 @@ export function readFolderTrust(path: string): FolderTrustRead {
 	};
 }
 
-/** On disk before it returns: a trust taken back must not come back. */
 export function writeFolderTrust(
 	path: string,
 	{ grants, salt }: TrustRemembered,
@@ -145,7 +125,7 @@ export function writeFolderTrust(
 				: [],
 		),
 	};
-	writeFileAtomic(path, `${JSON.stringify(body, null, 2)}\n`);
+	writeFileAtomic(path, jsonFileText(body));
 }
 
 const hiddenValue = recordOf<HiddenValue>({
@@ -212,13 +192,11 @@ const projectServer = recordOf<ProjectMcpServer>({
 });
 
 interface Decoded extends TrustRemembered {
-	/** A line for each grant of an earlier version that is dropped. */
 	readonly dropped: readonly string[];
 	/** Whether the file is to be written back as it now reads: an earlier version, or anything dropped. */
 	readonly rewrite: boolean;
 }
 
-/** The approvals of a whole configuration in a file, each costing only itself. */
 const droppedApprovals = (
 	configs: readonly unknown[],
 	leaveOut: LeaveOut,
@@ -230,7 +208,6 @@ const droppedApprovals = (
 		([, entry]) => droppedApproval(entry),
 	);
 
-/** The units of a file, each costing only itself. */
 const unitGrants = (
 	units: readonly unknown[],
 	leaveOut: LeaveOut,
@@ -306,7 +283,6 @@ function decode(value: unknown, leaveOut: LeaveOut): Decoded {
 	};
 }
 
-/** A version-1 file's grants, each one a line: none of them is kept. */
 function version1Grants(body: Record<string, unknown>): string[] {
 	const folders = body["folders"];
 	if (!isRecord(folders)) {
@@ -367,7 +343,6 @@ function withoutGrantedBefore(entries: readonly unknown[]): {
 	return { units, dropped };
 }
 
-/** A version-2 configuration approval, as the line saying it is dropped. */
 function droppedApproval(entry: unknown): string {
 	const grant = entry as Record<string, unknown> | null;
 	if (

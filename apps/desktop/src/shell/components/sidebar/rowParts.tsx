@@ -1,7 +1,4 @@
-/**
- * The parts more than one kind of Sidebar row is made of: what selects it,
- * its `+`, its mark.
- */
+/** The parts more than one kind of Sidebar row is made of. */
 
 import { IconButton } from "../IconButton";
 import type { WorkspaceId } from "../../../model/ids";
@@ -12,8 +9,7 @@ import { Glyph, type GlyphName } from "./icons";
 import { useRowContext } from "./rowContext";
 
 /**
- * What selects a row: the one control its words are in, and the row's stop in
- * the tree's walk. Its hit area is the whole row
+ * The one control a row's words are in. Its hit area is the whole row
  * (`.sidebar-context-button::after`), so a click on the row's mark is a click
  * on it.
  */
@@ -28,23 +24,21 @@ export function RowSelect({
   issueTitled = false,
   children,
 }: {
-  /** The row's id in the tree's walk (`sourceOfTreeItem`). */
+  /** In the tree's walk (`sourceOfTreeItem`). */
   readonly treeItemId: string;
-  /** What choosing the row selects. */
   readonly context: ContextWire;
   readonly selected: boolean;
-  /** What the row says, for whoever is not reading it. */
+  /** For whoever is not reading the row. */
   readonly label: string;
   /**
    * `disabled` and not merely un-clickable: the arrow-key walk is over
-   * `[data-tree-item-id]:not([disabled])`, so this is also what takes the row
-   * out of the keyboard's path instead of leaving a stop that goes nowhere.
+   * `[data-tree-item-id]:not([disabled])`, so this also takes the row out of
+   * the keyboard's path.
    */
   readonly disabled?: boolean;
   /**
-   * The row's own mark. Beside the button, and in the rail inside it: there
-   * the words are off and the mark *is* the entry, which is what makes the
-   * rail the row with its words taken off.
+   * Beside the button, and in the rail inside it: there the words are off and
+   * the mark *is* the entry.
    */
   readonly glyph?: ReactElement;
   readonly workspaceId?: WorkspaceId;
@@ -66,7 +60,7 @@ export function RowSelect({
         aria-current={selected ? "page" : undefined}
         aria-label={label}
         onClick={(event) =>
-          selectRow(event, { type: "select_context", context })
+          selectRow(event, { kind: "select_context", context })
         }
       >
         {collapsed ? glyph : null}
@@ -76,7 +70,6 @@ export function RowSelect({
   );
 }
 
-/** `+` on a row: an Agent started in its Workspace, its profile asked first. */
 export function CreateAgentButton({
   workspaceId,
   where,
@@ -90,9 +83,6 @@ export function CreateAgentButton({
     <IconButton
       small
       className="row-action-button"
-      // Why it is off, or that the profiles behind it need attention, is in
-      // its name and nowhere on hover: the button has no tooltip of its own
-      // (no small control in a row does).
       label={`${where} にエージェントを作成${createAgentCaveat(availability, profiles.length)}`}
       tip={null}
       disabled={availability === "unavailable" || profiles.length === 0}
@@ -105,10 +95,6 @@ export function CreateAgentButton({
   );
 }
 
-/**
- * What New Agent's accessible name adds to its name: that it is
- * off, and why, or that the profiles behind it need attention.
- */
 function createAgentCaveat(
   availability: AgentProfilesWire["availability"],
   enabledProfiles: number,
@@ -124,11 +110,6 @@ function createAgentCaveat(
   return reason === undefined ? "" : `、${reason}`;
 }
 
-/**
- * A Workspace's leading mark: its folder glyph, or the digit that selects it
- * while the chord prefix is armed. Inert — a click on it is a click on the row,
- * whose select button's hit area covers it.
- */
 export function WorkspaceGlyph({
   glyphName,
   digit,

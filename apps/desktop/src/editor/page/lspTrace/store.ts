@@ -1,19 +1,7 @@
 /**
- * The page's copy of the hosts' LSP traces (`docs/language-servers.md`
- * "The LSP trace"), and the level it asks of them.
- *
- * - **The level** is on while a view is open or `editor.lsp_trace` is set;
- *   the hosts are told at each change and on each new end, first
- *   (`PageHosts.traceLevel`), so a server starting then is recorded.
- * - **The copy.** Turning on, and a new end while on, reads the host's
- *   record whole (`lsp/trace/read`); what is added comes every `TRACE_FLUSH_MS`
- *   (`lsp/trace/entries`); a line already had (by its `seq`) replaces it
- *   (an anomaly said again, counted on its first line). Each
- *   server's copy keeps its last `LSP_TRACE_ENTRIES` lines, as the host's.
- *   Off, the copy is kept as it is (the view shows it again), and nothing
- *   is added.
- * - Nothing here is written anywhere: a copy leaves only by the view's
- *   copy buttons, as the person asks.
+ * The page's copy of the hosts' LSP traces, and the level it asks of them
+ * (`docs/language-servers.md` "The LSP trace"). Off, the copy stays as it is
+ * and nothing is added.
  */
 
 import type { PageHosts } from "../hosts";
@@ -24,14 +12,16 @@ import {
   type LspTraceStream,
 } from "../../../ipc/extensionHost";
 
-/** One server's record as the page has it: where it runs, and its lines. */
 export interface TraceStream extends LspTraceStream {
   readonly key: string;
   /** The host's name: `ui`, `machine+toolchain`. */
   readonly host: string;
 }
 
-/** `had` with each line of `again` (by its `seq`) in place of the one it counts again. */
+/**
+ * `had` with each line of `again` (by its `seq`) in place of the one it counts
+ * again.
+ */
 function counted(
   had: readonly LspTraceEntry[],
   again: readonly LspTraceEntry[],
@@ -50,7 +40,6 @@ function counted(
   return out;
 }
 
-/** What the store needs of the page's hosts (`PageHosts`). */
 export type TraceHosts = Pick<
   PageHosts,
   "traceLevel" | "traceRead" | "traceClear"
@@ -73,7 +62,6 @@ export class LspTraceStore {
   #setting = false;
   #full: readonly string[] = [];
   #on = false;
-  /** `:lsp trace {name}`: the server the view shows alone, once. */
   #asked: LspTraceStore["asked"] = {
     server: undefined,
     at: 0,
@@ -84,12 +72,10 @@ export class LspTraceStore {
     this.#report = report;
   }
 
-  /** Whether the hosts are asked to record now. */
   get on(): boolean {
     return this.#on;
   }
 
-  /** Changes with every change, for `useSyncExternalStore`. */
   get version(): number {
     return this.#version;
   }
@@ -98,7 +84,7 @@ export class LspTraceStore {
     return this.#full;
   }
 
-  /** The servers' records, in the order they were first seen: the same list until one changes. */
+  /** In the order they were first seen; the same list until one changes. */
   streams(): readonly TraceStream[] {
     this.#list ??= [...this.#streams.values()];
     return this.#list;
@@ -121,7 +107,7 @@ export class LspTraceStore {
     };
   }
 
-  /** `editor.lsp_trace`: recorded from the start, view or none. */
+  /** `editor.lsp_trace`. */
   setSetting(on: boolean): void {
     if (on === this.#setting) return;
     this.#setting = on;
@@ -136,18 +122,17 @@ export class LspTraceStore {
     this.#apply(true);
   }
 
-  /** `:lsp trace {name}`: the view shows that server alone (`undefined`: every one). */
+  /** `:lsp trace {name}`; `undefined`: every server. */
   ask(server: string | undefined): void {
     this.#asked = { server, at: this.#asked.at + 1 };
     this.#changed();
   }
 
-  /** The last `ask`, and a count that tells one from the next. */
+  /** The last `ask`; `at` tells one from the next. */
   get asked(): { readonly server: string | undefined; readonly at: number } {
     return this.#asked;
   }
 
-  /** Forget every record, the hosts' and this copy. */
   clear(): void {
     this.#hosts.traceClear();
     for (const [key, stream] of this.#streams)
@@ -155,17 +140,19 @@ export class LspTraceStore {
     this.#changed();
   }
 
+  #endOf(host: string): number {
+    return this.#ends.get(host) ?? 0;
+  }
+
   /**
-   * A host's new end: its record is read again while on. A host started
-   * again counts its lines afresh, so what the copy had of the one before
-   * is kept as its own (a crash's record stays to be read).
+   * A host started again counts its lines afresh, so what the copy had of the
+   * one before stays a stream of its own (a crash's record stays to be read).
    */
   connected(host: string): void {
-    this.#ends.set(host, (this.#ends.get(host) ?? 0) + 1);
+    this.#ends.set(host, this.#endOf(host) + 1);
     if (this.#on) this.#read(host);
   }
 
-  /** What a host recorded since the last (`lsp/trace/entries`). */
   entries(host: string, streams: readonly LspTraceStream[]): void {
     for (const one of streams) this.#append(host, one, false);
     this.#changed();
@@ -189,17 +176,20 @@ export class LspTraceStore {
     }, this.#report);
   }
 
-  /** `whole`: the host's whole record, which replaces the copy's lines before its last. */
+  /**
+   * `whole`: the host's whole record, which replaces the copy's lines up to its
+   * last.
+   */
   #append(host: string, one: LspTraceStream, whole: boolean): void {
-    const key = `${streamKey(host, one.server, one.root)}\u0000${String(this.#ends.get(host) ?? 0)}`;
+    const key = `${streamKey(host, one.server, one.root)}\u0000${String(this.#endOf(host))}`;
     const known = this.#streams.get(key);
     const had = known?.entries ?? [];
     const last = had.at(-1)?.seq ?? 0;
     const added = one.entries.filter((entry) => entry.seq > last);
     let entries: readonly LspTraceEntry[];
     if (whole) {
-      // The host's record is the truth up to its last line; what came
-      // after it here (crossed on the way) is kept.
+      // What came after the record's last line crossed it on the way, and is
+      // kept.
       const end = one.entries.at(-1)?.seq ?? 0;
       entries = [...one.entries, ...had.filter((entry) => entry.seq > end)];
     } else {
@@ -210,15 +200,14 @@ export class LspTraceStore {
     }
     if (entries.length > LSP_TRACE_ENTRIES)
       entries = entries.slice(entries.length - LSP_TRACE_ENTRIES);
+    const init = one.init ?? known?.init;
     this.#streams.set(key, {
       key,
       host,
       server: one.server,
       root: one.root,
       entries,
-      ...((one.init ?? known?.init) === undefined
-        ? {}
-        : { init: one.init ?? known?.init }),
+      ...(init === undefined ? {} : { init }),
     });
   }
 

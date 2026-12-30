@@ -1,9 +1,3 @@
-/*
- * What an Editor says to main is checked where it is declared: what is not
- * that is refused before a session is kept, a file is touched or a command
- * runs, and no refusal repeats what was given.
- */
-
 import { describe, expect, it } from "vitest";
 import { EDITOR_CALLS } from "./editor.js";
 import { EDITOR_FILE_CALLS } from "./editorFiles.js";
@@ -11,6 +5,7 @@ import { PAGE_DROP_CALLS } from "./pageDrops.js";
 import { PAGE_HOST_PAGE_CALLS } from "./pageHost.js";
 
 const W1 = "550e8400-e29b-41d4-a716-4466554400b0";
+const WINDOW = "550e8400-e29b-41d4-a716-4466554400c2";
 
 /** Each of `wrong` is refused, and none of its words repeated. */
 function refuses(
@@ -138,7 +133,7 @@ describe("what a page asks in the quick pick", () => {
 describe("an Editor's windows", () => {
 	it("are windows, each with a buffer and where its file is", () => {
 		const { tellEditorWindows } = EDITOR_CALLS;
-		const one = { id: 1, label: "a.ts", buffer: 1 };
+		const one = { id: WINDOW, number: 1, label: "a.ts", buffer: 1 };
 		const all = [
 			one,
 			{ ...one, modified: true, file: { on: "toolchain", path: "/w/a.ts" } },
@@ -149,7 +144,8 @@ describe("an Editor's windows", () => {
 			tellEditorWindows,
 			[one],
 			[[undefined]],
-			[[{ ...one, id: "1" }]],
+			[[{ ...one, id: 1 }]],
+			[[{ ...one, number: "1" }]],
 			[[{ ...one, modified: false }]],
 			[[{ ...one, file: { on: "machine", path: "s3cret" } }]],
 			[[{ ...one, file: { on: "s3cret", path: "/w/a.ts" } }]],
@@ -158,9 +154,9 @@ describe("an Editor's windows", () => {
 
 	it("are what an ask is answered with, or why not", () => {
 		const { answerEditorPane } = EDITOR_CALLS;
-		for (const answer of [{ window: 2 }, { done: true }, { error: "no" }])
+		for (const answer of [{ kind: "done" }, { kind: "refused", message: "no" }])
 			expect(answerEditorPane.heard([4, answer])).toEqual([4, answer]);
-		refuses(answerEditorPane, [undefined, { done: true }], [4, {}], [4]);
+		refuses(answerEditorPane, [undefined, { kind: "done" }], [4, {}], [4]);
 	});
 });
 

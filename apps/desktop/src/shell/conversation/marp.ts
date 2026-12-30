@@ -1,22 +1,10 @@
 /**
- * A Marp deck, drawn on demand as one picture a slide.
+ * A Marp deck, drawn on demand as one picture a slide (docs/agent-gui.md,
+ * "Slides (Marp)", which says what keeps it safe).
  *
- * Marp Core is not in the page until the first deck of a session asks for it:
- * it is its own chunk, imported the first time and kept, the way Mermaid is
- * (`mermaid.ts`). Only its lightweight core is used — no math, no syntax
- * colouring, no Mermaid inside a slide — so that chunk stays small.
- *
- * Marp turns Markdown into HTML and CSS, and neither is trusted: the Markdown
- * was written by an Agent, and a theme may ask for fonts from the network.
- * Neither ever becomes markup in this page. Marp runs with `html: false` (raw
- * HTML in the deck is text), no script of its own, emoji as the characters
- * they are rather than images fetched from a CDN, and the CSS loses its
- * `@import`s. Each slide is then wrapped, with the deck's CSS, in a
- * standalone SVG drawn as an `<img>` of a `data:` URL (`slideSvg`) — where,
- * as for a diagram, no script runs and nothing is fetched, so an image in a
- * slide that points at the network is simply not drawn. The PDF is printed
- * by main, from the same markup, in a window that runs no script and loads
- * nothing (`main/shell/slideExport.ts`).
+ * Neither Marp's HTML nor its CSS ever becomes markup in this page: each slide
+ * is a standalone SVG, drawn as an image. The PDF is printed by main, from the
+ * same markup (`ipc/slides.ts`).
  */
 
 import type { Undrawn } from "./diagramSvg";
@@ -26,11 +14,9 @@ import { KeptDrawings } from "./kept";
 import { Library } from "./library";
 import { svgSays } from "./svgSays";
 
-/** A deck past this many characters is drawn as its source, with why. */
 export const MAX_MARP_SOURCE = 200_000;
 
 export interface MarpDeck {
-  /** Each slide, as one standalone SVG to draw as an image. */
   readonly slides: readonly string[];
   /** A slide's size in CSS pixels: 1280×720 unless the deck says `size:`. */
   readonly size: Size;
@@ -42,7 +28,10 @@ export type MarpResult =
   | { readonly ok: true; readonly deck: MarpDeck }
   | Undrawn;
 
-/** The options Marp renders with: no HTML, no script, nothing fetched. */
+/**
+ * No HTML, no script, nothing fetched (`unicode: false`: an emoji is its
+ * character, not an image from a CDN).
+ */
 export const MARP_OPTIONS = {
   html: false,
   script: false,
@@ -89,14 +78,15 @@ export function slideSvg(slide: Element, css: string, size: Size): string {
   return new XMLSerializer().serializeToString(root);
 }
 
-/** The deck as one document to print, a slide a page of the slide's size. */
+const SLIDE = "div.marpit>svg[data-marpit-svg]";
+
 export function printHtmlOf(html: string, css: string, size: Size): string {
   const page = `${size.width}px ${size.height}px`;
   return [
     '<!doctype html><html><head><meta charset="utf-8">',
     `<style>@page{size:${page};margin:0}html,body{margin:0;padding:0;background:transparent}`,
-    `div.marpit>svg[data-marpit-svg]{display:block;width:${size.width}px;height:${size.height}px;break-after:page}`,
-    "div.marpit>svg[data-marpit-svg]:last-child{break-after:auto}</style>",
+    `${SLIDE}{display:block;width:${size.width}px;height:${size.height}px;break-after:page}`,
+    `${SLIDE}:last-child{break-after:auto}</style>`,
     `<style>${css.replace(/<\/style/giu, "<\\/style")}</style>`,
     `</head><body>${html}</body></html>`,
   ].join("");
@@ -106,9 +96,7 @@ export function printHtmlOf(html: string, css: string, size: Size): string {
 export function deckOf(html: string, rawCss: string): MarpResult {
   const css = offlineCss(rawCss);
   const parsed = new DOMParser().parseFromString(html, "text/html");
-  const slides = [
-    ...parsed.querySelectorAll("div.marpit > svg[data-marpit-svg]"),
-  ];
+  const slides = [...parsed.querySelectorAll(SLIDE)];
   if (slides.length === 0) {
     return { ok: false, error: "スライドがありません。" };
   }
@@ -137,7 +125,7 @@ async function draw(source: string): Promise<MarpResult> {
   return deckOf(html, css);
 }
 
-/** `source` drawn as slides, or the line that says why not. Never rejects. */
+/** Never rejects. */
 export function renderMarp(source: string): Promise<MarpResult> {
   return decks.render(
     source,
@@ -148,12 +136,10 @@ export function renderMarp(source: string): Promise<MarpResult> {
           error: errorLine(error),
         }),
       ),
-    // A library that would not load is tried again for the next deck.
     (result) => !result.ok && library.unloaded,
   );
 }
 
-/** The same deck, if it has already been drawn: what a block drawn again starts from. */
 export function drawnMarp(source: string): MarpResult | undefined {
   return decks.drawn(source);
 }

@@ -8,7 +8,7 @@ Everything in this directory except this README is upstream's, not DevHub's.
 - **Version**: tag `rust-v0.165.0` (commit
   `360319d8dee62d87e2d59fc0c21805d79519cfed`), the release npm's
   `@openai/codex` shipped as `latest` when this was vendored (2026-10-28).
-  The one before was `rust-v0.158.0`.
+  
 - **Licence**: Apache License 2.0 — `LICENSE` and `NOTICE` here are upstream's,
   copied unchanged. See also `distribution/THIRD-PARTY-NOTICES.txt`.
 - **What is here**: not the whole directory, only the import closure of the

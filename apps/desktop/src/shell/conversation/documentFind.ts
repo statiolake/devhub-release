@@ -1,12 +1,8 @@
 /**
  * The find bar's search of a drawn document (`find/FindBar.tsx`): a
- * conversation's transcript, a Markdown preview's body.
- *
- * It searches from the bottom up in slices (`transcriptSearch.ts`), marks
- * the matches on view, the current one more strongly (`findHighlights.ts`),
- * and brings the current one into view, opening whatever it is folded inside
- * (`findInTranscript.ts`). The count follows the document as it grows, and
- * the current match stays where it is.
+ * conversation's transcript, a Markdown preview's body. `transcriptSearch.ts`
+ * finds, `findHighlights.ts` marks, `findInTranscript.ts` opens what a match is
+ * folded inside.
  */
 
 import { oncePerFrame } from "../oncePerFrame";

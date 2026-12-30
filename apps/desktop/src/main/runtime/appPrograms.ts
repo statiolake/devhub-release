@@ -1,17 +1,15 @@
 /**
- * What to say where DevHub's own app has not the program it runs, or carries
- * it damaged: the programs are the app's (`docs/bundled-binaries.md`), so
- * what a person can do about one is to install DevHub again.
+ * What to say where DevHub's own app has not the program it runs, or carries it
+ * damaged: what a person can do about one is to install DevHub again.
  */
 
 import { type Reason, Refusal } from "../../model/refusal.js";
 import { readFile } from "node:fs/promises";
 import { sha256Hex } from "../../model/sha256.js";
 
-/** What the person does about it. */
 export const INSTALL_AGAIN = "DevHub を入れ直してください。";
 
-/** The app has no `tool`; `message` says where it should be and what builds it. */
+/** `message` says where the tool should be and what builds it. */
 export function appLacks(tool: string, message: string): Reason {
 	return {
 		message,
@@ -19,15 +17,13 @@ export function appLacks(tool: string, message: string): Reason {
 	};
 }
 
-/** `step` of the app build, as it is typed in a checkout. */
 export const buildStep = (
 	step: "build:binaries" | "build:devhub-cli" | "build:extension-host",
 ): string => `\`pnpm --filter @devhub/desktop ${step}\``;
 
-/** Where a tool of the app's own comes from. */
 export const BUILT_WITH = `A packaged DevHub carries one; in a checkout, ${buildStep("build:binaries")} builds it.`;
 
-/** The app has no `tool`, which the build puts at `path`. `use`: what runs it, and never one from the PATH. */
+/** `use`: what runs the tool, and never one from the PATH. */
 export function appLacksBuilt(tool: string, path: string, use = ""): Reason {
 	return appLacks(
 		tool,
@@ -35,7 +31,7 @@ export function appLacksBuilt(tool: string, path: string, use = ""): Reason {
 	);
 }
 
-/** The app carries `tool` for other machines than `platform`; `message` lists them. */
+/** `message` lists the platforms the app carries `tool` for. */
 export function appLacksFor(
 	tool: string,
 	platform: string,
@@ -47,7 +43,6 @@ export function appLacksFor(
 	);
 }
 
-/** The bytes of the app's own copy of `tool` at `path`, which the build pinned to `pinned`; refused when they are others. */
 export async function appCopy(
 	tool: string,
 	path: string,
@@ -59,7 +54,6 @@ export async function appCopy(
 	return bytes;
 }
 
-/** The app's copy of `tool` at `path` is not the one the build put there. */
 export function appCopyDamaged(
 	tool: string,
 	path: string,

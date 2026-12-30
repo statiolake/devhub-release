@@ -1,9 +1,6 @@
 /**
- * A CLI asked for its account's plan limits over a process of its own
- * (`main/process/lineProcess.ts`): what every vendor's asking shares
- * (`claude/usageSource.ts`, `codex/usageSource.ts`,
- * `acp/antigravityUsage.ts`). When one is asked, and what is done with
- * the answer, is `main/shell/usageReaders.ts`'s.
+ * A CLI asked for its account's plan limits over a process of its own: what
+ * every vendor's asking shares.
  */
 
 import type { CliName } from "../../../model/cliDefaults.js";
@@ -12,7 +9,6 @@ import { Refusal } from "../../../model/refusal.js";
 import { AGENT_KIND_NAMES } from "../../../model/agentProfile.js";
 import type { UsageReading } from "../../../model/usage.js";
 
-/** One CLI's account, asked over its process. */
 export interface UsageSource {
 	/** The handshake. */
 	open(): Promise<void>;
@@ -22,7 +18,7 @@ export interface UsageSource {
 	close(): void;
 }
 
-/** `kind`'s CLI answered the asking of `asked` with a refusal, in its own `words`. */
+/** `words`: its own, of the refusal. */
 export function usageRefused(
 	kind: CliName,
 	asked: string,

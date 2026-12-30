@@ -45,7 +45,6 @@ describe("a web picture read for a copy", () => {
 	});
 });
 
-/** Electron's `net`, whose servers lead from one address to the next and answer at the last with `parts`, then `last`. */
 function leading(
 	hops: readonly string[],
 	parts: readonly Uint8Array[],
@@ -112,7 +111,10 @@ describe("where a web picture's server leads", () => {
 	it.each([
 		"http://cdn.example.net/a.png",
 		"https://localhost/a.png",
+		"https://app.localhost/a.png",
+		"https://.localhost/a.png",
 		"https://127.0.0.1/a.png",
+		"https://127.0.0.1./a.png",
 		"https://2130706433/a.png",
 		"https://10.1.2.3/a.png",
 		"https://172.31.0.1/a.png",

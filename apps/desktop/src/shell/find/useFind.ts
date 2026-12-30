@@ -18,7 +18,6 @@ import { registerFind, type PageFind } from "./finds";
 
 export interface PageFinding {
   readonly finding: boolean;
-  /** The bar's, while it is open. */
   readonly bar: RefObject<FindBarHandle | null>;
   readonly close: () => void;
   readonly act: PageFind["act"];
@@ -33,14 +32,13 @@ export function useFind({
   readonly element: RefObject<HTMLElement | null>;
   /** The page is on screen and nothing of its own is over it. */
   readonly shown: boolean;
-  /** Put the keyboard on the page's own input. */
   readonly focus: () => void;
 }): PageFinding {
   const [finding, setFinding] = useState(false);
   const bar = useRef<FindBarHandle>(null);
   const before = useRef<(() => void) | undefined>(undefined);
-  // Opened: the keyboard goes to its field. One still leaving from the last
-  // time is the same bar again, its words selected.
+  // One still leaving from the last time is the same bar again, its words
+  // selected.
   useLayoutEffect(() => {
     if (finding) bar.current?.focus();
   }, [finding]);

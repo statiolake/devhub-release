@@ -12,56 +12,28 @@
   <body>
     <main>
       <h1>Notices and dialogs</h1>
-      <p class="lead">What DevHub says without being asked, and what it asks before it acts.</p>
+      <p class="lead">The rules: <code>docs/design-language.md</code>, “Notice and notice history” and “Dialog and questions”.</p>
       <h2>A notice</h2>
       <div class="stage"><script>DH.put(DH.notice({level:"error",summary:"The terminal could not start",detail:"zsh: permission denied: /opt/tools/bin/zsh. The Workspace’s shell is set in its settings.",actions:["Copy", "Open Settings"]}))</script><script>DH.put(DH.notice({level:"info",summary:"Language server restarted",detail:"tsserver picked up the change to tsconfig.json."}))</script></div>
-      <table class="spec">
-        <tr><th>Part</th><th>Spec</th></tr>
-        <tr><td>Float</td><td>360 wide; <code>--raised</code>; <code>--radius-large</code>; <code>--elevation-float</code>; padded 12. At the body’s top-right corner, a gutter (16) from its edges; the next one 8 under it.</td></tr>
-        <tr><td>Mark</td><td>The severity’s icon (16) in its colour on its wash, a 20 square, <code>--radius-small</code>. The only coloured thing in the notice.</td></tr>
-        <tr><td>Summary</td><td><code>--text-body</code>, medium, on the mark’s line; 12 from it. Has the whole width.</td></tr>
-        <tr><td>Close</td><td>The small icon button at the summary’s end.</td></tr>
-        <tr><td>Detail</td><td><code>--text-small</code> on a 16 leading, <code>--secondary</code>, under the summary. Selects as text.</td></tr>
-        <tr><td>Actions</td><td>On a row of their own, 8 above, ending at the right, 8 apart: the notice’s own answer last. Both are default buttons: a notice never has the keys, so it has no primary.</td></tr>
-      </table>
       <div class="pair">
         <figure data-dont><div class="stage"><div data-wrong="loud"><script>DH.put(DH.notice({level:"error",summary:"DevHub の中で問題が起きたため、処理を完了できませんでした。",detail:"The file could not be read: permission denied"}))</script></div></div><figcaption><b>Don’t</b>Say the failure three times: a red mark, a red edge and a red title on a tinted ground. Or put it over the foot of a pane, where the person types.</figcaption></figure>
         <figure><div class="stage"><script>DH.put(DH.notice({level:"error",summary:"DevHub の中で問題が起きたため、処理を完了できませんでした。",detail:"The file could not be read: permission denied",actions:["コピー", "設定を開く"]}))</script></div><figcaption><b>Do</b>Said once, by the mark. At the top right, clear of where the person types.</figcaption></figure>
       </div>
 
       <h2>An info notice</h2>
-      <p>There is no message line. What a command has to say that the person cannot already see (an answer they asked for, a result that is not on screen) is an info notice in the same system; a confirmation of what they just did and can see (“12 lines yanked”, “written”) is not said at all.</p>
       <div class="stage"><div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px"><script>DH.put(DH.notice({level:"error",summary:"The terminal could not start",detail:"zsh: permission denied: /opt/tools/bin/zsh"}))</script><script>DH.put(DH.notice({level:"info",summary:"3 buffers have unsaved changes"}))</script></div></div>
-      <table class="spec">
-        <tr><th>Part</th><th>Spec</th></tr>
-        <tr><td>Form</td><td>The notice’s float, as narrow as its one line (at most 360), padded 8 by 12. The info icon (16) in <code>--severity-info</code> with no wash box; the summary at regular weight; no detail and no actions (an info that has either is the full notice with the info mark). The close appears under the pointer.</td></tr>
-        <tr><td>Next to an error</td><td>Lower and lighter: one line against three, no mark box, regular against medium. It is in the same stack, under what is already there.</td></tr>
-        <tr><td>How long</td><td>The notice time the person set (Settings, 一般, お知らせの表示時間; 0 keeps it until closed), held while the pointer is over it. An error leaves by the same time: nothing waits to be closed. Only a notice that shows progress (a build under way, a sign-in waiting on the person) stays, until what it shows ends.</td></tr>
-        <tr><td>One at a time</td><td>A new info notice replaces the one on screen: answers do not pile up.</td></tr>
-        <tr><td>History</td><td>Kept, as every notice is: the history is where a missed notice is seen again, with the same content and the same actions.</td></tr><tr><td>Levels</td><td>Two, the app’s: error and info. There is no warning level.</td></tr>
-        <tr><td>No sound</td><td>It never plays the notice sound and never becomes a system notification.</td></tr>
-      </table>
 
       <h2>Notice history</h2>
-      <p>Where a missed notice is seen again and acted on, no more and no less. The bell’s popover: a float (<code>--elevation-float</code>, <code>--radius-large</code>) under the bell, 360 wide, no arrow. A heading row (36) with “clear all” as a quiet button; then every notice raised, newest first, parted by soft dividers, each with <b>the same content and the same actions as the notice had</b>: its mark, summary, detail and buttons (pressable while the fact holds), and its time where the close was. An info is kept as an error is. An unseen notice’s summary is medium.</p>
       <div class="stage"><script>DH.put(DH.history([{summary:"The terminal could not start",detail:"zsh: permission denied: /opt/tools/bin/zsh",actions:["再試行","設定を開く"],minutes:2,unread:true},{level:"info",summary:"コピーしました: devhub://workspace/devhub",minutes:14},{summary:"GitHub から取得できませんでした。",detail:"api.github.com に接続できません",actions:["再試行"],minutes:60}]))</script></div>
 
       <h2>A dialog</h2>
-      <p>A question that must be answered before anything else: a float at the modal height over a scrim (the only use of a scrim). 440 wide, padded 20, 128 under the title bar. The title at <code>--text-title</code> semibold; the body in <code>--secondary</code>; the answers in the order below.</p>
       <div class="stage"><div class="book-dialog"><script>DH.put(DH.dialog({title:"「pnpm dev」を閉じますか？",question:"vite がまだ動いています。閉じると終了します。",answers:{"destructive": {"id": "destructive", "label": "閉じて終了する"}}}))</script></div></div>
       <h2>The order of answers</h2>
-      <p>One order wherever DevHub asks (a dialog, a popover’s or the details composer’s answers, a permission card, a notice’s actions, an empty state’s buttons, a sheet of Settings), the Mac’s: the answers end at the trailing edge, the <b>default</b> (the answer that goes on) last, <b>Cancel</b> directly before it, a second way on (an <b>alternative</b>) before Cancel, and an answer that <b>destroys</b> leading them all. A destructive answer is the error’s fill and never the default: where the only way on destroys, Cancel is last, is the primary, and is what Return takes. Return answers the default; Escape cancels. The row orders the answers by their roles; no surface places its own buttons.</p>
       <div class="pair">
         <figure><div class="stage"><div class="book-dialog"><script>DH.put(DH.dialog({title:"タブの名前を変更",question:"ほかのタブと同じ名前にもできます。",answers:{"alternative": {"id": "alternative", "label": "元に戻す"}, "default": {"id": "default", "label": "名前を変更"}}}))</script></div></div><figcaption><b>A row</b>Alternative, Cancel, default: Return takes the last.</figcaption></figure>
         <figure><div class="stage"><div class="book-dialog"><script>DH.put(DH.dialog({title:"「api」を閉じますか？",question:"コミットしていない変更があるワークツリーです。削除すると、その変更がすべて消えます。",answers:{"destructive": {"id": "destructive", "label": "削除して閉じる"}, "alternative": {"id": "alternative", "label": "閉じるだけ"}}}))</script></div></div><figcaption><b>One that destroys</b>It leads; there is no default answer, so Cancel is last and Return’s.</figcaption></figure>
       </div>
-      <p><b>A row never leaves its surface.</b> When the answers do not fit side by side they stand in a column at the surface’s width, the default on top, then the alternative, the destructive one, and Cancel last. Only there is a label cut with an ellipsis, when it is still wider than the surface. A name (a Workspace’s, a file’s) is in the title or the body, never in a button, so this is rare.</p>
       <div class="stage"><div class="book-dialog" data-narrow><script>DH.put(DH.dialog({title:"音声入力をオフにしますか？",question:"モデルを削除するとその容量が空きます。",answers:{"alternative": {"id": "alternative", "label": "オフにする（モデルは残す）"}, "destructive": {"id": "destructive", "label": "オフにしてモデルを削除"}}},true))</script></div></div>
-      <ul>
-        <li><b>A question with a list is the picker</b> (a question above its input), not a dialog with a list in it.</li>
-        <li><b>A question inside a conversation is a card in the flow</b>: a <code>--line</code> ring, no shadow, because it is over nothing.</li>
-        <li><b>At most two buttons and a cancel.</b> More answers than that is a list: use the picker.</li>
-      </ul>
     </main>
   </body>
 </html>

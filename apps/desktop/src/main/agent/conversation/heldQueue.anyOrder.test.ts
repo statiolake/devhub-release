@@ -13,7 +13,7 @@ import { HandClock } from "../../../model/clock.testKit.js";
 import { anAgentId } from "../../../model/ids.testKit.js";
 import { settle } from "./conversation.testKit.js";
 import { SLEEP_OFF } from "./sleepPlan.js";
-import { beingWritten } from "./heldMessages.js";
+import { beingWritten, type HeldKeeping } from "./heldMessages.js";
 import { conversationWith } from "./ports.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -28,7 +28,6 @@ import { FakeClaudeHost } from "./claudeHost.testKit.js";
 import type { AgentConversation } from "./conversation.js";
 import type { ConversationHost } from "./conversationHost.js";
 import { ConversationRefused, ConversationStopped } from "./failures.js";
-import type { HeldKeeping } from "./heldMessages.js";
 import { RESAY_MS } from "./heldQueue.js";
 import { HostLinkFailure } from "./hostFailure.js";
 import { HeldRecord, type WordsOutcome } from "./heldRecord.js";
@@ -184,7 +183,6 @@ class Run {
 		this.given.push({ ...given, id });
 	}
 
-	/** Agreed to as `text`: whether it was still under review. */
 	async agree(id: PendingId, text: string): Promise<boolean> {
 		const agreed = await this.conversation.agree(id, text);
 		if (agreed) this.#find(id).survives = true;
@@ -204,14 +202,13 @@ class Run {
 		}
 	}
 
-	/** The person has a loop said, or ends it. */
 	async loop(how: "set" | "stop"): Promise<void> {
 		try {
 			await this.conversation.loop(
 				how === "stop"
-					? { action: "stop" }
+					? { kind: "stop" }
 					: {
-							action: "set",
+							kind: "set",
 							instruction: LOOPED,
 							every: LOOP_MS,
 							times: undefined,
@@ -266,7 +263,7 @@ class Run {
 
 	get inTurn(): boolean {
 		const { state } = this.conversation.reading().transcript;
-		return state.phase === "ready" && state.turn !== "none";
+		return state.kind === "ready" && state.turn !== "none";
 	}
 }
 

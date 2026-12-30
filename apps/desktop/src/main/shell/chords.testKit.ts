@@ -1,10 +1,10 @@
 import { type KeySurface } from "./keySurface.js";
 import { type DocumentRegion } from "./keySurface.js";
-/** What a command is resolved on (`CommandGround`), for tests with a model. */
 
 import { readKey, type KeyInput } from "../../model/vimKeys.js";
 import { drawnSidebar } from "../../model/drawnOrder.js";
-import type { AgentId } from "../../model/ids.js";
+import type { AgentId, TaskId } from "../../model/ids.js";
+import { numberOf } from "../../model/ids.testKit.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { CommandGround } from "./chords.js";
 
@@ -18,6 +18,7 @@ export function groundOf(
 	known: Partial<Omit<CommandGround, "model" | "sidebar">> = {},
 ): CommandGround {
 	const facts = {
+		taskNumber: (id: TaskId) => numberOf(id),
 		repositoryOf: () => undefined,
 		directOf: () => false,
 		orchestrated: (id: AgentId) => model.agent(id)?.managed === true,

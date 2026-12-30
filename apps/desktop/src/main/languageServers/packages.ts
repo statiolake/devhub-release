@@ -1,32 +1,7 @@
 /**
- * Language servers from mason-registry (`docs/language-servers.md`,
- * "Language servers from mason-registry"): a server whose settings name a
- * `package` is installed by DevHub, on this machine, for the place its
- * host runs on, and delivered there.
- *
- * 1. mason-registry's latest release is read (`registryFeed.ts`, `registry.ts`),
- *    kept here and checked again every few hours.
- * 2. The place is asked what it is (`target.ts`), once per place.
- * 3. The package's recipe for that target (`planPackage`) is installed into
- *    `<root>/packages/<name>/<version>/<target>/` here: its files downloaded
- *    (`fetch.ts`) and checked against the lock (`lock.ts`), unpacked in Node
- *    (`archive.ts`), or npm run here for the place (`npm.ts`), or pip run
- *    here on DevHub's Python for the place, wheels only (`pip.ts`). Its bins are
- *    resolved and written into `devhub-package.json` beside them, last: the
- *    directory with it is an install. Once per package, version and target.
- *    A golang package is the exception: it is built on the place itself,
- *    with the place's own `go` (`golang.ts`), once per place, package,
- *    version and target, and step 4's delivery does not apply.
- * 4. A place other than this machine is given the tree as one gzipped tar
- *    at `~/.devhub-server/language-servers/<sha256>/` (`deliverArchive`),
- *    once per place per digest. This machine runs it where it is.
- * 5. The server's `command` resolves to the delivered bin (with the place's
- *    DevHub Node for a JavaScript bin, and the place's DevHub Python,
- *    delivered by digest too, for a Python one: `python.ts`).
- *
- * A failure at any step is the server's own: its wire carries
- * `unavailable`, naming the package, the target and what failed, and the
- * host shows the server `failed` with it.
+ * A server whose settings name a `package`: installed, and brought to the place
+ * its host runs on (`docs/language-servers.md`, "Language servers from
+ * mason-registry").
  */
 
 import { listed } from "../../model/cutText.js";
@@ -81,6 +56,7 @@ import {
 	sourceName,
 	readBin,
 	type PlannedPackage,
+	binNamed,
 } from "./registry.js";
 import { RegistryFeed, type RegistryFeedOptions } from "./registryFeed.js";
 import { probeTarget, type PlaceTarget } from "./target.js";
@@ -89,8 +65,8 @@ import { failureText, reasonOf } from "../../model/failure.js";
 import { replaceDirectory, replaceFile } from "../../model/atomicFile.js";
 import { isWithin } from "../../model/pathWithin.js";
 import { keptUnlessFailed } from "../../model/keptUnlessFailed.js";
+import { jsonFileText } from "../../model/jsonFileText.js";
 
-/** The file at the top of an installed package: its bins. */
 export const PACKAGE_MANIFEST = "devhub-package.json";
 
 const KIND: ArchiveKind = {
@@ -99,24 +75,23 @@ const KIND: ArchiveKind = {
 	what: "the language server package",
 };
 
-/** A bin of an installed package: a file in it, run itself or by Node. */
 export interface PackageBin {
 	/** Relative to the package's directory. */
 	readonly path: string;
-	/** A JavaScript file, run by the place's DevHub Node (`npm:`, `node:`). */
+	/** Run by the place's DevHub Node. */
 	readonly node: boolean;
-	/** A Python launcher, run by the place's DevHub Python (`pypi:`, `pyvenv:`). */
+	/** A launcher DevHub wrote, run by the place's DevHub Python. */
 	readonly python?: boolean;
 }
 
 export interface InstalledPackage
 	extends Pick<PlannedPackage, "package" | "version" | "target"> {
-	/** The mason-registry release whose recipe installed it. */
+	/** mason-registry's release (its tag). */
 	readonly registry: string;
 	readonly bins: Readonly<Record<string, PackageBin>>;
 	/**
-	 * This machine's copy; for a golang package, the directory on the place
-	 * it was built on (`LanguageServerPackages.build`).
+	 * This machine's copy; for a golang package, the directory on the place it
+	 * was built on.
 	 */
 	readonly directory: string;
 }
@@ -132,19 +107,19 @@ const manifestOf = (
 
 export interface LanguageServerPackagesOptions
 	extends Pick<RegistryFeedOptions, "root" | "fetcher" | "now" | "log"> {
-	/** npm, to run here (`npm.ts`); asked only for an npm package. */
+	/** Asked only for an npm package. */
 	npm(): Promise<NpmProgram>;
-	/** The Python a pypi package runs on; default `PYTHON`. */
+	/** Default `PYTHON`. */
 	readonly python?: PythonPin;
-	/** pip's index; default PyPI's. */
+	/** Default `PYPI_INDEX`. */
 	readonly pypiIndex?: string;
-	/** This machine, as a place: where pip runs. Default `LocalRuntime`. */
+	/** This machine, as a place. Default `LocalRuntime`. */
 	readonly local?: PackagePlace;
-	/** How often mason-registry's latest release is asked for (`REGISTRY_CHECK_MS`). */
+	/** The feed's `checkEveryMs`. */
 	readonly registryCheckEveryMs?: number;
 }
 
-/** A package had on a place: installed, and the directory it is in there. */
+/** `directory` is where the package is on the place. */
 interface PackageOnPlace {
 	readonly installed: InstalledPackage;
 	readonly directory: string;
@@ -156,7 +131,7 @@ interface Attempt {
 	/** The servers it is for, by name. */
 	readonly wanting: Set<string>;
 	readonly had: Promise<PackageOnPlace>;
-	/** How it failed: in which round (`tryAgain`), when, and the words; none while it is under way. */
+	/** None while it is under way. `round` is `#round`'s. */
 	failed?: {
 		readonly round: number;
 		readonly at: number;
@@ -167,7 +142,6 @@ interface Attempt {
 /** How long a failure stands before a file of the server's language, opened, has it tried again. */
 const FAILURE_STANDS_MS = 60_000;
 
-/** The place a server runs on, as far as packages are concerned. */
 export type PackagePlace = Pick<
 	ToolchainRuntime,
 	| "id"
@@ -179,7 +153,6 @@ export type PackagePlace = Pick<
 	| "resolveProgram"
 >;
 
-/** An installed tree as one gzipped tar, and the tar's digest. */
 interface PackageArchive {
 	readonly sha256: string;
 	readonly tgz: Uint8Array;
@@ -229,7 +202,6 @@ export class LanguageServerPackages {
 		});
 	}
 
-	/** The registry DevHub follows; its checks start with the first need. */
 	registry(): Promise<MasonRegistry> {
 		this.feed.start();
 		return this.feed.current();
@@ -240,8 +212,8 @@ export class LanguageServerPackages {
 	}
 
 	/**
-	 * `server` run out of the package `asked` for, on `place`: its command
-	 * the delivered bin, or `unavailable` saying why not.
+	 * `server` with the package's bin as its command, or `unavailable` saying why
+	 * not.
 	 */
 	async installed(
 		server: HostedServer,
@@ -253,7 +225,7 @@ export class LanguageServerPackages {
 		try {
 			had = await this.#onPlace(server.name, asked, place);
 		} catch (failure: unknown) {
-			// Logged by the one attempt.
+			// The attempt logged it.
 			return { ...server, unavailable: said(failure) };
 		}
 		try {
@@ -273,10 +245,9 @@ export class LanguageServerPackages {
 	}
 
 	/**
-	 * A file of the servers `wanting` was opened on `place`, and they do not
-	 * run: a package of theirs that failed there a minute ago or more is
-	 * tried again now. Nobody is told anything unless it comes out otherwise
-	 * (`onDidChange`).
+	 * A file of the servers `wanting` was opened on `place`, and they do not run:
+	 * a package of theirs that failed there `FAILURE_STANDS_MS` ago or more is
+	 * tried again now.
 	 */
 	lookAgain(place: PackagePlace, wanting: readonly string[]): void {
 		const now = this.#options.now().getTime();
@@ -286,7 +257,7 @@ export class LanguageServerPackages {
 				now - one.failed.at >= FAILURE_STANDS_MS &&
 				wanting.some((name) => one.wanting.has(name))
 			)
-				// Its failure is logged by the attempt, as every one's is.
+				// The attempt logs it.
 				this.#attempt(one.server, place, one.wanting).had.catch(
 					() => undefined,
 				);
@@ -300,7 +271,6 @@ export class LanguageServerPackages {
 		this.#changed.add(listener);
 	}
 
-	/** The package on `place`, by the one attempt every asker shares (`#attempts`). */
 	#onPlace(
 		name: string,
 		server: PackageAsked,
@@ -316,7 +286,6 @@ export class LanguageServerPackages {
 		return attempt.had;
 	}
 
-	/** A new attempt, in the place of one that failed. */
 	#attempt(
 		server: PackageAsked,
 		place: PackagePlace,
@@ -369,8 +338,6 @@ export class LanguageServerPackages {
 		const version = server.version ?? this.#lock.get(server.package)?.version;
 		const target = await this.target(place);
 		const plan = planPackage(spec, version, target);
-		// A golang package is built where it runs; any other is installed
-		// here and delivered.
 		const installed =
 			plan.kind === "golang"
 				? await this.build(plan, place, registry.tag)
@@ -385,7 +352,6 @@ export class LanguageServerPackages {
 		};
 	}
 
-	/** What runs `command`, or the package's one bin: by what the bin needs on the place. */
 	async #commandOf(
 		command: readonly string[],
 		place: PackagePlace,
@@ -426,7 +392,6 @@ export class LanguageServerPackages {
 		};
 	}
 
-	/** The package installed here for one target, once. */
 	install(
 		plan: PackagePlan,
 		place: PlaceTarget,
@@ -438,22 +403,12 @@ export class LanguageServerPackages {
 		);
 	}
 
-	#directory(plan: PackagePlan): string {
-		return join(
-			this.#options.root,
-			"packages",
-			plan.package,
-			plan.version,
-			plan.target,
-		);
-	}
-
 	async #install(
 		plan: PackagePlan,
 		place: PlaceTarget,
 		registry: string,
 	): Promise<InstalledPackage> {
-		const directory = this.#directory(plan);
+		const directory = join(this.#options.root, folderOf(plan));
 		const manifest = join(directory, PACKAGE_MANIFEST);
 		if (existsSync(manifest)) {
 			return {
@@ -525,20 +480,9 @@ export class LanguageServerPackages {
 				}
 				// First: a version that cannot be run is not the one kept.
 				const bins = resolveBins(staging, plan);
-				this.#lock.verifyAndRecord(
-					plan.package,
-					plan.version,
-					sourceName(plan),
-					plan.target,
-					artifacts,
-					registry,
-					this.#options.now(),
-				);
+				this.#record(plan, artifacts, registry);
 				const record = manifestOf(plan, registry, bins);
-				writeFileSync(
-					join(staging, PACKAGE_MANIFEST),
-					`${JSON.stringify(record, null, 2)}\n`,
-				);
+				writeFileSync(join(staging, PACKAGE_MANIFEST), jsonFileText(record));
 				return record;
 			});
 			this.#options.log(
@@ -551,12 +495,6 @@ export class LanguageServerPackages {
 		}
 	}
 
-	/**
-	 * A golang package built on `place` with its own `go` (`golang.ts`),
-	 * once per place, package, version and target: here under
-	 * `<root>/packages/`, elsewhere under
-	 * `~/.devhub-server/language-servers/packages/`, Go's state beside it.
-	 */
 	build(
 		plan: GolangPlan,
 		place: PackagePlace,
@@ -582,13 +520,8 @@ export class LanguageServerPackages {
 			const here = isThisMachine(place.id);
 			const base = here
 				? this.#options.root
-				: posix.join(
-						await place.home(),
-						deliveredDirectory("language-servers"),
-					);
-			const directory = here
-				? this.#directory(plan)
-				: posix.join(base, "packages", plan.package, plan.version, plan.target);
+				: posix.join(await place.home(), KIND.directory);
+			const directory = posix.join(base, folderOf(plan));
 			const bins = golangBins(plan);
 			const kept = await builtManifest(place, directory, PACKAGE_MANIFEST);
 			if (kept !== undefined)
@@ -605,21 +538,13 @@ export class LanguageServerPackages {
 			);
 			const record = manifestOf(plan, registry, bins);
 			try {
-				this.#lock.verifyAndRecord(
-					plan.package,
-					plan.version,
-					sourceName(plan),
-					plan.target,
-					built.artifacts,
-					registry,
-					this.#options.now(),
-				);
+				this.#record(plan, built.artifacts, registry);
 				await goFinish(
 					place,
 					built,
 					directory,
 					PACKAGE_MANIFEST,
-					`${JSON.stringify(record, null, 2)}\n`,
+					jsonFileText(record),
 				);
 			} catch (failure: unknown) {
 				await goDiscard(place, built);
@@ -635,28 +560,37 @@ export class LanguageServerPackages {
 		}
 	}
 
-	/** The installed tree as one gzipped tar, by its digest; kept beside it. */
+	#record(
+		plan: PackagePlan,
+		artifacts: readonly LockedArtifact[],
+		registry: string,
+	): void {
+		this.#lock.verifyAndRecord(
+			plan.package,
+			plan.version,
+			sourceName(plan),
+			plan.target,
+			artifacts,
+			registry,
+			this.#options.now(),
+		);
+	}
+
 	archive(installed: InstalledPackage): Promise<PackageArchive> {
 		return keptUnlessFailed(this.#archives, installed.directory, async () => {
 			const path = `${installed.directory}.tgz`;
-			if (
+			const kept =
 				existsSync(path) &&
 				statSync(path).mtimeMs >=
-					statSync(join(installed.directory, PACKAGE_MANIFEST)).mtimeMs
-			) {
-				const tgz = new Uint8Array(await readFile(path));
-				return {
-					sha256: sha256Hex(tgz),
-					tgz,
-				};
-			}
-			const tgz = gzip(treeTar(installed.directory));
-			await replaceFile(path, (staged) => writeFile(staged, tgz));
+					statSync(join(installed.directory, PACKAGE_MANIFEST)).mtimeMs;
+			const tgz = kept
+				? new Uint8Array(await readFile(path))
+				: gzip(treeTar(installed.directory));
+			if (!kept) await replaceFile(path, (staged) => writeFile(staged, tgz));
 			return { sha256: sha256Hex(tgz), tgz };
 		});
 	}
 
-	/** The package on `place`, delivered by its archive's digest. */
 	async deliver(
 		installed: InstalledPackage,
 		place: PackagePlace,
@@ -666,7 +600,6 @@ export class LanguageServerPackages {
 	}
 }
 
-/** What names a package and the version asked for, in a server's settings. */
 type PackageAsked = Pick<LanguageServerConfig, "version"> & {
 	readonly package: string;
 };
@@ -675,7 +608,6 @@ function attemptKey(server: PackageAsked): string {
 	return `${server.package}@${server.version ?? ""}`;
 }
 
-/** What is said, and what is logged, of a package `place` could not have. */
 function failedWords(
 	name: string,
 	place: PackagePlace,
@@ -691,11 +623,9 @@ function failedWords(
 	};
 }
 
-/** The package a plan installs, as the log and a failure name it. */
 const planSaid = (plan: PackagePlan): string =>
 	`${plan.package} ${plan.version} (${plan.target})`;
 
-/** A failure of `said` (a package at a version for a target), naming it. */
 function about(said: string, failure: unknown): Refusal {
 	const { message, shown } = reasonOf(failure);
 	return new Refusal(`${said}: ${message}`, `${said}: ${shown}`);
@@ -705,16 +635,11 @@ function onlyBin(installed: InstalledPackage): string[] {
 	const names = Object.keys(installed.bins);
 	if (names.length === 1) return [names[0] ?? ""];
 	throw new PackageRefused(
-		`${installed.package} には${names.length === 0 ? "実行ファイルがありません" : `実行ファイルが ${names.join(", ")} とあります`}。command に、実行するものを引数と一緒に設定してください`,
+		`${installed.package} には${names.length === 0 ? "実行ファイルがありません" : `実行ファイルが ${listed(names)} とあります`}。command に、実行するものを引数と一緒に設定してください`,
 	);
 }
 
-/**
- * Each bin of `plan` as a file in `directory` (mason's `link.lua`): a path,
- * `exec:<path>`, `npm:<bin>`, `node:<path>`, or a pypi package's
- * `pypi:<script>`/`pyvenv:<module>` (`pythonBin`); any other kind (a Java,
- * a .NET program) is refused, naming it. A file bin is made executable.
- */
+/** As mason's `link.lua` finds them. */
 export function resolveBins(
 	directory: string,
 	plan: PackagePlan,
@@ -726,7 +651,7 @@ export function resolveBins(
 		if (kind === "pypi" || kind === "pyvenv") {
 			if (plan.kind !== "pypi")
 				throw new PackageRefused(
-					`${plan.package} の実行ファイル ${name} は ${kind} のプログラム (${expression}) ですが、パッケージが pypi のものではありません`,
+					`${binNamed(plan.package, name, expression)}ですが、パッケージが pypi のものではありません`,
 				);
 			bin = pythonBin(directory, plan.package, name, kind, target);
 		} else if (kind === "exec") {
@@ -737,7 +662,7 @@ export function resolveBins(
 			bin = { path: npmBin(directory, target), node: true };
 		} else {
 			throw new PackageRefused(
-				`${plan.package} の実行ファイル ${name} は ${kind} のプログラム (${expression}) で、DevHub は実行しません`,
+				`${binNamed(plan.package, name, expression)}で、DevHub は実行しません`,
 			);
 		}
 		const file = join(directory, withinPackage(plan.package, name, bin.path));
@@ -757,7 +682,9 @@ export function resolveBins(
 	return bins;
 }
 
-/** One build of a package: its version for one target. */
+const folderOf = (plan: PackagePlan): string =>
+	posix.join("packages", plan.package, plan.version, plan.target);
+
 function buildKey(
 	plan: Pick<PackagePlan, "package" | "version" | "target">,
 ): string {

@@ -20,10 +20,9 @@ import { Reader } from "./reader.js";
 
 /**
  * It, in `folder`. `trusted`: the project the start tells Codex is trusted,
- * whose configuration counts then; before the person's answer, none. Asked
- * of a Codex of its own, whose answer is kept nowhere: it holds the whole
- * configuration, an MCP server's keys too, and what the Agent's own Codex
- * says is in its journal.
+ * whose configuration counts then; undefined before the person's answer. Asked
+ * of a Codex of its own: the answer has an MCP server's keys in it too, and
+ * what the Agent's own Codex says is in its journal.
  */
 export async function codexWorkspaceWrite(
 	at: ProfileOnMachine,
@@ -38,7 +37,10 @@ export async function codexWorkspaceWrite(
 	return configured(granted(config!));
 }
 
-/** The same, of a Codex to be started on `WORKSPACE_PROFILE`; undefined: it has no permission profiles a turn can name (before 0.134). */
+/**
+ * The same, asked of a Codex to be started on `WORKSPACE_PROFILE`; undefined:
+ * it has no permission profiles a turn can name (before 0.134).
+ */
 export async function codexProfileWorkspace(
 	at: ProfileOnMachine,
 	folder: string,
@@ -80,7 +82,6 @@ const configRead = (folder: string) => ({
 	params: { cwd: folder, includeLayers: false },
 });
 
-/** Codex's arguments that have it take `project` as trusted for this run. */
 export const trusting = (project: string | undefined): readonly string[] =>
 	project === undefined
 		? []

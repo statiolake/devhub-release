@@ -48,30 +48,19 @@ import { sameReason } from "./refusal.js";
 /**
  * Whether stopping this Agent would interrupt nothing.
  *
- * **One predicate, and this is it.** It decides whether `Cmd+Q X` on an Agent
- * asks "Stop this agent?" before stopping it, and it decides whether closing a
- * workspace asks about the Agents in it. A question whose answer is always yes
- * is what teaches people to dismiss the ones that matter, so an Agent sitting
- * at its prompt with nothing to lose is stopped without one.
+ * **One predicate, and this is it**, for whether `close_selection` asks before
+ * it stops an Agent and whether closing a Workspace asks about the Agents in
+ * it. A question whose answer is always yes is what teaches people to dismiss
+ * the ones that matter, so an Agent sitting at its prompt with nothing to lose
+ * is stopped without one.
  *
- * The reading is the reconciler's, and only `idle` counts:
+ * Of the readings only `idle` counts (`agentTurnDone`). So `error` asks, whose
+ * conversation stopped on something the person has not dealt with, and so does
+ * `unknown`: not knowing is not idle, and the question is the safe branch.
  *
- * - `working`: it is mid-task. Stopping it throws that away.
- * - `background`: its turn is over, but a command, a subagent or a teammate it
- *   started is still working, and stopping the Agent stops that too.
- * - `waiting`: it asked the person something and is holding for the answer.
- * - `error`: its conversation stopped on something the person has not dealt
- *   with.
- * - `unknown`: nobody has read this Agent — one that runs the person's own
- *   command, or one that has not been reconciled yet. Not knowing is not idle,
- *   and the question is the safe branch. See `AgentStatus`.
- *
- * An Agent that has not started (`Agent.launch`) runs nothing yet, whatever
- * its reading.
- *
- * The one `error` that interrupts nothing is a GUI Agent's conversation its
- * CLI stopped itself — signed out, or refusing to start (`cliStoppedItself`):
- * the CLI takes no turn, runs nothing, and what it said is in the journal.
+ * An Agent that has not started (`Agent.launch`) runs nothing yet, whatever its
+ * reading, and one whose CLI stopped itself (`cliStoppedItself`) runs nothing
+ * any more: what it said is in the journal.
  */
 export function interruptsNothing(
   agent: Pick<Agent, "status"> & Pick<AgentToRestart, "failure" | "launch">,
@@ -83,11 +72,6 @@ export function interruptsNothing(
   );
 }
 
-/**
- * Whether closing the Agent interrupts nothing, and nothing ends with it
- * (`ongoingLoss`). A restart leaves those as they are, so it asks by
- * `interruptsNothing` alone.
- */
 export function closingInterruptsNothing(
   agent: Parameters<typeof interruptsNothing>[0] &
     Partial<Pick<Agent, "draftEnds">> & {
@@ -110,22 +94,17 @@ export interface AgentSpot {
 }
 
 /**
- * What Restart Session is for this Agent: available, or refused with why.
+ * Whether Restart Session can be done to this Agent, or why not.
  *
- * **The one place that decides it.** The coordinator refuses `restart_agent`
- * by it (the Sidebar's menu, the chord and `/restart` all arrive there), and
- * the Agent pane and the Sidebar offer Try again and Restart Session by it,
- * so what is offered is what would be taken.
+ * **The one place that decides it.** The coordinator refuses `restart_agent` by
+ * it (the Sidebar's menu, the chord and `/restart` all arrive there), and the
+ * Agent pane and the Sidebar offer Try again and Restart Session by it, so what
+ * is offered is what would be taken.
  *
- * For an Agent with a conversation it is the host stopping the CLI and
- * starting it again, with DevHub following the same journal across the two.
- * So it is refused where DevHub cannot reach the host now, and where DevHub has
- * stopped reading the journal — it would stop at the same line again, since a
- * replay reads the journal from the start. Nor is one that is closing, or whose
- * close failed: closing it again is what is left. Every other Agent can be
- * restarted, and a CLI that stopped itself (`cliStoppedItself`) is the case
- * it is most for. One that runs the person's own command has no session to go
- * on with: its command is started again from the beginning in its terminal.
+ * DevHub follows the same journal across the two CLIs (`docs/agent-gui.md`,
+ * "Restarting the session"), so it is refused where DevHub cannot reach the
+ * host now, and where DevHub has stopped reading the journal: it would stop at
+ * the same line again, since a replay reads the journal from the start.
  */
 export type AgentRestart =
   | { readonly kind: "available" }
@@ -180,15 +159,14 @@ export function agentRestart(agent: AgentToRestart): AgentRestart {
 }
 
 /**
- * A complete provider reconciliation. Missing provider Agents are represented
- * by `exited`; both lists are applied atomically once every identity is known.
+ * Missing provider Agents are represented by `exited`; both lists are applied
+ * atomically once every identity is known.
  */
 export interface AgentReconciliation {
   readonly observations: readonly AgentObservation[];
   readonly exited: readonly AgentId[];
 }
 
-/** Validated, provider-free restoration record for an existing Agent. */
 export interface AgentRestoreRecord
   extends Pick<Agent, "id" | "workspaceId" | "profile" | "ordinal">,
     Partial<Pick<Agent, "givenName" | "meta" | "managed" | "unread">> {
@@ -196,7 +174,6 @@ export interface AgentRestoreRecord
   readonly ask?: OverProfile;
 }
 
-/** Whether `value` can number an Agent among those of its name. */
 export function isOrdinal(value: number): boolean {
   return Number.isInteger(value) && value !== 0;
 }
@@ -216,17 +193,15 @@ function agentRestoreRecord(record: AgentRestoreRecord): AgentRestoreRecord {
   return { ...record, meta };
 }
 
-/** Agent resource owned by exactly one Workspace. */
 export class Agent extends Closable {
   protected readonly alreadyClosing = DomainErrorCode.AgentClosing;
   /**
    * What the last round read of it.
    *
-   * Deliberately not part of `AgentRestoreRecord`. It is a reading
-   * that is being taken again 300ms from now, so a value restored from disk
-   * would be a sentence the Agent said before DevHub last closed, shown as
-   * though it had just said it. The row is wordless until the reconciler reads
-   * one, which is the same thing `status` does with `unknown`.
+   * Deliberately not part of `AgentRestoreRecord`. It is a reading that is
+   * being taken again 300ms from now, so a value restored from disk would be a
+   * sentence the Agent said before DevHub last closed, shown as though it had
+   * just said it.
    */
   private readingValue: AgentRoundReading = NOT_READ;
 
@@ -237,28 +212,16 @@ export class Agent extends Closable {
    */
   private statusValue: AgentStatus = "unknown";
   /**
-   * The ids of the actions a person ticked as automatic for this Agent: sent
-   * on their own when their Smart Button would appear (`automaticActions.ts`).
-   *
-   * Not part of `AgentRestoreRecord`, like `readingValue`: it is an instruction
-   * given for this run of DevHub, and an Agent that went on acting on its own
-   * after a restart would be acting on a word nobody has said since.
+   * The ids of the actions a person ticked as automatic for this Agent. Not
+   * part of `AgentRestoreRecord`: `automaticActions.ts` says why.
    */
   private automaticActionsValue: readonly string[] = [];
   /**
-   * Its own key/value pairs: what a person or an agent said about it that
-   * DevHub has no field for (`agentMeta.ts`). Part of `AgentRestoreRecord`,
+   * Its own key/value pairs (`agentMeta.ts`). Part of `AgentRestoreRecord`,
    * unlike `readingValue`: it is something somebody said, and stays said.
    */
   private metaValue: AgentMeta = NO_META;
-  /**
-   * Whether the orchestrator manages this Agent: its activity is the
-   * orchestrator's to watch (`docs/orchestrator.md`, "Managed agents"), and
-   * DevHub holds it to the invariant. Set where it was started — the
-   * orchestrator's `--managed`, never the window's New Agent or Assign Issue —
-   * and set by `agent manage` (only DevHub clears it). Part of
-   * `AgentRestoreRecord`, like `meta`: something somebody said about it.
-   */
+  /** Part of `AgentRestoreRecord`, like `meta`. */
   private managedValue = false;
 
   /**
@@ -266,33 +229,25 @@ export class Agent extends Closable {
    *
    * There is no dismiss, and there is deliberately no timer. It is retired by
    * the one event that makes it untrue — the next reconcile that actually read
-   * this Agent — so a pane that says the runtime would not answer stops saying
-   * it the moment the runtime answers, and goes on saying it until then. A
-   * failure a person could dismiss while the condition held would be a failure
-   * they could hide from themselves.
+   * this Agent, or its launch going on — so a pane that says the runtime would
+   * not answer stops saying it the moment the runtime answers, and goes on
+   * saying it until then. A failure a person could dismiss while the condition
+   * held would be a failure they could hide from themselves.
    */
   private failureValue: AgentFailure | undefined;
-  /** Where its launch stands, until it has started. See `AgentLaunch`. */
   private launchValue: AgentLaunch | undefined;
   private askValue: AgentAsk | undefined;
   private sessionValue: SessionId | undefined;
-  /** See `draftEnds`. */
   private writtenValue = false;
   /** Its status when it last did anything but upkeep. See `workStatus`. */
   private workStatusValue: AgentStatus = "unknown";
-  /** The question DevHub is declining, by its request. See `declining`. */
   private decliningValue: RequestId | undefined;
 
   private constructor(
     readonly id: AgentId,
     private workspaceIdValue: WorkspaceId,
-    /**
-     * The profile its CLI runs from. It changes only by a switch of profile
-     * (`switchProfile`): another profile of the same CLI, on the same
-     * session, the Agent, its pane and its conversation kept.
-     */
     private profileValue: AgentProfile,
-    /** Its number among its Workspace's Agents of its profile; a switch of profile numbers it again. */
+    /** Its number among its Workspace's Agents of its profile. */
     private ordinalValue: number,
     /**
      * The name a person gave it (`rename`, or the start asked with one);
@@ -321,7 +276,6 @@ export class Agent extends Closable {
     owner: WorkspaceId,
     profile: AgentProfile,
     ordinal: number,
-    /** The first step of its launch, which has just been asked for. */
     step: AgentLaunchStep,
     ask: AgentAsk = PLAIN_ASK,
   ): Agent {
@@ -361,7 +315,6 @@ export class Agent extends Closable {
     return this.workspaceIdValue;
   }
 
-  /** It is another Workspace's from now on, numbered there. */
   moveTo(owner: WorkspaceId, ordinal: number): void {
     this.workspaceIdValue = owner;
     this.ordinalValue = ordinal;
@@ -375,12 +328,7 @@ export class Agent extends Closable {
     return this.ordinalValue;
   }
 
-  /**
-   * Run from another profile of the same CLI from now on (a switch of
-   * profile: `restart_agent` with a profile), numbered `ordinal` among its
-   * Workspace's Agents of that profile. Another CLI is refused: a session
-   * goes on only under the CLI that keeps it.
-   */
+  /** Another CLI is refused (`switchProblem`). */
   switchProfile(profile: AgentProfile, ordinal: number): void {
     if (profile.kind !== this.profileValue.kind) {
       throw invalid(DomainErrorCode.InvalidProfile);
@@ -393,31 +341,26 @@ export class Agent extends Closable {
   }
 
   /**
-   * What it is called, everywhere and to everyone: the name a person gave
-   * it, or its profile's with its number. The first of a profile has no
-   * number, and one that comes beside it does ("Claude", "Claude 2"), so a
-   * newcomer renames nobody.
+   * What it is called, everywhere and to everyone. Its number renames nobody
+   * who was there first (`docs/ui-glossary.md`).
    */
   get name(): string {
     return this.givenNameValue ?? devhubLabel(this.profile, this.ordinal);
   }
 
-  /** The name a person gave it, if one did. See `givenNameValue`. */
   get givenName(): string | undefined {
     return this.givenNameValue;
   }
 
-  /** Whether a person gave it its name. */
   get named(): boolean {
     return this.givenNameValue !== undefined;
   }
 
-  /** Its own key/value pairs. See `metaValue`. */
   get meta(): AgentMeta {
     return this.metaValue;
   }
 
-  /** Set one pair, or remove it with no value; whether anything changed. */
+  /** Whether anything changed (`withMeta`). */
   setMeta(key: string, value: string | undefined): boolean {
     let next: AgentMeta;
     try {
@@ -430,17 +373,13 @@ export class Agent extends Closable {
     return true;
   }
 
-  /** Whether the orchestrator manages it. See `managedValue`. */
   get managed(): boolean {
     return this.managedValue;
   }
 
   /**
-   * Put it under the orchestrator's management, or take it out; whether
-   * anything changed. A terminal Agent is never put there: DevHub cannot
-   * read what its turns did (`model/turns.ts`, `turnReadable`). One kept
-   * managed from before is the controller's to take out, said
-   * (`releaseTerminalAgents`).
+   * Whether anything changed. A terminal Agent kept managed from before one was
+   * refused is the controller's to take out, said (`releaseTerminalAgents`).
    */
   setManaged(managed: boolean): boolean {
     if (this.managedValue === managed) return false;
@@ -450,7 +389,6 @@ export class Agent extends Closable {
     return true;
   }
 
-  /** How it is shown: its profile's kind says (`presentationOf`). */
   get presentation(): AgentPresentation {
     return this.profileValue.presentation;
   }
@@ -504,7 +442,6 @@ export class Agent extends Closable {
     return this.written && this.session === undefined ? true : undefined;
   }
 
-  /** Whether words are on their way to it (`AgentInjection.coming`). */
   get sending(): boolean {
     return this.readingValue.injection.coming === true;
   }
@@ -512,25 +449,21 @@ export class Agent extends Closable {
   /** Its conversation is not read as it is now: it starts, is read again, or is followed by nothing. */
   get notRead(): boolean {
     const { standing } = this.readingValue;
-    return standing?.at === "unread" || standing?.rereading === true;
+    return standing?.kind === "unread" || standing?.rereading === true;
   }
 
-  /** The permission prompt it waits on. */
   get permission(): PermissionAsk | undefined {
     return permissionOf(this.readingValue.standing);
   }
 
-  /** The question it asks through its CLI's question tool. */
   get question(): QuestionAsk | undefined {
     return questionOf(this.readingValue.standing);
   }
 
-  /** Its conversation stands stopped by a failure. */
   get stop(): AgentStop | undefined {
     return stopOf(this.readingValue.standing);
   }
 
-  /** What its turn is for, where that is not its work. */
   get turnFor(): TurnFor | undefined {
     return turnForOf(this.readingValue.standing);
   }
@@ -546,7 +479,7 @@ export class Agent extends Closable {
     );
   }
 
-  /** Its question, while somebody is to be told of it: none it has, nor one DevHub is declining. */
+  /** Its question, while somebody is to be told of it. */
   get openQuestion(): QuestionAsk | undefined {
     return this.declining ? undefined : this.question;
   }
@@ -556,7 +489,6 @@ export class Agent extends Closable {
     this.decliningValue = request;
   }
 
-  /** What the last round read of it. See `readingValue`. */
   get reading(): AgentRoundReading {
     return this.readingValue;
   }
@@ -595,7 +527,6 @@ export class Agent extends Closable {
     );
   }
 
-  /** The actions ticked as automatic for it. See `automaticActionsValue`. */
   get automaticActions(): readonly string[] {
     return this.automaticActionsValue;
   }
@@ -609,12 +540,10 @@ export class Agent extends Closable {
     return true;
   }
 
-  /** The refusal this Agent is still showing, or nothing. */
   get failure(): AgentFailure | undefined {
     return this.failureValue;
   }
 
-  /** An operation on this Agent was refused. Shown until a reconcile succeeds. */
   fail(failure: AgentFailure): boolean {
     if (
       this.failureValue?.code === failure.code &&
@@ -630,10 +559,8 @@ export class Agent extends Closable {
 
   /**
    * A reconcile read this Agent, so whatever it last refused is no longer news.
-   *
-   * The whole lifetime rule, in one place. Nothing else clears a failure,
-   * because a rule applied at each raising site is a rule the next raising
-   * site forgets.
+   * A raising site clears none itself: a rule applied at each of them is a rule
+   * the next one forgets.
    */
   clearFailure(): boolean {
     if (this.failureValue === undefined) return false;
@@ -641,7 +568,6 @@ export class Agent extends Closable {
     return true;
   }
 
-  /** Where its launch stands; undefined once it has started. */
   get launch(): AgentLaunch | undefined {
     return this.launchValue;
   }
@@ -659,18 +585,15 @@ export class Agent extends Closable {
     return true;
   }
 
-  /** Its launch failed: it stays, saying why, to be tried again or closed. */
   launchFailed(failure: AgentFailure): void {
     this.launchValue = { kind: "failed" };
     this.failureValue = failure;
   }
 
-  /** What it was asked for with; undefined once it has started. */
   get ask(): AgentAsk | undefined {
     return this.askValue;
   }
 
-  /** Whoever asked for it has gone on: it stays however its launch ends. */
   launchStays(): void {
     if (this.askValue !== undefined)
       this.askValue = { ...this.askValue, stays: true };
@@ -703,7 +626,6 @@ export class Agent extends Closable {
     return true;
   }
 
-  /** Back to the name DevHub gives it, which nobody gave it. */
   resetName(): boolean {
     if (this.givenNameValue === undefined) return false;
     this.givenNameValue = undefined;

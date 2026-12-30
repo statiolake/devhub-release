@@ -1,5 +1,3 @@
-/** What the tests of `settings.toml` ask of it: a file made of settings, and what a refusal says. */
-
 import { thrownBy } from "./failure.testKit.js";
 import {
   type Config,
@@ -31,7 +29,6 @@ export function configWith(sections: {
   return Object.assign({}, config, Object.fromEntries(said));
 }
 
-/** `[orchestrator]` of a file that does not have it. */
 export const DEFAULT_ORCHESTRATOR = defaultsOf(ORCHESTRATOR);
 
 /** The file that says `config`, from one that says nothing. */
@@ -45,14 +42,12 @@ export const fullFileOf = (config: Config): string =>
 export const codeOf = (run: () => unknown): ValidationCode | undefined =>
   thrownBy(run, ConfigError)?.code;
 
-/** The first line of a settings file: what it is written in, which nothing here is about. */
 export const VERSION = "version = 1";
 export const MINIMAL = `${VERSION}\n`;
-/** The settings file that says `body` after it. */
 export const settings = (body: string): string => `${MINIMAL}${body}`;
 export const EMPTY_FONT = settings('[appearance]\nterminal_font_family = ""\n');
 
-/** What a refusal says: its code, the key, and where it moved or why it went. */
+/** What a refusal says: its code, the key, and why. */
 export function refusalOf(text: string): SaidDiagnostic | undefined {
   const refused = thrownBy(() => parseConfig(text), ConfigError);
   return refused && asSaid(refused.diagnostic);
@@ -64,7 +59,6 @@ type SaidDiagnostic = Omit<ConfigDiagnostic, "path" | "entry" | "deletes"> & {
   readonly deletes?: readonly string[];
 };
 
-/** `diagnostic` with its places as a sentence names them. */
 export function asSaid({
   path,
   entry,

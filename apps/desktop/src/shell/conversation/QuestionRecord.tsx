@@ -1,15 +1,10 @@
-/**
- * The questions a call asked, once they are answered.
- */
-
 import { answerSaid, type AskedQuestion } from "../../model/conversation";
 import { OptionRow, QuestionLayout } from "./QuestionOptions";
 
 /**
  * What a call asked the person, kept in its fold for reference once it is
- * answered: each question as the card showed it — every option, the ones
- * chosen checked, what was written instead, and the previews. The answer
- * itself is said once, in the person's bubble (`AnswerView`).
+ * answered. The answer itself is said once, in the person's bubble
+ * (`AnswerView`).
  */
 export function QuestionRecord({
   asked,
@@ -28,16 +23,12 @@ export function QuestionRecord({
             Frame="div"
             question={question}
             resting={chosen[0]}
-            rows={(shown, point) => [
+            rows={(rowOf) => [
               ...question.options.map((option) => (
                 <OptionRow
                   key={option.label}
-                  multiple={question.multiSelect}
-                  label={option.label}
-                  description={option.description}
+                  {...rowOf(option)}
                   picked={chosen.includes(option.label)}
-                  shown={shown(option.label)}
-                  point={(on) => point(option.label, on)}
                 />
               )),
               written === undefined ? null : (

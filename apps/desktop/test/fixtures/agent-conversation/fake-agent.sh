@@ -36,7 +36,6 @@
 # FAKE_AGENT_RESUME_SESSION set, a --resume of any other session is said on
 # stderr and exits 4.
 request_id() { printf '%s' "$1" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p'; }
-# Whether the line $2 says what the fixture's line $1 does.
 same_line() {
   node -e '
     const [want, got] = process.argv.slice(1).map((line) => JSON.parse(line));

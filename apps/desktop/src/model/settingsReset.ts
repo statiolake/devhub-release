@@ -1,15 +1,14 @@
 /**
  * Resetting a page of Settings: the settings the page has rows for go back to
- * DevHub's defaults, and nothing else does. Each is said by its key in the
- * file (`terminal.history_lines`), a page that lists the whole of a part by
- * the part's (`agent_profiles`).
+ * DevHub's defaults, and nothing else does. Each is said by its key in the file
+ * (`terminal.history_lines`), a page that lists the whole of a part by the
+ * part's (`agent_profiles`).
  */
 
 import { LANGUAGE_SECTION } from "./settingLayers.js";
 import { startsWith, type TomlPath } from "./tomlPath.js";
 import { isTable } from "./tomlValue.js";
 
-/** The keys of the settings a page has rows for. */
 export type ResetRows = readonly string[];
 
 /**
@@ -25,7 +24,6 @@ export function resetTakes(rows: ResetRows, path: TomlPath): boolean {
   });
 }
 
-/** `values` with `row` as `defaults` has it. */
 export function withDefault<T extends object>(
   values: T,
   defaults: T,

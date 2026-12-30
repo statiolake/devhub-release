@@ -41,7 +41,7 @@ export class StateFile {
 		return this.#store.path;
 	}
 
-	/** What is kept beside the model. Changed by `change` alone. */
+	/** Changed by `change` alone. */
 	get besides(): Readonly<BesidesModel> {
 		return this.#record;
 	}
@@ -54,12 +54,13 @@ export class StateFile {
 		besides[key] = next(besides[key]);
 	}
 
-	/** What its Agents' launch snapshots say of keys. */
 	snapshotKeys(): SnapshotKeysKept {
 		return snapshotKeysOf(this.#record);
 	}
 
-	/** The model as `snapshot` has it, taken in. The held Agents that went with their Workspace. */
+	/**
+	 * Takes the model in. Answers the held Agents that went with their Workspace.
+	 */
 	take(snapshot: AppSnapshot): readonly AgentId[] {
 		const next = applySnapshot(this.#record, snapshot);
 		const dropped = droppedHeldAgents(this.#record, next);

@@ -1,25 +1,7 @@
 /**
- * A Vega-Lite chart, drawn on demand as an SVG.
- *
- * Vega-Lite was chosen for charts because a spec is declarative JSON — data,
- * marks, encodings — with no callback an Agent could write: what is drawn is
- * what the spec says, and a spec is short enough to write inline.
- *
- * Vega and Vega-Lite are not in the page until the first chart asks: they
- * are chunks of their own, imported the first time and kept. A chart is drawn
- * headless — compiled to Vega, run in a `View` that renders nothing, and
- * written out as SVG — and that SVG is drawn like every other picture, as an
- * `<img>` of a `data:` URL (`diagramSvg.ts`). Nothing of Vega's is ever in
- * the page's DOM, so there is no tooltip and no actions menu.
- *
- * What a spec may do is narrowed further: its expressions are interpreted
- * (`vega-interpreter`), never compiled into functions, and its loader loads
- * nothing — a `url` for data or an image is refused with a line saying the
- * data belongs in the spec (`values`).
- *
- * A chart is drawn in DevHub's colours (`vegaConfig`), and again when the
- * theme changes; a copy is drawn in `COPY_THEME`, like a diagram's. The
- * spec's own `config` wins over both.
+ * A Vega-Lite chart as an SVG (`docs/agent-gui.md`, "Charts (Vega-Lite)"),
+ * drawn like every other picture, as an `<img>` of a `data:` URL
+ * (`diagramSvg.ts`).
  */
 
 import type { Undrawn } from "./diagramSvg";
@@ -38,7 +20,7 @@ import type { DiagramTheme } from "./diagramTheme";
 import { drawingKey, KeptDrawings } from "./kept";
 import { Library } from "./library";
 
-/** A spec past this many characters is drawn as its source, with why. */
+/** In characters. */
 export const MAX_VEGA_SOURCE = 512 * 1024;
 
 const libraries = new Library(async () => {
@@ -52,15 +34,16 @@ const libraries = new Library(async () => {
 
 export const NO_LOADING = `DevHub は spec 内のデータからグラフを描き、外部からは何も読み込まない: ${CHART_DATA_RULE}。`;
 
+const refuse = () => Promise.reject(new Error(NO_LOADING));
+
 /** A loader that loads nothing: no data, no image, no file. */
 export const refusingLoader = {
-  load: () => Promise.reject(new Error(NO_LOADING)),
-  sanitize: () => Promise.reject(new Error(NO_LOADING)),
-  http: () => Promise.reject(new Error(NO_LOADING)),
-  file: () => Promise.reject(new Error(NO_LOADING)),
+  load: refuse,
+  sanitize: refuse,
+  http: refuse,
+  file: refuse,
 };
 
-/** Vega-Lite's config, in DevHub's colours. */
 export function vegaConfig(theme: DiagramTheme): Record<string, unknown> {
   const font = theme.fontFamily;
   const label = {
@@ -101,7 +84,6 @@ export function vegaConfig(theme: DiagramTheme): Record<string, unknown> {
   };
 }
 
-/** `source` as a Vega-Lite spec, or why it is not one. */
 export function parseSpec(
   source: string,
 ): { readonly ok: true; readonly spec: object } | Undrawn {
@@ -183,7 +165,7 @@ export function drawnVegaLite(
   return charts.drawn(drawingKey(source, theme));
 }
 
-/** `source` drawn under `theme`, or the line that says why not. Never rejects. */
+/** Never rejects: a chart that cannot be drawn is the line that says why. */
 export function renderVegaLite(
   source: string,
   theme: DiagramTheme,

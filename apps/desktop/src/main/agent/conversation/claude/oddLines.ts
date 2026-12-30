@@ -1,8 +1,3 @@
-/**
- * What a Claude Code CLI prints that DevHub does not read, or cannot follow:
- * stepped past, and said once per kind.
- */
-
 import { failureText } from "../../../../model/failure.js";
 import {
 	isJsonObject,
@@ -14,7 +9,6 @@ import { ProtocolMismatch, refusedLine } from "../protocolAdapter.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 import { TranscriptInvariantError } from "../../../../model/transcriptFold.js";
 
-/** A received line's `type` (and `subtype`), for the log; `(not JSON)` for a line that is not. */
 function rawTypeOf(line: string): string {
 	try {
 		const value: unknown = JSON.parse(line);
@@ -28,7 +22,6 @@ function rawTypeOf(line: string): string {
 	}
 }
 
-/** A received line as the transcript attaches it: its JSON, or the text itself. */
 function rawOf(line: string): JsonValue {
 	try {
 		return JSON.parse(line) as JsonValue;
@@ -41,10 +34,9 @@ export class OddLines {
 	constructor(private readonly writer: TranscriptWriter) {}
 
 	/**
-	 * An event DevHub does not know, said once per kind of event, so a new
-	 * event the CLI prints often is one line in the transcript, not a flood.
-	 * What may have carried part of the conversation is a warning; a system
-	 * event, the CLI's word beside the conversation, is information.
+	 * Said once per kind of event, so a new event the CLI prints often is one line
+	 * in the transcript, not a flood. A system event is said by
+	 * `TranscriptWriter.undrawn` instead (`decode.ts`, "How strict").
 	 */
 	unknown(key: string, raw: JsonObject): void {
 		this.writer.noticeOnce(
@@ -57,12 +49,9 @@ export class OddLines {
 	}
 
 	/**
-	 * A line, or part of one, DevHub could not take, skipped. The events it
-	 * produced before the failure stand (they are folded already), and the
-	 * adapter goes on: half of one line's bookkeeping is a smaller harm than a
-	 * conversation that takes nothing further. Every one is logged and
-	 * counted, by the type of line and what was wrong with it
-	 * (`TranscriptWriter.lost`).
+	 * The events the line produced before the failure stand (they are folded
+	 * already), and the adapter goes on: half of one line's bookkeeping is a
+	 * smaller harm than a conversation that takes nothing further.
 	 */
 	oddity(line: string, error: unknown): void {
 		const type = rawTypeOf(line);

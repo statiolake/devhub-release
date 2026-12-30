@@ -1,8 +1,4 @@
 /** @vitest-environment jsdom */
-/**
- * A workflow's card: its progress, its phases with their counts, and each
- * agent's row, from the run its adapter folded.
- */
 
 import "@testing-library/jest-dom/vitest";
 import {

@@ -12,14 +12,7 @@
   <body data-full>
     <main>
       <h1>A narrow window</h1>
-      <p class="lead">At 720px the frame gives way before the content does: the Sidebar is folded to the rail, the title bar’s words leave, tabs shrink and then overflow. Heights, the gap and type do not change.</p>
-      <ul class="notes">
-        <li><b>The Sidebar is never hidden.</b> Folded (<kbd>⌘Q</kbd> <kbd>b</kbd>) it is the rail: the glyph column alone, 40px, where what is open and which Agent wants you are still read. Under the pointer the rail grows over the body, as a float.</li>
-        <li><b>A lit control keeps its glyph and loses its word</b> when the bar is short of room.</li>
-        <li><b>Tabs shrink to 96px, then overflow</b> into a count at the strip’s end that opens the picker on the tabs. The current tab is never the one that leaves.</li>
-        <li><b>The gap stays 8px.</b> Two panes stacked lose 24px of 720 across and 16px down to gaps: one terminal column each side.</li>
-        <li><b>A split that would leave a pane under 240px wide stacks instead.</b></li>
-      </ul>
+      <p class="lead">720 wide, the Sidebar folded to the rail. The rules: <code>docs/design-language.md</code>, “8. Composition”.</p>
       <div class="window-scroll"><div class="window-frame" id="window"></div></div>
     </main>
     <script>

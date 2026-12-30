@@ -1,10 +1,9 @@
 /**
- * A cookie between Electron's shape and those outside it: what a CDP client
- * and a script are told (`cdpEndpoint.ts`, `script.ts`), what a client sets,
- * and what another browser's store holds (`cookieImport.ts`).
+ * A cookie between Electron's shape and those outside it: a CDP client's, a
+ * script's, another browser's store's.
  */
 
-/** Electron's word for each SameSite, by the word CDP and Playwright say. */
+/** By the word CDP and Playwright say. */
 export const SAME_SITE = {
 	None: "no_restriction",
 	Lax: "lax",
@@ -30,7 +29,7 @@ export interface OutsideCookie {
 	readonly sameSite?: SameSite;
 }
 
-/** An Electron cookie in the words CDP and Playwright share. */
+/** In the words CDP and Playwright share. */
 export function outsideCookie(cookie: Electron.Cookie): OutsideCookie {
 	const sameSite = Object.keys(SAME_SITE)
 		.filter(isSameSite)
@@ -47,7 +46,7 @@ export function outsideCookie(cookie: Electron.Cookie): OutsideCookie {
 	};
 }
 
-/** The host a cookie of `domain` is of: a cookie for its subdomains too is written with a leading dot. */
+/** A cookie for its subdomains too is written with a leading dot. */
 export function cookieHost(domain: string | undefined): string {
 	return (domain ?? "").replace(/^\./u, "");
 }
@@ -56,7 +55,6 @@ export function cookieHost(domain: string | undefined): string {
 export const cookiePath = (path: string | undefined): string =>
 	path?.startsWith("/") === true ? path : "/";
 
-/** The URL a cookie of `domain` (its leading dot or none) is set at. */
 export function cookieUrl(
 	secure: boolean,
 	domain: string,
@@ -65,7 +63,7 @@ export function cookieUrl(
 	return `${secure ? "https" : "http"}://${cookieHost(domain)}${cookiePath(path)}`;
 }
 
-/** A CDP `CookieParam`, as Electron sets one. */
+/** `raw`: a CDP `CookieParam`. */
 export function electronCookie(raw: unknown): Electron.CookiesSetDetails {
 	const given = (raw ?? {}) as Readonly<Record<string, unknown>>;
 	const text = (key: string): string | undefined =>

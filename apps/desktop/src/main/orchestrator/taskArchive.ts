@@ -10,8 +10,9 @@ import {
 	closedEscalation,
 	type Closed,
 	type ClosedTask,
-	type Numbered,
-	closedKey,
+	closedRef,
+	type KeptLabel,
+	type KeptRef,
 } from "../../model/archive.js";
 import {
 	type ArchiveRead,
@@ -19,6 +20,8 @@ import {
 	readArchive,
 } from "../../model/tasksStorage/archive.js";
 import type { TasksFile } from "../../model/tasksFile.js";
+import type { TaskId } from "../../model/ids.js";
+import type { TaskNumber } from "../../model/orchestrationNumbers.js";
 import type { TaskAgent } from "../../model/taskAgents.js";
 
 /** Where the archive is read and appended. */
@@ -30,7 +33,6 @@ export interface ArchiveText {
 export class TaskArchive {
 	/** What left the tasks file and is not in the archive yet, oldest first. */
 	readonly #due: Closed[] = [];
-	/** The archive as read the first time a lookup asked (never by the loop). */
 	#read: ArchiveRead | undefined;
 
 	constructor(private readonly kept: ArchiveText) {}
@@ -65,18 +67,27 @@ export class TaskArchive {
 			this.#due.unshift(...due);
 			throw error;
 		}
-		for (const one of due) this.#read?.records.set(closedKey(one), one);
+		for (const one of due) this.#read?.records.set(one.id, one);
 	}
 
 	/**
-	 * The closed one `ref` names, as the archive keeps it, or
-	 * undefined: read off the archive the first time a lookup asks — a
-	 * reference shown, a command naming it —, never by the loop.
+	 * The closed one `ref` names, as the archive keeps it, or undefined.
 	 */
-	closed(ref: Numbered): Closed | undefined {
-		const key = closedKey(ref);
-		const due = this.#due.findLast((one) => closedKey(one) === key);
-		return due ?? this.#records().get(key);
+	closed<K extends Closed["kind"]>({
+		id,
+	}: Extract<KeptRef, { kind: K }>): Extract<Closed, { kind: K }> | undefined {
+		const one =
+			this.#due.findLast((due) => due.id === id) ?? this.#records().get(id);
+		// An id is one thing's alone, so what it names is of its kind.
+		return one as Extract<Closed, { kind: K }> | undefined;
+	}
+
+	/** By its number. */
+	closedCalled(label: KeptLabel): Closed | undefined {
+		const called = closedRef(label);
+		return [...this.#records().values(), ...this.#due].findLast(
+			(one) => closedRef(one) === called,
+		);
 	}
 
 	/**
@@ -100,8 +111,7 @@ export class TaskArchive {
 			if (one.kind === "task") yield* one.was?.agents ?? [];
 	}
 
-	/** The archive's records, read the first time they are asked for. */
-	#records(): ReadonlyMap<string, Closed> {
+	#records(): ArchiveRead["records"] {
 		this.#read ??= readArchive(this.kept.read());
 		return this.#read.records;
 	}
@@ -127,7 +137,7 @@ function leaving(
 	after: TasksFile,
 	now: number,
 ): Closed[] {
-	const gone = <T extends { readonly id: number }>(
+	const gone = <T extends { readonly id: Closed["id"] }>(
 		was: readonly T[],
 		made: readonly T[],
 		kept: readonly T[],
@@ -137,12 +147,15 @@ function leaving(
 			.filter((one) => !held.has(one.id))
 			.map((one) => made.find((each) => each.id === one.id) ?? one);
 	};
+	const numberOf = (id: TaskId | undefined): TaskNumber | undefined =>
+		before.tasks.find((one) => one.id === id)?.number ??
+		file.tasks.find((one) => one.id === id)?.number;
 	return [
 		...gone(before.escalations, file.escalations, after.escalations).map(
-			(one) => closedEscalation(one, now),
+			(one) => closedEscalation(one, numberOf(one.taskId)!, now),
 		),
 		...gone(before.troubles, file.troubles, after.troubles).map((one) =>
-			closedTrouble(one, now),
+			closedTrouble(one, numberOf(one.taskId), now),
 		),
 	];
 }

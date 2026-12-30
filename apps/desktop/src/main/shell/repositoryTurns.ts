@@ -30,7 +30,6 @@
 import { type CancellationToken, untilCancelled } from "../terminal/ports.js";
 import { isCancellation } from "../../model/failure.js";
 
-/** An answer of the network's, and the moment it began to be asked for. */
 interface Answer {
 	readonly began: number;
 	readonly text: Promise<string>;
@@ -39,13 +38,11 @@ interface Answer {
 interface Repository {
 	/** Settles, never rejecting, when the last turn asked for is over. */
 	last: Promise<void>;
-	/** How many turns are asked for and not over. */
 	turns: number;
-	/** The last answer to each question (`RepositoryTurn.shared`). */
 	readonly answers: Map<string, Answer>;
 }
 
-/** By `commonDirectory` (`git.ts`); one small record a clone, kept. */
+/** By `commonDirectory`; one small record a clone, kept. */
 const repositories = new Map<string, Repository>();
 
 let moments = 0;
@@ -59,12 +56,10 @@ export function thisMoment(): number {
 	return moments;
 }
 
-/** Whether a turn asked for in `repository` now would wait for another's. */
 export function repositoryBusy(repository: string): boolean {
 	return (repositories.get(repository)?.turns ?? 0) > 0;
 }
 
-/** One caller's turn, for as long as its `run` takes. */
 export class RepositoryTurn {
 	constructor(
 		private readonly answers: Map<string, Answer>,
@@ -76,11 +71,10 @@ export class RepositoryTurn {
 	 * question, its failure included.
 	 *
 	 * Taken only when it began to be asked for after this caller came: what it
-	 * says is then at least as new as what this caller would have been told
-	 * first. One already on its way when the caller came is not: a branch
-	 * pushed in between is missing from it, and a caller told that would start
-	 * a second, empty branch under the same name. So callers that come together
-	 * share one fetch, and one that comes during it gets the next.
+	 * says is then at least as new as what this caller would have been told first.
+	 * One already on its way when the caller came is not: a branch pushed in
+	 * between is missing from it, and a caller told that would start a second,
+	 * empty branch under the same name.
 	 */
 	async shared(question: string, ask: () => Promise<string>): Promise<string> {
 		const known = this.answers.get(question);
@@ -98,8 +92,6 @@ export class RepositoryTurn {
 }
 
 /**
- * Run `run` when it is this caller's turn in `repository`.
- *
  * `asked` is the moment the caller came (`thisMoment`). A turn is never taken
  * inside another of the same repository: it would wait for itself. A caller
  * that is cancelled stops waiting at once, and its turn passes on; one

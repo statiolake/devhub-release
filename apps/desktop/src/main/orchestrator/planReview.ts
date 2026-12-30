@@ -1,29 +1,14 @@
 /**
- * The plan review (`docs/orchestrator.md`, "The plan review"): every
- * `PLAN_REVIEW_EVERY_MS` while a task is open,
- * DevHub tells the orchestrator to re-check its plan — the order and the
- * deadlines, restructured where something will not make it or the
- * person's later words put other work first — and to say what changed or
- * why nothing did. It goes as a `timer.review_plan` event
- * (`PlanReview.announceReview`), a fork of its own that
- * holds nothing else back: what it writes is guarded by the tasks'
- * current plan. An agent does not re-plan by itself; this is the
- * one clock of DevHub's own. Counted from the last review — kept in the
- * tasks file across launches — or from the orchestrator's start (its
- * `init` has it read the board). `off`: never. Never while the mode is
- * off; one that came due while off goes when it turns on.
+ * The plan review (`docs/orchestrator.md`, "The plan review"): the one clock of
+ * DevHub's own.
  */
 
 import { isMember } from "../../model/taskAgents.js";
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { conditionOn } from "../../model/condition.js";
 import { nextAfter } from "../../model/clockTime.js";
-import {
-	taskMark,
-	gateMark,
-	type TaskId,
-	type GateId,
-} from "../../model/orchestrationIds.js";
+import type { TaskId, GateId } from "../../model/ids.js";
+import { gateMark } from "../../model/orchestrationNumbers.js";
 import { timeLength } from "../../model/amounts.js";
 import {
 	type GitHubItemId,
@@ -32,15 +17,13 @@ import {
 } from "../../model/github.js";
 import { TASK_STATE_WORDS, type TaskStateKind } from "../../model/taskState.js";
 import {
-	gateRef,
-	refWords,
 	deadlineRisk,
 	type DeadlineRisk,
 	type Gate,
-	edgeJson,
+	gateRef,
 } from "../../model/plan.js";
 import type { StateEvent } from "./events.js";
-import type { TaskStore } from "./taskStore.js";
+import type { Marks, TaskStore } from "./taskStore.js";
 import { clockAt } from "./eventWords.js";
 import { staleItems } from "./staleness.js";
 import {
@@ -64,9 +47,8 @@ import type { EventDispatcher } from "./eventDispatcher.js";
 import { fewOf } from "../../model/cutText.js";
 
 /**
- * When the next review is due: `anchor` (the last review, or the
- * orchestrator's start, whichever is later) plus the interval; `anchor`
- * unknown, now. Never while off, or with the review off.
+ * `anchor`: the last review, or the orchestrator's start, whichever is later;
+ * unknown, now.
  */
 export function nextReviewAt(
 	mode: OrchestratorMode,
@@ -78,7 +60,7 @@ export function nextReviewAt(
 	return anchor === undefined ? now : anchor + intervalMs;
 }
 
-/** The plan as a review saw it: what the next says changed since. */
+/** What the next review says changed since. */
 interface ReviewedState {
 	readonly tasks: ReadonlyMap<
 		TaskId,
@@ -87,41 +69,44 @@ interface ReviewedState {
 	readonly edges: string;
 	readonly met: ReadonlySet<GateId>;
 	readonly gates: number;
-	/** Each deadline's risk then: its kind, not its shares (they move with the clock). */
+	/** The kind, not its shares (they move with the clock). */
 	readonly risks: ReadonlyMap<TaskId, DeadlineRisk>;
-	/** The plan order then. */
 	readonly order: readonly TaskId[];
 	readonly person: number;
-	/** Each open task's state then (`TaskState["kind"]`). */
 	readonly states: ReadonlyMap<TaskId, TaskStateKind>;
-	/** The gates past their expected time then. */
 	readonly overdue: ReadonlySet<GateId>;
 }
 
-/** The task states that cannot move now: held, waiting for the person. */
+/** They cannot move now: held, waiting for the person. */
 const STUCK_STATES: ReadonlySet<TaskStateKind | undefined> = new Set([
 	"unread",
 	"waiting",
 	"answer",
 ]);
 
-/** A mechanical gate past its expected time, as the plan was read. */
+/** A mechanical one, as the plan was read. */
 export interface OverdueGate {
 	readonly id: GateId;
-	/** When it was expected by (`Plan.expectAt`): its row's marks. */
+	/** Its row's marks. */
 	readonly expectAt: number;
 	/** The open tasks it holds, but those in a quiet workflow. */
-	readonly blocks: readonly TaskId[];
-	/** The gate: what it waits on, who satisfies it. */
+	readonly blockedIds: readonly TaskId[];
+	/** What it waits on, who satisfies it. */
 	readonly detail: string;
 }
 
 export interface PlanReviewPorts
 	extends Pick<OrchestratorLoop, "now" | "leader" | "agents"> {
-	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "log" | "workspacePull">;
 	readonly store: Pick<
 		TaskStore,
+		| "taskNumber"
+		| "escalationNumber"
+		| "gateNumber"
+		| "escalationMark"
+		| "troubleMark"
+		| "gateMark"
+		| "taskMark"
 		| "edges"
 		| "emptiedGates"
 		| "gates"
@@ -135,63 +120,54 @@ export interface PlanReviewPorts
 	readonly cards: TaskCards;
 	readonly states: TaskStates;
 	readonly events: EventDispatcher;
-	/** What the invariant last read. */
 	readonly reading: () => InvariantReading;
 }
 
-/** Since when an open task may be stale, and the items it may be for. */
+/** `items`: those it may be stale for. */
 interface Staleness {
 	readonly since: number;
 	readonly items: readonly KnownItem[];
 }
 
 /**
- * When the plan is reviewed (`planReview.ts`), what changed in it since the
- * last review, and what stands late in it: the gates past their expected
- * time, the deadlines at risk, the tasks that may be stale.
+ * When the plan is reviewed, what changed in it since the last review, and what
+ * stands late in it.
  */
 export class PlanReview {
 	constructor(private readonly ports: PlanReviewPorts) {}
 
-	/**
-	 * When the orchestrator was started this run (its `init` reads the
-	 * board): the next review counts from it, or from the last review.
-	 */
 	#startedAt: number | undefined;
 
-	/** The open tasks that may be stale, since when, and why. */
 	#stale = new Map<TaskId, Staleness>();
 
-	/** Each deadline's risk as last read: the graph's flags. */
+	/** The graph's flags, as last read. */
 	#behind = new Map<TaskId, DeadlineRisk>();
 
-	/** When the plan review was last asked for (dispatched): asked once. */
+	/** Asked once. */
 	#reviewAskedAt: number | undefined;
 
 	/**
-	 * The plan as the last review that ran saw it (`reviewChanges`):
-	 * unchanged, the next is skipped. Kept when its turn is over
-	 * (`LeaderTurns.#turnOver`), not when it is sent: a review whose turn failed did
-	 * not run, and the next is not skipped for it.
+	 * The plan as the last review that ran saw it: unchanged, the next is skipped.
+	 * Kept when its turn is over, not when it is sent: a review whose turn failed
+	 * did not run, and the next is not skipped for it.
 	 */
 	#reviewed: ReviewedState | undefined;
 
-	/** The plan as the review on its way saw it: `#reviewed` once it ran. */
+	/** `#reviewed` once it ran. */
 	#reviewSent: ReviewedState | undefined;
 
-	/** The person's acts so far: one since the last review is a change. */
+	/** One since the last review is a change. */
 	#personActs = 0;
 
-	/** When the last review went to the orchestrator (kept across launches). */
+	/** Kept across launches. */
 	get lastReviewAt(): number | undefined {
 		return this.ports.store.reviewedAt;
 	}
 
 	/**
-	 * When the next review is due (`planReview.ts`): `PLAN_REVIEW_EVERY_MS` after the
-	 * last review, the orchestrator's start or the last ask, whichever is
-	 * latest. Undefined while off, with the review off, or with no
-	 * orchestrator.
+	 * `PLAN_REVIEW_EVERY_MS` after the last review, the orchestrator's start or
+	 * the last ask, whichever is latest. Undefined while off, with the review off,
+	 * or with no orchestrator.
 	 */
 	get nextReviewAt(): number | undefined {
 		if (this.ports.leader() === undefined) return undefined;
@@ -208,16 +184,13 @@ export class PlanReview {
 		);
 	}
 
-	/** When the plan or its review is next due (`DuePart`). */
 	moments(now: number): readonly (number | undefined)[] {
 		return [this.planNextAt(now), this.nextReviewAt];
 	}
 
 	/**
-	 * Its time came, or the person asked for it (`asked`, `recheck`): while
-	 * any task is open, the plan review (`timer.review_plan`), an event —
-	 * re-check the order and the deadlines, restructure, say what changed.
-	 * No open task: nothing goes. Whether it went.
+	 * `asked`: the person asked for it (`recheck`). With no open task nothing
+	 * goes. Whether it went.
 	 */
 	announceReview(now: number, asked = false): boolean {
 		const due = this.nextReviewAt;
@@ -226,9 +199,8 @@ export class PlanReview {
 		const open = this.ports.store.tasks().length;
 		if (open === 0) return false;
 		this.watchBehind(now);
-		// Nothing moved since the last review: no task, edge, gate, risk or
-		// order changed, nobody finished, the person did nothing — a review
-		// would find what the last did (a night waiting on the person).
+		// Nothing moved since the last review: it would find what the last did (a
+		// night waiting on the person).
 		const state: ReviewedState = {
 			tasks: new Map(
 				this.ports.store.tasks().map((one) => [
@@ -239,13 +211,13 @@ export class PlanReview {
 					},
 				]),
 			),
-			edges: JSON.stringify(this.ports.store.edges().map(edgeJson)),
+			edges: JSON.stringify(this.ports.store.edges()),
 			// Met gates are deleted: their records on the file.
 			met: new Set(
 				this.ports.store
 					.emptiedGates()
 					.filter((one) => one.how !== undefined)
-					.map((one) => one.gate),
+					.map((one) => one.gateId),
 			),
 			gates: this.ports.store.gates().length,
 			risks: new Map(this.#behind),
@@ -258,7 +230,7 @@ export class PlanReview {
 			),
 			overdue: new Set(this.#overdue.map((one) => one.id)),
 		};
-		const changed = reviewChanges(this.#reviewed, state);
+		const changed = reviewChanges(this.#reviewed, state, this.ports.store);
 		if (!asked && changed !== undefined && changed.length === 0) {
 			this.ports.host.log(
 				"[devhub] orchestrator plan review skipped: nothing changed since the last one",
@@ -266,22 +238,23 @@ export class PlanReview {
 			return false;
 		}
 		this.#reviewSent = state;
-		// What changed, in a line; the plan itself is read when the fork runs
-		// (`task plan`), so nothing in the line goes stale while it waits.
+		// In a line; the plan itself is not in it.
 		const plan = this.ports.tasks.plan();
+		const markOf = (id: TaskId) => this.ports.store.taskMark(id);
 		const gates = this.ports.store.gates().map((gate) => {
-			const held = plan.heldBy(gate.id).map(taskMark);
+			const held = plan.heldBy(gate.id).map(markOf);
 			const others = this.#tasksWaitedOn(gate);
 			return {
-				id: gate.id,
+				number: gate.number,
 				age: timeLength(now - gate.createdAt),
-				words: `${awaitedWords(gate)}${held.length === 0 ? "" : `, ${held.join(", ")} の前`}${others.length === 0 ? "" : ` → ${others.map(taskMark).join(", ")} の作業`}`,
+				words: `${awaitedWords(gate, markOf)}${held.length === 0 ? "" : `, ${held.join(", ")} の前`}${others.length === 0 ? "" : ` → ${others.map(markOf).join(", ")} の作業`}`,
 			};
 		});
 		const inversions = orderInversions(
 			this.ports.store.planOrder,
 			state.states,
 			this.#overdue,
+			this.ports.store,
 		);
 		this.ports.events.dispatch({
 			type: "timer.review_plan",
@@ -300,8 +273,8 @@ export class PlanReview {
 	}
 
 	/**
-	 * The open tasks whose work gate `gate` waits on: its satisfier, or one an
-	 * item of its is of. Such a wait is an edge's to say (`task after`).
+	 * Its satisfier, or one an item of its is of. Such a wait is an edge's to say
+	 * (`task after`).
 	 */
 	#tasksWaitedOn({ by, conditions }: Gate): readonly TaskId[] {
 		const items = conditions.flatMap((one) =>
@@ -311,7 +284,7 @@ export class PlanReview {
 			.tasks()
 			.filter(
 				(task) =>
-					(by.kind === "task" && by.task === task.id) ||
+					(by.kind === "task" && by.taskId === task.id) ||
 					(by.kind === "agent" && isMember(task, by.agentId)) ||
 					cardItemsOf(task).some((item) => items.includes(itemId(item))),
 			)
@@ -319,23 +292,18 @@ export class PlanReview {
 	}
 
 	/**
-	 * The mechanical gates past their expected time, as the plan was last
-	 * read (`readPlan`), each with the open tasks it holds that are not
-	 * quiet: its own row (`gate_overdue`, `LeaderLines.sayGatesOverdue`), and what the
-	 * plan review reads of it.
+	 * As the plan was last read (`readPlan`), each with the open tasks it holds
+	 * that are not quiet.
 	 */
 	#overdue: readonly OverdueGate[] = [];
 
 	/**
-	 * The states the plan holds now (`model/plan.ts`): the external gates
-	 * due (`gate.check`). A gate past its time is the gate's own row
-	 * (`#overdue`); a task whose cards all closed is the completion
-	 * evaluator's (`evaluateCompletion`).
-	 * Each line whole: what it is, why it matters, the facts, what to do,
-	 * what settles it.
+	 * The external gates due (`gate.check`). Each line whole: what it is, why it
+	 * matters, the facts, what to do, what settles it.
 	 */
 	readPlan(now: number): StateEvent[] {
 		const plan = this.ports.tasks.plan();
+		const markOf = (id: TaskId) => this.ports.store.taskMark(id);
 		const needs: StateEvent[] = [];
 		const stalledRoots = plan.stalledRoots(now);
 		const overdue: OverdueGate[] = [];
@@ -344,15 +312,15 @@ export class PlanReview {
 			// A gate DevHub cannot check is asked by gate.check, past its
 			// time too: only a mechanical one is overdue.
 			if (plan.checkEvery(gate.id) !== undefined) continue;
-			const detail = awaitedWords(gate);
-			const blocks = root.blocks.filter(
+			const detail = awaitedWords(gate, markOf);
+			const blockedIds = root.blockedIds.filter(
 				(task) => !this.ports.cards.quietWorkflow(task),
 			);
-			if (blocks.length > 0)
+			if (blockedIds.length > 0)
 				overdue.push({
 					id: gate.id,
 					expectAt: plan.expectAt(gate.id)!,
-					blocks,
+					blockedIds,
 					detail,
 				});
 		}
@@ -371,9 +339,9 @@ export class PlanReview {
 				const waiting = plan
 					.succs(gateRef(gate.id))
 					.filter((one) => !plan.satisfied(one))
-					.map(refWords)
+					.map((one) => plan.mark(one))
 					.join(", ");
-				return `${gateMark(gate.id)} ${awaitedWords(gate)} — 待っているもの: ${waiting === "" ? "なし" : waiting}${gate.checked === undefined ? "" : `。前回: ${clock(gate.checked.at)}「${gate.checked.note}」`}`;
+				return `${gateMark(gate.number)} ${awaitedWords(gate, markOf)} — 待っているもの: ${waiting === "" ? "なし" : waiting}${gate.checked === undefined ? "" : `。前回: ${clock(gate.checked.at)}「${gate.checked.note}」`}`;
 			});
 			// Each gate due is a row; its marks are the slot it is on since it
 			// fell due, so one still unanswered on its next slot is said again.
@@ -395,18 +363,23 @@ export class PlanReview {
 		return needs;
 	}
 
+	/** Not those of a quiet workflow. */
+	#watchedRoots() {
+		return this.ports.tasks
+			.plan()
+			.deadlineRoots()
+			.filter((root) => !this.ports.cards.quietWorkflow(root.id));
+	}
+
 	/**
-	 * Each deadline at risk now — behind, late (a time gate makes it
-	 * impossible) or overdue — the graph's red
-	 * flags; a kind that changed is a change the plan review goes for. Not an
-	 * event of its own: a fraction moving a little each hour is the plan's
-	 * standing, read as a whole.
+	 * Each deadline at risk now: a kind that changed is a change the plan review
+	 * goes for. Not an event of its own: a fraction moving a little each hour is
+	 * the plan's standing, read as a whole.
 	 */
 	watchBehind(now: number): void {
 		const plan = this.ports.tasks.plan();
 		const seen = new Map<TaskId, DeadlineRisk>();
-		for (const root of plan.deadlineRoots()) {
-			if (this.ports.cards.quietWorkflow(root.id)) continue;
+		for (const root of this.#watchedRoots()) {
 			const urgency = plan.urgency(root.id, now);
 			if (urgency === undefined) continue;
 			const clause = deadlineRisk(urgency);
@@ -417,18 +390,13 @@ export class PlanReview {
 	}
 
 	/**
-	 * Mark the open tasks whose linked pull request merged or closed, or
-	 * whose linked Issue closed (`staleness.ts`), from what DevHub already
-	 * reads: the items of the last GitHub reading and the agents' Workspace
-	 * pull requests. Keeps since when each has been marked.
+	 * From what DevHub already reads (`staleness.ts`). Keeps since when each has
+	 * been marked.
 	 */
 	observeStale(): void {
 		this.#observeStaleWith(this.#linkItems());
 	}
 
-	/**
-	 * Every linked item's state DevHub has read, by URL key.
-	 */
 	#linkItems(): ReadonlyMap<GitHubItemId, KnownItem> {
 		return readByKey(
 			[...this.ports.reading().items.values()].map((one) => one.item),
@@ -452,15 +420,13 @@ export class PlanReview {
 	}
 
 	/**
-	 * The next moment the plan can change by time alone — a deadline's
-	 * crossing into behind (`Urgency.at`) or its passing, a node becoming
-	 * stalled, a time gate opening — computed, never polled for.
+	 * The next moment the plan can change by time alone (docs/orchestrator.md,
+	 * "Urgency: computed, never polled").
 	 */
 	planNextAt(now: number): number | undefined {
 		const plan = this.ports.tasks.plan();
 		const times: number[] = [];
-		for (const root of plan.deadlineRoots()) {
-			if (this.ports.cards.quietWorkflow(root.id)) continue;
+		for (const root of this.#watchedRoots()) {
 			const urgency = plan.urgency(root.id, now);
 			if (urgency?.at !== undefined) times.push(urgency.at);
 			if (root.deadline!.at > now) times.push(root.deadline!.at);
@@ -474,43 +440,39 @@ export class PlanReview {
 		return nextAfter(now, times);
 	}
 
-	/** The gates past their expected time, as the plan was last read. */
 	get overdue(): readonly OverdueGate[] {
 		return this.#overdue;
 	}
 
-	/** The orchestrator started at `at`: its `init` reads the board, so the next review counts from it. */
 	started(at: number): void {
 		this.#startedAt = at;
 	}
 
-	/** The person acted on the plan or its tasks: a change since the last review. */
+	/** A change since the last review. */
 	personActed(): void {
 		this.#personActs += 1;
 	}
 
-	/** The review asked for last ran, its turn over at `now`: its time, and the plan it saw, kept. */
+	/** Its turn over at `now`: its time, and the plan it saw, kept. */
 	reviewRan(now: number): void {
 		this.ports.store.setReviewedAt(this.#reviewAskedAt ?? now);
 		this.#reviewed = this.#reviewSent ?? this.#reviewed;
 	}
 
-	/** Before GitHub's first complete pass no task reads as stale. */
+	/** Before GitHub's first complete pass. */
 	noneStale(): void {
 		this.#stale = new Map();
 	}
 
-	/** Since when task `id` may be stale, and why; undefined: it does not. */
 	staleOf(id: TaskId): Staleness | undefined {
 		return this.#stale.get(id);
 	}
 
-	/** The risk task `id`'s deadline is at, as last read. */
+	/** As last read. */
 	behindOf(id: TaskId): DeadlineRisk | undefined {
 		return this.#behind.get(id);
 	}
 
-	/** What each keyed structure holds (`OrchestratorService.retainedCounts`). */
 	retained(): Readonly<Record<string, number>> {
 		return {
 			stale: this.#stale.size,
@@ -519,19 +481,15 @@ export class PlanReview {
 	}
 }
 
-/**
- * The inversions of the plan order (docs/orchestrator.md, "The plan
- * review"): a task that cannot move now — 待機, 回答待ち, or behind a gate
- * past its expected time — ranked above one that can, a few words each
- * (at most six, then a count): what the review asks to reorder or explain.
- */
+/** docs/orchestrator.md, "Keeping the order by priority". */
 export function orderInversions(
 	order: readonly TaskId[],
 	states: ReadonlyMap<TaskId, TaskStateKind>,
-	overdue: readonly Pick<OverdueGate, "id" | "blocks">[],
+	overdue: readonly Pick<OverdueGate, "id" | "blockedIds">[],
+	marks: Marks,
 ): readonly string[] {
 	const gatesOf = (id: TaskId) =>
-		overdue.filter((gate) => gate.blocks.includes(id));
+		overdue.filter((gate) => gate.blockedIds.includes(id));
 	const stuck = (id: TaskId) =>
 		STUCK_STATES.has(states.get(id)) || gatesOf(id).length > 0;
 	const word = (id: TaskId) => {
@@ -541,7 +499,7 @@ export function orderInversions(
 	const why = (id: TaskId) => {
 		const gates = gatesOf(id);
 		return gates.length > 0
-			? `${word(id)}: ${gates.map((one) => gateMark(one.id)).join("、")} ${GATE_OVERDUE}`
+			? `${word(id)}: ${gates.map((one) => marks.gateMark(one.id)).join("、")} ${GATE_OVERDUE}`
 			: word(id);
 	};
 	const out: string[] = [];
@@ -551,44 +509,45 @@ export function orderInversions(
 		const below = open.slice(at + 1).find((other) => !stuck(other));
 		if (below !== undefined)
 			out.push(
-				`${taskMark(id)} (${why(id)}) が ${taskMark(below)} (${word(below)}) より上`,
+				`${marks.taskMark(id)} (${why(id)}) が ${marks.taskMark(below)} (${word(below)}) より上`,
 			);
 	});
 	return fewOf(out, NAMED);
 }
 
-/** How many inversions a review's note names before it counts the rest. */
+/** Before it counts the rest. */
 const NAMED = 6;
 
 /**
- * What moved between two reviews, a few words each (at most 6, then a
- * count): `%7 閉じた`, `%9 追加`, `gate=3 満たされた`, `期限の危うさ
+ * A few words each: `%7 閉じた`, `%9 追加`, `gate=3 満たされた`, `期限の危うさ
  * %21`, `マスターの行い 2 件`. Undefined: no review before this one.
  */
 export function reviewChanges(
 	before: ReviewedState | undefined,
 	now: ReviewedState,
+	marks: Marks,
 ): readonly string[] | undefined {
 	if (before === undefined) return undefined;
 	const out: string[] = [];
 	// Gone from the store (done, or dropped): closed since.
 	for (const id of before.tasks.keys())
-		if (!now.tasks.has(id)) out.push(`${taskMark(id)} 閉じた`);
+		if (!now.tasks.has(id)) out.push(`${marks.taskMark(id)} 閉じた`);
 	for (const [id, task] of now.tasks) {
 		const was = before.tasks.get(id);
-		if (was === undefined) out.push(`${taskMark(id)} 追加`);
-		else if (was.rev !== task.rev) out.push(`${taskMark(id)} 変更`);
-		else if (was.agents !== task.agents) out.push(`${taskMark(id)} の担当`);
+		if (was === undefined) out.push(`${marks.taskMark(id)} 追加`);
+		else if (was.rev !== task.rev) out.push(`${marks.taskMark(id)} 変更`);
+		else if (was.agents !== task.agents)
+			out.push(`${marks.taskMark(id)} の担当`);
 	}
 	for (const id of now.met)
-		if (!before.met.has(id)) out.push(`${gateMark(id)} 満たされた`);
+		if (!before.met.has(id)) out.push(`${marks.gateMark(id)} 満たされた`);
 	if (now.gates > before.gates) out.push("ゲート追加");
 	if (now.edges !== before.edges) out.push("依存の変更");
 	const risky = [...now.risks.keys()].filter(
 		(id) => before.risks.get(id) !== now.risks.get(id),
 	);
 	if (risky.length > 0)
-		out.push(`期限の危うさ ${risky.map(taskMark).join(" ")}`);
+		out.push(`期限の危うさ ${risky.map((id) => marks.taskMark(id)).join(" ")}`);
 	// The order among the tasks in both: a task added or done is not a move.
 	const common = (order: readonly TaskId[], other: readonly TaskId[]) =>
 		order.filter((id) => other.includes(id)).join(",");
@@ -600,9 +559,9 @@ export function reviewChanges(
 	// want it elsewhere. A gate newly past its time, too.
 	for (const [id, kind] of now.states)
 		if (before.states.has(id) === true && before.states.get(id) !== kind)
-			out.push(`${taskMark(id)} ${TASK_STATE_WORDS[kind]}に`);
+			out.push(`${marks.taskMark(id)} ${TASK_STATE_WORDS[kind]}に`);
 	for (const id of now.overdue)
 		if (before.overdue.has(id) !== true)
-			out.push(`${gateMark(id)} ${GATE_OVERDUE}`);
+			out.push(`${marks.gateMark(id)} ${GATE_OVERDUE}`);
 	return fewOf(out, NAMED);
 }

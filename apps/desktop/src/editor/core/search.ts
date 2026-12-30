@@ -1,18 +1,11 @@
 /**
- * Searching the buffer (`docs/editor.md` "Search"): the engine's own search,
- * run over the `TextBuffer`, with no find widget to agree with. Pure
- * functions and the state the search commands share; the commands are
- * `motions/search.ts`'s, and `*` `#` `gn` `:s` `:g` and the highlights read
- * and write the same last search.
- *
- * Patterns are JavaScript regular expressions (flags `m` and `u`, plus `i`
- * unless the case matters); `\n` matches across lines. `editor.ignore_case` and
- * `editor.smart_case` decide the case (`patternMatchCase`).
+ * Searching the buffer (`docs/editor.md` "Search"): pure functions, and the
+ * state the search commands share.
  */
 
 import { LineReader } from "../../model/lineHead";
 import { firstHolding } from "../../model/firstHolding";
-import { type At, TextWalk } from "./textWalk";
+import { TextWalk, atOf, posOf } from "./textWalk";
 import type { SearchKind } from "./cmdline";
 import { failureText } from "../../model/failure";
 import { pushHistory } from "../../model/lineHistory";
@@ -38,7 +31,6 @@ export interface LastSearch {
   readonly typed?: string | undefined;
   /** `?` (and so `n` goes backward). */
   readonly backwards: boolean;
-  /** The offset typed after the pattern (`e+1`), or `undefined`. */
   readonly offset: string | undefined;
   /**
    * `editor.smart_case` is not used for it, nor for `n` `N` after it (`*` `#` `gd`
@@ -53,24 +45,22 @@ export const lastSearch = defineState<LastSearch | undefined>({
   init: () => undefined,
 });
 
-/** The `/` and `?` lines typed, oldest first (without the delimiter), for the command line's history. */
+/** Oldest first, without the delimiter. */
 export const searchHistory = defineState<readonly string[]>({
   id: "search.history",
   scope: "engine",
   init: () => [],
 });
 
-/** Why a JavaScript regular expression does not compile, or `undefined`. */
 export function regexError(pattern: string): string | undefined {
   try {
-    compiled({ pattern, matchCase: true });
+    new RegExp(pattern, "u");
     return undefined;
   } catch (e) {
     return failureText(e);
   }
 }
 
-/** Whether `pattern` can be searched for: something is written, and it compiles. */
 export function isSearchable(pattern: string): boolean {
   return pattern !== "" && regexError(pattern) === undefined;
 }
@@ -90,28 +80,25 @@ export function compiled(
   finds: "each" | "first" = "each",
 ): RegExp {
   return new RegExp(
-    pattern,
+    read(pattern).source,
     `${finds === "each" ? "gm" : ""}${matchCase ? "" : "i"}u`,
   );
 }
 
-/** Where a search is among what it finds, 0 before the first. */
+/** `index` is 0 before the first match. */
 export interface SearchPlace {
   readonly index: number;
   readonly total: number;
 }
 
-/** A search's matches, as the status bar counts them. */
 export interface SearchCount extends SearchPlace {
   readonly pattern: string;
 }
 
-/** What a search line typed so far finds. */
 export type TypedCount =
   | ({ readonly kind: "count" } & SearchPlace)
   | { readonly kind: "invalid"; readonly reason: string };
 
-/** What `pattern`, typed so far, finds, as `counted` counts it: nothing for none typed, or why it does not compile. */
 export function typedCount(
   pattern: string,
   counted: () => SearchPlace | undefined,
@@ -123,21 +110,17 @@ export function typedCount(
   return found && { kind: "count", ...found };
 }
 
-/** `3/17`. */
 export function placeWords({ index, total }: SearchPlace): string {
   return `${String(index)}/${String(total)}`;
 }
 
-/** A pattern and what goes with it for its case. */
 export type Pattern = Pick<LastSearch, "pattern" | "typed" | "noSmartcase">;
 
-/** A pattern as the person is shown it: as they typed it. */
 export const patternShown = ({
   pattern,
   typed,
 }: Pick<Pattern, "pattern" | "typed">): string => typed ?? pattern;
 
-/** `wanted` where a command can search for it, or the error that says why not. */
 export function checkedPattern<P extends Pattern>(
   wanted: P | undefined,
 ): P | EditorFailure {
@@ -148,7 +131,6 @@ export function checkedPattern<P extends Pattern>(
     : { error: vimError.pattern(patternShown(wanted), invalid) };
 }
 
-/** `typed`, or with nothing typed the last search. */
 function wantedPattern(
   typed: string | Pattern | undefined,
   last: LastSearch | undefined,
@@ -188,7 +170,6 @@ export function takePattern(
   return checkedPattern(wanted);
 }
 
-/** `text` is one of the search lines typed, the newest. */
 export function noteSearch(
   ctx: Pick<CommandContext, "get" | "set">,
   text: string,
@@ -211,7 +192,6 @@ export function searchForText(
   });
 }
 
-/** What a search that found nothing says: nowhere, or not up to the end it stops at. */
 export function missedError(
   ctx: Pick<CommandContext, "option">,
   search: Pattern,
@@ -256,7 +236,6 @@ export function patternMatchCase(
   return /\p{Lu}/u.test(bare);
 }
 
-/** `search` as it is run: its case by the options (`editor.ignore_case`, `editor.smart_case`). */
 export function casedFor(
   ctx: Pick<CommandContext, "option">,
   { pattern, noSmartcase }: Pattern,
@@ -287,7 +266,6 @@ export interface SearchOffset {
   readonly n: number;
 }
 
-/** `undefined` when `offset` is not an offset (`:help search-offset`). */
 export function parseOffset(offset: string): SearchOffset | undefined {
   const m = /^([esb]?)([+-]?)(\d*)$/u.exec(offset);
   if (!m) return undefined;
@@ -298,43 +276,55 @@ export function parseOffset(offset: string): SearchOffset | undefined {
   return { kind: kind === "e" ? "end" : "start", n };
 }
 
+/** A line break by name: `\n`, `\cJ`, its code, or itself. */
+const NAMED_BREAK = /^(?:\n|\\(?:n|c[Jj]|x0[aA]|u000[aA]|u\{0*[aA]\}))/u;
+/** An escape for characters among which a line break may be. */
+const WIDE_ESCAPE = /^\\(?:[sDW]|[pP]\{[^}]*\})/u;
+
 /**
- * Whether `pattern` may match a line break, judged by its spelling and on
- * the safe side: a literal or escaped line break, a class that is negated,
- * holds an escape or a range from a control character, and the escapes
- * that can stand for one (`\s \S \W \D \p \P \x \u \c`). A pattern that
- * cannot is searched line by line (`findMatch`, `matchesIn`), with the
- * same matches as over the whole text: `^` `$` `\b` and the lookarounds see
- * a line's ends as they see them around its `\n`.
+ * `pattern` as it is searched for, and whether it may match across lines. It
+ * may where it names the line break (`\n`), as in Neovim and VS Code; what
+ * only holds one among others (`\s` `\W` `\D` `[^x]`) stays in its line, so
+ * `:%s/\s+$//` joins no lines.
  */
-export function mayCrossLines(pattern: string): boolean {
-  for (let i = 0; i < pattern.length; i++) {
-    const c = pattern[i];
-    if (c === "\n" || c === "\r") return true;
-    if (c === "\\") {
-      if ("nrsSWDpPxuc".includes(pattern[i + 1] ?? "")) return true;
-      i++;
-      continue;
-    }
-    if (c === "[") {
-      let j = i + 1;
-      if (pattern[j] === "^") return true;
-      for (; j < pattern.length && pattern[j] !== "]"; j++) {
-        const k = pattern[j];
-        if (k === "\\" || k === "\n" || k === "\r") return true;
-        if (
-          k === "-" &&
-          j > i + 1 &&
-          pattern[j + 1] !== "]" &&
-          pattern.charCodeAt(j - 1) <= 13
-        )
-          return true;
+function read(pattern: string): { source: string; crosses: boolean } {
+  let source = "";
+  let crosses = false;
+  for (let i = 0; i < pattern.length; ) {
+    const rest = pattern.slice(i, i + 80);
+    let one = NAMED_BREAK.exec(rest)?.[0];
+    let wide = false;
+    if (one !== undefined) crosses = true;
+    else if (pattern[i] === "[") {
+      let end = i + 1;
+      let named = false;
+      while (end < pattern.length && pattern[end] !== "]") {
+        named ||= NAMED_BREAK.test(pattern.slice(end, end + 12));
+        end += pattern[end] === "\\" ? 2 : 1;
       }
-      i = j;
+      one = pattern.slice(i, end + 1);
+      if (named) crosses = true;
+      else wide = /^\[\^|\\|[\0-\t]-/u.test(one);
+    } else if (pattern[i] === "\\") {
+      const escape = WIDE_ESCAPE.exec(rest)?.[0];
+      wide = escape !== undefined;
+      one = escape ?? pattern.slice(i, i + 2);
     }
+    one ??= pattern[i];
+    source += wide ? `(?:(?!\\n)${one})` : one;
+    i += one.length;
   }
-  return false;
+  return { source, crosses };
 }
+
+/**
+ * Whether `pattern` may match a line break (`read`). One that may not is
+ * searched line by line (`findMatch`, `matchesIn`), with the same matches as
+ * over the whole text: `^` `$` `\b` and the lookarounds see a line's ends as
+ * they see them around its `\n`.
+ */
+export const mayCrossLines = (pattern: string): boolean =>
+  read(pattern).crosses;
 
 /** The lines `span` of a buffer (all of them, unless said) as the patterns see them: joined, and where each starts. */
 export class JoinedLines {
@@ -356,7 +346,6 @@ export class JoinedLines {
     this.value = parts.join("\n");
   }
 
-  /** The offset `line` starts at. */
   startOf(line: number): number {
     return this.starts[line - this.span.start];
   }
@@ -372,7 +361,6 @@ export class JoinedLines {
     return this.startOf(p.lineNumber) + p.column - 1;
   }
 
-  /** The line `offset` is on. */
   lineAt(offset: number): number {
     // The line before the first that starts past it.
     const past = firstHolding(
@@ -389,14 +377,13 @@ export class JoinedLines {
   }
 }
 
-/** A buffer that says when its text changed: its joined text is kept until then. */
 interface Versioned {
   getVersionId(): number;
 }
 
 const texts = new WeakMap<Lines, { version: number; text: JoinedLines }>();
 
-/** The whole text of `lines`, joined once per version of a buffer that has versions. */
+/** Joined once per version of a buffer that has versions. */
 export function joinedLines(lines: Lines): JoinedLines {
   const versioned = lines as Partial<Versioned>;
   if (typeof versioned.getVersionId !== "function")
@@ -409,11 +396,9 @@ export function joinedLines(lines: Lines): JoinedLines {
   return text;
 }
 
-/** A match of one line's text. */
 const onLine = (line: number, m: RegExpExecArray): Range =>
   rangeInLine(line, m.index + 1, m.index + m[0].length + 1);
 
-/** A match of the joined text. */
 const inText = (text: JoinedLines, m: RegExpExecArray): Range =>
   range(text.pos(m.index), text.pos(m.index + m[0].length));
 
@@ -535,13 +520,11 @@ function findInLines(
     match: onLine(line, m),
     wrapped,
   });
-  /** The first match on `line` that starts after `limit`. */
   const first = (line: number, limit: number) => {
     for (const m of walked(regex, lines.getLineContent(line), 0))
       if (onMatch(lines, onLine(line, m)).column - 1 > limit) return m;
     return undefined;
   };
-  /** The last match on `line` that starts before `limit`. */
   const last = (line: number, limit: number) => {
     let found: RegExpExecArray | undefined;
     for (const m of walked(regex, lines.getLineContent(line), 0)) {
@@ -642,11 +625,11 @@ export function matchingLines(lines: Lines, search: CasedPattern): number[] {
 /** `pos` moved `n` characters (graphemes), across line ends, stopping at the buffer's ends. */
 export function moveChars(lines: Lines, pos: Pos, n: number): Pos {
   const walk = new TextWalk(lines);
-  let at: At = { line: pos.lineNumber, col: pos.column - 1 };
+  let at = atOf(pos);
   for (let left = Math.abs(n); left > 0; left--) {
     const next = { ...at };
     if ((n > 0 ? walk.incl(next) : walk.decl(next)) === -1) break;
     at = next;
   }
-  return { lineNumber: at.line, column: at.col + 1 };
+  return posOf(at);
 }

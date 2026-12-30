@@ -1,35 +1,28 @@
 /**
  * Words written at the very moment the Agent starts a turn by itself, by each
- * vendor's adapter, whichever side comes first: neither lost, nor doubled,
- * nor taken for what the Agent's own turn was about. A turn's end says which
- * messages it answers (`TurnEndEntry.answers`), and while any waits the Agent
- * is not free: the goal's check, the leader's credit and "waiting" are read
- * off that.
- *
- * Nothing in the held queue closes this moment: it writes to an Agent that
- * is free as far as DevHub has read, and the CLI may have begun meanwhile.
+ * vendor's adapter, whichever side comes first. Nothing in the held queue
+ * closes this moment: it writes to an Agent that is free as far as DevHub has
+ * read, and the CLI may have begun meanwhile.
  */
 
-import { beforePrompt, recordedLines } from "./recorded.testKit.js";
+import { beforePrompt, follow, recordedLines } from "./recorded.testKit.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Transcript, TurnEndEntry } from "../../../model/conversation.js";
 import { assistantLine, echo, init, result } from "./claude/adapter.testKit.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
-import { wireTurn, MAIN, ready } from "./codex/adapter.testKit.js";
+import { aCodexTurn, MAIN, ready } from "./codex/adapter.testKit.js";
 import { aSend } from "./commands.testKit.js";
 import { acpAdapter } from "./acp/adapter.testKit.js";
 
 const WORDS = "the words";
 
-/** One conversation of a vendor's, idle, and what its CLI does. */
 interface Race {
 	readonly transcript: () => Transcript;
-	/** DevHub writes the words. */
 	readonly write: () => void;
 	readonly ownTurnBegins: () => void;
 	readonly ownTurnEnds: () => void;
-	/** The CLI comes to the words, in a turn of theirs, and ends it. */
+	/** In a turn of theirs. */
 	readonly takesWords: () => void;
 	readonly wordsTurnEnds: () => void;
 }
@@ -74,7 +67,7 @@ function codex(): Race {
 	const turn = (method: string, id: string, status: string) =>
 		harness.receive({
 			method,
-			params: { threadId: MAIN, turn: wireTurn(id, status) },
+			params: { threadId: MAIN, turn: aCodexTurn(id, { status }) },
 		});
 	return {
 		transcript: () => harness.transcript,
@@ -91,7 +84,7 @@ function codex(): Race {
 		takesWords: () => {
 			harness.receive({
 				id: call.id,
-				result: { turn: wireTurn("theirs", "inProgress") },
+				result: { turn: aCodexTurn("theirs") },
 			});
 			turn("turn/started", "theirs", "inProgress");
 			harness.receive({
@@ -128,9 +121,7 @@ function acp(kind: "acp" | "opencode"): Race {
 		),
 	);
 	const opened = beforePrompt(captured);
-	for (const { side, line } of opened)
-		if (side === "sent") adapter.sent(line);
-		else adapter.received(line);
+	follow(adapter, opened);
 	const { sessionId } = (
 		JSON.parse(captured[opened.length]!.line) as {
 			params: { sessionId: string };
@@ -188,7 +179,6 @@ const drawn = (transcript: Transcript) => [
 	),
 ];
 
-/** What is said to the person of something wrong. */
 const notices = (transcript: Transcript) =>
 	transcript.entries.filter(
 		(each) => each.kind === "notice" && each.level !== "info",
@@ -196,7 +186,7 @@ const notices = (transcript: Transcript) =>
 
 for (const [vendor, race, orders] of [
 	["Claude", claude, ["the words", "the Agent"]],
-	// One it began first takes the words in: below.
+	// A turn Codex began first takes the words in (below).
 	["Codex", codex, ["the words"]],
 	["an ACP agent", () => acp("acp"), ["the words", "the Agent"]],
 	["OpenCode", () => acp("opencode"), ["the words", "the Agent"]],
@@ -216,10 +206,9 @@ for (const [vendor, race, orders] of [
 				const [send] = drawn(transcript());
 				expect(send).toBeDefined();
 				one.ownTurnEnds();
-				// Its own turn is over, and answered nothing of DevHub's.
 				expect(ends(transcript()).flatMap((each) => each.answers)).toEqual([]);
 				expect(drawn(transcript())).toEqual([send]);
-				expect(transcript().state).toEqual({ phase: "ready", turn: "running" });
+				expect(transcript().state).toEqual({ kind: "ready", turn: "running" });
 
 				one.takesWords();
 				expect(drawn(transcript())).toEqual([send]);
@@ -228,8 +217,7 @@ for (const [vendor, race, orders] of [
 				expect(drawn(transcript())).toEqual([send]);
 				expect(transcript().sending).toEqual([]);
 				expect(transcript().dropped).toEqual([]);
-				expect(transcript().state).toEqual({ phase: "ready", turn: "none" });
-				// Nothing is left that would have the person send them again.
+				expect(transcript().state).toEqual({ kind: "ready", turn: "none" });
 				expect(notices(transcript())).toEqual([]);
 			});
 	});
@@ -249,17 +237,16 @@ describe("words Claude takes into a turn it had begun by itself", () => {
 		expect(transcript().sending).toEqual([]);
 		expect(transcript().dropped).toEqual([]);
 		expect(notices(transcript())).toEqual([]);
-		expect(transcript().state).toEqual({ phase: "ready", turn: "none" });
+		expect(transcript().state).toEqual({ kind: "ready", turn: "none" });
 	});
 });
 
 /**
- * Codex's own turn began before app-server read the call, and DevHub's
- * account of it comes after. Measured on app-server 0.156.1, with a turn begun
- * by a call just before: the words join that turn, and the call is answered
- * with its id; or, in a turn that takes none (a compaction, a review), are
- * refused, also before that turn is said to have begun. What becomes of
- * refused words is in `heldQueue.refused.test.ts`.
+ * Codex's own turn began before app-server read the call, and DevHub's account
+ * of it comes after. Measured on app-server 0.156.1, with a turn begun by a
+ * call just before: the words join that turn, and the call is answered with its
+ * id; or, in a turn that takes none (a compaction, a review), are refused, also
+ * before that turn is said to have begun.
  */
 describe("words written as Codex had begun a turn by itself", () => {
 	function written() {
@@ -271,7 +258,7 @@ describe("words written as Codex had begun a turn by itself", () => {
 		};
 		harness.receive({
 			method: "turn/started",
-			params: { threadId: MAIN, turn: wireTurn("own", "inProgress") },
+			params: { threadId: MAIN, turn: aCodexTurn("own") },
 		});
 		return { harness, id, send: params.clientUserMessageId };
 	}
@@ -281,7 +268,7 @@ describe("words written as Codex had begun a turn by itself", () => {
 			const { harness, id, send } = written();
 			harness.receive({
 				id,
-				result: { turn: wireTurn("own", "inProgress") },
+				result: { turn: aCodexTurn("own") },
 			});
 			if (handedBack)
 				harness.receive({
@@ -301,7 +288,10 @@ describe("words written as Codex had begun a turn by itself", () => {
 			expect(drawn(harness.transcript)).toEqual([send]);
 			harness.receive({
 				method: "turn/completed",
-				params: { threadId: MAIN, turn: wireTurn("own", "completed") },
+				params: {
+					threadId: MAIN,
+					turn: aCodexTurn("own", { status: "completed" }),
+				},
 			});
 			expect(ends(harness.transcript).map((each) => each.answers)).toEqual([
 				[send],
@@ -310,7 +300,7 @@ describe("words written as Codex had begun a turn by itself", () => {
 			expect(harness.transcript.sending).toEqual([]);
 			expect(harness.transcript.dropped).toEqual([]);
 			expect(harness.transcript.state).toEqual({
-				phase: "ready",
+				kind: "ready",
 				turn: "none",
 			});
 		});
@@ -324,7 +314,10 @@ describe("words written as Codex had begun a turn by itself", () => {
 		]);
 		harness.receive({
 			method: "turn/completed",
-			params: { threadId: MAIN, turn: wireTurn("own", "completed") },
+			params: {
+				threadId: MAIN,
+				turn: aCodexTurn("own", { status: "completed" }),
+			},
 		});
 		expect(ends(harness.transcript).map((each) => each.answers)).toEqual([[]]);
 	});

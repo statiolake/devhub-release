@@ -5,9 +5,8 @@ import { isAbsolutePath } from "./pathNames.js";
 
 /**
  * A container attached to a Workspace as its toolchain
- * (`docs/container-workspaces.md`). The Workspace stays its folder on its
- * machine (`location`, `locationKey` unchanged); this says where its
- * language servers, `:!` and builds run.
+ * (`docs/container-workspaces.md`). The Workspace's `location` and
+ * `locationKey` are unchanged by it.
  */
 export interface ContainerAttachment {
   readonly ref: ContainerRef;
@@ -38,9 +37,7 @@ const CONTAINER_USER =
 const CONTAINER_ID = /^[0-9a-f]{12,64}$/;
 
 /**
- * The one way a `ContainerAttachment` is made, checked: a name Docker would
- * take, label values on one line, an absolute `devcontainer.json`, a user
- * `docker exec -u` takes and a Docker id. Anything else is
+ * The one way a `ContainerAttachment` is made. Anything it does not take is
  * `INVALID_CONTAINER`.
  */
 export function containerAttachment(
@@ -100,7 +97,6 @@ export function sameContainerRef(
   }
 }
 
-/** Whether two attachments (or their absence) say the same. */
 export function sameContainerAttachment(
   left: ContainerAttachment | undefined,
   right: ContainerAttachment | undefined,

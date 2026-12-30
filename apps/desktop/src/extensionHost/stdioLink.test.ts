@@ -1,5 +1,4 @@
-/** The host's side of a link (`stdioLink.ts`), against frames made by hand. */
-
+import { aNumberedWorkspaceId } from "../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { encodeLinkFrame, LinkFrameReader } from "../ipc/frames.js";
 import { parseHostArguments } from "./args.js";
@@ -93,13 +92,18 @@ describe("StdioLink", () => {
 
 describe("the host's arguments", () => {
   it("are its roles, with a Workspace for a link host", () => {
+    const workspace = aNumberedWorkspaceId(1);
     expect(parseHostArguments(["--ui"])).toEqual({ kind: "ui" });
     expect(
-      parseHostArguments(["--toolchain", "--machine", "--workspace=w1"]),
+      parseHostArguments([
+        "--toolchain",
+        "--machine",
+        `--workspace=${workspace}`,
+      ]),
     ).toEqual({
       kind: "link",
       roles: ["machine", "toolchain"],
-      workspace: "w1",
+      workspace,
     });
     expect(parseHostArguments(["--machine"])).toMatchObject({
       kind: "refused",

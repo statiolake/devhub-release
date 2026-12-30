@@ -1,41 +1,15 @@
 /**
- * The window's one document (`docs/window-and-pages.md`): every region of
- * the window drawn in it, laid out from the window's arrangement
- * (`arrangement.tsx`, `windowRegions`).
- *
- * # Paint order
- *
- * The browsers' pages are native views of main's over the whole document
- * (`main/browser/tabViews.ts`); while anything floats (the float layer after
- * this root shows something, `floats.ts`, or the Sidebar is lifted), every
- * page is a still of itself in a layer before this root
- * (`pageHost/browserPlaces.ts`), so everything here paints over it. The
- * shell region is in the flow (not positioned): its ground is painted with
- * the root's, under the stills. Every other region is positioned and makes no
- * stacking context (`document.css`) but the Sidebar's, so what is in it — a
- * popover, a menu, a divider — sits in the document's one stacking order
- * (`tokens.css`), at the layer of what opened it, and paints over the
- * regions drawn after it: a popup is never trapped under a region that
- * happens to be laid over its own. The layers are the panes, then the status
- * bar, then the Sidebar. The regions keep one order in the document whatever
- * is on screen (a region is never moved, which would reset what it holds);
- * the order is the draw order `windowRegions` gives where two that are shown
- * overlap, and the Sidebar is over the content by its layer (`--z-sidebar`)
- * rather than by moving.
- *
- * # A region not on screen
- *
- * Kept, at the rectangle it would have (so it does not lay itself out again
- * when it comes back), and skipped: `content-visibility: hidden`, which
- * draws nothing, lays nothing out, takes no input and no focus, and keeps
- * every element and its state.
+ * The window's one document (`docs/window-and-pages.md`): every region of the
+ * window drawn in it, laid out from the window's arrangement
+ * (`arrangement.tsx`, `windowRegions`) and painted in the order `document.css`
+ * says.
  */
 
+import { PAGE_KIND } from "../../model/page";
 import { keyedPage } from "./pageAbout";
 import { isNowhere } from "./focusAt";
 import type { RegionInstanceWire } from "../../ipc/window";
-import type { WorkspaceId } from "../../model/ids";
-import { kindPage, pageKey } from "../../model/pageKinds";
+import { type WorkspaceId } from "../../model/ids";
 import {
   memo,
   useEffect,
@@ -44,10 +18,14 @@ import {
   useRef,
   useState,
 } from "react";
-import type { PlacedChild } from "../../model/windowLayout";
 import {
+  browserPageIn,
+  ownPageKey,
+  type PlacedChild,
+  regionKey,
   sidebarTrailingEdge,
-  browserTabNumber,
+  statusBarRect,
+  statusPage,
 } from "../../model/windowLayout";
 import { AppShell } from "../AppShell";
 import { PageBoundary } from "../PageBoundary";
@@ -81,7 +59,6 @@ import { DocumentCommandLine } from "./DocumentCommandLine";
 import { Region, type RegionProps } from "./Region";
 import { StatusBar } from "../statusBar/StatusBar";
 import { StatusPage } from "../statusBar/registry";
-import { regionKey, statusBarRect, statusPage } from "../../model/windowLayout";
 import { useGlanceLeft, usePaneMotion } from "./paneGlide";
 import { useLingering, useNudge } from "../motion";
 import type { OpenModal } from "../../ipc/modals";
@@ -97,7 +74,6 @@ import { floatLayer } from "./floats";
 import { createPortal } from "react-dom";
 import "./document.css";
 
-/** The Agent panes' zoom, from the appearance (`terminalZoom`). */
 function usePaneZoom(): number {
   return useModel(
     ["appearance"],
@@ -105,7 +81,6 @@ function usePaneZoom(): number {
   );
 }
 
-/** A terminal pane's cell, in the window's pixels. */
 function useTerminalCell(zoom: number): Size {
   const font = useModel(
     ["appearance"],
@@ -114,14 +89,12 @@ function useTerminalCell(zoom: number): Size {
   return useMemo(() => terminalCell(font, zoom), [font, zoom]);
 }
 
-/** Which instance each Workspace's pages are in, by the Workspace. */
 function instancesOf(
   sides: readonly RegionInstanceWire[] = [],
 ): ReadonlyMap<WorkspaceId, number> {
   return new Map(sides.map((one) => [one.workspaceId, one.instance]));
 }
 
-/** The shell region: in the flow, the whole window, its ground under the pages. */
 function ShellRegion() {
   const element = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -138,11 +111,6 @@ function ShellRegion() {
   );
 }
 
-/**
- * A Workspace's Editor, mounted once in its region and stopped as it goes: it reads the
- * Workspace's tree from the projection, newest revision only, and its
- * windows' slots (`slots.ts`).
- */
 function EditorRegion({ instance, workspaceId }: RegionInstanceWire) {
   const element = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -152,12 +120,12 @@ function EditorRegion({ instance, workspaceId }: RegionInstanceWire) {
     const stop = mountEditor(own, bridge.editor(instance), {
       instance,
       ...editorTreeOptions(bridge, workspaceId),
+      workspaceId,
       statusKey: (window) =>
-        keyedPage(pageKey(workspaceId, "editor", window), {
+        keyedPage(ownPageKey(window), {
           kind: "page",
           workspaceId,
-          of: "editor",
-          page: window,
+          pageId: window,
         }),
       pageCard: (repository, title) => (
         <StatusPageCard
@@ -242,9 +210,8 @@ function ModalLayer() {
     if (element !== null) regionShown(element);
   }, [element, newest]);
   if (!open) return null;
-  // A float of the window's: in the float layer (`floats.ts`). It covers the
-  // window, so with only leavings in it it is `inert` as they are: a press
-  // then is on what is under it.
+  // It covers the window, so with only leavings in it it is `inert` as they
+  // are: a press then is on what is under it.
   return createPortal(
     <div ref={setElement} className="modal-layer" inert={modals.length === 0}>
       {drawn.map(({ item, leaving }) => (
@@ -255,7 +222,6 @@ function ModalLayer() {
   );
 }
 
-/** The browsers' pages: where each is seen, and its still in the layer under every region. */
 function useBrowserPlaces(): BrowserPlaces | undefined {
   const [places, setPlaces] = useState<BrowserPlaces | undefined>(undefined);
   useEffect(() => {
@@ -271,15 +237,12 @@ function useBrowserPlaces(): BrowserPlaces | undefined {
         onBrowserTargetUrl: bridge.onBrowserTargetUrl,
       },
       shown: browserPageShown,
-      // The floating Sidebar is a region, never moved into the float layer
-      // (`floats.ts`): while it is lifted over the content, it floats.
       lifted: () =>
         windowLayout(documentModel().get()).state?.sidebar.overlay === true,
     });
     setBrowserPages((page) => made.page(page));
-    // A browser tab's page is laid over its pane's slot (`slots.ts`).
-    const off = watchSlots("browser", (workspaceId, tab, element) => {
-      made.slot({ workspaceId, tab }, element);
+    const off = watchSlots("browser", ({ workspaceId, page }, element) => {
+      made.slot({ workspaceId, pageId: page.id }, element);
     });
     setPlaces(made);
     return () => {
@@ -339,12 +302,20 @@ const LaidRegion = memo(function LaidRegion({
     case "page":
       return (
         <Region child={child} zoom={zoom} leaving={leaving}>
-          <StatusPage.Provider value={keyedPage(key, identity)}>
+          <StatusPage.Provider
+            value={keyedPage(key, {
+              kind: "page",
+              workspaceId: identity.workspaceId,
+              pageId: identity.page.id,
+              ...(PAGE_KIND[identity.page.content.kind].inStrip
+                ? { paneId: identity.paneId }
+                : {}),
+            })}
+          >
             <PageApp
               workspaceId={identity.workspaceId}
-              {...kindPage(identity.of, identity.page)}
+              page={identity.page}
               visible={child.visible}
-              // The Workspace's port for its pages, browser and group chat.
               instance={instance}
             />
           </StatusPage.Provider>
@@ -391,23 +362,15 @@ function withTheKeys(): Element | null {
 export function ShellDocument() {
   const layout = useWindowLayout((whole) => whole);
   const { arrangement, regions, size, state } = layout;
-  // Where the grounds of panes that were are drawn while panes move.
   const ghosts = useRef<HTMLDivElement>(null);
   const zoom = usePaneZoom();
   const browserPages = useBrowserPlaces();
 
-  // The person's bindings in the Editor's modes, for every Editor and code
-  // view of this document (`editor/page/personKeymap.ts`).
   useEffect(() => shellBridge().onEditorKeybindings(setPersonBindings), []);
-  // Every drag of paths in the document, handed to the page under the
-  // pointer (`pageDrops/router.ts`, `docs/page-drops.md`).
   useEffect(() => {
     const bridge = shellBridge();
     return listenPageDrops({ pathForFile: (file) => bridge.pathForFile(file) });
   }, []);
-  // The Editor's theme and font, worn by the document: every Monaco it
-  // draws (the Editors, a page host's code views, the command line) is drawn
-  // as the Editor is (`editor/monaco/theme.ts`).
   useEffect(
     () =>
       shellBridge().onEditorTheme((wire) => {
@@ -425,9 +388,6 @@ export function ShellDocument() {
     [],
   );
 
-  // The command line: main's history of it, and `<D-q>:` opening it in
-  // the page with the keys (`editor/page/lineLayer.ts`): one fact,
-  // whatever opened it.
   useEffect(() => followCommandHistory(shellBridge()), []);
   useEffect(
     () =>
@@ -437,10 +397,8 @@ export function ShellDocument() {
     [],
   );
 
-  // `resume_picker`: the last picker closed, of any source, as it was.
   useEffect(() => shellBridge().onResumePicker(resumePicker), []);
 
-  // `focus_status_bar`: the keys on the bar's first item that takes them.
   useEffect(
     () =>
       shellBridge().onFocusStatusBar(() => {
@@ -451,16 +409,13 @@ export function ShellDocument() {
     [],
   );
 
-  // Every browser page laid again when any region moved, came or went.
   useLayoutEffect(() => {
     browserPages?.place();
   }, [browserPages, regions, size, state]);
 
   usePaneMotion(regions, layout.input, ghosts, useTerminalCell(zoom));
-  // A glance that leaves: its page's region stays, inert, for its leaving
-  // over the page that was under it, and then goes. Any other region that
-  // goes is gone at once; so is a browser's page, whose picture is a native
-  // view that follows its slot and cannot be kept (`docs/pane-motion.md`).
+  // The page of a glance that leaves lingers; any other region that goes is
+  // gone at once, a browser's page among them (`docs/pane-motion.md`).
   const glanceLeft = useGlanceLeft(layout.input);
   const drawn = useLingering(
     regions,
@@ -470,7 +425,7 @@ export function ShellDocument() {
     ({ item, leaving }) =>
       !leaving ||
       (item.identity.kind === "page" &&
-        browserTabNumber(item.identity) === undefined),
+        browserPageIn(item.identity) === undefined),
   );
 
   const sideInstances = useMemo(
@@ -492,9 +447,6 @@ export function ShellDocument() {
     [arrangement],
   );
 
-  // Each region in the order `windowRegions` gives, which is the same
-  // whatever is on screen: no element is ever moved. A region is drawn
-  // again only when what it is given changed (`LaidRegion`).
   const region = (child: PlacedChild, leaving: boolean) => {
     const identity = child.identity;
     const key = regionKey(identity);

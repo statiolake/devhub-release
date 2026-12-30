@@ -1,14 +1,8 @@
 /**
  * A message DevHub queued for one Agent that it could not send
- * (`AgentInjection.failed`), as the toast that says it: one per Agent while
- * its readings say it (`Notices.standing`).
+ * (`AgentInjection.failed`), as its toast.
  *
- * The Agent's own failure is not said here: it is the trouble of that
- * Agent's page, its page notice (`model/agentFailureNotice.ts`,
- * `docs/page-notices.md`).
- *
- * It is said while it is the last thing the Agent's queue has to say: the
- * message stays queued and goes when the Agent is next ready, and the next
+ * It stands while it is the last thing the Agent's queue has to say: the next
  * ending (sent, cancelled) or a new message queued retires it. The message
  * itself is among the conversation's waiting ones (`QueuedMessages`), saying
  * the same.

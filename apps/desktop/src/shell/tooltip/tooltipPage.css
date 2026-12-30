@@ -1,32 +1,14 @@
 /*
- * The tooltip a Sidebar row raises, drawn over everything in the window's
- * document (`TooltipApp.tsx`). Where it goes is `tooltipRect`'s
- * (`model/windowLayout.ts`): `left` and `top` are set on the box, and it is
- * laid out unseen until it has been measured (`[data-placed]`).
- */
-
-/*
- * One box, sized by its own text: the float (`.mac-float`, at the small
- * corner; `docs/design-language.md`, "Hover and tooltip"), which gives it
- * its ground, its ink and its elevation, at the tooltip's own type and
- * padding. A float has no border.
- *
  * `width: max-content` with a maximum is what makes the measurement mean
  * anything: an element sized by its content does not depend on where it was
  * last placed, so the width is never a function of its own last result.
- * `--tooltip-max-width` is the point at which a fact stops being one line and
- * starts being a paragraph.
  *
  * The box takes the pointer: it holds the links to the pages a row's facts
- * name. It is never over the row it is about (`tooltipRect`), and it is not
- * drawn when there is nothing to say. That it stays up while the pointer is
- * in it is `tooltipState.ts`'s.
+ * name.
  */
 .tooltip-box[data-placed] {
   visibility: visible;
-  /* It fades in (after the delay its row waits) and, leaving, out
-     (`motion.tsx`, `Lingers`); one that follows another (`FOLLOWS_MS`)
-     is simply there (`data-instant`). */
+  /* One that follows another (`FOLLOWS_MS`) is simply there (`data-instant`). */
   animation: mac-fade-in var(--motion-fast) var(--ease-standard);
 }
 
@@ -42,11 +24,6 @@
   display: block;
   width: max-content;
   max-width: var(--tooltip-max-width);
-  /* A box taller than the window is capped: `TooltipApp` sets `max-height`
-     from the room `tooltipRoom` leaves, and what is past it is cut at the box's edge
-     under a fade (`[data-capped]`, below) — said, not hidden, and never a
-     scrollbar, which in a tooltip reads as broken. Ordinary content never
-     reaches the cap. */
   overflow: hidden;
   padding: var(--space-1) var(--space-2);
   font-size: var(--text-caption);
@@ -54,15 +31,11 @@
   overflow-wrap: break-word;
 }
 
-/* A float of the window's: its tier is in the float layer
-   (`window/floats.ts`), and nowhere else. */
 :where(#floats) .tooltip-box {
   z-index: var(--z-tooltip);
 }
 
-/* Cut short at its room: the last lines fade out at the box's
-   edge, so the cut reads as one rather than as a line that ends early. Set
-   by `TooltipApp.tsx` when the content is taller than the box. */
+/* So the cut reads as one rather than as a line that ends early. */
 .tooltip-box[data-capped] {
   mask-image: linear-gradient(
     to bottom,
@@ -72,12 +45,8 @@
 }
 
 /*
- * One fact per line, behind the mark the row would have drawn for it.
- *
- * A line that has a mark draws it in a column ahead of its text; a line that
- * has none — the name, the path — starts at the box's edge. The heading is
- * left-aligned with the box, and the marked facts under it line up among
- * themselves the way the rows they came from line up down the Sidebar.
+ * A line that has no mark — the name, the path — starts at the box's edge: a
+ * heading indented past an empty column reads as a gap nobody meant.
  *
  * The marks are the Sidebar's own drawings (`icons.tsx`), by name.
  */
@@ -87,7 +56,6 @@
   gap: var(--space-1);
 }
 
-/* The mark, ahead of the fact it belongs to. */
 .tooltip-line-mark {
   display: flex;
   width: var(--icon-size-small);
@@ -95,26 +63,20 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  /* The same optical drop a row's leading mark takes, so a mark beside 11px
-     text sits on the text and not above it. */
+  /*
+   * The same optical drop a row's leading mark takes, so a mark beside 11px
+   * text sits on the text and not above it.
+   */
   transform: translateY(2px);
   color: var(--state-ink, var(--tertiary));
 }
 
 /*
- * A mark in the colour of the thing it stands for.
- *
- * The Sidebar's own column is grey at rest, and that is a rule about a
- * *column*: a dozen rows of lit marks running down the window would be a dozen
- * things asking to be looked at, so the row lights its marks only under the
- * pointer. A tooltip is not a column. It is one box, up because somebody
- * asked, with at most a handful of facts in it — and here the colour is doing
- * the work it was always meant to do, which is to say what kind of fact each
- * line is before the words are read.
- *
- * So a mark of a state wears the ink it wears on the row when it is lit
- * (`stateInks.css`), and the facts that are places rather than states — the
- * repository, the branch, the worktree, the machine — wear the accent.
+ * The Sidebar's marks are grey at rest because a column of a dozen lit ones
+ * would be a dozen things asking to be looked at. A tooltip is one box, up
+ * because somebody asked, so here the colour says what kind of fact each line
+ * is before the words are read: a mark of a state wears its ink
+ * (`stateInks.css`), and the facts that are places wear the accent.
  */
 .tooltip-line-mark[data-mark="repository"],
 .tooltip-line-mark[data-mark="branch"],
@@ -138,17 +100,18 @@
   min-width: 0;
 }
 
-/* A path's last character, its copy button and whatever closes the words
-   right after it, held on one line so the button never starts a line alone.
-   See `withCopy` in `TooltipApp.tsx`. */
+/*
+ * Held on one line with the path's last character (`withCopy`,
+ * `TooltipApp.tsx`).
+ */
 .tooltip-copy-join {
   white-space: nowrap;
 }
 
-/* A place you can go is underlined, at rest: in a box that is mostly plain
-   facts, the underline is the one thing that says which lines are links
-   before the pointer finds out. Hover only brightens the ink. `color:
-   inherit` so the line keeps the ink its `style` gave it. */
+/*
+ * Underlined at rest: in a box that is mostly plain facts, the underline is the
+ * one thing that says which lines are links before the pointer finds out.
+ */
 .tooltip-line-link,
 .tooltip-meter-act {
   text-decoration: underline;
@@ -165,30 +128,27 @@
   text-decoration-color: currentColor;
 }
 
-/* What the thing is called. The one line in the box set as a name — everything
-   under it qualifies it, which is the same relation the row draws between its
-   label and everything trailing it. */
 .tooltip-line.is-name .tooltip-line-text {
   font-size: var(--text-small);
   font-weight: var(--weight-semibold);
 }
 
-/* Where a Workspace is, beside its name in the heading: SSH, a dev
-   container; what a worktree was cut from, beside its path. Subdued and in
-   the body's weight, so the name stays the name. It wraps like the words it
-   follows — a qualifier held on one line is one that runs out of the box. */
+/*
+ * It wraps like the words it follows: a qualifier held on one line runs out of
+ * the box.
+ */
 .tooltip-line-qualifier {
   color: var(--secondary);
   font-size: var(--text-caption);
   font-weight: var(--weight-regular);
 }
 
-/* The copy button in a path's words (`mac-icon-button`), set like a
-   character of the text: its glyph a small gap after the path, centred on
-   the x-height rather than sat on the baseline. The button is larger than
-   its glyph by `--space-1` a side, and gives that back above and below, so
-   it never makes a line taller than the text alone would. Its ink is the
-   dimmest, and a check for a moment once the copy landed. */
+/*
+ * Its glyph a small gap after the path, centred on the x-height rather than sat
+ * on the baseline. The button is larger than its glyph by `--space-1` a side,
+ * and gives that back above and below, so it never makes a line taller than the
+ * text alone would.
+ */
 .tooltip-copy {
   margin: calc(-1 * var(--space-1)) 0;
   color: var(--tertiary);
@@ -207,28 +167,25 @@
   color: var(--secondary);
 }
 
-/* Why something is not doing what it says it is. The box's own ink rather
-   than either dim one, because it is the one line here that is not simply
-   context. */
+/*
+ * The box's own ink rather than either dim one, because it is the one line here
+ * that is not simply context.
+ */
 .tooltip-line.is-note .tooltip-line-text {
   color: var(--primary);
 }
 
-/* A failure, in the ink every failure in this window uses — mark and words
-   together, because the mark is the half that is seen first. */
 .tooltip-line.is-danger,
 .tooltip-line.is-danger .tooltip-line-mark {
   color: var(--severity-error);
 }
 
-/* A state's mark is the row's (`StatusPicture`), in the column's size. */
 .tooltip-line-mark .mac-status-mark {
   width: var(--icon-size-small);
   height: var(--icon-size-small);
   margin: 0;
 }
 
-/* A fact that wants something of the person, and one that is no verdict. */
 .tooltip-line[data-tone="waiting"] .tooltip-line-mark {
   color: var(--status-waiting);
 }
@@ -238,14 +195,8 @@
 }
 
 /*
- * A measure of use, as a labelled bar (`MeterLine` in `TooltipApp.tsx`): what
- * is measured and how much on one line, a slim bar, and when it resets.
- *
  * A fixed width, so the bars of one box line up and share one scale by eye
- * whatever their labels say. The bar and the number are the box's own ink until the
- * measure is near its end, then the usage ink (`usageLimits.css`, `--usage-ink`,
- * from the rule every usage meter keeps in `usageLevel.ts`) — and a
- * reading that is history has both in the ink of what is unavailable.
+ * whatever their labels say.
  */
 .tooltip-meter {
   width: calc(var(--space-8) * 6);
@@ -278,7 +229,6 @@
   font-size: var(--text-caption);
 }
 
-/* DevHub's own tracking is an estimate: the fill is hatched, in its level's ink. */
 .tooltip-meter[data-estimate] .mac-progress-bar[data-usage] {
   --estimate-ink: var(--usage-ink, var(--secondary));
   background: repeating-linear-gradient(
@@ -303,8 +253,6 @@
   font-weight: var(--weight-regular);
 }
 
-/* The API part's button about its key: in the words under the bar,
-   set as the box's links are. */
 .tooltip-meter-act {
   padding: 0;
   border: 0;

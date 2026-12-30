@@ -15,13 +15,11 @@ import { expect, it } from "vitest";
 
 const REPOSITORY = fileURLToPath(new URL("../../../../", import.meta.url));
 
-/** Where what Node runs as it is written is kept. */
 const RUN_BY_NODE = ["scripts", "apps/desktop/scripts", "apps/desktop/test"];
 
-/** A relative import of a TypeScript file, by its written name. */
 const TYPESCRIPT = /(?:\bfrom|\bimport|\bimport\()\s*"(\.[^"]+\.tsx?)"/gu;
 
-/** Each of the arguments loaded, one after another, and a line for one that cannot be. */
+/** A line for each argument that cannot be loaded. */
 const LOAD = `
 for (const path of process.argv.slice(1))
   try { await import(path); }

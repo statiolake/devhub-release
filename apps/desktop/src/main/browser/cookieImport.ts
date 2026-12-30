@@ -1,40 +1,11 @@
 /**
- * Importing cookies and saved passwords from the person's Chrome or Edge
- * into DevHub (`docs/browser.md`, "Importing cookies and passwords from
- * Chrome or Edge"; `docs/secrets.md`, "Importing from Chrome or Edge"):
- * the one command `import_from_browser` (`model/commands.ts`), the
- * person's only: the `devhub` CLI refuses it, and nothing runs it on its
- * own.
+ * Importing cookies and saved passwords from the person's Chrome or Edge into
+ * DevHub (`docs/browser.md`, "Importing cookies and passwords from Chrome or
+ * Edge"; `docs/secrets.md`, "Importing from Chrome or Edge").
  *
- * 1. The person picks a profile of Chrome or Edge, told there what the
- *    operating system will ask for its key.
- * 2. Its cookie store and its password stores (`Login Data`, `Login Data
- *    For Account`) are read from copies deleted at once
- *    (`chromiumStore.ts`); the values stay encrypted.
- * 3. The saved passwords DevHub has a login of are compared with DevHub's,
- *    here in main (`secrets/loginImport.ts`): one that is the same is not
- *    offered, and one that differs is offered as what it is, a replacement.
- *    While DevHub's logins cannot be read, no password is offered, and the
- *    sheet and the notice say why.
- * 4. The person picks, on one sheet of one row per site with a box for
- *    each kind (`model/cookieSites.ts`), which sites' cookies and which
- *    sites' passwords to bring in, and which passwords of DevHub's to
- *    replace: banking, mail and sign-in sites start with neither, and nothing
- *    starts replaced. The site names, the counts and the users of the logins
- *    to replace reach the window, and nothing of a value.
- * 5. The chosen values are decrypted here. Each cookie
- *    is set in the kept profile (`persist:devhub-browser`); each password
- *    becomes a DevHub login entry in `devhub://web`
- *    (`secrets/loginImport.ts`) — the decrypted value goes nowhere else. A
- *    kind chosen for no site is not touched.
- * 6. What came in, what was replaced, what did not come in and why, is said
- *    in one notice, each kind
- *    apart, with what Agents may do with it, and the `[credentials]
- *    sources` line to add when `devhub://web` is not listed.
- *
- * The key is fetched where a value is first decrypted (`cookieKeys.ts`; on
- * macOS, macOS asks the person first): to compare, else once the person has
- * chosen.
+ * A decrypted value goes to the kept profile or to DevHub's store, and nowhere
+ * else: only the site names, the counts and the users of the logins to replace
+ * reach the window.
  */
 
 import { SECURITY } from "../secrets/secretStore.js";
@@ -67,11 +38,14 @@ import {
 	type ImportedLogin,
 	importHint,
 	type LoginImportTally,
-	type LoginName,
 	type LoginPlan,
 	type LoginStanding,
 } from "../secrets/loginImport.js";
-import { parseLoginOrigin, unlistedSourceWords } from "../secrets/logins.js";
+import {
+	type LoginName,
+	parseLoginOrigin,
+	unlistedSourceWords,
+} from "../secrets/logins.js";
 import { SecretValue } from "../secrets/secretValue.js";
 import {
 	type ChromiumProfile,
@@ -93,20 +67,18 @@ import { because, type Wording } from "../../model/notice.js";
 import { devhubSource } from "../../model/secretRef.js";
 import type { ModalShows } from "../../ipc/modals.js";
 
-/** What became of passwords that were not kept, after what they are. */
 const NOT_KEPT = "DevHub のログイン情報に保存できませんでした。";
 
 const QUIT_THE_BROWSER = "ブラウザを終了してから、もう一度実行してください。";
 
-/** What the site sheet shows. */
 export type ImportSheet = Omit<ModalShows<"cookie-import">, "importId">;
 
 export interface CookieImportPorts {
 	readonly platform: ImportPlatform;
 	profiles(): Promise<ProfilesFound>;
 	/**
-	 * The profile chosen, or undefined when the person cancelled. `keyNote`:
-	 * what the operating system will ask before a value is read.
+	 * Undefined when the person cancelled, as `chooseSites` is. `keyNote`: what
+	 * the operating system will ask before a value is read.
 	 */
 	chooseProfile(
 		profiles: readonly ChromiumProfile[],
@@ -114,36 +86,31 @@ export interface CookieImportPorts {
 	): Promise<ChromiumProfile | undefined>;
 	readStore(file: string): Promise<CookieStore>;
 	readLogins(file: string): Promise<readonly StoredLogin[]>;
-	/** What DevHub has in `namespace` of each saved password (`planLoginImport`). */
 	planLogins<T extends LoginName>(
 		namespace: string,
 		logins: readonly T[],
 		passwordOf: (login: T) => Promise<SecretValue | undefined>,
 	): Promise<LoginPlan<T>>;
-	/** What was chosen, or undefined when the person cancelled. */
 	chooseSites(sheet: ImportSheet): Promise<ImportChoice | undefined>;
 	keys(profile: ChromiumProfile): Promise<ObtainedKeys>;
 	setCookie(details: Electron.CookiesSetDetails): Promise<void>;
 	flush(): Promise<void>;
-	/** The passwords as DevHub login entries of `namespace` (`saveImportedLogins`). */
 	saveLogins(
 		namespace: string,
 		logins: readonly ImportedLogin[],
 		hint: string,
 	): Promise<LoginImportTally>;
-	/** `[credentials] sources`, as the settings have them now. */
 	credentialSources(): readonly string[];
 	nowSeconds(): number;
 	/** Tell the person; never a value or a key, in `technical` either. */
 	say(notice: Wording): void;
 }
 
-/** Whose words a store's profile is called by: `Google Chrome（仕事）`. */
+/** `Google Chrome（仕事）`. */
 export function sourceLabel(profile: ChromiumProfile): string {
 	return `${profile.browser.label}（${profile.name}）`;
 }
 
-/** What the person is asked before the key is read, said as they choose of `profiles`. */
 export function keyNote(
 	profiles: readonly ChromiumProfile[],
 	platform: ImportPlatform,
@@ -158,16 +125,15 @@ export function keyNote(
 		: `このあと、鍵リング（GNOME Keyring や KWallet）が${keys}を読む許可やロックの解除を尋ねることがあります。`;
 }
 
-/** A saved password that can become a login entry, still encrypted. */
+/** Still encrypted. */
 interface Candidate extends LoginName {
 	readonly site: string;
 	readonly encrypted: Uint8Array;
 }
 
-/** One the person chose, new or in place of DevHub's. */
 type ChosenLogin = Candidate & Pick<ImportedLogin, "standing">;
 
-/** Saved passwords left out before the sheet, counted by why. */
+/** Before the sheet, counted by why. */
 interface LoginsLeftOut {
 	/** For an app (`android://`) or a federated sign-in: no web origin to fill on. */
 	readonly notWeb: number;
@@ -178,9 +144,8 @@ interface LoginsLeftOut {
 }
 
 /**
- * The saved passwords that can become entries, each origin and user id
- * once (the profile's store first, then the account's), and what was left
- * out.
+ * Each origin and user id is one candidate: the profile's store's first, then
+ * the account's.
  */
 export function loginCandidates(stores: readonly (readonly StoredLogin[])[]): {
 	readonly candidates: readonly Candidate[];
@@ -222,7 +187,6 @@ export function loginCandidates(stores: readonly (readonly StoredLogin[])[]): {
 	return { candidates, leftOut: { notWeb, noUser, noPassword } };
 }
 
-/** The browsers it reads, as the person knows them. */
 const BROWSERS_READ = CHROMIUM_BROWSERS.map((one) => one.label);
 
 export async function importFromBrowser(
@@ -231,7 +195,7 @@ export async function importFromBrowser(
 	let profile: ChromiumProfile | undefined;
 	// What was to come in, for what a failure says: both until the person has chosen.
 	let what = kindsWords(true, true);
-	// What was being done, for what a failure says to do.
+	// For what a failure says to do.
 	let doing = `${BROWSERS_READ.join(" と ")} のプロファイルを探せませんでした。`;
 	try {
 		const { profiles, unread: unlisted } = await ports.profiles();
@@ -373,17 +337,13 @@ export async function importFromBrowser(
 			),
 		);
 	} catch (error) {
-		const from = profile === undefined ? "" : `${sourceLabel(profile)} の `;
+		const from = profile === undefined ? "" : `${sourceLabel(profile)}: `;
 		ports.say(
 			because(`${from}${what}を取り込めませんでした。`, whyNot(error, doing)),
 		);
 	}
 }
 
-/**
- * Why something did not come in: a refusal's own words, else what was being
- * done, with the program's words apart.
- */
 function whyNot(error: unknown, doing: string): Reason {
 	return error instanceof Refusal
 		? bothRead(error.shown)
@@ -393,7 +353,7 @@ function whyNot(error: unknown, doing: string): Reason {
 			};
 }
 
-/** The kinds an import brings in, in words: `Cookie とパスワード`. */
+/** `Cookie とパスワード`. */
 function kindsWords(cookies: boolean, passwords: boolean): string {
 	return [
 		cookies ? `${IMPORT_KIND_LABELS.cookies} ` : undefined,
@@ -403,28 +363,23 @@ function kindsWords(cookies: boolean, passwords: boolean): string {
 		.join("と");
 }
 
-/** How an import's cookies went, counted. */
 export interface ImportTally {
 	readonly imported: number;
-	/** The sites of the cookies set. */
 	readonly sites: ReadonlySet<string>;
 	readonly expired: number;
 	readonly partitioned: number;
 	readonly undecrypted: Readonly<Record<DecryptFailure, number>>;
-	/** Cookies the profile refused, with the first refusal's words. */
+	/** By the profile; `refusal` is the first one's words. */
 	readonly refused: number;
 	readonly refusal?: string;
 }
 
-/** How an import's saved passwords went, counted. */
 export interface PasswordTally extends LoginImportTally {
-	/** The sites of the passwords saved. */
 	readonly sites: ReadonlySet<string>;
 	readonly undecrypted: Readonly<Record<DecryptFailure, number>>;
 	readonly leftOut: LoginsLeftOut;
 	/** The ones that differ from DevHub's, which the person did not have replaced. */
 	readonly kept: readonly LoginName[];
-	/** How many DevHub had already, the same. */
 	readonly same: number;
 }
 
@@ -540,13 +495,13 @@ async function setChosen(
 /** Chromium's 1601 epoch, in seconds before Unix's. */
 const WINDOWS_EPOCH_OFFSET = 11_644_473_600n;
 
-/** When a cookie expires, in Unix seconds; undefined for a session cookie. */
+/** In Unix seconds; undefined for a session cookie. */
 export function expirationSeconds(cookie: StoredCookie): number | undefined {
 	if (!cookie.persistent || cookie.expiresUtc === 0n) return undefined;
 	return Number(cookie.expiresUtc / 1_000_000n - WINDOWS_EPOCH_OFFSET);
 }
 
-/** SameSite as Chromium's store numbers it; any other number names none. */
+/** As Chromium's store numbers it; any other number names none. */
 const STORED_SAME_SITE: readonly (SameSite | undefined)[] = [
 	"None",
 	"Lax",
@@ -554,9 +509,8 @@ const STORED_SAME_SITE: readonly (SameSite | undefined)[] = [
 ];
 
 /**
- * What `cookies.set` takes for a stored cookie. A domain cookie
- * (`.example.com`) keeps its domain; a host-only one is set by its URL
- * alone, so it stays host-only (and a `__Host-` cookie stays valid).
+ * A domain cookie (`.example.com`) keeps its domain; a host-only one is set by
+ * its URL alone, so it stays host-only (and a `__Host-` cookie stays valid).
  */
 export function setDetails(
 	cookie: StoredCookie,
@@ -579,7 +533,7 @@ export function setDetails(
 	};
 }
 
-/** The logins by name, for a sentence: `alice（console.example.test）`. */
+/** `alice（console.example.test）`. */
 const named = (logins: readonly LoginName[]) =>
 	logins.map(({ origin, user }) => `${user}（${siteHost(origin)}）`).join("、");
 
@@ -591,7 +545,6 @@ const failedOf = (undecrypted: Readonly<Record<DecryptFailure, number>>) =>
 	undecrypted["wrong-key"] +
 	undecrypted["unknown-format"];
 
-/** "N 件は復号できませんでした", with the unknown formats and the keyring's reason. */
 function undecryptedWords(
 	what: string,
 	undecrypted: Readonly<Record<DecryptFailure, number>>,
@@ -607,10 +560,9 @@ function undecryptedWords(
 }
 
 /**
- * The one notice an import ends with: never a value. Each kind is said
- * apart, and only a kind the person chose for some site (`undefined` is a
- * kind chosen for none); and the passwords that were there and could not be
- * brought in (`notSaved`).
+ * Never a value. Each kind is said apart, and only a kind chosen for some site
+ * (`undefined`: for none). `notSaved`: the passwords that were there and could
+ * not be brought in.
  */
 export function resultNotice(
 	source: string,

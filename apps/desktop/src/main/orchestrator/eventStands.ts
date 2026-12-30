@@ -1,7 +1,6 @@
 /**
  * Whether an event that waited still needs the leader, by live state, just
- * before it goes: an agent handed over and released by DevHub meanwhile
- * needs nothing any more, nor does a row of the ledger that stands no more.
+ * before it goes.
  */
 
 import { type Condition } from "../../model/condition.js";
@@ -39,14 +38,11 @@ export function eventStands(
 		// Handed over, and still so (it waited while off).
 		case "person.manage_agent":
 			return agent(event.agent.id)?.managed !== false;
-		// DevHub's own turns about a task: only while what they say still
-		// stands, and while the task is quiescent but for this very turn
-		// (`judge`: nobody else at work on it, no talk with its member, the
-		// mode on, no escalation open) — level, read off the store now,
-		// whatever queue they waited in (a fork's slot, a failed fork's
-		// hold). A notice turn is all of its notices: one of them gone, or
-		// its condition not read now (`notReadKinds`), and its text would
-		// ask what nobody read; the next pass gives what still stands.
+		// DevHub's own turns about a task: only while what they say still stands, and
+		// the task is quiescent but for this very turn (`judge`). A notice turn is
+		// all of its notices: one of them gone, or its condition not read now
+		// (`notReadKinds`), and its text would ask what nobody read; the next pass
+		// gives what still stands.
 		case "task.notice": {
 			// Words for the leader standing for no row of the ledger
 			// (`tellLeader`, a 困りごと to review): no state to go stale,

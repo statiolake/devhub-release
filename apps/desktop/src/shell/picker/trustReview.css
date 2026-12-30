@@ -1,10 +1,8 @@
-/* What a Workspace runs, read before it may (`TrustReview.tsx`). */
-
 /*
- * Everything waiting for trust (`TrustReview`): the dialog's content. It is as
- * tall as it is, and a dialog too tall for the window scrolls whole, so the
- * answers stand after all they are about and nothing is out of sight beside
- * them. A row's focus ring is drawn inside it, against its edge.
+ * The trust sheet's rows (`TrustReview.tsx`), and the import's
+ * (`CookieImport.tsx`). The trust sheet's list is as tall as it is: the dialog
+ * scrolls whole, so its answers stand after all they are about. A row's focus
+ * ring is drawn inside it, against its edge.
  */
 .trust-review-list {
   display: flex;
@@ -22,10 +20,7 @@
   color: var(--primary);
 }
 
-.trust-review-row:hover {
-  background: var(--wash);
-}
-
+.trust-review-row:hover,
 .trust-review-row:focus-visible {
   background: var(--wash);
 }

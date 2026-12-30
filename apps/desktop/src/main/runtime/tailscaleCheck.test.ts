@@ -1,11 +1,8 @@
 /**
- * Reading Tailscale SSH's check prompt out of what ssh printed.
- *
- * The samples are the words as ssh prints them for a host whose rule says
- * `check`: the control plane's `SSHAction.Message`, sent as an auth banner
- * (`tailssh.go`, `clientAuth`) — and, for the first case, as OpenSSH 9.6
- * printed it against a server holding authentication that way, known-hosts
- * note and all.
+ * The samples are the words as ssh prints them: the control plane's
+ * `SSHAction.Message`, sent as an auth banner (`tailssh.go`, `clientAuth`),
+ * and, for the first case, as OpenSSH 9.6 printed it against a server holding
+ * authentication that way, known-hosts note and all.
  */
 
 import { describe, expect, it } from "vitest";
@@ -182,7 +179,7 @@ describe("reading a Tailscale check out of ssh's stderr", () => {
 	});
 
 	it("reads headscale's message, done-line and all, sent before anyone approved", () => {
-		// `hscontrol/noise.go`: the three lines are one message, up front.
+		// Headscale's, one message (`hscontrol/noise.go`).
 		expect(
 			readTailscaleCheck(
 				"# Headscale SSH requires an additional check.\n# To authenticate, visit: https://headscale.example.org/register/abc\n# Authentication checked with Headscale SSH.\n",
@@ -196,7 +193,6 @@ describe("reading a Tailscale check out of ssh's stderr", () => {
 				"# This node requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/xyz\n",
 			)?.url,
 		).toBe("https://login.tailscale.com/a/xyz");
-		// Beside the control server's own link, any asking at all will do.
 		expect(
 			readTailscaleCheck("# Please sign in: https://login.tailscale.com/a/q1\n")
 				?.url,
@@ -222,25 +218,22 @@ describe("reading a Tailscale check out of ssh's stderr", () => {
 	});
 
 	it("does not take a link dressed up as another host, or a host that only calls itself headscale", () => {
-		// The user-name trick: the host is evil.example.
+		// The host is evil.example.
 		expect(
 			readTailscaleCheck(
 				"# To authenticate, visit: https://login.tailscale.com@evil.example/a/x\n",
 			),
 		).toBeUndefined();
-		// Named Tailscale and asking: still a check, with no link to offer.
 		expect(
 			readTailscaleCheck(
 				"# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://user:pw@login.tailscale.com/a/x\n",
 			)?.url,
 		).toBeUndefined();
-		// A host name is anyone's to pick: not evidence of a control server.
 		expect(
 			readTailscaleCheck(
 				"# Please sign in: https://headscale.evil.example/register/x\n",
 			),
 		).toBeUndefined();
-		// Nor is any other host, asked "visit" beside.
 		expect(
 			readTailscaleCheck("# Please visit https://example.com/a/x to sign in\n"),
 		).toBeUndefined();
@@ -249,11 +242,9 @@ describe("reading a Tailscale check out of ssh's stderr", () => {
 	it("draws the line at hosts that only look like Tailscale's", () => {
 		const read = (link: string) =>
 			readTailscaleCheck(`# Please sign in: ${link}\n`)?.url;
-		// Upper case is the same host.
 		expect(read("HTTPS://LOGIN.TAILSCALE.COM/a/up")).toBe(
 			"https://login.tailscale.com/a/up",
 		);
-		// A port on Tailscale's own host is still its host.
 		expect(read("https://login.tailscale.com:8443/a/p")).toBe(
 			"https://login.tailscale.com:8443/a/p",
 		);
@@ -310,8 +301,7 @@ describe("reading a Tailscale check out of ssh's stderr", () => {
 	});
 
 	it("is not fooled by a host's own banner, or by a tailscale that is logged out", () => {
-		// An sshd `Banner` that names Tailscale and forbids logins, in `#`
-		// lines and out of them.
+		// An sshd `Banner` that names Tailscale and forbids logins.
 		expect(
 			readTailscaleCheck(
 				"# Managed via Tailscale. Unauthorized login prohibited,\n# visit https://corp.example/policy for the rules.\n",
@@ -322,8 +312,8 @@ describe("reading a Tailscale check out of ssh's stderr", () => {
 				"Managed via Tailscale. Unauthorized login prohibited, visit https://corp.example/policy\n",
 			),
 		).toBeUndefined();
-		// `ProxyCommand tailscale nc %h %p` with tailscaled logged out: its
-		// own stderr, which is not a banner a server sent.
+		// `ProxyCommand tailscale nc %h %p` with tailscaled logged out: its own
+		// stderr.
 		expect(
 			readTailscaleCheck(
 				"Logged out.\nLog in at: https://login.tailscale.com/a/abcdef\nkex_exchange_identification: Connection closed by remote host\n",
@@ -335,7 +325,6 @@ describe("reading a Tailscale check out of ssh's stderr", () => {
 		const said =
 			"# Tailscale: sign in again to continue (see the admin console)";
 		expect(readTailscaleCheck(`${said}\n`)).toEqual({ said });
-		// Only https is a URL DevHub will hand the browser.
 		expect(
 			readTailscaleCheck(
 				"# Tailscale SSH requires an additional check.\n# To authenticate, visit: http://login.tailscale.com/a/plain\n",
@@ -358,8 +347,7 @@ describe("a waiting connection's stderr, as it comes", () => {
 		expect(banners.check?.url).toBe(
 			"https://headscale.example.org/register/abc",
 		);
-		// The done-line, in a piece of its own: not a new check, and not part
-		// of what the check asked.
+		// The done-line, in a piece of its own.
 		expect(
 			banners.heard("# Authentication checked with Headscale SSH.\n"),
 		).toBeUndefined();
@@ -431,7 +419,7 @@ describe("a waiting connection's stderr, as it comes", () => {
 		banners.heard("Connection to devbox port 22: Broken pipe\n");
 		expect(banners.text.length).toBeLessThanOrEqual(16 * 1024);
 		expect(banners.text).toMatch(/Broken pipe\n$/u);
-		// The check heard stays heard, though its banner scrolled out.
+		// Its banner scrolled out.
 		expect(banners.check?.url).toBe(
 			"https://login.tailscale.com/a/1a2b3c4d5e6f",
 		);
@@ -442,7 +430,6 @@ describe("a hold that exited", () => {
 	it("is let through, unless the person cancelled in the same moment", () => {
 		expect(holdExit(0, false, false)).toBe("through");
 		expect(holdExit(0, true, false)).toBe("cancelled");
-		// Let go of by the machine: not the person's Cancel.
 		expect(holdExit(0, true, true)).toBe("through");
 		expect(holdExit(255, true, false)).toBe("ended");
 	});
@@ -502,7 +489,7 @@ describe("why a held sign-in ended", () => {
 			kind: "refused",
 			reason: "On-call only. Connection closed by 100.64.0.7 port 22",
 		});
-		// Closed without a word (`errUnexpected`): the server's choice too.
+		// Closed without a word (`errUnexpected`).
 		expect(
 			heldConnectionEnd(
 				HOLD,
@@ -530,9 +517,7 @@ describe("why a held sign-in ended", () => {
 		expect(after.kind === "refused" ? after.reason : "").toMatch(
 			/checks every connection.*within the 45 s/u,
 		);
-		// On the hold, with no read timeout, it can only be the network.
 		expect(heldConnectionEnd(HOLD, timedOut, check).kind).toBe("lost");
-		// And the network going is the network going, after the hold too.
 		for (const lost of [
 			"Connection to devbox port 22: Broken pipe",
 			"Connection reset by 100.64.0.7 port 22",
@@ -563,9 +548,7 @@ describe("why a held sign-in ended", () => {
 		const first = readTailscaleCheck(PRINTED);
 		const withReject = readTailscaleCheck(`${PRINTED}# On-call only.\n`);
 		expect(newCheck(undefined, first)).toEqual(first);
-		// The same link with a rule's message after it: not a new check.
 		expect(newCheck(first, withReject)).toBeUndefined();
-		// A new link is.
 		const again = readTailscaleCheck(
 			`${PRINTED}# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/next\n`,
 		);
@@ -578,7 +561,6 @@ describe("why a held sign-in ended", () => {
 		const first = readTailscaleCheck(PRINTED);
 		const reject = `${PRINTED}# Tailscale SSH: this host requires you to log in via https://corp.example/help\n`;
 		expect(newCheck(first, readTailscaleCheck(reject))).toBeUndefined();
-		// And its words are the reason, not the check's.
 		expect(
 			heldConnectionEnd(
 				HOLD,
@@ -590,7 +572,6 @@ describe("why a held sign-in ended", () => {
 			reason:
 				"Tailscale SSH: this host requires you to log in via https://corp.example/… Connection closed by 100.64.0.7 port 22",
 		});
-		// A check sent again on the same self-hosted server is one.
 		const headscale = readTailscaleCheck(
 			"# Headscale SSH requires an additional check.\n# To authenticate, visit: https://hs.example.org/register/1\n",
 		);
@@ -675,7 +656,6 @@ describe("work raced with a machine's sign-in", () => {
 		let standing: TailscaleSignIn | undefined = undefined;
 		const work = new Promise<string>(() => {});
 		const race = untilSignInStands(machineOfHost("box"), () => standing, work);
-		// Another machine moving is not this one's.
 		tailscaleSignInChanged(machineOfHost("other"));
 		standing = WAITING;
 		tailscaleSignInChanged(machineOfHost("box"));

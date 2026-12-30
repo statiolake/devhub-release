@@ -1,8 +1,6 @@
 /**
- * Putting a value in a page's field, for every road that fills one: a verb's
- * `type`, `fill-form` and `select-option`, and a script's `locator.fill`,
- * `check` and `selectOption`.
- * What the field cannot take is refused, never passed over.
+ * Putting a value in a page's field, for every road that fills one, a verb's or
+ * a script's. What the field cannot take is refused, never passed over.
  */
 
 import { later } from "../../model/later.js";
@@ -47,12 +45,11 @@ export interface WantedOption {
 	readonly index?: number;
 }
 
-/** What `CHOOSE_OPTIONS` answers: the values chosen, or why it could not. */
 export type ChosenOptions =
 	| { readonly values: readonly string[] }
 	| { readonly refused: string };
 
-/** Run on a `<select>`: chooses `wanted` (`WantedOption`s) and no other. */
+/** Run on a `<select>`: chooses `wanted` and no other. */
 export const CHOOSE_OPTIONS = `function(wanted){
 	if (!(this instanceof HTMLSelectElement)) return { refused: 'select (Playwright で選べるコンボボックス) ではない' };
 	const options = [...this.options];
@@ -80,7 +77,7 @@ export const CHECKED = `(el) => {
 	return said === null ? null : said === 'true';
 }`;
 
-/** What the field held is replaced by `value`, as Playwright's `fill` does. */
+/** In place of what the field held, as Playwright's `fill`. */
 export async function fillElement(
 	client: MuxClient,
 	node: number,
@@ -95,7 +92,6 @@ export async function fillElement(
 	else await client.send("Input.insertText", { text: value });
 }
 
-/** Choose `wanted` in a `<select>`; answers the values chosen. */
 export async function chooseOptions(
 	client: MuxClient,
 	node: number,

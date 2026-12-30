@@ -1,8 +1,3 @@
-/**
- * A user message as DevHub writes it to a Claude Code CLI, and whom it wrote
- * one for, read back from its uuid.
- */
-
 import type { JsonObject } from "../../../../model/jsonValue.js";
 import { randomUUID } from "node:crypto";
 import { ORIGIN_KEY } from "./decode.js";
@@ -42,12 +37,10 @@ const ORIGIN_CODES: Readonly<Record<SentOrigin, string>> = {
 	loop: "10",
 };
 
-/** A uuid for a user message DevHub writes for `origin` (`ORIGIN_UUID_TAG`). */
 function originUuid(origin: SentOrigin): string {
 	return `${ORIGIN_UUID_TAG}${ORIGIN_CODES[origin]}${randomUUID().slice(8)}`;
 }
 
-/** Whom DevHub wrote the message with `uuid` for, when DevHub gave it (`originUuid`). */
 export function uuidOrigin(uuid: string | undefined): SentOrigin | undefined {
 	if (uuid === undefined || !uuid.startsWith(ORIGIN_UUID_TAG)) return undefined;
 	const code = uuid.slice(ORIGIN_UUID_TAG.length, ORIGIN_UUID_TAG.length + 2);
@@ -56,7 +49,7 @@ export function uuidOrigin(uuid: string | undefined): SentOrigin | undefined {
 	);
 }
 
-/** A user message of the main conversation's with `content` (a text, or blocks), as the CLI reads and writes it. */
+/** `content`: a text, or blocks. */
 export function userMessage(content: unknown) {
 	return {
 		type: "user",
@@ -66,10 +59,8 @@ export function userMessage(content: unknown) {
 }
 
 /**
- * A user message for stdin. One written while a turn runs is queued for that
- * turn's next step (`priority: "next"`, which the CLI also assumes when none
- * is given): the running turn takes it in between tool calls instead of it
- * waiting for the turn to end (`later`) or stopping the turn (`now`).
+ * One written while a turn runs is queued for that turn's next step:
+ * docs/agent-gui.md, "Messages that wait", says what `priority` does.
  */
 export function userLine(
 	{ text, images, origin }: MessageWords,
@@ -93,7 +84,6 @@ export function userLine(
 	});
 }
 
-/** An image the person attached, as the API's image block. */
 function imageBlock(image: SentImage): JsonObject {
 	return {
 		type: "image",

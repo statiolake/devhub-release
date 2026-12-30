@@ -1,12 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The key help: a source of the one picker. What is asserted is that it is
- * a *rendering* of the keys in effect, not a table; that it is grouped by
- * what one does, found by name or by key, worked by the picker's keys; and
- * that a row says what it waits for only where that is missing.
- */
-
 import { aKeybindingSpec } from "../../model/keybindings.testKit";
 import { displayKeys } from "../../model/keyNotation";
 import "@testing-library/jest-dom/vitest";

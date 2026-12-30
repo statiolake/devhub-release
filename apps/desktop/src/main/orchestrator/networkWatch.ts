@@ -1,14 +1,11 @@
 /**
  * Whether what fails now says anything about what was tried
- * (docs/orchestrator.md, "The network away"). While this machine has no
- * network, and just after it is back or woke from a sleep, it does not: a
- * request made before is still ending then. So the Orchestrator tries nothing
- * past this machine while the network is away, counts nothing that fails until
- * it has settled, and tries everything at once when it is back.
+ * (docs/orchestrator.md, "The network away"): a request made before the network
+ * went, or a sleep, is still ending just after it.
  *
- * The network's own state is `online`, the one the runtimes of remote machines
- * read (`SshRuntimeOptions.online`); a sleep is told (`woke`) by the one watch
- * on the machine's wake, as it is to them.
+ * `online` is the one the runtimes of remote machines read
+ * (`SshRuntimeOptions.online`); a sleep is told (`woke`) by the one watch on
+ * the machine's wake.
  */
 
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
@@ -16,7 +13,7 @@ import type { OrchestratorServicePorts } from "./orchestratorService.js";
 /** How often the network is looked at while it is away. */
 export const AWAY_LOOK_MS = 2_000;
 
-/** How long after the network is back what fails is not counted: what was asked before it went ends within it. */
+/** How long after the network is back what fails is not counted. */
 export const SETTLING_MS = 60_000;
 
 export interface NetworkWatchPorts
@@ -32,7 +29,6 @@ export class NetworkWatch {
 
 	constructor(private readonly ports: NetworkWatchPorts) {}
 
-	/** Whether the network is away, as last looked at. */
 	get away(): boolean {
 		return this.#away;
 	}

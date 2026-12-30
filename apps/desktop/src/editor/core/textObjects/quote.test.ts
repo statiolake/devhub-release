@@ -1,9 +1,5 @@
-/** Quote objects, nested in brackets too. */
-
 import { describe, expect, it } from "vitest";
-import { vim as harness } from "../vim.testKit";
-
-const vim = (text: string) => harness(text);
+import { vim } from "../vim.testKit";
 
 describe('i" a"', () => {
   it("take the text inside, or the quotes and a blank after", () => {
@@ -68,7 +64,7 @@ describe("where the cursor is", () => {
   });
 
   it("'quoteescape' is an option", () => {
-    harness('x = "a\\\\"|b"', { options: { "editor.quote_escape": "" } })
+    vim('x = "a\\\\"|b"', { options: { "editor.quote_escape": "" } })
       .keys('di"')
       .is('x = "a\\\\"|"');
   });

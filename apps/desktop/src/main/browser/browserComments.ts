@@ -1,35 +1,6 @@
 /**
- * The person's comments on elements of a page in DevHub's browser
- * (`docs/browser.md`, "Comments on a page"): pick an element, say what is
- * wrong with it, send the lot to the Workspace's Agent as one message.
- *
- * - **Picking** is Chromium's own element picker (`Overlay.setInspectMode`):
- *   the hover highlight is drawn by the compositor, a click is told to
- *   DevHub (`Overlay.inspectNodeRequested`) and never reaches the page.
- *   Nothing is put in the page's document or its JavaScript.
- * - **Naming and finding** an element run in an isolated world of DevHub's
- *   own (`devhubWorlds.ts`, `elementIdentity.ts`): the page shares its DOM with
- *   that world and nothing else, and Agents are kept out of it (`worlds.ts`).
- *   One in an iframe is named and found in the iframe (`elementFinder.ts`),
- *   and drawn over where the page has it. An iframe of another site, or a
- *   sandboxed one, is out of the debugger's reach: a press into one while
- *   picking is told to no one but that page, and the drawer says so
- *   (`pressed`).
- * - **Pins** are drawn over the page by a window of DevHub's
- *   (`commentPins.ts`), where each element is now: measured again every
- *   `TICK_MS` while the Workspace has comments on the page in front. One
- *   whose element has no place there now is still listed and still sent, and
- *   what became of it is said (`Unpinned`): the page no longer has it, it is
- *   not drawn, or its iframe went out of reach.
- * - **For an extension** (`browser.pickElement`, `pickFor`): the same
- *   picker, one pick, and the element's `PickedElement` answered to the
- *   extension instead of a comment added: nothing listed, no pin, no
- *   picture. Ended any other way (Esc, Done, the drawer's own picking, the
- *   tab in front changing), it answers nothing.
- * - **Kept**: in memory, and the full session's in `browser.json`
- *   (`comments.ts`, at most `MAX_COMMENTS` a Workspace); a Workspace closed
- *   drops its own. Sent comments leave the list; when a delivery fails they
- *   come back to it, said.
+ * The person's comments on elements of a page (`docs/browser.md`, "Comments on
+ * a page").
  */
 
 import { siteHost } from "../../model/browserAddress.js";
@@ -95,9 +66,8 @@ import { countedWords } from "../../model/amounts.js";
 import { picturesNotFitting } from "../../model/messagePictures.js";
 import { sameMap } from "../../model/sameMap.js";
 
-/** How often the commented elements of the page in front are measured again. */
 export const TICK_MS = 300;
-/** The largest picture of an element, in CSS pixels; a larger element is scaled down. */
+/** In CSS pixels. A larger element is scaled down. */
 const PICTURE_MAX = { width: 1200, height: 900 };
 /** A sent picture is kept this long for an Agent that reads it by its path (a terminal's). */
 const SENT_KEPT_MS = DAY_MS;
@@ -105,7 +75,6 @@ const SENT_KEPT_MS = DAY_MS;
 /** The pins' colour (`--over-page-pin`), in the numbers Chromium takes. */
 export const PIN_COLOUR = { r: 217, g: 119, b: 6 };
 
-/** Chromium's highlight of the element under the pointer while picking. */
 const HIGHLIGHT = {
 	showInfo: true,
 	showStyles: false,
@@ -116,7 +85,6 @@ const HIGHLIGHT = {
 	marginColor: { ...PIN_COLOUR, a: 0.05 },
 };
 
-/** The Agent a page's comments go to. */
 export interface CommentTarget {
 	readonly agentId: AgentId;
 	readonly name: string;
@@ -124,27 +92,21 @@ export interface CommentTarget {
 
 export interface CommentsPorts
 	extends Pick<BrowserAgentsPorts, "browser" | "existing" | "publish"> {
-	/** Where the elements' pictures are written, of pages that are kept (`keeps`). */
+	/** Of pages that are kept (`keeps`). */
 	readonly folder: string;
-	/** And of the others. */
+	/** Of the others. */
 	readonly runPictures: RunPictures;
 	/** Show the Workspace's page host on ブラウザ, the keys in its chrome. */
 	showChrome(workspaceId: WorkspaceId): void;
-	/** The Agent comments go to: the one beside the Workspace's pages (`AppModel.agentBeside`). */
 	readonly target: BrowserHostPorts["commentTarget"];
-	/**
-	 * Queue the message for the Agent, its pictures with it (origin
-	 * `browser-comments`); `done` is told once whether it was delivered.
-	 * Throws when it cannot be queued at all.
-	 */
+	/** Throws when it cannot be queued at all. */
 	readonly deliver: BrowserHostPorts["deliverComments"];
-	/** Every Workspace's comments changed: keep what is kept. */
 	save(all: ReadonlyMap<WorkspaceId, readonly BrowserComment[]>): void;
 }
 
-/** An extension waiting on one pick (`pickFor`): answered once, however picking ends. */
+/** Answered once, however picking ends. */
 interface ExtensionPick {
-	/** The extension's name, said in the drawer while picking. */
+	/** Said in the drawer while picking. */
 	readonly title: string;
 	readonly resolve: (picked: PickedElement | undefined) => void;
 	readonly reject: (error: Error) => void;
@@ -153,7 +115,6 @@ interface ExtensionPick {
 interface Picking {
 	readonly tab: BrowserTab;
 	readonly stop: () => void;
-	/** Picking for an extension's one element, not for the drawer's comments. */
 	readonly forExtension?: ExtensionPick;
 	/**
 	 * Chromium's picker is on: only then does the drawer say it is picking,
@@ -205,7 +166,6 @@ export class BrowserComments {
 		this.ensureTimer();
 	}
 
-	/** A Workspace's comments, in the list's order. */
 	list(workspaceId: WorkspaceId): readonly BrowserComment[] {
 		return this.lists.get(workspaceId) ?? [];
 	}
@@ -214,12 +174,10 @@ export class BrowserComments {
 		return this.picking.has(workspaceId);
 	}
 
-	/** Whether picking is on in this very tab. */
 	private picksIn(workspaceId: WorkspaceId, tab: BrowserTab): boolean {
 		return this.picking.get(workspaceId)?.tab === tab;
 	}
 
-	/** What the drawer draws, or nothing when there is nothing to say. */
 	wire(workspaceId: WorkspaceId): BrowserCommentsWire | undefined {
 		const list = this.list(workspaceId);
 		const armed = this.picking.get(workspaceId);
@@ -255,27 +213,15 @@ export class BrowserComments {
 		};
 	}
 
-	// ------------------------------------------------------------- picking
-
-	/**
-	 * Pick mode on: the tab in front's elements are highlighted under the
-	 * pointer, and a click adds a comment on one — again and again, until
-	 * Esc, the button, or the tab in front changing. Refused, said, where
-	 * there is no web page to pick in.
-	 */
+	/** Refused, said, where there is no web page to pick in. */
 	async startPicking(workspaceId: WorkspaceId): Promise<void> {
 		await this.begin(workspaceId, undefined);
 	}
 
 	/**
-	 * One element picked for the extension named `title`
-	 * (`browser.pickElement`): the drawer's picker on the tab in front, the
-	 * drawer saying for whom, and the first click answered as the element's
-	 * `PickedElement` — not added to the drawer, no picture taken. Answers
-	 * `undefined` when picking ends otherwise (Esc, Done, the drawer's own
-	 * picking, another extension's, the tab in front changing). Refused, with
-	 * the reason, where there is no web page in front, and in a secret
-	 * container's tab, nothing of which leaves DevHub.
+	 * One element for the extension named `title` (`browser.pickElement`).
+	 * `undefined` when picking ends otherwise. Refused, with the reason, in a
+	 * secret container's tab, nothing of which leaves DevHub.
 	 */
 	pickFor(
 		workspaceId: WorkspaceId,
@@ -284,6 +230,11 @@ export class BrowserComments {
 		return new Promise((resolve, reject) => {
 			this.begin(workspaceId, { title, resolve, reject }).catch(reject);
 		});
+	}
+
+	private mayAdd(workspaceId: WorkspaceId): void {
+		const refused = addRefusal(this.list(workspaceId).length);
+		if (refused !== undefined) throw new Refusal(refused);
 	}
 
 	private async begin(
@@ -305,8 +256,7 @@ export class BrowserComments {
 				"前面のページはまだ読み込み中です。ページが出てから要素を選んでください。",
 			);
 		if (forExtension === undefined) {
-			const refused = addRefusal(this.list(workspaceId).length);
-			if (refused !== undefined) throw new Refusal(refused);
+			this.mayAdd(workspaceId);
 		} else if (!keeps(tab.container)) {
 			throw new Refusal(
 				`前面のページは ${containerWords(tab.container)} にあるため、${forExtension.title} には何も渡しません。要素を選ぶには、コンテナの外で開いてください。`,
@@ -381,10 +331,8 @@ export class BrowserComments {
 	/**
 	 * The person pressed in a tab's page, in whichever process draws it there.
 	 * While picking, that is an element picked, unless the press went into an
-	 * iframe out of the debugger's reach: Chromium's picker is not in it, so
-	 * the press was that page's and no pick is told. Said in the drawer, with
-	 * what to do instead, once the pick has had its time to come. It is not
-	 * held back (`pressing`, `workspaceBrowser.ts`, says why).
+	 * iframe out of the debugger's reach, of which no pick is told
+	 * (`docs/browser.md` says why). So the pick has its time to come first.
 	 */
 	async pressed(workspaceId: WorkspaceId, tab: BrowserTab): Promise<void> {
 		const picking = this.picking.get(workspaceId);
@@ -409,7 +357,6 @@ export class BrowserComments {
 		});
 	}
 
-	/** The person clicked an element while picking: a comment on it, its words to come. */
 	private async picked(
 		workspaceId: WorkspaceId,
 		tab: BrowserTab,
@@ -420,14 +367,15 @@ export class BrowserComments {
 			await tab.mux
 				.devhub("Overlay.setInspectMode", { mode: "none" })
 				.catch(() => undefined);
-			const refused = addRefusal(this.list(workspaceId).length);
-			if (refused !== undefined) throw new Refusal(refused);
+			this.mayAdd(workspaceId);
 			const element = await nameElement(handOf(tab.mux), backendNodeId);
 			const id = randomUUID();
 			const hidden = (await screenshotRefusal(tab)) !== undefined;
 			const screenshot = hidden
 				? undefined
-				: await this.picture(tab, element, id).catch(() => undefined);
+				: await this.picture(workspaceId, tab, element, id).catch(
+						() => undefined,
+					);
 			const comment: BrowserComment = {
 				id,
 				...readFrom(tab, element),
@@ -462,12 +410,7 @@ export class BrowserComments {
 		}
 	}
 
-	/**
-	 * The person clicked an element while picking for an extension: picking
-	 * ends at once (a second click is the page's), and the element, named in
-	 * DevHub's world, is the extension's answer. One that cannot be named is
-	 * the extension's refusal, with the reason.
-	 */
+	/** Picking ends at once: a second click is the page's. */
 	private async pickedFor(
 		workspaceId: WorkspaceId,
 		tab: BrowserTab,
@@ -489,7 +432,6 @@ export class BrowserComments {
 		}
 	}
 
-	/** Picking on after a pick, unless it was stopped or the list is full. */
 	private async rearm(
 		workspaceId: WorkspaceId,
 		tab: BrowserTab,
@@ -506,11 +448,12 @@ export class BrowserComments {
 	}
 
 	/**
-	 * The element as it looks, cut out of the page with a margin: a JPEG of
-	 * DevHub's. What is in sight of it, past the edges of the iframe it is in
-	 * and of the page's area being nothing of the element's.
+	 * The element as it looks, with a margin, cut to what is in sight of it: past
+	 * the edges of the iframe it is in and of the page's area nothing is the
+	 * element's.
 	 */
 	private async picture(
+		workspaceId: WorkspaceId,
 		tab: BrowserTab,
 		{ shown }: NamedElement,
 		id: string,
@@ -545,11 +488,14 @@ export class BrowserComments {
 		const refused = await screenshotRefusal(tab);
 		if (refused !== undefined || tab.contents.isDestroyed()) return undefined;
 		const bytes = Buffer.from(data, "base64");
-		if (!keeps(tab.container))
+		const containerGone = this.ports
+			.browser(workspaceId)
+			.containers.gone(tab.container);
+		if (containerGone !== undefined)
 			return this.ports.runPictures.write(
 				pictureName(id),
 				bytes,
-				tab.container,
+				containerGone,
 			);
 		mkdirSync(this.ports.folder, { recursive: true });
 		const path = join(this.ports.folder, pictureName(id));
@@ -557,9 +503,6 @@ export class BrowserComments {
 		return path;
 	}
 
-	// ------------------------------------------------------------- the list
-
-	/** The person's words on one comment. */
 	edit(workspaceId: WorkspaceId, id: string, text: string): void {
 		const list = this.list(workspaceId);
 		if (!list.some((one) => one.id === id)) return;
@@ -571,7 +514,6 @@ export class BrowserComments {
 		this.published(workspaceId);
 	}
 
-	/** One comment taken off the list, its picture with it. */
 	remove(workspaceId: WorkspaceId, id: string): void {
 		const list = this.list(workspaceId);
 		const gone = list.find((one) => one.id === id);
@@ -587,9 +529,8 @@ export class BrowserComments {
 	}
 
 	/**
-	 * Send every comment of the Workspace to its Agent, as one message with
-	 * the elements' pictures: they leave the list now, and come back to it,
-	 * said, if the delivery fails. Answers whom it went to.
+	 * The comments leave the list now, and come back to it, said, if the delivery
+	 * fails. Answers whom they went to.
 	 */
 	send(
 		workspaceId: WorkspaceId,
@@ -661,15 +602,14 @@ export class BrowserComments {
 		return target.name;
 	}
 
-	/** Esc over the page or the drawer: pick mode off, if it was on. */
 	escape(workspaceId: WorkspaceId): boolean {
 		return this.stopPicking(workspaceId);
 	}
 
 	/**
-	 * The browser changed (a tab, a navigation): pick mode ends when the tab
-	 * it picks in is no longer in front, or no longer shows a page, and that
-	 * the comments went is said over the page they went from alone.
+	 * Picking ends when the tab it picks in is no longer in front, or no longer
+	 * shows a page. That the comments went is said over the page they went from
+	 * alone.
 	 */
 	changed(workspaceId: WorkspaceId): void {
 		if (
@@ -685,10 +625,7 @@ export class BrowserComments {
 			this.stopPicking(workspaceId);
 	}
 
-	/**
-	 * The Agents, their names or which one is selected may have moved: each
-	 * drawer with comments to send says whom they go to now.
-	 */
+	/** The Agents, their names or which one is selected may have moved. */
 	targetsMoved(): void {
 		for (const [workspaceId, list] of this.lists)
 			if (
@@ -705,7 +642,6 @@ export class BrowserComments {
 		else rmSync(screenshot, { force: true });
 	}
 
-	/** A Workspace closed: its comments and their pictures go with it. */
 	forget(workspaceId: WorkspaceId): void {
 		this.stopPicking(workspaceId);
 		for (const one of this.list(workspaceId)) this.removePicture(one);
@@ -728,17 +664,10 @@ export class BrowserComments {
 		this.ports.save(this.lists);
 	}
 
-	/**
-	 * Something of a Workspace's comments changed: what is drawn over its
-	 * page is worked out again from the list as it is now (`commentPins.ts`),
-	 * and the drawer is told.
-	 */
 	private published(workspaceId: WorkspaceId): void {
 		this.ports.existing(workspaceId)?.pins.list(this.list(workspaceId));
 		this.ports.publish(workspaceId);
 	}
-
-	// ------------------------------------------------------------- the pins
 
 	private ensureTimer(): void {
 		if (this.timer !== undefined) return;
@@ -747,7 +676,6 @@ export class BrowserComments {
 		this.timer.unref?.();
 	}
 
-	/** Measure again where each commented element of the page in front is. */
 	tick(): void {
 		let any = false;
 		for (const [workspaceId, list] of this.lists) {
@@ -767,7 +695,6 @@ export class BrowserComments {
 		}
 	}
 
-	/** One measurement of a Workspace's page in front: its pins drawn, and what became of those with none said. */
 	async locate(
 		workspaceId: WorkspaceId,
 		browser: WorkspaceBrowserImpl,
@@ -803,8 +730,7 @@ export class BrowserComments {
 		here.forEach(({ id }, index) => {
 			const one = found[index]!;
 			if (one.kind !== "drawn") unpinned.set(id, one.kind);
-			// Scrolled out of its iframe's sight, it has no pin until it is
-			// back, as one scrolled out of the page's.
+			// Scrolled out of its iframe's sight, it has no pin (`docs/browser.md`).
 			else if (one.at.shown !== undefined)
 				rects.set(id, toPane(corners(one.at.shown), zoom));
 		});
@@ -815,14 +741,13 @@ export class BrowserComments {
 		}
 	}
 
-	/** The pictures the comments there are have, by path. */
 	private pictures(): ReadonlySet<string> {
 		return new Set([...this.lists.values()].flatMap(picturesOf));
 	}
 
 	/**
-	 * Pictures of comments that are no longer anywhere, past their day for a
-	 * reader by path. A file DevHub did not name so is not its own to remove.
+	 * Pictures of no comment there is, past their day for a reader by path. A file
+	 * DevHub did not name so is not its own to remove.
 	 */
 	private sweep(): void {
 		if (this.named === "newer") return;
@@ -847,11 +772,7 @@ export class BrowserComments {
 	}
 }
 
-/**
- * What a comment, or an extension, is given of the page and its element. A
- * secret DevHub handed out is masked in it: it is kept on disk and leaves
- * DevHub.
- */
+/** A secret DevHub handed out is masked: this is kept on disk and leaves DevHub. */
 function readFrom(
 	{ contents }: BrowserTab,
 	{ shown: _shown, ...element }: NamedElement,
@@ -872,7 +793,6 @@ function corners({ x, y, width, height }: LayoutRect): readonly number[] {
 /** An address longer than this is not written out in the drawer. */
 const ADDRESS_MAX = 200;
 
-/** Why a press into an iframe out of reach picked nothing, and what to do instead. */
 function unreachableWords({ src }: UnreachableFrame): string {
 	const web = isWebUrl(src);
 	return [
@@ -886,8 +806,8 @@ function unreachableWords({ src }: UnreachableFrame): string {
 }
 
 /**
- * Chromium's picker off. `Overlay.disable` as well: with the mode `none`
- * alone the page heard no click any more (measured on this Electron).
+ * Chromium's picker off. `Overlay.disable` as well (`docs/browser.md` says
+ * why).
  */
 async function disarm(tab: BrowserTab): Promise<void> {
 	if (tab.contents.isDestroyed()) return;
@@ -897,7 +817,7 @@ async function disarm(tab: BrowserTab): Promise<void> {
 	await tab.mux.devhub("Overlay.disable").catch(() => undefined);
 }
 
-/** The comments whose picture does not go in the message, by id, and why. */
+/** By comment id, and why. */
 function picturesLeftOut(
 	comments: readonly BrowserComment[],
 ): ReadonlyMap<string, PictureLeftOut> {
@@ -916,7 +836,6 @@ function picturesLeftOut(
 	return leftOut;
 }
 
-/** The pictures `comments` have, by path. */
 function picturesOf(comments: readonly BrowserComment[]): string[] {
 	return comments.flatMap(({ screenshot }) =>
 		screenshot === undefined ? [] : [screenshot],

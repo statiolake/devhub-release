@@ -1,22 +1,9 @@
 /**
- * The file tree (`tree.ts`) drawn in its window, over the window's editor
- * as the Markdown preview is: a section header naming the root, then the
- * one list row (`mac-list-row`) per entry, with a chevron twisty and a
- * folder or file glyph. The indent says the level; no guide is drawn. The
- * selection is the row primitive's, the current one's while the tree has
- * the keys. The rows are scrolled where the tree was left each time they
- * are drawn anew, and the cursor's row brought into sight only when the
- * tree asks (`tree.ts`, "Into sight"). Every key is the window's listener's (`mount.tsx`), given to the
- * tree while its window is current. Its search (`/` `?`) is typed in the
- * one command line (`CommandLine.tsx`), run in the tree (`lineContext`).
- * What is dropped on it is the tree's, as in Finder (`FileTree.dragOver`,
- * `FileTree.dropped`, handed it by the document's one router:
- * `shell/pageDrops/router.ts`): a row is dragged with the Dragged state (as
- * is a row cut and not yet pasted), carrying its path (`TREE_ROW_TYPE`),
- * and the folder that would take the drop wears the drop mark. A right-click is the tree's menu (`FileTree.openMenu`), on
- * the row under it or, below the rows, on the root. A folder being listed
- * says so at its row's end, the root in the rows' place (`Waiting`): no row
- * under it is not an empty folder.
+ * The file tree (`tree.ts`) drawn in its window, over the window's editor as
+ * the Markdown preview is. The indent says the level; no guide is drawn.
+ *
+ * A folder being listed says so at its row's end, the root in the rows' place:
+ * no row under it is not an empty folder.
  */
 
 import { indexInSight } from "../../../shell/scrollRoom";
@@ -37,6 +24,7 @@ import { baseName } from "../../../model/pathNames";
 import { FileGlyph, FolderGlyph } from "../icons";
 import { TREE_ELEMENT_CLASS, treeRowAt, type FileTree as Tree } from "./tree";
 import type { EditorController } from "../controller";
+import type { GitMarks } from "../gitMarks";
 import { CutName } from "../../../shell/components/shell/CutName";
 import { Failure, Waiting } from "../../../shell/components/shell/SurfaceState";
 import {
@@ -44,11 +32,9 @@ import {
   type TreeRowDrag,
 } from "../../../shell/pageDrops/registry";
 
-/** A folder being listed, and one that could not be: at its row's end as they are, of the root after its name. */
 const LISTING = "中を読み込み中…";
 const UNLISTED = "中を読み込めません";
 
-/** The tree in each window that shows the `files` buffer. */
 export function FileTreeWindows({
   controller,
   tree,
@@ -81,11 +67,9 @@ function FileTreePane({
   keyed,
 }: {
   readonly tree: Tree;
-  /** How git has each file, a folder by what is in it. */
+  /** A folder has the state of what is in it. */
   readonly git: GitStates;
-  /** Why it could not say. */
-  readonly unread: string | undefined;
-  /** This window is the tree's with the keys (`ownWindow`). */
+  readonly unread: GitMarks["unread"];
   readonly keyed: boolean;
 }) {
   const view = useSyncExternalStore(
@@ -98,19 +82,16 @@ function FileTreePane({
   useEffect(() => {
     if (keyed) tree.rowsElement = rowsRef.current;
   });
-  // One context per line opened: the line keeps the one it was made with.
   const line = view.line;
   const context = useMemo(
     () => (line === undefined ? undefined : tree.lineContext(line)),
     [tree, line],
   );
 
-  // A new view of the rows is scrolled where the tree was left — as far
-  // as its rows reach, and on as more are listed (a tree given back to a
-  // page made again lists its folders after it is drawn), until it is
-  // there or the person scrolls; the cursor's row is brought into sight
-  // when the tree asks (the cursor moved: `TreeView.sight`), never because
-  // rows came or changed.
+  // A new view of the rows is scrolled where the tree was left — as far as its
+  // rows reach, and on as more are listed (a tree given back to a page made
+  // again lists its folders after it is drawn), until it is there, the person
+  // scrolls or the cursor's row is asked for (`TreeView.sight`).
   const placed = useRef<HTMLElement | null>(null);
   const placing = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
@@ -257,11 +238,7 @@ function FileTreePane({
             <span
               className="mac-twisty"
               aria-hidden="true"
-              {...(row.parent
-                ? row.open
-                  ? { "data-open": "" }
-                  : {}
-                : { "data-leaf": "" })}
+              data-leaf={row.parent ? undefined : ""}
             />
             <span className="mac-list-glyph">
               {row.parent ? <FolderGlyph open={row.open} /> : <FileGlyph />}

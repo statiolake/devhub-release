@@ -1,19 +1,35 @@
 // How a run acts on a DevHub it started (`app.mjs`), as a person does, and
 // sees what came of it: the run itself and its checks, waiting, what the
 // window's document and its other pages say (CDP), and X's keyboard and
-// mouse.
+// mouse. A test of `test/app` alone, after the build, from `apps/desktop`:
+//
+//   ../../scripts/with-xvfb.sh node test/app/<name>.mjs
 import { until as untilTrue } from "../../src/model/waiting.testKit.ts";
+import { makeSocketDir } from "../../src/model/temp.testKit.ts";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { cpSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { freePort, listenOnLoopback } from "../../src/main/loopback.ts";
 import { isShellDocument, startApp } from "./app.mjs";
-import { makeProfile } from "./profile.mjs";
+import { appDir, makeProfile } from "./profile.mjs";
 import { TERMINAL_DRAWN, DOCUMENT_DRAWN } from "./onScreen.mjs";
 
 const indented = (text) => text.replace(/^/gmu, "  ");
+
+/**
+ * What a run that failed wrote of itself: its folder goes with the run
+ * (`temp.testKit.ts`), its logs stay here, in place of the last ones of `name`.
+ */
+export function keepLogs(root, name) {
+  const kept = join(appDir, "..", "..", ".spike", "test-local", "app", name);
+  rmSync(kept, { recursive: true, force: true });
+  mkdirSync(kept, { recursive: true });
+  for (const file of readdirSync(root))
+    if (/\.(?:log|jsonl)$/u.test(file))
+      cpSync(join(root, file), join(kept, file));
+  return kept;
+}
 
 /**
  * One run, in a scratch directory and on a profile of its own; the body is in
@@ -22,9 +38,9 @@ const indented = (text) => text.replace(/^/gmu, "  ");
  * where the one before left off, so that the first that fails ends the run.
  * `seen` says what there is to see as something fails.
  */
-export async function newRun(prefix, { firstEnds = false, seen } = {}) {
+export async function newRun({ firstEnds = false, seen } = {}) {
   // Short: the control socket's path has to fit a socket address.
-  const root = mkdtempSync(join(tmpdir(), prefix));
+  const root = makeSocketDir();
   const paths = makeProfile(root);
   const port = await freePort();
   const apps = [];
@@ -43,7 +59,6 @@ export async function newRun(prefix, { firstEnds = false, seen } = {}) {
     root,
     paths,
     port,
-    /** DevHub started (`startApp`), and ended with the run. */
     async start(options) {
       const app = await startApp(paths, {
         port,
@@ -69,40 +84,25 @@ export async function newRun(prefix, { firstEnds = false, seen } = {}) {
     async threw(error) {
       if (error !== said) await failed("the run", String(error.stack ?? error));
     },
-    /** Ends the run and this process: its files are kept if anything failed. */
+    /** Ends this process too. The run's logs are kept if anything failed. */
     end() {
       for (const app of apps) app.stop();
       if (failures > 0) {
-        console.log(`the run's files: ${root}`);
+        const kept = keepLogs(root, basename(process.argv[1], ".mjs"));
+        console.log(`the run's logs: ${kept}`);
         console.log(`${String(failures)} failed`);
         process.exit(1);
-      }
-      try {
-        rmSync(root, {
-          recursive: true,
-          force: true,
-          maxRetries: 10,
-          retryDelay: 200,
-        });
-      } catch {
-        // What the app's last processes still write: the run's own, in tmp.
       }
       process.exit(0);
     },
   };
 }
 
-/**
- * What `check` gives, once it is something. It may throw until then: what it
- * last threw is told if it never comes, and what `seen` says then.
- */
 export const until = (what, check, withinMs = 30_000, seen) =>
   untilTrue(what, check, withinMs, { everyMs: 250, seen });
 
-/** The page was asked, and its script threw. */
 class PageThrew extends Error {}
 
-/** A CDP session on one target, by its `webSocketDebuggerUrl`. */
 export async function cdp(url) {
   const ws = new WebSocket(url);
   await new Promise((resolve, reject) => {
@@ -149,7 +149,7 @@ export async function cdp(url) {
   };
 }
 
-/** What a target answers when asked once, or `undefined` while it cannot answer. */
+/** `undefined` while it cannot answer. */
 export async function askTarget(target, expression) {
   let session;
   const late = new AbortController();
@@ -169,16 +169,34 @@ export async function askTarget(target, expression) {
   }
 }
 
-/** The pages of the DevHub whose debugging port is `port`. */
+/**
+ * What `look` gives once it `is` what is waited for and the look after said
+ * the same: nothing of it moves. `look` may give nothing while it does.
+ */
+export function atRest(what, look, is = () => true, withinMs) {
+  let last;
+  return until(
+    what,
+    async () => {
+      const now = await look();
+      const said = JSON.stringify(now);
+      const still = said === last;
+      last = said;
+      return still && now !== undefined && is(now) ? now : undefined;
+    },
+    withinMs,
+    () => `last seen: ${String(last)}`,
+  );
+}
+
 export function windowOf(port) {
-  const targets = async () =>
-    (await fetch(`http://127.0.0.1:${String(port)}/json/list`)).json();
-  /** `expression` in the target `is` names, or `undefined` while it cannot answer. */
+  const asked = async (path) =>
+    (await fetch(`http://127.0.0.1:${String(port)}/json/${path}`)).json();
+  const targets = () => asked("list");
   const inTarget = async (is, expression) => {
     const target = (await targets()).find(is);
     return target === undefined ? undefined : askTarget(target, expression);
   };
-  /** The same in the window's one document, which draws everything in it. */
   const inDocument = (expression) => inTarget(isShellDocument, expression);
   const does = async (call) => {
     if ((await inDocument(`${call}.then(() => true)`)) !== true)
@@ -188,7 +206,8 @@ export function windowOf(port) {
     targets,
     inTarget,
     inDocument,
-    /** A session on the window's document, once it is drawn. */
+    /** Chromium itself: its processes and targets, a trace of them all. */
+    browser: async () => cdp((await asked("version")).webSocketDebuggerUrl),
     async drawn() {
       const target = await until("the window's document", async () =>
         (await targets()).find(isShellDocument),
@@ -197,20 +216,18 @@ export function windowOf(port) {
       await until("the document drawn", () => session.evaluate(DOCUMENT_DRAWN));
       return session;
     },
-    /** The id of the Workspace whose Sidebar row reads `name`, once it is there. */
     workspaceNamed: (name) =>
       until(`${name}'s row`, () =>
         inDocument(`[...document.querySelectorAll(".sidebar-context-button[data-workspace-id]")]
           .find((b) => b.textContent.trim() === ${JSON.stringify(name)})?.dataset.workspaceId`),
       ),
-    /** A pane command, as the Workspace's tree runs it. */
     paneAct: (workspace, words) =>
       does(
         `window.devhub.paneAct(${JSON.stringify(workspace)}, ${JSON.stringify(words)})`,
       ),
     /**
-     * `url` opened as a link clicked in a page of the Workspace is: one with
-     * no Workspace of its own goes to Scratch (`linkRoute.ts`).
+     * As a link clicked in a page of the Workspace: one with no Workspace of
+     * its own goes to Scratch (`linkRoute.ts`).
      */
     openLink: (url, workspace) =>
       does(
@@ -219,10 +236,7 @@ export function windowOf(port) {
   };
 }
 
-/**
- * A terminal of the run's first Workspace, and a session on the document that
- * draws it, once its first picture is drawn.
- */
+/** A session on the document, once the terminal's first picture is drawn. */
 export async function firstTerminal(app, folder) {
   app.cli([folder], folder);
   app.newTab(folder);
@@ -239,7 +253,6 @@ export async function firstTerminal(app, folder) {
   return drawn();
 }
 
-/** The terminals on the app's tmux. */
 export function terminalsOf(app) {
   /** Each pane's id, and the folder its shell is in. */
   const panes = () =>
@@ -250,7 +263,6 @@ export function terminalsOf(app) {
       .map((line) => line.split(" "));
   return {
     panes,
-    /** The pane whose shell is in `folder`, once it is up. */
     paneIn: (folder) =>
       until(
         `the terminal in ${folder}`,
@@ -260,7 +272,6 @@ export function terminalsOf(app) {
   };
 }
 
-/** X input, as a person's keyboard and mouse give it. */
 export const xdotool = (...args) =>
   execFileSync("xdotool", args, { env: process.env }).toString().trim();
 export const type = (text) => xdotool("type", "--delay", "40", text);
@@ -281,7 +292,7 @@ export function windowPlace() {
   };
 }
 
-/** The pointer put at (x, y) of the window with the keys, and what `then` says done there (`click 1`). */
+/** (x, y) is of the window with the keys, and `then` what is done there (`click 1`). */
 export function pointAt(x, y, ...then) {
   const at = windowPlace();
   xdotool(
@@ -293,11 +304,9 @@ export function pointAt(x, y, ...then) {
   );
 }
 
-/** Answers a request with the page `html`. */
 export const sendPage = (res, html) =>
   res.writeHead(200, { "content-type": "text/html" }).end(html);
 
-/** `server`, listening on this machine alone; its origin. */
 export async function originOf(server) {
   return `http://127.0.0.1:${String(await listenOnLoopback(server))}`;
 }

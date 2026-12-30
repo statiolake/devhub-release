@@ -28,7 +28,7 @@ const FALLBACK_FAMILIES = [
   "monospace",
 ];
 
-/** CSS generics must not be quoted, or they are read as family names. */
+/** The names CSS keeps for its generic families. */
 const GENERIC_FAMILIES = new Set([
   "monospace",
   "ui-monospace",
@@ -114,11 +114,6 @@ export function activePalette(
  * invalid declaration. `--terminal-margin: undefinedpx` is *not* an unset
  * property: `var()` will not fall back to its default for it, and the padding
  * silently computes to zero instead.
- *
- * `--terminal-background` is the same colour `--content` carries around the
- * pane: both are this palette's background, and the palette is chosen once,
- * from the page's scheme, for both. That is what makes the panes look like
- * they fill the viewport instead of sitting on a differently-coloured mat.
  */
 export function terminalSurfaceStyle(
   palette: TerminalPaletteWire | undefined,

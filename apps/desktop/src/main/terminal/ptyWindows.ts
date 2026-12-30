@@ -1,18 +1,22 @@
-/**
- * How a PTY is a tmux window: the options that mark it, the session every
- * one of them is in, and what a listing of them says.
- */
+/** How a PTY is a tmux window. */
 
-import { isPtyId, type PtyId } from "../../model/ptyId.js";
-import type { PtyInfo, PtySpec } from "../pty/ptyServer.js";
+import {
+	type AgentId,
+	type PtyId,
+	readId,
+	type WorkspaceId,
+} from "../../model/ids.js";
+import { OLDER_MARK, type PtyInfo, type PtyOwner } from "../pty/ptyServer.js";
 import {
 	type ContainerTerminal,
 	readContainerTerminal,
 } from "./containerTerminal.js";
 import type { TerminalJobs } from "./machineProcesses.js";
 import {
+	PTY_SESSION,
 	PTY_SESSION_TARGET,
 	PTY_OPTION,
+	ptyPanes,
 	PTY_DEAD,
 	PTY_DIED_MESSAGE,
 	PTY_END,
@@ -24,7 +28,6 @@ import {
 import {
 	FIELD_SEPARATOR,
 	RECORD_SEPARATOR,
-	shapeFailure,
 	NOT_ASKED_FOR,
 	WRONG_WIDTH,
 } from "./command.js";
@@ -39,68 +42,58 @@ import {
 	NO_AGENT_MARK,
 } from "./tmuxSessions.js";
 import { STARTING_SECONDS } from "../../model/paneCommands.js";
-import { workspaceIdWritten } from "../../model/ids.js";
 
 /**
- * A PTY window's marks, window options: DevHub's id for it, the DevHub that
- * made it, its Workspace, and what it is. Their own names, never a
- * session's: a format reads an option from the pane, then the window, then
- * the session, so a window without one of the session's markers would read
- * the session's as its own.
+ * A PTY window's marks, window options. Their names are never a session's
+ * marker's: a format reads an option from the pane, then the window, then the
+ * session, so a window without one of them would read the session's as its own.
  */
 export const PTY_OWNER_OPTION = "@devhub-pty-owner";
 const PTY_WORKSPACE_OPTION = "@devhub-pty-workspace";
 export const PTY_KIND_OPTION = "@devhub-pty-kind";
+/** The Agent whose it is, by id. */
+const PTY_AGENT_OPTION = "@devhub-pty-agent";
 
 /**
  * Where a terminal pane was laid out before it moved into `devhub-pty`
- * (`olderSessions.ts`): its tab and that tab's tree, for the layout to
- * take it back as it was (`AdoptedTab`, `readAdoptedTab`).
+ * (`AdoptedTab`).
  */
 export const PTY_FROM_OPTION = "@devhub-pty-from";
 
 /**
  * A terminal's PTY started as the person's shell (no command given, or a pane
  * adopted from before step 3, which was one): the shell they named
- * (`terminal.shell`), or `LOGIN_SHELL`. It is what runs in front while
- * nothing else does (`PtyInfo.shell`).
+ * (`terminal.shell`), or `LOGIN_SHELL`.
  */
 export const PTY_SHELL_OPTION = "@devhub-pty-shell";
-/** `PTY_SHELL_OPTION` for the shell the server gives a pane, its `default-shell`. */
+/** The shell the server gives a pane, its `default-shell`. */
 export const LOGIN_SHELL = "1";
 
 /**
- * A terminal's PTY whose shell runs in its Workspace's container
- * (`PtySpec.context`, as `containerTerminalText` writes it): written when it
- * is made, and all a DevHub started later has to ask that container by.
- * Absent: the machine's.
+ * A terminal's PTY whose shell runs in its Workspace's container, as
+ * `containerTerminalText` writes it. Absent: the machine's.
  */
 export const PTY_CONTEXT_OPTION = "@devhub-pty-context";
 
-/** A PTY window as a target, by the id that is its name: exactly that name, in exactly that session. */
+/** Exactly that name, in exactly that session. */
 export function ptyWindowTarget(id: PtyId): string {
 	return `${PTY_SESSION_TARGET}=${id}`;
 }
 
-/** A PTY to start (`PtySpec`), as its window is marked: whose it is by kind alone. */
-export type PtyWindowSpec = Omit<PtySpec, "owner"> & Pick<PtyInfo, "kind">;
-
-/** One PTY window as a listing reads it. */
 export interface PtyWindow
 	extends Omit<PtyInfo, "front" | "adopted" | "shell"> {
 	/** tmux's pane id (`%N`): a target for a command, never shown. */
 	readonly pane: string;
-	/** Undefined: from before owners. */
-	readonly owner: string | undefined;
-	/** What it runs, for a terminal's PTY when the listing asked and `ps` said. */
+	/** Which DevHub's (`DevhubOwner`); undefined: from before that was marked. */
+	readonly devhub: string | undefined;
+	/** When the listing asked and `ps` said. */
 	readonly jobs?: TerminalJobs;
-	/** Where it was laid out before step 3 (`PTY_FROM_OPTION`), as written. */
+	/** `PTY_FROM_OPTION`, as written. */
 	readonly from?: string;
-	/** The person's shell, for a PTY started as it (`PTY_SHELL_OPTION`). */
 	readonly shell?: string;
 	/**
-	 * What its container is asked by, where `context` says it has one. Absent
-	 * there: the window does not say, and what it runs is its `docker exec`.
+	 * Absent though `context` says it has one: the window does not say, and what
+	 * it runs is its `docker exec`.
 	 */
 	readonly container?: ContainerTerminal;
 }
@@ -114,6 +107,7 @@ const PTY_WINDOW_FIELDS = [
 	`#{${PTY_OWNER_OPTION}}`,
 	`#{${PTY_WORKSPACE_OPTION}}`,
 	`#{${PTY_KIND_OPTION}}`,
+	`#{${PTY_AGENT_OPTION}}`,
 	"#{pane_pid}",
 	"#{window_width}",
 	"#{window_height}",
@@ -123,8 +117,6 @@ const PTY_WINDOW_FIELDS = [
 	PTY_FACTS.command,
 	PTY_FACTS.cwd,
 	`#{${PTY_FROM_OPTION}}`,
-	// The person's shell, for a PTY started as it: the login shell is the
-	// server's own `default-shell`, which tmux gives the pane as SHELL.
 	`#{?#{==:#{${PTY_SHELL_OPTION}},${LOGIN_SHELL}},#{default-shell},#{${PTY_SHELL_OPTION}}}`,
 	"#{pane_tty}",
 	PTY_WRITTEN,
@@ -139,7 +131,6 @@ export const PTY_WINDOW_FORMAT =
 /** Every pane that carries DevHub's id for it: a window's, or its own. */
 export const PTY_MARKED_FILTER = `#{!=:#{${PTY_OPTION}},}`;
 
-/** The tmux command that sets one option of a window. */
 export function setWindowOption(
 	target: string,
 	option: string,
@@ -149,19 +140,21 @@ export function setWindowOption(
 }
 
 /**
- * The marks a PTY window is given, as commands to follow the one that made
- * it in the same queue. No owner (`undefined`) is a window from before
- * owners, moved as it was found.
+ * Commands to follow the one that made the window in the same queue. No `devhub`
+ * is a window from before that was marked, moved as it was found.
  */
 export function ptyWindowMarks(
 	target: string,
-	marks: Pick<PtyWindow, "id" | "owner" | "workspaceId" | "kind">,
+	marks: Pick<PtyWindow, "id" | "devhub" | "workspaceId" | "owner">,
 ): string[] {
 	return [
 		[PTY_OPTION, marks.id],
-		...(marks.owner === undefined ? [] : [[PTY_OWNER_OPTION, marks.owner]]),
+		...(marks.devhub === undefined ? [] : [[PTY_OWNER_OPTION, marks.devhub]]),
 		[PTY_WORKSPACE_OPTION, marks.workspaceId ?? ""],
-		[PTY_KIND_OPTION, marks.kind],
+		[PTY_KIND_OPTION, marks.owner.kind],
+		...(marks.owner.kind === "terminal"
+			? []
+			: [[PTY_AGENT_OPTION, marks.owner.agentId]]),
 		["allow-rename", "off"],
 		["automatic-rename", "off"],
 	]
@@ -170,10 +163,9 @@ export function ptyWindowMarks(
 			...setWindowOption(target, option ?? "", value ?? ""),
 		])
 		.concat([
-			// The hook that says a kept PTY's end the moment it comes
-			// (`machineStream.ts` reads it as `%message`): `pane-died` is a
-			// window's hook, so each window is given it (a session's
-			// `set-hook` sets it on one window only).
+			// Says a kept PTY's end the moment it comes (`machineStream.ts` reads it
+			// as `%message`). `pane-died` is a window's hook: a session's `set-hook`
+			// sets it on one window only.
 			";",
 			"set-hook",
 			"-w",
@@ -185,10 +177,9 @@ export function ptyWindowMarks(
 }
 
 /**
- * A window that stays when its program ends (`failed`: unless it ended with
- * 0). tmux writes nothing under its screen, which stays what the program
- * wrote (`term run` reads it as the output): how it ended is read from the
- * PTY, and drawn by each view (`pty/tmux/restore.ts`).
+ * A window that stays when its program ends (`failed`: unless it ended with 0).
+ * tmux writes nothing under its screen, which stays what the program wrote
+ * (`term run` reads it as the output).
  */
 export function remainOnExit(
 	target: string,
@@ -226,11 +217,10 @@ export function keptWhileStarting(target: string, shell: boolean): string[] {
 }
 
 /**
- * The session's own options, set by the queue that makes it: its marker
- * tuple (the server's, as Scratch's), `window-size manual` (a window is the
- * size DevHub gives it), no status line (nothing draws tmux's), and the hook
- * that says a bell (`machineStream.ts` reads it as `%message`); a window's
- * end is its own hook (`ptyWindowMarks`).
+ * The session's own options, set by the queue that makes it. `alert-bell` says
+ * a bell, which `machineStream.ts` reads as `%message`. `session-renamed` gives
+ * it its name back at once, whichever client renamed it and whether or not a
+ * DevHub runs: by its name it is found, and made where there is none.
  */
 export function ptySessionSetup(home: string): string[] {
 	const options: [string, string][] = [
@@ -256,60 +246,113 @@ export function ptySessionSetup(home: string): string[] {
 		PTY_SESSION_TARGET,
 		"alert-bell",
 		`display-message "${PTY_BELL_MESSAGE} #{${PTY_OPTION}}"`,
+		";",
+		"set-hook",
+		"-t",
+		PTY_SESSION_TARGET,
+		"session-renamed",
+		`rename-session ${PTY_SESSION}`,
 	];
 }
 
-export function ptyWindowsFrom(records: readonly string[]): PtyWindow[] {
+/** Marked again as it is taken in (`olderSessions.ts`). */
+export interface OlderMark
+	extends Pick<PtyWindow, "pane" | "devhub" | "workspaceId"> {
+	readonly mark: string;
+}
+
+export interface PtyListing {
+	readonly windows: readonly PtyWindow[];
+	/** Those an earlier DevHub marked with an id of another form. */
+	readonly older: readonly OlderMark[];
+	/** Of each record that did not read, which rule it broke. */
+	readonly unread: readonly string[];
+}
+
+/** Beside `WRONG_WIDTH`: which rule a record broke. */
+const NO_AGENT = "an Agent's PTY that names no Agent";
+
+/**
+ * An earlier DevHub marked an Agent's PTY with the Agent's id itself, and wrote
+ * no `PTY_AGENT_OPTION`.
+ */
+function ownerSaid(
+	kind: string | undefined,
+	agent: string | undefined,
+	mark: string,
+): PtyOwner | undefined {
+	if (kind === "terminal") return { kind };
+	const agentId = readId<AgentId>(markerValue(agent) ?? mark);
+	return agentId === undefined
+		? undefined
+		: { kind: kind === "agent-host" ? kind : "agent", agentId };
+}
+
+/**
+ * Each record is read for itself: one that does not read is left out and named
+ * in `unread`, and never keeps the others from being listed.
+ */
+export function ptyWindowsFrom(records: readonly string[]): PtyListing {
 	const windows: PtyWindow[] = [];
+	const older: OlderMark[] = [];
+	const unread: string[] = [];
 	for (const record of records) {
 		const fields = record.split(FIELD_SEPARATOR);
 		if (fields[0] !== PTY_WINDOW_RECORD) {
-			throw shapeFailure(NOT_ASKED_FOR);
+			unread.push(NOT_ASKED_FOR);
+			continue;
 		}
 		if (fields.length < PTY_WINDOW_FIELDS.length) {
-			throw shapeFailure(WRONG_WIDTH);
+			unread.push(WRONG_WIDTH);
+			continue;
 		}
-		const id = fields[1] ?? "";
-		// A window with no id of DevHub's is not one DevHub made: nothing
-		// here acts on it (the sweep says it).
-		if (!isPtyId(id)) continue;
-		const kind =
-			fields[5] === "agent-host" || fields[5] === "terminal"
-				? fields[5]
-				: "agent";
-		const dead = fields[10] === "1";
-		const pid = Number(fields[6]);
-		const from = markerValue(fields[15]);
-		const shell = markerValue(fields[16]);
-		const container = readContainerTerminal(fields[19] ?? "");
+		const mark = fields[1] ?? "";
+		const window = {
+			pane: fields[2] ?? "",
+			devhub: markerValue(fields[3]),
+			workspaceId: readId<WorkspaceId>(fields[4]),
+		};
+		const id = readId<PtyId>(mark);
+		if (id === undefined) {
+			if (OLDER_MARK.test(mark) && fields[5] === "terminal")
+				older.push({ ...window, mark });
+			// Not one DevHub made: nothing here acts on it.
+			continue;
+		}
+		const owner = ownerSaid(fields[5], fields[6], mark);
+		if (owner === undefined) {
+			unread.push(NO_AGENT);
+			continue;
+		}
+		const dead = fields[11] === "1";
+		const pid = Number(fields[7]);
+		const from = markerValue(fields[16]);
+		const shell = markerValue(fields[17]);
+		const container = readContainerTerminal(fields[20] ?? "");
 		windows.push({
 			id,
-			pane: fields[2] ?? "",
-			owner: markerValue(fields[3]),
-			workspaceId: workspaceIdWritten(fields[4]),
-			kind,
+			...window,
+			owner,
 			...(!dead && pid > 0 ? { pid } : {}),
-			cols: Number(fields[7]) || 0,
-			rows: Number(fields[8]) || 0,
-			activity: markerValue(fields[9]),
-			...(dead ? { exited: ptyEnd(fields[11], fields[12]) } : {}),
-			command: fields[13] ?? "",
-			cwd: fields[14] ?? "",
+			cols: Number(fields[8]) || 0,
+			rows: Number(fields[9]) || 0,
+			activity: markerValue(fields[10]),
+			...(dead ? { exited: ptyEnd(fields[12], fields[13]) } : {}),
+			command: fields[14] ?? "",
+			cwd: fields[15] ?? "",
 			...(from === undefined ? {} : { from }),
 			...(shell === undefined ? {} : { shell }),
-			tty: fields[17] ?? "",
-			written: fields[18] ?? "",
-			...(markerValue(fields[19]) === undefined
+			tty: fields[18] ?? "",
+			written: fields[19] ?? "",
+			...(markerValue(fields[20]) === undefined
 				? {}
 				: { context: "container" as const, container }),
-			title: fields.slice(20).join(FIELD_SEPARATOR),
+			title: fields.slice(21).join(FIELD_SEPARATOR),
 		});
 	}
-	const ids = new Set<PtyId>();
-	for (const window of windows) {
-		if (ids.has(window.id))
-			throw shapeFailure(`two PTY windows carrying one id (${window.id})`);
-		ids.add(window.id);
-	}
-	return windows;
+	return {
+		windows: ptyPanes(windows, ({ pane }) => Number(pane.slice(1))),
+		older,
+		unread,
+	};
 }

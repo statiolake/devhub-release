@@ -85,7 +85,7 @@ An input says how it takes paths (`droppedText`, `model/droppedPaths.ts`):
 | **An Editor window**                                                                                                               | Opens the files as they are, in place, or beside it near one of its sides (`docs/editor.md`, "Files dropped on the Editor").                                                                                                                                                                                                                                                      |
 | **The file tree**                                                                                                                  | Moves rows into the folder under the pointer, copies with the copy modifier; copies files from the OS (`docs/editor.md`, the tree).                                                                                                                                                                                                                                               |
 | **Any other page** (a browser's toolbar, the group chat, an extension's page drawn by DevHub, in its pane or a status item's card) | The paths as they are, into the input under the pointer or with the keys (the default). A page with no input refuses the drag.                                                                                                                                                                                                                                                    |
-| **A live web page** (a browser tab's, an extension's frame)                                                                        | Its own, as on the web: the drag never reaches the window's document, so a site's upload takes the file. A file the page does not take would navigate the tab to it; the tab's navigation guard refuses `file:` (`main/browser/workspaceBrowser.ts`, `whereTo`) except inside a local folder's own profile.                                                                       |
+| **A live web page** (a browser tab's, an extension's frame)                                                                        | Its own, as on the web: the drag never reaches the window's document, so a site's upload takes the file. A file the page does not take would navigate the tab to it: refused, as any `file:` is outside a local folder's own profile (`main/browser/workspaceBrowser.ts`, `whereTo`), without saying so.                                                                          |
 
 ### The copy into the worktree
 
@@ -115,20 +115,26 @@ What is dragged is a pane by its handle's grip, a tab out of the strip, or
 an Agent's row of the Sidebar (`DraggedPage.by`); a tab stands for the one
 page it shows, and for none with several panes.
 
-| Page               | What is taken | What a drop does                                                          |
-| ------------------ | ------------- | ------------------------------------------------------------------------- |
-| **An Agent**       | another Agent | The two become a group (`docs/group-chat.md`, "Making a group of Agents") |
-| **The group chat** | an Agent      | It joins the group                                                        |
-| **Any other page** | nothing       | A pane or a tab: the layout's own drop; a row: nothing                    |
+| Page                                 | What is taken                                           | What a drop does with Shift                                                             |
+| ------------------------------------ | ------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| **An Agent**                         | another Agent                                           | The two become a group (`docs/group-chat.md`, "Making a group of Agents")               |
+| **The group chat**                   | an Agent                                                | It joins the group                                                                      |
+| **An Editor window** that shows text | another such window of its Workspace, on another buffer | Shows the dragged window's buffer at its cursors, and that window closes (`moveBuffer`) |
+| **Any other page**                   | nothing                                                 | As without Shift                                                                        |
 
-- **A pane and a tab** are the layout's drag (`shell/pane/usePaneDrag.ts`):
-  their sides split and move as ever, and only the middle of a pane is
-  offered to its page (`pageOver`, `letGoOnPage`). Where the page answers
-  nothing, and everywhere under the swap's modifier, the middle is the
-  layout's too (`docs/design-language.md`, "Dragging a pane"); where it
-  refuses, letting go there does nothing.
-- **A row** is the browser's drag, heard by the router; the whole page takes
-  it, since a row has no side to go to. Between rows it reorders, as ever.
+- **Shift offers it to the page** (`offersToPage`). Without it a drag is the
+  layout's everywhere, whatever the page takes; with it the page under the
+  pointer is asked, anywhere on it (`PageOver` has the pointer, for a page
+  with more than one place), and what it answers is what happens. It may be
+  pressed and let go of at any time before the drop. While it is not held, the
+  words name what it would do (「Shift を押している間: …」).
+- **A pane and a tab** are the layout's drag (`shell/pane/usePaneDrag.ts`),
+  which asks the page (`pageOver`, `letGoOnPage`). Where the page answers
+  nothing under Shift, the drag is the layout's there too; where it refuses,
+  letting go there does nothing.
+- **A row** is the browser's drag, heard by the router. It has no place in the
+  layout: without Shift, letting go on a page does nothing. Between rows it
+  reorders, as ever.
 - The phone's page has no groups, so there an Agent's page takes none.
 - A page may need main to say whether it takes one (the group's members):
   it answers with a refusal that says so, and asks to be asked `again` once
@@ -170,9 +176,6 @@ folder is trusted (`model/outsideLinks.ts`) is untouched.
 
 ## Known edges
 
-- A file let go on a live web page that does not take it would navigate the
-  tab to `file:`; the tab's guard refuses it (`pageNavigable`: `never`)
-  without saying so, as it refuses any `file:` navigation.
 - The copies' paths are absolute on this Mac: an Agent that runs in a
   container whose mount puts the worktree at another path reads them there.
 - The phone's page (`docs/web-ui.md`) has the same router: a browser's

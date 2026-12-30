@@ -6,6 +6,7 @@ import { SECRET_REF_FORMS } from "../secretRef.js";
 import {
   AGENT_PROFILE_KINDS,
   AGENT_KIND_NAMES,
+  AGENT_KIND_SAID,
   KIND_PROGRAMS,
   programOf,
   reservedProfileIdRule,
@@ -15,7 +16,7 @@ import {
   isProgram,
   kindTakes,
   type KindsKey,
-  GUI_BY_KIND,
+  guiNotChosen,
   isKnownCli,
 } from "../agentProfile.js";
 import {
@@ -45,26 +46,24 @@ import type { TomlPath } from "../tomlPath.js";
 
 const NOT_TAKEN = { code: "invalid_profile" } as const satisfies ValueRefusal;
 
-/** The most of a `description`, which is one line of a list. */
 const DESCRIPTION_LENGTH = 300;
 
-/** What is said of a profile that says no program, and whose kind has none of its own. */
 const NO_COMMAND = "エージェントプロファイルには実行するコマンドが必要です。";
 
-/** The kinds that take `key`, as the note of its type. */
-const kindsSaid = (key: KindsKey): string =>
-  `（kind ${TAKEN_BY[key].join(" か ")} だけ）`;
+const takers = (key: KindsKey): string => TAKEN_BY[key].join(" か ");
 
-/** A profile whose kind does not take `key`. */
+const kindsSaid = (key: KindsKey): string => `（kind ${takers(key)} だけ）`;
+
 const notItsKind = (key: KindsKey): ValueRefusal => ({
   ...NOT_TAKEN,
   at: [key],
-  hint: `${key} を書けるのは kind が ${TAKEN_BY[key].join(" か ")} のプロファイルだけです。消すか、kind を変えてください。`,
+  hint: `${key} を書けるのは kind が ${takers(key)} のプロファイルだけです。消すか、kind を変えてください。`,
 });
 
 const TEXT = { type: "string" } as const;
 
 const PROFILE = {
+  kind: "table",
   rule: (
     profile: VariableTables & {
       readonly kind: AgentProfileKind;
@@ -118,18 +117,14 @@ const PROFILE = {
         row: {
           label: "ランタイム",
           name: "エージェントのランタイム",
-          help: "DevHub が状態を読み取る方法を決める。その他（custom）はターミナルで、それ以外は GUI で起動する。",
-          values: {
-            ...AGENT_KIND_NAMES,
-            custom: "その他（ターミナル、状態なし）",
-          },
+          help: "DevHub が状態を読み取る方法を決める。その他のコマンド（custom）はターミナルで、それ以外は GUI で起動する。",
+          values: AGENT_KIND_SAID,
         },
       },
     ),
     /**
-     * The program to start. It is separate from `kind` because the two answer
-     * different questions: this one is what to start, and `kind` is whose
-     * screen it is, which is the only thing status detection can be keyed on.
+     * The program to start. It is separate from `kind`, which is whose screen
+     * it is, the only thing status detection can be keyed on.
      */
     command: setting(TEXT, {
       rule: (command) =>
@@ -160,11 +155,10 @@ const PROFILE = {
       example: { CLAUDE_CONFIG_DIR: "~/.claude-work" },
     }),
     /**
-     * Variables whose values are secrets, each by its reference
-     * (`model/secretRef.ts`). DevHub resolves each at every start of the
-     * profile's program and hands it over in a file the program's launch reads
-     * and deletes before it starts (`main/secrets/secretLaunch.ts`), so a value
-     * is never in an argv, a log or the settings.
+     * DevHub resolves each at every start of the profile's program and hands it
+     * over in a file the program's launch reads and deletes before it starts
+     * (`main/secrets/secretLaunch.ts`), so a value is never in an argv, a log
+     * or the settings.
      */
     secret_env: secretVariables(
       ({ path, said }) => ({
@@ -178,10 +172,6 @@ const PROFILE = {
         example: { CURSOR_API_KEY: "devhub://local/cursor-api-key" },
       },
     ),
-    /**
-     * Kept out of the person's agent-start pickers and menus: a profile for
-     * `[orchestrator.purposes]` and the orchestrator's starts only.
-     */
     hidden: setting(
       { type: "boolean" },
       {
@@ -195,11 +185,6 @@ const PROFILE = {
         },
       },
     ),
-    /**
-     * What it is good and bad at: what the leader chooses a member's profile
-     * by at each start, beside what its plan has left (`devhub --tell profile
-     * list`, and a start's refusal that lists them).
-     */
     description: setting(TEXT, {
       kept: (description) => description.trim() || undefined,
       rule: (description) =>
@@ -221,7 +206,7 @@ const PROFILE = {
         placeholder: "得意な作業と不得意な作業",
       },
     }),
-    /** The model Claude's server-side advisor tool consults (`--advisor`): a Sonnet agent that asks Opus. */
+    /** For a Sonnet agent that asks Opus. */
     advisor: setting(TEXT, {
       kept: (model) => model.trim(),
       rule: (model) =>
@@ -242,10 +227,8 @@ const PROFILE = {
       },
     }),
     /**
-     * Its sessions start with no tools and the least of a system prompt, for
-     * questions that need only words, as fast and cheap as the model answers
-     * (`docs/agent-gui.md`, "Bare profiles"). The model and effort stay the
-     * profile's.
+     * For questions that need only words, as fast and cheap as the model
+     * answers (`docs/agent-gui.md`, "Bare profiles").
      */
     bare: setting(
       { type: "boolean" },
@@ -263,20 +246,19 @@ const PROFILE = {
     ),
     secrets: SECRETS_MOVED,
     presentation: {
-      removed: GUI_BY_KIND + "プロファイルごとに表示を選ぶ設定はありません。",
+      kind: "removed",
+      removed: guiNotChosen("プロファイルごとに"),
     },
   },
 } as const;
 
-/** An Agent profile, its `command` its kind's where the file names none. */
 export type ConfiguredAgentProfile = Omit<ValuesOf<typeof PROFILE>, "id"> & {
   readonly id: AgentProfileId;
   readonly command: string;
 };
 
 /**
- * The profiles of a file that names none: one of each kind whose program
- * DevHub knows. Nothing checks that a program is
+ * The profiles of a file that names none. Nothing checks that a program is
  * installed: a profile whose program is not fails where it is run, visibly.
  */
 const DEFAULT_PROFILES: readonly ConfiguredAgentProfile[] =
@@ -290,12 +272,11 @@ const DEFAULT_PROFILES: readonly ConfiguredAgentProfile[] =
     }),
   );
 
-/** What writing one does to the defaults. */
 export const ONLY_THOSE_WRITTEN =
   "一つでも書くと、書いたものだけになる: 足すときは、残す既定のものも書く。";
 
-/** `[[agent_profiles]]`: the Agents that can be started. */
 export const AGENT_PROFILES = {
+  kind: "list",
   name: "agent_profiles",
   header: "[[agent_profiles]]",
   docs: "docs/agent-gui.md",
@@ -307,7 +288,6 @@ export const AGENT_PROFILES = {
   rule: idsDiffer,
 } as const satisfies ConfigPart;
 
-/** `profile`, as the file has it, with the program it runs. */
 export function withProgram(
   profile: ValuesOf<typeof PROFILE>,
 ): ConfiguredAgentProfile {
@@ -321,7 +301,7 @@ export function withProgram(
 
 /**
  * `profile` with `typed` as its command: nothing typed is a file that does not
- * say one, so the program is its kind's, where that has one.
+ * say one.
  */
 export function withCommand(
   profile: ConfiguredAgentProfile,
@@ -335,8 +315,7 @@ export function withCommand(
 
 /**
  * `profile` made one of `kind`: a command that was its old kind's program is
- * the new one's, as it is in a file that does not say one, and what the new
- * kind does not take goes.
+ * the new one's, and what the new kind does not take goes.
  */
 export function asKind(
   profile: ConfiguredAgentProfile,

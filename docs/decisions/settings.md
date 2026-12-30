@@ -1,6 +1,9 @@
 # How a setting is declared: decision records
 
-Why a setting of `settings.toml` is said once, and what derives from it. How a record is kept: [README](../README.md#decision-records).
+Why a setting of `settings.toml` is said once, and why a save changes the file
+as it does. How it works is said at the top of the modules named here, under
+`apps/desktop/src/model/`. How a record is kept:
+[README](../README.md#decision-records).
 
 ## 1. A setting is one declaration (2026-12)
 
@@ -17,29 +20,20 @@ way: one declaration, and a new setting is a line.
 
 ### What was decided
 
-1. **One declaration per key.** Each `[table]` of single values is a table
-   in `model/configTables/`, and each of its keys a `setting(schema, {…})`:
-   the schema (the one schema language, `model/schema.ts`), the default,
-   what it means and an example for the reference, and its row's words. The
-   type in `Config`, the defaults, the list of keys, the reading, the check
-   of a save, the writing, the reference's entry and the row are derived.
+1. **One declaration per key** (`configTables/declare.ts`), and everything else
+   derived from it.
 
 2. **Two texts, both in the declaration.** `means` is written for an Agent
    editing the file, with what it needs to choose a value; `row` is written
    for the person looking at a form, where the control says most of it. One
    text for both would be too long for a row or too thin for an Agent.
 
-3. **A retired key stays where it was declared.** Its declaration is
-   replaced by what is said of it (`removed`, `moved`), in its table, so
-   taking a setting away is one edit in one place, and the parser, the
-   check and `/devhub-config` all refuse it by name.
+3. **A retired key stays where it was declared**, replaced by what is said of
+   it, so taking a setting away is one edit in one place.
 
-4. **What is not a declaration.** The lists of things (profiles, actions,
-   Workspace sources, themes, language servers, extensions, keys) have a
-   reader each, because an entry of one is not a setting. A rule between
-   two keys is a function with a name, called beside the check of the
-   declarations. The schema language stays without rules of its own for
-   either.
+4. **What is not a declaration.** The lists of things (profiles, actions, …) had
+   a reader each. _Overturned by record 15._ The schema language stays without
+   rules of its own: a rule between two keys is a function with a name.
 
 5. **The window's wire carries the table as it is.** The Settings page and
    the parser use one set of names, the file's. A second spelling of each
@@ -58,21 +52,15 @@ in two modules.
 
 ### What was decided
 
-1. **A refusal beyond the schema is part of the declaration.** `refused` is
-   the code of a value of the right kind that is out of bounds or not one of
-   the enumeration's; `rule` is a function, for what no schema says; `kept`
-   is what is kept of a value as written. They are functions of one value,
-   in TypeScript: the schema language gets no patterns, no expressions.
+1. **A refusal beyond the schema is part of the declaration**, as functions of
+   one value, in TypeScript: the schema language gets no patterns, no
+   expressions.
 
-2. **The row asks the declaration.** What is typed in a field is held to the
-   declaration (`settledSetting`) and refused with the sentence a refused save
-   says, unless the row has a better one of its own. A row's bounds are the
-   schema's.
+2. **The row asks the declaration**: what is typed in a field is held to it, and
+   refused with the sentence a refused save says.
 
-3. **The file's top level is one list.** `configTables/index.ts` lists each
-   declared table and each part read by hand, once, in the order they are
-   written; the known names, the defaults, the reading and the writing walk
-   it. A part of that list nobody writes is a type error.
+3. **The file's top level is one list**, `configTables/index.ts`, which every
+   walk uses. A part of it nobody writes is a type error.
 
 ## 3. That a key opens something is said in its declaration (2026-12)
 
@@ -82,21 +70,13 @@ strictest"), not what they decide.
 
 ### What was decided
 
-1. **`permission` is a field of the declaration**: the strictest value and
-   the sentence that says it. `PERMISSIONS` in `model/config.ts`, which
-   everything that closes a key reads, is gathered from the declarations; a
-   line is written there by hand only for a key read by hand. The lists of
-   default grants (`agent_access`) are one builder,
-   `model/configTables/agentAccess.ts`, given a table's grants.
+1. **`permission` is a field of the declaration**, and the list everything that
+   closes a key reads is gathered from it (`configPermissions.ts`).
 
-2. **A key may be unset.** A declaration without a `default` is of a key
-   whose absence means something no value says (`[web] host`). It is absent
-   from the values too, not `undefined` spelled out, and is left out of the
-   file.
+2. **A key may be unset.** A declaration without a `default` is of a key whose
+   absence means something no value says (`[web] host`).
 
-3. **The wire extends the declared tables.** `SettingsConfigWire` is
-   `TablesConfig` and the parts read by hand, so a new key of a declared
-   table reaches the window and comes back by being declared.
+3. **The wire extends the declared tables.** _Overturned by record 5._
 
 4. **An enumeration may have `true` and `false` among its words**
    (`mac_option_is_meta`), so the schema says what the file takes and no
@@ -106,31 +86,21 @@ strictest"), not what they decide.
 
 ### What was decided
 
-1. **A key of a declared table may be a table** (`[agents.claude]`): `keys`
-   in place of a schema. A setting is then known by its path in the file,
-   which is what the reader, the check, the permissions and the reference
-   say of it.
+1. **A key of a declared table may be a table** (`[agents.claude]`), so a
+   setting is known by its path in the file.
 
-2. **`sparse` is a fact of the table.** The tables most files have nothing
-   to say in (`[claude]`, `[secrets]`, `[credentials]`, `[ssh]`) are written
-   only as far as they differ from the defaults. The others are written
-   whole, as before.
+2. **Some tables are written only as far as they differ** (`sparse`).
+   _Overturned by record 9._
 
-3. **A list of things in a declared table is declared too** (`[[ssh.keys]]`,
-   `list(schema, {…})`): its entries' schema, and how one is refused. What
-   the keys of an entry mean stays a section of the reference by hand, as
-   for every list of things (record 1).
+3. **A list of things in a declared table is declared too** (`[[ssh.keys]]`).
 
 4. **A rule that names another table stays beside the check** (each of
    `[claude] accounts` is a profile of kind `claude`): a declaration sees
    one value.
 
-5. **A row takes what is typed as the declaration takes it.** An empty field
-   is an unset key where the key may be unset, a list's entries are divided
-   by commas, and a number that must be whole says so in the field; a row
-   says only what its own field adds (`trimmed`, `least`, `placeholder`).
-   What the moment adds to a row (a help that depends on another value) is
-   given where the row is placed.
+5. **A row takes what is typed as the declaration takes it.** A row says only
+   what its own field adds; what the moment adds to it is given where it is
+   placed.
 
 ## 5. The Settings page edits the settings themselves (2026-12)
 
@@ -147,10 +117,9 @@ deleted from the file that way.
 
 ### What was decided
 
-1. **The page is sent `Config` and sends it back.** What crosses is the
-   settings with the keys the file gives as plain text masked (`maskConfig`),
-   nothing else. A part of the file the page draws nothing for comes back as
-   it was sent, so nothing has to be remembered for it to survive a save.
+1. **The page is sent `Config`**, with the keys the file gives as plain text
+   masked, and nothing else, so nothing has to be remembered for a part it draws
+   nothing for to survive a save. _What it sends back is a change (record 14)._
 
 2. **The page edits the settings in their own terms.** A profile's
    description it empties is unset, not an empty string another module turns
@@ -168,15 +137,13 @@ deleted from the file that way.
 
 ### What was decided
 
-1. **The row says it, by how an entry is added** (`add`, in the words of the
-   thing added): the row is then the same list as a profile's arguments. A
-   list without it (`ask_before_commands`) stays one field, its entries
-   divided by commas: its order says nothing, and it is read at a glance.
+1. **The row says it, by how an entry is added** (`add`): it is then a list of
+   fields. One whose order says nothing (`ask_before_commands`) stays one field,
+   read at a glance.
 
-2. **What the page can set, its help does not send to the file.** The order
-   of `[claude] api_keys` was a sentence with the key's path in it, and is a
-   list. The page still never holds a key: an entry is a reference, and what
-   is not one is refused in the field with the forms a reference has.
+2. **What the page can set, its help does not send to the file.** The order of
+   `[claude] api_keys` was a sentence with the key's path in it, and is a list.
+   The page still never holds a key: an entry is a reference.
 
 ## 7. A save changes the entries that changed (2026-12)
 
@@ -190,19 +157,14 @@ lost. An entry that left its defaults out had them written into it.
 
 ### What was decided
 
-1. **Every list changes entry by entry, by one rule** (`align`,
-   `tomlDocument.ts`). An entry with an `id` is the one of that `id`, one
-   without is the one equal to it, and where as many went as came between two
-   that stay, each of them changed. An entry that did not change is not
-   touched, comments and blank lines included; one that moved takes its text
+1. **Every list changes entry by entry, by one rule** (`tomlDocument.ts`): an
+   entry that did not change is not touched, and one that moved takes its text
    with it.
 
-2. **Whether an entry changed is asked of what it means.** The writer is told
-   what the file says in the words a save uses (`meant`), so an entry that
-   leaves its defaults out, or spells a value in another way, has not changed.
+2. **Whether an entry changed is asked of what it means**, so one that leaves
+   its defaults out, or spells a value in another way, has not.
 
-3. **An array on one line is written again as one line.** It has no comment
-   or layout of its own to keep.
+3. **An array on one line is written again as one line.** _Overturned by record 10._
 
 ## 8. A refusal takes its words from the declarations (2026-12)
 
@@ -214,17 +176,11 @@ budget of `[claude]`), and the sentences still told the person to set them.
 
 ### What was decided
 
-1. **A declared setting says what it takes** (`takes`, or its schema in
-   words), and the sentence of a code is what the settings refused by that
-   code say (`takenSentence`). A key's bounds and words are then in the
-   sentence because they are in its declaration.
+1. **A declared setting says what it takes**, and the sentence of a code is made
+   from what the settings refused by that code say.
 
-2. **A key that refuses by a `rule` names its code too** (`refused`), so that
-   it is found by it.
-
-3. **A sentence that stays written by hand has the key from its declaration**
-   (`pathOf`, or the type of the entry's schema): it does not typecheck once
-   the key is gone.
+2. **A sentence that stays written by hand has the key from its declaration**:
+   it does not typecheck once the key is gone.
 
 ## 9. What the person left out stays left out (2026-12)
 
@@ -242,23 +198,16 @@ every default for the same reason.
 
 ### What was decided
 
-1. **One rule for the whole file, tables and lists alike**
-   (`documentToWrite.ts`). A key is in the file after a save when it was in it
-   before or when its value was changed. A value set back to its default keeps
-   its key; a key that has no value any more goes. The value of a key that did
-   not change stays as it was written.
+1. **One rule for the whole file, tables and lists alike**: what the person left
+   out stays left out (`documentToWrite.ts`).
 
-2. **What a key left out reads as is asked of the reader.** The save states
-   every key and takes out the ones the file reads the same without. A
-   profile's `command` hangs on its `kind`, an action's place on the ones
-   before it: neither is a rule the writer has to know, and a new default is
-   none it has to be told.
+2. **What a key left out reads as is asked of the reader.** A profile's
+   `command` hangs on its `kind`, an action's place on the ones before it:
+   neither is a rule the writer has to know, and a new default is none it has to
+   be told.
 
-3. **The document of the settings states every key.** `configDocument` is
-   what two settings are compared by and what a save asks, never the text of a
-   file; `sparse` is gone. In the diff of a changed file a key at its default
-   and a key not written are the same as before, and an empty grant is `[]`
-   on both sides.
+3. **The document of the settings states every key**: it is what two settings
+   are compared by and what a save asks, never the text of a file.
 
 4. **A list with defaults of its own is written whole once it changes.** With
    no `[[agent_profiles]]` in the file DevHub has its own four; an entry added
@@ -295,32 +244,20 @@ comments.
 
 ### What was decided
 
-1. **A key is found by the path it resolves to** (`bodiesOf`,
-   `tomlDocument.ts`), through headings, dots, the braces of inline tables and
-   the entries of lists. What becomes of a key is decided from its path alone,
-   so there is no rule for dotted keys: only the last step, which puts the
-   text on a line or between brackets, asks where the key is written.
+1. **A key is found by the path it resolves to**, however it is spelled, so
+   there is no rule for dotted keys. The rules are at the top of
+   `tomlDocument.ts`.
 
-2. **A new key is written as the ones beside it**: under the heading, with the
-   same dots, or between the same braces, after the last of them.
+2. **Everything between brackets changes entry by entry too**, on one line or on
+   several, and a list or a table that is emptied keeps the comments that are on
+   none of its entries.
 
-3. **Everything between brackets changes entry by entry**, elements of an
-   array and keys of an inline table alike, on one line or on several. A list
-   or a table that is emptied keeps the comments that are on none of its
-   entries. The last entry has a comma after it when the last one there had.
+3. **An entry that moved keeps its text, changed or not.** One whose `id` is not
+   there any more is the one that is most alike and went, since the Settings
+   page can change the `id` of a profile and of a source.
 
-4. **An entry that moved keeps its text, changed or not.** One whose `id` is
-   not there any more is the one that is most alike and went, if at least half
-   of what the two say is the same: the Settings page can change the `id` of a
-   profile and of a source.
-
-5. **A list written `key = [ … ]` is a key**, and stays, empty, when its last
-   entry goes. One written as `[[blocks]]` is its entries, and the key is
-   written, empty, only where a file without it has some.
-
-6. **A list with one entry stays a list.** The settings state one entry as a
-   string where a key takes both (`in` of a keybinding); a list the person
-   wrote keeps its brackets where the reader says that means the same.
+4. **The spelling the person chose stays**: a list written `key = [ … ]` stays a
+   key when it is emptied, and one with one entry stays a list.
 
 ## 11. What a save writes is read back first (2026-12)
 
@@ -335,18 +272,16 @@ writer had made.
 
 ### What was decided
 
-1. **The writer reads its own text back** (`readBack`, in
-   `updateTomlDocument`, so whoever writes such a file has it). It must parse
-   and say what was wanted, or there is no text to write: a refusal that says
-   the file is as it was and names the keys to write by hand. The log has the
-   paths that differ, never the values, which can be keys.
+1. **The writer reads its own text back**, so whoever writes such a file has the
+   check. It must parse and say what was wanted, or there is no text to write: a
+   refusal that names the keys to write by hand. The log has the paths that
+   differ, never the values, which can be keys.
 
 2. **An empty table may be missing.** A table that is only the dots of its
    keys goes with the last of them (record 10), and reads the same.
 
 3. **A lost comment is said on the log and refuses nothing.** The change the
-   person asked for is worth more than the comment. It is said when what the
-   comment is on is still wanted, by the line and the path of that.
+   person asked for is worth more than the comment.
 
 4. **It costs one more parse of the file**, about half a millisecond for a
    file with every default written out, of the 10 to 20 a save of the settings
@@ -376,12 +311,8 @@ entry that had no effect.
 ### What was decided
 
 1. **The change is what was asked for against what is used, never against the
-   file** (`keptEntries.ts`). DevHub takes what it leaves out off the
-   document, states what the rest is to be (record 9), and makes the
-   difference of those two on the file. An entry left out is in neither, so it
-   stays as it is written, one in a list after the entry it was after. It is
-   still said, with its key and why, in Settings ▸ 詳細, and in a notice once
-   for each such state of the file; it stops nothing.
+   file** (`keptEntries.ts`). An entry left out is in neither, so it stays as it
+   is written, and it stops nothing.
 
 2. **A wrong value is replaced by the one the person sets.** Setting the key
    is what puts it right; the value stands where the wrong one stood. A
@@ -392,54 +323,37 @@ entry that had no effect.
    nothing when it is given the value it shows, so the entry's row says the
    value in force and has a button that writes it in place of the wrong one.
 
-   **Only a value is replaced.** Where more than a value stands (a table or a
-   list with something in it: the `[keybindings]` table from before bindings
-   were a list), a setting made there would lose what the person wrote. That
-   write is refused; it names the entry and says to move what is wanted and
-   delete the rest in 詳細. Every other write goes through. A list of values
-   where the key takes a list of values is the one value of that key.
+   **Only a value is replaced.** Where more than a value stands (the
+   `[keybindings]` table from before bindings were a list), a setting made there
+   would lose what the person wrote, so that write alone is refused, naming the
+   entry.
 
 3. **An entry that is removed goes with everything written in it**: a
    profile's retired key goes with the profile.
 
-4. **A reset of a screen takes out what is left out of its settings.** After
-   a reset a screen has what DevHub comes with, and nothing of it is said to
-   be wrong. The question before it names what goes, with what is written
-   there where it is more than a value, and each thing the person made (a
-   profile, a source, an action, an extension), which no default stands in for.
-   What belongs to no screen (a table
-   DevHub does not know) stays.
+4. **A reset of a screen takes out what is left out of its settings**, or it
+   would still be said to be wrong. The question before it names what goes, and
+   each thing the person made, which no default stands in for
+   (`settingsGone.ts`). What belongs to no screen stays.
 
-5. **What can be deleted is deleted in Settings**, by the write every save
-   is. One key DevHub does not know, every key of one retired
-   kind at once, or what stands where a key's value should, whose setting is
-   then the default. A profile, a theme or an extension with something wrong
-   in it is not offered: it has more in it than what is wrong. An unknown key
-   in one is, and deleting the key brings the profile back.
+5. **What can be deleted is deleted in Settings.** A profile, a theme or an
+   extension with something wrong in it is not offered: it has more in it than
+   what is wrong. An unknown key in one is, and deleting the key brings the
+   profile back.
 
-   **It asks first where the person loses by it, and only there.** Where more
-   than a value goes, the question shows what goes, a key given in plain text
-   masked. Where a permission would then allow more than it does now (its
-   default against the strictest value, in force while it cannot be read), it
-   says what it is and what it becomes. The same is said before a reset, of
-   every permission of the screen. Which value is the stricter is asked of the
-   key's own declaration (its strictest value), not of a list of keys; of two
-   values neither of which it is, and neither of which holds the other, the
-   question is asked. A permission without a default declares what it allows
-   unset.
+   **It asks first where the person loses by it, and only there**: where more
+   than a value goes, and where a permission would then allow more than it does
+   now, its default against the strictest value in force. Which value is the
+   stricter is asked of the key's own declaration, not of a list of keys, and
+   where nothing says, the question is asked (`loosenedBy`,
+   `configPermissions.ts`).
 
-6. **They are listed in Settings' 詳細, a row for each**, with why and
-   what to do. Everywhere else one short notice says how many there are and
-   leads there: the main window's at a start, the Settings window's, and what
-   is said beside the language servers. It does not grow with the entries,
-   can be put away, and is not said again in Settings once they were seen in
-   詳細: a notice lies over the work, and over the switches at the
-   page's right edge, and one that named each entry with its reason, standing
-   until all were gone, would have been in the way at every start. The words
-   have one source. A key DevHub does not know is no error: it has no
-   effect in this version and can be deleted. A retired key says what its
-   declaration says of it (record 8): where its setting is now, or why it
-   went.
+6. **They are listed in Settings' 詳細, a row for each.** Everywhere else one
+   short notice says how many there are and leads there, and it is not said
+   again once they were seen: a notice lies over the work, and one that named
+   each entry with its reason, standing until all were gone, would have been in
+   the way at every start. A key DevHub does not know is no error: it has no
+   effect.
 
 7. **What is asked for must itself be readable.** A write whose result has an
    entry left out that was not left out before is refused, naming it.
@@ -449,10 +363,8 @@ entry that had no effect.
    to keep apart in it, and one that changed since it was read
    (`settings-reload.md`).
 
-9. **The settings tree has the same rule by how it is made.** A write of
-   `editor-settings.toml` (the person's or a Workspace's) names one key and
-   changes that one in the document, so it never knew what the others are.
-   `secrets migrate` replaces the values it moved and nothing else.
+9. **The settings tree has the same rule by how it is made**: a write of
+   `editor-settings.toml` names one key and changes that one.
 
 ### What was not done
 
@@ -461,13 +373,6 @@ entry that had no effect.
   they delete it.
 - **The old value is not kept in a comment** when a wrong one is replaced or
   deleted.
-
-### What follows from it
-
-- Of two entries with one `id` the first is used. When it is removed, the
-  second is read from then on.
-- One value where a table should be (`terminal = 5`) is one wrong value: the
-  first setting made in it replaces it.
 
 ## 13. A field that is empty at its default says so in its row (2026-12)
 
@@ -481,15 +386,11 @@ could not say that, so the page kept a second way to draw a setting.
 
 ### What was decided
 
-1. **`emptyAtDefault` is a word of the row.** The field of such a setting is
-   one of text, whatever its value is (a number, a list).
+1. **`emptyAtDefault` is a word of the row.**
 
-2. **`[orchestrator]`'s single values are declared**
-   (`model/configTables/orchestrator.ts`), and their rows are drawn as every
-   other's. What stays drawn in the page is what is no single value (the
-   purposes, the timers) and what another setting decides: the effort's first
-   choice names the Agents' one, a board with a workflow is not taken away,
-   the two hours of `auto_off` are not the same.
+2. **`[orchestrator]`'s single values are declared**, and their rows are drawn
+   as every other's. What stays drawn in the page is what is no single value and
+   what another setting decides.
 
 ## 14. A refused change is put back, and holds up no other (2026-12)
 
@@ -506,11 +407,10 @@ each control showed its new value and none reached the file.
    back, whatever it was refused for, and says why in its row and in the
    page's notice.
 
-2. **The window sends the change, not the settings.** This key to this value,
-   this entry of this list by its name (`model/settingsChange.ts`), which main
-   makes to the newest settings, as it does DevHub's own writes. So a refused
-   change holds up no other, and a change undoes nothing that was written
-   meanwhile, by whomever.
+2. **The window sends the change, not the settings** (`settingsChange.ts`), and
+   main makes it to the newest settings, as it does DevHub's own writes. So a
+   refused change holds up no other, and a change undoes nothing that was
+   written meanwhile, by whomever.
 
 ### What was not chosen
 
@@ -535,34 +435,22 @@ or by the person.
 
 ### What was decided
 
-1. **The whole file is one declaration** (`SETTINGS_FILE`,
-   `model/configTables/index.ts`). What a key can be is one of five things: a
-   setting; a table of declared keys; a table whose keys are names the person
-   gives; a list of tables; a value with a reader of its own (a Project's
-   workflows, whose keys hang on each other).
+1. **The whole file is one declaration** (`configTables/index.ts`), of five
+   kinds of key: a setting; a table of declared keys; a table whose keys are
+   names the person gives; a list of tables; a value with a reader of its own (a
+   Project's workflows, whose keys hang on each other).
 
 2. **One walk of it for each question** (`configTables/fileValues.ts`,
-   `declare.ts`): what the file says (`readValue`), what of the settings a
-   save would write is refused (`wrongIn`), how they are written
-   (`documentOf`), what they are without the file (`defaultsOf`), which keys
-   are retired and which open something. The reference of `/devhub-config` is
-   a walk too (`configReference.ts`): its sections are the file's, in the
-   file's order.
+   `declare.ts`), the reference of `/devhub-config` among them
+   (`configReference.ts`).
 
 3. **A rule stands on what it is about.** One value's on its setting, one
-   between keys on their table, one between entries on their list. It is held
-   when the file is read and when it is saved. Only a rule between two parts
-   of the file (a purpose names a profile) or one that is a save's alone (a
-   key in plain text is kept, never added) is a function of `config.ts`.
+   between keys on their table, one between entries on their list, held when the
+   file is read and when it is saved. Only a rule between two parts of the file,
+   or one that is a save's alone, is a function of `config.ts`.
 
 4. **A default is said once.** The reference states it from the declaration,
    not in the sentence beside it.
-
-### What follows from it
-
-- A variable with a name that is none is refused under that name
-  (`orchestrator.env.<name>`), not under its table: in `[orchestrator]` and in
-  an extension's `secrets`, that variable is left out and the others are used.
 
 ## 16. The keyboard screen is the whole table (2026-12)
 
@@ -575,9 +463,8 @@ and a browser's key recorded there was bound everywhere.
 
 ### What was decided
 
-1. **A row is a line of the table** (`keyLines`, `model/keybindings.ts`): a
-   command with its arguments, bound or not. Every one is recorded, removed
-   and put back by the same edit.
+1. **A row is a line of the table** ([keybindings.md](../keybindings.md)): a
+   command with its arguments, bound or not.
 
 2. **A line's keys are recorded where its own are**, and it stands under that
    place's name in Japanese. A key bound elsewhere says where.
@@ -601,16 +488,14 @@ also asked the person and every extension's author to know each server.
 ### What was decided
 
 1. **Trust decides, not the key.** In a folder the person has not trusted,
-   neither file is opened, and `settings.set` writes neither. Trusted, both
-   are read whole. Whether it is trusted not told counts as not.
-2. **The lists are gone.** `personOnly` and `scope` in a manifest are
-   read by nothing: an extension already published loads, and its row in
-   Settings says that the key is not read;
-   `person_only` in `settings.toml` is said once as no longer needed.
-3. **It is said, with the way out.** That a file is not read is a fact, not
-   an error: where the person sees it says which files, why, and leads to
-   trusting the folder. It is the same trust as an Agent's folder has, with
-   the same words, and no Agent can give it.
+   neither file is opened or written; trusted, both are read whole
+   ([language-servers.md](../language-servers.md), "The settings tree"). Whether
+   it is trusted not told counts as not.
+2. **The lists are gone**, `personOnly` and `scope` in a manifest and
+   `person_only` in `settings.toml`: they are read by nothing, which is said.
+3. **It is said, with the way out**, as a fact and not an error. It is the same
+   trust as an Agent's folder has, with the same words, and no Agent can give
+   it.
 4. **A change of trust takes effect at once, both ways**, and starts the
    Workspace's servers again, since some settings are taken only as a server
    starts.
@@ -645,22 +530,17 @@ and changes with their releases.
 
 ### What was decided
 
-1. **Trust decides, not the server.** In a folder the person has not trusted
-   no server of the Workspace's machine or container starts, whichever it
-   is. A list of safe servers would be the list of keys again. The folder
-   is the one the server is started for: a file of another repository, open
-   in a trusted Workspace, needs that repository's trust when a server would
-   start for it. One a running server led to (a library, by a jump) stays
-   with that server, so nothing starts and nothing is asked.
-2. **An extension's part counts when it can do the same**: it is given the
-   folder and starts programs, by what its manifest declares. One that only
-   reads and draws, and every `ui` part, is as before.
-3. **Opening a file is not a question.** It opens and is highlighted at
-   once; what waits is one quiet word in the status bar, with what is not
-   read (record 17), since it is one trust and one press. No note is shown
-   for servers alone: every new folder would have one. A key
-   that asks a server answers with the same, and typing is never
-   interrupted.
+1. **Trust decides, not the server.** In a folder the person has not trusted no
+   server of the Workspace's machine or container starts, whichever it is. A
+   list of safe servers would be the list of keys again. A file of another
+   repository, open in a trusted Workspace, needs that repository's trust when a
+   server would start for it ([language-servers.md](../language-servers.md),
+   "The settings tree").
+2. **An extension's part counts when it can do the same**
+   ([extensions.md](../extensions.md), "Activation and processes").
+3. **Opening a file is not a question.** What waits is one quiet word in the
+   status bar, with what is not read (record 17), since it is one trust and one
+   press. No note is shown for servers alone: every new folder would have one.
 4. **Trusted, everything starts at once** for the documents that are open;
    not trusted any more, it stops.
 

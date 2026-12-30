@@ -1,4 +1,3 @@
-/** What a listener is told. */
 type SaidTo<Listener> = Listener extends (...said: infer Said) => unknown
   ? Said
   : never;
@@ -18,7 +17,7 @@ type SaidTo<Listener> = Listener extends (...said: infer Said) => unknown
 export class Listeners<Listener> {
   readonly #all = new Set<{ readonly listener: Listener }>();
 
-  /** Hear from now on; returns the way to stop. Added twice, it hears twice. */
+  /** Returns the way to stop. Added twice, it hears twice. */
   add(listener: Listener): () => void {
     const own = { listener };
     this.#all.add(own);
@@ -35,7 +34,6 @@ export class Listeners<Listener> {
     this.#all.clear();
   }
 
-  /** Tell each what is said to it. */
   tell(...said: SaidTo<Listener>): void {
     this.each((listener) => {
       (listener as (...said: unknown[]) => unknown)(...said);
@@ -82,7 +80,6 @@ export class KeyedListeners<Key, Listener> {
     };
   }
 
-  /** What is listened to now. */
   keys(): readonly Key[] {
     return [...this.#by.keys()];
   }

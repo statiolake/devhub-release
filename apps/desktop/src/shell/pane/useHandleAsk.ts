@@ -8,7 +8,7 @@
  * that pane's box, and nothing more until it comes back.
  */
 
-import type { PageId } from "../../model/pageId";
+import { type PaneId } from "../../model/ids";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { LayoutRect } from "../../model/geometry";
 import {
@@ -20,34 +20,33 @@ import {
 
 export interface HandleAsk {
   /** The pane whose handle was asked for. */
-  readonly near: PageId | undefined;
+  readonly near: PaneId | undefined;
   /** The pane the pointer is in, or in whose corner of the gap it is. */
-  readonly over: PageId | undefined;
+  readonly over: PaneId | undefined;
 }
 
 export function useHandleAsk(
   root: RefObject<HTMLElement | null>,
-  boxes: ReadonlyMap<PageId, LayoutRect> | undefined,
+  boxes: ReadonlyMap<PaneId, LayoutRect> | undefined,
   /** Whether what a pane shows is a native view. */
-  native: (pane: PageId) => boolean,
+  native: (pane: PaneId) => boolean,
 ): HandleAsk {
-  const [near, setNear] = useState<PageId>();
-  const [over, setOver] = useState<PageId>();
+  const [near, setNear] = useState<PaneId>();
+  const [over, setOver] = useState<PaneId>();
   const now = useRef({ boxes, native });
   now.current = { boxes, native };
   useEffect(() => {
-    let open: PageId | undefined;
-    let asked: PageId | undefined;
+    let open: PaneId | undefined;
+    let asked: PaneId | undefined;
     let resting: number | undefined;
-    // A press is about what is under it (the gap is the divider's grab), so
-    // from it on nothing asks, until the pointer has let go and gone out of
-    // the corners: a divider's drag opens no handle, nor does its end.
+    // From a press on, until the pointer has let go and gone out of the
+    // corners, nothing asks: a divider's drag opens no handle, nor its end.
     let pressed = false;
-    const say = (id: PageId | undefined) => {
+    const say = (id: PaneId | undefined) => {
       open = id;
       setNear(id);
     };
-    const ask = (id: PageId | undefined) => {
+    const ask = (id: PaneId | undefined) => {
       if (asked === id) return;
       asked = id;
       window.clearTimeout(resting);

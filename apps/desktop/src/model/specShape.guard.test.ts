@@ -1,9 +1,8 @@
 /**
  * A specification says what is (`docs/decisions/` says why, and what it
- * replaced; the work ledger says what is left). These specs once grew
- * a migration appendix, "As built" sections in the order they were
- * built and decisions read through later ones; this fails on those marks
- * coming back.
+ * replaced; the work ledger says what is left): no migration appendix, no "As
+ * built" sections in the order they were built, no decisions read through later
+ * ones. This fails on their marks.
  */
 
 import { readFileSync } from "node:fs";
@@ -26,7 +25,6 @@ const SPECS = [
   "copilot.md",
 ] as const;
 
-/** What a decision record or the work ledger says, never the spec. */
 const MARKS: readonly RegExp[] = [
   /As built/u,
   /\b[Dd]ecisions? \d/u,

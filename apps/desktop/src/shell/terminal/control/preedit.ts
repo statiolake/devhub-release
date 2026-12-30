@@ -67,7 +67,6 @@ const settledAt = (real: CursorCell | undefined): PreeditAnchor => ({
 
 export const NO_ANCHOR = settledAt(undefined);
 
-/** A prediction no cursor confirmed: the program did not echo it as text. */
 export { PREDICTION_TTL_MS };
 
 /** Where the preedit goes: after every commit still on its way. */
@@ -150,7 +149,6 @@ export function cursorSeen(
   return settled;
 }
 
-/** A prediction nothing confirmed in time is dropped. */
 export function expired(anchor: PreeditAnchor, now: number): PreeditAnchor {
   if (anchor.pending.length === 0) return anchor;
   return now - anchor.since >= PREDICTION_TTL_MS
@@ -206,7 +204,7 @@ export class TerminalPreedit {
     const surface = this.#surface;
     const step = imeStep(this.#ime, event, { pastes: true });
     this.#ime = step.state;
-    if (event.type === "compositionstart")
+    if (event.kind === "compositionstart")
       this.#anchor = expired(this.#anchor, surface.now());
     if (
       step.commit !== undefined &&
@@ -231,17 +229,13 @@ export class TerminalPreedit {
     this.place();
   }
 
-  /** A key went to the program: no more predicting where its cursor goes. */
   keySent(): void {
     this.#anchor = forgotten(this.#anchor);
   }
 
   /**
-   * The preedit at the anchor, and the textarea on it as its twin, so the
-   * IME's candidates open at the clause drawn (`grid/imeTextarea.ts`).
-   * Called synchronously from every composition event: on an auto-commit
-   * the next composition starts in the same task, and Chromium reports the
-   * textarea's bounds after the event.
+   * The preedit at the anchor, and the textarea on it: called synchronously
+   * from every composition event (`shell/grid/imeTextarea.ts` says why).
    */
   place(): void {
     const { input, canvas, cell, paint, font, measure } = this.#surface;

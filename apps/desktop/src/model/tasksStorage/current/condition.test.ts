@@ -1,3 +1,8 @@
+import {
+  aNumberedAgentId,
+  anEscalationId,
+  aTaskId,
+} from "../../ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   CONDITION_KINDS,
@@ -8,9 +13,9 @@ import {
 import { SOME_MARKS } from "../../condition.testKit.js";
 import { linkId } from "../../github.js";
 import { taskSubject } from "../../subject.js";
-import { taskId } from "../../orchestrationIds.js";
 import { conditionFrom, conditionJson } from "./condition.js";
 
+const AGENT = aNumberedAgentId(1);
 const PR = "https://github.com/acme/app/pull/9";
 const ISSUE = "https://github.com/acme/app/issues/2";
 
@@ -27,13 +32,13 @@ const STORED: Record<ConditionKind, string> = {
   direct_talk: "1700000000001",
   report_withdrawn: "1700000000002",
   card_held: "1700000000003",
-  screening: "!12",
-  question: "member_question agent=a1 request=q1",
+  screening: `escalation ${anEscalationId(12)}`,
+  question: `member_question agent=${AGENT} request=q1`,
   untracked_issue: "",
-  shared_issue: `${ISSUE} 1 3`,
-  dependency_sync: `untracked blocker ${ISSUE} %1`,
+  shared_issue: `${ISSUE} ${aTaskId(1)} ${aTaskId(3)}`,
+  dependency_sync: `untracked blocker ${ISSUE} ${aTaskId(1)}`,
   illegal_wait: "77de",
-  usage_limit: "agent=a1 cli=claude entry=e 1",
+  usage_limit: `agent=${AGENT} cli=claude entry=e 1`,
   agent_untasked: "untasked",
   gate_check: "slot 2",
   gate_removed: "gate=3 を %1 から外した",
@@ -51,24 +56,23 @@ const STORED: Record<ConditionKind, string> = {
   review_approved: PR,
   changes_requested: PR,
   cards_closed: `${ISSUE} closed,${PR} merged`,
-  permission: "agent=a1 request=r 1",
+  permission: `agent=${AGENT} request=r 1`,
   question_untasked: "r1",
-  member_stopped: "agent=a1",
-  browser_handover: "agent=a1 since=5",
-  credential_question: "agent=a1 question=q3 since=5",
-  words_untaken: "agent=a1",
-  interrupt_failed: "agent=a1",
-  wait_again: "agent=a1",
-  leader_wait: "agent=a1",
+  member_stopped: `agent=${AGENT}`,
+  browser_handover: `agent=${AGENT} since=5`,
+  credential_question: `agent=${AGENT} question=q3 since=5`,
+  words_untaken: `agent=${AGENT}`,
+  interrupt_failed: `agent=${AGENT}`,
+  wait_again: `agent=${AGENT}`,
+  leader_wait: `agent=${AGENT}`,
   task_stalled: "failed leader_turn",
   shared_cause: "no_profile",
   unseen_words: "unclear",
   trouble_same: "failed",
 };
 
-const subject = taskSubject(taskId(1));
+const subject = taskSubject(aTaskId(1));
 
-/** Other marks of a kind, and their text. */
 function other<K extends ConditionKind>(
   kind: K,
   marks: MarksOf[K],
@@ -79,10 +83,9 @@ function other<K extends ConditionKind>(
 
 describe("a condition as the tasks file keeps it", () => {
   it.each(CONDITION_KINDS)("%s: reads, and is written the same", (kind) => {
-    const stored = { subject: "task 1", kind, marks: STORED[kind] };
+    const stored = { subject: `task ${aTaskId(1)}`, kind, marks: STORED[kind] };
     const read = conditionFrom(stored);
     expect(read).toEqual({ subject, kind, marks: SOME_MARKS[kind] });
-    // A pull request is written by its item's id.
     expect(conditionJson(read!)).toEqual({
       ...stored,
       marks: stored.marks.replaceAll(PR, linkId(PR)),
@@ -120,7 +123,7 @@ describe("a condition as the tasks file keeps it", () => {
   it("does not read where its marks are not its kind's", () => {
     for (const [kind, marks] of [
       ["permission", "purpose=member"],
-      ["usage_limit", "agent=a1 cli=gone entry=e"],
+      ["usage_limit", `agent=${AGENT} cli=gone entry=e`],
       ["screening", "x"],
       ["gate_overdue", '[["gate_overdue g1",1]]'],
       ["task_stalled", "failed something_else"],

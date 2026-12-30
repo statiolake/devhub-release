@@ -3,7 +3,6 @@ import type { TableNode } from "../../devhub.js";
 
 type Cell = string | number;
 
-/** Numbers before text, and as numbers; text as names sort. */
 function byCell(left: Cell, right: Cell): number {
   if (typeof left === "string" && typeof right === "string")
     return byName(left, right);
@@ -13,9 +12,8 @@ function byCell(left: Cell, right: Cell): number {
 }
 
 /**
- * A table's rows in the order its `sort` asks for, whoever sorts them: a
- * row with no cell in the column after the rest in either direction, equal
- * rows as they were given.
+ * A table's rows in the order its `sort` asks for (`TableModel` says which),
+ * whoever sorts them.
  */
 export function inTableOrder(
   rows: TableNode["rows"],

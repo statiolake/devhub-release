@@ -3,9 +3,8 @@ import { escalationsShown, taskWireOf } from "./boardWire.testKit.js";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { bothRead } from "../../model/refusal.js";
 import type { AgentStatus } from "../../model/agentStatus.js";
-import type { AgentId } from "../../model/ids.js";
+import type { AgentId, TaskId } from "../../model/ids.js";
 import type { AgentSaid } from "../../model/agents.testKit.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
 import { serviceWith } from "./servicePorts.testKit.js";
 import type { Escalations } from "./escalations.js";
 import { answerAbout, answeredNext } from "./eventWords.js";
@@ -23,6 +22,7 @@ import { isDraft, type Escalation } from "../../model/escalations.js";
 import { troubleOpen } from "../../model/troubles.js";
 import { ORCH, tick } from "./forks.testKit.js";
 import {
+	BODY,
 	WORKER,
 	withoutMemory,
 	aRaise,
@@ -33,7 +33,7 @@ import {
 	theOrchestrator,
 } from "./orchestratorWorld.testKit.js";
 
-/** A question shown to the person that a "はい" settles: the leader's, or `agent`'s. */
+/** The leader's, or `agent`'s. */
 const asksLeave = (
 	run: { readonly service: OrchestratorService },
 	task: TaskId,
@@ -48,10 +48,7 @@ const asksLeave = (
 		}),
 	);
 
-/**
- * An escalation raised and shown: a draft first, shown at the next pass
- * (no raiser named: none to wait for; the task's member not running).
- */
+/** Shown at the next pass: no raiser named, the task's member not running. */
 function raiseShown(
 	service: OrchestratorService,
 	request: Parameters<Escalations["raise"]>[0],
@@ -60,11 +57,10 @@ function raiseShown(
 	service.observe();
 	const shown = service.escalations.byId(drafted.id);
 	if (shown === undefined || isDraft(shown))
-		throw new Error(`!${String(drafted.id)} is still a draft`);
+		throw new Error(`!${String(drafted.number)} is still a draft`);
 	return shown;
 }
 
-/** The heading over the master's words in the main leader's copy of an answer, as a pattern. */
 const LEADER_WORDS_HEAD = INJECTED_TEXTS.answered_words.text.replace(
 	/[.*+?^${}()|[\]\\]/gu,
 	"\\$&",
@@ -74,17 +70,16 @@ describe("the service with forks", () => {
 	function world(
 		options: {
 			forkDeliveries?: boolean;
-			/** A launch: off, the router restored with no session yet. */
+			/** Off, the router restored with no session yet. */
 			launch?: boolean;
-			/** The invariant held over the task agents (`task.idle`). */
+			/** Held over the task agents (`task.idle`). */
 			invariant?: boolean;
-			/** Every fork fails to launch. */
+			/** To launch. */
 			startFails?: boolean;
-			/** No profile can run a fork while this says so (`PurposesExhausted`). */
+			/** While it says so (`PurposesExhausted`). */
 			exhausted?: () => boolean;
-			/** The ports' `transcript`. */
 			transcript?: (agentId: AgentId) => Promise<string | undefined>;
-			/** The mode it starts in; absent: full (off for a launch). */
+			/** Absent: full (off for a launch). */
 			mode?: "full" | "saving" | "off";
 		} = {},
 	) {
@@ -93,7 +88,7 @@ describe("the service with forks", () => {
 		const clock = new HandClock(1_000_000);
 		const sent: string[] = [];
 		const started: { label: string; text: string }[] = [];
-		/** DevHub's own failures on the アプリ内通知, by key. */
+		/** On the アプリ内通知, by key. */
 		const notices = new Map<string, OwnFailure>();
 		const agents: AgentSaid[] = [theOrchestrator()];
 		const store = TaskStore.inMemory();
@@ -168,7 +163,7 @@ describe("the service with forks", () => {
 				? { invariant: () => ({ items: [] }) }
 				: {}),
 		});
-		/** Fork `id` takes a turn: working, then idle. */
+		/** Working, then idle. */
 		const turn = async (id: string) => {
 			const at = agents.findIndex((one) => one.id === id);
 			agents[at] = { ...agents[at]!, status: "working" };
@@ -190,9 +185,6 @@ describe("the service with forks", () => {
 			notices,
 		};
 	}
-
-	const BODY =
-		"## 決めてほしいこと\nどうするか\n\n## マスターに聞く理由\n本番の挙動が変わり、取り消せない";
 
 	it("a clean restart: the handler at work waits for the new orchestrator, init goes to it, the plan is untouched", async () => {
 		const run = world();
@@ -230,7 +222,7 @@ describe("the service with forks", () => {
 		expect((run.started[1] as { orchestratorId?: string }).orchestratorId).toBe(
 			fresh,
 		);
-		expect(run.started[1]!.label).toBe(`!${String(one.id)} の対応`);
+		expect(run.started[1]!.label).toBe(`!${String(one.number)} の対応`);
 		expect(JSON.stringify(run.store.tasks())).toBe(plan);
 		// Closed, kept answered: the delivery carries the answer.
 		expect(
@@ -291,7 +283,7 @@ describe("the service with forks", () => {
 		};
 		await settled();
 		const open = () => run.service.troubles.all().filter(troubleOpen);
-		expect(open().map((one) => [one.condition?.marks, one.tasks])).toEqual([
+		expect(open().map((one) => [one.condition?.marks, one.taskIds])).toEqual([
 			[{ kind: "no_profile" }, ids],
 		]);
 		expect(open()[0]!.markdown).toContain("claude-max（claude）: 上限に達した");
@@ -302,7 +294,9 @@ describe("the service with forks", () => {
 		const first = open()[0]!;
 		run.service.troubles.handleTrouble(first.id, "retry");
 		await settled();
-		expect(open().map((one) => [one.id, one.tasks])).toEqual([[first.id, ids]]);
+		expect(open().map((one) => [one.id, one.taskIds])).toEqual([
+			[first.id, ids],
+		]);
 		exhausted = false;
 		run.service.troubles.handleTrouble(open()[0]!.id, "retry");
 		await settled();
@@ -366,7 +360,7 @@ describe("the service with forks", () => {
 		expect(failed().map((one) => one.act)).toEqual(["leader_turn"]);
 		expect(
 			[...run.notices.keys()].filter((one) =>
-				one.endsWith(`:%${String(task.id)}`),
+				one.endsWith(`:%${String(task.number)}`),
 			),
 		).toEqual([]);
 	});
@@ -386,25 +380,24 @@ describe("the service with forks", () => {
 		// said so), then the master's words as written.
 		expect(run.sent).toEqual([
 			expect.stringContaining(
-				`!${String(one.id)} (%${String(task.id)}) にマスターが答えました。答えは別のリーダーの番が受けて動きます`,
+				`!${String(one.number)} (%${String(task.number)}) にマスターが答えました。答えは別のリーダーの番が受けて動きます`,
 			),
 		]);
 		expect(run.sent[0]).toMatch(
 			new RegExp(
-				`${LEADER_WORDS_HEAD}\n!${String(one.id)} 「承認する」\n\n`,
+				`${LEADER_WORDS_HEAD}\n!${String(one.number)} 「承認する」\n\n`,
 				"u",
 			),
 		);
-		// Last, what the main leader does with the answer.
-		expect(withoutMemory(run.sent[0]!).endsWith(answeredNext(one.id))).toBe(
+		expect(withoutMemory(run.sent[0]!).endsWith(answeredNext(one.number))).toBe(
 			true,
 		);
 		expect(run.sent[0]).toContain("■ エスカレーションの題と本文\n");
 		expect(run.sent[0]).toContain("「本番DB」");
 		expect(run.started).toHaveLength(1);
-		expect(run.started[0]!.label).toBe(`!${String(one.id)} の対応`);
+		expect(run.started[0]!.label).toBe(`!${String(one.number)} の対応`);
 		expect(
-			run.started[0]!.text.startsWith(`!${String(one.id)} 「承認する」`),
+			run.started[0]!.text.startsWith(`!${String(one.number)} 「承認する」`),
 		).toBe(true);
 		expect(run.service.leaderTurns.isFork(anAgentId("fork-1"))).toBe(true);
 		// Its turn: working, then idle — its summary reaches the router not.
@@ -482,13 +475,11 @@ describe("the service with forks", () => {
 		run.agents.push(aWorldAgent(WORKER, { name: "worker" }));
 		const task = taskWithMember(run, { title: "移行" });
 		run.service.observe();
-		// The nag at its bind taken: shown while the member is stopped and
-		// nothing is on its way to it (none is shown while it runs).
+		// So it is shown.
 		await tick();
 		const one = asksLeave(run, task.id, WORKER);
 		await run.service.answers.give(one.id, "承認する");
 		await tick();
-		// The member set to work meanwhile.
 		const working = run.agents.findIndex((agent) => agent.id === WORKER);
 		run.agents[working] = { ...run.agents[working]!, status: "working" };
 		run.service.observe();
@@ -532,12 +523,10 @@ describe("the service with forks", () => {
 		await run.service.answers.give(one.id, "承認する");
 		await tick();
 		expect(run.started).toEqual([]);
-		// The main leader carries the answer: it gets it there, once — no
-		// copy besides; after the words, as
-		// DevHub's, what it does with them.
+		// The main leader carries it: once, no copy besides.
 		expect(run.sent.map(withoutMemory)).toEqual([
-			`!${String(one.id)} 「承認する」\n${answerAbout({ id: task.id, title: "移行" }, one.id, "本番DB")}`,
-			answeredNext(one.id),
+			`!${String(one.number)} 「承認する」\n${answerAbout(task, one.number, "本番DB")}`,
+			answeredNext(one.number),
 		]);
 	});
 	describe("external gate checks", () => {
@@ -576,7 +565,7 @@ describe("the service with forks", () => {
 			[ORCH, expect.stringMatching(/^はじめに README を読んで/u)],
 		]);
 		expect(run.service.leaderTurns.forkList()).toMatchObject([
-			{ label: "[devhub.init] の対応", state: "working", agentId: ORCH },
+			{ label: "[devhub.init] の対応", kind: "working", agentId: ORCH },
 		]);
 		expect(
 			run.service.lines
@@ -715,30 +704,28 @@ describe("the service at launch: the router has no session to fork yet", () => {
 			aRaise(task.id, {
 				recommendation: { text: "承認する", reversible: true },
 				title: "本番DB",
-				markdown:
-					"## 決めてほしいこと\nどうするか\n\n## マスターに聞く理由\n本番の挙動が変わり、取り消せない",
+				markdown: BODY,
 			}),
 		);
-		// The person answers while off: their words go at once — to a fork,
-		// which has no session to fork: held, not failed, not dropped. The
-		// router is told of it (one record: the escalation — no screener
-		// here, its own title and body — then the words), and its init goes
-		// now, off or not: a turn of the pool, its skill invoked.
+		// To a fork, which has no session to fork: held, not failed, not dropped. The
+		// router is told of it (no screener here: the escalation's own title and
+		// body), and its init goes now, off or not.
 		await service.answers.give(one.id, "承認する");
 		await tick();
 		expect(started).toEqual([]);
 		expect(sent).toEqual([
 			expect.stringMatching(
 				new RegExp(
-					`^!${String(one.id)} \\(%${String(task.id)}\\) にマスターが答えました。[\\s\\S]*\\n!${String(one.id)} 「承認する」\\n\\n`,
+					`^!${String(one.number)} \\(%${String(task.number)}\\) にマスターが答えました。[\\s\\S]*\\n!${String(one.number)} 「承認する」\\n\\n`,
 					"u",
 				),
 			),
 			expect.stringMatching(/^\/make-progress \[devhub\.init\]/u),
 		]);
-		// The copy ends with what the main leader does with the answer.
-		expect(withoutMemory(sent[0]!).endsWith(answeredNext(one.id))).toBe(true);
-		expect(service.leaderTurns.forkList().map((fork) => fork.state)).toEqual([
+		expect(withoutMemory(sent[0]!).endsWith(answeredNext(one.number))).toBe(
+			true,
+		);
+		expect(service.leaderTurns.forkList().map((fork) => fork.kind)).toEqual([
 			"queued",
 			"working",
 		]);

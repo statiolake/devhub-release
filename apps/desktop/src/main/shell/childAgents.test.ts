@@ -1,5 +1,3 @@
-/** When a child is over, and what its parent is told of it. */
-
 import { describe, expect, it } from "vitest";
 import {
 	EMPTY_TRANSCRIPT,
@@ -21,7 +19,7 @@ const ready = (
 	over: Partial<Transcript> = {},
 ): Transcript => ({
 	...EMPTY_TRANSCRIPT,
-	state: { phase: "ready", turn: "none" },
+	state: { kind: "ready", turn: "none" },
 	entries,
 	...over,
 });

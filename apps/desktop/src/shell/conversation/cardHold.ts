@@ -1,22 +1,17 @@
 /**
- * A card has the keys while the composer has the focus.
- *
- * A page is given what an input method composes only in a field, and from the
- * key that starts it: a letter pressed with the focus on a card, and the focus
- * moved to the composer as it goes down, is there as the bare letter. So the
- * card itself, and an option of its question, never keep the focus: whatever
- * puts it on one (a click, Tab, `focus()`) leaves it in the composer, which
- * gives that element its keys first (`at`, `requestKeys.ts`) until something
- * is written there. What takes the focus for what it is keeps it: a card's
- * buttons, its fields, the band that scrolls what it acts on.
+ * A card has the keys while the composer has the focus (docs/agent-gui.md, "The
+ * composer has the focus for it"). Whatever puts the focus on the card itself
+ * or on an option of its question (a click, Tab, `focus()`) leaves it in the
+ * composer, which gives that element its keys first (`at`, `requestKeys.ts`)
+ * until something is written there.
  *
  * It is drawn where the keys are (`data-held`, and `data-lent` on the
  * composer), and told to a screen reader as the composer's active descendant.
  *
  * The element keeps the keys while the focus is out of the conversation, and
  * has them again when it comes back, as a focused one would. They are the
- * composer's again once words are in it or an input method composes there, at
- * a press on it, and when the person goes to anything else here.
+ * composer's again once words are in it or an input method composes there, at a
+ * press on it, and when the person goes to anything else here.
  */
 
 import { wordsSelected } from "../selection";
@@ -25,7 +20,6 @@ import { raisesKeyboard } from "../window/keyboard";
 import { isOf } from "./chunkElements";
 import { OPTION } from "./requestKeys";
 
-/** What of a card gives its focus to the composer: itself, and a question's options. */
 const HOLDS = `.conversation-request, ${OPTION}`;
 
 let ids = 0;
@@ -35,7 +29,6 @@ export interface CardHold {
   readonly at: () => HTMLElement | undefined;
   /** Whether `card` has the keyboard, by its own focus or by the composer's. */
   readonly has: (card: Element) => boolean;
-  /** The keys are the composer's own again. */
   readonly release: () => void;
   /** The focus is really put on what had the keys, for a key that starts from there (Tab). */
   readonly step: () => void;
@@ -62,7 +55,6 @@ export function useCardHold(
       if (held.current?.isConnected === false) held.current = undefined;
       return held.current;
     };
-    /** Say on the page who has the keys now. */
     const draw = () => {
       const field = composer.current;
       const now = document.activeElement === field ? at() : undefined;
@@ -190,7 +182,6 @@ export function useCardHold(
     };
   }, [surface, composer, belongs, tools]);
 
-  // A card that is gone has no keys, whoever took it away.
   useLayoutEffect(() => tools.draw());
 
   return tools;

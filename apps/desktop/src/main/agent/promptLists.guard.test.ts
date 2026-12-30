@@ -38,7 +38,6 @@ const CARDS: readonly VerbCard[] = Object.values(VERB_CARDS);
 const flagsOf = (card: VerbCard): readonly TellFlag[] =>
 	"takes" in card ? (card.takes.flags ?? []) : [];
 
-/** The one part of `text` that `pattern` captures. */
 function part(text: string, pattern: RegExp): string {
 	const found = pattern.exec(text)?.[1];
 	if (found === undefined) throw new Error(`${String(pattern)} is not said`);
@@ -67,9 +66,9 @@ describe("a list the prompts write by hand", () => {
 		const said: Record<MemberProfileProblem<unknown>["kind"], string> = {
 			bare: "素のもの",
 			no_gui: "GUI がないもの",
-			limited: "上限に達したもの",
+			limited: "いま上限のもの",
 		};
-		expect(DEVHUB).toContain(`(${Object.values(said).join("、")}は断られ`);
+		expect(DEVHUB).toContain(`(${Object.values(said).join("、")}は断る`);
 	});
 
 	it("says every name the leader's side gives", () => {
@@ -112,7 +111,7 @@ describe("a list the prompts write by hand", () => {
 	it("says every verb refused on a page a secret was filled into", () => {
 		const said = part(
 			BROWSER,
-			/そのページが変わるまで (.+?) と CDP の直接の命令は断られる/u,
+			/このページが変わるまで (.+?) と CDP の直接の命令は使えない/u,
 		);
 		const verbs = CARDS.flatMap(({ spelled }) =>
 			spelled.startsWith("browser ")

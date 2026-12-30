@@ -1,7 +1,6 @@
 /**
- * Entering insert mode (`:help inserting`): `i a I A gI o O`. A count types
- * the insert that many times (`3ix<Esc>`), in one undo step. `gi` starts at
- * the `'^` mark, where insert mode last stopped.
+ * Entering insert mode (`:help inserting`). A count: `docs/editor.md`, "Count
+ * on an insert".
  */
 
 import { rangeInLine } from "../../../model/rangeInLine";
@@ -10,11 +9,10 @@ import { defineAction } from "../registry";
 import { clampPos } from "../cursors";
 import { newLineIndent } from "../indents";
 import { marks } from "./marks";
-import { indentOf, nextGrapheme } from "../text";
+import { indentOf, columnPast } from "../text";
 import { formatSettings } from "../options/formatoptions";
 import { leadersAt, newlineWithLeaders } from "../insert/wrap";
 
-/** Put every cursor at the column `columnOf` gives for its line. */
 function placeAtColumn(
   ctx: ChangeContext,
   columnOf: (text: string) => number,
@@ -53,12 +51,16 @@ export const appendAfter = defineAction({
       const text = ctx.buffer.getLineContent(lineNumber);
       ctx.placeCursor(index, {
         lineNumber,
-        column: nextGrapheme(text, column - 1) + 1,
+        column: columnPast(text, column),
       });
     });
     ctx.startInsert({ count });
   },
 });
+
+const placeAtEnd = (ctx: ChangeContext): void => {
+  placeAtColumn(ctx, (text) => text.length + 1);
+};
 
 export const insertFirstNonBlank = defineAction({
   id: "insertFirstNonBlank",
@@ -86,7 +88,6 @@ export const insertColumnOne = defineAction({
   },
 });
 
-/** `gi`: insert where insert mode stopped last (`'^`), as `i` where there is none. */
 export const insertAtLastStop = defineAction({
   id: "insertAtLastStop",
   title: "前回挿入をやめた位置から挿入",
@@ -111,16 +112,12 @@ export const appendAtEnd = defineAction({
   repeatable: true,
   inserts: true,
   run(ctx, count) {
-    placeAtColumn(ctx, (text) => text.length + 1);
+    placeAtEnd(ctx);
     ctx.startInsert({ count });
   },
 });
 
-/**
- * `o`: from the line end, the host's newline opens the line (indent
- * included); with `editor.comment_leader_on_open` a line comment's leader
- * starts it (`insert/wrap.ts`).
- */
+/** From the line end, the host's newline opens the line, indent included. */
 export const openBelow = defineAction({
   id: "openBelow",
   title: "下に行を開いて挿入",
@@ -129,7 +126,7 @@ export const openBelow = defineAction({
   repeatable: true,
   inserts: true,
   run(ctx, count) {
-    placeAtColumn(ctx, (text) => text.length + 1);
+    placeAtEnd(ctx);
     ctx.startInsert({
       count,
       beforeEach: (insert) => {
@@ -140,12 +137,9 @@ export const openBelow = defineAction({
 });
 
 /**
- * `O`: the host's newline can only open a line below, so the line above is
- * opened by an edit at the line start carrying the line's indent (Vim's
- * 'autoindent'). A count's repetitions are a newline after the text typed,
- * as Vim's (`3Ox` makes three lines, the cursor on the last). With
- * `editor.comment_leader_on_open` the opened line starts with the leader of
- * a line comment it opens above (and the repetitions, as `o`'s).
+ * The host's newline can only open a line below, so the line above is opened by
+ * an edit at the line start. A count's repetitions are a newline after the text
+ * typed, as Vim's (`3Ox` makes three lines, the cursor on the last).
  */
 export const openAbove = defineAction({
   id: "openAbove",

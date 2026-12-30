@@ -1,72 +1,50 @@
 /**
- * Folding (`:help fold-commands`): `zo zO zc zC za zA zv zR zM` and the
- * motions `zj zk [z ]z`, on the view's folds (`View.folding`: Monaco's
- * indentation folding, `docs/editor.md` "Folding"). There is no `zf`, `zd`
- * or 'foldmethod': the folds are the text's indentation, and what is closed
- * is the view's.
+ * Folding (`:help fold-commands`, `docs/editor.md` "Folding").
  *
- * "The fold under the cursor" is the chain of regions that contain the
- * cursor's line, outermost first. With N cursors every cursor has its own
- * chain; the regions of all of them are opened or closed together, and the
- * command fails (E490) only where no cursor is in a fold.
+ * "The fold under the cursor" is the chain of regions that contain the cursor's
+ * line, outermost first; with N cursors every cursor has its own. `zo` opens
+ * from the outside, as a closed fold hides what is in it; `zc` closes the
+ * `count` innermost open folds above the first closed one.
  *
- * - `zo` opens the first `count` closed folds of the chain (outermost
- *   first, so a closed fold inside a closed fold opens from the outside);
- *   `zO` opens the whole chain and every fold inside the innermost one;
- *   `zv` opens the whole chain, just enough to show the line.
- * - `zc` closes the `count` innermost open folds of the chain above the
- *   first closed one (a closed fold hides what is in it); `zC` closes the
- *   whole chain.
- * - `za` opens when the line is in a closed fold and closes when it is not
- *   (`zo` or `zc` with the count); `zA` does the same recursively
- *   (`zO` or `zC`).
- * - `zR` opens every fold, `zM` closes every fold.
- *
- * A cursor on a line a closed fold now hides moves to the fold's first
- * line, as in Vim, so the carets are always on a row of the window.
- *
- * `zj` moves to the start of the next fold, `zk` to the end of the previous
- * one, `[z` to the start and `]z` to the end of the open fold the cursor is
- * in (from a fold's own first line, `[z` goes to the start of the fold
- * around it). They are linewise, go to column 1, are jumps, and count times
- * as far as there are folds. A closed fold counts as one fold: the folds
- * inside it are not visited, and `zk` onto it lands on its first line.
- * Each fails where it finds no fold at all.
+ * `zj zk [z ]z` count times as far as there are folds, and each fails where it
+ * finds no fold at all. From a fold's own first line, `[z` goes to the start of
+ * the fold around it.
  */
 
 import { spanHas } from "../lineSpans";
-import { clampPos } from "../cursors";
+import { clampPos, movedTo } from "../cursors";
 import { vimError } from "../../../model/vimErrors";
 import type { ChangeContext } from "../context";
 import { defineAction, defineMotion } from "../registry";
-import { isVisual, type Pos } from "../types";
+import { type Pos } from "../types";
 import type { FoldRegion } from "../view";
+import { isSpanIn } from "../../../model/textParts";
 
-/** The regions containing `line`, outermost first. */
+/** Outermost first. */
 function chainAt(regions: readonly FoldRegion[], line: number): FoldRegion[] {
   return regions.filter((r) => spanHas(r, line));
 }
 
-/** Every region inside `of` (itself included). */
+/** Itself included. */
 function within(regions: readonly FoldRegion[], of: FoldRegion): FoldRegion[] {
-  return regions.filter((r) => r.start >= of.start && r.end <= of.end);
+  return regions.filter((r) => isSpanIn(r, of));
 }
 
-/** The regions a closed region hides lines of: those that start inside another, collapsed one. */
+/** It hides every line of it but the first. */
+const hides = (region: FoldRegion, line: number): boolean =>
+  region.collapsed && line > region.start && spanHas(region, line);
+
+/** Those that start inside another, collapsed one. */
 function hiddenStarts(regions: readonly FoldRegion[]): Set<number> {
-  const hidden = new Set<number>();
-  for (const q of regions) {
-    if (!q.collapsed) continue;
-    for (const r of regions) {
-      if (r.start > q.start && r.start <= q.end) {
-        hidden.add(r.start);
-      }
-    }
-  }
-  return hidden;
+  const closed = regions.filter((r) => r.collapsed);
+  return new Set(
+    regions
+      .map(({ start }) => start)
+      .filter((line) => closed.some((region) => hides(region, line))),
+  );
 }
 
-/** What a z-command does at each cursor's chain: the regions to set, or none. */
+/** The regions of a cursor's chain a z-command sets. */
 type Pick = (
   chain: FoldRegion[],
   regions: readonly FoldRegion[],
@@ -92,15 +70,11 @@ function setFolds(ctx: ChangeContext, collapsed: boolean, pick: Pick): void {
   if (collapsed) keepCursorsShown(ctx);
 }
 
-/** A cursor on a line that is now hidden goes to the first line of the fold that hides it. */
 function keepCursorsShown(ctx: ChangeContext): void {
   const regions = ctx.view.folding.regions();
-  const visual = isVisual(ctx.mode);
   ctx.cursors.cursors.forEach((cursor, index) => {
     const line = cursor.head.lineNumber;
-    const hiding = regions.find(
-      (r) => r.collapsed && r.start < line && line <= r.end,
-    );
+    const hiding = regions.find((r) => hides(r, line));
     if (!hiding) return;
     const head = clampPos(
       ctx.buffer,
@@ -108,8 +82,7 @@ function keepCursorsShown(ctx: ChangeContext): void {
       "normal",
     );
     ctx.placeCursor(index, {
-      head,
-      anchor: visual ? cursor.anchor : head,
+      ...movedTo(cursor, head, ctx.mode),
       wantX: cursor.wantX,
     });
   });
@@ -138,7 +111,6 @@ const closeInnermost =
 
 const closeChain: Pick = (chain) => chain;
 
-/** Whether any cursor is on a line inside a closed fold. */
 function inClosedFold(ctx: ChangeContext): boolean {
   const regions = ctx.view.folding.regions();
   return ctx.cursors.cursors.some((c) =>
@@ -258,7 +230,6 @@ function lineStart(lineNumber: number): Pos {
   return { lineNumber, column: 1 };
 }
 
-/** A linewise jump that goes `count` times where `step` finds, as far as there are folds; it fails where it finds none. */
 function foldMotion(
   id: string,
   key: string,

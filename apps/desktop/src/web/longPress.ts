@@ -1,13 +1,6 @@
 /**
- * A long press is a right click on the phone (`docs/web-ui.md`, "Menus,
- * files and the desktop"): held still for `LONG_PRESS_MS`, a finger raises
- * a `contextmenu` where it is, so every row that has a menu on the desktop
- * (`onContextMenu`) opens it on the phone with nothing of its own to add.
- *
- * Android raises one by itself and iOS does not: whichever comes first is
- * the one, the other is let go. Only a press something answered (its
- * `contextmenu` was taken: `defaultPrevented`) takes the tap that ends it,
- * so a long press on a message's words still selects them.
+ * A long press is a right click on the phone (`docs/web-ui.md`, "Menus, files
+ * and the desktop").
  */
 
 import { HELD_MS } from "../model/hand";
@@ -17,14 +10,14 @@ export const LONG_PRESS_MS = HELD_MS;
 /** How far a finger may wander and still be holding still, in CSS pixels. */
 export const LONG_PRESS_SLOP = 10;
 
-/** Listen on `doc` for long presses; the returned function stops. */
+/** The returned function stops it. */
 export function installLongPress(doc: Document): () => void {
   let press:
     | (Point & {
         readonly pointer: number;
         readonly target: EventTarget;
         timer: ReturnType<typeof setTimeout> | undefined;
-        /** The press raised its menu (ours or the browser's). */
+        /** Its menu, ours or the browser's. */
         menu: boolean;
         /** And something took it: the tap that ends it is no tap. */
         taken: boolean;

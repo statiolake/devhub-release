@@ -1,15 +1,6 @@
 /**
- * The model an Agent runs on, chosen per Agent: `--model` on `agent new`,
- * `issue assign` and `agent resume` (`devhub --tell`).
- *
- * Only a Claude profile takes one. The choice goes into the Agent's profile
- * snapshot as Claude's own `--model <name>`, in place of any `--model` the
- * profile's arguments carry (`withModel`) — never beside it — so the
- * snapshot says the one model the Agent was started on, and a restart, a
- * DevHub restart and Restart Session, which start the snapshot again, keep
- * it. A resume or a Reopen Closed starts a new snapshot from the configured
- * profile, so the choice is also written down with the session
- * (`session-meta.json`, `recently_closed`) and given to it again.
+ * The model an Agent runs on, chosen per Agent with `--model`
+ * (`docs/orchestrator.md`, "Choosing the model").
  *
  * The names are Claude's: its aliases (`MODEL_ALIASES`), or a full model id,
  * passed through as they are. DevHub keeps no list of model ids — the CLI is
@@ -40,7 +31,6 @@ export interface StartModel {
 /** Claude's aliases for its current models, cheapest first. */
 export const MODEL_ALIASES = ["haiku", "sonnet", "opus", "fable"] as const;
 
-/** The longest model name, in characters. */
 const MODEL_NAME_LIMIT = 128;
 /** One word: a letter or digit first, then what model ids are made of. */
 const MODEL_NAME = new RegExp(
@@ -48,30 +38,24 @@ const MODEL_NAME = new RegExp(
   "u",
 );
 
-/** Whether `name` can be a model name, of any CLI's: nothing that reads as a flag. */
 export function isModelName(name: string): boolean {
   return MODEL_NAME.test(name);
 }
 
-/** Why `name` cannot be a model name, in a sentence; undefined when it can. */
 export function modelProblem(name: string): string | undefined {
   return isModelName(name)
     ? undefined
     : `--model にはモデル名を渡してください: ${MODEL_ALIASES.join("、")}、または claude-opus-5-6 のような完全なモデル id (1 語、${String(MODEL_NAME_LIMIT)} 文字まで)。${JSON.stringify(name)} は使えません`;
 }
 
-/**
- * Why an Agent of `kind` cannot be given a model, in a sentence; undefined
- * for Claude. Codex has a `--model` of its own, but not these names, and a
- * GUI Codex Agent's model is chosen over its app-server, not its arguments:
- * no mapping is safe, so it is refused rather than guessed at.
- */
+export const ONLY_CLAUDES = "Claude のプロファイルだけ";
+
 export function modelKindProblem(
   kind: AgentProfileKind,
   profile: AgentProfileId,
 ): string | undefined {
   if (kind === "claude") return undefined;
-  return `--model は Claude のプロファイル用です。'${profile}' は ${kind} を動かし、そのモデルは DevHub が選びません (プロファイル自身の引数で設定するか、--model を外してください)`;
+  return `--model を付けられるのは ${ONLY_CLAUDES}です。'${profile}' は ${kind} を動かし、そのモデルは DevHub が選びません (プロファイル自身の引数で設定するか、--model を外してください)`;
 }
 
 /** The model `args` start Claude on (the last `--model`), if they name one. */
@@ -87,10 +71,6 @@ export function claudeModel(
   return profile.kind === "claude" ? modelOf(profile.args) : undefined;
 }
 
-/**
- * `args` with `model` as their one `--model`: every `--model <x>` and
- * `--model=<x>` taken out, and `--model <model>` put where the last stood (`withArgument`).
- */
 export function withModel(
   args: readonly string[],
   model: string,
@@ -112,9 +92,8 @@ export function withArgument(
 }
 
 /**
- * The model an Agent started on `agentArgs` was given over its profile's
- * own (`profileArgs`): its `--model` when the two differ, else undefined.
- * What the row's badge shows and what a resume is given again.
+ * The model an Agent started on `agentArgs` was given over its profile's own
+ * (`profileArgs`): its `--model` when the two differ, else undefined.
  */
 export function modelOverride(
   agentArgs: readonly string[],
@@ -128,15 +107,13 @@ export function modelOverride(
 }
 
 /**
- * The model a session goes on on once its Agent is switched to a `kind`
- * profile with `args` (`agent restart --profile`, a resume under another
- * profile): the profile's own `--model`, else `defaultModel`
- * (`[agents.claude]`'s). Named on the command line because a resumed
- * Claude session keeps its transcript's model unless `--model` names one;
- * never the model the session ran on, which session-meta keeps (DevHub's
- * default included, as an override of a profile that names none) and
- * which would otherwise replace the new profile's own. Undefined for
- * another CLI: DevHub names no model over its profile's.
+ * The model a session goes on on once its Agent is switched to a `kind` profile
+ * with `args` (`agent restart --profile`, a resume under another profile): the
+ * profile's own `--model`, else `defaultModel` (`[agents.claude]`'s). Named on
+ * the command line because a resumed Claude session keeps its transcript's
+ * model unless `--model` names one; never the model the session ran on, which
+ * session-meta keeps (DevHub's default included, as an override of a profile
+ * that names none) and which would otherwise replace the new profile's own.
  */
 export function switchedModel(
   kind: AgentProfileKind,

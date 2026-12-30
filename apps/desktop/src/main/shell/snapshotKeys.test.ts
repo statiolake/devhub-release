@@ -16,7 +16,6 @@ const ONE = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 const TWO = anAgentId("550e8400-e29b-41d4-a716-4466554400a1");
 const THREE = anAgentId("550e8400-e29b-41d4-a716-4466554400a2");
 
-/** A sink as the controller's is: notices, standing ones, log. */
 class Sink implements SnapshotKeySink {
 	readonly migrations: string[] = [];
 	readonly conditions = new Map<string, string>();
@@ -66,7 +65,6 @@ describe("what a start says of the keys it found in snapshots", () => {
 				session: (id) => `devhub-pty:${id}`,
 			},
 		);
-		// One notice: every notice of one code is one notice on the page.
 		expect(sink.migrations).toHaveLength(1);
 		const [text] = sink.migrations;
 		expect(text).toContain("The file was written by an older DevHub.");
@@ -129,7 +127,6 @@ describe("the store's snapshot names, swept", () => {
 		]);
 		expect(sink.logs[0]![1]).toContain(`${L}agent-${ONE}.openai_api_key`);
 
-		// The person deletes it: its notice goes.
 		names.delete(`${L}agent-${TWO}.arg-token`);
 		await sweepSnapshotSecrets(store, NO_KEYS, [], sink, shown);
 		expect(sink.conditions.size).toBe(0);

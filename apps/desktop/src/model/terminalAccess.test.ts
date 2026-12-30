@@ -1,4 +1,4 @@
-import { aPageId } from "./ids.testKit.js";
+import { aPaneId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 
 import { settingsPath } from "./menuPath.js";
@@ -17,7 +17,6 @@ const NONE: TerminalHold = { reach: false, let: false };
 const OWN: TerminalHold = { reach: true, let: false };
 const LET: TerminalHold = { reach: true, let: true };
 
-/** Every set of a terminal's grants. */
 const SETS: readonly (readonly TerminalGrant[])[] = [
   0, 1, 2, 3, 4, 5, 6, 7,
 ].map((bits) =>
@@ -98,14 +97,14 @@ describe("what an Agent is told", () => {
   });
 
   it("a refusal names the terminal, the grant, where the person checks it, and what to do", () => {
-    const refusal = terminalGrantRefusal(aPageId("r7"), "zsh", "type");
+    const refusal = terminalGrantRefusal(aPaneId("r7"), "zsh", "type");
     expect(refusal).toContain("ターミナル r7 (zsh)");
     expect(refusal).toContain("ターミナル「zsh」で");
     expect(refusal).toContain("「文字を打つ」");
     expect(refusal).toContain("ステータスバー");
     expect(refusal).toContain("pane access r7 --type on");
     expect(refusal).toContain("マスターに一度こう頼み");
-    expect(terminalGrantRefusal(aPageId("r7"), "zsh", "read")).toContain(
+    expect(terminalGrantRefusal(aPaneId("r7"), "zsh", "read")).toContain(
       "画面を読んでいません",
     );
   });

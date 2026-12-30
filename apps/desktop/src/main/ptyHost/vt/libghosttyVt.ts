@@ -1,21 +1,10 @@
 /**
- * DevHub's binding of libghostty-vt 1.0, Ghostty's terminal core compiled to
- * wasm32 (`apps/desktop/vendor/libghostty-vt/`, built by
- * `scripts/build_libghostty_vt.py`): one engine per tmux pane in the
- * control-mode terminal (`docs/terminal-mode.md`).
+ * DevHub's binding of libghostty-vt, Ghostty's terminal core compiled to wasm32
+ * (`docs/terminal-mode.md`, "The engine: libghostty-vt"): only the calls DevHub
+ * uses, by the numbers of `include/ghostty/vt/*.h` at the `vt-1.0.0` tag.
  *
- * The engine is fed a pane's `%output` and read for the painter: each dirty
- * row's cells — the text, a style DevHub interns into an id, the width — and
- * the cursor. Only the calls DevHub uses are bound. The C ABI is reached
- * through pointers into the module's memory; one scratch block is allocated
- * at load and reused by every call, and the memory's views are taken again
- * whenever it has grown (growing detaches the old ones).
- *
- * **What is checked at load.** The library's version and the layouts of the
- * structs read here come from the module itself (`ghostty_build_info`,
- * `ghostty_type_json`); a version this binding was not written for, or a
- * layout that moved, is a refusal (`VtLoadError`), not wrong colours. The
- * numbers below are `include/ghostty/vt/*.h` at the `vt-1.0.0` tag.
+ * The C ABI is reached through pointers into the module's memory: one scratch
+ * block, allocated at load, is reused by every call.
  */
 
 import type { Cell } from "../../../model/terminalSelection.js";
@@ -31,13 +20,11 @@ import { isWhole } from "../../../model/wholeNumber.js";
 
 export type { VtCursor, VtFrame, VtRow, VtStyle };
 
-/** The library versions this binding was written against. */
 export const SUPPORTED_VERSIONS: readonly string[] = ["1.0.0"];
 
 const enum TerminalOption {
 	ColorForeground = 12,
 	ColorBackground = 13,
-	ColorCursor = 14,
 	ColorPalette = 15,
 	ScrollbackMaxBytes = 28,
 	ScrollbackMaxLines = 29,
@@ -49,7 +36,6 @@ const enum TerminalData {
 	CursorY = 4,
 	ActiveScreen = 6,
 	Scrollbar = 9,
-	ScrollbackRows = 15,
 	Mode = 37,
 }
 
@@ -106,7 +92,6 @@ const enum BuildInfo {
 	VersionString = 5,
 }
 
-/** `GhosttyRenderStateDirty`. */
 const enum Dirty {
 	False = 0,
 	Full = 2,
@@ -159,14 +144,13 @@ const LAYOUTS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
 	GhosttyTerminalScrollViewport: { tag: 0, value: 8 },
 	GhosttyGridRef: { x: GRID_REF_X },
 };
-/** `GhosttyTerminalScrollViewport`: 24 bytes, its tag first. */
 const SCROLL_SIZE = 24;
 const ScrollTag = { Bottom: 1, Delta: 2 } as const;
 const STYLE_SIZE = 16;
 /** `GhosttyStyleFlags`: bits 0–7 are the attributes, then the underline style. */
 const UNDERLINE_SHIFT = 8;
 
-/** Scratch block layout (offsets into one allocation). */
+/** Offsets into the scratch block. */
 const S = {
 	out: 0,
 	raw: 16,
@@ -190,7 +174,7 @@ const S = {
 } as const;
 const GRAPHEME_CAP = (S.size - S.graphemes) / 4;
 
-/** One loaded module: every pane of a process shares it (and its memory). */
+/** One loaded module: every pane of a process shares it, and its memory. */
 export class LibGhosttyVt {
 	readonly version: string;
 	readonly #ex: Exports;
@@ -204,7 +188,6 @@ export class LibGhosttyVt {
 		this.#u8 = new Uint8Array(ex.memory.buffer);
 		this.#dv = new DataView(ex.memory.buffer);
 		this.#scratch = ex.ghostty_wasm_alloc(S.size);
-		// The grapheme buffer's pointer and capacity never change.
 		this.views().dv.setUint32(
 			this.#scratch + S.codepoints,
 			this.#scratch + S.graphemes,
@@ -235,14 +218,9 @@ export class LibGhosttyVt {
 		return new LibGhosttyVt(ex, version);
 	}
 
-	/** A new pane's engine, `cols × rows`, keeping `scrollback` lines. */
+	/** `scrollback`: in lines. */
 	open(cols: number, rows: number, scrollback: number): VtPane {
 		return new VtPane(this, cols, rows, scrollback);
-	}
-
-	/** Bytes of wasm memory: it grows with the panes' scrollback and never shrinks. */
-	get memoryBytes(): number {
-		return this.#ex.memory.buffer.byteLength;
 	}
 
 	/** @internal */
@@ -256,10 +234,9 @@ export class LibGhosttyVt {
 	}
 
 	/**
-	 * @internal The memory's views, taken again if it grew. A memory that
-	 * grows detaches its old buffer, whose length is then 0: that is
-	 * checked, not `memory.buffer`, a getter that costs a call each time
-	 * (a tenth of a large `cat`'s time, profiled).
+	 * @internal Growing the memory detaches its old buffer, whose length is then
+	 * 0: that is checked, not `memory.buffer`, a getter that costs a call each
+	 * time (a tenth of a large `cat`'s time, profiled).
 	 */
 	views(): { u8: Uint8Array; dv: DataView } {
 		if (this.#u8.byteLength === 0) {
@@ -269,7 +246,7 @@ export class LibGhosttyVt {
 		return { u8: this.#u8, dv: this.#dv };
 	}
 
-	/** @internal Call `fn(out)` and read the handle it wrote at `out`. */
+	/** @internal The handle `fn` wrote at `out`. */
 	handle(fn: (out: number) => number, what: string): number {
 		const out = this.#scratch + S.out;
 		const result = fn(out);
@@ -358,11 +335,6 @@ function checkLayouts(ex: Exports): void {
 			throw new VtLoadError(`GhosttyCell.${field} moved`);
 }
 
-/** `ghostty_mode`: a DEC private mode, or an ANSI one with the top bit. */
-function modeKey(mode: number, ansi: boolean): number {
-	return (mode & 0x7fff) | (ansi ? 0x8000 : 0);
-}
-
 const GRAPHEME_CLUSTERING = 2027;
 /** DECOM: the cursor is placed relative to the scroll region. */
 const ORIGIN = 6;
@@ -375,10 +347,9 @@ const rgbBytes = (colour: number): readonly number[] => [
 ];
 
 /**
- * One pane's engine, kept to what tmux makes of the same bytes (`write`):
- * mode 2027 (grapheme clustering) is on and kept on, since that is how tmux
- * lays text out whatever the program asks, and a screen that is cleared whole
- * goes into the history first, as it goes into tmux's.
+ * One pane's engine, kept to what tmux makes of the same bytes:
+ * `GRAPHEME_CLUSTERING` is on whatever the program asks, and a screen that is
+ * cleared whole goes into the history first.
  */
 export class VtPane {
 	readonly #lib: LibGhosttyVt;
@@ -399,7 +370,7 @@ export class VtPane {
 	/** Interned OSC 8 URIs: URI → id, and back. Id 0 is no link. */
 	readonly #linkIds = new Map<string, number>();
 	readonly #linkUris: string[] = [""];
-	/** The link ids the rows read since the last frame use. */
+	/** By the rows read since the last frame. */
 	#frameLinks = new Set<number>();
 
 	constructor(
@@ -435,7 +406,7 @@ export class VtPane {
 			TerminalOption.ScrollbackMaxBytes,
 			Math.min(Math.max(1, scrollback) * Math.max(cols, 80) * 128, 2 ** 32 - 1),
 		);
-		this.#setMode(GRAPHEME_CLUSTERING, false, true);
+		this.#setMode(GRAPHEME_CLUSTERING, true);
 	}
 
 	get cols(): number {
@@ -446,10 +417,7 @@ export class VtPane {
 		return this.#rows;
 	}
 
-	/**
-	 * Feed the pane's output, as tmux sent it, in pieces cut where tmux does
-	 * something the engine would not (`marks`).
-	 */
+	/** In pieces cut where tmux does something the engine would not (`marks`). */
 	write(chunk: Uint8Array): void {
 		if (this.#disposed || chunk.length === 0) return;
 		const bytes = joinBytes([this.#held, chunk]);
@@ -480,12 +448,11 @@ export class VtPane {
 			if (kind === "reset") {
 				// What follows is laid out with clustering on again.
 				upTo(end);
-				this.#setMode(GRAPHEME_CLUSTERING, false, true);
+				this.#setMode(GRAPHEME_CLUSTERING, true);
 				continue;
 			}
 			upTo(at);
 			const { x, y } = this.cursor;
-			// Below the cursor is the whole screen only from the top left.
 			if (kind === "clear-below" && (x > 0 || y > 0)) continue;
 			this.#scrollIntoHistory();
 		}
@@ -493,12 +460,9 @@ export class VtPane {
 	}
 
 	/**
-	 * What is on the screen goes into the history, the cursor staying where it
-	 * is on the screen: what tmux does before a program clears the screen
-	 * whole (`scroll-on-clear`, on by default), and what the engine does only
-	 * at a prompt its shell marked (OSC 133). Without it the lines a clear
-	 * took were in tmux's history and not in the view's, until the next
-	 * snapshot. The alternate screen has no history, in either.
+	 * What is on the screen goes into the history, the cursor staying where it is
+	 * on the screen: `docs/terminal-mode.md`, "A cleared screen stays in the
+	 * history".
 	 */
 	#scrollIntoHistory(): void {
 		if (this.alternateScreen) return;
@@ -507,12 +471,11 @@ export class VtPane {
 		this.#say("\x1b[22J");
 		// Placed on the screen, not in the program's scroll region.
 		const origin = this.mode(ORIGIN);
-		this.#setMode(ORIGIN, false, false);
+		this.#setMode(ORIGIN, false);
 		this.#say(`\x1b[${String(y + 1)};${String(x + 1)}H`);
-		this.#setMode(ORIGIN, false, origin);
+		this.#setMode(ORIGIN, origin);
 	}
 
-	/** Write a sequence of the binding's own to the engine. */
 	#say(sequence: string): void {
 		const { ex, s } = this.#lib;
 		const bytes = ascii(sequence);
@@ -527,20 +490,17 @@ export class VtPane {
 		this.#rows = rows;
 	}
 
-	/** Forget everything, as a pane being resynchronised from `capture-pane`. */
+	/** As a pane read anew from a snapshot does. */
 	reset(): void {
 		if (this.#disposed) return;
 		this.#held = NOTHING;
 		this.#lib.ex.ghostty_terminal_reset(this.#term);
-		this.#setMode(GRAPHEME_CLUSTERING, false, true);
+		this.#setMode(GRAPHEME_CLUSTERING, true);
 	}
 
-	/** Whether a mode is set: DEC private by default, `ansi` for ANSI modes. */
-	mode(mode: number, ansi = false): boolean {
+	mode(mode: number): boolean {
 		const { ex, s } = this.#lib;
-		const { dv, u8 } = this.#lib.views();
-		dv.setUint16(s + S.modeConfig, modeKey(mode, ansi), true);
-		u8[s + S.modeConfig + 2] = 0;
+		this.#modeIn(mode, false);
 		if (
 			ex.ghostty_terminal_get(
 				this.#term,
@@ -553,35 +513,23 @@ export class VtPane {
 		return this.#lib.views().u8[s + S.modeConfig + 2] !== 0;
 	}
 
-	/** On the alternate screen (a full-screen program). */
 	get alternateScreen(): boolean {
-		return this.#getU32(TerminalData.ActiveScreen) === 1;
-	}
-
-	get scrollbackRows(): number {
-		return this.#getU32(TerminalData.ScrollbackRows);
+		return this.#getNumber(TerminalData.ActiveScreen) === 1;
 	}
 
 	/**
-	 * Where `read` shows: its top row among every row the screen keeps,
-	 * history first (`GhosttyTerminalScrollbar`), and how many rows it is up
-	 * from the bottom, where output shows as it comes.
+	 * Where `read` shows: its top row among every row the screen keeps, history
+	 * first, and how many rows it is up from the bottom, where output shows as it
+	 * comes.
 	 */
 	get viewport(): Required<Pick<VtFrame, "top" | "back">> {
-		const { ex, s } = this.#lib;
-		const at = s + S.point;
-		ex.ghostty_terminal_get(this.#term, TerminalData.Scrollbar, at);
-		const { dv } = this.#lib.views();
-		const total = Number(dv.getBigUint64(at, true));
-		const top = Number(dv.getBigUint64(at + 8, true));
-		const len = Number(dv.getBigUint64(at + 16, true));
+		const { total, top, len } = this.#scrollbar();
 		return { top, back: Math.max(0, total - top - len) };
 	}
 
 	/**
 	 * Move what `read` shows: `lines` up into the history (negative) or back
-	 * down, or to the bottom, where output shows as it comes. The terminal's
-	 * own scrollback, read where it is kept: nothing goes to the program.
+	 * down. Nothing goes to the program.
 	 */
 	scroll(lines: number | "bottom"): void {
 		if (this.#disposed) return;
@@ -601,20 +549,16 @@ export class VtPane {
 		}
 	}
 
-	/** The terminal's cursor, in its active area (not the viewport). */
+	/** In its active area, not the viewport. */
 	get cursor(): Cell {
 		return {
-			x: this.#getU16(TerminalData.CursorX),
-			y: this.#getU16(TerminalData.CursorY),
+			x: this.#getNumber(TerminalData.CursorX),
+			y: this.#getNumber(TerminalData.CursorY),
 		};
 	}
 
-	/** The colours that default cells and the 256 palette entries resolve to. */
-	setColors(
-		colors: EngineColors & {
-			readonly cursor?: number;
-		},
-	): void {
+	/** What default cells and the 256 palette entries resolve to. */
+	setColors(colors: EngineColors): void {
 		const { ex, s } = this.#lib;
 		const rgb = (option: TerminalOption, value: number) => {
 			const { u8 } = this.#lib.views();
@@ -623,8 +567,6 @@ export class VtPane {
 		};
 		rgb(TerminalOption.ColorForeground, colors.foreground);
 		rgb(TerminalOption.ColorBackground, colors.background);
-		if (colors.cursor !== undefined)
-			rgb(TerminalOption.ColorCursor, colors.cursor);
 		if (colors.palette !== undefined && colors.palette.length === 256) {
 			const pointer = ex.ghostty_wasm_alloc(768);
 			const { u8 } = this.#lib.views();
@@ -637,8 +579,8 @@ export class VtPane {
 	}
 
 	/**
-	 * What changed since the last read: the dirty rows (every row with `all`),
-	 * the cursor, and the styles first seen. Marks what it read clean.
+	 * What changed since the last read, every row with `all`. Marks what it read
+	 * clean.
 	 */
 	read(all = false): VtFrame {
 		const lib = this.#lib;
@@ -671,8 +613,8 @@ export class VtPane {
 			}
 			ex.ghostty_render_state_clean(this.#render);
 		}
-		// Every style with `all`: the page's grid may have been drawn from
-		// another engine (copy mode's) whose ids mean other styles.
+		// Every style with `all`: the page's grid may have been drawn from another
+		// engine, whose ids mean other styles.
 		const styles = all ? [...this.#styles.values()] : this.#newStyles;
 		this.#newStyles = [];
 		const links = [...this.#frameLinks].map((id): [number, string] => [
@@ -693,12 +635,10 @@ export class VtPane {
 	}
 
 	/**
-	 * Up to `count` rows under what `read` shows, as `read` gives rows (their
-	 * text, styles and links), numbered on from the screen's last row
-	 * (`rows`, `rows + 1`, …): as many as there are under it. The viewport
-	 * is moved down to them and back, so it ends where it was; what `read`
-	 * gives next is read whole (`read(true)`), the render state having seen
-	 * the viewport move.
+	 * Up to `count` rows under what `read` shows, numbered on from the screen's
+	 * last row (`rows`, `rows + 1`, …). The viewport is moved down to them and
+	 * back, so what `read` gives next is read whole (`read(true)`), the render
+	 * state having seen it move.
 	 */
 	rowsBelow(count: number): VtRow[] {
 		if (this.#disposed) return [];
@@ -725,12 +665,9 @@ export class VtPane {
 	}
 
 	/**
-	 * Row `y` among every row the screen keeps, history first (where
-	 * `viewport.top` counts from), wherever the viewport is and without
-	 * moving it: its cells as `read` gives them (`""` the right half of a
-	 * wide character) and whether it goes on in the next row. Undefined past
-	 * the rows kept. What a selection that left the screen is copied from
-	 * (`PtyView`, `copy`).
+	 * Row `y` among every row the screen keeps, where `viewport.top` counts from,
+	 * without moving the viewport: its cells as `read` gives them (`""` the right
+	 * half of a wide character). Undefined past the rows kept.
 	 */
 	screenRow(y: number): { cells: string[]; wrapped: boolean } | undefined {
 		if (this.#disposed || !isWhole(y, 0)) return undefined;
@@ -742,9 +679,7 @@ export class VtPane {
 		let wrapped = false;
 		if (ex.ghostty_grid_ref_row(s + S.ref, s + S.raw) === SUCCESS) {
 			const row = lib.views().dv.getBigUint64(s + S.raw, true);
-			lib.views().u8[s + S.flag] = 0;
-			ex.ghostty_row_get(row, RawRowData.Wrap, s + S.flag);
-			wrapped = lib.views().u8[s + S.flag] !== 0;
+			wrapped = this.#rowFlag(row, RawRowData.Wrap);
 		}
 		// The row is looked up once, and its cells are its reference's `x`, each
 		// one word read here (`CELL_BITS`): a find reads a whole history so.
@@ -764,7 +699,22 @@ export class VtPane {
 		return { cells, wrapped };
 	}
 
-	/** The grapheme cluster on `base` at the grid reference in `S.ref`, as `#readText` reads a cell. */
+	#rowFlag(row: bigint, kind: RawRowData): boolean {
+		const { ex, s } = this.#lib;
+		this.#lib.views().u8[s + S.flag] = 0;
+		ex.ghostty_row_get(row, kind, s + S.flag);
+		return this.#lib.views().u8[s + S.flag] !== 0;
+	}
+
+	/** Of the cluster read into `S.graphemes`. */
+	#graphemes(length: number): number[] {
+		const { dv } = this.#lib.views();
+		return Array.from({ length }, (_, i) =>
+			dv.getUint32(this.#lib.s + S.graphemes + i * 4, true),
+		);
+	}
+
+	/** At the grid reference in `S.ref`, as `#readText` reads a cell. */
 	#refCluster(base: number): string {
 		const { ex, s } = this.#lib;
 		this.#lib.views().dv.setUint32(s + S.written, 0, true);
@@ -779,19 +729,27 @@ export class VtPane {
 		const length = ok
 			? Math.min(dv.getUint32(s + S.written, true), GRAPHEME_CAP)
 			: 0;
-		const points: number[] = [];
-		for (let i = 0; i < length; i++)
-			points.push(dv.getUint32(s + S.graphemes + i * 4, true));
-		// The cluster with its base first; a base alone when it has none.
+		const points = this.#graphemes(length);
+		// The base is first, and alone when the cluster has none.
 		if (points[0] !== base && base !== 0) points.unshift(base);
 		return points.length === 0 ? " " : String.fromCodePoint(...points);
 	}
 
-	/** Rows the screen keeps, history and the screen's own (`screenRow`'s range). */
+	/** `screenRow`'s range. */
 	get screenRows(): number {
+		return this.#scrollbar().total;
+	}
+
+	/** `GhosttyTerminalScrollbar`, in rows. */
+	#scrollbar() {
 		const { ex, s } = this.#lib;
-		ex.ghostty_terminal_get(this.#term, TerminalData.Scrollbar, s + S.point);
-		return Number(this.#lib.views().dv.getBigUint64(s + S.point, true));
+		const at = s + S.point;
+		ex.ghostty_terminal_get(this.#term, TerminalData.Scrollbar, at);
+		const { dv } = this.#lib.views();
+		const [total, top, len] = [0, 8, 16].map((field) =>
+			Number(dv.getBigUint64(at + field, true)),
+		) as [number, number, number];
+		return { total, top, len };
 	}
 
 	dispose(): void {
@@ -805,7 +763,7 @@ export class VtPane {
 		if (this.#input !== 0) ex.ghostty_wasm_free(this.#input, this.#inputCap);
 	}
 
-	/** The row iterator before the first row of the render state as it was last updated. */
+	/** Of the render state as it was last updated. */
 	#fromFirstRow(): void {
 		const { ex, s } = this.#lib;
 		this.#lib.views().dv.setUint32(s + S.out, this.#rowIter, true);
@@ -824,14 +782,12 @@ export class VtPane {
 		const styles = new Uint32Array(cols);
 		ex.ghostty_render_state_row_get(this.#rowIter, RowData.Raw, s + S.raw);
 		const row = lib.views().dv.getBigUint64(s + S.raw, true);
-		const flag = (kind: RawRowData) => {
-			lib.views().u8[s + S.flag] = 0;
-			ex.ghostty_row_get(row, kind, s + S.flag);
-			return lib.views().u8[s + S.flag] !== 0;
-		};
-		const wrapped = flag(RawRowData.Wrap);
+		const wrapped = this.#rowFlag(row, RawRowData.Wrap);
 		// The row's flag may be a false positive; each cell says for itself.
-		let links: Uint32Array | undefined = flag(RawRowData.Hyperlink)
+		let links: Uint32Array | undefined = this.#rowFlag(
+			row,
+			RawRowData.Hyperlink,
+		)
 			? new Uint32Array(cols)
 			: undefined;
 		let linked = false;
@@ -877,7 +833,9 @@ export class VtPane {
 		};
 	}
 
-	/** `S.ref` made to name the cell at `x`, `y` of `space`; false: there is none. */
+	/**
+	 * `S.ref` made to name the cell at `x`, `y` of `space`; false: there is none.
+	 */
 	#refer(space: number, x: number, y: number): boolean {
 		const { ex, s } = this.#lib;
 		const { dv, u8 } = this.#lib.views();
@@ -891,7 +849,7 @@ export class VtPane {
 		);
 	}
 
-	/** The OSC 8 link of the viewport's cell, interned; 0 none. */
+	/** Of the viewport's cell, interned; 0 none. */
 	#linkAt(x: number, y: number): number {
 		const lib = this.#lib;
 		const { ex, s } = lib;
@@ -909,7 +867,6 @@ export class VtPane {
 		if (result === SUCCESS) {
 			bytes = lib.views().u8.slice(s + S.graphemes, s + S.graphemes + length);
 		} else {
-			// Longer than the scratch block: a buffer of its own.
 			const size = length;
 			const buffer = ex.ghostty_wasm_alloc(size);
 			ex.ghostty_grid_ref_hyperlink_uri(s + S.ref, buffer, size, s + S.written);
@@ -927,7 +884,6 @@ export class VtPane {
 		return id;
 	}
 
-	/** The cell's text, whole: one codepoint or a grapheme cluster. */
 	#readText(): string {
 		const lib = this.#lib;
 		const { ex, s } = lib;
@@ -944,9 +900,7 @@ export class VtPane {
 		if (length === 0) return " ";
 		if (length === 1)
 			return String.fromCodePoint(dv.getUint32(s + S.graphemes, true));
-		const points: number[] = [];
-		for (let i = 0; i < length; i++)
-			points.push(dv.getUint32(s + S.graphemes + i * 4, true));
+		const points = this.#graphemes(length);
 		return String.fromCodePoint(...points);
 	}
 
@@ -1009,9 +963,8 @@ export class VtPane {
 					: dv.getUint32(s + S.u32, true);
 		};
 		if (get(RenderData.CursorViewportHasValue, 1) === 0) return undefined;
-		// No default cursor colour is given to the terminal (`setColors`
-		// leaves it to the page's theme), so a colour here is the program's
-		// own: OSC 12, until OSC 112.
+		// DevHub gives the terminal no cursor colour (the page's theme has it), so
+		// a colour here is the program's own.
 		const color =
 			get(RenderData.ColorCursorHasValue, 1) !== 0
 				? (() => {
@@ -1034,18 +987,12 @@ export class VtPane {
 		};
 	}
 
-	#getU32(kind: TerminalData): number {
+	/** Of 32 bits or 16: what it does not write is zero. */
+	#getNumber(kind: TerminalData): number {
 		const { ex, s } = this.#lib;
 		this.#lib.views().dv.setUint32(s + S.u32, 0, true);
 		ex.ghostty_terminal_get(this.#term, kind, s + S.u32);
 		return this.#lib.views().dv.getUint32(s + S.u32, true);
-	}
-
-	#getU16(kind: TerminalData): number {
-		const { ex, s } = this.#lib;
-		this.#lib.views().dv.setUint32(s + S.u32, 0, true);
-		ex.ghostty_terminal_get(this.#term, kind, s + S.u32);
-		return this.#lib.views().dv.getUint16(s + S.u32, true);
 	}
 
 	#setUsize(option: TerminalOption, value: number): void {
@@ -1054,11 +1001,17 @@ export class VtPane {
 		ex.ghostty_terminal_set(this.#term, option, s + S.u32);
 	}
 
-	#setMode(mode: number, ansi: boolean, value: boolean): void {
-		const { ex, s } = this.#lib;
+	/** At `S.modeConfig`. */
+	#modeIn(mode: number, value: boolean): void {
+		const at = this.#lib.s + S.modeConfig;
 		const { dv, u8 } = this.#lib.views();
-		dv.setUint16(s + S.modeConfig, modeKey(mode, ansi), true);
-		u8[s + S.modeConfig + 2] = value ? 1 : 0;
+		dv.setUint16(at, mode, true);
+		u8[at + 2] = value ? 1 : 0;
+	}
+
+	#setMode(mode: number, value: boolean): void {
+		const { ex, s } = this.#lib;
+		this.#modeIn(mode, value);
 		ex.ghostty_terminal_set(this.#term, TerminalOption.Mode, s + S.modeConfig);
 	}
 }
@@ -1090,7 +1043,6 @@ const PRIVATE = 0x3f; // ?
 /** `DECRST 2027`, after its `ESC [`. */
 const CLUSTERING_OFF = ascii("?2027l");
 
-/** Each `Mark` in `bytes`, in order. */
 function marks(bytes: Uint8Array): Mark[] {
 	const found: Mark[] = [];
 	// `indexOf` finds each ESC natively: a byte-by-byte loop here was a

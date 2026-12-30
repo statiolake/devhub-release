@@ -1,18 +1,9 @@
-/**
- * The plan review (`planReview.ts`): every `state_resend` (30m) while a
- * task is open, counted from the last review — kept across launches — or
- * the orchestrator's start, a fork of its own that holds nothing back; the
- * external gates' checks (`gate.check`), due together on the wall clock's
- * slots and asked as one; and the person's requests (the board's +, which
- * make tasks).
- */
-
+import { nodeIn, idsIn } from "./taskStore.testKit.js";
 import { taskSubject } from "../../model/subject.js";
 import { itemAt } from "../../model/github.testKit.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { HandClock } from "../../model/clock.testKit.js";
-import { anAgentId, aNode } from "../../model/ids.testKit.js";
-import { taskId, gateId } from "../../model/orchestrationIds.js";
+import { aNumberedAgentId } from "../../model/ids.testKit.js";
 import { tasksIn } from "../../ipc/orchestratorBoard.testKit.js";
 import { serviceWith } from "./servicePorts.testKit.js";
 import { describe, expect, it } from "vitest";
@@ -59,7 +50,6 @@ describe("the plan review's schedule", () => {
 		mode: "full" | "saving" | "off" = "full",
 		options: {
 			readonly store?: TaskStore;
-			readonly review?: string;
 			readonly assign?: boolean;
 			readonly task?: boolean;
 		} = {},
@@ -69,13 +59,10 @@ describe("the plan review's schedule", () => {
 		const store = options.store ?? TaskStore.inMemory();
 		const run = serviceWith(clock, {
 			store,
-			agents: () => [theOrchestrator(anAgentId("orch"))],
+			agents: () => [theOrchestrator(aNumberedAgentId(1))],
 			settings: () => ({
 				...DEFAULT_ORCHESTRATOR,
 				event_prompt: "{EVENT}",
-				...(options.review === undefined
-					? {}
-					: { state_resend: options.review }),
 			}),
 			deliver: (_agent, { text }) => {
 				sent.push(text);
@@ -84,8 +71,8 @@ describe("the plan review's schedule", () => {
 			publish: () => undefined,
 			mode,
 		});
-		if (options.assign !== false) run.leaderTurns.assign(anAgentId("orch"));
-		else store.setOrchestrator(anAgentId("orch"));
+		if (options.assign !== false) run.leaderTurns.assign(aNumberedAgentId(1));
+		else store.setOrchestrator(aNumberedAgentId(1));
 		if (options.task !== false && store.tasks().length === 0)
 			run.tasks.newTask({
 				title: "API",
@@ -115,8 +102,7 @@ describe("the plan review's schedule", () => {
 			expect(reviews()).toHaveLength(0);
 			later(1);
 			expect(reviews()).toHaveLength(1);
-			// Kept once its turn is over (the next reading): its time, when
-			// it was asked.
+			// Its turn is over at the next reading.
 			expect(run.reviews.lastReviewAt).toBeUndefined();
 			later(0);
 			expect(run.reviews.lastReviewAt).toBe(clock.now());
@@ -210,9 +196,10 @@ describe("external gates: gate.check", () => {
 		(mode) => {
 			const clock = new HandClock(0);
 			const sent: string[] = [];
+			const store = TaskStore.inMemory();
 			const run = serviceWith(clock, {
-				store: TaskStore.inMemory(),
-				agents: () => [theOrchestrator(anAgentId("orch"))],
+				store,
+				agents: () => [theOrchestrator(aNumberedAgentId(1))],
 				settings: () => ({
 					...DEFAULT_ORCHESTRATOR,
 					event_prompt: "{EVENT}",
@@ -226,13 +213,13 @@ describe("external gates: gate.check", () => {
 				publish: () => undefined,
 				mode,
 			});
-			run.leaderTurns.assign(anAgentId("orch"));
+			run.leaderTurns.assign(aNumberedAgentId(1));
 			run.tasks.newTask({ title: "リリース" });
 			const external = (what: string, by: string) =>
 				run.gates.newGate({
 					conditions: [{ kind: "external", what }],
 					by: { kind: "party", name: by },
-					before: [taskRef(taskId(1))],
+					before: [nodeIn(store)("t1")],
 					expect: { kind: "within", ms: 30 * 24 * HOUR },
 				});
 			// Armed at 0 and at 12 minutes: both fall due in the 30-minute slot.
@@ -262,7 +249,7 @@ describe("external gates: gate.check", () => {
 			]);
 			// gate 1 answered "still not": re-armed to its next slot (60m);
 			// gate 2 left unanswered: it stays due, and both go in the next one.
-			run.gates.waitGate(gateId(1), "Slack を確認: まだ");
+			run.gates.waitGate(idsIn(store).gate(1), "Slack を確認: まだ");
 			later(15 * MINUTE);
 			expect(checks()).toHaveLength(1);
 			later(15 * MINUTE);
@@ -275,8 +262,8 @@ describe("external gates: gate.check", () => {
 				/gate=2 「法務の OK」; 満たすのは human: legal — 待っているもの: %\d+$/mu,
 			);
 			// Both answered: nothing more is asked.
-			run.gates.passGate(gateId(2), "法務から OK");
-			run.gates.waitGate(gateId(1), "まだ");
+			run.gates.passGate(idsIn(store).gate(2), "法務から OK");
+			run.gates.waitGate(idsIn(store).gate(1), "まだ");
 			const count = checks().length;
 			later(20 * MINUTE);
 			expect(checks()).toHaveLength(count);
@@ -290,7 +277,7 @@ describe("the person's requests", () => {
 		const store = TaskStore.inMemory();
 		const run = serviceWith(new HandClock(1_000_000), {
 			store,
-			agents: () => [theOrchestrator(anAgentId("orch"))],
+			agents: () => [theOrchestrator(aNumberedAgentId(1))],
 			settings: () => ({ ...DEFAULT_ORCHESTRATOR, event_prompt: "{EVENT}" }),
 			deliver: (_agent, { text }) => {
 				sent.push(text);
@@ -300,7 +287,7 @@ describe("the person's requests", () => {
 			now: () => 5_000,
 			mode,
 		});
-		run.leaderTurns.assign(anAgentId("orch"));
+		run.leaderTurns.assign(aNumberedAgentId(1));
 		sent.length = 0;
 		return { run, store, sent };
 	}
@@ -311,7 +298,7 @@ describe("the person's requests", () => {
 			"請求書 CSV の文字化けを直す\n\n取引先から報告あり",
 		);
 		expect(sent).toEqual([
-			`%${String(made.id)} マスターからの依頼 (タスクを作成済み):\n請求書 CSV の文字化けを直す\n\n取引先から報告あり`,
+			`%${String(made.number)} マスターからの依頼 (タスクを作成済み):\n請求書 CSV の文字化けを直す\n\n取引先から報告あり`,
 		]);
 		// Taken (`sentAt`) once the turn that carried it is over: here the
 		// main leader's, over at the next reading.
@@ -346,7 +333,7 @@ describe("the person's requests", () => {
 		let assigned = false;
 		const run = serviceWith(new HandClock(1_000_000), {
 			store: TaskStore.inMemory(),
-			agents: () => (assigned ? [theOrchestrator(anAgentId("orch"))] : []),
+			agents: () => (assigned ? [theOrchestrator(aNumberedAgentId(1))] : []),
 			settings: () => ({ ...DEFAULT_ORCHESTRATOR, event_prompt: "{EVENT}" }),
 			deliver: (_agent, { text }) => {
 				sent.push(text);
@@ -359,7 +346,7 @@ describe("the person's requests", () => {
 		run.leaderTurns.request("まだ誰もいない");
 		expect(sent).toHaveLength(0);
 		assigned = true;
-		run.leaderTurns.assign(anAgentId("orch"));
+		run.leaderTurns.assign(aNumberedAgentId(1));
 		// The request's words (a notice about its task names it too).
 		const request = () =>
 			sent.filter(
@@ -396,12 +383,13 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 		// A task before it gets its latest finish from the deadline after it.
 		const before = run.service.tasks.newTask({
 			title: "前段",
-			before: [aNode("t1")],
+			before: [nodeIn(run.store)("t1")],
 		});
 		expect(before.deadline).toBeUndefined();
-		expect(run.service.board.taskWire(before).plan.latestFinish?.from).toBe(
-			task.id,
-		);
+		expect(run.service.board.taskWire(before).plan.latestFinish?.from).toEqual({
+			ref: taskRef(task.id),
+			mark: "%1",
+		});
 		// Two that may run at once on the same paths: refused until ordered.
 		run.store.edit(task.id, { scope: ["src/x.ts"] }, run.clock.now());
 		expect(
@@ -411,7 +399,7 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 			run.service.tasks.placementProblem({
 				title: "B",
 				scope: ["src/x.ts"],
-				after: [aNode("t1")],
+				after: [nodeIn(run.store)("t1")],
 			}),
 		).toBeUndefined();
 	});
@@ -422,20 +410,25 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 		run.service.tasks.newTask({
 			title: "B",
 			scope: ["src/x.ts"],
-			after: [aNode("t1")],
+			after: [nodeIn(run.store)("t1")],
 		});
 		const risks = () =>
 			run.store.tasks().map((one) => run.service.board.taskWire(one).plan.risk);
 		expect(risks()).toEqual([undefined, undefined]);
 		const between = run.service.tasks.newTask({
 			title: "統合",
-			after: [aNode("t1")],
-			before: [aNode("t2")],
+			after: [nodeIn(run.store)("t1")],
+			before: [nodeIn(run.store)("t2")],
 		});
 		// The edge between them taken off (`task after 2 1 --remove`): the
 		// task between still orders them, until it is dropped.
 		run.store.editEdges(
-			{ add: [], remove: [{ from: aNode("t1"), to: aNode("t2") }] },
+			{
+				add: [],
+				remove: [
+					{ from: nodeIn(run.store)("t1"), to: nodeIn(run.store)("t2") },
+				],
+			},
 			run.clock.now(),
 		);
 		expect(risks()).toEqual([undefined, undefined, undefined]);
@@ -511,7 +504,10 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 				title: "top",
 				deadline: run.clock.now() + 100 * H,
 			});
-			run.service.tasks.newTask({ title: "mid", before: [aNode("t1")] });
+			run.service.tasks.newTask({
+				title: "mid",
+				before: [nodeIn(run.store)("t1")],
+			});
 			run.service.tasks.newTask({ title: "side" });
 			const gate = run.service.gates.newGate({
 				conditions: [
@@ -521,7 +517,7 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 					},
 				],
 				by: { kind: "party", name: "upstream maintainer" },
-				before: [aNode("t2"), aNode("t3")],
+				before: [nodeIn(run.store)("t2"), nodeIn(run.store)("t3")],
 				expect: { kind: "within", ms: H },
 			});
 			const rows = () =>
@@ -579,7 +575,10 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 			await aTurnOf(run, ORCH);
 			expect(turns()).toHaveLength(1);
 			// Its words change with what it holds: the same row, not said again.
-			run.service.tasks.newTask({ title: "later", after: [aNode("t3")] });
+			run.service.tasks.newTask({
+				title: "later",
+				after: [nodeIn(run.store)("t3")],
+			});
 			run.later(61_000);
 			await nextMoment();
 			expect(turns()).toHaveLength(1);
@@ -624,7 +623,10 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 			expect(
 				again.store.rows().filter((one) => one.kind === "gate_overdue"),
 			).toMatchObject([
-				{ subject: { kind: "gate", id: 1 }, rungs: [{ to: "leader" }] },
+				{
+					subject: { kind: "gate", id: idsIn(run.store).gate(1) },
+					rungs: [{ to: "leader" }],
+				},
 			]);
 			expect(rows()).toHaveLength(1);
 		});
@@ -635,7 +637,7 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 				() => false,
 				() => [
 					{
-						subject: taskSubject(taskId(2)),
+						subject: taskSubject(idsIn(run.store).task(2)),
 						kind: "gate_overdue",
 						marks: 1,
 						text: "古い",
@@ -649,14 +651,14 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 			run.later(61_000);
 			await nextMoment();
 			expect(rows().map((one) => one.subject)).toEqual([
-				{ kind: "gate", id: 1 },
+				{ kind: "gate", id: idsIn(run.store).gate(1) },
 			]);
 			expect(turns()).toHaveLength(1);
 		});
 
 		it("past its time while off, holding a pinned task: said, as the pinned task's own lines are", async () => {
 			const { run, turns } = setup();
-			run.service.tasks.setPinned(taskId(3), true);
+			run.service.tasks.setPinned(idsIn(run.store).task(3), true);
 			run.service.modes.setMode("off");
 			await nextMoment();
 			run.slept(2 * H);
@@ -692,7 +694,7 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 		const gate = run.service.gates.newGate({
 			conditions: [{ kind: "external", what: "Bob の承認" }],
 			by: { kind: "party", name: "human: Bob" },
-			before: [aNode("t1")],
+			before: [nodeIn(run.store)("t1")],
 			expect: { kind: "within", ms: 2 * H },
 		});
 		const wire = () =>
@@ -740,7 +742,7 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 				},
 			],
 			by: { kind: "party", name: "upstream maintainer" },
-			before: [aNode("t1")],
+			before: [nodeIn(run.store)("t1")],
 		});
 		expect(() => run.service.gates.waitGate(mechanical.id, "x")).toThrow(
 			/は DevHub が自分で読みます/u,
@@ -765,7 +767,7 @@ describe("the plan review's skip", () => {
 		expect(review!.event).toMatchObject({
 			gates: [
 				{
-					id: 1,
+					number: 1,
 					age: "30 分",
 					words: "「Bob の返事」; 満たすのは Bob, %1 の前",
 				},
@@ -790,16 +792,15 @@ describe("the plan review's skip", () => {
 		const { event } = run.of("timer.review_plan")[0]!;
 		expect(
 			event.type === "timer.review_plan"
-				? event.gates?.map((one) => one.id)
+				? event.gates?.map((one) => one.number)
 				: undefined,
 		).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 	});
 
-	it("goes every state_resend while a task is open, and is skipped while nothing changed since the last", async () => {
+	it("goes at each interval while a task is open, and is skipped while nothing changed since the last", async () => {
 		const run = world();
-		// The leader at its turns throughout: what it is sent is its, never
-		// late (a router never seen at work is a DevHub bug). Each review's
-		// turn ends (the review's time is when it did, `reviewedAt`).
+		// What the leader is sent is its, never late. Each review's turn ends (the
+		// review's time is when it did, `reviewedAt`).
 		run.status(ORCH, "working");
 		const review = () => {
 			run.pass(31 * MIN);
@@ -833,7 +834,7 @@ describe("the plan review's skip", () => {
 		expect(run.of("timer.review_plan")).toHaveLength(2);
 		// The person handles a trouble on %2.
 		const report = run.service.troubles.fileTrouble({
-			taskId: taskId(2),
+			taskId: idsIn(run.store).task(2),
 			blocking: true,
 			title: "壊れた",
 			markdown: "壊れた",
@@ -876,8 +877,7 @@ describe("the plan review's skip", () => {
 
 describe("the plan review over a quiet six hours", () => {
 	const SIX_HOURS = 12;
-	// In one step, not a sweep for each 30 s of it: a review due on the way
-	// goes at its end all the same.
+	// In one step, not a sweep for each 30 s of it.
 	const halfHour = (run: ReturnType<typeof world>) => {
 		run.clock.leap(30 * MIN);
 		run.later(0);

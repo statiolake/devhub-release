@@ -1,25 +1,15 @@
 /**
- * What DevHub draws around the Monaco editors (`docs/editor.md` "The
- * chrome"): in the line of VS Code, never of a terminal. Each window's
- * status line in its frame, at its place in the Workspace's tree (the
- * current one's the whole status bar); the command line while `:` `/` `?`
- * is typed (`CommandLine.tsx`, drawn where every command line is:
- * `lineLayer.ts`), the message line over the current window's bottom
- * (Vim's last line, which fades) and a command's question
- * (`Question.tsx`). The tabs, the places' titles and the borders between
- * them are the tree's (`PaneApp`), the same for every kind of pane. A
- * command's output of more than one line is no chrome: it is a buffer in a
- * window (`session/output.ts`). An error is none of these: it is DevHub's
- * notice (`notices.ts`). All of it is in DevHub's UI font; the editors
- * themselves are the controller's, outside React.
+ * What DevHub draws around the Monaco editors (`docs/editor.md` "The chrome").
+ * The editors themselves are the controller's, outside React.
  */
 
+import type { ExtensionKey } from "../../model/page";
 import { SERVERS_GIVE } from "../../model/languageServerStanding";
 import { grouped } from "../../model/amounts";
 import { SeverityMark } from "../../shell/components/SeverityMark";
 import { UNSAVED_LABEL } from "./picker/Picker";
 import { UNTRUSTED_WORD, TRUST_HEADING } from "../../model/trust";
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import {
   registerStatus,
   type StatusItem,
@@ -37,12 +27,16 @@ import { SERVER_ITEM_STATES, type ServerItemState } from "./hostStanding";
 import { EditorQuestion } from "./Question";
 import type { WindowChrome } from "./pageChrome";
 import type { EditorMountOptions } from "./mount";
+import { useChrome } from "./useChrome";
 
 /**
  * An extension's page as a status item's card (`ServerItem.page`): drawn by
  * the window's document on the Workspace's port (`DrawStatusPage`).
  */
-export type DrawStatusPage = (repository: string, title: string) => ReactNode;
+export type DrawStatusPage = (
+  repository: ExtensionKey,
+  title: string,
+) => ReactNode;
 
 export function Chrome({
   controller,
@@ -50,19 +44,12 @@ export function Chrome({
   pageCard,
 }: {
   readonly controller: EditorController;
-  /**
-   * The key a window's status items are registered under: its page's in
-   * the window's document (`shell/statusBar/registry.ts`). Absent where
-   * there is no status bar (a test, a preview).
-   */
+  /** Absent where there is no status bar (a test, a preview). */
   readonly statusKey?: EditorMountOptions["statusKey"];
-  /** A server's page over its word; absent, the word runs `:lsp info`. */
+  /** Absent, the word runs `:lsp info`. */
   readonly pageCard?: DrawStatusPage;
 }) {
-  const chrome = useSyncExternalStore(
-    (listener) => controller.subscribe(listener),
-    () => controller.chrome.now(),
-  );
+  const chrome = useChrome(controller);
   const run = (line: string) => {
     controller.line.runLine(line);
   };
@@ -120,7 +107,6 @@ export function Chrome({
   );
 }
 
-/** A server's state as its item's icon (`macos.css` `.mac-icon-*`, `SeverityMark`). */
 const SERVER_ICONS: Readonly<Record<ServerItemState, ReactNode>> = {
   serving: <span className="mac-icon mac-icon-check" />,
   busy: <span className="mac-spinner" />,
@@ -129,7 +115,6 @@ const SERVER_ICONS: Readonly<Record<ServerItemState, ReactNode>> = {
   error: <SeverityMark level="error" />,
 };
 
-/** A server's state in words, for its accessible name and tooltip. */
 const SERVER_STATE_LABELS: Readonly<Record<ServerItemState, string>> = {
   serving: "実行中",
   busy: "処理中",
@@ -138,34 +123,24 @@ const SERVER_STATE_LABELS: Readonly<Record<ServerItemState, string>> = {
   error: "エラー",
 };
 
-/** More servers than this are one item (`言語サーバー 3`), not one each;
- *  a server whose part declares a command is always its own item. */
+/** More servers than this are one item. */
 const SERVER_ITEMS_MAX = 2;
 
 /**
- * What a window says in the window's status bar (`docs/design-language.md`,
- * "Status bar"; `shell/statusBar/registry.ts`): its mode first on the
- * left, then the file; the cursors, the position, the file's facts and the
- * language's servers on the right. Each item is an icon and a word or a
- * count; a state is its icon and tone, never a sentence. An item that has
- * more to say says it in its tooltip and opens it when pressed — the same
- * command line it runs (`lsp info`, `diagnostics`, a part's own), so the
+ * What a window says in the window's status bar (`docs/editor.md` "The
+ * chrome"). What an item opens when pressed is the command line it runs, so the
  * keys and the `devhub` CLI reach it by name.
  */
 export function statusItems(
   status: StatusLine & Partial<StatusBarState>,
-  /** Runs a command line, as typed after `:`. */
   run: (line: string) => void,
   /** Runs a bound command (`ext:<owner/repo>:<id>`): a server's part's. */
   onCommand: (command: string) => void,
-  /** Asks the person whether the folder waited for is trusted (`StatusBar.untrusted`). */
   askTrust: (folder: string | null) => void,
-  /** A server's extension's page, as the card over its word. */
   pageCard?: DrawStatusPage,
 ): readonly StatusItem[] {
   const flags = [...(status.modified ? [UNSAVED_LABEL] : []), ...status.flags];
   const left: StatusItem[] = [
-    // What has no modes (the file tree, a preview) starts with what it is.
     status.mode === undefined
       ? {
           id: "editor.page",
@@ -182,7 +157,6 @@ export function statusItems(
           text: status.mode,
           tooltip: `モード: ${status.mode}`,
         },
-    // The buffer's name is the window's path line's (`pathLine.ts`), said once; what the bar adds is what holds of it.
     ...(flags.length === 0
       ? []
       : [
@@ -251,6 +225,7 @@ export function statusItems(
   }
   if (status.diagnostics !== undefined) {
     const diagnostics = status.diagnostics;
+    const tooltip = `${diagnostics.detail}（:${listDiagnostics.name}）`;
     const press = () => {
       run(listDiagnostics.name);
     };
@@ -262,7 +237,7 @@ export function statusItems(
         icon: <SeverityMark level="error" />,
         tone: "error",
         count: diagnostics.errors,
-        tooltip: `${diagnostics.detail}（:${listDiagnostics.name}）`,
+        tooltip,
         press,
       },
       {
@@ -272,7 +247,7 @@ export function statusItems(
         icon: <SeverityMark level="warning" />,
         tone: "warning",
         count: diagnostics.warnings,
-        tooltip: `${diagnostics.detail}（:${listDiagnostics.name}）`,
+        tooltip,
         press,
       },
     );
@@ -406,7 +381,6 @@ export function statusItems(
   return [...left, ...right];
 }
 
-/** One window's items, registered under its page while it is drawn. */
 function WindowStatus({
   page,
   status,

@@ -6,14 +6,13 @@ import type {
   ConversationEventBatch,
 } from "../ipc/conversation";
 import { PHONE_PAGE_CALLS, PHONE_STREAM_CALLS } from "../ipc/webWire";
-import type { ConversationEvent } from "../model/conversation";
+import { type ConversationEvent, entryId } from "../model/conversation";
 import type { Transport } from "./calls";
 import { BREAKS_BEFORE_SAID, followConversations } from "./conversations";
-import type { PushStream } from "./link";
-import { entryId } from "../model/conversation";
+import { fakeStream } from "./link.testKit";
 import { aNoticeEntry } from "../model/conversation.testKit";
 const event = (name: string) =>
-  ({ type: "withheld", withheld: name }) satisfies ConversationEvent;
+  ({ kind: "withheld", withheld: name }) satisfies ConversationEvent;
 const entry = (id: string) => aNoticeEntry({ id: entryId(id) });
 
 /** DevHub, as the page reaches it: each question waits until it is answered. */
@@ -37,24 +36,8 @@ function devhub() {
         });
       }),
   };
-  const listeners = new Map<string, (payload: unknown) => void>();
-  const reopened: (() => unknown)[] = [];
-  let streams = 1;
-  const hear: PushStream["on"] = (channel, listener) => {
-    listeners.set(channel, listener);
-    return () => listeners.delete(channel);
-  };
-  const stream: PushStream = {
-    id: () => Promise.resolve(`S${String(streams)}`),
-    on: hear,
-    onState: hear,
-    onReopened: (listener) => {
-      reopened.push(listener);
-      return () => undefined;
-    },
-  };
+  const { stream, push, reopen } = fakeStream();
   const left: string[] = [];
-  /** What is said to the person now. */
   const said = new Set<string>();
   const conversations = followConversations({
     transport,
@@ -69,7 +52,7 @@ function devhub() {
       void during?.then(() => said.delete(message));
     },
   });
-  /** The last question, once it is asked. */
+  /** The last question, once `count` are asked. */
   const asked = async (count: number) => {
     await vi.waitFor(() => expect(calls).toHaveLength(count));
     return calls[count - 1]!;
@@ -81,12 +64,9 @@ function devhub() {
     left,
     said,
     push: (...batch: ConversationEventBatch) =>
-      listeners.get("conversation.events")?.(batch),
-    restarted: () => listeners.get("conversation.restarted")?.(null),
-    reopen: () => {
-      streams += 1;
-      return Promise.all(reopened.map((each) => each()));
-    },
+      push("conversation.events", batch),
+    restarted: () => push("conversation.restarted", null),
+    reopen,
   };
 }
 
@@ -117,7 +97,6 @@ function pane(
   return {
     heard,
     attachments,
-    /** The entries it draws. */
     drawn: () => {
       const last = attachments.at(-1);
       if (last === undefined || last instanceof Error) return last;
@@ -140,7 +119,6 @@ const anew = (revision: number, ids: string[], rest: object = {}) => ({
   ...rest,
 });
 
-/** That there are entries before these, in `parts`. */
 const earlier = (parts: number, id = "E1") => ({ earlier: { id, parts } });
 
 describe("a pane that opens", () => {
@@ -367,7 +345,6 @@ describe("a pane whose stream was lost", () => {
     expect(current).toHaveBeenCalled();
     expect(heard).toEqual([5, 6, 7]);
     expect(attachments).toHaveLength(1);
-    // And from there the next time.
     void main.reopen();
     expect((await main.asked(3)).args[1]).toEqual({
       held: { run: "R1", revision: 7 },

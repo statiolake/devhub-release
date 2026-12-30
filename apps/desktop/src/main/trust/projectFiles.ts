@@ -1,12 +1,12 @@
 /**
  * The files a GUI Agent's CLI loads when it starts in a folder, from that
- * folder and from those above it, looked at in one command on its machine:
- * what `mcpServers.ts` and `codeAbove.ts` read what would run out of.
+ * folder and from those above it, looked at in one command on its machine.
  *
- * How far up each file is looked for is how far its CLI loads it (`Within`),
- * so nothing it would not load is asked about. opencode asks its own `git`
- * where the repository's top is; the look asks the same `git` the same
- * thing, in the environment the Agent's CLI gets.
+ * How far up each is looked for is how far its CLI loads it
+ * (`docs/agent-gui.md`, "Folder trust" and "Folders above"), so nothing it
+ * would not load is asked about. opencode asks its own `git` where the
+ * repository's top is; the look asks the same `git` the same thing, in the
+ * environment the Agent's CLI gets.
  *
  * A file that is there and cannot be read whole, or a folder that cannot be
  * listed whole, is a refusal: what it names would run unseen.
@@ -20,6 +20,7 @@ import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { MCP_FILES, unreadableServers } from "./mcpServers.js";
 import { STDERR_KEPT } from "../../model/programSaid.js";
+import { succeeded } from "../../model/endedWords.js";
 
 /** More than any of these files is: a bigger one is refused, not cut short. */
 const FILE_MAX_BYTES = 1024 * 1024;
@@ -46,12 +47,11 @@ type Within =
 	| "opencode"
 	| "opencode-above";
 
-/** One place looked at in each folder. */
 interface Place {
 	/** Under the folder: a file, or with `below` a directory. */
 	readonly path: string;
 	readonly within: Within;
-	/** The files at any depth in it with this name (a `find -name`), with their text or by name alone. */
+	/** At any depth, with their text or by name alone. */
 	readonly below?: { readonly name: string; readonly text: boolean };
 }
 
@@ -59,7 +59,10 @@ const MARKDOWN = { name: "*.md", text: true } as const;
 const SKILL = { name: "SKILL.md", text: true } as const;
 const CODE = { name: "*.*s", text: false } as const;
 
-/** The directories above a folder whose files may be code or name some, by CLI: what each is, `codeAbove.ts` says. */
+/**
+ * Those whose files may be code or name some: what each is, `codeAbove.ts`
+ * says.
+ */
 export const CODE_DIRECTORIES = {
 	claude: {
 		".claude/commands": MARKDOWN,
@@ -108,13 +111,11 @@ const PLACES: Readonly<Record<GuiAgentKind, readonly Place[]>> = {
 	acp: [],
 };
 
-/** One file the CLI would load. */
 export interface ProjectFile {
-	/** The folder it was looked for from: the Agent's own, or one above. */
+	/** The Agent's own, or one above. */
 	readonly folder: string;
-	/** The place under it (`Place.path`) that it is, or is in. */
+	/** `Place.path`. */
 	readonly place: string;
-	/** Absolute. */
 	readonly file: string;
 	/** Undefined where the file is code: it is asked about by name. */
 	readonly text: string | undefined;
@@ -123,14 +124,14 @@ export interface ProjectFile {
 export interface ProjectLook {
 	/** The nearest folder's first. */
 	readonly files: readonly ProjectFile[];
-	/** The home folder, where it is one of the folders. */
+	/** Where it is one of the folders. */
 	readonly home: string | undefined;
 }
 
 export interface LookedFrom extends Pick<TrustStart, "cli" | "env"> {
-	/** Real (symlinks resolved), absolute: what a CLI started in a link to it looks up from. */
+	/** Real, absolute: what a CLI started in a link to it looks up from. */
 	readonly folder: string;
-	/** The top of the work tree it is in. */
+	/** Of the work tree it is in. */
 	readonly toplevel: string | undefined;
 }
 
@@ -139,7 +140,7 @@ export type LookAtProject = (
 	from: LookedFrom,
 ) => Promise<ProjectLook>;
 
-/** Says files: `most folder place how`, then each. Run by itself, and by `find`. */
+/** `most folder place how`, then the files. Run by itself, and by `find`. */
 const SAY = `most=$1 d=$2 at=$3 how=$4; shift 4
 bad() { printf 'bad\\0%s\\0%s\\0' "$1" "$2"; }
 for f; do
@@ -254,11 +255,14 @@ export const lookAtProject: LookAtProject = async (
 			},
 		},
 	});
-	if (result.code !== 0) throw failed(whyFailed(result));
+	if (!succeeded(result)) throw failed(whyFailed(result));
 	return lookFrom(result.stdout, failed);
 };
 
-/** The script's answer, read strictly: one cut short, or of a file that shrank as it was read, is none. */
+/**
+ * Read strictly: one cut short, or of a file that shrank as it was read, is
+ * none.
+ */
 function lookFrom(
 	answer: Uint8Array,
 	failed: (why: string) => Error,

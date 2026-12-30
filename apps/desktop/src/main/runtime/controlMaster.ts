@@ -16,16 +16,15 @@ import { OperationDeadline, runBounded } from "../terminal/command.js";
 import { CancellationToken, isTimedOut } from "../terminal/ports.js";
 import { PROBE_LIMITS, PROBE_TIMEOUT_MS } from "./remoteScript.js";
 import { PS } from "../diagnostics/processTable.js";
+import { succeeded } from "../../model/endedWords.js";
 
 /**
- * How long a master told to exit has before its process is ended, and how
- * often it is looked at meanwhile. It goes at once or it does not go: it has
- * nothing to finish, and whoever opens its host next waits on it.
+ * It goes at once or it does not go: it has nothing to finish, and whoever
+ * opens its host next waits on it.
  */
 const MASTER_EXIT_MS = 500;
 const MASTER_LOOK_MS = 50;
 
-/** `pid` ended at once; one that has ended by itself meanwhile is as good. */
 function endProcess(pid: number): void {
 	try {
 		process.kill(pid, "SIGKILL");
@@ -34,30 +33,25 @@ function endProcess(pid: number): void {
 	}
 }
 
-/** One ssh that asks the master here (`-O check`, `-O exit`), run to its end. */
 export type AskMaster = (
 	args: readonly string[],
 	deadline: OperationDeadline,
 ) => Promise<ExecResult>;
 
-/** What a host's master is asked with. */
 interface ControlMasterPorts {
 	readonly id: MachineId;
 	readonly host: string;
 	readonly controlDirectory: string;
-	/** Its socket, once ssh has named it (`SshHostConfig.controlSocket`). */
+	/** Once ssh has named it (`SshHostConfig.controlSocket`). */
 	socket(): string | undefined;
-	/** The options of every ssh over it. */
 	optionArgv(): readonly string[];
-	/** DevHub's ssh, run to its end; refused once the machine is let go of. */
+	/** Refused once the machine is let go of. */
 	run: AskMaster;
-	/** What a program on this Mac runs with. */
+	/** For a program on this Mac. */
 	environment(): Readonly<Record<string, string | undefined>>;
-	/** The last thing that went wrong there. */
 	failed(said: string): void;
 }
 
-/** What a ControlMaster is asked about a forward. */
 export type ForwardOperation = "forward" | "cancel";
 
 export class ControlMaster {
@@ -72,22 +66,18 @@ export class ControlMaster {
 		this.#ports = ports;
 	}
 
-	/** Its process is not known any more: asked for again by the next command. */
+	/** Asked for again by the next command. */
 	forgetPid(): void {
 		this.pid = undefined;
 		this.#askedForPid = false;
 	}
 
-	/**
-	 * It is no more. The next one makes the socket again; until that is seen,
-	 * it is not gone.
-	 */
+	/** The next one makes the socket again; until that is seen, it is not gone. */
 	forget(): void {
 		this.forgetPid();
 		this.#seen = false;
 	}
 
-	/** `ask`: how the master is asked, as anything else of the machine is unless said. */
 	async readPid(
 		ask: AskMaster = this.#ports.run,
 		deadline = OperationDeadline.in(PROBE_TIMEOUT_MS),
@@ -96,7 +86,7 @@ export class ControlMaster {
 		const pid = /pid=(\d+)/u.exec(
 			result.stdout.toString("utf8") + result.stderr.toString("utf8"),
 		)?.[1];
-		return result.code === 0 && pid !== undefined ? Number(pid) : undefined;
+		return succeeded(result) && pid !== undefined ? Number(pid) : undefined;
 	}
 
 	#argv(question: "check" | "exit"): readonly string[] {
@@ -104,11 +94,10 @@ export class ControlMaster {
 	}
 
 	/**
-	 * The master told to exit, and out of the way once this settles: it says it
-	 * will exit and then does, and until it has its socket is there, and an ssh
-	 * would be handed to it rather than connect. One that is still there after
-	 * `MASTER_EXIT_MS`, or does not answer, is ended (`#end`). `pid`: its
-	 * process, as far as it is known already.
+	 * Settles once the master is out of the way: it says that it will exit and
+	 * then does, and until it has, its socket is there and an ssh would be handed
+	 * to it rather than connect. `pid`: its process, as far as it is known
+	 * already.
 	 */
 	async exit(
 		pid: number | undefined,
@@ -132,11 +121,10 @@ export class ControlMaster {
 	}
 
 	/**
-	 * A master that does not go, ended as the process it is: it was to end, and
-	 * what it carries with it. Its pid is one it answered with (`-O check`), and
-	 * is signalled only while the process that has it names this control
-	 * directory (a master's title is `ssh: <its socket> [mux]`), since a pid is
-	 * given to another process once its own has ended.
+	 * Its pid is one it answered with (`-O check`), and is signalled only while
+	 * the process that has it names this control directory (a master's title is
+	 * `ssh: <its socket> [mux]`), since a pid is given to another process once its
+	 * own has ended.
 	 *
 	 * Its socket goes first, whoever holds it: the next ssh finds none and
 	 * connects, whether or not the process could be told and ended.
@@ -179,12 +167,8 @@ export class ControlMaster {
 	}
 
 	/**
-	 * One forward request to the ControlMaster: `forward`, or `cancel`.
-	 *
-	 * The direction and the pair are the forward's *name* to OpenSSH, so a
-	 * cancel that named either differently would cancel nothing and report that
-	 * it had. One function for both directions and both operations, because
-	 * four places that compose this argv are four places for the name to drift.
+	 * The direction and the pair are the forward's name to OpenSSH: a cancel that
+	 * named either differently would cancel nothing and report that it had.
 	 */
 	mux(
 		operation: ForwardOperation,
@@ -205,18 +189,17 @@ export class ControlMaster {
 	}
 
 	/**
-	 * Whether the master's socket is gone: it was there once, and is not now.
-	 * Not known is not gone, and neither is a path that has never been there
-	 * — `ssh -G` naming a socket some other way than the connection makes it
-	 * (a `%C` it did not expand, an ssh that differs) would otherwise read as
-	 * a master lost before every command, and open the host for each.
+	 * It was there once, and is not now. Not known is not gone, and neither is a
+	 * path that has never been there: `ssh -G` naming a socket some other way than
+	 * the connection makes it would otherwise read as a master lost before every
+	 * command, and open the host for each.
 	 */
 	gone(): boolean {
 		if (this.#ports.socket() === undefined) return false;
 		return !this.socketThere() && this.#seen;
 	}
 
-	/** Whether the master's socket can be seen now; seeing it is noted. */
+	/** Seeing it is noted. */
 	socketThere(): boolean {
 		const socket = this.#ports.socket();
 		if (socket === undefined) return false;
@@ -230,12 +213,9 @@ export class ControlMaster {
 	}
 
 	/**
-	 * The multiplexed connection's pid, asked once.
-	 *
-	 * `ssh -O check` answers "Master running (pid=N)" without a round trip to the
-	 * host — it talks to the local socket — which is why it can be afforded at
-	 * all, and why it is not used to measure latency: it never leaves this Mac.
-	 * The round-trip figure comes from the execs themselves, which do.
+	 * Asked once. `ssh -O check` talks to the local socket, with no round trip to
+	 * the host, which is why it can be afforded and why it is not used to measure
+	 * latency.
 	 */
 	learnPid(): void {
 		if (this.#askedForPid) return;

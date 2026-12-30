@@ -1,13 +1,12 @@
 import { hushed } from "../../model/console.testKit.js";
+import { lacksLinux, needs } from "../../model/needs.testKit.js";
 import { loopTurn } from "../../model/waiting.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 /*
- * A page's overlay (`tabViews.ts`, rule e): DevHub's own view, laid from
- * the same place as the page it is over, on top of every page, shown only
- * over the live page, and never keeping the keys. Electron's views are
- * stood in for by what the rules read of them: their bounds, whether they
- * are shown, their order in the window, their web contents.
+ * Electron's views are stood in for by what the rules of `tabViews.ts` read of
+ * them: their bounds, whether they are shown, their order in the window, their
+ * web contents.
  */
 
 interface FakeContents {
@@ -15,16 +14,15 @@ interface FakeContents {
 	destroyed: boolean;
 	zoom: number;
 	url?: string;
-	/** How many times it was loaded. */
 	loads: number;
 	/** The load fails now, if `loading.held` when it was asked. */
 	failLoad: (error: Error) => void;
 	readonly heard: Map<string, () => void>;
-	/** Its captures asked and not answered yet, in order: each answers with an image (`picture`). */
+	/** Asked and not answered yet, in order. */
 	readonly captures: ((answer: Picture | Error) => void)[];
 }
 
-/** What a fake capture answers: an image of `url`, empty when `url` is "". */
+/** An image of `url`, empty when `url` is "". */
 interface Picture {
 	readonly url: string;
 }
@@ -43,7 +41,7 @@ const { made, contents, events, loading } = vi.hoisted(() => {
 	const loading = { held: false };
 	let nextId = 1;
 	const made: FakeView[] = [];
-	/** What was done to the pages, in order: a capture asked, a view shown or hidden. */
+	/** What was done to the pages, in order. */
 	const events: string[] = [];
 	function contents(): FakeContents & Record<string, unknown> {
 		const heard = new Map<string, () => void>();
@@ -167,7 +165,6 @@ function fakeWindow() {
 	};
 }
 
-/** The fake the views made as `page`. */
 const fake = (page: Electron.WebContents) =>
 	made.find((one) => Object.is(one.webContents, page))!.webContents;
 
@@ -214,6 +211,33 @@ function place(
 }
 
 describe("a tab's page", () => {
+	// Elsewhere a hidden view draws on (`tabViews.ts`, rule c).
+	it(
+		"held and not seen, is shown with one pixel of it in the window, and hidden once let go",
+		needs(lacksLinux()),
+		() => {
+			const { views, focusHost } = setUp();
+			const page = views.make("persist:devhub-browser");
+			const view = made[0]!;
+			views.lay([place(page, undefined)], () => true);
+			expect(view.bounds).toEqual(RECT);
+			fake(page).heard.get("focus")?.();
+			views.lay([place(page, undefined, false)], () => true);
+			expect(view.bounds).toEqual({
+				x: 1 - RECT.width,
+				y: 1 - RECT.height,
+				width: RECT.width,
+				height: RECT.height,
+			});
+			expect(view.visible).toBe(true);
+			expect(focusHost).toHaveBeenCalledOnce();
+			views.lay([place(page, undefined, false)], () => false);
+			expect(view.visible).toBe(false);
+			views.lay([place(page, undefined)], () => false);
+			expect(view.bounds).toEqual(RECT);
+		},
+	);
+
 	it("hands the keys back to the document as it is hidden with them", () => {
 		const { views, focusHost } = setUp();
 		const page = views.make("persist:devhub-browser");
@@ -279,7 +303,7 @@ describe("a page's overlay", () => {
 			sandbox: true,
 			contextIsolation: true,
 			nodeIntegration: false,
-			// It takes no keys as it loads: they are in a comment's field.
+			// The keys are in a comment's field.
 			focusOnNavigation: false,
 			preload: "/out/preload/pageOverlay.js",
 		});
@@ -344,7 +368,6 @@ describe("a page's overlay", () => {
 		views.lay([place(page, WHOLE)], () => true);
 		const overlay = fake(views.overlayOf(page)[0]!);
 		overlay.heard.get("focus")?.();
-		// Once the press is done focusing it.
 		expect(focusHost).not.toHaveBeenCalled();
 		await loopTurn();
 		expect(focusHost).toHaveBeenCalledTimes(1);
@@ -409,7 +432,6 @@ describe("a page's overlay over a page no Agent operates", () => {
 			(box) => made.find((one) => one.webContents === (box as unknown))?.bounds,
 		);
 		expect(laid).toEqual(MARKS);
-		// The cursor is drawn only over an operated page's whole place.
 		for (const box of boxes) views.overlayListening(box);
 		expect(views.overlayOnScreen(page)).toBe(false);
 		for (const box of boxes) expect(views.pageUnder(box)).toBe(page);
@@ -579,7 +601,7 @@ describe("a covered page (rule f)", () => {
 		const { views, stillTaken } = setUp();
 		const page = views.make("persist:devhub-browser");
 		views.lay([covered(page)], () => false);
-		// Moved: the still on its way is of the old place.
+		// Moved, a still of the old place on its way.
 		views.lay([covered(page, OTHER)], () => false);
 		expect(fake(page).captures).toHaveLength(2);
 		fake(page).captures[0]!({ url: "data:old" });

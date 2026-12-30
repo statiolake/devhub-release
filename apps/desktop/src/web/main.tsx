@@ -64,9 +64,8 @@ import { settingsPath } from "../model/menuPath";
 
 const container = pageRoot();
 const root: Root = createRoot(container);
-// A drag of files is the page's to say, as the window's document's is
-// (`docs/page-drops.md`), never the browser's own navigation to the file. A
-// browser's `File` carries no path, so a drop is said to have none.
+// A drag of files is the page's to say (`docs/page-drops.md`), never the
+// browser's own navigation to the file.
 listenPageDrops({ pathForFile: () => "" });
 // A browser's find key searches the conversation, all of it: the browser's
 // own finds only what is laid out.
@@ -74,8 +73,7 @@ installFindKeys(document);
 installRoleKeys(document);
 
 /**
- * Signed out, the page has nothing that tells it DevHub's theme, only the one
- * it was served in: it is served again when light or dark changes, which in
+ * Signed out, the page is served again when light or dark changes, which in
  * DevHub's own browser is DevHub changing it.
  */
 const appearance = window.matchMedia(DARK);
@@ -98,10 +96,8 @@ function showCannotStart(message: string): void {
 }
 
 /**
- * What nothing caught is the page's to show. Until DevHub is drawn, that is
- * the whole page (`CannotStart`), never an empty one; once it is drawn, the
- * failure area's — with what was raised before it, which a page that went on
- * to start would otherwise drop.
+ * What was raised before DevHub is drawn, which a page that went on to start
+ * would otherwise drop.
  */
 const early: AppError[] = [];
 let raise = (failure: AppError): void => {
@@ -114,22 +110,18 @@ subscribeToUnhandled((failure) => {
 installRootFailureHandler();
 
 /**
- * A page the browser kept whole while it was elsewhere, and shows again (its
- * back/forward cache), may be of a sign-in that has ended since: it begins
- * again, by asking.
+ * A page the browser brings back whole, from its back/forward cache
+ * (`docs/web-ui.md`, "Authentication and exposure").
  */
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) reloadPage();
 });
 
-/** Where the page stands, drawn: true when it may go on to draw DevHub. */
+/** True when it may go on to draw DevHub. */
 function standing(answer: StartStanding): boolean {
   if (answer.kind === "signed-in") return true;
   if (answer.kind === "signed-out") showSignIn(answer.message);
   else if (answer.kind === "unreachable") showCannotStart(answer.message);
-  // A page the browser kept from before may be another build's than DevHub's:
-  // loaded again, once, it is not. One that still is stays so for as long as
-  // this DevHub runs, whose page on disk is another than it started with.
   else if (!loadedAgain()) reloadPage();
   else
     showCannotStart(
@@ -188,8 +180,6 @@ async function start(): Promise<void> {
     modals,
   });
   followAddress(router, documentModel());
-  // A phone unlocked or back on a network finds out at once whether what it
-  // shows still stands, not when a silence has lasted long enough.
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
     link.shown();
@@ -197,9 +187,6 @@ async function start(): Promise<void> {
   });
   window.addEventListener("online", link.shown);
   window.addEventListener("offline", link.doubt);
-  // DevHub was started again, of the same build or another: the page is begun
-  // again with it, unless that would lose something of the person's; then a
-  // notice asks (`OutOfTouch`).
   const renew = () => {
     if (
       link.state().kind === "replaced" &&
@@ -216,7 +203,6 @@ async function start(): Promise<void> {
   // The marks of the notices. The page has most to say when it cannot reach
   // DevHub, and then the font could not be fetched any more.
   void document.fonts.load("1em codicon");
-  // A long press is a right click: every row's menu, as on the desktop.
   installLongPress(document);
   installPalette(document);
   installMonoFont(document);

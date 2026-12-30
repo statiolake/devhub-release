@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * General → 音声入力: the switch asks before it downloads, キャンセル leaves
- * voice input off, and turning it off offers to delete the model.
- */
-
 import { Refusal } from "../model/refusal";
 import type { VoiceModelState, VoiceStanding } from "../model/voiceInput";
 import "@testing-library/jest-dom/vitest";

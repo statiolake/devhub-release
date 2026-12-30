@@ -1,29 +1,16 @@
 /**
- * An idle GUI Agent's CLI put to sleep after the limit, end to end on this
- * machine: the real host and its link, the real Codex adapter and
- * conversation, and a fake app-server (`fake-codex-app-server.sh`) that sets
- * going a child of its own which ignores SIGTERM and the hang-up, as a tool's
- * shell or an MCP server can.
- *
- * The report this pins: "too many Agents were left running and the Mac ran out
- * of memory — are Agents idle for an hour really being ended?". They were
- * not: only a Claude Agent DevHub had itself compacted before its cache
- * expired was ever put to sleep, never a Codex one, and a stop took the CLI's
- * pid alone, so what it had started stayed.
+ * An idle GUI Agent's CLI put to sleep, end to end on this machine: the real
+ * host and its link, the real Codex adapter and conversation, and a fake
+ * app-server (`fake-codex-app-server.sh`) that sets going a child of its own
+ * which ignores SIGTERM and the hang-up, as a tool's shell or an MCP server
+ * can.
  */
 
 import { until } from "../../../model/waiting.testKit.js";
 import { HandClock } from "../../../model/clock.testKit.js";
-import { anAgentId } from "../../../model/ids.testKit.js";
 import { conversationWith } from "./ports.testKit.js";
 import type { ChildProcess } from "node:child_process";
-import {
-	mkdirSync,
-	readFileSync,
-	statSync,
-	utimesSync,
-	writeFileSync,
-} from "node:fs";
+import { readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -44,14 +31,10 @@ import {
 	signalProcess,
 	type OwnedProcess,
 } from "../../ownedProcess.testKit.js";
-import {
-	agentStateDirectory,
-	guiAgentCli,
-	hostSessionCommand,
-} from "./hostCommand.js";
+import { guiAgentCli, hostSessionCommand } from "./hostCommand.js";
 import { HostLink } from "./hostLink.js";
 import { idle } from "./conversation.testKit.js";
-import { scratchHome, removeScratch } from "./hostedAgent.testKit.js";
+import { scratchAgent } from "./hostedAgent.testKit.js";
 const FAKE_APP_SERVER = fileURLToPath(
 	new URL(
 		"../../../../test/fixtures/agent-conversation/fake-codex-app-server.sh",
@@ -75,7 +58,6 @@ afterEach(async () => {
 	for (const conversation of conversations.splice(0)) await conversation.stop();
 	reapHostGroups();
 	for (const owned of started.splice(0)) signalProcess(owned, "SIGKILL");
-	removeScratch();
 });
 
 /** Wait until `file` has not grown for half a second. */
@@ -90,10 +72,6 @@ async function quiet(file: string): Promise<void> {
 	throw new Error(`${file} never stopped growing`);
 }
 
-/**
- * The app-server, wrapped: before it starts, it sets going a child deaf to
- * SIGTERM and SIGHUP, and writes the child's pid down.
- */
 function profile(children: string) {
 	return {
 		kind: "codex",
@@ -108,20 +86,13 @@ function profile(children: string) {
 	} as const;
 }
 
-/** A Codex GUI Agent's host, started as tmux would start it. */
 function host(): {
 	readonly home: string;
 	readonly directory: string;
 	readonly children: string;
 	readonly process: ChildProcess;
 } {
-	const home = scratchHome("devhub-idle-sleep-");
-	const directory = agentStateDirectory(
-		home,
-		"0123456789ab",
-		anAgentId("00000000-0000-4000-8000-0000000000f9"),
-	);
-	mkdirSync(directory, { recursive: true });
+	const { home, directory } = scratchAgent("devhub-idle-sleep-");
 	const children = join(home, "children");
 	const command = hostSessionCommand(
 		directory,
@@ -137,7 +108,6 @@ function host(): {
 	return { home, directory, children, process };
 }
 
-/** DevHub following the host, on `clock`. */
 function follow(
 	at: ReturnType<typeof host>,
 	clock: HandClock,
@@ -176,9 +146,8 @@ function childrenOf(at: ReturnType<typeof host>): (OwnedProcess | undefined)[] {
 }
 
 /**
- * `seconds` pass on the host while no DevHub follows it: the journal, the
- * input log and DevHub's idle record (`idle`, offset and epoch seconds) all
- * say it was that much longer ago.
+ * `seconds` pass on the host while no DevHub follows it: the journal, the input
+ * log and `idle` all say it was that much longer ago.
  */
 function elapse(at: ReturnType<typeof host>, seconds: number): void {
 	for (const file of ["out", "in.log"]) {
@@ -243,8 +212,7 @@ describe("a Codex GUI Agent left idle past the limit", () => {
 			idle(first.reading().transcript),
 		);
 		await first.stop();
-		// The app-server's last answers land in the journal: then nothing
-		// changes it for two hours.
+		// The app-server's last answers land in the journal first.
 		await quiet(join(at.directory, "out"));
 		const [child] = childrenOf(at);
 		elapse(at, 7200);

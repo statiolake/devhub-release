@@ -1,12 +1,9 @@
 /**
- * What main knows about the extensions, for Settings ▸ Extensions: each
- * configured one (installed or not, allowed or not, its settings checked
- * against its manifest, what its parts are doing, a newer release), and the
- * window's presses: Install (a tag fetched, verified, locked, unpacked),
- * Allow (what that tag asks for, written to the lock) and Retry. Nothing
- * here runs but on a press: DevHub's start installs and asks nothing.
+ * What Settings ▸ Extensions shows of each extension, and its Install, Allow
+ * and Retry (`docs/extensions.md`, "Packaging, versions, updates").
  */
 
+import type { ExtensionKey } from "../../model/page.js";
 import type { InstallEnvironment } from "./install.js";
 import type {
 	ExtensionRuntime,
@@ -23,7 +20,8 @@ import {
 } from "../../model/extensionStanding.js";
 import { failureText } from "../../model/failure.js";
 import type { ManifestProblem } from "../../model/extensions/shape.js";
-import { asked, asks } from "./approval.js";
+import { asks, titleAsked } from "./approval.js";
+import { capabilitiesAsked } from "../../model/extensions/capabilities.js";
 import { checkExtensionConfig } from "./checks.js";
 import { InstallRefused, installExtension } from "./install.js";
 import {
@@ -43,15 +41,12 @@ export interface ExtensionServiceOptions
 	/** Lazy: a lock that cannot be read is said when asked for, not at startup. */
 	readonly lock: () => ExtensionLock;
 	readonly config: () => Config["extensions"];
-	/** The broker's view of an extension's parts; `undefined` when it has none (no UI host yet). */
 	readonly info?: EnabledExtensions["info"];
-	/** Start a part that failed past the restart rule afresh. */
 	readonly retry?: EnabledExtensions["retry"];
-	/** The lock changed (an install, an Allow): the broker and the shell hear it. */
+	/** The lock changed (an install, an Allow). */
 	readonly changed?: () => void;
 }
 
-/** What is on this Mac for one configured extension: no network asked. */
 type Local = Omit<ExtensionStatus, "available" | "updateError" | "runtime">;
 
 export class ExtensionService {
@@ -63,8 +58,7 @@ export class ExtensionService {
 		this.#updates = new UpdateChecker(options.gh);
 	}
 
-	/** How each configured extension stands on this Mac, now. */
-	#installed(): ReadonlyMap<string, Installed> {
+	#installed(): ReadonlyMap<ExtensionKey, Installed> {
 		return installedExtensions(
 			this.#options.root,
 			this.#options.lock(),
@@ -72,7 +66,6 @@ export class ExtensionService {
 		);
 	}
 
-	/** Each configured extension as its row says it, in the settings' order. */
 	#rows(): readonly Local[] {
 		const config = this.#options.config();
 		return [...this.#installed()].map(([repository, stands]) =>
@@ -80,24 +73,15 @@ export class ExtensionService {
 		);
 	}
 
-	/** `devhub --tell extensions forget`: the lock lets go of `repository`. */
-	forget(repository: string): boolean {
+	forget(repository: ExtensionKey): boolean {
 		return this.#options.lock().forget(repository);
 	}
 
-	/**
-	 * A configured extension's state on this Mac, or `undefined` when the
-	 * settings do not name it: what `show_page` of one that does not run says.
-	 */
-	local(repository: string): Local | undefined {
+	local(repository: ExtensionKey): Local | undefined {
 		return this.#rows().find((row) => row.repository === repository);
 	}
 
-	/**
-	 * How many enabled extensions wait on a press (Install or Allow): the
-	 * one quiet hint on the way to the settings window. A lock that cannot
-	 * be read is the window's to say, not this count's.
-	 */
+	/** A lock that cannot be read is the window's to say, not this count's. */
 	awaiting(): number {
 		try {
 			return this.mismatched().length;
@@ -106,11 +90,7 @@ export class ExtensionService {
 		}
 	}
 
-	/**
-	 * Each configured, enabled extension that does not run, with why
-	 * (`extensionNotRunning`), in the settings' order: what the command line
-	 * names in its place. Throws when the lock cannot be read.
-	 */
+	/** In the settings' order. Throws when the lock cannot be read. */
 	notRunning(): readonly NotRunningExtension[] {
 		return this.#rows().flatMap((row) => {
 			const why = extensionNotRunning(row);
@@ -121,10 +101,8 @@ export class ExtensionService {
 	}
 
 	/**
-	 * The declared, enabled extensions whose installed state does not match
-	 * the settings (`extensionMismatch`), in the settings' order: what
-	 * DevHub's start opens Settings ▸ Extensions for. Throws when the lock
-	 * cannot be read.
+	 * What DevHub's start opens Settings ▸ Extensions for, in the settings'
+	 * order. Throws when the lock cannot be read.
 	 */
 	mismatched(): readonly string[] {
 		return this.#rows().flatMap((row) =>
@@ -173,7 +151,9 @@ export class ExtensionService {
 	}
 
 	/** The broker's instances, read as one state; no UI host yet is none. */
-	async #runtime(repository: string): Promise<ExtensionRuntime | undefined> {
+	async #runtime(
+		repository: ExtensionKey,
+	): Promise<ExtensionRuntime | undefined> {
 		const info = await this.#options.info?.(repository);
 		if (info === undefined) return undefined;
 		const instances = info.parts.flatMap((part) => part.instances);
@@ -194,11 +174,6 @@ export class ExtensionService {
 			: { state: "idle" };
 	}
 
-	/**
-	 * Install: `tag` fetched, verified against its release's attestation,
-	 * locked and unpacked. It does not run until allowed: the answer is its
-	 * title and what it asks for, for the window's Allow.
-	 */
 	async install(
 		release: ExtensionRelease,
 	): Promise<Pick<ExtensionInstalledWire, "title" | "asks">> {
@@ -220,12 +195,11 @@ export class ExtensionService {
 		// A reinstall of an allowed version runs again at once.
 		this.#options.changed?.();
 		return {
-			title: installed.manifest.title,
+			title: titleAsked(installed.manifest),
 			asks: asks(installed.manifest),
 		};
 	}
 
-	/** Allow: the installed `tag` is approved what it asks for, in the lock. */
 	async allow(release: ExtensionRelease): Promise<void> {
 		const { repository, tag } = release;
 		const lock = this.#options.lock();
@@ -238,25 +212,16 @@ export class ExtensionService {
 		}
 		const read = readVersion(this.#options.root, locked);
 		if ("problem" in read) throw new InstallRefused(read.problem, "invalid");
-		lock.recordApproval(repository, asked(read.manifest));
+		lock.recordApproval(repository, capabilitiesAsked(read.manifest));
 		this.#options.changed?.();
 	}
 
-	/** Retry: a part down past the restart rule is started afresh. */
-	async retry(repository: string): Promise<void> {
+	async retry(repository: ExtensionKey): Promise<void> {
 		await this.#options.retry?.(repository);
 	}
 }
 
-/**
- * DevHub's start, as lazy.nvim's: Settings ▸ Extensions is opened when a
- * declared, enabled extension does not match what is installed
- * (`mismatched`), and its rows say why. Nothing is installed or allowed
- * here: the window's Install / update all is the person's press. A lock
- * that cannot be read opens it too, where it is said; one installed and
- * not in the settings does not. Asked at every start, so a window closed
- * with mismatches left opens again at the next.
- */
+/** A lock that cannot be read opens the window too, which says it. */
 export function checkExtensionsAtStart(
 	service: Pick<ExtensionService, "mismatched">,
 	open: () => void,
@@ -282,9 +247,8 @@ export function checkExtensionsAtStart(
 const said = ({ path, message }: ManifestProblem): string =>
 	`${path}: ${message}`;
 
-/** `stands` as the row of `repository` says it. */
 function local(
-	repository: string,
+	repository: ExtensionKey,
 	config: Config["extensions"][string],
 	stands: Installed,
 ): Local {
@@ -303,7 +267,7 @@ function local(
 	const { manifest } = stands;
 	return {
 		...base,
-		title: manifest.title,
+		title: titleAsked(manifest),
 		asks: asks(manifest),
 		activation: manifest.activation,
 		problems: [...why, ...checkExtensionConfig(manifest, config).map(said)],

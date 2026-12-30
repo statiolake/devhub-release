@@ -1,8 +1,6 @@
 /**
- * A buffer's diagnostics drawn in the theme's roles, as `editor.diagnostics.*`
- * asks (`docs/language-servers.md` "What the client does"): the
- * underline as Monaco markers (one set per model), the signs and the
- * virtual text as each window's decorations.
+ * A buffer's diagnostics drawn (`docs/language-servers.md` "What the client
+ * does").
  */
 
 import { severityClass } from "../../shell/components/SeverityMark";
@@ -14,7 +12,6 @@ import { SEVERITY_RANK, type Diagnostic } from "../../model/languageRequests";
 import type { DiagnosticDrawing } from "../core/options/diagnosticopt";
 import { monaco } from "../monaco/load";
 
-/** A severity as Monaco names it. */
 export function markerSeverity(
   severity: Diagnostic["severity"],
 ): monaco.MarkerSeverity {
@@ -26,7 +23,6 @@ export function markerSeverity(
   }[severity];
 }
 
-/** A diagnostic as Monaco's marker: the squiggle takes the theme's role for its severity. */
 export function markerOf(d: Diagnostic): monaco.editor.IMarkerData {
   return {
     startLineNumber: d.range.startLineNumber,
@@ -51,7 +47,6 @@ export function markerOf(d: Diagnostic): monaco.editor.IMarkerData {
 
 const OWNER = "devhub-diagnostics";
 
-/** Markers on models, set only when what is drawn changes. */
 export class MarkerSync {
   readonly #drawn = new WeakMap<monaco.editor.ITextModel, string>();
 
@@ -65,20 +60,17 @@ export class MarkerSync {
   }
 }
 
-/** What one window draws of its buffer's diagnostics besides the underline. */
 export interface WindowDiagnosticsDrawing {
   readonly drawing: DiagnosticDrawing;
-  /** The buffer's diagnostics, sorted (`sortDiagnostics`). */
+  /** Sorted by `sortDiagnostics`. */
   readonly list: readonly Diagnostic[];
-  /** The primary cursor's line. */
+  /** The primary cursor's. */
   readonly cursorLine: number;
 }
 
 /**
- * One line's virtual text: the first line of the worst one's message (the
- * first of the worst, in the sorted order), in that one's severity, and
- * `+N` for the others starting on the line. Its icon is the severity's
- * (`.mac-severity`), drawn before it.
+ * The first line of the worst one's message (the first of the worst, in the
+ * sorted order), and `+N` for the others starting on the line.
  */
 export function virtualTextOf(
   onLine: readonly Diagnostic[],
@@ -93,11 +85,9 @@ export function virtualTextOf(
 }
 
 /**
- * A window's signs and virtual text (`editor.diagnostics.*`), as decorations of
- * its own editor (each window has its cursor line). The sign column is
- * Monaco's glyph margin, on while the buffer has a diagnostic to sign
- * (Neovim's `'signcolumn'` `auto`). Drawn again only when what is drawn
- * changes.
+ * Decorations of the window's own editor: each window has its cursor line. The
+ * sign column is Monaco's glyph margin, on while the buffer has a diagnostic to
+ * sign (Neovim's 'signcolumn' `auto`).
  */
 export class WindowDiagnostics {
   readonly #drawn = new WeakMap<
@@ -122,7 +112,6 @@ export class WindowDiagnostics {
       const range = rangeInLine(line, 1, 1);
       if (drawing.signs) {
         const { severity } = virtualTextOf(onLine);
-        // The severity's icon (`macos.css`, `.mac-severity-*`).
         decorations.push({
           range,
           options: {
@@ -156,7 +145,6 @@ export class WindowDiagnostics {
   }
 }
 
-/** One line's inline diagnostic: the worst one's first line, `+N`. */
 interface InlineDiagnostic {
   readonly line: number;
   readonly text: string;
@@ -164,13 +152,9 @@ interface InlineDiagnostic {
 }
 
 /**
- * A window's inline diagnostics, drawn over its text rather than in it
- * (`docs/design-language.md`, "Editor window"): each a chip after its
- * line's end, on one row, cut with an ellipsis at the window's right edge.
- * Text injected into the line would be wrapped with it and push its layout;
- * a chip over the view never moves the text, and the whole message is the
- * diagnostic's float's. Placed again when the view scrolls, resizes, folds
- * or its text changes.
+ * A window's inline diagnostics (`docs/design-language.md`, "Editor window")
+ * are drawn over its text rather than in it: text injected into the line would
+ * be wrapped with it and push its layout.
  */
 class InlineDiagnostics {
   readonly #editor: monaco.editor.ICodeEditor;
@@ -238,10 +222,8 @@ class InlineDiagnostics {
 }
 
 /**
- * An extension's decorations (`editor.decorations(ns).set`) as Monaco
- * decorations: the range inked in its role's colour (`--devhub-editor-role-*`,
- * the theme's `extensionRoles`), `after` text in the UI font after it. A
- * hover is `K`'s (`ExtensionEditor.hoversAt`): Monaco's mouse hover is off.
+ * An extension's decorations. A hover is `K`'s (`ExtensionEditor.hoversAt`):
+ * Monaco's mouse hover is off.
  */
 export class DecorationSync {
   readonly #drawn = new WeakMap<

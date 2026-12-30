@@ -1,8 +1,7 @@
 /**
- * What the page's chrome draws (`Chrome.tsx`; `docs/editor.md` "The chrome:
- * status lines, command input, messages"), read off the windows, their
- * engines and the command line, and kept until something of it changes
- * (`forget`).
+ * What the page's chrome draws (`docs/editor.md` "The chrome: status lines,
+ * command input, messages"), read off the windows, their engines and the
+ * command line, and kept until something of it changes (`forget`).
  */
 
 import { NO_FILE } from "./files";
@@ -21,7 +20,8 @@ import {
 import type { CommandQuestion } from "../core/context";
 import type { OptionStore } from "../core/optionStore";
 import { monaco } from "../monaco/load";
-import { bufferOf, type WindowId } from "../session/model";
+import { bufferOf } from "../session/model";
+import type { PageId } from "../../model/ids";
 import type { LineNote } from "./CommandLine";
 import { statusCounts } from "./diagnostics";
 import type { DiagnosticsDrawn } from "./diagnosticsDrawn";
@@ -37,46 +37,38 @@ import type { HostDocuments } from "./hostDocuments";
 import { invisibleMode, unscanned } from "../monaco/invisibles";
 import type { FloatShown } from "./pageFloat";
 import type { EditorController } from "./controller";
+import { PLAIN_TEXT } from "../../model/editorSettings";
 
-/**
- * What the page's chrome draws: each window's status line (in its frame),
- * the message line and a question over the current window, the command
- * input and the float.
- */
 export interface Chrome {
-  /** The windows drawn at their places, each with its status line. */
+  /** The windows drawn at their places. */
   readonly windows: readonly WindowChrome[];
-  /** The current window's editor in the page, while it is drawn. */
+  /** The current window's editor, while it is drawn. */
   readonly area: LayoutRect | undefined;
-  /** The whole page: the tree's area, where a float may go. */
+  /** The tree's area, where a float may go. */
   readonly page: LayoutRect;
-  /** The command line the current engine waits for, by its first character. */
   readonly awaited: CmdlineKind | undefined;
-  /** What that command line starts with (`'<,'>`, or the line that failed, opened again). */
+  /** `'<,'>`, or the line that failed, opened again. */
   readonly lineStart: string;
-  /**
-   * Under the command line's field (`docs/editor.md` "Feedback"): why the
-   * line typed failed, or what a search line finds (`3/17`, `0/0`).
-   * `error`: drawn as a validation message.
-   */
+  /** Drawn under the command line's field. */
   readonly lineNote: LineNote | undefined;
-  /** Which command line this is: a new one (one opened again too) is a new input. */
+  /** Another number is a new input: a line opened again too. */
   readonly lineSerial: number;
-  /** What the current engine asks (`:s///c`), shown as a notification while it waits. */
+  /** Shown as a notification while the current engine waits (`:s///c`). */
   readonly question: CommandQuestion | undefined;
-  /** The float, while one is open (`pageFloat.ts`). */
   readonly float: FloatShown | undefined;
 }
 
-/** A window drawn at its place, for its status line. */
 export interface WindowChrome {
-  readonly window: WindowId;
+  readonly window: PageId;
   readonly current: boolean;
-  /** The current window's is the whole status bar; another's its own line. */
+  /** The current window's is the whole status bar. */
   readonly status: StatusLine | StatusBarFacts;
 }
 
-/** The status bar's note on a large file, what is `off` for it as VS Code's notification says it; none when nothing is. */
+/**
+ * `off` is what is turned off for the file, as VS Code's notification says it;
+ * no note when nothing is.
+ */
 function largeFileNote(off: readonly string[]): StatusBarFacts["largeFile"] {
   if (off.length === 0) return undefined;
   return {
@@ -85,14 +77,14 @@ function largeFileNote(off: readonly string[]): StatusBarFacts["largeFile"] {
   };
 }
 
-/** What the file tree says of itself: its rows are not its window's editor's. */
+/** The file tree's rows are not its window's editor's. */
 export interface TreeStatus {
-  /** Its cursor's row (1-based) and how many there are. */
+  /** The row of the tree's cursor is counted from 1. */
   readonly place: Required<Pick<WindowState, "line" | "rows">>;
   readonly search?: SearchCount;
 }
 
-/** Where `element` is in `page`, in its pixels; in the window's, of no page. */
+/** In the page's pixels; in the window's, of no page. */
 export function rectInPage(page: Element | null, element: Element): LayoutRect {
   const at = element.getBoundingClientRect();
   const origin = page?.getBoundingClientRect() ?? { left: 0, top: 0 };
@@ -104,7 +96,6 @@ export function rectInPage(page: Element | null, element: Element): LayoutRect {
   };
 }
 
-/** What the chrome is read off (`EditorController.chromeTarget`). */
 export interface PageChromeTarget
   extends Pick<
     EditorController,
@@ -121,14 +112,12 @@ export interface PageChromeTarget
   readonly options: OptionStore;
   readonly documents: HostDocuments;
   readonly diagnostics: DiagnosticsDrawn;
-  /** What the Workspace goes without for want of its folder's trust, and why (`EditorSettingsWire.untrusted`). */
+  /** This Workspace's (`EditorSettingsWire.untrusted`). */
   readonly untrusted: string | undefined;
-  /** The page's element, over the tree's area. */
+  /** Laid over the tree's area. */
   readonly page: HTMLElement | null;
-  /** Where `element` is in the page, in its pixels. */
   rectIn(element: Element): LayoutRect;
   highlightHost(m: Mounted): HighlightHost;
-  /** What the file tree says in its window's status bar. */
   tree(): TreeStatus;
 }
 
@@ -137,13 +126,11 @@ export class PageChrome {
 
   constructor(private readonly editor: PageChromeTarget) {}
 
-  /** What is drawn now. */
   now(): Chrome {
     this.read ??= this.compute();
     return this.read;
   }
 
-  /** Something of it changed: read again when it is next asked for. */
   forget(): void {
     this.read = undefined;
   }
@@ -209,7 +196,6 @@ export class PageChrome {
     };
   }
 
-  /** The status bar: the current window's state and, of a text, its language, indent, line ends. */
   private statusBar(m: Mounted, status: StatusLine): StatusBarFacts {
     const { session, untrusted, windows } = this.editor;
     const recording = m.engine.recording;
@@ -260,9 +246,7 @@ export class PageChrome {
       .find((one) => one.id === id);
     return {
       language:
-        id === "plaintext"
-          ? "プレーンテキスト"
-          : (language?.aliases?.[0] ?? id),
+        id === PLAIN_TEXT ? "プレーンテキスト" : (language?.aliases?.[0] ?? id),
       indent: `${spaces ? "スペース" : "タブ幅"}: ${String(width)}`,
       encoding: encodingLabel(
         (this.editor.texts.models.get(m.buffer)?.file ?? NO_FILE).encoding,
@@ -274,10 +258,8 @@ export class PageChrome {
   }
 
   /**
-   * What the status bar says of the search in `m` (`12/24`): the file
-   * tree's in its window, the comparison's over the text it is drawn over,
-   * the last search's elsewhere; none in a window that draws no text, nor
-   * while a search line is open (the line says it, at its end).
+   * None in a window that draws no text, nor while a search line is open (the
+   * line says it, at its end).
    */
   private searchCountOf(m: Mounted): SearchCount | undefined {
     if (m.buffer === ownBuffer(this.editor.session, "files"))

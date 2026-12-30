@@ -1,9 +1,3 @@
-/**
- * `hostOn`: where a start of the CLI again is decided. The host does it
- * itself; one that cannot is replaced, on the same argv and mark; every
- * other refusal is the caller's.
- */
-
 import { describe, expect, it } from "vitest";
 
 import {
@@ -18,7 +12,6 @@ import type { RestartedCli } from "./hostLink.js";
 const NOT_IN_PLACE =
 	"the host in /state cannot start its CLI again in place: it was started by a DevHub from before the CLI's start was recorded with its pid, so nothing says the process at that pid is still its CLI";
 
-/** A link whose `restart` does what `restart` says, and nothing else. */
 function linkThat(
 	restart: (cli: RestartedCli, mark: readonly string[]) => Promise<void>,
 ): HostOnLink {

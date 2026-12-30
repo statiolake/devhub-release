@@ -1,10 +1,8 @@
 /**
  * What a part may do (`docs/extensions.md`, "The broker"), asked by whichever
- * process answers it: a member's capability (`API_MEMBERS`) by the access rule
- * (`accessOf`), which Workspace it may name, and the words of a refusal. The
- * broker asks it of every call (`memberRefusal`), and of the Workspace where
- * it answers the member itself; main asks it of the Workspace of every member
- * it answers (`main/extensions/services.ts`).
+ * process answers it: the broker asks it of every call, and of the Workspace
+ * where it answers the member itself; main of the Workspace of every member it
+ * answers (`main/extensions/services.ts`).
  */
 
 import { SETTINGS_FILE_NAME } from "../model/workspaceSettings.js";
@@ -24,11 +22,10 @@ import {
 	partOf,
 } from "./extensionHost.js";
 
-/** Who called, as DevHub knows it from the port: the part and its Workspace (`homeOf`), and its extension whole. */
+/** Who called, as DevHub knows it from the port its call came in on. */
 export interface Caller extends Pick<PlacedPart, "role" | "workspace"> {
 	readonly extension: BrokerExtension;
 	readonly place: PartPlace;
-	/** `machine@build-box`, for the log. */
 	readonly label: string;
 }
 
@@ -36,7 +33,11 @@ export function partPlaceLabel(place: PartPlace): string {
 	return place.kind === "local" ? "local" : place.hostKey;
 }
 
-/** Whether `caller` may use `member`: the reason it may not, or none. */
+/** A part in its place (`partPlaceLabel`), as the log names it: `machine@build-box`. */
+export function partCalled(role: PartRole, placeLabel: string): string {
+	return `${role}@${placeLabel}`;
+}
+
 export function memberRefusal(
 	caller: Caller,
 	member: string,
@@ -49,7 +50,6 @@ export function memberRefusal(
 	return capabilityRefusal(caller, member, capability);
 }
 
-/** Whether `caller` has `capability` where it runs, for `what`: the reason it has not, or none. */
 export function capabilityRefusal(
 	caller: Caller,
 	what: string,
@@ -110,8 +110,8 @@ export function homeOf<Named extends string>(
 }
 
 /**
- * Whether `workspace` is the part's own (`homeOf`). The role is asked too, not
- * only what the caller says it serves: a `ui` part has none, whatever it says.
+ * The role is asked too, not only what the caller says it serves: a `ui` part
+ * has none, whatever it says.
  */
 export function isOwnWorkspace(
 	part: Pick<PlacedPart, "role" | "workspace">,
@@ -122,7 +122,6 @@ export function isOwnWorkspace(
 	);
 }
 
-/** Whether what happens in `workspace` is the part's to hear: in its own, or in any for one that has none. */
 export function hears(
 	part: Pick<PlacedPart, "role" | "workspace">,
 	workspace: WorkspaceId,
@@ -131,9 +130,8 @@ export function hears(
 }
 
 /**
- * Whether `caller` may have `member` done in `workspace`: in its own always,
- * in any other with `workspaces`. The reason it may not, or none. `workspace`
- * is as the caller named it: a name that is no id is no Workspace of its own.
+ * `workspace` is as the caller named it: a name that is no id is no Workspace
+ * of its own.
  */
 export function workspaceRefusal(
 	caller: Caller,

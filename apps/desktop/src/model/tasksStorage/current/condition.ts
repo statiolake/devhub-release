@@ -1,7 +1,6 @@
 /**
  * A condition (`model/condition.ts`) as the tasks file keeps it, its marks as
- * their text (`marksText`) and its subject as its key, and read back: the one
- * place those texts are read.
+ * their text (`marksText`) and its subject as its key, and read back.
  */
 
 import { AGENT_PROFILE_KINDS } from "../../agentProfile.js";
@@ -23,11 +22,15 @@ import {
 import { entryId, requestId } from "../../conversation.js";
 import { isTaskAct } from "../../failedAct.js";
 import { type GitHubItemId, isItemState, linkId } from "../../github.js";
-import { agentIdWritten, type AgentId } from "../../ids.js";
+import {
+  type AgentId,
+  type EscalationId,
+  isId,
+  readId,
+  type TaskId,
+} from "../../ids.js";
 import { jsonIn } from "../../jsonValue.js";
 import { isOneOf } from "../../oneOf.js";
-import { isNumbered, taskId, typedNumber } from "../../orchestrationIds.js";
-import { readRaised } from "../../raised.js";
 import { isRecord } from "../../record.js";
 import { isRung } from "../../row.js";
 import { readSubject, subjectKey, type SubjectKey } from "../../subject.js";
@@ -39,7 +42,6 @@ import {
   type StallMark,
 } from "../../wait.js";
 
-/** `one` with its subject and marks as the file keeps them. */
 export function conditionJson<C extends Condition>(
   one: C,
 ): Omit<C, "subject" | "marks"> & {
@@ -61,7 +63,6 @@ export function raisedOnJson(one: {
   };
 }
 
-/** A stored condition; undefined when it does not read. */
 export function conditionFrom(value: unknown): Condition | undefined {
   if (!isRecord(value)) return undefined;
   const { kind, marks: text } = value;
@@ -77,7 +78,6 @@ export function conditionFrom(value: unknown): Condition | undefined {
   return marks === undefined ? undefined : conditionOn(subject, kind, marks);
 }
 
-/** The marks of a condition of `kind` that `text` writes down; undefined: it writes none. */
 function marksFrom<K extends ConditionKind>(
   kind: K,
   text: string,
@@ -96,7 +96,6 @@ function numberIn(text: string): number | undefined {
   return /^\d+(?:\.\d+)?$/u.test(text) ? Number(text) : undefined;
 }
 
-/** `text` at the first `mark` in it; undefined: it is not there. */
 function parted(
   text: string,
   mark: string,
@@ -108,12 +107,12 @@ function parted(
 }
 
 function agent(text: string): AgentId | undefined {
-  return agentIdWritten(/^agent=(\S+)$/u.exec(text)?.[1]);
+  return readId<AgentId>(/^agent=(\S+)$/u.exec(text)?.[1]);
 }
 
 function ask(text: string): AskOf | undefined {
   const [, who, request] = /^agent=(\S+) request=(.+)$/su.exec(text) ?? [];
-  const agentId = agentIdWritten(who);
+  const agentId = readId<AgentId>(who);
   return agentId === undefined || request === undefined
     ? undefined
     : { agentId, request: requestId(request) };
@@ -159,26 +158,24 @@ function workflowUnmatched(text: string): ForbiddenMove | null | undefined {
 
 function sharedIssue(text: string): MarksOf["shared_issue"] | undefined {
   const [issue = "", ...ids] = text.split(" ");
-  const tasks = ids.map(Number);
-  return issue !== "" && tasks.every(isNumbered)
-    ? { issue: linkId(issue), tasks: tasks.map(taskId) }
+  return issue !== "" && ids.every(isId<TaskId>)
+    ? { issue: linkId(issue), taskIds: ids }
     : undefined;
 }
 
 function syncTrouble(text: string): SyncTrouble {
   if (text === BLOCKED_BY_REFUSED) return { kind: "refused" };
-  const [, blocker, task] =
-    /^untracked blocker (\S+) %(\d+)$/u.exec(text) ?? [];
-  const before = task === undefined ? undefined : typedNumber(task);
-  return blocker === undefined || before === undefined
+  const [, blocker, task] = /^untracked blocker (\S+) (\S+)$/u.exec(text) ?? [];
+  const beforeId = readId<TaskId>(task);
+  return blocker === undefined || beforeId === undefined
     ? { kind: "cycle", line: text }
-    : { kind: "untracked", blocker: linkId(blocker), before: taskId(before) };
+    : { kind: "untracked", blocker: linkId(blocker), beforeId };
 }
 
 function usageLimit(text: string): MarksOf["usage_limit"] | undefined {
   const [, who, cli, entry] =
     /^agent=(\S+) cli=(\S+) entry=(.*)$/su.exec(text) ?? [];
-  const agentId = agentIdWritten(who);
+  const agentId = readId<AgentId>(who);
   return agentId === undefined ||
     !isOneOf(AGENT_PROFILE_KINDS, cli) ||
     entry === undefined
@@ -222,7 +219,7 @@ function cardsClosed(text: string): readonly CardIn[] | undefined {
 
 function browserAsk(text: string): MarksOf["browser_handover"] | undefined {
   const [, who, since] = /^agent=(\S+) since=(\d+)$/u.exec(text) ?? [];
-  const agentId = agentIdWritten(who);
+  const agentId = readId<AgentId>(who);
   return agentId === undefined ? undefined : { agentId, since: Number(since) };
 }
 
@@ -231,7 +228,7 @@ function credentialQuestion(
 ): MarksOf["credential_question"] | undefined {
   const [, who, question, since] =
     /^agent=(\S+) question=(\S+) since=(\d+)$/u.exec(text) ?? [];
-  const agentId = agentIdWritten(who);
+  const agentId = readId<AgentId>(who);
   return agentId === undefined || question === undefined
     ? undefined
     : { agentId, question, since: Number(since) };
@@ -267,7 +264,8 @@ const READERS: { readonly [K in ConditionKind]: Reader<K> } = {
   direct_talk: numberIn,
   report_withdrawn: numberIn,
   card_held: numberIn,
-  screening: (text) => readRaised(text, "escalation")?.id,
+  screening: (text) =>
+    readId<EscalationId>(/^escalation (\S+)$/u.exec(text)?.[1]),
   question: (text) =>
     text.startsWith("member_question ")
       ? ask(text.slice("member_question ".length))

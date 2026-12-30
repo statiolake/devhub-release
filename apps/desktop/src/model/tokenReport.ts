@@ -1,27 +1,7 @@
 /**
- * Who used how many tokens: the requests kept, added up by Agent,
- * task, Workspace, role or model, over a time range.
- *
- * **Who a request is.** A request belongs to the CLI session that said it
- * first (a subagent's to the session that started it), and a session to whoever ran it (`SessionOwner`): an Agent of
- * DevHub's, by what DevHub has known of it — the session an Agent runs now,
- * the sessions a task's binding recorded, the sessions DevHub wrote metadata
- * for. A session none of those name was run outside DevHub (or before it kept
- * track), and is said as its folder.
- *
- * **Tasks** count what their bound Agents used while bound: a request of a
- * session the binding recorded, or of the bound Agent, from its `boundAt` up
- * to its `stoppedAt`. One Agent bound to two tasks at once counts toward
- * both, so the task rows can add up to more than the total, which is said.
- *
- * **Two views.** Raw: what was processed — input, cache reads, cache writes
- * and output, each as it was counted. Cache-aware: each request weighted by
- * its model's list price (`tokenPrices.ts`) — the input as tokens at base
- * input price, and the estimated cost; and the cache hit rate, cache reads of
- * all input. A request on a model with no pinned price counts in the raw view
- * and is said as unpriced in the other, with the model's name.
- *
- * Pure: no clock, no I/O.
+ * Who used how many tokens: the requests kept, added up by Agent, task,
+ * Workspace, role or model, over a time range (`docs/token-manager.md`, "Who a
+ * session is").
  */
 
 import { type FigureLanguage } from "./amounts.js";
@@ -41,7 +21,7 @@ import { DAY_MS, MINUTE_MS } from "./clock.js";
 import type { Sent } from "./sent.js";
 import type { Workspace } from "./workspace.js";
 import type { AgentId, WorkspaceId } from "./ids.js";
-import { taskLabel } from "./orchestrationIds.js";
+import { taskLabel } from "./orchestrationNumbers.js";
 import type { Task } from "./tasks.js";
 import type { UsageRecord, UsedTokens, SessionKey } from "./tokenRequest.js";
 import {
@@ -70,7 +50,6 @@ import { sshHostOf, type MachineId } from "./machineId.js";
 export interface SessionOwner {
   readonly agentId?: AgentId;
   readonly name: string;
-  /** The profile's name. */
   readonly profile?: string;
   readonly machine: MachineId;
   readonly workspaceId?: WorkspaceId;
@@ -78,10 +57,6 @@ export interface SessionOwner {
   readonly role: Exclude<TokenRole, "outside">;
 }
 
-/**
- * What an Agent of DevHub's is to a report: the orchestrator's own (`orchestrator`
- * is that one's id), one under its management — every task's — or neither.
- */
 export function ownerRole(
   agent: { readonly id?: AgentId; readonly managed: boolean },
   orchestrator: AgentId | undefined,
@@ -105,21 +80,17 @@ export interface TokenReportInput
   readonly records: Iterable<UsageRecord>;
   readonly ownerOf: OwnerOfSession;
   /** The open tasks, with who was bound to each and when. */
-  readonly tasks: readonly Pick<Task, "id" | "title" | "agents">[];
+  readonly tasks: readonly Pick<Task, "id" | "number" | "title" | "agents">[];
   readonly workspaces: readonly TokenWorkspace[];
   readonly buckets?: number;
   readonly sources?: TokenReport["sources"];
 }
-
-// ---------------------------------------------------------------------------
-// Ranges.
 
 /** When each of Claude's plan windows resets (epoch ms), as the usage readout last had them. */
 export type PlanResets = Readonly<
   Partial<Record<PlanWindow, number | undefined>>
 >;
 
-/** The start of the local day `now` is in. */
 export function startOfDay(now: number): number {
   const day = new Date(now);
   day.setHours(0, 0, 0, 0);
@@ -201,10 +172,7 @@ export function resolveRange(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Totals.
-
-/** The totals as they are added up: what is summed of `TokenTotals`, not what follows from it. */
+/** What is summed of `TokenTotals`, not what follows from it. */
 type Tally = {
   -readonly [Sum in
     | "requests"
@@ -311,9 +279,6 @@ export function totalsOf(t: Tally): TokenTotals {
     hitRate: processedInput > 0 ? t.cacheRead / processedInput : null,
   };
 }
-
-// ---------------------------------------------------------------------------
-// Rows.
 
 interface Group extends GroupHead {
   readonly tally: Tally;
@@ -564,7 +529,6 @@ export function buildTokenReport(input: TokenReportInput): TokenReport {
     series: one.series,
     costSeries: one.costSeries,
     children:
-      // One child that is all of the row says nothing the row does not.
       one.children.size === 1 && by === "agent"
         ? []
         : heaviestFirst([...one.children.values()].map(rowOf)),
@@ -603,7 +567,6 @@ export function heaviestFirst(rows: readonly TokenRow[]): TokenRow[] {
   return [...rows].sort(heavierFirst("en"));
 }
 
-/** Requests added up. */
 export function apiBilledTotals(records: Iterable<UsedTokens>): TokenTotals {
   const all = tally();
   for (const record of records) add(all, weigh(record));
@@ -612,21 +575,15 @@ export function apiBilledTotals(records: Iterable<UsedTokens>): TokenTotals {
 
 /** What the requests DevHub's API key paid for cost, in US dollars. */
 export interface BilledCost {
-  /** The priced ones'. */
   readonly cost: number;
-  /**
-   * What all of them count for against the monthly limit: `cost`, and those
-   * with no price at the dearest rates (`limitRatesFor`).
-   */
+  /** What all of them count for against the monthly limit (`limitRatesFor`). */
   readonly countedCost: number;
-  /** What the ones with no price ran on (`unpricedName`). */
   readonly unpricedModels: readonly string[];
 }
 
 /**
- * Why a sum of the transcripts is not whole: they are being read still, or
- * some of them cannot be. What it says is then so far, and may be less than
- * was spent.
+ * Why a sum of the transcripts is not whole: they are being read still, or some
+ * of them cannot be. It may then be less than was spent.
  */
 export type SpendUnread =
   | { readonly kind: "reading" }

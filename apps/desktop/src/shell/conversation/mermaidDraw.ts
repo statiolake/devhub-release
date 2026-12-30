@@ -1,16 +1,11 @@
 /**
- * Mermaid itself: the library, loaded the first time a diagram asks, and
- * one drawing at a time in DevHub's colours.
- *
- * Run where the drawing is made: in the window, in the diagrams frame
- * (`mermaidFrame.ts`), off the window's thread; in place where there is no
- * such frame (the phone's page, vitest's document). `mermaid.ts` is the
- * conversation's side of it.
+ * Mermaid itself: the library, loaded the first time a diagram asks, and one
+ * drawing at a time in DevHub's colours. `mermaid.ts` says which document it
+ * runs in.
  *
  * `securityLevel: "strict"`: Mermaid encodes the text it is given, runs its
  * output through DOMPurify and binds no click handlers. Labels are SVG text
- * (`htmlLabels: false`), so the picture needs no HTML to draw. What comes
- * back is drawn as an image (`diagramSvg.ts`), never put in a page as markup.
+ * (`htmlLabels: false`), so the picture needs no HTML to draw.
  */
 
 import type { Undrawn } from "./diagramSvg";
@@ -26,7 +21,6 @@ import { paintedOn } from "../../model/themes/color";
 import type { DiagramTheme } from "./diagramTheme";
 import { Library } from "./library";
 
-/** Mermaid's SVG as it made it, or why there is none. */
 export type MermaidSvg =
   | { readonly ok: true; readonly svg: string }
   | (Undrawn & {
@@ -38,7 +32,6 @@ const library = new Library(() =>
   import("mermaid").then((module) => module.default),
 );
 
-/** Mermaid's `base` theme, in DevHub's colours. */
 export function mermaidConfig(theme: DiagramTheme): MermaidConfig {
   const node = paintedOn(theme.accent, theme.background, 0.14);
   const nodeBorder = paintedOn(theme.accent, theme.background, 0.6);
@@ -101,8 +94,8 @@ let configured: string | undefined;
 let drawn = 0;
 
 /**
- * `source` drawn by Mermaid under `theme`: its SVG as Mermaid made it, or the
- * line that says why there is none. Never rejects.
+ * Mermaid's SVG as it made it, or the line that says why there is none. Never
+ * rejects.
  */
 export function drawMermaidSvg(
   source: string,

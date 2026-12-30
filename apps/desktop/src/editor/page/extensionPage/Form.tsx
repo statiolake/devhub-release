@@ -1,9 +1,6 @@
 /**
- * A page's `form`: labelled fields in the UI font, one per row, the
- * focused one with the accent (as a list's row) while the page has the keys.
- * A text or number field being typed in is a real input that takes the
- * keys (`PAGE_INPUT`); `<Esc>` leaves it, and so does `<CR>` in a one-line
- * field. The rules are `formModel.ts`'s.
+ * A page's `form` drawn; the rules are `formModel.ts`'s. A text or number field
+ * being typed in is a real input that takes the keys (`PAGE_INPUT`).
  */
 
 import { FieldError } from "../../../shell/components/FieldError";
@@ -20,6 +17,7 @@ import { PAGE_INPUT } from "./List";
 import { mayTakeFocus } from "../../../shell/window/keyboard";
 import { windowBlurred } from "./windowBlurred";
 import type { NodeViewProps } from "./surface";
+import { partId, buttonKey } from "./model";
 
 export function FormView({
   page,
@@ -35,9 +33,7 @@ export function FormView({
       {node.fields.map((field, index) => (
         <FieldRow
           key={
-            field.kind === "button"
-              ? `${field.action}-${String(index)}`
-              : field.id
+            field.kind === "button" ? buttonKey(field.action, index) : field.id
           }
           page={page}
           region={region}
@@ -74,13 +70,31 @@ function FieldRow({
   };
   const value = fieldValue(form, field);
   const error = "error" in field ? field.error : undefined;
-  const errorId = `devhub-page-${page.id}-${region}-${String(index)}-error`;
+  const errorId = `${partId(page, region, index)}-error`;
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  /** What a screen reader is told of the field, however it is drawn. */
+  const spoken = {
+    "aria-label": field.label,
+    "aria-invalid": error === undefined ? undefined : true,
+    "aria-describedby": error === undefined ? undefined : errorId,
+  };
+  const typing = (draft: { readonly text: string }) => ({
+    ref: (element: HTMLInputElement | HTMLTextAreaElement | null) => {
+      inputRef.current = element;
+    },
+    ...spoken,
+    value: draft.text,
+    spellCheck: false,
+    onChange: (event: { readonly target: { readonly value: string } }) => {
+      page.typeField(event.target.value);
+    },
+    onBlur: blurred,
+  });
   const lines = field.kind === "text" && field.multiline === true;
   useEffect(() => {
     const input = inputRef.current;
-    // Drawn again with what was being typed (a UI host started again), it
-    // takes the keys from nowhere else.
+    // Drawn again with what was being typed (a UI host started again), it takes
+    // the keys from nowhere else.
     if (editing && input !== null && mayTakeFocus(input)) input.focus();
   }, [editing]);
   return (
@@ -102,41 +116,19 @@ function FieldRow({
             {draft !== undefined && typedIn(field) !== undefined ? (
               lines ? (
                 <textarea
-                  ref={(element) => {
-                    inputRef.current = element;
-                  }}
+                  {...typing(draft)}
                   className={`mac-field ${PAGE_INPUT}`}
                   data-size="panel"
-                  aria-label={field.label}
-                  aria-invalid={error === undefined ? undefined : true}
-                  aria-describedby={error === undefined ? undefined : errorId}
-                  value={draft.text}
                   rows={4}
-                  spellCheck={false}
-                  onChange={(event) => {
-                    page.typeField(event.target.value);
-                  }}
-                  onBlur={blurred}
                   onKeyDown={(event) => {
                     if (leavesBy(event)) page.leaveField();
                   }}
                 />
               ) : (
                 <input
-                  ref={(element) => {
-                    inputRef.current = element;
-                  }}
+                  {...typing(draft)}
                   className={`mac-field ${PAGE_INPUT}`}
-                  aria-label={field.label}
-                  aria-invalid={error === undefined ? undefined : true}
-                  aria-describedby={error === undefined ? undefined : errorId}
                   inputMode={field.kind === "number" ? "decimal" : undefined}
-                  value={draft.text}
-                  spellCheck={false}
-                  onChange={(event) => {
-                    page.typeField(event.target.value);
-                  }}
-                  onBlur={blurred}
                   onKeyDown={(event) => {
                     if (entersBy(event) || leavesBy(event)) page.leaveField();
                   }}
@@ -156,11 +148,9 @@ function FieldRow({
               <div
                 className={`${field.kind === "select" ? "mac-popup" : "mac-field"} devhub-extension-page-box`}
                 role={field.kind === "select" ? "combobox" : "textbox"}
-                aria-label={field.label}
+                {...spoken}
                 aria-readonly="true"
                 aria-expanded={field.kind === "select" ? false : undefined}
-                aria-invalid={error === undefined ? undefined : true}
-                aria-describedby={error === undefined ? undefined : errorId}
                 data-size={lines ? "panel" : undefined}
                 onClick={press}
               >

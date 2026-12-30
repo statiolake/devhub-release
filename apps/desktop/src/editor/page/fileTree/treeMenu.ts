@@ -1,7 +1,4 @@
-/**
- * The items of the file tree's right-click menu, with their keys.
- */
-
+import type { ExtensionKey } from "../../../model/page";
 import { setApart } from "../../../ipc/contextMenu";
 import type { ContextMenuItem } from "../../../ipc/contextMenu";
 import { fileTreeEntryHolds } from "../../../model/extensions/manifest";
@@ -13,19 +10,17 @@ import {
 import { menuLabel } from "../menuKeys";
 import { placeSequences } from "../personKeymap";
 
-/** An item, and what choosing it does. */
 export interface TreeMenuItem {
   readonly item: ContextMenuItem;
   readonly act:
     | { readonly kind: "command"; readonly id: FileTreeCommandId }
     | {
         readonly kind: "entry";
-        readonly repository: string;
+        readonly repository: ExtensionKey;
         readonly entry: string;
       };
 }
 
-/** The menu's items on a row: the commands `applies` says can act on it, then the extensions' entries for it. */
 export function treeMenuItems(
   offered: readonly FileTreeCommandsWire[],
   folder: boolean,

@@ -1,14 +1,7 @@
 /**
- * How a pane's whole state is read from tmux and given to a fresh engine:
- * what `display-message` is asked for (`PANE_STATE_FIELDS`), and the bytes
- * that put an engine where the pane is (`restoreSequence`), from those
- * fields and `capture-pane`'s lines (`captureWords`). One reading, used by every
- * view that shows a pane and by the PTY server's snapshot, so a snapshot and
- * a view never disagree about a pane.
+ * How a pane's whole state is read from tmux and given to a fresh engine.
  *
- * Measured exact (`docs/decisions/layout.md`, the probe): 0 of 3000 cells
- * differ from an engine fed the whole stream, for a shell with colours and
- * wide characters, vim in the alternate screen, and less.
+ * Measured exact: `docs/decisions/layout.md`, record 1.
  */
 
 import { endedWords } from "../../../model/endedWords.js";
@@ -34,7 +27,7 @@ const MODES: readonly (readonly [format: string, is: string, vt: string])[] = [
 	["#{wrap_flag}", "0", "\x1b[?7l"],
 ];
 
-/** Where in `PANE_STATE_FIELDS` a fact is. */
+/** Where in `PANE_STATE_FIELDS` each is. */
 export const PANE_STATE = {
 	cursorX: 0,
 	cursorY: 1,
@@ -43,12 +36,11 @@ export const PANE_STATE = {
 	regionBottom: 4,
 	width: 5,
 	height: 6,
-	/** Not the restore's: the most lines of history it keeps. */
+	/** Not the restore's. */
 	historyLimit: 7,
-	/** Not the restore's: what the pane is called (`model/pageLabel.ts`). */
+	/** Not the restore's: what the pane is called. */
 	command: 8,
 	cwd: 9,
-	/** Its program has ended, and with what. */
 	dead: 10,
 	deadStatus: 11,
 	deadSignal: 12,
@@ -61,7 +53,7 @@ export const PANE_STATE = {
 	title: 13 + MODES.length,
 } as const;
 
-/** The pane's facts a restore needs, where `PANE_STATE` says. */
+/** In `PANE_STATE`'s order. */
 export const PANE_STATE_FIELDS: readonly string[] = [
 	"#{cursor_x}",
 	"#{cursor_y}",
@@ -79,6 +71,10 @@ export const PANE_STATE_FIELDS: readonly string[] = [
 	PTY_FACTS.title,
 ];
 
+/** A full-screen program draws the alternate screen, which has no history. */
+const onAlternate = (fields: readonly string[]): boolean =>
+	fields[PANE_STATE.alternate] === "1";
+
 /**
  * The capture `restoreSequence` reads, given the pane's `fields`: from the
  * first line of the history there is, or of the screen for a full-screen
@@ -89,11 +85,10 @@ export function captureWords(
 	target: string,
 	fields: readonly string[],
 ): string[] {
-	const from = fields[PANE_STATE.alternate] === "1" ? "0" : "-";
+	const from = onAlternate(fields) ? "0" : "-";
 	return ["capture-pane", "-p", "-e", "-N", "-F", "-t", target, "-S", from];
 }
 
-/** What the pane is called by, from `PANE_STATE_FIELDS`' answer. */
 function paneFacts(fields: readonly string[]): PageFacts {
 	return {
 		command: fields[PANE_STATE.command] ?? "",
@@ -121,7 +116,6 @@ class Style {
 		return [48, 7, 4, 9, 53, 21].some((code) => this.#parts.has(code));
 	}
 
-	/** Go on past `line`. */
 	pass(line: string): void {
 		// eslint-disable-next-line no-control-regex -- a sequence begins with ESC
 		for (const [, codes = ""] of line.matchAll(/\u001b\[([\d;:]*)m/gu))
@@ -202,16 +196,14 @@ function ended(fields: readonly string[], height: number): string {
 	const how = endedWords(
 		ptyEnd(fields[PANE_STATE.deadStatus], fields[PANE_STATE.deadSignal]),
 	);
-	const below =
-		fields[PANE_STATE.alternate] === "1"
-			? `\x1b[${String(height)};1H\r\n`
-			: Number(fields[PANE_STATE.cursorX]) > 0
-				? "\r\n"
-				: "";
+	const below = onAlternate(fields)
+		? `\x1b[${String(height)};1H\r\n`
+		: Number(fields[PANE_STATE.cursorX]) > 0
+			? "\r\n"
+			: "";
 	return `${below}\x1b[2m終了しました（${how}）\x1b[0m\x1b[?25l`;
 }
 
-/** The pane as tmux has it now, from its captured `lines` and its state's `fields`. */
 export function paneSnapshot(
 	lines: readonly string[],
 	fields: readonly string[],
@@ -222,7 +214,7 @@ export function paneSnapshot(
 		rows,
 		vt: new TextEncoder().encode(restoreSequence(lines, fields)),
 		facts: paneFacts(fields),
-		alternate: fields[PANE_STATE.alternate] === "1",
+		alternate: onAlternate(fields),
 		history: Math.max(0, lines.length - rows),
 		historyLimit: Number(fields[PANE_STATE.historyLimit]) || 0,
 	};
@@ -240,7 +232,7 @@ export function restoreSequence(
 	const at = (fact: number) => Number(fields[fact]);
 	const height = at(PANE_STATE.height) || lines.length;
 	const dead = fields[PANE_STATE.dead] === "1";
-	let out = fields[PANE_STATE.alternate] === "1" ? "\x1b[?1049h\x1b[H" : "";
+	let out = onAlternate(fields) ? "\x1b[?1049h\x1b[H" : "";
 	out += written(lines, at(PANE_STATE.width), height);
 	// The captured screen is the last `height` lines: the cursor is placed in it.
 	const regionTop = at(PANE_STATE.regionTop);

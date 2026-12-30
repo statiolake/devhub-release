@@ -1,20 +1,11 @@
-/**
- * What a machine's failure is drawn as when it reaches the one conversion
- * outside an Agent's pane — opening a dev container, a folder on a host.
- *
- * It used to be a plain `Error` there, so "DevHub could not reach the Docker
- * daemon… Start Docker" was drawn under "The native app shell is
- * unavailable."
- */
-
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { errorWire, failureText } from "../../model/failure.js";
 import { LocalRuntime } from "../runtime/local.js";
 import { portFailure, type PortErrorCode, spawnFailure } from "./ports.js";
 import { bothRead } from "../../model/refusal.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("a machine's failure, drawn", () => {
 	it.each([
@@ -46,7 +37,6 @@ describe("a machine's failure, drawn", () => {
 				portFailure("unavailable", { reason: bothRead("It said so.") }),
 			),
 		).toBe("マシンを使用できません。It said so.");
-		// The program's words are nobody's sentence: after the title, for a log.
 		expect(failureText(portFailure("failed", { technical: "EPIPE" }))).toBe(
 			`${errorWire(portFailure("failed")).summary} (EPIPE)`,
 		);
@@ -88,7 +78,7 @@ describe("a program that did not start, drawn", () => {
 
 describe("a file or folder the machine could not read, drawn", () => {
 	it("is its own failure, naming the path, with why in plain words and the errno kept", async () => {
-		const dir = await mkdtemp(join(tmpdir(), "devhub-unreadable-"));
+		const dir = makeTempDir("devhub-unreadable-");
 		try {
 			const missing = join(dir, "not-there");
 			const thrown = await new LocalRuntime().realpath(missing).then(

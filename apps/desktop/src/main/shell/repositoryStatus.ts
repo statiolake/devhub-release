@@ -331,10 +331,6 @@ function readingOf(
 
 /**
  * The two clocks one machine's checkouts are polled on.
- *
- * Per machine and not per watcher, because a poll interval is a fact about a
- * link: the number that is a fork on this Mac is a flood on a host across an
- * ocean, and one pair of clocks covering both would have to pick one of them.
  */
 interface Clocks {
 	readonly runtime: Runtime;
@@ -364,8 +360,7 @@ export class RepositoryStatusWatcher {
 	private readonly commands = new Map<MachineId, GitCommand>();
 	/**
 	 * When each machine's checkouts were last read by a round, so a focus can
-	 * tell whether looking again would learn anything. What GitHub said has an
-	 * age of its own, per branch (`branchReadings.ts`).
+	 * tell whether looking again would learn anything.
 	 *
 	 * Per machine and not per Workspace, because a round *is* per machine: the
 	 * unit that reads git once covers every Workspace on that host at the same

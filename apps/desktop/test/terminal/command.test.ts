@@ -1,9 +1,4 @@
-/**
- * One command run within its limits, and what its output reads as
- * (`terminal/command.ts`).
- */
-
-import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, expect, vi } from "vitest";
 import type { ExecLimits } from "../../src/main/runtime/runtime";
@@ -16,7 +11,6 @@ import {
 } from "../../src/main/terminal/command";
 import { CancellationToken } from "../../src/main/terminal/ports";
 import { STDERR_KEPT } from "../../src/model/programSaid";
-import { SCRATCH_ROOT } from "./scratch";
 
 describe("the bounded runner", () => {
   // The caps and the over-long rule are the caller's, not the runner's, so
@@ -51,10 +45,9 @@ describe("the bounded runner", () => {
   });
 
   it("hands no output to its caller once it has settled", async () => {
-    // A child that never stops talking, cancelled: what it still had in its
-    // pipe when it was killed arrives after the caller has its answer, and
-    // a caller that reads output as state (a sign-in's prompt) would be
-    // moved by it.
+    // What the child still had in its pipe when it was killed arrives after the
+    // caller has its answer, and a caller that reads output as state (a
+    // sign-in's prompt) would be moved by it.
     const cancel = new CancellationToken();
     let settled = false;
     let late = 0;
@@ -86,7 +79,7 @@ describe("the bounded runner", () => {
     await expect(
       runBounded(
         {
-          file: join(SCRATCH_ROOT, "no-such-program"),
+          file: join(tmpdir(), "no-such-program"),
           args: [],
           cwd: ".",
           env: {},
@@ -99,16 +92,14 @@ describe("the bounded runner", () => {
   });
 
   it("gives the next command a full budget once one has answered", async () => {
-    // The budget is a watchdog on silence, not a ration of commands. An
-    // attach runs a sequence of these; a cold start with several Agents
-    // ran hundreds, every one of them answering in milliseconds, and the
-    // operation still failed as "the terminal runtime did not answer in
-    // time".
+    // The budget is a watchdog on silence, not a ration of commands: a cold
+    // start with several Agents runs hundreds, every one of them answering in
+    // milliseconds.
     //
-    // The clock is the test's: each command starts with 6 s of a 10 s
-    // budget gone, three of them 18 s in all, so only a budget given back
-    // by each answer lets the last one run. The 4 s left to each is real
-    // time, for a loaded machine to spawn `echo` in.
+    // The clock is the test's: each command starts with 6 s of a 10 s budget
+    // gone, three of them 18 s in all, so only a budget given back by each
+    // answer lets the last one run. The 4 s left to each is real time, for a
+    // loaded machine to spawn `echo` in.
     const deadline = OperationDeadline.in(10_000);
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
@@ -118,7 +109,7 @@ describe("the bounded runner", () => {
           {
             file: "/bin/echo",
             args: [String(round)],
-            cwd: SCRATCH_ROOT,
+            cwd: tmpdir(),
             env: { PATH: "/usr/bin:/bin" },
           },
           deadline,
@@ -138,7 +129,7 @@ describe("the bounded runner", () => {
         {
           file: "/bin/sleep",
           args: ["5"],
-          cwd: SCRATCH_ROOT,
+          cwd: tmpdir(),
           env: { PATH: "/usr/bin:/bin" },
         },
         OperationDeadline.in(200),
@@ -153,7 +144,7 @@ describe("the bounded runner", () => {
       {
         file: "/bin/echo",
         args: ["devhub"],
-        cwd: SCRATCH_ROOT,
+        cwd: tmpdir(),
         env: { PATH: "/usr/bin:/bin" },
       },
       OperationDeadline.in(5_000),
@@ -180,12 +171,10 @@ describe("provider output parsing", () => {
       `ws${field}${field}/x\ny${record}\n`;
     expect(parseRecords(Buffer.from(listing), 3)).toEqual([
       ["scratch", "global", "/a"],
-      // A value containing a newline stays one field of one record, and
-      // an unset marker is the empty string rather than a missing field.
+      // An unset marker is the empty string, not a missing field.
       ["ws", "", "/x\ny"],
     ]);
-    // A record of the wrong width, and a listing that stops mid-record, are
-    // malformed answers rather than partial ones.
+    // A record of the wrong width, and a listing that stops mid-record.
     expect(() =>
       parseRecords(Buffer.from(`a${field}b${record}\n`), 3),
     ).toThrow();
@@ -193,13 +182,5 @@ describe("provider output parsing", () => {
       parseRecords(Buffer.from(`a${field}b${field}c\n`), 3),
     ).toThrow();
     expect(parseRecords(Buffer.from(""), 3)).toEqual([]);
-  });
-});
-
-describe("scratch directories", () => {
-  it("are created inside the repository, never in the OS temp directory", () => {
-    const directory = mkdtempSync(join(SCRATCH_ROOT, "probe-"));
-    rmSync(directory, { recursive: true });
-    expect(directory.startsWith(SCRATCH_ROOT)).toBe(true);
   });
 });

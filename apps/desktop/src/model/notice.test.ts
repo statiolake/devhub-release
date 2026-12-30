@@ -15,7 +15,7 @@ describe("what the person is told", () => {
       "保存できませんでした。\nなぜか\nEROFS",
     );
     expect(copiedDetail({ summary: "x", technical: "" })).toBeUndefined();
-    // One line has no buttons.
+    // One line, then one with a button.
     expect(copiedDetail({ ...said, level: "info" })).toBeUndefined();
     expect(copiedDetail({ ...said, level: "info", actions: [{}] })).toBe(
       "保存できませんでした。\nEROFS",
@@ -30,7 +30,13 @@ describe("what the person is told", () => {
 
   it("goes on one line with a space only after what is no Japanese sentence", () => {
     expect(drawnLine({ summary: "だめ。", detail: "なぜ" })).toBe("だめ。なぜ");
+    expect(drawnLine({ summary: "だめでした", detail: "なぜ" })).toBe(
+      "だめでした。なぜ",
+    );
     expect(drawnLine({ summary: "No", detail: "why" })).toBe("No why");
+    expect(drawnLine({ summary: "alpha の設定", detail: "なぜ" })).toBe(
+      "alpha の設定 なぜ",
+    );
     expect(drawnLine({ summary: "だめ。" })).toBe("だめ。");
   });
 

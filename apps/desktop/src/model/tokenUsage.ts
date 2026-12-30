@@ -1,21 +1,15 @@
 /**
  * What is asked and said of the tokens used: a report's question, its rows and
- * totals, and the month's API spend. Added up by `tokenReport.ts` for the Token
- * Manager and for `devhub --tell usage --by …` (`docs/token-manager.md`), made
- * anew for each asking.
- *
- * A report carries both views at once, the raw counts and the cache-aware,
- * price-weighted ones, so switching between them asks main for nothing. Its
- * own words are keys (`tokenReportWords.ts`), said by who draws it.
+ * totals, and the month's API spend (`docs/token-manager.md`). A report carries
+ * both views at once, so switching between them asks main for nothing.
  */
 
-import type { AgentId, WorkspaceId } from "./ids.js";
+import type { AgentId, TaskId, WorkspaceId } from "./ids.js";
 import type { TokenGrouping } from "./tokenGroupings.js";
 import type { TokenCli } from "./tokenTranscripts.js";
 import type { SpendUnread } from "./tokenReport.js";
 import type { InputParts, ModelPrice, TokenCounts } from "./tokenPrices.js";
 import type { ReportText } from "./tokenReportWords.js";
-import type { TaskId } from "./orchestrationIds.js";
 import type { ReadExtraUsage } from "./usageClis.js";
 import type { MachineId } from "./machineId.js";
 
@@ -30,9 +24,9 @@ export const TOKEN_RANGE_KINDS = [
 export type TokenRangeKind = (typeof TOKEN_RANGE_KINDS)[number];
 
 /**
- * Who ran a session: the Orchestrator, an Agent it manages (a managed agent), an
- * Agent nobody manages, or no Agent of DevHub's (the CLI run outside it, or
- * before DevHub kept track).
+ * Who ran a session: the Orchestrator, an Agent it manages, an Agent nobody
+ * manages, or no Agent of DevHub's (the CLI run outside it, or before DevHub
+ * kept track).
  */
 export type TokenRole = "orchestrator" | "worker" | "unmanaged" | "outside";
 
@@ -45,31 +39,28 @@ export interface TokenQuery {
 }
 
 export interface TokenTotals extends TokenCounts {
-  /** Requests, once each. */
   readonly requests: number;
-  /** All the input processed: input + cache reads + cache writes. */
+  /** Cached or not. */
   readonly processedInput: number;
-  /** processedInput + output. */
   readonly total: number;
-  /**
-   * The priced requests' input as tokens at base input price (cache reads
-   * at the model's read price, writes at 1.25× and 2×).
-   */
+  /** The priced requests' (`weightedParts`). */
   readonly weightedInput: number;
   /**
-   * weightedInput by part: uncached at 1, cache reads at each request's own
-   * read price over its input price, writes at 1.25× and 2×.
+   * Each part of the priced requests' input as tokens at base input price: at
+   * each request's own prices.
    */
   readonly weightedParts: InputParts;
   /** The priced requests' output. */
   readonly weightedOutput: number;
   /** Estimated list-price cost of the priced requests, in US dollars. */
   readonly cost: number;
-  /** Tokens (`total`) of requests with no pinned price: not in the priced figures. */
+  /**
+   * Tokens (`total`) of requests with no pinned price: not in the priced
+   * figures.
+   */
   readonly unpricedTokens: number;
   /** What those requests ran on, by name (`unpricedName`, `model/tokenPrices.ts`). */
   readonly unpricedModels: readonly string[];
-  /** cacheRead / processedInput; null with no input. */
   readonly hitRate: number | null;
 }
 
@@ -97,7 +88,6 @@ export interface TokenRow {
   readonly totals: TokenTotals;
   /** `total` tokens per bucket of the range, oldest first. */
   readonly series: readonly number[];
-  /** Estimated cost per bucket. */
   readonly costSeries: readonly number[];
   /** Agent rows: the main conversation and each subagent; others: agents. */
   readonly children: readonly TokenRow[];
@@ -111,7 +101,6 @@ export type TokenPrice = Pick<ModelPrice, "model" | "label"> &
 export interface TokenSourceState {
   readonly machine: MachineId;
   readonly cli: TokenCli;
-  /** The CLI's config folder there. */
   readonly root: string;
   readonly files: number;
   /** When it was last read; absent: not yet. */
@@ -123,52 +112,41 @@ export interface TokenSourceState {
 }
 
 /**
- * The month's API spend as DevHub tracks it (`main/agent/apiSpend.ts`): the
- * requests DevHub's own Agents ran on the API backend this calendar month
- * (UTC), at list price. Only DevHub's own use of the key; use elsewhere is
- * not counted. Never a balance.
+ * The month's API spend as DevHub tracks it (`docs/token-manager.md`, "API this
+ * month (DevHub)"): never a balance.
  */
 export interface ApiCredit {
   /** The start of the month (UTC), ms. */
   readonly from: number;
-  /** The priced requests' cost. */
   readonly spendUsd: number;
-  /**
-   * What counts against the limit: `spendUsd`, and the requests with no
-   * pinned price at the table's dearest rates (`limitRatesFor`,
-   * `model/tokenPrices.ts`).
-   */
+  /** What counts against the limit (`limitRatesFor`). */
   readonly countedUsd: number;
-  /** `[claude] api_monthly_limit_usd`. */
   readonly limitUsd: number;
-  /** limit − counted. */
   readonly remainingUsd: number;
   /**
-   * API-billed requests of the month ran on these, which have no pinned
-   * price: `spendUsd` is without them. Absent: every request has a price.
+   * Those of the priceless requests: `spendUsd` is without them. Absent: every
+   * request has a price.
    */
   readonly unpricedModels?: readonly string[];
-  /** The figures are so far: not all of the month's requests are read. */
+  /** Not all of the month's requests are read. */
   readonly unread?: SpendUnread;
   /** The API refused a request for want of credit, at `at`: unusable until it clears. */
   readonly exhausted?: { readonly at: number };
 }
 
-/** The API side of the month: DevHub's tracked spend, and its Agents' API-billed requests. */
+/** The API side of the month (UTC). */
 export interface ApiMonthUse {
   readonly credit: ApiCredit;
-  /** The requests DevHub's Agents ran on API billing (`[claude] api_switch`) this month. */
+  /** The requests on the API key this month. */
   readonly devhub: TokenTotals;
 }
 
-/** The time a report covers, resolved against when it was asked. */
 export interface ResolvedRange {
   readonly kind: TokenRangeKind;
   readonly from: number;
   readonly to: number;
   /** Where its start came from: the plan window's reset, or a fallback. */
   readonly source: ReportText;
-  /** A plan window's: when it resets. */
   readonly resetsAt?: number;
 }
 
@@ -187,7 +165,7 @@ export interface TokenReport {
     readonly rows: readonly TokenPrice[];
   };
   readonly sources: readonly TokenSourceState[];
-  /** This month's API credit and DevHub's API-billed requests; absent: not asked. */
+  /** Absent: not asked. */
   readonly api?: ApiMonthUse;
   /** Claude's extra usage this month, from its usage endpoint (`UsageLimitsWire`). */
   readonly extraUsage?: ReadExtraUsage;

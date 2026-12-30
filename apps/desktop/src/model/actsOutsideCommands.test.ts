@@ -1,10 +1,3 @@
-/**
- * Every press of a page or a menu runs a command, or is counted with why
- * (`actsOutsideCommands.ts`): a new button that bypasses the commands fails
- * here until it runs one, or is written down. The pages are the window's,
- * the Editor's, DevHub's other windows' and the phone's.
- */
-
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,7 +6,6 @@ import { OTHER_ACTS, PRESSES, WHY, type Why } from "./actsOutsideCommands.js";
 
 const SRC = dirname(dirname(fileURLToPath(import.meta.url)));
 
-/** The files under `dir` (from `src`) ending in `extension`, tests left out. */
 function files(dir: string, extension: string): readonly string[] {
   return (readdirSync(join(SRC, dir), { recursive: true }) as string[])
     .filter(
@@ -42,7 +34,6 @@ function balanced(text: string, start: number): string {
   return text.slice(start);
 }
 
-/** Where pages are: the window's, the Editor's, DevHub's other windows', the phone's. */
 const PAGES = [
   "shell",
   "editor/page",
@@ -53,12 +44,10 @@ const PAGES = [
   "web",
 ] as const;
 
-/** A press handled, or handed to a button that waits for its answer (`AskButton`) or is one glyph (`IconButton`). */
 const PAGE_PRESS =
   /\bon(?:Click|Select)=\{|(?<=<AskButton\b[^<]*)\bask=\{|(?<=<IconButton\b[^<]*)\bonPress=\{/gu;
 const MENU_PRESS = /\bclick:\s*\(/gu;
 
-/** How many presses of `file` run no command. */
 function pressesOutsideCommands(file: string, press: RegExp): number {
   const text = readFileSync(join(SRC, file), "utf8");
   const runs = PRESSES.find((one) => one.source === file)?.runs ?? [];

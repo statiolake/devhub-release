@@ -1,5 +1,3 @@
-/** The plan's windows, in words. */
-
 import { describe, it, expect } from "vitest";
 import { withRateLimits, usageWindow, usageWindowWords } from "./usage.js";
 

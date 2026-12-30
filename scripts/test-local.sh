@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# CI, locally: every check `.github/workflows/ci.yml` runs, on this machine,
-# Linux included — so a change is iterated on here and CI is only the final
-# check after pushing. `pnpm test:local` runs it.
+# Every check `.github/workflows/ci.yml` runs, on this machine, Linux
+# included. `pnpm test:local` runs it.
 #
 #   scripts/test-local.sh                    every stage (provision first: a second
 #                                            or two when nothing it does has changed)
@@ -45,20 +44,13 @@
 #               against dist/DevHub.app when one is built; on Linux against
 #               the packaged layout (package-nightly.py --layout-only) on an
 #               Xvfb display, which also loads its node-pty and its wasm.  test-mac
-#               Then, but against a bundle, a Workspace terminal's scroll
-#               frame by frame on the source build, and where the keys go
-#               after `devhub FILE` from a focused terminal, typed as X input
-#               (Linux only: xdotool), and the window's document crashed with
-#               nothing lost, and the keys in an extension page's web frame
-#               (test/app/).
+#               Then, but against a bundle, the tests of test/app/ on the
+#               source build (each file's header says what it holds).
 #   latency     the last of test:pty, the latency guard (test/latency: a  test-mac
 #               key's way to the screen in a terminal and in Monaco while
 #               three conversations stream), after the suites and on its
-#               own, as CI runs it (test:pty after vitest, one suite at a
-#               time): its bounds are a quiet machine's 4 CPUs, and its pace
-#               fell with the load of the suites beside it (115-131 events/s
-#               alone, 60-98 beside vitest, pty and app, where every failure
-#               was; docs/decisions/window.md, "The latency guard").
+#               own: its bounds are a quiet machine's
+#               (docs/decisions/window.md, "The latency guard").
 #               Then, on Linux (xdotool), a pane key's way to the screen
 #               in the whole app (test/app/pane-latency.mjs: a split, a
 #               tab, the keyboard moved, a zoom, a close;
@@ -114,10 +106,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
 # This run starts again as itself with what a test may have of the environment
-# (an allowlist, `apps/desktop/test/harness/passed.mjs`) and nothing else: not
-# the credentials nor the session of whoever started it. A test that prints or
-# keeps its environment would print or keep them, and a CLI that finds its own
-# session's variables is not the one CI's tests meet. An `exec` keeps the
+# (`apps/desktop/test/harness/passed.mjs`) and nothing else. An `exec` keeps the
 # process id, which is how the second start knows itself.
 if [ "${DEVHUB_TEST_CLEANED:-}" != "$$" ]; then
 	without=()
@@ -161,8 +150,6 @@ for ((at = 0; at < ${#args[@]}; at++)); do
 	esac
 done
 
-# --changed: what differs from the base (by default where this branch left
-# origin/main), in the working tree, plus untracked files git does not ignore.
 CHANGED_FILES=()
 if [ "$CHANGED" = 1 ]; then
 	if [ -z "$CHANGED_BASE" ]; then
@@ -185,8 +172,6 @@ changed_under() {
 
 if [ ${#STAGES[@]} -eq 0 ]; then
 	if [ "$CHANGED" = 1 ]; then
-		# The quick loop: what a change can break, on what it touched. The
-		# Electron suites and the app are left to the full run.
 		STAGES=(provision fmt lint typecheck vitest)
 		changed_under scripts/ && STAGES+=(scripts)
 		changed_under cli/ && STAGES+=(cli)
@@ -198,9 +183,9 @@ fi
 
 LOG_DIR="$REPO_ROOT/.spike/test-local"
 mkdir -p "$LOG_DIR"
-# Every signal the test harnesses send, or withhold from a pid that is
-# another process's by then (`ownedProcess.testKit.ts`), with when and who:
-# what a test reads when something it started ended and it did not.
+# What a test reads when something it started ended and it did not: every signal
+# the test harnesses sent or withheld (`ownedProcess.testKit.ts`), with when and
+# who.
 export DEVHUB_KILL_LOG="$LOG_DIR/kills.log"
 : >"$DEVHUB_KILL_LOG"
 chmod 666 "$DEVHUB_KILL_LOG"
@@ -219,12 +204,11 @@ TEST_HOME=""
 TEST_WRITABLE=(
 	.spike
 	node_modules/.vitest-cache
-	apps/desktop/.test-scratch
 	apps/desktop/node_modules/.cache/frame-parts
 	apps/desktop/node_modules/.vite
 	apps/desktop/node_modules/.vite-temp
-	# The browser suite's script page: its compiled modules take `out` for the
-	# app's folder (`main/shell/appRoot.ts`).
+	# The browser suite's script page takes `out` for the app's folder
+	# (`main/shell/appRoot.ts`).
 	apps/desktop/out/out
 )
 # Each Electron suite's own: `out/test-title-bar` is `test/titleBar`'s.
@@ -238,9 +222,8 @@ prepare_test_user() {
 		echo "no user $TEST_USER: run 'scripts/test-local.sh provision' (or DEVHUB_TEST_USER=root)" >&2
 		return 1
 	}
-	# Electron's binary is downloaded on first use into node_modules, which
-	# the test user cannot write: fetch it now, as root, when it is missing
-	# (a run with --no-provision in a fresh checkout).
+	# Electron's binary is downloaded on first use into node_modules, which the
+	# test user cannot write.
 	apps/desktop/scripts/electron-path.sh >/dev/null || return 1
 	local dir
 	for dir in "${TEST_WRITABLE[@]}"; do
@@ -267,9 +250,8 @@ prepare_test_user() {
 	fi
 }
 
-# What every test stage runs with: a UTF-8 locale (tmux renders what it
-# cannot encode as `_`; CI's runners have one, a container's POSIX default is
-# not one).
+# tmux renders what it cannot encode as `_`: CI's runners have a UTF-8 locale, a
+# container's POSIX default is not one.
 if [ "$OS" = Linux ]; then
 	case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
 		*UTF-8* | *utf8* | *UTF8* | *utf-8*) ;;
@@ -287,8 +269,8 @@ fi
 
 # Run a command as a subreaper on Linux: orphaned grandchildren are reparented
 # to it and reaped at once, as launchd and a real init do. A container's PID 1
-# need not reap at all, and the tests that kill a process tree and then ask
-# whether a descendant is gone (`kill(pid, 0)`) would see its zombie.
+# need not, and the tests that kill a process tree and then ask whether a
+# descendant is gone (`kill(pid, 0)`) would see its zombie.
 #
 # Being every orphan's parent, it also sees what the command left running:
 # once the command has ended (by itself, or by a signal passed on to it),
@@ -297,10 +279,9 @@ fi
 # that starts a process ends it, pass, fail or cut short; an Agent's host or
 # a tmux server a run leaves behind gathers by the hundred otherwise.
 #
-# What it kills it names first by pid and start time, and kills only while
-# that is still the process (`ownedProcess.testKit.ts`, its first argument):
-# a pid it listed may be another process's by then. Its own child it signals
-# only until it has reaped it: until then the pid is held for it.
+# What it kills it names and kills through `ownedProcess.testKit.ts`, its first
+# argument. Its own child it signals only until it has reaped it: until then the
+# pid is held for it.
 REAPER='
 import ctypes, os, signal, subprocess, sys, time
 ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0)  # PR_SET_CHILD_SUBREAPER
@@ -386,9 +367,16 @@ reaped() {
 	fi
 }
 
-# Run a command as the test user (or as is, when there is none), reaped. Its
-# SHELL is bash, as on CI's runners: root's zsh, started in a fresh HOME with
-# no startup files, opens its new-user setup in the tmux panes the tests type into.
+# test/app/$1.mjs, on a display of its own on Linux.
+app_test() {
+	local display=()
+	[ "$OS" = Linux ] && display=(../../scripts/with-xvfb.sh)
+	(cd apps/desktop && reaped ${display[@]+"${display[@]}"} node "test/app/$1.mjs")
+}
+
+# As the test user, or as is when there is none. Its SHELL is bash, as on CI's
+# runners: root's zsh, started in a fresh HOME with no startup files, opens its
+# new-user setup in the tmux panes the tests type into.
 as_test_user() {
 	if [ -z "$TEST_USER" ]; then
 		reaped "$@"
@@ -404,7 +392,6 @@ RESULTS=()
 FAILED=0
 STARTED_ALL=$SECONDS
 
-# The pass/fail/skip counts a stage's log states, in the formats its runners print.
 counts() {
 	local log="$1"
 	python3 - "$log" <<-'EOF'
@@ -441,7 +428,6 @@ counts() {
 	EOF
 }
 
-# A stage's line in the summary: how it ended, how long it took, what its log counts.
 result() {
 	local name="$1" status="$2" took="$3" summary
 	summary="$(counts "$LOG_DIR/$name.log")"
@@ -477,6 +463,7 @@ run_stage() {
 # ignored) under the given paths, by content, plus any extra words.
 SHA1=(sha1sum)
 command -v sha1sum >/dev/null || SHA1=(shasum -a 1) # macOS
+digest() { "${SHA1[@]}" | cut -d' ' -f1; } # of what is on its stdin
 tree_stamp() {
 	local paths=() extra=()
 	while [ $# -gt 0 ] && [ "$1" != -- ]; do paths+=("$1"); shift; done
@@ -484,13 +471,13 @@ tree_stamp() {
 	{
 		git ls-files -z -c -o --exclude-standard -- "${paths[@]}" | xargs -0 "${SHA1[@]}" 2>&1
 		printf '%s\n' ${extra[@]+"${extra[@]}"}
-	} | "${SHA1[@]}" | cut -d' ' -f1
+	} | digest
 }
 
-# A step's stamp: the hash of its inputs, and when the file it made was last
-# written, kept under node_modules/.cache/devhub (outside what the step
-# makes, which the packaged layout copies). A clean or a build by hand changes
-# that time, so the step runs again.
+# A step's stamp is kept under node_modules/.cache/devhub (outside what the step
+# makes, which the packaged layout copies). It holds when the file the step made
+# was last written: a clean or a build by hand changes that, so the step runs
+# again.
 STAMP_DIR=node_modules/.cache/devhub
 mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
 stamp_current() { # name hash witness; never current without a hash
@@ -500,12 +487,8 @@ stamp_write() { # name hash witness
 	mkdir -p "$STAMP_DIR" && echo "$2 $(mtime "$3")" >"$STAMP_DIR/$1"
 }
 
-# What Electron runs of the built app: "main" in its package.json.
 desktop_main() { echo "apps/desktop/$(node -p 'require("./apps/desktop/package.json").main')"; }
 
-# The desktop build, unless the last one was of exactly these inputs: its
-# sources, the workspace's lockfile, and the key of its tools.
-# DEVHUB_REBUILD=1 builds regardless.
 desktop_build() {
 	local stamp witness
 	witness="$(desktop_main)"
@@ -520,8 +503,6 @@ desktop_build() {
 	stamp_write devhub-cli "$(devhub_cli_hash)" "$DEVHUB_CLI_WITNESS"
 }
 
-# The devhub command (cli/, Go) the tests run, unless out/cli holds a build
-# of the same sources.
 DEVHUB_CLI_WITNESS=apps/desktop/out/cli/SHA256SUMS
 devhub_cli_hash() { tree_stamp cli apps/desktop/scripts/{build-devhub-cli,devhub-cli-sources,targets}.mjs apps/desktop/src/main/shell/layout.json -- "$(go version 2>/dev/null)"; }
 devhub_cli_build() {
@@ -535,9 +516,8 @@ devhub_cli_build() {
 	stamp_write devhub-cli "$stamp" "$DEVHUB_CLI_WITNESS"
 }
 
-# What the test stages run that the build makes: the devhub command and the
-# bundled binaries (out/tmux, out/bash, out/rg, out/host-tools). Done once
-# before stages that run side by side, so none rewrites them under another.
+# Done once before stages that run side by side, so none rewrites them under
+# another.
 PREPARED=0
 BUILT=0
 prepare_binaries() {
@@ -613,18 +593,16 @@ provision_test_user() {
 	chmod 700 "$home"
 }
 
-# Each step is skipped when what it depends on has not changed since it last
-# succeeded: the system packages by their list (a stamp under ~/.cache, as
-# they are the machine's), the install by the lockfile and every package.json
-# , the build by its inputs (desktop_build).
 # What DevHub's builds keep on this machine (`devhub_cache` of product_metadata.py).
+# The system packages' stamp is there too: they are the machine's, not the
+# checkout's.
 DEVHUB_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/devhub"
 SYSTEM_STAMP_FILE="$DEVHUB_CACHE/system-packages.stamp"
 
 provision() {
 	set -e
 	local stamp
-	stamp="$(printf '%s\n' "${LINUX_PACKAGES[@]}" "$(id -u)" | "${SHA1[@]}" | cut -d' ' -f1)"
+	stamp="$(printf '%s\n' "${LINUX_PACKAGES[@]}" "$(id -u)" | digest)"
 	if [ -n "$stamp" ] && [ -f "$SYSTEM_STAMP_FILE" ] && [ "$(cat "$SYSTEM_STAMP_FILE")" = "$stamp" ]; then
 		echo "system packages: present when last looked ($SYSTEM_STAMP_FILE)"
 	else
@@ -640,8 +618,7 @@ provision() {
 		stamp_write pnpm-install "$stamp" node_modules/.modules.yaml
 	fi
 	echo "electron: $(apps/desktop/scripts/electron-path.sh)"
-	# The build compiles the devhub command (cli/, Go); go.mod states the
-	# version, and GOTOOLCHAIN fetches it when the installed Go is older.
+	# GOTOOLCHAIN fetches the version go.mod states when the installed Go is older.
 	command -v go >/dev/null || { echo "Go is not installed: the build needs it for cli/ (https://go.dev/dl/)" >&2; return 1; }
 	echo "go: $(go version)"
 	# The quick loop tests the sources, not the build: one there is kept as it
@@ -654,12 +631,6 @@ provision() {
 	set +e
 }
 
-# --- the stages -------------------------------------------------------------
-# How many vitest processes run side by side: the files are shared out
-# between them by how long each took last time (apps/desktop/vite.config.ts,
-# share()), and each runs its share with the projects' own one-worker layout.
-# DEVHUB_TEST_WORKERS overrides the default: one per CPU, as far as the free
-# memory allows (about 1.5 GB each at most).
 vitest_workers() {
 	if [ -n "${DEVHUB_TEST_WORKERS:-}" ]; then
 		echo "$DEVHUB_TEST_WORKERS"
@@ -673,8 +644,8 @@ vitest_workers() {
 	echo "$cpus"
 }
 
-# Each file's time in the last run, shared by every checkout of this user (a
-# fresh worktree's first run is balanced too). Only balance depends on it.
+# Shared by every checkout of this user, so a fresh worktree's first run is
+# balanced too. Only balance depends on it.
 VITEST_TIMINGS="$DEVHUB_CACHE/vitest-timings.json"
 
 stage_vitest() {
@@ -682,9 +653,6 @@ stage_vitest() {
 	prepare_binaries || return 1
 	local workers waiting_workers
 	workers="$(vitest_workers)"
-	# The files that mostly wait on a real tmux, ssh or git (the `waiting`
-	# project) run in processes of their own beside the rest: they sleep more
-	# than they compute.
 	waiting_workers="${DEVHUB_TEST_WAITING_WORKERS:-2}"
 	local only=()
 	if [ "$CHANGED" = 1 ]; then
@@ -714,12 +682,14 @@ stage_vitest() {
 	# a test that computes for most of a second alone (an Orchestrator test
 	# that passes 21 hours of its 30-second sweep) ran out of the 5 s it was
 	# given: the budget grows by 5 s for each suite beside it. It bounds a
-	# hang; no test waits on it. DEVHUB_TEST_TIMEOUT_MS sets it.
+	# hang; no test waits on it. DEVHUB_TEST_TIMEOUT_MS sets it. A hook has twice
+	# a test's, as in vitest's own defaults: the one that ends a file removes
+	# every folder its tests made (`test/sharedProcess.ts`).
 	local beside=0 timeout_ms
 	[ "${DEVHUB_TEST_SERIAL:-0}" = 1 ] || beside="$(in_stages pty app | wc -l | tr -d ' ')"
 	timeout_ms="${DEVHUB_TEST_TIMEOUT_MS:-$((5000 * (1 + beside)))}"
 	echo "vitest: a test's budget ${timeout_ms} ms ($beside suite(s) beside it; DEVHUB_TEST_TIMEOUT_MS)"
-	local vitest=(node_modules/.bin/vitest run --passWithNoTests --reporter=default --reporter=json --testTimeout="$timeout_ms")
+	local vitest=(node_modules/.bin/vitest run --passWithNoTests --reporter=default --reporter=json --testTimeout="$timeout_ms" --hookTimeout="$((2 * timeout_ms))")
 	local pids=() names=() i name
 	shards() { # the name each is logged by, how many, the projects
 		local called="$1" of="$2" projects=() one
@@ -750,8 +720,6 @@ stage_vitest() {
 			sed 's/\x1b\[[0-9;]*m//g' "$LOG_DIR/$name.log" | grep -E '^ *(Test Files|Tests|Duration) '
 		fi
 	done
-	# One report for the whole run (the slowest files: vitest.json), and the
-	# timings the next run shares its files out by.
 	python3 - "$LOG_DIR" "$VITEST_TIMINGS" <<-'EOF'
 		import glob, json, os, sys
 		log_dir, timings_path = sys.argv[1], sys.argv[2]
@@ -802,12 +770,8 @@ stage_vitest() {
 	[ "$failed" -eq 0 ]
 }
 
-# The Electron suites, side by side: each is a process of its own with its
-# own scratch and out/test-* directory, and here its own XDG_CONFIG_HOME (so
-# no two share Electron's profile) and, on Linux, its own Xvfb display (they
-# test which window has the focus, which another suite's windows would take).
-# Xvfb picks the free display itself (scripts/with-xvfb.sh), so they do not
-# race for one.
+# Each has on Linux its own Xvfb display: they test which window has the focus, which
+# another suite's windows would take.
 # shellcheck disable=SC2207 # folders' names: no blanks in them.
 PTY_RUNS=($(apps/desktop/test/electron-suites.sh --list))
 
@@ -821,10 +785,8 @@ pty_runs() {
 			wrap=(../../scripts/with-xvfb.sh)
 		fi
 		(
-			config="$(mktemp -d "${TMPDIR:-/tmp}/devhub-pty-config-XXXXXX")"
-			trap 'rm -rf "$config"' EXIT
 			begun=$SECONDS
-			XDG_CONFIG_HOME="$config" ${wrap[@]+"${wrap[@]}"} "test/$run/run-under-electron.sh" >"$log_dir/pty-$run.log" 2>&1
+			${wrap[@]+"${wrap[@]}"} "test/$run/run-under-electron.sh" >"$log_dir/pty-$run.log" 2>&1
 			code=$?
 			echo "(exit $code after $((SECONDS - begun))s)" >>"$log_dir/pty-$run.log"
 			exit "$code"
@@ -854,26 +816,21 @@ stage_pty() {
 	(cd apps/desktop && as_test_user bash -c "$(declare -f pty_runs); pty_runs \"\$@\"" pty_runs "$LOG_DIR" "${PTY_RUNS[@]}")
 }
 
-# The latency guard, on its own after the suites (the `latency` stage above).
 stage_latency() {
 	prepare_test_user || return 1
 	prepare_binaries || return 1
 	(cd apps/desktop && as_test_user bash -c "$(declare -f pty_runs); pty_runs \"\$@\"" pty_runs "$LOG_DIR" latency) || return 1
-	# The panes' keys, after it and alone: the whole app, as the `app`
-	# stage starts it (X input: Linux only).
 	[ "$OS" = Linux ] || return 0
 	local panes="$LOG_DIR/latency-panes.log" status=0
-	(cd apps/desktop && reaped ../../scripts/with-xvfb.sh node test/app/pane-latency.mjs) >"$panes" 2>&1 || status=$?
+	app_test pane-latency >"$panes" 2>&1 || status=$?
 	echo "--- latency: panes ($panes)"
 	if [ "$status" -ne 0 ]; then cat "$panes"; else grep -E '^(ok|not ok|#) ' "$panes"; fi
 	return "$status"
 }
 
-# fmt and lint: what the package's `fmt:check` and `lint` check, prettier
-# side by side over shares of the files (prettier has no threads of its own),
-# eslint on its own threads. Under --changed, on the changed files alone:
-# prettier on those inside the paths `fmt:check` names, eslint on those in
-# apps/desktop. A change to their configuration checks everything.
+# What the package's `fmt:check` and `lint` check. prettier has no threads of
+# its own, so its files are shared out. A change to their configuration checks
+# everything, under --changed too.
 fmt_files() { # the files under fmt:check's paths, of those given (or every file)
 	node -e '
 		const path = require("node:path");
@@ -944,7 +901,6 @@ stage_lint() {
 	(cd apps/desktop && node_modules/.bin/eslint --cache --cache-location node_modules/.cache/eslint/ --no-warn-ignored --concurrency auto "${files[@]}")
 }
 
-# typecheck: every program of the desktop, side by side (its `typecheck`).
 stage_typecheck() { pnpm run typecheck; }
 
 # What `pnpm run <name>` runs, for the test user, who has no pnpm.
@@ -955,8 +911,6 @@ stage_scripts() {
 	as_test_user bash -c "$(package_script test:scripts)"
 }
 
-# The `devhub` command (cli/, Go), as the test user, with a Go cache of that
-# user's own.
 stage_cli() {
 	prepare_test_user || return 1
 	# Go's build cache outlives the run (a fresh one compiles the standard
@@ -973,8 +927,7 @@ stage_cli() {
 	as_test_user env GOCACHE="$cache" GOPATH="$gopath" GOFLAGS="-p=$(vitest_workers)" bash -c "$(package_script test:cli)"
 }
 
-# What the source build is taken through, one app after another, with real X
-# input: `test/app/<name>.mjs`, each of which says what it holds.
+# Each says what it holds in its header.
 APP_TESTS=(
 	terminal-scroll cli-open-focus shell-crash shell-security side-regions
 	browser-clicks extension-frame-keys background-drawing
@@ -982,7 +935,7 @@ APP_TESTS=(
 	question-by-itself history-back pickers
 )
 
-# The desktop build, unless this run has made it: what it said is in the log named.
+# Its log is the file named.
 built_already() {
 	: >"$1"
 	[ "$BUILT" != 1 ] || return 0
@@ -996,18 +949,14 @@ stage_app() {
 		scripts/smoke_packaged_app.py dist/DevHub.app
 		return
 	fi
-	local build="$LOG_DIR/app-build.log" layout="$REPO_ROOT/.spike/test-local/app-layout"
+	local build="$LOG_DIR/app-build.log" layout="$LOG_DIR/app-layout"
 	built_already "$build" || return 1
 	if [ "$OS" = Linux ]; then
-		# Two apps side by side, each on a display of its own: the source build
-		# taken through APP_TESTS, and the smoke test of the packaged app's own
-		# tree, run by npm's Electron.
 		local started=$SECONDS
 		(
-			cd apps/desktop || exit 1
 			failed=0
 			for one in "${APP_TESTS[@]}"; do
-				reaped ../../scripts/with-xvfb.sh node "test/app/$one.mjs" >"$LOG_DIR/app-$one.log" 2>&1 || failed=1
+				app_test "$one" >"$LOG_DIR/app-$one.log" 2>&1 || failed=1
 			done
 			exit "$failed"
 		) &
@@ -1028,21 +977,15 @@ stage_app() {
 		[ "$smoked" = 0 ] && [ "$tested" = 0 ]
 	else
 		scripts/smoke_packaged_app.py --source || return 1
-		(cd apps/desktop && node test/app/terminal-scroll.mjs)
+		app_test terminal-scroll
 	fi
 }
 
-# Quitting while busy or starting (test/app/quit-fuzz.mjs): six seeds in a
-# row, which are every scenario and every way of quitting.
 stage_quit() {
 	local build="$LOG_DIR/quit-build.log"
 	built_already "$build" || return 1
 	prepare_binaries >"$LOG_DIR/quit-binaries.log" 2>&1 || { tail -40 "$LOG_DIR/quit-binaries.log"; return 1; }
-	if [ "$OS" = Linux ]; then
-		(cd apps/desktop && reaped ../../scripts/with-xvfb.sh node test/app/quit-fuzz.mjs --seeds 6)
-	else
-		(cd apps/desktop && node test/app/quit-fuzz.mjs --seeds 6)
-	fi
+	app_test quit-fuzz
 }
 
 summarize() {
@@ -1055,9 +998,8 @@ summarize() {
 	keep_failed_logs
 }
 
-# A failed run's logs, kept: the next run writes the same names, and an
-# intermittent failure's only evidence went with a green rerun. Kept under
-# failed/<time>/, the last ten runs.
+# The next run writes the same names, and an intermittent failure's only
+# evidence would go with a green rerun.
 keep_failed_logs() {
 	[ "$FAILED" = 1 ] || return 0
 	local kept
@@ -1075,8 +1017,6 @@ stage_function() {
 	esac
 }
 
-# Stages side by side: each writes its own log, and the logs are shown in
-# order once all are done.
 run_together() {
 	if [ $# -eq 1 ]; then
 		run_stage "$1" "$(stage_function "$1")"
@@ -1105,11 +1045,7 @@ run_together() {
 	stop_if_failed
 }
 
-# The stages run in three steps: provision; the checks that read the sources
-# (fmt, lint, typecheck, scripts, cli) side by side; then the suites (vitest,
-# the Electron suites, the app) side by side, after what they all run (the
-# build, the binaries, the test user) is made once. DEVHUB_TEST_SERIAL=1 runs
-# every stage on its own, one after another.
+# In the order they are named here.
 in_stages() {
 	local stage wanted
 	for wanted in "$@"; do
@@ -1144,7 +1080,6 @@ else
 	elif [ ${#suites[@]} -eq 1 ]; then
 		run_stage "${suites[0]}" "$(stage_function "${suites[0]}")"
 	fi
-	# On their own, after the suites: what each times is the machine's.
 	[ -n "$(in_stages latency)" ] && run_stage latency stage_latency
 	[ -n "$(in_stages quit)" ] && run_stage quit stage_quit
 fi

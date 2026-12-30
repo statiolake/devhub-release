@@ -1,28 +1,18 @@
 /**
- * The recogniser kept loaded: whisper.cpp's `whisper-server`, as
- * `devhub-whisper-server` (`scripts/build_whisper.py`).
+ * The recogniser kept loaded: whisper.cpp's `whisper-server`
+ * (`docs/agent-gui.md`, "Voice input": how it runs). A program per
+ * transcription pays for a process, the model into GPU memory and Metal's
+ * pipelines every time, a second or more on its own, which is the whole budget
+ * of a tentative pass.
  *
- * Streaming dictation transcribes the utterance being spoken about once a
- * second, and each utterance once more when it ends (`dictationStream.ts`).
- * A program per transcription — what `whisper.ts` does with the CLI — pays
- * for a process, the model into GPU memory and Metal's pipelines every time,
- * a second or more on its own, which is the whole budget. So the server is
- * started once and asked over HTTP.
- *
- * It listens on 127.0.0.1 only, on a port chosen free just before it starts,
- * and every route it has sits under a random path (`--request-path`), so the
- * path is the key: a web page or a program that tries ports does not find the
- * routes, `/load` (which would make it read a file named in the request)
+ * The random path keeps every route from a web page or a program that tries
+ * ports, `/load` (which would make it read a file named in the request)
  * included. It is not a boundary between the users of one Mac: whisper.cpp's
  * server takes its port and path on its command line and nowhere else (no
- * socket file, no open descriptor). It is built without libcurl, so it can
- * still fetch nothing.
+ * socket file, no open descriptor).
  *
- * It is started lazily — when the microphone is about to be used (`warm`) or
- * a transcription is asked for — and stopped after `idleMs` with nothing
- * asked, so the GPU memory is given back when dictation is not in use. A
- * server that exits or stops answering is started again by the next request.
- * Requests are one at a time: one GPU.
+ * It is stopped after `idleMs` with nothing asked, so the GPU memory is given
+ * back.
  */
 
 import { cutTo } from "../../model/cutText.js";
@@ -80,9 +70,8 @@ export const NODE_DEPS: WhisperServerDeps = {
 };
 
 /**
- * CPU threads for the server: half the cores, between 2 and 4. Metal does the encoder and most of the decoder; the CPU
- * part is small, and past the performance cores more threads are slower and
- * take the CPU from everything else on the Mac.
+ * Fewer than `whisperArgs` takes: Metal does the encoder and most of the
+ * decoder, and the rest of the CPU is everything else's on the Mac.
  */
 export function serverThreads(cores: number): number {
 	return clamp(Math.floor(cores / 2), 2, 4);
@@ -90,7 +79,7 @@ export function serverThreads(cores: number): number {
 
 /**
  * The server's command line. `-fa` is flash attention, faster on Metal and
- * whisper.cpp v1.9.4's default; it is said so that a default changing
+ * whisper.cpp's default at `WHISPER_CPP_VERSION` (`scripts/build_whisper.py`); it is said so that a default changing
  * upstream does not quietly make dictation slower.
  */
 export function serverArgs(options: {
@@ -116,15 +105,12 @@ export function serverArgs(options: {
 }
 
 /**
- * The form fields of one transcription, beside the audio.
- *
  * Both kinds decode at temperature 0 with no timestamps. A tentative pass
- * (`partial`) is greedy with one candidate and no temperature fallback: it is
- * thrown away a second later, and a fallback (decoding again, hotter, when
- * the first try looks unsure) is several passes for one answer. The
- * committed pass keeps the fallback — 0.2 a step, best of two, whisper.cpp
- * server's defaults, named so they do not move under it — because that is
- * the text that stays.
+ * (`partial`) has no temperature fallback: it is thrown away a second later,
+ * and a fallback (decoding again, hotter, when the first try looks unsure) is
+ * several passes for one answer. The committed pass keeps it — 0.2 a step, best
+ * of two, whisper.cpp server's defaults, named so they do not move under it —
+ * because that is the text that stays.
  */
 export function inferenceFields(
 	options: TranscribeOptions,
@@ -167,13 +153,12 @@ export class WhisperServer implements Transcriber {
 		} = { idleMs: 10 * 60_000, startupMs: 90_000 },
 	) {}
 
-	/** Start the server if it is not running; resolves when it answers. */
+	/** Resolves when it answers. */
 	warm(): Promise<void> {
 		this.touch();
 		return this.ensure().ready;
 	}
 
-	/** Whether a server process is running now. */
 	get started(): boolean {
 		return this.running !== undefined;
 	}

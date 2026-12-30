@@ -28,7 +28,7 @@ describe("a card through its scroller", () => {
   });
 });
 
-/** Where each element is, by its class. */
+/** By its class. */
 let at: Record<string, DOMRect> = {};
 
 beforeEach(() => {
@@ -109,7 +109,7 @@ describe("whether a card is in view", () => {
     at.card = rect(330, 430);
     await scrolled(container);
     expect(inView(container)).toBe("true");
-    // The line is gone and the scroller has its height back: still in view.
+    // The scroller has its height back.
     expect(container.querySelector(".line")).toBeNull();
     await scrolled(container);
     expect(inView(container)).toBe("true");

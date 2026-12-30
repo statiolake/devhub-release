@@ -1,17 +1,12 @@
 /**
  * The orchestrator's timers: each fires a `timer.elapsed` carrying its name.
  *
- * `[[orchestrator.timers]]` are the only timers: the orchestrator sets
- * none of its own (`orchestrator timer set` is gone — a wait is a gate).
- * Settings that change while DevHub runs move them.
+ * `[[orchestrator.timers]]` are the only timers: the orchestrator sets none of
+ * its own (a wait is a gate).
  *
- * Every timer is explicit, and the dispatcher
- * sends it at once, in full and saving (`mode.ts`):
- * what it has the orchestrator do (read Slack, look at a thread) touches
- * other people. Off turns the timers off: they stay armed on their
- * schedule here, and the dispatcher drops each firing while off
- * (`eventDispatcher.ts`, reason `off`), so turning on sends nothing about the ones missed and the
- * next goes on its time.
+ * They stay armed on their schedule while the mode is off, where the dispatcher
+ * drops each firing (`mode.ts`): turning on sends nothing about the ones missed,
+ * and the next goes at its time.
  */
 
 import { byName } from "../../model/nameOrder.js";
@@ -23,7 +18,6 @@ import type { Clock } from "../../model/clock.js";
 export interface TimerView {
 	readonly name: string;
 	readonly interval: string;
-	/** Where it comes from: the settings, always. */
 	readonly source: "settings";
 	/** When it fires next, ms since the epoch. */
 	readonly nextAt: number;
@@ -51,7 +45,6 @@ export class OrchestratorTimers {
 		return (this.ports.now ?? Date.now)();
 	}
 
-	/** What should run: the settings' timers. */
 	#wanted(): Map<string, Pick<Running, "interval" | "source">> {
 		const wanted = new Map<string, Pick<Running, "interval" | "source">>();
 		for (const timer of this.ports.defaults())

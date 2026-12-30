@@ -1,30 +1,18 @@
 /**
- * Noticing a checkout instead of asking about one.
+ * Noticing a checkout instead of asking about one: git writes `HEAD`, and the
+ * filesystem says so. Read on a clock, it would be a `git` forked for every
+ * Workspace, again and again, to learn that nothing moved.
  *
- * Which branch is checked out changes while somebody watches — they run
- * `git switch` and look at the Sidebar — so DevHub used to re-read it every two
- * seconds. That is thirty-eight `git` processes a minute per workspace, four
- * workspaces' worth of forking to learn thirty-eight times that nothing moved.
- * A checkout is an event, and the filesystem already has it: git writes `HEAD`.
- *
- * So the fast clock is gone and a watcher is in its place, with a slow safety
- * poll behind it. The poll is what makes the watcher safe to be wrong about:
- * an event that never arrives costs a minute of staleness, not a branch name
- * that is wrong forever, and a watcher that could not be armed at all says so
- * rather than quietly becoming a poll nobody knows they are running. One that
- * ends is begun again by itself (`runtime/followedFolder.ts`), and is said for
- * as long as it cannot be.
+ * A slow safety poll stays behind the watcher, so an event that never arrives
+ * costs that poll's interval of staleness, not a branch name that is wrong
+ * forever. A watcher that could not be armed says so rather than quietly
+ * becoming a poll nobody knows they are running.
  *
  * What is watched is the git directory and its `refs/`, not the working tree.
  * `HEAD` and `packed-refs` are direct children of the git directory, `refs/`
  * holds the loose ones, and none of them move when somebody merely edits a
- * file — which is the whole point, because a watcher on the working tree of a
- * repository being built would fire thousands of times for a branch that never
- * changed. Which directory that is, and how it is watched, belong to the
- * checkout's `Runtime` — locally two followed folders, across a network a poll —
- * because there is no honest local imitation of the remote answer. Everything
- * in this file is above that line: the debounce, the re-arm rule and the
- * record of what could not be watched read the same either way.
+ * file, where a working tree being built would fire thousands of times for a
+ * branch that never changed.
  */
 
 import { clamp } from "../../model/clamp.js";
@@ -35,72 +23,45 @@ import type { Runtime } from "../runtime/runtime.js";
 import { failureText } from "../../model/failure.js";
 
 /**
- * How long after the last filesystem event the branch is read.
- *
- * A single checkout is a handful of writes in a few milliseconds, and reading
- * once at the end of them is one `git` instead of five. Short enough that
- * nobody watching the Sidebar sees it arrive late.
+ * How long after the last filesystem event the branch is read. A single
+ * checkout is a handful of writes in a few milliseconds, and reading once at
+ * the end of them is one `git` instead of five.
  */
 export const HEAD_DEBOUNCE_MS = 250;
 
 /**
- * The longest a burst of events may hold the read off.
- *
- * A `git fetch` on a large repository writes for seconds, and a debounce with
- * no ceiling would wait for all of it — so the first event of a burst is a
- * deadline as well as a delay. This is the number the promise "a checkout is
- * on screen within a second" is made of.
+ * The longest a burst of events may hold the read off: a `git fetch` on a large
+ * repository writes for seconds. A checkout is on screen within a second by
+ * this.
  */
 export const HEAD_DEBOUNCE_CEILING_MS = 1000;
 
-/** One checkout to watch: what to call it, and where its git directory is. */
 export interface WatchedRepository {
-	/** The caller's own name for it, so a re-arm can tell what is unchanged. */
 	readonly key: WorkspaceId;
-	/** The root of the checkout — the directory whose `.git` is resolved. */
+	/** The root of the checkout, not its `.git`. */
 	readonly worktree: string;
-	/**
-	 * The machine the checkout is on.
-	 *
-	 * Per repository and not per watcher, because two open Workspaces can sit
-	 * on two different machines and the answer to "is this being watched"
-	 * has to be one answer per checkout either way. What the runtime does with
-	 * it — real events here, a poll across a network — is its business; every
-	 * word below this line is the same for both.
-	 */
 	readonly runtime: Runtime;
 }
 
 /**
- * Why one checkout is not being watched: everything that was said of it, for
- * the text that goes with the notice (`repositoryStatus.ts`'s diagnostic).
+ * Why one checkout is not being watched: what the notice about it is told with
+ * (`repositoryStatus.ts`).
  */
 export interface WatchFailure
 	extends Pick<WatchedRepository, "key" | "worktree"> {
 	readonly reason: string;
 }
 
-/** One checkout's watch, and what it took to arm it. */
 interface Armed extends Pick<WatchedRepository, "worktree"> {
 	readonly watcher: FolderWatch;
 }
 
-/**
- * Every open checkout's `HEAD`, watched.
- *
- * `arm` is the whole interface: it is given the set that should be watched and
- * makes that true, keeping the watchers of the checkouts that are still in it
- * and closing the ones that are not. Callers hand it the set they have rather
- * than telling it what changed, because "what changed" is a second answer to a
- * question the set already answers.
- */
 export class HeadWatcher {
 	readonly #armed = new Map<WorkspaceId, Armed>();
 	readonly #failures = new Map<WorkspaceId, WatchFailure>();
 	readonly #onChange: () => void;
 	readonly #onFailures: () => void;
 	#timer: ReturnType<typeof setTimeout> | undefined;
-	/** When the burst now being coalesced started, for the ceiling. */
 	#burstStartedAt: number | undefined;
 	#stopped = false;
 
@@ -111,11 +72,9 @@ export class HeadWatcher {
 	}
 
 	/**
-	 * Watch exactly these checkouts.
-	 *
-	 * A checkout already armed under the same key and worktree is left alone —
-	 * re-arming it would tear down a working watcher and take a window in which
-	 * a checkout goes unseen — and anything else is closed and armed again.
+	 * Watch exactly these checkouts. One already armed under the same key and
+	 * worktree is left alone: re-arming it would take a window in which a checkout
+	 * goes unseen.
 	 */
 	async arm(repositories: readonly WatchedRepository[]): Promise<void> {
 		if (this.#stopped) return;
@@ -143,15 +102,13 @@ export class HeadWatcher {
 				});
 				activityCounters.record(COUNTER.repositoryHeadWatch);
 			} catch (error: unknown) {
-				// Not a swallow: a checkout that cannot be watched is exactly what
-				// this class is asked about, and the caller shows it. The safety
-				// poll keeps the branch true meanwhile, a minute at a time.
+				// Said by whoever asks (`failures`).
 				this.#troubled(repository, error);
 			}
 		}
 	}
 
-	/** Why `repository` is not followed; `undefined`: it is. */
+	/** `undefined`: it is followed. */
 	#troubled({ key, worktree }: WatchedRepository, failure: unknown): void {
 		if (failure === undefined) {
 			this.#failures.delete(key);
@@ -161,12 +118,10 @@ export class HeadWatcher {
 		this.#failures.set(key, { key, worktree, reason: failureText(failure) });
 	}
 
-	/** The checkouts that are not being watched, and why. */
 	failures(): readonly WatchFailure[] {
 		return [...this.#failures.values()];
 	}
 
-	/** How many checkouts are watched right now. */
 	get armedCount(): number {
 		return this.#armed.size;
 	}
@@ -188,12 +143,6 @@ export class HeadWatcher {
 		this.#armed.delete(key);
 	}
 
-	/**
-	 * Something under a git directory moved.
-	 *
-	 * Coalesced twice over: the read happens once the writing stops, and once a
-	 * second has passed however long the writing goes on for.
-	 */
 	#touched(): void {
 		if (this.#stopped) return;
 		const now = Date.now();

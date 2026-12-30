@@ -1,7 +1,3 @@
-/**
- * A task's head, and its pin.
- */
-
 import { IconButton } from "../components/IconButton";
 import type { TaskWire } from "../../ipc/orchestratorBoard";
 import { useAgentsPart } from "./AgentsContext";
@@ -13,11 +9,6 @@ import { LinkedWords } from "./OrchestratorLinks";
 import { workflowStep, stepWords } from "./NodeState";
 import type { TaskOpens } from "./TaskPopover";
 
-/**
- * A task's pin, on its node's corner and in its head: pinned, its
- * deliveries and its start go as in full whatever the mode, past every
- * cap, and count toward them. Both turn it on and off the same way.
- */
 export function PinToggle({
   task,
   className,
@@ -57,21 +48,15 @@ function PinMark() {
   );
 }
 
-/**
- * A task's head, the same in its details over the diagram and on its page:
- * its number at the left, as on its node; its title; at the top right its
- * pin and, in the details, the button that shows the task whole (its
- * page). Nothing else: its state is on its node.
- */
+/** The same over the diagram and on its page. Its state is on its node. */
 export function TaskHead({
   task,
   level,
   onOpenTask,
 }: {
   readonly task: TaskWire;
-  /** The title's heading level: the page's, or the details'. */
   readonly level: "h2" | "h3";
-  /** Shows the task whole; absent where it already is. */
+  /** Absent where it already is. */
   readonly onOpenTask?: TaskOpens["onOpenTask"];
 }) {
   const Title = level;

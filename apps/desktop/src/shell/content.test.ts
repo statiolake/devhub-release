@@ -1,14 +1,12 @@
 /**
- * What DevHub says to the person (`docs/design-language.md`, "Content"):
- * one audience, the person at the screen. No CLI form of an answer and no
- * internal code stands in a sentence shown to them.
- *
- * Where those sentences are written is `said.testKit.ts`'s.
+ * No CLI form of an answer and no internal code stands in a sentence shown to
+ * the person (`docs/design-language.md`, "Content").
  */
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
+import { withoutComments } from "../model/sourceImports.testKit";
 import { isTestSupport } from "../model/testSupport.testKit";
 import {
   JAPANESE,
@@ -27,14 +25,9 @@ const CLI_FORM = /devhub (?:--)?[a-z]{2,}/u;
 /** `(retired_key)`, `（max_running）`: an internal code in brackets. */
 const CODE = /[（(][a-z]+(?:_[a-z0-9]+)+[)）]/u;
 
-/** The source with its comments gone. */
-function uncommented(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//gu, "").replace(/^\s*\/\/.*$/gmu, "");
-}
-
 function faults(source: string): string[] {
   return [
-    ...uncommented(source).matchAll(
+    ...withoutComments(source).matchAll(
       /"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`|>[^<>{}\n]+</gu,
     ),
   ]
@@ -65,10 +58,7 @@ describe("what DevHub says to the person", () => {
   });
 });
 
-/**
- * A parenthesis (`docs/ui-glossary.md`, "括弧"): full-width in a Japanese
- * sentence with no space outside it, half-width in code.
- */
+/** A parenthesis's width (`docs/ui-glossary.md`, "括弧"). */
 describe("a parenthesis", () => {
   const wrong = (files: readonly SaidFile[]) =>
     files.flatMap(({ file, source, tree }) => [
@@ -134,11 +124,10 @@ describe("a parenthesis", () => {
 });
 
 /**
- * One spelling for a word, in every text the app holds, an Agent's and a
- * command's answer included: the same thing is called the same wherever it is
- * read. The glossary (`docs/ui-glossary.md`) says what is not written, as
- * 「…」とは書かない, and is read here. An English word it names is for a
- * Japanese sentence only, which this does not read.
+ * What the glossary (`docs/ui-glossary.md`) says is not written, as 「…」とは書かない:
+ * held to in every text the app holds, an Agent's and a command's answer
+ * included. An English word it names is for a Japanese sentence only, which
+ * this does not read.
  */
 function notWritten(): RegExp[] {
   const glossary = readFileSync(
@@ -219,10 +208,9 @@ describe("a word", () => {
     })) {
       const file = name.split(sep).join("/");
       if (!/\.tsx?$/u.test(file) || isTestSupport(file)) continue;
-      const text = uncommented(readFileSync(join(SRC, file), "utf8")).replace(
-        ANOTHER_THING[file] ?? /(?!)/gu,
-        "",
-      );
+      const text = withoutComments(
+        readFileSync(join(SRC, file), "utf8"),
+      ).replace(ANOTHER_THING[file] ?? /(?!)/gu, "");
       wrong.push(
         ...variants.flatMap((variant) => {
           const found = variant.exec(text);

@@ -1,11 +1,7 @@
-import { workspaceId, agentId as parseAgentId } from "../../model/ids.js";
 import { workspaceRoot } from "../../model/location.js";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultConfig } from "../../model/config.js";
 import {
 	localWorkspace,
@@ -21,6 +17,7 @@ import type { CliRequestsPorts } from "./cliRequests.js";
 import { Refusal } from "../../model/refusal.js";
 import { quietNotices } from "./notices.testKit.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 let held = "";
 const writeText = vi.fn(async (text: string) => {
@@ -84,27 +81,22 @@ describe("`devhub clipboard`", () => {
 });
 
 describe("`devhub --agent`", () => {
-	const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "devhub-agent-")));
-	afterAll(() => {
-		rmSync(ROOT, { recursive: true });
-	});
-	const AGENT = anAgentId("aaaa1111-0000");
+	const ROOT = makeTempDir("devhub-agent-");
+	const AGENT = anAgentId("aaaa1111-0000-4000-8000-000000000000");
 	const WORKSPACE = aWorkspaceId(randomUUID());
 
 	/** What `devhub --agent` starts, asked by `connected`, whatever its environment says. */
 	function starts() {
 		const { service, ports } = setup();
 		ports.spaces[0] = workspace({
-			id: workspaceId(WORKSPACE),
+			id: aWorkspaceId(WORKSPACE),
 			root: workspaceRoot(ROOT),
 		});
 		const model = new AppModel(localWorkspace(ROOT, WORKSPACE));
 		const asked: AskForAgent[] = [];
 		const waited: string[] = [];
-		/** What the start is told to tell the command by (`AskedAgents.ask`). */
 		const told: unknown[] = [];
 		const held = () => undefined;
-		/** What the wait for the Workspace's panes ends with. */
 		const wait: { refused?: Refusal } = {};
 		const cli = new CliRequests({
 			config: defaultConfig,
@@ -124,7 +116,7 @@ describe("`devhub --agent`", () => {
 					asked.push(start);
 					told.push(held);
 					return Promise.resolve({
-						id: parseAgentId(randomUUID()),
+						id: anAgentId(randomUUID()),
 						started: Promise.resolve({
 							kind: "noop" as const,
 							snapshot: model.snapshot(),

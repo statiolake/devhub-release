@@ -1,9 +1,5 @@
-/* What stands on the composer: the way back to the end, what waits, what
-   the session stands on, the queued messages. */
-
-/* What stands on the composer: requests waiting, and the composer itself.
-   It is in the flow under the transcript: nothing lies over the
-   conversation's text (`docs/design-language.md`, "Agent conversation"). */
+/* The composer and what stands on it, in the flow under the transcript
+   (`docs/design-language.md`, "Agent conversation"), and the queued messages. */
 
 .conversation-dock {
   position: relative;
@@ -24,9 +20,8 @@
 
 /* The panels on the composer, or nothing: a box of its own that no motion
    moves, so what stands on the composer (the Smart Buttons) stands on them.
-   Over it is the Smart Buttons' room, kept whether or not there is a button
-   now, so that one coming moves nothing: as tall as their row is
-   (`smartButtonsMetrics.ts`), none where the person put them elsewhere. */
+   Over it is the Smart Buttons' room (`docs/motion.md`, "Reserved space for
+   late content"). */
 .conversation-standings {
   margin-top: var(
     --smart-buttons-room,
@@ -38,10 +33,7 @@
   flex-direction: column;
 }
 
-/* What the Agent goes on with by itself (`StandingBar.tsx`), its goal and its
-   loop: a quiet panel each over the composer, as wide as it. Its dot is in
-   the status colour it stands in: working while it goes on, waiting while it
-   waits on the person, done once it is over. */
+/* What the Agent goes on with by itself (`StandingBar.tsx`). */
 .conversation-standing {
   display: flex;
   width: calc(100% - 2 * var(--gutter));
@@ -125,9 +117,6 @@
   color: var(--secondary);
 }
 
-/* Requests waiting: a chip (`mac-button`, small) in a row of its own over
-   the composer, its dot breathing in the waiting colour; it pops in when
-   the first one arrives. */
 .conversation-waiting {
   max-width: calc(100% - 2 * var(--gutter));
   align-self: center;
@@ -141,8 +130,6 @@
   color: var(--secondary);
 }
 
-/* Asking once more before something that cannot be taken back
-   (`Confirm.tsx`): the question, and its answers beside it or under it. */
 .conversation-confirm {
   display: flex;
   flex-wrap: wrap;
@@ -169,8 +156,6 @@
   flex: 1 1 100%;
 }
 
-/* The transcript's last lines: the person's messages DevHub holds, oldest
-   first, after the activity line, scrolling with everything above them. */
 .conversation-pending {
   display: flex;
   flex-direction: column;
@@ -214,7 +199,7 @@
   color: var(--status-error);
 }
 
-/* Why it was not sent ends with what the person can do about it: never cut. */
+/* The reason ends with what the person can do about it: never cut. */
 .conversation-pending-item[data-failed] .conversation-pending-status {
   overflow: visible;
   white-space: normal;
@@ -242,8 +227,7 @@
   max-width: 100%;
 }
 
-/* One long paste does not fill the pane: a queued message is cut to a few
-   lines (`Clip`), its last fading out, with Show all under them. */
+/* One long paste does not fill the pane (`Clip`). */
 .conversation-pending-item .conversation-clip-box:not([data-open]) {
   max-height: 6lh;
 }
@@ -263,16 +247,12 @@
   color: var(--status-error);
 }
 
-/* What can be done to it, at the end of its line: always there, so where to
-   press does not wait for a hover nor move with the bubble's width. */
 .conversation-pending-actions {
   display: flex;
   flex: none;
   gap: var(--row-gap);
 }
 
-/* Room to change a message in place (the field at a panel's size): it grows
-   (`.mac-field-grows`) from three lines. */
 .conversation-pending-input {
   width: 100%;
   min-height: calc(3lh + 2 * var(--space-3));

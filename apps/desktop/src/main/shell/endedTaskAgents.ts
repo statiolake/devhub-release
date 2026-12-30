@@ -17,7 +17,7 @@ import { NamedFailure, failureText } from "../../model/failure.js";
 import type { EndedConversationWire } from "../../ipc/orchestrator.js";
 import { Refusal } from "../../model/refusal.js";
 import {
-	machineRanOn,
+	placeRan,
 	type TaskAgent,
 	lastSession,
 } from "../../model/taskAgents.js";
@@ -37,7 +37,6 @@ import type { CliTell } from "./tell/cliTell.js";
 import type { KeyboardPlace } from "./keyboardPlace.js";
 
 export interface EndedTaskAgentsPorts {
-	/** The tasks and the board; silent while DevHub starts. */
 	readonly services: LateServices;
 	readonly notices: Notices;
 	readonly feed: Pick<
@@ -47,9 +46,7 @@ export interface EndedTaskAgentsPorts {
 	readonly folders: Pick<ResumeFolders, "folderObstacle" | "taskAgentObstacle">;
 	readonly profiles: Pick<AgentProfiles, "configured" | "forSessions">;
 	readonly sessionKept: PastSessions["kept"];
-	/** A task's stopped Agent gone on with (`TellService.resumeTaskAgent`): who runs it now. */
 	readonly resumeTaskAgent: CliTell["resumeTaskAgent"];
-	/** Go where a page asks to be, the keyboard with it. */
 	readonly arrive: KeyboardPlace["arrive"];
 }
 
@@ -60,11 +57,6 @@ export class EndedTaskAgents {
 		this.#ports = ports;
 	}
 
-	/**
-	 * The task records brought up to date with the work agents open now
-	 * (`TaskStore.observe`); those it marked stopped are asked
-	 * once what their CLI keeps and what their folder is (`#askedAtStop`).
-	 */
 	observe(): void {
 		const stopped = this.#ports.services.tasks.observe(
 			this.#ports.feed.workAgents(),
@@ -76,25 +68,17 @@ export class EndedTaskAgents {
 	}
 
 	/**
-	 * What stands in the way of going on with each just-stopped task agent,
-	 * asked once now and written on its record, the facts the board's pill
-	 * reads: whether its CLI keeps the session it ran, asked of the CLI's
-	 * store by the id (`sessionPresent`) — a CLI that stopped before it wrote
-	 * its session down keeps none — (`TaskAgent.sessionGone`), and what its
-	 * folder is (`ResumeFolders.folderObstacle`: a file, or gone with no one
-	 * clone to make it again; `TaskAgent.folderGone`). They change after
-	 * that only by what the person does outside DevHub, so they are asked
-	 * again only by a resume; a worktree DevHub removes is on its own record
-	 * (`removed_worktrees`), which the board reads in memory. Not read (a
-	 * machine that does not answer): the record says nothing, the resume
-	 * asks, and the log says why.
+	 * What stands in the way of going on with each just-stopped task agent, asked
+	 * once now and written on its record (`docs/agent-gui.md` has when each is
+	 * asked). Not read (a machine that does not answer): the record says nothing,
+	 * the resume asks, and the log says why.
 	 */
 	async #askedAtStop(stopped: readonly TaskAgent[]): Promise<void> {
 		await Promise.all(
 			stopped.map(async (agent) => {
-				const { run } = recordedRun(agent);
-				if (run === undefined) return;
-				const { session, folder, machine, profileId } = run;
+				const run = recordedRun(agent);
+				if (run.kind === "refused") return;
+				const { session, folder, machine, profileId } = run.value;
 				const place = { machine, root: folder };
 				await Promise.all([
 					(async () => {
@@ -129,20 +113,14 @@ export class EndedTaskAgents {
 		this.refresh();
 	}
 
-	/**
-	 * A resume found that the CLI no longer keeps `session`, the stopped agent
-	 * `agentId`'s: its record says so (`TaskAgent.sessionGone`), and the
-	 * board's pill stops offering it.
-	 */
 	sessionGone(agentId: AgentId, session: SessionId): void {
 		this.#ports.services.tasks.sessionGone(agentId, session);
 		this.refresh();
 	}
 
 	/**
-	 * A resume found what the stopped agent `agentId`'s folder `folder` is: a
-	 * file or of no one clone (`gone`), or one that serves (undefined). Its
-	 * record says so (`TaskAgent.folderGone`), and the board's pill follows.
+	 * A resume found what the stopped agent `agentId`'s folder `folder` is: a file
+	 * or of no one clone (`gone`), or one that serves (undefined).
 	 */
 	folderGone(
 		agentId: AgentId,
@@ -154,13 +132,9 @@ export class EndedTaskAgents {
 	}
 
 	/**
-	 * Read again what is in the way of resuming each task's stopped agent
-	 * and put it on the board (`Members.setResumeObstacles`): on
-	 * launch, on every save of the state, and when a record of one changed
-	 * (its stop asked, a resume refused). From each record and what main
-	 * holds in memory (`ResumeFolders.taskAgentObstacle`): nothing is asked of
-	 * the filesystem or a CLI's store here — that is done when it stops and
-	 * when it is resumed (`#askedAtStop`, `agent resume`).
+	 * What is in the way of resuming each task's stopped agent, put on the board
+	 * (`Members.setResumeObstacles`) from each record and what main holds in
+	 * memory: nothing is asked of a machine.
 	 */
 	refresh(): void {
 		const { orchestrator, tasks } = this.#ports.services;
@@ -176,23 +150,18 @@ export class EndedTaskAgents {
 	}
 
 	/**
-	 * A task's stopped agent, resumed by the person from its pill as `agent
-	 * resume <id>` resumes it, then shown. A refusal for what the resume needs
-	 * (`ResumeRefused`) opened and drew nothing: it is one notice in the
-	 * person's words (`obstacleSaid`; the CLI's own sentence is the journal's),
-	 * and the board reads the obstacles again so the pill stops offering it.
-	 * What is not in the way is torn down first (`agent resume`: a broken row
-	 * on the session is stopped), then the CLI started afresh on the id.
-	 * Undefined: refused, and said.
+	 * Resumed from its pill as `agent resume <id>` resumes it, then shown. A
+	 * refusal for what the resume needs (`ResumeRefused`) opened and drew
+	 * nothing: it is one notice in the person's words (the CLI's own sentence
+	 * is the journal's). Undefined: refused, and said.
 	 */
 	async resume(agentId: AgentId): Promise<AgentId | undefined> {
 		let running: AgentId;
 		try {
 			running = await this.#ports.resumeTaskAgent(agentId);
 		} catch (error: unknown) {
-			// What a machine or the CLI answered on the way (its sessions not
-			// read, a launch the CLI refused) is the person's news in its own
-			// named words, never a bare error.
+			// What a machine or the CLI answered on the way (its sessions not read, a
+			// launch the CLI refused).
 			if (error instanceof NamedFailure) {
 				this.#ports.notices.report(noticeOf(error.wire));
 				return undefined;
@@ -207,11 +176,9 @@ export class EndedTaskAgents {
 
 	/**
 	 * An ended task agent's conversation, read from its CLI's stored session
-	 * without starting the CLI: Claude's
-	 * session file, folded by the adapter that would draw it resumed, as
-	 * the events a live conversation sends. What DevHub cannot read so is
-	 * said, never drawn as an empty conversation: Codex's past comes only
-	 * from its app server, which is the CLI.
+	 * without starting the CLI: Claude's session file, folded by the adapter that
+	 * would draw it resumed. Codex's past comes only from its app server, which is
+	 * the CLI.
 	 */
 	async conversation(agentId: AgentId): Promise<EndedConversationWire> {
 		const found = this.#ports.services.orchestrator.tasks.resumeTarget(agentId);
@@ -232,13 +199,14 @@ export class EndedTaskAgents {
 				kind: "unreadable",
 				reason: `${cliNamed(agent.kind)} の会話は CLI を起動しないと読めません。再開すると表示されます。`,
 			};
-		if (agent.profileId === undefined || agent.folder === undefined)
+		const ran = placeRan(agent);
+		if (agent.profileId === undefined || ran === undefined)
 			throw new Refusal(
 				`${agent.name} にはセッションを読むためのプロファイルもフォルダも残っていません`,
 			);
-		const place = requestedOnMachine(machineRanOn(agent), agent.folder);
+		const place = requestedOnMachine(ran.machine, ran.root);
 		const on = await this.#ports.profiles.forSessions(place, agent.profileId);
-		const history = await claudeHistory(on, agent.folder, session);
+		const history = await claudeHistory(on, ran.root, session);
 		const adapter = new ClaudeAdapter(`ended-${agentId}`);
 		const events = [resumeMark(session), ...history].flatMap(
 			(line) => adapter.received(line).events,
@@ -247,9 +215,8 @@ export class EndedTaskAgents {
 	}
 
 	/**
-	 * An Agent closes, on the session it holds: the work it did, with the
-	 * session to bring it back on. Its task's entry, brought up to date with
-	 * what it ran before it goes.
+	 * An Agent closes: its task's entry is brought up to date with what it ran
+	 * before it goes.
 	 */
 	closed(agentId: AgentId): void {
 		if (this.#ports.feed.workAgents().some((one) => one.id === agentId))

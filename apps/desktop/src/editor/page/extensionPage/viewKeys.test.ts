@@ -1,9 +1,5 @@
 // @vitest-environment jsdom
-/**
- * A view's keys over a real Monaco under jsdom (`viewKeys.ts`): an
- * action handed both numbers of an inline diff's line, a side by side's
- * side, the composer by `a`, a changing key's beep, the Editor's keys.
- */
+/** A view's keys (`viewKeys.ts`) over a real Monaco under jsdom. */
 
 import { anEditorBinding } from "../../../model/keybindings.testKit";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -11,15 +7,14 @@ import type {
   ActionItem,
   DiffViewNode,
 } from "../../../../../../packages/extension-api/devhub";
-import { monacoUnderJsdom } from "../../monaco/jsdom.testKit";
+import { editorUnderJsdom, monacoUnderJsdom } from "../../monaco/jsdom.testKit";
 import { monaco } from "../../monaco/load";
-import { editorOptions } from "../../monaco/options";
 import { mergeDiff } from "../../../model/lineDiff";
 import type { ExtensionPage, PageView } from "./surface";
 import { HAS_KEYS } from "../../monaco/view";
 import { ViewKeys } from "./viewKeys";
-import { forgetPersonBindings, setPersonBindings } from "../personKeymap";
-import { placeTables } from "../placeTables.testKit";
+import { forgetPersonBindings } from "../personKeymap";
+import { personHas } from "../placeTables.testKit";
 import { fakeOf } from "../../../model/fake.testKit";
 
 beforeAll(monacoUnderJsdom);
@@ -34,17 +29,9 @@ function editorOf(
   text: string,
   options: monaco.editor.IEditorOptions = {},
 ): monaco.editor.ICodeEditor {
-  const host = document.createElement("div");
-  document.body.append(host);
-  const model = monaco.editor.createModel(text);
-  const editor = monaco.editor.create(host, {
-    ...editorOptions(model),
-    ...options,
-    model,
-    dimension: { width: 400, height: 200 },
-  });
-  made.push(editor, model);
-  return editor;
+  const one = editorUnderJsdom(text, options);
+  made.push(one);
+  return one.editor;
 }
 
 /** A page that records what a view hands it. */
@@ -69,6 +56,22 @@ function fakePage() {
   });
   return { page, acted, helps, views, said };
 }
+
+type ViewKeysOf = ConstructorParameters<typeof ViewKeys>[0];
+
+/** The keys over `sides`, nothing of them selected. */
+const keysOver = (
+  page: ExtensionPage,
+  sides: ViewKeysOf["sides"],
+  more: Pick<ViewKeysOf, "compose"> = {},
+) =>
+  new ViewKeys({
+    page,
+    region: "r",
+    sides,
+    selectedText: () => "",
+    ...more,
+  });
 
 const node = (layout: "inline" | "sideBySide"): DiffViewNode => ({
   type: "diffView",
@@ -97,12 +100,7 @@ describe("a view's keys", () => {
     const lines = mergeDiff("a\nb\nc\n", "a\nB\nc\n");
     const editor = editorOf(lines.map((l) => l.text).join("\n"));
     const { page, acted } = fakePage();
-    const keys = new ViewKeys({
-      page,
-      region: "r",
-      sides: [{ editor, merged: () => lines }],
-      selectedText: () => "",
-    });
+    const keys = keysOver(page, [{ editor, merged: () => lines }]);
     keys.update(node("inline"));
     // Line 2 is the removed `b` (old 2), line 3 the added `B` (new 2).
     expect(keys.key("j")).toBe("done");
@@ -131,15 +129,10 @@ describe("a view's keys", () => {
   it("says where its cursor is, on which side, and its search but while the line is open", () => {
     const { page } = fakePage();
     const moved = vi.spyOn(page, "viewMoved");
-    const keys = new ViewKeys({
-      page,
-      region: "r",
-      sides: [
-        { editor: editorOf("a\nb\nc"), side: "old" },
-        { editor: editorOf("a\nB\nc"), side: "new" },
-      ],
-      selectedText: () => "",
-    });
+    const keys = keysOver(page, [
+      { editor: editorOf("a\nb\nc"), side: "old" },
+      { editor: editorOf("a\nB\nc"), side: "new" },
+    ]);
     expect(keys.status()).toBeUndefined();
     keys.update(node("sideBySide"));
     moved.mockClear();
@@ -167,12 +160,7 @@ describe("a view's keys", () => {
 
   it("says its keys as they are bound now", () => {
     const { page, helps } = fakePage();
-    const keys = new ViewKeys({
-      page,
-      region: "r",
-      sides: [{ editor: editorOf("a\nb") }],
-      selectedText: () => "",
-    });
+    const keys = keysOver(page, [{ editor: editorOf("a\nb") }]);
     keys.update(node("inline"));
     const said = () => {
       keys.key("g");
@@ -182,18 +170,14 @@ describe("a view's keys", () => {
     };
     // `e` is an action's here.
     expect(said()).toEqual([..."hjklwb", "gg", "G", "%", "<C-d>", "<C-u>"]);
-    setPersonBindings({
-      bindings: [
-        anEditorBinding({
-          keys: ["<C-n>"],
-          place: "normal",
-          command: "motion:down",
-          source: ["keybindings", 0],
-        }),
-      ],
-      taken: [],
-      places: placeTables(),
-    });
+    personHas([
+      anEditorBinding({
+        keys: ["<C-n>"],
+        place: "normal",
+        command: "motion:down",
+        source: ["keybindings", 0],
+      }),
+    ]);
     expect(said()?.[1]).toBe("<C-n>");
     keys.dispose();
   });
@@ -201,12 +185,7 @@ describe("a view's keys", () => {
   it("moves over a view drawn with folding off, as viewParts draws it: no folds", () => {
     const editor = editorOf("a\nb\nc", { folding: false });
     const { page, said } = fakePage();
-    const keys = new ViewKeys({
-      page,
-      region: "r",
-      sides: [{ editor }],
-      selectedText: () => "",
-    });
+    const keys = keysOver(page, [{ editor }]);
     keys.update(node("inline"));
     expect(keys.key("j")).toBe("done");
     expect(keys.key("G")).toBe("done");
@@ -219,11 +198,7 @@ describe("a view's keys", () => {
     const editor = editorOf("a\nb");
     const { page, said } = fakePage();
     let composed = 0;
-    const keys = new ViewKeys({
-      page,
-      region: "r",
-      sides: [{ editor }],
-      selectedText: () => "",
+    const keys = keysOver(page, [{ editor }], {
       compose: () => {
         composed += 1;
       },
@@ -232,8 +207,7 @@ describe("a view's keys", () => {
     expect(keys.key("a")).toBe("done");
     expect(composed).toBe(1);
     expect(keys.key("x")).toBe("beep");
-    // Said as a notice, in plain words without Vim's code; there is no
-    // message line under the view.
+    // Plain words, without Vim's code.
     expect(said).toEqual([
       { summary: "読み取り専用のため変更できません", level: "error" },
     ]);
@@ -244,7 +218,6 @@ describe("a view's keys", () => {
     expect(keys.key(":")).toBe("beep");
     keys.key("/");
     expect(keys.line).toBe("/");
-    // The one command line runs in this view's engine (`lineContext`).
     let focused = 0;
     const line = keys.lineContext("/", () => {
       focused += 1;
@@ -264,15 +237,10 @@ describe("a view's keys", () => {
     const old = editorOf("a\nb\nc");
     const now = editorOf("a\nB\nc");
     const { page, acted } = fakePage();
-    const keys = new ViewKeys({
-      page,
-      region: "r",
-      sides: [
-        { editor: old, side: "old" },
-        { editor: now, side: "new" },
-      ],
-      selectedText: () => "",
-    });
+    const keys = keysOver(page, [
+      { editor: old, side: "old" },
+      { editor: now, side: "new" },
+    ]);
     keys.update(node("sideBySide"));
     keys.key("j");
     keys.key("c");
@@ -298,15 +266,10 @@ describe("a view's keys", () => {
     const old = editorOf("a\nb\nc");
     const now = editorOf("a\nB\nc");
     const { page } = fakePage();
-    const keys = new ViewKeys({
-      page,
-      region: "r",
-      sides: [
-        { editor: old, side: "old" },
-        { editor: now, side: "new" },
-      ],
-      selectedText: () => "",
-    });
+    const keys = keysOver(page, [
+      { editor: old, side: "old" },
+      { editor: now, side: "new" },
+    ]);
     const filled = () =>
       [old, now].map((one) =>
         one.getContainerDomNode().classList.contains(HAS_KEYS),
@@ -324,12 +287,7 @@ describe("a view's keys", () => {
   it("keeps its cursor in the text when the part gives a shorter one", () => {
     const editor = editorOf("a\nb\nc");
     const { page, acted } = fakePage();
-    const keys = new ViewKeys({
-      page,
-      region: "r",
-      sides: [{ editor }],
-      selectedText: () => "",
-    });
+    const keys = keysOver(page, [{ editor }]);
     const same = node("inline");
     keys.update(same);
     keys.key("G");

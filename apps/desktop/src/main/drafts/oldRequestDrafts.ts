@@ -1,22 +1,22 @@
 /**
  * What was written for a request, as `unsent.json` had it before each field of
  * the request was a draft of its own: one record for all its questions, or for
- * its reason, whose words were JSON. A field told of twice had two such texts, a
- * blank line between them (`draftOf`), which JSON never has in it.
+ * its reason, whose words were JSON. A field told of twice had two such texts,
+ * a blank line between them (`draftOf`), which JSON never has in it.
  */
 
 import { requestId } from "../../model/conversation.js";
-import { agentIdWritten } from "../../model/ids.js";
+import { type AgentId, readId } from "../../model/ids.js";
 import { asRecord } from "../../model/record.js";
 import { draftKey, draftOf } from "../../model/draft.js";
 
-/** The record under `key`, as the records it is now: itself, unless it is one of those. */
+/** Itself, unless it is one of those. */
 export function eachFieldsOwn(
 	key: string,
 	record: unknown,
 ): readonly (readonly [key: string, record: unknown])[] {
 	const of = parsed(key);
-	const agentId = agentIdWritten(of?.["agentId"]);
+	const agentId = readId<AgentId>(of?.["agentId"]);
 	if (
 		of?.["kind"] !== "request" ||
 		agentId === undefined ||

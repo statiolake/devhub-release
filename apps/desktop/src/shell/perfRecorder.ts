@@ -1,9 +1,6 @@
 /**
- * This page's half of the perf record (`model/perfRecord.ts`): each
- * interaction slower than a frame, from its input to the next paint (the
- * browser's Event Timing), and each long animation frame with where its
- * time went. Always on, in fixed rings filled by the browser's own entries;
- * main reads them (`window.__devhubPerf`) for `devhub --tell perf`.
+ * This page's half of the perf record (`model/perfRecord.ts`), which main reads
+ * (`window.__devhubPerf`) for `devhub --tell perf`.
  */
 
 import { keyOfRegion, regionOf } from "./window/focusAt.js";
@@ -26,7 +23,7 @@ declare global {
   }
 }
 
-/** What an input was on, in a few words: its region and its element. */
+/** Its region and its element. */
 function describe(target: Node | null): string {
   if (!(target instanceof Element)) return "?";
   const region = keyOfRegion(regionOf(target))

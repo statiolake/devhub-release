@@ -1,8 +1,3 @@
-/**
- * What a program the settings name comes to on this machine: its path, or
- * that it is not there. Under the field that names it, whichever that is.
- */
-
 import type { ConfiguredProgram } from "../model/configuredProgram";
 import { runtimeUnavailable } from "../model/runtimeMissing";
 import { Fold } from "../shell/components/Fold";
@@ -14,10 +9,6 @@ export function ResolvedValue({
   readonly value: ConfiguredProgram;
 }) {
   if (value.kind === "unavailable") {
-    // "Not found" alone left a person with nothing to act on: it named neither
-    // the program nor the search. The sentence is composed in one place for
-    // every surface that reports a missing runtime.
-    // The places searched are a whole PATH: folded under the sentence.
     const missing = runtimeUnavailable(value);
     return (
       <span

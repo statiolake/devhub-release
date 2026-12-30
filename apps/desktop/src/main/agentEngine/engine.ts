@@ -1,37 +1,25 @@
 /**
- * DevHub's conversation engine: every GUI Agent's conversation, run out of
- * main.
- *
- * With two GUI Agents streaming, a quarter to two fifths of main's time went
- * to their conversations: the journal's lines parsed, the protocol adapter,
- * the fold, the events sent on (docs/process-model.md). Here, in a utility
- * process (`entry.ts`), each is the same `AgentConversation` it was in main —
- * the adapter, the fold, the held messages, the usage-limit and cache keepers
- * — and main holds a proxy (`client.ts`) that is told the conversation's
- * facts when they change and asks for anything else.
- *
- * - **The host.** For an Agent on this machine the engine follows the
- *   journal and writes to the host itself (`HostLink` on a `LocalRuntime` of
- *   its own); it asks main only where the host is (`prepare-host`) and, at
- *   each start of its CLI, what that is (`cli`). So a conversation is read
- *   whether or not anything can be started: what starts a program is main's
- *   answer, which waits for the person's environment, and what runs here is
- *   the host's scripts, on the system's programs alone. For an Agent on
- *   another machine it follows the journal too, with a `HostLink` on main's runtime of that machine at one remove
- *   (`brokeredRuntime.ts`): main starts the stream, in the process host, and
- *   its bytes come here on a port without passing main. Every other host
- *   call of that Agent's is main's.
- * - **The pages** (`enginePages.ts`). The Agents page attaches over a `MessagePort` main handed
- *   it (`page`): it is sent the snapshot and then the events of what it
- *   attached, batched per turn of this loop, without main.
- * - **What it keeps.** Nothing that a restart could lose: the journals are
- *   on disk, and a new engine replays each conversation from them. The held
- *   messages are main's (`held`), handed over at `open`, and the engine waits
- *   for main to have each change of them on disk (`keep-held`).
+ * DevHub's conversation engine: every GUI Agent's conversation, run in a
+ * utility process (`entry.ts`): with two GUI Agents streaming, a quarter to two
+ * fifths of main's time went to their conversations.
+ * - **The host.** For an Agent on this machine the engine follows the journal
+ *   and writes to the host itself (`HostLink` on a `LocalRuntime` of its own),
+ *   and asks main only where the host is and, at each start of its CLI, what
+ *   that is. So a conversation is read whether or not anything can be started:
+ *   what starts a program is main's answer, which waits for the person's
+ *   environment, and what runs here is the host's scripts, on the system's
+ *   programs alone. For an Agent on another machine it follows the journal at
+ *   one remove (`brokeredRuntime.ts`), and every other host call is main's.
+ * - **What it keeps.** Nothing that a restart could lose: a new engine replays
+ *   each conversation from its journal, and the held messages are main's
+ *   (`keep-held`).
  */
 
 import { bufferOf } from "../../model/bytes.js";
-import type { CodexNow } from "../agent/conversation/agentAdapter.js";
+import {
+	type CodexNow,
+	adapterOf,
+} from "../agent/conversation/agentAdapter.js";
 import { SYSTEM_CLOCK, type Clock } from "../../model/clock.js";
 import { EnginePages, type EnginePort, notOpen } from "./enginePages.js";
 import { mainsHost } from "./mainsHost.js";
@@ -44,7 +32,6 @@ import {
 	type ConversationSettings,
 } from "../agent/conversation/conversation.js";
 import { hostOn, openedLater } from "../agent/conversation/conversationHost.js";
-import { adapterOf } from "../agent/conversation/agentAdapter.js";
 import {
 	HostLink,
 	type HostRuntime,
@@ -55,6 +42,8 @@ import { SLEEP_OFF } from "../agent/conversation/sleepPlan.js";
 import { StreamBroker } from "./brokeredRuntime.js";
 import {
 	errorFromWire,
+	settle,
+	type WaitingCall,
 	errorToWire,
 	type CallMethod,
 	type EngineQuestion,
@@ -65,14 +54,12 @@ import {
 } from "./protocol.js";
 
 export interface ConversationEngineOptions {
-	/** How a message reaches main. */
 	readonly post: (message: FromEngine) => void;
-	/** This machine, for the hosts of the Agents on it: their scripts, which run in `SYSTEM_ENVIRONMENT`. */
+	/** Runs the scripts of the hosts on this machine, in `SYSTEM_ENVIRONMENT`. */
 	readonly localRuntime: () => HostRuntime;
 	readonly clock?: Clock;
-	/** When a page's queued events are sent: after this turn of the loop; tests pass their own. */
 	readonly defer?: FactsToldPorts["defer"];
-	/** How long a page's attach waits for main to open the conversation it names. */
+	/** How long an attach waits for a conversation main has not opened yet. */
 	readonly attachWaitMs?: number;
 }
 
@@ -92,12 +79,8 @@ export class ConversationEngine {
 	readonly #options: ConversationEngineOptions;
 	readonly #opened = new Map<AgentId, Opened>();
 	readonly #pages: EnginePages;
-	readonly #asked = new Map<
-		number,
-		{ resolve: (value: unknown) => void; reject: (error: Error) => void }
-	>();
+	readonly #asked = new Map<number, WaitingCall>();
 	readonly #streams: StreamBroker;
-	/** Main is told each conversation's facts as they change. */
 	readonly #facts: FactsTold;
 	#settings: ConversationSettings = NO_SETTINGS;
 	#members: ReadonlySet<AgentId> = new Set();
@@ -152,8 +135,7 @@ export class ConversationEngine {
 				const asked = this.#asked.get(message.id);
 				if (asked === undefined) return;
 				this.#asked.delete(message.id);
-				if (message.ok) asked.resolve(message.value);
-				else asked.reject(errorFromWire(message.error));
+				settle(asked, message);
 				return;
 			}
 			case "stream-port": {
@@ -325,9 +307,8 @@ export class ConversationEngine {
 	}
 
 	/**
-	 * Ask main something about `agentId`'s conversation. An answer or a
-	 * question never overtakes the facts it was made from (`#facts.tell`):
-	 * what main does on it reads them.
+	 * An answer or a question never overtakes the facts it was made from
+	 * (`#facts.tell`): what main does on it reads them.
 	 */
 	#ask(agentId: AgentId, question: EngineQuestion): Promise<unknown> {
 		const id = this.#nextAsk++;
@@ -343,7 +324,7 @@ export class ConversationEngine {
 		revision: number,
 		event: ConversationEvent,
 	): void {
-		if (event.type === "usage")
+		if (event.kind === "usage")
 			this.#options.post({ type: "usage", agentId, usage: event.usage });
 		this.#pages.publish(agentId, revision, event);
 		this.#facts.look(agentId);

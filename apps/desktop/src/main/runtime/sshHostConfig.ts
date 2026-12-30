@@ -1,9 +1,4 @@
-/**
- * What the person's ssh configuration says of a host, asked of `ssh -G`
- * (`docs/remote-ssh.md`): the names and files its keys are known under, its
- * agent, and where its master's socket is. Asked once, and again only after
- * ssh refused the configuration.
- */
+/** What the person's ssh configuration says of a host, asked of `ssh -G`. */
 
 import { whyFailed } from "./machineScript.js";
 import type { MachineId } from "../../model/machineId.js";
@@ -15,12 +10,12 @@ import {
 import type { ExecResult } from "./runtime.js";
 import { configRejectedFailure } from "./sshFailures.js";
 import { sayUnsupportedOptions } from "./sshClient.js";
+import { succeeded } from "../../model/endedWords.js";
 
 /**
- * Where the host keys of DevHub's own ssh to a host are known: the names
- * known_hosts holds them under and the known_hosts files ssh reads
- * (`hostKeysOf`). DevHub's agent signs for that ssh only on a connection
- * bound to one of those keys (`main/secrets/ssh/sshSecrets.ts`).
+ * Where the host keys of DevHub's own ssh to a host are known. DevHub's agent
+ * signs for that ssh only on a connection bound to one of those keys
+ * (`docs/secrets.md`, "SSH").
  */
 export interface HostKeys {
 	readonly names: readonly string[];
@@ -28,19 +23,15 @@ export interface HostKeys {
 	readonly files: readonly string[];
 }
 
-/** One `ProxyJump` hop, as `ssh -G` prints it. */
 export interface JumpHop {
 	readonly host: string;
 	readonly port: string | undefined;
 }
 
 /**
- * What `ssh -G <host>` printed (`resolved`) says of the host's keys: its
- * `HostKeyAlias` if it has one, else its alias and `HostName` (each also
- * as `[name]:port` off port 22, which a hashed line needs); the files of
- * `UserKnownHostsFile` and `GlobalKnownHostsFile`; and its `ProxyJump`
- * hops, whose ssh binds DevHub's agent to each hop's own key, to be asked
- * `-G` in turn (`hopArgv`).
+ * What `resolved`, an answer of `ssh -G`, says of them, but for its `ProxyJump`
+ * hops, each to be asked `-G` in turn (`hopArgv`). `[name]:port` is written
+ * beside the bare name off port 22 because a hashed line needs it.
  */
 export function hostKeysOf(
 	resolved: string,
@@ -76,22 +67,18 @@ export function hostKeysOf(
 	return { names, files, hops };
 }
 
-/** `ssh -G` for a `ProxyJump` hop: its host, with its port when the hop names one. */
 export function hopArgv(hop: JumpHop): string[] {
 	return [...(hop.port === undefined ? [] : ["-p", hop.port]), "-G", hop.host];
 }
 
-/** What reading the configuration asks of the host's runtime. */
 interface SshHostConfigPorts {
-	/** The machine's id, for a line in the log. */
+	/** For a line in the log. */
 	readonly id: MachineId;
 	/**
-	 * DevHub's ssh with `args`, run to its end within a probe's time, under
-	 * the options a command runs with: on the host's master, or beside it for
-	 * a hop. Refused once the machine is let go of.
+	 * DevHub's ssh with `args`, run to its end within a probe's time. A hop is
+	 * asked beside the host's master.
 	 */
 	ask(on: "master" | "hop", args: readonly string[]): Promise<ExecResult>;
-	/** The last thing that went wrong there. */
 	failed(said: string): void;
 }
 
@@ -99,15 +86,15 @@ export class SshHostConfig {
 	readonly #host: string;
 	readonly #ports: SshHostConfigPorts;
 	#asked: Promise<void> | undefined;
-	/** The `HostName` ssh resolves the host to, once asked. */
+	/** Undefined until it was asked, as are the two below. */
 	hostName: string | undefined;
-	/** Where its host keys are known (`hostKeysOf`, hops included), once asked. */
+	/** Hops included. */
 	hostKeys: HostKeys | undefined;
-	/** Its `IdentityAgent`, once asked; undefined: none set. */
+	/** Undefined also where none is set. */
 	identityAgent: string | undefined;
-	/** The configuration, as `-G` refused it; asked again until it is not. */
+	/** As `-G` refused the configuration; asked again until it is not. */
 	refused: NamedFailure | undefined;
-	/** The master's socket as ssh itself names it. */
+	/** As ssh itself names it. */
 	controlSocket: string | undefined;
 
 	constructor(host: string, ports: SshHostConfigPorts) {
@@ -116,17 +103,12 @@ export class SshHostConfig {
 	}
 
 	/**
-	 * The configuration, read: `ssh -G` with DevHub's own options, which
-	 * expands `%C` exactly as the connection will. Asked once — again only
-	 * after it refused the person's config, so a fixed config is read, or
-	 * after no answer came.
+	 * With DevHub's own options, so `%C` is expanded exactly as the connection
+	 * will.
 	 *
-	 * DevHub's own ssh always names it (`readconf.c` expands `%C` before
-	 * `-G` prints), so an answer without it is an error in DevHub's build,
-	 * said at that level. What `-G` says on stderr is read too: the person's
-	 * config refused (`configRejectedFailure`, the runtime's failure), and an
-	 * option this build does not support (`Unsupported option`: a fault in
-	 * DevHub's build, said once per config line, `sayUnsupportedOptions`).
+	 * DevHub's own ssh always names the socket (`readconf.c` expands `%C` before
+	 * `-G` prints), so an answer without it is an error in DevHub's build, said at
+	 * that level.
 	 */
 	asked(): Promise<void> {
 		this.#asked ??= this.#ports.ask("master", ["-G", this.#host]).then(
@@ -144,18 +126,13 @@ export class SshHostConfig {
 				sayUnsupportedOptions(stderr);
 				const resolved = result.stdout.toString("utf8");
 				const socket = /^controlpath (.+)$/mu.exec(resolved)?.[1]?.trim();
-				// The name ssh's password prompt says (`<user>@<HostName>'s
-				// password:`), for DevHub's logins (`SshRuntimeSecrets.connection`).
+				// The name ssh's password prompt says: `<user>@<HostName>'s password:`.
 				this.hostName = /^hostname (.+)$/mu.exec(resolved)?.[1]?.trim();
-				// The agent ssh_config names for the host, which DevHub's socket
-				// for it passes through to (`SshRuntimeSecrets.connection`).
 				this.identityAgent = /^identityagent (.+)$/mu
 					.exec(resolved)?.[1]
 					?.trim();
-				// The host keys DevHub's agent signs for its ssh on (`hostKeysOf`),
-				// each ProxyJump hop's asked of `-G` too.
 				this.hostKeys = await this.#askHostKeys(resolved);
-				if (result.code === 0 && socket !== undefined && socket !== "none") {
+				if (succeeded(result) && socket !== undefined && socket !== "none") {
 					this.controlSocket = socket;
 					return;
 				}
@@ -180,10 +157,8 @@ export class SshHostConfig {
 	}
 
 	/**
-	 * Where the host keys of this host's connections are known: its own, from
-	 * `-G`'s answer (`resolved`), and each `ProxyJump` hop's, asked `-G` in
-	 * turn (one level: a hop's own hops are not followed). A hop `-G` cannot
-	 * answer is known by its name as `ProxyJump` writes it.
+	 * One level: a hop's own hops are not followed. A hop `-G` cannot answer is
+	 * known by its name as `ProxyJump` writes it.
 	 */
 	async #askHostKeys(resolved: string): Promise<HostKeys> {
 		const own = hostKeysOf(resolved, this.#host);
@@ -195,7 +170,7 @@ export class SshHostConfig {
 				);
 				try {
 					const result = await this.#ports.ask("hop", hopArgv(hop));
-					return result.code === 0
+					return succeeded(result)
 						? hostKeysOf(result.stdout.toString("utf8"), hop.host)
 						: written;
 				} catch {

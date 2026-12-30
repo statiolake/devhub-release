@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * The Agent's questions: the card that asks them, with each option's
- * preview beside the options, and the person's answer drawn afterwards as
- * their own message.
+ * The Agent's questions: the card that asks them, and the person's answer drawn
+ * afterwards as their own message.
  */
 
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
@@ -36,8 +35,6 @@ import {
 import { readSheet } from "../../../test/sheet";
 
 afterEach(cleanup);
-
-/** The modifiers of the send key (`field:submit`). */
 
 const MOCKUP = [
   "+--------+-----------+",
@@ -88,7 +85,6 @@ describe("a question whose options carry previews", () => {
     expect(box).toBe(preview());
     expect(preview()).toHaveAccessibleName("プレビュー: Sidebar");
     expect(preview()).toHaveClass("conversation-question-preview");
-    // Every line is there with its spaces, the indented one included.
     const text = preview().textContent!.replaceAll(" ", " ");
     for (const line of MOCKUP.split("\n")) expect(text).toContain(line);
   });
@@ -158,7 +154,6 @@ describe("a question whose options carry previews", () => {
     expect(
       row(/Neither/).querySelector(".conversation-question-mark svg"),
     ).toBeNull();
-    // Its description is one quiet line under the label.
     expect(
       row(/Sidebar/).querySelector(".conversation-question-description"),
     ).toHaveTextContent("a column");
@@ -362,7 +357,6 @@ describe("the person's answer", () => {
 });
 
 describe("a claude -p question with multi-line box-drawing previews, from asked to answered", () => {
-  // Relative to the package, where vitest runs.
   const LINES = claudeLines(
     readFileSync(
       "src/main/agent/conversation/fixtures/claude-question-previews.handwritten.ndjson",
@@ -433,7 +427,6 @@ describe("a claude -p question with multi-line box-drawing previews, from asked 
     ).toEqual(["タブ", "自動"]);
 
     const call = entry("tool:toolu_q1");
-    // No readable view repeats the answer under the call's row.
     expect(call.querySelector(".conversation-readable")).toBeNull();
     const record = call.querySelector<HTMLElement>(
       ".conversation-question-record",

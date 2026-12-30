@@ -1,34 +1,20 @@
 /**
- * A `frame` node (`docs/extensions.md`, "Web frames"): the
- * extension's web content in a sandboxed iframe (`allow-scripts`,
- * `allow-same-origin`: the origin is its token's own, never this page's;
- * `allow-forms`: a form's `submit` reaches the frame's own script, and the
- * frame's policy, `form-action 'none'`, sends it nowhere; no
- * permission, no referrer), loading
- * `devhub-frame://<token>/<entry>` once its token is registered with main
- * (`main/shell/framesProtocol.ts`), which asks this page's surface for each
- * file and serves it under the frame's own policy.
+ * A `frame` node (`docs/extensions.md`, "Web frames: the wire"): the
+ * extension's web content in a sandboxed iframe, loaded once its token is
+ * registered with main.
  *
  * The frame script DevHub puts first in its HTML talks to this view by
- * `postMessage`, and only a message from this iframe's own window is
- * heard: `message` (`devhub.post`, to the part's `onMessage`), `ready` (the
- * document loaded: the part's `frame.post`s waiting are sent, and the keys
- * go into it if they were placed on its page), `entered`
- * (it took the focus: its region is the page's current one, or, off screen,
- * the keys go back) and `exited`
- * (it lost it), of which the window is told either way, as it hears no move
- * of the focus between frames (`frameFocused`), `leave`
- * (`<Esc><Esc>`), `pointer` (where the pointer moved in it, which the
- * window does not hear: said as a move over the iframe) and `error` (what the frame's
- * scripts threw or rejected and did not handle, with its stack). This view
- * tells it the theme: what this page's root is told of the appearance
- * (`APPEARANCE_PROPERTIES`), before its document loads and at each change, so
- * the frame changes its colours with everything around it; and whether the
- * page is on screen (`shown`), which its document says as any page's does
- * (`document.hidden`, `visibilitychange`). A file that
- * could not be had is said as the page's notice, never left blank; so is
- * each unhandled error, in order (the first is most often the cause), one
- * that comes again counted, until the person dismisses them.
+ * `postMessage`, and only a message from this iframe's own window is heard:
+ * - `message`: `devhub.post`, to the part's `onMessage`.
+ * - `ready`: the document loaded. The part's `frame.post`s waiting are sent,
+ *   and the keys go into it if they were placed on its page.
+ * - `entered` and `exited`: it took the focus, or lost it, of which the window
+ *   is told either way, as it hears no move of the focus between frames
+ *   (`frameFocused`). One that took it off screen gives the keys back.
+ * - `leave`: `<Esc><Esc>`.
+ * - `pointer`: where the pointer moved in it.
+ * - `error`: what its scripts threw or rejected and did not handle, with its
+ *   stack.
  */
 
 import { cssZoom } from "../../../shell/cssZoom";
@@ -59,13 +45,11 @@ interface FrameScriptMessage {
   readonly y?: unknown;
 }
 
-/** An error the frame's scripts left unhandled, and how often it came. */
 interface Thrown {
   readonly text: string;
   readonly times: number;
 }
 
-/** What this page's root is told of the appearance now, as a frame has it. */
 function themeNow(): FrameTheme {
   const style = getComputedStyle(document.documentElement);
   return frameProperties(
@@ -86,13 +70,13 @@ export function FrameView({
   node,
   current,
 }: Omit<NodeViewProps<FrameNode>, "focused"> & {
-  /** Its region is the page's current one: the keys the page is given are its. */
+  /** The keys the page is given are this region's. */
   readonly current: boolean;
 }) {
   const [token, setToken] = useState<string | undefined>();
   const [refused, setRefused] = useState<string | undefined>();
   const [thrown, setThrown] = useState<readonly Thrown[]>([]);
-  /** Its document is loaded: it can take a key. */
+  /** Its document can take a key. */
   const [loaded, setLoaded] = useState(false);
   const iframe = useRef<HTMLIFrameElement | null>(null);
   const source = JSON.stringify(node.source);
@@ -125,8 +109,8 @@ export function FrameView({
     if (token === undefined) return;
     const waiting: Json[] = [];
     let ready = false;
-    // Only to the frame's own document: if it ever held another, that
-    // document hears nothing meant for the extension.
+    // Only to the frame's own document: if it ever held another, that document
+    // hears nothing meant for the extension.
     const origin = frameOrigin(token);
     const tell = (devhubFrame: Json): void => {
       iframe.current?.contentWindow?.postMessage({ devhubFrame }, origin);
@@ -179,9 +163,9 @@ export function FrameView({
         shown();
         for (const message of waiting.splice(0)) send(message);
         setLoaded(true);
-        // The keyboard was placed on the page before its frame could take
-        // a key. (Never on a status item's card, whose Escape is the
-        // card's: a frame that took the keys by itself would keep it.)
+        // The keyboard was placed on the page before its frame could take a
+        // key. (Never on a status item's card, whose Escape is the card's: a
+        // frame that took the keys by itself would keep it.)
         const own = iframe.current;
         if (
           own !== null &&
@@ -201,11 +185,9 @@ export function FrameView({
       } else if (data.kind === "leave") {
         page.leaveFrame(region);
       } else if (data.kind === "pointer") {
-        // The window hears no pointer over a frame: where it is in the
-        // frame is said as a move over the frame's element, so what reads
-        // the window's pointer (a pane's handle, `PaneApp.tsx`) reads it
-        // here too. The frame says it in its own pixels, the event is in the
-        // window's.
+        // Said as a move over the frame's element, so what reads the window's
+        // pointer (a pane's handle) reads it here too. The frame says it in its
+        // own pixels, the event is in the window's.
         const element = iframe.current;
         if (element !== null) {
           const box = element.getBoundingClientRect();
@@ -241,10 +223,6 @@ export function FrameView({
   }, [page, token, region, node.id]);
 
   const said = refused ?? failure;
-  // What went wrong with this frame is the page's notice (`usePageNotices`):
-  // a file that could not be had, never a blank frame; each unhandled
-  // error, in order (the first is most often the cause), one that comes
-  // again counted, until the person dismisses them.
   usePageNotices(`frame:${region}:${node.id}`, [
     ...(said === undefined
       ? []

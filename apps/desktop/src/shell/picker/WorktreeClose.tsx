@@ -1,25 +1,15 @@
 /**
- * Closing a worktree that has something in it to lose.
+ * The question before a worktree that holds something, or may, is closed
+ * (`closeWorkspaceOrWorktree`, `main/shell/closeQuestions.ts`, has when it is
+ * asked).
  *
- * A worktree is a folder git made so that work could happen somewhere, so
- * closing the workspace deletes it — otherwise a machine fills up with
- * checkouts nobody can account for. That is only safe when there is nothing in
- * the folder to lose, which is why a *clean* worktree never reaches this sheet:
- * `closeWorkspaceOrWorktree` removes it without asking. Which rows are
- * worktrees at all is `closingDeletesWorktree`, read by main to decide this and
- * by the sidebar so its button can say what it is about to do.
- *
- * **Two answers and a cancel, because there really are three things a
- * person means**: keep the folder and just take the Workspace off the
- * sidebar, delete it anyway, uncommitted work included, or do nothing.
- *
- * The title asks, naming the Workspace; the body says the one consequence
- * (what deleting loses, and where); the answers are verbs, and none of them
- * repeats the name. Deleting destroys, so Return is Cancel (`Dialog`).
+ * **Two answers and a cancel, because there really are three things a person
+ * means**: keep the folder and just take the Workspace off the sidebar, delete
+ * it anyway, uncommitted work included, or do nothing.
  */
 
 import { Dialog } from "../components/shell/Dialog";
-import { UNCOMMITTED } from "../../model/closeInspection";
+import { UNCOMMITTED } from "../../model/workAtRisk";
 import { closeHeading } from "../../model/closing";
 import { usePicker } from "./PickerContext";
 import type { ModalShows } from "../../ipc/modals";
@@ -56,9 +46,6 @@ export function WorktreeClose({
         destructive: { id: "delete", label: "削除して閉じる" },
       }}
       onChoose={(id) => {
-        // The sheet reports *which answer*, and nothing else: main's close
-        // rule carries out both. Cancel is this sheet dismissing itself, so it
-        // is `onCancel`, and the one answer nothing is sent for.
         if (id === "close" || id === "delete") {
           void answerWorktreeClose(workspaceId, id);
         }

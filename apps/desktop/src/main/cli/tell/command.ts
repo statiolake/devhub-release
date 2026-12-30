@@ -1,24 +1,21 @@
 /**
  * `devhub --tell`: what can be asked of the running DevHub by name.
  *
- * One vocabulary, read in one place. The `devhub` command (`cli/`, Go) sends
- * the words after `--tell` as they were typed, and the app turns them into a
- * `TellCommand` here (`parseTellArguments`, through `request.ts`), beside the
- * service that runs it: one parser, so there is no second statement of what a
- * verb takes to drift from the first. The words arrive over a socket anything
- * running as the user can knock on, and they are read as strictly as if a
- * person (or an Agent) had typed them, because one did.
+ * The `devhub` command (`cli/`, Go) sends the words as they were typed, and
+ * they are read here alone, beside the service that runs them. They arrive over
+ * a socket anything running as the user can knock on, and are read as strictly
+ * as if a person had typed them.
  *
- * Every operation here is one the person can already do in DevHub's own
- * window — open a folder, start an Agent, hand an Issue to an Agent, write to
- * an Agent, answer the question it asked, stop or restart an Agent, resume
- * an earlier session — and it goes through the same path the window's does
- * (see `tell/ports.ts`). The one thing deliberately left out is a
- * permission prompt: whether a tool call may run is the person's decision, in
- * DevHub, and no command line can make it for them.
+ * Whether a tool call may run is the person's to decide, in DevHub: no command
+ * decides it for them.
  */
 
-import type { AgentStart } from "../../../model/paneCommands.js";
+import { SEEN_IN_IT } from "../../../model/browserVerbCards.js";
+import { GROUPS_AGENTS } from "../../../model/group.js";
+import {
+	type AgentStart,
+	PANE_DECLARATIONS,
+} from "../../../model/paneCommands.js";
 import type { LabelledLinks } from "../../../model/escalationChecks.js";
 import type { NewPlannedTask } from "../../orchestrator/taskStore.js";
 import type { TaskEdit } from "../../../model/tasks.js";
@@ -28,13 +25,19 @@ import type { OrchestratorMode } from "../../../model/orchestratorModes.js";
 import type { DevhubLinkKind } from "../../../model/devhubLink.js";
 import type { ScreenJudgement } from "../../../model/screening.js";
 import type {
-	TaskId,
-	EscalationId,
-	TroubleId,
-	GateId,
-} from "../../../model/orchestrationIds.js";
+	TaskNumber,
+	EscalationNumber,
+	TroubleNumber,
+	GateNumber,
+} from "../../../model/orchestrationNumbers.js";
+import type { TypedNode } from "../../../model/tellArguments.js";
+import type { BesideTask, PriorityPlace } from "../../../model/priority.js";
 import type { LoopRequest } from "../../../model/agentLoop.js";
-import type { AgentGrantSetting } from "../../../model/grants.js";
+import {
+	type AgentGrantSetting,
+	grantLabel,
+	PER_AGENT,
+} from "../../../model/grants.js";
 import type { GoalRequest } from "../../../model/goal.js";
 import type { GateTerm } from "../../../model/gateTerms.js";
 import type {
@@ -49,8 +52,10 @@ import {
 	PROXY_RELEASE,
 	MEMBER_WORDS,
 	BOARD_IS_THE_MASTERS,
+	TROUBLE_RELEASE,
+	NOT_YOURS_ONLY,
 } from "../../../model/ruleCards.js";
-import type { ExpectationFields, NodeRef } from "../../../model/plan.js";
+import type { ExpectationFields } from "../../../model/plan.js";
 import type {
 	TokenGrouping,
 	TokenView,
@@ -73,28 +78,27 @@ import {
 	type CardedVerb,
 	type DeclaredCard,
 	type AgentWaitUntil,
+	NOT_TAKEN_TO,
+	CALLERS_MACHINE,
 } from "../../../model/verbCards.js";
 import { asksForHelp, isHelpWord } from "../../../model/argumentWords.js";
 import { signatureText } from "../../../model/commandLine.js";
-import { PANE_DECLARATIONS } from "../../../model/paneCommands.js";
 import type { ExecAsk } from "../../secrets/exec.js";
 import type { AgentMetaPair } from "../../../model/agentMeta.js";
 import type { Login } from "../../../model/login.js";
-import { grantLabel, PER_AGENT } from "../../../model/grants.js";
-import { OUTSIDE_LABEL } from "./caller.js";
+import { OUTSIDE_LABEL, NOT_STARTED_BY_DEVHUB } from "./caller.js";
 
-/** The answer to one question of a request: `--q <question> --option <n>... --text <t>`. */
+const LEADER_ANSWERS_BY = `リーダーの代理判断の番は escalation screen ID ${PROXY_ANSWER} で`;
+
 export interface AnswerPart {
-	/** Its 1-based index in 'agent requests', its id, or its header. */
 	readonly question: string;
 	readonly options: readonly number[];
 	readonly text?: string;
 }
 
 /**
- * One `--attach PATH[=CAPTION]`: a picture on the machine the command runs
- * on, made absolute where it was typed and read there (`path`, until the
- * command sends it: `file`).
+ * One `--attach PATH[=CAPTION]`: a picture on the machine the command runs on,
+ * a `path` until the command sends what is in it (`file`).
  */
 export type TellAttachment =
 	| AttachedPath
@@ -103,77 +107,52 @@ export type TellAttachment =
 			readonly base64: string;
 	  });
 
-/** One of an Agent's or a session's key/value pairs set, or unset. */
+/** Where `task new` places it: `PriorityPlace`, beside a task as typed. */
+export type TypedPlace =
+	| Extract<PriorityPlace, { readonly kind: "value" }>
+	| { readonly kind: BesideTask["kind"]; readonly number: TaskNumber };
+
 export type MetaChange =
 	| ({ readonly op: "set" } & AgentMetaPair)
 	| { readonly op: "unset"; readonly key: string };
 
-/**
- * The flags an agent starts with, new or on an earlier session. `model`: over
- * the profile's own (`model/agentModel.ts`); absent, on an earlier session: the
- * one it ran on (`session-meta.json`).
- */
 export interface StartFlags
 	extends Pick<AgentStart, "profile" | "name" | "model"> {
-	/** Its first message (`-`: stdin). */
 	readonly prompt?: string;
 }
 
-/** Those of an agent that is new: what it is bound to and works in from the start. */
 interface StartedFlags extends StartFlags {
 	readonly meta?: readonly AgentMetaPair[];
-	/** `--managed` / `--unmanaged`: required where an agent starts (not with --editor-only). */
 	readonly managed?: boolean;
-	/**
-	 * `--task T`: bound to that task. Absent, `issue assign` takes the open
-	 * task linking the item, or a new one linked to it.
-	 */
-	readonly task?: TaskId;
-	/**
-	 * The branch of the worktree it works in. `issue assign` requires it
-	 * unless `place` is `root`; `agent new` takes it only from the
-	 * orchestrator's side, in a clone's main checkout, and requires it there.
-	 */
+	readonly task?: TaskNumber;
 	readonly branch?: string;
-	/** `--worktree-name`: that worktree's folder beside the clone, taken exactly. Required from the orchestrator's side. */
 	readonly worktreeName?: string;
 }
 
-/** What a wait is for, and how long at most. */
 interface WaitFlags {
 	readonly until: AgentWaitUntil;
 	readonly timeoutSeconds: number;
 }
 
-/** A secret by its reference, and its value where one is piped in (filled by `request.ts`). */
+/** `value`: what is piped in, filled by `request.ts`. */
 interface PipedSecret {
 	readonly ref: string;
 	readonly value?: string;
 }
 
-/** The flags of a report's body. */
 interface ReportFlags {
-	/** `--agent`: the task's agent the report is from, and the answer for. */
 	readonly agent?: string;
-	/** `--attach`: pictures, each placed in the body by its file name. */
 	readonly attachments?: readonly TellAttachment[];
-	/**
-	 * `--no-visual-appropriate`: words are enough for it, no figure needed
-	 * (`model/escalationVisuals.ts`); recorded.
-	 */
 	readonly noVisualAppropriate?: true;
 }
 
-/** The lines the pane declarations read (`model/paneCommands.ts`). */
 export const PANE_VERBS = ["pane", "pane-read", "term", "term-read"] as const;
 export type PaneVerb = (typeof PANE_VERBS)[number];
 
-/** The lines that place a task in the plan. */
 export type TaskOrderVerb = "task-after" | "task-before";
 
-/** A gate's flags. */
 interface GateFlags extends ExpectationFields {
-	/** `--by`, as given (`agent=` is resolved by the service). */
+	/** As given: the service resolves `agent=`. */
 	readonly by?: string;
 	readonly note?: string;
 }
@@ -186,57 +165,42 @@ interface GateFlags extends ExpectationFields {
 type MadeCommand =
 	| {
 			readonly verb: "help";
-			/** The words `--help` was typed with: the command it is asked of. */
+			/** The words of the command it is asked of. */
 			readonly of?: readonly string[];
 	  }
-	/**
-	 * The /devhub skill's text, for an agent DevHub did not start; with
-	 * `orchestrator`, the /devhub-orchestrator skill's instead.
-	 */
 	| {
 			readonly verb: "skill";
 			readonly orchestrator?: true;
 			readonly config?: true;
-			/** `--member`, `--terminal`, `--browser`: that on-demand skill beside /devhub. */
 			readonly name?: Exclude<DevhubSkillName, "devhub">;
 	  }
 	| {
 			readonly verb: "workspace-open";
-			/** An absolute path, expanded on the CLI's side against its cwd. */
+			/** Absolute once `request.ts` has expanded it. */
 			readonly path: string;
 			/**
-			 * The word as it was typed, when expanding it changed it: an open
-			 * Workspace's id names that Workspace's folder on its own machine
-			 * (an SSH Workspace's on its host), not a folder of that name here.
+			 * As it was typed, where expanding changed it: it may be the id of an open
+			 * Workspace, whose folder is on its own machine.
 			 */
 			readonly typed?: string;
-			/** A branch to open a worktree of, made if it is not there yet. */
 			readonly worktree?: string;
-			/**
-			 * `--worktree-name`: the worktree's folder beside the clone, taken
-			 * exactly. Required from the orchestrator's side with `--worktree`.
-			 */
 			readonly worktreeName?: string;
 	  }
 	| {
-			/** The window's Rename…: a name, or `clear` back to DevHub's label. */
 			readonly verb: "agent-rename";
 			readonly agent: string;
 			/** Absent: `--clear`. */
 			readonly name?: string;
 	  }
 	| {
-			/** An agent's own key/value pairs, said. */
 			readonly verb: "agent-meta-show";
 			readonly agent: string;
 	  }
 	| ({
-			/** One of them set, or unset. */
 			readonly verb: "agent-meta";
 			readonly agent: string;
 	  } & MetaChange)
 	| {
-			/** `secrets approve`: what waits for the person's word. */
 			readonly verb: "secrets-approve-waiting";
 	  }
 	| {
@@ -245,12 +209,11 @@ type MadeCommand =
 			readonly user?: string;
 	  }
 	| {
-			/** `agent-access A`: its grants, said. */
 			readonly verb: "agent-access-show";
 			readonly agent: string;
 	  }
 	| {
-			/** `agent-access A <grant>=off…`: some taken away, none given. */
+			/** Some taken away, none given. */
 			readonly verb: "agent-access-take";
 			readonly agent: string;
 			readonly set: readonly AgentGrantSetting[];
@@ -260,40 +223,23 @@ type MadeCommand =
 			readonly text: string;
 			/** Absent: what it is asked, in short. */
 			readonly name?: string;
-			/** Absent: the asking Agent's own, and with it its model. */
 			readonly profile?: string;
 			readonly model?: string;
-			/** The session of an earlier child, gone on with. */
 			readonly resume?: string;
 			readonly background?: boolean;
 	  }
 	| ({
 			readonly verb: "agent-new";
-			/** Absent: the workspace of the pane that asked (`DEVHUB_ORIGIN`). */
 			readonly workspace?: string;
 	  } & StartedFlags)
 	| ({
 			readonly verb: "issue-assign";
 			readonly url: string;
-			/**
-			 * `--repo`: the code repository's GitHub URL. Absent: `--task`'s
-			 * repository, else the Issue's own (`tell/verbs/issue.ts`).
-			 */
 			readonly repo?: string;
-			/**
-			 * `--workspace`: the open Workspace whose clone of the repository to
-			 * work in, when there are several.
-			 */
 			readonly workspace?: string;
-			/** `--root`: the clone itself; otherwise a worktree of `branch`. */
 			readonly place: "worktree" | "root";
-			/** One of the configured Issue actions, by id, or `none`. Required unless --editor-only. */
 			readonly action?: string;
 			readonly editorOnly: boolean;
-			/**
-			 * `--offline`: a failed fetch of `origin` is gone past, from the copy
-			 * on disk. Absent: a failed fetch stops the assignment.
-			 */
 			readonly offline?: boolean;
 	  } & StartedFlags)
 	| {
@@ -301,33 +247,21 @@ type MadeCommand =
 			readonly agent: string;
 			readonly last?: number;
 			readonly since?: string;
-			/** Every entry whole, nothing clipped (a tool's output too). */
 			readonly full?: boolean;
-			/** One entry, by its id, whole; reads nothing else and moves no cursor. */
 			readonly entry?: string;
 	  }
-	/**
-	 * Set, pause, resume or clear a GUI Agent's goal (`model/goal.ts`): `set`
-	 * with the objective as `text` (which may be `-`) and an optional token
-	 * budget.
-	 */
 	| {
 			readonly verb: "agent-goal";
 			readonly agent: string;
-			readonly action: GoalRequest["action"];
+			readonly action: GoalRequest["kind"];
 			readonly text?: string;
 			readonly budget?: number;
 	  }
-	/**
-	 * Set, pause, resume, stop or put off a GUI Agent's loop
-	 * (`model/agentLoop.ts`); no `agent`: the asking Agent's own. `set` with
-	 * the instruction as `text` (which may be `-`), `every` in ms (absent:
-	 * the Agent chooses); `next` with `every`.
-	 */
+	/** `every` is in ms. */
 	| {
 			readonly verb: "agent-loop";
 			readonly agent?: string;
-			readonly action: LoopRequest["action"];
+			readonly action: LoopRequest["kind"];
 			readonly text?: string;
 			readonly every?: number;
 			readonly times?: number;
@@ -337,128 +271,61 @@ type MadeCommand =
 			readonly agent: string;
 			readonly request: string;
 			/**
-			 * One-based option numbers without `--q`: numbered across the
-			 * request's questions in order (1…n for the usual single one).
+			 * One-based, without `--q`: numbered across the request's questions in
+			 * order.
 			 */
 			readonly options: readonly number[];
-			/** Free text without `--q`, for a request with one question. */
+			/** Without `--q`, for a request with one question. */
 			readonly text?: string;
-			/**
-			 * `--q <question> [--option <n>]... [--text <t>]`, once per question:
-			 * the question by its index in 'agent requests' (1-based), its id or
-			 * its header; its options numbered within it. Every question of the
-			 * request is answered, in one call.
-			 */
 			readonly questions?: readonly AnswerPart[];
 	  }
 	| ({ readonly verb: "agent-wait"; readonly agent: string } & WaitFlags)
 	| ({
-			/**
-			 * `agent wait --any|--all [<a>...]`: several Agents at once. `any`
-			 * answers the first with something the caller has not read
-			 * (`TellMemory`); `all` answers once every one is in the state.
-			 */
 			readonly verb: "agent-wait-many";
 			readonly mode: "any" | "all";
-			/** Empty: every Agent but the caller (of `workspace`, when given). */
 			readonly agents: readonly string[];
 			readonly workspace?: string;
 	  } & WaitFlags)
 	| ({
-			/**
-			 * A session's own key/value pairs, kept once its agent is stopped or
-			 * closed: list, set one, or unset one, as `agent meta` does.
-			 */
 			readonly verb: "session-meta";
 			readonly session: string;
 			readonly workspace?: string;
 			readonly profile?: string;
 	  } & (MetaChange | { readonly op: "list" }))
 	| ({
-			/**
-			 * One of them, gone on with in a new GUI Agent — or the latest agent
-			 * of a task (`%12`), or a task's agent by its id or name
-			 * (`model/taskAgents.ts`), on its latest session.
-			 */
 			readonly verb: "agent-resume";
 			readonly session: string;
-			/**
-			 * Where it is looked up (and resumed): a Workspace, or a folder
-			 * that is not open, by its path.
-			 */
 			readonly workspace?: string;
 	  } & StartFlags)
 	/**
-	 * `pane` and `term` (`model/paneCommands.ts`, `docs/decisions/layout.md`):
-	 * the words after the noun, read by the same declarations the `:` line
-	 * and key bindings read; `-read` for the lines that only read (`pane
-	 * list`, `pane asks`, `term capture`, `term wait`).
+	 * `pane` and `term` (`model/paneCommands.ts`): the words after the noun;
+	 * `-read` for the lines that only read.
 	 */
 	| ({
 			readonly verb: PaneVerb;
 			readonly words: readonly string[];
-			/** What a `-` in the words read from stdin (`term type|paste <p> -`). */
 			readonly stdin?: string;
-			/**
-			 * The asking `devhub`'s controlling terminal: the pane whose PTY's
-			 * terminal it is, is `self`.
-			 */
 			readonly tty?: string;
 	  } & RanIn)
-	/**
-	 * Each CLI's plan limits, as the Sidebar has them: never a read of its
-	 * own. `--json` after the verb, as well as before it.
-	 */
 	| { readonly verb: "usage"; readonly json?: true }
-	/**
-	 * DevHub's secret store (`main/secrets/secretStore.ts`), by reference
-	 * (`devhub://<namespace>/<name>`, `ref`): `set` reads the value from what
-	 * is piped in (`value`, filled by `request.ts`), never from the command
-	 * line; `list` names what is stored (of one namespace, or all); `refs`
-	 * names every reference the settings make, with where; `migrate` moves
-	 * the store and the settings of before references to them. None prints
-	 * a value.
-	 */
 	| ({ readonly verb: "secrets-set" } & PipedSecret)
-	/**
-	 * DevHub's login entries (`main/secrets/logins.ts`): the record (origins,
-	 * user id, hints) and, for `add` and `edit --password`, the password,
-	 * read from what is piped in (`value`, filled by `request.ts`) into the
-	 * store at `ref`. None prints a password.
-	 */
 	| ({ readonly verb: "secrets-logins-add" } & Login & PipedSecret)
 	| ({
 			readonly verb: "secrets-logins-edit";
-			/** The password is replaced by what is piped in. */
 			readonly password: boolean;
 	  } & Partial<Login> &
 			PipedSecret)
-	/**
-	 * A program run with secrets of `[secrets] for_agents`
-	 * (`main/secrets/exec.ts`): each `--env VAR=<reference>` as a variable,
-	 * `--stdin <reference>` on its stdin, never in its argv. Approved by the
-	 * person each time; an Agent needs `secrets_for_programs` to ask.
-	 */
 	| ({ readonly verb: "secrets-exec" } & Pick<
 			ExecAsk,
 			"env" | "stdin" | "argv"
 	  > &
 			RanIn)
-	/**
-	 * ssh's askpass (`SSH_ASKPASS`, `main/secrets/ssh/sshSecrets.ts`): the
-	 * prompt ssh asked, answered with the password or passphrase on stdout
-	 * (ssh's pipe) or refused.
-	 */
 	| {
 			readonly verb: "secrets-askpass";
 			readonly prompt: string;
 	  }
-	/** Main's CPU profile for `seconds` (`diagnostics/cpuProfile.ts`), its path said. */
 	| { readonly verb: "debug-cpu-profile"; readonly seconds: number }
-	/**
-	 * Who used how many tokens (`tokens.ts`): `usage` with `--by`, `--since`,
-	 * `--until`, `--cache` or `--tokens`.
-	 */
+	/** `usage` with `--by`, `--since`, `--until`, `--cache` or `--tokens`. */
 	| {
 			readonly verb: "usage-tokens";
 			readonly by: TokenGrouping;
@@ -467,11 +334,7 @@ type MadeCommand =
 			readonly cache: TokenView;
 			readonly json?: true;
 	  }
-	/**
-	 * The canonical `devhub:` link to a place (`model/devhubLink.ts`), checked
-	 * against what is open. `target` is the agent, workspace, task id, escalation id or
-	 * session; for `file`, the absolute path (made so on the CLI's side).
-	 */
+	/** The `target` of a `file` is its path, absolute as `workspace open`'s is. */
 	| {
 			readonly verb: "link";
 			readonly kind: DevhubLinkKind;
@@ -481,221 +344,161 @@ type MadeCommand =
 	  }
 	// --- the Orchestrator row (`docs/orchestrator.md`) ----------------------
 	| ({
-			/** `escalation edit ID --agent A`: another of the task's agents to contact. */
 			readonly verb: "escalation-edit";
-			readonly id: EscalationId;
-			/** `--title`, `--body`: the raiser's draft amended (`WordsChanges`). */
+			readonly id: EscalationNumber;
 			readonly title?: string;
 			readonly body?: string;
 	  } & ReportFlags)
 	| {
-			/**
-			 * `trouble new --title T --body - (--task T | --no-task) [--blocking]`
-			 * (`docs/orchestrator.md`, "困りごと"): DevHub is wrong — no
-			 * draft, no screening. Separate unless `--blocking`. Every
-			 * argument given: nothing is filled from the caller's context.
-			 */
 			readonly verb: "trouble-new";
 			readonly title: string;
 			readonly body: string;
 			readonly blocking: boolean;
-			/** The task it came from (`--task T`); absent: `--no-task`, about no task. */
-			readonly task?: TaskId;
+			/** Absent: `--no-task`. */
+			readonly task?: TaskNumber;
 	  }
 	| ({
-			/**
-			 * `trouble screen N answer --text W --reason R` / `trouble screen N
-			 * release --reason R`: the leader's check of an agent's report —
-			 * settled without the master (closed, the task told the words), or
-			 * raised to the master.
-			 */
 			readonly verb: "trouble-screen";
-			readonly id: TroubleId;
+			readonly id: TroubleNumber;
 	  } & ScreenJudgement)
 	| {
-			/** `memory edit N --text T`: line N of the leader's memory rewritten. */
 			readonly verb: "memory-edit";
 			readonly line: number;
 			readonly text: string;
 	  }
 	| ({
-			/**
-			 * An escalation (`docs/orchestrator.md`, "Raising one: a draft"): a
-			 * title, a body, buttons, attachments and links — the leader
-			 * screens a member's. What it carries names its kind
-			 * (`askedKind`): `--step` an approval, `--event` a mute, neither a
-			 * plain question.
-			 */
 			readonly verb: "escalation-new";
-			/** What it is, by what it carries (`askedKind`). */
 			readonly kind: AskedKind;
-			/** `--step S`: the workflow step an approval approves. */
 			readonly step?: string;
-			/** `--option TEXT`…: a plain question's buttons. */
 			readonly options?: readonly string[];
-			/** `--returned N --reply TEXT`: the escalation the screener sent back that this one follows, and what its raiser says to that. */
-			readonly returned?: { readonly id: EscalationId; readonly reply: string };
-			/** `--event E [--pr URL]`: what a suppress_event mutes. */
+			readonly returned?: {
+				readonly id: EscalationNumber;
+				readonly reply: string;
+			};
 			readonly suppress?: { readonly event: string; readonly pr?: string };
-			readonly task: TaskId;
+			readonly task: TaskNumber;
 			readonly title: string;
 			readonly body: string;
 	  } & ReportFlags &
 			LabelledLinks)
 	| {
-			/**
-			 * A named wrong turn (`model/decoys.ts`): answered with guidance,
-			 * nothing carried out.
-			 */
 			readonly verb: "decoy";
 			readonly name: DecoyName;
 			readonly values?: Readonly<Record<string, string>>;
 	  }
 	| ({
-			/**
-			 * The leader's proxy turn's verdict on a member's escalation
-			 * (`docs/orchestrator.md`, "Screening: the screener, then the leader"):
-			 * answered by the leader for the master (`--text`: its words for the
-			 * member), or released as written.
-			 */
 			readonly verb: "escalation-screen";
-			readonly id: EscalationId;
+			readonly id: EscalationNumber;
 	  } & ScreenJudgement)
 	| {
-			/** A withdrawn escalation raised again as it was (`escalation reraise`). */
 			readonly verb: "escalation-reraise";
-			readonly id: EscalationId;
-			/** `--reply`: what its raiser says to the screener's return of it. */
+			readonly id: EscalationNumber;
 			readonly reply?: string;
 	  }
 	| {
 			readonly verb: "escalation-list";
 			readonly state?: PendingState;
-			readonly task?: TaskId;
-			/** `--kind approval`: of that kind. */
+			readonly task?: TaskNumber;
 			readonly kind?: EscalationKind;
-			/** `--cause gate.check`: raised in that kind of delivery (every state). */
 			readonly cause?: string;
 	  }
 	// --- tasks (`model/tasks.ts`) -------------------------------------------
 	| ({ readonly verb: "task-new" } & Omit<
 			NewPlannedTask,
-			"request" | "tracking"
-	  >)
-	| ({ readonly verb: "task-edit"; readonly id: TaskId } & TaskEdit)
+			"request" | "tracking" | "after" | "before" | "priority"
+	  > & {
+				readonly after?: readonly TypedNode[];
+				readonly before?: readonly TypedNode[];
+				readonly priority?: TypedPlace;
+			})
+	| ({ readonly verb: "task-edit"; readonly id: TaskNumber } & TaskEdit)
 	| {
-			/** Its own deadline (`--clear`: taken away). */
+			/** `at` absent: `--clear`. */
 			readonly verb: "task-deadline";
-			readonly id: TaskId;
+			readonly id: TaskNumber;
 			readonly at?: number;
 	  }
 	| {
-			/** `task after T A,B`: T after them; `before`: they after T. */
 			readonly verb: TaskOrderVerb;
-			readonly id: TaskId;
-			readonly refs: readonly NodeRef[];
+			readonly id: TaskNumber;
+			readonly refs: readonly TypedNode[];
 			readonly remove?: true;
 	  }
 	| {
-			/**
-			 * `task deps set T=A,B T2= …`: each named task's whole set of tasks
-			 * it comes after, replaced as one change (its gates untouched).
-			 */
 			readonly verb: "task-deps-set";
 			readonly sets: readonly {
-				readonly id: TaskId;
-				readonly after: readonly TaskId[];
+				readonly id: TaskNumber;
+				readonly after: readonly TaskNumber[];
 			}[];
 	  }
 	| ({
 			readonly verb: "task-gate-new";
-			readonly before: readonly NodeRef[];
-			readonly after?: readonly NodeRef[];
+			readonly before: readonly TypedNode[];
+			readonly after?: readonly TypedNode[];
 			readonly until: readonly GateTerm[];
 	  } & GateFlags)
 	| {
-			/** Every open task, in descending priority. */
 			readonly verb: "task-priority";
-			readonly order: readonly TaskId[];
+			readonly order: readonly TaskNumber[];
 	  }
 	| {
-			/** Checked, and not met yet: what was checked. */
 			readonly verb: "task-gate-wait";
-			readonly id: GateId;
+			readonly id: GateNumber;
 			readonly note: string;
 	  }
 	| ({
 			readonly verb: "task-gate-edit";
-			readonly id: GateId;
-			/** `--until`, given whole: the gate's new conditions (any of). */
+			readonly id: GateNumber;
 			readonly until?: readonly GateTerm[];
 	  } & GateFlags)
 	| {
-			/** `task link T <url>`: a pull request of T's work, on its record. */
 			readonly verb: "task-link";
-			readonly id: TaskId;
+			readonly id: TaskNumber;
 			readonly url: string;
 	  }
 	| {
 			readonly verb: "task-bind";
-			readonly id: TaskId;
+			readonly id: TaskNumber;
 			readonly agent: string;
 	  }
 	| ({
-			/**
-			 * The work is declared done (`docs/orchestrator.md`, "Completion"):
-			 * the task's `done` escalation, its report the body.
-			 */
 			readonly verb: "task-done";
-			readonly id: TaskId;
+			readonly id: TaskNumber;
 			readonly title?: string;
 			readonly body: string;
 	  } & ReportFlags &
 			LabelledLinks)
 	| {
 			readonly verb: "task-workflow-enter";
-			readonly id: TaskId;
+			readonly id: TaskNumber;
 			readonly state?: string;
 			readonly project?: string;
 	  }
 	| {
 			readonly verb: "orchestrator-start";
-			/** Required: the folder it runs in (the window reads orchestrator.root). */
 			readonly root?: string;
-			/** Sent in place of the init event's message. */
 			readonly prompt?: string;
 	  }
-	/** The mode (full, saving, off), said. */
 	| { readonly verb: "orchestrator-mode-show" }
-	/** One chosen. */
 	| {
 			readonly verb: "orchestrator-mode";
 			readonly mode: OrchestratorMode;
 	  }
-	/** Drop waiting deliveries (or a failed one held): `forks drop`. */
 	| {
 			readonly verb: "orchestrator-forks-drop";
-			/** One by its key; absent with `allWaiting`. */
 			readonly key?: string;
-			/** The person's own words too, for this one. */
 			readonly words?: true;
 			readonly allWaiting?: true;
 	  }
-	/** A `custom.NAME` event: at once, or kept until on; filtered: refused. */
 	| {
 			readonly verb: "orchestrator-emit";
 			readonly type: string;
 			readonly text: string;
 	  };
 
-/** The verbs of the Workspace's browser (`model/browserVerbCards.ts`). */
 export type BrowserVerb = Extract<DeclaredVerb, `browser-${string}`>;
 
-/**
- * Where the asking `devhub` ran: what a `browser` command's relative paths
- * are from, a new terminal's folder unless `--cwd` says, and the directory
- * of a program run with secrets.
- */
+/** Where the asking `devhub` ran. */
 type RanIn = { readonly cwd?: string };
 
 /** The verbs whose command is what their card says they take. */
@@ -704,10 +507,7 @@ type TakenVerb = Exclude<
 	MadeCommand["verb"] | BrowserVerb | "settings-check"
 >;
 
-/**
- * A verb and what it is asked with. What a card says its verb takes
- * (`model/verbCards.ts`) is not said here again.
- */
+/** A verb and what it is asked with. */
 export type TellCommand =
 	| MadeCommand
 	| {
@@ -733,12 +533,11 @@ export type TellCommand =
 	  } & ByName<DeclaredCard<"browser-run">["takes"]> &
 			RanIn);
 
-/** A verb of `devhub --tell`. */
 export type TellVerb = TellCommand["verb"];
 
-/** `browser` in `--help`: what its verbs' own entries stand between. */
+/** What the entries of `browser`'s verbs stand between. */
 const BROWSER_USAGE = `browser (ワークスペースのブラウザ。横のブラウザのペーンにあり、Playwright MCP のツールで操作する)
-  Web ページやローカルの開発サーバーを見る・撮るときは、このブラウザを使う。
+  ${SEEN_IN_IT}を見る・撮るときは、このブラウザを使う。
   Playwright や puppeteer を入れたり、ブラウザのスクリプトを書いたりしない。
     browser navigate http://localhost:5173/
     browser wait-for --load
@@ -750,10 +549,7 @@ ${helpOf("browser")}
   何もない)。そのときはマスターに一度許可を頼み、繰り返さず、
   自分のブラウザを代わりに使わない。マスターが操作を引き取っている間も断る。`;
 
-/**
- * `pane` and `term` in `--help`: from their declarations, the same the `:`
- * line's `:pane --help` shows, without the `--workspace` every line takes.
- */
+/** From their declarations, without the `--workspace` every line takes. */
 const PANE_USAGE = [
 	"pane / term (自分のワークスペースのターミナル: そのペーンとタブ、その中で動くもの。どの行も",
 	"             --workspace <w> を取る。ペーンは id (r…、pane list の)、focused、self、または",
@@ -778,7 +574,7 @@ export const TELL_USAGE = `devhub --tell — 動いている DevHub に、ウイ
 usage: devhub --tell [--json] [--as <name>] <subcommand> [arguments]
 
 ${helpEntry("  --json", "答えをテキストではなく JSON で出す (スクリプトとエージェント向け)")}
-${helpEntry("  --as <name>", `DevHub が起動していない呼び出し元 (Claude Desktop、スクリプト) の名前。agent wait --any で何を読んだかをこの名前で記録し、マスターに聞くときもこの名前で呼ぶ。付けなければそうした呼び出し元はすべて 1 つの "${OUTSIDE_LABEL}"。DevHub の中では断る (呼び出し元はそのエージェント)`)}
+${helpEntry("  --as <name>", `${NOT_STARTED_BY_DEVHUB} (Claude Desktop、スクリプト) の名前。agent wait --any で何を読んだかをこの名前で記録し、マスターに聞くときもこの名前で呼ぶ。付けなければそうした呼び出し元はすべて 1 つの "${OUTSIDE_LABEL}"。DevHub の中では断る (呼び出し元はそのエージェント)`)}
 ${helpEntry("  --help, -h", "この説明。コマンドに付ければそのコマンドの、名詞だけ (task、escalation、…) に付ければその名詞のコマンドの説明だけ (-- より前ならどこに置いてもよい)")}
 ${helpEntry("  --<flag> <文>|-", TEXT_RULE)}
 ${helpEntry("  --", "これより後の語はすべて位置引数として読む (- で始まる語など)。これより前で、どのコマンドも取らないオプションは位置引数として読まずに断る")}
@@ -795,7 +591,7 @@ ${helpOf("workspace")}
 agents
 ${helpOf("profile", "agent", "session")}
 
-group chat (docs/group-chat.md: ワークスペースの GUI エージェントとマスターの 1 つの会話。
+group chat (docs/group-chat.md: ${GROUPS_AGENTS}とマスターの 1 つの会話。
 エージェントはマスターがグループのタブで加える)
 ${helpOf("group")}
 
@@ -810,10 +606,10 @@ app
 ${helpOf("usage", "secrets", "agent-access", "extensions", "command", "run", "focus", "debug", "perf", "notify", "link")}
 
 <w> はワークスペースの id、フォルダ、名前、"scratch"、"orchestrator" (リーダーのフォルダ、
-Orchestrator 行のワークスペース)。フォルダは devhub が動くマシンのもの (SSH ホストなら
+Orchestrator 行のワークスペース)。フォルダは ${CALLERS_MACHINE}のもの (SSH ホストなら
 ホストのもの)。パス (/x、./x、../x、~/x) で書けばいつもフォルダで、それを開いている
 ワークスペース。agent new、session list、agent resume では、開いているものがなければ
-そのフォルダそのもの (agent new は選択もフォーカスもせずに開くか、クローンのメインの
+そのフォルダそのもの (agent new は${NOT_TAKEN_TO}開くか、クローンのメインの
 チェックアウトなら --branch の worktree を作り、クローンは開かない)。ほかのコマンドは
 開いているワークスペースに対して働き、先にフォルダを開くよう言う (workspace open <path>)。
 <a> はエージェントの id (か、一意に決まるその先頭) か名前。<session> は session list の
@@ -837,19 +633,16 @@ export type TellParse =
 			readonly kind: "tell";
 			readonly command: TellCommand;
 			readonly json: boolean;
-			/** `--as NAME`: an outside caller's label (`TellCaller.label`). */
 			readonly as?: string;
 	  }
 	| { readonly kind: "invalid"; readonly message: string };
 
-/** An `--as` label: a letter or digit, then up to so many of [A-Za-z0-9_.@-]. */
 const CALLER_LABEL_MORE = 63;
 const CALLER_LABEL = new RegExp(
 	`^[A-Za-z0-9][A-Za-z0-9_.@-]{0,${String(CALLER_LABEL_MORE)}}$`,
 	"u",
 );
 
-/** Why `label` cannot be an `--as` label; undefined when it can. */
 export function callerLabelProblem(label: string): string | undefined {
 	return CALLER_LABEL.test(label)
 		? undefined
@@ -858,7 +651,7 @@ export function callerLabelProblem(label: string): string | undefined {
 
 // --- the verbs, by their cards ------------------------------------------------
 
-/** The verbs that are gone, by the words they were typed as: where each went. */
+/** The verbs that are gone, by the words they were typed as. */
 const GONE: Readonly<Record<string, string>> = {
 	sure: "sure はなくなりました。ゲートはすぐ作られます (確認待ちはありません)。要らないゲートなら devhub --tell task gate remove <g> で外してください。",
 	"agent keep":
@@ -870,9 +663,9 @@ const GONE: Readonly<Record<string, string>> = {
 		"escalation",
 		["return", "release"],
 		(verb) =>
-			`${verb} はなくなりました。リーダーの代理判断の番は escalation screen ID ${PROXY_ANSWER} で代理回答し、回答してはいけない部類だけ escalation screen ID ${PROXY_RELEASE} で上げてください。`,
+			`${verb} はなくなりました。${LEADER_ANSWERS_BY}代理回答し、${NOT_YOURS_ONLY} escalation screen ID ${PROXY_RELEASE} で上げてください。`,
 	),
-	"escalation answer": `escalation answer はなくなりました。リーダーの代理判断の番は escalation screen ID ${PROXY_ANSWER} でメンバーのエスカレーションに代理回答します。${BOARD_IS_THE_MASTERS}通知には答えず、対応してください。`,
+	"escalation answer": `escalation answer はなくなりました。${LEADER_ANSWERS_BY}メンバーのエスカレーションに代理回答します。${BOARD_IS_THE_MASTERS}通知には答えず、対応してください。`,
 	"escalation resolve":
 		"escalation resolve はなくなりました。開いている問いは答えか escalation withdraw で終わります。まだマスターが要る問いは新しいエスカレーションにしてください (escalation new --task T …)。",
 	...goneFrom(
@@ -882,8 +675,7 @@ const GONE: Readonly<Record<string, string>> = {
 			`${verb} はなくなりました。エスカレーションは 1 つの問いとその答えです。続きは同じタスクの新しいもの (escalation new --task T …)、もう成り立たないものは取り下げ (escalation withdraw ID)、待ちは計画 (task after / task gate new)、リンクはタスク (task link) でしてください。`,
 	),
 	"trouble resolve": `trouble resolve はなくなりました。確かめて閉じるなら trouble screen N answer ${MEMBER_WORDS} --reason "<何がどうだったか>" を使ってください (メンバーへの言葉も一緒に届くので、agent send は要りません)。`,
-	"trouble pass":
-		'trouble pass はなくなりました。マスターに上げるなら trouble screen N release --reason "<確かめたこと>" を使ってください。',
+	"trouble pass": `trouble pass はなくなりました。マスターに上げるなら trouble screen N ${TROUBLE_RELEASE} を使ってください。`,
 	bug: `bug はなくなり、trouble (困りごと) になりました。${formOf("trouble-new")} で上げ、開いているものは trouble list で見てください。`,
 	"browser resize":
 		"browser resize はなくなりました。ブラウザの大きさはマスターのペーンの大きさで、DevHub はエージェントのためには変えません。別の幅で見るには、その幅を前提に browser evaluate するか、マスターに頼んでください。",
@@ -904,7 +696,6 @@ const GONE: Readonly<Record<string, string>> = {
 	),
 };
 
-/** The verbs of a noun that went the same way, each by its name. */
 function goneFrom(
 	noun: string,
 	verbs: readonly string[],
@@ -915,7 +706,6 @@ function goneFrom(
 	);
 }
 
-/** `table` by the words of its keys, the longest first. */
 function byWords<T>(
 	table: readonly (readonly [string, T])[],
 ): readonly { readonly words: readonly string[]; readonly of: T }[] {
@@ -924,16 +714,16 @@ function byWords<T>(
 		.sort((a, b) => b.words.length - a.words.length);
 }
 
-/** Each verb by the words it is typed as; one that is a line of another's has none of its own. */
+/** A verb that is a line of another's has no words of its own. */
 const SPELLED = (Object.keys(VERB_CARDS) as CardedVerb[])
-	.filter((verb): verb is DeclaredVerb => "takes" in VERB_CARDS[verb])
+	.filter((verb): verb is DeclaredVerb => VERB_CARDS[verb].kind === "declared")
 	.map((verb) => [VERB_CARDS[verb].spelled, verb] as const);
 const TYPED = byWords(SPELLED);
 const GONE_AS = byWords(Object.entries(GONE));
 
 /**
- * The nouns: words a verb begins with that are none themselves, each with
- * the words that go on from it, in the cards' order.
+ * Words a verb begins with that are no verb themselves, each with the words
+ * that go on from it, in the cards' order.
  */
 const NOUNS = byWords(nounsOf(SPELLED.map(([spelled]) => spelled)));
 
@@ -951,7 +741,6 @@ function nounsOf(
 		.map(([noun, following]) => [noun, [...following]]);
 }
 
-/** A line that stops at a noun, or goes on from it to no verb of it. */
 function unfinished(
 	noun: string,
 	following: readonly string[],
@@ -965,7 +754,6 @@ function unfinished(
 	return `${noun} のあとには ${named}を付けてください${not}。形は次のとおりです:\n${formsOf(noun)}`;
 }
 
-/** What of `table` a line begins with. */
 function begunWith<T extends { readonly words: readonly string[] }>(
 	table: readonly T[],
 	args: readonly string[],
@@ -975,7 +763,6 @@ function begunWith<T extends { readonly words: readonly string[] }>(
 	);
 }
 
-/** `words`, what stands after the words `verb` is typed as, made its command. */
 function readVerb(verb: DeclaredVerb, words: readonly string[]): TellCommand {
 	const line = new TellLine(VERB_CARDS[verb].takes, words, () =>
 		synopsisOfVerb(verb),
@@ -984,11 +771,7 @@ function readVerb(verb: DeclaredVerb, words: readonly string[]): TellCommand {
 	return read?.(line) ?? ({ verb, ...line.byName() } as unknown as TellCommand);
 }
 
-/**
- * What `--help` answers: the command `of` begins with, or a noun's commands,
- * alone — the whole of it is longer than an Agent is shown of one answer —;
- * asked of none, all of it.
- */
+/** The command `of` begins with, or a noun's commands, alone (`docs/devhub-cli.md`). */
 export function tellHelp(of: readonly string[] = []): string {
 	const words = (begunWith(TYPED, of) ?? begunWith(NOUNS, of))?.words ?? [];
 	const said =
@@ -1002,7 +785,7 @@ export function tellHelp(of: readonly string[] = []): string {
 		: `${said}\n\nほかのコマンドと、どのコマンドも取る語 (--json、--as、文の渡し方、--): devhub --tell help`;
 }
 
-/** The words `--help` is asked of: from the command's first on, past `--tell`'s own. */
+/** From the command's first word on, past `--tell`'s own. */
 function helpAskedOf(argv: readonly string[]): readonly string[] {
 	const words = argv.filter((word) => !isHelpWord(word));
 	const first = words.findIndex(
@@ -1040,14 +823,10 @@ function readWords(args: readonly string[]): TellCommand {
 }
 
 /**
- * `devhub --tell …`, everything after `--tell`.
- *
- * Paths are left as typed, and text given as `-` is left as `-`:
- * `request.ts` expands the paths against the cwd the command sent, and asks
- * the command for what is piped in when a `-` stands for text.
+ * Everything after `--tell`. Paths, and a `-` that stands for text, are left as
+ * typed: `request.ts` puts in what they stand for.
  */
 export function parseTellArguments(argv: readonly string[]): TellParse {
-	// Help wherever it stands, for every verb (`model/argumentWords.ts`).
 	if (asksForHelp(argv))
 		return {
 			kind: "tell",

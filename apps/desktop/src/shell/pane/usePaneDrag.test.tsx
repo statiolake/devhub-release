@@ -1,18 +1,21 @@
 // @vitest-environment jsdom
 
-/**
- * A pane in the air (`usePaneDrag.ts`): what letting go does is said beside
- * the pointer and is what is done; the middle of a pane is its page's when
- * the page takes what is dragged, and the layout's under the modifier.
- */
+/** A pane in the air: what is said beside the pointer is what is done. */
 
-import { aPageId, aWorkspaceId, anAgentId } from "../../model/ids.testKit";
-import type { PageId } from "../../model/pageId";
+import {
+  aPaneId,
+  aSplitId,
+  aTabId,
+  aWorkspaceId,
+  anAgentId,
+} from "../../model/ids.testKit";
+import { laidWith, pageOfPane } from "../../model/layout.testKit";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LayoutTab, WorkspaceLayout } from "../../model/layoutShape";
+import type { PageFaces } from "../../model/tabNames";
 import {
   declarePageDrop,
   resetPageDrops,
@@ -20,32 +23,49 @@ import {
   type PageOver,
 } from "../pageDrops/registry";
 import { usePaneDrag } from "./usePaneDrag";
-import { pressAt } from "../pointer.testKit.js";
+import { pointerDoes, pressAt } from "../pointer.testKit.js";
 
-beforeAll(() => {});
 afterEach(() => {
   cleanup();
   resetPageDrops();
 });
 
-const agent = (id: PageId) =>
-  ({ kind: "pane", id, of: "agent", page: anAgentId(`agent-${id}`) }) as const;
+const agent = (id: string) =>
+  ({
+    kind: "pane",
+    id: aPaneId(id),
+    pageId: pageOfPane(id),
+    coveredIds: [],
+  }) as const;
+const showsAgent = (id: string) =>
+  ({ kind: "agent", agentId: anAgentId(`agent-${id}`) }) as const;
+const pagesOf = (layout: WorkspaceLayout) =>
+  laidWith(layout, {
+    [pageOfPane("a")]: showsAgent("a"),
+    [pageOfPane("b")]: showsAgent("b"),
+  });
+const FACES: PageFaces = {
+  [pageOfPane("a")]: { label: "writer", glyph: "agent" },
+  [pageOfPane("b")]: { label: "reviewer", glyph: "agent" },
+};
 /** Two Agents side by side, 300 by 300 each. */
 const TAB: LayoutTab = {
+  id: aTabId("t"),
   root: {
     kind: "split",
+    id: aSplitId("s"),
     axis: "row",
     children: [
-      { node: agent(aPageId("a")), weight: 1 },
-      { node: agent(aPageId("b")), weight: 1 },
+      { node: agent("a"), weight: 1 },
+      { node: agent("b"), weight: 1 },
     ],
   },
-  focused: aPageId("a"),
+  focusedId: aPaneId("a"),
 };
-const LAYOUT: WorkspaceLayout = { tabs: [TAB], active: 0 };
+const LAYOUT: WorkspaceLayout = { tabs: [TAB], activeId: TAB.id };
 const BOXES = new Map([
-  [aPageId("a"), { x: 0, y: 0, width: 300, height: 300 }],
-  [aPageId("b"), { x: 308, y: 0, width: 300, height: 300 }],
+  [aPaneId("a"), { x: 0, y: 0, width: 300, height: 300 }],
+  [aPaneId("b"), { x: 308, y: 0, width: 300, height: 300 }],
 ]);
 const MIDDLE_OF_B = { clientX: 458, clientY: 150 };
 
@@ -56,7 +76,8 @@ function dragged(onB?: PageDrop["page"]) {
       workspaceId: aWorkspaceId("w1"),
       layout: LAYOUT,
       boxes: BOXES,
-      labels: { [aPageId("a")]: "writer", [aPageId("b")]: "reviewer" },
+      tree: pagesOf(LAYOUT),
+      faces: FACES,
       root: () => document.body,
       act: (words) => acted.push(words),
     });
@@ -65,7 +86,7 @@ function dragged(onB?: PageDrop["page"]) {
         <span
           data-testid="grip"
           onPointerDown={(event) => {
-            startPane(aPageId("a"), event);
+            startPane(aPaneId("a"), event);
           }}
         />
         <div
@@ -80,16 +101,8 @@ function dragged(onB?: PageDrop["page"]) {
   if (onB !== undefined) declarePageDrop("page:w1:agent:b", { page: onB });
   const { getByTestId, container } = render(<Tree />);
   pressAt(getByTestId("grip"), 280, 20);
-  const at = (type: string, more: MouseEventInit) => {
-    act(() => {
-      window.dispatchEvent(
-        new PointerEvent(type, {
-          pointerId: 1,
-          buttons: type === "pointermove" ? 1 : 0,
-          ...more,
-        }),
-      );
-    });
+  const at = (type: string, more: PointerEventInit) => {
+    pointerDoes(window, [type, more]);
   };
   const key = (type: string, init: KeyboardEventInit) => {
     act(() => {
@@ -128,33 +141,42 @@ describe("a pane dragged by its grip", () => {
     expect(said()).toBeUndefined();
   });
 
-  it("is the page's in the middle where the page takes it, and names what the modifier does", () => {
+  it("is the layout's, and names what Shift does where the page takes it", () => {
     const { page, take } = taking();
     const { acted, at, said } = dragged(page);
     at("pointermove", MIDDLE_OF_B);
-    expect(said()).toBe("writerグループにするCtrl を押すと入れ替え");
+    expect(said()).toBe("writer入れ替えるShift を押している間: グループにする");
     at("pointerup", MIDDLE_OF_B);
+    expect(acted).toEqual([["swap", "a", "--with", "b"]]);
+    expect(take).not.toHaveBeenCalled();
+  });
+
+  it("is the page's anywhere on it under Shift, pressed with the pointer at rest", () => {
+    const { page, take } = taking();
+    const { acted, at, key, said } = dragged(page);
+    const side = { clientX: 330, clientY: 150 };
+    at("pointermove", side);
+    expect(said()).toContain("左に並べる");
+    key("keydown", { key: "Shift", shiftKey: true });
+    expect(said()).toBe("writerグループにする");
+    key("keyup", { key: "Shift", shiftKey: false });
+    expect(said()).toContain("左に並べる");
+    key("keydown", { key: "Shift", shiftKey: true });
+    at("pointerup", { ...side, shiftKey: true });
     expect(take.mock.calls[0]?.[0].dragged).toEqual({
       by: "pane",
       workspaceId: "w1",
-      of: "agent",
-      page: anAgentId("agent-a"),
+      pageId: pageOfPane("a"),
+      content: showsAgent("a"),
     });
     expect(acted).toEqual([]);
   });
 
-  it("swaps under the modifier, pressed with the pointer at rest", () => {
-    const { page, take } = taking();
-    const { acted, at, key, said } = dragged(page);
-    at("pointermove", MIDDLE_OF_B);
-    key("keydown", { key: "Control", ctrlKey: true });
-    expect(said()).toBe("writer入れ替える");
-    key("keyup", { key: "Control", ctrlKey: false });
-    expect(said()).toContain("グループにする");
-    key("keydown", { key: "Control", ctrlKey: true });
-    at("pointerup", { ...MIDDLE_OF_B, ctrlKey: true });
+  it("is the layout's under Shift too where the page takes nothing", () => {
+    const { acted, at } = dragged();
+    at("pointermove", { ...MIDDLE_OF_B, shiftKey: true });
+    at("pointerup", { ...MIDDLE_OF_B, shiftKey: true });
     expect(acted).toEqual([["swap", "a", "--with", "b"]]);
-    expect(take).not.toHaveBeenCalled();
   });
 
   it("does nothing where it is refused, and says why", () => {
@@ -163,9 +185,9 @@ describe("a pane dragged by its grip", () => {
       over: () => ({ refused: "グループにできません", reason: "もういます。" }),
       take,
     });
-    at("pointermove", MIDDLE_OF_B);
+    at("pointermove", { ...MIDDLE_OF_B, shiftKey: true });
     expect(said()).toContain("グループにできませんもういます。");
-    at("pointerup", MIDDLE_OF_B);
+    at("pointerup", { ...MIDDLE_OF_B, shiftKey: true });
     expect(take).not.toHaveBeenCalled();
     expect(acted).toEqual([]);
   });
@@ -217,29 +239,33 @@ describe("a pane dragged by its grip", () => {
 });
 
 describe("the tab on screen dragged out of the strip", () => {
-  const alone = (id: PageId): LayoutTab => ({ root: agent(id), focused: id });
+  const alone = (id: string): LayoutTab => ({
+    id: aTabId(id),
+    root: agent(id),
+    focusedId: aPaneId(id),
+  });
+  const NAMES = ["a", "b"];
   function tabs(count: number) {
     const acted: (readonly string[])[] = [];
     const held: { drag?: ReturnType<typeof usePaneDrag> } = {};
     function Tree() {
-      const [active, setActive] = useState(0);
+      const [active, setActive] = useState("a");
+      const layout: WorkspaceLayout = {
+        tabs: NAMES.slice(0, count).map(alone),
+        activeId: aTabId(active),
+      };
       held.drag = usePaneDrag({
         workspaceId: aWorkspaceId("w1"),
-        layout: {
-          tabs: ["a", "b"].slice(0, count).map((id) => alone(aPageId(id))),
-          active,
-        },
+        layout,
         boxes: new Map([
-          [
-            active === 0 ? aPageId("a") : aPageId("b"),
-            { x: 0, y: 0, width: 300, height: 300 },
-          ],
+          [aPaneId(active), { x: 0, y: 0, width: 300, height: 300 }],
         ]),
-        labels: { [aPageId("a")]: "writer", [aPageId("b")]: "reviewer" },
+        tree: pagesOf(layout),
+        faces: FACES,
         root: () => document.body,
         act: (words) => {
           acted.push(words);
-          if (words.length === 2) setActive(Number(words[1]) - 1);
+          if (words.length === 2) setActive(NAMES[Number(words[1]) - 1]!);
         },
       });
       return null;
@@ -250,7 +276,10 @@ describe("the tab on screen dragged out of the strip", () => {
       said: () => document.querySelector(".drag-words")?.textContent,
       over: (at: { x: number; y: number } | undefined) => {
         act(() => {
-          held.drag!.tabOut(0, at);
+          held.drag!.tabOut(
+            aTabId("a"),
+            at === undefined ? undefined : { ...at, shiftKey: false },
+          );
         });
       },
       letGo: () => {

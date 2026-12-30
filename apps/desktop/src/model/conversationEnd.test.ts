@@ -4,7 +4,6 @@ import { END_ENTRIES, endBegins } from "./conversationEnd.js";
 import { entryId } from "./conversation.js";
 import { anAssistantEntry } from "./conversation.testKit.js";
 
-/** `count` answers, each with a call under it when `under`. */
 function entries(count: number, under = 0): TranscriptEntry[] {
   return Array.from({ length: count }, (_, index) => [
     anAssistantEntry({ id: entryId(`a${String(index)}`) }),
@@ -39,7 +38,6 @@ describe("the end of a conversation", () => {
     const all = entries(400);
     expect(endBegins(all, "a200")).toBe(200 - END_ENTRIES / 2);
     expect(endBegins(all, "a390")).toBe(400 - END_ENTRIES);
-    // One that is there no more: the view opens on the end.
     expect(endBegins(all, "gone")).toBe(400 - END_ENTRIES);
   });
 });

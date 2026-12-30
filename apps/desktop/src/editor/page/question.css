@@ -31,7 +31,7 @@
   overflow-wrap: anywhere;
 }
 
-/* A command's question (`:s///c`): the quoted text is buffer text. */
+/* The quoted text is buffer text. */
 .devhub-editor-question-quoted {
   margin-left: var(--space-2);
   padding: 0 var(--space-1);

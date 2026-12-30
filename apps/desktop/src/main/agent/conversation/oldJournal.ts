@@ -11,7 +11,7 @@ import { ownLineText } from "./ownLines.js";
 
 /*
  * Written out, not made from `devhubLines.ts`: what an earlier DevHub wrote
- * stays as it was, whatever a line is today.
+ * stays as it was.
  */
 
 /** A rewind of Claude Code's named its message `message`, and not whether it was fresh. */
@@ -25,7 +25,6 @@ function currentMark(line: string): string {
 	try {
 		old = JSON.parse(line) as typeof old;
 	} catch {
-		// Cut off: read as any line that cannot be.
 		return line;
 	}
 	return typeof old.message === "string"
@@ -33,20 +32,18 @@ function currentMark(line: string): string {
 		: line;
 }
 
-/** One conversation's journal, read in its order: what DevHub wrote to the CLI and what the CLI printed. */
+/** One conversation's journal, read in its order. */
 export class OldJournal {
 	readonly #unnamed = new UnnamedMessages();
-	/** How many decisions about a usage limit without a number were read. */
 	#limits = 0;
 
-	/** A line DevHub wrote to the CLI. */
 	sent(line: string): string {
 		return this.#unnamed.sent(line);
 	}
 
 	/**
-	 * A line DevHub wrote for itself (`ownLines.ts`): what was decided about a
-	 * usage limit's stop had no number, and the last of them stood.
+	 * What was decided about a usage limit's stop had no number, and the last of
+	 * them stood.
 	 */
 	own(line: string): string {
 		if (!line.startsWith(OLD_LIMIT)) return line;
@@ -66,14 +63,13 @@ export class OldJournal {
 		});
 	}
 
-	/** A line of the journal itself. */
 	received(line: string): string {
 		const current = currentMark(line);
 		if (isMark(current)) this.cliGone();
 		return this.#unnamed.received(current);
 	}
 
-	/** The CLI that was read is gone: slept, ended, or replaced by the one after a mark. */
+	/** Slept, ended, or replaced by the one after a mark. */
 	cliGone(): void {
 		this.#unnamed.gone();
 	}

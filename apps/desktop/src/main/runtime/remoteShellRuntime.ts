@@ -1,47 +1,23 @@
 /**
- * A machine that is not this one, reached by running POSIX `sh` on it.
- *
- * Everything DevHub does to another machine it does by composing a small
- * POSIX shell script and getting its output back. That is true of a host
- * behind `ssh` and it is true of anything else DevHub might one day run a
- * shell in — the transport differs, the scripts do not. So the scripts live
- * here, once, and the transport is the one thing a subclass supplies.
- *
- * The seam is deliberately narrow, and it is narrow in a way that is checkable:
- * a subclass says how to *run* one composed script (`run`, and `streamLaunch`
- * for one that stays), what to call the machine in a sentence (`machineName`)
- * and where DevHub's programs for it come from (`delivery`). Everything else a
- * container and an ssh host both have — `$HOME`, the login environment, the
- * filesystem operations, the `HEAD` poll, DevHub's own programs
- * (`deliveredTools.ts`) — is composed from those and is identical on every
- * machine, because a `cd -P && pwd -P` does not know what carried it. What only
- * an ssh host has (terminals, the `devhub` launcher) is `ssh.ts`'s.
- *
- * Three rules travel with the scripts and are the reason they read as they do.
+ * A machine that is not this one, reached by running POSIX `sh` on it. The
+ * scripts live here, once; the transport is the one thing a subclass supplies.
  *
  * **A remote command line is one shell word, not an argv.** `ssh host -- a b c`
  * joins its words with spaces and hands the string to a login shell, and a
  * `docker exec sh -c` is the same shape. So every operation composes the script
- * itself, with `shellQuote` (`model/shellQuote.ts`) and nothing else. A branch name with a
- * space, a quote or a `;` in it survives, exactly as it does locally through
- * `spawn`.
+ * itself, with `shellQuote` (`model/shellQuote.ts`) and nothing else.
  *
- * **There is no remote `fs`.** `stat`, `readdir`, `realpath` and the rest are
- * one exec each of a small POSIX script — not `sftp`, which would be a second
- * connection kind, a second auth surface and a second way to fail for no
- * capability the scripts lack. The price is that a failure arrives as a
- * *message* rather than as an errno, so there is one place that turns the one
- * back into the other (`errnoFromMessage`), because `worktreeFolder.ts` reads
- * `EACCES` and "already gone" differently and must keep doing so on every
- * machine.
+ * **There is no remote `fs`.** `stat`, `readdir` and the rest are one exec each
+ * of a small script, not `sftp`, which would be a second connection kind, a
+ * second auth surface and a second way to fail for no capability the scripts
+ * lack. The price is that a failure arrives as a *message* rather than as an
+ * errno (`errnoFromMessage`).
  *
- * **Secrets never appear in argv.** Argv is world-readable in `ps` on the far
- * machine as much as on this Mac, and the composed script *is* the far argv of
- * the shell that runs it. So nothing secret is ever composed into it — that is
- * what `ExecRequest.stdin` is for, and it is why `saveFile` pipes its
- * content instead of echoing it.
+ * **Nothing secret is composed into a script**, which *is* the far argv of the
+ * shell that runs it: it goes by stdin.
  */
 
+import { briefly } from "./briefly.js";
 import { isOneOf } from "../../model/oneOf.js";
 import { failureSaying } from "../../model/failure.js";
 import type { ConfiguredProgram } from "../../model/configuredProgram.js";
@@ -91,7 +67,7 @@ import {
 	type FileSaved,
 	transferTimeoutMs,
 } from "./wholeFile.js";
-import { KIND_AT, NOTHING_THERE, REAL } from "./wholeFileScripts.js";
+import { ABSENT, KIND_AT, NOTHING_THERE, REAL } from "./wholeFileScripts.js";
 import {
 	PROBE_LIMITS,
 	wholeAnswer,
@@ -109,37 +85,26 @@ import {
 	isByPath,
 	pathFolders,
 } from "../../model/pathNames.js";
+import { succeeded } from "../../model/endedWords.js";
 
 /**
- * How much of a login environment DevHub will read.
- *
- * A profile that exports a megabyte is a profile with a bug in it, and reading
- * it would put that megabyte on the command line of every command afterwards.
+ * What is read is put on the command line of every command afterwards, so a
+ * profile that exports a megabyte is refused.
  */
 const LOGIN_ENVIRONMENT_BYTES = 256 * 1024;
 
 /**
- * How often a remote `HEAD` is asked about.
- *
- * There is no inotify across a network, so this is a poll, and a poll's
- * interval is a trade a constant has to make once: two seconds is under the
- * time it takes a person to look away from a checkout they have just switched,
- * and one exec every two seconds over a multiplexed connection is nothing next
- * to the reconcile loop above it.
+ * There is no inotify across a network. Two seconds is under the time it takes
+ * a person to look away from a checkout they have just switched, and one exec
+ * in that time is nothing next to the reconcile loop.
  */
 export const HEAD_WATCH_POLL_MS = 2000;
 
 /**
- * The variables a login shell sets that a connection must not carry.
- *
- * Every one of them describes *the login that was read*, not the command about
- * to run: which socket it came in on, which tty it had, how deep its shell was
- * nested, which directory it happened to start in. Carrying them across would
- * tell a program on the far machine it is attached to a terminal that closed
- * minutes ago, and would override the ones the transport, tmux and the pty each
- * set correctly for themselves. What is wanted from a login shell is the part a
- * person put there — `PATH` above all — and this is the list of everything that
- * is not that.
+ * What a login shell sets that describes *the login that was read* and not the
+ * command about to run (`docs/remote-ssh.md`): carried across, it would
+ * override what the transport, tmux and the pty each set correctly for
+ * themselves.
  */
 const CONNECTION_VARIABLES: ReadonlySet<string> = new Set([
 	"_",
@@ -156,15 +121,9 @@ const CONNECTION_VARIABLES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * A machine's own environment, as its login shell reports it.
- *
- * `env -0` is asked for first because a NUL-separated listing is the only one
- * that cannot be misread: a value with a newline in it is a value, not two
- * variables. When `-0` is not there — busybox's `env` on an appliance, say —
- * the newline-separated listing is parsed with the one rule that recovers the
- * common case: a line that is not `NAME=…` is the continuation of the value
- * before it. That is a guess, and it is the only guess in this file, so it is
- * confined to the fallback and said out loud here.
+ * From `env -0` or, where there is none (busybox), `env`. There a line that is
+ * not `NAME=…` is taken for the continuation of the value before it, which is
+ * the only guess in this file.
  */
 export function parseLoginEnvironment(
 	text: string,
@@ -187,16 +146,14 @@ export function parseLoginEnvironment(
 	return found;
 }
 
-/** What `RemoteShellRuntime.sh` is given beside the script. */
 export interface ScriptExtra {
 	args?: readonly string[];
 	stdin?: Uint8Array;
 	stdoutBytes?: number;
-	/** For a script that carries a payload (`INSTALL_TIMEOUT_MS`). */
+	/** For a script that carries a payload. */
 	timeoutMs?: number;
 }
 
-/** What one machine's login environment is, and how it was read. */
 export interface RemoteMachine {
 	readonly home: string;
 	readonly platform: string;
@@ -206,12 +163,8 @@ export interface RemoteMachine {
 }
 
 /**
- * `uname -m` as the download URL spells it.
- *
- * The two names each architecture answers to are folded into the one the
- * release uses; anything else keeps its own word, so a machine DevHub has no
- * tarball for says which machine it is rather than being rounded to one that
- * looks close.
+ * Anything but the two carried keeps its own word, so a machine DevHub has no
+ * tarball for says which machine it is.
  */
 export function architectureName(uname: string): string {
 	if (uname === "x86_64" || uname === "amd64") return "x64";
@@ -231,9 +184,8 @@ export function unsupportedPlatformFailure(
 }
 
 /**
- * A machine none of whose shells would say what its `PATH` is: DevHub refuses
- * it, by name, rather than running commands in an environment it could not
- * read — drawn as the machine being unavailable, with that sentence.
+ * A machine none of whose shells would say what its `PATH` is is refused rather
+ * than given commands in an environment nobody could read.
  */
 export class LoginEnvironmentUnreadable extends NamedFailure {
 	constructor(reason: string) {
@@ -242,83 +194,48 @@ export class LoginEnvironmentUnreadable extends NamedFailure {
 	}
 }
 
-/**
- * The half of a `Runtime` that is the same on every machine DevHub shells into.
- *
- * What a subclass owes is its abstract members, and nothing else.
- */
 export abstract class RemoteShellRuntime {
-	/**
-	 * A host's `MachineId`, or a container's `ToolchainId`: a container on a
-	 * machine is the other shell this class composes for (`container.ts`).
-	 */
 	abstract readonly id: ToolchainId;
 	abstract readonly names: MachineNames;
 	abstract readonly cadence: RuntimeCadence;
-	/** A machine is its own toolchain: the identity (`Runtime.paths`). */
 	readonly paths = IDENTITY_PATH_MAP;
 	abstract reading(): ToolchainReading;
 	abstract resumed(): void;
 
 	/**
-	 * One composed script on the far machine, however it gets there.
-	 *
-	 * The whole of the transport. It is handed a fully-formed `ExecRequest` —
-	 * the caller's argv and cwd, and the environment, the caller's or else the
-	 * login's — and owes an `ExecResult`; how it becomes a command line over
-	 * there is the subclass's business and nothing above this line's.
+	 * The whole of the transport: a fully-formed `ExecRequest`, the caller's
+	 * environment or else the login's in it.
 	 */
 	protected abstract run(request: ExecRequest): Promise<ExecResult>;
 
 	/**
-	 * How one composed script becomes a long-lived process on this Mac that
-	 * runs it over there, with its stdin and stdout as pipes.
-	 *
-	 * The stream's half of `run`: the transport, and nothing else. What the
-	 * script is, the environment it runs in and what a 127 means are composed
-	 * once, in `spawnStream`, for every machine.
+	 * The process on this computer that runs one composed script over there, with
+	 * its stdin and stdout as pipes.
 	 */
 	protected abstract streamLaunch(script: string): Promise<StreamLaunch>;
 
-	/** What to call this machine in a sentence: a host name, a container label. */
+	/** In a sentence: a host name, a container label. */
 	protected abstract get machineName(): string;
 
-	/** What the person is told it is called, where that is another name. */
+	/** Where the person knows it by another name. */
 	get machineShown(): string {
 		return this.machineName;
 	}
 
-	/**
-	 * Where this machine's tmux — or bash — comes from: an invariant, not a
-	 * case.
-	 *
-	 * The registry is the only thing that builds a runtime and it always passes
-	 * both, so a runtime without one is a construction bug and nothing the far
-	 * machine did. A subclass that has none throws rather than falling back to
-	 * the path it *would* have been given: a guessed install directory is a
-	 * second statement of a product fact, and the failure it produces would
-	 * arrive as "that machine has no tmux" — a sentence about the wrong machine
-	 * entirely.
-	 */
 	protected abstract delivery(tool: HostTool): ToolDelivery;
 
 	/**
-	 * The login environment, once it has been read.
-	 *
 	 * Kept beside the promise because `spawnPty` is synchronous and cannot wait
-	 * for one. Nothing opens a pseudo-terminal on a machine it has not already
-	 * asked for `$HOME` and resolved a program on — the adapter that opens it is
-	 * built out of those answers — so by then this is set, and a `spawnPty` that
-	 * finds it unset is a caller that reached the far machine in an order this
-	 * file does not know about, which is a thing to stop on rather than paper
-	 * over with an environment that is missing the person's `PATH`.
+	 * for one. By then it is set: nothing opens a pseudo-terminal on a machine it
+	 * has not already asked for `$HOME`. A `spawnPty` that finds it unset stops,
+	 * rather than opening one without the person's `PATH`.
 	 */
 	protected login: Readonly<Record<string, string>> | undefined;
-	/** The last thing that went wrong on this machine, for `devhub --metrics`. */
+	/** For `devhub --metrics`. */
 	protected lastFailure: string | undefined;
 
 	#remote: Promise<RemoteMachine> | undefined;
-	/** What `#remote` answered, once it has: the machine is known. */
+	/** What `#remote` answered, once it has. */
 	#described: RemoteMachine | undefined;
 	/** DevHub's own programs here; `describeRemote` is a subclass's to add to. */
 	protected readonly tools = new DeliveredTools({
@@ -329,28 +246,14 @@ export abstract class RemoteShellRuntime {
 	});
 
 	/**
-	 * `$HOME` on that machine, and the check that it is a machine DevHub speaks.
-	 *
-	 * Both come from one exec because both are asked once and cached for the life
-	 * of the runtime, and because the first use is the honest moment to refuse a
-	 * machine DevHub cannot compose POSIX shell for. Every command in this file is
-	 * POSIX shell and tmux does not run on Windows, so the refusal is a fact
-	 * about the design rather than an untested path.
+	 * The first use is the honest moment to refuse a machine DevHub cannot compose
+	 * POSIX shell for: every command in this file is that, and tmux does not run
+	 * on Windows.
 	 */
 	async home(): Promise<string> {
 		return (await this.describeRemote()).home;
 	}
 
-	/**
-	 * What a command on this machine runs in: the machine's own login
-	 * environment.
-	 *
-	 * Read once from its own login shell (`#readLoginEnvironment`), and what
-	 * every `exec` that names none runs in — this is that same answer,
-	 * said out loud, so that a caller who needs to *compose* something on top of
-	 * it (a pane's PATH, a tmux server's environment) builds it from the far
-	 * machine's own and never from this Mac's. See `Runtime.environment`.
-	 */
 	async environment(): Promise<Readonly<Record<string, string>>> {
 		return (await this.describeRemote()).login;
 	}
@@ -376,10 +279,9 @@ export abstract class RemoteShellRuntime {
 				login,
 			};
 		})();
-		// A machine that was down when the first command went out must be asked
-		// again by the second: a rejected promise left in the field would answer
-		// every later command with the failure of the first one, and a machine
-		// that came back would never be tried again.
+		// A rejected promise left in the field would answer every later command with
+		// the failure of the first one, and a machine that came back would never be
+		// tried again.
 		pending.then(
 			(described) => {
 				if (this.#remote === pending) this.#described = described;
@@ -392,7 +294,7 @@ export abstract class RemoteShellRuntime {
 		return pending;
 	}
 
-	/** Ask the far machine again: a reconnection, or a profile somebody fixed. */
+	/** For a reconnection, or a profile somebody fixed. */
 	protected forgetRemote(): void {
 		this.#remote = undefined;
 		this.#described = undefined;
@@ -400,22 +302,8 @@ export abstract class RemoteShellRuntime {
 	}
 
 	/**
-	 * What a program on this machine runs inside.
-	 *
-	 * The environment a non-login shell gives a command is not the one a person
-	 * gets when they log in: `~/.profile` has not run and `PATH` is whatever the
-	 * default is — typically `/bin:/usr/bin` and the system directories, and
-	 * nothing a person has added. Every "works in my terminal, not in DevHub"
-	 * report about a far machine is that one fact. So the login environment is
-	 * read once, from the login shell itself, and every command DevHub runs there
-	 * is given it.
-	 *
-	 * Three ways of asking, in order, because the answer matters more than the
-	 * spelling: the person's own `$SHELL` with `-lc 'env -0'`, then `/bin/sh`
-	 * with the same, then `/bin/sh -lc 'env'` for an `env` with no `-0`. The
-	 * first that answers with a `PATH` is the answer; a machine where none of
-	 * them does is a machine DevHub refuses, by name, rather than running
-	 * commands in an environment it could not read.
+	 * In the three ways `docs/remote-ssh.md` names, in its order; the first that
+	 * answers with a `PATH` is the answer.
 	 */
 	async #readLoginEnvironment(
 		shell: string,
@@ -435,7 +323,7 @@ export abstract class RemoteShellRuntime {
 				args: [shell],
 				stdoutBytes: LOGIN_ENVIRONMENT_BYTES,
 			});
-			if (result.code !== 0) continue;
+			if (!succeeded(result)) continue;
 			const found = parseLoginEnvironment(
 				result.stdout.toString("utf8"),
 				attempt.separator,
@@ -450,16 +338,12 @@ export abstract class RemoteShellRuntime {
 		);
 	}
 
-	/**
-	 * One command on the other machine: in the environment its caller gave,
-	 * whole, or in that machine's own when it gave none (`ExecRequest.env`).
-	 */
 	async exec(request: ExecRequest): Promise<ExecResult> {
-		// The first command on a machine waits for the machine — its
-		// connection opened, a Tailscale sign-in perhaps among it — and that
-		// wait is not this command's: its caller may still let go of it, and
-		// its deadline starts once the machine has answered.
-		// `describeRemote`, always: a subclass adds to what it answers.
+		// The first command on a machine waits for the machine — its connection
+		// opened, a Tailscale sign-in perhaps among it — and that wait is not this
+		// command's: its caller may still let go of it, and its deadline starts once
+		// the machine has answered. Not what `#described` holds: a subclass adds to
+		// the answer.
 		const known = this.#described !== undefined;
 		const { login } = known
 			? await this.describeRemote()
@@ -469,25 +353,14 @@ export abstract class RemoteShellRuntime {
 	}
 
 	/**
-	 * A long-lived command on this machine as a process on this Mac whose
-	 * stdin and stdout are the command's: the launch, not the process. Under
-	 * the login environment, like `spawnStream`, for a caller that spawns and
-	 * owns the process itself — a relay into a dev container on a host.
+	 * For a caller that spawns and owns the process itself: a relay into a dev
+	 * container on a host.
 	 */
 	async commandLaunch(argv: readonly string[]): Promise<StreamLaunch> {
 		const { login } = await this.describeRemote();
 		return this.streamLaunch(remoteScript({ argv, env: login }));
 	}
 
-	/**
-	 * A long-lived program on the other machine, in its own environment.
-	 *
-	 * The same composed script `exec` sends — so a missing program or
-	 * directory is the same `unavailable`, in the same words — handed to the
-	 * transport's long-lived form instead of its one-shot one. The login
-	 * environment is waited for inside the stream, which is why this can be
-	 * synchronous where `spawnPty` has to find it already read.
-	 */
 	spawnStream(request: StreamRequest): ByteStream {
 		return openByteStream(
 			async () => {
@@ -510,27 +383,8 @@ export abstract class RemoteShellRuntime {
 		);
 	}
 
-	/**
-	 * What a configured name means on the far machine, asked of the far machine.
-	 *
-	 * `command -v` under the *login* environment, which is the whole point: the
-	 * `PATH` a non-interactive command gets does not have the person's
-	 * `~/.local/bin` or their Homebrew in it, so a lookup under it would answer
-	 * "not there" for a program that is plainly there when they type its name.
-	 * One round trip per configured program per machine per DevHub start, and the
-	 * answer is an absolute path — the same shape the local runtime gives, so
-	 * the Settings window prints one thing and the launcher runs the same thing.
-	 *
-	 * A name that cannot be found is `unavailable` with the directories that
-	 * were searched, in that machine's own `PATH` order, because a search nobody
-	 * can see is a search nobody can correct — and the directories are the far
-	 * machine's, which is the fact a person is missing when the local answer
-	 * looked fine.
-	 */
 	async resolveProgram(
 		configured: string,
-		// This machine's PATH, which is not this question's answer: the search
-		// happens over there, under the environment read from over there.
 		_searchPath?: string,
 	): Promise<ConfiguredProgram> {
 		const { login } = await this.describeRemote();
@@ -538,12 +392,10 @@ export abstract class RemoteShellRuntime {
 		const result = await this.run({
 			argv: machineScript('command -v -- "$1"', [configured]),
 			env: login,
-			deadline: OperationDeadline.in(PROBE_TIMEOUT_MS),
-			cancel: new CancellationToken(),
-			limits: PROBE_LIMITS,
+			...briefly(PROBE_TIMEOUT_MS),
 		});
 		const found = result.stdout.toString("utf8").trim();
-		if (result.code === 0 && isAbsolutePath(found)) {
+		if (succeeded(result) && isAbsolutePath(found)) {
 			return { kind: "absolute_path", value: found };
 		}
 		return {
@@ -559,17 +411,14 @@ export abstract class RemoteShellRuntime {
 		};
 	}
 
-	/** DevHub's tmux here (`DeliveredTools.tmux`). */
 	tmuxProgram(): Promise<TmuxProgram> {
 		return this.tools.tmux();
 	}
 
-	/** What a Claude Agent here adds to its environment (`DeliveredTools.claudeShell`). */
 	claudeShell(): Promise<Readonly<Record<string, string>>> {
 		return this.tools.claudeShell();
 	}
 
-	/** The `devhub` command, installed as an ssh host's launcher installs it. */
 	devhubProgram(): Promise<ToolProgram> {
 		return this.tools.program("devhub");
 	}
@@ -578,22 +427,14 @@ export abstract class RemoteShellRuntime {
 		return this.tools.program("rg");
 	}
 
-	/** Node, in the build this machine's C library runs (`DeliveredTools.node`). */
 	nodeProgram(): Promise<NodeProgram> {
 		return this.tools.node();
 	}
 
 	/**
-	 * `~/.devhub/tmp` on the far machine, made 0700 the first time it is asked
-	 * for.
-	 *
-	 * Under the home directory rather than `/tmp`, for the reason everything
-	 * else DevHub writes over there is: `/tmp` on a shared machine is a directory
-	 * other people can write, and a bootstrap config another account could
-	 * replace is a tmux server another account could configure.
-	 *
-	 * One already there is held to what a folder for secrets is
-	 * (`privateDirectory.ts`): a launch script is the whole argv of an Agent.
+	 * Held to what a folder for secrets is (`privateDirectory.ts`): a launch
+	 * script is the whole argv of an Agent, and a bootstrap config another account
+	 * could replace is a tmux server another account could configure.
 	 */
 	async scratchDirectory(): Promise<string> {
 		const { home } = await this.describeRemote();
@@ -606,16 +447,8 @@ export abstract class RemoteShellRuntime {
 	}
 
 	/**
-	 * What is at a path: directory, file, or nothing there.
-	 *
 	 * `test` rather than `stat`, because the two `stat`s take different flags
-	 * (`-c` and `-f`) and the answer needed is three words wide, not a format
-	 * string. The `ls` for an absent one is the part that is not obvious: `test`
-	 * cannot tell "there is nothing there" from "I was not allowed to look", and
-	 * those are the two answers `worktreeFolder.ts` must never confuse — a close
-	 * that reads `EACCES` as "already gone" deletes git's record of a worktree
-	 * whose folder is still sitting there with work in it. So the absent branch
-	 * asks once more, and only then.
+	 * (`-c` and `-f`).
 	 */
 	async stat(path: string): Promise<FileKind> {
 		const result = await this.#onFile(path, KIND_AT);
@@ -625,16 +458,13 @@ export abstract class RemoteShellRuntime {
 	}
 
 	/**
-	 * A whole file in one round trip (`Runtime.readFile`, `READ_FILE`).
-	 *
-	 * Under the login environment, as `exec` runs a command: where a
-	 * machine's `sha256sum` is found is its login shell's to say.
+	 * Under the login environment: where a machine's `sha256sum` is found is its
+	 * login shell's to say.
 	 */
 	readFile(path: string, ask: FileAsk): Promise<FileFound> {
 		return readFileBy((request) => this.exec(request), path, ask);
 	}
 
-	/** A whole file saved in one round trip (`Runtime.saveFile`, `SAVE_FILE`). */
 	saveFile(
 		path: string,
 		bytes: Uint8Array,
@@ -651,21 +481,10 @@ export abstract class RemoteShellRuntime {
 		);
 	}
 
-	/**
-	 * One directory, one round trip.
-	 *
-	 * `ls -A1p`: `-p` puts a `/` after a directory, which is the answer that
-	 * would otherwise cost a `stat` per entry. It marks only real directories, so
-	 * a symlink to one reads as a file — which is what `Dirent#isDirectory` says
-	 * locally, so the two agree. A name with a newline in it would tear a line in
-	 * two; that is the known limit of a line-oriented listing, and no format
-	 * `ls` has avoids it.
-	 */
 	readdir(path: string): Promise<readonly DirectoryEntry[]> {
 		return listBy((request) => this.run(request), path);
 	}
 
-	/** `rm -rf`, on a path the caller has already validated — as locally. */
 	async removeTree(path: string): Promise<void> {
 		await this.#onFile(path, 'exec rm -rf -- "$1"');
 	}
@@ -679,21 +498,18 @@ export abstract class RemoteShellRuntime {
 	}
 
 	/**
-	 * A path with its symlinks resolved, a file's own included.
-	 *
-	 * `cd && pwd -P` rather than `realpath` or `readlink -f`, because the shell
-	 * has done this since before either tool existed and neither is on every
-	 * machine — `realpath` is not in macOS before 12.3 and `readlink -f` is not
-	 * in BSD's `readlink` at all. One code path on every machine beats two that
-	 * are chosen by a probe. Plain `readlink` is on all of them, for a file
-	 * that is itself a link (`REAL`).
+	 * Not `realpath`, which macOS has only since 12.3, nor `readlink -f`, which
+	 * BSD's `readlink` has not at all: `cd && pwd -P` and a plain `readlink`
+	 * (`REAL`) are on every machine, and one path on all of them beats two chosen
+	 * by a probe.
 	 */
 	async realpath(path: string): Promise<string> {
 		const result = await this.#onFile(
 			path,
 			[
+				ABSENT,
 				REAL,
-				`if [ ! -e "$1" ]; then echo "realpath: $1: No such file or directory" >&2; exit 1; fi`,
+				`if [ ! -e "$1" ]; then absent "$1"; echo "realpath: $1: No such file or directory" >&2; exit 1; fi`,
 				`real "$1"`,
 			].join("\n"),
 		);
@@ -709,11 +525,8 @@ export abstract class RemoteShellRuntime {
 	}
 
 	/**
-	 * `stat`, then `realpath` and `stat`, or `linkAt`, for a path and each
-	 * missing ancestor, in one script and so one round trip (`Runtime.deepestExisting`).
-	 * Each step is the same shell as the method it stands for: `test` and the
-	 * `ls` that tells "not there" from "not allowed to look" (`stat`), then
-	 * `REAL` (`realpath`).
+	 * In one script, and so one round trip: each step is the shell of the method
+	 * it stands for.
 	 */
 	async deepestExisting(
 		chain: readonly string[],
@@ -744,7 +557,7 @@ export abstract class RemoteShellRuntime {
 			{ args: chain },
 		);
 		if (result.code === 3) return undefined;
-		if (result.code !== 0) throw this.fileError(chain[0]!, result);
+		if (!succeeded(result)) throw this.fileError(chain[0]!, result);
 		const text = result.stdout.toString("utf8");
 		const first = text.indexOf("\n");
 		const second = text.indexOf("\n", first + 1);
@@ -757,17 +570,14 @@ export abstract class RemoteShellRuntime {
 	}
 
 	/**
-	 * The honest replacement for `fs.watch`: a poll, said out loud.
+	 * A poll. What is polled is the *content* of `HEAD`, `packed-refs` and every
+	 * loose ref, reduced to a `cksum` on the far side so that the answer is one
+	 * short line however many refs there are. Content rather than mtime because
+	 * timestamps are minute-resolution on some machines, and a `HEAD` that changed
+	 * twice inside a minute is exactly the case a checkout produces.
 	 *
-	 * What is polled is the *content* of `HEAD`, `packed-refs` and every loose
-	 * ref, reduced to a `cksum` on the far side so that the answer is one short
-	 * line however many refs there are. Content rather than mtime because
-	 * `ls`-grade timestamps are minute-resolution on some machines, and a `HEAD`
-	 * that changed twice inside a minute is exactly the case a checkout produces.
-	 *
-	 * A poll that cannot run ends the watch, which begins again as a local one
-	 * does (`followedFolder.ts`), and at once when the machine is back. While
-	 * the machine does not answer that is what is said, and not this.
+	 * While the machine does not answer, that is what is said, and not that the
+	 * watch ended.
 	 */
 	async watchGitDirectory(
 		worktree: string,
@@ -839,12 +649,10 @@ export abstract class RemoteShellRuntime {
 	}
 
 	/**
-	 * One small POSIX script on the other machine, bounded like everything else.
-	 *
-	 * Deliberately `run` and not `exec`: these are DevHub's own scripts, made of
-	 * POSIX tools named the same everywhere, so they need nothing a person's
-	 * profile adds — and reading that profile is itself one of them, which would
-	 * otherwise be a command waiting on its own answer.
+	 * Deliberately `run` and not `exec`: DevHub's own scripts are made of POSIX
+	 * tools named the same everywhere, so they need nothing a person's profile
+	 * adds, and reading that profile is itself one of them, which would otherwise
+	 * be a command waiting on its own answer.
 	 *
 	 * A value goes in `args` (`machineScript`).
 	 */
@@ -861,10 +669,9 @@ export abstract class RemoteShellRuntime {
 		});
 	}
 
-	/** `script` on the file at `path`, its `$1`: what it did, or the failure of that file. */
 	async #onFile(path: string, script: string): Promise<ExecResult> {
 		const result = await this.sh(script, { args: [path] });
-		if (result.code !== 0) throw this.fileError(path, result);
+		if (!succeeded(result)) throw this.fileError(path, result);
 		return result;
 	}
 

@@ -1,17 +1,7 @@
 /**
  * Agents put together as a group (`docs/group-chat.md`, "Making a group of
- * Agents"): one dragged onto another, or onto the group's page, or picked
- * for one from its menu or the command line. All of them come to `group`.
- *
- * What it does is `groupingOf`'s to say (`model/grouping.ts`): the words a
- * drag or a row says are the ones this carries out. It is all or nothing:
- * everyone joins and the group's page is shown, or nothing is changed and
- * why is said. The notice that says it is done takes it back with 「取り消す」
- * as if it had never been: the group and its log, and what was on screen
- * with the keyboard where it was. No Agent is told anything of either: one
- * hears of its group with its first turn there. It stands, on screen and
- * then in the notification history, for as long as it can be taken back:
- * once anything else happens in the group its button is gone from both.
+ * Agents"). The words a drag or a row says (`groupingOf`) are the ones carried
+ * out here.
  */
 
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
@@ -29,10 +19,12 @@ const LEAVES_THE_GROUP =
 	"外すには、グループのページでメンバーの × を押してください。";
 
 export interface GroupingPorts {
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	readonly groups: () => Pick<GroupService, "wire" | "joinTogether">;
-	/** Show the Workspace's group with the keys: what puts back what was on screen. */
+	/**
+	 * Shows the Workspace's group with the keys, and answers what puts back what
+	 * was on screen.
+	 */
 	readonly show: (workspaceId: WorkspaceId) => Promise<() => Promise<void>>;
 	readonly questions: Pick<Questions, "act" | "pick">;
 	readonly notices: Pick<Notices, "report" | "resolve">;
@@ -45,7 +37,6 @@ export class Grouping {
 		this.#ports = ports;
 	}
 
-	/** What the window asks of it. */
 	readonly calls: FamilyAnswers<typeof GROUPING_CALLS> = {
 		groupRoster: (workspaceId) => this.#roster(workspaceId),
 		groupAgents: (workspaceId, agentId, onto) =>
@@ -58,7 +49,7 @@ export class Grouping {
 		return { members, others };
 	}
 
-	/** Put `agentId` together with `onto`: another Agent, or (undefined) the group of `workspaceId` itself. */
+	/** `onto` undefined: with the group of `workspaceId` itself. */
 	async group(
 		workspaceId: WorkspaceId,
 		agentId: AgentId,
@@ -102,7 +93,6 @@ export class Grouping {
 		});
 	}
 
-	/** The person picks which Agent of its Workspace `agentId` is put together with. */
 	async choose(agentId: AgentId): Promise<void> {
 		const act = this.#ports.questions.act();
 		const workspace = this.#ports.model().workspaceForAgent(agentId);

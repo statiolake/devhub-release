@@ -1,7 +1,3 @@
-/**
- * `devhub --tell pane …` and `term …`: handed to the pane service.
- */
-
 import { anAgentId } from "../../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { tellCaller } from "../caller.js";
@@ -12,9 +8,13 @@ import { setup, viaSocket, desktop } from "../service.testKit.js";
 import { THIS_MACHINE } from "../../../../model/machineId.js";
 
 describe("pane and term", () => {
-	const fromAgent = parsePaneOrigin("local\tw1\taaaa1111-0000");
+	const fromAgent = parsePaneOrigin(
+		"local\tf0000000-0000-4000-8000-000000000001\taaaa1111-0000-4000-8000-000000000000",
+	);
 
-	const fromTerminal = parsePaneOrigin("local\tw1\tnone");
+	const fromTerminal = parsePaneOrigin(
+		"local\tf0000000-0000-4000-8000-000000000001\tnone",
+	);
 
 	it("forward the words to the pane service, as the caller asked them", async () => {
 		const { ports, service } = setup();
@@ -36,9 +36,12 @@ describe("pane and term", () => {
 				name: "pane",
 				words: ["split", "right"],
 				caller: {
-					actor: { kind: "agent", agentId: "aaaa1111-0000" },
+					actor: {
+						kind: "agent",
+						agentId: "aaaa1111-0000-4000-8000-000000000000",
+					},
 					machine: THIS_MACHINE,
-					workspaceId: "w1",
+					workspaceId: "f0000000-0000-4000-8000-000000000001",
 					selfTty: "/dev/pts/4",
 					startRecord: expect.any(Function) as unknown,
 				},
@@ -49,7 +52,7 @@ describe("pane and term", () => {
 				caller: {
 					actor: { kind: "person" },
 					machine: THIS_MACHINE,
-					workspaceId: "w1",
+					workspaceId: "f0000000-0000-4000-8000-000000000001",
 					selfTty: "/dev/pts/4",
 					startRecord: expect.any(Function) as unknown,
 				},
@@ -67,11 +70,11 @@ describe("pane and term", () => {
 			return ports.paneRuns.at(-1)!.caller.startRecord!;
 		};
 		expect((await record(fromAgent))("started")).toEqual({
-			parent: "aaaa1111-0000",
+			parent: "aaaa1111-0000-4000-8000-000000000000",
 		});
 		expect((await record(fromTerminal))("started")).toEqual({});
 		const asked = await record(fromAgent);
-		await ports.manageAgent(anAgentId("aaaa1111-0000"));
+		await ports.manageAgent(anAgentId("aaaa1111-0000-4000-8000-000000000000"));
 		expect(() => asked("started")).toThrow(
 			/devhub --tell agent new --managed --task <t> … で始めてください/u,
 		);
@@ -108,7 +111,11 @@ describe("pane and term", () => {
 describe("callers DevHub did not start", () => {
 	it("ask pane and term as themselves, guarded like an Agent", async () => {
 		const { ports, service } = setup();
-		await viaSocket(service, ["pane", "list", "--workspace", "w1"], desktop);
+		await viaSocket(
+			service,
+			["pane", "list", "--workspace", "f0000000-0000-4000-8000-000000000001"],
+			desktop,
+		);
 		expect(ports.paneRuns.map((run) => run.caller.actor)).toEqual([
 			{ kind: "external", label: "claude-desktop" },
 		]);

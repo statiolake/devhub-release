@@ -1,8 +1,7 @@
 /**
  * A file's name on one line, cut in its middle where it is longer than its
- * place: how it begins and how it ends (`conversationTr….test.tsx`) are both
- * what tells it from the names beside it (`docs/design-language.md`, "A cut
- * keeps the end that tells things apart").
+ * place (`docs/design-language.md`, "A cut keeps the end that tells things
+ * apart").
  */
 
 import type { ReactNode } from "react";
@@ -10,11 +9,7 @@ import type { ReactNode } from "react";
 /** How many characters before its extensions the end keeps. */
 const KEPT = 4;
 
-/**
- * `name` in the part that gives way and the end that stays: its extensions
- * and a few characters before them. One not much longer than that end is not
- * parted.
- */
+/** One not much longer than its end is not parted. */
 export function splitName(name: string): {
   readonly start: string;
   readonly end: string;
@@ -52,7 +47,10 @@ export function CutName({
   );
 }
 
-/** What comes before a name and gives way first, from its start: what is next to the name stays longest. Longer than an ellipsis, it is gone where only a part of one has room. */
+/**
+ * What comes before a name and gives way first. Longer than an ellipsis, it is
+ * gone where only a part of one has room.
+ */
 export function CutLead({ text }: { readonly text: string }) {
   return (
     <span

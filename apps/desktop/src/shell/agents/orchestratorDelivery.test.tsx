@@ -1,21 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The run mode in the window's status bar: the three modes side by side,
- * the one in force filled, one press to change it; why the mode is as it
- * is (saving by itself, the nightly switch) is the set's tooltip. Nothing
- * waits to be delivered, so there is no pending count.
- */
-
-// @vitest-environment jsdom
-
-/**
- * The run mode in the window's status bar: the three modes side by side,
- * the one in force filled, one press to change it; why the mode is as it
- * is (saving by itself, the nightly switch) is the set's tooltip. Nothing
- * waits to be delivered, so there is no pending count.
- */
-
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -93,7 +77,6 @@ function item(): HTMLElement {
   return found;
 }
 
-/** The mode in force: the one choice that is checked. */
 function chosen(): HTMLElement {
   return within(item()).getByRole("radio", { checked: true });
 }

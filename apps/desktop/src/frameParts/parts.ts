@@ -1,9 +1,6 @@
 /**
- * A frame's half of the UI parts that takes a script (`/.devhub/parts.js`,
- * an ES module): the keys of the roles, the menus, the elements, and the
- * two motions a frame plays itself; and while the page is off screen, what
- * turns for ever stands still. The looks are `/.devhub/parts.css`, and
- * need nothing of this.
+ * The script of the UI parts (`/.devhub/parts.js`; `docs/extensions.md`, "The
+ * UI parts"). While the page is off screen, what turns for ever stands still.
  */
 
 import { holdStill } from "../shell/heldStill";

@@ -1,14 +1,12 @@
 /**
- * The Editor's container files: `EditorFiles` over a container's
- * toolchain, against the `docker` that is a script (`fakeDocker.fixture.ts`).
- * Every `docker exec` DevHub composes runs for real on this machine, so a
- * "container" path is a path here, under the test's own directory.
+ * Over the `docker` that is a script (`fakeDocker.fixture.ts`), every `docker
+ * exec` DevHub composes runs for real on this machine: a "container" path is a
+ * path here.
  */
 
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTempDir } from "../../model/temp.testKit.js";
@@ -17,13 +15,10 @@ import type { Workspace } from "../../model/workspace.js";
 import { containerAttachment } from "../../model/container.js";
 import { fakeContainers, fakeDocker } from "../runtime/fakeDocker.fixture.js";
 import { LocalRuntime } from "../runtime/local.js";
-import { versionOf } from "../runtime/wholeFile.js";
 import { containerFiles, NO_CONTAINER } from "./editorHost.js";
 import { EditorFiles, type FileChange } from "./files.js";
+import { aWrite, hashText, readText, utf8Read } from "./files.testKit.js";
 import { until } from "../../model/waiting.testKit.js";
-
-/** The hash of a file holding `text` as UTF-8: what its machine's `sha256sum` says. */
-const hashText = (text: string): string => versionOf(Buffer.from(text, "utf8"));
 
 const ID = "a".repeat(64);
 const REBUILT = "b".repeat(64);
@@ -61,24 +56,12 @@ describe("the Editor's container files, through a container's toolchain", () => 
 		const path = join(inside, "lib.rs");
 		await writeFile(path, "fn main() {}\n");
 		await chmod(path, 0o750);
-		const read = await files.read(path);
-		expect(read).toEqual({
-			kind: "text",
-			text: "fn main() {}\n",
-			encoding: "utf-8" as const,
-			bom: false,
-			hash: hashText("fn main() {}\n"),
-		});
-		if (read.kind !== "text") throw new Error("not read");
+		const read = await readText(files, path);
+		expect(read).toEqual(utf8Read("fn main() {}\n"));
 		const toRead = await docker.log();
-		const written = await files.write({
-			path,
-			text: "fn main() { run() }\n",
-			encoding: "utf-8" as const,
-			bom: false,
-			hash: read.hash,
-			force: false,
-		});
+		const written = await files.write(
+			aWrite(path, "fn main() { run() }\n", read.hash),
+		);
 		expect(written).toEqual({
 			kind: "written",
 			hash: hashText("fn main() { run() }\n"),
@@ -87,7 +70,6 @@ describe("the Editor's container files, through a container's toolchain", () => 
 		});
 		expect(await readFile(path, "utf8")).toBe("fn main() { run() }\n");
 		expect((await stat(path)).mode & 0o777).toBe(0o750);
-		// Both went into the container by its id, the write as one command.
 		const into = `exec -i ${ID} /bin/sh -c`;
 		expect(toRead).toContain(into);
 		const toWrite = (await docker.log()).slice(toRead.length);
@@ -97,17 +79,9 @@ describe("the Editor's container files, through a container's toolchain", () => 
 	it("refuses a write over a file that changed in the container (E949), unless forced", async () => {
 		const path = join(inside, "x.rs");
 		await writeFile(path, "one\n");
-		const read = await files.read(path);
-		if (read.kind !== "text") throw new Error("not read");
+		const read = await readText(files, path);
 		await writeFile(path, "changed inside\n");
-		const request = {
-			path,
-			text: "mine\n",
-			encoding: "utf-8" as const,
-			bom: false,
-			hash: read.hash,
-			force: false,
-		};
+		const request = aWrite(path, "mine\n", read.hash);
 		expect(await files.write(request)).toEqual({ kind: "changed" });
 		expect(await readFile(path, "utf8")).toBe("changed inside\n");
 		expect((await files.write({ ...request, force: true })).kind).toBe(
@@ -125,13 +99,7 @@ describe("the Editor's container files, through a container's toolchain", () => 
 		await until("the change", () => changes.length === 1);
 		expect(changes[0]).toEqual({
 			path,
-			read: {
-				kind: "text",
-				text: "b\n",
-				encoding: "utf-8",
-				bom: false,
-				hash: hashText("b\n"),
-			},
+			read: utf8Read("b\n"),
 		});
 		await rm(path);
 		await until("the deletion", () => changes.length === 2);
@@ -144,8 +112,6 @@ describe("the Editor's container files, through a container's toolchain", () => 
 		await files.read(path);
 		files.watch([path]);
 		await writeFile(join(state, `stopped-${ID}`), "");
-		// Several polls: none asks for the toolchain, so none starts it, and a
-		// look that reached nothing is no change.
 		const asked = () =>
 			readFileSync(join(state, "log"), "utf8").split("\n").length;
 		const before = asked();
@@ -158,8 +124,7 @@ describe("the Editor's container files, through a container's toolchain", () => 
 					said.split("\n").some((line) => line.startsWith("start ")),
 				);
 		expect(await started()).toBe(false);
-		// the rule: a command may first find it stopped and be refused;
-		// the next asking for the toolchain starts it.
+		// It may first find it stopped, and be refused: the next one starts it.
 		let read = await files.read(path);
 		if (read.kind === "refused") {
 			expect(read.reason).toMatch(/not running|stopped|exited/u);
@@ -185,7 +150,6 @@ describe("the Editor's container files, through a container's toolchain", () => 
 		await writeFile(join(state, `gone-${ID}`), "");
 		const noticed = await files.read(path);
 		expect(noticed.kind).toBe("refused");
-		// The next look asks for the toolchain again: the new container's.
 		expect((await files.read(path)).kind).toBe("text");
 		expect(await docker.log()).toContain(`exec -i ${REBUILT} /bin/sh -c`);
 	});

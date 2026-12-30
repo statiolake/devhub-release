@@ -1,11 +1,3 @@
-/**
- * Streaming dictation around a recogniser that is not a streaming one
- * (`dictationStream.ts`): where utterances start and end, what is committed
- * and when, how often the tentative pass runs, and that committed text only
- * ever grows. The recogniser is a fake that names what it was given, so no
- * whisper.cpp is needed.
- */
-
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { joinBytes } from "../../model/joinBytes.js";
 import { joinSpoken } from "../../model/spokenText.js";
@@ -76,8 +68,6 @@ function stream(transcriber: Transcriber, tuning = DEFAULT_TUNING) {
 	);
 	return { s, updates };
 }
-
-// --- the segmenter -------------------------------------------------------------
 
 /** Fixed thresholds — start 0.03, end 0.02 — so the noise floor does not move them. */
 const FIXED: VadTuning = { ...DEFAULT_TUNING, minLevel: 0.03 };
@@ -185,8 +175,6 @@ describe("joining phrases", () => {
 	});
 });
 
-// --- the stream ----------------------------------------------------------------
-
 describe("a dictation as it is spoken", () => {
 	it("shows the utterance being spoken as tentative, again only once a second more is heard", async () => {
 		const fake = new FakeTranscriber();
@@ -234,7 +222,6 @@ describe("a dictation as it is spoken", () => {
 		await settle();
 		s.push(silence(0.8));
 		await settle();
-		// The utterance and 300 ms after it is committed, with the full decoder.
 		expect(updates.at(-1)).toEqual({ committed: "t13", tentative: "" });
 		expect(fake.calls.at(-1)!.options.partial).toBe(false);
 		s.push(tone(1.5));

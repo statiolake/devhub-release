@@ -1,12 +1,6 @@
-/* ------------------------------------------------------- alerts and sheets */
-
 /*
- * The dialog (`components/shell/Dialog.tsx`; `docs/design-language.md`,
- * "Dialog"): what DevHub stops to ask that is not a choice from a list. A
- * panel 440 wide with all four corners, hung under the title bar over the
- * scrim; its buttons end at the right, the default one last. The scrim
- * fades in as the panel arrives as a float, and both leave together
- * (`.modal-slot[data-leaving]`, below).
+ * The dialog (`components/shell/Dialog.tsx`; `docs/design-language.md`, "Dialog
+ * and questions").
  */
 .mac-dialog-scrim {
   position: fixed;
@@ -18,8 +12,6 @@
   animation: mac-fade-in var(--motion-fast) var(--ease-standard);
 }
 
-/* A float of the window's: its tier is in the float layer
-   (`window/floats.ts`), and nowhere else. */
 :where(#floats) .mac-dialog-scrim {
   z-index: var(--z-sheet);
 }
@@ -34,8 +26,7 @@
   animation: picker-popover-in var(--motion-base) var(--ease-enter);
 }
 
-/* A dialog of words and buttons; one made of a picker's bands (the
-   wizard's wait) is laid by them (`.picker`). */
+/* One made of a picker's bands (the wizard's wait) is laid by them (`.picker`). */
 .mac-dialog:not(.picker) {
   gap: var(--space-3);
   padding: var(--space-5);
@@ -56,8 +47,7 @@
   color: var(--secondary);
   font-size: var(--text-body);
   line-height: var(--leading);
-  /* A question of several lines keeps them, as the picker's does (each
-     thing a close would lose on its own line). */
+  /* Each thing a close would lose is on its own line. */
   white-space: pre-line;
 }
 
@@ -70,8 +60,7 @@
   width: 100%;
 }
 
-/* A field of several lines: its own line breaks are the message, so it
-   wraps and scrolls instead of collapsing them. */
+/* Its own line breaks are the message. */
 .mac-dialog-field[data-lines="many"] {
   min-height: calc(9 * var(--leading));
   padding: var(--space-2);
@@ -84,9 +73,7 @@
   margin-top: var(--space-2);
 }
 
-/* The answers under a question (`Answers.tsx`): a row ending at the
-   trailing edge; a column at the surface's width when they do not fit side
-   by side, where a label still too wide is cut. */
+/* A column where they do not fit side by side. */
 .mac-answers {
   display: flex;
   min-width: 0;
@@ -94,8 +81,6 @@
   gap: var(--space-2);
 }
 
-/* What an extension contributes stands at the leading edge, the answers at
-   the trailing one. */
 .mac-answers-contribution {
   display: flex;
   gap: var(--space-2);
@@ -118,9 +103,10 @@
   text-overflow: ellipsis;
 }
 
-/* A picker or a dialog that is leaving (`ShellDocument.tsx`, the modal
-   layer's slot): the float fades in place, half a rise down, the scrim with
-   it; neither takes a key or the pointer. */
+/*
+ * A picker or a dialog that is leaving (`ShellDocument.tsx`, the modal layer's
+ * slot).
+ */
 .modal-slot {
   display: contents;
 }
@@ -137,8 +123,7 @@
   pointer-events: none;
 }
 
-/* Facts, as label and value in two columns (`Facts.tsx`): what answering a
-   question is about. One value to a line, whole. */
+/* `Facts.tsx`. */
 .mac-facts {
   display: grid;
   min-width: 0;
@@ -169,8 +154,10 @@
   color: var(--secondary);
 }
 
-/* What is used of a machine (`Reach`): before the other facts, a warning on
-   its wash. With nothing of it to tell it is a sentence like any other. */
+/*
+ * What is used of a machine (`Reach`). With nothing of it to tell it is a
+ * sentence like any other.
+ */
 .mac-reach {
   display: flex;
   flex-direction: column;
@@ -190,7 +177,6 @@
   background: var(--severity-warning-wash);
 }
 
-/* What cannot be told is as loud as what can. */
 .mac-reach .mac-facts-note {
   color: var(--primary);
 }
@@ -207,12 +193,9 @@
   -webkit-font-smoothing: antialiased;
 }
 
-/* ----------------------------------------------------------- empty states */
-
 /*
- * What a surface says when it has nothing to show. A large quiet glyph, one
- * sentence, and at most one action — the Finder's empty-folder idiom, not a
- * card with a heading and a paragraph.
+ * One shape wherever there is nothing (`docs/design-language.md`, "Controls",
+ * an empty state).
  */
 .mac-empty {
   display: flex;
@@ -253,16 +236,17 @@
   text-wrap: pretty;
 }
 
-/* No wider than the surface: answers that do not fit then stand in a column
-   (`AnswerRow`), never past its edges. */
+/*
+ * No wider than the surface, so that answers that do not fit stand in a column
+ * (`AnswerRow`).
+ */
 .mac-empty-actions {
   max-width: 100%;
   justify-content: center;
   margin-top: var(--space-2);
 }
 
-/* The keys that matter where nothing is yet (`KeyHints.tsx`): what each does,
-   and its keys at the trailing edge. */
+/* `KeyHints.tsx`. */
 .mac-key-hints {
   display: grid;
   grid-template-columns: auto auto;
@@ -285,9 +269,7 @@
   text-align: end;
 }
 
-/* A failure reads as one before it is read: the glyph takes the danger ink,
-   the title the primary ink, and what the reader may want to quote can be
-   selected. */
+/* What the reader may want to quote can be selected. */
 .mac-empty[data-tone="failure"] .mac-empty-glyph {
   color: var(--severity-error);
 }
@@ -302,15 +284,12 @@
   overflow-wrap: anywhere;
 }
 
-/* The spinner (`docs/design-language.md`, "States, once", Busy): the one
-   there is. 12, in the working status's colour, in place of the glyph or
-   the mark; in a button, in the button's ink. A ring with its gap, turning
-   once in six `--motion-fast`: an animated image (`motion/spinner.webp`,
-   drawn by `scripts/motion_images.py` from the tokens) used as the mask
-   over its colour, so it takes the theme's colour as a glyph does. The
-   compositor turns an image alone; a CSS animation cost the document's
-   thread on every frame (docs/motion.md, "What may animate"). Under
-   reduced motion it stands still: the ring with its gap. */
+/*
+ * The one spinner (`docs/design-language.md`, "States, once", Busy): a ring
+ * with its gap, turning once in six `--motion-fast`. An animated image, not a
+ * CSS animation (`docs/motion.md`, "What may animate";
+ * `scripts/motion_images.py` draws it).
+ */
 .mac-spinner {
   display: inline-block;
   width: var(--icon-size-small);
@@ -320,7 +299,6 @@
   mask: url("./motion/spinner.webp") center / 100% 100% no-repeat;
 }
 
-/* A mark left going turns at a walk: twenty-five `--motion-base`. */
 @keyframes mac-spin {
   to {
     transform: rotate(360deg);

@@ -35,7 +35,7 @@ describe("promptCacheFacts", () => {
       "キャッシュ: 有効 · 残り 38 分（TTL 1 時間） · 37 分後に Auto-compact · ヒット 91% · ミス 0",
     );
     const [off] = promptCacheFacts(cache, now);
-    expect(off?.text).not.toContain("auto-compact");
+    expect(off?.text).not.toContain("Auto-compact");
   });
 
   it("turns the waiting colour in the last fifth of its life", () => {

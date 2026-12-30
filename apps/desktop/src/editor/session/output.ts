@@ -1,21 +1,4 @@
-/**
- * A command's output (`docs/editor.md` "Command output"): what a command
- * says in more than one line (`:ls`, `:reg`, `:!cmd`, `:set --help`,
- * `:lsp info`) is a read-only buffer of no file, Neovim's scratch
- * (`nofile`) buffer, shown in a window below the current one. It is a
- * `list` buffer (`addList`) named by the command, so every motion, search,
- * yank, window command and `:q` / `:bd` work on it as on any buffer, and
- * the one binding table applies: it has no keys of its own.
- *
- * - **One buffer per command.** Running the command again replaces the
- *   text of the buffer it made (`listText`), shown where it is.
- * - **The focus stays.** The cursor, the window and the mode are left
- *   exactly where they were, at the first run and every run after: the
- *   person goes into the output with the window commands (`CTRL-W j`, a
- *   click) and leaves or closes it with them (`:q`).
- * - **Its height** is its lines, at most Neovim's 'previewheight' (`OUTPUT_HEIGHT`).
- * - One line is not output: it stays the message line (`messages.ts`).
- */
+/** A command's output: `docs/editor.md` "Command output". */
 
 import type { CommandOutput } from "../../model/commandLine";
 import type { BufferId } from "../core/types";
@@ -31,10 +14,8 @@ import {
   type SessionStep,
 } from "./model";
 
-/** Neovim's 'previewheight': the most lines an output window opens with. */
 export const OUTPUT_HEIGHT = 12;
 
-/** The output buffer `command` made, if there is one. */
 export function outputBuffer(
   session: Session,
   command: string,
@@ -45,16 +26,9 @@ export function outputBuffer(
   return undefined;
 }
 
-/**
- * `command`'s output `text` (more than one line): its buffer's text
- * replaced, or a new buffer; shown in a new place below the current
- * window's when no window shows it, its height its lines (at most
- * `OUTPUT_HEIGHT`), the keyboard left where it was.
- */
 export function showOutput(
   session: Session,
   output: CommandOutput & {
-    /** The buffer it is about (`:lsp info`'s), whose state it follows. */
     readonly about?: BufferId;
   },
 ): SessionStep {
@@ -78,11 +52,11 @@ export function showOutput(
   // Its lines, and the row over them that names the window: less than two of them high.
   const lines = Math.min(output.text.split("\n").length, OUTPUT_HEIGHT) + 2;
   return andThen(step, (next) =>
-    splitWindow(next, { side: "below", buffer, size: lines, focus: false }),
+    splitWindow(next, { side: "down", buffer, size: lines, focus: false }),
   );
 }
 
-/** `text` as an output of `command` replaced where it is, when the buffer is there (a live output: `:lsp info`). */
+/** For a live output (`:lsp info`). */
 export function refreshOutput(
   session: Session,
   command: string,
@@ -94,7 +68,6 @@ export function refreshOutput(
   return outputNow(session, buffer, { text });
 }
 
-/** The output `buffer` with `now` in its place, drawn again where it is. */
 function outputNow(
   session: Session,
   buffer: BufferId,

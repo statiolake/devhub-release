@@ -1,34 +1,16 @@
 /**
- * A line of UI text is the same height whatever script is on it (the
- * person: 「日本語が混ざろうが行の高さは変わらないようにしてね」).
- *
- * With `line-height: normal` it was not: a glyph the system font has no
- * shape for comes from a fallback font (kana, kanji and 「」 from a CJK font,
- * an emoji from the colour emoji font) whose ascent is taller, and `normal`
- * makes the line as tall as the tallest font on it. So a Sidebar row with
- * Japanese in it lost its descenders at the bottom of the row's one-line
- * box, and a chip, a tab or a paragraph with Japanese was a pixel or two
- * taller than the same thing in Latin. The UI's line height is a number now
- * (`--line-height-ui`, `tokens.css`), inherited by everything.
- *
- * Two halves. The stylesheets: nothing puts `normal` back — no
- * `line-height: normal`, no `font:` shorthand without a line height (the
- * shorthand resets it), the windows that do not load `tokens.css` carry the
- * same value. And the layout, in DevHub's own Electron: each kind of line —
- * a Sidebar row, plain text, a transcript paragraph, a chip, a tab, a
- * popover's body, the prompt's buttons — drawn once in Latin and once with
- * Japanese, 「」 and an emoji, at the same height, and the Sidebar row's text
- * not clipped. The layout half needs a display: on Linux without one it runs
- * under `scripts/with-xvfb.sh` when Xvfb is there, and is skipped otherwise.
+ * A line of UI text is the same height whatever script is on it
+ * (`docs/design-language.md`, "Type and icons"): the stylesheets put no
+ * `normal` back, and in DevHub's own Electron each kind of line is as tall in
+ * Latin as with Japanese, 「」 and an emoji.
  */
 import { needs } from "../../model/needs.testKit";
 import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
-import { stylesheets } from "../../../test/sheet";
+import { stylesheets, uncommented } from "../../../test/sheet";
 import { layOut, lacksLayout, SRC } from "./layoutPage.testKit";
 
-/** The value a stylesheet gives `--line-height-ui`. */
 function tokenIn(file: string): string | undefined {
   return /--line-height-ui:\s*([^;]+);/u.exec(readFileSync(file, "utf8"))?.[1];
 }
@@ -36,8 +18,7 @@ function tokenIn(file: string): string | undefined {
 describe("the stylesheets", () => {
   const sheets = stylesheets(SRC).map((file) => ({
     file: relative(SRC, file),
-    // Comments say `normal` in passing; only declarations count.
-    text: readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//gu, ""),
+    text: uncommented(readFileSync(file, "utf8")),
   }));
 
   it("define the UI's line height once, on the root every window loads", () => {
@@ -45,7 +26,6 @@ describe("the stylesheets", () => {
     expect(token).toBe("calc(15.5 / 13)");
     const text = readFileSync(join(SRC, "shell/styles/tokens.css"), "utf8");
     expect(text).toContain("line-height: var(--line-height-ui);");
-    // A form control's own stylesheet sets `normal`; it inherits instead.
     expect(text).toMatch(
       /:where\(button, input, select, textarea, optgroup\) \{\s*line-height: inherit;/u,
     );
@@ -83,7 +63,7 @@ describe("the stylesheets", () => {
 const LATIN = "Deploy the queue, gjpqy ÀÉ";
 const MIXED = "日本語「確認」gjpqy ÀÉ 🚀";
 
-/** Each kind of line, as its component draws it (`text` is one line). */
+/** Each as its component draws it; `text` is one line. */
 const SAMPLES: Record<string, (text: string) => string> = {
   "sidebar row": (text) =>
     `<div class="app-shell"><nav class="sidebar"><div class="sidebar-row workspace-row"><div class="row-head"><button class="sidebar-context-button"><span class="row-text" data-measure><span class="mac-list-title row-label">${text}</span></span></button></div></div></nav></div>`,

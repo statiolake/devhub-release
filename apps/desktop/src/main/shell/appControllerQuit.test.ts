@@ -1,14 +1,7 @@
 /**
- * What `AppController` does once DevHub is quitting (`lifecycle.ts`,
- * `docs/process-model.md` "Quitting"). Its methods are called on an object
- * holding only what they read: the
- * whole controller needs Electron.
- *
- * DevHub crashed with "A JavaScript error occurred in the main process" when
- * it was quit while busy: a page's message, a failure's publication or the
- * model's moves reached `shellWindow()` after the window was destroyed. These
- * are the gates that make that a state, each asked directly here; the quit
- * test (`test/app/quit-fuzz.mjs`) quits the real app at many moments.
+ * Its methods are called on an object holding only what they read: the whole
+ * controller needs Electron. `test/app/quit-fuzz.mjs` quits the real app at
+ * many moments.
  */
 
 import { hushed } from "../../model/console.testKit.js";
@@ -31,49 +24,20 @@ import {
 	pagesClosed,
 	resetLifecycleForTests,
 	runtimesLetGo,
-	shutdown,
 } from "./lifecycle.js";
+import { holdShutdownIn } from "./lifecycle.testKit.js";
 import { quietNotices } from "./notices.testKit.js";
 import { Operations } from "./operations.js";
 import type { SecretsWiring } from "./secretsWiring.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import { confirmationRequired } from "../../ipc/appShell.testKit.js";
 
-/** An `AppController` that has only `fields`, and is still starting. */
 function controller(fields: object) {
 	return Object.assign(
 		Object.create(AppController.prototype),
 		{ services: new LateServices() },
 		fields,
 	);
-}
-
-const quiet = { log: () => undefined, warn: () => undefined };
-
-/**
- * DevHub held in `phase`: `stopping`; or `stopped`, the runtimes being let go
- * of. The function it answers ends the shutdown.
- */
-function holdIn(phase: "stopping" | "stopped"): () => Promise<void> {
-	hushed("log");
-	let release: () => void = () => undefined;
-	const held = {
-		name: "held",
-		run: () =>
-			new Promise<void>((resolve) => {
-				release = resolve;
-			}),
-	};
-	const done = shutdown(
-		phase === "stopped"
-			? { stopping: [], stopped: [held] }
-			: { stopping: [held], stopped: [] },
-		{ ...quiet, deadlineMs: 60_000 },
-	);
-	return async () => {
-		release();
-		await done;
-	};
 }
 
 afterEach(() => {
@@ -83,18 +47,18 @@ afterEach(() => {
 });
 
 describe("the phases the gates ask", () => {
-	it("are what holdIn says they are", async () => {
-		holdIn("stopped");
+	it("are what holdShutdownIn says they are", async () => {
+		holdShutdownIn("stopped");
 		expect([pagesClosed(), runtimesLetGo()]).toEqual([true, true]);
 		resetLifecycleForTests();
-		holdIn("stopping");
+		holdShutdownIn("stopping");
 		expect([pagesClosed(), runtimesLetGo()]).toEqual([false, false]);
 	});
 });
 
 describe("drawing on the pages", () => {
-	// Seed 196: a GitHub round under way at the quit moved the board after
-	// the window was gone, and the board's publication retitled the window.
+	// A GitHub round under way at the quit moved the board after the window was
+	// gone, and the board's publication retitled the window.
 	it("retitles no window once the pages are closed", async () => {
 		const title = new WindowTitle({
 			snapshot: () => coordinatorFor(scratchModel()).snapshot(),
@@ -102,7 +66,7 @@ describe("drawing on the pages", () => {
 			repositories: () => ({ workspaces: [] }),
 		});
 		expect(() => title.refresh()).toThrow(/has not been created/);
-		holdIn("stopped");
+		holdShutdownIn("stopped");
 		expect(() => title.refresh()).not.toThrow();
 	});
 });
@@ -115,7 +79,7 @@ describe("a failure published once the pages are closed", () => {
 	};
 
 	it("is said on the log as the quit's while the runtimes are let go of", async () => {
-		holdIn("stopped");
+		holdShutdownIn("stopped");
 		const said = vi.spyOn(console, "log");
 		const errors = vi.spyOn(console, "error");
 		const notices = quietNotices();
@@ -143,10 +107,10 @@ describe("the model's moves once the pages are closed", () => {
 			perform,
 		});
 		coordinator.take();
-		holdIn("stopped");
+		holdShutdownIn("stopped");
 		const warned = hushed("warn");
 		operations.apply({
-			type: "set_workspace_managed",
+			kind: "set_workspace_managed",
 			workspaceId,
 			managed: true,
 		});
@@ -156,7 +120,7 @@ describe("the model's moves once the pages are closed", () => {
 		]);
 		// Said once: the event was taken.
 		operations.apply({
-			type: "set_workspace_managed",
+			kind: "set_workspace_managed",
 			workspaceId,
 			managed: true,
 		});
@@ -177,7 +141,7 @@ describe("a close's question that comes once the pages are closed", () => {
 		expect(() => questions.raise(outcome, anAct())).toThrow(
 			/has not been created/,
 		);
-		holdIn("stopped");
+		holdShutdownIn("stopped");
 		const said = vi.spyOn(console, "log");
 		expect(questions.raise(outcome, anAct())).toBe(outcome);
 		expect(String(said.mock.calls.at(-1)?.[0])).toBe(
@@ -226,13 +190,13 @@ describe("work in flight that fails as DevHub goes", () => {
 	it("is a terminal request's error while DevHub runs or stops", async () => {
 		const errors = hushed("error");
 		terminalRefused(failed());
-		holdIn("stopping");
+		holdShutdownIn("stopping");
 		terminalRefused(failed());
 		expect(errors).toHaveBeenCalledTimes(2);
 	});
 
 	it("is said as the quit's once the runtimes are let go of", async () => {
-		holdIn("stopped");
+		holdShutdownIn("stopped");
 		const said = vi.spyOn(console, "log");
 		const errors = vi.spyOn(console, "error");
 		expect(terminalRefused(failed())).toMatchObject({ ok: false });
@@ -242,8 +206,8 @@ describe("work in flight that fails as DevHub goes", () => {
 		expect(errors).not.toHaveBeenCalled();
 	});
 
-	// Seed 412: a start in flight as the process host was let go of failed,
-	// and so did the look after it, which said so as an error.
+	// A start in flight as the process host was let go of failed, and so did the
+	// look after it, which said so as an error.
 	it("is the quit's in the look after a failed start, once the runtimes are let go of", async () => {
 		const look = () =>
 			Object.assign(Object.create(TmuxTerminalRuntime.prototype), {
@@ -261,11 +225,11 @@ describe("work in flight that fails as DevHub goes", () => {
 			);
 		const errors = hushed("error");
 		expect(await look()).toBeUndefined();
-		holdIn("stopping");
+		holdShutdownIn("stopping");
 		await look();
 		expect(errors).toHaveBeenCalledTimes(2);
 		resetLifecycleForTests();
-		holdIn("stopped");
+		holdShutdownIn("stopped");
 		const said = vi.spyOn(console, "log");
 		await look();
 		expect(errors).toHaveBeenCalledTimes(2);

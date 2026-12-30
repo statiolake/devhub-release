@@ -3,6 +3,7 @@
  * itself, a compaction, the end of a turn that did not complete.
  */
 
+import { commandPrinted } from "../../model/conversation";
 import { GO_ON_LABEL } from "../../model/noticeWords";
 import type {
   CommandEntry,
@@ -14,11 +15,8 @@ import { failureSaid } from "../../model/providerWords";
 import { useGoOn } from "./ConversationContext";
 import { CopyDetail } from "./CopyDetail";
 
-/**
- * A slash command or shell-mode line, as one quiet line: what was typed,
- * and under it what it printed. It is the CLI's, not a message to the model.
- */
 export function CommandView({ entry }: { readonly entry: CommandEntry }) {
+  const printed = commandPrinted(entry);
   return (
     <div
       className="conversation-command"
@@ -27,9 +25,9 @@ export function CommandView({ entry }: { readonly entry: CommandEntry }) {
       <code className="conversation-command-line">
         {entry.line ?? "コマンドの出力"}
       </code>
-      {entry.output !== undefined && entry.output !== "" ? (
+      {printed !== undefined ? (
         <pre className="conversation-command-output">
-          <code>{entry.output}</code>
+          <code>{printed}</code>
         </pre>
       ) : null}
     </div>
@@ -42,10 +40,6 @@ const COMPACTED_BY: Readonly<Record<string, string>> = {
   auto: "自動",
 };
 
-/**
- * Where the CLI compacted the conversation: a divider across the transcript,
- * since everything above it is a summary to the model from here on.
- */
 export function CompactionView({ entry }: { readonly entry: CompactionEntry }) {
   const facts = [
     entry.trigger === undefined
@@ -68,19 +62,12 @@ export function CompactionView({ entry }: { readonly entry: CompactionEntry }) {
 }
 
 /**
- * A turn that did not complete, and why: the one turn end the transcript draws.
+ * A turn that did not complete, and why.
  *
- * A turn that completed says nothing. The Agent's last words already end it,
- * and a divider of durations, tokens and cost under every answer was ink about
- * the meter rather than the work; what a session has used is the context
- * readout under the composer and the Sidebar's rate-limit readout.
+ * A turn that completed says nothing: the Agent's last words already end it.
  *
- * The one the conversation stands at offers to go on (`goesOnFrom`), and says
- * when DevHub will by itself: its notice (`limitResumeNotice`) is put away
- * long before a limit resets.
- *
- * Why is the provider's message in its words (`failureSaid`); the reply it
- * came in, where the CLI printed that, is 「詳細をコピー」's.
+ * The one the conversation stands at says when DevHub will go on by itself too:
+ * its notice (`limitResumeNotice`) is put away long before a limit resets.
  */
 const OUTCOME_LABELS: Readonly<
   Record<Exclude<TurnEndEntry["outcome"], "completed">, string>
@@ -134,11 +121,6 @@ export function TurnEndView({
   );
 }
 
-/**
- * The CLI compacting the conversation now (`Transcript.compacting`): the
- * compaction's divider, dashed and in progress, at the end of the
- * transcript, until the compaction's own divider takes its place.
- */
 export function CompactingView() {
   return (
     <div

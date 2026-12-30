@@ -1,9 +1,8 @@
 /**
- * An extension's settings as its parts are given them (`ctx.settings`): the
- * trees and the run-time layer main told, what each part was last given of
- * them, and `settings.set`, which sets one for this run.
+ * An extension's settings as its parts are given them, and `settings.set`.
  */
 
+import type { ExtensionKey } from "../../model/page.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { isJsonObject, sameJson } from "../../model/jsonValue.js";
 import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
@@ -35,40 +34,26 @@ import type { BrokerEditor } from "./editor.js";
 /** `#trees`' key for the person's tree (no Workspace id is empty). */
 const PERSON_TREE = "";
 
-/** What the settings need of the broker. */
 export interface SettingsBroker
   extends Pick<MemberServices, "serve" | "publish"> {
   main(): RpcPeer;
-  extension(repository: string): BrokerExtension | undefined;
-  /** The Workspace a caller serves; a `ui` part's is the page that last activated it. */
+  extension(repository: ExtensionKey): BrokerExtension | undefined;
   readonly workspaceOf: ServicesBroker["workspaceOf"];
-  /** The parts there are. */
   running(): Iterable<PlacedPart>;
   readonly setBufferSetting: BrokerEditor["setBufferSetting"];
-  /** A Workspace's tree is another one than before. */
   readonly treeChanged: BrokerServices["settingsChanged"];
 }
 
 export class BrokerSettings {
   readonly #ports: SettingsBroker;
-  /**
-   * The settings trees main told (`broker/workspaceSettings`, by Workspace;
-   * `broker/personSettings` at `PERSON_TREE`): what a part's settings are
-   * read from.
-   */
   readonly #trees = new Map<string, SettingsTree>();
-  /** The settings' run-time layer main told (`broker/runSettings`): over the trees. */
   #run: LayerValues = NO_VALUES;
-  /** What each part was last given of its settings, as JSON (`keyOf`). */
+  /** What each part was last given, as JSON, by `placedPartKey`. */
   readonly #given = new Map<string, string>();
 
   constructor(ports: SettingsBroker) {
     this.#ports = ports;
     ports.serve("settings.onDidChange", () => null);
-    // `settings.set`: a part's own setting for this run, the value
-    // `:setglobal` or `:setlanguage` would set (main's one run-time layer),
-    // or with `file` the value `:setbuffer` would set in that file's
-    // buffer, in the Editor page `ui.active` reads (the part's Workspace).
     ports.serve("settings.set", async (caller, args) => {
       const [name, given, options] = args;
       const { manifest } = caller.extension;
@@ -93,7 +78,7 @@ export class BrokerSettings {
         languageId,
       );
       if (why !== undefined) throw refused(why);
-      // Of the type the manifest declares, which is one of these; `null` drops it.
+      // Of the type the manifest declares, which is one of these.
       const value = (given ?? null) as SettingValue | null;
       if (file !== undefined) {
         if (typeof file !== "string") throw refused("file is a file's path");
@@ -120,36 +105,29 @@ export class BrokerSettings {
     });
   }
 
-  /** Main told a Workspace's tree. */
   workspaceTree(workspace: WorkspaceId, settings: SettingsTree): void {
     const before = this.#trees.get(workspace);
     this.#trees.set(workspace, settings);
-    // Main tells a tree each time one is read (`#treeFor`); a part hears
-    // only a change, and the first tree told changes nothing it was given.
+    // Main tells a tree each time one is read; a part hears only a change, and
+    // the first tree told changes nothing it was given.
     if (before !== undefined && !sameJson(before, settings))
       this.#ports.treeChanged(workspace, settings);
     this.mayHaveChanged();
   }
 
-  /** Main told the person's tree. */
   personTree(settings: SettingsTree): void {
     this.#trees.set(PERSON_TREE, settings);
     this.mayHaveChanged();
   }
 
-  /** Main told the run-time layer. */
   runLayer(run: LayerValues): void {
     this.#run = run;
     this.mayHaveChanged();
   }
 
   /**
-   * An extension's settings for a part of it (`extensionPartSettings`): from
-   * its Workspace's tree, or the person's for a `ui` part, which serves
-   * every Workspace, under the run-time layer (`broker/runSettings`);
-   * remembered as what that part was given. The tree is
-   * asked of main at every start, so a part never starts on a tree that was
-   * not told (yet, or since a notification was lost).
+   * The tree is asked of main at every start: one told by notification may be
+   * yet to come, or lost.
    */
   async give(
     extension: BrokerExtension,
@@ -166,7 +144,6 @@ export class BrokerSettings {
     return this.#now(extension, role, workspace);
   }
 
-  /** `give` from the trees the broker has, remembered as given. */
   #now(
     extension: BrokerExtension,
     role: PartRole,
@@ -185,9 +162,8 @@ export class BrokerSettings {
   }
 
   /**
-   * Each part that was given its settings and would be given other ones
-   * now (a tree or a manifest changed) is told them
-   * (`settings.onDidChange`).
+   * Each part that was given its settings, and would be given others now, is
+   * told them.
    */
   mayHaveChanged(): void {
     for (const instance of this.#ports.running()) {

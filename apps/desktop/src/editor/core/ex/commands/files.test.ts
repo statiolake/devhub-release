@@ -12,8 +12,7 @@ import { vim } from "../../vim.testKit";
 
 /** Buffer 1 as the file `/work/a.txt`, or untitled. */
 function store(file = true, patch?: (s: Session) => Session): SessionStore {
-  let s = oneWindow();
-  if (file) s = openPath(s, { file: machineFile("a.txt") }).session;
+  let s = oneWindow(file ? "a.txt" : undefined);
   if (patch) s = patch(s);
   return new SessionStore({ session: s, effects: [] });
 }
@@ -110,7 +109,7 @@ describe(":w {file}, :w >>, :[range]w", () => {
     const s = store(
       true,
       (now) =>
-        openPath(now, { file: machineFile("b.txt"), split: "below" }).session,
+        openPath(now, { file: machineFile("b.txt"), split: "down" }).session,
     );
     const v = vim("a|bc\nd", { session: s });
     for (const line of ["w b.txt", "w! b.txt", "w! >> b.txt", "1w! b.txt"]) {
@@ -186,7 +185,7 @@ describe(":w {file}, :w >>, :[range]w", () => {
   it(":up writes a modified buffer only; :wa every modified one", () => {
     const s = store(true, (now) =>
       setModified(
-        openPath(now, { file: machineFile("b.txt"), split: "below" }).session,
+        openPath(now, { file: machineFile("b.txt"), split: "down" }).session,
         1,
         true,
       ),
@@ -245,7 +244,7 @@ describe(":sav", () => {
     const s = store(
       true,
       (now) =>
-        openPath(now, { file: machineFile("b.txt"), split: "below" }).session,
+        openPath(now, { file: machineFile("b.txt"), split: "down" }).session,
     );
     const v = vim("a|bc", { session: s }).keys(":sav<CR>");
     expect(v.engine.message?.code).toBe("E471");
@@ -376,7 +375,6 @@ describe(":e and :b are jumps", () => {
 });
 
 describe("container files", () => {
-  /** Buffer 1 as the container file `/etc/hosts`. */
   const inContainer = () =>
     store(
       false,

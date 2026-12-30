@@ -25,7 +25,6 @@ describe("the arguments of the fork that answers a side question", () => {
 		expect(args.slice(0, 2)).toEqual(["--permission-mode", "plan"]);
 		expect(args).toContain("--no-session-persistence");
 		expect(argumentValue(args, "--max-turns")).toBe("1");
-		// Taking tools off the list would lose the cached start of the request.
 		expect(args).not.toContain("--tools");
 		expect(args).not.toContain("--disallowedTools");
 	});

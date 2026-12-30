@@ -1,9 +1,3 @@
-/**
- * The render workers' pool (`renderService.ts`): two workers, a request to
- * the one with less to do, a question asked twice asked once, every answer
- * kept, and a worker's failure said to every request it held.
- */
-
 import { describe, expect, it } from "vitest";
 import { markdownToHast } from "./markdownHast";
 import {
@@ -12,7 +6,6 @@ import {
   WorkerRenderService,
 } from "./renderService";
 
-/** A worker stood in for: it answers when told to, as `renderWorker.ts` does. */
 class FakeWorker extends EventTarget {
   readonly asked: RenderAsk[] = [];
   postMessage(message: RenderAsk): void {
@@ -64,7 +57,6 @@ describe("the render workers", () => {
     for (const worker of workers) worker.answerAll();
     const tree = await first;
     expect(service.markdown("# Hi", "settled")).toBe(tree);
-    // A mode is another question.
     expect(service.markdown("# Hi", "unsettled")).toBeInstanceOf(Promise);
   });
 
@@ -83,7 +75,6 @@ describe("the render workers", () => {
     const where = workers.findIndex((one) => one.asked.length === 1);
     workers[where]!.fail("no module");
     await expect(held).rejects.toThrow(/render worker failed: no module/);
-    // Asked again, it is asked afresh.
     expect(service.markdown("x", "settled")).toBeInstanceOf(Promise);
   });
 

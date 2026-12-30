@@ -2,10 +2,6 @@ import { anAgentId } from "../../model/ids.testKit";
 import type { Unread } from "../useReading";
 import { Markdown } from "./Markdown";
 import { ConversationActionsProvider } from "./ConversationContext";
-/**
- * Drawing a ConversationSurface in a test: fake actions to watch, and a
- * transcript to draw and draw again.
- */
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
@@ -59,7 +55,7 @@ export function fakeActions(overrides: Partial<FakeActions> = {}): FakeActions {
     saveSlidesPdf: vi.fn(() => Promise.resolve(undefined)),
     saveSlideImages: vi.fn(() => Promise.resolve([])),
     readWebPicture: vi.fn(() => Promise.reject(new Error("no web here"))),
-    // A menu that is dismissed, unless a test says what is chosen.
+    // Dismissed.
     showContextMenu: vi.fn(() => Promise.resolve(undefined)),
     openLink: vi.fn(() => Promise.resolve()),
     glanceLink: vi.fn(() => Promise.resolve()),
@@ -82,7 +78,7 @@ export function fakeActions(overrides: Partial<FakeActions> = {}): FakeActions {
     runInBackground: vi.fn(() => Promise.resolve()),
     answer: vi.fn(() => Promise.resolve()),
     setSetting: vi.fn(() => Promise.resolve()),
-    // No defaults for new sessions are offered unless a test says so.
+    // No defaults for new sessions are offered.
     cliDefaults: vi.fn(() => Promise.resolve(undefined)),
     setCliDefault: vi.fn(() => Promise.resolve()),
     profileChoices: vi.fn(() => Promise.resolve([])),
@@ -108,11 +104,11 @@ export function fakeActions(overrides: Partial<FakeActions> = {}): FakeActions {
       drop: vi.fn(() => Promise.resolve()),
       heard: vi.fn(() => () => undefined),
     },
-    // No path names a file unless a test says so.
+    // No path names a file.
     resolvePaths: vi.fn((_cwd: string | undefined, paths: readonly string[]) =>
       Promise.resolve(paths.map(() => null)),
     ),
-    // No file can be embedded unless a test says so.
+    // No file can be embedded.
     readEmbedFile: vi.fn(() => Promise.resolve(null)),
     embedSignature: vi.fn(() => Promise.resolve(null)),
     openFile: vi.fn(() => Promise.resolve()),
@@ -130,13 +126,9 @@ export function draw(
   hidden = false,
   /** What main kept, or `NOT_YET` while the attachment has not answered. */
   savedDraft: string | typeof NOT_YET = "",
-  /** The Agent's Workspace's GitHub repository and the clones known. */
   issues: IssuePlace = NO_ISSUE_PLACE,
-  /** Absent: its Agent has started. */
   notStarted?: NotStarted,
-  /** Absent: it is read, or being read. */
   unread?: Unread,
-  /** What is shown in it besides its transcript, or what it is shown in. */
   around: Pick<
     ComponentProps<typeof ConversationSurface>,
     "shownHere" | "instead" | "inside" | "stopped"
@@ -173,17 +165,14 @@ export function draw(
       currentHidden = nextHidden;
       view.rerender(surface(next, nextHidden, draft));
     },
-    /** What is shown in it is something else now. */
     redrawAround(next: typeof around) {
       given = next;
       view.rerender(surface(current, currentHidden, draft));
     },
-    /** DevHub runs on other settings: `ConversationActions.settingsRevision`. */
     settingsMoved(settingsRevision: string) {
       does = { ...does, settingsRevision };
       view.rerender(surface(current, currentHidden, draft));
     },
-    /** Main answering the attachment with the saved draft. */
     answerDraft(next: string) {
       draft = next;
       view.rerender(surface(current, currentHidden, draft));
@@ -206,7 +195,7 @@ export function aMomentLater(): void {
   later += TYPING_QUIET_MS;
 }
 
-/** What the keys go to: what has the focus, or what the composer has it for (`cardHold.ts`). */
+/** What has the focus, or what the composer has it for (`cardHold.ts`). */
 export function keysOn(): Element | null {
   const active = document.activeElement;
   return active?.hasAttribute("data-lent") === true
@@ -222,7 +211,14 @@ export function entry(id: string): HTMLElement {
   return element;
 }
 
-/** What the conversation's transcript draws at its top level, in order, chunks looked into. */
+export function scroller(): HTMLElement {
+  return document.querySelector<HTMLElement>(".conversation-scroll")!;
+}
+export function transcriptBox(): HTMLElement {
+  return document.querySelector<HTMLElement>(".conversation-transcript")!;
+}
+
+/** Chunks looked into. */
 export function topLevel(): HTMLElement[] {
   const transcript = document.querySelector(".conversation-transcript");
   if (!transcript) throw new Error("no transcript is drawn");
@@ -232,12 +228,12 @@ export function topLevel(): HTMLElement[] {
   );
 }
 
-/** A setting's picker in the composer's toolbar, by the word it is named with. */
+/** By the word it is named with. */
 export function settingPicker(name: string): HTMLElement {
   return screen.getByRole("combobox", { name });
 }
 
-/** The value a setting's picker shows closed. */
+/** Closed. */
 export function settingValue(name: string): string | undefined {
   return (
     settingPicker(name).querySelector(".conversation-setting-value")
@@ -245,7 +241,7 @@ export function settingValue(name: string): string | undefined {
   );
 }
 
-/** Open a setting's picker with the pointer and read its rows' words. */
+/** With the pointer: its rows. */
 export function openSetting(name: string): readonly HTMLElement[] {
   fireEvent.click(settingPicker(name));
   return within(screen.getByRole("listbox", { name })).getAllByRole("option");
@@ -274,15 +270,20 @@ export function paneWidth(width: number) {
   };
 }
 
-export function drawMarkdown(source: string) {
-  return render(
-    <ConversationActionsProvider value={fakeActions()}>
-      <Markdown source={source} streaming={false} />
+export function drawMarkdown(
+  source: string,
+  actions: FakeActions = fakeActions(),
+  streaming = false,
+) {
+  const view = render(
+    <ConversationActionsProvider value={actions}>
+      <Markdown source={source} streaming={streaming} />
     </ConversationActionsProvider>,
   );
+  return { ...view, actions };
 }
 
-/** The box the person writes to the Agent in, its pane shown or not. */
+/** Its pane shown or not. */
 export const composerField = () =>
   screen.getByRole<HTMLTextAreaElement>("textbox", {
     name: "エージェントへのメッセージ",

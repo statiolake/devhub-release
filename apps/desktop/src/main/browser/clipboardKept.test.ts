@@ -1,4 +1,3 @@
-/** The clipboard after an Agent's press on a page a secret was filled into. */
 import { randomInt } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handedOut } from "../secrets/handedOut.js";
@@ -15,13 +14,21 @@ const { Item } = vi.hoisted(() => {
 });
 type Item = InstanceType<typeof Item>;
 let on: Item[] = [];
+let asked = false;
+/** Set: what the clipboard is read as comes late. */
+let reading: Promise<void> | undefined;
 const says = async () =>
 	Promise.all(on.map(async (one) => (await one.getType("text/plain")).text()));
 vi.mock("../electron.js", () => ({
 	electron: {
 		ClipboardItem: Item,
 		clipboard: {
-			read: async () => on,
+			read: async () => {
+				const then = on;
+				asked = true;
+				await reading;
+				return then;
+			},
 			write: async (items: Item[]) => (on = items),
 			clear: () => (on = []),
 		},
@@ -95,6 +102,27 @@ describe("the clipboard, once an Agent pressed on a page with a secret", () => {
 		copy(secret);
 		await vi.advanceTimersByTimeAsync(100);
 		expect(await says()).toEqual(["old"]);
+	});
+
+	it("is looked at for a page though another's press, on a secret there already, ends its own look", async () => {
+		copy(secret);
+		let read: (() => void) | undefined;
+		reading = new Promise((done) => (read = done));
+		asked = false;
+		const first = keepClipboard(page);
+		await vi.waitFor(() => expect(asked).toBe(true));
+		await letPersonCopy(page);
+		reading = undefined;
+		copy("old");
+		const other = { devhub: page.devhub };
+		await keepClipboard(other);
+		read!();
+		await first;
+		// Its look stands: the person's press on it ends it.
+		await letPersonCopy(other);
+		copy(secret);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(await says()).toEqual([secret]);
 	});
 
 	it("is looked at for as long as the last press lets the page copy", async () => {

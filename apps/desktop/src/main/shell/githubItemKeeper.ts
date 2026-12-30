@@ -1,20 +1,10 @@
 /**
- * What GitHub says of an Issue or a pull request, kept once, by its key.
+ * What GitHub says of an Issue or a pull request, kept once
+ * (`docs/orchestrator.md`, "How an item stands is kept once").
  *
- * Two askers read the same items for reasons of their own: the Workspaces'
- * branches (`branchReadings.ts`) and the Orchestrator's source
- * (`orchestrator/githubItems.ts`). Each sends its own requests, at its own
- * pace, and says here what it learned of an item; what either shows of one is
- * read from here. So one that learns a pull request was merged says it for
- * both. This module asks GitHub nothing.
- *
- * **Part by part, the newest asked wins.** An item's parts are read by
- * different requests, so each has a moment of its own: when it was *asked*,
- * for of two answers the one asked later is the newer, whichever came first.
- *
- * **How old an answer may be is the asker's to say** (`isDue`): REST is asked
- * whether an item moved, at no cost, and what only GraphQL says of it is
- * asked again once it moved or is older than the asker trusts.
+ * An item's parts are read by different requests, so each has a moment of its
+ * own: when it was *asked*, for of two answers the one asked later is the
+ * newer, whichever came first.
  */
 
 import { sameJson } from "../../model/jsonValue.js";
@@ -52,21 +42,16 @@ export type ItemKnown = {
 	readonly [Name in PartName]?: DatedPart<ItemParts[Name]>;
 };
 
-/** What one answer said of one item. */
 export type ItemLearned = {
 	readonly item: GitHubItem;
 	/** When GitHub was asked. */
 	readonly at: number;
-	/**
-	 * What identifies the state REST showed the item in just before
-	 * (`isDue`). Absent: whoever asked did not ask REST.
-	 */
+	/** Absent: whoever asked did not ask REST (`isDue`). */
 	readonly stamp?: string;
 } & { readonly [Name in PartName]?: ItemParts[Name] };
 
 /** What one of those who ask GitHub about items is handed. */
 export interface ItemAsker {
-	/** What is known of `item`, whoever learned it. */
 	now(item: GitHubItem): ItemKnown;
 	/**
 	 * Whether `part` is to be asked about: never was, REST shows the item in

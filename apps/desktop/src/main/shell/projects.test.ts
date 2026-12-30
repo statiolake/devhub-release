@@ -1,10 +1,3 @@
-/**
- * Where a new project goes, and the folders a clone is offered.
- *
- * One notion: `[projects] directory`, when set, is the new-project default and
- * leads the clone list. Unset, both are what the workspace sources imply.
- */
-
 import { aFilesystemSource } from "../../model/configTables/workspaceSources.testKit.js";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";

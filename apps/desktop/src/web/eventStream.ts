@@ -1,16 +1,18 @@
 /**
- * The stream of pushes (`GET /api/events`), read with `fetch`: it is asked
- * for as everything else is (`askDevHub`), with the header that a browser's
- * `EventSource` could not send. DevHub says each message as a frame
- * (`streamFrame`).
+ * The stream of pushes, read with `fetch`: a browser's `EventSource` could not
+ * send the page's header (`askDevHub`).
  */
 
 import { throwUnhandled } from "../model/failure";
-import { EVENTS_AT, STREAM_HAS, readStreamFrames } from "../ipc/webWire";
+import {
+  EVENTS_AT,
+  STREAM_HAS,
+  readStreamFrames,
+  versionsSaid,
+} from "../ipc/webWire";
 import { askDevHub, type Fetch } from "./build";
 import type { LinkStream } from "./link";
 
-/** Opens a stream; `has`: the versions of the states the page has. */
 export function openEventStream(
   has: readonly string[],
   fetchImpl: Fetch = askDevHub,
@@ -27,7 +29,7 @@ export function openEventStream(
     const response = await fetchImpl(
       EVENTS_AT,
       { signal: abort.signal, cache: "no-store" },
-      has.length === 0 ? {} : { [STREAM_HAS]: has.join(",") },
+      has.length === 0 ? {} : { [STREAM_HAS]: versionsSaid(has) },
     );
     // Why it was refused is found by asking how the page stands (`Link`).
     if (!response.ok || response.body === null) return;

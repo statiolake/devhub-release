@@ -24,7 +24,6 @@ export interface UnansweredMessage {
 	taken: boolean;
 }
 
-/** Messages as a notice names them: by id, with the start of their words. */
 function listed(messages: readonly UnansweredMessage[]): string {
 	return messages
 		.map((each) => `${each.message.id} ${quoted(each.message.text)}`)
@@ -32,9 +31,8 @@ function listed(messages: readonly UnansweredMessage[]): string {
 }
 
 /**
- * Words DevHub wrote, as a notice names them: the first line, cut at 60
- * characters, quoted — enough to tell which, never the whole of what the
- * person or DevHub wrote.
+ * Enough to tell which message it is, never the whole of what the person or
+ * DevHub wrote.
  */
 function quoted(text: string): string {
 	return JSON.stringify(named(firstSaid(text)));
@@ -48,7 +46,7 @@ export function invocation(text: string): string | undefined {
 	return /^\s*(\/\S+|!)/u.exec(text)?.[1];
 }
 
-/** The oldest of `waiting` that invokes `name`; without one, the oldest that are words to the model. */
+/** Without `name`, the oldest that are words to the model. */
 function invoking(
 	waiting: readonly UnansweredMessage[],
 	name: string | undefined,
@@ -56,19 +54,15 @@ function invoking(
 	return waiting.find((each) => invocation(each.message.text) === name);
 }
 
-/** The command that sets the effort to `value`. */
 export const effortCommand = (value: string): string => `/effort ${value}`;
 
-/** What `/effort` sets, in a message that is one (`effortCommand`). */
 export function effortOf(text: string): string | undefined {
 	return /^\/effort\s+(\S+)\s*$/u.exec(text)?.[1];
 }
 
-/** The entry that says message `send` is overdue. */
 const overdueNotice = (send: string): EntryId =>
 	entryId(`notice:overdue:${send}`);
 
-/** Whom a turn's end answers, and what about it is to be said. */
 interface TurnAnswered {
 	readonly answered: readonly UnansweredMessage[];
 	readonly problem: string | undefined;
@@ -78,11 +72,10 @@ export class ClaudeSentMessages {
 	/** How many user messages DevHub has written: what names each while it is sending. */
 	private written = 0;
 	/**
-	 * The user messages DevHub wrote that the CLI has not answered yet,
-	 * oldest first: each until the end of the turn that took it in answers
-	 * it (`answered`), or it is dropped: passed over (`passOver`), or the
-	 * CLI started again. `taken` once the CLI echoed it into the
-	 * conversation; until then it is drawn as sending.
+	 * The user messages DevHub wrote that the CLI has not answered yet, oldest
+	 * first: each until the end of the turn that took it in answers it
+	 * (`answered`), or it is dropped: passed over (`passOver`), or the CLI started
+	 * again.
 	 */
 	private unanswered: UnansweredMessage[] = [];
 	/**
@@ -101,12 +94,10 @@ export class ClaudeSentMessages {
 
 	constructor(private readonly writer: TranscriptWriter) {}
 
-	/** Whether any still waits for the end of a turn that answers it. */
 	get waiting(): boolean {
 		return this.unanswered.length > 0;
 	}
 
-	/** DevHub wrote a message. */
 	wrote(sent: Extract<SentLine, { type: "user" }>): void {
 		this.written += 1;
 		const id = `sent:${this.written}`;
@@ -166,10 +157,9 @@ export class ClaudeSentMessages {
 	private notOverdue({ message }: UnansweredMessage): void {
 		const said = overdueNotice(message.id);
 		if (this.writer.entry(said) !== undefined)
-			this.writer.emit({ type: "retracted", entries: [said] });
+			this.writer.emit({ kind: "retracted", entries: [said] });
 	}
 
-	/** Those not taken, as a notice names them: by id and uuid. */
 	untaken(): string {
 		return (
 			this.unanswered
@@ -204,14 +194,13 @@ export class ClaudeSentMessages {
 		};
 	}
 
-	/** The commands not taken yet. */
 	private commands(): readonly UnansweredMessage[] {
 		return this.unanswered.filter(
 			(each) => !each.taken && invocation(each.message.text) !== undefined,
 		);
 	}
 
-	/** A turn's end, in the transcript now, answered `messages`. */
+	/** The turn's end is in the transcript now. */
 	answered(messages: readonly UnansweredMessage[]): void {
 		for (const each of messages)
 			this.unanswered.splice(this.unanswered.indexOf(each), 1);
@@ -227,7 +216,7 @@ export class ClaudeSentMessages {
 	/** The messages written and not yet taken, as the transcript shows them sending. */
 	tellSending(): void {
 		this.writer.emit({
-			type: "sending",
+			kind: "sending",
 			sending: this.unanswered.flatMap((each) =>
 				each.taken ? [] : [each.message],
 			),
@@ -257,18 +246,13 @@ export class ClaudeSentMessages {
 	}
 
 	/**
-	 * The words DevHub wrote before `taken` that the CLI has not taken. It
-	 * reads its input in order, so having taken `taken` it passed them over,
-	 * and will never answer them: DevHub's account of what it wrote broke
-	 * (`passed_over`, DevHub's bug). They are dropped in the
+	 * The words DevHub wrote before `taken` that the CLI has not taken, and so
+	 * never will (`passed_over`). They are dropped in the
 	 * step that took `taken`, and leave `unanswered`, so no turn's end
 	 * answers them as well. Logged each time, and said in the transcript.
 	 *
-	 * A command written before it is not passed over: measured (2.1.336),
-	 * words written during a turn with priority next join that turn and
-	 * overtake a command written before them, which then runs after the
-	 * turn with a result of its own (`localCommandOf`); one that never comes
-	 * is overdue (`sayOverdue`).
+	 * A command written before it is not passed over: words written during a turn
+	 * can overtake it; one that never comes is overdue (`sayOverdue`).
 	 */
 	passOver(taken: UnansweredMessage): void {
 		const passed = this.unanswered
@@ -278,7 +262,7 @@ export class ClaudeSentMessages {
 			);
 		if (passed.length === 0) return;
 		const sends = passed.map((each) => each.message.id);
-		this.writer.emit({ type: "dropped", sends, reason: "passed_over" });
+		this.writer.emit({ kind: "dropped", sends, reason: "passed_over" });
 		// Out of `unanswered` once the transcript has the drop.
 		for (const each of passed)
 			this.unanswered.splice(this.unanswered.indexOf(each), 1);
@@ -291,17 +275,15 @@ export class ClaudeSentMessages {
 	}
 
 	/**
-	 * The messages a turn's end answers, out of those waiting for one: the
-	 * ones the turn took in (echoed), and no other — the CLI echoes every
-	 * message it reads (measured: words, a prompt command of the person's
-	 * own, an unknown command, a prompt whose request the API refused, one
-	 * interrupted at once, one interrupted while the API was retried), so
-	 * words it never echoed it never read, and they keep waiting (one
-	 * written before a message it took is passed over, `passOver`). The one
-	 * exception is a command the CLI runs by itself, without the model and
-	 * without an echo (`localCommandOf`). With nothing answered, the turn
-	 * was one the CLI started by itself. Read only: the caller settles them
-	 * once the turn's end is in the transcript (`answered`), and says
+	 * The messages a turn's end answers, out of those waiting for one: the ones
+	 * the turn took in (echoed), and no other — the CLI echoes every message it
+	 * reads (measured: words, a prompt command of the person's own, an unknown
+	 * command, a prompt whose request the API refused, one interrupted at once,
+	 * one interrupted while the API was retried), so words it never echoed it
+	 * never read, and they keep waiting (one written before a message it took is
+	 * passed over, `passOver`). The one exception is a command the CLI runs by
+	 * itself, without the model and without an echo (`localCommandOf`). The caller
+	 * settles them once the turn's end is in the transcript (`answered`), and says
 	 * `problem`.
 	 */
 	answeredBy(line: Extract<ClaudeLine, { type: "result" }>): TurnAnswered {
@@ -311,17 +293,13 @@ export class ClaudeSentMessages {
 	}
 
 	/**
-	 * The command a turn's end that took nothing answers: a local command's
-	 * end, by what it says of itself — the two things every local command
-	 * measured says (`/compact` that compacted or had nothing to, `/cost`,
-	 * `/effort`, `/clear` and its aliases `/reset` and `/new`, on 2.1.284
-	 * and 2.1.336). `local_command` names the command as it was written
-	 * (`reset`, not `clear`): the oldest message waiting that invokes that
-	 * name is the one, never another by its place; a name nothing waiting
-	 * invokes is said, and answers nothing. `num_turns` 0 with no name (a
-	 * CLI that names none) answers the oldest command waiting. Anything else
-	 * asked the model — the CLI started it — and a command waits for its own
-	 * end.
+	 * The command a turn's end that took nothing answers: a local command's end,
+	 * by what it says of itself — the two things every local command measured says
+	 * (`/compact` that compacted or had nothing to, `/cost`, `/effort`, `/clear`
+	 * and its aliases `/reset` and `/new`, on 2.1.284 and 2.1.336).
+	 * `local_command` names the command as it was written (`reset`, not `clear`).
+	 * `num_turns` 0 with no name answers the oldest command waiting. Anything else
+	 * asked the model — the CLI started it — and a command waits for its own end.
 	 */
 	private localCommandOf(
 		line: Extract<ClaudeLine, { type: "result" }>,
@@ -346,13 +324,12 @@ export class ClaudeSentMessages {
 		message: SendingMessage,
 		line: Extract<ClaudeLine, { type: "result" }>,
 	): void {
-		// Drawn already by its own account of what it ran: that is the place.
 		const ran =
 			this.ranCommand === undefined
 				? undefined
 				: this.writer.entry(this.ranCommand);
 		this.writer.emit({
-			type: "entry",
+			kind: "entry",
 			entry:
 				ran?.kind === "command" && ran.send === undefined
 					? { ...ran, send: message.id }
@@ -361,7 +338,6 @@ export class ClaudeSentMessages {
 							id: entryId(`command:${message.id}`),
 							parent: null,
 							line: message.text.trim(),
-							// What the CLI said, answering without the model.
 							output:
 								line.result === undefined || line.result === ""
 									? undefined

@@ -1,19 +1,8 @@
-/**
- * What the person hands to the orchestrator from the window: never a terminal
- * (`model/turns.ts`, `turnReadable`), and never in silence. Manage with
- * Orchestrator refused (the orchestrator's own Agent, a terminal), and the
- * orchestrator's release of a Workspace refused, are said on the toast.
- *
- * What takes a terminal out of the orchestrator's management, and never puts
- * one in, is `orchestratorFeed.test.ts`'s.
- */
-
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { anAppError } from "../../model/appError.testKit.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { claude, mine, addRunningAgent } from "../../model/agents.testKit.js";
-import { agentId, workspaceId } from "../../model/ids.js";
 import type { UserIntent } from "../../model/intents.js";
 import {
 	localWorkspace,
@@ -25,7 +14,6 @@ import { NamedFailure } from "../../model/failure.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto, quietNotices } from "./notices.testKit.js";
 
-/** The person's own command: a terminal. */
 const orchestrated = (leaderTurns: object = {}) =>
 	servicesWith({
 		orchestrator: { orchestratorAgentId: undefined, leaderTurns },
@@ -33,8 +21,8 @@ const orchestrated = (leaderTurns: object = {}) =>
 
 describe("the hand-over and terminal agents", () => {
 	it("refuses to hand a terminal over, and hands a GUI agent over", async () => {
-		const terminal = agentId("550e8400-e29b-41d4-a716-446655440001");
-		const gui = agentId("550e8400-e29b-41d4-a716-446655440002");
+		const terminal = anAgentId("550e8400-e29b-41d4-a716-446655440001");
+		const gui = anAgentId("550e8400-e29b-41d4-a716-446655440002");
 		const model = scratchModel();
 		const workspace = localWorkspace("/dev/project");
 		model.addWorkspace(workspace);
@@ -63,7 +51,7 @@ describe("the hand-over and terminal agents", () => {
 		expect(handedOver).not.toHaveBeenCalled();
 		await handOver.agent(gui);
 		expect(dispatched).toEqual([
-			{ type: "set_agent_managed", agentId: gui, managed: true },
+			{ kind: "set_agent_managed", agentId: gui, managed: true },
 		]);
 		expect(handedOver).toHaveBeenCalledExactlyOnceWith(gui, undefined);
 	});
@@ -96,7 +84,6 @@ describe("a refusal the person's own act met", () => {
 		expect(published).toEqual([
 			expect.objectContaining({
 				summary: expect.stringContaining("Codex 1") as unknown,
-				// The exception's words are copied, never the sentence.
 				technical: expect.stringContaining(
 					"a terminal Agent cannot be managed",
 				) as unknown,
@@ -130,7 +117,7 @@ describe("a refusal the person's own act met", () => {
 			dispatch: () => Promise.reject(new Error("the workspace is closing")),
 			notices: noticesInto(published),
 		});
-		app.releaseWorkspace(workspaceId("550e8400-e29b-41d4-a716-446655440003"));
+		app.releaseWorkspace(aWorkspaceId("550e8400-e29b-41d4-a716-446655440003"));
 		await nextMoment();
 		expect(published).toEqual([
 			expect.objectContaining({

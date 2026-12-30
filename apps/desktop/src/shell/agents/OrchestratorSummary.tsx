@@ -17,36 +17,22 @@ import { RUNG_WORDS } from "../../model/row.js";
 import { ringPlace } from "../../model/ringPlace.js";
 
 /**
- * The counts over the diagram, by who has the next move
- * (`docs/orchestrator.md`, "What the board shows"), said as short as they go:
- * `回答待ち 1  ⟳ メンバー 2/2  ⟳ リーダー 1/3`. It is the page's status bar
- * (`shell/statusBar`): the count that calls the person, the members and the
- * leaders. The counts of waiting, unread, gates and abandoned tasks are not
- * shown.
- * A queue is what runs of its limit (the spinner turns while something
- * does): the tasks holding a run slot; the orchestrator's handlers (not
- * tasks; with `fork_deliveries` off, the 確認中 tasks, and no limit). How
- * many wait for one is in its tooltip. No task's state says it waits in one:
- * a task 処理中 held for a run slot carries only its Queued mark beside its
- * state (`TaskWire.queued`, `docs/orchestrator.md`, "Concurrency:
- * `run_background`"). Done tasks are not on the board, so they are not
- * counted.
+ * The board's counts in the window's status bar, by who has the next move
+ * (`docs/design-language.md`, "Orchestrator plan").
  *
- * Each count is a button: it goes to the first node in that state
- * (`revealNode`: the keys on it, the diagram glides to it, it beats once)
- * and, pressed again, to the next one, round. A zero says so and goes
- * nowhere.
+ * A queue is what runs of its limit: the tasks holding a run slot; the leader's
+ * turns (not tasks; with `fork_deliveries` off, the 確認中 tasks, and no
+ * limit). No task's state says it waits in one (`docs/orchestrator.md`,
+ * "Concurrency: `run_background`").
  */
 
 interface Count {
-  /** The nodes it goes to. */
   readonly state: TaskStateKind;
   readonly count: number;
   readonly text: string;
   readonly title: string;
-  /** It calls the person: its number is a badge of its own. */
   readonly calls?: true;
-  /** Of a queue: how many wait beside what runs, said in the tooltip. */
+  /** Of a queue: how many wait beside what runs. */
   readonly queued?: number;
 }
 
@@ -57,7 +43,6 @@ export function summaryCounts(board: PlannedBoard): readonly Count[] {
   const of = (state: TaskStateKind): number => tally.get(state) ?? 0;
   const { run } = board.plan;
   const checks = run?.checks;
-  // `2/2`: what runs of its limit.
   const queue = (
     name: string,
     state: TaskStateKind,
@@ -87,8 +72,6 @@ export function summaryCounts(board: PlannedBoard): readonly Count[] {
       queued: run?.accepted?.length ?? 0,
     },
     {
-      // With no forks' counts (`fork_deliveries` off): the 確認中 tasks,
-      // none of them said to wait (`run_background` is invisible but here).
       ...queue(
         RUNG_WORDS.leader,
         "checking",

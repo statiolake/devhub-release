@@ -1,15 +1,10 @@
 /**
- * What the person pressed in Settings ▸ Extensions (`ExtensionPress`), run
- * here from its first step to its last: installed, allowed, and the version
- * written to `settings.toml` where it is a newer one. The window asks for one
- * thing and draws how far it is (`ExtensionPressedWire`); it may be closed
- * meanwhile. One at a time, in the order they were pressed: each changes the
- * lock, and what may be installed depends on what the ones before left.
- *
- * Nothing is allowed that was not pressed: a tag only installed waits, with
- * what it asks for, for a press of its own.
+ * What the person pressed in Settings ▸ Extensions, run whole
+ * (`docs/extensions.md`, "Packaging, versions, updates"). Nothing is allowed
+ * that was not pressed: a tag only installed waits for a press of its own.
  */
 
+import type { ExtensionKey } from "../../model/page.js";
 import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
 import type { ExtensionStatus } from "../../model/extensions/status.js";
 import {
@@ -36,16 +31,14 @@ export interface ExtensionPressesPorts {
 		RunningSettings,
 		"config" | "change" | "checkWritable"
 	>;
-	/** What `read` answers changed. */
 	readonly changed: () => void;
 }
 
 export class ExtensionPresses {
 	readonly #ports: ExtensionPressesPorts;
 	/** What was pressed on each, until it is done or put away. */
-	readonly #pressed = new Map<string, ExtensionPressedWire>();
+	readonly #pressed = new Map<ExtensionKey, ExtensionPressedWire>();
 	readonly #inTurn = oneAtATime();
-	/** GitHub is being asked for what a day has made old. */
 	#looking = false;
 
 	constructor(ports: ExtensionPressesPorts) {
@@ -53,9 +46,8 @@ export class ExtensionPresses {
 	}
 
 	/**
-	 * Each extension as it is on this Mac, which waits for nobody, and what
-	 * was pressed. A newer release that GitHub was not asked for today is asked
-	 * for, and told when it answers.
+	 * Waits for nobody: a newer release that GitHub was not asked for today is
+	 * asked for, and told when it answers.
 	 */
 	async read(): Promise<ExtensionsWire> {
 		const rows = await this.#ports.service.status("known");
@@ -63,7 +55,6 @@ export class ExtensionPresses {
 		return { rows, pressed: Object.fromEntries(this.#pressed) };
 	}
 
-	/** Ask GitHub for newer releases now: the window was opened, or asks again. */
 	async look(): Promise<void> {
 		this.#looking = true;
 		try {
@@ -94,7 +85,7 @@ export class ExtensionPresses {
 			});
 	}
 
-	/** Run each press, after those under way; refused whole where one of them is already. */
+	/** Refused whole where one of them is under way already. */
 	press(presses: readonly PressOf[]): void {
 		for (const { repository } of presses)
 			if (this.#underWay(repository))
@@ -109,22 +100,25 @@ export class ExtensionPresses {
 	}
 
 	/** 「今はしない」: a tag installed and not allowed stays as it is. */
-	putAway(repository: string): void {
+	putAway(repository: ExtensionKey): void {
 		if (this.#underWay(repository)) return;
 		this.#stands(repository, undefined);
 	}
 
-	#underWay(repository: string): boolean {
+	#underWay(repository: ExtensionKey): boolean {
 		return isUnderWay(this.#pressed.get(repository));
 	}
 
-	#stands(repository: string, how: ExtensionPressedWire | undefined): void {
+	#stands(
+		repository: ExtensionKey,
+		how: ExtensionPressedWire | undefined,
+	): void {
 		if (how === undefined) this.#pressed.delete(repository);
 		else this.#pressed.set(repository, how);
 		this.#ports.changed();
 	}
 
-	async #run(repository: string, press: ExtensionPress): Promise<void> {
+	async #run(repository: ExtensionKey, press: ExtensionPress): Promise<void> {
 		const working = (step: ExtensionStep) => {
 			this.#stands(repository, { press, stands: "working", step });
 		};
@@ -192,12 +186,12 @@ export class ExtensionPresses {
 	}
 
 	/**
-	 * The press is of what the settings name now. One of a newer version writes
-	 * it there once it is allowed, so the file must take it: before anything of
+	 * The press is of what the settings name now, or of a newer version, which is
+	 * written there once it is allowed: the file must take it before anything of
 	 * the version in use is replaced.
 	 */
 	#checkNamed(
-		repository: string,
+		repository: ExtensionKey,
 		press: Exclude<ExtensionPress, { kind: "restart" }>,
 	): void {
 		const { config } = this.#ports.settings;
@@ -213,9 +207,8 @@ export class ExtensionPresses {
 		);
 	}
 
-	/** Allow it, and have the settings name it. */
 	async #allow(
-		repository: string,
+		repository: ExtensionKey,
 		{ tag }: Extract<ExtensionPress, { kind: "allow" }>,
 	): Promise<void> {
 		await this.#ports.service.allow({ repository, tag });

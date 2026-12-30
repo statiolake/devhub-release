@@ -1,8 +1,3 @@
-/**
- * A bare session (`../bare.ts`) of Codex's: what its thread is opened with,
- * and its one-shot mode.
- */
-
 import { CODEX_KEYS } from "../../../../model/cliDefaults.js";
 import { isRecord } from "../../../../model/record.js";
 import { type SessionId, asSessionId } from "../../../../model/ids.js";
@@ -35,7 +30,6 @@ const CODEX_TOOL_FEATURES = [
 	"tool_suggest",
 ] as const;
 
-/** What a bare thread is opened with, on top of what every thread is. */
 export type CodexBareThread = {
 	readonly [K in
 		| "baseInstructions"
@@ -45,11 +39,7 @@ export type CodexBareThread = {
 	readonly config: Readonly<Record<string, JsonValue>>;
 };
 
-/**
- * `thread/start` (and `thread/resume`, `thread/fork`) parameters of a bare
- * Codex thread. The config's keys are dotted paths, as Codex's own `-c`
- * overrides are.
- */
+/** The config's keys are dotted paths, as Codex's own `-c` overrides are. */
 export function codexBareThread(): CodexBareThread {
 	const config: Record<string, JsonValue> = {
 		web_search: "disabled",
@@ -73,13 +63,7 @@ export function codexBareThread(): CodexBareThread {
 	};
 }
 
-/**
- * `exec --json -`: its events as JSON lines, the question from stdin, outside
- * any repository (`--skip-git-repo-check`), without the person's
- * `config.toml` (`--ignore-user-config`), with the bare thread's sandbox,
- * approval policy and config overrides as `-c`, and `BARE_INSTRUCTIONS` as its
- * model instructions (Codex reads base instructions from a file only).
- */
+/** `docs/agent-gui.md` says what each argument is for ("Bare profiles"). */
 export const CODEX_ONE_SHOT: OneShotCli = {
 	args: (profileArgs, instructionsFile) => {
 		const bare = codexBareThread();
@@ -91,8 +75,6 @@ export const CODEX_ONE_SHOT: OneShotCli = {
 			...profileArgs,
 			"exec",
 			"--skip-git-repo-check",
-			// No `$CODEX_HOME/config.toml` (its MCP servers, hooks,
-			// profiles, instructions): the sign-in is still CODEX_HOME's.
 			"--ignore-user-config",
 			"--json",
 			"--sandbox",

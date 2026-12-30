@@ -1,25 +1,6 @@
 /**
- * The machine's memory, as the Task Manager's header states it: how much
- * there is, how much is used, how much is in swap, and how hard the kernel
- * says it is pressed.
- *
- * Read from what the OS already keeps, one or two cheap reads per refresh:
- *
- * - **macOS.** `sysctl -n hw.memsize vm.swapusage
- *   kern.memorystatus_vm_pressure_level` — the size, the swap line and the
- *   level the kernel's memory status uses itself (1 normal, 2 warning,
- *   4 critical: what Activity Monitor's pressure graph colours by) — and
- *   `vm_stat` for where it is, broken down the way Activity Monitor does
- *   (`parseVmStatBreakdown`): app memory (anonymous pages less purgeable
- *   ones), wired, what the compressor occupies (and what it stores), cached
- *   files (file-backed and purgeable) and the rest free. "Used" is app, wired
- *   and compressed, Activity Monitor's "Memory Used".
- * - **Linux.** `/proc/meminfo` (used is `MemTotal − MemAvailable`, the parts
- *   `parseMeminfo` says) and PSI's `/proc/pressure/memory`, read into the
- *   same three levels (`psiLevel`).
- *
- * Every parser is a pure function of the text, so each is tested on what the
- * real command prints.
+ * The machine's memory, as the Task Manager's header states it
+ * (`docs/task-manager.md`, "System memory and pressure").
  */
 
 import { procBytes } from "./procKib.js";
@@ -31,7 +12,7 @@ import type {
 
 export type { MemoryBreakdown, MemoryPressure, SystemMemory };
 
-/** The arguments to `sysctl`, in the order `parseDarwinSysctl` reads them. */
+/** In the order `parseDarwinSysctl` reads them. */
 export const DARWIN_SYSCTL_ARGUMENTS: readonly string[] = [
 	"-n",
 	"hw.memsize",
@@ -39,7 +20,6 @@ export const DARWIN_SYSCTL_ARGUMENTS: readonly string[] = [
 	"kern.memorystatus_vm_pressure_level",
 ];
 
-/** `kern.memorystatus_vm_pressure_level`, as a level. */
 export function darwinPressureLevel(value: string): MemoryPressure {
 	switch (value.trim()) {
 		case "1":
@@ -73,7 +53,6 @@ export function parseDarwinSwapUsage(line: string): SwapUsage {
 	return { swapTotalBytes: size("total"), swapUsedBytes: size("used") };
 }
 
-/** The three lines `sysctl -n` prints for `DARWIN_SYSCTL_ARGUMENTS`. */
 export function parseDarwinSysctl(
 	stdout: string,
 ): SwapUsage & Pick<SystemMemory, "totalBytes" | "pressure"> {
@@ -88,12 +67,8 @@ export function parseDarwinSysctl(
 }
 
 /**
- * Where `vm_stat` says the memory is, in bytes, as Activity Monitor breaks it
- * down: app (anonymous less purgeable), wired, compressed (the RAM the
- * compressor occupies; `compressorStoredBytes` is what it holds), cached
- * files (file-backed and purgeable), and free — the rest of `totalBytes`, so
- * the five add up. A `vm_stat` without the anonymous count (older macOS)
- * counts active pages as the app's.
+ * A `vm_stat` without the anonymous count (older macOS) counts active pages as
+ * the app's. Free is what is left of `totalBytes`, so the five parts add up.
  */
 export function parseVmStatBreakdown(
 	stdout: string,
@@ -131,17 +106,10 @@ export function parseVmStatBreakdown(
 	};
 }
 
-/** App, wired and compressed: Activity Monitor's "Memory Used". */
 export function usedOf(breakdown: MemoryBreakdown): number {
 	return breakdown.appBytes + breakdown.wiredBytes + breakdown.compressedBytes;
 }
 
-/**
- * `/proc/meminfo`'s totals, in bytes, and the same five parts: app is
- * `AnonPages`, wired the kernel's own (`SUnreclaim`, `KernelStack`,
- * `PageTables`), compressed zswap's pool (`Zswap`, storing `Zswapped`),
- * cached `Buffers + Cached + SReclaimable`, free `MemFree`.
- */
 export function parseMeminfo(
 	text: string,
 ): Omit<SystemMemory, keyof PressureRead> {
@@ -164,17 +132,12 @@ export function parseMeminfo(
 	};
 }
 
-/** How hard the memory is pressed, and what says so. */
 type PressureRead = Pick<SystemMemory, "pressure" | "pressureSource">;
 
 /**
- * PSI's memory line, as a level.
- *
- * `some avg10` is the share of the last ten seconds in which at least one
- * task stalled on memory; `full avg10` the share in which every task did.
- * Any stall that is sustained is a warning (≥ 10% some); a machine where
- * everything waits for a tenth of the time, or something waits for most of
- * it, is critical. No file (an old kernel, PSI off) is unknown.
+ * PSI's memory line, as a level. `some avg10` is the share of the last ten
+ * seconds in which at least one task stalled on memory; `full avg10` the share
+ * in which every task did. No file is an old kernel, or PSI off.
  */
 export function psiLevel(text: string | undefined): PressureRead {
 	const avg = (kind: "some" | "full"): number | undefined => {
@@ -195,14 +158,12 @@ export function psiLevel(text: string | undefined): PressureRead {
 	return { pressure: "normal", pressureSource };
 }
 
-/** How the reader reaches the OS; the Task Manager's are `programOutput` and `readFile`. */
 export interface SystemMemorySources {
 	readonly platform: NodeJS.Platform;
 	run(file: string, args: readonly string[]): Promise<string>;
 	read(path: string): Promise<string | undefined>;
 }
 
-/** The machine's memory now. */
 export async function readSystemMemory(
 	sources: SystemMemorySources,
 ): Promise<SystemMemory> {

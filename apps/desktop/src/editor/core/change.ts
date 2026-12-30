@@ -1,14 +1,6 @@
 /**
- * One command is one change (`docs/editor.md` "Undo, change grouping and
- * `.`"): the edits it makes at every cursor, collected in the coordinates
- * before it, applied as one `pushEditOperations`, and the cursors after it.
- *
- * A cursor is placed (`ChangeContext.placeCursor`) at a position in the
- * coordinates before the change, which is mapped through it; or on a line
- * at a curswant x, resolved through the view once the text is there, or at
- * its first non-blank; or by
- * a function of the text after (`AfterEdits`). A cursor nobody placed is
- * mapped through the edits.
+ * One command's change (`docs/editor.md` "Undo, change grouping and `.`"): the
+ * edits it makes at every cursor, and the cursors after them.
  */
 
 import type { View } from "./view";
@@ -16,6 +8,7 @@ import { type TextBuffer, checkRange, lineWithin } from "./buffer";
 import type {
   AfterEdits,
   ChangedText,
+  MovedLines,
   EditRef,
   AfterChange,
   Placement,
@@ -36,6 +29,7 @@ import {
   firstNonBlankOf,
   selectionStart,
   startOf,
+  wholeLinesOf,
 } from "./targets";
 import {
   type CursorPlaces,
@@ -65,24 +59,29 @@ interface AtX {
 export interface Applied {
   /** The cursors after: clamped and normalised; curswant `UNRESOLVED` where it is to be measured. */
   readonly set: CursorSet;
-  /** Cursors placed at an x: their column is to be found on their line (`resolve`). */
   readonly atX: readonly AtX[];
   /** Whether a batch was pushed (the text changed or empty inserts were given). */
   readonly edited: boolean;
 }
+
+const cursorOn = (at: Pos): Cursor => ({
+  head: at,
+  anchor: at,
+  wantX: UNRESOLVED,
+});
 
 export class Change {
   readonly edits: TextEdit[] = [];
   private readonly placed = new Map<number, Placement>();
   /** The edits of whole lines, by index. */
   private readonly lines = new Map<number, LinesPut>();
+  private moved: MovedLines | undefined;
   private changed: ((after: AfterEdits) => readonly TypedRange[]) | undefined;
   private whole: { places: readonly Placement[]; primary: number } | undefined;
 
   constructor(
     private readonly buffer: TextBuffer,
     private readonly before: CursorSet,
-    /** The mode the command started in. */
     private readonly modeBefore: Mode,
   ) {}
 
@@ -113,12 +112,18 @@ export class Change {
         `change: the primary ${String(primary)} is not one of ${String(places.length)}`,
       );
     }
-    if (this.whole || this.placed.size > 0)
-      throw new Error("change: cursors placed twice");
+    if (this.cursorsPlaced) throw new Error("change: cursors placed twice");
     this.whole = { places, primary };
   }
 
-  /** `ChangeContext.markChanged`. */
+  carryMarks(what: MovedLines): void {
+    this.moved = what;
+  }
+
+  movedLines(): ReturnType<MovedLines> {
+    return this.moved?.(this.after()) ?? [];
+  }
+
   markChanged(what: ChangedText): void {
     if (typeof what === "function") {
       this.changed = what;
@@ -133,12 +138,7 @@ export class Change {
       spans.map(({ type, start, end }): TypedRange => {
         const from = after.map(start, "left");
         const to = after.map(end, "right");
-        return type === "line"
-          ? {
-              type: "line",
-              lines: { start: from.lineNumber, end: to.lineNumber },
-            }
-          : charRange(from, to);
+        return type === "line" ? wholeLinesOf(from, to) : charRange(from, to);
       });
   }
 
@@ -155,25 +155,22 @@ export class Change {
       const range = after.rangeOf({ index });
       const put = this.lines.get(index);
       if (!put) return { type: "char", range };
-      const start = range.startLineNumber + put.first;
       if (put.count > 0)
-        return { type: "line", lines: { start, end: start + put.count - 1 } };
+        return { type: "line", lines: after.linesOf({ index }) };
       const at = { lineNumber: range.startLineNumber, column: 1 };
       return charRange(at, at);
     });
   }
 
-  /** Whether the command made edits or placed cursors. */
-  get touched(): boolean {
-    return (
-      this.edits.length > 0 || this.placed.size > 0 || this.whole !== undefined
-    );
+  private get cursorsPlaced(): boolean {
+    return this.placed.size > 0 || this.whole !== undefined;
   }
 
-  /**
-   * Apply the edits as one batch and compute the cursors after, clamped by
-   * the caret rule of `mode` (the mode the command leaves the editor in).
-   */
+  get touched(): boolean {
+    return this.edits.length > 0 || this.cursorsPlaced;
+  }
+
+  /** `mode`: the one the command leaves the editor in. */
   apply(mode: Mode): Applied {
     const edits = this.edits;
     let result: Omit<Applied, "edited"> | undefined;
@@ -193,9 +190,9 @@ export class Change {
 
   /**
    * Where undo puts the cursors: where they were, and a selection's at its
-   * start (`selectionStart`), so that `.` there does the change again. What
-   * an insert's command typed before its edits (Enter) may have taken the
-   * text from under a cursor: it is then as near as it can be.
+   * start (`selectionStart`). What an insert's command typed before its edits
+   * (Enter) may have taken the text from under a cursor: it is then as near as
+   * it can be.
    */
   private undoPlaces(): CursorPlaces {
     const mode = this.modeBefore;
@@ -211,7 +208,7 @@ export class Change {
                 : cursor.head,
               "insert",
             );
-            return { head: at, anchor: at, wantX: UNRESOLVED };
+            return cursorOn(at);
           }),
           primary: this.before.primary,
         },
@@ -220,19 +217,28 @@ export class Change {
     );
   }
 
-  /** The text after the edits, and where things are in it. */
   private after(): AfterEdits {
     const edits = this.edits;
     const sorted = sortEdits(edits);
     const ranges = rangesAfter(sorted.map((s) => s.edit));
     const where = new Map<number, Range>();
     sorted.forEach((s, i) => where.set(s.index, ranges[i]));
+    const rangeOf = (ref: EditRef): Range => {
+      const r = where.get(ref.index);
+      if (!r) throw new Error(`change: no edit ${String(ref.index)}`);
+      return r;
+    };
     return {
       buffer: this.buffer,
-      rangeOf: (ref) => {
-        const r = where.get(ref.index);
-        if (!r) throw new Error(`change: no edit ${String(ref.index)}`);
-        return r;
+      rangeOf,
+      linesOf: (ref) => {
+        const { startLineNumber, endLineNumber } = rangeOf(ref);
+        const put = this.lines.get(ref.index);
+        if (!put) return { start: startLineNumber, end: endLineNumber };
+        if (put.count === 0)
+          return { start: startLineNumber, end: startLineNumber };
+        const start = startLineNumber + put.first;
+        return { start, end: start + put.count - 1 };
       },
       map: (p, gravity) => mapPos(p, edits, gravity).pos,
     };
@@ -269,7 +275,7 @@ export class Change {
           this.buffer,
           lineWithin(this.buffer, lineNumber),
         );
-        return { head, anchor: head, wantX: UNRESOLVED };
+        return cursorOn(head);
       }
       if ("head" in place) {
         return {
@@ -278,11 +284,7 @@ export class Change {
           wantX: place.wantX ?? UNRESOLVED,
         };
       }
-      return {
-        head: place,
-        anchor: place,
-        wantX: UNRESOLVED,
-      };
+      return cursorOn(place);
     };
     let set: CursorSet;
     if (this.whole) {
@@ -336,12 +338,10 @@ function mapPlace(place: AfterChange, edits: readonly TextEdit[]): AfterChange {
   return mapPos(place, edits).pos;
 }
 
-/** A curswant as an x for `View.positionAtX`: a row's end is as far right as can be. */
 export function wantedX(wantX: WantX): number {
   return wantX === "eol" ? Number.POSITIVE_INFINITY : wantX;
 }
 
-/** A position's column on its line nearest a curswant x, through the view. */
 export function positionAtWantX(
   view: Pick<View, "modelToView" | "positionAtX">,
   lineNumber: number,
@@ -351,18 +351,20 @@ export function positionAtWantX(
   return view.positionAtX(viewLine, wantedX(x));
 }
 
-/** The cursor goes to the start of where `ref`'s text is now. */
 export function toStartOf(ref: EditRef) {
   return (after: AfterEdits): Pos => rangeStart(after.rangeOf(ref));
 }
 
-/** The cursor goes past the end of where `ref`'s text is now. */
 export function toEndOf(ref: EditRef) {
   return (after: AfterEdits): Pos => rangeEnd(after.rangeOf(ref));
 }
 
-/** The cursor goes to the first non-blank of the line `ref`'s text starts on now, or `below` lines under it. */
 export function toLineOf(ref: EditRef, below = 0) {
   return (after: AfterEdits): Pos =>
-    firstNonBlankOf(after.buffer, after.rangeOf(ref).startLineNumber + below);
+    firstNonBlankOf(after.buffer, after.linesOf(ref).start + below);
+}
+
+export function toLastLineOf(ref: EditRef) {
+  return (after: AfterEdits): Pos =>
+    firstNonBlankOf(after.buffer, after.linesOf(ref).end);
 }

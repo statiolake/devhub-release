@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 /**
- * How an element the person commented on is named and found again
- * (`elementIdentity.ts`): the very sources DevHub's isolated world runs,
- * run here on jsdom's document.
+ * The very sources DevHub's isolated world runs (`elementIdentity.ts`), run
+ * here on jsdom's document.
  */
 import { beforeEach, describe, expect, it } from "vitest";
 import {
@@ -49,7 +48,7 @@ describe("naming an element", () => {
 		expect(of("[aria-label='Close dialog']").selector).toBe(
 			'button[aria-label="Close dialog"]',
 		);
-		// Its aria-label comes before its name, and both are unique.
+		// Its name is unique too.
 		expect(of("input").selector).toBe('input[aria-label="Email"]');
 	});
 
@@ -74,6 +73,11 @@ describe("naming an element", () => {
 		expect(second.xpath).toBe("/html/body/main/section/div/p[2]");
 		expect(second.text).toBe("second line");
 		expect(second.tag).toBe("p");
+		const long = document.querySelector("#cancel")!;
+		long.textContent = "a".repeat(200);
+		expect(of("#cancel").text).toBe("a".repeat(200));
+		long.textContent = "a".repeat(201);
+		expect(of("#cancel").text).toBe(`${"a".repeat(200)}…`);
 		const field = of("input");
 		expect(field.text).toBe("Email");
 		expect(JSON.stringify(field)).not.toContain("secret@example.test");

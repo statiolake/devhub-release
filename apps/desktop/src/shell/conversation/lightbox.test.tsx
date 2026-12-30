@@ -13,7 +13,7 @@ import { ConversationActionsProvider } from "./ConversationContext";
 import { drawMarkdown, fakeActions } from "./surface.testKit";
 import { closeTopLightbox, reportLightboxes } from "./lightboxLayer";
 import { ImageStrip } from "./EntryParts";
-import { readSheet } from "../../../test/sheet";
+import { bodyFor, readSheet } from "../../../test/sheet";
 
 afterEach(cleanup);
 
@@ -35,11 +35,9 @@ describe("a drawing opened large", () => {
     const dialog = screen.getByRole("dialog", { name: "SVG 画像" });
     expect(dialog).toHaveAttribute("aria-modal", "true");
     expect(dialog).toHaveFocus();
-    // Outside the transcript, over the page.
     expect(dialog.closest(".conversation-markdown")).toBeNull();
     const large = within(dialog).getByRole("img", { name: "SVG 画像" });
     expect(large.getAttribute("style")).toMatch(/width: min\(/);
-    // A click shows it at its own size, and again fits it.
     fireEvent.click(large);
     expect(large.getAttribute("style") ?? "").toBe("");
     fireEvent.keyDown(dialog, { key: "Escape" });
@@ -59,15 +57,14 @@ describe("a drawing opened large", () => {
     expect(backdrop).toContainElement(screen.getByRole("dialog"));
     expect(backdrop.parentElement).toBe(document.getElementById("floats"));
     const css = readSheet("src/shell/conversation/conversation.css");
-    const rule = /\n\.conversation-lightbox\s*\{[^}]*\}/u.exec(css)![0];
-    expect(rule).toMatch(/position:\s*fixed;/u);
-    const tier = /:where\(#floats\) \.conversation-lightbox\s*\{[^}]*\}/u.exec(
-      css,
-    )![0];
-    expect(tier).toMatch(/z-index:\s*var\(--z-sheet\);/u);
+    expect(bodyFor(css, ".conversation-lightbox")).toContain(
+      "position: fixed;",
+    );
+    expect(bodyFor(css, ":where(#floats) .conversation-lightbox")).toContain(
+      "z-index: var(--z-sheet);",
+    );
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
-    // Esc closed it, and the keyboard is back where it was.
     expect(enlarge).toHaveFocus();
   });
 
@@ -103,7 +100,6 @@ describe("a drawing opened large", () => {
       }),
     ).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-    // The deck in the answer is on the slide the viewer was left on.
     expect(
       screen.getByRole("img", { name: "スライド 2 / 2" }),
     ).toBeInTheDocument();
@@ -131,7 +127,7 @@ describe("a picture opened from its thumbnail", () => {
       fireEvent.click(thumb("二枚目"));
       const dialog = screen.getByRole("dialog", { name: "二枚目" });
       expect(dialog).toHaveFocus();
-      // Over the page, not in the row: the row is as it was.
+      // Over the page, not in the row.
       expect(dialog.closest(".conversation-images")).toBeNull();
       expect(document.querySelectorAll(".conversation-image")).toHaveLength(
         before,
@@ -146,7 +142,6 @@ describe("a picture opened from its thumbnail", () => {
       }
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(thumb("二枚目")).toHaveFocus();
-      // The thumbnail is its size again: nothing was enlarged in place.
       expect(thumb("二枚目").querySelector("img")).not.toBeNull();
     }
   });
@@ -172,11 +167,9 @@ describe("a picture opened from its thumbnail", () => {
       ".conversation-lightbox",
       ".conversation-lightbox-stage",
     ]) {
-      const body = new RegExp(
-        `\\n${selector.replace(/\./gu, "\\.")} \\{([^}]*)\\}`,
-        "u",
-      ).exec(css)?.[1];
-      expect(body, selector).toMatch(/overscroll-behavior: contain;/u);
+      expect(bodyFor(css, selector), selector).toContain(
+        "overscroll-behavior: contain;",
+      );
     }
   });
 });

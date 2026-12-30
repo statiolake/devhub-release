@@ -12,23 +12,20 @@
  * column could not be turned back from it.
  */
 
-import type { SourceLocation } from "../../model/configError";
+import type { SourceLocation } from "../../model/amounts";
 import { readFileName, writtenFile } from "../../model/editorSession";
 import type { FileRef } from "../../model/workspaceFile";
 
-/** Where a line of a result list goes. */
 export interface ListedPlace extends SourceLocation {
   /** A grep's path is relative to the Workspace's folder, as the list shows it. */
   readonly file: FileRef;
 }
 
-/** The line for `place`; `text` is put on one line. */
 export function listLine(place: ListedPlace, text: string): string {
   const one = text.trimEnd().replace(/\s*\n\s*/gu, " ");
   return `${writtenFile(place.file)}:${String(place.line)}:${String(place.column)}:${one}`;
 }
 
-/** The place `line` was written for; `undefined` when it is no list's line. */
 export function listedPlace(line: string): ListedPlace | undefined {
   const m = /^(.*?):(\d+):(\d+):/u.exec(line);
   if (m === null) return undefined;

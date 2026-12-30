@@ -11,8 +11,6 @@ import { configOntoDocument } from "../configWriting.js";
 
 describe("the keyboard, as the file spells it", () => {
   it("has no bindings of the person's by default", () => {
-    // The person's entries over DevHub's defaults, not the whole table: a
-    // file that stated every binding would delete whatever DevHub adds next.
     expect(defaultConfig().keybindings).toEqual([]);
     expect(fileOf(defaultConfig())).not.toContain("keybindings");
   });
@@ -37,7 +35,6 @@ keys = "<D-q>g"
 in = "global"
 command = ""
 `);
-    // Stored exactly as the file spells it.
     expect(config.keybindings).toEqual([
       {
         keys: "<D-q>N",
@@ -45,7 +42,12 @@ command = ""
         command: "previous_workspace",
         args: [],
       },
-      { keys: ">", in: ["visual"], command: "keys", args: [">gv"] },
+      {
+        keys: ">",
+        in: ["visual"],
+        command: "keys",
+        args: [">gv"],
+      },
       { keys: "<D-q>g", in: ["global"], command: "", args: [] },
     ]);
   });

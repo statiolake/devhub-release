@@ -11,7 +11,6 @@ import {
 	type WorkspaceWire,
 } from "./appShell.js";
 
-/** The open Workspace with this id. */
 export function workspaceById(
 	snapshot: AppSnapshotWire | undefined,
 	workspaceId: WorkspaceId,
@@ -19,7 +18,6 @@ export function workspaceById(
 	return snapshot?.workspaces.find((workspace) => workspace.id === workspaceId);
 }
 
-/** The Workspace this Agent is in. */
 export function workspaceOfAgent(
 	snapshot: AppSnapshotWire | undefined,
 	agentId: AgentId | undefined,
@@ -27,7 +25,6 @@ export function workspaceOfAgent(
 	return snapshot && workspaceHolding(snapshot.workspaces, agentId);
 }
 
-/** The Agent with this id, in whichever Workspace it is. */
 export function agentById(
 	snapshot: AppSnapshotWire | undefined,
 	agentId: AgentId | undefined,
@@ -37,7 +34,6 @@ export function agentById(
 	);
 }
 
-/** Every open Agent, Workspace by Workspace. */
 export function agentsOf<A>(snapshot: {
 	readonly workspaces: readonly { readonly agents: readonly A[] }[];
 }): readonly A[] {

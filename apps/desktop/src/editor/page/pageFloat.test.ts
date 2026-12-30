@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-/**
- * The float a command opens (`pageFloat.ts`), in the page: a jump's is there
- * after the jump, whatever the jump scrolled, and goes with the next move.
- */
+/** The float a command opens (`pageFloat.ts`), in the page. */
 
 import { describe, expect, it } from "vitest";
 import {

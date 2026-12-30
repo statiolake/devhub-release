@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * A call's readable view: under its row and outside its fold, the change it
- * makes to files, the plan it set or the images it gave back — one slot for
- * every tool, cut to a height by one clip.
- */
-
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -27,7 +21,7 @@ afterEach(() => {
 const CWD = "/home/testuser/project";
 
 const IN_CWD: ConversationEvent = {
-  type: "session",
+  kind: "session",
   session: { ...EMPTY_SESSION, cwd: CWD },
 };
 
@@ -67,7 +61,7 @@ describe("a diff", () => {
       ["added", "", 7],
       ["same", 7, 8],
     ]);
-    // A diff made from a call's input has no numbers to give.
+    // Made from a call's input.
     expect(diffRows("@@\n-a\n+b").map((row) => row.old ?? row.new)).toEqual([
       undefined,
       undefined,
@@ -184,7 +178,6 @@ describe("a call's readable view", () => {
     expect(readable("t3")!.querySelector("img")).not.toBeNull();
     for (const id of ["t1", "t2", "t3"])
       expect(readable(id)!.querySelector(".conversation-clip")).not.toBeNull();
-    // A call with nothing but its input and output has none.
     expect(readable("t4")).toBeNull();
   });
 });

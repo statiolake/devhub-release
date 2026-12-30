@@ -1,12 +1,4 @@
-/**
- * Jumping to a mark: `` `{mark} `` goes to its exact place (exclusive), `'{mark}` to the first
- * non-blank of its line (linewise). Both are jumps, and absolute: with N
- * cursors they collapse to one. A mark that is not set is E20, a char that is
- * no mark E78. A file mark (`` `A ``) in another buffer has the window show
- * that buffer, at the mark (`MotionResult.buffer`; `'A` at its line's
- * column 1, the text being elsewhere); after an operator or in visual mode
- * it is E20, as Vim's.
- */
+/** Jumping to a mark (`docs/editor.md` "Marks, jumps, macros"). */
 
 import type { BufferPlace } from "../jumps";
 import { vimError } from "../../../model/vimErrors";

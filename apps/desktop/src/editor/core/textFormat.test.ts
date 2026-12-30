@@ -1,10 +1,3 @@
-/**
- * The rules of 'formatoptions' (`textFormat.ts`): the comment leader, the
- * join step, where a line breaks, and `formatLines` (Vim's internal
- * formatter), with CJK text, full-width punctuation, surrogate pairs and
- * combining marks.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   allowBreak,
@@ -19,7 +12,6 @@ import {
   type JoinRules,
 } from "./textFormat";
 
-/** Neovim's default 'formatoptions' "tcqj", as the settings' defaults. */
 const DEFAULTS: FormatSettings = {
   textWidth: 0,
   tabSize: 4,

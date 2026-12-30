@@ -1,7 +1,3 @@
-/**
- * One `ps` line, read back into its columns, whatever spaces the paths have.
- */
-
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
@@ -14,6 +10,9 @@ import {
 	parseProcStatus,
 	processName,
 } from "./processTable.js";
+
+const fixture = (name: string): string =>
+	readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 
 describe("reading ps", () => {
 	it("reads a decimal comma, and skips what is not a row", () => {
@@ -142,14 +141,8 @@ describe("naming a process", () => {
 	});
 });
 
-const statOutput = readFileSync(
-	new URL("./fixtures/ps-stat-darwin.txt", import.meta.url),
-	"utf8",
-);
-const argsOutput = readFileSync(
-	new URL("./fixtures/ps-args-darwin.txt", import.meta.url),
-	"utf8",
-);
+const statOutput = fixture("ps-stat-darwin.txt");
+const argsOutput = fixture("ps-args-darwin.txt");
 const joined = parseProcessTables(statOutput, argsOutput);
 const byPid = (pid: number) => joined.find((row) => row.pid === pid)!;
 
@@ -238,10 +231,7 @@ describe("reading each process's memory", () => {
 	});
 
 	it("is VmRSS + VmSwap and VmRSS on Linux, nothing for a kernel thread", () => {
-		const status = readFileSync(
-			new URL("./fixtures/proc-status-linux.txt", import.meta.url),
-			"utf8",
-		);
+		const status = fixture("proc-status-linux.txt");
 		expect(parseProcStatus(status)).toEqual({
 			footprintBytes: (412340 + 96512) * 1024,
 			residentBytes: 412340 * 1024,

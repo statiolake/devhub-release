@@ -1,9 +1,6 @@
-/** A whole one of what `model/usage.ts` declares, for the tests that make them. */
-
 import type { Usage } from "./usage.js";
 import type { PromptCache } from "./usage.js";
 
-/** A whole `PromptCache`: a test names what its case is about. */
 export const aPromptCache = (over: Partial<PromptCache> = {}): PromptCache => ({
   ttlSeconds: 300,
   ttlKnown: true,
@@ -15,7 +12,6 @@ export const aPromptCache = (over: Partial<PromptCache> = {}): PromptCache => ({
   ...over,
 });
 
-/** A whole `Usage`: a test names what its case is about. */
 export const aUsage = (over: Partial<Usage> = {}): Usage => ({
   inputTokens: undefined,
   outputTokens: undefined,

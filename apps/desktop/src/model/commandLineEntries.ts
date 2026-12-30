@@ -1,32 +1,22 @@
 /**
- * What the command line names (`docs/keybindings.md` "The command
- * line"): every command DevHub has, by the name a binding gives
- * it, as declarations the line's interpreter reads (`model/commandLine.ts`).
- *
- * Every one of them is named, whether or not it would do something now:
- * one that would not (the chord resolver has nothing for it to act on) is
- * its entry all the same, marked `disabled`, so the completion menu draws
- * it as a disabled item and a line naming it is refused saying so.
- *
- * The line is not a second table of things DevHub can do: it is `COMMANDS`
- * (`model/commands.ts`), the enabled extensions' pages and commands, the
- * person's own commands and the task entries on the task in view, each
- * named as a key binds it (`show_page:<owner/repo>`, `ext:<owner/repo>:<id>`,
- * `user:<id>`), with the keys in effect in its title. What a line names runs
- * through the same path a key does (`runCommand`), so the line and the keys
- * cannot disagree about what a command does.
- *
- * Pure, so what is offered and how it reads are tested without a window.
+ * What the command line names (`docs/keybindings.md` "The command line"): every
+ * command DevHub has, by the name a binding gives it, as declarations the
+ * line's interpreter reads (`model/commandLine.ts`).
  */
 
 import type { AgentProfileChoice } from "./profileChoices.js";
 import type { RegisteredCommand } from "./registeredCommand.js";
 import { PANE_DECLARATIONS, PANE_EX } from "./paneCommands.js";
-import { taskMark, type TaskId } from "./orchestrationIds.js";
+import { type TaskNumber, taskMark } from "./orchestrationNumbers.js";
 import type { PaletteEntryManifest } from "./extensions/manifest.js";
 import type { TaskCommandOffer } from "./taskCommands.js";
+import type { ExtensionKey } from "./page.js";
 import { settingsPath } from "./menuPath.js";
-import type { CommandDeclaration, CommandTable } from "./commandLine.js";
+import {
+  englishBeside,
+  type CommandDeclaration,
+  type CommandTable,
+} from "./commandLine.js";
 import {
   agentProfileCommandId,
   CATEGORY_LABELS,
@@ -35,7 +25,6 @@ import {
   extensionRowId,
   showPageCommand,
   forgetApprovalTitle,
-  englishBeside,
 } from "./commands.js";
 import {
   PLACE_NAMES,
@@ -60,65 +49,42 @@ const NOT_ON_THE_LINE: ReadonlySet<string> = new Set<string>([
   "action:exCommandLine",
 ]);
 
-// What the person can do that is not a command at all, and why, is one
-// list of its own (`actsOutsideCommands.ts`), which a test holds every
-// button and menu item to: every other act is one of the entries above.
-
-/** An extension, or its page, as whatever offers what it brings names it. */
 export interface ExtensionPageNamed {
-  readonly repository: string;
+  readonly repository: ExtensionKey;
   readonly title: string;
 }
 
-/** A configured, enabled extension that does not run, and why. */
 export interface NotRunningExtension {
-  readonly repository: string;
+  readonly repository: ExtensionKey;
   readonly reason: string;
 }
 
 /**
- * The line's entries, in the order its completion lists them when nothing
- * is typed.
- *
- * `available` is asked about each of DevHub's commands, and the caller
- * answers it with the chord resolver itself: one whose key would be a no-op
- * now is `disabled`, never left out.
+ * The line's entries, in the order its completion lists them when nothing is
+ * typed. `available`: whether one of DevHub's commands would do something now,
+ * answered by the chord resolver itself.
  */
 export function commandLineEntries(input: {
-  /** The table main's layer takes (`MainKeymap.bindings`): each entry's keys. */
   readonly bindings: readonly Binding[];
   readonly available: (commandId: CommandId) => boolean;
-  /** The enabled extensions' pages, each a `show_page` entry. */
   readonly pages?: readonly ExtensionPageNamed[];
-  /**
-   * The enabled extensions' commands: each `palette` entry of its manifest
-   * is an `ext:` entry titled as the manifest says (`Review: Open Current
-   * File`), and each extension has an info and a log entry.
-   */
   readonly extensions?: readonly (ExtensionPageNamed & {
     readonly palette: readonly PaletteEntryManifest[];
   })[];
   /**
-   * The configured, enabled extensions that do not run (not installed at
-   * their version, not allowed, damaged, another API), with why
-   * (`extensionNotRunning`): each its info entry, reading why, so an
-   * extension the settings name is never silently missing from the line.
-   * Running it says why with the way to Settings ▸ Extensions.
+   * The configured, enabled extensions that do not run, with why
+   * (`extensionNotRunning`): each its info entry, so an extension the settings
+   * name is never silently missing from the line.
    */
   readonly notRunning?: readonly NotRunningExtension[];
-  /**
-   * The commands the person's `commands.ts` registers: each a `user:`
-   * entry, titled when its `register` gave one (`CommandOptions.title`).
-   */
   readonly user?: readonly RegisteredCommand[];
   /**
    * The profiles the selected Agent can be switched to, its own left out
-   * (`AgentProfiles.choicesFor`): each an `agent_profile:` entry.
+   * (`AgentProfiles.choicesFor`).
    */
   readonly profiles?: readonly Pick<AgentProfileChoice, "id" | "label">[];
-  /** The task entries offered on the task in view (`taskCommandOffers`). */
   readonly task?: {
-    readonly id: TaskId;
+    readonly number: TaskNumber;
     readonly offers: readonly TaskCommandOffer[];
   };
 }): readonly CommandDeclaration[] {
@@ -142,7 +108,7 @@ export function commandLineEntries(input: {
   };
   // The approval and pinned bytes of an extension, let go: its next
   // install asks again (a release whose tag moved is installed only so).
-  const forget = (repository: string) => {
+  const forget = (repository: ExtensionKey) => {
     add(
       extensionRowId(repository, { kind: "forget" }),
       "拡張機能",
@@ -170,7 +136,7 @@ export function commandLineEntries(input: {
   for (const offer of task?.offers ?? []) {
     add(
       extensionRowId(offer.repository, { kind: "task", id: offer.entry.id }),
-      `タスク ${taskMark(task!.id)}`,
+      `タスク ${taskMark(task!.number)}`,
       offer.entry.title,
     );
   }
@@ -209,7 +175,6 @@ export function commandLineEntries(input: {
     add(
       extensionCommandId(USER_COMMANDS_REPOSITORY, command.id),
       USER_COMMANDS_FILE,
-      // What it does, when its `register` says (none: its usage alone).
       command.title,
       { ownLine: true },
     );
@@ -217,12 +182,6 @@ export function commandLineEntries(input: {
   return entries;
 }
 
-/**
- * The commands a line can name: `pane` and `term` (`paneCommands.ts`:
- * declared once, read the same here, from a binding's args and from
- * `devhub --tell`), DevHub's (`commandLineEntries`) and the Editor's (`exCommand`,
- * `editor/page/lineCompletion.ts` `editorCommands`).
- */
 export function commandLineTable(
   entries: readonly CommandDeclaration[],
   editor: readonly CommandDeclaration[] = [],
@@ -236,11 +195,10 @@ export function commandLineTable(
 }
 
 /**
- * What names an Ex command: the full name (`"substitute"`; `""` is the
- * command of a line that is only a range, `:5`), the shortest abbreviation
- * (`"s"`; without one, the full name), what it does in one line as DevHub's
- * commands' titles say it (`行を並べ替える`) and the same in English, both
- * shown in its help and matched as they are, and the lines it takes.
+ * What names an Ex command: the full name (`"substitute"`; `""` is the command
+ * of a line that is only a range, `:5`), the shortest abbreviation (`"s"`),
+ * what it does in one line as DevHub's commands' titles say it (`行を並べ替える`),
+ * and the same in English.
  */
 export interface ExNaming
   extends Required<Pick<CommandDeclaration, "title" | "english">>,
@@ -279,18 +237,10 @@ export function exCommand(
   };
 }
 
-/** An extension's Editor command's title (`:review`), wherever it is named. */
 export function extensionCommandTitle(extension: string): string {
   return `拡張機能 ${extension} のサブコマンドを実行する（引数なしでそのページを開く）`;
 }
 
-/** The same in English. */
 export function extensionCommandEnglish(extension: string): string {
   return `Run a subcommand of the extension ${extension} (no argument: open its page)`;
-}
-
-/** The words an entry is given: the line after its name, split at blanks. */
-export function lineWords(text: string): readonly string[] {
-  const trimmed = text.trim();
-  return trimmed === "" ? [] : trimmed.split(/\s+/u);
 }

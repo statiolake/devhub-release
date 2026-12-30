@@ -1,17 +1,6 @@
 // @vitest-environment jsdom
 
-/**
- * The confirmation on the modal layer, from the moment it is put there.
- *
- * The picker page is a second page with its own model client: it is created
- * when the first modal opens and its projection arrives over IPC some
- * milliseconds later. So the alert is mounted, always, before it can know
- * anything about the Agent it is asking about — and "I do not know yet" is not
- * "the Agent is gone". Reading them as the same thing is what left the layer
- * on screen with nothing drawn on it.
- */
-
-import { confirmationId } from "../../model/intents";
+import { aConfirmationId } from "../../model/ids.testKit";
 import { agentProfileId } from "../../model/ids";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -30,6 +19,7 @@ import type {
 } from "../../ipc/appShell";
 import { PickerProvider } from "./PickerContext";
 import { CloseConfirmation } from "./CloseConfirmation";
+import { answerNames } from "./options.testKit";
 import {
   AGENT_ID,
   agentWire,
@@ -39,7 +29,7 @@ import {
   WORKSPACE_ID,
 } from "./sheet.fixture";
 
-const CONFIRMATION_ID = confirmationId("0d2f8f8e-1f37-4a1f-9b3d-1b0a5a5c6d7e");
+const CONFIRMATION_ID = aConfirmationId("0d2f8f8e-1f37-4a1f-9b3d-1b0a5a5c6d7e");
 
 const snapshotWith = (agents: boolean) =>
   snapshotOf(agents ? [agentWire()] : []);
@@ -104,13 +94,6 @@ function mount(
   return dispatch;
 }
 
-/** The rows, in the order the arrows and Return walk them. */
-function rows(): string[] {
-  return within(screen.getByRole("alertdialog"))
-    .getAllByRole("button")
-    .map((row) => row.textContent ?? "");
-}
-
 describe("stopping an Agent, asked on the modal layer", () => {
   afterEach(cleanup);
 
@@ -123,8 +106,6 @@ describe("stopping an Agent, asked on the modal layer", () => {
         screen.getByText("「claude 1」を閉じますか？"),
       ).toBeInTheDocument();
     });
-    // Nothing settled it, so nothing may close it: a modal that closes itself
-    // leaves the layer up with an empty page on it.
     expect(onDismiss).not.toHaveBeenCalled();
   });
 
@@ -136,15 +117,47 @@ describe("stopping an Agent, asked on the modal layer", () => {
     });
   });
 
-  /**
-   * A confirmation is a list with as many rows as there are answers and the
-   * safe one first — the rule in `Picker`'s docstring. It was two buttons with
-   * the destructive one under Return, which is the opposite arrangement.
-   */
+  it("stays with why the close failed, and offers to close by force", async () => {
+    const onDismiss = vi.fn();
+    const snapshot = snapshotWith(true);
+    const again = aConfirmationId("0d2f8f8e-1f37-4a1f-9b3d-1b0a5a5c6d7f");
+    const dispatch = mount(
+      snapshot,
+      onDismiss,
+      STOP_AGENT,
+      vi
+        .fn<ShellBridge["dispatch"]>()
+        .mockResolvedValueOnce({
+          kind: "confirmation_required",
+          confirmationId: again,
+          purpose: { ...STOP_AGENT, failed: "接続できません。" },
+          snapshot,
+        })
+        .mockResolvedValue(updated(snapshot)),
+    );
+    await waitFor(() => {
+      expect(answerNames()).toHaveLength(2);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
+    await waitFor(() => {
+      expect(answerNames()).toEqual(["強制的に停止する", "キャンセル"]);
+    });
+    expect(screen.getByText("接続できません。")).toBeInTheDocument();
+    expect(onDismiss).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "強制的に停止する" }));
+    await waitFor(() => {
+      expect(onDismiss).toHaveBeenCalled();
+    });
+    expect(dispatch).toHaveBeenLastCalledWith({
+      kind: "confirm_close_agent",
+      confirmationId: again,
+    });
+  });
+
   it("offers two answers, with Cancel last and therefore under Return", async () => {
     mount(snapshotWith(true), vi.fn());
     await waitFor(() => {
-      expect(rows()).toEqual(["閉じる", "キャンセル"]);
+      expect(answerNames()).toEqual(["閉じる", "キャンセル"]);
     });
     expect(
       within(screen.getByRole("alertdialog")).getAllByRole("button").at(-1),
@@ -155,7 +168,7 @@ describe("stopping an Agent, asked on the modal layer", () => {
     const onDismiss = vi.fn();
     const dispatch = mount(snapshotWith(true), onDismiss);
     await waitFor(() => {
-      expect(rows()).toHaveLength(2);
+      expect(answerNames()).toHaveLength(2);
     });
 
     fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Enter" });
@@ -171,7 +184,7 @@ describe("stopping an Agent, asked on the modal layer", () => {
     const onDismiss = vi.fn();
     const dispatch = mount(snapshotWith(true), onDismiss);
     await waitFor(() => {
-      expect(rows()).toHaveLength(2);
+      expect(answerNames()).toHaveLength(2);
     });
 
     fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
@@ -186,14 +199,14 @@ describe("stopping an Agent, asked on the modal layer", () => {
     const onDismiss = vi.fn();
     const dispatch = mount(snapshotWith(true), onDismiss);
     await waitFor(() => {
-      expect(rows()).toHaveLength(2);
+      expect(answerNames()).toHaveLength(2);
     });
 
     fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
 
     await waitFor(() => {
       expect(dispatch).toHaveBeenCalledWith({
-        type: "confirm_close_agent",
+        kind: "confirm_close_agent",
         confirmationId: CONFIRMATION_ID,
       });
     });
@@ -202,13 +215,7 @@ describe("stopping an Agent, asked on the modal layer", () => {
     });
   });
 
-  /**
-   * Main takes a confirmation once: the answer consumes it and then the act
-   * runs, so an act that failed has used it up. A sheet that stood there
-   * offering it again could only be refused — "The requested action is not
-   * available", which is what a failed Restart Session said the second time.
-   * The failure is the page root's to say; the question is over.
-   */
+  /** Main takes a confirmation once (`PickerValue.confirmPending`). */
   it("goes when the answer failed, rather than offering a used confirmation again", async () => {
     const onDismiss = vi.fn();
     const failed = vi.fn<ShellBridge["dispatch"]>(() =>
@@ -216,7 +223,7 @@ describe("stopping an Agent, asked on the modal layer", () => {
     );
     mount(snapshotWith(true), onDismiss, STOP_AGENT, failed);
     await waitFor(() => {
-      expect(rows()).toHaveLength(2);
+      expect(answerNames()).toHaveLength(2);
     });
 
     fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
@@ -236,7 +243,7 @@ describe("closing a workspace with things open in it", () => {
     await waitFor(() => {
       expect(screen.getByText("「folderA」を閉じますか？")).toBeInTheDocument();
     });
-    expect(rows()).toEqual([
+    expect(answerNames()).toEqual([
       "保存せずに閉じる",
       "保存して閉じる",
       "キャンセル",
@@ -256,7 +263,7 @@ describe("closing a workspace with things open in it", () => {
       inspection: { ...purpose.inspection, agents: { kind: "clean" } },
     });
     await waitFor(() => {
-      expect(rows()).toEqual([
+      expect(answerNames()).toEqual([
         "保存せずに閉じる",
         "キャンセル",
         "保存して閉じる",
@@ -265,7 +272,7 @@ describe("closing a workspace with things open in it", () => {
     fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Enter" });
     await waitFor(() => {
       expect(dispatch).toHaveBeenCalledWith({
-        type: "confirm_close_workspace",
+        kind: "confirm_close_workspace",
         confirmationId: CONFIRMATION_ID,
         save: true,
       });
@@ -283,7 +290,7 @@ describe("closing a workspace with things open in it", () => {
         screen.getByText(/\[無名\] はファイル名がないので.*:w <ファイル名>/u),
       ).toBeInTheDocument();
     });
-    expect(rows()).toEqual(["閉じる", "キャンセル"]);
+    expect(answerNames()).toEqual(["閉じる", "キャンセル"]);
   });
 
   /** What each fact of the question says, a line each, by its label. */
@@ -357,7 +364,7 @@ describe("closing a workspace with things open in it", () => {
     expect(facts()["失われるもの"]).toContain(
       "どのブランチにもないコミット 3 件",
     );
-    expect(rows()).toEqual(["閉じる", "キャンセル"]);
+    expect(answerNames()).toEqual(["閉じる", "キャンセル"]);
   });
 
   it("names five tabs and counts the rest", async () => {
@@ -393,7 +400,7 @@ describe("closing a workspace with things open in it", () => {
         "未保存のファイル: エディタが応答しませんでした。 応答なし",
       ]);
     });
-    expect(rows()).toEqual(["閉じる", "キャンセル"]);
+    expect(answerNames()).toEqual(["閉じる", "キャンセル"]);
   });
 
   for (const worktree of ["remove", "remove-anyway"] as const) {
@@ -405,7 +412,7 @@ describe("closing a workspace with things open in it", () => {
         );
       });
       // A file written into it would go with it.
-      expect(rows()).toEqual(["閉じる", "キャンセル"]);
+      expect(answerNames()).toEqual(["閉じる", "キャンセル"]);
     });
   }
 
@@ -420,25 +427,20 @@ describe("closing a workspace with things open in it", () => {
   it("closes the workspace on its own answer", async () => {
     const dispatch = mount(snapshotWith(true), vi.fn(), CLOSE_WORKSPACE);
     await waitFor(() => {
-      expect(rows()).toHaveLength(3);
+      expect(answerNames()).toHaveLength(3);
     });
 
     fireEvent.click(screen.getByRole("button", { name: "保存せずに閉じる" }));
 
     await waitFor(() => {
       expect(dispatch).toHaveBeenCalledWith({
-        type: "confirm_close_workspace",
+        kind: "confirm_close_workspace",
         confirmationId: CONFIRMATION_ID,
       });
     });
   });
 });
 
-/**
- * A restart stops the Agent's CLI where it stands before it starts it again,
- * so it is asked about when the Agent is not idle, exactly as a stop is, and
- * says what stops with it and what stays.
- */
 describe("restarting an Agent's session that is not idle, asked on the modal layer", () => {
   afterEach(cleanup);
 
@@ -458,11 +460,11 @@ describe("restarting an Agent's session that is not idle, asked on the modal lay
         "このエージェントは作業中です。再起動すると、実行中のターン、回答待ちの質問、起動したサブエージェントやバックグラウンドタスクは停止します。会話は残ります。",
       ),
     ).toBeInTheDocument();
-    expect(rows()).toEqual(["セッションを再起動", "キャンセル"]);
+    expect(answerNames()).toEqual(["セッションを再起動", "キャンセル"]);
     fireEvent.click(screen.getByRole("button", { name: "セッションを再起動" }));
     await waitFor(() => {
       expect(dispatch).toHaveBeenCalledWith({
-        type: "confirm_restart_agent",
+        kind: "confirm_restart_agent",
         confirmationId: CONFIRMATION_ID,
       });
     });
@@ -505,15 +507,6 @@ describe("restarting an Agent that runs the person's own command", () => {
   });
 });
 
-/**
- * A confirmation renders from its purpose and nothing else.
- *
- * The subject used to travel beside the purpose, and the page recovered it by
- * sniffing the request it had sent — `intent.type === "request_close_agent" ? … :
- * pendingConfirmation?.agentId : undefined`, a three-way chain reading the
- * state it was about to overwrite. It said nothing at all for a confirmation
- * main raised on its own, which is the one the chord and the menu produce.
- */
 describe("what a confirmation knows about itself", () => {
   afterEach(cleanup);
 
@@ -553,22 +546,22 @@ describe("what a confirmation knows about itself", () => {
           kind: "agent_close",
           agentId: AGENT_ID,
         } as ConfirmationPurposeWire,
-        { type: "confirm_close_agent", confirmationId: CONFIRMATION_ID },
+        { kind: "confirm_close_agent", confirmationId: CONFIRMATION_ID },
       ],
       [
         { kind: "agent_restart", agentId: AGENT_ID } as ConfirmationPurposeWire,
-        { type: "confirm_restart_agent", confirmationId: CONFIRMATION_ID },
+        { kind: "confirm_restart_agent", confirmationId: CONFIRMATION_ID },
       ],
       [
         CLOSE_WORKSPACE,
-        { type: "confirm_close_workspace", confirmationId: CONFIRMATION_ID },
+        { kind: "confirm_close_workspace", confirmationId: CONFIRMATION_ID },
       ],
     ] as const) {
       const dispatch = mount(snapshotWith(true), vi.fn(), purpose);
       await waitFor(() => {
-        expect(rows().length).toBeGreaterThan(1);
+        expect(answerNames().length).toBeGreaterThan(1);
       });
-      fireEvent.click(screen.getByRole("button", { name: rows()[0]! }));
+      fireEvent.click(screen.getByRole("button", { name: answerNames()[0]! }));
       await waitFor(() => {
         expect(dispatch).toHaveBeenCalledWith(expected);
       });
@@ -577,11 +570,6 @@ describe("what a confirmation knows about itself", () => {
   });
 });
 
-/**
- * Every confirmation this sheet asks has one Cancel. The rows are the
- * answers, so Cancel is a row, and a footer button saying Cancel again under
- * "Cancel — Leave the Agent running." was the same answer drawn twice.
- */
 describe("the one Cancel a confirmation has", () => {
   afterEach(cleanup);
 
@@ -592,9 +580,9 @@ describe("the one Cancel a confirmation has", () => {
     it(`is its last answer, the one under Return, and nothing else, for ${name}`, async () => {
       mount(snapshotWith(true), vi.fn(), purpose);
       await waitFor(() => {
-        expect(rows().length).toBeGreaterThan(1);
+        expect(answerNames().length).toBeGreaterThan(1);
       });
-      expect(rows().at(-1)).toBe("キャンセル");
+      expect(answerNames().at(-1)).toBe("キャンセル");
       expect(
         screen.getAllByRole("button", { name: "キャンセル" }),
       ).toHaveLength(1);

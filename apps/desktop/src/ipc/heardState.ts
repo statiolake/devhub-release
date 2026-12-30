@@ -27,7 +27,6 @@ export class HeardState<T> {
 		};
 	}
 
-	/** The page is told it: as it stands, or as it has become. */
 	told(value: T): void {
 		this.#newest = { value };
 		this.#listeners.tell(value);

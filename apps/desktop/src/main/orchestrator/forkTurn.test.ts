@@ -12,7 +12,6 @@ describe("a fork's turn, from its conversation", () => {
 	const ended = turnOver();
 
 	it("is over only once a turn ended after its last message, and says only what came after it", () => {
-		// The router's conversation it was forked from, then its delivery.
 		const history = [theySaid("前の依頼"), agentSaid("ルーターの返事"), ended];
 		expect(forkTurnOf([])).toEqual({ over: false, text: undefined });
 		// Its delivery typed, nothing more: not over, nothing said — never

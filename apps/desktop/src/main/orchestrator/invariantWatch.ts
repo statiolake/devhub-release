@@ -14,7 +14,6 @@ export interface InvariantWatchPorts {
 	readonly since?: (state: StateEvent) => number | undefined;
 }
 
-/** Before the first reading. */
 const UNREAD: InvariantReading = {
 	needsAction: [],
 	agents: new Map(),
@@ -24,10 +23,7 @@ const UNREAD: InvariantReading = {
 	known: false,
 };
 
-/**
- * The invariant's last reading, for the board and `status`. What is said
- * of it, and when, is the ledger's (`LeaderLines.sayStates`).
- */
+/** What is said of it, and when, is the ledger's (`LeaderLines.sayStates`). */
 export class InvariantWatch {
 	#reading: InvariantReading = UNREAD;
 
@@ -51,7 +47,6 @@ export class InvariantWatch {
 		return this.#reading.agents.get(agentId);
 	}
 
-	/** Since when `state` has needed action. */
 	sinceOf(state: StateEvent): number {
 		return state.since ?? this.ports.since?.(state) ?? this.ports.now();
 	}

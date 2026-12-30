@@ -1,33 +1,21 @@
-// A Workspace terminal's scroll, end to end: DevHub from this checkout on the
-// harness profile (`test/harness/app.mjs`: its own HOME, XDG directories, tmux
-// socket directory and user data, nothing of an enclosing tmux), a pane of
-// colour-coded lines, the wheel, and where the content is drawn, frame by
-// frame. The history is the view's own (the pty host's engine, `PtyView`;
-// tmux only holds the PTY). One scroll is one motion: it moves one way only,
-// a notch is one glide (one picture from the view, never a line first and
-// the rest a round trip later), no frame goes by before it starts in which
-// the page had what it needed, and it rests where its pixels end: a notch's
-// 120 px on, a flick where its momentum stops, between rows
-// (docs/terminal-mode.md, "The wheel").
+// A Workspace terminal's scroll, end to end: a pane of colour-coded lines, the wheel, and
+// where the content is drawn, frame by frame (docs/terminal-mode.md, "The wheel").
 //
-//   ../../scripts/with-xvfb.sh node test/app/terminal-scroll.mjs     (after the app's build)
-//
-// The content's place is read from what the page put on screen: line n of
-// the pane is printed on the background rgb(n & 255, n >> 8, 77), and each
-// frame the colour under the port's top (the canvas, or the ghost beside it,
-// at their transforms) says which line is there and how far in — `P`, the
-// pixels from the history's first line to the top of the view.
+// The content's place is read from what the page put on screen: line n of the pane is
+// printed on the background rgb(n & 255, n >> 8, 77), and each frame the colour under the
+// port's top (the canvas, or the ghost beside it, at their transforms) says which line is
+// there and how far in: `P`, the pixels from the history's first line to the top of the
+// view.
 import { seeded } from "../../src/model/random.testKit.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-// TypeScript with types only: Node strips them (22.18 and later).
 import { macFlick } from "../../src/shell/wheelMomentum.fixture.ts";
 import { firstTerminal, newRun } from "../harness/drive.mjs";
 import { middleOf } from "../harness/onScreen.mjs";
 
-const run = await newRun("dh-scroll-");
+const run = await newRun();
 const { root, paths } = run;
 const { check } = run;
 const LINES = 800;
@@ -93,9 +81,8 @@ const SAMPLER = `(() => {
 try {
   const page = await firstTerminal(app, paths.workspaceA);
   await sleep(1500);
-  // The canvas holds the rows under the screen too (`VtFrame.below`), cut
-  // off at the screen while it rests on it: the screen is the canvas less
-  // what its clip cuts.
+  // The canvas holds the rows under the screen too, cut off at the screen while
+  // it rests on it: the screen is the canvas less what its clip cuts.
   const [width, height] = await page.evaluate(
     "(() => { const c = document.querySelector('.control-grids canvas.grid-canvas'); const cut = /inset\\(\\S+ \\S+ ([\\d.]+)px/.exec(c.style.clipPath); return [parseFloat(c.style.width), parseFloat(c.style.height) - (cut ? Number(cut[1]) : 0)]; })()",
   );
@@ -126,8 +113,7 @@ try {
   const position = (s) => s.line * ch - s.at;
   const samples = () => page.evaluate("window.__samples.splice(0)");
   const settle = async () => {
-    // At rest: the page where it was at two looks before this one, and no
-    // ghost beside the canvas (when it was looked at is not part of it).
+    // When it was looked at is not part of it.
     let last = "";
     let still = 0;
     for (let i = 0; i < 40; i += 1) {
@@ -147,8 +133,7 @@ try {
   const from = (s) => position(s) - position(base);
   /**
    * The frames a check counted, for its failure: each frame's time from the
-   * first, its place (P) and the ghost's offset from the canvas (`-` when
-   * none is shown).
+   * first, its place (P) and the ghost's offset from the canvas.
    */
   const told = (frames) =>
     `${String(frames.length)} frames: ` +
@@ -175,8 +160,8 @@ try {
     }
     return shifts;
   };
-  // The new picture meets the old one where the lines meet: a picture slid
-  // by other than the view moved shows a jump at the seam.
+  // The ghost is the picture before, so the lines on each side of the seam
+  // follow on: a picture slid by other than the view moved shows a jump there.
   const seamless = (frames) => {
     for (const s of frames) {
       if (s.seam === null) continue;
@@ -189,7 +174,6 @@ try {
       );
     }
   };
-  /** At rest, the grid alone drawing it (no ghost shown); its place (P). */
   const rests = async (name) => {
     const last = await page.evaluate("window.__sampleNow()");
     assert.equal(last.ghost, null, `${name}: a ghost still shown at rest`);
@@ -204,14 +188,13 @@ try {
       deltaY,
     });
 
-  // How soon a notch moves, in the page's own frames, counted from the one
-  // that takes the wheel (Chromium hands a page its input as a frame
-  // begins). In the history the page holds rows on either side of the
-  // screen, so the notch moves in that very frame. From the bottom nothing
-  // is above the screen until the view answers, so the lines leave in that
-  // frame and what they bring is drawn in the first frame after it comes:
-  // no frame goes by in which the page had what it needed. (That the view
-  // answers at once, not on its frame timer, is `ptyView.test.ts`'s.)
+  // Counted from the frame that takes the wheel (Chromium hands a page its
+  // input as a frame begins). In the history the page holds rows on either side
+  // of the screen, so the notch moves in that very frame. From the bottom
+  // nothing is above the screen until the view answers, so the lines leave in
+  // that frame and what they bring is drawn in the first frame after it comes.
+  // (That the view answers at once, not on its frame timer, is
+  // `ptyView.test.ts`'s.)
   await page.evaluate(`(() => {
     window.addEventListener('wheel', () => {
       requestAnimationFrame((frame) => { window.__taken ??= frame; });
@@ -261,7 +244,7 @@ try {
       held: frames.filter((s, n) => n > own && s.t < sent).length,
       /** Frames begun after the answer came and before one showed it. */
       wasted: frames.filter((s, n) => n < moved && s.t >= came + 1).length,
-      /** The view's answer, ms from the lines leaving. */
+      /** Milliseconds from the lines leaving. */
       answer: Math.round(came - sent),
     };
   };
@@ -321,8 +304,8 @@ try {
         );
       });
   }
-  // The last notches' hops, kept in the log beside the verdicts: what a
-  // notch costs at each hop on this machine, pass or fail.
+  // Kept in the log beside the verdicts, pass or fail: what a notch costs at
+  // each hop on this machine.
   console.log(
     hops()
       .split("\n")
@@ -330,7 +313,7 @@ try {
       .join("\n"),
   );
 
-  // Notches (a Linux wheel's 120 px): each one glide, one way, its 120 px.
+  // A Linux wheel's notch is 120 px.
   for (const [i, delta] of [-120, -120, -120, -120, 120, 120].entries()) {
     const before = from(await page.evaluate("window.__sampleNow()"));
     await wheel(delta);
@@ -348,9 +331,8 @@ try {
     });
   }
 
-  // Trackpad flicks up, replayed at their own times (a Mac's, as
-  // `wheelMomentum.fixture.ts` has them): their momentum's lines never come
-  // back. The event's time is the gesture's, whatever this page's timers.
+  // Replayed at their own times (a Mac's, as `wheelMomentum.fixture.ts` has
+  // them). The event's time is the gesture's, whatever this page's timers.
   for (const [i, { seed, ...flick }] of [
     { peak: 0.8, tau: 220, lift: 33, seed: 1 },
     { peak: 1.4, tau: 220, lift: 33, seed: 1 },
@@ -386,9 +368,8 @@ try {
     });
   }
 
-  // Output while the view is up in the history, then the wheel down to its
-  // end: one glide down onto the live screen, past the lines that came
-  // meanwhile.
+  // Output while the view is up in the history, then the wheel down to its end,
+  // past the lines that came meanwhile.
   await wheel(-120);
   await settle();
   const tty = app.tmux("display", "-p", "-t", paneId, "#{pane_tty}").trim();
@@ -399,7 +380,6 @@ try {
   writeFileSync(tty, out);
   await sleep(500);
   await samples();
-  // Notch by notch, each let come to rest, until a notch moves no more.
   const down = [];
   let at = Number.NaN;
   for (let i = 0; i < 200; i += 1) {

@@ -1,14 +1,14 @@
 /**
  * What a program, a vendor's service or a web page said, as a sentence of
- * DevHub's quotes it: without what is shaped as a secret, trimmed.
+ * DevHub's quotes it.
  *
- * A sentence of DevHub's own loses only what can be nothing but a credential
- * (`scrubCredentials`), never what is a guess (`secretShapes.ts`): the name of a key and the word after it may be all it
- * has to say. So another's words are scrubbed here, before they are put in
- * (`refusal.guard.test.ts` looks for those that are not).
+ * It is scrubbed here, before it is put in: the sentence itself loses only what
+ * can be nothing but a credential (`scrubCredentials`), since the name of a key
+ * and the word after it may be all it has to say. `refusal.guard.test.ts` looks
+ * for words that are put in unscrubbed.
  */
 
-import { tailOf, cutTo } from "./cutText.js";
+import { tailOf, cutTo, QUOTED_CHARS } from "./cutText.js";
 import { saidWhy } from "./saidWhy.js";
 import { scrubCredentials, scrubSecrets } from "./secretShapes.js";
 
@@ -16,12 +16,14 @@ export function programSaid(words: string): string {
   return scrubSecrets(words.trim());
 }
 
-/** What was read of a program and is not what it should be (no JSON, no answer), as a refusal quotes it: its start. */
+/**
+ * For what was read of a program and is not what it should be: no JSON, no
+ * answer.
+ */
 export function quotedStart(output: string): string {
-  return cutTo(programSaid(output), 200);
+  return cutTo(programSaid(output), QUOTED_CHARS);
 }
 
-/** What `who` wrote, read as JSON; what is not is refused with its start. */
 export function programJson(who: string, output: string): unknown {
   try {
     return JSON.parse(output);
@@ -42,12 +44,10 @@ export const STDERR_KEPT = 64 * 1024;
 /** How much of the end is kept of one that is followed, and may be shown whole. */
 const STDERR_END = 8 * 1024;
 
-/** The end of a program's stderr, with the `chunk` it wrote now. */
 export function stderrEnd(kept: string, chunk: string): string {
   return tailOf(kept + chunk, STDERR_END);
 }
 
-/** The one line of `output` that says why a program failed (`saidWhy`), to be quoted. */
 export function programWhy(output: string | Uint8Array): string {
   const text =
     typeof output === "string" ? output : new TextDecoder().decode(output);

@@ -52,7 +52,6 @@ export type AgentRoundsOptions = Pick<
 	| "ptysListed"
 >;
 
-/** The parts of the wiring a round reads. */
 export interface AgentRoundsParts {
 	readonly sessions: AgentSessions;
 	readonly hosts: AgentHosts;
@@ -74,7 +73,6 @@ export class AgentRounds {
 	readonly #hosts: AgentHosts;
 	readonly #moves: TerminalMoves;
 	readonly #conversations: AgentConversations;
-	/** The Agents `changed` is to read once this turn of the loop is over. */
 	readonly #changed = new Set<AgentId>();
 	/**
 	 * Each machine's last listing, with what its PTY stream had said when it
@@ -132,7 +130,6 @@ export class AgentRounds {
 		return machine !== undefined && this.#hosts.signInOf(machine) !== undefined;
 	}
 
-	/** What a Claude Agent runs on is looked at with each reading of it: the account or the key may have to change. */
 	#billed(agentId: AgentId, conversation: ConversationHandle): void {
 		const machine = this.#hosts.machineOfAgent(agentId);
 		const agent = this.#options.model().agent(agentId);
@@ -144,7 +141,6 @@ export class AgentRounds {
 			});
 	}
 
-	/** What a GUI Agent's conversation, and what is held for it, says of it now. */
 	#read(agentId: AgentId, conversation: ConversationHandle): AgentObservation {
 		// One reading, so what it hands on agrees.
 		const facts = conversation.facts();
@@ -162,36 +158,29 @@ export class AgentRounds {
 	}
 
 	/**
-	 * One round: the socket's Agent sessions, matched against the model's.
+	 * One round: the machine's live PTYs, matched against the model's Agents.
 	 *
-	 * There is a single source of truth of what runs and it is
-	 * `list-sessions`. An id it carries is an Agent whose command is still
-	 * running, because tmux destroys the session when that command exits. One
-	 * the model has and the list does not has no program: a GUI Agent is
+	 * One the model has and the list does not has no program: a GUI Agent is
 	 * asleep then, and its conversation says so as it says everything else
 	 * (`conversation.ts`, "Asleep"): it leaves only when DevHub ends it
-	 * (`AgentConversations.leaving`). A terminal Agent is its program, and
-	 * has ended with it. The exception is an Agent whose launch has not
-	 * returned yet, which is a snapshot taken early.
+	 * (`AgentConversations.leaving`). A terminal Agent is its program, and has
+	 * ended with it. The exception is an Agent whose launch has not returned yet,
+	 * which is a snapshot taken early.
 	 */
 	async reconcile(
 		machine: MachineId,
 		agentId?: AgentId,
 	): Promise<AgentReconciliation> {
-		// The Agents this round is *about*, read before the socket is asked.
+		// The Agents this round is *about*, read before the machine is asked.
 		//
-		// This order is the whole of the exit rule's correctness. A round
-		// that listed sessions first and then read the model would judge an
-		// Agent launched in between against a list taken before it existed,
-		// and report a running Agent as ended — which is exactly what it did
-		// until this line moved. An Agent that appears after the list is
-		// simply not this round's business.
+		// This order is the whole of the exit rule's correctness. A round that listed
+		// first and then read the model would judge an Agent launched in between
+		// against a list taken before it existed, and report a running Agent as
+		// ended.
 		const asked = new Map<AgentId, AskedOf>();
 		for (const workspace of this.#options.model().workspaces) {
-			// One round is about one machine. A round that judged every
-			// Agent against one machine's session list would report every
-			// Agent on the other machine as ended — the list is complete for
-			// the server it came from and says nothing about any other.
+			// Another machine's Agents are in no list of this one's: judged by
+			// it, each would be called ended.
 			if (workspace.machine !== machine) continue;
 			for (const agent of workspace.agents) {
 				if (agentId !== undefined && agent.id !== agentId) continue;
@@ -206,8 +195,6 @@ export class AgentRounds {
 				});
 			}
 		}
-		// A machine held for a Tailscale sign-in is asked nothing: each of
-		// its Agents' panes says the sign-in, and where to make it.
 		const standing = this.#hosts.signInOf(machine);
 		if (standing !== undefined) return this.#heldRound(asked, standing);
 		let listed: readonly LiveAgentSession[];
@@ -253,7 +240,7 @@ export class AgentRounds {
 				this.#keptListings.set(machine, { heard, live: listed });
 				this.#options.ptysListed?.(
 					machine,
-					listed.map((one) => one.agentId),
+					listed.map((one) => one.ptyId),
 				);
 				this.#moves.takeOver(machine, listed);
 			} catch (failure: unknown) {
@@ -326,7 +313,6 @@ export class AgentRounds {
 				{ agentId: id, machine, root: about.root },
 				about.profile,
 			);
-			// Once a round, and only here: the round is the clock.
 			conversation.reattach();
 			this.#options.engine.codexChanged(id);
 			conversations.set(id, conversation);
@@ -353,7 +339,7 @@ export class AgentRounds {
 			...undeliveredOf(held),
 			agentId,
 			status: agent?.status ?? "unknown",
-			standing: { at: "unread" } as const,
+			standing: { kind: "unread" } as const,
 			activity: undefined,
 			injection: injectionOf(held, registry.get(agentId)?.facts()),
 			failure,
@@ -361,10 +347,9 @@ export class AgentRounds {
 	}
 
 	/**
-	 * The round of a machine held for a Tailscale sign-in: no Agent of it
-	 * ended, and each of their panes says the sign-in. Its GUI Agents' links
-	 * are followed again, as on a round the machine failed, so each
-	 * conversation goes on by itself once the machine is there.
+	 * The round of a machine held for a Tailscale sign-in: no Agent of it ended,
+	 * and each of their panes says the sign-in. Its GUI Agents' links are followed
+	 * again, so each conversation goes on by itself once the machine is there.
 	 */
 	#heldRound(
 		asked: ReadonlyMap<AgentId, Pick<AskedOf, "profile" | "launch">>,
@@ -386,11 +371,6 @@ export class AgentRounds {
 	}
 }
 
-/**
- * What the pane of an Agent on a held machine says: the sign-in, where
- * to make it, and — for one that has not started — that it starts once
- * the machine is there.
- */
 function machineSignInFailure(
 	signIn: TailscaleSignIn,
 	notStarted: boolean,

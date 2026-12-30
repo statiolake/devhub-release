@@ -1,10 +1,7 @@
 /* What is asked of the person in the transcript: a permission, a question,
    a form, a credential. */
 
-/* What stands in the flow as a thing of its own (a question or a permission,
-   a workflow, a subagent, a message the person did not send) is a card
-   (`.mac-card`). What a card is waiting on is said by its mark and words,
-   never by its edge. */
+/* What a card is waiting on is said by its mark and words, never by its edge. */
 
 .conversation-request {
   margin-top: var(--space-2);
@@ -20,7 +17,6 @@
   gap: var(--space-2);
 }
 
-/* The dot of a card that waits. */
 .conversation-waiting-mark,
 .conversation-activity-waiting {
   background: var(--status-waiting);
@@ -32,8 +28,6 @@
   font-weight: var(--weight-medium);
 }
 
-/* A known tool's request: what the call is for, as the sentence it is, over
-   the exact thing it acts on (`toolRequest.ts`). */
 .conversation-request-heading {
   font-weight: var(--weight-medium);
   overflow-wrap: anywhere;
@@ -46,21 +40,16 @@
   overflow-wrap: anywhere;
 }
 
-/* What makes the call riskier than its target says (outside the sandbox). */
 .conversation-request-cwd[data-warning] {
   color: var(--severity-error);
 }
 
-/* What the call acts on — the command, the input, the diff — in a band of
-   its own that scrolls inside, both ways, past a height the whole card fits
-   in, so a 300-line script never takes the answers below the window. The
-   band is at most 40% of the view, as the composer's field is; in a short
-   window, at most what the view has left once the composer (about 170px)
-   and the rest of the card (about 150px: its caption, heading, answers and
-   padding) are drawn — the words give way, never the answers — and never
-   under three lines. What it holds wraps, as tool input does everywhere in
-   the transcript (a long URL or base64 token breaks anywhere): a command is read, not scrolled along.
-   It takes the keyboard, so the arrow and page keys scroll it. */
+/* What the call acts on, in a band of its own that scrolls inside, past a
+   height the whole card fits in: at most the composer's field's share of the
+   view, and in a short window what the view has left once the composer (about
+   170px) and the rest of the card (about 150px: its caption, heading, answers
+   and padding) are drawn. The words give way, never the answers, and never
+   under three lines. */
 .conversation-request-scroll {
   max-height: max(
     3lh,
@@ -70,8 +59,7 @@
     )
   );
   overflow: auto;
-  /* Scrolled to its end, a wheel stops there: the transcript behind it does
-     not take the rest of the gesture. */
+  /* At its end a wheel stops: the transcript behind does not take the rest. */
   overscroll-behavior: contain;
   border-radius: var(--radius-medium);
   margin-top: var(--space-2);
@@ -84,24 +72,18 @@
   background: none;
 }
 
-/* A plan is read, so its words stand off the band's edge as a page's do. */
 .conversation-request-scroll > .conversation-markdown {
   padding: var(--space-2) var(--space-3);
 }
 
-/* The answers: under what the request asks, and never out of the card. A
-   row of them wraps, and one too long for the row — an "Always allow" rule
-   that carries a long command — takes a line of its own as wide as the card
-   and wraps its words. */
 .conversation-request-choices {
   flex-wrap: wrap;
   align-items: center;
   margin-top: var(--space-3);
 }
 
-/* An answer is the one button (`mac-button`), the answer Return gives the
-   primary one. All it adds is that a long one (an "Always allow" rule that
-   carries a command) gives way to the card's width and wraps its words. */
+/* A long one (an "Always allow" rule that carries a long command) gives way to
+   the card's width and wraps its words. */
 .conversation-request-choice {
   min-width: 0;
   max-width: 100%;
@@ -109,8 +91,8 @@
   white-space: normal;
 }
 
-/* The key that goes to the card, while the composer has the keys: on the
-   first card, which is the one it goes to. */
+/* Shown while the composer has the keys, on the first card, which is the one
+   the key goes to. */
 .conversation-request-way {
   margin-left: auto;
   color: var(--secondary);
@@ -126,12 +108,9 @@
   visibility: visible;
 }
 
-/* The key that does it, on what it does (`data-key`, `requestKeys.ts`): on an
-   answer (`.mac-button`, `buttons.css`) and at the end of an option's row, only while the card has the
-   keyboard and the key does it. In a field a digit is
-   a word's, so none is drawn; an option's is drawn in the question the digits
-   pick in, the first until the keyboard is in another. Its room is there all
-   along: nothing moves as the keyboard comes and goes. */
+/* The key that does it (`data-key`, `requestKeys.ts`), hidden while it does
+   not. Its room is there all along: nothing moves as the keyboard comes and
+   goes. */
 .conversation-question .mac-list-row::after {
   margin-left: var(--space-1);
 }
@@ -179,7 +158,6 @@
   content: none;
 }
 
-/* Between phrases, and inside a word only where it is wider than the card. */
 .conversation-request-label {
   min-width: 0;
   flex: 1 1 auto;
@@ -204,8 +182,7 @@
   overflow-wrap: break-word;
 }
 
-/* DevHub's own question about a secret (`CredentialQuestionCard.tsx`): its
-   words keep their lines. */
+/* `CredentialQuestionCard.tsx`: its words keep their lines. */
 .conversation-credential-words {
   white-space: pre-line;
   overflow-wrap: anywhere;
@@ -217,9 +194,6 @@
   resize: vertical;
 }
 
-/* An elicitation's page to visit, and its form: each field a small caption
-   over its control, as a question's header over its options, and what is
-   wrong with it under it in the danger colour. */
 .conversation-request-url {
   margin: var(--space-1) 0;
   overflow-wrap: anywhere;
@@ -268,7 +242,6 @@
   gap: var(--space-2);
 }
 
-/* An elicitation field's caption. */
 .conversation-form-label {
   padding: 0;
   color: var(--secondary);
@@ -300,17 +273,15 @@
   min-height: var(--row-height-double);
 }
 
-/* The option whose preview is shown beside the list is the one pointed at; it
-   is not chosen by that. */
+/* The one pointed at, which is not chosen by that. */
 .conversation-question-option[data-shown]:not([data-current]) {
   background: var(--wash);
 }
 
-/* The radio or checkbox is there for the keyboard, and the row shows its
-   state: the control lies over the whole row with nothing drawn of its own,
-   so the focus mark it takes (the one `:focus-visible` rule) is the row's
-   edge. The row is what it lies over: with none of its own it would stand at
-   the top of the conversation, and taking the focus would scroll there. */
+/* The control lies over the whole row with nothing drawn of its own, so its
+   focus mark is the row's edge. The row is what it lies over: with none of its
+   own it would stand at the top of the conversation, and taking the focus
+   would scroll there. */
 .mac-list-row:has(> .conversation-question-control) {
   position: relative;
 }
@@ -326,8 +297,6 @@
   pointer-events: none;
 }
 
-/* What a row takes, said before anything is picked: a ring where one is, a
-   box where several are, as the checkbox is drawn (`.mac-checkbox`). */
 .conversation-question-mark {
   display: inline-flex;
   width: var(--icon-size);
@@ -367,9 +336,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Other: a row like the options, its field borderless inside it; the row
-   is the field's box (`.mac-field-box`), so the caret's mark is the row's
-   edge, as a focused option's is. */
 .conversation-question-other {
   flex: 1;
   min-width: 0;
@@ -381,9 +347,6 @@
   font-size: var(--text-small);
 }
 
-/* A single-select question whose options carry previews: the options on the
-   left, the preview of the one pointed at, focused or picked on the right —
-   or under them, when the card is narrow. */
 .conversation-question-body[data-previewed] {
   display: grid;
   align-items: start;
@@ -397,9 +360,7 @@
   }
 }
 
-/* A preview is Markdown in a monospace well: an ASCII mockup keeps its columns
-   (no line is wrapped or its spaces folded), and a long one scrolls inside
-   the box rather than growing the card. */
+/* An ASCII mockup keeps its columns: no line is wrapped or its spaces folded. */
 .conversation-question-preview {
   max-height: 22lh;
   font-family: var(--font-mono);
@@ -420,7 +381,6 @@
   color: var(--secondary);
 }
 
-/* An answered call's questions, in its fold for reference. */
 .conversation-question-record {
   padding: 0 var(--space-3) var(--space-3);
 }

@@ -1,25 +1,18 @@
 /**
  * The Editor's own completion of the lines its commands read
- * (`docs/keybindings.md` "The command line": past the name of an ex
- * command, the command line asks it, `page/lineCompletion.ts`): pure, no
- * I/O. The page gives it what it can complete from (`CompletionSource`:
- * the registry, the buffers, a directory's listing the page fetched from the
- * Workspace's machine); the items are drawn in the Editor's completion menu.
+ * (`docs/keybindings.md` "Where it is typed"): pure, no I/O. What it completes
+ * from is given (`CompletionSource`), the listing of a directory of the
+ * Workspace's machine among it.
  *
- * - **Where**: the line up to the caret is read as an ex line
- *   (`parseExLine`). A caret at the end of a command's name completes the
- *   command's name; one in the argument of a command that says what it
- *   takes (`ExSpec.complete`: `file`, `option`, `buffer`) completes the
- *   blank-separated word it is in. Anything else has no completion.
- * - **What**: commands by name (a command after `|`); settings by key
- *   (`:set`'s first word); files of the typed directory (`fileNames.ts`);
- *   the listed buffers by name; the encodings (`model/textEncoding.ts`).
+ * A caret at the end of a command's name completes the name; one in the
+ * argument of a command that says what it takes (`ExSpec.complete`) completes
+ * the blank-separated word it is in. Anything else has no completion.
  */
 
 import { baseName } from "../../model/pathNames";
 import type { BufferId } from "../../model/editorIds";
 import { byCodeUnit } from "../../model/nameOrder";
-import type { LineCompletion } from "../../model/commandLine";
+import { lineWords, type LineCompletion } from "../../model/commandLine";
 import type { DirectoryEntry } from "../../model/directoryEntry";
 import type { SettingDeclaration } from "../../model/settingLayers";
 import {
@@ -40,9 +33,8 @@ import {
 } from "../../model/settingCommands";
 import { shown } from "../../model/schema";
 import { TEXT_ENCODINGS } from "../../model/textEncoding";
-import { markGlued } from "../../model/lineHead";
+import { markGlued, shortestName } from "../../model/lineHead";
 
-/** What the line's word is completed as: a command's name, or what a command says its argument is. */
 export type SiteKind = "command" | NonNullable<ExEntry["complete"]>;
 
 export type CompletionKind = SiteKind | "directory";
@@ -65,7 +57,6 @@ interface ExtensionQuestion {
   readonly before: readonly string[];
 }
 
-/** One match. */
 export interface CmdlineCandidate
   extends Pick<
     LineCompletion,
@@ -76,7 +67,6 @@ export interface CmdlineCandidate
   readonly kind: CompletionKind;
 }
 
-/** What completion reads. */
 export interface CompletionSource {
   readonly registry: Registry;
   /** Every setting, DevHub's and the extensions' (absent: the registry's options). */
@@ -98,7 +88,6 @@ export interface CompletionSource {
   ): readonly string[] | undefined;
 }
 
-/** The key an extension's answers are kept by (`CompletionSource.extension`). */
 export function extensionKey(
   command: string,
   before: readonly string[],
@@ -119,7 +108,6 @@ function wordStart(arg: string): number {
   return start;
 }
 
-/** What the line completes at `caret`, or `undefined`. */
 export function completionSite(
   line: string,
   caret: number,
@@ -130,7 +118,7 @@ export function completionSite(
   if (last === undefined) return undefined;
   // An earlier command with an error ends the line there: the caret is past it.
   if (last.error !== undefined && last.end < prefix.length) return undefined;
-  if (prefix.length === last.nameStart + last.name.length) {
+  if (prefix.length === last.nameEnd) {
     if (markGlued(last.name)) return undefined;
     return { kind: "command", from: last.nameStart, typed: last.name };
   }
@@ -138,25 +126,22 @@ export function completionSite(
   if (complete === undefined || prefix.length < last.argStart) return undefined;
   const arg = prefix.slice(last.argStart);
   const from = last.argStart + wordStart(arg);
+  const command = last.entry?.name ?? last.name;
   if (complete === "extension") {
     return {
       kind: complete,
       from,
       typed: prefix.slice(from),
-      command: last.entry?.name ?? last.name,
-      before: arg
-        .slice(0, wordStart(arg))
-        .split(/[ \t]/u)
-        .filter((w) => w !== ""),
+      command,
+      before: lineWords(arg.slice(0, wordStart(arg))),
     };
   }
-  // A setting command's word: its name says which scope's settings.
   if (complete === "option")
     return {
       kind: complete,
       from,
       typed: prefix.slice(from),
-      command: last.entry?.name ?? last.name,
+      command,
     };
   return { kind: complete, from, typed: prefix.slice(from) };
 }
@@ -180,9 +165,7 @@ function commandCandidates(
       text: name,
       label: name,
       kind: "command",
-      ...(entry.abbreviation !== undefined && entry.abbreviation !== name
-        ? { detail: entry.abbreviation }
-        : {}),
+      ...(shortestName(entry) === name ? {} : { detail: shortestName(entry) }),
     });
   }
   return out.sort(byText);
@@ -203,8 +186,6 @@ function optionCandidates(
         (scope === undefined || entry.scopes.includes(scope)),
     )
     .map((entry) => {
-      // The value in effect at the right; beside the menu, its key as
-      // code, its description, type, default, and the value and its source.
       const now = source.resolve?.(entry.key);
       return {
         text: entry.key,
@@ -218,7 +199,6 @@ function optionCandidates(
     .sort(byText);
 }
 
-/** The directory whose listing the file word `typed` needs, or `undefined`. */
 export function listingNeeded(
   site: CompletionSite | undefined,
   names: NameEnv,

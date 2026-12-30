@@ -1,16 +1,12 @@
-/** The host and its link (`hostLink.suite.ts`), on this machine. */
-
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
 	chmodSync,
 	mkdirSync,
-	mkdtempSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { LocalRuntime } from "../../runtime/local.js";
 import { charterFor } from "../../orchestrator/orchestratorCharter.js";
@@ -25,6 +21,7 @@ import {
 import { argvRead } from "./fakeHost.testKit.js";
 import { LINK_COMMAND } from "./hostLink.js";
 import { AWKWARD_WORDS, describeHostLink } from "./hostLink.suite.js";
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
 describe("an argv as the host is given it", () => {
 	it("carries the Orchestrator's charter, and every word, whole", () => {
@@ -45,12 +42,7 @@ describe("an argv as the host is given it", () => {
 
 describe("the ending of a host", () => {
 	it("is the exit the host wrote as it ended between the two looks, not a vanishing", () => {
-		const root = mkdtempSync(
-			join(
-				fileURLToPath(new URL("../../../../../../.spike/", import.meta.url)),
-				"devhub-ending-",
-			),
-		);
+		const root = makeTempDir("devhub-ending-");
 		try {
 			const directory = join(root, "state");
 			const shims = join(root, "bin");
@@ -86,12 +78,7 @@ describe("saying that a host is over", () => {
 		["known", "gone", `${devhubLine({ type: "devhub_over" })}\n`],
 		["running", "alive", '{"before":"it"}\n'],
 	])("reads its line when the answer is %s", (answer, host, journal) => {
-		const root = mkdtempSync(
-			join(
-				fileURLToPath(new URL("../../../../../../.spike/", import.meta.url)),
-				"devhub-over-",
-			),
-		);
+		const root = makeTempDir("devhub-over-");
 		try {
 			const pid =
 				host === "alive" ? process.pid : spawnSync("/bin/sh", ["-c", ":"]).pid;
@@ -121,12 +108,7 @@ describe("a host whose replacement begins as it is looked at", () => {
 	 * between a look for `replacing` and the look at the host.
 	 */
 	function replacedWhileLooked(nth: number) {
-		const root = mkdtempSync(
-			join(
-				fileURLToPath(new URL("../../../../../../.spike/", import.meta.url)),
-				"devhub-replacing-",
-			),
-		);
+		const root = makeTempDir("devhub-replacing-");
 		const directory = join(root, "state");
 		const shims = join(root, "bin");
 		mkdirSync(directory);

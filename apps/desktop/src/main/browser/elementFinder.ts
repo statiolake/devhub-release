@@ -8,9 +8,8 @@
  * frame's id does not outlive a reload. Where it is drawn is the page's to
  * say, not its document's (`elementBox`, `pagePoint.ts`).
  *
- * What an iframe holds can be out of reach: a page of another site's, or one
- * its `sandbox` keeps apart, is another process's, and the page's debugger
- * sees nothing of it. That is not the element being gone, and is said apart.
+ * An iframe whose page is another process's is out of reach, which is not the
+ * element being gone, and is said apart.
  */
 
 import type { DevHubMethod } from "./debuggerMux.js";
@@ -41,18 +40,17 @@ import { Refusal } from "../../model/refusal.js";
 export interface ElementPlace extends ElementAddress {
 	/**
 	 * The iframes it is in, outermost first, each in the document of the one
-	 * before; absent when it is in the page's own document.
+	 * before; absent when it is in the page's own.
 	 */
 	readonly frames?: readonly ElementAddress[];
 }
 
-/** An element as it was picked; `box` is empty for one with no box of its own. */
+/** `box` is empty for one with no box of its own. */
 export interface NamedElement
 	extends ElementIdentity,
 		ElementPlace,
 		ElementBox {}
 
-/** Where an element is now. */
 export type FoundElement =
 	| { readonly kind: "drawn"; readonly at: ElementBox }
 	/** In the page and not drawn (`display: none`), or with no box of its own. */
@@ -96,7 +94,7 @@ async function identify(
 	}
 }
 
-/** Name an element, in whichever of the page's documents it is, and measure it. */
+/** In whichever of the page's documents it is. */
 export async function nameElement(
 	send: Send,
 	backendNodeId: number,
@@ -127,7 +125,7 @@ export async function nameElement(
 	};
 }
 
-/** The element a source of `elementIdentity.ts` answers in a world, kept in `group`. */
+/** Kept in `group`. */
 async function elementFrom(
 	send: Send,
 	world: number,
@@ -146,7 +144,7 @@ async function elementFrom(
 
 let groups = 0;
 
-/** Run `run` with a group for the objects it asks for, all let go when it ends. */
+/** `group`: for the objects `run` asks for, all let go when it ends. */
 async function withObjects<T>(
 	send: Send,
 	run: (group: string) => Promise<T>,
@@ -162,14 +160,17 @@ async function withObjects<T>(
 	}
 }
 
-/** One of the page's documents: its frame, DevHub's world there, and the iframes that lead to it. */
+/**
+ * One of the page's: its frame, DevHub's world there, and the iframes that lead
+ * to it.
+ */
 interface InDocument {
 	readonly frameId: string;
 	readonly world: number;
 	readonly iframes: readonly DomNodeRef[];
 }
 
-/** Where each of these elements is now, in their order. */
+/** In their order. */
 export function findElements(
 	send: Send,
 	wanted: readonly ElementPlace[],
@@ -234,7 +235,6 @@ export function findElements(
 	});
 }
 
-/** An iframe whose document the page's debugger does not see. */
 export interface UnreachableFrame {
 	/** The address it was given, "" when it was given none. */
 	readonly src: string;

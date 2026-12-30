@@ -1,14 +1,8 @@
 /**
- * Which files of a Workspace's Editor a part reaches, and their names where
- * it runs (`ext/files`; `docs/extensions.md`, "The Editor API"): the one
- * place that is decided, for the broker's every member and for the disk
- * `editor.read` reads.
- *
- * A part reaches its Workspace's folder; a `toolchain` part in a container,
- * the folders its container mounts, which are the files it has. What counts
- * is where a file really is on the Workspace's machine (`canonicalise`):
- * links followed, `..` gone, the case the disk has. So no link leads out, and
- * no spelling of a file is another file.
+ * Which files of a Workspace's Editor a part reaches, and their names where it
+ * runs (`docs/extensions.md`, "The Editor API"): the one place that is decided,
+ * for the broker's every member (`ext/files`) and for the disk `editor.read`
+ * reads.
  */
 
 import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
@@ -25,7 +19,6 @@ type Reached = Extract<PartFile, { readonly file: string }> & {
 	readonly real: string;
 };
 
-/** Of `role`'s part in the Workspace at `places`: whether it reaches a file, and by which name. */
 export async function partFiles(
 	{ info, machine, toolchain }: WorkspacePlaces,
 	role: PartRole,

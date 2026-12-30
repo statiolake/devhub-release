@@ -1,14 +1,4 @@
-/**
- * The status bar on the phone (`docs/web-ui.md`, "The status sheet"): the
- * items the pane on screen registered (`shell/statusBar/registry.ts`) —
- * the same items the window's bar draws, from the same pages — stacked in
- * a sheet from the bottom edge, each usable there: a set of choices, a
- * switch, a command, a card. A swipe up from the pane's foot opens it, as
- * does its handle there; the scrim, Escape or the handle again closes it.
- *
- * The bar's tooltip is a pointer's; a finger has none, so each row says it
- * under the item.
- */
+/** The status bar on the phone (`docs/web-ui.md`, "The status sheet"). */
 
 import { named } from "../shell/components/named";
 import {
@@ -42,7 +32,6 @@ export function StatusSheet({ page }: { readonly page: string }) {
   const items = useSyncExternalStore(watchStatus, () => statusItems(page));
   const [open, setOpen] = useState(false);
   const handle = useRef<HTMLButtonElement>(null);
-  // A swipe up from the handle, or from the pane's bottom edge anywhere along it.
   useEffect(() => {
     let from: { readonly id: number; readonly y: number } | undefined;
     const down = (event: PointerEvent) => {
@@ -106,7 +95,6 @@ export function StatusSheet({ page }: { readonly page: string }) {
   );
 }
 
-/** The sheet's handle at the pane's foot: a press opens it, and a swipe up (`StatusSheet`). */
 function Handle({
   ref,
   open,
@@ -130,7 +118,6 @@ function Handle({
   );
 }
 
-/** One item as a row: its control, then what it is. */
 function SheetItem({ item }: { readonly item: StatusItem }) {
   const [carded, setCarded] = useState(false);
   const words = <StatusWords item={item} place="web-status" />;

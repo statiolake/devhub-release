@@ -1,9 +1,3 @@
-/**
- * Every place of the settings that names a secret, or may hold a key in plain
- * text, is found by its declaration (`configTables/declare.ts`), and each rule
- * of them reaches it.
- */
-
 import { describe, expect, it } from "vitest";
 import { parseConfig, validateConfig, type Config } from "./config.js";
 import {
@@ -20,7 +14,6 @@ import { VERSION } from "./config.testKit.js";
 
 const spelledAt = (at: readonly string[]) => at.join(".");
 
-/** Every key that names a secret, and every one that may hold a key in plain text. */
 const FILE = (key: string) =>
   [
     VERSION,
@@ -61,7 +54,6 @@ describe("the settings' secrets", () => {
 
   it("are each listed, with what it is for", () => {
     const uses = secretUsesOf(parseConfig(FILE("sk-canary")));
-    // The file above names one of each: a new key is written there too.
     expect(uses.map(({ path }) => path)).toHaveLength(SECRET_SETTINGS.length);
     expect(uses.map(({ use }) => use)).toEqual([
       { kind: "extension", repository: "o/r", slot: "slot" },

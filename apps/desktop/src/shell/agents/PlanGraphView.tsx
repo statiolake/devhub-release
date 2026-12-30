@@ -5,7 +5,7 @@
 
 import type { GraphPop } from "./useGraphPopover";
 import type { TaskPlacePresses } from "./TaskAgents";
-import type { NodeText } from "../../model/plan";
+import type { NodeKey, NodeRef } from "../../model/plan";
 import { clamp } from "../../model/clamp";
 import { coarsePointer } from "../coarsePointer";
 import { onResize } from "../onResize";
@@ -20,6 +20,7 @@ import {
 import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard";
 import type { AppSnapshotWire } from "../../ipc/appShell";
 import { NODE_HEIGHT, NODE_WIDTH, planGraph, RIPPLE_MS } from "./planGraph";
+import { answeredNow } from "./taskQuestion";
 import { useAgentsPart } from "./AgentsContext";
 import { useGraphPriorityDrag } from "./graphPriorityDrag";
 import { commandTitle, type MayRun } from "../../model/commands";
@@ -30,8 +31,6 @@ import { runCommandLine } from "../window/runCommandLine";
 import { Empty } from "../components/shell/SurfaceState";
 import { useGlide } from "../glide";
 import { LingeringList, Lingers, useLingeringOne } from "../motion";
-import { answerSubject } from "./orchestratorMemory";
-import { openQuestions } from "./taskQuestion";
 import { GraphLines, type GraphLinesHandle } from "./GraphLines";
 import { PlanNode } from "./PlanNode";
 import { GraphPopover } from "./GraphPopover";
@@ -39,11 +38,11 @@ import { GateDetails } from "./GateDetails";
 import { TaskPopoverBody, type TaskOpens } from "./TaskPopover";
 
 /**
- * The delay that puts a node's ripple in step with the page's clock, taken
- * once when it starts awaiting an answer (its ripple starts then), so every
- * node awaiting one ripples together, whenever it began.
+ * Taken once, when it starts awaiting an answer (its ripple starts then): the
+ * page's clock is the phase, so every node awaiting one ripples together,
+ * whenever it began.
  */
-function rippleDelay(delays: Map<NodeText, string>, ref: NodeText): string {
+function rippleDelay(delays: Map<NodeKey, string>, ref: NodeKey): string {
   let delay = delays.get(ref);
   if (delay === undefined) {
     delay = `${String(-Math.round(performance.now() % RIPPLE_MS))}ms`;
@@ -53,13 +52,8 @@ function rippleDelay(delays: Map<NodeText, string>, ref: NodeText): string {
 }
 
 /**
- * The グラフ page: the plan as a layered diagram (`planGraph.ts`) — the
- * roots on top, what depends on each below it, lines between. A task node
- * is a button that opens its task, as a question does; a gate is not a
- * place, and says who satisfies it.
- *
- * Drawn again only when what it shows changed: not for an app snapshot
- * that left the board and the Workspaces as they were.
+ * The plan's diagram, drawn again only when what it shows changed: not for an
+ * app snapshot that left the board and the Workspaces as they were.
  */
 export const PlanGraphView = memo(function PlanGraphView({
   board,
@@ -78,22 +72,17 @@ export const PlanGraphView = memo(function PlanGraphView({
   mayRun,
 }: TaskPlacePresses &
   GraphPop & {
-    /** Whether a command may be run here; absent: every one (`isPhoneCommand` on the phone). */
     readonly mayRun?: MayRun;
     readonly board: OrchestratorBoardWire;
     readonly now: number;
-    /** A task shown whole: its page, pushed over the diagram. */
     readonly onOpenTask: TaskOpens["onOpenTask"];
-    /** For a question's body: where its relative paths and pictures are. */
+    /** Where a question's body has its relative paths and pictures. */
     readonly workspaces: AppSnapshotWire["workspaces"];
-    /** The history entry on screen: the popover's scroll is kept per entry. */
     readonly entry: number | undefined;
   }) {
   const graph = useMemo(() => planGraph(board), [board]);
-  // On a touch device the diagram is drawn to fit the pane's width (never
-  // under `MIN_FIT`, where its words stop being readable and it scrolls
-  // inside its pane): a page that scrolls sideways to see its lines is not
-  // one to read a plan on.
+  // On a touch device the diagram is drawn to fit the pane's width: a page that
+  // scrolls sideways to see its lines is not one to read a plan on.
   const fitBox = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const reportFailure = useAgentsPart("reportFailure");
@@ -122,29 +111,27 @@ export const PlanGraphView = memo(function PlanGraphView({
     measure();
     return onResize([pane], measure);
   }, [graph.width]);
-  // A link inside a popover moves it, and remembers where from.
   const follow = useCallback(
-    (ref: NodeText) => {
+    (ref: NodeRef) => {
       openPop(ref, true);
     },
     [openPop],
   );
-  const ripples = useRef(new Map<NodeText, string>());
+  const ripples = useRef(new Map<NodeKey, string>());
   const lines = useRef<GraphLinesHandle>(null);
   const tasks = useMemo(
     () => new Map(board.tasks.map((one) => [one.id, one])),
     [board],
   );
-  const popNode = graph.nodes.find((one) => one.ref === pop);
-  const nodesByRef = useMemo(
-    () => new Map(graph.nodes.map((one) => [one.ref, one])),
+  const popNode = graph.nodes.find((one) => one.key === pop);
+  const nodesByKey = useMemo(
+    () => new Map(graph.nodes.map((one) => [one.key, one])),
     [graph],
   );
   const popTask =
     popNode?.taskId === undefined ? undefined : tasks.get(popNode.taskId);
-  // When the plan changes, a node that changes place glides there from
-  // where it was seen, one that appears arrives, and one that leaves fades
-  // where it was (`glide.ts`, `motion.tsx`).
+  // `docs/design-language.md` has what moves when the plan changes ("A node
+  // appears in the plan" and the rows after it).
   useGlide(
     canvas,
     ".orchestrator-node-slot, .orchestrator-graph-canvas > .orchestrator-node",
@@ -154,7 +141,7 @@ export const PlanGraphView = memo(function PlanGraphView({
         : (one.dataset["ref"] ??
           one.querySelector<HTMLElement>("[data-ref]")?.dataset["ref"]),
     graph.nodes
-      .map((one) => `${one.ref}@${String(one.x)},${String(one.y)}`)
+      .map((one) => `${one.key}@${String(one.x)},${String(one.y)}`)
       .join(),
   );
   // A plan that empties keeps its canvas, at the size it had, while its
@@ -196,20 +183,20 @@ export const PlanGraphView = memo(function PlanGraphView({
             const task =
               node.taskId === undefined ? undefined : tasks.get(node.taskId);
             const answer = node.state === "answer";
-            if (!answer) ripples.current.delete(node.ref);
+            if (!answer) ripples.current.delete(node.key);
             const toggle = () => {
-              if (pop === node.ref) closePop();
+              if (pop === node.key) closePop();
               else openPop(node.ref);
             };
             return (
               <PlanNode
-                key={node.ref}
+                key={node.key}
                 node={node}
                 task={task}
                 now={now}
-                open={pop === node.ref}
+                open={pop === node.key}
                 ripple={
-                  answer ? rippleDelay(ripples.current, node.ref) : undefined
+                  answer ? rippleDelay(ripples.current, node.key) : undefined
                 }
                 lines={lines}
                 onToggle={toggle}
@@ -230,7 +217,8 @@ export const PlanGraphView = memo(function PlanGraphView({
             style={{
               left: drop.anchor.x,
               top:
-                drop.anchor.y + ("before" in drop.place ? -7 : NODE_HEIGHT + 7),
+                drop.anchor.y +
+                (drop.place.kind === "before" ? -7 : NODE_HEIGHT + 7),
               width: NODE_WIDTH,
             }}
           />
@@ -238,13 +226,13 @@ export const PlanGraphView = memo(function PlanGraphView({
         <Lingers>
           {popNode === undefined ? null : (
             <GraphPopover
-              key={popNode.ref}
+              key={popNode.key}
               node={popNode}
               question={
                 // The one its body answers (`TaskPopoverBody`).
                 popTask === undefined
                   ? undefined
-                  : answerSubject(popTask, openQuestions(popTask)[0])?.question
+                  : answeredNow(popTask)?.question
               }
               graph={graph}
               fit={fit}
@@ -253,7 +241,7 @@ export const PlanGraphView = memo(function PlanGraphView({
                 backTo === undefined
                   ? undefined
                   : {
-                      to: nodesByRef.get(backTo),
+                      to: nodesByKey.get(backTo),
                       go: backPop,
                     }
               }
@@ -261,14 +249,16 @@ export const PlanGraphView = memo(function PlanGraphView({
                 closePop();
                 if (focusNode)
                   document
-                    .querySelector<HTMLElement>(`[data-ref="${popNode.ref}"]`)
+                    .querySelector<HTMLElement>(`[data-ref="${popNode.key}"]`)
                     ?.focus();
               }}
             >
-              {popNode.kind === "gate" ? (
+              {popNode.ref.kind === "gate" ? (
                 <GateDetails
-                  gate={board.plan.gates.find((one) => one.ref === popNode.ref)}
-                  nodes={nodesByRef}
+                  gate={board.plan.gates.find(
+                    (one) => one.id === popNode.ref.id,
+                  )}
+                  nodes={nodesByKey}
                   now={now}
                   onMove={follow}
                 />
@@ -292,14 +282,11 @@ export const PlanGraphView = memo(function PlanGraphView({
   );
 });
 
-/** The board with nothing on it, and the way to put something there. */
 function NoTasks({
   off,
   asks,
 }: {
-  /** Why there is no board, if there is none. */
   readonly off: string | undefined;
-  /** A request can be written here. */
   readonly asks: boolean;
 }) {
   const keys = useKeysByLine();
@@ -328,5 +315,5 @@ function NoTasks({
   );
 }
 
-/** Least scale a diagram is drawn at to fit a touch device's width. */
+/** Smaller, the diagram's words stop being readable: it scrolls inside its pane. */
 const MIN_FIT = 0.5;

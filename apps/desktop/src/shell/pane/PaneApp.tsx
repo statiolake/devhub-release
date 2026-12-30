@@ -1,56 +1,25 @@
 /**
  * A Workspace's layout tree's own UI (`model/layoutTree.ts`,
- * `docs/decisions/layout.md`). The tree is DevHub's, kept in the app model
- * and said once, on the window's arrangement (`treeOf`); this region draws what belongs to the tree and nothing
- * else — the tab strip (`shell/components/tabStrip/TabStrip.tsx`, with
- * one tab too), the gap between each two panes, a slot at every pane
- * whose page is rendered at another, each card's edge (the accent on the
- * pane with the keys), each pane's handle (`PaneHandle.tsx`), and what it
- * says when nothing is laid out. Each page's renderer is a region of its own, laid at its live
- * pane (`windowRegions`, `PageApp.tsx`), over this one; both are
- * laid by the one placement, `treePanes`.
- *
- * # Where this region is
- *
- * The Workspace's editor area while its tree is what it shows, the
- * Orchestrator's Terminal tab, or the page host's ターミナル.
- *
- * # Its contract with main
- *
- * - **reads**, from the document's Model (`model/documentModel.ts`), only
- *   what it draws: of the snapshot its Workspace's name, labels and the
- *   marks of the Agents its tabs show; of the appearance the terminal's
- *   font and margin; of the window's arrangement its tree and a seam being
- *   dragged. A change of anything else draws nothing here.
- * - **asks**: `paneShown` (its area in cells, which starts a terminal when
- *   nothing is laid out), `paneAct` (the pointer's gestures as `pane` words:
- *   a tab chosen, moved or made, a placeholder clicked, a seam
- *   double-clicked), `paneDivide` (a seam dragged).
- * - **draws no failure it raised**: what goes wrong here is handed to main.
+ * `docs/panes.md`). The tree is DevHub's, kept in the app model
+ * and said once, on the window's arrangement (`treeOf`); this region draws
+ * what belongs to the tree and nothing else. Each page's renderer is a region
+ * of its own, laid at its live pane (`windowRegions`, `PageApp.tsx`), over
+ * this one.
  *
  * Everything the pointer does here is a `pane` command, so the keys
  * (`[[keybindings]]`), the `:` line and `devhub pane …` do the same.
  */
 
-import { type PageTouches, touching } from "../../model/appModel";
+import { type PageTouches } from "../../model/appModel";
 import { ringPlace } from "../../model/ringPlace";
-import { hasNoArea, wholeOf } from "../../model/geometry";
+import { hasNoArea, wholeOf, placedAt, type Size } from "../../model/geometry";
 import { onResize } from "../onResize";
-import type { PageId } from "../../model/pageId";
 import { agentsOf, workspaceById } from "../../ipc/snapshotReading";
-import type { WorkspaceId } from "../../model/ids";
+import type { AgentId, WorkspaceId } from "../../model/ids";
 import { commandLabel, commandTitle } from "../../model/commands";
 import { usePageMarks } from "../pageMarks";
 import { startupMark } from "../startupMarks";
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agentStatus } from "../components/StatusMark";
 import { agentWord } from "../components/sidebar/status";
 import type { AgentWire } from "../../ipc/appShell";
@@ -65,34 +34,38 @@ import { documentModel, useModel } from "../model/documentModel";
 import { monospaceFontOf, type MonospaceFont } from "../../model/fontFamily";
 import { APPEARANCE } from "../../model/configTables/appearance";
 import {
-  type WorkspaceLayout,
+  focusedInTab,
   type LayoutTab,
   type PaneNode,
   panesOfTab,
-  focusedInTab,
   panesSeen,
+  placeOfTab,
   tabOnScreen,
 } from "../../model/layoutShape";
+import { lockedAt, unitOf, maySitAt } from "../../model/layoutTree";
+import { isPageOf, type Page, type PageGlyph } from "../../model/page";
 import {
-  lockedAt,
-  receivesBroadcast,
-  unitOf,
-  maySitAt,
-} from "../../model/layoutTree";
+  broadcastReceivers,
+  pageOf,
+  type WorkspacePages,
+} from "../../model/workspacePages";
+import type { PageId, TabId } from "../../model/ids";
 import {
-  agentOfPage,
-  pageHeld,
-  pageKey,
-  pageOfRef,
-  type PageLook,
-  agentOnPage,
-} from "../../model/pageKinds";
-import { tabNumber, tabName, tabTitle, toldApart } from "../../model/tabNames";
+  type PageFaces,
+  tabNumber,
+  tabName,
+  tabTitle,
+  toldApart,
+} from "../../model/tabNames";
 import { drawnElsewhere } from "../../model/layoutRenderings";
-import { PANE_LEAST_WIDTH, pathKey } from "../../model/layoutPlaces";
+import { PANE_LEAST_WIDTH } from "../../model/layoutPlaces";
 import { GROUP_COLOUR_COUNT } from "../../model/innerTabs";
-import { placedAt, type Size } from "../../model/geometry";
-import { dividedSizes, treePanes, dividingIn } from "../../model/windowLayout";
+import {
+  dividedSizes,
+  treePanes,
+  dividingIn,
+  ownPageKey,
+} from "../../model/windowLayout";
 import type { PaneBridge } from "../../ipc/contract";
 import { treeOf } from "../../ipc/window";
 import { paneKeyWords, CLOSE_TAB } from "../../model/paneCommands";
@@ -102,7 +75,13 @@ import { useKeysByLine } from "../model/keysByLine";
 import { TabStrip, type StripTab } from "../components/tabStrip/TabStrip";
 import { groupAgentItem, openRowMenu } from "../components/sidebar/rowMenu";
 import { runCommandLine } from "../window/runCommandLine";
-import { paneActs, paneMenu, tabMenu, type PaneMenuPorts } from "./paneMenu";
+import {
+  closeTabWords,
+  paneActs,
+  paneMenu,
+  tabMenu,
+  type PaneMenuPorts,
+} from "./paneMenu";
 import {
   BROADCASTING,
   BroadcastGlyph,
@@ -110,7 +89,6 @@ import {
   PaneHandle,
   PageKindGlyph,
 } from "./PaneHandle";
-import { tabKeys, type KeyedTab } from "./tabKeys";
 import { handleCorner } from "./handleZone";
 import { useHandleAsk } from "./useHandleAsk";
 import { usePaneDrag } from "./usePaneDrag";
@@ -118,11 +96,14 @@ import { Empty, Failure } from "../components/shell/SurfaceState";
 import { terminalCell } from "../grid/cellFont";
 import { cellsHeld } from "../../ipc/terminal";
 import { operatedBy } from "../pageHost/pageName";
+import { showTabWords } from "./paneDrop";
 
 const CHOOSE_WHAT_TO_OPEN = "開くものを選ぶ…";
 
-/** What a tab's marks and a pane's toucher read of an Agent. */
 type TabAgent = Pick<AgentWire, "id" | "drawn" | "name" | "ordinal">;
+
+const agentShown = ({ content }: Page): AgentId | undefined =>
+  content.kind === "agent" ? content.agentId : undefined;
 
 function tabAgent({ id, drawn, name, ordinal }: AgentWire): TabAgent {
   return { id, drawn, name, ordinal };
@@ -131,19 +112,20 @@ function tabAgent({ id, drawn, name, ordinal }: AgentWire): TabAgent {
 /** The states of an Agent a tab says, the one that most needs the person first. */
 const TAB_STATES = ["asking", "failed", "working", "unread"] as const;
 
-/**
- * The Sidebar's mark on a tab, from the Agents it shows: the state of the
- * one that most needs the person (it asks, it failed, it works, it
- * finished unseen), as its row in the Sidebar says it. Unread is never on
- * the tab on screen, whose panes are in sight.
- */
+/** Unread is never on the tab on screen, whose panes are in sight. */
 function tabMarks(
+  tree: WorkspacePages,
   tab: LayoutTab,
   agents: readonly TabAgent[],
   shown: boolean,
 ): { readonly state?: StripTab["state"] } {
   const here = panesOfTab(tab)
-    .flatMap((pane) => agentOfPage(pane, agents) ?? [])
+    .flatMap(({ pageId }) => {
+      const { content } = pageOf(tree, pageId);
+      return content.kind === "agent"
+        ? agents.filter((one) => one.id === content.agentId)
+        : [];
+    })
     .map((one) => ({
       status: agentStatus(one.drawn),
       word: agentWord(one.drawn),
@@ -158,17 +140,15 @@ function tabMarks(
 }
 
 /**
- * The Agent acting on a pane's page now, by its name, and its colour: one
- * of the group colours, chosen by its number, so an Agent is one colour
- * wherever it acts. Undefined: no Agent is (`touches`, `AppModel.touchPage`).
- * The one source of the look of a touched tab and pane.
+ * The one source of the look of a tab and a pane an Agent acts on
+ * (`docs/design-language.md`, "A pane an Agent acts on").
  */
 function toucher(
   pane: PaneNode,
   touches: PageTouches | undefined,
   agents: readonly TabAgent[],
 ): NonNullable<StripTab["touched"]> | undefined {
-  const id = touching(touches ?? [], pane.of, pageHeld(pane));
+  const id = touches?.[pane.pageId];
   const agent =
     id === undefined ? undefined : agents.find((one) => one.id === id);
   if (agent === undefined) return undefined;
@@ -178,6 +158,8 @@ function toucher(
     colour: `var(--group-${String(slot + 1)})`,
   };
 }
+
+const NO_FACES: PageFaces = {};
 
 export const PaneApp = memo(function PaneApp({
   workspaceId,
@@ -197,13 +179,10 @@ export const PaneApp = memo(function PaneApp({
     ({ snapshot, appearance, arrangement }) => {
       if (snapshot === undefined) return undefined;
       const workspace = workspaceById(snapshot, workspaceId);
-      // The tree outlives its Workspace by at most one projection: main
-      // takes the region away once the Workspace is gone from the model.
+      // The tree outlives its Workspace by at most one projection: main takes
+      // the region away once the Workspace is gone from the model.
       if (workspace === undefined) return null;
-      // The Agents acting on its pages, wherever they are.
-      const touching = new Set(
-        (workspace.touches ?? []).map((one) => one.agentId),
-      );
+      const touching = new Set(Object.values(workspace.touches ?? {}));
       return {
         label: workspace.label,
         agents: workspace.agents.map(tabAgent),
@@ -211,10 +190,9 @@ export const PaneApp = memo(function PaneApp({
         everyAgent: agentsOf(snapshot)
           .filter((agent) => touching.has(agent.id))
           .map(tabAgent),
-        layout: treeOf(arrangement, workspace.id),
-        labels: workspace.terminalLabels,
-        looks: workspace.pageLooks,
-        ended: workspace.terminalEnded,
+        tree: treeOf(arrangement, workspace.id),
+        faces: workspace.faces,
+        ended: workspace.layoutEnded,
         font: appearance && monospaceFontOf(appearance),
         margin: appearance?.terminalMargin,
       };
@@ -244,9 +222,8 @@ function TreeView({
   agents,
   touches,
   everyAgent,
-  layout,
-  labels,
-  looks,
+  tree,
+  faces = NO_FACES,
   ended,
   font,
   margin = APPEARANCE.keys.terminal_margin.default,
@@ -257,21 +234,12 @@ function TreeView({
   readonly reportFailure: (failure: unknown) => void;
   readonly workspaceId: WorkspaceId;
   readonly label: string;
-  /** The Workspace's Agents: a tab wears the marks of the ones it shows. */
   readonly agents: readonly TabAgent[];
-  /** The pages Agents act on now (`AppModel.touchPage`): a tab and a pane wear the Agent's colour. */
   readonly touches: PageTouches | undefined;
   /** The Agents acting here (one may be another Workspace's). */
   readonly everyAgent: readonly TabAgent[];
-  readonly layout: WorkspaceLayout | undefined;
-  /**
-   * What each pane is called, by id: main's (`terminalLabels`), the one
-   * source, so a tab never shown is called as one on screen.
-   */
-  readonly labels: Readonly<Record<PageId, string>> | undefined;
-  /** What a page drawn as other than its kind is drawn as, by id. */
-  readonly looks: Readonly<Record<string, PageLook>> | undefined;
-  /** Its panes were lost, why (`terminalEnded`): said, nothing started. */
+  readonly tree: WorkspacePages | undefined;
+  readonly faces: PageFaces | undefined;
   readonly ended: string | undefined;
   /** The terminals' font and margin; undefined: the appearance is not here yet. */
   readonly font: MonospaceFont | undefined;
@@ -279,6 +247,10 @@ function TreeView({
   readonly size: Size;
   readonly zoom: number;
 }) {
+  const layout = tree?.layout;
+  const pageIn = (pane: PaneNode) => pageOf(tree!, pane.pageId);
+  const glyphOf = (id: PageId): PageGlyph =>
+    faces[id]?.glyph ?? pageOf(tree!, id).content.kind;
   const bodyRef = useRef<HTMLDivElement>(null);
   const keys = useKeysByLine();
   const dividing = useWindowLayout(({ preview }) =>
@@ -296,9 +268,9 @@ function TreeView({
   );
   const menuPorts: PaneMenuPorts = { act: acts, command: runCommandLine };
 
-  // The area in cells, told to main whenever it changes: what a new pane
-  // is made at, and what starts a terminal when nothing is laid out.
+  // The area in cells, told to main whenever it changes.
   const cell = useMemo(() => terminalCell(font, zoom), [font, zoom]);
+  const margins = 2 * margin * zoom;
   const tabs = layout?.tabs.length ?? 1;
   useEffect(() => {
     const body = bodyRef.current;
@@ -308,14 +280,11 @@ function TreeView({
     const tell = () => {
       const box = body.getBoundingClientRect();
       const { width, height } = box;
-      // A hidden region measures as nothing: it tells nothing.
       if (hasNoArea(box)) return;
       const area = {
-        cols: cellsHeld((width - 2 * margin * zoom) / cell.width),
-        rows: cellsHeld((height - 2 * margin * zoom) / cell.height),
-        // The design's narrowest pane, in cells of this font.
+        cols: cellsHeld((width - margins) / cell.width),
+        rows: cellsHeld((height - margins) / cell.height),
         least: { cols: Math.ceil(PANE_LEAST_WIDTH / cell.width) },
-        // A fixed pane's pixels in cells (`LayoutArea.cell`).
         cell: { width: cell.width, height: cell.height },
       };
       const key = `${String(area.cols)}x${String(area.rows)}/${String(area.least.cols)}/${String(cell.width)}x${String(cell.height)}`;
@@ -332,96 +301,81 @@ function TreeView({
       off();
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [bridge, workspaceId, reportFailure, cell, margin, zoom, tabs]);
+  }, [bridge, workspaceId, reportFailure, cell, margins, tabs]);
 
-  // The one placement the pages' regions are laid by, in this
-  // region's own coordinates.
+  // In this region's own coordinates.
   const whole = wholeOf(size);
   const panes =
     layout === undefined ? undefined : treePanes(layout, whole, dividing);
-  const shown = layout === undefined ? undefined : panes?.[layout.active];
+  const shown =
+    layout === undefined
+      ? undefined
+      : panes?.[placeOfTab(layout, layout.activeId)];
   const active = tabOnScreen(layout);
   const elsewhere = layout === undefined ? undefined : drawnElsewhere(layout);
   const onTab =
     layout === undefined || active === undefined ? [] : panesOfTab(active);
-  // More than one pane on screen: the one with the keys is marked.
   const many = active !== undefined && panesSeen(active).length > 1;
 
   // A pane keeps two cells at least, along either axis.
   const least = {
-    row: 2 * cell.width + 2 * margin * zoom,
-    column: 2 * cell.height + 2 * margin * zoom,
+    row: 2 * cell.width + margins,
+    column: 2 * cell.height + margins,
   };
 
   const strip = layout?.tabs ?? [];
   const boxes = shown?.panes;
   const rootRef = useRef<HTMLDivElement>(null);
-  const { near, over } = useHandleAsk(
-    rootRef,
-    boxes,
-    (id) => onTab.find((pane) => pane.id === id)?.of === "browser",
+  const { near, over } = useHandleAsk(rootRef, boxes, (id) => {
+    const pane = onTab.find((one) => one.id === id);
+    return pane !== undefined && isPageOf(pageIn(pane), "browser");
+  });
+  const receiving = new Set(
+    tree === undefined
+      ? []
+      : broadcastReceivers(tree).flatMap((set) => set.map(({ id }) => id)),
   );
-  // A page with panes in several tabs is shared.
-  const sharedPages = new Set<string>();
-  if (layout !== undefined) {
-    const tabsOf = new Map<string, Set<number>>();
-    layout.tabs.forEach((tab, index) => {
-      for (const pane of panesOfTab(tab)) {
-        const key = pageOfRef(pane);
-        const at = tabsOf.get(key) ?? new Set<number>();
-        at.add(index);
-        tabsOf.set(key, at);
-      }
-    });
-    for (const [key, at] of tabsOf) if (at.size > 1) sharedPages.add(key);
-  }
+  /** Whether panes of several tabs show the page. */
+  const inSeveralTabs = (id: PageId) =>
+    strip.filter((tab) => panesOfTab(tab).some((one) => one.pageId === id))
+      .length > 1;
   const { drag, startPane, tabOut, tabLetGo } = usePaneDrag({
     workspaceId,
     layout,
     boxes,
-    labels,
+    tree,
+    faces,
     root: () => rootRef.current,
     act,
   });
-  // A tab wears the mark of the Agent acting on one of its pages: the one
-  // with the keys first.
   const tabTouch = (tab: LayoutTab) => {
     const panes = panesOfTab(tab);
     const touched = [
-      ...panes.filter((one) => one.id === tab.focused),
-      ...panes.filter((one) => one.id !== tab.focused),
+      ...panes.filter((one) => one.id === tab.focusedId),
+      ...panes.filter((one) => one.id !== tab.focusedId),
     ]
       .map((one) => toucher(one, touches, everyAgent))
       .find((one) => one !== undefined);
     return touched === undefined ? {} : { touched };
   };
-  // What its pages say of themselves: anything unsaved, and how git has the
-  // file of the one with the keys, which its name is.
+  // How git has a file and an extension's badge are the focused pane's, which
+  // the tab is named by.
   const marks = usePageMarks();
   const markOf = (pane: PaneNode | undefined) =>
-    pane === undefined
-      ? undefined
-      : marks.get(pageKey(workspaceId, pane.of, pageHeld(pane)));
+    pane === undefined ? undefined : marks.get(ownPageKey(pane.pageId));
   const pageMark = (tab: LayoutTab) => {
     const panes = panesOfTab(tab);
-    const git = markOf(focusedInTab(tab))?.git;
+    const { git, badge } = markOf(focusedInTab(tab)) ?? {};
     return {
       modified: panes.some((one) => markOf(one)?.modified === true),
       ...(git === undefined ? {} : { git }),
+      ...(badge === undefined ? {} : { badge }),
     };
   };
-  const tabsWere = useRef<readonly KeyedTab[]>([]);
-  const tabsKeyed = tabKeys(
-    tabsWere.current,
-    strip.map((tab) => panesOfTab(tab).map((one) => one.id)),
-  );
-  useLayoutEffect(() => {
-    tabsWere.current = tabsKeyed;
-  });
-  const told = toldApart(strip.map((tab) => tabName(tab, labels)));
-  // With no pane at all, the whole area's edge.
+  const show = (id: TabId): readonly string[] => showTabWords(layout!, id);
+  const told = toldApart(strip.map((tab) => tabName(tab, faces)));
   const refusedBox =
-    active === undefined ? whole : shown?.panes.get(active.focused);
+    active === undefined ? whole : shown?.panes.get(active.focusedId);
   // How often each mark has answered a refused key.
   const [refused, setRefused] = useState({ lock: 0, pane: 0 });
   useEffect(
@@ -439,32 +393,32 @@ function TreeView({
         label={`${label} のタブ`}
         lockRefused={refused.lock}
         paneDrop={
-          drag?.drop === "new-tab"
-            ? "end"
-            : drag?.drop !== undefined &&
-                typeof drag.drop === "object" &&
-                "tab" in drag.drop
-              ? drag.drop.tab
+          drag?.drop?.kind === "new-tab"
+            ? { kind: "end" }
+            : drag?.drop?.kind === "tab" && layout !== undefined
+              ? { kind: "tab", index: placeOfTab(layout, drag.drop.tabId) }
               : undefined
         }
-        onDragOut={tabOut}
+        onDragOut={(index, at) => {
+          const tab = strip[index];
+          if (tab !== undefined) tabOut(tab.id, at);
+        }}
         onDropOut={tabLetGo}
         tabs={strip.map((tab, index) => {
-          const title = tabName(tab, labels);
+          const title = tabName(tab, faces);
           const { lead, number: of } = told[index]!;
           const number = String(tabNumber(index));
-          const kind = focusedInTab(tab)?.of ?? "terminal";
+          const page = pageIn(focusedInTab(tab)!);
+          const current = tab.id === layout?.activeId;
           return {
-            key: tabsKeyed[index]!.key,
-            // The kind of its focused page.
-            icon: <PageKindGlyph of={looks?.[tab.focused] ?? kind} />,
-            label: tabTitle(tab, labels, index),
+            key: tab.id,
+            icon: <PageKindGlyph glyph={glyphOf(page.id)} />,
+            label: tabTitle(tab, faces, index),
             lead: lead.length,
-            file: kind === "editor" && tab.name === undefined,
+            file: isPageOf(page, "editor") && tab.name === undefined,
             ...(of === undefined ? {} : { details: [{ text: String(of) }] }),
-            current: index === layout?.active,
+            current,
             title: `${title === "" ? "タブ" : title}  ·  pane tab ${number}`,
-            // The close, where a locked tab has its lock.
             ...(tab.locked === true
               ? { locked: "固定されたタブ" }
               : {
@@ -477,7 +431,7 @@ function TreeView({
                     ),
                   },
                 }),
-            ...tabMarks(tab, agents, index === layout?.active),
+            ...tabMarks(tree!, tab, agents, current),
             ...tabTouch(tab),
             ...pageMark(tab),
             ...(tab.broadcast === true
@@ -491,27 +445,20 @@ function TreeView({
           };
         })}
         onSelect={(index) => {
-          act(["tab", String(tabNumber(index))]);
+          const tab = strip[index];
+          if (tab !== undefined) act(show(tab.id));
         }}
         onMove={(from, to) => {
           // `tab move` moves the tab on screen: the dragged one is shown first.
-          void acts(
-            ["tab", String(tabNumber(from))],
-            ["tab", "move", String(tabNumber(to))],
-          );
+          const tab = strip[from];
+          if (tab !== undefined)
+            void acts(show(tab.id), ["tab", "move", String(tabNumber(to))]);
         }}
-        // The prefix's `X`, on the tab pressed: named by the pane that has
-        // its keys.
         onClose={(index) => {
           const tab = strip[index];
           if (tab === undefined) return;
-          act(
-            paneKeyWords("X").map((word) =>
-              word === "focused" ? tab.focused : word,
-            ),
-          );
+          act(closeTabWords(tab.focusedId));
         }}
-        // The prefix's `c`: the picker on what opens in the new tab.
         onNew={() => {
           act(paneKeyWords("c"));
         }}
@@ -519,7 +466,7 @@ function TreeView({
           const tab = strip[index];
           if (tab === undefined) return;
           openRowMenu(
-            tabMenu(menuPorts, tab.focused, {
+            tabMenu(menuPorts, tab.focusedId, {
               locked: tab.locked === true,
               first: layout === undefined || !maySitAt(layout, index - 1),
               last: layout === undefined || !maySitAt(layout, index + 1),
@@ -546,10 +493,7 @@ function TreeView({
             }}
           />
         ) : layout === undefined ? (
-          // A Workspace starts with nothing, and may stay so. Its way on is
-          // the prefix's `c`, the same line and the same picker (a terminal,
-          // an Agent, a browser, the Editor, …); the keys bound to it are
-          // told in its tooltip.
+          // A Workspace starts with nothing, and may stay so.
           <Empty
             title="何も開いていません"
             message="開いたターミナルやファイルがここに並びます。"
@@ -591,9 +535,7 @@ function TreeView({
         const drawnAt = elsewhere?.get(pane.id);
         const box = shown?.panes.get(pane.id);
         if (drawnAt === undefined || box === undefined) return null;
-        const name = labels?.[pane.id] ?? "";
-        const live = labels?.[drawnAt] ?? "";
-        // An empty slot: not a card. The whole slot is the press target.
+        const name = faces[pane.pageId]?.label ?? "";
         return (
           <button
             key={pane.id}
@@ -610,14 +552,13 @@ function TreeView({
               {name === "" ? "このページ" : name}
             </span>
             <span className="mac-empty-message">
-              {`${live === "" ? "別のペーン" : `${live} `}に表示中です。押すとここに表示します。`}
+              別のペーンに表示中です。押すとここに表示します。
             </span>
           </button>
         );
       })}
       {
-        // A key found nothing for it here: the focused pane's edge answers, a
-        // new element each time, so a second one starts over. One element
+        // A new element each time, so a second refusal starts over; and
         // outside the panes' own, so that moving the keys never plays it.
         refused.pane > 0 && refusedBox !== undefined ? (
           <div
@@ -633,16 +574,14 @@ function TreeView({
         if (box === undefined || layout === undefined) return null;
         const { x, y } = handleCorner(box);
         const corner = { top: y, right: size.width - x };
-        const zoomed = active?.zoomed === pane.id;
-        const focused = active?.focused === pane.id && (many || zoomed);
+        const zoomed = active?.zoomedId === pane.id;
+        const focused = active?.focusedId === pane.id && (many || zoomed);
         const locked = lockedAt(layout, pane.id);
-        const broadcast = receivesBroadcast(layout, pane.id);
-        const under = pane.under?.at(-1);
+        const broadcast = receiving.has(pane.id);
+        const under = pane.coveredIds.at(-1);
         const touch = toucher(pane, touches, everyAgent);
-        const agentId = agentOnPage(pane);
+        const agentId = agentShown(pageIn(pane));
         return [
-          // The card's own edge, outside the card: the accent on the pane
-          // with the keys while its tab shows more than one, or zoomed.
           <div
             key={`edge:${pane.id}`}
             className="pane-edge"
@@ -655,7 +594,6 @@ function TreeView({
               ...(touch === undefined ? {} : { "--touch": touch.colour }),
             }}
           />,
-          // Where the handle is asked for, while the pointer is in the pane.
           // A pane alone that cannot be moved has only its close there.
           onTab.length > 1 || (layout.tabs.length > 1 && !locked) ? (
             <HandleGrip
@@ -667,11 +605,10 @@ function TreeView({
           <PaneHandle
             key={`handle:${pane.id}`}
             pane={pane.id}
-            // By the card's top right corner, where its grip is seen.
             style={corner}
             near={near === pane.id}
-            beneath={under && (looks?.[under.id] ?? under.of)}
-            shared={sharedPages.has(pageOfRef(pane))}
+            beneath={under && glyphOf(under)}
+            shared={inSeveralTabs(pane.pageId)}
             zoomed={zoomed}
             broadcast={broadcast}
             locked={locked}
@@ -698,7 +635,6 @@ function TreeView({
           />,
         ];
       })}
-      {/* The cards left behind dim in place. */}
       {onTab.map((pane) => {
         const box = shown?.panes.get(pane.id);
         return box === undefined || drag?.panes.has(pane.id) !== true ? null : (
@@ -711,24 +647,22 @@ function TreeView({
       })}
       {(shown?.seams ?? []).map((seam) => {
         if (layout === undefined) return null;
-        const path = pathKey(seam.path);
-        const tab = layout.active;
+        const { splitId } = seam;
         return (
           <PaneSeam
-            // Of this tab and this many panes: a drag is given up when the
-            // split it shares out is another.
-            key={[tab, path, seam.index, seam.sizes.length].join(":")}
+            // Of this many panes: a drag is given up when the split it shares
+            // out has others.
+            key={[splitId, seam.index, seam.sizes.length].join(":")}
             seam={seam}
             least={least[seam.axis]}
             onPreview={(sizes) => {
-              previewLayout({ dividing: { workspaceId, tab, path, sizes } });
+              previewLayout({ dividing: { workspaceId, splitId, sizes } });
             }}
             onCommit={(sizes) => {
               const divided = bridge.paneDivide(
                 workspaceId,
-                tab,
-                seam.path,
-                dividedSizes(layout, whole, { workspaceId, tab, path, sizes }),
+                splitId,
+                dividedSizes(layout, whole, { workspaceId, splitId, sizes }),
               );
               divided.catch(reportFailure);
               previewUntil("dividing", divided);

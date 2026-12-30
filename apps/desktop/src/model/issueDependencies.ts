@@ -1,48 +1,22 @@
 /**
- * The plan's task dependencies and GitHub's Issue dependencies ("blocked
- * by"), kept as one graph both ways (`docs/orchestrator.md`, "Dependencies
- * and GitHub's blocked-by: one graph"). A task links one Issue at most, so an edge
- * between two tasks with an Issue each is a pair of Issues, and the other
- * way round.
+ * The plan's task dependencies and GitHub's Issue dependencies ("blocked by"),
+ * kept as one graph both ways: `docs/orchestrator.md`, "Dependencies and
+ * GitHub's blocked-by: one graph", has when, the merge, and what is not
+ * imported. An edge to a closed blocker that stands on both sides stays as it
+ * is.
  *
- * **An edge stands when either side has it**, merged against what both had
- * the last time they were seen to agree — the sync's provenance
- * (`TasksFile.issueDependencies`, `synced` here), pair by pair:
- *
- * | GitHub | DevHub | in sync before | so                                       |
- * |--------|--------|----------------|------------------------------------------|
- * | yes    | yes    | —              | agreed: recorded as synced               |
- * | yes    | no     | no             | GitHub's new one: the edge is added      |
- * | yes    | no     | yes            | DevHub took it off: removed on GitHub    |
- * | no     | yes    | no             | DevHub's new one: written to GitHub      |
- * | no     | yes    | yes            | GitHub took it off: the edge is removed  |
- * | no     | no     | yes            | gone on both: forgotten                  |
- *
- * So a removal crosses only an edge that was known on both sides, and
- * nothing written comes back as a change of the other side (no ping-pong).
- *
- * Only an Issue whose blocked-by list GitHub gave in full is judged; the
- * others wait for a reading. A **closed blocker** blocks nothing: it is
- * never imported (no edge, no task); an edge to it that stands on both
- * sides stays as it is. A blocker whose task is done (or dropped) left the
- * plan with its edges: that is not a removal, and GitHub keeps the pair;
- * nor is it imported again (the pair is kept as `left`) — a task dropped
- * by hand is not imported again on the next reading. A blocker without a
- * task is reported for the leader to link explicitly.
- *
- * Pure: what to do is returned; the service does it in one store
- * transaction and one GitHub request.
+ * Pure: what to do is returned; the service does it in one store transaction.
  */
 
 import type { SyncTrouble } from "./condition.js";
 import {
   isItemOpen,
-  itemId,
   type GitHubItemId,
   type KnownItem,
+  itemsById,
 } from "./github.js";
 import { controllingIssue } from "./cardTree.js";
-import type { TaskId } from "./orchestrationIds.js";
+import type { TaskId } from "./ids.js";
 import { isTaskRef, taskRef, type PlanEdge } from "./plan.js";
 import type { Task } from "./tasks.js";
 
@@ -51,16 +25,25 @@ export interface IssuePair {
   readonly blocked: GitHubItemId;
   readonly blocker: GitHubItemId;
   /**
-   * In the provenance: the blocker's task left the plan (done, dropped)
-   * while GitHub kept the pair. Not imported again (that would make the
-   * task again on every reading), not removed from GitHub; forgotten once
-   * GitHub drops it, and an edge put back in the plan is written as new.
+   * The blocker's task left the plan while GitHub kept the pair. An edge put
+   * back in the plan is written as new.
    */
   readonly left?: true;
 }
 
+/** Undefined: an end of the edge has no Issue. */
+export function pairOfEdge(
+  { from, to }: PlanEdge,
+  issueOf: (end: PlanEdge["to"]) => GitHubItemId | undefined,
+): IssuePair | undefined {
+  const blocked = issueOf(to);
+  const blocker = issueOf(from);
+  return blocked === undefined || blocker === undefined
+    ? undefined
+    : { blocked, blocker };
+}
+
 export interface DependencySyncInput {
-  /** The open tasks. */
   readonly tasks: readonly Pick<Task, "id" | "issue">[];
   /** The plan's edges (gates' ones are not read). */
   readonly edges: readonly PlanEdge[];
@@ -94,7 +77,6 @@ export function pairKey(pair: IssuePair): string {
   return `${pair.blocked} ${pair.blocker}`;
 }
 
-/** What to do to bring the two sides together. */
 export function planDependencySync(
   input: DependencySyncInput,
 ): DependencySyncPlan {
@@ -116,10 +98,11 @@ export function planDependencySync(
   // DevHub's side: blocked Issue → its blockers' Issues, from task edges.
   const devhub = new Map<GitHubItemId, Set<GitHubItemId>>();
   for (const edge of input.edges) {
-    if (!isTaskRef(edge.from) || !isTaskRef(edge.to)) continue;
-    const blocked = issueOf.get(edge.to.id);
-    const blocker = issueOf.get(edge.from.id);
-    if (blocked === undefined || blocker === undefined) continue;
+    const pair = pairOfEdge(edge, (end) =>
+      isTaskRef(end) ? issueOf.get(end.id) : undefined,
+    );
+    if (pair === undefined) continue;
+    const { blocked, blocker } = pair;
     const set = devhub.get(blocked) ?? new Set<GitHubItemId>();
     set.add(blocker);
     devhub.set(blocked, set);
@@ -133,7 +116,7 @@ export function planDependencySync(
   for (const [blocked, blockers] of input.github) {
     const task = taskOf.get(blocked);
     if (task === undefined || input.settling?.has(blocked) === true) continue;
-    const onGitHub = new Map(blockers.map((one) => [itemId(one), one]));
+    const onGitHub = itemsById(blockers);
     const onDevhub = devhub.get(blocked) ?? new Set<GitHubItemId>();
     const all = new Set([
       ...onGitHub.keys(),
@@ -167,7 +150,7 @@ export function planDependencySync(
           untrackedBlockers.push({
             kind: "untracked",
             blocker,
-            before: task,
+            beforeId: task,
           });
           continue;
         }

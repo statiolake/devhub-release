@@ -1,13 +1,9 @@
 /**
- * Claude Code's events about a task beside the turn (`task_started`,
- * `task_progress`, `task_updated`, `task_notification`), read here and nowhere
- * past here, and the one DevHub writes for a workflow a resumed session ran.
- *
- * Read leniently, field by field. They are many and concurrent under a
- * workflow or a crowd of background subagents, each kind of task fills them
- * its own way (a workflow's progress carries objects where a subagent's
- * carries words), and none of them is the conversation: a field in a shape
- * DevHub does not read is a field it does not have.
+ * Claude Code's events about a task beside the turn. Read leniently, field by
+ * field: they are many and concurrent under a workflow or a crowd of background
+ * subagents, each kind of task fills them its own way (a workflow's progress
+ * carries objects where a subagent's carries words), and none of them is the
+ * conversation.
  *
  * claude 2.1.328 reports a workflow (`task_type: "local_workflow"`) through
  * them too, with `workflow_progress` added: the run's whole list of rows each
@@ -49,14 +45,12 @@ export interface TaskEvent {
 	readonly status: string | undefined;
 	/** How it ended, by that word; undefined for one that says no end. */
 	readonly end: BackgroundTaskEnd | undefined;
-	/** Whether it runs in the background: as it started, or as an update changed it. */
 	readonly backgrounded: boolean | undefined;
 	readonly description: string | undefined;
 	/** What it came to, in the CLI's words; of an update, the error. */
 	readonly summary: string | undefined;
 	readonly tokens: number | undefined;
 	readonly durationMs: number | undefined;
-	/** The task is a workflow, by its type or its rows. */
 	readonly isWorkflow: boolean;
 	readonly workflowName: string | undefined;
 	/** A workflow's whole list of rows, when the event carries it. */
@@ -65,7 +59,6 @@ export interface TaskEvent {
 	readonly raw: JsonObject;
 }
 
-/** The CLI's kind of a task that is a workflow. */
 export const WORKFLOW = "local_workflow";
 
 const soft = new SoftFields(undefined);
@@ -75,7 +68,6 @@ const number = (value: JsonValue | undefined) => soft.optionalNumber(value);
 
 export function taskEvent(subtype: TaskEventKind, raw: JsonObject): TaskEvent {
 	const updated = subtype === "task_updated";
-	// What an update changed is in its `patch`.
 	const said = updated ? soft.object(raw.patch) : raw;
 	const status =
 		updated || subtype === "task_notification" ? text(said.status) : undefined;
@@ -169,7 +161,6 @@ function agentOf(row: JsonObject): readonly WorkflowAgent[] {
 	];
 }
 
-/** A workflow a session's Workflow call launched. */
 export interface WorkflowLaunch {
 	readonly runId: string;
 	readonly claudeTask: string;
@@ -177,10 +168,9 @@ export interface WorkflowLaunch {
 }
 
 /**
- * The workflow `record`, a session file's, says was launched: the result of a
- * Workflow call (`toolUseResult` {status: "async_launched", taskType:
- * "local_workflow", runId, taskId}). Undefined for any other record, and for a
- * run whose id cannot name its file.
+ * The result of a Workflow call (`toolUseResult` {status: "async_launched",
+ * taskType: "local_workflow", runId, taskId}). Undefined for any other record,
+ * and for a run whose id cannot name its file.
  */
 export function workflowLaunch(record: JsonObject): WorkflowLaunch | undefined {
 	const result = soft.object(record.toolUseResult);

@@ -7,7 +7,6 @@
 /** The session every one of them is on. */
 const SESSION = { session_id: "s-1" } as const;
 
-/** What it says of itself as a turn begins. */
 export const claudeInit = (version = "2.1.282") => ({
 	type: "system",
 	subtype: "init",
@@ -50,7 +49,6 @@ export const claudeMessage = (
 	...SESSION,
 });
 
-/** What it says, the `n`th time. */
 export const claudeSays = (
 	n: number,
 	content: readonly object[],
@@ -60,7 +58,6 @@ export const claudeSays = (
 	uuid: `a${String(n)}`,
 });
 
-/** The end of a turn: done, or the provider failed it. */
 export const claudeResult = (failed?: string) => ({
 	type: "result",
 	num_turns: 1,

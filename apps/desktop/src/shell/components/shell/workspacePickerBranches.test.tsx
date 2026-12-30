@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The workspace picker's branch rows: the branches of the repository the
- * selection is in, beside the folders, searched by name in the same field,
- * drawn with a branch glyph, and each saying what choosing it does.
- */
-
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -168,8 +162,8 @@ describe("the workspace picker's branches", () => {
         .find((row) => row.getAttribute("aria-selected") === "true")
         ?.querySelector(".mac-list-title")?.textContent;
 
-    // "release" is the start of release/2.0 and, exactly, a branch that is
-    // not there yet: the exact match is the better score, and still comes last.
+    // "release" is the start of release/2.0 and, exactly, a branch that is not
+    // there yet, which is the better score.
     fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "release" },
     });
@@ -182,7 +176,7 @@ describe("the workspace picker's branches", () => {
     );
     expect(selected()).toBe("release/2.0");
 
-    // A name nothing matches: the actions lead, and Return takes the first.
+    // A name nothing matches.
     fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "investigate-api-500s" },
     });
@@ -196,7 +190,6 @@ describe("the workspace picker's branches", () => {
     ]);
     expect(selected()).toBe("新しいプロジェクト…");
 
-    // Up from the top is New Branch, and Return there makes it.
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "ArrowUp" });
     expect(selected()).toBe("investigate-api-500s");
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });

@@ -1,46 +1,11 @@
 /**
- * A question the Agent is waiting on, drawn as a card.
+ * A question the Agent is waiting on, drawn as a card (docs/agent-gui.md,
+ * "Questions the Agent asks", "A permission", "A long command never pushes the
+ * answers away").
  *
- * A permission request says what the call is for, where its adapter knows,
- * and exactly what it acts on (`RequestSubject`): a command monospace, a
- * change to files as a diff under its path, a plan as its Markdown; a call
- * its adapter knows no more of is drawn as its input.
- *
- * The card lays out what the request carries and nothing else. Which answers
- * exist, what they are called and whether one takes a sentence are all in
- * `choices`, decided by the adapter; the page does not know which CLI asked,
- * and there is no branch here that could care.
- *
- * An answer that fails to reach the Agent is handed to the page's root, and
- * the card stays: the request is still open, so it is still the thing to
- * answer.
- *
- * A request answered by filling something in — questions, an elicitation's
- * fields, which may be none — has a form, whose submit is the first answer
- * in the row, before the adapter's choices.
- *
- * One answer is primary, drawn filled: the first in the row, unless the
- * first is a refusal — the answer that goes ahead as asked, and the one
- * Return on the focused card presses. The rest are outlined, a refusal
- * included: refusing is the safe answer, not a dangerous one, so it is not
- * drawn in the danger colour.
- *
- * What the call acts on — a command, a path, its input, a diff — can be
- * thousands of lines or one line of thousands of characters. It is drawn in
- * a band of its own (`RequestScroll`) that is at most 40% of the view and
- * scrolls, and the answers are under it, never pushed out of the card by it
- * (docs/agent-gui.md, "A permission"). An answer's label can carry the whole
- * command too ("Always allow Bash(<the command>)"): it is shown with its
- * middle left out (`shownLabel`), and whole in its tooltip.
- *
- * Its keys are every card's (`requestKeys.ts`), drawn on what they press. A
- * card comes up by itself, so it takes neither the keys nor a press meant for
- * what was there (`window/byItself.ts`): it has the keyboard when the person
- * arrives at the conversation it waits in (`ConversationSurface.tsx`), or
- * comes to it. One answered with the pointer leaves the keyboard with the
- * composer, not with the next card. What is typed
- * into it is written under the composer's keys (`messageKeys.ts`): Return is a
- * new line and ⌘Return answers.
+ * The card lays out what the request carries and nothing else. A card comes up
+ * by itself, so it takes neither the keys nor a press meant for what was there
+ * (`window/byItself.ts`).
  */
 
 import { onOneLine } from "../../model/cutText";
@@ -85,12 +50,6 @@ import { ElicitationForm } from "./ElicitationForm";
 import { usePartDraft } from "./partDraft";
 import { brought } from "../../model/draft";
 
-/**
- * What a request acts on, in a band that scrolls rather than grow past 40%
- * of the view: the answers under it stay in the card whatever it holds. It
- * takes the keyboard (Tab), so the arrow and page keys scroll it; 1–9 and
- * Return still answer from it.
- */
 function RequestScroll({
   label,
   children,
@@ -117,10 +76,8 @@ const LABEL_TAIL = 24;
 
 /**
  * An answer's label as its button shows it: on one line, and when it is long
- * — Claude's "Always allow Bash(…)" carries the whole command when no prefix
- * of it would do — its start and its end, with the middle left out. The end
- * is kept because it is what says how far the rule reaches (`:*)` or not).
- * `undefined` when the label is shown as it is.
+ * its start and its end, with the middle left out. `undefined` when the label
+ * is shown as it is.
  */
 export function shownLabel(label: string): string | undefined {
   const flat = onOneLine(label);
@@ -134,7 +91,6 @@ export function shownLabel(label: string): string | undefined {
     .trimStart()}`;
 }
 
-/** An answer's words in its button, and the whole label as its tooltip when they are shortened. */
 function ChoiceLabel({ label }: { readonly label: string }) {
   const shown = shownLabel(label);
   return (
@@ -156,10 +112,6 @@ function Exactly({ text }: { readonly text: string }) {
   );
 }
 
-/**
- * A permission: what the act is for, what it acts on (`children`), then
- * where, and what else changes what allowing it means.
- */
 function Permission({
   subject,
   title,
@@ -245,7 +197,7 @@ function Subject({ request }: { readonly request: PendingRequest }) {
         </Permission>
       );
     case "question":
-      // The questions are the form below; the card has no other subject.
+      // Its questions are the form below.
       return null;
     case "elicitation":
       // Its fields are the form below.
@@ -278,8 +230,8 @@ export interface Answering {
 
 /**
  * The card's answers in one row, numbered in order: the submit of its form
- * first, when it has one (`submit`, the form's element id and the word on
- * its button), then the adapter's choices.
+ * first, when it has one (`submit`, the form's element id and the word on its
+ * button), then the adapter's choices.
  */
 function Choices({
   requestId,
@@ -320,6 +272,7 @@ function Choices({
   };
   const keys = useMessageKeys(answer);
   if (writing) {
+    const label = shownLabel(writing.label) ?? writing.label;
     return (
       <form
         className="conversation-request-text"
@@ -332,7 +285,7 @@ function Choices({
           data-draft=""
           className="mac-field"
           data-size="panel"
-          aria-label={shownLabel(writing.label) ?? writing.label}
+          aria-label={label}
           value={text}
           placeholder="理由（エージェントに伝わります）"
           data-card-home=""
@@ -372,9 +325,7 @@ function Choices({
               >
                 {/* Return is a new line here, as in every field the Agent is
                 written to (`messageKeys.ts`). */}
-                <span className="conversation-request-label">
-                  {shownLabel(writing.label) ?? writing.label}
-                </span>
+                <span className="conversation-request-label">{label}</span>
               </button>
             ),
           }}
@@ -386,11 +337,8 @@ function Choices({
   /** The digit of the answer at `index`, while there is one. */
   const digitOf = (index: number): number | undefined =>
     answerDigit(from - 1 + index);
-  // Each answer by its role, ordered by the one place that orders answers
-  // (`AnswerRow`): the one that goes on last, a refusal directly before it,
-  // the other choices before those in the Agent's order. The digit that
-  // answers each is its place in the Agent's order, whatever its place in
-  // the row.
+  // The digit that answers each is its place in the Agent's order, whatever its
+  // place in the row.
   const submitButton =
     submit === undefined ? null : (
       <button
@@ -517,11 +465,9 @@ export function RequestCard({ request }: { readonly request: PendingRequest }) {
   useLayoutEffect(() => {
     const card = ref.current;
     if (card === null) return;
-    // The first card drawn after one let go of the keyboard takes it, once
-    // quiet (`window/byItself.ts`), if it may (`mayTakeFocus`: not while the
-    // keys are another region's) and the person did nothing with it
-    // meanwhile: a composer they are writing in gives way to a pane's
-    // failure, not to a question.
+    // A composer the person is writing in gives way to a pane's failure
+    // (`mayTakeFocus`), not to a question: `take` is asked too, and a keyboard
+    // they have used since is not this card's.
     const wait = onceQuiet(() => {
       card.dataset["quiet"] = "";
       if (handover.take() && mayTakeFocus(card)) cardHome(card).focus();

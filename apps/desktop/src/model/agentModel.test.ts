@@ -59,7 +59,7 @@ describe("an Agent's model", () => {
       modelKindProblem("claude", anAgentProfileId("claude")),
     ).toBeUndefined();
     expect(modelKindProblem("codex", anAgentProfileId("codex"))).toMatch(
-      /--model は Claude のプロファイル用です。'codex' は codex を動かし/u,
+      /--model を付けられるのは Claude のプロファイルだけです。'codex' は codex を動かし/u,
     );
     expect(modelKindProblem("custom", anAgentProfileId("shell"))).toMatch(
       /'shell' は custom を動かし/u,
@@ -73,10 +73,7 @@ describe("the model a switch of profile goes on on", () => {
       "sonnet",
     );
     expect(switchedModel("claude", ["--model=haiku"], "opus")).toBe("haiku");
-    // A profile that names none: the default, named, so the resumed
-    // session does not stay on its transcript's model.
     expect(switchedModel("claude", [], "opus")).toBe("opus");
-    // Another CLI's: DevHub names none.
     expect(switchedModel("codex", ["-m", "gpt"], "opus")).toBeUndefined();
   });
 });

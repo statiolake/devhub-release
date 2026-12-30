@@ -1,17 +1,9 @@
-// One picker (`docs/native-picker.md`, "One list"): DevHub from this
-// checkout on the harness profile (`test/harness/app.mjs`), keys typed as a
-// person types them (X input through `xdotool`).
+// One picker (`docs/native-picker.md`, "One list"): the window's "Go to"
+// (`open_tab_picker`, `TabPicker`) and the Editor's files picker (`<D-e>`) are
+// one component (`shell/components/shell/Picker.tsx`). Only where it is drawn
+// differs: a sheet over the window, a panel over the Editor's windows.
 //
-// The window's "Go to" (`<D-q>g`, `TabPicker`) and the Editor's files
-// picker (`<D-e>`) are one component (`shell/components/shell/Picker.tsx`):
-// the same bands and rows, drawn in the same fonts and colours, ranked by
-// the same pipeline, answering the same keys — Ctrl-N / Ctrl-P move, Up from
-// the top wraps to the last row, Ctrl-W deletes the word before the caret,
-// Escape closes. Only where it is drawn differs: a sheet over the window,
-// a panel over the Editor's windows.
-//
-//   scripts/with-xvfb.sh node test/app/pickers.mjs   (after the build)
-//   PICKER_SHOTS=dir  also saves a screenshot of each picker there
+// PICKER_SHOTS=dir saves a screenshot of each picker there.
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -25,8 +17,7 @@ import {
 } from "../harness/onScreen.mjs";
 
 let failures = 0;
-const run = await newRun("dh-pickers-", {
-  // What was on the screen when it failed.
+const run = await newRun({
   seen: () => shot(`failed-${String((failures += 1))}`),
 });
 const { paths, port } = run;
@@ -37,7 +28,7 @@ const app = await run.start({
   size: [1200, 800],
 });
 
-/** The Editor's files picker in normal mode: `<D-e>` on the Mac, `<C-S-e>` off it (`core/actions/pickers.ts`). */
+/** In normal mode (`core/actions/pickers.ts`). */
 const FILES_KEY = process.platform === "darwin" ? "super+e" : "ctrl+shift+e";
 
 async function shot(name) {
@@ -52,10 +43,6 @@ async function shot(name) {
   writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
 }
 
-/**
- * The picker that is up, as the person sees it: what it is made of, where
- * it is drawn, its field, its rows and the selection, and its look.
- */
 const PICKER = `(() => {
   // the one drawn (a chooser kept mounted while hidden is not "up")
   const sheet = ${laidOut("section.picker")}[0] ?? null;
@@ -99,7 +86,6 @@ const PICKER = `(() => {
   };
 })()`;
 const picker = () => inDocument(PICKER);
-/** What has the keys and what is open, when no picker is. */
 const DESCRIBE = `({ active: document.activeElement?.outerHTML.slice(0, 200) ?? null, sheets: [...document.querySelectorAll(".mac-sheet")].map((n) => n.className + (n.getClientRects().length > 0 ? " (drawn)" : "")), pickers: document.querySelectorAll(".picker").length })`;
 const pickerSays = (what, says) => {
   let last;
@@ -115,10 +101,6 @@ const pickerSays = (what, says) => {
   );
 };
 
-/**
- * The keys, the same on any picker: what it showed at each step. `inEditor`
- * says which picker is meant.
- */
 async function answers(name, inEditor) {
   const seen = {};
   const on = (what, check) =>
@@ -166,8 +148,7 @@ async function answers(name, inEditor) {
 
 try {
   await until("the window's document", () => inDocument(DOCUMENT_DRAWN));
-  // Two Workspaces on the Sidebar, and the Editor with a file of one: Go
-  // to has both to list, the files picker the sample tree.
+  // Go to has two Workspaces to list, the files picker the sample tree.
   app.cli([paths.workspaceB], paths.workspaceB);
   app.cli([paths.workspaceA], paths.workspaceA);
   app.cli(["src/core/core0.ts"], paths.workspaceA);
@@ -187,9 +168,7 @@ try {
       // whatever the test before left open goes first
       key("Escape");
       await until("the Editor with the keys again", () =>
-        inDocument(
-          `document.hasFocus() && document.activeElement?.closest("[data-of='editor']") != null`,
-        ),
+        inDocument(EDITOR_HAS_KEYS),
       );
       key("Escape");
       key(FILES_KEY);
@@ -202,8 +181,7 @@ try {
     () => {
       assert.ok(goTo && files, "both pickers were seen");
       const [a, b] = [goTo.typed, files.typed];
-      // Go to says what its other key does under its list; the bands above
-      // are the same.
+      // Go to says what its other key does under its list.
       assert.deepEqual(a.bands.slice(0, 3), b.bands.slice(0, 3));
       assert.deepEqual(a.bands.slice(0, 3), [
         "picker-header",
@@ -215,9 +193,7 @@ try {
       for (const part of Object.keys(a.look)) {
         assert.deepEqual(a.look[part], b.look[part], `the ${part}'s look`);
       }
-      // The selected row is a quiet wash of the accent under the ink
-      // (`docs/design-language.md`, "States, once"): its label keeps the ink,
-      // and its marks the accent every row's marks are in.
+      // `docs/design-language.md`, "States, once".
       assert.equal(a.look.selectedMark.color, a.look.mark.color);
       assert.equal(a.look.selectedLabel.color, a.look.row.color);
     },

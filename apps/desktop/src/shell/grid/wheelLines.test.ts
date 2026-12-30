@@ -119,11 +119,10 @@ describe("a wheel's deltas as lines", () => {
 });
 
 describe("a momentum's tail in lines", () => {
-  // The person: after a trackpad's momentum, tmux's copy mode snapped one
-  // more line in as the motion had all but stopped ("シュッ"). Its pixels
-  // are blended onto the line it stops on (`tailBias`): the last line comes
-  // while the momentum still moves. Before, the last line came at an event
-  // of 0.41 px (100 ms before the end) at the worst of these; now at 0.78.
+  // A line that comes as the motion has all but stopped is seen as a snap.
+  // Not blended onto the line it stops on (`tailBias`), a momentum gives its
+  // last at an event of 0.41 px (100 ms before the end) at the worst of
+  // these; blended, at 0.78.
   it("gives its last line while the momentum still moves", () => {
     for (const scale of [0.3, 0.5, 0.7, 1, 1.3])
       for (const seed of [1, 2, 3]) {
@@ -147,10 +146,9 @@ describe("a momentum's tail in lines", () => {
 });
 
 /**
- * A tmux pane in copy mode, frame by frame: each line the wheel gives
- * scrolls the pane, and its picture glides in (`GLIDE_MS`, taken on at the
- * speed it has, as `copyShift` slides it). Where the display is each
- * frame, in px.
+ * A pane frame by frame, as if each line the wheel gives scrolled it and its
+ * picture glided in (`WheelLines.glideMs`). Where the display is each frame,
+ * in px.
  */
 function paneFrames(events: readonly WheelEvent[]): {
   frames: { t: number; at: number }[];
@@ -240,12 +238,8 @@ describe("a momentum's landing in a tmux pane", () => {
 });
 
 /**
- * The person: a scroll moved, then a correction followed ("it lands
- * slightly off and snaps"). A momentum's lead (`WheelMomentum.ahead`) gave
- * lines ahead of its pixels, and when the prediction fell — right after
- * the lift, its speed had been taken as the whole gap's pixels over one
- * frame — the lines taken ahead were given back: lines the other way, each
- * a tmux scroll back. On these flicks, 68 % of them moved the pane back.
+ * A momentum's lead (`WheelMomentum.ahead`) gives lines ahead of its pixels,
+ * and a prediction that falls never gives them back.
  */
 describe("a movement never scrolls back", () => {
   const flicks: [string, WheelEvent[]][] = [];

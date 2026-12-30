@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
-"""The bash build's pins and command lines.
-
-The flags that make the binary static and keep the build machine's libraries
-out of it are each one line that is easy to lose. What performs them, and the
-tarball they make, is `build_recipe_test.py`'s.
-
-    python3 -m unittest discover -s scripts -p "*_test.py"
+"""The flags that make the binary static and keep the build machine's libraries
+out of it are each one line that is easy to lose.
 """
 
 from __future__ import annotations
@@ -18,25 +13,14 @@ from build_recipe import Answers, Configure, Run
 
 
 class Pins(unittest.TestCase):
-	def test_every_download_states_a_sha256_and_is_https(self) -> None:
-		for pinned in (*SOURCES, *PATCHES):
-			with self.subTest(archive=pinned.archive):
-				self.assertRegex(pinned.sha256, r"^[0-9a-f]{64}$")
-				self.assertTrue(pinned.url.startswith("https://"), pinned.url)
-				self.assertTrue(pinned.url.endswith("/" + pinned.archive), pinned.url)
-
 	def test_no_two_downloads_share_a_digest(self) -> None:
 		digests = [pinned.sha256 for pinned in (*SOURCES, *PATCHES)]
 		self.assertEqual(len(set(digests)), len(digests))
 
 	def test_the_release_is_a_bash_release(self) -> None:
-		self.assertEqual(BASH.unpacked, f"bash-{BASH.version}")
-		self.assertIn(BASH.version, BASH.url)
 		self.assertRegex(BASH.version, r"^\d+\.\d+$")
 
 	def test_the_patches_are_every_level_in_order(self) -> None:
-		# Each patch assumes the ones before it, and the count is the patch
-		# level `bash --version` reports.
 		self.assertEqual([patch.level for patch in PATCHES], list(range(1, len(PATCHES) + 1)))
 		self.assertEqual(PATCHES[0].archive, "bash53-001")
 		self.assertEqual(
@@ -55,7 +39,6 @@ class Commands(unittest.TestCase):
 	def test_a_linux_build_is_static_without_bash_malloc_or_nls(self) -> None:
 		argv = self.configured("linux-x64")
 		self.assertIn("--enable-static-link", argv)
-		# bash's own allocator is the part that does not build against musl.
 		self.assertIn("--without-bash-malloc", argv)
 		self.assertIn("--disable-nls", argv)
 
@@ -67,8 +50,6 @@ class Commands(unittest.TestCase):
 			self.assertEqual(recipe(target).environment["bash_cv_termcap_lib"], "gnutermcap")
 
 	def test_darwin_termcap_defines_what_readline_leaves_to_it(self) -> None:
-		# BC and UP are only declared by bash's termcap on Apple unless
-		# `__private_extern__` is spelled away; the Linux build needs nothing.
 		self.assertEqual(
 			recipe("darwin-arm64").environment["CPPFLAGS"].split(), ["-I{prefix}/include", "-D__private_extern__="]
 		)

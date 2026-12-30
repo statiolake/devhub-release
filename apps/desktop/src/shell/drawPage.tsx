@@ -1,8 +1,6 @@
 /**
  * A page of DevHub's drawn: what every page installs outside React, so no
- * remount can drop any of it, and the one boundary around what it draws (the
- * only catch React can reach: `PageBoundary.tsx`). The shell's own page has
- * more of each (`main.tsx`), and a phone's page is another's (`web/main.tsx`).
+ * remount can drop any of it, and the one boundary around what it draws.
  */
 
 import { StrictMode, type ReactNode } from "react";
@@ -18,7 +16,6 @@ import { installWindowKey } from "./windowKey";
 export function drawPage(content: ReactNode): void {
   const root = pageRoot();
   installRootFailureHandler();
-  // Served wearing it: this keeps it current as the theme changes.
   installPalette(document);
   createRoot(root).render(
     <StrictMode>

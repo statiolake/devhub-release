@@ -1,13 +1,10 @@
-/**
- * `d` (`:help d`): it deletes its targets into the register (one value per
- * target) and places each cursor, with `"1`'s motion rule and `dd`'s special
- * cases.
- */
+/** `d` (`:help d`). */
 
 import type { ChangeContext, OperatorTarget } from "../context";
 import { defineOperator } from "../registry";
+import type { LineSpan } from "../lineSpans";
 import { onLine } from "../options/startofline";
-import { targetsValue, replaceLines } from "../targets";
+import { targetsValue, deleteLines, rangesOf } from "../targets";
 import { isInIndent, isBlankLine } from "../text";
 import { isEmptyRange } from "../types";
 
@@ -44,8 +41,7 @@ export function asDeleted(
 }
 
 /**
- * Store what a delete or change removes, one value per target, in the
- * register `"1` / `"-` rule (a `numbered` motion's always in `"1`). Nothing
+ * One value per target; a `numbered` motion's always goes in `"1`. Nothing
  * deleted (`cl` on an empty line) leaves the registers as they are.
  */
 export function storeDeleted(
@@ -58,73 +54,27 @@ export function storeDeleted(
   });
 }
 
-/**
- * Where a line target's delete reaches when it is one of a run of adjacent
- * line targets down to the last line (`dd` at N cursors on the last N
- * lines): the run's first takes the line break before the run, its last
- * stops at the buffer's end, so the edits touch and never overlap.
- */
-type RunPart = { readonly first: boolean } | undefined;
-
-/** For each target (sorted, merged), its part in a run of line targets down to the last line. */
-function runsToEnd(
-  targets: readonly OperatorTarget[],
-  lines: number,
-): RunPart[] {
-  const parts: RunPart[] = targets.map(() => undefined);
-  let next = lines + 1;
-  for (let i = targets.length - 1; i >= 0; i--) {
-    const t = targets[i];
-    if (t.type !== "line" || t.lines.end !== next - 1) break;
-    parts[i] = { first: true };
-    if (i + 1 < targets.length && parts[i + 1]) parts[i + 1] = { first: false };
-    next = t.lines.start;
-  }
-  return parts;
-}
-
-/** Delete one target; where its cursor goes. */
-export function deleteTarget(
-  ctx: ChangeContext,
-  target: OperatorTarget,
-  run?: RunPart,
-): void {
-  const lines = ctx.buffer.getLineCount();
-  if (target.type === "char") {
-    ctx.edit(target.range, "");
-    ctx.placeCursor(target.cursor, target.start);
-    return;
-  }
-  if (target.type === "block") {
-    for (const range of target.ranges) ctx.edit(range, "");
-    ctx.placeCursor(target.cursor, target.start);
-    return;
-  }
-  const { start: startLine, end: endLine } = target.lines;
-  if (run) {
-    const before = run.first && startLine > 1;
-    ctx.edit(
-      {
-        startLineNumber: before ? startLine - 1 : startLine,
-        startColumn: before ? ctx.buffer.getLineMaxColumn(startLine - 1) : 1,
-        endLineNumber: endLine === lines ? endLine : endLine + 1,
-        endColumn: endLine === lines ? ctx.buffer.getLineMaxColumn(endLine) : 1,
-      },
-      "",
-      { first: 0, count: 0 },
-    );
-  } else replaceLines(ctx, target.lines, []);
-  // On the line that is now there.
-  ctx.placeCursor(target.cursor, onLine(ctx, target.cursor, startLine));
-}
-
 export const deleteOperator = defineOperator({
   id: "delete",
   keys: ["d"],
+  stores: true,
   run(ctx, raw) {
     const targets = raw.map((t) => asDeleted(ctx, t));
     storeDeleted(ctx, targets);
-    const runs = runsToEnd(targets, ctx.buffer.getLineCount());
-    targets.forEach((target, i) => deleteTarget(ctx, target, runs[i]));
+    const lines: LineSpan[] = [];
+    for (const target of targets) {
+      if (target.type === "line") {
+        lines.push(target.lines);
+        // On the line that is then there.
+        ctx.placeCursor(
+          target.cursor,
+          onLine(ctx, target.cursor, target.lines.start),
+        );
+        continue;
+      }
+      for (const range of rangesOf(target)) ctx.edit(range, "");
+      ctx.placeCursor(target.cursor, target.start);
+    }
+    deleteLines(ctx, lines);
   },
 });

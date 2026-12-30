@@ -1,16 +1,21 @@
-/**
- * An Agent shown in another's conversation (`AppModel.parentOf`): it has that
- * one place. It opens nothing, is selected as its parent, is listed nowhere
- * else, and what it asks is its parent's to show.
- */
-
-import { aPageId } from "./ids.testKit.js";
+import {
+  anAgentId,
+  aWorkspaceId,
+  aNumberedPtyId,
+  aNumberedPaneId,
+} from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { listedAgents, tabOrder } from "./sidebarOrder.js";
-import { agentId, workspaceId, type AgentId } from "./ids.js";
+import { type AgentId } from "./ids.js";
 import { claude, addRunningAgent } from "./agents.testKit.js";
-import { allPanes } from "./layoutShape.js";
-import { pageHeld, type PageName } from "./pageKinds.js";
+import { allPanes, paneHolding, paneIds } from "./layoutShape.js";
+import {
+  havingPage,
+  laidOut,
+  newPage,
+  pageOf,
+  pageOfAgent,
+} from "./workspacePages.js";
 import { split } from "./layoutTree.js";
 import { ownSessionMeta, resumedMeta } from "./ownSessions.js";
 import { hydrateModel } from "./stateProjection.js";
@@ -24,14 +29,14 @@ import {
 import { stateFromSnapshot } from "./state.testKit.js";
 
 const ROOT = "/src/orchestrator";
-const WS = workspaceId("550e8400-e29b-41d4-a716-4466554400d0");
-const APP = workspaceId("550e8400-e29b-41d4-a716-4466554400d1");
-const LEADER = agentId("550e8400-e29b-41d4-a716-4466554400e0");
-const FORK = agentId("550e8400-e29b-41d4-a716-4466554400e1");
-const MEMBER = agentId("550e8400-e29b-41d4-a716-4466554400e2");
-const NEXT = agentId("550e8400-e29b-41d4-a716-4466554400e3");
+const WS = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400d0");
+const APP = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400d1");
+const LEADER = anAgentId("550e8400-e29b-41d4-a716-4466554400e0");
+const FORK = anAgentId("550e8400-e29b-41d4-a716-4466554400e1");
+const MEMBER = anAgentId("550e8400-e29b-41d4-a716-4466554400e2");
+const BESIDE = aNumberedPaneId(1);
+const NEXT = anAgentId("550e8400-e29b-41d4-a716-4466554400e3");
 
-/** The Orchestrator's Workspace open with its leader, and one more. */
 function withLeader(): AppModel {
   const model = scratchModel();
   model.addWorkspace(localWorkspace(ROOT, WS));
@@ -55,20 +60,19 @@ function addFork(model: AppModel, parent: AgentId | undefined = LEADER): void {
   );
 }
 
-/** The Agents with a pane, wherever it is. */
-function placed(model: AppModel): readonly PageName[] {
-  return model
-    .snapshot()
-    .workspaces.flatMap((workspace) =>
-      workspace.terminalLayout === undefined
-        ? []
-        : allPanes(workspace.terminalLayout),
-    )
-    .flatMap((pane) => {
-      const page = pane.of === "agent" ? pageHeld(pane) : undefined;
-      return page === undefined ? [] : [page];
+/** The Agents a pane has on screen, in any Workspace. */
+function placed(model: AppModel): readonly AgentId[] {
+  return model.snapshot().workspaces.flatMap(({ id }) => {
+    const pages = model.pages(id);
+    return allPanes(pages.layout).flatMap((pane) => {
+      const { content } = pageOf(pages, pane.pageId);
+      return content.kind === "agent" ? [content.agentId] : [];
     });
+  });
 }
+
+const layouts = (model: AppModel) =>
+  model.snapshot().workspaces.map(({ id }) => model.layout(id));
 
 const parentOf = (model: AppModel, id: AgentId) =>
   model
@@ -80,13 +84,11 @@ describe("an Agent shown in its parent's conversation", () => {
   it("opens no tab when it starts, and the selection stays where it was", () => {
     const model = withLeader();
     const before = model.selection;
-    const tabs = model.snapshot().workspaces.map((one) => one.terminalLayout);
+    const tabs = layouts(model);
     addFork(model);
     expect(parentOf(model, FORK)).toBe(LEADER);
     expect(placed(model)).not.toContain(FORK);
-    expect(
-      model.snapshot().workspaces.map((one) => one.terminalLayout),
-    ).toEqual(tabs);
+    expect(layouts(model)).toEqual(tabs);
     expect(model.selection).toEqual(before);
   });
 
@@ -167,7 +169,6 @@ describe("an Agent shown in its parent's conversation", () => {
     expect(leader()).toBe("background");
     model.setAgentStatus(FORK, "waiting");
     expect(leader()).toBe("waiting");
-    // What the model holds of the parent is the parent's alone.
     expect(model.agent(LEADER)?.status).toBe("idle");
     model.setAgentStatus(FORK, "idle");
     expect(leader()).toBe("idle");
@@ -208,16 +209,21 @@ describe("Back and Forward over an Agent now shown in its parent's conversation"
     model.agentExited(LEADER);
     addFork(model);
     model.selectContext({ kind: "agent", agentId: FORK }, "explicit");
-    const layout = model.terminalLayout(WS)!;
-    const pane = allPanes(layout).find((one) => pageHeld(one) === FORK)!.id;
-    model.setTerminalLayout(
+    const pages = model.pages(WS);
+    const layout = pages.layout!;
+    const pane = paneHolding(layout, pageOfAgent(pages, FORK)!.id)!.id;
+    const terminal = newPage({ kind: "terminal", ptyId: aNumberedPtyId(1) });
+    model.setPages(
       WS,
-      split(
-        layout,
-        pane,
-        "right",
-        { id: aPageId("rterm0001"), of: "terminal" },
-        { focus: false },
+      laidOut(
+        havingPage(pages, terminal),
+        split(
+          layout,
+          pane,
+          "right",
+          { id: BESIDE, pageId: terminal.id },
+          { focus: false },
+        ),
       ),
     );
     before(model);
@@ -225,9 +231,7 @@ describe("Back and Forward over an Agent now shown in its parent's conversation"
     model.setOrchestratorAgent(NEXT);
     expect(parentOf(model, FORK)).toBe(NEXT);
     // The tab it was in is still there, with the terminal.
-    expect(allPanes(model.terminalLayout(WS)!).map((one) => one.id)).toContain(
-      "rterm0001",
-    );
+    expect(paneIds(model.layout(WS))).toContain(BESIDE);
     model.selectContext({ kind: "workspace", workspaceId: APP }, "explicit");
     return model;
   }

@@ -1,32 +1,8 @@
 /**
- * A file's bytes as the Editor's text, and back (`docs/editor.md`
- * "Encodings"): the one decoder and encoder, here in main, for every file
- * the Editor reads or writes — this Mac's, a host's, a container's — since
- * the bytes come here whichever machine they are on. The codecs are
- * iconv-lite's (`cp932` for Shift_JIS, `eucjp`, and the Unicode ones).
- *
- * **Which encoding** (`decodeFile`, when the read does not name one):
- *
- * 1. a byte order mark: UTF-8 (EF BB BF), UTF-16 LE (FF FE), UTF-16 BE
- *    (FE FF);
- * 2. else valid UTF-8 (a file of ASCII alone is this);
- * 3. else a file with a NUL is binary, and refused;
- * 4. else Shift_JIS and EUC-JP are each tried, strictly: one that decodes
- *    without an invalid sequence is a candidate. One candidate is the
- *    file's; both, `editor.fallback_encoding`'s, and the read says the other
- *    (`ambiguous`) so the page says what it chose; none, refused.
- *
- * A read that names an encoding (`:reopen`) decodes in it alone, strictly:
- * a file that is not valid in it is refused, never opened with
- * replacement characters.
- *
- * **Writing** (`encodeText`): in the buffer's encoding, its BOM put back
- * for a Unicode one. iconv-lite writes `?` for a character the encoding
- * does not have; this never lets that through: the text is decoded back,
- * and one that is not what was written is refused, naming the first
- * character that cannot be written, with its line and column.
+ * A file's bytes as the Editor's text, and back (`docs/editor.md` "Encodings").
  */
 
+import type { SourceLocation } from "../../model/amounts.js";
 import { locationWords } from "../../model/amounts.js";
 import { codeLabel } from "../../model/hexText.js";
 import type { DecodedText, Decoding } from "../../model/textEncoding.js";
@@ -97,7 +73,6 @@ function strictly(
 	return text;
 }
 
-/** `bytes` as text (the order above). */
 export function decodeFile(
 	bytes: Uint8Array,
 	how: Decoding,
@@ -158,15 +133,25 @@ export type Encoded =
 	| { readonly kind: "bytes"; readonly bytes: Buffer }
 	| { readonly kind: "refused"; readonly reason: string };
 
-/** `text` as the file's bytes in `encoding` (with its BOM when `bom` and it takes one). */
+/**
+ * `undefined` when it would not be read back as it is: iconv-lite writes `?`
+ * for a character the encoding does not have.
+ */
+function written(text: string, codec: string): Buffer | undefined {
+	const body = Buffer.from(iconv.encode(text, codec));
+	return iconv.decode(body, codec, { stripBOM: false }) === text
+		? body
+		: undefined;
+}
+
 export function encodeText(
 	text: string,
 	encoding: TextEncoding,
 	bom: boolean,
 ): Encoded {
 	const codec = CODECS[encoding];
-	const body = Buffer.from(iconv.encode(text, codec));
-	if (iconv.decode(body, codec, { stripBOM: false }) !== text) {
+	const body = written(text, codec);
+	if (body === undefined) {
 		const at = unwritable(text, codec);
 		return {
 			kind: "refused",
@@ -183,21 +168,17 @@ export function encodeText(
 	};
 }
 
-/** The first character of `text` that `codec` does not write as itself. */
 function unwritable(
 	text: string,
 	codec: string,
-): { char: string; line: number; column: number } | undefined {
+): (SourceLocation & { readonly char: string }) | undefined {
 	const writes = new Map<string, boolean>();
 	let line = 1;
 	let column = 1;
 	for (const char of text) {
 		let ok = writes.get(char);
 		if (ok === undefined) {
-			ok =
-				iconv.decode(Buffer.from(iconv.encode(char, codec)), codec, {
-					stripBOM: false,
-				}) === char;
+			ok = written(char, codec) !== undefined;
 			writes.set(char, ok);
 		}
 		if (!ok) return { char, line, column };

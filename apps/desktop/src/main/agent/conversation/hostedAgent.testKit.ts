@@ -1,10 +1,14 @@
 /** The fake agent under a real host, in a state directory of the test's own. */
 
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { hostOn } from "./conversationHost.js";
-import { guiAgentCli, hostSessionCommand } from "./hostCommand.js";
+import {
+	agentStateDirectory,
+	guiAgentCli,
+	hostSessionCommand,
+} from "./hostCommand.js";
+import { anAgentId } from "../../../model/ids.testKit.js";
 import { noHostInPlace } from "./hostGroups.testKit.js";
 import { HostLink } from "./hostLink.js";
 import { expect } from "vitest";
@@ -12,11 +16,7 @@ import type { Transcript } from "../../../model/conversation.js";
 import { LocalRuntime } from "../../runtime/local.js";
 import { until } from "./conversation.testKit.js";
 import { claudeOn } from "./ports.testKit.js";
-
-/** The gitignored scratch root; never the OS temp directory. */
-export const SCRATCH_ROOT = fileURLToPath(
-	new URL("../../../../../../.spike/", import.meta.url),
-);
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
 export const FAKE_AGENT = fileURLToPath(
 	new URL(
@@ -25,7 +25,6 @@ export const FAKE_AGENT = fileURLToPath(
 	),
 );
 
-/** The profile of a Claude that is the fake agent. */
 export const FAKE_CLAUDE = {
 	kind: "claude",
 	command: "/bin/sh",
@@ -33,7 +32,6 @@ export const FAKE_CLAUDE = {
 	env: new Map<string, string>(),
 } as const;
 
-/** What runs `profile`'s CLI under a host whose state is in `directory`. */
 export const hostedCli = (
 	directory: string,
 	profile: Parameters<typeof guiAgentCli>[0],
@@ -50,19 +48,32 @@ export const hostedOn = (
 		noHostInPlace,
 	);
 
-const made: string[] = [];
-
-/** A folder under the scratch root, gone with `removeScratch`. */
-export function scratchHome(prefix: string): string {
-	mkdirSync(SCRATCH_ROOT, { recursive: true });
-	const home = mkdtempSync(join(SCRATCH_ROOT, prefix));
-	made.push(home);
-	return home;
+/** An Agent's state directory, made in a home of its own. */
+export function scratchAgent(prefix: string): {
+	readonly home: string;
+	readonly directory: string;
+} {
+	const home = makeTempDir(prefix);
+	const directory = agentStateDirectory(
+		home,
+		"0123456789ab",
+		anAgentId("00000000-0000-4000-8000-0000000000e1"),
+	);
+	mkdirSync(directory, { recursive: true });
+	return { home, directory };
 }
 
-export function removeScratch(): void {
-	for (const directory of made.splice(0))
-		rmSync(directory, { recursive: true, force: true });
+/** What was said: the person's messages (`> `) and the Agent's text (`< `). */
+export function said(transcript: Transcript): string[] {
+	return transcript.entries.flatMap((entry) =>
+		entry.kind === "user"
+			? [`> ${entry.text}`]
+			: entry.kind === "assistant"
+				? entry.blocks.flatMap((block) =>
+						block.kind === "text" ? [`< ${block.markdown}`] : [],
+					)
+				: [],
+	);
 }
 
 /**

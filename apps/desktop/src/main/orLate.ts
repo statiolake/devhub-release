@@ -1,7 +1,6 @@
 /**
- * `work`'s answer, or `late` once `waitMs` has passed without it: nobody
- * waits longer, and `work` goes on. A failure after that is `work`'s
- * holder's to hear.
+ * `late` once `waitMs` has passed without `work`'s answer. `work` goes on, and
+ * a failure after that is its holder's to hear.
  */
 export async function orLate<T, const Late>(
 	work: Promise<T>,

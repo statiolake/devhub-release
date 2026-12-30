@@ -42,7 +42,7 @@
  */
 
 import type { Point } from "../../model/geometry.js";
-import { failureStack } from "../../model/failure.js";
+import { failureStack, failureText } from "../../model/failure.js";
 import { MODIFIER_BITS } from "./keys.js";
 import {
 	clientPoint,
@@ -224,7 +224,13 @@ export class PagePress {
 			params["clickCount"] ?? (type === "mouseMoved" ? 0 : 1),
 		);
 		const hit = await this.hit({ x, y }, cdpSession).catch((error: unknown) => {
-			// The page is going, and the press with it.
+			if (type === "mousePressed")
+				throw error instanceof Refusal
+					? error
+					: new Refusal(
+							`(${String(Math.round(x))}, ${String(Math.round(y))}) に何があるかを調べられなかったので、押していない: ${failureText(error)}。ページが移動しているか、閉じたのかもしれない。'devhub --tell browser snapshot' でいまのページを見てから押す。`,
+						);
+			// The page is going, and the release or the move with it.
 			console.warn(
 				`[devhub] browser: an Agent's ${String(type)} did not reach the page:`,
 				failureStack(error),

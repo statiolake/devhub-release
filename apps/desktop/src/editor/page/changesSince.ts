@@ -3,7 +3,7 @@
  * whether edits it answered still mean the places it meant. For the answers
  * that are used after more has been typed (a completion item's additional
  * edits); one used at once names the version it was made for instead
- * (`FileTextEdit.version`, `workspaceEdit.ts` `madeFor`).
+ * (`workspaceEdit.ts` `madeFor`).
  */
 
 import {
@@ -14,7 +14,6 @@ import {
   type TextEdit,
 } from "../core/types";
 
-/** What is read of a Monaco model. */
 export interface ChangingText {
   onDidChangeContent(
     listener: (event: { readonly changes: readonly TextEdit[] }) => void,
@@ -47,7 +46,7 @@ export class ChangesSince {
     });
   }
 
-  /** Another that began where this one did and goes on after this one is disposed. */
+  /** It goes on after this one is disposed. */
   fork(): ChangesSince {
     return new ChangesSince(this.#model, this.#changes);
   }

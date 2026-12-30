@@ -1,21 +1,11 @@
-/**
- * The metadata of the CLI sessions put together (`sessionMetaWiring.ts`): from
- * its file beside `state.json`, over the parts that know the Agents. What is
- * kept and when is `sessionMetaKeeper.test.ts`'s.
- */
-
 import { anOutcome } from "./operations.testKit.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
-import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { addRunningAgent } from "../../model/agents.testKit.js";
-import { agentId, sessionId } from "../../model/ids.js";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
+import { sessionId } from "../../model/ids.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
 import type { UserIntent } from "../../model/intents.js";
 import { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
@@ -23,17 +13,14 @@ import { toDomainProfile } from "./domainProfile.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
 import { wireSessionMeta, type SessionMetaParts } from "./sessionMetaWiring.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 
 let stateFolder: string;
 beforeEach(() => {
-	stateFolder = makeScratchDir("session-meta-wiring");
+	stateFolder = makeTempDir("session-meta-wiring-");
 });
-afterEach(() => {
-	removeScratchDir(stateFolder);
-});
-
 function world(dispatch: SessionMetaParts["dispatch"] = async () => anOutcome) {
 	const model = scratchModel();
 	const profile = {
@@ -88,7 +75,6 @@ describe("the metadata of the sessions", () => {
 });
 
 describe("what a session was known by", () => {
-	/** The Agent gone on with a session of all three; each intent as `answer` answers it. */
 	async function givenBack(answer: SessionMetaParts["dispatch"]) {
 		const tried: UserIntent[] = [];
 		const { model, said, keeper } = world((intent) => {
@@ -104,7 +90,7 @@ describe("what a session was known by", () => {
 			managed: true,
 		});
 		keeper.resumedIn(model.agent(AGENT)!, sessionId("session-1"));
-		// After the save: each is an intent of its own.
+		// After the save.
 		expect(tried).toEqual([]);
 		await nextMoment();
 		return { tried, said };
@@ -113,16 +99,16 @@ describe("what a session was known by", () => {
 	it("is given back to the Agent, each after the save", async () => {
 		const { tried, said } = await givenBack(async () => anOutcome);
 		expect(tried).toEqual([
-			{ type: "rename_agent", agentId: AGENT, name: "review" },
-			{ type: "set_agent_managed", agentId: AGENT, managed: true },
-			{ type: "set_agent_meta", agentId: AGENT, key: "role", value: "a" },
+			{ kind: "rename_agent", agentId: AGENT, name: "review" },
+			{ kind: "set_agent_managed", agentId: AGENT, managed: true },
+			{ kind: "set_agent_meta", agentId: AGENT, key: "role", value: "a" },
 		]);
 		expect(said).toEqual([]);
 	});
 
 	it("is said where it could not be, and the rest is given back all the same", async () => {
 		const { tried, said } = await givenBack(async (intent) => {
-			if (intent.type !== "set_agent_meta") throw new Error("refused");
+			if (intent.kind !== "set_agent_meta") throw new Error("refused");
 			return anOutcome;
 		});
 		expect(tried).toHaveLength(3);

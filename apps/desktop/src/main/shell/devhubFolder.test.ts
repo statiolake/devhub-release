@@ -1,9 +1,3 @@
-/**
- * The Workspace's `.devhub/` keeps DevHub's own files out of git with one
- * `.gitignore` (`devhubFolder.ts`): everything but the repository's
- * settings file, written once and never over one that is there.
- */
-
 import { git } from "../../model/git.testKit.js";
 import {
 	existsSync,
@@ -22,7 +16,7 @@ import {
 	devhubFolderIgnoreText,
 	prepareDevhubFolder,
 } from "./devhubFolder.js";
-import { makeScratchDir } from "../../model/scratch.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("prepareDevhubFolder", () => {
 	it("keeps the repository's settings file and nothing else", () => {
@@ -30,7 +24,7 @@ describe("prepareDevhubFolder", () => {
 	});
 
 	it("writes the .gitignore once and leaves one that is there", () => {
-		const root = makeScratchDir("devhub-folder");
+		const root = makeTempDir("devhub-folder-");
 		prepareDevhubFolder(root, ".devhub/downloads");
 		const file = join(root, DEVHUB_FOLDER_IGNORE);
 		expect(readFileSync(file, "utf8")).toBe(devhubFolderIgnoreText());
@@ -40,7 +34,7 @@ describe("prepareDevhubFolder", () => {
 	});
 
 	it("is what git ignores: DevHub's own files, not the settings", () => {
-		const root = makeScratchDir("devhub-folder-git");
+		const root = makeTempDir("devhub-folder-git-");
 		git(root, "init", "-q");
 		prepareDevhubFolder(root, ".devhub/downloads");
 		mkdirSync(join(root, ".devhub", "dropped"), { recursive: true });
@@ -51,11 +45,11 @@ describe("prepareDevhubFolder", () => {
 	});
 
 	it("makes the folder asked for, and one that is a link within the Workspace is one", () => {
-		const root = makeScratchDir("devhub-folder-made");
+		const root = makeTempDir("devhub-folder-made-");
 		expect(prepareDevhubFolder(root, ".devhub/downloads")).toBe(
 			join(root, ".devhub/downloads"),
 		);
-		const linked = makeScratchDir("devhub-folder-linked");
+		const linked = makeTempDir("devhub-folder-linked-");
 		mkdirSync(join(linked, "inbox"));
 		mkdirSync(join(linked, ".devhub"));
 		symlinkSync("../inbox", join(linked, ".devhub/downloads"));
@@ -66,8 +60,8 @@ describe("prepareDevhubFolder", () => {
 	it("writes nothing through a link that leads out of the Workspace, and says which", () => {
 		for (const link of [".devhub", ".devhub/downloads"])
 			for (const there of [true, false]) {
-				const root = makeScratchDir("devhub-folder-link");
-				const outside = makeScratchDir("devhub-folder-outside");
+				const root = makeTempDir("devhub-folder-link-");
+				const outside = makeTempDir("devhub-folder-outside-");
 				const to = there ? outside : join(outside, "gone");
 				if (link !== ".devhub") mkdirSync(join(root, ".devhub"));
 				symlinkSync(to, join(root, link));

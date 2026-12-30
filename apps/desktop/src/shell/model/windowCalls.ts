@@ -1,18 +1,13 @@
-/** The calls every region of the window makes of main, its failures raised (`DocumentModel.raise`). */
-
 import type { WorkspaceId } from "../../model/ids";
 import type { PageIntent, AppOutcomeWire } from "../../ipc/appShell";
 import { shellBridge } from "../window/bridge";
 import { documentModel } from "./documentModel";
 
 export interface WindowCalls {
-  /** No region draws a modal: a confirmation goes to main, which puts it on the modal layer (the Model's default). */
   readonly dispatch: (
     intent: PageIntent,
   ) => Promise<AppOutcomeWire | undefined>;
-  /** Get rid of a workspace, whatever kind. **The one path**; see the bridge. */
   readonly closeWorkspace: (workspaceId: WorkspaceId) => void;
-  /** Hand a failure to main. What arrived is never raised again. */
   readonly reportFailure: (error: unknown) => void;
 }
 

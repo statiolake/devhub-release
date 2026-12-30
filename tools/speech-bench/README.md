@@ -103,8 +103,9 @@ stop → last final:                  0.48s
 - *final latency* is the final result's latency: how soon they stop changing.
 - *stop → last final* is the time from the end of the audio (Ctrl-C, or
   `--seconds` running out) to the last result: what dictation waits for on
-  stop. DevHub's whisper-server path re-transcribes the whole recording on
-  stop, so this is the number to put next to its stop-to-text time.
+  stop. DevHub transcribes the last phrase once more on stop
+  (`docs/agent-gui.md`, "Voice input"), so this is the number to put next to
+  that.
 - `--save out.wav` writes what was recorded (16-bit PCM in the analyzer's
   sample rate) for reruns with `file` and `compare.py`.
 
@@ -122,8 +123,9 @@ stop → last final:                  0.48s
 ### Comparing with whisper.cpp
 
 Build DevHub's whisper first (`scripts/build_whisper.py`, which leaves
-`dist/whisper/devhub-whisper`, `devhub-whisper-server` and the large-v3-turbo
-model, and caches models in `~/.cache/devhub/whisper/models`). Then:
+`dist/whisper/devhub-whisper` and `devhub-whisper-server`; the models are cached
+in `~/.cache/devhub/whisper/models`, where `--download` puts a missing one).
+Then:
 
 ```sh
 tools/speech-bench/compare.py clips/                       # small + large-v3-turbo, whisper-server
@@ -136,8 +138,8 @@ tools/speech-bench/compare.py clips/ --out results/run1.json
 - Clips are any audio files in the folder; `clip.txt` beside `clip.m4a` is its
   reference transcript. Every clip is converted to 16 kHz mono WAV with
   `afconvert` first, and both engines get that same file.
-- `--model` takes `small` (ggml-small.bin, what DevHub ships), `small-q5_1`, `large-v3-turbo`
-  (ggml-large-v3-turbo-q5_0.bin, what DevHub ships), other aliases listed in
+- `--model` takes `small` (ggml-small.bin, DevHub's default), `small-q5_1`, `large-v3-turbo`
+  (ggml-large-v3-turbo-q5_0.bin, DevHub's other choice), other aliases listed in
   `--help`, a ggml file name or a path. It looks in `dist/whisper`, the DevHub
   whisper cache and `--models-dir`; `--download` fetches what is missing from
   huggingface.co into the cache.
@@ -246,10 +248,9 @@ Known, from Apple:
   locale, stored outside the app's memory and storage, and updated by the
   system ([WWDC25 session 277][wwdc]). So the first use of a locale on a Mac
   needs the network, to download the model, and later uses do not. This is
-  different from DevHub's whisper.cpp, whose model is in the app bundle and
-  which never touches the network (`scripts/build_whisper.py`). Adopting Apple's
-  recogniser means a model download from Apple on first use, done by the
-  system.
+  like DevHub's whisper.cpp, whose program never touches the network and whose
+  model DevHub downloads once, when the person turns voice input on
+  (`docs/bundled-binaries.md`, "The first exception"); here the system does it.
 - "Improve Siri & Dictation" (System Settings → Privacy & Security → Analytics
   & Improvements) is an opt-in that lets Apple store and have employees review
   a sample of Siri and **Dictation** audio

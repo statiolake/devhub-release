@@ -1,7 +1,5 @@
 /**
- * A conversation render worker (`renderService.ts`): Markdown parsed to its
- * tree, and code coloured, off the window's thread. One request at a time,
- * answered by id; a request that fails is answered with why, never dropped.
+ * A conversation render worker (`renderService.ts`).
  *
  * A tree goes before a colouring asked for earlier: what an answer looks like
  * and how tall it is waits for its tree, and code is read as well while its
@@ -24,10 +22,8 @@ const scope = globalThis as unknown as {
   postMessage(answer: RenderAnswer): void;
 };
 
-/** The colourings, one after another. */
 const coloured = oneAtATime();
 
-/** `colour` after the colourings before it, in a task of its own. */
 function inTurn<T>(colour: () => Promise<T>): Promise<T> {
   return coloured(async () => {
     await new Promise<void>((resolve) => nextTask(resolve));

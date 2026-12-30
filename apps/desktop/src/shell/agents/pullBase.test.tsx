@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/*
- * Where a pull request is to merge: its base
- * branch after its title wherever it is named — the item link in a line and
- * the row in a list — led by the repository only when it comes from another
- * one's fork. One definition of the words (`pullBase`).
- */
 import { knownItem, pullState } from "../../model/github.testKit";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@testing-library/jest-dom/vitest";

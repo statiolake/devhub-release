@@ -1,47 +1,13 @@
 /**
- * What one MCP server is trusted as: its identity (`McpIdentity`).
- *
- * A server is trusted by what decides what runs, never by its name or the
- * file it is in, so a server trusted once is trusted wherever it appears on
- * that machine, and anything that changes what runs asks again:
- *
- * - **A package launcher** (`npx`, `npm exec`, `bunx`, `pnpm dlx`, `docker run`:
- *   all of `model/packageRunners.ts`): the package or image spec as written,
- *   whether it is pinned to one release, and what it resolves to now — npm's
- *   version and integrity (`npm view` on that machine, so its `.npmrc` and
- *   registry are the ones asked), PyPI's version and the sha256 of the
- *   release's files (pypi.org's JSON API), the image digest in the spec or
- *   the id of the image `docker run` would use on that machine. An unpinned
- *   spec (`@latest`, no version) is trusted as what it resolves to now, so a
- *   new release is asked about again. A package installed in the project's
- *   own `node_modules`, which `npx`, `npm exec` and `bunx` run in preference, is identified by
- *   that installed copy. One that a flag or a variable of the server's own
- *   says is taken from somewhere else is not asked about here: what it
- *   resolves to is not told. A launcher the file names by a path, or finds
- *   by a `PATH` of the server's own, is a program as any other command is:
- *   it may be anything of that name.
- * - **A local path** (`/…`, `./…`, `~/…`): its real path and the sha256 of
- *   the file.
- * - **Any other command**: the command and its arguments, and the program it
- *   is found as on that machine's PATH, by real path and sha256; script files
- *   its arguments name (`node ./server.js`) are hashed the same way. With a
- *   `PATH` of the server's own, where it is found is not told.
- * - **An HTTP server**: its URL and its headers' names.
- * - **Whatever else the file says of a server**, field by field as it stands
- *   (a CLI may start a command for a server's headers, say), with the script
- *   files it names.
- *
- * Nothing that resolves this is ever the server itself: a registry is read,
- * a file is hashed, an image is inspected. What cannot be told is said
- * (`unresolved`, with why) and is part of the identity, so it shows on the
+ * What one MCP server is trusted as: what decides what runs, never its name or
+ * the file it is in (`docs/agent-gui.md`, "Folder trust", kind by kind).
+ * Nothing that resolves it is ever the server itself. What cannot be told is
+ * said (`unresolved`, with why) and is part of the identity, so it shows on the
  * question and changes the identity once it can be told.
  *
- * Secrets: what may be shown of a value is `secretShapes.ts`'s to say
- * (`shownOf`), and the rest is kept only as a salted hash
- * (`HiddenValue`), as every header value is: never in the identity's
- * words, the trust file, or a log (`masked`). The key is made of what each
- * value is, never of how much of it is shown (`identityKey`), so a change of
- * what counts as a secret asks nobody about a server again.
+ * What may be shown of a value is `secretShapes.ts`'s to say, and the rest is
+ * kept only as a salted hash: never in the identity's words, the trust file, or
+ * a log (`masked`).
  */
 
 import { textOrJson, jsonIn } from "../../model/jsonValue.js";
@@ -79,43 +45,40 @@ import {
 	isHomePath,
 } from "../../model/homePath.js";
 
-/** A registry's answer for a package: its exact version, and what its bytes are. */
+/** What its bytes are is `digest`. */
 type RegistryAnswer = Pick<
 	Extract<McpResolution, { kind: "resolved" }>,
 	"version" | "digest"
 >;
 
 /**
- * What resolving an identity asks of the machine the server would run on.
- * Each throws, in words a person can read, when it cannot answer.
+ * Asked of the machine the server would run on. Each throws, in words a person
+ * can read, when it cannot answer.
  */
 export interface McpProbe {
-	/** The real path of a file, symlinks resolved; undefined when there is none. */
+	/** Undefined: there is none. */
 	realFile(path: string): Promise<string | undefined>;
-	/** The file's sha256, hex. */
 	sha256(path: string): Promise<string>;
-	/** Where `command` is found on the machine's PATH; undefined when it is not. */
+	/** On the machine's PATH. */
 	which(command: string): Promise<string | undefined>;
-	/** `$HOME` on the machine. */
 	home(): Promise<string>;
-	/** A text file of the machine, undefined when there is none. */
+	/** Undefined: there is none. */
 	readText(path: string): Promise<string | undefined>;
-	/** npm's answer for a spec: the exact version and its integrity. */
 	npm(spec: string, cwd: string): Promise<RegistryAnswer>;
-	/** PyPI's answer for a project at a version, or its latest. */
+	/** `version` undefined: its latest. */
 	pypi(name: string, version: string | undefined): Promise<RegistryAnswer>;
-	/** The id of the image `docker run` would use, undefined when not on the machine. */
+	/** Of the image `docker run` would use; undefined: not on the machine. */
 	dockerImage(image: string): Promise<string | undefined>;
 }
 
-/** What a value is known by where it is not shown: keyed by this file's salt, so nobody without it can try values. */
+/** Keyed by this file's salt, so that nobody without it can try values. */
 function digestOf(salt: string, value: ShownOrHidden): string {
 	return typeof value === "string"
 		? createHmac("sha256", salt).update(value).digest("hex").slice(0, 32)
 		: value.hash;
 }
 
-/** `value` as far as it may be shown (`shown`, undefined: nothing of it), with what it is known by where that is not all. */
+/** `shown` undefined: nothing of it may be. */
 function shownAs(
 	salt: string,
 	value: string,
@@ -130,7 +93,7 @@ function shownAs(
 			};
 }
 
-/** `value`, which `name` is given; one hidden already stays so. */
+/** One hidden already stays so. */
 function maskedValue(
 	salt: string,
 	name: string,
@@ -141,14 +104,14 @@ function maskedValue(
 		: value;
 }
 
-/** Words that say what runs or where it connects: read whole, but for the secrets in them. */
+/** Read whole, but for the secrets in them. */
 function maskedWords(salt: string, words: ShownOrHidden): ShownOrHidden {
 	return typeof words === "string"
 		? shownAs(salt, words, shownText(words))
 		: words;
 }
 
-/** What may be shown of one argument, by the one before it and by its own shape. */
+/** By the one before it and by its own shape. */
 function shownArg(
 	before: ShownOrHidden | undefined,
 	arg: string,
@@ -184,7 +147,7 @@ function maskedArgs(
 	);
 }
 
-/** A field DevHub does not know, as it stands; hidden whole when a secret is in what it holds. */
+/** As it stands; hidden whole when a secret is in what it holds. */
 function maskedField(
 	salt: string,
 	field: string,
@@ -203,15 +166,14 @@ function maskedField(
 		: maskedValue(salt, field, value);
 }
 
-/** A launcher's package, as the arguments name it. */
 export interface LauncherPackage {
 	readonly runner: PackageRunner;
 	readonly spec: string;
-	/** The flags the launcher itself was given, before what it runs. */
+	/** The launcher's own, before what it runs. */
 	readonly flags: readonly string[];
 }
 
-/** The package a launcher command runs, if it is one. */
+/** Undefined: it is no launcher's. */
 export function launcherPackage(
 	command: string,
 	args: readonly string[],
@@ -250,7 +212,7 @@ export function launcherPackage(
 	return { runner, spec, flags };
 }
 
-/** An npm spec's name and the version range or tag written, if any. */
+/** `requested`: the version range or tag written. */
 export function npmSpec(spec: string): {
 	readonly name: string;
 	readonly requested: string | undefined;
@@ -271,19 +233,19 @@ export function npmSpec(spec: string): {
 			};
 }
 
-/** A PyPI spec's project name and the exact version written, if it is exact. */
+/** `exact`: the version written, if it is exact. */
 export function pypiSpec(spec: string): {
 	readonly name: string;
 	readonly exact: string | undefined;
 	readonly registry: boolean;
 } {
-	if (/^(\.|\/|~|git\+|https?:|file:)/u.test(spec))
-		return { name: spec, exact: undefined, registry: false };
+	const elsewhere = { name: spec, exact: undefined, registry: false };
+	if (/^(\.|\/|~|git\+|https?:|file:)/u.test(spec)) return elsewhere;
 	const match =
 		/^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?\s*(?:(==|@)\s*([A-Za-z0-9._+!-]+)|.*)$/u.exec(
 			spec,
 		);
-	if (match === null) return { name: spec, exact: undefined, registry: false };
+	if (match === null) return elsewhere;
 	const version = match[4];
 	return {
 		name: match[1]!,
@@ -295,8 +257,8 @@ export function pypiSpec(spec: string): {
 const EXACT_SEMVER = /^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/u;
 
 /**
- * The version an installed package's `package.json` names, or that it names
- * none: such a copy is still the one that runs, and is told by its digest.
+ * Naming none, such a copy is still the one that runs, and is told by its
+ * digest.
  */
 function installedVersion(manifest: string): string {
 	let read: unknown;
@@ -309,7 +271,10 @@ function installedVersion(manifest: string): string {
 	return typeof version === "string" ? version : "unknown";
 }
 
-/** What of the server's own says where the launcher takes the package from; none: the machine's settings do. */
+/**
+ * What of the server's own says where the package is taken from; none: the
+ * machine's settings do.
+ */
 function sourceNamed(
 	{ runner, flags }: LauncherPackage,
 	variables: readonly string[],
@@ -348,13 +313,18 @@ async function resolvePackage(
 				pinned: false,
 				resolved: unresolved("not a registry package, so no release to pin"),
 			};
+		const failed = (error: unknown) => ({
+			name,
+			pinned,
+			resolved: unresolved(failureText(error)),
+		});
 		if (pkg.runner.installedFirst === true) {
 			const manifest = joinPath(cwd, `node_modules/${name}/package.json`);
 			let installed: string | undefined;
 			try {
 				installed = await probe.readText(manifest);
 			} catch (error: unknown) {
-				return { name, pinned, resolved: unresolved(failureText(error)) };
+				return failed(error);
 			}
 			if (installed !== undefined) {
 				return {
@@ -377,7 +347,7 @@ async function resolvePackage(
 				resolved: { kind: "resolved", ...answer, from: "npm view" },
 			};
 		} catch (error: unknown) {
-			return { name, pinned, resolved: unresolved(failureText(error)) };
+			return failed(error);
 		}
 	}
 	if (pkg.runner.ecosystem === "pypi") {
@@ -434,9 +404,8 @@ async function resolvePackage(
 }
 
 /**
- * A path as the server would see it: `~` is the home, relative is from its
- * folder. A `..` in it stays: after a link it leads elsewhere than its text
- * does, and the machine is asked where (`realFile`).
+ * As the server would see it. A `..` in it stays: after a link it leads
+ * elsewhere than its text does, and the machine is asked where (`realFile`).
  */
 async function absolute(
 	path: string,
@@ -449,7 +418,13 @@ async function absolute(
 		: joinPath(cwd, whole.replace(/^(?:\.\/+)+/u, ""));
 }
 
-async function hashed(path: string, probe: McpProbe): Promise<McpFile> {
+/** As it is now. */
+async function hashed(
+	word: string,
+	cwd: string,
+	probe: McpProbe,
+): Promise<McpFile> {
+	const path = await absolute(word, cwd, probe);
 	try {
 		const real = await probe.realFile(path);
 		if (real === undefined)
@@ -464,10 +439,10 @@ async function hashed(path: string, probe: McpProbe): Promise<McpFile> {
 const isLocalPath = (word: string): boolean =>
 	isAbsoluteOrBelowHome(word) || /^\.\.?\//u.test(word);
 const SCRIPT = /\.(m?js|cjs|ts|mts|py|rb|sh|pl|php|jar|lua)$/u;
-/** At most this many script arguments are hashed: each is asked of the machine. */
+/** Each is asked of the machine. */
 const MAX_FILES = 64;
 
-/** The script files among `words`, each as it is now. */
+/** Each as it is now. */
 async function scriptsOf(
 	words: readonly string[],
 	cwd: string,
@@ -478,7 +453,7 @@ async function scriptsOf(
 		.filter((word) => isLocalPath(word) || SCRIPT.test(word))
 		.filter((word) => !word.startsWith("-"));
 	for (const script of named.slice(0, MAX_FILES)) {
-		const file = await hashed(await absolute(script, cwd, probe), probe);
+		const file = await hashed(script, cwd, probe);
 		// A word that only looks like a path, and is none, is just a word.
 		if (file.kind === "hashed" || isLocalPath(script)) files.push(file);
 	}
@@ -491,7 +466,7 @@ async function scriptsOf(
 	return files;
 }
 
-/** The program `command` is, run in `cwd` with `ownPath` for its `PATH` (none: the machine's own). */
+/** `ownPath`: the server is given a `PATH` of its own. */
 async function programOf(
 	command: string,
 	cwd: string,
@@ -499,7 +474,7 @@ async function programOf(
 	probe: McpProbe,
 ): Promise<McpFile> {
 	if (command.includes("/") || isLocalPath(command))
-		return hashed(await absolute(command, cwd, probe), probe);
+		return hashed(command, cwd, probe);
 	const unresolved = (reason: string): McpFile => ({
 		kind: "unresolved",
 		path: command,
@@ -513,16 +488,16 @@ async function programOf(
 		const found = await probe.which(command);
 		return found === undefined
 			? unresolved("not found on this machine's PATH")
-			: await hashed(found, probe);
+			: await hashed(found, cwd, probe);
 	} catch (error: unknown) {
 		return unresolved(failureText(error));
 	}
 }
 
 /**
- * The identity of `server`, and the key it is remembered by on `machine`.
  * `folder` is where the Agent starts: a relative path in the server's
- * configuration is from its `cwd`, or from there.
+ * configuration is from its `cwd`, or from there. The key is what it is
+ * remembered by on `machine`.
  */
 export async function mcpIdentity(
 	machine: MachineId,
@@ -612,7 +587,7 @@ export async function mcpIdentity(
 	};
 }
 
-/** `identity` as far as it may be shown and stored; one that is so already stays as it is. */
+/** One that is so already stays as it is. */
 export function masked(identity: McpIdentity, salt: string): McpIdentity {
 	const { also, files } = identity;
 	const file = (each: McpFile): McpFile =>
@@ -665,12 +640,12 @@ export function masked(identity: McpIdentity, salt: string): McpIdentity {
 }
 
 /**
- * What `identity` is remembered by on `machine`: each value by its hash,
- * whether it is shown or not. What could not be told is keyed as that, not
- * by why, so a registry that fails in other words each time (a log file's
- * name in npm's last line) asks once, not at every start. `identity` is one
- * whose texts are whole but where a value is hidden: never one `masked` has
- * cut a package's or a file's name in.
+ * Each value by its hash, whether it is shown or not, so that a change of what
+ * counts as a secret asks nobody about a server again. What could not be told
+ * is keyed as that, not by why, so that a registry that fails in other words
+ * each time (a log file's name in npm's last line) asks once, not at every
+ * start. `identity` is one whose texts are whole but where a value is hidden:
+ * never one `masked` has cut a package's or a file's name in.
  */
 export function identityKey(
 	machine: MachineId,
@@ -717,7 +692,7 @@ export function identityKey(
 	);
 }
 
-/** A command in one line, for a sentence: never a secret in it. */
+/** In one line, for a sentence: never a secret in it. */
 export function maskedCommandLine(words: readonly string[]): string {
 	return shownText(wordsLine(maskedArgs("", words)));
 }

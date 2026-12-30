@@ -1,17 +1,8 @@
-/**
- * `:set`, `:setglobal`, `:setwindow`, `:setbuffer` in the Editor: the
- * command line's grammar over the settings' signatures, the scopes and the
- * one resolver, `--unset`, `|`, N cursors, the buffer's indentation, and
- * the global layers main gives (`OptionStore.setLayers`).
- */
-
 import { loopTurn } from "../../../../model/waiting.testKit";
 import { describe, expect, it, vi } from "vitest";
 import { Refusal } from "../../../../model/refusal";
 import { OptionStore } from "../../optionStore";
-import { vim } from "../../vim.testKit";
-
-const said = (v: ReturnType<typeof vim>) => v.engine.message?.text;
+import { said, vim } from "../../vim.testKit";
 
 describe(":set", () => {
   it("sets at the narrowest scope the setting admits, and says which", () => {

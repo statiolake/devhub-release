@@ -89,7 +89,7 @@ describe("the main leader's last turn", () => {
 	});
 });
 
-/** A main leader on fake ports, its last turn as the test sets it. */
+/** On fake ports, its last turn as the test sets it. */
 function routerWords(verdict: WordsVerdict | Error = "master") {
 	const state: { turn: LeaderTurn | undefined; now: number } = {
 		turn: undefined,
@@ -115,7 +115,7 @@ function routerWords(verdict: WordsVerdict | Error = "master") {
 		log: (line) => logs.push(line),
 		unread: (one) => unread.push(one),
 	});
-	/** It works a turn, which ends on `turn`. */
+	/** Its turn ends on `turn`. */
 	const turn = async (next: LeaderTurn) => {
 		words.observe(agentAs({ id: anAgentId("orch"), status: "working" }));
 		state.turn = next;

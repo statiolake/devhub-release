@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * When a change in Settings is saved: as it is made, and one at a time, in
- * the order they were made: a transport that answers when told to is what
- * these are about.
+ * When a change in Settings is saved, over a transport that answers when told
+ * to.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -32,7 +31,6 @@ afterEach(cleanup);
 
 const TIMEOUT = { code: "invalid_timeout", path: ["a", "timeout_ms"] } as const;
 
-/** Settings over a file whose every change waits to be answered by the test. */
 async function open(waiting?: SettingsSnapshotWire["pending"]) {
   let pending = waiting;
   let config: Config = testConfig();
@@ -42,7 +40,6 @@ async function open(waiting?: SettingsSnapshotWire["pending"]) {
   }));
   const writes: {
     readonly change: SettingsChange;
-    /** It is done, and the window is told so. */
     readonly answer: () => Promise<void>;
     readonly refuse: (why: ConfigDiagnostic) => Promise<void>;
   }[] = [];
@@ -89,7 +86,7 @@ async function open(waiting?: SettingsSnapshotWire["pending"]) {
     now: () => config,
     closed: () => closings,
     stayed: () => stays,
-    /** The file was changed outside DevHub (`next`), or that was applied (none). */
+    /** `next`: a change made outside DevHub waits; none: it was applied. */
     outside: (
       next: SettingsSnapshotWire["pending"],
       general: Partial<Config["general"]> = {},
@@ -104,7 +101,6 @@ async function open(waiting?: SettingsSnapshotWire["pending"]) {
   };
 }
 
-/** What a click on `control` asks of the file before anything else happens. */
 async function click(control: HTMLElement) {
   await act(async () => {
     fireEvent.click(control);
@@ -128,7 +124,7 @@ describe("a change in Settings", () => {
     const before = now().general;
     await click(login);
     await click(sound);
-    // One write at a time: the second is not asked for yet, and is on screen.
+    // The second is not asked for yet, and is on screen.
     expect(writes).toHaveLength(1);
     expect(sound).toHaveProperty("checked", !before.notify_sound);
 
@@ -266,7 +262,7 @@ describe("a change made while one made outside DevHub waits", () => {
     expect(screen.getAllByRole("button", { name: "再読み込み" })).toHaveLength(
       1,
     );
-    // Applied: what it changed is not brought back by the save.
+    // What it changed is not brought back by the save.
     await outside(undefined, { notice_seconds: 77 });
     expect(writes).toHaveLength(1);
     await writes[0]!.answer();

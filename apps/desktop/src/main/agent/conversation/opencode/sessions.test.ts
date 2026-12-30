@@ -1,7 +1,7 @@
 /**
- * OpenCode's sessions as DevHub reads them, from what `opencode session list
- * --format json` and `opencode export` (1.19.6) really printed
- * (`./fixtures/session-*.json`, captured without an account).
+ * From what `opencode session list --format json` and `opencode export`
+ * (1.19.6) really printed (`./fixtures/session-*.json`, captured without an
+ * account).
  */
 
 import { readFileSync } from "node:fs";

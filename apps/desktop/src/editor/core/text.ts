@@ -1,10 +1,6 @@
 /**
- * Text helpers with no editor state: graphemes, the word classes of
- * `w b e ge iw aw *` by script, screen cells, and the text work of a few
- * commands (CTRL-A, `g?`, `~`; `gq` is `textFormat.ts`).
- *
- * Indices here are 0-based UTF-16 offsets into one line's text (a `Pos`'s
- * `column` minus one).
+ * Text helpers with no editor state. Indices here are 0-based UTF-16 offsets
+ * into one line's text (a `Pos`'s `column` minus one).
  */
 import { WIDE_PUNCTUATION } from "../../model/japaneseText";
 import { clamp } from "../../model/clamp";
@@ -31,7 +27,7 @@ function plainAt(text: string, i: number): boolean {
   return PLAIN.test(text[i]);
 }
 
-/** Whether a grapheme surely breaks at offset `i` (between two plain characters, or an end). */
+/** Between two plain characters, or at an end. */
 function surelyBreaks(text: string, i: number): boolean {
   return (
     i <= 0 || i >= text.length || (plainAt(text, i - 1) && plainAt(text, i))
@@ -39,10 +35,9 @@ function surelyBreaks(text: string, i: number): boolean {
 }
 
 /**
- * The grapheme holding offset `index` (`0 <= index < text.length`): the
- * text is segmented only between the nearest places around it where a
- * grapheme surely breaks, so a step on a line of megabytes costs a few
- * characters, not the line.
+ * `0 <= index < text.length`. The text is segmented only between the nearest
+ * places around `index` where a grapheme surely breaks, so a step on a line of
+ * megabytes costs a few characters, not the line.
  */
 function holding(text: string, index: number): TextSpan {
   let from = index;
@@ -59,31 +54,37 @@ function holding(text: string, index: number): TextSpan {
   };
 }
 
-/** Where the grapheme holding offset `index` starts; `text.length` at or past the end. */
+/** `text.length` at or past the end. */
 export function graphemeStart(text: string, index: number): number {
   if (index >= text.length) return text.length;
   if (index <= 0) return 0;
   return holding(text, index).start;
 }
 
-/** The offset just after the grapheme holding `index` (the next one's start). */
 export function nextGrapheme(text: string, index: number): number {
   if (index >= text.length) return text.length;
   return holding(text, Math.max(0, index)).end;
 }
 
-/** The grapheme at `index`; "" past the text's end. */
+/** "" past the text's end. */
 export function graphemeAt(text: string, index: number): string {
   return text.slice(index, nextGrapheme(text, index));
 }
 
-/** The column of the grapheme before `column` on the line (1-based), or `undefined` at its start. */
+/** Columns are 1-based; `undefined` at the line's start. */
 export function columnBefore(text: string, column: number): number | undefined {
   if (column <= 1 || text.length === 0) return undefined;
   return graphemeStart(text, Math.min(column - 2, text.length - 1)) + 1;
 }
 
-/** The column of the grapheme after the one at `column` (1-based), or `undefined` past the last. */
+/**
+ * Columns are 1-based: where text put after the grapheme at `column` goes;
+ * `column` itself at the line's end.
+ */
+export const columnPast = (text: string, column: number): number =>
+  nextGrapheme(text, column - 1) + 1;
+
+/** Columns are 1-based; `undefined` past the last grapheme. */
 export function columnAfter(text: string, column: number): number | undefined {
   if (column - 1 >= text.length) return undefined;
   const next = nextGrapheme(text, column - 1);
@@ -99,39 +100,33 @@ export function graphemeAtColumn(
   return found < 0 ? units.length : found;
 }
 
-/** The start of the grapheme before the one at `index`; 0 at the start. */
 export function previousGrapheme(text: string, index: number): number {
   const start = graphemeStart(text, index);
   return start === 0 ? 0 : graphemeStart(text, start - 1);
 }
 
-/** The start of the line's last grapheme; 0 on an empty line. */
 export function lastGraphemeStart(text: string): number {
   return text.length === 0 ? 0 : graphemeStart(text, text.length - 1);
 }
 
-/** The blanks `text` begins with: a line's indent. */
 export function indentOf(text: string): string {
   return /^[ \t]*/u.exec(text)?.[0] ?? "";
 }
 
-/** Whether `column` of the line `text` is at or before its first non-blank. */
+/** At or before the line's first non-blank. */
 export const isInIndent = (text: string, column: number): boolean =>
   column <= indentOf(text).length + 1;
 
-/** `text` without the blanks it begins with. */
 export const withoutIndent = (text: string): string =>
   text.slice(indentOf(text).length);
 
-/** `text` without the blanks it ends with. */
 export function withoutTrailingBlanks(text: string): string {
   return text.replace(/[ \t]+$/u, "");
 }
 
 /**
- * Where the line's first non-blank is, as `^` finds it: the last grapheme of
- * a line of blanks alone, 0 on an empty one. A blank is a space or a tab; the
- * full-width space is a character.
+ * As `^` finds it: the last grapheme of a line of blanks alone, 0 on an empty
+ * one. A blank is a space or a tab; the full-width space is a character.
  */
 export function firstNonBlankIndex(text: string): number {
   const indent = indentOf(text).length;
@@ -212,9 +207,8 @@ function codePointAt(
 }
 
 /**
- * The script class of the character at `index` (either half of a surrogate
- * pair is the pair; a combining mark is its base character's). Past the end,
- * Blank.
+ * Either half of a surrogate pair is the pair; a combining mark is its base
+ * character's. Past the end, Blank.
  */
 export function scriptClassAt(text: string, index: number): ScriptClass {
   let i = index;
@@ -236,11 +230,8 @@ export function scriptClassAt(text: string, index: number): ScriptClass {
 }
 
 /**
- * The class of the character at `index` for `w b e ge iw aw *`, as Vim's
- * utf_class: 0 blank (past the end too, and the ideographic space), 1
- * punctuation (of every script), 2 keyword, 3 emoji, and a class of its own
- * for kanji, hiragana, katakana, fullwidth letters and digits, and hangul.
- * `big` (WORD) folds every non-blank into 2.
+ * As `w b e ge iw aw *` take it: Blank past the end too, and the punctuation of
+ * every script one class. `big` (WORD) folds every non-blank into one.
  */
 export function charClassAt(text: string, index: number, big: boolean): number {
   if (index < 0 || index >= text.length) return ScriptClass.Blank;
@@ -250,12 +241,12 @@ export function charClassAt(text: string, index: number, big: boolean): number {
   return cls === ScriptClass.CjkPunctuation ? ScriptClass.Punctuation : cls;
 }
 
-/** Whether a `charClassAt` class is a keyword one (the word `*` searches for, what `\<` starts). */
+/** The word `*` searches for, what `\<` starts. */
 export function isKeywordClass(cls: number): boolean {
   return cls === ScriptClass.Word || cls >= ScriptClass.Hiragana;
 }
 
-/** Where the word before `index` starts, as `CTRL-W` deletes it: the blanks before `index`, then a run of one class. */
+/** As `CTRL-W` deletes it: the blanks before `index`, then a run of one class. */
 export function wordStartBefore(text: string, index: number): number {
   const classBefore = (at: number) =>
     charClassAt(text, previousGrapheme(text, at), false);
@@ -341,17 +332,16 @@ export function wordPattern(text: string, whole: boolean): string {
   return `(?<!${classSource(charClassAt(text, 0, false))})${escaped}(?!${after})`;
 }
 
-/** A space or a tab (Vim's `VIM_ISWHITE`). */
+/** Vim's `VIM_ISWHITE`. */
 export function isBlank(ch: string | undefined): boolean {
   return ch === " " || ch === "\t";
 }
 
-/** A line with nothing on it but blanks, or nothing at all. */
 export function isBlankLine(line: string): boolean {
   return /^[ \t]*$/u.test(line);
 }
 
-/** How many of the characters `escapes` stand right before `index`: an odd run escapes what is there. */
+/** An odd run escapes what is at `index`. */
 export function escapesBefore(
   text: string,
   index: number,
@@ -362,12 +352,10 @@ export function escapesBefore(
   return n;
 }
 
-/** Whether the character at `index` has an odd number of backslashes before it. */
 export function isEscaped(text: string, index: number): boolean {
   return escapesBefore(text, index, "\\") % 2 === 1;
 }
 
-/** `text` without the line end (`\n` or `\r\n`) that ends its last line, if it has one. */
 export function withoutFinalLineEnd(text: string): string {
   if (!text.endsWith("\n")) return text;
   return text.slice(0, text.endsWith("\r\n") ? -2 : -1);
@@ -382,26 +370,28 @@ export function withoutFinalLineEnd(text: string): string {
  */
 const PICTURE = /^(?=[\u{1f200}-\u{1ffff}])\p{Emoji}|^\p{Emoji}\ufe0f/u;
 
-/** The cells a grapheme takes on screen in a monospace grid: 2 for East Asian wide and emoji. */
+/** In a monospace grid. */
 export function cellWidth(grapheme: string): 1 | 2 {
   return charCells(grapheme) === 2 || PICTURE.test(grapheme) ? 2 : 1;
 }
 
-/** The cells a grapheme takes from screen column `at` on: a tab goes to the next stop. */
+/** `at` is a screen column: a tab goes to the next stop. */
 export function cellsAt(grapheme: string, at: number, tabSize: number): number {
   return grapheme === "\t" ? tabSize - (at % tabSize) : cellWidth(grapheme);
 }
 
-/** The screen cells of `text` from column 0. */
+export const indentCells = (text: string, tabSize: number): number =>
+  cellsOf(indentOf(text), tabSize);
+
 export function cellsOf(text: string, tabSize: number): number {
   return vcolOf(text, text.length, tabSize);
 }
 
-/** The blanks from the end of `text` to screen column `column`. */
+/** From the end of `text` to screen column `column`. */
 export const blanksTo = (column: number, text: string, tabSize: number) =>
   " ".repeat(Math.max(0, column - cellsOf(text, tabSize)));
 
-/** The screen column (0-based) where the grapheme at `index` starts: tabs to `tabSize`, wide graphemes two. */
+/** The 0-based screen column where the grapheme at `index` starts. */
 export function vcolOf(text: string, index: number, tabSize: number): number {
   let v = 0;
   for (const g of graphemes(text)) {
@@ -411,7 +401,7 @@ export function vcolOf(text: string, index: number, tabSize: number): number {
   return v + Math.max(0, index - text.length);
 }
 
-/** The grapheme covering screen column `vcol`, or `text.length` and the columns past the end. */
+/** Past the text's end `col` is `text.length`, and `past` the columns past it. */
 export function colOfVcol(
   text: string,
   vcol: number,
@@ -453,7 +443,6 @@ export function lowerOf(ch: string): string {
   return String.fromCodePoint(ch.toLowerCase().codePointAt(0) ?? 0);
 }
 
-/** `s` with each character in the case `of` gives it. */
 export const inCase = (s: string, of: (ch: string) => string): string =>
   Array.from(s, of).join("");
 
@@ -472,18 +461,16 @@ export function rot13(s: string): string {
 
 // ---- CTRL-A / CTRL-X --------------------------------------------------------
 
-/** The number replaced, and what by. */
 export interface NumberEdit extends TextSpan {
   readonly text: string;
-  /** Where the cursor goes: the last character of the new number. */
+  /** The last character of the new number. */
   readonly cursor: number;
 }
 
 /**
- * Vim's CTRL-A on `text` from `col`: the number under or after the cursor
- * (`editor.number_formats` "bin,hex", Neovim's default: 0x / 0b prefixes, decimal with a
- * leading `-`), plus `delta`. `fromStart` (visual mode) looks from `col` but
- * never backwards past it. Leading zeros keep the width; hex keeps its case.
+ * Vim's CTRL-A on the number under or after `col`. `fromStart` (visual mode)
+ * looks from `col` but never backwards past it. Leading zeros keep the width;
+ * hex keeps its case.
  */
 export function addToNumber(
   text: string,
@@ -589,7 +576,7 @@ export function addToNumber(
   return { start, end: e, text: out, cursor: start + out.length - 1 };
 }
 
-/** `text` with its control characters as Vim shows them: `^X`, a line break `^J`. */
+/** As Vim shows them: `^X`, a line break `^J`. */
 export function controlsShown(text: string): string {
   // eslint-disable-next-line no-control-regex -- the control characters are what it shows
   return text.replace(/[\0-\x1f\x7f]/gu, (c) =>

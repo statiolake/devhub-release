@@ -1,9 +1,7 @@
 /**
- * What the command line offers and what it runs are one table
- * (`docs/keybindings.md` "The command line"), DevHub's side: with a
- * terminal, a browser or an Agent in view, each command offered (not drawn
- * disabled) does something there. The Editor's names are
- * `editor/page/lineOffers.test.ts`'s.
+ * DevHub's side of the line's offers: what is offered (not drawn disabled) with
+ * a terminal, a browser or an Agent in view does something there. The Editor's
+ * names are `editor/page/lineOffers.test.ts`'s.
  */
 
 import { anAgentId } from "../../model/ids.testKit.js";
@@ -16,7 +14,6 @@ import {
 	commandLineTable,
 	exCommand,
 } from "../../model/commandLineEntries.js";
-import { agentId } from "../../model/ids.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { PANE_EX } from "../../model/paneCommands.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
@@ -28,14 +25,13 @@ import { quietNotices } from "./notices.testKit.js";
 
 const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400b1");
 
-/** What is in view, of one Workspace with an Agent, the keys in its panes: a page, or the Agent. */
 const view = (
 	of: "panes" | "agent",
 	browser?: CommandGround["browser"],
 ): CommandGround => {
 	const model = scratchModel();
 	const workspaceId = model.scratchWorkspaceId;
-	addRunningAgent(model, workspaceId, agentId(AGENT), codex);
+	addRunningAgent(model, workspaceId, anAgentId(AGENT), codex);
 	model.selectContext(
 		of === "agent"
 			? { kind: "agent", agentId: AGENT }
@@ -90,7 +86,6 @@ it.each(Object.entries(PLACES))(
 		const offered = table.all().filter((one) => one.disabled !== true);
 		expect(offered.length).toBeGreaterThan(40);
 		for (const { name } of offered) {
-			// A family of commands: what follows it names one.
 			if (name === "pane" || name === "term") continue;
 			const who = whoRuns(table, name, false);
 			expect(who, name).toMatchObject({ kind: "devhub" });

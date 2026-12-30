@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { flag, list, oneOf, positional, toggle } from "./tellArguments.js";
 import {
   all,
+  arg,
   as,
   below,
   either,
@@ -15,8 +16,8 @@ import {
   synopsisOf,
   turn,
   typed,
-  words,
   type VerbForm,
+  words,
 } from "./verbForms.js";
 
 const VERB = {
@@ -50,30 +51,34 @@ describe("how a verb is typed", () => {
 
   it("says how arguments go together, by their names", () => {
     expect(
-      of(["place", maybe("size", maybe("near")), oneNeeded("deep", "note")]),
+      of([
+        arg("place"),
+        maybe(arg("size"), maybe(arg("near"))),
+        oneNeeded(arg("deep"), arg("note")),
+      ]),
     ).toBe(
       "tree plant <p> [--size small|tall [--near <tree>]...] (--deep | --note <text>|-)",
     );
-    expect(of([oneWord("deep", "size"), all("near")])).toBe(
+    expect(of([oneWord(arg("deep"), arg("size")), all(arg("near"))])).toBe(
       "tree plant --deep|--size small|tall --near <tree>...",
     );
-    expect(of([maybe(either("deep", "size")), once("near", "oak")])).toBe(
-      "tree plant [--deep | --size small|tall] [--near oak]",
-    );
+    expect(
+      of([maybe(either(arg("deep"), arg("size"))), once("near", "oak")]),
+    ).toBe("tree plant [--deep | --size small|tall] [--near oak]");
     expect(of([as("note", "<why>"), turn(4), words("now")])).toBe(
       "tree plant --note <why>\n    now",
     );
   });
 
   it("goes on with another form, and with another verb's", () => {
-    expect(of(["place", next(all("deep")), below(lineOf("water"))])).toBe(
-      "tree plant <p>\ntree plant --deep\ntree water <n>",
-    );
+    expect(
+      of([arg("place"), next(all(arg("deep"))), below(lineOf("water"))]),
+    ).toBe("tree plant <p>\ntree plant --deep\ntree water <n>");
     expect(of([orVerb("water")])).toBe("tree plant | water");
   });
 
   it("refuses an argument the verb does not take", () => {
-    expect(() => of(["age"])).toThrow('tree plant takes no "age"');
+    expect(() => of([arg("age")])).toThrow('tree plant takes no "age"');
   });
 
   it("is one line for each form in a refusal", () => {

@@ -1,15 +1,11 @@
 /**
  * The Workspace's `.devhub/` folder made ready for DevHub's own files
- * (`model/devhubFolder.ts`): the folder for them in it, and its
- * `.gitignore` when it has none. A `.gitignore` already there (the
- * repository's own, or one written before) is left as it is. Every writer of
- * DevHub's own files there goes through this first (an Agent's downloads,
- * `PageFiles.downloads`; the files dropped on an Agent's tab,
- * `EditorHost.copyDropped`). The Workspace is on this Mac for both.
+ * (`model/devhubFolder.ts`). Every writer of them goes through this first (an
+ * Agent's downloads, `PageFiles.downloads`; the files dropped on an Agent's
+ * tab, `EditorHost.copyDropped`). The Workspace is on this Mac for both.
  *
- * What is written "in the Workspace's folder" is written there: `.devhub/`
- * comes with the repository, and may be a link, so each folder is where it
- * really is before anything is put in it.
+ * `.devhub/` comes with the repository, and may be a link, so each folder is
+ * where it really is before anything is put in it.
  */
 
 import { isTaken } from "../../model/isMissing.js";
@@ -21,7 +17,6 @@ import { isWithin, pathFrom } from "../../model/pathWithin.js";
 import { Refusal } from "../../model/refusal.js";
 import { whereReally } from "../whereReally.js";
 
-/** Its `.gitignore`, relative to the Workspace's folder. */
 export const DEVHUB_FOLDER_IGNORE = `${DEVHUB_FOLDER}/.gitignore`;
 
 /**
@@ -32,7 +27,6 @@ export const DEVHUB_FOLDER_KEPT: readonly string[] = REPOSITORY_LAYERS.filter(
 	(layer) => isWithin(layer.fileName, DEVHUB_FOLDER),
 ).map((layer) => pathFrom(layer.fileName, DEVHUB_FOLDER));
 
-/** What `DEVHUB_FOLDER_IGNORE` says: everything but `DEVHUB_FOLDER_KEPT`. */
 export function devhubFolderIgnoreText(): string {
 	return [
 		"# DevHub が自分のために書くもの (ダウンロード、ドロップしたファイル) を git に入れない。",
@@ -45,8 +39,9 @@ export function devhubFolderIgnoreText(): string {
 
 /**
  * Make `<root>/<folder>`, a folder of DevHub's in `<root>/.devhub`, with the
- * `.gitignore` there; its path. Throws, with why, when it cannot be made or
- * leads out of `root`: the caller says it where it says its own failure.
+ * `.gitignore` there when it has none; its path. Throws, with why, when it
+ * cannot be made or leads out of `root`: the caller says it where it says its
+ * own failure.
  */
 export function prepareDevhubFolder(root: string, folder: string): string {
 	const real = realpathSync(root);

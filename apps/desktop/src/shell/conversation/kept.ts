@@ -1,13 +1,7 @@
-/**
- * What was made once at a cost and is drawn again: kept by what it was made
- * from (`KeptByKey`).
- */
-
 import { KeptByKey } from "../../model/keptByKey";
 import { whileAsked } from "../useReading";
 import { useEffect, useState } from "react";
 
-/** A drawing being made, and what it is once it has arrived. */
 interface KeptDrawing<T> {
   readonly made: Promise<T>;
   arrived?: T;
@@ -29,7 +23,6 @@ export class KeptDrawings<T> {
     this.#kept = new KeptByKey(most);
   }
 
-  /** The drawing of `key`, if it has arrived. */
   drawn(key: string): T | undefined {
     return this.#kept.get(key)?.arrived;
   }

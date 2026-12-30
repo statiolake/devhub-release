@@ -1,20 +1,19 @@
 /**
- * The side questions a CLI answers on its own process (`aside.ts`): each is a
- * fork of the conversation (a thread, a session) that is asked for, takes one
- * turn and is let go of. Every CLI goes through the same steps; what each step
- * is called, what it is given, and where the answer's words come from are its
- * own (`codex/asideThreads.ts`, `acp/asideSessions.ts`).
- *
- * All that is said of such a fork is this module's, and none of it the
- * conversation's: the adapter hands it each line first. Whose question a reply
- * is about is in the id of DevHub's request, so a journal read back folds to
- * the same answers.
+ * The side questions a CLI answers on its own process (`docs/agent-gui.md`, "A
+ * question on the side"): each is a fork of the conversation (a thread, a
+ * session) that is asked for, takes one turn and is let go of. What each step
+ * is called, what it is given, and where the answer's words come from are each
+ * CLI's (`codex/asideThreads.ts`, `acp/asideSessions.ts`).
  */
 
 import { stoppedBeforeAnswer } from "../../../model/aside.js";
 import type { ProtocolCall } from "./protocolAdapter.js";
 import type { AsideOutcome } from "../../../model/aside.js";
-import { asideFailed, ASIDE_EMPTY, ASK_IN_THE_CONVERSATION } from "./aside.js";
+import {
+	asideFailed,
+	asideAnswered,
+	ASK_IN_THE_CONVERSATION,
+} from "./aside.js";
 import {
 	asideRequestId,
 	asideRequestOf,
@@ -118,7 +117,6 @@ export abstract class AsideForks<Ask> {
 		return true;
 	}
 
-	/** The process that had them is gone. */
 	ended(): void {
 		for (const [question, open] of [...this.#open]) {
 			// There is nobody left to let go of it.
@@ -153,15 +151,8 @@ export abstract class AsideForks<Ask> {
 		if (open !== undefined) open.fork = fork;
 	}
 
-	/** The turn ended as it should: its words are the answer. */
 	protected done(question: string): void {
-		const answer = this.#open.get(question)?.answer.trim() ?? "";
-		this.over(
-			question,
-			answer === ""
-				? { kind: "failed", reason: ASIDE_EMPTY }
-				: { kind: "answered", answer },
-		);
+		this.over(question, asideAnswered(this.#open.get(question)?.answer ?? ""));
 	}
 
 	protected failed(question: string, said: string): void {

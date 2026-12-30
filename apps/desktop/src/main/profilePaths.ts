@@ -1,16 +1,13 @@
 /**
  * The profile's locations, for whoever starts a DevHub from outside it: the
- * shell, and the tests' scripts.
- *
- * `dev.sh` has to know the user-data directory before the app exists — it is a
- * command-line argument to it — so it cannot ask the running DevHub. Rather than spelling the paths a second time in shell, where they
- * would be one rename away from disagreeing with `model/profile.ts`, it runs
- * this and evals the answer: one derivation, two readers.
+ * shell, and the tests' scripts. `dev.sh` has to know the user-data directory
+ * before the app exists, since it is a command-line argument to it, and evals
+ * what this prints.
  *
  *     DEVHUB_PROFILE=dev ELECTRON_RUN_AS_NODE=1 <electron> out/main/profilePaths.js
  *
- * An argument is the user-data directory of a run that is started on one of
- * its own (`--user-data-dir`), where the profile's is not the answer.
+ * An argument is the user-data directory of a run that is started on one of its
+ * own (`--user-data-dir`).
  */
 
 import { DEVHUB_VARIABLES } from "./cli/devhubLine.js";

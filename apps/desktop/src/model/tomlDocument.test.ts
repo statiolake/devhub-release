@@ -69,7 +69,6 @@ describe("editing in place", () => {
     "",
   ].join("\n");
 
-  /** The parsed document, in the shape the editor takes back. */
   function documentOf(text: string): Record<string, TomlValue> {
     return parseTomlValue(text) as Record<string, TomlValue>;
   }
@@ -102,7 +101,6 @@ describe("editing in place", () => {
     const table = lines.indexOf("[appearance]");
     const added = lines.indexOf('title_bar = "hidden"');
     expect(added).toBeGreaterThan(table);
-    // Still inside `[appearance]`, before the next heading.
     expect(added).toBeLessThan(lines.indexOf("[[agent_profiles]]"));
   });
 
@@ -115,7 +113,7 @@ describe("editing in place", () => {
     });
     expect(next).not.toContain("terminal_font_size");
     expect(next).not.toContain("# not 14");
-    // The comment on its own line above is about the section, and stays.
+    // The comment above it is about the section.
     expect(next).toContain("# I like it small.");
   });
 
@@ -132,7 +130,6 @@ describe("editing in place", () => {
   });
 
   it("matches array-of-tables entries by id, not by position", () => {
-    // Reversed order, and only the second entry's value changed.
     const next = updateTomlDocument(source, {
       ...document,
       agent_profiles: [
@@ -142,7 +139,6 @@ describe("editing in place", () => {
     });
     expect(next).toContain('display_name = "Codex CLI"');
     expect(next).toContain('display_name = "Claude"');
-    // Two blocks, still two blocks.
     expect(next.match(/\[\[agent_profiles\]\]/g)).toHaveLength(2);
   });
 
@@ -186,7 +182,6 @@ describe("editing in place", () => {
     });
     expect(emptied).not.toContain("[[agent_profiles]]");
     expect(emptied).toContain("agent_profiles = []");
-    // The rest of the file is untouched.
     expect(emptied).toContain("# I like it small.");
     expect(emptied).toContain("terminal_font_size = 13   # not 14");
     expect(parseTomlValue(emptied)).toEqual({
@@ -198,7 +193,6 @@ describe("editing in place", () => {
       ...documentOf(emptied),
       agent_profiles: [profiles[1]],
     });
-    // The empty marker gave way to the block spelling rather than joining it.
     expect(refilled).not.toContain("agent_profiles = []");
     expect(refilled.match(/\[\[agent_profiles\]\]/g)).toHaveLength(1);
     expect(parseTomlValue(refilled)).toEqual({
@@ -355,10 +349,8 @@ describe("editing in place", () => {
   });
 
   it("writes an empty table the document does not have as its own heading", () => {
-    // A heading with nothing under it, never `general = {}`. The one-line
-    // spelling reads better right up until somebody wants to put something
-    // under it: a `[general]` added by hand beneath `general = {}` defines the
-    // same key twice, which is not TOML at all.
+    // A `[general]` added by hand beneath `general = {}` would define the same
+    // key twice, which is not TOML.
     const next = updateTomlDocument("version = 1\n", {
       version: 1,
       general: {},
@@ -409,7 +401,6 @@ describe("editing in place", () => {
   });
 
   it("keeps an inline table the person actually spelled inline", () => {
-    // Non-empty is a spelling somebody chose, and that still wins.
     const chosen =
       "version = 1\ngeneral = { import_login_environment = true }\n";
     const next = updateTomlDocument(chosen, {
@@ -433,13 +424,9 @@ describe("editing in place", () => {
   });
 
   /**
-   * A key that stops being an array of tables.
-   *
    * `agent_actions` was `[[agent_actions]]` and is now
-   * `[agent_actions.<trigger>.<id>]`, so the first save over a file written
-   * before the change has to take the old blocks out. Leaving them defined the
-   * key twice in one document, and a document that defines a key twice does
-   * not parse — which is how the first save from Settings failed outright.
+   * `[agent_actions.<trigger>.<id>]`: the first save over a file from before
+   * has to take the old blocks out, or the key is defined twice.
    */
   it("takes out the blocks of a key that is no longer an array of tables", () => {
     const legacy = [

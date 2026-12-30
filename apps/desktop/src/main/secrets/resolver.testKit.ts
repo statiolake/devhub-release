@@ -1,5 +1,3 @@
-/** What a test of the secrets resolves them with: a store in memory, and no `op`. */
-
 import { type DevhubRef } from "../../model/secretRef.js";
 import { SecretResolver } from "./resolver.js";
 import { type OpRunResult, OpSource } from "./sources/op.js";

@@ -1,7 +1,6 @@
 /**
- * What a CLI is told of the trust the person gave DevHub (`trust/folderTrust.ts`):
- * each keeps a trust of its own, and each turns a project's MCP server off for
- * one start in its own way.
+ * How each CLI is told of the trust the person gave DevHub
+ * (`trust/folderTrust.ts`).
  */
 
 import { withArgument } from "../../model/agentModel.js";
@@ -24,21 +23,15 @@ import {
 	type WorkspaceWrite,
 } from "./conversation/codex/modes.js";
 
-/** An Agent that takes no word of what of the folder to leave out. */
 const startsWhole = (agent: string): string =>
 	`${agent}は、フォルダのサーバーやプログラムの一部を外して始めることはできません`;
 
-/** The profile shape the start's arguments are made from. */
 type StartProfile = Pick<AgentProfile, "kind" | "args" | "env"> &
 	Partial<Pick<AgentProfile, "secretEnv" | "bare">>;
 
 const OPENCODE_CONFIG = "OPENCODE_CONFIG_CONTENT";
 
-/**
- * The configuration opencode is given in its environment, an empty one for
- * none; undefined: one a server cannot be turned off in, for it is no JSON
- * object, or a secret, which takes the place of what DevHub sets.
- */
+/** `{}` for none; undefined: one a server cannot be turned off in. */
 function opencodeConfig({
 	env,
 	secretEnv,
@@ -52,7 +45,6 @@ function jsonObject(text: string): Record<string, unknown> | undefined {
 	return asRecord(jsonIn(text));
 }
 
-/** The object `key` of `from` is, an empty one for anything else. */
 function objectAt(
 	from: Record<string, unknown>,
 	key: string,
@@ -60,15 +52,7 @@ function objectAt(
 	return (Object.hasOwn(from, key) ? asRecord(from[key]) : undefined) ?? {};
 }
 
-/**
- * Whether `profile`'s CLI can be started on only the servers trusted
- * (`withProjectTrust` says how): Claude, unless its arguments already name
- * a settings file (Claude keeps only the last `--settings`, and a file is not
- * DevHub's to rewrite); Codex; opencode, unless its environment already
- * carries an `OPENCODE_CONFIG_CONTENT` that is not a JSON object, or is a
- * secret. Cursor
- * cannot: it approves a project's servers all at once or not at all.
- */
+/** Whether `profile`'s CLI can be started on only the servers trusted. */
 export function canStartWithout(profile: StartProfile): boolean {
 	switch (profile.kind) {
 		case "claude": {
@@ -85,11 +69,9 @@ export function canStartWithout(profile: StartProfile): boolean {
 
 /**
  * Whether `profile`'s CLI can be told, for this start, to write everywhere in
- * its folder but in some of those below it: Codex by a permission profile
- * (`codex/modes.ts`), where its arguments name a `sandbox_mode` (Codex takes
- * no profiles beside a sandbox it was not told of). No other can: Claude's
- * deny rules do not bind a command it runs outside its sandbox, and the
- * others have none. A bare one is given nothing (`bare.ts`).
+ * its folder but in some of those below it (`docs/agent-gui.md`, "A folder that
+ * holds DevHub's own"). Codex takes no permission profile beside a sandbox it
+ * was not told of. A bare one is given nothing (`bare.ts`).
  */
 export function canKeepOut(
 	profile: Pick<StartProfile, "kind" | "args" | "bare">,
@@ -114,15 +96,13 @@ export function startsOffWorkspace(
 	);
 }
 
-/** Whether `args` start Codex on the sandbox `WORKSPACE_PROFILE` stands for. */
 function namesWorkspaceWrite(args: readonly string[]): boolean {
 	return overrideValue(args, CODEX_KEYS.sandbox) === "workspace-write";
 }
 
 /**
- * `args` starting Codex with `WORKSPACE_PROFILE`, `keepOut` read-only in it,
- * and on it from the first where they name the sandbox it stands for: Codex
- * takes a turn of its own (a goal's) before DevHub starts one.
+ * `args` starting Codex with `WORKSPACE_PROFILE` defined, and on it where they
+ * name the sandbox it stands for.
  */
 function onWorkspaceProfile(
 	args: readonly string[],
@@ -141,28 +121,13 @@ function onWorkspaceProfile(
 
 /**
  * The profile of an Agent whose start the person has just trusted, with that
- * trust given to the CLI too:
- *
- * - DevHub's answer is the person's one answer, so a CLI that asks for its
- *   own before loading a project's configuration is told it: Codex's project
- *   is marked trusted for this run (`-c projects={…}`, keyed by the
- *   repository's top, as Codex keys it; one inline table, because `-c`
- *   splits a dotted key at every `.`), Cursor gets `--trust --approve-mcps`
- *   (only ever with every server trusted).
- * - The servers left out are turned off for this start only, the way each
- *   CLI documents (each checked on the CLI): Claude
- *   `--settings {"disabledMcpjsonServers":[…]}`, merged into a `--settings`
- *   object the profile already passes (`--strict-mcp-config` is not used: it
- *   drops the person's own user and local servers too); Codex
- *   `-c mcp_servers={"<name>"={enabled=false}}`; opencode
- *   `OPENCODE_CONFIG_CONTENT={"mcp":{"<name>":{"enabled":false}}}`, merged
- *   into one the profile already sets; and there the formatters and language
- *   servers of a folder above that is not trusted, `{"disabled":true}` each.
+ * trust given to its CLI too, for this start only: each CLI's way, with what it
+ * was checked to do, is in `docs/agent-gui.md`, "The question".
  */
 export function withProjectTrust<T extends StartProfile>(
 	profile: T,
 	outcome: TrustOutcome,
-	/** What Codex's sandbox gives (`codexWorkspaceWrite`), where there are folders to keep out of. */
+	/** Where there are folders to keep out of (`codexWorkspaceWrite`). */
 	workspace?: WorkspaceWrite,
 ): T {
 	const names = [...new Set(outcome.leftOut.map((server) => server.name))];
@@ -224,7 +189,7 @@ export function withProjectTrust<T extends StartProfile>(
 			if (before === undefined)
 				throw new Refusal(
 					startsWhole(
-						"OPENCODE_CONFIG_CONTENT が JSON オブジェクトでない、またはシークレットの opencode のエージェント",
+						`${OPENCODE_CONFIG} が JSON オブジェクトでない、またはシークレットの opencode のエージェント`,
 					),
 				);
 			const merged: Record<string, unknown> = { ...before };

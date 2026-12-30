@@ -1,16 +1,10 @@
 /**
- * How an Agent's page — and the Orchestrator's, whose tasks' composers are
- * the conversation's box — takes files (`docs/page-drops.md`): into its
- * input (its conversation's composer, or a `custom` Agent's terminal), as every page does; but
- * files from the OS are asked about first (`placeDroppedFiles`): their paths
- * as they are, or copied into the Workspace's folder and the copies' paths,
- * or — in a composer, when every file is a picture DevHub knows — attached.
- * Rows of the file tree are the Workspace's already: their paths go in as
- * they are, unasked.
+ * How an Agent's page takes files, and the Orchestrator's
+ * (`docs/page-drops.md`, "Each page, with files").
  */
 
 import type { WorkspaceId } from "../../model/ids";
-import type { DropPlacementWire } from "../../ipc/pageDrops";
+import type { ShellBridge } from "../../ipc/contract";
 import { isPictureType } from "../../model/pictures";
 import {
   takingInput,
@@ -23,18 +17,8 @@ import {
 import { baseName } from "../../model/pathNames";
 
 export interface AgentDropPorts {
-  /**
-   * The page's Workspace: where a copy goes, unless the input names its
-   * own (`DropInput.workspaceId`). None: the copy is offered, saying why
-   * it cannot be made.
-   */
   readonly workspaceId: WorkspaceId | undefined;
-  /** `ShellBridge.placeDroppedFiles`. */
-  place(
-    workspaceId: WorkspaceId | undefined,
-    paths: readonly string[],
-    canAttach: boolean,
-  ): Promise<DropPlacementWire>;
+  readonly bridge: Pick<ShellBridge, "placeDroppedFiles">;
 }
 
 export function agentFiles(
@@ -56,7 +40,7 @@ export function agentFiles(
         files.length === drop.entries.length &&
         files.every((file) => isPictureType(file.type));
       const attach = found.input.attach;
-      const placed = await ports.place(
+      const placed = await ports.bridge.placeDroppedFiles(
         found.input.workspaceId ?? ports.workspaceId,
         paths,
         attach !== undefined && pictures,
@@ -90,10 +74,7 @@ export function agentFiles(
           if (placed.failed.length > 0)
             drop.say({
               level: "error",
-              summary:
-                placed.done.length === 0
-                  ? "ワークツリーにコピーできませんでした"
-                  : `${String(placed.failed.length)} 個はワークツリーにコピーできませんでした`,
+              summary: `${placed.done.length === 0 ? "" : `${String(placed.failed.length)} 個は`}ワークツリーにコピーできませんでした`,
               detail: lines.join("\n"),
             });
           else if (renamed.length > 0)

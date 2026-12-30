@@ -1,23 +1,7 @@
 /**
- * Several ports over one program's stdin and stdout: the link of
- * `StreamRequest.link`, framed by `ipc/frames.ts`.
- *
- * It runs where the stream's child runs (the process host, in main), so
- * main never touches a byte of it. Each port's messages are written to the
- * program's stdin as frames, and each frame the program writes to stdout goes
- * to the port it names.
- *
- * How a link ends:
- * - a port closed here sends that port's `end`; an `end` from the program
- *   closes the port here;
- * - once every port is closed, from either side, the program's stdin is
- *   closed: the link's "closing the source closes stdin", which is how a far
- *   program learns that DevHub let go;
- * - the program's stdout over closes every port still open.
- *
- * A frame that breaks `frames.ts`'s rules, or one naming a port the link does
- * not have, is a fault: the stream is ended and says why (`StreamFault`). A frame for a port this side already closed is not: the program
- * may have written it before the `end` reached it, and it is dropped.
+ * The link of `StreamEnds.link`: several ports over one program's stdin and
+ * stdout. How it frames them and how it ends: `docs/extensions.md`, "The duplex
+ * stream".
  */
 
 import type { EventPort } from "../../ipc/eventPort.js";
@@ -30,7 +14,6 @@ import {
 /** A link's ports, by the number the program knows each by. */
 export type StreamLinkPorts = ReadonlyMap<number, EventPort>;
 
-/** The program's stdin, as the link writes it. */
 export interface LinkStdin {
 	write(bytes: Uint8Array): void;
 	end(): void;
@@ -62,7 +45,6 @@ export class StreamLink {
 		for (const port of ports.values()) port.start();
 	}
 
-	/** Bytes the program wrote to stdout. */
 	received(chunk: Uint8Array): void {
 		if (this.#over) return;
 		let frames;
@@ -93,9 +75,8 @@ export class StreamLink {
 	}
 
 	/**
-	 * The program's stdout is over: no port will hear from it again. Says so
-	 * when it ended inside a frame, which is not a fault by itself — a
-	 * connection that dropped, or a kill, ends there too (`StreamFault`).
+	 * The program's stdout is over. Answers with why when it ended inside a
+	 * frame, which is not a fault by itself (`StreamFault`, `cut-off`).
 	 */
 	finished(): string | undefined {
 		if (this.#over) return undefined;

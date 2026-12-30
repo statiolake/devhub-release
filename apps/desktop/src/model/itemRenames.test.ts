@@ -1,9 +1,15 @@
+import {
+  aGateId,
+  aGateNumber,
+  anEscalationId,
+  aTaskId,
+  aTaskNumber,
+} from "./ids.testKit.js";
 import { taskSubject } from "./subject.js";
 import { itemAt } from "./github.testKit.js";
 import { describe, expect, it } from "vitest";
 import { type GitHubItem, type GitHubItemId, linkId } from "./github.js";
 import { withItemsRenamed } from "./itemRenames.js";
-import { gateId, taskId, escalationId } from "./orchestrationIds.js";
 import { createTask } from "./tasks.js";
 import { EMPTY_TASKS, type TasksFile } from "./tasksFile.js";
 import { tasksFromJson, tasksJson } from "./tasksStorage/current/file.js";
@@ -21,12 +27,12 @@ const naming = (at: string): TasksFile => {
   const pull = linkId(`${at}/pull/9`);
   return {
     ...EMPTY_TASKS,
-    nextTask: 2,
-    nextGate: 2,
+    nextNumbers: { ...EMPTY_TASKS.nextNumbers, task: 2, gate: 2 },
     tasks: [
       {
         ...createTask(
-          taskId(1),
+          aTaskId(1),
+          aTaskNumber(1),
           { title: "画面", issue: itemAt(`${at}/issues/7`) },
           0,
         ),
@@ -35,7 +41,7 @@ const naming = (at: string): TasksFile => {
           {
             event: "ci_failing",
             subject: pull,
-            by: { kind: "escalation", id: escalationId(1) },
+            by: { kind: "escalation", id: anEscalationId(1) },
             at: 1,
           },
         ],
@@ -54,7 +60,8 @@ const naming = (at: string): TasksFile => {
     ],
     gates: [
       {
-        id: gateId(1),
+        id: aGateId(1),
+        number: aGateNumber(1),
         conditions: [
           { kind: "changed", item: itemAt(`${at}/issues/7`) },
           { kind: "time", at: 5 },
@@ -66,7 +73,7 @@ const naming = (at: string): TasksFile => {
     issueDependencies: [{ blocked: issue, blocker: pull }],
     rows: [
       {
-        subject: taskSubject(taskId(1)),
+        subject: taskSubject(aTaskId(1)),
         kind: "ci_failing",
         marks: { card: pull, head: "abc" },
         text: "失敗",
@@ -89,10 +96,10 @@ describe("what the file keeps of an item GitHub gives another name", () => {
     expect(file).toEqual(naming(NEW));
     expect(said).toEqual([
       expect.stringMatching(
-        /%1 「画面」: acme\/app#7 は GitHub で acme\/web#7/u,
+        /%1「画面」: acme\/app#7 は GitHub で acme\/web#7/u,
       ),
       expect.stringMatching(
-        /%1 「画面」: acme\/app#9 は GitHub で acme\/web#9/u,
+        /%1「画面」: acme\/app#9 は GitHub で acme\/web#9/u,
       ),
     ]);
   });

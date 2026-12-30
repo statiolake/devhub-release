@@ -6,18 +6,17 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
-  agentIdWritten,
-  isAgentId,
+  type AgentId,
+  type PageId,
+  type PaneId,
+  type PtyId,
+  type WorkspaceId,
   isAgentProfileId,
+  isId,
   isSessionId,
-  isWorkspaceId,
-  workspaceIdWritten,
+  readId,
 } from "./ids.js";
-import { browserTabWritten, isBrowserTabId } from "./browserTabId.js";
 import { isMachineId } from "./machineId.js";
-import { isPageId, pageIdWritten } from "./pageId.js";
-import { ptyIdWritten } from "./ptyId.js";
-import { readLayout } from "./layoutRead.js";
 
 const UUID = "0b9f2c1e-5d3a-4c77-9e21-7f0a6b8c4d12";
 
@@ -31,25 +30,26 @@ const FORMS: Readonly<
   >
 > = {
   "an Agent's": {
-    takes: [isAgentId, agentIdWritten],
+    takes: [isId<AgentId>, readId<AgentId>],
     forms: [UUID, randomUUID()],
   },
   "a Workspace's": {
-    takes: [isWorkspaceId, workspaceIdWritten],
+    takes: [isId<WorkspaceId>, readId<WorkspaceId>],
     forms: [UUID, randomUUID()],
   },
+  "a page's": {
+    takes: [isId<PageId>, readId<PageId>],
+    forms: [UUID, randomUUID()],
+  },
+  // Any other form was a layout's of before, which is not read
+  // (`stateMigrations.ts`, version 24).
   "a pane's": {
-    takes: [isPageId, pageIdWritten],
-    // Drawn, and made of an Agent's id, filled up with zeros.
-    forms: ["rk3v09xq1", "r00000abc", "r12345678"],
+    takes: [isId<PaneId>, readId<PaneId>],
+    forms: [UUID, randomUUID()],
   },
-  "a PTY's: a pane's, or its Agent's": {
-    takes: [ptyIdWritten],
-    forms: ["rk3v09xq1", UUID],
-  },
-  "a browser tab's, as a pane names it": {
-    takes: [browserTabWritten, (form) => isBrowserTabId(Number(form))],
-    forms: ["1", "2", "417"],
+  "a PTY's": {
+    takes: [isId<PtyId>, readId<PtyId>],
+    forms: [UUID, randomUUID()],
   },
   "a machine's": {
     takes: [isMachineId],
@@ -76,19 +76,5 @@ describe("the forms ids were ever kept in", () => {
     for (const form of forms)
       for (const take of takes)
         expect([form, Boolean(take(form))]).toEqual([form, true]);
-  });
-
-  it("a layout of them reads, and one whose browser pane names no tab does not", () => {
-    const layout = (page: string) => ({
-      tabs: [
-        {
-          root: { kind: "pane", id: "rk3v09xq1", of: "browser", page },
-          focused: "rk3v09xq1",
-        },
-      ],
-      active: 0,
-    });
-    expect(readLayout(layout("417"))).toMatchObject({ tabs: [{}] });
-    expect(readLayout(layout("https://example.com"))).toBeUndefined();
   });
 });

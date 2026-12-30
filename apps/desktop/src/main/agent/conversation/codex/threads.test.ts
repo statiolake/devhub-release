@@ -14,6 +14,8 @@ import {
 	outline,
 	ready,
 	aCodexTurn,
+	replayOf,
+	askingForThread,
 } from "./adapter.testKit.js";
 import { CodexAdapter, openElsewhere } from "./adapter.js";
 import { RESTART_MARK, resumeMark } from "../journalMarks.js";
@@ -28,19 +30,35 @@ import {
 import { EMPTY_TRANSCRIPT, entryId } from "../../../../model/conversation.js";
 import { aSend } from "../commands.testKit.js";
 
+/**
+ * The server started anew greeted, from the write after `before` on, up to
+ * the thread it is asked to open, which is handed back.
+ */
+function greeted(
+	harness: Harness,
+	before: number,
+): { id: number; params: unknown } {
+	const handshake = fixture("handshake.handwritten.ndjson").map(
+		(line) => JSON.parse(line) as { id?: number },
+	);
+	const [initialize] = harness.writesSince(before) as { id: number }[];
+	harness.receive({ ...handshake[0], id: initialize!.id });
+	const account = harness.lastWrite() as { id: number; method: string };
+	expect(account.method).toBe("account/read");
+	harness.receive({ ...handshake[1], id: account.id });
+	return harness.lastWrite() as { id: number; params: unknown };
+}
+
 describe("a fork of another thread", () => {
 	const PARENT = "parent-thread-0000";
 
 	it("forks the thread it is given (thread/fork), draws the parent's past as its own, and a restart resumes the fork, not the parent", () => {
-		const harness = new Harness({
+		const harness = askingForThread({
 			...OPTIONS,
 			resumeThreadId: undefined,
 			forkThreadId: PARENT,
 		});
-		harness.start();
 		const handshake = fixture("handshake.handwritten.ndjson");
-		harness.receive(handshake[0]!);
-		harness.receive(handshake[1]!);
 		expect(harness.lastWrite()).toEqual({
 			id: 2,
 			method: "thread/fork",
@@ -73,33 +91,23 @@ describe("a fork of another thread", () => {
 			"user(person): from the parent",
 			"turn-end completed 5ms",
 		]);
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 
-		// The fork is this conversation's thread now: a new server resumes it.
 		expect(harness.adapter.restart().kind).toBe("restart");
 		const before = harness.written.length;
 		harness.receive(RESTART_MARK);
-		const [initialize] = harness.writesSince(before) as { id: number }[];
-		const parsed = handshake.map((line) => JSON.parse(line) as { id?: number });
-		harness.receive({ ...parsed[0], id: initialize!.id });
-		const [, account] = harness.writesSince(before + 1) as { id: number }[];
-		harness.receive({ ...parsed[1], id: account!.id });
-		expect(harness.lastWrite()).toMatchObject({
+		expect(greeted(harness, before)).toMatchObject({
 			method: "thread/resume",
 			params: { threadId: MAIN, cwd: CWD },
 		});
 	});
 
 	it("resumes rather than forks when it is given a thread to resume", () => {
-		const harness = new Harness({
+		const harness = askingForThread({
 			...OPTIONS,
 			resumeThreadId: MAIN,
 			forkThreadId: PARENT,
 		});
-		harness.start();
-		const handshake = fixture("handshake.handwritten.ndjson");
-		harness.receive(handshake[0]!);
-		harness.receive(handshake[1]!);
 		expect(harness.lastWrite()).toMatchObject({
 			method: "thread/resume",
 			params: { threadId: MAIN },
@@ -107,21 +115,17 @@ describe("a fork of another thread", () => {
 	});
 
 	it("is broken, saying why, when app-server refuses the fork", () => {
-		const harness = new Harness({
+		const harness = askingForThread({
 			...OPTIONS,
 			resumeThreadId: undefined,
 			forkThreadId: PARENT,
 		});
-		harness.start();
-		const handshake = fixture("handshake.handwritten.ndjson");
-		harness.receive(handshake[0]!);
-		harness.receive(handshake[1]!);
 		harness.receive({
 			id: 2,
 			error: { code: -32600, message: "no rollout found for thread id" },
 		});
 		expect(harness.transcript.state).toEqual({
-			phase: "broken",
+			kind: "broken",
 			failure: {
 				code: "refused",
 				detail: "thread/fork failed: no rollout found for thread id (-32600)",
@@ -144,7 +148,7 @@ describe("taking back the last turn", () => {
 	it("is offered on a paginated thread, and reverts the thread to before the message's turn", () => {
 		const harness = oneTurn();
 		expect(harness.transcript.session.canRewind).toBe(true);
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 
 		harness.rewind(USER);
 		expect(harness.lastWrite()).toEqual({
@@ -153,16 +157,15 @@ describe("taking back the last turn", () => {
 			params: { threadId: MAIN, beforeTurnId: "turn-1" },
 		});
 		expect(harness.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "rewinding",
 		});
 
 		harness.receive({ method: "thread/reverted", params: { threadId: MAIN } });
 		harness.receive(REVERTED);
 		expect(harness.transcript.entries).toEqual([]);
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 
-		// And the next message starts a turn on the reverted thread.
 		harness.command(aSend("go, differently"));
 		expect(harness.lastWrite()).toMatchObject({
 			id: 7,
@@ -191,7 +194,7 @@ describe("taking back the last turn", () => {
 				"thread/revert only supports paginated threads",
 			),
 		});
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 	});
 
 	it("is not offered on a legacy thread, and refused if asked", () => {
@@ -261,7 +264,7 @@ describe("taking back the last turn", () => {
 		});
 		harness.receive({ ...REVERTED, id: 7 });
 		expect(harness.transcript.entries).toEqual([]);
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 	});
 
 	it("shows a message as sending from its write until its item comes back", () => {
@@ -367,13 +370,7 @@ describe("taking back the last turn", () => {
 
 		// Fed what DevHub wrote first, the adapter takes the reads that follow
 		// as answered already: it writes nothing again.
-		const settled = new Harness();
-		for (const line of live.written) {
-			for (const event of settled.adapter.sent(line).events) {
-				settled.transcript = applyEvent(settled.transcript, event);
-			}
-		}
-		for (const line of live.received) settled.receive(line);
+		const settled = replayOf(live);
 		expect(settled.written).toEqual([]);
 
 		// Read back in the order the lines went, as the journal holds them (a
@@ -421,7 +418,7 @@ describe("going on with another thread (/resume)", () => {
 	}
 
 	/** A turn on the main thread, over. */
-	function oneTurn(harness: Harness): void {
+	function aTurnHere(harness: Harness): void {
 		harness.command(aSend("here"));
 		const turn = (status: string, durationMs: number | null) =>
 			aCodexTurn("t-1", { status, durationMs });
@@ -442,8 +439,7 @@ describe("going on with another thread (/resume)", () => {
 	/**
 	 * `/resume` carried out as the conversation does: the host stops
 	 * app-server and starts it again with the plan's mark between the two,
-	 * and the new server answers the handshake up to the thread it is asked
-	 * to open, which is handed back.
+	 * and the new server is `greeted`.
 	 */
 	function resume(harness: Harness): { id: number; params: unknown } {
 		const plan = harness.adapter.resumeSession(OTHER, []);
@@ -455,20 +451,12 @@ describe("going on with another thread (/resume)", () => {
 		if (plan.kind !== "restart") throw new Error("not a restart");
 		const before = harness.written.length;
 		for (const line of plan.mark) harness.receive(line);
-		const handshake = fixture("handshake.handwritten.ndjson").map(
-			(line) => JSON.parse(line) as { id?: number },
-		);
-		const [initialize] = harness.writesSince(before) as { id: number }[];
-		harness.receive({ ...handshake[0], id: initialize!.id });
-		const account = harness.lastWrite() as { id: number; method: string };
-		expect(account.method).toBe("account/read");
-		harness.receive({ ...handshake[1], id: account.id });
-		return harness.lastWrite() as { id: number; params: unknown };
+		return greeted(harness, before);
 	}
 
 	it("starts app-server again on the other thread, and draws it in place of this one", () => {
 		const harness = ready();
-		oneTurn(harness);
+		aTurnHere(harness);
 		const asked = resume(harness);
 		expect(asked).toEqual({
 			id: asked.id,
@@ -476,7 +464,7 @@ describe("going on with another thread (/resume)", () => {
 			params: { threadId: OTHER, cwd: CWD },
 		});
 		expect(harness.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "rewinding",
 		});
 		harness.receive(resumedAnswer(asked.id));
@@ -486,9 +474,8 @@ describe("going on with another thread (/resume)", () => {
 			"turn-end completed 5ms",
 		]);
 		expect(harness.transcript.session.sessionId).toBe(OTHER);
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 
-		// The next turn is on the other thread.
 		harness.command(aSend("go on"));
 		expect(harness.lastWrite()).toMatchObject({
 			method: "turn/start",
@@ -517,9 +504,6 @@ describe("going on with another thread (/resume)", () => {
 	});
 
 	it("never asks the running server for the other thread, which would keep this one open there", () => {
-		// app-server keeps a thread it has open, and that thread's writer lock,
-		// after the connection goes on with another: the thread left could not
-		// be reopened by any other Codex process until this Agent stopped.
 		const harness = ready();
 		const before = harness.written.length;
 		harness.adapter.resumeSession(OTHER, []);
@@ -528,7 +512,7 @@ describe("going on with another thread (/resume)", () => {
 
 	it("says so and goes on with this thread on the new server when it refuses the other", () => {
 		const harness = ready();
-		oneTurn(harness);
+		aTurnHere(harness);
 		const drawn = outline(harness.transcript);
 		const asked = resume(harness);
 		harness.receive({
@@ -542,9 +526,8 @@ describe("going on with another thread (/resume)", () => {
 			params: { threadId: MAIN, cwd: CWD },
 		});
 		harness.receive(resumedAnswer(again.id, MAIN, "here"));
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 		expect(harness.transcript.session.sessionId).toBe(MAIN);
-		// What was drawn stays, and is not drawn a second time.
 		expect(outline(harness.transcript)).toEqual([
 			...drawn,
 			`notice(error): ${NOTICE_WORDS.threadNotContinued("Codex", "").text} ❝no rollout found❞ ⟦codex 0.156.1 did not go on with the thread: no rollout found⟧`,
@@ -564,8 +547,7 @@ describe("going on with another thread (/resume)", () => {
 		expect(outline(harness.transcript).at(-1)).toBe(
 			`notice(error): ${NOTICE_WORDS.threadOpenElsewhere("Codex").text} ⟦codex 0.156.1 did not go on with the thread: thread ${OTHER} already has an active writer⟧`,
 		);
-		// The thread drawn had no turn, so Codex keeps nothing of it to go
-		// back to: the new server starts a thread of its own.
+		// The thread drawn had no turn.
 		expect(harness.lastWrite()).toMatchObject({
 			method: "thread/start",
 			params: { cwd: CWD },
@@ -580,7 +562,7 @@ describe("going on with another thread (/resume)", () => {
 		// An earlier DevHub's journal: `thread/resume` written to the server
 		// that had the first thread open, and its answer.
 		const harness = ready();
-		oneTurn(harness);
+		aTurnHere(harness);
 		const id = 40;
 		harness["write"](
 			JSON.stringify({
@@ -668,26 +650,28 @@ describe("restarting the session", () => {
 		expect(shape(harness)).toEqual(shape(fresh));
 	});
 
+	const failedTurn = (message: string, codexErrorInfo: string) => ({
+		method: "turn/completed",
+		params: {
+			threadId: MAIN,
+			turn: aCodexTurn("t-1", {
+				itemsView: "notLoaded",
+				status: "failed",
+				error: { message, codexErrorInfo, additionalDetails: null },
+			}),
+		},
+	});
+
 	it("stops a thread whose turn failed for an expired refresh token, said only in words, as not signed in", () => {
 		const harness = running();
-		harness.receive({
-			method: "turn/completed",
-			params: {
-				threadId: MAIN,
-				turn: aCodexTurn("t-1", {
-					itemsView: "notLoaded",
-					status: "failed",
-					error: {
-						message:
-							"Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.",
-						codexErrorInfo: "other",
-						additionalDetails: null,
-					},
-				}),
-			},
-		});
+		harness.receive(
+			failedTurn(
+				"Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.",
+				"other",
+			),
+		);
 		expect(harness.transcript.state).toMatchObject({
-			phase: "broken",
+			kind: "broken",
 			failure: {
 				code: "not_signed_in",
 				detail: expect.stringContaining("codex login") as string,
@@ -697,43 +681,19 @@ describe("restarting the session", () => {
 
 	it("leaves a turn that failed for another reason a failed turn, not a sign-in stop", () => {
 		const harness = running();
-		harness.receive({
-			method: "turn/completed",
-			params: {
-				threadId: MAIN,
-				turn: aCodexTurn("t-1", {
-					itemsView: "notLoaded",
-					status: "failed",
-					error: {
-						message: "stream disconnected before completion",
-						codexErrorInfo: "other",
-						additionalDetails: null,
-					},
-				}),
-			},
-		});
-		expect(harness.transcript.state.phase).toBe("ready");
+		harness.receive(
+			failedTurn("stream disconnected before completion", "other"),
+		);
+		expect(harness.transcript.state.kind).toBe("ready");
 	});
 
 	it("stops a thread whose turn the provider refused as unauthorized, and a restart goes on from it", () => {
 		const harness = running();
-		harness.receive({
-			method: "turn/completed",
-			params: {
-				threadId: MAIN,
-				turn: aCodexTurn("t-1", {
-					itemsView: "notLoaded",
-					status: "failed",
-					error: {
-						message: "Your access token could not be refreshed.",
-						codexErrorInfo: "unauthorized",
-						additionalDetails: null,
-					},
-				}),
-			},
-		});
+		harness.receive(
+			failedTurn("Your access token could not be refreshed.", "unauthorized"),
+		);
 		expect(harness.transcript.state).toMatchObject({
-			phase: "broken",
+			kind: "broken",
 			failure: {
 				code: "not_signed_in",
 				detail: expect.stringMatching(
@@ -741,7 +701,6 @@ describe("restarting the session", () => {
 				) as string,
 			},
 		});
-		// Stopped, it reads nothing but a new server's start.
 		expect(harness.adapter.restart()).toEqual({
 			kind: "restart",
 			session: [],
@@ -750,7 +709,7 @@ describe("restarting the session", () => {
 		const before = harness.written.length;
 		harness.receive(RESTART_MARK);
 		expect(harness.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "rewinding",
 		});
 		expect(harness.writesSince(before)).toMatchObject([
@@ -766,7 +725,7 @@ describe("restarting the session", () => {
 			mark: [RESTART_MARK],
 		});
 		expect(harness.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "running",
 		});
 	});
@@ -776,12 +735,12 @@ describe("restarting the session", () => {
 		const drawn = outline(harness.transcript);
 		const before = harness.written.length;
 		const step = harness.receive(RESTART_MARK);
-		expect(step.events).toContainEqual({ type: "restarted" });
+		expect(step.events).toContainEqual({ kind: "restarted" });
 		// It is not said to be started again before it is.
 		expect(outline(harness.transcript)).toEqual(drawn);
 		expect(harness.transcript.sending).toEqual([]);
 		expect(harness.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "rewinding",
 		});
 		const [initialize] = harness.writesSince(before) as {
@@ -836,14 +795,12 @@ describe("restarting the session", () => {
 				},
 			},
 		});
-		// The same thread, not drawn a second time.
 		expect(outline(harness.transcript)).toEqual([
 			...drawn,
 			`notice(info): ${NOTICE_WORDS.restarted().text}`,
 		]);
 		expect(harness.transcript.session.sessionId).toBe(MAIN);
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
-		// The new server is asked for its models and skills again.
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 		expect(
 			(harness.writesSince(before) as { method?: string }[]).map(
 				(line) => line.method,
@@ -864,29 +821,16 @@ describe("restarting the session", () => {
 		});
 	});
 
-	/**
-	 * The new server greeted up to the thread it is asked to open, which is
-	 * handed back (`harness.lastWrite()`).
-	 */
+	/** `greeted`, from a restart on. */
 	function greetedAgain(harness: Harness): { id: number; params: unknown } {
 		const before = harness.written.length;
 		harness.receive(RESTART_MARK);
-		const handshake = fixture("handshake.handwritten.ndjson").map(
-			(line) => JSON.parse(line) as { id?: number },
-		);
-		const [initialize] = harness.writesSince(before) as { id: number }[];
-		harness.receive({ ...handshake[0], id: initialize!.id });
-		const account = harness.lastWrite() as { id: number; method: string };
-		expect(account.method).toBe("account/read");
-		harness.receive({ ...handshake[1], id: account.id });
-		return harness.lastWrite() as { id: number; params: unknown };
+		return greeted(harness, before);
 	}
 
 	it("starts a thread anew when nothing was said in the one drawn: Codex keeps no such thread to resume", () => {
-		// The report: Restart session on a Codex GUI Agent nothing had been
-		// said to yet stopped it as "the CLI refused to start" — app-server
-		// was asked to resume a thread it never wrote ("no rollout found for
-		// thread id").
+		// What app-server answers a resume of such a thread with: "no rollout found
+		// for thread id".
 		const harness = ready();
 		harness.adapter.restart();
 		const asked = greetedAgain(harness);
@@ -906,7 +850,7 @@ describe("restarting the session", () => {
 				thread: { ...opened.result.thread, id: NEW },
 			},
 		});
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 		expect(harness.transcript.session.sessionId).toBe(NEW);
 		harness.command(aSend("hello"));
 		expect(harness.lastWrite()).toMatchObject({
@@ -941,7 +885,7 @@ describe("restarting the session", () => {
 			error: { code: -32600, message: "no rollout found for thread id" },
 		});
 		expect(harness.transcript.state).toEqual({
-			phase: "broken",
+			kind: "broken",
 			failure: {
 				code: "refused",
 				detail: "thread/resume failed: no rollout found for thread id (-32600)",
@@ -1038,7 +982,7 @@ describe("resuming a thread with codex 0.165", () => {
 			"assistant: Waiting.",
 			"turn-end completed -ms",
 		]);
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 		expect(harness.entry(`${MAIN}/a-img`)).toMatchObject({
 			output: [
 				{
@@ -1081,11 +1025,11 @@ describe("app-server ending in the middle of a conversation", () => {
 				harness.command(aSend("go"));
 				for (const line of lines.slice(0, at)) harness.receive(line);
 				const cut =
-					harness.transcript.state.phase === "ready" &&
+					harness.transcript.state.kind === "ready" &&
 					harness.transcript.state.turn === "running";
 				harness.receive(overMark({ kind: "vanished", stderrTail: "" }));
 				const { transcript } = harness;
-				expect(transcript.state).toEqual({ phase: "ready", turn: "none" });
+				expect(transcript.state).toEqual({ kind: "ready", turn: "none" });
 				expect(transcript.requests).toEqual([]);
 				expect(transcript.sending).toEqual([]);
 				expect(transcript.backgroundTasks).toEqual([]);

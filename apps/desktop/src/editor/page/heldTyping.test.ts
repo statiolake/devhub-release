@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * What is typed at a file still being read (`heldTyping.ts`), in the
- * Editor's page driven whole (`controller.testKit.ts`).
+ * What is typed at a file still being read (`heldTyping.ts`), in the Editor's
+ * page driven whole.
  */
 
 import { describe, expect, it } from "vitest";

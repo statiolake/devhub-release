@@ -1,41 +1,32 @@
 /**
- * An escalation's pictures, kept with it.
+ * An escalation's pictures, kept with it (`docs/orchestrator.md`, "Pictures"):
+ * the worktree they are in may be gone by the time the person reads it.
  *
- * The orchestrator points at a screenshot or an SVG an agent made — often in
- * some other worktree, which may be gone by the time the person reads it. So
- * when an escalation is raised or asked again (`escalation new` / `ask`),
- * every local image the body names — `![…](path)`, `#![…](path)`, in prose
- * or in a table cell — is copied into the escalation's own folder,
- * `<userData>/devhub/escalations/<id>/`, and the reference is rewritten to
- * the copy, with the original path kept in the alt text.
- *
- * Only files under an allowed folder are taken (the open Workspaces, the
- * orchestrator's root — symlinks followed), each at most `MAX_FILE` and all
- * of one body at most `MAX_TOTAL`. A reference that breaks a rule refuses the
- * whole body, with the reason, so the orchestrator can fix it rather than
- * the person finding a hole. Code (fenced or inline) is left alone, and so
- * are URLs and files already in an escalation's folder.
+ * A reference that breaks a rule refuses the whole body, so the orchestrator
+ * can fix it rather than the person finding a hole.
  */
 
 import {
 	imageAt,
 	imageReferences,
 	type ImageReference,
+	pictureNamesBeside,
 } from "../../model/escalationVisuals.js";
 import { markdownLabel } from "../../model/markdownLabel.js";
 import { megabytes } from "../../model/amounts.js";
 import {
 	notAPicture,
 	pictureFileName,
+	isPictureType,
 	pictureKindOf,
 	type PictureKind,
 } from "../../model/pictures.js";
 import {
 	copyFileSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
 	realpathSync,
-	existsSync,
 	statSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -57,11 +48,11 @@ export class EscalationFileError extends Refusal {
 export interface ImportPlace {
 	/** `<userData>/devhub/escalations`: each escalation's folder is under it. */
 	readonly storeRoot: string;
-	/** The escalation's own, where its files go (`pictureFolder`). */
+	/** Where its files go. */
 	readonly folder: string;
 	/** What a relative path is relative to; absent, a relative path is refused. */
 	readonly baseDir: string | undefined;
-	/** The folders a file may be taken from. */
+	/** A file may be taken from these. */
 	readonly allowedRoots: readonly string[];
 	readonly home?: string;
 	readonly maxFile?: number;
@@ -70,7 +61,6 @@ export interface ImportPlace {
 
 export interface Imported {
 	readonly markdown: string;
-	/** Each file taken: where from, where to. */
 	readonly files: readonly { readonly from: string; readonly to: string }[];
 }
 
@@ -83,10 +73,9 @@ function realOrUndefined(path: string): string | undefined {
 }
 
 /**
- * Copy the local images `markdown` names into the escalation's folder and
- * point the references at the copies. Throws `EscalationFileError`, naming
- * the reference, when one is outside the allowed folders, not there, no
- * picture by its bytes (`model/pictures.ts`), or too large; nothing is copied then.
+ * Throws `EscalationFileError`, naming the reference, when one is outside the
+ * allowed folders, not there, no picture by its bytes, or too large; nothing is
+ * copied then.
  */
 export function importEscalationFiles(
 	markdown: string,
@@ -108,7 +97,8 @@ export function importEscalationFiles(
 		const path = image.target;
 		if (!namesFile(path)) continue;
 		// A deck, a diagram's source: embedded in place, and no picture.
-		if (embedType(path)?.startsWith("image/") === false) continue;
+		const embedded = embedType(path);
+		if (embedded !== undefined && !isPictureType(embedded)) continue;
 		const full = expandHome(path, home);
 		const absolute = isAbsolutePath(full)
 			? full
@@ -171,16 +161,12 @@ export function importEscalationFiles(
 	const folder = place.folder;
 	mkdirSync(folder, { recursive: true });
 	const taken = new Map<string, string>();
-	const existing = new Set<string>();
+	const nameFor = pictureNamesBeside(readdirSync(folder));
 	for (const source of sources) {
-		const name = pictureFileName(basename(source), kinds.get(source)!);
-		let index = 1;
-		let to = join(folder, `${String(index)}-${name}`);
-		while (existing.has(to) || existsSync(to)) {
-			index += 1;
-			to = join(folder, `${String(index)}-${name}`);
-		}
-		existing.add(to);
+		const to = join(
+			folder,
+			nameFor(`1-${pictureFileName(basename(source), kinds.get(source)!)}`),
+		);
 		copyFileSync(source, to);
 		taken.set(source, to);
 	}

@@ -1,16 +1,13 @@
 /**
  * A surface's extension pages: a page host's, on its port to the UI host's
- * broker
- * (`extensionHost/broker/pages.ts`). Each page is opened with `page/open`
- * (a long wait: the part may be starting), drawn from
- * `page/render`, and tells the broker what happens on it (`page/event`).
- * A new port (the UI host started again) opens every page again, and the
- * part draws it again. Pure: no DOM, no bridge.
+ * broker (`extensionHost/broker/pages.ts`). Pure: no DOM, no bridge.
  */
 
+import type { ExtensionKey } from "../../../model/page";
 import type { WindowState } from "../frames";
 import { fromBase64 } from "../../../model/base64";
 import { clipboardFailed } from "../pageClipboard";
+import { actionOf } from "./activation";
 import type { DiffSide } from "./diffModel";
 import type { Engine } from "../../core/engine";
 import type { Key } from "../../core/types";
@@ -85,41 +82,36 @@ import {
   type ComposerEnd,
 } from "./model";
 
-/** What a page shows before and besides its tree. */
 export type PageStatus =
   | { readonly kind: "starting" }
-  /** The part has rendered. */
   | { readonly kind: "ready" }
-  /** It could not be opened (no UI host, refused, not approved): why. */
+  /** No UI host, refused, or not approved. */
   | ({ readonly kind: "failed" } & Unopened);
 
-/** Why a page could not be opened; that it could not is its page's to say. */
+/** That the page could not be opened is its page's to say. */
 type Unopened = Pick<Wording, "detail" | "technical">;
 
 /** The broker's refusal is a sentence; the rest is the program's. */
 const unopened = (message: string, refused: boolean): Unopened =>
   refused ? { detail: message } : { technical: message };
 
-const effectOf = (name: string, item: ActionItem): PageEffect => ({
-  type: "action",
-  name,
-  item,
-});
-
-/** What a key did in a page: what it is for, or nothing. */
 export type KeyOutcome = "done" | "beep";
 
-/** What a drawn `codeView` or `diffView` gives its page: its Monaco's part. */
+/** What a drawn `codeView` or `diffView` gives its page. */
 export interface PageView {
-  /** A key for the view's read-only Vim (`viewKeys.ts`): taken, or a beep. */
   key(key: Key): KeyOutcome;
-  /** `f` with the engine of the side that has the keys: an act asked of the view by no key. */
+  /**
+   * `f` with the engine of the side that has the keys: an act asked of the view
+   * by no key.
+   */
   does(f: (engine: Engine) => void): KeyOutcome;
-  /** Where its cursor is and what it searches, for a status line. */
+  /**
+   * Of the side with the keys, for a status line; no search while the line that
+   * says it is open.
+   */
   status(): ViewStatus | undefined;
 }
 
-/** What a view says of itself, as an Editor's window does (`frames.ts`). */
 export interface ViewStatus
   extends Pick<WindowState, "mode" | "line" | "column"> {
   /** A side by side diff's side. */
@@ -127,13 +119,10 @@ export interface ViewStatus
   readonly search?: SearchCount;
 }
 
-/** What a drawn web frame gives its page. */
 export interface PageFrame {
-  /** The `frame` node's id (`page.frame(id)`). */
   readonly id: string;
-  /** Give it the keys (`<CR>` on its region). */
+  /** Give it the keys. */
   enter(): void;
-  /** A part's `frame.post`. */
   post(message: Json): void;
 }
 
@@ -144,17 +133,19 @@ export class ExtensionPage {
   /** Why a frame's file could not be had, by its token. */
   readonly #frameFailures = new Map<string, string>();
   #status: PageStatus = { kind: "starting" };
-  #badge: number | string | undefined;
-  /** The part's notices (`Page.setNotices`), their buttons its actions. */
+  #badge: string | undefined;
   #notices: readonly PageNotice[] = [];
   #shown = false;
-  /** The part has drawn the page on the surface's port: it hears what happens on it. */
+  /**
+   * The part has drawn the page on the surface's port: it hears what happens on
+   * it.
+   */
   #drawn = false;
   #asking = false;
   /**
    * The page takes the keys back: from its web frame (`<Esc><Esc>`), from a
-   * button of its own pressed. Set by where it is drawn; undrawn, there are
-   * no keys to take.
+   * button of its own pressed. Set by where it is drawn; undrawn, there are no
+   * keys to take.
    */
   takeKeys: () => void = () => undefined;
   readonly #listeners = new Listeners<() => void>();
@@ -162,7 +153,7 @@ export class ExtensionPage {
   constructor(
     private readonly surface: PageSurface,
     readonly id: string,
-    readonly repository: string,
+    readonly repository: ExtensionKey,
   ) {
     this.#state = initialPage();
   }
@@ -171,12 +162,10 @@ export class ExtensionPage {
     return this.#state;
   }
 
-  /** What a view tells the person (`PageSurface.say`). */
   say(said: Wording): void {
     this.surface.say(said);
   }
 
-  /** DevHub's commands for its views' bindings (`PageSurface.boundCommands`). */
   get commands(): BoundCommands {
     return this.surface.boundCommands;
   }
@@ -185,11 +174,11 @@ export class ExtensionPage {
     return this.#status;
   }
 
-  get badge(): number | string | undefined {
+  /** As its tab draws it. */
+  get badge(): string | undefined {
     return this.#badge;
   }
 
-  /** What the part says is wrong with the page, drawn among its page notices. */
   get notices(): readonly PageNotice[] {
     return this.#notices;
   }
@@ -211,82 +200,75 @@ export class ExtensionPage {
     return this.#listeners.add(listener);
   }
 
-  /** A key, the page having the keys: whether it beeped. */
+  /** Whether it beeped. */
   key(key: Key): boolean {
     // The quick pick has the keys while it asks.
     if (this.#asking) return false;
     return this.#does((state) => pageKey(state, key));
   }
 
-  /** `f` with the engine of the view that has the page's keys, as `PageView.does`; nothing where none has. */
+  /**
+   * With the engine of the view that has the page's keys; nothing where none
+   * has.
+   */
   inView(f: (engine: Engine) => void): void {
     const region = focusedRegion(this.#state);
     if (region !== undefined) this.#views.get(region.key)?.does(f);
   }
 
-  /** The filter's text (`/`), live. */
   filter(text: string): void {
     this.#set(setFilter(this.#state, text));
   }
 
-  /** The filter's field is done: `<CR>` keeps the filter, `<Esc>` clears it. */
+  /** `<CR>` keeps the filter, `<Esc>` clears it. */
   endFilter(keep: boolean): void {
     this.#set(endFilter(this.#state, keep));
   }
 
-  /** A row clicked. */
   click(region: string, row: string): void {
     this.#does((state) => clickRow(state, region, row));
   }
 
-  /** A row double-clicked. */
   activate(region: string, row: string): void {
     this.#does((state) => activateRow(state, region, row));
   }
 
-  /** A form field clicked: pressed or entered as `<CR>` does. */
   pressField(region: string, index: number): void {
     if (typingIn(this.#state, region, index)) return;
     this.#does((state) => clickFormField(state, region, index));
   }
 
-  /** The form input's text, live. */
   typeField(text: string): void {
     this.#set(typeIntoField(this.#state, text));
   }
 
-  /** The text of `region`'s comment being written, live. */
   writeComment(region: string, text: string): void {
     this.#set(typeIntoComposer(this.#state, region, text));
   }
 
-  /** `region`'s comment submitted or cancelled. */
   endComment(region: string, how: ComposerEnd): void {
     this.#take(endComposer(this.#state, region, how));
   }
 
-  /** A field left (`<Esc>`, `<CR>` in a one-line one, a press elsewhere): what was written in it told. */
   leaveField(): void {
     if (!this.#tell(true)) this.#sayUnheard();
   }
 
   /**
-   * A field's input lost the keys. `held`: only its window did (another app
-   * is in front), so the field has not been left: what is written so far is
-   * told, and typing goes on when the window is back.
+   * `held`: only the field's window lost the keys (another app is in front), so
+   * the field has not been left: what is written so far is told, and typing
+   * goes on when the window is back.
    */
   fieldBlurred(held: boolean): void {
     if (held) this.#tell(false);
     else this.leaveField();
   }
 
-  /** A code or diff view pressed: it has the keys. */
   clickView(region: string): void {
     if (this.#state.region === region) return;
     this.#does((state) => ({ state: clickView(state, region), effects: [] }));
   }
 
-  /** A table row clicked. */
   clickTableRow(region: string, row: string): void {
     this.#does((state) => ({
       state: clickTableRow(state, region, row),
@@ -294,22 +276,18 @@ export class ExtensionPage {
     }));
   }
 
-  /** A table's heading clicked: sort by it. */
   sortTable(region: string, column: number): void {
     this.#does((state) => clickTableHeading(state, region, column));
   }
 
-  /** A toolbar's or `empty`'s item pressed. */
   pressStrip(region: string, index: number): void {
     this.#does((state) => clickStrip(state, region, index));
   }
 
-  /** A button pressed: its action. */
   act(name: string, item: ActionItem): void {
-    this.#does((state) => ({ state, effects: [effectOf(name, item)] }));
+    this.#does((state) => ({ state, effects: [actionOf(name, item)] }));
   }
 
-  /** A view drawn in `region`; the result is its going. */
   attachView(region: string, view: PageView): () => void {
     this.#views.set(region, view);
     return () => {
@@ -317,17 +295,15 @@ export class ExtensionPage {
     };
   }
 
-  /** What the view in `region` says of itself, while one is drawn. */
   viewStatus(region: string): ViewStatus | undefined {
     return this.#views.get(region)?.status();
   }
 
-  /** What a view says of itself is not what it was. */
+  /** What a view says of itself changed. */
   viewMoved(): void {
     this.surface.viewMoved();
   }
 
-  /** A web frame drawn in `region`; the result is its going. */
   attachFrame(region: string, frame: PageFrame): () => void {
     this.#frames.set(region, frame);
     return () => {
@@ -335,7 +311,7 @@ export class ExtensionPage {
     };
   }
 
-  /** A web frame's token, registered with main before its iframe loads. */
+  /** Answers the frame's token (`ipc/webFrames.ts`). */
   openFrame(source: FrameSource, theme: FrameTheme): Promise<string> {
     return this.surface.openFrame(this, source, theme);
   }
@@ -345,7 +321,6 @@ export class ExtensionPage {
     this.#frameFailures.delete(token);
   }
 
-  /** Why a file of frame `token` could not be had, if one could not. */
   frameFailure(token: string): string | undefined {
     return this.#frameFailures.get(token);
   }
@@ -355,7 +330,7 @@ export class ExtensionPage {
     this.#changed();
   }
 
-  /** A frame's `devhub.post`. */
+  /** The frame's `devhub.post`. */
   frameMessage(frame: string, message: Json): void {
     this.surface.frameMessage(this, frame, message);
   }
@@ -373,19 +348,16 @@ export class ExtensionPage {
     this.takeKeys();
   }
 
-  /** Text to the clipboard: a view's yank. */
   writeClipboard(text: string): void {
     this.surface.writeClipboard(text).catch((error: unknown) => {
       this.say(clipboardFailed("write", error));
     });
   }
 
-  /** `g?` in a view: its own keys (`viewKeys.ts`), then the page's around it. */
   viewHelp(choices: readonly Choice[]): void {
     void this.#ask(helpQuestion(this.#state, choices));
   }
 
-  /** How many rows the region shows: `<C-d>` goes by half of them. */
   setRowsInSight(rows: number): void {
     const half = halfPage(rows);
     if (half !== this.#state.halfPage) {
@@ -393,7 +365,6 @@ export class ExtensionPage {
     }
   }
 
-  /** On screen, or not: `onDidShow`/`onDidHide`, once per change. */
   setShown(shown: boolean): void {
     if (shown === this.#shown) return;
     this.#shown = shown;
@@ -403,8 +374,6 @@ export class ExtensionPage {
     this.#changed();
   }
 
-  // ---- the surface's ----------------------------------------------------------------
-
   rendered(regions: readonly PageNode[]): void {
     this.#status = { kind: "ready" };
     this.#drawn = true;
@@ -412,12 +381,12 @@ export class ExtensionPage {
     this.#take({ state, effects: writtenAndGone(this.#state, state) });
   }
 
-  /** The page is closing: what is written in it is told, or given back to the person. */
+  /** What is written in it is told, or given back to the person. */
   closing(): void {
     const { effects } = tellWritten(this.#state, false);
     if (this.#tell(false)) return;
     this.say({
-      summary: `閉じたページで書いた文字は、拡張機能（${this.repository}）に届いていません。`,
+      summary: this.#unheard("閉じたページで書いた文字"),
       detail: `${UI_HOST_LABEL}につながっていませんでした。書いた文字は「${COPY_DETAIL_LABEL}」で取り出せます。ページを開き直してから、もう一度入れてください。`,
       technical: effects
         .flatMap((effect) =>
@@ -430,26 +399,32 @@ export class ExtensionPage {
   failed(why: Unopened): void {
     this.#status = { kind: "failed", ...why };
     this.#drawn = false;
-    // What the part said is its run's: a part that is gone says nothing.
-    this.#notices = [];
+    this.#forgetSaid();
     this.#changed();
   }
 
-  /** 再試行, where the page says it could not be opened: it is opened as at first. */
   openAgain(): void {
     this.surface.openAgain(this);
   }
 
-  /** It is being opened, or waits for the port: what is written in it is kept for its next drawing. */
+  /**
+   * It is being opened, or waits for the port: what is written in it is kept
+   * for its next drawing.
+   */
   starting(): void {
     this.#drawn = false;
-    if (this.#status.kind === "failed") {
-      this.#status = { kind: "starting" };
-      this.#changed();
-    }
+    this.#forgetSaid();
+    if (this.#status.kind === "failed") this.#status = { kind: "starting" };
+    this.#changed();
   }
 
-  setBadge(badge: number | string | undefined): void {
+  /** What the part said is its run's: a part that is gone says nothing. */
+  #forgetSaid(): void {
+    this.#notices = [];
+    this.#badge = undefined;
+  }
+
+  setBadge(badge: string | undefined): void {
     this.#badge = badge;
     this.#changed();
   }
@@ -475,7 +450,7 @@ export class ExtensionPage {
     this.#changed();
   }
 
-  /** `page.reveal`'s target focused; the page is shown by main (`BrokerPages`). */
+  /** Only the target is focused here: main shows the page (`BrokerPages`). */
   reveal(target: RevealTarget | undefined): void {
     if (target !== undefined && "row" in target) {
       this.#does((state) => ({
@@ -486,8 +461,8 @@ export class ExtensionPage {
   }
 
   /**
-   * What is done on the page: what was being written is told first, whatever
-   * is done next. Untold, the field is not left. Whether it beeped.
+   * What was being written is told first, whatever is done next; untold, the
+   * field is not left. Answers whether it beeped.
    */
   #does(does: (state: ExtensionPageState) => PageStep): boolean {
     if (!this.#tell(true) && typing(this.#state)) {
@@ -497,7 +472,7 @@ export class ExtensionPage {
     return this.#take(does(this.#state));
   }
 
-  /** What was written told (`tellWritten`), or nothing done and `false` when nobody hears it. */
+  /** False, and nothing done, when nobody hears it. */
   #tell(leave: boolean): boolean {
     const step = tellWritten(this.#state, leave);
     if (!this.#heard(step.effects)) return false;
@@ -505,7 +480,6 @@ export class ExtensionPage {
     return true;
   }
 
-  /** Whether the part hears the actions among `effects`. */
   #heard(effects: readonly PageEffect[]): boolean {
     return (
       this.surface.hears(this) ||
@@ -513,15 +487,18 @@ export class ExtensionPage {
     );
   }
 
-  /** The person did something the part does not hear of: nothing was done. */
+  #unheard(what: string): string {
+    return `${what}は、拡張機能（${this.repository}）に届いていません。`;
+  }
+
   #sayUnheard(): void {
     this.say({
-      summary: `この操作は、拡張機能（${this.repository}）に届いていません。`,
+      summary: this.#unheard("この操作"),
       detail: `${UI_HOST_LABEL}につながっていません。書いた文字はページに残っています。ページがつながり直してから、もう一度操作してください。`,
     });
   }
 
-  /** A step's state, then its effects; whether it beeped. One the part cannot hear is not taken, and is said. */
+  /** Whether it beeped. A step the part cannot hear is not taken, and is said. */
   #take(step: PageStep): boolean {
     if (!this.#heard(step.effects)) {
       this.#sayUnheard();
@@ -531,7 +508,7 @@ export class ExtensionPage {
     return this.#carry(step.effects) || step.beep === true;
   }
 
-  /** The effects done; whether one beeped. */
+  /** Whether one beeped. */
   #carry(effects: readonly PageEffect[]): boolean {
     let beep = false;
     for (const effect of effects) {
@@ -556,7 +533,6 @@ export class ExtensionPage {
     return beep;
   }
 
-  /** A row's menu, `g?` or a select's options in DevHub's quick pick; the choice's effect is then done. */
   async #ask(question: QuickPickQuestion): Promise<void> {
     this.#asking = true;
     try {
@@ -597,28 +573,23 @@ export class ExtensionPage {
 export class PageSurface {
   readonly #pages = new Map<string, ExtensionPage>();
   #rpc: RpcPeer | undefined;
-  /** Why no port will come: the UI host is down, and stays so until it is asked for (`askForPort`). */
-  #down: string | undefined;
-  /** Something wanted the UI host (a page, an Editor extension's command) before its port came. */
-  #waiting: (() => void)[] = [];
   /**
-   * DevHub's quick pick (a row's menu, `g?`): the Editor page's `askEditor`
-   * and the page host's `askPage`. Set by the surface's owner.
+   * Why no port will come: the UI host is down, and stays so until it is asked
+   * for (`askForPort`).
    */
+  #down: string | undefined;
+  /** What wanted the UI host before its port came. */
+  #waiting: (() => void)[] = [];
+  /** DevHub's quick pick. Set by the surface's owner, as what follows is. */
   ask: (request: QuickPickRequestWire) => Promise<number | string> = () =>
     Promise.reject(new Error("this surface cannot ask the quick pick"));
-  /**
-   * What a view tells the person (a search that went round, a change a
-   * read-only view refuses): DevHub's notice, the one way it says
-   * anything. Set by the surface's owner.
-   */
+  /** A notice of DevHub's. */
   say: (said: Wording) => void = () => {
     throw new Error("this surface cannot tell the person anything");
   };
   /**
    * DevHub's commands for the bindings of its views' keys, run for the
-   * Workspace the surface is in: the Editor page's `runBoundCommand`, or
-   * the page host's. Set by the surface's owner.
+   * Workspace the surface is in.
    */
   boundCommands: BoundCommands = {
     run: (command) => ({
@@ -630,28 +601,19 @@ export class PageSurface {
       cancel: () => undefined,
     }),
   };
-  /**
-   * The system clipboard (a view's copy and yank): the Editor page's, as `"+y`
-   * writes it, or the page host's bridge. Set by the surface's owner.
-   */
+  /** The system clipboard, for a view's copy and yank. */
   writeClipboard: (text: string) => Promise<void> = () =>
     Promise.reject(new Error("this surface cannot write the clipboard"));
-  /** The port asked for again, a UI host that is down started for it. Set by the surface's owner. */
+  /** Asks for the port again; a UI host that is down is started for it. */
   askForPort: () => void = () => {
     throw new Error("this surface cannot ask for the UI host's port");
   };
-  /** A view's `status` changed. Set by an owner that says it. */
+  /** A view's `status` changed. */
   viewMoved: () => void = () => undefined;
   #frameBridge: WebFramesBridge | undefined;
   /**
-   * Every web frame of the document, by token: its surface, page and
-   * source. A document holds a surface per Workspace (`PageHostPages.tsx`)
-   * and main asks the document, not a surface, for a frame's file: so the
-   * tokens are the document's, and one listener per bridge hands each read
-   * to the surface whose frame it is (`useFrames`). A listener per surface
-   * had each surface answer every read, and the first answer won — another
-   * Workspace's surface saying the frame was gone before its own surface
-   * read the file.
+   * Every web frame of the document, by token: a document holds a surface per
+   * Workspace, and main asks the document for a frame's file.
    */
   static readonly #frames = new Map<
     string,
@@ -661,10 +623,9 @@ export class PageSurface {
       readonly source: FrameSource;
     }
   >();
-  /** The bridges the document's listener is on: one each. */
+  /** One listener of the document's on each bridge. */
   static readonly #heard = new WeakSet<WebFramesBridge>();
 
-  /** A new port to the UI host: every page is opened on it again. */
   connect(rpc: RpcPeer): void {
     this.#rpc = rpc;
     this.#down = undefined;
@@ -694,13 +655,12 @@ export class PageSurface {
     for (const wake of this.#waiting.splice(0)) wake();
   }
 
-  /** The UI host is down, and is not started again by itself: every page says why. */
+  /** It is not started again by itself. */
   hostDown(message: string): void {
     this.#down = message;
     for (const page of this.#pages.values()) page.failed({ detail: message });
   }
 
-  /** Main's side of the web frames (the page's bridge): the surface answers its reads. */
   useFrames(bridge: WebFramesBridge): void {
     this.#frameBridge = bridge;
     if (PageSurface.#heard.has(bridge)) return;
@@ -731,9 +691,14 @@ export class PageSurface {
     this.#frameBridge?.unregister(token);
   }
 
+  /** Whether `page` is the open one of its id still. */
+  #holds(page: ExtensionPage): boolean {
+    return this.#pages.get(page.id) === page;
+  }
+
   frameMessage(page: ExtensionPage, frame: string, message: Json): void {
     const rpc = this.#rpc;
-    if (this.#pages.get(page.id) !== page || !isOpen(rpc)) return;
+    if (!this.#holds(page) || !isOpen(rpc)) return;
     rpc.notify("frame/message", {
       surfacePage: page.id,
       frame,
@@ -741,7 +706,6 @@ export class PageSurface {
     });
   }
 
-  /** A file of frame `token`, read by its own surface; closed, said so. */
   static async #readFrame(
     bridge: WebFramesBridge,
     { id, token, path }: WebFrameReadWire,
@@ -774,8 +738,7 @@ export class PageSurface {
     return this.#pages;
   }
 
-  /** The page `id` of `repository`: the one open, or opened now. */
-  open(id: string, repository: string): ExtensionPage {
+  open(id: string, repository: ExtensionKey): ExtensionPage {
     const there = this.#pages.get(id);
     if (there !== undefined && there.repository === repository) return there;
     if (there !== undefined) this.close(id);
@@ -785,9 +748,9 @@ export class PageSurface {
     return page;
   }
 
-  /** `page`, which could not be opened, opened again; the keys the press took are its again. */
+  /** The keys the press took are the page's again. */
   openAgain(page: ExtensionPage): void {
-    if (this.#pages.get(page.id) !== page) return;
+    if (!this.#holds(page)) return;
     if (!isOpen(this.#rpc)) {
       // They wait for the one port, which opens them all as it comes.
       this.#down = undefined;
@@ -801,7 +764,7 @@ export class PageSurface {
     page.takeKeys();
   }
 
-  /** The page is gone (its buffer wiped, its tab's extension removed). */
+  /** Its buffer was wiped, or its tab's extension removed. */
   close(id: string): void {
     const page = this.#pages.get(id);
     if (page === undefined) return;
@@ -810,29 +773,26 @@ export class PageSurface {
     this.#notify({ surfacePage: id, event: "close" });
   }
 
-  /** An extension's facts (the command line's info, an Editor extension's command), from the broker; waits for the port. */
   async info(name: string): Promise<ExtensionInfoWire> {
     return this.#ask("ext/info", { name });
   }
 
-  /** An extension's log lines (the command line's log row), from the broker. */
   async log(name: string): Promise<readonly string[]> {
     return (await this.#ask("ext/log", { name })).lines;
   }
 
-  /** The enabled extensions' ex commands (the registry's `defineEx`s). */
   async commands(): Promise<readonly ExtensionCommandWire[]> {
     return (await this.#ask("ext/commands", null)).commands;
   }
 
-  /** `:{Ex} words…`: the command part started if need be, then run. */
-  async run(repository: string, words: readonly string[]): Promise<void> {
+  /** `:{Ex} words…`. */
+  async run(repository: ExtensionKey, words: readonly string[]): Promise<void> {
     await this.#ask("ext/run", { repository, words }, PART_START_MS);
   }
 
-  /** Tab after `:{Ex} words…`: the subcommand ids, then the part's own. */
+  /** Tab after `:{Ex} words…`. */
   async complete(
-    repository: string,
+    repository: ExtensionKey,
     words: readonly string[],
   ): Promise<readonly string[]> {
     return (
@@ -846,7 +806,7 @@ export class PageSurface {
   }
 
   event(page: ExtensionPage, event: PageEvent<ActionItem>): void {
-    if (this.#pages.get(page.id) === page)
+    if (this.#holds(page))
       this.#notify({ surfacePage: page.id, ...event } as PageEventParams);
   }
 
@@ -869,13 +829,13 @@ export class PageSurface {
       .then(
         () => {
           // Shown before the part was there: it hears so now.
-          if (page.shown && this.#pages.get(page.id) === page) {
+          if (page.shown && this.#holds(page)) {
             this.#notify({ surfacePage: page.id, event: "show" });
           }
         },
         (failure: unknown) => {
           // A port replaced meanwhile opens it again on the new one.
-          if (rpc !== this.#rpc || this.#pages.get(page.id) !== page) return;
+          if (rpc !== this.#rpc || !this.#holds(page)) return;
           page.failed(unopened(failureText(failure), isRefused(failure)));
         },
       );
@@ -887,7 +847,7 @@ export class PageSurface {
     rpc.notify("page/event", params);
   }
 
-  /** A request, once there is a port. */
+  /** Waits until there is a port. */
   async #ask<M extends Exclude<keyof RpcMethods, "lsp/request">>(
     method: M,
     params: RpcMethods[M]["params"],
@@ -907,11 +867,13 @@ export class PageSurface {
   }
 }
 
-/** What a node's view is drawn with, in the region the node is. */
 export interface NodeViewProps<N, F = boolean> {
   readonly page: ExtensionPage;
   readonly region: string;
   readonly node: N;
-  /** The page has the keys and they act on this view; of a toolbar, the item with the accent then. */
+  /**
+   * The page has the keys and they act on this view; of a toolbar, the item
+   * with the accent then.
+   */
   readonly focused: F;
 }

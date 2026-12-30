@@ -1,14 +1,9 @@
 /**
- * What stands about a window's file (`BufferFiles.syncFileNotices`), over
- * its text for as long as it holds: that the file changed on disk under
- * unsaved changes, that it is gone, that it could not be written, that a
- * close would lose its unsaved changes, each with
- * its answers. Drawn as every notice is (`PageNoticeItems`), but where the
- * file is and with no clock: a choice only the person can make waits for
- * them. Put away (×) it stays in the status bar, whose word brings it back.
+ * What stands about a window's file, with its answers (`docs/editor.md`
+ * "Feedback"), drawn as every notice is (`PageNoticeItems`).
  *
- * It never takes the keys, not even when pressed: the text under it is
- * being worked on, and its answers are command lines too (`:e!`, `:w!`).
+ * It never takes the keys, not even when pressed: the text under it is being
+ * worked on, and its answers are command lines too (`:e!`, `:w!`).
  */
 
 import { OverWindows } from "./OverWindows";

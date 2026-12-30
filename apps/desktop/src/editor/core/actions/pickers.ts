@@ -1,17 +1,8 @@
 /**
  * The page's pickers, opened from normal mode (drawn by
- * `page/picker/pickers.ts`): files, live grep, the buffers, and
- * the last picker again, as it was closed. With no pickers (a command
- * line, a page's code view) the command says so.
- *
- * **Keys by platform.** On the Mac each is Command's: `<D-e>` `<D-f>`
- * `<D-t>` `<D-s>` (normal mode's `<D-f>` and `<D-s>` are these; visual
- * mode's search and write). On Windows and Linux every Control letter of
- * these is Vim's in normal mode (`CTRL-E` `CTRL-F` `CTRL-T` scroll and pop
- * a tag, `<C-s>` writes there, `<C-p>` is the previous diagnostic), so they
- * are Control and Shift, as a terminal's own keys are beside its
- * program's: `<C-S-e>` `<C-S-f>` (VS Code's find in files) `<C-S-t>`
- * `<C-S-s>`.
+ * `page/picker/pickers.ts`; keys by platform: `docs/editor.md` "GUI keys the
+ * editor owns"). `resume` is the last one again, as it was closed. Where there
+ * are none (a command line, a page's code view) the command says so.
  */
 
 import { uncoded } from "../../../model/vimErrors";

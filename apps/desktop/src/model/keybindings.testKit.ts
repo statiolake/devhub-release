@@ -1,10 +1,7 @@
-/** A whole one of what `model/keybindings.ts` declares, for the tests that make them. */
-
 import type { EditorBinding } from "./keybindings.js";
 import type { Binding } from "./keybindings.js";
 import type { KeybindingSpec } from "./keybindings.js";
 
-/** A whole `KeybindingSpec`: a test names what its case is about. */
 export const aKeybindingSpec = (
   over: Partial<KeybindingSpec> = {},
 ): KeybindingSpec => ({
@@ -15,7 +12,6 @@ export const aKeybindingSpec = (
   ...over,
 });
 
-/** A whole `Binding`: a test names what its case is about. */
 export const aBinding = (over: Partial<Binding> = {}): Binding => ({
   keys: ["<C-k>"],
   place: "global",
@@ -25,7 +21,6 @@ export const aBinding = (over: Partial<Binding> = {}): Binding => ({
   ...over,
 });
 
-/** A whole `EditorBinding`: a test names what its case is about. */
 export const anEditorBinding = (
   over: Partial<EditorBinding> = {},
 ): EditorBinding => ({

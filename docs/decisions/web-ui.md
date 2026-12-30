@@ -6,9 +6,9 @@ The page as it stands is `docs/web-ui.md`; these are the decisions behind it.
 
 ### What was decided
 
-With no `[web] host`, the page is served on the loopback and on each of the
-machine's Tailscale addresses, one listener per address, followed as they
-come and go. It is not served on any other network the machine is on.
+With no `[web] host`, the page is served on the loopback and on the machine's
+Tailscale addresses, and on no other network the machine is on
+([web-ui.md](../web-ui.md), "What it listens on").
 
 ### Why
 
@@ -38,11 +38,9 @@ come and go. It is not served on any other network the machine is on.
 
 ### What was decided
 
-`[web] host` takes an address of the loopback (`127.0.0.0/8`, `::1`) or of
-Tailscale (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`). Any other address
-(`0.0.0.0`, `::`, a LAN's, a public one) and every name is refused at that
-key, with what is allowed and what to do. While the refused value stands, the
-page listens on `127.0.0.1` alone, and Settings → Phone says why.
+Any other address and every name is refused at that key, and while the refused
+value stands the page listens on the loopback alone ([web-ui.md](../web-ui.md),
+"What it listens on").
 
 ### Why
 
@@ -53,12 +51,10 @@ page listens on `127.0.0.1` alone, and Settings → Phone says why.
 - **An address, not a name.** What a name stands for is decided elsewhere (a
   DNS server, a hosts file) and may change after it was checked. `localhost`
   is refused with the rest: `127.0.0.1` says the same.
-- **Refused means less, not the default.** An entry of `settings.toml` that
-  is left out reads as its default, and here that is the loopback _and_
-  Tailscale: more than a file that named one address may have meant. It is
-  read as the least it can mean instead, by the mechanism that closes a list
-  of default grants (`PERMISSIONS`, `model/config.ts`; `docs/decisions/layout.md`,
-  record 2).
+- **Refused means less, not the default.** An entry of `settings.toml` that is
+  left out reads as its default, and here that is the loopback _and_ Tailscale:
+  more than a file that named one address may have meant. It reads as every
+  permission that cannot be read ([layout.md](layout.md), record 2).
 - **The ranges are written once** (`model/webHost.ts`), for what `host` takes
   and for what the page listens on without it.
 
@@ -66,11 +62,11 @@ page listens on `127.0.0.1` alone, and Settings → Phone says why.
 
 ### What was decided
 
-The page and what it loads are sent compressed (gzip, made once per file and
-kept) and with a validator. A file the build named by its content may be kept
-for good (`immutable`); the page itself is kept and asked about on each open
-(`no-cache`), which costs a 304 when nothing changed. What `/api/` answers is
-neither kept (`no-store`) nor compressed, as is the event stream.
+The page and what it loads are sent compressed and may be kept: a file the build
+named by its content for good, the page itself asked about on each open. What
+`/api/` answers is neither kept nor compressed, as is the event stream
+([web-ui.md](../web-ui.md), "Authentication and exposure"). (Overturned by
+record 10 for the answers to the page's calls.)
 
 ### Why
 
@@ -100,14 +96,9 @@ neither kept (`no-store`) nor compressed, as is the event stream.
 
 ### What was decided
 
-DevHub says it is alive on the page's stream, and answers every call within
-a set time if only to say it is still at work. The page takes a longer
-silence for a broken way, says that what is on screen is of a while ago, and
-gets back by itself; it asks at once, rather than wait for a silence to last,
-when it is shown again. Every call has an id: DevHub runs it once and keeps
-its answer for a while, and a page left without an answer asks what became
-of it. What has an effect and never arrived is sent again by itself only
-within half a minute of the press.
+The page and DevHub are never silent for longer than the other knows, and a call
+that got no answer is asked about by its id, never sent a second time blindly
+([web-ui.md](../web-ui.md), "When the phone is out of touch").
 
 ### Why
 
@@ -146,17 +137,10 @@ within half a minute of the press.
 
 ### What was decided
 
-A page that comes back on another stream says up to which event it has each
-conversation, and is given the events after that. DevHub keeps the last
-events of every conversation a phone follows (1 MB each), and follows it on
-for a while after the page's stream broke. When it cannot go on from what the
-page has, it says so in the same answer and sends the conversation anew. A
-conversation that is opened comes with its last 50 entries first and the rest
-behind them.
-
-A draft typed while the page was out of touch is sent with the draft it began
-from. DevHub takes it only while it still has that one: a newer one from the
-desktop stays, and the phone keeps its own in the field and says so.
+A page that comes back on another stream is given the events it lacks; a
+conversation that is opened comes with its end first and the rest behind it; and
+a draft typed while out of touch never replaces a newer one of the desktop's
+([web-ui.md](../web-ui.md), "When the phone is out of touch").
 
 ### Why
 
@@ -199,15 +183,12 @@ desktop stays, and the phone keeps its own in the field and says so.
 1. **Settings → Phone has the switch**, off by default. The other keys of
    `[web]` stay in the file: none is needed to begin.
 
-2. **What it opens stands beside it before it is turned on**: the addresses
-   the page would answer on, this machine's own and Tailscale's, and that
-   signing in is needed. A `host` that was refused is said there too, on or
-   off, because it changes what the switch would open.
+2. **What it opens stands beside it before it is turned on**, a `host` that was
+   refused too, because it changes what the switch would open.
 
-3. **The page follows the settings while DevHub runs** (`phonePage.ts`): it is
-   started, stopped, or started anew on another `host` or `port`, one change
-   after another. A server is another one for another address, not one that
-   moves: it is closed whole, streams and all, before the next one listens.
+3. **The page follows the settings while DevHub runs**
+   ([web-ui.md](../web-ui.md), "Turning it on"). A server for another address is
+   another one, closed whole before the next one listens.
 
 4. **Turning it off signs nobody out.** It is a door closed, not a phone lost;
    signing every phone out is a button of its own beside it.
@@ -226,12 +207,9 @@ This changes how soon a doubt (record 4) is settled, not by what.
 
 ### What was decided
 
-The question a doubt asks is asked on six connections at once, and the first
-answer is the answer. The rest are given up. It is asked again on new
-connections after a second of silence, then with longer limits. The answer
-tells of the stream as well: DevHub says its word there first, so a stream
-that has not brought it by then, and a little, is lost. A page shown again, or
-whose network came back, asks anew even while it is asking.
+The question a doubt asks is asked on as many connections as a browser opens,
+and the first answer is the answer, for the stream as well
+([web-ui.md](../web-ui.md), "When the phone is out of touch").
 
 ### Why
 
@@ -259,12 +237,10 @@ whose network came back, asks anew even while it is asking.
 
 ### What was decided
 
-What a phone's panes are drawn from is heard, never read: seven calls that
-read what a push also said are gone, and everything a phone hears is a
-state ([window-and-pages.md](../window-and-pages.md)). As a stream opens,
-main is asked how each stands and the page is told. Each is said with a
-version, a hash of what it says; the page names those it has on the address
-of its next stream, and is not told them again.
+What a phone's panes are drawn from is heard, never read: seven calls that read
+what a push also said are gone. Each state is said with a hash of what it says,
+and the page is told only those it lacks ([web-ui.md](../web-ui.md), "When the
+phone is out of touch").
 
 ### Why
 
@@ -288,17 +264,16 @@ of its next stream, and is not told them again.
   much as before. A page loaded again takes 55 KB and no call, where it took
   111 and eight. With one Workspace: 3 KB where it took 9, and 8 where it
   took 17.
-- **A state holds nothing that moves by itself.** It is told whole, so one
-  count that ticks in it tells all of it again. When GitHub was last asked and
-  what is left of its limits were in the board, 19 KB of those 52, and each
-  poll of its items told all of it. How GitHub stands is a state of its own,
-  0.7 KB. So is each Agent's prompt cache, which was in the snapshot and moves
-  with every request to its model; no phone draws it, so none is told. With the
-  same made-up states, and a prompt cache for every one of their Agents (10 KB
-  more in the snapshot), back in touch after an Agent changed and GitHub was
-  polled takes 30 KB, where it took 58; after a poll alone 4, where it took 23.
-  What an Agent is doing, which its row says, is in the snapshot still: each
-  tool it runs tells all of that again.
+- **A state holds nothing that moves by itself.** It is told whole, so one count
+  that ticks in it tells all of it again. When GitHub was last asked and what is
+  left of its limits were in the board, 19 KB of those 52, and each poll of its
+  items told all of it. How GitHub stands is a state of its own, 0.7 KB. So is
+  each Agent's prompt cache, which was in the snapshot
+  ([web-ui.md](../web-ui.md)). With the same made-up states, and a prompt cache
+  for every one of their Agents (10 KB more in the snapshot), back in touch
+  after an Agent changed and GitHub was polled takes 30 KB, where it took 58;
+  after a poll alone 4, where it took 23. What an Agent is doing, which its row
+  says, is in the snapshot still: each tool it runs tells all of that again.
 - **Asked anew, not kept.** The server kept the last push of each and sent it
   first. What nobody had pushed since DevHub started was not there, which is
   why the page read it as well.
@@ -309,11 +284,8 @@ of its next stream, and is not told them again.
 
 ### What was decided
 
-The page says which build it is of with everything it asks, by a digest of the
-page as it was built. A DevHub of another build answers that alone, before it
-looks at anything: load the page again. The page does so once, by itself,
-unless something of the person's would be lost; a page that is still another
-build then says so and stops ([web-ui.md](../web-ui.md), "When DevHub is
+The page says which build it is of with everything it asks, and a DevHub of
+another build answers that alone ([web-ui.md](../web-ui.md), "When DevHub is
 another build").
 
 ### Why
@@ -347,10 +319,10 @@ This takes the place of what record 3 says of compressing: that nothing
 
 ### What was decided
 
-The answer to a call of the page's is compressed as it is sent, when it is
-longer than a packet: with brotli where the browser takes it, which is over
-https, and with gzip otherwise, both at a cheap level (4). A sign-in, a
-sign-out, the session's own state, a refusal and the event stream are not.
+The answer to a call is compressed as it is sent, at a cheap level (4), brotli
+where the browser takes it. A sign-in, a sign-out, the session's own state, a
+refusal and the event stream are not ([web-ui.md](../web-ui.md), "Authentication
+and exposure").
 
 ### Why
 
@@ -361,10 +333,9 @@ sign-out, the session's own state, a refusal and the event stream are not.
 - **Cheap levels, as it is sent.** Those 5 MB are compressed in a tenth of a
   second, off the thread everything else runs on. The next levels save some
   hundredths for twice the work.
-- **What record 3 was careful of.** A compressed length tells whether two
-  parts of the answer are alike. To read a secret from that, someone must see
-  the lengths, have words of theirs in the same answer as the secret, and have
-  it sent again and again with other words, a guess at a time.
+- **What record 3 was careful of.** To read a secret from a compressed length,
+  someone must see the lengths, have words of theirs in the same answer as the
+  secret, and have it sent again and again with other words, a guess at a time.
   - DevHub's own secrets are in no such answer: the session is in headers,
     which are not compressed, and what answers a sign-in or tells of the session does
     not go this way.
@@ -389,13 +360,9 @@ sign-out, the session's own state, a refusal and the event stream are not.
 
 ### What was decided
 
-The entries before the end that is sent first (record 5) are cut into parts
-of about 256 KB of JSON when the page attaches, under an id of their own. The
-page asks for two at a time, by number, and keeps each. A line that breaks
-costs it the parts on their way. What it missed on the stream it asks for
-beside them, by the last event it has, whether the pane was given that event
-yet or not. The page says that the line keeps breaking once it has done so
-three times before a conversation was there.
+The entries before the end that is sent first (record 5) come in parts of about
+256 KB, two at a time, which the page keeps over a break and which belong to no
+stream ([web-ui.md](../web-ui.md), "When the phone is out of touch").
 
 ### Why
 

@@ -1,12 +1,16 @@
-/**
- * An escalation in an answer.
- */
-
+import type { EscalationNumber } from "../../../../model/orchestrationNumbers.js";
 import type { RaisedBy } from "../../../../model/screening.js";
 import { escalationRef } from "../../../../model/raised.js";
 import { dateTime } from "../../../../model/clockTime.js";
-import { causeWords } from "../../../../model/escalations.js";
-import { screenerLine } from "../../../../model/ruleCards.js";
+import { causeLine } from "../../../../model/escalations.js";
+import {
+	screenerNoted,
+	MEMBERS_SCREENED,
+	LEADERS_SCREENED,
+	BACK_TO_LEADER,
+	DRAFT_SHOWN_WHEN,
+	RAISED_BY_NO_AGENT,
+} from "../../../../model/ruleCards.js";
 import type {
 	EscalationTold,
 	EscalationWire,
@@ -14,24 +18,21 @@ import type {
 import type { AttachmentFile } from "../../../orchestrator/attachments.js";
 import { originLine, raisedLine } from "./raised.js";
 
-/** How a draft is changed, until its raiser's turn ends. */
-export const editableUntilThen = (id: EscalationTold["id"]): string =>
-	`それまでは escalation edit ${String(id)} --title <t> --body - で直せます。`;
+export const OUT_AT_TURNS_END =
+	"あなたの番が終わると (タスクにほかのエスカレーションが出ていなければ)";
 
-/**
- * What DevHub noticed taking an escalation and took it anyway
- * (`Escalation.checks`), said to its raiser after the rest: "" for none.
- */
+export const editableUntilThen = (number: EscalationNumber): string =>
+	`それまでは escalation edit ${String(number)} --title <t> --body - で直せます。`;
+
 export function checksWords(checks: readonly string[] | undefined): string {
 	return checks === undefined || checks.length === 0
 		? ""
 		: `\n上げましたが、次の点に気づきました (スクリーナーも確かめます):\n${checks.map((one) => `- ${one}`).join("\n")}`;
 }
 
-/** Who raised it and as what: `origin: devhub (devhub_bug …)`, `origin: member (proceed, step publish)`. */
+/** `origin: devhub (devhub_bug …)`, `origin: member (proceed, step publish)`. */
 function originWords(one: EscalationWire): string {
-	// A row's subject is the ledger's `<kind> <marks>`, its kind first: it
-	// says the kind, which beside it would be said twice.
+	// A row's subject begins with its kind, which beside it would be said twice.
 	const kind = [
 		one.subject ?? one.kind,
 		one.step === undefined ? undefined : `step ${one.step}`,
@@ -39,17 +40,14 @@ function originWords(one: EscalationWire): string {
 	return originLine(one.origin, kind.join(" "));
 }
 
-/** An escalation, its question and its answer, as `escalation show` prints it. */
 export function escalationLines(one: EscalationTold): string[] {
 	return [
-		raisedLine(escalationRef(one.id), one.title, one.state),
+		raisedLine(escalationRef(one.number), one.title, one.state),
 		originWords(one),
-		...(one.cause === undefined
-			? []
-			: [`起票のきっかけ: ${causeWords(one.cause)}`]),
+		...(one.cause === undefined ? [] : [causeLine(one.cause)]),
 		...(one.screener === undefined
 			? []
-			: [`スクリーナー: ${screenerLine(one.screener, one.origin, "message")}`]),
+			: [screenerNoted(one.screener, one.origin)]),
 		...(one.returns ?? []).flatMap(({ reason, reply }) => [
 			`前の差し戻し: ${reason}`,
 			`上げた者の返事: ${reply}`,
@@ -98,25 +96,23 @@ export function attachedWords(files: readonly AttachmentFile[]): string {
 }
 
 /**
- * What becomes of draft `id` (docs/orchestrator.md, "Raising one: a draft"): shown once
- * its raiser's turn ends, its task's member is not running and the task
- * shows no other — `screened`, to a leader turn first. `byAgent`: an
- * agent raised it; one raised by no agent has no turn to wait for, nor
- * a raiser to amend it.
+ * What becomes of draft `id` (`docs/orchestrator.md`, "Raising one: a draft").
+ * `screened`: it goes to a leader turn first. One raised by no agent (not
+ * `byAgent`) has no turn to wait for, nor a raiser to amend it.
  */
 export function draftWords(
-	id: EscalationTold["id"],
+	number: EscalationNumber,
 	origin: RaisedBy,
 	screened: boolean,
 	byAgent: boolean,
 ): string {
 	// Where the screener sends it on: one level up from whoever raised it.
 	const next = !screened
-		? "マスターのボードに出ます"
+		? "マスターのボードに出る"
 		: origin === "member"
-			? "スクリーナーが読み、リーダーかマスターが答えます"
-			: "スクリーナーが読み、マスターにしか決められないものだけがマスターのボードに出ます (差し戻し、リーダーが決められるとされたものはリーダーに返ります)";
+			? MEMBERS_SCREENED
+			: `${LEADERS_SCREENED} (${BACK_TO_LEADER})`;
 	if (!byAgent)
-		return `タスクのメンバーが動いておらず、ほかのエスカレーションが出ていなければ、${next}。答えはリーダーに届き、リーダーが続きを決めます。`;
-	return `下書きです。あなたの番が終わると${next}。${editableUntilThen(id)}ほかの作業を続けてください (答えは${origin === "member" ? "あなたかリーダー" : "リーダー"}に届きます)。`;
+		return `${DRAFT_SHOWN_WHEN}に進みます: ${next}。続きを決めるのはリーダーです: ${RAISED_BY_NO_AGENT}。`;
+	return `下書きです。あなたの番が終わると進みます: ${next}。${editableUntilThen(number)}ほかの作業を続けてください (答えは${origin === "member" ? "あなたかリーダー" : "リーダー"}に届きます)。`;
 }

@@ -1,27 +1,21 @@
+import { reread } from "../../model/tasksStorage/stored.testKit.js";
 import { command as git } from "../shell/gitRepository.testKit.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
-import type { AgentId } from "../../model/ids.js";
+import type { AgentId, TaskId } from "../../model/ids.js";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { itemAt, knownItem } from "../../model/github.testKit.js";
 import type { KnownItem } from "../../model/github.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
 import { FORK_CAP } from "../../model/orchestratorModes.js";
 import { describe, expect, it } from "vitest";
 import type { OrchestratorConfig } from "../../model/configTables/orchestrator.js";
 import { TaskStore } from "./taskStore.js";
 import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { mkdtemp, realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { runGit, gitIn } from "../shell/git.js";
 import { disposeWorktreeFolder } from "../shell/worktreeFolder.js";
-import { checkTaskWorktrees } from "./taskWorktrees.js";
+import { checkTaskWorktrees, filesLeft } from "./taskWorktrees.js";
 import { worktreeRemoval } from "../../model/worktrees.js";
 import { join } from "node:path";
 import type { Leftover, Task, TaskWorktree } from "../../model/tasks.js";
-import {
-	tasksFromJson,
-	tasksJson,
-} from "../../model/tasksStorage/current/file.js";
 import { isDraft, isPending } from "../../model/escalations.js";
 import { LeftoverWork } from "./taskEndings.js";
 import { RETRY_AFTER_MS } from "../../model/failedAct.js";
@@ -51,6 +45,7 @@ import {
 } from "./orchestratorWorld.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import { taskWireOf } from "./boardWire.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("the person deletes a task (「タスクを削除」, 「タスクとワークツリーを削除」)", () => {
 	it("keeps the worktrees the person kept over a cleanup held at what is left", async () => {
@@ -142,13 +137,13 @@ describe("what waits for the leader about a deleted task", () => {
 	it("goes with it: the one line that says it was deleted is left, and is told at its turn", async () => {
 		const { run, started, ends, firsts } = forkWorld();
 		const forks = run.service.leaderTurns.forks;
-		const offer = (id: TaskId) => {
-			const text = `[task.notice] %${String(id)} 確かめてください`;
+		const offer = (task: Task) => {
+			const text = `[task.notice] %${String(task.number)} 確かめてください`;
 			forks.offer(ORCH, {
 				events: [
 					{
 						type: "task.notice",
-						task: { id, title: "調査" },
+						task: { id: task.id, number: task.number, title: "調査" },
 						text,
 						conditions: [],
 					},
@@ -157,7 +152,7 @@ describe("what waits for the leader about a deleted task", () => {
 			});
 		};
 		for (let n = 0; n < FORK_CAP; n++) {
-			offer(run.service.tasks.newTask({ title: `先の作業 ${String(n)}` }).id);
+			offer(run.service.tasks.newTask({ title: `先の作業 ${String(n)}` }));
 			await nextMoment();
 			// Its first response is read: the next need not wait for it
 			// (one first), and only the cap holds what comes after these.
@@ -165,12 +160,17 @@ describe("what waits for the leader about a deleted task", () => {
 			await nextMoment();
 		}
 		expect(started).toHaveLength(FORK_CAP);
-		const task = run.service.tasks.newTask({ title: "調査" });
-		offer(task.id);
+		const task = run.service.tasks.newTask({
+			title: "調査",
+			issue: itemAt(ISSUE_URL),
+		});
+		offer(task);
 		const waiting = () =>
 			forks
 				.list()
-				.filter((one) => one.state === "queued" && one.tasks.includes(task.id));
+				.filter(
+					(one) => one.kind === "queued" && one.taskIds.includes(task.id),
+				);
 		expect(waiting()).toHaveLength(1);
 		const before = waiting()[0]!.key;
 		await run.service.endings.deleteTaskByPerson(task.id, {
@@ -185,9 +185,12 @@ describe("what waits for the leader about a deleted task", () => {
 			await nextMoment();
 		}
 		expect(waiting()).toEqual([]);
-		expect([...firsts.values()].join("\n")).toContain(
-			`マスターが %${String(task.id)}「調査」 を削除しました`,
+		const told = [...firsts.values()].join("\n");
+		expect(told).toContain(
+			`マスターが %${String(task.number)}「調査」 を削除しました`,
 		);
+		// What the master threw away comes back on their word only.
+		expect(told).toContain("頼まれない限り追跡し直さないでください");
 	});
 });
 
@@ -206,7 +209,7 @@ describe("task drop: the leader removes a task with no card; one with an Issue i
 	});
 
 	it("drops it: not done, logged, nothing said; the cleanup runs first", async () => {
-		const put: number[] = [];
+		const put: TaskId[] = [];
 		const run = world({
 			items: theirs(),
 			workflows: assignmentWorkflows,
@@ -275,7 +278,7 @@ describe("task drop: the leader removes a task with no card; one with an Issue i
 	});
 
 	it("drops one with no card (a fork is the leader: an investigation before its Issue, a request merged elsewhere)", async () => {
-		const put: number[] = [];
+		const put: TaskId[] = [];
 		const run = world({
 			items: theirs(),
 			workflows: assignmentWorkflows,
@@ -376,15 +379,14 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 	const setup = (
 		state: "open" | "closed",
 		finish?: (task: {
-			readonly id: number;
+			readonly id: TaskId;
 			readonly agentIds: readonly AgentId[];
 			readonly discard?: true;
 		}) => Promise<readonly string[]>,
-		/** What is left in its worktrees, read again (`readLeftovers`); absent: nothing. */
 		read?: () => readonly Leftover[],
 	) => {
 		const finished: {
-			id: number;
+			id: TaskId;
 			agentIds: readonly AgentId[];
 			discard?: true;
 		}[] = [];
@@ -406,7 +408,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		});
 		const task = taskWithMember(run, { title: "移行", issue: itemAt(URL) });
 		run.service.observe();
-		/** The member's `task done`: its `done` escalation. */
+		/** By `task done`. */
 		const report = async () =>
 			run.service.escalations.byId(
 				(
@@ -452,11 +454,9 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		expect(run.to.slice(before).filter((one) => one.agent === WORKER)).toEqual(
 			[],
 		);
-		const finished: number[] = [];
+		const finished: TaskId[] = [];
 		const again = world({
-			store: TaskStore.inMemory(
-				tasksFromJson(JSON.parse(JSON.stringify(tasksJson(run.store.file)))),
-			),
+			store: TaskStore.inMemory(reread(run.store.file)),
 			items: [card("open")],
 			finishTaskWork: async (one) => {
 				finished.push(one.id);
@@ -484,11 +484,9 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		expect(failures(run, task.id)).toEqual([["cleanup", 2]]);
 		expect(run.store.task(task.id)?.cleanupHold?.what).toBe("完了");
 		fails = false;
-		const finished: number[] = [];
+		const finished: TaskId[] = [];
 		const again = world({
-			store: TaskStore.inMemory(
-				tasksFromJson(JSON.parse(JSON.stringify(tasksJson(run.store.file)))),
-			),
+			store: TaskStore.inMemory(reread(run.store.file)),
 			items: [card("open")],
 			finishTaskWork: async (one) => {
 				finished.push(one.id);
@@ -530,9 +528,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		expect(stored.cleanupHold?.worktrees).toEqual([worktree]);
 		// A restart loses nothing of it.
 		const again = world({
-			store: TaskStore.inMemory(
-				tasksFromJson(JSON.parse(JSON.stringify(tasksJson(run.store.file)))),
-			),
+			store: TaskStore.inMemory(reread(run.store.file)),
 			taskWorktrees: async () => [],
 			finishTaskWork: async (one) => {
 				asked.push(one.worktrees);
@@ -607,7 +603,9 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		expect(raised!.title).toContain("3 回続けて失敗");
 		expect(run.service.states.all().get(task.id)?.kind).toBe("answer");
 		// Said nowhere else, and nothing to its member: its work is over.
-		expect([...run.notices.keys()].join()).not.toContain(`%${String(task.id)}`);
+		expect([...run.notices.keys()].join()).not.toContain(
+			`%${String(task.number)}`,
+		);
 		expect(
 			run.service.escalations.all().filter((one) => one.origin === "devhub"),
 		).toEqual([]);
@@ -672,12 +670,12 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		}
 		const told = run.sent.filter(
 			(text) =>
-				text.includes(`[task.notice] %${String(task.id)}`) &&
+				text.includes(`[task.notice] %${String(task.number)}`) &&
 				text.includes("cleanup_leftovers"),
 		);
 		expect(told).toHaveLength(1);
 		expect(told[0]).toContain("?? notes/investigation.md");
-		expect(told[0]).toContain(`task cleanup ${String(task.id)} --discard`);
+		expect(told[0]).toContain(`task cleanup ${String(task.number)} --discard`);
 		// Never retried by the pass, nor anything to its member.
 		expect(finished).toHaveLength(1);
 		expect(run.to.slice(before).filter((one) => one.agent === WORKER)).toEqual(
@@ -732,7 +730,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		const told = () =>
 			run.sent.filter(
 				(text) =>
-					text.includes(`[task.notice] %${String(task.id)}`) &&
+					text.includes(`[task.notice] %${String(task.number)}`) &&
 					text.includes("cleanup_leftovers"),
 			).length;
 		// Its member at work (committing at the leader's word): the condition
@@ -840,7 +838,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		// Its words say what each button does, and the one command that
 		// discards.
 		expect(first[0]!.markdown).toContain(
-			`devhub --tell task cleanup ${String(task.id)} --discard`,
+			`devhub --tell task cleanup ${String(task.number)} --discard`,
 		);
 		expect(first[0]!.markdown).toContain("「閉じる」: この報告を閉じるだけ");
 		// And what is left, which is what they decide about.
@@ -912,7 +910,6 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		const { run, task, report } = setup(
 			"closed",
 			async () => {
-				// Written again before the cleanup that follows a clean reading.
 				left = work;
 				throw new LeftoverWork(work);
 			},
@@ -952,9 +949,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 	});
 
 	it("against real git: an untracked file and an unpushed commit hold the close, listed; task cleanup refuses while they are left, the hold read again; --discard removes the worktree, its branch and commits kept, and closes the task", async () => {
-		const parent = await realpath(
-			await mkdtemp(join(tmpdir(), "devhub-cleanup-")),
-		);
+		const parent = makeTempDir("devhub-cleanup-");
 		try {
 			const remote = join(parent, "remote.git");
 			const repository = join(parent, "app");
@@ -985,8 +980,8 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 				await runGit(git, ["rev-parse", "HEAD"], { cwd: worktree })
 			).trim();
 			writeFileSync(join(worktree, "investigation.md"), "notes\n");
-			// The app's cleanup, its git half: the worktrees read now, then
-			// each removed as the close removes it (`worktreeRemoval`).
+			// The app's cleanup, its git half: the worktrees read now, then each
+			// removed.
 			const { run, task, report } = setup("open", async (one) => {
 				const read = await checkTaskWorktrees(
 					[{ root: worktree, git }],
@@ -996,7 +991,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 					await disposeWorktreeFolder(
 						gitIn(git, repository),
 						root,
-						worktreeRemoval(left) === "remove-anyway",
+						worktreeRemoval({ dirty: filesLeft(left) }) === "remove-anyway",
 					);
 				return ["worktree を削除した"];
 			});
@@ -1011,13 +1006,12 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 				{
 					root: worktree,
 					reason:
-						"push していないコミット 1 件（ブランチ fix。worktree を消してもブランチとコミットは残る）",
+						"push していないコミット 1 件（ブランチ fix。worktree を消しても、ブランチとそのコミットは残る）",
 				},
 			]);
 			expect(
 				run.service.troubles.all().filter((one) => troubleOpen(one)),
 			).toEqual([]);
-			// More left since: refused, nothing removed, the hold read again.
 			writeFileSync(join(worktree, "scratch.log"), "x\n");
 			run.routerDone();
 			await expect(
@@ -1075,7 +1069,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		expect(finished).toHaveLength(3);
 		expect(open()).toHaveLength(1);
 		const first = open()[0]!.id;
-		// While it still fails (the person's 完了 is not lost): said again.
+		// The person's 完了 is not lost.
 		run.service.troubles.handleTrouble(first, "retry");
 		await nextMoment();
 		await nextMoment();
@@ -1164,7 +1158,10 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		await closing;
 		expect(run.store.task(task.id)).toBeUndefined();
 		expect(run.logs.slice(queued).join("\n")).not.toMatch(
-			new RegExp(`\\[run\\.start\\] %${String(task.id)}: (?!.*dropped)`, "u"),
+			new RegExp(
+				`\\[run\\.start\\] %${String(task.number)}: (?!.*dropped)`,
+				"u",
+			),
 		);
 	});
 
@@ -1201,7 +1198,7 @@ describe('done = "auto": DevHub closes the task by rule where the state says (do
 	const setup = (
 		states: NonNullable<OrchestratorConfig["github"]["workflows"]>[string],
 	) => {
-		const finished: number[] = [];
+		const finished: TaskId[] = [];
 		const run = world({
 			items: items("open", "open"),
 			finishTaskWork: async (task) => {

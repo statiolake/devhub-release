@@ -1,11 +1,7 @@
 /**
- * One setting's row, from its declaration: a switch for a boolean, a popup
- * for an enumeration, a field for a number or a string, a field for each
- * entry of a list whose row says how one is added. The one row for
- * DevHub's settings (`model/configTables/`) and the Editor's
- * (`model/editorSettings.ts`).
- *
- * Any other list or object is shown as its JSON and set in the file, not by
+ * One setting's row, from its declaration: the one row for DevHub's settings
+ * (`model/configTables/`) and the Editor's (`model/editorSettings.ts`). A list
+ * or object no control is for is shown as its JSON and set in the file, not by
  * a form.
  */
 
@@ -14,7 +10,7 @@ import { splitList } from "../model/argumentWords";
 import type { Config } from "../model/config";
 import type { SettingValue } from "../model/settingLayers";
 import type { ReactNode } from "react";
-import { isStructured, shown, type Schema } from "../model/schema";
+import { enumValueOf, isStructured, shown, type Schema } from "../model/schema";
 import {
   settledSetting,
   type ConfigSetting,
@@ -36,19 +32,15 @@ import { diagnosticReason } from "../model/diagnosticReason";
 import { listEdits, putAt, type SettingsEdit } from "../model/settingsChange";
 import { withEntryAt } from "./rules";
 
-/** A screen says what it changes, all of it taken or none. */
 export type ApplyEdits = (edits: readonly SettingsEdit[]) => void;
 
-/** What a part of the settings is drawn from: the settings in effect, and how it changes them. */
 export interface SettingsPartProps {
   readonly config: Config;
   readonly change: ApplyEdits;
 }
 
-/** A setting whose declaration gives it a row. */
 type RowSetting = Required<Pick<ConfigSetting, "schema" | "row">>;
 
-/** What is under the label of a setting's row: its `help`, and how a list written in one field is. */
 export function helpOf({ schema, row }: RowSetting): string | undefined {
   return schema.type === "list" && row.add === undefined
     ? `カンマ区切り。${row.help ?? ""}`
@@ -68,22 +60,25 @@ export function SettingRow({
   onChange,
   onEntries,
 }: {
-  /** Its key in the file, where the page's reset is of its rows (`useSettingShown`). */
   readonly setting?: string;
   readonly schema: Schema;
   readonly words: SettingRowWords;
   readonly value: unknown;
-  /** What is under the label; absent: the words' own. */
+  /** Absent: the words' own. */
   readonly help?: ReactNode;
   readonly disabled?: boolean;
-  /** What an empty text field shows. */
   readonly placeholder?: string;
-  /** Why the text typed in the field (a list's: that of the entry at `index`) is not a value; absent: the field's own words. */
+  /**
+   * Why the text typed in the field (a list's: that of the entry at `index`) is
+   * not a value; absent: the field's own words.
+   */
   readonly problem?: (typed: string, index?: number) => string | undefined;
-  /** A list with a field for each entry is under its group's heading alone, across both columns. */
+  /**
+   * A list with a field for each entry is under its group's heading alone,
+   * across both columns.
+   */
   readonly wide?: boolean;
   readonly onChange: (next: SettingValue) => void;
-  /** Takes the entries of a list with a field for each. */
   readonly onEntries?: (next: readonly string[]) => void;
 }) {
   const { label, name = label, mono } = words;
@@ -121,7 +116,7 @@ export function SettingRow({
               : Object.entries(words.values)
           }
           onChange={(next) => {
-            onChange(schema.values.find((one) => String(one) === next)!);
+            onChange(enumValueOf(schema, next)!);
           }}
         />,
       );
@@ -182,20 +177,18 @@ export function SettingRow({
   }
 }
 
-/** The settings of `T` whose declaration has a row. */
 type RowKey<T extends Pick<TableKeys, "keys">> = {
   [K in keyof T["keys"]]: T["keys"][K] extends RowSetting ? K : never;
 }[keyof T["keys"]];
 
-/** The text of what is typed in a setting's field, without what is not part of it. */
 function typedText({ row }: ConfigSetting, typed: string): string {
   return row?.trimmed === true ? typed.trim() : typed;
 }
 
 /**
- * What the text typed in the field of `setting` is as its value: a list's
- * entries are divided by commas, and an empty field is the setting unset where
- * it may be, or its default where the row says so (`emptyAtDefault`).
+ * What the text typed in the field of `setting` is as its value: an empty field
+ * is the setting unset where it may be, or its default where the row says so
+ * (`emptyAtDefault`).
  */
 function typedValue(setting: ConfigSetting, typed: string): unknown {
   const text = typedText(setting, typed);
@@ -211,23 +204,19 @@ function typedValue(setting: ConfigSetting, typed: string): unknown {
   }
 }
 
-/**
- * Why `value`, read from the text typed, is not a value of `setting`: the
- * row's own sentence, else what a refused save says (`diagnosticReason`).
- */
+/** The row's own sentence, else what a refused save says (`diagnosticReason`). */
 function valueProblem(
   setting: ConfigSetting,
   value: unknown,
   typed: string,
 ): string | undefined {
   const read = settledSetting(setting, value);
-  return "refusal" in read
+  return read.kind === "refused"
     ? (setting.row?.refused?.(typedText(setting, typed)) ??
         diagnosticReason(read.refusal))
     : undefined;
 }
 
-/** Why the text typed in the field of `setting` is not a value of it. */
 export function textProblem(
   setting: ConfigSetting,
   typed: string,
@@ -238,7 +227,6 @@ export function textProblem(
 /** The field of a list, and of a setting whose field may be empty, is a text's. */
 const TEXT: Schema = { type: "string" };
 
-/** A value as the text of its one field: a list's entries are divided by commas. */
 function fieldText(value: unknown): string {
   return Array.isArray(value) ? value.join(", ") : String(value ?? "");
 }
@@ -248,7 +236,10 @@ type RowState = Partial<
   Pick<Parameters<typeof SettingRow>[0], "help" | "placeholder" | "disabled">
 >;
 
-/** The rows of `table`'s settings over its values in `config`, each by its key; `within`: the table `config` is, in the file. */
+/**
+ * The rows of `table`'s settings over its values in `config`; `within`: the
+ * table `config` is, in the file.
+ */
 export function settingRows<
   const T extends ConfigTable,
   C extends { readonly [K in T["name"]]: TableValues<T> },
@@ -265,10 +256,8 @@ export function settingRows<
     const { schema, row } = setting;
     if (row === undefined) throw new Error(`${table.name}.${key} has no row`);
     const value = values[key];
-    // Each entry has a field, or the list one of its own.
     const entries =
       row.add === undefined ? undefined : (value as readonly string[]);
-    // What is one field of text whatever the value is.
     const asText =
       row.emptyAtDefault === true ||
       (schema.type === "list" && entries === undefined);
@@ -287,7 +276,7 @@ export function settingRows<
     const take = (next: unknown) => {
       const read = settledSetting(setting, next);
       // Its control offers, and lets through, only what the setting takes.
-      if ("refusal" in read)
+      if (read.kind === "refused")
         throw new Error(
           `${table.name}.${key} does not take ${JSON.stringify(next)}`,
         );
@@ -330,19 +319,21 @@ export function settingRows<
   };
 }
 
-/** What the page says of an entry's row, which its declaration cannot. */
 interface EntryRowState<E> extends Omit<RowState, "disabled"> {
-  /** In place of the declaration's: what the control is called, for a key that is another thing in this entry. */
+  /**
+   * What the control is called in place of the declaration's, for a key that is
+   * another thing in this entry.
+   */
   readonly name?: string;
   readonly wide?: true;
-  /** The entry with `next` in the field, where more than the key's own value follows from it. */
+  /**
+   * The entry with `next` in the field, where more than the key's own value
+   * follows from it.
+   */
   readonly to?: (next: string) => E;
 }
 
-/**
- * The rows of one entry of a collection (a profile, a source, an action), each
- * by its key among `keys`. `problem`: why the entry cannot be `next`.
- */
+/** The rows of one entry of a collection (a profile, a source, an action). */
 export function entryRows<
   const K extends TableKeys["keys"],
   E extends { readonly [key in RowKey<{ readonly keys: K }>]?: unknown },

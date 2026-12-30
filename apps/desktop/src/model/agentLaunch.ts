@@ -13,8 +13,7 @@ export type AgentLaunchStep = "connecting" | "starting";
 /**
  * An Agent that has not started (`docs/decisions/agents.md`, "A launch is a
  * state of the Agent"). Why it failed is `Agent.failure`'s, as anything that
- * keeps an Agent from its conversation is; `not_started`, when the last
- * DevHub ended first.
+ * keeps an Agent from its conversation is.
  */
 export type AgentLaunch = Making<{
   readonly step: AgentLaunchStep;
@@ -25,19 +24,26 @@ export type AgentLaunch = Making<{
   readonly blank?: true;
 }>;
 
-/** What a start has over its profile. */
 export interface OverProfile {
-  /** Arguments after the profile's own. */
+  /**
+   * Arguments after the profile's own, for this Agent only: what a person
+   * typed after `--` on the `devhub` command line. A page has nowhere to
+   * type them.
+   */
   readonly extraArgs: readonly string[];
-  /** The session it goes on with. */
+  /**
+   * The session to go on with instead of starting afresh: a past-session row of
+   * the agent picker. Only main knows how the CLI is told, so this is the id
+   * alone.
+   */
   readonly resume?: SessionId;
+  /** The model the Agent runs on, over its profile's own: a Claude profile only. */
   readonly model?: StartModel;
 }
 
 /**
  * What an Agent was asked for with, over its profile: what each try of its
- * launch is made from, with the profile as the settings have it then. The
- * Agent has it until it has started (`Agent.ask`).
+ * launch is made from, with the profile as the settings have it then.
  */
 export interface AgentAsk extends OverProfile {
   /**
@@ -55,7 +61,6 @@ export interface AgentAsk extends OverProfile {
   readonly earlierRun?: true;
 }
 
-/** Asked for with nothing over its profile, by the person. */
 export const PLAIN_ASK: AgentAsk = { extraArgs: [], stays: true };
 
 export function underWay(

@@ -1,5 +1,3 @@
-/** `0 ^ $ g_ | gM`, with counts, operators, wide characters and N cursors. */
-
 import { describe, expect, it } from "vitest";
 import { vim } from "../vim.testKit";
 

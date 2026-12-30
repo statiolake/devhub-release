@@ -1,9 +1,5 @@
 /**
- * Language servers from mason-registry: target selection, the registry's
- * recipes, the lock, and a package installed here and delivered to the
- * fake SSH host and the fake container (`docs/language-servers.md`,
- * "Language servers from mason-registry"). Every download is a fake
- * fetcher's; npm is a fake `npm-cli.js` that lays out what npm would.
+ * Every download is a fake fetcher's; npm, pip and `go` are fakes.
  */
 
 import {
@@ -15,20 +11,24 @@ import {
 import { anExecResult } from "../runtime/runtime.testKit.js";
 import { deliveredDirectory } from "../runtime/machineHome.js";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	readdirSync,
+	readFileSync,
+	readlinkSync,
+	writeFileSync,
+} from "node:fs";
 import {
 	chmod,
 	mkdir,
-	mkdtemp,
 	readFile,
 	rm,
 	symlink,
 	writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { fakeContainers, fakeDocker } from "../runtime/fakeDocker.fixture.js";
 import { LocalRuntime } from "../runtime/local.js";
 import { shellQuote } from "../../model/shellQuote.js";
@@ -45,7 +45,11 @@ import { golangBin, golangBins, goModules, type GolangPlan } from "./golang.js";
 import { download, type PackageFetcher } from "./fetch.js";
 import { RegistryFeed } from "./registryFeed.js";
 import { PackageLock } from "./lock.js";
-import { LanguageServerPackages, type PackagePlace } from "./packages.js";
+import {
+	LanguageServerPackages,
+	type LanguageServerPackagesOptions,
+	type PackagePlace,
+} from "./packages.js";
 import {
 	MasonRegistry,
 	parsePurl,
@@ -67,12 +71,12 @@ import { reasonOf } from "../../model/failure.js";
 import { sha256Hex } from "../../model/sha256.js";
 import { noDelivery } from "../runtime/toolDelivery.testKit.js";
 import { aHostedServer } from "../../model/hostedServer.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const GNU: PlaceTarget = { os: "linux", arch: "x64", libc: "gnu" };
 const MUSL: PlaceTarget = { os: "linux", arch: "x64", libc: "musl" };
 const ARM_MAC: PlaceTarget = { os: "darwin", arch: "arm64", libc: undefined };
 
-/** A zip of `files`, deflated, with unix modes (what `readZip` reads). */
 function zipOf(
 	files: Record<string, { text: string; mode?: number }>,
 ): Uint8Array {
@@ -486,7 +490,7 @@ describe("a package's recipe", () => {
 
 describe("archives", () => {
 	it("are read whole: tar, zip and a lone gzip, a link kept inside the package", async () => {
-		const tree = await mkdtemp(join(tmpdir(), "devhub-ls-tree-"));
+		const tree = makeTempDir("devhub-ls-tree-");
 		await mkdir(join(tree, "bin"), { recursive: true });
 		await writeFile(join(tree, "bin", "s"), SERVER_SCRIPT, { mode: 0o755 });
 		await symlink("s", join(tree, "bin", "link"));
@@ -516,8 +520,7 @@ describe("archives", () => {
 		expect(
 			unpackDownload("x.gz", gzip(new TextEncoder().encode("bin"))),
 		).toMatchObject([{ kind: "file", path: "x" }]);
-		// A file under a link is never written through it.
-		const out = await mkdtemp(join(tmpdir(), "devhub-ls-out-"));
+		const out = makeTempDir("devhub-ls-out-");
 		expect(() =>
 			writeEntries(join(out, "pkg"), [
 				{ kind: "symlink", path: "p", target: "d" },
@@ -544,7 +547,7 @@ describe("archives", () => {
 
 describe("the lock", () => {
 	it("records each artifact's digest and refuses one that changed for the same version", async () => {
-		const root = await mkdtemp(join(tmpdir(), "devhub-ls-lock-"));
+		const root = makeTempDir("devhub-ls-lock-");
 		const lock = new PackageLock(join(root, "lock.json"));
 		const now = new Date("2026-12-03T00:00:00Z");
 		lock.verifyAndRecord(
@@ -641,10 +644,7 @@ const REGISTRY = registryZip([
 	...REFUSED,
 ]);
 
-/**
- * The fake GitHub: mason-registry's latest release is `tag`, with its
- * `registry.json.zip` and the `checksums.txt` that states its digest.
- */
+/** The fake GitHub: mason-registry's latest release is `tag`. */
 function publishRegistry(
 	tag: string,
 	zip: Uint8Array,
@@ -664,7 +664,7 @@ function publishRegistry(
 	);
 }
 
-/** A fake `npm-cli.js`: lays out a package with a JS bin, `.bin` link and lock, and notes its argv. */
+/** A fake `npm-cli.js`, which notes its argv. */
 const FAKE_NPM = `
 const fs = require("node:fs");
 const path = require("node:path");
@@ -681,7 +681,11 @@ fs.symlinkSync("../typescript-language-server/lib/cli.mjs", path.join(prefix, "n
 fs.writeFileSync(path.join(prefix, "package-lock.json"), JSON.stringify({ packages: { "": {}, "node_modules/typescript-language-server": { resolved: "https://registry.npmjs.org/tsls.tgz", integrity: "sha512-abc" } } }));
 `;
 
-function packages(root: string, log: string[] = []): LanguageServerPackages {
+function packages(
+	root: string,
+	log: string[] = [],
+	more: Partial<LanguageServerPackagesOptions> = {},
+): LanguageServerPackages {
 	return new LanguageServerPackages({
 		root,
 		fetcher,
@@ -699,12 +703,32 @@ function packages(root: string, log: string[] = []): LanguageServerPackages {
 		},
 		now: () => new Date("2026-12-03T00:00:00Z"),
 		log: (line) => log.push(line),
+		...more,
 	});
 }
 
+interface LockedPackage {
+	readonly package: string;
+	readonly version: string;
+	readonly source: string;
+	readonly registry: string;
+	readonly targets: Record<string, { url: string; digest: string }[]>;
+}
+
+/** The one package in `root`'s lock. */
+function lockedIn(root: string): LockedPackage {
+	const { packages: locked } = JSON.parse(
+		readFileSync(join(root, "lock.json"), "utf8"),
+	) as { packages: LockedPackage[] };
+	expect(locked).toHaveLength(1);
+	return locked[0]!;
+}
+
+const filesIn = (directory: string): string[] =>
+	existsSync(directory) ? readdirSync(directory) : [];
+
 const SERVER = aHostedServer({ languages: ["lua"] });
 
-/** `server`, a settings server that names a package, installed for `place`. */
 function onPlace(
 	packages: LanguageServerPackages,
 	name: string,
@@ -724,7 +748,7 @@ function onPlace(
 }
 
 beforeAll(async () => {
-	scratch = await mkdtemp(join(tmpdir(), "devhub-ls-"));
+	scratch = makeTempDir("devhub-ls-");
 	remoteHome = join(scratch, "remote-home");
 	await mkdir(remoteHome, { recursive: true });
 	publishRegistry("test-tag", REGISTRY);
@@ -743,10 +767,6 @@ beforeAll(async () => {
 		assets.set(download.url, gzip(new TextEncoder().encode(SERVER_SCRIPT)));
 });
 
-afterAll(async () => {
-	await rm(scratch, { recursive: true, force: true });
-});
-
 /** This machine's target, as the places here (all this machine) answer it. */
 function hereTarget(): PlaceTarget {
 	const said = spawnSync("/bin/sh", [
@@ -756,7 +776,6 @@ function hereTarget(): PlaceTarget {
 	return readTarget(said);
 }
 
-/** This machine, which every place here is. */
 const HERE = hereTarget();
 const HERE_NAME = placeTargetName(HERE);
 type FilesPlan = Extract<PackagePlan, { kind: "files" }>;
@@ -869,14 +888,8 @@ describe("a package installed here and delivered", () => {
 			new LocalRuntime(),
 		);
 		expect(wire.unavailable).toBeUndefined();
-		const lock = (): { version: string; registry: string } =>
-			(
-				JSON.parse(readFileSync(join(root, "lock.json"), "utf8")) as {
-					packages: { version: string; registry: string }[];
-				}
-			).packages[0] ?? { version: "", registry: "" };
-		expect(lock()).toMatchObject({ registry: "test-tag" });
-		const locked = lock().version;
+		expect(lockedIn(root).registry).toBe("test-tag");
+		const locked = lockedIn(root).version;
 		// The registry's newer recipe names another version; the lock's stays.
 		const bumped: RegistryPackage = {
 			...RA,
@@ -890,7 +903,7 @@ describe("a package installed here and delivered", () => {
 		await later.feed.check();
 		const again = await onPlace(later, "ra", server, new LocalRuntime());
 		expect(again.command).toEqual(wire.command);
-		expect(lock().version).toBe(locked);
+		expect(lockedIn(root).version).toBe(locked);
 		publishRegistry("test-tag", REGISTRY);
 	});
 
@@ -915,16 +928,9 @@ describe("a package installed here and delivered", () => {
 			"--stdio",
 		]);
 		expect(run(wire.command)).toBe("fake-ls --stdio\n");
-		// The bare file is DevHub's own; the server's arguments are not.
 		expect(wire.delivered).toBe(1);
-		const lock = JSON.parse(readFileSync(join(root, "lock.json"), "utf8")) as {
-			packages: {
-				version: string;
-				targets: Record<string, { digest: string }[]>;
-			}[];
-		};
-		expect(lock.packages[0]?.version).toBe("3.19.2");
-		expect(lock.packages[0]?.targets[HERE_NAME]?.[0]?.digest).toMatch(
+		expect(lockedIn(root).version).toBe("3.19.2");
+		expect(lockedIn(root).targets[HERE_NAME]?.[0]?.digest).toMatch(
 			/^[0-9a-f]{64}$/u,
 		);
 	});
@@ -1019,7 +1025,6 @@ describe("a package installed here and delivered", () => {
 			join(directory, "node_modules/typescript-language-server/lib/cli.mjs"),
 			"--stdio",
 		]);
-		// The place's Node and the bin are DevHub's own; `--stdio` is not.
 		expect(wire.delivered).toBe(2);
 		expect(
 			readlinkSync(
@@ -1127,7 +1132,7 @@ describe("a package installed here and delivered", () => {
 		await expect.poll(failures).toBe(3);
 		expect(changes).toBe(1);
 
-		// Had: everybody given the failure is to ask again.
+		// It is had.
 		clock += 60_000;
 		net = "up";
 		down.lookAgain(local, ["ra"]);
@@ -1331,23 +1336,14 @@ describe("a pypi package on DevHub's Python", () => {
 		);
 	});
 
-	function pyPackages(
-		root: string,
-		log: string[] = [],
-	): LanguageServerPackages {
-		return new LanguageServerPackages({
-			root,
-			fetcher,
+	const pyPackages = (root: string, log?: string[]): LanguageServerPackages =>
+		packages(root, log, {
 			python: {
 				version: "3.13.18",
 				builds: { [HERE_NAME]: python, [placeTargetName(OTHER)]: python },
 			},
 			pypiIndex: `file://${index}`,
-			npm: () => Promise.reject(new Error("no npm here")),
-			now: () => new Date("2026-12-03T00:00:00Z"),
-			log: (line) => log.push(line),
 		});
-	}
 
 	const PY_SERVER = {
 		...SERVER,
@@ -1417,7 +1413,6 @@ describe("a pypi package on DevHub's Python", () => {
 			join(directory, "devhub-bin/fake-pyls.py"),
 			"--stdio",
 		]);
-		// DevHub's Python, `-I` and the launcher are DevHub's own.
 		expect(wire.delivered).toBe(3);
 		const args = JSON.parse(
 			readFileSync(join(directory, "pip-args.json"), "utf8"),
@@ -1452,12 +1447,7 @@ describe("a pypi package on DevHub's Python", () => {
 			},
 			"fake-native": { path: "site/bin/fake-native", node: false },
 		});
-		const lock = JSON.parse(readFileSync(join(root, "lock.json"), "utf8")) as {
-			packages: {
-				targets: Record<string, { url: string; digest: string }[]>;
-			}[];
-		};
-		expect(lock.packages[0]?.targets[HERE_NAME]).toEqual([
+		expect(lockedIn(root).targets[HERE_NAME]).toEqual([
 			{
 				url: "https://files.test/fake-helper-0.1-py3-none-any.whl",
 				digest: "b".repeat(64),
@@ -1748,10 +1738,9 @@ describe("a golang package, built with the place's go", () => {
 		expect(twice).toEqual(wire);
 		const directory = join(root, `packages/gopls/v0.24.0/${HERE_NAME}`);
 		expect(wire.command).toEqual([join(directory, "gopls"), "serve"]);
-		// The built file is DevHub's own, as any package's; `serve` is not.
 		expect(wire.delivered).toBe(1);
 		expect(run(wire.command)).toBe("gopls serve\n");
-		// One build for both callers; never in a work tree; Go's state in DevHub's area.
+		// One build for both callers.
 		const calls = readFileSync(join(directory, "go-calls.txt"), "utf8");
 		expect(calls.match(/^args=/gmu)).toHaveLength(1);
 		expect(calls).toContain(
@@ -1768,9 +1757,8 @@ describe("a golang package, built with the place's go", () => {
 			`GOMODCACHE=${join(root, "go", "path", "pkg", "mod")}\n`,
 		);
 		expect(calls).toContain(`GOCACHE=${join(root, "go", "cache")}\n`);
-		// The person's toolchain choice is theirs.
+		// The person's own settings of Go stay.
 		expect(calls).toContain("GOTOOLCHAIN=go1.99.0+auto\n");
-		// The person's GOFLAGS as they are: `-modcacherw` is an argument.
 		expect(calls).toContain("GOFLAGS=-trimpath\n");
 		expect(calls).toContain("GOWORK=off\n");
 		expect(log).toContainEqual(
@@ -1778,22 +1766,7 @@ describe("a golang package, built with the place's go", () => {
 				/^built gopls v0\.24\.0 \(.*\) from pkg:golang\/golang\.org\/x\/tools\/gopls@v0\.24\.0 with go1\.99\.0 /u,
 			),
 		);
-		const lock = (): {
-			package: string;
-			version: string;
-			source: string;
-			targets: Record<string, { url: string; digest: string }[]>;
-		} =>
-			(
-				JSON.parse(readFileSync(join(root, "lock.json"), "utf8")) as {
-					packages: {
-						package: string;
-						version: string;
-						source: string;
-						targets: Record<string, { url: string; digest: string }[]>;
-					}[];
-				}
-			).packages[0] ?? { package: "", version: "", source: "", targets: {} };
+		const lock = () => lockedIn(root);
 		expect(lock()).toMatchObject({
 			package: "gopls",
 			version: "v0.24.0",
@@ -1823,7 +1796,7 @@ describe("a golang package, built with the place's go", () => {
 		expect(lock().targets[HERE_NAME]?.map((one) => one.url)).toContain(
 			"golang:golang.org/x/tools/gopls@v0.25.0",
 		);
-		// With no `version`, the server stays on the locked one.
+		// No `version` again.
 		const locked = await onPlace(packages(root), "go", server, place);
 		expect(locked.command[0]).toBe(newer.command[0]);
 	});
@@ -1861,11 +1834,8 @@ describe("a golang package, built with the place's go", () => {
 			/^gopls v0\.24\.0 \([a-z0-9_]+\): the build made no other \(the bin other\)/u,
 		);
 		expect(
-			existsSync(join(scratch, "golang-nobin", "packages/gopls/v0.24.0")) &&
-				(await import("node:fs")).readdirSync(
-					join(scratch, "golang-nobin", "packages/gopls/v0.24.0"),
-				).length > 0,
-		).toBe(false);
+			filesIn(join(scratch, "golang-nobin", "packages/gopls/v0.24.0")),
+		).toEqual([]);
 	});
 
 	it("refuses a build with a cache program, or one go version -m cannot lock", async () => {
@@ -1900,10 +1870,7 @@ describe("a golang package, built with the place's go", () => {
 			);
 			expect(wire.unavailable).toMatch(said);
 			expect(log.join("\n")).toMatch(logged);
-			const parent = join(root, "packages/gopls/v0.24.0");
-			expect(
-				existsSync(parent) ? (await import("node:fs")).readdirSync(parent) : [],
-			).toEqual([]);
+			expect(filesIn(join(root, "packages/gopls/v0.24.0"))).toEqual([]);
 			expect(existsSync(join(root, "lock.json"))).toBe(false);
 		}
 	});
@@ -1969,11 +1936,7 @@ describe("a golang package, built with the place's go", () => {
 		);
 		// Only the end of the output.
 		expect(wire.unavailable).not.toContain("example.test/m0 ");
-		const parent = join(root, "packages/gopls/v0.24.0");
-		const left = existsSync(parent)
-			? (await import("node:fs")).readdirSync(parent)
-			: [];
-		expect(left).toEqual([]);
+		expect(filesIn(join(root, "packages/gopls/v0.24.0"))).toEqual([]);
 		expect(existsSync(join(root, "lock.json"))).toBe(false);
 	});
 

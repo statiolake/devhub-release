@@ -1,11 +1,9 @@
 /**
  * What the Editor's page leaves behind for the one after it (`docs/editor.md`
- * "Buffers, windows, tab pages", "Hot exit"): the session, saved as it
- * changes, and a backup of each modified buffer, sent to main after it
- * changed and put back when a page starts. The rules of hot exit are
+ * "Buffers, windows, tab pages", "Hot exit"): the session, saved as it changes,
+ * and a backup of each modified buffer. The rules of hot exit are
  * `hotExit.ts`'s, which touches no model; when the page changed is the
- * controller's to say (`scheduleSave`), and what goes at once when the page
- * does is `flushSave`.
+ * controller's to say (`scheduleSave`).
  */
 
 import { conflicts, fileGone } from "./bufferFiles";
@@ -40,14 +38,12 @@ import type { SessionStore } from "../session/host";
 const keptKey = (record: { readonly number: number }): string =>
   `kept:${String(record.number)}`;
 
-/** What the persistence needs of the controller (`EditorController.persistenceTarget`). */
 export interface EditorPersistenceTarget
   extends Pick<EditorController, "session" | "texts"> {
   readonly ports: Pick<
     EditorPagePorts,
     "saveSession" | "backup" | "discardBackup"
   >;
-  /** The session changed with no effect to carry out. */
   readonly update: SessionStore["update"];
 }
 
@@ -55,15 +51,15 @@ export interface EditorPersistenceTarget
 export const SAVE_MS = 300;
 
 export class EditorPersistence {
-  /** The session as it was kept, the kept buffers placed in it: what the page starts from. */
+  /** The session as it was kept, the kept buffers placed in it. */
   readonly initial: SessionStep;
   private savedSession: string | undefined;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Hot exit's kept buffers not restored yet, by the buffer each restores (`hotExit.ts`). */
+  /** Hot exit's kept buffers not restored yet, by the buffer each restores. */
   private readonly restores = new Map<BufferId, EditorHotExitBufferWire>();
   /** What main keeps of each buffer number (`backupKey`; `kept:N`: record N as it was kept). */
   private readonly backedUp = new Map<BufferId, string>();
-  /** The backups waiting their delay (`backupDelayMs`), by buffer, with the key they will send. */
+  /** The backups waiting their delay, by buffer, with the key they will send. */
   private readonly backupDue = new Map<
     BufferId,
     { readonly key: string; readonly timer: ReturnType<typeof setTimeout> }
@@ -74,8 +70,6 @@ export class EditorPersistence {
     start: Pick<EditorStartWire, "session" | "root" | "hotExit">,
   ) {
     const parsed: SessionStep = parseSession(start.session, start.root);
-    // Hot exit: the kept buffers placed in the session, loaded, restored as
-    // their models are made (untitled) or their files read.
     const kept = placeHotExit(parsed.session, start.hotExit ?? []);
     for (const record of start.hotExit ?? [])
       this.backedUp.set(record.number, keptKey(record));
@@ -88,28 +82,26 @@ export class EditorPersistence {
     this.savedSession = start.session;
   }
 
-  /** Hot exit: an untitled buffer's kept text back, as its model is made. */
   restoreUntitled(loaded: Loaded, entry: BufferEntry): void {
     const kept = this.restores.get(loaded.number);
     if (kept !== undefined && entry.kind === "untitled") {
-      // Its empty text, the kept one on top as one undo step.
+      // Its saved text is the empty one, the kept one on top.
       this.restores.delete(loaded.number);
       this.keptOnTop(loaded, kept.text);
       this.restored(loaded, entry, kept);
     }
   }
 
-  /** Whether a kept text is still to come back over buffer `n`'s file, once it is read. */
   keeps(n: BufferId): boolean {
     return this.restores.has(n);
   }
 
-  /** Buffer `n` was unloaded, its changes dropped with it: a kept text it had not got back too. */
+  /** Its changes were dropped with it: a kept text it had not got back too. */
   unloaded(n: BufferId): void {
     this.restores.delete(n);
   }
 
-  /** Hot exit: buffer `loaded`'s kept text back on what was read of its file; false when it has none. */
+  /** False when it has none. */
   restoreKept(
     loaded: Loaded,
     file: FileState,
@@ -122,15 +114,7 @@ export class EditorPersistence {
     return true;
   }
 
-  /**
-   * Hot exit: a kept file buffer back, once its file is read. Its base is
-   * the hash it was kept with, and the read goes through the
-   * external-change policy (`restoreFile`): at its base, the disk's text is
-   * the saved one and the kept text one undo step on; the kept text already
-   * there, saved; changed meanwhile,
-   * W12's conflict; deleted, E211; not readable now, no conflict. Then the
-   * kept text is where undo starts.
-   */
+  /** A kept file buffer back, once its file is read (`restoreFile`). */
   private restore(
     loaded: Loaded,
     file: FileState,
@@ -170,15 +154,13 @@ export class EditorPersistence {
         fileGone(this.editor, loaded, file);
         break;
     }
-    // Its windows start again at the session's cursors, on the text
-    // (`retext`).
     this.restored(loaded, bufferOf(this.editor.session, loaded.number), kept);
   }
 
   /**
-   * A kept buffer is back: when it is the buffer it was kept from and as it
-   * was kept (its text, its base), main's backup of it stands, and nothing
-   * is sent for it until it changes.
+   * When it is the buffer it was kept from and as it was kept (its text, its
+   * base), main's backup of it stands, and nothing is sent for it until it
+   * changes.
    */
   private restored(
     loaded: Loaded,
@@ -192,7 +174,7 @@ export class EditorPersistence {
       this.backedUp.set(loaded.number, this.backupKey(loaded, entry));
   }
 
-  /** `text` over the model's, as one undo step of the least line edits: `u` gives the saved text back. */
+  /** `u` gives the saved text back. */
   private keptOnTop(loaded: Loaded, text: string): void {
     const origin = { lineNumber: 1, column: 1 };
     this.editor.texts.changing(() => {
@@ -204,7 +186,7 @@ export class EditorPersistence {
     });
   }
 
-  /** Send the session and every backup now, if they changed (the page is going away). */
+  /** The page is going away: the session and every backup now, if they changed. */
   flushSave(): void {
     if (this.saveTimer !== undefined) clearTimeout(this.saveTimer);
     this.saveTimer = undefined;
@@ -220,15 +202,8 @@ export class EditorPersistence {
   }
 
   /**
-   * Hot exit, as VS Code's working-copy backups: each modified buffer to
-   * main when it changed (by its model's version: a cursor move alone sends
-   * nothing; the record's cursor is a fallback), `backupDelayMs` after its
-   * last change, or at once when the page goes (`now`); a buffer no longer
-   * modified is discarded there. Only the buffer that changed is read, as
-   * its snapshot's chunks. A kept buffer not restored yet (its file still
-   * being read) stays as it was kept, so a page reloaded again meanwhile
-   * loses nothing; one placed in another buffer than its own is sent as
-   * that buffer's, and its own number discarded.
+   * The backups of the modified buffers (`docs/editor.md` "Hot exit"): each its
+   * delay after its last change, or at once when the page goes (`now`).
    */
   private saveHotExit(now: boolean): void {
     const s = this.editor.session;
@@ -293,7 +268,7 @@ export class EditorPersistence {
     ]);
   }
 
-  /** Send buffer `n`'s backup now, if it is still modified and changed since the last. */
+  /** If it is still modified and changed since the last. */
   private backupNow(n: BufferId): void {
     const loaded = this.editor.texts.models.get(n);
     const entry = this.editor.session.buffers.get(n);

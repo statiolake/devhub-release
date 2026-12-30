@@ -1,6 +1,6 @@
 /**
- * A log of DevHub's own, kept a line at a time (`appendPrivate`): a line is on
- * disk when `append` returns, or waits to be (`waitingWrites.ts`).
+ * A log of DevHub's own, kept a line at a time: a line is on disk when `append`
+ * returns, or waits to be (`waitingWrites.ts`).
  */
 
 import { appendPrivate } from "./jsonFile.js";
@@ -18,7 +18,7 @@ export class AppendedFile extends WaitingWrites<string> {
 		});
 	}
 
-	/** `line`, without its end, is the last of the log. */
+	/** `line`: without its newline. */
 	append(line: string): void {
 		this.add([line]);
 	}

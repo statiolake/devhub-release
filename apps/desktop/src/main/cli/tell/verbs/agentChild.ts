@@ -59,7 +59,6 @@ async function child(
 		throw new Refusal(
 			"子エージェントを始められるのは、サイドバーに自分の行があるエージェントだけです。ここは別のエージェントの会話の中で動くセッションなので、何も始めていません。自分で進めるか、要ることを最後の返答に書いて番を終えてください。",
 		);
-	// What it must be given its card says: here, only what is wrong.
 	const wrong: string[] = [];
 	const profile = requiredProfile(
 		ports,

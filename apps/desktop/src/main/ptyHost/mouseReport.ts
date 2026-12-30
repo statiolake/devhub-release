@@ -1,13 +1,11 @@
 /**
  * The mouse over a terminal, as its program asked to be told it (xterm's
- * reports): what the page says the person did (`MouseInput`), by the modes
- * the program set in the view's engine. The one place that knows how a
- * report is written, and which are written at all.
+ * reports).
  */
 
 import type { MouseInput } from "../../ipc/terminalControl.js";
 
-/** What a program asked for. */
+/** What a program set in the view's engine. */
 export interface MouseModes {
 	/**
 	 * 0 nothing; 9 presses alone; 1000 releases and the wheel too; 1002 a
@@ -23,7 +21,7 @@ export interface MouseModes {
 /** The wheel is a button to a program: up, down. */
 const WHEEL = { "wheel-up": 64, "wheel-down": 65 } as const;
 
-/** The bytes of `input`, or nothing when the program asked for none of its kind. */
+/** Nothing when the program asked for none of its kind. */
 export function mouseReport(
 	input: MouseInput,
 	{ tracking, sgr, utf8 }: MouseModes,

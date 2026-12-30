@@ -1,17 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * Where the application says what is wrong with the application.
- *
- * One place: the toast stack, at the window's corner over every region,
- * drawing what main's notice board holds (`main/shell/noticeBoard.ts`). These tests put the two
- * together through a bridge that is only the wire between them, so what is
- * asserted is what the person sees: a failure that keeps failing does not
- * pile up or blink, one that is resolved goes, one the person put away stays
- * away while it stands, and a button does what main said it does.
- *
- * Of the window's Model the stack reads one thing: whether a dialog or a picker
- * stands (`held`).
+ * Main's notice board and the stack put together through a bridge that is only
+ * the wire between them, so what is asserted is what the person sees.
  */
 
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
@@ -39,14 +30,12 @@ import { GENERAL } from "../../model/configTables/general";
 import { shellBridgeOf } from "../bridge.testKit.js";
 import { COPY_DETAIL_LABEL } from "../../model/notice";
 
-/** How long a toast stays up without the setting. */
 const HIDE_AFTER_SECONDS = GENERAL.keys.notice_seconds.default;
 
 const GH_MISSING = "`gh` is not on the PATH DevHub was given.";
 
 const SIZE = { width: 1200, height: 800 };
 
-/** Main's board and the stack, joined by the wire `ShellBridge.notices` is. */
 function mount(
   options: { readonly before?: (board: NoticeBoard) => void } = {},
 ) {
@@ -68,7 +57,6 @@ function mount(
       onNotices: (listener: (toasts: readonly ToastWire[]) => void) => {
         listening += 1;
         drawn = listener;
-        // It is told what is on screen as it begins to listen.
         drawn(board.toasts());
         return () => undefined;
       },
@@ -98,7 +86,6 @@ function mount(
 
   return {
     board,
-    /** A dialog or a picker stands, or none does any more. */
     asked: (stands: boolean) =>
       act(() => {
         seedModel({ modals: stands ? [{ id: "ask" } as OpenModal] : [] });
@@ -133,11 +120,10 @@ const wait = (ms: number) =>
   });
 
 /**
- * Every toast node added or removed while this was watching.
- *
- * `takeRecords()` and not the callback: a `MutationObserver` delivers its
- * records in a microtask, and a synchronous test that disconnects first would
- * read an empty list and call it proof.
+ * Every toast node added or removed while this was watching. `takeRecords()`
+ * and not the callback: a `MutationObserver` delivers its records in a
+ * microtask, and a synchronous test that disconnects first would read an empty
+ * list and call it proof.
  */
 function watchToastChurn() {
   const seen: string[] = [];
@@ -210,7 +196,6 @@ describe("a failure that stands", () => {
     expect(toasts()).toHaveLength(0);
     page.report({ key: "repository_status", summary: GH_MISSING });
     expect(toasts()).toHaveLength(0);
-    // It ended and began again: news.
     page.resolve("repository_status");
     page.report({ key: "repository_status", summary: GH_MISSING });
     expect(toasts()).toHaveLength(1);
@@ -310,7 +295,7 @@ describe("a notice's buttons", () => {
     expect(said()).toEqual([
       expect.stringContaining("再試行を実行できませんでした。"),
     ]);
-    // The exception's words are not drawn: they are copied for a report.
+    // They are copied for a report.
     expect(said()[0]).not.toContain("the host is gone");
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "詳細をコピー" }));
@@ -368,7 +353,6 @@ describe("a toast's time on screen", () => {
     expect(toasts()).toHaveLength(1);
     wait(200);
     expect(toasts()).toHaveLength(0);
-    // The pointer on it was the person seeing it.
     expect(page.board.history()[0]?.unread).toBe(false);
   });
 
@@ -380,7 +364,6 @@ describe("a toast's time on screen", () => {
     page.asked(true);
     wait(60_000);
     expect(toasts()).toHaveLength(1);
-    // One said while it stands waits as well, its whole time.
     page.report({ summary: "DevHub could not read." });
     wait(60_000);
     expect(toasts()).toHaveLength(2);
@@ -485,11 +468,6 @@ describe("a toast's time on screen", () => {
   });
 });
 
-/**
- * The one state that must never be missed: a stack that empties and leaves
- * its box behind is an invisible rectangle over the window's corner, taking
- * clicks for nothing.
- */
 describe("the room the stack takes", () => {
   it("is none before anything has been said", () => {
     mount();
@@ -758,7 +736,6 @@ describe("a notice that asks for something typed", () => {
     const field = screen.getByLabelText("パスワード");
     expect(field).toHaveAttribute("type", "password");
     const send = screen.getByRole("button", { name: "送る" });
-    // Nothing typed: nothing to answer with.
     expect(send).toBeDisabled();
     expect(screen.getByRole("button", { name: "やめる" })).toBeEnabled();
     fireEvent.change(field, { target: { value: "typed-for-tests" } });
@@ -769,7 +746,6 @@ describe("a notice that asks for something typed", () => {
     expect(taken).toEqual([
       ["yes", { text: "typed-for-tests", remember: true }],
     ]);
-    // What was typed is in the field and nowhere else in the page.
     expect(document.body.textContent).not.toContain("typed-for-tests");
   });
 });

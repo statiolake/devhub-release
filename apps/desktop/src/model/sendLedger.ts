@@ -1,12 +1,10 @@
 /**
- * The account of the messages DevHub wrote to a conversation's CLI, kept a
- * step at a time beside the fold (`TranscriptFold`) instead of read again
- * from every entry: which are open (sending, or taken and not answered),
- * which turn's end answered each, which were dropped, in the order they
- * were settled. Every fact here is the transcript's (`Transcript.sending`,
- * `UserEntry.send`, `TurnEndEntry.answers`, `Transcript.dropped`); this only
- * indexes it, and `sendAccountOf` reads the same from a transcript whole —
- * the two agree after every event, which the conservation walks check.
+ * The account of the messages DevHub wrote to a conversation's CLI, kept a step
+ * at a time beside the fold (`TranscriptFold`) instead of read again from every
+ * entry. Every fact here is the transcript's (`Transcript.dropped` says what
+ * may become of a message); this only indexes it, and `sendAccountOf` reads the
+ * same from a transcript whole: the two agree after every event, which the
+ * conservation walks check.
  */
 import { isMessage } from "./conversation.js";
 import type {
@@ -18,21 +16,19 @@ import type {
   TurnEndEntry,
 } from "./conversation.js";
 
-/** A turn's end that answered messages DevHub wrote. */
 export type SettledEnd = Pick<TurnEndEntry, "id" | "answers" | "outcome">;
 
 export interface SendAccount {
   /** The last turn's end of the entries, answering or not. */
   readonly lastTurnEnd: EntryId | undefined;
-  /** Taken (an entry), not answered by a turn's end, not dropped. */
+  /** Not answered by a turn's end, not dropped. */
   readonly taken: readonly string[];
-  /** The turns' ends that answered a message DevHub wrote, oldest first. */
+  /** Those that answered a message DevHub wrote, oldest first. */
   readonly ends: readonly SettledEnd[];
   /** `Transcript.dropped`, oldest first. */
   readonly dropped: readonly DroppedSend[];
 }
 
-/** The message DevHub wrote that `entry` is, if it is one. */
 export function sendOf(entry: TranscriptEntry): string | undefined {
   return isMessage(entry) ? entry.send : undefined;
 }
@@ -63,21 +59,17 @@ export function sendAccountOf(transcript: Transcript): SendAccount {
   return { lastTurnEnd, taken, ends, dropped: transcript.dropped };
 }
 
-/** What the whole of a transcript says of one message DevHub wrote (`wholeReadOf`). */
 export interface WholeRead {
   /** An entry is it. */
   entered(send: string): boolean;
   dropped(send: string): boolean;
-  /** The first turn's end that answered it. */
   readonly answeredBy: SendLedger["answeredBy"];
 }
 
 /**
- * What the whole of `transcript` says of the messages DevHub wrote, one at a
- * time — its entries and `sendAccountOf`, read afresh: the reference a
- * refusal made on the ledger's word is checked against (the fold's
- * `LedgerBroken`). Read only when the ledger refuses, never on the way that
- * accepts, so it costs nothing while the account holds.
+ * The reference a refusal made on the ledger's word is checked against (the
+ * fold's `LedgerBroken`). Read only when the ledger refuses, never on the way
+ * that accepts, so it costs nothing while the account holds.
  */
 export function wholeReadOf(transcript: Transcript): WholeRead {
   const account = sendAccountOf(transcript);
@@ -102,9 +94,8 @@ export function wholeReadOf(transcript: Transcript): WholeRead {
 type HeldEnd = Omit<SettledEnd, "id">;
 
 /**
- * The fold's account, changed a step at a time. The fold calls it only once
- * an event has passed every check (`TranscriptFold.apply`), so an event the
- * fold refuses leaves it as it was.
+ * The fold calls it only once an event has passed every check
+ * (`TranscriptFold.apply`), so an event the fold refuses leaves it as it was.
  */
 export class SendLedger {
   /** The messages open: sending, or taken and unsettled. */
@@ -118,7 +109,6 @@ export class SendLedger {
   #droppedList: readonly DroppedSend[] = [];
   #lastTurnEnd: EntryId | undefined;
 
-  /** The ledger of `transcript` as it stands. */
   static of(transcript: Transcript): SendLedger {
     const ledger = new SendLedger();
     for (const entry of transcript.entries) ledger.#enter(entry);
@@ -131,7 +121,6 @@ export class SendLedger {
     return ledger;
   }
 
-  /** The turn that answered `send`, if one of the entries did. */
   answeredBy(send: string): EntryId | undefined {
     return this.#answeredBy.get(send);
   }
@@ -144,12 +133,11 @@ export class SendLedger {
     return this.#entered.has(send);
   }
 
-  /** The messages open, in the order they were written. */
+  /** In the order they were written. */
   get open(): readonly string[] {
     return [...this.#open];
   }
 
-  /** The last turn's end of the entries, answering or not. */
   get lastTurnEnd(): EntryId | undefined {
     return this.#lastTurnEnd;
   }
@@ -209,7 +197,6 @@ export class SendLedger {
     // next (`TranscriptFold`, `#dropTaken`); one sending stays open.
   }
 
-  /** The account: the open messages taken, every end that answered, every drop. */
   account(): SendAccount {
     const ends: SettledEnd[] = [];
     for (const [id, end] of this.#ends)

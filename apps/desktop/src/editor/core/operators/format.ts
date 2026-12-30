@@ -1,24 +1,20 @@
 /**
- * `gq` and `gw` (`:help gq`, `:help gw`): format the lines of the targets
- * with Vim's own formatter at `editor.text_width` (79 when it is 0): each
- * paragraph is joined and broken again as the 'formatoptions' settings say
- * (`textFormat.ts` `formatLines`: the comment leader, the numbered lists,
- * the multibyte breaks and joins). `gqq` `gww` (and `gqgq` `gwgw`) format
- * the cursor's line, or `count` lines from it. (Neovim's `gww` is `gw` and
- * the motion `w`, so that its `3gww` is the lines of three words: the same
- * as `gwgw` only without a count. Here a doubled operator is its lines.)
+ * `gq` and `gw` (`:help gq`, `:help gw`, `docs/editor.md` "Formatting and
+ * joining").
  *
- * `gq` leaves the cursor on the first non-blank of the last formatted line;
- * `gw` keeps it on the same text (the same character, or the same place in
- * the blanks before one).
- * `gq` is a language server's range formatter when one provides it
- * (`formatting.ts`, `docs/language-servers.md` "Features, keys and how
- * each is drawn"); `gw` never is (`:help gw`: 'formatprg' and 'formatexpr'
- * are not used by it).
+ * A doubled operator is its lines: `gww` formats `count` lines from the
+ * cursor's, as `gqq` does. (Neovim's `gww` is `gw` and the motion `w`, so that
+ * its `3gww` is the lines of three words: the same as `gwgw` only without a
+ * count.)
+ *
+ * `gw` keeps the cursor on the same text: the same character, or the same place
+ * in the blanks before one. It is never a language server's (`:help gw`:
+ * 'formatprg' and 'formatexpr' are not used by it).
  */
 
+import { isSpanIn } from "../../../model/textParts";
 import { sharedEnds } from "../../../model/lineDiff";
-import { mergeSharing, mergeTouching, wholeLines } from "../lineSpans";
+import { mergeSharing, mergeTouching, spanHas, wholeLines } from "../lineSpans";
 import type { AfterEdits, ChangeContext, OperatorTarget } from "../context";
 import { formatSettings } from "../options/formatoptions";
 import { widthOf } from "../options/textwidth";
@@ -69,7 +65,7 @@ function inText(
   };
 }
 
-/** The place in the formatted `lines` that is `at`: the same character, or as near to it in the blanks as there still are. */
+/** The same character, or as near to it in the blanks as there still are. */
 function placeOf(
   lines: readonly string[],
   at: InText,
@@ -119,8 +115,9 @@ function format(
   const settings = formatSettings(ctx);
   const width = widthOf(settings.textWidth);
   const leader: LeaderEnd = (l) => formattedLeader(l, settings)?.end ?? 0;
-  for (const { start, end: last } of mergeSharing(targets.map(linesOf))) {
-    const before = linesBetween(ctx.buffer, { start, end: last });
+  for (const span of mergeSharing(targets.map(linesOf))) {
+    const { start, end: last } = span;
+    const before = linesBetween(ctx.buffer, span);
     const out = formatLines(before, width, settings);
 
     // Only the lines that differ are replaced, so marks elsewhere stay.
@@ -144,21 +141,20 @@ function format(
     if (keep) {
       // Each cursor on these lines, one whose target was merged too.
       ctx.cursors.cursors.forEach(({ head }, index) => {
-        if (head.lineNumber < start || head.lineNumber > last) return;
+        if (!spanHas(span, head.lineNumber)) return;
         const row = head.lineNumber - start;
         const at = inText(before, row, head.column - 1, leader);
         ctx.placeCursor(index, (after) => {
           const top = topOf(after);
-          const span = { start: top, end: top + out.length - 1 };
-          const place = placeOf(linesBetween(after.buffer, span), at, leader);
+          const now = { start: top, end: top + out.length - 1 };
+          const place = placeOf(linesBetween(after.buffer, now), at, leader);
           return { lineNumber: top + place.line, column: place.column + 1 };
         });
       });
       continue;
     }
     for (const target of targets) {
-      const lines = linesOf(target);
-      if (lines.start >= start && lines.end <= last)
+      if (isSpanIn(linesOf(target), span))
         ctx.placeCursor(target.cursor, (after) =>
           firstNonBlankOf(after.buffer, topOf(after) + out.length - 1),
         );
@@ -166,7 +162,6 @@ function format(
   }
 }
 
-/** `gq` with a language server: its range formatter on the lines, the cursor on the last one's first non-blank. */
 function formatByServer(
   ctx: ChangeContext,
   targets: readonly OperatorTarget[],

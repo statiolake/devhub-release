@@ -1,17 +1,10 @@
-/**
- * A command's question (`ChangeContext.ask`, `:s///c`) while it waits: the
- * one float (`.mac-float`) at the bottom right of the windows, in the UI
- * font, the quoted buffer text in the editor's, and each
- * answer as a keybinding label and what it does. The keys go to the
- * engine, not to this.
- */
+/** A command's question while it waits (`docs/editor.md` "The chrome"). */
 
 import type { CommandQuestion as Asked } from "../core/context";
 import type { CSSProperties } from "react";
 import type { LayoutRect } from "../../model/geometry";
 import { displayKeys } from "../../model/keyNotation";
 
-/** A question's width at most, and its margin from the windows' edges. */
 const QUESTION_WIDTH = 450;
 const QUESTION_MARGIN = 10;
 

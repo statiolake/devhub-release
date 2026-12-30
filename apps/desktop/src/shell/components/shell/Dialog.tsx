@@ -1,32 +1,8 @@
 /**
- * The dialog (`docs/design-language.md`, "Dialog"): what DevHub stops to ask
- * that is not a choice from a list — a confirmation, or one line of typing.
- * 440 wide, hung under the title bar over a scrim.
- *
- * **A caller names each answer by its role, never by its place.** The
- * answer that goes on is `default`, a second one `alternative`, one that
- * destroys `destructive`; Cancel is the dialog's own. Where they stand is
- * `AnswerRow`' to say, the same for every question.
- *
- * **Return takes the default answer (`answerKey.ts`); an answer that
- * destroys is never it.** With no `default` among the answers Return is Cancel, and the person
- * reaches the others with Tab or the pointer. Escape and a press on the
- * scrim are always Cancel. With a `field`, Return in it answers with what
- * was typed; in a field of several lines Return is a newline and
- * `field:submit` (⌘Return on the Mac, Ctrl+Enter off it) answers.
- *
- * **An answer can fail.** `onChoose` may return a promise: the answer's
- * button is busy until it settles, and a rejection worded for the person
- * (`spokenFailure`) opens the dialog again with what was typed and says the
- * failure in it. Any other rejection is DevHub's own, and is thrown on.
- *
- * **What is wrong is said where it is.** A field's `error` is drawn on the
- * field and under it; `problem` is why the dialog cannot be answered, said
- * in the note's place.
- *
- * The body is the one consequence of answering and nothing else; what each
- * answer does is its button's own name. At most two answers and a cancel:
- * more is a list, which is the picker.
+ * The dialog (`docs/design-language.md`, "Dialog and questions"): what DevHub
+ * stops to ask that is not a choice from a list, a confirmation or some typing.
+ * Its answers are "The order of answers" there; Escape and a press on the scrim
+ * are always Cancel.
  */
 
 import { caretToEnd } from "../../fieldCaret";
@@ -59,12 +35,6 @@ export interface DialogAnswer {
   readonly unavailable?: string;
 }
 
-/**
- * The answers by role, at most two of them: more is a list, which is the
- * picker. `default` goes on, and is what Return takes; `alternative` is a
- * second way on; `destructive` destroys something, and Return never takes
- * it.
- */
 export type DialogAnswers =
   | {
       readonly default?: DialogAnswer;
@@ -84,36 +54,26 @@ export type DialogAnswers =
 
 export interface DialogProps {
   readonly title: string;
-  /**
-   * The sentence under the title: the one consequence of answering, and
-   * nothing else. The buttons' labels say what each does; there is no list
-   * of the answers in a dialog.
-   */
+  /** The one consequence of answering, and nothing else. */
   readonly question?: ReactNode;
   /** What the consequence touches (a list of what closes), under it. */
   readonly note?: ReactNode;
-  /**
-   * Why it cannot be answered (its subject is gone): an alert, in the
-   * note's place. A failed answer's words are drawn the same way.
-   */
+  /** Why it cannot be answered (its subject is gone), in the note's place. */
   readonly problem?: string;
   /**
-   * More of the dialog's own, between the question and the buttons
-   * (checkbox rows). `focus: "content"` when it takes the first focus
-   * itself; otherwise the default button or the field has it.
+   * More of the dialog's own (checkbox rows). `focus: "content"` when it takes
+   * the first focus itself; otherwise the default button or the field has it.
    */
   readonly children?: ReactNode;
   readonly focus?: "content";
   /** Room for content wider than a sentence: a list, a message to review. */
   readonly size?: "wide";
-  /** At most two answers and a cancel, each by its role. */
   readonly answers: DialogAnswers;
   /** Cancel's name, where the question has a sharper one. */
   readonly cancel?: { readonly label?: string };
   /**
-   * Typing: the default answer answers with what is in it (`onChoose`'s
-   * `text`). One line, where Return answers; or `multiline`, where Return
-   * is a newline and `field:submit` answers.
+   * `onChoose`'s `text` is what is in it. In one line Return answers; in one of
+   * several (`multiline`) Return is a newline and `field:submit` answers.
    */
   readonly field?: {
     readonly label: string;
@@ -123,13 +83,13 @@ export interface DialogProps {
     readonly multiline?: boolean;
     /** Nothing typed is no answer: the answers wait for text. */
     readonly required?: boolean;
-    /** What is wrong with what was typed, drawn on the field and under it. */
     readonly error?: string;
   };
   /**
-   * The answer taken. A promise keeps the dialog up, busy, until it
-   * settles; one that rejects with a failure worded for the person opens it
-   * again and says so.
+   * The answer taken. A promise keeps the dialog up, the answer's button busy,
+   * until it settles. A rejection worded for the person (`spokenFailure`) opens
+   * the dialog again with what was typed and says the failure in it; any other
+   * is DevHub's own, and is thrown on.
    */
   readonly onChoose: (id: string, text: string) => void | Promise<void>;
   readonly onCancel: () => void;
@@ -158,7 +118,6 @@ export function Dialog({
   const [text, setText] = useState(field?.initial ?? "");
   // Answered: nothing is taken twice.
   const [taken, setTaken] = useState<string>();
-  // What the answer taken met, in its raiser's words for the person.
   const [failure, setFailure] = useState<string>();
   const errorId = useId();
   const empty = field?.required === true && text.trim() === "";
@@ -169,11 +128,8 @@ export function Dialog({
     answers.alternative,
     answers.destructive,
   ].filter((one) => one !== undefined);
-  // Nothing to answer with is nothing to type.
   const answerable = given.some((one) => one.unavailable === undefined);
-  /** Nothing typed changes what is answered: it is answered, or cannot be. */
   const fixed = taken !== undefined || !answerable;
-  // What Return takes: the default answer, or Cancel where there is none.
   const fallback = answers.default?.id ?? CANCEL;
   const home = useInitialFocus<HTMLElement>((element) => {
     // A name is typed over; a message of several lines is amended.
@@ -194,8 +150,6 @@ export function Dialog({
     const done = onChoose(id, text);
     if (!(done instanceof Promise)) return;
     void done.catch((error: unknown) => {
-      // Open again, with what was typed. A refusal worded for the person
-      // is said here; anything else is DevHub's to report, at the root.
       setTaken(undefined);
       if (spokenFailure(error) === undefined) throw error;
       setFailure(failureWords(error));
@@ -231,8 +185,6 @@ export function Dialog({
       type="button"
       className="mac-button"
       data-answer={id === CANCEL ? "cancel" : id}
-      // An answer that destroys is the error's colour wherever it stands;
-      // the default one, otherwise, is the primary.
       data-kind={
         more.destructive === true
           ? "destructive"
@@ -244,8 +196,7 @@ export function Dialog({
       {...busyMarks(taken === id)}
       disabled={
         more.unavailable !== undefined ||
-        // The one taken is busy, and keeps the keyboard: refused, it is where
-        // the person was.
+        // Refused, the keyboard is where the person was.
         (taken !== undefined && taken !== id) ||
         (id !== CANCEL && empty)
       }
@@ -274,6 +225,10 @@ export function Dialog({
             : { unavailable: answer.unavailable }),
           destructive,
         });
+  const refused =
+    field?.error === undefined
+      ? {}
+      : { "aria-invalid": true, "aria-describedby": errorId };
   return createPortal(
     <div className="mac-dialog-scrim" role="presentation" {...backdrop}>
       <section
@@ -300,8 +255,7 @@ export function Dialog({
             className="mac-field mac-dialog-field"
             data-lines="many"
             aria-label={field.label}
-            aria-invalid={field.error === undefined ? undefined : true}
-            aria-describedby={field.error === undefined ? undefined : errorId}
+            {...refused}
             placeholder={field.placeholder}
             spellCheck={false}
             value={text}
@@ -316,8 +270,7 @@ export function Dialog({
             className="mac-field mac-dialog-field"
             type={field.secret === true ? "password" : "text"}
             aria-label={field.label}
-            aria-invalid={field.error === undefined ? undefined : true}
-            aria-describedby={field.error === undefined ? undefined : errorId}
+            {...refused}
             placeholder={field.placeholder}
             spellCheck={false}
             autoComplete="off"
@@ -333,8 +286,6 @@ export function Dialog({
         )}
         {children}
 
-        {/* One line either way: why it cannot go, or did not, in the
-            place of what would have been said while it could. */}
         {(failure ?? problem) !== undefined ? (
           <FieldError>{failure ?? problem}</FieldError>
         ) : note === undefined || note === null ? null : (

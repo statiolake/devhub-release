@@ -1,6 +1,6 @@
 /**
- * Every setting `interpreters.ts` reads is person-only (`PROGRAM_SETTINGS`):
- * a key read here and missing there would let a repository name a program.
+ * The settings `interpreters.ts` reads: one that `PROGRAM_SETTINGS` lacks would
+ * let a repository name a program that main never judges.
  */
 
 import { readFileSync } from "node:fs";
@@ -10,7 +10,7 @@ import { honouredSettings } from "./interpreters.js";
 import { programSettingsOf } from "../../model/workspaceSettings.js";
 
 describe("the settings DevHub runs a program by", () => {
-  it("are all person-only", () => {
+  it("are each one whose program main judges", () => {
     const source = readFileSync(
       new URL("./interpreters.ts", import.meta.url),
       "utf8",

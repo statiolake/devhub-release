@@ -1,44 +1,32 @@
 /**
- * The window's bridge in the test, as much of it as the Editor alone calls
- * (`ShellBridge.raiseFailure`, and `editor(instance)` as
- * `src/preload/shell.ts` builds it), answered by the test's own main
- * (`editor-under-electron.mjs`) on the same channels, without the instance
- * (the page has one Editor). Sandboxed, so plain
- * CommonJS with nothing but `electron`. It spells every member the real
- * bridge has, no more (`src/preload/standIns.test.ts` holds it to that).
+ * The window's bridge in the test, as much of it as the Editor alone calls,
+ * answered by the test's own main on the same channels, without the instance
+ * (the page has one Editor). `src/preload/standIns.test.ts` holds it to the
+ * real bridge.
  */
 
-// A sandboxed preload is CommonJS: `require` is all it has.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 const channels = ipcRenderer.sendSync("editor-test:channels");
 
-/** What main tells on `channel`, each time. */
 const on = (channel, listener) => {
   const handler = (_event, value) => listener(value);
   ipcRenderer.on(channel, handler);
   return () => ipcRenderer.removeListener(channel, handler);
 };
 
-/**
- * Something that stands, as the real bridge hears it (a `state` of
- * `src/ipc/calls.ts`): the page listens and says so, and main tells it on the
- * same channel, then and at each change.
- */
+/** As the real bridge hears what stands (a `state` of `src/ipc/calls.ts`). */
 const standing = (channel, listener) => {
   const stop = on(channel, listener);
   ipcRenderer.send(channel);
   return stop;
 };
 
-/** The Editor's half of the window's bridge (`ShellBridge.editor`). */
 const editor = {
   getEditorStart: () => ipcRenderer.invoke(channels.getEditorStart),
-  // The Workspace's tree, as the test's main keeps it (the app's own
-  // `TreeLayout`): a pane command, the page's windows, its asks about them.
-  // Answered once the page has heard the tree it made, as the window's
-  // bridge answers it (`Call.afterSaid`, `src/ipc/calls.ts`).
+  // Answered once the page has heard the tree it made (`Call.afterSaid`,
+  // `src/ipc/calls.ts`).
   runEditorPane: async (words, byKey) => {
     await ipcRenderer.invoke(channels.runEditorPane, words, byKey);
     await new Promise((said) => {
@@ -57,8 +45,6 @@ const editor = {
   saveEditorSession: (session) => {
     ipcRenderer.send(channels.saveEditorSession, session);
   },
-  // The Editor settings' layers, as main publishes them; a run's or a
-  // file's value is set globally or for a language.
   onEditorSettings: (listener) => standing(channels.onEditorSettings, listener),
   setEditorSetting: (key, value, language) =>
     ipcRenderer.invoke(channels.setEditorSetting, key, value, language),
@@ -70,7 +56,6 @@ const editor = {
   writeClipboard: (text) => ipcRenderer.invoke(channels.writeClipboard, text),
   showContextMenu: (request) =>
     ipcRenderer.invoke(channels.showContextMenu, request),
-  // An extension page's web frames: none in these tests.
   frames: {
     register: () => Promise.reject(new Error("no web frames in this test")),
     unregister: () => undefined,
@@ -91,7 +76,6 @@ const editor = {
     ipcRenderer.send(channels.watchEditorFiles, files);
   },
   onEditorFileChanged: (listener) => on(channels.onEditorFileChanged, listener),
-  // What git says of the files: this main has none to read, and says nothing.
   followEditorGit: (follow) => {
     ipcRenderer.send(channels.followEditorGit, follow);
   },
@@ -120,10 +104,7 @@ const editor = {
   },
   onEditorFlush: (listener) => on(channels.onEditorFlush, listener),
   onEditorShowExtension: () => () => undefined,
-  // The Markdown preview: its toggle as the chord sends it, its links and
-  // pictures answered by the test's main.
   onEditorToggleMarkdownPreview: (listener) => on(channels.onEditorToggleMarkdownPreview, listener),
-  // `open_in_builtin_browser` / `open_in_system_browser`, as the real bridge.
   onEditorOpenInBrowser: (listener) => on(channels.onEditorOpenInBrowser, listener),
   openEditorFileInBrowser: (path, where) =>
     ipcRenderer.invoke(channels.openEditorFileInBrowser, path, where),
@@ -136,7 +117,6 @@ const editor = {
   editorFlushed: (views, settings, fileTree) => {
     ipcRenderer.send(channels.editorFlushed, views, settings, fileTree);
   },
-  // Nothing is opened from outside here: no held opens, nothing waited on.
   takeEditorOpens: () => Promise.resolve({ opens: [], waited: [] }),
   onEditorOpen: () => () => undefined,
   tellEditorClosed: () => undefined,
@@ -188,39 +168,28 @@ contextBridge.exposeInMainWorld("devhub", {
   raiseFailure: (error) => {
     ipcRenderer.send("editor-test:failure", error);
   },
-  // The window's arrangement, as much of it: its Workspace's tree.
   onWindowArrangement: (listener) =>
     standing(channels.onWindowArrangement, listener),
-  // A press on a place focuses it, as the window's region asks (`PageApp`).
   paneAct: (workspaceId, words) =>
     ipcRenderer.invoke(channels.paneAct, workspaceId, words),
-  // The app's snapshot, as much of it as an Editor reads: what its
-  // Workspace's panes are called (`shell/window/editorTree.ts`).
+  // Of the app's snapshot, an Editor reads what its Workspace's panes are
+  // called (`shell/window/editorTree.ts`).
   onSnapshot: (listener) => standing(channels.onSnapshot, listener),
-  // The window's palette, as `src/preload/shell.ts` hands it on: the test
-  // sends it with each theme it wears (`wear`), so the page's tokens are the
-  // theme's, the whole page dark in a dark theme.
+  // Sent with each theme the test wears (`wear`).
   onTheme: (listener) => on("editor-test:palette", listener),
-  // The Editor's theme, worn by the document (`ShellDocument`, here the page).
   onEditorTheme: (listener) => standing(channels.onEditorTheme, listener),
-  // The person's bindings.
   onEditorKeybindings: (listener) =>
     standing(channels.onEditorKeybindings, listener),
-  // A dropped file's path, as the real bridge reads it (the page's drop
-  // router: `src/shell/pageDrops/router.ts`).
   pathForFile: (file) => webUtils.getPathForFile(file),
-  // The page mounts one Editor, instance 1.
   editor: () => editor,
 });
 
-// The Editor's ends of the extension hosts, posted into its world as
-// `src/preload/shell.ts` posts them (`EXTENSION_HOST_PORT_MESSAGE`), marked
-// with the Editor's instance (the test page mounts instance 1).
+// As `src/preload/shell.ts` posts them (`EXTENSION_HOST_PORT_MESSAGE`).
 ipcRenderer.on(channels.extensionHostPort, (event, end) => {
   const port = event.ports[0];
   if (port === undefined) return;
   globalThis.postMessage(
-    { type: "devhub:extension-host-port", instance: 1, end },
+    { type: channels.extensionHostPortMessage, instance: 1, end },
     "*",
     [port],
   );

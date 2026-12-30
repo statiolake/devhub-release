@@ -1,21 +1,25 @@
+import { kitMarks } from "./taskStore.testKit.js";
 import { entryId } from "../../model/conversation.js";
 import { taskSubject } from "../../model/subject.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import {
+	anAgentId,
+	anEscalationId,
+	aTaskId,
+	aTroubleId,
+	anEscalationNumber,
+	aTroubleNumber,
+} from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import type { Escalation } from "../../model/escalations.js";
-import {
-	escalationId,
-	taskId,
-	troubleId,
-} from "../../model/orchestrationIds.js";
 import type { Trouble } from "../../model/troubles.js";
 import { escalationTold, escalationWire, troubleWire } from "./boardWire.js";
 
 describe("what leaves main of what the store keeps", () => {
 	it("of an escalation: what is read of it, and nothing kept for DevHub alone", () => {
 		const read = {
-			id: escalationId(4),
-			taskId: taskId(1),
+			id: anEscalationId(4),
+			number: anEscalationNumber(4),
+			taskId: aTaskId(1),
 			title: "q",
 			question: { markdown: "b", at: 1, options: ["A"] },
 			links: ["https://example.com/a"],
@@ -29,7 +33,7 @@ describe("what leaves main of what the store keeps", () => {
 			answer: { markdown: "A", at: 2, option: "A", accepted: true },
 			summary: "for the leader",
 			condition: {
-				subject: taskSubject(taskId(1)),
+				subject: taskSubject(aTaskId(1)),
 				kind: "usage_limit",
 				marks: { agentId: anAgentId("a"), cli: "claude", entry: entryId("e1") },
 			},
@@ -50,7 +54,8 @@ describe("what leaves main of what the store keeps", () => {
 
 	it("of a trouble: who revised it and when, by the name they go by, without the words it had", () => {
 		const read = {
-			id: troubleId(2),
+			id: aTroubleId(2),
+			number: aTroubleNumber(2),
 			blocking: true,
 			origin: "devhub",
 			title: "t",
@@ -61,14 +66,16 @@ describe("what leaves main of what the store keeps", () => {
 		const was = { title: "before", markdown: "before" };
 		const kept: Trouble = {
 			...read,
-			taskId: taskId(1),
+			taskId: aTaskId(1),
 			revisions: [
 				{ ...was, at: 2, by: anAgentId("agent-1") },
 				{ ...was, at: 3, by: anAgentId("person") },
 			],
 		};
 		expect(
-			troubleWire(kept, (id) => (id === "agent-1" ? "worker" : undefined)),
+			troubleWire(kept, kitMarks, (id) =>
+				id === "agent-1" ? "worker" : undefined,
+			),
 		).toEqual({
 			...read,
 			revised: [

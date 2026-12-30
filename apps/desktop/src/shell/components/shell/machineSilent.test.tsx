@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * What a page says while the machine it is drawn from does not answer: what
- * DevHub does about it and of when the page is, that a terminal takes no
- * keys, and the press where only the person can go on.
- */
-
 import { aWorkspaceId } from "../../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";

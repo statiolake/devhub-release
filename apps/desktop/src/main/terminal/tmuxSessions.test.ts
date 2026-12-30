@@ -12,8 +12,6 @@ describe("session naming", () => {
 		expect(digest).toHaveLength(64);
 		expect(`ws-${digest.slice(0, 20)}`.length).toBeLessThanOrEqual(256);
 		expect(`ws-${digest.slice(0, 32)}`.length).toBeLessThanOrEqual(256);
-		// The same root is the same session on the next launch. That is what
-		// makes a terminal findable again after a restart.
 		expect(workspaceDigest(root)).toBe(digest);
 		expect(isWorkspaceSessionName(`ws-${digest.slice(0, 20)}`, root)).toBe(
 			true,
@@ -25,7 +23,6 @@ describe("session naming", () => {
 	});
 
 	it("keeps root metadata bounded and unambiguous", () => {
-		// A newline in a path is part of the path, not a record separator.
 		const first = "/workspaces/a\nb";
 		const second = "/workspaces/ab";
 		expect(first).not.toBe(second);
@@ -49,18 +46,15 @@ describe("ownership", () => {
 			agentMark: agentId,
 		};
 		expect(isMarked(session, "/workspaces")).toBe(true);
-		// The name is the id. A session claiming to be this Agent under another
-		// name is a session DevHub did not create.
+		// The name is the id.
 		expect(isMarked({ ...session, name: "ag-other" }, "/workspaces")).toBe(
 			false,
 		);
-		// An Agent context with no Agent id is a half-written marker, not an
-		// Agent whose id happens to be missing.
 		expect(isMarked({ ...session, agentMark: "none" }, "/workspaces")).toBe(
 			false,
 		);
-		// A workspace terminal that has picked up an Agent id is not a terminal
-		// DevHub wrote, so it is nobody's to touch.
+		// A Workspace's terminal that has picked up an Agent id is not one DevHub
+		// wrote.
 		expect(
 			isMarked(
 				{
@@ -88,34 +82,18 @@ describe("ownership", () => {
 
 	it("requires the whole marker triple, not just a matching name", () => {
 		const root = "/workspaces/project";
-		const name = `ws-${workspaceDigest(root).slice(0, 20)}`;
+		const session = {
+			name: `ws-${workspaceDigest(root).slice(0, 20)}`,
+			context: "workspace",
+			workspaceMark: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+			root,
+			agentMark: "none",
+		};
+		expect(isMarked(session, "/workspaces")).toBe(true);
 		expect(
-			isMarked(
-				{
-					name,
-					context: "workspace",
-					workspaceMark: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-					root,
-					agentMark: "none",
-				},
-				"/workspaces",
-			),
-		).toBe(true);
-		// The right name with a workspace id that is not an id is not ownership.
-		expect(
-			isMarked(
-				{
-					name,
-					context: "workspace",
-					workspaceMark: "not-a-uuid",
-					root,
-					agentMark: "none",
-				},
-				"/workspaces",
-			),
+			isMarked({ ...session, workspaceMark: "not-a-uuid" }, "/workspaces"),
 		).toBe(false);
-		// A scratch session rooted somewhere other than this launch's home is
-		// another DevHub's, or another user's.
+		// Rooted elsewhere than this launch's home.
 		expect(
 			isMarked(
 				{

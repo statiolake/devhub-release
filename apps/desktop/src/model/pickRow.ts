@@ -1,4 +1,4 @@
-/** One row of a quick pick (`docs/native-picker.md`), whoever asks: a command of the Editor's, a page or main. */
+/** One row of a quick pick, whoever asks for it (`docs/native-picker.md`). */
 export interface PickRow {
   readonly label: string;
   /**
@@ -7,9 +7,7 @@ export interface PickRow {
    * expects that is missing would take the reason with it.
    */
   readonly unavailable?: string;
-  /** The second line, dimmer: what the asker said about the row. */
   readonly detail?: string;
 }
 
-/** A row that says more than its name: a theme and where it comes from, a thing closed and when. */
 export type DetailedRow = Required<Pick<PickRow, "label" | "detail">>;

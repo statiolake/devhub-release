@@ -1,13 +1,12 @@
 /**
- * Which Node build a host is given (`nodeBuild.ts`), from what real hosts'
- * C libraries printed for `HOST_LIBC_PROBE` (captured from each distribution's
- * image; `docs/bundled-binaries.md`, "Node on a host").
+ * From what real hosts' C libraries printed for `HOST_LIBC_PROBE`, captured
+ * from each distribution's image.
  */
 
 import { describe, expect, it } from "vitest";
 import { hostLibc, nodeBuildFor } from "./nodeBuild.js";
 
-/** What each host printed. Alpine's `getconf` fails; its `ldd` is musl's. */
+/** Alpine's `getconf` fails; its `ldd` is musl's. */
 const SAID = {
 	centos7: "glibc 2.17\n",
 	ubuntu1804: "glibc 2.27\n",

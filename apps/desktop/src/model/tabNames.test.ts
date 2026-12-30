@@ -1,31 +1,25 @@
-/** What a Workspace's tabs are called, and what of it stays where there is no room. */
-
-import { aPageId } from "./ids.testKit.js";
+import { aPageId, aPaneId, aTabId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import type { LayoutTab } from "./layoutShape.js";
-import { tabName, toldApart } from "./tabNames.js";
+import { type PageFaces, tabName, toldApart } from "./tabNames.js";
 
-const pane = (id: string): LayoutTab["root"] => ({
-  kind: "pane",
-  id: aPageId(id),
-  of: "terminal",
-});
+const SHELL = aPageId("shell");
+const faces: PageFaces = {
+  [SHELL]: { label: "bash · api", glyph: "terminal" },
+};
 const tab = (over: Partial<LayoutTab> = {}): LayoutTab => ({
-  root: pane("r1"),
-  focused: aPageId("r1"),
+  id: aTabId("tab"),
+  root: { kind: "pane", id: aPaneId("pane"), pageId: SHELL, coveredIds: [] },
+  focusedId: aPaneId("pane"),
   ...over,
 });
 
 describe("what a tab is called", () => {
   it("is the name the person gave, whatever its panes are called", () => {
-    expect(
-      tabName(tab({ name: "サーバー" }), { [aPageId("r1")]: "bash · api" }),
-    ).toBe("サーバー");
+    expect(tabName(tab({ name: "サーバー" }), faces)).toBe("サーバー");
   });
   it("is its focused pane's, and nothing while that has none", () => {
-    expect(tabName(tab(), { [aPageId("r1")]: "bash · api" })).toBe(
-      "bash · api",
-    );
+    expect(tabName(tab(), faces)).toBe("bash · api");
     expect(tabName(tab(), {})).toBe("");
   });
 });

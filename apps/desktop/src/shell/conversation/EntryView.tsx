@@ -1,15 +1,10 @@
 /**
  * One entry of a transcript, and — for a tool call — everything under it.
  *
- * One component draws an entry wherever it stands: at the top level, or
- * inside a subagent inside a subagent. Depth is only an indentation, and the
- * indentation stops growing at the third level so a deep tree does not walk
- * off the side of the pane.
- *
- * Every entry is memoized on its own object. The fold replaces only the
- * entries an event touches, and `entryTree` keeps each parent's list of
- * children when none of them changed, so a delta redraws the answer it grew
- * and leaves the other two thousand where they are.
+ * Every entry is memoized on its own object. The fold replaces only the entries
+ * an event touches, and `entryTree` keeps each parent's list of children when
+ * none of them changed, so a delta redraws the answer it grew and leaves the
+ * other two thousand where they are.
  */
 
 import { useDisclosure } from "./useDisclosure";
@@ -43,7 +38,7 @@ import {
 import { Fold } from "../components/Fold";
 import { EntryIssueEvidence } from "./issueHistory";
 import { RequestCard } from "./RequestCard";
-import { SubagentMessage } from "./SubagentMessage";
+import { SubagentMessage, SubagentPrompt } from "./SubagentMessage";
 import { SubagentCardActions, SubagentElsewhere } from "./SubagentCard";
 import { useSubagentPlace } from "./subagentLayout";
 import { DenialLine, ReadableView, ToolBody, ToolSummary } from "./ToolCall";
@@ -53,18 +48,14 @@ import { CopyDetail } from "./CopyDetail";
 import { CommandView, CompactionView, TurnEndView } from "./TranscriptLines";
 
 /**
- * The entry tree the surface draws, which every tool call reads its own
- * children and requests from: a store (`EntryTreeStore`), not the tree
- * itself in a context, so a new tree each frame does not make React look
- * through the whole transcript for its readers, nor draw every tool call
- * again to look its children up — only those whose part of it changed are
- * told, and draw again.
+ * The entry tree the surface draws, as a store: with the tree itself in a
+ * context, a new one each frame would make React look through the whole
+ * transcript for its readers.
  */
 export const EntryTreeContext = createContext<EntryTreeStore | undefined>(
   undefined,
 );
 
-/** The store for `tree`, kept for the caller's life and published on each commit. */
 export function useEntryTreeStore(tree: EntryTree): EntryTreeStore {
   const [store] = useState(() => new EntryTreeStore(tree));
   store.set(tree);
@@ -72,12 +63,10 @@ export function useEntryTreeStore(tree: EntryTree): EntryTreeStore {
   return store;
 }
 
-/** A tool call's part of the tree: its children, its requests, whether it shows the plan. */
 interface ToolPart {
   readonly childEntries: readonly TranscriptEntry[];
   readonly requests: readonly PendingRequest[];
   readonly planShown: boolean;
-  /** The turn waits on the call's work, which the CLI can move to the background. */
   readonly backgroundable: boolean;
 }
 
@@ -110,7 +99,10 @@ function useToolPart(id: EntryId): ToolPart {
   return useSyncExternalStore(subscribe, read);
 }
 
-/** The deepest level that still indents. */
+/**
+ * The deepest level that still indents: a deep tree must not walk off the side
+ * of the pane.
+ */
 const MAX_INDENT = 3;
 
 const ToolView = memo(function ToolView({
@@ -135,7 +127,7 @@ const ToolView = memo(function ToolView({
     >
       {/* Folded until asked for: output is most of a transcript's bulk, and
           a closed `<details>` keeps it out of layout. It is still in the
-          document, so Cmd+F finds it and opens the entry it is in. */}
+          document, so the find bar finds it and opens the entry it is in. */}
       <details className="conversation-tool">
         <ToolSummary entry={entry} backgroundable={backgroundable} />
         <ToolBody entry={entry} />
@@ -148,8 +140,6 @@ const ToolView = memo(function ToolView({
       {entry.workflow !== undefined ? (
         <WorkflowCard run={entry.workflow} />
       ) : entry.background?.summary ? (
-        // How a background task the call started ended, in the CLI's one
-        // line; how it stands is the call's own mark.
         <div
           className="conversation-tool-background"
           data-state={entry.background.state}
@@ -175,22 +165,15 @@ const ToolView = memo(function ToolView({
             {spawns.model ? (
               <code className="mac-flag">{spawns.model}</code>
             ) : null}
-            {/* Where its work can be drawn instead: at the head row's
-                trailing end, not on a row of their own under the card. */}
             <SubagentCardActions entry={{ ...entry, spawns }} />
           </summary>
-          {/* Its work is drawn in one place at a time (`SubagentPanes`):
-              here, unless it is in the column or filling the pane. */}
+          {/* Its work is drawn in one place at a time (`SubagentPanes`). */}
           {place === "inline" ? (
             <div
               className="conversation-subagent-entries"
               data-indented={depth + 1 >= MAX_INDENT ? "full" : undefined}
             >
-              {spawns.prompt ? (
-                <div className="conversation-subagent-prompt">
-                  {spawns.prompt}
-                </div>
-              ) : null}
+              <SubagentPrompt prompt={spawns.prompt} />
               {childEntries.map((child) => (
                 <EntryView key={child.id} entry={child} depth={depth + 1} />
               ))}
@@ -206,9 +189,8 @@ const ToolView = memo(function ToolView({
 });
 
 /**
- * Looks up the tool call's own children and requests, and hands them down as
- * props: the lookup runs whenever the tree is committed (`EntryTreeContext`),
- * and the drawing only when what it drew has changed.
+ * The lookup apart from the drawing: a tool call looks its part up when the
+ * tree says it changed, and draws only when what it drew has.
  */
 function ToolEntryView({
   entry,

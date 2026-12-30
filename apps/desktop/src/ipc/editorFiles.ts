@@ -5,6 +5,7 @@
  * `search.ts`.
  */
 
+import type { ExtensionKey } from "../model/page.js";
 import type { EditorFileAt } from "../model/editorFileAt.js";
 import type { DirectoryEntry } from "../model/directoryEntry.js";
 import type { DecodedText } from "../model/textEncoding.js";
@@ -17,6 +18,7 @@ import type { FileTreeCommandsWire } from "./extensionCommands.js";
 import {
 	absolutePath,
 	by,
+	extensionKey,
 	flag,
 	kindsOf,
 	listOf,
@@ -32,7 +34,6 @@ import {
 	whole,
 } from "./takes.js";
 
-/** A directory's entries, as the file tree lists it (`main/editorHost/files.ts`). */
 export type EditorListingWire =
 	| {
 			readonly kind: "entries";
@@ -48,13 +49,11 @@ export type EditorListingWire =
 			readonly unanswered?: true;
 	  };
 
-/** A followed directory's entries changed. */
 export interface EditorDirectoryChangeWire {
 	readonly directory: string;
 	readonly listing: EditorListingWire;
 }
 
-/** A create, rename or delete (a workspace edit's, `workspaceEdit.ts`): done, or why not. */
 export type EditorPathDoneWire =
 	| { readonly kind: "done" }
 	| { readonly kind: "failed"; readonly reason: string };
@@ -97,7 +96,7 @@ export type EditorTreeOpWire = { readonly root: string } & (
 	  }
 );
 
-/** What a tree operation did: each path it made (`from` where it came from), and each it could not, with why. */
+/** `from`: where what it made came from. */
 export interface EditorTreeDoneWire {
 	readonly done: readonly {
 		readonly from?: string;
@@ -109,31 +108,24 @@ export interface EditorTreeDoneWire {
 	}[];
 }
 
-/** A file as the Editor reads it (`main/editorHost/files.ts`). */
 export type EditorFileReadWire =
 	| ({
 			readonly kind: "text";
 			/** sha256 of the file's bytes. */
 			readonly hash: string;
 			/**
-			 * The file's own path, where that is not the path asked: a link was
-			 * followed, or the disk ignores case and has another. Left out as well
-			 * when the machine could not say.
+			 * The file's own path, where that is not the path asked (`FileFound`).
+			 * Left out as well when the machine could not say.
 			 */
 			readonly real?: string;
 	  } & DecodedText)
 	/** Nothing at the path: a new file. */
 	| { readonly kind: "absent" }
-	/**
-	 * Past VS Code's large-file confirmation limit (`CONFIRM_REMOTE_BYTES`
-	 * on another machine): read only once the person says so (`readEditorFile`'s `large`).
-	 */
+	/** Past the size a read asks at (`confirmBytes`). */
 	| { readonly kind: "large"; readonly bytes: number }
 	/**
-	 * Not opened, and why (`binary or not UTF-8, not opened`): the file's
-	 * state, which the Editor says as Vim would. `failed` when the read
-	 * itself failed (the machine, the connection): DevHub's failure, which
-	 * the page hands to main's notices instead.
+	 * `failed`: the read itself did (the machine, the connection), and not for
+	 * what the file is.
 	 */
 	| {
 			readonly kind: "refused";
@@ -141,8 +133,10 @@ export type EditorFileReadWire =
 			readonly failed?: true;
 	  };
 
-/** `:w`: the text, and the hash the buffer was read at (`null`: the file was not there). */
-/** Its text, and what it is written in: a character the encoding has not refuses the write. */
+/**
+ * `:w`. A character the encoding has not refuses the write. `hash`: what the
+ * buffer was read at; `null`: the file was not there.
+ */
 export interface EditorFileWriteWire extends Omit<DecodedText, "ambiguous"> {
 	readonly file: FileRef;
 	readonly hash: string | null;
@@ -156,7 +150,6 @@ export type EditorFileWrittenWire =
 			readonly hash: string;
 			/** The bytes written, BOM included. */
 			readonly bytes: number;
-			/** The file was not there before. */
 			readonly created: boolean;
 	  }
 	/** The file is not what the buffer was read at (`E949`). */
@@ -168,17 +161,13 @@ export type EditorFileWrittenWire =
 			readonly unversioned?: true;
 	  };
 
-/** A watched file changed on disk: what it reads now (`absent`: deleted). */
+/** What a watched file reads now (`absent`: deleted). */
 export interface EditorFileChangeWire {
 	readonly file: FileRef;
 	readonly read: EditorFileReadWire;
 }
 
-/**
- * A search of the Workspace's folder on its machine (`main/editorHost/search.ts`):
- * its files, or the lines matching a pattern. `id` is the page's; a newer
- * request cancels the older one, whatever its id.
- */
+/** `id` is the page's. Each is a search of its own, until its page cancels it. */
 export type EditorSearchRequestWire =
 	| { readonly id: number; readonly kind: "files" }
 	| {
@@ -192,7 +181,10 @@ export type EditorSearchRequestWire =
 			readonly ignored: boolean;
 	  };
 
-/** One match of a grep: `path` relative to the Workspace's folder, 1-based line and column (ripgrep's, in bytes). */
+/**
+ * `path` relative to the Workspace's folder, 1-based line and column
+ * (ripgrep's, in bytes).
+ */
 export interface EditorGrepMatchWire
 	extends Required<Pick<EditorFileAt, "path" | "line" | "column">> {
 	readonly text: string;
@@ -217,7 +209,6 @@ export type EditorSearchEventWire =
 	| {
 			readonly id: number;
 			readonly kind: "done";
-			/** How many results were sent. */
 			readonly count: number;
 			/** The search was stopped at `count` results: there are more. */
 			readonly capped: boolean;
@@ -231,7 +222,6 @@ export type EditorSearchEventWire =
 			readonly message: string;
 	  };
 
-/** A file of the Workspace, as a page names one. */
 export const workspaceFile: Take<FileRef> = readBy(
 	(given) =>
 		isFileRef(given) ? { on: given.on, path: given.path } : undefined,
@@ -275,12 +265,9 @@ export const EDITOR_FILE_CALLS = family(
 	"editorFiles",
 	{
 		/**
-		 * A file of the Workspace (`docs/editor.md` "Files"): on its machine, or
-		 * a container file through its toolchain (refused without a
-		 * container). `large`: read it even past the large-file confirmation
-		 * limit (the person said so). `atMost`: a file of more bytes is said to
-		 * be large, not read (the picker's preview). `decoding`: how its bytes
-		 * are taken as text.
+		 * A container file is refused without a container (`docs/editor.md` "Files").
+		 * `large`: read it whatever its size (the person said so). `atMost`: a file
+		 * of more bytes is said to be large, not read (the picker's preview).
 		 */
 		readEditorFile: call<
 			(
@@ -297,12 +284,8 @@ export const EDITOR_FILE_CALLS = family(
 				["atMost", optional(whole)],
 			),
 		}),
-		/**
-		 * The attached container's name (`api`), for a container file's
-		 * breadcrumb; `null` with none attached.
-		 */
+		/** `api`, for a container file's breadcrumb; `null` with none attached. */
 		getEditorContainer: call<() => string | null>({ heard: nothing }),
-		/** Write a buffer, checked against the hash it was read at unless `force`. */
 		writeEditorFile: call<
 			(request: EditorFileWriteWire) => EditorFileWrittenWire
 		>({
@@ -312,25 +295,19 @@ export const EDITOR_FILE_CALLS = family(
 		watchEditorFiles: send<(files: readonly FileRef[]) => void>({
 			heard: takes(["files", listOf(workspaceFile)]),
 		}),
-		/** Every change on disk to a followed file. */
 		onEditorFileChanged: push<EditorFileChangeWire>(),
-		/**
-		 * List the Workspace's files or grep them, on its machine, streamed
-		 * through `onEditorSearch`. A newer request cancels the older.
-		 */
+		/** Streamed through `onEditorSearch`. */
 		searchEditorFiles: send<(request: EditorSearchRequestWire) => void>({
 			heard: takes(["request", search]),
 		}),
-		/** Stop the search `id` (nothing more is said for it). */
 		cancelEditorSearch: send<(id: number) => void>({
 			heard: takes(["id", whole]),
 		}),
 		onEditorSearch: push<EditorSearchEventWire>(),
-		/** The file tree: a directory's entries, on the Workspace's machine. */
 		listEditorDirectory: call<(path: string) => EditorListingWire>({
 			heard: takes(["path", absolutePath]),
 		}),
-		/** Make a directory or an empty file (and the directories on the way). */
+		/** The directories on the way too. */
 		createEditorPath: call<
 			(path: string, directory: boolean) => EditorPathDoneWire
 		>({
@@ -339,36 +316,32 @@ export const EDITOR_FILE_CALLS = family(
 		renameEditorPath: call<(from: string, to: string) => EditorPathDoneWire>({
 			heard: takes(["from", absolutePath], ["to", absolutePath]),
 		}),
-		/** Delete a file or a directory and everything in it (a workspace edit's: the tree trashes). */
+		/** With everything in it. A workspace edit's: the tree trashes. */
 		deleteEditorPath: call<(path: string) => EditorPathDoneWire>({
 			heard: takes(["path", absolutePath]),
 		}),
-		/** One of the file tree's file operations, confined to its root (`EditorTreeOpWire`). */
 		editorTreeOp: call<(op: EditorTreeOpWire) => EditorTreeDoneWire>({
 			heard: takes(["op", treeOp]),
 		}),
-		/** Show `path` in Finder (this Mac's Workspace only; elsewhere refused). */
+		/** This Mac's Workspace only; elsewhere refused. */
 		revealEditorPath: call<(path: string) => EditorPathDoneWire>({
 			heard: takes(["path", absolutePath]),
 		}),
-		/** The enabled extensions' file tree entries (`command.fileTree`), in the configuration's order. */
+		/** In the configuration's order. */
 		editorFileTreeEntries: call<() => readonly FileTreeCommandsWire[]>({
 			heard: nothing,
 		}),
-		/**
-		 * A file tree entry of `repository` chosen on `paths` (under `root`, the
-		 * tree's): its subcommand run with them (`FileTreeCommandContext`).
-		 */
+		/** `root` is the tree's (`FileTreeCommandContext`). */
 		runEditorFileTreeEntry: call<
 			(
-				repository: string,
+				repository: ExtensionKey,
 				id: string,
 				root: string,
 				paths: readonly string[],
 			) => void
 		>({
 			heard: takes(
-				["repository", text],
+				["repository", extensionKey],
 				["id", text],
 				["root", absolutePath],
 				[

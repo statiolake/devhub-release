@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-/** What the frame script says of its document (`framesProtocol.ts`). */
 
 import { afterEach, expect, it, vi } from "vitest";
 import { MODIFIER_KEYS } from "../../model/vimKeys.js";
@@ -42,7 +41,6 @@ it("goes back to the page at a second <Esc>, any key held for another between th
 	const frame = document.body.appendChild(document.createElement("iframe"));
 	const inside = frame.contentWindow as Window & typeof globalThis;
 	inside.eval(FRAME_SCRIPT);
-	/** How many times `keys` go back to the page. */
 	const left = (...keys: string[]): number =>
 		keys.filter((key) => {
 			const press = new inside.KeyboardEvent("keydown", {
@@ -56,4 +54,19 @@ it("goes back to the page at a second <Esc>, any key held for another between th
 	expect(left("Escape", "a", "Escape", "a")).toBe(0);
 	for (const held of MODIFIER_KEYS)
 		expect(left("Escape", held, "Escape"), held).toBe(1);
+});
+
+it("leaves an input method its <Esc>: two that give up its words leave no frame", () => {
+	const frame = document.body.appendChild(document.createElement("iframe"));
+	const inside = frame.contentWindow as Window & typeof globalThis;
+	inside.eval(FRAME_SCRIPT);
+	for (const _ of [1, 2]) {
+		const press = new inside.KeyboardEvent("keydown", {
+			key: "Escape",
+			isComposing: true,
+			cancelable: true,
+		});
+		inside.dispatchEvent(press);
+		expect(press.defaultPrevented).toBe(false);
+	}
 });

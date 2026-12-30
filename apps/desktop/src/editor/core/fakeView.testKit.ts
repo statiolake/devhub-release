@@ -1,30 +1,11 @@
 /**
- * `FakeView`: the `WindowView` of vitest (`docs/editor.md` "The view:
- * Monaco", "Tests"). Monospace: one x unit per screen cell, a tab to the
- * buffer's tab size, East Asian wide characters and emoji two cells. Lines
- * wrap at a fixed width (`wrap` cells; none by default), so the display
- * motions (`gj gk g0 g$ gm`, `H M L`, the scroll keys) are unit-testable.
- * Folding is Monaco's indentation rule (`folding`): a line the next
- * non-blank line is indented past starts a region that ends before the next
- * line indented no deeper (blank lines in between belong to it, and the line
- * that closes a block, `}`, does not; with `offSide`, the blank lines at its
- * end do not either). A collapsed region's lines after its
- * first are not view lines.
+ * `FakeView`: the `WindowView` of vitest, which `view.suite.ts` runs the same
+ * cases on as on Monaco's (`docs/editor.md` "The view: Monaco").
  *
- * Its insert primitives do what Monaco's commands do at every cursor, as far
- * as the engine's tests need: `type` inserts, `newline` keeps the indent of
- * the line before the cursor, written anew in steps of the indent size
- * (Monaco's auto-indent, at its simplest),
- * `deleteLeft` / `deleteRight` remove a grapheme or join lines
- * (`deleteLeft` in the indent goes to the stop before), `tab` indents to the
- * next indent stop, `outdent` to the one before. `view.suite.ts` runs the same
- * cases on this view and on Monaco's. Unlike
- * Monaco, typing makes no undo stops of its own: an insert is one undo group
- * here, while in the app Monaco's typing stops split it (`docs/editor.md`
- * "Undo"), so a test must not count on one or the other.
- *
- * Everything the engine told it is kept for tests to read: `shown`,
- * `highlights`, `inputEditable`, `top`.
+ * Its insert primitives do what Monaco's commands do as far as the engine's
+ * tests need: `newline` is Monaco's auto-indent at its simplest. Unlike Monaco,
+ * typing makes no undo stops of its own (`docs/editor.md` "Undo, change
+ * grouping and `.`"), so a test must not count on one or the other.
  */
 
 import { clamp } from "../../model/clamp";
@@ -32,6 +13,7 @@ import { graphemes } from "../../model/graphemes";
 import { rangeInLine } from "../../model/rangeInLine";
 import type { TextBuffer } from "./buffer";
 import { mapPos, normalise } from "./cursors";
+import { stopBefore } from "./indents";
 import { indentOfCells } from "./textFormat";
 import {
   type CursorPlaces,
@@ -45,7 +27,7 @@ import {
   range,
 } from "./types";
 import {
-  cellWidth,
+  cellsOf,
   indentOf,
   previousGrapheme,
   nextGrapheme,
@@ -93,7 +75,6 @@ export class FakeView implements WindowView {
   readonly width: number;
   /** The first visible view line. */
   top = 1;
-  /** What `showCursors` was last given. */
   shown: { set: CursorSet; mode: Mode } | undefined;
   readonly highlights = new Map<HighlightKind, readonly Range[]>();
   inputEditable = false;
@@ -153,7 +134,6 @@ export class FakeView implements WindowView {
     return hidden;
   }
 
-  /** The first view line of each model line, and the row count. */
   private firstViewLine(lineNumber: number): number {
     const hidden = this.hiddenLines();
     const line = hidden.get(lineNumber) ?? lineNumber;
@@ -309,8 +289,6 @@ export class FakeView implements WindowView {
       ) {
         end++;
       }
-      // The region stops before the next line indented no deeper; blank
-      // lines after the block's last line belong to it.
       while (this.offSide && indents[end] < 0) end--;
       if (end - l < 1) continue;
       regions.push({
@@ -389,7 +367,7 @@ export class FakeView implements WindowView {
       this.editAtCursors((place) => {
         const line = this.buffer.getLineContent(place.head.lineNumber);
         const { tabSize, insertSpaces } = this.buffer.getOptions();
-        const width = widthOf(
+        const width = cellsOf(
           indentOf(line).slice(0, place.head.column - 1),
           tabSize,
         );
@@ -411,20 +389,23 @@ export class FakeView implements WindowView {
       });
     },
     deleteLeft: () => {
-      this.editAtCursors(({ head }) => {
+      this.editAtCursors(({ head }, room) => {
         if (head.column > 1) {
           const line = this.buffer.getLineContent(head.lineNumber);
           const from = this.inIndent(head)
             ? indexAt(
                 line,
                 stopBefore(
-                  widthOf(line.slice(0, head.column - 1), this.tabSize()),
+                  cellsOf(line.slice(0, head.column - 1), this.tabSize()),
                   this.buffer.getOptions().indentSize,
                 ),
                 this.tabSize(),
               )
             : previousGrapheme(line, head.column - 1);
-          return { range: rangeOf(head.lineNumber, from + 1, head), text: "" };
+          return {
+            range: rangeOf(head.lineNumber, Math.max(from + 1, room), head),
+            text: "",
+          };
         }
         if (head.lineNumber === 1) return undefined;
         const above = head.lineNumber - 1;
@@ -480,7 +461,7 @@ export class FakeView implements WindowView {
       for (const lineNumber of lines) {
         const indent = indentOf(this.buffer.getLineContent(lineNumber));
         if (indent === "") continue;
-        const width = widthOf(indent, tabSize);
+        const width = cellsOf(indent, tabSize);
         edits.push({
           range: rangeOf(lineNumber, 1, {
             lineNumber,
@@ -498,23 +479,15 @@ export class FakeView implements WindowView {
 
   /** The x of a row's start within its line (wrapped rows start further right). */
   private rowStartX(p: Pos): number {
-    const tabSize = this.buffer.getOptions().tabSize;
-    const rows = this.rows(p.lineNumber);
-    const row = rows[this.rowIndexOf(p)];
+    const row = this.rows(p.lineNumber)[this.rowIndexOf(p)];
     const text = this.buffer.getLineContent(p.lineNumber);
-    let v = 0;
-    for (const g of graphemes(text)) {
-      if (g.index >= row.start) break;
-      v = g.text === "\t" ? v + tabSize - (v % tabSize) : v + cellWidth(g.text);
-    }
-    return v;
+    return cellsOf(text.slice(0, row.start), this.tabSize());
   }
 
   private tabSize(): number {
     return this.buffer.getOptions().tabSize;
   }
 
-  /** Only the line's indent is before `head`, and some of it is. */
   private inIndent(head: Pos): boolean {
     const line = this.buffer.getLineContent(head.lineNumber);
     return head.column > 1 && head.column - 1 <= indentOf(line).length;
@@ -530,9 +503,19 @@ export class FakeView implements WindowView {
   private editAtCursors(
     edit: (
       place: CursorPlaces["cursors"][number],
+      /** How far back it may take text on its line: to the cursor before it. */
+      room: number,
     ) => TextEdit | readonly TextEdit[] | undefined,
   ): void {
-    this.apply(this.current().cursors.flatMap((place) => edit(place) ?? []));
+    const { cursors } = this.current();
+    this.apply(
+      cursors.flatMap((place, i) => {
+        const before = i > 0 ? cursors[i - 1].head : undefined;
+        const room =
+          before?.lineNumber === place.head.lineNumber ? before.column : 1;
+        return edit(place, room) ?? [];
+      }),
+    );
   }
 
   private apply(edits: readonly TextEdit[]): void {
@@ -580,24 +563,12 @@ function indentLevel(line: string, tabSize: number): number {
   return -1;
 }
 
-/** The cells an indent takes. */
-function widthOf(indent: string, tabSize: number): number {
-  let width = 0;
-  for (const c of indent) width += c === "\t" ? tabSize - (width % tabSize) : 1;
-  return width;
-}
-
-/** The last stop, every `size` cells, before cell `width`. */
-function stopBefore(width: number, size: number): number {
-  return width === 0 ? 0 : width - 1 - ((width - 1) % size);
-}
-
 /** The index in `line`'s indent whose cell is the nearest to `width`. */
 function indexAt(line: string, width: number, tabSize: number): number {
   for (let i = 0; i < line.length; i++) {
-    const after = widthOf(line.slice(0, i + 1), tabSize);
+    const after = cellsOf(line.slice(0, i + 1), tabSize);
     if (after < width) continue;
-    const before = widthOf(line.slice(0, i), tabSize);
+    const before = cellsOf(line.slice(0, i), tabSize);
     return after - width < width - before ? i + 1 : i;
   }
   return line.length;

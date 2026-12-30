@@ -1,7 +1,7 @@
 /**
  * No Agent reads what the person has not sent (`docs/drafts.md`): nothing that
- * answers `devhub --tell` can get at the keeper of it (`drafts.ts`), nor at the
- * calls a page reads it by (`ipc/drafts.ts`).
+ * answers `devhub --tell` can get at the keeper of it, nor at the calls a page
+ * reads it by.
  *
  * Followed over every import, a type's too: what an answer is made of is given
  * to it as an object, and the type of one that has the keeper names it.
@@ -25,7 +25,6 @@ const imports = (path: string): readonly string[] =>
 		return [`${named}.ts`, `${named}.tsx`].filter((one) => files.has(one));
 	});
 
-/** Everything `entries` name, by any import, and so on. */
 function reached(entries: readonly string[]): ReadonlySet<string> {
 	const all = new Set(entries);
 	// A set gives what is added while it is walked too.

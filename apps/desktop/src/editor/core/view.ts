@@ -1,15 +1,7 @@
 /**
  * What the engine asks of a window on screen (`docs/editor.md` "The view:
- * Monaco").
- *
- * The engine works on model positions only. Wrapping, folding and layout
- * are the view's, and everything that depends on them goes through `View`:
- * `gj gk g0 g^ g$ gm`, `H M L`, the scroll keys, `zt zz zb`, and `j` / `k`
- * with curswant, which is a pixel x (`xOf`, `positionAtX`), so a vertical
- * move does not drift through narrow and wide glyphs.
- *
- * `MonacoView` implements it over Monaco's ViewModel; `FakeView`
- * (`fakeView.testKit.ts`) is monospace with a fixed wrap width for vitest.
+ * Monaco"). `MonacoView` implements it over Monaco's ViewModel; `FakeView`
+ * (`fakeView.testKit.ts`) stands in for it in vitest.
  */
 
 import type { LineSpan } from "./lineSpans";
@@ -22,7 +14,6 @@ import type {
   Range,
 } from "./types";
 
-/** A position in view coordinates: a view line (a screen row) and a column on it. */
 export interface RowPos {
   /** 1-based, counting screen rows after wrapping and folding. */
   readonly viewLine: number;
@@ -33,7 +24,6 @@ export interface RowPos {
   readonly column: number;
 }
 
-/** View lines, from the first to the last of them. */
 export interface ViewLines {
   readonly first: number;
   readonly last: number;
@@ -56,11 +46,7 @@ export interface View {
   windowRows(): number;
   /** The width of the text area, in the units of `xOf` (`gm`'s half a screen). */
   textAreaWidth(): number;
-  /**
-   * The width of one screen cell (a space), in the units of `xOf`. A
-   * curswant that is a column rather than a place on a line (`{N}|`, which
-   * may be past the line's end) is that many cells: `(N - 1) * cellWidth()`.
-   */
+  /** The width of one screen cell (a space), in the units of `xOf`. */
   cellWidth(): number;
   /** Horizontal visual x of a position: from the left edge of its row's text, in pixels. */
   xOf(p: Pos): number;
@@ -73,7 +59,6 @@ export interface View {
   positionAtX(viewLine: number, x: number): Pos;
 }
 
-/** The view line a cursor's head is on. */
 export function rowOf(
   view: Pick<View, "modelToView">,
   cursor: Pick<Cursor, "head">,
@@ -117,9 +102,7 @@ export interface FoldRegion extends LineSpan {
  * The window's folds (`docs/editor.md` "Folding"). The regions are the
  * indentation folds of the text as it is now (Monaco's own rule, the same in
  * `FakeView`): one per line that the next non-blank line is indented past,
- * ending before the next line indented no deeper. Everything Vim does with
- * them (`zo zc za zR zM zj [z`, which fold is "under the cursor") is the
- * core's, from this list.
+ * ending before the next line indented no deeper.
  */
 export interface Folding {
   /** Every region, by its first line (an outer region before the ones in it), start lines all distinct. */
@@ -131,10 +114,9 @@ export interface Folding {
 export type HighlightKind = "search" | "incsearch" | "substitute" | "yank";
 
 /**
- * Insert-mode primitives: Monaco's own commands at every Monaco cursor, so
- * auto-indent and multi-cursor typing are Monaco's. In insert and replace
- * mode Monaco's cursor controller is the authority over the cursors; the
- * engine reads them back with `cursors()` after each primitive.
+ * Monaco's own commands at every Monaco cursor, so auto-indent and multi-cursor
+ * typing are Monaco's; the engine reads the cursors back with `cursors()` after
+ * each (`docs/editor.md`, "Who owns the cursors depends on the mode").
  */
 export interface InsertPrimitives {
   /** Monaco's `type`: `text` at every cursor ("\n" is not for this: use `newline`). */
@@ -153,24 +135,14 @@ export interface InsertPrimitives {
   tab(): void;
   /** Monaco's `outdent`: one indent level less on every cursor's line. */
   outdent(): void;
-  /** Where Monaco's cursors are now. */
   cursors(): CursorPlaces;
 }
 
-/** How a position comes into view (`WindowView.reveal`). */
 export type Reveal = "minimal" | "place" | "centerIfOutside";
 
-/** Where in the window a line is put. */
 export type ScrollPlace = "top" | "center" | "bottom";
 
-/** A window on screen: its geometry and what the engine tells it to do. */
 export interface WindowView extends View {
-  /**
-   * Draw these cursors. Outside insert and replace mode they are DevHub's
-   * block carets (and in visual mode the selections, with the engine's
-   * inclusive ends); in insert and replace mode they become Monaco's own
-   * cursors, which the insert primitives then move.
-   */
   showCursors(set: CursorSet, mode: Mode): void;
   setHighlights(kind: HighlightKind, ranges: readonly Range[]): void;
   scrollToViewLine(viewLine: number, at: ScrollPlace): void;
@@ -178,16 +150,14 @@ export interface WindowView extends View {
   scrollByViewLines(n: number): void;
   /**
    * Scroll `pos` into view. `"minimal"`: the person's own moves, by as little
-   * as it takes. `"place"`: a place opened from outside the text (a link, a
-   * search result, a definition): in the middle, as `zz`, unless it is in
-   * view with `PLACE_LINES` around it, when nothing scrolls.
-   * `"centerIfOutside"`: what a search line typed so far finds.
+   * as it takes. `"place"`: a place opened from outside the text
+   * (`docs/editor.md`, "A place opened from outside the text"; `PLACE_LINES`
+   * around it). `"centerIfOutside"`: what a search line typed so far finds.
    */
   reveal(pos: Pos, how: Reveal): void;
   readonly insert: InsertPrimitives;
   /** `insert` for keys the person did not type (`EngineCore.insert`): Monaco makes no typing stops of its own in them. */
   readonly insertFed: InsertPrimitives;
   readonly folding: Folding;
-  /** The IME switch: the input is editable only in insert and replace mode. */
   setInputEditable(editable: boolean): void;
 }

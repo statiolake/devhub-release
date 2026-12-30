@@ -3,8 +3,8 @@
  * by the DevHub of tomorrow, and written by the one of yesterday.
  */
 
-import { agentIdWritten } from "../../model/ids.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import { type AgentId, readId } from "../../model/ids.js";
+import { anAgentId, anExtension } from "../../model/ids.testKit.js";
 import { aLoginEntry } from "../secrets/logins.testKit.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,22 +17,22 @@ import { LoginBook } from "../secrets/logins.js";
 import { SecretUsed } from "../secrets/secretUsed.js";
 import { WebSessions } from "../web/webSessions.js";
 
+const AGENT = anAgentId("00000000-0000-4000-8000-0000000000a1");
 const NOTES = {
 	key: "notes",
 	called: "",
 	lost: "メモは空から始めます",
-	id: agentIdWritten,
+	id: readId<AgentId>,
 	written: (id: string) => id,
 	decode: (value: unknown) => value,
 };
 const LOCKED = {
-	repository: "alice/sample.devhub",
+	repository: anExtension("alice/sample.devhub"),
 	tag: "v1.0.0",
 	sha256: "0".repeat(64),
 	installedAt: "2026-01-01T00:00:00Z",
 };
 
-/** Each file: written by its store, then read by it: what it gives back. */
 const FILES: Record<
 	string,
 	{
@@ -44,21 +44,16 @@ const FILES: Record<
 > = {
 	"notes.json": {
 		write: (path) => {
-			AgentRecords.load(
-				path,
-				NOTES,
-				() => new Set([anAgentId("a1")]),
-			).records.set(anAgentId("a1"), {
-				text: "x",
-			});
+			AgentRecords.load(path, NOTES, () => new Set([AGENT])).records.set(
+				AGENT,
+				{
+					text: "x",
+				},
+			);
 		},
 		read: (path) =>
-			AgentRecords.load(
-				path,
-				NOTES,
-				() => new Set([anAgentId("a1")]),
-			).records.get(anAgentId("a1")),
-		holds: { version: 1, notes: { a1: { text: "x" } } },
+			AgentRecords.load(path, NOTES, () => new Set([AGENT])).records.get(AGENT),
+		holds: { version: 1, notes: { [AGENT]: { text: "x" } } },
 		gives: { text: "x" },
 	},
 	"logins.json": {

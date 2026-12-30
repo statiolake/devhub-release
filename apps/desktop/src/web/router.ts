@@ -1,23 +1,20 @@
 /**
- * The phone page's addresses (`docs/web-ui.md`, "Addresses and Back").
- *
- * One document, an address per pane, kept with the History API: opening a
- * pane pushes its address, so the browser's Back and Forward walk the panes
- * the person opened rather than leaving the page, and a reload or a bookmark
- * shows the pane its address names. The router is also the phone's
- * selection: what the window at the desk shows is the window's own.
+ * The phone page's addresses (`docs/web-ui.md`, "Addresses and Back"): the
+ * router is also the phone's selection, apart from the window's.
  */
 
-import type { NodeText } from "../model/plan";
-import { agentIdWritten, type AgentId } from "../model/ids";
-import { parseTaskId, type TaskId } from "../model/orchestrationIds";
+import type { NodeRef } from "../model/plan";
+import { type AgentId, readId, type TaskId } from "../model/ids";
 import { Listeners } from "../model/listeners";
 
 export type Route =
   | { readonly kind: "agents" }
   | { readonly kind: "agent"; readonly agentId: AgentId }
-  /** `popover`: the node whose popover is open over the diagram, the entry's state and no part of the address. */
-  | { readonly kind: "orchestrator"; readonly popover?: NodeText }
+  /**
+   * `popover`: the node whose popover is open over the diagram, no part of the
+   * address.
+   */
+  | { readonly kind: "orchestrator"; readonly popover?: NodeRef }
   | { readonly kind: "task"; readonly id: TaskId }
   /** An address that names nothing: the Sidebar is shown, and says so. */
   | { readonly kind: "unknown"; readonly path: string };
@@ -31,7 +28,6 @@ function segment(raw: string): string | undefined {
   }
 }
 
-/** What an address names. */
 export function parseRoute(pathname: string): Route {
   const parts = pathname.split("/").filter((part) => part !== "");
   if (parts.length === 0) return { kind: "agents" };
@@ -40,18 +36,18 @@ export function parseRoute(pathname: string): Route {
   if (first === "orchestrator" && parts.length === 1)
     return { kind: "orchestrator" };
   if (first === "task" && second !== undefined && parts.length === 2) {
-    const id = /^\d+$/u.test(second) ? parseTaskId(second) : undefined;
+    const id = readId<TaskId>(segment(second));
     if (id !== undefined) return { kind: "task", id };
   }
   if (first === "agent" && second !== undefined && parts.length === 2) {
-    const agentId = agentIdWritten(segment(second));
+    const agentId = readId<AgentId>(segment(second));
     // As the address has it: whether there is one, the snapshot says.
     if (agentId !== undefined) return { kind: "agent", agentId };
   }
   return { kind: "unknown", path: pathname };
 }
 
-/** The address of a route: `parseRoute(routePath(route))` is `route`. */
+/** `parseRoute(routePath(route))` is `route`. */
 export function routePath(route: Route): string {
   switch (route.kind) {
     case "agents":
@@ -61,13 +57,13 @@ export function routePath(route: Route): string {
     case "orchestrator":
       return "/orchestrator";
     case "task":
-      return `/task/${String(route.id)}`;
+      return `/task/${encodeURIComponent(route.id)}`;
     case "unknown":
       return route.path;
   }
 }
 
-/** The route a pane's back arrow goes up to: the pane it was opened from. */
+/** What a pane's back arrow goes up to. */
 export function routeUp(route: Route): Route | undefined {
   switch (route.kind) {
     case "task":
@@ -83,25 +79,24 @@ export function routeUp(route: Route): Route | undefined {
 
 export interface Router {
   current(): Route;
-  /** Open a pane: a new entry of the history, or this one replaced. */
+  /** A new entry of the history, or this one replaced. */
   navigate(route: Route, options?: { readonly replace?: boolean }): void;
   /**
    * Up to the pane `route` was opened from: Back when that is the entry
    * behind this one (so Forward comes back), else that pane pushed.
    */
   up(): void;
-  /** Open, move or close (`undefined`) the diagram's popover: this entry's state, never a step. */
-  keepPopover(ref: NodeText | undefined): void;
+  /** Opened, moved or closed (`undefined`): this entry's state, never a step. */
+  keepPopover(ref: NodeRef | undefined): void;
   subscribe(listener: (route: Route) => void): () => void;
 }
 
-/** History-state mark: the page pushed this entry, over the one behind it. */
+/** On an entry the page made. */
 interface EntryState {
   readonly devhub: true;
   /** The path of the entry behind this one, when the page pushed it. */
   readonly from?: string;
-  /** The popover open over the diagram, when the entry is the Orchestrator's. */
-  readonly popover?: NodeText;
+  readonly popover?: NodeRef;
 }
 
 export function createRouter(window: Window): Router {
@@ -132,23 +127,26 @@ export function createRouter(window: Window): Router {
     "",
     routePath(route) + window.location.search,
   );
+  const push = (path: string) => {
+    const state: EntryState = {
+      devhub: true,
+      from: window.location.pathname,
+    };
+    window.history.pushState(state, "", path);
+  };
   return {
     current: () => route,
     navigate: (next, options) => {
       const path = routePath(next);
       if (path === window.location.pathname && options?.replace !== true)
         return;
-      const state: EntryState = {
-        devhub: true,
-        from: window.location.pathname,
-      };
       if (options?.replace === true)
         window.history.replaceState(
           { ...(window.history.state as object), devhub: true },
           "",
           path,
         );
-      else window.history.pushState(state, "", path);
+      else push(path);
       changed();
     },
     up: () => {
@@ -156,11 +154,7 @@ export function createRouter(window: Window): Router {
       if (parent === undefined) return;
       if (stateNow()?.from === routePath(parent)) window.history.back();
       else {
-        window.history.pushState(
-          { devhub: true, from: window.location.pathname },
-          "",
-          routePath(parent),
-        );
+        push(routePath(parent));
         changed();
       }
     },

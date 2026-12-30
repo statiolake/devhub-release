@@ -1,21 +1,13 @@
 /**
- * Who is signed in to the page for a phone (`docs/web-ui.md`).
+ * Who is signed in to the page for a phone (`docs/web-ui.md`, "Signing in a
+ * phone" and "Authentication and exposure").
  *
- * A phone signs in by reading a QR code DevHub shows in its own window
- * (Settings → Phone): the code carries a one-time sign-in code, good for a
- * few minutes and once, kept only in memory. Redeeming it gives the phone a
- * session, good for a week, of two random secrets, asked for together: one in
- * an HttpOnly cookie, which no script reads but which a browser sends to every
- * server at the address whatever its port, and one the page keeps itself,
- * which only this page has (`web/pageSecret.ts`).
+ * No request to the page can make a code.
  *
- * Sessions outlive a restart: they are kept in the user-data directory, in
- * `web-sessions.json` (mode 0600), each by the SHA-256 of its secrets, never
- * the secrets themselves, so the file does not sign anyone in; a sign-out is on
- * disk before it is answered, so it is not undone by a crash. Nothing extends a
- * session: within its last day the page says so, and the person reads a new
- * code from DevHub's window. No request to the page can make a code; that
- * is the point of showing it on the machine.
+ * A session is two secrets, asked for together: a cookie, which no script
+ * reads, and one the page keeps itself (`web/pageSecret.ts`). The file holds
+ * their hashes, so it signs nobody in. A sign-out is on disk before it is
+ * answered, so a crash does not undo it.
  */
 
 import type { Brand } from "../../model/brand.js";
@@ -32,6 +24,7 @@ import {
 	type LeaveOut,
 	readJsonFile,
 	recordForm,
+	readInPart,
 } from "../storage/jsonFile.js";
 import { type PhoneSignInWire, CODE_MS, SESSION_MS } from "../../ipc/web.js";
 import { writeFileAtomic } from "../../model/atomicFile.js";
@@ -40,7 +33,7 @@ import { DAY_MS } from "../../model/clock.js";
 
 /** Within this much of its end, the page asks for a new sign-in. */
 export const RENEW_WARNING_MS = DAY_MS;
-/** At most this many sessions; the oldest goes first beyond it. */
+/** The oldest goes first beyond it. */
 const MAX_SESSIONS = 20;
 
 export function webSessionsPath(userDataPath: string): string {
@@ -70,9 +63,7 @@ export interface PhoneSecrets {
 const isHash = (value: unknown): boolean =>
 	typeof value === "string" && isSha256Hex(value);
 
-function hashOf(secret: string): string {
-	return sha256Hex(secret);
-}
+const newSecret = (): string => randomBytes(32).toString("base64url");
 
 function sameHash(a: string, b: string): boolean {
 	const left = Buffer.from(a, "hex");
@@ -125,9 +116,7 @@ export class WebSessions {
 	readonly #path: string;
 	readonly #now: () => number;
 	#sessions: StoredWebSession[];
-	/** Who is told that a phone was signed out (`onEnded`). */
 	readonly #endedListeners = new Listeners<() => void>();
-	/** Who is told that who is signed in changed (`onChanged`). */
 	readonly #changedListeners = new Listeners<() => void>();
 	/** Codes shown and not yet read: hash → when it stops being good. */
 	readonly #codes = new Map<string, number>();
@@ -140,7 +129,6 @@ export class WebSessions {
 		const { sessions, problem, withoutSome } = WebSessions.#load(path);
 		this.#sessions = sessions;
 		this.problem = problem;
-		// Written now: the next start has nothing of it to say again.
 		if (withoutSome) this.#save();
 	}
 
@@ -150,16 +138,16 @@ export class WebSessions {
 		withoutSome?: boolean;
 	} {
 		try {
-			const { value, refused } = readJsonFile(
+			const read = readJsonFile(
 				path,
 				decodeSessions,
 				"すべてのスマートフォンをサインアウトしました",
 			);
 			return {
-				sessions: value ?? [],
-				...(refused === undefined
+				sessions: read.value ?? [],
+				...(read.refused === undefined
 					? {}
-					: { problem: refused, withoutSome: value !== undefined }),
+					: { problem: read.refused, withoutSome: readInPart(read) }),
 			};
 		} catch (error) {
 			// The page for a phone is not what DevHub's start hangs on: it runs
@@ -189,27 +177,22 @@ export class WebSessions {
 		return this.#sessions.length !== before;
 	}
 
-	/** A new code for the window to show: good for `CODE_MS`, once. */
 	mintCode(): { readonly code: string; readonly expiresAt: number } {
 		this.#prune();
 		const code = randomBytes(24).toString("base64url");
 		const expiresAt = this.#now() + CODE_MS;
-		this.#codes.set(hashOf(code), expiresAt);
+		this.#codes.set(sha256Hex(code), expiresAt);
 		return { code, expiresAt };
 	}
 
-	/**
-	 * A code read from the window, for a session: the secrets to keep in the
-	 * cookie and in the page, and when it ends. Unknown, used or stale:
-	 * undefined.
-	 */
+	/** Unknown, used or stale: `undefined`. */
 	redeem(
 		code: string,
 	):
 		| { readonly secrets: PhoneSecrets; readonly session: WebSession }
 		| undefined {
 		this.#prune();
-		const hash = hashOf(code);
+		const hash = sha256Hex(code);
 		let found: string | undefined;
 		for (const known of this.#codes.keys()) {
 			if (sameHash(known, hash)) found = known;
@@ -217,14 +200,14 @@ export class WebSessions {
 		if (found === undefined) return undefined;
 		this.#codes.delete(found);
 		const secrets: PhoneSecrets = {
-			cookie: randomBytes(32).toString("base64url"),
-			page: randomBytes(32).toString("base64url"),
+			cookie: newSecret(),
+			page: newSecret(),
 		};
 		const now = this.#now();
 		const stored: StoredWebSession = {
 			id: randomBytes(6).toString("hex") as WebSessionId,
-			hash: hashOf(secrets.cookie),
-			pageHash: hashOf(secrets.page),
+			hash: sha256Hex(secrets.cookie),
+			pageHash: sha256Hex(secrets.page),
 			createdAt: now,
 			expiresAt: now + SESSION_MS,
 		};
@@ -248,7 +231,6 @@ export class WebSessions {
 		return this.#changedListeners.add(listener);
 	}
 
-	/** The sign-ins left are kept, and whoever holds something of one ended lets go. */
 	#ended(): void {
 		// Told first: a file that cannot be written keeps no page open.
 		this.#endedListeners.tell();
@@ -259,8 +241,8 @@ export class WebSessions {
 	/** The session that both of `secrets` are of, while it lasts. */
 	check(secrets: PhoneSecrets): WebSession | undefined {
 		if (this.#prune()) this.#trySave();
-		const hash = hashOf(secrets.cookie);
-		const pageHash = hashOf(secrets.page);
+		const hash = sha256Hex(secrets.cookie);
+		const pageHash = sha256Hex(secrets.page);
 		const found = this.#sessions.find((each) => {
 			// Both are always compared: how long it takes says nothing of either.
 			const cookies = sameHash(each.hash, hash);
@@ -276,14 +258,13 @@ export class WebSessions {
 		return this.#sessions.some((each) => each.id === id);
 	}
 
-	/** Sign out the phone of the session `id`. */
 	end(id: WebSessionId): void {
 		const before = this.#sessions.length;
 		this.#sessions = this.#sessions.filter((each) => each.id !== id);
 		if (this.#sessions.length !== before) this.#ended();
 	}
 
-	/** Sign out every phone, and forget the codes shown. */
+	/** Forgets the codes shown too. */
 	endAll(): void {
 		this.#sessions = [];
 		this.#codes.clear();

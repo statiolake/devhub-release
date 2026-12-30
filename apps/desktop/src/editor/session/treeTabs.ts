@@ -1,25 +1,19 @@
 /**
- * Tab pages (`:help tabpage`) are the Workspace's layout tree's tabs
- * (`docs/decisions/layout.md`, step 4): every kind of pane is in them, and
- * the tree keeps which one is on screen. The Editor reads them as the page
- * last heard the tree (`SessionHost.tabs`) — to say `:tabs`, and to turn
- * Vim's tab arguments (`:tabm +1`, `{N}gT`, `:tablast`) into the pane
- * command that does it (`pane tab N`, `pane tab move N`, `pane close …
- * --scope tab`) — and never changes them itself.
+ * Vim's tab pages are the layout tree's tabs, which the Editor reads as the
+ * page last heard them (`SessionHost.tabs`) and changes by pane commands alone
+ * (`docs/editor.md` "Window commands are pane commands").
  */
 
 import { clamp } from "../../model/clamp";
-import type { PageId } from "../../model/pageId";
+import { type PaneId } from "../../model/ids";
+import { PANE_EX } from "../../model/paneCommands";
 import { ringPlace } from "../../model/ringPlace";
 import { tabNumber, tabTyped } from "../../model/tabNames";
 import { type EditorFailure, vimError } from "../../model/vimErrors";
-import { type WorkspaceLayout, panesOfTab } from "../../model/layoutShape";
-import {
-  type KindPage,
-  kindPage,
-  pageHeld,
-  pageText,
-} from "../../model/pageKinds";
+import { panesOfTab } from "../../model/layoutShape";
+import { isPageOf, type Page } from "../../model/page";
+import type { PageFaces } from "../../model/tabNames";
+import { pageOf, type WorkspacePages } from "../../model/workspacePages";
 import {
   beep,
   failed,
@@ -29,59 +23,53 @@ import {
   type SessionStep,
   isModified,
   bufferOf,
-  type WindowId,
 } from "./model";
+import type { PageId } from "../../model/ids";
 
-/** One pane of a tab, as the tree reads it. */
-export type TreePane = KindPage & {
-  /** The pane's id (`pane` names it by it). */
-  readonly id: PageId;
-  /** What its tab calls it. */
+export interface TreePane {
+  readonly id: PaneId;
+  readonly page: Page;
   readonly label: string;
-};
+}
 
-/** The tree's tabs, in order, with the pane that has the keyboard in each. */
 export interface TreeTabs {
   readonly tabs: readonly {
     readonly panes: readonly TreePane[];
-    /** The pane with the keyboard in it. */
-    readonly focused: PageId;
+    readonly focusedId: PaneId;
   }[];
   /** The tab on screen, 0 first. */
   readonly active: number;
 }
 
-/** The Editor window a pane is; none for a pane of another kind. */
-export function windowOfPane(pane: TreePane | undefined): WindowId | undefined {
-  return pane?.of === "editor" ? pane.page : undefined;
+export function windowOfPane(pane: TreePane | undefined): PageId | undefined {
+  return pane !== undefined && isPageOf(pane.page, "editor")
+    ? pane.page.id
+    : undefined;
 }
 
-/** No tabs: a page not told of its tree yet. */
+/** A page not told of its tree yet. */
 export const NO_TABS: TreeTabs = { tabs: [], active: 0 };
 
-/** The tree as the window reads it (the arrangement's tree of the Workspace, `treeOf`, and its labels). */
 export function treeTabsOf(
-  layout: WorkspaceLayout | undefined,
-  labels: Readonly<Record<PageId, string>> | undefined,
+  tree: WorkspacePages | undefined,
+  faces: PageFaces,
 ): TreeTabs {
-  if (layout === undefined) return NO_TABS;
+  const layout = tree?.layout;
+  if (tree === undefined || layout === undefined) return NO_TABS;
   return {
     tabs: layout.tabs.map((tab) => ({
       panes: panesOfTab(tab).map((node) => ({
         id: node.id,
-        ...kindPage(node.of, pageHeld(node)),
-        label: labels?.[node.id] ?? pageText(pageHeld(node)),
+        page: pageOf(tree, node.pageId),
+        label: faces[node.pageId]?.label ?? "",
       })),
-      focused: tab.focused,
+      focusedId: tab.focusedId,
     })),
-    active: layout.active,
+    active: layout.tabs.findIndex((tab) => tab.id === layout.activeId),
   };
 }
 
-/**
- * The tab an argument names (`:tabclose 2`, `:tabmove $`, `+1`, `-`), 0
- * first; undefined when it names none (the one on screen).
- */
+/** 0 first; undefined when `arg` names none (the one on screen). */
 export function tabIndex(
   arg: string,
   tree: TreeTabs,
@@ -118,7 +106,7 @@ export function tabMoveTarget(
   return clamp(n <= tree.active ? n : n - 1, 0, last);
 }
 
-/** Show tab `index` (0 first): `pane tab N`. */
+/** `index`: 0 first. */
 export function showTab(
   session: Session,
   tree: TreeTabs,
@@ -128,16 +116,13 @@ export function showTab(
   return ok(session, [pane("tab", String(tabNumber(index)))]);
 }
 
-/**
- * `gt` `:tabn`: the next tab, round; `{N}gt` `:tabn N`: tab N. `gT` `:tabp
- * [N]`: N tabs back (default one), round.
- */
+/** `{N}gt` is tab N; `{N}gT` goes N tabs back. */
 export function nextTab(
   session: Session,
   tree: TreeTabs,
   count: number | undefined,
 ): SessionStep {
-  if (count === undefined) return ok(session, [pane("tab", "next")]);
+  if (count === undefined) return ok(session, [pane(...PANE_EX.tabnext.words)]);
   return showTab(session, tree, tabTyped(count));
 }
 
@@ -146,16 +131,13 @@ export function previousTab(
   tree: TreeTabs,
   count: number | undefined,
 ): SessionStep {
-  if (count === undefined) return ok(session, [pane("tab", "prev")]);
+  if (count === undefined)
+    return ok(session, [pane(...PANE_EX.tabprevious.words)]);
   const length = tree.tabs.length;
   if (length === 0) return beep(session);
   return showTab(session, tree, ringPlace(tree.active - count, length));
 }
 
-/**
- * `:tabclose [N]`: close the panes of tab N (default: the one on screen),
- * all or none, through the one close rule; `!` forces it.
- */
 export function closeTabs(
   session: Session,
   tree: TreeTabs,
@@ -167,11 +149,16 @@ export function closeTabs(
   const tab = tree.tabs[index ?? tree.active];
   if (tab === undefined) return failed(session, vimError.argument());
   return ok(session, [
-    pane("close", tab.focused, "--scope", "tab", ...(force ? ["--force"] : [])),
+    pane(
+      "close",
+      tab.focusedId,
+      "--scope",
+      "tab",
+      ...(force ? ["--force"] : []),
+    ),
   ]);
 }
 
-/** `:tabm [N]`: the tab on screen moved (`pane tab move N`). */
 export function moveTab(
   session: Session,
   tree: TreeTabs,
@@ -183,14 +170,14 @@ export function moveTab(
 }
 
 /**
- * `:tabs`: every tab and what is in it, the pane with the keyboard marked
- * `>` in the tab on screen, and an Editor window on a modified buffer `+`.
+ * The pane with the keyboard is marked `>` in the tab on screen, an Editor
+ * window on a modified buffer `+`.
  */
 export function listTabs(session: Session, tree: TreeTabs): string[] {
   return tree.tabs.flatMap((tab, index) => [
     `タブページ ${String(tabNumber(index))}`,
     ...tab.panes.map((pane) => {
-      const here = index === tree.active && pane.id === tab.focused;
+      const here = index === tree.active && pane.id === tab.focusedId;
       const id = windowOfPane(pane);
       const window = id === undefined ? undefined : session.windows.get(id);
       const modified =

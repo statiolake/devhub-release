@@ -1,19 +1,11 @@
 // @vitest-environment jsdom
 
-/**
- * A GUI Agent's pane draws its conversation at most once per frame.
- *
- * Events are folded as they arrive, so the fold refuses a bad one at that
- * event; the transcript that is drawn is published once per animation frame,
- * so a burst of streaming deltas is one redraw rather than one per token.
- */
-
 import { HandFrames } from "../frames.testKit";
 import type { AgentId } from "../../model/ids";
 import type { WorkspaceRepositories } from "../../model/workspaceRepository";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
 import type { Unread } from "../useReading";
-import { aConversationAgent } from "./agents.fixture";
+import { aConversationAgent, aShownAgent } from "./agents.fixture";
 import { knownItem } from "../../model/github.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -69,11 +61,9 @@ import type { ShellBridge } from "../../ipc/contract.js";
 const drawn: Transcript[] = [];
 const drafts: (string | undefined)[] = [];
 const repositories: IssuePlace[] = [];
-/** What the composer would send now, as the surface was given it. */
 let composerSends: RefObject<ComposerSend> | undefined;
-/** Why the conversation is not read, as the surface was last told. */
 let unreads: Unread | undefined;
-/** What each surface was last given to show besides its transcript, by its name. */
+/** What each surface was last given, by its name. */
 const shownHere = new Map<string, ShownHere | undefined>();
 vi.mock("../conversation/ConversationSurface", () => ({
   ConversationSurface: ({
@@ -103,7 +93,6 @@ vi.mock("../conversation/ConversationSurface", () => ({
     repositories.push(issues);
     composerSends = composerSend;
     unreads = unread;
-    // What the composer's footer would show above its own row.
     return (
       <ConversationActionsProvider value={actions}>
         <div data-testid="footer-extra">{useContext(ComposerFooterExtra)}</div>
@@ -118,7 +107,6 @@ vi.mock("../conversation/ConversationSurface", () => ({
 
 const reportFailure = vi.fn();
 let repositoryStatus: WorkspaceRepositories = { workspaces: [] };
-/** No board: a pane drawn alone, unless a test gives it one. */
 let board: OrchestratorBoardWire | undefined;
 vi.mock("./AgentsContext", () => {
   const value = () => ({ reportFailure, repositoryStatus, board });
@@ -128,7 +116,6 @@ vi.mock("./AgentsContext", () => {
   };
 });
 
-/** Animation frames, run by hand. */
 let frames: HandFrames;
 function runFrame() {
   act(() => {
@@ -161,10 +148,9 @@ beforeEach(() => {
       },
       detach: () => Promise.resolve(),
     },
-    // The document's snapshot, which the pane's status items read (its
-    // Workspace's switches): never answered here, so it has none.
+    // The pane's status items read it: never answered here, so it has none.
     onSnapshot: () => () => undefined,
-    // The box to write to an Agent shown here: nothing kept for it.
+    // Nothing kept for the box to an Agent shown here.
     getDraft: () => Promise.resolve(""),
     saveDraft: () => Promise.resolve(true),
     beginDraft: () => Promise.resolve(""),
@@ -178,7 +164,7 @@ afterEach(() => {
   delete window.devhub;
 });
 
-/** The conversation's calls of the bridge above, for a test to answer its own way. */
+/** For a test to answer its own way. */
 const conversationBridge = () =>
   (window.devhub as ShellBridge).conversation as {
     -readonly [Name in keyof ConversationApi]: ConversationApi[Name];
@@ -207,7 +193,7 @@ async function attached(revision = 5, draft = "", hidden = false) {
 }
 
 function delta(text: string): ConversationEvent {
-  return { type: "text-delta", entry: entryId("a1"), block: 0, text };
+  return { kind: "text-delta", entry: entryId("a1"), block: 0, text };
 }
 
 function markdownOf(transcript: Transcript): string {
@@ -299,9 +285,9 @@ describe("drawing once per frame", () => {
     await attached();
     act(() => {
       listener!(6, delta("good"));
-      // A delta to an entry that does not exist: the fold refuses it.
+      // To an entry that does not exist.
       listener!(7, {
-        type: "text-delta",
+        kind: "text-delta",
         entry: entryId("nobody"),
         block: 0,
         text: "bad",
@@ -331,8 +317,8 @@ describe("drawing once per frame", () => {
 });
 
 describe("a hidden pane", () => {
-  // Every Agent's pane is in one page, beside the other Agents' terminals:
-  // a hidden conversation redrawing on every frame made their keys wait.
+  // A hidden conversation redrawing on every frame made the keys of the Agents'
+  // terminals, in the same page, wait.
   it("folds what arrives and draws none of it until it is shown", async () => {
     const view = await attached(5, "", true);
     const before = drawn.length;
@@ -412,10 +398,9 @@ describe("the kept draft", () => {
 });
 
 describe("closing the Agent", () => {
-  // Closing a Codex GUI Agent while its app-server was still starting drew
-  // "DevHub could not finish what it was doing." over the page: main answered the
-  // pending attach (and the detach) with "there is no Agent …" after the
-  // pane was already gone.
+  // Closing a Codex GUI Agent while its app-server was still starting: main
+  // answers the pending attach (and the detach) with "there is no Agent …"
+  // after the pane is gone.
   function pane() {
     return render(
       <ConversationPane
@@ -584,7 +569,7 @@ describe("one that ended while it was read in another's conversation", () => {
   const RUNNING = foldedTranscript([
     entryEvent(assistant("a1", "the answer so far", { streaming: true })),
     entryEvent(tool("t1", "Bash: npm test", { status: "running" })),
-    { type: "state", state: { phase: "ready", turn: "running" } },
+    { kind: "state", state: { kind: "ready", turn: "running" } },
   ]);
   const heldAtTheEnd = async (transcript: Transcript) => {
     const view = render(its(false));
@@ -604,7 +589,7 @@ describe("one that ended while it was read in another's conversation", () => {
     expect(markdownOf(drawn.at(-1)!)).toBe("the answer so far");
     expect(entries[0]).toMatchObject({ streaming: false });
     expect(entries[1]).toMatchObject({ status: "interrupted" });
-    expect(state).toEqual({ phase: "ready", turn: "none" });
+    expect(state).toEqual({ kind: "ready", turn: "none" });
     expect(unreads).toBeUndefined();
     expect(attach).toHaveBeenCalledOnce();
     expect(reportFailure).not.toHaveBeenCalled();
@@ -671,24 +656,7 @@ describe("one that ended while it was read in another's conversation", () => {
 });
 
 describe("the Agents shown in it", () => {
-  const CHILD: ShownAgent = {
-    id: anAgentId("agent-2"),
-    workspaceId: aWorkspaceId("workspace-1"),
-    name: "!12 の対応",
-    title: "!12 の対応",
-    cli: "Claude",
-    notStarted: undefined,
-    billingVia: undefined,
-    apiAsk: undefined,
-    credentialQuestions: undefined,
-    notice: undefined,
-    filesHere: true,
-    drawn: { status: "working", unread: undefined },
-    standing: { at: "turn" },
-    launch: undefined,
-    failure: undefined,
-    failed: false,
-  };
+  const CHILD = aShownAgent();
   const withChild = (child: ShownAgent) => (
     <StatusPage.Provider value="page-1">
       <ConversationPane
@@ -740,7 +708,6 @@ describe("the Agents shown in it", () => {
       "api-ask",
       "api-billing:agent-2",
     ]);
-    // What is said of it on another's page names it.
     expect(
       notices.find((one) => one.key === "api-billing:agent-2")!.summary,
     ).toMatch(/^!12 の対応: /u);

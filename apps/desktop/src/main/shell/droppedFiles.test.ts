@@ -1,6 +1,4 @@
-/** Files dropped on an Agent's page: the person's choice, and the copy (`droppedFiles.ts`). */
-
-import { workspaceId } from "../../model/ids.js";
+import { aWorkspaceId } from "../../model/ids.testKit.js";
 import {
 	sshHost,
 	type WorkspaceLocation,
@@ -15,7 +13,7 @@ import {
 	type DroppedFilesPorts,
 } from "./droppedFiles.js";
 
-const W1 = workspaceId("550e8400-e29b-41d4-a716-446655440001");
+const W1 = aWorkspaceId("550e8400-e29b-41d4-a716-446655440001");
 
 function ports(
 	/** The row picked, by its number; -1 to close the question. */
@@ -109,7 +107,7 @@ describe("files dropped on an Agent's page", () => {
 		await expect(
 			placeDroppedFiles(
 				ports(0),
-				workspaceId("550e8400-e29b-41d4-a716-4466554400ff"),
+				aWorkspaceId("550e8400-e29b-41d4-a716-4466554400ff"),
 				["/a.png"],
 				false,
 			),

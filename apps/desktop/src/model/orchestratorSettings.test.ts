@@ -1,3 +1,4 @@
+import type { PassUsability } from "./purposeUsability.js";
 import { bothRead } from "./refusal.js";
 import { describe, expect, it } from "vitest";
 import { CONFIG_SCHEMA_VERSION } from "./configTables/index.js";
@@ -7,6 +8,7 @@ import {
   interpretConfig as interpretDocument,
 } from "./config.js";
 import { ConfigError } from "./configError.js";
+import { thrownBy } from "./failure.testKit.js";
 import { settingValueRefusal as valueRefusal } from "./configTables/declare.js";
 import { wrongIn } from "./configTables/fileValues.js";
 import { ORCHESTRATOR } from "./configTables/orchestrator.js";
@@ -14,19 +16,9 @@ import { ORCHESTRATOR } from "./configTables/orchestrator.js";
 const interpretConfig = (document: Record<string, unknown>) =>
   interpretDocument({ version: CONFIG_SCHEMA_VERSION, ...document });
 
-/** What refusing `document` says: its code, the key, and why. */
-function refusalOf(
-  document: Record<string, unknown>,
-): ConfigError["diagnostic"] | undefined {
-  try {
-    interpretConfig(document);
-  } catch (error) {
-    return error instanceof ConfigError ? error.diagnostic : undefined;
-  }
-  return undefined;
-}
+const refusalOf = (document: Record<string, unknown>) =>
+  thrownBy(() => interpretConfig(document), ConfigError)?.diagnostic;
 
-/** Where `orchestrator`, everything else at its default, is not what the table takes. */
 function wrongAt(orchestrator: Partial<typeof DEFAULT_ORCHESTRATOR>) {
   const wrong = wrongIn(
     ORCHESTRATOR,
@@ -36,7 +28,6 @@ function wrongAt(orchestrator: Partial<typeof DEFAULT_ORCHESTRATOR>) {
   return wrong && [...wrong.path, ...(wrong.refusal.at ?? [])];
 }
 
-/** Each key `orchestrator` names is refused by name, saying why it went. */
 function expectRefusedKeys(orchestrator: Record<string, unknown>): void {
   for (const [key, value] of Object.entries(orchestrator))
     expect(refusalOf({ orchestrator: { [key]: value } })).toMatchObject({
@@ -51,7 +42,6 @@ function expectRefusedKeys(orchestrator: Record<string, unknown>): void {
     });
 }
 
-/** Each `events` pattern is refused, saying what became of its type. */
 function expectRefusedPatterns(patterns: readonly string[]): void {
   for (const pattern of patterns)
     expect(
@@ -122,8 +112,7 @@ describe("[orchestrator] settings", () => {
     ).toThrow(
       /^orchestrator\.purposes\.gate_checker: .*invalid_orchestrator_purpose/u,
     );
-    // The orchestrator's side starts GUI agents only: a custom profile is
-    // a terminal.
+    // A custom profile is a terminal.
     const terminal = [
       {
         id: "mine",
@@ -139,7 +128,6 @@ describe("[orchestrator] settings", () => {
           orchestrator: { purposes },
         }),
       ).toThrow(/invalid_orchestrator_purpose/u);
-    // The old keys are gone, not shimmed.
     expect(() =>
       interpretConfig({ orchestrator: { agent_profile: "claude" } }),
     ).toThrow(/orchestrator\.agent_profile/u);
@@ -151,7 +139,6 @@ describe("[orchestrator] settings", () => {
     ).toThrow(
       /^orchestrator\.presentation .*いつも GUI エージェント.*retired_key/u,
     );
-    // `[orchestrator.tiers]` became purposes: refused, no shim.
     expect(() =>
       interpretConfig({
         orchestrator: { tiers: { standard: "claude" } },
@@ -226,7 +213,6 @@ describe("[orchestrator] settings", () => {
     expect([...PURPOSES]).toEqual(["quick_text", "screener", "gate_checker"]);
     for (const purpose of PURPOSES)
       expect(PURPOSE_FALLBACK[purpose][0]).toBe(purpose);
-    // Only the screener falls anywhere: to quick_text's list.
     expect(PURPOSE_FALLBACK).toEqual({
       quick_text: ["quick_text"],
       screener: ["screener", "quick_text"],
@@ -252,7 +238,7 @@ describe("[orchestrator] settings", () => {
         "gate_checker",
       ),
     ).toEqual({ kind: "unset" });
-    // A quick question is one answer in text: its bare profiles are picked.
+    // A quick question is one answer in text.
     expect(pickPurposeProfile(working, "quick_text")).toMatchObject({
       profile: "luna-bare",
     });
@@ -271,14 +257,13 @@ describe("[orchestrator] settings", () => {
     expect(pickPurposeProfile({ quick_text: ["q"] }, "screener")).toMatchObject(
       { profile: "q", purpose: "quick_text" },
     );
-    // Nothing falls to another purpose's list but the screener.
     expect(pickPurposeProfile({ quick_text: ["q"] }, "gate_checker")).toEqual({
       kind: "unset",
     });
     expect(pickPurposeProfile({ gate_checker: ["g"] }, "quick_text")).toEqual({
       kind: "unset",
     });
-    // A fallback's plan comes before the purpose's own paid route.
+    // The purpose's own profile has a paid route alone.
     expect(
       pickPurposeProfile(
         { screener: ["claude-api"], quick_text: ["codex"] },
@@ -286,8 +271,14 @@ describe("[orchestrator] settings", () => {
         (id, pass) =>
           id === "claude-api"
             ? pass === "paid"
-              ? { route: "api" }
-              : { provider: "claude", reason: bothRead("weekly 100%") }
+              ? { kind: "paid", route: "api" }
+              : {
+                  kind: "unusable",
+                  unusable: {
+                    provider: "claude",
+                    reason: bothRead("weekly 100%"),
+                  },
+                }
             : undefined,
       ),
     ).toMatchObject({ profile: "codex", purpose: "quick_text" });
@@ -337,7 +328,6 @@ describe("[orchestrator] settings", () => {
       code: "invalid_profile",
       hint: expect.stringContaining("claude か codex") as string,
     });
-    // No profile chooses a terminal any more: the key itself goes.
     expect(
       refusalOf({
         agent_profiles: [
@@ -378,12 +368,16 @@ describe("[orchestrator] settings", () => {
         },
       ],
     ]);
-    expect(
-      pickPurposeProfile(purposes, "gate_checker", (id) => limits.get(id)),
-    ).toEqual({ kind: "profile", profile: "sonnet", purpose: "gate_checker" });
-    expect(
-      pickPurposeProfile(purposes, "screener", (id) => limits.get(id)),
-    ).toEqual({
+    const usability = (id: string): PassUsability | undefined => {
+      const unusable = limits.get(id);
+      return unusable && { kind: "unusable", unusable };
+    };
+    expect(pickPurposeProfile(purposes, "gate_checker", usability)).toEqual({
+      kind: "profile",
+      profile: "sonnet",
+      purpose: "gate_checker",
+    });
+    expect(pickPurposeProfile(purposes, "screener", usability)).toEqual({
       kind: "exhausted",
       skipped: [
         { profile: "luna", unusable: limits.get("luna") },
@@ -402,7 +396,6 @@ describe("[orchestrator] settings", () => {
     ).toBeUndefined();
     expect(deliveryPurpose(["person.answered"])).toBeUndefined();
     expect(deliveryPurpose(["timer.review_plan"])).toBeUndefined();
-    // Screening is a leader turn: the leader's own model.
     expect(deliveryPurpose(["devhub.screening"])).toBeUndefined();
   });
 
@@ -442,7 +435,6 @@ describe("[orchestrator] settings", () => {
     expect(() =>
       interpretConfig({ orchestrator: { model: "claude opus" } }),
     ).toThrow(/orchestrator\.model/u);
-    // It always runs Claude Code, from the person's Claude command, in the GUI.
     expect(
       orchestratorLaunchProfile(read.orchestrator, [
         { kind: "codex", command: "codex" },
@@ -539,7 +531,6 @@ describe("[orchestrator] settings", () => {
     expect(config.orchestrator.timers).toEqual([
       { name: "tick", interval: "5m" },
     ]);
-    // And writes them back as tables.
     expect(configDocument(config)["orchestrator"]).toMatchObject({
       events: ["person.*", "!person.new_request", "gate.check"],
       github: { projects: ["my-org/7"], interval: "2m" },
@@ -639,7 +630,7 @@ describe("[orchestrator] settings", () => {
       "!triage",
       "task.needs_handling",
     ]);
-    // The family agent.* has a member again (agent.untasked): kept.
+    // `agent.untasked` is of the family.
     expect(
       interpretConfig({ orchestrator: { events: ["*", "agent.*"] } })
         .orchestrator.events,
@@ -693,14 +684,12 @@ describe("[orchestrator] settings", () => {
     expect(eventAllowed("task.changed", patterns)).toBe(true);
     expect(eventAllowed("task.human_direct", patterns)).toBe(false);
     expect(eventAllowed("task.needs_handling", patterns)).toBe(true);
-    expect(eventAllowed("task.needs_handling", patterns)).toBe(true);
     expect(eventAllowed("plan.behind", patterns)).toBe(false);
     expect(eventAllowed("triage", patterns)).toBe(false);
     expect(eventAllowed("custom.deploy", ["*"])).toBe(true);
     expect(eventPatternProblem("timer.*")).toBe(false);
     expect(eventPatternProblem("!agent.started")).toBe(false);
     expect(eventPatternProblem("a b")).toBe(true);
-    // The default is everything: there is no chatter left to filter.
     expect(eventAllowed("usage.threshold", DEFAULT_ORCHESTRATOR.events)).toBe(
       true,
     );

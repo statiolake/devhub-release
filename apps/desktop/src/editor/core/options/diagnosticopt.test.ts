@@ -1,8 +1,3 @@
-/**
- * `editor.diagnostics.*`: typed keys, Neovim's defaults, what they refuse,
- * and a buffer's own value.
- */
-
 import { describe, expect, it } from "vitest";
 import { vim } from "../vim.testKit";
 

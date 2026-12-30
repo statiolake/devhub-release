@@ -1,8 +1,6 @@
 /**
- * The button that is one glyph, or as little as one: its name for a screen
- * reader and its tooltip (`named.ts`), a switch where it says whether it is
- * on, a fold where it says whether it is open. Whatever else a button may say
- * or hear (`disabled`, `data-*`, a ref, a pointer on it) it is given as a
+ * The button that is one glyph, or as little as one. Whatever else a button may
+ * say or hear (`disabled`, `data-*`, a ref, a pointer on it) it is given as a
  * button is.
  */
 

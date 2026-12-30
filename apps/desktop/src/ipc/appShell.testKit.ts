@@ -9,7 +9,6 @@ import type {
 import {
 	type AgentId,
 	agentProfileId,
-	workspaceId,
 	type WorkspaceId,
 } from "../model/ids.js";
 import {
@@ -24,14 +23,12 @@ import { workspaceRoot } from "../model/location.js";
 /** What a case says of a wire: only the fields it is about, in its own words. */
 type Said<Wire> = { readonly [K in keyof Wire]?: unknown };
 
-/** What a Workspace at `path` says of where it is, `shown` as the person reads it. */
 export const rootedAt = (path: string, shown = path) => ({
 	root: workspaceRoot(path),
 	displayRoot: shown,
 	key: path,
 });
 
-/** A Workspace as a page is sent it: local, there, with no Agent, unless `said`. */
 export function workspaceRow(
 	id: WorkspaceId | string,
 	label: string,
@@ -52,7 +49,6 @@ export function workspaceRow(
 	};
 }
 
-/** An Agent as a page is sent it: Claude, idle and read, unless `said`. */
 export function agentRow(
 	id: string,
 	workspaceId: WorkspaceId,
@@ -84,12 +80,11 @@ export function agentRow(
 }
 
 /**
- * Scratch, as tests draw it: today's daily folder, an ordinary Workspace that
- * the snapshot names in `scratchWorkspaceId`. Every snapshot has one, so every
- * fixture that renders the Sidebar starts its `workspaces` with it. Its id
- * is of the shape the model makes, never the word a person types for it.
+ * Scratch, as tests draw it. Every snapshot has one, so every fixture that
+ * renders the Sidebar starts its `workspaces` with it. Its id is of the shape
+ * the model makes, never the word a person types for it.
  */
-export const SCRATCH_ID: WorkspaceId = workspaceId(
+export const SCRATCH_ID: WorkspaceId = aWorkspaceId(
 	"0f6b1c52-7a3d-4e18-9c40-5d2e8f7a6b31",
 );
 
@@ -102,7 +97,6 @@ export function scratchWorkspace(
 	});
 }
 
-/** The window's looks as a page is sent them: a test names what its case is about. */
 export const anAppearance = (
 	over: Partial<AppAppearanceWire> = {},
 ): AppAppearanceWire => ({
@@ -119,7 +113,6 @@ export const anAppearance = (
 	...over,
 });
 
-/** A profile Agents are started from, as a page is sent it: Claude's unless `over`. */
 export const aProfileWire = (
 	id: string,
 	displayName: string,
@@ -132,7 +125,6 @@ export const aProfileWire = (
 	...over,
 });
 
-/** What main answers a close of `agentId` with that the person is to confirm. */
 export const confirmationRequired = (
 	confirmationId: string,
 	agentId: AgentId,
@@ -145,7 +137,6 @@ export const confirmationRequired = (
 		snapshot,
 	}) as const satisfies AppOutcomeWire;
 
-/** `id` open at `path` and called by its folder, with an Agent of each of `agents`. */
 export const openAt = (
 	id: WorkspaceId | string,
 	path: string,
@@ -156,7 +147,6 @@ export const openAt = (
 		agents: agents.map((each) => agentRow(each, aWorkspaceId(id))),
 	});
 
-/** Scratch selected: what `{ kind: "global" }` used to spell. */
 export const ON_SCRATCH = {
 	kind: "workspace",
 	workspaceId: SCRATCH_ID,

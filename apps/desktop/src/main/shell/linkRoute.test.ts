@@ -16,10 +16,7 @@ const SCRATCH = "00000000-0000-4000-8000-00000000000e" as WorkspaceId;
 const WS_O = "00000000-0000-4000-8000-00000000000c" as WorkspaceId;
 const PAGE = "https://example.com/page";
 
-/**
- * Workspaces A (Agent a1) and B (Agent b1); `shown` is the Agent on screen,
- * which no answer may read.
- */
+/** Workspaces A (Agent a1) and B (Agent b1); `shown` is the Agent on screen. */
 function model(
 	over: {
 		readonly shown?: AgentId;

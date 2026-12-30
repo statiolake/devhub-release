@@ -40,7 +40,6 @@ describe("the Sidebar's scroll, kept across the rail and the card", () => {
     laid(region, 120);
     view.rerender(<List presentation="rail" />);
     expect(region.scrollTop).toBe(120);
-    // The card again: back where it was, not where the rail left it.
     laid(region, 400);
     view.rerender(<List presentation="column" />);
     expect(region.scrollTop).toBe(300);

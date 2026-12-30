@@ -1,22 +1,14 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { fakeActions } from "./surface.testKit";
-import { ConversationActionsProvider } from "./ConversationContext";
-import { Markdown } from "./Markdown";
+import { drawMarkdown } from "./surface.testKit";
 import { normalizeMath } from "./mathDelimiters";
 
 afterEach(cleanup);
 
-function html(source: string, streaming = false): HTMLElement {
-  const { container } = render(
-    <ConversationActionsProvider value={fakeActions()}>
-      <Markdown source={source} streaming={streaming} />
-    </ConversationActionsProvider>,
-  );
-  return container;
-}
+const html = (source: string, streaming = false) =>
+  drawMarkdown(source, undefined, streaming).container;
 
 describe("normalizeMath", () => {
   it("leaves currency as text", () => {

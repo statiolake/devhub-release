@@ -1,16 +1,9 @@
-/**
- * What the system shows of DevHub (`systemNotifications.ts`): the
- * notification as it is asked for, and where a click on it leads. When there
- * is something to say is `agentNotifications.test.ts`'s and
- * `escalationNotifications.test.ts`'s.
- */
-
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { EventEmitter } from "node:events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SystemNotificationsPorts } from "./systemNotifications.js";
 import { quietNotices } from "./notices.testKit.js";
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
-import { agentId, workspaceId } from "../../model/ids.js";
 import {
 	localWorkspace,
 	scratchModel,
@@ -44,8 +37,8 @@ beforeEach(() => {
 	shown = [];
 });
 
-const REPO = workspaceId("550e8400-e29b-41d4-a716-4466554400d0");
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400e0");
+const REPO = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400d0");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400e0");
 
 function world() {
 	const model = scratchModel();
@@ -62,6 +55,7 @@ function world() {
 			fakeOf<ReturnType<SystemNotificationsPorts["tasks"]>>("TaskStore", {}),
 		notices: quietNotices(),
 		dispatchOwn: () => went.push("dispatched"),
+		agentNow: () => undefined,
 		openDevhubUrl: async (url) => {
 			went.push(url);
 		},

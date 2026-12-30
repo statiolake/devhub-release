@@ -1,5 +1,3 @@
-/** A side question asked of Codex, on a fork of the conversation's thread. */
-
 import { anAside } from "../../../../model/aside.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -26,7 +24,7 @@ describe("a side question", () => {
 		for (const line of fixture("turn.handwritten.ndjson").slice(0, 4))
 			harness.receive(line);
 		harness.transcript = applyEvent(harness.transcript, {
-			type: "asides",
+			kind: "asides",
 			asides: [anAside({ id: "aside-1", question: "Which file?", at: 1 })],
 		});
 		const from = harness.written.length;
@@ -186,11 +184,11 @@ describe("a side question", () => {
 		const replayed = new CodexAdapter(OPTIONS);
 		const answers = harness.lines.flatMap(({ sent, line }) =>
 			(sent ? replayed.sent(line) : replayed.received(line)).events.filter(
-				(event) => event.type === "aside-answer",
+				(event) => event.kind === "aside-answer",
 			),
 		);
 		expect(answers).toEqual([
-			{ type: "aside-answer", id: "aside-1", outcome: outcome() },
+			{ kind: "aside-answer", id: "aside-1", outcome: outcome() },
 		]);
 	});
 

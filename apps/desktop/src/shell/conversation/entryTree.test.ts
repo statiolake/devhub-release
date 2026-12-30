@@ -1,8 +1,3 @@
-/**
- * The entry tree as the tool calls read it: a commit tells the readers of
- * the parts that changed, and no other.
- */
-
 import { describe, expect, it, vi } from "vitest";
 import { entryId } from "../../model/conversation";
 import { EntryTreeStore, changedParts, entryTree } from "./entryTree";
@@ -44,7 +39,6 @@ describe("the entry tree's store", () => {
     store.publish();
     expect(readsA).toHaveBeenCalledTimes(1);
     expect(readsB).not.toHaveBeenCalled();
-    // Committed again with nothing new: nobody is told.
     store.publish();
     expect(readsA).toHaveBeenCalledTimes(1);
   });

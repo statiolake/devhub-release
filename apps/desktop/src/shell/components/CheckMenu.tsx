@@ -1,10 +1,6 @@
 /**
  * A menu of checked rows (`docs/design-language.md`, "Floats" and "Status
- * bar"): each row one thing that is on or off, the check in its glyph box,
- * one press to check or uncheck it, the menu staying open. The one drawing
- * of it: the auto actions' menu (`AutomaticMenu.tsx`) and a status item's
- * card of checks (an Agent's browser grants, `statusBar/agentAccess.tsx`)
- * are it, and the float or card it sits in is theirs.
+ * bar").
  */
 
 import { Fragment, type ReactNode, type Ref } from "react";
@@ -47,7 +43,6 @@ export function CheckRows({
             toggle(option.id, !option.on);
           }}
         >
-          {/* A menu's checked row: the check in its glyph box. */}
           <span className="mac-list-glyph mac-menu-check" aria-hidden="true" />
           <span className="mac-list-text">
             <span className="mac-list-title">{option.label}</span>
@@ -66,7 +61,6 @@ export function CheckRows({
   );
 }
 
-/** The menu's heading: what its rows are of, on the rows' left line. */
 export function CheckMenuIntro({ children }: { readonly children: ReactNode }) {
   return (
     <div className="mac-menu-intro" role="none">
@@ -75,7 +69,6 @@ export function CheckMenuIntro({ children }: { readonly children: ReactNode }) {
   );
 }
 
-/** One group of a menu's rows, under its own heading. */
 export interface CheckGroup {
   readonly id: string;
   readonly intro: ReactNode;
@@ -83,11 +76,8 @@ export interface CheckGroup {
 }
 
 /**
- * A whole menu of checked rows, in a box its owner places (a status item's
- * card): one list of `options` under `intro`, or `groups`, each under its
- * own heading (an Agent's grants: the browser's, and the ones beside them).
- * `back`, when there is something to take back, is its last row, under a
- * divider: it undoes what the checks did.
+ * In a box its owner places (a status item's card). `back` undoes what the
+ * checks did.
  */
 export function CheckMenu({
   label,

@@ -1,14 +1,10 @@
 /**
- * A file's new text as the least edits to a buffer (`docs/editor.md`
- * "Files on the Workspace's machine", the external-change policy): an
- * unmodified buffer whose file changed on disk is reloaded as a minimal
- * line diff, so cursors, marks and folds outside the changed lines stay
- * where they are, and as one undo step, so `u` shows what changed.
+ * A file's new text as the least edits to a buffer (`docs/editor.md` "Files on
+ * the Workspace's machine", the external-change policy), as one undo step, so
+ * `u` shows what changed.
  *
- * The diff is by whole lines: the common head and tail are trimmed, and
- * Myers' O(ND) diff runs on the middle. Past `MAX_DIFF` differences the
- * middle is replaced whole (a file rewritten end to end has nothing to
- * keep).
+ * The diff is by whole lines: the common head and tail are trimmed, and Myers'
+ * O(ND) diff runs on the middle.
  */
 
 import { lineChanges } from "../../model/lineDiff";
@@ -19,7 +15,7 @@ import { mapPos } from "./cursors";
 import { linesEdit } from "./targets";
 import type { CursorPlaces, TextEdit } from "./types";
 
-/** The most differences Myers looks for before replacing the middle whole. */
+/** The most differences Myers looks for before the middle is replaced whole (a file rewritten end to end has nothing to keep). */
 export const MAX_DIFF = 2_000;
 
 /**
@@ -70,7 +66,7 @@ export function outsideEdit(
   buffer.pushStackElement();
 }
 
-/** Reload `buffer` to `text` (`outsideEdit`): the edits made, none when the text is the same. */
+/** The edits made, none when the text is the same. */
 export function reload(
   buffer: TextBuffer,
   text: string,

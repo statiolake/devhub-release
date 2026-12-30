@@ -1,7 +1,7 @@
 /**
- * General ▸ Orchestrator. Its single values are declared
- * (`model/configTables/orchestrator.ts`); drawn here is what is a list with an
- * editor of its own, or depends on another setting.
+ * Its single values are declared (`model/configTables/orchestrator.ts`); drawn
+ * here is what is a list with an editor of its own, or depends on another
+ * setting.
  */
 
 import {
@@ -32,7 +32,6 @@ const TIMERS = "Orchestrator のタイマー";
 type Timer = Config["orchestrator"]["timers"][number];
 
 export function OrchestratorGroup({ config, change }: SettingsPartProps) {
-  // The words of the rows drawn here, not by `settingRows`.
   const { keys } = ORCHESTRATOR;
   const effort = keys.effort.row;
   const guide = keys.worker_guide.row;

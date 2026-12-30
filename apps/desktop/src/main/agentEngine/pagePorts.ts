@@ -1,7 +1,7 @@
 /**
- * Each page's `MessagePort` to the conversation engine: one per page per
- * engine, made when an attach first needs it, one end handed to the engine
- * and the other to the page (`CONVERSATION_PORT_CHANNEL`).
+ * Each page's `MessagePort` to the conversation engine
+ * (`CONVERSATION_PORT_CHANNEL`): one per page per engine, made when an attach
+ * first needs it.
  */
 
 import type { PagePort } from "../ptyHost/client.js";

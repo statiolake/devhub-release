@@ -1,32 +1,27 @@
 /**
  * The words a failure about one Agent is said in, wherever it is said: its
- * page's notice (`agentFailureNotice.ts`) and its Sidebar row. One
- * vocabulary, in one place.
+ * page's notice (`agentFailureNotice.ts`) and its Sidebar row.
  */
 
 import { APP_ERROR_SUMMARY } from "./failureCatalogue.js";
 import { RESUME_SESSION_LABEL } from "./noticeWords.js";
 import type { AgentFailure, AgentFailureCode } from "./agentFailure.js";
 
+export const CLI_REFUSED = "エージェントの CLI が起動を拒否しました。";
+
 /**
- * No host could be started in the place of an Agent's, which cannot start
- * its CLI again itself (`main/shell/agentConversations.ts`, `#replaceHost`): what
+ * No host could be started in the place of an Agent's, which cannot start its
+ * CLI again itself (`main/shell/agentConversations.ts`, `#replaceHost`): what
  * happened to the Agent, whoever needed the CLI started (Restart Session, a
- * rewind, `/resume`, a message that wakes it, the idle sleep, a move to
- * another account). Said once, here, for all of them.
+ * rewind, `/resume`, a message that wakes it, the idle sleep, a move to another
+ * account).
  */
 export function hostNotReplacedSummary(name: string): string {
   return `「${name}」の CLI を起動し直せませんでした。`;
 }
 
-/** What the person can do about it (`hostNotReplacedSummary`). */
 export const HOST_NOT_REPLACED_ADVICE = `このエージェントを閉じて、新しいエージェントの「${RESUME_SESSION_LABEL}」から同じ会話を続けられます。`;
 
-/**
- * The failure's name, as its page's notice heads it: a few words
- * for what failed, before the sentence (`agentFailureSummary`) and the
- * detail say what happened and what to do.
- */
 export function agentFailureTitle(code: AgentFailureCode): string {
   switch (code) {
     case "agent_runtime_unavailable":
@@ -66,7 +61,6 @@ export function agentFailureTitle(code: AgentFailureCode): string {
   }
 }
 
-/** Why an operation on one Agent was refused, in the words a person would use. */
 export function agentFailureSummary(code: AgentFailureCode): string {
   switch (code) {
     case "agent_runtime_unavailable":
@@ -92,7 +86,7 @@ export function agentFailureSummary(code: AgentFailureCode): string {
     case "conversation_not_signed_in":
       return "このエージェントの CLI はサインアウトしているか、サインインが拒否されました。";
     case "conversation_refused":
-      return "このエージェントの CLI が起動を拒否しました。";
+      return `この${CLI_REFUSED}`;
     case "conversation_failed":
       return "このエージェントの会話の追跡を停止しました。";
     case "conversation_release_failed":
@@ -120,9 +114,8 @@ const REASON_SAYS_ALL: ReadonlySet<AgentFailureCode> = new Set([
 
 /**
  * What the person is told of a failure, a sentence of its own each: what
- * failed, then why. The Sidebar's row and the page's notice both say these,
- * so one failure is never described two ways. See `PortFailure` in
- * `main/terminal/ports.ts` for what a reason may hold.
+ * failed, then why. See `PortFailure` in `main/terminal/ports.ts` for what a
+ * reason may hold.
  */
 export function agentFailureSentences(
   failure: AgentFailure,
@@ -133,7 +126,6 @@ export function agentFailureSentences(
   return REASON_SAYS_ALL.has(failure.code) ? [said] : [summary, said];
 }
 
-/** The same on one line, as the Agent's Sidebar row says it. */
 export function agentFailureLabel(failure: AgentFailure): string {
   return agentFailureSentences(failure).join("");
 }

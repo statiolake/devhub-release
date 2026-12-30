@@ -1,8 +1,7 @@
 /**
- * What answers a short text step of DevHub's own, `quick_text` or the
- * screener: the profile picked for it, and whether as its CLI's one-shot mode
- * (`oneShot.ts`) or as a session of its own (`quickAsk.ts`); or why nothing
- * does, with what to set and where. `main/shell/quickText.ts` runs it.
+ * What answers a short text step of DevHub's own, `quick_text` or the screener;
+ * or why nothing does, with what to set and where. `main/shell/quickText.ts`
+ * runs it.
  */
 
 import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
@@ -24,15 +23,20 @@ import type { AgentProfiles } from "../shell/agentProfiles.js";
 export const LEADER_WORKSPACE_CLOSED =
 	"リーダーのワークスペースが開いていません";
 
-/** What answers a step (`quickAnswerer`). */
+export function stepOn(
+	step: QuickStep,
+	profile: Pick<ConfiguredAgentProfile, "id">,
+): string {
+	return `${step} (${profile.id})`;
+}
+
 export type Answerer =
-	/** Claude's API route (its key past the plan) is given to an Agent's host only, which a one-shot run is not. */
+	/** Only through Claude's API route, which a one-shot run is not given. */
 	| {
 			readonly kind: "one-shot";
 			readonly profile: ConfiguredAgentProfile;
 			readonly cli: OneShotKind;
 	  }
-	/** A session of its own, in the leader's Workspace. */
 	| {
 			readonly kind: "session";
 			readonly profile: ConfiguredAgentProfile;
@@ -40,19 +44,16 @@ export type Answerer =
 	  }
 	| { readonly kind: "none"; readonly reason: Refusal };
 
-/** What the answer is read from, as it is now. */
 export interface AnswererFacts {
-	/** The step's profile (`ProfileUsability.pickPurpose`). */
 	readonly pick: PurposePick;
 	readonly configured: AgentProfiles["configured"];
-	/** The leader's Workspace, while it is open. */
+	/** While it is open. */
 	readonly workspaceId: WorkspaceId | undefined;
 }
 
 /**
- * What answers `step`: the first usable profile of its chain, and how;
- * `none`, with why, when no profile is named or usable. Throws where the
- * profile chosen cannot be run for it.
+ * `none` when no profile is named or usable. Throws where the profile chosen
+ * cannot be run for it.
  */
 export function quickAnswerer(
 	step: QuickStep,
@@ -79,7 +80,7 @@ export function quickAnswerer(
 			),
 		};
 	if (profile.bare === true) {
-		const name = `${step} (${profile.id})`;
+		const name = stepOn(step, profile);
 		if (!kindTakes(profile.kind, "bare"))
 			throw new Refusal(
 				`${name}: a bare ${profile.kind} profile has no one-shot mode DevHub runs (Claude's -p and Codex's exec only)`,

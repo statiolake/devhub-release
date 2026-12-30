@@ -19,9 +19,8 @@ import { jumpList } from "./jumps";
 import { allPending, DEADLINE_MS, type JumpLocation } from "./pending";
 import { defineEx, defineMotion, defineOperator } from "./registry";
 import { FakePending } from "./pending.testKit";
-import { vim, type Vim } from "./vim.testKit";
+import { said, vim, type Vim } from "./vim.testKit";
 
-/** The requests the stand-ins made, the last one last. */
 class Server {
   readonly requests: FakePending<unknown>[] = [];
   request<T>(what: string): FakePending<T> {
@@ -119,7 +118,6 @@ function alwaysDefers(server: Server) {
   });
 }
 
-/** `:lspwait`: waits, then says the answer. */
 function lspWait(server: Server) {
   return defineEx({
     name: "lspwait",
@@ -156,8 +154,6 @@ function waitingVim(
   });
   return { v, server };
 }
-
-const said = (v: Vim) => v.engine.message?.text;
 
 describe("a waiting command", () => {
   it("holds the keys typed meanwhile and gives them after the answer", async () => {

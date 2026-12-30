@@ -1,6 +1,6 @@
 /**
- * The open Workspaces and their Agents as the command line reports them
- * (`devhub --tell workspace list`): in the order the Sidebar draws them.
+ * The open Workspaces and their Agents as `devhub --tell workspace list`
+ * reports them, in the order the Sidebar draws them.
  */
 
 import type { DirectOf } from "../../../model/drawnOrder.js";
@@ -48,7 +48,6 @@ export function tellWorkspaces(
 	};
 }
 
-/** How an Agent's row in the Sidebar draws it (`agentWire`), for a command line. */
 export function tellDrawn(ports: {
 	readonly model: () => AppModel;
 	readonly directOf: DirectOf;

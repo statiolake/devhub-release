@@ -1,5 +1,4 @@
-/** Stop, restart and close with every answer given with the request. */
-
+import { aConfirmationId, anAgentId } from "../../model/ids.testKit.js";
 import type { WorkspaceRepository } from "../../model/workspaceRepository.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -8,9 +7,8 @@ import {
 	type CloseInspectionInputs,
 } from "../../model/closeInspection.js";
 import { defaultConfig } from "../../model/config.js";
-import { agentId } from "../../model/ids.js";
 import type { AgentStatus } from "../../model/agentStatus.js";
-import { confirmationId, type UserIntent } from "../../model/intents.js";
+import { type UserIntent } from "../../model/intents.js";
 import { addRunningAgent } from "../../model/agents.testKit.js";
 import {
 	drawn,
@@ -25,8 +23,8 @@ import {
 } from "./answeredCloses.js";
 import { toDomainProfile } from "./domainProfile.js";
 
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a1");
-const CONFIRM = confirmationId("550e8400-e29b-41d4-a716-4466554400c1");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a1");
+const CONFIRM = aConfirmationId("550e8400-e29b-41d4-a716-4466554400c1");
 const ROOT = "/src/app-12";
 
 const BUSY: CloseInspectionInputs = {
@@ -42,7 +40,6 @@ const LOOSE: CloseInspectionInputs = {
 	looseCommits: { kind: "busy", count: 2 },
 };
 
-/** A worktree as the watcher says it is. */
 const worktree = (dirty: boolean | undefined) =>
 	({
 		mainWorktree: "/src/app",
@@ -129,18 +126,18 @@ function world(
 				confirmationId: CONFIRM,
 				snapshot: model.snapshot(),
 			};
-			if (intent.type === "request_close_agent" && options.status === "working")
+			if (intent.kind === "request_close_agent" && options.status === "working")
 				return Promise.resolve({
 					...asks,
 					purpose: { kind: "agent_close", agentId: AGENT },
 				});
-			if (intent.type === "restart_agent" && options.status === "working")
+			if (intent.kind === "restart_agent" && options.status === "working")
 				return Promise.resolve({
 					...asks,
 					purpose: { kind: "agent_restart", agentId: AGENT },
 				});
 			if (
-				intent.type === "request_close_workspace" &&
+				intent.kind === "request_close_workspace" &&
 				later !== CLEAN_INSPECTION
 			)
 				return Promise.resolve({
@@ -155,14 +152,15 @@ function world(
 						worktree: intent.worktree,
 					},
 				});
-			if (intent.type.endsWith("close_workspace")) close();
+			if (intent.kind.endsWith("close_workspace")) close();
 			return Promise.resolve({ kind: "updated", snapshot: model.snapshot() });
 		},
 	});
 	return { closes, model, workspace, sent, did };
 }
 
-const types = (sent: readonly UserIntent[]) => sent.map(({ type }) => type);
+const types = (sent: readonly UserIntent[]) =>
+	sent.map(({ kind: type }) => type);
 
 describe("stopping an Agent", () => {
 	it("asks nothing of an idle one, and answers the question of a busy one", async () => {
@@ -222,7 +220,7 @@ describe("closing a Workspace", () => {
 		});
 		expect(sent).toEqual([
 			{
-				type: "request_close_workspace",
+				kind: "request_close_workspace",
 				workspaceId: workspace.id,
 				worktree: "keep",
 			},
@@ -382,7 +380,6 @@ describe("closing a Workspace", () => {
 			late.closes.closeWorkspace(late.workspace.id, remove),
 		).rejects.toThrow(/コミットが 2 件/u);
 		expect(types(late.sent)).toEqual(["request_close_workspace"]);
-		// Not known is not none.
 		const unread = world({
 			reads: {
 				...CLEAN_INSPECTION,

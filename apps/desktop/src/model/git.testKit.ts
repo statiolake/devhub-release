@@ -1,8 +1,9 @@
-/** The machine's git, as the tests run it. */
-
 import { execFileSync } from "node:child_process";
 
-/** Nobody's own identity, configuration or hooks: a repository made in a test belongs to nobody. */
+/**
+ * Nobody's own identity, configuration or hooks: a repository made in a test
+ * belongs to nobody.
+ */
 export const GIT_ENVIRONMENT = {
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_SYSTEM: "/dev/null",
@@ -12,7 +13,7 @@ export const GIT_ENVIRONMENT = {
   GIT_COMMITTER_EMAIL: "test@example.com",
 };
 
-/** What `git <args>` prints in `cwd`; what it says on the other stream goes with its failure. */
+/** What it says on the other stream goes with its failure. */
 export const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", args, {
     cwd,

@@ -1,45 +1,40 @@
 /**
- * A Workspace's group chat, as a kind of page (`ports.ts`,
- * `PageKindPort`; `docs/group-chat.md`): one per Workspace, its page
- * `group`, drawn on the Workspace's port (`shell/pageHost/GroupPage.tsx`
- * `GroupChatPage`). It is not owned by its pane: the conversation is the
- * Workspace's, and closing its last pane leaves it, listed in the picker.
- * Nothing about it can be lost by a close, so none is refused, and its end
- * is nothing to do.
+ * A Workspace's group chat, as a kind of page (`docs/group-chat.md`): one per
+ * Workspace. The conversation is the Workspace's, so a close loses nothing.
  */
 
 import type { AppModel } from "../../model/appModel.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { held } from "../../model/layoutShape.js";
-import { pageKindWords } from "../../model/pageKinds.js";
+import { PAGE_KIND } from "../../model/page.js";
+import { newPage, pagesOfKind } from "../../model/workspacePages.js";
 import type { PageKindPort } from "./ports.js";
 
-/** The one group chat's page in every Workspace. */
-export const GROUP_PAGE = "group";
-
 /**
- * The Workspaces whose tree holds the group's page: whose page follows the
- * Workspace's Agents, a group there or none yet, since it says who can join.
+ * These pages follow the Workspace's Agents, a group there or none yet, since
+ * each says who can join.
  */
 export function holdingGroupPage(
-	model: Pick<AppModel, "workspaces" | "terminalLayout">,
+	model: Pick<AppModel, "workspaces" | "pages">,
 ): readonly WorkspaceId[] {
 	return model.workspaces
 		.map((one) => one.id)
 		.filter((id) => {
-			const layout = model.terminalLayout(id);
-			return (
-				layout !== undefined && held(layout).some((page) => page.of === "group")
-			);
+			const pages = model.pages(id);
+			const shown = new Set(held(pages.layout));
+			return pagesOfKind(pages, "group").some((one) => shown.has(one.id));
 		});
 }
 
 export function groupPages(): PageKindPort<"group"> {
 	return {
-		of: "group",
-		pages: () =>
-			Promise.resolve([{ id: GROUP_PAGE, label: pageKindWords("group") }]),
-		refusal: () => undefined,
-		end: () => Promise.resolve(),
+		kind: "group",
+		pages: (_workspaceId, [known]) =>
+			Promise.resolve([
+				{
+					page: known ?? newPage({ kind: "group" }),
+					label: PAGE_KIND.group.word,
+				},
+			]),
 	};
 }

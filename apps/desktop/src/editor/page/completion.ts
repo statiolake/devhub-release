@@ -1,39 +1,13 @@
 /**
- * The completion menu (`docs/language-servers.md` "Completion:
- * Monaco's widget"): the core's `CompletionMenu` port over Monaco's
- * suggest widget, driven by its controller alone, and the one completion
- * provider the widget asks, which asks the buffer's language servers.
+ * The completion menu (`docs/language-servers.md` "Completion: Monaco's
+ * widget"): the core's `CompletionMenu` port over Monaco's suggest widget, and
+ * the one completion provider the widget asks, which asks the buffer's language
+ * servers.
  *
- * - **The provider** is one for every language. It asks the model's
- *   buffer's servers (`LanguageFeatures.request("completion")`, merged by
- *   `hosts.ts`), with the trigger character typed, and gives their items
- *   as they are: plain text (a snippet is its text, `convert.ts`), the
- *   server's range or else the word before the cursor (VS Code's default),
- *   the `additionalTextEdits` applied with the item. Monaco filters and
- *   sorts them as the prefix is typed, and asks again for an incomplete
- *   list. Monaco's cancel is `$/cancelRequest`. A server's error is said
- *   (`<server>: <message>`); the menu shows none. Keys are never held
- *   for it: typing goes on and refilters.
- * - **Resolve.** The focused item is resolved by the server that offered
- *   it (`completionResolve`, `completionItem/resolve`, when it provides
- *   it: `CompletionItem.resolveBy`), once per item, whether or not it stays focused: its
- *   documentation, detail and additional edits (an import) arrive then.
- *   Monaco asks it for every focused row; the documentation shows beside
- *   the menu when `editor.completion.documentation` is on (`open`'s `popup`). An item
- *   accepted before its resolve has answered is inserted at once and its
- *   additional edits follow when the answer comes (`onLate`: the page's
- *   edit path). Edits about which the text changed since are not made.
- * - **The menu** (`windowMenu`) opens through the controller's model (the
- *   command refuses while it is shown, and a trigger character must reach
- *   the provider), moves by `selectNext`/`PrevSuggestion`, and accepts the
- *   focused item without the command's undo stops, so the prefix typed and
- *   the item are one step. Every method runs inside the key's engine call.
- * - **The mouse.** A press on a row never reaches the widget: it focuses
- *   the row and gives the engine `<C-y>` (`onRow`), so a click is the key.
- * - **A disabled item** (`CompletionItem.disabled`: offered, but it would
- *   do nothing now) is drawn so (`markDisabledSuggestion`), `move` passes
- *   over it, it is no selection (`hasSelection`), a press on it does
- *   nothing and accepting it types nothing.
+ * - **Resolve.** Monaco asks it of every focused row; it is asked once per
+ *   item, whether or not it stays focused.
+ * - **A disabled item** (`CompletionItem.disabled`) is passed over by `move`, is no selection (`hasSelection`),
+ *   and neither a press on it nor accepting it does anything.
  */
 
 import { rangeInLine } from "../../model/rangeInLine";
@@ -66,7 +40,6 @@ const KINDS: ReadonlyMap<string, monaco.languages.CompletionItemKind> = new Map(
     .map(([name, value]) => [name.toLowerCase(), value]),
 );
 
-/** What the provider keeps of each item it gave Monaco. */
 interface Given {
   readonly item: CompletionItem;
   readonly features: LanguageFeatures;
@@ -77,13 +50,9 @@ interface Given {
   resolved?: Promise<CompletionItem>;
 }
 
-/** Monaco's item for each of ours. */
 const given = new WeakMap<monaco.languages.CompletionItem, Given>();
 
-/**
- * The item resolved by its server, asked once; the item itself when its
- * server resolves none. A failure is said here, once, and rejects.
- */
+/** A failure is said here, once, and rejects. */
 function resolvedOf(one: Given): Promise<CompletionItem> {
   const server = one.item.resolveBy;
   if (server === undefined) return Promise.resolve(one.item);
@@ -118,9 +87,8 @@ function resolvedOf(one: Given): Promise<CompletionItem> {
 }
 
 /**
- * The additional edits of an accepted item that Monaco did not make with it:
- * it was not resolved yet (`SuggestInternals.insert` `"late"`; its resolve
- * brings them), or the text changed about them since they were made.
+ * The additional edits of an accepted item that Monaco did not make with it: it
+ * was not resolved yet, or the text changed about them since they were made.
  */
 export interface LateEdits {
   /** The server that brings them, for a failure's words; none: they were there. */
@@ -130,7 +98,6 @@ export interface LateEdits {
   readonly since: ChangesSince;
 }
 
-/** An item of the core's as Monaco's widget takes it. */
 function suggestion(
   item: CompletionItem,
   word: monaco.IRange,
@@ -172,9 +139,8 @@ function suggestionOf(
 }
 
 /**
- * The page's one completion provider: `features(model)` is the language
- * servers of the buffer the model is (none: it offers nothing), `failures`
- * says a server's error.
+ * The page's one completion provider; none in `features(model)`: it offers
+ * nothing.
  */
 export function registerCompletion(
   options: ServersAsked & {
@@ -185,8 +151,6 @@ export function registerCompletion(
   return monaco.languages.registerCompletionItemProvider(
     options.language ?? "*",
     {
-      // Monaco asks for the focused row; the answer fills the row in (its
-      // details pane, and the additional edits an accept applies).
       resolveCompletionItem: async (completion) => {
         const one = given.get(completion);
         if (one === undefined) return completion;
@@ -194,7 +158,7 @@ export function registerCompletion(
           const resolved = await resolvedOf(one);
           return suggestion(resolved, completion.range as monaco.IRange);
         } catch {
-          // Said by `resolvedOf`; the row stays as it was.
+          // Said by `resolvedOf`.
           return completion;
         }
       },
@@ -243,15 +207,12 @@ export function registerCompletion(
   );
 }
 
-/** The selectors of a row of the suggest widget. */
 const ROW = ".suggest-widget .monaco-list-row";
 
 /**
- * One window's menu over its editor's suggest widget, drawn in `host`.
- * `onRow`: a row was pressed with the mouse, already focused; the page
- * gives the engine `<C-y>`. `onLate`: an item was accepted before its resolve answered;
- * its additional edits come later, for the page to apply. Disposing it
- * lets the mouse through again.
+ * One window's menu over its editor's suggest widget, drawn in `host`. `onRow`:
+ * a row was pressed with the mouse, already focused; the page gives the engine
+ * `<C-y>`. Disposing it lets the mouse through again.
  */
 export function windowMenu(
   editor: monaco.editor.ICodeEditor,
@@ -295,7 +256,6 @@ export function windowMenu(
     if (event.type.startsWith("pointer")) return;
     event.preventDefault();
     if (event.type !== "mousedown") return;
-    // A disabled item is not taken by the pointer either.
     if (row.hasAttribute("data-disabled")) return;
     const index = Number(row.getAttribute("data-index"));
     if (!Number.isInteger(index)) return;
@@ -371,24 +331,18 @@ export function windowMenu(
   };
 }
 
-/** Monaco's edit as ours. */
 function editOf(edit: monaco.editor.ISingleEditOperation): TextEdit {
   return { range: edit.range, text: edit.text ?? "" };
 }
 
-/** What late edits are applied by. */
 export interface LateEditsTarget extends Pick<EditorController, "report"> {
-  /** The edits to the item's buffer, as a server's edit: the failure in words, or `undefined`. */
+  /** The failure in words, or `undefined`. */
   apply(edits: Awaited<LateEdits["edits"]>): Promise<string | undefined>;
 }
 
 /**
- * The additional edits (an import) of an accepted completion item that did
- * not go in with it (`LateEdits`), applied when they come as a server's edit
- * is (`applyWorkspaceEdit`: its own undo step, cursors and marks carried).
- * Refused, and said, where the text changed since so that one would no longer
- * go where the server meant (`ChangesSince.displace`). A failed resolve is
- * said where it is asked (`resolvedOf`).
+ * The late edits of an accepted item, applied when they come as a server's edit
+ * is. A failed resolve is said where it is asked (`resolvedOf`).
  */
 export function applyLateEdits(
   model: monaco.editor.ITextModel,

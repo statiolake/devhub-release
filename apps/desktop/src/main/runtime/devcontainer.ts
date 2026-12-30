@@ -1,31 +1,6 @@
 /**
- * A folder's dev container (`docs/container-workspaces.md`, "Attaching and
- * creating"): `Reopen in Container` from a `devcontainer.json`, and the
- * `shutdownAction` of one DevHub started.
- *
- * DevHub does not reimplement the spec. The person's `@devcontainers/cli` on
- * the Workspace's machine (resolved as `git` and `docker` are, and run in the
- * machine's login environment) builds and creates; DevHub finds the container
- * it made by its labels, `devcontainer.local_folder` (the folder) and
- * `devcontainer.config_file` (the definition), and attaches it by that ref,
- * never by its id, which a rebuild changes.
- *
- * - **Only an explicit act builds.** A container found is started if it is
- *   stopped; `devcontainer up` runs only when there is none, and only after
- *   the person said yes (`confirmBuild`), since it may pull and build for
- *   minutes. What the definition runs and reaches on the machine
- *   is told in that question (`reachOf`), and what is built is what the
- *   answer was to: everything it draws in is fixed by its content
- *   (`devcontainerFiles.ts`), looked at again right before `up`, and asked
- *   about again when it changed. One `up` per dev container at a time: two
- *   would each create a container with the same labels, which
- *   `locateContainer` then refuses.
- * - **A build has a log file** (`buildLog.ts`), named when a bring-up fails.
- * - **A linked worktree** gets its repository's `.git` mounted
- *   (`worktreeMount.ts`), so git works for a toolchain that runs it.
- * - **`shutdownAction`** applies only to a container DevHub started
- *   (`ContainerAttachment.startedId`), and only while that same container
- *   runs: one found running, or rebuilt since by somebody else, is left alone.
+ * A folder's dev container: `docs/container-workspaces.md`, "Attaching and
+ * creating".
  */
 
 import { wholeAnswer } from "./remoteScript.js";
@@ -36,7 +11,7 @@ import { COMPOSE_PROJECT_LABEL } from "./dockerJson.js";
 import { asRecord, isRecord, isStringList } from "../../model/record.js";
 import { WORK_TREE_ARGUMENTS } from "../shell/folderInGit.js";
 import { saidNoRepository } from "../shell/git.js";
-import { drawnIn } from "./devcontainerFiles.js";
+import { drawnIn, type DrawnIn } from "./devcontainerFiles.js";
 import { readText } from "./wholeText.js";
 import { posix } from "node:path";
 import { runtimeUnavailable } from "../../model/runtimeMissing.js";
@@ -81,7 +56,7 @@ import {
 	type NotPlaced,
 } from "./worktreeMount.js";
 import { reasonIn } from "../../model/refusal.js";
-import { endedAs } from "../../model/endedWords.js";
+import { endedAs, succeeded } from "../../model/endedWords.js";
 import { whyFailed } from "./machineScript.js";
 import { programSaid, programWhy } from "../../model/programSaid.js";
 import { wordInLine } from "../../model/shellQuote.js";
@@ -89,12 +64,8 @@ import { machineWhere, containerCalled } from "../../model/machineName.js";
 import { isOneOf } from "../../model/oneOf.js";
 import { failureText } from "../../model/failure.js";
 import { saidLines } from "../../model/cutText.js";
-import { unseenAs } from "../../model/unseenCharacters.js";
+import { unseenSpelled } from "../../model/unseenCharacters.js";
 
-/**
- * The machine a dev container is built on, as much of its runtime as that
- * needs: the CLI and git are run there, and the folder's files read there.
- */
 export type DevContainerMachine = Pick<
 	Runtime,
 	| "id"
@@ -108,27 +79,17 @@ export type DevContainerMachine = Pick<
 	| "saveFile"
 >;
 
-/**
- * The two names a default definition may have, in the order the CLI looks
- * for them when it is told none.
- */
+/** In the order the CLI looks for them when it is told none. */
 export const DEV_CONTAINER_CONFIGS = [
 	".devcontainer/devcontainer.json",
 	".devcontainer.json",
 ] as const;
 
-/** Every place a definition may be (`devContainerConfigsIn`), as a sentence lists them. */
 export const DEV_CONTAINER_PLACES = [
 	...DEV_CONTAINER_CONFIGS,
 	".devcontainer/<name>/devcontainer.json",
 ].join("、");
 
-/**
- * Every definition a folder has, in the order the spec lists them: the two
- * default names, then `.devcontainer/<name>/devcontainer.json`, one level
- * deep, by name. Asked every time: a definition written since is one that
- * can be opened now.
- */
 export async function devContainerConfigsIn(
 	files: Pick<Runtime, "stat" | "readdir">,
 	folder: string,
@@ -151,18 +112,13 @@ export async function devContainerConfigsIn(
 	return found;
 }
 
-/** The spec's `shutdownAction`. */
 const SHUTDOWN_ACTIONS = ["none", "stopContainer", "stopCompose"] as const;
 export type ShutdownAction = (typeof SHUTDOWN_ACTIONS)[number];
 
 /**
- * What the container's definition says to do with it when the Workspace
- * closes, from the `devcontainer.metadata` label the CLI wrote (the
- * definition and its features merged, later entries winning; checked in
- * `@devcontainers/cli` 0.91.0, whose metadata carries `shutdownAction`). The
- * spec's default is `stopCompose` for a Compose definition and
- * `stopContainer` otherwise. A container with no dev container metadata has
- * no definition to say so, and is left alone (`none`).
+ * A container with no dev container metadata has no definition to say so, and
+ * is left alone. That the label carries `shutdownAction` was checked in
+ * `@devcontainers/cli` 0.91.0.
  */
 export function shutdownActionOf(
 	container: Pick<InspectedContainer, "labels" | "name">,
@@ -184,54 +140,34 @@ export function shutdownActionOf(
 	});
 }
 
-/** What `Reopen in Container` is asked. */
 export interface ReopenRequest {
 	readonly machine: DevContainerMachine;
 	readonly docker: DockerOnMachine;
-	/** The Workspace's folder on the machine. */
 	readonly folder: string;
-	/** The definition, absolute, on the machine. */
 	readonly configFile: string;
-	/** Where this dev container's build log goes, on this Mac. */
+	/** On this Mac (`containerBuildLogPath`). */
 	readonly logPath: string;
-	/** The Workspace's attachment now, for the `startedId` it carries. */
 	readonly current: ContainerAttachment | undefined;
 	/**
-	 * Asked when there is no container, before anything is built: `true`
-	 * builds it. Asked again, `changed`, when what is built from is not what
-	 * the answer was to.
+	 * Asked before anything is built. `changed`: asked again, because what is
+	 * built from is no longer what the answer was to.
 	 */
 	readonly confirmBuild: (build: {
 		readonly command: string;
 		readonly logPath: string;
 		readonly onMachine: DefinitionReach;
 		readonly changed: boolean;
-		/** Files the build uses whose change DevHub would not see (`DrawnIn.unread`). */
-		readonly unread: readonly string[];
+		readonly unread: DrawnIn["unread"];
 	}) => Promise<boolean>;
-	/** Told when a build begins, and when it ends however it ends. */
 	readonly onBuild?: (building: boolean) => void;
-	/** The CLI's name or path, resolved on the machine; `devcontainer`. */
 	readonly cli?: string;
 }
 
 /**
- * One thing a definition runs or reaches on the machine, outside its
- * container, as it is written there:
- *
- * - `command`: run on the machine before there is a container
- *   (`initializeCommand`);
- * - `mount`: put into the container (`mounts`, `workspaceMount`);
- * - `context`: the folder and the Dockerfile the image is built from, when they
- *   are said;
- * - `privilege`: `privileged`, `capAdd`, `securityOpt`, the GPUs
- *   (`hostRequirements.gpu`);
- * - `argument`: handed to `docker` as it is (`runArgs`, `build.options`), which
- *   may be any of the others;
- * - `port`: published (`appPort`);
- * - `variable`: read of the machine's environment (`${localEnv:…}`);
- * - `compose`: a Compose file, whose own mounts and privileges are not read;
- * - `feature`: a feature, which brings its own, not read either.
+ * One thing a definition runs or reaches on the machine, outside its container,
+ * as it is written there. An `argument` is handed to `docker` as it is and may
+ * be any of the others; what a `compose` file or a `feature` brings of its own
+ * is not read.
  */
 export interface HostReach {
 	readonly what:
@@ -248,21 +184,15 @@ export interface HostReach {
 }
 
 /**
- * What a definition says of the machine. `unread`: the file is not one
- * DevHub reads, though the CLI, which reads past mistakes, may.
+ * `unread`: not a file DevHub can read, though the CLI, which reads past
+ * mistakes, may.
  */
 export type DefinitionReach =
 	| { readonly kind: "read"; readonly reaches: readonly HostReach[] }
 	| { readonly kind: "unread" };
 
-/** `text` on one line, with nothing in it that is not seen. */
-const onOneLine = (text: string): string =>
-	unseenAs(text, (one) => `\\u{${one.codePointAt(0)?.toString(16) ?? ""}}`);
+const written = (value: unknown): string => unseenSpelled(textOrJson(value));
 
-/** `value` as it is written: words as they are, anything else as JSON. */
-const written = (value: unknown): string => onOneLine(textOrJson(value));
-
-/** `value`'s entries, one that is no list being its only one; nothing said is none. */
 const entries = (value: unknown): readonly unknown[] =>
 	value === undefined || value === null || value === false || value === ""
 		? []
@@ -271,9 +201,8 @@ const entries = (value: unknown): readonly unknown[] =>
 			: [value];
 
 /**
- * What `definition` runs and reaches on the machine. A value of a shape
- * the format does not have is told as it is written: nothing said there is
- * left out.
+ * A value of a shape the format does not have is told as it is written: nothing
+ * said there is left out.
  */
 export function reachOf(definition: string): DefinitionReach {
 	const parsed = parseDevcontainerJson(definition);
@@ -300,7 +229,7 @@ export function reachOf(definition: string): DefinitionReach {
 				: [initialize],
 		(one) =>
 			isStringList(one)
-				? one.map((word) => onOneLine(wordInLine(word))).join(" ")
+				? one.map((word) => unseenSpelled(wordInLine(word))).join(" ")
 				: written(one),
 	);
 	add("mount", entries(parsed["workspaceMount"]));
@@ -338,10 +267,8 @@ export function reachOf(definition: string): DefinitionReach {
 	return { kind: "read", reaches };
 }
 
-/** The longest definition read. */
 const DEFINITION_BYTES = 1024 * 1024;
 
-/** What `Reopen in Container` came to. */
 export type ReopenOutcome =
 	| ({
 			readonly kind: "attach";
@@ -350,10 +277,8 @@ export type ReopenOutcome =
 	| { readonly kind: "declined" };
 
 /**
- * `Reopen in Container`: the folder's dev container for this definition,
- * found by its labels and started when stopped, or built by `devcontainer
- * up` after the person said yes. The ref it answers is attached by the
- * caller, through `verifiedAttachment`, like any other.
+ * The ref it answers is the caller's to attach, through `verifiedAttachment`,
+ * like any other.
  */
 export async function reopenInContainer(
 	request: ReopenRequest,
@@ -365,8 +290,8 @@ export async function reopenInContainer(
 	const found = await findContainer(request.docker, ref, request.folder);
 	if (found !== undefined) {
 		const started = await startIfStopped(request.docker, found);
-		// A container DevHub started before (and still the same one) stays
-		// DevHub's to stop; one found running is not.
+		// One DevHub started before, and still the same container, stays DevHub's to
+		// stop.
 		const kept =
 			request.current !== undefined &&
 			sameContainerRef(request.current.ref, ref) &&
@@ -421,8 +346,6 @@ export async function reopenInContainer(
 			});
 		containerId = await bringing.made;
 	}
-	// The labels must name what `up` made: the CLI can also adopt an older
-	// container by its folder label alone, which DevHub would not find again.
 	const located = await locateContainer(request.docker, ref, request.folder);
 	if (located.id !== containerId) {
 		throw portFailure("failed", {
@@ -435,19 +358,21 @@ export async function reopenInContainer(
 	return { kind: "attach", ref, startedId: containerId, how: "built" };
 }
 
-/** One `devcontainer up` per dev container at a time; later callers join it. */
+/**
+ * Two at a time would each create a container with the same labels, which
+ * `locateContainer` then refuses.
+ */
 const BRINGING_UP = new Map<
 	string,
 	{
-		/** What it is built from (`DrawnIn.digest`). */
-		readonly digest: string;
+		readonly digest: DrawnIn["digest"];
 		readonly made: ReturnType<typeof bringUp>;
 	}
 >();
 
-/** How long `devcontainer up` is given: an image pull plus post-create. */
+/** An image pull plus post-create. */
 const UP_TIMEOUT_MS = 10 * 60 * 1000;
-/** How long `read-configuration` is given: a Node start and a file read. */
+/** A Node start and a file read. */
 const READ_CONFIGURATION_TIMEOUT_MS = 60 * 1000;
 /** `docker stop` waits ten seconds for a container before it kills it. */
 const STOP_TIMEOUT_MS = 60 * 1000;
@@ -455,12 +380,10 @@ const STOP_TIMEOUT_MS = 60 * 1000;
 /** The CLI's output: its log on stderr (kept whole in the log file). */
 const CLI_LIMITS = wholeAnswer(4 * 1024 * 1024);
 
-/** The command a person would run, spelled for the question and the log. */
 function upCommandLine(request: ReopenRequest): string {
 	return `devcontainer up --workspace-folder ${request.folder} --config ${request.configFile}${machineWhere(request.machine.names)}`;
 }
 
-/** The person's `devcontainer` on the machine, resolved as `git` is. */
 async function resolveCli(
 	machine: DevContainerMachine,
 	program: string,
@@ -481,8 +404,8 @@ async function resolveCli(
 }
 
 /**
- * `devcontainer up`, its log written as it goes: the container id it made, or
- * nothing done when what it is built from is no longer `digest`.
+ * `undefined`, and nothing done, when what it is built from is no longer
+ * `digest`.
  */
 async function bringUp(
 	request: ReopenRequest,
@@ -577,12 +500,6 @@ async function bringUp(
 	}
 }
 
-/**
- * What git needs mounted for the folder to be a repository in the container
- * (`worktreeMount.ts`), and what the log should say about it. Never a
- * failure of the build: a question here that cannot be answered means the
- * container is built without the mounts, and the log says why.
- */
 async function worktreePlan(
 	request: ReopenRequest,
 	cli: (args: readonly string[]) => Promise<ExecResult>,
@@ -610,9 +527,8 @@ async function worktreePlan(
 		cancel: new CancellationToken(),
 		limits: CLI_LIMITS,
 	});
-	if (revParse.code !== 0) {
+	if (!succeeded(revParse)) {
 		const said = revParse.stderr.toString("utf8");
-		// Not a repository: nothing to mount, and nothing to say.
 		if (saidNoRepository(said)) return none();
 		return none(
 			`git could not say whether ${folder} is a git worktree, so DevHub mounts nothing for git: ${whyFailed(revParse)}`,
@@ -640,8 +556,6 @@ async function worktreePlan(
 			`${configFile} could not be read as JSON with comments, so the worktree is not placed where its main checkout would be.`,
 		);
 	} else if (!isCompose(raw)) {
-		// Where the main checkout would be in its container, which is where
-		// the worktree goes: see `planWorkspace`.
 		const main = mainCheckout(facts.commonDir);
 		const workspace =
 			main === undefined
@@ -664,8 +578,8 @@ async function worktreePlan(
 			`${folder} is a git worktree and is not placed where its main checkout would be: ${workspace.unsupported}`,
 		);
 	}
-	// Where the definition puts the folder, so the `.git` file lands over the
-	// worktree's own: a custom `workspaceMount` puts it anywhere.
+	// A custom `workspaceMount` puts the folder anywhere, and the `.git` file must
+	// land over the worktree's own.
 	let layout: ContainerLayout | undefined;
 	const configured = await cli([
 		"read-configuration",
@@ -676,10 +590,11 @@ async function worktreePlan(
 		"--docker-path",
 		request.docker.program,
 	]);
-	const parsed = parseReadConfiguration(configured.stdout.toString("utf8"));
+	const said = configured.stdout.toString("utf8");
+	const parsed = parseReadConfiguration(said);
 	if (parsed === undefined) {
 		notes.push(
-			`devcontainer read-configuration did not answer with a configuration: ${describeCliFailure(configured, configured.stdout.toString("utf8"))}.`,
+			`devcontainer read-configuration did not answer with a configuration: ${describeCliFailure(configured, said)}.`,
 		);
 	} else {
 		layout = containerLayout(
@@ -694,19 +609,11 @@ async function worktreePlan(
 	return { mount, notes };
 }
 
-/**
- * Apply the definition's `shutdownAction` to a Workspace's container when the
- * Workspace closes, if DevHub started it (`startedId`), that same
- * container still runs and no other open Workspace's attachment finds it. Answers what it did, in a sentence, or nothing when
- * there was nothing to do; a stop that fails throws with Docker's own words.
- */
+/** Answers what it did, in a sentence. */
 export async function applyShutdownAction(
 	docker: DockerOnMachine,
 	input: Omit<ContainerToolchainRequest, "machine"> & {
-		/**
-		 * The other open Workspaces' attachments on the same machine: a
-		 * container one of them still uses is left running.
-		 */
+		/** The other open Workspaces' on the same machine. */
 		readonly others?: readonly (Pick<ContainerToolchainRequest, "folder"> &
 			Pick<ContainerAttachment, "ref">)[];
 	},
@@ -729,7 +636,7 @@ export async function applyShutdownAction(
 		const stopped = await docker.run(args, {
 			deadline: OperationDeadline.in(STOP_TIMEOUT_MS),
 		});
-		if (stopped.code !== 0) {
+		if (!succeeded(stopped)) {
 			const said = programWhy(stopped.stderr);
 			throw portFailure("failed", {
 				reason: {
@@ -770,19 +677,14 @@ export async function applyShutdownAction(
 }
 
 /**
- * What DevHub reads of `devcontainer read-configuration`'s answer: the
- * definition as the CLI merged it, and where the CLI puts the folder inside
- * the container.
+ * `configuration` is the definition as the CLI merged it, `workspaceFolder`
+ * where the CLI puts the folder in the container.
  */
 export interface ReadConfiguration {
 	readonly configuration: Record<string, unknown>;
 	readonly workspaceFolder: string | undefined;
 }
 
-/**
- * `devcontainer read-configuration`'s answer (one JSON object, the last line
- * of stdout), or `undefined` for anything else.
- */
 export function parseReadConfiguration(
 	stdout: string,
 ): ReadConfiguration | undefined {
@@ -803,12 +705,6 @@ export function parseReadConfiguration(
 	};
 }
 
-/**
- * `devcontainer up`'s answer, as far as DevHub reads it: the CLI prints its
- * log on stderr and one JSON object on stdout (`{"outcome":"success",
- * "containerId":…}` or `{"outcome":"error","message":…,"description":…}`).
- * The last non-empty line is the one read.
- */
 export function parseUpOutcome(
 	stdout: string,
 ):
@@ -839,13 +735,16 @@ export function parseUpOutcome(
 	return { outcome: "success", containerId };
 }
 
+/**
+ * The CLI's answer is one JSON object, the last line of stdout that is not
+ * empty; its log is on stderr.
+ */
 function lastJsonLine(stdout: string): Record<string, unknown> | undefined {
 	const last = saidLines(stdout).at(-1);
 	if (last === undefined) return undefined;
 	return asRecord(jsonIn(last));
 }
 
-/** What to say about a CLI that answered with something unreadable. */
 function describeCliFailure(result: ExecResult, stdout: string): string {
 	const stderr = programWhy(result.stderr);
 	if (stderr.length > 0) return stderr;

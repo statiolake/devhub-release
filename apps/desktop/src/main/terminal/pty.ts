@@ -1,16 +1,9 @@
 /**
- * The one place DevHub opens a pseudo-terminal.
- *
- * `node-pty` is `@devhub/desktop`'s own dependency, pinned exactly. It is an
- * N-API addon and ships prebuilt binaries for every platform DevHub runs on
- * (`node_modules/node-pty/prebuilds/<platform>-<arch>`), so the same file
- * loads in Electron and in plain Node, and nothing is compiled at install.
- * It is required rather than imported so that a module that only names these
- * types does not load the addon.
- *
- * Everything below this module speaks the narrow `Pty` interface, so the
- * attachment logic can be exercised with a fake and only this file needs the
- * native module present.
+ * The one place DevHub opens a pseudo-terminal, on `node-pty`. It is an N-API
+ * addon that ships prebuilt binaries for every platform DevHub runs on, so the
+ * same file loads in Electron and in plain Node, and nothing is compiled at
+ * install. It is required rather than imported so that a module that only names
+ * these types does not load the addon.
  */
 
 import type { TerminalSize } from "../../ipc/terminal.js";
@@ -19,18 +12,14 @@ import { cleanSpawnArgs } from "./cleanSpawn.js";
 import { ownSshRuns } from "./ownSsh.js";
 import { createRequire } from "node:module";
 
-/** The part of node-pty DevHub uses. */
 type NodePtyModule = Pick<typeof import("node-pty"), "spawn">;
 
 let cached: NodePtyModule | undefined;
 
 /**
- * node-pty, resolved from wherever this module is: `apps/desktop/node_modules`
- * in a checkout, `Resources/app/node_modules` in the packaged app.
- *
- * A failure here is not recoverable and must not be turned into a terminal that
- * silently never starts: it means the install or the package is incomplete,
- * and the caller surfaces it.
+ * A failure here is not recoverable and must not become a terminal that
+ * silently never starts: the install or the package is incomplete, and the
+ * caller surfaces it.
  */
 export function nodePty(): NodePtyModule {
 	// Spelled `require("node-pty")` so that packaging's import scan
@@ -41,8 +30,8 @@ export function nodePty(): NodePtyModule {
 }
 
 /**
- * What to open a pseudo-terminal on, on any machine: an SSH host wraps this
- * argv in an `ssh -tt` and hands that to the same `node-pty`.
+ * What to open a pseudo-terminal on, on this machine: for a PTY on a host, its
+ * `ssh`.
  */
 export interface PtyLaunch
 	extends TerminalSize,
@@ -56,11 +45,10 @@ export interface PtyLaunch
 	readonly pipes?: boolean;
 }
 
-/** The narrow PTY the attachment logic owns. */
 export interface Pty {
 	readonly pid: number;
 	onData(listener: (bytes: Uint8Array) => void): void;
-	/** `exitCode` is the program's, when the platform reported one. */
+	/** `exitCode` is absent when the platform reported none. */
 	onExit(listener: (exitCode?: number) => void): void;
 	write(bytes: Uint8Array): void;
 	resize(size: TerminalSize): void;
@@ -72,24 +60,23 @@ export interface Pty {
 export type PtyFactory = (launch: PtyLaunch) => Pty;
 
 /**
- * What a machine would open on *this* machine for a PTY of its own, said
- * without opening it: the program and its environment as `openPty` takes them,
- * and what to give back once the PTY has ended (an SSH session slot).
- *
- * This is how a terminal client is started somewhere other than the process
- * that asked for it — the pty host (`main/ptyHost/`) — while the machine's own
- * rules for starting one stay the machine's (`Runtime.ptyPlan`).
+ * What a machine would open on _this_ machine for a PTY of its own, said
+ * without opening it: the pty host (`main/ptyHost/`) starts it, while the rules
+ * for starting one stay the machine's (`Runtime.ptyPlan`).
  */
 export interface PtyPlan {
 	readonly launch: PtyLaunch;
-	/** Called once, when the PTY has ended or was never opened. Idempotent. */
+	/**
+	 * Once the PTY has ended or was never opened, to give back what it held (an
+	 * SSH session slot). Idempotent.
+	 */
 	ended(): void;
 }
 
 /**
- * `base` for a tmux client of DevHub's own: a DevHub launched from inside a
- * tmux pane must create and inspect its own server, and its client must not
- * believe it is nesting inside the one DevHub was started from.
+ * A DevHub launched from inside a tmux pane must create and inspect its own
+ * server, and its client must not believe it is nesting inside the one DevHub
+ * was started from.
  */
 export function notNested(
 	base: Readonly<Record<string, string | undefined>>,
@@ -100,27 +87,22 @@ export function notNested(
 	return env;
 }
 
-/** The terminfo entry a client attaches with; the bundled tmux ships it (`TERMINFO_ENTRIES`, scripts/build_tmux.py). */
+/**
+ * The bundled tmux ships its terminfo entry (`TERMINFO_ENTRIES`,
+ * scripts/build_tmux.py).
+ */
 const CLIENT_TERM = "xterm-256color";
 
 /**
- * What the attached client's environment says of its terminal.
+ * What the attached client's environment says of its terminal, the same
+ * whatever DevHub was launched from: inheriting a `TERM` (`dumb`, or a Ghostty-
+ * or WezTerm-specific value) can make tmux refuse the client outright, or
+ * describe capabilities the page does not have.
  *
- * The client's capability set is deliberately stable across launch
- * environments: inheriting the host's `TERM` (`dumb`, or a Ghostty- or
- * WezTerm-specific value) can make tmux refuse the client outright, or describe
- * capabilities the page does not have.
- *
- * `TERM` stays `xterm-256color` and `COLORTERM` says `truecolor`, which is the
- * pair every modern terminal emulator sends and the pair every consumer of the
- * two already knows how to read. They are not in tension: `TERM` names a
- * terminfo entry that must exist on any machine (a `*-direct` entry does not),
- * and `COLORTERM` is the out-of-band channel invented precisely because
- * terminfo could not express 24-bit colour. tmux reads it from the attaching
- * client and adds the `RGB` feature for that client on its own; programs that
- * do not know tmux read it directly. The panes' engines render 24-bit already,
- * so the page needs nothing — the whole of the fix is telling the truth about
- * it here.
+ * `TERM` names a terminfo entry that must exist on any machine (a `*-direct`
+ * entry does not), and `COLORTERM` says the 24-bit colour terminfo cannot
+ * express: tmux reads it from the attaching client and adds the `RGB` feature
+ * for that client on its own.
  */
 export function terminalEnvironment(
 	base: Readonly<Record<string, string | undefined>>,
@@ -132,21 +114,17 @@ export function terminalEnvironment(
 }
 
 /**
- * Open a real PTY on the submodule's node-pty.
- *
  * node-pty is asked for UTF-8 text rather than raw bytes on purpose: the
- * `encoding` option is also what decides whether the tty is opened with
- * `IUTF8`, and without that flag the line discipline erases a multi-byte
- * character one byte at a time. The bytes the wire carries are re-encoded here,
- * so the frame contract stays binary either way.
+ * `encoding` option also decides whether the tty is opened with `IUTF8`, and
+ * without that flag the line discipline erases a multi-byte character one byte
+ * at a time. The bytes the wire carries are encoded again here.
  */
 export const openPty: PtyFactory = (launch) => {
-	// Through `devhub-exec-clean` (`cleanSpawn.ts`), as every other child: on
-	// Linux node-pty's prebuilt child marks descriptors close-on-exec one by
+	// On Linux node-pty's prebuilt child marks descriptors close-on-exec one by
 	// one and stops at the first closed one above 15 (it is built without
-	// close_range), so one of Electron's that is not close-on-exec (17 and 18
-	// in a utility process) above a gap was inherited by the PTY's program,
-	// whenever the gap was there when it forked.
+	// close_range), so one of Electron's that is not close-on-exec (17 and 18 in
+	// a utility process) above a gap was inherited by the PTY's program, whenever
+	// the gap was there when it forked.
 	const { file, args } = cleanSpawnArgs(launch);
 	const process_ = nodePty().spawn(file, [...args], {
 		name: CLIENT_TERM,

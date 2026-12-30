@@ -1,24 +1,9 @@
 /**
- * File names of ex commands, and the text of the file commands (`docs/editor.md`
- * "Files on the Workspace's machine"): pure, no I/O. The commands
- * (`ex/commands/files.ts`) turn a typed name into an absolute path here, and
- * the page (`page/bufferFiles.ts`) builds what `:w {file}`, `:w >>` and `:r`
- * write and insert from the buffer's lines here.
+ * File names of ex commands, and the text of the file commands
+ * (`docs/editor.md` "Files on the Workspace's machine"): pure, no I/O.
  *
- * - **Names** are relative to the Workspace's folder (Vim's cwd), `/…` is
- *   absolute on the Workspace's machine, a leading `~` is that machine's
- *   home (`machineHome`, told by the page), `%` is the current file and `#`
- *   the alternate (`#N`: buffer N), each with the modifiers `:p :h :t :r
- *   :e :~ :.`. `\%`, `\#` and `\ ` are the characters themselves. Other
- *   backslashes stay. A `*` is not expanded: it is a name.
- * - **Lines**: a text's final line end ends its last line, it does not
- *   start another (`lineCount`): a file `a\nb\n` is a model holding `a\nb`,
- *   two lines (`editor.end_of_line`, `page/files.ts` `bufferText`). `:%w x` writes the
- *   bytes `:w` does; a part of the buffer is its lines each ended by the
- *   buffer's line end.
- * - **Completion** of the typed directory: `completionTarget` says which
- *   directory to list and what is typed of the name; `completeNames` picks
- *   and orders the entries (the listing is main's; E7 asks for it).
+ * `#` is the alternate file (`#N`: buffer N's), with the modifiers of `%`. A
+ * `*` is not expanded: it is a name.
  */
 
 import type { BufferId } from "../../model/editorIds";
@@ -54,16 +39,12 @@ export const machineHome = defineState<string | undefined>({
   init: () => undefined,
 });
 
-/** What a name can refer to. Paths are absolute and normalised. */
+/** Paths are absolute and normalised. */
 export interface NameEnv {
-  /** The Workspace's folder. */
   readonly root: string;
   readonly home?: string;
-  /** The current buffer's file (`%`). */
   readonly current?: string;
-  /** The window's alternate buffer's file (`#`). */
   readonly alternate?: string;
-  /** Buffer `n`'s file (`#3`). */
   readonly ofBuffer?: (buffer: BufferId) => string | undefined;
 }
 
@@ -130,6 +111,9 @@ export function nameAt(
   return { name, end };
 }
 
+const noFileFor = (mark: string) =>
+  coded("E194", `'${mark}' に当たるファイルがありません`);
+
 /**
  * `arg` with `%`, `#`, `#N` (and their modifiers), a leading `~` and the
  * escapes expanded. The result is still relative when it was typed so
@@ -166,13 +150,13 @@ export function expandFileName(arg: string, env: NameEnv): NamedFile {
           which = env.ofBuffer?.(Number(digits));
           if (which === undefined)
             return {
-              error: coded("E194", `'#${digits}' に当たるファイルがありません`),
+              error: noFileFor(`#${digits}`),
             };
         } else {
           which = env.alternate;
           if (which === undefined)
             return {
-              error: coded("E194", "'#' に当たるファイルがありません"),
+              error: noFileFor("#"),
             };
         }
       }
@@ -187,7 +171,6 @@ export function expandFileName(arg: string, env: NameEnv): NamedFile {
   return { text: out };
 }
 
-/** The file `arg` names, or Vim's error: a relative one is in the Workspace's folder. */
 export function resolveFileName(
   arg: string,
   env: NameEnv,
@@ -227,12 +210,10 @@ export function rangeText(
   return text;
 }
 
-/** `:w >> file`: `text` after what the file holds. */
 export function appendText(existing: string, text: string): string {
   return existing + text;
 }
 
-/** What `:r` does to a model's lines. */
 export interface Inserted {
   readonly lines: string[];
   /** Where each insertion's first new line is in `lines` (1-based), in the order of `after`. */
@@ -268,15 +249,12 @@ export function insertLines(
 // ---- completion -----------------------------------------------------------------------
 
 export interface CompletionTarget {
-  /** The directory to list, absolute. */
   readonly directory: string;
   /** What is typed of the directory (`src/`), kept in front of each candidate. */
   readonly typedDirectory: string;
-  /** What is typed of the name: the prefix to match. */
   readonly prefix: string;
 }
 
-/** The directory `typed` names the files of, and the part of the name typed. */
 export function completionTarget(
   typed: string,
   env: NameEnv,
@@ -311,12 +289,6 @@ export function namesTyped(args: string): readonly string[] {
   return args.match(/(?:\\[\s\S]|[^ \t])+/gu) ?? [];
 }
 
-/**
- * The completions of `target` among a directory's entries: the typed
- * directory and the entry's name, a directory ended by `/`, directories
- * and files in one name order; a name starting with `.` only for a prefix
- * that starts with `.`.
- */
 export function completeNames(
   target: CompletionTarget,
   entries: readonly DirectoryEntry[],

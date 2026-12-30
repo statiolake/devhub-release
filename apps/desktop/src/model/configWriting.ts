@@ -55,11 +55,6 @@ export function rewriteConfigText(
     : undefined;
 }
 
-/**
- * The text of the file, `source`, changed to say `config`: what of it changes,
- * and what is left out, is `documentToWrite`, and the file comes back looking
- * like the one the person wrote.
- */
 export function configOntoDocument(source: string, config: Config): string {
   return changedText(source, () => config);
 }
@@ -149,7 +144,6 @@ export function changedText(
   return updateTomlDocument(source, document, SETTINGS_FILE_NAME);
 }
 
-/** What was asked for would take the place of what the person wrote at `problem`, which is more than a value. */
 function contentRefusal({
   path,
   entry,

@@ -1,8 +1,3 @@
-/**
- * The one grammar of an Issue reference and the one resolution of which
- * repository it means (`issueReferences.ts`).
- */
-
 import { describe, expect, it } from "vitest";
 import {
   issueMentions,

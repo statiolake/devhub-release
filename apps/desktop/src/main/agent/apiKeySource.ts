@@ -1,8 +1,6 @@
 /**
- * Claude's API key, by its reference (`docs/claude-billing.md`): one of
- * `[claude] api_keys`, a secret reference (`model/secretRef.ts`). Main
- * resolves it at each start of a CLI on it and hands it over in a file the
- * start reads and deletes (`apiKeyStart.ts`); nothing here holds it.
+ * Claude's API keys by their references, and what is known of each. No key
+ * itself is ever here (`docs/claude-billing.md`, "Where the key is").
  */
 
 import { withoutStop } from "../../model/cutText.js";
@@ -43,8 +41,7 @@ export type KeyReadable = (source: SecretRef) => Promise<boolean>;
 /**
  * What is known of a key that could not be read, for `why`: said with the
  * person's act that reads it once more (`AgentBilling.readKeyAgain`), wherever
- * it is shown. DevHub does not do it by itself where that asks the person
- * (1Password).
+ * it is shown.
  */
 export function unreadKey(why: string): KeyState {
 	return {
@@ -52,11 +49,8 @@ export function unreadKey(why: string): KeyState {
 	};
 }
 
-/** What is known of one source. */
 interface Probed {
-	/** The last answer, and when it came: what is said until the next one. */
 	last?: { readonly state: KeyState; readonly at: number };
-	/** The question being asked now. */
 	asking?: Promise<KeyState> | undefined;
 }
 
@@ -66,13 +60,9 @@ const sameState = (one: KeyState | undefined, other: KeyState): boolean =>
 		: one === other;
 
 /**
- * What is known of each API key (`KeyReadable`), kept for `KEY_PROBE_TTL_MS`:
- * asked every round and at each launch, so the store is asked at most twice a
- * minute of each.
- *
- * An answer never holds main up: until it comes, `state` says the one before,
- * one question of a source at a time, and `changed` is called when it differs.
- * One that could not be had is kept as that, with why, and never as "missing".
+ * What is known of each API key, looked at every round and at each launch. An
+ * answer never holds main up: until it comes, `state` says the one before, and
+ * one question of a source is asked at a time.
  */
 export class KeyProbe {
 	readonly #sources = new Map<string, Probed>();
@@ -99,7 +89,7 @@ export class KeyProbe {
 		return this.#of(source).last?.state;
 	}
 
-	/** Whether `source` is known to be there: the key is given only then (`claudeBilling.ts`). */
+	/** Whether `source` is known to be there. */
 	readable(source: SecretRef): boolean {
 		return this.state(source) === "registered";
 	}
@@ -163,16 +153,15 @@ export const CONSOLE_KEYS_URL = "https://platform.claude.com/settings/keys";
  * What the person does about `source`, a key that is `state` (`KeyProbe`), or
  * about no key named at all, which registers one under DevHub's own name for
  * it; undefined: nothing, since it is there, or it is not known yet. One that
- * could not be read says what to do itself, 1Password's too: only DevHub's own
- * store says that none is there (`SecretResolver.readable`).
+ * could not be read says what to do itself.
  */
 export function keyRemedy(
 	source: SecretRef | undefined,
 	state: KeyState | undefined,
 ): KeyRemedy | undefined {
-	if (source === undefined) return { register: DEFAULT_API_KEY };
+	if (source === undefined) return { kind: "register", at: DEFAULT_API_KEY };
 	if (state === undefined || state === "registered") return undefined;
 	return state === "missing"
-		? { register: source.uri }
-		: { hint: state.unread };
+		? { kind: "register", at: source.uri }
+		: { kind: "hint", words: state.unread };
 }

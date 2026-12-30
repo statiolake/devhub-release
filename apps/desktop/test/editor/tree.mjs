@@ -1,23 +1,17 @@
 /**
  * The Workspace's layout tree for the Editor page under Electron
- * (`editor-under-electron.mjs`, `bench-large.mjs`), kept as main keeps it:
- * the app's own `TreeLayout` and `PaneService`, the Editor's windows the
- * pages of `editorPages` through `EditorPanes`, its reading
- * published to the page as the app says it: the tree on the window's
- * arrangement, what its panes are called on the snapshot (each a state, and
- * answered when asked too, which the page does after a pane command's
- * answer). The
- * page lays its places out of that reading (`page.tsx`).
+ * (`editor-under-electron.mjs`, `bench-large.mjs`), kept by the app's own
+ * `TreeLayout` and `PaneService` and published to the page as main publishes
+ * it: the tree on the window's arrangement, what its panes are called on the
+ * snapshot. `page.tsx` lays its places out of it.
  */
 
-/** The test's one Workspace (the page's `WORKSPACE`). */
-export const WORKSPACE = "w1";
+/** The page's `WORKSPACE`. */
+export const WORKSPACE = "00000000-0000-4000-8000-0000000000a1";
 
 /**
  * Answer the page's tree channels on `ipcMain`, with main's modules from
- * `mainOut` (the test's build of them). Returns what the test reads and
- * steers: the pane commands sent, the questions put up and the answers to
- * give them, the anomalies, and the tree itself.
+ * `mainOut` (the test's build of them).
  */
 export async function answerTheTree(ipcMain, mainOut) {
   const load = (path) => import(new URL(path, mainOut).href);
@@ -33,28 +27,22 @@ export async function answerTheTree(ipcMain, mainOut) {
   const { editorPages } = await load("main/pane/editorPages.js");
   const { EditorPanes } = await load("main/editorHost/panes.js");
   const { PANE_COMMAND } = await load("model/paneCommands.js");
-  const { allPanes } = await load("model/layoutShape.js");
+  const { NO_PAGES, pagesOfKind } = await load("model/workspacePages.js");
 
   const state = {
-    /** Every pane command the page sent, as its words, and whether a key sent it. */
+    /** As its words, and whether a key sent it. */
     commands: [],
-    /** The questions the tree put up (a key's refused close)… */
     questions: [],
     /**
-     * …and the answers to give them, in turn (none: cancel): a row's
-     * index, or what finds it in the question put up.
+     * The answers to `questions`, in turn (none: cancel): a row's index, or
+     * what finds it in the question put up.
      */
     answers: [],
-    /** What the tree said should not happen. */
     anomalies: [],
     /** What it told the person it did by a rule of its own. */
     told: [],
-    layout: undefined,
-    said: { labels: new Map(), looks: new Map() },
-    /** What each pane is called, by its id. */
-    get labels() {
-      return Object.fromEntries(state.said.labels);
-    },
+    pages: NO_PAGES,
+    faces: {},
     revision: 0,
     page: undefined,
   };
@@ -63,17 +51,15 @@ export async function answerTheTree(ipcMain, mainOut) {
     workspaces: [
       {
         id: WORKSPACE,
-        terminalLabels: state.labels,
+        faces: state.faces,
       },
     ],
   });
-  /** The window's arrangement, as much of it as an Editor reads: its tree. */
   const arrangement = () => ({
     trees: [
       {
-        editorKey: WORKSPACE,
         workspaceId: WORKSPACE,
-        ...(state.layout === undefined ? {} : { layout: state.layout }),
+        ...state.pages,
       },
     ],
     sides: [],
@@ -93,16 +79,16 @@ export async function answerTheTree(ipcMain, mainOut) {
     {
       // No page here is a program: none waits for the login shell.
       started: () => Promise.resolve(),
-      layout: () => state.layout,
+      pages: () => state.pages,
       opened: () => true,
-      setLayout: (_workspaceId, next) => {
-        state.layout = next;
+      setPages: (_workspaceId, next) => {
+        state.pages = next;
         publish();
       },
-      ended: () => undefined,
-      labels: () => state.said,
-      setLabels: (_workspaceId, said) => {
-        state.said = said;
+      takenIn: () => undefined,
+      faces: () => state.faces,
+      setFaces: (_workspaceId, faces) => {
+        state.faces = faces;
         publish();
       },
       notAnew: (failure) => state.anomalies.push(String(failure)),
@@ -111,13 +97,13 @@ export async function answerTheTree(ipcMain, mainOut) {
     [
       editorPages({
         windows: (workspaceId) => places.windows(workspaceId) ?? [],
-        open: async (workspaceId, request) => {
+        open: async (workspaceId, window, request) => {
           const answer = await places.ask(workspaceId, {
             kind: "open",
+            window,
             ...request,
           });
           if ("error" in answer) throw new Error(answer.error);
-          return answer.window;
         },
         save: async (workspaceId, windows) => {
           const answer = await places.ask(workspaceId, {
@@ -137,8 +123,6 @@ export async function answerTheTree(ipcMain, mainOut) {
       }),
     ],
   );
-  // What a pane command asks the person, drawn by a window that answers at
-  // once with what the test left for it.
   const questions = new Questions({
     window: () => ({
       // The person's own act each time: nothing is typed past it here.
@@ -160,7 +144,6 @@ export async function answerTheTree(ipcMain, mainOut) {
   const panes = new PaneService({
     layout,
     ptys: () => Promise.reject(new Error("no terminals in this test")),
-    // Kept for the run alone: there is no file of them here.
     owners: new PaneOwners({
       value: new Map(),
       changedAtOnce: () => undefined,
@@ -180,7 +163,6 @@ export async function answerTheTree(ipcMain, mainOut) {
     agentIsOf: () => false,
     touched: () => undefined,
     anomaly: (message) => state.anomalies.push(message),
-    // No terminal in the tree, so none holds or is given a grant.
     terminalAccess: {
       grants: () => [],
       held: () => ({ on: [], here: [] }),
@@ -189,22 +171,14 @@ export async function answerTheTree(ipcMain, mainOut) {
       reset: () => undefined,
     },
     showPage: () => Promise.resolve(),
-    // No Agent is started here.
     free: () => Promise.resolve(),
-    // ⌘⇧T, which opens a closed page again, is not this test's.
     closed: () => undefined,
     questions,
   });
 
-  /** The Editor on screen, as main shows it: its window's place, or a new one. */
   const showEditor = async () => {
-    const now = layout.current(WORKSPACE);
-    if (
-      now !== undefined &&
-      allPanes(now).some((place) => place.of === "editor")
-    )
-      return;
-    const what = { kind: "new", of: "editor", editor: {} };
+    if (pagesOfKind(state.pages, "editor").length > 0) return;
+    const what = { kind: "new", start: { kind: "editor", editor: {} } };
     await layout.newTab(WORKSPACE, { focus: true, what });
   };
 
@@ -224,9 +198,7 @@ export async function answerTheTree(ipcMain, mainOut) {
   ipcMain.handle(
     PANE_CALLS.paneAct.channel,
     async (_event, _workspaceId, words) => {
-      await panes.runWords(PANE_COMMAND, [...words, "--workspace", WORKSPACE], {
-        actor: { kind: "person" },
-      });
+      await state.act(words);
     },
   );
   ipcMain.handle(
@@ -240,22 +212,19 @@ export async function answerTheTree(ipcMain, mainOut) {
     },
   );
   /**
-   * The person shows the Editor (as main does when they do): its window's
-   * place, or a new one. Once by itself, when the page first says its
-   * windows; again by a test that closed every window.
+   * Its window's place, or a new one: by itself when the page first says its
+   * windows, and again by a test that closed every window.
    */
-  state.showEditor = () => showEditor();
+  state.showEditor = showEditor;
   /** A `pane` command as the person, for a test's own set-up. */
   state.act = (words) =>
     panes.runWords(PANE_COMMAND, [...words, "--workspace", WORKSPACE], {
       actor: { kind: "person" },
     });
   /**
-   * The file tree made as the person makes any page: the new-page picker
-   * (`pane split --choose`, `<D-q>v`'s line) answered with its row, left of
-   * the tab's first pane (the top left, whatever the layout: `whole` when it
-   * is the only one) so it is the leftmost, at a size so it is never stacked
-   * instead (`split`, `model/layoutTree.ts`).
+   * The file tree through the new-page picker (`--choose`), left of the tab's
+   * first pane so it is the leftmost, at a size so it is never stacked instead
+   * (`split`, `model/layoutTree.ts`).
    */
   state.openFileTree = async () => {
     state.answers.push((question) =>
@@ -273,7 +242,6 @@ export async function answerTheTree(ipcMain, mainOut) {
     ]);
   };
   let shown = false;
-  // The page said its windows: the tree agrees with them (`list`).
   ipcMain.on(EDITOR_CALLS.tellEditorWindows.channel, (event, windows) => {
     state.page = event.sender;
     places.report(WORKSPACE, windows);

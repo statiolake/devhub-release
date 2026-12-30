@@ -1,30 +1,6 @@
 /**
- * Several Claude subscriptions, used one after another (`[claude] accounts`,
- * `docs/multi-account.md`).
- *
- * Each account is an agent profile of kind `claude` with its own
- * `CLAUDE_CONFIG_DIR`: its own sign-in, its own windows, its own copy of the
- * sessions. A GUI Agent on this Mac runs on one account at a time. When that
- * account is **out** — a window read at its switch point, or a turn of an
- * Agent on it stopped at the limit — the Agent goes on on the first account
- * of the list that is not, **between turns**:
- *
- * - its session file (and the folder beside it with its subagents and tool
- *   results) is copied into the next account's `projects/`, the old copy kept;
- * - its host's CLI is restarted with that account's `CLAUDE_CONFIG_DIR`, on
- *   the same session (`--resume`), as the API switch already restarts it;
- * - its conversation is told that a limit it stopped at is not that
- *   account's, and goes on from the stop (`RestartOptions.limitLifted`).
- *
- * A running turn is never moved. Once moved, an Agent stays on its account
- * until that one is out too: going back early would only throw away the
- * prompt cache. Only when **every** account is out does the existing
- * `[claude] api_switch` (`claudeBilling.ts`) take over, then the wait for the
- * reset.
- *
- * An Agent whose own profile is not in the list is not touched, and neither
- * is an Agent on another machine (its accounts' config dirs are there, not
- * here).
+ * Several Claude subscriptions, used one after another (`[claude] accounts`;
+ * `docs/multi-account.md`, "Claude accounts").
  */
 
 import {
@@ -39,10 +15,10 @@ import {
 import { agentTurnDone } from "../../model/agentStatus.js";
 import { limitHolding } from "../../model/agentReading.js";
 import {
-	agentIdWritten,
 	type AgentId,
-	type SessionId,
 	type AgentProfileId,
+	type SessionId,
+	readId,
 } from "../../model/ids.js";
 import { isRecord } from "../../model/record.js";
 import { THIS_MACHINE, type AgentOnMachine } from "../../model/machineId.js";
@@ -73,7 +49,7 @@ export interface AccountRecord {
 }
 
 export const ACCOUNT_RECORDS: AgentRecordsKind<AccountRecord> = {
-	id: agentIdWritten,
+	id: readId<AgentId>,
 	written: (id) => id,
 	key: "account",
 	called: "エージェントのアカウントの記録",
@@ -253,7 +229,6 @@ export class ClaudeAccounts {
 		return true;
 	}
 
-	/** Every listed account is out: the API key or the wait is what is left. */
 	allOut(): boolean {
 		const accounts = this.#options.accounts();
 		return accounts.length > 0 && accounts.every((one) => this.isOut(one.id));
@@ -306,9 +281,9 @@ export class ClaudeAccounts {
 	}
 
 	/**
-	 * The Agent runs from a profile chosen for it now (a switch of profile):
-	 * the account it was moved to before is forgotten, so it starts on that
-	 * profile's own account (`launchEnv` moves it on only if that one is out).
+	 * The Agent runs from a profile chosen for it now (a switch of profile): the
+	 * account it was moved to before is forgotten, so it starts on that profile's
+	 * own account.
 	 */
 	forget(agentId: AgentId): void {
 		if (this.#options.records.get(agentId) === undefined) return;
@@ -340,18 +315,15 @@ export class ClaudeAccounts {
 		return this.#options.accounts().find((one) => !this.isOut(one.id));
 	}
 
-	/** The listed account of `id`. */
 	#account(id: string): ClaudeAccount | undefined {
 		return this.#options.accounts().find((one) => one.id === id);
 	}
 
 	/**
 	 * What the CLI of a managed Agent starts with, at each start of its host
-	 * (launch, restart, rewind, wake): the account's `CLAUDE_CONFIG_DIR`, with
-	 * the session copied there first when the newest copy is elsewhere. A new
-	 * Agent, or one whose account is out, starts on the first account with
-	 * room; with none, it stays where it is (the API switch's turn).
-	 * Undefined: not managed, its profile's own environment as always.
+	 * (launch, restart, rewind, wake); the session is copied to its account first.
+	 * With every account out it stays where it is, for the API switch. Undefined:
+	 * not managed, so its profile's own environment.
 	 */
 	launchEnv(
 		agent: AccountStart & { readonly name: string },
@@ -394,9 +366,8 @@ export class ClaudeAccounts {
 
 	/**
 	 * What a terminal for a managed Agent's CLI starts with
-	 * (`shell/agentCliTerminal.ts`): the `CLAUDE_CONFIG_DIR` of the account
-	 * the Agent is on now. Nothing moves. Undefined: not managed, its
-	 * profile's own environment as always.
+	 * (`shell/agentCliTerminal.ts`): the `CLAUDE_CONFIG_DIR` of the account the
+	 * Agent is on now, or none, as `launchEnv`'s. Nothing moves.
 	 */
 	currentEnv(
 		agent: AccountStart,
@@ -436,12 +407,9 @@ export class ClaudeAccounts {
 	}
 
 	/**
-	 * Which listed account has `session` of project folder `project` as its
-	 * last turn left it, of an open Agent, a closed one or none: the one with
-	 * the newest copy. A start brings that copy to the account it starts on
-	 * (`#bring`), so what is read here is what the CLI goes on from. The files
-	 * alone say it: nothing is kept of an Agent that is gone. Undefined: no
-	 * listed account has it.
+	 * The listed account that holds `session` of project folder `project`
+	 * (`docs/multi-account.md`, "Where a session is"). Undefined: no listed
+	 * account has it.
 	 */
 	holding(session: SessionId, project: string): ClaudeAccount | undefined {
 		let newest:
@@ -488,10 +456,9 @@ export class ClaudeAccounts {
 	}
 
 	/**
-	 * One managed Agent, read by a round. A stop at the limit puts its account
-	 * out; an idle or stopped Agent whose account is out is moved, when another
-	 * has room. Answers whether the API switch should look at it: only when
-	 * this did nothing for it and every account is out (or it is not managed).
+	 * One managed Agent, read by a round. Answers whether the API switch should
+	 * look at it: only when this did nothing for it and every account is out (or
+	 * it is not managed).
 	 */
 	observe({ agent, machine, facts }: ClaudeRound): boolean {
 		const profile = agent.profile.id;
@@ -501,7 +468,7 @@ export class ClaudeAccounts {
 		if (stop !== undefined)
 			this.#markOut(account, {
 				until: stop.resetsAt,
-				// A stop does not say its window: the week where that is read full.
+				// A stop does not say its window.
 				which: worst(
 					windowsAtSwitch(
 						this.#windows.get(account) ?? [],

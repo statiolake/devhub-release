@@ -1,17 +1,11 @@
-/**
- * A host's tools come from inside the app (`out/host-tools`), checked against
- * the digests the build wrote, and never from the network.
- */
-
 import { needs } from "../../model/needs.testKit.js";
 import { lacksHostTools } from "./hostTools.testKit.js";
 import { deliveredDirectory } from "./machineHome.js";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { APP_ROOT, HOST_TOOLS } from "../shell/appRoot.js";
 import {
 	BundledArchiveDelivery,
@@ -22,16 +16,13 @@ import {
 	type HostToolsManifest,
 } from "./toolDelivery.js";
 import { sha256Hex } from "../../model/sha256.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("a tool from the app's out/host-tools", () => {
 	let root: string;
 	beforeEach(async () => {
-		root = await mkdtemp(join(tmpdir(), "devhub-host-tools-"));
+		root = makeTempDir("devhub-host-tools-");
 	});
-	afterEach(async () => {
-		await rm(root, { recursive: true, force: true });
-	});
-
 	async function bundle(
 		files: Record<string, string>,
 		pins: Record<string, string> = {},

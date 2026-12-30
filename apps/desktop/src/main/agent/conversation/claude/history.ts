@@ -1,13 +1,8 @@
 /**
- * A Claude session's past, read back from its file.
- *
- * Codex's `thread/resume` answers with the thread's turns, which its adapter
- * already draws. Claude's stream-json with `--resume` prints nothing of the
- * past, so the session's file is read at launch and its conversation — the
- * chain of messages from its last one back to its first — is put at the head
- * of the journal as `devhub_history` lines, before the CLI prints anything.
- * The adapter reads them like every other line, live or replayed, so the
- * history is part of the conversation rather than a second source beside it.
+ * A Claude session's past, read back from its file and put at the head of the
+ * journal (docs/agent-gui.md, "Resuming an earlier session"). The adapter reads
+ * it like every other line, live or replayed, so the history is part of the
+ * conversation rather than a second source beside it.
  */
 
 import { megabytes } from "../../../../model/amounts.js";
@@ -43,11 +38,9 @@ import { recordedMessage } from "./spoken.js";
  * the lines that hold none.
  *
  * Claude's own resume reads past a line that is not a JSON object — one an
- * unclean end left as NUL bytes, or cut short — and so does DevHub, wherever
- * it is in the file (the CLI appends after it when the session goes on). It
- * is not passed over unsaid: each such line is logged by its number, never
- * by its content, and the history says how many were left out. The file
- * itself is never written.
+ * unclean end left as NUL bytes, or cut short — and so does DevHub, wherever it
+ * is in the file (the CLI appends after it when the session goes on). Each such
+ * line is logged by its number, never by its content.
  */
 function claudeRecords(
 	session: SessionId,
@@ -72,13 +65,11 @@ function claudeRecords(
 	return { records, broken };
 }
 
-/** The largest session file DevHub reads back as history. */
 const MAX_HISTORY_BYTES = 32 * 1024 * 1024;
 
 /**
- * Claude session `session`'s conversation, as the journal lines its adapter
- * reads as history. Refused, with the reason, when the session is not there
- * or cannot be read whole.
+ * Refused, with the reason, when the session is not there or cannot be read
+ * whole.
  */
 export async function claudeHistory(
 	at: ProfileOnMachine,
@@ -99,8 +90,6 @@ export async function claudeHistory(
 		throw new SessionNotResumable(
 			`${machinePrefix(runtime.names)}${root} に Claude のセッション ${session} がありません（${path} がない）。`,
 		);
-	// The CLI resumes it whatever its size: the conversation goes on, and
-	// says that its past is not drawn.
 	if (found.kind === "large")
 		return [
 			historyWarning(
@@ -120,14 +109,11 @@ export async function claudeHistory(
 	];
 }
 
-/** The largest workflow record DevHub reads back. */
 const MAX_WORKFLOW_BYTES = 4 * 1024 * 1024;
 
 /**
- * How each workflow the session ran ended, as the `task_notification` the
- * live CLI printed for it: the session file keeps only the Workflow call's
- * launch (`workflowLaunch`), and claude 2.1.328 keeps the run's
- * final phases and agents in `<session>/workflows/<runId>.json`. A run whose
+ * How each workflow the session ran ended, as the `task_notification` the live
+ * CLI printed for it (`docs/agent-gui.md`, "A workflow's card"). A run whose
  * record is gone or unreadable is left as its call drew it.
  */
 export async function workflowEnds(
@@ -158,7 +144,6 @@ export async function workflowEnds(
 	return lines;
 }
 
-/** The workflows a session file's Workflow calls launched. */
 export function workflowLaunches(text: string): readonly WorkflowLaunch[] {
 	const found = new Map<string, WorkflowLaunch>();
 	for (const line of text.split("\n")) {
@@ -172,20 +157,9 @@ export function workflowLaunches(text: string): readonly WorkflowLaunch[] {
 }
 
 /**
- * The conversation a session file holds, as `devhub_history` lines.
- *
- * The file is a tree: every record names its parent, and a rewind leaves the
- * abandoned branch in the file. What Claude resumes is the chain from the
- * last message back to the first, so that is what is drawn — across a
- * compaction too, whose boundary names the message before it as its logical
- * parent. Of the chain, what a live conversation would have shown is kept:
- * the person's and the assistant's messages (not a subagent's, not a meta
- * message Claude adds, not the summary a compaction wrote), the system
- * events (the compaction itself, a command the CLI ran, an away summary —
- * the adapter decides which it draws, as it does live), a message the person
- * queued mid-turn, and a file the person attached or that changed outside
- * the conversation. The other attachments are the CLI's notes to the model
- * (reminders, listings, the environment), which nothing live shows either.
+ * The conversation a session file holds, as `devhub_history` lines:
+ * docs/agent-gui.md ("Resuming an earlier session") says which of the file's
+ * records it is.
  */
 export function claudeHistoryLines(
 	session: SessionId,
@@ -221,17 +195,9 @@ export function claudeHistoryLines(
 		}
 		return undefined;
 	};
-	// Each record goes on at its parent (`parentUuid`, else a compaction
-	// boundary's `logicalParentUuid`). Of the lines a parent uuid names, the
-	// chain takes the last one above the record, as Claude writes some
-	// records twice under one uuid; a parent written only after its child is
-	// still its parent (the CLI finds a record by its uuid), so the last line
-	// with that uuid then. When the parent names no record the walk has not
-	// yet drawn — none at all, or one of the conversation after the record,
-	// as a boundary's logical parent can be a reminder Claude wrote only
-	// after the summary, under it — the record goes on at the conversation
-	// standing above it in the file. The walk never draws a line twice, and
-	// every session the CLI resumes is drawn back to its first record.
+	// The parent is `parentUuid`, else a compaction boundary's
+	// `logicalParentUuid`. Of the lines it names, it is the nearest above: a
+	// copy written after the compaction is not what the boundary goes on from.
 	let next = standingAbove(records.length);
 	while (next !== undefined) {
 		const at = next;
@@ -297,10 +263,7 @@ export function claudeHistoryLines(
 	];
 }
 
-/**
- * DevHub's own word at the head of a history it could not read whole, as a
- * warning the adapter draws (an `informational` system event).
- */
+/** Drawn by the adapter as a warning (an `informational` system event). */
 function historyWarning(content: string): string {
 	return history({
 		type: "system",
@@ -310,7 +273,6 @@ function historyWarning(content: string): string {
 	});
 }
 
-/** A record of the past as the adapter reads one, on a line of DevHub's own type. */
 function history(record: Record<string, unknown>): string {
 	return JSON.stringify({ type: "devhub_history", record });
 }

@@ -3,11 +3,12 @@ import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import type { AgentProfileKind } from "../../model/agentProfile.js";
 import { limitOver } from "../../model/conversationReadings.js";
 import { agentOfTask } from "../../model/taskAgents.js";
+import { conditionNow } from "../../model/resumedAgents.js";
 import { limitLength } from "../../model/amounts.js";
 import { SIGN_IN_TERMINAL_LABEL } from "../../model/agentFailureNotice.js";
 import { cutTo, firstSaid } from "../../model/cutText.js";
 import { shortId, nameOrId } from "../../model/idNames.js";
-import type { AgentId } from "../../model/ids.js";
+import type { AgentId, TaskId } from "../../model/ids.js";
 import {
 	limitStopOf,
 	stopWords,
@@ -23,11 +24,12 @@ import {
 	isAmong,
 	sameCondition,
 } from "../../model/condition.js";
-import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
+import { taskMark } from "../../model/orchestrationNumbers.js";
 import {
 	agentWorks,
 	SILENT_TURN_MS,
 	silentTooLong,
+	silentOnWords,
 } from "../../model/memberState.js";
 import type { Troubles, TroubleRequest } from "./troubles.js";
 import type { TaskTelling } from "./taskTelling.js";
@@ -44,11 +46,15 @@ import {
 	agentsByTask,
 	agentsTaken,
 	recordOf,
-	taskTaking,
+	takesAgent,
 } from "../../model/taskPresence.js";
 import { MemberRuns } from "./runBackground.js";
 import { NetworkWatch } from "./networkWatch.js";
-import { TROUBLE_BUTTONS, troubleOpen } from "../../model/troubles.js";
+import {
+	TROUBLE_BUTTONS,
+	troubleOpen,
+	CLOSES_THE_REPORT,
+} from "../../model/troubles.js";
 import { signInCommand } from "../../model/providerWords.js";
 import type { TaskStore } from "./taskStore.js";
 import { clockAt } from "./eventWords.js";
@@ -71,7 +77,6 @@ export const UNKNOWN_RESET_MS = DAY_MS;
 
 export interface MemberStopsPorts
 	extends Pick<OrchestratorLoop, "now" | "observe"> {
-	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
 		| "log"
@@ -95,7 +100,6 @@ export interface MemberStopsPorts
 	>;
 	readonly network: NetworkWatch;
 	readonly members: Members;
-	/** `run_background` for members' runs (`runBackground.ts`). */
 	readonly runs: MemberRuns;
 	readonly ledger: () => Ledger;
 	readonly troubles: () => Troubles;
@@ -103,7 +107,6 @@ export interface MemberStopsPorts
 	readonly memberWords: () => MemberWords;
 }
 
-/** A CLI stopped at its usage limit, and its reset. */
 export interface UsageWait {
 	readonly cli: AgentProfileKind;
 	readonly until: number;
@@ -158,10 +161,10 @@ export class MemberStops {
 	};
 
 	/**
-	 * Each member silent on DevHub's words (written to, nothing taken,
-	 * nothing said, `SILENT_TURN_MS`): DevHub could not reach it, so it raises
-	 * a blocking trouble on its task, its transcript just before added once
-	 * read. Never on a read path (`TaskStates.moment` writes nothing).
+	 * Each member silent on DevHub's words (`#wordsUntaken`): DevHub could not
+	 * reach it, so it raises a blocking trouble on its task, its transcript just
+	 * before added once read. Never on a read path (`TaskStates.moment` writes
+	 * nothing).
 	 */
 	#raiseWordsUntaken(agents: readonly Agent[]): void {
 		const { store } = this.ports;
@@ -214,7 +217,7 @@ export class MemberStops {
 		return (
 			agent !== undefined &&
 			(this.ports.network.away
-				? agent.reading.injection.silentSince !== undefined
+				? silentOnWords(agent)
 				: this.#untakenSince(agent, this.ports.now()) !== undefined)
 		);
 	}
@@ -232,34 +235,17 @@ export class MemberStops {
 		return agents.find(
 			(one) =>
 				standsStopped(one) &&
-				taskTaking(this.ports.store.tasks(), one.id, agents)?.id === task.id,
+				takesAgent(task, this.ports.store.tasks(), one.id, agents),
 		);
 	}
 
 	/**
-	 * The agents DevHub is getting going again on a stop's 「再試行」, until
-	 * that settled: an action in flight, never a fact about the agent (the
-	 * stop is read from it again once it settles).
+	 * The agents DevHub is getting going again on a stop's 「再試行」, until that
+	 * settled.
 	 */
 	readonly #retrying = new Set<AgentId>();
 
-	/**
-	 * Each task's member stopped by a failure (`Agent.stop`, one reading
-	 * for every CLI: `agentStop`; docs/orchestrator.md, "Stopped members"):
-	 * a member that cannot run until something outside it is put right — a
-	 * sign-in, its provider or CLI, DevHub — which is what a trouble
-	 * stands for. Level, both ways, one report per stopped agent: raised, blocking its task, while the stop reads and none
-	 * stands for it; closed by DevHub (`over`) once the stop no longer
-	 * reads (the agent got going again, from its own notice or the Sidebar,
-	 * or closed). Its 「再試行」 gets the agent going again on its session
-	 * (`retryStop`); its 「閉じる」 only closes it, and a stop still read
-	 * then is reported again by the next pass. The task holds no slot
-	 * meanwhile (`Members.waitsOnPerson`), and nothing is sent to its member
-	 * (`MemberWords.toMember`).
-	 *
-	 * Nothing of it is stored beyond the report: a restart of DevHub reads
-	 * the stop again off the conversation's journal.
-	 */
+	/** docs/orchestrator.md, "Stopped members". */
 	#raiseStops(agents: readonly Agent[]): void {
 		const store = this.ports.store;
 		for (const id of [...this.#networkStops])
@@ -281,7 +267,7 @@ export class MemberStops {
 				// before the next pass reads the member as busy.
 				this.ports.runs.settle();
 				this.ports.host.log(
-					`[stop] ${taskMark(task.id)}: ${shortId(agent.id)} stopped (${stop.kind}): ${troubleRef(raised.trouble.id)}; the task holds no slot`,
+					`[stop] ${taskMark(task.number)}: ${shortId(agent.id)} stopped (${stop.kind}): ${troubleRef(raised.trouble.number)}; the task holds no slot`,
 				);
 			}
 		}
@@ -295,10 +281,8 @@ export class MemberStops {
 
 	/**
 	 * Whether task `task`'s member `id` stopped (`stop`) for want of a network,
-	 * and is DevHub's to get going again, not a report: found stopped while it
-	 * is away or just back. It goes on once there is one, as on the person's
-	 * 「再試行」; stopped again after that, it is a stop like any. A sign-in
-	 * refused is the person's whatever the network.
+	 * and is DevHub's to get going again, not a report (docs/orchestrator.md, "The
+	 * network away"): found stopped while it is away or just back.
 	 */
 	#stoppedByNetwork(task: Task, id: AgentId, stop: AgentStop): boolean {
 		if (stop.kind === "sign_in") return false;
@@ -324,17 +308,12 @@ export class MemberStops {
 		this.#networkStops.delete(id);
 		this.#networkRestarts.set(id, backAt);
 		void this.retryStop(
-			`${taskMark(task.id)}: stopped for want of a network, which is back`,
+			`${taskMark(task.number)}: stopped for want of a network, which is back`,
 			id,
 		);
 		return true;
 	}
 
-	/**
-	 * The trouble of member `agent` of `task` stopped by `stop`: what
-	 * failed in its own words, and what 「再試行」 does — for a sign-in, the
-	 * command that signs the CLI in on the agent's machine (`signInCommand`).
-	 */
 	#stopReport(task: Task, agent: Agent, stop: AgentStop): TroubleRequest {
 		const cli = agent.profile.kind;
 		const said = firstSaid(stop.reason.shown);
@@ -351,11 +330,11 @@ export class MemberStops {
 			condition: memberCondition("member_stopped", task.id, agent.id),
 			reason: stop.reason,
 			title: cutTo(
-				`${stopWords(stop.kind, cli)}: ${taskMark(task.id)} のメンバー ${agent.name} が止まった`,
+				`${stopWords(stop.kind, cli)}: ${taskMark(task.number)} のメンバー ${agent.name} が止まった`,
 				TITLE_LIMIT,
 			),
 			markdown: [
-				`**${agent.name}**（${taskMark(task.id)}）は ${what}ため止まっています。止まったターンは失われていません。`,
+				`**${agent.name}**（${taskMark(task.number)}）は ${what}ため止まっています。止まったターンは失われていません。`,
 				...(said === "" ? [] : ["", quoted(said)]),
 				"",
 				`- 「${TROUBLE_BUTTONS.retry}」: ${
@@ -363,7 +342,7 @@ export class MemberStops {
 						? `${cli} にサインインし直してから押す（エージェントのマシンのターミナルで \`${signInCommand(cli)}\`、またはエージェントの通知の「${SIGN_IN_TERMINAL_LABEL}」）。`
 						: ""
 				}DevHub が CLI を同じセッションで起動し直し、止まったところから続けさせる。`,
-				`- 「${TROUBLE_BUTTONS.close}」: この報告を閉じるだけ。まだ止まっていれば、また上がる。別のプロファイルで始め直すなら、エージェントを閉じるか、リーダーとの会話で頼む。`,
+				`- ${CLOSES_THE_REPORT}まだ止まっていれば、また上がる。別のプロファイルで始め直すなら、エージェントを閉じるか、リーダーとの会話で頼む。`,
 				"",
 				"DevHub がしたこと: タスクを実行枠から外し、メンバーには何も送っていない（止まっている間の知らせは待っていて、動き出せば届く）。",
 			].join("\n"),
@@ -371,9 +350,8 @@ export class MemberStops {
 	}
 
 	/**
-	 * A stop's 「再試行」: the stopped agent got going again (`retryAgent`). Whatever comes
-	 * of it, the stop is read again afterwards: cleared, the member works;
-	 * still standing, it is reported again, the failure in the log.
+	 * A stop's 「再試行」. Whatever comes of it, the stop is read again
+	 * afterwards.
 	 */
 	async retryStop(why: string, agentId: AgentId): Promise<void> {
 		if (this.#retrying.has(agentId)) return;
@@ -392,18 +370,11 @@ export class MemberStops {
 	}
 
 	/**
-	 * Each member stopped at its CLI's usage limit (`limitStopOf`,
-	 * read off the CLI's own failure: `limitStop`, `usageLimitSaid`): its
-	 * task waits on the reset (a `usage_limit` row for each stop, kept across
-	 * a restart; with more than one, until the last: `Ledger.limitOf`),
-	 * holding no slot; when the limit resets and whether it is over is the
-	 * conversation's to know (`LimitResumer`, `AgentLimitStop`), and the row
-	 * keeps its word for when the agent is closed meanwhile; and DevHub raises a `usage_limit` on the
-	 * task — the CLI, the reset, the task — whose buttons are
-	 * 「上限回復まで待つ」 and 「閉じて開き直す」. A stop already waited on
-	 * changes nothing but its reset, when it is said later. A member that
-	 * moved on (at work again, its stop no longer standing) ends the wait.
-	 * Level: read each pass.
+	 * Each member stopped at its CLI's usage limit (`limitStopOf`): its wait is a
+	 * row of its task, and the task has a `usage_limit` (docs/orchestrator.md,
+	 * "Usage limits"). A stop already waited on changes nothing but its reset,
+	 * when it is said later. A member that moved on (at work again, its stop no
+	 * longer standing) ends the wait.
 	 */
 	#raiseLimits(agents: readonly Agent[]): void {
 		const store = this.ports.store;
@@ -423,7 +394,7 @@ export class MemberStops {
 					continue;
 				this.#limitsOver(task.id, [wait]);
 				this.ports.host.log(
-					`[usage] ${taskMark(task.id)}: ${shortId(on.agentId)} moved on: the wait on ${on.cli}'s reset is over`,
+					`[usage] ${taskMark(task.number)}: ${shortId(on.agentId)} moved on: the wait on ${on.cli}'s reset is over`,
 				);
 			}
 			for (const agent of own) {
@@ -468,22 +439,22 @@ export class MemberStops {
 						...(resetsAt === undefined ? {} : { until: resetsAt }),
 					},
 				]);
-				// The start or words it stopped on are over now (`started`):
-				// released before the raise reads the member as busy.
+				// The start or words it stopped on are over now (`started`): released
+				// before the raise reads the member as busy.
 				this.ports.runs.settle();
 				this.ports.host.log(
-					`[usage] ${taskMark(task.id)}: ${shortId(agent.id)} stopped at ${cli}'s usage limit (resets ${resetsAt === undefined ? "?" : new Date(resetsAt).toISOString()}): the task waits on the reset, holding no slot`,
+					`[usage] ${taskMark(task.number)}: ${shortId(agent.id)} stopped at ${cli}'s usage limit (resets ${resetsAt === undefined ? "?" : new Date(resetsAt).toISOString()}): the task waits on the reset, holding no slot`,
 				);
 				this.ports.telling().raiseDevhub({
 					taskId: task.id,
 					condition,
 					agentId: agent.id,
 					title: cutTo(
-						`${cli} の使用上限: ${taskMark(task.id)} のメンバー ${agent.name} が止まった`,
+						`${cli} の使用上限: ${taskMark(task.number)} のメンバー ${agent.name} が止まった`,
 						TITLE_LIMIT,
 					),
 					markdown: [
-						`**${agent.name}**（${taskMark(task.id)}）が ${cli} の使用上限で止まりました（リセット: ${resetsAt === undefined ? "不明" : clockAt(resetsAt, now)}）。`,
+						`**${agent.name}**（${taskMark(task.number)}）が ${cli} の使用上限で止まりました（リセット: ${resetsAt === undefined ? "不明" : clockAt(resetsAt, now)}）。`,
 						...(stop.detail === undefined
 							? []
 							: [quoted(firstSaid(stop.detail))]),
@@ -504,41 +475,29 @@ export class MemberStops {
 	}
 
 	/**
-	 * Whose agents DevHub sends on after a usage limit, through `max_running`:
-	 * every member of an open task, as `resumeAfterReset` goes through them. The
-	 * others go on by the clock.
+	 * Who goes on after a usage limit through `max_running` and not by the clock
+	 * (docs/orchestrator.md, "Usage limits").
 	 */
 	sayMembers(agents: readonly Agent[]): void {
-		const tasks = this.ports.store.tasks();
-		const taken = agentsByTask(tasks, agents);
 		this.ports.host.membersAre(
-			new Set(
-				tasks
-					.filter((task) => task.tracking !== true)
-					.flatMap((task) => (taken.get(task.id) ?? []).map(({ id }) => id)),
-			),
+			new Set(this.ports.members.ofWork(agents).map(({ agent }) => agent.id)),
 		);
 	}
 
-	/** The waits `over` of task `id` have ended. */
-	#limitsOver(id: TaskId, over: readonly Row[]): void {
+	/** The waits `ended` of task `id` have ended: read before its member was resumed, maybe (`conditionNow`). */
+	#limitsOver(id: TaskId, ended: readonly Row[]): void {
+		const tasks = this.ports.store.tasks();
+		const over = ended.map((one) => conditionNow(tasks, one));
 		this.ports
 			.ledger()
 			.setLimits(id, (rows) => rows.filter((row) => !isAmong(over, row)));
 	}
 
 	/**
-	 * Each task whose usage wait's reset has come (`Members.waitsOnReset` no
-	 * more): its member resumed on its session — the stopped agent written
-	 * to, or its session resumed when it was closed meanwhile — as a
-	 * member's run through `max_running`, which takes a slot again; then,
-	 * once nobody works on the task, each other agent of it that still
-	 * stands stopped, the same way. A
-	 * wait is cleared once the words were taken; the `usage_limit` still
-	 * open is withdrawn then by the member running ("An escalation and a
-	 * running member"). With no member to resume the wait just ends: the
-	 * loop asks the leader for one. The conversation says that its limit is
-	 * over, which brings the pass; of an agent closed meanwhile the sweep does.
+	 * Each task whose usage wait's reset has come: its member, then its other
+	 * agents that still stand stopped, resumed (docs/orchestrator.md, "Usage
+	 * limits"). With no member to resume the wait just ends: the loop asks the
+	 * leader for one.
 	 */
 	resumeAfterReset(agents: readonly Agent[]): void {
 		const store = this.ports.store;
@@ -574,30 +533,28 @@ export class MemberStops {
 			const agentId = toMember ? member : stop.agentId;
 			const { cli } = stop;
 			this.ports.host.log(
-				`[usage] ${taskMark(task.id)}: ${cli}'s limit has reset: ${shortId(agentId)} resumed`,
+				`[usage] ${taskMark(task.number)}: ${cli}'s limit has reset: ${shortId(agentId)} resumed`,
 			);
-			this.ports
-				.memberWords()
-				.toMember(
-					task,
-					agentId,
-					toMember && holder.kind === "resumable" ? "resume" : "send",
-					"resume",
-					{ text: systemNotice(this.ports.host.limitResumeWords(), task.id) },
-					() => {
-						this.#limitsOver(task.id, over);
-					},
-				);
+			this.ports.memberWords().toMember(
+				task,
+				agentId,
+				toMember && holder.kind === "resumable" ? "resume" : "send",
+				"resume",
+				{
+					text: systemNotice(this.ports.host.limitResumeWords(), task.number),
+				},
+				() => {
+					this.#limitsOver(task.id, over);
+				},
+			);
 		}
 	}
 
 	/**
-	 * The open tasks' members stopped at a usage limit (`usage_limit`),
-	 * with the reset each waits for: what profile usability reads as a CLI
-	 * stopped at its limit (`purposeUsability`'s `limitStops`). One whose
-	 * reset nobody said is stopped for a day (`UNKNOWN_RESET_MS`) from when
-	 * it was seen. With them, the CLIs whose stopped member 「閉じて開き直す」
-	 * closed, until their reset (`#reopenedLimits`).
+	 * The open tasks' members stopped at a usage limit (`usage_limit`), with the
+	 * reset each waits for: what profile usability reads as a CLI stopped at its
+	 * limit (`purposeUsability`'s `limitStops`). With them, the ones reopened
+	 * (`#reopenedLimits`).
 	 */
 	usageWaits(): readonly UsageWait[] {
 		const now = this.ports.now();
@@ -612,18 +569,8 @@ export class MemberStops {
 
 	/**
 	 * 「閉じて開き直す」 on a `usage_limit` (docs/orchestrator.md, "Usage
-	 * limits"): the task whose wait names `agentId` gives up its stopped
-	 * member — the agent closed and taken off the task, the wait cleared —
-	 * and gets a new one the way every member starts: the leader chooses
-	 * its profile, told by the loop's `start_member` once nobody holds the
-	 * task (`LeaderNotices.#startMemberText`). The handover (`limit_reopen`) waits on the
-	 * task as DevHub's words, carried to whichever member starts. The
-	 * stopped CLI stays at its limit until the reset (`#reopenedLimits`),
-	 * so a member's start on it is refused and `profile list` says so.
-	 * The wait is cleared once the agent is closed, never before: one
-	 * notice per stop. A close that fails is the leader's `start_failed`,
-	 * and the wait stands: the member is resumed at the reset. No wait
-	 * naming the agent: nothing.
+	 * limits"): the task whose wait names `agentId` gives up its stopped member.
+	 * No wait naming the agent: nothing.
 	 */
 	async reopen(agentId: AgentId, taskId: TaskId): Promise<void> {
 		const store = this.ports.store;
@@ -661,7 +608,7 @@ export class MemberStops {
 					(words) => `止まったエージェントを閉じられませんでした: ${words}`,
 				);
 				this.ports.host.log(
-					`[usage] ${taskMark(task.id)}: ${LIMIT_REOPEN}: ${why.message}`,
+					`[usage] ${taskMark(task.number)}: ${LIMIT_REOPEN}: ${why.message}`,
 				);
 				if (store.task(task.id) !== undefined)
 					this.ports.ledger().startFailed(task.id, "reopen", why);
@@ -677,46 +624,40 @@ export class MemberStops {
 			(waits.length === 0 && agentOfTask(now, agentId) === undefined)
 		) {
 			this.ports.host.log(
-				`[usage] ${taskMark(task.id)}: ${LIMIT_REOPEN}: ${shortId(agentId)} closed; ${now === undefined ? "the task is closed too" : "it was taken off already"}: nothing more to do`,
+				`[usage] ${taskMark(task.number)}: ${LIMIT_REOPEN}: ${shortId(agentId)} closed; ${now === undefined ? "the task is closed too" : "it was taken off already"}: nothing more to do`,
 			);
 			this.ports.observe();
 			return;
 		}
 		this.#reopenedLimits.push(...waits.flatMap(cliStopped));
 		this.#limitsOver(task.id, waits);
-		// Off the task: closed, it would be the member the loop resumes, on
-		// the CLI at its limit.
 		if (record !== undefined) store.unbind(task.id, agentId, this.ports.now());
 		const from = nameOrId(record?.name, agentId);
 		this.ports.memberWords().words(
 			task.id,
 			"devhub",
 			injected("limit_reopen", {
-				TASK: String(task.id),
+				TASK: String(task.number),
 				TITLE: task.title,
 				FROM: from,
 			}),
 		);
 		this.ports.host.log(
-			`[usage] ${taskMark(task.id)}: ${LIMIT_REOPEN}: ${shortId(agentId)} closed and taken off; the leader chooses the next member's profile`,
+			`[usage] ${taskMark(task.number)}: ${LIMIT_REOPEN}: ${shortId(agentId)} closed and taken off; the leader chooses the next member's profile`,
 		);
 		this.ports.observe();
 	}
 
 	/**
-	 * The CLIs whose stopped member 「閉じて開き直す」 closed, each with the
-	 * reset it waited for: still at its limit until then (`usageWaits`),
-	 * though no task waits on it any more. Not kept across a restart of
-	 * DevHub: from then on the usage readout says it.
+	 * The CLIs whose stopped member 「閉じて開き直す」 closed, each with the reset
+	 * it waited for.
 	 */
 	#reopenedLimits: UsageWait[] = [];
 
-	/** Whether agent `agentId` is being got going again (`retryStop`). */
 	retrying(agentId: AgentId): boolean {
 		return this.#retrying.has(agentId);
 	}
 
-	/** The agents that stopped for want of a network, and wait for it. */
 	get networkStops(): ReadonlySet<AgentId> {
 		return this.#networkStops;
 	}
@@ -728,7 +669,6 @@ export class MemberStops {
 	}
 }
 
-/** The CLI that `wait` (`usage_limit`) says is at its limit, and until when: a day from the stop when nothing said. */
 function cliStopped(wait: LimitRow): UsageWait {
 	return {
 		cli: wait.marks.cli,

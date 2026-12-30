@@ -1,7 +1,4 @@
-/**
- * A question raised on a task, as its card: its cause, its body, its links,
- * the same over the diagram and on the task's page.
- */
+/** A question raised on a task, as its card. */
 
 import type { ReactNode } from "react";
 import type { EscalationWire } from "../../ipc/orchestratorBoard";
@@ -14,9 +11,8 @@ import { ReportCard } from "./OrchestratorReport";
 import type { ReportPlace } from "./OrchestratorReport";
 
 /**
- * What a question was raised in, as DevHub recorded it: a small line — for
- * a member's, the screener's verdict and its reason
- * (`docs/orchestrator.md`, "Screening: the screener, then the leader").
+ * What a question was raised in, as DevHub recorded it (`docs/orchestrator.md`,
+ * "Screening: the screener, then the leader").
  */
 function CauseLine({ escalation }: { readonly escalation: EscalationWire }) {
   if (escalation.screener !== undefined)
@@ -47,10 +43,6 @@ function CauseLine({ escalation }: { readonly escalation: EscalationWire }) {
   return null;
 }
 
-/**
- * The pull request an approval is about was updated after it was asked
- * (`EscalationWire.pullMoved`): said over the question, with the way to it.
- */
 function PullMovedLine({
   url,
   target,
@@ -67,10 +59,8 @@ function PullMovedLine({
 }
 
 /**
- * A question's body: its Markdown by the conversation's renderer, its
- * pictures drawn where the body places them. An escalation from before
- * every attachment had to be placed ends with a `## 添付` section of them:
- * ordinary Markdown, drawn as such, under that heading.
+ * An escalation from before every attachment had to be placed ends with a `##
+ * 添付` section of them: ordinary Markdown, drawn as such.
  */
 export function QuestionBody({
   markdown,
@@ -80,9 +70,7 @@ export function QuestionBody({
 }: {
   readonly markdown: string;
   readonly places: ThreadPlaces;
-  /** Where its links open: its task's Workspace (`taskLinkTarget`). */
   readonly linkTarget: LinkTarget | undefined;
-  /** Raised with `--no-visual-appropriate`: said over the body. */
   readonly noVisualAppropriate?: boolean;
 }) {
   return (
@@ -100,7 +88,6 @@ export function QuestionBody({
   );
 }
 
-/** The card of a question, in the task's popover or on its page. */
 export function QuestionCard({
   question,
   place,
@@ -116,9 +103,8 @@ export function QuestionCard({
   readonly links: readonly string[];
   readonly now: number;
   readonly places: ThreadPlaces;
-  /** Where its links open: its agent's Workspace (`taskLinkTarget`). */
+  /** Its agent's Workspace (`taskLinkTarget`). */
   readonly linkTarget: LinkTarget | undefined;
-  /** What follows it: on the page, its composer. */
   readonly children?: ReactNode;
 }) {
   // On the page, the recommended answer is the filled quick reply alone.
@@ -126,7 +112,11 @@ export function QuestionCard({
     place === "popover" ? question.recommendation?.text : undefined;
   return (
     <ReportCard
-      raised={{ kind: "escalation", id: question.id }}
+      raised={{
+        kind: "escalation",
+        id: question.id,
+        number: question.number,
+      }}
       title={question.title}
       place={place}
       at={question.question.at}

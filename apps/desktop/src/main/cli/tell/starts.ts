@@ -1,12 +1,11 @@
 /**
- * What the starts of an Agent share: `agent new`, `issue assign` and `agent
- * resume` (`verbs/`), and a pane's (`pane split --kind agent`). Who may start one with what, how a task's goes through
- * `run_background`, and what is recorded on the Agent it made.
+ * What the starts of an Agent share: `agent new`, `issue assign`, `agent
+ * resume`, and a pane's (`pane split --kind agent`).
  */
 
 import { cardOf } from "../../../model/verbCards.js";
 import type { AgentId } from "../../../model/ids.js";
-import { taskMark } from "../../../model/orchestrationIds.js";
+import { taskMark } from "../../../model/orchestrationNumbers.js";
 import { openAgents } from "./agents.js";
 import type { TellPorts, TellAnswer } from "./ports.js";
 import { type StartCommand, TellCall } from "./call.js";
@@ -29,12 +28,7 @@ import type { StartHow } from "../../pane/paneCall.js";
 
 type Ports = Pick<TellPorts, "orchestrator" | "setAgentMeta" | "workspaces">;
 
-/**
- * Add to `missing` the refusal of a start on an item an agent is on
- * already (`startRefusal`). Part of every start's validation, so it runs
- * before the start is held for a slot and again when a held one is carried
- * out.
- */
+/** Run before a start is held for a slot, and again when it is carried out. */
 export function refuseSecondAgent(
 	ports: Pick<TellPorts, "taskStore" | "workspaces">,
 	links: readonly (string | undefined)[],
@@ -55,10 +49,8 @@ export function refuseSecondAgent(
 /**
  * Whose an Agent `call` starts is, as DevHub records it (`PARENT_KEY`): the
  * main leader's when a leader (it or a fork) starts or resumes it, else the
- * starting Agent's own; nobody's when the person or a program outside does.
- * `agent list --meta parent=<id>` finds them by it, and `agent stop` and
- * `pane close` go by it (`AppModel.agentIsOf`), so nobody states it
- * (`checkGivenMeta`). A session resumed by no leader keeps whose it was.
+ * starting Agent's own; nobody's when the person or a program outside does. A
+ * session resumed by no leader keeps whose it was.
  */
 function parentFor(
 	ports: Pick<Ports, "orchestrator">,
@@ -69,11 +61,7 @@ function parentFor(
 	return how === "started" ? call.caller?.agentId : undefined;
 }
 
-/**
- * What every start (a new agent, an Issue's, a session gone on with) puts on
- * its agent, after its task's bind and in this order: the leader's
- * management, every pair of `meta`, then what DevHub records.
- */
+/** What every start puts on its agent, after its task's bind. */
 export async function takeUp(
 	ports: Pick<TellPorts, "manageAgent" | "setAgentMeta">,
 	agentId: AgentId,
@@ -88,6 +76,35 @@ export async function takeUp(
 		await ports.setAgentMeta(agentId, key, value);
 }
 
+export async function putOn(
+	ports: Pick<TellPorts, "manageAgent" | "orchestrator" | "setAgentMeta">,
+	call: TellCall,
+	bind: BindStarted,
+	agentId: AgentId,
+	task: Task | undefined,
+	{
+		managed,
+		meta = [],
+	}: {
+		readonly managed: boolean;
+		readonly meta: readonly AgentMetaPair[] | undefined;
+	},
+): Promise<Task | undefined> {
+	const bound =
+		task &&
+		(await bind(agentId, () =>
+			ports.orchestrator.tasks.bindTask(task.id, agentId),
+		));
+	await takeUp(
+		ports,
+		agentId,
+		managed,
+		meta,
+		startRecord(ports, call, "started"),
+	);
+	return bound;
+}
+
 /** What DevHub records on an Agent `call` starts: whose it is, and who started it. */
 export function startRecord(
 	ports: Pick<Ports, "orchestrator">,
@@ -95,17 +112,13 @@ export function startRecord(
 	how: StartHow,
 ): AgentMeta {
 	const parent = parentFor(ports, call, how);
-	const by = startedBy(call);
+	const by = startedBy(ports, call);
 	return {
 		...(parent === undefined ? {} : { [PARENT_KEY]: parent }),
 		...(by === undefined ? {} : { [STARTED_BY_KEY]: by }),
 	};
 }
 
-/**
- * The same for one started in a pane being made (`pane split --kind agent`),
- * which has no `--managed`: the orchestrator's side starts none this way.
- */
 export function paneStartRecord(
 	ports: Pick<Ports, "orchestrator">,
 	call: TellCall,
@@ -119,25 +132,29 @@ export function paneStartRecord(
 }
 
 /**
- * Who started it, for the board and the log (`contextWords`): settled when
- * the start is typed, since its caller's turn may be over when it is
+ * Settled when the start is typed: its caller's turn may be over when it is
  * carried out.
  */
-function startedBy(call: TellCall): string | undefined {
+function startedBy(
+	ports: Pick<Ports, "orchestrator">,
+	call: TellCall,
+): string | undefined {
 	if (call.background) return call.startedBy;
 	const at = call.acting;
 	return at === undefined
 		? undefined
-		: `${call.caller?.agentId ?? "?"} ${contextWords(at.context, at)}`;
+		: `${call.caller?.agentId ?? "?"} ${contextWords(at.context, ports.orchestrator.marks, at)}`;
 }
 
-/** Puts the agent a start made on its task, by `onto`; closed again where the task does not take it. */
+/**
+ * Puts the agent a start made on its task, by `onto`; closed again, saying why,
+ * where the task is over or has its member by then.
+ */
 type BindStarted = <B>(agentId: AgentId, onto: () => B) => Promise<B>;
 
 /**
- * Run a start of an agent for `task` (none: one whose task is found once
- * the agent is there) inside `Members.beginStart`: the agent
- * it makes is never read untasked before the start binds it.
+ * Run a start of an agent for `task` (none: one whose task is found once the
+ * agent is there) inside `Members.beginStart`.
  */
 export async function starting<T>(
 	ports: Pick<TellPorts, "closeAgent" | "orchestrator" | "workspaces">,
@@ -145,7 +162,6 @@ export async function starting<T>(
 	start: (context: SessionContext | undefined, bind: BindStarted) => Promise<T>,
 ): Promise<T> {
 	const before = new Set(openAgents(ports).map((one) => one.id));
-	/** The start took its time, and the task may be over or have its member by now: the one made for it goes again, said with why. */
 	const bind: BindStarted = async (agentId, onto) => {
 		try {
 			return onto();
@@ -162,9 +178,6 @@ export async function starting<T>(
 	};
 	const end = ports.orchestrator.members.beginStart(task?.id);
 	try {
-		// What its session is for, said by the start that makes it: the
-		// one fact its launch reads (`DEVHUB_CONTEXT`), whatever else is
-		// starting at the same time.
 		return await start(
 			task === undefined ? undefined : memberContext(task),
 			bind,
@@ -175,15 +188,17 @@ export async function starting<T>(
 }
 
 /**
- * Whether a start of `task` goes through `run_background` rather than
- * running here: an open task's, from anyone but a start being carried
- * out already. Every such start goes the same way, slots free or not.
+ * Whether a start of `task` goes through `run_background`: every one does,
+ * slots free or not, but the one being carried out already.
  */
 export function background(call: TellCall, task: Task | undefined): boolean {
 	return task !== undefined && !call.background;
 }
 
-/** `waitingWords` with the answer to a start as it is typed: one given past the slots and carried out now is not said again. */
+/**
+ * Said with the answer to a start as it is typed, not again when it is carried
+ * out.
+ */
 export function waitSaid(
 	ports: Ports,
 	call: TellCall,
@@ -194,19 +209,11 @@ export function waitSaid(
 		: "";
 }
 
-/**
- * The caller of a command that has its answer: the asking command is gone,
- * as one that got its answer is, and that takes nothing back.
- */
 function answered({ asker: _asker, ...caller }: TellCaller): TellCaller {
 	return caller;
 }
 
-/**
- * The start, handed to `run_background`: accepted at once, carried out
- * whole when its limit allows (`runStart`). The reply is the same
- * whether a slot was free or not: nothing outside observes the limiter.
- */
+/** `docs/orchestrator.md`, "Concurrency: `run_background`": one reply. */
 export function startInBackground(
 	ports: Ports,
 	call: TellCall,
@@ -214,7 +221,7 @@ export function startInBackground(
 	command: StartCommand["command"],
 	prepared?: StartCommand["prepared"],
 ): TellAnswer {
-	const by = startedBy(call);
+	const by = startedBy(ports, call);
 	ports.orchestrator.memberWords.runBackground(task.id, {
 		command,
 		...(prepared === undefined ? {} : { prepared }),
@@ -222,8 +229,8 @@ export function startInBackground(
 		...(by === undefined ? {} : { startedBy: by }),
 		asker: call.asker(),
 	});
-	const id = String(task.id);
-	const mark = taskMark(task.id);
+	const id = String(task.number);
+	const mark = taskMark(task.number);
 	return {
 		message: `開始しました: DevHub が ${mark} の ${cardOf(command.verb)!.spelled} を実行し、エージェントは起動しだい ${mark} に付きます。${mark} は処理中です (エージェントは task show ${id} で分かります)。`,
 		data: { started: true, task: task.id },

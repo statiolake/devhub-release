@@ -1,9 +1,8 @@
 /**
- * How a line begins is read once (`model/lineHead.ts`): the ex commands'
- * parser, which runs the line, and the command line's table, which
- * completes, helps and refuses it, find the same command at the same
- * place, whatever range stands before it. The ranges are stock Neovim's
- * (`:help cmdline-ranges`), each tried in one.
+ * The ex commands' parser, which runs a line, and the command line's table,
+ * which completes, helps and refuses it, find the same command at the same
+ * place (`model/lineHead.ts`). The ranges are stock Neovim's (`:help
+ * cmdline-ranges`).
  */
 
 import { describe, expect, it } from "vitest";

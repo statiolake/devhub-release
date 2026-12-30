@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { vim } from "../vim.testKit";
 
-// Insert mode's cursor keys (`:help ins-special-special`), as Vim has them.
-
 describe("i_<Left> i_<Right>", () => {
   it("move by a grapheme, and the typing goes on there", () => {
     vim("ab|c").keys("i<Left>X<Esc>").is("a|Xbc");

@@ -1,23 +1,12 @@
 /**
  * The tmux server survives a control client that is set aside with output
- * queued for it: the bundled tmux, which carries upstream's fix
- * (`scripts/tmux-patches/608f3078-*.patch`, `scripts/build_tmux.py`).
+ * queued for it: the bundled tmux carries upstream's fix
+ * (`scripts/tmux-patches/608f3078-*.patch` says what goes wrong without it).
  *
- * tmux 3.7c, as released, exits — "fatal: not enough data" — and takes every
- * session on it, which for DevHub is every terminal and every Agent on that
- * machine. Its `control_write_output` gives a control client it has stopped
- * writing to (exiting, suspended) none of a pane's new output and moves the
- * client's read offset past all of it, but leaves the blocks already queued
- * for the client in place. The next time the client's output can be written,
- * `control_write_pending` asks the pane for those blocks' bytes, which are no
- * longer there.
- *
- * DevHub met it through a client whose input closed (its pty host ended):
- * the client is then marked exiting, and the crash needs the pane to write
- * and the client's output to drain in the same turn of the server's loop,
- * before its exit check throws the queue away — a race, two runs in 150 under
- * load. A suspended client takes the same path with no exit check behind it,
- * so here each step is one the server has finished before the next begins:
+ * DevHub meets it through a client whose input closed (its pty host ended),
+ * and there it is a race, two runs in 150 under load. A suspended client takes
+ * the same path with no exit check behind it, so here each step is one the
+ * server has finished before the next begins:
  *
  * 1. a control client that never reads has a pane's output queued;
  * 2. it is suspended (`suspend-client`);
@@ -31,12 +20,10 @@
 import { until } from "../../src/model/waiting.testKit";
 import { needs } from "../../src/model/needs.testKit";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { lacksTmux, TMUX, killTmuxServer } from "../tmuxSockets";
 import { tmuxServerLog } from "../tmuxServer";
+import { makeTempDir } from "../../src/model/temp.testKit";
 
 describe(
   "a control client set aside with output queued for it",
@@ -49,7 +36,6 @@ describe(
     afterEach(() => {
       for (const client of clients.splice(0)) client.kill("SIGKILL");
       killTmuxServer(socket);
-      rmSync(directory, { recursive: true, force: true });
     });
 
     const tmux = (...args: string[]): string =>
@@ -93,7 +79,7 @@ describe(
       return client;
     };
 
-    /** Run `command` in the pane and wait until the server has read all it wrote. */
+    /** Returns once the server has read all the pane wrote. */
     const write = async (command: string, marker: string): Promise<void> => {
       tmux("send-keys", "-t", "s", `${command}; echo ${marker}`, "Enter");
       await until(
@@ -106,7 +92,7 @@ describe(
     };
 
     it("is given none of the pane's new output, and the server goes on", async () => {
-      directory = mkdtempSync(join(tmpdir(), "devhub-queue-"));
+      directory = makeTempDir("devhub-queue-");
       tmux("-v", "new-session", "-d", "-s", "s", "-x", "80", "-y", "24", "sh");
 
       // tmux stops reading a pane while every client on it is a control

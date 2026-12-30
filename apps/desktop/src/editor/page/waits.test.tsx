@@ -2,10 +2,8 @@
 
 /**
  * The one wait (`docs/design-language.md`, "The wait") on the Editor's
- * surfaces, on a machine that never answers: a file being read is never an
- * empty file, a folder being listed never an empty folder, a picker's
- * preview never another row's, and nothing reaches the text before it is
- * there. Every other surface is held to the same in `shell/waits.test.tsx`.
+ * surfaces, on a machine that never answers. Every other surface is held to the
+ * same in `shell/waits.test.tsx`.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -31,7 +29,12 @@ import type {
 } from "../../ipc/editorFiles";
 import { monacoUnderJsdom } from "../monaco/jsdom.testKit";
 import { monaco } from "../monaco/load";
-import { settled, TestEditor, textFile } from "./controller.testKit";
+import {
+  LARGE_FILE,
+  settled,
+  TestEditor,
+  textFile,
+} from "./controller.testKit";
 import { FileTreeWindows } from "./fileTree/FileTree";
 import { FileTree, type TreePorts } from "./fileTree/tree";
 import { PreviewWindowsModel } from "./markdownPreview/preview";
@@ -56,6 +59,13 @@ function silent<T extends object>(given: Partial<T>): T {
 /** What the waits on screen say. */
 const said = () =>
   [...document.querySelectorAll(".mac-wait")].map((one) => one.textContent);
+
+/** The file held is read, and what waits for it drawn. */
+const readDrawn = (e: TestEditor) =>
+  act(async () => {
+    e.reads.release();
+    await settled();
+  });
 
 beforeAll(() => {
   monacoUnderJsdom();
@@ -88,14 +98,11 @@ describe("a file being read", () => {
       await settled();
     });
     expect(said()).toEqual(["a.txt を読み込み中…"]);
-    // Over Monaco, which has only the stand-in to draw.
+    // The stand-in is over Monaco.
     const cover = document.querySelector(".devhub-editor-unread");
     expect(cover?.parentElement).toBe(e.controller.current().host);
 
-    await act(async () => {
-      e.reads.release();
-      await settled();
-    });
+    await readDrawn(e);
     expect(said()).toEqual([]);
     expect(document.querySelector(".devhub-editor-unread")).toBeNull();
     expect(e.text).toBe("one");
@@ -186,7 +193,7 @@ describe("a file being read", () => {
 
   it("is only its ground while it is asked whether to read a very large one", async () => {
     const e = new TestEditor({
-      files: { [A]: { kind: "large", bytes: 12 * 1024 * 1024 } },
+      files: { [A]: LARGE_FILE },
     });
     render(<UnreadWindows controller={e.controller} />);
     e.answers.hold();
@@ -228,7 +235,6 @@ describe("a file being read", () => {
       "待機中に入力した 3 個のキーを破棄しました",
     );
     const again = screen.getByRole("button", { name: "再試行" });
-    // The keys stay the window's.
     expect(again).not.toHaveFocus();
     e.write(A, "one\n");
     e.reads.hold();
@@ -237,10 +243,7 @@ describe("a file being read", () => {
       await settled();
     });
     expect(said()).toEqual(["a.txt を読み込み中…"]);
-    await act(async () => {
-      e.reads.release();
-      await settled();
-    });
+    await readDrawn(e);
     expect(e.text).toBe("one");
   });
 
@@ -295,16 +298,13 @@ describe("the Markdown preview of a file being read", () => {
       />,
     );
     await act(async () => {
-      e.openUnread({ buffer: drawn.number, from });
+      e.openUnread({ buffer: drawn.number, fromId: from });
       await settled();
     });
     expect(said()).toEqual(["notes.md を読み込み中…"]);
     expect(screen.queryByText(/バッファがありません/u)).toBeNull();
 
-    await act(async () => {
-      e.reads.release();
-      await settled();
-    });
+    await readDrawn(e);
     expect(said()).toEqual([]);
     expect(screen.getByRole("heading", { name: "Notes" })).toBeInTheDocument();
   });
@@ -387,7 +387,6 @@ describe("a folder being listed", () => {
       fireEvent.click(again());
       await settled();
     });
-    // The button is not the row's press, which closes the folder.
     expect(row()).toHaveAttribute("aria-expanded", "true");
     expect(asked).toEqual(["/w/src"]);
     expect(
@@ -444,10 +443,7 @@ describe("a picker's preview", () => {
     const read = vi.fn<PickerPorts["readFile"]>(never);
     await picker(e, ["a.txt"], read);
     expect(said()).toEqual(["a.txt を読み込み中…"]);
-    await act(async () => {
-      e.reads.release();
-      await settled();
-    });
+    await readDrawn(e);
     expect(said()).toEqual([]);
     expect(text()).toBe("one");
     expect(read).not.toHaveBeenCalled();

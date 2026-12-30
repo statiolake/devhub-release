@@ -1,26 +1,13 @@
 /**
- * The keys of every field in a GUI Agent where something is written to send:
- * the composer, a waiting message being changed, a message to a subagent, and
- * an answer typed into a request.
- *
- * One rule for all of them. Return, with Shift or without, is a new line, as
- * it is in any text: a message is often several lines, and a stray Return
- * must not send half of one. The `field` place's `field:submit` sends — or
- * saves, or answers: whatever the field's own button does
- * (`editor/page/personKeymap.ts` `submitsField`: ⌘Return on the Mac,
- * Ctrl+Enter on Windows and Linux).
+ * The keys of every field in a GUI Agent where something is written to send
+ * (docs/agent-gui.md, "Keys"). Return is a new line, as it is in any text: a
+ * message is often several lines, and a stray Return must not send half of one.
  *
  * A key held down sends once: the presses it repeats are not the person's.
  *
- * A key pressed while an input method is still composing is the input
- * method's: it neither sends nor reaches the field's own keys, so Return
- * confirms the conversion and nothing else.
- *
- * A field may have keys of its own — the composer's command list and history,
- * Esc giving up an edit. They are asked after the send key, and only about
- * keys the input method has let go.
- *
- * What neither has a use for may page what is read over the field
+ * A field's own keys — the composer's command list and history, Esc giving up
+ * an edit — are asked after the send key, and only about keys the input method
+ * has let go. What neither has a use for may page what is read over the field
  * (`pageKeys.ts`).
  */
 
@@ -30,7 +17,6 @@ import { isImeComposing } from "../../model/ime";
 import { submitsField } from "../../editor/page/personKeymap";
 import { turnPage } from "./pageKeys";
 
-/** What a field needs to be spread with for these keys to be its keys. */
 export interface MessageKeys<T extends HTMLElement>
   extends CompositionHandlers {
   readonly onKeyDown: (event: KeyboardEvent<T>) => void;

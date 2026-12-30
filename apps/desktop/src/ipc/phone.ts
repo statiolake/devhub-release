@@ -7,17 +7,6 @@
  * It takes both: a family not named here is not the phone's, whatever its
  * members say, and a member that does not say is not, in a family that is.
  *
- * The rule it keeps: **what the phone asks does what the desktop does**. A
- * sheet it opens and a question it raises are the phone's own to draw and
- * answer (`main/shell/phoneAsks.ts`). A call whose effect is drawn on the
- * desktop (a native dialog, a file in the Editor) runs there all the same, and
- * the page says it happened on the desktop; no call here is refused because it came from the phone, but a
- * command line that is no phone command (`PHONE_PAGE_CALLS`). Not here are an
- * Agent's goal, for the phone gains no capability the desktop added after it;
- * what the window's pages ask about themselves (their layout, tooltips,
- * pointer, focus), which the page answers itself; and what has no carrier to
- * the phone yet (a terminal, dictation).
- *
  * What the window's document asks alone and the phone asks too is a family of
  * the phone's own beside the window's (`PHONE_CONVERSATION_CALLS`,
  * `PHONE_INTENT_CALLS`), and so is what only the phone's page asks
@@ -32,7 +21,12 @@ import {
 	PHONE_INTENT_CALLS,
 	PROJECTION_CALLS,
 } from "./appShell.js";
-import type { Family, PhoneUse, PhoneAsker } from "./calls.js";
+import {
+	type Family,
+	type PhoneUse,
+	type PhoneAsker,
+	isPhones,
+} from "./calls.js";
 import { PHONE_CONVERSATION_CALLS, PHONE_EDIT_CALLS } from "./conversation.js";
 import { DRAFT_CALLS } from "./drafts.js";
 import { ESCALATION_EMBED_CALLS } from "./escalationEmbeds.js";
@@ -79,21 +73,18 @@ export const PHONE_FAMILIES = [
 
 const members = PHONE_FAMILIES.flatMap((family) => Object.values(family));
 
-/** A call a phone may make, as it is declared: its page asks for it by this. */
 export interface PhoneCall {
 	readonly kind: "call";
 	readonly channel: string;
 	readonly phone: PhoneUse;
-	/** `stream`: it is asked of the page's stream, and names it. `phone`: its answer is told the sign-in. */
 	readonly asker: PhoneAsker | undefined;
 }
 
-/** The calls a phone may make, by their channel. */
 export const PHONE_CALLS: ReadonlyMap<string, PhoneCall> = new Map(
 	members
 		.filter(
 			(member): member is typeof member & PhoneCall =>
-				member.kind === "call" && member.phone !== undefined,
+				member.kind === "call" && isPhones(member),
 		)
 		.map((member) => [member.channel, member]),
 );

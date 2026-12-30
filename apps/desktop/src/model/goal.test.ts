@@ -1,3 +1,4 @@
+import { ok, refused } from "./result.js";
 import { anAgentGoal } from "./goal.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -31,53 +32,51 @@ describe("a /goal line", () => {
   });
 
   it("asks to set the objective, or to clear, pause or resume it", () => {
-    expect(goalRequestOf("  ship it  ", CODEX)).toEqual({
-      request: { action: "set", objective: "ship it", tokenBudget: undefined },
-    });
-    expect(goalRequestOf("CLEAR", CLAUDE)).toEqual({
-      request: { action: "clear" },
-    });
-    expect(goalRequestOf("pause", CODEX)).toEqual({
-      request: { action: "pause" },
-    });
-    expect(goalRequestOf("resume", CODEX)).toEqual({
-      request: { action: "resume" },
-    });
+    expect(goalRequestOf("  ship it  ", CODEX)).toEqual(
+      ok({ kind: "set", objective: "ship it", tokenBudget: undefined }),
+    );
+    expect(goalRequestOf("CLEAR", CLAUDE)).toEqual(ok({ kind: "clear" }));
+    expect(goalRequestOf("pause", CODEX)).toEqual(ok({ kind: "pause" }));
+    expect(goalRequestOf("resume", CODEX)).toEqual(ok({ kind: "resume" }));
   });
 
   it("takes a token budget before the objective", () => {
-    expect(goalRequestOf("--budget 50000 ship it", CODEX)).toEqual({
-      request: { action: "set", objective: "ship it", tokenBudget: 50000 },
-    });
-    expect(goalRequestOf("--budget=50000 ship it", CODEX)).toEqual({
-      request: { action: "set", objective: "ship it", tokenBudget: 50000 },
-    });
-    expect(goalRequestOf("--budget 0 ship", CODEX).refused).toBeDefined();
-    expect(goalRequestOf("--budget 5k ship", CODEX).refused).toBeDefined();
-    expect(goalRequestOf("--budget 500", CODEX).refused).toBeDefined();
-    expect(goalRequestOf("--budget", CODEX).refused).toBeDefined();
+    expect(goalRequestOf("--budget 50000 ship it", CODEX)).toEqual(
+      ok({ kind: "set", objective: "ship it", tokenBudget: 50000 }),
+    );
+    expect(goalRequestOf("--budget=50000 ship it", CODEX)).toEqual(
+      ok({ kind: "set", objective: "ship it", tokenBudget: 50000 }),
+    );
+    expect(goalRequestOf("--budget 0 ship", CODEX).kind).toBe("refused");
+    expect(goalRequestOf("--budget 5k ship", CODEX).kind).toBe("refused");
+    expect(goalRequestOf("--budget 500", CODEX).kind).toBe("refused");
+    expect(goalRequestOf("--budget", CODEX).kind).toBe("refused");
   });
 
   it("refuses what the CLI's goal does not take, saying why", () => {
-    expect(goalRequestOf("", CODEX).refused).toContain("/goal");
-    expect(goalRequestOf("pause", CLAUDE).refused).toContain("/goal clear");
-    expect(goalRequestOf("--budget 9 ship", CLAUDE).refused).toBeDefined();
-    expect(goalRefused({ action: "resume" }, CLAUDE)).toBeDefined();
+    expect(goalRequestOf("", CODEX)).toEqual(
+      refused(expect.stringContaining("/goal")),
+    );
+    expect(goalRequestOf("pause", CLAUDE)).toEqual(
+      refused(expect.stringContaining("/goal clear")),
+    );
+    expect(goalRequestOf("--budget 9 ship", CLAUDE).kind).toBe("refused");
+    expect(goalRefused({ kind: "resume" }, CLAUDE)).toBeDefined();
     expect(
       goalRefused(
-        { action: "set", objective: "x", tokenBudget: undefined },
+        { kind: "set", objective: "x", tokenBudget: undefined },
         CLAUDE,
       ),
     ).toBeUndefined();
   });
 
   it("is written back as the person would type it", () => {
-    expect(goalLine({ action: "clear" })).toBe("/goal clear");
+    expect(goalLine({ kind: "clear" })).toBe("/goal clear");
     expect(
-      goalLine({ action: "set", objective: "ship it", tokenBudget: undefined }),
+      goalLine({ kind: "set", objective: "ship it", tokenBudget: undefined }),
     ).toBe("/goal ship it");
     expect(
-      goalLine({ action: "set", objective: "ship it", tokenBudget: 10 }),
+      goalLine({ kind: "set", objective: "ship it", tokenBudget: 10 }),
     ).toBe("/goal --budget 10 ship it");
   });
 });

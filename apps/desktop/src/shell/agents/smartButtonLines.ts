@@ -1,8 +1,3 @@
-/**
- * Which Smart Buttons there are: the actions on offer, those that fire by
- * themselves, and those on their way out.
- */
-
 import type { WorkspaceRepository } from "../../model/workspaceRepository";
 import type { AgentActionWire } from "../../ipc/agentActions";
 import type { AgentWire } from "../../ipc/appShell";
@@ -11,7 +6,6 @@ import { isAutomaticTrigger } from "../../model/automaticActions";
 import { useLayoutEffect, useRef } from "react";
 import { useLingering } from "../motion";
 
-/** One line of the stack: an action, and whether pressing it is on offer. */
 export interface SmartButtonLine {
   readonly action: AgentActionWire;
   /** Its condition holds now; false only for a ticked automatic action. */
@@ -19,10 +13,9 @@ export interface SmartButtonLine {
 }
 
 /**
- * The lines to draw: the offered actions, plus every action ticked as
- * automatic whose condition does not hold now (drawn but not pressable —
- * it fires on its own when the condition arises). One order throughout:
- * trigger order, then each trigger's own.
+ * The offered actions, plus every action ticked as automatic whose condition
+ * does not hold now: drawn but not pressable, as it fires on its own when the
+ * condition arises.
  */
 export function smartButtonLines(
   agent: Pick<AgentWire, "drawn" | "automaticActions">,
@@ -53,13 +46,13 @@ interface LinePresence {
 const lineId = (line: SmartButtonLine) => line.action.id;
 
 /**
- * The lines to mount: the current ones, and each that just left, in the
- * place it had, for as long as its exit plays (`useLingering`).
+ * The lines to mount, each that just left still among them while its exit plays
+ * (`useLingering`).
  */
 export function usePresence(
   lines: readonly SmartButtonLine[],
 ): readonly LinePresence[] {
-  // Lines there from the first render: they were not "coming", so no enter.
+  // Lines there from the first render were not coming, so they play no enter.
   const initial = useRef<Set<string>>(new Set(lines.map(lineId)));
   const drawn = useLingering(lines, lineId);
   useLayoutEffect(() => {

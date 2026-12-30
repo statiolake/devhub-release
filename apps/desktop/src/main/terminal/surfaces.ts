@@ -1,16 +1,12 @@
 /**
- * Terminal surfaces: one view of one PTY (`ptyHost/ptyView.ts`), drawn in a
- * page: an Agent's terminal, or a pane of a Workspace's layout (a terminal
- * page). Attaching checks the PTY is there and is the target's, then
- * starts the view in the pty host on the machine's one stream.
- *
- * Detaching ends the view and nothing else. The PTY, its program and its
- * history stay on the machine's PTY server, which is what makes a terminal
- * survive a window close, a Workspace switch, and a restart.
+ * The views pages draw, each of one PTY (`ptyHost/ptyView.ts`): attached, once
+ * the PTY is checked to be there and the target's, on the machine's one stream.
+ * Detaching ends the view and nothing else.
  */
 
+import { agentOfPty } from "../pty/ptyServer.js";
 import { isOneOf } from "../../model/oneOf.js";
-import type { PtyId } from "../../model/ptyId.js";
+import { type PtyId } from "../../model/ids.js";
 import { failureText } from "../../model/failure.js";
 import type { MachineId } from "../../model/machineId.js";
 import { startupTrace } from "../diagnostics/startupTrace.js";
@@ -34,43 +30,38 @@ import { ptyName } from "../pty/tmux/names.js";
 import { machineStreamKey } from "./machineWatch.js";
 import type { ViewOpenSpec } from "../ptyHost/protocol.js";
 import type { PaneTerminals } from "../shell/paneTerminals.js";
+import { hasEnded } from "../pty/ptyServer.js";
 
 /**
- * A runtime failure as the view sees it.
- *
- * The wire has one error vocabulary; this is the single place a provider-level
- * reason is translated into it, so the same condition always reaches the page
- * as the same code.
+ * A runtime failure as the view sees it: the one place its reason becomes the
+ * wire's, so the same condition always reaches the page as the same code.
  */
 export function terminalFailureFromPort(failure: unknown): TerminalFailure {
 	if (failure instanceof TerminalFailure) return failure;
 	if (!(failure instanceof PortFailure)) {
-		// The cause's own words are the program's: on the log, and carried
-		// as the cause, never in the sentence.
+		// The cause's own words are the program's: on the log, never in the
+		// sentence.
 		console.error(`[devhub] terminal request failed: ${failureText(failure)}`);
 		return new TerminalFailure("internal", {
 			cause: failure,
 			summary: "ターミナルを操作できませんでした。",
 		});
 	}
-	// The port's sentence for the person, where it has one, is the sentence:
-	// it names the executable and the search, which is what the code alone
-	// cannot say.
+	// It names the executable and the search, which the code alone cannot say.
 	const options = { cause: failure, summary: failure.reason?.shown };
 	if (isOneOf(NOT_REACHABLE, failure.code))
 		return new TerminalFailure("runtime_unavailable", options);
 	switch (failure.code) {
-		// Not "unavailable". A command that ran out of its budget says nothing
-		// about whether the runtime is there — it is usually there and busy —
-		// and a reader told the runtime is unavailable goes looking for a tmux
-		// that is running fine. The same is true of a version DevHub cannot
-		// work with: that runtime is present and answering.
+		// Not "unavailable": a runtime that ran out of time is usually there and
+		// busy, and one of a version DevHub cannot work with is there and
+		// answering. A reader told it is unavailable goes looking for a tmux that
+		// is running fine.
 		case "timed_out":
 			return new TerminalFailure("runtime_timed_out", options);
 		case "incompatible":
 			return new TerminalFailure("runtime_incompatible", options);
-		// The workspace's own folder, not the runtime: a worktree that has been
-		// removed, say, which is what there is to go and check.
+		// The Workspace's own folder, not the runtime: a worktree that has been
+		// removed, say.
 		case "root_missing":
 			return new TerminalFailure("workspace_root_missing", options);
 		case "root_inaccessible":
@@ -85,24 +76,13 @@ export function terminalFailureFromPort(failure: unknown): TerminalFailure {
 }
 
 export interface TerminalSurfacesOptions {
-	/**
-	 * The tmux adapter for one machine.
-	 *
-	 * A function and not a value, because a target names the machine its
-	 * session is on and there is one adapter per machine: a surface holding one
-	 * adapter would answer a Workspace on another computer with this Mac's tmux
-	 * server, which is not a slower answer but a session that is not the one
-	 * asked for.
-	 */
 	readonly runtimeFor: (machine: MachineId) => Promise<TmuxTerminalRuntime>;
 	readonly attachments: AttachmentManager;
 	/**
-	 * Settled once the target's PTY has been made, where its pane was laid
-	 * out before it (`TreeLayout.made`): a view attaches after that, so a
-	 * pane drawn at once is not read as a terminal that is not there. What
-	 * the person types meanwhile is held by the surface and sent then.
-	 * True for a PTY made that way which nothing has drawn yet: it is
-	 * running and the target's Workspace's, and is not looked up again.
+	 * Settled once the target's PTY has been made, where its pane was laid out
+	 * before it (`PageKindPort.paneIsPage`), so that the pane is not read as a
+	 * terminal that is not there. True for one made that way which nothing has
+	 * drawn yet: it is running and the target's, and is not looked up again.
 	 */
 	readonly made?: PaneTerminals["made"];
 }
@@ -122,7 +102,6 @@ export class TerminalSurfaces {
 		return this.attachments.count;
 	}
 
-	/** Attach one view to the target's PTY, checked to be the target's. */
 	async attach(
 		request: AttachSurfaceRequest,
 		cancel = new CancellationToken(),
@@ -177,18 +156,10 @@ export class TerminalSurfaces {
 	}
 }
 
-/** The PTY a view target names: an Agent's, or a pane's. */
-function ptyIdOf(target: TerminalTarget): PtyId {
-	if (target.kind === "agent") return target.agentId;
-	if (target.kind === "page") return target.pageId;
-	throw new TerminalFailure("invalid_surface");
-}
-
 /**
- * A view of the target's PTY, read from the machine's server (which moves an
- * Agent's session from before the PTY session in first), shown from the
- * machine's one stream. Refused when the PTY is not running, or is not the
- * target's Workspace's.
+ * Refused when the PTY is not running, or is not the target's Workspace's. One
+ * that is `here` was made for this very pane a moment ago
+ * (`TerminalSurfacesOptions.made`).
  */
 async function ptyViewOf(
 	runtime: TmuxTerminalRuntime,
@@ -196,18 +167,21 @@ async function ptyViewOf(
 	cancel: CancellationToken,
 	here: boolean,
 ): Promise<Pick<ViewOpenSpec, "pool" | "pty">> {
-	const id = ptyIdOf(target);
-	// One the layout made a moment ago for this very pane is running and
-	// this Workspace's: it said so (`made`), and the server is not asked.
-	if (!here) {
-		const window = (await runtime.ptyList(cancel)).find((one) => one.id === id);
+	let id: PtyId;
+	if (here && target.kind === "page") id = target.page.content.ptyId;
+	else {
+		const window = (await runtime.ptyList(cancel)).find((one) =>
+			target.kind === "agent"
+				? agentOfPty(one) === target.agentId
+				: one.id === target.page.content.ptyId,
+		);
 		if (
 			window === undefined ||
-			(window.exited !== undefined && target.kind === "agent") ||
-			!("workspaceId" in target) ||
+			(hasEnded(window) && target.kind === "agent") ||
 			window.workspaceId !== target.workspaceId
 		)
 			throw new TerminalFailure("session_unavailable");
+		id = window.id;
 	}
 	return {
 		pool: poolKey(target, ptyName(id)),

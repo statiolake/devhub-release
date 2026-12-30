@@ -1,14 +1,18 @@
 /**
- * Who a `devhub --tell` is taken for: the Agent whose process connected,
- * whatever its environment says. The kernel's word is played by `peer`
- * here; the walk itself is checked through a real socket at the end.
+ * The kernel's word on who connected is played by `peer` here; the walk itself
+ * is checked through a real socket at the end.
  */
 
-import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
+import type { AgentId, PageId, PtyId } from "../../model/ids.js";
+import {
+	anAgentId,
+	aPtyId,
+	aWorkspaceId,
+	aPageId,
+} from "../../model/ids.testKit.js";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { createServer, Socket, type Server } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -24,25 +28,34 @@ import {
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import type { TellCommand } from "./tell/command.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
-const AGENT = anAgentId("aaaa1111-0000");
-const OTHER = anAgentId("bbbb2222-0000");
+const AGENT = anAgentId("aaaa1111-0000-4000-8000-000000000000");
+const OTHER = anAgentId("bbbb2222-0000-4000-8000-000000000000");
 
 type Ptys = Awaited<ReturnType<ConnectedPorts["ptys"]>>;
 
+const ownedBy = (agentId: AgentId, pid: number): Ptys[number] => ({
+	id: aPtyId(`pty-${agentId}`),
+	owner: { kind: "agent", agentId },
+	pid,
+});
+
 const PTYS: Ptys = [
-	{ id: AGENT, kind: "agent-host", pid: 10 },
-	{ id: OTHER, kind: "agent", pid: 20 },
-	{ id: anAgentId("r1"), kind: "terminal", pid: 30 },
-	{ id: anAgentId("r2"), kind: "terminal", pid: 40 },
-	{
-		id: anAgentId("r3"),
-		kind: "terminal",
-	},
-	{ id: anAgentId("r4"), kind: "terminal", pid: 60 },
+	ownedBy(AGENT, 10),
+	ownedBy(OTHER, 20),
+	{ id: aPtyId("r1"), owner: { kind: "terminal" }, pid: 30 },
+	{ id: aPtyId("r2"), owner: { kind: "terminal" }, pid: 40 },
+	{ id: aPtyId("r3"), owner: { kind: "terminal" } },
+	{ id: aPtyId("r4"), owner: { kind: "terminal" }, pid: 60 },
+	{ id: aPtyId("unshown"), owner: { kind: "terminal" }, pid: 70 },
 ];
 
-/** Where the process that connected is, when the kernel answers `answer`. */
+/** The page of each terminal shown. */
+const PAGES: ReadonlyMap<PtyId, PageId> = new Map(
+	["r1", "r2", "r3", "r4"].map((name) => [aPtyId(name), aPageId(`p-${name}`)]),
+);
+
 async function where(
 	answer: (roots: PeerRoots) => PeerAnswer,
 	ptys: () => Promise<Ptys> = () => Promise.resolve(PTYS),
@@ -52,8 +65,9 @@ async function where(
 		devhub: "/app/devhub",
 		ptys,
 		ownSsh: () => ownSsh,
-		openedBy: (pty) => (pty === "r2" ? AGENT : undefined),
-		usedByOthers: (pty) => pty === "r2" || pty === "r4",
+		pageOfPty: (id) => PAGES.get(id),
+		openedBy: (page) => (page === "p-r2" ? AGENT : undefined),
+		usedByOthers: (page) => page === "p-r2" || page === "p-r4",
 		peer: async (_devhub, _socket, roots) => answer(await roots()),
 	});
 }
@@ -79,6 +93,8 @@ describe("where the process that connected was started", () => {
 	it("is a terminal that no Agent opened, saying when others have used it, or none of DevHub's PTYs", async () => {
 		expect(await where(under(30))).toEqual({ kind: "terminal" });
 		expect(await where(under(60))).toEqual({ kind: "terminal", others: true });
+		// Of one no page shows, who has used it is not known.
+		expect(await where(under(70))).toEqual({ kind: "terminal", others: true });
 		expect(
 			await where(() => ({ kind: "outside", pid: 99, command: "devhub" })),
 		).toEqual({ kind: "elsewhere" });
@@ -93,7 +109,7 @@ describe("where the process that connected was started", () => {
 		await where(outside);
 		await where(outside, () => Promise.resolve([]));
 		expect(asked).toEqual([
-			{ kind: "pids", pids: [10, 20, 30, 40, 60] },
+			{ kind: "pids", pids: [10, 20, 30, 40, 60, 70] },
 			expect.objectContaining({ kind: "none" }),
 		]);
 	});
@@ -135,15 +151,27 @@ describe("who a caller is taken for", () => {
 		settledCaller(
 			tellCaller({ origin, machine: THIS_MACHINE }, label),
 			connected,
-			() => aWorkspaceId("w1"),
+			() => aWorkspaceId("f0000000-0000-4000-8000-000000000001"),
 		);
 	const inAgent: Connected = { kind: "agent", agentId: AGENT };
 
 	it.each([
 		["nothing: the variable dropped", undefined, undefined],
-		["no Agent: a terminal", "local\tw1\tnone", undefined],
-		["another Agent", `local\tw1\t${OTHER}`, undefined],
-		["a host's terminal", "ssh:box\tw1\tnone", undefined],
+		[
+			"no Agent: a terminal",
+			"local\tf0000000-0000-4000-8000-000000000001\tnone",
+			undefined,
+		],
+		[
+			"another Agent",
+			`local\tf0000000-0000-4000-8000-000000000001\t${OTHER}`,
+			undefined,
+		],
+		[
+			"a host's terminal",
+			"ssh:box\tf0000000-0000-4000-8000-000000000001\tnone",
+			undefined,
+		],
 		["a name of its own", undefined, "script"],
 	])(
 		"is the Agent whose process it is, though it says it is %s",
@@ -151,13 +179,13 @@ describe("who a caller is taken for", () => {
 			expect(settled(origin, inAgent, label)).toEqual({
 				machine: THIS_MACHINE,
 				agentId: AGENT,
-				workspaceId: "w1",
+				workspaceId: "f0000000-0000-4000-8000-000000000001",
 			});
 		},
 	);
 
 	it("is in the Workspace its own origin names, Scratch too, when it drops that", () => {
-		const scratch = aWorkspaceId("cccc3333-0000");
+		const scratch = aWorkspaceId("cccc3333-0000-4000-8000-000000000000");
 		expect(
 			settledCaller(
 				tellCaller({ origin: undefined, machine: THIS_MACHINE }),
@@ -174,14 +202,18 @@ describe("who a caller is taken for", () => {
 
 	it("is as it says when that is so", () => {
 		const claimed = tellCaller({
-			origin: `local\tw1\t${AGENT}`,
+			origin: `local\tf0000000-0000-4000-8000-000000000001\t${AGENT}`,
 			machine: THIS_MACHINE,
 		});
 		expect(settledCaller(claimed, inAgent, () => undefined)).toEqual(claimed);
 	});
 
 	it("is DevHub's own ssh by its process alone: no Agent and not the person, whatever it says", () => {
-		for (const origin of [undefined, "local\tw1\tnone", `local\tw1\t${OTHER}`])
+		for (const origin of [
+			undefined,
+			"local\tf0000000-0000-4000-8000-000000000001\tnone",
+			`local\tf0000000-0000-4000-8000-000000000001\t${OTHER}`,
+		])
 			expect(settled(origin, { kind: "own-ssh", host: "build" })).toMatchObject(
 				{
 					machine: "local",
@@ -201,21 +233,31 @@ describe("who a caller is taken for", () => {
 
 	it("is the Agent that opened the terminal, which a refusal can say", () => {
 		expect(
-			settled("local\tw1\tnone", { ...inAgent, opened: true }),
+			settled("local\tf0000000-0000-4000-8000-000000000001\tnone", {
+				...inAgent,
+				opened: true,
+			}),
 		).toMatchObject({ agentId: AGENT, opened: true });
 	});
 
 	it("is known to be the person only in a terminal nobody else has used; elsewhere, one that names no Agent is not, with why", () => {
 		const terminal = tellCaller({
-			origin: "local\tw1\tnone",
+			origin: "local\tf0000000-0000-4000-8000-000000000001\tnone",
 			machine: THIS_MACHINE,
 		});
-		expect(settled("local\tw1\tnone", { kind: "terminal" })).toEqual({
+		expect(
+			settled("local\tf0000000-0000-4000-8000-000000000001\tnone", {
+				kind: "terminal",
+			}),
+		).toEqual({
 			...terminal,
 			proof: { kind: "terminal" },
 		});
 		expect(
-			settled("local\tw1\tnone", { kind: "terminal", others: true }),
+			settled("local\tf0000000-0000-4000-8000-000000000001\tnone", {
+				kind: "terminal",
+				others: true,
+			}),
 		).toEqual({
 			...terminal,
 			proof: {
@@ -223,18 +265,24 @@ describe("who a caller is taken for", () => {
 				reason: expect.stringContaining("文字を送った") as string,
 			},
 		});
-		for (const origin of [undefined, "local\tw1\tnone", "ssh:box\tw1\tnone"])
+		for (const origin of [
+			undefined,
+			"local\tf0000000-0000-4000-8000-000000000001\tnone",
+			"ssh:box\tf0000000-0000-4000-8000-000000000001\tnone",
+		])
 			expect(settled(origin, { kind: "elsewhere" }).proof).toEqual({
 				kind: "none",
 				reason: expect.stringContaining("ホストやコンテナの中") as string,
 			});
 		// One that names an Agent is that Agent, never the person.
 		expect(
-			settled(`local\tw1\t${OTHER}`, { kind: "terminal" }).proof,
+			settled(`local\tf0000000-0000-4000-8000-000000000001\t${OTHER}`, {
+				kind: "terminal",
+			}).proof,
 		).toBeUndefined();
 		// A host's Agent comes through DevHub's ssh, which no PTY here started.
 		const there = tellCaller({
-			origin: `ssh:box\tw1\t${OTHER}`,
+			origin: `ssh:box\tf0000000-0000-4000-8000-000000000001\t${OTHER}`,
 			machine: machineOfHost("box"),
 		});
 		expect(
@@ -244,11 +292,16 @@ describe("who a caller is taken for", () => {
 
 	it("is refused, saying what to do, when it names no Agent and could not be checked; an Agent goes on as itself", () => {
 		const unknown: Connected = { kind: "unknown", reason: "ps が答えなかった" };
-		expect(() => settled("local\tw1\tnone", unknown)).toThrow(
+		expect(() =>
+			settled("local\tf0000000-0000-4000-8000-000000000001\tnone", unknown),
+		).toThrow(
 			/何もしていません \(ps が答えなかった\)。もう一度実行してください/u,
 		);
 		expect(() => settled(undefined, unknown)).toThrow(/何もしていません/u);
-		expect(settled(`local\tw1\t${AGENT}`, unknown).agentId).toBe(AGENT);
+		expect(
+			settled(`local\tf0000000-0000-4000-8000-000000000001\t${AGENT}`, unknown)
+				.agentId,
+		).toBe(AGENT);
 	});
 });
 
@@ -296,7 +349,7 @@ describe("the walk from the process that connected", () => {
 	});
 
 	it("finds an Agent's PTY above a process with no environment of DevHub's, in a session of its own", async () => {
-		dir = mkdtempSync(join(tmpdir(), "dh-who-"));
+		dir = makeTempDir("dh-who-");
 		const path = join(dir, "s.sock");
 		const pidFile = join(dir, "pid");
 		const devhub = join(dir, "devhub");
@@ -323,8 +376,9 @@ describe("the walk from the process that connected", () => {
 		const socket = await connected;
 		const ports = (pid: number): ConnectedPorts => ({
 			devhub,
-			ptys: () => Promise.resolve([{ id: AGENT, kind: "agent-host", pid }]),
+			ptys: () => Promise.resolve([ownedBy(AGENT, pid)]),
 			ownSsh: () => [],
+			pageOfPty: () => undefined,
 			openedBy: () => undefined,
 			usedByOthers: () => false,
 		});
@@ -332,7 +386,6 @@ describe("the walk from the process that connected", () => {
 			kind: "agent",
 			agentId: AGENT,
 		});
-		// Another root it does not descend from.
 		const other = spawn("sleep", ["60"], { stdio: "ignore" });
 		children.push(other);
 		expect(await whoConnected(socket, ports(other.pid!))).toEqual({

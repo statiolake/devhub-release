@@ -4,6 +4,7 @@
  * goes.
  */
 
+import { ON_TRACKING, PROXY_RELEASE } from "../../model/ruleCards.js";
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import type { AnsweredEscalation } from "../../model/escalationRules.js";
 import { subjectKey } from "../../model/subject.js";
@@ -11,7 +12,8 @@ import { marksText } from "../../model/condition.js";
 import { profilesFor } from "../../model/orchestratorPurposes.js";
 import { shortCommit } from "../../model/github.js";
 import type { Ledger } from "./ledger.js";
-import { taskMark, type EscalationId } from "../../model/orchestrationIds.js";
+import type { EscalationId } from "../../model/ids.js";
+import { taskMark } from "../../model/orchestrationNumbers.js";
 import { escalationRef } from "../../model/raised.js";
 import type { PlanReview } from "./planReview.js";
 import type { TaskEndings } from "./taskEndings.js";
@@ -52,25 +54,24 @@ import type { CliAsks, PressedChoice } from "./cliAsks.js";
 import type { Escalations } from "./escalations.js";
 import type { AnswerCopies } from "./answerCopies.js";
 import { answersEscalation } from "./events.js";
-import { PERMISSION_ASKED } from "../../model/requestChoices.js";
+import { cannotTake, PERMISSION_ASKED } from "../../model/requestChoices.js";
 
-/** Why a task closed on the master's 「完了」 on its `done`. */
 const CLOSE_BY_MASTER = `マスターの「${DONE_YES}」`;
 
-/** The choice an answer took, where it took one. */
 const optionOf = ({ answer }: Escalation) =>
 	answer?.option === undefined ? {} : { option: answer.option };
 
 export interface AnswersPorts
 	extends Pick<OrchestratorLoop, "now" | "leader" | "observe"> {
 	readonly ledger: Ledger;
-	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
 		"log" | "relatedEscalations" | "settings"
 	>;
 	readonly store: Pick<
 		TaskStore,
+		| "escalationMark"
+		| "taskMark"
 		| "answer"
 		| "approve"
 		| "escalation"
@@ -94,35 +95,31 @@ export interface AnswersPorts
 	readonly endings: TaskEndings;
 }
 
-/** The words of an answer, and the open escalations it may touch. */
 interface RelatedToPick {
 	readonly text: string;
 	readonly candidates: readonly OtherEscalation[];
 }
 
-/** The person's answer, and the leader's in their place: closed, recorded and on its way in one step. */
+/** The person's answer, and the leader's in their place. */
 export class Answers {
 	constructor(private readonly ports: AnswersPorts) {}
 
 	/**
-	 * The person's answer, from the window: given now, to what stands now,
-	 * so it is never checked against what stood when the question was
-	 * asked, and never waits on a read. A special button is carried out by
-	 * rule; words are the leader's to act on, told as `person.answered`. An
-	 * answer to one already closed changes nothing and tells nothing
-	 * (`escalationRules.ts`).
+	 * The person's answer, from the window: given now, to what stands now, and
+	 * never waits on a read. An answer to one already closed changes nothing and
+	 * tells nothing.
 	 *
 	 * Closing it, recording the decision and telling who acts on it are one
-	 * synchronous step: nothing is awaited once it is closed, so a restart
-	 * cannot lose the answer, and one `transaction`, so the store's listeners
-	 * (the invariant's rule-kind conditions) first look once the answer is
-	 * recorded and on its way — never at a question closed with no answer.
+	 * synchronous step: nothing is awaited once it is closed, so a restart cannot
+	 * lose the answer, and one `transaction`, so the store's listeners first look
+	 * once the answer is recorded and on its way — never at a question closed with
+	 * no answer.
 	 */
 	async give(
 		id: EscalationId,
 		markdown: string,
 		choice?: string,
-		/** The person's pictures with it: kept in its folder, for the leader. */
+		/** Kept in its folder, for the leader. */
 		pictures: readonly PictureUpload[] = [],
 	): Promise<Escalation | undefined> {
 		checkPlacedPictures(markdown, pictures);
@@ -135,8 +132,8 @@ export class Answers {
 		// A permission prompt's button: to its CLI at once.
 		if (prompt !== undefined)
 			this.ports.cliAsks.passPrompt(id, prompt.pressed, prompt.words);
-		// 「閉じて開き直す」 on a `usage_limit`: by rule, while the wait it
-		// was raised on stands (answered again, nothing happens twice).
+		// While the wait it was raised on stands (answered again, nothing happens
+		// twice).
 		const special =
 			escalation.answer === undefined
 				? undefined
@@ -152,13 +149,12 @@ export class Answers {
 					);
 					this.ports.observe();
 				});
-		// Any answer to a `browser_handover` declines the ask it was raised
-		// on, with the person's words: the member goes on at once, never
-		// left waiting on a request nobody shows.
-		if (wasPending && escalation.answer !== undefined)
+		// Declines the ask it was raised on, with the person's words: the member goes
+		// on at once, never left waiting on a request nobody shows.
+		if (wasPending && escalation.answer !== undefined) {
 			this.ports.cliAsks.declineHandover(escalation);
-		if (wasPending && escalation.answer !== undefined)
 			this.ports.cliAsks.declineCredential(escalation);
+		}
 		if (observe) this.ports.observe();
 		// Not awaited: the answer is closed, recorded and sent already.
 		if (narrow !== undefined) void this.#sendRelated(escalation, narrow);
@@ -166,7 +162,7 @@ export class Answers {
 		return escalation;
 	}
 
-	/** `answer`, in its transaction. `observe`: recheck what can run. */
+	/** In its transaction. `observe`: recheck what can run. */
 	#answerNow(
 		id: EscalationId,
 		markdown: string,
@@ -175,7 +171,7 @@ export class Answers {
 	): {
 		readonly escalation: Escalation;
 		readonly observe: boolean;
-		/** The button pressed on a CLI's permission prompt, and the words beside it. */
+		/** On a CLI's permission prompt, and the words beside it. */
 		readonly prompt?: {
 			readonly pressed: PressedChoice;
 			readonly words: string;
@@ -190,16 +186,13 @@ export class Answers {
 		);
 		if (outcome.kind === "unchanged")
 			return { escalation: answered, observe: false };
-		// The special button pressed: what DevHub does by rule on it
-		// (`KindCard.specials`); undefined: the answer is words.
+		// As the escalation keeps them.
+		const answerText = answered.answer?.markdown ?? markdown;
 		const pressed = pressedOf(answered.answer ?? { markdown });
 		const effect =
 			outcome.kind === "accepted" ? specialOf(answered, pressed) : undefined;
 		const names = pictures.map((one) => one.name);
-		const words = wordsBesidePictures(
-			answered.answer?.markdown ?? markdown,
-			names,
-		);
+		const words = wordsBesidePictures(answerText, names);
 		const chosen = this.ports.cliAsks.pressedChoice(answered);
 		const prompt =
 			chosen === undefined
@@ -208,11 +201,9 @@ export class Answers {
 						pressed: chosen,
 						words: words.trim() === pressed ? "" : words.trim(),
 					};
-		// Whether a leader has anything to act on: of a permission prompt's
-		// button, only what the CLI does not take with it (words beside a
-		// choice that takes none, pictures); else `toLeader`: a special
-		// button pressed alone whose rule DevHub applied and which settles
-		// all that follows does not go.
+		// Whether a leader has anything to act on (`toLeader`); of a permission
+		// prompt's button, only what the CLI does not take with it (words beside a
+		// choice that takes none, pictures).
 		const told =
 			prompt === undefined
 				? toLeader(
@@ -224,13 +215,11 @@ export class Answers {
 						effect !== undefined,
 					)
 				: pictures.length > 0 ||
-					(prompt.words !== "" && !prompt.pressed.choice.takesText);
+					cannotTake(prompt.pressed.choice, prompt.words || undefined);
 		if (!told && prompt === undefined)
 			this.ports.host.log(
-				`[devhub] ${escalationRef(answered.id)}: 「${pressed}」 alone, with no words: DevHub's rule is all of it, no leader is told`,
+				`[devhub] ${escalationRef(answered.number)}: 「${pressed}」 alone, with no words: DevHub's rule is all of it, no leader is told`,
 			);
-		// On a tracking task (not the person's work item: it closes with the
-		// escalation, `TaskEndings.closeTracking`) the answer is the main leader's.
 		const found = this.ports.store.task(answered.taskId);
 		const task = found?.tracking === true ? undefined : found;
 		// On a tracking task, the answer is the main leader's to act on: with
@@ -242,11 +231,9 @@ export class Answers {
 			this.ports.leader() === undefined
 		)
 			throw new EscalationError(
-				`${escalationRef(id)} は追跡用タスクの上のものなので、答えはメインリーダーが受けて動く: いまメインリーダーがいない。メインリーダーを起こしてから答える。`,
+				`${this.ports.store.escalationMark(id)} は${ON_TRACKING}: いまメインリーダーがいない。メインリーダーを起こしてから答える。`,
 			);
-		// What DevHub carries out by rule reaches no model: pictures with it
-		// would be read by no one. Refused before anything is kept (the
-		// transaction puts the answer back).
+		// Refused before anything is kept (the transaction puts the answer back).
 		const unread =
 			effect === undefined || prompt !== undefined
 				? undefined
@@ -265,7 +252,7 @@ export class Answers {
 				answered.taskId,
 				[
 					{
-						text: answered.answer?.markdown ?? markdown,
+						text: answerText,
 						option: prompt.pressed.choice.label,
 					},
 				],
@@ -273,20 +260,12 @@ export class Answers {
 			);
 			return { escalation: answered, observe: true, prompt };
 		}
-		// 「すすめてよい」 on an approval: its step is recorded
-		// (`Task.approvals`), which lets the task enter the state that needs
-		// it. The answer still goes to the leader (below), like 直してほしい,
-		// which records nothing.
+		// The answer still goes to the leader (below).
 		if (effect === "approve" && task !== undefined)
 			this.#recordApproval(answered, task);
-		// 「通知を止めてよい」 on a suppress_event: its event is said no more
-		// about its subject (`Task.suppressed`). Any other answer records
-		// nothing: the escalation closed, its hold ends, and a failure
-		// standing now is said again (`eventMutes`, level).
 		if (effect === "suppress" && task !== undefined)
 			this.#recordSuppression(answered, task);
-		// 「完了」 on the task's `done`: closed at once, by rule — no leader
-		// is asked or told (`toLeader`): it carries nothing for one.
+		// Closed at once, by rule.
 		if (effect === "close" && task !== undefined) {
 			if (told)
 				this.ports.copies.tellAnswered(
@@ -294,33 +273,30 @@ export class Answers {
 					task.id,
 					[
 						{
-							text: answered.answer?.markdown ?? markdown,
+							text: answerText,
 							...optionOf(answered),
 						},
 					],
-					`${taskMark(task.id)} の完了の報告への答えです。DevHub が規則どおりタスクを閉じます。`,
+					`${taskMark(task.number)} の完了の報告への答えです。DevHub が規則どおりタスクを閉じます。`,
 				);
-			// Decided with the answer, in its transaction: the task is ended,
-			// and the pass (`observe`, below) closes it with the cleanup — as
-			// every pass after it does until it is closed (`TaskEndings.completeDue`).
+			// Decided with the answer, in its transaction: the pass (`observe`, below)
+			// closes it.
 			this.ports.endings.decideEnd(task, "完了", { why: CLOSE_BY_MASTER });
 			this.ports.host.log(
-				`[task.done] ${escalationRef(answered.id)}: the person's 「${DONE_YES}」: ${taskMark(task.id)} is closed`,
+				`[task.done] ${escalationRef(answered.number)}: the person's 「${DONE_YES}」: ${taskMark(task.number)} is closed`,
 			);
 			return { escalation: answered, observe: true };
 		}
-		// A member's own escalation, while it still holds the task: a yes, or
-		// one of its own choices, with no words beside it is nothing for a
-		// leader to read, and goes to the member as the person's instruction.
-		// Words are sifted first (`AnswerSifting`): they are a leader's only
-		// where they object or teach.
+		// A member's own escalation, while it still holds the task: a yes, or one of
+		// its own choices, with no words beside it goes to the member as the person's
+		// instruction. Words are sifted first (`AnswerSifting`): they are a leader's
+		// only where they object or teach.
 		const members =
 			told &&
 			task !== undefined &&
 			prompt === undefined &&
 			answered.origin === "member" &&
 			answered.condition === undefined &&
-			answered.agentId !== undefined &&
 			this.ports.memberWords.holds(task.id, answered.agentId);
 		if (
 			members &&
@@ -336,44 +312,42 @@ export class Answers {
 				answeredWords(answered, [{ text: "", option: pressed.trim() }]),
 			);
 			this.ports.host.log(
-				`[devhub] ${escalationRef(answered.id)} answered by the person with 「${pressed}」 alone: for the member (${taskMark(task.id)}'s instruction)`,
+				`[devhub] ${escalationRef(answered.number)} answered by the person with 「${pressed}」 alone: for the member (${taskMark(task.number)}'s instruction)`,
 			);
 			return { escalation: answered, observe: true };
 		}
-		// The person's other open escalations the answer may settle (words
-		// may; a button settles no other question by itself).
+		// Words may settle others; a button settles no other question by itself.
 		const open = this.#otherEscalations(answered);
 		const narrow =
 			!members && open !== undefined && this.#narrows(open)
 				? {
-						text: answered.answer?.markdown ?? markdown,
+						text: answerText,
 						candidates: open,
 					}
 				: undefined;
 		const others = narrow === undefined ? open : undefined;
-		// Kept in the escalation's folder, beside its question's attachments:
-		// the event holds their paths, and goes wherever the answer waits.
+		// Beside its question's attachments: the event holds their paths, and goes
+		// wherever the answer waits.
 		const kept = this.ports.memberWords.keepPictures(
-			{ kind: "escalation", id: answered.id },
+			{ kind: "escalation", number: answered.number },
 			`answer-${String(this.ports.now())}`,
 			pictures,
 		);
-		// What they said and what stood, kept as facts: the event is made of
-		// them when it goes (`answeredEvent`), the task's agents as they are
-		// then — the contact agent alone when it runs, else the task's that run.
+		// Kept as facts: the event is made of them when it goes, the task's agents as
+		// they are then — the contact agent alone when it runs, else the task's that
+		// run.
 		const answer: AnswerDelivery = {
-			escalation: answered.id,
+			escalationId: answered.id,
+			number: answered.number,
 			at: this.ports.now(),
 			title: answered.title,
-			...(answered.agentId === undefined ? {} : { contact: answered.agentId }),
+			...(answered.agentId === undefined
+				? {}
+				: { contactId: answered.agentId }),
 			answers: [
 				{
 					// Each picture where the words place it, pointed at its copy.
-					text: placedPictures(
-						answered.answer?.markdown ?? markdown,
-						pictures,
-						kept,
-					),
+					text: placedPictures(answerText, pictures, kept),
 					...optionOf(answered),
 					...(kept.length === 0 ? {} : { pictures: kept }),
 				},
@@ -390,20 +364,14 @@ export class Answers {
 			...(narrow === undefined ? {} : { othersFollow: true as const }),
 			...(members ? { sifting: true as const } : {}),
 		};
-		// The person's own words (`docs/orchestrator.md`, "The person's answer,
-		// and the leader's"): about an open task, its `escalation_answer`, once
-		// sifted where a member asked,
-		// given by the loop to a leader turn about the task, which acts on
-		// it — instructs the member, answers its CLI (`agent answer`),
-		// starts another, re-plans; on a tracking task, to
-		// the main leader.
-		// (DevHub's rule all of it: logged above, nobody told.)
+		// About an open task, given by the loop to a leader turn about it, once
+		// sifted where a member asked.
 		if (told && task === undefined) this.#toMainLeader(answered, answer);
 		else if (told && task !== undefined) {
 			// After any answer before it still on its way: each goes, in order.
 			this.ports.store.oweAnswer(task.id, answer);
 			this.ports.host.log(
-				`[devhub] ${escalationRef(answered.id)} answered by the person: ${members ? "to be sifted" : `for the leader (${taskMark(task.id)}'s escalation_answer)`}`,
+				`[devhub] ${escalationRef(answered.number)} answered by the person: ${members ? "to be sifted" : `for the leader (${taskMark(task.number)}'s escalation_answer)`}`,
 			);
 		}
 		return {
@@ -415,14 +383,12 @@ export class Answers {
 	}
 
 	/**
-	 * The person's answer `answer` to `answered`, on a tracking task: to
-	 * the main leader as a record of the router's summary, saying what it
-	 * was about — it acts on it (`agent answer` to a CLI's question, an
-	 * instruction, a new task). No main leader: logged.
+	 * On a tracking task: a record, saying what it was about. No main leader:
+	 * logged.
 	 */
 	#toMainLeader(answered: Escalation, answer: AnswerDelivery): void {
 		const about = [
-			`${taskMark(answered.taskId)} (追跡用タスク)`,
+			`${this.ports.store.taskMark(answered.taskId)} (追跡用タスク)`,
 			...(answered.condition === undefined
 				? []
 				: [
@@ -431,7 +397,7 @@ export class Answers {
 		].join("、");
 		if (this.ports.leader() === undefined) {
 			this.ports.host.log(
-				`[devhub] ${escalationRef(answered.id)} answered by the person: no main leader to take it`,
+				`[devhub] ${escalationRef(answered.number)} answered by the person: no main leader to take it`,
 			);
 			return;
 		}
@@ -439,36 +405,30 @@ export class Answers {
 			answered.id,
 			answered.taskId,
 			answer.answers,
-			`追跡用タスクの上のものなので、あなたが受けて動いてください${about === "" ? "" : ` (${about})`}。${answer.passed === undefined ? "CLI の確認や質問なら agent answer で答えます。" : passedWords(answer.passed)}`,
+			`${ON_TRACKING} (メインリーダー: あなた)${about === "" ? "" : ` (${about})`}。${answer.passed === undefined ? "CLI の確認や質問なら agent answer で答えます。" : passedWords(answer.passed)}`,
 		);
 		this.ports.host.log(
-			`[devhub] ${escalationRef(answered.id)} answered by the person: for the main leader`,
+			`[devhub] ${escalationRef(answered.number)} answered by the person: for the main leader`,
 		);
 	}
 
 	/**
-	 * 「すすめてよい」 on approval `answered`: its step recorded on `task`
-	 * (`Task.approvals`). Logged, with the pull request's head as last read:
-	 * what stood when the person said it.
+	 * Logged with the pull request's head as last read: what stood when the person
+	 * said it.
 	 */
 	#recordApproval(answered: Escalation, task: Task): void {
 		const step = answered.step;
 		if (step === undefined) return;
 		this.ports.store.approve(task.id, step, {
-			escalation: answered.id,
+			escalationId: answered.id,
 			at: this.ports.now(),
 		});
 		const head = this.ports.cards.taskPull(task)?.head;
 		this.ports.host.log(
-			`[proceed] ${taskMark(task.id)}: the person let it proceed to the step "${step}" (${escalationRef(answered.id)}${head === undefined ? "" : `, head ${shortCommit(head)}`})`,
+			`[proceed] ${taskMark(task.number)}: the person let it proceed to the step "${step}" (${escalationRef(answered.number)}${head === undefined ? "" : `, head ${shortCommit(head)}`})`,
 		);
 	}
 
-	/**
-	 * 「通知を止めてよい」 on suppress_event `answered`: its event muted on
-	 * `task` about its subject (`Task.suppressed`), until its condition is
-	 * read false once (`Ledger.endMutes`) or the task ends. Logged.
-	 */
 	#recordSuppression(answered: Escalation, task: Task): void {
 		const asked = answered.suppress;
 		if (asked === undefined) return;
@@ -478,11 +438,10 @@ export class Answers {
 			at: this.ports.now(),
 		});
 		this.ports.host.log(
-			`[suppress] ${taskMark(task.id)}: the person muted ${asked.event} on ${asked.subject} (${escalationRef(answered.id)})`,
+			`[suppress] ${taskMark(task.number)}: the person muted ${asked.event} on ${asked.subject} (${escalationRef(answered.number)})`,
 		);
 	}
 
-	/** An answer to one that is closed already: nothing changes. */
 	#closedAlready(id: EscalationId): AnsweredEscalation {
 		const closed = this.ports.store.requireEscalation(id);
 		return {
@@ -492,9 +451,8 @@ export class Answers {
 	}
 
 	/**
-	 * The person's answer, given to the store: or, the escalation closed and
-	 * gone (only ids below the counter were ever given), refused as closed —
-	 * a duplicate or late answer changes nothing.
+	 * Where the escalation is closed and gone (only ids below the counter were
+	 * ever given), refused as closed.
 	 */
 	#answerIn(
 		id: EscalationId,
@@ -502,30 +460,23 @@ export class Answers {
 		choice?: string,
 	): AnsweredEscalation {
 		const asked = this.ports.store.escalation(id);
-		// Withdrawn meanwhile (its member ran, the re-check, its raiser): the
-		// person's words would go nowhere — refused, saying so, never
-		// dropped. One answered already (a second press) is unchanged.
+		// Withdrawn meanwhile: the person's words would go nowhere — refused, saying
+		// so, never dropped. One answered already (a second press) is unchanged.
 		const withdrawn = (asked ?? this.ports.store.requireEscalation(id))
 			.withdrawn;
 		if (withdrawn !== undefined)
 			throw new EscalationError(
-				`${escalationRef(id)} は取り下げられた (${withdrawn.note ?? "取り下げ"}): 答えは送っていない。まだ要るなら、タスクで指示する。`,
+				`${this.ports.store.escalationMark(id)} は取り下げられた (${withdrawn.note ?? "取り下げ"}): 答えは送っていない。まだ要るなら、タスクで指示する。`,
 			);
 		if (asked === undefined) return this.#closedAlready(id);
 		return this.ports.store.answer(id, markdown, this.ports.now(), choice);
 	}
 
 	/**
-	 * DevHub's leader turn or router answers an open question for the person
-	 * (`escalation screen N answer`): only one waiting for screening
-	 * (`leaderTurnAnswerRefusal`; a step's approval never waits for it:
-	 * `screenedKind`), and never with 「通知を止めてよい」 on a mute, a
-	 * button only the master may press — enforced here, not only in the
-	 * charter. A review sent back (直してほしい) and DevHub's rule-based
-	 * questions are the leader turn's. "Yes" (`markdown` the
-	 * recommendation's option or `はい`) is recorded on the answer
-	 * (`answer.by`), and told to the contact agent. No `person.answered` is dispatched: the session that
-	 * answered is the one acting on it. The person can reverse it.
+	 * The leader answers an open question for the person (`escalation screen N
+	 * answer`): only one waiting for screening (`leaderTurnAnswerRefusal`) —
+	 * enforced here, not only in the charter. No `person.answered` is dispatched:
+	 * the session that answered is the one acting on it.
 	 */
 	async answerFor(
 		id: EscalationId,
@@ -545,11 +496,7 @@ export class Answers {
 		// otherwise (which ends the hold) or release it, never mute.
 		if (specialOf(asked, markdown) === "suppress")
 			throw new EscalationError(
-				`${escalationRef(id)} の「${SUPPRESS_YES}」はマスターだけが選べます。DevHub の知らせを止めるかはマスターが決めます。ほかの答えで代理回答するか、理由をつけて release してください。`,
-			);
-		if (by.reason.trim() === "")
-			throw new EscalationError(
-				"--reason を付けてください: なぜか、もとにしたマスターの答えを引いて書きます。",
+				`${this.ports.store.escalationMark(id)} の「${SUPPRESS_YES}」はマスターだけが選べます。DevHub の知らせを止めるかはマスターが決めます。ほかの答えで代理回答するか、マスターに回してください (escalation screen ${String(asked.number)} ${PROXY_RELEASE})。`,
 			);
 		const undo = asked.recommendation?.undo;
 		const { escalation: answered, outcome } = this.ports.store.answer(
@@ -565,10 +512,9 @@ export class Answers {
 		);
 		if (outcome.kind === "unchanged")
 			return { escalation: answered, outcome, told: false };
-		// The leader's answer is its words to the task's member: the task's
-		// instruction, sent by the loop (`Task.instruction`) — its `--text`,
-		// or, for a member's report it decided, the decision. A rule kind
-		// answered with no words tells the member nothing.
+		// Its `--text`, or, for a member's report it decided, the decision: the
+		// task's instruction. A rule kind answered with no words tells the member
+		// nothing.
 		const words = by.text?.trim();
 		const taskId = answered.taskId;
 		const said =
@@ -591,10 +537,7 @@ export class Answers {
 		return { escalation: answered, outcome, told: said !== undefined };
 	}
 
-	/**
-	 * The open escalations other than `answered`: what an answer's leader turn is
-	 * told of, to apply the same decision to.
-	 */
+	/** What an answer's leader turn is told of, to apply the same decision to. */
 	#otherEscalations(
 		answered: Escalation,
 	): readonly OtherEscalation[] | undefined {
@@ -603,15 +546,17 @@ export class Answers {
 			.filter((one) => one.id !== answered.id && isOpen(one))
 			.map((one) => ({
 				id: one.id,
+				number: one.number,
 				taskId: one.taskId,
+				taskNumber: this.ports.store.requireTask(one.taskId).number,
 				title: one.title,
 			}));
 		return all.length === 0 ? undefined : all;
 	}
 
 	/**
-	 * Whether `open` is too many to list as it is, and a `quick_text` profile
-	 * can pick from them. Never on its fallbacks.
+	 * Too many to list as they are, and a `quick_text` profile can pick from them.
+	 * Never on its fallbacks.
 	 */
 	#narrows(open: readonly OtherEscalation[]): boolean {
 		return (
@@ -622,9 +567,8 @@ export class Answers {
 	}
 
 	/**
-	 * Pick the open escalations the answer to `answered` touches and send
-	 * them after it: to its leader turn, else the router. None: nothing is sent.
-	 * The pick failing: every one.
+	 * Picked, and sent after the answer: to its leader turn, else the router.
+	 * None: nothing is sent. The pick failing: every one.
 	 */
 	async #sendRelated(
 		answered: Escalation,
@@ -632,7 +576,7 @@ export class Answers {
 	): Promise<void> {
 		const picked = await this.ports.host
 			.relatedEscalations(
-				{ id: answered.id, title: answered.title, text },
+				{ number: answered.number, title: answered.title, text },
 				candidates,
 			)
 			.catch(() => undefined);
@@ -648,22 +592,21 @@ export class Answers {
 		);
 		const router = this.ports.leader();
 		if (related.length === 0) return;
-		const message = relatedMessage(answered.id, related);
+		const message = relatedMessage(answered.number, related);
 		if (this.ports.leaderTurns.forks.followUp(answered.id, message)) return;
 		if (router !== undefined)
 			this.ports.memory.deliver(router, { text: message });
 	}
 
 	/**
-	 * Task `task`'s answers from the person no leader turn carries, oldest
-	 * first: due, as a row of the ledger is (`LeaderTurns.#turnOver` consumes
-	 * them), those still being sifted (`AnswerDelivery.sifting`) among them.
+	 * Oldest first; those still being sifted (`AnswerDelivery.sifting`) among
+	 * them.
 	 */
 	answersDue(task: Task): NonNullable<Task["escalationAnswers"]> {
 		return (task.escalationAnswers ?? []).filter(
 			(one) =>
 				!this.ports.leaderTurns.forks.carrying((event) =>
-					answersEscalation(event, one.escalation),
+					answersEscalation(event, one.escalationId),
 				),
 		);
 	}

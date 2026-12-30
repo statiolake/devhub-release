@@ -1,11 +1,6 @@
 // @vitest-environment jsdom
 
-/**
- * What the pointer said last is drawn until main's own is
- * (`DocumentModel.previewUntil`): letting a divider go never draws a frame
- * of the size it had before.
- */
-
+import { NO_PAGES } from "../../model/workspacePages";
 import { nextMoment } from "../../model/waiting.testKit";
 import { aWorkspaceId } from "../../model/ids.testKit";
 import type { WorkspaceId } from "../../model/ids";
@@ -17,7 +12,7 @@ import { fakeOf } from "../../model/fake.testKit";
 import { bareSnapshot } from "../snapshot.fixture";
 import { anArrangement } from "../../ipc/window.testKit";
 
-/** The document's next frame, when the test says. */
+/** The document's next frame, run when the test says. */
 let frame: (() => void) | undefined;
 beforeEach(() => {
   frame = undefined;
@@ -43,7 +38,6 @@ function connected() {
       },
     }),
   );
-  /** The Sidebar's width at each change drawn. */
   const widths: (number | undefined)[] = [];
   model.subscribe(["arrangement", "preview"], () => {
     const now = model.get();
@@ -71,7 +65,8 @@ describe("a preview main was told of", () => {
       answer = resolve;
     });
     model.previewUntil("sidebarWidth", answered);
-    // Main says the arrangement, then answers; the frame comes after both.
+    // As main does: the arrangement first, then the answer; the frame comes
+    // after both.
     say(arrangement(300));
     answer();
     await answered;
@@ -102,7 +97,7 @@ describe("a preview main was told of", () => {
 
 describe("a Workspace the person has just chosen", () => {
   const SELECT = {
-    type: "select_context",
+    kind: "select_context",
     context: { kind: "workspace", workspaceId: aWorkspaceId("B") },
   } as const;
   const snapshot = (revision: number, workspaceId: WorkspaceId) =>
@@ -114,8 +109,8 @@ describe("a Workspace the person has just chosen", () => {
     anArrangement({
       state: { surface: { kind: "editor", editorKey } },
       trees: [
-        { workspaceId: aWorkspaceId("A"), editorKey: "a" },
-        { workspaceId: aWorkspaceId("B"), editorKey: "b" },
+        { workspaceId: aWorkspaceId("A"), editorKey: "a", ...NO_PAGES },
+        { workspaceId: aWorkspaceId("B"), editorKey: "b", ...NO_PAGES },
       ],
     });
 
@@ -131,7 +126,7 @@ describe("a Workspace the person has just chosen", () => {
       snapshot: snapshot(1, aWorkspaceId("A")),
       arrangement: showing("a"),
     });
-    /** What is drawn: the row selected, and the tree on screen. */
+    /** The row selected, and the tree on screen. */
     const drawn = () => {
       const { snapshot: said, preview, arrangement } = model.get();
       if (said === undefined || arrangement === undefined) return undefined;
@@ -159,7 +154,6 @@ describe("a Workspace the person has just chosen", () => {
     expect(drawn()).toEqual(at(aWorkspaceId("B"), "b"));
     expect(model.get().snapshot).toBe(before.snapshot);
     expect(model.get().arrangement).toBe(before.arrangement);
-    // Main says the arrangement, then answers; the frame comes after both.
     model.seed({ arrangement: showing("b") });
     answer({ kind: "updated", snapshot: snapshot(2, aWorkspaceId("B")) });
     await asked;

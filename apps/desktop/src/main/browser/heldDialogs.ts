@@ -1,12 +1,9 @@
 /**
- * The JavaScript dialogs the pages of one Workspace's browser hold open
- * (`pageDialogs.ts`), at most one a tab: each asked of the person in the
- * pane, told to the Agent whose page it is, and answered once by whoever
- * answers first; or gone with its page, unanswered.
+ * The JavaScript dialogs the pages of one Workspace's browser hold open, at
+ * most one a tab (`docs/browser.md`, "A page's dialogs").
  */
 
-import type { BrowserTabId } from "../../model/browserTabId.js";
-import type { AgentId } from "../../model/ids.js";
+import type { PageId, AgentId } from "../../model/ids.js";
 import { keeps } from "../../model/browserContainer.js";
 import { Listeners } from "../../model/listeners.js";
 import type { AuditedAct, AuditLog } from "./audit.js";
@@ -25,12 +22,10 @@ import { LOAD_ABORTED, type BrowserTab } from "./types.js";
 import { Refusal } from "../../model/refusal.js";
 import type { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
 
-/** What a browser needs of the host for a page's dialogs. */
 export interface PageDialogPorts {
 	/**
-	 * Ask the person, in the pane's question float, the dialog a tab's
-	 * page opened; `answer` is what their answer does. What this returns
-	 * withdraws the question: the dialog was answered elsewhere, or went.
+	 * In the pane's question float; `answer` is what the person's answer does.
+	 * What this returns withdraws the question.
 	 */
 	ask(
 		tab: BrowserTab,
@@ -40,17 +35,14 @@ export interface PageDialogPorts {
 }
 
 export interface HeldDialogsPorts extends PageDialogPorts {
-	/** The Agent whose page a tab's is now, by id (`WorkspaceBrowserImpl.agentOf`). */
 	readonly agentOf: WorkspaceBrowserImpl["agentOf"];
 	readonly audit: AuditLog;
-	/** A dialog came or went: the pane draws it. */
+	/** One came or went. */
 	changed(): void;
 }
 
-/** A dialog a tab's page holds open, and how it is answered or let go. */
 interface OpenDialog {
 	readonly dialog: PageDialog;
-	/** Answer the page: once, whoever answers first. */
 	readonly settle: (accept: boolean, text: string | undefined) => void;
 	/** Take the person's question down. */
 	readonly withdraw: () => void;
@@ -65,14 +57,13 @@ interface RunDialogInfo {
 }
 
 export class HeldDialogs {
-	/** By tab. */
-	private readonly open = new Map<BrowserTabId, OpenDialog>();
+	private readonly open = new Map<PageId, OpenDialog>();
 	private readonly listeners = new Listeners<
 		(tab: BrowserTab, dialog: PageDialog) => void
 	>();
 	/**
-	 * The tabs whose page asked to stay (`beforeunload`) and was told to go,
-	 * by the person or its Agent: its next ask is not heeded, once.
+	 * Those whose page asked to stay (`beforeunload`) and was told to go, by the
+	 * person or its Agent: its next ask is not heeded, once.
 	 */
 	private readonly leaving = new WeakSet<BrowserTab>();
 	private nextId = 1;
@@ -80,10 +71,8 @@ export class HeldDialogs {
 	constructor(private readonly ports: HeldDialogsPorts) {}
 
 	/**
-	 * A tab's page has its dialogs here from now. They are DevHub's
-	 * questions, never a native box (`pageDialogs.ts`): Electron raises each
-	 * as `-run-dialog`, whose own listener shows one, so the tab's page has
-	 * DevHub's alone.
+	 * Electron raises each dialog as `-run-dialog`, whose own listener shows a
+	 * native box, so the tab's page has DevHub's alone.
 	 */
 	watch(tab: BrowserTab): void {
 		const { contents } = tab;
@@ -102,8 +91,7 @@ export class HeldDialogs {
 				this.opened(tab, info, callback);
 			},
 		);
-		// Chromium let a dialog go (its page navigated or closed): the
-		// question goes with it, unanswered.
+		// Its page navigated or closed.
 		events.on("-cancel-dialogs", () => {
 			const open = this.open.get(tab.id);
 			if (open !== undefined && dialogBlocks(open.dialog))
@@ -114,12 +102,10 @@ export class HeldDialogs {
 		});
 	}
 
-	/** The dialog a tab's page holds open, if any. */
 	of(tab: BrowserTab): PageDialog | undefined {
 		return this.open.get(tab.id)?.dialog;
 	}
 
-	/** Hear each dialog a tab's page opens. */
 	onOpened(
 		listener: (tab: BrowserTab, dialog: PageDialog) => void,
 	): () => void {
@@ -127,10 +113,8 @@ export class HeldDialogs {
 	}
 
 	/**
-	 * A tab's page opened an `alert`, `confirm` or `prompt` (Electron's
-	 * `-run-dialog`): held, asked of the person, told to the Agent whose
-	 * page it is, until one of them answers. A page blocked on one cannot
-	 * open another; one that does anyway is cancelled.
+	 * Held until it is answered. A page blocked on one cannot open another; one
+	 * that does anyway is cancelled.
 	 */
 	private opened(
 		tab: BrowserTab,
@@ -140,7 +124,7 @@ export class HeldDialogs {
 		const before = this.open.get(tab.id);
 		if (before !== undefined) {
 			if (dialogBlocks(before.dialog)) {
-				// Not answered unsaid: Chromium lets one page wait on one.
+				// Not answered unsaid.
 				callback(false, "");
 				const agentId = this.ports.agentOf(tab);
 				if (agentId !== undefined)
@@ -185,12 +169,9 @@ export class HeldDialogs {
 	}
 
 	/**
-	 * A tab's page asked to stay as it was left (`beforeunload`). Electron
-	 * decides at once (`will-prevent-unload`): the page stays. Then the
-	 * person, or its Agent, is asked whether to leave after all: a yes lets
-	 * the next leave go unasked, and repeats the one refused when DevHub
-	 * knows where it went (an address loaded; Electron says it as an aborted
-	 * load right after).
+	 * Electron decides at once: the page stays. A yes repeats the leave refused
+	 * when DevHub knows where it went: an address loaded, which Electron says as
+	 * an aborted load right after.
 	 */
 	private wantsToStay(tab: BrowserTab, event: Electron.Event): void {
 		if (this.leaving.delete(tab)) {
@@ -232,9 +213,9 @@ export class HeldDialogs {
 	}
 
 	/**
-	 * The person reloads a page that is the answer to a form: asked whether
-	 * the form is to be sent again, which `send` does. Theirs alone to answer;
-	 * an Agent's reload of such a page is refused (`readAgain`).
+	 * The person reloads a page that is the answer to a form: `send` sends the
+	 * form again, when they say so. Theirs alone to answer; an Agent's reload of
+	 * such a page is refused (`readAgain`).
 	 */
 	sendAgain(tab: BrowserTab, send: () => void): void {
 		// What waits already is answered first.
@@ -256,8 +237,8 @@ export class HeldDialogs {
 	}
 
 	/**
-	 * The page's next leave goes unasked, and not for long: a later ask, of
-	 * another moment, is asked again.
+	 * For one leave, and not for long: a later ask, of another moment, is asked
+	 * again.
 	 */
 	mayLeave(tab: BrowserTab): void {
 		this.leaving.add(tab);
@@ -266,7 +247,7 @@ export class HeldDialogs {
 		}, MAY_LEAVE_MS).unref?.();
 	}
 
-	/** A dialog held for `tab`: asked of the person, logged, heard by the Agent's roads. */
+	/** Asked of the person, logged, heard by the Agent's roads. */
 	private hold(
 		tab: BrowserTab,
 		fields: Omit<PageDialog, "id" | "agentId">,
@@ -307,9 +288,8 @@ export class HeldDialogs {
 	}
 
 	/**
-	 * Answer the dialog of a tab's page, by whoever answers (the person in
-	 * the pane, an Agent by a road): the page is answered, the question
-	 * taken down, and the answer logged. Throws when the page holds none.
+	 * By whoever answers: the person in the pane, or an Agent by a road. Throws
+	 * when the page holds none.
 	 */
 	answer(
 		tab: BrowserTab,
@@ -317,11 +297,9 @@ export class HeldDialogs {
 		text: string | undefined,
 		by: DialogAnswerer,
 	): PageDialog {
-		const open = this.open.get(tab.id);
+		const open = this.takeDown(tab);
 		if (open === undefined)
 			throw new Refusal("このタブのページに開いているダイアログはない。");
-		this.open.delete(tab.id);
-		open.withdraw();
 		open.settle(accept, text);
 		const dialog = open.dialog;
 		const agentId =
@@ -340,12 +318,18 @@ export class HeldDialogs {
 		return dialog;
 	}
 
-	/** A tab's dialog went unanswered (its page left, or closed): its question goes, and that is logged. */
-	gone(tab: BrowserTab, why: string): void {
+	/** Held no more, and its question taken down. */
+	private takeDown(tab: BrowserTab): OpenDialog | undefined {
 		const open = this.open.get(tab.id);
-		if (open === undefined) return;
 		this.open.delete(tab.id);
-		open.withdraw();
+		open?.withdraw();
+		return open;
+	}
+
+	/** Unanswered: its page left, or closed. */
+	gone(tab: BrowserTab, why: string): void {
+		const open = this.takeDown(tab);
+		if (open === undefined) return;
 		if (open.dialog.agentId !== undefined)
 			this.log(tab, open.dialog.agentId, {
 				action: "dialog-gone",
@@ -356,7 +340,6 @@ export class HeldDialogs {
 		this.ports.changed();
 	}
 
-	/** A dialog's own line in the record of what an Agent did in a tab. */
 	private log(
 		tab: BrowserTab,
 		agentId: AgentId,
@@ -366,7 +349,7 @@ export class HeldDialogs {
 		this.ports.audit.record({
 			by: { kind: "agent", agentId },
 			road: "page",
-			tab: tab.id,
+			tab: tab.number,
 			kept: keeps(tab.container),
 			...what,
 		});

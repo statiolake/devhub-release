@@ -1,7 +1,3 @@
-/**
- * `gu gU g~ g?`, their doubled forms, `~` and editor.tilde_operator.
- */
-
 import { describe, expect, it } from "vitest";
 import { vim as harness } from "../vim.testKit";
 
@@ -100,5 +96,17 @@ describe("case at N cursors", () => {
   it("gu gU change one character to one, `ß` alone to two (Vim's)", () => {
     vim("|ßﬁŉΐᾳ").keys("gUU").is("|SSﬁŉΐᾼ");
     vim("|ΟΔΟΣ İ").keys("guu").is("|οδοσ i");
+  });
+});
+
+describe("~ on an empty line", () => {
+  it("fails, and stops what was to come after it", () => {
+    vim("|\nab").keys(":norm ~ix<CR>").is("|\nab");
+  });
+});
+
+describe("cursors nearer than what they reach", () => {
+  it("text two of them reach is changed once", () => {
+    vim("f|oo b|ar").keys("g~0").is("‖FOO B|ar");
   });
 });

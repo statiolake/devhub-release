@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * Bare URLs in Markdown found by DevHub's rule (`model/urlText.ts`), after
- * remark-gfm: Japanese and full-width brackets end one, Markdown's own links
- * and code are left as they are.
- */
-
 import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -70,10 +64,8 @@ describe("bare URLs in Markdown (remarkUrls)", () => {
     ["[東京](https://ja.wikipedia.org/wiki/東京)を参照", [["東京", TOKYO]]],
     ["[https://x.com/a](https://x.com/a)を参照", [u("https://x.com/a")]],
     ["[t][r]\n\n[r]: https://x.com/r", [["t", "https://x.com/r"]]],
-    // Code is code.
     ["`https://x.com/a` と ```https://x.com/b```", []],
     ["```\nhttps://x.com/a\n```", []],
-    // A bare devhub: link is a link (drawn as its chip by the page).
     ["devhub:task/12を見て", [u("devhub:task/12")]],
     ["| a | b |\n| - | - |\n| https://x.com/aを | x |", [u("https://x.com/a")]],
   ])("%s", (source, expected) => {

@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 
-/** The one search over every setting, and going to the row it found. */
-
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,

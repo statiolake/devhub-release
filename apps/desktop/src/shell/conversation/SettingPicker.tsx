@@ -1,48 +1,33 @@
 /**
  * One picker of the composer's toolbar: a setting's value, and its list.
  *
- * A picker is DevHub's own list, not a `<select>`: the platform's menu for a
+ * It is DevHub's own list, not a `<select>`: the platform's menu for a
  * `<select>` is drawn by macOS at the page's font size beside a check of the
- * menu's own size, and nothing on the page can set either. Opened, a picker
- * is a small panel of DevHub's list rows (`mac-list-row`), as the `/`
- * command list is, with a check the size of the row's words on the current
- * value. It is a select-only combobox: the keyboard stays on the button and
- * the arrows walk the rows (`aria-activedescendant`).
+ * menu's own size, and nothing on the page can set either. It is a select-only
+ * combobox: the keyboard stays on the button.
  *
- * The list is not `OptionList`, which is what a text field offers while it
- * is typed in: options without a value of their own, taken with Tab too,
- * whose highlighted one is described under the list. A picker's list is a
- * menu of values: a check on the one that is set, a highlight that follows
- * the pointer, Home and End, Space, and a second act on a row (below). No
- * other list has any of these, so each would be a switch in `OptionList`
- * for this one user.
+ * The list is not `OptionList`, which is what a text field offers while it is
+ * typed in: options without a value of their own, taken with Tab too, whose
+ * highlighted one is described under the list. A picker's list is a menu of
+ * values: a check on the one that is set, a highlight that follows the pointer,
+ * Home and End, Space, and a second act on a row. No other list has any of
+ * these, so each would be a switch in `OptionList` for this one user.
  *
- * # The defaults for new sessions
- *
- * Choosing a row changes this session only. Beside the rows of the model,
- * the effort and the permission mode, the picker also says which one new
- * sessions of this
- * Agent's profile start on (`model/cliDefaults.ts`), with a mark at the
- * row's right end, and every other row has a button that makes it that
- * default: DevHub's own `[agents.<cli>]` in `settings.toml` is changed, and
- * this session is left where it is. Option-Return does the same for the
- * highlighted row. When the profile's own arguments name the setting, they
- * win over `[agents.<cli>]`. The effort and mode pickers then only mark the
- * profile default. The model picker still lets the user set a default for
- * other profiles.
+ * The second act makes a row the default of new sessions (`docs/agent-gui.md`,
+ * "Defaults for new sessions").
  */
 
 import { busyMarks } from "../components/busyMarks";
 import { MAKE_DEFAULT_LABEL } from "../../model/configTables/agents";
-import { isAlone } from "../../model/keyPress";
+import { arrowBy, isAlone, pressesControl } from "../../model/keyPress";
 import {
   type SessionAsk,
   type AgentSetting,
   type SettingName,
   agentSettingLabel,
 } from "../../model/conversation";
+import { CLI_WORDS } from "../../model/agentProfile";
 import {
-  CLI_WORDS,
   type CliDefault,
   type CliDefaults,
   savedIn,
@@ -79,6 +64,8 @@ export const SETTING_LABELS: Readonly<Record<PickerName, string>> = {
   profile: "プロファイル",
 };
 
+const NO_ANSWER_YET = "エージェントがまだ応答していない: 応答すると";
+
 /**
  * Why a picker's value is not known: DevHub starts every session on a model
  * and an effort it names, so only the moment before the CLI has answered is
@@ -86,8 +73,8 @@ export const SETTING_LABELS: Readonly<Record<PickerName, string>> = {
  * settings no more.
  */
 const UNKNOWN_HINT: Readonly<Record<PickerName, string>> = {
-  model: "エージェントがまだ応答していない: 応答するとモデルを表示",
-  effort: "エージェントがまだ応答していない: 応答すると Effort を表示",
+  model: `${NO_ANSWER_YET}モデルを表示`,
+  effort: `${NO_ANSWER_YET} Effort を表示`,
   mode: "最初のターンが始まると、エージェントが権限を知らせる",
   profile: "このエージェントを始めたプロファイルは設定から削除されている",
 };
@@ -105,7 +92,6 @@ function defaultRow(
   );
 }
 
-/** Who says the default, in the words a hint says it. */
 function sourceSentence(offer: DefaultOffer): string {
   return offer.known.source === "profile"
     ? "エージェントプロファイル自身の引数で設定"
@@ -113,8 +99,8 @@ function sourceSentence(offer: DefaultOffer): string {
 }
 
 /**
- * Why making a row the default would not reach this profile's new sessions
- * — its own arguments name the setting — or undefined when it would.
+ * Why making a row the default would not reach this profile's new sessions, or
+ * undefined when it would.
  */
 function shadowedBy(offer: DefaultOffer): string | undefined {
   return offer.known.source === "profile"
@@ -122,23 +108,19 @@ function shadowedBy(offer: DefaultOffer): string | undefined {
     : undefined;
 }
 
-/** What a picker of a setting with a default is given of it. */
 export interface DefaultOffer {
   /** Both defaults, and which CLI's they are. */
   readonly defaults: CliDefaults;
   /** This setting's. */
   readonly known: CliDefault;
-  /** Make the row `id` the default, when the picker offers that action. */
+  /** Absent: the picker does not offer it. */
   readonly set?: (id: string) => void;
 }
 
-/** What the composer holds a picker by: a command that changes a setting opens it. */
 export interface SettingPickerHandle {
-  /** Take the keyboard and show the list, on the current value. */
   readonly open: () => void;
 }
 
-/** A row: a choice of the setting, with a second line where the list has one. */
 export type SettingChoice = AgentSetting["choices"][number] & {
   readonly subtitle?: string;
 };
@@ -178,10 +160,8 @@ function settingTitle(
 }
 
 /**
- * What a Busy picker says when it is not the session that is slow: the turn
- * running has to end first, and then the setting is `value`. Said in its
- * tooltip and its accessible name, so that Busy for minutes is not read as
- * a session that hangs.
+ * What a Busy picker says when it is not the session that is slow, so that Busy
+ * for minutes is not read as a session that hangs.
  */
 function afterTurnWords(setting: AgentSetting, value: string): string {
   return `今のターンが終わると ${agentSettingLabel({ ...setting, current: value }) ?? value} に変わる`;
@@ -253,14 +233,12 @@ export function SettingPicker({
   readonly name: SettingName;
   readonly setting: AgentSetting;
   readonly disabled: boolean;
-  /** The change asked for last and not made yet. */
   readonly ask: SessionAsk | undefined;
   readonly askSession: ComposerProps["askSession"];
   readonly pickerRef: RefObject<SettingPickerHandle | null>;
   readonly offer: DefaultOffer | undefined;
 }) {
   const { setSetting } = useConversationActions();
-  // Nothing to choose from: the value is a fact to read.
   if (setting.choices.length === 0)
     return <SettingFact name={name} setting={setting} />;
   return (
@@ -295,13 +273,11 @@ export function ChoosableSetting({
   readonly disabled: boolean;
   /** A row was chosen, and what became of it is not known yet. */
   readonly busy: boolean;
-  /** What it changes to once the turn running has ended (`SessionAsk.afterTurn`). */
   readonly afterTurn?: string | undefined;
   readonly pickerRef?: RefObject<SettingPickerHandle | null>;
   readonly offer: DefaultOffer | undefined;
   /** What choosing the row `id` other than the current one does. */
   readonly choose: (id: string) => void;
-  /** The list is opened: what it lists may be read again now. */
   readonly onOpen?: () => void;
 }) {
   const id = useId();
@@ -363,7 +339,6 @@ export function ChoosableSetting({
       offer?.set !== undefined &&
       placeCommandOf("picker", event.nativeEvent) === "makeDefault"
     ) {
-      // The highlighted row becomes the default.
       event.preventDefault();
       const row = rows[highlighted ?? 0];
       if (row !== undefined) makeDefault(row);
@@ -380,7 +355,10 @@ export function ChoosableSetting({
       return;
     }
     if (!open) {
-      if (plain && ["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
+      if (
+        (plain && arrowBy(event.key, "vertical") !== undefined) ||
+        pressesControl(event) !== undefined
+      ) {
         event.preventDefault();
         show();
       }

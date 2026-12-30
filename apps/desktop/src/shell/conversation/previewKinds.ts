@@ -1,24 +1,16 @@
 /**
  * Which blocks of an answer are drawn as what they say rather than as their
- * source: the one registry of previewable kinds.
+ * source: the one registry of previewable kinds (docs/agent-gui.md, "Previews:
+ * diagrams, documents and slides").
  *
- * A kind is a format the conversation can draw — an SVG, a Mermaid diagram, a
- * Markdown document, a Marp deck. Each is recognised the same way wherever
- * it appears: as a fenced block, by the fence's first info word and its
- * contents (` ```svg `), and as a file an answer embeds, by its extension
- * and its contents (`![](chart.svg)`). The order of `PREVIEW_KINDS` is the
- * order they are tried in, so a more particular kind (a Marp deck is
- * Markdown with `marp: true` in its front matter) comes before the general one.
- * The kinds drawn as a picture (an image, an SVG, Mermaid, Vega-Lite) take
- * their facts from `model/figures.ts`, which the escalation's rule that it
- * shows rather than only tells reads too.
+ * The order of `PREVIEW_KINDS` is the order they are tried in, so a more
+ * particular kind (a Marp deck is Markdown with `marp: true` in its front
+ * matter) comes before the general one. The kinds drawn as a picture take their
+ * facts from `model/figures.ts`, which the escalation's rule that it shows
+ * rather than only tells reads too.
  *
- * What a kind looks like drawn is not here: this module is only the facts,
- * so that the detection can be tested and read without React. `Preview.tsx`
- * maps each kind to the component that draws it, and owns the one thing every
- * kind shares — the toggle between the drawing and its source, and which of
- * the two is shown first (`defaultView`; a fence still being written is
- * always its source, see `Markdown.tsx`).
+ * Only the facts are here, so that they are read and tested without React;
+ * `Preview.tsx` maps each kind to the component that draws it.
  */
 
 import {
@@ -41,38 +33,36 @@ export type PreviewKindId =
 
 export interface PreviewKind extends Omit<FigureKind, "id" | "shows"> {
   readonly id: PreviewKindId;
-  /** What the toggle back from the source says: "Show diagram". */
+  /** What the toggle back from the source says. */
   readonly showLabel: string;
   /** Which of the two a settled block is drawn as first. */
   readonly defaultView: "preview" | "source";
   /**
-   * Whether this kind draws Markdown inside the conversation's own renderer,
-   * so that drawing it again inside itself has to stop somewhere.
+   * Whether this kind draws Markdown inside the conversation's own renderer, so
+   * that drawing it again inside itself has to stop somewhere
+   * (`MAX_PREVIEW_DEPTH`).
    */
   readonly nests?: boolean;
   /**
-   * A file of bytes rather than text (a PNG): drawn from a `data:` URL, with
-   * no source to show. Only ever a file, never a fence.
+   * A file of bytes rather than text (a PNG): drawn from a `data:` URL, with no
+   * source to show, and never a fence.
    */
   readonly binary?: boolean;
 }
 
 /**
- * How deep a Markdown preview may sit inside another: a ```markdown block in
- * a ```markdown block in an answer is drawn, one deeper is its source. A
- * document that quotes itself is not drawn forever.
+ * How deep a Markdown preview may sit inside another: one deeper is its source,
+ * so a document that quotes itself is not drawn forever.
  */
 export const MAX_PREVIEW_DEPTH = 2;
 
 const FRONT_MATTER =
   /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/u;
 
-/** The front matter `markdown` begins with, between its lines; undefined: none. */
 export function frontMatter(markdown: string): string | undefined {
   return FRONT_MATTER.exec(markdown)?.[1];
 }
 
-/** Whether `markdown`'s front matter says it is a Marp deck (`marp: true`). */
 export function isMarpDeck(markdown: string): boolean {
   return /^marp[ \t]*:[ \t]*(?:true|"true"|'true')[ \t]*(?:#.*)?$/mu.test(
     frontMatter(markdown) ?? "",
@@ -142,10 +132,7 @@ export const PREVIEW_KINDS: readonly PreviewKind[] = [
   },
 ];
 
-/**
- * The kind a fenced block is drawn as, or `undefined` for code. `depth` is
- * how many Markdown previews it is already inside.
- */
+/** `undefined`: it is code. `depth`: `PreviewProps.depth`. */
 export function previewKindOfFence(
   info: string | undefined,
   code: string,
@@ -160,7 +147,6 @@ export function previewKindOfFence(
   );
 }
 
-/** Whether a preview of `kind` may be drawn `depth` previews in. */
 function nestsAt(kind: PreviewKind, depth: number): boolean {
   return kind.nests !== true || depth < MAX_PREVIEW_DEPTH;
 }
@@ -170,7 +156,6 @@ export function extensionOf(path: string): string {
   return cutExtension(baseName(path))[1].toLowerCase();
 }
 
-/** The kinds a file may be by its name, in the order they are tried. */
 export function previewKindsOfPath(path: string): readonly PreviewKind[] {
   return PREVIEW_KINDS.filter((kind) => hasExtension(path, kind.extensions));
 }
@@ -180,7 +165,6 @@ export function bytesKindOfPath(path: string): PreviewKind | undefined {
   return previewKindsOfPath(path).find((kind) => kind.binary === true);
 }
 
-/** The kind a file's contents are drawn as, or `undefined` when none fits. */
 export function previewKindOfFile(
   path: string,
   text: string,

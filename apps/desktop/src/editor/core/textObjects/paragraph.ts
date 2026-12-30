@@ -31,10 +31,6 @@ export const paragraph = defineTextObject({
     const visual = isVisual(ctx.mode);
     const anchorLine = cursor.anchor.lineNumber;
 
-    /**
-     * Extend the selection from line `start` by `count` paragraphs (and
-     * blank runs, for `ap`): backward when the head is above the anchor.
-     */
     const extend = () => {
       const dir = start < anchorLine ? -1 : 1;
       const edge = dir === -1 ? 1 : lines;

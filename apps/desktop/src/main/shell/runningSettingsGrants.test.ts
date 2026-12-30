@@ -1,26 +1,17 @@
 /**
- * The grants a holder starts with, through the settings DevHub runs on
- * (`docs/decisions/layout.md`, record 2, "A default that cannot be read
- * gives nothing"): a key that is in the file and cannot be read gives
- * nothing, at launch and across the question an edit made outside DevHub
- * waits on (`docs/decisions/settings-reload.md`). DevHub's default is for a
- * file without the key. A file that does not read at all at launch gives
- * nothing in any of them ("A permission that cannot be read is at its
- * strictest").
+ * The grants a holder starts with (`docs/secrets.md`, "What the settings
+ * permit"), at launch and across the
+ * question an edit made outside DevHub waits on.
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { CONFIG_SCHEMA_VERSION } from "../../model/configTables/index.js";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
 import { heard, settingsIn } from "./runningSettings.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const VERSION = `version = ${String(CONFIG_SCHEMA_VERSION)}\n`;
-/** The level `[terminal] agent_access` was before: a string, not read now. */
 const UNREADABLE = `${VERSION}[terminal]\nagent_access = "off"\n`;
 const NONE = `${VERSION}[terminal]\nagent_access = []\n`;
 const ALL = `${VERSION}[terminal]\nagent_access = ["read", "type", "run"]\n`;
@@ -31,12 +22,8 @@ let directory: string;
 let file: string;
 
 beforeEach(() => {
-	directory = makeScratchDir("running-settings-grants");
+	directory = makeTempDir("running-settings-grants-");
 	file = join(directory, "settings.toml");
-});
-
-afterEach(() => {
-	removeScratchDir(directory);
 });
 
 function write(text: string): void {
@@ -56,7 +43,7 @@ describe("a key of default grants the file has and DevHub cannot read", () => {
 		]);
 		const { hint } = settings.leftOut()[0]!;
 		expect(hint).toContain('"off" は `[]`');
-		expect(hint).toContain("既定として何も許可しません");
+		expect(hint).toContain("何も許可しません（DevHub の既定は使いません）");
 	});
 
 	it("gives the default only when the file does not have the key", async () => {
@@ -73,7 +60,6 @@ describe("a key of default grants the file has and DevHub cannot read", () => {
 		const { accepted, leftOutEntries, pending } = heard(settings);
 		write(UNREADABLE);
 		await settings.check();
-		// Not applied yet, as no edit made outside DevHub is.
 		expect(settings.config.terminal.agent_access).toEqual([
 			"read",
 			"type",
@@ -88,7 +74,7 @@ describe("a key of default grants the file has and DevHub cannot read", () => {
 		expect(settings.config.terminal.agent_access).toEqual([]);
 		expect(leftOutEntries).toHaveLength(1);
 		expect(leftOutEntries[0]?.[0]?.hint).toContain(
-			"既定として何も許可しません",
+			"何も許可しません（DevHub の既定は使いません）",
 		);
 	});
 
@@ -182,7 +168,6 @@ describe("a settings file that cannot be read at all at launch", () => {
 		expect(detail).toContain(
 			"ファイルを直して保存すると、すぐにそのファイルの設定で動作します。",
 		);
-		// Not written: the file stays as the person wrote it.
 		expect(readFileSync(file, "utf8")).toBe(NOT_TOML);
 	});
 

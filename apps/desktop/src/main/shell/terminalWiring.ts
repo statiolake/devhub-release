@@ -1,17 +1,9 @@
 /**
  * Where DevHub's terminals get built, and what a surface key means to them.
  *
- * A DevHub terminal is not a process the app owns for the length of a window:
- * it is a tmux session on DevHub's own socket, with the surface being one
- * `tmux attach-session` client over a PTY. That is the whole point — a session
- * survives closing the surface, switching workspace, quitting the app and
- * restarting it, and the same shell is there when you come back.
- *
- * So two things live here. The runtime is constructed from the three places its
- * inputs come from — the config (which tmux, which shell, which socket), the
- * resolved executables (where they actually are), and the persisted state
- * (which socket is in effect) — and the surface-key grammar is translated into
- * the runtime's targets.
+ * A terminal is a PTY of its machine's tmux server, the surface one client of
+ * it: it survives closing the surface, switching Workspace, and quitting the
+ * app.
  */
 
 import {
@@ -25,7 +17,6 @@ import { type Reason, reasonIn, Refusal } from "../../model/refusal.js";
 import {
 	agentTarget,
 	pageTarget,
-	socketName,
 	type TerminalTarget,
 } from "../terminal/ports.js";
 import {
@@ -34,6 +25,8 @@ import {
 	type TerminalServiceOptions,
 } from "../terminal/service.js";
 import type { AppModel } from "../../model/appModel.js";
+import { isPageOf } from "../../model/page.js";
+import { pageOf } from "../../model/workspacePages.js";
 import type { Workspace } from "../../model/workspace.js";
 import { isClosing } from "../../model/close.js";
 import { busyEnds, unknownResource } from "../../model/closeInspection.js";
@@ -65,18 +58,13 @@ import { machineCalled } from "../../model/machineName.js";
 /**
  * A Workspace that is closing answers nothing, and says so.
  *
- * This is the entrance the close needed. Removing a worktree deletes the
- * folder and closes the workspace that held it, and for the length of that gap
- * a terminal operation used to be accepted and then fail somewhere inside — in
- * a directory that had just stopped existing — which reported a runtime
- * problem for a workspace that was simply on its way out. The refusal moves to
- * the front, where the state is already known: `closing` is a fact about the
- * workspace, not a race to lose.
+ * Removing a worktree deletes the folder and closes the Workspace that held it.
+ * A terminal operation accepted in that gap would fail somewhere inside, in a
+ * directory that had just stopped existing, as a runtime problem of a Workspace
+ * that is simply on its way out.
  *
- * It is a refusal and not an absence. `undefined` from the resolver means
- * "there is no such surface", which is the wrong sentence for a surface that
- * exists and is being taken away, and it is the difference between a person
- * reading "this workspace is closing" and reading nothing at all.
+ * It is a refusal and not an absence: `undefined` from the resolver means
+ * "there is no such surface".
  */
 function refuseIfClosing(workspace: Workspace): void {
 	if (isClosing(workspace)) {
@@ -85,16 +73,10 @@ function refuseIfClosing(workspace: Workspace): void {
 }
 
 /**
- * The whole surface-key grammar, in one function.
+ * What a surface key names. An Agent's Workspace is not part of its key: the
+ * model owns which Workspace an Agent belongs to.
  *
- * Both keys name a PTY of the machine's PTY server: an Agent's, or a pane
- * of a Workspace's layout. An Agent's
- * workspace is not part of its key — the model owns which workspace an Agent
- * belongs to, and asking it is what keeps the two from disagreeing.
- *
- * It takes the model by function rather than by value because the model is
- * rebuilt underneath the wiring and a captured reference would answer for a
- * model that is no longer the one in use.
+ * The model is taken by function: it is rebuilt underneath the wiring.
  */
 export function createSurfaceResolver(
 	model: () => AppModel,
@@ -104,8 +86,6 @@ export function createSurfaceResolver(
 		if (agent !== undefined) {
 			const workspace = model().workspaceForAgent(agent);
 			if (!workspace) return undefined;
-			// An Agent closes with its Workspace, so it is refused for the same
-			// reason and in the same words.
 			refuseIfClosing(workspace);
 			return agentTarget(
 				workspace.machine,
@@ -114,24 +94,14 @@ export function createSurfaceResolver(
 				workspace.root,
 			);
 		}
-		const page = pageOfSurface(surfaceKey);
-		if (page === undefined) return undefined;
-		let workspace;
-		try {
-			workspace = model().workspace(page.workspaceId);
-		} catch {
-			// A key that is not a canonical identity names no workspace, which is
-			// the same answer as one that names a workspace that is gone.
-			return undefined;
-		}
-		if (!workspace) return undefined;
+		const pageId = pageOfSurface(surfaceKey);
+		if (pageId === undefined) return undefined;
+		const workspace = model().workspaceWithPage(pageId);
+		if (workspace === undefined) return undefined;
+		const page = pageOf(model().pages(workspace.id), pageId);
+		if (!isPageOf(page, "terminal")) return undefined;
 		refuseIfClosing(workspace);
-		return pageTarget(
-			workspace.machine,
-			workspace.id,
-			page.pane,
-			workspace.root,
-		);
+		return pageTarget(workspace.machine, workspace.id, page, workspace.root);
 	};
 }
 
@@ -139,45 +109,22 @@ export interface TerminalWiringOptions
 	extends Omit<TerminalRuntimesOptions, "runtime">,
 		Pick<TerminalServiceOptions, "made" | "ptyHost">,
 		Pick<MachineWatchOptions, "onServerLost"> {
-	/** The live model, for turning a workspace id into its canonical root. */
 	readonly model: () => AppModel;
-	/**
-	 * A terminal surface's client ended on its own: its session ended, or the
-	 * person detached from it (`AttachmentManagerOptions.onEndedByItself`).
-	 */
 	readonly onSurfaceEnded?: (surfaceKey: string) => void;
-	/** A PTY's program ended, its title changed or it rang (`machineWatch.ts`). */
 	readonly onPtyEvent: MachineWatchOptions["onEvent"];
 }
 
 export interface TerminalWiring {
-	/** What closing a Workspace asks of its terminals. */
 	readonly adapter: TerminalAdapter;
-	/** One tmux adapter per machine, built on first use. */
 	readonly runtimes: TerminalRuntimes;
-	/** This machine's, for the flows that are about this machine. */
 	local(): Promise<TmuxTerminalRuntime>;
-	/**
-	 * This machine's PTY server, its clients and its PTYs now: a read-only
-	 * listing (no session is taken in).
-	 */
+	/** A read-only listing: no session is taken in. */
 	localProcesses(): Promise<PtyProcesses>;
-	/** Its PTYs alone; refused, in words, when it cannot be read. */
 	localPtys(): Promise<readonly PtyInfo[]>;
 	readonly service: TerminalService;
-	/** Main's ear on each machine's PTYs. */
 	readonly machines: MachineWatch;
 }
 
-/**
- * Build the per-machine terminal adapters and put them behind the surface keys
- * the App Shell already uses.
- *
- * A workspace's terminal — Scratch's included, Scratch being a Workspace — is
- * named from its canonical root on its own machine, which is what makes the
- * session findable again after a restart — and what keeps two hosts with the
- * same path from being one terminal.
- */
 export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 	const runtimes = new TerminalRuntimes({ ...options, runtime: runtimeById });
 	const runtimeFromId = (machine: MachineId): Promise<TmuxTerminalRuntime> =>
@@ -193,9 +140,6 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 		...(options.made === undefined ? {} : { made: options.made }),
 	});
 
-	// What a close confirmation says about this workspace's terminals, and what
-	// closing it actually does, both come from the machine the workspace is
-	// on: its terminal panes are PTYs of that machine's PTY server.
 	const terminalPtys = async (workspace: Workspace) => {
 		const runtime = await runtimeFromId(workspace.machine);
 		const server = new TmuxPtyServer(runtime);
@@ -220,9 +164,8 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 			const clean = { kind: "clean" } as const;
 			if (!workspace) return { processes: clean, idle: 0 };
 			const machine = workspace.machine;
-			// A machine DevHub cannot reach is no answer from that machine,
-			// which is not the same as there being nothing there: said, with
-			// the host in it, and the close is not waved through.
+			// No answer from a machine is not the same as there being nothing there: the
+			// close is not waved through.
 			const unreachable = (reason: Reason) => {
 				const unknown = unknownResource("runtime_unavailable", reason);
 				return { processes: unknown, idle: 0 };
@@ -242,12 +185,8 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 			}
 			const missing = reading.runtime.unavailableReason;
 			if (missing !== undefined) return unreachable(missing);
-			// A terminal running something other than its shell is work the
-			// close would end, and the only thing of a terminal it would: a
-			// split or a second tab at its prompt loses nothing, and a pane
-			// that is not a terminal is not this adapter's to count (#D5: the
-			// layout's panes and tabs of every kind were counted as terminals
-			// "in progress").
+			// Work the close would end: a terminal running something other than its
+			// shell. One at its prompt loses nothing.
 			const busy = reading.ptys.flatMap((pty) => {
 				const stops = programStops(ptyProgram(pty));
 				return stops === undefined
@@ -295,5 +234,3 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 		}),
 	};
 }
-
-export { socketName };

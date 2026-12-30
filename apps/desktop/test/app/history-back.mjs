@@ -1,16 +1,6 @@
-// The title bar's Back and Forward, pressed as a person presses them:
-// DevHub from this checkout on the
-// harness profile (`test/harness/app.mjs`), a folder opened, a file opened
-// beside its terminal (the keys in the Editor), a second tab, another
-// Workspace, a tab closed — and after each, the real button clicked with
-// the pointer (X input through `xdotool`) for as long as it is enabled.
-// The rule under test is the one definition in `AppModel.samePlace`:
-// **an arrow is enabled exactly when pressing it changes the place on
-// screen, and every press does.** A press that leaves the window showing
-// what it showed fails here, as does a walk back and forward again that
-// does not end where it began.
-//
-//   scripts/with-xvfb.sh node test/app/history-back.mjs   (after the build)
+// The rule under test is `model/navigationHistory.ts`'s, by the one definition
+// in `AppModel.samePlace`: the title bar's real buttons are clicked with X's
+// pointer.
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
@@ -19,23 +9,20 @@ import { trustUnder } from "../harness/app.mjs";
 import { key, newRun, pointAt, until, windowOf } from "../harness/drive.mjs";
 import { treeShown } from "../harness/onScreen.mjs";
 
-const run = await newRun("dh-back-");
+const run = await newRun();
 const { root, paths, port } = run;
 const { check } = run;
 const { inDocument } = windowOf(port);
 const app = await run.start({
   size: [1200, 800],
-  // Everything under the run's root trusted, as Settings ▸ Trust would
-  // have it: the Agent starts without asking (as `quit-fuzz.mjs` does).
   seed: (userData) => {
     trustUnder(userData, root);
   },
 });
 
 /**
- * The place on screen, as the document draws it: the areas that are shown
- * (a Workspace's tree, and the page of each pane of the tab on screen),
- * and the two arrows.
+ * The areas that are shown: a Workspace's tree, and the page of each pane of
+ * the tab on screen.
  */
 const READ = `(() => {
   const arrow = (label) => {
@@ -60,7 +47,6 @@ const READ = `(() => {
   };
 })()`;
 
-/** The screen once it has stopped moving: two readings alike. */
 async function settled() {
   let last = await inDocument(READ);
   for (let tries = 0; tries < 40; tries += 1) {
@@ -78,10 +64,7 @@ async function settled() {
   throw new Error("the window never settled");
 }
 
-/**
- * One arrow pressed for as long as it is enabled: each press must change
- * the place on screen. The places it went through.
- */
+/** The places it went through. */
 async function walk(direction) {
   const places = [];
   for (let presses = 0; ; presses += 1) {
@@ -104,7 +87,6 @@ async function walk(direction) {
   }
 }
 
-/** Back to the end and Forward to the end: every press moves, and the walk ends where it began. */
 async function backAndForward(name, least) {
   await check(name, async () => {
     const start = await settled();
@@ -133,7 +115,6 @@ try {
   const A = paths.workspaceA;
   const B = paths.workspaceB;
   writeFileSync(join(A, "back.txt"), "one\n");
-  // Scratch starts with nothing: its terminal, as the person starts one.
   app.cli(["--tell", "pane", "tab", "new", "--workspace", "scratch"], root);
   await until("the window's first terminal", () => shows(TERMINAL));
 
@@ -144,7 +125,6 @@ try {
   await until("A's terminal", () => shows(TERMINAL));
   await backAndForward("a folder just opened: one press of Back leaves it", 1);
 
-  // A file opened from it: the Editor beside the terminal, with the keys.
   app.cli(["back.txt"], A);
   await until("the Editor", () =>
     shows(".region[data-of='editor']:not([data-hidden]) .view-lines"),
@@ -152,7 +132,6 @@ try {
   await sleep(1500);
   await backAndForward("with the keys in the Editor beside the terminal", 1);
 
-  // A second tab (\`Cmd+Q C\`, the same), from the Editor.
   key("super+q");
   key("C");
   await until(
@@ -164,16 +143,14 @@ try {
     2,
   );
 
-  // Another Workspace, and back through both tabs of the first, twice.
   app.cli([B], root);
   await until("B's tree", () => shows(treeShown(B)));
   app.newTab(B);
   await until("B's terminal", () => shows(TERMINAL));
   await backAndForward("from another Workspace", 3);
 
-  // One press back is the first Workspace's second tab; closed
-  // (`Cmd+Q x`), it is no place any more, and what is left of the history
-  // still moves at every press.
+  // Closed, a tab is no place any more, and what is left of the history still
+  // moves at every press.
   await check(
     "after a tab is closed: every enabled press still moves",
     async () => {

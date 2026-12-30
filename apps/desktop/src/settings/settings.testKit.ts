@@ -1,14 +1,12 @@
+import { ok } from "../model/result.js";
 import { nextMoment } from "../model/waiting.testKit";
 /**
- * A Settings window with a transport that answers, for the tests.
+ * A Settings window with a transport that answers, for the tests. What leaves
+ * the window is what DevHub is asked to write, so it is the saves that are
+ * looked at.
  *
- * The saves are the whole point: what leaves the window is what DevHub is being
- * asked to write, so a keystroke that never becomes a save can never be
- * refused, and a control that saves something the person did not choose is a
- * bug no screenshot would show.
- *
- * The transport keeps the config it was last asked to save, so the window sees
- * what a real one would — a snapshot that reflects the write.
+ * The transport keeps the config it was last asked to save, so the window hears
+ * a snapshot that reflects the write.
  */
 
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
@@ -29,7 +27,6 @@ import { DEFAULT_ACTION_ID } from "../model/agentActions";
 import { fakeOf } from "../model/fake.testKit";
 import { SettingsApp } from "./SettingsApp";
 
-/** The window on `client`, drawn and gone to the section called `section`. */
 export async function openSettings(
   client: SettingsApi,
   section: string,
@@ -87,11 +84,17 @@ export function testSnapshot(
   };
 }
 
-/** Main's telling of the settings to a window: as they are, and after each request of its. */
+/**
+ * Main's telling of the settings to a window: as they are, and after each
+ * request of its.
+ */
 export function toldSettings(snapshot: () => SettingsSnapshotWire) {
   const listeners = new Set<(read: SettingsRead) => void>();
   let revision = 0;
-  const read = (): SettingsRead => ({ revision, value: snapshot() });
+  const read = (): SettingsRead => ({
+    ...ok(snapshot()),
+    revision,
+  });
   return {
     onSnapshot: (listener: (read: SettingsRead) => void) => {
       listeners.add(listener);
@@ -107,7 +110,6 @@ export function toldSettings(snapshot: () => SettingsSnapshotWire) {
       revision += 1;
       for (const listener of listeners) listener(read());
     },
-    /** A request of the window's is done, or `refused`: its answer. */
     answer: (refused?: ConfigDiagnostic): SettingsAnswer => {
       revision += 1;
       return {
@@ -120,7 +122,7 @@ export function toldSettings(snapshot: () => SettingsSnapshotWire) {
   };
 }
 
-/** What main makes of `config` with `change`, which may throw why it does not. */
+/** May throw why it does not. */
 export function changedBy(config: Config, change: SettingsChange): Config {
   switch (change.kind) {
     case "edit":
@@ -142,13 +144,12 @@ export function testClient(
   initial: Config,
   agentPrograms?: SettingsSnapshotWire["runtime"]["agentPrograms"],
 ): {
-  /** The settings after each change it asked for. */
   readonly saves: Config[];
-  /** Which keys each "reset this screen" asked main to drop. */
+  /** Which keys each reset asked main to drop. */
   readonly resets: (readonly string[])[];
-  /** Which entries of the file it asked main to take out, by their path. */
+  /** Entries of the file it asked main to take out, by their path. */
   readonly deletions: string[];
-  /** Which entries of the file a save gave the value in force, by their path. */
+  /** Entries of the file given the value in force, by their path. */
   readonly chosen: string[];
   /** What main was told of the keys being recorded, in order. */
   readonly recordings: boolean[];
@@ -212,13 +213,13 @@ export function testClient(
   return { saves, resets, deletions, chosen, recordings, client };
 }
 
-/** How long a test waits to see that nothing was saved: a change is saved as it is made. */
+/** How long a test waits to see that nothing was saved. */
 export const TEST_SAVE_QUIET_MS = 50;
 
 /**
  * Main over a file, for the tests of who writes what when: a request is
- * answered only by `settle`, another writer (`write`) may be ahead of what
- * the window has heard, and an edit made outside waits to be accepted.
+ * answered only by `settle`, another writer (`write`) may be ahead of what the
+ * window has heard, and an edit made outside waits to be accepted.
  */
 export function fakeMain(initial: Config) {
   let config = initial;
@@ -294,7 +295,6 @@ export function fakeMain(initial: Config) {
         await act(next);
       }
     },
-    /** DevHub's own write of a part, which the window has not heard of. */
     write: (edit: (config: Config) => Config) =>
       act(async () => {
         take(edit(config));
@@ -303,13 +303,11 @@ export function fakeMain(initial: Config) {
       act(async () => {
         told.tell();
       }),
-    /** The file is changed outside DevHub, and waits. */
     outside: (edit: (config: Config) => Config) =>
       act(async () => {
         outside = edit(config);
         told.tell();
       }),
-    /** The person takes that in. */
     accept: () =>
       act(async () => {
         take(outside!);
@@ -323,7 +321,7 @@ export function fakeMain(initial: Config) {
   };
 }
 
-/** A key with the keyboard on the list's selected entry. */
+/** The keyboard is on the list's selected entry. */
 export function keyInList(key: string): void {
   const entry = within(screen.getByRole("listbox")).getByRole("option", {
     selected: true,

@@ -18,19 +18,16 @@ export const THEME_DARK = "DevHub Dark";
 const require = createRequire(import.meta.url);
 
 /**
- * A module of the DevHub that is run, as built (`out/<path>.js`): what it
- * decides, a file's place or a name, is asked of it. Read when asked, so that
- * what needs no build can be imported without one.
+ * As built (`out/<path>.js`). Read when asked, so that what needs no build can
+ * be imported without one.
  */
 export const built = (path) => require(join(appDir, "out", `${path}.js`));
 
-/** Where the profile keeps everything, for an environment with these places. */
 export const locations = ({ home, config }) =>
   built("model/profile").profileLocations(PROFILE, home, {
     XDG_CONFIG_HOME: config,
   });
 
-/** Where everything of a run lives, under `root`. */
 export function profilePaths(root) {
   const isolated = isolatedPaths(root);
   return {
@@ -63,7 +60,6 @@ export function fakeClaudeIn(root) {
   return bin;
 }
 
-/** The profile of an Agent that streams at Claude's real rate for as long as it runs. */
 export const FAKE_STREAM_PROFILE =
   '\n[[agent_profiles]]\nid = "fakestream"\ndisplay_name = "FakeStream"\nkind = "claude"\n' +
   `command = ${JSON.stringify(join(here, "..", "perf", "fake-claude-stream.mjs"))}\n`;
@@ -77,7 +73,6 @@ export function writeSettings(paths, mode) {
       `theme = "light:${THEME_LIGHT},dark:${THEME_DARK}"\n` +
       `terminal_font_family = "'${FONT}'"\n` +
       "terminal_font_size = 13\n\n" +
-      // A conversation Agent that is never a model (fake-claude.mjs).
       "[[agent_profiles]]\n" +
       'id = "fake"\n' +
       'display_name = "Fake"\n' +

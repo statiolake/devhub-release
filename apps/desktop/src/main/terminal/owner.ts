@@ -1,29 +1,9 @@
 /**
- * Which DevHub this is, for the sessions it makes (`OWNER_OPTION` in
- * `tmuxSessions.ts`): a random id kept in the user-data directory, one per DevHub
- * profile on one Mac. A host's tmux server can hold the sessions of several
- * DevHubs — two Macs reaching one host, two profiles of one Mac — under the
- * same markers and even the same control-socket path; this is what tells
- * them apart, and the sweep closes only sessions that carry its own
- * (`sessionSweep.ts`).
- *
- * A file that is not there is the first run: a new id is made and kept. One
- * that does not read as an id is set aside and a new one made, said on the
- * log: every session the old id made is then another DevHub's to this one,
- * left running — the safe side.
- *
- * The user-data directory can come to be on a second machine: moved there, or
- * copied with the first still in use. Two that go by one id would each sweep
- * the other's sessions off a host, so beside the id is which machine it is of
- * (`OWNER_MACHINE_FILE`: the owner id it is said of, and a digest of the
- * machine's own id with it, which says nothing anywhere else, and goes
- * nowhere). On another machine, where DevHub was on a third that both would
- * go to, the person is asked once, before anything is made with the id,
- * whether that one took over from the first (the id is kept, and with it all
- * that runs) or runs beside it (a new id). Where it was on no other, nothing
- * runs by the id that this one could reach: it has a new one, unasked. A file
- * that does not read, or says it of another id, says nothing of this one: the
- * id is this machine's, and nobody is asked.
+ * Which DevHub this is, for the sessions it makes: a random id kept in the
+ * user-data directory (`docs/terminal-mode.md`, "Whose sessions a
+ * sweep may close"). What a host's
+ * server holds of two DevHubs has the same markers and even the same
+ * control-socket path; this id alone tells them apart.
  */
 
 import { randomBytes } from "node:crypto";
@@ -36,37 +16,42 @@ import { failureText } from "../../model/failure.js";
 import { portFailure, type PortFailure } from "./ports.js";
 
 export const OWNER_FILE = "devhub-owner";
+/** The owner id it is said of, and `digestOf` it and the machine's own id. */
 export const OWNER_MACHINE_FILE = "devhub-owner-machine";
 
-/** What an owner id may be: it is written into tmux's argv and config as is. */
+/** It is written into tmux's argv and config as is. */
 export function isOwnerId(value: string): boolean {
 	return /^[0-9a-f]{32}$/u.test(value);
 }
 
-/** What the person says of an id that is another machine's; undefined: nobody answered. */
+/**
+ * What the person says of an id that is another machine's; undefined when
+ * nobody answered.
+ */
 export type OwnerMoved = "took-over" | "beside" | undefined;
 
-/** Which DevHub this is, in this run. */
 export interface DevhubOwner {
 	readonly id: string;
 	/** Whether a DevHub ran on this data directory before this one. */
 	readonly before: boolean;
-	/** The file did not read, and `id` is new: what became of it. */
-	readonly unread?: string;
 	/**
-	 * Why it is not known that no other machine's DevHub goes by `id` too: what
-	 * is only known by it to be this one's is then swept off no other machine.
+	 * The file did not read, and `id` is new: what became of it, and of what the
+	 * old id made.
 	 */
+	readonly unread?: string;
+	/** Why it is not known that no other machine's DevHub goes by `id` too. */
 	readonly doubted?: string;
 }
 
-/** This DevHub's owner, as `directory` (the user-data directory) keeps it. */
 export async function devhubOwner(
 	directory: string,
 	parts: {
-		/** This machine's own id; undefined where it does not say. */
+		/** Undefined where the machine does not say. */
 		readonly machine: () => Promise<string | undefined>;
-		/** Whether DevHub was on any other machine, a host, on this data directory. */
+		/**
+		 * Whether this data directory's DevHub was on a host, the third machine two
+		 * of one id would both go to.
+		 */
 		readonly elsewhere: () => boolean;
 		readonly ask: () => Promise<OwnerMoved>;
 	},
@@ -121,7 +106,7 @@ export async function devhubOwner(
 	};
 }
 
-/** The digest `path` has of the machine `id` is of; undefined where it says none of this id. */
+/** Undefined where `path` says none of this id. */
 function saidOf(id: string, path: string): string | undefined {
 	if (!existsSync(path)) return undefined;
 	try {
@@ -138,7 +123,6 @@ function saidOf(id: string, path: string): string | undefined {
 const digestOf = (id: string, machine: string): string =>
 	sha256Hex(`${id}\n${machine}`);
 
-/** What DevHub leaves alone because it is another DevHub's, or nobody's yet. */
 function leftAlone(what: string, owner: string | undefined): PortFailure {
 	return portFailure("conflict", {
 		reason: {
@@ -149,15 +133,12 @@ function leftAlone(what: string, owner: string | undefined): PortFailure {
 	});
 }
 
-/** Whether what `owner` made is not another DevHub's: `me`'s, or from before owners. */
+/** Not another DevHub's: `me`'s, or from before owners. */
 export function isNotAnothers(owner: string | undefined, me: string): boolean {
 	return owner === undefined || owner === me;
 }
 
-/**
- * Whether what `owner` made is `me`'s: it is marked so, or it is from before
- * owners and `me`'s own model names it (`named`).
- */
+/** Marked as `me`'s, or from before owners and `named` by `me`'s own model. */
 export function isOurs(
 	owner: string | undefined,
 	me: string,
@@ -166,7 +147,6 @@ export function isOurs(
 	return owner === me || (owner === undefined && named);
 }
 
-/** Refuse to act on `what` when it is another DevHub's than `me`. */
 export function refuseAnothers(
 	what: string,
 	owner: string | undefined,
@@ -175,10 +155,7 @@ export function refuseAnothers(
 	if (!isNotAnothers(owner, me)) throw leftAlone(what, owner);
 }
 
-/**
- * Refuse to end `what`, whose owner is `owner`, unless it is `me`'s: another
- * DevHub's stays, and so does one nobody has adopted yet.
- */
+/** Not `me`'s is refused, what nobody has adopted yet too. */
 export function refuseEnding(
 	what: string,
 	owner: string | undefined,
@@ -187,7 +164,7 @@ export function refuseEnding(
 	if (owner !== me) throw leftAlone(what, owner);
 }
 
-/** Whether `what`, whose owner is `owner`, is to be made `me`'s: not when it is already, and another's is refused. */
+/** Whether `what` is to be made `me`'s: not when it is already. */
 export function toAdopt(
 	what: string,
 	owner: string | undefined,

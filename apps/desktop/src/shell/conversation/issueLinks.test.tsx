@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * Issue and pull request references in the conversation as links to GitHub:
- * a bare `#12` in the Agent's Workspace's repository, `owner/repo#12` as
- * written, opened in the default browser.
- */
-
 import { aWorkspaceId } from "../../model/ids.testKit";
 import type { WorkspaceRepository } from "../../model/workspaceRepository";
 import { knownItem, pullState } from "../../model/github.testKit";
@@ -62,7 +56,6 @@ describe("a reference in the Agent's prose", () => {
     expect(
       links().map((link) => [link.textContent, link.getAttribute("href")]),
     ).toEqual([
-      // A number DevHub knows the title of says it, in the chip.
       ["#128Tidy the sidebar", "https://github.com/example/widget/issues/128"],
       ["#7", "https://github.com/example/widget/issues/7"],
       ["other-org/gadget#3", "https://github.com/other-org/gadget/issues/3"],
@@ -80,7 +73,7 @@ describe("a reference in the Agent's prose", () => {
     expect(entry("a1")).toHaveTextContent("Fixed #128 and example/widget#9.");
   });
 
-  it("opens the link in the default browser, and says a failure to", async () => {
+  it("opens the link as any other is, and says a failure to", async () => {
     const failure = new Error("The browser could not be opened.");
     const openLink = vi
       .fn()
@@ -185,7 +178,6 @@ describe("a reference in a tool call", () => {
   });
 });
 
-/** Each reference drawn as a link: its words, and what its tooltip says it is. */
 function named(): readonly string[] {
   return links().map(
     (link) => `${link.textContent} = ${link.title.split(" — ")[0]}`,

@@ -14,7 +14,7 @@ import { terminalFailureFromPort } from "./surfaces.js";
 import { bothRead } from "../../model/refusal.js";
 import { machineOfHost } from "../../model/machineId.js";
 
-/** A page that records what it was told; "closed" is a page gone. */
+/** "closed" is a page gone. */
 function pages() {
 	const sent: string[] = [];
 	return {
@@ -35,7 +35,6 @@ describe("terminals whose attach failed", () => {
 		expect(failed.connected(machineOfHost("devbox"))).toEqual([
 			{ surfaceKey: "pane-a", page: "window" },
 		]);
-		// Told: off the list until it fails again.
 		expect(failed.connected(machineOfHost("devbox"))).toEqual([]);
 		expect(failed.connected(machineOfHost("other"))).toEqual([
 			{ surfaceKey: "pane-b", page: "window" },
@@ -58,11 +57,8 @@ describe("a machine connecting, to its waiting terminals", () => {
 		failed.failed("pane-a", machineOfHost("devbox"), "window");
 		failed.failed("pane-b", machineOfHost("devbox"), "closed");
 		failed.failed("pane-c", machineOfHost("other"), "window");
-		const sent: string[] = [];
-		const connected = reviveOnConnect(failed, {
-			gone: (page) => page === "closed",
-			revive: (page, surfaceKey) => sent.push(`${page}:${surfaceKey}`),
-		});
+		const { sent, page } = pages();
+		const connected = reviveOnConnect(failed, page);
 		connected(machineOfHost("devbox"));
 		expect(sent).toEqual(["window:pane-a"]);
 		connected(machineOfHost("other"));
@@ -80,7 +76,6 @@ describe("a machine's sign-in moving, to its waiting terminals", () => {
 			failed.failed("pane-b", machineOfHost("devbox"), "window");
 			tailscaleSignInChanged(machineOfHost("devbox"));
 			expect(sent).toEqual(["window:pane-a", "window:pane-b"]);
-			// Nothing moved again: nothing more is said.
 			tailscaleSignInChanged(machineOfHost("other"));
 			expect(sent).toHaveLength(2);
 		} finally {
@@ -98,7 +93,7 @@ describe("a machine's sign-in moving, to its waiting terminals", () => {
 			// Revived, asked again, refused again by the latch that stands.
 			failed.failed("pane-a", machineOfHost("devbox"), "window");
 			expect(sent).toEqual(["window:pane-a"]);
-			// Sign In Again: the latch goes, and that is a move.
+			// Sign In Again: the latch goes.
 			tailscaleSignInChanged(machineOfHost("devbox"));
 			expect(sent).toEqual(["window:pane-a", "window:pane-a"]);
 		} finally {
@@ -123,7 +118,6 @@ describe("a terminal refused while its host was opened", () => {
 		await settled;
 		await Promise.resolve();
 		expect(sent).toEqual(["window:pane-a"]);
-		// Told: the machine connecting later finds nothing left to tell.
 		expect(failed.connected(machineOfHost("devbox"))).toEqual([]);
 	});
 
@@ -185,8 +179,8 @@ describe("a terminal refused while its host was opened", () => {
 		const opening = new Promise<void>((resolve) => {
 			settle = resolve;
 		});
-		// What `#ptyGate` throws, as `surfaces.ts` hands it to the service: the
-		// machine's refusal, never the pty host's.
+		// What `SshRuntime` throws for a pty, as `surfaces.ts` hands it to the
+		// service.
 		const failure = terminalFailureFromPort(
 			portFailure("unavailable", {
 				reason: bothRead("DevHub is opening its connection to devbox."),

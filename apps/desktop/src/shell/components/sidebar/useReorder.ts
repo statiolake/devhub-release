@@ -6,10 +6,8 @@
  * being dragged, and saying so in one place is what makes that true instead of
  * hoping every row lets go when another starts.
  *
- * The rule about where a row may go is not here and not in `reorder.ts` either
- * — it is in `model/workspaceOrder.ts`, the same rule the keyboard steps
- * through and the projection applies. This turns a pointer into a question for
- * it and its answer into attributes.
+ * The rule about where a row may go is not here (`reorder.ts` says where).
+ * This turns a pointer into a question for it and its answer into attributes.
  *
  * # HTML drag, not pointer arithmetic
  *
@@ -38,7 +36,6 @@ import {
   type DragSource,
 } from "./reorder";
 
-/** What one row needs on it, drag or no drag. */
 export interface RowDragProps {
   readonly draggable: boolean;
   /** Which row this is, for the list's own area to find where it is drawn. */
@@ -55,13 +52,8 @@ export interface RowDragProps {
 }
 
 /**
- * What the list's own area wears: the space around and between the rows.
- *
- * A drop is not only ever onto a row. The empty space under the last row is
- * where a person puts something they want at the end, and the band above the
- * first is where they put something they want first; both are gaps of the
- * lane (`gapAtY`). The area also scrolls itself while a drag is near its top
- * or bottom edge (`edgeScroll`), so a long list can be dragged along.
+ * What the list's own area wears: the space around and between the rows, which
+ * is a place to drop too (`gapAtY`).
  */
 export interface RegionDragProps {
   readonly onDragOverCapture: (event: React.DragEvent<HTMLElement>) => void;
@@ -70,13 +62,11 @@ export interface RegionDragProps {
 }
 
 export interface Reorder {
-  /** Whether a row is in the air. The pane dims what is out of range on it. */
   readonly active: boolean;
   readonly rowProps: (source: DragSource) => RowDragProps;
   readonly regionProps: RegionDragProps;
 }
 
-/** A drag in progress: what is moving, and the gap it is over. */
 interface DragState {
   readonly source: DragSource;
   /** The row the line is in front of; `undefined` is the end of the range. */
@@ -89,9 +79,6 @@ interface DragState {
 const NO_LANE: readonly RowId[] = [];
 
 export function useReorder(snapshot: AppSnapshotWire): Reorder {
-  // The column's one dispatch, taken here rather than passed in: a drag ends
-  // in an intent like every other control, and an intent's answer is the
-  // page's to read. See `useSidebarDispatch`.
   const dispatch = useSidebarDispatch();
   const [drag, setDrag] = useState<DragState | undefined>(undefined);
   // What the handlers read when they run, not what the rows were drawn
@@ -107,7 +94,6 @@ export function useReorder(snapshot: AppSnapshotWire): Reorder {
     [drag, snapshot],
   );
 
-  /** The pointer is over a gap this row may use: the line goes there. */
   const hover = useCallback(
     (event: React.DragEvent, gap: RowId | undefined) => {
       if (!drag) return;
@@ -119,7 +105,6 @@ export function useReorder(snapshot: AppSnapshotWire): Reorder {
     [drag],
   );
 
-  /** Let go: the row goes into the gap the line was in, if there was one. */
   const drop = useCallback(
     (event: React.DragEvent) => {
       if (!drag) return;
@@ -127,8 +112,6 @@ export function useReorder(snapshot: AppSnapshotWire): Reorder {
       setDrag(undefined);
       if (!drag.over) return;
       const intent = dropIntent(latest.current, drag.source, drag.before);
-      // Nothing is the ordinary answer: a row let go in the gap it was
-      // already in has not moved, and there is nothing to say about it.
       if (intent) dispatch(intent);
     },
     [dispatch, drag],
@@ -175,8 +158,8 @@ export function useReorder(snapshot: AppSnapshotWire): Reorder {
             carryPage({
               by: "row",
               workspaceId: source.workspaceId,
-              of: "agent",
-              page: source.id,
+              pageId: undefined,
+              content: { kind: "agent", agentId: source.id },
             });
           }
           setDrag({ source, before: undefined, over: false });
@@ -224,7 +207,6 @@ export function useReorder(snapshot: AppSnapshotWire): Reorder {
   );
 
   const regionProps = useMemo((): RegionDragProps => {
-    /** The gap under a pointer over no row, from where the lane is drawn. */
     const gapIn = (region: HTMLElement, clientY: number) => {
       const drawn = lane.flatMap((id) => {
         const element = region.querySelector<HTMLElement>(

@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-"""DevHub's tools: their keys, their cache, and the workflow that builds them
-on CI.
-
-`scripts/build_tools.py` builds each tool (or takes it from its cache,
-by key), `apps/desktop/scripts/fetch-binaries.mjs` runs it for every target
-the app carries, and `.github/workflows/tools.yml` builds each target on a
-runner of its own and hands it to the jobs that build the app in the same
-run. No release is published or asked.
-
-    python3 -m unittest discover -s scripts -p "*_test.py"
-"""
 
 from __future__ import annotations
 
@@ -42,9 +31,7 @@ from build_tools import (
 	tool_key,
 	tools_key,
 )
-from product_metadata import PRODUCT
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
+from product_metadata import PRODUCT, REPO_ROOT
 
 
 class Pins(unittest.TestCase):
@@ -54,14 +41,12 @@ class Pins(unittest.TestCase):
 				self.assertEqual(PRODUCT[f"{tool}Version"], version)
 
 	def test_the_tools_have_no_version_of_their_own(self) -> None:
-		# A build is named by its inputs' key, never by a release number.
 		self.assertNotIn("toolsVersion", PRODUCT)
 		self.assertNotIn("toolsDownloadVersion", PRODUCT)
 		self.assertNotIn("toolsDownloadUrls", PRODUCT)
 		self.assertNotIn("toolsDownloadSha256", PRODUCT)
 
 	def test_the_app_build_builds_the_tools_and_asks_no_repository(self) -> None:
-		# Each repository builds from its own tree alone (docs/release-mirror.md).
 		fetch = (REPO_ROOT / "apps" / "desktop" / "scripts" / "fetch-binaries.mjs").read_text()
 		self.assertIn('"build_tools.py"', fetch)
 		self.assertIn('"--paths-file"', fetch)
@@ -71,22 +56,12 @@ class Pins(unittest.TestCase):
 		self.assertFalse((REPO_ROOT / "apps" / "desktop" / "scripts" / "repository.mjs").exists())
 
 	def test_the_only_upstream_binaries_pinned_are_rg_and_node(self) -> None:
-		# Every binary DevHub carries is its own build (built with the app, not
-		# pinned), but ripgrep,
-		# which upstream publishes as exactly what DevHub needs: a static musl
-		# build per Linux host, and this Mac's own; and Node, the hosts' only
-		# (docs/bundled-binaries.md says which hosts its build starts on).
 		pinned = {key[: -len("DownloadSha256")] for key in PRODUCT if key.endswith("DownloadSha256")}
 		self.assertEqual(pinned, {"rg", "node"})
 		located = {key[: -len("DownloadUrls")] for key in PRODUCT if key.endswith("DownloadUrls")}
 		self.assertEqual(located, {"rg", "node"})
 
 	def test_node_is_pinned_for_the_linux_hosts_only(self) -> None:
-		# This Mac's Node is Electron's, run as Node: none is downloaded for it.
-		# x64 glibc hosts are all given unofficial-builds' glibc-217 build (it
-		# runs on every glibc from 2.17 and links libstdc++ in); arm64 glibc
-		# is nodejs.org's (there is no arm64 glibc-217). Both architectures
-		# have unofficial-builds' musl (runtime/nodeBuild.ts chooses on the host).
 		version = PRODUCT["nodeVersion"]
 		self.assertTrue(version)
 		builds = {
@@ -103,8 +78,7 @@ class Pins(unittest.TestCase):
 				self.assertRegex(PRODUCT["nodeDownloadSha256"][target], r"^[0-9a-f]{64}$")
 
 	def test_a_musl_node_is_given_its_cpp_runtime_from_pinned_alpine_packages(self) -> None:
-		# What each musl build links beyond musl (readelf -d: NEEDED), from one
-		# Alpine release, pinned by URL and sha256.
+		# What each musl build links beyond musl (readelf -d: NEEDED).
 		libraries = PRODUCT["nodeMuslLibraries"]
 		self.assertEqual(set(libraries), {"linux-x64-musl", "linux-arm64-musl"})
 		self.assertEqual(
@@ -166,8 +140,6 @@ class Key(unittest.TestCase):
 			self.assertRegex(key, r"^[0-9a-f]{20}$")
 
 	def test_is_the_same_wherever_it_is_asked(self) -> None:
-		# A Mac asks for the linux-x64 build a container or a CI runner of that
-		# architecture made.
 		keys = self.keys()
 		for system, machine in (("Darwin", "arm64"), ("Linux", "x86_64"), ("Linux", "aarch64")):
 			with self.subTest(system=system, machine=machine), mock.patch("platform.system", return_value=system), (
@@ -233,7 +205,6 @@ class Assessment(unittest.TestCase):
 
 
 class StepTimes(unittest.TestCase):
-	"""Where a slow build spends its time is read off its output."""
 
 	def test_a_line_per_package_with_each_step_in_the_order_it_ran(self) -> None:
 		self.assertEqual(
@@ -251,7 +222,6 @@ class StepTimes(unittest.TestCase):
 
 
 class Cache(unittest.TestCase):
-	"""A tool is taken from the cache when what would be run is what was run, and never otherwise."""
 
 	def setUp(self) -> None:
 		self.work = Path(tempfile.mkdtemp(prefix="tools-test-"))
@@ -335,8 +305,6 @@ class Cache(unittest.TestCase):
 					ensured()
 
 	def test_a_tool_is_built_from_its_recipe_with_the_machines_named_variables(self) -> None:
-		# The one road from here to a build: `perform`, given the recipe the key
-		# is the digest of.
 		performed = []
 
 		def perform(recipe: build_recipe.Recipe, machine: build_recipe.Machine) -> Path:
@@ -359,7 +327,6 @@ class Cache(unittest.TestCase):
 		self.assertEqual(recipe, MODULES["bash"].recipe("linux-x64"))
 		self.assertEqual(machine.variables, {"PATH": "/usr/bin", "HOME": "/home/user"})
 		self.assertIsNotNone(cached_part(self.cache, "linux-x64", "bash"))
-		# What each step took: on the console, and in the log.
 		console = said.call_args.args[0]
 		self.assertRegex(
 			console,
@@ -371,8 +338,6 @@ class Cache(unittest.TestCase):
 		self.assertEqual([path for path in self.cache.iterdir() if path.name.startswith(".")], [])
 
 	def test_the_checkouts_own_directories_are_not_on_the_path_a_build_is_given(self) -> None:
-		# What pnpm puts first: a build started from another worktree asks
-		# configure's questions with the same PATH, and takes the kept answers.
 		def path(checkout: Path, *more: str) -> str:
 			entries = ["./node_modules/.bin", f"{checkout}/node_modules/.bin", *more, "", "/usr/bin", "/bin"]
 			with mock.patch.object(build_tools, "REPO_ROOT", checkout.resolve()), mock.patch.dict(
@@ -400,10 +365,8 @@ class Cache(unittest.TestCase):
 
 
 class ToolsOfATarget(unittest.TestCase):
-	"""OpenSSH is the client of the machine the app runs on: it is built there, and for no host."""
 
 	def asked(self, host: str, *argv: str) -> dict[str, list[str]]:
-		"""What `build_tools.py ARGV` asks the cache or a build for, on a machine of `host`."""
 		found: dict[str, list[str]] = {}
 
 		def ensure(target: str, tools: list[str], *_: object) -> dict[str, Path]:
@@ -477,7 +440,6 @@ class InAContainer(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
-	"""The workflow that builds them on CI, read as text."""
 
 	def setUp(self) -> None:
 		self.workflow = (REPO_ROOT / ".github" / "workflows" / "tools.yml").read_text()
@@ -492,8 +454,6 @@ class Workflow(unittest.TestCase):
 		self.assertEqual(set(TARGETS), {"darwin-arm64", "linux-x64", "linux-arm64"})
 
 	def test_a_run_needs_one_macos_runner(self) -> None:
-		# GitHub often has none to give, and each macOS job is one more to be
-		# given (docs/ci.md): the Mac's tools are made in the job that uses them.
 		self.assertNotIn("runner: macos", self.workflow)
 		for name in ("ci.yml", "nightly.yml"):
 			with self.subTest(workflow=name):
@@ -602,8 +562,7 @@ class BaselineTest(unittest.TestCase):
 			self.assertIn(missed, steps[name], name)
 		self.assertIn("steps.cache.outputs.cache-hit == 'true'", steps["Take the tools from the cache"])
 		self.assertIn("--cached", steps["Take the tools from the cache"])
-		# The cache's own key alone: an older build is not a hit, and is not
-		# taken for one. It is saved when every step of the job succeeded.
+		# The cache's own key alone: an older build is not a hit.
 		self.assertIn("uses: actions/cache@v4", steps["Restore the tools build"])
 		self.assertNotIn("restore-keys", steps["Restore the tools build"])
 		self.assertNotIn("continue-on-error", workflow)
@@ -612,7 +571,6 @@ class BaselineTest(unittest.TestCase):
 		workflow = (REPO_ROOT / ".github" / "workflows" / "tools.yml").read_text()
 		self.assertIn("scripts/check_baseline_cpu.py", workflow)
 		self.assertIn("--disasm", workflow)
-		# Ubuntu 26.04's GCC and musl libc.a default to x86-64-v3 (AVX2).
 		self.assertNotIn("runner: ubuntu-latest", workflow)
 
 	def test_ci_starts_host_tools_with_baseline_libraries(self):
@@ -622,8 +580,6 @@ class BaselineTest(unittest.TestCase):
 		self.assertIn('go: "false"', job)
 		self.assertNotIn("pnpm run build", job)
 		self.assertIn("scripts/check_baseline_cpu.py", workflow)
-		# A glibc-linked binary is started with the runner's own glibc, and
-		# Ubuntu 26.04's runner installs its amd64v3 (AVX2) build.
 		self.assertNotIn("runner: ubuntu-latest", workflow)
 
 

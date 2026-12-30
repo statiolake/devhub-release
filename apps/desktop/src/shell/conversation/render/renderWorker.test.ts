@@ -1,9 +1,3 @@
-/**
- * A render worker's own order (`renderWorker.ts`): a tree asked for while
- * code waits for its colours is made before them, and every request is
- * answered.
- */
-
 import { afterEach, expect, it, vi } from "vitest";
 import type { RenderAnswer, RenderRequest } from "./renderService";
 

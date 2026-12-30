@@ -1,6 +1,4 @@
 /**
- * Listing a CLI's earlier sessions, and looking into one.
- *
  * The listing scripts run for real, under `sh`, against files and a fake
  * `codex` made in a temporary directory.
  */
@@ -14,7 +12,6 @@ import { codexThreadFolders } from "./codex/sessionFiles.js";
 import { claudeProjectName } from "./claude/sessionFiles.js";
 import { describe, beforeEach, afterEach, it, expect } from "vitest";
 import {
-	mkdtemp,
 	rm,
 	mkdir,
 	writeFile,
@@ -24,7 +21,6 @@ import {
 	readdir,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import {
 	SESSION,
 	FIXTURE,
@@ -45,16 +41,13 @@ import type { Runtime } from "../../runtime/runtime.js";
 import { importedThreadIds, codexImportedThreads } from "./codex/sessions.js";
 import type { SessionProfile, RepositoryWorktrees } from "./sessionReading.js";
 import { claudeSessionPresent, carryClaudeSession } from "./claude/sessions.js";
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
 describe("listing a Workspace's sessions", () => {
 	let dir: string;
 	beforeEach(async () => {
-		dir = await mkdtemp(join(tmpdir(), "devhub-resume-"));
+		dir = makeTempDir("devhub-resume-");
 	});
-	afterEach(async () => {
-		await rm(dir, { recursive: true, force: true });
-	});
-
 	it("reads Claude's sessions of that directory, newest first, titled", async () => {
 		const project = join(dir, ".claude", "projects", "-work-my-project");
 		await mkdir(project, { recursive: true });
@@ -98,7 +91,6 @@ describe("listing a Workspace's sessions", () => {
 				title: "List and read the source files",
 				updatedAt: Date.parse("2026-09-20T10:03:01.000Z"),
 				cwd: "/home/testuser/project",
-				// The branch its last line was on.
 				branch: "main",
 				resumableHere: true,
 			},
@@ -224,7 +216,7 @@ describe("listing a Workspace's sessions", () => {
 			sessionId: "s",
 		});
 		const files: Record<string, readonly object[]> = {
-			// Renamed twice, and Claude titled it again after: the latest name.
+			// Renamed twice, and Claude titled it again after.
 			named: [
 				prompt,
 				aiTitle("Generated one"),
@@ -232,9 +224,7 @@ describe("listing a Workspace's sessions", () => {
 				customTitle("Given name, renamed"),
 				aiTitle("Generated two"),
 			],
-			// Never renamed: Claude's latest title.
 			generated: [prompt, aiTitle("Generated one"), aiTitle("Generated two")],
-			// Neither: the first prompt.
 			bare: [prompt],
 		};
 		let age = 0;
@@ -273,12 +263,10 @@ describe("listing a Workspace's sessions", () => {
 		const codex = join(dir, "codex");
 		const requests = join(dir, "requests");
 		const quit = join(dir, "quit");
-		// A fake that answers the list a moment later — in JSON spaced the way
-		// another serializer spaces it — and at end of input
-		// quits without answering what is still in flight — which is what
-		// app-server does, and why the input has to stay open. (What is in
-		// flight sees that it quit, rather than being killed by a pid that
-		// may be another process's by then.)
+		// A fake that answers the list a moment later, in JSON spaced the way another
+		// serializer spaces it, and at end of input quits without answering what is
+		// still in flight, as app-server does. (What is in flight sees that it quit,
+		// rather than being killed by a pid that may be another process's by then.)
 		await writeFile(
 			codex,
 			`#!/bin/sh
@@ -421,12 +409,8 @@ done
 describe("a session's preview", () => {
 	let dir: string;
 	beforeEach(async () => {
-		dir = await mkdtemp(join(tmpdir(), "devhub-preview-"));
+		dir = makeTempDir("devhub-preview-");
 	});
-	afterEach(async () => {
-		await rm(dir, { recursive: true, force: true });
-	});
-
 	it("is the last messages of a Claude session, read from the end of its file", async () => {
 		const project = join(dir, ".claude", "projects", "-work-project");
 		await mkdir(project, { recursive: true });
@@ -499,7 +483,7 @@ describe("OpenCode's sessions, asked of its own commands", () => {
 	let dir: string;
 	let opencode: SessionProfile;
 	beforeEach(async () => {
-		dir = await mkdtemp(join(tmpdir(), "devhub-resume-opencode-"));
+		dir = makeTempDir("devhub-resume-opencode-");
 		const command = join(dir, "opencode");
 		const kept = [
 			{ id: "ses_new", title: "Newer", updated: 2_000, directory: dir },
@@ -576,12 +560,8 @@ esac
 describe("a Workspace's sessions across its repository's worktrees", () => {
 	let dir: string;
 	beforeEach(async () => {
-		dir = await mkdtemp(join(tmpdir(), "devhub-resume-across-"));
+		dir = makeTempDir("devhub-resume-across-");
 	});
-	afterEach(async () => {
-		await rm(dir, { recursive: true, force: true });
-	});
-
 	/** `/work/widget` and its worktree `/work/widget_topic`; `/work/widget_gone` was one. */
 	const REPOSITORY: RepositoryWorktrees = {
 		worktrees: [
@@ -638,12 +618,10 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 	});
 
 	it("lists the session of a worktree DevHub removed under its clone whatever the folder was named, on the branch DevHub recorded", async () => {
-		// Named by its caller (not `widget_…`), and the CLI's last line says
-		// another branch than the one the worktree was on.
+		// Named by its caller, not `widget_…`.
 		await claudeSession("/work/named", "named", "Named", 3_000, "main");
 		await claudeSession("/work/named/pkg", "inner", "Inner", 2_000, "main");
 		await claudeSession("/work/dropped", "dropped", "Dropped", 1_000, "main");
-		// Another repository's, beside it.
 		await claudeSession("/work/other", "other", "Other", 500, "main");
 
 		const sessions = await listPastSessions(
@@ -670,7 +648,6 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 
 	it("still finds Claude's session of a folder that is gone, under the path it ran in", async () => {
 		await claudeSession("/work/widget_gone", "gone", "Gone", 3_000, "old");
-		// The folder is gone (it has no real path); the session's file is not.
 		const runtime: Runtime = {
 			...fakeRuntime(dir),
 			stat: async (path) =>
@@ -700,8 +677,7 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 	});
 
 	it("asks the CLI by the id, so a session older than any listing shows is still there", async () => {
-		// More sessions than a listing offers: the oldest is not listed, and
-		// Claude still keeps it.
+		// One more session than a listing offers.
 		for (let at = 0; at <= 50; at += 1)
 			await claudeSession("/work/widget", `s${String(at)}`, "S", 1_000 + at);
 		const runtime: Runtime = {
@@ -731,7 +707,6 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 				sessionId("never"),
 			),
 		).toBe(false);
-		// Codex: a rollout named for the thread, live or archived.
 		const day = join(dir, ".codex", "sessions", "2026", "01", "02");
 		await mkdir(day, { recursive: true });
 		await writeFile(
@@ -765,8 +740,6 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 				sessionId("t-gone"),
 			),
 		).toBe(false);
-		// A thread id Codex makes (a UUIDv7) names the day it started: only
-		// that day's folder, the days beside it and the archive are listed.
 		const v7 = sessionId("01936f2a-1c00-7abc-8def-0123456789ab");
 		expect(codexThreadFolders(v7)).toEqual([
 			"sessions/2024/11/27",
@@ -788,7 +761,6 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 		expect(
 			await sessionPresent({ runtime, profile: CODEX }, "/work/widget", v7),
 		).toBe(true);
-		// Elsewhere in the tree is not where Codex writes it: not looked for.
 		const stray = sessionId("01936f2a-1c00-7abc-8def-0123456789ac");
 		await writeFile(
 			join(day, `rollout-2026-01-02T03-04-05-${stray}.jsonl`),
@@ -803,7 +775,7 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 		await claudeSession("/work/widget", "here", "Here", 1_000, "main");
 		await claudeSession("/work/widget_topic", "topic", "On topic", 2_000, "x");
 		await claudeSession("/work/widget_gone", "gone", "Gone", 3_000, "old");
-		// Escapes like a worktree's folder, and is another repository.
+		// It escapes like a worktree's folder, and is another repository's.
 		await claudeSession("/work/widget-bridge", "bridge", "Bridge", 4_000);
 		await claudeSession("/work/unrelated", "far", "Far", 5_000);
 
@@ -840,7 +812,6 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 				cwd: "/work/widget_topic",
 				branch: "x",
 				resumableHere: false,
-				// The branch checked out there now, over the one the CLI recorded.
 				worktree: {
 					path: "/work/widget_topic",
 					branch: "topic",
@@ -988,7 +959,26 @@ done
 		);
 		const moved = join(dir, ".claude", "projects", "-work-widget-topic");
 		expect(await readdir(moved)).toEqual(["s1", "s1.jsonl"].sort());
-		// Already there: nothing is done again.
+		// One killed as it took the name left it empty.
+		await writeFile(join(moved, "s1.jsonl"), "");
+		await Promise.all(
+			Array.from({ length: 5 }, () =>
+				carryClaudeSession(
+					{ runtime: fakeRuntime(dir), profile: CLAUDE },
+					"/work/widget_gone",
+					"/work/widget_topic",
+					sessionId("s1"),
+				),
+			),
+		);
+		expect(await readdir(moved)).toEqual(["s1", "s1.jsonl"].sort());
+		expect(await readdir(join(moved, "s1"))).toEqual(["subagents"]);
+		expect(await readFile(join(moved, "s1.jsonl"), "utf8")).toBe(
+			await readFile(
+				join(dir, ".claude", "projects", "-work-widget-gone", "s1.jsonl"),
+				"utf8",
+			),
+		);
 		await carryClaudeSession(
 			{ runtime: fakeRuntime(dir), profile: CLAUDE },
 			"/work/widget_gone",

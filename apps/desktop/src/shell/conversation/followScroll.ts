@@ -1,70 +1,38 @@
 /**
- * Following the newest output, and only while the person is there.
- *
- * The rule is one sentence: the transcript follows new output while it is
- * scrolled to the bottom, and stays exactly where it is otherwise. "At the
- * bottom" is re-read from the scroller on every scroll the person makes, so
- * scrolling up is what stops following and scrolling back down is what
- * resumes it — there is no mode to toggle and no timer.
- *
- * What moves the content without the person scrolling — output arriving, the
- * pane being resized, an off-screen entry being laid out for the first time
- * (`content-visibility`) — changes nothing about that answer: a following
- * transcript is put back at the bottom, and one that is not is held in place
- * by the browser's own scroll anchoring (`overflow-anchor`), which is what
- * keeps the entry being read still under a reflow. Safari has none: there the
- * entry is put back where it was once the content is laid out, before it is
- * painted (`holdsStill`).
+ * Following the newest output while the transcript is at its end, and only then
+ * (`docs/motion.md`, "Scroll anchoring" and "Following new entries"). "At the
+ * bottom" is re-read from the scroller on every scroll the person makes: there
+ * is no mode to toggle and no timer.
  *
  * Only the person leaves the end. Content moves the scroll position without
  * anybody scrolling, and in both directions: what shrinks at the end (a
  * "sending" bubble replaced by its echo, the composer emptied by a send, an
  * entry drawn smaller than the room `content-visibility` kept for it) clamps
- * the position up, and a scroll event is read a frame after the layout it
- * came from — by which time something else may have grown that nothing has
- * followed yet (a diagram, a picture, a cut message's Show all). Read as a direction, that was "the
- * person scrolled up, away from the end", and the transcript stopped
- * following on every send. So a scroll leaves the end only while the person
- * is scrolling: a wheel or trackpad turned up, a key that scrolls, a press on
- * the scroller (its scrollbar, a drag selection running past an edge), a
- * touch — or code that moves the view on the person's behalf (find, a
- * reveal) saying so with `markScrollIntent`. Any other scroll of a following
- * transcript is put back at the end.
+ * the position up, and a scroll event is read a frame after the layout it came
+ * from — by which time something else may have grown that nothing has followed
+ * yet (a diagram, a picture, a cut message's Show all). Read as a direction,
+ * that was "the person scrolled up, away from the end", and the transcript
+ * stopped following on every send. So a scroll leaves the end only while the
+ * person is scrolling: a wheel or trackpad turned up, a key that scrolls, a
+ * press on the scroller (its scrollbar, a drag selection running past an edge),
+ * a touch — or code that moves the view on the person's behalf saying so
+ * (`markScrollIntent`). Any other scroll of a following transcript is put back
+ * at the end.
  *
- * What the person opens or closes stays where they pressed it
- * (`disclosurePressed`), and what it holds grows and shrinks below it. To open
- * something is to read it, as scrolling up is: the end is not followed again
- * until they go to it, send a message, or close what they opened with the end
- * in view. Closed at the end, there may be less than a view of transcript under what was pressed:
- * the room that takes is kept empty until something fills it, or they scroll
- * up from it (`floor`).
- *
- * Growth is followed by watching the transcript's border box, padding
- * included, and the scroller's own box — new output included: the follow is
- * made when the browser reports the box grown, after its layout and before
- * it paints, never from React's commit, where reading the end forced a
- * layout of the whole document for every frame drawn (measured: 12 % of the
- * document's thread with three conversations streaming,
- * `docs/decisions/window.md`). While following, scroll anchoring is off (`data-following`): the end
- * is the anchor then, and the browser holding some line still would only pull
- * against it.
- *
- * Given `arrivals` (`useFreshEntries`), the follow to an entry that arrived
- * is shown as a glide, not a jump (`followGlide.ts`); the scroll position is
- * the real one at once either way. Growth that is not an arrival — an answer
- * streaming in, a picture decoded — is followed as before. A transcript that
- * is not following is not moved by an arrival at all.
+ * Growth is followed by watching the transcript's border box, padding included,
+ * and the scroller's own box — new output included: the follow is made when the
+ * browser reports the box grown, after its layout and before it paints, never
+ * from React's commit, where reading the end forced a layout of the whole
+ * document for every frame drawn (`docs/decisions/window.md`).
  *
  * A hidden surface (a parked Agent in the pool) has no box, so nothing it
- * reports means anything: its scrolls and resizes are ignored, and where it
- * was is put back when it is shown again — by entry, not by pixel, because the
- * pane may have been resized while it was parked.
+ * reports means anything: its scrolls and resizes are ignored, and where it was
+ * is put back when it is shown again — by entry, not by pixel, because the pane
+ * may have been resized while it was parked.
  *
- * Given `kept`, where it was is also kept when the surface unmounts (its
- * Workspace's pages discarded, `shell/window/keptViews.ts`), and the
- * surface made again under the same name starts there, not following: put
- * back on its entry as soon as that entry is drawn, which the chunks fill
- * first (`opensAt`, `entryChunks.tsx`).
+ * A surface made again under the same `kept` starts where the last was, not
+ * following: put back on its entry as soon as that entry is drawn, which the
+ * chunks fill first (`opensAt`, `entryChunks.tsx`).
  */
 
 import { firstHolding } from "../../model/firstHolding";
@@ -93,7 +61,6 @@ export const BOTTOM_SLACK_PX = 2;
  */
 export const INTENT_MS = 250;
 
-/** What `markScrollIntent` sends the scroller. */
 export const SCROLL_INTENT_EVENT = "devhub-scroll-intent";
 
 /**
@@ -165,7 +132,6 @@ interface Anchor {
   readonly offset: number;
 }
 
-/** The scroller and what it holds, which a layout effect finds in place. */
 function mounted(
   scroller: RefObject<HTMLElement | null>,
   content: RefObject<HTMLElement | null>,
@@ -245,26 +211,24 @@ function restore(
   return true;
 }
 
-/** Whether the browser keeps what is read where it is as the content above it changes. */
+/**
+ * Whether the browser keeps what is read where it is as the content above it
+ * changes. Safari does not: there the entry is put back where it was once the
+ * content is laid out, before it is painted.
+ */
 function holdsStill(scroller: HTMLElement): boolean {
   return "overflowAnchor" in scroller.style;
 }
 
 export interface FollowScroll {
-  /**
-   * Whether new output will be followed: the transcript is at its end. When it
-   * is not, the surface offers the way back down (`jumpToLatest`).
-   */
   readonly following: boolean;
   /** Whether output arrived since the transcript stopped following. */
   readonly unseen: boolean;
-  /** Scroll to the end, which resumes following. Sending a message does this. */
   readonly jumpToLatest: () => void;
   /** The entry of the kept place it opens on; nothing when it opens at its end. */
   readonly opensAt: string | undefined;
 }
 
-/** The entry a surface made under `kept` will open on (`opensAt`); nothing: its end. */
 export function keptEntry(kept: string): string | undefined {
   return peekView<Anchor>(kept)?.entry;
 }
@@ -288,10 +252,8 @@ export function useFollowScroll({
    * box that clips its block overflow (`.conversation-follow`).
    */
   readonly arrivals?: RefObject<number>;
-  /** The name its view is kept under while it is not mounted (`keptViews.ts`). */
   readonly kept?: string;
 }): FollowScroll {
-  // Where it was when a surface of the same name went: held there.
   const [restored] = useState(() =>
     kept === undefined ? undefined : takeView<Anchor>(kept),
   );
@@ -341,11 +303,9 @@ export function useFollowScroll({
     [scroller],
   );
 
-  // The person's scrolls, and the resizes nobody made.
   useLayoutEffect(() => {
     const { element, inner } = mounted(scroller, content);
     element.toggleAttribute("data-following", followingNow.current);
-    /** The kept place put back, once there is a box and its entry is drawn. */
     const putBack = () => {
       const at = pending.current;
       if (at === undefined || element.clientHeight === 0) return;
@@ -431,7 +391,6 @@ export function useFollowScroll({
         if (!atBottom) toBottom();
         return;
       }
-      // A smooth scroll or momentum still running is still theirs.
       if (intending()) {
         intends(INTENT_MS / 2);
         pressedAt.current = undefined;
@@ -537,7 +496,6 @@ export function useFollowScroll({
     document.addEventListener("keydown", onKey, true);
     const observer = new ResizeObserver(onResize);
     observer.observe(element);
-    // The border box, padding included.
     observer.observe(inner, { box: "border-box" });
     return () => {
       element.removeEventListener("scroll", onScroll);
@@ -558,7 +516,6 @@ export function useFollowScroll({
     };
   }, [scroller, content, toBottom, setFollowingNow]);
 
-  // Unmounted: where it was, kept for the surface made again.
   useLayoutEffect(
     () => () => {
       if (kept === undefined) return;
@@ -570,11 +527,8 @@ export function useFollowScroll({
     [kept],
   );
 
-  // New output, and being shown again. A following transcript is taken to
-  // the end when its box is reported changed (above); a draw that added an
-  // entry, or took room away, has that follow glide. Otherwise new output is flagged, and a
-  // surface coming back from the pool is put back on the entry it was
-  // showing. Nothing here reads the layout.
+  // Nothing here reads the layout: a following transcript is taken to the end
+  // when its box is reported changed (above).
   const seenRevision = useRef(revision);
   const seenArrivals = useRef(arrivals?.current);
   const wasHidden = useRef(hidden);
@@ -595,8 +549,6 @@ export function useFollowScroll({
     if (newEntry && pressedAt.current?.top !== undefined)
       pressedAt.current = undefined;
     if (followingNow.current) {
-      // What arrived while the surface was set aside is not news when it is
-      // shown again (`useNoReplayOnShow`): only a draw seen arriving glides.
       drew.current =
         !arrived || shown ? undefined : newEntry ? "added" : "changed";
       return;
@@ -607,7 +559,6 @@ export function useFollowScroll({
   }, [revision, hidden, scroller, content, setFollowingNow, arrivals]);
 
   const jumpToLatest = useCallback(() => {
-    // A jump is a jump: a glide still running ends on the layout first.
     glide.current?.finish();
     pressedAt.current = undefined;
     setFollowingNow(true);

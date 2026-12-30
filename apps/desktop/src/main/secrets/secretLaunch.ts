@@ -1,30 +1,12 @@
 /**
  * A profile's secrets on their way to a program DevHub starts
- * (`[[agent_profiles]] secret_env`, `[orchestrator] secret_env`): the one
- * place a profile becomes a process's environment, for an Agent's session and
- * for every program DevHub runs beside it with the same profile (a quick
- * answer, a session listing, a usage reader, an MCP sign-in).
- *
- * Main resolves each reference at each start (`resolver.ts`) and hands the
- * value over in a file of DevHub's own directory on the machine the program
- * runs on, `~/.devhub/secrets/<slot>.<VARIABLE>` (`placeSecret`): written
- * over the connection's stdin, never on a command line, 0600 in a 0700
- * directory. A few lines of shell there read it into its variable and delete
- * it just before the program starts (`secretReaderLines`): in an Agent's
- * launch script, in a GUI Agent's host before each start of its CLI, and in
- * front of any other program (`withSecretReader`). So the value is on the
- * machine's disk from its write until the launch reads it, not for the
- * program's life. A file left by a start that never read it is swept by the
- * next placement on that machine once it is `SWEEP_MINUTES` old.
- *
- * A GUI Agent's host reads its files at the same paths at every start of its
- * CLI (its reader is fixed when the host starts), so each of its starts
- * places them again under the Agent's own slot first (`profileProcess` with
- * the Agent's id); any other program gets a slot of its own, at random.
+ * (`docs/secrets.md`, "Delivery to a program"): the one place a profile becomes
+ * a process's environment, for an Agent's session and for every program DevHub
+ * runs beside it with the same profile.
  */
 
+import { briefly } from "../runtime/briefly.js";
 import { SECRET_FILE_MODES, SECRET_FILE_MODES_SAID } from "./secretFile.js";
-import { PROBE_LIMITS } from "../runtime/remoteScript.js";
 import type { AgentProfileId } from "../../model/ids.js";
 import { machineScript } from "../runtime/machineScript.js";
 import { programSaid } from "../../model/programSaid.js";
@@ -47,8 +29,6 @@ import { shellQuote } from "../../model/shellQuote.js";
 import { privateDirectoryLines } from "../runtime/privateDirectory.js";
 import { type Runtime } from "../runtime/runtime.js";
 import { machinePrefix } from "../../model/machineName.js";
-import { OperationDeadline } from "../terminal/command.js";
-import { CancellationToken } from "../terminal/ports.js";
 import {
 	SecretMissing,
 	SecretRefused,
@@ -57,11 +37,9 @@ import {
 import type { SecretValue } from "./secretValue.js";
 import { Refusal } from "../../model/refusal.js";
 import { unreadReason } from "../failureReason.js";
+import { succeeded } from "../../model/endedWords.js";
 
-/**
- * Each variable, by the file its value is delivered in on the machine the
- * program runs on (`placeSecret`).
- */
+/** The file each variable's value is delivered in. */
 export type SecretLocations = Readonly<Record<string, string>>;
 
 const OF_ITS_MODE = SECRET_FILE_MODES.map(
@@ -69,13 +47,9 @@ const OF_ITS_MODE = SECRET_FILE_MODES.map(
 ).join(" -o ");
 
 /**
- * The lines that read each secret into its variable, delete its file and
- * export it, for `sh`.
- *
- * The file must be a regular file of this login's own, 0600 or 0400, as
- * `placeSecret` writes it. It is deleted whether or not it could be read. One
- * that cannot be read, or reads empty, stops the start with a sentence that
- * names the variable and the file, never what it holds.
+ * `sh` lines that read each secret into its variable. Its file is deleted
+ * whether or not it could be read, and a refusal names the variable and the
+ * file, never what it holds.
  */
 export function secretReaderLines(secrets: SecretLocations): string[] {
 	return Object.entries(secrets).flatMap(([name, file]) => {
@@ -94,8 +68,7 @@ export function secretReaderLines(secrets: SecretLocations): string[] {
 }
 
 /**
- * `argv` behind the reader: `sh` reads the secrets, then becomes the program.
- * `without` names variables the program must not find in the environment it
+ * `without`: variables the program must not find in the environment it
  * inherits, wherever they come from.
  */
 export function withSecretReader(
@@ -115,13 +88,7 @@ export function withSecretReader(
 	);
 }
 
-/** A small command on a delivery file: how long it may take, and how much it may say. */
-const briefly = () =>
-	({
-		deadline: OperationDeadline.in(30_000),
-		cancel: new CancellationToken(),
-		limits: PROBE_LIMITS,
-	}) as const;
+const DELIVERY_FILE_MS = 30_000;
 
 /** Take delivery files no start read away now, rather than at the next sweep. */
 export async function dropSecrets(
@@ -130,29 +97,24 @@ export async function dropSecrets(
 ): Promise<void> {
 	if (files.length === 0) return;
 	await host
-		.exec({ argv: ["rm", "-f", "--", ...files], ...briefly() })
+		.exec({ argv: ["rm", "-f", "--", ...files], ...briefly(DELIVERY_FILE_MS) })
 		.catch(() => undefined);
 }
 
+const OWN_FILE_ONLY = "DevHub はシークレットを自分のファイルにだけ書きます";
+
 /**
- * Write one secret into DevHub's own directory on `host` (this Mac or
- * another machine), `~/.devhub/secrets/<file>`, for the program about to start
- * there to read and delete (`secretReaderLines`), and say where it is: the
- * value on the connection's stdin (`umask 077; cat >`), never in an argv.
- * The directory is this login's own, 0700 and no link (`privateDirectoryLines`); the value
- * goes into a file of its own made there
- * (named by a random token DevHub sends, made exclusively), 0600, which is
- * renamed into place, so two placements at once each write whole and the
- * last one stays. The value's length goes ahead of it, as the first line of
- * stdin: what arrives short (a connection cut while it was sent) is refused,
- * never kept. One that fails, or is ended by a hang-up, an interrupt or a
- * termination, removes its temporary file: the clean-up is in place, knowing
- * the file's name, before the file is made. A kill no shell can catch
- * (SIGKILL) leaves it, as a dotted file the next placement sweeps.
+ * Write one secret into DevHub's own directory on `host`, and say where it is:
+ * the value on the connection's stdin, never in an argv.
  *
- * Each placement first sweeps the directory of files older than
- * `SWEEP_MINUTES`: a delivery is read within seconds, so an older one is a
- * start's that never read it (or a copy an earlier DevHub kept there).
+ * It goes into a file of its own, renamed into place, so two placements at once
+ * each write whole and the last one stays. Its length goes ahead of it: what
+ * arrives short (a connection cut while it was sent) is refused, never kept. A
+ * kill no shell can catch (SIGKILL) leaves the file, a dotted one the next
+ * placement sweeps.
+ *
+ * A delivery is read within seconds, so one older than `SWEEP_MINUTES` is a
+ * start's that never read it.
  */
 export async function placeSecret(
 	host: Pick<Runtime, "exec" | "names">,
@@ -168,21 +130,16 @@ export async function placeSecret(
 		...privateDirectoryLines('"$d"', "secrets"),
 		`find "$d" -type f -mmin +${String(SWEEP_MINUTES)} -exec rm -f {} + 2>/dev/null`,
 		'f="$d/$1"',
-		'[ ! -L "$f" ] || { printf "%s\\n" "$f はシンボリックリンクです。DevHub はシークレットを自分のファイルにだけ書きます" >&2; exit 1; }',
-		'[ ! -d "$f" ] || { printf "%s\\n" "$f はフォルダです。DevHub はシークレットを自分のファイルにだけ書きます" >&2; exit 1; }',
-		// The length, as the first line of stdin, then the value itself.
+		`[ ! -L "$f" ] || { printf "%s\\n" "$f はシンボリックリンクです。${OWN_FILE_ONLY}" >&2; exit 1; }`,
+		`[ ! -d "$f" ] || { printf "%s\\n" "$f はフォルダです。${OWN_FILE_ONLY}" >&2; exit 1; }`,
 		'IFS= read -r want || { printf "%s\\n" "DevHub がシークレットの前に長さを送らなかったため、何も保存しませんでした" >&2; exit 1; }',
 		// What came in its place is never said: it may be the secret itself.
 		'case $want in "" | *[!0-9]*) printf "%s\\n" "DevHub がシークレットの前に送った長さを読めなかったため、何も保存しませんでした" >&2; exit 1 ;; esac',
-		// The copy's own file, named before it exists by a random token
-		// DevHub sends (`$2`; a process id is unique only in one PID
-		// namespace, and two hosts may share this home), made exclusively:
-		// a name taken fails, never overwrites. Gone however this ends
-		// before the rename: an exit, or a hang-up of the connection, an
-		// interrupt or a kill, each as its own code. The clean-up knows the
-		// name before the file is made, so no moment leaves it behind —
-		// `t=$(mktemp …)` did: a hang-up between the file made and its name
-		// kept left it.
+		// Made exclusively: a name taken fails, never overwrites. A random token
+		// DevHub sends (`$2`) names it, since a process id is unique only in one
+		// PID namespace and two hosts may share this home; and the clean-up knows
+		// the name before the file is made, so no hang-up between the two leaves it
+		// behind, as one with `t=$(mktemp …)` would.
 		't="$d/.devhub-secret.$2"',
 		"trap 'rm -f \"$t\"' EXIT",
 		"trap 'rm -f \"$t\"; exit 129' HUP",
@@ -200,10 +157,10 @@ export async function placeSecret(
 	const result = await host.exec({
 		argv: machineScript(script, [file, freshSlot()], "devhub-secret"),
 		stdin: Buffer.concat([Buffer.from(`${String(bytes.length)}\n`), bytes]),
-		...briefly(),
+		...briefly(DELIVERY_FILE_MS),
 	});
 	const path = result.stdout.toString("utf8").trim();
-	if (result.code !== 0 || path === "") {
+	if (!succeeded(result) || path === "") {
 		const said = programSaid(result.stderr.toString("utf8"));
 		const failed = `DevHub はシークレットを渡すファイル ${file} を ${machinePrefix(host.names)}~/${LIVE_DIRECTORY.secrets} に置けませんでした`;
 		throw new Refusal(
@@ -214,10 +171,7 @@ export async function placeSecret(
 	return path;
 }
 
-/**
- * Every variable of one start, placed under `slot`: all of them, or none
- * left on `host` when one cannot be.
- */
+/** All of them, or none left on `host` when one cannot be placed. */
 export async function placeSecrets(
 	host: Pick<Runtime, "exec" | "names">,
 	slot: string,
@@ -243,7 +197,6 @@ function isDeliveryFile(file: string): boolean {
 	);
 }
 
-/** A slot for a program's own delivery files: at random. */
 export function freshSlot(): string {
 	return randomBytes(12).toString("hex");
 }
@@ -257,19 +210,16 @@ export function installSecretResolver(
 	installed = resolver;
 }
 
-/** What a program started with a profile gets: its variables, and where its secrets are. */
 export interface ProfileProcess {
 	readonly env: Record<string, string>;
 	readonly secrets: SecretLocations;
 }
 
-/** What of a profile its programs' environment is made from. */
 export type ProcessProfile = Pick<
 	AgentProfile,
 	"displayName" | "env" | "args" | "secretEnv"
 > & { readonly id: AgentProfileId };
 
-/** A profile as settings have it, as `profileProcess` reads it. */
 export function processProfileOf(
 	profile: ConfiguredAgentProfile,
 ): ProcessProfile {
@@ -295,10 +245,6 @@ export class PlaintextSecretRefused extends Refusal {
 	}
 }
 
-/**
- * A profile's own variables, without its secrets. One that gives a key as
- * plain text (`plaintextSecretsProblem`) is refused.
- */
 export function profileEnvironment(
 	profile: ProcessProfile,
 ): Record<string, string> {
@@ -309,18 +255,9 @@ export function profileEnvironment(
 }
 
 /**
- * A profile as the environment of a program DevHub starts with it on `host`:
- * the one place that is made. `host` is asked for only when the profile
- * names secrets: a profile without any needs nothing of the machine here.
- *
- * - A profile that gives a key as plain text (`plaintextSecretsProblem`) is
- *   refused, never started with it.
- * - Each of its `secretEnv` is resolved now and placed on `host` for the
- *   program's launch to read and delete: under `slot` (`<slot>.<VARIABLE>`),
- *   the Agent's id for a GUI Agent's host, whose reader reads the same paths
- *   at every start; a fresh one for any other program. One that cannot be
- *   resolved or placed is refused, saying which and why, and those placed
- *   before it are taken away again: no start will read them.
+ * `machine` is asked for only when the profile names secrets: one without any
+ * needs nothing of the machine here. `slot` is the Agent's id for a GUI Agent's
+ * host, whose reader reads the same paths at every start.
  */
 export async function profileProcess(
 	profile: ProcessProfile,

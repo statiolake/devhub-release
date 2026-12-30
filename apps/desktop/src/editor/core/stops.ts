@@ -1,5 +1,3 @@
-/** Going from stop to stop of a list, as `]d` and `]c` do. */
-
 /** The stop `count` on from `from` in `direction`, round the list's ends; `list` is in order and holds one at least. */
 export function stopFrom<T>(
   list: readonly T[],

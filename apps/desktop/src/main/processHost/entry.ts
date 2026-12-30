@@ -1,17 +1,8 @@
 /**
- * The process host: a utility process that starts DevHub's children.
- *
- * Main asks (`client.ts`); this runs each bounded command with
- * `runChildHere` and each long-lived stream with `runStreamHere`, the same
- * code that runs them anywhere else, and sends back what they printed and how
- * they ended — a stream's bytes to the port it came with, when it came with
- * one. It holds nothing between runs and decides nothing: deadlines,
- * cancellation and what a failure means stay in main (`runBounded`,
+ * The process host: a utility process that starts DevHub's children
+ * (`docs/process-model.md`). It holds nothing between runs and decides nothing:
+ * deadlines, cancellation and what a failure means stay in main (`runBounded`,
  * `openByteStream`).
- *
- * It exists because `spawn` is synchronous on the calling thread, and from
- * main it held the thread every pane's keys and every page's IPC wait on
- * (docs/process-model.md).
  */
 
 import type { EventPort } from "../../ipc/eventPort.js";
@@ -27,7 +18,6 @@ import {
 } from "../terminal/streamRun.js";
 import { streamEndsOf, type FromHost, type ToHost } from "./protocol.js";
 
-/** What comes with a message: a sink, a source and a link port each. */
 const port = parentPort<EventPort>("the process host");
 const runs = new Map<number, ChildRun>();
 const streams = new Map<number, StreamRun>();

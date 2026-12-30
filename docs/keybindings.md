@@ -20,41 +20,33 @@ args = []                 # its arguments, if it takes any
 ```
 
 - **One table.** DevHub's defaults and the person's `[[keybindings]]`
-  (`settings.toml`) are the same table. The person's binding on the same
-  keys in the same place **replaces** the default; `command = ""`
-  **removes** it. Nothing else is special: no precedence, no `when`
-  clauses, no per-surface keymap files.
-- **Platforms are a value of the row.** `on` names the platforms a row
-  is for (`mac`, `windows`, `linux`; one or a list, as `in`; none: every
-  one). Every default DevHub ships is a row of the same shape
-  (`defaultRows` in `model/keybindings.ts`: each command's `defaultKeys` in
-  `model/commands.ts`, the `pane` lines' `PANE_DEFAULT_KEYS`, the page
-  places' `PAGE_PLACES`), read by the reader of yours, so any of them
-  may say `on` (a browser's `Cmd+R` is `on = "mac"`, its `Ctrl+R`
-  `on = ["windows", "linux"]`), and on each platform the one rule above
-  merges the rows for it: a row of yours on the same keys in the same
-  place replaces the default there, and only on the platforms both are
-  for. There is no keymap per platform and no second table. The Editor's
-  grammar (its registry's entries' `keys`, `editor/core/registry.ts`) is
-  keys of the same shape: a key alone is for every platform and every mode
-  of its entry, `{ keys, on, in }` for the platforms `on` names (tested by
-  the same `appliesOn`) and the entry's modes `in` names (the Mac's `<D-s>`
-  writes in visual mode and is the last picker in normal mode), so the Editor's
-  defaults in its modes differ by platform as the others do (its GUI keys
-  are Command's on the Mac and Control's on Windows and Linux where Vim has
-  no Control key there: `docs/editor.md` "GUI keys the editor owns"), and a
-  row of yours in its modes, with or without `on`, replaces the default on
-  the same keys there. Settings (キーボード) lists the table by its lines
+  (`settings.toml`) are the same table. The person's binding on the same keys
+  in the same place, on the platforms both are for, **replaces** the default;
+  `command = ""` **removes** it. Nothing else is special: no precedence, no
+  `when` clauses, no per-surface keymap files.
+- **Platforms are a value of the row.** `on` names the platforms a row is for
+  (`mac`, `windows`, `linux`; one or a list, as `in`; none: every one). Every
+  default DevHub ships is a row of the same shape (`defaultRows` in
+  `model/keybindings.ts`: each command's `defaultKeys` in `model/commands.ts`,
+  the `pane` lines' `PANE_DEFAULT_KEYS`, the page places' `PAGE_PLACES`), read
+  by the reader of yours, so any of them may say `on` (a browser's `Cmd+R` is
+  `on = "mac"`, its `Ctrl+R` `on = ["windows", "linux"]`). The Editor's
+  grammar (its registry's entries' `keys`, `editor/core/registry.ts`) is keys
+  of the same shape: a key alone is for every platform and every mode of its
+  entry, `{ keys, on, in }` for the platforms `on` names (tested by the same
+  `appliesOn`) and the entry's modes `in` names (the Mac's `<D-s>` writes in
+  visual mode and is the last picker in normal mode; `docs/editor.md` "GUI
+  keys the editor owns"). Settings (キーボード) lists the table by its lines
   (`keyLines`: every command, the `pane` lines, the page places' commands and
   what else you bound) under the place each works in, and records a line's
   keys where the line's own are; the keys the Editor's modes ship are its
-  registry's and are written here only. It edits a key on the platform it
-  runs on: when a line's keys differ by platform, the edit is for that platform alone
-  and leaves the others' rows as they were. A platform
-  DevHub does not know is refused at `keybindings[i].on`; every row is
-  checked whatever platform it is for, and the conflicts on every
-  platform (one on some platforms only names them), so one
-  `settings.toml` reads the same on each machine it goes to.
+  registry's and are written here only. It edits a key on the platform it runs
+  on: when a line's keys differ by platform, the edit is for that platform
+  alone and leaves the others' rows as they were. A platform DevHub does not
+  know is refused at `keybindings[i].on`; every row is checked whatever
+  platform it is for, and the conflicts on every platform (one on some
+  platforms only names them), so one `settings.toml` reads the same on each
+  machine it goes to.
 - **Layers, outermost first.** A key passes main's layer (in front of every
   web contents, `main/shell/keyboard.ts`), which takes the `global`
   bindings and the focused region's; then, in the Editor, its engine, which
@@ -91,8 +83,8 @@ character (`<S-Tab>`). `D` is Command, `M` Option (or Alt), `C` Control.
 | `move`                                                            | what can be moved: a Sidebar row, a task, the Smart Buttons      |
 | `popover`                                                         | a popover that shows one thing after another (the board's)       |
 
-Which region a pane's page is, is a table by its kind (`KEY_PLACE` in
-`model/pageKinds.ts`): a terminal, an Agent's own included, is `terminal`;
+Which region a pane's page is, is a table by its kind (`PAGE_KIND` in
+`model/page.ts`): a terminal, an Agent's own included, is `terminal`;
 an Agent's conversation, a group's chat and the Orchestrator's board are
 `agents`; an Editor's window, its file tree included, is `editor`; a browser
 pane is `browser` in its page and `pageHost` in the strip and toolbar round
@@ -189,19 +181,17 @@ in `global` are the same call.
 
 ## The prefix
 
-**Every key that acts on DevHub's own UI is typed after the prefix,
-`<D-q>`.** Moving between panes, making, closing and arranging them, tabs,
-Workspaces, the Sidebar, the pickers, the command line: each has its key
-under the prefix and nowhere else, so the key is the same whatever kind of
-pane has the keyboard (an Editor window, a terminal, an Agent, a browser
-view, an extension's page). A kind binds no key of its own for these: the
-Editor has no `<C-w>` keys and no `gt` / `gT` by default
-(`<C-w>` in normal mode is free to bind; unbound, `<C-w>v` or `gt` says once
-where these keys are, `core/absentKeys.ts`; its Ex commands `:sp`, `:vs`, `:tabnew`,
-`:q`, `:tabnext`… stay, the rule is about keys). The file tree has no
-key of its own either: it is a page like any other, a row (ファイルツリー)
-of the new-page picker that `<D-q>c`, `<D-q>v` and `<D-q>s` put up
-(`docs/editor.md`, "The file tree"). A `<D-q>`
+**Every key that acts on DevHub's own UI is typed after the prefix, `<D-q>`.**
+Moving between panes, making, closing and arranging them, tabs, Workspaces,
+the Sidebar, the pickers, the command line: each has its key under the prefix
+and nowhere else, so the key is the same whatever kind of pane has the
+keyboard (an Editor window, a terminal, an Agent, a browser view, an
+extension's page). A kind binds no key of its own for these: the Editor has no
+`<C-w>` keys and no `gt` / `gT` by default (`<C-w>` in normal mode is free to
+bind; unbound, it says once where these keys are, `docs/editor.md` "Feedback";
+its Ex commands `:sp`, `:vs`, `:tabnew`, `:q`, `:tabnext`… stay, the rule is
+about keys). The file tree has none either: it is a row (ファイルツリー) of the
+new-page picker that `<D-q>c`, `<D-q>v` and `<D-q>s` put up. A `<D-q>`
 sequence typed in a terminal is main's: no key of it reaches the program
 (`<D-q><D-q>` sends the prefix).
 
@@ -210,30 +200,24 @@ sequence typed in a terminal is main's: no key of it reaches the program
 **A page gets every key it could want.** A pane's page — a terminal and its
 program, an Agent, a conversation, the Editor, a browser tab, an
 extension's page — is a whole application, and a key DevHub takes without
-the prefix is a key its people lose. So a binding of DevHub's that is not
-specific to the page it is pressed in (DevHub-wide: Back, the panes, the
-Sidebar, the pickers) is **always after `<D-q>`**, and a key without the
-prefix is either the page's own or a convention the page cannot have
-anyway. Nothing DevHub-wide gets a second, unprefixed key "for
-convenience"; one place's binding may not be a prefix of another's
-(below).
+the prefix is a key its people lose. So a key without the prefix is either
+the page's own or a convention the page cannot have anyway, and nothing
+DevHub-wide (Back, the panes, the Sidebar, the pickers) gets a second,
+unprefixed key "for convenience".
 
 What DevHub binds without the prefix, every one of them, and why:
 
-| Key                                                                                                                                                                             | Where                                                 | Does                                                                                                        | Why it is not after the prefix                                                       |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `<D-->` `<D-=>` `<D-_>` `<D-+>` / `<D-0>` `<D-)>`                                                                                                                               | a terminal, an Agent, a group, the board              | the terminal text smaller / larger / back (`terminal_zoom_*`)                                               | that page's own text size, as a terminal app's `Cmd+-` / `Cmd+=` / `Cmd+0`           |
-| `<D-f>`, `<F3>` `<S-F3>`; on Windows and Linux `<C-f>`, in a terminal `<C-S-f>`                                                                                                 | a page the find bar searches                          | find in it, the next match, the previous (`find_in_page*`, "Find in a page")                                | that page's own find, as every app has it; with nothing to do, the key is the page's |
-| the Editor's modes (`docs/editor.md`)                                                                                                                                           | the Editor                                            | its Vim, its pickers (`<D-e>` `<D-t>` `<D-f>` `<D-s>`; off the Mac `<C-S-e>` `<C-S-t>` `<C-S-f>` `<C-S-s>`) | the Editor page's own keys                                                           |
-| `Cmd+[` `Cmd+]`, `Cmd+L`, `Cmd+R`, `Cmd+T`, `Cmd+W`, `Cmd+Shift+N`, `Cmd+Shift+O`, `Cmd+Shift+C`, zoom; on Windows and Linux `Ctrl` with the key and `Alt+←` `Alt+→` (the page) | a browser tab and its pane's chrome                   | the tab's own Back, address, reload, tabs, … (`browser_*`, `docs/browser.md`)                               | the browser page's own keys, as a browser's on that platform                         |
-| `Cmd+C` `Cmd+X` `Cmd+V` `Cmd+A` `Cmd+Z`                                                                                                                                         | a field of DevHub's own chrome                        | edit (`main/shell/editingCommands.ts`)                                                                      | the field's own, the Mac's editing keys                                              |
-| `Cmd+Shift+M`, `Cmd+Return` (`Ctrl` on Windows and Linux), `Esc` / `Ctrl+C`                                                                                                     | a conversation                                        | dictate, send, stop the Agent                                                                               | the conversation page's own                                                          |
-| `Cmd+Shift+O`; on Windows and Linux `Ctrl+Shift+O`, `Ctrl+Shift+C`                                                                                                              | a terminal                                            | open the link at the cursor; copy                                                                           | the terminal's own, as in every terminal                                             |
-| `Alt+←` `→` `↑` `↓`, `Alt+Home`                                                                                                                                                 | a Sidebar row, a task on the board, the Smart Buttons | move it; back to its own place                                                                              | only what is moved has the keyboard                                                  |
-| `Alt+←`, on the Mac `Cmd+[`                                                                                                                                                     | the board's popover                                   | back to what it showed before                                                                               | only while the popover has the keyboard                                              |
-| `Option+Return`                                                                                                                                                                 | a conversation's list of settings                     | make the row what new sessions start with                                                                   | only while the list is open                                                          |
-| `Esc`, arrows, `Return`, `Tab`                                                                                                                                                  | a picker, a dialog, a menu, the Sidebar, a popover    | close, move, choose                                                                                         | only while that thing has the keyboard: its own keys, never a page's                 |
-| `<D-q>`                                                                                                                                                                         | everywhere                                            | the prefix                                                                                                  | `Cmd+Q` is the Mac's Quit: no page can have it anyway (`<D-q><D-q>` sends it on)     |
+| Key                                                                                                                                                                             | Where                                              | Does                                                                                                        | Why it is not after the prefix                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `<D-->` `<D-=>` `<D-_>` `<D-+>` / `<D-0>` `<D-)>`                                                                                                                               | a terminal, an Agent, a group, the board           | the terminal text smaller / larger / back (`terminal_zoom_*`)                                               | that page's own text size, as a terminal app's `Cmd+-` / `Cmd+=` / `Cmd+0`           |
+| `<D-f>`, `<F3>` `<S-F3>`; on Windows and Linux `<C-f>`, in a terminal `<C-S-f>`                                                                                                 | a page the find bar searches                       | find in it, the next match, the previous (`find_in_page*`, "Find in a page")                                | that page's own find, as every app has it; with nothing to do, the key is the page's |
+| the Editor's modes (`docs/editor.md`)                                                                                                                                           | the Editor                                         | its Vim, its pickers (`<D-e>` `<D-t>` `<D-f>` `<D-s>`; off the Mac `<C-S-e>` `<C-S-t>` `<C-S-f>` `<C-S-s>`) | the Editor page's own keys                                                           |
+| `Cmd+[` `Cmd+]`, `Cmd+L`, `Cmd+R`, `Cmd+T`, `Cmd+W`, `Cmd+Shift+N`, `Cmd+Shift+O`, `Cmd+Shift+C`, zoom; on Windows and Linux `Ctrl` with the key and `Alt+←` `Alt+→` (the page) | a browser tab and its pane's chrome                | the tab's own Back, address, reload, tabs, … (`browser_*`, `docs/browser.md`)                               | the browser page's own keys, as a browser's on that platform                         |
+| `Cmd+C` `Cmd+X` `Cmd+V` `Cmd+A` `Cmd+Z`                                                                                                                                         | a field of DevHub's own chrome                     | edit (`main/shell/editingCommands.ts`)                                                                      | the field's own, the Mac's editing keys                                              |
+| `Esc` / `Ctrl+C`                                                                                                                                                                | a conversation                                     | stop the Agent                                                                                              | the conversation page's own                                                          |
+| the keys of `field`, `screen`, `move` and `popover`, and `picker:makeDefault` ("Places")                                                                                        | what each place is                                 | its place's commands                                                                                        | only that thing has the keyboard, and the key is its own                             |
+| `Esc`, arrows, `Return`, `Tab`                                                                                                                                                  | a picker, a dialog, a menu, the Sidebar, a popover | close, move, choose                                                                                         | only while that thing has the keyboard: its own keys, never a page's                 |
+| `<D-q>`                                                                                                                                                                         | everywhere                                         | the prefix                                                                                                  | `Cmd+Q` is the Mac's Quit: no page can have it anyway (`<D-q><D-q>` sends it on)     |
 
 While a sequence waits for its next key, the title bar shows the keys so far
 (`⌘Q …`) and the Sidebar's rows wear their digits as long as a digit would
@@ -250,9 +234,7 @@ a page's region (`editor`, `terminal`, `agents`, `pageHost`,
 `browser`) or a page place (`PAGE_PLACE_NAMES`) may
 carry one.
 
-The defaults are rows of the one table (`PANE_DEFAULT_KEYS` in
-`model/paneCommands.ts` and `defaultKeys` in `model/commands.ts`, in
-`global`), each a command the `:` line and `devhub` run too. After `<D-q>`
+After `<D-q>`
 (this table has every one of them, and no other: `model/docs.test.ts`):
 
 | Key                                | Does                                                                                                                                                                                                        | Command                                                                              |
@@ -299,7 +281,7 @@ The defaults are rows of the one table (`PANE_DEFAULT_KEYS` in
 | `A` / `R`                          | a new Agent in this Workspace / start the Agent's session again                                                                                                                                             | `add_agent` / `restart_agent`                                                        |
 | `a` / `i`                          | send an Agent action / assign an issue (the picker)                                                                                                                                                         | `send_agent_action` / `open_issue_picker`                                            |
 | `u`                                | mark the Agent as unread                                                                                                                                                                                    | `mark_agent_unread`                                                                  |
-| `M`                                | manage the Agent or Workspace with the Orchestrator, or stop                                                                                                                                                | `toggle_workspace_managed`                                                           |
+| `M`                                | hand the Agent or Workspace over to the Orchestrator                                                                                                                                                        | `toggle_workspace_managed`                                                           |
 | `<D-S-t>`                          | reopen what was closed                                                                                                                                                                                      | `reopen_closed`                                                                      |
 | `<D-r>`                            | read branches, pull requests and issues again                                                                                                                                                               | `refresh_repositories`                                                               |
 | `<D-m>`                            | the notification history                                                                                                                                                                                    | `open_notification_history`                                                          |
@@ -389,8 +371,7 @@ just beneath it, until the next match is somewhere else. It searches:
 - a terminal, its whole history (`docs/terminal-mode.md`, "Find");
 - a browser tab's page (`docs/browser.md`, "Find in a page"), where Chromium's
   find knows no whole words: the switch is off and says so;
-- the Editor's Markdown preview (`docs/editor.md`, "Markdown preview"), where
-  the Editor's own `/` and `?` open the bar too.
+- the Editor's Markdown preview (`docs/editor.md`, "Markdown preview").
 
 An Editor window finds by its own `/`: there `find_in_page` is that, and
 `find_in_page_next` and `find_in_page_previous` are its `n` and `N`, by
@@ -404,8 +385,7 @@ no bar is open. An Agent's or a person's `:` line runs the same commands.
 **Keys act on what has the keyboard.** `x` and `r` close and rename the
 focused thing: with the keyboard in a pane, the pane and its tab, whatever
 it holds (an Agent's conversation as a file); on the Sidebar, the selected
-row. `n` / `p` go to the next or previous tab of the strip, or row on the
-Sidebar.
+row.
 
 ### The Editor's own keys
 
@@ -418,7 +398,7 @@ can name).
 | ------------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------- |
 | `<D-e>` / `<D-t>` (normal; `<C-S-e>` / `<C-S-t>` off the Mac) | the files / the buffers, in the picker        | `action:pickFiles` / `action:pickBuffers`            |                                                 |
 | `<D-f>` (normal; `<C-S-f>` off the Mac)                       | live grep, in the picker                      | `action:pickGrep`                                    | `/` (still `<D-f>` in visual, insert)           |
-| `<D-s>` (normal; `<C-S-s>` off the Mac)                       | the last picker again, as it was closed       | `action:pickResume`                                  | `:w` (still `<D-s>` in visual, insert)          |
+| `<D-s>` (normal; `<C-S-s>` off the Mac)                       | resume, as the prefix's `<D-s>`               | `action:pickResume`                                  | `:w` (still `<D-s>` in visual, insert)          |
 | `gh`, `K` (normal)                                            | hover                                         | `action:hover`                                       |                                                 |
 | `go`, `<C-]>` (normal)                                        | go to the definition                          | `action:definitionJump`                              |                                                 |
 | `gy` (normal)                                                 | go to the type's definition                   | `action:typeDefinition`                              |                                                 |
@@ -433,18 +413,14 @@ can name).
 | `<M-i>`, `<C-s>` (insert, on the Mac)                         | signature help                                | `insert:signatureHelp`                               |                                                 |
 | `<Tab>` (completion)                                          | accept the selected item, or the first        | `insert:acceptCompletion`                            |                                                 |
 
-Git's changes have stock Neovim's keys for the changes of a diff: `]c` and
-`[c` go to the next and the previous one (`motion:nextChange`,
-`motion:previousChange`), and `do` puts the one under the cursor back
-(`action:putBackChange`; `:[range]diffget` for a range). `docs/editor.md`,
-"Git: what changed".
+Git's changes have stock Neovim's keys for the changes of a diff: `]c`,
+`[c` and `do` (`docs/editor.md`, "Git: what changed").
 
-`grr` `grn` `gra` `gri` `grt` are no keys: `gr` is a command, not a
-prefix. The Editor's window keys (every one that begins with `<C-w>`), `gt` and `gT`
-have no default either, since the prefix does the same for every
-pane; each is still an entry a `[[keybindings]]` row can name
-(`action:splitVertically` …). `:sp` and `:vs` open below and to the right, as the
-prefix's `s` and `v` do, and the diagnostics at the cursor are `:diagnostic`.
+`grr` `grn` `gra` `gri` `grt` are no keys: `gr` is a command, not a prefix.
+The window and tab commands have none either ("The prefix";
+`action:splitVertically` … are their entries). `:sp` and `:vs` open below and
+to the right, as the prefix's `s` and `v` do, and the diagnostics at the
+cursor are `:diagnostic`.
 
 What needs logic is not a default but a `user:` command (below): a helper pane
 toggled at 40 %, copying the last command's output.
@@ -493,10 +469,9 @@ reaches the files of the Workspace's folder, as an extension does
 (`docs/extensions.md`, "The Editor API"): in a file from outside it,
 `ui.active()` is `undefined`.
 
-The file is read when DevHub starts. A change to it while DevHub runs is
-not taken at once: DevHub asks whether to reload it, showing the lines
-that changed, and runs the commands it has until you accept
-(`docs/decisions/settings-reload.md`).
+The file is read when DevHub starts, and a change to it while DevHub runs is
+asked about before it is taken (`docs/secrets.md`, "What the settings
+permit").
 
 A command lays out the panes with `ctx.layout.pane(words)`: one `pane`
 command as its words, answering what it said and its data (`pane list`'s
@@ -606,20 +581,15 @@ Every command is also run by name, with one grammar
   `'<,'>`, read by Vim's addresses), and a name may be abbreviated down to
   its declared abbreviation (`:s`, `:w`).
 - **The Editor's actions and aliases** are commands of the line too, by
-  the names bindings give them: `action:<id>` and `alias:<id>`, titled by
-  their entries, run in the focused Editor as their keys would be in the
-  mode the line was opened in (`docs/editor.md` "Actions on the command
-  line"). An Editor's command (an ex command, an action) is a disabled
-  item where there is no Editor, and an action of another mode than the
-  line's is disabled in it, saying why. The file tree's commands
-  (`files:<id>`) are too, run on the tree's cursor row from a line opened
-  in its window, and disabled on any other line.
-- **Every command is on the line**, an entry of its completion whether or
-  not it would do something now: one that would not is a disabled item.
-  The only ones left out cannot run from a line at all, and are listed in
-  one place with why (`NOT_ON_THE_LINE`, `model/commandLineEntries.ts`):
-  `forward_prefix` (a key to pass on, and a line has none) and the line
-  itself (`open_command_line`, the Editor's `:`).
+  the names bindings give them (`docs/editor.md` "Actions on the command
+  line"). The file tree's commands (`files:<id>`) are too, run on the
+  tree's cursor row from a line opened in its window, and disabled on any
+  other line.
+- **Every command is on the line**, whether or not it would do something now
+  ("Where it is typed"). The only ones left out cannot run from a line at all,
+  and are listed in one place with why (`NOT_ON_THE_LINE`,
+  `model/commandLineEntries.ts`): `forward_prefix` (a key to pass on, and a
+  line has none) and the line itself (`open_command_line`, the Editor's `:`).
 - **A button or a menu item runs a command**, the one its key and the
   line run (`runCommandLine` from a page, `runCommand` from a menu):
   the title bar's buttons, the browser pane's toolbar, the menu bar's
@@ -670,9 +640,7 @@ key it was. The rest follows from two facts, each in one place:
   (`editor/monaco/theme.ts`, put on by `ShellDocument` alone; the Editor
   reads it), the menu is the one completion menu. A search line
   (`editor/page/lineSearch.ts`) shows what it finds as it is typed, its
-  count at the field's end; why a line failed, and a command's usage
-  where there is no buffer, are under the field. A command's output of
-  more than one line is the Editor's output buffer, not the line's.
+  count at the field's end; why a line failed is under the field.
 - **The `:` line is a picker of the lines it can be** (`lineRows`,
   `model/commandLine.ts`). Under the field are the lines typed before,
   newest first; as one types, the ones that match and, while a command's name is
@@ -682,23 +650,19 @@ key it was. The rest follows from two facts, each in one place:
   only where it runs: it is read by what would run it, over the same table
   (`lineRuns`), so one that names nothing, or in a terminal one that is the
   Editor's, is not offered. A command that would do nothing here is a row
-  drawn disabled, as the menu's item is: the keys pass over it and a press on
-  it does nothing. `<Up>` with no row chosen brings back any line
+  drawn disabled, as its item is (below). `<Up>` with no row chosen brings back any line
   typed, one that was refused too, to be mended; `<Down>` goes back down
-  them to what was being typed. The history is main's
-  (`main/shell/commandLineHistoryFile.ts`: one file in the user data, read
-  at start and following every line run), so it outlives the app. A search
-  line has no list.
+  them to what was being typed. A search line has no list.
 
-  | Key                | Completion menu open                                     | Menu closed                                                      |
-  | ------------------ | -------------------------------------------------------- | ---------------------------------------------------------------- |
-  | `<Down>` / `<C-n>` | next candidate                                           | next row                                                         |
-  | `<Up>` / `<C-p>`   | previous candidate                                       | previous row; with none chosen, the line typed before            |
-  | `<Tab>`            | take the chosen candidate, or the first; the menu closes | put the chosen row in the field; with none chosen, open the menu |
-  | `<CR>`             | take the chosen candidate                                | run the chosen row, else what is typed                           |
-  | `<PageDown>`       | —                                                        | a page of rows on; `<PageUp>` back                               |
-  | `<C-e>`            | close the menu, typed text back                          | —                                                                |
-  | any other key      | typed                                                    | typed; no row is chosen any more                                 |
+  | Key                | Completion menu open                                           | Menu closed                                                                                      |
+  | ------------------ | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+  | `<Down>` / `<C-n>` | next candidate                                                 | next row                                                                                         |
+  | `<Up>` / `<C-p>`   | previous candidate                                             | previous row; with none chosen, the line typed before                                            |
+  | `<Tab>`            | take the chosen candidate, or the first; the menu closes       | put the chosen row in the field; with none chosen, open the menu with its first candidate chosen |
+  | `<CR>`             | take the chosen candidate; with none chosen, run what is typed | run the chosen row, else what is typed                                                           |
+  | `<PageDown>`       | —                                                              | a page of rows on; `<PageUp>` back                                                               |
+  | `<C-e>`            | close the menu, typed text back                                | —                                                                                                |
+  | any other key      | typed                                                          | typed; no row is chosen any more                                                                 |
 
   With the menu closed the keys are the one picker's (`picker:down`,
   `picker:choose`, …), and the ones shown are its defaults.
@@ -753,15 +717,17 @@ key it was. The rest follows from two facts, each in one place:
 - **One history** (`editor/page/commandHistory.ts`): main keeps the `:`
   lines typed, for the window, whichever key opened the line and whatever
   it ran in, so a line typed after `:` comes back after `<D-q>:` and on
-  the Sidebar. As in Vim (`:help cmdline-history`), it holds the lines
+  the Sidebar. It is one file in the user data
+  (`main/shell/commandLineHistoryFile.ts`), read at start and following
+  every line run, so it outlives the app. As in Vim (`:help cmdline-history`), it holds the lines
   typed, not the ones fed (a mapping, `:normal`). A `/` `?` line is a
   pattern, another kind of line: its history is the Editor's search
   history (`core/search.ts`).
 - **It is one line of the Editor's own component** (`lineEditor.ts`):
   Monaco and the Vim engine with the person's bindings, opened in insert
-  mode. The lines of its kind typed before are the lines above it, as in
-  Vim's command-line window, so `<Up>` and `k` reach them, `<Esc>` is
-  normal mode and `<Esc>` there leaves, `<C-r>` puts a register.
+  mode, so `<Esc>` is normal mode and `<C-r>` puts a register. A search
+  line's earlier ones are the lines above it, as in Vim's command-line
+  window, so `<Up>` and `k` reach them.
 - **One table** names every command, wherever the line is: DevHub's
   (`add_workspace`; a page's `show_page:<owner/repo>`,
   which opens it as a pane; an extension's `ext:<owner/repo>:<id>` and its
@@ -799,18 +765,9 @@ key it was. The rest follows from two facts, each in one place:
   never silently dropped. A `/` `?` line is a pattern, always the
   Editor's. What a line DevHub ran says back (`LineAnswer`): refused, or a
   command with nothing to act on now, the line opens again with what was
-  typed and why under it; a command's usage (`--help`) is the output
-  buffer `:{name} --help` in an Editor, as the Editor's own commands' is
-  (`docs/editor.md` "Command output"), and under the line where there is
-  no Editor, which has no buffers.
-- **Its own keys** are few, as a list's Return is a widget's: `<CR>` runs
-  the cursor's line as it reads (with an item of the menu selected it
-  takes that item first, and the next `<CR>` runs), `<C-c>` and
-  `<Esc>` in normal mode close it, and `<Tab>` completes in insert mode:
-  it opens the menu with its first item selected, and while the menu shows
-  it takes the selected item (the first when none is selected) and closes
-  the menu, as `<Tab>` does in a buffer (`insert:acceptCompletion`). It
-  never goes through the items. A paste is one line, however it comes:
+  typed and why under it; a command's usage (`--help`) goes where
+  `docs/editor.md` "Command output" says.
+- **A paste is one line**, however it comes:
   the clipboard's event and every key bound to the paste act (`<Paste>`;
   the Mac's `<D-v>`, insert mode's `<C-v>` on Windows and Linux, a key of
   yours bound to `insert:guiPasteInsert` or `alias:guiPaste`) reach the
@@ -841,12 +798,9 @@ key it was. The rest follows from two facts, each in one place:
   (`<C-n>`, `<C-p>`, the cursor keys, a click) puts its text in the
   line in place of what was typed, as Neovim's wildmenu inserts the match
   it goes to, and the menu keeps the items it offered for what was typed,
-  so `<C-n>` goes on through them. `<Tab>` ends it: the selected item (the
-  first when none is) stays in the line and the menu closes.
-  `<CR>` with an item selected does the same, and the next `<CR>` runs
-  the line; `:w<CR>` writes while the menu merely offers `wall`, since
-  nothing selected is nothing in the line. `<C-e>` puts back what was typed and closes the menu
-  (`:help 'wildmenu'`); any other key goes on from the line as it reads.
+  so `<C-n>` goes on through them (`:help 'wildmenu'`). `:w<CR>` writes
+  while the menu merely offers `wall`, since
+  nothing selected is nothing in the line.
 
 ### Schemas
 

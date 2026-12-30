@@ -1,9 +1,3 @@
-/**
- * A Workspace's files, listed for a question of the picker page
- * (`QuickPickRequestWire.files`): the Editor's own search on the Workspace's
- * machine (`editorHost/search.ts`), one at a time.
- */
-
 import type { WorkspaceId } from "../../model/ids.js";
 import type { EditorSearchEventWire } from "../../ipc/editorFiles.js";
 import type { AppModel } from "../../model/appModel.js";

@@ -1,6 +1,6 @@
 /**
- * The downloads of one Workspace's tabs, each followed until it ends, the
- * newest twenty: what the toolbar draws and `browser downloads` lists.
+ * The downloads of one Workspace's tabs, each followed until it ends: the
+ * newest `KEPT`.
  */
 
 import type { AgentId } from "../../model/ids.js";
@@ -20,9 +20,8 @@ export class DownloadList {
 	}
 
 	/**
-	 * A download, followed until it ends; `waiting` while the person is asked
-	 * whether it may go on. What this returns is told their answer: nothing
-	 * for a yes, why for a no.
+	 * `asking`: the person is asked whether it may go on. What this returns is
+	 * told their answer: nothing for a yes, why for a no.
 	 */
 	track(
 		item: Electron.DownloadItem,

@@ -15,13 +15,13 @@ export interface PageDocument {
 	readonly document: number;
 }
 
-/** The document a tab shows now. Its documents are counted already (`DocumentGuard.watched`). */
+/** Its documents are counted already (`DocumentGuard.watched`). */
 export const documentNow = (tab: BrowserTab): PageDocument => ({
 	origin: webAddress(tab.contents.getURL())?.origin,
 	document: tab.mux.guard.document(),
 });
 
-/** Why a tab does not show `of` any more, before 「ため」; undefined: it does. */
+/** Before 「ため」; undefined: it still shows `of`. */
 export function documentWent(
 	tab: BrowserTab,
 	of: PageDocument,

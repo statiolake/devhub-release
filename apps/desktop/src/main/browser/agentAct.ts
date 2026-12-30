@@ -1,14 +1,11 @@
 /**
  * One act of an Agent on the browser, whichever road it came by: a verb
  * (`driver.ts`), a call of a script's (`script.ts`) or a CDP command
- * (`cdpEndpoint.ts`). May this Agent act, does the person have the browser,
- * then the act, then what came of it in the log: asked, held and written
- * here only, so a road has nothing of these to forget.
+ * (`cdpEndpoint.ts`). It is asked, held and logged here only, so a road has
+ * nothing of these to forget.
  *
- * Every refusal and every failure is logged, with what the Agent was told.
- * What an act was given is not: a road names what its log line says of it
- * (`target`, `textLength`), never its parameters, and what the log says is
- * masked as it is written (`AuditLog.record`).
+ * What an act was given is not logged: a road names what its log line says of
+ * it (`target`, `textLength`), never its parameters.
  */
 
 import { keeps } from "../../model/browserContainer.js";
@@ -18,7 +15,6 @@ import { NotTheAgentsTurn } from "./control.js";
 import { NotAllowed } from "./policy.js";
 import { pageOf, type BrowserTab, type WorkspaceBrowser } from "./types.js";
 
-/** What an act is, in its log line. */
 interface Named
 	extends AgentOnRoad,
 		Pick<AuditEntry, "action" | "target" | "textLength"> {
@@ -27,23 +23,21 @@ interface Named
 }
 
 export interface AgentAct extends Named {
-	/** The act in the pane's words; its action and target when absent. */
+	/** In the pane's words. Absent: its action and target. */
 	readonly label?: string;
 	/**
-	 * While the person has the browser: refused, told to wait for them; or
-	 * held until they hand it back; or done all the same, since it only
-	 * watches.
+	 * While the person has the browser: `waits` is held until they hand it back;
+	 * `goes on` only watches.
 	 */
 	readonly person: "refused" | "waits" | "goes on";
 	/** An Agent with no grant may too: it says what it may do. */
 	readonly free?: boolean;
 }
 
-/** What an act under way tells of itself. */
 export interface Doing {
-	/** It acts on this tab: the Agent operates the page from here. */
+	/** The Agent operates the page from here. */
 	on(tab: BrowserTab): void;
-	/** It is about this tab, and leaves its page alone. */
+	/** Its page is left alone. */
 	about(tab: BrowserTab, detail?: string): void;
 	/** It is, or a part of it is, on a page nothing is kept of: its line is this run's only. */
 	unkept(): void;
@@ -51,7 +45,6 @@ export interface Doing {
 	unheeded(why: string): void;
 }
 
-/** One act of an Agent's: `run`, when it may, and the log of what came of it. */
 export function act<T>(
 	browser: WorkspaceBrowser,
 	asked: AgentAct,
@@ -78,7 +71,7 @@ export function act<T>(
 	});
 }
 
-/** `run`, and one line of what came of it: also for an Agent with no browser to act on. */
+/** Also for an Agent with no browser to act on. */
 export async function logged<T>(
 	audit: AuditLog,
 	asked: Named,
@@ -95,7 +88,7 @@ export async function logged<T>(
 			// Where the page is now; where it was, once it is gone.
 			...(on === undefined
 				? {}
-				: { tab: on.tab.id, url: pageOf(on.tab).url || on.url }),
+				: { tab: on.tab.number, url: pageOf(on.tab).url || on.url }),
 			kept,
 			action: asked.action,
 			...(asked.target === undefined ? {} : { target: asked.target }),
@@ -135,9 +128,8 @@ export async function logged<T>(
 }
 
 /**
- * The Agent's own JavaScript or CDP command, about to go to `tab`'s page:
- * refused on a page DevHub filled a secret into, and what it does to the
- * document remembered (`documentGuard.ts`).
+ * Before the Agent's own JavaScript or CDP command goes to `tab`'s page
+ * (`documentGuard.ts`).
  */
 export function agentCommand(
 	tab: BrowserTab,

@@ -1,9 +1,7 @@
-import { taskId } from "./orchestrationIds.js";
+import { aTaskId } from "./ids.testKit.js";
 import { linkId } from "./github.js";
-import { mutes } from "./escalationKinds.js";
-import { type RowKind, taskCondition, type Condition } from "./condition.js";
-import { describe, expect, it } from "vitest";
 import {
+  mutes,
   OK_REPLY,
   YES_REPLY,
   approveAnswer,
@@ -11,6 +9,8 @@ import {
   escalationQuickReplies,
   type EscalationKind,
 } from "./escalationKinds.js";
+import { type RowKind, taskCondition, type Condition } from "./condition.js";
+import { describe, expect, it } from "vitest";
 
 describe("an escalation's answers, by role", () => {
   const asked = (
@@ -42,7 +42,6 @@ describe("an escalation's answers, by role", () => {
       "credential_question",
     ] as const)
       expect(approveAnswer(kind)).toBeUndefined();
-    // The quick replies are the escalation's options, as it was shown.
     expect(escalationQuickReplies(asked("question", ["A", "B"]))).toEqual([
       "A",
       "B",
@@ -55,7 +54,6 @@ describe("an escalation's answers, by role", () => {
       OK_REPLY,
     ]);
     expect(escalationQuickReplies(asked("question", []))).toEqual([OK_REPLY]);
-    // A recommendation with no option of its own is 「はい」: no 「OK」 beside it.
     expect(escalationQuickReplies(asked("question", undefined, {}))).toEqual([
       YES_REPLY,
     ]);
@@ -93,12 +91,12 @@ describe("a mute of one card", () => {
 
   it("holds each event about that card, whatever its marks add, and no other card's", () => {
     const under = (card: string): Condition<"pr_under_closed_issue"> =>
-      taskCondition("pr_under_closed_issue", taskId(1), {
+      taskCondition("pr_under_closed_issue", aTaskId(1), {
         card: linkId(card),
         issue: linkId("https://github.com/acme/app/issues/2"),
       });
     const failing = (card: string, head?: string): Condition<"ci_failing"> =>
-      taskCondition("ci_failing", taskId(1), {
+      taskCondition("ci_failing", aTaskId(1), {
         card: linkId(card),
         ...(head === undefined ? {} : { head }),
       });

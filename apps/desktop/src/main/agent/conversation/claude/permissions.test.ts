@@ -1,5 +1,3 @@
-/** What Claude asks the person, and how each answer is written back. */
-
 import { describe, expect, it } from "vitest";
 import {
 	askingForBash,
@@ -145,7 +143,7 @@ describe("the permission fixture", () => {
 			},
 		]);
 		expect(adapter.transcript.requests).toEqual([]);
-		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(adapter.transcript.state).toEqual({ kind: "ready", turn: "none" });
 		expect(conversationStatus(adapter.transcript)).toBe("idle");
 	});
 
@@ -255,7 +253,7 @@ describe("the permission fixture", () => {
 			streaming: true,
 		});
 		expect(adapter.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "running",
 		});
 		expect(conversationStatus(adapter.transcript)).toBe("working");
@@ -265,7 +263,7 @@ describe("the permission fixture", () => {
 		const adapter = new ClaudeAdapter("boot-a");
 		const events = play(adapter, lines);
 		expect(events).toContainEqual({
-			type: "text-delta",
+			kind: "text-delta",
 			entry: entryId("assistant:msg_01:0"),
 			block: 1,
 			text: "I'll run ",
@@ -455,9 +453,7 @@ describe("permission requests", () => {
 	});
 
 	it("never deny with an empty message, which the API refuses for the rest of the session", () => {
-		// claude 2.1.328 turns the deny's `message` into an `is_error`
-		// tool_result's content; an empty one fails every later request with
-		// 400 "tool_result: content cannot be empty if `is_error` is true".
+		// `permissions.ts` says why.
 		for (const text of ["", "   "]) {
 			const adapter = askingForBash();
 			const [line] = adapter.encode({
@@ -718,7 +714,6 @@ describe("permission requests", () => {
 	it("are refused back to the CLI in a malformed shape, and the conversation goes on", () => {
 		const adapter = inTurn();
 		const step = adapter.received(canUseTool("p", { tool_name: 7, input: {} }));
-		// The CLI is not left waiting for an answer.
 		expect(step.replies.map((line) => JSON.parse(line))).toEqual([
 			{
 				type: "control_response",

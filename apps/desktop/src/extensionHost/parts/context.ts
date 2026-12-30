@@ -1,17 +1,8 @@
 /**
- * A part's `ExtensionContext` (`@devhub/api`), built over a transport to
- * the broker: every member is a message (`API_MEMBERS`), and what the
- * broker sends back (`BROKER_MESSAGES`) reaches the part's callbacks by
- * their subscription.
+ * A part's `ExtensionContext` (`@devhub/api`), built over a transport to the
+ * broker (`API_MEMBERS`, `BROKER_MESSAGES`).
  *
- * Pure (no `node:`): a `machine` or `toolchain` part's process uses it over
- * Node IPC (`runner.ts`), and a `ui` part's Worker over its port.
- *
- * The wire form is `API_MEMBERS`' (`model/extensions/apiMembers.ts`): a member's
- * arguments in order, as JSON; a Workspace's members carry the Workspace's
- * id first, a page's the page's, a list buffer's its own; a `Uint8Array` is
- * base64; a callback is the subscription. An answer of `null` is
- * `undefined` for the members whose result may be absent.
+ * Pure (no `node:`): a `ui` part's Worker uses it as a part's process does.
  */
 
 import { fromBase64, toBase64 } from "../../model/base64.js";
@@ -53,7 +44,6 @@ import {
 import { PermissionError } from "./api.js";
 import { keptUnlessFailed } from "../../model/keptUnlessFailed.js";
 
-/** How a part's context reaches the broker. */
 export interface PartTransport {
   call(
     member: string,
@@ -71,15 +61,13 @@ export interface PartTransport {
 }
 
 /**
- * How a part reads a file of a directory it served (`frames.serve`):
- * a process part's own `readConfined` under its permissions, base64. A
- * `ui` part has none (it serves nothing).
+ * How a part reads a file of a directory it served (`frames.serve`), base64. A
+ * `ui` part serves nothing and has none.
  */
 export type ServedReader = (directory: string, path: string) => Promise<string>;
 
 type Callback = (...args: never[]) => unknown;
 
-/** A refusal from the broker, as the part sees it. */
 export function partError(failure: unknown): unknown {
   if (failure instanceof RpcError && failure.code === RPC_ERRORS.permission) {
     const data = failure.data as
@@ -135,7 +123,6 @@ export class PartContext {
     this.ctx = this.#build(init);
   }
 
-  /** Another part's `part(role).call(method, …)`. */
   async callHandler(
     method: string,
     args: readonly JsonValue[],
@@ -148,7 +135,6 @@ export class PartContext {
     return (result ?? null) as JsonValue;
   }
 
-  /** A `BROKER_MESSAGES` entry for one of the part's subscriptions. */
   async event(
     message: string,
     subscription: string,
@@ -183,7 +169,6 @@ export class PartContext {
     }
   }
 
-  /** A member that may have no answer (`ApiMember.maybe`). */
   async #maybe<T>(member: ApiMemberName, args: readonly unknown[]): Promise<T> {
     const result = await this.#call(member, args);
     return (result === null && API_MEMBERS[member].maybe
@@ -193,6 +178,10 @@ export class PartContext {
 
   #notify(member: ApiMemberName, args: readonly unknown[]): void {
     this.#transport.notify(member, wire(args));
+  }
+
+  #newId(): string {
+    return `s${String(this.#next++)}`;
   }
 
   /**
@@ -205,7 +194,7 @@ export class PartContext {
     args: readonly unknown[],
     callbacks: Callback | readonly (Callback | undefined)[],
   ): Disposable {
-    const id = `s${String(this.#next++)}`;
+    const id = this.#newId();
     const messages = messagesFor(member);
     const list = typeof callbacks === "function" ? [callbacks] : callbacks;
     const listeners = new Map<string, Callback>();
@@ -335,9 +324,8 @@ export class PartContext {
     };
   }
 
-  /** One `frames.serve` call: a subscription the broker asks for each file. */
   async #serve(directory: string): Promise<never> {
-    const id = `s${String(this.#next++)}`;
+    const id = this.#newId();
     this.#subscriptions.set(
       id,
       new Map<string, Callback>([
@@ -414,8 +402,7 @@ export class PartContext {
         };
       },
       settings: {
-        // The language's value when it has one, else the global one: the
-        // one resolver's order, its buffer scope the page's alone.
+        // The page alone has a buffer's scope.
         get: <T extends Json>(
           name: string,
           at?: { readonly languageId: string },
@@ -460,7 +447,6 @@ export class PartContext {
         },
       },
       commands: {
-        // The title goes with the id: the command line lists both.
         register: (id, run, options) =>
           this.#subscribe(
             "commands.register",
@@ -480,10 +466,7 @@ export class PartContext {
         },
       },
       frames: {
-        // A call that holds a subscription: the broker asks it for each
-        // file a frame wants (`frames.read`).
         serve: (directory) =>
-          // Idempotent per directory: a page opened again serves the same.
           keptUnlessFailed(this.#served, directory, () =>
             this.#serve(directory),
           ),

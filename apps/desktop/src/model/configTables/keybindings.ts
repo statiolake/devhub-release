@@ -14,7 +14,6 @@ import { setting, type ConfigPart, type ValueRefusal } from "./declare.js";
 const KEY_EXAMPLE =
   '例: `keys = "<D-q><D-j>" in = "global" command = "show_terminal"`（`docs/keybindings.md`）';
 
-/** The first problem of the person's bindings together (`checkKeybindings`). */
 function bindingsRefusal(
   bindings: readonly KeybindingSpec[],
 ): ValueRefusal | undefined {
@@ -32,18 +31,17 @@ function bindingsRefusal(
 }
 
 /**
- * `[[keybindings]]`: the person's bindings, over DevHub's defaults
- * (`model/keybindings.ts`, `docs/keybindings.md`). Overrides only: a
- * default the file does not mention stays, so a file written today keeps
- * every key DevHub adds tomorrow; one it binds the same keys of in the
- * same place is replaced, and `command = ""` removes it.
+ * Overrides only: a default the file does not mention stays, so a file written
+ * today keeps every key DevHub adds tomorrow.
  */
 export const KEYBINDINGS = {
+  kind: "list",
   name: "keybindings",
   header: "[[keybindings]]",
   docs: "docs/keybindings.md",
   rule: bindingsRefusal,
   entry: {
+    kind: "table",
     keys: {
       keys: setting(
         { type: "string" },
@@ -98,12 +96,15 @@ export const KEYBINDINGS = {
   },
 } as const satisfies ConfigPart;
 
-/** The table `[keybindings]` of before the bindings were a list. */
+const BINDINGS_ARE_ENTRIES = `キーバインドは \`[[keybindings]]\` の項目で、それぞれ Vim 記法のキー列です。プレフィックスは各キー列の最初のキーとして書きます（${KEY_EXAMPLE}）。`;
+
 export const RETIRED_KEYBINDINGS = {
   "keybindings.prefix": {
-    moved: `キーバインドは \`[[keybindings]]\` の項目で、それぞれ Vim 記法のキー列です。プレフィックスは各キー列の最初のキーとして書きます（${KEY_EXAMPLE}）。`,
+    kind: "moved",
+    moved: BINDINGS_ARE_ENTRIES,
   },
   "keybindings.chords": {
-    moved: `各コードは \`[[keybindings]]\` の項目で、プレフィックスをキー列に含めて書きます（${KEY_EXAMPLE}）。`,
+    kind: "moved",
+    moved: BINDINGS_ARE_ENTRIES,
   },
 } as const;

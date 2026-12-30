@@ -1,12 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The find bar's search: an exact count over a long transcript without
- * holding up the page, a new query dropping the old one, only the matches on
- * view made into ranges, and a growing conversation searched only where it
- * grew.
- */
-
 import { SEARCH_SLICE_MS } from "../../model/find";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Box, type Layout, TranscriptSearch } from "./transcriptSearch";
@@ -25,7 +18,7 @@ function slices(after: () => void = () => {}) {
       };
     },
     pending: () => queue.length,
-    /** Run slices until none is left; how many ran. */
+    /** How many ran. */
     drain(): number {
       let ran = 0;
       while (queue.length > 0) {
@@ -50,7 +43,6 @@ function transcript(sections: number, text: (index: number) => string) {
   return root;
 }
 
-/** The entry a match is in. */
 function entryOf(match: Range): string | null {
   return match.startContainer
     .parentElement!.closest("[data-entry-id]")!
@@ -106,11 +98,10 @@ describe("a search over a long transcript", () => {
       timeout: 30_000,
     },
     () => {
-      // 2,000 entries of 1,000 letters: two million one-letter matches.
       const root = transcript(2_000, () => "a".repeat(1_000));
-      // The slices' clock: a millisecond each time it is read, so a slice
-      // gets the same few readings of it however fast this machine is, or
-      // however loaded. Between two readings it finds at most 1,024 matches.
+      // The slices' clock: a millisecond each time it is read, so a slice gets
+      // the same few readings of it however fast or loaded this machine is.
+      // Between two readings it finds at most 1,024 matches.
       let clock = 0;
       const perSlice: number[] = [];
       let counted = 0;
@@ -122,8 +113,6 @@ describe("a search over a long transcript", () => {
       const search = searchIn(root, run.schedule, () => (clock += 1));
       search.setQuery("a", { caseSensitive: false, word: false });
       expect(search.status().complete).toBe(false);
-      // The last match is current from the first slice on, the count growing
-      // above it.
       const first = search.status();
       expect(first.total).toBeGreaterThan(0);
       expect(first.current).toBe(first.total - 1);
@@ -135,9 +124,7 @@ describe("a search over a long transcript", () => {
         complete: true,
         current: 1_999_999,
       });
-      // Each slice stopped once its budget was read as spent: no more than a
-      // budget's worth of readings, 1,024 matches apart. A slice that did not
-      // stop would have found all two million.
+      // A slice that did not stop would have found all two million.
       expect(Math.max(...perSlice)).toBeLessThanOrEqual(
         (SEARCH_SLICE_MS + 1) * 1_024,
       );
@@ -159,13 +146,12 @@ describe("a search over a long transcript", () => {
     first.innerHTML = "<p>word and word</p>";
     first.removeAttribute(UNFILLED);
     search.refresh();
-    // The match that was current stays it, as the third now.
     expect(search.status()).toMatchObject({
       total: 3,
       current: 2,
       complete: true,
     });
-    // A chunk filled with nothing drawn in it ends the count as well.
+    // Filled with nothing drawn in it.
     first.setAttribute(UNFILLED, "e0");
     search.refresh();
     expect(search.status().complete).toBe(false);
@@ -203,10 +189,9 @@ describe("a search over a long transcript", () => {
     expect(search.status().current).toBe(total - 2);
     search.step(1);
     search.step(1);
-    // Around the ends of what is found so far: the topmost found.
+    // Around the ends of what is found so far.
     expect(search.status().current).toBe(0);
     run.drain();
-    // The same match, with every one above it now counted.
     expect(search.status()).toMatchObject({
       total: 2_000_000,
       current: 2_000_000 - total,
@@ -267,7 +252,6 @@ describe("the matches on view", () => {
     },
   };
 
-  // Two million matches, as above: generous for a loaded machine.
   it(
     "are all that become ranges, however many there are in all",
     {

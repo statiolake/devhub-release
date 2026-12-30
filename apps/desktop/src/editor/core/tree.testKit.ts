@@ -1,12 +1,13 @@
-import { withWindow } from "../session/model";
+import type { PageId } from "../../model/ids";
+import { aNumberedPageId } from "../../model/ids.testKit";
+import { withWindow, paneOf } from "../session/model";
 import { currentWindow } from "../session/model";
 import { editBuffer } from "../session/buffers";
 import { expect } from "vitest";
 /**
- * A fake of the Workspace's layout tree for the harness: a `SessionStore`
- * whose `pane` effects are recorded (`sent`) and answered by hand, as the
- * page's are by the tree (`page/controller.ts` `sendPane`), and the tabs it
- * reads (`SessionHost.tabs`).
+ * A fake of the Workspace's layout tree: `pane` effects are recorded (`sent`)
+ * and answered by hand, as the page's are by the tree (`page/controller.ts`
+ * `sendPane`).
  */
 
 import { machineFile } from "../../model/workspaceFile";
@@ -24,11 +25,10 @@ import { NO_TABS, type TreeTabs } from "../session/treeTabs";
 import { FakePending } from "./pending.testKit";
 
 export class FakeTree {
-  /** Every pane command sent, in order, as its words. */
+  /** In order, each as its words. */
   readonly sent: string[][] = [];
-  /** The answers not given yet, oldest first. */
+  /** Oldest first. */
   private readonly waiting: FakePending<void>[] = [];
-  /** What `SessionHost.tabs` reads. */
   tabs: TreeTabs = NO_TABS;
   readonly store: SessionStore;
 
@@ -47,7 +47,6 @@ export class FakeTree {
     });
   }
 
-  /** The words of the last pane command sent. */
   get last(): string[] | undefined {
     return this.sent[this.sent.length - 1];
   }
@@ -59,9 +58,8 @@ export class FakeTree {
   }
 
   /**
-   * The tree answers the oldest command: done, after `then` carried out
-   * what it did to the session (a window made, the keyboard moved), as
-   * the page has the tree's reading before the answer settles.
+   * `then` is what the oldest command did to the session (a window made, the
+   * keyboard moved): the page has the tree's reading before the answer settles.
    */
   async answer(then?: (session: Session) => SessionStep): Promise<void> {
     const pending = this.oldest();
@@ -86,34 +84,77 @@ export class FakeTree {
     };
     const buffer = Number(flag("--buffer"));
     const of = flag("--of");
-    const from = of?.startsWith("editor:") ? Number(of.slice(7)) : undefined;
+    const from = [...this.store.state.windows.keys()].find(
+      (window) => paneOf(window) === of,
+    );
     await this.answer((s) => {
-      const one = openWindow(s, {
+      const window = nextWindow(s);
+      const made = openWindow(s, window, {
         buffer,
         ...(from === undefined ? {} : { from }),
       });
       return words.includes("--focus")
-        ? andThen(one.step, (t) => goToWindow(t, one.window, { place: false }))
-        : one.step;
+        ? andThen(made, (t) => goToWindow(t, window, { place: false }))
+        : made;
     });
   }
 
-  /** The tree refuses the oldest command, in its words. */
   async refuse(message: string): Promise<void> {
     const pending = this.oldest();
     await pending.fail(message);
   }
 }
 
-/** A session in `root` with window 1 on `path` (else an empty buffer), current. */
+/** The page of the `number`th window a test makes. */
+export const aWindow = (number: number): PageId => aNumberedPageId(number);
+
+/** What the tree will call the window it makes next in `s`. */
+export const nextWindow = (s: Session): PageId => aWindow(s.windows.size + 1);
+
+/** With window 1 current, on `path` or an empty buffer. */
 export function oneWindow(path?: string, root = "/work"): Session {
-  const made = openWindow(emptySession(root).session, {});
-  let s = goToWindow(made.step.session, made.window, { place: false }).session;
-  if (path !== undefined) s = openPath(s, { file: machineFile(path) }).session;
-  return s;
+  const s = madeWindow(emptySession(root).session);
+  return path === undefined
+    ? s
+    : openPath(s, { file: machineFile(path) }).session;
 }
 
-/** The tree after a step that is not refused. */
+/** The tree made a window (`openWindow`) and gave it the keyboard. */
+export function madeWindow(
+  s: Session,
+  args: Parameters<typeof openWindow>[2] = {},
+): Session {
+  const window = nextWindow(s);
+  return must(
+    goToWindow(must(openWindow(s, window, args)), window, { place: false }),
+  );
+}
+
+/**
+ * What asks the tree for an Editor window on `buffer`, on `side` of window
+ * `of`'s place.
+ */
+export const splitWords = (
+  side: string,
+  buffer: number,
+  rest: readonly string[] = ["--focus"],
+  of = aWindow(1),
+): string[] => [
+  "split",
+  side,
+  "--of",
+  paneOf(of),
+  "--kind",
+  "editor",
+  "--buffer",
+  String(buffer),
+  ...rest,
+];
+
+/** Whether `step` asks the tree for a split. */
+export const splits = (step: SessionStep): boolean =>
+  step.effects.some((one) => one.type === "pane" && one.words[0] === "split");
+
 export function must(step: SessionStep): Session {
   expect(step.error).toBeUndefined();
   expect(step.beep).toBeUndefined();
@@ -130,15 +171,9 @@ export function store(...files: readonly string[]): SessionStore {
   return new SessionStore({ session: s, effects: [] });
 }
 
-/** One window on `/w/a.rs`, its buffer loaded. */
-export function onRustFile(): Session {
-  const s = must(
-    openPath(oneWindow(undefined, "/w"), { file: machineFile("a.rs") }),
-  );
-  return must(editBuffer(s, { buffer: 1 }));
-}
+export const onRustFile = (): Session => oneWindow("a.rs", "/w");
 
-/** The tree made the output's window (not given the keyboard). */
+/** The tree made the output's window, without the keyboard. */
 export function shownIn(s: Session, buffer: number): Session {
-  return must(openWindow(s, { buffer, from: 1 }).step);
+  return must(openWindow(s, nextWindow(s), { buffer, from: aWindow(1) }));
 }

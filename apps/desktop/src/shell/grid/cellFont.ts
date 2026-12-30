@@ -1,8 +1,4 @@
-/**
- * The font of DevHub's cell grids, the terminal panes: `[appearance]
- * terminal_font_family`, `terminal_font_size` and `terminal_line_height`,
- * drawn bolder with `terminal_font_thicken`.
- */
+/** The font and the cell of the terminal panes, as `[appearance]` sets them. */
 
 import { APPEARANCE } from "../../model/configTables/appearance";
 import {
@@ -18,7 +14,6 @@ import { measureFont, type FontSpec } from "./painter";
 const { terminal_font_size: SIZE, terminal_line_height: LINE_HEIGHT } =
   APPEARANCE.keys;
 
-/** The terminal panes' font as `appearance` has it: the settings' defaults until there is one. */
 export function cellFontOf(
   appearance:
     | (TerminalFont & { readonly terminalFontThicken: boolean })
@@ -30,7 +25,7 @@ export function cellFontOf(
   );
 }
 
-/** A terminal pane's cell in `font`, in the window's pixels at the panes' `zoom`. */
+/** In the window's pixels, at the panes' `zoom`. */
 export function terminalCell(
   font: MonospaceFont | undefined,
   zoom: number,
@@ -39,7 +34,6 @@ export function terminalCell(
   return { width: width * zoom, height: height * zoom };
 }
 
-/** The terminal panes' font, from the appearance's (`monospaceFontOf`). */
 export function terminalCellFont(
   font: MonospaceFont | undefined,
   thicken = false,

@@ -1,5 +1,3 @@
-/** `@devhub/api/std/log`: levelled lines into `ctx.log`. */
-
 import { describe, expect, it } from "vitest";
 import { logger } from "../../../../packages/extension-api/std/log/index.js";
 

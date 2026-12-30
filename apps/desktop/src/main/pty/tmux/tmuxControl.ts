@@ -6,7 +6,7 @@
  * between `%begin <time> <number> <flags>` and `%end` (or `%error`) with the
  * same number; `flags` is 1 for a command this client sent, 0 for the one it
  * was started with. Everything else is a notification, and none comes
- * inside a block. `%output %<pane> <bytes>` carries a pane's output with
+ * inside a block but `%config-error`, which attaching writes into its own. `%output %<pane> <bytes>` carries a pane's output with
  * every byte below a space, and the backslash, written as `\ooo` octal; it
  * is decoded back to bytes here, never to a string, since a UTF-8 character
  * can be split across two lines.
@@ -16,11 +16,7 @@
 
 import { isWhole } from "../../../model/wholeNumber.js";
 import { joinBytes } from "../../../model/joinBytes.js";
-import {
-	parseLayout,
-	type TmuxId,
-	type TmuxLayoutNode,
-} from "../../../model/tmuxWindowLayout.js";
+import type { TmuxId } from "../../../model/tmuxWindowLayout.js";
 
 export type ControlEvent =
 	| {
@@ -37,14 +33,6 @@ export type ControlEvent =
 			readonly lines: readonly string[];
 	  }
 	| {
-			readonly type: "layout-change";
-			readonly window: TmuxId;
-			readonly layout: TmuxLayoutNode;
-			/** What is shown: the zoomed pane alone, when one is zoomed. */
-			readonly visible: TmuxLayoutNode;
-			readonly flags: string;
-	  }
-	| {
 			readonly type:
 				| "window-add"
 				| "window-close"
@@ -52,36 +40,11 @@ export type ControlEvent =
 				| "unlinked-window-close";
 			readonly window: TmuxId;
 	  }
-	| {
-			readonly type: "window-renamed" | "unlinked-window-renamed";
-			readonly window: TmuxId;
-			readonly name: string;
-	  }
-	| {
-			readonly type: "window-pane-changed";
-			readonly window: TmuxId;
-			readonly pane: TmuxId;
-	  }
-	| {
-			readonly type: "session-changed";
-			readonly session: TmuxId;
-			readonly name: string;
-	  }
-	| {
-			readonly type: "session-renamed";
-			readonly session: TmuxId;
-			readonly name: string;
-	  }
-	| {
-			readonly type: "session-window-changed";
-			readonly session: TmuxId;
-			readonly window: TmuxId;
-	  }
-	| { readonly type: "sessions-changed" }
-	| { readonly type: "pane-mode-changed"; readonly pane: TmuxId }
-	| { readonly type: "pause" | "continue"; readonly pane: TmuxId }
+	| { readonly type: "pause"; readonly pane: TmuxId }
 	| { readonly type: "exit"; readonly reason: string }
-	| { readonly type: "message" | "config-error"; readonly text: string }
+	| { readonly type: "message"; readonly text: string }
+	/** `line`: what tmux refused of a configuration, in its words. */
+	| { readonly type: "config-error"; readonly line: string }
 	| {
 			readonly type: "subscription-changed";
 			readonly name: string;
@@ -97,7 +60,7 @@ const NL = 0x0a;
 const BACKSLASH = 0x5c;
 const DECODER = new TextDecoder();
 
-/** Decode `%output`'s escapes: `\ooo` is one byte. */
+/** `\ooo` is one byte. */
 export function unescapeOutput(
 	bytes: Uint8Array,
 	from = 0,
@@ -137,14 +100,6 @@ export function parseId(text: string | undefined): TmuxId | undefined {
 	return isWhole(n, 0) ? n : undefined;
 }
 
-/** Every pane of a layout, in order. */
-export function layoutPanes(
-	node: TmuxLayoutNode,
-): Extract<TmuxLayoutNode, { kind: "pane" }>[] {
-	if (node.kind === "pane") return [node];
-	return node.children.flatMap(layoutPanes);
-}
-
 /**
  * `word` as one word of what tmux parses, its configuration or a command
  * line: in single quotes, where tmux expands nothing (no `$`, no `~`, no
@@ -162,15 +117,12 @@ export function quoteWord(word: string): string {
 }
 
 /**
- * A tmux command-line argument: quoted (`quoteWord`) unless it is plain.
- * A newline would end the command line, so it is refused (`send-keys` text is
- * sent with `-H` hex where it can hold one).
+ * A tmux command-line argument: quoted (`quoteWord`) unless it is plain. A
+ * newline would end the command line, so it is refused.
  *
  * `$` is never plain: tmux's parser expands `$NAME` and `${NAME}` in an
- * unquoted word (`a$b` is `a`), and a `$` that ends the line is a syntax
- * error — the whole line refused. The `$` key, typed alone, is exactly that
- * line (`send-keys -K -c <client> -- $`, or `M-$`), so `$` could not be
- * typed into a terminal.
+ * unquoted word (`a$b` is `a`), and a `$` that ends the line, as the `$` key
+ * typed alone does, is a syntax error: the whole line is refused.
  *
  * A word that begins with `%` is read as a directive (`%if`) unless digits are
  * all that follows: typed unquoted, `%1a` is an error and never arrives.
@@ -187,8 +139,8 @@ export function quoteArg(arg: string): string {
 /**
  * Any text as one tmux command-line argument, line breaks and control
  * characters included: double-quoted, with the escapes tmux's parser reads
- * there (`\n`, `\r`, `\t`, `\e`, octal `\ooo`), and `"`, `\` and `$` (which
- * would expand a variable) escaped. For data — a paste's `set-buffer` — that
+ * there (`\n`, `\r`, `\t`, `\e`, octal `\ooo`), and `"`, `\`, `$` (which would
+ * expand a variable) and `~` (a home, where it is first) escaped. For data — a paste's `set-buffer` — that
  * `quoteArg` refuses. A NUL cannot be in a tmux string and is dropped.
  */
 export function quoteData(text: string): string {
@@ -196,7 +148,7 @@ export function quoteData(text: string): string {
 	for (let i = 0; i < text.length; i++) {
 		const c = text[i]!;
 		const code = text.charCodeAt(i);
-		if (c === '"' || c === "\\" || c === "$") out += `\\${c}`;
+		if ('"\\$~'.includes(c)) out += `\\${c}`;
 		else if (c === "\n") out += "\\n";
 		else if (c === "\r") out += "\\r";
 		else if (c === "\t") out += "\\t";
@@ -209,15 +161,17 @@ export function quoteData(text: string): string {
 	return `${out}"`;
 }
 
-/** One command line: words quoted, `;`-free. */
 export function tmuxCommandLine(words: readonly string[]): string {
 	return words.map(quoteArg).join(" ");
 }
 
-/**
- * Splits a control client's stdout into events. `feed` takes bytes as they
- * come; a line split across two chunks is held until its newline arrives.
- */
+const CONFIG_ERROR = "%config-error ";
+const configError = (text: string): ControlEvent => ({
+	type: "config-error",
+	line: text.slice(CONFIG_ERROR.length),
+});
+
+/** Splits a control client's stdout into events, as its bytes come. */
 export class ControlParser {
 	#pending: Uint8Array = new Uint8Array(0);
 	#block:
@@ -261,7 +215,8 @@ export class ControlParser {
 				});
 				return;
 			}
-			block.lines.push(text);
+			if (!block.own && text.startsWith(CONFIG_ERROR)) emit(configError(text));
+			else block.lines.push(text);
 			return;
 		}
 		if (data[start] !== 0x25) {
@@ -306,25 +261,6 @@ export class ControlParser {
 					lines: [],
 				};
 				return;
-			case "%layout-change": {
-				const window = parseId(words[1]);
-				if (window === undefined || words[2] === undefined) break;
-				try {
-					const layout = parseLayout(words[2]);
-					const visible =
-						words[3] !== undefined ? parseLayout(words[3]) : layout;
-					emit({
-						type: "layout-change",
-						window,
-						layout,
-						visible,
-						flags: words[4] ?? "",
-					});
-				} catch {
-					break;
-				}
-				return;
-			}
 			case "%window-add":
 			case "%window-close":
 			case "%unlinked-window-add":
@@ -334,59 +270,20 @@ export class ControlParser {
 				emit({ type: words[0].slice(1) as "window-add", window });
 				return;
 			}
-			case "%window-renamed":
-			case "%unlinked-window-renamed": {
-				const window = parseId(words[1]);
-				if (window === undefined) break;
-				emit({
-					type: words[0].slice(1) as "window-renamed",
-					window,
-					name: rest(2),
-				});
-				return;
-			}
-			case "%window-pane-changed": {
-				const window = parseId(words[1]);
-				const pane = parseId(words[2]);
-				if (window === undefined || pane === undefined) break;
-				emit({ type: "window-pane-changed", window, pane });
-				return;
-			}
-			case "%session-changed":
-			case "%session-renamed": {
-				const session = parseId(words[1]);
-				if (session === undefined) break;
-				emit({
-					type: words[0].slice(1) as "session-changed",
-					session,
-					name: rest(2),
-				});
-				return;
-			}
-			case "%session-window-changed": {
-				const session = parseId(words[1]);
-				const window = parseId(words[2]);
-				if (session === undefined || window === undefined) break;
-				emit({ type: "session-window-changed", session, window });
-				return;
-			}
-			case "%sessions-changed":
-				emit({ type: "sessions-changed" });
-				return;
-			case "%pane-mode-changed":
-			case "%pause":
-			case "%continue": {
+			case "%pause": {
 				const pane = parseId(words[1]);
 				if (pane === undefined) break;
-				emit({ type: words[0].slice(1) as "pause", pane });
+				emit({ type: "pause", pane });
 				return;
 			}
 			case "%exit":
 				emit({ type: "exit", reason: rest(1) });
 				return;
 			case "%message":
-			case "%config-error":
-				emit({ type: words[0].slice(1) as "message", text: rest(1) });
+				emit({ type: "message", text: rest(1) });
+				return;
+			case CONFIG_ERROR.trim():
+				emit(configError(text));
 				return;
 			case "%subscription-changed": {
 				// %subscription-changed <name> $s @w <index> %p ... : <value>
@@ -416,7 +313,6 @@ function startsWith(data: Uint8Array, at: number, prefix: string): boolean {
 	return true;
 }
 
-/** `%extended-output`'s ` : ` between its header and its bytes. */
 function findSeparator(data: Uint8Array, start: number, end: number): number {
 	for (let i = start; i + 2 < end; i++) {
 		if (data[i] === 0x20 && data[i + 1] === 0x3a && data[i + 2] === 0x20)

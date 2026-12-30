@@ -35,10 +35,8 @@ describe("the registry itself", () => {
   });
 
   it("spells every default key in the notation the config uses, canonically", () => {
-    // The defaults go through the same parser the file does, so DevHub
-    // cannot ship a key a person could not have written, and what Settings,
-    // the help and an override show is one string. Every command ships at
-    // least one key, except the ones named command line only.
+    // The defaults go through the same parser the file does, so DevHub cannot
+    // ship a key a person could not have written.
     for (const command of COMMANDS) {
       if (LINE_ONLY_COMMANDS.has(command.id)) {
         expect(command.defaultKeys, command.id).toEqual([]);
@@ -82,8 +80,6 @@ describe("the registry itself", () => {
   });
 
   it("puts one command on each of the strokes about the other thing", () => {
-    // Command steps to the Workspace's Agent; Shift with it steps out to
-    // Scratch and back. The bare `J` moves the pane down.
     expect(commandById("toggle_scratch")?.defaultKeys).toEqual([
       "<D-q><D-S-j>",
     ]);
@@ -104,10 +100,7 @@ describe("the registry itself", () => {
     expect(commandFor(bindings, "O")).toBe("toggle_orchestrator");
     // The multiplexer's `Shift+o` spelling is the same key.
     expect(commandFor(bindings, "<S-o>")).toBe("toggle_orchestrator");
-    // The bare `o` is the panes': the next pane of the tab, round (the
-    // Orchestrator's two panes are reached with `h` and `l`).
     expect(commandFor(bindings, "o")).toBe("pane");
-    // No other command, default or command line, reaches the same stroke.
     const owners = defaultBindingsMac().filter(
       (binding) => printKeys(binding.keys) === "<D-q>O",
     );
@@ -117,9 +110,6 @@ describe("the registry itself", () => {
   });
 
   it("steps the tabs on n and p, bare or with Command, and the Workspaces on the parentheses", () => {
-    // `Cmd+Q N` and, with Command still held, `Cmd+Q Cmd+N` are the
-    // same step. The shifted letters move the tab; the Workspace step is
-    // `)` and `(`.
     expect(commandById("next_tab")?.defaultKeys).toEqual([
       "<D-q>n",
       "<D-q><D-n>",
@@ -133,7 +123,6 @@ describe("the registry itself", () => {
     expect(commandFor(bindings, "n")).toBe("next_tab");
     expect(commandFor(bindings, "<D-p>")).toBe("previous_tab");
     expect(commandFor(bindings, "p")).toBe("previous_tab");
-    // Control with the letter is no key now.
     expect(commandFor(bindings, "<C-n>")).toBeUndefined();
     expect(commandFor(bindings, "<C-p>")).toBeUndefined();
     expect(commandFor(bindings, "N")).toBe("pane");
@@ -147,14 +136,10 @@ describe("the registry itself", () => {
     expect(commandFor(bindings, "v")).toBe("pane");
     expect(commandFor(bindings, "<D-v>")).toBeUndefined();
     expect(commandFor(bindings, "<D-t>")).toBe("browser_take_over");
-    // エディタ by Command and its letter. レビュー is the Review extension's
-    // page now: its `show_page:` is the person's to bind. `Cmd+R` refreshes,
-    // as a browser's does; the bare `r` renames.
     expect(commandFor(bindings, "<D-e>")).toBe("show_editor");
     expect(commandFor(bindings, "<D-r>")).toBe("refresh_repositories");
     expect(commandFor(bindings, "r")).toBe("rename_selection");
     expect(isCommandId("show_review")).toBe(false);
-    // The other tabs are shown by commands the person binds; none toggles.
     expect(commandById("show_terminal")?.defaultKeys).toEqual([]);
     expect(commandById("show_browser")?.defaultKeys).toEqual(["<D-q><D-b>"]);
     expect(commandFor(bindings, "<D-b>")).toBe("show_browser");
@@ -162,8 +147,6 @@ describe("the registry itself", () => {
     expect(isCommandId("toggle_terminal")).toBe(false);
     expect(isCommandId("toggle_browser")).toBe(false);
     expect(commandFor(bindings, "e")).toBe("focus_editor");
-    // `s` and `S` split below (the same; choosing); `focus_sidebar` stays
-    // command line only.
     expect(commandFor(bindings, "s")).toBe("pane");
     expect(commandFor(bindings, "S")).toBe("pane");
     expect(commandById("focus_sidebar")?.defaultKeys).toEqual([]);
@@ -233,9 +216,7 @@ describe("the registry itself", () => {
   it("reopens what was closed on Cmd+Shift+T, as a browser does, and leaves t alone", () => {
     const bindings = defaultBindingsMac();
     expect(commandFor(bindings, "<D-S-t>")).toBe("reopen_closed");
-    // `T` moves the pane to a tab of its own.
     expect(commandFor(bindings, "T")).toBe("pane");
-    // `Cmd+Q T` toggled the workbench's terminal once; it stays unbound.
     expect(commandFor(bindings, "t")).toBeUndefined();
     expect(commandById("reopen_closed")?.title).toBe(
       "閉じたタブ、エージェント、ワークスペースを開き直す",
@@ -248,19 +229,15 @@ describe("the registry itself", () => {
     for (const arrow of ["<Left>", "<Right>", "<Up>", "<Down>"]) {
       expect(commandFor(bindings, arrow), arrow).toBe("pane");
     }
-    // The modified arrows stay the row moves.
     expect(commandFor(bindings, "<M-Up>")).toBe("move_entry_up");
     expect(isCommandId("split_terminal_below")).toBe(false);
     expect(isCommandId("focus_pane_left")).toBe(false);
   });
 
   /**
-   * The rule: a page gets every key it could want, so a key of
-   * DevHub's that is not specific to the page it is pressed in is typed
-   * after the prefix (`docs/keybindings.md` "Only the prefix",
-   * `docs/design-language.md` "Keys"). Every default without the prefix is
-   * named here with why it is the page's own; a new one fails until it is
-   * written down, and one only a page's region may carry.
+   * Every default without the prefix, with why it is the page's own
+   * (`docs/keybindings.md` "Only the prefix"): a new one fails until it is
+   * written down.
    */
   const PAGE_REGIONS: ReadonlySet<string> = new Set([
     "editor",
@@ -271,11 +248,6 @@ describe("the registry itself", () => {
     "browser",
     ...PAGE_PLACE_NAMES,
   ]);
-  /**
-   * A browser's own keys, over a browser tab's page (`browser`) and its
-   * pane's chrome (`pageHost`): Command with the key on the Mac, Control
-   * off it, as every browser has them.
-   */
   const BROWSER_KEYS: readonly (readonly [
     string,
     string,
@@ -337,7 +309,6 @@ describe("the registry itself", () => {
         "a browser's own stop, over the page only; with nothing under way it is declined and the page has it",
       ],
     ]);
-  /** The one find bar's keys, in the pages it searches. */
   const FIND_UNPREFIXED: Readonly<Record<string, string>> = {
     ...Object.fromEntries(
       ["terminal", "agents", "preview", "browser", "pageHost"].flatMap(

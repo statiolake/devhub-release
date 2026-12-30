@@ -1,62 +1,38 @@
 /**
- * The shell (`docs/editor.md` "The command line"): `:!cmd`, `:{range}!cmd`
- * (a filter), `:r !cmd` and `:[range]w !cmd`, in the Workspace's toolchain.
+ * The shell (`docs/editor.md` "Files on the Workspace's machine", Shell
+ * commands): `:!cmd`, `:{range}!cmd` (a filter), `:r !cmd` and `:[range]w
+ * !cmd`, run through `ctx.shell` (`ExShell`).
  *
- * - **Where it runs**: through `ctx.shell` (`ExShell`), a port; main's
- *   `main/editorHost/shell.ts` runs `sh -c` in the Workspace's toolchain (its
- *   container, else its machine), in its folder as the toolchain names it,
- *   and the tests' fake answers by hand. The modifier `:machine {cmd}`
- *   (`:machine !ls`, `:machine r !git log -1`, `:machine 1,3!sort`) runs the
- *   command on the machine instead (`container-workspaces.md`);
- *   before anything else than a shell command it is an error. The command's output
- *   is stdout and stderr as written. The engine waits for the answer
- *   (`Engine.waiting`): keys are dropped, CTRL-C cancels (`:help CTRL-C`).
- *   The answer is applied as one undo step on the text as it is then; if
- *   that text changed while the command ran, nothing is applied.
- * - **Expansion** (`expandShellBang`, then `expandShellPercent`): `!` is the
- *   previous command (`:!!`, E34 without one), `%` the file (with its
- *   modifiers, E499 without one), `\!` and `\%` themselves. The file's name is
- *   one word whatever is in it, in quotes or out of them: the command gets a
- *   variable in its place (`model/shellPaths.ts`), never the name's text.
- * - **`:!cmd`**: the output (and `shell returned N`) in the `:!` output buffer.
- * - **Filter** (`:{range}!cmd`): the range's lines are the command's input;
- *   its output replaces them, but only when it exits with 0 (Vim replaces
- *   them with its error text as well; here the output goes to the `:!` output buffer and
- *   the command fails). One process per span (N cursors: `:.!cmd` filters
- *   each cursor's line), all applied together.
- * - **`:r !cmd`**: one process; its lines go below each span's last line
- *   (line 0: the top).
- * - **`:[range]w !cmd`**: one process, the lines of the spans (default the
- *   whole buffer) as its input; its output in the `:!` output buffer.
+ * A filter's output replaces its lines only when the command exits with 0 (Vim
+ * replaces them with its error text as well; here that goes to the `:!` output
+ * buffer and the command fails). It is one process per span (N cursors:
+ * `:.!cmd` filters each cursor's line), all applied together; `:r !cmd` and `:w
+ * !cmd` are one process for all of them.
  *
- * `:r` and `:w` themselves are `ex/commands/files.ts`'s, which calls
- * `readShellCommand` / `readFromShell` and `writeShellCommand` /
- * `writeToShell` when its argument is a command.
+ * `:r` and `:w` themselves are `ex/commands/files.ts`'s.
  */
 
 import { withoutIndent } from "../../text";
-import { lineWithin } from "../../buffer";
-import { programEnded } from "../../../../model/endedWords";
+import { programEnded, succeeded } from "../../../../model/endedWords";
 import type { LineSpan } from "../../lineSpans";
 import type { ShellRequest, ShellResult } from "../../../../model/shellRequest";
 import { type EditorFailure, vimError } from "../../../../model/vimErrors";
-import type {
-  AfterEdits,
-  CommandContext,
-  ExCommand,
-  ExContext,
-  AfterChange,
-  Placement,
-} from "../../context";
+import type { CommandContext, ExCommand, ExContext } from "../../context";
 import { shellPathVariable } from "../../../../model/shellPaths";
 import { readableShellWord } from "../../../../model/shellQuote";
 import { defineEx, defineState } from "../../registry";
 import { nameAt } from "../../fileNames";
 import { splitLines } from "../../../../model/lineDiff";
-import { MACHINE_SHELL_ONLY, exSpans, primarySpan } from "../dispatch";
-import { firstNonBlankOf, insertLines, replaceLines } from "../../targets";
+import { toLineOf } from "../../change";
+import {
+  MACHINE_SHELL_ONLY,
+  exSpans,
+  ontoInserted,
+  primarySpan,
+} from "../dispatch";
+import { insertLines, linesBetween, replaceLines } from "../../targets";
 
-/** `:machine` before a command that runs a file, not a shell command: said, and `true`. */
+/** `:machine` before a command that is not a shell command: said, and `true`. */
 export function refuseMachine(ctx: ExContext, command: ExCommand): boolean {
   if (command.machine !== true) return false;
   ctx.error(MACHINE_SHELL_ONLY);
@@ -73,9 +49,8 @@ export const lastShell = defineState<string | undefined>({
 // ---- expansion ----------------------------------------------------------------------
 
 /**
- * A `:!` command as Vim reads it, first step: `!` is the previous command
- * (`:!!` runs it again; E34 without one), `\!` a `!`. `%` and `\%` are left
- * for `expandShellPercent`.
+ * The first step: `!` is the previous command, `\!` a `!`. `%` and `\%` are
+ * left for `expandShellPercent`.
  */
 export function expandShellBang(
   cmd: string,
@@ -105,7 +80,6 @@ export function expandShellBang(
   return { cmd: out };
 }
 
-/** A command with its `%` expanded. */
 export interface Expanded {
   /** What `sh` is given: a variable where each file name goes. */
   readonly cmd: string;
@@ -158,10 +132,9 @@ class ShellReader {
 }
 
 /**
- * The second step: `%` is the current file (`current`, absolute), relative
- * to `cwd` when it is under it, with Vim's modifiers (`fileNames.ts` `nameAt`); `\%` a `%`.
- * E499 when there is no file name. A relative name that starts with `-` is
- * given as `./-…`, so that no program takes it for an option.
+ * The second step: `%` with Vim's modifiers (`fileNames.ts` `nameAt`), and `\%`
+ * a `%`. A relative name that starts with `-` is given as `./-…`, so that no
+ * program takes it for an option.
  */
 export function expandShellPercent(
   cmd: string,
@@ -218,7 +191,7 @@ export function expandShellPercent(
   return { cmd: out, shown, ...(paths.length === 0 ? {} : { paths }) };
 }
 
-/** The command to run, `!` and `%` expanded (and remembered for `!`), or an error said. */
+/** `!` and `%` expanded (and remembered for `!`), or an error said. */
 function prepare(ctx: ExContext, typed: string): Expanded | undefined {
   const banged = expandShellBang(typed, ctx.get(lastShell));
   if ("error" in banged) {
@@ -237,7 +210,6 @@ function prepare(ctx: ExContext, typed: string): Expanded | undefined {
   return expanded;
 }
 
-/** The request for `prepared`, `:machine`'s and with `stdin`. */
 function requestOf(
   ctx: ExContext,
   prepared: Expanded,
@@ -264,30 +236,20 @@ function runAndReport(
 
 // ---- text ---------------------------------------------------------------------------
 
-/** The text of `span`'s lines, each ended by the buffer's line break. */
+/** Each line ended by the buffer's line break. */
 function textOf(ctx: CommandContext, span: LineSpan): string {
   const eol = ctx.buffer.getEOL();
-  let out = "";
-  for (let n = span.start; n <= span.end; n++)
-    out += ctx.buffer.getLineContent(n) + eol;
-  return out;
+  return linesBetween(ctx.buffer, span)
+    .map((line) => line + eol)
+    .join("");
 }
 
-/** The output buffer's text: the command, what it printed, how it ended. */
 function report(command: string, result: ShellResult): string {
   const lines = [`:!${command}`, ...splitLines(result.output)];
-  if (result.code !== 0) {
+  if (!succeeded(result)) {
     lines.push(programEnded("シェル", result));
   }
   return lines.join("\n");
-}
-
-/** A cursor on a line of the text after the change, at its first non-blank. */
-function onLine(line: number): Placement {
-  return (after: AfterEdits): AfterChange => {
-    const n = lineWithin(after.buffer, line);
-    return firstNonBlankOf(after.buffer, n);
-  };
 }
 
 // ---- the commands -------------------------------------------------------------------
@@ -301,41 +263,23 @@ function filter(
   ctx.shell.run(
     spans.map((span) => requestOf(ctx, prepared, textOf(ctx, span))),
     (c, results) => {
-      const failed = results.find((r) => r.code !== 0);
+      const failed = results.find((r) => !succeeded(r));
       if (failed) {
         c.output(report(shown, failed), ":!");
         c.fail();
         return;
       }
-      spans.forEach((span, i) => {
-        replaceLines(c, span, splitLines(results[i].output));
-      });
+      const edits = spans.map((span, i) =>
+        replaceLines(c, span, splitLines(results[i].output)),
+      );
       c.placeCursors(
-        spans.map((span, i) =>
-          onLine(span.start + offsetBefore(spans, results, i)),
-        ),
+        edits.map((edit) => toLineOf(edit)),
         primarySpan(c, spans),
       );
     },
   );
 }
 
-/** How many lines the spans before `i` grew by. */
-function offsetBefore(
-  spans: readonly LineSpan[],
-  results: readonly ShellResult[],
-  i: number,
-): number {
-  let moved = 0;
-  for (let j = 0; j < i; j++) {
-    moved +=
-      splitLines(results[j].output).length -
-      (spans[j].end - spans[j].start + 1);
-  }
-  return moved;
-}
-
-/** `:!cmd`, and with a range `:{range}!cmd`. */
 export const shell = defineEx({
   name: "!",
   title: "シェルコマンドを実行する（範囲があればその行を通して置き換える）",
@@ -357,10 +301,7 @@ export const shell = defineEx({
 
 // ---- for `:r` and `:w` (`files.ts`) ----------------------------------------------------
 
-/**
- * The shell command `:r!cmd` or `:r !cmd` reads, or `undefined` when it
- * reads a file.
- */
+/** `undefined` when it reads a file. */
 export function readShellCommand(command: ExCommand): string | undefined {
   if (command.bang) return command.args;
   return command.args.startsWith("!")
@@ -369,14 +310,13 @@ export function readShellCommand(command: ExCommand): string | undefined {
 }
 
 /**
- * The shell command `:w !cmd` pipes to, or `undefined` when it writes a
- * file (`:w! file` is a forced write: only a `!` after a blank is a pipe).
+ * `undefined` when it writes a file (`:w! file` is a forced write: only a `!`
+ * after a blank is a pipe).
  */
 export function writeShellCommand(command: ExCommand): string | undefined {
   return command.bang ? undefined : readShellCommand(command);
 }
 
-/** `:r !cmd`: its output below the last line of each span (the cursor's line by default), the cursor on its last line. */
 export function readFromShell(
   ctx: ExContext,
   command: ExCommand,
@@ -389,23 +329,13 @@ export function readFromShell(
   ctx.shell.run([requestOf(ctx, prepared)], (c, [result]) => {
     const lines = splitLines(result.output);
     if (lines.length > 0) {
-      const last = c.buffer.getLineCount();
-      for (const span of spans) {
-        const line = Math.min(span.end, last);
-        insertLines(c, line + 1, lines);
-      }
-      c.placeCursors(
-        spans.map((span, i) =>
-          onLine(Math.min(span.end, last) + (i + 1) * lines.length),
-        ),
-        primarySpan(c, spans),
-      );
+      const edits = spans.map(({ end }) => insertLines(c, end + 1, lines));
+      ontoInserted(c, spans, edits);
     }
-    if (result.code !== 0) c.output(report(shown, result), ":!");
+    if (!succeeded(result)) c.output(report(shown, result), ":!");
   });
 }
 
-/** `:[range]w !cmd`: the lines of the range (the whole buffer by default) to its input. */
 export function writeToShell(
   ctx: ExContext,
   command: ExCommand,

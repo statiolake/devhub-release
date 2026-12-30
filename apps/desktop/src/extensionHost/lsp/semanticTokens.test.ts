@@ -1,8 +1,3 @@
-/**
- * Semantic tokens kept per document: a server's delta applied to what it
- * gave last, and the page sent the difference from what it holds.
- */
-
 import { describe, expect, it } from "vitest";
 import { ResponseError } from "vscode-languageserver-protocol/node";
 import {
@@ -19,9 +14,7 @@ const legend = {
 };
 const FULL: SemanticProvider = {
   legend,
-  full: true,
   delta: false,
-  range: false,
 };
 const DELTA: SemanticProvider = { ...FULL, delta: true };
 
@@ -33,7 +26,6 @@ function tokens(lines: number): number[] {
   return data;
 }
 
-/** A server that answers from `answers`, in order, and records what it was asked. */
 function server(answers: unknown[]) {
   const asked: { method: string; params: unknown }[] = [];
   return {
@@ -48,16 +40,19 @@ function server(answers: unknown[]) {
   };
 }
 
-const never = () => false;
+/** The store's whole tokens of one document, asked of `fake` by a page that holds `previous`. */
+const wholeOf =
+  (store: SemanticTokenStore, fake: ReturnType<typeof server>) =>
+  (provider: SemanticProvider, previous?: string, cancelled = () => false) =>
+    store.full("file:///a.ts", previous, provider, fake.ask, cancelled);
 
 describe("semanticProviderOf", () => {
-  it("reads full, delta and range from the options", () => {
+  it("reads the legend and delta from the options", () => {
     expect(
       semanticProviderOf({ legend, full: { delta: true }, range: true }),
-    ).toEqual({ legend, full: true, delta: true, range: true });
+    ).toEqual({ legend, delta: true });
     expect(semanticProviderOf({ legend, full: true })).toMatchObject({
       delta: false,
-      range: false,
     });
     expect(semanticProviderOf({ full: true })).toBeUndefined();
   });
@@ -125,43 +120,27 @@ describe("SemanticTokenStore", () => {
     // A keystroke that made `b` a function on line 1500.
     after[1500 * 15 + 13] = 2;
     const fake = server([{ data: before }, { data: after }]);
-    const first = await store.full(
-      "file:///a.ts",
-      undefined,
-      FULL,
-      fake.ask,
-      never,
-    );
+    const whole = wholeOf(store, fake);
+    const first = await whole(FULL);
     expect("data" in first && first.data.length).toBe(45_000);
-    const second = await store.full(
-      "file:///a.ts",
-      first.resultId,
-      FULL,
-      fake.ask,
-      never,
-    );
+    const second = await whole(FULL, first.resultId);
     expect(second).toEqual({
       resultId: expect.any(String) as string,
       edits: [{ start: 1500 * 15 + 13, deleteCount: 1, data: [12] }],
     });
     // What crossed to the page, as JSON: the whole file's tokens, then one edit.
-    const whole = JSON.stringify(first).length;
+    const all = JSON.stringify(first).length;
     const edit = JSON.stringify(second).length;
-    expect(whole).toBeGreaterThan(90_000);
+    expect(all).toBeGreaterThan(90_000);
     expect(edit).toBeLessThan(100);
   });
 
   it("sends the whole to a page that names an id it does not hold", async () => {
     const store = new SemanticTokenStore(() => undefined);
     const fake = server([{ data: tokens(2) }, { data: tokens(2) }]);
-    await store.full("file:///a.ts", undefined, FULL, fake.ask, never);
-    const again = await store.full(
-      "file:///a.ts",
-      "elsewhere",
-      FULL,
-      fake.ask,
-      never,
-    );
+    const whole = wholeOf(store, fake);
+    await whole(FULL);
+    const again = await whole(FULL, "elsewhere");
     expect("data" in again).toBe(true);
     store.forget("file:///a.ts");
     expect(store.size).toBe(0);
@@ -174,20 +153,9 @@ describe("SemanticTokenStore", () => {
       { resultId: "s1", data: before },
       { resultId: "s2", edits: [{ start: 3, deleteCount: 1, data: [2] }] },
     ]);
-    const first = await store.full(
-      "file:///a.ts",
-      undefined,
-      DELTA,
-      fake.ask,
-      never,
-    );
-    const second = await store.full(
-      "file:///a.ts",
-      first.resultId,
-      DELTA,
-      fake.ask,
-      never,
-    );
+    const whole = wholeOf(store, fake);
+    const first = await whole(DELTA);
+    const second = await whole(DELTA, first.resultId);
     expect(fake.asked.map((one) => one.method)).toEqual([
       "textDocument/semanticTokens/full",
       "textDocument/semanticTokens/full/delta",
@@ -210,20 +178,9 @@ describe("SemanticTokenStore", () => {
       new ResponseError(-32603, "unknown resultId"),
       { resultId: "s3", data: tokens(2) },
     ]);
-    const first = await store.full(
-      "file:///a.ts",
-      undefined,
-      DELTA,
-      fake.ask,
-      never,
-    );
-    const second = await store.full(
-      "file:///a.ts",
-      first.resultId,
-      DELTA,
-      fake.ask,
-      never,
-    );
+    const whole = wholeOf(store, fake);
+    const first = await whole(DELTA);
+    const second = await whole(DELTA, first.resultId);
     expect(fake.asked.map((one) => one.method).at(-1)).toBe(
       "textDocument/semanticTokens/full",
     );
@@ -239,10 +196,11 @@ describe("SemanticTokenStore", () => {
       { resultId: "s1", data: tokens(1) },
       new ResponseError(-32800, "cancelled"),
     ]);
-    await store.full("file:///a.ts", undefined, DELTA, fake.ask, never);
-    await expect(
-      store.full("file:///a.ts", undefined, DELTA, fake.ask, () => true),
-    ).rejects.toThrow("cancelled");
+    const whole = wholeOf(store, fake);
+    await whole(DELTA);
+    await expect(whole(DELTA, undefined, () => true)).rejects.toThrow(
+      "cancelled",
+    );
     expect(fake.asked).toHaveLength(2);
   });
 });

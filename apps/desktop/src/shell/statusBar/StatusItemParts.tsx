@@ -1,15 +1,13 @@
 /**
- * What a status item is, wherever it is drawn: its glyph, words and count,
- * its set of choices, and what kind of control it is to a screen reader. The
- * window's bar (`StatusBar.tsx`) and the phone's sheet (`web/StatusSheet.tsx`)
- * lay it out, each in its own classes, and say where its card opens.
+ * What a status item is wherever it is drawn. The window's bar
+ * (`StatusBar.tsx`) and the phone's sheet (`web/StatusSheet.tsx`) lay it out,
+ * each in its own classes, and say where its card opens.
  */
 
 import type { ReactNode } from "react";
 import { Count } from "../motion";
 import type { StatusItem } from "./registry";
 
-/** The classes an item is drawn in, by where it is: `status-bar`, `web-status`. */
 type Place = "status-bar" | "web-status";
 
 interface PartProps {
@@ -41,14 +39,13 @@ export function StatusWords({ item, place }: PartProps): ReactNode {
   );
 }
 
-/** Whether a press on the item does anything: else it is only read. */
 export function isPressable(item: StatusItem): boolean {
   return (
     item.press !== undefined || item.on !== undefined || item.card !== undefined
   );
 }
 
-/** What kind of control a pressable item is, and whether its card (`open`) is. */
+/** `open`: its card is up. */
 export function controlOf(
   item: StatusItem,
   open: boolean,

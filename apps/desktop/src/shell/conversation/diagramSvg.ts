@@ -1,16 +1,10 @@
 /**
- * How a picture is prepared to be drawn: an SVG as it was written, or the one
- * a library made (Mermaid's, `mermaid.ts`; a chart, `vegaLite.ts`). Which
- * blocks are pictures is `previewKinds.ts`'s to say.
+ * How a picture is prepared to be drawn: an SVG as it was written, or the one a
+ * library made (Mermaid's, `mermaid.ts`; a chart, `vegaLite.ts`).
  *
- * What an Agent writes is not trusted, and neither is what a library makes of
- * it. Both are drawn the same way: as an `<img>` of a `data:` URL, never as
- * markup in this document — and the PNG a copy makes is painted from the same
- * image. An SVG loaded as an image is in Chromium's secure static mode: no
- * script runs, no event handler fires, nothing outside it is fetched. The
- * image is the boundary, so the markup is not rewritten for safety here; it
- * is only checked to be one `<svg>`, given its namespace and a size, and told
- * what `currentColor` is.
+ * Drawn as an image, never as markup in this document (docs/agent-gui.md,
+ * "Diagrams"): an image is in Chromium's secure static mode. The image is the
+ * boundary, so the markup is not rewritten for safety here.
  */
 
 import type { Size } from "../../model/geometry";
@@ -20,7 +14,6 @@ import { failureText } from "../../model/failure";
 import { svgSays } from "./svgSays";
 import type { FigureKindId } from "../../model/figures";
 
-/** The kinds drawn as a picture by `Diagram.tsx`. */
 export type DiagramKind = Exclude<FigureKindId, "image">;
 
 /** A source past these is drawn as its code, with a line saying why. */
@@ -37,7 +30,6 @@ export interface PreparedSvg {
   readonly size: Size;
 }
 
-/** A source that would not draw, and why. */
 export interface Undrawn {
   readonly ok: false;
   readonly error: string;
@@ -141,9 +133,6 @@ export function prepareSvg(
           : "ブロックが単一の <svg> ではありません。",
     };
   }
-  for (const node of [...document.childNodes]) {
-    if (node !== root) node.remove();
-  }
   const size = svgSizeOf(root);
   root.setAttribute("width", String(size.width));
   root.setAttribute("height", String(size.height));
@@ -155,6 +144,8 @@ export function prepareSvg(
   }
   return {
     ok: true,
+    // The root alone: what the markup has beside it (a doctype, a stylesheet's
+    // instruction, comments) is not drawn.
     svg: new XMLSerializer().serializeToString(root),
     size,
   };

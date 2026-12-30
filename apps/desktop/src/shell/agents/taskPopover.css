@@ -1,36 +1,31 @@
 /* A node's popover (`TaskPopover.tsx`, `GateDetails.tsx`). */
 
-/* A node's details over the diagram (a gate's, a task's, or the question
-   it awaits): a card beside the node, absolutely placed so nothing moves,
-   arriving as a popover does. It is the one thing in it that scrolls: what
-   it holds runs in one column, never in a scrolled box of its own. */
+/* Absolutely placed, so nothing moves. It is the one thing in it that scrolls:
+   what it holds runs in one column, never in a scrolled box of its own. */
 .orchestrator-graph-popover {
   position: absolute;
   z-index: var(--z-pane-popover);
   display: flex;
   flex-direction: column;
   /* Its width and height are the pane's to give (`GraphPopover`). Everything
-     in it is shown in full: wrapped, never cut — a long note, an unbroken
-     URL — and it scrolls when it is tall. */
+     in it is shown in full, wrapped and never cut: a long note, an unbroken
+     URL. */
   overflow: auto;
   overflow-wrap: anywhere;
-  /* A float without a list: boxes and ink at 12. Its ground, radius and
-     elevation are the float's (`.mac-float`, a panel). */
   padding: var(--space-3);
   font-size: var(--text-small);
   animation: picker-popover-in var(--motion-base) var(--ease-enter);
 }
 
-/* An area lower than its least height: it fills the area under the counts
-   bar, edge to edge, and scrolls inside (`GraphPopover`). */
+/* The pane is too small for it: it fills what the pane shows, edge to edge
+   (`GraphPopover`). */
 .orchestrator-graph-popover[data-full] {
   border-radius: 0;
   box-shadow: inset 0 var(--hairline) 0 var(--line);
 }
 
-/* Its close, which it has only where it leaves no diagram to press: at its
-   top corner whatever is scrolled, over the first row, which keeps clear of
-   it. */
+/* Its close, where it has one (`covers`, `GraphPopover.tsx`): at its top
+   corner whatever is scrolled, over the first row, which keeps clear of it. */
 .orchestrator-popover-close {
   position: sticky;
   z-index: var(--z-chrome);
@@ -40,17 +35,16 @@
   margin-bottom: calc(-1 * var(--control-height-small));
 }
 
-/* What scrolls in a popover — the popover, the answer box, a long
-   condition or command — stops at its own ends: a wheel that reaches
-   the bottom does not go on to scroll anything behind it. */
+/* What scrolls in a popover (the popover, the answer box, a long condition or
+   command) stops at its own ends: the wheel does not go on to scroll anything
+   behind it. */
 .orchestrator-graph-popover,
 .orchestrator-graph-popover * {
   overscroll-behavior: contain;
 }
 
-/* But not what lies inside the question's text — a code snippet, a table,
-   a long line scrolling sideways: a wheel over it that it cannot use itself
-   goes on to the body around it, which holds the end. */
+/* But a wheel over a code snippet or a table scrolling sideways, that it
+   cannot use itself, goes on to the body around it, which holds the end. */
 .orchestrator-popover-text * {
   overscroll-behavior: auto;
 }
@@ -62,9 +56,6 @@
   gap: var(--space-3);
 }
 
-/* A task's head, in its details and on its page alike (`TaskHead`): its
-   number at the left as on its node, its title, and at the top right its
-   pin and the button that shows it whole. */
 .orchestrator-task-head {
   display: flex;
   min-width: 0;
@@ -85,8 +76,7 @@
   flex-direction: column;
 }
 
-/* The step of its workflow the task is at, under its title and after its
-   state on its node: quiet, and the first to give way. */
+/* The first to give way on a node. */
 .orchestrator-task-step,
 .orchestrator-node-step,
 .orchestrator-item-assignees,
@@ -126,8 +116,6 @@
   gap: var(--row-gap);
 }
 
-/* The escalation, under the task's facts: what is asked, its text, the
-   answer. */
 .orchestrator-popover-escalation {
   display: flex;
   flex-direction: column;
@@ -142,8 +130,7 @@
   gap: var(--space-1);
 }
 
-/* The question's text: where the keys go first. It does not scroll (the
-   popover does). */
+/* Where the keys go first. */
 .orchestrator-popover-text {
   display: flex;
   flex-direction: column;
@@ -153,9 +140,8 @@
   border-radius: var(--radius-medium);
 }
 
-/* The head stays at the popover's top and the composer at its foot: what
-   scrolls between them is the body (the chips, the question, the options),
-   so a long question never takes the answer's field out of reach. */
+/* What scrolls between the head and the composer is the body, so a long
+   question never takes the answer's field out of reach. */
 .orchestrator-graph-popover .orchestrator-task-head {
   position: sticky;
   z-index: var(--z-sticky);
@@ -176,11 +162,8 @@
   padding-top: 0;
 }
 
-/* The popover's one composer — a question's answer (its options, words
-   and pictures together) and the task's instruction, two modes of one
-   field. It reaches over the popover's bottom padding so nothing shows under
-   it, and stands on the sticky layer, over anything raised that scrolls
-   beneath. */
+/* It reaches over the popover's bottom padding so nothing shows under it, and
+   stands on the sticky layer, over anything raised that scrolls beneath. */
 .orchestrator-popover-foot {
   position: sticky;
   z-index: var(--z-sticky);
@@ -257,10 +240,10 @@
   padding: 0 0 var(--space-2);
 }
 
-/* In the popover's foot the composer stands on the popover's own ground, and
-   keeps its own room above its answers (the foot stays while the question
-   scrolls under it: without it the recommended answer touches the text); it
-   gives up only its sides and foot, which are the popover's. */
+/* On the popover's own ground. It keeps its own room above its answers
+   (without it the recommended answer touches the text of the question
+   scrolling under it) and gives up only its sides and foot, which are the
+   popover's. */
 .orchestrator-popover-foot .orchestrator-composer.conversation-composer {
   padding-right: 0;
   padding-bottom: 0;
@@ -269,8 +252,6 @@
   background: transparent;
 }
 
-/* A task's places and items under its popover's head: one wrapping line of
-   place chips and item links, and nothing else. */
 .orchestrator-popover-places {
   display: flex;
   flex-wrap: wrap;
@@ -279,8 +260,6 @@
   margin: var(--space-2) 0 0;
 }
 
-/* A gate's words: who satisfies it; when it was last checked and when it
-   will be next. */
 .orchestrator-popover-line {
   margin: var(--space-1) 0 0;
   color: var(--secondary);

@@ -1,9 +1,10 @@
 /**
- * What `devhub --tell command list` says of DevHub's commands
- * (`tell/tellPorts.ts`): what can be run now, as running one finds it. How the
- * list is worded and what `run` refuses are `cli/tell/verbs/window.test.ts`'s.
+ * What `devhub --tell command list` says can be run now, as running one finds
+ * it. How the list is worded and what `run` refuses are
+ * `cli/tell/verbs/window.test.ts`'s.
  */
 
+import { anExtension } from "../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { browserWith } from "../../../model/browserChrome.testKit.js";
 import { scratchModel } from "../../../model/workspaces.testKit.js";
@@ -15,7 +16,10 @@ import { groundOf } from "../chords.testKit.js";
 import type { ChordHost } from "../keyboard.js";
 import { tellPorts, type TellParts } from "./tellPorts.js";
 
-/** Whether each of `ids` is said to be available, with Scratch in view and `now` true of it. */
+/**
+ * Whether each of `ids` is said to be available, with Scratch in view and `now`
+ * true of it.
+ */
 function available(
 	now: Partial<Pick<CommandGround, "browser" | "recentlyClosed">>,
 	...ids: readonly string[]
@@ -54,7 +58,7 @@ describe("which commands can be run now", () => {
 	});
 
 	it("are the extensions' pages too, by the name the command line gives them", () => {
-		const page = { repository: "me/pager", title: "Pager" };
+		const page = { repository: anExtension("me/pager"), title: "Pager" };
 		const commands = tellPorts(
 			partsWith({ ground: () => groundOf(scratchModel()) }, [page]),
 		).commands();

@@ -1,12 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The transcript's top-level entries in chunks (`entryChunks.tsx`): where
- * the chunks are cut, that an entry stays in its chunk and its element stays
- * the same as the transcript grows, and that what walks the drawn transcript
- * — find, the fresh marks — sees the entries through the chunks.
- */
-
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
@@ -44,7 +37,7 @@ function answers(count: number, from = 0): TranscriptEntry[] {
     const event = entryEvent(
       assistant(`a${from + index}`, `answer ${from + index}`),
     );
-    if (event.type !== "entry") throw new Error("not an entry");
+    if (event.kind !== "entry") throw new Error("not an entry");
     return event.entry;
   });
 }
@@ -61,7 +54,6 @@ describe("cutting the entries into chunks", () => {
     expect(sizes(first)).toEqual([CHUNK_SIZE, CHUNK_SIZE, 20]);
     const grown = chunkEntries(entries, starts, first);
     expect(sizes(grown)).toEqual([CHUNK_SIZE, CHUNK_SIZE, 40]);
-    // The chunks that did not change are the same objects.
     expect(grown[0]).toBe(first[0]);
     expect(grown[1]).toBe(first[1]);
   });
@@ -155,8 +147,8 @@ describe("a long transcript, drawn in chunks", () => {
 
   it("adds a new chunk at the end of the chunks, which stand before the transcript's last lines", () => {
     const running: ConversationEvent = {
-      type: "state",
-      state: { phase: "ready", turn: "running" },
+      kind: "state",
+      state: { kind: "ready", turn: "running" },
     };
     const view = draw(foldedTranscript([...turns(CHUNK_SIZE / 2), running]));
     const container = document.querySelector(`.${CHUNKS_CLASS}`)!;

@@ -1,44 +1,21 @@
 // @vitest-environment jsdom
 
-/**
- * The strip's tabs are reordered by dragging: the drag says "tab `from`
- * goes to index `to`", which its owner turns into the same move the keys
- * make (`pane tab move`, `PaneApp.tsx`). A press without a drag selects.
- */
-
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { aPaneId } from "../../../model/ids.testKit";
 import { PANE_DEFAULT_KEYS, paneKeyWords } from "../../../model/paneCommands";
+import { closeTabWords } from "../../pane/paneMenu";
+import { dragOver, liftAt, pressAt } from "../../pointer.testKit";
 import { SRC } from "../../styles/layoutPage.testKit";
 import { TabStrip } from "./TabStrip";
 
 afterEach(cleanup);
 
 const WIDTH = 100;
-
-/**
- * A pointer event as a browser sends it. jsdom has no `PointerEvent`, so
- * one made by name carries no button or position: it is a mouse event
- * with the pointer's id.
- */
-function pointer(
-  type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel",
-  target: Element,
-  init: { pointerId: number; button: number; clientX: number },
-) {
-  const event = new MouseEvent(type, {
-    bubbles: true,
-    cancelable: true,
-    button: init.button,
-    buttons: type === "pointermove" ? 1 : 0,
-    clientX: init.clientX,
-  });
-  Object.defineProperty(event, "pointerId", { value: init.pointerId });
-  fireEvent(target, event);
-}
+const PANE_APP = readFileSync(join(SRC, "shell/pane/PaneApp.tsx"), "utf8");
 
 function drawn() {
   const moves: [number, number][] = [];
@@ -72,26 +49,20 @@ function drawn() {
       }) as DOMRect;
   });
   const strip = view.getByRole("tablist");
-  // jsdom has no pointer capture.
-  for (const tab of tabs) {
-    tab.setPointerCapture = () => undefined;
-    tab.hasPointerCapture = () => false;
-  }
-  const at = (x: number) => ({ pointerId: 1, button: 0, clientX: x });
-  return { tabs, strip, moves, selected, at };
+  return { tabs, strip, moves, selected };
 }
 
 describe("the strip's tabs, dragged", () => {
   it("moves the dragged tab to where it is let go: forward past the middle of a tab, and back", () => {
-    const { tabs, strip, moves, at } = drawn();
-    pointer("pointerdown", tabs[0]!, at(50));
-    pointer("pointermove", strip, at(260));
+    const { tabs, strip, moves } = drawn();
+    pressAt(tabs[0]!, 50, 10);
+    dragOver(strip, 260, 10);
     expect(tabs[0]).toHaveAttribute("data-dragged");
-    pointer("pointerup", strip, at(260));
+    liftAt(strip, 260, 10);
     expect(moves).toEqual([[0, 2]]);
-    pointer("pointerdown", tabs[2]!, at(250));
-    pointer("pointermove", strip, at(120));
-    pointer("pointerup", strip, at(120));
+    pressAt(tabs[2]!, 250, 10);
+    dragOver(strip, 120, 10);
+    liftAt(strip, 120, 10);
     expect(moves).toEqual([
       [0, 2],
       [2, 1],
@@ -99,24 +70,47 @@ describe("the strip's tabs, dragged", () => {
   });
 
   it("a press that does not travel selects, and a drag let go where it began moves nothing", () => {
-    const { tabs, strip, moves, selected, at } = drawn();
-    pointer("pointerdown", tabs[1]!, at(150));
-    pointer("pointermove", strip, at(152));
-    pointer("pointerup", strip, at(152));
+    const { tabs, strip, moves, selected } = drawn();
+    pressAt(tabs[1]!, 150, 10);
+    dragOver(strip, 152, 10);
+    liftAt(strip, 152, 10);
     fireEvent.click(tabs[1]!);
     expect(selected).toEqual([1]);
-    pointer("pointerdown", tabs[1]!, at(150));
-    pointer("pointermove", strip, at(160));
-    pointer("pointerup", strip, at(160));
+    pressAt(tabs[1]!, 150, 10);
+    dragOver(strip, 160, 10);
+    liftAt(strip, 160, 10);
     expect(moves).toEqual([]);
   });
 
   it("a drag cancelled moves nothing", () => {
-    const { tabs, strip, moves, at } = drawn();
-    pointer("pointerdown", tabs[0]!, at(50));
-    pointer("pointermove", strip, at(260));
-    pointer("pointercancel", strip, at(260));
+    const { tabs, strip, moves } = drawn();
+    pressAt(tabs[0]!, 50, 10);
+    dragOver(strip, 260, 10);
+    fireEvent.pointerCancel(strip, { pointerId: 1 });
     expect(moves).toEqual([]);
+  });
+});
+
+describe("an extension's badge", () => {
+  it("is drawn as text, and nothing without one", () => {
+    const tab = {
+      icon: null,
+      label: "Docker",
+      current: false,
+      title: "Docker",
+    };
+    const { container } = render(
+      <TabStrip
+        label="tabs"
+        tabs={[
+          { ...tab, key: "a", badge: "<b>1" },
+          { ...tab, key: "b" },
+        ]}
+        onSelect={() => undefined}
+      />,
+    );
+    const badges = container.querySelectorAll(".mac-badge");
+    expect([...badges].map((one) => one.textContent)).toEqual(["<b>1"]);
   });
 });
 
@@ -187,15 +181,15 @@ describe("the strip's new-tab button", () => {
       PANE_DEFAULT_KEYS.find((one) => one.keys === "<D-q>c")?.args,
     );
     // Its owner hands the strip that line and no other for a new tab.
-    const owner = readFileSync(join(SRC, "shell/pane/PaneApp.tsx"), "utf8");
     expect(
-      /onNew=\{\(\) => \{\s*act\(paneKeyWords\("c"\)\);\s*\}\}/u.test(owner),
+      /onNew=\{\(\) => \{\s*act\(paneKeyWords\("c"\)\);\s*\}\}/u.test(PANE_APP),
     ).toBe(true);
   });
 
   it("the empty page's way on is the prefix's c too, named with its keys: no second offer of its own", () => {
-    const owner = readFileSync(join(SRC, "shell/pane/PaneApp.tsx"), "utf8");
-    const empty = owner.slice(owner.indexOf('title="何も開いていません"'));
+    const empty = PANE_APP.slice(
+      PANE_APP.indexOf('title="何も開いていません"'),
+    );
     const offer = empty.slice(0, empty.indexOf("/>"));
     expect(offer).toContain(
       '["pane", ...paneKeyWords("c")],\n                  keys,',
@@ -208,9 +202,10 @@ describe("the strip's new-tab button", () => {
 
   it("a tab's close is the line the prefix's X runs, on the tab pressed", () => {
     expect(paneKeyWords("X")).toEqual(["close", "focused", "--scope", "tab"]);
-    const owner = readFileSync(join(SRC, "shell/pane/PaneApp.tsx"), "utf8");
-    expect(owner).toContain(
-      'paneKeyWords("X").map((word) =>\n              word === "focused" ? tab.focused : word,',
+    const pane = aPaneId("r2");
+    expect(closeTabWords(pane)).toEqual(["close", pane, "--scope", "tab"]);
+    expect(PANE_APP).toMatch(
+      /onClose=\{\(index\) => \{\s*const tab = strip\[index\];\s*if \(tab === undefined\) return;\s*act\(closeTabWords\(tab\.focusedId\)\);\s*\}\}/u,
     );
     let closed = -1;
     const view = render(

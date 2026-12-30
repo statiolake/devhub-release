@@ -1,4 +1,4 @@
-/** `parts` one after another, as one run of bytes; the only one with any in it, as it is. */
+/** The only one with any in it is given back as it is. */
 export function joinBytes(parts: readonly Uint8Array[]): Uint8Array {
   const some = parts.filter((part) => part.length > 0);
   if (some.length === 1) return some[0]!;

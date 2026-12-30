@@ -1,4 +1,4 @@
-/** `target`, but for what `over` says in its place: the rest is asked of it, as itself. */
+/** The rest is asked of `target`, as itself. */
 export function overriding<T extends object>(target: T, over: Partial<T>): T {
   return new Proxy(target, {
     get(_, key) {

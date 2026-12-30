@@ -1,22 +1,19 @@
 /**
- * The messages a conversation holds (`Transcript.pending`): changed,
- * kept on disk, shown and written, each once. What a held message is and why
- * is `conversation.ts`'s to say ("The messages, held"); when nothing
- * is in the way of one is the conversation's to judge (`HeldPorts.clear`).
+ * The messages a conversation holds (`Transcript.pending`): changed, kept on
+ * disk, shown and written, each once. What a held message is, and what waits
+ * behind what, is in `docs/agent-gui.md` ("Messages that wait, and sending one
+ * into a turn"); when nothing is in the way of one is the conversation's to
+ * judge (`HeldPorts.clear`).
  *
- * There is one order, the list's own: the person's first, then DevHub's, each
- * as they came. One that stands (its write failed, or may have been done) or
- * is open to be changed holds what is behind it.
- *
- * Every change is kept before it is shown. The changes have an order of their
- * own, not the turnstile's: a write or a wake takes as long as the machine
- * does, and one sent, changed or taken back meanwhile waits for neither.
+ * The changes have an order of their own, not the turnstile's: a write or a
+ * wake takes as long as the machine does, and one sent, changed or taken back
+ * meanwhile waits for neither.
  *
  * What DevHub has to say by itself (`OwnWords`: a goal's next words, a loop's,
- * the ones that go on after a stop) waits here too, behind the messages, in
- * the order it came to be due. It is no message: whoever has it said decides
- * what it says as it is written, keeps it across a restart, and lets it go
- * when it is no longer due.
+ * the ones that go on after a stop) waits here too, behind the messages, in the
+ * order it came to be due. It is no message: whoever has it said decides what
+ * it says as it is written, keeps it across a restart, and lets it go when it
+ * is no longer due.
  */
 
 import { sameJson } from "../../../model/jsonValue.js";
@@ -50,9 +47,7 @@ import { HostLinkFailure, sendFailureShown } from "./hostFailure.js";
 import type { OwnLine } from "./ownLines.js";
 import { oneAtATime } from "../../../model/inTurn.js";
 
-/** What the held messages need of their conversation. */
 export interface HeldPorts {
-	/** The held messages as the transcript has them now. */
 	readonly pending: () => readonly PendingMessage[];
 	readonly show: (pending: readonly PendingMessage[]) => void;
 	/** Nothing of the conversation's is in the way of `message`: it is written, or its CLI woken for it. */
@@ -89,7 +84,6 @@ export interface AfterRefusal {
 	readonly stands: (why: string) => void;
 }
 
-/** What DevHub says to the Agent by itself. */
 export interface OwnWords {
 	readonly origin: Extract<
 		SentOrigin,
@@ -108,7 +102,6 @@ export interface OwnWords {
 /** How long after it was refused a message is tried again by itself. */
 export const RESAY_MS = 5_000;
 
-/** A change to the held messages, of what they are when it is made. */
 type HeldChange = (
 	pending: readonly PendingMessage[],
 ) => readonly PendingMessage[];
@@ -154,7 +147,6 @@ function withFailure(
 	});
 }
 
-/** Why one is not written now, whoever says so. */
 const NOT_NOW = {
 	open: "そのメッセージは編集中です。先に保存するか取り消してください。",
 	review:
@@ -163,11 +155,13 @@ const NOT_NOW = {
 
 export class HeldQueue {
 	readonly #ports: HeldPorts;
-	/** Where they are kept across a restart of DevHub (`heldMessages.ts`). */
 	readonly #keeping: HeldKeeping;
 	/** What was last kept of them: a change that keeps the same is not written. */
 	#kept: readonly PendingMessage[];
-	/** The ones written since, each with the count after it (`LetGo.written`). */
+	/**
+	 * The ones written since, each with the count after it
+	 * (`LetGoMessage.written`).
+	 */
 	readonly #letGo = new Map<PendingId, number>();
 	/** The one being written to the CLI now: kept marked so until its write is over. */
 	#writing: PendingId | undefined;
@@ -191,7 +185,6 @@ export class HeldQueue {
 	readonly #taken: Set<PendingId>;
 	/** The changes, one after another. */
 	readonly #changes = oneAtATime();
-	/** What DevHub has to say by itself, in the order it came to be due. */
 	#own: readonly OwnWords[] = [];
 	/** Armed while one that was refused waits to be tried again by itself. */
 	readonly #retry: DueTimer;
@@ -261,7 +254,6 @@ export class HeldQueue {
 		});
 	}
 
-	/** Its words changed: it may be written again. */
 	edit(id: PendingId, text: string): Promise<void> {
 		return this.#hold((pending) => {
 			this.#refuseIfDevhubs(id);
@@ -272,19 +264,17 @@ export class HeldQueue {
 		});
 	}
 
-	/** `by` gave up changing it; one it does not have open is left as it is. */
+	/** One `by` does not have open is left as it is. */
 	stopEditing(id: PendingId, by: HeldEditor): Promise<void> {
 		return this.#hold((pending) =>
 			withClosed(pending, by, (each) => each.id === id),
 		);
 	}
 
-	/** `by` is changing none. */
 	stopEditingAll(by: HeldEditor): Promise<void> {
 		return this.#hold((pending) => withClosed(pending, by));
 	}
 
-	/** The person takes one back: it is never written, unless they put it back. */
 	remove(id: PendingId): Promise<RemovedPending> {
 		return this.#changes(async () => {
 			this.#changeable(id);
@@ -296,11 +286,6 @@ export class HeldQueue {
 		});
 	}
 
-	/**
-	 * One that was taken back waits again, as it did: before the one it stood
-	 * before, or behind the person's others where that one has gone. It goes
-	 * when its turn comes, which may be now.
-	 */
 	async putBack({ message, before }: RemovedPending): Promise<void> {
 		const again = { ...message, state: waitsFor(message) };
 		await this.#hold((pending) => {
@@ -313,9 +298,8 @@ export class HeldQueue {
 	}
 
 	/**
-	 * Whoever had DevHub's message `id` said takes it back: whether it was
-	 * still held, and not being written. One that may have been sent is taken
-	 * back as well: they are done with it.
+	 * One being written cannot be; one that may have been sent is taken back as
+	 * well, whoever had it said being done with it.
 	 */
 	withdraw(id: PendingId): Promise<boolean> {
 		return this.#changes(async () => {
@@ -325,7 +309,6 @@ export class HeldQueue {
 		});
 	}
 
-	/** The person agreed to the wording of one under review, as `text`: whether it was still held. */
 	agree(id: PendingId, text: string): Promise<boolean> {
 		return this.#changes(async () => {
 			if (withAgreed(this.#ports.pending(), id, text) === undefined)
@@ -365,7 +348,6 @@ export class HeldQueue {
 		return sending;
 	}
 
-	/** One that waits for the person's word on it is not written now (`goesNow`). */
 	refuseNow(id: PendingId): void {
 		const back = heldBack(this.#held(id));
 		if (back !== undefined) throw new ConversationRefused(NOT_NOW[back]);
@@ -393,7 +375,6 @@ export class HeldQueue {
 		}
 	}
 
-	/** One the person can still change or take back: one not being written. */
 	#changeable(id: PendingId): void {
 		this.#held(id);
 		if (this.#writing === id) {
@@ -404,12 +385,11 @@ export class HeldQueue {
 	}
 
 	/**
-	 * Inside the conversation's turnstile only: write one and let it go, or
-	 * keep it held with the reason its write failed, which it shows. That is
-	 * the one place a held message's failure is reported. It is kept marked as
-	 * being written before the write, and let go only after it
-	 * (`heldMessages.ts`): never written twice. One taken back or opened to
-	 * be changed before its write began is left as it is.
+	 * Inside the conversation's turnstile only: write one and let it go, or keep
+	 * it held with the reason its write failed, which is reported nowhere else. It
+	 * is kept marked as being written before the write, and let go only after it.
+	 * One taken back or opened to be changed before its write began is left as it
+	 * is.
 	 */
 	async write(id: PendingId): Promise<void> {
 		const message = await this.#changes(async () => {
@@ -492,15 +472,13 @@ export class HeldQueue {
 	}
 
 	/**
-	 * The CLI refused the messages sent as `sends`, for `why`: they did not
-	 * arrive, so each is held again in its place, and goes by itself. A CLI
-	 * refuses what comes in a turn it began by itself that takes no words
-	 * (Codex's compaction, its review), and may do so before it says that the
-	 * turn began: so one goes once a turn has ended, or `RESAY_MS` has passed,
-	 * with the Agent idle. Refused again with no turn ended in between, the
-	 * turn was not why: it stands, saying `why`, until the person decides.
-	 * DevHub's own words go by the same rule, in front of what else it has to
-	 * say by itself, while they are still to be said (`AfterRefusal`).
+	 * The CLI refused the messages sent as `sends`, for `why`: each is held again
+	 * in its place, and when it goes, or stands saying `why`, is
+	 * `docs/agent-gui.md`'s ("Messages that wait, and sending one into a turn"). A
+	 * CLI may refuse before it says that the turn it began by itself is under way,
+	 * so the wait has a time (`RESAY_MS`) beside a turn's end. DevHub's own words
+	 * go by the same rule, in front of what else it has to say by itself, while
+	 * they are still to be said (`AfterRefusal`).
 	 */
 	async refused(sends: readonly string[], why: string): Promise<void> {
 		for (const send of sends) this.#ownRefused(send, why);
@@ -512,7 +490,7 @@ export class HeldQueue {
 			if (stands) this.#refused.delete(id);
 			else {
 				this.#refused.add(id);
-				this.#retry.arm(this.#ports.clock.now() + RESAY_MS);
+				this.#sayAgainLater();
 			}
 			this.#show((pending) =>
 				this.#withBack(pending, {
@@ -550,7 +528,7 @@ export class HeldQueue {
 		};
 		this.#refusedOwn = back;
 		this.#own = [back, ...this.#own];
-		this.#retry.arm(this.#ports.clock.now() + RESAY_MS);
+		this.#sayAgainLater();
 	}
 
 	/** `pending` with `message` back in its place: before every one of its kind but those written before it was. */
@@ -563,16 +541,18 @@ export class HeldQueue {
 		return withGiven(pending, message, (each) => order(each) > order(message));
 	}
 
-	/** A turn ended: what was refused before may go now. */
 	turnEnded(): void {
 		this.#refused.clear();
 		this.#refusedOwn = undefined;
 	}
 
+	#sayAgainLater(): void {
+		this.#retry.arm(this.#ports.clock.now() + RESAY_MS);
+	}
+
 	/** Before its failure is shown: one of DevHub's is tried again, not at once. */
 	#tryAgain({ devhub }: PendingMessage): void {
-		if (devhub !== undefined)
-			this.#retry.arm(this.#ports.clock.now() + RESAY_MS);
+		if (devhub !== undefined) this.#sayAgainLater();
 	}
 
 	/** DevHub has `words` to say by itself: written when their turn comes (`nextOwn`). */
@@ -580,7 +560,6 @@ export class HeldQueue {
 		this.#own = [...this.#own, words];
 	}
 
-	/** Whose words DevHub has to say by itself. */
 	get saying(): readonly OwnWords["origin"][] {
 		return this.#own.map((each) => each.origin);
 	}
@@ -595,7 +574,6 @@ export class HeldQueue {
 			: undefined;
 	}
 
-	/** Let go of `words`: they are said no more. */
 	letGo(
 		words: OwnWords,
 		failure?: HostLinkFailure | ConversationRefused,
@@ -627,19 +605,16 @@ export class HeldQueue {
 		words.over(true);
 	}
 
-	/** The conversation is no longer followed: nothing is tried again. */
 	stop(): void {
 		this.#retry.disarm();
 	}
 
-	/** The conversation is over, and with it what keeps them. */
 	end(): void {
 		this.stop();
 		this.#ended = true;
 		this.#rekeep.disarm();
 	}
 
-	/** Change them, in their order of changes. */
 	#hold(change: HeldChange): Promise<void> {
 		return this.#changes(() => this.#change(change));
 	}
@@ -654,7 +629,6 @@ export class HeldQueue {
 		this.#show(change);
 	}
 
-	/** Show them as `change` leaves them, each saying whether it is on its way. */
 	#show(change: HeldChange): void {
 		const pending = this.#ports.pending();
 		const next = this.#withOnItsWay(change(pending));
@@ -703,7 +677,6 @@ export class HeldQueue {
 		}
 	}
 
-	/** Keep `pending` as the held messages, unless that is what is kept already. */
 	async #keep(pending: readonly PendingMessage[]): Promise<void> {
 		const messages = toKeep(this.#withOnItsWay(pending));
 		if (this.#letGo.size === 0 && sameJson(messages, this.#kept)) return;

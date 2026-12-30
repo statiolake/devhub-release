@@ -1,21 +1,6 @@
 /**
  * The screener (`docs/orchestrator.md`, "Screening: the screener, then the
- * leader"): a session of its own, new each time, that reads an agent's
- * escalation on its way up one level (a member's before the leader, the
- * leader's own before the master), on `[orchestrator.purposes] screener`'s
- * profile (unset: `quick_text`'s) as that profile is — a bare one as its
- * CLI's one-shot mode (`main/orchestrator/oneShot.ts`), any other as a GUI
- * session (`main/orchestrator/quickAsk.ts`). It sees only what the escalation
- * carries — its kind, title, body, buttons, links and how many files are
- * attached — and the facts DevHub read of its task (its steps, its Issue
- * and pull requests), and judges it by `SCREENER_CRITERIA` (`model/ruleCards.ts`):
- * back to its raiser, straight to the master, or to the leader. In the
- * same reply it summarises the escalation:
- * kept on it (`Escalation.summary`), never shown to the person, it is
- * what the main leader is told the escalation was when the master
- * answers it (`AnswerCopies.#sendLeaderCopy`).
- *
- * Pure: the question and the reading of its reply.
+ * leader"): the question put to it, and the reading of its reply.
  */
 
 import { muteWords } from "./escalationKinds.js";
@@ -31,6 +16,8 @@ import {
   SCREENER_CRITERIA,
   SCREENER_ORDER,
   STEPLESS_CRITERION,
+  LEADER_DECIDES,
+  OPTIONS_ARE_BUTTONS,
 } from "./ruleCards.js";
 import {
   STEP_FACTS_NAME,
@@ -41,10 +28,8 @@ import { RUNG_WORDS } from "./row.js";
 import { bothRead, type Reason } from "./refusal.js";
 import { cutTo, saidLines } from "./cutText.js";
 
-/** What an escalation's raiser recommends, said on a line of its own. */
 export const recommendedWords = (what: string): string => `推奨: ${what}`;
 
-/** The label of the summary section of the screener's reply. */
 const SUMMARY_LABEL = "要約:";
 
 /** What of an escalation the screener is shown: its own text, nothing else. */
@@ -62,15 +47,11 @@ export type ScreenedText = Pick<
 >;
 
 /**
- * The screener's question about `escalation`, `attachments` files with it,
- * the facts of its task (`facts`: `stepFactsLine` and `cardFactsLine`, said
- * in every case, so neither criterion 4 nor what exists already is guessed
- * at) and what DevHub's pre-checks found
- * (`concerns`, `model/escalationBrief.ts`): put to it to weigh with the
- * rest, never a verdict of their own. How it was sent back before and what
- * its raiser said to that (`Escalation.returns`) is shown with it, for the
- * screener to think again; the earlier words are not, so the text is judged
- * by itself.
+ * `attachments`: how many files are with it. `facts`: `stepFactsLine` and
+ * `cardFactsLine`, said in every case, so that neither criterion 4 nor what
+ * exists already is guessed at. `concerns`: what DevHub's pre-checks found
+ * (`model/escalationBrief.ts`), put to it to weigh with the rest, never a
+ * verdict of their own.
  */
 export function screenerPrompt(
   escalation: ScreenedText,
@@ -90,7 +71,7 @@ export function screenerPrompt(
   return [
     `あなたはスクリーナー。チームの${raiser}が上げたエスカレーション (マスターへの問い) を、下の文面だけで審査する。経緯は知らなくてよい: 文面だけで判断できるかを見るのが仕事。${
       escalation.origin === "leader"
-        ? "リーダーが上げたものなので、return と leader はどちらもリーダーに返る (leader は、マスターではなくリーダーが自分で決められるという意味)。"
+        ? `リーダーが上げたものなので、return と leader はどちらもリーダーに返る (leader は、マスターではなく${LEADER_DECIDES}という意味)。`
         : ""
     }`,
     "",
@@ -109,7 +90,7 @@ export function screenerPrompt(
     ...(escalation.suppress === undefined && options.length === 0
       ? [
           "",
-          "ボタンがなく、答えが選べる問いなら、理由の末尾に「--option で選択肢を付けるとマスターはボタンで答えられる」と添えてよい。これは提案で、差し戻す理由にはしない。",
+          `ボタンがなく、答えが選べる問いなら、理由の末尾に「${OPTIONS_ARE_BUTTONS}」と添えてよい。これは提案で、差し戻す理由にはしない。`,
         ]
       : []),
     ...(escalation.suppress === undefined
@@ -130,7 +111,7 @@ export function screenerPrompt(
             `- スクリーナー: ${reason}`,
             `- ${raiser}: ${reply}`,
           ]),
-          `返事を読んで、前の判定から考え直す。返事が理由を解くなら (例: 自分で決められるはずだと差し戻したが、必ずマスターに確認するよう指示されていた)、差し戻しを撤回して master か leader を選ぶ。文面が前と同じでも、それを理由に差し戻さない。もう一度 return にするのは、返事を読んでも理由が残るときだけで、返事のどこがなぜ足りないかを理由に書く。前の差し戻しと逆の直しや、新しい注文を付けない。マスターは返事を読まない: 自己完結しているかは下の文面だけで見て、判断に要ることが返事にしかなければ、それを本文に書くよう求める。`,
+          "返事を読んで、前の判定から考え直す。返事が理由を解くなら (例: 自分で決められるはずだと差し戻したが、マスターに必ず確認するよう指示されている)、差し戻しを撤回して master か leader を選ぶ。文面が前と同じでも、それを理由に差し戻さない。もう一度 return にするのは、返事を読んでも理由が残るときだけで、返事のどこがなぜ足りないかを理由に書く。前の差し戻しと逆の直しや、新しい注文を付けない。マスターは返事を読まない: 自己完結しているかは下の文面だけで見て、判断に要ることが返事にしかなければ、それを本文に書くよう求める。",
         ]),
     "",
     `答え方: 1 行目に判定の語だけ (${SCREENER_VERDICTS.join(" / ")})。2 行目に理由を日本語で 1 文。3 行目に「${SUMMARY_LABEL}」とだけ書き、4 行目から 3 行以内でこのエスカレーションの要約を日本語で: マスターに何を決めてほしいか、その拠り所 (効いている事実)、選択肢。要約は判定によらず必ず書く。ほかには何も書かない。`,
@@ -162,20 +143,16 @@ export function screenerPrompt(
   ].join("\n");
 }
 
-/** The screener's reply, read: its verdict, reason and summary, or why it does not read. */
 export type ScreenerReply =
   | (Pick<ScreenerJudgement, "verdict" | "reason"> & {
       readonly kind: "verdict";
-      /** The escalation, summarised for the main leader (`Escalation.summary`). */
       readonly summary: string;
     })
   | { readonly kind: "unreadable"; readonly reason: Reason };
 
 /**
- * The reply read: its first line one verdict word (`onlyWordOf`), then the reason (one sentence or a
- * few lines joined) up to the line labelled `要約:`, and after that label
- * the summary. Anything else — no verdict, no reason, no summary — does
- * not read: never guessed.
+ * The reason may be several lines, up to the one labelled `SUMMARY_LABEL`. What
+ * lacks a verdict, a reason or a summary does not read: never guessed.
  */
 export function screenerReplyOf(reply: string): ScreenerReply {
   const lines = saidLines(reply);
@@ -220,9 +197,9 @@ export function screenerReplyOf(reply: string): ScreenerReply {
 }
 
 /**
- * A line that opens the summary section (`要約:`, Markdown emphasis or a
- * heading mark aside): what follows the label on it (maybe nothing), or
- * `undefined` for any other line.
+ * What follows the label on a line that opens the summary section, Markdown
+ * emphasis or a heading mark aside (maybe nothing); undefined for any other
+ * line.
  */
 function summaryHead(line: string): string | undefined {
   const match = /^(?:#+\s*)?[*_]*要約[*_]*\s*[:：][*_]*\s*(.*)$/u.exec(line);
@@ -230,19 +207,16 @@ function summaryHead(line: string): string | undefined {
 }
 
 /**
- * The release note of an escalation the screener sent straight to the
- * master (`Screening.released`): its reason is one fact, kept on
- * the screener's verdict (`Escalation.screener.reason`) — the board, the
- * CLI and the log read it there.
+ * Of an escalation the screener sent straight to the master: its reason is kept
+ * once, on `Escalation.screener`.
  */
 export const SCREENER_RELEASE_NOTE =
   "スクリーナーの判定による (理由はスクリーナーの判定にある)";
 
 /**
- * The release note of the leader's own escalation put on the board because
- * the screener gave no verdict (`Screening.#screened`): the
- * leader judged it the master's when it raised it, and the failure, with
- * why, is on the screener's record (`Escalation.screener`), said on its row.
+ * Of the leader's own escalation, put on the board because the screener gave no
+ * verdict: the leader judged it the master's when it raised it. The failure,
+ * with why, is on `Escalation.screener`.
  */
 export const SCREENER_FAILED_NOTE =
   "スクリーナーが判定できなかったので、リーダーが上げたとおりに出した (理由はスクリーナーの記録にある)";

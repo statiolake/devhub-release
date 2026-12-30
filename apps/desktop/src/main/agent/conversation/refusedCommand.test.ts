@@ -1,5 +1,3 @@
-/** What an Agent takes no command for, by what its transcript says of it. */
-
 import { describe, expect, it } from "vitest";
 import {
 	EMPTY_SESSION,
@@ -74,7 +72,7 @@ describe("a command an Agent does not take", () => {
 		{ kind: "background", call: entryId("wait") },
 		{ kind: "mcp", request: { action: "refresh" } },
 		{ kind: "mcp", request: { action: "reconnect", server: "db" } },
-		{ kind: "goal", request: { action: "clear" } },
+		{ kind: "goal", request: { kind: "clear" } },
 		{ kind: "interrupt" },
 	];
 	const refused: readonly AskedCommand[] = [
@@ -84,7 +82,7 @@ describe("a command an Agent does not take", () => {
 		{ kind: "background", call: entryId("other") },
 		{ kind: "mcp", request: { action: "disable", server: "db" } },
 		{ kind: "mcp", request: { action: "reconnect", server: "nowhere" } },
-		{ kind: "goal", request: { action: "pause" } },
+		{ kind: "goal", request: { kind: "pause" } },
 	];
 
 	it("is never a message, which only the queue writes", () => {

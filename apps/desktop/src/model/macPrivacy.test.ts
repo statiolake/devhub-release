@@ -56,7 +56,7 @@ describe("privacyRefusal", () => {
       privacyRefusal(errno("EPERM", `${HOME}/src/app/main.ts`), MAC),
     ).toBeUndefined();
     expect(privacyRefusal(errno("EPERM", "/etc/hosts"), MAC)).toBeUndefined();
-    // A sibling whose name starts the same is not inside.
+    // A sibling whose name starts the same.
     expect(
       privacyRefusal(errno("EPERM", `${HOME}/Downloads-old/x`), MAC),
     ).toBeUndefined();
@@ -82,7 +82,7 @@ describe("privacyRefusal", () => {
         },
       )?.place,
     ).toBe(`${HOME}/Documents`);
-    // Words but no path: nothing to place it in.
+    // Words but no path.
     expect(
       privacyRefusal("cat: x: Operation not permitted", MAC),
     ).toBeUndefined();
@@ -125,7 +125,7 @@ describe("privacyRefusal", () => {
     expect(privacyRefusal(errno("EPERM", `${HOME}/.Trash`), MAC)?.pane).toBe(
       "full_disk_access",
     );
-    // The rest of the Library is not guarded so.
+    // The rest of the Library.
     expect(
       privacyRefusal(errno("EPERM", `${HOME}/Library/Preferences/x`), MAC),
     ).toBeUndefined();

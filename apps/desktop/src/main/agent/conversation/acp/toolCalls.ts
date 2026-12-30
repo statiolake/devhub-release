@@ -121,13 +121,15 @@ export function permissionSubject(
 	};
 }
 
+/** What an agent says of a call beside its words, where its raw output has any. */
+const metadataOf = (rawOutput: JsonValue | undefined): JsonValue | undefined =>
+	isJsonObject(rawOutput) ? field(rawOutput, "metadata") : undefined;
+
 export function acpToolOutput(
 	content: JsonValue | undefined,
 	rawOutput: JsonValue | undefined,
 ): ToolOutputPart[] | undefined {
-	const metadata = isJsonObject(rawOutput)
-		? field(rawOutput, "metadata")
-		: undefined;
+	const metadata = metadataOf(rawOutput);
 	if (isJsonObject(metadata) && typeof field(metadata, "exit") === "number") {
 		return [
 			{
@@ -159,9 +161,7 @@ export function toolChange(
 	content: JsonValue | undefined,
 	rawOutput: JsonValue | undefined,
 ): FileDiff[] | undefined {
-	const metadata = isJsonObject(rawOutput)
-		? field(rawOutput, "metadata")
-		: undefined;
+	const metadata = metadataOf(rawOutput);
 	const filediff = isJsonObject(metadata)
 		? field(metadata, "filediff")
 		: undefined;

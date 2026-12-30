@@ -1,30 +1,18 @@
 /**
- * The MCP panel of a GUI Agent: what `/mcp` opens.
+ * The MCP panel of a GUI Agent: what `/mcp` opens (docs/agent-gui.md, "MCP
+ * servers (`/mcp`)").
  *
- * Every MCP server the Agent's CLI reports, how it stands and where it is
- * configured, and what can be done about it — the actions its adapter offers
- * (`McpServer.actions`), drawn as they are offered, so one panel serves
- * Claude and Codex alike without asking which it is drawing. The list is the
- * CLI's answer to the status request the panel makes as it opens and that
- * every action it takes makes again when it is done. Until the first answer
- * the list is waited for, and says why when it does not come. While the CLI is
- * connecting to a server the panel asks again by itself, since the CLI does
- * not say when that is over (`FOLLOW_AFTER_MS`).
+ * The actions are drawn as the Agent's adapter offers them
+ * (`McpServer.actions`), so one panel serves Claude and Codex alike without
+ * asking which it is drawing.
  *
- * A sign-in (`Transcript.mcpSignIn`) is the CLI's own `mcp login` running on
- * the Agent's machine: what it prints is drawn as it prints it, with its
- * URLs as links to the default browser, and a line typed under it goes to
- * the command's prompt — which is where the redirect URL is pasted back when
- * the browser cannot reach the command by itself.
- *
- * It is a panel (`components/shell/Panel`) with a picker's bands — the
- * heading, the list and the aside — and not a `Picker`: it is not a question
- * with one answer, it stays up while its actions run and their outcomes come
- * back, and its aside takes typing. What fails is said where it happened: a
- * request the CLI refused in the footer (`McpState.failure`), or in the
- * list's place when it was the list that was asked for, a sign-in that
- * failed in the sign-in, and a call that could not be made at all at the
- * page's root, like every other.
+ * It is a panel (`components/shell/Panel`) with a picker's bands — the heading,
+ * the list and the aside — and not a `Picker`: it is not a question with one
+ * answer, it stays up while its actions run and their outcomes come back, and
+ * its aside takes typing. What fails is said where it happened: a request the
+ * CLI refused in the footer (`McpState.failure`), or in the list's place when
+ * it was the list that was asked for, a sign-in that failed in the sign-in, and
+ * a call that could not be made at all at the page's root, like every other.
  */
 
 import { AskButton } from "../components/AskButton";
@@ -58,7 +46,6 @@ import { PickerProblem } from "../components/shell/PickerParts";
 import { MCP_SERVER_KIND } from "../../model/trust";
 
 export interface McpPanelActions {
-  /** Ask the CLI how its MCP servers stand. */
   readonly refresh: () => Promise<void>;
   readonly act: (
     action: Exclude<McpAction, "sign-in">,
@@ -73,7 +60,6 @@ export interface McpPanelActions {
 }
 
 export interface McpPanelProps {
-  /** The Agent's name, for the sentence under the title. */
   readonly label: string;
   readonly mcp: McpState;
   readonly signIn: McpSignIn | undefined;
@@ -114,11 +100,9 @@ export function statusText(server: McpServer): string {
 }
 
 /**
- * How long after the last time the CLI is asked again while it is connecting
- * to a server: two minutes in all, further and further apart, and then the
- * panel says how it stood last and leaves asking to the person. Not for ever:
- * each answer names every server and is kept in the Agent's journal, and a
- * question wakes an Agent that fell asleep.
+ * How long after the last time the CLI is asked again while it is connecting to
+ * a server. Not for ever: each answer names every server and is kept in the
+ * Agent's journal, and a question wakes an Agent that fell asleep.
  */
 const FOLLOW_AFTER_MS = [
   2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000,
@@ -158,8 +142,9 @@ export function McpPanel({
     .filter((server) => server.status === "connecting")
     .map((server) => server.name)
     .join("\n");
-  const [followed, setFollowed] = useState({ connecting, times: 0 });
-  if (followed.connecting !== connecting) setFollowed({ connecting, times: 0 });
+  const anew = { connecting, times: 0 };
+  const [followed, setFollowed] = useState(anew);
+  if (followed.connecting !== connecting) setFollowed(anew);
   const next =
     connecting === "" || unasked !== undefined
       ? undefined
@@ -173,7 +158,7 @@ export function McpPanel({
     return () => clearTimeout(timer);
   }, [next, followed, ask]);
   const followAgain = () => {
-    setFollowed({ connecting, times: 0 });
+    setFollowed(anew);
     ask();
   };
 

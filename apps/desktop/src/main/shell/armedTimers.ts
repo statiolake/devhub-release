@@ -11,7 +11,6 @@ export class ArmedTimers<K> {
 		private readonly run: (key: K) => void,
 	) {}
 
-	/** Just these are armed: those armed already go on, and any other is let go of. */
 	keep(keys: ReadonlySet<K>): void {
 		for (const [key, disarm] of this.#pending)
 			if (!keys.has(key)) {

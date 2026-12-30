@@ -1,10 +1,7 @@
 /**
- * Claude Code's tools, by name: what each acts on, how a request for one
- * reads and how a call of one is titled, and which of them DevHub treats
- * apart. Read by this adapter alone. What one of them says in its input or its
- * result past that is read where it is drawn: a file tool's change
- * (`toolInputDiff.ts`), and the plan, the subagent and the output of a call
- * (`toolCalls.ts`).
+ * Claude Code's tools, by name: a tool's name and input keys are known to this
+ * folder alone. What one of them says in its input or its result past what it
+ * acts on is read where it is drawn (`toolInputDiff.ts`, `toolCalls.ts`).
  */
 
 import { PLAN_ASKED } from "../../../../model/requestChoices.js";
@@ -29,20 +26,20 @@ export const ASK_USER_QUESTION = "AskUserQuestion";
 /** The tool that puts a plan before the person, whose request is agreed to or sent back. */
 export const EXIT_PLAN_MODE = "ExitPlanMode";
 
-/** The tool that sets the Agent's plan of steps. */
 export const TODO_WRITE = "TodoWrite";
 
-/** The tools of those schedules: the second is offered with the variable set too, so it is refused by name. */
+/**
+ * The tools of Claude Code's own schedules. `ScheduleWakeup` is offered with
+ * `NO_SCHEDULES_VARIABLE` set too (read in 2.1.326), so it is refused by name.
+ */
 export const SCHEDULE_TOOLS = ["CronCreate", "ScheduleWakeup"] as const;
 
-/** The tool that runs a command. */
 export const BASH_TOOL = "Bash";
 
 /** The tool that starts a subagent, and the name it had. */
 export const AGENT_TOOL = "Agent";
 const TASK_TOOL = "Task";
 
-/** The tools that start a subagent. */
 export const SUBAGENT_TOOLS: ReadonlySet<string> = new Set([
 	TASK_TOOL,
 	AGENT_TOOL,
@@ -51,7 +48,6 @@ export const SUBAGENT_TOOLS: ReadonlySet<string> = new Set([
 export interface ToolInputShape {
 	/** The key holding the target; the input must have it as text. */
 	readonly target: string;
-	/** What the target is, when it is not just text. */
 	readonly as?: CallTarget["as"];
 	/** Every other key the tool takes. An input with another is unknown. */
 	readonly keys: readonly string[];
@@ -67,7 +63,6 @@ const within = (input: JsonObject): RequestNote | false => {
 	return path !== undefined && { text: "場所: ", path };
 };
 
-/** Which lines of a file a Read takes, when not the whole of it. */
 function lines(input: JsonObject): RequestNote | false {
 	const offset = finiteNumber(input.offset);
 	const limit = finiteNumber(input.limit);
@@ -296,10 +291,6 @@ const SPOKEN: Readonly<Record<string, string>> = {
 	[EXIT_PLAN_MODE]: "計画",
 };
 
-/**
- * A call's title. An MCP tool's name is `mcp__server__tool`, and one this does
- * not know is titled as any CLI's (`toolTitle`).
- */
 export function claudeToolTitle(name: string, input: JsonObject): CallTitle {
 	const mcp = /^mcp__(.+?)__(.+)$/u.exec(name);
 	if (mcp !== null) return mcpToolTitle(mcp[1]!, mcp[2]!, input);
@@ -311,9 +302,8 @@ export function claudeToolTitle(name: string, input: JsonObject): CallTitle {
 }
 
 /**
- * The plan a TodoWrite call sets: each todo's words — in its present form
- * while it is under way — and status. Undefined for an input of another
- * shape, which is then drawn only as the input it is.
+ * Undefined for an input of another shape, which is then drawn only as the
+ * input it is.
  */
 export function todoPlan(input: JsonObject): readonly PlanStep[] | undefined {
 	if (!Array.isArray(input.todos)) return undefined;

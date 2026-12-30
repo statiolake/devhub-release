@@ -1,9 +1,4 @@
-/**
- * What a conversation needs of its host, and how one is made: on the link to
- * a running host (`hostOn`, which decides whether a CLI is started again in
- * place or in a new host), and opened by the first call that needs it
- * (`openedLater`).
- */
+/** What a conversation needs of its host, and how one is made. */
 
 import type { SpawnArgs } from "../../terminal/cleanSpawn.js";
 import {
@@ -26,16 +21,14 @@ import type {
 import type { HostOver } from "./hostOver.js";
 import { devhubLine } from "./devhubLines.js";
 
-/** What a conversation needs of its host. `HostLink` is the real one. */
+/** Each operation's rules are `HostLink`'s, which is the real one. */
 export interface ConversationHost {
-	/** `following`: called once the stream follows the journal (`HostLink.lines`). */
 	lines(
 		fromOffset: number,
 		cancel: CancellationToken,
 		following?: () => void,
 	): AsyncIterable<JournalLine>;
 	write(line: string, afterOffset: number, at: number): Promise<void>;
-	/** Keep a line of DevHub's own among those written, unseen by the CLI (`HostLink.keep`). */
 	keep(line: string, afterOffset: number, at: number): Promise<void>;
 	/**
 	 * Have the host start the CLI again on the session `session` picks (the
@@ -46,31 +39,20 @@ export interface ConversationHost {
 	/** Have the host stop the CLI and wait in its place, `mark` in the journal. */
 	sleep(mark: readonly string[]): Promise<void>;
 	sentLog(): Promise<readonly SentRecord[]>;
-	/** The journal's length now, in bytes. */
 	journalSize(): Promise<number>;
-	/** How long the Agent has sat, by the host's clock (`HostLink.lastActivity`). */
 	lastActivity(): Promise<LastActivity | undefined>;
-	/** Record that it became idle at `offset`, `agoSeconds` ago (`HostLink.markIdle`). */
 	markIdle(offset: number, agoSeconds: number): Promise<void>;
-	/** Whether the host is over, said in the journal if it is (`HostLink.over`). */
 	over(again: boolean): Promise<HostOver>;
 }
 
-/** The line the host puts in the journal where it stopped the CLI to sleep. */
 export const SLEEP_MARK = devhubLine({ type: "devhub_sleep" });
 
-/**
- * Why a host is started in the place of one that could start its CLI again
- * itself: the environment the CLI is to start in now is not the running
- * host's (`hostStart.ts`).
- */
 export const FRESH_HOST_WHY =
 	"the environment the CLI is to start in is not the running host's: the Agent was switched to another profile or account, or the host was started by an earlier DevHub, whose environment (its PATH among it) is not this one's";
 
 /** What the host runs while the CLI sleeps: reads nothing, waits to be stopped. */
 const SLEEPER: SpawnArgs = { file: "sleep", args: ["2147483647"] };
 
-/** The host's operations that are the link's as they are. */
 const AS_THE_LINK = [
 	"write",
 	"keep",
@@ -102,7 +84,6 @@ export function handedOn<M extends HostMethod>(
 	) as unknown as Pick<ConversationHost, M>;
 }
 
-/** `method` of `host`, called with `args`. */
 export function callOn<M extends HostMethod>(
 	host: Pick<ConversationHost, M>,
 	method: M,
@@ -113,7 +94,6 @@ export function callOn<M extends HostMethod>(
 	](...args);
 }
 
-/** What a conversation's host is made of: `HostLink`, whose restart takes the CLI whole. */
 export type HostOnLink = Pick<
 	ConversationHost,
 	"lines" | (typeof AS_THE_LINK)[number]
@@ -191,9 +171,6 @@ export function hostOn(
 		...handedOn(AS_THE_LINK, (method, args) => callOn(link, method, args)),
 		restart: async (session, mark) => {
 			const cli = await cliNow(session);
-			// Another environment (another profile's, account's or DevHub's):
-			// never in place, where the host keeps the one it was started
-			// with (`RestartedCli.freshHost`).
 			if (cli.freshHost === true) {
 				await replace(cli, mark, FRESH_HOST_WHY);
 				return;
@@ -230,11 +207,7 @@ export function openedOnce<T>(open: () => Promise<T>): () => Promise<T> {
  *
  * Opening one asks the machine where its home is, which can fail; done here,
  * inside the conversation's own calls, the failure reaches the conversation's
- * root like every other, instead of whoever asked for the conversation. The
- * machine failing it is the link's failure (`openingFailure`), so the
- * conversation is lost until the round follows it again; DevHub's own
- * failure in opening it is handed on as it is. An opening that failed is not
- * kept as the answer: the next call that needs the host asks again.
+ * root like every other, instead of whoever asked for the conversation.
  */
 export function openedLater(
 	open: () => Promise<ConversationHost>,

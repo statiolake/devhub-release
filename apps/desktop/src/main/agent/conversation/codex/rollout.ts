@@ -17,7 +17,6 @@ import { previewed, tailRecords } from "../sessionReading.js";
 import type { PaneRecord } from "../terminalSession.js";
 import { rolloutThread } from "./sessionFiles.js";
 
-/** A Codex rollout's end, as its last messages. Exported for its tests. */
 export function codexPreview(text: string): readonly PreviewLine[] {
 	const lines: PreviewLine[] = [];
 	for (const record of tailRecords(text)) {
@@ -34,7 +33,6 @@ export function codexPreview(text: string): readonly PreviewLine[] {
 	return previewed(lines);
 }
 
-/** A rollout's first line's thread and source, when it is a `session_meta` naming one. */
 function sessionMeta(
 	line: string,
 ): { readonly id: SessionId; readonly source: unknown } | undefined {
@@ -58,7 +56,6 @@ function isSubagentSource(source: unknown): boolean {
 	return isRecord(source) && Object.keys(source).some(subagent);
 }
 
-/** A thread, and when its rollout was last written. */
 interface WrittenThread {
 	readonly id: SessionId;
 	readonly mtimeSeconds: number;

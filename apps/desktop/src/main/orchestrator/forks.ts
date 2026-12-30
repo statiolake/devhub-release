@@ -1,71 +1,11 @@
 /**
- * DevHub forks the orchestrator's session itself for each delivery
- * (`[orchestrator] fork_deliveries`, `docs/orchestrator.md`, "Forked
- * turns").
+ * The queue of leader turns and who carries each (`docs/orchestrator.md`,
+ * "Forked turns"; docs/decisions/orchestrator.md has why DevHub forks at the
+ * process level).
  *
- * The router rule asked the orchestrator to hand each delivery to a
- * background fork subagent (the Agent tool's `subagent_type: "fork"`) and
- * return. That costs a router turn just to decide to fork, the subagent's
- * completion notice wakes the router a second time, and it queues behind
- * whatever the router is doing. Claude Code offers no host-side way to start
- * a subagent without a model turn (no control request runs the Agent tool;
- * `fork_conversation` is a Remote Control session's, and refuses a local
- * one), so DevHub forks at the process level instead: a GUI agent started
- * with `--resume <the orchestrator's session> --fork-session` on the
- * orchestrator's own profile, model, folder and charter — the same tools,
- * the same system prompt and the same conversation, so its first request
- * reads the router's prompt cache — whose first message is the delivery.
- *
- * - **One fork per delivery**, and a delivery is **one event** in every
- *   mode (`eventDispatcher.ts`, `#send`): each fork handles one thing and knows
- *   nothing else. No delivery gathers several lines.
- * - **At most `FORK_CAP` at once**, and **one at a time per subject**: a
- *   delivery about a task a running fork is on waits for it; different
- *   tasks go in parallel. The plan review is a subject of its own (`plan
- *   review`): it holds nothing else back — what it writes is guarded by
- *   the current task state, not by a lock. The queue is first come, first served,
- *   but **the person's words go ahead** of everything else waiting (their
- *   answers, their direct words, their requests, an agent handed over),
- *   still behind a fork on the same subject.
- * - **Forks of one conversation start one first**: while a fork of the
- *   router's conversation (on the same purpose, so the same model) has not
- *   had its first response yet, the next fork of it waits. Forks started
- *   together would each write the same prompt cache again, at once; the
- *   first one's first response writes it (`promptCacheWrittenAt`, the prompt
- *   cache its CLI reports), and the rest then start together and read it. A first fork that ends —
- *   done, or failed, its failure said as any — lets the rest go too; a
- *   fresh session (a gate check) reads no cache of the router's and waits
- *   for none.
- * - **A delivery that went stale while it waited is dropped** before it
- *   starts (`stale`: its subject is no longer so, or a leader turn acted on
- *   it since it was queued), and logged.
- *   So is a failed one held for the person when its hold sends it to
- *   the router.
- * - **The fork's summary goes nowhere but the log and the forks' list**
- *   (`summaryLine`): the router is not told what its forks did. Its
- *   context grows only by the master's answers to escalations
- *   (`AnswerCopies.tellAnswered`), so a quiet router costs nothing.
- * - **Its last words are read for the master first** (`readWords`,
- *   `leaderWords.ts`): words meant for the master — who reads none of a
- *   fork's — have the fork told once to raise them as an escalation, and
- *   it closes after its turn on that.
- * - **Anything that cannot be forked is carried by the router itself**, as
- *   a turn of the pool like a fork's (the setting off, a Codex
- *   orchestrator, no session yet, its file missing, a launch that failed,
- *   a fork that broke before it summarised): the same queue, one turn per
- *   subject, but no slot of the cap. Its turn is read off the router's
- *   conversation: written there (each send's receipt, `Taken`), and over
- *   once the router's facts reached the last receipt and it is neither at
- *   work nor still sending (`#watchRouter`). Words it never took, or a
- *   router silent on them for `SILENT_TURN_MS`, are a DevHub bug
- *   (`routerFailed`); a router that went ends it, logged — counted when
- *   it took the words, else said again as after a restart. The router's
- *   own `devhub.init` is such a turn too (`#cannot`), ahead of everything
- *   waiting: while one for a router waits or runs, a fork of that router
- *   waits for it (`#initTurn`), and goes once it is over (`#endRouter`).
- *
- * This module is the policy: a delivery's words are `forkDelivery.ts`, and the
- * controller starts, reads and closes the fork agents (`ForkPorts`).
+ * This module is the policy: a delivery's words are `forkDelivery.ts`, the
+ * router's own turn is read by `routerTurn.ts`, and the controller starts,
+ * reads and closes the fork agents (`ForkPorts`).
  */
 
 import { sameJson } from "../../model/jsonValue.js";
@@ -76,22 +16,17 @@ import type {
 	SkippedProfile,
 	Purpose,
 } from "../../model/orchestratorPurposes.js";
-import type { AgentId } from "../../model/ids.js";
+import type { AgentId, EscalationId, TaskId } from "../../model/ids.js";
 import { isAmong, type Condition } from "../../model/condition.js";
 import { promptCacheWrittenAt } from "../../model/usage.js";
-import type {
-	TaskId,
-	EscalationId,
-	TaskIdOrNone,
-} from "../../model/orchestrationIds.js";
-import { forkKey } from "../../model/forkWait.js";
-import type {
-	FailedFork,
-	Fork,
-	ForkWait,
-	StartingFork,
-	WorkingFork,
-	ForkedDelivery,
+import {
+	forkKey,
+	type FailedFork,
+	type Fork,
+	type ForkWait,
+	type StartingFork,
+	type WorkingFork,
+	type ForkedDelivery,
 } from "../../model/forkWait.js";
 import { deliveryContext, type SessionContext } from "./sessionContext.js";
 import { cliFacts } from "../../model/cliFacts.js";
@@ -150,49 +85,36 @@ import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { LeaderTurns } from "./leaderTurns.js";
 
 /**
- * Whom a message to the router is written for: DevHub's own account
- * (`event`: its events, and its summary of an answered escalation), or
- * the person's own words it carries (`ForkDelivery.words`, an answer's
- * words copied to it) — what the main leader's pane labels it by, never
- * by its words.
+ * Whose words a message to the router is: DevHub's own account (`event`), or
+ * the person's it carries (`person-words`). The main leader's pane labels it by
+ * this, never by its words.
  */
 export type RouterOrigin = (typeof ROUTER_ORIGINS)[number];
 
-/** A message to an agent (`OrchestratorServicePorts.deliver`): its words, whose they are, and the person's pictures with them. */
 export interface AgentMessage
 	extends Pick<InjectionRequest, "text" | "pictures"> {
 	/** Absent: `event`. */
 	readonly origin?: RouterOrigin | undefined;
 }
 
-/** A fork to start (`ForkPorts.start`). */
 export interface ForkStart extends Omit<AgentMessage, "origin"> {
 	readonly orchestratorId: AgentId;
 	readonly label: string;
-	/**
-	 * The purpose it runs on (`deliveryPurpose`): absent, a fork on the
-	 * router's own model; `gate_checker`, a fresh gate-check session on
-	 * that purpose's first usable profile (`[orchestrator.purposes]`).
-	 */
+	/** Absent: a fork on the router's own model. */
 	readonly purpose?: Purpose;
-	/** What the session is for (`DEVHUB_CONTEXT`, `sessionContext.ts`). */
 	readonly context?: SessionContext;
 }
 
 export interface ForkPorts {
-	/** `[orchestrator] fork_deliveries`. */
 	readonly enabled: () => boolean;
 	/**
-	 * Why the orchestrator `agentId` cannot be forked at all, read at once
-	 * (a Codex orchestrator, one on another machine); undefined: it may be,
-	 * and `start` finds out the rest.
+	 * Read at once (a Codex orchestrator, one on another machine); undefined: it
+	 * may be forked, and `start` finds out the rest.
 	 */
 	readonly problem: (agentId: AgentId) => string | undefined;
 	/**
-	 * A leader turn did not finish (it could not start, its agent failed or
-	 * went, its summary could not be read): DevHub's failure, kept by the
-	 * caller. `started`: it ran before it failed; `routedAt`: when the router
-	 * is given its delivery.
+	 * DevHub's failure, kept by the caller. `started`: it ran before it failed;
+	 * `routedAt`: when the router is given its delivery.
 	 */
 	readonly failed?: (failure: {
 		readonly label: string;
@@ -202,131 +124,77 @@ export interface ForkPorts {
 		readonly started: boolean;
 		readonly routedAt: number;
 	}) => void;
-	/**
-	 * How many leader turns may run at once now for a delivery of `events`
-	 * (saving runs fewer, but not for what the master waits on). Absent:
-	 * `FORK_CAP`.
-	 */
+	/** Absent: `FORK_CAP`. */
 	readonly cap?: LeaderTurns["forkCap"];
-	/**
-	 * Whether a delivery is about a pinned task (`Task.pinned`): it starts
-	 * past the cap, and counts toward it. Absent: none is.
-	 */
+	/** Starts past the cap, and counts toward it. Absent: none is. */
 	readonly pinned?: LeaderTurns["pinnedEvents"];
 	/**
-	 * Whether a delivery that waited has gone stale before it starts (its
-	 * subject is no longer so, or another leader turn handled it after it was
-	 * queued at `queuedAt`): it is dropped, and `dropped` is told. Absent:
-	 * never.
+	 * Whether a delivery that waited, queued at `queuedAt`, is to be dropped
+	 * before it starts. Absent: never.
 	 */
 	readonly stale?: (
 		events: readonly OrchestratorEvent[],
 		queuedAt: number,
 	) => boolean;
 	/**
-	 * Why a delivery may not start now, whatever the pool says:
-	 * the mode is off and sends no such one (the plan review, queued before
-	 * the mode went off), or this computer has no network. Undefined: it may.
+	 * Why a delivery may not start now, whatever the pool says. Undefined: it may.
 	 * Absent: never held.
 	 */
 	readonly heldBack?: (
 		events: readonly OrchestratorEvent[],
 	) => ForkWait | undefined;
-	/**
-	 * The router's turns are watched only while it is there
-	 * (`routerTurnNow`), whatever the mode: off, DevHub starts less, and what
-	 * it sent is watched the same.
-	 */
 	readonly network: NetworkRead;
-	/**
-	 * Start a fork of orchestrator `orchestratorId`'s session, labelled
-	 * `label`, with `text` as its first message: the fork agent's id. Refused
-	 * (no session yet, its file gone, the launch failed): the delivery goes
-	 * to the router instead.
-	 */
+	/** The fork agent's id. Refused: the delivery goes to the router instead. */
 	readonly start: (request: ForkStart) => Promise<AgentId>;
-	/**
-	 * The purpose a delivery of these events is handled on (`deliveryPurpose`);
-	 * undefined: the router's own model.
-	 */
+	/** Undefined: the router's own model. */
 	readonly purposeFor?: (
 		events: readonly OrchestratorEvent[],
 	) => Purpose | undefined;
-	/** Every profile of a delivery's purpose was unusable: it is held (`PurposesExhausted`). */
+	/** The delivery is held (`PurposesExhausted`). */
 	readonly exhausted?: (
 		events: readonly OrchestratorEvent[],
 		failure: PurposesExhausted,
 	) => void;
-	/** A fork started: said in `orchestrator events`. */
 	readonly started?: (view: Pick<Fork, "label" | "model">) => void;
 	/**
-	 * The router has no session to fork from (`NoRouterSession` from
-	 * `start`): DevHub has it make one — `init`, delivered to the router
-	 * itself — and what waits is held, not failed, until the router's turn
-	 * on it is over. Absent: such a delivery goes to the router (as any
-	 * fork that could not start).
+	 * DevHub has the router make a session (`#awaitSession`). Absent: such a
+	 * delivery goes to the router (as any fork that could not start).
 	 */
 	readonly needsSession?: (orchestratorId: AgentId) => void;
-	/**
-	 * The fork's turn on its delivery, as its conversation says it
-	 * (`forkTurnOf`): not over yet, or over with its last words; refused: it
-	 * failed.
-	 */
+	/** Refused: it failed. */
 	readonly finished: (forkId: AgentId) => Promise<ForkTurn>;
 	/**
-	 * A turn left the pool for good (`TurnEnd`): done — its fork summarised,
-	 * the router's turn over or failed, ended with its router once it took
-	 * the words —, dropped stale before it started, or dropped by the
-	 * person (or the reviewer). The one place what it carried is consumed:
-	 * the rows of the ledger its events say, the person's answer, a
-	 * request, a plan review. Told while it is still carried (`carrying`),
-	 * so no reading in between finds them neither carried nor consumed.
-	 * Never told for one put back (a restart of the orchestrator, no
-	 * session, every profile exhausted), ended with its router before its
-	 * words were taken, or let go with its orchestrator (`release`): what
-	 * it carried is due again, and said as it stands then.
+	 * A turn left the pool for good (`TurnEnd`). The one place what it carried is
+	 * consumed: the rows of the ledger its events say, the person's answer, a
+	 * request, a plan review. Told while it is still carried (`carrying`), so no
+	 * reading in between finds them neither carried nor consumed. Never told for
+	 * one put back (a restart of the orchestrator, no session, every profile
+	 * exhausted), ended with its router before its words were taken, or let go
+	 * with its orchestrator (`release`): what it carried is due again, and said as
+	 * it stands then.
 	 */
 	readonly over?: (
 		events: readonly OrchestratorEvent[],
 		how: TurnEnd,
 		/**
-		 * The agent that carried it — its fork, or the router — and, for a
-		 * fork's turn read over, its last words ("" — none): a rung it took
-		 * records them (`RungTold`). Absent: carried by no agent (stale,
-		 * dropped before it started).
+		 * The agent that carried it and, for a fork's turn read over, its last words
+		 * ("" — none): a rung it took records them. Absent: carried by no agent
+		 * (stale, dropped before it started).
 		 */
 		by?: RungTaker,
 	) => void;
-	/**
-	 * Waiting deliveries let go with their orchestrator (`release`): nothing
-	 * of them is consumed — logged as dropped, and said again to the next.
-	 */
+	/** Waiting deliveries let go with their orchestrator (`release`). */
 	readonly letGo?: (events: readonly OrchestratorEvent[]) => void;
-	/** Close the fork's row (its turn is over and its summary taken). */
 	readonly close: OrchestratorForksPorts["close"];
 	/**
-	 * Whether a leader turn's last words hold anything for the master
-	 * (`readWords`, `leaderWords.ts`): read before its fork is closed, and
-	 * when they do, the fork is told so once (`wordsNote`) and its turn goes
-	 * on. Rejected: it closes as it would have, and the words go to
-	 * `unread`. Absent: not read.
+	 * Read before the turn's fork is closed; when they hold something, its turn
+	 * goes on from `wordsNote`. Rejected: `unread`. Absent: not read.
 	 */
 	readonly readWords?: RouterWordsPorts["read"];
-	/**
-	 * A fork's last words that could not be checked (the step failed, or
-	 * the note to it was not taken): raised as a trouble
-	 * (`unreadWordsReport`).
-	 */
-	readonly unread?: (unread: UnreadWords, taskId: TaskIdOrNone) => void;
-	/**
-	 * What the fork is doing now, in a few words — the tool it is running,
-	 * or the last line it wrote. Absent: not said.
-	 */
+	readonly unread?: (unread: UnreadWords, taskId?: TaskId) => void;
+	/** Absent: not said. */
 	readonly activity?: (forkId: AgentId) => Promise<string | undefined>;
-	/**
-	 * Queue `message` for agent `agentId`: the router itself, or a fork at
-	 * work.
-	 */
+	/** To the router itself, or a fork at work. */
 	readonly deliver: (
 		agentId: AgentId,
 		message: AgentMessage,
@@ -339,10 +207,9 @@ export interface ForkPorts {
 	/** The router assigned now: a turn carried by another one is over. Absent: the one it was sent to. */
 	readonly router?: () => AgentId | undefined;
 	/**
-	 * A turn the router carried failed (`#watchRouter`): its words never
-	 * taken (`router_turn_lost`), or the router silent on them for
-	 * `SILENT_TURN_MS` (`router_turn_unseen`) — a DevHub bug, raised by the
-	 * caller. Not told when the router went: that is logged.
+	 * The words never taken (`router_turn_lost`), or the router silent on them for
+	 * `SILENT_TURN_MS` (`router_turn_unseen`): a DevHub bug, raised by the caller.
+	 * Not told when the router went: that is logged.
 	 */
 	readonly routerFailed?: (
 		kind: RouterTurnFault,
@@ -355,18 +222,15 @@ export interface ForkPorts {
 	readonly changed?: () => void;
 }
 
-/** The DevHub bugs a router's turn can end in, by the kind they are raised as. */
 export type RouterTurnFault = "router_turn_lost" | "router_turn_unseen";
 
 /**
- * How a turn left the pool (`ForkPorts.over`): `done` — it ran (its rows
- * said); `stale` — dropped before it ran, its subject no longer so or
- * handled meanwhile (its rows not said: they no longer stand); `dropped` —
- * by the person or the reviewer (its rows said: they chose); `failed` — a
- * router turn it never took or never acted on (`router_turn_lost`,
- * `router_turn_unseen`): its rows said (the DevHub bug says them), but
- * what the person gave — an answer, a request — and the plan review stay
- * due, as when the router goes with words not taken.
+ * How a turn left the pool: `done` — it ran (its rows said); `stale` — dropped
+ * before it ran (its rows not said: they no longer stand); `dropped` — by the
+ * person or the reviewer (its rows said: they chose); `failed` — its router's
+ * fault (`RouterTurnFault`): its rows said (the DevHub bug says them), but what
+ * the person gave — an answer, a request — and the plan review stay due, as
+ * when the router goes with words not taken.
  */
 export type TurnEnd = "done" | "stale" | "dropped" | "failed";
 
@@ -374,15 +238,13 @@ export type TurnEnd = "done" | "stale" | "dropped" | "failed";
 const forkNamed = (one: Running): string =>
 	`orchestrator fork${one.id === undefined ? "" : ` ${one.id}`} (${one.label})`;
 
-/** Whether a turn is router `orchestratorId`'s init. */
 const initOf = (orchestratorId: AgentId) => (one: Waiting) =>
 	one.orchestratorId === orchestratorId && isInit(one.delivery.events);
 
 /**
- * `start`'s refusal when the router has no session yet (a launch: the CLI
- * names its session only once it is sent something) or its session is gone:
- * there is nothing to fork. Not a failure of the delivery: it waits for
- * the router's `init` to make one.
+ * `start`'s refusal when the router has no session yet (a launch: the CLI names
+ * its session only once it is sent something) or its session is gone. Not a
+ * failure of the delivery: it waits for the router's `init` to make one.
  */
 export class NoRouterSession extends Refusal {
 	override readonly name = "NoRouterSession";
@@ -390,9 +252,7 @@ export class NoRouterSession extends Refusal {
 
 /**
  * `start`'s refusal when no profile of the delivery's purpose, nor of the
- * purposes it falls back to, is usable now (every provider at its limit, not
- * installed): the delivery is held, not failed, until `until` (the
- * earliest known reset) or `EXHAUSTED_RETRY_MS`.
+ * purposes it falls back to, is usable now. `until`: the earliest known reset.
  */
 export class PurposesExhausted extends Refusal {
 	override readonly name = "PurposesExhausted";
@@ -405,54 +265,44 @@ export class PurposesExhausted extends Refusal {
 	}
 }
 
-/** How long a delivery is held when no reset time is known. */
+/** When no reset time is known. */
 const EXHAUSTED_RETRY_MS = 5 * 60_000;
 
-/** How many inits in a row DevHub asks for before it stops waiting on one. */
+/** In a row. */
 export const SESSION_INIT_TRIES = 2;
 
 /**
  * How long a fork may sit idle with nothing queued and no turn over in its
- * conversation (`ForkTurn`) before it is taken as broken: its delivery is
- * held for the person, then goes to the router, and it is a DevHub bug.
+ * conversation before it is taken as broken.
  */
 export const FORK_TURN_WAIT_MS = 5 * 60_000;
-/** The most often an idle fork's conversation is read for its turn's end. */
 const FORK_TURN_EVERY_MS = 2_000;
 
-/** How long a fork that broke holds its delivery for the person before the router gets it. */
+/** For the person, before the router gets it. */
 export const FAILED_HOLD_MS = 5 * 60_000;
 /**
- * How long forks of one conversation wait for the first one's first response
- * (`#warming`). It takes seconds; one that takes longer (compacting first,
+ * The first response takes seconds; one that takes longer (compacting first,
  * the API slow) would hold every other for a saving of one cache write.
  */
 export const WARMING_MS = 30_000;
-/** How many finished forks the screen keeps showing. */
 const RECENT_FORKS = 10;
-/** The most often a running fork's activity is read. */
 const ACTIVITY_EVERY_MS = 2_000;
 
-/** Who carries a delivery: a fork (or the gate checker), or the router itself. */
+/** A fork (or the gate checker), or the router itself. */
 type DeliveryCarrier = "fork" | "router";
 
 interface Waiting extends Pick<ForkedDelivery, "key" | "label" | "queuedAt"> {
-	/** Which delivery it is, in the order they came. */
 	readonly seq: number;
 	delivery: ForkDelivery;
 	readonly orchestratorId: AgentId;
 	readonly subjects: readonly TurnSubject[];
 	/** What its summary line names: `!12`. */
 	readonly subject: string;
-	/** The person's words (or act): ahead of the rest in the queue. */
+	/** Ahead of the rest in the queue. */
 	readonly person: boolean;
-	/** The purpose it runs on (`deliveryPurpose`). */
 	readonly purpose?: Purpose;
 	readonly carrier: DeliveryCarrier;
-	/**
-	 * Refused for want of the router's session (`#awaitSession`): it waits
-	 * while an init turn of its router waits or runs (`#initTurn`).
-	 */
+	/** Refused for want of the router's session (`#awaitSession`). */
 	readonly sessionless?: true;
 	/** A fork of it failed already: the next failure goes to the router (`#fail`). */
 	readonly again?: true;
@@ -480,25 +330,17 @@ interface Running extends Waiting, Pick<WorkingFork, "startedAt"> {
 	id: AgentId | undefined;
 	/** Seen at work: an idle after this is its turn over. */
 	worked: boolean;
-	/**
-	 * A response of its own has written its conversation's prompt cache
-	 * (`promptCacheWrittenAt` since it started): forks of the same conversation
-	 * may start (`#warming`).
-	 */
+	/** A response of its own has written the prompt cache (`#warming`). */
 	cached?: true;
-	/** Its summary is being read. */
 	reading: boolean;
-	/**
-	 * Idle with nothing queued, its conversation read and no turn over
-	 * since its message (`ForkTurn`): since when, and when last read.
-	 */
+	/** Idle with nothing queued and no turn over since its message. */
 	idle?: { readonly since: number; readAt: number };
 	activity: WorkingFork["activity"];
 	activityAt: number | undefined;
 	/**
-	 * Its last words were read for the master (`readWords`): what it said
-	 * first, and — told they did not reach the master (`wordsNote`) — the
-	 * message that turn was on, and whether the note was not taken.
+	 * Its last words were read for the master: what it said first, and — told they
+	 * did not reach the master (`wordsNote`) — the message that turn was on, and
+	 * whether the note was not taken.
 	 */
 	words?: {
 		readonly first: string | undefined;
@@ -507,9 +349,8 @@ interface Running extends Waiting, Pick<WorkingFork, "startedAt"> {
 	};
 	/** Added to its delivery while it was starting: sent once it has. */
 	later?: string[];
-	/** Carried by the router: its sends. */
+	/** Carried by the router: its sends, and whether the router was listed during it. */
 	sends?: RouterReceipt[];
-	/** Carried by the router: the router was listed during it. */
 	listed?: boolean;
 }
 
@@ -520,15 +361,13 @@ interface Ended extends Waiting, Pick<FailedFork, "startedAt" | "endedAt"> {
 		| {
 				readonly kind: "failed";
 				readonly reason: Reason;
-				/** The router has the delivery (it went at once, by the person, or after the hold). */
+				/** It went at once, by the person, or after the hold. */
 				routed: boolean;
 				hold: (() => void) | undefined;
-				/** The person dropped it (取り消し): it went nowhere. */
 				dropped?: boolean;
 		  };
 }
 
-/** Whether `one` counts against the cap: a fork of the router's conversation. */
 function takesSlot(one: Pick<Waiting, "carrier" | "purpose">): boolean {
 	return one.carrier === "fork" && !isFreshSession(one.purpose);
 }
@@ -536,13 +375,12 @@ function takesSlot(one: Pick<Waiting, "carrier" | "purpose">): boolean {
 export class ForkPool {
 	readonly #queue: Waiting[] = [];
 	/**
-	 * Per router, the forks refused for want of a session after an init
-	 * turn of it was over (`#awaitSession`): each asks for another init, up
-	 * to `SESSION_INIT_TRIES`. A fork that starts clears it.
+	 * Per router, the forks refused for want of a session after an init turn of it
+	 * was over (`#awaitSession`). A fork that starts clears it.
 	 */
 	readonly #initTries = new Map<AgentId, number>();
 	readonly #running: Running[] = [];
-	/** The forks that ended, newest last, at most `RECENT_FORKS` (a failed one held stays). */
+	/** Newest last (a failed one held stays). */
 	readonly #ended: Ended[] = [];
 	/** DevHub is quitting (`dispose`): a fork's ending is DevHub going, not a failure. */
 	#disposed = false;
@@ -551,15 +389,15 @@ export class ForkPool {
 	/** The agents as `observe` last saw them. */
 	#seen: ReadonlyMap<AgentId, Agent> = new Map();
 
-	/** Every purpose exhausted: nothing starts before this (`#holdExhausted`). */
+	/** Nothing starts before this (`#holdExhausted`). */
 	#heldUntil: number | undefined;
 	/**
-	 * What held it (`#holdExhausted`): said (`held`) until a fork gets past
-	 * the profiles again (it starts, or fails for another reason), or nothing
-	 * waits. A next try leaves it said until it has told.
+	 * Said (`held`) until a fork gets past the profiles again (it starts, or fails
+	 * for another reason), or nothing waits. A next try leaves it said until it
+	 * has told.
 	 */
 	#heldBy: PurposesExhausted | undefined;
-	/** The purposes a start got past the profiles for (undefined: a leader's own) since one last could not. */
+	/** What `profileFound` reads. Undefined: a leader's own. */
 	readonly #found = new Set<string | undefined>();
 
 	constructor(private readonly ports: ForkPorts) {}
@@ -568,12 +406,11 @@ export class ForkPool {
 		return (this.ports.now ?? Date.now)();
 	}
 
-	/** Whether `agentId` is one of the forks (starting ones included once known). */
+	/** Starting ones included once known. */
 	isFork(agentId: AgentId): boolean {
 		return this.#running.some((one) => one.id === agentId);
 	}
 
-	/** A running handler's context: its delivery's (`deliveryContext`). */
 	contextOf(agentId: AgentId): SessionContext | undefined {
 		const running = this.#running.find((one) => one.id === agentId);
 		return running === undefined
@@ -581,20 +418,21 @@ export class ForkPool {
 			: deliveryContext(running.key, running.delivery.events);
 	}
 
-	/** The next delivery's place and handle. */
 	#next(): Pick<Waiting, "seq" | "key"> {
 		this.#seq += 1;
 		return { seq: this.#seq, key: forkKey(this.#seq) };
 	}
 
-	/** Every fork in the order its delivery came: waiting, running, and failed ones not yet routed or dropped. */
+	/**
+	 * In the order their deliveries came: waiting, running, and failed ones not
+	 * yet routed or dropped.
+	 */
 	list(): readonly Fork[] {
 		const holds = this.#holds();
 		const views: { readonly seq: number; readonly view: Fork }[] = [
-			// An ended fork leaves the list as a background task does: its
-			// summary is the router's, its session stays to resume. A failed
-			// one stays until it went to the router or was dropped — the person
-			// may act on it.
+			// An ended fork leaves the list as a background task does. A failed one
+			// stays until it went to the router or was dropped: the person may act on
+			// it.
 			...this.#ended
 				.filter(isHeld)
 				.map((one) => ({ seq: one.seq, view: heldView(one) })),
@@ -603,7 +441,7 @@ export class ForkPool {
 				seq: one.seq,
 				view: {
 					...baseView(one),
-					state: "queued" as const,
+					kind: "queued" as const,
 					held: holds.get(one.key) ?? { kind: "starting" as const },
 				},
 			})),
@@ -612,10 +450,9 @@ export class ForkPool {
 	}
 
 	/**
-	 * Who `offer` would have carry `delivery` now: a fork, or — one that
-	 * cannot be forked (`#cannot`) — the router itself. Asked before the
-	 * delivery is made, when what it says depends on who reads it
-	 * (`answered_next`, for the main leader only).
+	 * Who `offer` would have carry `delivery` now. Asked before the delivery is
+	 * made, when what it says depends on who reads it (`answered_next`, for the
+	 * main leader only).
 	 */
 	carrier(orchestratorId: AgentId, delivery: ForkDelivery): DeliveryCarrier {
 		return this.#cannot(orchestratorId, delivery) === undefined
@@ -624,10 +461,8 @@ export class ForkPool {
 	}
 
 	/**
-	 * Take `delivery` as a turn of orchestrator `orchestratorId`'s (started,
-	 * or waiting for a free slot or its subject): carried by a fork, or —
-	 * one that cannot be forked (`#cannot`) — by the router itself. Who
-	 * carries it.
+	 * Take `delivery` as a turn of orchestrator `orchestratorId`'s. Who carries
+	 * it.
 	 */
 	offer(orchestratorId: AgentId, delivery: ForkDelivery): DeliveryCarrier {
 		const why = this.#cannot(orchestratorId, delivery);
@@ -707,9 +542,8 @@ export class ForkPool {
 	}
 
 	/**
-	 * The router's init, a turn of its own ahead of everything waiting: one
-	 * for it at most. One running already makes the session: not queued
-	 * again. One waiting takes the newer words (`--prompt`, the upgrade).
+	 * One for the router at most. One running already makes the session: not
+	 * queued again. One waiting takes the newer words (`--prompt`, the upgrade).
 	 */
 	#offerInit(orchestratorId: AgentId, delivery: ForkDelivery): void {
 		const mine = initOf(orchestratorId);
@@ -729,6 +563,7 @@ export class ForkPool {
 			this.ports.over?.(was.delivery.events, "stale");
 			this.#queue.splice(at, 1);
 		}
+		const { key, label } = forkSubject(delivery.events);
 		this.#queue.unshift({
 			...this.#next(),
 			delivery,
@@ -736,8 +571,8 @@ export class ForkPool {
 			// Its router's own: another router's init (one that went) holds
 			// nothing of it.
 			subjects: [{ kind: "alone", words: `init ${orchestratorId}` }],
-			subject: forkSubject(delivery.events).key,
-			label: forkSubject(delivery.events).label,
+			subject: key,
+			label,
 			queuedAt: this.#now(),
 			person: false,
 			carrier: "router",
@@ -746,7 +581,6 @@ export class ForkPool {
 		this.ports.changed?.();
 	}
 
-	/** Whether an init turn for router `orchestratorId` waits or runs: its session is on its way. */
 	#initTurn(orchestratorId: AgentId): boolean {
 		const mine = initOf(orchestratorId);
 		return this.#queue.some(mine) || this.#running.some(mine);
@@ -761,24 +595,24 @@ export class ForkPool {
 	}
 
 	/**
-	 * Start what may start now: up to the cap (`FORK_CAP`; saving's lower
-	 * one, `cap`), oldest first, each whose subjects no running fork (nor an
-	 * older waiting delivery) is on. A pinned task's go first, past the cap
-	 * (and count toward it); one held by anything but the cap — its subject,
-	 * the mode, no session — holds no place, so it never keeps the
-	 * rest from a free leader turn. The router in a turn holds nothing back: a
-	 * fork reads its conversation as far as it is recorded.
+	 * Start what may start now, oldest first. A pinned task's go first; one held
+	 * by anything but the cap — its subject, the mode, no session — holds no
+	 * place, so it never keeps the rest from a free leader turn. The router in a
+	 * turn holds nothing back: a fork reads its conversation as far as it is
+	 * recorded.
 	 */
 	pump(): void {
 		this.#pumpPass(true);
 		this.#pumpPass(false);
 	}
 
-	/** One pass of `pump`: the pinned deliveries alone, or every one. */
+	/** The walk of the queue adds what it holds. */
+	#runningSubjects(): (readonly TurnSubject[])[] {
+		return this.#running.map((one) => one.subjects);
+	}
+
 	#pumpPass(pinnedOnly: boolean): void {
-		const blocked: (readonly TurnSubject[])[] = this.#running.map(
-			(one) => one.subjects,
-		);
+		const blocked = this.#runningSubjects();
 		for (let at = 0; at < this.#queue.length; ) {
 			const next = this.#queue[at]!;
 			if (
@@ -812,9 +646,8 @@ export class ForkPool {
 	}
 
 	/**
-	 * Why waiting delivery `next` does not start now; undefined: it may.
-	 * `blocked`: the subjects of what runs and of the older waiting ones. The
-	 * one test the pump and the list read.
+	 * `blocked`: the subjects of what runs and of the older waiting ones. The one
+	 * test the pump and the list read.
 	 */
 	#holdOf(
 		next: Waiting,
@@ -827,7 +660,6 @@ export class ForkPool {
 		const back = this.ports.heldBack?.(next.delivery.events);
 		if (back !== undefined) return back;
 		if (takesSlot(next) && !this.#pinned(next)) {
-			// The router's own turns and the short gate checks take no slot.
 			const running = this.#running.filter(takesSlot).length;
 			const cap = this.ports.cap?.(next.delivery.events) ?? FORK_CAP;
 			if (running >= cap) return { kind: "slots_taken", running, cap };
@@ -835,7 +667,6 @@ export class ForkPool {
 		if (blocked.some((subjects) => haveCommon(subjects, next.subjects)))
 			return { kind: "same_subject" };
 		if (fork && this.#warming(next)) return { kind: "prompt_cache" };
-		// A gate check or a screening forks nothing: it waits for no router session.
 		if (
 			fork &&
 			next.sessionless === true &&
@@ -846,15 +677,10 @@ export class ForkPool {
 	}
 
 	/**
-	 * Whether the conversation `next` forks — its router's, on the same
-	 * purpose (the same model) — has forks running and none of them has had
-	 * a first response of its own yet: `next` would write the same prompt
-	 * cache again, in parallel. Once one has, the cache is there and every
-	 * fork that waited goes, as they do after `WARMING_MS` without one. A fresh
-	 * session forks nothing. A fork whose CLI
-	 * reports no cache facts (`CliFacts.saysPromptCache`) holds
-	 * nothing: no fact would ever let the others go, and they would run one
-	 * after another for no saving. Until its CLI is known, it holds.
+	 * Whether `next` would write the same prompt cache as a fork already running,
+	 * in parallel. A fork whose CLI reports no cache facts
+	 * (`CliFacts.saysPromptCache`) holds nothing: no fact would ever let the
+	 * others go, and they would run one after another for no saving.
 	 */
 	#warming(next: Waiting): boolean {
 		if (isFreshSession(next.purpose)) return false;
@@ -872,22 +698,15 @@ export class ForkPool {
 		);
 	}
 
-	/**
-	 * Whether a running fork's response may say it wrote the cache: its
-	 * agent's CLI reports cache facts, or its CLI is not known yet (not
-	 * started, not seen).
-	 */
+	/** Its CLI not known yet (not started, not seen) may. */
 	#mayReportCache(one: Running): boolean {
 		const kind =
 			one.id === undefined ? undefined : this.#seen.get(one.id)?.profile.kind;
 		return kind === undefined || cliFacts(kind).saysPromptCache;
 	}
 
-	/** Why each waiting delivery waits, by key, as the pump reads them now. */
 	#holds(): ReadonlyMap<string, ForkWait> {
-		const blocked: (readonly TurnSubject[])[] = this.#running.map(
-			(one) => one.subjects,
-		);
+		const blocked = this.#runningSubjects();
 		const out = new Map<string, ForkWait>();
 		for (const one of this.#queue) {
 			out.set(one.key, this.#holdOf(one, blocked) ?? { kind: "starting" });
@@ -896,7 +715,6 @@ export class ForkPool {
 		return out;
 	}
 
-	/** `waiting` as it begins to run: nothing of it seen yet. */
 	#begun(waiting: Waiting) {
 		return {
 			...waiting,
@@ -971,9 +789,8 @@ export class ForkPool {
 	}
 
 	/**
-	 * A turn the router carries itself (`carrier: "router"`): in the pool
-	 * before anything is sent, so no pass in between reads its subjects free;
-	 * then each of its messages, the person's pictures with the first.
+	 * In the pool before anything is sent, so no pass in between reads its
+	 * subjects free. The person's pictures go with the first message.
 	 */
 	#startRouter(waiting: Waiting): void {
 		const running = this.#openRouter(waiting);
@@ -1003,7 +820,6 @@ export class ForkPool {
 		return running;
 	}
 
-	/** `message` written to the router for its turn `running`: a receipt to wait for. */
 	#sendRouter(running: Running, message: AgentMessage): void {
 		const receipt: RouterReceipt = { at: this.#now() };
 		running.sends?.push(receipt);
@@ -1043,7 +859,6 @@ export class ForkPool {
 		);
 	}
 
-	/** A turn the router carries, read as it stands (`routerTurnNow`), and ended when it is over. */
 	#watchRouter(
 		running: Running,
 		agents: ReadonlyMap<AgentId, Agent>,
@@ -1101,11 +916,7 @@ export class ForkPool {
 		}
 	}
 
-	/**
-	 * A turn the router carried, over, told as `how` (`over`): `done`, its
-	 * rows said; `failed`, the router never took it up; undefined, not
-	 * told (words nobody took, the router gone) — then it goes.
-	 */
+	/** `how` undefined: not told (words nobody took, the router gone). */
 	#endRouter(running: Running, how: TurnEnd | undefined): void {
 		if (how !== undefined)
 			this.ports.over?.(running.delivery.events, how, {
@@ -1117,8 +928,8 @@ export class ForkPool {
 	}
 
 	/**
-	 * The events of the turns router `orchestratorId` carries now: what it
-	 * raises is raised in them, and its session's context is theirs.
+	 * What router `orchestratorId` raises is raised in these, and its session's
+	 * context is theirs.
 	 */
 	routerEvents(orchestratorId: AgentId): readonly OrchestratorEvent[] {
 		return this.#routerTurns(orchestratorId).flatMap(
@@ -1126,7 +937,6 @@ export class ForkPool {
 		);
 	}
 
-	/** The running turns router `orchestratorId` carries. */
 	#routerTurns(orchestratorId: AgentId) {
 		return this.#running.filter(
 			(one) =>
@@ -1135,9 +945,9 @@ export class ForkPool {
 	}
 
 	/**
-	 * The key of a turn router `orchestratorId` is in now (`#madeIn`): one it
-	 * carries, or — at something of its own, the person's talk with it — a
-	 * turn opened for that, with nothing sent, over once it is not at work.
+	 * The turn router `orchestratorId` is in now: one it carries, or — at
+	 * something of its own, the person's talk with it — a turn opened for that,
+	 * with nothing sent, over once it is not at work.
 	 */
 	routerTurnKey(orchestratorId: AgentId): string {
 		const [open] = this.#routerTurns(orchestratorId);
@@ -1156,12 +966,11 @@ export class ForkPool {
 	}
 
 	/**
-	 * A fork refused for want of a router session: back to the head of the
-	 * queue, held while an init turn of the router waits or runs
-	 * (`#initTurn`) — none: the router is asked for one (`needsSession`,
-	 * which offers it here). False: inits were asked `SESSION_INIT_TRIES`
-	 * times in a row and none made a session — it fails as any fork that
-	 * could not start, and the router has it.
+	 * Back to the head of the queue, held while an init turn of the router waits
+	 * or runs — none: the router is asked for one (`needsSession`, which offers it
+	 * here). False: inits were asked `SESSION_INIT_TRIES` times in a row and none
+	 * made a session — it fails as any fork that could not start, and the router
+	 * has it.
 	 */
 	#awaitSession(running: Running): boolean {
 		this.#drop(running);
@@ -1186,9 +995,8 @@ export class ForkPool {
 	}
 
 	/**
-	 * No profile of the delivery's purpose (nor its fallbacks) is usable now
-	 * (`PurposesExhausted`): the delivery goes back to the head of the queue and
-	 * nothing starts until the earliest reset, or `EXHAUSTED_RETRY_MS`.
+	 * The delivery goes back to the head of the queue and nothing starts until the
+	 * earliest reset, or `EXHAUSTED_RETRY_MS`.
 	 */
 	#holdExhausted(running: Running, failure: PurposesExhausted): void {
 		this.#drop(running);
@@ -1214,17 +1022,14 @@ export class ForkPool {
 		this.ports.changed?.();
 	}
 
-	/**
-	 * Why nothing starts now, every purpose exhausted (`#holdExhausted`);
-	 * undefined: nothing holds the pool.
-	 */
+	/** Undefined: nothing holds the pool. */
 	held(): PurposesExhausted | undefined {
 		if (this.#queue.length === 0 && this.#running.length === 0)
 			return undefined;
 		return this.#heldBy;
 	}
 
-	/** What the hold keeps from starting (`held`): each delivery's events. */
+	/** Each delivery's events. */
 	heldEvents(): readonly (readonly OrchestratorEvent[])[] {
 		if (this.held() === undefined) return [];
 		return [
@@ -1235,10 +1040,9 @@ export class ForkPool {
 	}
 
 	/**
-	 * Whether a start showed that a leader turn about task `id` finds a
-	 * profile: since one last could not, one got past them for the purpose of
-	 * each that waits or runs (none does: of a leader's own turns). Before any
-	 * start, not.
+	 * Whether a start showed that a leader turn about task `id` finds a profile:
+	 * since one last could not, one got past them for the purpose of each that
+	 * waits or runs (none does: of a leader's own turns). Before any start, not.
 	 */
 	profileFound(id: TaskId): boolean {
 		const about = [...this.#running, ...this.#queue].filter(
@@ -1250,8 +1054,8 @@ export class ForkPool {
 	}
 
 	/**
-	 * The hold lifted now, on the person's word: what waits tries to start
-	 * again — held again once a start finds every purpose still exhausted.
+	 * On the person's word: what waits is held again once a start finds every
+	 * purpose still exhausted.
 	 */
 	retryHeld(): void {
 		this.#heldUntil = undefined;
@@ -1259,7 +1063,6 @@ export class ForkPool {
 		this.ports.changed?.();
 	}
 
-	/** A delivery that was running, back in its place in the queue. */
 	#putBack(
 		running: Running,
 		how: Pick<Waiting, "sessionless" | "again"> = {},
@@ -1282,12 +1085,10 @@ export class ForkPool {
 	}
 
 	/**
-	 * The orchestrator is restarted (再起動 or クリーン再起動): every leader turn
-	 * at work is closed and its delivery goes back to its place in the queue,
-	 * as one refused for want of a session is (`#awaitSession`) — not a
-	 * failure, nothing sent to the
-	 * router — to be handled again from the restarted orchestrator. One whose
-	 * summary is being read has finished, and is left to. How many went back.
+	 * The orchestrator is restarted: every leader turn at work is closed and its
+	 * delivery goes back to its place in the queue — not a failure, nothing sent
+	 * to the router. One whose summary is being read has finished, and is left to.
+	 * How many went back.
 	 */
 	requeueRunning(): number {
 		const back = this.#running.filter((one) => !one.reading);
@@ -1303,10 +1104,7 @@ export class ForkPool {
 		return back.length;
 	}
 
-	/**
-	 * A clean restart's new orchestrator (`release({ keep: true })` before
-	 * it): what waits is its now.
-	 */
+	/** After `release({ keep: true })`: what waits is the new orchestrator's. */
 	retarget(orchestratorId: AgentId): void {
 		for (const [at, one] of this.#queue.entries())
 			this.#queue[at] = { ...one, orchestratorId };
@@ -1315,10 +1113,8 @@ export class ForkPool {
 	}
 
 	/**
-	 * The person's 取り消し (or `orchestrator forks drop`): a delivery that
-	 * waits, or one whose fork failed and is held, goes nowhere — logged as
-	 * `dropped` (`person`). The person's own words only when `words` says so.
-	 * What it dropped, or why not.
+	 * The person's own words only when `words` says so. What it dropped, or why
+	 * not.
 	 */
 	dropWaiting(
 		key: string,
@@ -1340,10 +1136,9 @@ export class ForkPool {
 	}
 
 	/**
-	 * Task `id` has left the plan: what waits about it alone, or is held after
-	 * its fork failed, has nothing left to be about and goes with it, at once
-	 * rather than at its turn (`stale`). The person's own words stay, as
-	 * everywhere, and a turn that runs is not stopped.
+	 * Task `id` has left the plan: what waits about it alone, or is held after its
+	 * fork failed, goes with it, at once rather than at its turn (`stale`). The
+	 * person's own words stay, as everywhere, and a turn that runs is not stopped.
 	 */
 	taskLeft(id: TaskId): void {
 		const gone = [...this.#queue, ...this.#ended.filter(isHeld)].filter(
@@ -1363,7 +1158,7 @@ export class ForkPool {
 		this.pump();
 	}
 
-	/** `one`, waiting or held, ends here: told while it is still carried, then gone. */
+	/** Told while it is still carried, then gone. */
 	#letDrop(
 		one: Waiting | Ended,
 		how: Extract<TurnEnd, "dropped" | "stale">,
@@ -1380,8 +1175,7 @@ export class ForkPool {
 	}
 
 	/**
-	 * `text` more for the leader turn of the answer to escalation `escalationId`:
-	 * added to its delivery while that waits, else sent into its session.
+	 * `text` more for the leader turn of the answer to escalation `escalationId`.
 	 * False: no leader turn has it any more, so the caller sends it elsewhere.
 	 */
 	followUp(escalationId: EscalationId, text: string): boolean {
@@ -1409,10 +1203,6 @@ export class ForkPool {
 		return true;
 	}
 
-	/**
-	 * The delivery fork agent `forkId` is handling, while it runs: its key
-	 * (`fork-12`) and its events.
-	 */
 	deliveryOf(forkId: AgentId):
 		| {
 				readonly key: string;
@@ -1428,14 +1218,10 @@ export class ForkPool {
 				};
 	}
 
-	/**
-	 * The deliveries a leader turn is on now (`running`) and those waiting, in
-	 * the order they start: what makes a task 確認中 (a leader turn on it or not).
-	 */
+	/** In the order they start. */
 	deliveries(): {
 		readonly running: readonly (readonly OrchestratorEvent[])[];
 		readonly waiting: readonly (readonly OrchestratorEvent[])[];
-		/** A handler's that failed, held for the person before the router gets it. */
 		readonly held: readonly (readonly OrchestratorEvent[])[];
 	} {
 		return {
@@ -1447,26 +1233,21 @@ export class ForkPool {
 		};
 	}
 
-	/** Whether the handler of delivery `key` (`fork-3`) is still at it: starting or running. */
 	handling(key: string): boolean {
 		return this.#running.some((one) => one.key === key);
 	}
 
 	/**
-	 * Whether a turn in the pool carries `row`'s condition (one of its
-	 * events says it, `conditionsOf`): waiting, carried now, or failed and
-	 * held for the person. Such a row is not due: it is said, and counted,
-	 * when that turn is over (`over`).
+	 * Whether a turn in the pool carries `row`'s condition. Such a row is not due:
+	 * it is said, and counted, when that turn is over (`over`).
 	 */
 	carries(row: Condition): boolean {
 		return this.carrying((event) => isAmong(conditionsOf(event), row));
 	}
 
 	/**
-	 * Whether a turn in the pool carries an event `test` picks: waiting,
-	 * carried now, or failed and held for the person. What it carries is
-	 * not due: it is consumed when that turn is over (`over`) — the
-	 * person's answer, a request, a plan review, as a row of the ledger.
+	 * Waiting, carried now, or failed and held for the person. What it carries is
+	 * not due: it is consumed when that turn is over (`over`).
 	 */
 	carrying(test: (event: OrchestratorEvent) => boolean): boolean {
 		const says = (one: Waiting) => one.delivery.events.some(test);
@@ -1477,7 +1258,7 @@ export class ForkPool {
 		);
 	}
 
-	/** Every waiting delivery that is not the person's own words: dropped. */
+	/** The person's own words stay. */
 	dropAllWaiting(): readonly string[] {
 		const keys = this.#queue.filter((one) => !one.person).map((one) => one.key);
 		for (const key of keys) this.dropWaiting(key);
@@ -1485,10 +1266,8 @@ export class ForkPool {
 	}
 
 	/**
-	 * The forks' agents as they stand: one seen at work and now idle has
-	 * ended its turn (its summary is read, its row closed); one gone, or in
-	 * error, before that has failed (its delivery is held for the person,
-	 * then goes to the router).
+	 * One seen at work and now idle has ended its turn; one gone, or in error,
+	 * before that has failed.
 	 */
 	observe(agents: readonly Agent[]): void {
 		const byId = new Map<AgentId, Agent>(
@@ -1501,8 +1280,9 @@ export class ForkPool {
 				this.#watchRouter(running, byId, now);
 				continue;
 			}
-			if (running.id === undefined || running.reading) continue;
-			const agent = byId.get(running.id);
+			const id = agentAtWorkOn(running);
+			if (id === undefined) continue;
+			const agent = byId.get(id);
 			if (agent === undefined) {
 				this.#fail(
 					running,
@@ -1542,9 +1322,8 @@ export class ForkPool {
 				);
 				continue;
 			}
-			// Its first response wrote the cache: the forks of its conversation
-			// waiting for it start (the pump below). The fork's copy of the
-			// router's past was written before it started.
+			// The forks of its conversation waiting for it start (the pump below). The
+			// fork's copy of the router's past was written before it started.
 			const written = promptCacheWrittenAt(agent.reading.promptCache);
 			if (
 				running.cached !== true &&
@@ -1560,12 +1339,8 @@ export class ForkPool {
 				this.#readActivity(running);
 				continue;
 			}
-			// Idle with nothing left to send it: its conversation says whether
-			// its turn on the delivery ended (`#finish`). Idle alone is not it:
-			// right after its message is typed the CLI is still idle before it
-			// starts, and DevHub's words to a turn it stopped
-			// (`LeaderWaits`) are on their way as that turn ends. A turn too
-			// short to be seen working is still over by its conversation.
+			// Idle alone is not a turn's end: its message may not have started one yet,
+			// nor DevHub's words to a turn it stopped (`LeaderWaits`).
 			if (
 				betweenTurns(agent) &&
 				(running.idle === undefined ||
@@ -1576,7 +1351,6 @@ export class ForkPool {
 		this.pump();
 	}
 
-	/** What a working fork is doing, read at most every `ACTIVITY_EVERY_MS`. */
 	#readActivity(running: Running): void {
 		const read = this.ports.activity;
 		const id = running.id;
@@ -1598,7 +1372,7 @@ export class ForkPool {
 		);
 	}
 
-	/** Its turn read (`ForkTurn`): closed once over — or now, `force`d (`endStalled`). */
+	/** Closed once its turn is over — or now, `force`d (`endStalled`). */
 	#finish(running: Running, force = false): void {
 		const id = running.id!;
 		running.reading = true;
@@ -1644,9 +1418,8 @@ export class ForkPool {
 	}
 
 	/**
-	 * A leader turn's last words, read for the master before its fork is
-	 * closed (`leaderWords.ts`): once per turn, a gate check's never. True
-	 * while the reading runs; its fork is then told, or closed.
+	 * Once per turn, a gate check's never. True while the reading runs; its fork
+	 * is then told, or closed.
 	 */
 	#readWords(running: Running, turn: ForkTurn): boolean {
 		const read = this.ports.readWords;
@@ -1663,7 +1436,7 @@ export class ForkPool {
 		const closeNow = (): void => {
 			if (this.#carried(running)) this.#close(running, turn);
 		};
-		const who = `orchestrator fork ${id} (${running.label})`;
+		const who = forkNamed(running);
 		// About one task: its trouble names it.
 		const tasks = tasksOf(running.subjects);
 		const unread = (failure: WordsUnread): void => {
@@ -1674,7 +1447,7 @@ export class ForkPool {
 					who: `リーダーのフォーク ${running.key} (${running.label})`,
 					text,
 				},
-				tasks.length === 1 ? tasks[0]! : 0,
+				tasks.length === 1 ? tasks[0] : undefined,
 			);
 		};
 		read(text).then(
@@ -1710,7 +1483,6 @@ export class ForkPool {
 		return true;
 	}
 
-	/** Its turn `turn` over (or forced): closed, and its summary kept. */
 	#close(running: Running, turn: ForkTurn): void {
 		const id = running.id!;
 		// Told its words did not reach the master: the first words and the
@@ -1736,19 +1508,17 @@ export class ForkPool {
 			endedAt: this.#now(),
 			outcome: { kind: "done", summary: line },
 		});
-		// The router is not told what its forks did: its context grows
-		// by the master's answers alone (`#tellAnswered`).
 		this.pump();
 		this.ports.changed?.();
 	}
 
 	/**
-	 * A fork that did not get to summarise. The first time, its delivery goes
-	 * to another fork at once: carried by the router it would queue behind
-	 * the router's own talk and hold its subject meanwhile. That one failing
-	 * too: one that never started, the router has the delivery at once. One that ran: it is held, shown with
-	 * why, for the person to hand to the router (`routeFailed`) — and goes
-	 * there by itself after `FAILED_HOLD_MS`, so nothing waits on them.
+	 * A fork that did not get to summarise. The first time, its delivery goes to
+	 * another fork at once: carried by the router it would queue behind the
+	 * router's own talk and hold its subject meanwhile. That one failing too: one
+	 * that never started, the router has the delivery at once; one that ran is
+	 * held for the person, and goes there by itself after `FAILED_HOLD_MS`, so
+	 * nothing waits on them.
 	 */
 	#fail(running: Running, reason: Reason, now: boolean): void {
 		this.#drop(running);
@@ -1788,10 +1558,7 @@ export class ForkPool {
 		this.ports.changed?.();
 	}
 
-	/**
-	 * The person's "deliver to the router instead" on a fork that failed:
-	 * the router gets its delivery now. False: no such fork, or it went already.
-	 */
+	/** False: no such fork, or it went already. */
 	routeFailed(key: string): boolean {
 		const ended = this.#ended.find((one) => one.key === key);
 		if (ended === undefined || ended.outcome.kind !== "failed") return false;
@@ -1800,7 +1567,7 @@ export class ForkPool {
 		return true;
 	}
 
-	/** What failed forks hold given to the router now (`routeFailed`): about task `id`, or everything. */
+	/** About task `id`, or everything. */
 	routeHeld(id?: TaskId): void {
 		for (const ended of [...this.#ended])
 			if (id === undefined || eventTasks(ended.delivery.events).includes(id))
@@ -1808,13 +1575,13 @@ export class ForkPool {
 	}
 
 	#route(ended: Ended): void {
-		const outcome = ended.outcome;
-		if (outcome.kind !== "failed" || outcome.routed) return;
+		if (!isHeld(ended)) return;
+		const { outcome } = ended;
+
 		outcome.hold?.();
 		outcome.hold = undefined;
-		// Gone stale while it was held (its escalation withdrawn, its notice
-		// no longer standing): the router is not sent it, as a waiting one
-		// is not started — consumed while still held, then routed nowhere.
+		// Gone stale while it was held: consumed while still held, then routed
+		// nowhere.
 		const stale =
 			this.ports.stale?.(ended.delivery.events, Number.POSITIVE_INFINITY) ===
 			true;
@@ -1850,31 +1617,28 @@ export class ForkPool {
 		}
 	}
 
-	/** The agents of the handlers running now (their turn not yet read). */
+	/** Their turn not yet read. */
 	leaderTurnIds(): readonly AgentId[] {
-		return this.#running.flatMap((one) =>
-			one.id === undefined || one.reading ? [] : [one.id],
-		);
+		return this.#running.flatMap((one) => agentAtWorkOn(one) ?? []);
 	}
 
 	/**
-	 * DevHub ends a leader turn's pass whose background work it could not
-	 * stop (`leaderWaits.ts`): as if its turn had ended — its last message
-	 * is its summary, its row closed, its slot freed. Whether one was running.
+	 * DevHub ends a leader turn whose background work it could not stop, as if its
+	 * turn had ended. Whether one was running.
 	 */
 	endStalled(agentId: AgentId): boolean {
 		const running = this.#running.find((one) => one.id === agentId);
 		if (running === undefined || running.reading) return false;
 		this.ports.log?.(
-			`[devhub] orchestrator fork ${agentId} (${running.label}) has background work DevHub could not stop: its pass is ended`,
+			`[devhub] ${forkNamed(running)} has background work DevHub could not stop: its pass is ended`,
 		);
 		this.#finish(running, true);
 		return true;
 	}
 
 	/**
-	 * The reviewer's `orchestrator forks stop`: a running fork closed now, its delivery gone nowhere (what it did stands
-	 * until reverted). Whether one was running.
+	 * The reviewer's `orchestrator forks stop`: what it did stands until reverted.
+	 * Whether one was running.
 	 */
 	stop(key: string): boolean {
 		const running = this.#running.find((one) => one.key === key);
@@ -1905,10 +1669,9 @@ export class ForkPool {
 	}
 
 	/**
-	 * Whether the pool carries `running` still. What was asked for it (its
-	 * start, its turn's reading, its last words') answers later: by then it
-	 * may be stopped (`stop`) or back in the queue (`requeueRunning`), and
-	 * the answer is nobody's.
+	 * Whether the pool carries `running` still. What was asked for it (its start,
+	 * its turn's reading, its last words') answers later: by then it may be
+	 * stopped or back in the queue, and the answer is nobody's.
 	 */
 	#carried(running: Running): boolean {
 		return this.#running.includes(running);
@@ -1920,12 +1683,11 @@ export class ForkPool {
 	}
 
 	/**
-	 * The orchestrator went (released, or another assigned): what waits, and
-	 * what a failed fork holds for it, goes nowhere, each logged and told (`letGo`) — nothing it carried is
-	 * consumed, so the store keeps it due (the person's answers,
-	 * instructions and requests, the rows of the ledger) and the next orchestrator is told it
-	 * as it stands then — and running forks finish on their own. `keep`: a
-	 * clean restart, whose new orchestrator takes what waits (`retarget`).
+	 * The orchestrator went (released, or another assigned): what waits, and what
+	 * a failed fork holds for it, goes nowhere. Nothing it carried is consumed, so
+	 * the store keeps it due and the next orchestrator is told it as it stands
+	 * then. Running forks finish on their own. `keep`: a clean restart, whose new
+	 * orchestrator takes what waits (`retarget`).
 	 */
 	release(options: { readonly keep?: boolean } = {}): void {
 		if (options.keep === true) return;
@@ -1955,11 +1717,11 @@ export class ForkPool {
 
 function baseView(
 	one: Waiting,
-): Pick<Fork, "key" | "label" | "tasks" | "queuedAt" | "person" | "model"> {
+): Pick<Fork, "key" | "label" | "taskIds" | "queuedAt" | "person" | "model"> {
 	return {
 		key: one.key,
 		label: one.label,
-		tasks: tasksOf(one.subjects),
+		taskIds: tasksOf(one.subjects),
 		queuedAt: one.queuedAt,
 		...(one.person ? { person: true } : {}),
 		...(one.purpose === undefined ? {} : { model: one.purpose }),
@@ -1970,24 +1732,27 @@ function runningView(one: Running): StartingFork | WorkingFork {
 	const agentId = one.carrier === "router" ? one.orchestratorId : one.id;
 	const view = { ...baseView(one), startedAt: one.startedAt };
 	return agentId === undefined
-		? { ...view, state: "starting" }
+		? { ...view, kind: "starting" }
 		: {
 				...view,
-				state: "working",
+				kind: "working",
 				agentId,
 				...(one.activity === undefined ? {} : { activity: one.activity }),
 			};
 }
 
-/** A turn that ended failed. */
 type Failed = Ended & {
 	readonly outcome: Extract<Ended["outcome"], { readonly kind: "failed" }>;
 };
 
-/**
- * Whether a turn that ended failed and has not gone to the router: held for
- * the person until it does (one they dropped goes nowhere, and is not).
- */
+/** Undefined: it has not started, or its summary is being read. */
+function agentAtWorkOn(
+	one: Pick<Running, "id" | "reading">,
+): AgentId | undefined {
+	return one.reading ? undefined : one.id;
+}
+
+/** Whether a turn that ended failed and has not gone to the router. */
 function isHeld(one: Ended): one is Failed {
 	return one.outcome.kind === "failed" && !one.outcome.routed;
 }
@@ -1997,14 +1762,14 @@ function heldView(one: Failed): FailedFork {
 		...baseView(one),
 		// A fork that broke may still have its row: its transcript says why.
 		...(one.id === undefined ? {} : { agentId: one.id }),
-		state: "failed",
+		kind: "failed",
 		startedAt: one.startedAt,
 		endedAt: one.endedAt,
 		failure: one.outcome.reason,
 	};
 }
 
-/** `running`'s words, once a note said that they did not reach the master and nothing lost it since. */
+/** Undefined too where something lost the note since. */
 function notedWords({ words }: Running): Running["words"] {
 	return words?.noted === undefined || words.lost === true ? undefined : words;
 }

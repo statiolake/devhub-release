@@ -1,44 +1,18 @@
 /**
  * The CDP endpoint: a browser-level DevTools endpoint DevHub synthesises over
- * its pages' `webContents.debugger`, so Playwright (`connectOverCDP`, and
- * Playwright MCP's `--cdp-endpoint`) can drive an Agent's browser
- * (`docs/browser.md`, "How Agents drive it: the CDP endpoint").
+ * its pages' `webContents.debugger` (`docs/browser.md`, "How Agents drive it:
+ * the CDP endpoint"). DevHub's UI is not a target here because nothing here can
+ * name one.
  *
- * DevHub never opens Chromium's own `remote-debugging-port`: that endpoint
- * names every web contents in the process, DevHub's own pages included. This
- * one answers the browser-level methods itself, knowing only the asking
- * Agent's tabs, and sends every page-session command to that tab's debugger
- * through the policy (`policy.ts`). DevHub's UI is not a target here because
- * nothing here can name one.
+ * While the person has the browser, commands are held ("Take-over and
+ * hand-back"); events go on flowing, so the Agent watches.
  *
- * - **Where.** `127.0.0.1`, on a port the system chooses, at
- *   `/devtools/browser/<token>`: one 128-bit token per Agent, minted on
- *   first ask and revoked when the Agent ends or is disconnected.
- * - **Who.** An upgrade that carries an `Origin` header is refused: every
- *   browser sends one, and Playwright sends none, so no web page — in
- *   DevHub's browser or any other — can connect to localhost here. A `Host`
- *   that is not this loopback address is refused too (DNS rebinding). There
- *   is no `/json` discovery at all.
- * - **When.** While the person has the browser, commands are held, not
- *   refused: Playwright reads an error as a failed step and a hold as a slow
- *   one, which is what it is. Events go on flowing, so the Agent watches.
- * - **Secrets.** Every command is the Agent's own, so each is told to the
- *   tab's document guard (`documentGuard.ts`): a script or a DOM change
- *   touches the document (no secret is filled into it), and on a page DevHub
- *   filled a secret into every command is refused until the document goes.
- *   Everything sent to the Agent — results and events, `Network` bodies
- *   included — is masked first (`secrets/handedOut.ts`).
- * - **Targets.** The Agent's tabs that are loaded (`targets`). A tab kept
- *   from the last run and not loaded yet (`BrowserTab.unloaded`) is none:
- *   it has no page for a debugger, and a connection's auto-attach must not
- *   load every tab of the last run. Once it loads (the person shows it, or
- *   the Agent reaches it by a verb, `WorkspaceBrowser.ready`) it arrives as
- *   a new tab does (`onTabAdded`).
+ * Every command is the Agent's own, so each is told to the tab's document guard
+ * (`documentGuard.ts`).
  */
 
 import { listenOnLoopback, LOOPBACK } from "../loopback.js";
-import type { BrowserTabId } from "../../model/browserTabId.js";
-import type { AgentId } from "../../model/ids.js";
+import type { PageId, AgentId } from "../../model/ids.js";
 import { isStringList } from "../../model/record.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
@@ -54,6 +28,7 @@ import {
 	PolicyRefusal,
 	draggedFiles,
 	DOWNLOADS_PLACE,
+	PERSONS,
 } from "./policy.js";
 import { targetIdOf, type WorkspaceBrowser, type BrowserTab } from "./types.js";
 import { acceptWebSocket, type WebSocketConnection } from "./websocket.js";
@@ -71,7 +46,7 @@ interface Message {
 }
 
 export interface CdpEndpointOptions {
-	/** The browser a token's Agent drives, opened on first use. */
+	/** Opened on first use. */
 	browserFor(agentId: AgentId): WorkspaceBrowser | undefined;
 	/** The product line, as `Browser.getVersion` says it. */
 	readonly version: { readonly product: string; readonly jsVersion: string };
@@ -88,7 +63,7 @@ export class CdpEndpoint {
 		this.options = options;
 	}
 
-	/** Start listening, once; answers the port. */
+	/** Once; answers the port. */
 	async listen(): Promise<number> {
 		if (this.server !== undefined) return this.port;
 		const server = createServer((_request, response) => {
@@ -132,8 +107,9 @@ export class CdpEndpoint {
 	}
 
 	/**
-	 * The token in an upgrade, when the upgrade is one DevHub admits: from
-	 * this machine, with no `Origin`, to this address, at a token's path.
+	 * The token in an upgrade DevHub admits. No web page connects here: a browser
+	 * sends an `Origin` with every upgrade, and Playwright sends none. A `Host`
+	 * that is not this loopback address is one whose DNS was rebound to it.
 	 */
 	private admit(
 		request: import("node:http").IncomingMessage,
@@ -154,7 +130,6 @@ export class CdpEndpoint {
 		return match?.[1];
 	}
 
-	/** The Agent's endpoint URL, minting its token the first time. */
 	async endpointFor(agentId: AgentId): Promise<string> {
 		const port = await this.listen();
 		let token = [...this.tokens].find(([, owner]) => owner === agentId)?.[0];
@@ -165,12 +140,10 @@ export class CdpEndpoint {
 		return `ws://${LOOPBACK}:${String(port)}/devtools/browser/${token}`;
 	}
 
-	/** The Agents with a token or a connection. */
 	agents(): AgentId[] {
 		return [...new Set([...this.tokens.values(), ...this.connections.keys()])];
 	}
 
-	/** `agentId`'s token goes, and its connections close, told `why`. */
 	revoke(agentId: AgentId, why: Disconnected): void {
 		for (const [token, owner] of [...this.tokens]) {
 			if (owner === agentId) this.tokens.delete(token);
@@ -211,11 +184,10 @@ export class CdpEndpoint {
 	}
 }
 
-/** What a client is told whose URL's token is no Agent's now. */
 const URL_GONE =
 	"この CDP の URL はもう使えない (ブラウザの許可が外れたか、そのエージェントが終わった)。同じ URL で繰り返さず、'devhub --tell browser cdp-endpoint' で今の URL を取り直す。許可がなければ、頼み方をその答えが言う。";
 
-/** An upgrade refused, with why as its body: Playwright prints it with its error. */
+/** `why` is its body: Playwright prints it with its error. */
 function refuseUpgrade(socket: Duplex, why: string): void {
 	const body = Buffer.from(`${why}\n`, "utf8");
 	socket.end(
@@ -228,10 +200,9 @@ function refuseUpgrade(socket: Duplex, why: string): void {
 	);
 }
 
-/** Why an Agent's connections were closed (`CdpEndpoint.revoke`). */
 export type Disconnected = "person" | "settings" | "ended" | "quit";
 
-/** The same, as the program at the other end reads it: a close's reason holds 123 bytes. */
+/** As the program at the other end reads it: a close's reason holds 123 bytes. */
 const DISCONNECTED: Readonly<Record<Disconnected, string>> = {
 	person:
 		"the person took a browser permission from this agent: see 'devhub --tell browser status'",
@@ -257,8 +228,7 @@ const BROWSER_ACTS: Readonly<
 };
 
 const DOWNLOADS_KEPT = `何も変えていない。${DOWNLOADS_PLACE}`;
-const PERMISSIONS_KEPT =
-	"サイトへの許可 (カメラ、通知など) はマスターが答えるもので、エージェントが代わりに答えることはできない。ページが求めれば、DevHub がマスターに聞く。";
+const PERMISSIONS_KEPT = `${PERSONS}ページが求めれば、DevHub がマスターに聞く。`;
 
 interface PageSession {
 	readonly tab: BrowserTab;
@@ -267,14 +237,13 @@ interface PageSession {
 	readonly child?: string;
 }
 
-/** One CDP connection: its sessions, and the tabs it follows. */
 export class CdpSession {
 	private readonly agentId: AgentId;
 	private readonly browser: WorkspaceBrowser;
 	private readonly connection: WebSocketConnection;
 	private readonly version: CdpEndpointOptions["version"];
 	private readonly sessions = new Map<string, PageSession>();
-	private readonly attached = new Map<BrowserTabId, string>();
+	private readonly attached = new Map<PageId, string>();
 	private autoAttach = false;
 	/** The files of the drag under way: as the Agent named them, and as allowed. */
 	private dragged:
@@ -325,24 +294,17 @@ export class CdpSession {
 		}
 		const { id, method, params = {}, sessionId } = message;
 		if (typeof id !== "number" || typeof method !== "string") return;
-		const reply = (result: unknown): void => {
+		const answer = (said: { result: unknown } | { error: object }): void => {
 			this.out({
 				id,
 				...(sessionId === undefined ? {} : { sessionId }),
-				result,
-			});
-		};
-		const fail = (text: string): void => {
-			this.out({
-				id,
-				...(sessionId === undefined ? {} : { sessionId }),
-				error: { code: -32000, message: text },
+				...said,
 			});
 		};
 		try {
-			reply(await this.command(method, params, sessionId));
+			answer({ result: await this.command(method, params, sessionId) });
 		} catch (failure) {
-			fail(failureText(failure));
+			answer({ error: { code: -32000, message: failureText(failure) } });
 		}
 	}
 
@@ -394,17 +356,15 @@ export class CdpSession {
 		// Every command here is the Agent's own.
 		agentCommand(session.tab, method, params, session.child);
 		doing.on(session.tab);
-		// Playwright's `page.bringToFront()`: the tab in front of DevHub's
-		// browser, as `Target.activateTarget` — never Chromium's own, which
-		// focuses the web contents and so takes the person's keyboard
-		// (`policy.ts`). A frame's session has no front to come to.
+		// Playwright's `page.bringToFront()`: as `Target.activateTarget`, never
+		// Chromium's own, which takes the person's keyboard (`policy.ts`). A frame's
+		// session has no front to come to.
 		if (method === "Page.bringToFront" && session.child === undefined) {
 			this.browser.activate(session.tab.id);
 			return {};
 		}
 		// The page's file chooser is DevHub's while an Agent has it
-		// (`DebuggerMux.holdChoosers`): Playwright's own interception is
-		// already so, and its `fileChooserOpened` comes as it would.
+		// (`DebuggerMux.holdChoosers`): Playwright's own interception is already so.
 		if (method === "Page.setInterceptFileChooserDialog") return {};
 		// A page's dialog is DevHub's question (`pageDialogs.ts`): the
 		// Agent's answer answers it there — the pane's question taken
@@ -617,8 +577,9 @@ export class CdpSession {
 	}
 
 	/**
-	 * The Agent's tabs that are targets: those loaded. One not loaded yet
-	 * has no page to name (`BrowserTab.unloaded`), and is one once it loads.
+	 * Those loaded. One not loaded yet has no page to name
+	 * (`BrowserTab.unloaded`), and arrives as a new tab does (`onTabAdded`) once
+	 * it loads.
 	 */
 	private targets(): readonly BrowserTab[] {
 		return this.browser.tabs().filter((tab) => tab.unloaded === undefined);
@@ -651,7 +612,6 @@ export class CdpSession {
 		};
 	}
 
-	/** Attach to one tab: a page session, announced when `announce`. */
 	private async attach(tab: BrowserTab, announce = true): Promise<string> {
 		const existing = this.attached.get(tab.id);
 		if (existing !== undefined) return existing;
@@ -718,7 +678,6 @@ export class CdpSession {
 	}
 }
 
-/** An Electron cookie, as CDP's `Network.Cookie`. */
 function cdpCookie(cookie: Electron.Cookie): Record<string, unknown> {
 	return {
 		...outsideCookie(cookie),

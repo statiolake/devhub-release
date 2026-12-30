@@ -1,13 +1,9 @@
 /**
- * A Markdown table of an answer, as text another program reads as a table:
- * CSV (RFC 4180) for a spreadsheet or a file, TSV for a paste into one.
- *
- * Read off the drawn table rather than the Markdown: what a cell says is what
- * the person sees — a link's text, inline code without its backticks, a formula
- * as it was typeset — and every row, the header first, in order.
+ * A Markdown table of an answer, as text another program reads as a table
+ * (`docs/agent-gui.md`, "Tables copy as CSV"). Read off the drawn table rather
+ * than the Markdown, so a formula is as it was typeset.
  */
 
-/** Each row of `table`, the header's included, as its cells' text. */
 export function tableTexts(table: HTMLTableElement): string[][] {
   return [...table.rows].map((row) =>
     [...row.cells].map((cell) => (cell.textContent ?? "").trim()),
@@ -20,7 +16,7 @@ function csvField(text: string): string {
     : text;
 }
 
-/** `rows` as CSV: a field with a comma, a quote or a line break is quoted. */
+/** RFC 4180, and a space at a field's end quoted too. */
 export function toCsv(rows: readonly (readonly string[])[]): string {
   return rows.map((row) => row.map(csvField).join(",")).join("\r\n");
 }

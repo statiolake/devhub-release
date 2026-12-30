@@ -1,13 +1,7 @@
-/* The tab strip (`TabStrip.tsx`, docs/design-language.md "Tab strip and
-   tab"): a switcher on the chrome, there with one tab too. `--strip-height`
-   tall: a row of `--row-height` at its top and under it the gap to the
-   panes (the inset). Everything in the strip is centred in that row: the
-   tabs, 2px apart, fill it, and the new-tab button and the count share
-   their centre line. No line under it or between tabs. A tab is the one row laid
-   sideways; the current one is filled with the neutral selection, because
-   the keys are in a pane, not in the strip.
-   A modified tab shows a dot where its close button is, the button on
-   hover and on the current tab. */
+/*
+ * The tab strip (`TabStrip.tsx`). Everything in it is centred in the row at its
+ * top; under that row is the gap to the panes (the inset).
+ */
 .devhub-tabs {
   display: flex;
   flex: none;
@@ -34,27 +28,22 @@
   color: var(--secondary);
 }
 
-/* Under the pointer and pressed it is the one hit target (`.mac-hit`); the
-   current one keeps its fill over both. Its ground and ink say it, never
-   its weight: a tab measures the same whichever is current. */
+/* The current one keeps its fill over the hit target's hover and press. */
 .devhub-tabs .devhub-tab[aria-selected="true"] {
   color: var(--primary);
   background: var(--selection);
 }
 
-/* A tab that has just opened arrives in its place and the tabs after one
-   that closed glide over it (`glide.ts`); the one that is closing fades in
-   its place first (`data-leaving`, `motion.tsx`). */
 .devhub-tab[data-leaving] {
   animation: mac-fade-out var(--motion-exit) var(--ease-exit) forwards;
   pointer-events: none;
 }
 
-/* An Agent acting on what the tab holds: a line in the Agent's colour
-   along its foot (`--touch`, one of the group colours) and its light
-   rising from it inside the tab, there from its first act until its turn
-   ends. The light is what says "an Agent acts here": a group's line under
-   its tabs is flat. It comes and goes with the tab's own ground. */
+/*
+ * An Agent acting on what the tab holds: its line and its light
+ * (`docs/design-language.md`, "A pane an Agent acts on"), coming and going with
+ * the tab's own ground.
+ */
 .devhub-tab {
   transition:
     background var(--motion-fast) var(--ease-standard),
@@ -68,8 +57,6 @@
       var(--touch);
 }
 
-/* A tab being dragged along the strip (`TabStrip.tsx`): dimmed in its
-   place, and a 2px bar in the accent where it would land. */
 .devhub-tab[data-dragged] {
   opacity: var(--dim-dragged);
 }
@@ -78,8 +65,6 @@
   position: relative;
 }
 
-/* A pane dragged onto the strip: the whole tab it would go to, or the
-   strip's free end where it would become a tab. */
 .devhub-tab[data-pane-drop],
 .devhub-tabs[data-pane-drop]::after {
   background: var(--selection-focused);
@@ -131,17 +116,16 @@
   overflow: hidden;
 }
 
-/* In the ink of how git has the tab's file (`stateInks.css`). */
 .devhub-tab[data-git] .devhub-tab-label {
   color: var(--git-ink, inherit);
 }
 
-/* What tells the tab from its neighbours is cut last, at its end, a file's
-   name in its middle (`CutName`); what it says like them gives way first
-   (`CutLead`). It is told not to shrink, as a path's tail is: of two parts
-   that may both shrink, each gives a share, and what tells the tab apart is
-   cut with the rest. Alone and too long for the tab, it is cut at the tab's
-   width. */
+/*
+ * What tells the tab from its neighbours is told not to shrink, as a path's
+ * tail is: of two parts that may both shrink, each gives a share, and what
+ * tells the tab apart is cut with the rest. Alone and too long for the tab, it
+ * is cut at the tab's width.
+ */
 .devhub-tab-tell {
   flex: 0 0 auto;
   max-width: 100%;
@@ -157,8 +141,15 @@
   color: var(--secondary);
 }
 
-/* The close: the small icon button (`.mac-icon-button`), seen on the
-   current tab and under the pointer. */
+/* An extension's words: in a tab too narrow for them, cut at its width. */
+.devhub-tab-badge {
+  display: block;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+}
+
 .devhub-tab-close {
   visibility: hidden;
 }
@@ -181,26 +172,20 @@
   display: block;
 }
 
-/* A locked tab: the lock where the close button would be. A key or a
-   press the tab refused is answered here (`data-refused`, on a new
-   element each time, so a second one starts over), not by a sentence:
-   the square takes the strong wash and the glyph the primary ink, and
-   the glyph nudges 2px left and right once (the design book, "Tab
-   strip"), over `--motion-refused`. */
+/*
+ * The lock answers a key or a press the tab refused, not a sentence
+ * (`docs/design-language.md`, "A locked tab").
+ */
 .devhub-tab-lock {
   flex: none;
   display: grid;
   place-items: center;
-  /* The close button's square, and a 12 glyph. */
   width: var(--control-height-small);
   height: var(--control-height-small);
   border-radius: var(--radius-small);
   color: var(--secondary);
 }
 
-/* A tab whose terminals take what is typed in any one of them
-   (`pane broadcast`): the mark in the warning tone, coming in and going
-   out as a state does (the design language, "Motion": a fade). */
 .devhub-tab-broadcast {
   flex: none;
   display: grid;
@@ -243,11 +228,6 @@
   }
 }
 
-/* New tab is the icon button (`.mac-icon-button`, 24) directly after the
-   last tab, at the strip's gap; it states nothing of its own.
-   Overflow: the tabs that left, as a count at the strip's end; pressed, it
-   opens the picker on the tabs. */
-/* The count stands at the strip's far end. */
 .devhub-tabs-more {
   margin-left: auto;
   flex: none;

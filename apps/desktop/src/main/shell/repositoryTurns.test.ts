@@ -1,5 +1,3 @@
-/** Turns of a repository, and the answers they share: no git in it. */
-
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { describe, expect, it } from "vitest";
 import { CancellationToken } from "../terminal/ports.js";
@@ -11,25 +9,16 @@ import {
 } from "./repositoryTurns.js";
 
 let names = 0;
-/** A repository no other test has taken a turn in. */
 const repository = (): string => `local /repo-${String((names += 1))}/.git`;
-
-function gate(): { readonly opened: Promise<void>; readonly open: () => void } {
-	let open = (): void => undefined;
-	const opened = new Promise<void>((resolve) => {
-		open = resolve;
-	});
-	return { opened, open };
-}
 
 describe("a repository's turns", () => {
 	it("are one at a time, in the order asked, a failed one included", async () => {
 		const name = repository();
 		const seen: string[] = [];
-		const first = gate();
+		const first = Promise.withResolvers<void>();
 		const a = inRepositoryTurn(name, thisMoment(), async () => {
 			seen.push("a begins");
-			await first.opened;
+			await first.promise;
 			seen.push("a ends");
 			throw new Error("a failed");
 		});
@@ -39,7 +28,7 @@ describe("a repository's turns", () => {
 		});
 		await nextMoment();
 		expect(seen).toEqual(["a begins"]);
-		first.open();
+		first.resolve();
 		await expect(a).rejects.toThrow("a failed");
 		expect(await b).toBe("b");
 		expect(seen).toEqual(["a begins", "a ends", "b"]);
@@ -48,13 +37,13 @@ describe("a repository's turns", () => {
 	it("are waited for only while one asked for is not over", async () => {
 		const name = repository();
 		expect(repositoryBusy(name)).toBe(false);
-		const held = gate();
-		const slow = inRepositoryTurn(name, thisMoment(), () => held.opened);
+		const held = Promise.withResolvers<void>();
+		const slow = inRepositoryTurn(name, thisMoment(), () => held.promise);
 		const failed = inRepositoryTurn(name, thisMoment(), () =>
 			Promise.reject(new Error("failed")),
 		);
 		expect(repositoryBusy(name)).toBe(true);
-		held.open();
+		held.resolve();
 		await slow;
 		await expect(failed).rejects.toThrow("failed");
 		await nextMoment();
@@ -62,25 +51,25 @@ describe("a repository's turns", () => {
 	});
 
 	it("do not hold up another repository", async () => {
-		const held = gate();
+		const held = Promise.withResolvers<void>();
 		const slow = inRepositoryTurn(
 			repository(),
 			thisMoment(),
-			() => held.opened,
+			() => held.promise,
 		);
 		expect(
 			await inRepositoryTurn(repository(), thisMoment(), () =>
 				Promise.resolve("done"),
 			),
 		).toBe("done");
-		held.open();
+		held.resolve();
 		await slow;
 	});
 
 	it("are left at once by a caller that is cancelled while it waits", async () => {
 		const name = repository();
-		const held = gate();
-		const slow = inRepositoryTurn(name, thisMoment(), () => held.opened);
+		const held = Promise.withResolvers<void>();
+		const slow = inRepositoryTurn(name, thisMoment(), () => held.promise);
 		const cancel = new CancellationToken();
 		let ran = false;
 		const waiting = inRepositoryTurn(
@@ -98,7 +87,7 @@ describe("a repository's turns", () => {
 		cancel.cancel();
 		// Before the turn in front is over.
 		await expect(waiting).rejects.toMatchObject({ code: "cancelled" });
-		held.open();
+		held.resolve();
 		await slow;
 		expect(await behind).toBe("behind");
 		expect(ran).toBe(false);
@@ -108,13 +97,13 @@ describe("a repository's turns", () => {
 describe("an answer turns share", () => {
 	it("is one for everybody who came before it began, and a new one for who came later", async () => {
 		const name = repository();
-		const first = gate();
+		const first = Promise.withResolvers<void>();
 		let asked = 0;
 		const ask = (turn: RepositoryTurn) =>
 			turn.shared("fetch", async () => {
 				asked += 1;
 				const answer = `answer ${String(asked)}`;
-				await first.opened;
+				await first.promise;
 				return answer;
 			});
 		// Together: all three have come before the first of them asks.
@@ -122,9 +111,9 @@ describe("an answer turns share", () => {
 			inRepositoryTurn(name, moment, ask),
 		);
 		await nextMoment();
-		// While it is on its way: it may miss what this caller knows is there.
+		// While the first is on its way.
 		const later = inRepositoryTurn(name, thisMoment(), ask);
-		first.open();
+		first.resolve();
 		expect(await Promise.all(together)).toEqual([
 			"answer 1",
 			"answer 1",

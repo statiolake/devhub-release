@@ -1,7 +1,6 @@
 /**
  * What is written in one field of a conversation, other than its composer, and
- * not sent: read from main as the field is drawn, and told to it from then on
- * (`docs/drafts.md`).
+ * not sent (`docs/drafts.md`).
  */
 
 import { useMemo } from "react";
@@ -10,7 +9,6 @@ import { useKeptDraft } from "../draftReport";
 import { useSameShape } from "../useSameShape";
 import { useConversationActions } from "./ConversationContext";
 
-/** `useKeptDraft` for `part` of the conversation this is drawn in. */
 export function usePartDraft(
   part: DraftPart,
   words: string,

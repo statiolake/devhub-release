@@ -10,8 +10,6 @@ const (
 	localPeerPid = 0x002
 )
 
-// peerPid is the pid of the process that connected to the Unix socket at
-// `fd`: getsockopt(SOL_LOCAL, LOCAL_PEERPID).
 func peerPid(fd int) (int, error) {
 	return syscall.GetsockoptInt(fd, solLocal, localPeerPid)
 }

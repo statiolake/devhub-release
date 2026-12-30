@@ -1,10 +1,7 @@
-/* What a drag looks like while it is in the air (`dragPicture.ts`,
-   `docs/design-language.md` "Dragging a pane"). */
-
-/* The one drop mark, over the place that takes what is dragged: a pane's
-   half or all of it, the input a path is typed into, the Editor window a
-   file opens in. In the window's coordinates, over the pages (what a pane
-   lays over its page is at this tier), taking no input. */
+/*
+ * The one drop mark (`dragPicture.ts`), at the tier of what a pane lays over
+ * its page.
+ */
 .drop-mark {
   position: fixed;
   z-index: var(--z-chrome);
@@ -12,18 +9,8 @@
   background: var(--selection-focused);
   box-shadow: var(--drop-edge);
   pointer-events: none;
-  animation: mac-fade-in var(--motion-fast) var(--ease-enter);
-  transition: opacity var(--motion-fast) var(--ease-exit);
 }
 
-/* Moved to another place: the old mark fades as the new one comes. */
-.drop-mark[data-leaving] {
-  opacity: 0;
-}
-
-/* Beside the pointer: what is dragged, what letting go does, and why not or
-   how else. It comes by a fade and then follows the pointer with no motion
-   (`dragPicture.ts` places it). */
 .drag-words {
   position: fixed;
   top: 0;
@@ -38,8 +25,6 @@
   animation: mac-fade-in var(--motion-fast) var(--ease-enter);
 }
 
-/* A float of the window's: its tier is in the float layer
-   (`window/floats.ts`), and nowhere else. */
 :where(#floats) .drag-words {
   z-index: var(--z-pane-popover);
 }

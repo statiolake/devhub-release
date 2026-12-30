@@ -1,8 +1,3 @@
-/**
- * What a page asks of the drafts main keeps (`DRAFT_CALLS`,
- * `drafts/drafts.ts`), and what every page is told of them.
- */
-
 import { DRAFT_CALLS } from "../../ipc/drafts.js";
 import type { DraftFor } from "../../model/draft.js";
 import { failureText } from "../../model/failure.js";

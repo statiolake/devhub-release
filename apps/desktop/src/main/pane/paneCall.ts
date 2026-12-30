@@ -3,8 +3,11 @@
  * answered.
  */
 
-import type { PageId } from "../../model/pageId.js";
-import type { AgentId, WorkspaceId } from "../../model/ids.js";
+import {
+	type AgentId,
+	type PaneId,
+	type WorkspaceId,
+} from "../../model/ids.js";
 import {
 	namesOfMachine,
 	type MachineId,
@@ -24,38 +27,33 @@ import type { AskingCommand } from "../cli/controlServer.js";
 import type { PersonsAct } from "../questions/personsAct.js";
 import type { TellAnswer } from "../cli/tell/ports.js";
 
-/** Who asks: the person, an Agent, or a program DevHub did not start. */
+/** `external`: a program DevHub did not start. */
 export type PaneActor =
 	| { readonly kind: "person" }
 	| { readonly kind: "agent"; readonly agentId: AgentId }
 	| { readonly kind: "external"; readonly label: string };
 
-/** How an Agent came to run: new, or a past session gone on with. */
+/** New, or a past session gone on with. */
 export type StartHow = "started" | "resumed";
 
 export interface PaneCaller {
 	readonly actor: PaneActor;
-	/** The machine the asking command runs on, when it said. */
+	/** When it said. */
 	readonly machine?: MachineId;
-	/** The Workspace it runs in, when it runs in one. */
+	/** When it runs in one. */
 	readonly workspaceId?: WorkspaceId;
-	/**
-	 * The asking command's controlling terminal, on `machine`: the pane
-	 * whose PTY's terminal it is, is `self`.
-	 */
+	/** On `machine` (`main/cli/protocol.ts`). */
 	readonly selfTty?: string;
 	/**
-	 * The folder the asking command ran in, on `machine`: a new terminal
-	 * starts there unless `--cwd` says, and a relative `--cwd` is read
-	 * against it.
+	 * On `machine`: a new terminal starts there unless `--cwd` says, and a
+	 * relative `--cwd` is read against it.
 	 */
 	readonly cwd?: string;
-	/** Text piped in, for a `-` in the words. */
+	/** For a `-` in the words. */
 	readonly stdin?: string;
 	/**
-	 * The asking command: what it waits for is withdrawn as it goes away, and
-	 * it is told when that is the person's answer (`PanesWait`). Absent: the
-	 * window's own, and DevHub's.
+	 * What it waits for is withdrawn as it goes away, and it is told when that is
+	 * the person's answer (`PanesWait`). Absent: the window's own, and DevHub's.
 	 */
 	readonly asker?: AskingCommand;
 	/**
@@ -64,49 +62,47 @@ export interface PaneCaller {
 	 * Absent: the window, whose Agents are the person's.
 	 */
 	readonly startRecord?: (how: StartHow) => AgentMeta;
-	/** Whether a command's process is known to be the person's (`personHand`). */
 	readonly proof?: PersonProof;
 	/**
-	 * The person's own hand in the window (a key, a `:` line, the
-	 * Editor's window commands, a press on the tree's UI): a pane asked
-	 * for in a locked tab is refused, where one asked for on another's
-	 * behalf (an Agent, the CLI, an extension) is made in an ordinary tab;
-	 * and a close its kind refuses is the person's intent, so it becomes
-	 * the question (close anyway / cancel) where on another's behalf it is
-	 * refused unless forced (`PaneService.closePanes`).
+	 * The person's own hand in the window: a key, a `:` line, the Editor's window
+	 * commands, a press on the tree's UI. What it asks for in a locked tab is
+	 * refused, where another's lands in an ordinary one
+	 * (`docs/panes.md`, "A locked tab, bound panes"), and a close
+	 * its kind refuses becomes the question (`PaneService.closePanes`).
 	 */
 	readonly own?: boolean;
 	/**
-	 * What a question of the person's is asked of: their act that asked for
-	 * this, taken as it came (`PaneService.run`); none for another's.
+	 * Their act that asked for this, taken as it came (`PaneService.run`), which
+	 * their question is asked of.
 	 */
 	readonly act?: PersonsAct;
 }
 
+/** One that did not say where it ran did. */
+export const askedOn = (
+	{ machine: from }: Pick<PaneCaller, "machine">,
+	machine: MachineId,
+): boolean => from === undefined || from === machine;
+
 export interface PaneAnswer extends TellAnswer {
 	/**
-	 * Whether `message` is what was asked for (`--help`, `pane list`, `pane
-	 * asks`, `term capture`, what a `term wait` waited for, `term run`'s
-	 * output or its tab), which a person's `:` line or key shows; else it
-	 * only says that the change was made, which the person sees on screen,
-	 * so it is said to a caller that cannot see (the CLI, an Agent) and to
-	 * nobody else.
+	 * Whether `message` is what was asked for, which a person's `:` line or key
+	 * shows; else it only says that the change was made, which the person sees on
+	 * screen, so it is said only to a caller that cannot see (the CLI, an Agent).
 	 */
 	readonly output: boolean;
 	/**
-	 * The person was asked and chose nothing (Escape, a click outside, the
-	 * row that keeps things as they are): nothing was done, and that is
-	 * their answer, not a failure. No caller reports it as one; one that
-	 * cannot see the window (the CLI) says `message` to whoever ran it.
+	 * The person was asked and chose nothing (Escape, a click outside, the row
+	 * that keeps things as they are): their answer, not a failure. One that
+	 * cannot see the window (the CLI) says `message`.
 	 */
 	readonly declined?: true;
 }
 
 /**
- * `caller` in a Workspace on `machine`: the person's terminal on an ssh host
- * is theirs on that host. In a Workspace of another machine what it asks is a
- * program's, which is asked about as any other's is: that it is them is the
- * host's word (`cli/tell/beyondHost.ts`). An Agent is asked about already.
+ * The person's terminal on an ssh host is theirs on that host. In a Workspace
+ * of another machine what it asks is a program's, which is asked about as any
+ * other's is: that it is them is the host's word (`cli/tell/beyondHost.ts`).
  */
 export function onMachine(caller: PaneCaller, machine: MachineId): PaneCaller {
 	const from = caller.machine ?? THIS_MACHINE;
@@ -124,16 +120,15 @@ export function onMachine(caller: PaneCaller, machine: MachineId): PaneCaller {
 }
 
 /**
- * Whether this is the person themself, known rather than said: their hand in
- * the window, or a command in a terminal that only they have used. It is
- * what `PANE_GIVES` needs, and what leaves a terminal theirs alone
- * (`PaneOwners.usedByOthers`).
+ * The person themself, known rather than said: their hand in the window, or a
+ * command in a terminal that only they have used (`PaneOwners.usedByOthers`).
+ * What `PANE_GIVES` needs.
  */
 export function personHand(caller: PaneCaller): boolean {
 	return caller.own === true || provesPerson(caller.proof);
 }
 
-export function done(message: string, pane?: PageId): PaneAnswer {
+export function done(message: string, pane?: PaneId): PaneAnswer {
 	return {
 		message,
 		data: pane === undefined ? { ok: true } : { ok: true, pane },
@@ -141,7 +136,7 @@ export function done(message: string, pane?: PageId): PaneAnswer {
 	};
 }
 
-/** Throws unless the caller is known to be the person (`personHand`). */
+/** Throws unless `personHand`. */
 export function refuseUnproven(gives: PersonGives, caller: PaneCaller): void {
 	if (!personHand(caller))
 		throw new Refusal(notThePersonsRefusal(gives, caller.proof));

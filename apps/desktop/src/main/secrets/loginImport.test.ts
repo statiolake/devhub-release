@@ -1,16 +1,8 @@
-/**
- * Saved passwords made DevHub login entries: what DevHub has of each told
- * before anything is written; a new one named by its site and the first free
- * number, one the person had replaced written in place, another namespace's
- * never touched, and no value in what is said.
- */
-
 import { aLoginEntry } from "./logins.testKit.js";
 import { SecretValue } from "./secretValue.js";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	devhubRef,
 	isSecretName,
@@ -22,15 +14,12 @@ import {
 	saveImportedLogins,
 } from "./loginImport.js";
 import { LoginBook } from "./logins.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 let state = "";
 beforeEach(() => {
-	state = mkdtempSync(join(tmpdir(), "devhub-login-import-test-"));
+	state = makeTempDir("devhub-login-import-test-");
 });
-afterEach(() => {
-	rmSync(state, { recursive: true, force: true });
-});
-
 function memoryStore(failOn?: string) {
 	const values = new Map<string, string>();
 	const refs = new Map<string, DevhubRef>();

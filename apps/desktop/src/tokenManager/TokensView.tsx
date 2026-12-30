@@ -1,23 +1,6 @@
 /**
- * The Token Manager's page: who used how many tokens.
- *
- * Main adds the transcripts up (`model/tokenReport.ts`); this draws one
- * report, asked for again every `TOKENS_REFRESH_MS` while the window is
- * visible — each ask reads only what the transcripts gained since
- * the last (`main/tokenUsage/`).
- *
- * Three choices, each a radio group the arrow keys move along: the range
- * (Claude's 5-hour window first, since that is what limits the person), what
- * the rows are (Agents, tasks, Workspaces, roles, models), and the view —
- * without cache (raw counts) or cache-aware (weighted by list price, with the
- * hit rate and the estimated cost). The view switches without asking main:
- * a report carries both.
- *
- * Above the table, the totals: a few figures and one bar of where the input
- * went (uncached, cache read, cache write 5 min and 1 h). Each row has a
- * sparkline of its tokens (or cost) over the range. The table walks as the
- * process tree does: ↑ ↓ move, → opens an Agent's subagents (a task's or a
- * Workspace's Agents), ← closes (`TreeTable`), and every column heading sorts.
+ * The Token Manager's page (`docs/token-manager.md`). The view switches without
+ * asking main: a report carries both.
  */
 
 import { CREDIT_REFUSED } from "../model/apiKey";
@@ -57,10 +40,9 @@ import {
   type RowFace,
 } from "../shell/components/TreeTable";
 import { OwnWindowBar, type SayFailed } from "../shell/pageNotices/OwnWindow";
-import { useCopied } from "../shell/components/shell/copying";
+import { useCopySaying } from "../shell/components/shell/copying";
 import { Failure, Waiting } from "../shell/components/shell/SurfaceState";
-import { COPIED_LABEL, COPY_FAILED } from "../model/noticeWords";
-import { failureNotice } from "../shell/failure";
+import { COPIED_LABEL } from "../model/noticeWords";
 import { retryActions } from "../shell/pageNotices/copyDetail";
 import { countedAtDearest, modelLabel } from "../model/tokenPrices";
 import {
@@ -70,6 +52,7 @@ import {
   sortTokenRows,
   columnOf,
   type TokenSort,
+  AN_ESTIMATE,
 } from "./tokenRows";
 import { clockTime, momentIn, resetsWords } from "../model/clockTime";
 import { machinePrefix } from "../model/machineName";
@@ -78,11 +61,9 @@ const API_SPEND_TITLE = "今月の API 支出";
 
 const EXTRA_USAGE_TITLE = "今月の Extra usage";
 
-/** The report's texts, in the page's language. */
 const said = (text: ReportText | readonly ReportText[]) =>
   reportText(text, "ja");
 
-/** How often the visible window asks again. */
 export const TOKENS_REFRESH_MS = 5_000;
 
 const RANGES = TOKEN_RANGE_KINDS.map((id) => ({
@@ -98,7 +79,6 @@ const GROUPINGS: readonly SegmentedOption<TokenGrouping>[] = [
   { id: "model", label: "モデル" },
 ];
 
-/** What DevHub's own count of the API's cost is of. */
 const COUNTED_SO =
   "DevHub のエージェントが API キーで行ったリクエストを定価で計算";
 
@@ -117,20 +97,16 @@ const VIEWS: readonly SegmentedOption<TokenView>[] = [
   },
 ];
 
-/** A value for `<input type="datetime-local">`, in local time. */
+/** In local time. */
 function localInput(ms: number): string {
   const at = new Date(ms - new Date(ms).getTimezoneOffset() * MINUTE_MS);
   return at.toISOString().slice(0, 16);
 }
 
 /**
- * Claude's extra usage this month ("usage credits", `/usage-credits`): what
- * Claude Code spends by itself, with no key, past the plan's limit, up to
- * the monthly spend limit. Anthropic's own figures, from the usage endpoint
- * the CLI reads (`GET /api/oauth/usage`, `extra_usage`): they count every
- * use of the plan, in DevHub or not. Not the Max plan's monthly API credits,
- * which DevHub's Agents spend with the API key
- * (`docs/claude-billing.md`).
+ * Anthropic's own figures (`docs/token-manager.md`, "Extra usage this month").
+ * Not the Max plan's monthly API credits, which DevHub's Agents spend with the
+ * API key (`docs/claude-billing.md`).
  */
 export function ExtraUsageMonth({ report }: { report: TokenReport }) {
   const extra = report.extraUsage;
@@ -186,10 +162,8 @@ export function ExtraUsageMonth({ report }: { report: TokenReport }) {
 }
 
 /**
- * The month's API side (`[claude]`): DevHub's own tracking of its API use
- * this calendar month (UTC) — the requests its Agents ran on the API backend,
- * at list price — and the hard limit less it. Only DevHub's use of the key;
- * use elsewhere is not counted. Never a balance.
+ * DevHub's own tracking of its use of the API key (`docs/token-manager.md`,
+ * "API this month (DevHub)"): never a balance.
  */
 export function ApiMonth({ report }: { report: TokenReport }) {
   const api = report.api;
@@ -197,8 +171,10 @@ export function ApiMonth({ report }: { report: TokenReport }) {
   const { credit, devhub } = api;
   // Requests with no price: not in the spend, at the dearest in what is left.
   const unpriced = credit.unpricedModels;
+  // Of a limit of $0 nothing is left to say.
+  const limited = credit.limitUsd > 0;
   const counted =
-    unpriced === undefined || credit.limitUsd <= 0
+    unpriced === undefined || !limited
       ? ""
       : `。上限までの残りでは、${countedAtDearest(unpriced)}`;
   return (
@@ -233,7 +209,7 @@ export function ApiMonth({ report }: { report: TokenReport }) {
             .filter((part) => part !== undefined)
             .join("。")}
         />
-        {credit.limitUsd <= 0 ? null : (
+        {!limited ? null : (
           <Figure
             label="上限までの残り"
             value={formatCost(credit.remainingUsd)}
@@ -352,8 +328,8 @@ function Summary({ report, view }: { report: TokenReport; view: TokenView }) {
       />
       {view === "weighted" ? (
         <p className="tk-note">
-          費用は Anthropic の API 定価（{report.prices.asOf}{" "}
-          時点の価格）での見積もり。Claude プランではこの額は請求されず、
+          費用は Anthropic の API 定価（{report.prices.asOf} 時点の価格）での
+          {AN_ESTIMATE}。プランでは
           {planWindowName("five-hour")}と{planWindowName("weekly")}
           が上限になる。
           {missing === undefined
@@ -371,7 +347,6 @@ function Summary({ report, view }: { report: TokenReport; view: TokenView }) {
   );
 }
 
-/** The row's own trend over the range; its last bucket in the accent. */
 function Sparkline({
   series,
   label,
@@ -413,7 +388,6 @@ function Sparkline({
   );
 }
 
-/** What a row's trend is drawn of in `view`: its tokens, or what they cost. */
 const seriesOf = (row: TokenRow, view: TokenView) =>
   view === "raw" ? row.series : row.costSeries;
 
@@ -445,7 +419,6 @@ function detailOf(row: TokenRow): string | undefined {
   return parts.length === 0 ? undefined : parts.join(" · ");
 }
 
-/** A row as the view draws it: its name, its trend and the view's columns. */
 function face(row: TokenRow, view: TokenView, report: TokenReport): RowFace {
   const detail = detailOf(row);
   return {
@@ -527,7 +500,7 @@ export function TokensView({
     ascending: false,
   });
   const [opened, toggle] = useToggled();
-  const [copied, sayCopied] = useCopied<true>();
+  const [copied, sayCopied] = useCopySaying(onError);
   const query: TokenQuery = useMemo(
     () =>
       range === "custom"
@@ -557,7 +530,6 @@ export function TokensView({
       shownRows(
         report?.rows ?? [],
         (level) => sortTokenRows(level, view, sort),
-        // Every row is folded until opened.
         (row) => opened.has(row.id),
       ),
     [report, view, sort, opened],
@@ -567,17 +539,6 @@ export function TokensView({
       current.key === key
         ? { key, ascending: !current.ascending }
         : { key, ascending: false },
-    );
-  };
-
-  const copy = () => {
-    void client.copyTokens(query, view).then(
-      () => {
-        sayCopied(true);
-      },
-      (error: unknown) => {
-        onError(failureNotice(error, COPY_FAILED));
-      },
     );
   };
 
@@ -595,7 +556,7 @@ export function TokensView({
           type="button"
           className="mac-button tm-copy"
           disabled={report === undefined}
-          onClick={copy}
+          onClick={() => sayCopied(client.copyTokens(query, view))}
         >
           {copied ? COPIED_LABEL : "表をコピー"}
         </button>
@@ -656,7 +617,7 @@ export function TokensView({
           </>
         )}
       </div>
-      {report === undefined && failure !== undefined ? (
+      {failure !== undefined ? (
         <Failure {...failure} actions={retryActions(failure, again)} />
       ) : report === undefined ? (
         <Waiting label="トランスクリプトを読み込み中…" />

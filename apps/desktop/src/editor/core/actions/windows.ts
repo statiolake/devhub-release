@@ -1,31 +1,13 @@
 /**
- * The window actions (`docs/editor.md` "Buffers, windows, tab pages"): Vim's
- * `CTRL-W` commands, as entries a binding can name (`action:windowLeft`).
- * None has a default key: every key that acts on DevHub's panes is typed
- * after the prefix, the same for every kind of pane (`docs/keybindings.md`,
- * "The prefix"), and `<C-w>` in normal mode is free. A window is the
- * subject of a place of the Workspace's layout tree
- * (`docs/decisions/layout.md`, step 4), so each is the pane command the
- * prefix key sends, about the current window's place (`session/windows.ts`,
- * `pane` effects):
+ * The window actions (`docs/editor.md` "Window commands are pane commands"), as
+ * entries a binding can name (`action:windowLeft`). None has a default key:
+ * every key that acts on DevHub's panes is typed after the prefix, the same for
+ * every kind of pane (`docs/keybindings.md`, "The prefix").
  *
- * - `nextWindow` … `lastAccessedWindow`: `pane focus next | prev | first |
- *   last | back`;
- * - `windowLeft` …: `pane go`; `windowToLeft` …: `pane move … left | down |
- *   up | right`; `windowToNewTab`: `pane move … new-tab`;
- * - `exchangeWindow`: `pane swap`; `rotateWindows…`: `pane rotate`
- *   (`--reverse`); `equalizeWindows`: `pane equalize`;
- * - the sizes: `pane resize`, by or to the count in the tree's cells
- *   (to, without a count: as large as it goes);
- * - the splits: `pane split` (`{N}`: the new place's size), below and to
- *   the right as `:sp` and `:vs`; the closes: `pane close`, `--scope
- *   others`.
- *
- * Each runs once for the window however many cursors it has, and waits for
- * the tree's answer: what is typed after it acts on the window that results
- * (`ChangeContext.session`). A refusal (the last window on a modified
- * buffer) is the command's error. A count on the focus actions is not
- * taken: places are not numbered.
+ * Each runs once for the window however many cursors it has, and waits for the
+ * tree's answer: what is typed after it acts on the window that results
+ * (`ChangeContext.session`). A count on the focus actions is not taken: places
+ * are not numbered.
  */
 
 import type { BufferId } from "../types";
@@ -35,7 +17,6 @@ import {
   focusPane,
   paneCommand,
   splitWindow,
-  type SplitSide,
 } from "../../session/windows";
 import { paneOf } from "../../session/model";
 import type { ChangeContext } from "../context";
@@ -46,7 +27,6 @@ function focus(ctx: ChangeContext, target: Relative | LayoutDirection): void {
   ctx.session.apply(focusPane(ctx.session.state, target));
 }
 
-/** A pane command about the current window's place: `words` after the verb and the place. */
 function onPlace(ctx: ChangeContext, verb: string, ...words: string[]): void {
   const { state, window } = ctx.session;
   ctx.session.apply(paneCommand(state, verb, paneOf(window), ...words));
@@ -99,7 +79,7 @@ export const bottomWindow = defineAction({
 
 function split(
   ctx: ChangeContext,
-  side: SplitSide,
+  side: LayoutDirection,
   buffer?: BufferId | "new",
 ): void {
   ctx.session.apply(
@@ -117,7 +97,7 @@ export const splitHorizontally = defineAction({
   english: "Split Window Horizontally",
   keys: [],
   apart: true,
-  run: (ctx) => split(ctx, "below"),
+  run: (ctx) => split(ctx, "down"),
 });
 
 export const splitVertically = defineAction({
@@ -135,7 +115,7 @@ export const newWindow = defineAction({
   english: "New Window",
   keys: [],
   apart: true,
-  run: (ctx) => split(ctx, "below", "new"),
+  run: (ctx) => split(ctx, "down", "new"),
 });
 
 export const closeThisWindow = defineAction({
@@ -238,9 +218,8 @@ export const windowUp = neighbour("windowUp", "up", "Window Above");
 export const windowRight = neighbour("windowRight", "right", "Window Right");
 
 /**
- * `pane resize` of the current window's place along `dimension`: by the
- * count (`+ - < >`, 1 without one), or to it (`_ |`; without a count, as
- * large as the tab lets it be).
+ * `pane resize` of the current window's place: by the count (`+ - < >`), or to
+ * it (`_ |`; without a count, as large as the tab lets it be).
  */
 function resize(
   ctx: ChangeContext,

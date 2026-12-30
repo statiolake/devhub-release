@@ -15,12 +15,6 @@ import { appServerArgs } from "./argv.js";
 
 const RESUME = "resume";
 
-/**
- * The argument that makes a Codex launch a fork of a thread, before the
- * thread's id: `codex fork <thread>`, as the CLI spells it. A GUI Agent's
- * host takes it out of `app-server`'s argv, and the adapter forks the
- * thread in the handshake (`thread/fork`).
- */
 const CODEX_FORK_ARG = "fork";
 
 export const CODEX_SESSION_WORDS: SessionWords = {
@@ -36,16 +30,12 @@ export const CODEX_SESSION_WORDS: SessionWords = {
 };
 
 /**
- * A Codex launch's argv in `app-server` mode, and the thread it resumes or
- * forks (`CODEX_FORK_ARG`): the one place a GUI Codex argv is made from a
- * profile's, for the host's CLI, its restarts and a listing alike.
+ * The one place a GUI Codex argv is made from a profile's, for the host's CLI,
+ * its restarts and a listing alike.
  *
- * The session's arguments are taken out wherever they are, not only at the
- * end: what is put after them at a launch (the project's trust,
- * `withProjectTrust`) left `resume <thread>` in the argv before
- * `app-server`, and `codex resume <thread> … app-server` is Codex's terminal
- * UI resuming the thread with "app-server" as its prompt, which on a host's
- * pipe says "stdin is not a terminal" and exits.
+ * The session's arguments are taken out wherever they are, not only at the end:
+ * a launch puts others after them (`withProjectTrust`), and one left in would
+ * start Codex's terminal UI (`appServerArgs`).
  */
 export function codexStructuredArgs(args: readonly string[]): Pick<
 	CodexAdapterOptions,

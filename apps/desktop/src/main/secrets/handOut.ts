@@ -18,10 +18,8 @@ import { CredentialRefused, type Credentials } from "./credentials.js";
 import type { grantToggleName } from "../../model/commands.js";
 import type { BrowserAgents } from "../browser/browserAgents.js";
 
-/** What a road for programs (`devhub exec`, ssh) asks who may have a secret by. */
 export interface HandOutPorts {
 	readonly credentials: Credentials;
-	/** The Agent's grants now (`BrowserAgents.grants`). */
 	readonly grants: BrowserAgents["grants"];
 	/** How the person checks a grant, as the command line labels it. */
 	readonly toggle: typeof grantToggleName;
@@ -47,7 +45,6 @@ export const WHILE = {
 	read: "値を読むあいだに",
 } as const;
 
-/** Throws, in the words the asker reads, when its grant went `when`. */
 export function checkStillGranted(
 	noGrant: () => string | undefined,
 	when: string,

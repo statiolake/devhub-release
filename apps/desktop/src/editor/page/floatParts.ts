@@ -1,10 +1,6 @@
 /**
- * The float's pure half (`docs/language-servers.md` "Floats"): what its
- * keys do, where it goes, and what its parts are. `Float.tsx` draws it.
- *
- * The float's content is Markdown, which has no fixed number of lines, so
- * a key does not name a line: it answers an action, and the component
- * applies it to the pixel scroll of its own body (`scrolled`).
+ * The float's pure half (`docs/language-servers.md` "Floats"): what its keys
+ * do, where it goes, and what its parts are.
  */
 
 import { CLIPBOARD_WORDS } from "../../model/clipboardWords";
@@ -17,7 +13,6 @@ import type { LayoutRect, Size } from "../../model/geometry";
 import { clamp } from "../../model/clamp";
 import { ESCAPE_KEYS } from "../../model/vimKeys";
 
-/** One part of a float: prose as Markdown, or code in a language. */
 export type FloatPart =
   | { readonly kind: "markdown"; readonly text: string }
   | CodePart;
@@ -28,10 +23,7 @@ export interface CodePart {
   readonly text: string;
 }
 
-/**
- * A hover's Markdown as parts: a fenced code block is a code part (Monaco
- * colours it), everything between is Markdown.
- */
+/** A fenced code block is a code part (Monaco colours it). */
 export function floatParts(markdown: string): readonly FloatPart[] {
   const parts: FloatPart[] = [];
   const prose = (text: string) => {
@@ -90,7 +82,7 @@ export function sections(
   return out;
 }
 
-/** What `y` copies: the Markdown as it was given, its code parts fenced again. */
+/** What `y` copies. */
 export function floatText(parts: readonly FloatPart[]): string {
   return parts
     .map((part) =>
@@ -150,9 +142,8 @@ const FLOAT_ACTS: Readonly<
 };
 
 /**
- * One key of the focused float (`FLOAT_KEYS`). Any other key is the text's,
- * what was typed toward a longer one before it too; an escape closes all
- * the same.
+ * Any key not in `FLOAT_KEYS` is the text's, what was typed toward a longer one
+ * before it too; an escape closes all the same.
  */
 export function floatKey(
   state: FloatKeyState,
@@ -170,7 +161,6 @@ export function floatKey(
 /** How far one `j` or `k` scrolls, in pixels: a line of the float's prose (`--leading`). */
 export const FLOAT_LINE = 20;
 
-/** The scroll position a scroll action leads to, kept inside the content. */
 export function scrolled(
   action: Extract<FloatAction, { readonly kind: "scroll" }>,
   at: {
@@ -199,11 +189,9 @@ export function scrolled(
 /** VS Code's hover: at most this wide and this tall, then it scrolls. */
 export const FLOAT_MAX_WIDTH = 500;
 export const FLOAT_MAX_HEIGHT = 250;
-/** The gap between the position and the float. */
 export const FLOAT_GAP = 2;
 
 export interface FloatPlacement extends LayoutRect {
-  /** Which side of the position it is on. */
   readonly side: FloatSide;
 }
 
@@ -222,11 +210,10 @@ export function placeFloat(
 ): FloatPlacement {
   const width = Math.min(size.width, FLOAT_MAX_WIDTH, area.width);
   const wanted = Math.min(size.height, FLOAT_MAX_HEIGHT);
+  /** Where one below the anchor begins. */
+  const under = anchor.y + anchor.height + FLOAT_GAP;
   const above = Math.max(0, anchor.y - FLOAT_GAP - area.y);
-  const below = Math.max(
-    0,
-    area.y + area.height - (anchor.y + anchor.height + FLOAT_GAP),
-  );
+  const below = Math.max(0, area.y + area.height - under);
   const room = { above, below };
   const other = prefer === "above" ? "below" : "above";
   const side =
@@ -239,14 +226,10 @@ export function placeFloat(
           : "below";
   const height = Math.min(wanted, room[side]);
   const x = Math.max(area.x, Math.min(anchor.x, area.x + area.width - width));
-  const y =
-    side === "above"
-      ? anchor.y - FLOAT_GAP - height
-      : anchor.y + anchor.height + FLOAT_GAP;
+  const y = side === "above" ? anchor.y - FLOAT_GAP - height : under;
   return { x, y, width, height, side };
 }
 
-/** Scrolls `body` as `action` says. */
 export function scrollBody(
   body: HTMLElement,
   action: Extract<FloatAction, { readonly kind: "scroll" }>,

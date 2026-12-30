@@ -1,10 +1,7 @@
 /**
- * Why a file a link named is not there to open, in words the person can act
- * on (`fileNotFound`'s detail): the absolute path looked for and on which
- * machine, the folder it was from, whether the file alone is gone or a
- * whole folder above it (a worktree or checkout removed since the link was
- * drawn), and where else the same file is — the same path under another
- * open Workspace (the repository's main checkout, another agent's worktree).
+ * Why a file a link named is not there to open, in words the person can act on
+ * (`fileNotFound`'s detail;
+ * docs/agent-gui.md, "File paths are links").
  */
 
 import { fileUncheckable } from "../../model/requestRefusals.js";
@@ -24,12 +21,10 @@ import {
 import { pathBelow, isBelow } from "../../model/pathWithin.js";
 import { selfAndAncestors, stripSlashes } from "../../model/pathNames.js";
 
-/** As much of a machine as the answer needs. */
 export interface GoneMachine extends CanonicalMachine {
 	readonly names: MachineNames;
 }
 
-/** How many other places are named at most. */
 const ALTERNATIVES_MAX = 3;
 
 export async function notThereDetail(
@@ -43,8 +38,6 @@ export async function notThereDetail(
 	},
 ): Promise<string> {
 	const roots = [...new Set(options.roots.map(stripSlashes))];
-	// The deepest folder above it that is there, and the first one under it
-	// that is not.
 	const folders = selfAndAncestors(posix.dirname(path));
 	const found = await deepestExisting(machine, folders);
 	const at = found?.index ?? folders.length - 1;
@@ -87,7 +80,7 @@ export async function notThereDetail(
 	return lines.join("");
 }
 
-/** Refuses `path`, looked at as `target`, when it is not there (`fileNotFound`), with why, or is a folder (`folderNotFile`). */
+/** `path`, looked at as `target`. */
 export async function requireFile(
 	target: ResolvedPath,
 	machine: GoneMachine,
@@ -99,11 +92,6 @@ export async function requireFile(
 	if (target.kind === "directory") throw folderNotFile(target.path);
 }
 
-/**
- * A linked file, looked at on `machine`: there or not (`ResolvedPath`) —
- * or, when the machine, its connection or the probe failed, said as that
- * (`fileUncheckable`, naming `channel`), never as "not found".
- */
 export async function checkLinkedFile(
 	machine: CanonicalMachine,
 	path: string,

@@ -9,19 +9,18 @@
 
 const SCHEME = "ssh://";
 
-/** The origin of the logins of `host`. */
 export function sshOrigin(host: string): string {
   return `${SCHEME}${host.toLowerCase()}`;
 }
 
-/** The host whose logins `origin` is for; undefined: it is not such an origin. */
+/** Undefined: `origin` is not an ssh login's. */
 export function sshLoginHost(origin: string): string | undefined {
   return /^ssh:\/\/([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])\/?$/u
     .exec(origin)?.[1]
     ?.toLowerCase();
 }
 
-/** Whether `text` was meant as one, right or not. */
+/** Whether `text` is written as an ssh login's origin, a good one or not. */
 export function meantForSsh(text: string): boolean {
   return text.startsWith("ssh:");
 }

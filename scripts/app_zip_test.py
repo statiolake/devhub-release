@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""How the app is zipped (`app_zip.py`).
-
-    python3 -m unittest discover -s scripts -p "*_test.py"
-"""
 
 from __future__ import annotations
 

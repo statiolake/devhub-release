@@ -1,7 +1,7 @@
 /**
- * Which context of an Agent's model something was said in: its session and
- * how often that was compacted. What is said in a context is there while it
- * is the same (`modelContext`, `conversationReadings.ts`, says when it moves).
+ * Which context of an Agent's model something was said in. What is said in a
+ * context is there while it is the same (`modelContext`,
+ * `conversationReadings.ts`, says when it moves).
  *
  * Pure.
  */

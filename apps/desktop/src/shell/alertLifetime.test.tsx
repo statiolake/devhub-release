@@ -1,17 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * A failure that began on this page.
- *
- * Half of a rule with exactly two halves. This page raises what originated in
- * it — its root handler, and the intents it started — and draws nothing: main
- * reports it on its notice board, whose toasts another page draws. How long it
- * then stays on screen is the board's rule (`main/shell/noticeBoard.ts`), and
- * `toasts/toast.test.tsx` is where it is asserted.
- *
- * "A failure happened" is this page's to raise; "a failure arrived" is not. A
- * page that raised what arrived would send it round main and back for the rest
- * of the session.
+ * A failure that began on this page. How long it then stays on screen is
+ * asserted in `toasts/toast.test.tsx`.
  */
 
 import { bareSnapshot } from "./snapshot.fixture";
@@ -30,14 +21,13 @@ const SNAPSHOT = bareSnapshot({ sidebar: { width: 240, collapsed: false } });
 
 const APPEARANCE = anAppearance();
 
-/** What this page does with a failure of its own: hand it to main. */
 function Probe() {
   const { dispatch } = useShellPage();
   return (
     <button
       type="button"
       onClick={() => {
-        void dispatch({ type: "resize_sidebar", width: 300 });
+        void dispatch({ kind: "resize_sidebar", width: 300 });
       }}
     >
       Act
@@ -59,8 +49,6 @@ function mount() {
       raised.push(error);
     },
   });
-  // The bridge is what a page has, so the fake is installed the way the
-  // preload installs the real one.
   window.devhub = client;
   render(
     <ShellPageProvider>
@@ -87,8 +75,6 @@ describe("a failure that began on this page", () => {
     expect(raised[0].detail ?? raised[0].summary).toContain(
       "the worktree could not be removed",
     );
-    // Not drawn from here: main publishes it to the page that draws failures,
-    // and that page draws it when it arrives — one lifetime rule, one site.
     expect(document.querySelector(".toast-stack")).toBeNull();
   });
 });

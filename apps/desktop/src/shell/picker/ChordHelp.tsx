@@ -1,16 +1,4 @@
-/**
- * The key help: every key there is, found by typing.
- *
- * `Cmd+Q ?`. **Nothing here is written down.** The rows arrive from main, built
- * from the command registry (`model/commands.ts`) and from the table actually
- * in effect (`model/chordHelp.ts`), so a person who rebound a key reads their
- * own keyboard, and a command added later appears without anybody
- * remembering to add it.
- *
- * It is the one picker: grouped by what one does while nothing is typed,
- * narrowed by a name, an English name or a key, moved through by the
- * picker's keys. Return runs the row, as its key would.
- */
+/** The key help (`show_chord_help`): the rows `model/chordHelp.ts` makes, in the picker. */
 
 import type { ChordHelpRow } from "../../model/chordHelp";
 import { commandTitle } from "../../model/commands";

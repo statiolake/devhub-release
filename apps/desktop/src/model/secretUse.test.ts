@@ -1,5 +1,3 @@
-/** What a secret is for, and what stops without it: words a person reads. */
-
 import { describe, expect, it } from "vitest";
 import {
   purposeWords,

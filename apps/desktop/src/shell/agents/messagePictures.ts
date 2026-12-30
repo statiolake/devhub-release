@@ -1,7 +1,4 @@
-/**
- * The pictures of a message being written on the board: kept while it is not
- * sent, and their bytes as they go.
- */
+/** The pictures of a message being written on the board. */
 
 import { useSame } from "../useSame";
 import type { SentImage } from "../../model/conversation";
@@ -20,19 +17,17 @@ import {
 import { useAgentsPart } from "./AgentsContext";
 import { draftHere, picturesAttached } from "../draftBook";
 import { readImages } from "../conversation/attachedImages";
-import { uniquePictureName } from "../../model/escalationVisuals";
+import { pictureNamesBeside } from "../../model/escalationVisuals";
 import { failureWords } from "../failure";
 import { fromBase64 } from "../../model/base64";
 
-/** A picture's bytes, for the wire (`PictureUpload`). */
 export function uploadOf(image: SentImage): PictureUpload {
   return { name: image.label, bytes: fromBase64(image.source.base64) };
 }
 
 /**
- * The pictures attached to one unsent message of the board, kept in
- * the page's book (`draftBook.ts`; closing the popover loses none) and by main
- * (`useDraftPictures`).
+ * Kept in the page's book (`draftBook.ts`; closing the popover loses none) and
+ * by main (`useDraftPictures`).
  */
 export function usePictures(of: BoardDraftFor) {
   const its = useSame(of, draftKey);
@@ -52,9 +47,9 @@ export function usePictures(of: BoardDraftFor) {
     remember,
   );
   /**
-   * Pictures read and attached, each under a name no other of this
-   * message's has (pasted ones are all `image.png`), and `placed` told the
-   * names: the words place each by it (`withPictureReferences`).
+   * Each under a name no other of this message's has (pasted ones are all
+   * `image.png`). `placed` is told the names: the words place each by it
+   * (`withPictureReferences`).
    */
   const attach = useCallback(
     (files: readonly File[], placed: (names: readonly string[]) => void) => {
@@ -62,10 +57,11 @@ export function usePictures(of: BoardDraftFor) {
       setProblem(undefined);
       void readImages(files).then(
         (read) => {
-          const taken = new Set(inBook().map((one) => one.image.label));
+          const nameFor = pictureNamesBeside(
+            inBook().map((one) => one.image.label),
+          );
           const named = read.map((image) => {
-            const label = uniquePictureName(image.label, taken);
-            taken.add(label);
+            const label = nameFor(image.label);
             return label === image.label ? image : { ...image, label };
           });
           add(named);
@@ -85,12 +81,17 @@ export function usePictures(of: BoardDraftFor) {
   const going = useCallback(() => {
     remember([]);
   }, [remember]);
+  const bookWithout = useCallback(
+    (these: readonly DraftPicture[]) =>
+      inBook().filter((one) => !these.includes(one)),
+    [inBook],
+  );
   /** They did not go: unsent again, before any attached since. */
   const back = useCallback(
     (kept: readonly DraftPicture[]) => {
-      remember([...kept, ...inBook().filter((one) => !kept.includes(one))]);
+      remember([...kept, ...bookWithout(kept)]);
     },
-    [remember, inBook],
+    [remember, bookWithout],
   );
   /**
    * Only what was sent goes: anything attached since stays. By the book: the
@@ -98,12 +99,12 @@ export function usePictures(of: BoardDraftFor) {
    */
   const sent = useCallback(
     (gone: readonly DraftPicture[]) => {
-      const left = inBook().filter((one) => !gone.includes(one));
+      const left = bookWithout(gone);
       change(() => left);
       picturesOver(gone);
       for (const { id } of gone) void place.drop(id).catch(failed);
     },
-    [inBook, change, place, failed],
+    [bookWithout, change, place, failed],
   );
   return {
     pictures,

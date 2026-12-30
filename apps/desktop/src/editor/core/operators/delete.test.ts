@@ -1,7 +1,3 @@
-/**
- * `d` (`:help d`), with motions and counts.
- */
-
 import { describe, expect, it } from "vitest";
 import type { TypedRange } from "../context";
 import { defineTextObject } from "../registry";

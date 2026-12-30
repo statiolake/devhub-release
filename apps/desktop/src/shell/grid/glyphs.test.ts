@@ -185,7 +185,6 @@ describe("icon placement", () => {
     // Two cells less half of one across (12), under the face's 14.
     expect(w).toBeCloseTo(12);
     expect(h).toBeCloseTo(12);
-    // Wider than a cell: from its left edge, as Ghostty's center1.
     expect(left).toBeCloseTo(0);
     expect(top! + h! / 2).toBeCloseTo(10);
     // Taller than one cell's icon would be.
@@ -194,7 +193,6 @@ describe("icon placement", () => {
   });
 
   it("keeps a small icon small: the em square is fitted, not the ink", () => {
-    // A dot's ink is half the em; its design box is the em all the same.
     const p = placeIcon(0xf444, EM, room);
     const big = placeIcon(0xf057, EM, room);
     expect(p.sx).toBeCloseTo(big.sx);

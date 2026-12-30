@@ -1,29 +1,12 @@
 #!/usr/bin/env node
 /**
  * A stand-in ACP agent, written on the official TypeScript SDK
- * (`@agentclientprotocol/sdk`), for `acpAgent.test.ts`: it speaks the Agent
- * Client Protocol on stdio as any agent declared `kind = "acp"` would, so
- * what DevHub writes and reads is what the SDK itself writes and accepts.
- * Never a model: what it does is named by the prompt's words.
+ * (`@agentclientprotocol/sdk`), for `acpAgent.test.ts`: what DevHub writes and
+ * reads is what the SDK itself writes and accepts. Never a model: what it does
+ * is named by the prompt's words.
  *
- * - `hello`: two streamed text chunks, then `end_turn`.
- * - `edit`: a tool call, a `session/request_permission` for it, and the
- *   call completed or failed by the option the client chose.
- * - `read <path>`, `write <path>`, `terminal`: an `fs/read_text_file`,
- *   `fs/write_text_file` or `terminal/create` request, whose answer (or
- *   refusal) it says back as text.
- * - `odd`: a notification and a request of methods no client knows.
- * - `wait`: a turn that runs until `session/cancel`, then `cancelled`.
- * - `crash`: it says so on stderr and exits with code 3.
- * - `work`: a tool call run and completed, a line of text, and what the turn
- *   spent, as OpenCode reports it.
- * - `talk`: a line of text and nothing else.
- *
- * Given a goal by DevHub (`goalKeeper.ts`), it does what the objective's
- * words name, in that turn and in each it is sent back to work for.
- *
- * `FAKE_ACP_AUTH=required` makes `session/new` refuse for want of sign-in
- * (`auth_required`), as an agent not signed in does.
+ * Given a goal by DevHub (`goalKeeper.ts`), it does what the objective's words
+ * name, in that turn and in each it is sent back to work for.
  */
 
 import { setTimeout as sleep } from "node:timers/promises";
@@ -38,7 +21,7 @@ import {
 
 let sessions = 0;
 let worked = 0;
-/** The words of the goal DevHub gave each session. */
+/** By session. */
 const goals = new Map();
 /** The cancel of the turn running, by session. */
 const running = new Map();
@@ -54,7 +37,6 @@ async function say(client, sessionId, text) {
   });
 }
 
-/** What a request to the client came to, in words. */
 async function asked(promise) {
   try {
     return `answered: ${JSON.stringify(await promise)}`;

@@ -6,12 +6,7 @@
  */
 
 import { isWhole } from "../wholeNumber.js";
-import {
-  agentIdWritten,
-  workspaceIdWritten,
-  type AgentId,
-  type WorkspaceId,
-} from "../ids.js";
+import { type AgentId, type WorkspaceId, readId } from "../ids.js";
 import type {
   Decoration,
   Diagnostic,
@@ -30,7 +25,6 @@ import {
 
 type Given = JsonValue | undefined;
 
-/** What each item of a list is. */
 interface Items {
   readonly edits: TextEdit;
   readonly decorations: Decoration;
@@ -47,22 +41,21 @@ const ROLES = everyOf<Role>()([
   "changed",
   "accent",
 ]);
-/** The readers, each throwing what `refused` makes of its sentence. */
 export function argumentReaders(refused: (why: string) => Error) {
   const text = (value: Given, what: string): string => {
     if (typeof value !== "string") throw refused(`${what} must be text`);
     return value;
   };
-  /** A Workspace by its id; whether it is open is the member's to say. */
   const workspace = (value: Given): WorkspaceId => {
-    const id = workspaceIdWritten(text(value, "the Workspace's id"));
-    if (id === undefined) throw refused("the Workspace's id must be one word");
+    const id = readId<WorkspaceId>(text(value, "the Workspace's id"));
+    if (id === undefined)
+      throw refused("the Workspace's id must be one DevHub gave (a UUID)");
     return id;
   };
-  /** An Agent by its id; whether it is there is the member's to say. */
   const agent = (value: Given): AgentId => {
-    const id = agentIdWritten(text(value, "the Agent's id"));
-    if (id === undefined) throw refused("the Agent's id must be one word");
+    const id = readId<AgentId>(text(value, "the Agent's id"));
+    if (id === undefined)
+      throw refused("the Agent's id must be one DevHub gave (a UUID)");
     return id;
   };
   const list = (value: Given, what: string): readonly JsonValue[] => {

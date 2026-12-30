@@ -1,6 +1,6 @@
 /**
- * The microphone, Web Audio and main's recogniser, stood in for: jsdom has
- * none. What a test reads of them, or holds back, is `mic`'s.
+ * jsdom has no microphone, Web Audio or recogniser. What a test reads of them,
+ * or holds back, is `mic`'s.
  */
 
 import { act } from "@testing-library/react";
@@ -20,12 +20,12 @@ export const mic = {
   processor: undefined as FakeProcessor | undefined,
   tracksStopped: 0,
   contextsOpen: 0,
-  /** What `getUserMedia` answers; a test may hold it back. */
+  /** A test may hold it back. */
   open: (): Promise<unknown> => Promise.reject(new Error("no installAudio")),
   /**
-   * This test's microphone. Each test has its own, so a recording an earlier
-   * test left starting — whose microphone opens, and is stopped, only after
-   * that test unmounted — is not counted against this one.
+   * Each test has its own, so a recording an earlier test left starting (its
+   * microphone opens, and is stopped, only after that test unmounted) is not
+   * counted against this one.
    */
   stream: undefined as FakeStream | undefined,
 };
@@ -85,7 +85,6 @@ export function installAudio() {
   everyCanvas(null);
 }
 
-/** One chunk from the microphone, as the audio thread would hand it over. */
 export function hear(samples: number) {
   act(() =>
     mic.processor!.onaudioprocess!({
@@ -100,7 +99,6 @@ type UpdateListener = Parameters<VoiceApi["onUpdate"]>[0];
 type StatusListener = Parameters<VoiceApi["onStatus"]>[0];
 let updateListener: UpdateListener | undefined;
 
-/** Main's answer to the running dictation, as it would send it. */
 export function update(committed: string, tentative = "") {
   act(() => updateListener?.({ session: 7, update: { committed, tentative } }));
 }
@@ -109,7 +107,7 @@ export function fakeVoice(overrides: Partial<VoiceApi> = {}): VoiceApi {
   updateListener = undefined;
   return {
     onStatus: vi.fn((listener: StatusListener) => {
-      listener({ available: true });
+      listener({ kind: "ready" });
       return () => undefined;
     }),
     setUp: vi.fn(() => Promise.resolve(true)),

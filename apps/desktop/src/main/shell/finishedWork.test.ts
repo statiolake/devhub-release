@@ -1,22 +1,25 @@
 /**
- * What is stopped, closed and removed once work is over (`finishedWork.ts`):
- * a task's worktrees at its clean-up, against a real repository, and which
- * sweep closes a Workspace left behind. How each part decides is its own test's (`taskDeletion`,
- * `autoClose`, `unheldWorkspaces`).
+ * Against a real repository. How each part decides is its own test's
+ * (`taskDeletion`, `autoClose`, `unheldWorkspaces`).
  */
 
 import { DELETE_A_KEPT_WORKTREE } from "../../model/worktrees.js";
 import { hushed } from "../../model/console.testKit.js";
 import { command as git } from "./gitRepository.testKit.js";
-import { aWorkspaceId, aPageId } from "../../model/ids.testKit.js";
+import {
+	anAgentId,
+	aTaskId,
+	aWorkspaceId,
+	aPtyId,
+	aTaskNumber,
+} from "../../model/ids.testKit.js";
 import type { RemovedWorktreeRecord } from "../../model/removedWorktrees.js";
-import { taskId, type TaskId } from "../../model/orchestrationIds.js";
+import { type TaskId, type WorkspaceId } from "../../model/ids.js";
 import { DoneWork } from "../orchestrator/doneWork.js";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { codex, addRunningAgent } from "../../model/agents.testKit.js";
-import { agentId, workspaceId, type WorkspaceId } from "../../model/ids.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import {
 	localWorkspace,
@@ -40,13 +43,12 @@ import {
 	THIS_MACHINE,
 } from "../../model/machineId.js";
 
-const PERSONS = workspaceId("550e8400-e29b-41d4-a716-4466554400b1");
-const TREE = workspaceId("550e8400-e29b-41d4-a716-4466554400b2");
-/** The task's two Agents: one in its worktree, one in the person's folder. */
-const INSIDE = agentId("550e8400-e29b-41d4-a716-4466554400c1");
-const OUTSIDE = agentId("550e8400-e29b-41d4-a716-4466554400c2");
-const STRANGER = agentId("550e8400-e29b-41d4-a716-4466554400c3");
-const TASK = { id: taskId(12), title: "ログイン修正" };
+const PERSONS = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400b1");
+const TREE = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400b2");
+const INSIDE = anAgentId("550e8400-e29b-41d4-a716-4466554400c1");
+const OUTSIDE = anAgentId("550e8400-e29b-41d4-a716-4466554400c2");
+const STRANGER = anAgentId("550e8400-e29b-41d4-a716-4466554400c3");
+const TASK = { id: aTaskId(12), title: "ログイン修正" };
 
 /** The person's folder, and the worktree the orchestrator made of it. */
 let repository = "";
@@ -67,29 +69,22 @@ beforeEach(async () => {
 
 function world(
 	options: {
-		/** False: no Agent is open. */
 		readonly agents?: boolean;
-		/** True: the worktree's Workspace has closed. */
 		readonly closed?: boolean;
 		/** False: the invariant has not been read yet, so nothing is known to be done. */
 		readonly read?: boolean;
-		/** The Workspaces a start that waits is prepared in. */
 		readonly startsIn?: () => ReadonlyMap<WorkspaceId, TaskId>;
-		/** The row the person picks. */
 		readonly picks?: string;
-		/** True: the tasks file did not read in this run. */
 		readonly tasksLost?: boolean;
-		/** False: no Agent of a task ever ran in the worktree. */
 		readonly ranThere?: boolean;
-		/** What the worktree's Editor holds unsaved. */
+		/** In the worktree's Editor. */
 		readonly unsaved?: () => readonly string[];
 		/** The folder each of the task's Agents ran in, as recorded. */
 		readonly ranIn?: string;
-		/** Another open task's Agent ran in the worktree. */
+		/** Its Agent ran in the worktree. */
 		readonly otherTask?: () => boolean;
-		/** The Agent that opened each terminal, by the terminal's id. */
+		/** The Agent that opened it, by the terminal's id. */
 		readonly openers?: Readonly<Record<string, string>>;
-		/** The Agent the person is in direct talk with. */
 		readonly talksWith?: () => string | undefined;
 	} = {},
 ) {
@@ -115,7 +110,8 @@ function world(
 		})),
 	};
 	const other = {
-		id: taskId(13),
+		id: aTaskId(13),
+		number: aTaskNumber(13),
 		agents: [{ agentId: String(STRANGER), folder: worktree }],
 	};
 	const directTalk = {
@@ -167,9 +163,9 @@ function world(
 		requireOrchestrator: () => service,
 		tasks: () =>
 			fakeOf<ReturnType<FinishedWorkPorts["tasks"]>>("TaskStore", {
-				task: (id: number) => (id === TASK.id ? task : undefined),
-				requireTask: (id: number) => {
-					if (id !== TASK.id) throw new Error(`no %${String(id)}`);
+				task: (id: TaskId) => (id === TASK.id ? task : undefined),
+				requireTask: (id: TaskId) => {
+					if (id !== TASK.id) throw new Error(`no ${id}`);
 					return task;
 				},
 				tasks: () => (options.otherTask?.() === true ? [task, other] : [task]),
@@ -227,7 +223,6 @@ const leaveLooseCommit = async () => {
 		await runGit(git, args, { cwd: worktree });
 };
 
-/** Work not committed, in the worktree. */
 const leaveWork = () => {
 	writeFileSync(join(worktree, "notes.md"), "");
 };
@@ -301,7 +296,6 @@ describe("a task's clean-up", () => {
 		]);
 		expect(did).toEqual([]);
 		expect(existsSync(join(worktree, "notes.md"))).toBe(true);
-		// Read again as all that is left.
 		expect(
 			await work.readTaskLeftovers({ id: TASK.id, worktrees }),
 		).toHaveLength(2);
@@ -357,10 +351,6 @@ describe("a task's clean-up", () => {
 		expect(steps.join("\n")).toContain("ほかのエージェントもいる");
 	});
 
-	/**
-	 * Whose it came to be, decided before it was so and decided after: a
-	 * cleanup never removes it.
-	 */
 	it("keeps a worktree that is another task's or the person's too, whenever that came to be so", async () => {
 		for (const [becomes, why] of [
 			["other", "ほかのタスク %13 でも使っている"],
@@ -419,8 +409,8 @@ describe("a task's clean-up", () => {
 			worktrees: [],
 			keepWorktrees: true,
 		});
-		// Written down before the task goes: managed with no task it would be
-		// a done one, whose worktree the sweep may remove.
+		// Before the task goes: managed with no task it would be a done one, whose
+		// worktree the sweep may remove.
 		expect(did).toEqual([
 			`stop_agent ${INSIDE}`,
 			`stop_agent ${OUTSIDE}`,
@@ -450,7 +440,9 @@ describe("a task the person deletes", () => {
 	it("offers the worktrees its clean-up would remove", async () => {
 		const { work } = world();
 		expect(await work.taskWorktreeRoots(TASK.id)).toEqual([worktree]);
-		await expect(work.taskWorktreeRoots(taskId(99))).rejects.toThrow("%99");
+		await expect(work.taskWorktreeRoots(aTaskId(99))).rejects.toThrow(
+			aTaskId(99),
+		);
 	});
 
 	it("goes on only from the answer to what would go", async () => {
@@ -471,8 +463,6 @@ describe("a task the person deletes", () => {
 			`delete %${String(TASK.id)} ${JSON.stringify({ keepWorktrees: false, discard: false, worktrees: [tree] })}`,
 		]);
 
-		// Commits no branch has are asked about, and the answer goes with how
-		// many there were.
 		await leaveLooseCommit();
 		const forced = world({ picks: "変更を破棄して削除" });
 		await forced.work.deleteTask(TASK.id, true);
@@ -543,11 +533,11 @@ describe("a Workspace left behind", () => {
 					workspaceId: aWorkspaceId(String(TREE)),
 					panes: [
 						{
-							id: aPageId("mine"),
+							ptyId: aPtyId("mine"),
 							running: false,
 							...(program === undefined ? {} : { program }),
 						},
-						{ id: aPageId("theirs"), running: true, program: "node" },
+						{ ptyId: aPtyId("theirs"), running: true, program: "node" },
 					],
 				},
 			]);
@@ -561,7 +551,6 @@ describe("a Workspace left behind", () => {
 		await closedOnce(did);
 	});
 
-	/** Closed as done with its folder kept, and that said. */
 	const keptOnce = async ({ did, said }: ReturnType<typeof world>) => {
 		await vi.waitFor(
 			() => {
@@ -629,7 +618,7 @@ describe("a Workspace left behind", () => {
 			model.observeTerminalActivity([
 				{
 					workspaceId: aWorkspaceId(String(TREE)),
-					panes: [{ id: aPageId("mine"), running: false, ...more }],
+					panes: [{ ptyId: aPtyId("mine"), running: false, ...more }],
 				},
 			]);
 			work.sweepWorkspacesSoon();

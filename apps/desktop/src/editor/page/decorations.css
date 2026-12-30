@@ -1,5 +1,4 @@
-/* An extension's decorations (`editor.decorations`): the range's ink in
-   its role, `after` text in the UI font after it. */
+/* An extension's decorations (`editor.decorations`, `markers.ts`). */
 .devhub-role-error {
   --devhub-role: var(--severity-error);
 }
@@ -42,9 +41,8 @@
   text-underline-offset: 3px;
 }
 
-/* A changed line's mark (`page/gitMarks.ts`), a bar between the line's
-   number and its text; where lines were removed, a short one at the edge
-   they were at. */
+/* A changed line's mark (`page/gitMarks.ts`); where lines were removed, a
+   short one at the edge they were at. */
 .devhub-editor-page .monaco-editor .devhub-git-mark {
   margin-left: var(--space-1);
   width: 3px !important;
@@ -73,22 +71,17 @@
   );
 }
 
-/* A diagnostic's sign (`editor.diagnostics.signs`, `page/markers.ts`): its
-   severity's icon (`.mac-severity`), centred in the sign column beside the
-   line numbers. */
+/* A diagnostic's sign (`editor.diagnostics.signs`, `page/markers.ts`). */
 .devhub-editor-page .monaco-editor .devhub-sign {
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-/* A diagnostic's inline text (`editor.diagnostics.virtual_text`): its
-   severity's icon and the message in the severity's colour, set back, on a
-   faint ground of the same colour, well clear of the code — VS Code's inline
-   diagnostics. The UI's type: it is DevHub speaking, not the buffer. One
-   row, never wrapped with the line: the chips are drawn in a layer over the
-   text's area (`markers.ts`, `InlineDiagnostics`), each cut with an ellipsis
-   at the area's right edge, so a long message never pushes the layout. */
+/* A diagnostic's inline text (`editor.diagnostics.virtual_text`), in the UI's
+   type: it is DevHub speaking, not the buffer. The chips are drawn in a layer
+   over the text's area (`markers.ts`, `InlineDiagnostics`), each cut at the
+   area's right edge, so a long message never pushes the layout. */
 .devhub-editor-page .monaco-editor .devhub-diagnostic-inlines {
   position: absolute;
   top: 0;
@@ -115,8 +108,7 @@
   vertical-align: text-bottom;
 }
 
-/* An extension's `after` text: its role's ink, the UI's type, well clear of
-   the code. */
+/* An extension's `after` text. */
 .devhub-role-after {
   margin-left: calc(var(--space-6) + var(--space-2));
   color: var(--devhub-role);

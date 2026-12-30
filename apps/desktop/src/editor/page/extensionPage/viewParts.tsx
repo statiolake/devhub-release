@@ -1,21 +1,12 @@
 /**
- * What a `codeView` and a `diffView` share (`docs/extensions.md`
- * "Code in a page"): the Editor's Monaco (`monaco/load.ts`) read-only with
- * its theme and font (`monaco/theme.ts`), the mark column (Monaco's glyph
- * margin, before the numbers), and the view zones that hold a diff's
- * threads and composer in the UI font. Loaded with the views, so a right
- * area loads Monaco only once it draws one.
+ * What a `codeView` and a `diffView` share (`docs/extensions.md` "Code and diff
+ * views").
  *
- * Monaco never takes a key here: the page's listener has them (the Editor
- * page's capture listener, the page host's `PageHostPage`), and a zone's
- * composer is a `PAGE_INPUT` those listeners leave alone. A mouse drag
- * selects in Monaco, and the Editor's copy copies that selection's text: the numbers
- * are the gutter's, never the text's.
- *
- * The keys of a view are its engine's in read-only view mode (
- * `viewKeys.ts`); its `/` and `?` line is `ViewLine` here, under the view.
+ * Monaco never takes a key here: the page's listener has them, and a zone's
+ * composer is a `PAGE_INPUT` that listener leaves alone.
  */
 
+import { isLeaving } from "../../../shell/components/shell/leavesBy";
 import { isLaidOut, keysBack } from "../../../shell/window/focusAt";
 import { ownBox } from "../../../shell/cssZoom";
 import {
@@ -25,6 +16,7 @@ import {
   useState,
   useSyncExternalStore,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import type {
@@ -51,13 +43,29 @@ import { layoutOnResize } from "../layoutOnResize";
 import type { MergedLine } from "../../../model/lineDiff";
 import { CommandLine } from "../CommandLine";
 import { isSearchLine } from "../../core/cmdline";
+import { hasLine } from "../../core/buffer";
+import { PLAIN_TEXT } from "../../../model/editorSettings";
 
-/** The Editor's theme as this page wears it; none until main's first word. */
+interface Marked {
+  readonly marks?: readonly ViewMark[];
+}
+
+export const marksOf = (node: Marked): readonly ViewMark[] => node.marks ?? [];
+
+export const hasMarks = (node: Marked): boolean => marksOf(node).length > 0;
+
+/** The node's marks as last drawn, for what reads them after the render. */
+export function useMarks(node: Marked): RefObject<readonly ViewMark[]> {
+  const marks = useRef(marksOf(node));
+  marks.current = marksOf(node);
+  return marks;
+}
+
+/** None until main's first word. */
 export function useEditorTheme(): EditorThemeWire | undefined {
   return useSyncExternalStore(subscribeEditorTheme, wornEditorTheme);
 }
 
-/** A drawn view's keys, once made (`setKeys`): the page's act on it while it is `focused`. */
 export function useActingKeys(focused: boolean) {
   const [keys, setKeys] = useState<ViewKeys>();
   useEffect(() => {
@@ -68,7 +76,7 @@ export function useActingKeys(focused: boolean) {
 
 let models = 0;
 
-/** A model of a view's own (`devhub-view:`), never a buffer's or a file's. */
+/** Never a buffer's or a file's model. */
 export function viewModel(
   text: string,
   language: string,
@@ -81,12 +89,11 @@ export function viewModel(
   );
 }
 
-/** Set a model's text when it changed: a part draws its whole tree again often. */
+/** Only when it changed: a part draws its whole tree again often. */
 function setText(model: monaco.editor.ITextModel, text: string): void {
   if (model.getValue() !== text) model.setValue(text);
 }
 
-/** The options of a view's editor: the Editor's, read-only, with no folding. */
 export function viewOptions(
   theme: EditorThemeWire,
   lineNumbers: monaco.editor.LineNumbersType,
@@ -102,22 +109,17 @@ export function viewOptions(
   };
 }
 
-// ---- the mark column ----------------------------------------------------------------
-
-/** `line` where `model` has it, for a mark. */
 export function lineIn(
   model: monaco.editor.ITextModel | null,
   line: number,
 ): number | undefined {
-  return model !== null && line >= 1 && line <= model.getLineCount()
-    ? line
-    : undefined;
+  return model !== null && hasLine(model, line) ? line : undefined;
 }
 
 /** Each mark's look (glyph and tone) is a class of its own in one style element. */
 const markClasses = new Map<string, string>();
 
-/** A CSS string of any text: each character by its code point. */
+/** Each character by its code point, so any text is a CSS string. */
 function cssString(text: string): string {
   return `"${[...text].map((c) => `\\${(c.codePointAt(0) ?? 0).toString(16)} `).join("")}"`;
 }
@@ -145,7 +147,7 @@ export function markClass(doc: Document, mark: ViewMark): string {
   return name;
 }
 
-/** The mark decorations of `marks`, at the view lines `at` gives (none: not shown). */
+/** A mark `at` gives no line is not shown. */
 function markDecorations(
   doc: Document,
   marks: readonly ViewMark[],
@@ -165,17 +167,13 @@ function markDecorations(
   });
 }
 
-/**
- * What a part gives a view, drawn in `editor`: `text` in `language`, and in
- * `decorations` its marks at the lines `at` gives, over `grounds`.
- */
 export function drawPart(
   editor: monaco.editor.ICodeEditor,
   model: monaco.editor.ITextModel,
   decorations: monaco.editor.IEditorDecorationsCollection,
   {
     text,
-    language = "plaintext",
+    language = PLAIN_TEXT,
     marks,
     at,
     grounds = [],
@@ -199,7 +197,6 @@ export function drawPart(
   ]);
 }
 
-/** A mark's `hover` as the editor's tooltip while the pointer is on its glyph. */
 export function hoverMarks(
   editor: monaco.editor.ICodeEditor,
   marks: () => readonly ViewMark[],
@@ -217,15 +214,12 @@ export function hoverMarks(
   });
 }
 
-/** The editor's selected text (the Editor's copy), the model's alone. */
 export function selected(editor: monaco.editor.ICodeEditor): string {
   const model = editor.getModel();
   const selection = editor.getSelection();
   if (model === null || selection === null || selection.isEmpty()) return "";
   return model.getValueInRange(selection, monaco.editor.EndOfLinePreference.LF);
 }
-
-// ---- view zones: threads and the composer --------------------------------------------
 
 export interface ZoneSpec {
   readonly key: string;
@@ -237,31 +231,27 @@ export interface ZoneSpec {
 interface Placed {
   readonly id: string;
   readonly dom: HTMLDivElement;
-  readonly zone: monaco.editor.IViewZone;
   readonly observer: ResizeObserver;
-  readonly after: number;
 }
 
-/**
- * The zones of one editor, each a React portal: a zone is as tall as what
- * is drawn in it (a `ResizeObserver` lays it out again). Monaco leaves a
- * press in a zone alone (no `suppressMouseDown`), so its buttons and its
- * composer take the mouse.
- */
+/** The zones of one editor, each a React portal as tall as what is drawn in it. */
 export function Zones({
   editor,
   text,
   zones,
 }: {
   readonly editor: monaco.editor.ICodeEditor | undefined;
-  /** The model's text (or what it is made from): a new one places every zone again. */
+  /**
+   * The model's text (or what it is made from): a new one places every zone
+   * again.
+   */
   readonly text: unknown;
   readonly zones: readonly ZoneSpec[];
 }) {
   const placed = useRef(new Map<string, Placed>());
   const [, drawn] = useState(0);
-  // Each text a generation: a new text replaces the model's lines, and a
-  // zone kept across it would stay where the old lines put it.
+  // A new text replaces the model's lines, and a zone kept across it would stay
+  // where the old lines put it.
   const texts = useRef<{ text: unknown; generation: number }>({
     text,
     generation: 0,
@@ -270,9 +260,9 @@ export function Zones({
     texts.current = { text, generation: texts.current.generation + 1 };
   }
   const generation = String(texts.current.generation);
-  const wanted = zones.map(
-    (zone) => `${zone.key}@${String(zone.after)}#${generation}`,
-  );
+  const placeOf = (zone: ZoneSpec) =>
+    `${zone.key}@${String(zone.after)}#${generation}`;
+  const wanted = zones.map(placeOf);
   const key = wanted.join("\n");
   useEffect(() => {
     if (editor === undefined) return;
@@ -286,7 +276,7 @@ export function Zones({
         map.delete(at);
       }
       for (const zone of zones) {
-        const at = `${zone.key}@${String(zone.after)}#${generation}`;
+        const at = placeOf(zone);
         if (map.has(at)) continue;
         const dom = editor.getDomNode()!.ownerDocument.createElement("div");
         dom.className = "devhub-view-zone";
@@ -296,9 +286,8 @@ export function Zones({
           domNode: dom,
         };
         const id = accessor.addZone(spec);
-        // Laid out on the next frame, not in the observer's callback: a
-        // layout there resizes what is observed in the same pass (the
-        // "ResizeObserver loop" error).
+        // Laid out on the next frame, not in the observer's callback
+        // (`layoutOnResize.ts` says why).
         const observer = new ResizeObserver(() => {
           requestAnimationFrame(() => {
             const inner = dom.firstElementChild;
@@ -311,7 +300,7 @@ export function Zones({
             });
           });
         });
-        map.set(at, { id, dom, zone: spec, observer, after: zone.after });
+        map.set(at, { id, dom, observer });
       }
     });
     drawn((n) => n + 1);
@@ -333,9 +322,7 @@ export function Zones({
   return (
     <>
       {zones.map((zone) => {
-        const one = placed.current.get(
-          `${zone.key}@${String(zone.after)}#${generation}`,
-        );
+        const one = placed.current.get(placeOf(zone));
         if (one === undefined) return null;
         return createPortal(
           <ZoneContent observer={one.observer}>{zone.content}</ZoneContent>,
@@ -389,7 +376,6 @@ function ActionButton({
   );
 }
 
-/** A thread: its comments in the UI font, its actions as buttons (their keys are the view mode's). */
 export function ThreadView({
   page,
   node,
@@ -430,9 +416,8 @@ export function ThreadView({
 }
 
 /**
- * Where a view finds its composer's field. `pending`: it is to have the keys
- * once it exists; `reveal`: scroll its zone into sight (Monaco draws only
- * the zones in sight).
+ * `pending`: the field is to have the keys once it exists. `reveal` scrolls its
+ * zone into sight.
  */
 export interface ComposerField {
   current: HTMLTextAreaElement | null;
@@ -440,7 +425,6 @@ export interface ComposerField {
   reveal: () => void;
 }
 
-/** Scroll `editor` so the zone under view line `after` is in sight. */
 export function revealZone(
   editor: monaco.editor.ICodeEditor,
   after: number,
@@ -454,11 +438,8 @@ export function revealZone(
 }
 
 /**
- * The comment being written, its text the page's (`ExtensionPage.writeComment`):
- * told as a form field's is, by whatever the person does next. The `field`
- * place's `field:submit` (`model/pagePlaces.ts`:
- * `<D-CR>` on the Mac, `<C-CR>` on Windows and Linux) and the submit's key
- * submit; the cancel's key cancels.
+ * The comment being written, its text the page's
+ * (`ExtensionPage.writeComment`).
  */
 export function ComposerView({
   page,
@@ -469,7 +450,6 @@ export function ComposerView({
   readonly page: ExtensionPage;
   readonly region: string;
   readonly composer: Composer;
-  /** Where the view finds the field, to give it the keys. */
   readonly focusRef: ComposerField;
 }) {
   const draft = useSyncExternalStore(
@@ -490,17 +470,14 @@ export function ComposerView({
       const read = readKey(event, false);
       if (read.kind !== "key") return;
       const now = latest.current;
-      const submit =
-        submitsField(event) ||
-        (now.submit.key !== undefined && read.key === now.submit.key);
-      if (submit) {
+      if (submitsField(event) || read.key === now.submit.key) {
         event.preventDefault();
         // Held down, it is one submit: a comment is posted once.
         if (!event.repeat) page.endComment(region, "submit");
-      } else if (now.cancel.key !== undefined && read.key === now.cancel.key) {
+      } else if (read.key === now.cancel.key) {
         event.preventDefault();
         page.endComment(region, "cancel");
-      } else if (read.key === "<Esc>") {
+      } else if (isLeaving(event)) {
         event.preventDefault();
         leave(element);
       }
@@ -556,8 +533,8 @@ export function ComposerView({
 }
 
 /**
- * Give a zone's field the keys once Monaco draws the zone (on its next
- * frame, and only in sight): a detached or hidden element takes no focus.
+ * Monaco draws a zone on its next frame, and only in sight: a detached or
+ * hidden element takes no focus.
  */
 export function focusWhenPlaced(element: HTMLElement, tries = 40): void {
   if (isLaidOut(element)) {
@@ -569,14 +546,12 @@ export function focusWhenPlaced(element: HTMLElement, tries = 40): void {
   }
 }
 
-/** Out of the composer: the keys go back to the page (the area's element with them). */
+/** The keys go back to the page. */
 function leave(element: HTMLElement): void {
   element.blur();
   const back = element.parentElement?.closest<HTMLElement>(".page-host-page");
   back?.focus();
 }
-
-// ---- the view's search line and its refused actions ------------------------
 
 function useViewKeys(keys: ViewKeys | undefined): number {
   return useSyncExternalStore(
@@ -585,20 +560,12 @@ function useViewKeys(keys: ViewKeys | undefined): number {
   );
 }
 
-/**
- * The line `/` or `?` waits for: the one command line (`CommandLine.tsx`),
- * drawn where every line is (`lineLayer.ts`), run in this view's engine
- * (`ViewKeys.lineContext`). It is the Editor's `/` `?`: the same field and
- * keys, history, and what it finds shown as it is typed. Done or cancelled,
- * the page has the keys again. (What the engine says otherwise is a
- * notice: `ViewKeys`.)
- */
+/** The view's `/` or `?` line: the one command line, run in this view's engine. */
 export function ViewLine({ keys }: { readonly keys: ViewKeys | undefined }) {
   useViewKeys(keys);
   const kind = keys?.line;
-  // One context per line opened: the line keeps the one it was made with.
-  // What had the keys when `/` was typed (the side area's page, the
-  // Editor's own field) has them again when the line is left.
+  // What had the keys when `/` was typed (the page, the Editor's own field) has
+  // them again when the line is left.
   const context = useMemo(() => {
     if (keys === undefined || !isSearchLine(kind)) return undefined;
     return keys.lineContext(kind, keysBack());
@@ -611,14 +578,14 @@ export function ViewLine({ keys }: { readonly keys: ViewKeys | undefined }) {
 }
 
 /**
- * The node's actions this view refuses (taken keys, unknown overrides),
- * said as the page's notice (`usePageNotices`), not bound.
+ * The node's actions this view refuses (taken keys, unknown overrides), said as
+ * the page's notice.
  */
 export function ViewRefused({
   region,
   keys,
 }: {
-  /** The view's region: what its notice is told apart by. */
+  /** What its notice is told apart by. */
   readonly region: string;
   readonly keys: ViewKeys | undefined;
 }) {
@@ -641,10 +608,7 @@ export function ViewRefused({
   return null;
 }
 
-/**
- * The one editor a view draws in: made once the theme is known, with its
- * marks' hover and its keys; what it shows is its view's to set.
- */
+/** Made once the theme is known. */
 export function useOneEditor({
   page,
   region,
@@ -678,7 +642,7 @@ export function useOneEditor({
   const ready = theme !== undefined;
   useEffect(() => {
     if (!ready || host.current === null) return;
-    const model = viewModel("", "plaintext");
+    const model = viewModel("", PLAIN_TEXT);
     const made = monaco.editor.create(host.current, {
       ...viewOptions(theme, lineNumbers, marks.current.length > 0),
       model,

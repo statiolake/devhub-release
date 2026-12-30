@@ -1,35 +1,20 @@
 /**
  * Members' runs handed over and not read back yet (`docs/orchestrator.md`,
- * "Concurrency: `run_background`"), apart from the limiter that starts them
- * (`runBackground.ts`).
+ * "Nagging: `no_progress`" has what ends each), apart from the limiter that
+ * starts them (`runBackground.ts`). One held here still counts against the
+ * limit, and a start or resume is still in flight.
  *
- * **Handed over is not over.** A run whose words the agent took stays
- * `working(task)` until the agent's facts say what it does with them:
- *
- * - **A send** was written into the agent's conversation at a receipt (the
- *   conversation's `written` after it, `WriteReceipt`). It is held until
- *   the agent's facts reach it (`AgentInjection.written`): from there its status
- *   and `sending` say whether it works — the turn the words opened runs
- *   until the CLI ends it. Read off the same reading as the status, so a
- *   pass between the write and the next reading never reads the idle
- *   prompt it was written at (seen in a simulated use: stalled 0.3 s after
- *   the nag).
- *   No clock: an agent that goes ends it (its conversation is gone).
- * - **A start or resume** returns no receipt (its words go through the
- *   agent's own queue). It is held until an agent of the task is at work
- *   or asks the person (`started`), or `HANDOVER_MS` passed — that one
- *   logged, never silently, and said as a failed start when no agent of
- *   the task is there (`lapsed`: the leader's `start_failed`). Between the
- *   start coming up and its first turn the task is not idle: a pass there
- *   must not resume its stopped session a second time (seen in a simulated
- *   use: two agents on one session, 350 ms apart).
- *
- * A run held here still counts against the limit, and a start or resume
- * held here is still in flight.
+ * - **A send** is held until the agent's facts reach its receipt, read off the
+ *   same reading as the status: a pass between the write and the next reading
+ *   would read the idle prompt it was written at (seen in a simulated use:
+ *   stalled 0.3 s after the nag).
+ * - **A start or resume** returns no receipt (its words go through the agent's
+ *   own queue), and between its coming up and its first turn a pass must not
+ *   resume its stopped session a second time (seen in a simulated use: two
+ *   agents on one session, 350 ms apart).
  */
 import { timeLength } from "../../model/amounts.js";
-import { type AgentId } from "../../model/ids.js";
-import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
+import type { AgentId, TaskId } from "../../model/ids.js";
 import { readBack } from "../../model/agentReading.js";
 import type { WriteReceipt } from "../agent/conversation/reading.js";
 import type { Run } from "./runBackground.js";
@@ -50,15 +35,10 @@ export interface HandoverPorts {
 	readonly now: () => number;
 	/** The open agents' facts now: whether `agent` is open, and its `written`. */
 	readonly written: (agent: AgentId) => number | undefined;
-	/** Whether an agent of task `task` is at work now, or asks the person. */
 	readonly started: Members["startedTurn"];
 	readonly log: (line: string) => void;
-	/**
-	 * A start or resume handed over whose agent was never seen at work in
-	 * `HANDOVER_MS` was released: said as a failed start, not only logged,
-	 * when no agent of the task is there (one bound and at rest is the
-	 * loop's to nag).
-	 */
+	/** `%12`, for the log. */
+	readonly markOf: (task: TaskId) => string;
 	readonly lapsed: MemberWords["startLapsed"];
 }
 
@@ -72,14 +52,20 @@ interface Handed extends HandedRun {
 	readonly to?: WriteAt;
 }
 
+/** The start or resume of `task` among `runs`, by its label; undefined: none. */
+export function startOf(
+	runs: readonly Pick<Run, "task" | "kind" | "label">[],
+	task: TaskId,
+): string | undefined {
+	return runs.find((one) => one.task === task && one.kind === "start")?.label;
+}
+
 export class Handovers {
 	readonly #held: Handed[] = [];
 
 	constructor(private readonly ports: HandoverPorts) {}
 
-	/**
-	 * The agent took a run's words now: held until its facts read them.
-	 */
+	/** The agent took a run's words now: held until its facts read them. */
 	hold({ task, label, kind }: HandedRun, to?: WriteAt): void {
 		this.#held.push({
 			task,
@@ -90,15 +76,12 @@ export class Handovers {
 		});
 	}
 
-	/** The tasks a run of which is held. */
 	tasks(): readonly TaskId[] {
 		return this.#held.map((one) => one.task);
 	}
 
-	/** The start or resume of `task` held, by its label; undefined: none. */
 	startOf(task: TaskId): string | undefined {
-		return this.#held.find((one) => one.task === task && one.kind === "start")
-			?.label;
+		return startOf(this.#held, task);
 	}
 
 	/** Whether `run` is over: its task done, its words read back, or its agent gone. */
@@ -108,7 +91,7 @@ export class Handovers {
 		const written = this.ports.written(run.to.agent);
 		if (written === undefined) {
 			this.ports.log(
-				`[run.start] ${taskMark(run.task)}: ${run.label}: its agent went before its facts read the words: released`,
+				`[run.start] ${this.ports.markOf(run.task)}: ${run.label}: its agent went before its facts read the words: released`,
 			);
 			return true;
 		}
@@ -130,7 +113,7 @@ export class Handovers {
 			released = true;
 			if (over) continue;
 			this.ports.log(
-				`[run.start] ${taskMark(run.task)}: ${run.label}: handed over ${timeLength(now - run.at, { language: "en" })} ago and its agent never seen at work: released`,
+				`[run.start] ${this.ports.markOf(run.task)}: ${run.label}: handed over ${timeLength(now - run.at, { language: "en" })} ago and its agent never seen at work: released`,
 			);
 			this.ports.lapsed(run.task, run.label, now - run.at);
 		}

@@ -1,4 +1,4 @@
-/** The middle of `values`, the mean of the two in the middle of an even number of them; undefined of none. */
+/** Undefined of none. */
 export function median(values: readonly number[]): number | undefined {
   if (values.length === 0) return undefined;
   const sorted = [...values].sort((a, b) => a - b);

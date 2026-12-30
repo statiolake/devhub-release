@@ -1,35 +1,14 @@
 /**
- * Visual mode's other commands. Most are
- * operators bound in visual mode only, so the engine resolves the selection
- * of every cursor (charwise, linewise or block) to a target, merges the
- * overlapping ones, leaves visual mode, and `.` repeats them on the same
- * amount of text.
+ * Visual mode's other commands, most of them operators bound in visual mode
+ * only, so that `.` repeats them. `~` `>` `<` `=` `gq` `gw` are the operators
+ * themselves; visual `r` is `visualBlock.ts`'s, `@{reg}` `macro.ts`'s.
  *
- * - `J` `gJ` join the selected lines (at least two: one line joins with the
- *   next).
- * - `u` `U` are `gu` `gU` on the selection. (`~` `>` `<` `=` `gq` `gw`
- *   are the operators themselves: they act on selections.)
- * - Visual `r` is in `visualBlock.ts`, for every visual mode.
- * - `p` `P` replace the selection with the register. `p` puts what it
- *   replaced in the unnamed register (and the numbered or small-delete
- *   one), `P` leaves the registers alone. A characterwise selection takes a
- *   linewise register on a line of its own between its two halves; a
- *   linewise one takes a characterwise or block register as lines. In a
- *   block selection one line of text goes in every row, more of them in the
- *   first alone, and a linewise register below the block (`P`: above it). A
- *   block register goes row by row in a block's rows, in one column from a
- *   characterwise selection's start. A count puts the text that many times.
- * - `*` `#` search for the selected text, as it is (no regular expression,
- *   no word boundary), from the start of each selection: the last search
- *   becomes it, and every cursor goes to its own next (previous) match.
- * - `<C-a>` `<C-x>` add or subtract the count to the first number on each
- *   selected line (within the selected text: a characterwise selection
- *   covers only its part of the first and last line, a block its columns);
- *   `g<C-a>` `g<C-x>` add it progressively (the first number by 1 count, the
- *   next by 2, and so on, over the lines that have a number). The cursor
- *   goes to the start of the selection.
- *
- * `@{reg}` in visual mode is `macro.ts`'s.
+ * What `p` `P` put in place of a selection: in a characterwise one a linewise
+ * register goes on a line of its own between the two halves; in a linewise one
+ * a characterwise or block register goes as lines. In a block one line of text
+ * goes in every row, more of them in the first alone, and a linewise register
+ * below the block (`P`: above it). A block register goes row by row in a
+ * block's rows, in one column from a characterwise selection's start.
  */
 
 import { toLineOf } from "../change";
@@ -43,7 +22,7 @@ import type {
   Pos,
   RegisterValue,
 } from "../context";
-import { valueToPut, placeAtPut, putBlock, putLines } from "./put";
+import { valueToPut, placeAtPut, putBlock, putLines, charsPut } from "./put";
 import { defineAlias, defineOperator } from "../registry";
 import { nthMatch } from "../motions/searchWord";
 import { searchForText } from "../search";
@@ -53,6 +32,7 @@ import {
   linesOf,
   startOf,
   targetSpans,
+  rangesOf,
 } from "../targets";
 import { addToNumber } from "../text";
 import { isEmptyRange, type Range } from "../types";
@@ -106,13 +86,7 @@ export const visualUppercase = defineAlias({
 
 // ---- p P ---------------------------------------------------------------------------
 
-/** The ranges of text in `target`, none of whole lines. */
-function rangesOf(target: OperatorTarget): readonly Range[] {
-  if (target.type === "line") return [];
-  return target.type === "block" ? target.ranges : [target.range];
-}
-
-/** Replace `target` with `lines` (`count` times); the cursor goes where a put leaves it. */
+/** The cursor goes where a put leaves it. */
 function replaceTarget(
   ctx: ChangeContext,
   target: OperatorTarget,
@@ -139,9 +113,7 @@ function replaceTarget(
       putLines(ctx, target.cursor, at, lines, count, { before });
       return;
     }
-    // One line of text goes in every row the block reaches, more of them in
-    // the first alone.
-    const text = lines.join("\n").repeat(count);
+    const text = charsPut(lines, count);
     const [first, ...rest] = target.ranges;
     for (const range of rest)
       if (!isEmptyRange(range)) ctx.edit(range, lines.length === 1 ? text : "");
@@ -161,7 +133,7 @@ function replaceTarget(
     ctx.placeCursor(target.cursor, toLineOf(edit, 1));
     return;
   }
-  const text = lines.join("\n").repeat(count);
+  const text = charsPut(lines, count);
   placeAtPut(ctx, target.cursor, ctx.edit(target.range, text), lines, text);
 }
 
@@ -178,7 +150,9 @@ function visualPut(id: string, key: string, keepRegister: boolean) {
       if (!keepRegister) {
         ctx.registers.delete(undefined, targetsValue(ctx.buffer, targets));
       }
-      const taken = targets.flatMap(rangesOf);
+      const taken = targets.flatMap((t) =>
+        t.type === "line" ? [] : rangesOf(t),
+      );
       targets.forEach((target, i) => {
         replaceTarget(
           ctx,
@@ -257,10 +231,8 @@ function visualAdd(
       let changed = false;
       for (const target of targets) {
         let found = 0;
-        for (const seg of targetSpans(ctx, target)) {
-          const text = ctx.buffer
-            .getLineContent(seg.startLineNumber)
-            .slice(seg.startColumn - 1, seg.endColumn - 1);
+        for (const seg of targetSpans(ctx, [target])) {
+          const text = ctx.buffer.getValueInRange(seg);
           const edit = addToNumber(
             text,
             0,

@@ -42,12 +42,10 @@ describe("an answer from option numbers", () => {
 				values: { "Which database?": "Postgres", Q2: ["Postgres", "SQLite"] },
 			},
 		});
-		// One no option is of is left unanswered, and said.
 		expect(loose(two, [3])).toMatchObject({
 			answer: { values: { Q2: ["Postgres"] } },
 			unanswered: ['質問 1 ("Database")'],
 		});
-		// Words are of one of them: which, only --q says.
 		expect(() => loose(two, [1, 3], "why")).toThrow(
 			/--text がどの質問への言葉か分かりません.*--q/u,
 		);
@@ -55,9 +53,12 @@ describe("an answer from option numbers", () => {
 
 	it("says an answer from a terminal of the person's as one of no Agent", () => {
 		expect(
-			answeredBy(parsePaneOrigin("local\tw1\tnone"), {
-				workspaces: () => [],
-			}),
+			answeredBy(
+				parsePaneOrigin("local\tf0000000-0000-4000-8000-000000000001\tnone"),
+				{
+					workspaces: () => [],
+				},
+			),
 		).toBe("devhub CLI で エージェントでないターミナル が回答");
 	});
 });

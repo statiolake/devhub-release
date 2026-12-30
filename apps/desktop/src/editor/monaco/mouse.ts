@@ -1,33 +1,16 @@
 /**
- * The mouse, reported to the engine (`docs/editor.md` "Paste and the
- * mouse"). The mouse is Monaco's: a click, a drag and an Alt+click
- * (`multiCursorModifier: "alt"`) change Monaco's selections, and every such
- * change (`onDidChangeCursorSelection`, source `"mouse"`) goes to
- * `Engine.handleViewCursors`, which clamps it by the caret rule; a
- * selection made in normal mode enters visual mode, a click in visual mode
- * leaves it. Selections Monaco makes for any other reason (the engine's own
- * `setSelections`, typing, an undo) are not reported.
- *
- * Monaco's selection ends are exclusive and the engine's inclusive, so the
- * end a selection reaches is moved back one grapheme
- * (`view.ts` moves it forward again to show it). A drag over one grapheme
- * therefore reaches the engine as a caret, and stays in normal mode until
- * it covers two.
- *
- * A triple-click (and a drag that follows it) selects whole lines, so it
- * is reported as such and the engine enters visual line mode, as Vim's
- * mouse does (`:help double-click`).
+ * The mouse, reported to the engine: `docs/editor.md` "Paste and the mouse",
+ * "The mouse".
  */
 
 import { beforeGrapheme } from "../core/targets";
 import type { Lines } from "../core/buffer";
 import { normalise } from "../core/cursors";
 import type { CursorPlace, CursorPlaces, MouseUnit } from "../core/types";
-import { comparePos, placesOf } from "../core/types";
+import { comparePos, selects, placesOf } from "../core/types";
 import { selectionsToPlaces } from "./buffer";
 import type { monaco } from "./load";
 
-/** Monaco's selections (exclusive ends, the primary first) as the engine's places. */
 export function mouseToPlaces(
   lines: Lines,
   selections: readonly monaco.ISelection[],
@@ -42,18 +25,17 @@ export function mouseToPlaces(
     return c;
   });
   // Moving an end back can make heads meet: merged as the engine merges.
-  const selects = cursors.some((c) => comparePos(c.head, c.anchor) !== 0);
+  const selecting = cursors.some(selects);
   const set = normalise(
     {
       cursors: cursors.map((c) => ({ ...c, wantX: 0 })),
       primary: places.primary,
     },
-    selects ? "visual" : "normal",
+    selecting ? "visual" : "normal",
   );
   return placesOf(set);
 }
 
-/** Report every selection the mouse makes; the result stops listening. */
 export function listenMouse(
   editor: monaco.editor.ICodeEditor,
   lines: Lines,

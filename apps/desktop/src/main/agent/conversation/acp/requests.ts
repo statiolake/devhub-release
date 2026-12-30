@@ -12,7 +12,7 @@ import {
 } from "../../../../model/requestChoices.js";
 import { ProtocolMismatch } from "../protocolAdapter.js";
 import { isJsonObject, type JsonObject } from "../../../../model/jsonValue.js";
-import { field, stringField } from "./wire.js";
+import { rpcLine, field, stringField } from "./wire.js";
 import { permissionSubject, callEntry } from "./toolCalls.js";
 import type { RequestAsRead } from "../openRequests.js";
 import { givenTo } from "../../../../model/questionAnswer.js";
@@ -22,16 +22,13 @@ import { A_QUESTION } from "../../../../model/conversationReadings.js";
 /** The request that asks leave for a call. */
 export const ASK_PERMISSION = "session/request_permission";
 
-/** What a permission or a plan is answered with when it is neither agreed to nor refused. */
 export const CANCELLED = { outcome: "cancelled" } as const;
 
 /** The notification that stops the prompt running in a session. */
 export const SESSION_CANCEL = "session/cancel";
 
-/** `SESSION_CANCEL` for `session`, as the line DevHub writes. */
 export const cancelLine = (session: string): string =>
-	JSON.stringify({
-		jsonrpc: "2.0",
+	rpcLine({
 		method: SESSION_CANCEL,
 		params: { sessionId: session },
 	});

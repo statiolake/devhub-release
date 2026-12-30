@@ -11,19 +11,23 @@
 import ts from "typescript";
 import { fileNamed, type Source, treeOf } from "./sourceImports.testKit.js";
 
-/** An object type written out where a type that is the same has a name. */
 export interface Restated {
   /** `path: name` of what is declared so, or of what holds it where it is written inline. */
   readonly at: string;
   readonly line: number;
-  /** Its fields' names. */
   readonly fields: string;
-  /** The type that is the same, and could be named there: an exported one, or its own module's. */
-  readonly owner: { readonly name: string; readonly path: string };
+  /**
+   * What is the same: a type that could be named there (an exported one, or
+   * its own module's), or, `unnamed`, where it is written out as well.
+   */
+  readonly owner: {
+    readonly name: string;
+    readonly path: string;
+    readonly unnamed?: true;
+  };
 }
 
 type Declared = ts.InterfaceDeclaration | ts.TypeAliasDeclaration;
-/** Each field's type, by the field's name. */
 type Fields = ReadonlyMap<string, string>;
 
 interface Module {
@@ -308,6 +312,10 @@ const isInline = (node: ts.Node): node is Inline =>
       node.types.some((one) => ts.isTypeLiteralNode(one)))) &&
   !ts.isTypeAliasDeclaration(node.parent);
 
+/** Whether `node` is the props of one component, taken apart where they are written. */
+const isProps = (node: ts.Node): boolean =>
+  ts.isParameter(node.parent) && ts.isObjectBindingPattern(node.parent.name);
+
 /** What `node` is written in, by the nearest name around it. */
 function holderOf(node: ts.Node, tree: ts.SourceFile): string {
   const names: string[] = [];
@@ -365,6 +373,8 @@ export function restatedTypes(sources: readonly Source[]): Restated[] {
   }
   const wrote = new Set<ts.Node>(written.map(({ node }) => node));
   const said = new Set<ts.Node>();
+  /** Where each object type no declared one is was first written inline. */
+  const inline = new Map<string, Restated["owner"]>();
   return written.flatMap(({ module, node, key, fields }) => {
     const bases = reading.basesOf(module, node);
     const { tree, path } = module;
@@ -382,14 +392,23 @@ export function restatedTypes(sources: readonly Source[]): Restated[] {
         !bases.has(one.node) &&
         !reading.basesOf(one.module, one.node).has(node as ts.Node as Declared),
     );
-    if (owner === undefined) return [];
+    const at = name ?? holderOf(node, tree);
+    const twin = name === undefined && !isProps(node);
+    const first = twin ? inline.get(key) : undefined;
+    if (owner === undefined && first === undefined) {
+      if (twin) inline.set(key, { name: at, path, unnamed: true });
+      return [];
+    }
     const start = node.getStart(tree);
     return [
       {
-        at: `${path}: ${name ?? holderOf(node, tree)}`,
+        at: `${path}: ${at}`,
         line: tree.getLineAndCharacterOfPosition(start).line + 1,
         fields,
-        owner: { name: owner.node.name.text, path: owner.module.path },
+        owner:
+          owner === undefined
+            ? first!
+            : { name: owner.node.name.text, path: owner.module.path },
       },
     ];
   });

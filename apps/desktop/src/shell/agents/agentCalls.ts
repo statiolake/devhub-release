@@ -1,6 +1,6 @@
 /**
- * What a conversation's pane can ask of its Agent, bound to the one Agent: every
- * call the bridge can make for it, those that show at once going by its outbox.
+ * What a conversation's pane can ask of its one Agent; the calls that show at
+ * once go by its outbox.
  */
 
 import type { FilePlace } from "../../model/editorFileAt";
@@ -34,12 +34,11 @@ export function agentCalls({
 }: {
   readonly agentId: AgentId;
   readonly outbox: Outbox;
-  /** Its files are this Mac's, and open in a browser too. */
+  /** `ConversationAgent.filesHere`. */
   readonly filesHere: boolean;
-  /** Its Agent has ended: main knows nothing of it any more. */
+  /** Its Agent has ended. */
   readonly gone: RefObject<boolean>;
   readonly reportFailure: (error: unknown) => void;
-  /** `/resume` and `/mcp`: the pane's own. */
   readonly openResume: () => void;
   readonly openMcp: () => void;
 }): ConversationActions {

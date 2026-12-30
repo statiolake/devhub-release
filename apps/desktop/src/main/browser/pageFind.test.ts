@@ -1,8 +1,3 @@
-/**
- * The find bar over a browser tab's page: asked of Chromium's find, whose
- * late answers do not count, and asked again when the page is another.
- */
-
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { PageFinds, type FoundContents } from "./pageFind.js";

@@ -12,17 +12,16 @@ import type { AppModel } from "../../model/appModel.js";
 import { Refusal } from "../../model/refusal.js";
 import { parsePaneOrigin } from "../../model/paneOrigin.js";
 
-/** Who a command says asks (`DEVHUB_ORIGIN`), and the machine it came from. */
 export interface AskedFrom {
 	readonly origin: string | undefined;
 	readonly machine: MachineId;
 }
 
 /**
- * Throws the refusal when `origin`, which came from `machine`, names a pane,
- * a Workspace or an Agent of another machine. One that is not open any more
- * is not refused: a pane outlives its Workspace, and what it may do as one
- * DevHub does not know is each verb's to say.
+ * Refuses an `origin` that names a pane, a Workspace or an Agent of another
+ * machine than it came from. One that is not open any more is not refused: a
+ * pane outlives its Workspace, and what it may do as one DevHub does not know
+ * is each verb's to say.
  */
 export function checkOrigin(
 	from: AskedFrom,

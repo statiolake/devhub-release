@@ -1,13 +1,7 @@
 /**
- * DevHub's control socket on an ssh host: reverse-forwarded over the host's
- * master, looked at every `LOOK_MS`, and forwarded again on a new master.
- * Why it is not reachable now is its state, and whoever asked for it is told
- * of each change.
- *
- * Its name there is by this DevHub's data folder's path, which another
- * machine's DevHub may have too. Beside the socket is who bound it (`.holder`:
- * its owner id and its machine's name), and one another live DevHub holds is
- * not taken: that is said, and looked at again until it is let go of.
+ * DevHub's control socket on an ssh host (`docs/remote-ssh.md`, "DevHub on the
+ * host"), forwarded over the host's master, and again over a new one. Why it is
+ * not reachable now is its state.
  */
 
 import { limitLength } from "../../model/amounts.js";
@@ -19,26 +13,28 @@ import { unseenAs } from "../../model/unseenCharacters.js";
 import { programWhy } from "../../model/programSaid.js";
 import { saidFileError } from "./remoteScript.js";
 import type { ExecResult } from "./runtime.js";
+import { succeeded } from "../../model/endedWords.js";
 
-/** Told of each change of why the socket is not reachable; `held`: another DevHub holds it. */
+/** `held`: another DevHub holds it. */
 export type ForwardStatus = (
 	unreachable: Reason | undefined,
 	held: boolean,
 ) => void;
 
-/** What is to be reachable there, and as whose. */
 export interface Forwarding {
 	readonly remote: string;
 	readonly local: string;
 	readonly cli: string;
-	/** Which DevHub this is, to one another machine's meets there. */
 	readonly holder: SocketHolder;
-	/** Write what goes with the socket there, once it is known not to be another DevHub's. */
+	/**
+	 * Writes what goes with the socket there, once it is known not to be another
+	 * DevHub's.
+	 */
 	readonly prepare: () => Promise<void>;
 	readonly onStatusChange?: ForwardStatus | undefined;
 }
 
-/** The DevHub a socket is of: its owner id (`terminal/owner.ts`) and what its machine calls itself. */
+/** `owner` is an id of `terminal/owner.ts`. */
 export interface SocketHolder {
 	readonly owner: string;
 	readonly machine: string;
@@ -71,24 +67,20 @@ const TAKE_SCRIPT = [
 	`( umask 077; printf '%s\\n' "$3" "$4" > "$2" )`,
 ].join("\n");
 
-/** How often a forward is looked at. */
 const LOOK_MS = 10_000;
 
-/** It is another live DevHub's, and is left to it. */
 class HeldByAnother extends Refusal {}
 
-/** What the forward asks of its host. */
 interface ControlSocketForwardPorts {
 	readonly host: string;
-	/** The master's process now; undefined: there is none. */
+	/** Undefined: no master runs. */
 	masterPid(): Promise<number | undefined>;
-	/** The master's own answer to a reverse forward of `spec`. */
+	/** Of a reverse forward. */
 	mux(operation: ForwardOperation, spec: string): Promise<ExecResult>;
 	sh(
 		script: string,
 		extra: { readonly args: readonly string[] },
 	): Promise<ExecResult>;
-	/** The last thing that went wrong there. */
 	failed(said: string): void;
 }
 
@@ -102,19 +94,18 @@ export class ControlSocketForward {
 		this.#ports = ports;
 	}
 
-	/** Let go of with the machine: looked at no more, and nobody is told. */
 	letGo(): void {
 		clearInterval(this.#timer);
 		this.#timer = undefined;
 		this.#forward = undefined;
 	}
 
-	/** The look under way, if there is one. */
+	/** The look under way. */
 	get checking(): Promise<void> | undefined {
 		return this.#checking;
 	}
 
-	/** It is forwarded again at the next look: what stood may not any more, as after a sleep. */
+	/** What stood may not stand any more, as after a sleep. */
 	askAgain(): void {
 		if (this.#forward !== undefined) this.#forward.pid = undefined;
 	}
@@ -189,19 +180,19 @@ export class ControlSocketForward {
 					said(forward.holder.machine),
 				],
 			});
-			if (removed.code !== 0) throw saidFileError(forward.remote, removed);
+			if (!succeeded(removed)) throw saidFileError(forward.remote, removed);
 			const result = await this.#ports.mux("forward", spec);
-			if (result.code !== 0)
+			if (!succeeded(result))
 				throw this.#notForwarded(programWhy(result.stderr));
 			const bound = await this.#ports.sh('test -S "$1"', {
 				args: [forward.remote],
 			});
-			if (bound.code !== 0)
+			if (!succeeded(bound))
 				throw this.#notForwarded("nothing is listening at the remote socket");
 			const probe = await this.#ports.sh('"$1" --version', {
 				args: [forward.cli],
 			});
-			if (probe.code !== 0) {
+			if (!succeeded(probe)) {
 				const said = programWhy(probe.stderr);
 				throw new Refusal(
 					`DevHub did not answer: ${said}`,
@@ -224,7 +215,6 @@ export class ControlSocketForward {
 		}
 	}
 
-	/** Throws where the socket is another live DevHub's (`HELD_SCRIPT`). */
 	async #notAnothers(forward: ControlForward): Promise<void> {
 		const asked = await this.#ports.sh(HELD_SCRIPT, {
 			args: [
@@ -243,7 +233,6 @@ export class ControlSocketForward {
 		);
 	}
 
-	/** No connection to forward over; the next one is forwarded over as it comes. */
 	#notConnected(): Reason {
 		return {
 			message: `SSH ControlMaster is not running on ${this.#ports.host}`,
@@ -251,7 +240,6 @@ export class ControlSocketForward {
 		};
 	}
 
-	/** sshd did not take the forward of the control socket. */
 	#notForwarded(said: string): Refusal {
 		return new Refusal(
 			said,
@@ -271,7 +259,6 @@ export class ControlSocketForward {
 	}
 }
 
-/** Where it says beside the socket whose it is. */
 const holderOf = ({ remote }: Forwarding): string => `${remote}.holder`;
 
 /** A machine's name on one line and short: another machine wrote it. */

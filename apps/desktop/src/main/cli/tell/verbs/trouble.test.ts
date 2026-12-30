@@ -1,17 +1,11 @@
-/**
- * `devhub --tell trouble …`.
- */
-
-import { anAgentId } from "../../../../model/ids.testKit.js";
-import { troubleId, taskId } from "../../../../model/orchestrationIds.js";
+import { idsIn } from "../../../orchestrator/taskStore.testKit.js";
+import { anAgentId, aTroubleNumber } from "../../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { parseTellArguments } from "../command.js";
 import { parsePaneOrigin } from "../../../../model/paneOrigin.js";
 import { coordinator, viaSocket, orchestrated } from "../service.testKit.js";
 
 describe("trouble", () => {
-	// Made strict: the task is said
-	// (--task T) or said to be none (--no-task); nothing is filled.
 	it("raises a separate trouble from no task with --no-task; a report from a finished task is raised, never refused", async () => {
 		const { service } = orchestrated();
 		const run = (args: string[]) => viaSocket(service, args, coordinator);
@@ -51,7 +45,6 @@ describe("trouble", () => {
 			"2",
 			"--blocking",
 		]);
-		// Never refused for the task's state: raised (apart, once it is done).
 		expect(late.message).toContain("困りごと trouble 2「");
 	});
 
@@ -68,19 +61,17 @@ describe("trouble", () => {
 				],
 				coordinator,
 			);
-		const raised = await on(String(closed.id));
+		const raised = await on(String(closed.number));
 		expect(raised.message).toContain(
-			`%${String(closed.id)} はもう閉じているので、タスクから離して上げました。`,
+			`%${String(closed.number)} はもう閉じているので、タスクから離して上げました。`,
 		);
 		expect(raised.data).toMatchObject({
 			blocking: false,
-			markdown: expect.stringContaining(`%${String(closed.id)}「済んだ」`),
+			markdown: expect.stringContaining(`%${String(closed.number)}「済んだ」`),
 		});
 		await expect(on("99")).rejects.toThrow(/%99 はありません/u);
 	});
 
-	// The trouble noun has the list and show every noun with records has,
-	// and each list names the other where it is empty.
 	it("trouble list and trouble show read the open reports; an empty list names the other noun's list", async () => {
 		const { service } = orchestrated();
 		const run = (args: string[]) => viaSocket(service, args, coordinator);
@@ -105,7 +96,7 @@ describe("trouble", () => {
 		);
 		expect(listed.message).toContain("案内が分かりにくい");
 		expect(listed.data).toMatchObject({
-			troubles: [{ id: 1, title: "案内が分かりにくい" }],
+			troubles: [{ number: 1, title: "案内が分かりにくい" }],
 		});
 		expect((await run(["trouble", "list", "--task", "1"])).message).toContain(
 			"trouble 1",
@@ -127,7 +118,7 @@ describe("trouble", () => {
 		ports.store.raiseTrouble(
 			{
 				taskId: ids[0]!,
-				tasks: ids,
+				taskIds: ids,
 				blocking: true,
 				origin: "devhub",
 				title: "GitHub を読めない",
@@ -138,17 +129,20 @@ describe("trouble", () => {
 		const listed = await run(["trouble", "list"]);
 		expect(listed.message).toMatch(/^trouble 1 {2}open {2}%1,%2 {2}blocking /u);
 		expect(listed.message.split("\n")).toHaveLength(1);
-		expect(listed.data).toMatchObject({ troubles: [{ id: 1, tasks: ids }] });
-		for (const id of ids)
+		expect(listed.data).toMatchObject({
+			troubles: [{ number: 1, taskIds: ids }],
+		});
+		for (const number of [1, 2])
 			expect(
-				(await run(["trouble", "list", "--task", String(id)])).message,
+				(await run(["trouble", "list", "--task", String(number)])).message,
 			).toContain("trouble 1");
 		const shown = (await run(["trouble", "show", "1"])).message;
-		for (const id of ids) expect(shown).toContain(`task: %${String(id)}`);
-		expect(shown).toContain("同じ原因で %1, %2 を止めている");
+		for (const number of [1, 2])
+			expect(shown).toContain(`task: %${String(number)}`);
+		expect(shown).toContain("同じ原因で %1、%2 を止めている");
 		expect(shown).toContain('actions: "再試行", "知らせを止める"');
-		// The person knows of it: said so, and still what stops them.
-		ports.store.setTrouble(troubleId(1), (one) => ({
+		// The person knows of it.
+		ports.store.setTrouble(idsIn(ports.store).trouble(1), (one) => ({
 			...one,
 			seen: { at: 1 },
 		}));
@@ -160,16 +154,18 @@ describe("trouble", () => {
 		);
 	});
 
-	// A report is revised into a better one
-	// by anyone — the member, a leader turn, the person — and moved to a
-	// separate task by anyone; it stands as it was, its words before kept.
 	it("trouble edit: anyone revises a report's words; it stands with its number, the words it had kept with who and when; trouble separate is anyone's too", async () => {
 		const { service, ports } = orchestrated();
 		const run = (args: string[], caller = coordinator) =>
 			viaSocket(service, args, caller);
 		await run(["task", "new", "--title", "不具合の例"]);
-		ports.service.tasks.bindTask(taskId(1), anAgentId("aaaa1111-0000"));
-		const worker = parsePaneOrigin("local\tscratch-id\taaaa1111-0000");
+		ports.service.tasks.bindTask(
+			idsIn(ports.store).task(1),
+			anAgentId("aaaa1111-0000-4000-8000-000000000000"),
+		);
+		const worker = parsePaneOrigin(
+			"local\tf0000000-0000-4000-8000-00000000005c\taaaa1111-0000-4000-8000-000000000000",
+		);
 		const raised = await run([
 			"trouble",
 			"new",
@@ -182,24 +178,23 @@ describe("trouble", () => {
 			"1",
 		]);
 		expect(raised.message).toContain("困りごと trouble 1「");
-		// The member revises the leader's report: no ownership check.
+		// The member revises the leader's report.
 		const byMember = await run(
 			["trouble", "edit", "1", "--title", "worktree を作れない"],
 			worker,
 		);
 		expect(byMember.message).toMatch(
-			/^trouble 1「worktree を作れない」を書き直しました。状態はそのままで/u,
+			/^trouble 1「worktree を作れない」を書き直しました \(版 1。状態も番号もそのままで/u,
 		);
-		// The person, at the CLI (no caller), revises its body.
 		await viaSocket(
 			service,
 			["trouble", "edit", "1", "--body", "git worktree add が exit 128"],
 			undefined,
 		);
-		const now = ports.service.troubles.trouble(troubleId(1))!;
+		const now = ports.store.troubleCalled(aTroubleNumber(1));
 		expect(now).toMatchObject({
-			id: 1,
-			taskId: 1,
+			number: 1,
+			taskId: idsIn(ports.store).task(1),
 			blocking: true,
 			title: "worktree を作れない",
 			markdown: "git worktree add が exit 128",
@@ -208,14 +203,12 @@ describe("trouble", () => {
 		expect(
 			now.revisions?.map((one) => [one.by, one.title, one.markdown]),
 		).toEqual([
-			["aaaa1111-0000", "壊れた", "動かない"],
+			["aaaa1111-0000-4000-8000-000000000000", "壊れた", "動かない"],
 			["outside", "worktree を作れない", "動かない"],
 		]);
-		// Said where the report is read.
 		const shown = (await run(["task", "show", "1"])).message;
-		expect(shown).toContain("revised: by aaaa1111-0000");
+		expect(shown).toContain("revised: by aaaa1111-0000-4000-8000-000000000000");
 		expect(shown).toContain("revised: by outside");
-		// Nothing to revise: refused, saying so.
 		await expect(
 			run(["trouble", "edit", "1", "--title", "worktree を作れない"]),
 		).rejects.toThrow(/はもうその文面です/u);
@@ -224,12 +217,10 @@ describe("trouble", () => {
 		});
 		// Moved by the member, which did not raise it.
 		await run(["trouble", "separate", "1", "--reason", "回避できた"], worker);
-		expect(ports.service.troubles.trouble(troubleId(1))?.moved?.by).toBe(
-			"aaaa1111-0000",
+		expect(ports.store.troubleCalled(aTroubleNumber(1)).moved?.by).toBe(
+			"aaaa1111-0000-4000-8000-000000000000",
 		);
-		// On a task of its own now, named after it: revised, the task's name
-		// follows (the board's line says the new words too).
-		const own = ports.service.troubles.trouble(troubleId(1))!.taskId;
+		const own = ports.store.troubleCalled(aTroubleNumber(1)).taskId;
 		expect(ports.store.task(own)?.title).toBe("困りごと: worktree を作れない");
 		await run([
 			"trouble",
@@ -241,16 +232,18 @@ describe("trouble", () => {
 		expect(ports.store.task(own)?.title).toBe(
 			"困りごと: git worktree add が失敗する",
 		);
-		// A name someone gave it is theirs: kept.
-		await run(["task", "edit", String(own), "--title", "worktree の件"]);
+		await run([
+			"task",
+			"edit",
+			String(ports.store.taskNumber(own!)),
+			"--title",
+			"worktree の件",
+		]);
 		await run(["trouble", "edit", "1", "--title", "worktree を作れない (再)"]);
 		expect(ports.store.task(own)?.title).toBe("worktree の件");
 	});
 
-	// A trouble reads as an escalation
-	// does wherever the CLI lists them: on the board the same line in the
-	// same place (`? trouble N 「…」 asked …`), in `task show` the same block
-	// (number and title, origin, the body, its buttons).
+	// A trouble reads as an escalation does wherever the CLI lists them.
 	it("lists a trouble as it lists an escalation: the board's line, task show's block", async () => {
 		const { service } = orchestrated();
 		const run = (args: string[]) => viaSocket(service, args, coordinator);
@@ -275,14 +268,12 @@ describe("trouble", () => {
 			"--task",
 			"2",
 		]);
-		// Under the task's own line (`status`, and the board's 回答待ち from
-		// the same lines): an escalation's is `? !N 「…」 asked 3m ago`.
 		expect(raised.message).toContain("困りごと trouble 1「");
 		expect((await run(["status", "%2"])).message.split("\n")[1]).toMatch(
-			/^\? trouble 1 「通知が誤っている」 asked just now$/u,
+			/^\? trouble 1「通知が誤っている」 asked just now$/u,
 		);
-		// An escalation's block (`task show` prints it so once shown; a
-		// draft, as here, `escalation show` does), and the report's.
+		// `task show` prints an escalation's block so once shown; a draft, as here,
+		// `escalation show` does.
 		const done = (await run(["escalation", "show", "1"])).message;
 		const trouble = (await run(["task", "show", "2"])).message;
 		// Lines either may have or not (what DevHub recorded raising it,

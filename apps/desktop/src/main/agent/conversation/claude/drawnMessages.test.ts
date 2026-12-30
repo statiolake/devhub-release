@@ -1,5 +1,3 @@
-/** What the transcript has drawn of a Claude session, taken back and read again. */
-
 import { rewindMark } from "../journalMarks.js";
 import { describe, expect, it } from "vitest";
 import { join } from "node:path";
@@ -79,7 +77,6 @@ describe("a resumed session's history", () => {
 				(each) => each.kind !== "assistant" || !each.streaming,
 			),
 		).toBe(true);
-		// Nothing of the past is a notice: it is what was said, not news.
 		expect(
 			adapter.transcript.entries.filter((each) => each.kind === "notice"),
 		).toEqual([]);
@@ -95,15 +92,14 @@ describe("a resumed session's history", () => {
 
 	it("is no turn running now: the conversation is ready once the CLI says so", () => {
 		const adapter = resumed("claude-session-file.handwritten.jsonl");
-		expect(adapter.transcript.state.phase).toBe("connecting");
+		expect(adapter.transcript.state.kind).toBe("connecting");
 		adapter.received(init());
-		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(adapter.transcript.state).toEqual({ kind: "ready", turn: "none" });
 	});
 });
 
 describe("taking back the last turn", () => {
 	const TEXT = (text: string) => ({ type: "text", text });
-	/** Two whole turns, "first" and "second", on a CLI that can resume at a message. */
 	function twoTurns(version = "2.1.282"): ClaudeAdapter {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init({ claude_code_version: version }));
@@ -143,7 +139,7 @@ describe("taking back the last turn", () => {
 
 		const step = adapter.received(plan.mark[0]!);
 		expect(step.events).toContainEqual({
-			type: "rewound",
+			kind: "rewound",
 			from: entryId("user:u2"),
 		});
 		expect(adapter.transcript.entries.map((each) => each.id)).toEqual([
@@ -152,7 +148,7 @@ describe("taking back the last turn", () => {
 			"turn:1",
 		]);
 		expect(adapter.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "rewinding",
 		});
 		// The new CLI is greeted, as a reply: once, and not again on a replay.
@@ -166,7 +162,7 @@ describe("taking back the last turn", () => {
 		]);
 		for (const line of step.replies) adapter.sent(line);
 		adapter.received(initialized(greetings[0].request_id));
-		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(adapter.transcript.state).toEqual({ kind: "ready", turn: "none" });
 
 		perform(adapter, aSend("second, again"));
 		adapter.received(echo("second, again", "u3"));
@@ -264,7 +260,6 @@ describe("taking back the last turn", () => {
 		const before = adapter.transcript.entries.map((each) => each.id);
 		const step = adapter.received(rewindMark(entryId("user:nope"), false));
 		expect(adapter.transcript.entries.map((each) => each.id)).toEqual(before);
-		// The new CLI is greeted all the same.
 		expect(
 			step.replies.map((line) => JSON.parse(line).request?.subtype),
 		).toContain("initialize");

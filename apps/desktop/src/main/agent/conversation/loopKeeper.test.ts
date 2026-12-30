@@ -23,14 +23,13 @@ const SELF: LoopSetter = { kind: "self" };
 const every = (
 	minutes: number | undefined,
 	times?: number,
-): Extract<LoopRequest, { action: "set" }> => ({
-	action: "set",
+): Extract<LoopRequest, { kind: "set" }> => ({
+	kind: "set",
 	instruction: "look",
 	every: minutes === undefined ? undefined : minutes * MINUTE,
 	times,
 });
 
-/** A conversation a keeper keeps the loop of, idle until the test says. */
 function kept(clock = new HandClock(START), records: LoopRecord[] = []) {
 	const state = {
 		transcript: {
@@ -52,7 +51,7 @@ function kept(clock = new HandClock(START), records: LoopRecord[] = []) {
 			free: () => state.free,
 			live: () => state.live,
 			show: (event) => {
-				if (event.type === "loop") state.shown = event.loop;
+				if (event.kind === "loop") state.shown = event.loop;
 			},
 			kept: (line) => {
 				if (line.type === "devhub_loop") records.push(line.record);
@@ -101,7 +100,7 @@ describe("when it comes", () => {
 
 	it("waits for a usage limit, says so, and goes once it is not in the way", async () => {
 		const { keeper, sent, clock, state } = await going();
-		const limit = { for: "reset", at: START + 25 * MINUTE } as const;
+		const limit = { kind: "reset", at: START + 25 * MINUTE } as const;
 		state.limit = limit;
 		expect(keeper.comesAt).toBeUndefined();
 		clock.advance(20 * MINUTE);
@@ -153,7 +152,7 @@ describe("when it comes", () => {
 
 	it("is what the Agent says, the last it said holding", async () => {
 		const { keeper, sent, clock } = await going(every(undefined));
-		await keeper.request({ action: "next", every: 20 * MINUTE }, SELF);
+		await keeper.request({ kind: "next", every: 20 * MINUTE }, SELF);
 		clock.advance(19 * MINUTE);
 		await loopTurn();
 		expect(sent).toHaveLength(1);
@@ -203,7 +202,7 @@ describe("the program gone", () => {
 		clock.advance(60 * MINUTE);
 		await loopTurn();
 		expect(sent).toHaveLength(1);
-		await keeper.request({ action: "resume" }, PERSON);
+		await keeper.request({ kind: "resume" }, PERSON);
 		await loopTurn();
 		expect(sent).toHaveLength(2);
 	});
@@ -273,9 +272,9 @@ describe("its end", () => {
 		expect(session.state.shown?.ended).toBe("session");
 
 		const agent = await going();
-		await agent.keeper.request({ action: "stop" }, SELF);
+		await agent.keeper.request({ kind: "stop" }, SELF);
 		expect(agent.state.shown?.ended).toBe("agent");
-		await agent.keeper.request({ action: "stop" }, PERSON);
+		await agent.keeper.request({ kind: "stop" }, PERSON);
 		expect(agent.state.shown).toBeUndefined();
 	});
 });
@@ -333,7 +332,7 @@ describe("an Agent closed and opened again", () => {
 			paused: "closed",
 			runs: 1,
 		});
-		await again.keeper.request({ action: "resume" }, PERSON);
+		await again.keeper.request({ kind: "resume" }, PERSON);
 		await loopTurn();
 		expect(again.sent).toHaveLength(1);
 		expect(again.state.shown).toMatchObject({ paused: undefined, runs: 2 });
@@ -341,9 +340,9 @@ describe("an Agent closed and opened again", () => {
 
 	it("keeps why a loop stood paused already, and has none that is over", async () => {
 		const one = await going();
-		await one.keeper.request({ action: "pause" }, PERSON);
+		await one.keeper.request({ kind: "pause" }, PERSON);
 		expect(one.keeper.reopened?.loop?.paused).toBe("asked");
-		await one.keeper.request({ action: "stop" }, SELF);
+		await one.keeper.request({ kind: "stop" }, SELF);
 		expect(one.keeper.reopened).toBeUndefined();
 		expect(kept().keeper.reopened).toBeUndefined();
 	});

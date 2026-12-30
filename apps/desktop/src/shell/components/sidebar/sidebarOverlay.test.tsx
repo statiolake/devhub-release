@@ -1,13 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * Compact mode's floating Sidebar: a browser's vertical tab bar.
- *
- * While the pointer is on the rail the expanded Sidebar floats over the
- * content — the same rows, drawn expanded — and goes when the pointer leaves,
- * after a grace. What is pinned here is *when* it floats, and that it says
- * so to the window's layout (`previewLayout({ sidebarOverlay })`), which owns
- * where the region goes (`windowLayout.test.ts`).
+ * When compact mode's Sidebar floats (`useSidebarOverlay.ts`). Where it then
+ * goes is `windowLayout.test.ts`'s.
  */
 
 import { readFileSync } from "node:fs";
@@ -22,6 +17,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayoutPreviewChange } from "../../model/documentModel";
 import { shedMotion, wearMotion } from "../../motion.testKit";
+import { hoverAt } from "../../pointer.testKit";
 import { motionMs } from "../../motion";
 import { CLOSE_GRACE_MS } from "./useSidebarOverlay";
 import { chromeVariables } from "../../../model/windowLayout";
@@ -31,11 +27,8 @@ import {
   SidebarOf,
   oneProject,
 } from "./mount.testKit.js";
+import { bodyFor, uncommented } from "../../../../test/sheet";
 
-/**
- * What the Sidebar told the window's layout, what it asked about the
- * pointer, and what it did to the tooltip, as the modules it calls see it.
- */
 const seen = vi.hoisted(() => ({
   previews: [] as LayoutPreviewChange[],
   tooltips: [] as string[],
@@ -62,7 +55,6 @@ vi.mock("../../tooltip/tooltipState", async (importOriginal) => ({
   releaseTooltip: () => seen.tooltips.push("release"),
 }));
 
-/** How long the card takes to grow, to retract and to land. */
 let OPEN_MS = 0;
 let CLOSE_MS = 0;
 let LAND_MS = 0;
@@ -102,29 +94,15 @@ function mount(collapsed: boolean) {
   return { pane, setCollapsed };
 }
 
-/**
- * A pointer move at a place. jsdom's `PointerEvent` drops the coordinates, so
- * it is a `MouseEvent` named `pointermove` — the name is what React listens
- * for, and the coordinates are what this file is about.
- */
-function move(pane: HTMLElement, x: number, y: number) {
-  fireEvent(
-    pane,
-    new MouseEvent("pointermove", { bubbles: true, clientX: x, clientY: y }),
-  );
-}
-
-/** The pointer arrives on the pane and moves on it. */
 function point(pane: HTMLElement, x = 20, y = 100) {
   fireEvent.pointerEnter(pane);
-  move(pane, x, y);
+  hoverAt(pane, x, y);
 }
 
 function leave(pane: HTMLElement) {
   fireEvent.pointerLeave(pane);
 }
 
-/** Time passes. */
 async function wait(ms: number) {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -137,18 +115,12 @@ const overlays = () =>
     .map((preview) => preview.sidebarOverlay);
 
 describe("the floating Sidebar", () => {
-  /**
-   * The rail grows into the docked column: drawn as the docked column, which
-   * is the rail's arrangement with more of it shown (`tokens.css`), so no row
-   * moves as it grows and it lands as what it already is.
-   */
   it("grows the rail into the docked column the moment the pointer moves on it", () => {
     const { pane } = mount(true);
     expect(pane()).toHaveAttribute("data-collapsed", "true");
     point(pane());
     expect(pane()).toHaveAttribute("data-overlay", "open");
     expect(pane()).not.toHaveAttribute("data-collapsed");
-    // The docked column's own controls are there, as docked.
     expect(
       screen.getByRole("button", { name: "ワークスペースピッカーを開く" }),
     ).toBeInTheDocument();
@@ -172,7 +144,7 @@ describe("the floating Sidebar", () => {
     await wait(1);
     expect(seen.asked).toBe(1);
     expect(pane()).toHaveAttribute("data-overlay", "closing");
-    // The view is the card's until it has retracted.
+    // The region is the card's until it has retracted.
     expect(overlays()).toEqual([true]);
     await wait(CLOSE_MS);
     expect(pane()).not.toHaveAttribute("data-overlay");
@@ -204,11 +176,7 @@ describe("the floating Sidebar", () => {
     expect(overlays()).toEqual([true]);
   });
 
-  /**
-   * The tooltip a row raised is outside the card: the pointer on it has left
-   * the card, and only the window's layout (`sidebarPointer`, which knows
-   * where the box is) can say it is still the overlay's.
-   */
+  /** The tooltip a row raised is outside the card. */
   it("is held while the cursor is on the tooltip, and goes once it leaves", async () => {
     const { pane } = mount(true);
     point(pane());
@@ -292,33 +260,24 @@ describe("the floating Sidebar", () => {
     leave(pane());
     await wait(CLOSE_GRACE_MS * 3);
     expect(pane()).toHaveAttribute("data-overlay", "open");
-    // Let go outside the card: it goes, after the grace.
+    // Let go outside the card.
     fireEvent.dragOver(document.body);
     fireEvent.dragEnd(row);
     await wait(CLOSE_GRACE_MS + CLOSE_MS);
     expect(pane()).not.toHaveAttribute("data-overlay");
   });
 
-  /**
-   * Compact mode turned on with the pointer on what is now the rail. The
-   * pointer did not ask for anything, and Chromium sends a move for a page
-   * laid out under a resting pointer at the same place.
-   */
   it("does not float under a pointer compact mode was turned on beneath", () => {
     const { pane, setCollapsed } = mount(false);
-    move(pane(), 30, 200);
+    hoverAt(pane(), 30, 200);
     setCollapsed(true);
-    move(pane(), 30, 200);
+    hoverAt(pane(), 30, 200);
     expect(pane()).not.toHaveAttribute("data-overlay");
-    move(pane(), 31, 200);
+    hoverAt(pane(), 31, 200);
     expect(pane()).toHaveAttribute("data-overlay", "open");
   });
 
-  /**
-   * Compact mode turned off under the card: it is already where the docked
-   * column goes, so it stays — docked at once at the same width, while the
-   * region stays wide enough for the shadow to fade, and then lets it go.
-   */
+  /** The region stays wide enough for the shadow to fade. */
   it("lands in place when compact mode is turned off under it", async () => {
     const { pane, setCollapsed } = mount(true);
     point(pane());
@@ -330,14 +289,9 @@ describe("the floating Sidebar", () => {
     await wait(LAND_MS);
     expect(pane()).not.toHaveAttribute("data-overlay");
     expect(overlays()).toEqual([true, false]);
-    // The docked column, resize handle and all.
     expect(screen.getByRole("separator")).toBeInTheDocument();
   });
 
-  /**
-   * The Agents' tree grows in with the width, out of the rail, and folds back
-   * with the retract; a Sidebar that is simply there never moves.
-   */
   it("grows the tree in as it opens, and folds it as it retracts", async () => {
     const { pane } = mount(true);
     expect(pane()).not.toHaveAttribute("data-tree");
@@ -362,11 +316,6 @@ describe("the floating Sidebar", () => {
     expect(pane()).not.toHaveAttribute("data-tree");
   });
 
-  /**
-   * The number that moves is the card's and the tree's at once, and it is a
-   * transition: turned round, it goes on from where it is drawn. What says
-   * which way it goes is the two attributes, changed in one commit.
-   */
   it("turns the card and the tree round together, half way", async () => {
     const { pane } = mount(true);
     point(pane());
@@ -385,7 +334,6 @@ describe("the floating Sidebar", () => {
     expect(overlays()).toEqual([true]);
   });
 
-  /** Landing is already the docked column: nothing grows, nothing moves. */
   it("moves nothing in the tree as it lands", async () => {
     const { pane, setCollapsed } = mount(true);
     point(pane());
@@ -411,32 +359,22 @@ describe("the floating Sidebar", () => {
 });
 
 /**
- * The card's shadow is drawn inside the room the layout leaves for it past the
- * card's edge; a layer reaching further is cut off in a straight line.
+ * A layer reaching past the room the layout leaves for it is cut off in a
+ * straight line.
  */
 describe("the floating Sidebar's shadow", () => {
   it("shows only its trailing side for as long as it floats, not only while it grows", () => {
-    // The growth's clip alone let the ring and the shadow over the card's
-    // top in when the growth ended: a line across the title band after
-    // everything else had arrived.
-    const css = readFileSync(
-      "src/shell/sidebar/sidebarPage.css",
-      "utf8",
-    ).replace(/\/\*[\s\S]*?\*\//gu, "");
-    const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].find(
-      ([, selector]) =>
-        selector?.trim() === ".sidebar-page > .sidebar[data-overlay]",
-    )?.[2];
-    // One clip in every phase, at every step of the growth: at the shadow's
-    // edge once it is out, at the rail's while it is folded.
-    expect(rule?.replace(/\s+/gu, " ")).toContain(
+    const css = uncommented(
+      readFileSync("src/shell/sidebar/sidebarPage.css", "utf8"),
+    );
+    const rule = bodyFor(css, ".sidebar-page > .sidebar[data-overlay]");
+    expect(rule).toContain(
       "clip-path: inset( 0 calc( var(--sidebar-fold) * (100% - var(--sidebar-rail-collapsed-width)) - (1 - var(--sidebar-fold)) * var(--sidebar-overlay-shadow) ) 0 0 );",
     );
     expect(css.match(/clip-path:/gu)).toHaveLength(1);
   });
 
   it("fits the room the layout leaves for it", () => {
-    // The overlay is a float: it takes the one float elevation.
     expect(readFileSync("src/shell/sidebar/sidebarPage.css", "utf8")).toContain(
       "box-shadow: var(--elevation-float);",
     );

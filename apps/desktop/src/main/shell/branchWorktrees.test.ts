@@ -31,7 +31,6 @@ import {
 } from "./gitRepository.testKit.js";
 import { repositoryWorktrees, sessionWorktree } from "./sessionWorktree.js";
 
-/** A git that is left as it starts to make a worktree. */
 const leftWhileAdding = (git: GitCommand) => {
 	const { runtime } = git;
 	const cancel = new CancellationToken();
@@ -54,7 +53,6 @@ const leftWhileAdding = (git: GitCommand) => {
 
 const BRANCH = { kind: "branch" } as const;
 
-/** Where a session of another worktree goes on, made again when it is gone. */
 const resumeFolder = async (
 	git: GitCommand,
 	clone: string,

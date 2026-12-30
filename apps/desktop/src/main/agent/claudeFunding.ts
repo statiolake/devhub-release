@@ -1,15 +1,9 @@
 /**
- * What pays for a Claude Agent of this Mac, in its order: the accounts of
- * `[claude] accounts` while one has room, then what `ClaudeBilling` decides
- * between the API key and the plan's extra usage (`docs/multi-account.md`,
- * `docs/claude-billing.md`).
- *
- * And which subscription a profile's Agents are on, which that order is
- * decided by. A window is a subscription's: one that is out says nothing of
- * an Agent on another. The listed accounts are one together, for they run out
- * together; every other profile is on the sign-in of its config dir. DevHub
- * reads the windows of the listed accounts, and of the one sign-in the usage
- * readout is of: another's are known by their stops and resets alone.
+ * What pays for a Claude Agent, in its order: the accounts of `[claude]
+ * accounts` while one has room, then what `ClaudeBilling` decides between the
+ * API key and the plan's extra usage. And which subscription a profile's Agents
+ * are on, by whose windows that is decided (`docs/claude-billing.md`, "What is
+ * detectable").
  */
 
 import { type SeenCliLimits } from "../../model/usageClis.js";
@@ -72,7 +66,6 @@ export class ClaudeFunding {
 			: (this.#options.configDirOf(profile) ?? "");
 	}
 
-	/** Whether `subscription` reads as back: a listed account with room, or every window below its switch point, seen after `since`. */
 	#back(since: number, subscription: string): boolean {
 		const { accounts, readoutConfigDir, readout, weeklyPercent } =
 			this.#options;
@@ -102,7 +95,6 @@ export class ClaudeFunding {
 	/** Whether a new Agent of `profile` starts on the API key; `billing` is told that it does. */
 	startsOnApi(agent: AgentOnProfile): boolean {
 		this.#noteWindows();
-		// An account with room comes before the API key.
 		if (
 			this.#subscriptionOf(agent.profile) === ACCOUNTS &&
 			!this.#options.accounts.allOut()

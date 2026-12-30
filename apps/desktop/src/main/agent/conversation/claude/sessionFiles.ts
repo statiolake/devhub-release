@@ -25,7 +25,6 @@ import type { UsageRecord } from "../../../../model/tokenRequest.js";
 import { isJsonObject } from "../../../../model/jsonValue.js";
 import { pathBelow } from "../../../../model/pathWithin.js";
 
-/** The folder of every directory's sessions, in a config dir. */
 export const claudeProjects = (configDir: string) => `${configDir}/projects`;
 
 /**
@@ -36,18 +35,15 @@ export function claudeProjectName(cwd: string): string {
 	return cwd.replace(/[^a-zA-Z0-9]/g, "-");
 }
 
-/** What follows the id in a transcript's name. */
 export const CLAUDE_TRANSCRIPT_END = ".jsonl";
 
-/** Session `session`'s file, in its project's folder; also as a script names it (`$1`, `$3`). */
+/** Also as a script names it (`$1`, `$3`). */
 export const claudeSessionFile = (project: string, session: string) =>
 	`${project}/${session}${CLAUDE_TRANSCRIPT_END}`;
 
-/** The folder of what the session spawned, beside its file. */
 export const claudeSessionFolder = (project: string, session: string) =>
 	`${project}/${session}`;
 
-/** The record of a workflow the session ran, in its folder. */
 export const claudeWorkflowFile = (folder: string, run: string) =>
 	`${folder}/workflows/${run}.json`;
 
@@ -64,11 +60,9 @@ const SUBAGENT_META_END = ".meta.json";
 /** What each subagent was started as, as a search of `projects/` names them. */
 export const CLAUDE_SUBAGENT_METAS = `${SUBAGENT}*${SUBAGENT_META_END}`;
 
-/** The file that says what the subagent of transcript `transcript` was started as. */
 export const claudeSubagentMeta = (transcript: string) =>
 	`${transcript.slice(0, -CLAUDE_TRANSCRIPT_END.length)}${SUBAGENT_META_END}`;
 
-/** What a subagent was asked to do, from that file (`claudeSubagentMeta`). */
 export function claudeSubagentLabel(meta: Buffer): string | undefined {
 	try {
 		const value = JSON.parse(meta.toString("utf8")) as Record<string, unknown>;
@@ -83,17 +77,10 @@ export function claudeSubagentLabel(meta: Buffer): string | undefined {
 	return undefined;
 }
 
-/** The variable that names the config dir. */
 const CONFIG_DIR = "CLAUDE_CONFIG_DIR";
 
-/** An environment, as far as the config dir is read from it. */
 type Environment = Readonly<Record<string, string | undefined>>;
 
-/**
- * The config dir of a CLI started with `profile`'s environment over the
- * machine's: the one `CLAUDE_CONFIG_DIR` names, else the one in the home
- * directory.
- */
 export const claudeConfigDir = (
 	profile: Environment,
 	machine: Environment,
@@ -123,10 +110,8 @@ export function claudeProcessSession(text: string): SessionId | undefined {
 	}
 }
 
-/** What a transcript is a transcript of: a session, or one subagent of it. */
 export type TranscriptOf = Pick<UsageRecord, "session" | "subagent">;
 
-/** What `path`, under config dir `configDir`, is the transcript of: a session, or a subagent of one. */
 export function claudeTranscriptOf(
 	configDir: string,
 	path: string,

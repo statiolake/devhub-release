@@ -1,5 +1,9 @@
 import { OWNER } from "./tmux.testKit.js";
-import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
+import {
+	aNumberedPtyId,
+	aWorkspaceId,
+	anAgentId,
+} from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { heldAgentIds } from "../../model/snapshotKeys.js";
 import type { OwnedSessionRecord } from "./ports.js";
@@ -24,7 +28,6 @@ import {
 } from "./sessionAccounting.testKit.js";
 const WORKSPACE_TWO = aWorkspaceId("22222222-2222-4222-8222-222222222222");
 
-/** The sessions of `records` this DevHub would close, all made by it. */
 function unaccountedSessions(
 	records: readonly OwnedSessionRecord[],
 	accounted: SweepAccounting,
@@ -54,12 +57,21 @@ describe("what the model and the state account for", () => {
 		expect(
 			unaccountedSessions(sessions, sweepAccounting(model, held, true)),
 		).toEqual([]);
-		// Without it, its session is one nothing accounts for.
 		expect(
 			unaccountedSessions(sessions, sweepAccounting(model, [], true)).map(
 				(session) => session.sessionName,
 			),
 		).toEqual([`ag-${AGENT_TWO}`]);
+	});
+
+	it("ends nothing while the state is not wholly known", () => {
+		const plan = sweepPlan(
+			sessions.map((record) => ({ record, owner: OWNER })),
+			sweepAccounting(model, [], false),
+			OWNER,
+		);
+		expect(plan.close).toEqual([]);
+		expect(plan.unsure).toEqual([sessions[1]]);
 	});
 
 	it("takes every terminal session", () => {
@@ -91,8 +103,6 @@ describe("which owned sessions nothing accounts for", () => {
 			],
 			accounting([WORKSPACE_ONE], [AGENT_ONE]),
 		);
-		// Scratch is a Workspace now; the `scratch` session is accounted for
-		// by nothing.
 		expect(stray).toEqual([SCRATCH]);
 	});
 
@@ -139,7 +149,6 @@ describe("whose sessions a sweep may close", () => {
 				theirs(agentSession(anAgentId(AGENT_TWO), WORKSPACE_TWO)),
 				mine(agentSession(anAgentId(AGENT_ONE), aWorkspaceId(WORKSPACE_ONE))),
 			],
-			// This Mac's model names none of the other Mac's.
 			accounting([WORKSPACE_ONE], [AGENT_ONE]),
 			OWNER,
 		);
@@ -172,17 +181,19 @@ describe("whose sessions a sweep may close", () => {
 });
 
 describe("a PTY", () => {
+	const PTY = aNumberedPtyId(1);
 	const pty = (
 		terminal: boolean,
 		workspaceId: typeof WORKSPACE_TWO | undefined,
-	) =>
-		({
-			kind: "pty",
-			ptyId: AGENT_TWO,
-			terminal,
-			workspaceId,
-			sessionName: "devhub-pty",
-		}) as const;
+	): OwnedSessionRecord => ({
+		kind: "pty",
+		ptyId: PTY,
+		runs: terminal
+			? { kind: "terminal" }
+			: { kind: "agent", agentId: AGENT_TWO },
+		workspaceId,
+		sessionName: "devhub-pty",
+	});
 
 	it("that is a terminal is its Workspace's, and goes with it", () => {
 		const accounted = accounting([WORKSPACE_ONE], [AGENT_ONE]);
@@ -193,7 +204,7 @@ describe("a PTY", () => {
 				accounted,
 			),
 		).toEqual([left]);
-		// An Agent's is accounted for by its Agent, whose Workspace is there.
+		// An Agent's is the Agent's, whatever its Workspace.
 		expect(unaccountedSessions([pty(false, WORKSPACE_ONE)], accounted)).toEqual(
 			[pty(false, WORKSPACE_ONE)],
 		);
@@ -201,10 +212,10 @@ describe("a PTY", () => {
 
 	it("left running is named, looked at and ended as its window, never as the session of all", () => {
 		const record = pty(true, WORKSPACE_TWO);
-		expect(strayName(record)).toBe(`devhub-pty:${AGENT_TWO}`);
+		expect(strayName(record)).toBe(`devhub-pty:${PTY}`);
 		const [look, end] = strayCommands(record);
-		expect(look.at(-1)).toContain(AGENT_TWO);
+		expect(look.at(-1)).toContain(PTY);
 		expect(end[0]).toBe("kill-window");
-		expect(end.at(-1)).toContain(AGENT_TWO);
+		expect(end.at(-1)).toContain(PTY);
 	});
 });

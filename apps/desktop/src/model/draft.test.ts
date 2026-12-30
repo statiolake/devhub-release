@@ -1,6 +1,6 @@
+import { anEscalationId, aTaskId } from "./ids.testKit.js";
 import { entryId } from "./conversation.js";
 import { sessionId } from "./ids.js";
-import { taskId, escalationId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import { cameBack, draftKey, keyedDraft, type DraftFor } from "./draft.js";
 
@@ -28,8 +28,12 @@ describe("what the drafts' file names a draft by", () => {
       '{"kind":"closed","cli":"claude","session":"s-1","part":"{\\"kind\\":\\"subagent\\",\\"call\\":\\"c1\\"}"}',
     ],
     [
-      { kind: "escalation", escalation: escalationId(3), task: taskId(7) },
-      '{"kind":"escalation","escalation":3,"task":7}',
+      {
+        kind: "escalation",
+        escalationId: anEscalationId(3),
+        taskId: aTaskId(7),
+      },
+      `{"kind":"escalation","escalationId":"${anEscalationId(3)}","taskId":"${aTaskId(7)}"}`,
     ],
     [{ kind: "newRequest" }, '{"kind":"newRequest"}'],
   ])("%o is one text, which reads as it", (of, key) => {

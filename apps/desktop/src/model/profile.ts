@@ -1,36 +1,20 @@
 /**
- * Which DevHub this process is: the one switch, and every place it decides.
+ * Which DevHub this process is (`DEVHUB_PROFILE`), and every place that
+ * decides. A packaged DevHub and a `pnpm dev` one run at once only when they
+ * share no location: the default profile's never move, and any other name
+ * derives a complete, disjoint set.
  *
- * A packaged DevHub and a `pnpm dev` DevHub are two applications that happen
- * to share a name. Left alone they also share everything a running DevHub
- * owns — the editor's user-data directory (which VS Code makes single-instance
- * per directory, so the second one simply does not start), the extensions
- * directory, `~/.config/devhub`, the tmux socket the terminals and Agents live
- * on, and the control socket the `devhub` CLI talks to — which is also how the
- * `devhub` command knows which of them to start. Somebody who develops DevHub inside DevHub needs both at once, so
- * one of them has to be somewhere else.
- *
- * `DEVHUB_PROFILE` names which. Unset — every packaged run, and any source run
- * that does not ask — is the default profile, and the default profile's
- * locations are byte for byte what DevHub has always used: nothing moves for
- * anybody who is not asking for a second DevHub. Any other name derives a
- * complete, disjoint set of locations from that one name.
- *
- * The derivation lives here, in one function, rather than at each of the eight
- * places that needs a location. The alternative — a caller-side `if` per
- * location — is how a profile ends up separated in seven places and sharing
- * the eighth, which is the failure that is invisible until two DevHubs are
- * fighting over one tmux socket.
+ * It is derived here alone. With a condition at each place that needs a
+ * location, one is forgotten, and nobody sees it until two DevHubs fight over
+ * one tmux socket.
  */
 
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isAbsolutePath } from "./pathNames.ts";
 
-/** The profile every DevHub runs under unless something says otherwise. */
 export const DEFAULT_PROFILE = "default";
 
-/** The environment variable that names the profile. */
 export const PROFILE_ENVIRONMENT_VARIABLE = "DEVHUB_PROFILE";
 
 /**
@@ -39,32 +23,23 @@ export const PROFILE_ENVIRONMENT_VARIABLE = "DEVHUB_PROFILE";
  */
 const PROFILE_PATTERN = /^[a-z][a-z0-9-]*$/;
 
-/** Everything a profile decides. One object, so nothing can be half-applied. */
 export interface ProfileLocations {
   readonly profile: string;
   readonly isDefault: boolean;
-  /** What Electron and JavaScript call the app. */
   readonly applicationName: string;
-  /** The launcher's file name in a PATH directory. */
   readonly cliCommandName: string;
-  /** Everything this DevHub owns on disk, under Application Support. */
   readonly dataDirectory: string;
   /** Electron's user-data directory — the single-instance boundary. */
   readonly userDataDirectory: string;
-  /** Where `settings.toml` is read from. */
   readonly configDirectory: string;
   /** What it tells programs outside it, under `$XDG_STATE_HOME`. */
   readonly stateDirectory: string;
-  /** The tmux server the terminals and Agents live on. */
   readonly tmuxSocketName: string;
 }
 
 /**
- * The profile this process runs under.
- *
- * An unusable name is a startup failure rather than a silent fall back to the
- * default: falling back would put a development DevHub on the production
- * locations, which is the one outcome this module exists to prevent.
+ * An unusable name is a startup failure: falling back to the default would put
+ * a development DevHub on the production locations.
  */
 export function resolveProfileName(
   environment: Readonly<Record<string, string | undefined>> = process.env,
@@ -94,7 +69,6 @@ export function xdgFolder(
     : join(home, ...otherwise);
 }
 
-/** "dev" -> "Dev", "my-dev" -> "My Dev". For the parts humans read. */
 function titleCase(profile: string): string {
   return profile
     .split("-")
@@ -103,11 +77,8 @@ function titleCase(profile: string): string {
 }
 
 /**
- * Where a profile keeps everything.
- *
- * `home` and the environment are arguments rather than looked up here so that
- * the tests can pin the whole derivation, including that the default profile's
- * paths have not moved.
+ * `home` and the environment are arguments so that the tests can pin the whole
+ * derivation.
  */
 export function profileLocations(
   profile: string,
@@ -122,9 +93,9 @@ export function profileLocations(
     "Application Support",
     applicationName,
   );
-  // The convention for everything else under `~/.config`, and what lets a
-  // test or a second instance be pointed somewhere else without moving HOME
-  // and taking the Keychain, the caches and the app's whole identity with it.
+  // The XDG variables let a test or a second instance be pointed somewhere else
+  // without moving HOME and taking the Keychain, the caches and the app's whole
+  // identity with it.
   const rootOf = (variable: string, ...otherwise: readonly string[]) =>
     xdgFolder(environment, variable, home, ...otherwise);
   const suffix = isDefault ? "" : `-${profile}`;
@@ -155,7 +126,6 @@ export function ownDirectory(userDataPath: string): string {
   return join(userDataPath, "devhub");
 }
 
-/** The profile named by the environment, resolved against `home`. */
 export function currentProfile(
   home: string,
   environment: Readonly<Record<string, string | undefined>> = process.env,
@@ -164,13 +134,9 @@ export function currentProfile(
 }
 
 /**
- * The profile this process runs under, resolved once.
- *
- * Once, because the answer is a fact about the process and every caller must
- * get the same one: a second resolution that disagreed — an environment
- * variable changed underneath, a different `home` passed by mistake — would
- * put one half of DevHub on one profile's locations and the other half on
- * another's, which is worse than either profile alone.
+ * Resolved once: a second resolution that disagreed (the environment changed
+ * underneath, another `home`) would put one half of DevHub on one profile's
+ * locations and the other half on another's.
  */
 let active: ProfileLocations | undefined;
 

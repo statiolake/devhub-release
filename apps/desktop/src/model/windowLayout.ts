@@ -1,36 +1,19 @@
 /**
- * Where everything in the window is, decided in one place.
+ * Where everything in the window is, decided in one place
+ * (`docs/window-and-pages.md`, "One document, laid out by CSS"). It is pure, so
+ * the page that lays the regions out (`shell/window/ShellDocument.tsx`) and
+ * main, which reads `keyboardChild` to say where the keys go, have the same
+ * answer.
  *
- * The window is one document (`docs/window-and-pages.md`): the Sidebar, the
- * title bar, the Agents, the conversations, every Workspace's terminal, its
- * page host and its Editor are regions of the shell page, each laid at a
- * rectangle this module computes from the arrangement main publishes
- * (`LayoutState`) and the window's size. The page lays them out
- * (`shell/window/Regions.tsx`); main reads `keyboardChild` to say where the
- * keys go. It is pure, so both read the same answer.
- *
- * # The numbers
- *
- * They are the counterparts of the tokens in `shell/styles/tokens.css`, and
- * they are named after them. Both spellings exist because the regions are
- * placed from them and the stylesheets draw inside the regions; what stops
- * them drifting is that every region is laid at the width *this* module
- * computed, so a disagreement about the sidebar is a disagreement about a
- * number neither side is free to invent.
- *
- * The window's own two — the title bar's height and the lights' span — are
- * facts about the native window rather than about the page, so they are said
- * here once and the page is *told* them: `chromeVariables` is written into
- * its `<head>` as it is served (`shellPageProtocol.ts`), and the stylesheets
- * only read them.
+ * A number named after a token here is the counterpart of the one in
+ * `tokens.css` that the stylesheets draw inside the regions by; a test holds
+ * the two equal. The window's own are told the pages (`chromeVariables`).
  */
 
 import type { SidebarSnapshot } from "./appModel.js";
 import { clamp } from "./clamp.js";
 import { byCodeUnit } from "./nameOrder.js";
-import type { BrowserTabId } from "./browserTabId.js";
-import type { PageId } from "./pageId.js";
-import type { WorkspaceId } from "./ids.js";
+import type { PageId, PaneId, WorkspaceId } from "./ids.js";
 import {
   type LayoutRect,
   type Size,
@@ -44,69 +27,39 @@ import {
   type WorkspaceLayout,
   panesOfTab,
   focusedPane,
+  tabOnScreen,
 } from "./layoutShape.js";
-import { layOutPixels, pathKey, type DividedSplit } from "./layoutPlaces.js";
+import { layOutPixels, type DividedSplit } from "./layoutPlaces.js";
 import { drawnElsewhere } from "./layoutRenderings.js";
-import {
-  pageHeld,
-  pageKey,
-  type PageKind,
-  type PlacedPage,
-  kindPage,
-  type PageName,
-  VIEWS,
-} from "./pageKinds.js";
+import { isPageOf, type Page, PAGE_KIND, type PageKind } from "./page.js";
+import { pageOf, type WorkspacePages } from "./workspacePages.js";
 
 /**
- * `--titlebar-height`: the band the traffic lights sit in, either chrome.
- *
- * A plain titled macOS window's own bar, measured rather than remembered: on
- * macOS 26 an `NSWindow` with `.titled` has a 32pt title bar with 14pt lights
- * whose frames start 9pt from the top and 9pt from the leading edge. (It was
- * 28pt before Tahoe; the number is the system's, not a taste.) DevHub's bar is
- * that bar, and the lights are placed from it — see `trafficLightPosition`.
+ * `--titlebar-height`: the band the traffic lights sit in, either chrome: a
+ * plain titled macOS window's own, as measured (`docs/window-and-pages.md`,
+ * "The title bar is one number, and it is main's").
  */
 const TITLE_BAR_HEIGHT = 32;
-/**
- * One traffic light's frame, square. Measured with the bar above: it is what
- * the lights' centre is worked out from, so it is the only other number the
- * placement is allowed to have.
- */
+/** One traffic light's frame, square, measured with the bar. */
 const TRAFFIC_LIGHT_SIZE = 14;
 /** `--traffic-light-span`: how far the lights reach from the leading edge. */
 const TRAFFIC_LIGHT_SPAN = 76;
 /**
- * `--space-3`: the margin the rail leaves each side of its glyph column.
- *
- * It said `--sidebar-rail-width` and it was 14, which was a token that sized a
- * leading gutter rather than this margin, and 14 was not that token's value
- * either. So the layout gave the collapsed column 44px while the page drew a
- * 40px column inside it, and the rail's marks sat two pixels off the middle
- * of their own column — the one place in the Sidebar where being on the column is
- * the whole design. The page's number is `--sidebar-rail-collapsed-width`, and
- * this is the term it is written in.
+ * `--space-3`: the margin the rail leaves each side of its glyph column. The
+ * page's `--sidebar-rail-collapsed-width` is written in it too: in any other,
+ * the marks sit off the middle of their own column.
  */
 export const SIDEBAR_RAIL_MARGIN = 12;
 /** `--icon-size`: the rail's one column, a row's glyph. */
 export const ICON_SIZE = 16;
 /**
- * How far a divider's hit area reaches past its line on either side: the
- * width of the old strip, split evenly over the two neighbours, so the
- * divider is as easy to take as it was and a click on either neighbour is
- * taken from it no more than three pixels from its edge.
+ * How far a divider's hit area reaches past its line on either side: a click on
+ * either neighbour is taken from it no further than this from its edge.
  */
 export const SEAM_REACH = 3;
 /**
  * `--sidebar-overlay-shadow`: the room past the floating Sidebar's trailing
- * edge that its shadow is drawn in.
- *
- * Compact mode's overlay is the rail growing to the right, the way a
- * browser's vertical tab bar floats its full width over the page while the
- * pointer is on the strip: the same left edge and the same top as the rail,
- * so nothing in it moves but its trailing edge. The region is the card and
- * the room its shadow takes (the float's elevation, `--elevation-float`,
- * is held to it by a test); a press in that room closes the
- * overlay at once (`useSidebarOverlay.ts`).
+ * edge that its shadow (`--elevation-float`) is drawn in.
  */
 const SIDEBAR_OVERLAY_SHADOW = 24;
 /** Between a tooltip and the row it is about. */
@@ -115,46 +68,34 @@ const TOOLTIP_GAP = 6;
 const TOOLTIP_MARGIN = 4;
 
 /**
- * What the content area holds, as main reads it off the model.
- *
- * Deliberately not "is an editor visible": `agent` and `none` are both "no
- * editor on screen" and they are different states of the page.
- *
- * The editor area is the Workspace's terminal page (`docs/terminal-mode.md`).
+ * What the content area holds, as main reads it off the model: `agent` and
+ * `none` both have no editor on screen, and are different states of the page.
  */
 export type SurfaceArrangement =
-  /** One Workspace's editor area, the whole content area. */
   | {
       readonly kind: "editor";
       readonly editorKey: string;
     }
   /**
-   * The Orchestrator row: its board and its agent over the whole area
-   * (the Agents region); the editor areas stay built, none shown.
+   * The Orchestrator's row before a Workspace is open at its folder: its board
+   * and Start.
    */
   | { readonly kind: "agent" }
   /** Nothing to show — starting, or a folder that is gone. */
   | { readonly kind: "none" };
 
 /**
- * Which child the keyboard belongs to.
- *
- * Visibility does not answer it: in a split both panes are drawn, and the one
- * the person selected is the Agent — a split is only ever entered by asking
- * for an Agent beside its editor. Each is a region of the window's document,
- * so the answer names one of them.
+ * Which half the model gives the keyboard to; `keyboardChild` says where it
+ * goes.
  */
 export type KeyboardHalf = "editor" | "agents" | "sidebar";
 
-/** Everything about the arrangement that is not the window's own size. */
 export interface LayoutState {
   readonly titleBar: TitleBarMode;
   readonly sidebar: SidebarSnapshot & {
     /**
-     * The page is floating the expanded Sidebar over the content: compact
-     * mode under the pointer, or the moment it lands as compact mode is
-     * turned off (`useSidebarOverlay.ts`). Only the Sidebar's own region
-     * moves for it — see `sidebarRect` — and absent is no overlay.
+     * The page floats the expanded Sidebar over the content, or it is landing
+     * (`useSidebarOverlay.ts`).
      */
     readonly overlay?: boolean;
   };
@@ -162,7 +103,6 @@ export interface LayoutState {
   readonly keyboard: KeyboardHalf;
 }
 
-/** The window as its columns and bars are laid out from. */
 export interface LaidWindow {
   readonly windowSize: Size;
   readonly state: LayoutState;
@@ -171,28 +111,17 @@ export interface LaidWindow {
 export interface LayoutInput extends LaidWindow {
   /** Whether a question is standing: it covers the window. */
   readonly picker: boolean;
-  /**
-   * Every Workspace's layout tree that is mounted (`model/layoutTree.ts`),
-   * by its Workspace's editor key, drawn in the editor's rectangle — the
-   * whole content area, or a split's left half (`docs/terminal-mode.md`).
-   * Absent is none.
-   */
+  /** Every one that is mounted. */
   readonly trees?: readonly WorkspaceTree[];
   /** A seam of a tree being dragged: its shares, until main has them. */
   readonly dividing?: TreeDividing;
-  /**
-   * Every Workspace whose Editor page is mounted (`docs/editor.md`), by
-   * Workspace id: its windows are pages of its tree, and what the page
-   * draws over them (its floats, its pickers) is laid over the tree's
-   * rectangle. Absent is none.
-   */
+  /** Every Workspace whose Editor page is mounted. */
   readonly editors?: readonly WorkspaceId[];
 }
 
 /**
- * Everything needed to place a tooltip: the row it is about, in the window's
- * coordinates, and how big the box came out — how a sentence wraps is the
- * one thing here only a laid-out box knows.
+ * The row a tooltip is about, in the window's coordinates, and how big the box
+ * came out, which only a laid-out box knows.
  */
 export interface TooltipPlacement {
   readonly anchor: LayoutRect;
@@ -204,58 +133,48 @@ export type ChildIdentity =
   | { readonly kind: "sidebar" }
   | { readonly kind: "agents" }
   /**
-   * A Workspace's layout tree's own UI (`docs/decisions/layout.md`): its
-   * tab strip, the seams between its panes, the placeholders of pages
-   * rendered elsewhere, what it says when it has nothing laid out.
+   * A Workspace's layout tree's own UI (`docs/panes.md`): its tab
+   * strip, the seams between its panes, the placeholders of pages drawn
+   * elsewhere.
    */
   | { readonly kind: "tree"; readonly editorKey: string }
+  /** One page's renderer, at the pane that holds its live rendering (`pane`). */
+  | {
+      readonly kind: "page";
+      readonly workspaceId: WorkspaceId;
+      readonly paneId: PaneId;
+      readonly page: Page;
+    }
   /**
-   * One page's renderer — a terminal, an Agent, … — laid at the
-   * rectangle of the pane holding its live rendering (`pane`). What keeps
-   * it mounted is `regionPage`.
-   */
-  | ({ readonly kind: "page"; readonly pane: PageId } & PlacedPage)
-  /**
-   * A Workspace's Editor page: what it draws over its windows (its floats,
-   * its pickers, its file tree's questions), laid over its tree's
-   * rectangle and letting the pointer through where it draws nothing. Its
-   * windows are pages (`of: "editor"`) like every other page.
+   * What a Workspace's Editor page draws over its windows (its floats, its
+   * pickers), laid over its tree's rectangle; the windows are pages.
    */
   | { readonly kind: "editor"; readonly workspaceId: WorkspaceId }
-  /** A standing question, over everything. */
   | { readonly kind: "picker" };
 
-/** A Workspace's layout tree in the window. */
-export interface WorkspaceTree {
+/** Its layout absent: `WorkspaceSnapshot.layoutEnded` says why. */
+export interface WorkspaceTree extends WorkspacePages {
   readonly editorKey: string;
   readonly workspaceId: WorkspaceId;
-  /** Absent while nothing is laid out (`terminalEnded` says why). */
-  readonly layout?: WorkspaceLayout;
   /**
-   * Its pages are not in the window: the Workspace was not shown recently
-   * (`main/shell/livePages.ts`). Its tree's own UI and its pages are not
-   * laid, but an extension's page, whose frames hold what only the
-   * extension knows (`DISCARD_KEEPS`); shown again, it is all laid again.
+   * The Workspace was not shown recently (`main/shell/livePages.ts`), so its
+   * pages are not in the window but for `DISCARD_KEEPS`.
    */
   readonly discarded?: true;
 }
 
 /**
- * The kinds of page laid for a tree whose pages are discarded
- * (`WorkspaceTree.discarded`): an extension's page, whose frames' state the
- * extension API has no way to save and restore.
+ * The kinds of page laid though the tree's pages are discarded: an extension's,
+ * whose frames' state the extension API has no way to save and restore.
  */
-export const DISCARD_KEEPS: ReadonlySet<PageKind> = new Set(["page"]);
+export const DISCARD_KEEPS: ReadonlySet<PageKind> = new Set(["extension"]);
 
-/** A tree's seam being dragged: the split's sizes while it moves. */
 export interface TreeDividing extends DividedSplit {
   readonly workspaceId: WorkspaceId;
-  readonly tab: number;
 }
 
 /**
- * `--inset`: the gap of chrome around every pane's card — between two
- * panes, and between the panes and the body's left, right and bottom edges
+ * `--inset`: the gap of chrome around every pane's card
  * (`docs/design-language.md`, "Panes, the gap, focus, the handle").
  */
 export const PANE_INSET = 8;
@@ -263,13 +182,9 @@ export const PANE_INSET = 8;
 /** `--statusline-height`: the window's one status bar. */
 export const STATUS_BAR_HEIGHT = 24;
 
-/**
- * `--strip-height`: the tab strip (`TabStrip.tsx`), a tab and the gap
- * under it, which is the panes' top gap.
- */
+/** `--strip-height`: the tab strip with the panes' top gap (`tabStrip.css`). */
 export const TAB_STRIP_HEIGHT = 36;
 
-/** The seam between two panes of a tree, in pixels: the gap. */
 export const PANE_SEAM = PANE_INSET;
 
 export interface PlacedChild {
@@ -279,16 +194,8 @@ export interface PlacedChild {
 }
 
 /**
- * Where the window's traffic lights go: centred in the title bar, and as far
- * from the leading edge as from the top.
- *
- * Derived, never tuned. Electron centres the lights in a band of their own
- * height plus twice `y`, so `y` is what puts their middle on the bar's middle
- * line — the bar's height changes and they follow. `x` is the same inset,
- * which is where a plain titled window keeps them (9pt each way on a 32pt
- * bar). Left to `hiddenInset` alone they sat at Electron's fixed (12, 11),
- * which centred them in a 36pt band under a 38pt bar: a pixel high, and a
- * second number nobody here owned.
+ * Electron centres the lights in a band of their own height plus twice `y`, so
+ * `y` is what puts their middle on the bar's middle line.
  */
 export function trafficLightPosition(): Point {
   const inset = (TITLE_BAR_HEIGHT - TRAFFIC_LIGHT_SIZE) / 2;
@@ -296,15 +203,9 @@ export function trafficLightPosition(): Point {
 }
 
 /**
- * The window's chrome geometry as the custom properties the pages read.
- *
- * Every page is served with these in its `<head>` (`shellPageProtocol.ts`),
- * which is how a page knows how tall the bar is without keeping a copy of the
- * number: `tokens.css` reads `--titlebar-height`, `--traffic-light-span` and
- * `--seam-reach` and declares none of them. The sizes that are the design
- * language's (`--inset`, `--strip-height`, `--statusline-height`, `--space-3`,
- * `--icon-size`) are declared in `tokens.css`, which pages with no window's
- * chrome read too; the numbers here are held to it by a test.
+ * The window's chrome geometry as the custom properties `tokens.css` reads and
+ * does not declare: every page is served with them in its `<head>`
+ * (`shellPageProtocol.ts`).
  */
 export function chromeVariables(): ReadonlyArray<readonly [string, string]> {
   return [
@@ -316,13 +217,9 @@ export function chromeVariables(): ReadonlyArray<readonly [string, string]> {
 }
 
 /**
- * How wide the Sidebar's column is, hairline included.
- *
- * Collapsed it is a rail, and how wide a rail may be is a fact about the
- * *window*: with no title bar of DevHub's own the Sidebar carries the traffic
- * lights, and a rail narrower than their span would put the close button on a
- * editor. With a bar above it the lights are up there and the rail is only
- * its glyph column with the leading inset on each side.
+ * How wide the Sidebar's column is. With no title bar of DevHub's own the rail
+ * carries the traffic lights, and one narrower than their span would put the
+ * close button on an editor.
  */
 export function sidebarColumnWidth(state: LayoutState): number {
   if (!state.sidebar.collapsed) return Math.round(state.sidebar.width);
@@ -331,14 +228,7 @@ export function sidebarColumnWidth(state: LayoutState): number {
     : ICON_SIZE + 2 * SIDEBAR_RAIL_MARGIN;
 }
 
-/**
- * The content area: everything that is not the Sidebar and not the title bar.
- *
- * The bar exists in exactly one of the two chromes. With it the area starts
- * below it and carries the hairline that continues the Sidebar's trailing
- * edge; without it the Sidebar keeps that band clear at its own top instead
- * and the area is the whole window's height.
- */
+/** The content area. */
 export function surfaceRect({ windowSize, state }: LaidWindow): LayoutRect {
   const bar = state.titleBar === "shown" ? TITLE_BAR_HEIGHT : 0;
   const x = sidebarColumnWidth(state);
@@ -351,12 +241,9 @@ export function surfaceRect({ windowSize, state }: LaidWindow): LayoutRect {
 }
 
 /**
- * The window's one status bar (`docs/design-language.md`, "Status bar"):
- * across the content area, centred in the band of chrome between the
- * lowest card's bottom edge and the window's (the gap under the cards and
- * the room the layout keeps for the bar), so it stands as far from the
- * cards as from the window's edge. Always there, so nothing above it
- * changes size with what has the keys.
+ * The window's one status bar (`docs/design-language.md`, "Status bar"), as far
+ * from the lowest cards as from the window's edge. Always there, so nothing
+ * above it changes size with what has the keys.
  */
 export function statusBarRect(window: LaidWindow): LayoutRect {
   const above = surfaceRect(window);
@@ -369,48 +256,29 @@ export function statusBarRect(window: LaidWindow): LayoutRect {
 }
 
 /**
- * Whose items the status bar shows, as the key the page registers them
- * under (`shell/statusBar/registry.ts`): the top page of the pane that has
- * the keys in the tree on screen, or gets them back when the Sidebar, a
- * picker or a dialog gives them up; the Orchestrator row's own page; none
- * with no pane.
+ * Whose items the status bar shows, by the key the page registers them under
+ * (`shell/statusBar/registry.ts`): the page of the pane that has the keys, or
+ * gets them back when the Sidebar, a picker or a dialog gives them up.
  */
 export function statusPage(input: LayoutInput): string | undefined {
   const surface = input.state.surface;
   if (surface.kind === "agent") return "agents";
   const treeKey = onScreenTree(input);
   if (treeKey === undefined) return undefined;
-  const tree = treeOf(input, treeKey);
+  const tree = mountedTree(input, treeKey);
   const pane = focusedPane(tree?.layout);
   if (tree === undefined || pane === undefined) return undefined;
-  return regionKey(pageOfPane(tree.workspaceId, pane));
+  return regionKey(pageRegion(tree, pane));
 }
 
 /**
- * The Sidebar's own rectangle: the leading column, under the band the window
- * is dragged by.
+ * The Sidebar's own rectangle: the leading column, under the band the window is
+ * dragged by in either chrome. The band is never part of it: a scrollbar inside
+ * a drag rectangle moves the window.
  *
- * **The band is never part of it, in either chrome.** With `shown` that is
- * the title bar, spanning the whole window above both columns, and this
- * rectangle starts under it and its hairline. With `hidden` there is no bar —
- * but there are still the traffic lights, and something has to be draggable
- * around them, so the same band is the drag strip over this column and the
- * Sidebar starts under it. Being the Sidebar's own, declared as
- * `-webkit-app-region: drag` on the pane and opted out of by everything in it
- * that does something, carried the "a scrollbar inside a drag rectangle moves
- * the window" gotcha.
- *
- * The rail's floor is still about the lights (see `sidebarColumnWidth`): they
- * are drawn over this column whether or not the band belongs to it, and a rail
- * narrower than their span would put the close button on an editor.
- *
- * **The overlay is the one time this is not the column.** While the page
- * floats the expanded Sidebar over the content (`state.sidebar.overlay`), the
- * region is widened to the card it draws — the expanded width from the same
- * left edge, and the room its shadow takes — and nothing else moves: the
- * content area is still laid out from `sidebarColumnWidth`, which an overlay
- * does not change, so the editor and the Agent keep their rectangles to the
- * pixel.
+ * While the Sidebar floats, this is the card and the room its shadow takes, and
+ * nothing else moves: the content area stays laid out from
+ * `sidebarColumnWidth`.
  */
 export function sidebarRect({ windowSize, state }: LaidWindow): LayoutRect {
   const band = TITLE_BAR_HEIGHT;
@@ -434,14 +302,9 @@ export function sidebarRect({ windowSize, state }: LaidWindow): LayoutRect {
 }
 
 /**
- * Where the Sidebar's visible trailing edge is, in the window: the docked
- * column's or the rail's width, or — while it floats — the card's full width.
- *
- * The card's *full* width even while it is still growing out of the rail: a
- * tooltip placed against it is outside the card in every frame of the growth
- * rather than overtaken by it, and it is already where the edge comes to
- * rest. A tooltip is only ever about a row in this column, so this is the line
- * no tooltip may be placed across (`tooltipRect`).
+ * Where the Sidebar's visible trailing edge is. The floating card's is its full
+ * width even while it grows out of the rail, so a tooltip placed against it is
+ * outside the card in every frame of the growth rather than overtaken by it.
  */
 export function sidebarTrailingEdge({ windowSize, state }: LaidWindow): number {
   const column = sidebarColumnWidth(state);
@@ -453,14 +316,9 @@ export function sidebarTrailingEdge({ windowSize, state }: LaidWindow): number {
 }
 
 /**
- * Whether a pointer at `point` (window coordinates) is still somewhere the
- * floating Sidebar belongs to: on the card — the rail is its leading part —
- * or on the tooltip one of its rows raised, drawn beside it.
- *
- * Asked by the Sidebar when the pointer has left the card and the grace is
- * up (`useSidebarOverlay.ts`): a pointer that went onto the tooltip one of
- * its rows raised is still the Sidebar's. The room the shadow is drawn in is
- * *not* the card: a pointer there has left.
+ * Whether a pointer at `point` (window coordinates) is still the floating
+ * Sidebar's: on the card, or on the tooltip one of its rows raised, beside it.
+ * The room the shadow is drawn in is not the card.
  */
 export function sidebarOverlayHolds(
   point: Point,
@@ -482,24 +340,21 @@ export function sidebarOverlayHolds(
   );
 }
 
-/** A Workspace's layout tree, by its editor key, while it is mounted. */
-function treeOf(input: LayoutInput, editorKey: string) {
+export function mountedTree(input: LayoutInput, editorKey: string) {
   return input.trees?.find((one) => one.editorKey === editorKey);
 }
 
-/** Whether a Workspace's layout tree is mounted, by its editor key. */
 function hasTree(input: LayoutInput, editorKey: string): boolean {
-  return treeOf(input, editorKey) !== undefined;
+  return mountedTree(input, editorKey) !== undefined;
 }
 
 /**
- * Where the keys go in a Workspace's tree: the page of the pane with
- * the keys on the tab on screen, while that pane holds its live
- * rendering; else the tree's own UI (a placeholder, or nothing laid out).
+ * Where the keys go in a Workspace's tree: the page of the pane with the keys,
+ * while that pane draws it; else the tree's own UI.
  */
 function treeChild(input: LayoutInput, editorKey: string): ChildIdentity {
   const own = { kind: "tree", editorKey } as const;
-  const tree = treeOf(input, editorKey);
+  const tree = mountedTree(input, editorKey);
   const layout = tree?.layout;
   const pane = focusedPane(layout);
   if (
@@ -509,16 +364,13 @@ function treeChild(input: LayoutInput, editorKey: string): ChildIdentity {
     drawnElsewhere(layout).has(pane.id)
   )
     return own;
-  return pageOfPane(tree.workspaceId, pane);
+  return pageRegion(tree, pane);
 }
 
 /**
- * The most room a tooltip may take in this window: all of it, less the margin
- * `tooltipRect` keeps from each edge.
- *
- * The box is given it as its `max-width` and `max-height`, so one that would
- * not fit wraps to this width and stops at this height as it is laid out,
- * rather than being clamped after it was measured.
+ * The most room a tooltip may take. The box is given it as its `max-width` and
+ * `max-height`, so one that would not fit wraps as it is laid out rather than
+ * being clamped after it was measured.
  */
 export function tooltipRoom(windowSize: Size): Size {
   return {
@@ -528,150 +380,75 @@ export function tooltipRoom(windowSize: Size): Size {
 }
 
 /**
- * Where a tooltip goes: beside the row it is about, inside the window.
- *
- * Against the *window*, not the Sidebar's column, so the sentence runs out
- * over the editor the way a tooltip is supposed to, and "does it fit" is not
- * a question about a 40px column.
- *
- * **Beside the row, and never under it.** The rows are stacked, so a box under
- * one is a box over the next: the thing a person's pointer is already moving
- * towards is covered by the answer to what they just pointed at, and they have
- * to dodge it to click. Out to the side there is an editor, which is the one
- * direction in this window with room to spare.
- *
- * Two rules, in order:
- *
- * - **Flip** to the anchor's leading side when the trailing side has no room —
- *   not to a squeezed version of the same side. A tooltip is one rectangle
- *   with one width, and narrowing it to fit is how a sentence becomes a
- *   ribbon.
- * - **Clamp** to the window, which is the last word. A flip can still land out
- *   of bounds when the anchor is itself near an edge, and off-window is the
- *   one result that is never readable. A box too wide for either side of the
- *   row ends against the window's trailing edge, still beside the row.
- *
- * The cross-axis is the anchor's own top, clamped, so the box starts level
- * with the row and the eye has one line to follow from the mark to the words.
- * A row near the foot of the window moves the box *up* — it is the only
- * direction the clamp can move it — so nothing is ever placed below the row
- * it is about.
- *
- * **Outside the Sidebar, and never over its rows.** Given the Sidebar's
- * visible trailing edge (`column`, see `sidebarTrailingEdge`), the box starts
- * past it, whatever inside the row it is about — an Issue mark half way along
- * a row would put its sentence over the rest of that row and the rows below.
- * There is no flip then: the leading side is the rows. Only the window's own
- * edge can bring it back over them, in a window too narrow for both.
+ * Where a tooltip goes: beside the row it is about, level with its top, past
+ * the Sidebar's visible trailing edge (`column`), so that it covers neither its
+ * row nor the next, which the pointer is moving towards. Only the window's edge
+ * brings it back: up at the foot, and a box too wide against the trailing edge.
  */
 export function tooltipRect(
   windowSize: Size,
-  placement: TooltipPlacement,
-  column?: number,
+  { anchor, size }: TooltipPlacement,
+  column: number,
 ): LayoutRect {
-  const { anchor, size } = placement;
-  // Never wider or taller than the window itself: everything below is
-  // about *where* it goes, and a rectangle bigger than the window has no
-  // position that is inside it.
+  // A rectangle bigger than the window has no position inside it.
   const width = Math.min(Math.round(size.width), windowSize.width);
   const height = Math.min(Math.round(size.height), windowSize.height);
   const lastX = Math.max(0, windowSize.width - width - TOOLTIP_MARGIN);
   const lastY = Math.max(0, windowSize.height - height - TOOLTIP_MARGIN);
-
-  if (column !== undefined) {
-    return {
-      x: clamp(
-        Math.max(anchor.x + anchor.width, column) + TOOLTIP_GAP,
-        TOOLTIP_MARGIN,
-        lastX,
-      ),
-      y: clamp(anchor.y, TOOLTIP_MARGIN, lastY),
-      width,
-      height,
-    };
-  }
-  const right = anchor.x + anchor.width + TOOLTIP_GAP;
-  // Flipped to the anchor's leading side when the trailing side would run
-  // past the window's edge.
-  const x = right > lastX ? anchor.x - TOOLTIP_GAP - width : right;
   return {
-    x: clamp(x, TOOLTIP_MARGIN, lastX),
+    x: clamp(
+      Math.max(anchor.x + anchor.width, column) + TOOLTIP_GAP,
+      TOOLTIP_MARGIN,
+      lastX,
+    ),
     y: clamp(anchor.y, TOOLTIP_MARGIN, lastY),
     width,
     height,
   };
 }
 
-/**
- * Which Workspace's layout tree is on screen, if any: in the editor area,
- * or as the Orchestrator's Terminal tab.
- */
+/** The editor key of the Workspace whose layout tree is on screen. */
 export function onScreenTree(input: LayoutInput): string | undefined {
   const surface = input.state.surface;
   if (surface.kind !== "editor") return undefined;
   return hasTree(input, surface.editorKey) ? surface.editorKey : undefined;
 }
 
-/**
- * What is in the editor area as a region the keyboard can go to: what the
- * Workspace's tree it shows gives the keys to.
- */
 function editorChild(input: LayoutInput): ChildIdentity | undefined {
   const treeKey = onScreenTree(input);
   return treeKey === undefined ? undefined : treeChild(input, treeKey);
 }
 
 /**
- * Which region the keys go to — by identity.
- *
- * A standing question owns the keyboard for as long as it stands; it is on top
- * of everything and taking focus out of it would leave a dialog on screen that
- * no key reaches. Otherwise it is the editor on screen, unless the selection
- * says the Agent or the Sidebar.
+ * Which region the keys go to. A standing question owns them for as long as it
+ * stands: taking focus out of it would leave a dialog on screen that no key
+ * reaches.
  */
 export function keyboardChild(input: LayoutInput): ChildIdentity {
   if (input.picker) return { kind: "picker" };
   if (input.state.keyboard === "sidebar") return { kind: "sidebar" };
   if (input.state.keyboard === "agents") {
-    // Only where there is one to type into. The Agents region is drawn for
-    // the `agent` arrangement and for nothing else, and handing
-    // the keys to a region that is not on screen is the invisible focus
-    // — so anything else falls to the window's own ground, which is
-    // always there.
+    // Handing the keys to a region that is not on screen is the invisible
+    // focus, so anything else falls to the window's own ground, which is always
+    // there.
     return agentsVisible(input.state) ? { kind: "agents" } : { kind: "shell" };
   }
   return editorChild(input) ?? { kind: "shell" };
 }
 
-/** Whether the Agents region is drawn at all: the Orchestrator row. */
 function agentsVisible(state: LayoutState): boolean {
   return state.surface.kind === "agent";
 }
 
 /**
- * The window's regions, in the order the document draws them, lowest first.
+ * The window's regions, in the order the document draws them, lowest first: by
+ * kind, the same whatever is on screen, since moving a region's element would
+ * reset what it holds and reload a frame in it. What floats over the content
+ * (the Sidebar, a popover, a sheet) is lifted by its tier (`--z-*`,
+ * `tokens.css`), not by this list.
  *
- * The order is the same whatever is on screen: the window's own ground and
- * title bar, the Sidebar, the Agents, each Workspace's tree and its pages,
- * every Editor. A Workspace whose pages are discarded
- * (`WorkspaceTree.discarded`) has none of its tree's regions but its
- * extensions' pages (`DISCARD_KEEPS`). The document keeps each
- * region's element where it is (moving one would reset what it holds, and
- * reload a frame in it), so the order is by kind, and it is right wherever
- * two regions on screen overlap: a Workspace's terminal is over the
- * Orchestrator's board (the Terminal tab) and under a page host's strip, an
- * Editor is over the board (the Editor tab) and under the strip.
- *
- * A region that is not on screen is still laid out — at the rectangle it
- * would have, or the content area's — and kept, hidden, while its Workspace
- * lives, so coming back to it is a move rather than a reflow.
- *
- * The Sidebar, floating (`state.sidebar.overlay`) or docked, is drawn over
- * the content by its layer (`--z-sidebar`), not by moving in this list.
- * Everything else DevHub draws over the content — a pane's popover or menu,
- * the status bar and its card, a sheet, the notices, the tooltip — is placed
- * by the document's stacking order (`--z-*`, `tokens.css`), in the layer of
- * what opened it, not by this list.
+ * A region that is not on screen is still laid out, hidden, so coming back to
+ * it is a move rather than a reflow.
  */
 export function windowRegions(input: LayoutInput): readonly PlacedChild[] {
   const { windowSize, state } = input;
@@ -687,18 +464,14 @@ export function windowRegions(input: LayoutInput): readonly PlacedChild[] {
       rect: sidebarRect(input),
       visible: true,
     },
-    // The Orchestrator's row before a Workspace is open at its folder: its
-    // board and Start. Every Agent is at its pane, a page of a tree.
+    // Every Agent is at its pane, a page of a tree.
     {
       identity: { kind: "agents" },
       rect: surfaceRect(input),
       visible: agentsVisible(state),
     },
   ];
-  // Every live Workspace's tree: the one on screen in the editor's
-  // rectangle, or over the board's body (the Terminal tab); every other
-  // hidden in the editor's. Its own UI first, then each page's renderer
-  // over it at its live pane.
+  // Its own UI first, then each page's renderer over it.
   const onScreen = onScreenTree(input);
   const pageChildren: PlacedChild[] = [];
   const treeRegions = new Map<WorkspaceId, PlacedChild>();
@@ -706,14 +479,14 @@ export function windowRegions(input: LayoutInput): readonly PlacedChild[] {
     const { editorKey } = tree;
     const rect = editorRect;
     const visible = editorKey === onScreen;
-    // A discarded tree is laid again as soon as it is on screen, before
-    // main has said it lives (a move the document foresaw).
+    // Laid again as soon as it is on screen, before main has said it lives (a
+    // move the document foresaw).
     if (tree.discarded === true && !visible) {
       pageChildren.push(
         ...pageRegions(tree, rect, false, input).filter(
           (child) =>
             child.identity.kind === "page" &&
-            DISCARD_KEEPS.has(child.identity.of),
+            DISCARD_KEEPS.has(child.identity.page.content.kind),
         ),
       );
       continue;
@@ -727,17 +500,14 @@ export function windowRegions(input: LayoutInput): readonly PlacedChild[] {
     treeRegions.set(tree.workspaceId, own);
     pageChildren.push(...pageRegions(tree, rect, visible, input));
   }
-  // By identity, over every tree at once, so the order is the same whatever
-  // moves: a page whose pane moves to another tab, or whose Workspace moves
-  // in the list, is the same element in the same place.
+  // By identity, over every tree at once, so a page whose pane or Workspace
+  // moves is the same element in the same place.
   children.push(
     ...pageChildren.sort((a, b) =>
       byCodeUnit(regionKey(a.identity), regionKey(b.identity)),
     ),
   );
-  // Every Editor page, over its tree (after every page, so what it
-  // draws is over its windows), shown with it; one whose tree is not
-  // mounted hidden at the content area's size.
+  // After every page, so what an Editor page draws is over its windows.
   for (const workspaceId of input.editors ?? []) {
     const tree = treeRegions.get(workspaceId);
     children.push({
@@ -750,11 +520,8 @@ export function windowRegions(input: LayoutInput): readonly PlacedChild[] {
 }
 
 /**
- * Where a tree's panes go in its rectangle: under the tab strip (drawn
- * with one tab too, so a second tab moves no pane) and inside the gap at
- * the body's left, right and bottom, each tab's by `layOutPixels` — the
- * one placement the tree's own UI draws its seams and placeholders by too.
- * A zoomed pane has the same body: the same gap and corners.
+ * Where each tab's panes go in the tree's rectangle: under the tab strip (drawn
+ * with one tab too, so a second tab moves no pane) and inside the gap.
  */
 export function treePanes(
   layout: WorkspaceLayout,
@@ -768,35 +535,26 @@ export function treePanes(
     width: Math.max(0, under.width - 2 * PANE_INSET),
     height: Math.max(0, under.height - PANE_INSET),
   };
-  return layout.tabs.map((tab, index) =>
-    layOutPixels(
-      tab,
-      body,
-      PANE_SEAM,
-      dividing?.tab === index ? dividing : undefined,
-    ),
-  );
+  return layout.tabs.map((tab) => layOutPixels(tab, body, PANE_SEAM, dividing));
 }
 
 /**
- * The sizes a dragged split is drawn with (`treePanes`), which are the ones
- * main is told when it is let go: the tree may give less than the pointer
- * asks for (a pane fixed in size gives way to the others' least,
- * `splitShares`). A split that is not on screen any more has none, and is
- * told as it was asked for: main refuses it, with the reason (`divide`).
+ * The sizes a dragged split is drawn with, which are the ones main is told when
+ * it is let go: the tree may give less than the pointer asks for
+ * (`splitShares`). A split not on screen any more is told as it was asked for:
+ * main refuses it, with the reason (`divide`).
  */
 export function dividedSizes(
   layout: WorkspaceLayout,
   rect: LayoutRect,
   dividing: TreeDividing,
 ): readonly number[] {
-  const drawn = treePanes(layout, rect, dividing)[dividing.tab]?.seams.find(
-    ({ path }) => pathKey(path) === dividing.path,
-  );
+  const drawn = treePanes(layout, rect, dividing)
+    .flatMap(({ seams }) => seams)
+    .find(({ splitId }) => splitId === dividing.splitId);
   return drawn?.sizes ?? dividing.sizes;
 }
 
-/** What is being divided in a Workspace's tree; undefined: nothing, or another's. */
 export function dividingIn(
   { dividing }: Pick<LayoutInput, "dividing">,
   workspaceId: WorkspaceId,
@@ -805,10 +563,8 @@ export function dividingIn(
 }
 
 /**
- * Each page's renderer in a tree: at the pane holding its live
- * rendering, shown while the tree is, that pane's tab is the one on
- * screen and no other pane of it is zoomed; else kept, hidden, at that
- * pane's rectangle in its own tab.
+ * Each page's renderer in a tree, at the pane that draws it; one not shown is
+ * kept, hidden, at that pane's rectangle in its own tab.
  */
 function pageRegions(
   tree: WorkspaceTree,
@@ -821,17 +577,19 @@ function pageRegions(
   const dividing = dividingIn(input, tree.workspaceId);
   const panes = treePanes(layout, rect, dividing);
   const elsewhere = drawnElsewhere(layout);
+  const onScreen = tabOnScreen(layout);
   const out: PlacedChild[] = [];
   layout.tabs.forEach((tab, index) => {
     for (const pane of panesOfTab(tab)) {
       if (elsewhere.has(pane.id)) continue;
       const at = panes[index]!.panes.get(pane.id);
       out.push({
-        identity: pageOfPane(tree.workspaceId, pane),
-        rect: at ?? (tab.zoomed && panes[index]!.panes.get(tab.zoomed)) ?? rect,
+        identity: pageRegion(tree, pane),
+        rect:
+          at ?? (tab.zoomedId && panes[index]!.panes.get(tab.zoomedId)) ?? rect,
         visible:
           treeVisible &&
-          index === layout.active &&
+          tab === onScreen &&
           // A pane a zoom hides has no place.
           at !== undefined,
       });
@@ -840,54 +598,27 @@ function pageRegions(
   return out;
 }
 
-/** The region of the page a pane shows. */
-export function pageOfPane(
-  workspaceId: WorkspaceId,
+export function pageRegion(
+  tree: WorkspaceTree,
   pane: PaneNode,
 ): Extract<ChildIdentity, { readonly kind: "page" }> {
   return {
     kind: "page",
-    workspaceId,
-    ...kindPage(pane.of, pageHeld(pane)),
-    pane: pane.id,
+    workspaceId: tree.workspaceId,
+    paneId: pane.id,
+    page: pageOf(tree, pane.pageId),
   };
 }
 
-/**
- * What a page's region is keyed by: it stays mounted, and in its place
- * among the regions, while this stays. Its page, which keeps its renderer
- * whatever pane draws it — except a browser's: a tab's page (its view)
- * is main's, laid to the slot (`browserPlaces.ts`), not the region's, and what
- * the region draws is its pane's chrome (the tab strip, the toolbar) round
- * whichever tab the pane shows. So it is the pane's, and showing another
- * tab changes only which page is laid in its slot.
- */
-export function regionPage(
-  identity: Extract<ChildIdentity, { readonly kind: "page" }>,
-): PageName {
-  return VIEWS[identity.of] ? identity.pane : identity.page;
-}
-
-/** The browser tab a region shows, by its number; none for any other region. */
-export function browserTabNumber(
-  identity: ChildIdentity,
-): BrowserTabId | undefined {
-  return identity.kind === "page" && identity.of === "browser"
-    ? identity.page
+/** The browser page a region is of; undefined: it is of none. */
+export function browserPageIn(identity: ChildIdentity): PageId | undefined {
+  return identity.kind === "page" && isPageOf(identity.page, "browser")
+    ? identity.page.id
     : undefined;
 }
 
-/** Whether a region shows tab `tab` of the Workspace's browser. */
-export function showsBrowserTab(
-  identity: ChildIdentity,
-  at: { readonly workspaceId: WorkspaceId; readonly tab: BrowserTabId },
-): boolean {
-  return (
-    identity.kind === "page" &&
-    identity.workspaceId === at.workspaceId &&
-    browserTabNumber(identity) === at.tab
-  );
-}
+/** The key of a page whose region is its own (`regionKey`). */
+export const ownPageKey = (id: PageId): string => `page:${id}`;
 
 /**
  * The key a region is mounted, registered and marked by
@@ -898,7 +629,13 @@ export function regionKey(identity: ChildIdentity): string {
     case "tree":
       return `tree:${identity.editorKey}`;
     case "page":
-      return pageKey(identity.workspaceId, identity.of, regionPage(identity));
+      // It stays mounted while this stays. A page's region is the page's,
+      // whatever pane draws it, except of a strip: such a page is a view of
+      // main's, laid to the slot (`browserPlaces.ts`), and the region draws its
+      // pane's chrome round whichever page the pane shows, so it is the pane's.
+      return PAGE_KIND[identity.page.content.kind].inStrip
+        ? `pane:${identity.paneId}`
+        : ownPageKey(identity.page.id);
     case "editor":
       return `${identity.kind}:${identity.workspaceId}`;
     default:
@@ -906,7 +643,6 @@ export function regionKey(identity: ChildIdentity): string {
   }
 }
 
-/** What is laid under a strip `chromeHeight` tall: the rest, the full width. */
 export function belowChrome(
   slot: LayoutRect,
   chromeHeight: number,

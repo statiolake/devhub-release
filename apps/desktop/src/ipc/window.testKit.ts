@@ -1,5 +1,3 @@
-/** What `ipc/window.ts` declares, whole, for the tests that make one. */
-
 import type { LayoutState } from "../model/windowLayout.js";
 import type { WindowArrangementWire } from "./window.js";
 

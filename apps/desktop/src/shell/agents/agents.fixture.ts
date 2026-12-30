@@ -1,7 +1,6 @@
 /**
- * The Agents value a test draws a part of the screen under: every part the
- * app's provider always has is here with nothing in it (no task on the
- * board, no clone known), and the test gives what it is about.
+ * Every part the app's provider always has is here with nothing in it, and the
+ * test gives what it is about.
  */
 
 import { GITHUB_IDLE } from "../../model/githubHealth";
@@ -9,10 +8,10 @@ import { afterEach } from "vitest";
 import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
 import { documentModel } from "../model/documentModel";
 import type { AgentsValue } from "./AgentsContext";
-import type { ConversationAgent } from "./childAgents";
+import type { ConversationAgent, ShownAgent } from "./childAgents";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
 
-/** A part as a test gives it: the real thing, or a stand-in of its shape. */
+/** The real thing, or a stand-in of its shape. */
 type Parts = { readonly [K in keyof AgentsValue]?: unknown };
 
 type Dispatch = AgentsValue["dispatch"];
@@ -23,9 +22,8 @@ const drawing = new WeakMap<Dispatch, Dispatch>();
 let asked = false;
 
 /**
- * `dispatch`, drawn as the document draws it (`DocumentModel.foresee`): what
- * the Orchestrator's pane asks for is shown from the ask on, until the test
- * says what main has (`mainHasSaid`).
+ * `dispatch`, drawn as the document draws it (`DocumentModel.foresee`), until
+ * the test says what main has (`mainHasSaid`).
  */
 function drawn(dispatch: Dispatch): Dispatch {
   let own = drawing.get(dispatch);
@@ -64,7 +62,7 @@ export function agentsValue(parts: Parts = {}): AgentsValue {
   } as AgentsValue;
 }
 
-/** An Agent as its conversation is drawn by: Claude, started and well, unless a case says otherwise. */
+/** Claude, started and well, unless a case says otherwise. */
 export const aConversationAgent = (
   over: Partial<ConversationAgent> = {},
 ): ConversationAgent => ({
@@ -78,5 +76,21 @@ export const aConversationAgent = (
   notStarted: undefined,
   notice: undefined,
   filesHere: false,
+  ...over,
+});
+
+/** At work on what `!12` asked, unless a case says otherwise. */
+export const aShownAgent = (over: Partial<ShownAgent> = {}): ShownAgent => ({
+  ...aConversationAgent({
+    id: anAgentId("agent-2"),
+    name: "!12 の対応",
+    filesHere: true,
+  }),
+  title: "!12 の対応",
+  drawn: { status: "working", unread: undefined },
+  standing: { kind: "turn" },
+  launch: undefined,
+  failure: undefined,
+  failed: false,
   ...over,
 });

@@ -1,9 +1,8 @@
 import { GITHUB_MAX_BACKOFF_MS } from "../shell/githubRest.js";
 import { itemAt } from "../../model/github.testKit.js";
-import { taskId } from "../../model/orchestrationIds.js";
 import { aTask } from "../../model/taskMoment.testKit.js";
 import { NOTHING } from "./invariant.testKit.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import { anAgentId, aTaskId } from "../../model/ids.testKit.js";
 import {
 	type ItemSummary,
 	gitHubItemUrl,
@@ -43,16 +42,14 @@ import {
 import { seeded } from "../../model/random.testKit.js";
 import type { GraphQlAnswer } from "../shell/githubGraphQl.js";
 
-// --- fixtures: a GitHub that answers what is asked (`githubFake.testKit.ts`) ---
-
-/** A source over `github`, with a clock and timers the test runs. */
+/** Its clock and timers are the test's to run. */
 function world(
 	github: GitHub,
 	options: {
 		projects?: string[];
 		linked?: string[];
 		random?: () => number;
-		/** The blind waits armed on the pace, by their base: none when absent. */
+		/** By their base: none when absent. */
 		paced?: number[];
 	} = {},
 ) {
@@ -128,7 +125,7 @@ function world(
 		settings,
 		linked,
 		clock,
-		/** Wait out the pending timer and poll, as the app would. */
+		/** As the app would. */
 		async next() {
 			const timer = pending;
 			if (timer === undefined) throw new Error("nothing scheduled");
@@ -144,8 +141,6 @@ function world(
 
 const searches = (asked: { variables: Record<string, unknown> }[]) =>
 	asked.filter((one) => "q" in one.variables);
-
-// --- tests ---------------------------------------------------------------------
 
 describe("the GitHub items", () => {
 	it("asks GitHub for the population: one search, never a whole Project", () => {
@@ -184,7 +179,7 @@ describe("the GitHub items", () => {
 			pulls: ["P9"],
 		});
 		expect(SEARCH_QUERY).toBe("is:open assignee:@me archived:false");
-		// A page alone carries nothing else.
+		// Alone: nothing else with it.
 		const page = githubQuery({ search: { after: "c1" } });
 		expect(page.query).not.toContain("repositoryOwner");
 		expect(page.query).not.toContain("nodes(ids:");
@@ -332,10 +327,9 @@ describe("the GitHub items", () => {
 			commentMarkers: [],
 			authoredByMe: false,
 			checks: { state: "failing", total: 1, failing: 1, pending: 0 },
-			// For the PR row: its diff's size (free with the rest).
+			// For the PR row (free with the rest).
 			additions: 120,
 			deletions: 8,
-			// Where it is to merge, and the repository its head is in.
 			base: "develop",
 			headRepo: "someone/fork",
 			// The commit its checks are of.
@@ -497,13 +491,13 @@ describe("the GitHub items", () => {
 		);
 		const run = world({ assigned, pageSize: 2 });
 		expect(run.source.state().reading).toEqual({
-			of: "assigned",
+			kind: "assigned",
 			page: 1,
 		});
 		await run.next();
 		expect(run.source.items()).toBeUndefined();
 		expect(run.source.state().reading).toEqual({
-			of: "assigned",
+			kind: "assigned",
 			page: 2,
 		});
 		expect(run.delays.at(-1)).toBe(0);
@@ -594,7 +588,7 @@ describe("the GitHub items", () => {
 		expect(run.source.state().state).toBe("active");
 		expect(run.pending?.ms).toBe(0);
 		expect(run.source.items()).toBeUndefined();
-		expect(run.source.state().reading).toEqual({ of: "linked" });
+		expect(run.source.state().reading).toEqual({ kind: "linked" });
 		await run.next();
 		// The pass: the linked card by URL, nothing searched, no Project.
 		expect(searches(run.asked)).toEqual([]);
@@ -630,7 +624,7 @@ describe("the GitHub items", () => {
 			],
 		});
 		expect(
-			reading.observations.get(taskId(1))?.seen.map((one) => one.kind),
+			reading.observations.get(aTaskId(1))?.seen.map((one) => one.kind),
 		).toContain("ci_failing");
 		// The next pass at the interval: one request, the card and its
 		// details together, still nothing searched.
@@ -880,7 +874,7 @@ describe("the GitHub cost", () => {
 	});
 });
 
-/** A source whose GitHub answers each request with `respond`'s value. */
+/** Its GitHub answers each request with `respond`'s value. */
 function raw(
 	respond: (body: {
 		query: string;
@@ -1292,7 +1286,7 @@ const linkedAsked = (one: { variables: Record<string, unknown> }) =>
 		.filter(([name]) => /^u\d+$/u.test(name))
 		.map(([, value]) => String(value));
 
-/** `count` closed Issues no search gives, linked by tasks. */
+/** Closed, linked by tasks: no search gives them. */
 function uncovered(
 	count: number,
 	from = 100,
@@ -1503,7 +1497,7 @@ describe("linked items due a read on demand (due)", () => {
 			unread: [itemAt(missing)],
 		});
 		await expect(run.source.readNow(itemAt(missing))).rejects.toThrow(
-			/がありません。消えたか/u,
+			/がないか、DevHub の使うトークンでは読めません/u,
 		);
 		// Tried this pass: still unread, not tried again until the next.
 		expect(run.source.due()).toEqual({
@@ -1868,7 +1862,7 @@ describe("reading one card on demand (readNow)", () => {
 		const run = world(github);
 		await run.next();
 		await expect(run.source.readNow(itemAt(url(9, "issues")))).rejects.toThrow(
-			/がありません。消えたか/u,
+			/がないか、DevHub の使うトークンでは読めません/u,
 		);
 		// GitHub answered for the card itself: definitive (`CardGoneError`).
 		await expect(
@@ -1939,7 +1933,9 @@ describe("readNow: a card GitHub answers is gone", () => {
 					data: { viewer: { login: ME }, l0: { __typename: "Mystery" } },
 				}),
 		}).readNow(itemAt(card));
-		await expect(read).rejects.toThrow(/がないか、このトークンでは読めません/u);
+		await expect(read).rejects.toThrow(
+			/がないか、DevHub の使うトークンでは読めません/u,
+		);
 		await expect(read).rejects.not.toBeInstanceOf(CardGoneError);
 	});
 

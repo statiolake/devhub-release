@@ -1,21 +1,18 @@
 /**
- * What is typed at a file still being read, told apart (`docs/editor.md`
- * "Files on the Workspace's machine"): a command that is apart from the
- * text (`apart` in the registry) runs at once, so a file that does not come
- * can always be left; everything else waits for the text.
- *
- * The keys are read as the engine reads them (`parser.ts`, over the page's
- * keymap), and nothing runs here: the page gives the engine the keys that
- * run now, and keeps the others to be typed on the text once it is there,
- * where the engine reads them anew. So of what is kept only one thing is
- * followed: whether it started an insert (`inserts`), because what is typed
- * after that is text until `<Esc>`, a `:q` too.
+ * What is typed at a file still being read, told apart (`page/heldTyping.ts`):
+ * a command that is apart from the text (`apart` in the registry) runs at once;
+ * everything else waits for the text. Nothing runs here: the page gives the
+ * engine the keys that run now, and keeps the others to be typed on the text
+ * once it is there, where the engine reads them anew. So of what is kept only
+ * one thing is followed: whether it started an insert (`inserts`), because what
+ * is typed after that is text until `<Esc>`, a `:q` too.
  */
 
 import type { CmdlineState, CmdlineKind } from "./cmdline";
 import { ESCAPE_KEYS, keyChar } from "./keys";
 import {
   awaitedLine,
+  goesOn,
   INITIAL,
   step,
   type Command,
@@ -27,20 +24,14 @@ import { readExLine } from "./ex/parse";
 import type { Registry } from "./registry";
 import type { Key } from "./types";
 
-/** What the keys are read with. */
 export interface UnreadKeys {
   readonly registry: Registry;
   readonly keymap: Keymap;
-  /** An option's value, for the entries bound only while one is on. */
   option(name: string): unknown;
-  /** Whether a line names DevHub's command, not the Editor's. */
   devhubLine(line: string): boolean;
 }
 
-/**
- * What a key came to: the start of a command, one apart from the text, one
- * on it (or none at all), or the command line it opens.
- */
+/** `apart`: a command apart from the text. `text`: one on it, or none at all. */
 type Read = "more" | "apart" | "text" | CmdlineKind;
 
 export class UnreadReader {
@@ -49,12 +40,12 @@ export class UnreadReader {
 
   constructor(private readonly from: UnreadKeys) {}
 
-  /** Whether what is typed now is text: an insert was started and not left. */
+  /** An insert was started and not left. */
   get inserting(): boolean {
     return this.typing;
   }
 
-  /** Nothing typed: the file is another, or what was kept has been given to it. */
+  /** The file is another, or what was kept has been given to it. */
   reset(): void {
     this.parser = INITIAL;
     this.typing = false;
@@ -77,19 +68,18 @@ export class UnreadReader {
     this.parser = INITIAL;
   }
 
-  /** Whether a line of `kind` is apart from the text: every command of a `:` line; never a search. */
+  /** Every command of a `:` line is; never a search. */
   line(kind: CmdlineKind, line: string): boolean {
     if (kind !== ":") return false;
     const read = readExLine(line, this.from.registry, (one) =>
       this.from.devhubLine(one),
     );
     if (read.kind === "devhub") return true;
-    if (read.kind === "action")
-      return (
-        "error" in read.action ||
-        (read.action.kind === "action" &&
-          this.from.registry.findAction(read.action.id)?.apart === true)
-      );
+    if (read.kind === "action") {
+      if ("error" in read.action) return true;
+      const entry = this.from.registry.findNamed(read.action);
+      return entry?.kind === "action" && entry.apart === true;
+    }
     // One that is no command is refused, which needs no text either.
     return read.commands.every(
       ({ entry, error, range }) =>
@@ -122,9 +112,8 @@ export class UnreadReader {
       this.parser = INITIAL;
       return line;
     }
-    if (result.command === undefined)
-      return result.cancelled === true ? "text" : "more";
-    return this.command(result.command);
+    if (goesOn(result)) return "more";
+    return result.command === undefined ? "text" : this.command(result.command);
   }
 
   private command(command: Command): Read {

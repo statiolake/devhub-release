@@ -1,9 +1,8 @@
-/** A whole one of what `model/plan.ts` declares, for the tests that make them. */
-
+import { numberOf } from "./ids.testKit.js";
 import type { Gate } from "./plan.js";
 
-/** A whole `Gate`: a test names what its case is about. */
 export const aGate = (over: Pick<Gate, "id"> & Partial<Gate>): Gate => ({
+  number: numberOf(over.id),
   conditions: [],
   by: { kind: "party", name: "upstream maintainer" },
   createdAt: 0,

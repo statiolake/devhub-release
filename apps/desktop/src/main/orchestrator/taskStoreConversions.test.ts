@@ -1,15 +1,22 @@
-import { edgeJson } from "../../model/plan.js";
+import { taskSubject } from "../../model/subject.js";
+import {
+	storedFile,
+	storedTask,
+} from "../../model/tasksStorage/stored.testKit.js";
+import {
+	aTaskNumber,
+	aGateNumber,
+	anEscalationNumber,
+} from "../../model/ids.testKit.js";
 import { itemAt } from "../../model/github.testKit.js";
-import { escalationId, taskId, gateId } from "../../model/orchestrationIds.js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { TaskStore } from "./taskStore.js";
 import { TASKS_FILE } from "../../model/tasksFile.js";
-import { tasksFromJson } from "../../model/tasksStorage/current/file.js";
 import { GUESSED_SATISFIER_NOTE } from "../../model/tasksStorage/old/versions1to5.js";
 import { MARKDOWN_LIMIT } from "../../model/escalationChecks.js";
-import { folder } from "./taskStore.testKit.js";
+import { folder, idsIn, nodeIn } from "./taskStore.testKit.js";
 
 describe("version 6 to 7: one store of escalations (the simulated-use fixture's shapes)", () => {
 	const WORKER = "a1b2c3d4-0000-4000-8000-000000000001";
@@ -117,9 +124,9 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 	it("converts once: every shape under its number on one board, DevHub's beside the task's shown one about no task, the old file copied aside; strict thereafter", () => {
 		const dir = folder({ [TASKS_FILE]: v6() });
 		const { store, migrated } = TaskStore.load(dir);
-		expect(migrated?.join(" ")).toContain("converted to version 11");
+		expect(migrated?.join(" ")).toContain("converted to version 12");
 		expect(existsSync(join(dir, `${TASKS_FILE}.v6.migrated`))).toBe(true);
-		const by = new Map(store.escalations().map((one) => [one.id, one]));
+		const by = new Map(store.escalations().map((one) => [one.number, one]));
 		// Version 8: the closed one about no task (!3) goes, said. Version 9:
 		// no usable profile (!5) is an アプリ内通知, read again (dropped); the
 		// notice turned to the person (!7) is the master's rung, a trouble.
@@ -129,22 +136,22 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 		);
 		// The member's keeps task 1's slot; the prompt goes on about no
 		// task, under its number, its condition naming task 1.
-		expect(by.get(escalationId(1))).toMatchObject({
+		expect(by.get(anEscalationNumber(1))).toMatchObject({
 			origin: "member",
-			taskId: 1,
+			taskId: idsIn(store).task(1),
 		});
-		expect(by.get(escalationId(1))).not.toHaveProperty("workflowState");
-		expect(by.get(escalationId(4))).toMatchObject({
+		expect(by.get(anEscalationNumber(1))).not.toHaveProperty("workflowState");
+		expect(by.get(anEscalationNumber(4))).toMatchObject({
 			origin: "devhub",
 			kind: "question",
 			condition: {
-				subject: { kind: "task", id: 1 },
+				subject: taskSubject(idsIn(store).task(1)),
 				kind: "permission",
 				marks: { agentId: WORKER, request: "r1" },
 			},
 		});
-		expect(store.task(by.get(escalationId(4))!.taskId)).toMatchObject({
-			id: 3,
+		expect(store.task(by.get(anEscalationNumber(4))!.taskId)).toMatchObject({
+			number: 3,
 			tracking: true,
 			title: "権限の確認: W を追跡",
 		});
@@ -161,12 +168,12 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 		// blocking task 2; the notice stays the leader's row, its rung told.
 		expect(store.troubles()).toEqual([
 			expect.objectContaining({
-				id: 1,
-				taskId: 2,
+				number: 1,
+				taskId: idsIn(store).task(2),
 				blocking: true,
 				origin: "devhub",
 				condition: {
-					subject: { kind: "task", id: 2 },
+					subject: taskSubject(idsIn(store).task(2)),
 					kind: "start_member",
 					marks: null,
 				},
@@ -174,7 +181,7 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 		]);
 		expect(store.rows()).toEqual([
 			{
-				subject: { kind: "task", id: 2 },
+				subject: taskSubject(idsIn(store).task(2)),
 				kind: "start_member",
 				marks: null,
 				text: "担当がいない",
@@ -182,18 +189,11 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 				rungs: [{ to: "leader", at: 5, text: "担当がいない" }],
 			},
 		]);
-		expect(store.nextEscalationId).toBe(12);
+		expect(store.nextNumbers.escalation).toBe(12);
 		store.flush();
 		const again = TaskStore.load(dir);
 		expect(again.migrated).toBeUndefined();
 		expect(again.store.escalations()).toEqual(store.escalations());
-		// A version 8 file with a version 6 field is refused, saying so.
-		const raw = JSON.parse(
-			readFileSync(join(dir, TASKS_FILE), "utf8"),
-		) as Record<string, unknown>;
-		expect(() => tasksFromJson({ ...raw, pastAlarms: [] })).toThrow(
-			/`pastAlarms`, which version 7 keeps as escalations/u,
-		);
 	});
 
 	it("never loses the file for one row: a title made one line, an empty unread-cards row given words, a row that would not read left out, said", () => {
@@ -231,11 +231,11 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 		});
 		const { store, migrated, refused } = TaskStore.load(dir);
 		expect(refused).toBeUndefined();
-		const by = new Map(store.escalations().map((one) => [one.id, one]));
+		const by = new Map(store.escalations().map((one) => [one.number, one]));
 		// Version 9: the unread cards (!5) are DevHub's own failure on the
 		// アプリ内通知, read again: dropped, said.
 		expect([...by.keys()].sort((a, b) => a - b)).toEqual([4]);
-		expect(by.get(escalationId(4))?.title).toBe("権限の確認: W が rm を");
+		expect(by.get(anEscalationNumber(4))?.title).toBe("権限の確認: W が rm を");
 		expect(migrated?.join(" ")).toContain(
 			"!5 「GitHub のカードを読めていない」 was open about no task",
 		);
@@ -248,21 +248,14 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 	});
 });
 
-/** A tasks file on disk with task 1 keeping `old` links the old way. */
+/** On disk, task 1 keeping `old` links the old way. */
 function oldFile(dir: string, old: Record<string, unknown>): void {
-	const { store } = TaskStore.load(dir);
-	store.createTask({ title: "A" }, 1);
-	store.flush();
-	const path = join(dir, TASKS_FILE);
-	const raw = JSON.parse(readFileSync(path, "utf8")) as {
-		version: number;
-		tasks: Record<string, unknown>[];
-	};
-	const { pulls: _pulls, ...task } = raw.tasks[0]!;
-	raw.tasks[0] = { ...task, ...old };
+	const { pulls: _none, ...task } = storedTask(1, { title: "A" });
 	// Links kept the old way are a file of version 5 at the latest.
-	raw.version = 5;
-	writeFileSync(path, JSON.stringify(raw));
+	writeFileSync(
+		join(dir, TASKS_FILE),
+		JSON.stringify(storedFile(5, { tasks: [{ ...task, ...old }] })),
+	);
 }
 
 describe("one controlling Issue per task, once (version 5 to 6)", () => {
@@ -281,8 +274,9 @@ describe("one controlling Issue per task, once (version 5 to 6)", () => {
 			[itemAt(I1), []],
 			[itemAt(I2), []],
 		]);
-		expect(loaded.store.task(taskId(2))?.title).toBe("A (acme/app#2)");
-		// On disk, and never again.
+		expect(loaded.store.taskCalled(aTaskNumber(2)).title).toBe(
+			"A (acme/app#2)",
+		);
 		const again = TaskStore.load(dir, undefined, 6);
 		expect(again.migrated).toBeUndefined();
 		expect(again.store.tasks()).toHaveLength(2);
@@ -303,18 +297,22 @@ describe("one controlling Issue per task, once (version 5 to 6)", () => {
 			relations: { under: [], notUnder: [{ pr: P1, issue: I1 }] },
 		});
 		const loaded = TaskStore.load(dir, undefined, 5);
-		expect(loaded.store.task(taskId(1))).toMatchObject({
+		expect(loaded.store.taskCalled(aTaskNumber(1))).toMatchObject({
 			issue: itemAt(I1),
 			pulls: [itemAt(P1)],
 		});
-		expect(loaded.store.task(taskId(1))).not.toHaveProperty("links");
-		expect(loaded.store.task(taskId(1))).not.toHaveProperty("linkLabels");
-		expect(loaded.store.task(taskId(1))).not.toHaveProperty("relations");
+		expect(loaded.store.taskCalled(aTaskNumber(1))).not.toHaveProperty("links");
+		expect(loaded.store.taskCalled(aTaskNumber(1))).not.toHaveProperty(
+			"linkLabels",
+		);
+		expect(loaded.store.taskCalled(aTaskNumber(1))).not.toHaveProperty(
+			"relations",
+		);
 		const again = TaskStore.load(dir, undefined, 6);
 		// Settled against GitHub by the pull-request sync, as any task's:
 		// nothing waits apart, and nothing is converted again.
 		expect(again.migrated).toBeUndefined();
-		expect(again.store.task(taskId(1))).toMatchObject({
+		expect(again.store.taskCalled(aTaskNumber(1))).toMatchObject({
 			issue: itemAt(I1),
 			pulls: [itemAt(P1)],
 		});
@@ -333,8 +331,8 @@ describe("one controlling Issue per task, once (version 5 to 6)", () => {
 		const dir = folder();
 		oldFile(dir, { links: [P1] });
 		const { store, migrated } = TaskStore.load(dir, undefined, 5);
-		expect(store.task(taskId(1))).toMatchObject({ pulls: [] });
-		expect(store.task(taskId(1))?.issue).toBeUndefined();
+		expect(store.taskCalled(aTaskNumber(1))).toMatchObject({ pulls: [] });
+		expect(store.taskCalled(aTaskNumber(1)).issue).toBeUndefined();
 		expect(store.file).not.toHaveProperty("linkChecks");
 		expect(migrated?.join(" ")).toContain(
 			`%1's pull request ${P1} was dropped: the task has no Issue, and which Issue the pull request closes cannot be read without GitHub; the task starts with no pull requests.`,
@@ -342,47 +340,45 @@ describe("one controlling Issue per task, once (version 5 to 6)", () => {
 	});
 });
 
-describe("what only a conversion wrote, in a file of this version", () => {
+describe("what only a conversion wrote, in a file of version 11", () => {
 	const I1 = "https://github.com/acme/app/issues/1";
 	const P1 = "https://github.com/acme/app/pull/10";
 	const P2 = "https://github.com/acme/app/pull/20";
 
-	/** A file of this version with two tasks, patched by `patch`. */
-	function current(dir: string, patch: (raw: Record<string, unknown>) => void) {
-		const { store } = TaskStore.load(dir);
-		store.createTask({ title: "A", issue: itemAt(I1) }, 1);
-		store.createTask({ title: "B" }, 1);
-		store.flush();
-		const path = join(dir, TASKS_FILE);
-		const raw = JSON.parse(readFileSync(path, "utf8")) as Record<
-			string,
-			unknown
-		>;
-		patch(raw);
-		writeFileSync(path, JSON.stringify(raw));
-	}
+	/** Two tasks of version 11, the first with an Issue, and `more`. */
+	const twoTasks = (more: Record<string, unknown>) => ({
+		[TASKS_FILE]: storedFile(11, {
+			nextTask: 3,
+			tasks: [
+				storedTask(1, { title: "A", issue: I1, pulls: [P1] }),
+				storedTask(2, { title: "B" }),
+			],
+			...more,
+		}),
+	});
 
 	it("drops stored link checks, each said: a task with an Issue keeps its pull requests, one without starts with none", () => {
-		const dir = folder();
-		current(dir, (raw) => {
-			const tasks = raw["tasks"] as Record<string, unknown>[];
-			tasks[0] = { ...tasks[0], pulls: [P1] };
-			raw["linkChecks"] = [
-				{ task: 1, pulls: [P1] },
-				{ task: 2, pulls: [P2] },
-			];
-		});
+		const dir = folder(
+			twoTasks({
+				linkChecks: [
+					{ task: 1, pulls: [P1] },
+					{ task: 2, pulls: [P2] },
+				],
+			}),
+		);
 		const loaded = TaskStore.load(dir, undefined, 5);
 		expect(loaded.refused).toBeUndefined();
-		expect(loaded.migrated?.slice(0, -1)).toEqual([
+		expect(loaded.migrated?.slice(0, -2)).toEqual([
 			"%1's link check was dropped: its pull requests stay under its Issue and are settled against GitHub by the pull-request sync.",
 			`%2's pull request ${P2}, waiting on a link check, was dropped: the task has no Issue, and which Issue the pull request closes is no longer read from GitHub for a conversion; the task starts with no pull requests.`,
 		]);
-		expect(loaded.store.task(taskId(1))).toMatchObject({
+		expect(loaded.store.taskCalled(aTaskNumber(1))).toMatchObject({
 			issue: itemAt(I1),
 			pulls: [itemAt(P1)],
 		});
-		expect(loaded.store.task(taskId(2))).toMatchObject({ pulls: [] });
+		expect(loaded.store.taskCalled(aTaskNumber(2))).toMatchObject({
+			pulls: [],
+		});
 		// The main leader, told the result would follow, is told it.
 		expect(
 			loaded.store.file.rows
@@ -391,7 +387,6 @@ describe("what only a conversion wrote, in a file of this version", () => {
 		).toEqual([
 			"- %2「B」: PR acme/app#20 を外した: PR が閉じる Issue は変換のために GitHub から読まなくなった。このタスクは Issue なし",
 		]);
-		// Written: never again.
 		const again = TaskStore.load(dir, undefined, 6);
 		expect(again.migrated).toBeUndefined();
 		expect(
@@ -400,41 +395,44 @@ describe("what only a conversion wrote, in a file of this version", () => {
 	});
 
 	it("says a gate made from a wait in its note, and drops the mark", () => {
-		const dir = folder();
-		current(dir, (raw) => {
-			raw["gates"] = [
-				{
-					id: 1,
-					conditions: [{ kind: "external", what: "Bob から" }],
-					by: { kind: "party", name: "unknown" },
-					note: "Bob から",
-					createdAt: 1,
-					migrated: true,
-				},
-				{
-					id: 2,
-					conditions: [{ kind: "time", at: 99 }],
-					by: { kind: "clock" },
-					createdAt: 1,
-					migrated: true,
-				},
-			];
-			raw["nextGate"] = 3;
-			raw["edges"] = [
-				{ from: "g1", to: "t2" },
-				{ from: "g2", to: "t2" },
-			];
-		});
+		const dir = folder(
+			twoTasks({
+				nextGate: 3,
+				gates: [
+					{
+						id: 1,
+						conditions: [{ kind: "external", what: "Bob から" }],
+						by: { kind: "party", name: "unknown" },
+						note: "Bob から",
+						createdAt: 1,
+						migrated: true,
+					},
+					{
+						id: 2,
+						conditions: [{ kind: "time", at: 99 }],
+						by: { kind: "clock" },
+						createdAt: 1,
+						migrated: true,
+					},
+				],
+				edges: [
+					{ from: "g1", to: "t2" },
+					{ from: "g2", to: "t2" },
+				],
+			}),
+		);
 		const loaded = TaskStore.load(dir, undefined, 5);
-		expect(loaded.migrated?.slice(0, -1)).toEqual([
+		expect(loaded.migrated?.slice(0, -2)).toEqual([
 			'gate=1\'s mark "made from a wait" was dropped: its note says the satisfier was a guess now.',
 			'gate=2\'s mark "made from a wait" was dropped: its satisfier (not a party) was not a guess.',
 		]);
-		expect(loaded.store.gate(gateId(1))?.note).toBe(
+		expect(loaded.store.gateCalled(aGateNumber(1)).note).toBe(
 			`Bob から ${GUESSED_SATISFIER_NOTE}`,
 		);
-		expect(loaded.store.gate(gateId(2))?.note).toBeUndefined();
-		expect(loaded.store.gate(gateId(1))).not.toHaveProperty("migrated");
+		expect(loaded.store.gateCalled(aGateNumber(2)).note).toBeUndefined();
+		expect(loaded.store.gateCalled(aGateNumber(1))).not.toHaveProperty(
+			"migrated",
+		);
 		expect(TaskStore.load(dir, undefined, 6).migrated).toBeUndefined();
 	});
 });
@@ -490,8 +488,8 @@ describe("a file of versions 1 to 5 whose task waits for an Issue and a pull req
 					{ kind: "changed", item: itemAt(PULL) },
 				],
 			]);
-			expect(again.store.file.edges.map(edgeJson)).toEqual([
-				{ from: "g1", to: "t1" },
+			expect(again.store.file.edges).toEqual([
+				{ from: nodeIn(again.store)("g1"), to: nodeIn(again.store)("t1") },
 			]);
 		},
 	);

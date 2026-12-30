@@ -1,6 +1,6 @@
+import { anEscalationId, anEscalationNumber } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { answerReader, siftPrompt } from "./answerSifting.js";
-import { escalationId } from "./orchestrationIds.js";
 
 describe("who reads the master's worded answer", () => {
   it("is asked with the question, its choices and the answer", () => {
@@ -14,7 +14,8 @@ describe("who reads the master's worded answer", () => {
         },
       },
       {
-        escalation: escalationId(3),
+        escalationId: anEscalationId(3),
+        number: anEscalationNumber(3),
         at: 2,
         title: "DB を移すか",
         answers: [{ text: "静かな時間に", option: "今夜" }],

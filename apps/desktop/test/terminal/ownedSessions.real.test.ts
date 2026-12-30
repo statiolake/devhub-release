@@ -1,8 +1,6 @@
 /**
  * The sessions DevHub made on a real tmux server (`terminal/ownedSessions.ts`,
- * `terminal/olderSessions.ts`): a session DevHub created is still there for
- * the next launch, one it did not create is never touched, and what an
- * earlier DevHub left is taken in with its programs running on.
+ * `terminal/olderSessions.ts`).
  */
 
 import {
@@ -11,20 +9,24 @@ import {
   OWNER,
   OTHER_OWNER,
 } from "../../src/main/terminal/tmux.testKit";
-import { anAgentId, aWorkspaceId } from "../../src/model/ids.testKit";
+import { aPtyId, anAgentId, aWorkspaceId } from "../../src/model/ids.testKit";
 import { needs } from "../../src/model/needs.testKit";
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { AgentSessions } from "../../src/main/agent/sessions";
 import {
   workspaceDigest,
   SCRATCH_SESSION,
 } from "../../src/main/pty/tmux/legacySessions";
 import { PTY_SESSION } from "../../src/main/pty/tmux/names";
+import { sendsFor } from "../../src/main/pty/tmux/input";
 import { tmuxPtyServers } from "../../src/main/pty/tmux/tmuxPtyServer";
+import { MachineProcesses } from "../../src/main/terminal/machineProcesses";
+import { ptyWindowTarget } from "../../src/main/terminal/ptyWindows";
 import { isMarked } from "../../src/main/terminal/tmuxSessions";
 import {
+  SLEEPER,
   stopFixtures,
   fixture,
   serverUp,
@@ -46,9 +48,8 @@ describe(
   { timeout: 30_000, ...needs(lacksTmux) },
   () => {
     /**
-     * What a socket change does with the socket it leaves
-     * (`shell/socketChange.ts`): this DevHub's PTYs end, and nothing else,
-     * though another DevHub's are windows of the same session.
+     * Another DevHub's PTYs are windows of the same session
+     * (`shell/socketChange.ts`).
      */
     it("leaving a socket, ends its own there and no other's", async () => {
       const test = fixture("leaving");
@@ -65,7 +66,7 @@ describe(
           workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000c1"),
           root: realpathSync(test.home),
         },
-        { file: "/bin/sh", args: ["-c", "exec sleep 600"], env: {} },
+        SLEEPER,
       );
       tmuxOutside(test.socket, ["new-session", "-d", "-s", "foreign"]);
 
@@ -93,18 +94,9 @@ describe(
     });
 
     /**
-     * The other half of the pair above: what a close ends, a quit keeps.
-     *
-     * Quitting detaches clients and kills nothing, so the sessions are still
-     * on the socket afterwards and the next launch adopts them rather than
-     * building new ones — which is what makes coming back find the same shells
-     * with the same scrollback and the same Agents mid-turn.
-     *
-     * That quitting takes no other route is pinned in `surfaces.test.ts`,
-     * where `detachAll` is shown never to reach the runtime at all. What is
-     * proved here is the end of it that a person would notice: a second
-     * runtime on the same socket finds everything, including which Agent
-     * belongs to which workspace.
+     * Coming back then finds the same shells with the same scrollback and the
+     * same Agents mid-turn. That quitting never reaches the runtime is held in
+     * `surfaces.test.ts`.
      */
     it("leaves its sessions on the socket for the next launch to adopt", async () => {
       const test = fixture("quitkeeps");
@@ -125,9 +117,7 @@ describe(
         runs: "cli",
       });
 
-      // A fresh runtime on the same socket is what the next launch is: it
-      // adopts what is there rather than rebuilding it, which is only true if
-      // quitting left it there.
+      // A fresh runtime on the same socket is what the next launch is.
       const relaunched = fixture("quitkeeps2");
       const adopted = aTmuxRuntime(
         { home: test.home, socket: test.socket, tmux: TMUX as string },
@@ -159,22 +149,62 @@ describe(
       );
       const listed = await other.owned.markedSessions();
       const pty = listed.find((one) => one.record.kind === "pty");
-      // Whose it is, said: the first DevHub's.
       expect(pty?.owner).toBe(OWNER);
       await expect(
         other.owned.closeMarkedSession(pty!.record),
       ).rejects.toMatchObject({ code: "conflict" });
+      // Nor does it list it, type into it or end it.
+      expect(await listAgents(other)).toEqual([]);
+      const id = aPtyId(FIRST_PTY.agentId);
+      await expect(
+        other.ptySend(id, sendsFor({ kind: "text", text: "x" }, "argv")),
+      ).rejects.toMatchObject({ code: "conflict" });
+      await expect(other.ptyKill(id)).rejects.toMatchObject({
+        code: "conflict",
+      });
       expect((await listAgents(test.runtime)).map((one) => one.id)).toEqual([
-        FIRST_PTY.agentId,
+        id,
       ]);
       // The PTY session itself is the server's: no sweep closes it.
       const session = listed.find((one) => one.record.kind === "pty-session");
       await expect(
         test.runtime.owned.closeMarkedSession(session!.record),
       ).rejects.toMatchObject({ code: "conflict" });
-      // Its own DevHub closes it.
       await test.runtime.owned.closeMarkedSession(pty!.record);
       expect(await listAgents(test.runtime)).toEqual([]);
+    });
+
+    it("does not end the pane that came under a PTY's id while its end was made ready", async () => {
+      const test = fixture("sameid");
+      await serverUp(test);
+      const id = aPtyId(FIRST_PTY.agentId);
+      const target = ptyWindowTarget(id);
+      const pane = () =>
+        tmuxRead(test.socket, ["display-message", "-p", "-t", target, "#D"]);
+      const first = pane();
+      const tree = vi
+        .spyOn(MachineProcesses.prototype, "tree")
+        .mockImplementationOnce(async () => {
+          tmuxOutside(test.socket, [
+            "split-window",
+            "-t",
+            target,
+            "exec sleep 600",
+            ";",
+            "kill-pane",
+            "-t",
+            first.trim(),
+          ]);
+          return [];
+        });
+      try {
+        await expect(test.runtime.ptyKill(id)).rejects.toMatchObject({
+          code: "conflict",
+        });
+      } finally {
+        tree.mockRestore();
+      }
+      expect(pane()).not.toBe(first);
     });
 
     it("adopts a session from before owners, and only then may close it", async () => {
@@ -183,8 +213,7 @@ describe(
       const root = realpathSync(join(test.home, "workspace"));
       const workspaceId = "00000000-0000-4000-8000-000000000072";
       await serverUp(test);
-      // A Workspace's terminal as an older DevHub left it: every marker but
-      // the owner.
+      // As an older DevHub left it: every marker but the owner.
       const name = `ws-${workspaceDigest(root).slice(0, 20)}`;
       tmuxOutside(test.socket, ["new-session", "-d", "-s", name, "-c", root]);
       tmuxOutside(
@@ -223,8 +252,8 @@ describe(
       const dropped = "00000000-0000-4000-8000-0000000000a2";
       const other = "00000000-0000-4000-8000-0000000000a3";
       const test = fixture("pre-owner-upgrade", undefined, {
-        // The state: its Workspace, and one of its two Agents (the other's
-        // row was dropped by a build that read it as ended).
+        // One of its two Agents: the other's row was dropped by a build that
+        // read it as ended.
         named: () => ({
           workspaces: new Set([workspaceId]),
           agents: new Set([named]),
@@ -232,9 +261,7 @@ describe(
       });
       mkdirSync(join(test.home, "workspace"), { recursive: true });
       const root = realpathSync(join(test.home, "workspace"));
-      // The server and the sessions exactly as the build before owners left
-      // them: its marker, `ws-` and `ag-` sessions with every marker but the
-      // owner, each running its program.
+      // As the build before owners left them: every marker but the owner.
       tmuxOutside(test.socket, [
         "new-session",
         "-d",
@@ -286,19 +313,18 @@ describe(
       );
       const agent = made(`ag-${named}`, "agent", workspaceId, named);
       const orphan = made(`ag-${dropped}`, "agent", workspaceId, dropped);
-      // Another DevHub's, from before owners: a Workspace this state has not.
+      // From before owners too, in a Workspace this state has not.
       const foreign = made(`ag-${other}`, "agent", strangers, other);
 
       const windows = await listAgents(test.runtime);
       const of = (pid: number) => windows.find((one) => one.pid === pid);
-      // The Agent the state names is that Agent again, this DevHub's.
       expect(of(agent)).toMatchObject({
         id: named,
         kind: "agent",
         owner: OWNER,
         workspaceId,
       });
-      // The Agent it no longer names runs on as a terminal of its Workspace.
+      // No longer named, it runs on as a terminal of its Workspace.
       expect(of(orphan)).toMatchObject({
         kind: "terminal",
         owner: OWNER,
@@ -309,7 +335,6 @@ describe(
         owner: OWNER,
         workspaceId,
       });
-      // Another DevHub's is neither taken nor touched.
       expect(of(foreign)).toBeUndefined();
       const sessions = tmuxRead(test.socket, [
         "list-sessions",
@@ -326,8 +351,7 @@ describe(
       await serverUp(test);
       const rebound = anotherSocket(test, "rebind");
 
-      // A transition holds the gate: end what is this DevHub's on the
-      // old socket, then commit the effective name.
+      // A transition holds the gate.
       const release = await test.runtime.owned.beginTransition();
       try {
         await test.runtime.owned.transitionEndOwn(test.socket, test.cancel);
@@ -336,8 +360,7 @@ describe(
         release();
       }
 
-      // Ordinary operations now go to the new socket without being told:
-      // the next PTY makes the server there.
+      // The next PTY makes the server on the new socket.
       expect((await test.runtime.owned.preflight(rebound)).state).toBe(
         "target_absent",
       );
@@ -348,7 +371,7 @@ describe(
           workspaceId: FIRST_PTY.workspaceId,
           root: realpathSync(test.home),
         },
-        { file: "/bin/sh", args: ["-c", "exec sleep 600"], env: {} },
+        SLEEPER,
       );
       const { sessions } = await test.runtime.server.look(
         test.runtime.server.calls(rebound, test.cancel),
@@ -360,14 +383,9 @@ describe(
     });
 
     /**
-     * A server left by a DevHub from before `@devhub-agent-id` existed.
-     *
-     * This is the shape that took the whole runtime down: `ensureScratch`
-     * compares the complete marker tuple, `scratch` carried only the three
-     * markers that existed when it was created, and the mismatch was a
-     * conflict. Every operation goes through `ensureServer`, so no agent could
-     * launch and no workbench terminal could attach — on a socket holding
-     * DevHub's own sessions, with DevHub's own protocol marker on it.
+     * From before `@devhub-agent-id` existed. Every operation goes through
+     * `ensureServer`, so a mismatch of the marker tuple there lets no Agent
+     * launch and no terminal attach.
      */
     it("adopts its own sessions from before the agent-id marker existed", async () => {
       const test = fixture("premarker");
@@ -375,9 +393,7 @@ describe(
       const agentId = anAgentId("dddddddd-dddd-4ddd-8ddd-ddddddddddd1");
       const digest = workspaceDigest(test.home);
 
-      // Built from outside, exactly as the older DevHub wrote it: the server
-      // protocol marker, and sessions carrying context, workspace id and root
-      // — and no agent-id option at all.
+      // With no agent-id option at all.
       tmuxOutside(test.socket, [
         "new-session",
         "-d",
@@ -413,8 +429,7 @@ describe(
         }),
       );
 
-      // An absent agent-id marker reads as `none`, so these are DevHub's own
-      // sessions and the tuple matches.
+      // An absent agent-id marker reads as `none`, so the tuple matches.
       const { sessions } = await test.runtime.server.look(
         test.runtime.server.calls(test.socket, test.cancel),
       );
@@ -422,9 +437,6 @@ describe(
         expect(isMarked(session, test.home)).toBe(true);
       }
 
-      // The operation the user could not perform: an Agent launching at all.
-      // It goes through `ensureServer`, which is what the mismatch was
-      // taking down.
       await launchAgent(
         test.runtime,
         { machine: THIS_MACHINE, agentId, workspaceId, root: test.home },
@@ -434,8 +446,7 @@ describe(
       const live = await listAgents(test.runtime);
       expect(live.map((one) => one.id)).toContain(agentId);
 
-      // The pre-existing sessions are still the ones that were there: adopting
-      // them must not have replaced or renamed anything.
+      // Adopted, not replaced or renamed.
       const { sessions: after } = await test.runtime.server.look(
         test.runtime.server.calls(test.socket, test.cancel),
       );

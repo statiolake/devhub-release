@@ -13,7 +13,9 @@
  *   with `--die-with`, ends it with its owner (`src/main/native/execClean.c`,
  *   see `src/main/terminal/cleanSpawn.ts`). Linux and macOS: macOS's
  *   `posix_spawn` already inherits nothing else, but the pty host's tmux
- *   control clients are tied to it through the helper there too.
+ *   control clients are tied to it through the helper there too. Without it
+ *   children are started directly, and a tmux control client can outlive the
+ *   pty host that started it.
  *
  * The first two are macOS APIs (Carbon, libproc), so there is nothing to build anywhere
  * but macOS. Elsewhere — the Linux containers DevHub is developed and tested
@@ -31,7 +33,11 @@ import { layout, product } from "./targets.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
-/** The oldest macOS a helper runs on, as every program DevHub builds. */
+/**
+ * The oldest macOS a helper is built for, as every program DevHub builds. With
+ * `-Werror`, a function of the SDK that this macOS lacks is refused where it is
+ * called (clang's `-Wunguarded-availability-new`, on by default).
+ */
 const minimumMacOS = `-mmacosx-version-min=${product.darwinMinimumVersion}`;
 
 mkdirSync(`${root}/${layout.native}`, { recursive: true });
@@ -48,27 +54,28 @@ copyFileSync(
   `${root}/${layout.built.terminalEngine}`,
 );
 
-// `devhub-exec-clean`, which starts a program with nothing of its parent's
-// open but stdio, and ties a child to its owner's life (`--die-with`)
-// (`src/main/native/execClean.c`, see `src/main/terminal/cleanSpawn.ts`).
-// Linux and macOS. Without it children are started directly, and
-// a tmux control client can outlive the pty host that started it.
+/** Compiles `src/main/native/<source>` into the helper `name` (`layout.json`). */
+function compile(compiler, name, source, ...more) {
+  execFileSync(
+    compiler,
+    [
+      "-O2",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      ...(process.platform === "darwin" ? [minimumMacOS] : []),
+      ...more,
+      "-o",
+      `${layout.native}/${layout.helpers[name]}`,
+      `src/main/native/${source}`,
+    ],
+    { cwd: root, stdio: "inherit" },
+  );
+}
+
 if (process.platform === "linux" || process.platform === "darwin") {
   try {
-    execFileSync(
-      "cc",
-      [
-        "-O2",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
-        ...(process.platform === "darwin" ? [minimumMacOS] : []),
-        "-o",
-        `${layout.native}/${layout.helpers.execClean}`,
-        "src/main/native/execClean.c",
-      ],
-      { cwd: root, stdio: "inherit" },
-    );
+    compile("cc", "execClean", "execClean.c");
   } catch (error) {
     console.log(
       `build:native: devhub-exec-clean not built (${error.message}); children inherit what their parent has open and do not end with it`,
@@ -83,28 +90,5 @@ if (process.platform !== "darwin") {
   process.exit(0);
 }
 
-const flags = ["-O2", "-Wall", "-Wextra", "-Werror", minimumMacOS];
-execFileSync(
-  "clang",
-  [
-    ...flags,
-    "-framework",
-    "Carbon",
-    "-o",
-    `${layout.native}/${layout.helpers.inputSource}`,
-    "src/main/native/inputSource.c",
-  ],
-  { cwd: root, stdio: "inherit" },
-);
-// `devhub-footprint`, the Task Manager's physical footprints
-// (`src/main/native/footprint.c`): libproc, which is libSystem's.
-execFileSync(
-  "clang",
-  [
-    ...flags,
-    "-o",
-    `${layout.native}/${layout.helpers.footprint}`,
-    "src/main/native/footprint.c",
-  ],
-  { cwd: root, stdio: "inherit" },
-);
+compile("clang", "inputSource", "inputSource.c", "-framework", "Carbon");
+compile("clang", "footprint", "footprint.c");

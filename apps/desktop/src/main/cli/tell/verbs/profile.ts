@@ -1,7 +1,3 @@
-/**
- * `profile`: the profiles an Agent can be started with.
- */
-
 import { failureText } from "../../../../model/failure.js";
 import { memberProfileProblem } from "../../../../model/startRules.js";
 import { memberProblemWords, profileRowText } from "../words/profile.js";
@@ -22,11 +18,6 @@ export function profileVerbs(
 	return { "profile-list": (_command, call) => list(ports, clock, call) };
 }
 
-/**
- * The agent picker's profiles, in its order, with the mode each starts in
- * unless told otherwise and whether its program is there to start —
- * asked on the machine of the workspace the caller is in.
- */
 async function list(
 	ports: Ports,
 	clock: TellClock,
@@ -79,7 +70,7 @@ async function list(
 	};
 }
 
-/** What a profile's plan has left, as `--json` has it: each window's share left, null where it is not known. */
+/** As `--json` has it: null where it is not known. */
 function leftData(left: UsageReading) {
 	if (left.kind === "no_plan_limits") return { kind: "none" };
 	return {

@@ -1,5 +1,3 @@
-/** A tool call as an ACP agent tells of it (`toolCalls.ts`). */
-
 import { describe, expect, it } from "vitest";
 import { acpToolOutput, wholeFileDiff } from "./toolCalls.js";
 

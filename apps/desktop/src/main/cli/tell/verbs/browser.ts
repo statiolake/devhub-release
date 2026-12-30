@@ -17,13 +17,12 @@ import type { BrowserVerb, TellCommand } from "../command.js";
 import type { TellCall, VerbTable } from "../call.js";
 import type { TellAnswer, TellPorts } from "../ports.js";
 
-type Ports = Pick<TellPorts, "browser">;
+type Ports = Pick<TellPorts, "browser" | "agentPictures">;
+type AccessVerb = "agent-access" | "agent-access-take" | "agent-access-show";
 
 export function browserVerbs(
 	ports: Ports,
-): VerbTable<
-	BrowserVerb | "agent-access" | "agent-access-take" | "agent-access-show"
-> {
+): VerbTable<BrowserVerb | AccessVerb> {
 	/**
 	 * On the asking Agent's Workspace's browser, always, as the terminal is;
 	 * from a host, over the same socket — the files a verb writes and reads
@@ -40,6 +39,8 @@ export function browserVerbs(
 		return ports.browser.run(agent.id, toBrowser(command), {
 			local: isThisMachine(call.callerMachine()),
 			cwd: command.cwd ?? "/",
+			keepPicture: (name, bytes, containerGone) =>
+				ports.agentPictures.write(agent.id, name, bytes, containerGone),
 			...(gone === undefined ? {} : { gone }),
 		});
 	};
@@ -52,13 +53,10 @@ export function browserVerbs(
 }
 
 /**
- * `agent-access <agent> [--settings] [<grant>=on|off]...`: an Agent's grants, the
- * browser's and the others, said or set — the status bar's popup, from
- * a command line. The person's: an Agent never widens what it may do.
+ * An Agent's grants, said or set, as the status bar's popup does. The person's:
+ * an Agent never widens what it may do.
  */
-function accessVerbs(
-	ports: Ports,
-): VerbTable<"agent-access" | "agent-access-take" | "agent-access-show"> {
+function accessVerbs(ports: Ports): VerbTable<AccessVerb> {
 	const said = (agent: Agent): TellAnswer => {
 		const held = ports.browser.held(agent.id);
 		const grants = held.on;

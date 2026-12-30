@@ -1,14 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * A row's right-click menu is a native menu, asked of main.
- *
- * It used to be a box in this page, and this page is a view the width of the
- * Sidebar: on a collapsed rail the menu was clipped to nothing. What this page
- * still owns is what is in the menu and what each item does — so that is what
- * is pinned: the items for each state, the click's point in this view's own
- * coordinates, and that the id main answers with runs the same intent the
- * row's own controls dispatch. Nothing of the menu is drawn here any more.
+ * The items for each state, the click's point in the window's own coordinates,
+ * and that the id main answers with runs the same intent the row's own controls
+ * dispatch.
  */
 
 import { nextMoment } from "../../../model/waiting.testKit";
@@ -34,14 +29,12 @@ import {
 } from "./mount.testKit.js";
 import { anAgentProfileId } from "../../../model/ids.testKit.js";
 
-/** The menu of the Agent's row, opened. */
 const openAgentMenu = () =>
   act(async () => {
     fireEvent.contextMenu(document.querySelector(".agent-row") as Element);
     await Promise.resolve();
   });
 
-/** No Workspace of DevHub's own is asked about. */
 const ORDINARY = { scratchWorkspaceId: aWorkspaceId("scratch") };
 
 let answer: string | undefined;
@@ -146,10 +139,11 @@ describe("what a right-click on an Agent offers", () => {
       none,
       none,
     );
-    expect(managed.some((item) => item.id === "manage")).toBe(false);
-    expect(labels(managed)).not.toContain("Stop Managing");
+    expect(labels(managed)).toEqual(
+      labels(items).filter((label) => label !== "Orchestrator で管理"),
+    );
     expect(dispatched).toEqual([
-      { type: "set_agent_managed", agentId: "a-1", managed: true },
+      { kind: "set_agent_managed", agentId: "a-1", managed: true },
     ]);
   });
 
@@ -288,7 +282,7 @@ describe("what a right-click on an Agent offers", () => {
     expect(labels(items)).toContain("もう一度閉じる");
     items.find((item) => item.id === "close")?.run();
     expect(dispatched).toEqual([
-      { type: "request_close_agent", agentId: "a-1" },
+      { kind: "request_close_agent", agentId: "a-1" },
     ]);
     expect(
       labels(
@@ -415,7 +409,7 @@ describe("what a right-click on a Workspace offers", () => {
       .find((item) => item.id === "detach_container")
       ?.run();
     expect(given.dispatch).toHaveBeenCalledWith({
-      type: "set_workspace_container",
+      kind: "set_workspace_container",
       workspaceId: local.id,
     });
   });
@@ -428,12 +422,15 @@ describe("what a right-click on a Workspace offers", () => {
       ?.run();
     const managed = { ...local, managed: true as const };
     const items = workspaceMenuItems(managed, given);
-    expect(items.some((item) => item.id === "manage")).toBe(false);
-    expect(labels(items)).not.toContain("Stop Managing");
+    expect(labels(items)).toEqual([
+      "グループを開く",
+      "コンテナをアタッチ…",
+      "ワークスペースを閉じる…",
+    ]);
     expect(given.dispatch.mock.calls).toEqual([
       [
         {
-          type: "set_workspace_managed",
+          kind: "set_workspace_managed",
           workspaceId: local.id,
           managed: true,
         },
@@ -479,10 +476,9 @@ describe("the menu is main's to draw", () => {
         at: { x: 12, y: 34 },
       });
       expect(dispatch).toHaveBeenCalledWith({
-        type: "mark_agent_unread",
+        kind: "mark_agent_unread",
         agentId: "a-1",
       });
-      // Nothing of the menu is drawn in this view.
       expect(document.querySelector('[role="menu"]')).toBeNull();
     },
   );

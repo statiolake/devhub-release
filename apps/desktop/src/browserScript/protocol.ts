@@ -8,27 +8,24 @@
  */
 
 import { type SCREENSHOT_TYPES } from "../model/screenshotTypes.js";
-import type { BrowserTabId } from "../model/browserTabId.js";
+import type { PageId } from "../model/ids.js";
 
 /**
- * The policy on each file of the page: nothing from the network, and scripts
- * from the page's own build alone. In the Worker text is evaluated as code
- * too, which is how the script itself runs (as it may evaluate its own).
+ * The policy on each file of the page. The Worker evaluates text as code: that
+ * is how the script itself runs.
  */
 export const scriptPageCsp = (file: string): string =>
   `default-src 'none'; script-src 'self'${file === "worker.js" ? " 'unsafe-eval'" : ""}; worker-src 'self'; connect-src 'none'`;
 
-/** What a text has to match: the string, or a `RegExp`, which does not cross as itself. */
+/** What a text has to match. A `RegExp` does not cross as itself. */
 export type TextMatch =
   | string
   | { readonly source: string; readonly flags: string };
 
-/** How a picture of a page is encoded. */
 export type PictureType = (typeof SCREENSHOT_TYPES)[number];
 
-/** A tab as the script's API knows it. */
 export interface ScriptTab {
-  readonly id: BrowserTabId;
+  readonly id: PageId;
   readonly url: string;
   readonly incognito: boolean;
 }
@@ -40,7 +37,7 @@ export const WAIT_MS = 30_000;
 export const timedOut = (call: string, ms: number, waiting = ""): string =>
   `${call}: Timeout ${String(ms)}ms exceeded${waiting}.`;
 
-/** A step of a locator: how the elements it matches are found in those of the step before. */
+/** How the elements it matches are found in those of the step before. */
 export interface LocatorStep {
   readonly kind: "css" | "role" | "text" | "label" | "nth";
   readonly selector?: string;
@@ -68,7 +65,6 @@ interface Operation<Takes extends object, Answers> {
 type Nothing = Readonly<Record<never, never>>;
 type Done = null;
 
-/** Of the run, on no page. */
 export interface RunOperations {
   readonly tabs: Operation<Nothing, Done>;
   readonly sleep: Operation<{ readonly ms: number }, Done>;
@@ -86,13 +82,11 @@ export interface RunOperations {
   >;
 }
 
-/** How long a page asked to load is waited for: until what, and at most so long. */
 interface Loading {
   readonly waitUntil: unknown;
   readonly timeout: number;
 }
 
-/** Of a page, which each names beside what it takes (`OnPage`). */
 export interface PageOperations {
   readonly url: Operation<Nothing, string>;
   readonly title: Operation<Nothing, string>;
@@ -116,7 +110,6 @@ export interface PageOperations {
   readonly screenshot: Operation<
     {
       readonly path: unknown;
-      /** The whole page, not only what is seen. */
       readonly fullPage: boolean;
       readonly type: PictureType;
     },
@@ -134,14 +127,12 @@ export interface PageOperations {
       readonly steps: readonly LocatorStep[];
       /** How the script wrote it, for what is said of it. */
       readonly description: string;
-      /** What `action` takes. */
       readonly args: object;
     },
     unknown
   >;
 }
 
-/** Of the elements a locator matches. */
 export interface LocatorOperations {
   readonly count: Operation<Nothing, number>;
   readonly click: Operation<
@@ -194,15 +185,13 @@ export type LocatorTakes<Action extends LocatorAction> = Takes<
   LocatorOperations,
   Action
 >;
-/** The page an operation of one is on, by its tab's id. */
 export interface OnPage {
-  readonly page: BrowserTabId;
+  readonly page: PageId;
 }
 
 /** `Taken` as main has it, from the script: each member there is, of any value. */
 type Said<Taken> = { readonly [Key in keyof Taken]?: unknown };
 
-/** An operation asked for, as main reads it: by its name, what it takes. */
 export type AskedOfRun = {
   [Op in RunOperation]: { readonly op: Op; readonly args: Said<RunTakes<Op>> };
 }[RunOperation];
@@ -219,13 +208,12 @@ export type AskedOfLocator = {
   };
 }[LocatorAction];
 
-/** The first message, with the port: the script, and the tabs as they are. */
+/** The first message, with the port. */
 export interface ScriptStart {
   readonly source: string;
   readonly filename: string;
   readonly tabs: readonly ScriptTab[];
-  /** The tab `page` is, or none. */
-  readonly current: BrowserTabId | null;
+  readonly current: PageId | null;
 }
 
 export type ToScript =
@@ -244,10 +232,9 @@ export type ToScript =
       readonly tabs: readonly ScriptTab[];
     }
   | {
-      /** A tab opened from another (`page.on('popup')`). */
       readonly kind: "popup";
-      readonly page: BrowserTabId;
-      readonly opener: BrowserTabId;
+      readonly page: PageId;
+      readonly opener: PageId;
       readonly tabs: readonly ScriptTab[];
     };
 
@@ -274,7 +261,6 @@ export type FromScript =
       readonly stack?: string;
     };
 
-/** A message out of the page, or `undefined` when it is none of these. */
 export function fromScript(data: unknown): FromScript | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const said = data as Readonly<Record<string, unknown>>;

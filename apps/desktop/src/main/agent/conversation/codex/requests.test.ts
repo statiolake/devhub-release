@@ -1,33 +1,35 @@
-/** What Codex asks the person besides approvals, and how each answer is written back. */
-
 import { describe, expect, it } from "vitest";
 import { CWD, MAIN, outline, ready } from "./adapter.testKit.js";
 import { applyEvent } from "../../../../model/transcriptFold.js";
 
+const asksPerson = (id: number, questions: readonly object[]) => ({
+	id,
+	method: "item/tool/requestUserInput",
+	params: {
+		threadId: MAIN,
+		turnId: "turn-1",
+		itemId: "ask",
+		isBlocking: true,
+		autoResolutionMs: null,
+		questions,
+	},
+});
+
 describe("requests that are not approvals", () => {
 	it("asks requestUserInput's questions and answers them by id", () => {
 		const harness = ready();
-		harness.receive({
-			id: 7,
-			method: "item/tool/requestUserInput",
-			params: {
-				threadId: MAIN,
-				turnId: "turn-1",
-				itemId: "ask",
-				isBlocking: true,
-				autoResolutionMs: null,
-				questions: [
-					{
-						id: "lang",
-						header: "Language",
-						question: "Which language?",
-						isOther: true,
-						isSecret: false,
-						options: [{ label: "TypeScript", description: "the usual" }],
-					},
-				],
-			},
-		});
+		harness.receive(
+			asksPerson(7, [
+				{
+					id: "lang",
+					header: "Language",
+					question: "Which language?",
+					isOther: true,
+					isSecret: false,
+					options: [{ label: "TypeScript", description: "the usual" }],
+				},
+			]),
+		);
 		const request = harness.transcript.requests[0]!;
 		expect(request).toEqual({
 			id: "codex/0/7",
@@ -66,38 +68,27 @@ describe("requests that are not approvals", () => {
 	});
 
 	/** requestUserInput with a question of each kind: options with Other, and a secret. */
-	const ASKING = {
-		id: 8,
-		method: "item/tool/requestUserInput",
-		params: {
-			threadId: MAIN,
-			turnId: "turn-1",
-			itemId: "ask",
-			isBlocking: true,
-			autoResolutionMs: null,
-			questions: [
-				{
-					id: "lang",
-					header: "Language",
-					question: "Which language?",
-					isOther: true,
-					isSecret: false,
-					options: [
-						{ label: "TypeScript", description: "" },
-						{ label: "Rust", description: "" },
-					],
-				},
-				{
-					id: "token",
-					header: "Token",
-					question: "Your token?",
-					isOther: true,
-					isSecret: true,
-					options: null,
-				},
+	const ASKING = asksPerson(8, [
+		{
+			id: "lang",
+			header: "Language",
+			question: "Which language?",
+			isOther: true,
+			isSecret: false,
+			options: [
+				{ label: "TypeScript", description: "" },
+				{ label: "Rust", description: "" },
 			],
 		},
-	};
+		{
+			id: "token",
+			header: "Token",
+			question: "Your token?",
+			isOther: true,
+			isSecret: true,
+			options: null,
+		},
+	]);
 
 	it("draws the person's answer as their message once DevHub has written it", () => {
 		const harness = ready();

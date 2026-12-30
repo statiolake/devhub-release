@@ -1,17 +1,8 @@
 /**
- * The waits of a command for the person's answer on the trust sheet. There
- * are two, and Ctrl-C is another thing in each: before anything is made
- * (`PanesWait`, a `devhub <file>`, a `pane` / `term` line, a start), and for
- * the start of the Agent the command itself has made (`sayStartWaits`).
- *
- * An Agent started in a pane has its Workspace's tree until it has started,
- * and its start waits for as long as its question of trust stands
- * (`trustSheet.ts`). What a command does there meanwhile comes after it. That
- * wait is `PanesWait`'s, before anything of it is carried out, so that:
- *
- * - the command says at once what it waits for (`ControlHeld.message`);
- * - a command that goes away (Ctrl-C) takes back what it asked;
- * - DevHub quitting ends it, in words, with nothing done.
+ * The waits of a command for the person's answer on the trust sheet
+ * (`docs/devhub-cli.md`, "While the person is asked"). There are two, and
+ * Ctrl-C is another thing in each: before anything is made (`PanesWait`), and
+ * for the start of the Agent the command itself has made (`sayStartWaits`).
  */
 
 import { trustAwaited } from "./trustSheet.js";
@@ -27,18 +18,15 @@ export interface PanesWaitPorts {
 	readonly model: () => AppModel;
 	readonly layout: () => Pick<TreeLayout, "busy" | "settled">;
 	readonly questions: Pick<Questions, "onChanged" | "standing">;
-	/** Aborts as DevHub begins to quit. */
 	readonly quit: () => AbortSignal;
 }
 
-/** Where the person answers, and what comes of it. */
 const ANSWERED_THERE = `DevHub のウインドウに出ている「${TRUST_HEADING}」で答えると進みます。`;
 
 /**
- * Tell a command, once and as soon as it is so, that Agent `agentId`, which it
- * has made, starts only when the person has answered: until `started`
- * settles. The Agent is there already, and nothing of the start is taken back
- * when the command goes.
+ * `held` is told once, as soon as Agent `agentId`'s start waits for the person,
+ * until `started` settles. The Agent is there already, so nothing of the start
+ * is taken back when the command goes.
  */
 export function sayStartWaits(
 	questions: PanesWaitPorts["questions"],
@@ -60,13 +48,11 @@ export function sayStartWaits(
 	say();
 }
 
-/** One command's wait: `act` is what it does, as a verb (`X を開く`). */
+/** `act` is what the command does, as a verb (`X を開く`). */
 export class PanesWait {
 	readonly #ports: PanesWaitPorts;
 	readonly #act: string;
-	/** Undefined: nobody is told, or goes away (a file opened from Finder). */
 	readonly #asker: AskingCommand | undefined;
-	/** The Workspaces whose answer it waited for. */
 	readonly #waitedFor = new Set<WorkspaceId>();
 
 	constructor(
@@ -79,15 +65,11 @@ export class PanesWait {
 		this.#asker = asker;
 	}
 
-	/** Whether it waited for an answer about an Agent of `workspaceId`. */
 	waitedFor(workspaceId: WorkspaceId): boolean {
 		return this.#waitedFor.has(workspaceId);
 	}
 
-	/**
-	 * Settled once the tree of `workspaceId` takes it at once. Refused
-	 * when the command has gone, or DevHub quits.
-	 */
+	/** Settled once the tree of `workspaceId` takes the command at once. */
 	async free(workspaceId: WorkspaceId): Promise<void> {
 		const layout = this.#ports.layout();
 		const say = () => {
@@ -124,14 +106,13 @@ export class PanesWait {
 			throw new Refusal(`取りやめられたため、${this.#act}のをやめました。`);
 	}
 
-	/** The question of trust that an Agent's start in the Workspace waits for. */
 	#asked(workspaceId: WorkspaceId): StandingQuestion | undefined {
 		const model = this.#ports.model();
 		return this.#ports.questions
 			.standing()
 			.find(
 				({ trust }) =>
-					trust?.asker.waits === "agent" &&
+					trust?.asker.kind === "agent" &&
 					model.workspaceForAgent(trust.asker.agentId)?.id === workspaceId,
 			);
 	}

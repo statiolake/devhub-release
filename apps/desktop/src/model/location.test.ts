@@ -1,7 +1,7 @@
+import { anAgentId, aWorkspaceId } from "./ids.testKit.js";
 import { codex } from "./agents.testKit.js";
 import { describe, expect, it } from "vitest";
 import { Agent } from "./agent.js";
-import { agentId, workspaceId } from "./ids.js";
 import { DomainErrorCode } from "./domainError.js";
 import {
   abbreviateHome,
@@ -78,9 +78,6 @@ describe("where a Workspace's folder is", () => {
   });
 
   it("makes a local folder's identity its path, exactly as it always was", () => {
-    // The whole reason `locationKey` can replace every path comparison that
-    // predates SSH: for a local folder it *is* the path, so a key compared
-    // against a main worktree git named still matches.
     expect(
       locationKey(workspaceLocation({ kind: "local", path: "/dev/api" })),
     ).toBe("/dev/api");
@@ -115,7 +112,7 @@ describe("where a Workspace's folder is", () => {
     expect(
       workspaceAt(open, { machine: machineOfHost("other"), root: "/srv/api" }),
     ).toBe(undefined);
-    // It climbs above the root: it says no folder, so none is taken for it.
+    // It climbs above the root.
     expect(workspaceAt(open, { machine: build, root: "/../srv/api" })).toBe(
       undefined,
     );
@@ -127,39 +124,31 @@ describe("where a Workspace's folder is", () => {
   });
 
   it("offers an Agent in a Workspace on another machine", () => {
-    // An Agent runs where its Workspace's folder is, and that is a machine
-    // DevHub has a runtime for either way. Which machine is no longer one of
-    // the terms: a host that cannot be reached reports that as a failure
-    // naming the host, not as a row that never offered the feature.
-    const owner = workspaceId(UUID_A);
+    const owner = aWorkspaceId(UUID_A);
     const workspace = new Workspace(
       owner,
       workspaceLocation({ kind: "ssh", host: "build", path: "/srv/api" }),
     );
     expect(workspace.canCreateAgent).toBe(true);
     workspace.addAgent(
-      Agent.create(agentId(UUID_B), owner, profile, 1, "starting"),
+      Agent.create(anAgentId(UUID_B), owner, profile, 1, "starting"),
     );
     expect(workspace.agents).toHaveLength(1);
   });
 });
 
-/**
- * `~` is a rendering, and it needs the home of the machine the path is on.
- */
 describe("writing a path the way its owner writes it", () => {
   it("abbreviates the home directory and what is under it", () => {
     expect(abbreviateHome("/Users/example/projects/x", "/Users/example")).toBe(
       "~/projects/x",
     );
     expect(abbreviateHome("/Users/example", "/Users/example")).toBe("~");
-    // A trailing slash on the home is the same home.
+    // A slash at the home's end.
     expect(abbreviateHome("/Users/example/x", "/Users/example/")).toBe("~/x");
   });
 
   it("leaves everything else exactly as it was", () => {
-    // Not under it, and not under it by being a longer name that starts the
-    // same way — `/Users/example2` is somebody else's folder.
+    // `/Users/example2` is somebody else's folder.
     expect(abbreviateHome("/srv/api", "/Users/example")).toBe("/srv/api");
     expect(abbreviateHome("/Users/example2/x", "/Users/example")).toBe(
       "/Users/example2/x",
@@ -169,8 +158,6 @@ describe("writing a path the way its owner writes it", () => {
   });
 
   it("refuses a home that would swallow every path on the machine", () => {
-    // `/` is not a home. It is the one wrong answer that looks like a right
-    // one: every absolute path would come back as `~`-something.
     expect(abbreviateHome("/srv/api", "/")).toBe("/srv/api");
     expect(abbreviateHome("/srv/api", "")).toBe("/srv/api");
     expect(abbreviateHome("/srv/api", "relative/home")).toBe("/srv/api");

@@ -1,8 +1,3 @@
-/**
- * What is said of a setting DevHub does not take, once for everyone who reads
- * it: the rule, or what the checker says of the value itself.
- */
-
 import { settingsRefused } from "./requestRefusals.js";
 import { describe, expect, it } from "vitest";
 import { ConfigError, type ValidationCode } from "./configError.js";

@@ -1,12 +1,7 @@
-/**
- * Insert mode's completion keys over the menu port, `editor.completion.auto`
- * and trigger characters, and the accepted text in the insert log.
- */
-
 import { describe, expect, it } from "vitest";
 import type { Feature } from "../../../model/languageRequests";
-import { FakeLanguageFeatures, FakeMenu } from "../languageFeatures.testKit";
-import { vim, type VimOptions } from "../vim.testKit";
+import { rustVim, FakeMenu } from "../languageFeatures.testKit";
+import { type VimOptions } from "../vim.testKit";
 import { acceptedLog } from "./completion";
 
 function setup(
@@ -16,10 +11,9 @@ function setup(
   bindings: VimOptions["bindings"] = undefined,
 ) {
   const menu = new FakeMenu();
-  const features = new FakeLanguageFeatures(new Set(provided));
-  const v = vim(notation, {
-    options: { "editor.language": "rust", ...options },
-    language: { menu, features },
+  const { v, features } = rustVim(notation, provided, {
+    options,
+    language: { menu },
     ...(bindings === undefined ? {} : { bindings }),
   });
   menu.typing = v.view.insert;

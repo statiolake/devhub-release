@@ -1,7 +1,3 @@
-/**
- * How the git DevHub runs is run, and what one that failed says.
- */
-
 import { aMachine, anExecResult } from "../runtime/runtime.testKit.js";
 import { join } from "node:path";
 import { TRUSTING } from "./gitRepository.testKit.js";
@@ -50,7 +46,6 @@ describe("a git that says there is no repository", () => {
 				),
 			),
 		).toBe(true);
-		// What git says at a mount point: the fact, and then where it stopped.
 		const atMount = aMachine({
 			id: "local",
 			names: {},
@@ -89,7 +84,6 @@ describe("a git that fails", () => {
 });
 
 describe("the environment git runs in", () => {
-	/** A host with its own login environment, keeping what it is asked. */
 	function host(
 		answer: (request: ExecRequest) => ExecResult | Promise<ExecResult>,
 	): { runtime: Runtime; seen: ExecRequest[] } {
@@ -143,7 +137,6 @@ describe("the environment git runs in", () => {
 		await runGit({ runtime, git: "/usr/bin/git" }, ["fetch", "origin"]);
 		expect(seen).toHaveLength(1);
 		expect(seen[0]!.argv).toEqual(["/usr/bin/git", "fetch", "origin"]);
-		// The host's HOME, so its ~/.gitconfig and credential helper are read.
 		expect(seen[0]!.env).toMatchObject({
 			HOME: "/home/u",
 			PATH: "/usr/local/bin:/usr/bin",
@@ -289,7 +282,6 @@ describe("the environment git runs in", () => {
 			code: "git_fetch_failed",
 			summary: `最新の変更を取得できませんでした: ${NO_USERNAME} (ssh:example-host: /usr/bin/git fetch --quiet -- origin in /home/u/devhub)`,
 		});
-		// Every git of the fetch ran in the host's environment.
 		for (const request of seen) expect(request.env?.["HOME"]).toBe("/home/u");
 	});
 });

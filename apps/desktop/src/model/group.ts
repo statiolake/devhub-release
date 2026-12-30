@@ -1,31 +1,9 @@
 /**
- * A Workspace's group chat (`docs/group-chat.md`): its GUI agents in one
- * conversation with the person. The rules live here, pure: one state, one
- * reducer (`groupStep`), and the message a member's group turn starts with
- * (`catchUp`). The service (`main/group/groupService.ts`) feeds it the
- * agents' facts and carries its one output, a turn to hand out, through
- * the injection queue.
- *
- * - **The log** is the group's own record, in order: the person's
- *   messages, each member's 発言 (the final text of its group turn, with
- *   the 指名 it made), and DevHub's notes. Every entry reaches every member
- *   whole, except its own 発言.
- * - **A cursor per member** says what it has been told: a group turn starts
- *   with every entry after it, oldest first, and moves it on once the turn
- *   is answered. A failed turn leaves it, so nothing is lost.
- * - **Only who is mentioned answers.** A message of the person's that
- *   mentions nobody is said and no more: it reaches each member with its
- *   next turn. A member's `@handle` in its 発言 is a 指名, as its `group ask`
- *   during the turn is.
- * - **One turn at a time** (the floor). The turns due wait in the queue in
- *   the order they became due: the person's addressees in their answering
- *   order (mentioned, or for `@全員` drawn at random by the service and
- *   recorded with the message), then each 指名 in the order named. At most
- *   one queued turn per member.
- * - **The budget**: a round (one of the person's messages until the floor
- *   is theirs again) starts at most `budget` turns by 指名; a 指名 past it
- *   is held for the person to continue (+N) or stop. So a round runs at
- *   most its addressees plus the budget, unless the person continues.
+ * A Workspace's group chat (`docs/group-chat.md`): its rules, pure. One state,
+ * one reducer (`groupStep`), and the message a member's group turn starts with
+ * (`catchUp`). The service (`main/group/groupService.ts`) feeds it the agents'
+ * facts and carries its one output, a turn to hand out, through the injection
+ * queue.
  */
 
 import type { TextSpan } from "./textParts.js";
@@ -43,12 +21,10 @@ export const GROUP_IS_EMPTY = "グループにメンバーがいません";
 
 const MASTER_DECIDES_ON = "保留しました。続けるかはマスターが決めます。";
 
-/** One member of a group. */
 export interface GroupMember {
   readonly agentId: AgentId;
   /** Unique in the group, no spaces: what `@` and `group ask` name. */
   readonly handle: string;
-  /** Its CLI (`claude`, `codex`), for the rules' list. */
   readonly kind: AgentProfileKind;
   /** The first log entry not said to it yet (1: nothing said yet). */
   readonly cursor: number;
@@ -77,11 +53,16 @@ export type GroupEntry = { readonly n: number; readonly at: number } & (
       readonly asked: readonly string[];
     }
   | {
-      /** DevHub's note: held, failed, skipped, joined, left. */
       readonly kind: "note";
       readonly text: string;
     }
 );
+
+export function endedWordless(
+  entry: Pick<Extract<GroupEntry, { kind: "said" }>, "text">,
+): boolean {
+  return entry.text === "";
+}
 
 /** Why a turn is due: the person's message `n`, or a member's 指名. */
 export type GroupWhy =
@@ -104,7 +85,6 @@ export const FLOOR_STAGES = ["queued", "written"] as const;
 
 /** The group turn handed out: at most one. */
 export interface GroupFloor extends GroupDue {
-  /** The round it was handed out in. */
   readonly round: number;
   /** The last log entry its message carries. */
   readonly upTo: number;
@@ -122,6 +102,10 @@ export interface GroupFloor extends GroupDue {
     readonly held: boolean;
   }[];
   readonly since: number;
+}
+
+export function maySkip(floor: Pick<GroupFloor, "stage">): boolean {
+  return floor.stage === "queued";
 }
 
 export interface GroupState {
@@ -143,7 +127,6 @@ export type GroupInput =
       readonly order: readonly AgentId[];
       readonly drawn: boolean;
     }
-  /** `group ask` from `by` (an agent id) naming `handles`. */
   | {
       readonly kind: "ask";
       readonly by: AgentId | undefined;
@@ -168,7 +151,6 @@ export type GroupInput =
       readonly agentId: AgentId;
       readonly reason: string;
     }
-  /** The person skips the member the floor waits on. */
   | { readonly kind: "skip" }
   | { readonly kind: "continue"; readonly by: number }
   | { readonly kind: "stop" }
@@ -188,7 +170,6 @@ export type GroupInput =
 
 export interface GroupStep {
   readonly state: GroupState;
-  /** The entries this step added to the log, in order. */
   readonly logged: readonly GroupEntry[];
   /** A turn to hand out now: build its message (`catchUp`) and queue it. */
   readonly deliver?: GroupFloor;
@@ -198,12 +179,13 @@ export interface GroupStep {
   readonly answer?: string;
 }
 
-/** A step refused: nothing changed; `message` says why. */
+/** A step refused: nothing changed. */
 export class GroupRefused extends Refusal {
   override readonly name = "GroupRefused";
 }
 
-/** `group ask` of one that is in no group. */
+export const GROUPS_AGENTS = "ワークスペースの GUI エージェント";
+
 export const NOT_A_MEMBER =
   "あなたはグループのメンバーではないため、group ask は使えません (次の番を頼めるのはメンバーだけです)。誰も指名していません。メンバーに加えられるのはマスターだけです。加わるには、マスターに「ワークスペースのグループのタブで、私をメンバーに加えてください」と頼み、加わってからもう一度実行してください。";
 
@@ -226,7 +208,7 @@ export function handleOf(
   return members.find((one) => one.agentId === agentId)?.handle ?? agentId;
 }
 
-/** Whether `handle` can name a member: one word, no `@`. */
+/** Why `handle` can name no member; undefined when it can. */
 export function handleProblem(handle: string): string | undefined {
   if (handle.length === 0)
     return "ハンドルが空です。1 文字以上で付けてください。";
@@ -235,6 +217,19 @@ export function handleProblem(handle: string): string | undefined {
   if (handle === EVERYONE_HANDLE)
     return `@${EVERYONE_HANDLE} は全員を指す名前です。別のハンドルを付けてください。`;
   return undefined;
+}
+
+/** `@全員`'s answering order: `ids` drawn at random (Fisher–Yates). */
+export function drawnOrder<Id>(
+  ids: readonly Id[],
+  random: () => number = Math.random,
+): readonly Id[] {
+  const order = [...ids];
+  for (let index = order.length - 1; index > 0; index -= 1) {
+    const other = Math.floor(random() * (index + 1));
+    [order[index], order[other]] = [order[other]!, order[index]!];
+  }
+  return order;
 }
 
 /** A handle for an agent called `name`, unique among `taken`: its name, then `-2`, `-3`… */
@@ -299,7 +294,6 @@ export function mentionBeingTyped(
   return { start: caret - typed.length - 1, end: caret, typed };
 }
 
-/** Whose 発言, or the person's message, an entry is, as one line's speaker. */
 function speaker(entry: GroupEntry, reader: GroupMember | undefined): string {
   switch (entry.kind) {
     case "person": {
@@ -324,11 +318,8 @@ const noFloorOf = (agentId: AgentId) =>
   `エージェント ${agentId} は、いまグループの番を持っていません。`;
 
 /**
- * The message the floor's turn starts with, for `agentId`: the group's
- * rules when `rules` is given (the first group message in a context), the
- * header with the range it carries, every entry from the member's cursor to
- * the floor's `upTo` but its own 発言, whole and oldest first, then why the
- * turn is its own.
+ * The message the floor's turn starts with, for `agentId`. `rules` is given for
+ * the first group message in a context.
  */
 export function catchUp(
   state: GroupState,
@@ -356,7 +347,6 @@ export function catchUp(
       }),
       "",
     );
-  // The range is DevHub's, not the text's: a restart reads it back.
   lines.push(
     `${groupRange(String(from), String(to))} ${injected("group_header")}`,
     "",
@@ -367,7 +357,7 @@ export function catchUp(
         N: String(entry.n),
         SPEAKER: speaker(entry, member),
       }),
-      entry.kind === "said" && entry.text === ""
+      entry.kind === "said" && endedWordless(entry)
         ? "(最終発言なし)"
         : entry.text,
     );
@@ -385,7 +375,6 @@ const RANGE = new RegExp(
   "u",
 );
 
-/** The range a group message's header carries (`group_header`'s `#FROM–#TO`), read back. */
 export function headerRange(
   text: string,
 ): { readonly from: number; readonly to: number } | undefined {
@@ -394,7 +383,7 @@ export function headerRange(
   return { from: Number(match[1]), to: Number(match[2]) };
 }
 
-/** One step of the group (see the module's doc). Throws `GroupRefused`, changing nothing. */
+/** Throws `GroupRefused`, changing nothing. */
 export function groupStep(
   state: GroupState,
   input: GroupInput,
@@ -404,6 +393,8 @@ export function groupStep(
   run.apply(input);
   return run.finish();
 }
+
+const givenTurn = (floor: GroupFloor) => floor.asked.filter((one) => !one.held);
 
 class Run {
   state: GroupState;
@@ -498,22 +489,16 @@ class Run {
         "同じメンバーが宛先に 2 回入っています。1 回だけにしてください。何も送っていません。",
       );
     for (const agentId of order) this.memberOf(agentId);
-    // To nobody: said, and whatever goes on goes on.
     if (order.length === 0) {
       this.log({ kind: "person", text, to: [], drawn: false });
       return;
     }
     // A new round: what 指名 left queued or held goes to the person.
-    const leftover = this.state.queue.filter((due) => due.why.kind === "ask");
-    const held = [
-      ...this.state.held,
-      ...leftover.map(
-        (due): GroupHeld => ({
-          agentId: due.agentId,
-          by: due.why.kind === "ask" ? due.why.by : "",
-        }),
-      ),
-    ];
+    const leftover = this.state.queue.flatMap(
+      ({ agentId, why }): GroupHeld[] =>
+        why.kind === "ask" ? [{ agentId, by: why.by }] : [],
+    );
+    const held = [...this.state.held, ...leftover];
     const entry = this.log({
       kind: "person",
       text,
@@ -576,14 +561,23 @@ class Run {
     this.answer = this.nominate(floor, named).join("\n");
   }
 
-  /** `named` given a turn after the floor's, within the round's budget: what comes of each, one line each. */
+  private inRound(floor: GroupFloor): boolean {
+    return floor.round === this.state.round.id;
+  }
+
+  /** What comes of each of `named`, one line each. */
   nominate(floor: GroupFloor, named: readonly GroupMember[]): string[] {
     const lines: string[] = [];
     let asked = floor.asked;
     let left = this.state.round.left;
     for (const member of named) {
-      const held = (why: string) =>
-        `保留: ${why}。${member.handle} が発言するかはマスターが決めます。`;
+      const hold = (why: string) => {
+        if (!asked.some((one) => one.agentId === member.agentId))
+          asked = [...asked, { agentId: member.agentId, held: true }];
+        lines.push(
+          `保留: ${why}。${member.handle} が発言するかはマスターが決めます。`,
+        );
+      };
       const due =
         this.state.queue.some((one) => one.agentId === member.agentId) ||
         asked.some((one) => one.agentId === member.agentId && !one.held);
@@ -593,9 +587,8 @@ class Run {
         );
         continue;
       }
-      if (floor.round !== this.state.round.id) {
-        asked = [...asked, { agentId: member.agentId, held: true }];
-        lines.push(held("あなたの番が始まったあとに、マスターが発言しました"));
+      if (!this.inRound(floor)) {
+        hold("あなたの番が始まったあとに、マスターが発言しました");
         continue;
       }
       if (left > 0) {
@@ -606,9 +599,7 @@ class Run {
         );
         continue;
       }
-      if (!asked.some((one) => one.agentId === member.agentId))
-        asked = [...asked, { agentId: member.agentId, held: true }];
-      lines.push(held("このラウンドの予算を使い切りました"));
+      hold("このラウンドの予算を使い切りました");
     }
     this.state = {
       ...this.state,
@@ -640,7 +631,6 @@ class Run {
   }
 
   answered(agentId: AgentId, words: string | undefined): void {
-    // Whom its 発言 mentions is asked, as by `group ask` during the turn.
     const others = this.state.members.filter((one) => one.agentId !== agentId);
     const { agentIds, everyone } = mentionsIn(words ?? "", others);
     this.nominate(
@@ -650,10 +640,8 @@ class Run {
         : agentIds.map((id) => others.find((one) => one.agentId === id)!),
     );
     const floor = this.floorOf(agentId);
-    const sameRound = floor.round === this.state.round.id;
-    const queued = sameRound
-      ? floor.asked.filter((one) => !one.held).map((one) => one.agentId)
-      : [];
+    const sameRound = this.inRound(floor);
+    const queued = sameRound ? givenTurn(floor).map((one) => one.agentId) : [];
     const held = floor.asked
       .filter((one) => one.held || !sameRound)
       .map((one) => one.agentId);
@@ -695,16 +683,15 @@ class Run {
 
   /** The floor ends with nothing handed over; what its 指名 took is given back. */
   dropFloor(floor: GroupFloor, words: string): void {
-    const queued = floor.asked.filter((one) => !one.held);
+    const queued = givenTurn(floor);
     this.state = {
       ...this.state,
-      round:
-        floor.round === this.state.round.id
-          ? {
-              ...this.state.round,
-              left: this.state.round.left + queued.length,
-            }
-          : this.state.round,
+      round: this.inRound(floor)
+        ? {
+            ...this.state.round,
+            left: this.state.round.left + queued.length,
+          }
+        : this.state.round,
       floor: undefined,
     };
     this.note(
@@ -720,7 +707,7 @@ class Run {
       throw new GroupRefused(
         "いまは誰の番でもありません。何も変えていません。",
       );
-    if (floor.stage !== "queued")
+    if (!maySkip(floor))
       throw new GroupRefused(
         `${this.handle(floor.agentId)} はもう答えているので、番を飛ばせません。止めるなら、そのエージェントのペーンで止めてください。`,
       );
@@ -731,12 +718,16 @@ class Run {
     );
   }
 
+  private mustHold(): void {
+    if (this.state.held.length === 0) throw new GroupRefused(NO_FLOOR_ASKED);
+  }
+
   continueHeld(by: number): void {
     if (!isWhole(by, 1))
       throw new GroupRefused(
         "続ける数は 1 以上の整数にしてください。何も変えていません。",
       );
-    if (this.state.held.length === 0) throw new GroupRefused(NO_FLOOR_ASKED);
+    this.mustHold();
     let left = this.state.round.left + by;
     const queue = [...this.state.queue];
     const held: GroupHeld[] = [];
@@ -759,7 +750,7 @@ class Run {
   }
 
   stopHeld(): void {
-    if (this.state.held.length === 0) throw new GroupRefused(NO_FLOOR_ASKED);
+    this.mustHold();
     const gone = this.state.held.map(
       (one) => `${one.by} → ${this.handle(one.agentId)}`,
     );
@@ -775,7 +766,6 @@ class Run {
       ...this.state,
       members: [
         ...this.state.members,
-        // The whole log: it knows no less than the others.
         { agentId, handle, kind: cli, cursor: 1 },
       ],
     };
@@ -855,7 +845,6 @@ class Run {
     return floor;
   }
 
-  /** The floor free and a turn due: hand out the first. */
   pump(): void {
     if (this.state.floor !== undefined) return;
     const [next, ...rest] = this.state.queue;

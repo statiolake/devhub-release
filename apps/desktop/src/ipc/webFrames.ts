@@ -18,23 +18,20 @@ import {
 	whole,
 } from "./takes.js";
 
-/** The scheme main serves frames on (`main/shell/framesProtocol.ts`). */
 export const FRAME_SCHEME = "devhub-frame";
 
 /** The origin of the frame `token` names: its files and nothing else. */
 export const frameOrigin = (token: string): string =>
 	`${FRAME_SCHEME}://${token}`;
 
-/** Main asks a page for a file of one of its web frames. */
 export interface WebFrameReadWire {
 	readonly id: number;
-	/** The frame's token: the host of its `devhub-frame://` URL. */
+	/** The host of its `devhub-frame://` URL. */
 	readonly token: string;
 	/** Under the frame's directory, decoded. */
 	readonly path: string;
 }
 
-/** The page's answer: the bytes, or why there are none. */
 const answer = either(
 	"a web frame's file",
 	record({ id: whole, bytes }),
@@ -68,7 +65,7 @@ const theme: Take<FrameTheme> = listOf(
 	),
 );
 
-/** A frame's token: random, made by its page. */
+/** Random, made by the frame's page. */
 const token = such(
 	text,
 	(given) => /^[0-9a-f-]{16,64}$/u.test(given),
@@ -97,5 +94,4 @@ export const WEB_FRAME_CALLS = family(
 	"page",
 );
 
-/** An extension page's web frames, as its page spells them. */
 export type WebFramesBridge = Bridge<typeof WEB_FRAME_CALLS>;

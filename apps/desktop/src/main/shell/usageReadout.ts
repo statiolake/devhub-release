@@ -1,9 +1,7 @@
 /**
- * What is left of each CLI's plan and what the API key spends, as the
- * Sidebar's readout, Settings and `devhub --tell usage` say it: the windows
- * the Agents and the background readers report (`usageLimits.ts`,
- * `usageReaders.ts`), whether the key is there, and this month's spend on it.
- * Which of them an Agent runs on is `agentBilling.ts`'s.
+ * What is left of each CLI's plan and what the API key spends, as the Sidebar's
+ * readout, Settings and `devhub --tell usage` say it. Which of them an Agent
+ * runs on is `agentBilling.ts`'s.
  */
 
 import type { KeyState } from "../../model/apiKey.js";
@@ -33,30 +31,18 @@ import { nobodyLooking, type PollCadence } from "./pollCadence.js";
 
 export interface UsageReadoutPorts {
 	readonly config: () => Config;
-	/** What DevHub runs from its start on; what is asked while it starts has none yet. */
 	readonly services: LateServices;
 	readonly notices: Notices;
-	/** Whether a secret is there to read, the secret never read. */
 	readonly readable: KeyReadable;
-	/** The PATH this Mac looks a command up in. */
 	readonly searchPath: () => string;
-	/** DevHub's version, as the readers name themselves to a CLI. */
 	readonly clientVersion: () => string;
-	/** What the person is doing with DevHub, and when that moves. */
 	readonly presence: Pick<PollCadence, "presence" | "onChange">;
-	/** The Settings window says the key anew. */
 	readonly redrawSettings: () => void;
 }
 
 export class UsageReadout {
 	readonly #ports: UsageReadoutPorts;
-	/** The Sidebar's usage-limits readout. See `usageLimits.ts`. */
 	readonly limits = new UsageLimits();
-	/**
-	 * This month's API spend as DevHub tracks it (`apiSpend.ts`): the requests
-	 * its Agents ran on the API key, at list price. The readout redraws when it
-	 * moves.
-	 */
 	readonly spend = new ApiSpend({
 		limit: () => this.#ports.config().claude.api_monthly_limit_usd,
 		spend: (from, now) => {
@@ -66,26 +52,23 @@ export class UsageReadout {
 		moved: () => this.changed(this.limits.wire()),
 		read: () => this.#ports.services.tokenUsage.spendRead(),
 	});
-	/** What is known of each of Claude's API keys: cheap, cached briefly, never the key. */
 	readonly keys = new KeyProbe(
 		(source) => this.#ports.readable(source),
 		Date.now,
 		() => this.#keyAnswered(),
 	);
 	/**
-	 * Ask the probe every `KEY_PROBE_TTL_MS` while the API switch is on, so a
-	 * key added or removed by hand (the Keychain, the file) redraws the API part
-	 * within the probe's window, without `secrets set`.
+	 * Asked while the API switch is on (`docs/claude-billing.md`, "After a key is
+	 * registered").
 	 */
 	#keyTimer: ReturnType<typeof setInterval> | undefined;
-	/** The background readers of each CLI's plan limits, once started. */
 	#readers: UsageReaders | undefined;
 
 	constructor(ports: UsageReadoutPorts) {
 		this.#ports = ports;
 	}
 
-	/** The readout with Claude's API part (`apiUsageLine.ts`), while `api_switch` is on. */
+	/** With Claude's API part, while `api_switch` is on. */
 	#withApi(limits: UsageLimitsWire): UsageLimitsWire {
 		const claude = this.#ports.config().claude;
 		if (!claude.api_switch) return limits;
@@ -110,23 +93,19 @@ export class UsageReadout {
 	}
 
 	/**
-	 * What is known of the first API key `[claude]` names, never the key, for
-	 * Settings, the readout and `devhub --tell usage`; undefined: none is
-	 * named, or nothing is known yet.
+	 * What is known of the first API key `[claude]` names, never the key.
+	 * `undefined`: none is named, or nothing is known yet.
 	 */
 	keyState(): KeyState | undefined {
 		const source = apiKeySource(this.#ports.config().claude.api_keys);
 		return source === undefined ? undefined : this.keys.state(source);
 	}
 
-	/** The readout moved: the Sidebar, and the orchestrator's mode. */
 	changed(limits: UsageLimitsWire): void {
 		changed(USAGE_LIMIT_CALLS.onUsageLimits);
-		// Full switches to saving over `saving_threshold`, and back.
 		this.#ports.services.orchestrator.modes.observeUsage(limits.clis);
 	}
 
-	/** The Usage readout's API part, and Settings, redraw: a key came or went. */
 	#keyAnswered(): void {
 		queueMicrotask(() => {
 			this.changed(this.limits.wire());
@@ -142,12 +121,6 @@ export class UsageReadout {
 		this.#keyTimer.unref?.();
 	}
 
-	/**
-	 * Start reading each CLI's plan limits in the background, once the window
-	 * is up: one process per CLI with a profile, the first profile of its kind
-	 * (`usageReaders.ts`). A failure is said once on the root surface. A
-	 * settings file that would not parse has no profiles, and is already said.
-	 */
 	start(): void {
 		this.#watchKey();
 		const config = this.#ports.config();
@@ -169,9 +142,9 @@ export class UsageReadout {
 				this.#ports.notices.sayFailure("CLI の使用量上限の読み取り")(failure);
 			},
 		});
-		// Each listed Claude account read on its own (`[claude] accounts`):
-		// what decides when an Agent moves to the next. Not drawn in the
-		// Sidebar, which keeps reading the first profile as before.
+		// Each account of `[claude] accounts` is read on its own, for when an Agent
+		// moves to the next (`docs/multi-account.md`). The Sidebar does not draw
+		// them.
 		const accounts = this.#ports.services.billing.claudeAccounts;
 		if (accounts.enabled) {
 			const readers = config.claude.accounts.flatMap((id) => {
@@ -187,7 +160,7 @@ export class UsageReadout {
 						},
 						note: () => undefined,
 						problem: () => undefined,
-						// Not drawn, as the account is not: on the log.
+						// On the log only: the account is not drawn either.
 						report: (failure) => {
 							console.warn(
 								`[devhub] the plan limits of Claude account ${id} were not read: ${failureText(failure)}`,
@@ -209,22 +182,18 @@ export class UsageReadout {
 				},
 			};
 		}
-		// Somebody may be looking again: a wait stretched while
-		// nobody was ends (`usageReaders.ts`, "Nobody looking").
 		presence.onChange(() => {
 			if (!quiet()) this.#readers?.wake();
 		});
 	}
 
-	/** The readout as the pages draw it. */
 	wire(): UsageLimitsWire {
 		return this.#withApi(this.limits.wire());
 	}
 
 	/**
-	 * A secret changed: the key probe looks again now, "no credit left" is
-	 * re-checked (a new key may be another organization's), and the readout and
-	 * Settings follow.
+	 * "No credit left" is checked again too: a new key may be another
+	 * organization's.
 	 */
 	secretsChanged(): void {
 		this.keys.invalidate();
@@ -232,7 +201,6 @@ export class UsageReadout {
 		this.#keyAnswered();
 	}
 
-	/** DevHub quits: nothing is read any more. */
 	stop(): void {
 		this.#readers?.stop();
 		if (this.#keyTimer !== undefined) clearInterval(this.#keyTimer);

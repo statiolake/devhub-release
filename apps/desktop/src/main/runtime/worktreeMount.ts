@@ -1,66 +1,51 @@
 /**
- * What a git worktree needs from its dev container to still be a repository
- * (`docs/container-workspaces.md`, "Attaching and creating").
+ * What a git worktree needs from its dev container to still be a repository.
+ * DevHub's own git runs on the machine and never needs this; a toolchain that
+ * runs git does: a build script that stamps a commit, a language server that
+ * reads history, `devhub toolchain -- git status`.
  *
- * Git itself runs on the machine (the Workspace's runtime), so DevHub's own
- * git never needs this. A toolchain that runs git does: a build script that
- * stamps a commit, a language server that reads history, `devhub toolchain --
- * git status`. So `devcontainer up` is given these mounts.
+ * A linked worktree's `.git` is a one-line file, `gitdir: <path>`, naming its
+ * record in the main repository's `.git` (git calls that one the *common dir*),
+ * which `devcontainer up` does not mount: inside, git answers "not a git
+ * repository" for every command.
  *
- * A linked worktree is a checkout without a repository of its own: its `.git`
- * is a one-line file, `gitdir: <path>`, naming its record inside the main
- * repository's `.git/worktrees/<name>`, and every object, ref and config it
- * reads is in that main `.git` — git calls it the *common dir*. `devcontainer
- * up` mounts the worktree's folder and nothing beside it, so inside the
- * container the link points at a folder that is not there and git answers
- * "not a git repository" for every command.
- *
- * The link can be relative (`../widget/.git/worktrees/x`, what `--relative-paths`
- * writes) or absolute, and the worktree can sit anywhere in the container — a
- * definition's own `workspaceMount` puts it at `/workspace`, the CLI's default
- * at `/workspaces/<name>`. Resolving the host link from there can land on a
- * path that cannot be mounted (above `/`, or inside the worktree itself): the
- * field failure was `/workspace/../vscode-pahcer-ui/.git/...`, with nothing
- * there. So DevHub does not follow the link at all. It makes git's view in
- * the container independent of the layout, with two mounts:
+ * The link can be relative (what `--relative-paths` writes) or absolute, and
+ * the worktree can sit anywhere in the container. Resolving the host's link
+ * from there can land on a path that cannot be mounted (above `/`, or inside
+ * the worktree itself). So DevHub does not follow the link at all. It makes
+ * git's view in the container independent of the layout, with two mounts:
  *
  * 1. the common dir, read-write (commits write objects and refs), at a fixed
- *    path, `/opt/devhub/git/<repo>-<hash of its host path>.git`;
+ *   path (`containerCommonDir`);
+ *
  * 2. a one-line file, `gitdir: <that path>/worktrees/<name>`, read-only, over
- *    the worktree's `.git` inside the workspace mount — a file over a file.
+ *   the worktree's `.git` inside the workspace mount: a file over a file.
  *
- * The host's own `.git` file is untouched; only the container sees the
- * replacement. The file lives on the Docker machine in the worktree's own
- * record, `<common>/worktrees/<name>/devhub-container-gitdir` (git ignores
- * files it does not know there, and removing the worktree removes it), is
- * written once before `up` and never rewritten: Docker Desktop binds a single
- * file by inode, so a file replaced by rename would leave the container on the
- * old one, and a file that is not there when the container is created becomes
- * a directory. Its content depends only on the repository's path and the
- * worktree's name, so it never needs to change.
+ * The host's own `.git` file is untouched. The replacement lives in the
+ * worktree's own record (git ignores files it does not know there, and removing
+ * the worktree removes it), is written once before `up` and never rewritten:
+ * Docker Desktop binds a single file by inode, so a file replaced by rename
+ * would leave the container on the old one, and a file that is not there when
+ * the container is created becomes a directory. Its content depends only on the
+ * repository's path and the worktree's name, so it never needs to change.
  *
- * The CLI's `--mount-git-worktree-common-dir` is no longer used: it only acts
- * on the CLI's default workspace mount, only for relative links, and moves the
- * workspace folder; the two mounts work for every case it covers and the ones
- * it does not.
+ * The CLI's `--mount-git-worktree-common-dir` is not used: it only acts on the
+ * CLI's default workspace mount, only for relative links, and moves the
+ * workspace folder.
  *
  * What does not work inside: the record's back-pointer
  * (`<common>/worktrees/<name>/gitdir`) names the worktree's host path, which is
  * not there, so `git worktree prune` run in the container would delete the
- * worktree's record. DevHub locks the worktrees it creates (`git worktree lock`,
- * which prune respects) and unlocks them before removing; a worktree made by
- * hand should not be pruned from inside its container. `status`, `commit`,
- * `fetch`, `log`, `branch`, `push` only need the forward link.
+ * worktree's record. DevHub locks the worktrees it creates (`git worktree
+ * lock`, which prune respects) and unlocks them before removing; a worktree
+ * made by hand should not be pruned from inside its container.
  *
- * Docker Compose: `--mount` is not something DevHub can rely on reaching a
- * Compose service, so nothing is added and the person is told which volumes
- * the compose file needs. Nor is anything added for a path with a `"` in it,
- * which a mount has no way to write (`quoted`), and the reason is said.
+ * `--mount` is not something DevHub can rely on reaching a Docker Compose
+ * service, so the person is told which volumes the compose file needs.
  *
- * A mount is fixed when a container is created. A container made without
- * these mounts (one built before, or by hand) keeps working, without git in
- * it: it has to be removed and built again. DevHub does not check a container
- * it finds for them.
+ * A mount is fixed when a container is created. A container made without these
+ * mounts keeps working, without git in it, until it is removed and built again.
+ * DevHub does not check a container it finds for them.
  */
 
 import { sha256Hex } from "../../model/sha256.js";
@@ -79,71 +64,56 @@ import { plainJson } from "../../model/jsonc.js";
 import { gitdirLink } from "../../model/gitdirLink.js";
 import { isAbsolutePath, tidyPath } from "../../model/pathNames.js";
 
-/** Where common dirs are mounted in a container. */
 export const CONTAINER_GIT_ROOT = "/opt/devhub/git";
 
-/** The file, in a worktree's record, that the container sees as its `.git`. */
+/** In a worktree's record; the container sees it as its `.git`. */
 export const CONTAINER_DOT_GIT_FILE = "devhub-container-gitdir";
 
-/** What this folder's container needs for git to work in it. */
 export type WorktreeMount =
-	/** Not a linked worktree (the main checkout, or not a repository). */
+	/**
+	 * Not a linked worktree: the main checkout, or not a repository. Also a layout
+	 * DevHub does not know.
+	 */
 	| { readonly kind: "none" }
-	/** The common dir at a fixed path, and a `.git` file over the worktree's. */
 	| {
 			readonly kind: "overlay";
 			readonly commonDir: string;
-			/** Where the common dir is mounted in the container. */
 			readonly containerCommonDir: string;
-			/** The file on the Docker machine that becomes the container's `.git`. */
+			/** On the Docker machine. */
 			readonly dotGitFile: string;
-			/** What that file says. */
 			readonly dotGitContent: string;
-			/** The worktree's `.git` in the container. */
 			readonly containerDotGit: string;
-			/**
-			 * Where the worktree goes in the container, as the main checkout
-			 * would; absent when DevHub could not tell (see `planWorkspace`).
-			 */
+			/** Absent when DevHub could not tell where the main checkout would go. */
 			readonly workspace?: WorkspaceOverride;
 			/** Why `workspace` is absent, for the build log. */
 			readonly note?: string;
 	  }
-	/** Nothing DevHub can add (Docker Compose, unknown layout). Said, not fixed. */
 	| {
 			readonly kind: "unsupported";
 			readonly commonDir: string;
 			readonly reason: string;
 	  };
 
-/**
- * Whether the folder is in a linked worktree: it has a git dir of its own
- * (`.git/worktrees/<name>`) beside the common one, which is the main
- * checkout's.
- */
+/** The common dir is the main checkout's git dir. */
 export function isLinkedWorktree(
 	facts: Pick<WorktreeFacts, "gitDir" | "commonDir">,
 ): boolean {
 	return facts.gitDir !== facts.commonDir;
 }
 
-/** Where the folder is in git (`shell/folderInGit.ts`), and its link. */
 export interface WorktreeFacts extends Omit<WorkTreePlace, "prefix"> {
-	/** The contents of `<toplevel>/.git`, if it is a file. */
+	/** What `<toplevel>/.git` says, if it is a file. */
 	readonly dotGit: string | undefined;
 }
 
-/**
- * Where the definition puts the worktree in its container, from
- * `read-configuration` (see `containerLayout`).
- */
+/** Where the definition puts the worktree in its container. */
 export type ContainerLayout =
 	| { readonly kind: "compose" }
 	| { readonly kind: "single"; readonly containerToplevel: string };
 
 /**
  * git's answer to `WORK_TREE_ARGUMENTS`, each path in the one spelling it is
- * compared with docker's in; undefined for any other answer.
+ * compared with docker's in.
  */
 export function worktreeFacts(
 	output: string,
@@ -158,26 +128,28 @@ export function worktreeFacts(
 	);
 }
 
-/**
- * `text` of a definition with the variables that name the folder on the
- * machine standing for `folder`.
- */
+/** The variables that name the folder on the machine stand for `folder`. */
 export function withFolder(text: string, folder: string): string {
 	return text
 		.replaceAll("${localWorkspaceFolderBasename}", () => posix.basename(folder))
 		.replaceAll("${localWorkspaceFolder}", () => folder);
 }
 
-/** Where the CLI puts a folder whose definition does not say: by its name. */
+/** Where the CLI puts a folder whose definition does not say. */
 const defaultWorkspaceFolder = (folder: string): string =>
 	posix.join("/workspaces", posix.basename(folder));
 
-/** The fields of a `--mount`-style string, each as written: a comma in quotes parts none. */
+/** Each field as written: a comma in quotes parts none. */
 const mountParts = (mount: string): readonly string[] =>
 	mount.match(/(?:[^,"]|"[^"]*")+/gu) ?? [];
 
-/** `source` and `target` of a `--mount`-style string, unquoted. */
-function mountFields(mount: string): { source?: string; target?: string } {
+/**
+ * Unquoted. Undefined for a `--mount`-style string that is no bind of a host
+ * folder.
+ */
+function boundFolders(
+	mount: string,
+): { readonly source: string; readonly target: string } | undefined {
 	const fields = new Map<string, string>();
 	for (const part of mountParts(mount)) {
 		const at = part.indexOf("=");
@@ -190,26 +162,33 @@ function mountFields(mount: string): { source?: string; target?: string } {
 				.replace(/^"(.*)"$/u, "$1"),
 		);
 	}
-	return {
-		source: fields.get("source") ?? fields.get("src"),
-		target:
-			fields.get("target") ?? fields.get("destination") ?? fields.get("dst"),
-	};
+	const source = fields.get("source") ?? fields.get("src");
+	const target =
+		fields.get("target") ?? fields.get("destination") ?? fields.get("dst");
+	return source !== undefined &&
+		target !== undefined &&
+		isAbsolutePath(source) &&
+		isAbsolutePath(target)
+		? { source, target }
+		: undefined;
 }
 
-/** Whether a definition's container is one of Compose's services. */
+/** In a container that has `source` at `target`. */
+function landsAt(folder: string, target: string, source: string): string {
+	return posix.resolve(target, posix.relative(source, folder));
+}
+
 export const isCompose = (
 	configuration: Readonly<Record<string, unknown>>,
 ): boolean => configuration["dockerComposeFile"] !== undefined;
 
 /**
- * Where the worktree lands in its container, from `read-configuration`'s
- * merged configuration and `workspace.workspaceFolder`.
+ * From `read-configuration`'s merged configuration and
+ * `workspace.workspaceFolder`. `hostFolder` is the folder `devcontainer` was
+ * given (normally the worktree's top level).
  *
- * `hostFolder` is the folder `devcontainer` was given (normally the worktree's
- * top level). In order: a `workspaceMount` whose source holds the top level
- * (its target, plus the rest of the path); the CLI's resolved
- * `workspaceFolder`; the CLI's default, `/workspaces/<name>`.
+ * In order: a `workspaceMount` whose source holds the top level; the CLI's
+ * resolved `workspaceFolder`; the CLI's default.
  */
 export function containerLayout(
 	hostFolder: string,
@@ -223,21 +202,13 @@ export function containerLayout(
 	const host = tidyPath(hostFolder);
 	const stated = configuration["workspaceMount"];
 	if (typeof stated === "string" && stated.trim().length > 0) {
-		const { source, target } = mountFields(withFolder(stated, host));
-		if (
-			source !== undefined &&
-			target !== undefined &&
-			isAbsolutePath(source) &&
-			isAbsolutePath(target)
-		) {
-			const from = tidyPath(source);
+		const bound = boundFolders(withFolder(stated, host));
+		if (bound !== undefined) {
+			const from = tidyPath(bound.source);
 			if (isWithin(toplevel, from)) {
 				return {
 					kind: "single",
-					containerToplevel: posix.resolve(
-						target,
-						posix.relative(from, toplevel),
-					),
+					containerToplevel: landsAt(toplevel, bound.target, from),
 				};
 			}
 		}
@@ -245,10 +216,7 @@ export function containerLayout(
 	if (workspaceFolder !== undefined && isAbsolutePath(workspaceFolder)) {
 		return {
 			kind: "single",
-			containerToplevel: posix.resolve(
-				workspaceFolder,
-				posix.relative(host, toplevel),
-			),
+			containerToplevel: landsAt(toplevel, workspaceFolder, host),
 		};
 	}
 	return {
@@ -258,11 +226,10 @@ export function containerLayout(
 }
 
 /**
- * The fixed container path for a common dir: the repository's folder name,
- * made safe, and a hash of the host path so two repositories of one name
- * never share it. The containers made before are mounted at it, so what it
- * takes from a bare repository's folder does not follow how a remote's name
- * is read (`withoutGitSuffix`).
+ * A hash of the host path, so two repositories of one name never share it. The
+ * containers made before are mounted at it, so what it takes from a bare
+ * repository's folder does not follow how a remote's name is read
+ * (`withoutGitSuffix`).
  */
 export function containerCommonDir(commonDir: string): string {
 	const main = mainCheckout(commonDir);
@@ -277,16 +244,11 @@ export function containerCommonDir(commonDir: string): string {
 
 const REPOSITORY_GIT = "the repository's .git";
 
-/** What it is to have no `git` directory mounted. */
+/** `directory`: a `git` one. */
 const noGitInside = (directory: string) =>
 	`${directory} is not mounted and git will not work inside the container.`;
 
-/**
- * The mount a folder needs, from what git said about it and where the
- * definition puts it (`undefined` when `read-configuration` could not say).
- *
- * Pure, so the whole decision is tested without a repository or a CLI.
- */
+/** `layout` is undefined when `read-configuration` could not say. */
 export function planWorktreeMount(
 	facts: WorktreeFacts | undefined,
 	layout: ContainerLayout | undefined,
@@ -295,15 +257,13 @@ export function planWorktreeMount(
 	if (facts === undefined || !isLinkedWorktree(facts)) {
 		return { kind: "none" };
 	}
-	// No readable `.git` file: a worktree laid out some way DevHub does not
-	// know (`--separate-git-dir`, a submodule). Leaving it alone is what
-	// happened before, and is never worse.
+	// No readable `.git` file: `--separate-git-dir`, a submodule. It is left
+	// alone, as the CLI would leave it.
 	if (facts.dotGit === undefined || gitdirLink(facts.dotGit) === undefined) {
 		return { kind: "none" };
 	}
 	const { commonDir, gitDir } = facts;
-	// The record must be `<common>/worktrees/<name>` for the fixed path to
-	// name it; anything else is a layout DevHub leaves alone.
+	// The fixed path can name only a record at `<common>/worktrees/<name>`.
 	if (commonDirOf(gitDir) !== commonDir) {
 		return { kind: "none" };
 	}
@@ -362,14 +322,12 @@ export function planWorktreeMount(
 		: overlay;
 }
 
-/** A path that cannot be in a mount, and why. */
 class Unmountable extends Error {}
 
 /**
- * `path` as a field of the comma-separated list a mount is written as: one
- * with a comma in quotes. Those quotes have no way to hold a `"`, which would
- * end them and let the rest of the path be read as more fields: such a path
- * is refused.
+ * In the comma-separated list a mount is written as, a path with a comma is in
+ * quotes. Those quotes have no way to hold a `"`, which would end them and let
+ * the rest of the path be read as more fields: such a path is refused.
  */
 function quoted(path: string): string {
 	if (path.includes('"'))
@@ -379,21 +337,21 @@ function quoted(path: string): string {
 	return path.includes(",") ? `"${path}"` : path;
 }
 
-/** The `--mount` value that binds `source` at `target`, `options` as it writes them. */
+const sourceField = (source: string) => `source=${quoted(source)}`;
+
 const bind = (source: string, target: string, ...options: string[]): string =>
 	[
 		"type=bind",
-		`source=${quoted(source)}`,
+		sourceField(source),
 		`target=${quoted(target)}`,
 		...options,
 	].join(",");
 
-/** Why the worktree is not placed as asked, as a sentence. */
+/** Of a worktree, or of a mount: why, as a sentence. */
 export interface NotPlaced {
 	readonly unsupported: string;
 }
 
-/** What `make` makes, or why it cannot: a path of it cannot be in a mount. */
 function mountable<T extends object>(make: () => T): T | NotPlaced {
 	try {
 		return make();
@@ -404,13 +362,6 @@ function mountable<T extends object>(make: () => T): T | NotPlaced {
 	}
 }
 
-/**
- * What `devcontainer up` is given for the mount.
- *
- * A source or target with a comma in it is quoted the way the CLI quotes its
- * own mount strings, because `--mount` is a comma-separated list and an
- * unquoted comma would be read as the start of the next field.
- */
 export function upArguments(mount: WorktreeMount): readonly string[] {
 	if (mount.kind !== "overlay") return [];
 	return [
@@ -422,20 +373,17 @@ export function upArguments(mount: WorktreeMount): readonly string[] {
 	];
 }
 
-/** The machine's files, as much of its runtime as the plan writes with. */
 export type WorktreeFiles = Pick<Runtime, "stat"> & SavingMachine;
 
-/** A file of the plan that could not be written, as a sentence opens with it. */
+/** As a sentence opens with it. */
 const notWritten = (file: string, failure: unknown): string =>
 	`DevHub could not write ${file} (${failureText(failure)})`;
 
 /**
- * Write the files the plan needs on the machine before `up`: the container's
- * `.git` file when it is not there yet (never a rewrite: see the top of this
- * file), and the override definition, rewritten every time since it is read by
- * the CLI and never bound into a container. Answers the sentence for what
- * could not be written, or `undefined`; the caller drops the mount it was for
- * and puts the sentence in the build log.
+ * The container's `.git` file is written when it is not there yet, and never
+ * again (the top of this file says why). The override definition is rewritten
+ * every time, since the CLI reads it and it is never bound into a container.
+ * `unwritten`: the sentence for the build log.
  */
 export async function writeWorktreeFiles(
 	files: WorktreeFiles,
@@ -477,20 +425,14 @@ export async function writeWorktreeFiles(
  * Where a worktree goes in its container.
  *
  * DevHub makes worktrees as siblings of the main checkout under another name
- * (`vscode-pahcer-ui` and `vscode-pahcer-ui_5`). Left to the CLI, everything a
- * definition derives from the folder follows that name: the default
- * `/workspaces/<name>`, a `workspaceFolder` of
- * `/workspace/${localWorkspaceFolderBasename}`, a `workspaceMount` of
- * `${localWorkspaceFolder}/..` that brings the siblings in. Paths a definition,
- * its scripts or its settings hard-code then point at nothing in a worktree's
- * container. So for a linked worktree DevHub resolves `workspaceMount` and
- * `workspaceFolder` as they would be for the *main checkout*, puts the
- * worktree where the main checkout would be, and hands the CLI the result as
- * `--override-config` (the definition's own content with those two keys
- * replaced; the CLI still resolves relative paths against the original file
- * and still labels the container with the worktree's folder, so each worktree
- * keeps its own container):
- *
+ * (`widget` and `widget_5`). Left to the CLI, everything a definition derives
+ * from the folder follows that name, and paths a definition, its scripts or its
+ * settings hard-code point at nothing in a worktree's container. So DevHub puts
+ * the worktree where the main checkout would be, and hands the CLI the
+ * definition with `workspaceMount` and `workspaceFolder` replaced, as
+ * `--override-config` (the CLI still resolves relative paths against the
+ * original file and still labels the container with the worktree's folder, so
+ * each worktree keeps its own container):
  * - no `workspaceMount`: the worktree at `/workspaces/<main checkout's name>`;
  * - a mount of `${localWorkspaceFolder}` (any target): the same target, the
  *   worktree as its source;
@@ -505,25 +447,19 @@ export async function writeWorktreeFiles(
  * left as the definition says, and the build log says why.
  */
 
-/** The file, in a worktree's record, given to the CLI as `--override-config`. */
+/** In a worktree's record, given to the CLI as `--override-config`. */
 export const CONTAINER_OVERRIDE_FILE = "devhub-devcontainer.json";
 
-/** What `planWorkspace` decided, written for `--override-config`. */
 export interface WorkspaceOverride {
-	/** The override file on the Docker machine. */
+	/** On the Docker machine. */
 	readonly file: string;
-	/** Its content: the definition with `workspaceMount`/`workspaceFolder` set. */
 	readonly content: string;
 	/** `--mount` values beside the workspace mount. */
 	readonly mounts: readonly string[];
-	/** The worktree's top level in the container. */
 	readonly containerToplevel: string;
 }
 
-/**
- * A `devcontainer.json` (JSON with comments and trailing commas) as an
- * object, or `undefined` when it is not one.
- */
+/** `undefined` when it is no object. */
 export function parseDevcontainerJson(
 	text: string,
 ): Record<string, unknown> | undefined {
@@ -535,19 +471,17 @@ export function parseDevcontainerJson(
 	}
 }
 
-/** `mount` with its source field replaced. */
 function withSource(mount: string, source: string): string {
 	return mountParts(mount)
 		.map((part) =>
-			/^\s*(source|src)\s*=/iu.test(part) ? `source=${quoted(source)}` : part,
+			/^\s*(source|src)\s*=/iu.test(part) ? sourceField(source) : part,
 		)
 		.join(",");
 }
 
 /**
- * Where the worktree goes in its container, from the definition as written
- * (`raw`), the folder `devcontainer` is given, where the worktree is in git
- * and the main checkout. Pure; see the comment above.
+ * `raw`: the definition as written. `hostFolder`: the folder `devcontainer` is
+ * given. `main`: the main checkout.
  */
 export function planWorkspace(
 	...of: Parameters<typeof workspacePlan>
@@ -573,20 +507,14 @@ function workspacePlan(
 	let containerToplevel: string;
 	let mounts: string[] = [];
 	if (stated === undefined || stated === null || stated === "") {
-		// The CLI's default: the git root at /workspaces/<its name>.
 		containerToplevel = defaultWorkspaceFolder(main);
 		workspaceMount = bind(toplevel, containerToplevel, "consistency=cached");
 	} else if (typeof stated === "string") {
 		// Its variables put the main checkout's path in the mount's text.
 		quoted(mainFolder);
 		const resolved = asMain(stated);
-		const { source, target } = mountFields(resolved);
-		if (
-			source === undefined ||
-			target === undefined ||
-			!isAbsolutePath(source) ||
-			!isAbsolutePath(target)
-		) {
+		const bound = boundFolders(resolved);
+		if (bound === undefined) {
 			return {
 				unsupported:
 					`its workspaceMount (${stated}) is not a bind of a host folder, so ` +
@@ -594,6 +522,7 @@ function workspacePlan(
 					`name follow the worktree's (${posix.basename(toplevel)}).`,
 			};
 		}
+		const { source, target } = bound;
 		const from = tidyPath(source);
 		if (!isWithin(main, from)) {
 			return {
@@ -604,7 +533,7 @@ function workspacePlan(
 					"${localWorkspaceFolder} or a folder above it as the source.",
 			};
 		}
-		containerToplevel = posix.resolve(target, posix.relative(from, main));
+		containerToplevel = landsAt(main, target, from);
 		if (from === main) {
 			workspaceMount = withSource(resolved, toplevel);
 		} else {
@@ -626,7 +555,7 @@ function workspacePlan(
 	};
 }
 
-/** `--override-config` for every `devcontainer` command, when there is one. */
+/** For every `devcontainer` command, not `up` alone. */
 export function configArguments(mount: WorktreeMount): readonly string[] {
 	return mount.kind === "overlay" && mount.workspace !== undefined
 		? ["--override-config", mount.workspace.file]

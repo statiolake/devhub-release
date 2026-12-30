@@ -1,9 +1,7 @@
 /**
  * A program started in this process to be spoken with for as long as both like
- * (one run for its answer is `spawnWithOwner`'s, `endsWithOwner.ts`):
- * with nothing of this process's open but its stdio (`cleanSpawn.ts`), in a
- * process group of its own, so what it forks ends with it, and told of where
- * it is an ssh of DevHub's (`ownSsh.ts`).
+ * (one run for its answer is `spawnWithOwner`'s, `endsWithOwner.ts`). It is in
+ * a process group of its own, so what it forks ends with it.
  */
 
 import { spawn, type ChildProcess } from "node:child_process";

@@ -1,9 +1,10 @@
 import {
-	taskId,
-	type EscalationId,
-	escalationId,
-	type TaskId,
-} from "../../model/orchestrationIds.js";
+	anEscalationId,
+	aNode,
+	aTaskId,
+	numberOf,
+} from "../../model/ids.testKit.js";
+import type { EscalationId, TaskId } from "../../model/ids.js";
 import { SYSTEM_CLOCK } from "../../model/clock.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOTIFICATION_DEBOUNCE_MS } from "./agentNotifications.js";
@@ -32,7 +33,6 @@ let tracking: Map<number, State>;
 let model: AppModel;
 const sent: EscalationNotification[] = [];
 
-/** What an escalation has recorded in each state. */
 const RECORDED: Readonly<Record<State, Partial<Escalation>>> = {
 	open: {},
 	draft: { draft: {} },
@@ -48,8 +48,9 @@ function escalation(
 ): Escalation {
 	const one: Escalation = {
 		id,
+		number: numberOf(id),
 		taskId,
-		title: `question ${String(id)}`,
+		title: `question ${String(numberOf(id))}`,
 		question: { markdown: "Merge\n  **now**?", at: 0 },
 		links: [],
 		origin: "member",
@@ -62,8 +63,8 @@ function escalation(
 }
 
 const TASKS = [
-	{ id: taskId(7), title: "Fix the login" },
-	{ id: taskId(8), title: "困りごと: x を追跡" },
+	{ id: aTaskId(7), title: "Fix the login" },
+	{ id: aTaskId(8), title: "困りごと: x を追跡" },
 ] as readonly Pick<Task, "id" | "title">[] as readonly Task[];
 
 const store = fakeOf<EscalationRecords>("TaskStore", {
@@ -71,9 +72,11 @@ const store = fakeOf<EscalationRecords>("TaskStore", {
 	task: (id: TaskId) => TASKS.find((one) => one.id === id),
 	troubles: () => [],
 	escalations: () =>
-		[[taskId(7), onTask] as const, [taskId(8), tracking] as const].flatMap(
+		[[aTaskId(7), onTask] as const, [aTaskId(8), tracking] as const].flatMap(
 			([id, on]) =>
-				[...on].map(([one, state]) => escalation(escalationId(one), state, id)),
+				[...on].map(([one, state]) =>
+					escalation(anEscalationId(one), state, id),
+				),
 		),
 });
 
@@ -124,7 +127,8 @@ describe("escalation notifications", () => {
 		step(n);
 		expect(sent).toEqual([
 			{
-				escalationId: 1,
+				escalationId: anEscalationId(1),
+				number: 1,
 				title: "!1 question 1",
 				body: "Fix the login: Merge **now**?",
 			},
@@ -139,7 +143,9 @@ describe("escalation notifications", () => {
 		expect(sent).toHaveLength(0);
 		onTask.set(1, "open");
 		step(n);
-		expect(sent.map((one) => one.escalationId)).toEqual([1]);
+		expect(sent.map((one) => one.escalationId)).toEqual(
+			[1].map(anEscalationId),
+		);
 	});
 
 	it("names a tracking task's title for DevHub's own", () => {
@@ -157,13 +163,16 @@ describe("escalation notifications", () => {
 		step(n);
 		onTask.set(1, "withdrawn");
 		step(n);
-		expect(sent.map((one) => one.escalationId)).toEqual([1]);
-		// A reraise is a new escalation (a new number): a draft until published.
+		expect(sent.map((one) => one.escalationId)).toEqual(
+			[1].map(anEscalationId),
+		);
 		onTask.set(2, "draft");
 		step(n);
 		onTask.set(2, "open");
 		step(n);
-		expect(sent.map((one) => one.escalationId)).toEqual([1, 2]);
+		expect(sent.map((one) => one.escalationId)).toEqual(
+			[1, 2].map(anEscalationId),
+		);
 	});
 
 	it("notifies the one waiting on a task once the one before it is answered", () => {
@@ -172,10 +181,14 @@ describe("escalation notifications", () => {
 		onTask.set(1, "open");
 		onTask.set(2, "open");
 		step(n);
-		expect(sent.map((one) => one.escalationId)).toEqual([1]);
+		expect(sent.map((one) => one.escalationId)).toEqual(
+			[1].map(anEscalationId),
+		);
 		onTask.set(1, "answered");
 		step(n);
-		expect(sent.map((one) => one.escalationId)).toEqual([1, 2]);
+		expect(sent.map((one) => one.escalationId)).toEqual(
+			[1, 2].map(anEscalationId),
+		);
 	});
 
 	it("is debounced: one closed within it reached nobody", () => {
@@ -192,19 +205,17 @@ describe("escalation notifications", () => {
 		const n = make();
 		step(n);
 		model.setWindowFocused(true);
-		model.showOrchestratorView({ kind: "task", id: taskId(7) }, "explicit");
+		model.showOrchestratorView({ kind: "task", id: aTaskId(7) }, "explicit");
 		expect(model.selection.context).toEqual({ kind: "orchestrator" });
 		onTask.set(1, "open");
 		step(n);
 		expect(sent).toHaveLength(0);
-		model.showOrchestratorView({ kind: "graph", popover: "t7" });
+		model.showOrchestratorView({ kind: "graph", popover: aNode("t7") });
 		onTask.clear();
 		onTask.set(2, "open");
 		step(n);
 		expect(sent).toHaveLength(0);
-		// One stands on a task at a time: the next waits for the one before.
 		onTask.clear();
-		// Another task's page, the bare graph, not focused: not looking.
 		tracking.set(3, "open");
 		step(n);
 		model.showOrchestratorView({ kind: "graph" });
@@ -212,9 +223,11 @@ describe("escalation notifications", () => {
 		step(n);
 		onTask.clear();
 		model.setWindowFocused(false);
-		model.showOrchestratorView({ kind: "task", id: taskId(7) });
+		model.showOrchestratorView({ kind: "task", id: aTaskId(7) });
 		onTask.set(5, "open");
 		step(n);
-		expect(sent.map((one) => one.escalationId)).toEqual([3, 4, 5]);
+		expect(sent.map((one) => one.escalationId)).toEqual(
+			[3, 4, 5].map(anEscalationId),
+		);
 	});
 });

@@ -1,8 +1,7 @@
 /**
- * The command line's history (`docs/keybindings.md` "Where it is typed"):
- * the lines run, oldest first, kept across restarts in one file of the
- * profile's folder. The list in memory is the fact while DevHub runs; the
- * file is read once at the start and follows it (`storage/keptFile.ts`).
+ * The command line's history (`docs/keybindings.md` "Where it is typed"), kept
+ * across restarts in one file of the profile's folder. The list in memory is
+ * the fact while DevHub runs.
  */
 
 import type { FileSaid } from "../storage/fileSaid.js";
@@ -31,7 +30,6 @@ export class CommandLineHistory {
 		);
 	}
 
-	/** Why the file could not be read, for the person to be told. */
 	get refused(): FileSaid | undefined {
 		return this.#lines.refused;
 	}
@@ -41,14 +39,12 @@ export class CommandLineHistory {
 		return this.#lines.value;
 	}
 
-	/** `line` was run: the newest now. */
 	push(line: string): void {
 		this.#lines.value = pushHistory(this.#lines.value, line);
 		this.#lines.changed();
 	}
 }
 
-/** By the one rule: each line once, the newest last, no more than it keeps. */
 function decodeLines(value: unknown, leaveOut: LeaveOut): readonly string[] {
 	if (!Array.isArray(value))
 		throw new JsonShapeRefused("it is not a list of command lines");

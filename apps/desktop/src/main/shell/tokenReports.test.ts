@@ -1,13 +1,14 @@
 /**
- * What a token report is told of this DevHub (`tokenReports.ts`): whose each
- * open session is, whose a finished one was, and when the plan's windows
- * reset. How the tokens are added up is `main/tokenUsage/`'s.
+ * What a token report is told of this DevHub: whose each open session is, whose
+ * a finished one was, and when the plan's windows reset. How the tokens are
+ * added up is `main/tokenUsage/`'s.
  */
 
+import { anAgentId } from "../../model/ids.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultConfig, type Config } from "../../model/config.js";
 import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, sessionId } from "../../model/ids.js";
+import { agentProfileId, sessionId } from "../../model/ids.js";
 import { machineOfHost, THIS_MACHINE } from "../../model/machineId.js";
 import { addRunningAgent } from "../../model/agents.testKit.js";
 import type { TokenUsagePorts } from "../tokenUsage/tokenUsageWiring.js";
@@ -29,9 +30,9 @@ vi.mock("../tokenUsage/tokenUsageWiring.js", async (original) => ({
 
 const { TokenReports } = await import("./tokenReports.js");
 
-const ORCHESTRATOR = agentId("550e8400-e29b-41d4-a716-4466554400a1");
-const OWN = agentId("550e8400-e29b-41d4-a716-4466554400a2");
-const SHELL = agentId("550e8400-e29b-41d4-a716-4466554400a3");
+const ORCHESTRATOR = anAgentId("550e8400-e29b-41d4-a716-4466554400a1");
+const OWN = anAgentId("550e8400-e29b-41d4-a716-4466554400a2");
+const SHELL = anAgentId("550e8400-e29b-41d4-a716-4466554400a3");
 const GONE = "550e8400-e29b-41d4-a716-4466554400a4";
 const RESET = 1_800_000_000_000;
 
@@ -105,7 +106,7 @@ beforeEach(() => {
 describe("a token report", () => {
 	it("knows each open Agent by its name, its Workspace and what it is here", async () => {
 		const { ports, model } = world();
-		// A CLI whose transcripts are not read is nobody's.
+		// The shell's: a CLI whose transcripts are not read.
 		expect(ports.agents().map((one) => one.id)).toEqual([ORCHESTRATOR, OWN]);
 		expect(ports.agents().map((one) => one.owner)).toEqual([
 			expect.objectContaining({
@@ -152,7 +153,7 @@ describe("a token report", () => {
 				session: sessionId("nobody"),
 			}),
 		).toBeUndefined();
-		// The same session id on another machine is another session.
+		// The same session id on another machine.
 		expect(
 			context.ownerOf?.({
 				machine: machineOfHost("build.example.com"),
@@ -164,7 +165,6 @@ describe("a token report", () => {
 			{
 				id: 7,
 				title: "The report",
-				// The task's own record of them, whole: the report reads what it needs.
 				agents: TASKS[0]!.agents,
 			},
 		]);
@@ -225,9 +225,8 @@ describe("a token report", () => {
 		// One of no CLI that is counted, and one that is closed.
 		heard.mockClear();
 		reports.heard(SHELL, [request]);
-		reports.heard(agentId(GONE), [request]);
+		reports.heard(anAgentId(GONE), [request]);
 		expect(heard).not.toHaveBeenCalled();
-		// A side question is on the session its Agent runs.
 		await reports.asideUsed(OWN, { model: "claude-opus-5-6", counts }, true);
 		expect(heard).toHaveBeenLastCalledWith([
 			expect.objectContaining({

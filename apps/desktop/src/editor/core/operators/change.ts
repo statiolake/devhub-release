@@ -1,36 +1,63 @@
 /**
- * `c` (`:help c`): delete the targets as `d` does (into `"1` / `"-`), then
- * go on into insert mode at each cursor. A linewise target leaves one line holding
- * only the first line's indent (Vim's 'autoindent', `:help cc`). `cw` as `ce` is the `w` motion's (`ctx.operator`).
- *
- * A block (`:help v_b_c`) goes into insert mode with one cursor per line of
- * the block, at its left edge, so what is typed lands on every line
- * (`docs/editor.md` "Multiple cursors"). A line too short to reach the block
- * is left out (`reachedBy`).
+ * `c` (`:help c`). `cw` as `ce` is the `w` motion's (`ctx.operator`). A block
+ * becomes a cursor per line (`docs/editor.md` "Multiple cursors"); a line too
+ * short to reach the block is left out (`reachedBy`).
  */
 
-import type { Placement } from "../context";
+import type { ChangeContext, OperatorTarget, Placement } from "../context";
 import { defineOperator } from "../registry";
+import { tabstop } from "../options/indent";
 import { reachedBy } from "../targets";
 import { indentOf } from "../text";
 import { isEmptyRange, rangeStart } from "../types";
 import { storeDeleted } from "./delete";
 
+/**
+ * Insert mode at the places `placesOf` has of each target, by the target's
+ * cursor. A cursor with no target stays where it is; among blocks it is one
+ * whose block joined another's, and is that one's.
+ */
+export function insertAt(
+  ctx: ChangeContext,
+  targets: readonly OperatorTarget[],
+  placesOf: (target: OperatorTarget) => readonly Placement[],
+): void {
+  const placed = new Map(
+    targets.map((target) => [target.cursor, placesOf(target)]),
+  );
+  if ([...placed.values()].some((places) => places.length > 1)) {
+    // a block: all the cursors at once, a cursor for each of its lines
+    const all: Placement[] = [];
+    let primary = 0;
+    ctx.cursors.cursors.forEach((_, index) => {
+      if (index === ctx.cursors.primary) primary = all.length;
+      all.push(...(placed.get(index) ?? []));
+    });
+    ctx.placeCursors(all, Math.min(primary, all.length - 1));
+  } else {
+    for (const [index, places] of placed) ctx.placeCursor(index, places[0]);
+  }
+  ctx.startInsert();
+}
+
 export const changeOperator = defineOperator({
   id: "change",
   keys: ["c"],
+  stores: true,
   inserts: true,
   run(ctx, targets) {
     storeDeleted(ctx, targets);
-    const placed = new Map<number, Placement[]>();
-    for (const target of targets) {
+    insertAt(ctx, targets, (target) => {
       const places: Placement[] = [];
-      placed.set(target.cursor, places);
       if (target.type === "char") {
         ctx.edit(target.range, "");
         places.push(rangeStart(target.range));
       } else if (target.type === "block") {
-        for (const range of reachedBy(target)) {
+        for (const range of reachedBy(
+          ctx.buffer,
+          target,
+          ctx.option(tabstop),
+        )) {
           if (!isEmptyRange(range)) ctx.edit(range, "");
           places.push(rangeStart(range));
         }
@@ -50,19 +77,7 @@ export const changeOperator = defineOperator({
         );
         places.push({ lineNumber: target.lines.start, column: indent + 1 });
       }
-    }
-    if ([...placed.values()].some((places) => places.length > 1)) {
-      // a block: all the cursors at once, a cursor for each of its lines
-      const all: Placement[] = [];
-      let primary = 0;
-      ctx.cursors.cursors.forEach((cursor, index) => {
-        if (index === ctx.cursors.primary) primary = all.length;
-        all.push(...(placed.get(index) ?? [cursor.head]));
-      });
-      ctx.placeCursors(all, primary);
-    } else {
-      for (const [index, places] of placed) ctx.placeCursor(index, places[0]);
-    }
-    ctx.startInsert();
+      return places;
+    });
   },
 });

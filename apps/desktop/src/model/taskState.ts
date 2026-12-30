@@ -1,50 +1,14 @@
 /**
- * A task's state: the one model, internal and on screen alike
- * (`docs/orchestrator.md`, "What the board shows"). Read off the loop's own
- * facts by the one function here (`taskStateOf`): whether anything runs for
- * the task (`is_working()`: a member's run, or a leader turn about it — each
- * started, or accepted by `run_background` and not started yet), whether
- * its escalation waits on the board for the person, and whether the loop
- * keeps it waiting (`is_waiting()`). The board, the graph, `task plan` /
- * `--json`, the Sidebar and the CLI all read it; nothing else decides.
+ * A task's state, internal and on screen alike (`docs/orchestrator.md`, "What
+ * the board shows"). The board, the graph, `task plan` / `--json`, the Sidebar
+ * and the CLI all read it off `taskStateOf`; nothing else decides.
  *
- * - 処理中 (`processing`): a member's run, or the background work its ended
- *   turn left going, until the watch finds nothing new in it
- *   (`backgroundWatched`);
- * - 直接会話中 (`direct`): the person talks with its member directly
- *   (`TaskAgent.directTalk`), and the loop holds what goes to it;
- * - 確認中 (`checking`): a leader turn about it (screening, the start ask,
- *   the person's answer), or the screener reading its escalation (DevHub's
- *   own screening before the leader's: never 放置 while it reads), or its
- *   cards read again from GitHub before what is due about it is told;
- * - 回答待ち (`answer`): its escalation is on the board, for the person, or
- *   a trouble stands on it, blocking or separate — never both: what
- *   stands is `forMaster`'s (`awaitsMaster`); only the master handles either;
- * - 未読 (`unread`): its cards are not read from GitHub yet, so whether
- *   they hold it is not known — never folded into 待機, which is a hold
- *   DevHub knows of;
- * - 待機 (`waiting`): the loop keeps it waiting — the mode is off (and it is not pinned),
- *   a predecessor before it is not satisfied, or its cards hold it — or it
- *   stands still on a cause the person said they know of;
- * - 放置 (`neglected`): none of these. Never a resting state, so never said
- *   alone: it carries what acts next (`nextOf`) — its event told on its next
- *   rung, or a wait that has a bound. Where nothing
- *   acts, the pass that finds it so puts the task before the person at once,
- *   and it is 回答待ち;
- * - 完了 (`done`): internal only, not drawn.
- *
- * **`run_background` is invisible here**: accepted-but-not-started is
- * working exactly as started is, so no state says a task waits for a slot.
- *
- * Precedence, when several hold: 処理中 > 直接会話中 > 確認中 > 回答待ち >
- * 未読 > 待機 > 放置.
- * 未読, 待機 and 放置 each say what the task waits on (`Wait`, `model/wait.ts`).
- * A deadline's risk (遅れ気味 / 間に合わない / 期限超過) is a flag beside
- * the state, never a state.
+ * `unread` is never folded into `waiting`, which is a hold DevHub knows of.
  *
  * Pure.
  */
 
+import { AUTO_CLOSES } from "./escalationKinds.js";
 import { DIRECT_TALK_STATE } from "./directTalk.js";
 import type { FailureShown } from "./failedAct.js";
 import {
@@ -87,16 +51,13 @@ export type TaskState =
       readonly on: Cause;
       readonly known: true;
     }
-  /** What acts on it next, always; overdue, it is said to the person. */
   | ({ readonly kind: "neglected" } & Due);
 
 export type TaskStateKind = TaskState["kind"];
 
 /**
- * The one function that decides a task's state. Total. A terminal bound to it holds it 待機 (ターミナルのエージェント)
- * before anything else: DevHub reads nothing of a terminal's turns, so no
- * other state could be true of it. One whose close or drop was decided is
- * 待機 on its clean-up, never 放置 — nobody has to take it up.
+ * Total. A terminal bound to the task comes before anything else: DevHub reads
+ * nothing of a terminal's turns, so no other state could be true of it.
  */
 export function taskStateOf(
   moment: TaskMoment,
@@ -142,7 +103,6 @@ function rereading({ reread }: TaskMoment): boolean {
   return reread?.reading === true && !reread.limited;
 }
 
-/** The cause it stands still on whose report the person has seen. */
 function knownCause(
   moment: TaskMoment,
   { trying = false }: Supposing,
@@ -182,10 +142,8 @@ export function dueOf(
 
 /** What waits for the person's leave, or for its turn. */
 export const HELD_WORD = "保留";
-/** What a plan waits at, among its tasks. */
 export const GATE_WORD = "ゲート";
 
-/** The words of each state, as every view says them. */
 export const TASK_STATE_WORDS: Readonly<Record<TaskStateKind, string>> = {
   processing: "処理中",
   direct: DIRECT_TALK_STATE,
@@ -210,15 +168,17 @@ const LISTED: readonly TaskStateKind[] = [
   "waiting",
 ];
 
-/** The states an open task can be in, in words and in that order: what a help text says a list holds. */
+/**
+ * The states an open task can be in, in words and in `LISTED`'s order: what a
+ * help text says a list holds.
+ */
 export const OPEN_STATES_WORDS = LISTED.map(
   (state) => TASK_STATE_WORDS[state],
 ).join("、");
 
 /**
- * Tasks filed by the state each is in, for every view that lists or counts
- * them: a count says of a state what each of its tasks says of itself. A
- * state no task is in is left out; the tasks keep the order given.
+ * Tasks filed by the state each is in, the tasks in the order given. A state no
+ * task is in is left out.
  */
 export function byState<T extends { readonly state: TaskState }>(
   tasks: readonly T[],
@@ -230,11 +190,8 @@ export function byState<T extends { readonly state: TaskState }>(
 }
 
 /**
- * What a task's state alone does not say: why it is 待機, with what of it
- * waits meanwhile (words for a member no words reach,
- * `TaskWire.instructionHeld`; its member's question asked while off,
- * `TaskWire.questionQueued`), and what DevHub does next on a 放置 one. None
- * for a task in any other state.
+ * What a task's state alone does not say: why it is 待機, with what of it waits
+ * meanwhile, and what DevHub does next on a 放置 one.
  */
 export function stateWhy(task: {
   readonly state: TaskState;
@@ -251,17 +208,15 @@ export function stateWhy(task: {
   ].join(" · ");
 }
 
-/** What DevHub does next on a 放置 task, in one clause. */
 function nextWords(state: Extract<TaskState, { kind: "neglected" }>): string {
   return state.overdue ? "進められないことを報告する" : waitWords(state.on);
 }
 
-/** Why a task is 待機, in words. */
 function waitingWords(state: Extract<TaskState, { kind: "waiting" }>): string {
   return "known" in state ? waitCauseWords(state.on) : waitWords(state.on);
 }
 
-/** A state in words to an Agent: `処理中`, `待機 (オフ)`, `未読 (カード未読)`, `放置 (次: …)`. */
+/** A state in words to an Agent. */
 export function taskStateWords(state: TaskState): string {
   const word = TASK_STATE_WORDS[state.kind];
   switch (state.kind) {
@@ -296,10 +251,8 @@ export const TASK_STATE_DISPLAY_WORDS: Readonly<Record<TaskStateKind, string>> =
   };
 
 /**
- * A 処理中 task held for a member's run slot (`TaskWire.queued`), as every
- * view marks it beside its state — never a state of its own: it is counted,
- * notified and handled as 処理中. `QUEUED_WORDS` is its mark,
- * `QUEUED_TITLE` its tooltip.
+ * A 処理中 task held for a member's run slot (`TaskWire.queued`), as every view
+ * marks it beside its state, never a state of its own.
  */
 export const QUEUED_WORDS = "キュー待ち";
 
@@ -308,12 +261,8 @@ export const MAX_RUNNING_LABEL = "実行中のタスク";
 export const QUEUED_TITLE = `${QUEUED_WORDS}: ${TASK_STATE_DISPLAY_WORDS.processing}だが、同時に動かすタスクが設定の「${MAX_RUNNING_LABEL}」の上限に達しているため、空きを待っている。メンバーはまだ実行していない`;
 
 /**
- * A state in words for the screen: `進行中`, `待機`.
- * 待機 is one word whatever holds it (gate, cards, blocked, parked): the
+ * A state in words for the screen: 待機 is one word whatever holds it, and the
  * reason stays in `taskStateWords` for the CLI and in the task's facts.
- * Cards not read are 読込中 (a read on its way), 読込失敗 (it failed) or
- * 読込待ち (the rate limit), never 待機: nothing is known to hold the
- * task.
  */
 export function taskStateDisplayWords(state: TaskState): string {
   if (state.kind === "unread") return unreadDisplayWord(state.on);
@@ -364,11 +313,9 @@ export function nothingToAnswer(state: TaskState): string {
   }
 }
 
-/** A start of a task's member that waits on the person's trust in `folder` (`TaskWire.trustWait`). */
 export function trustWaitWords(folder: string): string {
   return `開始は ${folder} についての信頼の回答待ち`;
 }
 
 /** What a task's page says beside the reasons it may no longer match reality (`TaskWire.mayBeStale`). */
-export const MAY_BE_STALE_SENTENCE =
-  'DevHub から見た状態。ワークフローが done = "auto" の状態を読むと、DevHub がタスクを自動で閉じる。';
+export const MAY_BE_STALE_SENTENCE = `DevHub から見た状態。ワークフローの状態が done = "auto" なら、${AUTO_CLOSES}。`;

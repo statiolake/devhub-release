@@ -1,11 +1,6 @@
 /**
- * The keys DevHub is running on: the settings' own (`[[keybindings]]`) over
- * the defaults, and what is read off them. One object, whose table is
- * another one after a change of the settings (`apply`).
- *
- * A `[[keybindings]]` entry that would not validate never gets here: the
- * settings leave it out (`runningSettings.ts`), which is why `MainKeymap`
- * can skip a bad entry rather than having an opinion about it.
+ * The keys DevHub is running on: the settings' own over the defaults, and what
+ * is read off them.
  */
 
 import { hostPlatform } from "../../model/keyNotation.js";
@@ -21,37 +16,35 @@ import type { SettingsReader } from "./runningSettings.js";
 
 export class RunningKeymap {
 	readonly #settings: SettingsReader;
-	#keymap: MainKeymap;
-	#keysByLine: KeysByLine;
+	#now: { readonly keymap: MainKeymap; readonly keysByLine: KeysByLine };
 
 	constructor(settings: SettingsReader) {
 		this.#settings = settings;
-		this.#keymap = this.#asSet();
-		this.#keysByLine = keysByLine(toPressFirst(this.#keymap.bindings));
+		this.#now = this.#asSet();
 	}
 
-	/** The table main's own keys resolve in (`model/keybindings.ts`). */
 	get main(): MainKeymap {
-		return this.#keymap;
+		return this.#now.keymap;
 	}
 
 	get bindings(): readonly Binding[] {
-		return this.#keymap.bindings;
+		return this.#now.keymap.bindings;
 	}
 
-	/** The keys by the line each runs: what every key hint of a page reads. */
 	get keysByLine(): KeysByLine {
-		return this.#keysByLine;
+		return this.#now.keysByLine;
 	}
 
-	/** Take the keys the settings have now, and have the window's keys resolved in them. */
 	apply(): void {
-		this.#keymap = this.#asSet();
-		this.#keysByLine = keysByLine(toPressFirst(this.#keymap.bindings));
-		setKeymap(this.#keymap);
+		this.#now = this.#asSet();
+		setKeymap(this.#now.keymap);
 	}
 
-	#asSet(): MainKeymap {
-		return new MainKeymap(this.#settings.config.keybindings, hostPlatform());
+	#asSet() {
+		const keymap = new MainKeymap(
+			this.#settings.config.keybindings,
+			hostPlatform(),
+		);
+		return { keymap, keysByLine: keysByLine(toPressFirst(keymap.bindings)) };
 	}
 }

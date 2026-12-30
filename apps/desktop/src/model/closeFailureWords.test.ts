@@ -1,10 +1,7 @@
 /**
- * That every reason the model can compute is a reason a person can read.
- *
- * `main/shell/snapshotWire.test.ts` pins the other half: the diagnostic crosses the wire
- * with the state that carries it, instead of being dropped and the tag
- * arriving alone. The two together are the rule — a stop or a close that
- * failed says *why*, in one vocabulary, wherever it is shown.
+ * Every reason the model can compute is one a person can read. That it crosses
+ * the wire with the state that carries it is
+ * `main/shell/snapshotWire.test.ts`'s.
  */
 
 import { describe, expect, it } from "vitest";

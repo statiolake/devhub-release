@@ -1,25 +1,22 @@
+import { anAgentId, anOperationId, aWorkspaceId } from "./ids.testKit.js";
 import { codeOf } from "./domainError.testKit.js";
-import { writeFile } from "node:fs/promises";
 import { codex, addRunningAgent } from "./agents.testKit.js";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { AppModel } from "./appModel.js";
 import { coordinatorFor, drawn } from "./workspaces.testKit.js";
-import { agentId, workspaceId, type WorkspaceId } from "./ids.js";
+import { type WorkspaceId } from "./ids.js";
 import { DomainErrorCode } from "./domainError.js";
 import { Workspace } from "./workspace.js";
 import { workspaceLocation } from "./location.js";
-import { operationId } from "./intents.js";
 import { hydrateModel } from "./stateProjection.js";
-import { JsonStateStore } from "../main/storage/stateStore.js";
 import { STATE_SCHEMA_VERSION } from "./stateRecord.js";
-import { makeScratchDir, removeScratchDir } from "./scratch.testKit.js";
+import { scratchStateFile } from "./stateFile.testKit.js";
 import { stateFromSnapshot } from "./state.testKit.js";
 
-const YESTERDAY = workspaceId("550e8400-e29b-41d4-a716-446655440001");
-const TODAY = workspaceId("550e8400-e29b-41d4-a716-446655440002");
-const PROJECT = workspaceId("550e8400-e29b-41d4-a716-446655440003");
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
+const YESTERDAY = aWorkspaceId("550e8400-e29b-41d4-a716-446655440001");
+const TODAY = aWorkspaceId("550e8400-e29b-41d4-a716-446655440002");
+const PROJECT = aWorkspaceId("550e8400-e29b-41d4-a716-446655440003");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 
 function folder(id: WorkspaceId, path: string): Workspace {
   return new Workspace(id, workspaceLocation({ kind: "local", path }));
@@ -28,7 +25,6 @@ function folder(id: WorkspaceId, path: string): Workspace {
 const yesterday = (): Workspace => folder(YESTERDAY, "/data/junk/20260922");
 const today = (): Workspace => folder(TODAY, "/data/junk/20260923");
 
-/** Yesterday's Scratch, with an Agent created in it and selected. */
 function yesterdayWithAgent(): AppModel {
   const model = new AppModel(yesterday());
   addRunningAgent(model, YESTERDAY, AGENT, codex);
@@ -77,8 +73,8 @@ describe("midnight", () => {
     expect(labels).toEqual({ [YESTERDAY]: "20260922", [TODAY]: "Scratch" });
     const old = snapshot.workspaces.find((one) => one.id === YESTERDAY);
     expect(old?.agents.map((one) => one.id)).toEqual([AGENT]);
-    // Nothing running is touched: the person is still in the Agent they were
-    // in, now in a row called 20260922.
+    // The person is still in the Agent they were in, now in a row called
+    // 20260922.
     expect(snapshot.selection.context).toEqual({
       kind: "agent",
       agentId: AGENT,
@@ -122,11 +118,11 @@ describe("midnight", () => {
     const fresh = today();
     coordinator.dispatchUser(
       {
-        type: "adopt_scratch_day",
+        kind: "adopt_scratch_day",
         workspaceId: fresh.id,
         location: fresh.location,
       },
-      operationId("00000000-0000-4000-8000-000000000002"),
+      anOperationId("00000000-0000-4000-8000-000000000002"),
     );
     expect(coordinator.snapshot().scratchWorkspaceId).toBe(TODAY);
   });
@@ -162,13 +158,7 @@ describe("launch", () => {
 });
 
 describe("migrating a version-9 state file", () => {
-  let directory: string;
-  beforeEach(() => {
-    directory = makeScratchDir("scratch-migration");
-  });
-  afterEach(() => {
-    removeScratchDir(directory);
-  });
+  const stateFile = scratchStateFile();
 
   it("reads the folderless Scratch as today's Scratch and drops its session", async () => {
     const written = stateFromSnapshot(
@@ -206,9 +196,7 @@ describe("migrating a version-9 state file", () => {
         },
       },
     };
-    const path = join(directory, "state.json");
-    await writeFile(path, JSON.stringify(v9), { mode: 0o600 });
-    const load = await new JsonStateStore(path).loadState();
+    const load = await stateFile.loadedFrom(v9);
     expect(load.metadata.corruptionDetail).toBeUndefined();
     expect(load.metadata.migrated).toBe(true);
     expect(load.state.schema_version).toBe(STATE_SCHEMA_VERSION);
@@ -229,16 +217,10 @@ describe("migrating a version-9 state file", () => {
 
   it("takes the default selection for a version-10 file that still names the folderless context, and says so", async () => {
     const written = stateFromSnapshot(new AppModel(today()).snapshot());
-    const path = join(directory, "state.json");
-    await writeFile(
-      path,
-      JSON.stringify({
-        ...written,
-        navigation: { context: { kind: "global" } },
-      }),
-      { mode: 0o600 },
-    );
-    const load = await new JsonStateStore(path).loadState();
+    const load = await stateFile.loadedFrom({
+      ...written,
+      navigation: { context: { kind: "global" } },
+    });
     expect(load.metadata.corruptionDetail).toBeUndefined();
     expect(load.state.navigation.context).toBeUndefined();
     expect(load.metadata.mended?.mends[0]?.reason).toContain(

@@ -1,23 +1,6 @@
 /**
- * Insert mode's completion (`docs/language-servers.md` "Completion:
- * Monaco's widget"): the language server's items in the menu
- * (`InsertContext.menu`, Monaco's suggest widget in the page).
- *
- * - `<C-x><C-o>` (omni completion) opens it; `<C-n>` `<C-p>` open it, or
- *   move its selection while it is open. Without a server for the buffer
- *   they say so. `<C-y>` accepts and `<C-e>` cancels (`insert/keys.ts`).
- * - `editor.completion.auto` (`options/autocomplete.ts`): a character typed opens it, as
- *   VS Code's quick suggestions do: a word character when it is closed, a
- *   server's trigger character (`.`) always, which the server is told.
- *   Only what a person typed: a macro, `:normal` and `.` open nothing.
- * - **The insert log.** An accepted item is logged as the text it typed
- *   (`acceptedLog`: what it adds to the prefix, as Vim logs it, or else
- *   `<BS>` for the prefix it replaced and the text), so `.` types it again
- *   without asking; the keys that only opened, moved or
- *   cancelled the menu are logged as nothing. Its `additionalTextEdits` (an
- *   import) are not repeated. With N cursors the log is the primary's: the
- *   prefix typed there.
- * - Leaving insert mode closes the menu.
+ * Insert mode's completion (`docs/language-servers.md` "Completion: Monaco's
+ * widget").
  */
 
 import { graphemes } from "../../../model/graphemes";
@@ -38,7 +21,6 @@ import type { InsertLogItem } from "../repeat";
 import { charClassAt, ScriptClass } from "../text";
 import { leavesInsert } from "../types";
 
-/** How the menu opens: the settings `editor.completion.documentation` and `editor.completion.preselect`. */
 function shown(
   ctx: HookContext | InsertContext,
 ): Pick<MenuOpening, "popup" | "preselect"> {
@@ -48,7 +30,6 @@ function shown(
   };
 }
 
-/** Open the menu, or say there is no server for it. */
 function open(ctx: InsertContext): void {
   if (!serves(ctx, "completion")) return;
   ctx.menu.open(shown(ctx));
@@ -89,10 +70,7 @@ export const completePrevious = defineInsertAction({
   },
 });
 
-/**
- * Accept the selected item, logged as the text it typed; false when none
- * is (nothing is typed, nothing logged).
- */
+/** False when none is selected: nothing is typed, nothing logged. */
 export function acceptSelected(ctx: InsertContext): boolean {
   const item = ctx.menu.accept();
   ctx.logAs(item ? acceptedLog(item) : []);
@@ -100,10 +78,8 @@ export function acceptSelected(ctx: InsertContext): boolean {
 }
 
 /**
- * The menu's: accept its selected item, or its first when none is selected
- * (blink.cmp's `select_and_accept`). `<Tab>` in `completion` (insert mode
- * while the menu shows): without the menu the key keeps what `insert`
- * binds it to.
+ * `<Tab>` in `completion` (insert mode while the menu shows): without the menu
+ * the key keeps what `insert` binds it to.
  */
 export const acceptCompletion = defineInsertAction({
   id: "acceptCompletion",
@@ -115,7 +91,7 @@ export const acceptCompletion = defineInsertAction({
   },
 });
 
-/** The menu's: close it, typing nothing (`<C-e>` does too, `insert/keys.ts`). */
+/** `<C-e>` does too (`insert/keys.ts`). */
 export const cancelCompletion = defineInsertAction({
   id: "cancelCompletion",
   keys: [],
@@ -132,10 +108,10 @@ export const cancelCompletion = defineInsertAction({
 
 /**
  * An accepted item as the insert log has it. An item that only goes on
- * from the prefix before the cursor is what it adds (Vim's redo of a
- * completion: `fo` and `foo` log `o`); any other takes back what it
- * replaced (`<BS>`, `<Del>` for what it replaced after the cursor), then
- * types its text. A line break is `<CR>`.
+ * from the prefix before the cursor, with nothing to replace after it, is
+ * what it adds (Vim's redo of a completion: `fo` and `foo` log `o`); any
+ * other takes back what it replaced (a `<BS>` per character, a `<Del>` per
+ * character after the cursor), then types its text. A line break is `<CR>`.
  */
 export function acceptedLog(item: AcceptedItem): InsertLogItem[] {
   const goesOn = item.after === "" && item.text.startsWith(item.before);
@@ -153,7 +129,6 @@ export function acceptedLog(item: AcceptedItem): InsertLogItem[] {
   return log;
 }
 
-/** Whether `text`'s last character opens the menu, and with which trigger. */
 function opensOn(
   ctx: HookContext,
   text: string,
@@ -173,7 +148,7 @@ export const autocompleteTyped = defineHook({
   id: "completion.autocomplete",
   on: "inputDone",
   run(ctx, event) {
-    if (event.typed === undefined || ctx.mode !== "insert") return;
+    if (event.typed === undefined) return;
     if (!ctx.option(autocomplete)) return;
     if (!ctx.features.provides("completion")) return;
     const how = opensOn(ctx, event.typed);

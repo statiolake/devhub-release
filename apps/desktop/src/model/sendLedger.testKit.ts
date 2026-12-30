@@ -1,5 +1,3 @@
-/** What the tests ask of the account a fold keeps (`SendLedger`). */
-
 import { isDeepStrictEqual } from "node:util";
 import { sendAccountOf, type SendAccount } from "./sendLedger.js";
 import type { TranscriptFold } from "./transcriptFold.js";

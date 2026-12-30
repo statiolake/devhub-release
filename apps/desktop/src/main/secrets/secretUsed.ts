@@ -1,9 +1,6 @@
 /**
- * When each secret was last used (`docs/secrets.md`, "The Settings page"):
- * `<state>/secret-uses.json`, a reference and a time, never a value. The one
- * reader of secrets says each use (`resolver.ts`), whatever it was for; the
- * page draws it. A reference used before this file knew of it has no time,
- * and the page says it is not known.
+ * When each secret was last used (`docs/secrets.md`, "The Settings page"): a
+ * reference and a time, never a value.
  */
 
 import type { FileSaid } from "../storage/fileSaid.js";
@@ -48,12 +45,10 @@ export class SecretUsed {
 		});
 	}
 
-	/** Why the file was set aside when it was read, for the person. */
 	get refused(): FileSaid | undefined {
 		return this.#uses.refused;
 	}
 
-	/** `ref`'s value was handed out for use. */
 	used(ref: string): void {
 		const now = this.#now();
 		const last = this.#uses.value.get(ref);
@@ -63,12 +58,11 @@ export class SecretUsed {
 		this.#uses.changedAtOnce();
 	}
 
-	/** When `ref` was last used, in epoch ms; undefined: not known. */
+	/** In epoch ms; undefined: not known. */
 	last(ref: string): number | undefined {
 		return this.#uses.value.get(ref);
 	}
 
-	/** `ref` is gone from the store: so is what was known of its use. */
 	forget(ref: string): void {
 		if (this.#uses.value.delete(ref)) this.#uses.changedAtOnce();
 	}

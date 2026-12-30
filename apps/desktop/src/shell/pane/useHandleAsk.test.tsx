@@ -6,7 +6,7 @@
  * themselves are `handleZone.test.ts`'s.
  */
 
-import { aPageId } from "../../model/ids.testKit";
+import { aPaneId } from "../../model/ids.testKit";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HANDLE_REST_MS } from "./handleZone";
@@ -14,8 +14,8 @@ import { useHandleAsk } from "./useHandleAsk";
 
 /** Two cards side by side, 8 apart; the right one shows a web page. */
 const PANES = new Map([
-  [aPageId("left"), { x: 8, y: 36, width: 240, height: 600 }],
-  [aPageId("web"), { x: 256, y: 36, width: 240, height: 600 }],
+  [aPaneId("left"), { x: 8, y: 36, width: 240, height: 600 }],
+  [aPaneId("web"), { x: 256, y: 36, width: 240, height: 600 }],
 ]);
 const IN_LEFT = { clientX: 100, clientY: 300 };
 const IN_WEB = { clientX: 300, clientY: 300 };

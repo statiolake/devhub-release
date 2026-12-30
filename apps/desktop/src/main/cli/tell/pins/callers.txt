@@ -9,14 +9,14 @@ $ settings check
 $ workspace list
   だれでも: 動く
 
-$ workspace show w1
+$ workspace show f0000000-0000-4000-8000-000000000001
   だれでも: 動く
 
 $ workspace open /src/other
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
-$ workspace manage w1
+$ workspace manage f0000000-0000-4000-8000-000000000001
   window, terminal, terminal, not known, outside: 動く
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「workspace manage を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell workspace manage … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「workspace manage を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell workspace manage … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
@@ -24,7 +24,7 @@ $ workspace manage w1
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (このマシンのワークスペース app)、動く
 
-$ workspace close w2
+$ workspace close f0000000-0000-4000-8000-000000000002
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのワークスペース other)、ほかのエージェントのことを聞く、動く
@@ -35,43 +35,43 @@ $ profile list
 $ agent list
   だれでも: 動く
 
-$ agent show aaaa1111-0000
+$ agent show aaaa1111-0000-4000-8000-000000000000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, gate-check fork, fork that is over: 動く
   screening fork: 「代理判断中のリーダーの番 (!1) は会話を読みません (agent show)。報告の本文・添付・リンク、タスクの Issue と PR、会話にある「■ リーダーの記憶」だけで代理回答してください (escalation screen 1 answer --text "<メンバーへの言葉>" --reason "<理由>")。確かめてほしいことは、その言葉でメンバーに頼めます。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、動く
 
-$ agent new --workspace w1 --profile claude --unmanaged
+$ agent new --workspace f0000000-0000-4000-8000-000000000001 --profile claude --unmanaged
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal: 動く
   member, helper, leader, fork, screening fork, gate-check fork: 「リーダーの側が始めたり残したりするエージェントは Orchestrator のもの (Orchestrator 行の下に出る) です。マスター自身のものを始めるのはマスターだけなので、--managed を付けてください
 リーダーの側からは --name <name> を付けてください: エージェントの名前で、あなたが決めます (DevHub は決めません)」
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのワークスペース app)、動く
 
-$ agent manage aaaa1111-0000
+$ agent manage aaaa1111-0000-4000-8000-000000000000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
   member: 「agent manage を実行できるのはマスターとリーダーとタスクに付いていないエージェントだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。」
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、ほかのエージェントのことを聞く、動く
 
-$ agent rename aaaa1111-0000 Name
+$ agent rename aaaa1111-0000-4000-8000-000000000000 Name
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
-$ agent meta aaaa1111-0000 set role reviewer
+$ agent meta aaaa1111-0000-4000-8000-000000000000 set role reviewer
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
-$ agent meta aaaa1111-0000
+$ agent meta aaaa1111-0000-4000-8000-000000000000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, gate-check fork, fork that is over: 動く
   screening fork: 「代理判断中のリーダーの番 (!1) は会話を読みません (agent meta)。報告の本文・添付・リンク、タスクの Issue と PR、会話にある「■ リーダーの記憶」だけで代理回答してください (escalation screen 1 answer --text "<メンバーへの言葉>" --reason "<理由>")。確かめてほしいことは、その言葉でメンバーに頼めます。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、動く
 
-$ agent read aaaa1111-0000
+$ agent read aaaa1111-0000-4000-8000-000000000000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, gate-check fork, fork that is over: 動く
   screening fork: 「代理判断中のリーダーの番 (!1) は会話を読みません (agent read)。報告の本文・添付・リンク、タスクの Issue と PR、会話にある「■ リーダーの記憶」だけで代理回答してください (escalation screen 1 answer --text "<メンバーへの言葉>" --reason "<理由>")。確かめてほしいことは、その言葉でメンバーに頼めます。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、動く
 
-$ agent send aaaa1111-0000 --text hello
+$ agent send aaaa1111-0000-4000-8000-000000000000 --text hello
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
@@ -80,12 +80,12 @@ $ agent child --text look
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: 動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
-$ agent interrupt aaaa1111-0000
+$ agent interrupt aaaa1111-0000-4000-8000-000000000000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、ほかのエージェントのことを聞く、動く
 
-$ agent ask aaaa1111-0000 --text which
+$ agent ask aaaa1111-0000-4000-8000-000000000000 --text which
   window, terminal, terminal, not known, outside, host's terminal: 動く
   own Agent, own Agent's terminal: 「このエージェント（Own）には「ほかのエージェントに横で聞く」の許可がないため、Target には何も聞いていません（許可なしで聞けるのは、リーダーが自分のメンバーに聞くときだけです）。許可はエージェントごとで、決めるのはマスターだけです。繰り返さず、マスターに一度こう頼み、許可されてから続けてください: 「Own にほかのエージェントに横で聞くことを許可してください: Own のペーンを選び、ステータスバー右の許可の項目（ブラウザの印の項目）で「ほかのエージェントに横で聞く」にチェックを付けます（コマンドラインの「このエージェントの許可「ほかのエージェントに横で聞く」を切り替える」でも）。」頼めないとき（タスクのメンバーはエスカレーションで頼む）は、聞かずに進められることを進め、確かめられなかったことを報告に書いてください。許可がなくても、会話は agent read で読め、本人には agent send で聞けます。」
   member: 「このエージェント（Member）には「ほかのエージェントに横で聞く」の許可がないため、Target には何も聞いていません（許可なしで聞けるのは、リーダーが自分のメンバーに聞くときだけです）。許可はエージェントごとで、決めるのはマスターだけです。繰り返さず、マスターに一度こう頼み、許可されてから続けてください: 「Member にほかのエージェントに横で聞くことを許可してください: Member のペーンを選び、ステータスバー右の許可の項目（ブラウザの印の項目）で「ほかのエージェントに横で聞く」にチェックを付けます（コマンドラインの「このエージェントの許可「ほかのエージェントに横で聞く」を切り替える」でも）。」頼めないとき（タスクのメンバーはエスカレーションで頼む）は、聞かずに進められることを進め、確かめられなかったことを報告に書いてください。許可がなくても、会話は agent read で読め、本人には agent send で聞けます。」
@@ -94,52 +94,52 @@ $ agent ask aaaa1111-0000 --text which
   fork: 「このエージェント（Fork 6）には「ほかのエージェントに横で聞く」の許可がないため、Target には何も聞いていません（許可なしで聞けるのは、リーダーが自分のメンバーに聞くときだけです）。許可はエージェントごとで、決めるのはマスターだけです。繰り返さず、マスターに一度こう頼み、許可されてから続けてください: 「Fork 6 にほかのエージェントに横で聞くことを許可してください: Fork 6 のペーンを選び、ステータスバー右の許可の項目（ブラウザの印の項目）で「ほかのエージェントに横で聞く」にチェックを付けます（コマンドラインの「このエージェントの許可「ほかのエージェントに横で聞く」を切り替える」でも）。」頼めないとき（タスクのメンバーはエスカレーションで頼む）は、聞かずに進められることを進め、確かめられなかったことを報告に書いてください。許可がなくても、会話は agent read で読め、本人には agent send で聞けます。」
   screening fork: 「代理判断中のリーダーの番 (!1) は会話を読みません (agent ask)。報告の本文・添付・リンク、タスクの Issue と PR、会話にある「■ リーダーの記憶」だけで代理回答してください (escalation screen 1 answer --text "<メンバーへの言葉>" --reason "<理由>")。確かめてほしいことは、その言葉でメンバーに頼めます。」
   gate-check fork: 「このエージェント（Fork 8）には「ほかのエージェントに横で聞く」の許可がないため、Target には何も聞いていません（許可なしで聞けるのは、リーダーが自分のメンバーに聞くときだけです）。許可はエージェントごとで、決めるのはマスターだけです。繰り返さず、マスターに一度こう頼み、許可されてから続けてください: 「Fork 8 にほかのエージェントに横で聞くことを許可してください: Fork 8 のペーンを選び、ステータスバー右の許可の項目（ブラウザの印の項目）で「ほかのエージェントに横で聞く」にチェックを付けます（コマンドラインの「このエージェントの許可「ほかのエージェントに横で聞く」を切り替える」でも）。」頼めないとき（タスクのメンバーはエスカレーションで頼む）は、聞かずに進められることを進め、確かめられなかったことを報告に書いてください。許可がなくても、会話は agent read で読め、本人には agent send で聞けます。」
-  fork that is over: 「このエージェント（gone-0000）には「ほかのエージェントに横で聞く」の許可がないため、Target には何も聞いていません（許可なしで聞けるのは、リーダーが自分のメンバーに聞くときだけです）。許可はエージェントごとで、決めるのはマスターだけです。繰り返さず、マスターに一度こう頼み、許可されてから続けてください: 「gone-0000 にほかのエージェントに横で聞くことを許可してください: gone-0000 のペーンを選び、ステータスバー右の許可の項目（ブラウザの印の項目）で「ほかのエージェントに横で聞く」にチェックを付けます（コマンドラインの「このエージェントの許可「ほかのエージェントに横で聞く」を切り替える」でも）。」頼めないとき（タスクのメンバーはエスカレーションで頼む）は、聞かずに進められることを進め、確かめられなかったことを報告に書いてください。許可がなくても、会話は agent read で読め、本人には agent send で聞けます。」
+  fork that is over: 「このエージェント（dead0001-0000-4000-8000-000000000000）には「ほかのエージェントに横で聞く」の許可がないため、Target には何も聞いていません（許可なしで聞けるのは、リーダーが自分のメンバーに聞くときだけです）。許可はエージェントごとで、決めるのはマスターだけです。繰り返さず、マスターに一度こう頼み、許可されてから続けてください: 「dead0001-0000-4000-8000-000000000000 にほかのエージェントに横で聞くことを許可してください: dead0001-0000-4000-8000-000000000000 のペーンを選び、ステータスバー右の許可の項目（ブラウザの印の項目）で「ほかのエージェントに横で聞く」にチェックを付けます（コマンドラインの「このエージェントの許可「ほかのエージェントに横で聞く」を切り替える」でも）。」頼めないとき（タスクのメンバーはエスカレーションで頼む）は、聞かずに進められることを進め、確かめられなかったことを報告に書いてください。許可がなくても、会話は agent read で読め、本人には agent send で聞けます。」
   host's Agent: 「このエージェント（Far）には「ほかのエージェントに横で聞く」の許可がないため、Target には何も聞いていません（許可なしで聞けるのは、リーダーが自分のメンバーに聞くときだけです）。許可はエージェントごとで、決めるのはマスターだけです。繰り返さず、マスターに一度こう頼み、許可されてから続けてください: 「Far にほかのエージェントに横で聞くことを許可してください: Far のペーンを選び、ステータスバー右の許可の項目（ブラウザの印の項目）で「ほかのエージェントに横で聞く」にチェックを付けます（コマンドラインの「このエージェントの許可「ほかのエージェントに横で聞く」を切り替える」でも）。」頼めないとき（タスクのメンバーはエスカレーションで頼む）は、聞かずに進められることを進め、確かめられなかったことを報告に書いてください。許可がなくても、会話は agent read で読め、本人には agent send で聞けます。」
 
-$ agent goal aaaa1111-0000 --text finish
+$ agent goal aaaa1111-0000-4000-8000-000000000000 --text finish
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、ほかのエージェントのことを聞く、動く
 
-$ agent loop aaaa1111-0000 --every 10m --text look
+$ agent loop aaaa1111-0000-4000-8000-000000000000 --every 10m --text look
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、ほかのエージェントのことを聞く、動く
 
-$ agent requests aaaa1111-0000
+$ agent requests aaaa1111-0000-4000-8000-000000000000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, gate-check fork, fork that is over: 動く
   screening fork: 「代理判断中のリーダーの番 (!1) は会話を読みません (agent requests)。報告の本文・添付・リンク、タスクの Issue と PR、会話にある「■ リーダーの記憶」だけで代理回答してください (escalation screen 1 answer --text "<メンバーへの言葉>" --reason "<理由>")。確かめてほしいことは、その言葉でメンバーに頼めます。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、動く
 
-$ agent answer aaaa1111-0000 req-1 --option 1
+$ agent answer aaaa1111-0000-4000-8000-000000000000 req-1 --option 1
   window, terminal, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
   terminal, not known, outside, host's terminal: 「エージェントの質問にマスターとして答えるのは、マスターが DevHub のウインドウか、DevHub のあるマシンで自分で開いた DevHub のターミナルでします。この devhub は外で動いています。何も変えていません。マスターは、そのエージェントの会話に出ている質問で行ってください。コマンドでするなら、DevHub で新しいターミナルを開き、その中で同じコマンドを実行してください。マスターでないなら、繰り返さず、マスターに頼んでください。」
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's Agent: ホストの外を聞く (このマシンのエージェント Target)、ほかのエージェントのことを聞く、動く
 
-$ agent forward aaaa1111-0000 req-1
+$ agent forward aaaa1111-0000-4000-8000-000000000000 req-1
   window, terminal, terminal, not known, outside, own Agent, helper, host's terminal, host's Agent: 「agent forward を実行できるのはリーダーとタスクのメンバーだけです。何もしていません。マスターに聞くことは escalation new --task <タスク> … で上げてください。」
   own Agent's terminal: 「agent forward を実行できるのはリーダーとタスクのメンバーだけです。何もしていません。マスターに聞くことは escalation new --task <タスク> … で上げてください。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
-  member, leader, fork, screening fork, gate-check fork: 「aaaa1111-0000 は問い req-1 を待っていません (答え済みか、聞かれていません)。devhub --tell agent requests aaaa1111-0000 で確かめてください。」
+  member, leader, fork, screening fork, gate-check fork: 「aaaa1111-0000-4000-8000-000000000000 は問い req-1 を待っていません (答え済みか、聞かれていません)。devhub --tell agent requests aaaa1111-0000-4000-8000-000000000000 で確かめてください。」
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
-$ agent wait aaaa1111-0000 --timeout 1
+$ agent wait aaaa1111-0000-4000-8000-000000000000 --timeout 1
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, gate-check fork, fork that is over: 動く
   screening fork: 「代理判断中のリーダーの番 (!1) は会話を読みません (agent wait)。報告の本文・添付・リンク、タスクの Issue と PR、会話にある「■ リーダーの記憶」だけで代理回答してください (escalation screen 1 answer --text "<メンバーへの言葉>" --reason "<理由>")。確かめてほしいことは、その言葉でメンバーに頼めます。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、動く
 
-$ agent wait --any aaaa1111-0000 --timeout 1
+$ agent wait --any aaaa1111-0000-4000-8000-000000000000 --timeout 1
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, gate-check fork, fork that is over: 動く
   screening fork: 「代理判断中のリーダーの番 (!1) は会話を読みません (agent wait --any)。報告の本文・添付・リンク、タスクの Issue と PR、会話にある「■ リーダーの記憶」だけで代理回答してください (escalation screen 1 answer --text "<メンバーへの言葉>" --reason "<理由>")。確かめてほしいことは、その言葉でメンバーに頼めます。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、動く
 
-$ agent stop aaaa1111-0000
+$ agent stop aaaa1111-0000-4000-8000-000000000000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、ほかのエージェントのことを聞く、動く
 
-$ agent restart aaaa1111-0000
+$ agent restart aaaa1111-0000-4000-8000-000000000000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、ほかのエージェントのことを聞く、動く
@@ -151,9 +151,9 @@ $ session list
 
 $ session meta s1 --profile claude set role reviewer
   window, outside: 「--workspace <id|パス|名前|scratch> を付けてください。この devhub は DevHub のターミナルやエージェントの中で動いていないので、既定のワークスペースがありません。開いているものは 'devhub --tell workspace list' で確かめられます。」
-  terminal, terminal, not known, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: 「/src/app に以前のセッション "s1" はありません。devhub --tell session list --workspace w1 で確かめてください。」
+  terminal, terminal, not known, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: 「/src/app に以前のセッション "s1" はありません。devhub --tell session list --workspace f0000000-0000-4000-8000-000000000001 で確かめてください。」
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
-  host's terminal, host's Agent: 「/srv/far に以前のセッション "s1" はありません。devhub --tell session list --workspace h1 で確かめてください。」
+  host's terminal, host's Agent: 「/srv/far に以前のセッション "s1" はありません。devhub --tell session list --workspace f0000000-0000-4000-8000-000000000041 で確かめてください。」
 
 $ agent resume s1
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: 「ここにも、local の各フォルダの最新のものにも、以前のセッション "s1" はありません。devhub --tell session list --all で確かめるか、古いものなら --workspace <path> を付けてください。」
@@ -164,7 +164,7 @@ $ group ask someone
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
-$ group show w1
+$ group show f0000000-0000-4000-8000-000000000001
   だれでも: 動く
 
 $ issue actions
@@ -461,14 +461,14 @@ $ secrets delete devhub://local/api-key
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、動く
 
-$ agent-access aaaa1111-0000
+$ agent-access aaaa1111-0000-4000-8000-000000000000
   window, terminal, terminal, not known, outside: 動く
   own Agent, helper, leader, fork, screening fork, gate-check fork, fork that is over, host's Agent: 「agent-access を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell agent-access … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「agent-access を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell agent-access … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「agent-access を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。」
   host's terminal: ホストの外を聞く (このマシンのエージェント Target)、動く
 
-$ agent-access aaaa1111-0000 private=on
+$ agent-access aaaa1111-0000-4000-8000-000000000000 private=on
   window, terminal: 動く
   terminal, not known, outside, host's terminal: 「エージェントに許可を与えるのは、マスターが DevHub のウインドウか、DevHub のあるマシンで自分で開いた DevHub のターミナルでします。この devhub は外で動いています。何も変えていません。マスターは、そのエージェントのペーンを選んだときの、ステータスバー右の許可の項目で行ってください。コマンドでするなら、DevHub で新しいターミナルを開き、その中で同じコマンドを実行してください。マスターでないなら、繰り返さず、マスターに頼んでください。許可を外す (<grant>=off だけを付ける) のは、どこからでもできます。」
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「agent-access を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell agent-access … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
@@ -476,7 +476,7 @@ $ agent-access aaaa1111-0000 private=on
   member: 「agent-access を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。」
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
-$ agent-access aaaa1111-0000 private=off
+$ agent-access aaaa1111-0000-4000-8000-000000000000 private=off
   window, terminal, terminal, not known, outside: 動く
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「agent-access を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell agent-access … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「agent-access を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell agent-access … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
@@ -484,7 +484,7 @@ $ agent-access aaaa1111-0000 private=off
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (このマシンのエージェント Target)、動く
 
-$ agent-access aaaa1111-0000 --settings
+$ agent-access aaaa1111-0000-4000-8000-000000000000 --settings
   window, terminal: 動く
   terminal, not known, outside, host's terminal: 「エージェントに許可を与えるのは、マスターが DevHub のウインドウか、DevHub のあるマシンで自分で開いた DevHub のターミナルでします。この devhub は外で動いています。何も変えていません。マスターは、そのエージェントのペーンを選んだときの、ステータスバー右の許可の項目で行ってください。コマンドでするなら、DevHub で新しいターミナルを開き、その中で同じコマンドを実行してください。マスターでないなら、繰り返さず、マスターに頼んでください。許可を外す (<grant>=off だけを付ける) のは、どこからでもできます。」
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「agent-access を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell agent-access … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
@@ -523,7 +523,7 @@ $ run refresh_repositories
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (DevHub 全体)、動く
 
-$ focus aaaa1111-0000
+$ focus aaaa1111-0000-4000-8000-000000000000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
@@ -608,7 +608,7 @@ $ task gate new --before 1 --until time:2026-11-10T09:00Z --expect 3d
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (新しいゲートのあとに %1)、動く
 
-$ task gate new --before 1 --until 'changed:acme/web#9' --expect 3d --by agent=dddd4444-0000
+$ task gate new --before 1 --until 'changed:acme/web#9' --expect 3d --by agent=dddd4444-0000-4000-8000-000000000000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork: 動く
   member: リーダーに伝える、動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
@@ -638,13 +638,13 @@ $ task unlink 1 https://github.com/o/app/pull/2
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 「https://github.com/o/app/pull/2 は %1 の pull request ではありません。何も変えていません。」
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
-$ task bind 2 aaaa1111-0000
+$ task bind 2 aaaa1111-0000-4000-8000-000000000000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
   member: ほかのエージェントのことを聞く、リーダーに伝える、動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、ほかのエージェントのことを聞く、動く
 
-$ task unbind 1 dddd4444-0000
+$ task unbind 1 dddd4444-0000-4000-8000-000000000000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork: 動く
   member: リーダーに伝える、動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
@@ -681,7 +681,7 @@ $ task workflow enter 1 review
   own Agent's terminal: 「task workflow enter を実行できるのはリーダーとタスクのメンバーとマスターだけです。何もしていません。要るならリーダーに頼んでください。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
-$ escalation new --task 1 --title T --body B --no-visual-appropriate --agent dddd4444-0000
+$ escalation new --task 1 --title T --body B --no-visual-appropriate --agent dddd4444-0000-4000-8000-000000000000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
@@ -716,7 +716,7 @@ $ trouble screen 1 release --reason other
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ escalation reraise 1
-  window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。」
+  window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。困りごと trouble 1 は別の記録です (trouble show 1、trouble list)。」
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ escalation show 1
@@ -732,19 +732,19 @@ $ escalation edit 1 --title T
 $ escalation screen 1 release --reason money
   window, terminal, terminal, not known, outside, own Agent, member, helper, host's terminal, host's Agent: 「escalation screen を実行できるのはリーダーだけです。何もしていません。マスターに聞くことは escalation new で上げ、答えを待たずに進められる作業を続けてください。」
   own Agent's terminal: 「escalation screen を実行できるのはリーダーだけです。何もしていません。マスターに聞くことは escalation new で上げ、答えを待たずに進められる作業を続けてください。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
-  leader, fork, screening fork, gate-check fork: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。」
+  leader, fork, screening fork, gate-check fork: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。困りごと trouble 1 は別の記録です (trouble show 1、trouble list)。」
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ escalation screen 1 answer --text go --reason before
   window, terminal, terminal, not known, outside, own Agent, member, helper, host's terminal, host's Agent: 「escalation screen を実行できるのはリーダーだけです。何もしていません。マスターに聞くことは escalation new で上げ、答えを待たずに進められる作業を続けてください。」
   own Agent's terminal: 「escalation screen を実行できるのはリーダーだけです。何もしていません。マスターに聞くことは escalation new で上げ、答えを待たずに進められる作業を続けてください。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
-  leader, fork, screening fork, gate-check fork: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。」
+  leader, fork, screening fork, gate-check fork: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。困りごと trouble 1 は別の記録です (trouble show 1、trouble list)。」
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ escalation withdraw 1
-  window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。」
+  window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。困りごと trouble 1 は別の記録です (trouble show 1、trouble list)。」
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
-  host's terminal, host's Agent: ホストの外を聞く (DevHub 全体)、「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。」
+  host's terminal, host's Agent: ホストの外を聞く (DevHub 全体)、「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。困りごと trouble 1 は別の記録です (trouble show 1、trouble list)。」
 
 $ memory show
   だれでも: 動く
@@ -764,12 +764,12 @@ $ memory forget 1
   host's terminal: ホストの外を聞く (DevHub 全体)、「リーダーの記憶に 1 行目はありません (いま 0 行)。memory show で番号を確かめてください。」
 
 $ orchestrator start --root /w
-  window, terminal, terminal, not known, outside: 「リーダーはもう動いています (bbbb2222-0000)。動かせるのは 1 つだけなので、先に orchestrator stop で止めてください」
+  window, terminal, terminal, not known, outside: 「リーダーはもう動いています (bbbb2222-0000-4000-8000-000000000000)。動かせるのは 1 つだけなので、先に orchestrator stop で止めてください」
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「orchestrator start を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell orchestrator start … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「orchestrator start を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell orchestrator start … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「orchestrator start を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。」
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
-  host's terminal: ホストの外を聞く (DevHub 全体)、「リーダーはもう動いています (bbbb2222-0000)。動かせるのは 1 つだけなので、先に orchestrator stop で止めてください」
+  host's terminal: ホストの外を聞く (DevHub 全体)、「リーダーはもう動いています (bbbb2222-0000-4000-8000-000000000000)。動かせるのは 1 つだけなので、先に orchestrator stop で止めてください」
 
 $ orchestrator status
   だれでも: 動く
@@ -858,98 +858,98 @@ $ orchestrator timer list
 
 # 許可があるとき
 
-$ agent ask aaaa1111-0000 --text which
+$ agent ask aaaa1111-0000-4000-8000-000000000000 --text which
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, gate-check fork, fork that is over, host's terminal, host's Agent: 動く
   screening fork: 「代理判断中のリーダーの番 (!1) は会話を読みません (agent ask)。報告の本文・添付・リンク、タスクの Issue と PR、会話にある「■ リーダーの記憶」だけで代理回答してください (escalation screen 1 answer --text "<メンバーへの言葉>" --reason "<理由>")。確かめてほしいことは、その言葉でメンバーに頼めます。」
 
 # マスターがそのエージェントと直接会話しているとき
 
-$ agent show dddd4444-0000
+$ agent show dddd4444-0000-4000-8000-000000000000
   だれでも: 動く
 
-$ agent manage dddd4444-0000
+$ agent manage dddd4444-0000-4000-8000-000000000000
   leader: ほかのエージェントのことを聞く、動く
   member: 「agent manage を実行できるのはマスターとリーダーとタスクに付いていないエージェントだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。」
 
-$ agent rename dddd4444-0000 Name
-  だれでも: 「エージェント dddd4444-0000 はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。」
+$ agent rename dddd4444-0000-4000-8000-000000000000 Name
+  だれでも: 「エージェント dddd4444-0000-4000-8000-000000000000 はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。」
 
-$ agent meta dddd4444-0000 set role reviewer
+$ agent meta dddd4444-0000-4000-8000-000000000000 set role reviewer
   だれでも: 動く
 
-$ agent meta dddd4444-0000
+$ agent meta dddd4444-0000-4000-8000-000000000000
   だれでも: 動く
 
-$ agent read dddd4444-0000
+$ agent read dddd4444-0000-4000-8000-000000000000
   だれでも: 「Member はターミナルのエージェントです。ここから会話を読んだり答えたりできるのは GUI エージェントだけです。」
 
-$ agent send dddd4444-0000 --text hello
-  だれでも: 「エージェント dddd4444-0000 はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。」
+$ agent send dddd4444-0000-4000-8000-000000000000 --text hello
+  だれでも: 「エージェント dddd4444-0000-4000-8000-000000000000 はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。」
 
-$ agent interrupt dddd4444-0000
-  だれでも: 「エージェント dddd4444-0000 はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。」
+$ agent interrupt dddd4444-0000-4000-8000-000000000000
+  だれでも: 「エージェント dddd4444-0000-4000-8000-000000000000 はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。」
 
-$ agent ask dddd4444-0000 --text which
+$ agent ask dddd4444-0000-4000-8000-000000000000 --text which
   leader: 「Member はターミナルのエージェントです。ここから会話を読んだり答えたりできるのは GUI エージェントだけです。」
   member: 「このエージェント（Member）には「ほかのエージェントに横で聞く」の許可がないため、Member には何も聞いていません（許可なしで聞けるのは、リーダーが自分のメンバーに聞くときだけです）。許可はエージェントごとで、決めるのはマスターだけです。繰り返さず、マスターに一度こう頼み、許可されてから続けてください: 「Member にほかのエージェントに横で聞くことを許可してください: Member のペーンを選び、ステータスバー右の許可の項目（ブラウザの印の項目）で「ほかのエージェントに横で聞く」にチェックを付けます（コマンドラインの「このエージェントの許可「ほかのエージェントに横で聞く」を切り替える」でも）。」頼めないとき（タスクのメンバーはエスカレーションで頼む）は、聞かずに進められることを進め、確かめられなかったことを報告に書いてください。許可がなくても、会話は agent read で読め、本人には agent send で聞けます。」
 
-$ agent goal dddd4444-0000 --text finish
-  だれでも: 「エージェント dddd4444-0000 はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。」
+$ agent goal dddd4444-0000-4000-8000-000000000000 --text finish
+  だれでも: 「エージェント dddd4444-0000-4000-8000-000000000000 はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。」
 
-$ agent loop dddd4444-0000 --every 10m --text look
-  だれでも: 「エージェント dddd4444-0000 はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。」
+$ agent loop dddd4444-0000-4000-8000-000000000000 --every 10m --text look
+  だれでも: 「エージェント dddd4444-0000-4000-8000-000000000000 はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。」
 
-$ agent requests dddd4444-0000
+$ agent requests dddd4444-0000-4000-8000-000000000000
   だれでも: 「Member はターミナルのエージェントです。ここから会話を読んだり答えたりできるのは GUI エージェントだけです。」
 
-$ agent answer dddd4444-0000 req-1 --option 1
-  だれでも: 「エージェント dddd4444-0000 はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。」
+$ agent answer dddd4444-0000-4000-8000-000000000000 req-1 --option 1
+  だれでも: 「エージェント dddd4444-0000-4000-8000-000000000000 はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。」
 
-$ agent forward dddd4444-0000 req-1
-  だれでも: 「dddd4444-0000 は問い req-1 を待っていません (答え済みか、聞かれていません)。devhub --tell agent requests dddd4444-0000 で確かめてください。」
+$ agent forward dddd4444-0000-4000-8000-000000000000 req-1
+  だれでも: 「dddd4444-0000-4000-8000-000000000000 は問い req-1 を待っていません (答え済みか、聞かれていません)。devhub --tell agent requests dddd4444-0000-4000-8000-000000000000 で確かめてください。」
 
-$ agent wait dddd4444-0000 --timeout 1
+$ agent wait dddd4444-0000-4000-8000-000000000000 --timeout 1
   だれでも: 動く
 
-$ agent wait --any dddd4444-0000 --timeout 1
+$ agent wait --any dddd4444-0000-4000-8000-000000000000 --timeout 1
   leader: 動く
   member: 「エージェントは自分自身を待てません。」
 
-$ agent stop dddd4444-0000
-  だれでも: 「エージェント dddd4444-0000 はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。」
+$ agent stop dddd4444-0000-4000-8000-000000000000
+  だれでも: 「エージェント dddd4444-0000-4000-8000-000000000000 はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。」
 
-$ agent restart dddd4444-0000
-  だれでも: 「エージェント dddd4444-0000 はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。」
+$ agent restart dddd4444-0000-4000-8000-000000000000
+  だれでも: 「エージェント dddd4444-0000-4000-8000-000000000000 はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。」
 
-$ agent-access dddd4444-0000
+$ agent-access dddd4444-0000-4000-8000-000000000000
   leader: 「agent-access を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell agent-access … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   member: 「agent-access を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。」
 
-$ agent-access dddd4444-0000 private=on
+$ agent-access dddd4444-0000-4000-8000-000000000000 private=on
   leader: 「agent-access を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell agent-access … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   member: 「agent-access を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。」
 
-$ agent-access dddd4444-0000 private=off
+$ agent-access dddd4444-0000-4000-8000-000000000000 private=off
   leader: 「agent-access を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell agent-access … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   member: 「agent-access を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。」
 
-$ agent-access dddd4444-0000 --settings
+$ agent-access dddd4444-0000-4000-8000-000000000000 --settings
   leader: 「agent-access を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell agent-access … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   member: 「agent-access を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。」
 
-$ focus dddd4444-0000
+$ focus dddd4444-0000-4000-8000-000000000000
   だれでも: 動く
 
-$ task bind 2 dddd4444-0000
+$ task bind 2 dddd4444-0000-4000-8000-000000000000
   leader: ほかのエージェントのことを聞く、動く
   member: ほかのエージェントのことを聞く、リーダーに伝える、動く
 
-$ escalation new --task 1 --title T --body B --no-visual-appropriate --agent dddd4444-0000
+$ escalation new --task 1 --title T --body B --no-visual-appropriate --agent dddd4444-0000-4000-8000-000000000000
   leader: 動く
   member: 「マスターと直接会話中です。エスカレーションせず、返答の中でここで聞いてください。直接会話が終わるとエスカレーションが使えるようになります。」
 
 $ escalation reraise 1
-  leader: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。」
+  leader: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。困りごと trouble 1 は別の記録です (trouble show 1、trouble list)。」
   member: 「マスターと直接会話中です。エスカレーションせず、返答の中でここで聞いてください。直接会話が終わるとエスカレーションが使えるようになります。」
 
 $ escalation show 1
@@ -962,30 +962,30 @@ $ escalation edit 1 --title T
   だれでも: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。困りごと trouble 1 は別の記録です (trouble show 1、trouble list)。」
 
 $ escalation screen 1 release --reason money
-  leader: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。」
+  leader: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。困りごと trouble 1 は別の記録です (trouble show 1、trouble list)。」
   member: 「escalation screen を実行できるのはリーダーだけです。何もしていません。マスターに聞くことは escalation new で上げ、答えを待たずに進められる作業を続けてください。」
 
 $ escalation screen 1 answer --text go --reason before
-  leader: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。」
+  leader: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。困りごと trouble 1 は別の記録です (trouble show 1、trouble list)。」
   member: 「escalation screen を実行できるのはリーダーだけです。何もしていません。マスターに聞くことは escalation new で上げ、答えを待たずに進められる作業を続けてください。」
 
 $ escalation withdraw 1
-  だれでも: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。」
+  だれでも: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。困りごと trouble 1 は別の記録です (trouble show 1、trouble list)。」
 
-$ agent send bbbb2222-0000 --text hello
+$ agent send bbbb2222-0000-4000-8000-000000000000 --text hello
   leader: 「Leader はターミナルのエージェントです。ここから会話を読んだり答えたりできるのは GUI エージェントだけです。」
   member: 「マスターと直接会話中です。リーダーではなく、返答の中でマスターに伝えてください。」
 
-$ agent resume dddd4444-0000
-  だれでも: 「エージェント dddd4444-0000 はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。」
+$ agent resume dddd4444-0000-4000-8000-000000000000
+  だれでも: 「エージェント dddd4444-0000-4000-8000-000000000000 はマスターと直接会話中です。割り込まないでください。必要なら読む (agent read) のはかまいませんが、送信・回答・中断・停止・再起動・再開はしないでください。会話が終わると direct_talk が届くので、そこで追いついてください。」
 
 # 実行したプロセスが確かめられるもの
 
-workspace manage w1
-agent new --workspace w1 --profile claude --unmanaged
+workspace manage f0000000-0000-4000-8000-000000000001
+agent new --workspace f0000000-0000-4000-8000-000000000001 --profile claude --unmanaged
 agent child --text look
-agent ask aaaa1111-0000 --text which
-agent answer aaaa1111-0000 req-1 --option 1
+agent ask aaaa1111-0000-4000-8000-000000000000 --text which
+agent answer aaaa1111-0000-4000-8000-000000000000 req-1 --option 1
 agent resume s1
 issue assign https://github.com/o/app/issues/1 --root --editor-only
 browser navigate http://localhost:5173/
@@ -1039,10 +1039,10 @@ secrets approve q1
 secrets log
 secrets migrate
 secrets delete devhub://local/api-key
-agent-access aaaa1111-0000
-agent-access aaaa1111-0000 private=on
-agent-access aaaa1111-0000 private=off
-agent-access aaaa1111-0000 --settings
+agent-access aaaa1111-0000-4000-8000-000000000000
+agent-access aaaa1111-0000-4000-8000-000000000000 private=on
+agent-access aaaa1111-0000-4000-8000-000000000000 private=off
+agent-access aaaa1111-0000-4000-8000-000000000000 --settings
 extensions list
 extensions update
 extensions forget o/r

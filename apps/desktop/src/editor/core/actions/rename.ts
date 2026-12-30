@@ -1,14 +1,4 @@
-/**
- * `rename`: rename the symbol at the primary cursor (`docs/language-servers.md`
- * "Features, keys and how each is drawn").
- *
- * With `prepareRename` the server says whether the position can be renamed
- * (no is `<server>: ここでは名前を変更できません`) and the name it starts from;
- * without it the word under the cursor is the start. The person types the
- * new name in DevHub's quick pick; an empty name, an unchanged one or a
- * cancel does nothing. The server's edit goes to the edit applier, in the
- * command's undo step (`ctx.edits`). A server's error is the command's.
- */
+/** `rename` (`docs/language-servers.md` "Features, keys and how each is drawn"). */
 
 import { uncoded } from "../../../model/vimErrors";
 import { primaryOf } from "../types";

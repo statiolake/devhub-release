@@ -1,12 +1,9 @@
-/** The `devhub` launcher an ssh host is given, and the control socket it needs. */
-
 import type { ToolDelivery } from "./toolDelivery.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SshRuntime } from "./ssh.js";
 import { spawn } from "node:child_process";
 import {
 	mkdir,
-	mkdtemp,
 	readdir,
 	readFile,
 	rm,
@@ -23,14 +20,11 @@ import {
 } from "./sshRuntime.testKit.js";
 import type { TerminalLauncherSpec } from "./runtime.js";
 import { Buffer } from "node:buffer";
+import { makeSocketDir } from "../../model/temp.testKit.js";
 
 withFakeSsh();
 
-/**
- * The app's own `devhub`, as a launcher test delivers it: one file, the
- * binary format `BundledToolDelivery` hands over. A script standing in for
- * the Go binary, answering `--help` as the binary does.
- */
+/** A script standing in for the Go binary, answering `--help` as it does. */
 const FAKE_DEVHUB_BYTES = new TextEncoder().encode(
 	'#!/bin/sh\nif [ "$1" = --help ]; then echo "devhub — drive the running DevHub"; exit 0; fi\n[ "$1" = --version ] && [ ! -f "$HOME/no-devhub-answer" ]\n',
 );
@@ -53,13 +47,9 @@ function DEVHUB_ON_HOST(home: string): string {
 }
 
 /**
- * The launcher a workbench *on the host* runs, installed over the same ssh.
- *
- * The fake ssh runs the commands here, so the "host" is a scratch `$HOME` and
- * the files DevHub writes are files this test can read. What that leaves
- * unexercised is OpenSSH's own `-O forward`, which is why the argv is asserted
- * from the fake's log rather than inferred from the socket appearing: the
- * composition is DevHub's, and the binding is OpenSSH's.
+ * The fake ssh cannot show that OpenSSH's own `-O forward` binds, so the argv
+ * is asserted from the fake's log rather than inferred from the socket
+ * appearing.
  */
 describe("the terminal launcher on the host", () => {
 	let remoteHome: string;
@@ -68,12 +58,11 @@ describe("the terminal launcher on the host", () => {
 
 	beforeEach(async () => {
 		runtimes = [];
-		remoteHome = await mkdtemp("/tmp/devhub-remote-home-");
+		remoteHome = makeSocketDir();
 		log = join(remoteHome, "ssh.log");
 	});
 	afterEach(async () => {
 		for (const runtime of runtimes) await runtime.dispose();
-		await rm(remoteHome, { recursive: true, force: true });
 	});
 
 	function runtimeWith(
@@ -240,9 +229,6 @@ describe("the terminal launcher on the host", () => {
 		expect(launcher.skill).toBeUndefined();
 	});
 
-	// A unix socket left by a previous DevHub is a file, and sshd will not bind
-	// over one unless the host was configured to — which is the host's business.
-	// Removing it from this side needs no such configuration.
 	it("clears its own stale socket before asking for the forward", async () => {
 		await runtimeWith().terminalLauncher(spec);
 		const lines = (await readFile(log, "utf8")).split("\n");
@@ -252,17 +238,6 @@ describe("the terminal launcher on the host", () => {
 		expect(removed).toBeLessThan(forwarded);
 	});
 
-	/**
-	 * Defect (F): a restart onto a ControlMaster that is still up.
-	 *
-	 * A master outlives the DevHub that started it — that is what a master is
-	 * for — so the next DevHub finds the previous one's forward of this same
-	 * remote path still registered, pointing at a local socket nothing is
-	 * behind. OpenSSH answers a second `-O forward` for a path it already
-	 * forwards with success and binds nothing, so DevHub correctly reported
-	 * "nothing is listening there" and the window then had no launcher at all,
-	 * with no way back but killing the master by hand.
-	 */
 	it("re-establishes its forward on a master that is still holding the last one", async () => {
 		const first = await runtimeWith().terminalLauncher(spec);
 		expect(first.unreachable).toBeUndefined();
@@ -274,13 +249,11 @@ describe("the terminal launcher on the host", () => {
 		const lines = (await readFile(log, "utf8")).split("\n");
 		const cancels = lines.filter((line) => line.includes("-O cancel"));
 		expect(cancels).toHaveLength(2);
-		// The cancel names the same `<remote>:<local>` pair the forward does,
-		// because to OpenSSH that pair *is* the forward's name.
+		// To OpenSSH the `<remote>:<local>` pair is the forward's name.
 		const forward = lines.find((line) => line.includes("-O forward")) ?? "";
 		const pair = forward.slice(forward.indexOf("-R ") + 3).split(" ")[0] ?? "";
 		expect(pair).not.toBe("");
 		expect(cancels[0]).toContain(`-R ${pair}`);
-		// And it comes before the forward it is making room for.
 		const firstCancel = lines.findIndex((line) => line.includes("-O cancel"));
 		expect(firstCancel).toBeLessThan(
 			lines.findIndex((line) => line.includes("-O forward")),
@@ -295,14 +268,10 @@ describe("the terminal launcher on the host", () => {
 		expect(launcher.unreachable?.shown).toMatch(
 			/（ssh: .*cannot bind.*）。.*AllowStreamLocalForwarding/u,
 		);
-		// Still written: run from the host it says the socket is not answering,
-		// which is the same fact where a person is actually looking.
+		// Still written.
 		expect(await shimOf(launcher)).toContain("DEVHUB_CONTROL_SOCKET=");
 	});
 
-	// `-O forward` can report success and leave nothing bound. A launcher
-	// pointed at a socket that is not there is the silent failure this whole
-	// arrangement exists to prevent, so the forward is checked and not trusted.
 	it("says so when ssh reports a forward that bound nothing", async () => {
 		const launcher = await runtimeWith("silent").terminalLauncher(spec);
 		expect(launcher.unreachable?.message).toContain("nothing is listening");

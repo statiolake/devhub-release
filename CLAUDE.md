@@ -97,6 +97,15 @@ main のツリーは毎日 0:00 (JST) に公開ミラーへ加工なしでコミ
   running yet" and leave each caller to check.
 - A comment says how things are now and why. What they used to be belongs in
   the commit message.
+- Most code needs no comment. Write one where the knowledge is implemented,
+  and only for what the types cannot say (an implicit precondition, a reason);
+  almost never at a caller.
+- Text handed to an Agent (an injected message, a charter, a skill) is written
+  whole for its own situation. The same content is worded differently where it
+  is read differently, and its length counts against the whole context: never
+  build it from shared sentences or generate it for DRY's sake. Only what must
+  match the real thing (names of commands, settings and buttons, limits) and
+  the settings list of `/devhub-config` come from code.
 - Never swallow an anomaly. Something declared that is not working says so,
   with the reason, where the person looks.
 - A refusal or error is complete on its own. An Agent (or the person) reading

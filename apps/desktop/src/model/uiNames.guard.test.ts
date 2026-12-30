@@ -1,9 +1,8 @@
 /**
- * What a text quotes in 「」 is not typed out where it has an owner: a text
- * that names a button, a row, a page, a menu item or a setting takes the
- * name from where that thing gets it (`「${RETRY_LABEL}」`), so the two never
- * come apart. A name has an owner where another text of the sources is that
- * name and nothing else.
+ * What a text quotes in 「」 is not typed out where it has an owner: it takes
+ * the name from where that thing gets it (`「${RETRY_LABEL}」`), so the two
+ * never come apart. A name has an owner where another text of the sources is
+ * that name and nothing else.
  *
  * A document cannot take a name from its owner: the short ones it quotes are
  * words of the sources' texts, or listed here as no name of DevHub's.
@@ -44,7 +43,6 @@ interface Text {
   readonly words: string;
 }
 
-/** The texts of a source: strings, templates and what stands between tags. */
 function textsOf(source: Source): readonly Text[] {
   const tree = treeOf(source);
   const found: Text[] = [];
@@ -85,7 +83,6 @@ interface Typed {
   readonly name: string;
 }
 
-/** The names `sources` type out in 「」 though one of their texts is that name. */
 function typedNames(sources: readonly Source[]): readonly Typed[] {
   const quoted = sources
     .filter(({ text }) => text.includes("「"))
@@ -122,13 +119,8 @@ const NOT_IN_A_TEXT: Readonly<Record<string, readonly string[]>> = {
     "14:02にエージェントが更新·…",
     "←グラフ",
     "←タスク",
-    "左に並べる",
-    "Optionを押すと入れ替え",
     "buildに接続中…12:34時点の表示",
     "main.tsを読み込み中…",
-    "メンバーn/m",
-    "リーダーh/cap",
-    "マスターn",
     "進行中3件（1件キュー待ち）",
     "%Nのメンバーに指示",
     "%Nのリーダーに指示",
@@ -138,9 +130,7 @@ const NOT_IN_A_TEXT: Readonly<Record<string, readonly string[]>> = {
   ],
   "in the window's page, before any source runs": ["DevHubを起動中…"],
   "what the person, a member or a team's own settings say": [
-    "的外れ:強いモデルで見直させる",
     "的外れ—強いモデルで見直させて",
-    "別のプロファイルでやり直す",
     "別のプロファイルでやり直して",
     "レビュー公開",
     "着手前・担当外",
@@ -152,7 +142,6 @@ const NOT_IN_A_TEXT: Readonly<Record<string, readonly string[]>> = {
     "同じ種類の不具合通知がいっぱい来る",
     "問答無用で出す",
     "出てなかった",
-    "もうされてないなら閉じる",
     "人側のサイドバーに表示されているなら残し",
     "ほぼ完了",
   ],
@@ -161,10 +150,7 @@ const NOT_IN_A_TEXT: Readonly<Record<string, readonly string[]>> = {
     "システム通知:",
     "(HH:MMUTCに…で読んだ)",
   ],
-  "a form of words, and another program's": [
-    "〜しますか？",
-    "ご視聴ありがとうございました",
-  ],
+  "another program's": ["ご視聴ありがとうございました"],
 };
 
 /** The longest name; what is quoted longer is a sentence somebody said. */

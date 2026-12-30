@@ -1,21 +1,13 @@
 /**
- * "Say something to this agent": which of the configured actions to send.
- *
- * `Cmd+Q A`: *every* enabled action under every trigger, in the order
- * Settings arranges them.
- *
- * What happens after the choice is not this sheet's business. It runs
- * `runAgentAction`, the one way an action is said to an Agent, so the wording still goes through the
- * review the action asks for (`confirm_before_send`), still fills in its
- * variables, and still waits for the agent's screen to settle. A second path
- * that queued text directly would be a second answer to "does this get looked
- * at first", and one of the two answers would eventually be wrong.
+ * Which of the configured actions to send this Agent (`send_agent_action`):
+ * *every* enabled action under every trigger, in the order Settings arranges
+ * them. What is chosen goes the way every action goes (`runAgentAction`).
  */
 
 import type { ModalShows } from "../../ipc/modals";
 import { snapshotIn, agentById } from "../../ipc/snapshotReading";
 import { useState } from "react";
-import { useReading } from "../useReading";
+import { stillRead, useReading } from "../useReading";
 import type { AgentActionWire } from "../../ipc/agentActions";
 import { TRIGGER_NAMES } from "../../model/agentActions";
 import { settingsPath } from "../../model/menuPath";
@@ -52,7 +44,7 @@ export function AgentActionsSheet({ agentId, onDismiss }: AgentActionsProps) {
       question={`${agent ? `${agent.name} ` : "このエージェント"}にどのアクションを送りますか？`}
       items={items}
       waiting={
-        actions === undefined && failure === undefined
+        stillRead(actions, { failure })
           ? "アクションの一覧を読み込み中…"
           : undefined
       }

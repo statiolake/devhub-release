@@ -1,5 +1,3 @@
-/** `gn` `gN` (`:help gn`), `cgn` with `.`, with N cursors too. */
-
 import { describe, expect, it } from "vitest";
 import { vim } from "../vim.testKit";
 

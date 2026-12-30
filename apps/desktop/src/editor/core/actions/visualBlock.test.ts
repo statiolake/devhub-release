@@ -1,10 +1,3 @@
-/**
- * Visual-block mode: `d c r $D y p`, `I` and `A`, `O`, and blockwise puts,
- * with N cursors too. After a block insert `<Esc>` keeps one cursor per line,
- * as `docs/editor.md` "Multiple cursors" says (Vim keeps one), and a second `<Esc>`
- * collapses them to the primary.
- */
-
 import { describe, expect, it } from "vitest";
 import { vimWithVimKeys as vim } from "../vimKeys.testKit";
 
@@ -43,6 +36,11 @@ describe("block I and A", () => {
   it("I inserts at the left edge of every line", () => {
     vim("|abc\nabc\nabc").keys("<C-v>jjIX<Esc>").is("|Xabc\n|Xabc\n|Xabc");
     vim("ab|cd\na\nabcd").keys("<C-v>jjIX<Esc>").is("ab|Xcd\na\nab|Xcd");
+  });
+
+  it("I and c type on a line that ends at the edge too", () => {
+    vim("ab|cd\nab\nabcd").keys("<C-v>jjIX<Esc>").is("ab|Xcd\nab|X\nab|Xcd");
+    vim("ab|cd\nab\nabcd").keys("<C-v>jjcX<Esc>").is("ab|Xd\nab|X\nab|Xd");
   });
 
   it("A appends after the right edge, padding short lines", () => {

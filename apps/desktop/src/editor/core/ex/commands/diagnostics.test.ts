@@ -1,28 +1,17 @@
-/**
- * `:diagnostics`: every file's diagnostics as a result list, through a
- * fake `LspHost`.
- */
-
 import { nextMoment } from "../../../../model/waiting.testKit";
 import { aDiagnostic } from "../../../../model/languageRequests.testKit";
 import { machineFile } from "../../../../model/workspaceFile";
-import { must, FakeTree, oneWindow } from "../../tree.testKit";
+import { onRustFile, FakeTree } from "../../tree.testKit";
 import { describe, expect, it } from "vitest";
 import type { FileDiagnostics } from "../../../../model/languageRequests";
 import type { LspHost } from "../../context";
-import { editBuffer } from "../../../session/buffers";
 import { currentBuffer } from "../../../session/model";
-import { openPath } from "../../../session/open";
 import { listedPlace } from "../../listLine";
 import { vim } from "../../vim.testKit";
 import { diagnostics } from "./diagnostics";
 
 function setup(files: readonly FileDiagnostics[] | Error) {
-  let s = must(
-    openPath(oneWindow(undefined, "/w"), { file: machineFile("a.rs") }),
-  );
-  s = must(editBuffer(s, { buffer: 1 }));
-  const tree = new FakeTree(s);
+  const tree = new FakeTree(onRustFile());
   const session = tree.store;
   const v = vim("fn é() {}\n|x", { entries: [diagnostics], session });
   const asked: string[] = [];

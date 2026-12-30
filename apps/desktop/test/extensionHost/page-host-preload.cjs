@@ -1,13 +1,9 @@
 /**
- * The window's bridge in the test, as much of it as one right area drawn
- * alone calls (`pageHost(instance)` as `src/preload/shell.ts` builds it, and the
- * window's members the area reaches), with only what the area calls while it
- * draws an extension's side tab, answered by the test's own main
- * (`extension-host-under-electron.mjs`): the area's state, its port to the
- * UI host (posted into the page as the real preload does), the Editor's
- * theme. Sandboxed, so plain CommonJS with nothing but `electron`. Every
- * other member of the real bridge is spelled too, as a stub, and nothing
- * more (`src/preload/standIns.test.ts` holds it to that).
+ * The window's bridge in the test, as much of it as one extension's page drawn
+ * alone calls, answered by the test's own main
+ * (`extension-host-under-electron.mjs`). Every other member of the real bridge
+ * is a stub, and nothing more is spelled: `src/preload/standIns.test.ts` holds
+ * it to that.
  */
 
 /* global window */
@@ -19,7 +15,6 @@ const { channels, port, portMessage } =
   ipcRenderer.sendSync("side-test:channels");
 const none = () => () => undefined;
 
-/** The page host half of the window's bridge (`ShellBridge.pageHost`). */
 const side = {
   onPageHost: none,
   onGroup: none,
@@ -34,7 +29,6 @@ const side = {
   },
   onExtensionHostState: none,
   writeClipboard: (text) => ipcRenderer.invoke("side-test:clipboard", text),
-  // The web frames' (`src/ipc/webFrames.ts`).
   frames: {
     register: (token, theme) =>
       ipcRenderer.invoke(channels.register, token, theme),
@@ -57,7 +51,6 @@ contextBridge.exposeInMainWorld("devhub", {
     ipcRenderer.send("side-test:failure", error);
   },
   onTheme: none,
-  // The Editor's theme the window's document wears (`ShellDocument`).
   onEditorTheme: (listener) => {
     const handler = (_event, theme) => listener(theme);
     ipcRenderer.on(channels.onEditorTheme, handler);
@@ -65,7 +58,6 @@ contextBridge.exposeInMainWorld("devhub", {
     return () => ipcRenderer.removeListener(channels.onEditorTheme, handler);
   },
   showContextMenu: () => Promise.resolve(undefined),
-  // The page draws one right area, instance 1.
   pageHost: () => side,
 });
 

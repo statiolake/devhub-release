@@ -1,12 +1,4 @@
-/**
- * A read-only buffer (the session's `readOnly`: a file that could not be
- * read, P2's result list) is not modifiable: every change is refused with
- * E21, as Vim's 'nomodifiable'; reading it (motions, yanks, search) works.
- */
-
-import { errorMessage } from "./engineCore";
 import { updateBuffer } from "../session/buffers";
-import { vimError } from "../../model/vimErrors";
 import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import { SessionStore } from "../session/host";
@@ -17,7 +9,7 @@ import {
   type BufferEntry,
 } from "../session/model";
 import { openPath } from "../session/open";
-import { vim } from "./vim.testKit";
+import { E21, vim } from "./vim.testKit";
 
 /** Buffer 1 as the file `/work/a.txt`, with `of` it. */
 function fileWith(of: Partial<BufferEntry>): SessionStore {
@@ -29,8 +21,6 @@ function fileWith(of: Partial<BufferEntry>): SessionStore {
 }
 
 const readOnly = () => fileWith({ readOnly: true });
-
-const E21 = errorMessage(vimError.notModifiable());
 
 describe("a read-only buffer", () => {
   it.each([
@@ -92,12 +82,7 @@ describe("a read-only buffer", () => {
     ["u", "u"],
     [":undo", ":undo<CR>"],
   ])("refuses %s of a change made before it was read-only", (_, keys) => {
-    const session = new SessionStore({
-      session: openPath(emptySession("/work").session, {
-        file: machineFile("a.txt"),
-      }).session,
-      effects: [],
-    });
+    const session = fileWith({});
     const v = vim("|ab", { session }).keys("x").is("|b");
     session.apply({
       session: updateBuffer(session.state, 1, { readOnly: true }),

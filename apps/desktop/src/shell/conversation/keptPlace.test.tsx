@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * A long conversation read somewhere above its end, whose region goes and
- * comes back (`followScroll.ts`): the place is the entry's, wherever its
- * chunk is laid out and whether or not that chunk is filled yet.
+ * A long conversation read somewhere above its end, whose region goes and comes
+ * back (`followScroll.ts`).
  */
 
 import { fakeResizeObserver } from "../resizing.testKit";
@@ -45,8 +44,8 @@ function laidOut(
 let opensAt: string | undefined;
 
 /**
- * Four chunks of three entries, `c0.0` … `c3.2`. As in the browser, a chunk
- * is its entries' offset parent, but for the last, which is never skipped.
+ * Four chunks of three entries, `c0.0` … `c3.2`. A chunk is its entries' offset
+ * parent, but for the last, as in the browser (`topIn`).
  */
 function Conversation({
   name,

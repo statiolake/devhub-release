@@ -1,8 +1,3 @@
-/**
- * How GitHub stands (`githubStatus.ts`): told when a request moved it, once a
- * second at most, and never when it says what it said.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ORCHESTRATOR_BOARD_CALLS } from "../../ipc/orchestratorBoard.js";
 import { bothRead } from "../../model/refusal.js";

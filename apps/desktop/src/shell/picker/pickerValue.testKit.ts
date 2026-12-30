@@ -9,6 +9,7 @@ import { vi } from "vitest";
 import { fakeOf } from "../../model/fake.testKit";
 import type { PickerValue, WorkspaceSearch } from "./PickerContext";
 import { aSessionId } from "../../model/ids.testKit";
+import type { WorkspaceId } from "../../model/ids";
 import type { PastSession } from "../../model/pastSession";
 
 /** A search that asked one source and found nothing. */
@@ -61,3 +62,13 @@ export const pastSessions = (
           })),
     ),
   );
+
+/** The page's state with one Workspace open: `root`, on this machine, with no Agent. */
+export const oneWorkspaceOpen = (id: WorkspaceId, root: string) => ({
+  status: "ready" as const,
+  snapshot: {
+    workspaces: [
+      { id, location: { kind: "local" as const }, root, agents: [] },
+    ],
+  },
+});

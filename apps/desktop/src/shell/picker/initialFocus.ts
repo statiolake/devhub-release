@@ -1,10 +1,7 @@
 /**
  * The field a sheet opens on, focused once and kept.
  *
- * Every modal DevHub draws has one thing a person starts typing into — a
- * picker's query field, the review sheet's textarea, the chord sheet itself,
- * which is focusable only so that Escape reaches it. A mount effect calling
- * `focus()` is not enough for any of them:
+ * A mount effect calling `focus()` is not enough:
  *
  * - **The element is not there yet.** A mount effect runs once, against
  *   whatever the first render produced. A sheet that draws a spinner until its
@@ -47,10 +44,8 @@ import { useWaits } from "../window/byItself";
 /**
  * A ref whose element takes the focus for as long as the sheet stands.
  *
- * `prepare` runs immediately after each focus, for the callers that also have
- * something to say about the caret — the review sheet puts it at the end of
- * the template, a picker at the end of the query it was opened with. It is
- * called with the element, so it never has to ask whether the ref is filled.
+ * `prepare` runs immediately after each focus, with the element, for a caller
+ * that also says where the caret goes.
  */
 export function useInitialFocus<T extends HTMLElement>(
   prepare?: (element: T) => void,
@@ -81,9 +76,7 @@ export function useInitialFocus<T extends HTMLElement>(
   });
 
   // No dependency list: this runs after every render, which is what makes "as
-  // soon as it exists" true for a sheet whose field arrives late. It fires at
-  // most once — after that the field has been offered the keyboard, and where
-  // the focus goes next is the person's business.
+  // soon as it exists" true for a sheet whose field arrives late.
   useEffect(() => {
     if (taken.current || waits) return;
     const active = document.activeElement;
@@ -99,8 +92,6 @@ export function useInitialFocus<T extends HTMLElement>(
   useEffect(() => {
     const recover = () => {
       if (waiting.current) return;
-      // Nothing in the page holds the focus, so the keyboard the page was just
-      // handed would go to the document. That is the dead sheet.
       if (!isNowhere(document.activeElement)) return;
       take.current();
     };

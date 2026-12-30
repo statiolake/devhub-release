@@ -16,7 +16,6 @@ import {
 	text,
 } from "./takes.js";
 
-/** A file a text embeds, as read from its machine. */
 export interface EmbedFileWire {
 	readonly mediaType: string;
 	readonly bytes: Uint8Array;
@@ -31,8 +30,8 @@ type Asked<
 > = (...given: [...Who, ...Rest]) => R;
 
 /**
- * The three calls. `Who`: what a page names before the rest, where one page
- * asks for several machines (an Agent's id); `who` takes it.
+ * `Who`: what a page names before the rest, where one page asks for several
+ * machines (an Agent's id); `who` takes it.
  */
 export function embedCalls<
 	Who extends readonly unknown[] = [],
@@ -61,9 +60,8 @@ export function embedCalls<
 			readonly (string | null)[]
 		>(["cwd", optional(text)], ["paths", listOf(text)]),
 		/**
-		 * The bytes of one: an absolute path `resolvePaths` answered, of a type an
-		 * embed draws, at most `MAX_EMBED_BYTES`, which is checked where it is read. `null`
-		 * when there is no such file; rejects with the reason it may not be read.
+		 * The bytes of one `resolvePaths` answered; `null` when there is no such
+		 * file. Rejects with the reason it may not be read.
 		 */
 		readEmbedFile: asked<[path: string], EmbedFileWire | null>([
 			"path",

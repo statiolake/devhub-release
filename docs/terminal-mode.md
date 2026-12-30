@@ -1,20 +1,15 @@
 # Terminals: the PTYs DevHub draws
 
-A Workspace opens on its terminals: pages of its layout of panes
-(`docs/decisions/layout.md`), which is what DevHub lands on at startup and when
-a Workspace is opened or selected. There is no placeholder and nothing to start
-or stop: a Workspace with nothing in its panes is given a terminal. `Cmd+Q e`
-(`focus_editor`) is not the terminal: it brings the Workspace's Editor to its
-pane with the keys in it, as `Cmd+Q Cmd+E` does. Files DevHub opens go to the
-Workspace's Editor ([`editor.md`](editor.md)); `nvim`, `vim` or any other editor
-typed in a terminal is an ordinary program there, drawn as any program's cells.
+A Workspace's terminals are pages of its layout of panes ([panes.md](panes.md)). Files
+DevHub opens go to the Workspace's Editor ([`editor.md`](editor.md)); `nvim`,
+`vim` or any other editor typed in a terminal is an ordinary program there, drawn
+as any program's cells.
 
 ## The Option key
 
 `terminal.mac_option_is_meta` (`false` | `true` | `"left"`, default `false`)
-is what macOS's Option key is in DevHub's own terminals — the Workspace
-terminal, pane terminals and Agent panes — and is the Terminal screen's
-Keys ▸ Option key popup. It applies at the next key press, no restart.
+is what macOS's Option key is in every DevHub terminal (Settings ▸ ターミナル ▸
+Option キー). It applies at the next key press.
 
 - `false`: Option types what the keyboard layout puts on it (`≈` for
   Option+X on a US layout; `@`, `{`, `[` on German and the international
@@ -29,7 +24,6 @@ No key is excepted: under `true` every Option chord is Meta, including the
 ones the layout types a character with. On a Japanese (JIS) keyboard `\` is
 Option+¥, so under `true` it is `ESC \`; a JIS user who wants Alt mappings
 and `\` uses `"left"` and types `\` with the right Option (or keeps `false`).
-This is the same answer iTerm2 and Ghostty give.
 
 DevHub decides, per key, whether Option is Meta
 (`shell/surfaces/optionKey.ts`). The left Option is followed from its own
@@ -54,61 +48,28 @@ keys on a US layout, and macOS starts their composition before the page sees
 the key, so cancelling the keydown is not enough: the next key would commit
 the mark (Option+N then Option+P would add `˜π` after `ESC n ESC p`). A
 composition that starts on a Meta key therefore has its text dropped
-(`MetaComposition` in `optionKey.ts`); one that starts on any other key — the right Option under `"left"`,
-every Option under `false`, an IME — is untouched, so Option+E then e is still
-`é`. The keys typed while that composition is dropped are sent by their
-physical key: Option+N
-then Option+P is `M-n`, `M-p`; Option+N then n is `M-n`, `n`.
-
-```toml
-[terminal]
-mac_option_is_meta = "left"   # left Option is Meta (ESC-prefixed); right Option composes
-```
-
-## File-open routing
-
-The rule that picks _which Workspace_ is `routeOpen` (`routeAgentOpen` for a
-link from an Agent); the file goes to that Workspace's Editor, at its pane
-in the Workspace's tree (`PagesShown.showWorkspacePage`,
-`CliOpens.handToEditor`;
-[`editor.md`](editor.md), "Opening a file from outside"). A Workspace with
-no Agent (Scratch, usually) is never refused.
-`devhub <folder>` only selects the Workspace. Scratch is a Workspace like
-any other.
-
-| Entrance                                                  | Where it opens                                                           |
-| --------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `devhub <file>` from outside DevHub                       | the containing Workspace's Editor, or Scratch's; that Workspace selected |
-| `devhub <file>` from a pane DevHub owns                   | the active Workspace's Editor (same machine), else as from outside       |
-| `devhub -g <file>:<line>:<col>`                           | caret at the position                                                    |
-| `devhub --wait <file>`                                    | a tab page of its own, until the file is closed                          |
-| `devhub <folder>`                                         | the Workspace selected                                                   |
-| A link in an Agent's conversation, clicked                | its Workspace's Editor at its pane, the keys in the Editor               |
-| `devhub <file>` (no `--wait`) run by an Agent in its pane | its Workspace's Editor at its pane, the keys left where they are         |
-| Finder Open With / Dock drop / `open -a`                  | via `CliOpens.open`, as above                                            |
-| `devhub` on an SSH host, an SSH Workspace                 | that Workspace's Editor, its file on its host                            |
+(`MetaComposition` in `optionKey.ts`); one that starts on any other key — the
+right Option under `"left"`, every Option under `false`, an IME — is untouched, so
+Option+E then e is still `é`. The keys typed while that composition is dropped are
+sent by their physical key: Option+N then Option+P is `M-n`, `M-p`; Option+N then
+n is `M-n`, `n`.
 
 ## Theme
 
-The chrome and the terminal palette come from the colour theme DevHub's own
-settings select (`[appearance] theme`, a built-in theme or a `[themes.<name>]`
-of the file's; see [themes.md](themes.md)). It paints the window from a cold
-start, and DevHub's own terminals (Agent panes and their terminals) wear the
-theme's own colours.
+A terminal wears the colour theme DevHub's settings select
+([themes.md](themes.md)).
 
 The programs inside the terminal are told the theme too — `DEVHUB_THEME`,
 `DEVHUB_FZF_COLORS` and the rest in every new pane's environment, a
-`theme.json` that is rewritten on every change — see `docs/window-and-pages.md`, "Terminal programs".
+`theme.json` that is rewritten on every change — see `docs/window-and-pages.md`,
+"Terminal programs".
 
 ## DevHub's tmux
 
 Every tmux DevHub starts or runs is its own: tmux
-(`product.json`'s `tmuxVersion`), built by `scripts/build_tmux.py` and never
-looked up on the PATH (`main/terminal/bundledTmux.ts`). Here it
-is inside the app (`out/tmux`, unpacked by `build:binaries` from DevHub's
-tools build: the static Linux build, or the darwin-arm64 build on a Mac,
-which packaging signs); on an SSH host it is the same build delivered under
-`~/.devhub-server/tmux/<version>` (`docs/remote-ssh.md`). The server, every
+(`product.json`'s `tmuxVersion`), built with the app
+([bundled-binaries.md](bundled-binaries.md)), delivered to an SSH host, and never
+looked up on the PATH (`main/terminal/bundledTmux.ts`). The server, every
 command sent to it, the machine's control client and the `devhub --tell`
 handle are that binary. No setting names another (a file with
 `runtimes.tmux` is refused, saying why), and there is no accepted range of
@@ -119,9 +80,8 @@ choose is not one it runs.
 **A terminal's `tmux`** is the person's own, whatever their PATH has: a
 terminal is not in DevHub's server as far as its program knows (`TMUX` and
 `TMUX_PANE` are removed, `launchScriptText`), so a `tmux` typed there starts
-or attaches the person's own server. The pane tools' directory
-(`main/terminal/paneTools.ts`) holds the clipboard tools
-only.
+or attaches the person's own server. The pane tools' directory, first on its PATH
+(`main/terminal/paneTools.ts`), holds the clipboard tools only.
 
 **A server an older DevHub started.** A tmux server keeps its own version
 whatever client talks to it — format expansion and control mode are the
@@ -140,15 +100,11 @@ stopped.
 
 ## The terminal: a PTY DevHub draws
 
-Every DevHub terminal is a **PTY of DevHub's PTY server** (`main/pty/`,
-`docs/decisions/layout.md`): on each machine one window of the tmux session
-`devhub-pty` per PTY, which tmux keeps alive across restarts of DevHub. tmux
-is how DevHub keeps a PTY and nothing more: the layout, the tabs, the
-splits, the keys and every prompt are DevHub's (the layout tree,
-`model/layoutTree.ts`), and a terminal is one page of it. The program in
-it is not told it is in tmux: its launch script removes `TMUX` and
-`TMUX_PANE` (`launchScriptText`), so a `tmux` typed in a terminal is the
-person's own.
+Every DevHub terminal is a **PTY of DevHub's PTY server** (`main/pty/`): on each
+machine one window of the tmux session `devhub-pty` per PTY, which tmux keeps
+alive across restarts of DevHub. tmux is how DevHub keeps a PTY and nothing more:
+the layout, the tabs, the splits, the keys and every prompt are DevHub's (the
+layout tree, `model/layoutTree.ts`), and a terminal is one page of it.
 
 The pty host (`main/ptyHost/`) reads each machine's PTYs through **one tmux
 control client per machine** (`tmux -C attach-session -t =devhub-pty`,
@@ -160,6 +116,70 @@ pastes and the size go back on the same stream, never through main. A view
 is kept, by PTY, when its page lets it go, and handed to the next page that
 shows that PTY (`PtyHost`'s pool), so switching back to a terminal draws at
 once.
+
+A program that ends within three seconds of its start keeps its PTY
+(`keptWhileStarting`), with what it wrote and how it ended under it: one that
+opened and vanished would say nothing. A shell that ends with 0 goes however
+soon, for the person ended it.
+
+**The server reads nothing of the person's.** The first PTY spawned makes it
+(`TmuxServer.startServer`) with DevHub's own fixed config
+(`pty/tmux/serverConfig.ts`). No `tmux.conf` is read
+([remote-ssh.md](remote-ssh.md)), and there is no setting for one. With no
+session it stays up. Changing the terminal socket ends every PTY of this
+DevHub's on the old one, and no other DevHub's there; the next PTY started makes
+the server on the new one (`shell/socketChange.ts`). A line of that config its
+own tmux refuses is DevHub's fault, and the start fails saying so.
+
+**Another tmux client may work on it.** A PTY is the pane made first of those
+that carry its id (`ptyPanes`), so a window split or linked elsewhere is one
+PTY still, and ending it ends the window; where its own pane ends first, the
+one left is what the terminal shows. One record of the listing that does not
+read is left out and said, and never keeps the others from being listed. The
+session gets its name back by a hook of its own (`ptySessionSetup`). A line of a
+configuration or a hook that tmux refused with nobody waiting (`%config-error`)
+is a notice, once, with tmux's words, which are not in the log.
+
+### Whose sessions a sweep may close
+
+Every session DevHub makes carries its **owner id** (`@devhub-owner`): a random
+id in the user-data directory (`main/terminal/owner.ts`), one per DevHub profile
+on one machine. The sweep closes a session only when it carries this DevHub's id
+and this DevHub's model no longer names it (`sweepPlan`,
+`main/terminal/sessionAccounting.ts`); the owner is read again just before the
+kill. A session of another DevHub (a second Mac reaching the same host, another
+profile) is a _stray_: left running, said on the log. One from before owners is
+this DevHub's once its model names it; one nothing here names is a stray, said to
+the person by name and left running.
+
+An owner file that does not read is set aside and a new id made: the old id's
+sessions are then another DevHub's, which is the safe side. The id is of one
+machine (`devhub-owner-machine`, a digest). A user-data directory that comes to be
+on another asks the person, before anything goes by the id, whether that one took
+over (the id is kept) or runs beside the first (a new id), as two by one id would
+sweep each other's sessions on a host. Where the state names no host there is
+nothing the two could share, so the id is new, unasked; a digest that does not
+read asks nobody. While that is not known, no other machine is swept.
+
+**The programs of an earlier build are taken in, never ended**
+(`main/terminal/olderSessions.ts`): its `ws-`, `tm-` and `ag-` sessions that carry
+this DevHub's marks and owner are moved into `devhub-pty` pane by pane, and come
+in as the tabs and splits tmux showed. The names and markers that needs
+(`pty/tmux/legacySessions.ts`) go once no server a build before the PTY server
+started can still be running.
+
+### When a server is lost, and after a restart
+
+A tmux server that dies under a running DevHub is heard once (`server_lost`), and
+its programs are gone: every Workspace on the machine loses its terminals' panes
+(`TreeLayout.serverLost`), and the page of one left with none says so with the
+reason (`Workspace.terminalEnded`). Nothing starts a shell in their place.
+
+A terminal whose PTY went while DevHub was not running, as after a restart of the
+machine, keeps its pane and gets a new shell there, in the folder its program was
+in last (`terminal-places.json`, `main/pane/terminalPlaces.ts`) or in the
+Workspace's container, as the Workspace is first shown
+([decisions/layout.md](decisions/layout.md), record 5). What ran is not run again.
 
 ### The engine: libghostty-vt
 
@@ -198,8 +218,8 @@ a new terminal's in a view that has just opened.
 
 ### How long the history is
 
-`[terminal] history_lines` (Settings ▸ ターミナル ▸ 履歴; 10,000 lines unless
-set, 50,000 at most): how much a terminal keeps above its screen. The
+`[terminal] history_lines` (Settings ▸ ターミナル ▸ さかのぼれる行数): how much a
+terminal keeps above its screen. The
 number is held in one place, tmux's `history-limit`, one for every PTY of a
 server, the open ones too: a change is told to each machine as it is made
 (`TmuxTerminalRuntime.publishSettings`), and lowering it lets the oldest
@@ -241,27 +261,26 @@ blank rows in the view's history than in tmux's.
 
 ### Where the wasm comes from
 
-`scripts/build_libghostty_vt.py` builds it from Ghostty's `vt-1.0.0` tag
-(commit `0fa3d577`, checked after the shallow clone) with the Zig the tag's
-`build.zig.zon` requires (0.17.0, from PyPI's `ziglang`): `-Demit-lib-vt
--Dtarget=wasm32-freestanding -Doptimize=ReleaseFast -Dstrip=true`. The
-wasm target's default CPU enables `simd128` (`src/build/Config.zig`;
-`ghostty_build_info`'s SIMD flag is false because it describes Ghostty's
-C++ SIMD dependencies, which do not build for wasm). Dependencies are
-downloaded by the script, hashed by `zig fetch` and compared with the hash
-Ghostty's manifests name, unpacked by that hash and given to `zig build
---system` with an empty cache, the offline route PACKAGING-LIBGHOSTTY.md
-documents; Zig's own fetcher is not used, since it could not speak through
-the proxy of the machine this was built on. The result is 1.26 MB.
+`scripts/build_libghostty_vt.py` builds it from Ghostty's release tag (`TAG`,
+whose `COMMIT` is checked after the shallow clone) with the Zig the tag's
+`build.zig.zon` requires (`ZIG_VERSION`, from PyPI's `ziglang`):
+`-Demit-lib-vt -Dtarget=wasm32-freestanding -Doptimize=ReleaseFast -Dstrip=true`.
+The wasm target's default CPU enables `simd128` (`src/build/Config.zig`;
+`ghostty_build_info`'s SIMD flag is false because it describes Ghostty's C++
+SIMD dependencies, which do not build for wasm). Dependencies are downloaded by
+the script, hashed by `zig fetch` and compared with the hash Ghostty's manifests
+name, unpacked by that hash and given to `zig build --system` with an empty
+cache, the offline route PACKAGING-LIBGHOSTTY.md documents; Zig's own fetcher is
+not used, since it could not speak through the proxy of the machine this was
+built on. The result is 1.26 MB.
 
 The module is committed (`apps/desktop/vendor/libghostty-vt/`, with
-`BUILD.json`: tag, commit, Zig, flags, sha256, which a test checks), not
-downloaded at build time the way tmux and bash are fetched onto SSH hosts
-(`product-overrides.json`): those are per-platform binaries a DevHub
-installs on another machine at run time; this is one file, the same
+`BUILD.json`: tag, commit, Zig, flags, sha256, which a test checks), not made by
+each build of the app as tmux and bash are (`docs/bundled-binaries.md`): those
+are per-platform binaries, some for another machine; this is one file, the same
 everywhere, that every build needs, small enough to keep in the tree, and
-reproduced byte for byte by the script. `build:native` copies it into
-`out/vt/`, which the packaged app carries.
+reproduced byte for byte by the script. `build:native` copies it into `out/vt/`,
+which the packaged app carries.
 
 ### The font, once
 
@@ -283,8 +302,8 @@ icon may. Whether one is as wide as the font's own is measured, once for each
 character and face until the font, its size or the density changes
 (`advanceOf`, `painter.ts`); those that are go on being drawn as runs.
 
-The zoom (67–200 %, `model/terminalZoom.ts`) is not a font size but a scale of the
-region (`docs/window-and-pages.md`, "The terminal zoom keys"): the font stays
+The zoom (`model/terminalZoom.ts`) is not a font size but a scale of the region
+(`docs/window-and-pages.md`, "The terminal zoom keys"): the font stays
 `terminal_font_size` in CSS pixels and the cell is measured on the zoomed device
 pixels (`devicePixelRatio` × zoom), rounded once there, as it is when the window
 moves to a denser screen — which is also how the surface learns of it
@@ -294,12 +313,11 @@ cells at a larger zoom, and the PTY is told the new size as on any resize.
 `[appearance] terminal_font_thicken = true` (Settings ▸ 一般 ▸ エージェントペーン,
 「文字を太くする」; off by default) draws the panes' glyphs bolder, as
 Ghostty's `font-thicken` does with CoreText's font smoothing: each run of text
-is stroked in its own colour over its fill, half a device pixel wide
-(`THICKEN_DEVICE_PX`, `painter.ts`). Only the ink changes: the cell, the
-baseline, the cursor, the underlines, selection and Visual, and the box
-drawing, block and Powerline shapes (drawn as geometry, as Ghostty's sprites
-are not thickened either) are the same either way. The rest of the app keeps
-the page's.
+is stroked in its own colour over its fill, `THICKEN_DEVICE_PX` wide
+(`painter.ts`). Only the ink changes: the cell, the baseline, the cursor, the
+underlines, selection and Visual, and the box drawing, block and Powerline shapes
+(drawn as geometry, as Ghostty's sprites are not thickened either) are the same
+either way. The rest of the app keeps the page's.
 
 The row is the font's line box on whole device pixels, times the line height,
 floored, with the extra shared above and below the box, so the capitals stand in
@@ -317,17 +335,14 @@ refused as `pty_unavailable`, and a PTY that is not there is said as such.
 
 **When the pty host ends.** Its streams and views end with it; the PTYs are
 tmux's and are untouched. Each surface that had a view there is told
-(`ended`, `host_restarted`) and attaches again 250 ms later, in a new host.
-A host that ends three times within a minute is not started again (the rule
-of every helper process, `docs/process-model.md`, "When a helper process
-dies"): the surfaces say "DevHub's terminals have
-stopped", calmly, with the reason folded under it and one action, **Restart
-Terminals**, which is also the command line's `restart_terminals` ("Restart
-Terminals"). It forgets those ends, ends whatever host there is (its exit
-then is not counted), and tells every page (`TERMINAL_CALLS.onRevived`):
-each surface without a view attaches again, in a new host, to the same PTY.
-The same action with a host running ends it and attaches again, and is not
-counted as a crash.
+(`ended`, `host_restarted`) and attaches again after `REATTACH_MS`, in a new
+host. One that is given up on (`docs/process-model.md`, "When a helper process
+dies") is said on each surface, with the reason folded under it and one action,
+**ターミナルを再起動** (`restart_terminals`). It forgets those ends, ends whatever host
+there is (its exit then is not counted), and tells every page
+(`TERMINAL_CALLS.onRevived`): each surface without a view attaches again, in a new
+host, to the same PTY. The same action with a host running ends it and attaches
+again, and is not counted as a crash.
 
 ### The surface
 
@@ -339,20 +354,20 @@ attaches the view and through which everything said to the view passes, what
 the person types first of all. Its parts, each in a file beside it: the
 drawing (`display.ts`) and the view's place in its history
 (`historyScroll.ts`), DevHub's selection and the scrollback mode
-(`marks.ts`), the find bar's search (`find.ts`), the output's links (`pointedLinks.ts`), the keyboard
-(`keyboard.ts`) and the mouse (`mouse.ts`).
+(`marks.ts`), the find bar's search (`find.ts`), the output's links
+(`pointedLinks.ts`), the keyboard (`keyboard.ts`) and the mouse (`mouse.ts`).
 
 - **Drawing.** The terminal is one grid of cells (`terminalView.ts`),
   drawn by its `GridPainter` (`shell/grid/painter.ts`) as one canvas that
-  fills the surface: the dirty rows from the view's engine, its styles as highlights (faint ink is
-  mixed half way to its ground, hidden ink is its ground). The theme's
-  colours are sent to the engine (the 16 ANSI colours, the cube and the
-  greys), and its foreground and background are the painter's defaults. The
-  grid is an opaque canvas: text on a canvas with alpha is set grayscale (on
-  macOS without CoreText's font smoothing, thinner and lighter); see
-  `painter.ts`. `faint` is drawn mixed, not with a font weight.
-  Splits, tabs and their borders are the layout's, drawn by DevHub around
-  the surfaces (`docs/decisions/layout.md`).
+  fills the surface: the dirty rows from the view's engine, its styles as
+  highlights (faint ink is mixed half way to its ground, hidden ink is its
+  ground). The theme's colours are sent to the engine (the 16 ANSI colours, the
+  cube and the greys), and its foreground and background are the painter's
+  defaults. The grid is an opaque canvas: text on a canvas with alpha is set
+  grayscale (on macOS without CoreText's font smoothing, thinner and lighter); see
+  `painter.ts`. `faint` is drawn mixed, not with a font weight. Splits, tabs and
+  their borders are the layout's, drawn by DevHub around the surfaces
+  (`docs/panes.md`).
 - **Cursor.** The cursor takes the program's shape (`DECSCUSR`) and colour
   (OSC 12, until OSC 112), else the theme's `cursor`; a block shows the
   text under it painted as the row paints it, in the theme's `cursor_text`,
@@ -373,14 +388,8 @@ drawing (`display.ts`) and the view's place in its history
   is drawn at the cursor, underlined, each character on the cells it will
   take (`grid/preeditLayout.ts` and the painter's `paintPreedit`), and the IME's
   candidates open after it. The cursor it is drawn at is the one the terminal
-  will have once the commits before it are echoed (`preedit.ts`): a Japanese
-  IME left unconverted commits by itself on the next key, long before the
-  program's echo comes back, so each commit moves the anchor on by the cells
-  its text takes (a wide character two, wrapping at the edge); a frame whose
-  cursor reaches a predicted end confirms it, one still between the commit's
-  start and its end is the echo on its way, one anywhere else is the
-  program's and is taken, and a prediction nothing confirms is dropped after
-  half a second. The textarea is the preedit's twin (`grid/imeTextarea.ts`),
+  will have once the commits before it are echoed (`preedit.ts` says how it is
+  told before the echo). The textarea is the preedit's twin (`grid/imeTextarea.ts`),
   so the candidate window opens at the clause converted. A paste is a
   terminal's: "Paste", below. What is typed while a view is being attached —
   keys, an IME's commits, pastes — is held for it and given to it in order.
@@ -395,30 +404,29 @@ drawing (`display.ts`) and the view's place in its history
   `#told`; `TerminalController`, `#untaken`). Of a broadcast it is said in
   the terminal typed in. What is typed to a program that has just ended has
   nobody to reach and is not said: the pane says it ended.
-- **Mouse.** The page says what the person did (`{ kind: "mouse" }`: a
-  press, a move, a release or the wheel, at which cell, with which button
-  and keys held), and the view writes it as the program asked to be told
-  it, by its engine's modes (`ptyHost/mouseReport.ts`): presses alone (9),
-  releases and the wheel (1000), drags (1002), every move (1003); as SGR
-  (1006) or, for a program that did not ask for that (vim with
-  `ttymouse=xterm2`, one on an old terminfo entry), in the old bytes, which
-  reach column 223, or 2015 in UTF-8 (1005). The left button otherwise selects text and opens links:
-  "The mouse: selection and links", below.
+- **Mouse.** The page says what the person did (`{ kind: "mouse" }`: a press, a
+  move, a release or the wheel, at which cell, with which button and keys held),
+  and the view writes it as the program asked to be told it, by its engine's
+  modes (`ptyHost/mouseReport.ts`, `MouseModes`), as SGR (1006) or, for a
+  program that did not ask for that (vim with `ttymouse=xterm2`, one on an old
+  terminfo entry), in the old bytes, which reach column 223, or 2015 in UTF-8
+  (1005). The left button otherwise selects text and opens links: "The mouse:
+  selection and links", below.
 - **The keyboard coming and going.** A program that asked (1004) is told as
   its pane gains and loses the keys (vim's `autoread` and `FocusGained` rest
   on it): the page says so (`{ kind: "focus" }`) by the answer its cursor is
   drawn from (`shell/window/paneKeys.ts`), so another pane, the sidebar, a
   picker and another application's window all take them. The view writes it
   to this program alone, also in a tab whose keys are broadcast.
-- **Connection.** A PTY whose program ended says so (`ended`, `exited`), and
-  the page's layout decides what follows. A view whose stream ended under it
-  (`stream_ended`) is attached again 250 ms later, as after a pty host's end,
-  its last picture kept; one whose stream ended before it drew anything is
-  not, until its machine has been silent and answers. A view that could not
-  be opened is said with the reason and Retry. A surface never shown is not attached;
-  a hidden one tells its view, which stops sending rows. An attach refused
-  as stale (`stale_target`) while the surface still wants a view is made
-  again by itself, up to three times (`retriesAttach`).
+- **Connection.** A PTY whose program ended says so (`ended`, `exited`), and the
+  page's layout decides what follows. A view whose stream ended under it
+  (`stream_ended`) is attached again as after a pty host's end, its last picture
+  kept; one whose stream ended before it drew anything is not,
+  until its machine has been silent and answers. A view that could not be opened
+  is said with the reason and Retry. A surface never shown is not attached; a
+  hidden one tells its view, which stops sending rows. An attach refused as
+  stale (`stale_target`) while the surface still wants a view is made again by
+  itself, up to `STALE_RETRIES` times (`retriesAttach`).
 - **An SSH host**: the machine's stream runs as `ssh -T <host> -- … tmux
 -C attach-session`, typing as here. When the connection goes, or is
   dropped after a wake (`docs/remote-ssh.md`, "When this computer wakes"),
@@ -431,7 +439,7 @@ drawing (`display.ts`) and the view's place in its history
 
 Cmd+V and the Edit menu's Paste are one command (`editingCommands.ts`): a
 `paste` event on the surface's textarea, whose text the page sends as it is
-(`{ kind: "paste", text }`, up to 16 MiB). The view pastes it as tmux pastes
+(`{ kind: "paste", text }`, up to `MAX_PASTE`). The view pastes it as tmux pastes
 its own `]` (`pasteSends`, `pty/tmux/input.ts`):
 
 - **The tmux buffer.** A buffer of its own (`devhub-paste-<random>`), the
@@ -499,15 +507,15 @@ send it with the report. It is the person's: refused to an Agent.
 
 ### When typing reaches the program but nothing new is drawn
 
-A view sends its page at most four frames it has not acknowledged
-(`MAX_UNACKED`, `ptyView.ts`); the page acknowledges each frame it draws
+A view sends its page at most `MAX_UNACKED` frames it has not acknowledged
+(`ptyView.ts`); the page acknowledges each frame it draws
 (`shell/terminal/control/frameAcks.ts`). Each view numbers its frames from 1,
 so the page counts afresh at every attach: a count kept from the last view
 would be ahead of every frame of a new one, and nothing would be
 acknowledged again. An ack owed while no view is attached is sent once one
 is, and one is sent even when drawing a frame throws. A view waits on a
 page's ack for at most `ACK_STALL_MS`, then sends on, and says so in
-the key trace (`… acknowledged no frame for 1000 ms … sending on`): such a
+the key trace (`… acknowledged no frame for … sending on`): such a
 line in `devhub --tell debug keys` is the page losing count.
 
 ### The mouse: selection and links
@@ -532,10 +540,10 @@ character once, wrapped rows joined, other rows ending in a newline with
 trailing blanks dropped. Its ends are in the engine's rows, the history
 first (`VtFrame.top` is the screen's first), so it stays on its text as the
 view scrolls or the output moves it, and may reach past the screen: what
-is on the screen is drawn, and the whole is copied. It goes when a key is typed for the program, a
-click elsewhere, the terminal changing size, or the program rewriting its
-text (a row redrawn with the same text keeps it). Nothing of it reaches the
-program.
+is on the screen is drawn, and the whole is copied. It goes when a key is typed
+for the program, a click elsewhere, the terminal changing size, or the program
+rewriting its text (a row redrawn with the same text keeps it). Nothing of it
+reaches the program.
 
 **Copying.** Cmd+C (the Edit menu's Copy, aimed at the terminal's
 textarea), and Ctrl+Shift+C on Linux, where Ctrl+C is the program's:
@@ -588,7 +596,7 @@ github.com page through `openLink` as a URL written out is opened.
 link over the terminal's own pane instead: an Editor window for a file, a
 browser view for a web page. Closing it (`<D-q>x`, `:q`) shows the terminal
 again, which kept running; `<D-q>d` moves it to a pane of its own
-([decisions/layout.md](decisions/layout.md), "The stack as a glance").
+([panes.md](panes.md), "A stack: a page over a pane's").
 
 **From the keyboard:** Cmd+Shift+O (Ctrl+Shift+O on Linux; `screen:openLink`) opens
 what a Cmd+click at the cursor would: the link there, else a plain URL, an
@@ -596,15 +604,13 @@ Issue reference or a file's path.
 
 ### The wheel
 
-A wheel over a program that asked for the mouse is its own: a report for
-every three rows of its pixels, and at least one (`wheelLines.ts`). Most
-programs scroll three lines for a report, so their text moves about as far as
-the history does. A full-screen program that did not ask for it (`less`,
-`man`) has no history here and is scrolled by the arrow keys, one a row, as
-xterm's alternate scroll does, which such a program can turn off (`CSI ? 1007
-l`). Either is this program's alone, never broadcast. Over any other program
-the wheel scrolls the terminal's history, in pixels
-(`shell/grid/wheelPixels.ts`):
+A wheel over a program that asked for the mouse is its own: a report for every
+three rows of its pixels, and at least one (`wheelLines.ts`; `docs/motion.md`
+says why three). A full-screen program that did not ask for it (`less`, `man`)
+has no history here and is scrolled by the arrow keys, one a row, as xterm's
+alternate scroll does, which such a program can turn off (`CSI ? 1007 l`).
+Either is this program's alone, never broadcast. Over any other program the
+wheel scrolls the terminal's history, in pixels (`shell/grid/wheelPixels.ts`):
 
 - **The wheel**, a trackpad's and a mouse's notch, is taken as
   `docs/motion.md` says ("Scrolling").
@@ -653,19 +659,18 @@ pixel, and down past the output that came meanwhile.
 
 ### Find
 
-The one find bar (`docs/keybindings.md`, "Find in a page") opens over a
-terminal with `find_in_page` (`Cmd+F`; `Ctrl+Shift+F` on Windows and Linux,
-where `Ctrl+F` is the program's), and with `/` or `?` in the scrollback
-mode. It searches every row the view's engine keeps, the whole history, in
-the pty host (`ptyHost/ptyFind.ts`): the page has only the screen. The
-search runs in slices of 4 ms, so the program's output goes on between
-them, and the count grows as it goes: from the last row on screen up to the
-first of the history, then what is under the screen, so the matches at hand
-are there at once however long the history is. A line that
-wraps is one line, and a wide character one character
-(`model/terminalFind.ts`, which the page reads its screen by too, to mark every
-match on it in the theme's colours for a match, `docs/themes.md`, as the find
-bar's other pages and the Editor do).
+The one find bar (`docs/keybindings.md`, "Find in a page") opens over a terminal
+with `find_in_page` (`Cmd+F`; `Ctrl+Shift+F` on Windows and Linux, where
+`Ctrl+F` is the program's), and with `/` or `?` in the scrollback mode. It
+searches every row the view's engine keeps, the whole history, in the pty host
+(`ptyHost/ptyFind.ts`): the page has only the screen. The search runs in slices
+of `SEARCH_SLICE_MS`, so the program's output goes on between them, and the
+count grows as it goes: from the last row on screen up to the first of the
+history, then what is under the screen, so the matches at hand are there at once
+however long the history is. A line that wraps is one line, and a wide character
+one character (`model/terminalFind.ts`, which the page reads its screen by too,
+to mark every match on it in the theme's colours for a match, `docs/themes.md`,
+as the find bar's other pages and the Editor do).
 
 A query's first match is the nearest above the last row on screen when the
 bar opened, and the view goes to the current match when it is off screen.

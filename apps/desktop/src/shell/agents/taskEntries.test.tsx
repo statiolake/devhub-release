@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
-/**
- * The extensions' entries on a task: offered, pressed and run by their keys.
- */
-
 import { lessMotion } from "../motion.testKit";
-import { aWorkspaceId, anAgentId } from "../../model/ids.testKit";
+import {
+  anAgentId,
+  anExtension,
+  aWorkspaceId,
+  aTaskId,
+} from "../../model/ids.testKit";
 import type { WorkspaceId } from "../../model/ids";
 import {
   regrouped,
@@ -16,19 +17,14 @@ import "@testing-library/jest-dom/vitest";
 import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { AppSnapshotWire } from "../../ipc/appShell";
-import {
-  BOARD,
-  mount,
-  runTaskCommand,
-  toGraph,
-} from "./orchestratorBoard.testKit";
+import { BOARD, mount, runTaskCommand } from "./orchestratorBoard.testKit";
 import { openPopover } from "./orchestratorBoard.testKit";
 import { openAt } from "../../ipc/appShell.testKit";
 
 describe("a task's entries", () => {
   const REVIEW: AppSnapshotWire["taskCommands"] = [
     {
-      repository: "o/review",
+      repository: anExtension("o/review"),
       entries: [
         {
           id: "open",
@@ -63,15 +59,15 @@ describe("a task's entries", () => {
     runTaskCommand.mockClear();
     lessMotion();
     mount(withAgent(aWorkspaceId("w1")), workspaces, REVIEW);
-    toGraph();
-    fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="2"]')!);
+    fireEvent.click(
+      document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(2)}"]`)!,
+    );
     const popover = openPopover()!;
     const buttons = [
       ...popover.querySelectorAll<HTMLElement>(
         ".orchestrator-popover-foot .orchestrator-options [data-task-entry]",
       ),
     ].map((one) => [one.textContent, one.title]);
-    // The face is the name; the key is in the tooltip.
     expect(buttons).toEqual([["差分を開く", "差分を開く（d）"]]);
     fireEvent.click(
       within(popover).getByRole("button", { name: /差分を開く/u }),
@@ -81,8 +77,8 @@ describe("a task's entries", () => {
       { key: "d" },
     );
     expect(runTaskCommand.mock.calls).toEqual([
-      [2, "o/review", "open"],
-      [2, "o/review", "open"],
+      [aTaskId(2), "o/review", "open"],
+      [aTaskId(2), "o/review", "open"],
     ]);
   });
 
@@ -90,8 +86,9 @@ describe("a task's entries", () => {
     runTaskCommand.mockClear();
     lessMotion();
     mount(withAgent(undefined), [], REVIEW);
-    toGraph();
-    fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="2"]')!);
+    fireEvent.click(
+      document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(2)}"]`)!,
+    );
     expect(screen.queryByRole("button", { name: /差分を開く/u })).toBeNull();
     expect(document.querySelector("[data-task-entry]")).toBeNull();
     fireEvent.keyDown(

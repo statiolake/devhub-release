@@ -1,5 +1,3 @@
-/** What a meter's parts are, each with its swatch and its figure (`.tm-meter`). */
-
 import type { ReactNode } from "react";
 
 export function Legend({

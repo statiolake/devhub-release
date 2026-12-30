@@ -1,17 +1,11 @@
-/**
- * `=` `gq` `:lsp format` through the fake port, and `gw` left alone.
- */
-
 import { nextMoment } from "../../model/waiting.testKit";
 import { mergeTouching, spansOfLines } from "./lineSpans";
 import { describe, expect, it } from "vitest";
 import type { Feature } from "../../model/languageRequests";
 import type { TextEdit } from "./types";
-import {
-  FakeLanguageFeatures,
-  fakeLanguages,
-} from "./languageFeatures.testKit";
-import { vimWithVimKeys as vim } from "./vimKeys.testKit";
+import { rustVim } from "./languageFeatures.testKit";
+import { at } from "./ranges.testKit";
+import { VIM_DISPLACED_ENTRIES } from "./vimKeys.testKit";
 import { lsp } from "./ex/commands/lsp";
 
 function setup(
@@ -19,13 +13,10 @@ function setup(
   provided: Feature[] = ["rangeFormatting", "formatting"],
   options: Record<string, string | number | boolean> = {},
 ) {
-  const features = new FakeLanguageFeatures(new Set(provided), "fake-ls");
-  const v = vim(notation, {
-    language: { languages: fakeLanguages, features },
-    options: { "editor.language": "rust", ...options },
-    entries: [lsp],
+  return rustVim(notation, provided, {
+    options,
+    entries: [...VIM_DISPLACED_ENTRIES, lsp],
   });
-  return { v, features };
 }
 
 const edit = (
@@ -34,12 +25,7 @@ const edit = (
   to: number,
   text: string,
 ): TextEdit => ({
-  range: {
-    startLineNumber: line,
-    startColumn: from,
-    endLineNumber: line,
-    endColumn: to,
-  },
+  range: at(line, from, to),
   text,
 });
 

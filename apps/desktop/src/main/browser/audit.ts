@@ -1,19 +1,12 @@
 /**
- * The log of what Agents did in DevHub's browser: one JSON line per action,
- * both roads, in `<profile>/browser-audit.jsonl` (`docs/browser.md`,
- * "Security").
+ * The log of what Agents did in DevHub's browser, both roads, in
+ * `<profile>/browser-audit.jsonl` (`docs/browser.md`, "Security").
  *
  * Typed text is never written, only its length: an Agent types passwords and
  * codes, and a log is a file anyone reading over the person's shoulder can
- * open. Reads (a snapshot, a CDP `Runtime.evaluate`) are folded into one line
- * per burst, so a Playwright session's hundreds of calls are a readable log,
- * and so is one failure said again and again.
- * What was done in a page nothing is kept of (`keeps`, `browserContainer.ts`)
- * is a line of this run's only: never in the file, so a private tab leaves no
- * address there. The Agent and the pane read it while DevHub runs.
- * Lines older than `KEEP_DAYS` are dropped when the log is opened. A line that
- * cannot be written stops nothing it is about: it waits in memory and is said
- * to be missing (`storage/appendedFile.ts`).
+ * open.
+ *
+ * Lines older than `KEEP_DAYS` go as it is opened.
  */
 
 import type { AgentId } from "../../model/ids.js";
@@ -41,10 +34,9 @@ import { writeFileAtomic } from "../../model/atomicFile.js";
 export const KEEP_DAYS = 30;
 /** How many of the latest lines are given to who does not say how many. */
 const LATEST = 50;
-/** Reads closer together than this are one line. */
+/** Reads closer together than this are one line: a Playwright session makes hundreds. */
 const FOLD_MS = 2_000;
 
-/** The road an Agent acts in a browser by: a verb, the DevTools protocol, a `browser run`. */
 export type AgentRoad = Exclude<AuditEntry["road"], "page" | "ssh">;
 
 /** An Agent and the road it came by: whose an act or an answer is. */
@@ -53,7 +45,6 @@ export interface AgentOnRoad {
 	readonly road: AgentRoad;
 }
 
-/** Who a line is of. */
 const callers = {
 	agent: { agentId: text },
 	/** Nobody's Agent: what a terminal ran. */
@@ -64,7 +55,6 @@ const callers = {
 	said: { agentId: text },
 };
 
-/** A line of the log, as it is read back: what `AuditEntry` is declared by. */
 const auditEntry = record({
 	at: number,
 	by: tagged("kind", callers),
@@ -82,7 +72,7 @@ const auditEntry = record({
 	action: text,
 	/** What it acted on: a ref's role and name, a URL, a key. */
 	target: optional(text),
-	/** How long text typed was; never the text. */
+	/** Of the text typed, which is itself never here. */
 	textLength: optional(number),
 	outcome: memberOf(["ok", "refused", "failed", "held"]),
 	detail: optional(text),
@@ -101,18 +91,14 @@ function entryOf(line: string): AuditEntry {
 	);
 }
 
-/** What a line's age is read by. */
 const dated = record({ at: number });
 
 export type AuditEntry = Readonly<ReadBy<typeof auditEntry>>;
 
-/** How a use of a secret came out: `ok`, or why not. */
 export type SecretOutcome = Exclude<AuditEntry["outcome"], "held">;
 
-/** Who DevHub writes a line of. */
 export type AuditCaller = Exclude<AuditEntry["by"], { readonly kind: "said" }>;
 
-/** What came of an act, for its line, and by whose rule the line is kept. */
 export interface AuditedAct extends Omit<AuditEntry, "at" | "by"> {
 	readonly by: AuditCaller;
 	/**
@@ -123,7 +109,6 @@ export interface AuditedAct extends Omit<AuditEntry, "at" | "by"> {
 	readonly kept: boolean;
 }
 
-/** The log's latest lines, and what of them could not be read, for whoever asked for it. */
 export interface AuditHistory {
 	/** Oldest first. */
 	readonly entries: readonly AuditEntry[];
@@ -135,7 +120,6 @@ const READS: ReadonlySet<string> = new Set<
 	BrowserCommand["verb"] | "screenshot"
 >(["snapshot", "status", "tabs-list", "screenshot"]);
 
-/** What an Agent sends that only reads: folded rather than logged each. */
 export function isRead(action: string): boolean {
 	return (
 		READS.has(action) ||
@@ -167,10 +151,7 @@ function sameLine(one: AuditEntry, other: AuditEntry): boolean {
 	);
 }
 
-/**
- * The text-bearing parameters of a CDP method, reduced to their length. The
- * parameters themselves are never logged; this is the one fact kept of them.
- */
+/** All that is kept of what a CDP method types. */
 export function typedLength(
 	method: string,
 	params: Readonly<Record<string, unknown>>,
@@ -185,10 +166,10 @@ export class AuditLog {
 	private pending:
 		| { entry: AuditEntry; count: number; kept: boolean }
 		| undefined;
-	/** The line being folded, for the last write as DevHub quits; nothing to do once it is written. */
+	/** The line being folded, for the last write as DevHub quits. */
 	private readonly unfolded: FileBehind | undefined;
 	private flushTimer: ReturnType<typeof setTimeout> | undefined;
-	/** The latest lines, newest last, for `browser log` and the pane. */
+	/** Newest last, for `browser log` and the pane. */
 	private readonly recent: AuditEntry[] = [];
 
 	/** `file` absent keeps the log in memory only (tests). */
@@ -207,10 +188,6 @@ export class AuditLog {
 		if (file !== undefined) this.prune(file.path);
 	}
 
-	/**
-	 * One action. One that says no more than the last did (`sameLine`) and is
-	 * close to it is folded into it.
-	 */
 	record({ kept, ...entry }: AuditedAct): void {
 		const full = handedOut.masked<AuditEntry>({ at: this.now(), ...entry });
 		const { pending } = this;
@@ -235,7 +212,6 @@ export class AuditLog {
 		this.flushTimer.unref?.();
 	}
 
-	/** Write the line being folded, now. */
 	flush(): void {
 		if (this.flushTimer !== undefined) clearTimeout(this.flushTimer);
 		this.flushTimer = undefined;
@@ -256,7 +232,7 @@ export class AuditLog {
 		);
 	}
 
-	/** The latest lines of one Agent, oldest first. */
+	/** Oldest first. */
 	lines(agentId: AgentId, last = LATEST): readonly AuditEntry[] {
 		this.flush();
 		return this.recent
@@ -307,7 +283,6 @@ export class AuditLog {
 		if (kept) this.file?.append(JSON.stringify(entry));
 	}
 
-	/** Drop the lines older than `KEEP_DAYS`. */
 	private prune(path: string): void {
 		if (!existsSync(path)) return;
 		try {

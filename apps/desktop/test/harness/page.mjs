@@ -7,7 +7,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 const LONGEST_MS = 20_000;
 
-/** Load `file` in `window`, and `settle` ms more once it is drawn. */
+/** It waits `settle` ms more once the page is drawn. */
 export async function loadPage(window, file, options, settle) {
   const { webContents } = window;
   const said = [];

@@ -20,10 +20,8 @@ const settle = () => vi.advanceTimersByTimeAsync(0);
 /** The same after a timer of the link's: one it sets for "at once" is a millisecond later on the fake clock. */
 const settleAfterTimer = () => vi.advanceTimersByTimeAsync(1);
 
-/** A link, and DevHub's side of it. */
 function fixture() {
   const sources: (LinkStream & { closed: boolean })[] = [];
-  /** What the page said it has, by stream. */
   const had: (readonly string[])[] = [];
   const questions: [string, string][] = [];
   const signedOut: string[] = [];
@@ -34,7 +32,6 @@ function fixture() {
     tookMs: 40,
   };
   let checks = 0;
-  /** What was asked of DevHub, and is called off. */
   const calledOff: AbortSignal[] = [];
   const link = new Link({
     open: (has) => {
@@ -86,12 +83,10 @@ function fixture() {
     phone,
     checks: () => checks,
     say,
-    /** The newest stream says how a state stands. */
     stands: (channel: string, value: unknown, version: string) =>
       say(channel, value, undefined, version),
     alive: (answers?: string, run = "R1") =>
       say(STREAM_ALIVE, { run, ...(answers === undefined ? {} : { answers }) }),
-    /** The newest stream names itself and has said all it had to. */
     opened: async (id = `S${String(sources.length)}`, run = "R1") => {
       say("stream", id);
       say(STREAM_ALIVE, { run });
@@ -156,7 +151,6 @@ describe("the page's way to DevHub", () => {
     alive("1");
     await settle();
     expect(link.state()).toEqual({ kind: "current" });
-    // What else was asking is called off.
     expect(calledOff[0]?.aborted).toBe(true);
     await vi.advanceTimersByTimeAsync(SILENCE_MS - 1);
     expect(sources).toHaveLength(1);

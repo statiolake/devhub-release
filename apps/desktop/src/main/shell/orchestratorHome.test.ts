@@ -1,18 +1,15 @@
 /**
- * The orchestrator's own Agent and its folder (`orchestratorHome.ts`), over
- * folders of a scratch directory: which Agent it is while it is being started,
- * where it starts and starts again, and the row's Workspace opened at its
- * folder. What a restart takes along is `orchestrator/restart.test.ts`'s.
+ * Over folders of a scratch directory. What a restart takes along is
+ * `orchestrator/restart.test.ts`'s.
  */
 
+import { anAgentId, anOperationId } from "../../model/ids.testKit.js";
 import { loopTurn } from "../../model/waiting.testKit.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
-import { agentId } from "../../model/ids.js";
-import { operationId } from "../../model/intents.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import {
 	coordinatorFor,
@@ -26,8 +23,8 @@ import { noticesInto } from "./notices.testKit.js";
 import { OrchestratorHome } from "./orchestratorHome.js";
 import { configWith } from "../../model/config.testKit.js";
 
-const LEADER = agentId("550e8400-e29b-41d4-a716-4466554400f1");
-const NEXT = agentId("550e8400-e29b-41d4-a716-4466554400f2");
+const LEADER = anAgentId("550e8400-e29b-41d4-a716-4466554400f1");
+const NEXT = anAgentId("550e8400-e29b-41d4-a716-4466554400f2");
 
 /** `[orchestrator] root`, not made yet, and a folder that is there. */
 let settingsRoot = "";
@@ -41,9 +38,9 @@ beforeEach(() => {
 
 function world(
 	options: {
-		/** The orchestrator runs, in `elsewhere`. */
+		/** It runs in `elsewhere`. */
 		readonly running?: boolean;
-		/** The row the person picks. */
+		/** The label of the row the person picks. */
 		readonly picks?: string;
 		readonly opens?: (path: string) => Promise<void>;
 		readonly launches?: () => Promise<void>;
@@ -82,7 +79,7 @@ function world(
 		model: () => model,
 		config: () => configWith({ orchestrator: { root: settingsRoot } }),
 		apply: (intent) => {
-			coordinator.dispatchUser(intent, operationId(randomUUID()));
+			coordinator.dispatchUser(intent, anOperationId(randomUUID()));
 		},
 		questions,
 		notices: noticesInto(said),
@@ -147,7 +144,7 @@ function world(
 	return { model, home, service, did, said, drawn, atLaunch };
 }
 
-/** That row, or a Workspace's, on screen, and what follows it. */
+/** The row, or a Workspace, comes on screen. */
 function shown(
 	{ model, home }: Pick<ReturnType<typeof world>, "model" | "home">,
 	kind: "workspace" | "orchestrator",
@@ -195,19 +192,14 @@ describe("starting the orchestrator", () => {
 	});
 
 	it("is refused while one is being started", async () => {
-		let launched: () => void = () => undefined;
-		const { home, did } = world({
-			launches: () =>
-				new Promise((resolve) => {
-					launched = resolve;
-				}),
-		});
+		const launch = Promise.withResolvers<void>();
+		const { home, did } = world({ launches: () => launch.promise });
 		const first = home.start({ root: elsewhere, prompt: undefined });
 		await loopTurn();
 		await expect(
 			home.start({ root: elsewhere, prompt: undefined }),
 		).rejects.toThrow("もう起動しているところです");
-		launched();
+		launch.resolve();
 		await expect(first).resolves.toBe(NEXT);
 		expect(did.filter((one) => one.startsWith("start "))).toHaveLength(1);
 	});

@@ -1,4 +1,4 @@
-/** A pool of forks on fake ports, and the deliveries its tests hand it. */
+/** `pool`: forks on fake ports, and the deliveries its tests hand it. */
 
 import { taskSubject } from "../../model/subject.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
@@ -6,16 +6,15 @@ import type { EntryId } from "../../model/conversation.js";
 import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
 import type { NetworkRead } from "../../model/memberState.js";
 import type { AgentStatus } from "../../model/agentStatus.js";
-import type { AgentId } from "../../model/ids.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import type { AgentId, EscalationId, TaskId } from "../../model/ids.js";
+import { anAgentId, numberOf } from "../../model/ids.testKit.js";
 import { agentAs } from "../../model/agents.testKit.js";
-import type { TaskId, EscalationId } from "../../model/orchestrationIds.js";
 import type { UnreadWords } from "./leaderWords.js";
 import type { OrchestratorEvent } from "./events.js";
 import { ForkPool, NoRouterSession, type ForkPorts } from "./forks.js";
 import type { ForkDelivery } from "./forkDelivery.js";
 
-export const ORCH = anAgentId("orch-0000");
+export const ORCH = anAgentId("0c0c0c0c-0000-4000-8000-000000000000");
 
 export const tick = async () => {
 	for (let at = 0; at < 5; at++) await nextMoment();
@@ -28,8 +27,9 @@ export function answered(
 ): OrchestratorEvent {
 	return {
 		type: "person.answered",
-		task: { id: task, title: "" },
+		task: { id: task, number: numberOf(task), title: "" },
 		escalationId: id,
+		number: numberOf(id),
 		title: "q",
 		agents: [],
 		answers: [{ text }],
@@ -39,7 +39,11 @@ export function answered(
 export function needs(task: TaskId): OrchestratorEvent {
 	return {
 		type: "task.notice",
-		task: { id: task, title: `t${String(task)}` },
+		task: {
+			id: task,
+			number: numberOf(task),
+			title: `t${String(numberOf(task))}`,
+		},
 		text: "メンバーを付けて進める",
 		conditions: [
 			{
@@ -52,7 +56,7 @@ export function needs(task: TaskId): OrchestratorEvent {
 	};
 }
 
-/** The router's init, as the service offers it (`needsSession`, its start). */
+/** As the service offers it (`needsSession`, its start). */
 export const INIT: ForkDelivery = {
 	texts: ["init"],
 	events: [{ type: "devhub.init" }],
@@ -62,7 +66,7 @@ export function delivery(...events: OrchestratorEvent[]): ForkDelivery {
 	return { texts: events.map((one) => JSON.stringify(one)), events };
 }
 
-/** A pool on fake ports: forks start at once, each a fake agent. */
+/** On fake ports: forks start at once, each a fake agent. */
 export function pool(
 	options: {
 		enabled?: boolean;
@@ -70,46 +74,38 @@ export function pool(
 		startFails?: boolean;
 		/** Each start settles when the test says (`heldStarts`). */
 		startHeld?: boolean;
-		/** The router assigned now. Absent: the one each delivery was offered to. */
 		router?: ForkPorts["router"];
 		/** The router has no session until `state.session` is set. */
 		sessionless?: boolean;
 		stale?: (events: readonly OrchestratorEvent[], queuedAt: number) => boolean;
 		/** How many may run at once (saving's cap), for a delivery's events. */
 		cap?: (events: readonly OrchestratorEvent[]) => number;
-		/** Why a delivery waits for something past the pool (the mode, the network). */
 		heldBack?: ForkPorts["heldBack"];
-		/** This computer's network; absent: there, as it always was. */
+		/** Absent: there, as it always was. */
 		network?: NetworkRead;
-		/** Which deliveries are about a pinned task. */
 		pinned?: (events: readonly OrchestratorEvent[]) => boolean;
-		/** What a send to the router settles to; absent: taken at once. */
+		/** Absent: taken at once. */
 		routerSend?: () => Promise<WordsOutcome>;
-		/** The reading of a leader turn's last words for the master. */
 		readWords?: ForkPorts["readWords"];
-		/** What a delivery's fork is for, where it is no plain leader turn. */
 		purposeFor?: ForkPorts["purposeFor"];
 	} = {},
 ) {
 	const inits: string[] = [];
-	/** The starts waiting to settle (`startHeld`). */
 	const heldStarts: {
 		resolve: (id: AgentId) => void;
 		reject: (why: Error) => void;
 	}[] = [];
-	/** Each fork that failed, by why (`failed`). */
+	/** By why it failed. */
 	const forkFailures: string[] = [];
 	const personDropped: OrchestratorEvent[] = [];
 	const dropped: OrchestratorEvent[] = [];
-	/** What waited when the orchestrator went (`release`): not consumed. */
+	/** When the orchestrator went: not consumed. */
 	const letGo: OrchestratorEvent[] = [];
-	/** The router each message to it went to. */
 	const routedTo: AgentId[] = [];
-	/** The events of each turn over, as the service counts their rows. */
+	/** As the service counts their rows. */
 	const overs: OrchestratorEvent[][] = [];
-	/** The events of each router turn that failed (`failed`): nothing of them consumed. */
 	const failedOvers: OrchestratorEvent[][] = [];
-	/** The router's turns that failed, by kind. */
+	/** By kind. */
 	const failed: string[] = [];
 	const started: {
 		id: AgentId;
@@ -119,16 +115,15 @@ export function pool(
 	}[] = [];
 	const closed: string[] = [];
 	const routed: string[] = [];
-	/** The origin each message to the router was written with (absent: `event`). */
+	/** Absent: `event`. */
 	const routedOrigins: (string | undefined)[] = [];
-	/** The person's pictures with each message routed to the router. */
 	const routedPictures: (readonly string[])[] = [];
 	const summaries = new Map<string, string | undefined>();
-	/** The message each fork's turn is on (`ForkTurn.asked`); absent: not said. */
+	/** Absent: not said. */
 	const asked = new Map<string, EntryId>();
 	const logs: string[] = [];
-	/** The last words that could not be checked, with the task each was on. */
-	const unread: [UnreadWords, number][] = [];
+	/** With the task each was on. */
+	const unread: [UnreadWords, TaskId | undefined][] = [];
 	const clock = { now: 1_000_000 };
 	const timers: { ms: number; run: () => void; live: boolean }[] = [];
 	const state = {
@@ -162,7 +157,7 @@ export function pool(
 			});
 			return Promise.resolve(id);
 		},
-		// Its conversation: a turn over once the test ended it (`finish`).
+		// Over once the test ended it (`finish`).
 		finished: (id) =>
 			Promise.resolve({
 				...(summaries.has(id)
@@ -200,7 +195,7 @@ export function pool(
 			if (how === "dropped") personDropped.push(...events);
 		},
 		letGo: (events) => letGo.push(...events),
-		// As the service does: the router's init, a turn of the pool.
+		// As the service does.
 		needsSession: (id) => {
 			inits.push(id);
 			forks.offer(id, INIT);
@@ -214,7 +209,7 @@ export function pool(
 		},
 	};
 	const forks = new ForkPool(ports);
-	/** Fork `id` works, then ends its turn saying `text`. */
+	/** It works, then ends its turn. */
 	const finish = async (id: string, text: string | undefined) => {
 		summaries.set(id, text);
 		const now = (status: AgentStatus) =>

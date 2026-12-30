@@ -43,7 +43,6 @@ const response: Take<number | string> = (given, what) =>
 	typeof given === "string" ? given : whole(given, what);
 export type ModalResponse = Taken<typeof response>;
 
-/** An earlier session to go on with in the worktree it ran in. */
 const resumeElsewhere = record({
 	/** The folder the list was read for, on its machine: the repository, and the machine. */
 	place,
@@ -52,29 +51,19 @@ const resumeElsewhere = record({
 });
 export type ResumeElsewhere = Taken<typeof resumeElsewhere>;
 
-/** The person's answer about a closing worktree: close its Workspace, or delete the worktree too. */
 export type WorktreeAnswer = "close" | "delete";
 
 export const PICKER_CALLS = family("picker", {
-	/**
-	 * The modals to draw, newest last: every one that is open, but one
-	 * question at a time (`main/shell/modals.ts`).
-	 */
+	/** The modals to draw, newest last (`main/shell/modals.ts`). */
 	onModals: state<readonly OpenModal[]>(),
-	/**
-	 * Take one modal off screen.
-	 *
-	 * `response` is the button a workbench's own question was answered with;
-	 * every other modal has nothing to answer and passes nothing.
-	 */
+	/** `response`: the answer of a kind that closes with one (`ModalRequest`). */
 	closeModal: call<(id: string, response?: ModalResponse) => void>({
 		heard: takes(["id", text], ["response", optional(response)]),
 	}),
 	/**
-	 * The wording, as the person settled on it. Nothing is sent by this call.
-	 *
-	 * Confirming only lets the words go; the Agent's conversation still decides
-	 * the instant. See `main/agent/conversation/heldRecord.ts`.
+	 * The wording as the person settled on it. This sends nothing: it lets the
+	 * words go, and the Agent's conversation still decides the instant
+	 * (`main/agent/conversation/heldRecord.ts`).
 	 */
 	confirmInjection: call<
 		(agentId: AgentId, injectionId: PendingId, text: string) => AppOutcomeWire
@@ -82,7 +71,7 @@ export const PICKER_CALLS = family("picker", {
 		heard: takes(["agentId", agent], ["injectionId", pending], ["text", text]),
 		phone: "acts",
 	}),
-	/** Drop the intent without sending it. The agent keeps running. */
+	/** The Agent keeps running. */
 	cancelInjection: call<
 		(agentId: AgentId, injectionId: PendingId) => AppOutcomeWire
 	>({
@@ -90,11 +79,8 @@ export const PICKER_CALLS = family("picker", {
 		phone: "acts",
 	}),
 	/**
-	 * Answer the three-way question about a worktree main is closing.
-	 *
-	 * The page answers a question main asked; it does not decide `--force`.
-	 * `cancel` is the third answer and is the sheet's own dismissal, so it is
-	 * not sent.
+	 * The page answers a question main asked; it does not decide `--force`. The
+	 * third answer, `cancel`, is the sheet's own dismissal and is not sent.
 	 */
 	answerWorktreeClose: call<
 		(workspaceId: WorkspaceId, answer: WorktreeAnswer) => AppOutcomeWire
@@ -144,35 +130,18 @@ export const PICKER_CALLS = family("picker", {
 		),
 	}),
 	/**
-	 * Stop the lookup a question is waiting for, and kill what it started.
+	 * Stop the lookup a question waits for, and kill what it started. Main bounds
+	 * every lookup, so none runs forever; this has the `gh` or `git` child die
+	 * when the person stops waiting rather than up to twenty seconds later.
 	 *
-	 * Any of them — which clones a repository has, which folders a clone could
-	 * go into — because they are the same kind of thing and main bounds them all
-	 * the same way. It is named for the picker rather than for any one of them
-	 * so that the next question with something slow behind it does not arrive
-	 * with a second way to say stop.
-	 *
-	 * On this bridge and on no other, because the picker is the only page that
-	 * can start one: a lookup begins when a question is asked and there is never
-	 * a second one in flight, so it needs no identifier — "the one that is
-	 * running" is the whole of what there is to name.
-	 *
-	 * This exists because a deadline alone is not an answer to Escape. Main
-	 * already bounds the lookup, so nothing runs forever either way; what this
-	 * adds is that the `gh` or `git` child dies *when the person stops waiting*
-	 * rather than up to twenty seconds later, which is the difference between a
-	 * sheet that has let go and one that is still quietly holding on.
-	 *
-	 * Asking again is how "typing a new query" cancels the old lookup — main
-	 * cancels whatever is in flight when a new lookup arrives — so the page only
-	 * has to say this for the case where no new question follows.
+	 * It needs no identifier: the picker alone starts lookups, and main cancels
+	 * the one in flight when a new one arrives. So this is only for where no new
+	 * question follows.
 	 */
 	cancelPickerLookup: call<() => void>({ heard: nothing, phone: "acts" }),
 	/**
-	 * List a Workspace's files, for a question that offers them
-	 * (`QuickPickRequestWire.files`): the Editor's own search, told through
-	 * `onWorkspaceFiles` under the page's `id`. A newer list ends the one
-	 * before.
+	 * For `shell/picker/workspaceFiles.ts`: told through `onWorkspaceFiles` under
+	 * the page's `id`. A newer list ends the one before.
 	 */
 	listWorkspaceFiles: call<(workspaceId: WorkspaceId, id: number) => void>({
 		heard: takes(["workspaceId", workspace], ["id", whole]),
@@ -190,9 +159,8 @@ export const PICKER_CALLS = family("picker", {
 		heard: takes(["name", text]),
 	}),
 	/**
-	 * The profiles whose command is not on this machine, by id, each with why
-	 * and how to get it (`AgentProfiles.missingHere`): their rows of the agent
-	 * picker cannot be chosen.
+	 * `AgentProfiles.missingHere`: their rows of the agent picker cannot be
+	 * chosen.
 	 */
 	missingAgentClis: call<() => Readonly<Record<string, string>>>({
 		heard: nothing,
@@ -213,7 +181,6 @@ export const PICKER_CALLS = family("picker", {
 		heard: takes(["place", place], ["profileId", agentProfile]),
 		phone: "reads",
 	}),
-	/** The last exchanges of one listed session, read on demand. */
 	previewAgentSession: call<
 		(
 			place: RequestedLocation,
@@ -232,9 +199,8 @@ export const PICKER_CALLS = family("picker", {
 	}),
 	/**
 	 * Resume a listed session that ran in another worktree of the place's
-	 * repository, in that worktree: its Workspace opened or focused (the
-	 * worktree made again on its branch when it is gone) and an Agent of the
-	 * profile started there on the session.
+	 * repository, in that worktree, as an Agent's `/resume` does
+	 * (`ipc/conversation.ts`).
 	 */
 	resumeSessionElsewhere: call<(request: ResumeElsewhere) => AppOutcomeWire>({
 		heard: takes(["request", resumeElsewhere]),

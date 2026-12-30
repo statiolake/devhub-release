@@ -1,15 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * What a Workspace whose close failed shows the person looking at it.
- *
- * The bug this is about: the pane stated a problem in a sentence that was not
- * true ("the editor is not running", said over a visible editor), pointed at a
- * control in another part of the window, and offered nothing itself. With the
- * close unable to finish, that panel never went away — which is what "the
- * alert cannot be dismissed and the workspace cannot be closed" was.
- */
-
 import { workspaceRow } from "../../../ipc/appShell.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -22,8 +12,7 @@ function closeFailed(
   diagnostic: DiagnosticCode,
   step: CloseStep = "editor",
 ): WorkspaceWire {
-  // Open, with a last-failure note. There is no third state: a Workspace is
-  // either in the list or gone.
+  // There is no third state: a Workspace is either in the list or gone.
   return workspaceRow("workspace-1", "example", {
     close: { kind: "failed", step, diagnostic },
   });
@@ -43,7 +32,6 @@ describe("a workspace whose close failed", () => {
     );
     screen.getByRole("button", { name: "ワークスペースを閉じる" }).click();
     expect(close).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText(/from the Sidebar/)).toBeNull();
   });
 
   it("does not claim a workbench that did not answer is not running", () => {
@@ -54,16 +42,13 @@ describe("a workspace whose close failed", () => {
         onClose={() => undefined}
       />,
     );
-    expect(screen.queryByText(/is not running/)).toBeNull();
-    expect(
-      screen.getByText(/エディタが応答しませんでした/),
-    ).toBeInTheDocument();
+    // The whole of what it says.
+    expect(document.body.textContent).toBe(
+      "このワークスペースを閉じられませんでした。未保存のファイルを保存する途中で閉じる処理が止まりました。エディタが応答しませんでした。ワークスペースを閉じる",
+    );
   });
 
   it("names the step that stopped, not only the reason", () => {
-    // Every step reports the same handful of diagnostics, so "a cleanup step
-    // did not finish" on its own never said which one — and that is the half
-    // a person needs to know what to do next.
     render(
       <Unavailable
         workspace={closeFailed("cleanup_failed", "worktree")}

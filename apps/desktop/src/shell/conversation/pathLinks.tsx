@@ -1,23 +1,12 @@
 /**
  * File paths in the conversation, drawn as links that open the file in the
- * editor.
+ * editor (docs/agent-gui.md, "File paths are links").
  *
  * A word is a link when its spelling says it could be a path (`textLinks.ts`)
- * *and* main says it names a file on the Agent's machine — local, or the host
- * the Agent runs on. The second gate is what keeps "and/or" and "e.g." plain:
- * nothing is linked on a guess. Until main has answered, a candidate is drawn
- * as the text it is, so a link appears where one belongs and nothing else
- * moves.
- *
- * One `PathLinks` per conversation asks, batches and remembers. Every
- * candidate drawn in a tick is asked about in one request; a file, once
- * found, stays a link for as long as the conversation is on the page (a click
- * on one that has gone since is refused by main, and said). A word that named
- * nothing is asked about again once the Agent's turn has ended, because the
- * turn may be what made it (`askAgainAbsent`).
- *
- * Where the gate applies is where `LinkedText` is drawn, and a diff's file
- * header.
+ * *and* main says it names a file on the Agent's machine. Until main has
+ * answered, a candidate is drawn as the text it is, so a link appears where one
+ * belongs and nothing else moves. A file, once found, stays a link for as long
+ * as the conversation is on the page, until following it fails (`PathLink`).
  */
 
 import {
@@ -49,20 +38,16 @@ type FilesNamed = (
   paths: readonly string[],
 ) => Promise<readonly (string | null)[]>;
 
-/** Where no path is a link: none names a file. */
 export const NAMES_NO_FILE: FilesNamed = (_cwd, paths) =>
   Promise.resolve(paths.map(() => null));
 
-/** A path, and the directory it is relative to. */
 interface Asked {
   readonly base: string | undefined;
   readonly path: string;
 }
 
 export class PathLinks {
-  /** A candidate's key → the file's absolute path, or `null` for none. */
   readonly #files: AskedInBatches<Asked, string | null>;
-  /** Every key ever asked about. */
   readonly #asked = new Map<string, Asked>();
 
   constructor(resolve: FilesNamed, reportFailure: (error: unknown) => void) {
@@ -96,17 +81,15 @@ export class PathLinks {
     return this;
   }
 
-  /** The file `path` names, `null` for none, `undefined` until main has said. */
   file(cwd: string | undefined, path: string): string | null | undefined {
     return this.#files.known(keyOf(cwd, path))?.answer;
   }
 
-  /** Ask about `path` in the next batch, unless it is known or being asked. */
   want(cwd: string | undefined, path: string): void {
     const key = keyOf(cwd, path);
     if (this.#files.known(key) !== undefined) return;
-    // Relative to a directory the session has not named yet: nothing to
-    // ask about. The key changes when it names one.
+    // Relative to a directory the session has not named yet. The key changes
+    // when it names one.
     if (!isAbsoluteOrBelowHome(path) && cwd === undefined)
       this.#files.tell(key, null);
     else
@@ -116,7 +99,6 @@ export class PathLinks {
       });
   }
 
-  /** Forget what `path` named, so it is asked about again when next drawn. */
   forget(cwd: string | undefined, path: string): void {
     this.#files.forget(keyOf(cwd, path));
   }
@@ -134,7 +116,6 @@ export class PathLinks {
     }
   }
 
-  /** `listener` is called when what `path` names may have changed. */
   subscribe(
     cwd: string | undefined,
     path: string,
@@ -161,7 +142,6 @@ function usePathLinks(): PathLinks {
   return useWithin(PathLinksContext, "a path");
 }
 
-/** The file a candidate names, once main has said; asks if it has not. */
 function useFileOf(path: string): string | null | undefined {
   const links = usePathLinks();
   const cwd = useAgentCwd();
@@ -176,7 +156,6 @@ function useFileOf(path: string): string | null | undefined {
   return file;
 }
 
-/** How a link to a file is followed, and its menu. */
 function useFileOpening({ path: named, range }: PathCandidate) {
   const {
     openFile,
@@ -187,7 +166,6 @@ function useFileOpening({ path: named, range }: PathCandidate) {
     copyText,
   } = useConversationActions();
   return {
-    /** The file in the Editor; `over` (Alt held): over this pane, to glance at it (`glanceFile`). */
     go: (path: string, over: boolean) =>
       over && glanceFile !== undefined
         ? glanceFile(path, range)
@@ -209,16 +187,11 @@ function useFileOpening({ path: named, range }: PathCandidate) {
   };
 }
 
-/**
- * `children` as a link to a file, when `candidate` names one on the Agent's
- * machine; as themselves until then, or when it does not.
- */
 export function PathLink({
   candidate,
   children,
   resolved,
 }: FileHrefProps & {
-  /** Already looked up (`FileHrefLink`). */
   readonly resolved?: string;
 }) {
   const links = usePathLinks();
@@ -262,17 +235,10 @@ interface FileHrefProps {
 }
 
 /**
- * A Markdown link whose target is a file (`[a.ts](src/a.ts#L12)`): passed
- * through the same second gate as a path in the prose before it is drawn
- * as a link — the file looked for relative to the Agent's directory (and
- * main's other bases for it) — so a target that names nothing is never a
- * link that fails when followed. Until main has answered it is its text;
- * naming nothing, it is its text marked so, its title saying what was
- * looked for and where. Asked again when the Agent's turn ends, as a word
- * is.
+ * A Markdown link whose target is a file (`[a.ts](src/a.ts#L12)`), by the same
+ * check as a path in the prose; naming nothing, it is its text marked so.
  */
 export function FileHrefLink({ candidate, children }: FileHrefProps) {
-  // Drawn where no conversation asks about paths: followed as it is.
   if (useContext(PathLinksContext) === undefined)
     return <UngatedFileLink candidate={candidate}>{children}</UngatedFileLink>;
   return <GatedFileLink candidate={candidate}>{children}</GatedFileLink>;
@@ -300,9 +266,9 @@ function GatedFileLink({ candidate, children }: FileHrefProps) {
 }
 
 /**
- * A file link outside any conversation's `PathLinks` (a preview drawn on
- * its own): looked for when it is followed, and a target that names
- * nothing says so then, with where it was looked for.
+ * A file link outside any conversation's `PathLinks` (a preview drawn on its
+ * own): looked for when it is followed, and a target that names nothing says so
+ * then.
  */
 function UngatedFileLink({ candidate, children }: FileHrefProps) {
   const { resolvePaths, reportFailure } = useConversationActions();
@@ -314,9 +280,7 @@ function UngatedFileLink({ candidate, children }: FileHrefProps) {
     const under = searchedUnder(candidate.path, cwd);
     throw fileNotFoundError(
       candidate.path,
-      under === undefined
-        ? "エージェントのマシンにそのファイルはありません。"
-        : `エージェントのマシンにそのファイルはありません: ${under} 以下を検索。`,
+      `エージェントのマシンにそのファイルはありません${under === undefined ? "" : `: ${under} 以下を検索`}。`,
     );
   };
   const open = async (over = false) => go(await found(), over);
@@ -331,7 +295,6 @@ function UngatedFileLink({ candidate, children }: FileHrefProps) {
   );
 }
 
-/** A place in a file as a link: opened in the Editor; with Alt held, `over` this pane. */
 function EditorLink({
   destination,
   open,
@@ -350,12 +313,11 @@ function EditorLink({
       // where this file opens.
       href="#"
       className="conversation-path-link"
-      // Where it leads, for the status bar's hint (`statusBar/linkHint.ts`).
+      // For the status bar's hint (`statusBar/linkHint.ts`).
       data-destination={destination}
       title={`${destination} を${OPEN_IN_EDITOR_LABEL}`}
       onClick={(event) => {
-        // In a tool call's row too: the link is followed, the row stays as
-        // it was.
+        // In a tool call's row too, which must stay as it was.
         event.preventDefault();
         event.stopPropagation();
         open(event.altKey);

@@ -4,29 +4,9 @@
  *
  * One per `<os>-<arch>`:
  *
- * - `tools`: DevHub's own build of tmux, bash and OpenSSH, the tools with
- *   no good upstream distribution, made by `scripts/build_tools.py` for this
- *   build: one tarball per tool and platform, each named by the key of what
- *   is run to build it. A build of the same key is taken from the
- *   tools cache; anything else is built, this machine's natively and a
- *   Linux one of another architecture in a container. Nothing is
- *   downloaded for it and no release is asked. OpenSSH is this machine's
- *   alone: the ssh every SSH Workspace runs (`src/main/runtime/bundledSsh.ts`),
- *   never sent to a host.
- * - `rg`: ripgrep's own release, pinned by URL and sha256 in `product.json` (the static musl builds for the Linux
- *   hosts, the Apple Silicon build for this Mac), which the Editor's search
- *   runs (`src/main/editorHost/search.ts`).
- * - `node`: Node.js's Linux builds, for the hosts only (`Runtime.nodeProgram`,
- *   the extension host on an SSH host or in a container), several per
- *   architecture, each keyed by Node's own name for it: `linux-arm64` from
- *   nodejs.org (glibc 2.28 and later), and from unofficial-builds.nodejs.org
- *   `linux-x64-glibc-217` (every x64 glibc host from 2.17: nodejs.org's
- *   `linux-x64` is not carried) and `linux-<arch>-musl` (Alpine). A host is given the one its C library
- *   runs (`src/main/runtime/nodeBuild.ts`). Each is pinned by URL and sha256. A musl build needs the C++
- *   runtime Alpine does not install by default, so its tarball is composed
- *   here: Node.js's, with `nodeMuslLibraries` (Alpine's own packages,
- *   pinned by URL and sha256) added under `lib/`. Nothing is unpacked for
- *   this machine: here DevHub's Node is Electron's, run as Node.
+ * - `tools`: DevHub's own tmux, bash and OpenSSH, from `scripts/build_tools.py`.
+ * - `rg` and `node`: upstream's, by the pins in `product.json`. A musl Node is
+ *   composed here: Node.js's tarball, with `nodeMuslLibraries` added under `lib/`.
  *
  * What it writes:
  *
@@ -40,14 +20,8 @@
  *                                     file, its sha256, its one directory and
  *                                     where the binary is in it
  *
- * Nothing is downloaded at runtime. An SSH host gets what this step put in
- * the app.
- *
  * The upstream downloads are cached under `~/.cache/devhub/downloads/`
- * (`$XDG_CACHE_HOME`), each checked against its pin every time, and the
- * tools under `~/.cache/devhub/tools/` by `scripts/build_tools.py`, so a
- * build with a warm cache needs no network. Nothing here asks which
- * repository the checkout is: every build is made from the tree alone.
+ * (`$XDG_CACHE_HOME`), each checked against its pin every time.
  *
  * `out/host-tools/manifest.json` also records the key of the ssh in
  * `out/openssh` (`opensshKey`), which names that build at runtime
@@ -126,18 +100,17 @@ const nodeBuilds = (platform) =>
 
 /**
  * DevHub's own tools for every platform in `platforms`, by
- * `scripts/build_tools.py`: each from its cache when a build of the same key
- * is there, otherwise built (this machine's here, a Linux one of another
- * architecture in a container), or the build ends with why. Each is checked
- * against the version `product.json` pins and the sha256 its build stated.
+ * `scripts/build_tools.py`, or the build ends with why. Each is checked against
+ * the version `product.json` pins and the sha256 its build stated.
  * `{ [platform]: { [tool]: { key, version, path, sha256 } } }`.
  */
 function ownToolArchives(platforms) {
   const directory = mkdtempSync(join(tmpdir(), "devhub-tools-"));
   const listing = join(directory, "paths.json");
+  let ran;
   let built;
   try {
-    const ran = spawnSync(
+    ran = spawnSync(
       "python3",
       [
         join(root, "..", "..", "scripts", "build_tools.py"),
@@ -147,15 +120,16 @@ function ownToolArchives(platforms) {
       ],
       { stdio: "inherit" },
     );
-    if (ran.error !== undefined || ran.status !== 0) {
-      fail(
-        `scripts/build_tools.py ${platforms.join(" ")} failed ` +
-          `(${ran.error?.message ?? `exit ${ran.status}`}; its reason is above)`,
-      );
-    }
-    built = JSON.parse(readFileSync(listing, "utf8"));
+    if (ran.status === 0) built = JSON.parse(readFileSync(listing, "utf8"));
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+  // Once the folder is gone: `fail` ends the process, past any `finally`.
+  if (built === undefined) {
+    fail(
+      `scripts/build_tools.py ${platforms.join(" ")} failed ` +
+        `(${ran.error?.message ?? `exit ${ran.status}`}; its reason is above)`,
+    );
   }
   for (const [platform, tools] of Object.entries(built)) {
     for (const [tool, { version, path, sha256: stated }] of Object.entries(
@@ -209,10 +183,9 @@ function upstreamAsset(tool, platform) {
 // --- a musl Node's tarball ---------------------------------------------------
 //
 // Node.js's musl build links Alpine's libstdc++ and libgcc_s, which a bare
-// Alpine does not have. The tarball a musl host is given is Node.js's, with
-// those added under `<top>/lib/`, where the runtime points LD_LIBRARY_PATH
-// (`runtime/nodeBuild.ts`). They are taken from Alpine's own packages,
-// pinned in `nodeMuslLibraries`. Both are tar, read and written as the app
+// Alpine does not have, so they are added to it (`muslNodeTarball`), where the
+// runtime points LD_LIBRARY_PATH (`runtime/nodeBuild.ts`), from Alpine's own
+// packages. Both are tar, read and written as the app
 // does (`src/main/tar.ts`) rather than by the build machine's `tar`, whose
 // flags differ between GNU and BSD: the new entries are appended where
 // Node.js's archive ends, and nothing of Node.js's is rewritten.

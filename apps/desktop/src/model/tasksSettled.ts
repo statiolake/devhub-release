@@ -1,10 +1,6 @@
-/**
- * The tasks file as the store holds it after any write (`settled`): the
- * open work and the questions still asked, no gate that holds nothing, one
- * thing standing on a task.
- */
+/** The tasks file as the store holds it after any write (`settled`). */
 
-import type { TaskId } from "./orchestrationIds.js";
+import type { TaskId } from "./ids.js";
 import { escalationRef } from "./raised.js";
 import { rowsStanding } from "./row.js";
 import {
@@ -27,15 +23,13 @@ import {
   troubleOpen,
   troubleTaskTitle,
   type Trouble,
-  troubleTask,
+  troubleTaskId,
 } from "./troubles.js";
 
 /**
- * `file` without the closed escalations past the last `CLOSED_ESCALATIONS_KEPT`: the
- * store holds every pending one and draft — each on its open task — and
- * the most recently closed, for the board's past, `escalation show` and
- * `escalation reraise`; and every one whose answer the main leader is
- * still owed (`Escalation.leaderCopy`), until it is delivered.
+ * `file` without the closed escalations past the last
+ * `CLOSED_ESCALATIONS_KEPT`, but for those whose answer the main leader is
+ * still owed (`Escalation.leaderCopy`).
  */
 function withoutClosed(file: TasksFile): {
   readonly file: TasksFile;
@@ -43,7 +37,7 @@ function withoutClosed(file: TasksFile): {
 } {
   const closedOnes = file.escalations
     .filter((one) => closedAt(one) !== undefined)
-    .sort((a, b) => closedAt(b)! - closedAt(a)! || b.id - a.id);
+    .sort((a, b) => closedAt(b)! - closedAt(a)! || b.number - a.number);
   const kept = new Set(
     closedOnes.slice(0, CLOSED_ESCALATIONS_KEPT).map((one) => one.id),
   );
@@ -79,7 +73,6 @@ export function withoutTasks(
   };
 }
 
-/** `file` with trouble `next` in the place of the one of its number. */
 export function withTrouble(file: TasksFile, next: Trouble): TasksFile {
   return {
     ...file,
@@ -90,9 +83,8 @@ export function withTrouble(file: TasksFile, next: Trouble): TasksFile {
 }
 
 /**
- * Trouble `one` put on a tracking task of its own made in `file`
- * (「困りごと: …」), naming the task it came from (DevHub's own about none
- * names none): separate, so it holds no work but its own.
+ * Trouble `one` put on a tracking task of its own made in `file`, naming the
+ * task it came from (DevHub's own about none names none).
  */
 export function separated(
   file: TasksFile,
@@ -104,14 +96,14 @@ export function separated(
     { title: troubleTaskTitle(one), tracking: true },
     now,
   );
-  const about = troubleTask(one);
+  const aboutId = troubleTaskId(one);
   return {
     file: made.file,
     trouble: {
       ...one,
       blocking: false,
       taskId: made.id,
-      ...(about === 0 ? {} : { about }),
+      ...(aboutId === undefined ? {} : { aboutId }),
     },
   };
 }
@@ -119,7 +111,7 @@ export function separated(
 /**
  * Open trouble `one` once tasks `ids` close, put back in `file`: what DevHub
  * raised, on one of them or for a condition of one, is about that task alone
- * and closes with it (`over`); one on several tasks (`Trouble.tasks`) stays
+ * and closes with it (`over`); one on several tasks (`Trouble.taskIds`) stays
  * on the others, and is over with the last. What an agent reported means
  * something without the task (docs/orchestrator.md, "困りごと"): it goes to a
  * task of its own, as `trouble separate` puts it, and stays until the master
@@ -135,15 +127,15 @@ function withTroubleLeft(
   const about = one.condition?.subject;
   if (about?.kind === "task" && ids.has(about.id))
     return withTrouble(file, over);
-  if (one.tasks !== undefined) {
-    const left = one.tasks.filter((id) => !ids.has(id));
-    const resting = (one.resting ?? []).filter((id) => !ids.has(id));
-    return left.length === one.tasks.length &&
-      resting.length === (one.resting ?? []).length
+  if (one.taskIds !== undefined) {
+    const left = one.taskIds.filter((id) => !ids.has(id));
+    const resting = (one.restingIds ?? []).filter((id) => !ids.has(id));
+    return left.length === one.taskIds.length &&
+      resting.length === (one.restingIds ?? []).length
       ? file
       : withTrouble(file, onTasks(one, left, resting) ?? over);
   }
-  if (one.taskId === 0 || !ids.has(one.taskId)) return file;
+  if (one.taskId === undefined || !ids.has(one.taskId)) return file;
   if (one.origin === "devhub") return withTrouble(file, over);
   const apart = separated(file, one, now);
   return withTrouble(apart.file, {
@@ -153,11 +145,8 @@ function withTroubleLeft(
 }
 
 /**
- * `file` with what is open on tasks `ids`, about to close, settled in the
- * same write: the one rule of what a task done or dropped takes with it
- * (docs/orchestrator.md, "Tracking tasks"). Its open escalations and drafts
- * are withdrawn, so none is ever left open on a task that is not; its open
- * troubles, `withTroubleLeft`.
+ * `file` with what is open on tasks `ids`, about to close, settled in the same
+ * write: the one rule of what a task done or dropped takes with it.
  */
 export function withTasksClosed(
   file: TasksFile,
@@ -177,20 +166,14 @@ export function withTasksClosed(
     .reduce((made, one) => withTroubleLeft(made, one, ids, now), withdrawn);
 }
 
-/**
- * `file` with the rows of the ledger about a task that is not open in it
- * left out: a task done or dropped takes its rows with it. The one place
- * they go (`#commit`).
- */
 function withoutClosedRows(file: TasksFile): TasksFile {
   const rows = rowsStanding(file.rows, file.tasks);
   return rows.length === file.rows.length ? file : { ...file, rows };
 }
 
 /**
- * When a write held what it outranked (`applyPrecedence`): the latest
- * moment the file records, an escalation's raise or show and a trouble
- * report's included — the write's own, for a hold names no time of its own.
+ * When a write held what it outranked (`applyPrecedence`): the latest moment
+ * the file records, for a hold names no time of its own.
  */
 function precedenceMoment(file: TasksFile): number {
   return Math.max(
@@ -202,12 +185,7 @@ function precedenceMoment(file: TasksFile): number {
 
 /**
  * `file`, a write over `before`, as the store holds it, with the lines the
- * precedence said: an agent is named by the id it goes by now
- * (`withAgentsNow`); a gate that holds nothing goes the
- * moment it does, whatever made it so (a task done, an edge removed, a
- * question releasing it; at `closedAt`, when it closed a task); closed questions leave at once, and the rows of
- * the ledger about a task no longer held — the store holds the questions
- * still asked and the work still open, what the board shows.
+ * precedence said. `closedAt`: when it closed a task.
  */
 export function settled(
   file: TasksFile,
@@ -215,12 +193,8 @@ export function settled(
   closedAt = 0,
 ): ToldTasks {
   file = withAgentsNow(file);
-  // Every escalation is on a task: one on none is DevHub's bug, thrown.
   for (const one of file.escalations)
-    requireEscalationTask(one.taskId, escalationRef(one.id));
-  // One thing stands on a task, the strongest (`model/forMaster.ts`):
-  // what a write left outranked goes back to the task's draft, here,
-  // so no reader ever sees two.
+    requireEscalationTask(one.taskId, escalationRef(one.number));
   const ordered = applyPrecedence(file, precedenceMoment(file));
   file = ordered.file;
   const now = Math.max(latestMoment(file), closedAt);

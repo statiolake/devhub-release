@@ -16,7 +16,7 @@ import {
 	type OwnerMoved,
 } from "./owner.js";
 
-/** One launch on `directory`, on the machine `of`; the person says `moved`. */
+/** The person says `moved`. */
 async function launch(
 	directory: string,
 	of: string | undefined = "machine-a",

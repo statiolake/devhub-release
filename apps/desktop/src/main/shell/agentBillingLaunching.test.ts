@@ -7,23 +7,18 @@
 import { openAgentIds } from "./openIds.js";
 import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { aClaudeRound } from "../agent/claudeBilling.testKit.js";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { billingIn, claudeProfile } from "./agentBilling.testKit.js";
 import { AGENT, launching } from "./agentLaunching.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("a launch and Claude accounts", () => {
 	let dir: string;
 	beforeEach(() => {
-		dir = mkdtempSync(join(tmpdir(), "devhub-accounts-"));
+		dir = makeTempDir("devhub-accounts-");
 	});
-	afterEach(() => {
-		rmSync(dir, { recursive: true, force: true });
-	});
-
 	it("keeps the account chosen while an Agent launches, and does not move it again", () => {
 		const { coordinator, finish } = launching();
 		const { model } = coordinator;

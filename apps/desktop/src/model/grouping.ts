@@ -1,22 +1,16 @@
 /**
  * What putting an Agent together with another, or into the group, does
  * (`docs/group-chat.md`, "Making a group of Agents"): the one rule, and its
- * words, which the drag says before it is let go, the quick pick says on
- * each row, and main carries out.
- *
- * A Workspace has one group. So two Agents of whom neither is in it are
- * made a group while it has no member, and otherwise join the ones who are
- * there; one who is in it brings the other in. Who may join is
- * `GroupService`'s to say (`refusal`), here as on the group's own page.
+ * words, which the drag says before it is let go, the quick pick says on each
+ * row, and main carries out.
  */
 
 import type { AgentId } from "./ids.js";
 
-/** A Workspace's Agents as its group has them: who is in it, and who is not, with why one cannot be. */
 export interface GroupRoster {
   readonly members: readonly GroupRosterAgent[];
   readonly others: readonly (GroupRosterAgent & {
-    /** Why it cannot join (a terminal, the orchestrator\'s); absent: it can. */
+    /** Why it cannot join; absent: it can. */
     readonly refusal?: string;
   })[];
 }

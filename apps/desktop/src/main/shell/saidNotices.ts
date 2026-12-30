@@ -1,5 +1,5 @@
 /**
- * Which standing notes the person has been told (`noticeBoard.ts`, rule 10):
+ * Which standing notes the person has been told (`BoardNotice.once`):
  * for each, a hash of the state of its cause when it was last said, kept across
  * restarts in one file of the profile's folder, so that a start does not say
  * again what has not changed. The hash alone: a cause may quote the person's
@@ -21,7 +21,6 @@ import { named } from "../../model/cutText.js";
 import type { SaidStates } from "./noticeBoard.js";
 import { USER_DATA_FILES } from "../storage/recordFiles.js";
 
-/** How many are kept; the ones said longest ago go first (a folder long closed). */
 export const SAID_LIMIT = 200;
 
 export class SaidNotices implements SaidStates {
@@ -36,7 +35,6 @@ export class SaidNotices implements SaidStates {
 		});
 	}
 
-	/** Why the file could not be read, for the person to be told. */
 	get refused(): FileSaid | undefined {
 		return this.#said.refused;
 	}

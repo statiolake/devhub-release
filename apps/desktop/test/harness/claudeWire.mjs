@@ -7,6 +7,11 @@
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 
+export const CLAUDE_VERSION = "2.1.0";
+
+/** Of `fake-claude.mjs`, whichever Agent it is started for. */
+export const FAKE_SESSION = "00000000-0000-4000-8000-00000000057a";
+
 /** What is answered to a control request, unless the stand-in answers it itself. */
 const ANSWERS = {
   initialize: {
@@ -17,7 +22,6 @@ const ANSWERS = {
   get_usage: { rate_limits_available: false },
 };
 
-/** A turn's usage, of which only the numbers differ. */
 export const usageOf = (input, created, read, output) => ({
   input_tokens: input,
   cache_creation_input_tokens: created,
@@ -25,10 +29,7 @@ export const usageOf = (input, created, read, output) => ({
   output_tokens: output,
 });
 
-/**
- * One CLI's output: `session` is its session's id, `model` and `tools` what
- * it says it has; `wrote` hears each line written.
- */
+/** `wrote` hears each line written. */
 export function claudeWire({ session, model, tools = [], wrote }) {
   const out = (value) => {
     const line = JSON.stringify(value);
@@ -68,7 +69,6 @@ export function claudeWire({ session, model, tools = [], wrote }) {
     out,
     system,
     user,
-    /** The message `id` is being written. */
     opened: (id, usage) =>
       event({ type: "message_start", message: message(id, [], usage) }),
     blockOpened: (content_block, index = 0) =>
@@ -76,7 +76,6 @@ export function claudeWire({ session, model, tools = [], wrote }) {
     blockGrown: (delta, index = 0) =>
       event({ type: "content_block_delta", index, delta }),
     blockClosed: (index = 0) => event({ type: "content_block_stop", index }),
-    /** The message being written is, `output_tokens` long. */
     closed: (stop_reason, output_tokens) => {
       event({
         type: "message_delta",
@@ -85,13 +84,11 @@ export function claudeWire({ session, model, tools = [], wrote }) {
       });
       event({ type: "message_stop" });
     },
-    /** The message `id` whole. */
     assistant: (id, content, usage) => {
       const one = message(id, content, usage);
       said({ type: "assistant", message: one });
       return one;
     },
-    /** The turn is over. */
     result: (
       text,
       usage,
@@ -144,7 +141,7 @@ export function claudeWire({ session, model, tools = [], wrote }) {
               model,
               permissionMode: "default",
               slash_commands: [],
-              claude_code_version: "2.1.0",
+              claude_code_version: CLAUDE_VERSION,
               tools,
             });
         }

@@ -1,13 +1,5 @@
-/**
- * The settings DevHub runs on, from a file that may be wrong.
- *
- * A file DevHub cannot use is one notice — naming the file, the key and the
- * reason, and what DevHub runs on instead — and nothing else: `config` is
- * always a `Config`, the defaults until a file has been accepted and the last
- * accepted settings after.
- */
-
 import { hushed } from "../../model/console.testKit.js";
+import { PAGE_OPENS } from "../../model/extensions/manifest.js";
 import { until } from "../../model/waiting.testKit.js";
 import { anAgentProfileId } from "../../model/ids.testKit.js";
 import {
@@ -21,7 +13,7 @@ import {
 } from "node:fs";
 import { setTo } from "../../model/settingsChange.js";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { CONFIG_SCHEMA_VERSION } from "../../model/configTables/index.js";
 import { ConfigError } from "../../model/configError.js";
 import { ConfigStore } from "../../model/configStore.js";
@@ -32,10 +24,6 @@ import {
 import { defaultConfig, type Config } from "../../model/config.js";
 import { ORCHESTRATOR_LAUNCH_ID } from "../../model/agentProfile.js";
 import { DEFAULT_PROFILE, profileLocations } from "../../model/profile.js";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
 import { unknownKeyText } from "../../model/diagnosticReason.js";
 import { failureText, NamedFailure } from "../../model/failure.js";
 import { UNSHOWN_CHANGE } from "../../model/settingsDiff.js";
@@ -46,10 +34,11 @@ import {
 } from "./runningSettings.js";
 import { spelled } from "../../model/tomlPath.js";
 import { heard, settingsIn } from "./runningSettings.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const VERSION = `version = ${String(CONFIG_SCHEMA_VERSION)}`;
 const GOOD = `${VERSION}\n[appearance]\nterminal_font_size = 15\n`;
-/** `GOOD`, and an Agent let at the secrets since. */
+/** `GOOD`, after an Agent has let itself at the secrets. */
 const GRANTED = `${GOOD}[secrets]\nagent_access = ["secrets_for_programs"]\n`;
 /** One entry DevHub does not take (`mode`), beside one it does. */
 const PARTLY = `${VERSION}\n[appearance]\nterminal_font_size = 14\nmode = "dusk"\n`;
@@ -59,7 +48,6 @@ const BROKEN = `${VERSION}\n[appearance\nterminal_font_size = 14\n`;
 const LEFT_OUT =
 	'settings.toml の appearance.mode を使っていません。書けるのは "auto"、"light"、"dark" のいずれかです。ほかの設定は使っています。一覧は設定の「詳細」にあります。';
 
-/** What `number_formats` takes, as its refusal says it. */
 const FORMATS = '書けるのは "bin"、"hex"、"alpha" のカンマ区切りです。';
 
 function escaped(text: string): string {
@@ -70,12 +58,8 @@ let directory: string;
 let file: string;
 
 beforeEach(() => {
-	directory = makeScratchDir("running-settings");
+	directory = makeTempDir("running-settings-");
 	file = join(directory, "settings.toml");
-});
-
-afterEach(() => {
-	removeScratchDir(directory);
 });
 
 function write(text: string): void {
@@ -84,7 +68,7 @@ function write(text: string): void {
 
 const opened = () => settingsIn(directory);
 
-/** The file read again and, as the person's answer to its diff, reloaded. */
+/** The file read again, and reloaded. */
 async function reloaded(settings: RunningSettings): Promise<void> {
 	await settings.check();
 	const pending = settings.pending;
@@ -100,12 +84,11 @@ describe("a settings file with an entry DevHub cannot use", () => {
 		expect(settings.config.appearance.mode).toBe(
 			defaultConfig().appearance.mode,
 		);
-		// The file reads: nothing of it is refused.
+		// The file reads.
 		expect(settings.launchRefusal).toBeUndefined();
 		expect(
 			settings.leftOut().map(({ code, path }) => [code, spelled(path ?? [])]),
 		).toEqual([["invalid_appearance", "appearance.mode"]]);
-		// What stands names it and why, and where what is left out is listed.
 		expect(settings.refusal).toBe(LEFT_OUT);
 	});
 
@@ -172,7 +155,7 @@ describe("a settings file with an entry DevHub cannot use", () => {
 		expect(settings.config.agent_profiles.map((one) => one.id)).toEqual([
 			"second",
 		]);
-		// Numbered as the file numbers them, though the first went before.
+		// As the file numbers them, though the first is left out.
 		expect(
 			settings
 				.leftOut()
@@ -201,7 +184,7 @@ describe("a settings file with an entry DevHub cannot use", () => {
 		const settings = await opened();
 		expect(settings.leftOut()).toHaveLength(1);
 		expect(unknownKeyText(settings.leftOut()[0]!)).toBe(
-			`extensions."me/a".page、extensions."me/b".page は使われなくなりました。拡張機能のページは、残したり隠したりするタブではなく、ペーンになりました。\`show_page:<owner/repo>\` でフォーカス中のペーンの右に開き、そのペーンと一緒に閉じます。これらのキーは削除してください。`,
+			`extensions."me/a".page、extensions."me/b".page は使われなくなりました。残したり隠したりするタブはなくなりました。${PAGE_OPENS}これらのキーは削除してください。`,
 		);
 		expect(Object.keys(settings.config.extensions)).toEqual(["me/a", "me/b"]);
 	});
@@ -234,13 +217,11 @@ describe("a settings file with an entry DevHub cannot use", () => {
 		expect(accepted).toHaveLength(1);
 		expect(accepted[0]?.appearance.terminal_font_size).toBe(14);
 		expect(leftOut).toEqual([["appearance.mode"]]);
-		// Another edit that leaves the same entry out: not said again.
 		write(PARTLY.replace("14", "16"));
 		await reloaded(settings);
 		expect(accepted).toHaveLength(2);
 		expect(leftOut).toHaveLength(1);
 		expect(settings.config.appearance.terminal_font_size).toBe(16);
-		// As many entries, but another one: said.
 		write(PARTLY.replace("14", "17").replace("mode", "colour"));
 		await reloaded(settings);
 		expect(leftOut).toEqual([["appearance.mode"], ["appearance.colour"]]);
@@ -286,7 +267,7 @@ describe("a settings file DevHub cannot read at launch", () => {
 		write(BROKEN);
 		const settings = await opened();
 		expect(settings.config).toEqual(closedConfig());
-		// Not the defaults: the file may have asked for less than they give.
+		// The file may have asked for less than the defaults give.
 		expect(settings.config).not.toEqual(defaultConfig());
 		expect(settings.config.terminal.agent_access).toEqual([]);
 		expect(settings.config.terminal.remote_clipboard_read).toBe(false);
@@ -303,7 +284,6 @@ describe("a settings file DevHub cannot read at launch", () => {
 			),
 		);
 		expect(notice?.actions).toEqual(["open_settings"]);
-		// Not written: the file stays as the person wrote it.
 		expect(readFileSync(file, "utf8")).toBe(BROKEN);
 	});
 
@@ -354,8 +334,6 @@ describe("a settings file DevHub cannot read at launch", () => {
 		expect(settings.launchRefusal?.detail).toContain(
 			"リンク先のファイルがないため読み込めませんでした",
 		);
-		// Its reason says how the file is read again (a reload or a restart),
-		// so the notice does not add that a save is read at once.
 		expect(
 			settings.launchRefusal?.detail?.endsWith(closedConfigSaid(false)),
 		).toBe(true);
@@ -364,8 +342,7 @@ describe("a settings file DevHub cannot read at launch", () => {
 	});
 
 	it("names the file when the load failed for a reason the store did not name", async () => {
-		// A directory where the file should be: not a ConfigError of the
-		// store's own making.
+		// A directory where the file should be.
 		const settings = await RunningSettings.load(
 			new ConfigStore({ file: directory }),
 			profileLocations(DEFAULT_PROFILE, directory),
@@ -394,7 +371,7 @@ describe("a settings file edited into one DevHub cannot read", () => {
 		);
 		expect(settings.config.appearance.terminal_font_size).toBe(15);
 
-		// Fixed, then broken the same way again: said again.
+		// Fixed, then broken the same way again.
 		write(GOOD.replace("15", "16"));
 		await reloaded(settings);
 		write(BROKEN);
@@ -410,8 +387,7 @@ describe("a settings file edited into one DevHub cannot read", () => {
 		write(BROKEN);
 		await settings.check();
 		expect(refused).toHaveLength(1);
-		// The same bytes DevHub last accepted: nothing to apply, but the
-		// refusal no longer holds.
+		// The same bytes DevHub last accepted.
 		write(GOOD);
 		await settings.check();
 		expect(accepted).toHaveLength(1);
@@ -600,7 +576,6 @@ describe("a settings file changed outside DevHub", () => {
 		expect(settings.pending?.lines).toEqual([
 			"appearance.terminal_font_size: 15 → 16",
 		]);
-		// The Settings window still edits the file DevHub runs on.
 		expect(settings.editing().config.appearance.terminal_font_size).toBe(15);
 	});
 
@@ -639,7 +614,6 @@ describe("a settings file changed outside DevHub", () => {
 		write(GOOD.replace("15", "16"));
 		await settings.check();
 		const shown = pending[0]?.revision ?? "";
-		// Changed after the diff was shown, before the watcher saw it.
 		write(GRANTED);
 		expect(await settings.acceptPending(shown)).toBe(false);
 		expect(accepted).toEqual([]);
@@ -680,7 +654,6 @@ describe("a settings file changed outside DevHub", () => {
 		await settings.check();
 		expect(pending).toEqual([]);
 		expect(accepted).toHaveLength(1);
-		// The Settings window writes over the file as it is now.
 		await settings.change((config) => config);
 		expect(readFileSync(file, "utf8")).toContain("# a note");
 	});
@@ -718,7 +691,6 @@ describe("a settings file changed outside DevHub", () => {
 		// What acts before it saves is refused the same way, before it acts.
 		expect(() => settings.checkWritable()).toThrow(/DevHub の外で変更/);
 		expect(readFileSync(file, "utf8")).toBe(GRANTED);
-		// The refusal has the question up.
 		expect(pending).toHaveLength(1);
 		expect(settings.config.appearance.terminal_font_size).toBe(15);
 	});
@@ -734,13 +706,11 @@ describe("a settings file changed outside DevHub", () => {
 		expect(settings.config.appearance.terminal_font_size).toBe(16);
 		expect(accepted).toHaveLength(1);
 		expect(pending).toEqual([]);
-		// Changed by something else: it is not what a rewrite is made from.
 		write(GRANTED);
 		await expect(settings.textToRewrite()).rejects.toThrow(
 			/^settings\.toml が DevHub の外で変更されていて/,
 		);
 		expect(pending).toHaveLength(1);
-		// Changed since it was read: left as it is, and asked.
 		await expect(settings.rewrite(rewritten, GOOD)).rejects.toThrow(
 			/DevHub の外で変更/,
 		);
@@ -808,13 +778,11 @@ describe("an edit made outside the app", () => {
 		try {
 			write(GOOD.replace("15", "16"));
 			await until("1 heard", () => pending.length >= 1);
-			// Heard, and asked: not what DevHub runs on.
 			expect(pending[0]?.lines).toEqual([
 				"appearance.terminal_font_size: 15 → 16",
 			]);
 			expect(settings.config.appearance.terminal_font_size).toBe(15);
-			// An editor's save: a new file renamed over the old one. The
-			// question is of the file as it is now, from what DevHub runs on.
+			// An editor's save: a new file renamed over the old one.
 			writeFileSync(`${file}.tmp`, GOOD.replace("15", "17"), "utf8");
 			renameSync(`${file}.tmp`, file);
 			await until("2 heard", () => pending.length >= 2);
@@ -872,7 +840,6 @@ describe("a settings file left at a retired name", () => {
 		const warn = hushed("warn");
 
 		const settings = await opened();
-		// Not read: the file's own value is what DevHub runs on.
 		expect(settings.config.appearance.terminal_font_size).toBe(15);
 		const said = warn.mock.calls.map((one) => String(one[0]));
 		expect(said).toEqual([

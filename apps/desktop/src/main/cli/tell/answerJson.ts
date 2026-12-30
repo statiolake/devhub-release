@@ -1,10 +1,10 @@
 /**
- * An answer's data as `--json` prints it: what the command answered, with each
- * GitHub item in it completed for a reader that has nothing but the text.
+ * An answer's data as `--json` prints it, for a reader that has nothing but the
+ * text.
  *
- * Inside DevHub an item says what was read of it by having it: a field not
- * read is absent. In the text, absent could as well mean there is none, and an
- * item has no address. So wherever an item stands in an answer, `url` is its
+ * Inside DevHub an item says what was read of it by having it: a field not read
+ * is absent. In the text, absent could as well mean there is none, and an item
+ * has no address. So wherever a GitHub item stands in an answer, `url` is its
  * page and `unread` names what DevHub has not read of it.
  *
  * A 放置 task's state (`TaskState`) says `overdue` only where it is.
@@ -60,7 +60,7 @@ const ITEM_FIELDS: Readonly<
 	stateAhead: "none",
 };
 
-/** The fields only one of the two kinds has: of the other nothing is unread. */
+/** Of an item of the other kind nothing is unread. */
 const ONLY_OF: Readonly<Partial<Record<string, GitHubItem["kind"]>>> = {
 	pull: "pull",
 	conflict: "pull",
@@ -104,7 +104,7 @@ function isItem(data: Fields): data is Fields & GitHubItem {
 	);
 }
 
-/** What is not read of an item, a pull request's own part as `pull.base`. */
+/** A pull request's own part is named as `pull.base`. */
 function unreadOf(item: Fields & GitHubItem): readonly string[] {
 	// One of an Issue's blockers: its name and state are all that is asked.
 	if (item["state"] !== undefined && item["boards"] === undefined) return [];

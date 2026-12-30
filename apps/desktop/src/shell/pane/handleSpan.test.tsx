@@ -2,12 +2,10 @@
 
 /**
  * What a page has in its pane's top right corner makes room for the handle
- * in one of two ways (`tokens.css`): a row across the page's top ends before
- * it (`--handle-room`, which holds the handle at its widest,
- * `--handle-span`), and anything else starts under it (`--handle-line`).
+ * (`docs/design-language.md`, "The page's corner").
  */
 
-import { aPageId } from "../../model/ids.testKit";
+import { aPaneId } from "../../model/ids.testKit";
 import { cleanup, render } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
@@ -29,7 +27,7 @@ describe("the handle's span", () => {
   it("holds the handle at its widest", () => {
     const drawn = render(
       <PaneHandle
-        pane={aPageId("p1")}
+        pane={aPaneId("p1")}
         style={{}}
         near
         beneath="terminal"
@@ -117,7 +115,7 @@ describe("the handle's span", () => {
     const said: (readonly string[])[] = [];
     const drawn = render(
       <PaneHandle
-        pane={aPageId("p1")}
+        pane={aPaneId("p1")}
         style={{}}
         near
         beneath="terminal"

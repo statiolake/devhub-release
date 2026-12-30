@@ -1,12 +1,9 @@
 /**
- * What every GitHub request DevHub makes shares, whichever API it is on:
- * the failure it is reported as, and what the answers' headers say of the
- * rate limits and how each request ended: GitHub's budget
- * (`model/githubBudget.ts`), made and kept here alone.
+ * What every GitHub request DevHub makes shares, whichever API it is on, and
+ * GitHub's budget (`model/githubBudget.ts`), made and kept here alone.
  *
  * Its own module so that the GraphQL client (`githubGraphQl.ts`) and the REST
- * client (`githubRest.ts`) both stand on it without one importing the
- * other.
+ * client (`githubRest.ts`) both stand on it without one importing the other.
  */
 
 import { byName } from "../../model/nameOrder.js";
@@ -46,8 +43,7 @@ export class GitHubUnavailable extends NamedFailure {
 	readonly status: number | undefined;
 	/**
 	 * Until when one of GitHub's rate limits holds requests back (ms since the
-	 * epoch), when that is what refused this one. Nothing is wrong then: it is
-	 * asked again once the time is up, and whoever shows it says so.
+	 * epoch), when that is what refused this one and GitHub said.
 	 */
 	readonly until: number | undefined;
 	/** One of GitHub's rate limits refused it (`limitReached`), `until` known or not. */
@@ -81,10 +77,8 @@ export function isRateLimited(failure: unknown): boolean {
 	return failure instanceof GitHubUnavailable && failure.limited;
 }
 
-/** How the person signs in to GitHub, or signs in again. */
 export const RUN_GH_LOGIN = "ターミナルで `gh auth login` を実行してください。";
 
-/** GitHub does not take the token `gh` holds. */
 export function credentialsRefused(status?: number): GitHubUnavailable {
 	return new GitHubUnavailable(
 		{
@@ -105,7 +99,6 @@ export function notReached(failure: unknown): GitHubUnavailable {
 	});
 }
 
-/** An answer came, and could not be read. */
 export function answerUnreadable(failure: unknown): GitHubUnavailable {
 	return new GitHubUnavailable({
 		message: `GitHub's answer could not be read: ${failureText(failure)}`,
@@ -137,7 +130,6 @@ export function answeredWith(
 	);
 }
 
-/** Until when requests to `api` are held back now, where that is known: what its budget holds. */
 export function heldUntil(
 	api: GitHubApi,
 	now = Date.now(),
@@ -167,7 +159,6 @@ export function limitReached(
 	);
 }
 
-/** Where GitHub's API is, and how long one request of it may take. */
 export const GITHUB_API = "https://api.github.com";
 /** The most one page of a list holds, REST's `per_page` and GraphQL's `first` alike. */
 export const GITHUB_PAGE = 100;
@@ -179,7 +170,6 @@ const budgets: Record<GitHubApi, GitHubBudget> = {
 };
 let listener: (() => void) | undefined;
 
-/** The API a resource's budget is spent by: `graphql` is GraphQL's, every other REST's. */
 export function apiOfResource(resource: string): GitHubApi {
 	return resource === "graphql" ? "graphql" : "rest";
 }
@@ -269,15 +259,13 @@ export function isRateRefusal(
 	);
 }
 
-/** Each API's budget now: no request of its own. */
 export function gitHubBudgets(): GitHubBudgets {
 	return { ...budgets };
 }
 
 /**
- * Throws while `api`'s limit is waited out: a request sent before it is over
- * is refused, and counts against DevHub. Said to its budget as a rate
- * limit's failure, as one GitHub refused is.
+ * Throws while `api`'s limit is waited out: a request sent before it is over is
+ * refused, and counts against DevHub.
  */
 export function refuseWhileHeld(api: GitHubApi, now = Date.now()): void {
 	const hold = holdOn(budgets[api], now);
@@ -292,15 +280,12 @@ export function refuseWhileHeld(api: GitHubApi, now = Date.now()): void {
 	throw refusal;
 }
 
-/**
- * Called when a request ended, read or not: how its API stands moved with it
- * (`GitHubStatus` is told again). One listener.
- */
+/** Called when a request ended, read or not. One listener. */
 export function onGitHubCallEnded(run: (() => void) | undefined): void {
 	listener = run;
 }
 
-/** For tests: forget every budget. */
+/** For tests. */
 export function resetGitHubBudgets(): void {
 	budgets.rest = { rates: [] };
 	budgets.graphql = { rates: [] };
@@ -379,14 +364,12 @@ export function gitHubRefused(said: string | undefined): string {
 	return `GitHub が要求を断りました${said === undefined ? "" : `: ${said}`}`;
 }
 
-/** What every request to GitHub's REST API says of itself. */
 export const GITHUB_API_HEADERS = {
 	accept: "application/vnd.github+json",
 	"x-github-api-version": "2022-11-28",
 	"user-agent": "DevHub",
 } as const;
 
-/** The same, asked as whoever `token` is. */
 export function gitHubHeaders(token: string) {
 	return { ...GITHUB_API_HEADERS, authorization: `bearer ${token}` };
 }

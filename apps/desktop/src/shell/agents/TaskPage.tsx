@@ -2,10 +2,12 @@
  * A task's own page, pushed over the diagram.
  */
 
-import type { TaskPlacePresses } from "./TaskAgents";
+import { nodeKey } from "../../model/plan";
+import { unsentRequest } from "../../model/tasks";
+import { type TaskPlacePresses, TaskPlaceChips } from "./TaskAgents";
 import { leavesBy } from "../components/shell/leavesBy";
 import type { AgentId } from "../../model/ids";
-import { taskLabel } from "../../model/orchestrationIds";
+import { taskLabel } from "../../model/orchestrationNumbers";
 import { memo, useEffect, useLayoutEffect, useRef } from "react";
 import type { TaskWire } from "../../ipc/orchestratorBoard";
 import { pendingBefore } from "../../ipc/boardReading";
@@ -13,7 +15,6 @@ import type { AppSnapshotWire } from "../../ipc/appShell";
 import { taskPlaces, useTaskLinks, useTaskWorkspaces } from "./taskPlaces";
 import { RichText, type ThreadPlaces } from "./orchestratorRichText";
 import { useAnswerSubject } from "./taskQuestion";
-import { TaskPlaceChips } from "./TaskAgents";
 import { taskItems } from "./taskItems";
 import { memory } from "./orchestratorMemory";
 import { focusIsOurs } from "../window/focusAt";
@@ -35,14 +36,13 @@ import { TargetChips, useItemMenus } from "./OrchestratorLinks";
 import { agoWords } from "../../model/clockTime";
 import { troubleActions, Troubles } from "./OrchestratorTroubles";
 import { raisedMark } from "../../model/raised";
-import { TROUBLE_ENDED } from "../../model/troubles";
+import { troubleEndWords } from "../../model/troubles";
 import { QuestionCard } from "./QuestionReport";
 import { TaskComposer, type AnsweringProps } from "./OrchestratorComposer";
 import { ItemRowsView } from "./ItemRow";
 import { holdsWords } from "../typesText";
 import { useSameShape } from "../useSameShape";
 
-/** Drawn again only when what it shows changed, as `PlanGraphView`. */
 export const TaskView = memo(function TaskView({
   task,
   now,
@@ -59,10 +59,9 @@ export const TaskView = memo(function TaskView({
   /** Going back to the board: drawn while it slides out, and not used. */
   readonly leaving: boolean;
   readonly onBack: () => void;
-  /** Where its relative paths are looked for when no Agent of it has a place (`taskFolders`). */
+  /** For `taskFolders`. */
   readonly orchestratorFolder: string | undefined;
   readonly workspaces: AppSnapshotWire["workspaces"];
-  /** The person's answer was sent: at the click, not its round trip. */
   readonly onAnswered: AnsweringProps["onAnswered"];
 }) {
   const links = useTaskLinks(task);
@@ -73,15 +72,11 @@ export const TaskView = memo(function TaskView({
   );
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  // The question answered (`answerSubject`): an open one, or the one the
-  // person is writing to, whatever the board says of it since.
   const { subject, settled } = useAnswerSubject(task);
   const questions = subject === undefined ? [] : [subject.question];
-  // An open question names the one agent it is from and the answer is for:
-  // first of the task's agents, and where the page's links open.
+  // First of the task's agents, and where the page's links open.
   const contact = questions.find((one) => one.agentId !== undefined)?.agentId;
   const jumps = useTaskWorkspaces(task, contact);
-  // Its Issue and pull requests have rows of their own.
   const items = taskItems(task);
   const count = task.escalations.length;
   const under = whyUnderState(task);
@@ -106,7 +101,6 @@ export const TaskView = memo(function TaskView({
       return;
     const field =
       questions.length > 0 ? element?.querySelector("textarea") : undefined;
-    // Not the on-screen keyboard over what was opened to be read.
     const target = field && !raisesKeyboard(field) ? field : scroller.current;
     target?.focus({ preventScroll: true });
     // Once, when the view opens.
@@ -120,15 +114,12 @@ export const TaskView = memo(function TaskView({
       inert={leaving}
       aria-hidden={leaving ? true : undefined}
       onKeyDown={(event) => {
-        // Esc goes back; in a field, only while nothing is written.
         if (!holdsWords(event.target) && leavesBy(event)) onBack();
       }}
     >
       <div className="orchestrator-reading-head">
         <BackButton to={GRAPH} keys="⎋" onBack={onBack} />
         <TaskHead task={task} level="h2" />
-        {/* Its state, as its node says it: the status primitive and the
-            one flag. */}
         <div className="orchestrator-task-state" data-queued={task.queued}>
           <NodeState
             state={task.state.kind}
@@ -138,7 +129,6 @@ export const TaskView = memo(function TaskView({
           />
           {task.queued === true ? <QueuedMark /> : null}
         </div>
-        {/* Why its state is so, where nothing below says it. */}
         {under === undefined ? null : (
           <p
             className="orchestrator-reading-stale"
@@ -147,7 +137,6 @@ export const TaskView = memo(function TaskView({
             {under}
           </p>
         )}
-        {/* What DevHub failed to do for it, and when it tries again. */}
         {task.retry === undefined ? null : (
           <p className="orchestrator-reading-stale" data-retry={task.retry.act}>
             {retryWords(task.retry, now, "shown")}
@@ -200,9 +189,9 @@ export const TaskView = memo(function TaskView({
               {waitWords({ kind: "gated" })}
             </span>
             {pendingBefore(task).map((one, index) => (
-              <span key={one.ref}>
+              <span key={nodeKey(one.ref)}>
                 {index === 0 ? "" : " / "}
-                {one.kind === "task" ? (
+                {one.ref.kind === "task" ? (
                   <Titled title={one.title} id={one.short} />
                 ) : (
                   one.short
@@ -223,7 +212,7 @@ export const TaskView = memo(function TaskView({
               あなた · リクエスト
               <span className="orchestrator-entry-time">
                 {agoWords(now - task.request.at)}
-                {task.request.sentAt === undefined ? " · 送信待ち" : ""}
+                {unsentRequest(task) !== undefined ? " · 送信待ち" : ""}
               </span>
             </div>
             <div className="orchestrator-entry-body">
@@ -244,8 +233,6 @@ export const TaskView = memo(function TaskView({
             places={places}
             linkTarget={links(undefined)}
           >
-            {/* Under each, as an escalation's answer is under it: its
-                special actions as quick replies, over the task's bar. */}
             {(report) => (
               <TaskComposer
                 task={task}
@@ -277,10 +264,9 @@ export const TaskView = memo(function TaskView({
         ))}
         {(task.pastTroubles ?? []).map((one) => (
           <div key={one.id} className="orchestrator-closed-note">
-            {raisedMark({ kind: "trouble", id: one.id })}「{one.title}」は
-            {TROUBLE_ENDED[one.how]}
-            {one.reason === undefined ? "" : `: ${one.reason}`}（
-            {agoWords(now - one.at)}）
+            {raisedMark({ kind: "trouble", number: one.number })}「{one.title}
+            」は
+            {troubleEndWords(one)}（{agoWords(now - one.at)}）
           </div>
         ))}
         {questions.length === 0 && task.troubles === undefined ? (
@@ -293,13 +279,15 @@ export const TaskView = memo(function TaskView({
   );
 });
 
-/** A task's Issue and its pull requests, as the shared rows (`ItemRow.tsx`). */
 function ItemRows({
   task,
   agentId,
 }: {
   readonly task: TaskWire;
-  /** The Agent it is about, over the task's own (`taskLinkTarget`). */
+  /**
+   * The Agent whose Workspace its links open in, over the task's own
+   * (`taskLinkTarget`).
+   */
   readonly agentId?: AgentId;
 }) {
   const links = useTaskLinks(task);

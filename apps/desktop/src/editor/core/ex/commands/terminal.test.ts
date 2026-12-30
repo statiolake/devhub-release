@@ -1,9 +1,5 @@
-/**
- * `:terminal`: the tree's split below this window, a terminal with the keys.
- */
-
 import { describe, expect, it } from "vitest";
-import { FakeTree, oneWindow } from "../../tree.testKit";
+import { FakeTree, oneWindow, aWindow } from "../../tree.testKit";
 import { vim } from "../../vim.testKit";
 import { terminal } from "./terminal";
 
@@ -12,7 +8,9 @@ describe(":terminal", () => {
     const t = new FakeTree(oneWindow("a"));
     const v = vim("a‖bc", { session: t.store, entries: [terminal] });
     v.keys(":ter<CR>");
-    expect(t.sent).toEqual([["split", "down", "--of", "editor:1", "--focus"]]);
+    expect(t.sent).toEqual([
+      ["split", "down", "--focus", "--of", `editor:${aWindow(1)}`],
+    ]);
     expect(v.engine.message?.error).not.toBe(true);
   });
 

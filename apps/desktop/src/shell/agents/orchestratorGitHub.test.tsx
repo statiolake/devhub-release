@@ -1,19 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * How GitHub stands (`GitHubStanding`), in the status bar: a `GitHub` pill
- * with a dot, whose card holds the boards, the state and why, the polls and the
- * rate limit.
- */
-
-// @vitest-environment jsdom
-
-/**
- * How GitHub stands (`GitHubStanding`), in the status bar: a `GitHub` pill
- * with a dot, whose card holds the boards, the state and why, the polls and the
- * rate limit.
- */
-
 import { aGitHubRate } from "../../model/githubBudget.testKit";
 import type { GitHubStanding } from "../../model/githubHealth";
 import "@testing-library/jest-dom/vitest";
@@ -55,7 +41,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** GitHub being tracked, with no project registered, but as `said`. */
 const tracked = (said: Partial<GitHubStanding> = {}): GitHubStanding => ({
   state: "active",
   boards: [],
@@ -96,7 +81,6 @@ function pill(): HTMLElement {
   return screen.getByRole("button", { name: /^GitHub/u });
 }
 
-/** The item's own card, opened by a press (`StatusBar`). */
 function card(): HTMLElement {
   if (pill().getAttribute("aria-expanded") !== "true") fireEvent.click(pill());
   return screen.getByRole("dialog", { name: /^GitHub/u });
@@ -137,7 +121,6 @@ describe("the GitHub pill", () => {
     ],
   ])("draws %o as %s", (github, health) => {
     mount({ github });
-    // Spelled as the product is, in what the person reads.
     expect(pill()).toHaveTextContent(/^GitHub$/u);
     expect(pill()).toHaveAccessibleName(/^GitHub: /u);
     expect(pill().querySelector(".orchestrator-github-dot")).toHaveAttribute(
@@ -328,7 +311,7 @@ describe("the GitHub pill", () => {
     expect(openLink).toHaveBeenCalledWith(
       "https://github.com/orgs/acme/projects/7",
     );
-    // A user's own is where GitHub says, and one not read yet has no address.
+    // An organization's is at `/orgs/`, and one not read yet has no address.
     expect(within(box).getByRole("link", { name: "me/2" })).toHaveAttribute(
       "href",
       "https://github.com/users/me/projects/2",
@@ -379,7 +362,7 @@ describe("the GitHub pill", () => {
   it("says none are assigned with no Project registered, and that the tasks' cards are read all the same", () => {
     mount({ github: tracked({ assigned: 0 }) });
     expect(card()).toHaveTextContent(
-      "自分に割り当てなし: Project が登録されていない（タスクがリンクするカードはそれでも読み込む）",
+      "自分に割り当てなし: Project が登録されていない（タスクがリンクするカードは読む）",
     );
     expect(
       within(card()).queryByRole("list", { name: "プロジェクト" }),
@@ -435,7 +418,7 @@ describe("the GitHub pill", () => {
   it("never says a bare not read yet: what is read, the last error and where, or why it is not polled", () => {
     mount({
       github: tracked({
-        reading: { of: "assigned", page: 2 },
+        reading: { kind: "assigned", page: 2 },
       }),
     });
     expect(card()).toHaveTextContent("自分に割り当てまだ不明: 読み込み中");
@@ -446,7 +429,7 @@ describe("the GitHub pill", () => {
     cleanup();
     mount({
       github: tracked({
-        reading: { of: "assigned", page: 1 },
+        reading: { kind: "assigned", page: 1 },
         problem:
           "Project acme/7: Your token has not been granted the required scopes",
         problemAt: LAST,

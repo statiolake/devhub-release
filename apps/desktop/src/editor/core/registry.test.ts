@@ -65,6 +65,12 @@ const MODES: readonly KeymapMode[] = [
 ];
 
 describe("the built-in keymap on each platform", () => {
+  const on = (platform: Platform, table: string, keys: string) =>
+    builtinRegistry(platform)
+      .bindings()
+      .find((b) => b.table === table && printKeys(b.keys) === keys)
+      ?.sources.join(" ");
+
   it("is made, and a view's, for every platform", () => {
     for (const platform of PLATFORMS) {
       const registry = builtinRegistry(platform);
@@ -74,11 +80,6 @@ describe("the built-in keymap on each platform", () => {
   });
 
   it("binds a key for some platforms on those alone", () => {
-    const on = (platform: Platform, table: string, keys: string) =>
-      builtinRegistry(platform)
-        .bindings()
-        .find((b) => b.table === table && printKeys(b.keys) === keys)
-        ?.sources.join(" ");
     expect(on("mac", "insert", "<D-v>")).toBe("insert:guiPasteInsert");
     expect(on("linux", "insert", "<D-v>")).toBeUndefined();
     expect(on("linux", "insert", "<C-v>")).toBe("insert:guiPasteInsert");
@@ -93,11 +94,6 @@ describe("the built-in keymap on each platform", () => {
   });
 
   it("binds a key naming its modes in those alone", () => {
-    const on = (platform: Platform, table: string, keys: string) =>
-      builtinRegistry(platform)
-        .bindings()
-        .find((b) => b.table === table && printKeys(b.keys) === keys)
-        ?.sources.join(" ");
     expect(on("mac", "visual", "<D-s>")).toBe("action:guiWrite");
     expect(on("mac", "normal", "<D-s>")).toBe("action:pickResume");
     expect(on("mac", "visual", "<D-f>")).toBe("alias:guiSearch");

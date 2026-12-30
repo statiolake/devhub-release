@@ -1,17 +1,28 @@
-import type { PageId } from "../../model/pageId";
 import type { ChildIdentity } from "../../model/windowLayout";
-import { aWorkspaceId } from "../../model/ids.testKit";
-import { type PageKind, kindPage } from "../../model/pageKinds";
+import {
+  anAgentId,
+  aPageId,
+  aPaneId,
+  aPtyId,
+  aWorkspaceId,
+} from "../../model/ids.testKit";
+import type { PageContent } from "../../model/page";
 
 const paneOf =
-  (of: PageKind) =>
-  (page: PageId): ChildIdentity => ({
+  (content: (name: string) => PageContent) =>
+  (name: string): ChildIdentity => ({
     kind: "page",
     workspaceId: aWorkspaceId("w"),
-    ...kindPage(of, page),
-    pane: page,
+    paneId: aPaneId(`pane-${name}`),
+    page: { id: aPageId(name), content: content(name) },
   });
 
-/** The region of a pane showing its own page, as the window names it. */
-export const agentPane = paneOf("agent");
-export const terminalPane = paneOf("terminal");
+/** Of the Agent, or on the terminal, of that name. */
+export const agentPane = paneOf((name) => ({
+  kind: "agent",
+  agentId: anAgentId(name),
+}));
+export const terminalPane = paneOf((name) => ({
+  kind: "terminal",
+  ptyId: aPtyId(name),
+}));

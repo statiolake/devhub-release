@@ -1,26 +1,9 @@
 /**
- * What DevHub draws over a browser page (`main/browser/tabViews.ts`, rule
- * e; `docs/browser.md`, "What is over a page"), in one box of the page's
- * overlay. Over a page an Agent operates the box is the page's whole place:
- * the guard, which takes every press, scroll and drag of the person's so
- * the page hears none, and shows, as the person reaches for the page, who
- * has it and the one way in (引き継ぐ, the take-over); over the tab in
- * front of its browser, the Agent's cursor and the person's comment pins
- * (`main/browser/agentCursor.ts`, `commentPins.ts`). Over a page no Agent
- * operates the box is one pin's mark and holds only that
- * (`model/pinMark.ts`): what it draws is where it is in the page's place,
- * so the same drawing is cut to the box.
+ * What DevHub draws over a browser page, in one box of the page's overlay
+ * (`docs/browser.md`, "What is over a page").
  *
- * Main says what to draw (`onOverlay`); this only draws it, the cursor
- * gliding over `glideMs`, and says when it has drawn the cursor at the
- * glide's end ("arrived"): the Agent's act there waits for that, so the
- * cursor gets there first however late this page got the state or drew
- * the glide. The person's pointer moving over the page is said too
- * ("person-moved"): the cursor makes way for them.
- *
- * It never takes the keys: main hands them back if a press focused it.
- * Nothing here is reached by keys either: the take-over is also the
- * toolbar's and `Cmd+Q Cmd+T`.
+ * Nothing here is reached by keys: the take-over is also the toolbar's and
+ * `browser_take_over`.
  */
 
 import type { Point } from "../model/geometry";
@@ -31,6 +14,7 @@ import { pageBridge } from "../shell/bridge";
 import type { Bridge } from "../ipc/calls";
 import type { PAGE_CALLS } from "../ipc/page";
 import { Hand } from "../shell/pageHost/browserIcons";
+import { operatedBy } from "../shell/pageHost/pageName";
 import { pinMark, type DrawnPin } from "../model/pinMark";
 import "../shell/styles/tokens.css";
 import "../shell/styles/macos.css";
@@ -57,7 +41,6 @@ export function PageOverlayApp({
     client.act({ kind: "listening" }).catch(raised);
     return off;
   }, [client]);
-  // Where the pointer was last: a move is the person's once it went from there.
   const rest = useRef<Point | undefined>(undefined);
   if (drawn === undefined) return null;
   const over = drawn.over;
@@ -66,8 +49,6 @@ export function PageOverlayApp({
       <div
         className="browser-overlay"
         aria-hidden="true"
-        // The drawing moved to the box, not cut to its own box there: the
-        // view's rectangle is what cuts it.
         style={{
           transform: `translate(${-over.at.x}px, ${-over.at.y}px)`,
           overflow: "visible",
@@ -113,7 +94,7 @@ export function PageOverlayApp({
       </div>
       <div className="browser-note browser-guard-note">
         <div className="browser-note-text">
-          {over.actor} が操作中です。ページを操作するには引き継いでください。
+          {operatedBy(over.actor)}です。ページを操作するには引き継いでください。
         </div>
         <button
           type="button"
@@ -135,7 +116,6 @@ export function PageOverlayApp({
   );
 }
 
-/** A pin over an operated page: its outline round the element, and its mark. */
 function Pin({ pin }: { pin: DrawnPin }): ReactNode {
   const { rect } = pin;
   return (
@@ -154,10 +134,6 @@ function Pin({ pin }: { pin: DrawnPin }): ReactNode {
   );
 }
 
-/**
- * A pin's numbered mark, where `pinMark` says: the one place main lays a
- * box for it over a page no Agent operates.
- */
 function PinMark({ pin }: { pin: DrawnPin }): ReactNode {
   const mark = pinMark(pin);
   return (

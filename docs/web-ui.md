@@ -1,11 +1,11 @@
 # DevHub from a phone: the web UI
 
-DevHub can serve itself to a browser — above all a phone's, over
-Tailscale — so that the person can do from the phone nearly what they do at
-the desk: see the Agents, read and talk to one in its conversation (pictures
-included, both ways), answer its questions and permission prompts, follow
-the Orchestrator, open every row's menu, and set what an Agent may do with
-the browser. It is **off by default**.
+DevHub can serve itself to a browser — above all a phone's, over Tailscale — so
+that the person can do from the phone nearly what they do at the desk: see the
+Agents, read and talk to one in its conversation (pictures included, both ways),
+answer its questions and permission prompts, follow the Orchestrator, open every
+row's menu, and set what an Agent may do with the browser. It is **off by
+default**.
 
 It is DevHub's own renderer, not a second app. The page is built from the
 same React components the window's pages draw — the Sidebar, the
@@ -36,8 +36,8 @@ tab, terminal or Editor. What the phone asks that such a pane would show (a
 file opened in the Editor, say) is shown there, on the desktop ("What a phone
 may do").
 
-Below a width of 900 CSS pixels one pane is shown at a time. At or above it
-(a tablet, a desktop browser) the Sidebar stays beside the other pane.
+On a page wide enough for both (`WIDE_QUERY`: a tablet, a desktop browser) the
+Sidebar stays beside the other pane.
 
 ## Addresses and Back
 
@@ -46,7 +46,9 @@ History API: every pane above has its own path, opening one pushes it, and
 the browser's Back and Forward move between them — Back from a conversation
 returns to the Sidebar, Back from a task returns to the board, rather than
 leaving the page. Each path is a deep link:
-reloading it, or opening it from a bookmark, shows the same pane. The server
+reloading it, or opening it from a bookmark, shows the same pane. An Agent's
+address goes on to the id it goes by now, once a resume or a reopen gave it
+another (`DevhubLinks.agentNow`, `AgentNotHere.tsx`). The server
 answers every one of these paths with the page itself (unknown paths too:
 the page then shows the Sidebar and says the address named nothing).
 
@@ -87,115 +89,93 @@ selection does not move the phone: the page's router is its selection.
   `{ "$bytes": "<base64>" }` and is a `Uint8Array` again on the other side
   (`ipc/webWire.ts`).
 - **The stream**: `GET /api/events`, one of server-sent events per open page,
-  carrying the states a phone hears (the snapshot, the board, the usage
-  limits…; `PHONE_STATES`, `ipc/phone.ts`) and the events of the conversations
-  the page attached. A state reaches a phone as it does the window's pages
-  ([window-and-pages.md](window-and-pages.md)): as the stream opens, main is
-  asked how each stands (`stateNow`, `main/pageStates.ts`) and it is said, then
-  each change as it is read for the window (`onPhoneState`), so the page asks for
-  none of them. It is made JSON once for every stream. A stream has
-  backpressure (`main/web/sseWriter.ts`): past 1 MB in its socket, a state
-  waits as the latest of its kind only, a conversation's events wait in
-  order, and once those pass 1 MB too — or the socket has not drained for
-  60 s — the stream is closed, said in main's log; the page opens another
-  (`src/web/link.ts`) and goes on with its conversations there, so nothing is
-  silently lost and a phone gone quiet costs main at most about 2 MB. TCP
-  keepalive is on, so a phone that vanished is found.
+  carrying the states a phone hears (the snapshot, the board, the usage limits…)
+  and the events of the conversations the page attached. A state reaches a phone
+  as it does the window's pages ([window-and-pages.md](window-and-pages.md)): as
+  the stream opens, main is asked how each stands (`stateNow`,
+  `main/pageStates.ts`) and it is said, then each change as it is read for the
+  window (`onPhoneState`), so the page asks for none of them. It is made JSON
+  once for every stream. A stream has backpressure (`main/web/sseWriter.ts`):
+  past `STREAM_CAP_BYTES` in its socket, a state waits as the latest of its kind
+  only, a conversation's events wait in order, and once those pass it too — or
+  the socket has not drained for `STREAM_STUCK_MS` — the stream is closed, said
+  in main's log; the page opens another (`src/web/link.ts`) and goes on with its
+  conversations there, so nothing is silently lost and a phone gone quiet costs
+  main at most about twice that. TCP keepalive is on, so a phone that vanished
+  is found.
 - **Conversations**: a conversation is followed by main itself over a
-  port of its own to the engine (as a window's page would be), and relayed to
-  the page. It is sent once, its end first, and after that only what is new of it (_A
-  conversation is sent once_, below).
+  port of its own to the engine (as a window's page would be), and relayed to the
+  page (_A conversation is sent once_, below).
 
 ### What a phone may do (the allowlist)
 
-**What the phone asks does exactly what the desktop does.** A call on the
-list is never refused because it came from the phone (a command line other
-than the phone's commands is: below). A call whose effect is drawn on the
-desktop — the quick pick (choosing a container, dropping an Orchestrator fork
-with the person's words), a native dialog
-(saving slides), a
-file in the Editor, an Agent's CLI opened in a terminal — runs there, the
+**What the phone asks does exactly what the desktop does.** A call on the list
+is never refused because it came from the phone (but a command line other than
+the phone's commands, and a grant other than its two: below). A call whose
+effect is drawn on the desktop — the quick pick (choosing a container, dropping
+an Orchestrator fork with the person's words), a native dialog (saving slides),
+a file in the Editor, an Agent's CLI opened in a terminal — runs there, the
 desktop shows it, and the phone says that it happened on the desktop. The
-security model is the sign-in, the origin and Host checks, and no secret in
-an address; a call is refused only when it would be unsafe, and none of the
-window's asks is.
+security model is the sign-in, the origin and Host checks, and no secret in an
+address ("Authentication and exposure", below). What the window may ask and a
+phone may not is not on the list.
 
-A call or state is on the list when its declaration says so
-(`phone`, [window-and-pages.md](window-and-pages.md)) and `ipc/phone.ts`
-names its family. What only the phone's page asks is declared the same way, in
-`ipc/webWire.ts`: what it asks of its stream (`PHONE_STREAM_CALLS`), and the
-parts of a conversation that are sent after its end, a line of the command and
-a link to copy (`PHONE_PAGE_CALLS`). What is not
-declared a phone's is refused before anything runs (`main/web/webCalls.ts`),
-and `main/web/webCalls.test.ts` holds the whole list, so that nothing joins it
-unseen.
+A call or state is on the list when its declaration says so (`phone`,
+[window-and-pages.md](window-and-pages.md)) and `ipc/phone.ts` names its family.
+What only the phone's page asks is declared the same way, in `ipc/webWire.ts`:
+what it asks of its stream (`PHONE_STREAM_CALLS`), which must be one the same
+sign-in opened, and the parts of a conversation that are sent after its end, a
+line of the command and a link to copy (`PHONE_PAGE_CALLS`). What is not
+declared a phone's is refused with 403 before anything runs
+(`main/web/webCalls.ts`), and `main/web/webCalls.test.ts` holds the whole list,
+so that nothing joins it unseen.
 
-On the list:
+On the list, beside what the page asks of its own stream:
 
-- **States**: the snapshot (Workspaces, Agents, statuses), the appearance and
-  theme, the repository status, the usage limits, the agent profiles, the
-  Orchestrator board, the configured agent actions. Nothing else main tells
-  the window is said to a phone.
+- **States** (`PHONE_STATES`): what the shared panes draw. Nothing else main
+  tells the window is said to a phone.
 - **Intents**: every intent the window dispatches, done as the window's is
-  (stopping, renaming, starting Agents, the Workspace picker…). Only the
-  window's moves its own keyboard, so the phone's is a call of its own
-  (`PHONE_INTENT_CALLS`).
-  The selection intents (`select_context`, `show_orchestrator_view`,
-  `leave_orchestrator_view`) never leave the phone: they move its router, so a tap on the phone never moves the window.
-- **The page's stream** (`PHONE_STREAM_CALLS`): attaching to a conversation
-  (`attach`) and letting go of it (`detach`), and whether the
-  stream is alive (`streamAlive`). Each names the stream, which must be one the
-  same sign-in opened, and is answered knowing it.
+  (stopping, renaming, starting Agents, the Workspace picker…). The selection
+  intents (`select_context`, `show_orchestrator_view`,
+  `leave_orchestrator_view`) never leave the phone: they move its router, so a
+  tap on the phone never moves the window.
 - **A waiting message opened to change, and given up** (`PHONE_EDIT_CALLS`,
   `ipc/conversation.ts`): answered knowing the sign-in, whose edit it is. The
   stream breaking, as the phone is locked, does not give it up; its page
   leaving the conversation, the phone being signed out, or its having been away
   too long to go on from what it has does.
 - **Conversation** (`PHONE_CONVERSATION_CALLS`, `ipc/conversation.ts`):
-  everything else the window's conversation pane reaches: messages with
-  pictures, stopping, answering, settings, MCP, rewind, drafts, the CLI's
-  defaults, `/resume`, MCP sign-ins, restarting a session, the 5-hour
-  limit's answer, and an answer's files: resolving paths, reading embeds,
-  opening a file (on the desktop). A phone's draft says which one it began
-  from, and is not kept over another.
-- **A question on the side** (`askAside`, `clearAsides`, among the
-  conversation's): `/btw` works on the phone as in the window; its pane fills
-  the page ([agent-gui.md](agent-gui.md), "A question on the side").
+  everything else the window's conversation pane reaches, a question on the side
+  (`/btw`) among it, whose pane fills the page. A file opens on the desktop.
 - **Not an Agent's goal or loop.** Setting, pausing, resuming or ending one (the
-  composer's `/goal` and `/loop`, the buttons over the composer) is no call of the phone's, so
-  the server refuses it; the page asks nothing, and a line typed says to do it
-  in the desktop's DevHub, and that ordinary messages still go from the phone: the
-  phone is given no capability it does not need. How both
-  stand is still drawn, without the buttons (`useStandingRequests`).
-- **Sheets** (`PICKER_CALLS`, `WORKSPACE_OPENING_CALLS`, `findWorkspaces`):
-  what the sheets the phone opens ask ("Sheets", below): the profiles that can
-  start, earlier sessions, folders, branches and clones, opening a Workspace,
-  assigning an Issue, and the answers to a close, a restart and a reviewed
-  message. A Workspace opened from the phone is opened as from the window, and
-  selected there.
-- **Sidebar and Agents' pages**: `closeWorkspace`,
-  `openCliInTerminal` (on the desktop), `attachContainer`, `runAgentAction`, `answerAgentFailure`
-  (a remedy on an Agent's failure notice), `devhubSessionAgent`,
-  `openLinkedFile`, saving slides (`saveSlidesPdf`, `saveSlideImages`).
+  composer's `/goal` and `/loop`, the buttons over the composer) is no call of
+  the phone's, since the phone is given no capability it does not need: the
+  server refuses it, the page asks nothing, and a line typed says to do it in
+  the desktop's DevHub, and that ordinary messages still go from the phone. How
+  both stand is still drawn, without the buttons (`useStandingRequests`).
+- **Sheets**: what the sheets the phone opens ask ("Sheets", below). A Workspace
+  opened from the phone is opened as from the window, and selected there.
+- **Rows and Agents' pages**: closing a Workspace, a container to attach, the
+  configured agent actions, the remedy on an Agent's failure, slides to save, a
+  file, and an Agent's CLI opened in a terminal, on the desktop.
 - **A look at a Workspace** (`lookedAtWorkspace`): an Agent opened on the
   phone has what is known of its Workspace's branch, pull request and Issue
   read again if it is old, as the pointer on its row does in the window. It
   answers nothing; what was read comes with the repository status.
-- **Orchestrator**: answer an open question, send a request or an
-  instruction, direct mode, resume a task's Agent, start and restart it, its
-  mode, its forks, pins, a file it names (on the desktop), an escalation's
-  pictures.
-- **An Agent's browser grants** (`setAgentAccess`): the two of
-  `PHONE_BROWSER_GRANTS` (`model/grants.ts`), of the Agent the phone's page
-  shows ("The status sheet", below).
+- **Orchestrator**: what its screen asks in the window.
+- **An Agent's browser grants** (`setAgentAccess`): **Full Session** and
+  **プライベート** alone (`PHONE_BROWSER_GRANTS`, `model/grants.ts`), of the
+  Agent the phone's page shows ("The status sheet", below). The others (sending
+  a file without the person confirming it, say) are set on the desktop only: the
+  phone gives no Agent more than its containers.
 - **A press's command** (`runCommandLine`): the buttons of the pages the
   phone shares run their commands (`shell/window/runCommandLine.ts`), and
   the phone's line runs only those of `model/phoneCommands.ts`, each the
   act of a call above (the Workspace picker and the Issue assignment, whose
-  sheets the page opens without asking, the Orchestrator's start, its re-check and its modes), named alone. Any other
-  line — another command, words, a range, `--help` — is refused, saying
-  so, before anything is read or run: the line gives the phone nothing it
-  did not have.
+  sheets the page opens without asking, the Orchestrator's start, its re-check
+  and its modes), named alone. Any other line — another command, words, a range,
+  `--help` — is refused, saying so, before anything is read or run: the line
+  gives the phone nothing it did not have.
 - **A link's words** (`devhubLinkText`): what Copy Link or Copy Markdown Link
   copies for a `devhub:` link, put on the phone's clipboard.
 - A call that may stop to ask on the desktop says on the phone that DevHub
@@ -208,9 +188,8 @@ Not on it — answered by the page itself, or with no way to the phone yet:
 - what the window's pages tell main about themselves: tooltips, the
   pointer, focus, popups and lightboxes over views, the window's title, its
   layout;
-- a terminal (an Agent's or the Workspace's) and dictation: see "Not done
-  yet";
-- making a sign-in code: only DevHub's own window does.
+- a terminal (an Agent's or the Workspace's) and dictation: see "Not done yet";
+- making a sign-in code ("Signing in a phone", below).
 
 ## Sheets
 
@@ -244,26 +223,23 @@ desktop's selection.
   something else: a Sidebar row's new and close, an unpinned task's pin. The
   row's menu and the task's details have those.
 - **Row menus.** A **long press** is a right click (`src/web/longPress.ts`):
-  held still for half a second, a finger raises a `contextmenu` where it
-  is, so every row that has a menu on the desktop opens it on the phone. An
-  item that is a command is there only when the phone runs that command
+  held still (`LONG_PRESS_MS`), a finger raises a `contextmenu` where it is, so
+  every row that has a menu on the desktop opens it on the phone. An item that
+  is a command is there only when the phone runs that command
   (`model/phoneCommands.ts`, "What a phone may do"): グループを開く and
-  グループにする… are not, since the phone has no group chat.
-  Android raises one by itself and iOS does not; one menu opens per press
-  either way. A press that opened a menu is not also a tap; one on words
-  nothing answers leaves them to the browser to select. One on a button
-  shows no tooltip: the phone has none. The menu the window
-  shows natively is drawn on the page as a sheet from the bottom
-  (`phoneUi.tsx`): its items, separators, greyed items, a submenu's items
+  グループにする… are not, since the phone has no group chat. Android raises one
+  by itself and iOS does not; one menu opens per press either way. A press that
+  opened a menu is not also a tap; one on words nothing answers leaves them to
+  the browser to select. One on a button shows no tooltip: the phone has none.
+  The menu the window shows natively is drawn on the page as a sheet from the
+  bottom (`phoneUi.tsx`): its items, separators, greyed items, a submenu's items
   under its name; arrows move, Escape or a tap outside closes it.
 - **Pictures** in an entry, an answer's embeds and an escalation's draw as
   on the desktop: read where the window reads them, and a picture by its
   `https` address is let in by the page's policy (`img-src … https:`).
-- **Links**: an `http(s)` link opens in the phone's own browser. A DevHub
-  file link (an answer's path, a `devhub:file` link, a file the
-  Orchestrator names) shows the file and lines it would open, with **Open
-  on the desktop**: the file opens in the Editor there, and the phone says
-  so.
+- **Links**: an `http(s)` link opens in the phone's own browser. A DevHub file
+  link (an answer's path, a `devhub:file` link, a file the Orchestrator names)
+  shows the file and lines it would open, with **Open on the desktop**.
 - **Attachments**: the composer's picture button (the phone's page only:
   the window attaches by paste and drop) picks the pictures
   DevHub knows (`model/pictures.ts`; no HEIC) from the phone's library or
@@ -289,26 +265,15 @@ sheet whatever it holds: that sentence wraps, and a card (a menu of checked
 rows, each with what it does as a wrapped second line) is the sheet's
 width at most.
 
-An Agent's page's items are its conversation's switches (hold the
-Orchestrator's instructions while it is held) and what the Agent may do.
-The Sidebar's item is the phone's own sign-out.
-A terminal's grants (`docs/terminal-permission.md`) stand on the
-terminal's page, which the phone does not have: it shows and sets none.
-
-- the Agent's own **browser grants** (`docs/browser.md`, "What an Agent
-  may do"), the same item as on its page in the window: its card checks
-  **Full Session** and **プライベート** for this Agent. Unchecking both
-  stops this Agent at once — a command or `browser run` script of its in
-  flight stops at its next step, its held commands are refused, its ask is
-  answered, its CDP connections close; the tabs stay as they are. The
-  other grants (sending files without the person confirming, say) are set on
-  the desktop only. The row says whether the Agent is acting on a browser
-  page now.
-
-They are set with the window's own call (`setAgentAccess`, naming the
-Workspace and the Agent), and the snapshot says them back
-(`AgentWire.grants`), so the phone and the window draw them from the one
-fact.
+An Agent's page's items are its conversation's switches (hold the Orchestrator's
+instructions while it is held) and what the Agent may do: the same item as on
+its page in the window (`docs/browser.md`, "What an Agent may do"). Its card
+checks the two grants a phone may set, and its row says whether the Agent is
+acting on a browser page now. The snapshot says the grants back
+(`AgentWire.grants`), so the phone and the window draw them from the one fact.
+The Sidebar's item is the phone's own sign-out. A terminal's grants
+(`docs/terminal-permission.md`) stand on the terminal's page, which the phone
+does not have: it shows and sets none.
 
 ## When the phone is out of touch
 
@@ -318,11 +283,11 @@ request that will never be answered looks on its way. So neither side is ever
 silent for longer than the other knows (`ipc/webWire.ts`), and a longer
 silence means one thing, that the way between them is broken.
 
-**What is on screen is current, or says it is not.** DevHub says `alive` on
-the stream every 20 seconds, and once when a stream opened has been sent all
-there was to send. The page (`src/web/link.ts`) is behind
+**What is on screen is current, or says it is not.** DevHub says `alive` on the
+stream every `STREAM_HEARTBEAT_MS`, and once when a stream opened has been sent
+all there was to send. The page (`src/web/link.ts`) is behind
 
-- when the stream has been silent for 30 seconds, or was closed;
+- when the stream has been silent for `SILENCE_MS`, or was closed;
 - from the moment there is a reason to doubt it: the page is shown again (the
   phone unlocked, the browser brought back), the phone's network came or
   went, a call got no answer. The page then asks DevHub to say a word back on
@@ -330,17 +295,16 @@ there was to send. The page (`src/web/link.ts`) is behind
   names the question, so what the network still had in store from before the
   phone slept is not taken for an answer.
 
-**It is current about a second after unlocking.** After a sleep the
-connections the browser kept still look open and carry nothing, and the
-browser asks the next thing on one of them. So the page asks that question on
-six connections at once, as many as a browser opens to one address, takes the
-first answer and gives up the others (`src/web/reach.ts`). What nobody answers
-within a second is asked again on new ones, with 2 seconds to answer and then
-5, which a slow network needs. DevHub says its word on the stream before it
-answers, so a stream that has not brought it a quarter of a second after the
-answer (on a slow network, as long after as the answer took) is lost, and the
-next one is opened at once. The network coming back asks anew, whatever was
-being asked.
+**It is current about a second after unlocking.** After a sleep the connections
+the browser kept still look open and carry nothing, and the browser asks the
+next thing on one of them. So the page asks that question on as many connections
+at once as a browser opens to one address (`CONNECTIONS`, `src/web/reach.ts`),
+takes the first answer and gives up the others. What nobody answers is soon
+asked again on new ones, each time with longer to answer (`ROUNDS_MS`), which a
+slow network needs. DevHub says its word on the stream before it answers, so a
+stream that has not brought it within `WORD_MS` of the answer (on a slow
+network, as long after as the answer took) is lost, and the next one is opened
+at once. The network coming back asks anew, whatever was being asked.
 
 This is so where the browser speaks HTTP/1.1: to DevHub itself, and through a
 `tailscale serve` that only takes the TLS off ("Reaching it over Tailscale").
@@ -355,15 +319,14 @@ Every limit counts only the time in which the page was listening
 browser, and is not to be taken for something that never came.
 
 While it is behind, each pane's bar says so in the place of its second line,
-with the time of what is on screen: _DevHub に接続中… 12:34 時点の表示_. It
-is the one wait, so a short one is never drawn (`docs/design-language.md`,
-"The wait").
-After 8 seconds a notice says why, with **今すぐ再接続**. Meanwhile the page
-tries by itself, at once and then ever less often, up to every 15 seconds,
-and at once when DevHub answers anything the page asks; a page that is not on
-screen waits to be. It is current again when a new stream
-has said everything it had to and every conversation the page follows has gone
-on from where it was, or was read anew.
+with the time of what is on screen: _DevHub に接続中… 12:34 時点の表示_. It is the one
+wait, so a short one is never drawn (`docs/design-language.md`, "The wait").
+After `SAID_WHY_AFTER_MS` (`src/web/link.ts`) a notice says why, with
+**今すぐ再接続**. Meanwhile the page tries by itself, at once and then ever less
+often, and at once when DevHub answers anything the page asks; a page that is
+not on screen waits to be. It is current again when a new stream has said
+everything it had to and every conversation the page follows has gone on from
+where it was, or was read anew.
 
 **A state is sent once.** Together they grow with what DevHub holds, and most
 of them have not changed when the phone is unlocked. The stream says each with
@@ -384,43 +347,43 @@ tooltips to draw it in, is not told it.
 **A conversation is sent once.** A long one is megabytes, and the phone is
 back in touch many times a day.
 
-- **Its end comes first**: its last 50 entries, or more when the view was left
-  above them (`model/conversationEnd.ts`). They are drawn with the line that
-  says the conversation is being read, and stand still. The rest comes behind
-  them, and with it everything since. What is on screen does not move, and is
-  not drawn again.
-- **The rest comes in parts** of about 256 KB, two at a time
-  (`PHONE_PAGE_CALLS.earlier`). They are of no stream: when the line breaks,
-  the page keeps those it has and asks for the others on the next one, beside
-  what it missed. DevHub holds them until the page has not asked for one in
-  ten minutes; after that the conversation is read anew. When the line has
-  broken three times before a conversation is there, a notice says that this is
-  why it takes long, and that what has come is kept.
-- **After a break the page says what it has** (`src/web/conversations.ts`):
-  the following it is part of, by its name, and its last event. DevHub keeps
-  the last events of each conversation a phone follows, up to 1 MB, and
-  answers with those the page lacks; the pane goes on as if nothing had
-  happened. For that it follows a conversation on when the page's stream
-  breaks, until a page that went away could not go on any more
-  (`main/web/webConversations.ts`).
+- **Its end comes first**: its last `END_ENTRIES`, or more when the view was
+  left above them (`model/conversationEnd.ts`). They are drawn with the line
+  that says the conversation is being read, and stand still. The rest comes
+  behind them, and with it everything since. What is on screen does not move,
+  and is not drawn again.
+- **The rest comes in parts** of about `PART_BYTES`, two at a time
+  (`PHONE_PAGE_CALLS.earlier`). They are of no stream: when the line breaks, the
+  page keeps those it has and asks for the others on the next one, beside what
+  it missed. DevHub holds them until the page has asked for none in
+  `CALL_KEPT_MS`; after that the conversation is read anew. When the line has
+  broken `BREAKS_BEFORE_SAID` times before a conversation is there, a notice
+  says that this is why it takes long, and that what has come is kept.
+- **After a break the page says what it has** (`src/web/conversations.ts`): the
+  following it is part of, by its name, and its last event. DevHub keeps the
+  last events of each conversation a phone follows, up to `KEPT_BYTES`
+  (`main/web/webConversations.ts`), and answers with those the page lacks; the
+  pane goes on as if nothing had happened. For that it follows a conversation on
+  when the page's stream breaks, until a page that went away could not go on any
+  more (`main/web/webConversations.ts`).
 - **When it cannot go on, DevHub says so and sends the conversation anew**, in
   the same answer: the page was away for more than is kept, the Agent or
   DevHub's engine was started again. The page reads all of it before the pane
   draws it, so what was there stays there until then. A conversation taken
   back or compacted is none of these: that is an event like any other.
 
-**A call is waited for only as long as it may take.** DevHub answers every
-call within 5 seconds, if only to say it is still at work on it (a question
-open on the desktop, a slow machine), and the page asks again for as long as
-that goes on. Without an answer in 15 seconds (longer for photos, by their
-size) the request is let go; one whose stream was lost and found, at once. A
-browser opens only six connections to one address, so the page has four calls
-on their way at most: the stream has its own, and the question whether it is
-alive never waits behind a slow call.
-What was asked may have arrived all the same, so what the page asks next is
-only what became of it, by its id: DevHub keeps each call's answer for some
-ten minutes (`main/web/askedCalls.ts`) and runs a call once however often it
-is asked for. What is then sent again:
+**A call is waited for only as long as it may take.** DevHub answers every call
+within `CALL_HELD_MS`, if only to say it is still at work on it (a question open
+on the desktop, a slow machine), and the page asks again for as long as that
+goes on. Without an answer in `callLimitMs` (longer for photos, by their size)
+the request is let go; one whose stream was lost and found, at once. Of the few
+connections a browser opens to one address the page's calls take only some
+(`AT_ONCE`, `src/web/calls.ts`): the stream has its own, and the question
+whether it is alive never waits behind a slow call. What was asked may have
+arrived all the same, so what the page asks next is only what became of it, by
+its id: DevHub keeps each call's answer for `CALL_KEPT_MS`
+(`main/web/askedCalls.ts`) and runs a call once however often it is asked for.
+What is then sent again:
 
 - What only reads, a message to an Agent, which DevHub knows by its own id,
   and the draft, which is said whole each time (the newest only): always, by
@@ -429,23 +392,22 @@ is asked for. What is then sent again:
   touch never replace what was typed on the desktop since. The desktop's
   stays, the phone keeps its own in the field, and a notice says so until
   they are sent or taken away.
-- Anything else that DevHub never received: by itself within 30 seconds of
-  the press. Later it waits for the person, in a notice with **再試行** and
-  **やめる**: an Agent stopped or a permission given minutes after it was
-  meant could be the wrong one.
+- Anything else that DevHub never received: by itself within `WANTED_MS` of the
+  press. Later it waits for the person, in a notice with **再試行** and
+  **やめる**: an Agent stopped or a permission given minutes after it was meant
+  could be the wrong one.
 
 What nobody can know is said as that: a call given up, or one DevHub was
 restarted in the middle of, fails with a sentence saying that it may or may
 not have been done, and to look before doing it again.
 
-**When DevHub itself was started again**, the page is still of the DevHub
-before it, and loads itself again. What is being written in a field
-DevHub keeps (`docs/drafts.md`) holds that up only until DevHub has it as the
-draft, a moment after the last key; it is in the field again afterwards
-(`src/web/unsent.ts`). If something would be
-lost (words in any other field, a picture DevHub does not keep, a draft the desktop's took the
-place of, a call not answered, a failure not read) the page says so instead,
-with **再読み込み**.
+**When DevHub itself was started again**, the page is still of the DevHub before
+it, and loads itself again. What is being written in a field DevHub keeps
+(`docs/drafts.md`) holds that up only until DevHub has it as the draft, a moment
+after the last key; it is in the field again afterwards (`src/web/unsent.ts`).
+If something would be lost (words in any other field, a picture DevHub does not
+keep, a draft the desktop's took the place of, a call not answered, a failure
+not read) the page says so instead, with **再読み込み**.
 
 ## When DevHub is another build
 
@@ -496,9 +458,9 @@ to DevHub, and every way its start can end is drawn (`src/web/main.tsx`,
   do (_When DevHub is another build_, above).
 - **DevHub cannot be reached**: the request failed (no network yet — a phone
   reloading the page as it comes back from the background often asks before
-  Tailscale is back), did not answer within 15 seconds, or was answered with
-  any other status (`tailscale serve` answers 502 while DevHub restarts). The
-  page says which, with **再試行** (it loads the page again). It does not
+  Tailscale is back), did not answer within `START_TIMEOUT_MS`, or was answered
+  with any other status (`tailscale serve` answers 502 while DevHub restarts).
+  The page says which, with **再試行** (it loads the page again). It does not
   send the person to a QR code for it: their sign-in is likely fine.
 
 Once DevHub's panes are drawn, what nothing caught (`error`,
@@ -518,17 +480,18 @@ shows is the report.
 1. In DevHub, open 設定 → 一般 → **スマートフォン** and choose **QR コードを表示**.
 2. Scan it with the phone's camera and open the link.
 
-The code works **once, for 5 minutes**; while it is shown, a new one takes
-its place when it runs out. It is made only in DevHub's own window: nothing
-the page or the network can send makes one. It travels in the address's
-fragment (`#signin=…`), which a browser does not send in a request, and the
-page removes it from the address bar and the history (`replaceState`) as it
-signs in.
+The code works **once**, and only for `CODE_MS` (`ipc/web.ts`); while it is
+shown, a new one takes its place when it runs out. It is made only in DevHub's
+own window: nothing the page or the network can send makes one. It travels in
+the address's fragment (`#signin=…`), which a browser does not send in a
+request, and the page removes it from the address bar and the history
+(`replaceState`) as it signs in.
 
-The phone then stays signed in for **7 days**, also across DevHub restarts.
-Within the last day the page says when the sign-in ends and how to renew it
-— read a new QR code the same way; nothing extends a sign-in by itself.
-Opened again on a phone that is signed in, the link goes to the page.
+The phone then stays signed in for `SESSION_MS`, also across DevHub restarts; of
+more than `MAX_SESSIONS` sign-ins (`main/web/webSessions.ts`) the oldest ends
+first. Within `RENEW_WARNING_MS` of its end the page says when the sign-in ends
+and how to renew it — read a new QR code the same way; nothing extends a sign-in
+by itself. Opened again on a phone that is signed in, the link goes to the page.
 **サインアウト** in the sheet of the page's Sidebar ends that phone's sign-in;
 **すべてのスマートフォンをサインアウト** in Settings ends them all.
 
@@ -551,29 +514,24 @@ A change takes effect at once, from the switch or from the file once it is
 reloaded: the page is served, served no more, or served on another `host` or
 `port` (`main/web/phonePage.ts`). A page open on a phone meanwhile is out of
 touch, as over a restart of DevHub ("When the phone is out of touch"). Turned
-off, the page answers nobody; the phones signed in stay so, until their 7 days
-end or Settings signs them out, and are in again when it is turned on.
+off, the page answers nobody; the phones signed in stay so, for as long as their
+sign-in lasts, and are in again when it is turned on.
 
 ## Reaching it over Tailscale
 
 Two ways, in the order to prefer:
 
-DevHub listens on this machine's loopback and its Tailscale addresses, and on
-no other network the machine is on ("What it listens on", below).
-
-1. **`tailscale serve`** (recommended). Run
-   `tailscale serve --bg --tls-terminated-tcp 443 tcp://127.0.0.1:8787` on the
-   machine and set `url`. The phone opens the
-   `https://<machine>.<tailnet>.ts.net` address; Tailscale terminates TLS and
-   only devices of the tailnet can connect. Do not use `tailscale funnel`: it
-   puts the page on the public internet.
-   `tailscale serve --bg 8787` opens the same address, over HTTP/2: the page
-   works, but can take 10 seconds longer to be current after the phone slept
-   ("When the phone is out of touch", above).
+1. **`tailscale serve`** (recommended). Run `tailscale serve --bg
+--tls-terminated-tcp 443 tcp://127.0.0.1:8787` on the machine and set `url`.
+   The phone opens the `https://<machine>.<tailnet>.ts.net` address; Tailscale
+   terminates TLS and only devices of the tailnet can connect. Do not use
+   `tailscale funnel`: it puts the page on the public internet. `tailscale serve
+--bg 8787` opens the same address, over HTTP/2: the page works, but can take
+   longer to be current after the phone slept ("When the phone is out of touch",
+   above).
 2. **The Tailscale address itself.** Nothing to set: with no `url`, the QR code
    opens `http://<the machine's 100.x address>:<port>`. The page is then plain
-   HTTP, though inside Tailscale's own encrypted tunnel, and the session
-   cookie has no `Secure`.
+   HTTP, though inside Tailscale's own encrypted tunnel.
 
 What stands in front of DevHub gives the page's address, port included, to
 DevHub alone, never to another server under a path of it: that server's pages
@@ -581,8 +539,8 @@ would be of the page's origin, and could read what it keeps.
 
 ## What it listens on
 
-One listener per address (`main/web/webAddresses.ts`; the reasons are in
-`docs/decisions/web-ui.md`):
+One listener per address, and none on any other network the machine is on
+(`main/web/webAddresses.ts`; the reasons are in `docs/decisions/web-ui.md`):
 
 - the loopback, `127.0.0.1` and `::1`;
 - every address of the machine in `100.64.0.0/10` (IPv4) or
@@ -590,11 +548,11 @@ One listener per address (`main/web/webAddresses.ts`; the reasons are in
   interface is known by its address, not its name, which on a Mac says
   nothing (`utun4`).
 
-The addresses are read again every 5 seconds, since Node tells of no change:
+The addresses are read again every `RECHECK_MS`, since Node tells of no change:
 when Tailscale comes up or its address changes, DevHub listens on the new one;
 one that is gone is closed, and the connections on it. An address it cannot
-listen on (another program has the port) does not stop the others, and is
-tried again each time.
+listen on (another program has the port) does not stop the others, and is tried
+again each time.
 
 設定 → 一般 → **スマートフォン** says where the page is, follows it, and says
 when a phone cannot open it and why: no Tailscale address on this machine, an
@@ -608,34 +566,32 @@ cellular modem, say) or from another VPN is listened on there too. Set `host`
 on such a machine.
 
 `[web] host` pins the page to one address in place of all of these:
-`"127.0.0.1"` for `tailscale serve` only, with no plain HTTP on the tailnet.
-It takes a loopback address or one in Tailscale's ranges above, and nothing
-wider: `"0.0.0.0"`, `"::"`, a LAN's address, a public one and any name are
-refused at the key, with what to do. While such a value stands, the page
-listens on `127.0.0.1` alone (`docs/decisions/web-ui.md`, record 2).
-A `host` in the file always wins: the page stays where it says until the line
-is removed and the file reloaded.
+`"127.0.0.1"` for `tailscale serve` only, with no plain HTTP on the tailnet. It
+takes a loopback address or one in Tailscale's ranges above, and nothing wider:
+`"0.0.0.0"`, `"::"`, a LAN's address, a public one and any name are refused at
+the key, with what to do. While such a value stands, the page listens on
+`127.0.0.1` alone, as every permission that cannot be read is at its strictest
+(`docs/secrets.md`, "What the settings permit"). A `host` in the file always
+wins: the page stays where it says until the line is removed and the file
+reloaded.
 
 ## Authentication and exposure
 
-- Every request but the page's own files says the page's build, or is answered
-  that it is another's and nothing else.
+- A request that does not say this DevHub's build is told so and answered
+  nothing else ("When DevHub is another build", above).
 - Every request but the page's own files and `/api/signin` needs a session: two
-  secrets of 256 random bits, asked for together, the event stream included.
-  One is an HttpOnly, `SameSite=Strict` cookie (`Secure` when the page was
-  opened over https), which no script can read. A browser sends a cookie to
-  every server at the address, whatever its port, so the other is kept by the
-  page (`localStorage`, `src/web/pageSecret.ts`), which is its origin's alone,
-  port included, and sent in a header of the page's own (`PAGE_SECRET`). Either
-  alone is answered as no sign-in at all, and a phone that has only the
+  secrets of 256 random bits, asked for together, the event stream included. One
+  is an HttpOnly, `SameSite=Strict` cookie (`Secure` when the page was opened
+  over https, not over plain HTTP), which no script can read. A browser sends a
+  cookie to every server at the address, whatever its port, so the other is kept
+  by the page (`localStorage`, `src/web/pageSecret.ts`), which is its origin's
+  alone, port included, and sent in a header of the page's own (`PAGE_SECRET`).
+  Either alone is answered as no sign-in at all, and a phone that has only the
   cookie is told why it signs in again. DevHub keeps the sessions in its
   user-data directory, in `web-sessions.json` (mode 0600), each by the SHA-256
   of both secrets — the file signs nobody in — and compares both in constant
-  time. A sign-in
-  code is 192 random bits, kept only in memory, good once for 5 minutes. The
-  event stream is a request like the others: no session, no stream, and a
-  session ended (signed out, or every phone signed out) closes the streams
-  it had open.
+  time. A sign-in code is 192 random bits, kept only in memory. A session ended
+  (signed out, or every phone signed out) closes the streams it had open.
 - No secret is ever in an address or a log: the session is a cookie and a
   header, the sign-in code the fragment.
 - **Nothing but the page is of its origin**, so nothing else reads what it
@@ -651,11 +607,10 @@ is removed and the file reloaded.
 - The `Host` header must be `localhost`, an address, or a `*.ts.net` name:
   a web page elsewhere cannot reach the server by pointing its own name at it
   (DNS rebinding).
-- A POST must be `application/json` and, when it carries an `Origin`, from
-  the same host: no cross-site form or script can send a call. The stream is
-  a GET that changes nothing.
-- Only a call on the table is answered (above); an unknown call, or an
-  intent not on it, is refused with 403 and changes nothing.
+- A POST must be `application/json` and, when it carries an `Origin`, from the
+  same host: no cross-site form or script can send a call. The stream is a GET
+  that changes nothing.
+- Only a call on the list is answered ("What a phone may do", above).
 - Responses carry a content-security-policy: scripts only from the page's
   own files (`script-src 'self'`, workers `'self' blob:`), connections only
   to itself, pictures of its own, `data:`, `blob:` and `https:` (a message's
@@ -669,15 +624,16 @@ is removed and the file reloaded.
   named by its content for good (`immutable`), the page itself asked about on
   each open (`no-cache` and an `ETag`, so a 304 when nothing changed). What
   `/api/` answers is `no-store`. A page the browser brings back whole (its
-  back/forward cache) reloads, and so asks whether the sign-in still stands
-  (`docs/decisions/web-ui.md`, record 3).
+  back/forward cache) reloads, and so asks whether the sign-in still stands.
 - What a call answers is compressed as it is sent (`webEncoding.ts`: brotli
   over https, gzip otherwise), a long conversation to about a third.
   Nothing with a secret of DevHub's in it is: the session is in a header and
   in no body, and a sign-in, the session's state and every refusal go as they
-  are. Nor is the event stream (`docs/decisions/web-ui.md`, record 10).
-- A sign-in's body is limited to 4 KB; a call's, from a phone signed in,
-  to 48 MB — room for a message's photos (base64) and a deck's slides.
+  are: a compressed length can tell whether a guess beside a secret is like it.
+  Nor is the event stream, where such guesses could follow each other quickly.
+- A sign-in's body is limited to `SIGNIN_BODY_BYTES`; a call's, from a phone
+  signed in, to `CALL_BODY_BYTES` — room for a message's photos (base64) and a
+  deck's slides.
 - Whoever holds a signed-in phone can talk to the Agents — and an Agent can
   run commands — **answer their permission prompts** (allow a command, an
   edit, a tool), and answer the Orchestrator's questions: what the person
@@ -685,34 +641,10 @@ is removed and the file reloaded.
 
 ## Where it lives
 
-- `apps/desktop/web.html`, `src/web/`: the page — its router (`router.ts`),
-  its bridge (`bridge.ts`), the layout (`WebApp.tsx`) around the desktop's
-  components, the status sheet (`StatusSheet.tsx`), menus and the
-  desktop's notices (`phoneUi.tsx`), the long press (`longPress.ts`),
-  where the page stands as it starts (`pageStart.ts`), which build it is of
-  (`build.ts`), its half of the sign-in (`pageSecret.ts`), its stream
-  (`eventStream.ts`) and whether it is current (`link.ts`), its calls (`calls.ts`), the conversations it
-  follows (`conversations.ts`), the limits on both
-  (`listenedFor.ts`), what it says while it is out of touch (`OutOfTouch.tsx`), and what a reload would lose
-  (`unsent.ts`). `src/ipc/webWire.ts`: what the page and the server agree on.
-- `apps/desktop/src/main/web/`: `webServer.ts` (serving the page,
-  authentication, `/api/call`, `/api/events`), `pageBuild.ts` (which build a
-  page is of), `webEncoding.ts` (what is sent compressed), `webFiles.ts` (the page and
-  its files, compressed and as a browser may keep them), `webAddresses.ts`
-  (which addresses it listens on; what `[web] host` may name is
-  `model/webHost.ts`), `webCalls.ts` (a call run,
-  or refused when it is not declared a phone's), `phoneParts.ts` (what answers
-  what only a phone asks), `phoneStream.ts` (the stream, as that is told it),
-  `askedCalls.ts` (each call run once, and
-  its answer kept), `webConversations.ts` (following the
-  conversations a phone attached, and what each phone has of them),
-  `webSessions.ts` (sign-in codes and sessions), `webSignIn.ts` (the QR code
-  of Settings ▸ 一般 ▸ スマートフォン, `ipc/web.ts`).
-- The Settings group is `settings/PhoneGroup.tsx`. The server is started
-  and stopped as the settings say by `main/web/phonePage.ts`, which
-  `main/shell/bootstrapShell.ts` makes with what the page reaches from
-  `AppController` (`answerPhone`, made in `phoneParts.ts`). The settings are declared in
-  `model/configTables/web.ts`.
+The page is `apps/desktop/web.html` and `src/web/`; the server `src/main/web/`;
+what the two agree on `src/ipc/webWire.ts`. Each file says at its top which part
+it is. The settings are declared in `model/configTables/web.ts`, and their group
+in the Settings window is `settings/PhoneGroup.tsx`.
 
 ## Not done yet
 

@@ -1,10 +1,7 @@
 /**
- * Which of DevHub's own folders are in a folder an Agent starts in: its
- * settings, what it was allowed, its records and what it runs. A CLI's
- * sandbox lets the Agent write everywhere in the folder it starts in, so
- * there it can change them, and with them what DevHub does. The question of
- * trust says so (`folderTrust.ts`), or the CLI is told to keep them read-only
- * (`agent/projectTrust.ts`).
+ * Which of DevHub's own folders are in a folder an Agent starts in, where a
+ * CLI's sandbox lets it write (`docs/agent-gui.md`, "A folder that holds
+ * DevHub's own").
  */
 
 import { posix } from "node:path";
@@ -19,12 +16,14 @@ export type OwnFoldersIn = (
 	at: {
 		/** Real. */
 		readonly folder: string;
-		/** The machine's home folder, by its real path where it is `folder` or above it. */
+		/** By its real path where it is `folder` or above it. */
 		readonly home: string;
 	},
 ) => Promise<readonly string[]>;
 
-/** `here`: the running DevHub's folders on this machine, beside those every machine has under its home. */
+/**
+ * `here`: the running DevHub's, beside those every machine has under its home.
+ */
 export const ownFolders =
 	(here: readonly string[]): OwnFoldersIn =>
 	async (runtime, { folder, home }) => {

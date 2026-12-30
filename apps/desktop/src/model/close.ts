@@ -17,7 +17,6 @@ export const DIAGNOSTIC_CODES = [
 
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 
-/** Why a Workspace's folder cannot be read. */
 export const ROOT_UNREADABLE = [
   "root_missing",
   "root_inaccessible",
@@ -45,47 +44,32 @@ export const CLOSE_STEPS = [
 
 export type CloseStep = (typeof CLOSE_STEPS)[number];
 
-/** Why a close stopped. */
 export interface CloseFailure {
   readonly step: CloseStep;
   readonly diagnostic: DiagnosticCode;
   /**
-   * What the tool that refused actually said: git's own reason, an errno, the
-   * machine that does not answer.
-   *
-   * The diagnostic is a closed set, so it can only ever say which *kind*
-   * of thing went wrong; "A cleanup step did not finish" is true of every
-   * `git worktree remove` failure there is. The one sentence that tells a
-   * person what to do next is the one git wrote, so it travels instead of
-   * being replaced by a category. Nothing is invented here: this is only
-   * ever the tool's own words, never a sentence DevHub composed at the
-   * raising site.
+   * What the tool that refused said, in its own words: git's reason, an errno,
+   * the machine that does not answer. The diagnostic can only say which kind of
+   * thing went wrong; this is the sentence that tells a person what to do next,
+   * and never one DevHub composed.
    */
   readonly detail?: string;
 }
 
 /**
  * What the close of a Workspace or of an Agent has to say: the one it is
- * running, or the last one that stopped.
- *
- * Never persisted, and deliberately not a progress record. A close is a fixed
- * sequence of idempotent steps run in one go (`AppCoordinator.closeWorkspace`,
- * `AppCoordinator.closeAgent`); there is no midpoint worth writing down, because
- * repeating a step that already ran finds it already done. What survives a
- * failure is *what to say*: which step stopped, and why. Trying it again is the
- * same close, asked for again.
+ * running, or the last one that stopped. Never persisted, and no record of
+ * progress: a close asked for again runs every step again (`CLOSE_STEPS`).
  */
 export type Close =
   | { readonly kind: "idle" }
   | { readonly kind: "running" }
   | ({ readonly kind: "failed" } & CloseFailure);
 
-/** A Workspace or an Agent, as far as whether it is being closed. */
 interface Closing {
   readonly close: Pick<Close, "kind">;
 }
 
-/** Whether it is closing now: the close it was asked for runs. */
 export function isClosing(it: Closing | undefined): boolean {
   return it?.close.kind === "running";
 }
@@ -111,9 +95,7 @@ function sameClose(left: Close, right: Close): boolean {
   return left.kind === right.kind;
 }
 
-/** What a person closes, and what its close has to say (`Close`). */
 export abstract class Closable {
-  /** In memory only; a start of DevHub starts every close idle. */
   private closeValue: Close = CLOSE_IDLE;
 
   /** What a second close is refused as while one runs. */
@@ -124,19 +106,17 @@ export abstract class Closable {
   }
 
   /**
-   * A close is starting. Whatever the last one said is no longer the news.
+   * A close is starting: whatever the last one said is no longer the news.
    *
    * What is out of reach (a folder that is gone, an Agent's machine that does
    * not answer) can still be closed: closing is exactly what a person does with
-   * what is not coming back, and every step of a close treats "already gone" as
-   * success.
+   * what is not coming back.
    */
   beginClose(): boolean {
     if (this.closeValue.kind === "running") throw invalid(this.alreadyClosing);
     return this.setClose({ kind: "running" });
   }
 
-  /** The close stopped, and why. Final for that attempt. */
   closeFailed(why: CloseFailure): boolean {
     return this.setClose({ kind: "failed", ...why });
   }

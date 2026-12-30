@@ -1,20 +1,18 @@
 /**
- * An opacity is a thing drawn whole, not at all, or out of play
- * (`docs/design-language.md`, "Opacity"): `--dim`, or `--dim-dragged` for the
- * source of a drag. Nothing is made quieter, disabled or old by a strength
- * of its own.
+ * Opacity says out of play and nothing else (`docs/design-language.md`,
+ * "States, once").
  */
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { uncommented, rulesOf } from "../../../test/sheet";
 
 const SRC = join(__dirname, "..", "..");
 
 /**
- * What a rule may give `opacity`: whole, nothing, the two tokens (the pane's
- * veil is the rest of `--dim-dragged`), and what goes to nothing with
- * Reduce Motion.
+ * Whole, nothing, the two tokens (the pane's veil is the rest of
+ * `--dim-dragged`), and what goes to nothing with Reduce Motion.
  */
 const ALLOWED =
   /^(?:0|1|var\(--dim(?:-dragged)?\)|calc\(1 - var\(--dim-dragged\)\)|var\(--motion-travel\)|calc\([^()]*var\(--motion-travel\)[^()]*\))$/u;
@@ -32,21 +30,20 @@ const OWN: readonly string[] = [
   "settings/settings.css: .sf-extension-capability { opacity: 0.75 }",
 ];
 
-/** The rules of a sheet that give `opacity` a strength of their own. A keyframe is a motion, not a state. */
+/** A keyframe is a motion, not a state. */
 function own(css: string, file: string): string[] {
-  const text = css
-    .replace(/\/\*[\s\S]*?\*\//gu, "")
-    .replace(/@keyframes\s+[\w-]+\s*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/gu, "");
+  const text = uncommented(css).replace(
+    /@keyframes\s+[\w-]+\s*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/gu,
+    "",
+  );
   const out: string[] = [];
-  for (const [, selector, body] of text.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
+  for (const { selector, body } of rulesOf(text)) {
     const value = /(?:^|;)\s*opacity\s*:\s*([^;]+)/u
-      .exec(body!)?.[1]
+      .exec(body)?.[1]
       ?.replace(/\s+/gu, " ")
       .trim();
     if (value === undefined || ALLOWED.test(value)) continue;
-    out.push(
-      `${file}: ${selector!.replace(/\s+/gu, " ").trim()} { opacity: ${value} }`,
-    );
+    out.push(`${file}: ${selector} { opacity: ${value} }`);
   }
   return out;
 }

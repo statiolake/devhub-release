@@ -1,5 +1,4 @@
-/* The LSP trace (`lspTrace/TraceView.tsx`): a chat, DevHub on the right, the
-   server on the left, what happened around it in the middle. */
+/* The LSP trace (`lspTrace/TraceView.tsx`). */
 .lsp-trace-window,
 .lsp-trace {
   position: absolute;

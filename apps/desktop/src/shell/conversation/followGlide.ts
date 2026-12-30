@@ -1,59 +1,15 @@
-/**
- * Following what arrived, shown as a glide rather than a jump.
- *
- * A following transcript is put at its end the moment an entry arrives
- * (`followScroll.ts`): the scroll position is the real one at once, so
- * whatever reads it — the person's next scroll, find, the "at the bottom"
- * answer — reads the layout as it is. What the person *sees* is FLIP
- * (docs/motion.md): the transcript is translated back down by exactly how
- * far the scroll moved, so in the first frame every line is where it was,
- * and is let go to where the layout put it. The entry that arrived comes up
- * from below the composer with everything above it, while it fades in on
- * its own (`mac-arrive`).
- *
- * The glide is a change of place, so it is the one DevHub's panes make
- * (`docs/pane-motion.md`): WinUI's point to point curve, 167 ms. It starts at
- * speed — the lines are already moving in the first frame, so the follow
- * reads as the content being pushed up by what arrived, not as a pause and
- * then a scroll — and settles hard, without overshoot, exactly on the
- * layout. It is shorter than the arrival's fade (`--motion-slow`, 240 ms), so
- * the new entry is in its place while it is still finishing appearing.
- *
- * Several arrivals in quick succession never jitter or warp: each one starts
- * its glide from where the transcript is *drawn* — what the running glide
- * still had it translated by, read off the computed transform, plus how far
- * this scroll moved — and every glide ends on `none`, the layout. Growth that
- * is not an arrival (an answer streaming in) is followed by the scroll alone,
- * as before: the running glide, if any, carries on to its end on top of it.
- *
- * The transform must not make the transcript scroll further: a translated
- * box counts towards its scroller's scrollable overflow, so the end would
- * move down by the glide's offset and following it would chase it. The
- * transcript is therefore wrapped in a box that clips its own block
- * overflow (`.conversation-follow`, `overflow-y: clip`): what the glide
- * moves past the end is under the composer, out of view, and out of the
- * scroll's reach.
- *
- * What leaves above the end (an answered request folding to its line) moves
- * everything the other way, and is the same glide: drawn up where it was,
- * and let down to its place.
- *
- * Under Reduce Motion nothing glides: the follow is the jump it always was.
- */
-
 import { translation } from "../glide";
 import { STILL_PX } from "../motion";
 import { reducedMotion } from "../reducedMotion";
 import { PANE_MS, POINT_TO_POINT_POINTS } from "../window/paneMotion";
 
-/** WinUI's point to point, as a pane moves: how long the glide takes, and its curve as CSS. */
 export const FOLLOW_GLIDE_MS = PANE_MS.structural;
 export const FOLLOW_GLIDE_EASING = `cubic-bezier(${POINT_TO_POINT_POINTS.join(", ")})`;
 
 export interface FollowGlide {
   /**
-   * The scroller has just been moved `by` px down to follow what arrived,
-   * or up (negative) as what was there left: draw the content where it was seen, and let it go to its place.
+   * The scroller has just been moved `by` px down (negative: up): draw the
+   * content where it was seen, and let it go to its place.
    */
   readonly follow: (by: number) => void;
   /** End any glide now, on the layout (the view jumped, or was set aside). */
@@ -73,7 +29,6 @@ export function followGlide(content: HTMLElement): FollowGlide {
       finish();
       return;
     }
-    // Where it is drawn now: the glide still running, plus the scroll.
     const from = (running ? translation(content).y : 0) + by;
     running?.cancel();
     running = undefined;

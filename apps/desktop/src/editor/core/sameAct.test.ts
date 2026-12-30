@@ -14,7 +14,6 @@ const TEXTS = [
   "a\n  b\nc|d  ",
 ];
 
-/** Each row: the ways to do one act on the cursor's line, or on it and the next. */
 const ACTS: readonly (readonly string[])[] = [
   ["dd", ":d<CR>", "Vd", "Vx", "VX", "d_"],
   ["dj", ":.,+1d<CR>", "Vjd", "2dd", ":d 2<CR>"],

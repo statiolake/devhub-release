@@ -35,7 +35,6 @@ export const LINK_FRAME_MAX_BYTES = 64 * 1024 * 1024;
 
 const HEADER_BYTES = 4;
 
-/** One frame: a message on a port, or that port's end. */
 export type LinkFrame =
 	| { readonly port: number; readonly message: unknown }
 	| { readonly port: number; readonly end: true };
@@ -55,7 +54,6 @@ function validPort(port: unknown): port is number {
 	return isWhole(port, 0) && port <= 0xffff_ffff;
 }
 
-/** One frame as bytes. Throws for a frame that cannot be one. */
 export function encodeLinkFrame(frame: LinkFrame): Uint8Array {
 	if (!validPort(frame.port)) {
 		throw new LinkFrameError(

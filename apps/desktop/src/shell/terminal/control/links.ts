@@ -73,12 +73,9 @@ export function linkSpan(
 }
 
 /**
- * A URL written as text over the cell `at` (no OSC 8 link): the row's text
- * and the soft-wrapped rows it goes on in, matched as a whole, so a URL
- * the terminal wrapped is found whole. Where it ends is DevHub's one rule
- * (`model/urlText.ts`): Japanese or a full-width bracket after it is not
- * its, and a `)` closes only a `(` it holds, as Ghostty takes
- * `https://en.wikipedia.org/wiki/Foo_(bar)`. Only what `printedLink` lets
+ * A URL written as text over the cell `at` (no OSC 8 link; `model/urlText.ts`):
+ * the row's text and the soft-wrapped rows it goes on in, matched as a whole,
+ * so a URL the terminal wrapped is found whole. Only what `printedLink` lets
  * open is found: a `devhub:` link printed by a program is text here.
  */
 export function plainUrlAt(rows: Rows, at: Cell): CellLink | undefined {
@@ -96,10 +93,8 @@ export type PathSpanCells = PathCandidate & CellRange;
 
 /**
  * A file path written as text over the cell `at`: a word that could name a
- * file, by the one rule the conversation reads paths by
- * (`shell/conversation/textLinks.ts`: `src/a.ts:12:5`, `~/x`, `/abs/y`), its
- * position included. Whether it names a file is main's to say, against the
- * terminal's own directory; a URL is never one.
+ * file (`shell/conversation/textLinks.ts`), its position included. Whether it
+ * names one is main's to say (`terminalFileThere`).
  */
 export function plainPathAt(rows: Rows, at: Cell): PathSpanCells | undefined {
   const line = lineAround(rows, at);
@@ -114,12 +109,10 @@ export function plainPathAt(rows: Rows, at: Cell): PathSpanCells | undefined {
 
 /**
  * An Issue or pull request reference (`#12`, `repo#12`, `owner/repo#12`)
- * written as text over the cell `at`, as a link to it on GitHub: by the one
- * grammar and resolution every surface reads one by
- * (`model/issueReferences.ts`). What came before it is the rows the page
- * holds, the screen's from its top; a number nothing above it says anything
- * about is read by the rows under it. `undefined` for one that names
- * nothing.
+ * written as text over the cell `at`, as a link to it on GitHub
+ * (`model/issueReferences.ts`; `docs/terminal-mode.md`, "The mouse: selection
+ * and links", says which rows a number is read by). `undefined` for one that
+ * names nothing.
  */
 export function plainIssueAt(
   rows: Rows,
@@ -148,8 +141,7 @@ export function plainIssueAt(
   ]?.repository;
   if (mention === undefined || repository === undefined) return undefined;
   // A terminal's text is not drawn as a link before it is pointed at, so
-  // nothing says which it is: `/issues/12`, which GitHub sends on to the
-  // pull request when 12 is one.
+  // nothing says which it is (`issueReferenceUrl`).
   const uri = issueReferenceUrl(repository, mention.number, undefined);
   const cells = cellsOf(rows, here, mention.start, mention.end, at);
   if (uri === undefined || cells === undefined) return undefined;

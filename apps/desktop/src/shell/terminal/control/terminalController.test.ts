@@ -276,8 +276,9 @@ class TestTerminal {
   }
 
   /** A key pressed; answers whether the page took it. */
-  press(key: string): boolean {
+  press(key: string, held: KeyboardEventInit = {}): boolean {
     const event = new KeyboardEvent("keydown", {
+      ...held,
       key,
       bubbles: true,
       cancelable: true,
@@ -937,6 +938,15 @@ describe("a history scrolled back", () => {
     enterScrollMode(KEY);
     t.controller.toEnd();
     expect(t.take()).toEqual([{ kind: "wheel", lines: SCROLL_TO_END }]);
+    expect(t.shows.mode).toBe("program");
+  });
+
+  it("takes a key with Alt in the scrollback mode, and does nothing with it", async () => {
+    const t = await attached(scrolledBack(5));
+    enterScrollMode(KEY);
+    expect(t.press("q", { code: "KeyQ", altKey: true })).toBe(true);
+    expect(t.shows.mode).toBe("scrollback");
+    t.press("q", { code: "KeyQ" });
     expect(t.shows.mode).toBe("program");
   });
 });

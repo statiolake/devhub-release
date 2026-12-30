@@ -1,10 +1,3 @@
-/**
- * What DevHub says to the Agent by itself (`conversation.ts`, "What DevHub
- * says by itself"): a loop's words, a goal's, the ones that go on after a
- * stop. They go behind the held messages, one in each turn, and only while
- * they are due.
- */
-
 import { recordedLines } from "./recorded.testKit.js";
 import { HandClock } from "../../../model/clock.testKit.js";
 import { aPendingMessage } from "../../../model/conversation.testKit.js";
@@ -33,7 +26,7 @@ const CAPS = () => ({ maxRuns: 100, maxDays: 7 });
 
 const every = (minutes: number, instruction = "look") =>
 	({
-		action: "set",
+		kind: "set",
 		instruction,
 		every: minutes * MINUTE,
 		times: undefined,
@@ -59,7 +52,6 @@ async function followed(
 	return conversation;
 }
 
-/** A Claude that was said "go" to, answered it, and is idle. */
 async function claude() {
 	const host = new FakeHost();
 	const cli = answeringCli(host);
@@ -127,7 +119,7 @@ describe("a loop's words that come due during a turn", () => {
 		await conversation.submit("long", []);
 		await settle();
 		clock.advance(10 * MINUTE);
-		await conversation.loop({ action: "stop" }, { kind: "person" });
+		await conversation.loop({ kind: "stop" }, { kind: "person" });
 		endTurn(host);
 		await settle();
 		expect(origins(host)).toEqual(["person", "loop", "person"]);
@@ -178,7 +170,7 @@ describe("a loop's words for an Agent asleep", () => {
 
 	it("leave it asleep when the loop is over", async () => {
 		const { host, clock, conversation } = await asleep();
-		await conversation.loop({ action: "stop" }, { kind: "person" });
+		await conversation.loop({ kind: "stop" }, { kind: "person" });
 		clock.advance(10 * MINUTE);
 		await settle();
 		expect(host.restarts).toHaveLength(0);
@@ -273,7 +265,7 @@ describe("a loop beside a goal DevHub keeps", () => {
 		});
 		await conversation.command({
 			kind: "goal",
-			request: { action: "set", objective: "work", tokenBudget: undefined },
+			request: { kind: "set", objective: "work", tokenBudget: undefined },
 		});
 		await settle();
 		expect(agent.prompts).toHaveLength(1);

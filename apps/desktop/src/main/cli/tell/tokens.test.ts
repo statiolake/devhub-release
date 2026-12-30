@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { parseTellArguments } from "./command.js";
 import { PRICES_AS_OF } from "../../../model/tokenPrices.js";
-import { fixtureReport } from "./tokens.testKit.js";
+import { fixtureReport, NOW } from "./tokens.testKit.js";
 import { parseSince, tokensJson, tokensText } from "./tokens.js";
-
-const NOW = Date.parse("2026-11-13T10:00:00.000Z");
 
 describe("devhub --tell usage --by", () => {
 	it("parses: any token flag asks for tokens, usage alone is still the limits", () => {

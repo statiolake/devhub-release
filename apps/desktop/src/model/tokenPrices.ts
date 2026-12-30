@@ -1,29 +1,10 @@
 /**
- * The list prices the Tokens view weighs usage by, pinned in this one place.
+ * The list prices the Tokens view weighs usage by (`docs/token-manager.md`,
+ * "Prices"). A cost from them is an **estimate**: a key on Bedrock or Vertex is
+ * billed at that provider's own prices.
  *
- * What a request would cost at Anthropic's first-party API list price, per
- * million tokens, for the Claude models DevHub can run. It is an **estimate**:
- * a person on a Claude plan is not billed this — their plan's 5-hour and weekly
- * windows are what limit them — and a key on Bedrock or Vertex is billed at
- * that provider's own prices. It is here to compare agents by what their usage
- * weighs, cache taken into account, not to forecast a bill.
- *
- * Each row: base input, output, and the cache read price, which is not one
- * multiple of input across models (0.1× on most, 0.05× on Opus and Sonnet 5.5
- * and 5.6, 0.025× on Fable 5.1 and 5.2). Cache writes are 1.25× base input for
- * the 5-minute TTL and 2× for the 1-hour one, on every model. Fast mode, where
- * a model has it, is its own row of prices (`fast`), the cache's multiples
- * applied to its input price. Haiku 5.5 has a long-prompt tier: a request
- * whose prompt (input, cache reads and writes together) is over 100K tokens is
- * priced at `longPrompt`.
- *
- * Pinned at `PRICES_AS_OF` from Anthropic's pricing page
- * (platform.claude.com/docs/en/about-claude/pricing). A row is one model and
- * no other: a model not in the table (Codex's, a Claude newer than the table)
- * is shown under its own name, with its tokens and no cost — "unpriced" —
- * never at the price of the version before it.
- *
- * Pure: no I/O.
+ * A cache write's price is, on every model, one multiple (`CACHE_WRITE_5M`,
+ * `CACHE_WRITE_1H`: by how long it lives) of input's, of fast mode's too.
  */
 
 import { HOUR_MS } from "./clock.js";
@@ -41,11 +22,13 @@ export interface ModelPrice extends TokenRates {
   readonly label: string;
   /** Fast mode's prices, where the model has it. */
   readonly fast?: TokenRates;
-  /** Prices over `longPrompt.overTokens` of prompt. */
+  /**
+   * Of a request whose prompt (input, cache reads and writes together) is over
+   * `overTokens`.
+   */
   readonly longPrompt?: TokenRates & { readonly overTokens: number };
 }
 
-/** When the table was taken from Anthropic's published prices. */
 export const PRICES_AS_OF = "2026-12-22";
 
 /** Cache writes, as multiples of base input. */
@@ -140,20 +123,18 @@ export function sameModel(a: string, b: string): boolean {
   return canonicalModel(a) === canonicalModel(b);
 }
 
-/** The price row of this very model, or undefined: unpriced. */
 export function priceOf(model: string): ModelPrice | undefined {
   const id = canonicalModel(model);
   return PRICE_TABLE.find((row) => row.model === id);
 }
 
-/** A short name for a model: the table's label, else its id. */
 export function modelLabel(model: string): string {
   return priceOf(model)?.label ?? canonicalModel(model);
 }
 
 /**
- * What a request with no price ran on, by name: its model, and `Fast` where
- * the model has a price and its fast mode has none.
+ * What a request with no price ran on, by name; `Fast` where it is the model's
+ * fast mode alone that has none.
  */
 export function unpricedName(model: string, fast: boolean): string {
   const label = modelLabel(model);
@@ -162,8 +143,7 @@ export function unpricedName(model: string, fast: boolean): string {
 
 /**
  * How requests on `names` (`unpricedName`) count against a limit
- * (`limitRatesFor`), in the words every place that shows the limit's sum or
- * refuses by it says so with.
+ * (`limitRatesFor`).
  */
 export function countedAtDearest(names: readonly string[]): string {
   return `価格のない ${names.join("、")} は最も高い価格で計算`;
@@ -180,8 +160,8 @@ export interface TokenCounts {
 }
 
 /**
- * The rates one request is priced at, or undefined: unpriced, as a fast
- * request is on a model with no fast price (never at its standard one).
+ * The rates one request is priced at; undefined: unpriced, as a fast request is
+ * on a model with no fast price (never at its standard one).
  */
 export function ratesFor(
   model: string,
@@ -234,12 +214,10 @@ export function inputTokens(parts: InputParts): number {
   );
 }
 
-/** All a request read, wrote and generated. */
 export function allTokens(counts: TokenCounts): number {
   return inputTokens(counts) + counts.output;
 }
 
-/** What each kind of input costs, per million tokens. */
 export function inputPrices(at: TokenRates): InputParts {
   return {
     input: at.input,
@@ -251,7 +229,7 @@ export function inputPrices(at: TokenRates): InputParts {
 
 /**
  * The request's input as tokens at base input price, by kind: each at its own
- * price over the input price. What "cache-aware" input means in the view.
+ * price over the input price.
  */
 export function weightedParts(counts: InputParts, at: TokenRates): InputParts {
   const price = inputPrices(at);
@@ -263,7 +241,6 @@ export function weightedParts(counts: InputParts, at: TokenRates): InputParts {
   };
 }
 
-/** Estimated list-price cost of one request, in US dollars. */
 export function costOf(counts: TokenCounts, at: TokenRates): number {
   const price = inputPrices(at);
   return (
@@ -276,8 +253,5 @@ export function costOf(counts: TokenCounts, at: TokenRates): number {
   );
 }
 
-/**
- * How long "no credit left" holds before one trial is allowed: the next
- * choice of the API tries again, and a refusal sets it again.
- */
+/** How long "no credit left" holds before one trial is allowed. */
 export const CREDIT_RECHECK_MS = 6 * HOUR_MS;

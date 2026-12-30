@@ -9,7 +9,6 @@ import { flag, takes } from "./takes.js";
 export const LIGHTBOX_CALLS = family(
 	"lightbox",
 	{
-		/** One is open on this page, or none is (`reportLightboxes`). */
 		lightboxOpen: call<(open: boolean) => void>({
 			heard: takes(["open", flag]),
 		}),

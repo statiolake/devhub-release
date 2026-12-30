@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 
-/** The Tokens tab's API month: spend (never a balance), the limit less it, and DevHub's own API-billed requests. */
-
 import type { ApiMonthUse, TokenReport } from "../model/tokenUsage";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";

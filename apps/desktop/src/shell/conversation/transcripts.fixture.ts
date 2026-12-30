@@ -1,10 +1,8 @@
 /**
  * Transcripts to draw without an Agent: for the component tests, and for the
- * long-transcript measurement that loads the surface in a real browser.
- *
- * Every transcript here is built by folding events through `applyEvents`, the
- * same fold main and the page use, so a fixture cannot be a Transcript the
- * fold would have refused.
+ * long-transcript measurement that loads the surface in a real browser. Each is
+ * folded through `applyEvents`, so a fixture cannot be a Transcript the fold
+ * would have refused.
  */
 
 import { callTitleIn } from "../../main/agent/conversation/acp/toolCalls";
@@ -42,8 +40,11 @@ export function foldedTranscript(
 }
 
 export function entryEvent(entry: TranscriptEntry): ConversationEvent {
-  return { type: "entry", entry };
+  return { kind: "entry", entry };
 }
+
+const parentId = (parent: string | null) =>
+  parent === null ? null : entryId(parent);
 
 export function user(
   id: string,
@@ -53,7 +54,7 @@ export function user(
 ): TranscriptEntry {
   return aUserEntry({
     id: entryId(id),
-    parent: parent === null ? null : entryId(parent),
+    parent: parentId(parent),
     text,
     origin,
     rewindable: true,
@@ -71,7 +72,7 @@ export function assistant(
   return {
     kind: "assistant",
     id: entryId(id),
-    parent: parent === null ? null : entryId(parent),
+    parent: parentId(parent),
     blocks:
       typeof blocks === "string"
         ? [{ kind: "text", markdown: blocks }]
@@ -118,7 +119,7 @@ export function tool(
   return {
     kind: "tool",
     id: entryId(id),
-    parent: parent === null ? null : entryId(parent),
+    parent: parentId(parent),
     tool: name,
     title: callTitleIn({ title }) ?? { target: name },
     input,
@@ -208,7 +209,7 @@ export function toolRequest(
 }
 
 export function opened(request: PendingRequest): ConversationEvent {
-  return { type: "request-opened", request };
+  return { kind: "request-opened", request };
 }
 
 export function delta(
@@ -216,13 +217,10 @@ export function delta(
   text: string,
   block = 0,
 ): ConversationEvent {
-  return { type: "text-delta", entry: entryId(entry), block, text };
+  return { kind: "text-delta", entry: entryId(entry), block, text };
 }
 
-// ---------------------------------------------------------------------------
-// The long transcript: 2,000 entries of what a working session is made of.
-
-/** Code in ten languages, one sample each, for the highlighting cost. */
+/** For the highlighting cost: one sample a language. */
 export const CODE_SAMPLES: readonly { lang: string; code: string }[] = [
   {
     lang: "ts",
@@ -288,9 +286,9 @@ function answerMarkdown(index: number): string {
 }
 
 /**
- * About `count` entries in turns of: a user message, an answer with a code
- * block (and a table every third turn), a tool call with output, and a
- * turn end — with a subagent every tenth turn.
+ * What a working session is made of, in turns: a user message, an answer with a
+ * code block (and a table every third turn), a tool call with output, and a
+ * turn end, with a subagent every tenth turn.
  */
 export function longTranscript(count = 2_000): Transcript {
   const events: ConversationEvent[] = [];

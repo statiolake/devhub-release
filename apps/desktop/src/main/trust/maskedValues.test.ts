@@ -1,8 +1,3 @@
-/**
- * What the trust question, its file and a log say of a value that may be a
- * secret: the default of a placeholder as the same value outside one.
- */
-
 import { aMcpServerConfig, type SaidOfServer } from "./mcpServers.testKit.js";
 import { describe, expect, it } from "vitest";
 import { fakeOf } from "../../model/fake.testKit.js";

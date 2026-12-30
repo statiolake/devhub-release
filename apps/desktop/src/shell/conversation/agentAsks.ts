@@ -40,12 +40,10 @@ export const AGENT_ASKS = [
   "embedSignature",
 ] as const satisfies readonly (keyof ConversationApi)[];
 
-/** A call about an Agent, with the Agent already said. */
 type ToIts<F> = F extends (agentId: AgentId, ...rest: infer A) => infer R
   ? (...rest: A) => R
   : never;
 
-/** Every one of them, bound to one Agent. */
 export type AgentAsks = {
   readonly [K in (typeof AGENT_ASKS)[number]]: ToIts<ConversationApi[K]>;
 };
@@ -56,7 +54,6 @@ function each(ask: (name: (typeof AGENT_ASKS)[number]) => unknown): AgentAsks {
   ) as unknown as AgentAsks;
 }
 
-/** They are asked of `agentId`. */
 export function agentAsks(api: ConversationApi, agentId: AgentId): AgentAsks {
   return each(
     (name) =>
@@ -100,7 +97,6 @@ export function noAgentActions(
     profileChoices: () => Promise.resolve([]),
     openResume: () => undefined,
     openMcp: () => undefined,
-    // Nothing is written to it.
     draft: () => NO_DRAFT,
     draftPictures: NO_PICTURES,
     resolvePaths: NAMES_NO_FILE,

@@ -1,21 +1,16 @@
 # The `devhub` command
 
 `devhub` is one static Go binary, in `cli/` at the top of the repository,
-built from source by the app build and carried inside the app. It talks to the
+built with the app and carried inside it ("One build", below). It talks to the
 running DevHub over a unix socket in its user-data directory
 (`apps/desktop/src/main/cli/`), on this Mac and, over the connection DevHub
-already holds, on an SSH host. No machine needs a Node to run it, and nothing
-has to be published for a host to get it. `devhub --help` lists its forms.
-
-This page says what `--tell` does and what it never does, then how the
-command and the app speak and how the command is built and delivered.
+already holds, on an SSH host. `devhub --help` lists its forms.
 
 ## What `--tell` keeps to
 
 `devhub --tell <verb>` asks the running app to do what its window does, through
 the code the window uses. `devhub --tell help` lists every verb with what it
-takes; it is written from the verbs' declarations ("Verbs", below), so it, and
-no document, is the list.
+takes; it, and no document, is the list ("Verbs", below).
 
 **No defaults.** A verb that starts or creates something takes every choice as
 a required argument (`agent new`: `--workspace`, `--profile`,
@@ -43,7 +38,7 @@ applies: `workspace close` refuses with every open question and its values
 (`--worktree`, `--agents`, `--terminals`, `--discard-unsaved`) and closes
 nothing until they are given. A command that would open one (`run add_agent`)
 is refused, naming the verb to use. What asks the person all the same is an
-act in a pane of theirs (`docs/decisions/layout.md`), and the CLI can answer
+act in a pane of theirs (`docs/panes.md`), and the CLI can answer
 that too (`pane answer`).
 
 **What only the person may do** is refused to an Agent, saying so and whom to
@@ -79,17 +74,20 @@ by the next wait rather than missed. `agent wait --all` waits until every one
 is in the state. Every form of `agent wait` answers as it happens: it looks when
 one of its Agents moves (`main/agent/agentMoves.ts`), never by the clock.
 
-`agent read` clips an entry (`READ_ITEM_CHARS`, `model/verbCards.ts`) and shows a tool call's title
-without its output; such a line ends with its length and the `--entry` that
-reads it whole, and `--json` has `truncated: true` and `length`. `--full`
-reads every entry whole, `--entry ID` one, which leaves what the caller has
-read as it was.
+`agent read` clips an entry (`READ_ITEM_CHARS`, `model/verbCards.ts`) and shows a
+tool call's title without its output; such a line ends with its length and the
+`--entry` that reads it whole, and `--json` has `truncated: true` and `length`.
+`--full` reads every entry whole, `--entry ID` one, which leaves what the caller
+has read as it was.
 
 ### An Agent's metadata
 
 `agent meta`, and `--meta KEY=VALUE` on `agent new` and `issue assign`, keep
 an Agent's own pairs — `role=reviewer` — with it across restarts; `parent`,
-the Agent that started it, is DevHub's to write. What a key and
+the Agent that started it, and `purpose`, the mark of a session DevHub started
+for itself, are DevHub's to write and to take off, and refused from anyone
+else, the person included: what an Agent may stop or close without asking goes
+by them (`AppModel.agentIsOf`). What a key and
 a value may be, and how many pairs an Agent carries, is `model/agentMeta.ts`'s. They
 filter `agent list --meta`, and show in the Agent row's tooltip. They outlive
 the Agent: DevHub writes them, with the Agent's name, under its CLI session in
@@ -104,18 +102,17 @@ session's pairs and given name back.
 ### Which clone an Issue is worked on in
 
 `issue assign` does what the Assign Issue sheet does, with every answer given.
-The code's repository is `--repo`'s, else that of the task's Workspace, else
-the Issue's own. Its clone is the one already open as a Workspace, on this
-machine or an SSH host alike; else the one on this machine; else the one on a
-host. Several or none is refused with each clone and its Workspace, and
-`--workspace W` names the one to use. For an Issue of another repository than
-the code's (a tracker's) the branch names it as GitHub writes it,
-`feature/OWNER/TRACKER#123-…`, since DevHub reads a worktree's Issue from its
-branch and a bare number is the code repository's own. `origin` is fetched
-once, before the branch is looked for or begun, and every later step reads
-what that fetch left. A fetch that fails stops the assignment with git's
-reason; the sheet then offers this machine's copy, and the command takes it
-only with `--offline`.
+The code's repository is `--repo`'s, else that of the task's Workspace, else the
+Issue's own. Its clone is the one already open as a Workspace, on this machine
+or an SSH host alike; else the one on this machine; else the one on a host.
+Several or none is refused with each clone and its Workspace, and `--workspace
+W` names the one to use. For an Issue of another repository than the code's (a
+tracker's) the branch names it as GitHub writes it,
+`feature/OWNER/TRACKER#123-…` (`docs/orchestrator.md` says why). `origin` is
+fetched once, before the branch is looked for or begun, and every later step
+reads what that fetch left. A fetch that fails stops the assignment with git's
+reason; the sheet then offers this machine's copy, and the command takes it only
+with `--offline`.
 
 ### The skills that teach it
 
@@ -139,35 +136,29 @@ It does what has to be done where it runs, and nothing the app does:
 - build the request, with `DEVHUB_ORIGIN` carried as it arrived and relative
   paths made absolute where they were typed. It is what the caller says, and
   what a session is for is never sent: DevHub knows it (`docs/orchestrator.md`,
-  "Roles"). Where who asks decides what is allowed,
-  the app reads the process that connected as well
-  (`docs/decisions/secrets.md`, records 17 and 19). Which machine the
-  request is from is not in it: the app knows it by the socket the request
-  came to, this machine's or a host's own (record 23), and refuses a
-  `DEVHUB_ORIGIN` of another machine. What a host asks past itself is asked
-  of the person (`main/cli/tell/beyondHost.ts`). Whether a command runs for
-  who asks is judged in one place, from its verb's card
-  (`main/cli/tell/mayRun.ts`, `docs/orchestrator.md`, "Roles");
-  Nothing fills an argument left out: every `--tell` verb is given what it
-  needs (`--task`, an id), and a missing one is refused, naming the form;
+  "Roles"). Where who asks decides what is allowed, the app reads the process
+  that connected as well (`docs/secrets.md`, "What only you give"), and asks the
+  person about what a host asks past itself (`docs/remote-ssh.md`, "What a host
+  asks past itself is asked of the person"). Whether a command runs for who asks
+  is judged in one place, from its verb's card (`main/cli/tell/mayRun.ts`,
+  `docs/orchestrator.md`, "Roles");
 - `devhub -`: spool stdin to a 0600 file and open that;
-- `--wait`: make the marker before the open, look at it (`WaitPoll`, `cli/wait.go`), ping
-  DevHub less often and fail if it is gone (it takes no connection) or
-  answers nothing for a minute (`WaitSilence`: a DevHub that is busy, asleep
-  or off the network for a moment still has the file open; a ping on a host
-  is a round trip; a look is a `stat`), send `wait-ended`, print nothing.
-  DevHub removes the marker when the file is closed in the Editor — no
-  window shows it any more, or its buffer was unloaded or wiped (`:wq`,
-  `:q`, `ZZ`, `:bd`) — or when the Editor's page goes (`docs/editor.md`,
-  "Opening a file from outside"). Who waits is the marker and the machine
-  the request came from, together: the marker is removed on that machine,
-  whatever Workspace the file opened in, and another machine that names the
-  same path ends nothing. A request naming anything but a marker as
-  `cli/wait.go` makes one is refused;
+- `--wait`: make the marker before the open, look at it (`WaitPoll`,
+  `cli/wait.go`), ping DevHub less often and fail if it is gone (it takes no
+  connection) or answers nothing for a minute (`WaitSilence`: a DevHub that is
+  busy, asleep or off the network for a moment still has the file open; a ping
+  on a host is a round trip; a look is a `stat`), send `wait-ended`, print
+  nothing. DevHub removes the marker when the file is closed in the Editor — no
+  window shows it any more, or its buffer was unloaded or wiped — or when the
+  Editor's page goes (`docs/editor.md`, "Opening a file from outside"). Who
+  waits is the marker and the machine the request came from, together: the
+  marker is removed on that machine, whatever Workspace the file opened in, and
+  another machine that names the same path ends nothing. A request naming
+  anything but a marker as `cli/wait.go` makes one is refused;
 - for an open from a terminal without `--wait`, send the command's controlling tty
   and a marker with the open (`tty`, `terminalMarkerPath`): when the
   answer says `waiting` (the file opened over that terminal, a pane of
-  DevHub's: `docs/decisions/layout.md`, "A pane holds a stack"), it waits
+  DevHub's: `docs/panes.md`, "A stack: a page over a pane's"), it waits
   on the marker as `--wait` does; otherwise it prints the answer and the
   marker is removed. A bare `devhub` from a terminal sends the same with
   its `activate` (and its machine): in one of DevHub's terminals the app
@@ -175,8 +166,7 @@ It does what has to be done where it runs, and nothing the app does:
   waits the same way; anywhere else DevHub only comes to the front;
 - start DevHub when nothing answers on this Mac (`DEVHUB_LAUNCH_COMMAND`), or
   say why it cannot be started from a host;
-- print the answer: the sentence, or for `--tell --json`
-  `{"ok": true, …data}` indented by two.
+- print the answer ("Protocol", below).
 
 **Starting an Agent has one rule, whichever command asks.** An Agent that
 runs `devhub --agent <profile>` starts one as `agent new --unmanaged` does, by
@@ -191,11 +181,33 @@ that starts one in a pane (`pane split --kind agent`) is recorded as its
 starter the same way; the Orchestrator's side starts none there, since a
 pane has no `--managed` (`paneStartRecord`).
 
-**`--tell` is parsed by the app.** The command sends the words after
+### Which Workspace a path opens in
+
+DevHub does not do what `code` does, which opens a file in whichever window was
+focused last. It answers from what the request carries (`routeOpen`,
+`main/cli/route.ts`), in this order:
+
+1. From a pane DevHub owns (its `DEVHUB_ORIGIN`): the Workspace on screen, if it
+   is on the machine the path is on.
+2. Else the Workspace of that pane, while it is open.
+3. From outside DevHub, or from a pane whose Workspace is closed: the open
+   Workspace on the path's machine whose root is the path's nearest ancestor, or
+   Scratch when none contains it. A Finder "Open With", a drop on the Dock and
+   `open -a` come this way too.
+
+A link in a GUI Agent's conversation is the Agent pointing at a file, not a
+command typed in a window: it opens in the Workspace on the Agent's machine that
+contains the file, else in the Agent's own, never in Scratch (`routeAgentOpen`).
+`devhub <folder>` opens the folder as a Workspace and selects it. How the file is
+then shown, and what an Agent's open leaves alone, is `docs/editor.md`, "Opening a
+file from outside".
+
+### `--tell` is parsed by the app
+
+The command sends the words after
 `--tell`, its cwd and home, and the app runs the parser that sits
-beside the service that executes the verbs. One parser, in one language,
-next to the code it feeds; the Go command carries no copy of a
-vocabulary that changes with every new verb. The
+beside the service that executes the verbs. The
+Go command carries no copy of a vocabulary that changes with every new verb. The
 verbs themselves are documented where their feature is: `group ask` and
 `group show`, for instance, in `docs/group-chat.md`.
 
@@ -233,9 +245,7 @@ which `--tell`'s parser and the browser's words under it share):
   (`term type self "[ -f x ] && make"`, `term wait self --text='\d+ passed'`,
   `{…}`, a quote, `true`, `007`, an empty word), and only an argument
   declared a list or an object is JSON (`browser fill-form --fields`),
-  refused with what it wants and why it could not be read. `pane` and
-  `term` are read by the command line's declarations (`docs/keybindings.md`
-  "The command line"), the same as a key's `args` and the `:` line. Several
+  refused with what it wants and why it could not be read. Several
   words of a text are joined by one blank each, so text whose blanks matter
   is one word, quoted for the shell.
 
@@ -249,9 +259,10 @@ words it is typed as, what `--help` says of it, whose texts tell of it, its
 class (what a member's or a screening turn's session may do), and what it
 takes, as a signature. The signature is the command line's
 (`model/commandLine.ts`), read by the same walk as the `:` line's, `pane`'s
-and `term`'s; each of its arguments also says what its text is (`model/tellArguments.ts`: one of a few words, a
-count, a task), whether a `-` stands for what is piped in, and, by its name,
-which field of the verb's command it fills.
+and `term`'s; each of its arguments also says what its text is
+(`model/tellArguments.ts`: one of a few words, a count, a task), whether a `-`
+stands for what is piped in, and, by its name, which field of the verb's command
+it fills.
 
 `--help` is written from the cards, in their order, under the headings of
 `TELL_USAGE` (`main/cli/tell/command.ts`), each naming the first words of its
@@ -325,7 +336,8 @@ from: that is the socket it came to.
 `tell` carries the words as typed, and its answer says how the command is to
 print it:
 
-- an answer that is `ok`: its `message`, or with `json` its `data`; exit 0;
+- an answer that is `ok`: its `message`, or with `json` its data as
+  `{"ok": true, …}`; exit 0;
 - one that is not: the `message`; exit 1;
 - one that is a `usage` refusal: `devhub: --tell: <message>` and the hint;
   exit 2;
@@ -337,21 +349,20 @@ print it:
   `cli/attach.go`: `devhub: …`, exit 1).
 
 **While DevHub starts.** The socket is the first thing of a start and what
-answers it the last (`shell/bootstrapShell.ts`). A request that comes in
-between is held, not refused (`main/cli/devhubStart.ts`): the app says `held`
-at once, and the answer on the next line once DevHub has
-started. The command says so on stderr, once, whether it started DevHub
-itself or found it starting, and waits: a person's `devhub .` and an Agent's
-`devhub --tell` alike, on a host too when the connection it is asked over
-outlived the last DevHub. It ends with the start, refused with the failure of
-a start that failed or, when DevHub is quit meanwhile, with that, or after
-`START_LIMIT_MS`; a command that goes
-away meanwhile (Ctrl-C) takes its request back, and nothing is done for it.
-What needs nothing of DevHub is answered at once: a command line that is
-refused, `help`, the asking for `stdin` and `files`, and `ping`, whose answer
-then says `starting`. A `--wait` reads that as DevHub gone: the run that
-had its file open is over. A clipboard request waits without a word, because
-what runs it may take either stream for the text.
+answers it the last (`shell/bootstrapShell.ts`). A request that comes in between
+is held, not refused (`main/cli/devhubStart.ts`): the app says `held` at once,
+and the answer on the next line once DevHub has started. The command says so on
+stderr, once, whether it started DevHub itself or found it starting, and waits:
+a person's `devhub .` and an Agent's `devhub --tell` alike, on a host too when
+the connection it is asked over outlived the last DevHub. It ends with the
+start, refused with the failure of a start that failed or, when DevHub is quit
+meanwhile, with that, or after `START_LIMIT_MS`; a command that goes away
+meanwhile (Ctrl-C) takes its request back, and nothing is done for it. What
+needs nothing of DevHub is answered at once: a command line that is refused,
+`help`, the asking for `stdin` and `files`, and `ping`, whose answer then says
+`starting`. A `--wait` reads that as DevHub gone: the run that had its file open
+is over. A clipboard request waits without a word (`docs/clipboard.md` says
+why).
 
 **While the person is asked.** An Agent started in a pane has its
 Workspace's panes until it has started, and that may wait for the person's
@@ -393,16 +404,15 @@ failed mid-request: the app may have acted on what it read.
 reading it whenever a `-` appears means the command never blocks on a pipe
 nobody writes to when `-` was a value and not the text.
 
-**`pane` and `term`** (`docs/decisions/layout.md`) are not parsed by the
-command line's own reader either: their words are the `:` line's command's,
-read against its declarations (`model/paneCommands.ts`), and the request
-carries `tty`, the command's controlling terminal as its machine names it
-(Linux: `/proc/self/stat`'s `tty_nr`, found under `/dev/pts`; macOS: `ps -o
-tty=`). The words' `self` is the pane of the asking Workspace, on its
-machine, whose PTY has that terminal. No variable says it, so a shell
-started by any build, and every program under it, is known by the pane it
-runs in, and a program in a terminal of its own inside the pane (a nested
-tmux, an editor's terminal) is not mistaken for the pane:
+**`pane` and `term`** (`docs/panes.md`): their words are the `:` line's
+command's, read against its declarations (`model/paneCommands.ts`;
+`docs/keybindings.md`, "The command line"), and the request carries `tty`, the
+command's controlling terminal as its machine names it (Linux: `/proc/self/stat`'s
+`tty_nr`, found under `/dev/pts`; macOS: `ps -o tty=`). The words' `self` is the
+pane of the asking Workspace, on its machine, whose PTY has that terminal. No
+variable says it, so a shell started by any build, and every program under it, is
+known by the pane it runs in, and a program in a terminal of its own inside the
+pane (a nested tmux, an editor's terminal) is not mistaken for the pane:
 
     {"kind":"tell","argv":["term","capture","self"],"cwd":"/w","home":"/h",
      "origin":"…","tty":"/dev/pts/7"}
@@ -432,8 +442,8 @@ report. A terminal on stdin is refused by the command before it reads.
 
 **One build.** The command and the app are one build: the launcher on
 this Mac execs the binary inside the app it was installed from, and a host
-is given the binary of the DevHub that connects to it, keyed by the
-binary's digest. So there is no old command talking to a new app. What holds
+is given the binary of the DevHub that connects to it. So there is no old command
+talking to a new app. What holds
 the two halves together is `cli/testdata/`, which both suites read: the command
 writes its requests and its input there, and the app must take each as it is;
 the app writes its answers, its frames and what both know without saying it
@@ -460,8 +470,8 @@ app reads the connection all along and notices a command that leaves. Input
 sent unasked, or a line that is not input, ends the connection with the last
 frame saying why: a host's command is replaced when DevHub first reaches the
 host after its start ("On a host", below), and for as long as ssh keeps a connection
-(`CONTROL_PERSIST`, `main/runtime/sshOptions.ts`) before that the old one can still reach the new DevHub over the ssh
-connection that outlived the one before.
+(`CONTROL_PERSIST`, `main/runtime/sshOptions.ts`) before that the old one can
+still reach the new DevHub over the ssh connection that outlived the one before.
 
 The command's exit status is `code` (a signal is 128+n). The words are argv,
 never a shell string and never joined; `devhub toolchain -- sh -c 'a && b'` is
@@ -472,93 +482,46 @@ container does not see, is refused. The command closing the connection
 (interrupted, or its pane gone) kills the program; stdout and stderr reach the
 command as two streams and it writes them to its own two.
 
-## Delivery: one mechanism for tmux, bash and the command
-
-`runtime/toolDelivery.ts` carries every tool to hosts. The host receives
-the bytes on a `tar` stdin and installs them under
-`~/.devhub-server/<tool>/<version>/`, and the binary is asked its version
-before and after. That mechanism is the only one, and every tool's bytes
-come from inside the app. Nothing is downloaded at runtime.
-
-- **A bundled tarball** (`BundledArchiveDelivery`): tmux, bash, ripgrep and
-  Node, from `out/host-tools/<os>-<arch>/`, checked against
-  `out/host-tools/manifest.json`. Where each comes from is in
-  `docs/bundled-binaries.md`.
-- **The app itself** (`BundledToolDelivery`): the `devhub` command, from
-  `Resources/app/out/cli/<os>-<arch>/devhub`, checked against
-  `out/cli/SHA256SUMS`, which the build writes beside the binaries. Its
-  version directory is the first 12 hex digits of the digest, so two builds
-  never share a directory and a rebuild of the same source installs nothing.
-  A bare binary rather than a tarball: the install writes it to
-  `bin/devhub` through the same staging directory and rename.
-
-Go builds the command with cgo off, so it runs on glibc and musl alike.
-
-Nothing about the command needs a published asset: the app carries it.
-
 ## Build
 
-`apps/desktop/scripts/build-devhub-cli.mjs` (`build:devhub-cli`, part of
-`pnpm --filter @devhub/desktop build`) runs `go build -trimpath
--ldflags='-s -w'` with `CGO_ENABLED=0` for `darwin-arm64`, `linux-x64` and
-`linux-arm64` into `out/cli/<platform>/devhub`, and writes `SHA256SUMS`.
-`package-nightly.py` copies `out/` whole, so the bundle carries all three.
-Go is a build dependency; `cli/go.mod` states its version and CI's
-`setup-node-pnpm` action installs it from there.
+`apps/desktop/scripts/build-devhub-cli.mjs` (`build:devhub-cli`, part of the
+desktop's `build`) builds the command for this Mac and for the Linux hosts, one
+static file each that runs on glibc and musl alike, into
+`out/cli/<os>-<arch>/devhub`, with their digests in `SHA256SUMS`; the bundle
+carries them all. Go is a build dependency, at the version `cli/go.mod` states.
 
 ## Install on this Mac
 
 **'devhub' コマンドを PATH にインストール** (`install_cli`: the menu bar's DevHub
-menu, or the command line) writes a small script with the socket, the
-profile and the launch command recorded in it, which `exec`s
-`out/cli/<this platform>/devhub` from the running app
-(`main/cli/install.ts`); DevHub writes another on every start beside the
-skills, for its own Agents. Where it went (or why the PATH does not reach it yet) is said as a
-notice, never a native box.
+menu, or the command line) writes a small script with the socket, the profile and
+the launch command recorded in it, which `exec`s the running app's binary
+(`main/cli/install.ts`). It never asks for root: where `/usr/local/bin` is not
+writable it goes to `~/.local/bin`. Where it went, or why the PATH does not reach
+it yet, is said as a notice. Moving or updating the app wants it run again.
 
 ## On a host
 
-`SshRuntime.terminalLauncher` installs the `devhub` tool, writes the
-`devhub` shim in `~/.devhub/terminal/bin-<tag>/` (socket and machine set,
-then `exec` the installed binary), writes the `/devhub` skill, and publishes
-the control socket.
+The command goes to a host as DevHub's other tools do (`docs/remote-ssh.md`,
+"Everything a host is given comes from inside the app"), with two differences
+(`runtime/bundledTool.ts`). It is a bare binary and no tarball, checked against
+`SHA256SUMS`. Its version is that file's own digest, so two builds never share a
+directory, and a rebuild of the same source installs nothing.
+
+`SshRuntime.terminalLauncher` then writes the `devhub` shim in
+`~/.devhub/terminal/bin-<tag>/` (socket and machine set, then `exec` the installed
+binary) and the skills, and publishes the control socket.
 
 ## As the clipboard
 
-`devhub clipboard copy|paste` (`cli/clipboard.go`) is this Mac's clipboard
-from wherever the command runs, and `devhub clipboard --as <tool>` the same
-with the options of `pbcopy`, `pbpaste`, `xclip`, `xsel`, `wl-copy` and
-`wl-paste`, which DevHub puts on a pane's PATH as scripts that run it. A
-copy and a paste are a request each (`clipboard-copy`, `clipboard-paste`), of
-at most `MAX_CLIPBOARD_BYTES`; it never starts DevHub.
-`docs/clipboard.md`.
+`devhub clipboard copy|paste` is this Mac's clipboard from wherever the command
+runs: `docs/clipboard.md`.
 
 ## Timing it
 
-`DEVHUB_TRACE=1` makes the command write, as it exits, one line on stderr
-with the end of each stage in milliseconds since `main`
-(`devhub-trace: connected=… written=… answered=… exit=…`; a second request on
-the same command adds `written#2`, `answered#2`). `scripts/bench-cli.sh`
-runs a set of commands against a running DevHub that many times and prints
-the wall time and the median of each stage — process start, connect, the
-app's answer (its work and the transport, the network on a host), a second
-request, printing — so a regression shows as the stage it is in. It starts
-nothing: point `DEVHUB_CONTROL_SOCKET` at a DevHub on a throwaway profile
-(to ask as a host's pane does, at that host's socket in its `hosts` folder).
-
-## Tests
-
-- `cli/*_test.go` (`pnpm run test:cli`, the `cli` stage of
-  `scripts/test-local.sh`, CI's `checks` job): the argument table and every
-  refusal, `--goto`, path expansion, the request per command, `--tell`'s
-  printing and its `stdin` and `files` round trips (and the files it refuses
-  to send), `--wait` against a fake DevHub that
-  removes the marker or goes away, start-when-not-running with a fake
-  launcher, a request held while DevHub starts, and the request fixture.
-- vitest: the app's half of `tell` (`tell/request.ts`: argv to command,
-  paths, `-`, `help`, refusals), the fixture accepted by
-  `parseControlRequest`, `BundledToolDelivery`, the host install over a real
-  local ssh, the launcher text.
-- The smoke test (`scripts/smoke_packaged_app.py`) requires the three
-  binaries and `SHA256SUMS` in the packaged layout, and drives the started
-  app through the packed binary itself: `--version` and an open.
+`DEVHUB_TRACE=1` makes the command write, as it exits, one line on stderr with the
+end of each stage in milliseconds since `main`. `scripts/bench-cli.sh` runs a set
+of commands against a running DevHub and prints the wall time and the median of
+each stage, so a regression shows as the stage it is in (`scripts/bench_cli.py`
+says how it is run). It starts nothing: point `DEVHUB_CONTROL_SOCKET` at a DevHub
+on a throwaway profile (to ask as a host's pane does, at that host's socket in its
+`hosts` folder).

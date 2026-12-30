@@ -1,5 +1,3 @@
-/** `:s`, `:&`, `:&&`, `:~`, `&`, `g&`. */
-
 import { noGitLines } from "../../gitLines";
 import { describe, expect, it } from "vitest";
 import { vim } from "../../vim.testKit";
@@ -452,5 +450,19 @@ describe(":s///c and the text changing meanwhile", () => {
     expect(v.buffer.getValue()).toBe("xaaa");
     v.keys("y");
     expect(v.buffer.getValue()).toBe("xaaa");
+  });
+});
+
+describe(":s and line breaks", () => {
+  it("\\s takes none of them", () => {
+    const v = vim("|a \n\nb ").keys(":%s/\\s+$//<CR>");
+    expect(v.buffer.getValue()).toBe("a\n\nb");
+  });
+  it("a count takes one after another", () => {
+    const v = vim("|a\nb\nc\nd").keys(":s/\\n//3<CR>");
+    expect(v.buffer.getValue()).toBe("abcd");
+  });
+  it("| in the pattern is the pattern's, after it the next command", () => {
+    vim("|foo\nbar").keys(":%s/foo|bar/x/|1d<CR>").is("|x");
   });
 });

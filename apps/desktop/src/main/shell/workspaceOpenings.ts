@@ -1,15 +1,10 @@
 /**
- * The Workspaces asked for and not open yet
- * (`docs/decisions/window.md`, "A Workspace is on screen from the ask").
+ * The Workspaces asked for and not open yet (`docs/window-and-pages.md`, "A
+ * Workspace being opened").
  *
- * A folder is asked for in one way (`ask`), and there are two moments in the
- * answer: the Workspace is in the model, on its row, which for a machine that
- * takes time is before anything is known of the folder; and it is open. Whoever
- * goes on with a Workspace takes the first; whoever needs its folder waits for
- * the second, here (`whenOpened`).
- *
- * How one that has its row goes is said there. The person who asked and is
- * somewhere else by the time it ends is told by a notice.
+ * There are two moments in the answer: the Workspace is in the model, on its
+ * row, before anything need be known of its folder; and it is open. Whoever
+ * needs the folder waits for the second (`whenOpened`).
  */
 
 import type { Operations } from "./operations.js";
@@ -23,10 +18,7 @@ import {
 import type { AppModel } from "../../model/appModel.js";
 import { DomainErrorCode } from "../../model/domainError.js";
 import type { Workspace } from "../../model/workspace.js";
-import {
-	type WorkspaceId,
-	workspaceId as parseWorkspaceId,
-} from "../../model/ids.js";
+import type { WorkspaceId } from "../../model/ids.js";
 import {
 	goTo,
 	type IntentOutcome,
@@ -47,16 +39,13 @@ import type { BoardNotice, BoardAction } from "./noticeBoard.js";
 import { noticeOf } from "./notices.js";
 import type { AppCoordinator } from "../../model/coordinator.js";
 
-/** Where an opened Workspace's row goes. */
 export type WorkspacePlacement = "automatic" | "below-selection";
 
-/** What is asked for, as `open_folder` has it. */
 export type AskForWorkspace = Omit<
-	Extract<UserIntent, { type: "open_folder" }>,
-	"type"
+	Extract<UserIntent, { kind: "open_folder" }>,
+	"kind"
 >;
 
-/** A Workspace asked for: in the model, and perhaps not open yet. */
 export interface AskedWorkspace {
 	readonly id: WorkspaceId;
 	/**
@@ -68,50 +57,39 @@ export interface AskedWorkspace {
 
 export interface WorkspaceOpeningsPorts {
 	readonly model: () => AppModel;
-	/**
-	 * An intent, answered once everything it started has ended; `began` is told
-	 * the operation it became before anything of it is carried out.
-	 */
 	readonly dispatch: Operations["dispatch"];
-	/** The Workspace an operation is opening that has its row (`AppCoordinator.rowOf`). */
 	readonly rowOf: AppCoordinator["rowOf"];
-	/** What the Sidebar's order goes by, beside the model (`drawnSidebar`). */
 	readonly repositoryOf: RepositoryOf;
 	readonly directOf: DirectOf;
 	readonly keyboard: Pick<KeyboardPlace, "inSidebar">;
-	/** An intent of DevHub's own, nobody waiting for it. */
 	readonly dispatchOwn: Operations["dispatchOwn"];
-	/** A Workspace's name, as its row says it. */
 	readonly labelOf: (workspaceId: WorkspaceId) => string;
 	readonly report: (notice: BoardNotice) => void;
 }
 
 /**
- * Who a `devhub --tell` open is for, as `open_folder` says it: the
- * orchestrator's side's (`managed`) or else the person's (`byPerson`,
- * listed among their rows) — from their shell or an Agent of their own.
+ * Of a `devhub --tell` open. `managed`: the orchestrator's side's. Else the
+ * person's, from their shell or an Agent of their own.
  */
 export function openerOf(managed: true | undefined): WorkspaceOpenedBy {
 	return managed === true ? { managed: true } : BY_PERSON;
 }
 
-/** Whose an opened Workspace is (`open_folder`); neither: DevHub's own open. */
 export type WorkspaceOpenedBy = Pick<AskForWorkspace, "managed" | "byPerson">;
 
 export const BY_PERSON: WorkspaceOpenedBy = { byPerson: true };
 
 export class WorkspaceOpenings {
 	readonly #ports: WorkspaceOpeningsPorts;
-	/** The end of each opening under way that has its row. */
+	/** Of each opening under way that has its row. */
 	readonly #ends = new Map<WorkspaceId, Promise<WorkspaceId>>();
-	/** Those of them that are said (`sayEnd`), however often they were asked for. */
+	/** The ends that are said, however often each was asked for. */
 	readonly #said = new WeakSet<Promise<WorkspaceId>>();
 
 	constructor(ports: WorkspaceOpeningsPorts) {
 		this.#ports = ports;
 	}
 
-	/** Ask for a folder: answered once a Workspace of it is in the model. */
 	async ask(
 		wanted: AskForWorkspace,
 		placement: WorkspacePlacement = "automatic",
@@ -119,7 +97,7 @@ export class WorkspaceOpenings {
 		const anchor =
 			placement === "below-selection" ? this.placementAnchor() : undefined;
 		const before = new Set(this.#ports.model().rows.map((one) => one.id));
-		const asked = await this.#asked({ type: "open_folder", ...wanted });
+		const asked = await this.#asked({ kind: "open_folder", ...wanted });
 		// Only a row this made: one that was there was put there by somebody.
 		if (anchor !== undefined && !before.has(asked.id))
 			this.#placeBelow(asked.id, anchor);
@@ -127,8 +105,8 @@ export class WorkspaceOpenings {
 	}
 
 	/**
-	 * Say how `asked` ends once the person who asked for it is not at it: while
-	 * they are, what is on screen says it.
+	 * Said once the person who asked is not at it: while they are, what is on
+	 * screen says it.
 	 */
 	sayEnd(asked: AskedWorkspace): void {
 		const { id } = asked;
@@ -164,23 +142,22 @@ export class WorkspaceOpenings {
 	}
 
 	/**
-	 * Open again one that could not be, and with it the Agents whose launch
-	 * ended there. How that goes is said on its row and on each of them.
+	 * With the Agents whose launch ended there. How that goes is said on its row
+	 * and on each of them.
 	 */
 	again(id: WorkspaceId): void {
 		const workspace = this.#ports.model().workspace(id);
 		if (workspace?.state.kind !== "failed") return;
 		const intents: UserIntent[] = [
-			{ type: "retry_workspace", workspaceId: id },
+			{ kind: "retry_workspace", workspaceId: id },
 			...workspace.agents
 				.filter((agent) => agent.launch?.kind === "failed")
 				.map((agent) => ({
-					type: "retry_agent_launch" as const,
+					kind: "retry_agent_launch" as const,
 					agentId: agent.id,
 				})),
 		];
 		const [first, ...launches] = intents;
-		// The person's, as every retry is. One refused on the spot is said there.
 		if (first !== undefined)
 			this.#asked(first).then(
 				(asked) => {
@@ -192,7 +169,6 @@ export class WorkspaceOpenings {
 			this.#ports.dispatch(launch).catch(() => undefined);
 	}
 
-	/** Workspace `id` once it is open (`AskedWorkspace.opened`). */
 	async whenOpened(id: WorkspaceId): Promise<WorkspaceId> {
 		const end = this.#ends.get(id);
 		if (end !== undefined) return end;
@@ -207,7 +183,6 @@ export class WorkspaceOpenings {
 		return id;
 	}
 
-	/** Workspace `id`, for an Agent to start in, once it is open. */
 	async launchPlace(id: WorkspaceId): Promise<Workspace> {
 		let workspace: Workspace | undefined;
 		try {
@@ -224,12 +199,9 @@ export class WorkspaceOpenings {
 	}
 
 	/**
-	 * The Workspace a new row opened from the Sidebar's own flows goes under:
-	 * the one the selection is in, its row or one of its Agents.
-	 *
-	 * Nothing for Scratch. It is not one of the ordered rows — it is pinned
-	 * above them — and being in it is being in no Workspace in particular, so
-	 * a folder opened from there lands where it always has.
+	 * The Workspace the selection is in, whose row a new one goes under. None for
+	 * Scratch: it is pinned above the ordered rows, and being in it is being in no
+	 * Workspace in particular.
 	 */
 	placementAnchor(): WorkspaceId | undefined {
 		const model = this.#ports.model();
@@ -240,10 +212,7 @@ export class WorkspaceOpenings {
 		return workspace.id;
 	}
 
-	/**
-	 * Put a row just opened directly under `anchor`, as a drop there would
-	 * (`placeWorkspaceBelow`), and write the order down the way a drop does.
-	 */
+	/** As a drop there would, and written down as one. */
 	#placeBelow(workspaceId: WorkspaceId, anchor: WorkspaceId): void {
 		const { repositoryOf, directOf } = this.#ports;
 		const snapshot = this.#ports.model().snapshot();
@@ -257,12 +226,11 @@ export class WorkspaceOpenings {
 		);
 		if (order === undefined) return;
 		this.#ports.dispatchOwn({
-			type: "reorder_workspaces",
-			order: order.map(parseWorkspaceId),
+			kind: "reorder_workspaces",
+			order,
 		});
 	}
 
-	/** A notice's way to a Workspace: it is selected, with the keys. */
 	show(workspaceId: WorkspaceId): BoardAction {
 		return {
 			label: "表示",
@@ -273,7 +241,6 @@ export class WorkspaceOpenings {
 		};
 	}
 
-	/** `intent` opens a Workspace: it, once it is in the model. */
 	async #asked(intent: UserIntent): Promise<AskedWorkspace> {
 		let row: WorkspaceId | undefined;
 		const settled = this.#ports

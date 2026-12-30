@@ -18,7 +18,6 @@ const NO_BUTTONS = {
 	retry: () => undefined,
 };
 
-/** The notice, with its buttons as their labels. */
 function tailscaleSignInCondition(machine: MachineId, signIn: TailscaleSignIn) {
 	const said = tailscaleSignInNotice(machine, signIn, NO_BUTTONS);
 	return {
@@ -45,16 +44,14 @@ describe("a Tailscale sign-in's notice", () => {
 		expect(condition.summary).toBe(
 			"devbox に接続するには、Tailscale への再サインインが必要です。",
 		);
-		// Tailscale's own words are not the sentence: they are copied.
 		expect(condition.detail).toBeUndefined();
 		expect(condition.technical).toBe(SAID);
-		// The notice's own answer, the page, is the last button.
+		// The notice's own answer is the last button.
 		expect(condition.labels).toEqual([
 			"キャンセル",
 			"login.tailscale.com を開く",
 		]);
-		// Nothing failed: it waits on the person, and is on screen while it
-		// does.
+		// Nothing failed.
 		expect(condition.level).toBe("info");
 		expect(condition.bound).toBe(true);
 	});
@@ -193,7 +190,6 @@ describe("a Tailscale sign-in's notice", () => {
 			"tailscale: failed to fetch next SSH action",
 		);
 		expect(condition.labels).toEqual(["再サインイン"]);
-		// Its own key: putting the waiting notice away does not hide this.
 		expect(condition.key).toBe("tailscale-sign-in-failed:ssh:devbox");
 	});
 });
@@ -217,8 +213,7 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 		said: SAID,
 	};
 
-	/** The sign-ins onto a notice board, as the controller wires them. */
-	function notices(holders: ReturnType<typeof holder>[]) {
+	function signInNotices(...holders: ReturnType<typeof holder>[]) {
 		const opened: string[] = [];
 		const machines = [...holders];
 		const stood: MachineId[] = [];
@@ -246,9 +241,8 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 			standing: (machine) => stood.push(machine),
 			unreachable: (machine, failure) => unreachable.push([machine, failure]),
 		});
-		/** What is on screen: each toast's words, oldest first. */
+		/** Oldest first. */
 		const shown = () => board.toasts().map((toast) => toast.summary);
-		/** Press the button labelled `label` on the toast that says `about`. */
 		const press = (about: string, label: string) => {
 			const toast = board.toasts().find((each) => each.summary.includes(about));
 			if (toast === undefined) throw new Error(`no toast about ${about}`);
@@ -270,15 +264,13 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 	}
 	it("moves a notice from waiting to failed, and takes one down with its machine", () => {
 		const devbox = holder(machineOfHost("devbox"), WAITING);
-		const { notices, board, shown, machines } = notices_(devbox);
+		const { notices, board, shown, machines } = signInNotices(devbox);
 		notices.reconcile();
 		expect(shown()).toEqual([
 			expect.stringContaining("再サインインが必要です"),
 		]);
 		devbox.signIn = { kind: "failed", host: "devbox", reason: "cancelled" };
 		notices.reconcile();
-		// The failure's own toast up, the waiting one's down: two keys, so
-		// putting one away does not hide the other.
 		expect(shown()).toEqual([expect.stringContaining("接続を中止しました")]);
 		expect(board.history().map((entry) => entry.summary)).toEqual([
 			expect.stringContaining("接続を中止しました"),
@@ -291,18 +283,17 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 
 	it("is one toast while it stands, however often the machines move", () => {
 		const devbox = holder(machineOfHost("devbox"), WAITING);
-		const { notices, shown } = notices_(devbox);
+		const { notices, shown } = signInNotices(devbox);
 		for (let round = 0; round < 5; round += 1) notices.reconcile();
 		expect(shown()).toHaveLength(1);
 	});
 
 	it("opens the link it holds, and only an https one", () => {
 		const devbox = holder(machineOfHost("devbox"), WAITING);
-		const { notices, press, opened } = notices_(devbox);
+		const { notices, press, opened } = signInNotices(devbox);
 		notices.reconcile();
 		press("再サインインが必要です", "login.tailscale.com を開く");
 		expect(opened).toEqual(["https://login.tailscale.com/a/1a2b3c"]);
-		// Read from the machine when pressed, never kept in the notice.
 		devbox.signIn = { ...WAITING, url: "http://login.tailscale.com/a/plain" };
 		press("再サインインが必要です", "login.tailscale.com を開く");
 		expect(opened).toEqual(["https://login.tailscale.com/a/1a2b3c"]);
@@ -321,17 +312,16 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 			reason: "cancelled",
 		};
 		const devbox = holder(machineOfHost("devbox"), failed);
-		const refused = new Error("d に到達できませんevbox: Connection refused。");
+		const refused = new Error("devbox に到達できません: Connection refused。");
 		devbox.retryTailscaleSignIn.mockImplementation(() => {
 			devbox.signIn = undefined;
 			return Promise.reject(refused);
 		});
-		const made = notices([devbox]);
+		const made = signInNotices(devbox);
 		made.notices.reconcile();
 		made.press("接続を中止しました", "再サインイン");
 		made.notices.reconcile();
-		// The notice the press was on is gone and nothing latched in its
-		// place: the press's own failure is what answers it.
+		// The notice the press was on is gone, and nothing latched in its place.
 		expect(made.shown()).toEqual([]);
 		await vi.waitFor(() => {
 			expect(made.unreachable).toEqual([["ssh:devbox", refused]]);
@@ -341,7 +331,7 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 	it("takes down only the notice whose sign-in ended, with two waiting at once", () => {
 		const devbox = holder(machineOfHost("devbox"), WAITING);
 		const other = holder(machineOfHost("other"), { ...WAITING, host: "other" });
-		const { notices, shown } = notices_(devbox, other);
+		const { notices, shown } = signInNotices(devbox, other);
 		notices.reconcile();
 		expect(shown()).toEqual([
 			expect.stringContaining("devbox"),
@@ -354,15 +344,12 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 
 	it("keeps a waiting sign-in there while it waits: the person puts it away for as long as it waits, and the history never takes it", () => {
 		const devbox = holder(machineOfHost("devbox"), WAITING);
-		const { notices, board, shown } = notices_(devbox);
+		const { notices, board, shown } = signInNotices(devbox);
 		notices.reconcile();
 		const [toast] = board.toasts();
 		expect(toast?.bound).toBe(true);
-		// The timer never takes it.
 		board.hide(toast?.id ?? -1, "timeout");
 		expect(shown()).toHaveLength(1);
-		// The person does (the close every notice has, noticeBoard rule 9):
-		// away while it still waits, and not an entry of the history.
 		board.hide(toast?.id ?? -1, "person");
 		board.readAll();
 		expect(shown()).toEqual([]);
@@ -382,29 +369,26 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 			reason: "cancelled",
 		});
 		const quiet = holder(machineOfHost("quiet"), undefined);
-		const { notices, board, shown } = notices_(devbox, quiet);
+		const { notices, board, shown } = signInNotices(devbox, quiet);
 		notices.reconcile();
-		// On screen: going there leaves it as it is — one toast.
 		notices.again(machineOfHost("devbox"));
 		expect(shown()).toHaveLength(1);
-		// Put away by the person, it stays away while the machines move…
 		const [toast] = board.toasts();
 		board.hide(toast?.id ?? -1, "person");
 		notices.reconcile();
 		expect(shown()).toEqual([]);
-		// …and comes back, once, when the person goes there.
+		// Going there twice.
 		notices.again(machineOfHost("devbox"));
 		notices.again(machineOfHost("devbox"));
 		expect(shown()).toHaveLength(1);
 		expect(board.toasts()[0]?.id).toBe(toast?.id);
-		// Cleared from the history too, it still did not finish.
+		// Cleared from the history too.
 		board.hide(toast?.id ?? -1, "person");
 		board.clear();
 		notices.reconcile();
 		expect(shown()).toEqual([]);
 		notices.again(machineOfHost("devbox"));
 		expect(shown()).toHaveLength(1);
-		// A machine with nothing standing has nothing to put back.
 		notices.again(machineOfHost("quiet"));
 		notices.again(machineOfHost("nowhere"));
 		expect(shown()).toHaveLength(1);
@@ -413,7 +397,7 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 	it("stands in for the machine's not-answering notice while it stands", () => {
 		const devbox = holder(machineOfHost("devbox"), WAITING);
 		const quiet = holder(machineOfHost("quiet"), undefined);
-		const { notices, stood } = notices_(devbox, quiet);
+		const { notices, stood } = signInNotices(devbox, quiet);
 		notices.reconcile();
 		expect(stood).toEqual(["ssh:devbox"]);
 		expect(notices.stands(machineOfHost("devbox"))).toBe(true);
@@ -421,7 +405,4 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 		devbox.signIn = undefined;
 		expect(notices.stands(machineOfHost("devbox"))).toBe(false);
 	});
-
-	const notices_ = (...holders: ReturnType<typeof holder>[]) =>
-		notices(holders);
 });

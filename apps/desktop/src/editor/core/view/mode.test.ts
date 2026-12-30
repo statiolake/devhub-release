@@ -1,17 +1,10 @@
-/**
- * The engine's read-only view mode: each kept command in a view, a
- * changing key's E21, an action on a free key and an override, a visual
- * range handed over, one cursor.
- */
-
-import { errorMessage } from "../engineCore";
 import { vimError } from "../../../model/vimErrors";
 import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "../builtins";
+import { E21 } from "../vim.testKit";
 import { viewVim } from "../viewVim.testKit";
 import { checkViewActions, type ViewAction } from "./mode";
 
-const E21 = errorMessage(vimError.notModifiable());
 const TEXT = "|one two\nthree four\nfive six\nseven\neight";
 
 /** Review's keys in the file (`extensions.md`, "A view's keys: the view mode"). */

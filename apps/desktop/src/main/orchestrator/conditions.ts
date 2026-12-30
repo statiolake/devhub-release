@@ -39,13 +39,11 @@ export interface KindReading<K extends ConditionKind = ConditionKind> {
 	readonly raise?: (agents: readonly Agent[]) => void;
 }
 
-/** The readings of `KINDS`, as the part that has their source writes them. */
 export type KindReadings<KINDS extends ConditionKind = ConditionKind> = {
 	readonly [K in KINDS]: KindReading<K>;
 };
 
 export interface ConditionsPorts {
-	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "sessionsRead">;
 	readonly store: Pick<TaskStore, "escalation" | "openTaskOf" | "rowStands">;
 	readonly members: Pick<Members, "memberRunning">;
@@ -102,7 +100,6 @@ export class Conditions {
 	}
 }
 
-/** The agent of `agents` that `condition`'s marks name. */
 export function agentOf(
 	condition: Condition,
 	agents: readonly Agent[],
@@ -111,7 +108,6 @@ export function agentOf(
 	return agents.find((one) => one.id === id);
 }
 
-/** Every kind of the ledger read by `reading`. */
 function ofRows(reading: KindReading): KindReadings<RowKind> {
 	const out: Partial<Record<RowKind, KindReading>> = {};
 	for (const kind of ROW_KINDS) out[kind] = reading;

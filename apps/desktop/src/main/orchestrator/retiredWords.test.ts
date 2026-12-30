@@ -13,7 +13,7 @@ const RETIRED_EVENTS = RETIRED_WORDS["orchestrator.events"];
 const FORMS = Object.entries(VERB_CARDS).map(([verb, card]) =>
 	"spelled" in card ? card.spelled : verb.replaceAll("-", " "),
 );
-/** The last word of every settings key: what a sentence calls a key by. */
+/** The last word of each: what a sentence calls a key by. */
 const KEY_NAMES = new Set(
 	settingsOf(SETTINGS_FILE).map(([path]) => String(path.at(-1))),
 );
@@ -25,7 +25,7 @@ const FAMILIES = new Set(
 		.map(family),
 );
 
-/** Whether `name` is one of the event types there are, or a family with one in it. */
+/** Or a family with one in it. */
 const isLiveEvent = (name: string): boolean =>
 	family(name) === "custom" ||
 	(EVENT_TYPES as readonly string[]).includes(name) ||
@@ -35,7 +35,7 @@ const isLiveEvent = (name: string): boolean =>
 const quoted = (said: string): readonly string[] =>
 	[...said.matchAll(/`([^`]+)`/gu)].map(([, name]) => name!);
 
-/** Those of the names quoted in `said` that nothing answers to. */
+/** Those quoted in `said` that nothing answers to. */
 function dead(said: string): readonly string[] {
 	return quoted(said).filter((name) => {
 		if (/^[a-z_]+\.[a-z_*]+$/u.test(name) && FAMILIES.has(family(name)))

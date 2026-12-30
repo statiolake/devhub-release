@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { charterFor } from "../main/orchestrator/orchestratorCharter.js";
-import { LOOSE_COMMITS, UNCOMMITTED } from "./closeInspection.js";
+import { LOOSE_COMMITS, UNCOMMITTED } from "./workAtRisk.js";
 import { KIND_CARDS } from "./escalationKinds.js";
 import {
   IRREVERSIBLE,

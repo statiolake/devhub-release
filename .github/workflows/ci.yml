@@ -3,32 +3,7 @@ name: CI
 # The checks of the public mirror's `main`: once a day, on the snapshot the
 # development repository pushes there (release-mirror.yml), or by hand.
 #
-# This workflow answers one question — is this change broken? — as fast as it
-# can. It does not produce anything anyone downloads: the product build (the
-# speech recogniser, the zip, the release) is the nightly's, and so are the
-# longer tests against that packaged app. See docs/ci.md for the whole
-# pipeline.
-#
-#   Test: static checks and unit tests (Linux) ──────────────────────┐
-#   Tools ──┬─> Test: host tools on a baseline CPU (Linux) ──────────┤  in parallel
-#           └─> Test: app and desktop unit tests (macOS) ────────────┘
-#
-# Tools (tools.yml) builds tmux and bash for the Linux targets, or takes them
-# from the Actions cache when their inputs are unchanged; the macOS job makes
-# its own (.github/actions/mac-tools). It is the run's only macOS job, so that
-# one macOS runner is all the run needs (docs/ci.md).
-#
-# Together the jobs run exactly what `pnpm run check` runs, plus a test build
-# of the app and the app-level tests on it. Nothing here touches the `vscode`
-# submodule: DevHub no longer has one to build (docs/without-vscode.md).
-#
-# Every job runs on the public mirror only (`endsWith(github.repository,
-# '-release')`; jobs that need one of them follow it): the same tree is in
-# the private development repository, which runs no CI and pushes a
-# snapshot of `main` to the mirror once a day (release-mirror.yml,
-# docs/release-mirror.md). A red run is a check, not a gate: nothing waits
-# for it, and its fix is made in the development repository and arrives
-# with the next snapshot. The mirror takes no pull requests.
+# What each job runs, where, and what a red run means: docs/ci.md.
 on:
   push:
     branches: [main]

@@ -7,13 +7,11 @@
 }
 
 /* The surface's own order (`stacking.ts`) stays inside the shell that
-   declares it, under the page's (`tokens.css`, "One stacking order"). */
+  declares it (`docs/rendering-layers.md`). */
 .control-terminal-shell {
   isolation: isolate;
 }
 
-/* Connecting, or failed: the state covers every layer of the dead
-   terminal, its cursor included (`terminal.css`). */
 .control-terminal-shell.terminal-surface-shell > .mac-empty {
   z-index: var(--control-z-state);
 }
@@ -22,14 +20,8 @@
   z-index: var(--control-z-grid);
 }
 
-/* The cursor, in the program's colour (OSC 12) or the
-   theme's `cursor`. Its shape is the program's (`DECSCUSR`): 0 bar, 1 block,
-   2 underline, 3 hollow block. A block shows the text under it painted as the
-   row paints it, in the theme's `cursor_text` (`paintCursorInk`), as Ghostty
-   and the old terminal draw it; not a colour blended over the text, which
-   showed neither colour (a dark cursor on a light ground came out light
-   grey). Without the keys (`data-keys`, `window/paneKeys.ts`, the answer
-   the Editor's caret reads too) any shape is a hollow block, as in Ghostty. */
+/* The cursor (`docs/terminal-mode.md`, "The surface"); `data-shape` is
+  `VtCursor.shape`, `data-keys` `window/paneKeys.ts`'s. */
 .control-cursor {
   position: absolute;
   z-index: var(--control-z-cursor);
@@ -37,8 +29,6 @@
   overflow: hidden;
 }
 
-/* The text under a block, in `cursor_text` (`cursorInk.ts`): a canvas of
-   the grid's cells placed on the text inside the cursor, which cuts it. */
 .control-cursor-ink {
   position: absolute;
   width: 0;
@@ -80,19 +70,14 @@
   display: none;
 }
 
-/* An IME's preedit: a canvas the painter draws as it draws the cells, at
-   the cursor, over it. */
 .control-preedit {
   position: absolute;
   z-index: var(--control-z-preedit);
   pointer-events: none;
 }
 
-/* The keys' and the IME's textarea: at the cursor, so a composition's
-   candidates open there, and invisible. */
-/* The IME's textarea: the preedit's twin, on its cells, so the candidates
-   open at the clause drawn (`grid/imeTextarea.ts` sets its place, font
-   and spacing). On one line, never wrapped or scrolled. */
+/* The keys' and the IME's textarea, invisible: `grid/imeTextarea.ts` sets its
+  place, font and spacing. */
 .control-input {
   position: absolute;
   width: 1px;
@@ -109,8 +94,7 @@
   caret-color: transparent;
 }
 
-/* Scrolled back in its history: where the screen is in all of it, at its
-   right edge, as a scroll bar's thumb. */
+/* Scrolled back in its history: where the screen is in all of it. */
 .control-terminal[data-scrolled-back]::after {
   position: absolute;
   top: calc(var(--history-top) * 100%);
@@ -130,7 +114,6 @@
   transform: translateY(calc(var(--history-top) * -1 * var(--space-3)));
 }
 
-/* The way back to where the program writes (`BackToEnd`), in this order. */
 .control-terminal-shell > .mac-back-to-end {
   z-index: var(--control-z-notice);
 }

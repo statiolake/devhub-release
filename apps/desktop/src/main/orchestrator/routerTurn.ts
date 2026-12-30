@@ -1,8 +1,6 @@
 /**
- * How a turn the router carries itself stands, read off its sends' receipts
- * and the router as it is listed: at it, done, its session gone, its words
- * lost on the way, or silent on them. What is done about it is the pool's
- * (`forks.ts`).
+ * How a turn the router carries itself stands, read off its sends' receipts and
+ * the router as it is listed. What is done about it is the pool's (`forks.ts`).
  */
 
 import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
@@ -47,20 +45,15 @@ export type RouterTurnNow =
 /** What a turn of the router's is read by, while it runs. */
 export interface RouterTurnFacts {
 	readonly sends: readonly RouterReceipt[];
-	/** The router was listed during the turn. */
 	readonly listed: boolean;
 	readonly startedAt: number;
 }
 
 /**
- * A turn the router carries, read off the router as it stands (`agent`,
- * undefined: not listed): over when the router it went to is not the router
- * now (`replaced`), or went (listed during it, and not now, or stopping);
- * when words of it were never taken; when every send was taken, the router's
- * facts reached the last receipt and it is neither at a turn nor still
- * sending; when DevHub's words have waited for it too long (`silentTooLong`) —
- * or, never listed, since the turn began. The two failures are watched
- * whatever the mode, while the network is there.
+ * The turn read off the router as it stands (`agent`, undefined: not listed).
+ * Done once every send was taken, the router's facts reached the last receipt,
+ * and it is neither at a turn nor still sending. The two failures (`untaken`,
+ * `silent`) are watched whatever the mode, while the network is there.
  */
 export function routerTurnNow(
 	{ sends, listed, startedAt }: RouterTurnFacts,

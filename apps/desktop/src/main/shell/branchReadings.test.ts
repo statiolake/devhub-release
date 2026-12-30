@@ -1,9 +1,6 @@
 /**
- * What is known of the branches Workspaces are on, and when it is read again.
- *
  * GitHub itself is a stand-in here (`readBranchStatuses`, tested in
- * `github.test.ts`): what these pin is who is asked about, how old an answer
- * may be for whom, and what a row can say meanwhile.
+ * `github.test.ts`).
  */
 
 import { knownItem } from "../../model/github.testKit.js";
@@ -68,7 +65,6 @@ const issue = (reference: BranchReference, title = "Tidy") => ({
 	pullRequest: undefined,
 });
 
-/** GitHub answering everything asked, as of now. */
 const answering = async function* (references: readonly BranchReference[]) {
 	yield references.map((reference) => ({
 		reference,
@@ -77,7 +73,6 @@ const answering = async function* (references: readonly BranchReference[]) {
 	}));
 };
 
-/** Which Issues each look asked about, in the order asked. */
 const asked = () =>
 	readBranchStatuses.mock.calls.map(([references]) =>
 		references.map(({ issue }) => issue?.number),
@@ -85,10 +80,8 @@ const asked = () =>
 
 /** A look that ends when it is told to. */
 function held() {
-	let end: (answers: readonly Answered[]) => void = () => undefined;
-	const answers = new Promise<readonly Answered[]>((resolve) => {
-		end = resolve;
-	});
+	const { promise: answers, resolve: end } =
+		Promise.withResolvers<readonly Answered[]>();
 	readBranchStatuses.mockImplementationOnce(async function* () {
 		yield await answers;
 	});

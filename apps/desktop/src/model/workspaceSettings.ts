@@ -1,38 +1,18 @@
 /**
  * The settings tree the language servers and extensions are answered from
- * (`docs/language-servers.md`, "The settings tree"), in the layers of
- * `SETTINGS_LAYERS`, lowest first. That table is the one statement of which
- * files there are, whose each is and which DevHub writes; everything else
- * names a layer through it.
+ * (`docs/language-servers.md`, "The settings tree").
  *
- * - **One tree.** VS Code writes a setting as a dotted key
- *   (`"python.analysis.typeCheckingMode": "basic"`) or nested
- *   (`"python": { "analysis": { … } }`); both are the same path here, so
- *   `workspace/configuration`'s `section` (`python.analysis`) and an
- *   extension's `get("python.analysis")` find it either way. As in VS
- *   Code, only a top-level key of its JSON is a dotted path: a key inside
- *   a value is the server's own (`"deno.suggest.imports.hosts": {
- *   "https://deno.land": true }` keeps its host whole). A TOML file's
- *   keys mean what TOML says (`python.analysis.typeCheckingMode = "basic"`
- *   and `[python.analysis]` are the path; a quoted `"python.analysis"` is
- *   one key, and said: `settingsTree`).
- * - **Merged** object by object; any other value (an array included) is
- *   replaced whole by the winning one.
- * - **A repository's layers are read only in a folder the person trusts**
- *   (`main/trust/folderTrust.ts`), whole or not at all. What a server does
- *   with a key is that server's to say, and changes with its releases, so
- *   DevHub keeps no list of keys a repository may not set. The one who reads
- *   the files keeps the rule (`WorkspaceSettings`): what is given here is
- *   taken.
- * - **Language overrides** (`"[python]": { … }`) are not read: a server is
- *   asked by section, not by language. Each is said as a problem.
+ * **A repository's layers are read only in a folder the person trusts**
+ * (`main/trust/folderTrust.ts`), whole or not at all. What a server does with a
+ * key is that server's to say, and changes with its releases, so DevHub keeps
+ * no list of keys a repository may not set. The one who reads the files keeps
+ * the rule (`WorkspaceSettings`): what is given here is taken.
  *
- * Pure: no file is read here (`main/extensionHosts/workspaceSettings.ts`
- * reads them), so the page, the hosts and main share it.
+ * No file is read here, so the page, the hosts and main share it.
  */
 
 import { stringsIn } from "./record.js";
-import { UNTRUSTED_WORD, STARTS_ONCE_TRUSTED } from "./trust.js";
+import { TRUST_IT, STARTS_ONCE_TRUSTED } from "./trust.js";
 import { failureText } from "./failure.js";
 import { DEVHUB_FOLDER } from "./devhubFolder.js";
 import type { JsonObject, JsonValue } from "./jsonValue.js";
@@ -44,14 +24,13 @@ import {
   languageKey,
   type SettingDeclaration,
 } from "./settingLayers.js";
-import type { Reason } from "./refusal.js";
+import { type Reason, Refusal } from "./refusal.js";
 import {
   forWantOfTrust,
   type InRegister,
   type SettingsProblem,
   type UntrustedWords,
 } from "./settingsProblems.js";
-import { Refusal } from "./refusal.js";
 import { isTable, renderKey } from "./tomlValue.js";
 import { plainJson } from "./jsonc.js";
 import {
@@ -63,31 +42,28 @@ import {
   isAbsolutePath,
 } from "./pathNames.js";
 
-/** A layer's settings, nested by the parts of their keys. */
+/** Nested by the parts of their keys. */
 export type SettingsTree = JsonObject;
 
-/** Whose a layer is, which is what decides its place in the order. */
 type SettingsLayerOwner = "extension" | "person" | "repository";
 
 export interface SettingsLayer {
   readonly id: "defaults" | "person" | "vscode" | "devhub";
   /**
-   * Its file as the person is told it: in DevHub's settings directory
-   * (beside `settings.toml`) for the person's, relative to the Workspace's
-   * folder for a repository's. The extension's defaults have none: they
-   * are its manifest's (`servers[].settings`).
+   * Its file as the person is told it: in DevHub's settings directory for the
+   * person's, relative to the Workspace's folder for a repository's. The
+   * extension's defaults have none.
    */
   readonly fileName: string | undefined;
-  /** How its file is read: VS Code's JSON with comments, or TOML. */
   readonly format: "jsonc" | "toml" | undefined;
   readonly owner: SettingsLayerOwner;
-  /** DevHub writes it (`workspace.settings.set`); every other layer is only read. */
+  /** By `workspace.settings.set`; every other layer is only read. */
   readonly written: boolean;
 }
 
 /**
- * The layers of the settings tree, lowest first: a later one wins a key an
- * earlier one also has (objects merged key by key, `mergeSettings`).
+ * Lowest first (`mergeSettings`): the one statement of which files there are,
+ * whose each is and which DevHub writes.
  */
 export const SETTINGS_LAYERS = [
   {
@@ -125,29 +101,26 @@ export type FileLayer = Extract<
   { readonly fileName: string }
 >;
 
-/** The layers that have a file, lowest first. */
+/** Lowest first. */
 export const FILE_LAYERS: readonly FileLayer[] = SETTINGS_LAYERS.filter(
   (layer): layer is FileLayer => layer.fileName !== undefined,
 );
 
-/** Those of them that are in a Workspace's folder, read when it is trusted. */
+/** Read when the Workspace is trusted. */
 export const REPOSITORY_LAYERS: readonly FileLayer[] = FILE_LAYERS.filter(
   (layer) => layer.owner === "repository",
 );
 
-/** The layer whose file is `fileName`, if one's is (`SettingsLayer.fileName`). */
 export function layerOfFile(fileName: string): FileLayer | undefined {
   return FILE_LAYERS.find((one) => one.fileName === fileName);
 }
 
-/** The layer whose file is `fileName`, one there is. */
 export function fileLayer(fileName: string): FileLayer {
   const layer = layerOfFile(fileName);
   if (layer === undefined) throw new Error(`no settings layer has ${fileName}`);
   return layer;
 }
 
-/** The one layer DevHub writes (`workspace.settings.set`). */
 export const WRITTEN_LAYER: FileLayer = (() => {
   const written = FILE_LAYERS.filter((layer) => layer.written);
   if (written.length !== 1)
@@ -164,36 +137,29 @@ function layerFile(id: FileLayer["id"]): string {
 /** The one file DevHub's own settings are in (`configPaths.ts` says where). */
 export const SETTINGS_FILE_NAME = "settings.toml";
 
-/** What a settings file of an earlier DevHub's name is, and what to do with it. */
+/** Of a settings file by an earlier DevHub's name. */
 export const NAMED_BEFORE: InRegister = {
   message: `前の DevHub が使っていた名前の設定ファイルです。今も使う設定があれば ${SETTINGS_FILE_NAME} に書き移して、このファイルは削除してください。`,
-  note: `前の DevHub が使っていた名前のファイル。今も使う設定は ${SETTINGS_FILE_NAME} に書き移し、ファイルは削除する。`,
+  note: `前の DevHub が使っていた名前の設定ファイル。今も使う設定があれば ${SETTINGS_FILE_NAME} に書き移して、このファイルは削除する。`,
 };
 
-/** The person's file, in DevHub's settings directory beside `settings.toml`. */
+/** In DevHub's settings directory, beside `settings.toml`. */
 export const USER_SETTINGS = layerFile("person");
 
 /**
- * A layer's file by a name it no longer has: not read, and said where it
- * is found (old name → the layer's file now), so a file left behind is not
- * quietly ignored.
+ * A layer's file by a name it no longer has: not read, and said where it is
+ * found (`configPaths.ts` says why).
  */
 export const RETIRED_LAYER_FILES: Readonly<Record<string, FileLayer["id"]>> = {
   [`${DEVHUB_FOLDER}/settings.toml`]: "devhub",
 };
 
-/** What is said of a layer's file found by its old name `old`. */
 export function retiredLayerFileText(old: string): string {
   const id = RETIRED_LAYER_FILES[old];
   if (id === undefined) throw new Error(`${old} is not a retired file name`);
   return `読み込みません。${layerFile(id)} の古い名前です。その名前に変えてください`;
 }
 
-/**
- * The tree's files in its order and where each is, for prose that tells
- * the person of it (from `SETTINGS_LAYERS`: whose each is, and which DevHub
- * writes).
- */
 export function settingsFilesWhere(): string {
   const where = (owner: SettingsLayerOwner): string =>
     owner === "person"
@@ -206,10 +172,6 @@ export function settingsFilesWhere(): string {
   )} (あとのものほど優先。DevHub が書くのは \`${WRITTEN_LAYER.fileName}\` だけ)`;
 }
 
-/**
- * The tree's files in its order, for what tells the person of it:
- * `` `editor-settings.toml` < `.vscode/settings.json` < `.devhub/editor-settings.toml` ``.
- */
 export function settingsFilesInOrder(): string {
   return SETTINGS_LAYERS.flatMap((layer) =>
     layer.fileName === undefined ? [] : [`\`${layer.fileName}\``],
@@ -217,8 +179,8 @@ export function settingsFilesInOrder(): string {
 }
 
 /**
- * JSON with comments (`//`, `/* *\/`) and trailing commas, as VS Code
- * writes `settings.json`; a sentence with the line when it is not.
+ * As VS Code writes `settings.json` (`plainJson`); throws a sentence with the
+ * line when it is not.
  */
 export function parseJsonc(text: string): unknown {
   const json = plainJson(text);
@@ -237,8 +199,8 @@ export function parseJsonc(text: string): unknown {
 }
 
 /**
- * `object[key] = value` as a property of its own, whatever `key` is: an
- * assignment to `__proto__` would set the prototype and lose the value.
+ * As a property of its own, whatever `key` is: an assignment to `__proto__`
+ * would set the prototype and lose the value.
  */
 function put(
   object: Record<string, JsonValue>,
@@ -253,7 +215,7 @@ function put(
   });
 }
 
-/** A value of a settings file as a setting: a TOML date as its ISO text. */
+/** A TOML date is its ISO text. */
 function settingValue(value: unknown): JsonValue {
   if (value instanceof Date) return value.toISOString();
   if (Array.isArray(value)) return value.map(settingValue);
@@ -275,9 +237,8 @@ function settingValue(value: unknown): JsonValue {
 }
 
 /**
- * Two trees as one: objects merged key by key, `over` winning every other
- * value. The path of each value one of them replaced in the other goes to
- * `clashes`.
+ * Objects merged key by key, `over` winning every other value. The path of each
+ * value replaced goes to `clashes`.
  */
 export function mergeSettings(
   base: SettingsTree,
@@ -305,7 +266,7 @@ function nested(path: readonly string[], value: JsonValue): SettingsTree {
   return out as SettingsTree;
 }
 
-/** Why `path` names no setting, said after what it was written as; undefined: it may. */
+/** Said after what it was written as; undefined: it may. */
 export function whyNoSetting(path: readonly string[]): string | undefined {
   if (path.includes("__proto__"))
     return "は __proto__ という部分を含みます。DevHub はこれを設定の名前として扱いません";
@@ -314,24 +275,17 @@ export function whyNoSetting(path: readonly string[]): string | undefined {
     : undefined;
 }
 
-/** The tree that holds `value` at the dotted setting `key` (an API's name for it). */
+/** `key`: an API's name for it, its dots the path. */
 export function settingAt(key: string, value: JsonValue): SettingsTree {
   return nested(key.split("."), value);
 }
 
 /**
- * A settings file's object as one tree, as `from`'s format reads it
- * (`SettingsLayer.format`). In VS Code's JSON a top-level dotted key is a
- * path, as VS Code reads it (`"a.b": 1` is `a: { b: 1 }`); a key inside a
- * value is kept whole. In TOML a key is what TOML says: `a.b = 1` and
- * `[a] b = 1` are already the path, and a quoted `"a.b"` is one key with a
- * dot in it, which names no setting at the top level. Said in `problems`,
- * as `from`'s, and left out: a language override (`[python]`; in VS Code's
- * file only something DevHub does not read, in a TOML file a key it does
- * not take), a key that names no setting (an empty part, `a..b` or `""`;
- * a quoted dotted key in TOML), and one with a part `__proto__`. A
- * setting VS Code's file gives twice (`"a.b"` and `"a": { "b" }`) is said
- * too; the later of the two is the one taken.
+ * A settings file's object as one tree, its keys as its format has them: in VS
+ * Code's JSON a top-level dotted key is a path, in TOML a key is what TOML says
+ * (`docs/language-servers.md`, "The settings tree"). What names no setting is
+ * said in `problems` and left out; of a setting given twice the later is taken,
+ * said too.
  */
 export function settingsTree(
   flat: { readonly [key: string]: unknown },
@@ -379,7 +333,7 @@ export function settingsTree(
   return tree;
 }
 
-/** A dotted section of the tree, or all of it; `null` where there is none. */
+/** All of the tree without a `name`; `null` where there is none. */
 export function settingsSection(
   tree: SettingsTree,
   name: string | undefined,
@@ -407,11 +361,10 @@ export const PROGRAM_SETTINGS = [
 
 /**
  * A path setting's value as a program is run from it (POSIX: every place a
- * server runs): `${workspaceFolder}` and a relative path are `folder`'s,
- * and `.`/`..` are folded, so the same text gives the same path to the
- * merge (`programCovered`) and to the host (`interpreters.ts`). One that
- * climbs above `/` keeps its `..`, and is run nowhere: what may run is asked
- * first, and refuses it (`main/extensionHosts/trustGate.ts`, `whyNotRun`).
+ * server runs), so the same text gives the same path to the merge
+ * (`programCovered`) and to the host (`interpreters.ts`). One that climbs above
+ * `/` keeps its `..`, and is run nowhere: what may run is asked first, and
+ * refuses it (`main/extensionHosts/trustGate.ts`, `whyNotRun`).
  */
 export function settingPath(value: string, folder: string): string {
   const named = value.replaceAll("${workspaceFolder}", folder);
@@ -420,18 +373,19 @@ export function settingPath(value: string, folder: string): string {
 }
 
 /**
- * What runs when `PROGRAM_SETTINGS`' `key` says `value`, as the host runs
- * it (`extensionHost/lsp/interpreters.ts`): `ruff.path` the program;
- * `ruff.interpreter` the `ruff` beside that interpreter; the Python ones
- * the interpreter, which Pyright runs.
+ * What runs when `PROGRAM_SETTINGS`' `key` says `value`, as the host runs it
+ * (`extensionHost/lsp/interpreters.ts`). A host of no Workspace has no
+ * `folder`: its values name none (`inAnyFolder`).
  */
-export function programTarget(setting: ProgramSetting, folder: string): string {
-  const path = settingPath(setting.value, folder);
+export function programTarget(
+  setting: ProgramSetting,
+  folder: string | undefined,
+): string {
+  const path = settingPath(setting.value, folder ?? "/");
   if (setting.key !== "ruff.interpreter") return path;
   return joinPath(parentPath(path), "ruff");
 }
 
-/** The text values `PROGRAM_SETTINGS`' key `key` has in `tree` (a list's, or one). */
 export function programValues(tree: SettingsTree, key: string): string[] {
   const value = settingsSection(tree, key);
   return stringsIn(Array.isArray(value) ? value : [value]).filter(
@@ -439,13 +393,12 @@ export function programValues(tree: SettingsTree, key: string): string[] {
   );
 }
 
-/** A `PROGRAM_SETTINGS` key's value a server is given (`host/program`). */
+/** Of a `PROGRAM_SETTINGS` key. */
 export interface ProgramSetting {
   readonly key: string;
   readonly value: string;
 }
 
-/** Each `PROGRAM_SETTINGS` value of `settings` (a list's each), as it is given. */
 export function programSettingsOf(settings: SettingsTree): ProgramSetting[] {
   return PROGRAM_SETTINGS.flatMap((key) =>
     programValues(settings, key).map((value) => ({ key, value })),
@@ -453,49 +406,43 @@ export function programSettingsOf(settings: SettingsTree): ProgramSetting[] {
 }
 
 /**
- * With no folder to look in (the person's tree, a file checked alone): a
- * value that is the Workspace's folder whichever it is — relative, or
- * `${workspaceFolder}`.
+ * Whether a value is the Workspace's folder's, whichever that is: asked where
+ * there is no folder to look in (the person's tree, a file checked alone).
  */
 export function inAnyFolder(value: string): boolean {
   return !isAbsolutePath(value) || value.includes("${workspaceFolder}");
 }
 
-/** What the merge reads of a setting an extension declares: its key in the tree, its type, and whether a language's section may hold it. */
 export type DeclaredSetting = Pick<
   SettingDeclaration,
   "key" | "schema" | "scopes"
 >;
 
 /**
- * What the merge enforces, the one place it is kept. `declared`: the
- * extensions' settings, each a value of its type in every layer. What a
- * server or a part asks of the tree is its own to say, so a key under
- * neither is not judged.
+ * What the merge enforces, of the settings extensions declare and of DevHub's
+ * own. Any other key is a server's or a part's to say, and is not judged.
  */
 export interface TreeRules {
   readonly declared: readonly DeclaredSetting[];
   /**
-   * Whether `settings.toml` declares a value at `path` (`settingsFileHas`),
-   * which DevHub reads there and nowhere else: one in a TOML layer is left
-   * out and said, unless an extension of its table's name declares settings.
-   * With its table alone, whether that is one of `settings.toml`'s: any other
-   * value in it is kept, for a server may ask for it (`editor.tabSize`), and
-   * said as what DevHub itself does not use.
+   * Whether `settings.toml` declares a value at `path`, or, with its table
+   * alone, whether that is one of its tables (`settingsFileHas`);
+   * `docs/language-servers.md`, "The settings tree", has what becomes of one in
+   * a layer.
    */
   readonly own: (path: readonly string[]) => boolean;
   /**
-   * Why a `PROGRAM_SETTINGS` key's value (as written) may not run: the
-   * program it names (`programTarget`) is in a folder or repository not
-   * trusted (`FolderTrust.programsCovered`, which main asks before the
-   * merge); `undefined` when it may. Such a value is taken from no layer,
-   * the person's too. Absent: nothing is judged (a file checked alone has
-   * no folder to judge it in).
+   * Why a `PROGRAM_SETTINGS` key's value (as written) may not run: the program
+   * it names (`programTarget`) is in a folder or repository not trusted
+   * (`FolderTrust.programsCovered`, which main asks before the merge);
+   * `undefined` when it may. Such a value is taken from no layer, the person's
+   * too. Absent: nothing is judged (a file checked alone has no folder to judge
+   * it in).
    */
   readonly programCovered?: (setting: ProgramSetting) => string | undefined;
 }
 
-/** `path` is given in `tree`, as a value or a table (an explicit `null` too). */
+/** An explicit `null` counts. */
 function reaches(tree: SettingsTree, path: readonly string[]): boolean {
   let value: JsonValue = tree;
   for (const part of path) {
@@ -505,7 +452,10 @@ function reaches(tree: SettingsTree, path: readonly string[]): boolean {
   return true;
 }
 
-/** `table` with `value` at `path`, in tables; without it when `undefined`, and a table left empty by that goes too. */
+/**
+ * Without it when `value` is `undefined`, and a table left empty by that goes
+ * too.
+ */
 export function placed<V>(
   table: Readonly<Record<string, V>>,
   [first = "", ...rest]: readonly string[],
@@ -528,12 +478,10 @@ export function placed<V>(
   return out;
 }
 
-/** `tree` without the dotted `key` (a table left empty by it goes too). */
 export function withoutSetting(tree: SettingsTree, key: string): SettingsTree {
   return placed(tree, key.split("."), undefined);
 }
 
-/** Why `key`, naming `value`, a program that may not run (`programCovered`), was not taken. */
 export function programCoveredText(
   setting: ProgramSetting,
   why: string,
@@ -541,42 +489,34 @@ export function programCoveredText(
   return `${JSON.stringify(setting.key)} は ${JSON.stringify(setting.value)} を指していますが、${why}。リポジトリにあるプログラムが実行されてしまうため、使いません`;
 }
 
-/** `forWantOfTrust` with what looking said. */
 function forWantOfTrustSaid(trust: UntrustedWords) {
-  return `${forWantOfTrust(trust)}${"unknown" in trust ? `（${trust.unknown}）` : ""}`;
+  return `${forWantOfTrust(trust)}${trust.kind === "refused" ? `（${trust.refusal}）` : ""}`;
 }
 
-/** When a repository's own settings file is read at all. */
 const READ_ONLY_WHEN =
   "フォルダにある設定ファイルを DevHub が読み書きするのは、";
-export const READ_WHEN_TRUSTED = `${READ_ONLY_WHEN}マスターがそのフォルダを信頼しているときだけです`;
+const readWhenTrustedBy = (whom: string): string =>
+  `${READ_ONLY_WHEN}${whom}そのフォルダを信頼しているときだけです`;
+export const READ_WHEN_TRUSTED = readWhenTrustedBy("マスターが");
 
-/** Where the person trusts a folder, as they are told to. */
-const TRUST_IT = `エディタのステータスバーの「${UNTRUSTED_WORD}」を押すか、${settingsPath("Trust")}で`;
-
-/**
- * Why a repository's own settings file is neither read nor written.
- */
+/** Why a repository's own settings file is neither read nor written. */
 export function untrustedText(trust: UntrustedWords): Reason {
   const why = `${forWantOfTrustSaid(trust)}です。`;
   return {
     message: `${why}${READ_WHEN_TRUSTED}（${settingsPath("Trust")}）`,
-    shown: `${why}${READ_ONLY_WHEN}フォルダを信頼しているときだけです。${TRUST_IT}信頼してください`,
+    shown: `${why}${readWhenTrustedBy("")}。${TRUST_IT}信頼してください`,
   };
 }
 
-/**
- * Why what can run a folder's code is not started there, with what starts it and who can.
- */
+/** Why what can run a folder's code is not started there. */
 export function waitsForTrustText(trust: UntrustedWords): Reason {
   const why = `${forWantOfTrustSaid(trust)}、起動していません。`;
   return {
-    message: `${why}マスターがエディタのステータスバーの「${UNTRUSTED_WORD}」か${settingsPath("Trust")}で${STARTS_ONCE_TRUSTED}`,
+    message: `${why}マスターが${TRUST_IT}${STARTS_ONCE_TRUSTED}`,
     shown: `${why}${TRUST_IT}${STARTS_ONCE_TRUSTED}`,
   };
 }
 
-/** `keys` as each language section of `tree` would hold them: `language.<id>.<key>`. */
 function sectionKeys(tree: SettingsTree, keys: readonly string[]): string[] {
   const sections = tree[LANGUAGE_SECTION];
   if (!isTable(sections)) return [];
@@ -586,10 +526,8 @@ function sectionKeys(tree: SettingsTree, keys: readonly string[]): string[] {
 }
 
 /**
- * A layer's `[language.<id>]` sections as DevHub takes them: each holds
- * only the declared settings that admit the language scope, by their
- * keys; anything else under `language` (a value that is no table, an id
- * that is not one, a key that names no such setting) is left out and
+ * A layer's `[language.<id>]` sections hold only the declared settings that
+ * admit the language scope; anything else under `language` is left out and
  * said. The section is DevHub's: no server's setting is read there.
  */
 function languageSections(
@@ -641,7 +579,7 @@ function languageSections(
     : { ...rest, [LANGUAGE_SECTION]: out };
 }
 
-/** A TOML layer's tree without what is DevHub's own (`TreeRules.own`), said by table. */
+/** `tree` without what is DevHub's own (`TreeRules.own`), said by table. */
 function withoutOwn(
   tree: SettingsTree,
   { declared, own }: Pick<TreeRules, "declared" | "own">,
@@ -683,7 +621,7 @@ function withoutOwn(
   return kept;
 }
 
-/** `value` with only the values in it that `keep` takes, by their path; nothing where none is left. */
+/** Only the values in it that `keep` takes; nothing where none is left. */
 function pruned(
   value: JsonValue,
   at: readonly string[],
@@ -698,7 +636,6 @@ function pruned(
   return Object.keys(out).length === 0 ? undefined : out;
 }
 
-/** Each leaf of `tree` by its dotted key (a table is walked, any other value is a leaf). */
 function leaves(
   tree: SettingsTree,
   at: readonly string[],
@@ -711,13 +648,11 @@ function leaves(
 }
 
 /**
- * The tree from its layers' files, each as its file gave it (parsed by the
- * caller, which holds the TOML parser and knows what to put in for one
- * that does not read; `undefined`: nothing), in `SETTINGS_LAYERS`' order.
- * What a file gives that names no setting is said in `problems`, and so is
- * a program it may not name (`programCovered`), which is left out: this is
- * the one place that rule is kept. The extension's defaults are not here:
- * the server puts them under (`server.ts`).
+ * The tree from its layers' files, each as its file gave it, parsed by the
+ * caller, which knows what to put in for one that does not read. A program a
+ * file may not name (`programCovered`) is said in `problems` and left out: this
+ * is the one place that rule is kept. The extension's defaults are not here:
+ * the server puts them under (`extensionHost/lsp/server.ts`).
  */
 export function workspaceSettings(
   layers: {
@@ -766,12 +701,12 @@ export function workspaceSettings(
         if (!reaches(own, path)) continue;
         const value = settingsSection(own, key);
         const checked = checkValue(schema, value);
-        if (!("error" in checked)) continue;
+        if (checked.kind === "ok") continue;
         own = withoutSetting(own, key);
         problems.push({
           file: layer.fileName,
           kind: "key",
-          message: `${key}: ${checked.error}（使いません）`,
+          message: `${key}: ${checked.refusal.reason}（使いません）`,
         });
       }
     tree = mergeSettings(tree, own);

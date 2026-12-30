@@ -1,60 +1,17 @@
 /**
- * The order workspaces are in.
+ * The order Workspaces are in, wherever they are listed or stepped through: the
+ * projection carries it (`snapshotWire`), and nobody sorts them a second time.
  *
- * **There is one order, and this is it.** It used to be applied in the Sidebar
- * component, so the sidebar drew one list while `Cmd+Q Cmd+N`, `Cmd+Q ]` and
- * `Cmd+Q 0..9` stepped through another — the order folders happened to be
- * opened in. Two orders for one list is two answers to "which row is next",
- * and only one of them was ever the one on screen. So the projection carries
- * the order now (`snapshotWire`), every reader takes the array as it comes,
- * and nobody sorts anything a second time.
+ * The automatic order keeps a repository's worktrees together, the repository
+ * first (git gives them all the same main worktree), and is by name otherwise,
+ * since a person looking for a row is looking for a name.
  *
- * They used to appear in the order their folders happened to be opened, which
- * for anybody using worktrees is no order at all: a repository, something
- * unrelated, and then two worktrees of the first one, three rows apart from the
- * thing they are worktrees of.
- *
- * Two rules, and the second follows from the first.
- *
- * **A repository keeps its worktrees.** They are the same repository checked
- * out in several places — git says so, and says it by giving them all the same
- * main worktree — so they sit together, with the repository itself at the top
- * of its own group. A worktree whose repository is not open is still a group;
- * it simply has no head.
- *
- * **Everything else is by name.** Groups against each other, and worktrees
- * within a group, because a person looking for a row is looking for a name and
- * an order they cannot predict is one they have to read all of.
- *
- * Nothing here knows about git. The identity arrives as a string per workspace
- * and is compared for equality — which is the whole of what "the same
- * repository" means once git has answered.
- *
- * # The order is a fact the person can set
- *
- * Those two rules are the *automatic* order, and it is what a list nobody has
- * arranged is in. A person who drags a row, or presses `Alt+↑`, is saying
- * something the automatic rule cannot: that this repository belongs above that
- * one for a reason no name or git relation knows about. So the model keeps an
- * **explicit order** — workspace ids, top to bottom — and this is where the two
- * meet.
- *
- * **The explicit order is a permutation request, never a second grouping.**
- * The merge takes the automatic list, permutes it by whatever the explicit
- * order names, and then re-imposes the grouping on the result. That is what
- * makes a worktree unable to leave its repository no matter what the state file
- * says: an explicit order that tried to separate them produces a list where
- * they are still together, rather than a broken sidebar. There is no case here
- * for "the order is invalid", because there is no order this cannot read.
- *
- * **A row the explicit order does not name lands where the automatic rule
- * would put it.** Not at the end: a worktree opened five minutes after its
- * repository was dragged to the top belongs under that repository, which is
- * exactly what the automatic rule says about it and exactly what nobody wants
- * to have to say again by hand. So each unnamed row is inserted after the row
- * that precedes it automatically. A file with no explicit order at all is
- * therefore the automatic order, unchanged — which is what every state file
- * written before this existed loads as.
+ * What the person arranged (`EntryOrder`) permutes it and is never a second
+ * grouping: the grouping is put back on the result, so no state file can part a
+ * worktree from its repository, and there is no order this cannot read. A row
+ * it does not name goes after the one it follows automatically, not last: a
+ * worktree opened after its repository was dragged to the top belongs under
+ * that repository.
  */
 
 import { moved } from "./moved.js";
@@ -64,42 +21,30 @@ import type { Sent } from "./sent.js";
 import type { WorkspaceSnapshot } from "./appModel.js";
 
 /**
- * What ordering needs to know about a workspace. Grouping asks its `key`
- * rather than its path, because it is an identity question, and `/src/api` on
- * two machines is two workspaces that must not be folded into one group. A
- * local workspace's key *is* its path, which is what lets it be compared
- * against the main worktree git names below.
+ * What ordering needs to know of a Workspace: its `key` rather than its path
+ * (`WorkspaceLocation`), which a local one's main worktree, as git names it, is
+ * compared against.
  */
 export type OrderableWorkspace = Sent<
   WorkspaceSnapshot,
   Record<"id" | "label" | "key", true>
 >;
 
-/** What moving one among rows already in order asks: which it is, and its group. */
 type GroupedWorkspace = Omit<OrderableWorkspace, "label">;
 
 /**
- * The order a person put the rows in: workspace ids, top to bottom.
- *
- * Empty means nobody has arranged anything, which is the automatic order. An id
- * naming a workspace that is not open is ignored rather than refused — a
- * workspace closed and reopened should come back where it was, and a state file
- * that outlives a folder is the ordinary case, not a corruption.
+ * The order a person put the rows in, top to bottom; empty: nobody has. An id
+ * whose Workspace is not open is passed over rather than refused: closed and
+ * opened again, it comes back where it was.
  */
 export type EntryOrder = readonly WorkspaceId[];
 
-/** A row that is moved among its like: a Workspace's, or an Agent's in one. */
 export type RowId = AgentId | WorkspaceId;
 
 /**
- * Which group a workspace is in, as one string.
- *
- * The repository's main worktree when git named one, and otherwise the
- * workspace's own key — a folder that is not a repository, or one whose git
- * could not be read this round, is a group of one and never merges with
- * anything. It is exported because the sidebar has to know which drops are
- * legal and the chords have to know what a row moves among, and a second
- * answer to "which group is this in" is a second answer waiting to disagree.
+ * Which group a Workspace is in. A folder that is not a repository, or one
+ * whose git could not be read this round, is a group of one and never merges
+ * with anything.
  */
 export function groupKeyFor(
   workspaceKey: string,
@@ -108,14 +53,6 @@ export function groupKeyFor(
   return mainWorktree ?? workspaceKey;
 }
 
-/**
- * The automatic order: groups by name, worktrees under their repository.
- *
- * The whole of the rule this file started as, kept apart from the explicit
- * order so that "where would this row go on its own" stays a question with one
- * answer — it is what an unnamed row is placed by, and what an empty explicit
- * order comes out as.
- */
 function automaticOrder<T extends OrderableWorkspace>(
   workspaces: readonly T[],
   groupKeyOf: (workspace: T) => string,
@@ -130,8 +67,7 @@ function automaticOrder<T extends OrderableWorkspace>(
 
   const ordered = [...groups.entries()].map(([key, members]) => {
     const sorted = [...members].sort((left, right) => {
-      // The repository itself leads its own group, whatever it is called: it is
-      // the thing the others are checkouts of.
+      // The repository itself leads its own group, whatever it is called.
       if (left.key === key) return -1;
       if (right.key === key) return 1;
       return byName(left.label, right.label);
@@ -139,22 +75,13 @@ function automaticOrder<T extends OrderableWorkspace>(
     return sorted;
   });
 
-  // A group sorts by the name of whatever leads it — the repository when it is
-  // open, and otherwise the first worktree, which is the name a person reading
-  // the list actually sees at the top of that group.
+  // By the name a person sees at the top of the group.
   ordered.sort((left, right) =>
     byName(left[0]?.label ?? "", right[0]?.label ?? ""),
   );
   return ordered.flat();
 }
 
-/**
- * The explicit order, with everything it does not name folded back in.
- *
- * Each unnamed row goes immediately after whatever preceded it automatically,
- * which is how a newly opened worktree lands under its repository rather than
- * at the bottom of a list somebody arranged last week.
- */
 function mergeOrder<T extends OrderableWorkspace>(
   automatic: readonly T[],
   explicit: EntryOrder,
@@ -187,11 +114,8 @@ function mergeOrder<T extends OrderableWorkspace>(
 }
 
 /**
- * The rows of one group, in the order they were left in, repository first.
- *
- * The one place the grouping invariant is enforced, and it is enforced by
- * construction rather than checked: whatever order arrives, what comes out has
- * every group contiguous and every repository at the head of its own.
+ * Whatever order arrives, every group contiguous and every repository at the
+ * head of its own.
  */
 function regroup<T extends OrderableWorkspace>(
   merged: readonly T[],
@@ -214,14 +138,10 @@ function regroup<T extends OrderableWorkspace>(
 export function orderWorkspaces<T extends OrderableWorkspace>(
   workspaces: readonly T[],
   /**
-   * The repository a workspace belongs to, as its main worktree's path.
-   *
-   * Absent for a workspace that is not a repository, or one whose git could not
-   * be read this round — both of which stand alone, keyed by their own root, so
-   * a failed read never merges two unrelated rows.
+   * The path of its repository's main worktree; undefined: not known
+   * (`groupKeyFor`).
    */
   mainWorktreeOf: (workspace: T) => string | undefined,
-  /** What the person arranged, if they have. See `EntryOrder`. */
   explicit: EntryOrder = [],
 ): readonly T[] {
   const groupKeyOf = groupKeyBy(mainWorktreeOf);
@@ -230,10 +150,9 @@ export function orderWorkspaces<T extends OrderableWorkspace>(
   return regroup(mergeOrder(automatic, explicit), groupKeyOf);
 }
 
-/** Up the list, or down it. There is no third answer. */
+/** Up the list, or down it. */
 export type MoveDirection = -1 | 1;
 
-/** A group of rows as they are drawn: contiguous, repository first. */
 function groupsOf<T extends GroupedWorkspace>(
   ordered: readonly T[],
   groupKeyOf: (workspace: T) => string,
@@ -251,24 +170,13 @@ function groupsOf<T extends GroupedWorkspace>(
 }
 
 /**
- * Where a row may be dropped, and where it may not.
- *
- * **A row moves among its siblings, and which rows those are is one rule read
- * two ways.** The row that leads a group — the repository, or the first
- * worktree when the repository is not open — *is* the group as far as moving
- * goes, so it moves among the other groups and takes its worktrees with it;
- * that is what makes "a repository keeps its worktrees" survive being
- * rearranged. Any other member moves within its own group, and never above the
- * repository, because a worktree over its repository is a list the grouping
- * rule would silently undo.
- *
- * So the siblings of a row are: the group heads, if it is one; otherwise the
- * rest of its group. That is what the sidebar highlights as it drags, and it is
- * what one press of `Alt+↑` steps through — the same sentence, so a drop nobody
- * is allowed to make is a step the keyboard cannot take either.
+ * The rows a row moves among: those the Sidebar highlights as it drags, and
+ * `Alt+↑` steps through. The row that leads a group is the group: it moves
+ * among the other heads and takes its worktrees with it. Any other moves within
+ * its own group, and never above the repository, which the grouping would undo.
  */
 export function siblingsOf<T extends GroupedWorkspace>(
-  /** The rows exactly as they are drawn — what `orderWorkspaces` returned. */
+  /** As `orderWorkspaces` returned them. */
   ordered: readonly T[],
   mainWorktreeOf: (workspace: T) => string | undefined,
   workspaceId: WorkspaceId,
@@ -281,30 +189,19 @@ export function siblingsOf<T extends GroupedWorkspace>(
   const group = groups[at];
   if (!group) return [];
   if (group[0].id === workspaceId) return groups.map((one) => one[0]);
-  // The head slot is the repository's, when the repository is open. With no
-  // repository open the first worktree holds it only by being first, so another
-  // worktree may take it — and then that one is what moves the group.
+  // The head slot is the repository's, when it is open. Otherwise the first
+  // worktree holds it only by being first, so another may take it, and then
+  // that one is what moves the group.
   return groupKeyOf(group[0]) === group[0].key ? group.slice(1) : group;
 }
 
 /**
- * Put a row above another one, and say what the whole order then is.
+ * The whole order with a row put in front of its sibling `before`; `before`
+ * undefined: last, the one gap no row can name. Undefined when the move may not
+ * be made, or would leave the list as it is.
  *
- * The primitive both gestures are: a drop is this with the row the pointer is
- * above, and a step is this with the sibling one place over. `before` names the
- * sibling the row should land in front of, and `undefined` means last —
- * a list has one more gap than it has rows, and the gap at the bottom is the
- * one no row can name.
- *
- * `undefined` comes back when the move is not one that may be made: a row that
- * is not here, a `before` that is not one of its siblings, or a placement that
- * would leave the list exactly as it is. A no-op is a real answer, and the
- * caller's whole check.
- *
- * The result is the *whole* list, not a patch. Once a person has arranged
- * anything, the explicit order is the answer to where every open row goes; a
- * partial order would leave the rest to be merged against an automatic list
- * that has just been contradicted.
+ * The whole list, not a patch: a partial order would leave the rest to be
+ * merged against an automatic list that has just been contradicted.
  */
 export function placeWorkspace<T extends GroupedWorkspace>(
   ordered: readonly T[],
@@ -322,8 +219,6 @@ export function placeWorkspace<T extends GroupedWorkspace>(
   const group = groups[at];
   const leads = group[0].id === workspaceId;
 
-  // Whichever list this row moves in, moving is the same three lines: take it
-  // out, work out where the gap it named now is, and put it back there.
   const lane = leads ? groups : group;
   const laneAt = leads ? at : group.findIndex((one) => one.id === workspaceId);
   const idOf = (entry: T[] | T): WorkspaceId =>
@@ -346,28 +241,14 @@ export function placeWorkspace<T extends GroupedWorkspace>(
 }
 
 /**
- * Put a row just opened directly below the row the person was in.
- *
- * Opening a folder from the Sidebar's own flows (`Cmd+Q F`, the picker, New
- * Project, Clone) is usually opening it *next to* what one is working on, and
- * the automatic rule would put it wherever its name sorts — one more row to
- * drag back. So it lands under `anchorId`, by the same primitive a drop is
- * (`placeWorkspace`), which means the grouping rule still has the last word:
- *
- * - A row that is a group of its own (any folder that is not a worktree of an
- *   open repository) goes right after the anchor's group — after the anchor
- *   itself when that is a group of one, and after the anchor's repository and
- *   its worktrees otherwise, because a group cannot be split.
- * - A worktree that joined an open repository's group stays in that group,
- *   where the automatic rule put it. It moves to just below the anchor only
- *   when the anchor is in the same group.
- *
- * `undefined` when there is nothing to do: the row or the anchor is not one
- * of `ordered`, the row is the anchor, or it is already where this would put
- * it. The result, like every placement's, is the whole order.
+ * The whole order with a row just opened put below the row the person was in,
+ * where the automatic rule would put it wherever its name sorts. A group cannot
+ * be split: a row that is a group of its own goes after the anchor's whole
+ * group, and a worktree stays in its repository's, moved to below the anchor
+ * only when that is in it too. Undefined when there is nothing to do.
  */
 export function placeWorkspaceBelow<T extends GroupedWorkspace>(
-  /** The rows exactly as they are drawn, the new one among them. */
+  /** As they are drawn, the new one among them. */
   ordered: readonly T[],
   mainWorktreeOf: (workspace: T) => string | undefined,
   workspaceId: WorkspaceId,
@@ -404,13 +285,8 @@ export function placeWorkspaceBelow<T extends GroupedWorkspace>(
 }
 
 /**
- * One row, one step among its siblings.
- *
- * A step up is a drop in front of the sibling above; a step down is a drop in
- * front of the one two below, which is the gap after the sibling below — the
- * same primitive, so there is no second idea of what a legal move is. It is
- * `undefined` at either edge: there is nowhere for the top row to go, and
- * wrapping would make one keystroke jump the length of the sidebar.
+ * One step among its siblings. Undefined at either edge: wrapping would make
+ * one keystroke jump the length of the Sidebar.
  */
 export function moveWorkspace<T extends GroupedWorkspace>(
   ordered: readonly T[],
@@ -431,11 +307,8 @@ export function moveWorkspace<T extends GroupedWorkspace>(
 }
 
 /**
- * The gap one step over, as the id in front of it.
- *
- * `"none"` where there is no such gap, which is `undefined`'s job taken by
- * something else: `undefined` already means the gap at the bottom, and the two
- * are not the same answer.
+ * The gap one step over, as the id in front of it; undefined: the gap at the
+ * bottom; `"none"`: there is no such gap.
  */
 function stepTarget<Id extends string>(
   ids: readonly Id[],
@@ -444,22 +317,14 @@ function stepTarget<Id extends string>(
 ): Id | undefined | "none" {
   if (direction === -1) return at === 0 ? "none" : ids[at - 1];
   if (at >= ids.length - 1) return "none";
-  // Past the neighbour below: the gap after it, which the row two down names,
-  // and which is the bottom gap when there is no row two down.
+  // The gap after the neighbour below.
   return at + 2 < ids.length ? ids[at + 2] : undefined;
 }
 
 /**
- * An Agent's siblings are the Agents of its own workspace drawn with it
- * (`lane`, `agentLane`), and that is all; what comes back is the order of all
- * of the workspace's (`agentIds`). The gap at the end of the lane is after its
- * last row, whatever of the workspace's stands elsewhere.
- *
- * Unlike a workspace's, an Agent's order needs nothing written down beside it.
- * The list *is* the order — the model keeps its Agents in a list, the state
- * file writes that list out in order, and loading puts them back in it — so
- * moving one is moving it, and a file from before this existed loads as the
- * order the Agents were created in, which is what it has always meant.
+ * The order of all of the Workspace's Agents (`agentIds`) with one moved among
+ * those drawn with it (`lane`, `agentLane`). The gap at the end of the lane is
+ * after its last row, whatever of the Workspace's stands elsewhere.
  */
 export function placeAgent(
   agentIds: readonly AgentId[],
@@ -492,7 +357,6 @@ export function moveAgent(
   return placeAgent(agentIds, lane, agentId, before);
 }
 
-/** The group a workspace is in, its main worktree told by `mainWorktreeOf`. */
 const groupKeyBy =
   <T extends GroupedWorkspace>(
     mainWorktreeOf: (workspace: T) => string | undefined,
@@ -500,7 +364,7 @@ const groupKeyBy =
   (workspace: T): string =>
     groupKeyFor(workspace.key, mainWorktreeOf(workspace));
 
-/** The rows by their groups, and the group `workspaceId` is in (-1: none). */
+/** `at`: the group `workspaceId` is in; -1: none. */
 function groupedWith<T extends GroupedWorkspace>(
   ordered: readonly T[],
   mainWorktreeOf: (workspace: T) => string | undefined,
@@ -520,9 +384,8 @@ export function placeInGap(at: number, gap: number): number {
 }
 
 /**
- * `lane` with the row at `at` taken out and put back in the gap before the
- * one at `gap` (its length: after the last). Undefined where that is where it
- * already stands, or a place above `floor`, which no row may take.
+ * `lane` with the row at `at` put in the gap before the one at `gap`. Undefined
+ * where it already stands there, or above `floor`, which no row may take.
  */
 function movedBefore<T>(
   lane: readonly T[],

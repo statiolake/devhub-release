@@ -1,21 +1,9 @@
 /**
- * DevHub's colour themes: a terminal palette each, the way Ghostty's are —
- * sixteen ANSI colours, the background and foreground, the cursor and the
- * text under it, the selection — and everything DevHub paints is derived from
- * the one the settings select.
- *
- * - **Built in**: DevHub's own two (`devhubThemes.ts`) and the permissively
- *   licensed part of iTerm2-Color-Schemes (`builtinThemes.generated.ts`,
- *   `distribution/licenses/iTerm2-Color-Schemes.txt`), the collection Ghostty
- *   ships.
- * - **Custom**: `[themes.<name>]` tables in `settings.toml`, the same fields;
- *   one named like a built-in theme replaces it.
- * - **Selected** by `[appearance] theme`: one name for both appearances, or
- *   `light:<name>,dark:<name>`, as Ghostty spells it, the half chosen by the
- *   appearance DevHub is in (`appearance.mode`).
- *
- * Derived from it (`shellPaletteOfTheme` and `editorRoles.ts`): DevHub's
- * window and pages, and the Editor. Its terminals wear the theme itself.
+ * DevHub's colour themes (`docs/themes.md`): a terminal palette each, the way
+ * Ghostty's are, and everything DevHub paints is derived from the one the
+ * settings select. The built-in ones are DevHub's own two (`devhubThemes.ts`)
+ * and the permissively licensed part of iTerm2-Color-Schemes, the collection
+ * Ghostty ships (`builtinThemes.generated.ts`).
  */
 
 import type { CustomThemeConfig } from "../configTables/themes.js";
@@ -59,17 +47,15 @@ export interface Theme {
   readonly palette: readonly string[];
 }
 
-/** Where a theme in the catalog comes from. */
 export type ThemeOrigin = "devhub" | "builtin" | "custom";
 
 export interface CatalogTheme extends Theme {
   readonly origin: ThemeOrigin;
 }
 
-/** `dark` or `light`, by the theme's background. */
+/** By the theme's background. */
 export type ThemeKind = "dark" | "light";
 
-/** One theme that can be worn, for a list to choose from. */
 export interface AvailableTheme extends Pick<CatalogTheme, "name" | "origin"> {
   readonly kind: ThemeKind;
 }
@@ -106,7 +92,6 @@ export function builtinThemes(): readonly CatalogTheme[] {
   return builtins;
 }
 
-/** The built-in themes and the person's own, looked up by name. */
 export class ThemeCatalog {
   private readonly byName = new Map<string, CatalogTheme>();
   private readonly byFold = new Map<string, CatalogTheme>();
@@ -137,10 +122,8 @@ export class ThemeCatalog {
 }
 
 /**
- * A custom theme's colours, with the optional ones filled in the way a
- * terminal would: the cursor is the foreground, the text under it the
- * background, the selection a quarter of the way from the background to the
- * foreground.
+ * A custom theme's colours, with the optional ones filled in the way a terminal
+ * would (`docs/themes.md`, "Your own").
  */
 export function completeTheme(fields: CustomThemeConfig): Theme {
   const background = normalizeHex(fields.background);
@@ -168,22 +151,9 @@ export function completeTheme(fields: CustomThemeConfig): Theme {
   };
 }
 
-// ----- what DevHub paints with it
-
 /**
- * The shell's palette: DevHub's window and every page.
- *
- * - `surface` is the theme's background: content sits on the same ground as
- *   the terminal beside it.
- * - `chrome` (the Sidebar, the title band, the window behind) is the background moved 0.04 in OKLCH lightness — darker, as an editor's
- *   side bar usually is, or lighter on a ground already near black, where
- *   darker would not show. Same hue: a frame, not a second colour.
- * - `ink` is the foreground.
- * - `accent` is the theme's blue (ANSI 4, or bright blue 12 when that reads
- *   better), lifted to 4.5:1 on the surface if it has to be, since DevHub's
- *   accent is mostly read as ink: links, the selected mark, focus rings.
- * - `accentInk`, drawn on the accent, is whichever of the background and the
- *   foreground holds more contrast on it.
+ * The palette of DevHub's window and every page (`docs/themes.md`, "What is
+ * derived from it").
  */
 export function shellPaletteOfTheme(theme: Theme): ShellPalette {
   const base = themeKindOf(theme);
@@ -200,11 +170,10 @@ export function shellPaletteOfTheme(theme: Theme): ShellPalette {
   const picked = clearer(blue, brightBlue, ground);
   const accent = withContrast(picked, ground, TEXT_CONTRAST);
   const accentInk = clearer(ground, theme.foreground, accent);
-  // The Editor's own severity roles (`extensionRoles`), read as ink on the
-  // ground: the same red in a squiggle, a notice and a failed tool. 5.1:1
-  // on the ground, so it still reads at 4.5:1 on its own faint wash (an
-  // inline diagnostic's, a badge's): 5:1 left a light theme's warning at
-  // 4.49 there.
+  // The Editor's own severity roles, read as ink on the ground: the same red in
+  // a squiggle, a notice and a failed tool. 5.1:1 on the ground, so it still
+  // reads at `TEXT_CONTRAST` on its own faint wash (an inline diagnostic's, a
+  // badge's): 5:1 left a light theme's warning at 4.49 there.
   const roles = extensionRoles(theme);
   const severity = (color: string) => withContrast(color, ground, 5.1);
   return {

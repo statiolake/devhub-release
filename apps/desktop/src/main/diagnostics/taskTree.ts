@@ -1,48 +1,8 @@
 /**
- * Every process DevHub has, attributed to the thing a person thinks in.
- *
- * `ps` knows each process's parent and its memory; Electron knows which of
- * them are its own and what each is for; the PTY server knows which PTY is
- * whose. None of them
- * alone can say "this Workspace costs 2 GB" — joining them is this file, and
- * the join is a pure function of one reading of each, so it is tested on a
- * fixture rather than on a machine.
- *
- * # Attribution
- *
- * A process is attributed by the nearest pid DevHub *knows* — an **anchor** —
- * and then by the process tree under it:
- *
- * - every PTY of this DevHub's (`PtyServer.processes`): a Workspace's
- *   terminal (a resident of its layout: its shell and what runs in it) and
- *   an Agent's (its CLI, or a GUI Agent's host and app-server), by the
- *   Agent's id;
- * - the PTY server itself and its clients (DevHub's machine stream), with
- *   whatever else runs on it — another DevHub's PTYs, a session of an
- *   older build's not taken in yet;
- * - Electron's own processes — main, GPU, utilities, DevHub's pages — as
- *   DevHub, each **without** what it started: main starts everything, so its
- *   subtree is the whole app.
- *
- * A walk down a subtree stops at another anchor, so the most specific owner
- * wins: a CLI is its Agent's even though main is its ancestor. What is left under one of Electron's processes once every anchor
- * has been placed — a `git`, an `ssh`, a helper — is **Other**, said with
- * what started it.
- *
- * # Aggregation
- *
- * A row's memory, CPU and process count are its own plus everything under
- * it, so a Workspace's total is its terminals and its Agents.
- * Memory is two figures: the **footprint**, what a process costs wherever
- * its pages are (macOS's physical footprint, Activity Monitor's "Memory":
- * compressed and swapped pages included, shared frameworks not; Linux's
- * `VmRSS + VmSwap`), and what of it is **in RAM** now. Without a reading of
- * either (`memory` absent for a pid) both are the resident set `ps`
- * reports. See `docs/task-manager.md`.
- *
- * Left out: zombies (they hold no memory, and a `(name)` row is a process
- * already gone) and the processes this reading itself started (`ignore`: the
- * `ps`, the server's client, `vm_stat`).
+ * Every process DevHub has, attributed to the thing a person thinks in
+ * (`docs/task-manager.md`, "What is attributed to what"): `ps` knows each
+ * process's parent and memory, Electron which are its own and what each is for,
+ * the PTY server which PTY is whose.
  */
 
 import { TASK_MANAGER } from "../../model/windowTitles.js";
@@ -50,17 +10,18 @@ import {
 	isTerminalOf,
 	type PtyInfo,
 	type PtyProcesses,
-	isTerminal,
+	agentOfPty,
 } from "../pty/ptyServer.js";
 import { HELPERS } from "../process/helpers.js";
 import type { WorkspaceWire, AgentWire } from "../../ipc/appShell.js";
-import type {
-	MemoryMetricWire,
-	RunningProcess,
-	TaskActionWire,
-	TaskRowKind,
-	TaskRowWire,
-	TaskSnapshotWire,
+import {
+	type MemoryMetricWire,
+	type RunningProcess,
+	type TaskActionWire,
+	type TaskRowKind,
+	type TaskRowWire,
+	type TaskSnapshotWire,
+	detailBeside,
 } from "../../ipc/taskManager.js";
 import { formatBytes } from "../../model/amounts.js";
 import { HOST_NAME, STREAM_NAME } from "../agent/conversation/hostScript.js";
@@ -71,57 +32,55 @@ import {
 	type ProcessRow,
 } from "./processTable.js";
 
-/** One of Electron's own processes, with the best name anything has for it. */
 export interface ElectronProcess {
 	readonly pid: number;
-	/** `Browser`, `GPU`, `Utility`, `Tab`, … as `getAppMetrics` says. */
+	/** `Browser`, `GPU`, `Utility`, `Tab`, … */
 	readonly type: string;
 	/** A utility's service name. */
 	readonly name?: string;
 }
 
-/** What is drawn of an Agent: its name, and what it is (`claude · terminal`). Made anew each reading, written by nobody. */
 export interface AgentView extends Pick<AgentWire, "id" | "name"> {
 	readonly detail: string;
 }
 
-/** What is drawn of a Workspace, its Agents under it: likewise. */
 export interface WorkspaceView
 	extends Pick<WorkspaceWire, "id" | "label">,
 		Partial<Pick<WorkspaceWire, "displayRoot">> {
 	readonly agents: readonly AgentView[];
 }
 
-/** One of DevHub's own pages, by its renderer: the Sidebar, Settings, … */
+/** By its renderer. */
 export interface DevHubPage {
 	readonly pid: number;
 	readonly name: string;
 }
 
-/** `memoryMetric`: where `memory` came from; `rss` when it is absent. */
+/** `memoryMetric` is where `memory` came from; `rss` when it is absent. */
 export interface TaskTreeInput
 	extends Pick<TaskSnapshotWire, "takenAt">,
 		Partial<Pick<TaskSnapshotWire, "memoryMetric">> {
 	readonly processes: readonly ProcessRow[];
 	readonly electron: readonly ElectronProcess[];
-	/** DevHub's own pages, by renderer pid: the Sidebar, Settings, … */
 	readonly pages: readonly DevHubPage[];
 	/** In the Sidebar's order. */
 	readonly workspaces: readonly WorkspaceView[];
 	/** This Mac's PTY server (`PtyServer.processes`). */
 	readonly pty: PtyProcesses;
-	/** Each process's footprint and in-RAM memory, where they were read. */
+	/**
+	 * Where they were read; both are the resident set `ps` reports for a pid it
+	 * lacks.
+	 */
 	readonly memory?: ReadonlyMap<number, ProcessMemory>;
-	/** Processes this reading started itself, which are not DevHub's cost. */
+	/** What this reading started itself, which is not DevHub's cost. */
 	readonly ignore?: ReadonlySet<number>;
 }
 
 export type TaskTree = Omit<TaskSnapshotWire, "system">;
 
-/** What one reading of the processes made: the table, and what may be ended. */
 export interface TaskReading<T = TaskSnapshotWire> {
 	readonly table: T;
-	/** The processes 終了 is offered on, by pid: each has a row, none is DevHub's own. */
+	/** The processes 終了 is offered on, by pid. */
 	readonly endable: ReadonlyMap<number, RunningProcess>;
 }
 
@@ -155,7 +114,7 @@ function group(
 	};
 }
 
-/** A utility process's name as a row says it: DevHub's own by its label, Electron's own as it is. */
+/** DevHub's own utility by its label, Electron's by its name. */
 export function utilityLabel(name: string): string {
 	return (
 		Object.values(HELPERS).find(({ serviceName }) => serviceName === name)
@@ -163,7 +122,6 @@ export function utilityLabel(name: string): string {
 	);
 }
 
-/** What Electron's process is called in the table. */
 function electronLabel(
 	process: ElectronProcess,
 	pages: ReadonlyMap<number, string>,
@@ -193,7 +151,7 @@ export function buildTaskTree(input: TaskTreeInput): TaskReading<TaskTree> {
 	const { pty } = input;
 	const server = pty.server === undefined ? [] : [pty.server];
 
-	/** Pids no row may offer to end: DevHub's own core processes. */
+	/** DevHub's own core, which no row may offer to end. */
 	const core = new Set<number>([...electron.keys(), ...pty.clients, ...server]);
 	const anchors = new Set<number>([
 		...core,
@@ -310,7 +268,7 @@ export function buildTaskTree(input: TaskTreeInput): TaskReading<TaskTree> {
 		}
 		for (const agent of workspace.agents) {
 			const agentChildren = ptyRows(
-				pty.ptys.filter((one) => !isTerminal(one) && one.id === agent.id),
+				pty.ptys.filter((one) => agentOfPty(one) === agent.id),
 			);
 			agentChildren.push(...journalStreamRows(agentChildren));
 
@@ -338,15 +296,13 @@ export function buildTaskTree(input: TaskTreeInput): TaskReading<TaskTree> {
 		);
 	});
 
-	// The PTY server: itself, its clients, and the PTYs nobody above has —
-	// one whose Workspace or Agent has gone.
+	// A PTY nobody above has is one whose Workspace or Agent has gone.
 	const serverChildren = [
 		...rowsOf(server, { label: "PTY サーバー（tmux）" }),
 		...ptyRows(pty.ptys),
 		...rowsOf(pty.clients, { label: "PTY サーバーのクライアント" }),
 	];
 
-	// DevHub itself: Electron's processes, without what they started.
 	const devhubChildren: TaskRowWire[] = [];
 	const unattributedRenderers: TaskRowWire[] = [];
 	for (const process of input.electron) {
@@ -365,7 +321,6 @@ export function buildTaskTree(input: TaskTreeInput): TaskReading<TaskTree> {
 		),
 	);
 
-	// Other: what Electron's processes started that no anchor accounts for.
 	const other: TaskRowWire[] = [...unattributedRenderers];
 	for (const process of input.electron) {
 		const parent = electronLabel(process, pages);
@@ -396,7 +351,6 @@ export function buildTaskTree(input: TaskTreeInput): TaskReading<TaskTree> {
 	};
 }
 
-/** What the two memory columns are, said in the copied text. */
 const MEMORY_SOURCE: Readonly<Record<MemoryMetricWire, string>> = {
 	footprint:
 		"footprint is phys_footprint (compressed and swapped included); in RAM is the resident set, at most the footprint",
@@ -404,10 +358,7 @@ const MEMORY_SOURCE: Readonly<Record<MemoryMetricWire, string>> = {
 	rss: "both are ps's resident set (no footprint could be read)",
 };
 
-/**
- * The table as text, for pasting into an issue or a conversation: the header,
- * then every row indented by depth, heaviest first at every level.
- */
+/** The table as text, for pasting into an issue or a conversation. */
 export function taskSnapshotText(snapshot: TaskSnapshotWire): string {
 	const { system, total } = snapshot;
 	const parts = system.breakdown;
@@ -425,7 +376,7 @@ export function taskSnapshotText(snapshot: TaskSnapshotWire): string {
 			const name = [
 				row.label,
 				row.process === undefined ? undefined : `[${String(row.process.pid)}]`,
-				row.kind === "process" ? undefined : row.detail,
+				detailBeside(row),
 			]
 				.filter((part) => part !== undefined && part !== "")
 				.join(" ");

@@ -1,22 +1,16 @@
 /**
- * Dictation into a field where something is written to send: the
- * conversation's composer, and the Orchestrator's answer to an escalation.
- * One microphone for both — the same button, language, waveform, tentative
- * words, shortcut (⌘⇧M in the field) and Esc — so the two cannot drift.
+ * Dictation into a field where something is written to send: the conversation's
+ * composer, and the Orchestrator's answer to an escalation. One microphone for
+ * both, so the two cannot drift.
  *
- * `useFieldDictation` ties a recording (`useDictation.ts`) to one textarea:
- * the words go where the caret was when the recording started, phrase after
- * phrase, moved along by whatever is typed meanwhile (`placeDictation`), and
- * the caret follows them only if it was where they go. The field's owner
- * keeps its text; it is handed each change as an update of the text as it is
- * then, so words that arrive after a re-render land on the latest text.
+ * `useFieldDictation` ties a recording (`useDictation.ts`) to one textarea. The
+ * field's owner keeps its text; it is handed each change as an update of the
+ * text as it is then, so words that arrive after a re-render land on the latest
+ * text.
  *
- * The box draws `DictationWaveform` behind the words while it records (give
- * it `data-dictating` then), `DictationTentative` for the words still being
- * recognised, and `DictationControls` beside its Send. The controls are
- * buttons, so a press on them is never taken for a press on the field
- * (`pressFocusesField`); the waveform takes no pointer, so a press on it is a
- * press on the box, which focuses the field and leaves the recording running.
+ * The box draws `DictationWaveform` behind the words while it records (give it
+ * `data-dictating` then), `DictationTentative` for the words still being
+ * recognised, and `DictationControls` beside its Send.
  */
 
 import { IconButton } from "../components/IconButton";
@@ -63,9 +57,9 @@ export interface FieldDictation {
   readonly cycleLanguage: () => void;
 
   /**
-   * The field's own keys for dictation: ⌘⇧M starts or stops, Esc throws a
-   * recording away (and goes no further, so it neither stops a turn nor
-   * leaves the view). `true` when the key was dictation's.
+   * The field's own keys for dictation: `field:dictate` starts or stops, Esc
+   * throws a recording away (and goes no further, so it neither stops a turn
+   * nor leaves the view). `true` when the key was dictation's.
    */
   readonly onKey: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
   /** The field took the keyboard: someone who dictates is likely to again. */
@@ -77,7 +71,6 @@ export function useVoiceHere(): VoiceApi | undefined {
   return useMemo(() => shellBridge().voice as VoiceApi | undefined, []);
 }
 
-/** A field the voice writes into: the field, its words, and how they change. */
 export interface DictatedField {
   readonly voice: VoiceApi | undefined;
   readonly reportFailure: (error: unknown) => void;
@@ -169,11 +162,6 @@ export function useFieldDictation({
   return { dictation, language, cycleLanguage, onKey, onFieldFocus };
 }
 
-/**
- * The words still being recognised, while there are any — or, after this
- * composer's press turned voice input on, how its model's download is going,
- * and a retry when it failed.
- */
 export function DictationTentative({
   dictation,
 }: {
@@ -219,13 +207,23 @@ export function DictationTentative({
   );
 }
 
+const AGAIN_STOPS = "もう一度押すと中止";
+
 /** What a press still waits on, as its tooltip says it; a press gives up (or stops). */
 const WAITING_TITLES = {
-  microphone: "マイクを起動中… — もう一度押すと中止",
+  microphone: `マイクを起動中… — ${AGAIN_STOPS}`,
   recogniser: "音声認識を起動中… — その間に話した内容も保持。押すと停止",
 } as const;
 
-/** What a press does, and the key that does the same (`field:dictate`). */
+function dictationAct(phase: DictationPhase): string {
+  return phase === "recording"
+    ? "音声入力を停止"
+    : phase === "starting"
+      ? "音声入力をキャンセル"
+      : "音声入力";
+}
+
+/** The same with the key that does it (`field:dictate`), or what goes on. */
 function dictationTitle(
   phase: Exclude<DictationPhase, "unavailable" | "setup">,
 ): string {
@@ -233,24 +231,16 @@ function dictationTitle(
   const byKey = keys === undefined ? "" : `（${keys}）`;
   switch (phase) {
     case "idle":
-      return `音声入力${byKey}`;
+      return `${dictationAct(phase)}${byKey}`;
     case "starting":
-      return "マイクを開いています… — もう一度押すと中止";
+      return `マイクを開いています… — ${AGAIN_STOPS}`;
     case "recording":
-      return `音声入力を停止${byKey}— ${displayKeys("⎋")} でまだ入力されていない分を破棄`;
+      return `${dictationAct(phase)}${byKey}— ${displayKeys("⎋")} でまだ入力されていない分を破棄`;
     case "transcribing":
       return "このマシンで最後の言葉を処理中…";
   }
 }
 
-/**
- * The microphone and the language it listens for. The button is the state:
- * red from the frame after the press, pulsing while the microphone opens (a
- * second press gives up), with a halo of the level while it records (the
- * box behind the words draws what it hears, `DictationWaveform`), waiting
- * while it transcribes. In a build with no recogniser it is drawn
- * unavailable, and a press says why.
- */
 export function DictationControls({
   dictation,
   language,
@@ -262,7 +252,7 @@ export function DictationControls({
   const { phase, waitingFor } = dictation;
   const recording = phase === "recording";
   const unavailable = phase === "unavailable";
-  // What a press asked for is on its way: Busy, from the press on.
+  // Busy, from the press on.
   const busy =
     waitingFor !== undefined || (phase === "setup" && isComing(dictation.step));
   return (
@@ -283,13 +273,7 @@ export function DictationControls({
       ) : null}
       <IconButton
         className="conversation-dictation"
-        label={
-          recording
-            ? "音声入力を停止"
-            : phase === "starting"
-              ? "音声入力をキャンセル"
-              : "音声入力"
-        }
+        label={dictationAct(phase)}
         tip={
           isWithoutVoice(phase)
             ? dictation.reason

@@ -1,9 +1,3 @@
-/**
- * What a Claude Code CLI's permission requests, questions and elicitations
- * offer the person, how each answer is spelled back to it, and who refused a
- * call it did not ask about.
- */
-
 import { isJsonObject, type JsonObject } from "../../../../model/jsonValue.js";
 import {
 	ALLOW_ONCE,
@@ -12,7 +6,7 @@ import {
 	PLAN_SENT_BACK,
 } from "../../../../model/requestChoices.js";
 import { CLAUDE_MODES } from "../../../../model/cliDefaults.js";
-import type { ClaudeLine } from "./decode.js";
+import type { ClaudeLine, SentPermission } from "./decode.js";
 import { EXIT_PLAN_MODE } from "./tools.js";
 import type { RequestReply } from "../openRequests.js";
 import { elicitationReply, type Elicitation } from "../elicitation.js";
@@ -30,13 +24,11 @@ const DENIAL = { id: "deny", takesText: true } as const;
 
 const DENIED_WITHOUT_WORDS = "DevHub で拒否されました。";
 
-/** A declined AskUserQuestion's message when the person gave no reason. */
 const DECLINED_WITHOUT_WORDS = "DevHub でこれらの質問への回答を断られました。";
 
-/** The choice that takes the CLI's suggestion `index`, by its place among them. */
 const suggestionChoice = (index: number) => `suggestion:${String(index)}`;
 
-/** What a permission request's card offers; one that asks questions, only to decline them. */
+/** A request that asks questions offers only to decline them. */
 export function permissionChoices(
 	line: Extract<ClaudeLine, { type: "can_use_tool" }>,
 ): readonly RequestChoice[] {
@@ -57,7 +49,6 @@ export function permissionChoices(
 			];
 }
 
-/** How a permission request is answered (`can_use_tool`): its questions, or one of its choices. */
 export function permissionReply(
 	line: Extract<ClaudeLine, { type: "can_use_tool" }>,
 ): RequestReply {
@@ -66,7 +57,7 @@ export function permissionReply(
 		...(questions === undefined
 			? {}
 			: {
-					answers: ({ values, notes }) => ({
+					answers: ({ values, notes }): SentPermission => ({
 						behavior: "allow",
 						updatedInput: {
 							...input,
@@ -92,7 +83,7 @@ export function permissionReply(
 						},
 					}),
 				}),
-		choice: (id, text): JsonObject => {
+		choice: (id, text): SentPermission => {
 			if (id === ALLOW) return { behavior: "allow", updatedInput: input };
 			if (id !== DENIAL.id) {
 				const suggestion = line.suggestions.find(
@@ -154,9 +145,8 @@ function suggestionLabel(suggestion: JsonObject): string {
 }
 
 /**
- * How an elicitation is answered, by the one rule both CLIs' are
- * (`../elicitation.ts`), as the SDK's `ElicitationResult`: MCP's
- * `ElicitResult`, whose `content` is there only for an accepted form.
+ * The SDK's `ElicitationResult`: MCP's `ElicitResult`, whose `content` is there
+ * only for an accepted form.
  */
 export function elicitationAnswer(
 	elicitation: Elicitation,
@@ -208,9 +198,8 @@ export function personsDenial(message: string | undefined): Denial | undefined {
 }
 
 /**
- * A refusal in a line: `Denied by auto mode: Modify Shared Resources`. The
- * reason's brackets, which the CLI writes around a classifier's category, are
- * left off.
+ * The reason's brackets, which the CLI writes around a classifier's category,
+ * are left off.
  */
 export function denialSummary(
 	type: string | undefined,

@@ -22,14 +22,12 @@
   white-space: pre-wrap;
 }
 
-/* Failed: the output's words say so in the danger colour; its rule stays
-   the neutral one, not a coloured stripe. */
 .conversation-command[data-failed] .conversation-command-output {
   color: var(--severity-error);
 }
 
-/* A compaction, and a turn that did not complete (below): a hairline across
-   the transcript with the words in it. */
+/* A hairline across the transcript with the words in it: a turn that did not
+   complete (below) has it too. */
 .conversation-compaction {
   display: flex;
   align-items: center;
@@ -48,9 +46,6 @@
   content: "";
 }
 
-/* A notice is a line in the flow, never a band: a warning's or an error's
-   mark in its severity's colour and the words beside it, on the page's own
-   ground. */
 .conversation-notice {
   display: flex;
   align-items: flex-start;
@@ -73,8 +68,6 @@
   white-space: pre-wrap;
 }
 
-/* What the provider told the person, under DevHub's sentence, as it came:
-   quieter than the sentence, set in by the gap, with no rule beside it. */
 .conversation-notice-quoted {
   padding: 0;
   margin: var(--space-1) 0 0;
@@ -83,15 +76,12 @@
   white-space: pre-wrap;
 }
 
-/* 「詳細をコピー」 (`mac-button`, small, quiet): hung on the sentence's leading
-   edge, under it. */
+/* 「詳細をコピー」: hung on the sentence's leading edge. */
 .conversation-notice-copy {
   margin: var(--space-1) 0 0 calc(-1 * var(--space-2));
 }
 
-/* The refused partial answer a model switch took back: out of the flow,
-   drawn as it stood behind its fold, quieter than the answer that replaced
-   it. */
+/* The refused partial answer a model switch took back. */
 .conversation-notice-folded > summary {
   color: var(--secondary);
   font-size: var(--text-small);
@@ -107,10 +97,8 @@
   opacity: 0.8;
 }
 
-/* What the CLI reports beside the conversation — a push it made, an event
-   DevHub has no words for, a retry — is one quiet line, whatever it reports:
-   the quiet ink, a size under the prose, close to what comes before it.
-   What it was is behind its fold. */
+/* What the CLI reports beside the conversation: a push it made, an event
+   DevHub has no words for, a retry. */
 .conversation-notice[data-level="info"] {
   color: var(--secondary);
   font-size: var(--text-small);
@@ -127,8 +115,6 @@
   margin-top: var(--space-1);
 }
 
-/* A turn that did not complete: its outcome on a rule, and why under it. A
-   completed turn draws nothing (`TranscriptLines.tsx`). */
 .conversation-turn-end {
   display: flex;
   flex-direction: column;
@@ -152,7 +138,6 @@
   color: var(--status-working);
 }
 
-/* Its controls, under the words, on their centre. */
 .conversation-go-on {
   display: flex;
   margin: var(--space-2) auto 0;

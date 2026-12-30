@@ -1,25 +1,15 @@
 /**
- * Children on a host, through the host's hub: one `ssh <host> devhub __hub`
- * that runs every command and stream DevHub has there (`cli/hub.go`).
- *
- * An SSH connection allows few sessions at once. One for every Agent as long
- * as it runs (the `tail -f` of its journal) and one more for every command
- * would be ten Agents on a host at most, with the sessions held open crowding
- * out the short ones until a message to an Agent waited for a slot that never
- * came. Through the hub, all of them are one
- * session.
+ * Children on a host, through the host's hub (`docs/remote-ssh.md`, "One
+ * session for every command: the hub").
  *
  * What this file hands back is a stand-in for a spawned process: the same
  * stdin, stdout, stderr, `close` and `error` that `childRun.ts` and
- * `streamRun.ts` already read from `spawn`, so that a run through the hub is
- * the same run, with the same caps, deadlines and endings. It runs wherever
- * children are started — in the app, the process host — so the bytes of an
- * Agent's journal still never pass through main.
+ * `streamRun.ts` read from `spawn`, so that a run through the hub is the same
+ * run, with the same caps, deadlines and endings.
  *
- * A hub that could not be started — a host `devhub` cannot run on, an
- * ssh that would not connect — fails each child with `EHUB_UNAVAILABLE`, one
- * that went away under them with `EHUB_LOST`, and the next child starts a
- * new one. Which of those to go back to plain ssh on is the runtime's call
+ * A hub that could not be started fails each child with `EHUB_UNAVAILABLE`, one
+ * that went away under them with `EHUB_LOST`, and the next child starts a new
+ * one. Which of those to go back to plain ssh on is the runtime's call
  * (`runtime/ssh.ts`).
  */
 
@@ -42,20 +32,19 @@ import { programWhy, stderrEnd } from "../../model/programSaid.js";
 /** The `devhub` command's word that starts the hub. */
 export const HUB_COMMAND = "__hub";
 
-/** The hub's hello, and the only protocol this side speaks. */
+/** What the hub says hello with. */
 export const HUB_PROTOCOL = "devhub-hub 2";
 
-/** A run through a host's hub: which hub, how to start it, and the script. */
 export interface HubRoute {
-	/** One hub per key: the host, and the connection it is reached on. */
+	/** The host, and the connection it is reached on: one hub per key. */
 	readonly key: string;
-	/** The `ssh … devhub __hub` that is the hub, if none is running yet. */
+	/** Used if none is running yet. */
 	readonly launch: Pick<CommandSpec, "file" | "args" | "env" | "ownSsh">;
-	/** What the child runs over there: `/bin/sh -c script`. */
+	/** Run over there with `/bin/sh -c`. */
 	readonly script: string;
 }
 
-/** The codes a hub child fails with (its `error` event's `code`). */
+/** The `code` of a hub child's `error` event. */
 export const HUB_UNAVAILABLE = "EHUB_UNAVAILABLE";
 export const HUB_LOST = "EHUB_LOST";
 
@@ -75,21 +64,20 @@ export const HUB_FRAME = {
 const HEADER_BYTES = 9;
 
 /**
- * The most of a child's stdin one frame carries. The hub ends itself, and
- * every child with it, on a frame past its limit (`maxFramePayload`), and a
- * frame is a stretch of the one session in which nothing else is sent.
+ * The most of a child's stdin one frame carries. The hub ends itself, and every
+ * child with it, on a frame past its limit (`maxFramePayload`), and a frame is
+ * a stretch of the one session in which nothing else is sent.
  */
 const STDIN_FRAME_BYTES = 256 * 1024;
 
 /**
- * The most of a child's stdin that is on its way to it: sent, and not said
- * to be taken. The hub keeps what a child has not read yet, so without an end
- * to it a child that reads slowly would have the whole of what is sent kept
- * there. Enough that a far host's link is kept busy in between.
+ * The most of a child's stdin that is sent and not said to be taken. The hub
+ * keeps what a child has not read yet, so without an end to it a child that
+ * reads slowly would have the whole of what is sent kept there. Enough that a
+ * far host's link is kept busy in between.
  */
 const STDIN_WINDOW_BYTES = 4 * 1024 * 1024;
 
-/** One frame, as the hub reads it. */
 export function encodeHubFrame(
 	type: number,
 	id: number,
@@ -103,14 +91,13 @@ export function encodeHubFrame(
 	return frame;
 }
 
-/** One frame, read. */
 export interface HubFrame {
 	readonly type: number;
 	readonly id: number;
 	readonly payload: Buffer;
 }
 
-/** Frames out of a byte stream that arrives in pieces of any size. */
+/** Out of a byte stream that arrives in pieces of any size. */
 export class FrameReader {
 	#pending: Buffer = Buffer.alloc(0);
 
@@ -144,16 +131,13 @@ class HubError extends Error {
 	}
 }
 
-/** Whether what is started is given a stdin. */
 export type StdinMode = "pipe" | "none";
 
 /**
- * One child on the far side, as `spawn`'s `ChildProcess` would have been.
- *
- * Only what the two runners read: the pipes, `close(code, signal)` after both
- * output pipes have ended, `error`, and `kill`. There is no pid here — the
- * process is the hub's — so `kill` is a frame, and it ends the child's whole
- * process group over there.
+ * As `spawn`'s `ChildProcess` would have been, as far as the two runners read
+ * it: the pipes, `close(code, signal)` after both output pipes have ended,
+ * `error`, and `kill`. There is no pid here, since the process is the hub's, so
+ * `kill` is a frame, and it ends the child's whole process group over there.
  */
 export class HubChild extends EventEmitter {
 	readonly pid: undefined = undefined;
@@ -161,7 +145,7 @@ export class HubChild extends EventEmitter {
 	readonly stderr = new PassThrough();
 	readonly stdin: Writable | null;
 	#over = false;
-	/** Its stdin sent and not taken yet, in bytes, and what waits for less of it. */
+	/** Of its stdin, in bytes; and what waits for less of it. */
 	#untaken = 0;
 	#roomed: (() => void) | undefined;
 
@@ -180,8 +164,8 @@ export class HubChild extends EventEmitter {
 		this.stdin =
 			stdinMode === "pipe"
 				? new Writable({
-						// Each frame once the one before it has gone, so that what
-						// other children send goes in between.
+						// Each frame once the one before it has gone, so that what other children
+						// send goes in between.
 						write: (chunk: Buffer, _encoding, done) => {
 							const from = (at: number): void => {
 								if (ended || this.#over || at >= chunk.byteLength) {
@@ -222,7 +206,6 @@ export class HubChild extends EventEmitter {
 		return true;
 	}
 
-	/** The hub said that it took `bytes` more of its stdin. */
 	taken(bytes: number): void {
 		this.#untaken -= bytes;
 		this.#goOn();
@@ -234,7 +217,7 @@ export class HubChild extends EventEmitter {
 		roomed?.();
 	}
 
-	/** The hub said how it ended: after every byte, so the pipes end first. */
+	/** Said after every byte of its output. */
 	exited({ code, signal }: ProgramEnded): void {
 		if (this.#over) return;
 		this.#over = true;
@@ -246,13 +229,13 @@ export class HubChild extends EventEmitter {
 		};
 		this.stdout.once("end", closed);
 		this.stderr.once("end", closed);
-		// As a spawned child's: `close` waits for its pipes to be read to
-		// their end, and both runners read both of them.
+		// `close` waits for its pipes to be read to their end, as a spawned child's
+		// does.
 		this.stdout.end();
 		this.stderr.end();
 	}
 
-	/** It never ran, or the hub went: `error`, as a failed spawn says it. */
+	/** It never ran, or the hub went. */
 	failed(error: HubError): void {
 		if (this.#over) return;
 		this.#over = true;
@@ -263,14 +246,12 @@ export class HubChild extends EventEmitter {
 	}
 }
 
-/** What the hub is asked to start (`hubStart` in `cli/hub.go`). */
+/** As `hubStart` in `cli/hub.go` reads it. */
 export interface HubStart {
-	/** For `/bin/sh -c`. */
 	readonly script: string;
 	readonly stdin: StdinMode;
 }
 
-/** One running hub, and the children it carries. */
 class HubConnection {
 	readonly #process: ChildProcess;
 	readonly #children = new Map<number, HubChild>();
@@ -291,8 +272,8 @@ class HubConnection {
 		this.#process.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
 			this.#stderr = stderrEnd(this.#stderr, chunk);
 		});
-		// A write to a hub that is going is answered by its `close`, which
-		// fails every child; the EPIPE says nothing more.
+		// A write to a hub that is going is answered by its `close`, which fails
+		// every child; the EPIPE says nothing more.
 		this.#process.stdin?.on("error", () => undefined);
 		this.#process.on("error", (error) => {
 			this.#end(failureText(error));
@@ -324,7 +305,10 @@ class HubConnection {
 		return child;
 	}
 
-	/** `sent`: once the frame has gone; never, when the hub has (`#end` fails every child). */
+	/**
+	 * `sent`: once the frame has gone; never, when the hub has (`#end` fails every
+	 * child).
+	 */
 	send(
 		type: number,
 		id: number,
@@ -338,12 +322,13 @@ class HubConnection {
 	}
 
 	#frame(frame: HubFrame): void {
+		const text = () => frame.payload.toString("utf8");
 		if (frame.type === HUB_FRAME.hello) {
-			if (frame.payload.toString("utf8") === HUB_PROTOCOL) {
+			if (text() === HUB_PROTOCOL) {
 				this.#ready = true;
 				return;
 			}
-			this.#stderr = `the host's hub speaks ${JSON.stringify(frame.payload.toString("utf8"))}, not ${HUB_PROTOCOL}`;
+			this.#stderr = `the host's hub speaks ${JSON.stringify(text())}, not ${HUB_PROTOCOL}`;
 			this.#process.kill("SIGTERM");
 			return;
 		}
@@ -361,9 +346,7 @@ class HubConnection {
 				return;
 			case HUB_FRAME.exit: {
 				this.#children.delete(frame.id);
-				const { code, signal } = JSON.parse(
-					frame.payload.toString("utf8"),
-				) as Partial<ProgramEnded>;
+				const { code, signal } = JSON.parse(text()) as Partial<ProgramEnded>;
 				child.exited({ code: code ?? null, signal: signal ?? null });
 				return;
 			}
@@ -371,7 +354,7 @@ class HubConnection {
 				this.#children.delete(frame.id);
 				child.failed(
 					new HubError(
-						`the host's hub could not start it: ${frame.payload.toString("utf8")}`,
+						`the host's hub could not start it: ${text()}`,
 						HUB_UNAVAILABLE,
 					),
 				);
@@ -395,7 +378,6 @@ class HubConnection {
 
 const hubs = new Map<string, HubConnection>();
 
-/** A child through `route`'s hub, starting the hub if none is running. */
 export function spawnThroughHub(
 	route: HubRoute,
 	stdinMode: StdinMode,

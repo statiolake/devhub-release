@@ -59,7 +59,6 @@ describe("parsing", () => {
           ),
         ),
       ).toBe("claude.api_switch_weekly_percent");
-    // The retired name is not read as the new one.
     expect(
       pathOf(() => parseConfig(settings("[claude]\napi_fallback = true\n"))),
     ).toBe("claude.api_fallback");
@@ -99,7 +98,6 @@ kind = "codex"
     const toml = fileOf(config);
     expect(toml).toContain('accounts = [ "claude-a", "claude-b" ]');
     expect(parseConfig(toml).claude).toEqual(config.claude);
-    // Defaults are not written.
     expect(fileOf(defaultConfig())).not.toContain("accounts");
     for (const [bad, path] of [
       ['accounts = ["nobody"]', "claude.accounts"],
@@ -243,7 +241,6 @@ kind = "codex"
       expect((failure as Error).message).toContain("IdentityAgent");
       expect((failure as Error).message).toContain("~/.ssh/config");
     }
-    // One place for each way in: no method or password key per host.
     expect(
       codeOf(() => parseConfig(settings('[ssh]\nmethod = "password"\n'))),
     ).toBe("unknown_key");
@@ -429,9 +426,7 @@ kind = "codex"
   it("leaves a row at the font's own line box, because the multiplier lands above the text and not around it", () => {
     // Measured in Electron at 12px, dpr 2, SauceCodePro Nerd Font Mono: at 1.2
     // the cell was 36 device px with 13 of clearance above the capitals and 1
-    // below the descenders. xterm spends the multiplier as half-leading around
-    // the font's bounding box, and that box already holds all of its slack
-    // above the ink.
+    // below the descenders.
     expect(parseConfig(MINIMAL).appearance.terminal_line_height).toBe(1);
     expect(defaultConfig().appearance.terminal_line_height).toBe(1);
   });
@@ -462,8 +457,6 @@ kind = "codex"
     ).toEqual([
       ["codex", "codex", "codex"],
       ["claude", "claude", "claude"],
-      // Its command is deliberately not the kind's name: `cursor` is the
-      // editor.
       ["cursor", "cursor", "cursor-agent"],
       ["opencode", "opencode", "opencode"],
     ]);
@@ -487,7 +480,6 @@ kind = "codex"
         create_if_missing: true,
       },
     ]);
-    // And it survives being written back out.
     expect(parseConfig(fileOf(parseConfig(source)))).toEqual(
       parseConfig(source),
     );
@@ -519,8 +511,8 @@ kind = "codex"
       "",
     ].join("\n");
     expect(codeOf(() => parseConfig(source))).toBe("ambiguous_date_token");
-    // The diagnostic has to be actionable on its own: which source, which
-    // segment, which token, and what to write instead.
+    // The diagnostic is actionable on its own: which source, which segment,
+    // which token, and what to write instead.
     expect(refusalOf(source)).toMatchObject({
       path: "workspace_sources[0].path",
       hint: "ソース「daily」のフォルダ名「summaries」には日付の mm が含まれています。文字のまま使うなら [summaries] と書いてください",
@@ -551,10 +543,6 @@ kind = "codex"
   });
 
   it("ships one action per thing that can fire one", () => {
-    // Defaults rather than a fixed set: the wording is the person's, and a file
-    // that lists actions replaces this list entirely. What DevHub decides is
-    // that these things can happen — assigning an Issue, and the Smart
-    // Buttons an Agent's pane offers while work is under way.
     const actions = parseConfig(MINIMAL).agent_actions;
     expect(actions.map((action) => action.id)).toEqual([
       "issue_assignment",
@@ -572,14 +560,6 @@ kind = "codex"
     }
   });
 
-  /**
-   * The file adds to the actions DevHub ships rather than replacing them.
-   *
-   * This is the whole point of the shape. It used to be an array, and an array
-   * is what a scope replaces whole — so every configuration that had ever saved
-   * one action had thereby deleted every action added to DevHub afterwards, and
-   * nobody had the commit, push or pull-request buttons.
-   */
   it("adds the file's actions to the ones DevHub ships", () => {
     const source = [
       VERSION,
@@ -612,9 +592,8 @@ kind = "codex"
     );
   });
 
-  // The Smart Buttons say what they send, so a sheet asking a person to
-  // approve the sentence on the button they just pressed is a second click,
-  // not a safeguard. The Issue action's text is not on its button.
+  // `agentActions.ts` says why no sheet asks again. The Issue action's text is
+  // not on its button.
   it("sends the Smart Buttons without a review sheet", () => {
     const actions = defaultConfig().agent_actions;
     const confirms = Object.fromEntries(
@@ -632,9 +611,6 @@ kind = "codex"
     });
   });
 
-  // `start = "draft" | "send"` was DevHub's own key for a while, and DevHub
-  // wrote it into every file it saved: an Issue action now always sends, so
-  // the key is retired — it loads, is named, and the next save drops it.
   it("loads an Issue action's retired start, names it, and drops it on save", () => {
     const source = [
       `version = ${String(CONFIG_SCHEMA_VERSION)}`,
@@ -670,9 +646,6 @@ kind = "codex"
     ).toBe("unknown_key");
   });
 
-  // A file of an older version number is read as the current shape: what it
-  // says is what it means, and nothing is re-read the way an older build read
-  // it (`CONFIG_SCHEMA_VERSION`).
   it("reads an older version's stored true as written, and writes the current version", () => {
     const source = [
       VERSION,
@@ -767,8 +740,6 @@ kind = "codex"
     );
     expect(action?.template).toBe("commit it");
     expect(action?.confirm_before_send).toBe(false);
-    // The name it did not restate is still the one DevHub ships, rather than
-    // an empty string that would validate as a nameless action.
     expect(action?.display_name).toBe("変更をコミット");
   });
 
@@ -807,15 +778,11 @@ kind = "codex"
       button: false,
       confirm_before_send: false,
     });
-    // Somebody's own action is a button unless it says otherwise, and is
-    // reviewed unless it says otherwise, as every action somebody wrote is.
     expect(byId("answer_reviewers")).toMatchObject({
       trigger: "unresolved_review_comments",
       button: true,
       confirm_before_send: true,
     });
-    // Every Smart Button DevHub ships is a button by default; the Issue flow
-    // is not one.
     for (const action of defaultConfig().agent_actions) {
       expect(action.button).toBe(action.trigger !== "issue");
     }
@@ -907,8 +874,6 @@ kind = "codex"
     ).toEqual(["commit_in_pieces", "commit_changes"]);
   });
 
-  // The old `[[agent_actions]]` array is not read any more: it is refused,
-  // naming the key, rather than re-read into the table shape.
   it("refuses the old array shape of agent_actions, naming the key", () => {
     const source = [
       VERSION,
@@ -924,8 +889,6 @@ kind = "codex"
   });
 
   it("refuses two actions with one identifier", () => {
-    // The flow's answer names an action by its id; two of them would make the
-    // answer ambiguous.
     const source = [
       VERSION,
       "",
@@ -1010,8 +973,7 @@ kind = "codex"
   });
 
   it("loads a file with a profile under the orchestrator's own id, and runs without that one profile", () => {
-    // The orchestrator's sessions launch under it: the profile is set aside,
-    // with what names it, and the rest of the file is in use.
+    // The orchestrator's sessions launch under it.
     const config = parseConfig(
       [
         VERSION,
@@ -1059,7 +1021,6 @@ kind = "codex"
       gate_checker: ["claude-b"],
     });
     expect(running.config.appearance.terminal_font_size).toBe(15);
-    // Without one, the settings are the same object.
     const plain = parseConfig(MINIMAL);
     expect(withoutReservedProfile(plain)).toEqual({ config: plain });
   });
@@ -1125,7 +1086,6 @@ kind = "codex"
     expect(
       parseConfig(settings('[terminal]\nshell = "~/bin/zsh"\n')).terminal.shell,
     ).toBe("~/bin/zsh");
-    // None named: a terminal runs the login shell.
     expect(
       parseConfig(settings('[terminal]\nshell = ""\n')).terminal.shell,
     ).toBe("");
@@ -1430,8 +1390,7 @@ kind = "codex"
           pathOf(() => parseConfig(host(value))),
           value,
         ).toBe("web.host");
-        // Read entry by entry: the page stays on, on the loopback alone, and
-        // the problem says so with what to do.
+        // Read entry by entry, the page stays on, on the loopback alone.
         const { config, problems } = readConfig(parseConfigText(host(value)));
         expect(config.web, value).toEqual({
           enabled: true,
@@ -1471,8 +1430,6 @@ kind = "codex"
   });
 
   it("scrolls an Agent pane three lines a notch until told otherwise", () => {
-    // One at a time is what xterm.js gives on its own, and it is far heavier
-    // than every other terminal on the machine.
     expect(defaultConfig().appearance.terminal_scroll_sensitivity).toBe(3);
     const parsed = parseConfig(
       settings("[appearance]\nterminal_scroll_sensitivity = 5.5\n"),
@@ -1502,12 +1459,9 @@ kind = "codex"
     ] as const) {
       const parsed = parseConfig(says(mode));
       expect(parsed.appearance.mode).toBe(mode);
-      // A save has to state it, or choosing Light would last until the next
-      // one; the default too, where the file says another.
       expect(configOntoDocument(says(before), parsed)).toContain(
         `mode = "${mode}"`,
       );
-      // A file that leaves it out says what is not the default, and no more.
       const left = configOntoDocument(MINIMAL, parsed);
       if (mode === "auto") expect(left).not.toContain("mode");
       else expect(left).toContain(`mode = "${mode}"`);
@@ -1520,16 +1474,12 @@ kind = "codex"
     // which appearance the process runs in. An old file must not have its dead
     // key quietly revived as the new one.
     const text = settings('[appearance]\ncolor_scheme = "dark"\n');
-    // The refusal points at the setting that replaced it, so the person is
-    // not left to guess which of the two DevHub meant.
     expect(refusalOf(text)?.hint).toContain("appearance.mode");
   });
 
   it("takes any font family CSS would take", () => {
     // The four spellings a person actually types: a bare name, a name with a
-    // space, a fallback list, and a quoted name. None of them is DevHub's
-    // business to second-guess — CSS resolves the name, and falls back when it
-    // cannot.
+    // space, a fallback list, and a quoted name.
     for (const family of [
       "Menlo",
       "SF Mono",
@@ -1548,8 +1498,7 @@ kind = "codex"
   });
 
   it("names the font family itself when it is the value that is wrong", () => {
-    // Not "appearance": the diagnostic is what the Settings window turns into
-    // a sentence, so it has to carry which key was refused.
+    // The path is what the Settings window turns into a sentence.
     expect(codeOf(() => parseConfig(EMPTY_FONT))).toBe("invalid_font_family");
     expect(pathOf(() => parseConfig(EMPTY_FONT))).toBe(
       "appearance.terminal_font_family",
@@ -1630,7 +1579,6 @@ kind = "codex"
         CURSOR_API_KEY: "devhub://local/cursor-api-key",
       });
       expect(parseConfig(fileOf(config))).toEqual(config);
-      // None: not written, so a profile without stays as it was.
       const none = parseConfig(profile());
       expect(none.agent_profiles[0]).not.toHaveProperty("secret_env");
       expect(fileOf(none)).not.toContain("secret_env");
@@ -1715,8 +1663,8 @@ kind = "codex"
       "load a profile with a key under %s in plain env, and refuse to write one",
       (name) => {
         const config = parseConfig(profile(`env = { ${name} = "sk-x" }`));
-        // Loaded: the rest of the file works; the profile is refused at its
-        // start (`plaintextSecretsProblem`).
+        // Loaded: the profile is refused at its start
+        // (`plaintextSecretsProblem`).
         expect(config.agent_profiles[0]?.env).toEqual({ [name]: "sk-x" });
         expect(codeOf(() => fileOf(config))).toBe("plaintext_secret");
       },
@@ -1775,9 +1723,7 @@ describe("round trip", () => {
   });
 
   it("empties a collection and fills it again, re-parsing each time", () => {
-    // Sources of its own rather than the defaults': the subject is the round
-    // trip through an emptied collection, and the default list is empty on
-    // purpose, so borrowing it would leave nothing to empty.
+    // Sources of its own: the default list is empty on purpose.
     const full = fullFileOf({
       ...defaultConfig(),
       workspace_sources: [
@@ -1805,7 +1751,6 @@ describe("round trip", () => {
     });
     expect(emptied).not.toContain("[[workspace_sources]]");
     expect(parseConfig(emptied).workspace_sources).toEqual([]);
-    // Emptying one collection leaves the other alone.
     expect(parseConfig(emptied).agent_profiles).toEqual(config.agent_profiles);
 
     const refilled = configOntoDocument(emptied, {
@@ -1815,16 +1760,6 @@ describe("round trip", () => {
     expect(parseConfig(refilled)).toEqual(config);
   });
 
-  /**
-   * The one place `kind` and `command` are not interchangeable.
-   *
-   * Codex and Claude are run by a program with the kind's own name, so the
-   * defaulting rule reads as "the command is the kind" and nothing notices.
-   * Cursor breaks that: `cursor-agent` is the Agent, and `cursor` is the
-   * editor's launcher, which exists and starts successfully. Getting this
-   * wrong would not raise "command not found" — it would open an editor in a
-   * pane DevHub was watching for an Agent's screen.
-   */
   it("defaults a cursor profile to cursor-agent, not cursor", () => {
     const source = [
       VERSION,
@@ -1843,7 +1778,6 @@ describe("round trip", () => {
     expect(parsed.agent_profiles[0]?.command).toBe("cursor-agent");
   });
 
-  /** A command written down wins over the kind's default, as for any kind. */
   it("lets a cursor profile name its own command", () => {
     const source = [
       VERSION,
@@ -1863,11 +1797,7 @@ describe("round trip", () => {
     );
   });
 
-  /**
-   * The user's existing config says `kind = "custom"` for Cursor. Adding the
-   * `cursor` kind must not make that file stop parsing: `custom` stays a real
-   * member, and a profile that names a command keeps working untouched.
-   */
+  /** An older settings file says `kind = "custom"` for Cursor. */
   it("still accepts a cursor profile left on the custom kind", () => {
     const source = [
       VERSION,
@@ -1887,7 +1817,6 @@ describe("round trip", () => {
     expect(parsed.agent_profiles[0]?.command).toBe("cursor-agent");
   });
 
-  // Nothing chooses a terminal or a GUI.
   describe("a profile's presentation", () => {
     const profile = (kind: string) =>
       [
@@ -1917,7 +1846,6 @@ describe("round trip", () => {
     });
 
     it("reads the Antigravity declaration docs/agent-gui.md gives, as written", () => {
-      // The lines added to a settings file, which names its version.
       const source = [
         `version = ${String(CONFIG_SCHEMA_VERSION)}`,
         "",
@@ -1980,8 +1908,7 @@ describe("round trip", () => {
   });
 
   it("switches a profile to a custom runtime and still re-parses", () => {
-    // A profile block written with its `env` as a sub-table heading, which is
-    // how the shipped defaults are saved.
+    // A profile block written with its `env` as a sub-table heading.
     const source = [
       VERSION,
       "",
@@ -2020,11 +1947,9 @@ describe("round trip", () => {
   });
 
   /**
-   * A hand-written file spells a profile without `[agent_profiles.env]` — it
-   * has no variables, so why write the heading? One that gets variables has
-   * its table inside the block it belongs to, spelled the way TOML spells
-   * "this element's": `[agent_profiles.env]` directly under its own
-   * `[[agent_profiles]]`. `[agent_profiles.0.env]` would be a key named `0`,
+   * A hand-written file spells a profile without `[agent_profiles.env]`. One
+   * that gets variables has its table directly under its own
+   * `[[agent_profiles]]`: `[agent_profiles.0.env]` would be a key named `0`,
    * and the next read would refuse the whole file.
    */
   it("saves every field of hand-written profiles that have no env table", () => {
@@ -2073,7 +1998,6 @@ describe("round trip", () => {
     expect(reparsed.agent_profiles).toEqual(edited);
     expect(reparsed.scratch.daily).toBe("~/work/YYYYMMDD");
     expect(saved).toContain("# mine");
-    // Saving what was just read changes nothing.
     expect(configOntoDocument(saved, reparsed)).toBe(saved);
   });
 
@@ -2227,13 +2151,8 @@ describe("round trip", () => {
   });
 
   /**
-   * The save is a projection of the model, not an accretion onto the file.
-   *
-   * An action lives under a heading named after its id, and a heading is not a
-   * key-value pair — so a heading nobody claims used to be left exactly where
-   * it was while the model's version was written beside it. Renaming an id
-   * produced two actions out of one, and the extra one came back on the next
-   * read as an entry nobody had ever written.
+   * An action lives under a heading named after its id: a heading left where it
+   * was beside the model's version would make two actions out of one renamed.
    */
   it("removes the table of an action that is no longer in the model", () => {
     const source = [
@@ -2263,8 +2182,7 @@ describe("round trip", () => {
       ),
     );
     expect(written).not.toContain("[agent_actions.issue.mine]");
-    // The comment was about that table and goes with it, the way a removed
-    // key's trailing comment does.
+    // The comment was about that table and goes with it.
     expect(written).not.toContain("# why this one exists");
   });
 
@@ -2299,11 +2217,6 @@ describe("round trip", () => {
     expect(parseConfig(written).appearance.terminal_font_size).toBe(19);
   });
 
-  /**
-   * Ids DevHub generates are UUIDs now, but an id is opaque either way: a file
-   * that spells one as a slug somebody typed is a file that keeps spelling it
-   * that way, because nothing reads meaning out of it any more.
-   */
   it("round trips a file whose action ids are hand-written slugs", () => {
     const source = [
       VERSION,

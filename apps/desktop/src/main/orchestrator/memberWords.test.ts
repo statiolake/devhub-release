@@ -1,3 +1,4 @@
+import type { TaskId } from "../../model/ids.js";
 import { itemAt } from "../../model/github.testKit.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import {
@@ -42,9 +43,8 @@ import {
 import { taskWireOf } from "./boardWire.testKit.js";
 
 describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
-	// The main leader is told the master's answers to escalations and
-	// nothing else of the work: an instruction to a member is in the
-	// decision log, not copied to it.
+	// An instruction to a member is in the decision log, not copied to the main
+	// leader.
 	it("does not copy the person's instruction to a member to the main leader", () => {
 		const run = world();
 		const task = taskWithMember(run, { title: "移行" });
@@ -52,9 +52,8 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		expect(toldTo(run, ORCH, "先に README を直して")).toEqual([]);
 	});
 
-	// The master's words for a task with no member go to
-	// the leader, who owns the task — at once, as no event, the task active
-	// until its turn on them is over; never kept for a member bound later.
+	// They go to the leader, who owns the task — at once, as no event, the task
+	// active until its turn on them is over; never kept for a member bound later.
 	describe("the master's instruction to a task with no member", () => {
 		const leaderSaid = (run: ReturnType<typeof world>, words: string) =>
 			toldTo(run, ORCH, words);
@@ -68,9 +67,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			const said = leaderSaid(run, "先に README を直して");
 			expect(said).toHaveLength(1);
 			expect(said[0]!.text).toBe(
-				`${injected("instruction_leader", { TASK: String(task.id), TITLE: task.title })}\n先に README を直して`,
+				`${injected("instruction_leader", { TASK: String(task.number), TITLE: task.title })}\n先に README を直して`,
 			);
-			expect(said[0]!.text.startsWith(`%${String(task.id)} `)).toBe(true);
+			expect(said[0]!.text.startsWith(`%${String(task.number)} `)).toBe(true);
 			// The leader has them: nothing waits for a member.
 			expect(open().instruction).toBeUndefined();
 			// Active from the words to the end of the leader's turn on them:
@@ -616,7 +615,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		);
 	});
 
-	/** Task `title`'s member closed on session `s-1`, resumed as `resume` says; `opened` goes on with it. */
+	/** On session `s-1`, resumed as `resume` says; `opened` goes on with it. */
 	const stopped = (resume: () => Promise<AgentId>, maxRunning?: number) => {
 		const starts: MemberResume[] = [];
 		const run = world({
@@ -708,7 +707,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			runStart: () => Promise.reject(new Error("ENOENT")),
 		});
 		const task = taskWithMember(run, { title: "手伝い" });
-		run.service.memberWords.runBackground(task.id, newAgent(task.id));
+		run.service.memberWords.runBackground(task.id, newAgent(task.number));
 		await loopTurn();
 		run.service.observe();
 		expect(startFailedOf(run, task.id)).toBeDefined();
@@ -722,7 +721,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		taskWithMember(run, { title: "動いている" }, OTHER);
 		run.status(OTHER, "working");
 		const task = run.service.tasks.newTask({ title: "次" });
-		const start = newAgent(task.id);
+		const start = newAgent(task.number);
 		run.service.memberWords.runBackground(task.id, start);
 		expect(() => run.service.memberWords.runBackground(task.id, start)).toThrow(
 			/にはもう始めているもの/u,
@@ -730,7 +729,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 	});
 
 	it("refuses a start for a task that ended before it was asked for", () => {
-		const started: number[] = [];
+		const started: TaskId[] = [];
 		const run = world({
 			runStart: (id) => {
 				started.push(id);
@@ -738,7 +737,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "終わった" });
-		const start = newAgent(task.id);
+		const start = newAgent(task.number);
 		closeInStore(run, task.id, "済み");
 		expect(() =>
 			run.service.memberWords.runBackground(task.id, start),
@@ -747,7 +746,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 	});
 
 	it("never starts a run accepted for a task done meanwhile", async () => {
-		const started: number[] = [];
+		const started: TaskId[] = [];
 		const run = world({
 			maxRunning: 1,
 			runStart: (id) => {
@@ -758,7 +757,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const busy = taskWithMember(run, { title: "動いている" }, OTHER);
 		run.status(OTHER, "working");
 		const task = run.service.tasks.newTask({ title: "要らなくなる" });
-		run.service.memberWords.runBackground(task.id, newAgent(task.id));
+		run.service.memberWords.runBackground(task.id, newAgent(task.number));
 		closeInStore(run, task.id, "要らなくなった");
 		closeInStore(run, busy.id, "済み");
 		run.service.observe();

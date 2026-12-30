@@ -1,3 +1,4 @@
+import { anEscalationId, aTaskId, aTroubleId } from "../model/ids.testKit.js";
 import { linesSelected } from "../model/editorFileAt.js";
 import { GROUP_CALLS } from "./group.js";
 import { MODAL_CALLS } from "./modals.js";
@@ -34,6 +35,10 @@ import {
 
 const AGENT = "550e8400-e29b-41d4-a716-4466554400a0";
 const WORKSPACE = "550e8400-e29b-41d4-a716-446655440000";
+const PAGE = "550e8400-e29b-41d4-a716-4466554400c1";
+const TASK = aTaskId(3);
+const ESCALATION = anEscalationId(1);
+const TROUBLE = aTroubleId(1);
 
 describe("what main takes of what a page gave", () => {
 	const heard = takes(
@@ -95,7 +100,6 @@ describe("what main takes of what a page gave", () => {
 	});
 });
 
-/** Each member, with what it takes and what it refuses. */
 const MEMBERS: readonly (readonly [
 	member: {
 		readonly channel: string;
@@ -126,15 +130,15 @@ const MEMBERS: readonly (readonly [
 		PAGE_HOST_CALLS.act,
 		[
 			[{ kind: "navigate", url: "https://example.com" }],
-			[{ kind: "find-step", id: 1, delta: -1 }],
+			[{ kind: "find-step", pageId: PAGE, delta: -1 }],
 			[{ kind: "answer-prompt", id: "p", word: "allow" }],
 			[{ kind: "comment-send", texts: [{ id: "a", text: "" }] }],
 		],
 		[
 			[{ kind: "navigate" }],
-			[{ kind: "find-step", id: 1, delta: 2 }],
+			[{ kind: "find-step", pageId: PAGE, delta: 2 }],
 			[{ kind: "comment-send", texts: {} }],
-			[{ kind: "find", id: 1, query: "a" }],
+			[{ kind: "find", pageId: "a", query: "a" }],
 		],
 	],
 	[
@@ -384,10 +388,11 @@ const MEMBERS: readonly (readonly [
 	],
 	[
 		LINK_CALLS.devhubClosed,
-		[["task", 3]],
+		[[{ kind: "task", number: 3 }], [{ kind: "escalation", number: 3 }]],
 		[
-			["agent", 3],
-			["task", "3"],
+			[{ kind: "agent", number: 3 }],
+			[{ kind: "task", number: "3" }],
+			[{ kind: "task", number: 0 }],
 		],
 	],
 	[
@@ -405,23 +410,24 @@ const MEMBERS: readonly (readonly [
 	[
 		ORCHESTRATOR_CALLS.answerEscalation,
 		[
-			[1, "yes"],
-			[1, "yes", "a", [{ name: "a.png", bytes: new Uint8Array(1) }]],
+			[ESCALATION, "yes"],
+			[ESCALATION, "yes", "a", [{ name: "a.png", bytes: new Uint8Array(1) }]],
 		],
 		[
 			["1", "yes"],
-			[1],
-			[1, "yes", 2],
-			[1, "yes", undefined, "a.png"],
-			[1, "yes", undefined, [{ name: "a.png", bytes: "iVBOR" }]],
+			[1, "yes"],
+			[ESCALATION],
+			[ESCALATION, "yes", 2],
+			[ESCALATION, "yes", undefined, "a.png"],
+			[ESCALATION, "yes", undefined, [{ name: "a.png", bytes: "iVBOR" }]],
 		],
 	],
 	[
 		ORCHESTRATOR_CALLS.handleTrouble,
-		[[1, "retry"]],
+		[[TROUBLE, "retry"]],
 		[
-			[1, "toString"],
-			[1.5, "retry"],
+			[TROUBLE, "toString"],
+			[1, "retry"],
 		],
 	],
 	[
@@ -452,8 +458,8 @@ const MEMBERS: readonly (readonly [
 	],
 	[
 		ORCHESTRATOR_CALLS.deleteOrchestratorTask,
-		[[3, false]],
-		[[3], ["3", false], [3, "no"]],
+		[[TASK, false]],
+		[[TASK], [3, false], ["3", false], [TASK, "no"]],
 	],
 	[
 		SLIDE_CALLS.saveSlidesPdf,
@@ -493,7 +499,6 @@ describe("each member", () => {
 	);
 });
 
-/** Every member a page asks or tells main by, of every family there is. */
 async function everyMember(): Promise<{ channel: string }[]> {
 	const files = readdirSync(new URL(".", import.meta.url)).filter((name) =>
 		/^[a-zA-Z]+\.ts$/u.test(name),

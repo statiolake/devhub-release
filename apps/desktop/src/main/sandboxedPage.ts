@@ -1,16 +1,9 @@
 /**
  * A sandboxed page: where DevHub runs code it does not answer for (the `ui`
- * parts of extensions and the person's commands, `extensions/uiRunner.ts`;
- * an Agent's `browser run` script, `browser/scriptPage.ts`).
- *
- * It is one hidden renderer: an unattached `WebContentsView` (a hidden
- * window would keep DevHub open on Linux when its last window closes),
- * `sandbox: true`, context isolation, no Node in the page or its Workers, a
- * preload that is the bridge for main's messages alone
- * (`src/sandboxedPage/preload.ts`), a session of its kind's own (in memory)
- * that serves its directory of the build under `devhub-app://<host>/` with
- * its policy on every response, refuses every permission and cancels every
- * request to the network. What it can do is what the port main gives it can.
+ * parts of extensions and the person's commands, `extensions/uiRunner.ts`; an
+ * Agent's `browser run` script, `browser/scriptPage.ts`). What confines it:
+ * `docs/extensions.md`, "The `ui` part runner". What it can do is what the port
+ * main gives it can.
  */
 
 import type { EventPort } from "../ipc/eventPort.js";
@@ -25,7 +18,6 @@ import { electron } from "./electron.js";
 import { type BuiltPart, builtPath } from "./shell/appRoot.js";
 import { PAGE_CONFINES } from "./pageConfines.js";
 
-/** One of the kinds of sandboxed page. */
 export interface SandboxedPageKind {
 	/** Which part of the build it is, and its session's name after `devhub-`. */
 	readonly name: BuiltPart;
@@ -36,19 +28,20 @@ export interface SandboxedPageKind {
 }
 
 export interface SandboxedPage {
-	/** What the page lives by (Electron's view), held with it: an unattached view nothing holds is collected. */
+	/**
+	 * Electron's view: an unattached one that nothing holds is collected, and the
+	 * page with it.
+	 */
 	readonly holds: unknown;
 	/** Settles when the page has loaded (or could not be). */
 	readonly loaded: Promise<void>;
-	/** Say `message` to the page's window, handing `ports` over. */
 	post(message: unknown, ports: readonly EventPort[]): void;
 	/** Once, when the page's process is gone. */
 	onGone(listener: (reason: string) => void): void;
-	/** End the page, and all that runs in it, whatever it is doing. */
+	/** Whatever runs in it, and whatever that is doing. */
 	close(): void;
 }
 
-/** Each kind's session, set up once. */
 const sessions = new Map<string, Electron.Session>();
 
 function sessionFor(
@@ -72,8 +65,7 @@ function sessionFor(
 			},
 		});
 	});
-	// The policy is the guard; this is a second one: nothing in the page
-	// reaches the network, nor any permission.
+	// The policy is the guard; this is a second one.
 	session.webRequest.onBeforeRequest(
 		{ urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] },
 		(_details, callback) => callback({ cancel: true }),
@@ -87,9 +79,9 @@ function sessionFor(
 }
 
 /**
- * A page of `kind`, its origin `devhub-app://<host>`: two pages of one host
- * share what an origin shares (its storage, its channels, perhaps its
- * process). `directory` is the app's own build of it unless a test names one.
+ * Its origin is `devhub-app://<host>`: two pages of one host share what an
+ * origin shares (its storage, its channels, perhaps its process). `directory`
+ * is the app's own build of it unless a test names one.
  */
 export function openSandboxedPage(
 	kind: SandboxedPageKind,
@@ -101,9 +93,8 @@ export function openSandboxedPage(
 			...PAGE_CONFINES,
 			session: sessionFor(kind, directory),
 			preload: join(directory, "preload.js"),
-			// Never throttled for being unseen: throttled as a hidden page is,
-			// the ui parts' 1 s watch read a Worker that answers at once as hung
-			// and killed it (measured).
+			// Throttled as a hidden page is, the ui parts' 1 s watch read a Worker that
+			// answers at once as hung and killed it (measured).
 			backgroundThrottling: false,
 		},
 	});

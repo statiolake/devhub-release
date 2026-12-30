@@ -1,19 +1,9 @@
 /**
- * The extension hosts for real: the bundle (`build-extension-host.mjs`) run
- * by each place's `nodeProgram` through its `spawnStream`, on this machine
- * (`LocalRuntime`) and over the fake ssh (`SshRuntime`, its Node delivered
- * from a tarball and the host program written by digest, `delivery.ts`).
- *
- * The UI host is the same program's core (`ExtensionHost`, `--ui`) in this
- * process: a utility process needs Electron, and `test/extensionHost/`
- * starts it there. Every pair of the mesh carries a message here: the page
- * asks each of its ends, and main asks each host and the UI host for
- * `host/status`, in which each asks every other peer it holds.
+ * The extension hosts for real (`realHosts.fixture.ts`). `test/extensionHost/`
+ * starts the UI host as Electron does.
  */
 
-import type { PortPair } from "../../ipc/eventPort.js";
-import { aWorkspaceId } from "../../model/ids.testKit.js";
-import { THIS_MACHINE } from "../../model/machineId.js";
+import { aNumberedWorkspaceId } from "../../model/ids.testKit.js";
 import { spawn } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -23,20 +13,15 @@ import { encodeLinkFrame } from "../../ipc/frames.js";
 import { type HostStatus } from "../../ipc/extensionHost.js";
 import { LocalRuntime } from "../runtime/local.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
-import type { SshRuntime } from "../runtime/ssh.js";
-import { deliverHostScript, type HostScript } from "./delivery.js";
-import {
-	ExtensionHosts,
-	type ExtensionHostsPorts,
-	type WorkspacePlaces,
-} from "./hosts.js";
+import type { HostScript } from "./delivery.js";
+import type { ExtensionHosts } from "./hosts.js";
 import {
 	realHosts,
 	type RealHosts,
-	inProcessUiHost,
+	REAL_WORKSPACE,
+	STARTS_MS,
 	TestPage,
 } from "./realHosts.fixture.js";
-import { bothRead } from "../../model/refusal.js";
 import { aHostedServer } from "../../model/hostedServer.testKit.js";
 
 let fixture: RealHosts;
@@ -47,9 +32,6 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(() => fixture.dispose());
 
-const sshRuntime = (): SshRuntime => fixture.sshRuntime();
-const channel = (): PortPair => fixture.channel();
-
 let hosts: ExtensionHosts | undefined;
 afterEach(() => {
 	hosts?.dispose();
@@ -58,61 +40,16 @@ afterEach(() => {
 });
 
 function supervise(
-	places: Omit<WorkspacePlaces, "info">,
-	servers: Pick<ExtensionHostsPorts, "languageServers" | "programsCovered"> = {
-		languageServers: () => Promise.resolve([]),
-		programsCovered: (_workspace, targets) =>
-			Promise.resolve(targets.map(() => undefined)),
-	},
-	deadline: Pick<ExtensionHostsPorts, "helloMs"> &
-		Partial<Pick<ExtensionHostsPorts, "hostProgram">> = {},
+	...given: Parameters<RealHosts["supervise"]>
 ): ExtensionHosts {
-	const local = places.machine.id === THIS_MACHINE ? places.machine : undefined;
-	hosts = new ExtensionHosts({
-		channel,
-		launchUiHost: () => inProcessUiHost(script.sha256),
-		hostDigest: () => Promise.resolve(script.sha256),
-		extensions: {
-			config: () => ({ extensions: [] }),
-			deliver: () => Promise.reject(new Error("no extension here")),
-			runUi: () => Promise.reject(new Error("no extension here")),
-			service: () => Promise.resolve(null),
-			files: () => Promise.resolve([]),
-			uiHostGone: () => undefined,
-		},
-		agents: () => "",
-		places: () =>
-			Promise.resolve({
-				info: {
-					id: aWorkspaceId("w1"),
-					label: "w1",
-					folder: "/work",
-					machine: { kind: "local" },
-				},
-				...places,
-			}),
-		hostProgram: (place: ToolchainRuntime) =>
-			place.id === local?.id
-				? Promise.resolve(script.path)
-				: deliverHostScript(place, script, ".devhub-server/extension-host"),
-		uiNode: () =>
-			Promise.resolve({
-				kind: "unavailable",
-				reason: bothRead("not in this test"),
-			}),
-		devhubVersion: "1.0.0",
-		...servers,
-		...deadline,
-		now: () => Date.now(),
-		log: () => undefined,
-		failed: () => undefined,
-		settingsUnread: () => undefined,
-		whyUntrusted: () => Promise.resolve(undefined),
-		waitsForTrust: () => undefined,
-		serverProblems: () => undefined,
-	});
-	hosts.start();
+	hosts = fixture.supervise(...given);
 	return hosts;
+}
+
+function pageOf(supervisor: ExtensionHosts): TestPage {
+	const page = new TestPage();
+	supervisor.attachPage(REAL_WORKSPACE, page);
+	return page;
 }
 
 function kinds(status: HostStatus): string[] {
@@ -124,17 +61,18 @@ function kinds(status: HostStatus): string[] {
 		.sort();
 }
 
-const STARTS_MS = 30_000;
-
 describe.each([
 	[
 		"this machine",
 		() => ({ machine: new LocalRuntime(), toolchain: undefined }),
 	],
-	["the fake ssh", () => ({ machine: sshRuntime(), toolchain: undefined })],
+	[
+		"the fake ssh",
+		() => ({ machine: fixture.sshRuntime(), toolchain: undefined }),
+	],
 	[
 		"this machine with its toolchain over the fake ssh",
-		() => ({ machine: new LocalRuntime(), toolchain: sshRuntime() }),
+		() => ({ machine: new LocalRuntime(), toolchain: fixture.sshRuntime() }),
 	],
 ] as const)("hosts on %s", (_where, make) => {
 	it("start, and carry a message through every pair of the mesh", async () => {
@@ -142,17 +80,13 @@ describe.each([
 		const machine = made.machine;
 		const toolchain: ToolchainRuntime = made.toolchain ?? machine;
 		const supervisor = supervise({ machine, toolchain });
-		const page = new TestPage();
-		supervisor.attachPage(aWorkspaceId("w1"), page);
+		const page = pageOf(supervisor);
 		const roles =
 			toolchain === machine ? ["machine+toolchain"] : ["machine", "toolchain"];
 		for (const role of roles) {
-			await expect
-				.poll(() => page.stateOf(role), { timeout: STARTS_MS })
-				.toBe("running");
+			await page.toBe("running", role);
 		}
 
-		// The page and each of its ends.
 		await expect(
 			page.peer("ui").request("host/ping", null),
 		).resolves.toMatchObject({
@@ -165,7 +99,7 @@ describe.each([
 		}
 
 		// Main and each host; each host and the page, and the UI host.
-		const statuses = await supervisor.workspaceStatus(aWorkspaceId("w1"));
+		const statuses = await supervisor.workspaceStatus(REAL_WORKSPACE);
 		expect(statuses.map((status) => status.identity.roles.join("+"))).toEqual(
 			roles,
 		);
@@ -187,15 +121,11 @@ describe.each([
 		await writeFile(path, silent);
 		const supervisor = supervise(
 			{ machine, toolchain: machine },
-			undefined,
 			// Enough for the program to have started and said its line.
 			{ helloMs: 4_000, hostProgram: () => Promise.resolve(path) },
 		);
-		const page = new TestPage();
-		supervisor.attachPage(aWorkspaceId("w1"), page);
-		await expect
-			.poll(() => page.stateOf("machine+toolchain"), { timeout: STARTS_MS })
-			.toBe("disconnected");
+		const page = pageOf(supervisor);
+		await page.toBe("disconnected");
 		expect(page.states.at(-1)?.message).toContain(
 			"ホストが起動から 4 秒たっても応答しないため、停止しました: ",
 		);
@@ -208,11 +138,8 @@ describe.each([
 			machine: made.machine,
 			toolchain: made.machine,
 		});
-		const page = new TestPage();
-		supervisor.attachPage(aWorkspaceId("w1"), page);
-		await expect
-			.poll(() => page.stateOf("machine+toolchain"), { timeout: STARTS_MS })
-			.toBe("running");
+		const page = pageOf(supervisor);
+		await page.toBe("running");
 		const first = page.peers.get("machine+toolchain")!;
 		const { pid } = await first.rpc.request("host/ping", null);
 		expect(signalProcess(identify(pid), "SIGKILL")).toBe(true);
@@ -222,9 +149,7 @@ describe.each([
 				timeout: STARTS_MS,
 			})
 			.toBeGreaterThan(first.generation);
-		await expect
-			.poll(() => page.stateOf("machine+toolchain"), { timeout: STARTS_MS })
-			.toBe("running");
+		await page.toBe("running");
 		const second = await page
 			.peer("machine+toolchain")
 			.request("host/ping", null);
@@ -261,11 +186,8 @@ describe("a server's program, on this machine", () => {
 				},
 			},
 		);
-		const page = new TestPage();
-		supervisor.attachPage(aWorkspaceId("w1"), page);
-		await expect
-			.poll(() => page.stateOf("machine+toolchain"), { timeout: STARTS_MS })
-			.toBe("running");
+		const page = pageOf(supervisor);
+		await page.toBe("running");
 		const host = page.peer("machine+toolchain");
 		host.notify("doc/open", {
 			doc: 1,
@@ -294,7 +216,7 @@ describe("the host program on its own", () => {
 	function linkHost() {
 		const child = spawn(
 			process.execPath,
-			[script.path, "--machine", "--workspace=w1"],
+			[script.path, "--machine", `--workspace=${aNumberedWorkspaceId(1)}`],
 			{
 				env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
 				stdio: ["pipe", "pipe", "pipe"],

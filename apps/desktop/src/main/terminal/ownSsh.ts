@@ -12,20 +12,17 @@
  * two hosts pass it on to main (`tellOwnSshTo`), whose list is the one asked.
  */
 
-/** One of DevHub's own ssh processes started, or ended. */
 export interface OwnSshNews extends OwnSsh {
 	readonly type: "own-ssh";
 	readonly running: boolean;
 }
 
-/** What one process of DevHub's says of the ssh processes it started. */
 export interface OwnSshTeller {
 	heard(news: OwnSshNews): void;
 	/** It is gone, and nobody says any more when those end. */
 	gone(): void;
 }
 
-/** One of DevHub's own ssh processes, and the host it goes to. */
 export interface OwnSsh {
 	readonly pid: number;
 	/** As its Workspaces name it. */
@@ -38,7 +35,6 @@ export class OwnSshProcesses {
 		{ readonly host: string; readonly by: OwnSshTeller }
 	>();
 
-	/** A process of DevHub's that starts them. */
 	teller(): OwnSshTeller {
 		const teller: OwnSshTeller = {
 			heard: ({ pid, host, running }) => {
@@ -54,25 +50,22 @@ export class OwnSshProcesses {
 		return teller;
 	}
 
-	/** Those that run now: each one's pid, and the host it goes to. */
 	now(): readonly OwnSsh[] {
 		return [...this.#running].map(([pid, { host }]) => ({ pid, host }));
 	}
 }
 
-/** Main's list. */
 export const OWN_SSH = new OwnSshProcesses();
 
 let tell: (news: OwnSshNews) => void = OWN_SSH.teller().heard;
 
-/** In a process that is not main: what it starts is said to main with `post`. */
 export function tellOwnSshTo(post: (news: OwnSshNews) => void): void {
 	tell = post;
 }
 
 /**
- * A program was started here from a spec whose `ownSsh` is `host`: nothing,
- * when it is no ssh of DevHub's or did not start. `onExit` hears its end.
+ * A program was started here from a spec whose `ownSsh` is `host`: no news when
+ * it is no ssh of DevHub's, or did not start.
  */
 export function ownSshRuns(
 	host: string | undefined,
@@ -86,7 +79,6 @@ export function ownSshRuns(
 	});
 }
 
-/** The same of a child process. */
 export const ownSshChild = (
 	host: string | undefined,
 	child: {

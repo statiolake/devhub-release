@@ -1,16 +1,17 @@
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { OWNER } from "../terminal/tmux.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../../model/workspace.js";
 import type { Agent } from "../../model/agent.js";
 import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
+import { agentProfileId } from "../../model/ids.js";
 import { AgentStarts } from "./agentStarts.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import type { AgentHosts } from "./agentHosts.js";
 import { aMachine } from "../runtime/runtime.testKit.js";
 
-const WORKSPACE = workspaceId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
-const AGENT = agentId("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+const WORKSPACE = aWorkspaceId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+const AGENT = anAgentId("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
 /** The person's own command: the fewest steps a launch has. */
 const PROFILE = AgentProfile.create(
 	agentProfileId("mine"),
@@ -23,7 +24,6 @@ const PROFILE = AgentProfile.create(
 
 function starting(
 	session: () => Promise<void>,
-	/** The Agent as the model has it. */
 	agent?: Pick<Agent, "launch" | "ask">,
 ) {
 	const sessions = {
@@ -81,10 +81,8 @@ function starting(
 
 describe("an Agent's launch", () => {
 	it("is over at once when its Agent is closed, and what it made goes behind it", async () => {
-		let made = () => {};
-		const { starts, sessions, launch } = starting(
-			() => new Promise<void>((resolve) => (made = resolve)),
-		);
+		const made = Promise.withResolvers<void>();
+		const { starts, sessions, launch } = starting(() => made.promise);
 		const launched = launch();
 		await vi.waitFor(() => expect(sessions.launch).toHaveBeenCalled());
 
@@ -92,7 +90,7 @@ describe("an Agent's launch", () => {
 		expect(await launched).toEqual({ kind: "closed" });
 		expect(sessions.terminate).not.toHaveBeenCalled();
 
-		made();
+		made.resolve();
 		await vi.waitFor(() =>
 			expect(sessions.terminate).toHaveBeenCalledWith({
 				machine: "local",

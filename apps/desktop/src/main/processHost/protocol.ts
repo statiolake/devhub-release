@@ -1,12 +1,7 @@
 /**
- * What main and the process host say to each other (`client.ts`, `entry.ts`).
- *
- * Plain data both ways, numbered by the run: main asks for a child and may
- * end it; the host says what came out of it and how it ended. A stream is a
- * child with no end in sight (`terminal/streamRun.ts`): its bytes come back
- * here, or go to and come from the ports that came with `stream`, and are
- * never main's. Which port is which is numbered on one side and read back on
- * the other by the two functions at the end.
+ * What main and the process host say to each other. A stream's bytes come back
+ * here, or go to and come from the ports that came with it, and are never
+ * main's.
  */
 
 import type { EventPort } from "../../ipc/eventPort.js";
@@ -20,9 +15,8 @@ import type { OwnSshNews } from "../terminal/ownSsh.js";
 import type { StreamEnds, StreamExit } from "../terminal/streamRun.js";
 
 /**
- * Which of a `stream`'s transferred ports is which (`StreamEnds`): the index
- * of its sink and of its source among them, or, for a link, the number the
- * program knows each by, one for each port in transfer order.
+ * By index among the transferred ports; for a link, the number the program
+ * knows each by, one for each port in transfer order.
  */
 export type StreamPorts =
 	| {
@@ -39,7 +33,7 @@ export type ToHost =
 			readonly request: ChildRequest;
 	  }
 	| { readonly type: "kill"; readonly id: number }
-	/** With the ports `ports` numbers, transferred with it, in that order. */
+	/** The ports `ports` numbers are transferred with it, in that order. */
 	| {
 			readonly type: "stream";
 			readonly id: number;
@@ -60,11 +54,11 @@ export type FromHost =
 			readonly id: number;
 			readonly outcome: ChildOutcome;
 	  }
-	/** A `kill` or `stream-kill` was carried out: its process group was told to end. */
+	/** Said once its process group was told to end. */
 	| { readonly type: "killed"; readonly id: number }
-	/** The host could not start the run at all (`spawn` threw). */
+	/** `spawn` threw. */
 	| { readonly type: "threw"; readonly id: number; readonly message: string }
-	/** A stream's bytes, for one that came without a port. */
+	/** For one that came without a port. */
 	| {
 			readonly type: "stream-data";
 			readonly id: number;
@@ -77,12 +71,10 @@ export type FromHost =
 	  }
 	| OwnSshNews;
 
-/** A port that goes to the host with a stream: its sink, source or link port. */
 export type TransferredPort = NonNullable<
 	StreamEnds["sink"] | StreamEnds["source"] | StreamEnds["errSink"]
 >;
 
-/** A stream's ends as ports to transfer, and which of them is which. */
 export function streamTransferOf(ends: StreamEnds): {
 	readonly ports: StreamPorts;
 	readonly transfer: readonly TransferredPort[];
@@ -110,9 +102,8 @@ export function streamTransferOf(ends: StreamEnds): {
 }
 
 /**
- * The ends a `stream` came with, from its transferred ports. Main numbers
- * them (`streamTransferOf`); a number that names no port is main's own bug, and
- * the stream is refused for it rather than run with an end missing.
+ * A number that names no port is main's own bug, and the stream is refused for
+ * it rather than run with an end missing.
  */
 export function streamEndsOf(
 	numbers: StreamPorts,

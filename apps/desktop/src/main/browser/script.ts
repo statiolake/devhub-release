@@ -26,7 +26,7 @@ import { clamp } from "../../model/clamp.js";
 import { listIn } from "../../model/record.js";
 import { answerPart, resultPart } from "../cli/answerPart.js";
 import { later } from "../../model/later.js";
-import { isBrowserTabId, type BrowserTabId } from "../../model/browserTabId.js";
+import type { PageId } from "../../model/ids.js";
 import { programSaid } from "../../model/programSaid.js";
 import { containerWords, keeps } from "../../model/browserContainer.js";
 import { resolve } from "node:path";
@@ -83,7 +83,7 @@ import {
 	type WorkspaceBrowser,
 	resultShown,
 } from "./types.js";
-import { SCRIPT_MAX_TIMEOUT_MS } from "../../model/browserVerbCards.js";
+import { SCRIPT_MAX_TIMEOUT_MS } from "../../model/scriptLimits.js";
 import { Refusal } from "../../model/refusal.js";
 import { failureAnswer } from "../../model/failure.js";
 
@@ -130,7 +130,7 @@ export interface ScriptPort {
 	call(op: string, args: Record<string, unknown>): Promise<unknown>;
 	tabs(): readonly ScriptTab[];
 	/** The tab `page` is, or none. */
-	current(): BrowserTabId | undefined;
+	current(): PageId | undefined;
 }
 
 export interface ScriptOutcome {
@@ -148,7 +148,7 @@ export interface ScriptRun {
 	/** Stop it now: its page goes, mid-statement. */
 	stop(why: string): void;
 	/** Tell the script of a tab that opened from another (`page.on('popup')`). */
-	popup(page: BrowserTabId, opener: BrowserTabId): void;
+	popup(page: PageId, opener: PageId): void;
 }
 
 /** Run a script's text in a page of its own (`openPage`), against `port`. */
@@ -160,6 +160,7 @@ export function startScript(
 	openPage: () => ScriptPage = openScriptPage,
 ): ScriptRun {
 	const logs: string[] = [];
+	let dropped = 0;
 	const wrong = syntaxError(source, filename);
 	if (wrong !== undefined)
 		return {
@@ -176,7 +177,17 @@ export function startScript(
 			ended = true;
 			clearTimeout(timer);
 			page.close();
-			resolve(outcome);
+			resolve(
+				dropped === 0
+					? outcome
+					: {
+							...outcome,
+							logs: [
+								`(DevHub: ログが多いので、ここより前の ${String(dropped)} 件は捨てた)`,
+								...outcome.logs,
+							],
+						},
+			);
 		};
 	});
 	const stop = (why: string): void => settle({ ok: false, logs, message: why });
@@ -199,7 +210,7 @@ export function startScript(
 		}
 		if (said.kind === "log") {
 			logs.push(said.text);
-			if (logs.length > 1000) logs.splice(0, 100);
+			if (logs.length > 1000) dropped += logs.splice(0, 100).length;
 		} else if (said.kind === "done") {
 			const { kind: _done, ...outcome } = said;
 			settle({ ...outcome, logs });
@@ -407,8 +418,8 @@ const GROUP = "devhub-script";
  * names, through a debugger client of the run's own.
  */
 class ScriptHost implements ScriptPort {
-	private readonly clients = new Map<BrowserTabId, MuxClient>();
-	private currentTab: BrowserTabId | undefined;
+	private readonly clients = new Map<PageId, MuxClient>();
+	private currentTab: PageId | undefined;
 	stopped: string | undefined;
 
 	constructor(
@@ -439,7 +450,7 @@ class ScriptHost implements ScriptPort {
 		}));
 	}
 
-	current(): BrowserTabId | undefined {
+	current(): PageId | undefined {
 		return this.currentTab;
 	}
 
@@ -454,7 +465,7 @@ class ScriptHost implements ScriptPort {
 	}
 
 	private tab(id: unknown): BrowserTab {
-		const tab = isBrowserTabId(id) ? this.browser.tab(id) : undefined;
+		const tab = this.browser.tabs().find((one) => one.id === id);
 		if (tab === undefined)
 			throw new Refusal(
 				"そのページは閉じている。開いているページは browser.tabs() で見る。",
@@ -478,7 +489,7 @@ class ScriptHost implements ScriptPort {
 		return client;
 	}
 
-	private readonly events = new Map<BrowserTabId, Set<DebuggerEventListener>>();
+	private readonly events = new Map<PageId, Set<DebuggerEventListener>>();
 
 	/**
 	 * The load (`event`) of a document the tab's main frame commits from now
@@ -1169,7 +1180,7 @@ function actionOf(said: unknown): LocatorAction {
 
 /** How long a call waits, by the `timeout` it was given. */
 const waitOf = (timeout: unknown): number =>
-	Math.max(0, Number(timeout ?? WAIT_MS));
+	clamp(Number(timeout ?? WAIT_MS) || 0, 0, SCRIPT_MAX_TIMEOUT_MS);
 
 /** What each call of a script's is: the reads need no turn, and are logged only when nothing came of them. */
 function actOf(

@@ -1,20 +1,10 @@
 /**
  * Display motions (`:help gj`, `:help H`): by screen row, not by line, so all
  * of them go through `View` (view lines after wrapping and folding).
- *
- * - `gj` `gk` move `count` rows down or up at the cursor's curswant (a pixel
- *   x on the row, `View.positionAtX`); a count past the last row goes as far
- *   as there is and fails, as Vim's `nv_screengo` beeps (a `partial`
- *   result), and a cursor already on the edge row fails without moving.
- * - `g0` `g^` `g$` go to the first column, first non-blank or last character
- *   of the screen row (`g$` with a count: `count - 1` rows down; past the
- *   last row, the last row's end, and it fails as `gj` does).
- * - `gm` goes half a screen width (`View.textAreaWidth`) right of the row's
- *   start, or to the row's last character when it is shorter (Vim's).
+ * - A count of `gj` `gk` `g$` past the last row goes as far as there is and
+ *   fails, as Vim's `nv_screengo` beeps (a `partial` result).
  * - `H` `M` `L` are positions in the window: the cursors collapse to the
- *   primary's, as `G` does, and keep curswant unless `editor.start_of_line` is on.
- *   They are linewise, and jumps, and never scroll: they keep
- *   `editor.scroll_off` rows from the window's edges (`windowLine`).
+ *   primary's, as `G` does. They never scroll (`windowLine`).
  */
 
 import { clamp } from "../../../model/clamp";
@@ -27,7 +17,7 @@ import { lastGraphemeStart, firstNonBlankIndex } from "../text";
 import type { Cursor, Pos } from "../types";
 import { cursorRows, rowOf } from "../view";
 
-/** The text of a view line, and where in its model line it starts (0-based). */
+/** `start`: where it starts in its model line (0-based). */
 function rowText(
   ctx: MotionContext,
   viewLine: number,
@@ -41,7 +31,12 @@ function rowText(
   };
 }
 
-/** `rows` view lines down (negative: up), as far as there are (`partial` when short); `undefined` on the edge row. */
+function lastOfRow(ctx: MotionContext, viewLine: number): Pos {
+  const { lineNumber, start, text } = rowText(ctx, viewLine);
+  return { lineNumber, column: start + lastGraphemeStart(text) + 1 };
+}
+
+/** `partial` when there are fewer rows; `undefined` on the edge row. */
 function rowDelta(
   ctx: MotionContext,
   cursor: Cursor,
@@ -95,14 +90,10 @@ export const displayEnd = defineMotion({
   run(ctx, cursor, count) {
     const wanted = rowOf(ctx.view, cursor) + count - 1;
     const row = Math.min(wanted, ctx.view.viewLineCount());
-    const { lineNumber, start, text } = rowText(ctx, row);
-    const column = start + lastGraphemeStart(text) + 1;
-    // An empty row, or an empty line: it ends where it began, no character.
-    const pos: Pos = { lineNumber, column };
-    const partial = row < wanted ? { partial: true } : {};
-    return text === "" && row === rowOf(ctx.view, cursor)
-      ? { pos, type: "exclusive", ...partial }
-      : { pos, ...partial };
+    return {
+      pos: lastOfRow(ctx, row),
+      ...(row < wanted ? { partial: true } : {}),
+    };
   },
 });
 
@@ -112,10 +103,8 @@ export const displayMiddle = defineMotion({
   type: "exclusive",
   run(ctx, cursor) {
     const viewLine = rowOf(ctx.view, cursor);
-    const { lineNumber, start, text } = rowText(ctx, viewLine);
-    const last = { lineNumber, column: start + lastGraphemeStart(text) + 1 };
+    const last = lastOfRow(ctx, viewLine);
     const half = Math.floor(ctx.view.textAreaWidth() / 2);
-    // Past the row's text: its last character.
     if (half >= ctx.view.xOf(last)) return last;
     return ctx.view.positionAtX(viewLine, half);
   },
@@ -156,7 +145,6 @@ function windowLine(ctx: MotionContext, viewLine: number): number {
   return next <= to ? lineAt(next, from, to) : lineNumber;
 }
 
-/** A window row: its line (`windowLine`), as `G` goes to one. */
 function toRow(
   ctx: MotionContext,
   cursor: Cursor,

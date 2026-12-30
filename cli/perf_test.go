@@ -13,9 +13,6 @@ import (
 	"time"
 )
 
-// The text `--tell` was asked for goes on the connection that asked: the app
-// keeps it open for that, and a second connection over a host's forwarded
-// socket is a second ssh channel and a round trip.
 func TestTellAsksAgainOnTheSameConnection(t *testing.T) {
 	socket := shortSocket(t)
 	var connections atomic.Int32
@@ -53,7 +50,6 @@ func TestTellAsksAgainOnTheSameConnection(t *testing.T) {
 	}
 }
 
-// A start that fails is said when it fails, not after the poll it fell in.
 func TestAFailedStartIsSaidAtOnce(t *testing.T) {
 	release := make(chan struct{})
 	launcher := Launcher{
@@ -82,7 +78,6 @@ func TestAFailedStartIsSaidAtOnce(t *testing.T) {
 	}
 }
 
-// The socket is looked at every LaunchPoll while DevHub starts.
 func TestTheLaunchPollIsShort(t *testing.T) {
 	var polls []time.Duration
 	answers := 0
@@ -105,8 +100,6 @@ func TestTheLaunchPollIsShort(t *testing.T) {
 	}
 }
 
-// --wait looks at its marker every poll and pings DevHub every
-// WaitPingEvery of them.
 func TestWaitPingsLessOftenThanItLooks(t *testing.T) {
 	looks, pings := 0, 0
 	err := WaitForClose(WaitWorld{
@@ -120,8 +113,6 @@ func TestWaitPingsLessOftenThanItLooks(t *testing.T) {
 	}
 }
 
-// A DevHub that does not answer for a moment still has the file open; one that
-// takes no connection has not.
 func TestWaitOutlastsASilenceAndNotAnEnd(t *testing.T) {
 	for _, one := range []struct {
 		found  Presence
@@ -146,7 +137,6 @@ func TestWaitOutlastsASilenceAndNotAnEnd(t *testing.T) {
 	}
 }
 
-// A marker that cannot be looked at does not say that the file was closed.
 func TestAMarkerThatCannotBeReadIsNotGone(t *testing.T) {
 	notAFolder := filepath.Join(t.TempDir(), strings.Repeat("x", 300))
 	if !MarkerWorld(notAFolder, "/nowhere").MarkerExists() {

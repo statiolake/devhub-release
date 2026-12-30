@@ -1,10 +1,7 @@
-/**
- * `devhub --tell task …`: tasks, their gates and their order.
- */
-
+import { idsIn } from "../../../orchestrator/taskStore.testKit.js";
+import type { TaskId } from "../../../../model/ids.js";
 import { nextMoment } from "../../../../model/waiting.testKit.js";
-import { anAgentId } from "../../../../model/ids.testKit.js";
-import { taskId } from "../../../../model/orchestrationIds.js";
+import { anAgentId, aTaskNumber } from "../../../../model/ids.testKit.js";
 import { itemAt, knownItem } from "../../../../model/github.testKit.js";
 import { describe, expect, it } from "vitest";
 import { parseTellArguments } from "../command.js";
@@ -62,7 +59,7 @@ describe("task new, and its Issue", () => {
 			);
 		await expect(make("閉じた Issue", ASSIGNED_ISSUE)).resolves.toBeDefined();
 		await expect(make("重複", ASSIGNED_ISSUE)).rejects.toThrow(
-			/はもう %1 「閉じた Issue」 のものです。開いたタスクは Issue に 1 つです/u,
+			/はもう %1「閉じた Issue」 のものです。開いたタスクは Issue に 1 つです/u,
 		);
 		await expect(
 			viaSocket(
@@ -80,13 +77,15 @@ describe("task new, and its Issue", () => {
 				[
 					"task",
 					"link",
-					String(other.id),
+					String(other.number),
 					"http://www.github.com/O/R/issues/7#issuecomment-1",
 				],
 				coordinator,
 			),
 		).rejects.toThrow(/は %2 にリンクしません/u);
-		expect(ports.store.task(taskId(1))?.issue).toEqual(itemAt(ASSIGNED_ISSUE));
+		expect(ports.store.taskCalled(aTaskNumber(1)).issue).toEqual(
+			itemAt(ASSIGNED_ISSUE),
+		);
 		expect(ports.store.task(other.id)?.issue).toBeUndefined();
 	});
 });
@@ -96,22 +95,27 @@ describe("tasks and their gates", () => {
 		const { service, ports } = orchestrated();
 		const run = (args: string[]) => viaSocket(service, args, coordinator);
 		await run(["task", "new", "--title", "移行の作業"]);
+		const { id } = ports.store.taskCalled(aTaskNumber(1));
 		await run(["task", "drop", "1"]);
 		for (let i = 0; i < 5; i += 1) await Promise.resolve();
 		ports.service.observe();
 		await nextMoment();
-		expect(ports.store.task(taskId(1))).toBeUndefined();
+		expect(ports.store.task(id)).toBeUndefined();
 		const shown = await run(["task", "show", "1"]);
 		expect(shown.message).toMatch(
-			/^%1 「移行の作業」: \S+ に 外す で閉じました \(タスクを外した \(リーダーの片付け\)\)\n読むだけ \(アーカイブ\): 記録: 'task show 1'\n\n閉じたときの記録:\n\{/u,
+			/^%1「移行の作業」: \S+ に 外す で閉じました \(タスクを外した \(リーダーの片付け\)\)\n読むだけ \(アーカイブ\): 記録: 'task show 1'\n\n閉じたときの記録:\n\{/u,
 		);
-		expect(shown.data).toMatchObject({ kind: "task", id: 1, how: "外す" });
+		expect(shown.data).toMatchObject({
+			kind: "task",
+			id,
+			number: 1,
+			how: "外す",
+		});
 		await expect(
 			run(["task", "edit", "1", "--title", "別の名前"]),
 		).rejects.toThrow(
-			/^%1 「移行の作業」: \S+ に 外す で閉じました \(タスクを外した \(リーダーの片付け\)\)。閉じたものは読むだけで、何も変えていません \(記録: 'task show 1'\)。続きの作業は新しいタスクにしてください: 'task new'。$/u,
+			/^%1「移行の作業」: \S+ に 外す で閉じました \(タスクを外した \(リーダーの片付け\)\)。閉じたものは読むだけで、何も変えていません \(記録: 'task show 1'\)。続きの作業は新しいタスクにしてください: 'task new'。$/u,
 		);
-		// One that never was is still none; the next number is new.
 		await expect(run(["task", "show", "9"])).rejects.toThrow(
 			/%9 はありません/u,
 		);
@@ -119,7 +123,6 @@ describe("tasks and their gates", () => {
 		expect(next.message).toContain("%2");
 	});
 
-	// A gate's conditions are edited whole.
 	it("edits a gate's conditions whole, with the second look a new gate gets", async () => {
 		const { service, ports } = orchestrated();
 		const run = (args: string[]) => viaSocket(service, args, coordinator);
@@ -146,7 +149,7 @@ describe("tasks and their gates", () => {
 			"external:'Carol の返事'",
 		]);
 		expect(edited.message.split("\n")[0]).toMatch(
-			/^gate=1 open \(external 'Carol の返事'\) by upstream maintainer → t1/u,
+			/^gate=1 open \(external 'Carol の返事'\) by upstream maintainer → %1/u,
 		);
 		expect(edited.message).toContain(
 			"ゲートの条件を直しました。見直してください:",
@@ -154,7 +157,6 @@ describe("tasks and their gates", () => {
 		expect((await run(["task", "show", "1"])).message).toContain(
 			"plan: 前が未了 (gate=1 external 'Carol の返事')",
 		);
-		// A condition already true meets it at once, said in the answer.
 		ports.clock.jump(Date.parse("2001-01-01T00:00:00Z") - ports.clock.now());
 		const met = await run([
 			"task",
@@ -168,8 +170,6 @@ describe("tasks and their gates", () => {
 		expect((await run(["task", "show", "1"])).message).not.toContain("gate=1");
 	});
 
-	// A drop says what its cleanup did, never
-	// a stop or a removal that did not happen.
 	it("answers a drop with what its cleanup stopped, removed and left", async () => {
 		const { service, ports } = orchestrated();
 		const run = (args: string[]) => viaSocket(service, args, coordinator);
@@ -190,13 +190,13 @@ describe("tasks and their gates", () => {
 			"ほかのタスクに移したエージェントとその worktree には触れていません",
 		);
 		steps = [
-			"エージェント aaaa1111-0000 を止めた",
+			"エージェント aaaa1111-0000-4000-8000-000000000000 を止めた",
 			"worktree /src/app_12 を削除し、ワークスペースを閉じた",
 			"ワークスペース /src/app は残した（worktree ではない）",
 		];
 		const some = (await run(["task", "drop", "2"])).message;
 		expect(some).toContain(
-			"後片付け: エージェント aaaa1111-0000 を止めた。worktree /src/app_12 を削除し、ワークスペースを閉じた。ワークスペース /src/app は残した（worktree ではない）。",
+			"後片付け: エージェント aaaa1111-0000-4000-8000-000000000000 を止めた。worktree /src/app_12 を削除し、ワークスペースを閉じた。ワークスペース /src/app は残した（worktree ではない）。",
 		);
 	});
 
@@ -225,13 +225,12 @@ describe("tasks and their gates", () => {
 			"--scope",
 			"src/ui",
 		]);
-		// Made in the leader's own turn: 確認中 until it ends.
+		// Made in the leader's own turn, which goes on.
 		expect(ui.message).toContain(
 			"%2 確認中 「UI を後で」 を作りました。計画の中で待ちます",
 		);
 		expect(ui.message).toContain("after: %1「API を先に」");
 		readElsewhere(ports, 9);
-		// A gate needs who satisfies it.
 		await expect(
 			run([
 				"task",
@@ -258,12 +257,10 @@ describe("tasks and their gates", () => {
 			"--by",
 			"upstream maintainer",
 		]);
-		// An agent's gate is made at once, with its second look after it.
 		expect(gate.message.split("\n")[0]).toBe(
-			"作りました: gate=1 open (external 'Bob') by upstream maintainer → t2 — 30 分ごとに確認、まだ一度もなし",
+			"作りました: gate=1 open (external 'Bob') by upstream maintainer → %2 — 30 分ごとに確認、まだ一度もなし",
 		);
 		expect(gate.message).toContain("ゲートを作りました。見直してください:");
-		// A cycle is refused when the edge is registered.
 		await expect(run(["task", "after", "1", "2"])).rejects.toThrow(
 			/%2 の後に %1 を置くと循環になります: %1 → %2 → %1/u,
 		);
@@ -273,7 +270,6 @@ describe("tasks and their gates", () => {
 		const first = (await run(["task", "show", "1"])).message;
 		expect(first).toContain("latest finish: ");
 		const plan = (await run(["task", "plan"])).message;
-		// The run queue first: what runs, of how many, and what waits.
 		expect(plan.split("\n")[0]).toMatch(
 			/^メンバー: 実行中 0 \(上限 5\)、空き待ち 0/u,
 		);
@@ -281,20 +277,19 @@ describe("tasks and their gates", () => {
 		expect(plan.split("\n").slice(3, 6)).toEqual([
 			expect.stringMatching(/^⏸ %2 確認中 「UI を後で」 優先度 -1 ⏰ /u),
 			expect.stringMatching(
-				// No deadline of its own: the latest finish derived from %2's.
+				// No deadline of its own: derived from %2's.
 				/^ {2}▶ %1 確認中 「API を先に」 優先度 0 \[L\] \(遅くとも /u,
 			),
 			expect.stringMatching(
 				/^ {2}◇ gate=1 open 「「Bob」」 by upstream maintainer/u,
 			),
 		]);
-		// A task waiting in the plan is started on all the same:
-		// its wait is said, never a refusal.
+		// A task waiting in the plan.
 		const started = await run([
 			"agent",
 			"new",
 			"--workspace",
-			"w1",
+			"f0000000-0000-4000-8000-000000000001",
 			"--profile",
 			"claude",
 			"--managed",
@@ -306,7 +301,6 @@ describe("tasks and their gates", () => {
 		expect(started.message).toContain(
 			"%2 は、計画でその前にある %1, gate=1 external 'Bob' が未了のまま進みます。順序がもう要らなければ計画を直してください (task gate remove <g>、task after 2 <node> --remove)。",
 		);
-		// Passed: deleted, its record on the file only.
 		await run(["task", "gate", "pass", "1", "--note", "マージされた"]);
 		const after = (await run(["task", "show", "2"])).message;
 		expect(after).toContain("plan: 前が未了 (%1)");
@@ -337,8 +331,9 @@ describe("tasks and their gates", () => {
 		expect(first.message).toContain("優先度 10: 計画の順で 1/3。");
 		await run(["task", "new", "--title", "D", "--priority-before", "2"]);
 		await run(["task", "new", "--title", "E", "--priority-after", "3"]);
-		expect(ports.service.board.wire().plan.run!.order).toEqual([3, 5, 1, 4, 2]);
-		// A taken value is refused, with free ones next to it.
+		expect(ports.service.board.wire().plan.run!.order).toEqual(
+			[3, 5, 1, 4, 2].map(idsIn(ports.store).task),
+		);
 		await expect(
 			Promise.resolve().then(() =>
 				run(["task", "new", "--title", "F", "--priority", "10"]),
@@ -362,7 +357,7 @@ describe("tasks and their gates", () => {
 			Promise.resolve().then(() =>
 				run(["task", "new", "--title", "F", "--priority-before", "99"]),
 			),
-		).rejects.toThrow(/開いているタスクではない/u);
+		).rejects.toThrow(/%99 はありません/u);
 		const moved = await run([
 			"task",
 			"priority",
@@ -374,12 +369,16 @@ describe("tasks and their gates", () => {
 			"4",
 		]);
 		expect(moved.message).toContain("%2 → %3 → %5 → %1 → %4");
-		expect(ports.service.board.wire().plan.run!.order).toEqual([2, 3, 5, 1, 4]);
+		expect(ports.service.board.wire().plan.run!.order).toEqual(
+			[2, 3, 5, 1, 4].map(idsIn(ports.store).task),
+		);
 
 		await expect(
 			run(["task", "priority", "set", "4", "4", "1", "2", "3"]),
 		).rejects.toThrow(/開いているタスクをすべて 1 回ずつ渡してください/u);
-		expect(ports.service.board.wire().plan.run!.order).toEqual([2, 3, 5, 1, 4]);
+		expect(ports.service.board.wire().plan.run!.order).toEqual(
+			[2, 3, 5, 1, 4].map(idsIn(ports.store).task),
+		);
 	});
 
 	it("sets the dependencies between tasks as one change (task deps set)", async () => {
@@ -392,20 +391,19 @@ describe("tasks and their gates", () => {
 		expect(answer.message).toContain(
 			"依存を 1 つの変更として設定しました: + %2 のあとに %3, + %1 のあとに %4, + %3 のあとに %4, - %1 のあとに %3。",
 		);
-		const after = (id: number) =>
+		const after = (number: number) =>
 			ports.service.board
 				.taskWires()
-				.find((one) => one.id === id)!
-				.plan.after.map((one) => one.ref);
-		expect(after(3)).toEqual(["t2"]);
-		expect([...after(4)].sort()).toEqual(["t1", "t3"]);
-		// Refused whole: a cycle in the result, or a task not there.
+				.find((one) => one.number === number)!
+				.plan.after.map((one) => one.mark);
+		expect(after(3)).toEqual(["%2"]);
+		expect([...after(4)].sort()).toEqual(["%1", "%3"]);
+		// A cycle in the result, or a task not there.
 		await expect(run(["task", "deps", "set", "2=4"])).rejects.toThrow(
 			/循環になります/u,
 		);
 		await expect(run(["task", "deps", "set", "3=2,9"])).rejects.toThrow();
-		expect(after(3)).toEqual(["t2"]);
-		// Already so: nothing.
+		expect(after(3)).toEqual(["%2"]);
 		expect((await run(["task", "deps", "set", "3=2"])).message).toContain(
 			"依存はすでにそのとおり",
 		);
@@ -420,7 +418,6 @@ describe("tasks and their gates", () => {
 		).rejects.toThrow(
 			/task new を断りました: スコープ \(src\/x\.ts\) が %1 と重なり、2 つに順序がありません.*--after 1 \/ --before 1.*何も作っていません。/u,
 		);
-		// Ordered, it is made.
 		const b = await run([
 			"task",
 			"new",
@@ -432,12 +429,10 @@ describe("tasks and their gates", () => {
 			"1",
 		]);
 		expect(b.message).toMatch(/^%2 確認中 「B」 を作りました/u);
-		// An edit that would make an overlap is refused too.
 		await run(["task", "new", "--title", "C", "--scope", "docs/"]);
 		await expect(
 			run(["task", "edit", "3", "--scope", "src/x.ts"]),
 		).rejects.toThrow(/が %1 と重なり、2 つに順序がありません/u);
-		// A merge conflict is an ordinary task between the two.
 		const made = await run([
 			"task",
 			"new",
@@ -479,14 +474,14 @@ describe("tasks and their gates", () => {
 			"--by",
 			"upstream maintainer",
 		];
-		// Not read yet: its lane is not known, so refused.
+		// Not read yet: its lane is not known.
 		ports.readsOpen = false;
 		ports.cards = [];
 		await expect(run(gate)).rejects.toThrow(
 			/gate=1 は付けられません: .*まだ GitHub から読めていない.*work = "waiting"/u,
 		);
-		// Read, someone else's and with no workflow: its assignee holds
-		// nothing, the card is workable, so refused too.
+		// Read, someone else's and with no workflow: its assignee holds nothing, the
+		// card is workable.
 		readElsewhere(ports, 42);
 		await expect(run(gate)).rejects.toThrow(
 			/には進められるカード \(開いていて、ワークフローの状態が止めていない\)/u,
@@ -501,24 +496,28 @@ describe("tasks and their gates", () => {
 		const ordered = await run(["task", "priority", "set", "3", "1", "2"]);
 		expect(ordered.message).toContain("優先度順: %3 → %1 → %2。");
 		const data = (await run(["task", "plan"])).data as {
-			tasks: { id: number; plan: { queue?: unknown }; questions: unknown[] }[];
-			run: { order: number[]; limit: number; words: string };
+			tasks: {
+				id: TaskId;
+				number: number;
+				plan: { queue?: unknown };
+				questions: unknown[];
+			}[];
+			run: { order: TaskId[]; limit: number; words: string };
 		};
 		expect(data.run).toMatchObject({
-			order: [3, 1, 2],
+			order: [3, 1, 2].map(idsIn(ports.store).task),
 			limit: 5,
 			words: expect.stringMatching(
 				/^メンバー: 実行中 0 \(上限 5\)、空き待ち 0/u,
 			),
 		});
-		expect(data.tasks.map((one) => one.id)).toEqual([1, 2, 3]);
-		// No task carries a place in a queue.
+		expect(data.tasks.map((one) => one.number)).toEqual([1, 2, 3]);
 		expect(data.tasks[2]!.plan.queue).toBeUndefined();
 		const args = [
 			"agent",
 			"new",
 			"--workspace",
-			"w1",
+			"f0000000-0000-4000-8000-000000000001",
 			"--profile",
 			"claude",
 			"--managed",
@@ -534,7 +533,6 @@ describe("tasks and their gates", () => {
 			await viaSocket(service, ["orchestrator", "mode", mode], undefined);
 			replies.push((await run(args)).message);
 		}
-		// One reply whatever the slots: nothing says it waits.
 		expect(replies[0]).toBe(replies[1]);
 		expect(replies[0]).toMatch(
 			/^開始しました: DevHub が %2 の agent new を実行し/u,
@@ -553,7 +551,7 @@ describe("tasks and their gates", () => {
 			["task", "new", "--title", "ログイン 500 の修正"],
 			coordinator,
 		);
-		expect(made.data).toMatchObject({ id: 1, state: { kind: "checking" } });
+		expect(made.data).toMatchObject({ number: 1, state: { kind: "checking" } });
 		expect(made.data).not.toHaveProperty("issue");
 		expect(made.message).toMatch(
 			/%1 確認中 「ログイン 500 の修正」 を作りました/u,
@@ -577,7 +575,9 @@ describe("tasks and their gates", () => {
 			coordinator,
 		);
 		expect(edited.data).toMatchObject({
-			agents: [{ agentId: "aaaa1111-0000", name: "Claude 1" }],
+			agents: [
+				{ agentId: "aaaa1111-0000-4000-8000-000000000000", name: "Claude 1" },
+			],
 		});
 		await viaSocket(
 			service,
@@ -612,17 +612,17 @@ describe("tasks and their gates", () => {
 				coordinator,
 			),
 		).rejects.toThrow(/は GitHub の pull request の URL ではありません/u);
-		// Drop is the leader's: an agent with no task of its own is told to ask it.
 		await expect(
 			viaSocket(
 				service,
 				["task", "drop", "1"],
-				parsePaneOrigin("local\tscratch-id\tcccc3333-0000"),
+				parsePaneOrigin(
+					"local\tf0000000-0000-4000-8000-00000000005c\tcccc3333-0000-4000-8000-000000000000",
+				),
 			),
 		).rejects.toThrow(/task drop を実行できるのはリーダーだけです/u);
-		// task done raises the task's done escalation as its draft, shown
-		// (never screened) once its raiser stops; the person's 完了 closes
-		// the task.
+		const task = idsIn(ports.store).task(1);
+		// Its done escalation is a draft until its raiser stops.
 		const done = await viaSocket(
 			service,
 			["task", "done", "1", "--body", BRIEF],
@@ -632,30 +632,29 @@ describe("tasks and their gates", () => {
 		expect(
 			ports.service.escalations
 				.all()
-				.find((one) => one.kind === "done" && one.taskId === 1)?.draft,
+				.find((one) => one.kind === "done" && one.taskId === task)?.draft,
 		).toBeDefined();
-		// Its raiser stopped: shown.
-		withAgent(ports, "bbbb2222-0000", { status: "idle" });
+		withAgent(ports, "bbbb2222-0000-4000-8000-000000000000", {
+			status: "idle",
+		});
 		ports.service.observe();
 		const review = ports.service.escalations
 			.all()
-			.find((one) => one.kind === "done" && one.taskId === 1)!;
+			.find((one) => one.kind === "done" && one.taskId === task)!;
 		expect(review.draft).toBeUndefined();
 		expect(review.screening).toBeUndefined();
 		await ports.service.answers.give(review.id, "完了", "完了");
 		await nextMoment();
-		expect(ports.store.task(taskId(1))).toBeUndefined();
+		expect(ports.store.task(task)).toBeUndefined();
 		expect(
 			(await viaSocket(service, ["task", "list"], coordinator)).message,
 		).toMatch(/^開いているタスクはありません/u);
 		expect(() =>
 			viaSocket(service, ["task", "list", "--all"], coordinator),
 		).toThrow(/task list の --all はなくなりました/u);
-		// Closed is not gone: shown as what it was, from the archive.
 		expect(
 			(await viaSocket(service, ["task", "show", "1"], coordinator)).message,
-		).toMatch(/^%1 「[^」]+」: \S+ に 完了 で閉じました/u);
-		// No status is set by a command: it is the plan's.
+		).toMatch(/^%1「[^」]+」: \S+ に 完了 で閉じました/u);
 		expect(
 			parseTellArguments(["task", "status", "1", "waiting"]),
 		).toMatchObject({ kind: "invalid" });
@@ -682,14 +681,18 @@ describe("task memo", () => {
 describe("an ephemeral task: a custom timer's own scratch work", () => {
 	function world() {
 		const { service, ports } = setup();
-		ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
+		ports.service.leaderTurns.assign(
+			anAgentId("bbbb2222-0000-4000-8000-000000000000"),
+		);
 		return { service, ports };
 	}
 
 	it("is made only in a custom timer's delivery", async () => {
 		const { service } = world();
 		// An Agent with no task, whatever its environment says it is for.
-		const agentsOwn = parsePaneOrigin("local\tw1\taaaa1111-0000");
+		const agentsOwn = parsePaneOrigin(
+			"local\tf0000000-0000-4000-8000-000000000001\taaaa1111-0000-4000-8000-000000000000",
+		);
 		for (const caller of [coordinator, undefined, agentsOwn])
 			await expect(
 				viaSocket(
@@ -702,10 +705,14 @@ describe("an ephemeral task: a custom timer's own scratch work", () => {
 
 	it("is made in a timer's fork, and by the main leader in the turn a timer was sent to it itself", async () => {
 		const { service, ports } = world();
-		const timerFork = parsePaneOrigin("local\tscratch-id\thandler-0000");
-		ports.forks = { isFork: (id: string) => id === "handler-0000" };
+		const timerFork = parsePaneOrigin(
+			"local\tf0000000-0000-4000-8000-00000000005c\tfade0001-0000-4000-8000-000000000000",
+		);
+		ports.forks = {
+			isFork: (id: string) => id === "fade0001-0000-4000-8000-000000000000",
+		};
 		ports.service.leaderTurns.forkContext = (id: string) =>
-			id === "handler-0000"
+			id === "fade0001-0000-4000-8000-000000000000"
 				? { role: "handler", delivery: "fork-1", timer: true }
 				: undefined;
 		const line = ["task", "new", "--title", "定時の確認", "--ephemeral"];
@@ -735,7 +742,7 @@ describe("an ephemeral task: a custom timer's own scratch work", () => {
 				"escalation",
 				"new",
 				"--task",
-				String(task.id),
+				String(task.number),
 				"--title",
 				"確認結果を出してよいか",
 				"--body",
@@ -749,12 +756,11 @@ describe("an ephemeral task: a custom timer's own scratch work", () => {
 		expect(open.draft).toBeUndefined();
 		const done = await viaSocket(
 			service,
-			["task", "done", String(task.id), "--body", BRIEF],
+			["task", "done", String(task.number), "--body", BRIEF],
 			coordinator,
 		);
 		expect(done.message).toMatch(/^%\d+「.*」を(すぐに)?閉じました/u);
 		expect(ports.store.task(task.id)).toBeUndefined();
-		// What was open on it goes with it.
 		expect(ports.service.escalations.byId(open.id)?.withdrawn?.note).toBe(
 			TASK_CLOSED_NOTE,
 		);
@@ -762,7 +768,9 @@ describe("an ephemeral task: a custom timer's own scratch work", () => {
 });
 
 describe("the leader's housekeeping: task drop, never a close without the workflow", () => {
-	const fork = parsePaneOrigin("local\tscratch-id\thandler-0000");
+	const fork = parsePaneOrigin(
+		"local\tf0000000-0000-4000-8000-00000000005c\tfade0001-0000-4000-8000-000000000000",
+	);
 
 	it("drops as the main leader (its subagents share its origin) or a fork, cards or not; nobody closes without the workflow", async () => {
 		const { service, ports } = ledWorld();
@@ -773,9 +781,8 @@ describe("the leader's housekeeping: task drop, never a close without the workfl
 			title: "C",
 			issue: itemAt("https://github.com/acme/app/issues/5"),
 		});
-		// task done closes nothing: it raises the done escalation, for the
-		// person's 完了 — the main leader's too (each the task's draft; a
-		// second beside it is a draft too: no draft blocks a raise).
+		// The main leader's too. A second beside it is a draft too: no draft blocks a
+		// raise.
 		for (const [caller, id] of [
 			[fork, 1],
 			[coordinator, 2],
@@ -798,16 +805,14 @@ describe("the leader's housekeeping: task drop, never a close without the workfl
 				)
 			).message,
 		).toMatch(/^完了を報告しました: !\d+/u);
-		expect(ports.store.task(taskId(1))).toBeDefined();
+		expect(ports.store.tasks().map((one) => one.number)).toContain(1);
 		expect(
 			(await viaSocket(service, ["task", "drop", "1"], coordinator)).message,
 		).toMatch(/^%1 .*を外しました/u);
-		// A fork is the leader: a task with no card is its to drop.
 		expect(
 			(await viaSocket(service, ["task", "drop", "2"], fork)).message,
 		).toMatch(/^%2 .*を外しました/u);
-		// Its Issue not read: its workflow is not known yet; task done is
-		// raised all the same, the state said at the report's head.
+		// Its Issue not read: its workflow is not known yet.
 		expect(
 			(
 				await viaSocket(
@@ -817,8 +822,7 @@ describe("the leader's housekeeping: task drop, never a close without the workfl
 				)
 			).message,
 		).toContain("工程はまだ決まっていません");
-		// A task with a card, whoever is assigned, is any leader's
-		// housekeeping: a fork drops it as the main leader does.
+		// A task with a card, whoever is assigned.
 		ports.items = [
 			knownItem("https://github.com/acme/app/issues/5", {
 				title: "C",
@@ -835,23 +839,25 @@ describe("the leader's housekeeping: task drop, never a close without the workfl
 	it("task cleanup — the one command that discards a held cleanup's leftovers — is the leader's or the person's (no agent), never a member's", async () => {
 		const { service, ports } = ledWorld();
 		const task = ports.service.tasks.newTask({ title: "移行" });
-		const member = parsePaneOrigin("local\tscratch-id\tdddd4444-0000");
+		const member = parsePaneOrigin(
+			"local\tf0000000-0000-4000-8000-00000000005c\tdddd4444-0000-4000-8000-000000000000",
+		);
 		await expect(
 			viaSocket(
 				service,
-				["task", "cleanup", String(task.id), "--discard"],
+				["task", "cleanup", String(task.number), "--discard"],
 				member,
 			),
 		).rejects.toThrow(
 			/task cleanup を実行できるのはリーダーとマスターだけです/u,
 		);
-		// The person's own terminal and the leader reach the orchestrator,
-		// which refuses a task whose cleanup holds nothing.
+		// The person's own terminal and the leader reach the orchestrator; the
+		// cleanup holds nothing.
 		for (const caller of [undefined, coordinator, fork])
 			await expect(
 				viaSocket(
 					service,
-					["task", "cleanup", String(task.id), "--discard"],
+					["task", "cleanup", String(task.number), "--discard"],
 					caller,
 				),
 			).rejects.toThrow(/後片付けは止まっていない/u);
@@ -860,23 +866,31 @@ describe("the leader's housekeeping: task drop, never a close without the workfl
 	it("the leader's task done on a task with stopped agents goes to --agent, else to its member; with neither it asks for --agent", async () => {
 		const { service, ports } = ledWorld();
 		const task = ports.service.tasks.newTask({ title: "移行" });
-		for (const id of ["dddd4444-0000", "eeee5555-0000"])
+		for (const id of [
+			"dddd4444-0000-4000-8000-000000000000",
+			"eeee5555-0000-4000-8000-000000000000",
+		])
 			ports.service.tasks.bindTask(task.id, anAgentId(id));
-		ports.taskStore.unbind(task.id, anAgentId("eeee5555-0000"), 0);
-		// No member: nothing is chosen for the caller, the contact
-		// is asked for by name.
+		ports.taskStore.unbind(
+			task.id,
+			anAgentId("eeee5555-0000-4000-8000-000000000000"),
+			0,
+		);
+		// No member.
 		await expect(
 			viaSocket(
 				service,
-				["task", "done", String(task.id), "--body", BRIEF],
+				["task", "done", String(task.number), "--body", BRIEF],
 				coordinator,
 			),
 		).rejects.toThrow(/--agent を付けてください: .*タスクに担当はいません/u);
-		// The member is the contact when it is not named.
-		ports.service.tasks.bindTask(task.id, anAgentId("eeee5555-0000"));
+		ports.service.tasks.bindTask(
+			task.id,
+			anAgentId("eeee5555-0000-4000-8000-000000000000"),
+		);
 		const done = await viaSocket(
 			service,
-			["task", "done", String(task.id), "--body", BRIEF],
+			["task", "done", String(task.number), "--body", BRIEF],
 			coordinator,
 		);
 		expect(done.message).toMatch(/^完了を報告しました: !\d+/u);
@@ -884,16 +898,16 @@ describe("the leader's housekeeping: task drop, never a close without the workfl
 			.all()
 			.filter((one) => one.taskId === task.id)
 			.at(-1)!;
-		expect(first.agentId).toBe("eeee5555-0000");
+		expect(first.agentId).toBe("eeee5555-0000-4000-8000-000000000000");
 		ports.service.escalations.withdraw(first.id, undefined, { who: "leader" });
 		const named = await viaSocket(
 			service,
 			[
 				"task",
 				"done",
-				String(task.id),
+				String(task.number),
 				"--agent",
-				"dddd4444-0000",
+				"dddd4444-0000-4000-8000-000000000000",
 				"--body",
 				BRIEF,
 			],
@@ -905,6 +919,6 @@ describe("the leader's housekeeping: task drop, never a close without the workfl
 				.all()
 				.filter((one) => one.taskId === task.id)
 				.at(-1)!.agentId,
-		).toBe("dddd4444-0000");
+		).toBe("dddd4444-0000-4000-8000-000000000000");
 	});
 });

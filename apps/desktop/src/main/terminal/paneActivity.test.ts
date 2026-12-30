@@ -1,11 +1,11 @@
-import { aWorkspaceId, aPageId } from "../../model/ids.testKit.js";
+import { aPtyId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
 	commandName,
 	programRunning,
 	PaneActivityTracker,
 } from "./paneActivity.js";
-import type { TerminalPty } from "../pty/ptyServer.js";
+import type { PtyInfo } from "../pty/ptyServer.js";
 import { isMarked } from "./tmuxSessions.js";
 import { terminalSessionName } from "../pty/tmux/legacySessions.js";
 import { TerminalPanes } from "../../model/terminalActivity.js";
@@ -53,13 +53,11 @@ interface Sample {
 	readonly dead?: boolean;
 	/** The command line of a job stopped behind it. */
 	readonly stopped?: string;
-	/** Unix seconds. */
 	readonly activity?: number;
 	readonly screen?: string;
 }
 
-/** A terminal's PTY as the listing gives it. */
-function sample(overrides: Sample = {}): TerminalPty {
+function sample(overrides: Sample = {}): PtyInfo {
 	const command = overrides.command ?? "zsh";
 	const exited =
 		overrides.dead === true ? { exited: { code: 0, signal: null } } : {};
@@ -68,8 +66,8 @@ function sample(overrides: Sample = {}): TerminalPty {
 			? undefined
 			: { argv: command, stopped: overrides.stopped };
 	return {
-		id: aPageId("rterm0001"),
-		kind: "terminal",
+		id: aPtyId("rterm0001"),
+		owner: { kind: "terminal" },
 		workspaceId: WS,
 		pid: 4242,
 		cols: 80,
@@ -131,8 +129,7 @@ describe("the output clock", () => {
 	});
 
 	it("dates a pane it has never seen by its window, not by now", () => {
-		// A `less` open since long before DevHub started is quiet at once, so
-		// it never goes working → quiet and raises an unread nobody earned.
+		// A `less` open since long before DevHub started.
 		const tracker = new PaneActivityTracker();
 		expect(
 			tracker.observe(
@@ -199,7 +196,7 @@ describe("from tmux to the row", () => {
 			const [observation] = terminalObservations(verdicts, [WS]);
 			panes.observe(
 				observation?.panes ?? [],
-				new Set(visible ? [aPageId("rterm0001")] : []),
+				new Set(visible ? [aPtyId("rterm0001")] : []),
 			);
 			return panes.activity;
 		};
@@ -227,7 +224,7 @@ describe("from tmux to the row", () => {
 				[
 					{
 						workspaceId: aWorkspaceId("other"),
-						id: aPageId("rother001"),
+						ptyId: aPtyId("rother001"),
 						running: true,
 					},
 				],

@@ -6,36 +6,27 @@
 
 import { finiteNumber } from "../../jsonValue.js";
 import { isRecord, stringsIn, recordsIn, listIn } from "../../record.js";
-import { type AgentId, agentIdWritten } from "../../ids.js";
-import { isNumbered, taskId, gateId } from "../../orchestrationIds.js";
+import { type AgentId, readId } from "../../ids.js";
+import { isNumbered } from "../../orchestrationNumbers.js";
 import { issueName, type GitHubItem, linkName } from "../../github.js";
 import { GATE_NOTE_LIMIT, gateNote } from "../../gateRules.js";
 import {
   EXTERNAL_LIMIT,
   GATE_CONDITIONS_MAX,
   type GateTerm,
-  type Satisfier,
 } from "../../gateTerms.js";
-import {
-  gateRef,
-  taskRef,
-  type Gate,
-  type NodeRef,
-  type PlanEdge,
-  isTaskRef,
-  edgeJson,
-} from "../../plan.js";
 import type { Prioritized } from "../../priority.js";
 import { withOneOffs } from "../../row.js";
 import { withDirectTalk } from "../../taskAgents.js";
-import type { AnswerDelivery, Task } from "../../tasks.js";
+import type { Task } from "../../tasks.js";
 import { latestMoment, type ToldTasks } from "../../tasksFile.js";
 import { withGateMet, withoutEmptyGates } from "../../tasksPlan.js";
 import { tasksFromJson } from "../current/file.js";
-import { gateTermFrom, edgeFrom, gateFrom, gateJson } from "../current/plan.js";
+import { gateFrom, gateTermFrom, gateTermJson } from "../current/plan.js";
 import { answerFrom } from "../current/task.js";
 import { withOneIssuePerTask } from "./oneIssuePerTask.js";
-import { str } from "./values.js";
+import { type Stored, str } from "./values.js";
+import { answerByIds, gateByIds, type IdOf, nodeThen } from "./byIds.js";
 import { migrateTasksV6, migrateTasksV7 } from "./versions6to10.js";
 
 /**
@@ -43,8 +34,11 @@ import { migrateTasksV6, migrateTasksV7 } from "./versions6to10.js";
  * its note, a time to look again, what woke it (`--until`, any of) and the
  * condition met.
  */
-export type V1Task = Omit<Task, "rev" | "premiseRev" | "issue" | "pulls"> & {
-  /** Its links the old way: converted by `withOneIssuePerTask`. */
+export type V1Task = Omit<
+  Task,
+  "id" | "number" | "rev" | "premiseRev" | "issue" | "pulls"
+> & {
+  readonly id: number;
   readonly links: readonly string[];
   readonly linkLabels?: Readonly<Record<string, string>>;
   readonly status: "waiting" | "in_progress";
@@ -84,14 +78,14 @@ const OLD_ITEM_KINDS: readonly unknown[] = [
  *   nothing holds them now. A 待機 task with nothing to wait on becomes
  *   runnable.
  *
- * Every task starts at `rev` 1; escalations are kept as they were (one
- * from before recommendations has none: its answer goes to the
- * orchestrator as words). Said: what version 5 to 6 converted that was not as
- * kept (`migrateTasksV5`).
+ * Every task starts at `rev` 1; escalations are kept as they were (one from
+ * before recommendations has none: its answer goes to the orchestrator as
+ * words).
  */
 export function migrateTasksV1(
   value: unknown,
   now: number,
+  idOf: IdOf,
 ): ToldTasks & { readonly gates: number; readonly edges: number } {
   // Not a file at all: refused as one, by the reader.
   if (!isRecord(value))
@@ -103,9 +97,8 @@ export function migrateTasksV1(
     };
   const raw = recordsIn(value["tasks"]);
   const ids = new Set(raw.map((one) => one["id"]).filter(isNumbered));
-  const gates: Gate[] = [];
-  const edges: PlanEdge[] = [];
-  /** What it left out that did not read: said with version 5 to 6's. */
+  const gates: { readonly id: number }[] = [];
+  const edges: EdgeThen[] = [];
   const said: string[] = [];
   const linking = (item: GitHubItem, self: number) =>
     raw.find(
@@ -134,15 +127,11 @@ export function migrateTasksV1(
       if (isRecord(condition) && condition["kind"] === "task-done") {
         const after = condition["task"];
         if (!isNumbered(after) || !ids.has(after) || after === id) continue;
-        const edge: PlanEdge = {
-          from: taskRef(taskId(after)),
-          to: taskRef(taskId(id)),
-        };
+        const edge = { from: `t${String(after)}`, to: `t${String(id)}` };
         if (closesCycle(edges, edge)) continue;
         edges.push(edge);
         continue;
       }
-      // A one-outcome kind is `changed:` now, as version 5 to 6 has it.
       const read = gateTermFrom(
         isRecord(condition) && OLD_ITEM_KINDS.includes(condition["kind"])
           ? { kind: "changed", item: condition["item"] }
@@ -164,7 +153,10 @@ export function migrateTasksV1(
       });
     if (conditions.length === 0) return { ...rest, rev: 1 };
     const item = conditions.find((condition) => "item" in condition);
-    const by: Satisfier = conditions.every(
+    const by:
+      | { readonly kind: "clock" }
+      | { readonly kind: "party"; readonly name: string }
+      | { readonly kind: "task"; readonly task: unknown } = conditions.every(
       (condition) => condition.kind === "time",
     )
       ? { kind: "clock" }
@@ -176,14 +168,12 @@ export function migrateTasksV1(
                   kind: "party" as const,
                   name: `owner of ${issueName(item.item)}`,
                 }
-              : { kind: "task" as const, task: taskId(task["id"] as number) };
+              : { kind: "task" as const, task: task["id"] };
           })()
         : { kind: "party", name: "unknown" };
-    // A party satisfier is a guess, and its note says so
-    // (`withGuessedSatisfier`): the clock and a linking task are not.
-    const gate: Gate = {
-      id: gateId(gates.length + 1),
-      conditions: conditions.slice(0, GATE_CONDITIONS_MAX),
+    const gate = {
+      id: gates.length + 1,
+      conditions: conditions.slice(0, GATE_CONDITIONS_MAX).map(gateTermJson),
       by,
       ...(by.kind === "party"
         ? { note: withGuessedSatisfier(note) }
@@ -194,27 +184,22 @@ export function migrateTasksV1(
         finiteNumber(one["updatedAt"]) ?? finiteNumber(one["createdAt"]) ?? 0,
     };
     gates.push(gate);
-    edges.push({
-      from: gateRef(gate.id),
-      to: taskRef(taskId(id)),
-    });
+    edges.push({ from: `g${String(gate.id)}`, to: `t${String(id)}` });
     return { ...rest, rev: 1 };
   });
-  // Then version 2 to 3 to 4 to 5 to 6, on what this made: its tasks'
-  // notices and events become the ledger's rows.
   const v5 = migrateTasksV4(
     migrateTasksV3(
       migrateTasksV2({
         ...value,
         tasks,
-        gates: gates.map(gateJson),
+        gates,
         nextGate: gates.length + 1,
-        edges: edges.map(edgeJson),
+        edges,
       }),
     ),
     now,
   );
-  const v6 = migrateTasksV5(v5, now);
+  const v6 = migrateTasksV5(v5, now, idOf);
   return {
     file: v6.file,
     gates: gates.length,
@@ -234,11 +219,11 @@ export function withPriorities<T extends Prioritized>(
 ): T[] {
   const missing = tasks.filter((one) => one.priority === undefined);
   if (missing.length === 0) return [...tasks];
-  const place = new Map(queue.map((id, at) => [id, at]));
+  const place = new Map(queue.map((number, at) => [number, at]));
   missing.sort(
     (a, b) =>
-      (place.get(a.id) ?? queue.length) - (place.get(b.id) ?? queue.length) ||
-      a.id - b.id,
+      (place.get(a.number) ?? queue.length) -
+        (place.get(b.number) ?? queue.length) || a.number - b.number,
   );
   const values = tasks
     .filter((one) => one.priority !== undefined)
@@ -246,16 +231,21 @@ export function withPriorities<T extends Prioritized>(
   let next =
     values.length === 0 ? missing.length : Math.floor(Math.min(...values)) - 1;
   const given = new Map<number, number>();
-  for (const one of missing) given.set(one.id, next--);
+  for (const one of missing) given.set(one.number, next--);
   return tasks.map((one) =>
-    given.has(one.id) ? { ...one, priority: given.get(one.id)! } : one,
+    given.has(one.number) ? { ...one, priority: given.get(one.number)! } : one,
   );
 }
 
-/** Whether `edge` closes a cycle among `edges`. */
-function closesCycle(edges: readonly PlanEdge[], edge: PlanEdge): boolean {
-  const seen = new Set<NodeRef>([edge.to]);
-  const queue: NodeRef[] = [edge.to];
+/** An edge as these versions kept it, between `t12`s and `g3`s. */
+interface EdgeThen {
+  readonly from: string;
+  readonly to: string;
+}
+
+function closesCycle(edges: readonly EdgeThen[], edge: EdgeThen): boolean {
+  const seen = new Set([edge.to]);
+  const queue = [edge.to];
   while (queue.length > 0) {
     const at = queue.shift()!;
     if (at === edge.from) return true;
@@ -269,15 +259,14 @@ function closesCycle(edges: readonly PlanEdge[], edge: PlanEdge): boolean {
 }
 
 /**
- * Version 2 → 3 (`TASKS_FILE_VERSION`): the ledger (`model/row.ts`).
- * What DevHub told the leader about a task was the task's own (`notices`,
- * each with its `turns`), and so was what it told the task's member
- * (`events`: a `key`, `delivered` once taken); each is one row of the
- * file's `standings` now, about the task (`task N`) — a notice's `turns`
- * its `given`, an event's kind and marks its key's first word and the
- * rest, given once delivered. A stored one that does not read is carried as it is,
- * about its task, for the load to say (`unparsedRows`): never dropped
- * in silence. JSON in, JSON out.
+ * Version 2 → 3: the ledger (`model/row.ts`). What DevHub told the leader about
+ * a task was the task's own (`notices`, each with its `turns`), and so was what
+ * it told the task's member (`events`: a `key`, `delivered` once taken); each
+ * is one row of the file's `standings` now, about the task (`task N`) — a
+ * notice's `turns` its `given`, an event's kind and marks its key's first word
+ * and the rest, given once delivered. A stored one that does not read is
+ * carried as it is, about its task, for the load to say (`unparsedRows`): never
+ * dropped in silence.
  */
 export function migrateTasksV2(
   value: Record<string, unknown>,
@@ -304,7 +293,6 @@ export function migrateTasksV2(
     for (const event of each(events)) {
       const key = isRecord(event) ? event["key"] : undefined;
       if (!isRecord(event) || typeof key !== "string") {
-        // Carried with its task, for the load to say what it was about.
         standings.push(
           isRecord(event) ? { subject, ...event } : { subject, stored: event },
         );
@@ -331,14 +319,14 @@ export function migrateTasksV2(
 }
 
 /**
- * Version 3 → 4 (`TASKS_FILE_VERSION`): prompts and alarms are rows of the
- * ledger to the person (`docs/orchestrator.md`, "The board: what waits on
- * the person"), not escalations, and DevHub raises none. An escalation
- * DevHub raised of its own (`origin: "devhub"`, a `rule` from before
- * `origin`, or a member's or the leader's of a kind no report is, which
- * version 3 read as DevHub's: `devhubRaised`) still pending becomes its
- * row, keeping its number on the board (`board`); one closed goes, as the
- * store lets no closed one of DevHub's stay:
+ * Version 3 → 4: prompts and alarms are rows of the ledger to the person
+ * (`docs/orchestrator.md`, "The board: what waits on the person"), not
+ * escalations, and DevHub raises none. An escalation DevHub raised of its own
+ * (`origin: "devhub"`, a `rule` from before `origin`, or a member's or the
+ * leader's of a kind no report is, which version 3 read as DevHub's:
+ * `devhubRaised`) still pending becomes its row, keeping its number on the
+ * board (`board`); one closed goes, as the store lets no closed one of DevHub's
+ * stay:
  *
  * - the unread cards' bug (`devhub_bug github-unread linked-cards`): the
  *   `github_unread` row it was raised with; with none, it is dropped and
@@ -357,16 +345,14 @@ export function migrateTasksV2(
  *   the file, says whether it stands, and a new start holds nothing. So
  *   is a rule kind once held for the leader: a notice now.
  *
- * Any `raised` left names no escalation: it goes. A task's one answer
- * waiting for the leader (`escalationAnswer`) is the first of its list
- * (`escalationAnswers`), which keeps every answer until the leader took
- * it. JSON in, JSON out.
+ * Any `raised` left names no escalation: it goes. A task's one answer waiting
+ * for the leader (`escalationAnswer`) is the first of its list
+ * (`escalationAnswers`), which keeps every answer until the leader took it.
  */
 export function migrateTasksV3(
   value: Record<string, unknown>,
 ): Record<string, unknown> {
   const standings = listIn(value["standings"]).map((one) => one);
-  /** The row `found` picks, as `change` makes it; false: none. */
   const update = (
     found: (row: Record<string, unknown>) => boolean,
     change: (row: Record<string, unknown>) => Record<string, unknown>,
@@ -410,7 +396,6 @@ export function migrateTasksV3(
       });
       return false;
     }
-    // A member's question forwarded: the question's row on the board.
     if (raised.kind !== "bug") {
       const marks = `member_question agent=${raised.agentId} request=${raised.requestId}`;
       if (
@@ -438,7 +423,6 @@ export function migrateTasksV3(
       update((row) => row["kind"] === "github_unread", onBoard(id));
       return false;
     }
-    // A notice's bug: the notice row itself, turned to the person.
     if (update((row) => row["raised"] === id, onBoard(id))) return false;
     standings.push({
       subject,
@@ -451,7 +435,6 @@ export function migrateTasksV3(
     });
     return false;
   });
-  // Every escalation `raised` named was DevHub's: none is left.
   for (const [at, row] of standings.entries())
     if (isRecord(row) && row["raised"] !== undefined) {
       const { raised: _raised, ...rest } = row;
@@ -474,12 +457,11 @@ export function migrateTasksV3(
 }
 
 /**
- * Version 4 → 5 (`TASKS_FILE_VERSION`): what DevHub kept for the main
- * leader in lists of their own is rows of the ledger, one-offs said once
- * and gone (`withOneOffs`): a gate it took off (`gateNotices`) a
- * `gate_removed` row each, what it changed of a task's links
- * (`linkNotices`, and `issueSplits` from before them) a `links_changed`
- * row each, kept as at `now`. JSON in, JSON out.
+ * Version 4 → 5: what DevHub kept for the main leader in lists of their own is
+ * rows of the ledger, one-offs said once and gone (`withOneOffs`): a gate it
+ * took off (`gateNotices`) a `gate_removed` row each, what it changed of a
+ * task's links (`linkNotices`, and `issueSplits` from before them) a
+ * `links_changed` row each, kept as at `now`.
  */
 export function migrateTasksV4(
   value: Record<string, unknown>,
@@ -512,7 +494,6 @@ export function migrateTasksV4(
   };
 }
 
-/** What a stored escalation DevHub raised of its own was (`devhubRaised`). */
 type OldRaised =
   | {
       readonly kind: "permission" | "question";
@@ -548,14 +529,11 @@ function devhubRaised(
   one: Record<string, unknown>,
 ): OldRaised | "gone" | undefined {
   const prompt = isRecord(one["prompt"]) ? one["prompt"] : undefined;
-  const agent = agentIdWritten(prompt?.["agentId"]);
+  const agent = readId<AgentId>(prompt?.["agentId"]);
   const subject =
     typeof one["subject"] === "string" && one["subject"] !== ""
       ? one["subject"]
       : undefined;
-  // A member's or the leader's of a kind no report is: version 3 read it
-  // as DevHub's (a rule kind held for the leader dropped, any other the
-  // DevHub bug it is), so it is DevHub's here too.
   const kind = String(one["kind"]);
   if (
     one["origin"] === "devhub" ||
@@ -582,10 +560,9 @@ function devhubRaised(
   const rule = typeof one["rule"] === "string" ? one["rule"] : "";
   if (one["byDevhub"] !== true && rule === "") return undefined;
   if (/^direct-mode agent=\S+$/u.test(rule)) return undefined;
-  // A deadline's escalation was DevHub's with no rule.
   if (rule === "" || rule === "purposes-exhausted") return "gone";
   const asked = /^(permission|question) agent=(\S+) request=(.+)$/u.exec(rule);
-  const askedBy = agentIdWritten(asked?.[2]);
+  const askedBy = readId<AgentId>(asked?.[2]);
   if (asked !== null && askedBy !== undefined)
     return {
       kind: asked[1] === "permission" ? "permission" : "question",
@@ -616,11 +593,9 @@ const OLD_ESCALATION_KINDS: readonly string[] = [
   "browser_handover",
 ];
 
-/** The note an escalation from before the kinds is withdrawn with (`migrateTasksV5`). */
 export const KINDS_CHANGED_NOTE =
   "エスカレーションの種類が変わったので取り下げ: まだ要るなら escalation new --task <タスク> --title '<題>' --body - で新しく上げ直す (工程の承認なら --step <工程> を付ける。DevHub の不具合なら trouble new)";
 
-/** The title a DevHub request was raised with before the kinds. */
 const OLD_REQUEST_PREFIX = "DevHub への要望:";
 
 /**
@@ -642,7 +617,6 @@ function oldClassOf(value: Record<string, unknown>): string | undefined {
   return undefined;
 }
 
-/** An old approval's 承認 (and its 完了 before that), as 「すすめてよい」 now. */
 function proceedOption(option: unknown): unknown {
   return option === "承認" || option === "完了" ? "すすめてよい" : option;
 }
@@ -688,7 +662,6 @@ function withKind(value: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
-/** An escalation from before the kinds, given them (`withKind`). */
 function classified(value: Record<string, unknown>): Record<string, unknown> {
   const was = oldClassOf(value);
   const origin =
@@ -723,18 +696,16 @@ function classified(value: Record<string, unknown>): Record<string, unknown> {
 }
 
 /**
- * A task's answer for the leader as version 5 kept it — the leader turn's
- * event made at the answer, `human.answered` before the person's types
- * were `person.*` — as the facts version 6 keeps (`AnswerDelivery`);
- * undefined: it does not read.
+ * The facts of a task's answer for the leader, out of the event version 5 kept
+ * (`migrateTasksV5`); undefined: it does not read.
  */
-function answerFacts(one: unknown): AnswerDelivery | undefined {
+function answerFacts(one: unknown, idOf: IdOf): Stored | undefined {
   if (!isRecord(one) || !isRecord(one["event"])) return undefined;
   const event = one["event"];
   if (event["type"] !== "person.answered" && event["type"] !== "human.answered")
     return undefined;
   const accepted = isRecord(event["accepted"]) ? event["accepted"] : undefined;
-  return answerFrom({
+  const facts: Stored = {
     escalation: one["escalation"],
     at: one["at"],
     title: event["title"],
@@ -749,10 +720,10 @@ function answerFacts(one: unknown): AnswerDelivery | undefined {
       : { accepted: { recommendation: accepted["recommendation"] } }),
     ...(event["others"] === undefined ? {} : { others: event["others"] }),
     ...(event["othersFollow"] === true ? { othersFollow: true } : {}),
-  });
+  };
+  return answerFrom(answerByIds(facts, idOf)) === undefined ? undefined : facts;
 }
 
-/** The stored gates with a `lane-left:` condition (gone: deleted). */
 function laneGates(
   file: Record<string, unknown>,
 ): { readonly id: number; readonly tasks: readonly number[] }[] {
@@ -767,11 +738,12 @@ function laneGates(
       !conditions.every((one) => isRecord(one) && one["kind"] === "lane-left")
     )
       return [];
-    const tasks = listIn(file["edges"])
-      .flatMap((one) => edgeFrom(one) ?? [])
-      .flatMap(({ from, to }) =>
-        !isTaskRef(from) && from.id === id && isTaskRef(to) ? [to.id] : [],
-      );
+    const tasks = recordsIn(file["edges"]).flatMap(({ from, to }) => {
+      const after = nodeThen(to);
+      return from === `g${String(id)}` && after?.kind === "task"
+        ? [after.number]
+        : [];
+    });
     return [{ id, tasks }];
   });
 }
@@ -790,6 +762,7 @@ function planV6(
   value: Record<string, unknown>,
   tasks: readonly unknown[],
   said: string[],
+  idOf: IdOf,
 ): { gates?: unknown[]; edges?: unknown[] } {
   const lanes = new Set(laneGates(value).map((one) => one.id));
   const gates = listIn(value["gates"]).flatMap(
@@ -817,7 +790,7 @@ function planV6(
         return [];
       });
       const next = { ...gate, conditions };
-      if (gateFrom(next) !== undefined) return [next];
+      if (gateFrom(gateByIds(next, idOf)) !== undefined) return [next];
       if (!lanes.has(finiteNumber(gate["id"]) ?? -1))
         said.push(
           `a gate that did not read (or had no condition left) was left out: ${JSON.stringify(gate)}.`,
@@ -829,17 +802,27 @@ function planV6(
   const taskIds = new Set(
     tasks.flatMap((one) => (isRecord(one) ? [one["id"]] : [])),
   );
-  const there = (ref: NodeRef) =>
-    isTaskRef(ref) ? taskIds.has(ref.id) : gateIds.has(ref.id);
   const edges = listIn(value["edges"]).filter((one) => {
-    const edge = edgeFrom(one);
-    if (edge !== undefined && there(edge.from) && there(edge.to)) return true;
-    const lane =
-      edge !== undefined &&
-      [edge.from, edge.to].some((ref) => !isTaskRef(ref) && lanes.has(ref.id));
+    const ends = isRecord(one)
+      ? [nodeThen(one["from"]), nodeThen(one["to"])]
+      : [];
+    const reads =
+      ends.length === 2 &&
+      ends.every((end) => end !== undefined) &&
+      (one as Stored)["from"] !== (one as Stored)["to"];
+    if (
+      reads &&
+      ends.every((end) =>
+        (end.kind === "task" ? taskIds : gateIds).has(end.number),
+      )
+    )
+      return true;
+    const lane = ends.some(
+      (end) => end?.kind === "gate" && lanes.has(end.number),
+    );
     if (!lane)
       said.push(
-        `an edge that ${edge === undefined ? "did not read" : "named a node not there"} was left out: ${JSON.stringify(one)}.`,
+        `an edge that ${!reads ? "did not read" : "named a node not there"} was left out: ${JSON.stringify(one)}.`,
       );
     return false;
   });
@@ -870,9 +853,8 @@ function latestAgentOf(
 }
 
 /**
- * Version 5 → 6 (`TASKS_FILE_VERSION`): what the reader took from older
- * shapes on every load is converted here, once, and the reader reads only
- * what is kept now.
+ * Version 5 → 6: what the reader took from older shapes on every load is
+ * converted here, once, and the reader reads only what is kept now.
  *
  * - **The person's answers for the leader** are facts (`AnswerDelivery`),
  *   not the event made at the answer: `human.answered` and
@@ -884,8 +866,8 @@ function latestAgentOf(
  * - **The run-queue list** (`queue`): the order of the open tasks that
  *   have no priority (`withPriorities`), then dropped.
  * - **An escalation from before the kinds** gets its origin and kind
- *   (`withKind`); **one from before the contact agent** the task's most
- *   recently active agent (`latestAgentOf`).
+ *   (`withKind`); **one from before the contact agent** gets one
+ *   (`latestAgentOf`).
  * - **A gate kept met** (`satisfied`) is deleted, its record on the tasks
  *   after it (`withGateMet`); then every empty gate (`withoutEmptyGates`)
  *   and every lane gate (`lane-left:`, a `gate_removed` row each).
@@ -901,9 +883,9 @@ function latestAgentOf(
 export function migrateTasksV5(
   value: Record<string, unknown>,
   now: number,
+  idOf: IdOf,
 ): ToldTasks {
   const said: string[] = [];
-  // The person's direct talk, by agent: open since when.
   const talk = new Map<AgentId, number>();
   const escalations = listIn(value["escalations"]).flatMap((one) => {
     if (!isRecord(one)) return [one];
@@ -911,7 +893,7 @@ export function migrateTasksV5(
       typeof one["rule"] === "string"
         ? /^direct-mode agent=(\S+)$/u.exec(one["rule"])
         : null;
-    const talking = agentIdWritten(direct?.[1]);
+    const talking = readId<AgentId>(direct?.[1]);
     if (talking === undefined) return [withKind(one)];
     if (one["answer"] === undefined && one["withdrawn"] === undefined)
       talk.set(talking, finiteNumber(one["createdAt"]) ?? 0);
@@ -921,7 +903,7 @@ export function migrateTasksV5(
     if (!isRecord(one) || one["escalationAnswers"] === undefined) return one;
     const { escalationAnswers: kept, ...task } = one;
     const answers = listIn(kept).flatMap((answer) => {
-      const read = answerFacts(answer);
+      const read = answerFacts(answer, idOf);
       if (read !== undefined) return [read];
       said.push(
         `%${String(one["id"])}'s answer for the leader did not read and was left out: ${JSON.stringify(answer)}.`,
@@ -947,7 +929,6 @@ export function migrateTasksV5(
     said.push(
       `a gate past its time was a row about each task it held: ${overdue.join(", ")} left out; the first pass says each gate still past its time once, about the gate.`,
     );
-  // A gate kept met, by id: how and when.
   const met = recordsIn(value["gates"]).flatMap((gate) =>
     isRecord(gate["satisfied"]) &&
     isNumbered(gate["id"]) &&
@@ -961,7 +942,7 @@ export function migrateTasksV5(
         ]
       : [],
   );
-  const plan = planV6(value, tasks, said);
+  const plan = planV6(value, tasks, said, idOf);
   const { queue, ...rest } = value;
   const raw = {
     ...rest,
@@ -971,12 +952,11 @@ export function migrateTasksV5(
     ...(value["standings"] === undefined ? {} : { standings }),
     ...plan,
   };
-  const v7 = migrateTasksV6(raw);
+  const v7 = migrateTasksV6(raw, idOf);
   said.push(...v7.said);
-  const v8 = migrateTasksV7(v7.value, now);
+  const v8 = migrateTasksV7(v7.value, now, idOf);
   said.push(...v8.said);
   let file = v8.file;
-  // The direct talk on the agent's open task; the run-queue list's order.
   const legacy = listIn(queue).filter(
     (one): one is number => typeof one === "number",
   );
@@ -998,9 +978,10 @@ export function migrateTasksV5(
       return agent === undefined ? one : { ...one, agentId: agent };
     }),
   };
-  for (const gate of met)
-    if (file.gates.some((one) => one.id === gate.id))
-      file = withGateMet(file, gateId(gate.id), gate.how, gate.at, false);
+  for (const { id: number, how, at } of met) {
+    const gate = file.gates.find((one) => one.number === number);
+    if (gate !== undefined) file = withGateMet(file, gate.id, how, at, false);
+  }
   file = withoutEmptyGates(file, latestMoment(file));
   const links = withOneIssuePerTask(value, file, now);
   file = links.file;
@@ -1026,7 +1007,6 @@ export function migrateTasksV5(
   return { file, said };
 }
 
-/** The words a gate made from a wait carries: its satisfier was a guess. */
 export const GUESSED_SATISFIER_NOTE =
   "(made from a wait, its satisfier a guess: task gate edit --by names the real one)";
 

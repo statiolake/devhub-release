@@ -1,17 +1,15 @@
 /**
- * `browser run`'s sandbox, against a made-up DevHub side: what a script
- * gets back, that its globals are the language's own, that a member DevHub
- * does not offer says so, that the waits are the script's own, and that the timeout
- * and a stop end a run mid-statement. The run against a real page — a
- * sign-in, the switch, take-over — and the page as the script's boundary are
- * `test/browser`.
+ * `browser run`'s sandbox, against a made-up DevHub side. The run against a
+ * real page (a sign-in, the switch, take-over) and the page as the script's
+ * boundary are `test/browser`'s.
  */
 
-import { aBrowserTabId } from "../../model/ids.testKit.js";
+import { aPageId } from "../../model/ids.testKit.js";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { LANGUAGE_GLOBALS } from "../../browserScript/language.js";
 import { threadScriptPage } from "./scriptPage.testKit.js";
+import { SCRIPT_MAX_TIMEOUT_MS } from "../../model/scriptLimits.js";
 import { DocumentLoads, startScript, type ScriptPort } from "./script.js";
 
 function port(
@@ -29,9 +27,9 @@ function port(
 			return answer(op, args);
 		},
 		tabs: () => [
-			{ id: aBrowserTabId(1), url: "https://example.test/", incognito: false },
+			{ id: aPageId("tab1"), url: "https://example.test/", incognito: false },
 		],
-		current: () => aBrowserTabId(1),
+		current: () => aPageId("tab1"),
 	};
 }
 
@@ -60,7 +58,7 @@ describe("browser run", () => {
 		expect(
 			[...names].filter((name) => !LANGUAGE_GLOBALS.includes(name)).sort(),
 		).toEqual(["browser", "console", "context", "page"]);
-		// And all of it: a name the language gains is added to the list.
+		// All of it: a name the language gains is added to the list.
 		const own = runInNewContext(
 			"Object.getOwnPropertyNames(globalThis)",
 		) as string[];
@@ -175,7 +173,7 @@ describe("browser run", () => {
 				}
 				return null;
 			}),
-			tabs: () => [{ id: aBrowserTabId(1), url, incognito: false }],
+			tabs: () => [{ id: aPageId("tab1"), url, incognito: false }],
 		};
 		const outcome = await run(
 			`await page.getByRole("button", { name: "Sign in" }).click();
@@ -187,7 +185,7 @@ describe("browser run", () => {
 		expect(JSON.parse(outcome.value!)).toBe("https://example.test/app");
 		const [, click] = given.calls.find(([op]) => op === "locator")!;
 		expect(click).toMatchObject({
-			page: 1,
+			page: "tab1",
 			action: "click",
 			steps: [{ kind: "role", role: "button", name: "Sign in", exact: false }],
 			description: "getByRole('button', { name: \"Sign in\" })",
@@ -207,6 +205,42 @@ describe("browser run", () => {
 		expect(outcome.ok).toBe(false);
 		expect(outcome.message).toMatch(/400 ms を超えたので止めた/u);
 		expect(Date.now() - started).toBeLessThan(5_000);
+	});
+
+	it("says how many of its first logs were dropped, however it ended", async () => {
+		const logged = `for (let n = 1; n <= 1101; n += 1) console.log(n);`;
+		for (const end of ["", `throw new Error("x");`]) {
+			const { logs } = await run(logged + end);
+			expect(logs.slice(0, 2)).toEqual([
+				"(DevHub: ログが多いので、ここより前の 200 件は捨てた)",
+				"201",
+			]);
+			expect(logs.at(-1)).toBe("1101");
+		}
+	});
+
+	it("refuses a `timeout` that is no number, and waits no longer than the longest run", async () => {
+		const given = port(() => "https://example.test/");
+		for (const wait of [
+			`page.waitForURL("https://other.test/", { timeout: "soon" })`,
+			`page.waitForEvent("popup", { timeout: "soon" })`,
+			`page.locator("p").waitFor({ timeout: "soon" })`,
+		])
+			expect(await run(`await ${wait};`, given)).toMatchObject({
+				ok: false,
+				message: expect.stringContaining(
+					"timeout に渡された 'soon' は数ではない",
+				) as string,
+			});
+		expect(given.calls).toEqual([]);
+		await run(
+			`await page.reload({ timeout: Infinity }); await page.reload({ timeout: "5000" });`,
+			given,
+		);
+		expect(given.calls.map(([, args]) => args["timeout"])).toEqual([
+			SCRIPT_MAX_TIMEOUT_MS,
+			5000,
+		]);
 	});
 
 	it("is stopped at once from outside, mid-wait", async () => {

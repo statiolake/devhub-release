@@ -1,21 +1,15 @@
 /**
- * The latency guard's document, for `latency-under-electron.mjs`: what the
- * window's one document holds at its busiest — a terminal, the Editor's
- * Monaco and three GUI conversations streaming at once — to measure a key's
- * way to the screen in the terminal and in Monaco while the conversations
- * stream (`docs/decisions/window.md`, the spike it repeats).
+ * The latency guard's document (`docs/decisions/window.md`, "The latency
+ * guard").
  *
- * The conversations are the real surface (`ConversationSurface`), fed a
- * heavy stream (`stream.ts`) through the real fold and published once a
- * frame as the Agents page publishes it (`useConversation.ts`). Their
- * drawing work goes where the document's goes: the render workers
- * (`render/renderService.ts`). `?pipeline=off` takes them away — the drawing
- * in place on the document's thread — which is how the guard is shown to
- * catch it.
+ * The conversations are the real surface, fed through the real fold and
+ * published once a frame as the Agents page publishes it
+ * (`useConversation.ts`). `?pipeline=off` takes the render workers away, which
+ * is how the guard is shown to catch it.
  *
- * The terminal is the spike's stand-in: a canvas whose key goes to a worker
- * (the pty host's stand-in) and comes back as a row painted in the next
- * frame, as a terminal's output is.
+ * The terminal is a stand-in: a canvas whose key goes to a worker
+ * (`echoWorker.ts`) and comes back as a row painted in the next frame, as a
+ * terminal's output is.
  */
 
 import { StrictMode, useEffect, useState } from "react";
@@ -48,22 +42,20 @@ import "../../src/shell/styles/tokens.css";
 const params = new URLSearchParams(location.search);
 const conversations = Number(params.get("n") ?? "3");
 const history = Number(params.get("history") ?? "1500");
-/** `on`: the render workers; `off`: everything drawn in place, on the document's thread. */
 const pipeline = params.get("pipeline") ?? "on";
 const workers = pipeline === "on";
 const load: Load = params.get("load") === "spike" ? "spike" : "big";
 const service = workers ? documentRenderService() : new InPlaceRenderService();
 
-/** What the driver reads: each key's way to the screen, and the stream's pace. */
 const stats = {
   term: [] as number[],
   monaco: [] as number[],
   events: 0,
   commits: 0,
-  /** The answers each conversation has streamed to their end. */
+  /** Streamed to their end, by conversation. */
   answered: [] as number[],
   streaming: false,
-  /** The document thread's long tasks while streaming: when each began, by the clock both processes read, and its length, in ms. */
+  /** When each began, by the clock both processes read, and its length, in ms. */
   longTasks: [] as { readonly at: number; readonly ms: number }[],
 };
 new PerformanceObserver((list) => {
@@ -91,7 +83,7 @@ const latency = {
   }),
 };
 const failures: string[] = [];
-// What `latency.mjs` reads off the page.
+// Read by `latency-under-electron.mjs`.
 Object.assign(window, { latency, failures });
 window.addEventListener("error", (event) => {
   failures.push(String(event.error?.stack ?? event.message));
@@ -103,11 +95,10 @@ ignoreMonacoCancellations(window);
 
 const ok = () => Promise.resolve();
 /**
- * The surface's actions: none is taken; files are named by no link. Each the
- * same function every time it is read, as the Agents' are (memoised on the
- * Agent, `ConversationPane.tsx`): one made anew on each read changed the
- * surface's file links every frame, and React looked through every entry of
- * all three transcripts for their readers.
+ * None is taken. Each is the same function every time it is read, as the
+ * Agents' are (memoised on the Agent, `ConversationPane.tsx`): one made anew on
+ * each read changes the surface's file links every frame, and React looks
+ * through every entry of all three transcripts for their readers.
  */
 const made = new Map<PropertyKey, unknown>();
 const actions = new Proxy(
@@ -138,7 +129,7 @@ function action(name: PropertyKey): unknown {
   return ok;
 }
 
-/** One conversation: its fold fed every 20 ms, published once a frame. */
+/** Its fold is fed every 20 ms, and published once a frame. */
 function Conversation({ index }: { readonly index: number }) {
   const [transcript, setTranscript] = useState<Transcript>(() =>
     longTranscript(history),
@@ -157,7 +148,6 @@ function Conversation({ index }: { readonly index: number }) {
         frame = undefined;
         stats.commits += 1;
         const next = fold.snapshot();
-        // As ConversationPane publishes it.
         setTranscript(next);
       });
     }, 20);
@@ -191,7 +181,6 @@ function Conversation({ index }: { readonly index: number }) {
   );
 }
 
-/** The terminal's stand-in: a key to the worker, its row painted in the next frame. */
 function Terminal() {
   useEffect(() => {
     const canvas = document.getElementById("term") as HTMLCanvasElement;
@@ -252,7 +241,6 @@ function Terminal() {
 
 let focusMonaco: () => void = () => undefined;
 
-/** Monaco, as the Editor's: a key's change, painted in the next frame. */
 function Editor() {
   useEffect(() => {
     const host = document.getElementById("monaco");

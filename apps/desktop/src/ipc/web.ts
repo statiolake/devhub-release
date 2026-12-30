@@ -10,7 +10,7 @@
 import { type Bridge, call, family, nothing, state } from "./calls.js";
 import { DAY_MS } from "../model/clock.js";
 
-/** One phone's sign-in: when it signed in, when it ends (ms). */
+/** In ms since the epoch. */
 export interface PhoneSignInWire {
 	readonly createdAt: number;
 	readonly expiresAt: number;
@@ -27,7 +27,6 @@ export interface WebStatusWire {
 	readonly url?: string;
 	/** Why it does not work, or a phone may not reach it, in a sentence. */
 	readonly problem?: string;
-	/** The phones signed in. */
 	readonly sessions: readonly PhoneSignInWire[];
 }
 
@@ -41,7 +40,7 @@ export interface WebCodeWire {
 	readonly url: string;
 	/** The address of the page it opens (`WebStatusWire.url` as it was made). */
 	readonly page: string;
-	/** When the code stops being good (ms since the epoch). */
+	/** In ms since the epoch. */
 	readonly expiresAt: number;
 	/** The QR code's modules, a row per string, `1` dark. */
 	readonly modules: readonly string[];
@@ -50,14 +49,12 @@ export interface WebCodeWire {
 export const WEB_SIGN_IN_CALLS = family(
 	"webSignIn",
 	{
-		/** How the page for a phone stands, and who is signed in. */
 		onStatus: state<WebStatusWire>(),
-		/** A new code; refused with why the page is not served. */
+		/** Refused with why the page is not served. */
 		showCode: call<() => WebCodeWire>({ heard: nothing }),
 		signOutAll: call<() => void>({ heard: nothing }),
 	},
 	"settings",
 );
 
-/** Phone sign-in as the Settings page reaches it: `window.devhubSettings.web`. */
 export type WebSignInApi = Bridge<typeof WEB_SIGN_IN_CALLS>;

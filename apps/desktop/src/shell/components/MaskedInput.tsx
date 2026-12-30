@@ -1,12 +1,7 @@
 /**
- * What the person types masked beside a question's answers, a password
- * (`MaskedField`): the field under its name, and the checkbox that keeps
- * what is typed. The one drawing of it, in a notice (`toasts/NoticeParts.tsx`)
- * and in a conversation's card (`conversation/CredentialQuestionCard.tsx`).
- *
- * What is typed stays here until an answer takes it (`useMasked`); the
- * answer it is for waits for it (`empty`). Which key answers is where it is
- * drawn: a card has the keys of a card, a notice of a notice.
+ * What the person types masked beside a question's answers (`MaskedField`).
+ * What is typed stays here until an answer takes it. Which key answers is where
+ * it is drawn: a card has the keys of a card, a notice of a notice.
  */
 
 import { useId, useState, type KeyboardEvent } from "react";

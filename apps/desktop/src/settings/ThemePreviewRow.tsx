@@ -1,8 +1,4 @@
-/**
- * Appearance's Preview row: how many themes `[appearance] theme` can name,
- * which one is worn for the session only (if any), and Theme: Preview… to
- * try them on in the main window. Nothing here writes a setting.
- */
+/** Appearance's Preview row. Nothing here writes a setting. */
 
 import { useCallback, useState } from "react";
 import type { SettingsApi, SettingsThemesWire } from "../ipc/settings";
@@ -46,7 +42,6 @@ export function ThemePreviewRow({
         type="button"
         className="mac-button"
         onClick={() => {
-          // Its command (`preview_color_theme`), as the line runs it.
           runCommandLine("preview_color_theme");
         }}
       >

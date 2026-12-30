@@ -1,36 +1,10 @@
 /**
- * Where an Agent is looking and acting in a tab: a cursor of its own over the
- * page, gliding to each target; a ripple on a press; a caret while it types;
- * a soft box round the element it pressed or typed into, labelled with its
- * role and name; and a brief frame round the page when it reads it (a
- * snapshot, a screenshot). `docs/browser.md`, "Seeing the Agent".
- *
- * **The cursor gets there first.** An Agent's input — a move, a press, a
- * wheel, a key — waits for the cursor to arrive where it acts before it is
- * sent, so the person sees the cursor go to the button and then the press
- * land there, not a press and then a cursor catching up. Arriving is what
- * the document drew, not a clock of main's: each glide (`glideMs`, by
- * distance, at most 300 ms) is numbered, and the document says when it has
- * drawn the cursor at that glide's end (`arrived`) — however late it got
- * the state, and at once under Reduce Motion, where it jumps. A document
- * that never says so within `ARRIVAL_SLACK_MS` past the glide is an
- * anomaly, said in main's log, and the act goes then. Only while the cursor
- * is on screen: a tab not in front, a page not on screen, waits for nothing.
- *
- * **Never in the page, never in the way.** It is drawn by the window's
- * document in the tab's page slot, taking no input
- * (`shell/pageHost/BrowserOverlay.tsx`), so a page can neither see nor break it
- * and the person's moves and presses reach the page. What it shows comes
- * from the commands an Agent sends through the tab's shared debugger
- * (`DebuggerMux.onAgentCommand`) — the one road the CLI's verbs, scripts and
- * a CDP client all take — and the element boxes from the debugger
- * (`DOM.getContentQuads`), in the page's CSS pixels, scaled by the page's
- * zoom into the view's. Both are in the document's CSS pixels, so the
- * screen's pixel ratio is the window's business, not this.
- *
- * **Only while an Agent drives the tab in front**, Agents switched on and
- * nobody else holding it: gone at once on a take-over, when switched off, and
- * when the person moves the mouse over the page.
+ * Where an Agent is looking and acting in a tab, for the page's overlay to draw
+ * (`docs/browser.md`, "Seeing the Agent"; `pageOverlay/PageOverlayApp.tsx`),
+ * and the wait of its input for the cursor. What it shows comes from the
+ * commands an Agent sends through the tab's shared debugger
+ * (`DebuggerMux.onAgentCommand`), the one road that verbs, scripts and CDP
+ * clients all take.
  */
 
 import { TYPING_METHODS } from "./keys.js";
@@ -49,7 +23,7 @@ import {
 } from "../../model/geometry.js";
 import { oneAtATime } from "../../model/inTurn.js";
 
-/** What one Agent command says about where it looks or acts, a place in the page's own pixels. */
+/** A place is in the page's own pixels. */
 export type CursorGesture =
 	| (Point & { readonly kind: "point" })
 	| (Point & { readonly kind: "press" })
@@ -58,7 +32,6 @@ export type CursorGesture =
 	| { readonly kind: "target"; readonly node: DomNodeRef }
 	| { readonly kind: "look" };
 
-/** The gesture in a command an Agent sent to a page, if it has one. */
 export function gestureOf(
 	method: string,
 	params: Readonly<Record<string, unknown>>,
@@ -103,30 +76,20 @@ export function gestureOf(
 	}
 }
 
-/**
- * A content quad of the page's (CSS pixels from its viewport's corner) as a
- * box over its view: scaled by the page's zoom.
- */
+/** `quad`: in the page's CSS pixels, from its viewport's corner. */
 export function toPane(quad: readonly number[], zoom: number): LayoutRect {
 	return boxOf(quad.map((v) => v * zoom));
 }
 
-/** The shortest glide and the longest. */
 export const GLIDE_MIN_MS = FAST_MOTION_MS;
 export const GLIDE_MAX_MS = 300;
-/** Closer than this is a nudge: drawn at once, nothing to watch. */
+/** Closer than this is a nudge, with nothing to watch. */
 const NUDGE_PX = 8;
 /**
- * How long past a glide's own length the document may take to say it drew
- * the cursor there before the act goes without it, said as an anomaly.
+ * Past a glide's own length, before the act goes without the document's word.
  */
 export const ARRIVAL_SLACK_MS = 2_000;
 
-/**
- * How long the cursor takes from where it was drawn to `to`: a hop is
- * quick, across the page a little longer, never long enough to wait on.
- * Nothing drawn before (its first appearance) or a nudge is at once.
- */
 export function glideMs(
 	from: Point | undefined,
 	to: Point | undefined,
@@ -137,7 +100,6 @@ export function glideMs(
 	return Math.min(GLIDE_MAX_MS, GLIDE_MIN_MS + distance / 4);
 }
 
-/** The gestures an Agent's command waits on: its input, where the cursor acts. */
 function waitsForCursor(gesture: CursorGesture): boolean {
 	return (
 		gesture.kind === "point" ||
@@ -151,17 +113,13 @@ function far(a: Point | undefined, b: Point): boolean {
 	return a === undefined || Math.hypot(a.x - b.x, a.y - b.y) >= NUDGE_PX;
 }
 
-/** How long the box, the caret and a press's emphasis stay. */
+/** How long each stays. */
 const BOX_MS = 1_200;
 const TYPING_MS = 700;
-/** How often an element followed is measured again (the page may scroll). */
+/** The page may scroll under the element followed. */
 const FOLLOW_MS = 120;
 
-/**
- * One Workspace browser's overlay: what the document draws over the tab in
- * front, for the Agent's cursor on that tab. This holds it and says it
- * (`output`); the document draws it.
- */
+/** One Workspace browser's, on the tab in front. */
 export class AgentCursor {
 	private tab: BrowserTab | undefined;
 	private onScreen = false;
@@ -171,19 +129,18 @@ export class AgentCursor {
 		typing: false,
 		looks: 0,
 	};
-	/** The element the cursor and box are on, followed while they show. */
+	/** What the cursor and the box are on, while they show. */
 	private anchor:
 		| { node: DomNodeRef; label: string; boxUntil: number }
 		| undefined;
 	private typingUntil = 0;
 	private follow: ReturnType<typeof setInterval> | undefined;
-	/** The person moved over the page: hidden until the Agent's next act. */
+	/** Until the Agent's next act. */
 	private personHere = false;
 	/**
-	 * The glide under way, until the document says it drew the cursor at its
-	 * end: its number, how long it is drawn over, and the acts waiting for it
-	 * (each from a glide up to this one: a glide turned elsewhere midway
-	 * arrives where the last one ends).
+	 * Until the document says it drew the cursor at its end. The acts waiting are
+	 * each from a glide up to this one: a glide turned elsewhere midway arrives
+	 * where the last one ends.
 	 */
 	private gliding:
 		| (Glide & {
@@ -192,20 +149,19 @@ export class AgentCursor {
 				readonly late: ReturnType<typeof setTimeout>;
 		  })
 		| undefined;
-	/** The number of the last glide. */
 	private glides = 0;
 	private readonly unsubscribe = new Map<BrowserTab, () => void>();
-	/** The gestures heard, drawn in turn (`watch`). */
+	/** Drawn in turn. */
 	private readonly gestures = oneAtATime();
 	private readonly driving: (tab: BrowserTab) => boolean;
 	private readonly output: (state: CursorState, glide: Glide) => void;
 
 	constructor(options: {
-		/** An Agent operates this tab now (`WorkspaceBrowserImpl.operated`). */
+		/** An Agent operates it now (`WorkspaceBrowserImpl.operated`). */
 		readonly driving: (tab: BrowserTab) => boolean;
 		/**
-		 * What the document is to draw now, the cursor gliding as `glide`
-		 * says; the document says back when it is drawn at its end (`arrived`).
+		 * What the document is to draw now; it says back when the cursor is drawn
+		 * at `glide`'s end (`arrived`).
 		 */
 		readonly output?: (state: CursorState, glide: Glide) => void;
 	}) {
@@ -218,7 +174,6 @@ export class AgentCursor {
 		return this.state;
 	}
 
-	/** Hear a tab's Agent commands. */
 	watch(tab: BrowserTab): void {
 		if (this.unsubscribe.has(tab)) return;
 		this.unsubscribe.set(
@@ -239,7 +194,6 @@ export class AgentCursor {
 						);
 					},
 				);
-				// An input goes once the cursor is where it acts.
 				return waitsForCursor(gesture) ? drawn : undefined;
 			}),
 		);
@@ -251,7 +205,7 @@ export class AgentCursor {
 		if (this.tab === tab) this.reset();
 	}
 
-	/** The tab in front, and whether its page is on screen. */
+	/** `tab`: the one in front. */
 	place(tab: BrowserTab | undefined, onScreen: boolean): void {
 		if (tab !== this.tab) this.reset();
 		this.tab = tab;
@@ -259,7 +213,7 @@ export class AgentCursor {
 		this.sync();
 	}
 
-	/** Who holds the browser changed: shown or gone at once. */
+	/** After `driving` may have changed. */
 	sync(): void {
 		const shown =
 			this.tab !== undefined &&
@@ -283,15 +237,14 @@ export class AgentCursor {
 	}
 
 	/**
-	 * The document drew the cursor at the end of glide `n`: what waits for
-	 * it, or for a glide before it, goes. A number from before the glide
-	 * under way (a glide turned elsewhere midway) is no arrival.
+	 * The document drew the cursor at the end of glide `n`. A number from before
+	 * the glide under way (one turned elsewhere midway) is no arrival.
 	 */
 	arrived(n: number): void {
 		if (this.gliding !== undefined && n >= this.gliding.n) this.landed();
 	}
 
-	/** No glide under way any more: what waited for one goes. */
+	/** What waited for one goes. */
 	private landed(): void {
 		const gliding = this.gliding;
 		if (gliding === undefined) return;
@@ -312,7 +265,7 @@ export class AgentCursor {
 		};
 	}
 
-	/** The cursor at the page's point `at`, in the window's pixels. */
+	/** `at` is in the page's pixels, the answer in the window's. */
 	private async pointAt(at: Point, zoom: number): Promise<Point> {
 		const point = { x: at.x * zoom, y: at.y * zoom };
 		// Off the element it was on: no longer followed there.
@@ -352,7 +305,6 @@ export class AgentCursor {
 					anchor.boxUntil = Date.now() + BOX_MS;
 					this.anchor = anchor;
 				} else this.anchor = undefined;
-				// The ripple, as the press goes.
 				void this.render({
 					...this.state,
 					cursor: point,
@@ -380,7 +332,6 @@ export class AgentCursor {
 				});
 				this.sync();
 				this.startFollowing();
-				// The keys go once the cursor is on the field.
 				await arrival;
 				return;
 			}
@@ -407,10 +358,7 @@ export class AgentCursor {
 		this.startFollowing();
 	}
 
-	/**
-	 * Glide to `point` and answer when the cursor is drawn there — at once
-	 * when nobody can see it glide (not shown, its page not on screen).
-	 */
+	/** Answers when the cursor is drawn there (`render`). */
 	private async moveTo(point: Point): Promise<void> {
 		const arrival = this.render({ ...this.state, cursor: point });
 		// Its first appearance is where it first acts.
@@ -419,7 +367,6 @@ export class AgentCursor {
 		await arrival;
 	}
 
-	/** Measure the element followed again: the page may have scrolled under it. */
 	private startFollowing(): void {
 		if (this.follow !== undefined) return;
 		this.follow = setInterval(() => void this.tick(), FOLLOW_MS);
@@ -500,7 +447,6 @@ export class AgentCursor {
 		}
 	}
 
-	/** The person moved over the page: the cursor goes until the Agent acts again. */
 	personMoved(): void {
 		if (this.personHere) return;
 		this.personHere = true;
@@ -508,10 +454,9 @@ export class AgentCursor {
 	}
 
 	/**
-	 * Draw `state`, the cursor gliding from where it was drawn; answers when
-	 * the document says it is drawn there — at once when nobody can see it
-	 * go (not shown: the tab not in front, its page not on screen) or there
-	 * is no glide to watch (a first appearance, a nudge).
+	 * Answers when the document says the cursor is drawn there: at once when
+	 * nobody can see it go (its tab not in front, its page not on screen) or
+	 * there is no glide to watch.
 	 */
 	private render(state: CursorState): Promise<void> {
 		const before = this.state;
@@ -553,7 +498,7 @@ export class AgentCursor {
 	}
 }
 
-/** The glide the document draws the cursor over: how long, and its number (0: none). */
+/** `n` 0: none. */
 export interface Glide {
 	readonly ms: number;
 	readonly n: number;

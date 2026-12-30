@@ -1,8 +1,8 @@
 /**
  * The profiles the browsers' tabs are in: the kept one the person signs in
  * with, shared by every Workspace; each secret container's; each trusted
- * folder's (`localFiles.ts`). Every one asks and downloads the same way; only
- * the kept one remembers anything, and only a folder's opens a file.
+ * folder's (`localFiles.ts`). Only the kept one remembers anything, and only a
+ * folder's opens a file.
  */
 
 import type { WorkspaceId } from "../../model/ids.js";
@@ -21,7 +21,7 @@ import type { BrowserProfile } from "./tabContainers.js";
 export class BrowserProfiles {
 	private keptSession: Electron.Session | undefined;
 	private nextSecret = 0;
-	/** The local folders' profiles, by partition: each is set up once. */
+	/** By partition: each is set up once. */
 	private readonly folders = new Map<
 		string,
 		{ readonly session: Electron.Session; readonly root: string }
@@ -32,7 +32,6 @@ export class BrowserProfiles {
 		private readonly touched: TouchedSites,
 	) {}
 
-	/** The kept profile, made the first time it is needed. */
 	kept(): Electron.Session {
 		if (this.keptSession === undefined) {
 			this.keptSession = browserSession(this.hooks);
@@ -41,16 +40,14 @@ export class BrowserProfiles {
 		return this.keptSession;
 	}
 
-	/** The full session's profile, as tabs are made in it. */
 	full(): BrowserProfile {
 		return { session: this.kept(), partition: BROWSER_PARTITION };
 	}
 
 	/**
-	 * The profile of a Workspace's secret container. A partition of its own
-	 * every time: a number that comes back (its container went with its last
-	 * tab) must not meet its old storage's asynchronous clearing, which would
-	 * wipe a sign-in made in the new one.
+	 * A partition of its own every time: a number that comes back (its container
+	 * went with its last tab) must not meet its old storage's asynchronous
+	 * clearing, which would wipe a sign-in made in the new one.
 	 */
 	secret(workspaceId: WorkspaceId, container: number): BrowserProfile {
 		this.nextSecret += 1;
@@ -62,9 +59,8 @@ export class BrowserProfiles {
 	}
 
 	/**
-	 * The profile of the local folder at real path `root` (`localFiles.ts`):
-	 * in memory, as a secret container's, asking as it does, and serving
-	 * `file:` inside the folder only.
+	 * Of the local folder at real path `root`: in memory, and serving `file:`
+	 * inside the folder only.
 	 */
 	folder(root: string): BrowserProfile {
 		const partition = localPartition(root);
@@ -78,7 +74,10 @@ export class BrowserProfiles {
 		return { session, partition };
 	}
 
-	/** What an in-memory profile is: the kept one's agent and fixed answers, nothing remembered for good. */
+	/**
+	 * An in-memory profile's: the kept one's agent and fixed answers, nothing
+	 * remembered for good.
+	 */
 	private configure(session: Electron.Session): void {
 		session.setUserAgent(this.kept().getUserAgent());
 		saveDownloads(session, this.hooks.downloads);

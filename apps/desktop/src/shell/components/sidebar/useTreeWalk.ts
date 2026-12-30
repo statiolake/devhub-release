@@ -3,7 +3,7 @@
  * stop, the arrows, and where the keyboard goes when the row it was on moves
  * or goes.
  *
- * The rows are found in the document (`[data-tree-item-id]`), in the order
+ * The rows are found in the document (`TREE_ITEM`), in the order
  * they are drawn: the walk is over what the person sees, whichever part of
  * the column drew it.
  */
@@ -22,13 +22,11 @@ import { placeCommandOf } from "../../../editor/page/personKeymap";
 import { isImeComposing } from "../../../model/ime";
 import { useSidebarDispatch } from "../../sidebar/SidebarContext";
 import { moveIntent, sourceOfTreeItem } from "./reorder";
-import { treeItemUnder } from "./treeItem";
+import { TREE_ITEM, treeItemUnder } from "./treeItem";
 
 function treeContextButtons(tree: HTMLElement): HTMLButtonElement[] {
   return [
-    ...tree.querySelectorAll<HTMLButtonElement>(
-      "[data-tree-item-id]:not([disabled])",
-    ),
+    ...tree.querySelectorAll<HTMLButtonElement>(`${TREE_ITEM}:not([disabled])`),
   ];
 }
 
@@ -44,7 +42,6 @@ function setTreeTabStop(
   }
 }
 
-/** What the tree's own element answers. */
 interface TreeProps {
   readonly onFocusCapture: FocusEventHandler<HTMLUListElement>;
   readonly onBlurCapture: FocusEventHandler<HTMLUListElement>;
@@ -55,10 +52,8 @@ export function useTreeWalk(
   treeRef: RefObject<HTMLUListElement | null>,
   context: ContextWire,
   snapshot: AppSnapshotWire,
-  /** What the Orchestrator's group looks like: a change of it moves rows. */
   groupShape: string,
 ): {
-  /** `focus_sidebar`: the keyboard on the selected row. */
   readonly focusSelected: () => void;
   readonly treeProps: TreeProps;
 } {
@@ -72,12 +67,12 @@ export function useTreeWalk(
   const treeHadFocus = useRef(false);
 
   /**
-   * `focus_sidebar`: put the keyboard on the row that is selected.
+   * `focus_sidebar`: the keyboard on the selected row.
    *
    * The tree's roving tab stop is already the selected row — the layout effect
-   * below keeps it there — so this focuses whatever that is and the tree's own
-   * arrows, Home/End and Return take over from there. Scratch is the tree's
-   * first row, so the tree is never empty and there is always somewhere to land.
+   * below keeps it there — so this focuses whatever that is. Scratch is the
+   * tree's first row, so the tree is never empty and there is always somewhere
+   * to land.
    */
   const focusSelected = useCallback(() => {
     const tree = treeRef.current;
@@ -106,22 +101,15 @@ export function useTreeWalk(
       return;
     }
     const active = document.activeElement;
-    // The keyboard was on a row that is not there any more. Either it went
-    // (a close): the tab stop's row takes it. Or it moved — a lane
-    // change draws the row anew under another heading — and it is still
-    // here by its id: the keyboard goes with it.
-    const lost =
-      Boolean(previousId) &&
-      treeHadFocus.current &&
-      (isNowhere(active) || active === tree);
+    const hadKeyboard = Boolean(previousId) && treeHadFocus.current;
+    // The keyboard was on a row that is not there any more. Either it went (a
+    // close): the tab stop's row takes it. Or it moved, drawn anew under
+    // another heading: the keyboard goes with it.
+    const lost = hadKeyboard && (isNowhere(active) || active === tree);
     // Only when the keyboard was in the tree: a row closed while
     // the person is elsewhere (the page blurred)
     // takes nothing anywhere.
-    const activeWasRemoved =
-      Boolean(previousId) &&
-      treeHadFocus.current &&
-      !requested &&
-      focusIsOurs(tree);
+    const activeWasRemoved = hadKeyboard && !requested && focusIsOurs(tree);
     treeFocusId.current = target.dataset.treeItemId;
     if (activeWasRemoved || (lost && requested !== undefined)) target.focus();
   }, [context, snapshot.workspaces, groupShape, treeRef]);
@@ -140,7 +128,6 @@ export function useTreeWalk(
       const tree = event.currentTarget;
       if (staysIn(tree, event)) return;
       const left = event.target;
-      // Removed while focused: not a decision to leave.
       queueMicrotask(() => {
         if (left.isConnected) treeHadFocus.current = false;
       });
@@ -158,12 +145,10 @@ export function useTreeWalk(
       if (!activeItem || activeItem.parentElement?.closest("[role=dialog]")) {
         return;
       }
-      // `move:up` and `move:down` (Option with the arrow) move the row
-      // instead of moving to it — the drag, under a key, so that a list
-      // nobody can drag is still a list that can be arranged. The chord
-      // `Cmd+Q Alt+↑` raises the same intent through the same rule; this is
-      // the version that needs no prefix once the keyboard is already in the
-      // tree.
+      // Option with the arrow moves the row instead of moving to it — the drag,
+      // under a key, so that a list nobody can drag is still a list that can be
+      // arranged. The chord `move_entry_up` does the same; this needs no prefix
+      // once the keyboard is already in the tree.
       const way = placeCommandOf("move", event.nativeEvent);
       if (way === "up" || way === "down") {
         event.preventDefault();

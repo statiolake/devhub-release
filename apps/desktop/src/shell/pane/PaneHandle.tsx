@@ -1,26 +1,17 @@
 /**
  * A pane's handle (`docs/design-language.md`, "Panes, the gap, focus, the
- * handle"): what the pointer drags to re-lay the panes, with zoom and
- * close. One element in two sizes in the card's top right corner,
- * taking no height: at rest a small translucent mark, and only when the pane has
- * state (a stack, a shared page, a zoom), which takes no press; once the
- * pointer rests on that corner (`handleZone.ts`), or with the
- * keys on one of its buttons, the handle itself. It widens leftward; its
- * right edge never moves.
- *
- * Every button is a `pane` command, so the keys and `devhub pane …` do the
- * same. In a locked tab only what applies is there: zoom, and the state.
- * What its page can be asked for from here besides (`menu`) is its context
- * menu.
+ * handle"): one element in two sizes, a mark at rest and the handle itself
+ * while it is open (`data-open`, said here alone).
  */
 
 import { IconButton } from "../components/IconButton";
 import { staysIn } from "../window/focusAt";
 import { keepFocus } from "../window/keyboard";
-import type { PageId } from "../../model/pageId";
+import { type PaneId } from "../../model/ids";
 import { LineSign, CLOSE_SIGN } from "../components/signs";
 import { useState, type CSSProperties, type ReactNode } from "react";
-import type { PageLook } from "../../model/pageKinds";
+import { BROADCAST_SENDS } from "../../model/paneCommands";
+import type { PageGlyph } from "../../model/page";
 import { GripGlyph } from "../components/GripGlyph";
 import { Glyph } from "../components/sidebar/icons";
 import { openRowMenu, type RowMenuItem } from "../components/sidebar/rowMenu";
@@ -50,10 +41,9 @@ const SHARED = (
   </LineSign>
 );
 /** What the mark of a tab typed into as a whole says, wherever it is drawn. */
-export const BROADCASTING =
-  "同時入力中: このタブのどのターミナルに入力しても、すべてのターミナルに入力されます";
+export const BROADCASTING = `同時入力中: ${BROADCAST_SENDS}`;
 /** The same where a press stops it. */
-export const BROADCASTING_STOPS = `${BROADCASTING}。押すと止めます`;
+export const BROADCASTING_STOPS = `${BROADCASTING}。押すと止める`;
 /** The pane line that stops it. */
 export const STOP_BROADCASTING = ["broadcast", "off"] as const;
 
@@ -80,11 +70,11 @@ const DRAG_TO_MOVE = "ドラッグして移動";
 
 const CLOSE = <LineSign>{CLOSE_SIGN}</LineSign>;
 
-/** The glyph of a page: its kind's, the Sidebar's where it has one, or the file tree's. */
-export function PageKindGlyph({ of }: { readonly of: PageLook }) {
-  if (of === "agent") return <Glyph name="conversation" />;
+export function PageKindGlyph({ glyph }: { readonly glyph: PageGlyph }) {
+  if (glyph === "agent" || glyph === "leader")
+    return <Glyph name="conversation" />;
   // Two bubbles, the one behind seen past the one in front.
-  if (of === "group")
+  if (glyph === "group")
     return (
       <LineSign>
         <path d="M3.5 6h5A1.5 1.5 0 0 1 10 7.5v2A1.5 1.5 0 0 1 8.5 11H6l-2.5 2v-2A1.5 1.5 0 0 1 2 9.5v-2A1.5 1.5 0 0 1 3.5 6Z" />
@@ -92,28 +82,28 @@ export function PageKindGlyph({ of }: { readonly of: PageLook }) {
       </LineSign>
     );
   // A tree's rows: a stem, and what hangs from it.
-  if (of === "fileTree")
+  if (glyph === "fileTree")
     return (
       <LineSign>
         <path d="M2.5 3.5h5M4.5 3.5v9H7M4.5 8H7M9 8h4.5M9 12.5h4.5" />
       </LineSign>
     );
-  if (of === "board") return <Glyph name="orchestrator" />;
-  if (of === "editor")
+  if (glyph === "board") return <Glyph name="orchestrator" />;
+  if (glyph === "editor")
     return (
       <LineSign>
         <path d="M4 2.5h5.5L12 5v8.5H4z" />
         <path d="M6 8h4M6 10.5h4" />
       </LineSign>
     );
-  if (of === "browser")
+  if (glyph === "browser")
     return (
       <LineSign>
         <circle cx="8" cy="8" r="5.5" />
         <path d="M2.5 8h11M8 2.5c2 2 2 9 0 11M8 2.5c-2 2-2 9 0 11" />
       </LineSign>
     );
-  if (of === "page")
+  if (glyph === "extension")
     return (
       <LineSign>
         <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
@@ -124,9 +114,8 @@ export function PageKindGlyph({ of }: { readonly of: PageLook }) {
 }
 
 /**
- * Where a pane's handle is asked for: the handle's own grip, in the
- * card's top right corner, where the open handle has it. It is only looked
- * at: a press before the handle has opened goes to the page.
+ * Where a pane's handle is asked for. It is only looked at: a press before the
+ * handle has opened goes to the page.
  */
 export function HandleGrip({
   style,
@@ -148,25 +137,21 @@ export function HandleGrip({
 }
 
 export interface PaneHandleProps {
-  readonly pane: PageId;
+  readonly pane: PaneId;
   readonly style: CSSProperties;
   /** It was asked for from the card's corner (`handleZone.ts`). */
   readonly near: boolean;
-  /** The glyph of the page beneath the one shown, when the pane is a stack. */
-  readonly beneath: PageLook | undefined;
+  /** The page beneath the one shown, when the pane is a stack. */
+  readonly beneath: PageGlyph | undefined;
   /** The page has panes in several tabs. */
   readonly shared: boolean;
   readonly zoomed: boolean;
-  /**
-   * It receives its tab's broadcast: what is typed in any terminal of the
-   * tab is typed here too. Said at rest; a press turns the broadcast off.
-   */
+  /** It receives its tab's broadcast. */
   readonly broadcast: boolean;
-  /** Its tab is locked: no grip, no close, no detach. */
+  /** Its tab is locked. */
   readonly locked: boolean;
-  /** It is one of two bound panes: closing it closes both. */
+  /** It is one of two bound panes. */
   readonly bound: boolean;
-  /** The pane is being dragged by its grip: the handle stays open. */
   readonly dragged: boolean;
   readonly act: (words: readonly string[]) => void;
   /** What a right-click on it offers. Absent: nothing. */
@@ -191,9 +176,6 @@ export function PaneHandle({
   onGrip,
 }: PaneHandleProps) {
   const stack = beneath !== undefined;
-  // The handle is open once asked for, under the pointer, with the keys on one of
-  // its buttons, and while its pane is dragged: said once, here
-  // (`data-open`), and the sheet draws the two forms from it.
   const [under, setUnder] = useState(false);
   const [keyed, setKeyed] = useState(false);
   const open = near || dragged || under || keyed;
@@ -258,7 +240,7 @@ export function PaneHandle({
         >
           {LAYERS}
           <span className="pane-handle-beneath">
-            <PageKindGlyph of={beneath} />
+            <PageKindGlyph glyph={beneath} />
           </span>
         </span>
       ) : null}
@@ -302,8 +284,7 @@ export function PaneHandle({
             "close",
             pane,
           ])}
-      {/* Last, at the edge the handle widens from: where the grip is
-          at rest, so the pointer that opened the handle is on it already. */}
+      {/* Last, at the edge the handle widens from (`docs/design-language.md` says why). */}
       {locked || onGrip === undefined ? null : (
         <span
           className="pane-handle-grip"

@@ -1,26 +1,13 @@
 /**
- * A browser tab's page's preload: it gives the page back Chromium's own
- * `prompt`, and nothing else, and drops the environment (`docs/browser.md`, "A page's dialogs").
+ * A browser tab's page's preload: Chromium's own `prompt` given back to the
+ * page (`docs/browser.md`, "A page's dialogs"), and the environment dropped.
  *
- * Electron replaces `window.prompt` in a page's main frame with a function
- * that throws "prompt() is not supported." (its sandbox bundle's
- * `windowSetup`, in its isolated world and, through its context bridge, in
- * the main world), so the page's `prompt` never reached Chromium and never
- * became DevHub's question. It does so only in the worlds it sets up: in an
- * isolated world of its own (`PROMPT_WORLD_ID`) Chromium's `prompt` is
- * whole. That `prompt` is handed over once, through the context bridge,
- * and the page's main world calls it. So a page's prompt is a JavaScript
- * dialog as Chromium runs it: Electron's `-run-dialog`, held and asked as
- * an alert or a confirm is (`main/browser/pageDialogs.ts`), Chromium's
- * `Page.javascriptDialogOpening` to a CDP client, `-cancel-dialogs` when
- * the page goes.
+ * Electron replaces `window.prompt` with a function that throws, but only in
+ * the worlds it sets up, and `PROMPT_WORLD_ID` is none of them.
  *
- * What the page gets is a `prompt` that takes two strings and returns a
- * string or `null`, as Chromium's does: no channel to DevHub, no
- * `ipcRenderer` (none is used here), no global beside it. A subframe runs
- * no preload, and Electron's bundle does not run there either
- * (`nodeIntegrationInSubFrames` is off), so a frame's `prompt` is
- * Chromium's already.
+ * The page gets no channel to DevHub, no `ipcRenderer` (none is used here), no
+ * global beside its `prompt`. A subframe needs none: its `prompt` is Chromium's
+ * already.
  */
 
 import { contextBridge, webFrame } from "electron";

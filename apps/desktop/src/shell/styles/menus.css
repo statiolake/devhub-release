@@ -1,12 +1,8 @@
-/* A menu DevHub draws (`class="mac-float mac-menu"`, `role="menu"`): the
-   float, padded, with the one row (`.mac-list-row`, `role="menuitem"`),
-   groups parted by a soft divider (`<hr>`). A context menu is the system's
-   own and never this.
-
-   It is as wide as its rows say, up to the width a float grows to
-   (`--float-width`) and never wider than the box it is in; past that a
-   row's second line wraps. Given less height than its rows take, it
-   scrolls: no row is squeezed. */
+/*
+ * The menu (`docs/design/primitives.md`). It is as wide as its rows say, up to
+ * a float's width and never wider than the box it is in. Given less height than
+ * its rows take, it scrolls: no row is squeezed.
+ */
 .mac-menu {
   display: flex;
   width: max-content;
@@ -31,9 +27,6 @@
   border-radius: var(--radius-small);
 }
 
-/* A menu row's second line says what the row does: a sentence, read
-   whole. It wraps where the menu is no wider, and the row grows by its
-   lines, keeping over and under them what a row of two lines has. */
 .mac-menu > .mac-list-row[data-lines="2"] {
   padding-block: var(--space-1);
 }
@@ -43,8 +36,7 @@
   overflow-wrap: anywhere;
 }
 
-/* A menu's heading (`CheckMenuIntro`): what its rows are of, on the
-   menu's left line, as its rows' glyph boxes. */
+/* `CheckMenuIntro`: on the menu's left line, as its rows' glyph boxes. */
 .mac-menu-intro {
   padding: var(--space-1) var(--space-2);
   color: var(--secondary);

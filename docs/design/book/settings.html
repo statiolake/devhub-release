@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Settings and the phone — DevHub design book</title>
+    <title>Settings — DevHub design book</title>
     <link rel="stylesheet" href="book.css" />
     <link rel="stylesheet" href="drawn.css" />
     <script src="drawn.js"></script>
@@ -11,20 +11,11 @@
   </head>
   <body>
     <main>
-      <h1>Settings and the phone</h1>
-      <p class="lead">The same frame, the same rows, the same controls, in a window of their own and on a touch screen.</p>
+      <h1>Settings</h1>
+      <p class="lead">The rules: <code>docs/design-language.md</code>, “Settings”.</p>
       <h2>Settings</h2>
       <div class="stage" data-pad="none"><div class="book-settings"><script>DH.put(DH.settings())</script></div></div>
-      <ul>
-        <li><b>The window is the app’s own</b> (<code>settings/SettingsApp.tsx</code>): a toolbar on <code>--chrome</code> with its sections as a centred row of tabs, a glyph over a caption each, the current one on <code>--selection</code> with its glyph in the accent; under it the section’s page, a card on <code>--surface</code>, no line between.</li>
-        <li><b>The page is one column</b> of at most <code>--measure</code>, the section’s groups under caption headings 24 apart; the tab names the section, so the page has no heading of its own.</li>
-        <li><b>A setting is a line</b>: its name, a sentence under it at <code>--text-small</code> only where it adds what the name cannot say; its control at the line’s end. Lines are parted by soft dividers, padded 12. No box around a group: the heading and the space group it.</li>
-        <li><b>A value the file has wrong</b> is the field in error with its note; a problem with the whole file is a strip on its severity’s wash over the page’s column.</li>
-      </ul>
       <div class="stage" data-ground="surface"><div class="shown" style="width:560px;max-width:100%"><script>DH.put(DH.setting({label:"お知らせの表示時間",help:"0 なら閉じるまで表示する。",field:"-3",problem:"0 以上の数で書く。"}))</script></div></div>
-
-      <h2>The phone’s page (note only)</h2>
-      <p>The phone’s page keeps the same language at a finger’s sizes; it is not redrawn in this book. The three things that follow from the rules here: its bar is <code>--chrome</code> over <code>--surface</code> with no line under it; its sheets are the float at the modal height with <code>--radius-large</code> top corners over the scrim; its rows are the one row at <code>--touch-target</code> (44) with <code>--text-touch</code> (16), pressed with the strong wash since a touch has no hover. Its touch tokens (<code>--text-touch</code>, <code>--text-touch-title</code>, <code>--touch-target</code>) stay as they are.</p>
     </main>
   </body>
 </html>

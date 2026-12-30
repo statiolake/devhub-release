@@ -1,8 +1,6 @@
 /**
- * Main's half of the perf record (`model/perfRecord.ts`): each request a
- * page made (`pageIpc.ts` times every `invoke` it answers) and how late
- * main's event loop ran. Always on, in fixed rings; read by
- * `devhub --tell perf`.
+ * Main's half of the perf record (`model/perfRecord.ts`): each request a page
+ * made and how late main's event loop ran. Always on, in fixed rings.
  */
 
 import { LoopDelay } from "./loopDelay.js";
@@ -15,7 +13,7 @@ import {
 
 /** A request slower than this is kept; quicker ones are no news. */
 const KEPT_REQUEST_MS = 4;
-/** How often main looks at its own clock, and how late counts. */
+/** How often main looks at its own clock. */
 const LAG_TICK_MS = 100;
 const KEPT_LAG_MS = 30;
 
@@ -24,7 +22,7 @@ const lags = new Ring<PerfLag>(200);
 let delay: LoopDelay | undefined;
 let ticking: ReturnType<typeof setInterval> | undefined;
 
-/** Start watching main's event loop (once; it never keeps the process up). */
+/** Once; it never keeps the process up. */
 export function startMainPerf(): void {
 	if (ticking !== undefined) return;
 	delay = new LoopDelay();
@@ -38,12 +36,11 @@ export function startMainPerf(): void {
 	ticking.unref?.();
 }
 
-/** A request on `channel` that came at `at` and was answered `ms` later. */
+/** Come at `at`, answered `ms` later. */
 export function requestAnswered(channel: string, at: number, ms: number): void {
 	if (ms >= KEPT_REQUEST_MS) requests.add({ at, channel, ms });
 }
 
-/** Main's rings as they stand. */
 export function mainPerf(): MainPerf {
 	const loop = delay?.read();
 	return {

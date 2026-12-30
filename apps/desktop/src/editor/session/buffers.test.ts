@@ -1,8 +1,4 @@
-/**
- * The buffer list, numbering, the alternate buffer and `:bd`, as model tests
- * over a session.
- */
-
+import { oneCaret } from "../core/types";
 import { coded } from "../../model/vimErrors";
 import type { BufferId } from "../core/types";
 import { machineFile } from "../../model/workspaceFile";
@@ -24,23 +20,18 @@ import {
 import { setModified } from "./session.testKit";
 import { bufferOf, currentWindow, type Session } from "./model";
 import { openPath } from "./open";
-import { goToWindow, openWindow } from "./windows";
-import { must, oneWindow } from "../core/tree.testKit";
+import { goToWindow } from "./windows";
+import { must, oneWindow, madeWindow, aWindow } from "../core/tree.testKit";
 
 const start = (): Session => oneWindow();
 
-/** A window the tree made on `buffer` from the current one, with the keyboard. */
 function windowOn(s: Session, buffer: BufferId | "new"): Session {
-  const made = openWindow(s, { buffer, from: currentWindow(s).id });
-  return must(goToWindow(must(made.step), made.window, { place: false }));
+  return madeWindow(s, { buffer, from: currentWindow(s).id });
 }
 
 function cursorAt(s: Session, line: number): Session {
-  const p = { lineNumber: line, column: 1 };
-  return noteCursors(s, currentWindow(s).id, {
-    cursors: [{ head: p, anchor: p }],
-    primary: 0,
-  });
+  const at = { lineNumber: line, column: 1 };
+  return noteCursors(s, currentWindow(s).id, oneCaret(at));
 }
 
 /**
@@ -314,15 +305,19 @@ describe("session buffers: :bd :bw", () => {
     s = windowOn(s, 1); // window 2 on a
     s = windowOn(s, 2); // window 3 on b
     s = must(openPath(s, { file: machineFile("c") })); // window 3 on c (3), alternate 2
-    s = must(goToWindow(s, 1, { place: false }));
+    s = must(goToWindow(s, aWindow(1), { place: false }));
     const step = deleteBuffers(s, { buffers: [2] });
     s = must(step);
     expect(step.effects).toEqual([
       { type: "unloadBuffer", buffer: 2, discard: false },
     ]);
-    expect([...s.windows.keys()].sort()).toEqual([1, 2, 3]);
-    expect(currentWindow(s)).toMatchObject({ id: 1, buffer: 1 });
-    expect(s.windows.get(3)?.buffer).toBe(3);
+    expect([...s.windows.keys()].sort()).toEqual([
+      aWindow(1),
+      aWindow(2),
+      aWindow(3),
+    ]);
+    expect(currentWindow(s)).toMatchObject({ id: aWindow(1), buffer: 1 });
+    expect(s.windows.get(aWindow(3))?.buffer).toBe(3);
   });
 
   it(":bd in the only window shows another buffer", () => {
@@ -331,8 +326,8 @@ describe("session buffers: :bd :bw", () => {
     s = must(openPath(s, { file: machineFile("c") })); // 2, alternate 1
     const step = deleteBuffers(s, { buffers: [2] });
     s = must(step);
-    expect([...s.windows.keys()]).toEqual([1]);
-    expect(currentWindow(s)).toMatchObject({ id: 1, buffer: 1 });
+    expect([...s.windows.keys()]).toEqual([aWindow(1)]);
+    expect(currentWindow(s)).toMatchObject({ id: aWindow(1), buffer: 1 });
   });
 
   it(":bd of the last buffer leaves the last window on a new empty buffer; :bw forgets the number", () => {

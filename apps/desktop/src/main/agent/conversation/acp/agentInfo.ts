@@ -1,16 +1,10 @@
-/** What an ACP agent says it is, asked without opening a session. */
-
 import { programJson } from "../../../../model/programSaid.js";
 import type { LineProcess } from "../../../process/lineProcess.js";
 import { isJsonObject, type JsonValue } from "../../../../model/jsonValue.js";
 import { acpInitialize, agentInfoOf, type AcpAgentInfo } from "./initialize.js";
-import { rpcErrorWords } from "./wire.js";
+import { RPC, rpcErrorWords } from "./wire.js";
 
-/**
- * Ask an ACP server what it is: `initialize` alone, whose answer names the
- * agent (`agentInfo`). No session is opened. Lines that do not answer it (a
- * notification) are not read.
- */
+/** Ask an ACP server what it is, by `initialize` alone: no session is opened. */
 export function acpAgentInfo(
 	child: LineProcess,
 	clientVersion: string,
@@ -46,7 +40,7 @@ export function acpAgentInfo(
 			resolve(agentInfoOf(result));
 		});
 		child.send({
-			jsonrpc: "2.0",
+			...RPC,
 			id: 0,
 			method: "initialize",
 			params: acpInitialize(clientVersion),

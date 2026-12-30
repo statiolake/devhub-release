@@ -1,10 +1,8 @@
 /**
- * A `/` `?` line as it is typed (`editor.incremental_search`): what it
- * finds is drawn and revealed, and counted for the line's field (`3/17`,
- * `0/0`, as VS Code's find widget). The one rule for every search line
- * (`CommandLine.tsx`): the Editor's windows (`lineOwner.ts`), a
- * code view's (`extensionPage/viewKeys.ts`) and the file tree's
- * (`fileTree/tree.ts`, through `matchNote`) alike.
+ * A `/` `?` line as it is typed (`editor.incremental_search`), for every search
+ * line (`CommandLine.tsx`): the Editor's windows (`lineOwner.ts`), a code
+ * view's (`extensionPage/viewKeys.ts`) and the file tree's
+ * (`fileTree/tree.ts`).
  */
 
 import type { SearchKind } from "../core/cmdline";
@@ -20,8 +18,7 @@ import type { MonacoView } from "../monaco/view";
 import type { LineContext, LineNote, LineTarget } from "./CommandLine";
 
 /**
- * What the one command line is opened with over what only searches (a tree,
- * a code view): no `:` line, so no command of DevHub's or the Editor's to
+ * For what only searches (a tree, a code view): no `:` line, so no command to
  * name. It gives no line its keys back: the keys going anywhere close it.
  */
 export function searchLineContext(
@@ -53,7 +50,7 @@ export function previewLineSearch(
   return matchNote(typedSearchCount(host, text, kind, head));
 }
 
-/** Puts the view back where it is now: a search line's `<Esc>`, after what it found scrolled it. */
+/** For a search line's `<Esc>`, after what it found scrolled the view. */
 export function scrollBack(
   editor: monaco.editor.ICodeEditor,
   view: MonacoView,
@@ -66,7 +63,7 @@ export function scrollBack(
   };
 }
 
-/** What a search line says at its end of what it finds: `3/17`, `0/0`, or that the pattern is invalid. */
+/** `3/17`, `0/0` (as VS Code's find widget), or that the pattern is invalid. */
 export function matchNote(count: TypedCount | undefined): LineNote | undefined {
   return count === undefined
     ? undefined

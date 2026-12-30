@@ -1,6 +1,6 @@
 import { loopTurn } from "../../model/waiting.testKit.js";
 import { aPendingMessage } from "../../model/conversation.testKit.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { WebContents } from "electron";
 import {
 	CONVERSATION_CALLS,
@@ -17,10 +17,7 @@ import {
 	type SentMessage,
 } from "../../model/conversation.js";
 import type { AgentId } from "../../model/ids.js";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
+import { draftOwners } from "../drafts/draftOwners.testKit.js";
 import { Drafts } from "../drafts/drafts.js";
 import { ConversationRegistry } from "../agent/conversation/registry.js";
 import type { ConversationHandle } from "../agent/conversation/handle.js";
@@ -32,17 +29,12 @@ import {
 import { fakeOf } from "../../model/fake.testKit.js";
 import type { NoticeBoard } from "./noticeBoard.js";
 import { heardIpc } from "../pageIpc.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 type Notice = Parameters<NoticeBoard["report"]>[0];
 
 const AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1" as AgentId;
 
-const scratch: string[] = [];
-afterEach(() => {
-	for (const each of scratch.splice(0)) removeScratchDir(each);
-});
-
-/** The window's document: what it was sent, and its lifecycle events, never fired. */
 function fakePage() {
 	const sent: unknown[][] = [];
 	const page: WebContents = fakeOf<WebContents>("WebContents", {
@@ -62,21 +54,14 @@ function harness() {
 	const { page, sent } = fakePage();
 	/** Each time the page's Retry reached the conversation. */
 	const followedAgain: AgentId[] = [];
-	const folder = makeScratchDir("conversation-ipc");
-	scratch.push(folder);
-	const owners = {
+	const folder = makeTempDir("conversation-ipc-");
+	const owners = draftOwners({
 		agents: () => new Set([AGENT]),
 		workspaces: () => new Set<string>(),
-		sessionOf: () => undefined,
-		startedOn: () => new Map(),
-		holds: () => false,
-		places: () => new Map(),
-	};
+	});
 	const { drafts } = Drafts.load(folder, owners);
 	const draft = { kind: "agent", agentId: AGENT } as const;
-	/** The draft a DevHub started now would find. */
 	const kept = () => Drafts.load(folder, owners).drafts.get(draft);
-	/** The page says what its field holds. */
 	const typed = (words: string) => drafts.set(draft, words);
 	/** The messages the conversation was given: it answers when the test does. */
 	const sends: {
@@ -86,7 +71,6 @@ function harness() {
 	}[] = [];
 	/** What `personSent` answers, one a message, while there is any. */
 	const notices: string[] = [];
-	/** What the person was told, and what was put back. */
 	const told: Notice[] = [];
 	const putBack: RemovedPending[] = [];
 	const held = new Map<PendingId, PendingMessage>();
@@ -121,7 +105,6 @@ function harness() {
 		of: () => Promise.resolve(conversation),
 		forPage: () => Promise.resolve(conversation),
 	});
-	/** The pages a port to the engine was asked for. */
 	const ports: unknown[] = [];
 	let replace = (): void => undefined;
 	const unused = () => Promise.reject(new Error("not in this test"));
@@ -319,7 +302,6 @@ describe("the person's message", () => {
 			AGENT,
 			...send("held:1", "fix the build"),
 		);
-		// The page's field is empty at once, and it says so.
 		typed("");
 		await loopTurn();
 		expect(sends).toHaveLength(1);
@@ -383,7 +365,6 @@ describe("the person's message", () => {
 		await loopTurn();
 		sends[0]!.refuse(new Error("disk full"));
 		await first;
-		// The draft is the person's words alone.
 		expect(kept()).toBe("one");
 		const second = invoke(
 			CONVERSATION_CALLS.send,

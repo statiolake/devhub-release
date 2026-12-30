@@ -1,8 +1,7 @@
 /**
- * The mode an ACP agent's sessions start in (`AcpAdapterOptions.startModes`),
- * on what Antigravity's `agy acp` really answered
- * (`fixtures/antigravity-no-auto.capture.ndjson`). That machine was offered no
- * `auto`; the tests of one that is add it to the capture's own list.
+ * `AcpAdapterOptions.startModes`, on what Antigravity's `agy acp` really
+ * answered (`fixtures/antigravity-no-auto.capture.ndjson`). That machine was
+ * offered no `auto`; the tests of one that is add it to the capture's own list.
  */
 
 import { recordedLines, type RecordedLine } from "../recorded.testKit.js";

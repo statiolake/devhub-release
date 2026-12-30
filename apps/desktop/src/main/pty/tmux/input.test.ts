@@ -1,5 +1,3 @@
-/** What a key, in DevHub's notation, is to tmux's `send-keys`. */
-
 import { describe, expect, it } from "vitest";
 import { PASTE_CHUNK, sendsFor, tmuxKey } from "./input.js";
 
@@ -44,5 +42,19 @@ describe("a paste longer than one word", () => {
 		expect(words.every((word) => word.length <= PASTE_CHUNK)).toBe(true);
 		const bytes = words.map((word) => Buffer.from(word, "utf8"));
 		expect(Buffer.concat(bytes).toString("utf8")).toBe(text);
+	});
+});
+
+describe("text with a NUL", () => {
+	it("is refused whole, however it is typed or pasted", () => {
+		// A client's argument would end at it, the rest unsaid.
+		for (const input of [
+			{ kind: "text", text: "a\0b" },
+			{ kind: "paste", text: "a\0b" },
+		] as const)
+			expect(() => sendsFor(input, "argv"), input.kind).toThrow(/NUL/u);
+		expect(() => sendsFor({ kind: "paste", text: "a\0b" }, "line")).toThrow(
+			/NUL/u,
+		);
 	});
 });

@@ -1,9 +1,3 @@
-/**
- * What the picker page asks, the sheets over the window (`modals.ts`): one
- * closed, its answer to what main asked with it, and what its rows are filled
- * with.
- */
-
 import { PICKER_CALLS } from "../../ipc/picker.js";
 
 import { answerCalls, type PageAnswers } from "../pageIpc.js";
@@ -21,10 +15,8 @@ import type { WindowLook } from "./windowLook.js";
 import type { WorkspaceFiles } from "./workspaceFiles.js";
 import type { WorktreeResume } from "./worktreeResume.js";
 
-/** What the sheets' answers are for. */
 export interface PickerCallParts {
 	readonly projection: Projection;
-	/** The Agents a reviewed message goes to. */
 	readonly services: LateServices;
 	readonly closeQuestions: CloseQuestions;
 	readonly trustSheet: TrustSheet;
@@ -59,10 +51,9 @@ export function answerPickerCalls(
 		closeModal: (id, response) => {
 			shellWindow().modals.closeModal(id, response);
 		},
-		// The two ends of a reviewed message. Both hand the snapshot back, because
-		// both change what the Agent's row says about its queue, and both refuse
-		// with words when the intent is no longer there — an Agent that ended
-		// while its sheet stood is exactly the case a silent success would hide.
+		// Refused with words when the message is no longer there: an Agent that ended
+		// while its sheet stood is exactly the case a silent success would hide. The
+		// snapshot goes back, since what the Agent's row says of its queue changed.
 		confirmInjection: async (agentId, injectionId, text) => {
 			if (
 				!(await services.agents.adapter.confirmInjection(
@@ -79,28 +70,19 @@ export function answerPickerCalls(
 		},
 		cancelInjection: async (agentId, injectionId) => {
 			await services.agents.adapter.cancelInjection(agentId, injectionId);
-			// Cancelling something already gone is not a failure: the sheet is
-			// being closed and closing it is what the person asked for.
+			// A message already gone is no failure: closing the sheet is what the person
+			// asked for.
 			return projection.done();
 		},
-		// The answer to the three-way worktree question main asked. The page
-		// says which of the two answers it was told; `--force` is main's, and
-		// so is what "delete" means. "Cancel" is the sheet dismissing itself
-		// and never arrives here.
 		answerWorktreeClose: async (workspaceId, answer) => {
 			return await closeQuestions.answerWorktreeClose(workspaceId, answer);
 		},
-		// The trust question's answer: the rows shown, and those checked. Anything that
-		// does not match the sheet that is up throws, and is that page's failure.
 		answerTrust: (sheetId, shown, checked) => {
 			trustSheet.answer(sheetId, shown, checked);
 		},
 		answerCookieImport: (importId, choice) => {
 			browserImport.answerCookieImport(importId, choice);
 		},
-		// Escape, or the sheet going away. There is one lookup at a time, so
-		// there is nothing to identify: this ends the one that is running, and
-		// the `git` child dies with it rather than at the deadline.
 		cancelPickerLookup: () => {
 			pickerLookups.cancel();
 			return Promise.resolve();
@@ -111,12 +93,10 @@ export function answerPickerCalls(
 		stopWorkspaceFiles: (id) => {
 			workspaceFiles.stop(id);
 		},
-		// Theme: Preview…'s cursor moved; ignored unless that sheet is open.
 		previewColorTheme: (name) => {
 			windowLook.themePreview.preview(name);
 		},
 		missingAgentClis: () => agentProfiles.missingHere(),
-		// The agent picker's past sessions: the ones that ran in the place.
 		listAgentSessions: (place, profileId) =>
 			pastSessions.listed(place, profileId),
 		previewAgentSession: (place, profileId, session, cwd) =>

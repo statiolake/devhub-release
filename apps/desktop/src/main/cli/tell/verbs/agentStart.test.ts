@@ -1,19 +1,15 @@
-/**
- * `devhub --tell agent new`: its choices, its profile and model, and where a
- * member of a task works.
- */
-
+import type { Task } from "../../../../model/tasks.js";
+import { MANAGED_OR_NOT } from "../../../../model/verbCards.js";
 import { itemAt } from "../../../../model/github.testKit.js";
 import {
+	type AgentId,
 	agentProfileId,
 	type WorkspaceId,
-	type AgentId,
 } from "../../../../model/ids.js";
 import type { Agent } from "../../../../model/agent.js";
 import { workspaceRoot } from "../../../../model/location.js";
 import { aWorkspaceId, anAgentId } from "../../../../model/ids.testKit.js";
 import { fakeOf } from "../../../../model/fake.testKit.js";
-import type { TaskId } from "../../../../model/orchestrationIds.js";
 import { bothRead, Refusal } from "../../../../model/refusal.js";
 import { describe, expect, it, vi } from "vitest";
 import { parsePaneOrigin } from "../../../../model/paneOrigin.js";
@@ -37,7 +33,6 @@ import {
 import { machineOfHost, type MachineId } from "../../../../model/machineId.js";
 import { taskWireOf } from "../../../orchestrator/boardWire.testKit.js";
 
-/** The task a member is started on here. */
 const loginTask = (ports: Pick<FakePorts, "service">, issue: string) =>
 	ports.service.tasks.newTask({ title: "Fix login", issue: itemAt(issue) });
 
@@ -60,32 +55,61 @@ function heldAgent(
 	};
 }
 
+/** Agent aaaa1111 waits on nothing, and bbbb2222 is the leader. */
+function withLeader<P extends FakePorts>(ports: P) {
+	ports.conversations.get("aaaa1111-0000-4000-8000-000000000000")!.pending = [];
+	ports.service.leaderTurns.assign(
+		anAgentId("bbbb2222-0000-4000-8000-000000000000"),
+	);
+	return { ports, service: new TellService(ports, { now: () => 0 }) };
+}
+
+const refusalOf = (service: TellService, argv: readonly string[]) =>
+	viaSocket(service, argv, coordinator).then(
+		() => "",
+		(error: unknown) => (error instanceof Error ? error.message : ""),
+	);
+
+const BARE: TellProfile = {
+	id: agentProfileId("luna-bare"),
+	displayName: "Luna (bare)",
+	kind: "codex",
+	presentation: "gui",
+	bare: true,
+};
+
 describe("agent new", () => {
 	it("needs --workspace, --profile and --managed|--unmanaged, and starts nothing without them", async () => {
 		const { service, ports } = setup();
-		// Even from inside a workspace: where an agent starts is not inferred.
+		// From inside a workspace.
 		await expect(
 			service.run(
 				{ verb: "agent-new" },
-				parsePaneOrigin("local\tw1\taaaa1111-0000"),
+				parsePaneOrigin(
+					"local\tf0000000-0000-4000-8000-000000000001\taaaa1111-0000-4000-8000-000000000000",
+				),
 			),
 		).rejects.toThrow(
 			[
-				"--workspace を付けてください: app (w1), scratch (scratch-id) (devhub --tell workspace list で確かめられます)",
+				"--workspace を付けてください: app (f0000000-0000-4000-8000-000000000001), scratch (f0000000-0000-4000-8000-00000000005c) (devhub --tell workspace list で確かめられます)",
 				"--profile を付けてください: claude, codex, cursor (devhub --tell profile list で確かめられます)",
-				"--managed か --unmanaged を付けてください: --managed は Orchestrator の管理下に置き (不変条件で見張り、状態を報告します)、--unmanaged はマスターのものとして残します",
+				`--managed か --unmanaged を付けてください: ${MANAGED_OR_NOT}`,
 			].join("\n"),
 		);
 		expect(ports.calls).toEqual([]);
 		expect(ports.queued).toEqual([]);
 	});
 
-	// GUI or TUI is the profile's kind's.
 	it("starts every agent as its profile's kind has it: a GUI where there is one, a terminal for custom", async () => {
 		const { service, ports } = setup();
 		const start = (profile: string) =>
 			service.run(
-				{ verb: "agent-new", workspace: "w1", profile, managed: false },
+				{
+					verb: "agent-new",
+					workspace: "f0000000-0000-4000-8000-000000000001",
+					profile,
+					managed: false,
+				},
 				undefined,
 			);
 		const gui = await start("claude");
@@ -95,8 +119,8 @@ describe("agent new", () => {
 			/^エージェント new-agent \(cursor、TUI\) を /u,
 		);
 		expect(ports.calls.filter((one) => one.startsWith("create "))).toEqual([
-			"create w1 claude gui",
-			"create w1 cursor tui",
+			"create f0000000-0000-4000-8000-000000000001 claude gui",
+			"create f0000000-0000-4000-8000-000000000001 cursor tui",
 		]);
 	});
 
@@ -106,7 +130,7 @@ describe("agent new", () => {
 			service.run(
 				{
 					verb: "agent-new",
-					workspace: "w1",
+					workspace: "f0000000-0000-4000-8000-000000000001",
 					profile: "cursor",
 					managed: false,
 					prompt: "始めて",
@@ -145,19 +169,21 @@ describe("agent new", () => {
 
 	it("makes every agent the orchestrator's side starts the orchestrator's, and the person's own theirs", async () => {
 		const { service, ports } = setup();
-		// A managed agent (the orchestrator's side) asking.
-		await ports.manageAgent(anAgentId("bbbb2222-0000"));
-		const side = parsePaneOrigin("local\tscratch-id\tbbbb2222-0000");
+		// A managed agent's caller.
+		await ports.manageAgent(anAgentId("bbbb2222-0000-4000-8000-000000000000"));
+		const side = parsePaneOrigin(
+			"local\tf0000000-0000-4000-8000-00000000005c\tbbbb2222-0000-4000-8000-000000000000",
+		);
 		const task = ports.service.tasks.newTask({ title: "作業" });
 		const start = (managed: boolean, caller: typeof side | null = side) =>
 			service.run(
 				{
 					verb: "agent-new",
-					workspace: "w1",
+					workspace: "f0000000-0000-4000-8000-000000000001",
 					profile: "claude",
 					managed,
 					name: "worker",
-					...(managed ? { task: task.id } : {}),
+					...(managed ? { task: task.number } : {}),
 				},
 				caller ?? undefined,
 			);
@@ -168,7 +194,7 @@ describe("agent new", () => {
 		await start(true);
 		await carryOut(ports, service);
 		expect(ports.calls).toContain("managed new-agent true");
-		// The person's own terminal: theirs, as asked.
+		// The person's own terminal.
 		ports.calls.length = 0;
 		await start(false, null);
 		expect(ports.calls.filter((one) => one.startsWith("managed"))).toEqual([]);
@@ -176,7 +202,13 @@ describe("agent new", () => {
 
 	it("does not start again what waits on the person's trust answer: a retry is refused, naming the agent it will be", async () => {
 		const { service, ports } = setup();
-		ports.awaitingTrust = [heldAgent(aWorkspaceId("w1"), "codex", "API")];
+		ports.awaitingTrust = [
+			heldAgent(
+				aWorkspaceId("f0000000-0000-4000-8000-000000000001"),
+				"codex",
+				"API",
+			),
+		];
 		const task = ports.service.tasks.newTask({ title: "API" });
 		const again = {
 			verb: "agent-new" as const,
@@ -185,21 +217,27 @@ describe("agent new", () => {
 			name: "API",
 			presentation: "gui" as const,
 			managed: true,
-			task: task.id,
+			task: task.number,
 		};
 		await expect(service.run(again, coordinator)).rejects.toThrow(
 			/DevHub でマスターの信頼の答えを待っています \(エージェント held-agent\)/u,
 		);
 		expect(ports.calls).toEqual([]);
-		// Another agent in the same folder is not a retry of it.
+		// Another agent in the same folder.
 		await carriedOut(ports, service, { ...again, name: "Docs" }, coordinator);
 		expect(ports.calls).toEqual([
-			"create w1 codex gui name Docs",
+			"create f0000000-0000-4000-8000-000000000001 codex gui name Docs",
 			"managed new-agent true",
-			"meta new-agent parent bbbb2222-0000",
+			"meta new-agent parent bbbb2222-0000-4000-8000-000000000000",
 		]);
-		// An unnamed start is a retry of an unnamed one of its profile.
-		ports.awaitingTrust = [heldAgent(aWorkspaceId("w1"), "codex", undefined)];
+		// Both unnamed, of one profile.
+		ports.awaitingTrust = [
+			heldAgent(
+				aWorkspaceId("f0000000-0000-4000-8000-000000000001"),
+				"codex",
+				undefined,
+			),
+		];
 		const { name: _name, ...unnamed } = again;
 		await expect(service.run(unnamed, coordinator)).rejects.toThrow(
 			/\/src\/app での codex エージェントの開始が、DevHub でマスターの信頼の答えを待っています/u,
@@ -221,10 +259,18 @@ describe("agent new", () => {
 		const person = { ...outside, asker };
 		ports.waitRefused = new Refusal("取りやめられました。");
 		await expect(service.run(line, person)).rejects.toThrow("取りやめられ");
-		expect(ports.panesWaited).toEqual([["w1", "エージェントを始める", asker]]);
+		expect(ports.panesWaited).toEqual([
+			["f0000000-0000-4000-8000-000000000001", "エージェントを始める", asker],
+		]);
 		expect(ports.calls).toEqual([]);
-		// A retry of the start that waits itself is refused, not held behind it.
-		ports.awaitingTrust = [heldAgent(aWorkspaceId("w1"), "codex", undefined)];
+		// The start that waits itself, tried again.
+		ports.awaitingTrust = [
+			heldAgent(
+				aWorkspaceId("f0000000-0000-4000-8000-000000000001"),
+				"codex",
+				undefined,
+			),
+		];
 		await expect(service.run(line, person)).rejects.toThrow(
 			/マスターの信頼の答えを待っています/u,
 		);
@@ -261,7 +307,7 @@ describe("agent new", () => {
 				profile: "codex",
 				name: "API",
 				managed: true,
-				task: task.id,
+				task: task.number,
 			},
 			{ ...coordinator!, asker },
 		);
@@ -269,7 +315,9 @@ describe("agent new", () => {
 		ports.waitRefused = new Refusal("取りやめられました。");
 		await carryOut(ports, service);
 		expect(ports.panesWaited).toEqual([]);
-		expect(ports.calls).toContain("create w1 codex gui name API");
+		expect(ports.calls).toContain(
+			"create f0000000-0000-4000-8000-000000000001 codex gui name API",
+		);
 	});
 
 	it("starts an agent, names it and queues its prompt", async () => {
@@ -285,19 +333,19 @@ describe("agent new", () => {
 				name: "API",
 				prompt: "fix the API",
 				managed: true,
-				task: task.id,
+				task: task.number,
 			},
 			coordinator,
 		);
 		expect(ports.calls).toEqual([
-			"create w1 codex gui name API",
+			"create f0000000-0000-4000-8000-000000000001 codex gui name API",
 			"managed new-agent true",
-			"meta new-agent parent bbbb2222-0000",
+			"meta new-agent parent bbbb2222-0000-4000-8000-000000000000",
 		]);
 		expect(ports.queued).toEqual([["new-agent", "fix the API"]]);
 		expect(answer.data).toEqual({
 			agentId: "new-agent",
-			workspaceId: "w1",
+			workspaceId: "f0000000-0000-4000-8000-000000000001",
 			profile: "codex",
 			model: null,
 			managed: true,
@@ -311,7 +359,7 @@ describe("agent new", () => {
 			service.run(
 				{
 					verb: "agent-new",
-					workspace: "w1",
+					workspace: "f0000000-0000-4000-8000-000000000001",
 					profile: "gpt",
 				},
 				undefined,
@@ -336,7 +384,7 @@ describe("a start's task and its model", () => {
 				"agent",
 				"new",
 				"--workspace",
-				"w1",
+				"f0000000-0000-4000-8000-000000000001",
 				"--profile",
 				"claude",
 				"--managed",
@@ -350,10 +398,8 @@ describe("a start's task and its model", () => {
 		expect(made.message).toContain("%1 に付けました");
 		expect(ports.queued.at(-1)![1]).toContain("始めて");
 		const id = (made.data as { agentId: AgentId }).agentId;
-		expect(ports.service.members.taskOf(id)?.id).toBe(1);
+		expect(ports.service.members.taskOf(id)?.number).toBe(1);
 	});
-
-	// --- the model of an agent (`model/agentModel.ts`) ---------------------
 
 	it("starts a Claude agent on the model asked for, and says it", async () => {
 		const { service, ports } = setup();
@@ -366,18 +412,20 @@ describe("a start's task and its model", () => {
 				"agent",
 				"new",
 				"--workspace",
-				"w1",
+				"f0000000-0000-4000-8000-000000000001",
 				"--profile",
 				"claude",
 				"--managed",
 				"--task",
-				String(work.id),
+				String(work.number),
 				"--model",
 				"haiku",
 			],
 			self,
 		);
-		expect(ports.calls).toContain("create w1 claude gui model haiku");
+		expect(ports.calls).toContain(
+			"create f0000000-0000-4000-8000-000000000001 claude gui model haiku",
+		);
 		expect(made.message).toContain("(claude、GUI、モデル haiku)");
 		expect(made.data).toMatchObject({ model: "haiku" });
 		const task = ports.service.tasks.newTask({
@@ -403,7 +451,7 @@ describe("a start's task and its model", () => {
 				"--name",
 				"work",
 				"--task",
-				String(task.id),
+				String(task.number),
 				"--managed",
 				"--model",
 				"claude-sonnet-4-5",
@@ -423,7 +471,7 @@ describe("a start's task and its model", () => {
 				"agent",
 				"new",
 				"--workspace",
-				"w1",
+				"f0000000-0000-4000-8000-000000000001",
 				"--profile",
 				"codex",
 				"--managed",
@@ -447,7 +495,7 @@ describe("a start's task and its model", () => {
 			],
 		])
 			await expect(viaSocket(service, argv, self)).rejects.toThrow(
-				/--model は Claude のプロファイル用です。'codex' は codex を動かし/u,
+				/--model を付けられるのは Claude のプロファイルだけです。'codex' は codex を動かし/u,
 			);
 		await expect(
 			viaSocket(
@@ -476,21 +524,16 @@ describe("a start's task and its model", () => {
 
 describe("a member's profile: the leader's choice at every start", () => {
 	function world() {
-		const ports = new FakePorts();
-		ports.conversations.get("aaaa1111-0000")!.pending = [];
-		ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
-		ports.service.tasks.newTask({ title: "作業" });
-		const service = new TellService(ports, {
-			now: () => 0,
-		});
-		return { ports, service };
+		const built = withLeader(new FakePorts());
+		built.ports.service.tasks.newTask({ title: "作業" });
+		return built;
 	}
 
 	const start = (profile?: string) => [
 		"agent",
 		"new",
 		"--workspace",
-		"w1",
+		"f0000000-0000-4000-8000-000000000001",
 		"--managed",
 		"--task",
 		"1",
@@ -499,7 +542,6 @@ describe("a member's profile: the leader's choice at every start", () => {
 		...(profile === undefined ? [] : ["--profile", profile]),
 	];
 
-	/** The fake's profiles, with a description each and `more` after them. */
 	const described = (
 		ports: FakePorts,
 		more: readonly TellProfile[] = [],
@@ -517,31 +559,22 @@ describe("a member's profile: the leader's choice at every start", () => {
 	it("starts on the profile the leader names", async () => {
 		const { ports, service } = world();
 		await carriedOut(ports, service, start("codex"), coordinator);
-		expect(ports.calls).toContain("create w1 codex gui name worker");
+		expect(ports.calls).toContain(
+			"create f0000000-0000-4000-8000-000000000001 codex gui name worker",
+		);
 	});
 
 	it("refuses a start from the orchestrator's side that names none, listing the profiles a member may run on now with what each is good at and has left", async () => {
 		const { ports, service } = world();
-		described(ports, [
-			{
-				id: agentProfileId("luna-bare"),
-				displayName: "Luna (bare)",
-				kind: "codex",
-				presentation: "gui",
-				bare: true,
-			},
-		]);
-		const refused = await viaSocket(service, start(), coordinator).then(
-			() => "",
-			(error: unknown) => (error instanceof Error ? error.message : ""),
-		);
+		described(ports, [BARE]);
+		const refused = await refusalOf(service, start());
 		expect(refused).toMatch(
 			/--profile を付けてください: それぞれの得手不得手とプランの残りを見て、メンバーのプロファイルを自分で選んでください。いまメンバーを動かせるプロファイル:/u,
 		);
 		expect(refused).toContain("claude: good at its own things");
 		expect(refused).toContain("codex: good at its own things");
 		expect(refused).toContain("left: 不明");
-		// Not one a member cannot run on: no GUI, bare.
+		// No GUI, and bare.
 		expect(refused).not.toMatch(/^cursor /mu);
 		expect(refused).not.toMatch(/^luna-bare /mu);
 		expect(ports.calls.filter((one) => one.startsWith("create"))).toEqual([]);
@@ -553,7 +586,7 @@ describe("a member's profile: the leader's choice at every start", () => {
 			service.run(
 				{
 					verb: "agent-new",
-					workspace: "w1",
+					workspace: "f0000000-0000-4000-8000-000000000001",
 					managed: true,
 				},
 				undefined,
@@ -574,10 +607,7 @@ describe("a member's profile: the leader's choice at every start", () => {
 						}
 					: one,
 			);
-		const refused = await viaSocket(service, start("codex"), coordinator).then(
-			() => "",
-			(error: unknown) => (error instanceof Error ? error.message : ""),
-		);
+		const refused = await refusalOf(service, start("codex"));
 		expect(refused).toMatch(
 			/codex ではいまメンバーを動かせません: 上限です: primary 96% \(\d\d:\d\d まで\)。得手不得手とプランの残りを見て、別のものを選んでください/u,
 		);
@@ -586,14 +616,16 @@ describe("a member's profile: the leader's choice at every start", () => {
 		await service.run(
 			{
 				verb: "agent-new",
-				workspace: "w1",
+				workspace: "f0000000-0000-4000-8000-000000000001",
 				profile: "codex",
 				managed: false,
 			},
 			undefined,
 		);
 		expect(
-			ports.calls.some((one) => one.startsWith("create w1 codex gui")),
+			ports.calls.some((one) =>
+				one.startsWith("create f0000000-0000-4000-8000-000000000001 codex gui"),
+			),
 		).toBe(true);
 	});
 
@@ -615,36 +647,29 @@ describe("a member's profile: the leader's choice at every start", () => {
 	it("never starts an agent that works on a bare profile: --profile naming one is refused, the person's own start is not", async () => {
 		const { ports, service } = world();
 		const own = ports.profiles();
-		ports.profiles = () => [
-			...own,
-			{
-				id: agentProfileId("luna-bare"),
-				displayName: "Luna (bare)",
-				kind: "codex",
-				presentation: "gui",
-				bare: true,
-			},
-		];
+		ports.profiles = () => [...own, BARE];
 		await expect(
 			viaSocket(service, start("luna-bare"), coordinator),
 		).rejects.toThrow(
 			/luna-bare ではいまメンバーを動かせません: bare です \(ツールがなく devhub CLI も使えないので、メンバーが報告できません\)/u,
 		);
 		expect(ports.calls.filter((one) => one.startsWith("create"))).toEqual([]);
-		// The person's own GUI Agent, for no task, may start on one.
 		await service.run(
 			{
 				verb: "agent-new",
-				workspace: "w1",
+				workspace: "f0000000-0000-4000-8000-000000000001",
 				profile: "luna-bare",
 				managed: false,
 			},
 			undefined,
 		);
 		expect(
-			ports.calls.some((one) => one.startsWith("create w1 luna-bare gui")),
+			ports.calls.some((one) =>
+				one.startsWith(
+					"create f0000000-0000-4000-8000-000000000001 luna-bare gui",
+				),
+			),
 		).toBe(true);
-		// `profile list` says which is bare, and that no member runs on it.
 		const listed = await service.run({ verb: "profile-list" }, undefined);
 		expect(listed.message).toMatch(/^luna-bare .* bare {2}/mu);
 		expect(listed.message).toMatch(
@@ -654,21 +679,13 @@ describe("a member's profile: the leader's choice at every start", () => {
 });
 
 describe("the orchestrator's side starts GUI agents only", () => {
-	function world() {
-		const ports = new FakePorts();
-		ports.conversations.get("aaaa1111-0000")!.pending = [];
-		ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
-		const service = new TellService(ports, {
-			now: () => 0,
-		});
-		return { ports, service };
-	}
+	const world = () => withLeader(new FakePorts());
 
 	const start = (...more: string[]) => [
 		"agent",
 		"new",
 		"--workspace",
-		"w1",
+		"f0000000-0000-4000-8000-000000000001",
 		"--managed",
 		"--name",
 		"worker",
@@ -705,7 +722,7 @@ describe("the orchestrator's side starts GUI agents only", () => {
 			service.runStart({
 				command: {
 					verb: "agent-new",
-					workspace: "w1",
+					workspace: "f0000000-0000-4000-8000-000000000001",
 					profile: "cursor",
 					managed: true,
 				},
@@ -717,7 +734,7 @@ describe("the orchestrator's side starts GUI agents only", () => {
 
 	it("refuses a profile with no GUI from a managed agent too", async () => {
 		const { ports, service } = world();
-		await ports.manageAgent(anAgentId("aaaa1111-0000"));
+		await ports.manageAgent(anAgentId("aaaa1111-0000-4000-8000-000000000000"));
 		ports.calls.length = 0;
 		await expect(
 			viaSocket(service, start("--profile", "cursor"), self),
@@ -730,10 +747,12 @@ describe("the orchestrator's side starts GUI agents only", () => {
 		await carriedOut(
 			ports,
 			service,
-			start("--profile", "claude", "--task", String(task.id)),
+			start("--profile", "claude", "--task", String(task.number)),
 			coordinator,
 		);
-		expect(ports.calls).toContain("create w1 claude gui name worker");
+		expect(ports.calls).toContain(
+			"create f0000000-0000-4000-8000-000000000001 claude gui name worker",
+		);
 	});
 
 	it("starts the person's own start as its profile's kind has it", async () => {
@@ -741,7 +760,7 @@ describe("the orchestrator's side starts GUI agents only", () => {
 		await service.run(
 			{
 				verb: "agent-new",
-				workspace: "w1",
+				workspace: "f0000000-0000-4000-8000-000000000001",
 				profile: "claude",
 				managed: false,
 			},
@@ -750,14 +769,18 @@ describe("the orchestrator's side starts GUI agents only", () => {
 		await service.run(
 			{
 				verb: "agent-new",
-				workspace: "w1",
+				workspace: "f0000000-0000-4000-8000-000000000001",
 				profile: "cursor",
 				managed: false,
 			},
 			undefined,
 		);
-		expect(ports.calls).toContain("create w1 claude gui");
-		expect(ports.calls).toContain("create w1 cursor tui");
+		expect(ports.calls).toContain(
+			"create f0000000-0000-4000-8000-000000000001 claude gui",
+		);
+		expect(ports.calls).toContain(
+			"create f0000000-0000-4000-8000-000000000001 cursor tui",
+		);
 	});
 });
 
@@ -777,7 +800,10 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			folderName?: string,
 		) {
 			void super.openWorkspace(path, machine, worktree, opener, folderName);
-			if (worktree === undefined) return Promise.resolve(aWorkspaceId("w1"));
+			if (worktree === undefined)
+				return Promise.resolve(
+					aWorkspaceId("f0000000-0000-4000-8000-000000000001"),
+				);
 			this.spaces = [
 				...this.spaces.filter((one) => one.id !== "wt"),
 				workspace({
@@ -796,7 +822,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		override assignIssue(request: IssueAssignRequest) {
 			void super.assignIssue(request);
 			return Promise.resolve({
-				workspaceId: aWorkspaceId("w1"),
+				workspaceId: aWorkspaceId("f0000000-0000-4000-8000-000000000001"),
 				agentId: anAgentId("issue-agent"),
 			});
 		}
@@ -805,19 +831,17 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 	function world() {
 		const ports = new ClonePorts();
 		ports.spaces = ports.spaces.map((one) =>
-			one.id === "w1"
+			one.id === "f0000000-0000-4000-8000-000000000001"
 				? { ...one, repositoryUrl: "https://github.com/o/app" }
 				: one,
 		);
-		ports.conversations.get("aaaa1111-0000")!.pending = [];
-		ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
-		const service = new TellService(ports, {
-			now: () => 0,
-		});
-		return { ports, service };
+		return withLeader(ports);
 	}
 
-	const agentNew = (task: TaskId, where = "w1") => [
+	const agentNew = (
+		task: Pick<Task, "number">,
+		where = "f0000000-0000-4000-8000-000000000001",
+	) => [
 		"agent",
 		"new",
 		"--workspace",
@@ -826,15 +850,20 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		"claude",
 		"--managed",
 		"--task",
-		String(task),
+		String(task.number),
 		"--name",
 		"worker",
-		...(where === "w1"
+		...(where === "f0000000-0000-4000-8000-000000000001"
 			? ["--branch", "investigate", "--worktree-name", "app_investigate"]
 			: []),
 	];
 
-	const assign = (url: string, repo: string, task: TaskId, branch: string) =>
+	const assign = (
+		url: string,
+		repo: string,
+		{ number: task }: Pick<Task, "number">,
+		branch: string,
+	) =>
 		({
 			verb: "issue-assign",
 			url,
@@ -859,9 +888,9 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		const { ports, service } = world();
 		const task = loginTask(ports, ISSUE);
 		await expect(
-			viaSocket(service, agentNew(task.id), coordinator),
+			viaSocket(service, agentNew(task), coordinator),
 		).rejects.toThrow(
-			/は Issue https:\/\/github\.com\/o\/app\/issues\/123 をリンクしています。メンバーは issue assign で始めてください.*--task 1 --repo https:\/\/github\.com\/o\/app --workspace w1 --branch <branch> --worktree-name <folder> --name <name> /u,
+			/は Issue https:\/\/github\.com\/o\/app\/issues\/123 をリンクしています。メンバーは issue assign で始めてください.*--task 1 --repo https:\/\/github\.com\/o\/app --workspace f0000000-0000-4000-8000-000000000001 --branch <branch> --worktree-name <folder> --name <name> /u,
 		);
 		expect(ports.calls.filter((one) => one.startsWith("create"))).toEqual([]);
 	});
@@ -870,29 +899,35 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		const { ports, service } = world();
 		const task = loginTask(ports, TRACKER);
 		await expect(
-			viaSocket(service, agentNew(task.id), coordinator),
+			viaSocket(service, agentNew(task), coordinator),
 		).rejects.toThrow(
-			/--repo https:\/\/github\.com\/o\/app --workspace w1 --branch <branch> --worktree-name <folder> --name <name> /u,
+			/--repo https:\/\/github\.com\/o\/app --workspace f0000000-0000-4000-8000-000000000001 --branch <branch> --worktree-name <folder> --name <name> /u,
 		);
 	});
 
 	it("a tracker's Issue: the refusal knows the Workspace by its folder as every command does, a slash after it too", async () => {
 		const { ports, service } = world();
 		const task = loginTask(ports, TRACKER);
-		const { root } = ports.spaces.find((one) => one.id === "w1")!;
+		const { root } = ports.spaces.find(
+			(one) => one.id === "f0000000-0000-4000-8000-000000000001",
+		)!;
 		await expect(
-			viaSocket(service, agentNew(task.id, `${root}/`), coordinator),
-		).rejects.toThrow(/--repo https:\/\/github\.com\/o\/app --workspace w1 /u);
+			viaSocket(service, agentNew(task, `${root}/`), coordinator),
+		).rejects.toThrow(
+			/--repo https:\/\/github\.com\/o\/app --workspace f0000000-0000-4000-8000-000000000001 /u,
+		);
 	});
 
 	it("no code repository (the Scratch as --workspace): refused, saying one is needed", async () => {
 		const { ports, service } = world();
 		ports.spaces = ports.spaces.map((one) =>
-			one.id === "w1" ? { ...one, repositoryUrl: undefined } : one,
+			one.id === "f0000000-0000-4000-8000-000000000001"
+				? { ...one, repositoryUrl: undefined }
+				: one,
 		);
 		const task = loginTask(ports, TRACKER);
 		await expect(
-			viaSocket(service, agentNew(task.id), coordinator),
+			viaSocket(service, agentNew(task), coordinator),
 		).rejects.toThrow(
 			/はそのクローンではないので、コードのリポジトリを指定してください/u,
 		);
@@ -901,7 +936,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 	it("agent new --task makes its worktree when typed; only the agent's start is handed over", async () => {
 		const { ports, service } = world();
 		const task = ports.service.tasks.newTask({ title: "Fix login" });
-		await viaSocket(service, agentNew(task.id), coordinator);
+		await viaSocket(service, agentNew(task), coordinator);
 		expect(ports.calls.some((one) => one.startsWith("open /src/app"))).toBe(
 			true,
 		);
@@ -920,10 +955,10 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			service.runStart({
 				command: {
 					verb: "agent-new",
-					workspace: "w1",
+					workspace: "f0000000-0000-4000-8000-000000000001",
 					profile: "claude",
 					managed: true,
-					task: task.id,
+					task: task.number,
 				},
 				caller: coordinator,
 				asker: "leader",
@@ -937,12 +972,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		const answer = await carriedOut(
 			ports,
 			service,
-			assign(
-				ISSUE,
-				"https://github.com/o/app",
-				task.id,
-				"feature/123-fix-login",
-			),
+			assign(ISSUE, "https://github.com/o/app", task, "feature/123-fix-login"),
 			coordinator,
 		);
 		expect(assigned(ports)).toMatchObject({
@@ -953,7 +983,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		});
 		expect(answer.data).toMatchObject({ task: task.id });
 		expect(ports.store.tasks()[0]!.issue).toEqual(itemAt(ISSUE));
-		// Same repository: nothing said about a tracker.
+		// Nothing said about a tracker.
 		expect(ports.queued).toEqual([]);
 	});
 
@@ -967,7 +997,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 				...assign(
 					TRACKER,
 					"https://github.com/o/app",
-					task.id,
+					task,
 					"feature/o/kanban#9-fix-login",
 				),
 				prompt: "go",
@@ -989,21 +1019,20 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 	});
 
 	it("refuses a tracker's Issue on a branch that does not name it in full, and starts nothing", async () => {
-		// In o/app, `feature/9-kanban-…` reads as o/app#9: the worktree would
-		// be shown as another Issue's, and whose Issue it is could not be read.
+		// In o/app, `feature/9-kanban-…` reads as o/app#9.
 		const { ports, service } = world();
 		const task = loginTask(ports, TRACKER);
 		for (const branch of ["feature/9-kanban-fix-login", "feature/o/app#9-x"])
 			await expect(
 				service.run(
-					assign(TRACKER, "https://github.com/o/app", task.id, branch),
+					assign(TRACKER, "https://github.com/o/app", task, branch),
 					coordinator,
 				),
 			).rejects.toThrow(
 				`--branch ${branch} に o/kanban#9 が入っていません。別のリポジトリの Issue のための o/app のブランチは、DevHub が worktree の Issue を読めるよう完全な形で指します`,
 			);
 		expect(ports.calls.some((one) => one.startsWith("assign "))).toBe(false);
-		// In the Issue's own repository a bare number is its own: not asked.
+		// In the Issue's own repository.
 		const own = ports.service.tasks.newTask({
 			title: "Own",
 			issue: itemAt(ISSUE),
@@ -1011,7 +1040,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		await carriedOut(
 			ports,
 			service,
-			assign(ISSUE, "https://github.com/o/app", own.id, "feature/123-x"),
+			assign(ISSUE, "https://github.com/o/app", own, "feature/123-x"),
 			coordinator,
 		);
 		expect(assigned(ports)).toMatchObject({ branch: "feature/123-x" });
@@ -1025,12 +1054,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		await carriedOut(
 			ports,
 			service,
-			assign(
-				ISSUE,
-				"https://github.com/o/app",
-				task.id,
-				"feature/123-fix-login",
-			),
+			assign(ISSUE, "https://github.com/o/app", task, "feature/123-fix-login"),
 			coordinator,
 		);
 		expect(ports.calls.filter((call) => call.startsWith("assign")).length).toBe(
@@ -1045,7 +1069,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			command: assign(
 				ISSUE,
 				"https://github.com/o/app",
-				task.id,
+				task,
 				"feature/123-fix-login",
 			),
 			caller: coordinator,
@@ -1062,12 +1086,14 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 	it("a repo task without an Issue gets a worktree of its own, not the main checkout", async () => {
 		const { ports, service } = world();
 		const task = ports.service.tasks.newTask({ title: "Investigate 500s" });
-		await carriedOut(ports, service, agentNew(task.id), coordinator);
+		await carriedOut(ports, service, agentNew(task), coordinator);
 		expect(ports.calls).toContain(
 			"open /src/app local investigate managed in app_investigate",
 		);
 		expect(ports.calls).toContain("create wt claude gui name worker");
-		expect(ports.calls).not.toContain("create w1 claude gui name worker");
+		expect(ports.calls).not.toContain(
+			"create f0000000-0000-4000-8000-000000000001 claude gui name worker",
+		);
 	});
 
 	it("a queued start of a repo task without an Issue gets the worktree too", async () => {
@@ -1076,10 +1102,10 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		await service.runStart({
 			command: {
 				verb: "agent-new",
-				workspace: "w1",
+				workspace: "f0000000-0000-4000-8000-000000000001",
 				profile: "claude",
 				managed: true,
-				task: task.id,
+				task: task.number,
 				name: "worker",
 				branch: "investigate",
 				worktreeName: "app_investigate",
@@ -1098,20 +1124,22 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			service,
 			{
 				verb: "agent-new",
-				workspace: "w1",
+				workspace: "f0000000-0000-4000-8000-000000000001",
 				profile: "claude",
 				managed: true,
-				task: task.id,
+				task: task.number,
 			},
 			undefined,
 		);
-		expect(ports.calls).toContain("create w1 claude gui");
+		expect(ports.calls).toContain(
+			"create f0000000-0000-4000-8000-000000000001 claude gui",
+		);
 	});
 
 	it("the orchestrator's side names every name: an agent new without them is refused, naming each, and nothing starts", async () => {
 		const { ports, service } = world();
 		const task = ports.service.tasks.newTask({ title: "Investigate 500s" });
-		const bare = agentNew(task.id).filter(
+		const bare = agentNew(task).filter(
 			(one, at, all) =>
 				![one, all[at - 1]].some(
 					(word) =>
@@ -1123,11 +1151,11 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		await expect(viaSocket(service, bare, coordinator)).rejects.toThrow(
 			/リーダーの側からは --name <name> を付けてください[\s\S]*\/src\/app はクローンのメインのチェックアウトなので、リーダーの側からは --branch <branch> を付けてください[\s\S]*\/src\/app はクローンのメインのチェックアウトなので、リーダーの側からは --worktree-name <folder> を付けてください/u,
 		);
-		// A folder name is one segment beside the clone.
+		// Not one segment beside the clone.
 		await expect(
 			viaSocket(
 				service,
-				agentNew(task.id).map((one) =>
+				agentNew(task).map((one) =>
 					one === "app_investigate" ? "../elsewhere" : one,
 				),
 				coordinator,
@@ -1147,7 +1175,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			viaSocket(
 				service,
 				[
-					...agentNew(task.id, "scratch"),
+					...agentNew(task, "scratch"),
 					"--branch",
 					"x",
 					"--worktree-name",
@@ -1167,7 +1195,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			worktreeName: _folder,
 			name: _name,
 			...unnamed
-		} = assign(ISSUE, "https://github.com/o/app", task.id, "fix-login");
+		} = assign(ISSUE, "https://github.com/o/app", task, "fix-login");
 		await expect(service.run(unnamed, coordinator)).rejects.toThrow(
 			/リーダーの側からは --worktree-name <folder> を付けてください.*\nリーダーの側からは --name <name> を付けてください/u,
 		);
@@ -1186,11 +1214,10 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			/--worktree-name は worktree の名前で、--root はクローンそのもので作業します/u,
 		);
 		expect(ports.calls.some((one) => one.startsWith("assign "))).toBe(false);
-		// Named, the folder is handed on exactly.
 		await carriedOut(
 			ports,
 			service,
-			assign(ISSUE, "https://github.com/o/app", task.id, "fix-login"),
+			assign(ISSUE, "https://github.com/o/app", task, "fix-login"),
 			coordinator,
 		);
 		expect(assigned(ports)).toMatchObject({
@@ -1246,7 +1273,11 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 	});
 
 	describe("--workspace given as the path of a folder no Workspace has open", () => {
-		const start = (task: TaskId, where: string, ...more: string[]) => [
+		const start = (
+			task: Pick<Task, "number">,
+			where: string,
+			...more: string[]
+		) => [
 			"agent",
 			"new",
 			"--workspace",
@@ -1255,7 +1286,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			"claude",
 			"--managed",
 			"--task",
-			String(task),
+			String(task.number),
 			"--name",
 			"worker",
 			...more,
@@ -1294,7 +1325,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			const answer = await viaSocket(
 				service,
 				start(
-					task.id,
+					task,
 					"/src/lib/",
 					"--branch",
 					"feat",
@@ -1321,7 +1352,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			ports.folderCheckouts.set("/src/lib", { kind: "main" });
 			const task = ports.service.tasks.newTask({ title: "Investigate" });
 			await expect(
-				viaSocket(service, start(task.id, "/src/lib"), coordinator),
+				viaSocket(service, start(task, "/src/lib"), coordinator),
 			).rejects.toThrow(
 				/\/src\/lib はクローンのメインのチェックアウトなので、リーダーの側からは --branch <branch> を付けてください/u,
 			);
@@ -1334,7 +1365,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			const task = ports.service.tasks.newTask({ title: "Investigate" });
 			const answer = await viaSocket(
 				service,
-				start(task.id, "/home/u/notes"),
+				start(task, "/home/u/notes"),
 				coordinator,
 			);
 			await carryOut(ports, service);
@@ -1350,7 +1381,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 				viaSocket(
 					service,
 					start(
-						task.id,
+						task,
 						"/home/u/other",
 						"--branch",
 						"x",
@@ -1369,7 +1400,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			// The first start opened it and waits on the person's trust answer.
 			ports.awaitingTrust = [heldAgent(aWorkspaceId("w9"), "claude", "worker")];
 			await expect(
-				viaSocket(service, start(task.id, "/home/u/notes"), coordinator),
+				viaSocket(service, start(task, "/home/u/notes"), coordinator),
 			).rejects.toThrow(
 				/\/home\/u\/notes での “worker”の開始が、DevHub でマスターの信頼の答えを待っています \(エージェント held-agent\)/u,
 			);
@@ -1380,16 +1411,16 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			const { ports, service } = pathWorld();
 			const task = ports.service.tasks.newTask({ title: "Investigate" });
 			await expect(
-				viaSocket(service, start(task.id, "nosuch"), coordinator),
+				viaSocket(service, start(task, "nosuch"), coordinator),
 			).rejects.toThrow(
 				/"nosuch" という開いたワークスペースはありません。ワークスペースの id \(か、その先頭 4 文字以上\) でも名前でもなく、scratch でも orchestrator でもありません。'devhub --tell workspace list' で確かめてください。フォルダのパス \(絶対パス、\.\/x、\.\.\/x、~\/x\) も使えます/u,
 			);
 			await expect(
-				viaSocket(service, start(task.id, "/src/gone"), coordinator),
+				viaSocket(service, start(task, "/src/gone"), coordinator),
 			).rejects.toThrow(/\/src\/gone はこのマシンにありません/u);
 			ports.paths.set("/src/file", "file");
 			await expect(
-				viaSocket(service, start(task.id, "/src/file"), coordinator),
+				viaSocket(service, start(task, "/src/file"), coordinator),
 			).rejects.toThrow(/\/src\/file はフォルダではなくファイルです/u);
 			// A command that acts on an open Workspace says how to open it.
 			await expect(
@@ -1410,13 +1441,13 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 
 	describe("a clone on an SSH host", () => {
 		/**
-		 * w1 is the clone on build-host, and the Sidebar's last status round
+		 * f0000000-0000-4000-8000-000000000001 is the clone on build-host, and the Sidebar's last status round
 		 * failed there (a loaded host's timeout): it left no repository facts.
 		 */
 		function onHost() {
 			const { ports, service } = world();
 			ports.spaces = ports.spaces.map((one) =>
-				one.id === "w1"
+				one.id === "f0000000-0000-4000-8000-000000000001"
 					? {
 							...one,
 							root: workspaceRoot("/home/u/src/app"),
@@ -1431,10 +1462,14 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 
 		it("its main checkout takes --branch and --worktree-name, as git on the host says, whatever the last status round left", async () => {
 			const { ports, service } = onHost();
-			ports.checkouts.set("w1", { kind: "main" });
+			ports.checkouts.set("f0000000-0000-4000-8000-000000000001", {
+				kind: "main",
+			});
 			const task = ports.service.tasks.newTask({ title: "Investigate" });
-			await carriedOut(ports, service, agentNew(task.id), coordinator);
-			expect(ports.checkoutAsked).toContain("w1");
+			await carriedOut(ports, service, agentNew(task), coordinator);
+			expect(ports.checkoutAsked).toContain(
+				"f0000000-0000-4000-8000-000000000001",
+			);
 			expect(ports.calls).toContain(
 				"open /home/u/src/app ssh:build-host investigate managed in app_investigate",
 			);
@@ -1447,16 +1482,12 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 				"ssh: connect to host build-host port 22: Connection timed out (ssh:build-host: git rev-parse in /home/u/src/app)",
 			]) {
 				const { ports, service } = onHost();
-				ports.checkouts.set("w1", { kind: "unknown", reason });
+				ports.checkouts.set("f0000000-0000-4000-8000-000000000001", {
+					kind: "unknown",
+					reason,
+				});
 				const task = ports.service.tasks.newTask({ title: "Investigate" });
-				const refused = await viaSocket(
-					service,
-					agentNew(task.id),
-					coordinator,
-				).then(
-					() => undefined,
-					(error: unknown) => (error as Error).message,
-				);
+				const refused = await refusalOf(service, agentNew(task));
 				expect(refused).toContain(
 					"/home/u/src/app（build-host）がクローンのメインのチェックアウトか分からなかったので、何も始めていません: ",
 				);
@@ -1472,10 +1503,13 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 
 		it("the worktree itself is refused as before, saying which it is", async () => {
 			const { ports, service } = onHost();
-			ports.checkouts.set("w1", { kind: "not", why: "worktree" });
+			ports.checkouts.set("f0000000-0000-4000-8000-000000000001", {
+				kind: "not",
+				why: "worktree",
+			});
 			const task = ports.service.tasks.newTask({ title: "Investigate" });
 			await expect(
-				viaSocket(service, agentNew(task.id), coordinator),
+				viaSocket(service, agentNew(task), coordinator),
 			).rejects.toThrow(
 				/--branch と --worktree-name はクローンのメインのチェックアウトの worktree を指しますが、\/home\/u\/src\/app はそうではありません \(それ自体が worktree です\)。外してください/u,
 			);
@@ -1483,14 +1517,17 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 
 		it("the person's agent new with neither flag asks git nothing", async () => {
 			const { ports, service } = onHost();
-			ports.checkouts.set("w1", { kind: "unknown", reason: "down" });
+			ports.checkouts.set("f0000000-0000-4000-8000-000000000001", {
+				kind: "unknown",
+				reason: "down",
+			});
 			await viaSocket(
 				service,
 				[
 					"agent",
 					"new",
 					"--workspace",
-					"w1",
+					"f0000000-0000-4000-8000-000000000001",
 					"--profile",
 					"claude",
 					"--unmanaged",
@@ -1498,7 +1535,11 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 				undefined,
 			);
 			expect(ports.checkoutAsked).toEqual([]);
-			expect(ports.calls.some((one) => one.startsWith("create w1"))).toBe(true);
+			expect(
+				ports.calls.some((one) =>
+					one.startsWith("create f0000000-0000-4000-8000-000000000001"),
+				),
+			).toBe(true);
 		});
 
 		it("workspace open <its id> --worktree opens the worktree on the host, not a folder named for the id here", async () => {
@@ -1508,7 +1549,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 				[
 					"workspace",
 					"open",
-					"w1",
+					"f0000000-0000-4000-8000-000000000001",
 					"--worktree",
 					"investigate",
 					"--worktree-name",

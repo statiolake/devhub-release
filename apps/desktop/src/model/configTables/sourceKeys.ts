@@ -16,7 +16,6 @@ export function isExcludeName(name: string): boolean {
   return name.length > 0 && !/[\0/\\*?[\]{}]/u.test(name);
 }
 
-/** A level under its folder that a filesystem source looks at. */
 const DEPTH = {
   type: "number",
   integer: true,
@@ -24,7 +23,6 @@ const DEPTH = {
   maximum: 16,
 } as const;
 
-/** Every key a source may have, whatever its type. */
 export const SOURCE_KEYS = {
   type: setting(
     { type: "enum", values: ["filesystem", "command", "date"] },
@@ -97,7 +95,6 @@ export const SOURCE_KEYS = {
     {
       default: ["directory"],
       refused: "invalid_workspace_kind",
-      // Folders, or git checkouts: one or the other, and something.
       rule: (kinds) =>
         kinds.length === 0 ||
         (kinds.includes("directory") &&

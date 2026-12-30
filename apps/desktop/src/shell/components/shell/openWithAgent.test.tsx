@@ -1,26 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * Opening a workspace *with an agent* in it.
- *
- * Return opens the workspace, which is what it has always done. Command —
- * Command-Return, or Command-click, which is the same gesture — puts one
- * question in front of that: which agent profile should start in the workspace
- * being opened. The tests here are the four things that make it a question
- * rather than a hidden mode.
- *
- * 1. **It is a step.** The list says Step 1 and the agent question says Step 2,
- *    so a person can see that something was added and that Escape has somewhere
- *    to go.
- * 2. **Plain Return adds nothing.** The old gesture opens the workspace with no
- *    profile at all, not with a default one.
- * 3. **Escape goes back one question**, to the list, rather than out of the
- *    sheet.
- * 4. **The profile travels with the opening**, on every kind of row — an
- *    existing folder and a project being created alike — because the agent
- *    needs a workspace and for some of these rows there is not one yet.
- */
-
 import { COMMAND_HELD } from "../../../model/keyPress.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -37,8 +16,6 @@ import {
   aPickerValue,
   aWorkspaceSearch,
 } from "../../picker/pickerValue.testKit";
-
-/** The platform's chord for the alternate choice (`picker:alternate`): Command on the Mac, Control off it. */
 
 afterEach(cleanup);
 
@@ -92,7 +69,6 @@ function mount() {
   return { selectWorkspacePicker, createProject };
 }
 
-/** The row for the workspace the fake source found. */
 function workspaceRow() {
   return screen.getByRole("option", { name: /devhub/u });
 }
@@ -126,8 +102,7 @@ describe("opening a workspace with an agent", () => {
   it("opens the workspace on a plain choice, with no profile", async () => {
     const { selectWorkspacePicker } = mount();
     // Clicked rather than Returned: with nothing typed the pinned rows lead the
-    // list, so Return is on "New Project…" — which is the picker's own rule and
-    // not what this is about.
+    // list, so Return is on "New Project…".
     fireEvent.click(workspaceRow());
     await waitFor(() => {
       expect(selectWorkspacePicker).toHaveBeenCalledWith(
@@ -145,8 +120,6 @@ describe("opening a workspace with an agent", () => {
     fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
     expect(await screen.findByText("ワークスペースを開く")).toBeInTheDocument();
     expect(screen.queryByText(/^ステップ/u)).toBeNull();
-    // Escaping a question answers nothing: the workspace is not opened behind
-    // the sheet the person just backed out of.
     expect(selectWorkspacePicker).not.toHaveBeenCalled();
   });
 
@@ -172,8 +145,7 @@ describe("opening a workspace with an agent", () => {
       },
     );
     fireEvent.click(await screen.findByRole("option", { name: /Claude/u }));
-    // The folder is asked about *after* the agent, so the sheet that makes it
-    // is the third question and knows the profile before it runs.
+    // The folder is asked about *after* the agent.
     const create = await screen.findByRole("option", {
       name: /このフォルダを作成して開く/u,
     });

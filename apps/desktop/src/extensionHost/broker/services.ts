@@ -1,38 +1,22 @@
 /**
- * The members of `@devhub/api` that DevHub answers rather than another part
- * (`docs/extensions.md`, "The broker"). The broker has
- * already checked the capability and the host's grant for each; what is
- * here is where the answer comes from:
- *
- * - **the Editor page**, pushed: its current window (`ui/active`) is kept
- *   per Workspace and answers `ui.active`; each change is told to the
- *   subscriptions of `ui.onDidChangeActive`. Its file is named in the
- *   asking part's place (`PartFiles`), and a window on one beyond the
- *   part's reach is no window to it;
- * - **main** (`ext/service`): the clipboard, the browser, the Workspace's
- *   terminal, notifications and questions, the theme, other Workspaces,
- *   and secrets, storage, Agents, `devhub:` links. The broker adds the caller's
- *   Workspace and never anything else of its own;
- * - **itself**: the subscriptions (`ui.onDidChangeTheme`,
- *   `workspaces.onDidOpen`), which main's `broker/themeChanged` and a new
- *   Editor page of a Workspace publish.
- *
- * A Workspace's member (`workspace.terminal.run`) names its Workspace first:
- * whether the part may is asked before anything here runs (`Broker`'s
- * `#extCall`), and by main for what only main answers.
+ * The members DevHub answers itself: main's passed on to it (`ext/service`),
+ * and the UI state kept here (`docs/extensions.md`, "UI services and UI
+ * state").
  */
 
+import type { ExtensionKey } from "../../model/page.js";
 import { settingsOfExtension } from "../../model/extensions/extensionSettings.js";
 import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
 import type { CommandsBroker } from "./commands.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { refused, partOf } from "../../ipc/extensionHost.js";
 import type { JsonValue } from "../../model/jsonValue.js";
-import type {
-  ActiveEditorWire,
-  MainServiceParams,
-  PaneLineWire,
-  PlacedPart,
+import {
+  partKey,
+  type ActiveEditorWire,
+  type MainServiceParams,
+  type PaneLineWire,
+  type PlacedPart,
 } from "../../ipc/extensionBroker.js";
 import {
   API_MEMBERS,
@@ -47,46 +31,38 @@ import type { Redactions } from "../../model/redactions.js";
 import type { SettingsTree } from "../../model/workspaceSettings.js";
 import { placedPartOf } from "./placedPart.js";
 import type { Broker } from "./broker.js";
+import { ofWorkspace } from "./subscriptions.js";
 
-/** What the services need of the broker. */
 export interface ServicesBroker
   extends MemberServices,
     Pick<CommandsBroker, "workspace" | "files"> {
-  /** Ask main (`ext/service`). */
   main(params: MainServiceParams): Promise<JsonValue>;
-  /** The Workspace a caller serves; a `ui` part's is the page that last activated it. */
   workspaceOf(caller: Caller): WorkspaceId | null;
-  /** Throws the refusal when `caller` may not use `member`. */
   readonly authorize: Broker["authorize"];
-  /** The Workspaces a part serves (`MainServiceParams.reach`). */
   reach(
     part: Pick<PlacedPart, "repository" | "workspace">,
   ): readonly WorkspaceId[];
-  /** What a `pane` line would do, from main, which reads it. */
   paneLine(words: readonly string[]): Promise<PaneLineWire | null>;
-  /** An enabled extension's manifest name (its settings' prefix), by repository. */
-  nameOf(repository: string): string | undefined;
+  nameOf(repository: ExtensionKey): string | undefined;
   readonly redactions: Redactions;
 }
 
 export class BrokerServices {
   readonly #broker: ServicesBroker;
-  /** Each Workspace's Editor page's current window, as it last said. */
   readonly #active = new Map<WorkspaceId, ActiveEditorWire | null>();
   /**
-   * The Workspaces each subscriber of `ui.onDidChangeActive` was last told
-   * have no current window: told once, so the cursor moving in a file beyond
-   * its reach is not heard either.
+   * The Workspaces each subscriber of `ui.onDidChangeActive` was last told have
+   * no current window: told once, so the cursor moving in a file beyond its
+   * reach is not heard either.
    */
   readonly #toldNone = new WeakMap<SubscriptionView, Set<string>>();
-  /** Workspaces whose Editor page has been seen: told once as opened. */
+  /** Those told as opened: once each, whatever pages come and go. */
   readonly #opened = new Set<WorkspaceId>();
 
   constructor(broker: ServicesBroker) {
     this.#broker = broker;
     for (const member of Object.keys(API_MEMBERS).filter(isApiMember))
       if (API_MEMBERS[member].byMain) this.#forward(member);
-    // What starts a program: where it may (`programs.ts`).
     broker.serve("workspace.terminal.run", async (caller, args) => {
       const member = "workspace.terminal.run";
       const workspace = read.workspace(args[0]);
@@ -126,9 +102,7 @@ export class BrokerServices {
       if (workspace === null) return null;
       return this.#mapped(caller.role, workspace, caller.extension.repository);
     });
-    // One extension runs that holds `links` (`extensionConflict`).
     broker.serve("links.handleFile", (caller) => {
-      // Machine paths: a toolchain part is not asked.
       if (caller.role === "toolchain") {
         throw refused(
           "links.handleFile takes machine paths: register it in a ui or machine part",
@@ -161,11 +135,6 @@ export class BrokerServices {
     };
   }
 
-  /**
-   * The secret reference of a slot (`devhub://…` or `op://…`): declared in
-   * the manifest for this part and mapped in settings. Anything else is
-   * refused saying what to write.
-   */
   #secretReference(caller: Caller, slot: JsonValue | undefined): string {
     const { manifest, repository, secrets } = caller.extension;
     if (typeof slot !== "string") throw refused("a secret slot is a name");
@@ -187,11 +156,10 @@ export class BrokerServices {
     return ref;
   }
 
-  /** `ui.active` for `role`: the page's answer, in that part's place; `null` for a file beyond its reach. */
   async #mapped(
     role: Caller["role"],
     workspace: WorkspaceId,
-    repository: string,
+    repository: ExtensionKey,
   ): Promise<JsonValue> {
     const active = this.#active.get(workspace);
     if (active === undefined || active === null) return null;
@@ -213,12 +181,7 @@ export class BrokerServices {
     } as unknown as JsonValue;
   }
 
-  /**
-   * A file link followed in `workspace`'s pages: offered to the
-   * extension that holds `links.handleFile`, which takes it or passes it on
-   * (`false`); the holder's own failure is the error. A file beyond its
-   * reach is not offered.
-   */
+  /** Answers whether a holder took the link. */
   async offerFile(
     workspace: WorkspaceId,
     file: string,
@@ -246,7 +209,6 @@ export class BrokerServices {
     return false;
   }
 
-  /** An Editor page came: it is a Workspace opened, once. */
   pageAttached(workspace: WorkspaceId): void {
     if (this.#opened.has(workspace)) return;
     this.#opened.add(workspace);
@@ -258,13 +220,11 @@ export class BrokerServices {
     );
   }
 
-  /** The Editor page's current window changed (`ui/active`). */
   activeChanged(workspace: WorkspaceId, active: ActiveEditorWire | null): void {
     this.#active.set(workspace, active);
     void this.#tellActive(workspace);
   }
 
-  /** The Editor page's port closed: no current window there. */
   pageGone(workspace: WorkspaceId): void {
     if (this.#active.get(workspace) === undefined) return;
     this.#active.set(workspace, null);
@@ -281,7 +241,7 @@ export class BrokerServices {
     for (const subscriber of subscribers) {
       // An answer is per role and extension: a file is named in the role's
       // place, and the settings are the extension's own.
-      const key = `${subscriber.repository}\u0000${subscriber.role}`;
+      const key = partKey(subscriber);
       let mapped = asked.get(key);
       if (mapped === undefined) {
         mapped = this.#mapped(
@@ -313,24 +273,21 @@ export class BrokerServices {
     }
   }
 
-  /** main: the theme changed. */
   themeChanged(): void {
     this.#broker.publish("ui.onDidChangeTheme", [], () => true);
   }
 
-  /** main: a Workspace's Agents changed: told to the parts that may list them. */
   agentsChanged(workspace: WorkspaceId): void {
     this.#broker.publish("agents.onDidChange", [workspace], (s) =>
       this.#broker.reach(s).includes(workspace),
     );
   }
 
-  /** main: a Workspace's settings changed. */
   settingsChanged(workspace: WorkspaceId, settings: SettingsTree): void {
     this.#broker.publish(
       "workspace.settings.onDidChange",
       [settings],
-      (subscription) => subscription.args[0] === workspace,
+      ofWorkspace(workspace),
     );
   }
 }

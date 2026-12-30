@@ -1,13 +1,6 @@
-/**
- * `c` (`:help c`), with motions and counts. `cw` as `ce` is the word motion's
- * own (`ctx.operator`).
- */
-
 import { describe, expect, it } from "vitest";
-import { vim as harness } from "../vim.testKit";
+import { vim } from "../vim.testKit";
 import { line, char } from "../registers.testKit";
-
-const vim = (text: string) => harness(text);
 
 describe("c with motions and counts", () => {
   it("cw, c2w: delete and insert, in one undo step", () => {

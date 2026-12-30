@@ -9,7 +9,6 @@ describe("where new projects go, as [projects] directory says", () => {
 
   it("is unset when the file does not mention it", () => {
     expect(parseConfig(MINIMAL).projects).toEqual({ directory: undefined });
-    // And an unset value writes no table back, so the file stays as it was.
     expect(fileOf(defaultConfig())).not.toContain("[projects]");
   });
 

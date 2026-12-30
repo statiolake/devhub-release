@@ -1,18 +1,18 @@
 /**
- * A colour is mixed at a strength a token names
- * (`docs/design-language.md`, "Strengths"): a sheet that writes
- * `color-mix()` gives it `var(--ink-…)`, not a percentage of its own.
+ * The strengths a colour is mixed at (`docs/design-language.md`, "States,
+ * once").
  */
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { rulesOf } from "../../../test/sheet";
 
 const SRC = join(__dirname, "..", "..");
 
 /**
- * The mixes at a strength of their own, by sheet: `selector { strength }`.
- * A line leaves this list when its rule takes a token; none is added.
+ * The mixes at a strength of their own. A line leaves this list when its rule
+ * takes a token; none is added.
  */
 const OWN: readonly string[] = [
   // The Editor's marks for characters that are not seen: two strengths
@@ -37,18 +37,14 @@ const OWN: readonly string[] = [
   "taskManager/taskManager.css: .tm-row[data-heavy] .tm-bar > span { 35% }",
 ];
 
-/** The rules of a sheet that mix a colour at a percentage of their own. */
 function own(css: string, file: string): string[] {
-  const text = css.replace(/\/\*[\s\S]*?\*\//gu, "");
   const out: string[] = [];
-  for (const [, selector, body] of text.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
-    const strengths = [...body!.matchAll(/color-mix\(([^;]*)/gu)].flatMap(
+  for (const { selector, body } of rulesOf(css)) {
+    const strengths = [...body.matchAll(/color-mix\(([^;]*)/gu)].flatMap(
       ([, mix]) => mix!.match(/\b\d+(?:\.\d+)?%/gu) ?? [],
     );
     if (strengths.length > 0)
-      out.push(
-        `${file}: ${selector!.replace(/\s+/gu, " ").trim()} { ${strengths.join(" ")} }`,
-      );
+      out.push(`${file}: ${selector} { ${strengths.join(" ")} }`);
   }
   return out;
 }

@@ -1,32 +1,37 @@
 /**
  * The words a past DevHub took and this one does not, by where they are
- * written, each with what to write instead: the value or the CLI's word
- * beside the retired keys of the settings (`retiredKeys.ts`). Who writes one
- * is refused by name, saying this, never by "not one of".
+ * written, each with what to write instead. Who writes one is refused by name,
+ * saying this, never by "not one of".
  *
- * Imports nothing: read while the settings' tables are loaded.
+ * Read while the settings' tables are loaded: it imports none of them.
  */
 
+import { AUTO_CLOSES } from "./escalationKinds.js";
+import { MEMBERS_SCREENED, CARDS_SETTLED } from "./ruleCards.js";
+import { PAUSE_IS_A_WAIT } from "./wait.js";
 import { commandTitle } from "./commands.js";
 
-/** Why an agent taken back from the orchestrator is said no more. */
 const NO_TAKING_BACK =
   "マスターがエージェントを Orchestrator から取り戻すことはなくなりました: 空いたタスクは別のエージェントのもので、マスターはメンバーと直接話します (`direct_talk`)";
 
-/** What a renamed event type is called now. */
 const renamed = (now: string): string => `\`${now}\` に改名されました`;
 
 /** The task loop's notices, which replaced the old idle and stalled types. */
 const LEADER_DECIDES_AS_RULE =
   "タスクについてリーダーが決めることは規則の種類のエスカレーションです";
 const THE_LOOP =
-  "誰も動かしていないタスクは DevHub が扱います: メンバーには動いていないこと (`no_progress`)、リーダーにはメンバーがいないこと (`start_member`) を伝え、どれも同じ段 (メンバー、リーダー、マスターへの困りごと) を上がります";
+  "なくなりました: 誰も動かしていないタスクは DevHub が扱う: 担当がいれば担当に止まっていること (`no_progress`) を、いなければリーダーに担当がいないこと (`start_member`) を伝える。どちらも同じ段 (メンバー、リーダー、マスターへの困りごと) を上がる";
 const CLOSED_BY_DEVHUB =
   "Issue と PR が閉じたかマージされたタスクは、DevHub の完了判定が後片付けとともに閉じます (何も知らせません)";
 const MANAGED_STOPS =
   "管理下のエージェントが何も片付かないまま止まったときは DevHub が扱います: タスクがあれば `no_progress` か `start_member`、なければ `agent.untasked`";
-const ASKS_FOR_A_MEMBER = "リーダーにメンバーを求めます (`task.notice`)";
-const FREED_BY_THE_PLAN = `計画で空いたタスクは DevHub が扱います: 誰も担当していなければ、${ASKS_FOR_A_MEMBER}`;
+/** What DevHub does for a task nobody has. */
+export const ASKS_FOR_A_MEMBER = "リーダーにメンバーを求めます (`task.notice`)";
+export const LEADER_IS_CLAUDE = "リーダーはいつも Claude Code で動きます。";
+export const USAGE_WAKES_NOBODY =
+  "使用量で Orchestrator を起こすことはなくなりました";
+/** What becomes of a task that waits in the plan, once nothing holds it. */
+export const FREED_BY_THE_PLAN = `計画で空いたタスクは DevHub が扱います: 誰も担当していなければ、${ASKS_FOR_A_MEMBER}`;
 const WAITING_IS_THE_PLAN = `待つのは計画の役目になりました。${FREED_BY_THE_PLAN}`;
 const DIRECT_TALK =
   "マスターがタスクのメンバーと話すと、タスクにリーダー向けの規則の種類 `direct_talk` が立ちます: 会話に追いついてから答えます";
@@ -36,22 +41,28 @@ const GETS_ITS_TASK = "DevHub が専用のタスクを作ります";
 const UNTRACKED_GETS_A_TASK = `あなたに割り当てられた、誰も担当していない開いた Issue には、${GETS_ITS_TASK}`;
 const PR_IS_AN_ITEM = `あなたに割り当てられた PR は Issue と同じ項目です: どのタスクにも入っていないものには ${GETS_ITS_TASK}`;
 const WORKSPACE_SHOW = "ワークスペースの状態は `workspace show` で読みます";
+/** Of DevHub's own lines (`devhub.*`). */
+const NOT_FILTERED = "`events` では絞れません";
 const DEVHUB_LINE = (now: string): string =>
-  `${renamed(now)}: DevHub 自身の行は \`devhub.*\` で、\`events\` では絞れません (\`custom.*\` はスクリプトの \`orchestrator emit\` のもの)`;
+  `${renamed(now)}: DevHub 自身の行は \`devhub.*\` で、${NOT_FILTERED} (\`custom.*\` はスクリプトの \`orchestrator emit\` のもの)`;
 const STATUS_GIVES = (what: string): string =>
   `項目の${what}はタスクのカードに出ます`;
 
-const CHECKS_ARE_TOLD =
-  "PR のチェックはゲートがあってもなくても決まると通知されるので、待たないでください。";
-const CHANGES_ARE_TOLD =
-  "Issue や PR の変化 (閉じた、マージした、レビュー) はゲートがあってもなくても通知されるので、待たないでください。";
+const toldAnyway = (what: string): string =>
+  `${what}と、ゲートがあってもなくても通知されるので、待たないでください。`;
+const CHECKS_ARE_TOLD = toldAnyway("PR のチェックが決まる");
+const CHANGES_ARE_TOLD = toldAnyway(
+  "Issue や PR が変わる (閉じた、マージした、レビュー)",
+);
+const OVERDUE_GATES =
+  "予定の時刻を過ぎたゲートは、そのゲートについての専用の番 (`devhub.gate_overdue`) で、止めているタスクを添えてリーダーに 1 度伝えます";
 
 const WORKFLOWS_DOC = "(docs/orchestrator.md「Workflows」)。";
 
 export const RETIRED_WORDS = {
   /**
-   * A pattern of `[orchestrator] events`: the event types a past DevHub said
-   * and this one does not, with the families that have nothing left in them.
+   * A pattern of `[orchestrator] events`, with the families that have nothing
+   * left in them.
    */
   "orchestrator.events": {
     init: renamed("devhub.init"),
@@ -67,16 +78,14 @@ export const RETIRED_WORDS = {
     "plan.review": renamed("timer.review_plan"),
     "task.idle": THE_LOOP,
     "task.maybe_done": CLOSED_BY_DEVHUB,
-    "gate.stalled":
-      "予定の時刻を過ぎたゲートは、そのゲートについての専用の番 (`devhub.gate_overdue`) で、止めているタスクを添えてリーダーに 1 度伝えます",
+    "gate.stalled": OVERDUE_GATES,
     "task.human_direct": DIRECT_TALK,
-    "escalation.withdrawn": `DevHub は、メンバーが動き出したとき、問うていた PR が終わったとき、マスターが一括で確かめ直したとき (「${commandTitle("orchestrator_recheck")}」) にエージェントのエスカレーションを取り下げ、上げた者に見直すよう伝えます`,
+    "escalation.withdrawn": `DevHub は、メンバーが動き出したとき、承認を求めた PR がマージ済みかクローズ済みになったとき、マスターが作業を再開して一括で再確認したとき (「${commandTitle("orchestrator_recheck")}」) にエージェントのエスカレーションを取り下げ、上げた者に見直すよう伝えます`,
     "task.unowned": THE_LOOP,
     "task.stalled": THE_LOOP,
     "task.runnable": FREED_BY_THE_PLAN,
     "task.obsolete": CLOSED_BY_DEVHUB,
-    "usage.threshold":
-      "使用量で Orchestrator を起こすことはなくなりました: `saving_threshold` で節約にひとりでに切り替わります",
+    "usage.threshold": `${USAGE_WAKES_NOBODY}: \`saving_threshold\` で節約にひとりでに切り替わります`,
     "plan.unplaced":
       "未配置のタスクはなくなりました: 期限は任意で、はっきり与えられたときだけ設定し、期限のないタスクを断ることも印を付けることもありません",
     "plan.scope_conflict":
@@ -123,9 +132,8 @@ export const RETIRED_WORDS = {
     "agent.started": MANAGED_STOPS,
     "agent.exited": `エージェントのいなくなったタスクは DevHub が扱います: ${ASKS_FOR_A_MEMBER}`,
     "agent.failed": MANAGED_STOPS,
-    "task.needs_handling":
-      "なくなりました: タスクの事実は 1 つずつ同じ段で伝えます (リーダーへの `task.notice`: `wait_unrecorded`、`workflow_unmatched`、メンバーのあとの `no_progress` …)。予定の時刻を過ぎたゲートは `devhub.gate_overdue` です",
-    "task.start_member": `${renamed("task.notice")}: リーダーへの DevHub の知らせ (\`start_member\` もその 1 つ) で、\`events\` では絞れません`,
+    "task.needs_handling": `なくなりました: タスクの事実は 1 つずつ同じ段で伝えます (リーダーへの \`task.notice\`: \`wait_unrecorded\`、\`workflow_unmatched\`、メンバーのあとの \`no_progress\` …)。${OVERDUE_GATES}`,
+    "task.start_member": `${renamed("task.notice")}: リーダーへの DevHub の知らせ (\`start_member\` もその 1 つ) で、${NOT_FILTERED}`,
     "custom.escalation_screening": DEVHUB_LINE("devhub.screening"),
     "custom.member_question": DEVHUB_LINE("devhub.member_question"),
     "custom.untracked_issues": DEVHUB_LINE("devhub.untracked_issues"),
@@ -133,8 +141,7 @@ export const RETIRED_WORDS = {
     "custom.gate_removed": DEVHUB_LINE("devhub.gate_removed"),
     "custom.workflow_reset": DEVHUB_LINE("devhub.workflow_reset"),
     "custom.links_changed": DEVHUB_LINE("devhub.links_changed"),
-    "custom.escalation_leader":
-      "なくなりました: リーダーのために保っていたものは知らせ (`task.notice`) になり、メンバーのエスカレーションはスクリーナーが読み、リーダーの番 (`devhub.screening`) が代理回答します",
+    "custom.escalation_leader": `なくなりました: リーダーのために保っていたものは知らせ (\`task.notice\`) になり、メンバーのエスカレーションは、${MEMBERS_SCREENED} (リーダーは \`devhub.screening\` の番で代理回答する)`,
   },
   /** A key of a workflow's state. */
   "workflow state": {
@@ -144,7 +151,7 @@ export const RETIRED_WORDS = {
   },
   /** The `work` of a workflow's state. */
   "workflow work": {
-    complete: `work = "complete" はなくなりました: 代わりに done = "auto" と書き (work はなし。タスクがその状態に入るとすぐ DevHub が閉じます)、complete がほかに待っていたもの (タスクの Issue とすべての PR が閉じたかマージ済み) のために、when に { fact = "cards.all_closed", equals = true } を足してください ${WORKFLOWS_DOC}`,
+    complete: `work = "complete" はなくなりました: 代わりに done = "auto" と書き (${AUTO_CLOSES}。work は書かない)、complete がほかに待っていたもの (${CARDS_SETTLED}) のために、when に { fact = "cards.all_closed", equals = true } を足してください ${WORKFLOWS_DOC}`,
   },
   /** A `fact` of a state's `when`. */
   "workflow fact": {
@@ -153,8 +160,7 @@ export const RETIRED_WORDS = {
   /** The kind of a gate's condition (`task gate new --until`). */
   "gate --until": {
     cmd: "cmd: はなくなりました。DevHub が自動でコマンドを実行して待つことはしません。ほかのタスクの完了を待つなら計画の辺 (task after)、Issue か PR の変化なら changed:、時刻なら time:、それ以外は external:'<何を>' を使ってください。",
-    "lane-left":
-      'lane-left: はなくなりました。Issue のワークフローの状態が待ち (work = "waiting") のタスクはゲートを待ち、一時停止の状態のタスクはゲートなしでそれ自体が待ちです。',
+    "lane-left": `lane-left: はなくなりました。Issue のワークフローの状態が待ち (work = "waiting") のタスクはゲートを待ち、止める状態のタスクは${PAUSE_IS_A_WAIT}です。`,
     "checks-passed": `checks-passed: はなくなりました。${CHECKS_ARE_TOLD}`,
     "checks-failed": `checks-failed: はなくなりました。${CHECKS_ARE_TOLD}`,
     "issue-closed": `issue-closed: はなくなりました。${CHANGES_ARE_TOLD}`,
@@ -167,14 +173,12 @@ export const RETIRED_WORDS = {
   },
 } as const satisfies Readonly<Record<string, Readonly<Record<string, string>>>>;
 
-/** The places of a workflow of the settings, each with words of its own. */
 export const RETIRED_WORKFLOW_PLACES = [
   "workflow state",
   "workflow work",
   "workflow fact",
 ] as const satisfies readonly (keyof typeof RETIRED_WORDS)[];
 
-/** What is said of `word` written at `place`; undefined: it is not a retired one. */
 export function retiredWord(
   place: keyof typeof RETIRED_WORDS,
   word: string,

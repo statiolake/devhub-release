@@ -1,22 +1,13 @@
 /**
- * Settings ▸ シークレット: what DevHub remembers for the person — API keys
- * and other values the settings name, logins, the passphrases of SSH keys —
- * and what it reads from 1Password (`docs/secrets.md`, "The Settings page";
- * `main/secrets/secretDesk.ts`).
- *
- * A collection, like Trust: the list in groups, what is not registered yet
- * first; the inspector says where the selected one is used and when it last
- * was, with a masked field that registers it or replaces it. `+` registers a
- * new one, `−` and the inspector's 削除 remove the selected one, asked first
- * with what stops working. A browser's saved passwords come in by the
- * command `import_from_browser`, run from here too; it asks in the main
- * window, and what it saved is listed as it ends. DevHub sends the person
- * here with one selected (`SecretsWire.asked`) when something is missing it.
+ * Settings ▸ シークレット (`docs/secrets.md`, "The Settings page";
+ * `main/secrets/secretDesk.ts`). DevHub sends the person here with one selected
+ * (`SecretsWire.asked`) when something is missing it.
  *
  * What is typed stays in its field (`SecretField`), outside React's state,
  * until it is handed to main, once; nothing main sends has a value.
  */
 
+import { PASSWORD_NOT_KEPT, PASSPHRASE_KEPT } from "../model/sshWords";
 import { hasTypedWords } from "../model/listFilter";
 import { AskButton } from "../shell/components/AskButton";
 import { SSH_PASSPHRASE } from "../model/secretUse";
@@ -72,7 +63,6 @@ const USER_ID = "ユーザー ID";
 
 const HOST_NAME = "ホスト名";
 
-/** Why the page has no "show": said where a value would be looked for. */
 function keptWords(store: string, issued: boolean): string {
   return `保存した値は、ここにも表示しない（画面の共有や、画面を読むエージェントから漏らさないため）。${issued ? "分からなくなったら、発行元で作り直して入れ替える。" : ""}保存先は ${store}。`;
 }
@@ -84,7 +74,6 @@ const KIND_NAMES: Readonly<Record<SecretRowWire["kind"], string>> = {
   onepassword: "1Password",
 };
 
-/** What is kept of each kind, which is typed and never shown. */
 const VALUE_NAMES: typeof KIND_NAMES = {
   key: "値",
   login: "パスワード",
@@ -92,10 +81,8 @@ const VALUE_NAMES: typeof KIND_NAMES = {
   onepassword: "値",
 };
 
-/** What a reference is to the person: the text a setting names the secret by. */
 const REF_LABEL = "設定ファイルに書く名前";
 
-/** The groups, in the order they are listed: what is missing comes first. */
 export const SECRET_LISTS = ["未登録", ...Object.values(KIND_NAMES)];
 
 function groupOf(row: SecretRowWire): string {
@@ -115,13 +102,11 @@ function searchable(row: SecretRowWire): readonly string[] {
   ];
 }
 
-/** When it was last used; none where there is nothing to say. */
 function whenWords(row: SecretRowWire): string | undefined {
   if (row.lastUsed !== undefined) return recordedTime(row.lastUsed);
   return row.stored && row.kind !== "onepassword" ? "記録がない" : undefined;
 }
 
-/** Where a login is for: the sites, and the ssh hosts by their names. */
 function placesOf(login: NonNullable<SecretRowWire["login"]>) {
   return {
     sites: login.origins.filter((one) => sshLoginHost(one) === undefined),
@@ -129,15 +114,12 @@ function placesOf(login: NonNullable<SecretRowWire["login"]>) {
   };
 }
 
-/** How one of each kind is used, where no setting says it. */
 const HOW_USED = {
   site: "許可したエージェントがログイン画面への入力を頼み、あなたが承認したときに、DevHub が入力する。エージェントはパスワードを読めない。",
-  ssh: "DevHub がこのホストに SSH で接続するときに使う。エージェントの ssh が使うときは、そのたびに承認を求める。",
-  passphrase:
-    "DevHub の中で鍵を開くのに使う。エージェントにも ssh にも渡さない。",
+  ssh: `DevHub がこのホストに SSH で接続するときに使う。エージェントの ssh が使うときは、そのたびに承認を求める（${PASSWORD_NOT_KEPT}）。`,
+  passphrase: `DevHub の中で鍵を開くのに使う。${PASSPHRASE_KEPT}。`,
 } as const;
 
-/** What the inspector says under the facts, where there is more to say. */
 function rowNote(row: SecretRowWire): string | undefined {
   const said = row.fixed ?? row.unused;
   if (said !== undefined) return said;
@@ -158,14 +140,12 @@ function removalTitle(row: SecretRowWire): string {
   return `${what}を削除しますか？`;
 }
 
-/** Why the list's `−` does nothing for `row`. */
 function whyKept(row: SecretRowWire): string | undefined {
   return row.stored
     ? (row.fixed ?? row.unused)
     : "まだ登録されていないので、削除するものはない。";
 }
 
-/** What goes when `row` is removed. */
 function removalWords(row: SecretRowWire): string {
   return row.without.length === 0
     ? "どこからも使われていないので、止まるものはありません。"
@@ -196,18 +176,14 @@ function KindGlyph({ kind }: { readonly kind: SecretRowWire["kind"] }) {
   );
 }
 
-// ------------------------------------------------------------------- typing
-
-/** What is in a `SecretField`, for whoever hands it to main. */
 interface Typed {
   read(): string;
   clear(): void;
 }
 
 /**
- * The masked field a value is typed or pasted into. A value of several lines
- * (an SSH private key) cannot be in a field of one: pasted, it is held as it
- * is, and the field says so.
+ * A value of several lines (an SSH private key) cannot be in a field of one:
+ * pasted, it is held as it is, and the field says so.
  */
 function SecretField({
   label,
@@ -294,7 +270,6 @@ function SecretField({
   );
 }
 
-/** A plain field of a form that is handed over whole. */
 function FormField({
   label,
   value,
@@ -326,17 +301,15 @@ function FormField({
   );
 }
 
-/** What a form a secret is written in is handed. */
 interface SecretFormProps {
-  /** Where its value is kept, in words. */
   readonly store: string;
-  /** Hand it to main; refused, it rejects with why. */
+  /** Refused, it rejects with why. */
   readonly onSave: (request: SecretSaveWire) => Promise<void>;
 }
 
 /**
- * Hand what is in the field to main, once: cleared when main has it, left to
- * be corrected when it was refused, with why.
+ * Hand what is in the field to main, once: cleared when main has it, left to be
+ * corrected when it was refused, with why.
  */
 function useHandOver(onSave: SecretFormProps["onSave"]) {
   const typed = useRef<Typed>(undefined);
@@ -368,8 +341,6 @@ function useHandOver(onSave: SecretFormProps["onSave"]) {
   return { typed, busy, failure, handOver };
 }
 
-// ---------------------------------------------------------------- one entry
-
 function Facts({ children }: { readonly children: readonly string[] }) {
   return (
     <div className="sf-stack">
@@ -382,7 +353,6 @@ function Facts({ children }: { readonly children: readonly string[] }) {
   );
 }
 
-/** What a secret is, and the field that registers or replaces it. */
 function SecretInspector({
   row,
   store,
@@ -498,8 +468,8 @@ function SecretInspector({
       <FailureNote reason={failure} />
       <AnswerRow
         by={{
-          // It asks before anything goes: the question's answer is the one
-          // that destroys.
+          // It asks before anything goes: the question's answer is the one that
+          // destroys.
           alternative: row.removable ? (
             <button
               type="button"
@@ -523,8 +493,8 @@ function SecretInspector({
           default:
             row.fixed === undefined ? (
               <AskButton
-                // Something is missing until it is registered; a value that
-                // is there is replaced only when the person wants to.
+                // Something is missing until it is registered; a value that is
+                // there is replaced only when the person wants to.
                 data-kind={row.stored ? undefined : "primary"}
                 busy={busy}
                 ask={save}
@@ -537,8 +507,6 @@ function SecretInspector({
     </>
   );
 }
-
-// -------------------------------------------------------------------- a new one
 
 const NEW_KINDS = [
   ["key", "API キーなど、設定ファイルで使う値"],
@@ -556,10 +524,8 @@ const NEW_NOTES: Readonly<Record<NewKind, string>> = {
   passphrase: `この鍵を開けることを確かめてから保存する。${HOW_USED.passphrase}`,
 };
 
-/** What the name of a new key begins with. */
 const NEW_REF = `${devhubSource(DEFAULT_NAMESPACE)}/`;
 
-/** The form for one that is not listed yet. */
 function NewSecret({
   store,
   onSave,
@@ -599,6 +565,7 @@ function NewSecret({
           };
       }
     });
+  const siteLabel = kind === "ssh" ? HOST_NAME : SITE;
   const field =
     VALUE_NAMES[kind === "key" || kind === "passphrase" ? kind : "login"];
   return (
@@ -639,9 +606,9 @@ function NewSecret({
           </Row>
         ) : (
           <>
-            <Row label={kind === "ssh" ? HOST_NAME : SITE}>
+            <Row label={siteLabel}>
               <FormField
-                label={kind === "ssh" ? HOST_NAME : SITE}
+                label={siteLabel}
                 value={site}
                 placeholder={
                   kind === "ssh"
@@ -703,7 +670,8 @@ function NewSecret({
   );
 }
 
-// -------------------------------------------------------------------- page
+const askedOf = ({ asked }: SecretsWire, row: { readonly ref: string }) =>
+  asked?.ref === row.ref ? asked : undefined;
 
 export function SecretsSection({
   secrets,
@@ -715,7 +683,6 @@ export function SecretsSection({
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<SecretRowWire>();
   const { failure, attempt, clear } = useAttempt();
-  /** Why the newest reading of the list did not come. */
   const [unread, setUnread] = useState<string>();
   const seen = useRef<number>(undefined);
   const leave = useLeave();
@@ -732,12 +699,12 @@ export function SecretsSection({
   );
   const row = selected === undefined ? undefined : shown[selected];
 
-  // What main sends is the whole page; what it sent the person here for is
-  // gone to once, and they are free to look elsewhere after.
+  // What main sent the person here for is gone to once, and they are free to
+  // look elsewhere after.
   const hear = useCallback(
     (read: Readout<SecretsWire>) => {
-      if ("unread" in read) {
-        setUnread(failureLine(read.unread));
+      if (read.kind === "refused") {
+        setUnread(failureLine(read.refusal));
         return;
       }
       const next = read.value;
@@ -867,10 +834,10 @@ export function SecretsSection({
             <FailureNote reason={unread ?? list.problem} />
             <SecretInspector
               // Asked for again, it starts again.
-              key={list.asked?.ref === row.ref ? list.asked.serial : undefined}
+              key={askedOf(list, row)?.serial}
               row={row}
               store={list.store}
-              asked={list.asked?.ref === row.ref}
+              asked={askedOf(list, row) !== undefined}
               onSave={save}
               onRemove={() => {
                 setRemoving(row);

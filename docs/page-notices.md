@@ -54,21 +54,18 @@ interface PageNotice extends Notice {
 }
 ```
 
-- **Key.** The same key is the same notice: its words and buttons are
-  updated in place, it never stacks. Keys are unique within a page (two
-  under one key throw).
-- **Lifetime.** A notice is there exactly while the page declares it: a key
-  the page stops declaring is resolved. A part that unmounts, or is not
-  `shown`, withdraws its notices: they go, and declared again as they were
-  they return rather than arrive (below). Without `close` it holds until resolved; with it the
-  person can put it away, and the page decides what that means (forget the
-  refusal, drop the thrown errors, end the transient answer).
+- **Key.** A trouble is a keyed fact
+  ([window-and-pages.md](window-and-pages.md), "Failures go one way"). Keys are
+  unique within a page (two under one key throw).
+- **Lifetime.** A notice is there exactly while the page declares it. A part
+  that unmounts, or is not `shown`, withdraws its notices. What a `close` means
+  is the page's to decide (forget the refusal, drop the thrown errors, end the
+  transient answer).
 - **Actions** are closures read when pressed (the latest the page gave);
   where an action is a command, its `run` runs that command.
 - **Words.** Japanese, in the person's terms, never an internal code or a
   transport prefix (`docs/design-language.md`, "Content"). A program's own
-  words are the notice's `technical`: where it has them, its first button is
-  「詳細をコピー」, which copies what is drawn and them
+  words are the notice's `technical`
   ([window-and-pages.md](window-and-pages.md), "Whose words a failure is"). A
   page says a failure with `failureNotice` (`shell/failure.ts`).
 - **Where.** The notices are registered under the page's key — the
@@ -86,12 +83,9 @@ interface PageNotice extends Notice {
   others withdraw theirs. A page that is discarded (`main/shell/livePages.ts`)
   withdraws its notices until it is made again.
 - **Said once.** A page's trouble is its page notice only, never also a
-  notice of main's. What stands about an Editor's file (a conflict with the
-  disk, a failed write) is a choice that waits for the person, so it stands
-  over the text of the window that shows the file (`docs/editor.md`,
-  Feedback); it is a page notice as well only when it began where the person
-  could not see it. Of a buffer no window shows, it is the Editor's current
-  window's, else its first's: the page the person reaches it from.
+  notice of main's. What stands about an Editor's file is said over its text, and
+  is a page notice as well only where the person could not see it begin
+  ([editor.md](editor.md), "Feedback: what a modern editor says, and where").
 - **A person's own no is no notice** (`Declined`, `model/refusal.ts`), of a
   page's or of main's: they have just answered. What came of it is said where
   its subject is, quietly and with the button that asks again (an Agent that
@@ -123,9 +117,7 @@ Each of the window's page notices is a keyed fact of main's notice board
 - **On screen once, then in the history.** It is a toast as it is first
   declared, which leaves by the notice time like any other; it is in the
   notification history, its buttons pressable there, for as long as the page
-  declares it. The same key with new words updates it in place (on screen or
-  in the history) and never stacks; the same words told again are nothing
-  new.
+  declares it.
 - **A standing condition is not a toast on every return.** A notice its
   part withdrew (it unmounted, or its pane's pool shows another Agent's page)
   and declares again as it was is the same notice returning (`again` on the
@@ -136,35 +128,32 @@ Each of the window's page notices is a keyed fact of main's notice board
 - **Resolved.** A key the page stops declaring is resolved: its entry stays
   in the history as what was, without its buttons. A document that goes (a
   window closed, a reload) takes all of its notices with it.
-- **Close.** A notice with `close` is put away by the person as every toast
-  is (×, Escape, `Cmd+Q Shift+D`), or by clearing the history while it
-  stands: the page's close runs, and it stops declaring it. Without `close`,
-  putting the toast away leaves it in the history until resolved; cleared from
-  the history, it stays away until its words change or it ends and comes again.
+- **Close.** A notice with `close` is put away by the person as every toast is
+  (×, Escape, `Cmd+Q Shift+D`), or by clearing the history while it stands: the
+  page's close runs, and it stops declaring it. Without `close`, putting the
+  toast away leaves it in the history until resolved.
 - **The buttons stay in the page.** Main holds their labels; a press is sent
   back to the document (`onPageNoticePress`), which runs the closure the
   page gave last. A press that crosses its notice's resolution answers
   nothing.
 
 **A document the person looks at instead of the window says its own**
-(`shell/pageNotices/PageNoticesHere.tsx`): the Settings, Task Manager and
-Token Manager windows, whose notices on the window behind them would be read
-by nobody (`docs/window-and-pages.md`, "Failures go one way"), and the
-phone, which has no notification history. There each notice is drawn with a
-toast's parts (`toasts/NoticeParts.tsx`) for as long as its page declares
-it: no clock, its close where it has one (×, Escape). One that stands cannot
-float, or it would cover what mends it: in a window it is in a row of its
-own under the page, at most half the window high and scrolled past that. The
-row takes its height from the page's foot, so nothing above it moves (in a
-Manager's window too low for all of it, what is over the table scrolls and
-the table keeps three rows); the
-first notice is the lowest and later ones come over it, so a button that
-stands stays where it is; a list scrolled to its end keeps its place as the
-row goes; and only a field typed in where the row comes is scrolled, just
-into sight (`pageNotices/keepsPlace.ts`). The phone's are under its bar,
-with its other notices. An error is `role="alert"`, the
-rest `role="status"`. On the phone a notice without `close` (an Agent billed
-to its API key) stands over the top of the page for as long as it holds.
+(`shell/pageNotices/PageNoticesHere.tsx`): the Settings, Task Manager and Token
+Manager windows, whose notices on the window behind them would be read by
+nobody, and the phone, which has no notification history. There each notice is
+drawn with a toast's parts (`toasts/NoticeParts.tsx`) for as long as its page
+declares it: no clock, its close where it has one (×, Escape). One that stands
+cannot float, or it would cover what mends it: in a window it is in a row of
+its own under the page, at most half the window high and scrolled past that.
+The row takes its height from the page's foot, so nothing above it moves (in a
+Manager's window too low for all of it, what is over the table scrolls and the
+table keeps three rows); the first notice is the lowest and later ones come
+over it, so a button that stands stays where it is; a list scrolled to its end
+keeps its place as the row goes; and only a field typed in where the row comes
+is scrolled, just into sight (`pageNotices/keepsPlace.ts`). The phone's are
+under its bar, with its other notices. An error is `role="alert"`, the rest
+`role="status"`. On the phone a notice without `close` (an Agent billed to its
+API key) stands over the top of the page for as long as it holds.
 
 ## Extensions
 

@@ -1,9 +1,6 @@
 /**
- * What Settings ▸ Trust shows and does: the grants remembered
- * (`trust/folderTrust.ts`) and what was said of sites for good
- * (`browser/browserFile.ts`), revoked there, and a folder of an open machine
- * under which everything is trusted from now on. The question an Agent's
- * start asks is `trustSheet.ts`'s.
+ * What Settings ▸ Trust shows and does. The question an Agent's start asks is
+ * `trustSheet.ts`'s.
  */
 
 import { byName } from "../../model/nameOrder.js";
@@ -25,7 +22,6 @@ import type { WorkspaceSettings } from "../extensionHosts/workspaceSettings.js";
 import type { GitTrusts } from "./gitTrust.js";
 import type { SettingsTrustHost } from "./settingsWindow.js";
 
-/** Settings ▸ Trust: what is remembered, and revoking it. */
 export function trustSettings(
 	trust: FolderTrust,
 	settings: Pick<WorkspaceSettings, "untrusted" | "onDidChangeUntrusted">,
@@ -78,11 +74,12 @@ export function trustSettings(
 		untrusted: () => settings.untrusted(),
 		onUntrustedChanged: (listener) => settings.onDidChangeUntrusted(listener),
 		trustWaiting: (workspace, unit) => {
-			// What is trusted is what was on the screen, nothing else.
 			const found = settings
 				.untrusted()
 				.filter((one) => one.workspace === workspace)
-				.flatMap(({ trust: waits }) => ("unit" in waits ? [waits.unit] : []))
+				.flatMap(({ trust: waits }) =>
+					waits.kind === "ok" ? [waits.value.unit] : [],
+				)
 				.find((one) => isDeepStrictEqual(one, unit));
 			if (found === undefined)
 				throw new Refusal(

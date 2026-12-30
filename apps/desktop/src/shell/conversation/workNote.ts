@@ -13,7 +13,6 @@ import {
   type WorkState,
 } from "../../model/conversation";
 
-/** The states whose word the row says beside the mark. */
 const NAMED_STATES: ReadonlySet<WorkState> = new Set([
   "denied",
   "interrupted",
@@ -21,10 +20,7 @@ const NAMED_STATES: ReadonlySet<WorkState> = new Set([
   "unknown",
 ]);
 
-/**
- * What a call's row says at its right, beside the glyph: only what the glyph
- * does not. Undefined when there is nothing more to say.
- */
+/** Undefined when the mark says it all. */
 export function workNote(entry: ToolEntry): string | undefined {
   const state = workState(entry);
   const notes: string[] = [];

@@ -1,9 +1,3 @@
-/**
- * Where what an extension asks of DevHub is put together
- * (`ExtensionServices`, `docs/extensions.md`), and handed over whole:
- * each member over the part of DevHub that has it.
- */
-
 import { REVIEW_EXTENSION } from "../../model/reviewExtension.js";
 import { extensionOf } from "../../ipc/extensionBroker.js";
 import type { MachineId } from "../../model/machineId.js";
@@ -47,15 +41,11 @@ import type { WindowLook } from "./windowLook.js";
 import type { Containers } from "./workspaceContainers.js";
 import { STATE_FOLDERS } from "../storage/recordFiles.js";
 
-/** What an extension's questions are answered from. */
 export interface ExtensionServiceParts {
-	/** Where DevHub's state is: `state.json`'s folder. */
 	readonly stateFolder: string;
 	readonly secrets: SecretsWiring;
-	/** The one register of what the person is asked. */
 	readonly questions: Questions;
 	readonly coordinator: AppCoordinator;
-	/** The Agents an extension sends to. */
 	readonly services: LateServices;
 	readonly orchestratorHome: OrchestratorHome;
 	readonly extensions: EnabledExtensions;
@@ -74,8 +64,8 @@ export interface ExtensionServiceParts {
 }
 
 /**
- * What extensions keep (`ExtensionStorage`): no part reads or writes it until
- * the Review tab's `review.json` is converted into it (`docs/review.md`).
+ * No part reads or writes what extensions keep until the Review tab's
+ * `review.json` is converted into it (`docs/review.md`).
  */
 function keptByExtensions(
 	parts: ExtensionServiceParts,
@@ -169,11 +159,8 @@ export function wireExtensionServices(
 			extensionOf(extensions.running.config(), repository),
 		showPage: (workspaceId, repository) =>
 			pagesShown.pageShown(workspaceId, repository),
-		// What an extension says is an event of its own: drawn, and gone
-		// with its toast.
 		notify: (_repository, name, kind, text) => {
-			// The extension's words are the sentence; whose they are is
-			// under it. An info is one line: the words alone.
+			// The extension's words are the sentence; whose they are is under it.
 			notices.report(
 				kind === "error"
 					? { summary: text, detail: `拡張機能 ${name} からの通知です。` }
@@ -188,9 +175,6 @@ export function wireExtensionServices(
 			return coordinator.model.workspaceForAgent(agentId)?.id;
 		},
 		sendToAgent: (named, text) => {
-			// A task's agent: the task's member, by the master's
-			// words' one path (`sendFromExtension`), whichever agent of it
-			// the page had beside it.
 			if (services.orchestrator.memberWords.sendFromExtension(named, text))
 				return;
 			services.agents.adapter.queueInjection({

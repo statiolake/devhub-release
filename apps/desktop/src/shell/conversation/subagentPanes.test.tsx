@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * Where a subagent's work is drawn: inline in its card, in the column beside
- * the conversation when the pane is wide, or filling the pane — and in only
- * one of them at a time.
- */
-
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import { drawnAt } from "../cssZoom.testKit";
 import { aSubagentInfo } from "../../model/conversation.testKit";
@@ -35,8 +29,7 @@ import {
 } from "./transcripts.fixture";
 import { STOPPED_WORD } from "../../model/stoppedAgent";
 import { readSheet } from "../../../test/sheet";
-
-/** The platform's `field:submit` chord: Command on the Mac, Control off it. */
+import { dragOver, liftAt, pressAt } from "../pointer.testKit.js";
 
 type Spawns = NonNullable<ToolEntry["spawns"]>;
 
@@ -68,7 +61,7 @@ const TWO = foldedTranscript([
   entryEvent(assistant("b-answer", "beta finished", { parent: "b" })),
 ]);
 
-/** Every place an entry is drawn: there must be exactly one. */
+/** There must be exactly one. */
 function drawn(id: string): number {
   return document.querySelectorAll(`[data-entry-id="${id}"]`).length;
 }
@@ -314,7 +307,6 @@ describe("an Agent shown in the conversation", () => {
     expect(screen.getByTestId("its-conversation")).toBe(its);
     expect(its).toHaveAttribute("data-ended");
     expect(pane.querySelector("header")).toHaveTextContent(STOPPED_WORD);
-    // It is over: nothing of it is among what runs.
     expect(
       screen.queryByRole("button", { name: /バックグラウンドタスク/ }),
     ).toBeNull();
@@ -334,7 +326,6 @@ describe("an Agent shown in the conversation", () => {
   it("that asks is counted among what waits; the press opens it and finds the question in it, on view already or not", () => {
     paneWidth(600);
     const show = vi.fn();
-    // As its conversation does while it is drawn.
     const showRequest: { current: (() => void) | undefined } = {
       current: undefined,
     };
@@ -399,7 +390,7 @@ describe("a conversation drawn in a subagent's place", () => {
       foldedTranscript([
         entryEvent(tool("bash", "Bash: npm test", { status: "running" })),
         opened(toolRequest("r1", "bash")),
-        { type: "state", state: { phase: "ready", turn: "running" } },
+        { kind: "state", state: { kind: "ready", turn: "running" } },
       ]),
       fakeActions(),
       false,
@@ -439,22 +430,14 @@ describe("the column, laid out as VS Code lays out its views", () => {
     return screen.getByRole("region", { name: `サブエージェント: ${label}` });
   }
 
-  /** Every element's box, as the browser would lay it out, by selector. */
+  /** As the browser would lay it out, by selector. */
   function boxes(sizes: Record<string, { width: number; height: number }>) {
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
       function (this: Element) {
         const size = Object.entries(sizes).find(([selector]) =>
           this.matches(selector),
         )?.[1] ?? { width: 0, height: 0 };
-        return {
-          ...size,
-          x: 0,
-          y: 0,
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-        } as DOMRect;
+        return new DOMRect(0, 0, size.width, size.height);
       },
     );
   }
@@ -465,7 +448,6 @@ describe("the column, laid out as VS Code lays out its views", () => {
     draw(THREE);
     fireEvent.click(screen.getByRole("button", { name: "Alpha を折りたたむ" }));
     expect(pane("Alpha")).toHaveAttribute("data-folded", "true");
-    // Still in the column, in its place; its work and message box are not.
     expect(
       [
         ...document.querySelectorAll(
@@ -476,7 +458,6 @@ describe("the column, laid out as VS Code lays out its views", () => {
     expect(entry("a-answer")).not.toBeVisible();
     expect(screen.queryByLabelText("Alpha へのメッセージ")).toBeNull();
     expect(entry("a")).toHaveTextContent("会話の横の列に表示中。");
-    // The header itself unfolds it.
     fireEvent.click(pane("Alpha").querySelector("header")!);
     expect(pane("Alpha")).not.toHaveAttribute("data-folded");
     expect(entry("a-answer")).toBeVisible();
@@ -498,8 +479,6 @@ describe("the column, laid out as VS Code lays out its views", () => {
       expect(button.textContent).toBe("");
       expect(button).toHaveAttribute("title");
     }
-    // The fold is the one twisty (`.mac-twisty`, turned by the button's
-    // `aria-expanded`), hidden from a reader; Maximize is a drawn glyph.
     const [fold, maximize] = buttons;
     expect(fold).toHaveAttribute("aria-expanded", "true");
     expect(fold!.children).toHaveLength(1);
@@ -540,8 +519,6 @@ describe("the column, laid out as VS Code lays out its views", () => {
         lines(pane(label).querySelector("header")!),
       ),
     ).toEqual([[], ["border-top"], ["border-top"]]);
-    // Nor does a pane draw one of its own under the sash between it and the
-    // next.
     expect(lines(pane("Alpha"))).toEqual([]);
   });
 
@@ -570,17 +547,16 @@ describe("the column, laid out as VS Code lays out its views", () => {
     const edge = screen.getByRole("separator", {
       name: "サブエージェント列の幅を変更",
     });
-    fireEvent.pointerDown(edge, { clientX: 800, pointerId: 1 });
-    fireEvent.pointerMove(edge, { clientX: 700, buttons: 1, pointerId: 1 });
+    pressAt(edge, 800, 0);
+    dragOver(edge, 700, 0);
     expect(column.style.getPropertyValue("--subagent-column-width")).toBe(
       "500px",
     );
-    // No further than leaves the conversation its least.
-    fireEvent.pointerMove(edge, { clientX: 100, buttons: 1, pointerId: 1 });
+    dragOver(edge, 100, 0);
     expect(column.style.getPropertyValue("--subagent-column-width")).toBe(
       "800px",
     );
-    fireEvent.pointerUp(edge, { pointerId: 1 });
+    liftAt(edge, 100, 0);
     fireEvent.keyDown(edge, { key: "ArrowLeft" });
     expect(column.style.getPropertyValue("--subagent-column-width")).toBe(
       "416px",
@@ -606,18 +582,18 @@ describe("the column, laid out as VS Code lays out its views", () => {
       const edge = screen.getByRole("separator", {
         name: "サブエージェント列の幅を変更",
       });
-      fireEvent.pointerDown(edge, { clientX: 1600, pointerId: 1 });
-      fireEvent.pointerMove(edge, { clientX: 1400, buttons: 1, pointerId: 1 });
+      pressAt(edge, 1600, 0);
+      dragOver(edge, 1400, 0);
       expect(column.style.getPropertyValue("--subagent-column-width")).toBe(
         "500px",
       );
-      fireEvent.pointerUp(edge, { pointerId: 1 });
+      liftAt(edge, 1400, 0);
       const sash = screen.getAllByRole("separator", {
         name: /^.* と .* の大きさを変更$/,
       })[0]!;
-      fireEvent.pointerDown(sash, { clientY: 600, pointerId: 1 });
-      fireEvent.pointerMove(sash, { clientY: 640, buttons: 1, pointerId: 1 });
-      fireEvent.pointerUp(sash, { pointerId: 1 });
+      pressAt(sash, 0, 600);
+      dragOver(sash, 0, 640);
+      liftAt(sash, 0, 640);
       expect(pane("Alpha").style.flexGrow).toBe("320");
       expect(pane("Beta").style.flexGrow).toBe("180");
     } finally {
@@ -633,7 +609,6 @@ describe("the column, laid out as VS Code lays out its views", () => {
     });
     draw(THREE);
     fireEvent.click(screen.getByRole("button", { name: "Beta を折りたたむ" }));
-    // Alpha and Gamma are next to each other now: one sash, and none by Beta.
     const sashes = screen.getAllByRole("separator", {
       name: /^.* と .* の大きさを変更$/,
     });
@@ -641,12 +616,11 @@ describe("the column, laid out as VS Code lays out its views", () => {
       "Alpha と Gamma の大きさを変更",
     ]);
     const sash = sashes[0]!;
-    fireEvent.pointerDown(sash, { clientY: 300, pointerId: 1 });
-    fireEvent.pointerMove(sash, { clientY: 350, buttons: 1, pointerId: 1 });
-    fireEvent.pointerUp(sash, { pointerId: 1 });
+    pressAt(sash, 0, 300);
+    dragOver(sash, 0, 350);
+    liftAt(sash, 0, 350);
     expect(pane("Alpha").style.flexGrow).toBe("350");
     expect(pane("Gamma").style.flexGrow).toBe("250");
-    // Folded, Beta takes no share.
     expect(pane("Beta").style.flexGrow).toBe("");
     fireEvent.keyDown(sash, { key: "ArrowUp" });
     expect(pane("Alpha").style.flexGrow).toBe("284");
@@ -665,13 +639,12 @@ describe("the column, laid out as VS Code lays out its views", () => {
     const sash = screen.getByRole("separator", {
       name: "Alpha と Beta の大きさを変更",
     });
-    fireEvent.pointerDown(sash, { clientY: 300, pointerId: 1 });
-    fireEvent.pointerMove(sash, { clientY: 250, buttons: 1, pointerId: 1 });
-    fireEvent.pointerUp(sash, { pointerId: 1 });
+    pressAt(sash, 0, 300);
+    dragOver(sash, 0, 250);
+    liftAt(sash, 0, 250);
     fireEvent.click(screen.getByRole("button", { name: "Gamma を折りたたむ" }));
     expect(pane("Beta").style.flexGrow).toBe("350");
 
-    // Beta ends: it leaves, and Alpha and Gamma keep what they had.
     view.redraw(applyEvents(THREE, [subagent("b", "Beta", "succeeded")]));
     expect(
       screen.queryByRole("region", { name: "サブエージェント: Beta" }),
@@ -679,7 +652,7 @@ describe("the column, laid out as VS Code lays out its views", () => {
     expect(pane("Alpha").style.flexGrow).toBe("250");
     expect(pane("Gamma")).toHaveAttribute("data-folded", "true");
 
-    // Gamma taken out and put back comes back open, at an ordinary size.
+    // Taken out and put back.
     const gammaBeside = screen.getByRole("button", {
       name: "Gamma を会話の横に表示",
     });
@@ -707,7 +680,6 @@ describe("the subagents the column lists", () => {
 
   beforeEach(() => paneWidth(WIDE_PANE_PX + 200));
 
-  /** The subagents the column lists: its panes, in order. */
   function inColumn(): readonly string[] {
     const column = screen.queryByRole("complementary", {
       name: "サブエージェント",
@@ -742,7 +714,6 @@ describe("the subagents the column lists", () => {
       ]),
     );
     expect(inColumn()).toEqual(["i1", "r2"]);
-    // Still reachable from its call in the transcript.
     expect(screen.getByRole("button", { name: "Run1 を最大化" })).toBeTruthy();
   });
 
@@ -765,7 +736,6 @@ describe("the subagents the column lists", () => {
     ).toBeTruthy();
     back();
     expect(inColumn()).toEqual(["r1", "i1", "r2"]);
-    // Still reachable from its call in the transcript.
     expect(screen.getByRole("button", { name: "Done2 を最大化" })).toBeTruthy();
   });
 
@@ -782,7 +752,7 @@ describe("a message to a subagent that takes the person's messages", () => {
     entryEvent(assistant("a-answer", "alpha is working", { parent: "a" })),
   ]);
 
-  /** Sends through the one message box drawn, which must be in `where`. */
+  /** Through the one message box drawn, which must be in `where`. */
   function sendFrom(where: HTMLElement) {
     const fields = screen.getAllByLabelText("Alpha へのメッセージ");
     expect(fields).toHaveLength(1);

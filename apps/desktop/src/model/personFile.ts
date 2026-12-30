@@ -1,11 +1,12 @@
 /**
  * One of the person's own files (`settings.toml`, `editor-settings.toml`)
- * written by DevHub, whole.
+ * written by DevHub, whole, as DevHub's own files are (`atomicFile.ts`), and on
+ * disk before it is there.
  *
- * As DevHub's own files are (`atomicFile.ts`), and on disk before it is there. A file that is a link (one kept in a dotfiles repository) is written
- * where it leads, and stays a link; one that leads nowhere is refused, since a
- * file in the link's place would be read instead of the person's own from
- * then on. The file keeps its mode.
+ * A file that is a link (one kept in a dotfiles repository) is written where it
+ * leads, and stays a link; one that leads nowhere is refused, since a file in
+ * the link's place would be read instead of the person's own from then on. The
+ * file keeps its mode.
  */
 
 import { chmod, lstat, realpath, stat } from "node:fs/promises";
@@ -15,7 +16,7 @@ import { Refusal } from "./refusal.js";
 
 export const LINK_LEFT_ALONE = "リンクは書き換えません。";
 
-/** Whether `file` is a symbolic link (whatever its target). */
+/** Whatever its target. */
 export async function isLink(file: string): Promise<boolean> {
   return lstat(file).then(
     (stats) => stats.isSymbolicLink(),

@@ -8,26 +8,38 @@
  * what is asked `model/windowLayout.test.ts`'s (`dividedSizes`).
  */
 
-import { aPageId } from "../../model/ids.testKit";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { aPaneId, aSplitId, aTabId } from "../../model/ids.testKit";
+import { pageOfPane } from "../../model/layout.testKit";
+import { cleanup, render } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { layOutPixels } from "../../model/layoutPlaces";
 import type { LayoutTab } from "../../model/layoutShape";
+import { pointerDoes, pressAt } from "../pointer.testKit.js";
 import { PaneSeam } from "./PaneSeam";
 
-beforeAll(() => {});
 afterEach(cleanup);
+
+const pane = (id: string) =>
+  ({
+    kind: "pane",
+    id: aPaneId(id),
+    pageId: pageOfPane(id),
+    coveredIds: [],
+  }) as const;
+const SPLIT = aSplitId("s");
 
 /** Two panes side by side in 1000 pixels and the seam's one. */
 const tab: LayoutTab = {
-  focused: aPageId("a"),
+  id: aTabId("t"),
+  focusedId: aPaneId("a"),
   root: {
     kind: "split",
+    id: SPLIT,
     axis: "row",
     children: [
-      { node: { kind: "pane", id: aPageId("a"), of: "terminal" }, weight: 1 },
-      { node: { kind: "pane", id: aPageId("b"), of: "terminal" }, weight: 1 },
+      { node: pane("a"), weight: 1 },
+      { node: pane("b"), weight: 1 },
     ],
   },
 };
@@ -44,7 +56,7 @@ function seamDrawn() {
       tab,
       { x: 0, y: 0, width: 1001, height: 600 },
       1,
-      sizes === undefined ? undefined : { path: "", sizes },
+      sizes === undefined ? undefined : { splitId: SPLIT, sizes },
     );
     return (
       <PaneSeam
@@ -62,19 +74,11 @@ function seamDrawn() {
   }
   const { container } = render(<Tree />);
   const handle = container.querySelector<HTMLElement>(".pane-border")!;
-  /** Each event in turn, and what they changed drawn after the last. */
   const at = (...events: readonly (readonly [string, number])[]) => {
-    act(() => {
-      for (const [type, clientX] of events)
-        handle.dispatchEvent(
-          new PointerEvent(type, {
-            pointerId: 1,
-            clientX,
-            buttons: type === "pointermove" ? 1 : 0,
-            bubbles: true,
-          }),
-        );
-    });
+    pointerDoes(
+      handle,
+      ...events.map(([type, clientX]) => [type, { clientX }] as const),
+    );
   };
   return { handle, said, at };
 }
@@ -83,7 +87,7 @@ describe("a tree's seam", () => {
   it("shares its two panes' room by how far the pointer goes, each keeping its least, and commits where it is let go", () => {
     const { handle, said, at } = seamDrawn();
     // Taken hold of a few pixels off its line: it does not jump to it.
-    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 503 });
+    pressAt(handle, 503, 0);
     at(["pointermove", 303]);
     expect(handle.style.left).toBe("300px");
     at(["pointermove", 20]);
@@ -98,14 +102,14 @@ describe("a tree's seam", () => {
 
   it("commits nothing for a press let go without a move", () => {
     const { handle, said, at } = seamDrawn();
-    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 500 });
+    pressAt(handle, 500, 0);
     at(["pointerup", 500]);
     expect(said).toEqual({ previews: [], commits: [], cancels: 0 });
   });
 
   it("commits where it was let go when the last move and the release come together, with nothing drawn between them", () => {
     const { handle, said, at } = seamDrawn();
-    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 500 });
+    pressAt(handle, 500, 0);
     at(["pointermove", 700], ["pointermove", 300], ["pointerup", 300]);
     expect(said.commits).toEqual([[300, 700]]);
     expect(handle.style.left).toBe("300px");

@@ -1,12 +1,6 @@
-/**
- * The pages' notices said as DevHub's notices (`pageNoticeRelay.ts`), on
- * main's own board: one toast per notice while declared, its page named
- * and shown by its first button, its own buttons and close sent back to
- * the document, resolved when no longer declared, and said quietly when
- * its part declares it again as it withdrew it.
- */
+/** On main's own board. */
 
-import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
+import { aWorkspaceId, aPageId } from "../../model/ids.testKit.js";
 import { aPageNoticeSaidWire } from "../../ipc/pageNotices.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import type {
@@ -61,8 +55,7 @@ const billing: PageNoticeSaidWire = aPageNoticeSaidWire({
 	about: {
 		kind: "page",
 		workspaceId: aWorkspaceId("w"),
-		of: "agent",
-		page: anAgentId("a"),
+		pageId: aPageId("page-a"),
 	},
 	key: "api-billing",
 	level: "info",
@@ -84,7 +77,7 @@ describe("a page's notices on DevHub's board", () => {
 		inView.clear();
 		relay.moved();
 		expect(labels()).toEqual([[SHOW_PAGE_LABEL, "待つ"]]);
-		// Cleared away by the person: a move says nothing of it again.
+		// Cleared away by the person.
 		board.hide(board.toasts()[0]!.id, "person");
 		board.clear();
 		inView.add(billing.page);
@@ -112,7 +105,7 @@ describe("a page's notices on DevHub's board", () => {
 		expect(pressed).toEqual([
 			{ page: "page:w:agent:a", key: "api-billing", press: 0 },
 		]);
-		// Put away by the person: the page's close.
+		// Put away by the person.
 		board.hide(toast!.id, "person");
 		expect(pressed.at(-1)).toEqual({
 			page: "page:w:agent:a",
@@ -153,7 +146,7 @@ describe("a page's notices on DevHub's board", () => {
 		relay.told(document, []);
 		expect(board.toasts()).toEqual([]);
 		expect(board.history()[0]?.actions).toEqual([]);
-		// Its page shown again, as it was: in the history, not on screen.
+		// Its page shown again, as it was.
 		relay.told(document, [
 			{ ...billing, summary: "API キーで実行中 (2)", again: true },
 		]);
@@ -161,7 +154,7 @@ describe("a page's notices on DevHub's board", () => {
 		expect(board.history()).toHaveLength(1);
 		expect(board.history()[0]?.actions).toEqual([{ label: SHOW_PAGE_LABEL }]);
 		expect(board.unread()).toBe(0);
-		// The same trouble ending and coming again is new.
+		// The trouble ends and comes again.
 		relay.told(document, []);
 		relay.told(document, [billing]);
 		expect(board.toasts()).toHaveLength(1);

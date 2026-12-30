@@ -1,28 +1,17 @@
-/**
- * The window actions as pane commands of the Workspace's tree
- * (`actions/windows.ts`), typed on Vim's `CTRL-W` keys as a binding gives
- * them (`VIM_WINDOW_ENTRIES`; the Editor binds none by default): each sends
- * the one command the prefix key sends for every kind of pane, and what is
- * typed after it waits for the tree's answer.
- */
-
 import { describe, expect, it } from "vitest";
 import { setModified } from "../../session/session.testKit";
 import { bufferOf, currentWindow } from "../../session/model";
-import { goToWindow, openWindow } from "../../session/windows";
-import { FakeTree, oneWindow } from "../tree.testKit";
+import { FakeTree, oneWindow, splitWords, aWindow } from "../tree.testKit";
 import { vim as plainVim, type VimOptions } from "../vim.testKit";
 import { VIM_WINDOW_ENTRIES } from "../windowKeys.testKit";
 
 const vim = (notation: string, options: VimOptions = {}) =>
   plainVim(notation, { ...options, entries: VIM_WINDOW_ENTRIES });
 
-/** Window 1 on "a", current, in a fake tree. */
 function tree(): FakeTree {
   return new FakeTree(oneWindow("a"));
 }
 
-/** Each key, and the pane command it sends about window 1's place. */
 const TABLE: readonly (readonly [string, readonly string[]])[] = [
   ["<C-w>w", ["focus", "next"]],
   ["<C-w><C-w>", ["focus", "next"]],
@@ -34,54 +23,26 @@ const TABLE: readonly (readonly [string, readonly string[]])[] = [
   ["<C-w>j", ["go", "down"]],
   ["<C-w>k", ["go", "up"]],
   ["<C-w>l", ["go", "right"]],
-  ["<C-w>H", ["move", "editor:1", "left"]],
-  ["<C-w>J", ["move", "editor:1", "down"]],
-  ["<C-w>K", ["move", "editor:1", "up"]],
-  ["<C-w>L", ["move", "editor:1", "right"]],
-  ["<C-w>T", ["move", "editor:1", "new-tab"]],
-  ["<C-w>x", ["swap", "editor:1"]],
-  ["<C-w>r", ["rotate", "editor:1"]],
-  ["<C-w>R", ["rotate", "editor:1", "--reverse"]],
+  ["<C-w>H", ["move", `editor:${aWindow(1)}`, "left"]],
+  ["<C-w>J", ["move", `editor:${aWindow(1)}`, "down"]],
+  ["<C-w>K", ["move", `editor:${aWindow(1)}`, "up"]],
+  ["<C-w>L", ["move", `editor:${aWindow(1)}`, "right"]],
+  ["<C-w>T", ["move", `editor:${aWindow(1)}`, "new-tab"]],
+  ["<C-w>x", ["swap", `editor:${aWindow(1)}`]],
+  ["<C-w>r", ["rotate", `editor:${aWindow(1)}`]],
+  ["<C-w>R", ["rotate", `editor:${aWindow(1)}`, "--reverse"]],
   ["<C-w>=", ["equalize"]],
-  ["<C-w>+", ["resize", "editor:1", "--height", "+1"]],
-  ["3<C-w>-", ["resize", "editor:1", "--height", "-3"]],
-  ["<C-w>_", ["resize", "editor:1", "--height", "99%"]],
-  ["10<C-w>_", ["resize", "editor:1", "--height", "10"]],
-  ["2<C-w>>", ["resize", "editor:1", "--width", "+2"]],
-  ["<C-w><lt>", ["resize", "editor:1", "--width", "-1"]],
-  ["<C-w>|", ["resize", "editor:1", "--width", "99%"]],
-  [
-    "<C-w>s",
-    [
-      "split",
-      "down",
-      "--of",
-      "editor:1",
-      "--kind",
-      "editor",
-      "--buffer",
-      "1",
-      "--focus",
-    ],
-  ],
-  [
-    "5<C-w>v",
-    [
-      "split",
-      "right",
-      "--of",
-      "editor:1",
-      "--kind",
-      "editor",
-      "--buffer",
-      "1",
-      "--focus",
-      "--size",
-      "5",
-    ],
-  ],
-  ["<C-w>c", ["close", "editor:1", "--top"]],
-  ["<C-w>q", ["close", "editor:1", "--top"]],
+  ["<C-w>+", ["resize", `editor:${aWindow(1)}`, "--height", "+1"]],
+  ["3<C-w>-", ["resize", `editor:${aWindow(1)}`, "--height", "-3"]],
+  ["<C-w>_", ["resize", `editor:${aWindow(1)}`, "--height", "99%"]],
+  ["10<C-w>_", ["resize", `editor:${aWindow(1)}`, "--height", "10"]],
+  ["2<C-w>>", ["resize", `editor:${aWindow(1)}`, "--width", "+2"]],
+  ["<C-w><lt>", ["resize", `editor:${aWindow(1)}`, "--width", "-1"]],
+  ["<C-w>|", ["resize", `editor:${aWindow(1)}`, "--width", "99%"]],
+  ["<C-w>s", splitWords("down", 1)],
+  ["5<C-w>v", splitWords("right", 1, ["--focus", "--size", "5"])],
+  ["<C-w>c", ["close", `editor:${aWindow(1)}`, "--top"]],
+  ["<C-w>q", ["close", `editor:${aWindow(1)}`, "--top"]],
 ];
 
 describe("CTRL-W: the tree's pane commands", () => {
@@ -120,11 +81,8 @@ describe("CTRL-W: what is typed after waits for the tree", () => {
     v.keys("<C-w>sifoo<Esc>");
     // Held: nothing typed yet.
     expect(v.buffer.getValue()).toBe("abc");
-    await t.answer((s) => {
-      const made = openWindow(s, { from: 1 });
-      return goToWindow(made.step.session, made.window, { place: false });
-    });
-    expect(currentWindow(t.store.state).id).toBe(2);
+    await t.made();
+    expect(currentWindow(t.store.state).id).toBe(aWindow(2));
     expect(v.buffer.getValue()).toBe("afoobc");
     expect(v.mode).toBe("normal");
   });

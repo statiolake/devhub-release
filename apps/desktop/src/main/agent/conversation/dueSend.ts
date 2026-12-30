@@ -16,16 +16,11 @@ export class DueTimer {
 	readonly #due: () => void;
 	#armed: { readonly at: number; readonly off: () => void } | undefined;
 
-	constructor(
-		clock: Clock,
-		/** The time has come. */
-		due: () => void,
-	) {
+	constructor(clock: Clock, due: () => void) {
 		this.#clock = clock;
 		this.#due = due;
 	}
 
-	/** When it is due, while it is armed. */
 	get at(): number | undefined {
 		return this.#armed?.at;
 	}

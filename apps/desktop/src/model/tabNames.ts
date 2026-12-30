@@ -1,63 +1,60 @@
 /**
- * What a Workspace's tabs are called (`docs/design-language.md`, "Tab strip
- * and tab"), so that each can be told from the others beside it.
- *
- * A name the person gave is the tab's. Without one it is called as its
- * focused pane is, and, while that one is called nothing yet, as the panes
- * beside it.
- *
- * Side by side, what counts is what the others do not say: a name is parted
- * into what comes before (`lead`, the first to give way where there is no
- * room, cut at its start) and what tells it (`tell`, the last to be cut).
- * - A path is told by its file's name; two files of one name by their paths
- *   from where they part (`a/index.ts`, `b/index.ts`).
- * - Any other name (`bash · api`, `bash · web`) by its words from where it
- *   parts from the one it is most like.
- * - Equal names are numbered in the tabs' order.
+ * What a Workspace's tabs are called (`docs/design-language.md`, "Tab strip and
+ * tab"): in `ToldName`, `lead` is what its neighbours say too and gives way
+ * first, and `tell` is what tells it from them.
  */
 
 import { hasLetter } from "./letters.js";
 import { sharedEnds } from "./lineDiff.js";
-import type { PageId } from "./pageId.js";
+import type { PageId } from "./ids.js";
+import { keysIn } from "./record.js";
+import type { PageFace } from "./page.js";
 import { type LayoutTab, panesOfTab } from "./layoutShape.js";
 
-/** What a tab is called; "" while nothing in it has a name yet. */
-export function tabName(
-  tab: LayoutTab,
-  labels: Readonly<Record<PageId, string>> | undefined,
-): string {
-  if (tab.name !== undefined) return tab.name;
-  const panes = panesOfTab(tab).map((one) => one.id);
+export type PageFaces = Readonly<Partial<Record<PageId, PageFace>>>;
+
+export function sameFaces(a: PageFaces, b: PageFaces): boolean {
+  const ids = keysIn(a);
   return (
-    [tab.focused, ...panes]
-      .map((id) => labels?.[id] ?? "")
+    ids.length === Object.keys(b).length &&
+    ids.every(
+      (id) => a[id]?.label === b[id]?.label && a[id]?.glyph === b[id]?.glyph,
+    )
+  );
+}
+
+/** What a tab is called; "" while nothing in it has a name yet. */
+export function tabName(tab: LayoutTab, faces: PageFaces): string {
+  if (tab.name !== undefined) return tab.name;
+  const panes = panesOfTab(tab);
+  const focused = panes.filter((one) => one.id === tab.focusedId);
+  return (
+    [...focused, ...panes]
+      .map(({ pageId }) => faces[pageId]?.label ?? "")
       .find((each) => each !== "") ?? ""
   );
 }
 
-/** A tab by its place in the row, `index` from 0. */
 export const tabPlace = (index: number) => `タブ ${String(tabNumber(index))}`;
 
 /** The place of a tab there is none of yet, for what is to open or move there. */
 export const NEW_TAB_PLACE = "新しいタブ";
 
-/** The tab an act is on: `index`, or with none the one on screen. */
 export const actedTab = (index: number | undefined): string =>
   index === undefined ? "画面のタブ" : tabPlace(index);
 
 /** A tab as a command line names it, by its index: 1 is the first. */
 export const tabNumber = (index: number): number => index + 1;
 
-/** The index of the tab a command line names by its number. */
 export const tabTyped = (number: unknown): number => Number(number) - 1;
 
-/** The same in words: a tab with no name yet is called by its place, `index` from 0. */
+/** `tabName`, or its place while it has no name. */
 export function tabTitle(
   tab: LayoutTab,
-  labels: Readonly<Record<PageId, string>> | undefined,
+  faces: PageFaces,
   index: number,
 ): string {
-  return tabName(tab, labels) || tabPlace(index);
+  return tabName(tab, faces) || tabPlace(index);
 }
 
 export interface ToldName {
@@ -94,7 +91,6 @@ function partsAt(name: string, other: string): number {
 
 const fileOf = (name: string) => name.lastIndexOf("/") + 1;
 
-/** Each name as it is told from the others, in their order. */
 export function toldApart(names: readonly string[]): readonly ToldName[] {
   return names.map((name, index) => {
     const others = names.filter((one) => one !== name && one !== "");

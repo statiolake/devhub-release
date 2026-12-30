@@ -1,13 +1,6 @@
 /**
- * The room left in the main leader's conversation
- * (`docs/orchestrator.md`, "The main leader keeps room for its forks").
- *
- * Every leader turn is a fork that starts from the main leader's whole
- * conversation. One near the CLI's own compaction line leaves a fork a few
- * words before the fork compacts, each fork again: slow, and what the fork
- * was made to know is summarised away. So DevHub compacts the main leader
- * itself, between its turns, once its context passes `ROOM_SHARE` of that
- * line. Its forks at work are not touched: each has a session of its own.
+ * The room left in the main leader's conversation (`docs/orchestrator.md`, "The
+ * main leader keeps room for its forks").
  */
 
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
@@ -65,14 +58,9 @@ export function leaderLeftAlone(
 export class LeaderRoom {
 	constructor(private readonly ports: LeaderRoomPorts) {}
 
-	/**
-	 * The context (`modelContext`) and size it was last asked to compact at: a
-	 * compaction that did not come about is not asked for again until the
-	 * conversation has moved on.
-	 */
+	/** The context (`modelContext`) and size it was last asked to compact at. */
 	#asked: string | undefined;
 
-	/** Each pass: the main leader, idle with too little room left, is compacted. */
 	look(agents: readonly Agent[]): void {
 		const leader = this.ports.leader();
 		const agent = agents.find((one) => one.id === leader);

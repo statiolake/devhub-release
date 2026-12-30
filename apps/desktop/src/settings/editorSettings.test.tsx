@@ -1,12 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * Settings ▸ Editor: a control per Editor setting `[editor]` takes, made
- * from its declaration (`model/editorSettings.ts`): every one of them is on
- * the screen, a change is saved under its key, the default is no value, and
- * a value the schema refuses is said, not sent.
- */
-
 import "@testing-library/jest-dom/vitest";
 import {
   act,

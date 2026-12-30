@@ -1,9 +1,6 @@
-/** Which files an Agent's request puts into a page: the ones the person was shown, by where they really are. */
-
 import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import {
 	mkdirSync,
-	realpathSync,
 	renameSync,
 	rmSync,
 	symlinkSync,
@@ -13,16 +10,16 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentGrant } from "../../model/grants.js";
 import { fakeOf } from "../../model/fake.testKit.js";
-import { makeTempDir } from "../../model/temp.testKit.js";
 import { filesToHand } from "./pageFile.js";
 import { PageFiles, type PageFilesPorts } from "./pageFiles.js";
 import type { BrowserTab } from "./types.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 vi.mock("../electron.js", () => ({ electron: {} }));
 
 /** A Workspace's folder and a file outside it, and an Agent that sends `named`. */
 function world(grants: readonly AgentGrant[], whileAsked = () => undefined) {
-	const at = realpathSync(makeTempDir("devhub-page-files-"));
+	const at = makeTempDir("devhub-page-files-");
 	const folder = join(at, "work");
 	mkdirSync(folder);
 	writeFileSync(join(folder, "report.pdf"), "a report");
@@ -90,6 +87,12 @@ describe("a file an Agent names for a page", () => {
 			"a link",
 			(at: string) => {
 				symlinkSync(join(at, "outside.txt"), join(at, "work/report.pdf"));
+			},
+		],
+		[
+			"a link to where it was moved",
+			(at: string) => {
+				symlinkSync(join(at, "work/kept-beside"), join(at, "work/report.pdf"));
 			},
 		],
 		[

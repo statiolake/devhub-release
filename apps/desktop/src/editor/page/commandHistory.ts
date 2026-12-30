@@ -1,13 +1,8 @@
 /**
- * The command line's history (`docs/keybindings.md` "Where it is typed"):
- * one for the window, kept by main, whatever the line ran in and whichever
- * key opened it. The lines typed go to main (`typed`); what main keeps comes
- * back (`followCommandHistory`), and every line opened reads it. A search
- * line's (`/` `?`) is another kind of line, a pattern: its history is the
- * Editor's own (`core/search.ts` `searchHistory`).
+ * The command line's history (`docs/keybindings.md` "Where it is typed").
  *
- * Where nothing follows main (the Editor's page alone, in its tests), the
- * lines typed are kept here.
+ * Where nothing follows main (the Editor's page alone, in its tests), the lines
+ * typed are kept here.
  */
 
 import { pushHistory } from "../../model/lineHistory";
@@ -17,7 +12,6 @@ export interface CommandHistoryPort {
   onCommandLineHistory(
     listener: (lines: readonly string[]) => void,
   ): () => void;
-  /** A line typed and run: main puts it last. */
   commandLineTyped(line: string): void;
 }
 
@@ -29,7 +23,7 @@ export function commandHistory(): readonly string[] {
   return kept;
 }
 
-/** A `:` line typed and run (refused or not), wherever it ran. */
+/** Refused or not, wherever it ran. */
 export function commandTyped(line: string): void {
   // At once, by main's own rule, so a line opened next has it; main's
   // answer is the same list.
@@ -37,7 +31,7 @@ export function commandTyped(line: string): void {
   port?.commandLineTyped(line);
 }
 
-/** Read and write main's history: once, for the document. */
+/** Once, for the document. */
 export function followCommandHistory(to: CommandHistoryPort): () => void {
   port = to;
   const off = to.onCommandLineHistory((lines) => {

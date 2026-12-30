@@ -1,20 +1,13 @@
 /**
- * What an input offers, as a list to choose from: the commands and skills a
- * composer completes, the members a group's message can name, the servers
- * of the MCP panel, the pages a browser's address can go to. One component for every input that is not the Editor's
- * (`docs/design-language.md`, "Completion menu and its details" says why
- * those have a list of their own).
+ * What an input that is not the Editor's offers, as a list to choose from
+ * (`docs/design-language.md`, "Completion menu and its details").
  *
  * The keyboard stays in the input, so the input owns which option is
- * highlighted and asks `optionKey` what a key does; this draws the options,
- * keeps the highlighted one in sight, and hears the pointer. Where the list
- * stands (a float over the field, a column of a panel) is the site's.
+ * highlighted and asks `optionKey` what a key does. Where the list stands (a
+ * float over the field, a column of a panel) is the site's.
  *
- * An option is always the one row: its name, a hint and as much of its
- * description as fits, cut with an ellipsis, so the arrows walk rows of one
- * height. What a cut description goes on to say is under the list, for the
- * highlighted option alone. A list whose options have a `subtitle` has a
- * second line on each instead.
+ * An option is one row, cut with an ellipsis, so the arrows walk rows of one
+ * height.
  */
 
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -37,12 +30,10 @@ export interface Option {
 }
 
 /**
- * Where the one picker's keys (`picker` in the binding table) lead in a list
- * of `count` rows from row `at` (-1: none is highlighted): by a row, wrapping
- * at the ends, or by a page of `list`, its id: what has the keyboard names it
- * (`aria-controls`) unless it is said. In a list with no text field over it (`ends`), Home and
- * End are its ends. Nothing for any other key, and nothing for an input
- * method's.
+ * Where the one picker's keys (`picker` in the binding table) lead in a list of
+ * `count` rows from row `at` (-1: none is highlighted). A page is `list`'s, by
+ * its id: what has the keyboard names it (`aria-controls`) unless it is said.
+ * `ends`: the list has no text field over it, so Home and End are its ends.
  */
 export function optionKeyMove(
   event: KeyboardEvent,
@@ -71,10 +62,8 @@ export function optionKeyMove(
 }
 
 /**
- * What a key does to the list under a text field: moves the highlight
- * (`optionKeyMove`), or takes the highlighted option, by the keys that choose a
- * picker's row or put its text in the field. A list may have none
- * highlighted (-1), as an address's until an arrow: the taking keys are then
+ * What a key does to the list under a text field. A list may have none
+ * highlighted (-1), as an address's until an arrow: the keys that take are then
  * the input's.
  */
 export function optionKey(
@@ -97,9 +86,8 @@ export function optionKey(
 
 /**
  * The list what is typed at the caret of a message opens (a command, a
- * mention), and its keys: `offers` for `text`, the first highlighted until a
- * key moves it, none while an input method composes, nor for the very text it
- * was put away over with Escape. `take` puts the chosen one in the field.
+ * mention), and its keys. Put away with Escape, it stays away for the very text
+ * it was put away over.
  */
 export function useOffers<T>({
   text,
@@ -146,7 +134,6 @@ export function OptionList({
   highlighted,
   onChoose,
 }: {
-  /** The listbox's id, for the input's `aria-controls`. */
   readonly id: string;
   readonly label: string;
   readonly options: readonly Option[];

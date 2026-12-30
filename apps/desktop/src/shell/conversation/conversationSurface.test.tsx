@@ -1,14 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * A GUI Agent's transcript, drawn from fixtures.
- *
- * Every entry kind is drawn from what it carries; a request is drawn from its
- * `choices` and answered with the one pressed; "Copy" copies an answer's
- * Markdown or a block's code through the page's clipboard, says so only once
- * the write lands, and hands a failed write to the page's root; and a
- * streaming answer's code is coloured only once its fence has closed. How the
- * transcript follows its end is `followScroll.test.tsx`.
+ * A GUI Agent's transcript, drawn from fixtures. How the transcript follows its
+ * end is `followScroll.test.tsx`.
  */
 
 import {
@@ -40,7 +34,7 @@ import {
   requestId,
 } from "../../model/conversation";
 import { draw, entry, fakeActions, topLevel } from "./surface.testKit";
-import { GO_ON_LABEL } from "../../model/noticeWords";
+import { GO_ON_LABEL, COPIED_SHOWN_MS } from "../../model/noticeWords";
 import { shedMotion } from "../motion.testKit";
 import {
   assistant,
@@ -55,8 +49,7 @@ import {
   user,
 } from "./transcripts.fixture";
 import type { Stopped } from "../components/shell/AgentStopped";
-import { COPIED_SHOWN_MS } from "../../model/noticeWords";
-import { readSheet } from "../../../test/sheet";
+import { readSheet, uncommented } from "../../../test/sheet";
 import { COPY_DETAIL_LABEL } from "../../model/notice";
 
 /** A call's status glyph, at its row's end. */
@@ -112,7 +105,7 @@ describe("every entry kind", () => {
     expect(entry("u2").querySelector(".conversation-user")).toHaveTextContent(
       "上限のリセット後に自動送信続けて",
     );
-    expect(entry("u1")).not.toHaveTextContent("Sent automatically");
+    expect(entry("u1")).not.toHaveTextContent("自動送信");
   });
 
   it("draws a message the Agent was given that the person did not send apart from theirs, folded when long", () => {
@@ -141,7 +134,8 @@ describe("every entry kind", () => {
       entry("o2").querySelector(".conversation-other-text")!.textContent;
     const rest = () => entry("o2").querySelector(".conversation-other-rest")!;
     expect(text()).toContain("line 8");
-    // Past the fold, hidden rather than left out: Cmd+F still reaches it.
+    // Past the fold, hidden rather than left out: `find_in_page` still reaches
+    // it.
     expect(rest()).toHaveTextContent("line 9");
     expect(rest()).not.toBeVisible();
     fireEvent.click(
@@ -234,7 +228,7 @@ describe("every entry kind", () => {
     });
     draw(
       foldedTranscript([
-        { type: "session", session: { ...EMPTY_SESSION, cwd: "/work" } },
+        { kind: "session", session: { ...EMPTY_SESSION, cwd: "/work" } },
         entryEvent(assistant("a1", "See [a.ts](src/a.ts#L12).")),
       ]),
       actions,
@@ -322,7 +316,7 @@ describe("every entry kind", () => {
 
   it("says the past is being read, never what the pane is for, until the reader says it is all there", () => {
     const reading = (restoring: boolean, ...events: ConversationEvent[]) =>
-      foldedTranscript([{ type: "restoring", restoring }, ...events]);
+      foldedTranscript([{ kind: "restoring", restoring }, ...events]);
     const { redraw } = draw(reading(true));
     expect(screen.queryByText("エージェントに何をさせますか？")).toBeNull();
     // In the middle of the transcript's place, while nothing else is there.
@@ -332,7 +326,6 @@ describe("every entry kind", () => {
     // Part of the past is drawn: still said, once, at the transcript's end.
     redraw(reading(true, entryEvent(user("u1", "fix the build"))));
     expect(wait()!.parentElement).toHaveClass("conversation-activity-slot");
-    // All of it: the wait is over.
     redraw(reading(false, entryEvent(user("u1", "fix the build"))));
     expect(screen.queryByText("会話を読み込み中…")).toBeNull();
   });
@@ -489,7 +482,6 @@ describe("every entry kind", () => {
       "data:image/png;base64,AAAA",
     );
     expect(strip).toHaveTextContent("ここには表示しない画像: /work/shot.png");
-    // Drawn once: not again inside the folded output.
     expect(
       entry("t1").querySelectorAll("details.conversation-tool img"),
     ).toHaveLength(0);
@@ -612,12 +604,12 @@ describe("every entry kind", () => {
 
   it("draws a compaction under way as a line at the end, which the divider replaces once it is done", () => {
     const running: ConversationEvent = {
-      type: "state",
-      state: { phase: "ready", turn: "running" },
+      kind: "state",
+      state: { kind: "ready", turn: "running" },
     };
     const compacting = foldedTranscript([
       running,
-      { type: "compacting", compacting: true },
+      { kind: "compacting", compacting: true },
     ]);
     const { redraw } = draw(compacting);
     const line = entry("compacting").querySelector(".conversation-compaction");
@@ -626,8 +618,8 @@ describe("every entry kind", () => {
     redraw(
       foldedTranscript([
         running,
-        { type: "compacting", compacting: true },
-        { type: "compacting", compacting: false },
+        { kind: "compacting", compacting: true },
+        { kind: "compacting", compacting: false },
         entryEvent(
           aCompactionEntry({
             id: entryId("c1"),
@@ -725,7 +717,7 @@ describe("every entry kind", () => {
     draw(
       foldedTranscript([
         {
-          type: "pending",
+          kind: "pending",
           pending: [
             held("held:1", "going", true),
             held("held:2", "waiting", false),
@@ -794,7 +786,6 @@ describe("every entry kind", () => {
       /^Denied by auto mode: Modify Shared Resources$/,
     );
     expect(line).toHaveTextContent("changes a shared resource");
-    // On the call, outside its fold.
     expect(line.closest("details.conversation-tool")).toBeNull();
     expect(mark("t1")).toHaveAccessibleName("拒否");
     expect(entry("t2").querySelector(".conversation-tool-denial")).toBeNull();
@@ -865,7 +856,6 @@ describe("every entry kind", () => {
     expect(subagent.querySelector("summary")).toHaveTextContent(
       /Explore.*example-model/,
     );
-    // The children are inside the subagent, not beside it at the top level.
     expect(subagent).toContainElement(entry("inner"));
     expect(subagent).toContainElement(entry("inner-answer"));
     expect(entry("deep")).toContainElement(entry("deepest"));
@@ -912,7 +902,6 @@ describe("every entry kind", () => {
       entry("task").querySelector<HTMLDetailsElement>(
         "details.conversation-subagent",
       )!;
-    // The person closes it while it is still running.
     subagent().open = false;
     fireEvent(subagent(), new Event("toggle"));
     redraw(
@@ -979,7 +968,6 @@ describe("every entry kind", () => {
       ]),
     );
     expect(entry("n1").firstElementChild).toHaveAttribute("data-level", "info");
-    // A notice with no detail offers nothing to copy.
     expect(within(entry("n1")).queryByRole("button")).toBeNull();
     expect(entry("n2")).not.toHaveTextContent("foo");
     expect(entry("n2").querySelector("details")).toBeNull();
@@ -1058,7 +1046,7 @@ describe("every entry kind", () => {
       draw(
         foldedTranscript([
           entryEvent(turnEnd("e1", "failed", { detail: "Limit reached." })),
-          { type: "limit-resume", resume: { kind: "scheduled", at } },
+          { kind: "limit-resume", resume: { kind: "scheduled", at } },
         ]),
       );
       expect(entry("e1")).toHaveTextContent(
@@ -1334,7 +1322,6 @@ describe("streaming", () => {
       ),
     ]);
     const { redraw } = draw(transcript);
-    // Open fence: drawn, plain.
     expect(code("a1")).toHaveLength(1);
     expect(code("a1")[0]).toHaveTextContent("const a = 1;");
     expect(code("a1")[0]).not.toHaveAttribute("data-highlighted");
@@ -1346,7 +1333,6 @@ describe("streaming", () => {
       delta("a1", "```\n\nNext:\n\n```python\nx = 1\n"),
     ]);
     redraw(transcript);
-    // The first fence closed; the second is still open.
     await waitFor(() =>
       expect(code("a1")[0]).toHaveAttribute("data-highlighted", "true"),
     );
@@ -1354,7 +1340,6 @@ describe("streaming", () => {
     expect(code("a1")[1]).toHaveTextContent("x = 1");
     expect(code("a1")[1]).not.toHaveAttribute("data-highlighted");
 
-    // Finished: every block is final, and every block is coloured.
     redraw(
       foldedTranscript([
         entryEvent(
@@ -1389,10 +1374,7 @@ describe("size", () => {
   // The conversation is set in the design language's type scale
   // (`docs/design-language.md`, "Type and icons"): no size of its own, in
   // `em` or in pixels, and no weight written as a number.
-  const sheet = readSheet(join(__dirname, "conversation.css")).replace(
-    /\/\*[\s\S]*?\*\//gu,
-    "",
-  );
+  const sheet = uncommented(readSheet(join(__dirname, "conversation.css")));
 
   it("takes every type size and weight from a token", () => {
     const off = [...sheet.matchAll(/font-(size|weight):\s*([^;]+);/gu)]
@@ -1434,7 +1416,7 @@ describe("a conversation that could not be read", () => {
   };
 
   it("says why where it was waited for, and reads it again when asked", async () => {
-    const again = unread([{ type: "restoring", restoring: true }]);
+    const again = unread([{ kind: "restoring", restoring: true }]);
     await profilesRead();
     const said = screen.getByRole("alert");
     expect(said).toHaveTextContent("会話を読み込めませんでした");
@@ -1464,9 +1446,9 @@ describe("an Agent whose CLI takes no more input", () => {
       foldedTranscript([
         ...events,
         {
-          type: "state",
+          kind: "state",
           state: {
-            phase: "broken",
+            kind: "broken",
             failure: { code: "not_signed_in", detail: "Please run /login" },
           },
         },
@@ -1515,7 +1497,7 @@ describe("an Agent that has not started", () => {
     around: { readonly stopped?: Stopped } = {},
   ) =>
     draw(
-      foldedTranscript([{ type: "state", state: { phase: "connecting" } }]),
+      foldedTranscript([{ kind: "state", state: { kind: "connecting" } }]),
       fakeActions(),
       false,
       "",

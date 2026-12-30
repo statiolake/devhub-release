@@ -1,5 +1,3 @@
-/** What works in the background of a Claude session, as its transcript shows it. */
-
 import { rewindMark } from "../journalMarks.js";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -14,13 +12,13 @@ import {
 	perform,
 	play,
 	result,
-	SESSION,
 	skippedLines,
 	stream,
 	toolResult,
 	toolUse,
 	historyOf,
 	controlAnswer,
+	systemLine,
 } from "./adapter.testKit.js";
 import { ClaudeAdapter } from "./adapter.js";
 import { noticeAccount } from "../noticeAccount.testKit.js";
@@ -377,18 +375,11 @@ describe("a teammate", () => {
 });
 
 describe("what works in the background", () => {
-	function system(
-		subtype: string,
-		fields: Record<string, unknown> = {},
-	): string {
-		return json({ type: "system", subtype, session_id: SESSION, ...fields });
-	}
-
-	/** The CLI's whole list of background tasks, as `background_tasks_changed` prints it. */
+	/** `background_tasks_changed`. */
 	function listed(
 		...tasks: [id: string, type: string, description: string][]
 	): string {
-		return system("background_tasks_changed", {
+		return systemLine("background_tasks_changed", {
 			uuid: `u-${tasks.length}`,
 			tasks: tasks.map(([task_id, task_type, description]) => ({
 				task_id,
@@ -413,7 +404,7 @@ describe("what works in the background", () => {
 		// The CLI prints the list before the task's own start, which names the call.
 		adapter.received(listed(["b1", "local_bash", "Start the dev server"]));
 		adapter.received(
-			system("task_started", {
+			systemLine("task_started", {
 				task_id: "b1",
 				tool_use_id: "toolu_bg",
 				task_type: "local_bash",
@@ -451,7 +442,7 @@ describe("what works in the background", () => {
 			},
 		]);
 		adapter.received(
-			system("task_started", {
+			systemLine("task_started", {
 				task_id: "b1",
 				tool_use_id: "toolu_bg",
 				task_type: "local_bash",
@@ -483,7 +474,7 @@ describe("what works in the background", () => {
 			);
 			adapter.received(listed(["b1", "local_bash", "sleep"]));
 			adapter.received(
-				system("task_started", { task_id: "b1", tool_use_id: "toolu_bg" }),
+				systemLine("task_started", { task_id: "b1", tool_use_id: "toolu_bg" }),
 			);
 			return adapter.transcript.backgroundTasks;
 		};
@@ -510,7 +501,7 @@ describe("what works in the background", () => {
 		);
 		adapter.received(listed(["b1", "local_bash", "Start the dev server"]));
 		adapter.received(
-			system("task_started", { task_id: "b1", tool_use_id: "toolu_bg" }),
+			systemLine("task_started", { task_id: "b1", tool_use_id: "toolu_bg" }),
 		);
 		expect(adapter.transcript.backgroundTasks[0]!.startedAt).toBeUndefined();
 		adapter.received(
@@ -537,16 +528,16 @@ describe("what works in the background", () => {
 		...left: Parameters<typeof listed>
 	): void {
 		adapter.received(
-			system("task_updated", {
+			systemLine("task_updated", {
 				task_id: id,
 				patch: { status: status === "stopped" ? "killed" : status },
 			}),
 		);
-		adapter.received(system("task_notification", { task_id: id, status }));
+		adapter.received(systemLine("task_notification", { task_id: id, status }));
 		adapter.received(listed(...left));
 	}
 	const sessionState = (state: "idle" | "running" | "requires_action") =>
-		system("session_state_changed", { state });
+		systemLine("session_state_changed", { state });
 	const statusOf = (adapter: ClaudeAdapter) =>
 		conversationStatus(adapter.transcript);
 
@@ -617,7 +608,7 @@ describe("what works in the background", () => {
 		const adapter = serverLeftRunning();
 		adapter.received(sessionState("idle"));
 		const list = (...tasks: object[]) =>
-			adapter.received(system("background_tasks_changed", { tasks }));
+			adapter.received(systemLine("background_tasks_changed", { tasks }));
 		const watcher = {
 			task_id: "w1",
 			task_type: "monitor",
@@ -637,7 +628,7 @@ describe("what works in the background", () => {
 		};
 		const end = (id: string) =>
 			adapter.received(
-				system("task_updated", {
+				systemLine("task_updated", {
 					task_id: id,
 					patch: { status: "completed" },
 				}),
@@ -656,7 +647,7 @@ describe("what works in the background", () => {
 		// An older one empties the list before it says how the task ended.
 		adapter.received(listed());
 		adapter.received(
-			system("task_notification", { task_id: "b1", status: "completed" }),
+			systemLine("task_notification", { task_id: "b1", status: "completed" }),
 		);
 		expect(statusOf(adapter)).toBe("background");
 		adapter.received(assistantLine("m2", [{ type: "text", text: "over" }]));
@@ -709,7 +700,6 @@ describe("what works in the background", () => {
 				kind: "teammate",
 				title: "research",
 				call: entryId("tool:toolu_tm"),
-				// `stop_task` is documented for the CLI's own tasks, not teammates.
 				stoppable: { reason: "チームメイトはここからは止められません。" },
 			},
 		]);
@@ -744,7 +734,7 @@ describe("what works in the background", () => {
 		);
 		adapter.received(listed(["b1", "local_bash", "dev server"]));
 		adapter.received(
-			system("task_started", { task_id: "b1", tool_use_id: "toolu_bg" }),
+			systemLine("task_started", { task_id: "b1", tool_use_id: "toolu_bg" }),
 		);
 		adapter.received(result());
 		const plan = adapter.rewind(entryId("user:u-go"));
@@ -765,12 +755,11 @@ describe("what works in the background", () => {
 		expect(written.type).toBe("control_request");
 		expect(written.request).toEqual({ subtype: "stop_task", task_id: "b1" });
 		adapter.received(controlAnswer(written.request_id, {}));
-		// Asked, not done: the task is listed until the CLI says otherwise.
 		expect(adapter.transcript.backgroundTasks.map((task) => task.id)).toEqual([
 			"b1",
 		]);
 		adapter.received(
-			system("task_notification", {
+			systemLine("task_notification", {
 				task_id: "b1",
 				status: "stopped",
 				summary: "Start the dev server",
@@ -812,7 +801,7 @@ describe("what works in the background", () => {
 	it("lists a task that does not say its kind, or its description, by what it does say", () => {
 		const adapter = inTurn();
 		adapter.received(
-			system("background_tasks_changed", {
+			systemLine("background_tasks_changed", {
 				tasks: [
 					{ task_id: "b1", description: "x" },
 					{ task_id: "w1", task_type: "local_workflow" },
@@ -830,13 +819,6 @@ describe("what works in the background", () => {
 });
 
 describe("moving what the turn waits on to the background", () => {
-	function system(
-		subtype: string,
-		fields: Record<string, unknown> = {},
-	): string {
-		return json({ type: "system", subtype, session_id: SESSION, ...fields });
-	}
-
 	/**
 	 * A foreground Bash command past the 2 s after which the CLI registers it
 	 * as a task of its own: `task_started` with `is_backgrounded: false`,
@@ -853,7 +835,7 @@ describe("moving what the turn waits on to the background", () => {
 			]),
 		);
 		adapter.received(
-			system("task_started", {
+			systemLine("task_started", {
 				task_id: "b7",
 				tool_use_id: "toolu_fg",
 				description: "Build the app",
@@ -895,7 +877,7 @@ describe("moving what the turn waits on to the background", () => {
 			]),
 		);
 		adapter.received(
-			system("task_started", {
+			systemLine("task_started", {
 				task_id: "b1",
 				tool_use_id: "toolu_bg",
 				task_type: "local_bash",
@@ -920,14 +902,14 @@ describe("moving what the turn waits on to the background", () => {
 		// What the CLI prints as the command moves: the patch, the list, and
 		// the call's result naming its task.
 		adapter.received(
-			system("task_updated", {
+			systemLine("task_updated", {
 				task_id: "b7",
 				patch: { is_backgrounded: true },
 			}),
 		);
 		expect(adapter.transcript.foregroundTasks).toEqual([]);
 		adapter.received(
-			system("background_tasks_changed", {
+			systemLine("background_tasks_changed", {
 				tasks: [
 					{
 						task_id: "b7",
@@ -962,9 +944,8 @@ describe("moving what the turn waits on to the background", () => {
 		expect(adapter.transcript.backgroundTasks).toMatchObject([
 			{ id: "b7", kind: "shell", call: entryId("tool:toolu_fg") },
 		]);
-		// The turn is not over: it goes on with the call returned.
 		expect(adapter.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "running",
 		});
 	});
@@ -982,7 +963,7 @@ describe("moving what the turn waits on to the background", () => {
 
 		const ended = waitingOnBuild();
 		ended.received(
-			system("task_notification", {
+			systemLine("task_notification", {
 				task_id: "b7",
 				tool_use_id: "toolu_fg",
 				status: "completed",
@@ -1118,10 +1099,6 @@ describe("a Workflow call", () => {
 });
 
 describe("a subagent woken again by SendMessage", () => {
-	function task(subtype: string, fields: Record<string, unknown>): string {
-		return json({ type: "system", subtype, session_id: SESSION, ...fields });
-	}
-
 	/** Launch in the background, fail, wake it with SendMessage, work, finish. */
 	function play(adapter: ClaudeAdapter): string[] {
 		const seen: string[] = [];
@@ -1159,7 +1136,7 @@ describe("a subagent woken again by SendMessage", () => {
 			}),
 		);
 		adapter.received(
-			task("task_notification", {
+			systemLine("task_notification", {
 				task_id: "agent-x",
 				tool_use_id: "toolu_agent",
 				status: "failed",
@@ -1176,7 +1153,7 @@ describe("a subagent woken again by SendMessage", () => {
 			]),
 		);
 		adapter.received(
-			task("task_started", {
+			systemLine("task_started", {
 				task_id: "agent-x",
 				tool_use_id: "toolu_send",
 				task_type: "local_agent",
@@ -1184,7 +1161,7 @@ describe("a subagent woken again by SendMessage", () => {
 			}),
 		);
 		adapter.received(
-			task("background_tasks_changed", {
+			systemLine("background_tasks_changed", {
 				tasks: [
 					{
 						task_id: "agent-x",
@@ -1197,7 +1174,7 @@ describe("a subagent woken again by SendMessage", () => {
 		adapter.received(toolResult("toolu_send", "Message sent."));
 		look();
 		adapter.received(
-			task("task_progress", {
+			systemLine("task_progress", {
 				task_id: "agent-x",
 				tool_use_id: "toolu_send",
 				description: "Survey",
@@ -1205,14 +1182,14 @@ describe("a subagent woken again by SendMessage", () => {
 		);
 		look();
 		adapter.received(
-			task("task_notification", {
+			systemLine("task_notification", {
 				task_id: "agent-x",
 				tool_use_id: "toolu_send",
 				status: "completed",
 				summary: "Done this time.",
 			}),
 		);
-		adapter.received(task("background_tasks_changed", { tasks: [] }));
+		adapter.received(systemLine("background_tasks_changed", { tasks: [] }));
 		look();
 		return seen;
 	}
@@ -1235,10 +1212,6 @@ describe("a subagent woken again by SendMessage", () => {
 });
 
 describe("a subagent whose Agent call this transcript never drew", () => {
-	function task(subtype: string, fields: Record<string, unknown>): string {
-		return json({ type: "system", subtype, session_id: SESSION, ...fields });
-	}
-
 	/**
 	 * The shape seen: the Agent call that started "agent-old" is not in what
 	 * DevHub read (it came before the history drawn, or a rewind cut it), and
@@ -1252,7 +1225,7 @@ describe("a subagent whose Agent call this transcript never drew", () => {
 					message: "one more thing",
 				}),
 			]),
-			task("task_started", {
+			systemLine("task_started", {
 				task_id: "agent-old",
 				tool_use_id: "toolu_send",
 				task_type: "local_agent",
@@ -1290,7 +1263,7 @@ describe("a subagent whose Agent call this transcript never drew", () => {
 				[{ type: "text", text: "Found it." }],
 				"toolu_earlier",
 			),
-			task("task_notification", {
+			systemLine("task_notification", {
 				task_id: "agent-old",
 				tool_use_id: "toolu_send",
 				status: "completed",
@@ -1348,10 +1321,9 @@ describe("a Workflow run with many background subagents", () => {
 
 	it("is followed to the end, and the next turn works as ever", () => {
 		const adapter = new ClaudeAdapter("boot");
-		// Every line taken: none throws, none leaves the adapter spent.
 		expect(() => play(adapter, LINES)).not.toThrow();
 		const { transcript } = adapter;
-		expect(transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(transcript.state).toEqual({ kind: "ready", turn: "none" });
 		const ends = transcript.entries.filter((each) => each.kind === "turn-end");
 		expect(
 			ends.map((each) => each.kind === "turn-end" && each.outcome),
@@ -1373,7 +1345,6 @@ describe("a Workflow run with many background subagents", () => {
 		}
 		// The workflow's task listed once, with no description of its own.
 		expect(listed).toContainEqual(["wf_1"]);
-		// The workflow ended with its notification.
 		expect(entry(adapter, "tool:toolu_wf")).toMatchObject({
 			status: "succeeded",
 		});

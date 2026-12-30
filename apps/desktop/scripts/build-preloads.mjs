@@ -10,9 +10,11 @@
  *
  * Which preload a window is loaded with is what decides what its page can
  * spell — see `ipc/contract.ts` and `main/shell/bootstrapShell.ts`.
+ *
+ * `buildPreload` is exported for the browser's test, which builds a tab's.
  */
 
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { writeFileSync } from "node:fs";
 import { build } from "vite";
 import { COMMONJS_PACKAGE_JSON, layout } from "./targets.mjs";
@@ -27,18 +29,18 @@ const PAGES = [
 // Not a page of DevHub's: a browser tab's page, somebody else's document,
 // whose one preload gives it back Chromium's own `prompt`
 // (`src/preload/tabPage.ts`, `main/browser/pagePolicy.ts`).
-const TAB = "tabPage";
+export const TAB = "tabPage";
 const root = fileURLToPath(new URL("..", import.meta.url));
 
-for (const [index, page] of [...PAGES, TAB].entries()) {
-  await build({
+/** Bundles `src/preload/<page>.ts` into `outDir` (beneath `apps/desktop`), which `clears` empties first. */
+export const buildPreload = (page, outDir, clears = false) =>
+  build({
     root,
     configFile: false,
     logLevel: "warn",
     build: {
-      outDir: layout.built.preloads,
-      // Cleared once, by the first build; the rest add to it.
-      emptyOutDir: index === 0,
+      outDir,
+      emptyOutDir: clears,
       lib: {
         entry: `src/preload/${page}.ts`,
         formats: ["cjs"],
@@ -53,11 +55,15 @@ for (const [index, page] of [...PAGES, TAB].entries()) {
       minify: false,
     },
   });
-}
 
-// A renderer that loads its preload with Node's `require` (an unsandboxed one)
-// fails on the first `require` of one read as an ES module.
-writeFileSync(
-  `${root}/${layout.built.preloads}/package.json`,
-  COMMONJS_PACKAGE_JSON,
-);
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  // Cleared once, by the first build; the rest add to it.
+  for (const [index, page] of [...PAGES, TAB].entries())
+    await buildPreload(page, layout.built.preloads, index === 0);
+  // A renderer that loads its preload with Node's `require` (an unsandboxed one)
+  // fails on the first `require` of one read as an ES module.
+  writeFileSync(
+    `${root}/${layout.built.preloads}/package.json`,
+    COMMONJS_PACKAGE_JSON,
+  );
+}

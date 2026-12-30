@@ -3,7 +3,7 @@
 /** A right-click on a pane's handle: what its page can be asked for from there. */
 
 import { nextMoment } from "../../model/waiting.testKit";
-import { anAgentId, aPageId } from "../../model/ids.testKit";
+import { anAgentId, aPaneId } from "../../model/ids.testKit";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -21,7 +21,7 @@ afterEach(() => {
 function handle(menu?: readonly RowMenuItem[]) {
   const { container } = render(
     <PaneHandle
-      pane={aPageId("p1")}
+      pane={aPaneId("p1")}
       style={{}}
       near
       beneath={undefined}

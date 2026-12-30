@@ -1,16 +1,4 @@
-/**
- * Macros (`docs/editor.md` "Marks, jumps, macros"): `q{reg}` records the keys
- * typed (each IME commit as its text) and `q` stores them in the register as
- * charwise text in Vim notation, `qA` appending. `@{reg}` runs a register's
- * text as keys, `[count]` times, stopping at the first command that fails;
- * `@@` is the register last run, `Q` (Neovim) the one last recorded, `@:`
- * the last ex line (the register `":`). In visual mode `@{reg}` runs once on
- * each selected line, like `:'<,'>normal @{reg}`. A macro runs once with
- * all the cursors: each command in it acts on all of them.
- *
- * The engine does the recording and `feedKeys` (`ChangeContext`); the keys
- * a macro runs are not recorded again.
- */
+/** Macros (`docs/editor.md` "Marks, jumps, macros"). */
 
 import { keysOfText, textOfKeys } from "../keys";
 import { valueText, textValue } from "../registers";
@@ -36,13 +24,12 @@ export const lastRecorded = defineState<string | undefined>({
   init: () => undefined,
 });
 
-/** The registers `q` records into (`:help q`): letters, digits and `"`. */
+/** What `q` records into (`:help q`). */
 const RECORDABLE = /^[a-zA-Z0-9"]$/u;
 
 /**
- * What `@{char}` and `:@{char}` run: the register (`@` is the one last run)
- * and its text, noted as the one last run. Nothing, and the reason said,
- * where there is none to run.
+ * What `@{char}` and `:@{char}` run, noted as the one last run. Nothing, and
+ * the reason said, where there is none to run.
  */
 export function registerToRun(
   ctx: ChangeContext,
@@ -68,10 +55,7 @@ export function registerToRun(
   return { name, value };
 }
 
-/**
- * How register `char` runs `count` times, as one undo step, stopping at the
- * first command that fails. The run is false, and the command failed, then.
- */
+/** How register `char` runs `count` times, as one undo step. */
 function macroOf(
   ctx: ChangeContext,
   char: string,
@@ -81,7 +65,7 @@ function macroOf(
   if (found === undefined) return undefined;
   let once: () => boolean;
   if (found.name === ":") {
-    const line = found.value.values.flat().join("\n");
+    const line = valueText(found.value);
     once = () => ctx.runEx(line);
   } else {
     let keys: readonly Key[];
@@ -117,7 +101,7 @@ export const record = defineAction({
     if (register !== undefined) {
       const keys = ctx.stopRecording();
       const text = textOfKeys(keys);
-      ctx.registers.yank(register, textValue(text));
+      ctx.registers.record(register, textValue(text));
       ctx.set(lastRecorded, register);
       return;
     }

@@ -23,7 +23,6 @@ export const APP_ROOT = join(
 	"..",
 );
 
-/** The `devhub` command's builds (`build:devhub-cli`), one for each platform. */
 export const CLI_BUILDS = join(APP_ROOT, layout.cli);
 
 /**
@@ -40,7 +39,6 @@ export function cliBinaryPath(
 /** The tools DevHub delivers to a host, and their manifest (`scripts/fetch-binaries.mjs`). */
 export const HOST_TOOLS = join(APP_ROOT, layout.hostTools);
 
-/** A helper `apps/desktop/scripts/build-native.mjs` built. */
 export function nativeHelperPath(helper: keyof typeof layout.helpers): string {
 	return join(APP_ROOT, layout.native, layout.helpers[helper]);
 }
@@ -53,9 +51,8 @@ export function builtPath(part: BuiltPart, ...inside: string[]): string {
 }
 
 /**
- * A page's preload: one bundle each, named after the page. Which one a page is
- * loaded with decides what that page can spell: `ipc/contract.ts` has the
- * bridges, `scripts/build-preloads.mjs` why they are a bundle each.
+ * One bundle for each page, named after it (`scripts/build-preloads.mjs` says
+ * why); its bridges are in `ipc/contract.ts`.
  */
 export function preloadPath(page: string): string {
 	return builtPath("preloads", `${page}.js`);
@@ -70,7 +67,6 @@ export function preloadPath(page: string): string {
  */
 export type BuiltTool = keyof typeof layout.programs;
 
-/** The bundled tools whose row has `Place`. */
 type ToolFor<Place extends string> = {
 	[Tool in BuiltTool]: (typeof layout.programs)[Tool] extends Record<
 		Place,
@@ -80,13 +76,10 @@ type ToolFor<Place extends string> = {
 		: never;
 }[BuiltTool];
 
-/** A bundled tool a host is given. */
 export type HostBuiltTool = ToolFor<"hosts">;
 
-/** A bundled tool this machine runs. */
 export type OwnTool = ToolFor<"here">;
 
-/** Where a tool's program is in what its tarball holds. */
 export function programInTool(tool: BuiltTool): string {
 	return layout.programs[tool].path;
 }
@@ -96,7 +89,6 @@ export function builtProgramPath(tool: OwnTool, appRoot = APP_ROOT): string {
 	return join(appRoot, layout.tools, tool, programInTool(tool));
 }
 
-/** That program when it is there and executable; `undefined` when not. */
 export function builtProgram(
 	tool: OwnTool,
 	appRoot = APP_ROOT,
@@ -105,10 +97,8 @@ export function builtProgram(
 	return isRunnable(path) ? path : undefined;
 }
 
-/** The speech recogniser's two programs, in the folder that has them (`voice/whisper.ts`). */
 export const SPEECH_PROGRAMS = layout.speech;
 
-/** That folder: in the packaged app, then where a checkout's build leaves it. */
 export function speechDirectories(appRoot: string): readonly string[] {
 	const { packaged, checkout } = layout.speechIn;
 	return [join(appRoot, packaged), join(appRoot, checkout)];

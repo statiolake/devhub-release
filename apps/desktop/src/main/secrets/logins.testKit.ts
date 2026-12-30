@@ -1,5 +1,3 @@
-/** A whole one of what `main/secrets/logins.ts` declares, for the tests that make them. */
-
 import type { LoginEntry } from "./logins.js";
 
 /** A whole `LoginEntry`: a test names what its case is about. */

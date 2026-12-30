@@ -1,23 +1,15 @@
 // @vitest-environment jsdom
 
-/**
- * The dialog: what is asked that is not a choice from a list. Return takes
- * the default button, and where an answer destroys something the default
- * is the safe one; the default button is the last.
- */
-
 import { COMMAND_HELD } from "../../../model/keyPress.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Dialog, type DialogProps } from "./Dialog";
 import { isTestSupport } from "../../../model/testSupport.testKit";
 import { Refusal } from "../../../model/refusal";
-import { readSheet } from "../../../../test/sheet";
-
-/** The platform's `field:submit` chord: Command on the Mac, Control off it. */
+import { join } from "node:path";
+import { bodyFor, readSheet } from "../../../../test/sheet";
 
 afterEach(() => {
   cleanup();
@@ -41,11 +33,6 @@ function ask(overrides: Partial<DialogProps> = {}) {
 
 const names = () => screen.getAllByRole("button").map((one) => one.textContent);
 
-/**
- * The order of answers is the primitive's (`Answers.tsx`,
- * `docs/design-language.md`, "The order of answers"): a caller names roles,
- * and whatever order it names them in, the buttons stand the same.
- */
 describe("the order of a dialog's answers, by role", () => {
   const go = { id: "go", label: "進む" };
   const other = { id: "other", label: "別の進み方" };
@@ -216,14 +203,8 @@ describe("a key that was pressed for something else", () => {
 });
 
 describe("the dialog's sheet", () => {
-  const css = readSheet(
-    resolve(process.cwd(), "src/shell/styles/macos.css"),
-  ).replace(/\/\*[\s\S]*?\*\//g, "");
-  const rule = (selector: string) => {
-    for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g))
-      if (selectors!.trim() === selector) return body!.replace(/\s+/g, " ");
-    throw new Error(`no rule for ${selector}`);
-  };
+  const css = readSheet("src/shell/styles/macos.css");
+  const rule = (selector: string) => bodyFor(css, selector);
 
   it("is 440 wide under the title bar, and in a short window scrolls whole", () => {
     const dialog = rule(".mac-dialog");
@@ -246,9 +227,6 @@ describe("the dialog's sheet", () => {
     expect(rule(".picker-layer")).not.toContain("background");
   });
 
-  // The sheet host is gone: a list is a picker and a question is a dialog,
-  // each in the window's float host. Nothing draws a sheet, a scrim or an
-  // alert of the old kind, or asks for the old host.
   it("no module mounts a sheet", () => {
     const sources = (directory: string): string[] =>
       readdirSync(directory, { withFileTypes: true }).flatMap((each) => {
@@ -337,8 +315,6 @@ describe("a dialog's field and an answer that fails", () => {
     const send = screen.getByRole("button", { name: "送信" });
     send.focus();
     fireEvent.click(send);
-    // Busy while it is being carried out: nothing is taken twice, and the
-    // keyboard stays, for Escape once it is refused.
     fireEvent.click(send);
     expect(onChoose).toHaveBeenCalledTimes(1);
     expect(send).toHaveAttribute("aria-busy", "true");
@@ -347,7 +323,6 @@ describe("a dialog's field and an answer that fails", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "送信できませんでした。",
     );
-    // One line either way: the failure is in the note's place.
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByLabelText("メッセージ")).toHaveValue("hello");
     expect(screen.getByRole("button", { name: "送信" })).toBeEnabled();

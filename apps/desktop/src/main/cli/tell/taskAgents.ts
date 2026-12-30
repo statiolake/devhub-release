@@ -1,13 +1,9 @@
-/**
- * The Agents a task holds, by the name a command gives one.
- */
-
 import { listed } from "../../../model/cutText.js";
 import { severalNamed } from "../../../model/severalNamed.js";
 import { named } from "../../../model/idNames.js";
 import type { AgentId } from "../../../model/ids.js";
 import type { TellPorts } from "./ports.js";
-import { taskMark, type TaskId } from "../../../model/orchestrationIds.js";
+import { taskMark } from "../../../model/orchestrationNumbers.js";
 import type { TellCall } from "./call.js";
 import type { Task } from "../../../model/tasks.js";
 import { agentNow } from "../../../model/taskAgents.js";
@@ -38,35 +34,28 @@ function heldAgents(
 export function boundAgentId(
 	ports: Ports,
 	call: TellCall,
-	taskId: TaskId,
+	task: Task,
 	name: string,
 ): AgentId {
-	const held = heldAgents(ports, call.task(taskId), name);
+	const held = heldAgents(ports, task, name);
 	return held.length === 1 ? held[0]!.id : call.agent(name).id;
 }
 
 /**
- * An agent named as `task unbind` takes it: one the task's record holds,
- * open or not. The record is what is being
- * edited, so the agent need not be live (a closed fork stays bound).
+ * One the task's record holds, open or not: the record is what is being edited
+ * (a closed fork stays bound).
  */
-export function boundAgentOf(
-	ports: Ports,
-	call: TellCall,
-	taskId: TaskId,
-	name: string,
-): AgentId {
-	const task = call.task(taskId);
+export function boundAgentOf(ports: Ports, task: Task, name: string): AgentId {
 	const bound = heldAgents(ports, task, name);
 	if (bound.length === 1) return bound[0]!.id;
 	throw new Refusal(
 		bound.length === 0
-			? `${JSON.stringify(name)} は ${taskMark(taskId)} のエージェントではありません (エージェント: ${listed(
+			? `${JSON.stringify(name)} は ${taskMark(task.number)} のエージェントではありません (エージェント: ${listed(
 					ports.orchestrator.members.agentsOf(task).map((one) => one.id),
 				)})。`
 			: severalNamed(
 					JSON.stringify(name),
-					`${taskMark(taskId)} のエージェント ${String(bound.length)} 体`,
+					`${taskMark(task.number)} のエージェント ${String(bound.length)} 体`,
 					bound.map((one) => one.id).join(", "),
 				),
 	);

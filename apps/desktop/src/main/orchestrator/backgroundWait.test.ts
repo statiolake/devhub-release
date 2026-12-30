@@ -3,7 +3,6 @@ import { anAgentId } from "../../model/ids.testKit.js";
 import type { RunningWork } from "../../model/runningWork.js";
 import {
 	BACKGROUND_WAIT_MS,
-	NO_BACKGROUND_WAIT,
 	SessionWork,
 	stoppedMessage,
 } from "./backgroundWait.js";
@@ -51,9 +50,11 @@ describe("SessionWork", () => {
 describe("the rule", () => {
 	it("is in the charter alone: a fork inherits it, its message repeats nothing", () => {
 		const delivery = { texts: ["x"], events: [] };
-		expect(charterFor("fork", "devhub")).toContain(NO_BACKGROUND_WAIT);
+		expect(charterFor("fork", "devhub")).toContain(
+			"**長い処理をしない・待たない**",
+		);
 		expect(forkMessage(delivery, anAgentId("o"))).not.toContain(
-			NO_BACKGROUND_WAIT,
+			"**長い処理をしない・待たない**",
 		);
 	});
 

@@ -1,14 +1,3 @@
-/**
- * A page's `toolbar` and `empty`: buttons and selects with their key
- * hints, in VS Code's look (a view's title actions, `viewsWelcome`), the UI
- * font; an `empty` says what its area is without: nothing to show, a wait,
- * or a failure (`state`), each the one drawing of it (`SurfaceState.tsx`).
- * They take the keys as the model says (`stripKey`): `h` and `l` move
- * between the items, `<CR>` presses; a button's `key` works wherever the
- * page has the keys. A disabled button says why in its tooltip. A press with
- * the mouse is the same as `<CR>` on it.
- */
-
 import type {
   EmptyNode,
   ToolbarNode,
@@ -19,25 +8,25 @@ import {
   Waiting,
 } from "../../../shell/components/shell/SurfaceState";
 import { PageButton } from "./PageButton";
-import { stripItems, type StripItem } from "./model";
+import { stripItems, type StripItem, buttonKey } from "./model";
 import { chosenLabel } from "./formModel";
 import { PageIcon } from "./PageIcon";
 import { toneStyle } from "./tone";
 import type { NodeViewProps } from "./surface";
 
 function StripButton({
+  page,
+  region,
   item,
   index,
   focused,
   quiet,
-  press,
-}: {
+}: Pick<NodeViewProps<unknown>, "page" | "region"> & {
   readonly item: StripItem;
   readonly index: number;
   readonly focused: boolean;
   /** In a toolbar: no fill until the pointer is on it. */
   readonly quiet: boolean;
-  readonly press: (index: number) => void;
 }) {
   return (
     <PageButton
@@ -47,7 +36,7 @@ function StripButton({
       aria-haspopup={item.kind === "select" ? "listbox" : undefined}
       data-focused={focused ? "" : undefined}
       onClick={() => {
-        press(index);
+        page.pressStrip(region, index);
       }}
     >
       {item.kind === "select" ? (
@@ -67,9 +56,8 @@ function StripButton({
   );
 }
 
-/** What tells an item from the others of its strip: two buttons may do one action. */
 function stripKey(item: StripItem, at: number): string {
-  return item.kind === "select" ? item.id : `${item.action}-${String(at)}`;
+  return item.kind === "select" ? item.id : buttonKey(item.action, at);
 }
 
 export function Toolbar({
@@ -97,13 +85,12 @@ export function Toolbar({
         return (
           <StripButton
             key={stripKey(item, position)}
+            page={page}
+            region={region}
             item={item}
             index={index}
             focused={focused === index}
             quiet
-            press={(i) => {
-              page.pressStrip(region, i);
-            }}
           />
         );
       })}
@@ -123,21 +110,20 @@ export function EmptyView({
     node.title === undefined
       ? { title: node.message }
       : { title: node.title, message: node.message };
-  // The page has the keys and gives them to a button, so the buttons are
-  // the toolbar's, under the state's words.
+  // The page has the keys and gives them to a button, so the buttons are the
+  // toolbar's, under the state's words.
   const answers =
     items.length === 0 ? null : (
       <div className="mac-toolbar mac-empty-actions" role="toolbar">
         {items.map((item, index) => (
           <StripButton
             key={stripKey(item, index)}
+            page={page}
+            region={region}
             item={item}
             index={index}
             focused={focused === index}
             quiet={false}
-            press={(i) => {
-              page.pressStrip(region, i);
-            }}
           />
         ))}
       </div>

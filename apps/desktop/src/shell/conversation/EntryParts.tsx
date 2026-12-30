@@ -1,8 +1,3 @@
-/**
- * The pieces a tool call and a request are drawn from: JSON as it came off the
- * wire, an image, a tool's output.
- */
-
 import { named } from "../components/named";
 import { dataUrl } from "../../model/bytes";
 import { exitCodeWords } from "../../model/endedWords";
@@ -50,16 +45,9 @@ const placeAlt = (image: ImageRef, caption: string | undefined): string =>
   caption ?? (image.source.kind === "url" ? "" : image.label);
 
 /**
- * A picture where an answer, a message or a question shows one: a
- * thumbnail at its one size, always (the person: 「拡大した画像を縮小でき
- * ない、というかインラインで拡大せずポップアップで拡大表示でよい」). A click
- * on it, or Return with it focused, opens it in a lightbox over the page —
- * filling the window, past its own size if the window is larger; a click
- * there shows its own pixels, scrolled to pan, and back — and Esc, the
- * close button, a click outside, Back or Forward closes it, the focus back
- * on the thumbnail. Its right-click
- * offers Open, Copy Image and Save Image. Given `onOpen`, the row it is in
- * opens it (`ImageStrip`: ←/→ step between the row's pictures).
+ * A picture where an answer, a message or a question shows one: a thumbnail at
+ * its one size, always; it is enlarged in a lightbox over the page
+ * (`Lightbox.tsx`), never in place.
  */
 export function ImageView({
   image,
@@ -69,7 +57,6 @@ export function ImageView({
   readonly image: ImageRef;
   /** What it shows, in words: an escalation attachment's `=CAPTION`. */
   readonly caption?: string;
-  /** Opens it in its row's lightbox; absent, its own. */
   readonly onOpen?: () => void;
 }) {
   const { enlarged, enlarge, close } = useEnlarged();
@@ -115,19 +102,13 @@ export function ImageView({
   );
 }
 
-/**
- * Images in a row of thumbnails, each opening in a lightbox where ←/→ step
- * through the row: what a message was sent with, what a tool gave back, and
- * an escalation's `--attach` pictures (`EscalationAttachments`), each under
- * its caption.
- */
+/** Images in a row of thumbnails, whose lightbox steps through the row. */
 export function ImageStrip({
   images,
   captions,
   label,
 }: {
   readonly images: readonly ImageRef[];
-  /** Each image's caption, by index, where it has one. */
   readonly captions?: readonly (string | undefined)[];
   /** The row's accessible name, when it is a section of its own. */
   readonly label?: string;

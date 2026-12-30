@@ -4,8 +4,7 @@
  * and tells the person. Its group chat is `group.ts`'s.
  */
 
-import type { BrowserTabId } from "../model/browserTabId.js";
-import type { WorkspaceId } from "../model/ids.js";
+import type { PageId, WorkspaceId } from "../model/ids.js";
 import type {
 	PageAddress,
 	PageDialogAsk,
@@ -27,7 +26,7 @@ import {
 	text,
 	whole,
 	wording,
-	browserTabId,
+	page,
 } from "./takes.js";
 import {
 	quickPickRequest,
@@ -38,7 +37,6 @@ import type { PickedElement } from "../../../../packages/extension-api/devhub.js
 
 export const NO_COMMENTS_TO = "送信先が決まりません。";
 
-/** A download, as the browser pane draws it. */
 export interface BrowserDownloadWire {
 	readonly id: number;
 	readonly name: string;
@@ -49,20 +47,18 @@ export interface BrowserDownloadWire {
 	readonly waiting?: true;
 }
 
-/** A Workspace's browser, as its page host's toolbar draws it. */
 export interface BrowserChromeWire extends ShownBrowser, BrowserHold {
-	/** What an Agent asked the person, and which Agent, by name, while it waits for the hand-back. */
+	/** While the Agent waits for the hand-back; `by`: its name. */
 	readonly ask?: { readonly by: string; readonly text: string };
-	/** The question a page asks, for the person only. */
+	/** For the person only. */
 	readonly prompt?: BrowserPromptWire;
 	readonly downloads: readonly BrowserDownloadWire[];
-	/** The person's comments on elements of the pages, waiting to be sent (`docs/browser.md`, "Comments on a page"). */
+	/** Waiting to be sent (`docs/browser.md`, "Comments on a page"). */
 	readonly comments?: BrowserCommentsWire;
 }
 
 /**
- * A question a browser pane draws over its page: what it is about, and its
- * answers, each with its word. The first goes on (an alert's OK is its only
+ * Drawn over the page. The first answer goes on (an alert's OK is its only
  * one).
  */
 export interface BrowserPromptWire {
@@ -85,22 +81,19 @@ export type BrowserPromptSubject =
 	| BrowserDialogSubject;
 
 /**
- * A page's JavaScript dialog (`alert`, `confirm`, `prompt`) or its ask to
- * stay as it is left (`beforeunload`), as the pane's question
- * (`main/browser/pageDialogs.ts`): never a native box. Answered here by the
- * person, or by the Agent whose page it is, whichever comes first.
+ * A page's JavaScript dialog or its ask to stay as it is left, as the pane's
+ * question (`main/browser/pageDialogs.ts`). Answered here by the person, or by
+ * the Agent whose page it is, whichever comes first.
  */
 export interface BrowserDialogSubject extends PageDialogAsk {
 	readonly kind: "dialog";
-	/** The Agent whose page it is, by name: it may answer it too. */
+	/** The Agent whose page it is, by name. */
 	readonly agent?: string;
 }
 
-/** What to do where no Agent is the one the comments go to. */
 export const CHOOSE_COMMENTS_TO =
 	"会話のできるエージェントを始めるか、送る相手を一度選んでください";
 
-/** The comments drawer under the toolbar. */
 export interface BrowserCommentsWire {
 	/** Picking an element in the tab in front: hover highlights, a click adds a comment, Esc stops. */
 	readonly picking: boolean;
@@ -131,7 +124,6 @@ export interface BrowserCommentWire
 	readonly where: "here" | "undrawn" | "gone" | "unreachable" | "elsewhere";
 }
 
-/** What a Workspace's browser panes draw: its browser's chrome (`BrowserPage`). */
 export interface PageHostWire {
 	readonly workspaceId: WorkspaceId;
 	readonly browser: BrowserChromeWire;
@@ -146,9 +138,9 @@ export interface PageHostWire {
  */
 const hostAction = kinds("kind", {
 	navigate: { url: text },
-	"select-tab": { id: browserTabId },
-	"close-tab": { id: browserTabId },
-	"move-tab": { id: browserTabId, index: whole },
+	"select-tab": { pageId: page },
+	"close-tab": { pageId: page },
+	"move-tab": { pageId: page, index: whole },
 	"take-over": {},
 	/** `words`: what the Agent is told with it, if anything. */
 	"hand-back": { words: optional(text) },
@@ -157,9 +149,9 @@ const hostAction = kinds("kind", {
 	"answer-prompt": { id: text, word: text, text: optional(text) },
 	"show-download": { id: whole },
 	"focus-page": {},
-	/** The find bar over a tab's page; an empty query ends it. */
-	find: { id: browserTabId, query: text, caseSensitive: flag },
-	"find-step": { id: browserTabId, delta: oneOf(1, -1) },
+	/** An empty query ends it. */
+	find: { pageId: page, query: text, caseSensitive: flag },
+	"find-step": { pageId: page, delta: oneOf(1, -1) },
 	"comment-edit": { id: text, text },
 	"comment-remove": { id: text },
 	/** Send every comment to the Agent, with the words as the drawer has them now. */
@@ -167,13 +159,11 @@ const hostAction = kinds("kind", {
 });
 export type PageHostAction = Taken<typeof hostAction>;
 
-/** A page DevHub already holds, offered while an address is typed. */
 export interface KnownAddressWire extends PageAddress {
 	/** Another tab is on it, a tab went through it (its Back and Forward), or a tab on it was closed. */
 	readonly from: "open" | "trail" | "closed";
 }
 
-/** What a page host's browser panes draw, and what the person did on them. */
 export const PAGE_HOST_CALLS = family(
 	"pageHost",
 	{
@@ -182,33 +172,23 @@ export const PAGE_HOST_CALLS = family(
 			heard: takes(["action", hostAction]),
 		}),
 		/** The pages a tab's address offers while one is typed, the likeliest first. */
-		getKnownAddresses: call<(tab: BrowserTabId) => readonly KnownAddressWire[]>(
-			{
-				heard: takes(["tab", browserTabId]),
-			},
-		),
-		/** `Cmd+L` from the page: put the keys in the address. */
+		getKnownAddresses: call<(pageId: PageId) => readonly KnownAddressWire[]>({
+			heard: takes(["pageId", page]),
+		}),
+		/** `browser_focus_address` from the page: put the keys in the address. */
 		onFocusAddress: push<undefined>(),
 	},
 	"pageHost",
 );
 
-/** What an extension's page in a page host asks and tells the person. */
 export const PAGE_HOST_PAGE_CALLS = family(
 	"pageHostPage",
 	{
-		/**
-		 * Its question in the quick pick (a row's menu, `g?`): the row's index,
-		 * the text typed, or -1 when cancelled.
-		 */
+		/** A row's menu's, or `g?`'s: answered as `askEditor` is (`ipc/editor.ts`). */
 		askPage: call<(request: QuickPickRequestWire) => number | string>({
 			heard: takes(["request", quickPickRequest]),
 		}),
-		/**
-		 * What a view of it tells the person (a search that went round, a
-		 * change refused in a read-only view): a notice, as everything DevHub
-		 * says is.
-		 */
+		/** A search that went round, a change refused in a read-only view. */
 		tellPage: call<(said: Wording) => void>({
 			heard: takes(["said", wording]),
 		}),

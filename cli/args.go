@@ -6,7 +6,6 @@ import (
 	"strings"
 )
 
-// Usage is what `devhub --help` prints.
 const Usage = `devhub — 動いている DevHub をターミナルから操作します。
 
 使い方:
@@ -46,12 +45,8 @@ const Usage = `devhub — 動いている DevHub をターミナルから操作�
                                    とメモリ、DevHub がポーリングする頻度) を
                                    JSON で出力します。率を出すには、間隔が
                                    分かっている 2 回の読み取りを比べてください
-  devhub --tell <subcommand> ...   ウインドウでできることを DevHub に頼みます:
-                                   ワークスペースとエージェントの一覧、
-                                   ワークスペースを開く、エージェントの起動、
-                                   Issue を渡す、エージェントを読む・送る・
-                                   答える。全部は 'devhub --tell help' で
-                                   見られます
+  devhub --tell <subcommand> ...   ウインドウでできることを DevHub に頼みます。
+                                   全部は 'devhub --tell help' で見られます
   devhub toolchain -- <cmd> [args...]
                                    今いるフォルダを含むワークスペースの
                                    ツールチェーンでコマンドを実行します:
@@ -72,10 +67,9 @@ const Usage = `devhub — 動いている DevHub をターミナルから操作�
 このコマンドは制御ソケットで DevHub と話します。DevHub が動いていなければ
 先に起動し、そのあと頼まれたことをします。`
 
-// Hint follows every refusal, so nobody has to guess where the list is.
+// Hint follows every refusal.
 const Hint = "devhub に渡せるものは 'devhub --help' で見られます。"
 
-// Kind is what the arguments asked for.
 type Kind int
 
 const (
@@ -97,7 +91,6 @@ type Position struct {
 	Column int `json:"column"`
 }
 
-// Command is one parsed command line.
 type Command struct {
 	Kind     Kind
 	Message  string    // KindInvalid
@@ -110,9 +103,8 @@ type Command struct {
 
 func invalid(message string) Command { return Command{Kind: KindInvalid, Message: message} }
 
-// ParseArguments reads the command line:
-// `--tell` first takes the rest verbatim (the app parses it), `--agent` must
-// come first, and everything else is gathered in any order.
+// ParseArguments reads the command line. `--tell` and `--agent` are read only
+// as the first word; everything else is gathered in any order.
 func ParseArguments(argv []string) Command {
 	if len(argv) > 0 && argv[0] == "--tell" {
 		return Command{Kind: KindTell, Args: append([]string{}, argv[1:]...)}
@@ -133,10 +125,7 @@ func ParseArguments(argv []string) Command {
 	return parseOptions(args)
 }
 
-// AsksForHelp is the one rule for help, as `--tell`'s words read it in the
-// app (apps/desktop/src/model/argumentWords.ts): `--help` or `-h` before any `--`
-// is help wherever it stands, never an argument. After `--` the words are
-// the agent's or the toolchain command's.
+// AsksForHelp is the one rule for help (docs/devhub-cli.md, "Words").
 func AsksForHelp(argv []string) bool {
 	for _, arg := range argv {
 		if arg == "--" {
@@ -288,9 +277,8 @@ func ParseFileAndPosition(spec string) (string, *Position, error) {
 	return *path, position, nil
 }
 
-// jsNumber is JavaScript's Number(segment) followed by isFinite: what a
-// segment of `devhub -g`'s <path>:<line>:<column> is a number by (an empty
-// one is 0, not a path).
+// jsNumber is JavaScript's Number(segment) followed by isFinite: an empty
+// segment is 0, not a path.
 func jsNumber(segment string) (float64, bool) {
 	trimmed := strings.TrimSpace(segment)
 	if trimmed == "" {

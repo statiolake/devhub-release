@@ -13,11 +13,8 @@ import type { PageAddress } from "../../model/browserStates.js";
 import { COPY_PERMISSION } from "../shell/defaultPermissions.js";
 import { joined } from "../../model/japaneseSpacing.js";
 import { ALL_A_SITE_LEFT, siteCalled } from "../../model/site.js";
-import {
-	browserTabAfter,
-	type BrowserTabId,
-} from "../../model/browserTabId.js";
-import type { AgentId, WorkspaceId } from "../../model/ids.js";
+import type { PageId, AgentId, WorkspaceId } from "../../model/ids.js";
+import type { PageOf } from "../../model/page.js";
 import { commandLabel } from "../../model/commands.js";
 import type { NavigationDirection } from "../../model/navigationHistory.js";
 import {
@@ -51,7 +48,7 @@ import { isHtmlFile } from "../../model/fileOpeners.js";
 import type { AgentGrant } from "../../model/grants.js";
 import type { ClosedWebPage } from "../../model/recentlyClosed.js";
 import { Refusal } from "../../model/refusal.js";
-import { webAddress } from "../../model/outsideLinks.js";
+import { webAddress, pageOutside } from "../../model/outsideLinks.js";
 import { electron } from "../electron.js";
 import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import { changed } from "../pageStates.js";
@@ -61,7 +58,6 @@ import { preloadPath } from "../shell/appRoot.js";
 import type { DocumentOutbox } from "../shell/documentOutbox.js";
 import { isQuitting } from "../shell/lifecycle.js";
 import type { BoardNotice } from "../shell/noticeBoard.js";
-import { pageOutside } from "../../model/outsideLinks.js";
 import type { RegionInstance } from "../shell/regionInstances.js";
 import { SHELL_ORIGIN } from "../shell/shellPageProtocol.js";
 import { openOutside } from "../shell/systemHandoff.js";
@@ -75,12 +71,7 @@ import {
 import { AuditLog } from "./audit.js";
 import { BrowserAgents } from "./browserAgents.js";
 import { BrowserComments, type CommentTarget } from "./browserComments.js";
-import {
-	BrowserFile,
-	keptPages,
-	keptTabs,
-	type SitePermissions,
-} from "./browserFile.js";
+import { BrowserFile, keptTabs, type SitePermissions } from "./browserFile.js";
 import { BrowserProfiles } from "./browserProfiles.js";
 import { chromeOf, browserTabPlace } from "./chrome.js";
 import { PageFinds } from "./pageFind.js";
@@ -93,10 +84,10 @@ import { SiteZoom } from "./siteZoom.js";
 import { TabViews } from "./tabViews.js";
 import { commentPictures } from "./comments.js";
 import { RunPictures } from "./runPictures.js";
-import { pageOf, type BrowserTab } from "./types.js";
+import { inAPane, pageOf, type BrowserTab } from "./types.js";
 import { WorkspaceBrowserImpl, type PlacedTab } from "./workspaceBrowser.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
-import type { BrowserTabPage } from "../pane/browserPages.js";
+import type { PageEntry } from "../pane/ports.js";
 import type { ZoomStep } from "../../model/terminalZoom.js";
 
 export interface BrowserHostPorts {
@@ -107,17 +98,13 @@ export interface BrowserHostPorts {
 	 * Show a tab of a Workspace's browser in its layout (`TreeLayout.show`):
 	 * at the pane that shows it, else a new one; with the keys on `focus`.
 	 */
-	showTab(workspaceId: WorkspaceId, tab: BrowserTabId, focus: boolean): void;
+	showTab(workspaceId: WorkspaceId, tab: PageId, focus: boolean): void;
 	/**
 	 * An Agent started using the browser at `tab`: when no browser view is
 	 * in the tab of the Agent's pane, one opens right of that pane, without
 	 * the keys. With a view there, nothing: the web tab is in its strip.
 	 */
-	showBeside(
-		workspaceId: WorkspaceId,
-		tab: BrowserTabId,
-		agentId: AgentId,
-	): void;
+	showBeside(workspaceId: WorkspaceId, tab: PageId, agentId: AgentId): void;
 	/**
 	 * A Workspace's tabs came, went or are called anew: the panes showing
 	 * them follow (`browserPages.ts`). Settles once the layout has them.
@@ -143,7 +130,7 @@ export interface BrowserHostPorts {
 	 * Agent `agentId` acts on tab `tab` (`AgentBrowser.touch`): it operates
 	 * the page for the rest of its turn (`AppModel.touchPage`).
 	 */
-	touched(workspaceId: WorkspaceId, tab: BrowserTabId, agentId: AgentId): void;
+	touched(workspaceId: WorkspaceId, tab: PageId, agentId: AgentId): void;
 	/**
 	 * The person has the Workspace's browser (they took it over, were asked,
 	 * or switched Agents off): no Agent operates its tabs.
@@ -153,7 +140,7 @@ export interface BrowserHostPorts {
 	 * The Agent operating tab `tab`, by id, or nobody: the model's one fact
 	 * (`AppModel.touchPage`). `operationsChanged` is called when it moves.
 	 */
-	operator(workspaceId: WorkspaceId, tab: BrowserTabId): AgentId | undefined;
+	operator(workspaceId: WorkspaceId, tab: PageId): AgentId | undefined;
 	/**
 	 * A Workspace's folder on this Mac: where its Agents' downloads are
 	 * kept, and what 「確かめずに送る」 sends from. Undefined for one
@@ -218,6 +205,11 @@ export interface BrowserHostShell {
 	/** The page host instance `id` of the document; throws for any other. */
 	pageHostInstance(id: unknown): RegionInstance;
 }
+
+const browserPage = (id: PageId): PageOf<"browser"> => ({
+	id,
+	content: { kind: "browser" },
+});
 
 export class BrowserHost {
 	private readonly ports: BrowserHostPorts;
@@ -463,9 +455,13 @@ export class BrowserHost {
 		if (known !== undefined) return known;
 		const browser: WorkspaceBrowserImpl = new WorkspaceBrowserImpl({
 			workspaceId,
-			firstId: browserTabAfter(
-				Math.max(0, ...(this.file.tabs(workspaceId)?.ids ?? [])),
-			),
+			firstNumber:
+				Math.max(
+					0,
+					...(this.file.tabs(workspaceId)?.tabs ?? []).map(
+						({ number }) => number,
+					),
+				) + 1,
 			profile: this.profiles.full(),
 			incognitoProfile: (container) =>
 				this.profiles.secret(workspaceId, container),
@@ -481,7 +477,7 @@ export class BrowserHost {
 			targetUrl: (tab, url) => {
 				this.ports.shell()?.document.tell(BROWSER_CALLS.onBrowserTargetUrl, {
 					workspaceId,
-					tab: tab.id,
+					pageId: tab.id,
 					url,
 				});
 			},
@@ -576,14 +572,6 @@ export class BrowserHost {
 			},
 		});
 		this.browsers.set(workspaceId, browser);
-		// However the last tab of a container went (its page may close itself).
-		browser.onTabClosed(({ container }) => {
-			if (
-				!keeps(container) &&
-				!browser.tabs().some((one) => one.container === container)
-			)
-				this.runPictures.containerEnded(container);
-		});
 		this.restore(workspaceId, browser);
 		return browser;
 	}
@@ -629,9 +617,10 @@ export class BrowserHost {
 			keptTabs(
 				browser
 					.tabs()
-					.filter((tab) => tab.popupWindow === undefined)
+					.filter(inAPane)
 					.map((tab) => ({
 						id: tab.id,
+						number: tab.number,
 						container: tab.container,
 						// The page it shows, or the one it is loading: a link's tab
 						// is kept from the moment it is in front, not once its
@@ -724,7 +713,7 @@ export class BrowserHost {
 	 */
 	operationsChanged(): void {
 		for (const browser of this.browsers.values()) browser.operationsChanged();
-		// A page held or let go is parked or hidden where no one sees it.
+		// A page held or let go is drawn unseen, or hidden, where no one sees it.
 		this.laid.relay();
 	}
 
@@ -739,13 +728,13 @@ export class BrowserHost {
 	 */
 	operatedTabs(): readonly {
 		readonly workspaceId: WorkspaceId;
-		readonly tabs: readonly BrowserTabId[];
+		readonly tabs: readonly PageId[];
 	}[] {
 		return [...this.browsers].flatMap(([workspaceId, browser]) => {
 			const operated = browser.operated();
 			const tabs = browser
 				.tabs()
-				.filter((tab) => tab.popupWindow === undefined && operated.has(tab))
+				.filter((tab) => inAPane(tab) && operated.has(tab))
 				.map((tab) => tab.id);
 			return tabs.length === 0 ? [] : [{ workspaceId, tabs }];
 		});
@@ -798,7 +787,7 @@ export class BrowserHost {
 		const page: BrowserTabRef | undefined =
 			found === undefined
 				? undefined
-				: { workspaceId: found.browser.workspaceId, tab: found.tab.id };
+				: { workspaceId: found.browser.workspaceId, pageId: found.tab.id };
 		// Only the page that holds them is said; a blur after another
 		// page's focus says nothing.
 		if (!focused && this.views.focused() !== undefined) return;
@@ -837,8 +826,8 @@ export class BrowserHost {
 				browserPlaces: (places) => {
 					this.laid.placed(places);
 				},
-				focusBrowserPage: ({ workspaceId, tab }) => {
-					const page = this.laid.tabAt(workspaceId, tab);
+				focusBrowserPage: ({ workspaceId, pageId }) => {
+					const page = this.laid.tabAt(workspaceId, pageId);
 					if (page !== undefined) this.views.focus(page.contents);
 				},
 				documentTookKeys: () => {
@@ -939,14 +928,20 @@ export class BrowserHost {
 				else browser.navigate(tab, url);
 				return;
 			}
-			case "select-tab":
-				browser.activate(action.id);
+			case "select-tab": {
+				const popup = browser.tab(action.pageId)?.popupWindow;
+				if (popup === undefined) browser.activate(action.pageId);
+				else {
+					if (popup.isMinimized()) popup.restore();
+					popup.show();
+				}
 				return;
+			}
 			case "close-tab":
-				this.personClosed(workspaceId, action.id);
+				this.personClosed(workspaceId, action.pageId);
 				return;
 			case "move-tab":
-				browser.move(action.id, action.index);
+				browser.move(action.pageId, action.index);
 				return;
 			case "take-over":
 				this.takeOver(workspaceId);
@@ -971,7 +966,7 @@ export class BrowserHost {
 			}
 			case "find":
 			case "find-step": {
-				const found = browser.tab(action.id);
+				const found = browser.tab(action.pageId);
 				if (found === undefined) return;
 				if (action.kind === "find-step") this.finds.step(found, action.delta);
 				else this.finds.find(found, action.query, action.caseSensitive);
@@ -1020,7 +1015,7 @@ export class BrowserHost {
 	history(
 		workspaceId: WorkspaceId,
 		direction: NavigationDirection,
-		id?: BrowserTabId,
+		id?: PageId,
 	): void {
 		const browser = this.browsers.get(workspaceId);
 		const tab = id === undefined ? browser?.activeTab() : browser?.tab(id);
@@ -1066,7 +1061,7 @@ export class BrowserHost {
 		const session =
 			inTab === undefined
 				? this.profiles.kept()
-				: this.browsers.get(inTab.workspaceId)?.tab(inTab.tab)?.contents
+				: this.browsers.get(inTab.workspaceId)?.tab(inTab.pageId)?.contents
 						.session;
 		session?.preconnect({ url: new URL(url).origin, numSockets: 1 });
 	}
@@ -1107,16 +1102,17 @@ export class BrowserHost {
 	 * before it is made, or while it is making them again (`restore`, one
 	 * after another), the tabs kept from the last run, by the ids they had.
 	 */
-	tabPages(workspaceId: WorkspaceId): readonly BrowserTabPage[] {
+	tabPages(workspaceId: WorkspaceId): readonly PageEntry<"browser">[] {
 		const browser = this.browsers.get(workspaceId);
 		const open = [
 			...(browser === undefined
 				? []
 				: browser
 						.tabs()
-						.filter((tab) => tab.popupWindow === undefined)
+						.filter(inAPane)
 						.map((tab) => ({
-							id: String(tab.id),
+							page: browserPage(tab.id),
+							number: tab.number,
 							...browserTabPlace(browser, tab),
 						}))),
 		];
@@ -1126,38 +1122,36 @@ export class BrowserHost {
 			(browser !== undefined && !this.restoring.has(workspaceId))
 		)
 			return open;
-		const have = new Set(open.map((one) => one.id));
+		const have = new Set(open.map((one) => one.page.id));
 		return [
 			...open,
-			...keptPages(kept).flatMap(({ id, url }) =>
-				have.has(String(id)) ? [] : [{ id: String(id), label: url }],
+			...kept.tabs.flatMap(({ id, number, url }) =>
+				have.has(id) ? [] : [{ page: browserPage(id), number, label: url }],
 			),
 		];
 	}
 
 	/** The id of a Workspace's browser's tab in front; undefined: it has none. */
-	frontTab(workspaceId: WorkspaceId): BrowserTabId | undefined {
+	frontTab(workspaceId: WorkspaceId): PageId | undefined {
 		return this.browsers.get(workspaceId)?.activeTab()?.id;
 	}
 
-	/** A new tab in a Workspace's browser, for a pane, at `url` (absent: blank): its id. */
+	/** A new tab in a Workspace's browser, for a pane, at `url` (absent: blank). */
 	async newTab(
 		workspaceId: WorkspaceId,
+		id: PageId,
 		url = "about:blank",
-	): Promise<BrowserTabId> {
+	): Promise<void> {
 		// For a pane the person opened: shown as soon as it is a tab. Not
 		// `person`: the layout puts it in the pane it is making.
-		const tab = await this.browser(workspaceId).openTab(url, {
-			until: "shown",
-		});
-		return tab.id;
+		await this.browser(workspaceId).openTab(url, { id, until: "shown" });
 	}
 
 	/** The person closed a tab: what it showed can be opened again. */
-	private personClosed(workspaceId: WorkspaceId, id: BrowserTabId): void {
+	private personClosed(workspaceId: WorkspaceId, id: PageId): void {
 		const page = this.closedPage(workspaceId, id);
 		const label = this.tabPages(workspaceId).find(
-			(one) => one.id === String(id),
+			(one) => one.page.id === id,
 		)?.label;
 		this.browser(workspaceId).closeTab(id);
 		if (page !== undefined)
@@ -1167,7 +1161,7 @@ export class BrowserHost {
 	private bringForward(
 		workspaceId: WorkspaceId,
 		browser: WorkspaceBrowserImpl,
-		tab: BrowserTabId,
+		tab: PageId,
 	): void {
 		browser.activate(tab);
 		this.ports.showTab(workspaceId, tab, true);
@@ -1177,17 +1171,14 @@ export class BrowserHost {
 	 * What opening a tab again needs: of one that may be written down, a web
 	 * page of the full session, never a secret tab's.
 	 */
-	closedPage(
-		workspaceId: WorkspaceId,
-		tab: BrowserTabId,
-	): ClosedWebPage | undefined {
+	closedPage(workspaceId: WorkspaceId, tab: PageId): ClosedWebPage | undefined {
 		const browser = this.browsers.get(workspaceId);
 		const found = browser?.tab(tab);
 		if (browser === undefined || found === undefined || !keeps(found.container))
 			return undefined;
 		const url = this.tabUrl(workspaceId, tab);
 		if (url === undefined || !opensInTheBrowser(url)) return undefined;
-		return { of: "browser", url, trail: browser.trail(found) };
+		return { kind: "browser", url, trail: browser.trail(found) };
 	}
 
 	/**
@@ -1199,7 +1190,7 @@ export class BrowserHost {
 	 */
 	private knownAddresses(
 		workspaceId: WorkspaceId,
-		tab: BrowserTabId,
+		tab: PageId,
 	): readonly KnownAddressWire[] {
 		const browser = this.browsers.get(workspaceId);
 		const own = browser?.tab(tab);
@@ -1238,7 +1229,7 @@ export class BrowserHost {
 	}
 
 	/** Where a tab of a Workspace's browser is now; undefined: nowhere yet. */
-	tabUrl(workspaceId: WorkspaceId, tab: BrowserTabId): string | undefined {
+	tabUrl(workspaceId: WorkspaceId, tab: PageId): string | undefined {
 		const found = this.browsers.get(workspaceId)?.tab(tab);
 		const url = found === undefined ? undefined : pageOf(found).url;
 		return url === undefined || isBlankTab(url) ? undefined : url;
@@ -1406,10 +1397,13 @@ export class BrowserHost {
 				return true;
 			case "browser_next_tab":
 			case "browser_previous_tab": {
-				const tabs = browser.tabs();
-				const index = tabs.indexOf(tab);
-				const by = command === "browser_next_tab" ? 1 : tabs.length - 1;
-				const next = tabs[(index + by) % tabs.length];
+				const strip = browser.tabs().filter(inAPane);
+				// -1 from a popup's window: the strip's first or last.
+				const at = strip.indexOf(tab);
+				const next =
+					command === "browser_next_tab"
+						? strip[(at + 1) % strip.length]
+						: strip.at(at <= 0 ? -1 : at - 1);
 				if (next === undefined || next === tab) return false;
 				this.bringForward(workspaceId, browser, next.id);
 				return true;

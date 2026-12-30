@@ -1,8 +1,7 @@
 /**
  * The system clipboard as the page keeps its copy (`docs/clipboard.md`): the
  * engine reads it while a key is handled, so the reading is synchronous
- * (`ClipboardPort`), and main's clipboard, which is the truth, is read again
- * after every write, a paste, and when the page gets the focus.
+ * (`ClipboardPort`), and main's clipboard is the truth.
  */
 
 import type { ClipboardPort } from "../core/registers";
@@ -11,7 +10,6 @@ import { failureWords } from "../../shell/failure";
 import type { EditorPagePorts } from "./controller";
 import type { EditorNotices } from "./notices";
 
-/** What the person is told of a use of the system clipboard that failed. */
 export const clipboardFailed = (
   use: "read" | "write",
   error: unknown,
@@ -27,7 +25,10 @@ export const clipboardFailed = (
 
 export class PageClipboard implements ClipboardPort {
   private copy = "";
-  /** Counts what the copy was last asked or set by: an answer to an earlier reading is not its text any more. */
+  /**
+   * Counts what the copy was last asked or set by: an answer to an earlier
+   * reading is dropped.
+   */
   private latest = 0;
 
   constructor(
@@ -48,7 +49,7 @@ export class PageClipboard implements ClipboardPort {
     });
   }
 
-  /** Write `text`: read at once as the clipboard's, and settled once the system has it, or refused it. */
+  /** The copy is `text` at once; settled once the system has it, or refused it. */
   async put(text: string): Promise<void> {
     this.copy = text;
     this.latest += 1;
@@ -56,7 +57,6 @@ export class PageClipboard implements ClipboardPort {
     void this.refresh();
   }
 
-  /** A paste's text: the clipboard as the engine reads it. */
   pasted(text: string): void {
     this.copy = text;
     this.latest += 1;
@@ -65,7 +65,10 @@ export class PageClipboard implements ClipboardPort {
     void this.refresh();
   }
 
-  /** Read the system clipboard again; settled once the copy is it, or it is said that it cannot be read. */
+  /**
+   * Settled once the copy is the system's, or it is said that it cannot be
+   * read.
+   */
   async refresh(): Promise<void> {
     const asked = (this.latest += 1);
     try {

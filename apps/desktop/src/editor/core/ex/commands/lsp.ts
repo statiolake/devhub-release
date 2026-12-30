@@ -1,26 +1,11 @@
 /**
- * `:lsp` (`docs/language-servers.md`, "What the client does"), after
- * Neovim 0.12's `:lsp`, over the Workspace's hosts (`ExContext.lsp`):
+ * `:lsp` (`docs/language-servers.md`, "What the client does"), after Neovim
+ * 0.12's `:lsp`.
  *
- * - `:lsp info` (and `:lsp` alone): every server the hosts are given, as
- *   it stands for the current buffer — its state, and why when it is not
- *   serving it — and what keeps other servers away (`lspInfoText`), in
- *   the command output buffer, kept up to date while it is open;
- * - `:lsp add`: Settings, at the server DevHub can add for the current
- *   buffer's language (`model/knownLanguageServers.ts`), to be added there
- *   with one press: nothing is written or installed by the line itself;
- * - `:lsp restart [name]`: stop it and start it again, its documents
- *   opened again (every server without a name);
- * - `:lsp stop [name]`: stop it (every server without a name); a document
- *   of its language opened later starts it again;
- * - `:lsp trace [name]`: the LSP trace, every server's or `name`'s, in a
- *   window below (`docs/language-servers.md` "The LSP trace");
- * - `:lsp format`: format the whole buffer with its servers' formatter, the
- *   edits one undo step (`formatting.ts`; the buffer's `editor.indent_width` and
- *   `editor.insert_spaces` are the options sent).
- *
- * Each waits for the hosts as a command waits for a server (`awaitResult`);
- * a host's refusal is an error in its words.
+ * `:lsp add` opens Settings at the server DevHub can add for the current
+ * buffer's language, to be added there with one press: nothing is written or
+ * installed by the line itself. A document opened after `:lsp stop` starts its
+ * language's server again.
  */
 
 import { isOneOf } from "../../../../model/oneOf";
@@ -30,7 +15,7 @@ import { applyFormatting, formatOptions } from "../../formatting";
 import { serves, serversUntrusted, ADD_SERVER } from "../../languageFeatures";
 import { askLater, DEADLINE_MS } from "../../pending";
 import { defineEx } from "../../registry";
-import { lineWords } from "../../../../model/commandLineEntries";
+import { lineWords } from "../../../../model/commandLine";
 
 const SUBCOMMANDS = [
   "info",
@@ -41,13 +26,11 @@ const SUBCOMMANDS = [
   "format",
 ] as const;
 
-/** The subcommands that take a server's name. */
 const NAMED: ReadonlySet<string> = new Set(["restart", "stop", "trace"]);
 
 /**
- * What `:lsp` completes its word as, after `before`: a subcommand, then the
- * name of a server the hosts run (`servers`) for those that take one. Its
- * words are asked as an extension's command's are (`complete: "extension"`).
+ * What `:lsp` completes its word as, after `before`. Its words are asked as an
+ * extension's command's are (`complete: "extension"`).
  */
 export function lspWords(
   before: readonly string[],
@@ -58,10 +41,6 @@ export function lspWords(
   return [];
 }
 
-/**
- * What `:lsp restart|stop` says when it did nothing: no server to act on.
- * One restarted or stopped says nothing, as the status bar shows it.
- */
 function nothingActed(verb: string): string {
   return `${verb === "restart" ? "再起動" : "停止"}する言語サーバーが動いていません`;
 }

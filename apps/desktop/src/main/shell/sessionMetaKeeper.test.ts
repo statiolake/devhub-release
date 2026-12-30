@@ -1,35 +1,20 @@
-/**
- * An Agent's metadata outlives it under its CLI session: written down as it
- * changes and when it is closed, listed with the session, given back to the
- * Agent that goes on with it, and editable once no Agent runs it. An
- * Agent's session is told when its CLI names it (`sessionNamed`), never
- * asked from the save path (`sweep`).
- */
-
 import { sessionId, type SessionId, type AgentId } from "../../model/ids.js";
 import type { Agent } from "../../model/agent.js";
 import { anAgentId, aSessionId } from "../../model/ids.testKit.js";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { AgentMeta } from "../../model/agentMeta.js";
 import { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
 import { agentAs } from "../../model/agents.testKit.js";
 import { SessionMetaKeeper } from "./sessionMetaKeeper.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 let directory: string;
 let path: string;
 
 beforeEach(() => {
-	directory = makeScratchDir("session-meta-keeper");
+	directory = makeTempDir("session-meta-keeper-");
 	path = join(directory, "session-meta.json");
-});
-
-afterEach(() => {
-	removeScratchDir(directory);
 });
 
 function agent(
@@ -83,13 +68,11 @@ function keeper(sessions: Record<string, SessionId> = {}) {
 		managed,
 		renamed,
 		asked,
-		/** The session Agent `agentId` runs. */
 		session: (agentId: AgentId) =>
 			agents.find((one) => one.id === agentId)?.session,
 		set: (next: Agent[]) => {
 			agents = next;
 		},
-		/** Agent `agentId`'s CLI names `session`, as its conversation tells it. */
 		named: (agentId: AgentId, session: SessionId) => {
 			const one = agents.find((each) => each.id === agentId);
 			if (one === undefined) throw new Error(`no agent ${agentId}`);
@@ -112,7 +95,6 @@ describe("SessionMetaKeeper", () => {
 			profileArgs: () => ["--model", "opus"],
 		});
 		let agents: Agent[] = [
-			// Chosen over the profile's opus: kept, with nothing else to keep.
 			agent(
 				anAgentId("a1"),
 				{},
@@ -120,7 +102,6 @@ describe("SessionMetaKeeper", () => {
 					args: ["--model", "haiku"],
 				},
 			),
-			// The profile's own: nothing to write down.
 			agent(
 				anAgentId("a2"),
 				{},
@@ -143,7 +124,6 @@ describe("SessionMetaKeeper", () => {
 		expect(made.known("claude").get(aSessionId("c-1"))).toMatchObject({
 			model: "haiku",
 		});
-		// Closed: still there, for whoever resumes it (read again from disk).
 		made.closed(agents[0]!, sessionId("c-1"));
 		agents = [];
 		made.sweep();
@@ -173,7 +153,6 @@ describe("SessionMetaKeeper", () => {
 			meta: { parent: "orch" },
 			liveAgentId: "a1",
 		});
-		// Stopped: still an Agent, still written down; closed: still there.
 		const stopped = agent(
 			anAgentId("a1"),
 			{ parent: "orch", state: "done" },
@@ -191,7 +170,6 @@ describe("SessionMetaKeeper", () => {
 			name: "Fixer",
 			meta: { parent: "orch", state: "done" },
 		});
-		// And after a restart of DevHub.
 		expect(
 			SessionMetaFile.load(path).index.of({
 				cli: "claude",
@@ -236,10 +214,8 @@ describe("SessionMetaKeeper", () => {
 		set([resumed]);
 		kept.sweep();
 		expect(restored).toEqual([["a2", { parent: "orch" }]]);
-		// The restored pairs are what it has now: nothing new is written.
 		kept.sweep();
 		expect(restored).toHaveLength(1);
-		// One the state file had at startup is not given anything.
 		const other = keeper();
 		other.keeper.seed([anAgentId("a3")]);
 		other.set([agent(anAgentId("a3"), {}, { args: ["--resume", "c-1"] })]);
@@ -273,7 +249,7 @@ describe("SessionMetaKeeper", () => {
 	it("asks no agent's session from the save path: its CLI's naming writes it, once", () => {
 		const { keeper: kept, set, named, asked, session } = keeper();
 		set([agent(anAgentId("a1"), { parent: "orch" }, { managed: true })]);
-		// Saves before its CLI has named a session: nothing asked, nothing kept.
+		// Saves before its CLI has named a session.
 		kept.sweep();
 		kept.sweep();
 		set([
@@ -286,7 +262,6 @@ describe("SessionMetaKeeper", () => {
 		kept.sweep();
 		expect(asked).toEqual([]);
 		expect(kept.index.records).toEqual([]);
-		// Its CLI names it: written down then, with what it has now.
 		expect(named(anAgentId("a1"), sessionId("c-1"))).toBe(true);
 		expect(
 			kept.index.of({ cli: "claude", session: sessionId("c-1") }),
@@ -295,9 +270,7 @@ describe("SessionMetaKeeper", () => {
 			managed: true,
 		});
 		expect(session(anAgentId("a1"))).toBe("c-1");
-		// Told again (a model change in the same session): nothing new.
 		expect(named(anAgentId("a1"), sessionId("c-1"))).toBe(false);
-		// `/resume` to another session: that one is its session from now on.
 		expect(named(anAgentId("a1"), sessionId("c-2"))).toBe(true);
 		expect(session(anAgentId("a1"))).toBe("c-2");
 		expect(
@@ -372,7 +345,6 @@ describe("SessionMetaKeeper", () => {
 		kept.closed(reviewed, sessionId("c-1"));
 		kept.closed(reviewed, sessionId("c-2"));
 		kept.closed(reviewed, sessionId("c-3"));
-		// One DevHub started with, on a session a person named and unnamed.
 		const seeded = agent(
 			anAgentId("a2"),
 			{ k: "v" },
@@ -393,7 +365,7 @@ describe("SessionMetaKeeper", () => {
 		const name = (session: string) =>
 			kept.index.of({ cli: "claude", session: sessionId(session) })?.name;
 		expect([name("c-1"), name("c-2")]).toEqual(["review", "review"]);
-		// `/resume` in one a person named: its own name goes with the session.
+		// `/resume` in one a person named.
 		named(anAgentId("a4"), sessionId("c-9"));
 		named(anAgentId("a4"), sessionId("c-3"));
 		kept.resumedIn(mine, sessionId("c-3"));

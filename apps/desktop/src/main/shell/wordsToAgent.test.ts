@@ -1,23 +1,20 @@
 /**
- * When words reach an Agent, by whose they are: the person's and DevHub's
- * (the leader's to a member, a template, an extension). Both are held by its
- * conversation, which writes them (`conversation.ts`, "The messages, held").
- * Each case puts both to the same Agent, so what they share and where they
- * differ is said in one place.
+ * When words reach an Agent, by whose they are: the person's and DevHub's (the
+ * leader's to a member, a template, an extension).
  *
- * The list main has (`agent/conversation/heldRecord.ts`), the round that reads it, the
- * conversation and the Claude adapter are the real ones; the host is a fake.
+ * The list main has (`agent/conversation/heldRecord.ts`), the round that reads
+ * it, the conversation and the Claude adapter are the real ones; the host is a
+ * fake.
  */
 
 import { HandClock } from "../../model/clock.testKit.js";
-import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
 import { settle } from "../agent/conversation/conversation.testKit.js";
 import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import { SLEEP_OFF } from "../agent/conversation/sleepPlan.js";
 import { conversationWith } from "../agent/conversation/ports.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { newPendingId } from "../../model/conversation.js";
-import { agentId } from "../../model/ids.js";
 import type { EngineClient } from "../agentEngine/client.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { ClaudeAdapter } from "../agent/conversation/claude/adapter.js";
@@ -34,8 +31,7 @@ import { toDomainProfile } from "./domainProfile.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import { modelWithAgent } from "../../model/state.testKit.js";
 
-const AGENT = agentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1");
-/** Between two rounds. */
+const AGENT = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1");
 const ROUND_MS = 400;
 /** Rounds enough for anything that is to go to have gone. */
 const LONG = 2 * Math.ceil(RESAY_MS / ROUND_MS);
@@ -51,7 +47,6 @@ afterEach(async () => {
 	vi.restoreAllMocks();
 });
 
-/** An idle Claude Agent, and the two ways words are put to it. */
 async function agent() {
 	const host = new FakeClaudeHost();
 	const clock = new HandClock(now);
@@ -112,16 +107,13 @@ async function agent() {
 	return {
 		host,
 		conversation,
-		/** What the Agent reads as, which the case is about. */
 		status: () => conversation.facts().observation.status,
-		/** The person sends `text` at the composer. */
 		person: async (text: string) => {
 			const id = newPendingId();
 			await conversation.send({ id, text, images: [] });
 			await settle();
 			return id;
 		},
-		/** Something of DevHub's has `text` said to it. */
 		devhub: async (text: string) => {
 			handle.say({ text, origin: "event" });
 			await settle();

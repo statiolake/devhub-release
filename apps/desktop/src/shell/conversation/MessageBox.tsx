@@ -1,19 +1,8 @@
 /**
- * The box a message is written in: the one composer's field
- * (`docs/design-language.md`, "Agent conversation"). The thumbnails of what is
- * attached over the field, the field, and under it a toolbar: what its owner
- * leads it with (a conversation's setting pickers), the microphone, the
- * picture button, what its owner puts before Send (Stop), and Send. A paste
- * of pictures attaches them; text pastes as text. It is its page's input for
- * a drop of files (`pageDrops/registry.ts`): their paths typed into the
- * field, or, as its page chooses, the pictures attached (an Agent's,
- * `docs/page-drops.md`). A press on the box's padding writes. ⌘Return sends
- * (`messageKeys.ts`).
+ * The box a message is written in: its owners differ only in where the message
+ * goes and what surrounds the box.
  *
- * Its owners differ only in where the message goes and what surrounds the
- * box: an Agent's conversation (`Composer.tsx`: the draft, the history, the
- * commands) and a task of the plan (`agents/OrchestratorComposer.tsx`: an
- * answer when the task asks, an instruction otherwise).
+ * It is its page's input for a drop of files (`docs/page-drops.md`).
  */
 
 import { IconButton } from "../components/IconButton";
@@ -69,11 +58,7 @@ export function MessageBox({
   workspaceId,
 }: Omit<DictatedField, "setText"> & {
   readonly setText: (value: string | ((current: string) => string)) => void;
-  /**
-   * The pictures attached and how one is attached or taken off; absent
-   * where a message carries words only (a group's): no picture button, and
-   * a paste or a drop attaches nothing.
-   */
+  /** Absent where a message carries words only (a group's). */
   readonly pictures?:
     | (AttachedPictures & Required<Pick<DropInput, "attach">>)
     | undefined;
@@ -83,17 +68,15 @@ export function MessageBox({
   readonly refused?: boolean;
   readonly sendLabel: string;
   readonly canSend: boolean;
-  /** A message is on its way: Send shows the spinner in its glyph's place. */
   readonly busy?: boolean;
   readonly onSend: () => void;
   /** The owner's keys, after the dictation's own. */
   readonly onKey?: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
-  /** The toolbar's leading part. */
   readonly lead?: ReactNode;
   /**
-   * The first of the buttons at the end. One that comes and goes is drawn
-   * there all along, unseen while it has nothing to do (`data-idle`), so that
-   * the others stay where the hand knows them.
+   * One that comes and goes is drawn there all along (`docs/motion.md`,
+   * "Reserved space for late content"), unseen while it has nothing to do
+   * (`data-idle`).
    */
   readonly firstAction?: ReactNode;
   /** Behind the field, in its metrics. */
@@ -105,13 +88,7 @@ export function MessageBox({
     readonly onChange?: (field: HTMLTextAreaElement) => void;
     readonly "data-focus-home"?: string;
   };
-  /**
-   * The Workspace the words are about, when the page's is not it (a task's
-   * composer on the Orchestrator's page): where a drop's copy goes
-   * (`DropInput.workspaceId`).
-   */
   readonly workspaceId?: WorkspaceId | undefined;
-  /** An IME composition began (`true`) or ended. */
   readonly onComposing?: (composing: boolean) => void;
 }) {
   const {
@@ -155,6 +132,7 @@ export function MessageBox({
     ...(workspaceId === undefined ? {} : { workspaceId }),
   });
   const { onChange: changed, ...rest } = fieldProps ?? {};
+  const sends = canSend && !refused;
   return (
     <div
       ref={box}
@@ -198,7 +176,6 @@ export function MessageBox({
             onComposing?.(false);
           }}
           onPaste={(event) => {
-            // Files pasted (a screenshot) are attached; text pastes as text.
             const files = [...event.clipboardData.files];
             if (files.length === 0 || pictures === undefined) return;
             event.preventDefault();
@@ -219,9 +196,6 @@ export function MessageBox({
               cycleLanguage={cycleLanguage}
             />
           ) : null}
-          {/* Pictures from the device's own library or camera: a phone
-              pastes and drops none (`docs/web-ui.md`), so the phone's page
-              shows this; the window attaches by paste and drop. */}
           {pictures === undefined ? null : (
             <>
               <IconButton
@@ -251,10 +225,10 @@ export function MessageBox({
           <button
             type="button"
             className="mac-button conversation-send"
-            data-kind={refused || !canSend ? undefined : "primary"}
+            data-kind={sends ? "primary" : undefined}
             {...named(sendLabel, withKeys(sendLabel, submitKeys()))}
             {...busyMarks(busy)}
-            disabled={refused || !canSend}
+            disabled={!sends}
             onClick={onSend}
           >
             <BusyGlyph>

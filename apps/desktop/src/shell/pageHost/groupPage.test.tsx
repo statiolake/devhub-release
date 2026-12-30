@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The group chat at its place in a Workspace's tree: read on the
- * Workspace's port, drawn while its place is on screen, and what came read
- * once it is.
- */
-
 import { aGroupWire } from "../../ipc/group.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -34,6 +28,21 @@ const GROUP: GroupWire = aGroupWire({
   budget: 2,
   unread: true,
 });
+
+/** The group with somebody to write to. */
+const JOINED: GroupWire = {
+  ...GROUP,
+  unread: false,
+  members: [
+    {
+      agentId: anAgentId("a1"),
+      handle: "claude",
+      name: "Claude",
+      kind: "claude",
+      status: "idle",
+    },
+  ],
+};
 
 function port(first: GroupWire, kept = "") {
   const drafts: string[] = [];
@@ -117,19 +126,6 @@ describe("the group chat as a page", () => {
   });
 
   it("stays where its log is read as answers come, and goes to its end by the button or a message sent", async () => {
-    const full: GroupWire = {
-      ...GROUP,
-      unread: false,
-      members: [
-        {
-          agentId: anAgentId("a1"),
-          handle: "claude",
-          name: "Claude",
-          kind: "claude",
-          status: "idle",
-        },
-      ],
-    };
     const said = (n: number) => ({
       kind: "note" as const,
       n,
@@ -147,7 +143,7 @@ describe("the group chat as a page", () => {
     box.wheelTo(300);
     const more = (n: number) =>
       act(() => {
-        push({ ...full, log: [said(1), said(n)] });
+        push({ ...JOINED, log: [said(1), said(n)] });
       });
     more(2);
     expect(box.top).toBe(300);
@@ -174,19 +170,6 @@ describe("the group chat as a page", () => {
 });
 
 describe("the group's draft", () => {
-  const JOINED: GroupWire = {
-    ...GROUP,
-    unread: false,
-    members: [
-      {
-        agentId: anAgentId("a1"),
-        handle: "claude",
-        name: "Claude",
-        kind: "claude",
-        status: "idle",
-      },
-    ],
-  };
   const settle = () => act(() => Promise.resolve());
   const box = () =>
     screen.getByLabelText<HTMLTextAreaElement>("グループへのメッセージ");

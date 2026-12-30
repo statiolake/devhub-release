@@ -1,5 +1,3 @@
-/** The fold: each event, and what of it the fold refuses. */
-
 import { sessionId } from "./ids.js";
 import { describe, it, expect } from "vitest";
 import {
@@ -428,7 +426,7 @@ describe("subagents", () => {
 
 describe("requests", () => {
   const asked = fold(READY, RUNNING, tool("t1"), {
-    type: "request-opened",
+    kind: "request-opened",
     request: permission("p1", "t1"),
   });
 
@@ -438,7 +436,7 @@ describe("requests", () => {
 
   it("are gone once closed", () => {
     const answered = applyEvent(asked, {
-      type: "request-closed",
+      kind: "request-closed",
       request: requestId("p1"),
     });
     expect(answered.requests).toEqual([]);
@@ -447,8 +445,8 @@ describe("requests", () => {
   it("stay in the order they were opened, and close independently", () => {
     const two = applyEvents(asked, [
       tool("t2"),
-      { type: "request-opened", request: permission("p2", "t2") },
-      { type: "request-closed", request: requestId("p1") },
+      { kind: "request-opened", request: permission("p2", "t2") },
+      { kind: "request-closed", request: requestId("p1") },
     ]);
     expect(two.requests.map((each) => each.id)).toEqual(["p2"]);
   });
@@ -473,7 +471,7 @@ describe("requests", () => {
       },
     });
     const opened = applyEvent(asked, {
-      type: "request-opened",
+      kind: "request-opened",
       request: question,
     });
     expect(opened.requests.map((each) => each.id)).toEqual(["p1", "q1"]);
@@ -482,7 +480,7 @@ describe("requests", () => {
   it("cannot be about a tool call that does not exist", () => {
     refused(
       asked,
-      { type: "request-opened", request: permission("p2", "t9") },
+      { kind: "request-opened", request: permission("p2", "t9") },
       /subject of request p2 t9 is not an entry/,
     );
   });
@@ -491,7 +489,7 @@ describe("requests", () => {
     const withUser = applyEvent(asked, user("u1", "hi"));
     refused(
       withUser,
-      { type: "request-opened", request: permission("p2", "u1") },
+      { kind: "request-opened", request: permission("p2", "u1") },
       /subject of request p2 u1 is a user entry, not a tool call/,
     );
   });
@@ -499,15 +497,15 @@ describe("requests", () => {
   it("cannot be opened twice while pending", () => {
     refused(
       asked,
-      { type: "request-opened", request: permission("p1", "t1") },
+      { kind: "request-opened", request: permission("p1", "t1") },
       /p1 is already open/,
     );
   });
 
   it("can open again under the same id once closed", () => {
     const again = applyEvents(asked, [
-      { type: "request-closed", request: requestId("p1") },
-      { type: "request-opened", request: permission("p1", "t1") },
+      { kind: "request-closed", request: requestId("p1") },
+      { kind: "request-opened", request: permission("p1", "t1") },
     ]);
     expect(again.requests.map((each) => each.id)).toEqual(["p1"]);
   });
@@ -515,16 +513,16 @@ describe("requests", () => {
   it("cannot be closed if they are not open", () => {
     refused(
       asked,
-      { type: "request-closed", request: requestId("p9") },
+      { kind: "request-closed", request: requestId("p9") },
       /request p9 is not open/,
     );
     const closed = applyEvent(asked, {
-      type: "request-closed",
+      kind: "request-closed",
       request: requestId("p1"),
     });
     refused(
       closed,
-      { type: "request-closed", request: requestId("p1") },
+      { kind: "request-closed", request: requestId("p1") },
       /request p1 is not open/,
     );
   });
@@ -562,20 +560,20 @@ describe("session facts and usage", () => {
   };
 
   it("are replaced whole by each session event", () => {
-    const first = fold({ type: "session", session });
+    const first = fold({ kind: "session", session });
     expect(first.session).toEqual(session);
     const next: SessionFacts = {
       ...session,
       model: { ...session.model, current: "sonnet" },
     };
     expect(
-      applyEvent(first, { type: "session", session: next }).session,
+      applyEvent(first, { kind: "session", session: next }).session,
     ).toEqual(next);
   });
 
   it("apply the same session twice and it is the same as once", () => {
-    const once = fold({ type: "session", session });
-    expect(applyEvent(once, { type: "session", session })).toEqual(once);
+    const once = fold({ kind: "session", session });
+    expect(applyEvent(once, { kind: "session", session })).toEqual(once);
   });
 
   it("carry usage and cost, replaced whole", () => {
@@ -595,10 +593,10 @@ describe("session facts and usage", () => {
         },
       ],
     };
-    const counted = fold({ type: "usage", usage });
+    const counted = fold({ kind: "usage", usage });
     expect(counted.usage).toEqual(usage);
     const later: Usage = { ...usage, costUsd: 0.02, rateLimits: undefined };
-    expect(applyEvent(counted, { type: "usage", usage: later }).usage).toEqual(
+    expect(applyEvent(counted, { kind: "usage", usage: later }).usage).toEqual(
       later,
     );
   });
@@ -636,17 +634,17 @@ describe("tasks working in the background", () => {
     );
     refused(
       transcript,
-      { type: "rewound", from: entryId("u1") },
+      { kind: "rewound", from: entryId("u1") },
       /still running/,
     );
     refused(
       transcript,
-      { type: "session-switched", session: sessionId("s2") },
+      { kind: "session-switched", session: sessionId("s2") },
       /background task b1 is running/,
     );
     const ended = applyEvent(transcript, running());
     expect(
-      applyEvent(ended, { type: "rewound", from: entryId("u1") }).entries,
+      applyEvent(ended, { kind: "rewound", from: entryId("u1") }).entries,
     ).toEqual([]);
   });
 });
@@ -655,7 +653,7 @@ describe("work the turn waits on that can go to the background", () => {
   const waiting = (
     ...calls: [id: string, call: string][]
   ): ConversationEvent => ({
-    type: "foreground-tasks",
+    kind: "foreground-tasks",
     tasks: calls.map(([id, call]) => ({ id, call: entryId(call) })),
   });
 
@@ -681,10 +679,10 @@ describe("work the turn waits on that can go to the background", () => {
       waiting(["b1", "t1"]),
     );
     expect(
-      applyEvent(transcript, { type: "restarted" }).foregroundTasks,
+      applyEvent(transcript, { kind: "restarted" }).foregroundTasks,
     ).toEqual([]);
     expect(
-      applyEvent(transcript, { type: "rewound", from: entryId("u1") })
+      applyEvent(transcript, { kind: "rewound", from: entryId("u1") })
         .foregroundTasks,
     ).toEqual([]);
   });
@@ -711,26 +709,26 @@ describe("a CLI restarted on its session", () => {
         background: { state: "running", summary: undefined },
       }),
       tool("t4", { status: "succeeded" }),
-      { type: "request-opened", request: permission("p1", "t1") },
+      { kind: "request-opened", request: permission("p1", "t1") },
       running(shell("b1", "t3")),
       {
-        type: "sending",
+        kind: "sending",
         sending: [
           aSendingMessage({ id: "sent:2", text: "and", origin: "person" }),
         ],
       },
     );
     // The adapter names what the stopped CLI never took before it says so.
-    expect(() => applyEvent(before, { type: "restarted" })).toThrow(
+    expect(() => applyEvent(before, { kind: "restarted" })).toThrow(
       TranscriptInvariantError,
     );
     const after = applyEvent(
       applyEvent(before, {
-        type: "dropped",
+        kind: "dropped",
         sends: ["sent:2"],
         reason: "cli_gone",
       }),
-      { type: "restarted" },
+      { kind: "restarted" },
     );
     expect(after.dropped).toEqual([{ send: "sent:2", reason: "cli_gone" }]);
     expect(after.entries.map((entry) => entry.id)).toEqual(
@@ -753,7 +751,6 @@ describe("a CLI restarted on its session", () => {
     expect(byId("t4")).toBe(
       before.entries.find((entry) => entry.id === entryId("t4")),
     );
-    // What state the conversation is in is the adapter's to say.
     expect(after.state).toEqual(before.state);
   });
 });
@@ -762,7 +759,7 @@ describe("what the CLI says that DevHub does not know", () => {
   it("is a warning notice in the transcript, and the conversation carries on", () => {
     const raw = { type: "future_event", payload: { x: 1 } };
     const noticed = fold(READY, RUNNING, user("u1", "go"), {
-      type: "entry",
+      kind: "entry",
       entry: aNoticeEntry({
         id: entryId("n1"),
         level: "warning",
@@ -789,7 +786,7 @@ describe("what the CLI says that DevHub does not know", () => {
 
   it("can come from inside a subagent", () => {
     const noticed = fold(tool("task1", { tool: "Task" }), {
-      type: "entry",
+      kind: "entry",
       entry: aNoticeEntry({
         id: entryId("n1"),
         parent: entryId("task1"),
@@ -805,12 +802,12 @@ describe("what the CLI says that DevHub does not know", () => {
 
 describe("a rewind", () => {
   const REWINDABLE: ConversationEvent = {
-    type: "session",
+    kind: "session",
     session: { ...EMPTY_TRANSCRIPT.session, canRewind: true },
   };
   const REWINDING: ConversationEvent = {
-    type: "state",
-    state: { phase: "ready", turn: "rewinding" },
+    kind: "state",
+    state: { kind: "ready", turn: "rewinding" },
   };
   const twoTurns = fold(
     REWINDABLE,
@@ -831,7 +828,7 @@ describe("a rewind", () => {
   it("drops the message it names and everything after it, and keeps what came before", () => {
     const rewound = applyEvents(twoTurns, [
       REWINDING,
-      { type: "rewound", from: entryId("u2") },
+      { kind: "rewound", from: entryId("u2") },
       READY,
     ]);
     expect(rewound.entries.map((each) => each.id)).toEqual(["u1", "a1", "e1"]);
@@ -840,24 +837,24 @@ describe("a rewind", () => {
   it("is refused for an entry that is not a top-level user message", () => {
     refused(
       twoTurns,
-      { type: "rewound", from: entryId("a2") },
+      { kind: "rewound", from: entryId("a2") },
       /a2 is a assistant entry, not a message the person sent/,
     );
     refused(
       twoTurns,
-      { type: "rewound", from: entryId("nope") },
+      { kind: "rewound", from: entryId("nope") },
       /nope, which is not an entry/,
     );
   });
 
   it("is refused while a request is open: nothing may answer about what it drops", () => {
     const asking = fold(READY, user("u1", "go"), RUNNING, tool("t1"), {
-      type: "request-opened",
+      kind: "request-opened",
       request: permission("p1", "t1"),
     });
     refused(
       asking,
-      { type: "rewound", from: entryId("u1") },
+      { kind: "rewound", from: entryId("u1") },
       /while request p1 is open/,
     );
   });
@@ -871,7 +868,7 @@ describe("a rewind", () => {
     expect(
       rewindTargets(
         applyEvent(twoTurns, {
-          type: "session",
+          kind: "session",
           session: { ...twoTurns.session, canRewind: false },
         }),
       ).size,
@@ -881,7 +878,7 @@ describe("a rewind", () => {
     expect(
       rewindTargets(
         applyEvent(twoTurns, {
-          type: "pending",
+          kind: "pending",
           pending: [
             aPendingMessage({
               id: pendingId("held:1"),
@@ -897,7 +894,7 @@ describe("a rewind", () => {
   it("does not go back to before an injection, nor a message the CLI cannot cut before", () => {
     const more = applyEvents(twoTurns, [
       {
-        type: "entry",
+        kind: "entry",
         entry: aUserEntry({
           id: entryId("u3"),
           text: "from a template",
@@ -906,7 +903,7 @@ describe("a rewind", () => {
         }),
       },
       {
-        type: "entry",
+        kind: "entry",
         entry: aUserEntry({
           id: entryId("u4"),
           text: "steered into a turn",
@@ -937,12 +934,12 @@ describe("the messages DevHub holds", () => {
       },
     ];
     const folded = applyEvent(EMPTY_TRANSCRIPT, {
-      type: "pending",
+      kind: "pending",
       pending: held,
     });
     expect(folded.pending).toEqual(held);
     expect(
-      applyEvent(folded, { type: "pending", pending: held.slice(1) }).pending,
+      applyEvent(folded, { kind: "pending", pending: held.slice(1) }).pending,
     ).toEqual(held.slice(1));
   });
 });
@@ -961,7 +958,7 @@ describe("a replayed journal", () => {
   it("folds to the same transcript as the live events did", () => {
     const events: ConversationEvent[] = [
       {
-        type: "session",
+        kind: "session",
         session: { ...EMPTY_TRANSCRIPT.session, sessionId: sessionId("s1") },
       },
       READY,
@@ -972,8 +969,8 @@ describe("a replayed journal", () => {
       delta("a1", 0, "it."),
       assistant("a1", [{ kind: "text", markdown: "Running it." }], false),
       tool("t1"),
-      { type: "request-opened", request: permission("p1", "t1") },
-      { type: "request-closed", request: requestId("p1") },
+      { kind: "request-opened", request: permission("p1", "t1") },
+      { kind: "request-closed", request: requestId("p1") },
       tool("t1", {
         status: "succeeded",
         output: [{ kind: "text", text: "/w" }],
@@ -998,8 +995,8 @@ describe("entries the CLI took back", () => {
       assistant("a1", [{ kind: "text", markdown: "refused" }], false),
       tool("t1", { spawns: undefined }),
       assistant("a2", [{ kind: "text", markdown: "inside" }], false, "t1"),
-      { type: "request-opened", request: permission("r1", "t1") },
-      { type: "retracted", entries: [entryId("a1"), entryId("t1")] },
+      { kind: "request-opened", request: permission("r1", "t1") },
+      { kind: "retracted", entries: [entryId("a1"), entryId("t1")] },
       assistant("a3", [{ kind: "text", markdown: "answer" }], false),
     );
     expect(transcript.entries.map((each) => each.id)).toEqual(["u1", "a3"]);
@@ -1009,7 +1006,7 @@ describe("entries the CLI took back", () => {
 
 describe("the messages written, as the fold keeps them", () => {
   const sending = (...ids: string[]): ConversationEvent => ({
-    type: "sending",
+    kind: "sending",
     sending: ids.map((id) => ({
       id,
       text: id,
@@ -1018,15 +1015,15 @@ describe("the messages written, as the fold keeps them", () => {
     })),
   });
   const taken = (id: string, send: string): ConversationEvent => ({
-    type: "entry",
+    kind: "entry",
     entry: { ...(user(id, send) as { entry: UserEntry }).entry, send },
   });
   const ended = (id: string, answers: string[]): ConversationEvent => {
     const end = turnEnd(id, "completed") as {
-      type: "entry";
+      kind: "entry";
       entry: TurnEndEntry;
     };
-    return { type: "entry", entry: { ...end.entry, answers } };
+    return { kind: "entry", entry: { ...end.entry, answers } };
   };
 
   it("refuses a message that leaves sending for nowhere", () => {
@@ -1037,7 +1034,7 @@ describe("the messages written, as the fold keeps them", () => {
     const entered = fold(sending("s1", "s2"), taken("u1", "s1"), sending("s2"));
     expect(entered.sending.map((each) => each.id)).toEqual(["s2"]);
     const dropped = applyEvent(entered, {
-      type: "dropped",
+      kind: "dropped",
       sends: ["s2"],
       reason: "cli_gone",
     });
@@ -1045,7 +1042,7 @@ describe("the messages written, as the fold keeps them", () => {
     expect(dropped.dropped).toEqual([{ send: "s2", reason: "cli_gone" }]);
     refused(
       dropped,
-      { type: "dropped", sends: ["s2"], reason: "cli_gone" },
+      { kind: "dropped", sends: ["s2"], reason: "cli_gone" },
       /dropped twice/,
     );
   });
@@ -1057,11 +1054,11 @@ describe("the messages written, as the fold keeps them", () => {
     refused(answered, ended("t2", ["s1"]), /which turn t1 answered/);
     refused(
       answered,
-      { type: "dropped", sends: ["s1"], reason: "cli_gone" },
+      { kind: "dropped", sends: ["s1"], reason: "cli_gone" },
       /turn t1 answered it/,
     );
     const dropped = applyEvent(base, {
-      type: "dropped",
+      kind: "dropped",
       sends: ["s1"],
       reason: "cli_gone",
     });
@@ -1073,7 +1070,7 @@ describe("the messages written, as the fold keeps them", () => {
     refused(
       base,
       {
-        type: "entry",
+        kind: "entry",
         entry: { ...entry(base, "u1"), send: "s2" } as UserEntry,
       },
       /was message s1/,
@@ -1088,7 +1085,7 @@ describe("the messages written, as the fold keeps them", () => {
       taken("u2", "s2"),
       sending(),
     );
-    const rewound = applyEvent(base, { type: "rewound", from: entryId("u1") });
+    const rewound = applyEvent(base, { kind: "rewound", from: entryId("u1") });
     expect(rewound.dropped).toEqual([
       { send: "s1", reason: "left" },
       { send: "s2", reason: "left" },
@@ -1104,7 +1101,7 @@ describe("the messages written, as the fold keeps them", () => {
       ended("t1", ["s1", "s2"]),
     );
     // Rewound to the message taken mid-turn: "s1" stays, its answer goes.
-    const rewound = applyEvent(base, { type: "rewound", from: entryId("u2") });
+    const rewound = applyEvent(base, { kind: "rewound", from: entryId("u2") });
     expect(rewound.dropped).toEqual([
       { send: "s2", reason: "left" },
       { send: "s1", reason: "left" },

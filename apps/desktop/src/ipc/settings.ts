@@ -52,20 +52,16 @@ export interface SettingsRuntimeWire {
 	/** The command of each `[[agent_profiles]]`, looked up on this machine as `resolved` is; by the profile's id. */
 	readonly agentPrograms: Readonly<Record<string, ConfiguredProgram>>;
 	/**
-	 * What became of the login-shell environment import, in a sentence.
-	 *
-	 * It lives beside the resolutions rather than beside the checkbox that
-	 * controls it because it is the same fact: this is the environment every
-	 * lookup above was made in. An import that failed and a PATH that is missing
-	 * the user's Homebrew are one story, and reading them apart is how a person
-	 * concludes DevHub simply cannot find tmux.
+	 * What became of the login-shell environment import, in a sentence. It is
+	 * beside the resolutions because it is the environment every lookup above was
+	 * made in: an import that failed and a PATH that is missing the user's
+	 * Homebrew are one story.
 	 */
 	readonly loginEnvironment: string;
 	/** `[claude]`'s first API key, never the key; absent: none is named, or it is not known yet. */
 	readonly claudeApiKey?: KeyState;
 }
 
-/** How the run before this one ended. */
 export type PreviousExit = "clean" | "unclean" | "unknown";
 
 export interface SettingsDiagnosticsWire {
@@ -86,9 +82,9 @@ export interface SettingsSnapshotWire {
 	 * are, unless it gives one a value or is a `deleteLeftOut` of it.
 	 */
 	readonly leftOut: readonly ConfigDiagnostic[];
-	/** The settings files by names DevHub no longer reads, by path (`RETIRED_CONFIG_FILES`). */
+	/** By path (`RETIRED_CONFIG_FILES`). */
 	readonly unreadFiles: readonly string[];
-	/** The permissions that would allow more at their defaults: what each is and what it becomes. */
+	/** The permissions that would allow more at their defaults. */
 	readonly loosens: readonly ChangedEntry[];
 	/** What the person made that a reset deletes, a profile say: its key and what it is called. */
 	readonly made: readonly ChangedEntry[];
@@ -102,17 +98,15 @@ export interface SettingsSnapshotWire {
 
 export type SettingsPendingWire = Omit<PendingChange, "file">;
 
-/** A place in the settings file, as the page was sent it. */
 const place: Take<TomlPath> = listOf(
 	either("a key or a place in a list", text, whole),
 );
 
-/** A name in the settings, down to what a change is of (`Place`). */
 const at = listOf(
 	either("a key or an entry of a list", text, record({ entry: text })),
 );
 
-/** What is changed, as main takes it. A `value` is the settings' to check (`ConfigStore.change`). */
+/** A `value` is the settings' to check (`ConfigStore.change`). */
 const settingsChange = kindsOf<SettingsChange, "kind">("kind", {
 	edit: {
 		edits: listOf(
@@ -138,37 +132,37 @@ export type SettingsRead = Readout<SettingsSnapshotWire> & {
 	readonly revision: number;
 };
 
-/** What became of what the page asked: how the settings stand after it, and why it was not done, if it was not. */
+/**
+ * How the settings stand after what the page asked, and why it was not done, if
+ * it was not.
+ */
 export type SettingsAnswer = SettingsRead & {
 	readonly refused?: AppError;
 };
 
 export interface SettingsThemesWire {
 	readonly available: readonly AvailableTheme[];
-	/** Worn for this session only (Theme: Preview…), if anything. */
+	/** Worn for this session only (Theme: Preview…). */
 	readonly temporary?: string;
 }
 
-/** What the Settings window asks of its own file, and is told of it. */
 export const SETTINGS_CALLS = family(
 	"settings",
 	{
-		/** What the window shows. */
 		onSnapshot: state<SettingsRead>(),
-		/** Make one change to the settings; the ones asked for after it are made after it. */
+		/** The ones asked for after it are made after it. */
 		change: call<(change: SettingsChange) => SettingsAnswer>({
 			heard: takes(["change", settingsChange]),
 		}),
 		reload: call<() => SettingsAnswer>({ heard: nothing }),
 		/**
-		 * Apply the change to the file that waits (`SettingsSnapshotWire.pending`),
-		 * as the diff of `revision` showed it. A file changed since is not
-		 * applied: the answer asks again, with its own diff.
+		 * Apply the change to the file that waits
+		 * (`SettingsSnapshotWire.pending`), as the diff of `revision` showed it. A
+		 * file changed since is not applied (`main/shell/runningSettings.ts`).
 		 */
 		acceptPending: call<(revision: string) => SettingsAnswer>({
 			heard: takes(["revision", text]),
 		}),
-		/** The settings, read again. */
 		recheck: call<() => SettingsAnswer>({ heard: nothing }),
 		openLogFolder: call<() => void>({ heard: nothing }),
 		copyDiagnostics: call<() => void>({ heard: nothing }),
@@ -179,8 +173,8 @@ export const SETTINGS_CALLS = family(
 			heard: takes(["socketName", text]),
 		}),
 		/**
-		 * The keyboard screen begins or ends recording keys: while it records,
-		 * every key is the page's, a chord's too (`KeySurface.recordsKeys`).
+		 * While it records, every key is the page's, a chord's too
+		 * (`KeySurface.recordsKeys`).
 		 */
 		recordKeys: call<(recording: boolean) => void>({
 			heard: takes(["recording", flag]),
@@ -197,14 +191,9 @@ export const SETTINGS_CALLS = family(
 
 /** The surface the preload puts on `window.devhubSettings`. */
 export interface SettingsApi extends Bridge<typeof SETTINGS_CALLS> {
-	/** Voice input: turned on and off, and its models (`ipc/voice.ts`). */
 	readonly voice: VoiceSetupApi;
-	/** Phone: the sign-in QR code for the page for a phone (`ipc/web.ts`). */
 	readonly web: WebSignInApi;
-	/** Trust: the decisions remembered, and revoking them (`ipc/trust.ts`). */
 	readonly trust: TrustSettingsApi;
-	/** シークレット: what DevHub remembers, never a value (`ipc/secrets.ts`). */
 	readonly secrets: SecretsSettingsApi;
-	/** Extensions: what is installed, installing, allowing and retrying (`ipc/extensions.ts`). */
 	readonly extensions: ExtensionsSettingsApi;
 }

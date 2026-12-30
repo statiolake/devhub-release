@@ -1,8 +1,4 @@
-/* ------------------------------------------- floats over code (popover) */
-
-/* The card in the flow (`docs/design-language.md`, "Floats"): over nothing,
-   so it has a ring of the line and no shadow. The ring is inward: what holds
-   the card may contain its own paint. */
+/* The ring is inward: what holds the card may contain its own paint. */
 :where(.mac-card) {
   padding: var(--space-3);
 }
@@ -13,12 +9,8 @@
 }
 
 /*
- * A float (`docs/design-language.md`, "Floats"): what stands over code for a
- * moment — the Editor's hover, its completion menu and that menu's details,
- * signature help, a diagnostic's float. One surface, one edge, one corner,
- * one shadow, wherever it is mounted; the surfaces that compose it set only
- * their size and their content (it weighs nothing, so what they set holds
- * whatever order the sheets are in).
+ * A float (`docs/design-language.md`, "Floats"). It weighs nothing, so the size
+ * and the content a surface sets hold whatever order the sheets are in.
  */
 :where(.mac-float, .mac-dialog) {
   --ground: var(--raised);
@@ -31,31 +23,25 @@
   line-height: var(--leading);
 }
 
-/* A float over code keeps the small corner. */
 :where(.mac-float[data-shape="code"]) {
   border-radius: var(--radius-small);
 }
 
-/* A panel: a picker, a dialog, a notice, the plan's details. */
 :where(.mac-float[data-shape="panel"]) {
   border-radius: var(--radius-large);
 }
 
-/* Over the window: a picker, the command line, a dialog. */
 :where(.mac-float[data-height="modal"], .mac-dialog) {
   border-radius: var(--radius-large);
   box-shadow: var(--elevation-modal);
 }
 
-/* A float with the keys: its ring is the accent. */
 .mac-float[data-focused] {
   box-shadow:
     0 0 0 var(--hairline) var(--focus-ring),
     var(--elevation-float);
 }
 
-/* Its sections (a signature, the prose, a diagnostic) are set apart by a
-   hairline across the float, as VS Code's hover sets its parts. */
 .mac-float-section + .mac-float-section {
   border-top: var(--hairline) solid var(--line-soft);
 }
@@ -64,20 +50,13 @@
   padding: var(--space-1) var(--space-2);
 }
 
-/* Code in a float: the code role, a size under the prose. */
 .mac-float-code {
   margin: 0;
   font-size: var(--text-small);
   line-height: var(--leading-tight);
 }
 
-/* ------------------------------------------------------------ severity */
-
-/*
- * A severity's icon (`docs/design-language.md`, "Severity"): a codicon in
- * its severity's colour — the Editor's gutter sign, an inline diagnostic,
- * a float's diagnostic, a notice. Never a letter.
- */
+/* A severity's icon (`docs/design-language.md`, "Colour"). */
 .mac-severity::before {
   display: inline-block;
   width: 1em;
@@ -126,8 +105,7 @@
   content: "\ea61"; /* codicon lightbulb */
 }
 
-/* A status item's tone, in the window's bar and the phone's sheet: it colours
-   the icon alone, and the words stay in the two inks. */
+/* It colours the icon alone (`docs/design-language.md`, "Status bar"). */
 .status-item-icon[data-tone="warning"] {
   color: var(--severity-warning);
 }
@@ -140,10 +118,7 @@
   color: var(--accent);
 }
 
-/* ---------------------------------------------------- toolbar, progress */
-
-/* A page's toolbar (`role="toolbar"`): its buttons, and words between them;
-   it wraps where the page is narrow. */
+/* A page's toolbar (`docs/design/primitives.md`). */
 .mac-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -174,18 +149,19 @@
   color: var(--severity-warning);
 }
 
-/* The item the page's keys act on: the page keeps the focus itself, so the
-   one focus edge (`tokens.css`) is said for it here. */
+/*
+ * The item the page's keys act on: the page keeps the focus itself, so the
+ * focus mark is said for it here.
+ */
 .mac-toolbar > [data-focused] {
   outline: var(--focus-mark);
   outline-offset: var(--focus-mark-offset);
 }
 
-/* How far something is, and how much of a limit is used: the one track
-   (`role="progressbar"` on it where it says so by itself), the bar in it as
-   wide as it is far. How far is not known: `data-indeterminate`. A usage
-   meter's bar (`data-usage`) is quiet until it nears its limit
-   (`usageLimits.css`). */
+/*
+ * How far something is, and how much of a limit is used. A usage meter's bar
+ * (`data-usage`) is quiet until it nears its limit (`usageLimits.css`).
+ */
 .mac-progress {
   overflow: hidden;
   height: var(--space-1);
@@ -221,12 +197,10 @@
   }
 }
 
-/* ------------------------------------------------------ Back to the end */
-
-/* While a view does not follow its end (`components/BackToEnd.tsx`). It
-   floats over the foot of what it leads out of, centred, so nothing changes
-   its height as it comes and goes. A small `mac-button`, whose fill is thin,
-   on a float's own ground. */
+/*
+ * `components/BackToEnd.tsx`. The button's own fill is thin, so it stands on a
+ * float's ground.
+ */
 .mac-back-to-end {
   position: absolute;
   inset-inline: 0;

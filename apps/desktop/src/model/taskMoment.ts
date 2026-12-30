@@ -1,20 +1,14 @@
 /**
- * An open task as it stands at one moment: the task itself, the agents it
- * takes, its cards, the ledger's rows about it, its escalations and
- * reports, what DevHub's own parts are at for it, and the moment it is read
- * at (`Moment`). Read once (`TaskStates`), and what every rule about the task
- * decides on: each answer is a function of it — who holds it (`holderOf`), what
- * its member does (`memberOf`), its state (`taskStateOf`),
- * what acts next (`nextOf`), whether anything may be told (`judge`), what the
- * pass does (`loopStep`), whether a failed act is still to be done
- * (`actStands`). Never kept nor written: a change goes to the task, and the
- * next reading shows it.
+ * An open task as it stands at one moment: the task itself, what is open and
+ * read about it, what DevHub's own parts are at for it, and the moment it is
+ * read at (`Moment`). Read once (`TaskStates`), and every rule about the task
+ * is a function of it. Never kept nor written: a change goes to the task, and
+ * the next reading shows it.
  *
  * Pure.
  */
 
-import type { TaskId } from "./orchestrationIds.js";
-import type { AgentId } from "./ids.js";
+import type { AgentId, TaskId } from "./ids.js";
 import type { RowKind } from "./condition.js";
 import type { ResumeObstacle } from "./resumeObstacle.js";
 import { type WorkflowReading, stateIn } from "./projectWorkflow.js";
@@ -93,9 +87,11 @@ export interface Moment {
   /** The open agents' sessions were read. */
   readonly sessionsRead: boolean;
   readonly plan: Plan;
-  /** The agent assigned as the leader, when one is. */
   readonly leader?: AgentId | undefined;
-  /** It is not listed yet since DevHub started, or since it was assigned (`TaskTelling.leaderReach`). */
+  /**
+   * The leader is not listed yet since DevHub started, or since it was assigned
+   * (`TaskTelling.leaderReach`).
+   */
   readonly leaderStarting: boolean;
   /** The mode is off. */
   readonly off: boolean;
@@ -107,9 +103,9 @@ export interface Moment {
   readonly readsHeld?: string | undefined;
   /** The agents whose background work the watch looked at twice and found still (`WaitChecks`). */
   readonly still: ReadonlySet<AgentId>;
-  /** What is in the way of resuming each stopped agent (`Members.resumeObstacles`). */
+  /** `Members.resumeObstacles`. */
   readonly obstacles: ReadonlyMap<AgentId, ResumeObstacle>;
-  /** The agents that stopped for want of the network (`MemberStops.networkStops`). */
+  /** `MemberStops.networkStops`. */
   readonly networkStops: ReadonlySet<AgentId>;
 }
 
@@ -119,9 +115,7 @@ export type MemberRunField = "instruction" | "event" | "resume";
 export interface TaskMoment {
   readonly task: Task;
   readonly now: Moment;
-  /** The open agents it takes. */
   readonly taken: readonly Agent[];
-  /** The ledger's rows about it. */
   readonly rows: readonly Row[];
   /** Those of `rows` a leader turn says now (`ForkPool.carries`): counted when it is over. */
   readonly carried: ReadonlySet<Row>;
@@ -137,13 +131,12 @@ export interface TaskMoment {
   readonly cleaning: boolean;
   /** What DevHub is carrying to its member (`MemberRuns.fields`). */
   readonly runs: ReadonlySet<MemberRunField>;
-  /** A run of it is accepted, running, or handed over and not seen yet (`MemberRuns.working`). */
+  /** `MemberRuns.working`. */
   readonly running: boolean;
   /** Its member's HEAD: read a first time, and being read again (`CardHeads`). */
   readonly head: { readonly read: boolean; readonly reading: boolean };
   /** What its cards say of it (`TaskCards.loopCards`). */
   readonly cards: CardsState;
-  /** Where it stands in its Project's workflow, when it is in one. */
   readonly workflow?: WorkflowReading | undefined;
   /** The failed read that keeps a card of it unread (`CardReads.unreadFailure`). */
   readonly unreadFailure?: FailedAct | undefined;
@@ -158,13 +151,10 @@ export interface TaskMoment {
   readonly reread?: Reread | undefined;
   /** What shows it moving was read from GitHub. */
   readonly factsRead: boolean;
-  /** The step the passes found due, and for how long. */
   readonly stood?: Stood | undefined;
 }
 
-/** A re-read of cards before something is told. */
 export interface Reread {
-  /** It is on its way. */
   readonly reading: boolean;
   /** GitHub's rate limit is what the last one failed on. */
   readonly limited: boolean;
@@ -174,7 +164,6 @@ export interface Reread {
 export interface Stood {
   /** The step (`waitKey`). */
   readonly on: string;
-  /** For how long, as the passes counted it. */
   readonly ms: number;
 }
 
@@ -192,19 +181,14 @@ export function memberOf(moment: TaskMoment): MemberState {
   );
   return memberStateOf([...taken, ...children].filter(turnReadable), {
     runs: moment.running,
-    // A turn just ended, its commits being read: the nag waits for the
-    // fingerprint that includes them.
     headRead: moment.head.reading,
     off: isOff(moment),
-    // Stopped, waiting on someone (a usage limit's reset, a failure): what
-    // is on its way to it is no work.
     stands:
       limitAhead(moment.rows, moment.now.at) !== undefined ||
       stoppedAmong(moment.taken) !== undefined,
   });
 }
 
-/** Its member works: its agent at it, or a run accepted for it. */
 export function memberWorks(moment: TaskMoment): boolean {
   return memberOf(moment).working.size > 0;
 }
@@ -224,12 +208,14 @@ export function isEnding({
   );
 }
 
-/** The mode leaves task `task` alone: off, and it is not pinned. */
 export function offFor(task: Task, off: boolean): boolean {
   return off && task.pinned !== true;
 }
 
-/** The mode leaves it alone. A terminal's task is nobody's to hold back: nothing goes to it. */
+/**
+ * The mode leaves the task alone. A terminal's task is nobody's to hold back:
+ * nothing goes to it.
+ */
 export function isOff({
   task,
   now,
@@ -256,17 +242,15 @@ export function standsStopped(agent: Agent): boolean {
   return agent.stop !== undefined && turnReadable(agent);
 }
 
-/** The one of a task's agents `taken` that stands stopped by a failure (`AgentStop`). */
 export function stoppedAmong(taken: readonly Agent[]): Agent | undefined {
   return taken.find(standsStopped);
 }
 
-/** Whether the person muted row `row` of the task. */
 function isMuted({ task }: TaskMoment, row: Row): boolean {
   return (task.suppressed ?? []).some((mute) => mutes(mute, row));
 }
 
-/** The notices read off the invariant each pass (`LeaderNotices.conditions`): nothing before GitHub's first complete pass. */
+/** The notices read off the invariant each pass (`LeaderNotices.conditions`). */
 export const READ_NOTICES = [
   "wait_unrecorded",
   "workflow_unmatched",
@@ -299,16 +283,11 @@ export function notReadKinds(moment: TaskMoment): ReadonlySet<RowKind> {
     for (const kind of ["start_member", "no_progress"] as const) out.add(kind);
   // Its cards' facts and its member's HEAD are `no_progress`'s marks: one not
   // read now is not the task moving, so its row stands as it is.
-  if (!factsRead || (task.agents.length > 0 && !head.read))
-    out.add("no_progress");
+  if (!factsRead || !head.read) out.add("no_progress");
   return out;
 }
 
-/**
- * Whether the loop's own condition can be read now: not while its member
- * is not read yet (`sessionsNotRead`) or its cards are not. A row of it
- * already standing is then kept as it is, neither cleared nor told.
- */
+/** Whether the loop's own condition can be read now (`loopCondition`). */
 export function loopReads(moment: TaskMoment): boolean {
   return (
     holderOf(moment.task, moment.now).kind !== "sessionsNotRead" &&
@@ -334,9 +313,9 @@ export function goingOn(moment: TaskMoment): readonly Row[] {
 }
 
 /**
- * Its event in flight (`eventInFlight`, docs/orchestrator.md, "One event at a
- * time"): of its rows that can go on, not one the person muted. `reached`:
- * whether its member can be told, when that is known already.
+ * Its event in flight (`eventInFlight`), of its rows that can go on, not one
+ * the person muted. `reached`: whether its member can be told, when that is
+ * known already.
  */
 export function eventOf(
   moment: TaskMoment,
@@ -348,7 +327,6 @@ export function eventOf(
   );
 }
 
-/** An event of it that stands muted. */
 export function mutedOf(moment: TaskMoment): Row | undefined {
   return moment.rows.find(
     (one) =>
@@ -374,8 +352,7 @@ export function requestsOf(moment: TaskMoment): readonly Row[] {
 /**
  * Its member left background work behind an ended turn, and the watch has not
  * done with it: it has once every agent holding some was looked at again and
- * had done nothing since. Its member stands idle on it then, so `no_progress`
- * holds as of any idle member, and the ladder goes on.
+ * had done nothing since.
  */
 export function backgroundWatched({ taken, now }: TaskMoment): boolean {
   return taken.some(
@@ -384,19 +361,21 @@ export function backgroundWatched({ taken, now }: TaskMoment): boolean {
   );
 }
 
-/** GitHub's rate limit holds the read its next step rests on. */
 function readLimited(moment: TaskMoment): boolean {
   return eventOf(moment) === undefined
     ? moment.now.readsHeld !== undefined
     : moment.reread?.limited === true;
 }
 
-/** Whether something of it is due to the leader whatever the mode: the person's answer or words, or a turn about it. */
+export function hasLeaderTurn(moment: TaskMoment): boolean {
+  return moment.leaderTurn !== undefined;
+}
+
 function givenInEveryMode(moment: TaskMoment): boolean {
   return (
     moment.answers.length > 0 ||
     (moment.words.length > 0 && heldByNone(moment)) ||
-    moment.leaderTurn !== undefined
+    hasLeaderTurn(moment)
   );
 }
 
@@ -435,13 +414,9 @@ export function failureOf(moment: TaskMoment): FailureShown | undefined {
   );
 }
 
-/**
- * Whether `act`, which failed, is still something to do for it: the member's
- * question not answered, the event not settled, the task not ended.
- */
+/** Whether `act`, which failed, is still something to do for it. */
 export function actStands(moment: TaskMoment, act: TaskAct): boolean {
   if (act === "cleanup") return isEnding(moment);
-  // Ended: nothing of its work is done any more but its end.
   if (isEnding(moment)) return false;
   const { task, now, words, runs, rows, taken } = moment;
   const event = eventOf(moment);
@@ -486,17 +461,14 @@ export function actStands(moment: TaskMoment, act: TaskAct): boolean {
   }
 }
 
-/** Its requests not given to the leader yet. */
 export function requestsDue(moment: TaskMoment): readonly Row[] {
   return requestsOf(moment).filter((one) => !told(one));
 }
 
-/** Its requests the leader's turns did not settle: the person's now. */
 export function exhausted(moment: TaskMoment): readonly Row[] {
   return requestsOf(moment).filter((one) => nextRung(one) === "master");
 }
 
-/** The person talks with its member directly (`TaskAgent.directTalk`). */
 export function inDirectTalk(moment: TaskMoment): boolean {
   return talkedWith(moment.task).length > 0;
 }
@@ -506,17 +478,15 @@ export function isReached({ kind }: TaskHolder): boolean {
   return kind === "live" || kind === "resumable";
 }
 
-/** Words sent to its member reach it: now, or by resuming its session. */
 export function memberReached(moment: TaskMoment): boolean {
   return isReached(holderOf(moment.task, moment.now));
 }
 
-/** No member holds it, nor can be resumed. */
 export function heldByNone(moment: TaskMoment): boolean {
   return holderOf(moment.task, moment.now).kind === "none";
 }
 
-/** What of its own holds it, but for who holds it: its close, its member stopped, the plan, its cards. */
+/** What of its own holds it, but for who holds it. */
 function ownHold(moment: TaskMoment): Hold | undefined {
   const { task, now, rows, taken, cards, workflow } = moment;
   const cleanup = cleanupHeld(task);
@@ -539,11 +509,9 @@ function ownHold(moment: TaskMoment): Hold | undefined {
         : {}),
     };
   if (now.plan.taskState(task.id) === "waiting") return { kind: "gated" };
-  // A `waiting` workflow state with nothing recorded as waited on — no gate
-  // before the task (that keeps it waiting above): not a hold ("Each step",
-  // `is_waiting()`). DevHub raises `wait_unrecorded` to the leader, and the
-  // loop still drives the task: its events and instructions reach its member,
-  // resumed if need be.
+  // A `waiting` workflow state with nothing recorded as waited on (no gate
+  // before the task) is no hold (`docs/orchestrator.md`, "Each step"): the loop
+  // still drives the task.
   if (cards.kind === "blocked" && stateIn(workflow)?.work === "waiting")
     return undefined;
   return cardsHold(cards, () => unreadOn(moment.unreadFailure, now));
@@ -563,7 +531,7 @@ export function heldPastMode(moment: TaskMoment): Hold | undefined {
 }
 
 /**
- * What holds the task (`is_waiting()`), first that applies: a terminal; the
+ * What holds the task, first that applies: a terminal; the
  * mode; this computer's network, where nothing else does, or what the network
  * itself does (its cards not read, its member stopped with it); else what of
  * its own does.
@@ -582,7 +550,7 @@ export function holdOf(moment: TaskMoment): Hold | undefined {
   return held;
 }
 
-/** Whether the loop leaves the task alone, saying nothing of it: off, or a terminal's. */
+/** Whether the loop leaves the task alone, saying nothing of it. */
 export function leftAlone(moment: TaskMoment): boolean {
   const hold = holdOf(moment)?.kind;
   return hold === "off" || hold === "terminal";
@@ -640,10 +608,6 @@ export interface Supposing {
   readonly stood?: Stood | undefined;
 }
 
-/**
- * The reports that count for the task: every one, or, `trying` it on, but
- * for those that it stands still (`holdsNothing`).
- */
 export function reportsOn(
   { task, troubles }: TaskMoment,
   trying: boolean,
@@ -658,7 +622,6 @@ function escalationStep(moment: TaskMoment): NextStep | undefined {
   const one = unshownOf(moment.escalations);
   if (one === undefined) return undefined;
   if (isDraft(one)) return { kind: "draft" };
-  // The screener's to read first; what it hands on is the leader's to judge.
   return awaitsScreener(one) || moment.now.leader !== undefined
     ? { kind: "screening" }
     : { kind: "no_leader", screening: true };
@@ -731,7 +694,6 @@ export function nextOf(
     : found;
 }
 
-/** Whether a report about the task stands on another one. */
 function reportedElsewhere(moment: TaskMoment, trying: boolean): boolean {
   const { task } = moment;
   return reportsOn(moment, trying).some(

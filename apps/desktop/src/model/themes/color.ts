@@ -8,9 +8,6 @@
  * its hue when its lightness is moved to reach a contrast, and two colours
  * the eye calls "the same" are close in it. sRGB mixing would make a blue go
  * grey on the way and a yellow muddy.
- *
- * No filesystem, no DOM: the main process, the pages, the tests and the
- * mock renderer all use the same functions.
  */
 import { clamp } from "../clamp.js";
 import { hexText } from "../hexText.js";
@@ -92,7 +89,6 @@ export function parseCssColor(value: string): Rgba | undefined {
   return { r: r! / whole, g: g! / whole, b: b! / whole, a };
 }
 
-/** Lower-case `#rrggbb`, each channel clamped to the gamut. */
 export function hexOf({ r, g, b }: Rgb): string {
   return `#${hexText([r, g, b].map((part) => Math.round(clamp(part, 0, 1) * 255)))}`;
 }
@@ -200,7 +196,6 @@ export function over(top: Rgba, under: Rgb): Rgb {
   };
 }
 
-/** `top` painted on `under` at `opacity` (0–1), as `#rrggbb`. */
 export function paintedOn(top: string, under: string, opacity: number): string {
   return hexOf(over({ ...parseHex(top), a: opacity }, parseHex(under)));
 }
@@ -248,7 +243,6 @@ export const ANSI_COLOURS = 16;
 /** The six of the eight that are hues: neither black nor white. */
 export const HUE_SLOTS = [1, 2, 3, 4, 5, 6] as const;
 
-/** Whether the ground is a dark one: its OKLab lightness below the middle. */
 export function isDark(background: string): boolean {
   return oklchOf(background).l < 0.6;
 }
@@ -283,6 +277,28 @@ export function withContrast(
 export function shiftLightness(hex: string, delta: number): string {
   const lch = oklchOf(hex);
   return hexOfOklch({ ...lch, l: lch.l + delta });
+}
+
+/**
+ * `background` tinted with `colour`, as far from `from` of it down to `least`
+ * as leaves `text` at `ratio` on it; `least`, where none does.
+ */
+export function tintedUnder(
+  text: string,
+  background: string,
+  colour: string,
+  {
+    from,
+    least,
+    step,
+    ratio,
+  }: Readonly<Record<"from" | "least" | "step" | "ratio", number>>,
+): string {
+  for (let amount = from; amount > least; amount -= step) {
+    const ground = mix(background, colour, amount);
+    if (contrast(text, ground) >= ratio) return ground;
+  }
+  return mix(background, colour, least);
 }
 
 /** Which of two colours reads better on `ground`: the first where they read as well. */

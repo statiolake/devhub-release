@@ -1,11 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * Following an entry that arrived is shown as a glide, not a jump
- * (`followGlide.ts`, docs/motion.md "Following new entries"): the scroll is
- * at the end at once, and the transcript is drawn where it was seen and let
- * go to its place. jsdom lays nothing out and animates nothing, so the
- * scroller's geometry is set by hand and `animate` is recorded.
+ * Following an entry that arrived (`followGlide.ts`). jsdom lays nothing out
+ * and animates nothing, so the scroller's geometry is set by hand and `animate`
+ * is recorded.
  */
 
 import { lessMotion, shedMotion } from "../motion.testKit";
@@ -15,7 +13,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FOLLOW_GLIDE_EASING, FOLLOW_GLIDE_MS } from "./followGlide";
-import { draw } from "./surface.testKit";
+import { draw, scroller, transcriptBox } from "./surface.testKit";
 import {
   assistant,
   entryEvent,
@@ -90,15 +88,8 @@ afterEach(() => {
   shedMotion();
 });
 
-/** The browser laid out what was drawn: the transcript's box has grown. */
 function laidOut() {
-  observers.resized(
-    document.querySelector<HTMLElement>(".conversation-transcript")!,
-  );
-}
-
-function scroller(): HTMLElement {
-  return document.querySelector<HTMLElement>(".conversation-scroll")!;
+  observers.resized(transcriptBox());
 }
 
 const HISTORY = [
@@ -141,7 +132,6 @@ describe("following an entry that arrives", () => {
     const two = [...HISTORY, entryEvent(user("u2", "two"))];
     view.redraw(foldedTranscript(two));
     laidOut();
-    // A frame or two in, the first glide has the transcript 40px down.
     drawnAt = "matrix(1, 0, 0, 1, 0, 40)";
     box.grow(30);
     view.redraw(foldedTranscript([...two, entryEvent(assistant("a2", "ok"))]));

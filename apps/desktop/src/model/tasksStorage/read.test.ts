@@ -1,15 +1,19 @@
-import { edgeJson } from "../plan.js";
+import {
+  written,
+  drawnEdges,
+  kitIdOf,
+  storedFile,
+  storedTask,
+} from "./stored.testKit.js";
 import { taskSubject } from "../subject.js";
 import { readTasksFile } from "./read.js";
 import { EMPTY_TASKS } from "../tasksFile.js";
-import { taskId } from "../orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
   migrateTasksV3,
   migrateTasksV4,
   migrateTasksV5,
 } from "./old/versions1to5.js";
-import { createTask } from "../tasks.js";
 import {
   tasksFromJson,
   TASKS_FILE_VERSION,
@@ -18,30 +22,27 @@ import {
 import { archiveLine, readArchive } from "./archive.js";
 import { closedTask } from "../archive.js";
 import { bindAgent } from "../taskAgents.js";
-import { anAgentId } from "../ids.testKit.js";
-import { made } from "../tasks.testKit.js";
+import { aTaskId, aNumberedAgentId, anEscalationId } from "../ids.testKit.js";
+import { made, fileWith } from "../tasks.testKit.js";
 import { THIS_MACHINE } from "../machineId.js";
+
+const W1 = aNumberedAgentId(1);
 
 describe("the file as it is written (`tasksJson`)", () => {
   it("has its version, the ledger under `standings`, and no list that is empty", () => {
     expect(tasksJson(EMPTY_TASKS)).toEqual({
       version: TASKS_FILE_VERSION,
-      nextTask: 1,
-      nextEscalation: 1,
+      nextNumbers: { task: 1, escalation: 1, trouble: 1, gate: 1 },
       tasks: [],
       escalations: [],
-      nextTrouble: 1,
       gates: [],
-      nextGate: 1,
       edges: [],
     });
     const file = {
-      ...EMPTY_TASKS,
-      nextTask: 2,
-      tasks: [createTask(taskId(1), { title: "one" }, 0)],
+      ...fileWith(1),
       rows: [
         {
-          subject: taskSubject(taskId(1)),
+          subject: taskSubject(aTaskId(1)),
           kind: "start_member" as const,
           marks: null,
           text: "担当がいません",
@@ -49,33 +50,25 @@ describe("the file as it is written (`tasksJson`)", () => {
         },
       ],
     };
-    const written = JSON.parse(JSON.stringify(tasksJson(file))) as Record<
-      string,
-      unknown
-    >;
-    expect(written["standings"]).toEqual([
-      { ...file.rows[0], subject: "task 1", marks: "none" },
+    const stored = written(file);
+    expect(stored["standings"]).toEqual([
+      { ...file.rows[0], subject: `task ${aTaskId(1)}`, marks: "none" },
     ]);
-    expect(written).not.toHaveProperty("rows");
-    expect(tasksFromJson(written)).toEqual(file);
+    expect(stored).not.toHaveProperty("rows");
+    expect(tasksFromJson(stored)).toEqual(file);
   });
 
-  it("stores a task's member as `primary`, in the file and in the archive's record", () => {
-    const task = bindAgent(
-      made(),
-      { agentId: anAgentId("w1"), name: "worker" },
-      10,
-    );
-    const written = JSON.parse(
-      JSON.stringify(tasksJson({ ...EMPTY_TASKS, nextTask: 2, tasks: [task] })),
-    ) as { readonly tasks: readonly Record<string, unknown>[] };
-    expect(written.tasks[0]).toMatchObject({ primary: "w1" });
-    expect(written.tasks[0]).not.toHaveProperty("member");
-    expect(tasksFromJson(written).tasks[0]!.member).toBe("w1");
+  it("stores a task's member as `memberId`, in the file and in the archive's record", () => {
+    const task = bindAgent(made(), { agentId: W1, name: "worker" }, 10);
+    const stored = written({ ...fileWith(1), tasks: [task] }) as {
+      readonly tasks: readonly Record<string, unknown>[];
+    };
+    expect(stored.tasks[0]).toMatchObject({ memberId: W1 });
+    expect(tasksFromJson(stored).tasks[0]!.memberId).toBe(W1);
     const line = archiveLine(closedTask(task, { what: "完了" }, 20));
-    expect(JSON.parse(line)).toMatchObject({ record: { primary: "w1" } });
+    expect(JSON.parse(line)).toMatchObject({ record: { memberId: W1 } });
     expect([...readArchive(line).records.values()]).toMatchObject([
-      { kind: "task", was: { member: "w1" } },
+      { kind: "task", was: { memberId: W1 } },
     ]);
   });
 });
@@ -87,16 +80,26 @@ describe("a task's loop fields", () => {
       instruction: [{ from: "person", text: "先に README", at: 101 }],
       escalationAnswers: [
         {
-          escalation: 3,
+          escalationId: anEscalationId(3),
+          number: 3,
           at: 102,
           title: "どちらで",
-          contact: "w1",
+          contactId: W1,
           answers: [{ text: "A で", option: "A", pictures: ["/p/1.png"] }],
-          others: [{ id: 5, taskId: 2, title: "別の" }],
+          others: [
+            {
+              id: anEscalationId(5),
+              number: 5,
+              taskId: aTaskId(2),
+              taskNumber: 2,
+              title: "別の",
+            },
+          ],
           othersFollow: true,
         },
         {
-          escalation: 4,
+          escalationId: anEscalationId(4),
+          number: 4,
           at: 103,
           title: "進めてよいか",
           answers: [],
@@ -162,8 +165,8 @@ describe("the person's answers waiting for the leader (version 3 to 4 to 6)", ()
         task: { id: 1, title: "ログイン修正" },
         escalationId: 3,
         title: "どちらで",
-        agents: [{ id: "w1", name: "W" }],
-        contact: "w1",
+        agents: [{ id: W1, name: "W" }],
+        contact: W1,
         answers: [{ text: "A で" }],
         accepted: { recommendation: "A", executed: "merged" },
       },
@@ -171,26 +174,27 @@ describe("the person's answers waiting for the leader (version 3 to 4 to 6)", ()
     const migrated = migrateTasksV3({
       version: 3,
       tasks: [
-        { ...made(), escalationAnswer: answer },
-        createTask(taskId(2), { title: "別" }, 100),
+        storedTask(1, { escalationAnswer: answer }),
+        storedTask(2, { title: "別" }),
       ],
       escalations: [],
     });
-    const [one, two] = migrateTasksV5(migrateTasksV4(migrated, 0), 0).file
-      .tasks;
+    const [one, two] = migrateTasksV5(migrateTasksV4(migrated, 0), 0, kitIdOf)
+      .file.tasks;
     expect(one!.escalationAnswers).toEqual([
       {
-        escalation: 3,
+        escalationId: anEscalationId(3),
+        number: 3,
         at: 102,
         title: "どちらで",
-        contact: "w1",
+        contactId: W1,
         answers: [{ text: "A で" }],
         accepted: { recommendation: "A" },
       },
     ]);
     expect(one).not.toHaveProperty("escalationAnswer");
     expect(two).not.toHaveProperty("escalationAnswers");
-    // Version 4 reads only the list: a single answer there is not one.
+    // This version reads only the list: a single answer there is not one.
     expect(
       tasksFromJson({
         version: TASKS_FILE_VERSION,
@@ -203,16 +207,11 @@ describe("the person's answers waiting for the leader (version 3 to 4 to 6)", ()
 
 describe("the closed tasks an older DevHub kept in the file", () => {
   it("go to the archive, whole, with their edges, and what stood open on them is settled", () => {
-    const task = (id: number, more: Record<string, unknown> = {}) => ({
-      ...(JSON.parse(JSON.stringify(made())) as Record<string, unknown>),
-      id,
-      priority: id,
-      ...more,
-    });
+    const task = (id: number, more: Record<string, unknown> = {}) =>
+      storedTask(id, { priority: id, ...more });
     const closed = task(1, { done: { at: 5, note: "済み" } });
     const { file, ended, from, said } = readTasksFile(
-      {
-        version: TASKS_FILE_VERSION,
+      storedFile(11, {
         nextTask: 1,
         nextEscalation: 2,
         tasks: [closed, task(2), task(3, { done: { at: "x" } })],
@@ -240,22 +239,29 @@ describe("the closed tasks an older DevHub kept in the file", () => {
           { from: "t1", to: "t2" },
           { from: "g1", to: "t2" },
         ],
-      },
+      }),
       99,
     );
-    expect(file.tasks.map((one) => one.id)).toEqual([2]);
-    expect(file.edges.map(edgeJson)).toEqual([{ from: "g1", to: "t2" }]);
-    expect(file.nextTask).toBe(4);
+    expect(file.tasks.map((one) => one.number)).toEqual([2]);
+    expect(drawnEdges(file)).toEqual(["gate=1 → %2"]);
+    expect(file.nextNumbers.task).toBe(4);
     expect(file.escalations[0]?.withdrawn).toBeDefined();
     expect(ended).toMatchObject([
-      { id: 1, what: "完了", at: 5, why: "済み", record: closed },
-      { id: 3, what: "完了", at: 99 },
+      {
+        number: 1,
+        what: "完了",
+        at: 5,
+        why: "済み",
+        record: { number: 1, title: closed["title"], done: closed["done"] },
+      },
+      { number: 3, what: "完了", at: 99 },
     ]);
-    expect(ended[0]!.was).toMatchObject({ id: 1 });
-    expect(from).toBe(TASKS_FILE_VERSION);
+    expect(ended[0]!.was).toMatchObject({ number: 1 });
+    expect(from).toBe(11);
     expect(said).toEqual([
       "2 closed task(s) went to the archive.",
       `closed task %3's time of completion did not read: "x"; the archive has its record as it was.`,
+      expect.stringContaining("converted to version 12"),
     ]);
   });
 });

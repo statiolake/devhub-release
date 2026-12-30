@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * A drop on the file tree is the tree's, never the page's open in its
- * window: `overTree` is what the page's drop
- * listener (`drops.ts`) and the Editor's input (`mount.tsx`) ask.
+ * `overTree` is what the page's drop listener (`drops.ts`) and the Editor's
+ * input (`mount.tsx`) ask.
  */
 
 import { describe, expect, it } from "vitest";

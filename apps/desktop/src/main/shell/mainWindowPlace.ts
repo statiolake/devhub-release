@@ -1,9 +1,7 @@
 /**
- * Where the main window was, kept across runs (`windowPlace.ts` has what a
- * place is) in a file of its own: the window is made before `state.json` is
- * read, and nothing of its place is worth making it wait. The file is small,
- * read once before the window, and follows it once a move has settled
- * (`storage/keptFile.ts`).
+ * Where the main window was, kept across runs in a file of its own: the window
+ * is made before `state.json` is read, and its place is not worth making it
+ * wait.
  */
 
 import { isOneOf } from "../../model/oneOf.js";
@@ -19,7 +17,6 @@ import { STATE_FILES } from "../storage/recordFiles.js";
 
 const FIRST = { width: 1440, height: 900 };
 
-/** `refused`: why the file could not be read, for the person to be told. */
 export function mainWindowPlace(userDataPath: string): {
 	readonly place: WindowPlace;
 	readonly refused: FileSaid | undefined;

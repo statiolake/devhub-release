@@ -1,13 +1,12 @@
 /**
- * What a Workspace that is not open says about it, on its row, in the panes
- * of its Agents and in the content area: one set of words for the one state
- * (`WorkspaceState`). What its machine does meanwhile is the machine's to say
- * (`machineSilence.ts`), and is said before this.
+ * What a Workspace that is not open says about it, on its row, in the panes of
+ * its Agents and in the content area. What its machine does meanwhile is the
+ * machine's to say (`machineSilence.ts`), and is said before this.
  */
 
 import type { WorktreeStep } from "./workspace.js";
 
-/** The wait, where it stands alone. */
+/** Where it stands alone. */
 export function openingWait(label: string, step?: WorktreeStep): string {
   switch (step) {
     case "waiting_for_git":
@@ -19,7 +18,7 @@ export function openingWait(label: string, step?: WorktreeStep): string {
   }
 }
 
-/** The same beside the name. */
+/** Beside the name. */
 export function openingNote(step?: WorktreeStep): string {
   switch (step) {
     case "waiting_for_git":
@@ -31,7 +30,7 @@ export function openingNote(step?: WorktreeStep): string {
   }
 }
 
-/** That it could not be opened, as a sentence; why is its state's detail. */
+/** Why is its state's detail. */
 export function workspaceNotOpened(label: string): string {
   return `${label} を開けませんでした。`;
 }
@@ -40,5 +39,5 @@ export function workspaceNotOpened(label: string): string {
 export const OPENING_CUT_SHORT =
   "前回 DevHub を終了したとき、まだ開いている途中でした。";
 
-/** That it could not be opened, beside the name. */
+/** Beside the name. */
 export const NOT_OPENED_NOTE = "開けませんでした";

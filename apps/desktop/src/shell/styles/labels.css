@@ -1,7 +1,7 @@
-/* --------------------------------------------------------- status items */
-
-/* An item's icon: a codicon, the item's colour. Its box is the glyph's, not a
-   line's, so what centres the box centres the glyph beside its words. */
+/*
+ * Its box is the glyph's, not a line's, so what centres the box centres the
+ * glyph beside its words.
+ */
 .mac-icon {
   display: inline-flex;
 }
@@ -37,11 +37,8 @@
   content: "\eb2d";
 }
 
-/* ---- Flag, place chip, item link ------------------------------------------
-   `docs/design-language.md`, "Status, flag, place chip, item link". */
+/* `docs/design-language.md`, "Status, flag, place chip, item link". */
 
-/* A flag is a fact beside a state, never a state: a pill, quiet on the
-   wash; a warning or a danger on its severity's wash in its colour. */
 .mac-flag {
   display: inline-flex;
   min-width: 0;
@@ -55,8 +52,6 @@
   font-size: var(--text-caption);
   line-height: var(--leading-tight);
   white-space: nowrap;
-  /* It arrives in its place; where it can go again it leaves by a fade
-     (`motion.tsx`, `LingeringList`). */
   animation: mac-arrive var(--motion-base) var(--ease-enter);
 }
 
@@ -70,9 +65,7 @@
   color: var(--severity-error);
 }
 
-/* The place chip (`components/PlaceChip.tsx`): a place inside DevHub by
-   its current name, pressed to go there. The kind's glyph (or an Agent's
-   status mark), the name; on the button's fill, a pill. */
+/* The place chip (`components/PlaceChip.tsx`). */
 .mac-place-chip {
   display: inline-flex;
   max-width: 100%;
@@ -132,12 +125,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Facts about the place after its name (an Agent's model and effort):
-   quiet, each whole or not there at all. One line high and wrapping, so a
-   fact that does not fit goes to the clipped second line — the last one
-   first, then the one before it; only then is the name cut. An empty
-   first item (`.mac-place-chip-facts-line`) lets the first fact wrap too. A later fact's "·" is its own
-   and leaves with it. */
+/*
+ * The facts are one line high and wrap, so one that does not fit goes to the
+ * clipped second line, the last first; only then is the name cut. An empty
+ * first item (`.mac-place-chip-facts-line`) lets the first fact wrap too.
+ */
 .mac-place-chip-facts {
   display: flex;
   min-width: 0;
@@ -148,8 +140,6 @@
   color: var(--secondary);
 }
 
-/* The first line's own item: as high as the line, so the line the first
-   fact wraps to is the clipped one. */
 .mac-place-chip-facts-line {
   width: 0;
   height: 1lh;
@@ -170,7 +160,6 @@
   margin-inline-start: 0;
 }
 
-/* Small, inside a card's line. */
 .mac-place-chip[data-size="small"] {
   height: var(--leading-tight);
   padding: 0 var(--space-1);
@@ -178,8 +167,6 @@
   font-size: var(--text-caption);
 }
 
-/* A place that has closed: the same chip in the faint ink, with no fill;
-   it goes nowhere. */
 .mac-place-chip[data-closed] {
   background: none;
   color: var(--tertiary);
@@ -197,11 +184,7 @@
   font-size: var(--text-caption);
 }
 
-/* The item link (`agents/ItemRow.tsx`, its inline form): an Issue or a
-   pull request named in a line of other things. The state's glyph in the
-   state's colour, the number, the title cut at its end; no ground until
-   the wash under the pointer. The place chip's sibling: same height, same
-   line. */
+/* The item link (`agents/ItemRow.tsx`, its inline form). */
 .mac-item-link {
   display: inline-flex;
   max-width: 100%;
@@ -216,9 +199,10 @@
   font-size: var(--text-small);
   line-height: var(--leading-tight);
   vertical-align: middle;
-  /* A link's underline marks its label alone (below): never the facts
-     that ride in the same press target. Doubled, so it holds where a text
-     link's rule (a transcript's `a`) would underline the whole of it. */
+  /*
+   * Doubled, so it holds where a text link's rule (a transcript's `a`) would
+   * underline the whole of it.
+   */
   white-space: nowrap;
   transition: background var(--motion-fast) var(--ease-standard);
 }
@@ -228,7 +212,6 @@
   text-decoration: none;
 }
 
-/* The label: the title, or the reference while no title is known. */
 .mac-item-link-label {
   text-decoration: underline;
   text-decoration-color: color-mix(

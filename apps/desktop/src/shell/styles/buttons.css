@@ -1,9 +1,8 @@
-/* Type roles, the states of what is pressed, buttons, the divider, the
-   spinner. */
-
-/* `.mac-severity` and `.mac-icon-*` are codicons (`docs/design-language.md`,
-   "Icons"): the copy Monaco ships, declared here, where they are drawn, so
-   every page that has these rules has their font. */
+/*
+ * `.mac-severity` and `.mac-icon-*` are codicons, declared here, where they are
+ * drawn, so every page that has these rules has their font
+ * (`docs/design-language.md`, "Icons").
+ */
 @font-face {
   font-family: codicon;
   font-display: block;
@@ -13,11 +12,6 @@
 
 /* ------------------------------------------------------------ typography */
 
-/*
- * 13px is the macOS control size. Everything here is that, or a deliberate
- * step from it: 11px for a secondary line under a control, 15px semibold for
- * an alert's message.
- */
 .mac {
   font-size: var(--text-body);
   color: var(--primary);
@@ -40,16 +34,9 @@
   font-size: var(--text-caption);
 }
 
-/* ---------------------------------------------------------------- states */
-
 /*
- * States, once (`docs/design-language.md`, "States, once"). A component
- * that takes the pointer or the keys is a hit target and takes its states
- * from here; it does not restate them. Hover is the wash, pressed the
- * strong wash, selected the neutral selection, current (the selected row
- * of the list that has the keys; a control that is on) the accent's wash.
- * Focus is the global `:focus-visible` rule (`tokens.css`): the element's
- * own edge, 2px inward.
+ * What takes the pointer or the keys is a hit target and takes its states from
+ * here (`docs/design-language.md`, "States, once").
  */
 .mac-hit,
 .mac-list-row,
@@ -76,8 +63,6 @@
   background: var(--selection-focused);
 }
 
-/* A tree's item holds its row and its children, so `aria-selected` (and
-   `data-current`) sit on the item and the row is its first child. */
 [role="treeitem"][aria-selected="true"] > :is(.mac-hit, .mac-list-row) {
   background: var(--selection);
 }
@@ -91,17 +76,7 @@
   color: var(--tertiary);
 }
 
-/* --------------------------------------------------------------- buttons */
-
-/*
- * A button reads as part of its surface until it matters: a tonal fill and
- * no visible border. Its 1px border is always reserved (`--level-edge`:
- * transparent, drawn under Increase Contrast) so nothing shifts. Kinds
- * (`data-kind`): none is the default tonal fill; `primary` the accent's
- * (the answer Return gives); `quiet` no fill until the pointer is on it;
- * `destructive` the error's. Hover and pressed change the fill's strength
- * only.
- */
+/* A button (`docs/design-language.md`, "Controls"). */
 .mac-button {
   display: inline-flex;
   flex: none;
@@ -117,19 +92,22 @@
   font-size: var(--text-body);
   font-weight: var(--weight-regular);
   white-space: nowrap;
-  /* The fill and the ink turn together: a kind or a state that changes both
-     (the answer pressed and now disabled, a send that has something to send)
-     never shows the new ink on the old fill. */
+  /*
+   * The fill and the ink turn together, or the new ink would be seen on the old
+   * fill (the answer pressed and now disabled, a send that has something to
+   * send).
+   */
   transition:
     background var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard);
 }
 
-/* The key that presses it, on its face while it does (a waiting card's
-   answers, `data-key`; the card says when): after the label, a little into
-   the padding, and as much room before the label, so the label is in the
-   middle whether the key is drawn or not, and nothing moves as it comes. An option
-   of a question wears its digit in the same face (`requests.css`). */
+/*
+ * The key that presses it (`data-key`: a waiting card's answers), after the
+ * label, with as much room before the label, so the label is in the middle
+ * whether the key is drawn or not and nothing moves as it comes. An option of a
+ * question wears its digit in the same face (`requests.css`).
+ */
 .mac-button[data-key]::before,
 .mac-button[data-key]::after,
 .conversation-question .mac-list-row::after {
@@ -219,11 +197,9 @@
   transition-duration: 0s;
 }
 
-/* On a fill of the accent or the error colour the focus edge would not
-   show, so a 1px gap of the ground's colour is cut inside it. `--ground`
-   is set by each surface for what stands on it. The ring starts inside the
-   1px border and the edge covers its first pixel: 2px of it leave a gap of
-   one, and edge and gap take 3px a side. */
+/* The gap inside the focus mark (`docs/design-language.md`, "Controls"): the
+   ring starts inside the 1px border and the edge covers its first pixel, so
+   2px of it leave a gap of one. */
 .mac-button:is([data-kind="primary"], [data-kind="destructive"]):is(
     :focus-visible,
     .mac-dialog *:focus
@@ -239,10 +215,10 @@
   outline-offset: var(--focus-mark-offset);
 }
 
-/* Disabled: a weaker fill and the faint ink; never the whole thing faded.
-   `aria-disabled` is a button that still takes the pointer, for the reason
-   in its tooltip. The `:is` of every kind is weight alone: a kind's hover
-   does not light one that is disabled. */
+/*
+ * The `:is` of every kind is weight alone: a kind's hover does not light one
+ * that is disabled.
+ */
 .mac-button:is(:disabled, [aria-disabled="true"]):is(
     [data-kind],
     :not([data-kind])
@@ -251,12 +227,10 @@
   color: var(--tertiary);
 }
 
-/* No fill at rest is no weaker one either. */
 .mac-button[data-kind="quiet"]:is(:disabled, [aria-disabled="true"]) {
   background: none;
 }
 
-/* A chip: the button a size down. */
 .mac-button[data-size="small"] {
   min-height: var(--control-height-small);
   padding: 0 var(--space-2);
@@ -264,15 +238,10 @@
   font-size: var(--text-small);
 }
 
-/* The resize handle (`docs/design-language.md`, "The gap";
-   `components/Divider.tsx`): every boundary that is dragged to resize what
-   lies either side of it — the gap between two panes, between the Sidebar
-   and the panes, between two subagent panes. Empty at rest; under the
-   pointer, while dragged (`data-dragging` or pressed) and with the keys it
-   shows the grip (4 by 32, the accent) centred in it, and the resize cursor.
-   `data-axis` is how the two sides lie: `row` side by side, `column` one
-   over the other. The place and the size are the site's; the look is this
-   rule's alone (`designLanguage.test.ts`). */
+/*
+ * The resize handle (`docs/design-language.md`, "Panes, the gap, focus, the
+ * handle"; `components/Divider.tsx`).
+ */
 .mac-sash {
   outline: none;
   touch-action: none;
@@ -315,8 +284,10 @@
   opacity: 1;
 }
 
-/* While one is dragged (`window/pointerDrag.ts`, `useDragMark`): its cursor
-   wherever the pointer goes, and no text selected on the way. */
+/*
+ * While one is dragged (`window/pointerDrag.ts`, `useDragMark`), wherever the
+ * pointer goes.
+ */
 body.is-resizing-row {
   cursor: col-resize;
   user-select: none;
@@ -327,8 +298,6 @@ body.is-resizing-column {
   user-select: none;
 }
 
-/* A segmented control (`role="radiogroup"`): quiet buttons side by side,
-   each a `role="radio"`, the chosen one (`aria-checked="true"`) filled. */
 .mac-segmented {
   display: inline-flex;
   gap: var(--row-gap);
@@ -339,9 +308,8 @@ body.is-resizing-column {
   color: var(--primary);
 }
 
-/* A button that is busy (`data-busy`, on any button): its glyph and the
-   spinner are stacked in one box and cross-fade; the button's width does
-   not change. The spinner is drawn in the button's own ink. */
+/* `BusyGlyph.tsx`: the glyph and the spinner are stacked in one box. The
+   spinner is in the button's own ink. */
 .mac-button-glyph {
   display: inline-grid;
   place-items: center;
@@ -359,10 +327,11 @@ body.is-resizing-column {
   align-items: center;
 }
 
-/* A button's spinner turns only while the button is busy. At rest it is
-   there, unseen, for the cross-fade, and still: turning unseen, every
-   busy-capable button on the page would keep the compositor drawing frames
-   for nothing. */
+/*
+ * At rest a button's spinner is there, unseen, for the cross-fade, and still:
+ * turning unseen, every button that can be busy would keep the compositor
+ * drawing frames for nothing.
+ */
 .mac-button-glyph > .mac-spinner {
   background-color: currentColor;
   mask-image: url("./motion/spinner-still.webp");
@@ -385,8 +354,6 @@ body.is-resizing-column {
   }
 }
 
-/* An icon button: in a bar 24 with a 16 glyph; in a row or a tab
-   (`data-size="small"`) 20 with a 12 glyph. No fill at rest. */
 .mac-icon-button {
   display: inline-flex;
   align-items: center;
@@ -416,10 +383,10 @@ body.is-resizing-column {
   height: var(--icon-size-small);
 }
 
-/* A control that is on: lit with the focused selection under the accent. So
-   is a status item that is a switch, in the bar and on the phone. A hit
-   target says so with `data-on` alone: one that is only pressed in (the
-   Sidebar's button while the Sidebar is open) is not lit. */
+/*
+ * A control that is on. A hit target says so with `data-on` alone: one that is
+ * only pressed in (the Sidebar's button while the Sidebar is open) is not lit.
+ */
 [role="switch"][aria-checked="true"],
 .mac-icon-button[aria-pressed="true"],
 :is(.mac-icon-button, .mac-hit)[data-on] {

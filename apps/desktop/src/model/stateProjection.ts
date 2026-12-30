@@ -3,28 +3,23 @@
  * (`applySnapshot`).
  */
 
-import { readLayout, layoutWritten } from "./layoutRead.js";
+import { pagesFromRecord, pagesToRecord } from "./workspacePagesRecord.js";
 import {
   AppModel,
   type AppSnapshot,
   type WorkspaceSnapshot,
 } from "./appModel.js";
 import { AgentProfile } from "./agentProfile.js";
-import {
-  workspaceId as parseWorkspaceId,
-  type AgentId,
-  type WorkspaceId,
-} from "./ids.js";
+import { type AgentId, type WorkspaceId } from "./ids.js";
 import { Workspace, type WorkspaceAsk } from "./workspace.js";
 import { workspaceLocation, type WorkspaceLocation } from "./location.js";
 import type { AgentAsk } from "./agentLaunch.js";
 import type { NavigationContext } from "./navigationContext.js";
 import type { ContainerAttachment } from "./container.js";
 import { plaintextSecrets } from "./profileSecrets.js";
-import { withoutPages } from "./layoutTree.js";
 import { OPENING_CUT_SHORT } from "./workspaceOpeningWords.js";
 import type { WorktreeWanted } from "./worktrees.js";
-import { agentOnPage } from "./pageKinds.js";
+import { pagesEnded, pagesOfKind } from "./workspacePages.js";
 import { isOwnSession } from "./ownSessions.js";
 import { landedIn } from "./sidebarOrder.js";
 import { heldSnapshot } from "./snapshotKeys.js";
@@ -67,17 +62,11 @@ function launchProfile(record: AgentStateRecord): AgentProfile {
 }
 
 /**
- * Build the live model from a saved state. An Agent is what its record says
- * it was started from, whether or not its profile is configured now.
+ * Build the live model from a saved state.
  *
- * `validateState` is the gate, and it is the only one. Past it, this function
- * is total for shape: every field it reads has been checked to be there and to
- * be what it claims, so there is no throw path here for a malformed record and
- * no `TypeError` a state file can produce. What still refuses is what only the
- * domain can judge — a path that climbs out of its root, a display name the
- * domain will not have — and that comes back as `STATE_INVALID` naming the
- * record, through `refuseRecord`. A throw of any other kind is a bug in this
- * code and is left alone to crash with its cause attached.
+ * Past `validateState` this is total for shape. What still refuses is what only
+ * the domain can judge: a path that climbs out of its root, a display name the
+ * domain will not have.
  */
 export function hydrateModel(
   given: PersistedAppState,
@@ -183,7 +172,6 @@ export function hydrateModel(
       });
     };
     const agents = record.agents.filter((agentRecord) =>
-      // Held (`heldSnapshot`): not brought back while its key is in the file.
       heldSnapshot(agentRecord)
         ? true
         : mending(
@@ -215,16 +203,12 @@ export function hydrateModel(
 
   refuseRecord("the sidebar and the layouts", () => {
     model.restoreSidebar(state.sidebar.width, state.sidebar.collapsed);
-    // Not validated against the workspaces that came back: an id whose folder
-    // is closed is a row that goes back where it was if it is opened again,
-    // and the order is read as a permutation request over whatever is there.
-    model.setWorkspaceOrder(state.sidebar.order.map(parseWorkspaceId));
-    model.restoreTerminalLayouts(
+    model.setWorkspaceOrder(state.sidebar.order);
+    model.restorePages(
       new Map(
-        state.workspaces.flatMap((record) => {
-          const layout = readLayout(record.terminal_layout);
-          return layout === undefined ? [] : [[record.workspace_id, layout]];
-        }),
+        state.workspaces.flatMap(({ workspace_id: id, panes }) =>
+          panes === undefined ? [] : [[id, pagesFromRecord(panes)]],
+        ),
       ),
     );
     model.setTerminalZoomPercent(state.terminal.zoom_percent);
@@ -240,7 +224,6 @@ export function hydrateModel(
             if (tab.kind === "workspace")
               return model.workspace(tab.workspaceId) !== undefined;
             const agent = model.agent(tab.agentId);
-            // A session of DevHub's own is no row (`AppModel.parentOf`).
             return agent !== undefined && !isOwnSession(agent.meta);
           });
     model.selectContext(
@@ -248,7 +231,7 @@ export function hydrateModel(
     );
   });
   // Back starts at the restored selection, not at the Scratch the model was
-  // built on a moment ago. See `AppModel.resetHistory`.
+  // built on a moment ago.
   model.resetHistory();
   return model;
 }
@@ -284,9 +267,7 @@ function projected(live: AppSnapshot) {
       ...(workspace.container === undefined
         ? {}
         : { container: containerAttachmentRecord(workspace.container) }),
-      ...(workspace.terminalLayout === undefined
-        ? {}
-        : { terminal_layout: layoutWritten(workspace.terminalLayout) }),
+      panes: pagesToRecord(workspace),
       lifecycle: lifecycleRecord(workspace),
       agents: workspace.agents.map((agent) => ({
         agent_id: agent.id,
@@ -317,7 +298,6 @@ function projected(live: AppSnapshot) {
   } satisfies Partial<PersistedAppState>;
 }
 
-/** A container attachment, as the file spells it. */
 function containerAttachmentRecord(
   attachment: ContainerAttachment,
 ): ContainerAttachmentRecord {
@@ -334,7 +314,6 @@ function containerAttachmentRecord(
   };
 }
 
-/** The place, as the file spells it. The path travels in `canonical_path`. */
 function locationRecord(location: WorkspaceLocation): WorkspaceLocationRecord {
   switch (location.kind) {
     case "local":
@@ -344,7 +323,6 @@ function locationRecord(location: WorkspaceLocation): WorkspaceLocationRecord {
   }
 }
 
-/** The launch snapshot of an Agent that has started, as its record keeps it. */
 function snapshotRecord(profile: AgentProfile) {
   return {
     profile_command: profile.command,
@@ -371,10 +349,10 @@ function askRecord({ extraArgs, resume, model }: AgentAsk): AgentAskRecord {
 }
 
 /**
- * Whether an Agent that has not started is one no later DevHub is to have:
- * the program that asked for it is told how its launch ends and has the next
- * word (`AgentAsk.stays`), or its own arguments give a key as plain text,
- * which every launch refuses and no file keeps.
+ * Whether an Agent that has not started is one no later DevHub is to have: the
+ * program that asked for it has the next word (`AgentAsk.stays`), or its own
+ * arguments give a key as plain text, which every launch refuses and no file
+ * keeps.
  */
 function passing(ask: AgentAsk): boolean {
   return (
@@ -383,7 +361,6 @@ function passing(ask: AgentAsk): boolean {
   );
 }
 
-/** `snapshot` without what is only passing (`projected`). */
 function staying(snapshot: AppSnapshot): AppSnapshot {
   const gone = new Set(
     snapshot.workspaces.flatMap((workspace) =>
@@ -404,7 +381,7 @@ function staying(snapshot: AppSnapshot): AppSnapshot {
   return {
     ...snapshot,
     workspaces,
-    // (An order names Workspaces closed since too.)
+    // An order names Workspaces closed since too.
     workspaceOrder: snapshot.workspaceOrder.filter((id) => !left.has(id)),
   };
 }
@@ -413,22 +390,18 @@ function withoutAgents(
   workspace: WorkspaceSnapshot,
   gone: ReadonlySet<AgentId>,
 ): WorkspaceSnapshot {
-  const { terminalLayout: layout, lastAgentId, ...rest } = workspace;
-  const kept =
-    layout === undefined
-      ? undefined
-      : withoutPages(layout, (page) => {
-          const agentId = agentOnPage(page);
-          return agentId !== undefined && gone.has(agentId);
-        });
+  const { lastAgentId } = workspace;
+  const left = pagesOfKind(workspace, "agent").filter(({ content }) =>
+    gone.has(content.agentId),
+  );
   return {
-    ...rest,
+    ...workspace,
+    ...pagesEnded(workspace, new Set(left.map((one) => one.id))),
     agents: workspace.agents.filter((agent) => !gone.has(agent.id)),
     lastAgentId:
       lastAgentId === undefined || gone.has(lastAgentId)
         ? undefined
         : lastAgentId,
-    ...(kept === undefined ? {} : { terminalLayout: kept }),
   };
 }
 
@@ -447,9 +420,7 @@ export function applySnapshot(
       (candidate) => candidate.workspace_id === workspace.workspace_id,
     );
     if (!previous) continue;
-    // An Agent held out of the model (`heldSnapshot`) keeps its record, key
-    // and all, until a start moves its key: the model has no row to write
-    // it from.
+    // The model has no row of a held Agent to write its record from.
     workspace.agents.push(
       ...previous.agents.filter(
         (agent) =>
@@ -464,9 +435,8 @@ export function applySnapshot(
 }
 
 /**
- * The selection, with Scratch itself written as absent so that a restart on
- * another day comes back to *that* day's Scratch rather than to the folder
- * that was Scratch when the file was written.
+ * Scratch itself is written as nothing: a restart on another day comes back to
+ * that day's Scratch, not to the folder that was Scratch then.
  */
 function navigationRecord(
   context: NavigationContext | undefined,
@@ -545,7 +515,6 @@ function worktreeRecord(wanted: WorktreeWanted): WorktreeRecord {
   };
 }
 
-/** What a Workspace that comes back not open is asked for with: it stays. */
 function askFromRecord(wanted: WorktreeRecord | undefined): WorkspaceAsk {
   if (wanted === undefined) return { stays: true };
   return {

@@ -1,27 +1,24 @@
-/** A register of questions for a test, and the window the test answers in. */
-
 import { nextMoment } from "../../model/waiting.testKit.js";
 import type { Clock } from "../../model/clock.js";
 import type { QuickPickRequestWire } from "../../ipc/quickPick.js";
 import type { PersonsAct } from "./personsAct.js";
 import { Questions, type QuestionWindow } from "./questions.js";
 
-/** An act of the person's: still theirs, or one they have typed past. */
 export const anAct = (theirs = true): PersonsAct => ({
 	theirs: () => theirs,
 	answered: () => undefined,
 });
 
 /**
- * `answer`: what the person does with each question they see, as the quick
- * pick says it (the row's index, the text typed, -1 to close it); absent,
- * nothing is ever answered there.
+ * What the person does with each question they see, as the quick pick says it
+ * (the row's index, the text typed, -1 to close it); absent, nothing is ever
+ * answered there.
  */
 export function questionsFor(
 	answer?: (question: QuickPickRequestWire) => Promise<number | string>,
 	clock?: Clock,
 ) {
-	/** Each question as the window drew it, the rows that came later too. */
+	/** As the window drew each, the rows that came later too. */
 	const drawn: (QuickPickRequestWire & {
 		rows: QuickPickRequestWire["rows"];
 	})[] = [];
@@ -58,11 +55,11 @@ export function questionsFor(
 			...(clock === undefined ? {} : { clock }),
 		}),
 		drawn,
-		/** For each drawn, whether it is of the person's own act. */
+		/** For each of `drawn`, whether it is of the person's own act. */
 		own,
-		/** How many questions' sheets are off the window again. */
+		/** How many questions were taken off the window. */
 		taken: () => taken,
-		/** Which of `drawn` were put before the person again, by index. */
+		/** By index in `drawn`. */
 		again,
 	};
 }

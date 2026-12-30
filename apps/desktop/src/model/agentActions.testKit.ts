@@ -1,5 +1,3 @@
-/** What the tests of the actions on an Agent's branch are given. */
-
 import type { SmartButtonRepository } from "./agentActions.js";
 
 /** A repository on a feature branch with nothing to do: a test names what its case is about. */

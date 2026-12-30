@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * How the conversation shows what changes: the activity line at the end of
- * the transcript, entries that rise in only when they are new output, and
- * none of it under Reduce Motion.
- */
-
 import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
 import { cleanup, within } from "@testing-library/react";
@@ -123,7 +117,6 @@ describe("coming back to a parked pane", () => {
     // Not drawn again: the same element, shown.
     expect(entry("a2")).toBe(fresh);
     expect(rise.finish).toHaveBeenCalledTimes(1);
-    // What repeats is what the pane is doing now, and keeps going.
     expect(dots.finish).not.toHaveBeenCalled();
   });
 
@@ -160,7 +153,6 @@ describe("under Reduce Motion", () => {
       expect(reduced, token).toContain(token);
     }
     const arriving = readSheet("src/shell/styles/arriving.css");
-    // Every arrival moves by those tokens and nothing else.
     for (const [name, sheet] of [
       ["mac-arrive", arriving],
       ["mac-pop-in", arriving],

@@ -1,9 +1,4 @@
-/**
- * A drawing's side of the render service (`renderService.ts`): the tree or
- * the colouring it asks for, now when the service has it, else once it
- * arrives. What costs — parsing, colouring — is made off the document's
- * thread; what is left here is laying out its answer.
- */
+/** A drawing's side of the render service (`renderService.ts`). */
 
 import { whileAsked } from "../../useReading";
 import type { Root } from "hast";
@@ -53,7 +48,6 @@ function useAnswer<T>(
   return undefined;
 }
 
-/** A Markdown document's tree (`markdownHast.ts`). */
 export function useMarkdownTree(
   source: string | undefined,
   mode: MarkdownMode,

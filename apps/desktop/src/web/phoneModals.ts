@@ -1,7 +1,6 @@
 /**
- * The sheets open on the phone's page (`docs/web-ui.md`, "Sheets"): the
- * window's own (`shell/picker`), drawn here for what the phone asked. The
- * window's set is main's (`main/shell/modals.ts`); this one is the page's, and
+ * The sheets open on the phone's page (`docs/web-ui.md`, "Sheets"), for what
+ * the phone asked. The window's are main's (`main/shell/modals.ts`), and
  * neither shows in the other.
  */
 
@@ -13,7 +12,6 @@ export class PhoneModals {
   #next = 1;
   readonly #listeners = new Listeners<(open: readonly OpenModal[]) => void>();
 
-  /** A later one takes the place of the same one (`modalPlace`). */
   readonly open = (request: ModalRequest): string => {
     const made = { id: `phone:${String(this.#next++)}`, request };
     const place = modalPlace(made);
@@ -25,7 +23,6 @@ export class PhoneModals {
     this.#set(this.#open.filter((one) => one.id !== id));
   };
 
-  /** As a state is heard: how it stands, then each change. */
   readonly listen = (
     listener: (open: readonly OpenModal[]) => void,
   ): (() => void) => {

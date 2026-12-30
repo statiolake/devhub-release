@@ -1,45 +1,9 @@
 /**
- * The Sidebar, in a view of its own.
+ * The Sidebar: one region of the window's document.
  *
- * # What this page is
- *
- * The leading column of the window and everything in it: the list of
- * Workspaces and their Agents, the Scratch row, the header strip, the row
- * menu, the drag-reorder, the rail, and the handle the column is resized by.
- * Nothing else. It is not "the App Shell minus the surface" — it is the
- * Sidebar, and the window's owner puts it where it goes.
- *
- * # Its contract with main
- *
- * - **reads**, from the document's Model (`model/documentModel.ts`): the
- *   snapshot (`workspaces` and their agents, `selection`,
- *   `sidebar.{collapsed,width}`, `readiness`), the appearance
- *   (`titleBar`), the repository status, the agent
- *   profiles, the usage limits, the board, and the command line.
- * - **is pushed**: `themeChanged`, and `onFocusSidebar` (`focus_sidebar`: the
- *   keys on the selected row).
- * - **asks**: `dispatch`, `openModal`, `closeWorkspace`, `openLink`,
- *   `previewLayout` (the width under the pointer, while a drag lasts),
- *   `focusSurface` (Escape, which is a request to main because what should get
- *   the keys is usually a native view this document cannot focus).
- * - **draws no failure it raised.** What goes wrong here is handed to main and
- *   drawn on the `toasts` view, over whatever is on screen. See
- *   `main/shell/notices.ts`.
- *
- *
- * # `window.innerWidth` is not the window
- *
- * This is one region of the window's document, and the window is the
- * document's, not this region's. Nothing here reads it: where a region is,
- * is `model/windowLayout.ts`, and the region's own box is its element's.
- * # Why the title bar is not here
- *
- * With `title_bar = shown` the bar spans the whole window above both columns,
- * so it is not this column's to draw; with `hidden` there is no bar at all and
- * this column carries the traffic lights itself, which is a rectangle the
- * *owner* reserves (`windowLayout.sidebarColumnWidth`) rather than anything
- * this column does. Either way the bar is the shell region's, which is also
- * where the window's drag region is declared, once.
+ * Nothing in it reads `window.innerWidth`, which is the document's: where a
+ * region is, is `model/windowLayout.ts`, and the region's own box is its
+ * element's.
  */
 
 import { titleBarShown } from "../appearance";
@@ -56,28 +20,18 @@ export function SidebarApp() {
 }
 
 /**
- * The column itself, once there is a projection to draw.
- *
- * Before there is one this region draws nothing at all — not a spinner, not
- * an empty list. A Sidebar with a placeholder in it is a Sidebar that appears
- * to have content and then replaces it; the shell region is what is behind
- * this one, and it is already the window's colour, so drawing nothing is
- * drawing the chrome.
+ * Until there is a projection it draws nothing, not a spinner or an empty list:
+ * a placeholder would look like content and then be replaced.
  */
 function Column() {
   const snapshot = useModel(["snapshot"], (model) => model.snapshot);
   const titleBar = useModel(["appearance"], titleBarShown);
   if (snapshot === undefined) return null;
   return (
-    // `app-shell` because that is the selector `tokens.css` hangs the two
-    // chromes' numbers off; `sidebar-page` because this column is the whole of
-    // its region rather than one pane in a row of them.
-    //
-    // `data-title-bar` is the one the shell region carries, and says the same
-    // thing: which chrome is up decides the band this column keeps clear at
-    // its top for the traffic lights, and how wide the rail is. Both are also
-    // the owner's numbers — see `windowLayout.ts` — which is what keeps the
-    // column the owner sized and the column this region draws the same column.
+    // `app-shell` is what `tokens.css` hangs the two chromes' numbers off, and
+    // `data-title-bar` which of them is up: how much this column keeps clear at
+    // its top for the traffic lights, and how wide the rail is
+    // (`windowLayout.ts` lays the region by the same).
     <div
       className="app-shell sidebar-page"
       data-readiness={snapshot.readiness}

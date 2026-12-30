@@ -1,5 +1,3 @@
-/** The sessions of one master: who waits, and a master that refuses one. */
-
 import { loopTurn } from "../../model/waiting.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { MuxSessions } from "./muxSessions.js";
@@ -30,16 +28,6 @@ function acquire(sessions: MuxSessions): Promise<() => void> {
 	);
 }
 
-/**
- * sshd allows ten sessions per connection, and DevHub asks for more.
- *
- * The failure this is about was measured on a packaged run: a close that
- * stopped twice at the terminal step saying `DevHub cannot reach <host>:
- * mux_client_request_session: send fds failed`, while the ControlMaster was
- * alive and `execsLastMinute` was 155. Nothing was wrong with the host. The
- * multiplexed client had run out of sessions, and OpenSSH reports that as exit
- * 255 with nothing on stdout — the same shape as a machine that is down.
- */
 describe("the sessions in flight through one master", () => {
 	it("lets a bounded number through and queues the rest, in order", async () => {
 		const sessions = new MuxSessions(2);
@@ -52,14 +40,12 @@ describe("the sessions in flight through one master", () => {
 			order.push(n);
 			later.push(release);
 		});
-		// Nothing has moved: two are held and three are waiting for one of them.
 		await loopTurn();
 		expect(order).toEqual([]);
 		expect(sessions.waiting).toBe(3);
 		held[0]?.();
 		held[1]?.();
 		await loopTurn();
-		// Two slots came free, so exactly the first two in the queue took them.
 		expect(order).toEqual([3, 4]);
 		expect(sessions.held).toBe(2);
 		later[0]?.();
@@ -71,10 +57,6 @@ describe("the sessions in flight through one master", () => {
 	});
 
 	it("gives a pseudo-terminal a slot whether or not one is free", () => {
-		// A person pressed Ctrl+` and an exec did not. A terminal that queued
-		// behind a reconcile round is a terminal that looks hung, so `take`
-		// never waits — it may push the count past the limit, and the effect is
-		// that execs give way to terminals rather than the other way round.
 		const sessions = new MuxSessions(1);
 		const first = sessions.take();
 		const second = sessions.take();
@@ -86,9 +68,6 @@ describe("the sessions in flight through one master", () => {
 	});
 
 	it("still runs commands when long-lived sessions fill the limit", async () => {
-		// Three Agents' journals and three terminals once held all six slots,
-		// and every command — the messages to the Agents among them — waited
-		// six and a half minutes for one of them to close.
 		const sessions = new MuxSessions(6);
 		const longLived = Array.from({ length: 6 }, () => sessions.take());
 		const started: number[] = [];
@@ -130,7 +109,6 @@ describe("the sessions in flight through one master", () => {
 		longLived[0]?.();
 		await loopTurn();
 		expect(third).toBe(false);
-		// The second takes it below, and the queued command goes.
 		longLived[1]?.();
 		await loopTurn();
 		expect(third).toBe(true);
@@ -202,8 +180,6 @@ describe("the sessions in flight through one master", () => {
 	});
 
 	it("counts a slot given back twice as given back once", () => {
-		// A pty's exit can be reported more than once, and a release that ran
-		// twice would quietly let two extra sessions onto the connection.
 		const sessions = new MuxSessions(2);
 		const release = sessions.take();
 		release();
@@ -212,10 +188,8 @@ describe("the sessions in flight through one master", () => {
 	});
 
 	it("never runs more commands at once than the limit", async () => {
-		// The semaphore against a real `ssh` process rather than against
-		// itself: the fake records when each invocation starts and ends, and
-		// the deepest overlap in that log is the number sshd would have been
-		// asked for.
+		// The fake records when each run starts and ends: the deepest overlap in that
+		// log is the number sshd would have been asked for.
 		const log = join(bin, `conc-${String(Math.random()).slice(2)}.log`);
 		const name = `ssh-conc-${String(Math.random()).slice(2)}`;
 		await writeFile(
@@ -245,7 +219,6 @@ exit $status
 			if (line === "end") open -= 1;
 			deepest = Math.max(deepest, open);
 		}
-		// Twenty-four commands asked for at once; six on the wire at a time.
 		expect(deepest).toBeGreaterThan(1);
 		expect(deepest).toBeLessThanOrEqual(6);
 	});
@@ -284,15 +257,10 @@ exec /bin/sh -c "$1"
 		const result = await run(runtime, ["/bin/echo", "still here"]);
 		expect(result.code).toBe(0);
 		expect(result.stdout.toString("utf8").trim()).toBe("still here");
-		// And it is not silent: a host whose `MaxSessions` makes DevHub open a
-		// fresh connection per command is a fact about that host, and nothing
-		// else would ever say it out loud.
 		expect(runtime.reading().muxFallbacks).toBeGreaterThan(0);
 	});
 
 	it("stops after one retry and reports what the second attempt said", async () => {
-		// A second failure is a fact about the connection, not about
-		// multiplexing, and it belongs to the caller.
 		const runtime = await muxRefusing(true);
 		await expect(run(runtime, ["/bin/echo", "hi"])).rejects.toBeInstanceOf(
 			NamedFailure,

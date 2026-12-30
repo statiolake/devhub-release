@@ -1,3 +1,4 @@
+import { READ_WHEN_TRUSTED } from "../workspaceSettings.js";
 import {
   KNOWN_LANGUAGE_SERVERS,
   serverTable,
@@ -57,7 +58,6 @@ describe("[editor] settings", () => {
       'wrap = "yes"',
       "completion.auto = 1",
       'diagnostics.virtual_text = "currentline"',
-      // The flag string a namespace was: a table now.
       'diagnostics = "underline,signs"',
     ])
       expect(
@@ -124,7 +124,6 @@ describe("[language.<id>.editor]", () => {
   it("refuses a setting with no language scope, an unknown key, a bad value, and a section that is not the Editor's", () => {
     const code = (text: string) =>
       codeOf(() => parseConfig(settings(`${text}\n`)));
-    // Global or window only: no language value.
     expect(code("[language.go.editor]\nignore_case = true")).toBe(
       "unknown_key",
     );
@@ -215,9 +214,7 @@ describe("editor.language_servers", () => {
         '[editor.language_servers.a]\ncommand = ["a"]\nlanguages = ["go"]\nperson_only = ["a.env"]\n[editor.language_servers.b]\ncommand = ["b"]\nlanguages = ["c"]\nperson_only = ["b.env"]\n',
       ),
     );
-    expect(read.leftOut).toEqual([
-      expect.stringContaining("信頼しているときだけ読む"),
-    ]);
+    expect(read.leftOut).toEqual([expect.stringContaining(READ_WHEN_TRUSTED)]);
   });
 
   it("refuses every empty table a past DevHub wrote, at once, naming each to delete", () => {
@@ -277,7 +274,7 @@ describe("editor.language_servers", () => {
       path: "orchestrator.profile",
     });
     expect(diagnostic?.hint).toMatch(
-      /^orchestrator\.profile は使われなくなりました。Orchestrator はいつも Claude Code で動きます。.*このキーは削除してください。\[editor\.language_servers\.gopls\.init_options\] の内容は別の場所に移りました。.*このキーは削除してください。$/u,
+      /^orchestrator\.profile は使われなくなりました。リーダーはいつも Claude Code で動きます。.*このキーは削除してください。\[editor\.language_servers\.gopls\.init_options\] の内容は別の場所に移りました。.*このキーは削除してください。$/u,
     );
   });
 
@@ -384,7 +381,6 @@ describe("editor.language_servers", () => {
       version: "3.19.2",
     });
     const head = settings('[editor.language_servers.ls]\nlanguages = ["a"]\n');
-    // Its version names a folder: a `/` may be in it, a way out may not.
     for (const version of ["..", "../../x", "/x", "a/../../b"])
       expect(
         code(`${head}package = "p"\nversion = "${version}"\n`),
@@ -403,7 +399,6 @@ describe("editor.language_servers", () => {
 
   it("says each error with its field", () => {
     const head = settings("[editor.language_servers.ls]\n");
-    // Without a package it says what to run; its rule says when it may not.
     expect(code(`${head}languages = ["a"]\n`)).toBe("invalid_language_server");
     expect(pathOf(`${head}languages = ["a"]\n`)).toBe(
       "editor.language_servers.ls.command",

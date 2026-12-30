@@ -1,19 +1,9 @@
 // @vitest-environment jsdom
 
-/**
- * The tooltip a Sidebar row raises, drawn in the window's document.
- *
- * The row says what to show and where (`showTooltip`); this box draws it,
- * measures itself into `tooltipState` (which `tooltipRect` places from) and
- * holds the tooltip while the pointer is on it. A box that went down without
- * its size going with it would be placed from a stale size the next time.
- */
-
 import { nextMoment } from "../../model/waiting.testKit";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
 import { COPIED_SHOWN_MS } from "../../model/noticeWords";
 import { TooltipApp } from "./TooltipApp";
 import {
@@ -29,13 +19,13 @@ import {
 import type { TooltipLine } from "./lines";
 import type { Size } from "../../model/geometry";
 import { shellBridgeOf } from "../bridge.testKit.js";
+import { fakeResizeObserver } from "../resizing.testKit.js";
+import { bodyFor, readSheet } from "../../../test/sheet.js";
 
-/** What a row asks this box to draw. */
 interface Facts {
   readonly lines: readonly TooltipLine[];
 }
 
-/** A row's facts, as `rowDescription.ts` composes them. */
 const FACTS: Facts = {
   lines: [
     { text: "widget", style: "name" },
@@ -44,30 +34,21 @@ const FACTS: Facts = {
   ],
 };
 
-/** The row the facts are about, in the window's coordinates. */
 const ANCHOR = { x: 8, y: 120, width: 232, height: 28 };
 
-/** The window the box is drawn in. */
 const WINDOW: Size = { width: 1440, height: 900 };
 
-/** Every link this page asked main to open, in order. */
 let opened: string[] = [];
-/** Every text this page put on the clipboard, in order. */
 let copied: string[] = [];
-/** What the next `writeClipboard` answers with. */
 let copying: Promise<void> = Promise.resolve();
-/** What the next `openLink` answers with. */
 let opening: Promise<void> = Promise.resolve();
-/** Every failure this page raised, in order. */
 let raised: unknown[] = [];
 
-/** Every `ResizeObserver` callback the page made, in order. */
-let resized: (() => void)[] = [];
+let observer: ReturnType<typeof fakeResizeObserver>;
 
-/**
- * A box of a stated size. jsdom lays nothing out, so the element says how big
- * it came out — which is the one number `tooltipRect` needs from this box.
- */
+const CSS = readSheet("src/shell/tooltip/tooltipPage.css");
+
+/** jsdom lays nothing out, so the element says how big it came out. */
 function sizeBoxes(width: number, height: number) {
   Object.defineProperty(HTMLElement.prototype, "getBoundingClientRect", {
     configurable: true,
@@ -83,7 +64,10 @@ function sizeBoxes(width: number, height: number) {
   });
 }
 
-/** The size the box measured itself at, as `tooltipRect` is given it. */
+function drawnBox(): HTMLElement {
+  return document.querySelector<HTMLElement>(".tooltip-box")!;
+}
+
 function measured(): Size | undefined {
   return tooltipPlacement()?.size;
 }
@@ -95,20 +79,7 @@ beforeEach(() => {
   copied = [];
   copying = Promise.resolve();
   sizeBoxes(220, 34);
-  // No `ResizeObserver` in jsdom. The page's first measurement is taken
-  // directly rather than through the observer; the stub keeps the callbacks
-  // so a test can say "the box resized" the way the browser would.
-  resized = [];
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(callback: () => void) {
-        resized.push(callback);
-      }
-      observe() {}
-      disconnect() {}
-    },
-  );
+  observer = fakeResizeObserver();
   window.devhub = shellBridgeOf({
     raiseFailure: (error: unknown) => {
       raised.push(error);
@@ -127,11 +98,11 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetTooltipForTests();
+  observer.restore();
   vi.unstubAllGlobals();
   delete window.devhub;
 });
 
-/** A row puts its facts up, or the tooltip is taken down. */
 function send(tooltip: Facts | undefined) {
   act(() => {
     if (tooltip === undefined) hideTooltip();
@@ -152,7 +123,7 @@ describe("the tooltip page", () => {
   it("draws one line per fact, in the order it was given them", () => {
     render(<Tooltip />);
     send(FACTS);
-    const box = document.querySelector(".tooltip-box");
+    const box = drawnBox();
     expect(box).not.toBeNull();
     expect(
       [...box!.querySelectorAll(".tooltip-line-text")].map(
@@ -161,12 +132,6 @@ describe("the tooltip page", () => {
     ).toEqual(["widget", "/projects/widget", "main"]);
   });
 
-  /**
-   * The whole point of the shape: a fact is recognised by the mark in front of
-   * it rather than by a label word before it. The mark is a *name* on the
-   * wire, resolved here through the Sidebar's own `icons.tsx`, so both pages
-   * draw one set of drawings.
-   */
   it("draws each fact behind the mark the row would have drawn", () => {
     render(<Tooltip />);
     send(FACTS);
@@ -176,11 +141,6 @@ describe("the tooltip page", () => {
     expect(marks).toEqual([null, null, "branch"]);
   });
 
-  /**
-   * A measure drawn as a bar, with the words about time worked out here from
-   * this page's clock: a reset ahead is "in …", one already past makes the
-   * reading history, faded and said to be.
-   */
   it("draws a meter line as a labelled bar with its reset, and a reading past its reset faded", () => {
     const now = Date.now();
     const minute = 60_000;
@@ -242,12 +202,6 @@ describe("the tooltip page", () => {
     ).not.toBeNull();
   });
 
-  /**
-   * A mark names itself on the element that draws it, which is what lets the
-   * stylesheet say what colour an open Issue is. The alternative was a colour
-   * composed with the fact and sent over the wire, which would have put the
-   * palette in two places and let the row and the box disagree about green.
-   */
   it("names each mark on the element that draws it", () => {
     render(<Tooltip />);
     send({
@@ -263,19 +217,12 @@ describe("the tooltip page", () => {
     ).toEqual(["repository", "issueOpen"]);
   });
 
-  /**
-   * And the stylesheet colours them, out of tokens that already exist.
-   *
-   * The assertion is against the file rather than a computed style because
-   * jsdom applies no stylesheet of ours; what is worth pinning is the thing a
-   * later edit could quietly lose — that every mark a Workspace's tooltip
-   * draws names an ink, and that the ink is one `tokens.css` declares.
-   */
+  /** Read from the file, because jsdom applies no stylesheet of ours. */
   it("gives every workspace mark a colour, from a token that exists", () => {
     const css = ["tooltip/tooltipPage.css", "styles/stateInks.css"]
-      .map((sheet) => readFileSync(`src/shell/${sheet}`, "utf8"))
+      .map((sheet) => readSheet(`src/shell/${sheet}`))
       .join("\n");
-    const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
+    const tokens = readSheet("src/shell/styles/tokens.css");
     for (const mark of [
       "repository",
       "branch",
@@ -307,25 +254,18 @@ describe("the tooltip page", () => {
     }
   });
 
-  /**
-   * The box is the float: its ground and its elevation are the primitive's,
-   * and a float never also has a border. See `tooltipPage.css`.
-   */
   it("is the float at the small corner, with no border or shadow of its own", () => {
     render(<Tooltip />);
     send(FACTS);
-    const box = document.querySelector(".tooltip-box")!;
+    const box = drawnBox();
     expect(box).toHaveClass("mac-float");
     expect(box).toHaveAttribute("data-shape", "code");
-    const css = readFileSync("src/shell/tooltip/tooltipPage.css", "utf8");
-    expect(css).not.toMatch(/^\s*box-shadow:/mu);
-    const at = css.indexOf("\n.tooltip-box {");
-    expect(css.slice(at, css.indexOf("}", at))).not.toMatch(
+    expect(CSS).not.toMatch(/^\s*box-shadow:/mu);
+    expect(bodyFor(CSS, ".tooltip-box")).not.toMatch(
       /border(?:-color)?:|background:/u,
     );
   });
 
-  /** The row's accessible name is already this sentence; see `TooltipApp`. */
   it("is not in the accessibility tree, because the row already says this", () => {
     render(<Tooltip />);
     send(FACTS);
@@ -342,26 +282,20 @@ describe("the tooltip page", () => {
     expect(tooltipPlacement()?.anchor).toEqual(ANCHOR);
   });
 
-  /** Placed only once measured: how a sentence wraps only a laid-out box knows. */
   it("is drawn where it cannot be seen until it has a size, then beside the row", () => {
     sizeBoxes(0, 0);
     render(<Tooltip />);
     send(FACTS);
-    const box = document.querySelector<HTMLElement>(".tooltip-box")!;
+    const box = drawnBox();
     expect(box).not.toHaveAttribute("data-placed");
     sizeBoxes(220, 34);
     act(() => {
-      for (const callback of resized) callback();
+      observer.resized(drawnBox());
     });
     expect(box).toHaveAttribute("data-placed");
-    // Beside the row, past the Sidebar's trailing edge, not under it.
     expect(parseFloat(box.style.left)).toBeGreaterThanOrEqual(248);
   });
 
-  /**
-   * The half that must not be forgotten: the tooltip going takes its size
-   * with it, so the next row's box is not placed from this one's.
-   */
   it("takes the box and its size down when the tooltip goes", () => {
     render(<Tooltip />);
     send(FACTS);
@@ -382,11 +316,6 @@ describe("the tooltip page", () => {
     expect(measured()).toEqual({ width: 410, height: 68 });
   });
 
-  /**
-   * Three of a row's facts name a page on GitHub — the repository, the Issue,
-   * the pull request — and the box is where they are followed: the row's
-   * marks have no hover of their own and the folder glyph is inert.
-   */
   it("draws a fact that names a GitHub page as the link to it", () => {
     render(<Tooltip />);
     send({
@@ -406,11 +335,6 @@ describe("the tooltip page", () => {
     expect(document.querySelectorAll("a")).toHaveLength(1);
   });
 
-  /**
-   * The row's one path line: the folder written with `~`, a copy button that
-   * copies its absolute path, and — for a worktree — what it was cut from on
-   * the same line, subdued, with a copy button of its own.
-   */
   it("draws a worktree's path as one line with a copy button for each path", () => {
     render(<Tooltip />);
     send({
@@ -435,19 +359,12 @@ describe("the tooltip page", () => {
     );
     const buttons = path?.querySelectorAll("button.tooltip-copy") ?? [];
     expect(buttons).toHaveLength(2);
-    // Quiet: no hover of its own.
     for (const button of buttons) {
       expect(button).not.toHaveAttribute("title");
       expect(button).not.toHaveAttribute("data-tooltip");
     }
   });
 
-  /**
-   * The copy button is a character of the text, not a column beside it: it
-   * follows the path's last character in the same run of words, held to it so
-   * a wrap can never leave it alone at the start of a line, and a worktree's
-   * second path has its own right after it — inside the bracket.
-   */
   it("puts each path's copy button inline, right after the path's last character", () => {
     render(<Tooltip />);
     send({
@@ -464,7 +381,6 @@ describe("the tooltip page", () => {
     });
     const line = document.querySelector(".tooltip-line")!;
     const [own, main] = [...line.querySelectorAll("button.tooltip-copy")];
-    // Inside the path's own text, after a text node that ends the path.
     const text = line.querySelector(".tooltip-line-text")!;
     expect(text.textContent).toBe("~/src/widget-tooltips");
     expect(text.contains(own!)).toBe(true);
@@ -475,8 +391,6 @@ describe("the tooltip page", () => {
     expect(own!.parentElement!.previousSibling?.textContent).toBe(
       "~/src/widget-tooltip",
     );
-    // The second path's button is in the qualifier, after "~/src/widget" and
-    // before the bracket that closes it, which is held with it.
     const qualifier = line.querySelector(".tooltip-line-qualifier")!;
     expect(qualifier.contains(main!)).toBe(true);
     expect(main!.previousSibling?.textContent).toBe("t");
@@ -485,7 +399,6 @@ describe("the tooltip page", () => {
     expect(main!.parentElement!.previousSibling?.textContent).toBe(
       "（ワークツリー元: ~/src/widge",
     );
-    // One run of words after the mark: no flex column of its own.
     expect(own!.closest(".tooltip-line-body")).toBe(
       main!.closest(".tooltip-line-body"),
     );
@@ -508,42 +421,23 @@ describe("the tooltip page", () => {
     expect(main.nextSibling).toBeNull();
   });
 
-  /**
-   * What makes it inline is the stylesheet: an inline box of the small icon,
-   * aligned on the text, held to the last character by `nowrap`, and nothing
-   * that would make it a flex column. And the qualifier wraps — held on one
-   * line, a long path in it ran out of the box, which was a scrollbar.
-   */
   it("styles the copy button as an inline character of the text", () => {
-    const css = readFileSync("src/shell/tooltip/tooltipPage.css", "utf8");
-    const rule = (selector: string) => {
-      const at = css.indexOf(`\n${selector} {`);
-      expect(at, selector).toBeGreaterThanOrEqual(0);
-      return css.slice(at, css.indexOf("}", at));
-    };
-    const copy = rule(".tooltip-copy");
-    // The small icon button's box is 20 round a glyph of 12: what is over
-    // and under the glyph is given back, so the line is the text's height.
+    const copy = bodyFor(CSS, ".tooltip-copy");
+    // The small icon button's box is 20 round a glyph of 12.
     expect(copy).toMatch(/margin: calc\(-1 \* var\(--space-1\)\) 0;/u);
     expect(copy).toMatch(/vertical-align: /u);
     expect(copy).not.toMatch(/align-self|flex:|display:/u);
-    expect(rule(".tooltip-copy-join")).toMatch(/white-space: nowrap;/u);
-    expect(rule(".tooltip-line-qualifier")).not.toMatch(/nowrap/u);
+    expect(bodyFor(CSS, ".tooltip-copy-join")).toMatch(/white-space: nowrap;/u);
+    expect(bodyFor(CSS, ".tooltip-line-qualifier")).not.toMatch(/nowrap/u);
   });
 
-  /**
-   * The document never scrolls, and a box too tall for the window is capped
-   * and cut at its edge under a fade, rather than running past it.
-   */
   it("never gives the document a scrollbar", () => {
-    const document_ = readFileSync("src/shell/window/document.css", "utf8");
+    const document_ = readSheet("src/shell/window/document.css");
     expect(document_).toMatch(/html,\nbody,\n#root \{[^}]*overflow: hidden;/u);
-    const css = readFileSync("src/shell/tooltip/tooltipPage.css", "utf8");
-    const box = css.slice(css.indexOf("\n.tooltip-box {"));
-    const rule = box.slice(0, box.indexOf("}"));
+    const rule = bodyFor(CSS, ".tooltip-box");
     expect(rule).toMatch(/display: block;/u);
     expect(rule).toMatch(/overflow: hidden;/u);
-    expect(css).toMatch(/\.tooltip-box\[data-capped\] \{\n\s*mask-image:/u);
+    expect(bodyFor(CSS, ".tooltip-box[data-capped]")).toContain("mask-image:");
   });
 
   it("marks a box whose content is taller than its room as cut short", () => {
@@ -575,11 +469,10 @@ describe("the tooltip page", () => {
     );
   });
 
-  /** The room is the window less `tooltipRect`'s margin on each side. */
   it("wraps and caps the box to the room the window leaves", () => {
     render(<Tooltip windowSize={{ width: 308, height: 208 }} />);
     send(FACTS);
-    const box = document.querySelector<HTMLElement>(".tooltip-box")!;
+    const box = drawnBox();
     expect(box.style.maxHeight).toBe("200px");
     expect(box.style.maxWidth).toBe("min(var(--tooltip-max-width), 300px)");
   });
@@ -604,16 +497,11 @@ describe("the tooltip page", () => {
     expect(measured()).toEqual({ width: 101, height: 58 });
     sizeBoxes(220.0000001, 34);
     act(() => {
-      for (const callback of resized) callback();
+      observer.resized(drawnBox());
     });
     expect(measured()).toEqual({ width: 220, height: 34 });
   });
 
-  /**
-   * The size follows the box, whatever changed it: the copy button turning
-   * into its check, and the box resizing under the page (fonts landing, a
-   * wrap moving). The size held is always the box as it is now.
-   */
   it("re-measures after a state change in the box and after it resizes", async () => {
     render(<Tooltip />);
     send({ lines: [{ text: "~/src/widget", copy: "/Users/me/src/widget" }] });
@@ -636,12 +524,11 @@ describe("the tooltip page", () => {
     expect(measured()).toEqual({ width: 232, height: 34 });
     sizeBoxes(232, 51);
     act(() => {
-      for (const callback of resized) callback();
+      observer.resized(drawnBox());
     });
     expect(measured()).toEqual({ width: 232, height: 51 });
   });
 
-  /** A click copies the absolute path, and the mark is a check for a second. */
   it("copies the absolute path and shows a check for a moment", async () => {
     vi.useFakeTimers();
     try {
@@ -686,7 +573,6 @@ describe("the tooltip page", () => {
     }
   });
 
-  /** A copy that failed is raised, and never confirmed. */
   it("raises a copy that failed and shows no check", async () => {
     copying = Promise.reject(new Error("no clipboard"));
     render(<Tooltip />);
@@ -701,17 +587,12 @@ describe("the tooltip page", () => {
     expect(button).not.toHaveAttribute("data-copied");
   });
 
-  /** Everything else is words. A fact that is not a place is not a link. */
   it("draws a fact that names no page as plain words", () => {
     render(<Tooltip />);
     send(FACTS);
     expect(document.querySelector("a")).toBeNull();
   });
 
-  /**
-   * Only a GitHub page over https is a link, whatever a line arrives
-   * carrying: the three places a row's facts name are all on github.com.
-   */
   it.each([
     "http://github.com/example/widget",
     "https://example.com/i/128",
@@ -735,10 +616,8 @@ describe("the tooltip page", () => {
   });
 
   /**
-   * The click goes out through main — not through the navigation backstop,
-   * which catches what a page did not mean to do and would swallow a refusal
-   * nobody is awaiting. And this document never navigates: replacing it would
-   * put a website in a tooltip.
+   * Through main, not through the navigation backstop, which catches what a
+   * page did not mean to do and would swallow a refusal nobody is awaiting.
    */
   it("sends a clicked link to the browser instead of navigating to it", () => {
     render(<Tooltip />);
@@ -759,7 +638,6 @@ describe("the tooltip page", () => {
     expect(click.defaultPrevented).toBe(true);
   });
 
-  /** A click that quietly did nothing is the failure the catch prevents. */
   it("raises a link that could not be opened rather than dropping it", async () => {
     opening = Promise.reject(new Error("no browser"));
     render(<Tooltip />);
@@ -782,17 +660,12 @@ describe("the tooltip page", () => {
     expect(raised).toHaveLength(1);
   });
 
-  /**
-   * The row's leave is only a release: the pointer may be on its way to the
-   * box, which holds links. Arriving on the box holds the tooltip past the
-   * grace; leaving the box takes it down.
-   */
   it("holds the tooltip while the pointer is in the box, and drops it when it leaves", () => {
     vi.useFakeTimers();
     try {
       render(<Tooltip />);
       send(FACTS);
-      const box = document.querySelector(".tooltip-box")!;
+      const box = drawnBox();
       act(() => releaseTooltip());
       act(() => {
         box.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));

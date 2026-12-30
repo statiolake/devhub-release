@@ -2,32 +2,26 @@
  * How a value out of `state.json` is read, and how one that is not what it
  * should be is refused: by the path of the field and what was in it.
  *
- * A shape is declared once, out of the readers below (`stateRecord.ts`): what
- * a declaration gives is the reader of the file, the check of a record made in
+ * A shape is declared once, out of the readers below (`stateRecord.ts`): what a
+ * declaration gives is the reader of the file, the check of a record made in
  * this process before it is written, and the static type of both (`ReadBy`).
  *
- * No field is taken with `as`: `memberOf` refuses everything that is not a
- * member, and `number` is asked before anybody compares it (`"300" < 200 ||
- * "300" > 400` is false both ways). A key no declaration names is ignored: a
- * field an earlier DevHub wrote must not make a file this build cannot open. A
- * key it names, and the file has, has to mean what the declaration says; `null`
- * is a key that is not there.
+ * No field is taken with `as`: `number` is asked before anybody compares it
+ * (`"300" < 200 || "300" > 400` is false both ways). A key no declaration names
+ * is ignored: a field an earlier DevHub wrote must not make a file this build
+ * cannot open. A key it names, and the file has, has to mean what the
+ * declaration says; `null` is a key that is not there.
  *
  * One wrong value is not worth the file. Reading a file, the declaration says
- * where a refusal ends (`Mend`): a value that is the screen's, or is read again
- * once DevHub runs, takes its default (`defaulted`); an entry of a list is left
- * out and the others kept (`entriesOf`). What is in neither is the frame, and
- * refuses the file. A record made in this process is checked with neither: what
- * is wrong in it is a bug, and is not written.
- *
- * A refusal travels as the `cause` of a `STATE_INVALID`, which
- * `StateError.describe` renders beside the file's name.
+ * where a refusal ends (`defaulted`, `entriesOf`); what is in neither is the
+ * frame, and refuses the file. A record made in this process is checked with
+ * neither: what is wrong in it is a bug, and is not written.
  */
 
 import type { Flat } from "./mutable.js";
 import { keyUnder } from "./keyUnder.js";
 import { isAbsolutePath } from "./pathNames.js";
-import { jsonOrString } from "./jsonValue.js";
+import { finiteNumber, jsonOrString } from "./jsonValue.js";
 import { cutTo, named } from "./cutText.js";
 import { isRecord } from "./record.js";
 import { isMachineId, type MachineId } from "./machineId.js";
@@ -53,7 +47,6 @@ export type StateErrorCode =
 /** Whose a file is that this DevHub does not know the version of, before the noun. */
 export const NEWER_WROTE = "この DevHub より新しい DevHub が書いた";
 
-/** What each code means, in the words the person using DevHub gets to read. */
 const STATE_ERROR_REASON: Readonly<Record<StateErrorCode, string>> = {
   STATE_IO: "ファイルを読み書きできませんでした",
   STATE_PERMISSION_DENIED: "アクセスする権限がありません",
@@ -63,13 +56,9 @@ const STATE_ERROR_REASON: Readonly<Record<StateErrorCode, string>> = {
 };
 
 /**
- * A failure of the state store, said in full.
- *
- * The code alone is what the app branches on; `describe()` is what a person
- * reads, and it names the file and what happened to it. A message that says
- * only "changes could not be saved" leaves the reader with nothing to check,
- * so the path and the operating system's own words travel with the failure
- * from here to the alert instead of being dropped at the boundary.
+ * A failure of the state store, said in full: the path and the operating
+ * system's own words travel with it to the alert, since a message that says
+ * only "changes could not be saved" leaves the reader with nothing to check.
  */
 export class StateError extends Error {
   readonly path: string | undefined;
@@ -110,7 +99,6 @@ export function fail(code: StateErrorCode, path?: string): never {
   throw new StateError(code, { path });
 }
 
-/** Refuse what a document says, in words. */
 export function refuseState(why: string): never {
   throw new StateError("STATE_INVALID", { cause: new Error(why) });
 }
@@ -187,12 +175,10 @@ export function mending<T, I>(
   }
 }
 
-/** A `Read` of a key that may be absent. */
 export interface OptionalRead<T> extends Read<T | undefined> {
   readonly optional: true;
 }
 
-/** What `R` reads: the declaration's static type. */
 export type ReadBy<R> = R extends Read<infer T> ? T : never;
 
 type Fields = Readonly<Record<string, Read<unknown>>>;
@@ -230,24 +216,21 @@ export function text(where: string, value: unknown): string {
   return value;
 }
 
-/** A path from the root of its machine. */
 export function absolutePath(where: string, value: unknown): string {
   const path = text(where, value);
   if (!isAbsolutePath(path)) refuse(where, "an absolute path", value);
   return path;
 }
 
-/** Which machine (`model/machineId.ts`). */
 export function storedMachineId(where: string, value: unknown): MachineId {
   if (!isMachineId(value)) refuse(where, "a machine's id", value);
   return value;
 }
 
 export function number(where: string, value: unknown): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    refuse(where, "a number", value);
-  }
-  return value;
+  const read = finiteNumber(value);
+  if (read === undefined) refuse(where, "a number", value);
+  return read;
 }
 
 export function yesOrNo(where: string, value: unknown): boolean {
@@ -255,7 +238,6 @@ export function yesOrNo(where: string, value: unknown): boolean {
   return value;
 }
 
-/** One of some words. */
 export function memberOf<const T extends string>(
   allowed: readonly T[],
 ): Read<T> {
@@ -275,11 +257,14 @@ export function object(where: string, value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+const entryAt = (where: string, index: number): string =>
+  `${where}[${String(index)}]`;
+
 export function listOf<T>(read: Read<T>): Read<T[]> {
   return (where, value, mends) => {
     if (!Array.isArray(value)) refuse(where, "an array", value);
     return value.map((entry: unknown, index) =>
-      read(`${where}[${String(index)}]`, entry, mends),
+      read(entryAt(where, index), entry, mends),
     );
   };
 }
@@ -295,7 +280,7 @@ export function entriesOf<T>(
       mending(
         mends,
         { what: what(entry), how: "out" },
-        () => [read(`${where}[${String(index)}]`, entry, mends)],
+        () => [read(entryAt(where, index), entry, mends)],
         () => [],
       ),
     );
@@ -448,7 +433,6 @@ export function lenient<T>(
   });
 }
 
-/** What `read` reads, where it `holds` as well. */
 export function checked<T, Held extends T>(
   read: Read<T>,
   holds: (value: T) => value is Held,
@@ -505,10 +489,8 @@ export const storedAgentName: Read<string> = (where, value, mends) => {
   return cut;
 };
 
-/** The profile an Agent was launched with, by its id. */
 export const profileId = checked(text, isAgentProfileId, "a profile id");
 
-/** A model, by the name its CLI has for it. */
 export const modelName = checked(text, isModelName, "a model's name");
 
 /** What the model's own reading makes of it; `undefined` refuses it. */

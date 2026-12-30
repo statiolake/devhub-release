@@ -4,19 +4,17 @@
  * neither may take the other's scripts, Agents or sockets for its own.
  *
  * A profile has two names there, one for each kind of folder, and they stay
- * two: each is written where something that outlives DevHub goes on using it,
- * so to spell either anew is to cut that off. An Agent's host is found again
- * by the name of its folder; an Agent that runs has the path of its ssh socket
- * in its environment. Both are digests: the other end needs them only to
- * differ, and a path is this machine's own business.
+ * two: something that outlives DevHub goes on using each (an Agent's host is
+ * found again by the name of its folder; an Agent that runs has its ssh
+ * socket's path in its environment), so to spell either anew is to cut that
+ * off. Both are digests: a path is this machine's own business.
  */
 
 import { sha256Hex } from "../../model/sha256.js";
 
 /**
- * What DevHub writes on a machine is filed under (`~/.devhub/agents-<tag>`,
- * `terminal/bin-<tag>`, launch scripts): the control socket's path, which is
- * what a `devhub` there comes back to.
+ * What DevHub writes on a machine is filed under: the control socket's path,
+ * which is what a `devhub` there comes back to.
  */
 export function remoteProfileTag(controlSocketPath: string): string {
 	return sha256Hex(controlSocketPath, 12);

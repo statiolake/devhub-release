@@ -5,10 +5,8 @@
  */
 
 /**
- * The isolated world the preload borrows the page's own `prompt` from:
- * one Electron never sets up (neither the main world, 0, nor its own, 999,
- * nor its extensions', from 1 << 20), so Chromium's `prompt` is whole in
- * it.
+ * One Electron never sets up (`docs/browser.md`, "A page's `prompt`"): neither
+ * the main world, 0, nor its own, 999, nor its extensions', from 1 << 20.
  */
 export const PROMPT_WORLD_ID = 1000;
 

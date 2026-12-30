@@ -1,11 +1,9 @@
 /**
  * The Editor's own finding, as the document's finds hear it
- * (`shell/find/finds.ts`): in a window of text `find_in_page` is its `/`,
- * the next and the previous match its `n` and `N`, whatever keys the person
- * has for them. So the `:` line and the key help name the keys that find
- * here, and choosing the command there does it. A window that draws no text
- * has nothing for it: a Markdown preview has the find bar, the file tree its
- * own search and the LSP trace its filters.
+ * (`shell/find/finds.ts`), so the command line and the key help name the keys
+ * that find here. A window that draws no text has nothing for it: a Markdown
+ * preview has the find bar, the file tree its own search and the LSP trace its
+ * filters.
  */
 
 import { isDrawnKind } from "../../model/editorSessionFile";
@@ -22,14 +20,14 @@ import type { KeyedEntry } from "../core/keymapTables";
 import type { EditorController } from "./controller";
 import { onPersonBindings, personGeneration } from "./personKeymap";
 
-/** What each is here, and does whatever keys the person has for it. */
+/** The entry each act is, whatever keys the person has for it. */
 const ACTS = {
   open: searchForward,
   next: searchNext,
   previous: searchPrevious,
 } as const satisfies Record<FindAct, KeyedEntry>;
 
-/** Tell what the current window finds by, until ended. */
+/** Returns what ends it. */
 export function followOwnFind(
   controller: Pick<
     EditorController,
@@ -71,7 +69,7 @@ export function followOwnFind(
         const { target, diskDiff } = controller;
         // Its search is normal mode's: insert mode is left as `<Esc>` does.
         if (isTyping(target.mode)) target.handleKey("<Esc>");
-        // Compared with the disk, what is searched is the view.
+        // What is searched is the comparison's view.
         if (!diskDiff.does(ACTS[act])) controller.act(ACTS[act]);
       },
     });

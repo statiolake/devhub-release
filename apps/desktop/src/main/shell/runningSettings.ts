@@ -1,39 +1,15 @@
 /**
- * The settings DevHub is running on: one object in memory, and the only thing
- * in the app that reads `settings.toml`.
+ * The settings DevHub is running on, and the one reader and writer of
+ * `settings.toml` (`runningSettings.guard.test.ts`). How a change made outside
+ * DevHub is taken: `docs/secrets.md`, "What the settings permit".
  *
- * It owns the whole of what "the settings" means at run time: reading the
- * file, validating it, the policy for a file it cannot use, the one notice
- * that says so, watching the file for edits, holding an edit made outside
- * DevHub until the person says to reload it (`check`, `acceptPending`;
- * `docs/decisions/settings-reload.md`), and telling whoever depends on
- * the settings that they changed. Everything else asks it (`config`) or
- * subscribes to it (`subscribe`). Nothing else opens, parses or re-validates
- * the file — not the window that is made before the controller, not the
- * Settings window, not a terminal or an Agent — and `runningSettings.guard.test.ts`
- * keeps it that way.
- *
- * `config` is always a `Config`. An entry of the file DevHub cannot use (a
- * misspelt key, a value it does not take) costs that entry alone: the rest
- * of the file is what DevHub runs on, and the one notice names each entry
- * left out and why (`readConfig`). A file that cannot be read at all (not
- * TOML) never leaves a hole for a feature to fall into: at launch DevHub runs
- * on the defaults with every permission at its strictest value
- * (`closedConfig`: the file may have asked for less than a default gives),
- * and after that on the last settings it accepted, which is exactly what
- * the one notice about it says. Neither is ever written back: a file that
- * does not read is not written, and a write of DevHub's leaves the entries it
- * does not use in the file as the person wrote them (`ConfigStore.change`).
- *
- * There used to be more. The launch left the config `undefined`, and every
- * consumer decided for itself what no settings meant: the Agents' usage-limit
- * and cache settings threw the refusal at their caller — a GUI Agent's
- * conversation, which asks for them on every change, took that for a failure
- * it did not expect and stopped following its Agent ("Conversation stopped");
- * the appearance every terminal pane asks for threw it too, so no terminal
- * could draw; the profile list was "unavailable", so no Agent could be
- * started from the window or from the `devhub` command; and the window, made
- * before the controller, read the file a second time on its own.
+ * `config` is always a `Config`. An entry DevHub cannot use costs that entry
+ * alone. A file that cannot be read at all (not TOML) never leaves a hole for a
+ * feature to fall into: at launch DevHub runs on `closedConfig` (the file may
+ * have asked for less than a default gives), and after that on the last
+ * settings it accepted. Neither is ever written back: a file that does not read
+ * is not written, and a write of DevHub's leaves the entries it does not use as
+ * the person wrote them (`ConfigStore.change`).
  */
 
 import { oneAtATime } from "../../model/inTurn.js";
@@ -96,40 +72,29 @@ import { spelled } from "../../model/tomlPath.js";
 import { SETTINGS_SECTION_NAMES } from "../../model/settingsSections.js";
 import type { HeldFileOptions } from "./heldFile.js";
 
-/** What a refusal says DevHub runs on once it has accepted a file. */
 const RUNS_ON_LAST_ACCEPTED =
 	"DevHub は最後に受け付けた設定で動作し続けています。";
 
-/** What a subscriber is told. */
 export interface SettingsListener {
 	/**
-	 * Settings were accepted, and DevHub runs on them from now on: a change
-	 * made in DevHub (`change`), or the file as something else changed it, once
-	 * the person said to reload it (`acceptPending`).
+	 * DevHub runs on these settings from now on: a change made in DevHub, or the
+	 * file reloaded.
 	 */
 	readonly accepted?: (config: Config) => void;
 	/**
-	 * The file was edited into something DevHub cannot read; what DevHub runs
-	 * on has not changed. Said once per refusal.
+	 * The file was edited into something DevHub cannot read; what DevHub runs on
+	 * has not changed. Said once per refusal.
 	 */
 	readonly refused?: (notice: AppError) => void;
 	/**
-	 * What was accepted leaves these entries of the file out (`leftOut`), said
-	 * after `accepted`; not again while they are the same.
+	 * What was accepted leaves these entries of the file out; said after
+	 * `accepted`, and not again while they are the same.
 	 */
 	readonly leftOut?: (leftOut: readonly ConfigDiagnostic[]) => void;
-	/**
-	 * The file was changed outside DevHub into settings DevHub can use, and
-	 * they wait for the person's answer (`pending`); or (`undefined`) the
-	 * change that waited no longer does: accepted, or the file put back.
-	 * Said once per revision of the file.
-	 */
 	readonly pending?: HeldFileOptions["pending"];
 }
 
-/** What a consumer that only reads the settings needs of them. */
 export interface SettingsReader {
-	/** The settings DevHub is running on, now. Never missing. */
 	readonly config: Config;
 }
 
@@ -142,9 +107,7 @@ export class RunningSettings implements SettingsReader {
 	#fromFile: boolean;
 	/** The notice the launch raised, if it could not use the file. */
 	readonly #launchRefusal: AppError | undefined;
-	/** What was last said to be wrong with the file, so that what stays so is said once. */
 	#said: string | undefined;
-	/** Whether that is the whole file (rather than entries of the file in use). */
 	#wholeRefused: boolean;
 	/** The file as it is now, read and not adopted: it waits for the person. */
 	readonly #waiting = new WaitingChange<LoadedConfig>((change) => {
@@ -175,9 +138,8 @@ export class RunningSettings implements SettingsReader {
 
 	/**
 	 * The settings this run starts on, from this profile's file — seeding a new
-	 * profile's file first. Never throws for the file: one DevHub cannot use
-	 * is `closedConfig` and a notice (`launchRefusal`), not a reason not to
-	 * start.
+	 * profile's file first. Never throws for the file: one DevHub cannot use is
+	 * `closedConfig` and a notice (`launchRefusal`).
 	 */
 	static async open(
 		profile: ProfileLocations,
@@ -225,8 +187,6 @@ export class RunningSettings implements SettingsReader {
 				loaded,
 			});
 		} catch (error) {
-			// Said here too, because a person who cannot open Settings still has
-			// the log.
 			console.error(
 				"[devhub] settings could not be read:",
 				failureStack(error),
@@ -238,10 +198,7 @@ export class RunningSettings implements SettingsReader {
 		}
 	}
 
-	/**
-	 * `config` the settings now, its injected texts in force, without a
-	 * profile under the orchestrator's own id (`withoutReservedProfile`).
-	 */
+	/** Its injected texts are in force from here on too. */
 	#use(config: Config): void {
 		const running = withoutReservedProfile(config);
 		this.#config = running.config;
@@ -249,28 +206,21 @@ export class RunningSettings implements SettingsReader {
 		applyInjectedTexts(running.config.orchestrator.texts);
 	}
 
-	/** The settings DevHub is running on, now. Never missing. */
 	get config(): Config {
 		return this.#config;
 	}
 
-	/**
-	 * The profile the file gives the orchestrator's own id, which DevHub runs
-	 * without (`withoutReservedProfile`); none: there is none.
-	 */
 	get setAside(): SetAsideProfile | undefined {
 		return this.#setAside;
 	}
 
-	/** The file. */
 	get file(): string {
 		return this.store.paths.file;
 	}
 
 	/**
-	 * `editor-settings.toml` beside the file: the user layer of
-	 * the language servers' settings tree. Not read here: it is not this
-	 * file's, and `WorkspaceSettings` reads it with the Workspaces' files.
+	 * The person's layer of the settings tree. Not read here: `WorkspaceSettings`
+	 * reads it with the Workspaces' files.
 	 */
 	get editorSettingsFile(): string {
 		return (
@@ -286,11 +236,8 @@ export class RunningSettings implements SettingsReader {
 
 	/**
 	 * What stands in the way of the whole file being what DevHub runs on, if
-	 * anything does: the refusal of a file that does not read (its place, the
-	 * reason, and what DevHub runs on instead), or that entries of it are left
-	 * out (`leftOutNotice`; which they are is `leftOut`).
-	 * Level-triggered: what a view of the settings' effects says while it
-	 * holds, beside the one notice.
+	 * anything does: the refusal of a file that does not read, or that entries of
+	 * it are left out.
 	 */
 	get refusal(): string | undefined {
 		if (this.#wholeRefused) return this.#said;
@@ -299,32 +246,18 @@ export class RunningSettings implements SettingsReader {
 		return `${drawnLine(leftOutNotice(SETTINGS_FILE_NAME, leftOut))}一覧は設定の「${SETTINGS_SECTION_NAMES.Advanced}」にあります。`;
 	}
 
-	/** Be told when the settings change, or when an edit is refused. */
 	subscribe(listener: SettingsListener): () => void {
 		return this.#listeners.add(listener);
 	}
 
-	/**
-	 * Follow edits made outside the app: `check` when the file's folder says
-	 * the file changed (`watchSettingsFile`). The returned function stops it.
-	 * It replaced a read and a hash of the file every two seconds.
-	 */
 	watch(): () => void {
 		return watchSettingsFile(this.file, () => this.check());
 	}
 
 	/**
-	 * Read the file again. An edit DevHub can use is not adopted: it waits
-	 * for the person (`pending`, said to every subscriber once per revision
-	 * of the file), and DevHub runs on what it has until `acceptPending`.
-	 * One that changes no setting (a comment, the order of keys) is adopted as it
-	 * is, there being nothing to ask. One DevHub cannot use is said (once)
-	 * and changes nothing DevHub runs on. Resolves either way: a refused
+	 * Read the file again. An edit DevHub can use waits for the person
+	 * (`acceptPending`); one it cannot use is said. Resolves either way: a refused
 	 * file is a notice, not a failure.
-	 *
-	 * The first file DevHub can read in a run that started without one (the
-	 * file was not TOML at launch) is adopted as the file is at launch: read,
-	 * not asked.
 	 */
 	check(): Promise<void> {
 		return this.#inTurn(() => this.#check());
@@ -342,7 +275,6 @@ export class RunningSettings implements SettingsReader {
 		try {
 			outcome = await this.store.peek();
 		} catch (error) {
-			// Nothing of a file that does not read waits for an answer.
 			this.#waiting.withdraw();
 			this.#refuse(diagnosticOf(error));
 			return;
@@ -357,13 +289,11 @@ export class RunningSettings implements SettingsReader {
 				: pendingLines(current.config, outcome.loaded.config);
 		if (outcome.kind === "changed" && lines?.length === 0)
 			return this.#take(outcome.loaded);
-		// The file reads again while a refusal of the whole file stood: that
-		// refusal no longer holds, and is over as a fixed file's is (the next
-		// breakage is said again). Entries the bytes in use leave out still
+		// The file reads again: the refusal of the whole of it no longer holds, and
+		// the next breakage is said again. Entries the bytes in use leave out still
 		// are (`#accept`).
 		if (this.#wholeRefused) this.#accept(current);
 		if (outcome.kind === "unchanged" || lines === undefined) {
-			// Put back as it was last accepted: nothing waits.
 			this.#waiting.withdraw();
 			return;
 		}
@@ -377,21 +307,14 @@ export class RunningSettings implements SettingsReader {
 		);
 	}
 
-	/**
-	 * The change to the file that waits for the person's answer, if one does:
-	 * the diff from the settings DevHub runs on to the file as it is now.
-	 * Level-triggered: what the Settings window shows while it waits.
-	 */
 	get pending(): PendingChange | undefined {
 		return this.#waiting.change;
 	}
 
 	/**
-	 * The person said to reload the file as the diff of `revision` showed it:
-	 * DevHub runs on it from now on. The answer is for those bytes alone. A
-	 * file changed since is not applied: it is read again and asked again,
-	 * with its own diff (`false`), so that nothing the person was not shown
-	 * is ever applied by their answer to something else.
+	 * The person said to reload the file as the diff of `revision` showed it. A
+	 * file changed since is asked about again (`false`): nothing the person was
+	 * not shown is applied by their answer to something else.
 	 */
 	acceptPending(revision: ContentRevision): Promise<boolean> {
 		return this.#inTurn(async () => {
@@ -408,20 +331,20 @@ export class RunningSettings implements SettingsReader {
 	}
 
 	/**
-	 * The file's text, for a rewrite of it by DevHub itself (`secrets
-	 * migrate`, `rewrite`): only the text DevHub runs on, for a rewrite is run
-	 * on at once and must not carry along a change the person has not been
-	 * shown. Another is refused, as every write of DevHub's own is then
-	 * (`checkWritable`), its question up. None: there is no file.
+	 * The file's text, for a rewrite of it by DevHub itself (`secrets migrate`):
+	 * only the text DevHub runs on. Another is refused, its question up. None:
+	 * there is no file.
 	 */
 	async textToRewrite(): Promise<string | undefined> {
+		const known = (text: string | undefined) =>
+			text === undefined || this.#runsOn(text);
 		const text = await this.#text();
-		if (text === undefined || this.#runsOn(text)) return text;
+		if (known(text)) return text;
 		await this.check();
 		this.checkWritable();
 		// What was changed was no setting: DevHub runs on it now.
 		const now = await this.#text();
-		if (now === undefined || this.#runsOn(now)) return now;
+		if (known(now)) return now;
 		throw new ChangedOutside(this.store.paths.file);
 	}
 
@@ -444,11 +367,10 @@ export class RunningSettings implements SettingsReader {
 	}
 
 	/**
-	 * DevHub itself rewrites the file, `from` as `text`, over the file it runs
-	 * on (`textToRewrite`): it runs on that from now on, as on a save of the Settings
-	 * window. Refused when the file is not `from` any more. A file that is not
-	 * `text` right after was changed by something else, and is asked about as
-	 * any such change is.
+	 * DevHub itself rewrites the file, `from` as `text`, and runs on that from now
+	 * on. Refused when the file is not `from` any more. A file that is not `text`
+	 * right after was changed by something else, and is asked about as any such
+	 * change is.
 	 */
 	rewrite(from: string, text: string): Promise<void> {
 		return this.#inTurn(() => this.#rewrite(from, text));
@@ -467,7 +389,6 @@ export class RunningSettings implements SettingsReader {
 		try {
 			outcome = await this.store.peek();
 		} catch {
-			// Said by `check`, as any file that does not read.
 			outcome = undefined;
 		}
 		if (
@@ -478,15 +399,10 @@ export class RunningSettings implements SettingsReader {
 		await this.#check();
 	}
 
-	// The Settings window is the file's editor. What follows is what it edits
-	// with: the file as it was last accepted, and writes that are adopted the
-	// moment they land.
-
 	/**
-	 * The file as DevHub last accepted it, with the revision a write must be
-	 * made over. A file DevHub has never been able to use has none, and the
-	 * editor is told why — the same diagnostic the notice names — rather than
-	 * the file being read again behind the watcher's back.
+	 * The file as DevHub last accepted it. The Settings window is told why there
+	 * is none by the diagnostic the notice names, rather than the file being read
+	 * again behind the watcher's back.
 	 */
 	editing(): LoadedConfig {
 		const loaded = this.store.current();
@@ -496,22 +412,18 @@ export class RunningSettings implements SettingsReader {
 		return loaded;
 	}
 
-	/** Which file DevHub runs on: the last accepted one's revision, if any was. */
 	get revision(): ContentRevision | undefined {
 		return this.store.current()?.revision;
 	}
 
-	/** What is wrong with the file now, if it does not read at all. */
 	diagnostic(): ConfigDiagnostic | undefined {
 		return this.store.lastDiagnostic();
 	}
 
-	/** The entries of the file DevHub runs without, each with its key and why. */
 	leftOut(): readonly ConfigDiagnostic[] {
 		return this.store.current()?.problems ?? [];
 	}
 
-	/** The settings files beside it by names DevHub no longer reads, as they are there now. */
 	unreadFiles(): readonly string[] {
 		return retiredConfigFiles(dirname(this.file));
 	}
@@ -527,11 +439,9 @@ export class RunningSettings implements SettingsReader {
 	}
 
 	/**
-	 * Change the settings: `edit` of them as they are by its turn, written over
-	 * them; DevHub runs on the result from now on. An act of the person's, in
-	 * DevHub: never asked about. Every write is one of these, one at a time, so
-	 * none is made over settings another has changed; whoever shows the
-	 * settings hears of it as of any other (`accepted`).
+	 * Change the settings: `edit` of them as they are by its turn. Every write is
+	 * one of these, one at a time, so none is made over settings another has
+	 * changed.
 	 */
 	change(edit: (config: Config) => Config): Promise<void> {
 		return this.#write((revision) => this.store.change(revision, edit));
@@ -560,10 +470,9 @@ export class RunningSettings implements SettingsReader {
 	}
 
 	/**
-	 * One write, over the settings as last accepted, in its turn. A file that
-	 * is not that one any more was changed outside DevHub: that is the
-	 * person's to answer first, and is asked as the refusal is said; where it
-	 * changed no setting it is taken in, and the write is made over it.
+	 * One write, over the settings as last accepted. A file that is not that one
+	 * any more was changed outside DevHub, which is the person's to answer first;
+	 * where it changed no setting it is taken in, and the write is made over it.
 	 */
 	#write(
 		write: (revision: ContentRevision) => Promise<LoadedConfig>,
@@ -577,7 +486,6 @@ export class RunningSettings implements SettingsReader {
 				} catch (error) {
 					if (!isConflict(error)) throw error;
 					await this.#check();
-					// The change that waits, or why the file as it is now does not read.
 					this.checkWritable();
 					if (this.editing().revision === revision) throw error;
 				}
@@ -585,10 +493,6 @@ export class RunningSettings implements SettingsReader {
 		});
 	}
 
-	/**
-	 * Run on `accepted` from now on; and say the entries of it left out, if
-	 * any, unless that is what is said already.
-	 */
 	#accept(accepted: LoadedConfig): void {
 		const before = this.#said;
 		this.#use(withProfileRuntimes(accepted.config, this.profile).config);
@@ -602,8 +506,7 @@ export class RunningSettings implements SettingsReader {
 
 	#refuse(diagnostic: ConfigDiagnostic): void {
 		const notice = this.#notice(diagnostic);
-		// The watcher reads the file every few seconds, and a file that stays
-		// broken is the same refusal each time: it is said once.
+		// Another change of a file that stays broken is the same refusal: said once.
 		if (notice.detail === this.#said) return;
 		this.#said = notice.detail ?? undefined;
 		this.#wholeRefused = true;
@@ -611,8 +514,8 @@ export class RunningSettings implements SettingsReader {
 	}
 
 	/**
-	 * The entries left out of the settings in use as one text, the same while
-	 * they are the same; none: none was. Each is on the log, for a bug report.
+	 * The entries left out as one text, the same while they are the same. Each is
+	 * on the log, for a bug report.
 	 */
 	#leftOutSaid(problems: readonly ConfigDiagnostic[]): string | undefined {
 		if (problems.length === 0) return undefined;
@@ -626,13 +529,6 @@ export class RunningSettings implements SettingsReader {
 		return said;
 	}
 
-	/**
-	 * The one notice, naming the file, the key and the reason, and what DevHub
-	 * is running on instead: until a file has been accepted, the defaults
-	 * with every permission at its strictest value, each named, and what
-	 * ends that (`closedConfigSaid`), unless the reason says its own way
-	 * back; the last accepted settings after.
-	 */
 	#notice(diagnostic: ConfigDiagnostic): AppError {
 		return settingsRefused(
 			this.store.paths.file,
@@ -644,7 +540,6 @@ export class RunningSettings implements SettingsReader {
 	}
 }
 
-/** Whether a write was refused because the file is not the one it was made over. */
 const isConflict = (error: unknown): boolean =>
 	error instanceof ConfigError && error.code === "conflict";
 
@@ -662,10 +557,9 @@ export function pendingLines(before: Config, after: Config): string[] {
 }
 
 /**
- * A write of DevHub's own refused because the file was changed outside
- * DevHub and that change waits for the person: a `conflict`, in the
- * person's words alone (it is said where the write was asked for, a
- * conversation's picker or the command line), with what to do.
+ * A write of DevHub's own refused because a change made outside DevHub waits.
+ * In the person's words alone: it is said where the write was asked for, a
+ * conversation's picker or the command line.
  */
 export class ChangedOutside extends ConfigError {
 	constructor(file: string) {
@@ -677,12 +571,11 @@ export class ChangedOutside extends ConfigError {
 	}
 }
 
-/** How long a burst of events in the settings' folder is waited out: one read. */
 export const SETTINGS_SETTLE_MS = 100;
 
 /**
- * The paths `file` is at: itself, and its target when it is a link. A file
- * not there (yet) is itself: its folder says when it comes.
+ * The paths `file` is at: itself, and its target when it is a link. A file not
+ * there (yet) is itself.
  */
 export function settingsPaths(file: string): readonly string[] {
 	let target: string;
@@ -697,18 +590,14 @@ export function settingsPaths(file: string): readonly string[] {
 
 /**
  * Follow `file`'s edits made outside the app: `check` when its folder says it
- * changed (`RunningSettings.watch`, and `editor-settings.toml`'s).
- * The returned function stops it.
+ * changed.
  *
- * The folder and not the file, because editors save by writing a new file
- * and renaming it over the old one (DevHub's own `writePersonFile` does), and
- * a watch on the file would follow the old one into oblivion. A file that
- * is a link (a dotfiles repository) is followed to its target's folder as
- * well, and the link is resolved again after each change, so a link
- * pointed elsewhere is followed there. Events within `SETTINGS_SETTLE_MS`
- * are one read: an editor's save is several. A watch that ends is begun
- * again and the file read then (`runtime/followedFolder.ts`); one that
- * cannot be is said (`unfollowedFolders.ts`).
+ * The folder and not the file, because editors save by writing a new file and
+ * renaming it over the old one (DevHub's own `writePersonFile` does), and a
+ * watch on the file would follow the old one into oblivion. A file that is a
+ * link (a dotfiles repository) is followed to its target's folder as well, and
+ * the link is resolved again after each change, so a link pointed elsewhere is
+ * followed there.
  */
 export function watchSettingsFile(
 	file: string,
@@ -726,7 +615,6 @@ export function watchSettingsFile(
 			void check().catch(throwUnhandled);
 		}, SETTINGS_SETTLE_MS);
 	};
-	/** Watch exactly the folders the file is in now: the link's and its target's. */
 	const follow = (): void => {
 		const wanted = new Map<string, string>();
 		for (const path of settingsPaths(file))

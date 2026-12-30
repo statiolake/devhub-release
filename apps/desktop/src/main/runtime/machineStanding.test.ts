@@ -1,5 +1,3 @@
-/** How a host stands, moved by what happens to it (`machineStanding.ts`). */
-
 import { machineOfHost } from "../../model/machineId.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PortFailure } from "../terminal/ports.js";
@@ -112,7 +110,6 @@ describe("how a host stands", () => {
 		one.silent("connecting");
 		const needs = needsPersonFailure(HOST);
 		one.needsPerson(needs);
-		// That its connection is gone does not change what it waits for.
 		one.silent("connecting");
 		expect(one.refusal).toBe(needs);
 		expect(one.silence()?.doing).toBe("person");

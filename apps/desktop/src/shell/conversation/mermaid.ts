@@ -1,22 +1,16 @@
 /**
  * Mermaid, drawn on demand and never on the window's thread.
  *
- * Nothing of Mermaid is in the window until the first ```mermaid block of a
- * session has closed. Then the diagrams frame is made: a page of DevHub's own
- * at another origin (`devhub-app://diagrams`, so Chromium gives it a
- * process of its own), hidden, with no IPC of DevHub's (`pageIpc.ts` answers
- * `devhub-app://shell` only). Mermaid lays a diagram out in a DOM — it
- * measures text — so it cannot run in a worker; in the frame, a large
- * diagram's layout is that process's time, not the time of a key the person
- * typed (`docs/decisions/window.md`). The frame answers with Mermaid's SVG,
- * and it is prepared here, by the same rule as every picture
- * (`diagramSvg.ts`): drawn as an image, never as markup.
+ * The diagrams frame is made when the first diagram is drawn: a page of
+ * DevHub's own in a process of its own (`DIAGRAMS_ORIGIN`), hidden, with no IPC
+ * of DevHub's (`pageIpc.ts` answers `SHELL_ORIGIN` only). Mermaid lays a
+ * diagram out in a DOM — it measures text — so it cannot run in a worker; in
+ * the frame, a large diagram's layout is that process's time, not the time of a
+ * key the person typed (`docs/decisions/window.md`). The frame's SVG is
+ * prepared here (`diagramSvg.ts`) and drawn as an image, never as markup.
  *
  * A document not served by DevHub (the phone's page, vitest's) has no such
  * frame; there Mermaid runs in place (`mermaidDraw.ts`).
- *
- * A drawing is kept by its source and its theme: the same block drawn again
- * — the answer settling, the transcript scrolled back — is the same promise.
  */
 
 import { limitLength } from "../../model/amounts";
@@ -31,7 +25,6 @@ import type { DiagramTheme } from "./diagramTheme";
 import { drawingKey, KeptDrawings } from "./kept";
 import type { MermaidSvg } from "./mermaidDraw";
 
-/** The frame's page, at an origin of its own. */
 import {
   DIAGRAMS_ORIGIN,
   DIAGRAMS_PAGE,
@@ -41,7 +34,6 @@ import {
 export { DIAGRAMS_ORIGIN };
 const FRAME_PAGE = DIAGRAMS_PAGE;
 
-/** What the frame is asked, and what it answers. */
 export interface MermaidAsk {
   readonly id: number;
   readonly source: string;
@@ -70,7 +62,6 @@ function theDrawer(): Drawer {
   return drawer;
 }
 
-/** The diagrams frame, made at the first drawing, and its answers by id. */
 export function frameDrawer(): Drawer {
   const waiting = new Map<number, (result: MermaidSvg) => void>();
   let next = 0;
@@ -146,11 +137,6 @@ export function checkedSvg(result: MermaidSvg): MermaidSvg {
 
 const drawings = new KeptDrawings<SvgResult>();
 
-/**
- * The drawing of `source` under `theme` if it has already been made, so a
- * block drawn again — the answer settling into one document — starts as the
- * picture rather than as its code for a frame.
- */
 export function drawnMermaid(
   source: string,
   theme: DiagramTheme,
@@ -158,10 +144,7 @@ export function drawnMermaid(
   return drawings.drawn(drawingKey(source, theme));
 }
 
-/**
- * `source` drawn under `theme`: the picture, or the line that says
- * why there is none. Never rejects.
- */
+/** Never rejects. */
 export function renderMermaid(
   source: string,
   theme: DiagramTheme,
@@ -183,7 +166,6 @@ export function renderMermaid(
           })
         : made;
     },
-    // A library, or its frame, that would not load is tried again for the next drawing.
     (result) => !result.ok && "unloaded" in result,
   );
 }

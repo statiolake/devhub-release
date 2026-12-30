@@ -1,15 +1,9 @@
-/**
- * The Agents of tasks that have stopped (`endedTaskAgents.ts`): what is asked
- * once as one stops, what the board is told is in the way, one gone on with
- * by the person, and its conversation read without its CLI.
- */
-
 import { hushed } from "../../model/console.testKit.js";
-import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
 import { aTaskAgent } from "../../model/taskAgents.testKit.js";
 import { agentAs } from "../../model/agents.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { agentId, sessionId } from "../../model/ids.js";
+import { sessionId } from "../../model/ids.js";
 import { errorWireAt, NamedFailure } from "../../model/failure.js";
 import { ResumeRefused } from "../../model/resumeObstacle.js";
 import type { TaskAgent } from "../../model/taskAgents.js";
@@ -30,8 +24,8 @@ vi.mock("../agent/conversation/claude/history.js", async (original) => ({
 
 const { EndedTaskAgents } = await import("./endedTaskAgents.js");
 
-const WORKER = agentId("550e8400-e29b-41d4-a716-4466554400a0");
-const OTHER = agentId("550e8400-e29b-41d4-a716-4466554400a1");
+const WORKER = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
+const OTHER = anAgentId("550e8400-e29b-41d4-a716-4466554400a1");
 const SESSION = sessionId("550e8400-e29b-41d4-a716-4466554400c0");
 
 const stopped = (more: Partial<TaskAgent> = {}): TaskAgent =>
@@ -54,7 +48,6 @@ beforeEach(() => {
 	claudeHistory.mockReset().mockResolvedValue([]);
 });
 
-/** One task whose agent is `agent`, stopped; `ports`: what else answers. */
 function world(
 	agent: TaskAgent = stopped(),
 	ports: Partial<EndedTaskAgentsPorts> = {},
@@ -152,7 +145,7 @@ describe("a task's agent that stops", () => {
 			expect.any(Number),
 			new Set([OTHER]),
 		);
-		agents.closed(agentId("550e8400-e29b-41d4-a716-4466554400a9"));
+		agents.closed(anAgentId("550e8400-e29b-41d4-a716-4466554400a9"));
 		expect(tasks.observe).toHaveBeenCalledTimes(1);
 	});
 });
@@ -182,7 +175,7 @@ describe("one the person goes on with", () => {
 		expect(resumeTaskAgent).toHaveBeenCalledExactlyOnceWith(WORKER);
 		expect(arrive).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({
-				type: "select_context",
+				kind: "select_context",
 				context: { kind: "agent", agentId: OTHER },
 			}),
 		);

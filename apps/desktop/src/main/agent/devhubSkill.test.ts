@@ -1,10 +1,11 @@
+import { PASSPHRASE_KEPT, PASSWORD_NOT_KEPT } from "../../model/sshWords.js";
+import { OPTIONS_ARE_BUTTONS } from "../../model/ruleCards.js";
 import {
 	EACH_HANDED,
 	NO_OWN_BROWSER,
 	SSH_GRANT_OFF_SAYS,
 } from "../../model/grants.js";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -27,6 +28,7 @@ import {
 	memberSkillText,
 } from "./devhubSkill.js";
 import { configSkillText } from "./configSkill.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const skill = devhubSkillPaths("/Users/d/Library/Application Support/DevHub");
 
@@ -55,7 +57,6 @@ describe("the /devhub skill", () => {
 			"opus",
 			`--add-dir=${skill.root}`,
 		]);
-		// The `=` form: a bare `--add-dir` takes every directory after it.
 		expect(withDevhubSkill(skilled, skill).args).toHaveLength(3);
 		expect(profile.args).toEqual(["--model", "opus"]);
 	});
@@ -87,42 +88,34 @@ describe("the /devhub skill", () => {
 		expect(text).toContain("agent resume ID");
 		expect(text).toContain("devhub --tell notify");
 		expect(text).toContain("承認しようとしない。");
-		// Orchestrating is not a reason to start DevHub agents for subagent work.
 		expect(text).toContain(
 			"**サブエージェントは DevHub のエージェントではない。**",
 		);
 	});
 
 	it("says how to run in, show and drive the workspace's terminal through pane and term, and find a pane the person split", () => {
-		// Its own on-demand skill, not /devhub's.
 		expect(devhubSkillText(skill.cli)).not.toContain("term capture");
 		const text = terminalSkillText(skill.cli);
 		expect(text).toContain("name: devhub-terminal");
 		expect(text).toContain("devhub --tell term run -- npm test");
 		expect(text).toContain("term run --detach");
-		expect(text).toContain("term wait r1a2b3c4d --text");
+		expect(text).toContain("term wait <id> --text");
 		expect(text).toContain("pane show terminal");
 		expect(text).not.toContain("pane hide");
 		expect(text).toContain("devhub --tell pane list");
-		expect(text).toContain("term keys r1a2b3c4d '<CR>'");
-		// Where an agent is told to build and test: the toolchain, by the CLI.
+		expect(text).toContain("term keys <id> '<CR>'");
 		expect(text).toContain(`"${skill.cli}" toolchain -- cargo test`);
-		// "The terminal on the right" is a terminal pane of the workspace's layout.
 		expect(text).toContain("右のターミナル");
 		expect(text).not.toMatch(/right area|Cmd\+Q V/u);
-		// A pane the person split inside it is found by position.
 		expect(text).toContain("右下のペーン");
 		expect(text).toContain("bottom-right");
 		expect(text).toContain("どちらかをマスターに聞く");
-		// The pane beside the agent, from finding it to running in it, first.
 		expect(text).toContain("## マスターが指すペーンを 4 手で");
 		expect(text).toContain("devhub --tell term keys bottom '<CR>'");
 		expect(text).toContain("自分で開いたペーンも含めて");
 		expect(DEVHUB_SKILLS["devhub-terminal"]!.when).toContain("下のターミナル");
-		// The master's panes: what asks first, and that no answer is no.
 		expect(text).toContain("マスターに確認が行く");
 		expect(text).toContain("答えがなければ不許可");
-		// The old verbs and the handle are gone.
 		expect(text).not.toContain("terminal open");
 		expect(text).not.toContain("terminal status");
 		expect(text).not.toContain("send-keys");
@@ -148,10 +141,6 @@ describe("the /devhub skill", () => {
 		expect(devhubSkillText(skill.cli)).not.toContain("browser snapshot");
 		const text = browserSkillText(skill.cli);
 		expect(text).toContain("name: devhub-browser");
-		// DevHub's own browser for every look at a page: never a
-		// Playwright or puppeteer of the agent's own, with the shortest road
-		// to a screenshot first, and a finished deliverable's screenshots the
-		// first use named.
 		expect(text).toContain(
 			`**${PAGES_LOOKED_AT}・スクリーンショットを撮るには、これを使う。**`,
 		);
@@ -162,16 +151,15 @@ describe("the /devhub skill", () => {
 		expect(text).toContain(
 			"**成果物のスクリーンショットを撮りたいとき** (いちばんよく使う)",
 		);
-		// `run` and the CDP endpoint are never leave to install Playwright.
 		expect(text).toContain("Playwright を入れるのではない");
 		expect(text).toContain(
-			"Playwright を入れたり自前のブラウザを起動したりはしない",
+			`(許可がなければ同じく断られる)。${NO_OWN_BROWSER}。`,
 		);
 		expect(text).not.toContain("Playwright スクリプトの実行");
 		expect(text).toContain("devhub --tell browser wait-for --load");
 		expect(text).toContain("devhub --tell browser take-screenshot --full-page");
 		expect(text).toContain(
-			"フォルダをバックグラウンドで http で配信して (python3 -m http.server 8000 --directory <folder>)",
+			"(バックグラウンドで: python3 -m http.server 8000 --directory <folder>、",
 		);
 		expect(
 			DEVHUB_SKILLS["devhub-browser"]!.when.startsWith(
@@ -200,20 +188,19 @@ describe("the /devhub skill", () => {
 		expect(text).toContain("devhub --tell browser run sign-in.js");
 		expect(text).toContain("**ここでもひとりでには待たない:**");
 		expect(text).toContain("DevHub のブラウザでは使えない");
-		// Logins: filled by DevHub, chosen by user id, never typed by the Agent.
 		expect(text).toContain("「ログイン情報を入力する」");
 		expect(text).toContain("devhub --tell browser logins");
 		expect(text).toContain("fill-login --user");
 		expect(text).toContain("fill-login --otp");
 		expect(text).toContain("browser fill-secret --ref eN");
 		expect(text).toContain("page.fillLogin");
+		expect(text).toContain("読み込み直してから、使わずに頼む");
 		expect(text).toContain("パスワードを自分で入力しない");
 	});
 
 	it("says to move inside a site as a person does: click through from the page it is on, navigate only for the way in, a CAPTCHA the person's", () => {
 		const text = browserSkillText(skill.cli);
 		const walk = text.indexOf("**サイトの中は、人と同じようにたどる。**");
-		// Beside the first examples: before what is said of the grants.
 		expect(walk).toBeGreaterThan(text.indexOf("browser take-screenshot"));
 		expect(walk).toBeLessThan(text.indexOf("**使えるのは、"));
 		expect(text).toContain("**`navigate` は入口だけ**");
@@ -224,8 +211,7 @@ describe("the /devhub skill", () => {
 		expect(text).toContain(
 			"自分で解いたり避けたりしようとせず、出たらすぐ頼む",
 		);
-		// The examples do as it says: no inner URL is opened, no form is sent
-		// but by the page's own button.
+		// The examples do as the text says.
 		for (const [, url] of text.matchAll(
 			/(?:browser navigate |page\.goto\(")(https?:[^\s")]+)/gu,
 		))
@@ -246,7 +232,7 @@ describe("the /devhub skill", () => {
 
 	it("asks a member to give options to a question whose answer is a choice", () => {
 		expect(memberSkillText(skill.cli)).toContain(
-			"答えが選べる質問には `--option` で選択肢を付けてください。マスターはボタンで答えられます。",
+			`${OPTIONS_ARE_BUTTONS}。答えが選べる質問では必ずそうする。`,
 		);
 	});
 
@@ -266,7 +252,7 @@ describe("the /devhub skill", () => {
 	});
 
 	it("writes the skill and an executable launcher", () => {
-		scratch = mkdtempSync(join(tmpdir(), "dh-skill-"));
+		scratch = makeTempDir("dh-skill-");
 		const paths = devhubSkillPaths(scratch);
 		writeDevhubSkill(paths, "#!/bin/sh\nexit 0\n");
 		expect(readFileSync(paths.skillFile, "utf8")).toBe(
@@ -274,13 +260,10 @@ describe("the /devhub skill", () => {
 		);
 		expect(readFileSync(paths.cli, "utf8")).toBe("#!/bin/sh\nexit 0\n");
 		expect(statSync(paths.cli).mode & 0o777).toBe(0o700);
-		// What `--tell skill` prints is that file, byte for byte.
 		expect(devhubSkillAnswer(scratch)).toEqual({
 			text: readFileSync(paths.skillFile, "utf8"),
 			cli: paths.cli,
 		});
-		// `/devhub-config` beside it, in the root every Claude Agent's
-		// --add-dir names, so every Agent DevHub starts (GUI or terminal) has it.
 		expect(paths.configSkillFile).toBe(
 			join(paths.root, ".claude", "skills", "devhub-config", "SKILL.md"),
 		);
@@ -314,14 +297,15 @@ describe("the /devhub skill's secrets for programs", () => {
 
 	it("says ssh's prompts and signatures are DevHub's, approved each time", () => {
 		expect(text).toContain("## SSH (パスワード、鍵)");
+		expect(text).toContain("DevHub のあるマシンで動くエージェントの ssh には");
 		expect(text).toContain("devhub --tell secrets askpass");
 		expect(text).toContain("SSH_ASKPASS_REQUIRE=force");
 		expect(text).toContain("ssh://<ホスト>");
 		expect(text).toContain("[[ssh.keys]]");
 		expect(text).toContain("これらの変数を変えたり消したりしない");
 		expect(text).toContain("REMOTE HOST IDENTIFICATION HAS CHANGED");
-		expect(text).toContain("鍵のパスフレーズは ssh には決して渡らない");
-		expect(text).toContain("パスワードの承認は覚えられず");
+		expect(text).toContain(PASSPHRASE_KEPT);
+		expect(text).toContain(PASSWORD_NOT_KEPT);
 		expect(text).toContain("「SSH を使う」の許可が要る");
 		expect(text).toContain(SSH_GRANT_OFF_SAYS);
 		expect(text).toContain("IdentityAgent");
@@ -346,7 +330,6 @@ describe("the /devhub skill's secrets for programs", () => {
 });
 
 describe("the /devhub skill's examples", () => {
-	/** Every example line, `devhub --tell ...`, with its comment and [optional] parts gone. */
 	const examples = devhubSkillText("/x/devhub")
 		.split("\n")
 		.filter((line) => /^ {4,}devhub --tell /u.test(line))

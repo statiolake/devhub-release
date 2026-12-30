@@ -1,23 +1,11 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { readSheet, rulesOf } from "../../../test/sheet";
 
-/*
- * The row's strength is read from the stylesheet: it is at full strength
- * whenever it is there. Nothing in it is translucent at rest and solid when
- * reached for — the ghost it used to be — and nothing in it blurs what is
- * under it.
- */
 describe("the row's strength", () => {
-  const css = readFileSync(
-    fileURLToPath(new URL("smartButtons.css", import.meta.url)),
-    "utf8",
-  )
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    // Enter and exit fades are motion, not strength.
-    .replace(/@keyframes[^{]+\{(?:[^{}]*\{[^{}]*\})*\s*\}/g, "");
-  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
-    ([, selector = "", body = ""]) => ({ selector: selector.trim(), body }),
+  const css = readSheet(new URL("smartButtons.css", import.meta.url));
+  // The fades of the keyframes are motion, not strength.
+  const rules = rulesOf(
+    css.replace(/@keyframes[^{]+\{(?:[^{}]*\{[^{}]*\})*\s*\}/g, ""),
   );
 
   it("has no opacity outside its enter and exit motion", () => {

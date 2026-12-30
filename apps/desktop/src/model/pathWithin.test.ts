@@ -18,7 +18,7 @@ describe("isWithin", () => {
     ["a relative path, in /", "a", "/", false],
     ["another case", "/A/b", "/a", false],
     ["relative paths of one root", "docs/a.md", "docs", true],
-    // A boundary is asked with these: none of them may let anything in.
+    // A boundary is asked with these too.
     ["a folder with a slash at its end", "/a/b/c", "/a/b/", false],
     ["a folder that is //", "/a", "//", false],
     ["no folder at all", "/a", "", false],
@@ -49,6 +49,7 @@ describe("pathMoved", () => {
     expect(pathMoved("/a/b", "/a/b", "/c")).toBe("/c");
     expect(pathMoved("/a/b/x/y", "/a/b", "/c")).toBe("/c/x/y");
     expect(pathMoved("/a/bc", "/a/b", "/c")).toBeUndefined();
+    expect(pathMoved("/a/b/x", "/a/b", "/")).toBe("/x");
   });
 });
 

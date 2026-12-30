@@ -1,23 +1,10 @@
 /**
- * The Editor's settings (`docs/editor.md` "Settings"): one declaration each,
- * in the one schema language (`model/schema.ts`), with the scopes it admits.
- * Everything else is derived from this table: the Editor's option entries
- * (`editor/core/options/`), the `[editor]` keys `settings.toml` takes
- * (`configTables/editor.ts`), the signatures of `:set`,
- * `:setglobal`, `:setwindow` and `:setbuffer` (`settingCommands`), and the
- * Settings window's controls.
+ * The Editor's settings (`docs/editor.md`, "Settings"): one declaration each,
+ * from which everything else is derived.
  *
- * **Scopes and the one resolver.** A value is the narrowest scope the
- * setting admits that holds one: the buffer's, the window's, the buffer's
- * language's, the global one; in the two scopes a file holds (the
- * language's, the global), this run's value over the file's
- * (`[language.<id>.editor]` and `[editor]` in `settings.toml`); else the
- * declared default. Every setting admits `global` but those whose value is
- * a fact of the buffer (`buffer` alone: its language, its line ending, its
- * encoding, its BOM), whose buffer value starts as the file's; one that admits `buffer`
- * admits `language` too (Vim's ftplugins set these).
- *
- * Pure: main, the Settings window and the Editor all read it.
+ * Every setting admits `global` but those whose value is a fact of the buffer;
+ * one that admits `buffer` admits `language` too (Vim's ftplugins set these).
+ * How they resolve: `docs/editor.md`, "One resolver".
  */
 
 import { BUFFER_SCOPES } from "./settingLayers.js";
@@ -30,6 +17,8 @@ import {
   FALLBACK_ENCODINGS,
   TEXT_ENCODING_IDS,
 } from "./textEncoding.js";
+
+export const PLAIN_TEXT = "plaintext";
 
 export const NOT_ALL_APPLIED = "エディタの設定の一部を適用できませんでした";
 
@@ -51,14 +40,13 @@ const whole = (minimum: number, maximum?: number) =>
 /** The width `gq` formats to where `editor.text_width` is 0. */
 export const FORMAT_WIDTH = 79;
 
-/** The letters of `editor.which_wrap`, one per key (`options/whichwrap.ts`). */
+/** One per key (`options/whichwrap.ts`). */
 const WRAP_KEYS = ["b", "s", "h", "l", "<", ">", "~", "[", "]"] as const;
 export type WrapKey = (typeof WRAP_KEYS)[number];
 
-/** What `editor.number_formats` takes. */
 const NUMBER_FORMATS = ["bin", "hex", "alpha"] as const;
 
-/** Some of `of` in one string, with commas between, as Vim writes a list of flags. */
+/** With commas between, as Vim writes a list of flags. */
 const words = (of: readonly string[]) => ({ type: "words", of }) as const;
 
 export const EDITOR_SETTINGS = [
@@ -251,7 +239,7 @@ export const EDITOR_SETTINGS = [
   {
     key: "editor.language",
     schema: TEXT,
-    default: "plaintext",
+    default: PLAIN_TEXT,
     scopes: FACT,
     description: "ファイルから判定したバッファの言語（Vim の 'filetype'）。",
   },
@@ -482,7 +470,6 @@ export const EDITOR_SETTINGS = [
 
 export type EditorSettingKey = (typeof EDITOR_SETTINGS)[number]["key"];
 
-/** What the setting is, as it is declared. */
 export type EditorSettingValue<K extends EditorSettingKey> = ValueOf<
   Extract<(typeof EDITOR_SETTINGS)[number], { readonly key: K }>["schema"]
 >;
@@ -491,29 +478,27 @@ const BY_KEY: ReadonlyMap<string, SettingDeclaration> = new Map(
   EDITOR_SETTINGS.map((s) => [s.key, s]),
 );
 
-/** The declaration of an Editor setting, by key. */
 export function editorSetting(key: string): SettingDeclaration | undefined {
   return BY_KEY.get(key);
 }
 
 /**
- * Where a setting is under `[editor]` in the file: `["tab_width"]`, and a
- * key of a namespace in its table (`editor.completion.auto` is
- * `[editor.completion] auto`).
+ * `["tab_width"]`, and a key of a namespace in its table
+ * (`editor.completion.auto` is `[editor.completion] auto`).
  */
 export function filePath(key: string): readonly string[] {
   return key.slice("editor.".length).split(".");
 }
 
-/** The name a setting has under `[editor]` in the file, as a dotted key: `tab_width`, `completion.auto`. */
+/** As a dotted key: `tab_width`, `completion.auto`. */
 export function fileName(key: string): string {
   return filePath(key).join(".");
 }
 
-/** The settings `[editor]` in `settings.toml` takes: those admitting the global scope. */
+/** What `[editor]` in `settings.toml` takes. */
 export const FILE_SETTINGS: readonly SettingDeclaration[] =
   EDITOR_SETTINGS.filter((s) => isOneOf(s.scopes, "global"));
 
-/** The settings `[language.<id>.editor]` takes: those admitting the language scope. */
+/** What `[language.<id>.editor]` takes. */
 export const LANGUAGE_FILE_SETTINGS: readonly SettingDeclaration[] =
   EDITOR_SETTINGS.filter((s) => isOneOf(s.scopes, "language"));

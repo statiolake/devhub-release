@@ -1,10 +1,3 @@
-/**
- * Going on after a usage limit, decided from the conversation alone: which
- * stop stands, what is shown, and what is kept for the next DevHub. The
- * conversation's own tests drive it through a CLI's lines
- * (`conversation.test.ts`).
- */
-
 import { HandClock } from "../../../model/clock.testKit.js";
 import {
 	aTurnEndEntry,
@@ -33,8 +26,8 @@ import { keeperPorts } from "./keeper.testKit.js";
 const NOW = 1_800_000_000_000;
 
 const ready = (turn: "none" | "running"): ConversationEvent => ({
-	type: "state",
-	state: { phase: "ready", turn },
+	kind: "state",
+	state: { kind: "ready", turn },
 });
 
 function turnEnd(
@@ -43,7 +36,7 @@ function turnEnd(
 	detail?: string,
 ): ConversationEvent {
 	return {
-		type: "entry",
+		kind: "entry",
 		entry: aTurnEndEntry({
 			id: entryId(id),
 			outcome: "failed",
@@ -60,7 +53,6 @@ function limitedTurn(
 	return [ready("running"), turnEnd(id, resetsAt), ready("none")];
 }
 
-/** A resumer watching a conversation that is folded as the test goes. */
 function watching(
 	settings: () => LimitResumeSettings = () => RESUME_ON,
 	keepFails: () => Error | undefined = () => undefined,
@@ -78,7 +70,7 @@ function watching(
 				clock,
 				transcript: () => transcript,
 				show: (event) => {
-					if (event.type === "limit-resume") shown.push(event.resume);
+					if (event.kind === "limit-resume") shown.push(event.resume);
 				},
 				keepFails,
 				kept: (line) => {
@@ -165,7 +157,7 @@ describe("a stop at a usage limit", () => {
 		const { see, shown, resumer } = watching();
 		const window = (usedPercent: number, resetsAt: number) =>
 			({
-				type: "usage",
+				kind: "usage",
 				usage: {
 					...NO_USAGE,
 					rateLimits: [
@@ -214,12 +206,12 @@ describe("a stop at a usage limit", () => {
 	it("is not timed from words read back from the journal, which do not say when they were said", () => {
 		const { see, shown } = watching();
 		see(
-			{ type: "restoring", restoring: true },
+			{ kind: "restoring", restoring: true },
 			ready("running"),
 			turnEnd("t1", undefined, WORDS),
 			ready("none"),
 		);
-		see({ type: "restoring", restoring: false });
+		see({ kind: "restoring", restoring: false });
 		expect(shown()).toMatchObject({ kind: "unscheduled" });
 	});
 
@@ -227,9 +219,9 @@ describe("a stop at a usage limit", () => {
 		const { see, shown, clock, kept } = watching();
 		see(...limitedTurn("t1", NOW + 60_000));
 		see(
-			{ type: "restarted" },
+			{ kind: "restarted" },
 			{
-				type: "entry",
+				kind: "entry",
 				entry: aNoticeEntry({ id: entryId("restarted:1") }),
 			},
 		);
@@ -275,7 +267,7 @@ describe("a stop at a usage limit", () => {
 	it("is gone on with as the journal says once it is read back, whatever stops it passes on the way", () => {
 		const { see, shown, resumer, kept } = watching();
 		see(
-			{ type: "restoring", restoring: true },
+			{ kind: "restoring", restoring: true },
 			...limitedTurn("t1", NOW + 60_000),
 		);
 		resumer.restore({ n: 1, stop: { entry: entryId("t1"), at: NOW + 90_000 } });
@@ -286,7 +278,7 @@ describe("a stop at a usage limit", () => {
 			stop: { entry: entryId("t2"), at: NOW + 150_000 },
 		});
 		expect(shown()).toBeUndefined();
-		see({ type: "restoring", restoring: false });
+		see({ kind: "restoring", restoring: false });
 		expect(shown()).toEqual({ kind: "scheduled", at: NOW + 150_000 });
 		expect(kept).toEqual([]);
 	});
@@ -340,27 +332,27 @@ describe("a stop at a usage limit", () => {
 		const over = NOW + 60_000 + RESET_MARGIN_MS;
 		const off = watching(() => RESUME_OFF);
 		off.see(...limitedTurn("t1", NOW + 60_000));
-		expect(off.resumer.loopWaits).toEqual({ for: "reset", at: over });
+		expect(off.resumer.loopWaits).toEqual({ kind: "reset", at: over });
 		off.clock.advance(60_000);
-		expect(off.resumer.loopWaits).toEqual({ for: "reset", at: over });
+		expect(off.resumer.loopWaits).toEqual({ kind: "reset", at: over });
 		off.clock.advance(RESET_MARGIN_MS);
 		expect(off.resumer.loopWaits).toBeUndefined();
 
 		const on = watching();
 		on.see(...limitedTurn("t1", NOW + 60_000));
-		expect(on.resumer.loopWaits).toEqual({ for: "resume", at: over });
+		expect(on.resumer.loopWaits).toEqual({ kind: "resume", at: over });
 		await on.resumer.cancel();
-		expect(on.resumer.loopWaits).toEqual({ for: "reset", at: over });
+		expect(on.resumer.loopWaits).toEqual({ kind: "reset", at: over });
 
 		const sentOn = watching(undefined, undefined, () => true);
 		sentOn.see(...limitedTurn("t1", NOW + 60_000));
 		sentOn.clock.advance(600_000);
-		expect(sentOn.resumer.loopWaits).toEqual({ for: "orchestrator" });
+		expect(sentOn.resumer.loopWaits).toEqual({ kind: "orchestrator" });
 
 		const unknown = watching(() => RESUME_OFF);
 		unknown.see(...limitedTurn("t1", undefined));
 		unknown.clock.advance(600_000);
-		expect(unknown.resumer.loopWaits).toEqual({ for: "word" });
+		expect(unknown.resumer.loopWaits).toEqual({ kind: "word" });
 	});
 
 	it("knows after a restart when a limit resets that only its words said, resumed or not", async () => {
@@ -380,12 +372,12 @@ describe("a stop at a usage limit", () => {
 			[cancelled, RESUME_ON],
 		] as const) {
 			const again = watching(() => settings);
-			again.see({ type: "restoring", restoring: true }, ...stop);
+			again.see({ kind: "restoring", restoring: true }, ...stop);
 			again.resumer.restore({ n: 9, stop: before.kept.at(-1) });
-			again.see({ type: "restoring", restoring: false });
+			again.see({ kind: "restoring", restoring: false });
 			expect(again.shown()).toBeUndefined();
 			expect(again.resumer.loopWaits).toEqual({
-				for: "reset",
+				kind: "reset",
 				at: resetsAt + RESET_MARGIN_MS,
 			});
 		}
@@ -422,13 +414,13 @@ describe("a stop at a usage limit", () => {
 
 			const again = sentOn();
 			again.see(
-				{ type: "restoring", restoring: true },
+				{ kind: "restoring", restoring: true },
 				ready("running"),
 				turnEnd("t1", undefined, WORDS),
 				ready("none"),
 			);
 			again.resumer.restore({ n: 2, stop: { entry: entryId("t1"), resetsAt } });
-			again.see({ type: "restoring", restoring: false });
+			again.see({ kind: "restoring", restoring: false });
 			expect(again.shown()).toEqual({ kind: "told" });
 			expect(again.resumer.limit).toEqual({ resetsAt, over: false });
 		});
@@ -487,14 +479,14 @@ describe("a stop at a usage limit", () => {
 			const { see, shown, resumer, clock, said, member } = sentOn();
 			member(false);
 			see(
-				{ type: "restoring", restoring: true },
+				{ kind: "restoring", restoring: true },
 				...limitedTurn("t1", NOW + 60_000),
 			);
 			resumer.restore({
 				n: 2,
 				stop: { entry: entryId("t1"), told: true } as LimitDecision,
 			});
-			see({ type: "restoring", restoring: false });
+			see({ kind: "restoring", restoring: false });
 			expect(shown()).toBeUndefined();
 			clock.advance(600_000);
 			expect(said).toEqual([]);

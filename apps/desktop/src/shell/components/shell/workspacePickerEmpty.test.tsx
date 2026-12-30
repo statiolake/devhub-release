@@ -1,15 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * What the workspace picker says when it has nothing to show.
- *
- * There are two ways to have no rows and they are not the same thing to tell
- * somebody. Sources that searched and found nothing is a fact about the
- * machine. *No sources at all* is a fact about the configuration — and it is
- * the state a fresh install is in, because the defaults deliberately guess
- * nothing about where a person keeps their projects. A sheet that said "no
- * workspaces found in the configured sources" to somebody who has configured
- * none would be describing a search that never happened.
+ * Sources that searched and found nothing are a fact about the machine; *no
+ * sources at all* is one about the configuration, and the state a fresh install
+ * is in.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -39,13 +33,6 @@ function mount(
   );
 }
 
-/**
- * What the sheet says where its rows would be.
- *
- * Found by its words rather than by the live region it sits in: the footer's
- * hint about the Command key is one too, and "the only thing being announced"
- * stopped being a way to name this message the moment there were two.
- */
 function emptyMessage(words: RegExp) {
   return screen.getByText(words);
 }
@@ -66,9 +53,6 @@ describe("a workspace picker with nothing to show", () => {
   });
 
   it("still offers the two things that need no configuration", () => {
-    // The reason the empty sheet is not a dead end: making a project and
-    // cloning one do not depend on a source existing, so they are on screen
-    // exactly as they always are.
     mount(0);
     expect(
       screen.getByRole("option", { name: /新しいプロジェクト/u }),

@@ -1,26 +1,9 @@
 /**
  * Where a `devhub:` link goes: what it is resolved against, and the move that
- * follows it — one function for every door a link comes in by.
+ * follows it (`docs/orchestrator.md`, "Links: `devhub:`").
  *
- * A chip clicked on the Agents page (`shell/agents/devhubLinks.tsx`) and a
- * link the system hands DevHub from outside — Slack, Notes, a browser
- * (`main/shell/openFromUrl.ts`) — resolve against the same places and move
- * through the same intents, so a link means one thing wherever it is
- * clicked. A click is an explicit move through the intents the window
- * already has — no new door:
- *
- * - an agent, a workspace, the Orchestrator row: `select_context` with
- *   `reason: "explicit"`, a place in Back and Forward at once;
- * - a task, or an escalation (its task): one move to the Orchestrator row
- *   with the task open over its board (`show_orchestrator_view`, `reason: "explicit"`),
- *   so it is one entry in Back and Forward and Back from it is where the
- *   link was clicked; the board follows the model (`orchestratorHistory.ts`);
- * - a file: main opens it in the workspace that holds it, through the
- *   open-file routing, as an explicit move (`openLinkedFile`);
- * - a session: the agent running it, selected; resuming one is still the
- *   person's own `/resume`.
- *
- * Pure: the ports are the page's bridge or main's own dispatch.
+ * One function for every door a link comes in by, a chip clicked or a link the
+ * system hands DevHub, so a link means one thing wherever it is clicked.
  */
 
 import { popoverView } from "../model/orchestratorView.js";
@@ -35,7 +18,7 @@ import type {
 	LinkPlaces,
 	ResolvedLink,
 } from "../model/devhubLink.js";
-import { taskRef, nodeText } from "../model/plan.js";
+import { taskRef } from "../model/plan.js";
 import { Refusal } from "../model/refusal.js";
 
 /**
@@ -79,13 +62,12 @@ export interface LinkNavigationPorts {
 	readonly sessionAgent: (session: SessionId) => Promise<AgentId | null>;
 }
 
-/** Go where a resolved link leads, as an explicit move. */
 export async function navigateLink(
 	target: ResolvedLink,
 	ports: LinkNavigationPorts,
 ): Promise<void> {
 	const select = (
-		context: Extract<PageIntent, { type: "select_context" }>["context"],
+		context: Extract<PageIntent, { kind: "select_context" }>["context"],
 	) => ports.dispatch(goTo(context));
 	switch (target.kind) {
 		case "agent":
@@ -101,14 +83,14 @@ export async function navigateLink(
 		// its full page). A question: its task's full page, to answer it.
 		case "task":
 			await ports.dispatch({
-				type: "show_orchestrator_view",
-				view: popoverView(nodeText(taskRef(target.task.id))),
+				kind: "show_orchestrator_view",
+				view: popoverView(taskRef(target.task.id)),
 				reason: "explicit",
 			});
 			return;
 		case "escalation":
 			await ports.dispatch({
-				type: "show_orchestrator_view",
+				kind: "show_orchestrator_view",
 				view: { kind: "task", id: target.task.id },
 				reason: "explicit",
 			});

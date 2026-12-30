@@ -14,6 +14,7 @@ import {
 } from "./selection";
 import { linkSpan, plainIssueAt, plainPathAt, plainUrlAt } from "./links";
 import { applyView, newTerminalView, setMarks } from "./terminalView";
+import { COLORS } from "./terminalView.testKit";
 
 /** Rows from lines of text, a wide character followed by its `""` half. */
 function rows(lines: string[], width: number, wrapped: number[] = []): Rows {
@@ -40,15 +41,6 @@ const sel = (
   unit,
 });
 
-/** The colours of a view's marks, each its own. */
-const COLORS = {
-  foreground: 0xffffff,
-  background: 0,
-  selection: 1,
-  found: 2,
-  current: 3,
-  currentText: 4,
-};
 const NO_MARKS = { selection: [], found: [], current: [], underline: [] };
 
 describe("selection geometry", () => {

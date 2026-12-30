@@ -1,18 +1,6 @@
 /**
- * Every request to a model, one row each, in a SQLite database
- * (`token-usage.db`): the one place what was used is kept and summed from,
- * whether a plan or the API key paid.
- *
- * **One request, one row.** A row is its CLI's key for the request
- * (`UsageEvent.key`). It is told of more than once — live, as the answer
- * arrives; by the transcript, a line per block; by the transcript of a
- * session forked or gone on with — and a later saying only raises a count
- * that was short. A request once paid for by the API stays so. The session
- * that said it first keeps it.
- *
- * **Nothing is let go of.** A transcript that is deleted or rewritten takes
- * no row with it: what was used was used. `files` alone, how far each
- * transcript was read, is pruned.
+ * Every request to a model, one row each (`docs/token-manager.md`, "Where the
+ * numbers come from").
  *
  * Every write is on main's thread, for it is a row or a file's rows: the
  * database is in WAL mode and waits for the disk at a checkpoint only.
@@ -96,16 +84,13 @@ CREATE TABLE files (
 PRAGMA user_version = ${String(USAGE_DB_VERSION)};
 `;
 
-/** What is left out, as its notice calls it: what a session used. */
 export const usageOf = (session: unknown) =>
 	`セッション ${named(String(session))} の使用量`;
 
-/** A row of `sessions` that does not read. */
 interface SessionLeftOut extends RecordLeftOut {
 	readonly id: number;
 }
 
-/** What `take` makes of each row; those it refuses, with why. */
 function eachUnread(
 	rows: Iterable<Record<string, unknown>>,
 	take: (row: Record<string, unknown>) => void,
@@ -138,7 +123,6 @@ function sessionOfRow(row: Record<string, unknown>): StoredUsageSession {
 	};
 }
 
-/** The JSON of a column. */
 function parsed(text: unknown): unknown {
 	try {
 		return JSON.parse(String(text));
@@ -149,14 +133,12 @@ function parsed(text: unknown): unknown {
 	}
 }
 
-/** How far a transcript was read, and what its lines said besides usage. */
 export interface ReadFile {
 	/** The byte after the last whole line read. */
 	readonly readTo: number;
 	readonly state: TranscriptState;
 }
 
-/** What is known of a session besides its requests. */
 export type AboutSession = Pick<
 	UsageRecord,
 	"cwd" | "subagent" | "subagentLabel"
@@ -168,7 +150,6 @@ interface StoredUsageSession extends SessionKey {
 	owner: SessionOwner | undefined;
 }
 
-/** A session, and who ran it. */
 export interface OwnedSession extends SessionKey {
 	readonly owner: SessionOwner;
 }
@@ -184,7 +165,7 @@ export class UsageStore {
 	readonly #sessions = new Map<string, StoredUsageSession>();
 	readonly #byId = new Map<number, StoredUsageSession>();
 	readonly #statements = new Map<string, StatementSync>();
-	/** The rows of `sessions` that do not read, none of whose requests is counted. */
+	/** None of whose requests is counted. */
 	#unread: readonly SessionLeftOut[] = [];
 
 	private constructor(db: DatabaseSync) {
@@ -274,7 +255,6 @@ export class UsageStore {
 		}
 	}
 
-	/** The version of the schema the database was written with; 0: nothing written yet. */
 	#version(): number {
 		return Number(
 			this.#db.prepare("PRAGMA user_version").get()?.["user_version"],
@@ -320,8 +300,12 @@ export class UsageStore {
 		return session;
 	}
 
+	#sessionOf(key: SessionKey): StoredUsageSession | undefined {
+		return this.#sessions.get(nameOf(key));
+	}
+
 	#session(key: SessionKey): StoredUsageSession {
-		const known = this.#sessions.get(nameOf(key));
+		const known = this.#sessionOf(key);
 		if (known !== undefined) return known;
 		const { lastInsertRowid } = this.#sql(
 			"INSERT INTO sessions (machine, cli, session) VALUES (?, ?, ?)",
@@ -334,9 +318,8 @@ export class UsageStore {
 		});
 	}
 
-	/** Who ran a session, once DevHub saw it. */
 	ownerOf(key: SessionKey): SessionOwner | undefined {
-		return this.#sessions.get(nameOf(key))?.owner;
+		return this.#sessionOf(key)?.owner;
 	}
 
 	#own(key: SessionKey, owner: SessionOwner): void {
@@ -350,7 +333,6 @@ export class UsageStore {
 		session.owner = owner;
 	}
 
-	/** DevHub sees these sessions run by these. */
 	owned(sessions: readonly OwnedSession[]): void {
 		if (sessions.length === 0) return;
 		this.#whole(() => {
@@ -358,7 +340,6 @@ export class UsageStore {
 		});
 	}
 
-	/** The folder a session ran in, and what a subagent of it was asked. */
 	about(key: SessionKey, said: AboutSession): void {
 		this.#whole(() => this.#about(this.#session(key), said));
 	}
@@ -382,7 +363,6 @@ export class UsageStore {
 			);
 	}
 
-	/** Requests heard as they were answered. */
 	heard(
 		requests: readonly (SessionKey &
 			Partial<Pick<OwnedSession, "owner">> & {
@@ -398,7 +378,6 @@ export class UsageStore {
 		});
 	}
 
-	/** What was read of a transcript, and how far that is. */
 	read(
 		file: SessionKey & TranscriptOf & Pick<ListedFile, "path">,
 		read: ReadFile &
@@ -483,7 +462,7 @@ export class UsageStore {
 		);
 	}
 
-	/** How far the transcript at `path` was read; undefined: not at all. */
+	/** Undefined: not at all. */
 	file(machine: MachineId, path: string): ReadFile | undefined {
 		const row = this.#sql(
 			"SELECT read_to, state FROM files WHERE machine = ? AND path = ?",
@@ -496,7 +475,6 @@ export class UsageStore {
 				};
 	}
 
-	/** How many transcripts of `cli` under `root` were read. */
 	filesUnder(machine: MachineId, cli: TokenCli, root: string): number {
 		const under = `${root}/`;
 		return Number(
@@ -506,14 +484,13 @@ export class UsageStore {
 		);
 	}
 
-	/** Forget how far the transcripts not written to since `before` were read: they are listed no more. */
+	/** They are listed no more. */
 	forgetFiles(before: number): void {
 		this.#sql("DELETE FROM files WHERE mtime < ?").run(before);
 	}
 
-	/** Whether what a subagent was asked is known. */
 	labelled(key: SessionKey, subagent: string): boolean {
-		const session = this.#sessions.get(nameOf(key));
+		const session = this.#sessionOf(key);
 		return (
 			session !== undefined &&
 			this.#sql(
@@ -522,7 +499,7 @@ export class UsageStore {
 		);
 	}
 
-	/** The requests from `from` to `to`, the oldest first; `api`: those DevHub's API key paid for alone. */
+	/** The oldest first; `api`: those DevHub's API key paid for alone. */
 	*requests(
 		from: number,
 		to: number,

@@ -1,9 +1,3 @@
-/**
- * Typing and the 'formatoptions' settings (`insert/wrap.ts`): auto-wrap at
- * `editor.text_width` (fo-t, fo-c, fo-l, fo-m), the comment leader on
- * `<CR>` (fo-r) and on `o` `O` (fo-o), with `.` and undo.
- */
-
 import type { SettingValue } from "../../../model/settingLayers";
 import { describe, expect, it } from "vitest";
 import { fakeLanguages } from "../languageFeatures.testKit";

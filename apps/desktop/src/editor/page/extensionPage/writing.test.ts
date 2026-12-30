@@ -4,6 +4,7 @@
  * it could not be sent.
  */
 
+import { anExtension } from "../../../model/ids.testKit";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { PageNode } from "../../../../../../packages/extension-api/devhub";
 import type { RpcPeer } from "../../../ipc/extensionHost";
@@ -112,7 +113,7 @@ beforeEach(() => {
   };
   host = aHost();
   surface.connect(host.rpc);
-  page = surface.open("p", "owner/ext");
+  page = surface.open("p", anExtension("owner/ext"));
   host.render([FORM, BAR, ROWS, TABLE, CODE, diff()]);
 });
 

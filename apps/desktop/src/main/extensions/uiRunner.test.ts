@@ -1,16 +1,11 @@
-/**
- * The UI part runner's lifecycle in main with a fake page: made at
- * the first part, made again after it went, `down` past the restart rule.
- * The runner itself, in Electron, is `test/extensionHost/`'s.
- */
-
+import { anExtension } from "../../model/ids.testKit.js";
 import type { EventPort } from "../../ipc/eventPort.js";
 import { describe, expect, it } from "vitest";
 import type { UiPartStart } from "../../extensionUiRunner/protocol.js";
 import { UiRunner, type RunnerPage } from "./uiRunner.js";
 
 const START: UiPartStart = {
-	repository: "me/ui",
+	repository: anExtension("me/ui"),
 	main: "/ext/dist/ui.js",
 	source: "",
 	format: "module",

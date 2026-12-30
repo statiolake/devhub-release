@@ -1,26 +1,13 @@
 /**
  * What DevHub reads off GitHub's items, the agents and the plan for the
- * orchestrator (`docs/orchestrator.md`, "News for the member" and "What goes to the
- * leader, and how"): never a task's state — that is the loop's
- * (`model/taskState.ts`, `OrchestratorService.#pass`).
+ * orchestrator (`docs/orchestrator.md`, "News for the member" and "What goes to
+ * the leader, and how"): never a task's state — that is the loop's
+ * (`model/taskState.ts`).
  *
- * - **A task's observations** (`InvariantReading.observations`): what its
- *   member must hear about its own pull requests — a failing check on a
- *   head, unresolved review threads, a pull request open under a closed
- *   Issue. The loop records each as a row of the ledger about the task, to
- *   its member (none while the mode keeps it waiting), and delivers it.
- * - **A task's rule-kind conditions** (`InvariantReading.leader`): what
- *   only the leader can settle — a workflow's wait with no gate
- *   (`wait_unrecorded`), an Issue in no workflow state
- *   (`workflow_unmatched`). (A gate past its expected time is the gate's,
- *   not its tasks': `LeaderLines.sayGatesOverdue`.) The loop raises
- *   each as a notice to the leader on the task (`LeaderNotices.conditions`),
- *   counted again only when its marks move.
- * - **A managed agent** bound to no open task: `agent.untasked`.
- * - **The plan's** subjects (`PlanReview.readPlan`): the external gates due a check.
- *
- * An Issue assigned to the person that no task tracks is no subject: it is
- * brought to the leader (`LeaderLines.noticeUntrackedIssues`).
+ * A gate past its expected time is the gate's, not its tasks'
+ * (`LeaderLines.sayGatesOverdue`), and an Issue assigned to the person that no
+ * task tracks is no subject: it is brought to the leader
+ * (`LeaderLines.noticeUntrackedIssues`).
  */
 
 import { type Moment, READ_NOTICES } from "../../model/taskMoment.js";
@@ -38,6 +25,7 @@ import {
 	itemId,
 	gitHubItemUrl,
 	isItemOpen,
+	isPullRead,
 	type KnownItem,
 	closedUndone,
 	CLOSE_REASON_WORDS,
@@ -45,12 +33,11 @@ import {
 	linkName,
 } from "../../model/github.js";
 import { shortId } from "../../model/idNames.js";
-import type { AgentId } from "../../model/ids.js";
+import type { AgentId, TaskId } from "../../model/ids.js";
 import type { Task } from "../../model/tasks.js";
 import { placementWords, stateIn } from "../../model/projectWorkflow.js";
 import { type RowKind, isOfCard } from "../../model/condition.js";
 import type { Agent } from "../../model/agent.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
 import { injected } from "../../model/injectedTexts.js";
 import type { Finding, NotRead } from "../../model/row.js";
 import { taskSubject } from "../../model/subject.js";
@@ -67,11 +54,8 @@ import type { MemberRuns } from "./runBackground.js";
 export const ISSUE_LINK_KEY = "issue";
 
 /**
- * Why an agent may not be started on `item`: one is on it already. The one
- * rule every start reads — the window's Assign Issue, `issue assign`,
- * `agent new --task` and a start held for a slot being carried out — so they
- * refuse in the same words, in their validation step, before anything is made.
- * `undefined`: nobody is on it.
+ * The one rule every start reads, in its validation step, before anything is
+ * made, so they refuse in the same words. `undefined`: nobody is on it.
  */
 export function startRefusal(
 	agents: readonly Pick<Agent, "name" | "meta">[],
@@ -87,40 +71,33 @@ export function startRefusal(
 
 export interface InvariantInput extends Pick<Moment, "cardsReady" | "plan"> {
 	/**
-	 * Every item on the registered Projects as last read, and the ones tasks
-	 * link; undefined while the population is not known (GitHub not read, or
-	 * not in full yet). With no Project registered, the ones tasks link alone.
+	 * Every item on the registered Projects as last read, and the ones tasks link;
+	 * undefined while the population is not known (GitHub not read, or not in full
+	 * yet).
 	 */
 	readonly items: readonly KnownItem[] | undefined;
 	/** Every agent but the orchestrator. */
 	readonly agents: readonly Agent[];
 	/**
-	 * The contacts of the open escalations (rule-based ones included):
-	 * `agent.untasked` is exempt while one is.
+	 * The contacts of the open escalations (rule-based ones included): exempt from
+	 * `agent.untasked`.
 	 */
 	readonly escalated: ReadonlySet<AgentId>;
-	/** A Workspace's pull request, as the Sidebar has it. */
 	readonly pullOf: OrchestratorServicePorts["workspacePull"];
-	/** A Workspace as `ws=` names it. */
 	readonly tokenOf: OrchestratorServicePorts["workspaceToken"];
-	/** The open tasks. */
+	/** The open ones. */
 	readonly tasks: readonly Task[];
-	/** A task's cards (`TaskCards.cardsOf`). */
 	readonly cardsOf: TaskCards["cardsOf"];
-	/** The plan's subjects (`PlanReview.readPlan`). */
 	readonly planNeeds: readonly StateEvent[];
-	/** The agents a start in flight holds, each with its task (`Members.startingAgents`): its task's already. */
+	/** Held by a start in flight, each with its task: its task's already. */
 	readonly starting: ReadonlyMap<AgentId, TaskId | undefined>;
-	/** Whether an agent of task `id` is at work, or a member's run on it. */
 	readonly working: MemberRuns["working"];
-	/** Whether task `id` is being put into a workflow state now (`WorkflowMoves.entering`). */
 	readonly entering: WorkflowMoves["entering"];
 }
 
 /**
- * What was last read of each item a task may link, by id: the items of
- * the last pass, and the pull requests of the agents' Workspaces, which a
- * task may link before any pass has read them.
+ * The items of the last pass, and the pull requests of the agents' Workspaces,
+ * which a task may link before any pass has read them.
  */
 export function readByKey(
 	items: readonly KnownItem[] | undefined,
@@ -133,25 +110,21 @@ export function readByKey(
 	]);
 }
 
-/** An agent, as the invariant reads it: the counterpart of `ItemInTasks`. */
 export interface AgentInTasks {
 	/** The open task it is bound to. */
 	readonly task?: TaskId;
-	/** What of it needs the leader's action (`agent.untasked`). */
 	readonly needs?: StateEvent;
 }
 
 /**
- * The rule kinds read off a task (`InvariantReading.leader`), each raised
- * to the leader as a notice on the task (`LeaderNotices.conditions`).
+ * The rule kinds read off a task, each raised to the leader as a notice on it
+ * (`LeaderNotices.conditions`).
  */
 export type LeaderReason = (typeof READ_NOTICES)[number];
 
-/** What a task needs the leader for, read off it now. */
 export interface LeaderCondition {
-	/** Every rule kind that holds. */
 	readonly reasons: readonly LeaderReason[];
-	/** What made them hold, and its workflow state. */
+	/** And its workflow state. */
 	readonly onset: string;
 	/** What each is about and what settles it. */
 	readonly detail: string;
@@ -159,17 +132,14 @@ export interface LeaderCondition {
 	readonly state?: string;
 }
 
-/** An item read, and the open tasks it is a card of, for `status`. */
 export interface ItemInTasks {
 	readonly item: KnownItem;
-	/** The open tasks whose cards it is. */
 	readonly tasks: readonly TaskId[];
 }
 
 /**
- * What a task's member must hear: a condition of the ledger's about the
- * task, of a kind said to the member (`ci_failing`, marks `<pr>@<head>`),
- * a count where more is new (unresolved threads), and its words.
+ * What a task's member must hear: its marks, and a count where more is new
+ * (unresolved threads).
  */
 export type Observation = Finding & {
 	/**
@@ -179,16 +149,12 @@ export type Observation = Finding & {
 	readonly quiet?: true;
 };
 
-/** A task's observations, and what of them could not be read now. */
 export interface TaskObservations {
 	readonly seen: readonly Observation[];
 	readonly notRead: NotRead;
 }
 
-/**
- * What of a task's member rows could not be read: those of `kind` (any,
- * absent) about `card` (any, absent; `isOfCard`).
- */
+/** Any kind, or any card, where absent (`isOfCard`). */
 interface ReadGap {
 	readonly kind?: RowKind;
 	readonly card?: GitHubItemId;
@@ -207,24 +173,19 @@ function gapsNotRead(gaps: readonly ReadGap[]): NotRead {
 export interface InvariantReading {
 	readonly needsAction: readonly StateEvent[];
 	readonly agents: ReadonlyMap<AgentId, AgentInTasks>;
-	/** Every item read, by its id. */
 	readonly items: ReadonlyMap<GitHubItemId, ItemInTasks>;
-	/** Each open task's rule-kind conditions, when it needs the leader. */
+	/** Of each open task that needs the leader. */
 	readonly leader: ReadonlyMap<TaskId, LeaderCondition>;
-	/**
-	 * Each open task's observations for its member (rows `to: member`), and
-	 * what of them could not be read now (`NotRead`: a card not read, a pull
-	 * request's details or REST's signals not read yet): its rows stand.
-	 */
+	/** Of each open task, for its member. */
 	readonly observations: ReadonlyMap<TaskId, TaskObservations>;
 	/** The population is known (GitHub's items read in full). */
 	readonly known: boolean;
 }
 
 /**
- * A task's own pull requests, explicitly linked to it (its cards `keys`), as
- * read: what they say is its member's to hear. Its agents' Workspaces'
- * reading (`ofWorkspaces`), where the item's own details are not read.
+ * A task's own pull requests (its cards `keys`), as read. Its agents'
+ * Workspaces' reading (`ofWorkspaces`), where the item's own details are not
+ * read.
  */
 function pullsRead(
 	keys: readonly GitHubItemId[],
@@ -239,15 +200,19 @@ function pullsRead(
 	for (const pull of ofWorkspaces) {
 		if (pull === undefined) continue;
 		const key = itemId(pull);
-		if (keys.includes(key) && pulls.get(key)?.pull === undefined)
-			pulls.set(key, pull);
+		if (keys.includes(key) && !isPullRead(pulls.get(key))) pulls.set(key, pull);
 	}
 	return pulls;
 }
 
+/** A merged or closed one's are read no more, and count as read. */
+function threadsRead(pull: KnownItem): boolean {
+	return !isItemOpen(pull.state) || pull.pull?.awaiting !== undefined;
+}
+
 /**
- * Whether what shows a task moving (`no_progress`'s marks) was read: each of
- * its cards `keys`, and the checks and threads of its open pull requests.
+ * Each of its cards `keys`, and the checks and threads of its open pull
+ * requests.
  */
 export function factsRead(
 	keys: readonly GitHubItemId[],
@@ -256,13 +221,11 @@ export function factsRead(
 ): boolean {
 	return (
 		keys.every((key) => byKey.has(key)) &&
-		[...pullsRead(keys, byKey, ofWorkspaces).values()].every(
-			(item) => !isItemOpen(item.state) || item.pull?.awaiting !== undefined,
-		)
+		[...pullsRead(keys, byKey, ofWorkspaces).values()].every(threadsRead)
 	);
 }
 
-/** The invariant, read off one moment's state. */
+/** Read off one moment's state. */
 export function readInvariant(input: InvariantInput): InvariantReading {
 	const { items, agents, tasks, pullOf } = input;
 	const needsAction: StateEvent[] = [];
@@ -272,7 +235,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 	const observations = new Map<TaskId, TaskObservations>();
 	const byKey = itemsById(items);
 	const agentById = new Map<AgentId, Agent>(agents.map((one) => [one.id, one]));
-	/** Its agents, by id, open or not: those its records name, and those a start of it holds. */
+	/** By id, open or not: those its records name, and those a start of it holds. */
 	const agentsOf = (task: Task) => [
 		...task.agents.map((one) => one.agentId),
 		...[...input.starting]
@@ -291,14 +254,14 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 	// The tasks.
 	for (const task of tasks) {
 		const cards = input.cardsOf(task);
-		// Where it stands in its Project's workflow, once GitHub was read.
+		// Once GitHub was read.
 		const workflow = input.cardsReady ? cards.workflow : undefined;
 		const state = stateIn(workflow?.reading);
 		const on = agentsOf(task).flatMap((id) => {
 			const agent = agentById.get(id);
 			return agent === undefined ? [] : [agent];
 		});
-		const id = String(task.id);
+		const id = String(task.number);
 		const reasons: LeaderReason[] = [];
 		const onset: string[] = [];
 		const where: string[] = [];
@@ -312,10 +275,8 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		const open = [...pulls]
 			.filter(([, item]) => isItemOpen(item.state))
 			.map(([key, item]) => ({ key, item, url: gitHubItemUrl(item) }));
-		// What could not be read now: its rows stand as they are. A card not
-		// read (none before GitHub's first complete pass; the cap, the rate
-		// limit, an error), a pull request's details not read yet, REST's
-		// signals not read yet.
+		// Its rows stand as they are. A card is not read before GitHub's first
+		// complete pass, or for the cap, the rate limit, an error.
 		const gaps: ReadGap[] = [];
 		const unreadCards = cardKeys(task).filter((key) => !byKey.has(key));
 		for (const card of unreadCards) gaps.push({ card });
@@ -334,12 +295,12 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		// read only open ones): no gap, so its rows go — never kept unread,
 		// to be said again.
 		for (const one of open) {
-			if (one.item.pull === undefined) {
+			if (!isPullRead(one.item)) {
 				gaps.push({ kind: "ci_failing", card: one.key });
 				gaps.push({ kind: "review_approved", card: one.key });
 				gaps.push({ kind: "changes_requested", card: one.key });
 			}
-			if (one.item.pull?.awaiting === undefined)
+			if (!threadsRead(one.item))
 				gaps.push({ kind: "review_comments", card: one.key });
 		}
 		const openKeys = new Set(open.map((one) => one.key));
@@ -370,8 +331,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				}),
 			});
 		}
-		// Unresolved threads whose last comment is not ours: a thread we
-		// answered last waits on the reviewer, not on the member.
+		// A thread we answered last waits on the reviewer, not on the member.
 		for (const one of open) {
 			const awaiting = one.item.pull?.awaiting ?? 0;
 			if (awaiting === 0) continue;
@@ -398,11 +358,10 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				}),
 			});
 		}
-		// Its cards' conversation comments: a new one is said, unless DevHub's
-		// side or the viewer (the person, or an agent with their token: GitHub
-		// tells them apart by nothing) wrote it — said, it would make the
-		// member run and withdraw the escalation shown. The count is the mark;
-		// none yet is a baseline.
+		// A new one is said, unless DevHub's side or the viewer (the person, or an
+		// agent with their token: GitHub tells them apart by nothing) wrote it —
+		// said, it would make the member run and withdraw the escalation shown. None
+		// yet is a baseline.
 		for (const item of linkedItems(task)) {
 			const comments = item.comments;
 			if (comments === undefined) continue;
@@ -421,8 +380,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 					: {}),
 			});
 		}
-		// A pull request that no longer merges cleanly: once per conflict
-		// seen anew (the mark goes when it clears).
+		// Once per conflict seen anew (the mark goes when it clears).
 		for (const one of open)
 			if (byKey.get(one.key)?.conflict === true)
 				seen.push({
@@ -431,8 +389,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 					marks: one.key,
 					text: injected("event_conflict", { PR: one.url }),
 				});
-		// The viewer mentioned, or asked for a review, on a card: once per
-		// notification.
+		// Once per notification.
 		for (const item of linkedItems(task)) {
 			if (item.asked === undefined || item.asked === null) continue;
 			seen.push({
@@ -448,8 +405,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				}),
 			});
 		}
-		// A review's verdict on an open pull request: approved, or changes
-		// requested — once each time GitHub's decision turns to it.
+		// Once each time GitHub's decision turns to it.
 		for (const one of open) {
 			const review = one.item.pull?.review;
 			if (review !== "approved" && review !== "changes_requested") continue;
@@ -465,8 +421,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				),
 			});
 		}
-		// Its pull requests merged or closed without merging: each once, with
-		// what the member does next.
+		// Each once.
 		for (const [key, item] of pulls) {
 			const { state } = item;
 			if (isItemOpen(state)) continue;
@@ -480,8 +435,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				),
 			});
 		}
-		// Each of its Issues closed: once, with what the member does next — by
-		// why it was closed, as GitHub says.
+		// Once each, by why it was closed, as GitHub says.
 		for (const item of linkedItems(task)) {
 			if (item.kind !== "issue" || isItemOpen(item.state)) continue;
 			const url = gitHubItemUrl(item);
@@ -501,11 +455,10 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				),
 			});
 		}
-		// Every card closed or merged, each one read, and the task still open:
-		// the one close no other event says
-		// — an Issue closed with nothing open under it, the last pull request
-		// merged into a closed Issue. Once per such set of cards; a task its
-		// workflow closes there (`done = "auto"`) is ended before it is told.
+		// The one close no other event says: an Issue closed with nothing open under
+		// it, the last pull request merged into a closed Issue. Once per such set of
+		// cards; a task its workflow closes there (`done = "auto"`) is ended before
+		// it is told.
 		const allCards = cardKeys(task);
 		if (
 			allCards.length > 0 &&
@@ -529,9 +482,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				}),
 			});
 		const notRead = gapsNotRead(gaps);
-		// What its workflow state mutes is not seen: the one place a state
-		// decides which of its events are said (nothing is read here of
-		// whose card it is).
+		// The one place a state decides which of its events are said.
 		const muted = new Set(state?.mute ?? []);
 		observations.set(task.id, {
 			seen: seen.filter((one) => !muted.has(one.kind)),
@@ -567,7 +518,6 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			...(state === undefined ? {} : { state: state.name }),
 		});
 	}
-	// The items, each with the open tasks whose cards it is (for `status`).
 	const owners = new Map<GitHubItemId, TaskId[]>();
 	for (const task of tasks)
 		for (const link of cardKeys(task)) {
@@ -618,10 +568,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 	};
 }
 
-/**
- * The item a `status` reference names, in a reading: its URL, or
- * `owner/repo#N` (an Issue's or a pull request's number alike).
- */
+/** Its URL, or `owner/repo#N` (an Issue's or a pull request's number alike). */
 export function findItem(
 	reading: InvariantReading,
 	ref: string,

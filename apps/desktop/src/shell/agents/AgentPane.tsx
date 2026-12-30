@@ -38,15 +38,9 @@ import { shellBridge } from "../window/bridge";
 /**
  * The running Agents this pane holds, mounted; the one on screen shown.
  *
- * Whether this is the whole content area or the trailing share of a split is
- * not a question this component has any part in: the region it is drawn in
- * *is* the rectangle the owner decided, and the two presentations are two
- * rectangles in `model/windowLayout.ts`.
- *
- * The pool is why switching between two Agents does not restart either of
- * them: a parked surface keeps its attachment and its scrollback, and coming
- * back to it is unhiding it. There is no cheaper set to keep — these are the
- * Agents the person started.
+ * The pool is why switching between two Agents does not restart either of them:
+ * a parked surface keeps its attachment and its scrollback, and coming back to
+ * it is unhiding it.
  */
 export function AgentPane({
   activeKey,
@@ -55,23 +49,14 @@ export function AgentPane({
   holds,
   mayRun,
 }: {
-  /**
-   * The Agent on screen, as the projection says. `undefined` is "none of
-   * them", which is every moment this region is not drawn at all.
-   */
+  /** Undefined: none of them, as while this region is not drawn at all. */
   readonly activeKey: string | undefined;
   /**
-   * The Agent whose page this is (`agent:<id>`), in view or not: its page
-   * notices are declared for as long as the page is made
-   * (`docs/page-notices.md`), and the pool's other Agents declare none.
+   * The surface key (`agent:<id>`) of the Agent whose page this is, in view or
+   * not: its page notices alone are declared here (`docs/page-notices.md`).
    * Absent: a region that is no Agent's page.
    */
   readonly page?: string;
-  /**
-   * Which Agents this pane draws: a terminal Agent, or a GUI Agent's
-   * conversation, whose drawing is kept off the keys' way by the render
-   * workers and a transition (`docs/decisions/window.md`).
-   */
   readonly presentation: AgentPresentation;
   /**
    * Which Agents this pane's pool keeps mounted, by id: an Agent's own place
@@ -79,7 +64,6 @@ export function AgentPane({
    * shown in its conversation are drawn in it, not held here.
    */
   readonly holds: readonly AgentId[];
-  /** As the Sidebar's: whether the page may run a command. Absent: every one. */
   readonly mayRun?: MayRun;
 }) {
   // What the pane draws of the Model, and nothing else: a snapshot in which
@@ -163,9 +147,6 @@ export function AgentPane({
           data-surface-key={surface.key}
           hidden={surface.key !== activeKey}
         >
-          {/* The one place the two presentations differ in this region: which
-              surface the pane is. Everything around it — the pool, the
-              failure drawn over it — is the same pane. */}
           {surface.presentation === "gui" ? (
             <ConversationPane
               agent={surface.agent}
@@ -219,11 +200,9 @@ export function AgentPane({
 }
 
 /**
- * Why the page's Agent stopped, with what can be done about it: the trouble
- * of its page, its page notice (`model/agentFailureNotice.ts`), declared
- * while the page is made, in view or not; its Sidebar row marks it too
- * (`agentNote`). Not one that only has not started: nothing of it failed, and
- * its page says so.
+ * Why the page's Agent stopped, as its page notice (`docs/agent-gui.md`, "How a
+ * failure is shown"), declared while the page is made, in view or not. Not one
+ * that only has not started: nothing of it failed, and its page says so.
  */
 function FailureNotice({ agent }: { readonly agent: AgentWire }) {
   const answer = useAgentsPart("answerAgentFailure");
@@ -266,21 +245,17 @@ function OverThePane({
   stored,
   mayRun,
 }: SmartButtonsProps & {
-  /** The Workspace the Agent is in. */
   readonly workspaceId: WorkspaceId | undefined;
   readonly mayRun: MayRun | undefined;
 }) {
-  // What is dropped on the Agent's page: files go into its input, the OS's
-  // asked about first (`pageDrops/agentDrop.ts`); another Agent makes a
-  // group with it (`pageDrops/groupDrop.ts`), where the page has groups at
-  // all: one that may not run `group_agent` (the phone's) takes none.
+  // What is dropped on the Agent's page (`docs/page-drops.md`). A page that may
+  // not run `group_agent` (the phone's) has no groups, and takes no Agent.
   if (workspaceId === undefined)
     throw new Error(`Agent ${active.id} on screen is in no Workspace`);
   usePageDrop({
     files: agentFiles({
       workspaceId,
-      place: (workspace, paths, canAttach) =>
-        shellBridge().placeDroppedFiles(workspace, paths, canAttach),
+      bridge: shellBridge(),
     }),
     ...(mayRun?.("group_agent") === false
       ? {}
@@ -293,8 +268,7 @@ function OverThePane({
         terminal={active.presentation === "tui"}
         mayRun={mayRun}
       />
-      {/* Only over a conversation: the state of the person's own command is
-          not known, so there is no moment to offer it anything. Not over a
+      {/* Only over a conversation (`docs/agent-gui.md` says why). Not over a
           failure: the failure's notice offers what can be done then. */}
       {active.presentation === "gui" && active.failure === undefined ? (
         <SmartButtons agent={active} stored={stored} />
@@ -303,14 +277,12 @@ function OverThePane({
   );
 }
 
-/** An Agent's failure, as its notice and its page say it. */
 function failureOf(agent: AgentWire): AgentFailureNotice | undefined {
   return agent.failure === undefined
     ? undefined
     : agentFailureNotice(agent, agent.failure);
 }
 
-/** What an Agent's conversation is drawn from, off the snapshot. */
 function conversationOf(
   agent: AgentWire,
   snapshot: AppSnapshotWire,
@@ -331,7 +303,6 @@ function conversationOf(
   };
 }
 
-/** The name of the CLI an Agent runs, as `/resume`'s picker says it. */
 function cliName(agent: AgentWire): string {
   const kind = agent.profile.kind;
   return kind === "custom" ? agent.name : AGENT_KIND_NAMES[kind];

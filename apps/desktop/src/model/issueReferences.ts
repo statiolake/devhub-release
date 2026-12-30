@@ -1,48 +1,11 @@
 /**
- * Which repository an Issue or pull request reference in a text means: the
- * one grammar every surface reads a reference by, and the one resolver every
- * surface asks (`docs/agent-gui.md`, "Issue and pull request references open
- * on GitHub").
+ * Which repository an Issue or pull request reference in a text means: the one
+ * grammar every surface reads a reference by, and the one resolver every
+ * surface asks. `docs/agent-gui.md`, "Issue and pull request references open on
+ * GitHub", has both: what counts as one, and in which repository it is, in the
+ * order the code below numbers.
  *
- * **Grammar.** `#12`, `repo#12` and `owner/repo#12`: `#` and a number, with a
- * repository's name before it or not, and an owner before that or not, inside
- * one word (`LINK_WORD`). It does not run on from a letter, digit, `/`, `.`,
- * `#`, `&`, `@` or `-` before it nor into a letter, digit or `_` after it,
- * and the number has no leading zero and at most ten digits. A word with
- * `://` in it is a URL and holds no reference; a github.com Issue or pull
- * request URL is not drawn by this (it is a link already) but says which
- * repository its number is in, as a reference that names one does.
- *
- * **Resolution**, in order, for each reference as it comes in the text:
- *
- * 1. `owner/repo#12` is as written.
- * 2. `repo#12` takes its owner from the clones on this machine
- *    (`IssueContext.known`): the one clone of that name; of several owners',
- *    the current repository's owner's; else it names nothing. Nothing is
- *    asked of GitHub.
- * 3. A bare `#12` whose number was written before with its repository (a URL,
- *    `repo#12`, `owner/repo#12`) is in that repository: the latest such
- *    mention when they differ.
- * 4. A bare `#12` next in sequence (11 or 13) to a number whose repository is
- *    known is in that one's, and is then known itself, so a run `#210 #211
- *    #212` after `acme/tracker#209` is all acme/tracker's. Of two neighbours
- *    in different repositories, the one mentioned latest.
- * 5. A bare `#12` nothing before it says anything about looks at what comes
- *    after it in the same text, by 3 and 4.
- * 6. Else it is in the current repository, and names nothing when there is
- *    none.
- *
- * A repository named nearby is not evidence by itself: `acme/tracker#7` then
- * `#300` leaves `#300` in the current repository. The person asked for the
- * number seen before and the number in sequence; "the last repository
- * mentioned" would move every number of a text the moment it names one
- * Issue elsewhere.
- *
- * What came before a text is its surface's to say (`IssueEvidence`): the
- * entries before it in a conversation, the document around it in Markdown.
- * The look-back is `LOOK_BACK` mentions.
- *
- * Pure.
+ * What came before a text is its surface's to say (`IssueEvidence`).
  */
 
 import { findUrls } from "./urlText.js";
@@ -82,7 +45,6 @@ const REFERENCE = new RegExp(
   "gu",
 );
 
-/** A repository as a text names one: whole, by its name alone, or not at all. */
 export type WrittenRepository =
   | { readonly owner: string | undefined; readonly repository: string }
   | undefined;
@@ -113,7 +75,6 @@ export function issueReferencesInWord(
   });
 }
 
-/** Every mention in `text`, in order: its references and its github.com URLs. */
 export function issueMentions(text: string): readonly IssueMention[] {
   if (!text.includes("#") && !text.includes("github.com/")) return [];
   const mentions: IssueMention[] = [];
@@ -143,7 +104,6 @@ export function issueMentions(text: string): readonly IssueMention[] {
 export interface IssueContext {
   /** Where the Workspace or pane numbers its Issues, when it has a GitHub repository. */
   readonly current: RepositoryReference | undefined;
-  /** The GitHub repositories cloned on this machine, as DevHub knows them. */
   readonly known: readonly RepositoryReference[];
 }
 
@@ -186,7 +146,7 @@ export type IssueEvidence =
 /** How far back a bare number looks: this many mentions with a known repository. */
 export const LOOK_BACK = 200;
 
-/** Which rule of the resolution said so (the header's numbering). */
+/** Which of the document's rules said so. */
 export type IssueRule = "written" | "clone" | "seen" | "sequence" | "current";
 
 export interface IssueResolution {
@@ -250,7 +210,6 @@ export function readIssueMentions(
       evidence = { repository: found.repository, number, earlier: evidence };
     return found;
   };
-  /** The bare numbers nothing before them said anything about. */
   let open: number[] = [];
   mentions.forEach((mention, index) => {
     const written = mention.repository;
@@ -298,10 +257,6 @@ export function readIssueMentions(
   return { resolutions, evidence };
 }
 
-/**
- * Whether `owner`, `repository` and `number` are spelled as GitHub spells
- * them, as a URL is built of (`issueReferenceUrl`).
- */
 export function spelledAsGitHub(
   repository: RepositoryReference,
   number: number,

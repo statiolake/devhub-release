@@ -1,8 +1,6 @@
 /**
  * What of a Markdown text is code, as CommonMark has it: fenced blocks and
- * inline spans. A fence is three or more backticks or tildes at the start of
- * a line (up to three spaces in), closed by a line of the same character, at
- * least as long and with nothing after it; one never closed runs to the end.
+ * inline spans. A fence never closed runs to the end.
  *
  * Pure: no DOM, no Node.
  */
@@ -11,13 +9,13 @@ import { blankText } from "./blankText.js";
 export interface Fence {
   readonly marker: "`" | "~";
   readonly length: number;
-  /** What follows it on its line: the block's language, and what else is said of it. */
+  /** The block's language, and what else is said of it. */
   readonly info: string;
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
-/** The fence `line` opens where no other is open; undefined: none. */
+/** Where no other is open. */
 export function fenceOpening(line: string): Fence | undefined {
   const match = FENCE.exec(line);
   if (!match) return undefined;
@@ -29,7 +27,6 @@ export function fenceOpening(line: string): Fence | undefined {
   return { marker, length: run.length, info };
 }
 
-/** Whether `line` closes `open`. */
 export function fenceCloses(line: string, open: Fence): boolean {
   const match = FENCE.exec(line);
   if (!match) return false;
@@ -46,12 +43,12 @@ export function fenceName(info: string | undefined): string {
   return info?.trim().split(/\s+/u, 1)[0] ?? "";
 }
 
-/** The same as it is looked up by, in lower case: ```Mermaid title → `mermaid`. */
+/** As it is looked up by: ```Mermaid title → `mermaid`. */
 export function fenceWord(info: string | undefined): string {
   return fenceName(info).toLowerCase();
 }
 
-/** `text` as a fenced block, its fence longer than any run in it: nothing in it ends the block. */
+/** Its fence is longer than any run in it: nothing in it ends the block. */
 export function fencedCode(text: string, language = ""): string {
   const runs = [...text.matchAll(/`{3,}/gu)].map(([run]) => run.length);
   const fence = "`".repeat(
@@ -97,13 +94,12 @@ export interface FencedBlock {
   /** Where its opening line starts, and where its last line ends (its newline after it). */
   readonly from: number;
   readonly to: number;
-  /** The first word of the opening line, as written: `""` for none. */
+  /** `""` for none. */
   readonly language: string;
   readonly text: string;
   readonly closed: boolean;
 }
 
-/** The fenced blocks of `markdown`, in order. */
 export function fencedBlocks(markdown: string): readonly FencedBlock[] {
   const blocks: FencedBlock[] = [];
   let open:
@@ -136,7 +132,7 @@ export function fencedBlocks(markdown: string): readonly FencedBlock[] {
 
 const INLINE = /(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/gu;
 
-/** The stretches of `markdown` that are code: fenced blocks, then inline spans. */
+/** Fenced blocks, then inline spans. */
 export function codeRanges(
   markdown: string,
 ): readonly (readonly [number, number])[] {
@@ -149,7 +145,7 @@ export function codeRanges(
   return [...fences, ...spans];
 }
 
-/** `markdown` with its code blank, each line and place where it was. */
+/** Each line and place where it was. */
 export function withoutCode(markdown: string): string {
   return blanked(markdown, codeRanges(markdown));
 }

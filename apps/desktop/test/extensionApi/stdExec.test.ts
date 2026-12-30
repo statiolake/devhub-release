@@ -1,21 +1,13 @@
 /**
- * `@devhub/api/std/exec` in a `machine` part's Node (this process standing
- * in for it) and in a `ui` part over `host.exec`. The same module under the
- * real part flags, and over the fake ssh, is `stdPlace.test.ts`.
+ * This process stands in for a `machine` part's Node. Under the real part
+ * flags, and over the fake ssh, the module is `stdPlace.test.ts`'s.
  */
 
+import { makeTempDir } from "../../src/model/temp.testKit";
 import { spawnSync } from "node:child_process";
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  realpath,
-  rm,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { ExtensionContext } from "../../../../packages/extension-api/devhub.js";
 import {
   exec,
@@ -96,12 +88,8 @@ async function endedWithin(
   return outcome;
 }
 
-beforeAll(async () => {
-  // Canonical: on a Mac tmpdir() is under /var, a symlink to /private/var.
-  dir = await realpath(await mkdtemp(join(tmpdir(), "devhub-std-exec-")));
-});
-afterAll(async () => {
-  await rm(dir, { recursive: true, force: true });
+beforeAll(() => {
+  dir = makeTempDir("devhub-std-exec-");
 });
 
 describe("std/exec in a machine part", () => {
@@ -144,7 +132,7 @@ describe("std/exec in a machine part", () => {
     expect((await exec(machine, ["cat"], { stdin: "fed\n" })).stdout).toBe(
       "fed\n",
     );
-    // Without stdin a program that reads it ends at once rather than hanging.
+    // A program that reads its stdin ends at once rather than hanging.
     expect((await exec(machine, ["cat"])).stdout).toBe("");
   });
 

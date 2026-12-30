@@ -1,8 +1,5 @@
 /**
- * The settings an Editor page resolves with, DevHub's own and the enabled
- * extensions' alike, in their layers (`EditorSettingsWire`): what the files
- * say, each Workspace's its own, and what is set for this run. A setting is
- * set for the run, or written to its file (`--persist`), here.
+ * The settings an Editor page resolves with (`EditorSettingsWire`).
  *
  * The files are read and written by `RunningSettings` (`settings.toml`) and
  * `WorkspaceSettings` (the extensions').
@@ -33,17 +30,13 @@ import type { RunningSettings } from "./runningSettings.js";
 import type { ExtensionHosts } from "../extensionHosts/hosts.js";
 
 export interface EditorSettingsPorts {
-	/** `settings.toml`, as DevHub runs on it. */
 	readonly settings: Pick<RunningSettings, "config" | "change">;
 	readonly extensions: Pick<
 		EnabledExtensions,
 		"enabled" | "settingDeclarations"
 	>;
-	/** The extensions' settings files. */
 	readonly files: () => Pick<WorkspaceSettings, "setPerson">;
-	/** Every Editor page is told its settings again. */
 	readonly tellPages: () => void;
-	/** The extension hosts are told what is set for this run. */
 	readonly tellHosts: ExtensionHosts["runSettingsChanged"];
 }
 
@@ -58,23 +51,19 @@ export class EditorSettings {
 		global: new Map<string, SettingValue>(),
 		languages: new Map<string, Map<string, SettingValue>>(),
 	};
-	/** How many times `#run` has changed: which of its states a page has. */
 	#runRevision = 0;
 	/**
-	 * The settings trees as last read (`WorkspaceSettings.onDidRead`), by
-	 * Workspace id, `null` the person's: the file layer of the extensions'
-	 * settings, a Workspace's page reading its own.
+	 * By Workspace id, `null` the person's: the file layer of the extensions'
+	 * settings.
 	 */
 	readonly #trees = new Map<WorkspaceId | null, SettingsTree>();
 
-	/** Which of its own files a Workspace's tree was read without, and why, in words (`EditorSettingsWire.untrusted`). */
 	readonly #untrusted = new Map<WorkspaceId, string>();
 
 	constructor(ports: EditorSettingsPorts) {
 		this.#ports = ports;
 	}
 
-	/** A setting by key: DevHub's own, or an enabled extension's. */
 	#declaration(key: string): SettingDeclaration | undefined {
 		return (
 			editorSetting(key) ??
@@ -84,7 +73,6 @@ export class EditorSettings {
 		);
 	}
 
-	/** The run-time layer as the pages and the broker are told it. */
 	runValues(): LayerValues {
 		return {
 			global: Object.fromEntries(this.#run.global),
@@ -97,7 +85,6 @@ export class EditorSettings {
 		};
 	}
 
-	/** The settings' layers the Editor pages resolve with (`OptionStore.setLayers`). */
 	wire(): EditorSettingsWire {
 		const manifests = this.#ports.extensions.enabled.map(
 			(extension) => extension.manifest,
@@ -121,14 +108,12 @@ export class EditorSettings {
 		};
 	}
 
-	/** The run-time layer changed: every page, and the broker (its parts' settings), follow. */
 	#publishRun(): void {
 		this.#runRevision += 1;
 		this.#ports.tellPages();
 		this.#ports.tellHosts(this.runValues());
 	}
 
-	/** The value may be `key`'s at the global scope or (`language`) that language's; else a `Refusal` says why not. */
 	#check(...[key, value, language]: SettingGiven): void {
 		const why = settingRefusal(
 			key,
@@ -141,9 +126,7 @@ export class EditorSettings {
 	}
 
 	/**
-	 * A run-time value of a setting (`null`: dropped), global or
-	 * (`language`) that language's: told to every page and to the broker.
-	 * Answers the revision of the layer that has it
+	 * `null` drops the value. Answers the revision of the layer that has it
 	 * (`EditorSettingsWire.runRevision`).
 	 */
 	setForRun(...[key, value, language]: SettingGiven): number {
@@ -153,7 +136,6 @@ export class EditorSettings {
 		return this.#runRevision;
 	}
 
-	/** The values set for this run, global or `language`'s. */
 	#runOf(language: string | null): Map<string, SettingValue> {
 		return language === null
 			? this.#run.global
@@ -170,13 +152,11 @@ export class EditorSettings {
 	}
 
 	/**
-	 * `--persist`: the setting written to its file, comments and the
-	 * rest of the file kept: DevHub's to
-	 * `settings.toml` (`RunningSettings.change`), an extension's to the
-	 * person's `editor-settings.toml` (`WorkspaceSettings.setPerson`); its
-	 * plain key, or (`language`) that language's section. Its run-time value
-	 * there is dropped so the file's is in effect, but not one set while the
-	 * file was written; `null` removes the key.
+	 * `--persist`: the setting written to its file, comments and the rest of the
+	 * file kept: DevHub's to `settings.toml`, an extension's to the person's
+	 * `editor-settings.toml`. Its run-time value there is dropped so the file's is
+	 * in effect, but not one set while the file was written; `null` removes the
+	 * key.
 	 */
 	async persist(...[key, value, language]: SettingGiven): Promise<void> {
 		this.#check(key, value, language);
@@ -220,10 +200,7 @@ export class EditorSettings {
 		this.#publishRun();
 	}
 
-	/**
-	 * A settings tree as just read, Workspace `workspaceId`'s or (`null`) the
-	 * person's: the pages follow one that says something else, a first read too.
-	 */
+	/** The pages follow a tree that says something else. */
 	read(workspaceId: WorkspaceId | null, settings: SettingsTree): void {
 		const before = this.#trees.get(workspaceId);
 		this.#trees.set(workspaceId, settings);

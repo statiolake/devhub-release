@@ -1,21 +1,11 @@
 /**
- * An Editor's word on its extensions.
- *
- * The command line's `Extension: Show Info of …` and `Show Log of …` rows
- * come here as `EditorController.showExtension`: each its command's
- * output buffer (`session/output.ts`), the info
- * (`extension_info:<owner/repo>`: the extension's parts and where they
- * run, from the broker) and the call log (`extension_log:<owner/repo>`).
- *
- * An Editor extension (`"editor": true`) may add an ex command
- * (`command.ex`): one `defineEx` made from the manifests main gave the
- * page at start (`extensionCommandEntries`): `:Docker stop api` runs its
- * subcommand, the broker starting the command's part if need be; `:Docker`
- * alone opens its page as `show_page:<owner/repo>` does, a pane right of
- * the focused one (`docs/decisions/layout.md`); Tab completes the subcommands and then the part's
- * own answers. No other extension has an ex command.
+ * An Editor's word on its extensions: an extension's info and call log, each an
+ * output buffer (`EditorController.showExtension`), and an Editor extension's
+ * ex command (`docs/extensions.md`, "One `defineEx` per extension").
  */
 
+import type { ExtensionKey } from "../../../model/page";
+import { lineWords } from "../../../model/commandLine";
 import { PART_START_MS } from "../../../ipc/extensionCommands";
 import { uncoded } from "../../../model/vimErrors";
 import { askLater, DEADLINE_MS } from "../../core/pending";
@@ -23,7 +13,6 @@ import { defineEx, type ExEntry } from "../../core/registry";
 import {
   extensionCommandEnglish,
   extensionCommandTitle,
-  lineWords,
 } from "../../../model/commandLineEntries";
 import { columns } from "../../core/columns";
 import type {
@@ -32,7 +21,6 @@ import type {
 } from "../../../ipc/extensionBroker";
 import type { PageSurface } from "./surface";
 
-/** An extension's parts, where each runs and what it may do: the text of its info output. */
 export function extensionInfoText(info: ExtensionInfoWire): string {
   const rows = info.parts.flatMap((part) => {
     const approved =
@@ -74,7 +62,6 @@ export function extensionInfoText(info: ExtensionInfoWire): string {
   ].join("\n");
 }
 
-/** An extension's call log as its output buffer's text (`extension_log:`). */
 export function extensionLogText(
   name: string,
   lines: readonly string[],
@@ -84,14 +71,11 @@ export function extensionLogText(
     : lines.join("\n");
 }
 
-/**
- * One `defineEx` per extension that has a command: `:Name sub args…`.
- * `showPage` is `show_page:<owner/repo>`, run by main.
- */
+/** `showPage` is `show_page:<owner/repo>`, run by main. */
 export function extensionCommandEntries(
   surface: PageSurface,
   commands: readonly EditorCommandWire[],
-  showPage: (repository: string) => Promise<void>,
+  showPage: (repository: ExtensionKey) => Promise<void>,
 ): ExEntry[] {
   return commands.map((one) =>
     defineEx({
@@ -103,7 +87,8 @@ export function extensionCommandEntries(
       run(ctx, command) {
         const words = lineWords(command.args);
         if (words.length === 0) {
-          // No subcommand: its page, if it has one; else the part says what it has.
+          // No subcommand: its page, if it has one; else the part says what it
+          // has.
           ctx.awaitResult(
             askLater(one.name, async () => {
               const info = await surface.info(one.repository);

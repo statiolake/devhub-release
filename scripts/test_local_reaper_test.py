@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/test-local.sh's reaper: a command that leaves a process running
-after it ends fails, says which, and leaves nothing behind.
-
-Agent hosts and fake agents a cut-short test run left behind gathered by the
-hundred, with nothing to say so.
-
-    python3 -m unittest discover -s scripts -p "*_test.py"
-"""
+"""The reaper of scripts/test-local.sh."""
 
 from __future__ import annotations
 
@@ -18,14 +11,12 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from owned_process import running  # noqa: E402
+from owned_process import KIT, running  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().parent / "test-local.sh"
-KIT = Path(__file__).resolve().parent.parent / "apps" / "desktop" / "src" / "main" / "ownedProcess.testKit.ts"
 
 
 def reaper() -> str:
-	"""The reaper's program, as test-local.sh runs it."""
 	text = SCRIPT.read_text()
 	match = re.search(r"^REAPER='\n(.*?)^'$", text, re.S | re.M)
 	assert match, "no REAPER in test-local.sh"
@@ -58,7 +49,6 @@ class ReaperTest(unittest.TestCase):
 		self.assertFalse(running(left))
 
 	def test_a_process_that_ends_within_the_grace_is_no_leak(self) -> None:
-		# A watcher's last poll: gone a moment after the command.
 		start = time.monotonic()
 		done = self.run_reaped("(sleep 1) & exit 0")
 		self.assertEqual(done.returncode, 0, done.stderr)

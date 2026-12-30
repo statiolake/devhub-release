@@ -1,30 +1,10 @@
 /**
- * An Agent's goal: an objective it keeps working toward across turns, by
- * itself, until it is met, paused, cleared or out of budget.
- *
- * Every GUI Agent has one, set, drawn and asked about the same way
- * (`docs/agent-gui.md`, "A goal"); whose it is differs (`GoalControls.by`):
- *
- * - Codex's thread goal (`thread/goal/set`, `thread/goal/clear`, and the
- *   `thread/goal/updated` and `thread/goal/cleared` notifications of
- *   app-server): an objective with a status, the tokens and time spent on it
- *   and an optional token budget. While it is active and the thread is idle,
- *   Codex starts the next turn itself.
- * - Claude Code's `/goal <condition>`: a condition a check reads each time
- *   Claude would stop, sending it back to work while it is not met. The CLI
- *   reports it as `active_goal` (the condition, how many checks found it
- *   unmet, and the last one's reason), and `null` once it is cleared or met.
- * - DevHub's own, for a CLI that has none (ACP): its keeper
- *   (`main/agent/conversation/goalKeeper.ts`) has `quick_text` judge the
- *   conversation after each turn and sends the Agent back to work.
- *
- * A CLI's goal is the CLI's: DevHub keeps no copy of it beyond the last
- * report (`Transcript.goal`), and sets, pauses or clears it only by asking
- * the CLI (`GoalRequest`). This module is the one reading of a `/goal` line,
- * for the composer and `devhub --tell agent goal` alike, and the one wording
- * of a goal's status.
+ * An Agent's goal (`docs/agent-gui.md`, "A goal"): the one reading of a `/goal`
+ * line, for the composer and `devhub --tell agent goal` alike, and the one
+ * wording of a goal's status.
  */
 
+import { ok, refused, type Result } from "./result.js";
 import { isOneOf } from "./oneOf.js";
 import { slashArgs, type SlashRead } from "./slashLine.js";
 import { timeLength, tokenCount, tokenWords } from "./amounts.js";
@@ -57,11 +37,9 @@ export interface AgentGoal {
   readonly objective: string;
   /** Claude's goal is `active` while it is set: it reports no other status. */
   readonly status: GoalStatus;
-  /** Tokens spent on it so far (Codex, DevHub's where the CLI reports them). */
   readonly tokensUsed: number | undefined;
-  /** The most it may spend, when one was given. */
   readonly tokenBudget: number | undefined;
-  /** Seconds of work spent on it so far (Codex). */
+  /** Codex alone tells it. */
   readonly timeUsedSeconds: number | undefined;
   /** How many checks found it unmet (Claude's `iterations`, DevHub's). */
   readonly checks: number | undefined;
@@ -82,29 +60,26 @@ export interface AgentGoal {
 export interface GoalControls {
   /** `cli`: asked of the CLI. `devhub`: DevHub's keeper's; the CLI has none. */
   readonly by: "cli" | "devhub";
-  /** Pause and resume (Codex, DevHub). Claude pauses by itself and goes on with the next message. */
+  /** Pause and resume: Codex's and DevHub's. */
   readonly pause: boolean;
   /** A token budget: Codex, and DevHub's where the CLI reports what a turn spent. */
   readonly budget: boolean;
 }
 
-/** What the person asks of the goal: the one shape the composer, the buttons and `--tell` send. */
 export type GoalRequest =
   /** A budget only where `GoalControls.budget`. */
-  | ({ readonly action: "set" } & Pick<AgentGoal, "objective" | "tokenBudget">)
-  | { readonly action: GoalPause }
-  | { readonly action: "clear" };
+  | ({ readonly kind: "set" } & Pick<AgentGoal, "objective" | "tokenBudget">)
+  | { readonly kind: GoalPause }
+  | { readonly kind: "clear" };
 
 /** What is asked of a goal only where `GoalControls.pause`. */
 export const GOAL_PAUSES = ["pause", "resume"] as const;
 export type GoalPause = (typeof GOAL_PAUSES)[number];
 
-/** The command's name, typed after `/`. */
 export const GOAL_COMMAND = "goal";
 
 export const GOAL_USAGE = "/goal <目標> で目標を決め、/goal clear で外します。";
 
-/** What may follow `/goal`, by what the goal takes. */
 export function goalHint(controls: GoalControls): string {
   return [
     `${controls.budget ? `[${BUDGET_FLAG} <トークン数>] ` : ""}<目標>`,
@@ -114,10 +89,8 @@ export function goalHint(controls: GoalControls): string {
 }
 
 /**
- * The words after `/goal`, as a request: `clear`, `pause` and `resume`
- * alone (in any case) are those; anything else is the objective, after an
- * optional `--budget <tokens>` (a whole number) first. `refused` says why a
- * line asks for nothing this CLI's goal does, in the person's terms.
+ * Reads the words after `/goal`. `refused` says why a line asks for nothing
+ * this CLI's goal does, in the person's terms.
  */
 export function goalRequestOf(
   args: string,
@@ -125,31 +98,29 @@ export function goalRequestOf(
 ): SlashRead<GoalRequest> {
   const words = args.trim();
   const word = words.toLowerCase();
-  if (word === "") return { refused: `目標を書いてください。${GOAL_USAGE}` };
-  if (word === "clear") return { request: { action: "clear" } };
-  if (isOneOf(GOAL_PAUSES, word)) return checked({ action: word }, controls);
+  if (word === "") return refused(`目標を書いてください。${GOAL_USAGE}`);
+  if (word === "clear") return ok({ kind: "clear" });
+  if (isOneOf(GOAL_PAUSES, word)) return checked({ kind: word }, controls);
   const budget = new RegExp(`^${BUDGET_FLAG}(?:=|\\s+)(\\S+)\\s*`, "u").exec(
     words,
   );
   if (budget === null) {
     if (words.startsWith(BUDGET_FLAG))
-      return {
-        refused: `${BUDGET_FLAG} にはトークン数を続けてください (例: /goal ${BUDGET_FLAG} 200000 <目標>)。`,
-      };
-    return {
-      request: { action: "set", objective: words, tokenBudget: undefined },
-    };
+      return refused(
+        `${BUDGET_FLAG} にはトークン数を続けてください (例: /goal ${BUDGET_FLAG} 200000 <目標>)。`,
+      );
+    return ok({ kind: "set", objective: words, tokenBudget: undefined });
   }
   const tokens = budget[1]!;
   if (!/^[1-9][0-9]*$/u.test(tokens) || !Number.isSafeInteger(Number(tokens)))
-    return {
-      refused: `${BUDGET_FLAG} のトークン数は 1 以上の整数にしてください (${JSON.stringify(tokens)} は読めません)。`,
-    };
+    return refused(
+      `${BUDGET_FLAG} のトークン数は 1 以上の整数にしてください (${JSON.stringify(tokens)} は読めません)。`,
+    );
   const objective = words.slice(budget[0].length).trim();
   if (objective === "")
-    return { refused: `上限のあとに目標を書いてください。${GOAL_USAGE}` };
+    return refused(`上限のあとに目標を書いてください。${GOAL_USAGE}`);
   return checked(
-    { action: "set", objective, tokenBudget: Number(tokens) },
+    { kind: "set", objective, tokenBudget: Number(tokens) },
     controls,
   );
 }
@@ -157,24 +128,23 @@ export function goalRequestOf(
 function checked(
   request: GoalRequest,
   controls: GoalControls,
-): { readonly request: GoalRequest } | { readonly refused: string } {
-  const refused = goalRefused(request, controls);
-  return refused === undefined ? { request } : { refused };
+): Result<GoalRequest> {
+  const refusal = goalRefused(request, controls);
+  return refusal === undefined ? ok(request) : refused(refusal);
 }
 
 /**
- * Why this CLI's goal does not take `request` (`GoalControls`), in the
- * person's terms; undefined when it does. The one check, wherever a request
- * comes from (the composer, `--tell`).
+ * Why this CLI's goal does not take `request` (`GoalControls`), in the person's
+ * terms; undefined when it does.
  */
 export function goalRefused(
   request: GoalRequest,
   controls: GoalControls,
 ): string | undefined {
-  if (isOneOf(GOAL_PAUSES, request.action) && !controls.pause)
+  if (isOneOf(GOAL_PAUSES, request.kind) && !controls.pause)
     return "このエージェントの目標は一時停止・再開できません。止めるには /goal clear で外してください。";
   if (
-    request.action === "set" &&
+    request.kind === "set" &&
     request.tokenBudget !== undefined &&
     !controls.budget
   )
@@ -184,17 +154,13 @@ export function goalRefused(
   return undefined;
 }
 
-/**
- * The words after `/goal` when `text` is a `/goal` line — the command as
- * its first word, alone or followed by whitespace — else undefined.
- */
 export function goalArgsOf(text: string): string | undefined {
   return slashArgs(text, GOAL_COMMAND);
 }
 
-/** The `/goal` line a request is, as the person would type it (Claude's CLI is sent this). */
+/** The `/goal` line a request is, as the person would type it. */
 export function goalLine(request: GoalRequest): string {
-  if (request.action !== "set") return `/${GOAL_COMMAND} ${request.action}`;
+  if (request.kind !== "set") return `/${GOAL_COMMAND} ${request.kind}`;
   return request.tokenBudget === undefined
     ? `/${GOAL_COMMAND} ${request.objective}`
     : `/${GOAL_COMMAND} ${BUDGET_FLAG} ${request.tokenBudget} ${request.objective}`;
@@ -213,7 +179,6 @@ const STATUS_WORDS: Readonly<Record<GoalStatus, string>> = {
   complete: "達成",
 };
 
-/** A status as the person reads it. */
 export function goalStatusWords(status: GoalStatus): string {
   return STATUS_WORDS[status];
 }
@@ -246,11 +211,10 @@ export function resumeChecksAgain(status: GoalStatus): boolean {
   return status === "check-failed" || status === "check-waiting";
 }
 
-/** The requests a goal in this status offers as buttons, in the order they are drawn. */
 export function goalActions(
   goal: AgentGoal,
   controls: GoalControls,
-): readonly Exclude<GoalRequest["action"], "set">[] {
+): readonly Exclude<GoalRequest["kind"], "set">[] {
   const pause = !controls.pause
     ? []
     : goalAtWork(goal.status)
@@ -261,7 +225,6 @@ export function goalActions(
   return [...pause, "clear"];
 }
 
-/** When its failed check is tried again, and what the goal has spent, as one line: `12k / 200k トークン · 8 分`, `3 回の確認で未達`, `DevHub が確認`. */
 export function goalFacts(
   goal: AgentGoal,
   controls: GoalControls | undefined,
@@ -292,6 +255,10 @@ export function goalFacts(
 }
 
 /** Whether a request of a goal, or of a loop, has the Agent at work for it from here on. */
-export function hasItWork(request: { readonly action: string }): boolean {
-  return request.action === "set" || request.action === "resume";
+export function hasItWork(request: { readonly kind: string }): boolean {
+  return request.kind === "set" || request.kind === "resume";
 }
+
+/** When DevHub looks whether a goal it keeps itself is met. */
+export const GOAL_LOOKED_AT = "ターンが終わるたびに DevHub が達成したかを確認";
+export const GOAL_NEEDS_TEXT = "--text に目標を付けてください";

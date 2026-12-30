@@ -1,8 +1,4 @@
-/**
- * The page's half of the guard in `model/failureGuard.test.ts`: whatever
- * main rejected with, or a page threw, the page's catch-all keeps what it was
- * for 「詳細をコピー」 and the log.
- */
+/** The page's half of `model/failureGuard.test.ts`. */
 import { describe, expect, it } from "vitest";
 import { APP_ERROR_SUMMARY } from "../model/failureCatalogue";
 import { toAppError, toPageCrashError } from "./failure";

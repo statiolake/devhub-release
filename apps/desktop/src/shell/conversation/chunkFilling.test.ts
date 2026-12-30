@@ -1,9 +1,3 @@
-/**
- * The order a long conversation's chunks are filled in (`chunkFilling.ts`):
- * what the view opens on, what it comes near, and the rest from the end up;
- * and that a chunk filled stays filled whatever is added after it.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   entryId,
@@ -39,7 +33,6 @@ function step(made: ChunkFilling<Chunk>, openAt?: string): string[] {
   return next.map((each) => each.key);
 }
 
-/** Every step until all is filled. */
 function steps(made: ChunkFilling<Chunk>): string[][] {
   const order: string[][] = [];
   while (!made.done) order.push(step(made));

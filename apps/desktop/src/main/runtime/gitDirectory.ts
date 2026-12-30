@@ -1,17 +1,8 @@
 /**
- * Where a checkout keeps `HEAD`.
- *
- * `.git` is a directory in an ordinary clone and a file holding `gitdir: …` in
- * a linked worktree, where the real one is `<main>/.git/worktrees/<name>` — and
- * that is the directory whose `HEAD` a checkout in *that* worktree rewrites.
- * Reading the file rather than running `git rev-parse --git-dir` keeps this off
- * the process budget the watcher exists to cut.
- *
- * It lives in the runtime module rather than beside the watcher because
- * `Runtime.watchGitDirectory` takes a worktree and every implementation of it
- * has to answer this question first — locally to know what to hand `fs.watch`,
- * remotely to know what to poll. Two copies of the `gitdir:` rule would be two
- * chances to disagree about a linked worktree.
+ * Where a checkout keeps `HEAD`: `.git`, or in a linked worktree, whose `.git`
+ * is a file holding `gitdir: …`, the `<main>/.git/worktrees/<name>` that names.
+ * The file is read rather than `git rev-parse --git-dir` run, which keeps this
+ * off the process budget the watcher exists to cut.
  */
 
 import { type ReadingMachine, readText } from "./wholeText.js";

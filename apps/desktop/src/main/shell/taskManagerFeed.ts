@@ -1,6 +1,6 @@
 /**
- * What the Task Manager (`taskManagerWindow.ts`) is shown of DevHub, and what
- * its Stop and its Reveal do in it.
+ * What the Task Manager is shown of DevHub, and what its Stop and its Reveal do
+ * in it.
  */
 
 import type { TaskReveal } from "../../ipc/taskManager.js";
@@ -30,10 +30,6 @@ export class TaskManagerFeed {
 		this.#ports = ports;
 	}
 
-	/**
-	 * One Task Manager reading (`taskManagerReading.ts`): the model's
-	 * Workspaces and Agents in the Sidebar's order, DevHub's own pages, and this Mac's tmux.
-	 */
 	read(): Promise<TaskReading> {
 		const shell = shellWindow();
 		const ordered = sidebarOrder(
@@ -65,14 +61,12 @@ export class TaskManagerFeed {
 		});
 	}
 
-	/** The Task Manager's Stop: the Agent's own stop, with its question. */
 	stopAgent(agentId: AgentId): void {
 		void this.#ports.closeQuestions.closeAgent(agentId);
 	}
 
-	/** The Task Manager's Reveal: select it, and bring the window forward. */
 	reveal(target: TaskReveal): void {
-		this.#ports.keyboard.arrive({ type: "select_context", context: target });
+		this.#ports.keyboard.arrive({ kind: "select_context", context: target });
 		this.#ports.bringToFront();
 	}
 }

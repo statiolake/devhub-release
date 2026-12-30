@@ -13,8 +13,8 @@ import {
 import { resultOf } from "./decode.js";
 
 /**
- * Claude Code's flags for a bare session, after the profile's own arguments
- * and before DevHub's structured ones (`claudeStructuredCommand`).
+ * After the profile's own arguments and before DevHub's structured ones
+ * (`claudeStructuredCommand`).
  */
 export const CLAUDE_BARE_FLAGS: readonly string[] = [
 	// No built-in tool (`tools: []`).

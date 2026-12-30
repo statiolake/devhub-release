@@ -1,35 +1,27 @@
 /**
- * The hosts a person has already written down.
- *
- * Somebody who works on a machine over SSH has named it once, in
- * `~/.ssh/config`, and typing `deploy@build.example.com` into a picker to reach
- * a machine they already call `build` is asking them to say it twice. So the
- * picker offers what the file says, and the alias — not the hostname behind it
- * — is what travels: `ssh` resolves the alias, and DevHub resolving it too
- * would be a second answer that can disagree the first time somebody edits a
- * `ProxyJump` or a `HostName`.
+ * The hosts a person has already written down in `~/.ssh/config`, for the
+ * picker to offer: typing `deploy@build.example.com` to reach a machine they
+ * already call `build` would be saying it twice.
  *
  * This reads the file's *shape*, not its meaning. `Host` and `Include` are the
- * only two keywords it knows; everything else is a line it steps over. That is
- * deliberate: OpenSSH's grammar is large, its precedence rules are subtle, and
- * a parser that half-understood `Match` would be a parser that quietly offered
- * the wrong machine. Offering a name that turns out not to work is a mistake
- * the person can see and correct; offering the wrong machine is not.
+ * only keywords that shape it, `HostName` and `User` are read to be shown, and
+ * everything else is a line it steps over. That is deliberate: OpenSSH's
+ * grammar is large, its precedence rules are subtle, and a parser that
+ * half-understood `Match` would quietly offer the wrong machine. Offering a
+ * name that turns out not to work is a mistake the person can see and correct;
+ * offering the wrong machine is not.
  *
- * Nothing here touches the filesystem. `Include` is resolved by the caller,
- * which hands the contents back in, so the rule about what a config file means
- * is testable without one.
+ * Nothing here touches the filesystem: `Include` is resolved by the caller,
+ * which hands the contents back in.
  */
 
 import type { Mutable } from "./mutable.js";
 
 /**
- * A machine `~/.ssh/config` names, as the picker is told it.
- *
- * The alias is what travels back when the row is chosen: `ssh` resolves it,
- * and DevHub resolving it too would be a second answer that can disagree the
- * first time somebody edits a `HostName`. The rest is shown, never sent, so a
- * person with six aliases can tell which is which without opening the file.
+ * The alias is what travels back when the row is chosen: `ssh` resolves it, and
+ * DevHub resolving it too would be a second answer that can disagree the first
+ * time somebody edits a `ProxyJump` or a `HostName`. The rest is shown, never
+ * sent, so a person with six aliases can tell which is which.
  */
 export interface SshConfigHost {
   readonly alias: string;
@@ -37,7 +29,6 @@ export interface SshConfigHost {
   readonly user?: string;
 }
 
-/** What one `Include` line asks for, before anything has looked for it. */
 export interface SshConfigInclude {
   readonly pattern: string;
 }
@@ -48,12 +39,8 @@ export interface SshConfigContents {
 }
 
 /**
- * A `Host` line's patterns, or an `Include`'s, split the way OpenSSH splits
- * them: on whitespace, with double quotes grouping.
- *
- * Quoting matters for `Include` far more than for `Host` — a path with a space
- * in it is written `Include "~/.ssh/my configs/*"` — and one splitter for both
- * is one rule rather than two that agree until they do not.
+ * The way OpenSSH splits a `Host`'s patterns and an `Include`'s: on whitespace,
+ * with double quotes grouping (`Include "~/.ssh/my configs/*"`).
  */
 function splitArguments(rest: string): string[] {
   const values: string[] = [];
@@ -80,12 +67,11 @@ function splitArguments(rest: string): string[] {
 }
 
 /**
- * The keyword and the rest of a line, or nothing for a line that is neither.
+ * Nothing for a blank line or a comment.
  *
  * OpenSSH accepts `Host foo`, `Host=foo` and `Host = foo` alike, and its
  * keywords are case-insensitive. A comment is a line whose first non-blank
- * character is `#`; OpenSSH does not treat `#` in the middle of a line as one,
- * and neither does this — a hostname with a `#` in it is not a comment.
+ * character is `#`: to OpenSSH one in the middle of a line is none.
  */
 function keywordOf(
   line: string,
@@ -98,30 +84,21 @@ function keywordOf(
 }
 
 /**
- * A pattern, rather than the name of one machine.
- *
- * `Host *` is settings for everything, and `Host *.example.com` is settings for
- * a family — neither is a machine anybody can connect to, so neither is a row.
- * A negation (`!build`) is a subtraction from a pattern and is not a name
- * either.
+ * `Host *` is settings for everything, and `Host *.example.com` settings for a
+ * family: neither is a machine anybody can connect to. A negation (`!build`) is
+ * a subtraction from a pattern, and no name either.
  */
 function isPattern(alias: string): boolean {
   return alias.includes("*") || alias.includes("?") || alias.startsWith("!");
 }
 
 /**
- * What one config file says, as text.
- *
- * A `Host` line opens a block, and `HostName` and `User` inside it belong to
- * every alias that line named — which is OpenSSH's own rule, and the reason
- * `Host a b` produces two rows with the same hostname rather than one row
- * called `a b`.
+ * `HostName` and `User` belong to every alias the block's `Host` line named, by
+ * OpenSSH's own rule: `Host a b` is two rows with the same hostname.
  */
 export function parseSshConfig(text: string): SshConfigContents {
   const hosts: SshConfigHost[] = [];
   const includes: SshConfigInclude[] = [];
-  // The rows the current `Host` block opened, so a later `HostName` in the
-  // same block can be attached to all of them.
   let open: Mutable<SshConfigHost>[] = [];
 
   for (const line of text.split(/\r?\n/)) {
@@ -158,14 +135,10 @@ export function parseSshConfig(text: string): SshConfigContents {
 }
 
 /**
- * Every host across a config file and the files it includes, in the order they
- * were read, with the first mention of an alias winning.
- *
- * First-wins because that is OpenSSH's own precedence, and because a person
- * scanning a picker for `build` should find the `build` their `ssh build` would
- * reach. `Include` is usually the *first* line of a config for exactly that
- * reason, so the included file's `build` is the one that wins — which is what
- * reading in order gives.
+ * The first mention of an alias wins, in the order the files were read:
+ * OpenSSH's own precedence, so `build` in the picker is the one `ssh build`
+ * would reach. `Include` is usually the *first* line of a config for exactly
+ * that reason.
  */
 export function collectSshHosts(
   files: readonly SshConfigContents[],

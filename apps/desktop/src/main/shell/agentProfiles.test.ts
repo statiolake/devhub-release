@@ -1,16 +1,10 @@
-/**
- * The profiles Agents are started from (`agentProfiles.ts`): what a launch
- * from one is asked to run, its command on the Workspace's machine, and which
- * one an Agent can be switched to.
- */
-
 import { PLAIN_ASK } from "../../model/agentLaunch.js";
 import { type ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
-import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
 import { claudeNamed } from "../../model/configTables/agentProfiles.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultConfig, type Config } from "../../model/config.js";
-import { agentId, sessionId, type AgentProfileId } from "../../model/ids.js";
+import { sessionId, type AgentProfileId } from "../../model/ids.js";
 import type { AgentRestoreRecord } from "../../model/agent.js";
 import { ORCHESTRATOR_LAUNCH_ID } from "../../model/agentProfile.js";
 import { workspaceLocation } from "../../model/location.js";
@@ -43,7 +37,7 @@ vi.mock("../agent/conversation/resume.js", async (original) => ({
 
 const { AgentProfiles } = await import("./agentProfiles.js");
 
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a1");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a1");
 const HERE = workspaceLocation({ kind: "local", path: "/projects/app" });
 
 const PROFILES = [
@@ -73,7 +67,6 @@ function world(ports: Partial<AgentProfilesPorts> = {}) {
 	});
 }
 
-/** What a refusal says, whichever way it was raised. */
 const said = async (asked: Promise<unknown>): Promise<string> =>
 	failureText(
 		await asked.then(
@@ -253,7 +246,9 @@ describe("what a launch is asked to run", () => {
 			kind: "claude" | "codex",
 			ask: AgentRestoreRecord["ask"],
 		) => {
-			const id = agentId(`550e8400-e29b-41d4-a716-44665544010${String(last)}`);
+			const id = anAgentId(
+				`550e8400-e29b-41d4-a716-44665544010${String(last)}`,
+			);
 			model.restoreAgent({
 				id,
 				workspaceId: model.scratchWorkspaceId,

@@ -1,28 +1,17 @@
-/**
- * `RESTART_SCRIPT` on this machine's `sh`: what it leaves for the host to
- * start the CLI again with is the person's own, whatever the umask it runs
- * under and whatever an earlier restart left.
- */
+/** `RESTART_SCRIPT` and `ENDING_SCRIPT` on this machine's `sh`. */
 
 import { identify, isRunning } from "../../ownedProcess.testKit.js";
 import { spawn, spawnSync } from "node:child_process";
-import {
-	chmodSync,
-	mkdtempSync,
-	rmSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
+import { chmodSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { argvWords, ENDING_SCRIPT, RESTART_SCRIPT } from "./hostScript.js";
 import { PROCESS_START } from "../../terminal/processTree.js";
-import { SCRATCH_ROOT } from "./hostedAgent.testKit.js";
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
 const cleanups: (() => void)[] = [];
 
-/** When the process at `pid` started, as the host records it (`PROCESS_START`). */
 function startOf(pid: number): string {
 	const said = spawnSync(
 		"/bin/sh",
@@ -33,8 +22,13 @@ function startOf(pid: number): string {
 	return said;
 }
 
-/** A process that is somebody else's, whatever pid it was given. */
-function stranger() {
+function scratch(prefix: string): string {
+	const directory = makeTempDir(prefix);
+	cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
+	return directory;
+}
+
+function sleeper() {
 	const process = spawn("sleep", ["30"], { stdio: "ignore" });
 	cleanups.push(() => process.kill("SIGKILL"));
 	return process;
@@ -46,14 +40,9 @@ afterEach(() => {
 
 describe("RESTART_SCRIPT", () => {
 	it("leaves `again` and its mark 0600 under a loose umask, never a leftover's mode", () => {
-		const directory = mkdtempSync(join(SCRATCH_ROOT, "restart-"));
-		cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
-		// The CLI the host runs: a process of its own to be stopped.
-		const cli = spawn("sleep", ["30"], { stdio: "ignore" });
-		cleanups.push(() => cli.kill("SIGKILL"));
-		// The host: alive, and the test's own, as it is for the DevHub asking.
-		const host = spawn("sleep", ["30"], { stdio: "ignore" });
-		cleanups.push(() => host.kill("SIGKILL"));
+		const directory = scratch("restart-");
+		const cli = sleeper();
+		const host = sleeper();
 		writeFileSync(join(directory, "pid"), `${String(host.pid)}\n`);
 		writeFileSync(join(directory, "pid.start"), `${startOf(host.pid ?? 0)}\n`);
 		writeFileSync(join(directory, "cli"), `${String(cli.pid)}\n`);
@@ -76,23 +65,14 @@ describe("RESTART_SCRIPT", () => {
 			expect(statSync(join(directory, name)).mode & 0o777).toBe(0o600);
 	});
 
-	/**
-	 * The CLI ended, and the system has since given its pid to another
-	 * process — anyone's, on the person's machine or their host. That one is
-	 * not the CLI, and a restart stops nothing: the pid is the CLI only while
-	 * the process at it started when the CLI did (`cli.start`).
-	 */
 	it("stops no process that has the CLI's pid since the CLI ended", () => {
-		const directory = mkdtempSync(join(SCRATCH_ROOT, "restart-"));
-		cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
-		const host = spawn("sleep", ["30"], { stdio: "ignore" });
-		cleanups.push(() => host.kill("SIGKILL"));
-		const other = stranger();
+		const directory = scratch("restart-");
+		const host = sleeper();
+		const other = sleeper();
 		const owned = identify(other.pid ?? 0);
 		writeFileSync(join(directory, "pid"), `${String(host.pid)}\n`);
 		writeFileSync(join(directory, "pid.start"), `${startOf(host.pid ?? 0)}\n`);
-		// The pid the CLI had, which is the other process's now; the CLI
-		// itself started at another time.
+		// The pid the CLI had, which is another process's now.
 		writeFileSync(join(directory, "cli"), `${String(other.pid)}\n`);
 		writeFileSync(join(directory, "cli.start"), "an earlier start\n");
 		writeFileSync(join(directory, "version"), "4\n");
@@ -114,11 +94,9 @@ describe("RESTART_SCRIPT", () => {
 });
 
 describe("ENDING_SCRIPT", () => {
-	/** The host's pid, given to another process since: the host is gone. */
 	it("reads a host whose pid another process has since as vanished, not running", () => {
-		const directory = mkdtempSync(join(SCRATCH_ROOT, "ending-"));
-		cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
-		const other = stranger();
+		const directory = scratch("ending-");
+		const other = sleeper();
 		writeFileSync(join(directory, "pid"), `${String(other.pid)}\n`);
 		writeFileSync(join(directory, "pid.start"), "an earlier start\n");
 		const result = spawnSync(

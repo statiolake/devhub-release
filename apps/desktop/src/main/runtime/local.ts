@@ -1,16 +1,8 @@
 /**
- * This machine, behind the `Runtime` interface.
- *
- * Every method is the plain call for it: `exec` is `runBounded`, `spawnPty` is
- * `openPty`, the probes are `node:fs/promises`, and `watchGitDirectory` is two
- * followed folders (`followedFolder.ts`).
- *
- * There is exactly one instance (`registry.ts`), because there is exactly one
- * of this machine. It keeps no connection and can lose none, so unlike the
- * remote arm it has no reconnect and no cache to rebuild — its `reading()` is
+ * This machine. It keeps no connection and can lose none, so its `reading()` is
  * a count and a latency that will read as zero, which is the true answer. A
- * disk of it can go away all the same (a network drive), so a file and a
- * folder are read within the limits every machine has (`fileThreads.ts`).
+ * disk of it can go away all the same (a network drive), so a file and a folder
+ * are read within the limits every machine has (`fileThreads.ts`).
  */
 
 import { meansAbsent } from "../../model/meansAbsent.js";
@@ -88,18 +80,17 @@ import type { DirectoryEntry } from "../../model/directoryEntry.js";
 const NO_PROGRAM = "a runtime stream needs a program to run";
 
 /**
- * What the loops cost on this machine.
- *
- * The numbers are the ones the loops have always used — `agentReconciler.ts`'s
- * 300 ms and `repositoryStatus.ts`'s minute — and `headWatchPollMs` is
- * `undefined` because a local `HEAD` is a real filesystem event and not
- * something anybody has to ask about.
- *
- * `repositoryFocusRefreshMinIntervalMs` is the odd one out: it is not how often
- * a loop runs but how recently one must have run for focusing the window to
- * skip its own round, and it is stated in `cadence.ts` rather than here because
- * the remote arm needs the same rule with a different number.
+ * Every command DevHub runs is a fork and an exec, and lives for milliseconds,
+ * so nothing outside the process can see how many there are; counted here, the
+ * rate is a fact rather than a guess.
  */
+function starting(argv: readonly string[], lacks: string) {
+	const [file, ...args] = argv;
+	if (file === undefined) throw new Error(lacks);
+	activityCounters.record(COUNTER.process(basename(file)));
+	return { file, args };
+}
+
 export const LOCAL_CADENCE: RuntimeCadence = {
 	reconcileIntervalMs: 300,
 	repositoryPollMs: REREAD_EVERY_MS,
@@ -107,15 +98,17 @@ export const LOCAL_CADENCE: RuntimeCadence = {
 	headWatchPollMs: undefined,
 };
 
-/** Why a save here is `unanswered`. */
-const DISK_SILENT = `${DISK_UNANSWERED}。`;
+const UNANSWERED: FileSaved = {
+	kind: "unanswered",
+	reason: `${DISK_UNANSWERED}。`,
+};
 
 /** A command that is to end by itself. */
 const UNTIL_IT_ENDS_MS = LONGEST_TIMER_MS;
 
 /**
- * A file's failure here by its errno, one that did not answer in time
- * included: as the system names it of a drive that it gave up on itself.
+ * One that did not answer in time is ETIMEDOUT too, as the system names it of a
+ * drive that it gave up on itself.
  */
 function fileError(path: string, error: unknown): RuntimeFileError {
 	if (error instanceof RuntimeFileError) return error;
@@ -131,7 +124,6 @@ function fileError(path: string, error: unknown): RuntimeFileError {
 	});
 }
 
-/** `work` on the file at `path`, its failure the file's (`fileError`). */
 async function named<T>(path: string, work: () => Promise<T>): Promise<T> {
 	try {
 		return await work();
@@ -175,21 +167,14 @@ export class LocalRuntime implements Runtime {
 	}
 
 	/**
-	 * What a command on this machine runs in: `childEnvironment` (but for
-	 * whoever was made with another: `SYSTEM_ENVIRONMENT`), the one
-	 * environment every program DevHub starts here gets — this machine's login
-	 * environment with DevHub's own runtime variables taken back out
-	 * (`loginEnvironment.ts`), fixed once when it was imported, so a terminal
-	 * never observes an environment that changed under it. Not kept here: a
-	 * copy taken before the import would have kept the launcher's PATH.
+	 * Not kept here: a copy taken before the import would have kept the launcher's
+	 * PATH.
 	 */
 	environment(): Promise<Readonly<Record<string, string>>> {
 		return this.#environment();
 	}
 
 	/**
-	 * Look the configured name up the way a shell on this machine would.
-	 *
 	 * The same resolver the Settings window's Runtimes section shows, so "what
 	 * DevHub will run" and "what DevHub says it will run" cannot come to
 	 * disagree.
@@ -201,12 +186,6 @@ export class LocalRuntime implements Runtime {
 		return resolveExecutable(configured, searchPath);
 	}
 
-	/**
-	 * The tmux inside the app (`terminal/bundledTmux.ts`), never the PATH's —
-	 * as on a host, where DevHub delivers the same version and ignores the
-	 * host's. Nothing to install and nothing to add to the environment: the
-	 * terminfo it reads is this machine's own.
-	 */
 	tmuxProgram(): Promise<TmuxProgram> {
 		const path = bundledTmux();
 		return Promise.resolve(
@@ -216,7 +195,6 @@ export class LocalRuntime implements Runtime {
 		);
 	}
 
-	/** The `devhub` command the app build left in `out/cli` for this machine. */
 	devhubProgram(): Promise<ToolProgram> {
 		const path = cliBinaryPath();
 		return Promise.resolve(
@@ -232,12 +210,7 @@ export class LocalRuntime implements Runtime {
 		);
 	}
 
-	/**
-	 * DevHub's own Electron as Node (`ELECTRON_RUN_AS_NODE=1`), as the
-	 * login-environment printer runs it: the Node inside the
-	 * app, whose permission model `scripts/node-permission-probe.mjs` checks.
-	 * Electron's RunAsNode fuse is left on (packaging flips no fuse).
-	 */
+	/** Electron's RunAsNode fuse is left on (packaging flips no fuse). */
 	nodeProgram(): Promise<NodeProgram> {
 		return Promise.resolve({
 			kind: "resolved",
@@ -246,7 +219,6 @@ export class LocalRuntime implements Runtime {
 		});
 	}
 
-	/** The ripgrep inside the app (`bundledRg.ts`), never the PATH's. */
 	rgProgram(): Promise<ToolProgram> {
 		const path = bundledRg();
 		return Promise.resolve(
@@ -256,13 +228,6 @@ export class LocalRuntime implements Runtime {
 		);
 	}
 
-	/**
-	 * DevHub's own bash (`out/bash`, `bundledBash.ts`) as `CLAUDE_CODE_SHELL`,
-	 * for the Agent's process alone (`agentShell.ts`): Claude Code runs its Bash
-	 * tool in the bash DevHub carries, never in whatever bash or zsh the PATH
-	 * happens to have (`docs/bundled-binaries.md`). The person's own login
-	 * shell, tmux's `default-shell` and every terminal keep theirs.
-	 */
 	claudeShell(): Promise<Readonly<Record<string, string>>> {
 		const bash = bundledBash();
 		if (bash === undefined) {
@@ -273,20 +238,13 @@ export class LocalRuntime implements Runtime {
 	}
 
 	async exec(request: ExecRequest): Promise<ExecResult> {
-		const file = request.argv[0];
-		if (file === undefined) {
-			throw new Error(NOTHING_TO_RUN);
-		}
-		// Every command DevHub runs is a fork and an exec. They live for
-		// milliseconds, so nothing outside the process can see how many there
-		// are; counted here, the rate is a fact rather than a guess.
-		activityCounters.record(COUNTER.process(basename(file)));
+		const { file, args } = starting(request.argv, NOTHING_TO_RUN);
 		const ended = this.#roundTrips.begun();
 		try {
 			const output = await runBounded(
 				{
 					file,
-					args: request.argv.slice(1),
+					args,
 					cwd: request.cwd,
 					env: request.env ?? (await this.environment()),
 				},
@@ -314,31 +272,17 @@ export class LocalRuntime implements Runtime {
 		return { launch: request, ended: () => undefined };
 	}
 
-	/**
-	 * A long-lived command here as the process that runs it, for a caller that
-	 * composes its own stream on top (a container's `docker exec -i`,
-	 * `container.ts`): the argv itself, in this machine's environment, as
-	 * `RemoteShellRuntime.commandLaunch` answers for a host.
-	 */
 	async commandLaunch(argv: readonly string[]): Promise<StreamLaunch> {
-		const [file, ...args] = argv;
-		if (file === undefined) {
-			throw new Error(NO_PROGRAM);
-		}
-		activityCounters.record(COUNTER.process(basename(file)));
+		const { file, args } = starting(argv, NO_PROGRAM);
 		return { file, args, cwd: undefined, env: await this.environment() };
 	}
 
 	spawnStream(request: StreamRequest): ByteStream {
-		const file = request.argv[0];
-		if (file === undefined) {
-			throw new Error(NO_PROGRAM);
-		}
-		activityCounters.record(COUNTER.process(basename(file)));
+		const { file, args } = starting(request.argv, NO_PROGRAM);
 		return openByteStream(
 			async () => ({
 				file,
-				args: request.argv.slice(1),
+				args,
 				cwd: request.cwd,
 				env: request.env ?? (await this.environment()),
 			}),
@@ -348,22 +292,15 @@ export class LocalRuntime implements Runtime {
 	}
 
 	/**
-	 * This DevHub's own user-data directory, or the system temp directory
-	 * before anything has said which profile is running.
-	 *
-	 * Beside its own state rather than in `/tmp`, because that is where it has
-	 * always been written and because two DevHub profiles must not be able to
-	 * pick each other's names. The fallback is what the PTY test program gets:
-	 * it runs without a profile, and a directory it can write is all this
-	 * promises.
+	 * Beside this DevHub's own state rather than in `/tmp`: two DevHub profiles
+	 * must not be able to pick each other's names. The PTY test program runs
+	 * without a profile, and gets the system's.
 	 */
 	async scratchDirectory(): Promise<string> {
 		return this.#scratchDirectory ?? tmpdir();
 	}
 
-	/**
-	 * Say where this machine's own files go. Called once, by `setRuntimeProfile`.
-	 */
+	/** Called once, by `setRuntimeProfile`. */
 	keepFilesUnder(userDataDirectory: string): void {
 		this.#scratchDirectory = userDataDirectory;
 	}
@@ -411,7 +348,7 @@ export class LocalRuntime implements Runtime {
 		} catch {
 			// Never begun: its turn passes as it comes.
 			void before.then(ended);
-			return { kind: "unanswered", reason: DISK_SILENT };
+			return UNANSWERED;
 		}
 		try {
 			return await this.#fileThreads.run(
@@ -434,7 +371,7 @@ export class LocalRuntime implements Runtime {
 					),
 			);
 		} catch (error: unknown) {
-			if (isTimedOut(error)) return { kind: "unanswered", reason: DISK_SILENT };
+			if (isTimedOut(error)) return UNANSWERED;
 			throw fileError(path, error);
 		}
 	}
@@ -486,11 +423,9 @@ export class LocalRuntime implements Runtime {
 	}
 
 	/**
-	 * The git directory and its `refs/`, watched.
-	 *
-	 * The git directory itself, not `HEAD`: git replaces `HEAD` by writing a
-	 * temporary file and renaming it over the old one, and a watcher on the
-	 * file follows the inode that was renamed away. The directory sees the
+	 * The git directory itself is watched, not `HEAD`: git replaces `HEAD` by
+	 * writing a temporary file and renaming it over the old one, and a watcher on
+	 * the file follows the inode that was renamed away. The directory sees the
 	 * rename, and sees `packed-refs` too.
 	 */
 	async watchGitDirectory(
@@ -525,29 +460,21 @@ export class LocalRuntime implements Runtime {
 		};
 	}
 
-	/**
-	 * Nothing to install: this machine is the one the control socket is bound
-	 * on. The remote arm does the work; the seam is what lets a caller ask both
-	 * the same question.
-	 */
+	/** This machine is the one the control socket is bound on. */
 	async terminalLauncher(
 		_spec: TerminalLauncherSpec,
 	): Promise<TerminalLauncher> {
-		// No bin directory: `devhub` on this machine is the launcher the person
-		// installed on their own PATH, and DevHub does not get to put another
-		// one in front of it.
 		return {
 			unreachable: undefined,
 			binDirectory: undefined,
 		};
 	}
 
-	/** Already here: the port on this Mac is the port. See `Runtime.forwardLoopbackPort`. */
+	/** The port on this Mac is the port. */
 	forwardLoopbackPort(_port: number): Promise<LoopbackForward> {
 		return Promise.resolve({ to: undefined, close: () => Promise.resolve() });
 	}
 
-	/** Nothing is multiplexed to this Mac from this Mac. */
 	resumed(): void {
 		// Deliberately nothing: see `Runtime.resumed`.
 	}
@@ -579,21 +506,14 @@ export class LocalRuntime implements Runtime {
 	reading(): RuntimeReading {
 		return {
 			id: this.id,
-			// This machine is where main is running, so the question does not
-			// have a second answer.
 			connected: true,
 			masterPid: undefined,
 			medianRoundTripMs: this.#roundTrips.medianMs(),
 			reconcileIntervalMs: this.cadence.reconcileIntervalMs,
 			execsLastMinute: this.#roundTrips.lastMinute(),
-			// Nothing to multiplex: main is already on this machine.
 			muxSessionsHeld: 0,
 			muxSessionsWaiting: 0,
 			muxFallbacks: 0,
-			// Nothing, and that is the answer rather than a gap: a child of this
-			// process already inherits the environment DevHub imported from the
-			// login shell at startup (`loginEnvironment.ts`), so this machine adds
-			// none of its own on the way past.
 			loginEnvironmentNames: [],
 			lastFailure: this.#lastFailure,
 		};

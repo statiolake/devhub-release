@@ -1,7 +1,4 @@
-/**
- * `CTRL-A` / `CTRL-X`: decimal, negative, hex, binary, leading zeros and
- * counts. Visual `CTRL-A` and `g CTRL-A` are in `visualMisc.test.ts`.
- */
+/** Visual `CTRL-A` and `g CTRL-A` are in `visualMisc.test.ts`. */
 
 import { describe, expect, it } from "vitest";
 import { vim } from "../vim.testKit";

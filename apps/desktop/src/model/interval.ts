@@ -3,7 +3,6 @@
 import { DAY_MS, HOUR_MS, MINUTE_MS } from "./clock.js";
 import { InvariantViolation } from "./invariant.js";
 
-/** How long each unit is, by the letters it is written with. */
 export const UNIT_MS = {
   ms: 1,
   s: 1000,
@@ -12,14 +11,13 @@ export const UNIT_MS = {
   d: DAY_MS,
 } as const;
 
-/** One part of an interval: a number and its unit. */
 const PART = `(\\d+(?:\\.\\d+)?)(${Object.keys(UNIT_MS).join("|")})`;
 const WHOLE = new RegExp(`^(?:${PART})+$`, "u");
 const PARTS = new RegExp(PART, "gu");
 
 /**
- * `90s`, `5m`, `1h30m`, `1.5h` as whole milliseconds; undefined when it is none of
- * those. Bare numbers are refused: a unit is what makes `5` mean something.
+ * Whole milliseconds; undefined when it is none. Bare numbers are refused: a
+ * unit is what makes `5` mean something.
  */
 export function parseInterval(text: string): number | undefined {
   const trimmed = text.trim();
@@ -40,7 +38,6 @@ export function settledInterval(text: string): number {
   return ms;
 }
 
-/** The longest an interval of the settings may be. */
 export const LONGEST_INTERVAL_MS = 7 * DAY_MS;
 
 export function intervalProblem(text: string, minimumMs: number): boolean {
@@ -48,7 +45,6 @@ export function intervalProblem(text: string, minimumMs: number): boolean {
   return ms === undefined || ms < minimumMs || ms > LONGEST_INTERVAL_MS;
 }
 
-/** `90s`, `5m`, `1h30m`: an interval as a person writes one. */
 export function formatInterval(ms: number): string {
   if (ms % 1000 !== 0) return `${String(ms)}ms`;
   let seconds = ms / 1000;

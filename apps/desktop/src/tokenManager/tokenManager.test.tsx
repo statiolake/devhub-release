@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The Token Manager page: the totals, the table sorted and folded, the range
- * and the grouping — drawn from a report, asked for again while visible.
- */
-
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -141,7 +136,7 @@ describe("the Token Manager", () => {
       screen.getByRole("columnheader", { name: "見積もり費用" }),
     ).toHaveAttribute("aria-sort", "descending");
     expect(
-      screen.getByText(/Claude プランではこの額は請求されず/u),
+      screen.getByText(/Claude プランではこの額は請求されない/u),
     ).toBeInTheDocument();
     expect(screen.getAllByText("$0.07").length).toBeGreaterThan(0);
     // Codex's model has no price: said so, and the total marked as without it.

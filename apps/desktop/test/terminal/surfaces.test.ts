@@ -1,18 +1,7 @@
 /**
- * The difference between putting a terminal down and ending it.
- *
- * DevHub has two ways to stop showing a terminal and they must not be
- * confused, because only one of them destroys work. Detaching lets go of the
- * client: the page went away, the surface was swapped, or DevHub is quitting.
- * Closing ends the Workspace's terminal PTYs: the person closed that
- * particular workspace (`main/pane/treeLayout.ts`, `endWorkspaceTerminals`,
- * held in `treeLayout.test.ts`).
- *
- * The whole of that distinction is whether the runtime is reached at all. A
- * detach touches clients and nothing else; there is no route from it to a
- * kill. That is what makes "quitting DevHub leaves your work
- * running" a property of the code's shape rather than a promise in a comment,
- * and it is what these tests hold in place.
+ * Detaching lets go of the client; closing ends the Workspace's terminal PTYs
+ * (`main/pane/treeLayout.ts`, held in `treeLayout.test.ts`). There is no route
+ * from a detach to a kill.
  */
 
 import { describe, expect, it, vi } from "vitest";
@@ -28,7 +17,6 @@ import { APP_ERROR_SUMMARY } from "../../src/model/failureCatalogue";
 import { fakeOf } from "../../src/model/fake.testKit";
 import type { Answers } from "../../src/model/fake.testKit";
 
-/** The surfaces over `attachments`, and the way they reach a machine's runtime. */
 function surfacesWith(attachments: Answers<AttachmentManager>) {
   const runtimeFor = vi.fn<() => Promise<TmuxTerminalRuntime>>();
   const surfaces = new TerminalSurfaces({
@@ -40,10 +28,8 @@ function surfacesWith(attachments: Answers<AttachmentManager>) {
 
 describe("letting go of a terminal", () => {
   it("detaches every client and asks the runtime for nothing", () => {
-    // This is the quit path. The shutdown's "detach the terminals" step
-    // (`shell/lifecycle.ts`, the terminal service's `dispose`) calls exactly this, and
-    // if it could reach the runtime, quitting DevHub would end the sessions
-    // that are the entire reason the runtime exists.
+    // The quit path (`shell/lifecycle.ts`, the terminal service's `dispose`): could it
+    // reach the runtime, quitting DevHub could end the sessions.
     const detachAll = vi.fn();
     const { surfaces, runtimeFor } = surfacesWith({ detachAll });
 
@@ -65,15 +51,8 @@ describe("letting go of a terminal", () => {
 });
 
 /**
- * What a failure is *called* when it reaches a person.
- *
- * This is the one place a provider-level reason becomes the wire's vocabulary,
- * so it is the one place a condition can be given the wrong name — and a wrong
- * name here is expensive in a way a wrong message usually is not. Somebody told
- * "the terminal runtime is unavailable" goes and looks at tmux. If what
- * actually happened is that their worktree folder was removed, or that a
- * command ran out of its three seconds while the runtime answered every other
- * one, they are looking in a place where nothing is wrong.
+ * A wrong name sends the person to look where nothing is wrong: at tmux, when
+ * their worktree's folder was removed or one command ran out of its time.
  */
 describe("naming a runtime failure for the person who reads it", () => {
   it("blames the folder, not the runtime, when the root is gone", () => {
@@ -86,10 +65,8 @@ describe("naming a runtime failure for the person who reads it", () => {
   });
 
   /**
-   * Removing a worktree deletes the folder before the workspace it held is
-   * closed, so for a moment the workspace is open and its root is not there.
-   * A terminal operation landing in that window is what produced the report:
-   * an error, on a close that worked, naming the runtime.
+   * Removing a worktree deletes the folder before the Workspace it held is
+   * closed, so for a moment the Workspace is open and its root is not there.
    */
   it("does not call a missing folder an unavailable runtime", () => {
     expect(terminalFailureFromPort(portFailure("root_missing")).code).not.toBe(
@@ -113,8 +90,8 @@ describe("naming a runtime failure for the person who reads it", () => {
   });
 
   /**
-   * A socket tmux cannot use is drawn under its own title, never as a
-   * conflict: there was no server on the other end to be another DevHub's.
+   * Never a conflict: there was no server on the other end to be another
+   * DevHub's.
    */
   it("gives a socket tmux cannot use its own title, and calls it the runtime not being there", () => {
     const tooLong = portFailure("socket_path_too_long", {
@@ -139,7 +116,7 @@ describe("naming a runtime failure for the person who reads it", () => {
     }
   });
 
-  /** Unchanged, and the reason lifecycle code can still tell an abort apart. */
+  /** Lifecycle code tells an abort apart by it. */
   it("still reports a cancelled operation as a stale target", () => {
     expect(terminalFailureFromPort(portFailure("cancelled")).code).toBe(
       "stale_target",

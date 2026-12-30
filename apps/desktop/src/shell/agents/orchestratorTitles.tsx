@@ -1,14 +1,15 @@
 /**
- * What the Orchestrator screen names things by: a task, a question, an
- * Issue or a pull request by its title, the id small beside it — 「オーケ
- * ストレーター開いてポップアップとか見たときそいつのタイトル表示して」.
- * One index per board (the tasks' own Issues and pull requests, as DevHub
- * last read them, and each gate condition's item, `GateWire`), built once
- * for that board and shared by every place that names something.
+ * What the Orchestrator's board names things by: a title, the id small beside
+ * it. One index per board, built once and shared by every place that names
+ * something.
  */
-import type { TaskId, EscalationId } from "../../model/orchestrationIds";
+import type {
+  EscalationNumber,
+  TaskNumber,
+} from "../../model/orchestrationNumbers.js";
 import {
   linkId,
+  isItemRead,
   itemId,
   type GitHubItemId,
   type NamedItem,
@@ -21,8 +22,8 @@ import { useAgentsPartIfAny } from "./AgentsContext";
 import { cardItemsOf } from "../../model/tasks.js";
 
 export interface BoardTitles {
-  task(id: TaskId): string | undefined;
-  escalation(id: EscalationId): string | undefined;
+  task(number: TaskNumber): string | undefined;
+  escalation(number: EscalationNumber): string | undefined;
   item(url: string): NamedItem | undefined;
 }
 
@@ -40,34 +41,32 @@ export function boardTitles(
   if (board === undefined) return NONE;
   const known = built.get(board);
   if (known !== undefined) return known;
-  const tasks = new Map<TaskId, string>();
-  const escalations = new Map<EscalationId, string>();
+  const tasks = new Map<TaskNumber, string>();
+  const escalations = new Map<EscalationNumber, string>();
   const items = new Map<GitHubItemId, NamedItem>();
   for (const gate of board.plan.gates)
     for (const { item } of gate.conditions)
       if (item !== undefined) items.set(itemId(item), item);
   for (const task of board.tasks) {
-    tasks.set(task.id, task.title);
-    for (const one of task.escalations) escalations.set(one.id, one.title);
+    tasks.set(task.number, task.title);
+    for (const one of task.escalations) escalations.set(one.number, one.title);
     for (const item of cardItemsOf(task))
-      if (item.state !== undefined || !items.has(itemId(item)))
+      if (isItemRead(item) || !items.has(itemId(item)))
         items.set(itemId(item), item);
   }
   const titles: BoardTitles = {
-    task: (id) => tasks.get(id),
-    escalation: (id) => escalations.get(id),
+    task: (number) => tasks.get(number),
+    escalation: (number) => escalations.get(number),
     item: (url) => items.get(linkId(url)),
   };
   built.set(board, titles);
   return titles;
 }
 
-/** The board's titles: one index per board, whoever asks. */
 export function useBoardTitles(): BoardTitles {
   return boardTitles(useAgentsPartIfAny("board"));
 }
 
-/** In a list: 「title (id)」, or the id alone when the title is unknown. */
 export function Titled({
   title,
   id,
@@ -85,13 +84,13 @@ export function Titled({
   );
 }
 
-/** The ids `text` names that the board has a title for, with it, in order. */
+/** The ids `text` names that the board has a title for, in order. */
 function named(text: string, titles: BoardTitles) {
   return sigilSpans(text).flatMap((span) => {
     const title =
       span.kind === "escalation"
-        ? titles.escalation(span.id)
-        : titles.task(span.id);
+        ? titles.escalation(span.number)
+        : titles.task(span.number);
     return title === undefined ? [] : [{ ...span, title }];
   });
 }

@@ -1,5 +1,3 @@
-/** What a conversation is made of in a test (`ConversationPorts`): of a port the test is not about, one that does nothing. */
-
 import { SYSTEM_CLOCK } from "../../../model/clock.js";
 import type { AsidePorts } from "./aside.js";
 import {
@@ -13,19 +11,16 @@ import { RESUME_OFF } from "./limitResume.testKit.js";
 import { SLEEP_OFF } from "./sleepPlan.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 
-/** A conversation that keeps its held messages nowhere but in memory: a test's. */
 export const HELD_IN_MEMORY: HeldKeeping = {
 	kept: [],
 	keep: () => Promise.resolve(),
 };
 
-/** Where nothing can start one: a conversation made with no way to. */
 export const NO_FORK: AsidePorts = {
 	fork: () =>
 		Promise.reject(new Error("this conversation was given no way to fork")),
 };
 
-/** For a conversation nothing asks for a goal: none can be started. */
 export const NO_GOAL_JUDGE: GoalJudge = {
 	ready: () =>
 		Promise.reject(new Error("this conversation was given nobody to judge")),

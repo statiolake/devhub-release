@@ -1,8 +1,10 @@
-/** Events, and a dispatcher with what it sent, for the tests of both. */
-
-import type { AgentId } from "../../model/ids.js";
-import { anAgentId } from "../../model/ids.testKit.js";
-import { taskId, type GateId } from "../../model/orchestrationIds.js";
+import type { AgentId, GateId } from "../../model/ids.js";
+import {
+	anAgentId,
+	aTaskId,
+	aTaskNumber,
+	numberOf,
+} from "../../model/ids.testKit.js";
 import { dispatcherIn } from "./events.fixture.js";
 import { DEFAULT_ORCHESTRATOR } from "../../model/config.testKit.js";
 import type { OrchestratorEvent, StateEvent } from "./events.js";
@@ -30,7 +32,11 @@ export function needsActionTask(): OrchestratorEvent {
 	};
 }
 
-export const TASK = { id: taskId(7), title: "ログイン修正" };
+export const TASK = {
+	id: aTaskId(7),
+	number: aTaskNumber(7),
+	title: "ログイン修正",
+};
 
 export function world(
 	options: {
@@ -38,8 +44,6 @@ export function world(
 		event_prompt?: string;
 		init_prompt?: string;
 		interval?: string;
-		/** `state_resend`; absent: off. */
-		resend?: string;
 		orchestrator?: () => AgentId | undefined;
 		mode?: "full" | "saving" | "off";
 		/** Offered each delivery first (a fork); true: it took it. */
@@ -59,7 +63,6 @@ export function world(
 			init_prompt: options.init_prompt,
 			permissions: [],
 			events: options.events ?? DEFAULT_ORCHESTRATOR.events,
-			...(options.resend === undefined ? {} : { state_resend: options.resend }),
 		}),
 		deliver: (_agent, text) => {
 			sent.push(text);
@@ -88,7 +91,7 @@ export function gateCheck(
 	return {
 		type: "gate.check",
 		text,
-		conditions: gates.map(({ id, line = `gate=${String(id)}` }) => ({
+		conditions: gates.map(({ id, line = `gate=${String(numberOf(id))}` }) => ({
 			subject: { kind: "gate", id },
 			kind: "gate_check",
 			marks: 0,

@@ -10,28 +10,17 @@ import { joinPath, stripSlashes, isPartName } from "./pathNames.js";
 /**
  * What a person means when they name a repository, and what it is called on
  * disk once it is cloned.
- *
- * Both sides need this answer and they must agree: the sheet shows the person
- * where the clone is going to land before they press the button, and main
- * clones into exactly that directory. Two implementations of "the name at the
- * end of a URL" would differ on the first URL neither author thought about,
- * and the sheet would then be a lie rather than a preview.
- *
- * Nothing here touches the filesystem: it is a rule about a string, so it runs
- * as happily in the window as in main.
  */
 
 /**
- * The directory `git clone <url>` would create, or nothing when the URL says
- * no name at all — which is how the sheet knows there is nothing to preview
- * and nothing worth sending.
+ * The directory `git clone <url>` would create; undefined when the URL says no
+ * name.
  */
 export function cloneDirectoryName(url: string): string | undefined {
   const trimmed = url.trim();
   if (trimmed.length === 0) return undefined;
-  // `scp`-style remotes (`git@host:owner/repo.git`) have no scheme to strip and
-  // a colon where a URL would have a slash; both forms end in the same thing,
-  // which is all this needs.
+  // An scp-style remote (`git@host:owner/repo.git`) has a colon where a URL has
+  // a slash.
   const withoutTrailingSlashes = withoutQuery(trimmed).replace(/[/\\]+$/u, "");
   const last = withoutTrailingSlashes.split(/[/\\:]/u).at(-1) ?? "";
   const name = withoutGitSuffix(last);
@@ -40,13 +29,8 @@ export function cloneDirectoryName(url: string): string | undefined {
 }
 
 /**
- * Where a folder typed as `name` goes, with `parent` the folder offered.
- *
- * A name that is already a path from the root *is* the answer, and joining it
- * onto anything would be nonsense — `/projects//tmp/thing` names nowhere. This
- * is the rule every path library has, and it is here because somebody who
- * types an absolute path into the workspace picker and then asks for a new
- * project has said exactly where they want it.
+ * Where a folder typed as `name` goes, with `parent` the folder offered: a path
+ * from the root is the answer by itself.
  */
 export function typedIn(parent: string, name: string): string {
   if (name.startsWith("/") || name.startsWith("~")) return name;
@@ -54,21 +38,14 @@ export function typedIn(parent: string, name: string): string {
 }
 
 /**
- * Who this machine is signed in to GitHub as, or why DevHub cannot say.
- *
- * Three states, not two, for the same reason the token has three: "not signed
- * in" and "DevHub has not asked yet" lead to different sentences, and a person
- * told the wrong one goes looking for the wrong problem.
+ * `pending` is not `unknown`: DevHub has not been told yet, and a person told
+ * "not signed in" would look for the wrong problem.
  */
 export type CloneLogin = GitHubLogin | { readonly kind: "pending" };
 
 /**
- * What is going to be cloned, or why that cannot be said yet.
- *
- * There is no third answer. The line under the field and the call that does the
- * cloning read the same value, so the preview cannot describe one thing while
- * the button does another — which is the whole reason this is a value rather
- * than two functions that happen to agree today.
+ * One value for the line under the field and for the call that clones, so that
+ * the preview cannot describe one thing while the button does another.
  */
 export type CloneTarget =
   | { readonly kind: "clone"; readonly url: string; readonly name: string }
@@ -79,14 +56,6 @@ const HAS_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//u;
 /** `git@github.com:owner/repo.git`: scp's shape, which git takes as a remote. */
 const SCP_REMOTE = /^[^/\s@]+@[^/\s:]+:/u;
 
-/**
- * A repository on GitHub, by its owner and name.
- *
- * Exported because the Issue wizard clones a repository it already knows the
- * owner and name of, and it must build the same URL as a person who typed
- * `owner/name` into the Clone sheet. Two places composing a github.com URL by
- * hand is exactly how the two would come to disagree about the `.git` suffix.
- */
 export function githubCloneTarget({
   owner,
   repository,
@@ -107,18 +76,9 @@ export function githubCloneTarget({
 }
 
 /**
- * What `git clone` is going to be handed, read the way `gh repo clone` reads
- * it: a bare name is the person's own repository, one slash is `owner/name` on
- * GitHub, and anything that names its own transport is taken as written.
- *
- * The three rules are here, once, because both places that clone — the Clone
- * Project sheet and the Issue wizard — must agree about what a person typed,
- * and because the rule is about a string and belongs nowhere near a process.
- *
- * A bare name is the one form that needs something DevHub has to go and ask
- * for, so it is also the one form that can fail to be readable through no fault
- * of the typing. That failure is answered here, in words, rather than by
- * quietly cloning `github.com/undefined/name`.
+ * What `git clone` is handed, read the way `gh repo clone` reads it: a bare
+ * name is the person's own repository, one slash is `owner/name` on GitHub, and
+ * anything that names its own transport is taken as written.
  */
 export function cloneTarget(typed: string, login: CloneLogin): CloneTarget {
   const trimmed = typed.trim();
@@ -155,8 +115,6 @@ export function cloneTarget(typed: string, login: CloneLogin): CloneTarget {
     };
   }
 
-  // A bare name: this person's own repository, which means knowing who they
-  // are. Saying so beats cloning something they did not name.
   const repository = segments[0] ?? "";
   switch (login.kind) {
     case "pending":

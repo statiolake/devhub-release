@@ -3,20 +3,37 @@
  * and how one ends.
  */
 
+import type { TypedNode } from "../../../../model/tellArguments.js";
 import { MEMBER_ROLE } from "../../../orchestrator/sessionContext.js";
-import { expectationOf } from "../../../../model/plan.js";
-import { checkPullUrl } from "../../../../model/tasks.js";
-import { DONE_YES } from "../../../../model/escalationKinds.js";
-import { openEscalations } from "../../../../ipc/boardReading.js";
-import { type TaskTold } from "../../../../ipc/orchestratorBoard.js";
-import { cardOf } from "../../../../model/verbCards.js";
-import { closedKept } from "../../../../model/archive.js";
 import {
-	taskTag,
-	taskMark,
+	expectationOf,
+	type NodeRef,
+	type PlanEdge,
+} from "../../../../model/plan.js";
+import { checkPullUrl, type Task } from "../../../../model/tasks.js";
+import {
+	CLOSES_UNASKED,
+	DONE_CLOSES,
+} from "../../../../model/escalationKinds.js";
+import { openEscalations } from "../../../../ipc/boardReading.js";
+import {
+	type TaskTold,
+	type TaskWire,
+} from "../../../../ipc/orchestratorBoard.js";
+import {
+	cardOf,
+	GONE_WITH_THE_TASK,
+	CLOSES_AT_ONCE,
+	BRANCH_STAYS,
+} from "../../../../model/verbCards.js";
+import { closedKept } from "../../../../model/archive.js";
+import type { TaskId } from "../../../../model/ids.js";
+import {
 	gateMark,
-	type TaskId,
-} from "../../../../model/orchestrationIds.js";
+	taskMark,
+	type TaskNumber,
+	taskTag,
+} from "../../../../model/orchestrationNumbers.js";
 import { isCardOf } from "../../../../model/cardTree.js";
 import { checkMarkdown } from "../../../../model/escalationChecks.js";
 import {
@@ -27,16 +44,8 @@ import {
 	countsWords,
 	NO_OPEN_TASKS,
 } from "../words/plan.js";
-import {
-	isTaskRef,
-	type NodeRef,
-	type PlanEdge,
-	edgeWords,
-	gateRef,
-	taskRef,
-} from "../../../../model/plan.js";
 import { escalationTold } from "../../../orchestrator/boardWire.js";
-import { escalationRef } from "../../../../model/raised.js";
+import { escalationTag } from "../../../../model/raised.js";
 import type { TellPorts, TellClock, TellAnswer } from "../ports.js";
 import type { VerbTable, TellCall } from "../call.js";
 import {
@@ -47,8 +56,8 @@ import {
 	cleanupWords,
 	taskDetailLines,
 } from "../words/task.js";
-import type { Task } from "../../../../model/tasks.js";
-import { edgesChange, tasksOfSets } from "../edges.js";
+import { edgesChange, type EdgesPlace, tasksOfSets } from "../edges.js";
+import { idsOf } from "../subjects.js";
 import { whenWords } from "../words/time.js";
 import {
 	type GitHubItem,
@@ -58,21 +67,26 @@ import {
 import { Refusal } from "../../../../model/refusal.js";
 import { checkedLinks } from "./link.js";
 import {
-	labelsFor,
 	attachedWords,
 	escalationLines,
 	editableUntilThen,
+	OUT_AT_TURNS_END,
 } from "../words/escalation.js";
-import { visualRule } from "../../../../model/escalationVisuals.js";
-import type { TellCommand, TaskOrderVerb } from "../command.js";
-import { priorityWords } from "../../../../model/priority.js";
-import { type Satisfier, parseSatisfier } from "../../../../model/gateTerms.js";
+import type { TellCommand, TaskOrderVerb, TypedPlace } from "../command.js";
+import {
+	type PriorityPlace,
+	priorityWords,
+} from "../../../../model/priority.js";
+import {
+	type Satisfier,
+	parseSatisfier,
+	type GateTerm,
+} from "../../../../model/gateTerms.js";
 import { closedAnswer } from "../words/closed.js";
 import { pastTroubleLine, troubleLines } from "../words/trouble.js";
 import { boundAgentOf, boundAgentId } from "../taskAgents.js";
 import { permitOverAgent } from "../othersAgents.js";
-import { attachedFiles, withPictures } from "./escalation.js";
-import type { GateTerm } from "../../../../model/gateTerms.js";
+import { attachedFiles, reportOf } from "./escalation.js";
 import { gateReconsiderWords } from "../gateReconsider.js";
 import type { TellCaller } from "../caller.js";
 import type { CardRead } from "../../../orchestrator/cardReads.js";
@@ -88,7 +102,6 @@ type Ports = Pick<
 	| "escalationFolders"
 >;
 
-/** The item typed as `url`, to be read; what is none is refused by the verb. */
 const itemsAt = (url: string): readonly GitHubItem[] => {
 	const item = parseGitHubItemUrl(url);
 	return item === undefined ? [] : [item];
@@ -127,44 +140,55 @@ export function taskVerbs(
 	| "task-workflow-enter"
 	| "task-list"
 > {
-	/** `task after` and `task before`: the edges put in or taken out, and where the task stands with them. */
 	const placed = (
 		command: Extract<TellCommand, { verb: TaskOrderVerb }>,
 		call: TellCall,
 	): TellAnswer => {
-		ports.taskStore.editEdges(
-			edgesChange(command, (id) => after(call, id)),
-			clock.now(),
-		);
-		const task = said(call.task(command.id));
+		ports.taskStore.editEdges(edgesChange(command, placeIn(call)), clock.now());
+		return stands(said(call.task(command.id)));
+	};
+	const linesOf = (task: TaskWire): readonly string[] => [
+		taskLine(task),
+		...planLines(task, clock.now()),
+	];
+	const stands = (task: TaskWire): TellAnswer => ({
+		message: linesOf(task).join("\n"),
+		data: task,
+	});
+	const withCards = (task: TaskWire): TellAnswer => ({
+		message: `${taskLine(task)}${cardTreeWords(task)}`,
+		data: task,
+	});
+	const placeIn = (call: TellCall): EdgesPlace => {
+		const plan = ports.orchestrator.tasks.plan();
 		return {
-			message: [taskLine(task), ...planLines(task, clock.now())].join("\n"),
-			data: task,
+			node: (typed) => call.node(typed),
+			after: (ref) => plan.preds(ref),
 		};
 	};
-	/** What stands right before task `id`, which is one there. */
-	const after = (call: TellCall, id: TaskId): readonly NodeRef[] =>
-		ports.orchestrator.tasks.plan().preds(taskRef(call.task(id).id));
-	/** A task as an answer says it: `task`, after what was done to it. */
 	const said = (task: Task) => ports.orchestrator.board.taskWire(task);
 	return {
 		"task-new": (command, call) => newTask(ports, clock, call, command),
-		"task-edit": (command) => editTask(ports, clock, command),
-		"task-deadline": (command) => {
-			const task = said(
-				ports.taskStore.setDeadline(command.id, command.at, clock.now()),
-			);
-			return {
-				message: [taskLine(task), ...planLines(task, clock.now())].join("\n"),
-				data: task,
-			};
-		},
+		"task-edit": (command, call) => editTask(ports, clock, call, command),
+		"task-deadline": (command, call) =>
+			stands(
+				said(
+					ports.taskStore.setDeadline(
+						call.task(command.id).id,
+						command.at,
+						clock.now(),
+					),
+				),
+			),
 		"task-after": placed,
 		"task-before": placed,
 		"task-deps-set": (command, call) => {
-			const { add, remove } = edgesChange(command, (id) => after(call, id));
+			const { add, remove } = edgesChange(command, placeIn(call));
 			ports.taskStore.editEdges({ add, remove }, clock.now());
-			const words = (edges: readonly PlanEdge[]) => edges.map(edgeWords);
+			const plan = ports.orchestrator.tasks.plan();
+			const words = (edges: readonly PlanEdge[]) =>
+				edges.map((edge) => plan.edgeWords(edge));
+			const tasks = command.sets.map((one) => said(call.task(one.id)));
 			return {
 				message: [
 					add.length === 0 && remove.length === 0
@@ -173,12 +197,9 @@ export function taskVerbs(
 								...words(add).map((one) => `+ ${one}`),
 								...words(remove).map((one) => `- ${one}`),
 							].join(", ")}。`,
-					...command.sets.flatMap((one) => {
-						const task = said(call.task(one.id));
-						return [taskLine(task), ...planLines(task, clock.now())];
-					}),
+					...tasks.flatMap(linesOf),
 				].join("\n"),
-				data: command.sets.map((one) => said(call.task(one.id))),
+				data: tasks,
 			};
 		},
 		"task-plan": () => planAnswer(ports, clock),
@@ -189,34 +210,42 @@ export function taskVerbs(
 					conditions: command.until,
 					by:
 						command.by === undefined ? undefined : satisfier(call, command.by),
-					before: command.before,
-					...(command.after === undefined ? {} : { after: command.after }),
+					before: nodesOf(call, command.before),
+					...(command.after === undefined
+						? {}
+						: { after: nodesOf(call, command.after) }),
 					...(command.note === undefined ? {} : { note: command.note }),
 					...(expect === undefined ? {} : { expect }),
 				}),
 			);
-			// Made on an item already closed: met at once, and nothing is
-			// waited for (a gate never watches a closed item).
+			// Made on an item already closed.
 			const met = ports.orchestrator.gates.gateMetHow(gate.id);
 			if (met !== undefined) return metAtOnce("作りました", gate, met);
 			return { message: `作りました: ${gateLine(gate)}`, data: gate };
 		},
-		"task-gate-pass": (command) => {
+		"task-gate-pass": (command, call) => {
 			const gate = ports.orchestrator.board.gateWire(
-				ports.orchestrator.gates.passGate(command.id, command.note),
+				ports.orchestrator.gates.passGate(
+					call.gate(command.id).id,
+					command.note,
+				),
 			);
 			return { message: `満たされました: ${gateLine(gate)}`, data: gate };
 		},
-		"task-priority": (command) => {
-			ports.orchestrator.tasks.setPriorityOrder(command.order);
+		"task-priority": (command, call) => {
+			const order = command.order.map((number) => call.task(number).id);
+			ports.orchestrator.tasks.setPriorityOrder(order);
 			return {
 				message: `優先度順: ${command.order.map(taskMark).join(" → ")}。`,
-				data: { order: command.order, run: ports.orchestrator.board.planRun() },
+				data: { order, run: ports.orchestrator.board.planRun() },
 			};
 		},
-		"task-gate-wait": (command) => {
+		"task-gate-wait": (command, call) => {
 			const gate = ports.orchestrator.board.gateWire(
-				ports.orchestrator.gates.waitGate(command.id, command.note),
+				ports.orchestrator.gates.waitGate(
+					call.gate(command.id).id,
+					command.note,
+				),
 			);
 			return {
 				message: `確かめましたが、まだ満たされていません: ${gateLine(gate)}。${gate.check?.nextAt === undefined ? "" : `次の確認は ${whenWords(gate.check.nextAt, clock.now())} です。`}`,
@@ -226,7 +255,7 @@ export function taskVerbs(
 		"task-gate-edit": (command, call) => {
 			const expect = expectationOf(command);
 			const gate = ports.orchestrator.board.gateWire(
-				ports.orchestrator.gates.editGate(command.id, {
+				ports.orchestrator.gates.editGate(call.gate(command.id).id, {
 					...(command.until === undefined ? {} : { until: command.until }),
 					...(command.by === undefined
 						? {}
@@ -235,7 +264,6 @@ export function taskVerbs(
 					...(expect === undefined ? {} : { expect }),
 				}),
 			);
-			// New conditions already true: met at once, as a new gate's.
 			const met =
 				command.until === undefined
 					? undefined
@@ -243,8 +271,8 @@ export function taskVerbs(
 			if (met !== undefined) return metAtOnce("直しました", gate, met);
 			return { message: gateLine(gate), data: gate };
 		},
-		"task-gate-remove": (command) => {
-			ports.orchestrator.gates.removeGate(command.id);
+		"task-gate-remove": (command, call) => {
+			ports.orchestrator.gates.removeGate(call.gate(command.id).id);
 			return {
 				message: `${gateMark(command.id)} とその辺を外しました。`,
 				data: { id: command.id },
@@ -252,8 +280,6 @@ export function taskVerbs(
 		},
 		"task-link": (command, call) => {
 			const task = call.task(command.id);
-			// An Issue: a task's Issue is set when it is made, never after
-			// (a named wrong turn, `model/decoys.ts`).
 			const item = ports.taskStore.presentItem(
 				parseGitHubItemUrl(command.url) ?? checkPullUrl(command.url),
 			);
@@ -272,26 +298,19 @@ export function taskVerbs(
 					}),
 				);
 			}
-			const linked = said(
-				ports.taskStore.linkPull(command.id, item, clock.now()),
+			return withCards(
+				said(ports.taskStore.linkPull(task.id, item, clock.now())),
 			);
-			return {
-				message: `${taskLine(linked)}${cardTreeWords(linked)}`,
-				data: linked,
-			};
 		},
-		"task-unlink": (command) => {
-			const unlinked = said(
-				ports.orchestrator.tasks.unlinkPull(
-					command.id,
-					checkPullUrl(command.url),
+		"task-unlink": (command, call) =>
+			withCards(
+				said(
+					ports.orchestrator.tasks.unlinkPull(
+						call.task(command.id).id,
+						checkPullUrl(command.url),
+					),
 				),
-			);
-			return {
-				message: `${taskLine(unlinked)}${cardTreeWords(unlinked)}`,
-				data: unlinked,
-			};
-		},
+			),
 		"task-bind": async (command, call) => {
 			const agent = call.agent(command.agent);
 			// A task's close and drop end its agents.
@@ -303,13 +322,14 @@ export function taskVerbs(
 					`エージェント${names}を ${taskMark(command.id)} に付ける (タスクを閉じるか外すと、一緒に終わる)`,
 			);
 			const task = said(
-				ports.orchestrator.tasks.bindTask(command.id, agent.id),
+				ports.orchestrator.tasks.bindTask(call.task(command.id).id, agent.id),
 			);
 			return withAgents(task);
 		},
 		"task-unbind": (command, call) => {
-			const id = boundAgentOf(ports, call, command.id, command.agent);
-			const task = said(ports.taskStore.unbind(command.id, id, clock.now()));
+			const on = call.task(command.id);
+			const id = boundAgentOf(ports, on, command.agent);
+			const task = said(ports.taskStore.unbind(on.id, id, clock.now()));
 			return withAgents(task);
 		},
 		"task-done": async (command, call) => {
@@ -322,27 +342,16 @@ export function taskVerbs(
 			);
 			const attachments = attachedFiles(command.attachments);
 			const context = call.sessionContext();
-			const done = await ports.orchestrator.endings.finishTask(command.id, {
+			const ending = call.task(command.id);
+			const done = await ports.orchestrator.endings.finishTask(ending.id, {
 				...(command.title === undefined ? {} : { title: command.title }),
-				markdown: withPictures(
-					ports,
-					command.body,
-					ports.orchestrator.escalations.nextEscalationId(),
-					call.task(command.id),
-					attachments,
-				),
-				links,
-				...labelsFor(command.links, links, command.linkLabels),
+				...reportOf(ports, call, command, ending, links, attachments),
 				...(context?.role === MEMBER_ROLE && call.caller?.agentId !== undefined
 					? { agentId: call.caller.agentId }
 					: {}),
 				...(command.agent === undefined
 					? {}
-					: { contact: boundAgentId(ports, call, command.id, command.agent) }),
-				...(call.caller?.agentId === undefined
-					? {}
-					: { raisedBy: call.caller.agentId }),
-				visual: visualRule(command.noVisualAppropriate === true),
+					: { contact: boundAgentId(ports, call, ending, command.agent) }),
 			});
 			if ("already" in done)
 				return {
@@ -357,20 +366,21 @@ export function taskVerbs(
 				return {
 					message:
 						done.unconfirmed === undefined
-							? `${taskTag(closed)}をすぐに閉じました (使い捨てや追跡のタスクはマスターの作業項目ではありません)。${CLEANUP_SCOPE}`
-							: `${taskTag(closed)}を完了のエスカレーションなしですぐに閉じました。ワークフローの状態 (${done.unconfirmed.state}) が done = "${done.unconfirmed.done}" なので、そこでの task done はマスターが確かめません。${CLEANUP_SCOPE}`,
+							? `${taskTag(closed)}を閉じました (${CLOSES_AT_ONCE}: マスターの作業項目ではない)。${CLEANUP_SCOPE}`
+							: `${taskTag(closed)}を閉じました (ワークフローの状態 (${done.unconfirmed.state}) が done = "${done.unconfirmed.done}" なので、${CLOSES_UNASKED})。${CLEANUP_SCOPE}`,
 					data: closedKept(closed),
 				};
 			}
 			return {
-				message: `完了を報告しました: ${escalationRef(done.escalation.id)}「${done.escalation.title}」が ${taskMark(command.id)} の完了の下書きです。あなたの番が終わると (タスクにほかのエスカレーションが出ていなければ) マスターのボードに出て、マスターの「${DONE_YES}」でタスクが閉じます (エージェントは止まり、ワークツリーは消えます)。${editableUntilThen(done.escalation.id)}コミットしていない・push していない変更を残さないでください。${attachedWords(attachments)}${done.note === undefined ? "" : `\n${done.note} 完了の報告の先頭にこれを書いて、マスターに上げます。工程を進める作業が残っているなら、続けてください。`}${dropped.length === 0 ? "" : `\n${dropped.join("\n")}`}`,
+				message: `完了を報告しました: ${escalationTag(done.escalation)}が ${taskMark(command.id)} の完了の下書きです。${OUT_AT_TURNS_END} マスターのボードに出ます (${DONE_CLOSES}。${GONE_WITH_THE_TASK})。${editableUntilThen(done.escalation.number)}コミットしていない・push していない変更を残さないでください。${attachedWords(attachments)}${done.note === undefined ? "" : `\n${done.note} 完了の報告の先頭にこれを書いて、マスターに上げます。工程を進める作業が残っているなら、続けてください。`}${dropped.length === 0 ? "" : `\n${dropped.join("\n")}`}`,
 				data: escalationTold(done.escalation),
 			};
 		},
 		"task-drop": async (command, call) => {
 			const { board } = ports.orchestrator;
-			const line = taskLine(board.taskRef(call.task(command.id)));
-			const dropped = await ports.orchestrator.endings.dropTask(command.id);
+			const task = call.task(command.id);
+			const line = taskLine(board.taskRef(task));
+			const dropped = await ports.orchestrator.endings.dropTask(task.id);
 			return {
 				message: `${line} を外しました (完了ではなく、マスターには何も伝えていません)。${cleanupWords(dropped.steps)}`,
 				data: dropped.steps === undefined ? null : { steps: dropped.steps },
@@ -378,20 +388,21 @@ export function taskVerbs(
 		},
 		"task-cleanup": async (command, call) => {
 			const { board } = ports.orchestrator;
-			const line = taskLine(board.taskRef(call.task(command.id)));
+			const task = call.task(command.id);
+			const line = taskLine(board.taskRef(task));
 			const what = await ports.orchestrator.endings.cleanupTask(
-				command.id,
+				task.id,
 				command.discard,
 			);
 			return {
-				message: `${line} を${what === "完了" ? "閉じました" : "外しました"}。${command.discard ? "残っていた変更は捨てました (ブランチとそのコミットは残っています)。" : ""}${CLEANUP_SCOPE}`,
+				message: `${line} を${what === "完了" ? "閉じました" : "外しました"}。${command.discard ? `残っていた変更は捨てました (${BRANCH_STAYS})。` : ""}${CLEANUP_SCOPE}`,
 				data: null,
 			};
 		},
 		"task-show": (command, call) => showTask(ports, clock, call, command.id),
-		"task-workflow-enter": async (command) => {
+		"task-workflow-enter": async (command, call) => {
 			const state = await ports.orchestrator.moves.enterWorkflow(
-				command.id,
+				call.task(command.id).id,
 				command.state,
 				command.project,
 			);
@@ -411,12 +422,18 @@ async function newTask(
 		{
 			title: command.title,
 			...(command.issue === undefined ? {} : { issue: command.issue }),
-			...(command.after === undefined ? {} : { after: command.after }),
-			...(command.before === undefined ? {} : { before: command.before }),
+			...(command.after === undefined
+				? {}
+				: { after: nodesOf(call, command.after) }),
+			...(command.before === undefined
+				? {}
+				: { before: nodesOf(call, command.before) }),
 			...(command.deadline === undefined ? {} : { deadline: command.deadline }),
 			...(command.estimate === undefined ? {} : { estimate: command.estimate }),
 			...(command.scope === undefined ? {} : { scope: command.scope }),
-			...(command.priority === undefined ? {} : { priority: command.priority }),
+			...(command.priority === undefined
+				? {}
+				: { priority: placeOf(call, command.priority) }),
 			...(command.ephemeral === true ? { ephemeral: true as const } : {}),
 		},
 		call.sessionContext(),
@@ -426,9 +443,7 @@ async function newTask(
 	const next =
 		ports.orchestrator.tasks.plan().taskState(task.id) === "waiting"
 			? "計画の中で待ちます。前のものが満たされると、DevHub がリーダーにメンバーを始めるよう頼みます。"
-			: // The same with the run slots free or full: a start given now
-				// waits for a slot by itself (the queue is transparent).
-				`エージェントは agent new --task ${String(task.id)} … か issue assign <url> --task ${String(task.id)} … で始めるか、いるものを task bind ${String(task.id)} <a> で付けてください。`;
+			: `エージェントは agent new --task ${String(task.number)} … か issue assign <url> --task ${String(task.number)} … で始めるか、いるものを task bind ${String(task.number)} <a> で付けてください。`;
 	const said = ports.orchestrator.board.taskWire(task);
 	return {
 		message: [
@@ -442,11 +457,13 @@ async function newTask(
 function editTask(
 	ports: Ports,
 	clock: TellClock,
+	call: TellCall,
 	command: Extract<TellCommand, { verb: "task-edit" }>,
 ): TellAnswer {
+	const { id } = call.task(command.id);
 	if (command.scope !== undefined) {
 		const problem = ports.orchestrator.tasks.placementProblem({
-			id: command.id,
+			id,
 			scope: command.scope,
 		});
 		if (problem !== undefined)
@@ -456,7 +473,7 @@ function editTask(
 	}
 	const task = ports.orchestrator.board.taskWire(
 		ports.taskStore.edit(
-			command.id,
+			id,
 			{
 				...(command.title === undefined ? {} : { title: command.title }),
 				...(command.estimate === undefined
@@ -473,15 +490,26 @@ function editTask(
 	};
 }
 
-/** `--by`: a task, a party, the clock, or an agent named by id or name. */
+const nodesOf = (
+	call: TellCall,
+	typed: readonly TypedNode[],
+): readonly NodeRef[] => typed.map((one) => call.node(one));
+
+function placeOf(call: TellCall, typed: TypedPlace): PriorityPlace {
+	return typed.kind === "value"
+		? typed
+		: { kind: typed.kind, taskId: call.task(typed.number).id };
+}
+
 function satisfier(call: TellCall, text: string): Satisfier {
 	const read = parseSatisfier(text);
+	if (read.kind === "task")
+		return { kind: "task", taskId: call.task(read.number).id };
 	if (read.kind !== "agent") return read;
 	const agent = call.agent(read.named);
 	return { kind: "agent", agentId: agent.id, name: agent.name };
 }
 
-/** `task plan`: the DAG as text. */
 function planAnswer(ports: Ports, clock: TellClock): TellAnswer {
 	const board = ports.orchestrator.board.wire();
 	const tasks = ports.orchestrator.board.taskWires();
@@ -489,11 +517,11 @@ function planAnswer(ports: Ports, clock: TellClock): TellAnswer {
 	const nextAt = ports.orchestrator.reviews.planNextAt(now);
 	return {
 		message: planText(tasks, board, nextAt, now),
-		// `--json task plan` (docs/orchestrator.md, "The plan as data"):
-		// what a review needs to read and edit the plan.
+		// `--json task plan` (`docs/orchestrator.md`, "The plan as data").
 		data: {
 			tasks: tasks.map((one) => ({
 				id: one.id,
+				number: one.number,
 				title: one.title,
 				state: one.state,
 				plan: one.plan,
@@ -505,7 +533,7 @@ function planAnswer(ports: Ports, clock: TellClock): TellAnswer {
 					...(agent.status === undefined ? {} : { status: agent.status }),
 				})),
 				questions: openEscalations(one).map((esc) => ({
-					esc: esc.id,
+					esc: esc.number,
 					title: esc.title,
 					...(esc.agentId === undefined ? {} : { agent: esc.agentId }),
 				})),
@@ -529,11 +557,11 @@ function showTask(
 	ports: Ports,
 	clock: TellClock,
 	call: TellCall,
-	id: TaskId,
+	number: TaskNumber,
 ): TellAnswer {
-	const closed = call.closedShown({ kind: "task", id });
+	const closed = call.closedShown({ kind: "task", number });
 	if (closed !== undefined) return closedAnswer(closed);
-	const its = call.task(id);
+	const its = call.task(number);
 	const now = clock.now();
 	const task = ports.orchestrator.board.taskWire(its);
 	const lines = [
@@ -558,21 +586,20 @@ function listTasks(ports: Ports): TellAnswer {
 }
 
 /**
- * The second look at the gate `command` added, when it added one
- * (`task gate new`, a gate put before work by `task after` / `task
- * before` / `task new --after g`), per condition kind: said after the
- * answer, the gate made already (nothing is held for a confirmation);
- * none for anything else.
+ * The kinds of the conditions of the gate `command` added, for the second look
+ * at it (`gateReconsider.ts`); undefined for anything else.
  */
 function gateKinds(
 	ports: Ports,
 	command: TellCommand,
 ): readonly GateTerm["kind"][] | undefined {
-	const existing = (refs: readonly NodeRef[]) => {
-		if (refs.every(isTaskRef)) return undefined;
+	const existing = (refs: readonly TypedNode[]) => {
+		if (refs.every((ref) => ref.kind === "task")) return undefined;
 		return ports.orchestrator.gates
 			.all()
-			.filter((gate) => refs.includes(gateRef(gate.id)))
+			.filter((gate) =>
+				refs.some((ref) => ref.kind === "gate" && ref.number === gate.number),
+			)
 			.flatMap((gate) => gate.conditions.map((one) => one.kind));
 	};
 	switch (command.verb) {
@@ -581,7 +608,6 @@ function gateKinds(
 		case "task-gate-edit":
 			return command.until?.map((one) => one.kind);
 		case "task-after":
-			return command.remove === true ? undefined : existing(command.refs);
 		case "task-before":
 			return command.remove === true ? undefined : existing(command.refs);
 		case "task-new":
@@ -591,7 +617,6 @@ function gateKinds(
 	}
 }
 
-/** `answer`, with the second look at a gate an agent just made (`gateKinds`). */
 export function withGateLook(
 	ports: Ports,
 	command: TellCommand,
@@ -616,20 +641,18 @@ export function withGateLook(
 }
 
 /**
- * The cards `command` needs the facts of (`readCards`): the gate rule's
- * tasks (a gate made, or put before work; `sure` runs it again), the tasks
- * `task link` adds a pull request to, with it, the Issue `task new
- * --issue` is made for, and `task show`'s card tree. Undefined: none.
- * `fresh`: the commands that may refuse by a card's state or lane (`task
- * done`, `task drop`, the gate rule): when one is refused (`CardStateRefusal`)
- * the cards of the tasks it names are read again from GitHub and it is
- * judged once more (`executeJudged`), so the cache lagging behind GitHub
- * never refuses what GitHub allows.
- * `task plan` is not here: it would read every unread card of every task
- * (it shows 「カード未読」 instead).
+ * The cards `command` needs the facts of (`readCards`). `fresh`: a command that
+ * may refuse by a card's state or lane is judged once more on cards read again.
+ * `task plan` is not here: it would read every unread card of every task (it
+ * shows 「カード未読」 instead).
  */
-export function cardNeeds(command: TellCommand): CardNeeds | undefined {
-	const needs = needsOf(command);
+export function cardNeeds(
+	ports: Pick<Ports, "taskStore">,
+	command: TellCommand,
+): CardNeeds | undefined {
+	const needs = needsOf(command, (numbers) =>
+		idsOf(ports.taskStore.tasks(), numbers),
+	);
 	return needs === undefined
 		? undefined
 		: { operation: cardOf(command.verb)!.spelled, ...needs };
@@ -639,18 +662,19 @@ type CardNeeds = Omit<CardRead, "linksOnly" | "tolerate">;
 
 function needsOf(
 	command: TellCommand,
+	open: (numbers: readonly TaskNumber[]) => readonly TaskId[],
 ): Omit<CardNeeds, "operation"> | undefined {
-	const tasksOf = (refs: readonly NodeRef[] | undefined) =>
-		(refs ?? []).filter(isTaskRef).map((ref) => ref.id);
+	const tasksOf = (refs: readonly TypedNode[] | undefined) =>
+		(refs ?? []).flatMap((ref) => (ref.kind === "task" ? [ref.number] : []));
 	switch (command.verb) {
 		case "task-gate-new":
 			return {
-				tasks: tasksOf(command.before),
+				tasks: open(tasksOf(command.before)),
 				fresh: true,
 			};
 		case "task-deps-set":
 			return {
-				tasks: tasksOfSets(command),
+				tasks: open(tasksOfSets(command)),
 				fresh: true,
 			};
 		case "task-after":
@@ -658,7 +682,7 @@ function needsOf(
 			return command.remove === true
 				? undefined
 				: {
-						tasks: [command.id, ...tasksOf(command.refs)],
+						tasks: open([command.id, ...tasksOf(command.refs)]),
 						fresh: true,
 					};
 		case "task-new":
@@ -666,28 +690,28 @@ function needsOf(
 				? undefined
 				: { links: [command.issue] };
 		case "task-link":
-			// The pull request is read: one GitHub does not have, or not this
-			// token's to read, is not attached.
+			// The pull request is read: one GitHub does not have, or not this token's to
+			// read, is not attached.
 			return {
-				tasks: [command.id],
+				tasks: open([command.id]),
 				links: itemsAt(command.url),
 			};
 		case "task-unlink":
-			// Whether GitHub relates it to the Issue (then the sync would
-			// attach it again): judged on a fresh reading.
+			// Whether GitHub relates it to the Issue: then the sync would attach it
+			// again.
 			return {
-				tasks: [command.id],
+				tasks: open([command.id]),
 				links: itemsAt(command.url),
 				fresh: true,
 			};
 		case "task-done":
 		case "task-drop":
 			return {
-				tasks: [command.id],
+				tasks: open([command.id]),
 				fresh: true,
 			};
 		case "task-show":
-			return { tasks: [command.id] };
+			return { tasks: open([command.id]) };
 		default:
 			return undefined;
 	}

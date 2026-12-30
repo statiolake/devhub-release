@@ -1,15 +1,10 @@
 // @vitest-environment jsdom
 
 /**
- * A snapshot draws again only the rows it changed. Every snapshot arrives as
- * a new tree (structured clone, as over IPC), 2.5–3 a second while an Agent
- * streams; the rows are memoised on what each one reads, and the tree is
- * shared with the last one where it is equal (`sharedStructure.ts`), so an
- * Agent's status moving draws that Agent's row and its Workspace's, not the
- * other nineteen Workspaces and their Agents.
- *
- * Counted by what each row computes once per draw: a Workspace row its facts
- * (`workspaceRowFacts`), an Agent row its note (`agentNote`).
+ * A snapshot draws again only the rows it changed
+ * (`shell/model/sharedStructure.ts`), counted by what each row computes once
+ * per draw: a Workspace row its facts (`workspaceRowFacts`), an Agent row its
+ * note (`agentNote`).
  */
 
 import { aWorkspaceId } from "../../../model/ids.testKit";
@@ -54,10 +49,7 @@ vi.mock("./rowDescription", async (original) => {
 
 window.devhub = sidebarBridge();
 
-beforeEach(() => {
-  drawn.workspaces.length = 0;
-  drawn.agents.length = 0;
-});
+beforeEach(forget);
 
 afterEach(() => {
   cleanup();
@@ -84,7 +76,6 @@ function workspace(n: number, status: AgentStatus = "idle") {
   });
 }
 
-/** The projection, with Workspace `working`'s Agent working. */
 function snapshot(working?: number, revision = 1): AppSnapshotWire {
   return structuredClone(
     bareSnapshot({
@@ -127,8 +118,7 @@ describe("a snapshot", () => {
 
   it("that changed nothing a row shows draws no row again", () => {
     const next = mount(snapshot());
-    drawn.workspaces.length = 0;
-    drawn.agents.length = 0;
+    forget();
     next(snapshot(undefined, 2));
     next(snapshot(undefined, 3));
     expect(drawn.workspaces).toEqual([]);
@@ -137,8 +127,7 @@ describe("a snapshot", () => {
 
   it("with one Agent's status moved draws that Agent's row and its Workspace's alone", () => {
     const next = mount(snapshot());
-    drawn.workspaces.length = 0;
-    drawn.agents.length = 0;
+    forget();
     next(snapshot(7, 2));
     expect(new Set(drawn.workspaces)).toEqual(new Set(["w-7"]));
     expect(new Set(drawn.agents)).toEqual(new Set(["a-7"]));
@@ -146,8 +135,7 @@ describe("a snapshot", () => {
 
   it("selecting a Workspace draws the rows that were and are selected", () => {
     const next = mount(snapshot());
-    drawn.workspaces.length = 0;
-    drawn.agents.length = 0;
+    forget();
     const selected = snapshot(undefined, 2);
     (selected as { selection: unknown }).selection = {
       context: { kind: "workspace", workspaceId: "w-3" },

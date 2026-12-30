@@ -20,7 +20,6 @@ import type { SecretsWiring } from "./secretsWiring.js";
 import { type AgentId } from "../../model/ids.js";
 
 export interface CredentialCardsPorts {
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	readonly secrets: Pick<SecretsWiring, "questions" | "credentials">;
 	readonly questions: Pick<Questions, "answer">;
@@ -30,7 +29,6 @@ export interface CredentialCardsPorts {
 	readonly observeTasks: () => void;
 }
 
-/** The questions about a secret, on every surface each is drawn on. */
 export class CredentialCards {
 	readonly #ports: CredentialCardsPorts;
 
@@ -38,14 +36,11 @@ export class CredentialCards {
 		this.#ports = ports;
 	}
 
-	/** The questions about a secret last drawn, by id. */
 	#credentialsAsked = "";
 
 	/**
-	 * Whether a question about a secret (`Credentials.questions`) is drawn
-	 * as a card in its asker's conversation: a GUI Agent's. Any other (a
-	 * Workspace's own ssh, a terminal, an Agent in a terminal) has no
-	 * conversation to be drawn in and is a standing notice.
+	 * Any other than a GUI Agent's (a Workspace's own ssh, a terminal, an Agent in
+	 * a terminal) has no conversation to be drawn in.
 	 */
 	#credentialCard(question: CredentialQuestion): boolean {
 		const agentId = question.card.agentId;
@@ -55,10 +50,6 @@ export class CredentialCards {
 		);
 	}
 
-	/**
-	 * The questions about a secret that are cards in Agent `agentId`'s
-	 * conversation: the orchestrator raises a member's on its task too.
-	 */
 	asks(agentId: AgentId): readonly CredentialQuestion[] {
 		return this.#ports.secrets
 			.questions()
@@ -68,7 +59,6 @@ export class CredentialCards {
 			);
 	}
 
-	/** An Agent's questions about a secret, as its conversation draws them. */
 	wire(agentId: AgentId): Pick<AgentWire, "credentialQuestions"> {
 		const cards = this.asks(agentId);
 		return cards.length === 0
@@ -86,12 +76,6 @@ export class CredentialCards {
 				};
 	}
 
-	/**
-	 * The questions about a secret changed: the one fact
-	 * (`Credentials.questions`), drawn again on every surface. A GUI
-	 * Agent's are cards in its conversation (the snapshot); the rest are
-	 * notices that stand while their question does, with the input in them.
-	 */
 	questionsChanged(): void {
 		const asked = this.#ports.secrets.credentials
 			.questions()
@@ -145,7 +129,6 @@ export class CredentialCards {
 				}),
 		);
 		this.#ports.publishSnapshot();
-		// A task's member's is reflected on its task (`credential_question`).
 		this.#ports.observeTasks();
 	}
 }

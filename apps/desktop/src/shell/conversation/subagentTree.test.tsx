@@ -1,14 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * Subagents, drawn from what the adapters actually make of their CLIs.
- *
- * Each transcript here is one of the adapters' own fixtures fed through the
- * real Claude or Codex adapter, so the tree the page draws is the tree main
- * would hand it. For both: a subagent's entries hang inside its call and
- * nowhere else; it is open while it runs and folded once it has finished; its
- * text streams in place; its own tool calls, and the permission cards about
- * them, stand inside it where they happened.
+ * Each transcript is one of the adapters' own fixtures fed through the real
+ * Claude or Codex adapter, so the tree the page draws is the tree main would
+ * hand it.
  */
 
 import {
@@ -31,10 +26,8 @@ import { draw, entry, keysOn, topLevel } from "./surface.testKit";
 
 afterEach(cleanup);
 
-/** A fixture of the adapters', by its path under `main/agent/conversation/`. */
+/** By its path under `main/agent/conversation/`. */
 function text(path: string): string {
-  // Relative to the package, which is where vitest runs: `import.meta.url` is
-  // not a file URL in the jsdom environment.
   return readFileSync(`src/main/agent/conversation/${path}`, "utf8");
 }
 
@@ -50,7 +43,7 @@ function received(value: unknown): RecordedLine {
   return { side: "received", line: JSON.stringify(value) };
 }
 
-/** The Claude fixture up to and including the first line containing `marker`. */
+/** Up to and including the first line containing `marker`. */
 function claudeUntil(marker: string): readonly RecordedLine[] {
   const at = CLAUDE.findIndex((each) => each.line.includes(marker));
   if (at < 0) throw new Error(`the Claude fixture has no line with ${marker}`);
@@ -65,7 +58,7 @@ function subagentOf(id: string): HTMLDetailsElement {
   return found;
 }
 
-/** The status glyph of a call's own row (the first in its entry; its subagent's rows come after). */
+/** Of a call's own row: the first in its entry, its subagent's rows come after. */
 function markOf(id: string): HTMLElement {
   const found = entry(id).querySelector<HTMLElement>(".mac-status");
   if (!found) throw new Error(`entry ${id} draws no status mark`);
@@ -76,7 +69,6 @@ function topLevelIds(): (string | null)[] {
   return topLevel().map((child) => child.getAttribute("data-entry-id"));
 }
 
-/** The CLI's run up to the subagent's call, which then asks for leave. */
 const ASKING_IN_SUBAGENT = [
   ...claudeUntil('"toolu_grep","name":"Grep"'),
   received({
@@ -101,7 +93,6 @@ describe("a Claude subagent (Task)", () => {
       "user:00000000-0000-4000-8000-0000000000c1",
       TASK,
       "assistant:msg_11:0",
-      // The turn completed, so its end draws nothing.
     ]);
     const subagent = subagentOf(TASK);
     const inside = [
@@ -201,7 +192,6 @@ describe("a Claude subagent (Task)", () => {
 
   it("opens a folded subagent to show its waiting card when asked from the waiting line", async () => {
     draw(claudeTranscript(ASKING_IN_SUBAGENT));
-    // The person folds the running subagent.
     subagentOf(TASK).open = false;
     fireEvent(subagentOf(TASK), new Event("toggle"));
     expect(subagentOf(TASK).open).toBe(false);

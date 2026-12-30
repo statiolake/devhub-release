@@ -6,20 +6,19 @@
  */
 
 import { uncoded } from "../../model/vimErrors";
-import { wholeLines, type LineSpan } from "./lineSpans";
+import { sharesLine, wholeLines, type LineSpan } from "./lineSpans";
 import type { LineChange } from "../../model/lineDiff";
 import type { CommandContext, ChangeContext, EditRef } from "./context";
 import { insertLines, replaceLines } from "./targets";
 import type { TextBuffer } from "./buffer";
 
-/** The current buffer's changes, in order; or why there are none to know, as an error says it. */
+/** In order; or why there are none to know, as an error says it. */
 export type GitLinesNow = readonly LineChange[] | { readonly reason: string };
 
 export interface GitLines {
   changes(): GitLinesNow;
 }
 
-/** What an engine has when it is given none. */
 export const noGitLines: GitLines = {
   changes: () => ({ reason: "Git が管理しているファイルではありません" }),
 };
@@ -29,13 +28,11 @@ export function lineOf(change: LineChange): number {
   return Math.max(1, change.start);
 }
 
-/** The lines `change` is on: its own, or the one lines were removed under. */
 export function spanOf(change: LineChange): LineSpan {
   const start = lineOf(change);
   return { start, end: Math.max(start, change.start + change.count - 1) };
 }
 
-/** The changes, when there are any; else it is said why not. */
 export function changesOr(
   ctx: Pick<CommandContext, "gitLines" | "error">,
 ): readonly LineChange[] | undefined {
@@ -51,15 +48,11 @@ export function changesOr(
   return now;
 }
 
-/** The changes that touch the lines `span`: removed lines are where the line they were under is. */
 export function changesIn(
   changes: readonly LineChange[],
   span: LineSpan,
 ): LineChange[] {
-  return changes.filter((change) => {
-    const { start, end } = spanOf(change);
-    return start <= span.end && end >= span.start;
-  });
+  return changes.filter((change) => sharesLine(spanOf(change), span));
 }
 
 /** Whether `text` has no line, as a file's has none: its buffer holds one empty line all the same. */
@@ -67,7 +60,6 @@ export const hasNoLine = (
   text: Pick<TextBuffer, "getLineCount" | "getLineContent">,
 ): boolean => text.getLineCount() === 1 && text.getLineContent(1) === "";
 
-/** The lines of `change` as they were. */
 export function putBack(ctx: ChangeContext, change: LineChange): EditRef {
   const { start, count, was } = change;
   const { buffer } = ctx;

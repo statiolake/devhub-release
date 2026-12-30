@@ -1,9 +1,7 @@
 /**
- * Finding a character in the line (`:help f`, `t`, `F`, `T`, `;`, `,`). The
- * character is the command's argument: a key, or an IME commit (its text).
- * Matching is by grapheme, so a combining sequence is one character and a
- * match never starts or ends inside one. A failing find (no such character,
- * or fewer than `count` of them) fails the command.
+ * Finding a character in the line (`:help f`, `t`, `F`, `T`, `;`, `,`).
+ * Matching is by grapheme, so a combining sequence is one character and a match
+ * never starts or ends inside one.
  */
 
 import { graphemeAtColumn } from "../text";
@@ -15,14 +13,13 @@ import type { Cursor, Pos } from "../types";
 import { charwise } from "../types";
 
 interface Find {
-  /** The character searched for (a grapheme, or an IME commit's text). */
+  /** A grapheme, or an IME commit's text. */
   readonly char: string;
   readonly forward: boolean;
   /** `t` / `T`: stop before the character. */
   readonly till: boolean;
 }
 
-/** The last `f` `F` `t` `T`, which `;` and `,` repeat. */
 export const lastFind = defineState<Find | undefined>({
   id: "find.last",
   scope: "engine",
@@ -35,10 +32,9 @@ function result(pos: Pos, forward: boolean): MotionResult {
 }
 
 /**
- * Where `find` takes `cursor`, `count` matches on; `undefined` where there
- * are not that many. `repeat` is `;` / `,`: a `t` that would not move
- * (the character is next to the cursor) goes on to the next match, as
- * Vim's default 'cpoptions' (without `;`) does for a count of 1.
+ * `undefined` where there are not `count` matches. `repeat` is `;` / `,`: a `t`
+ * that would not move (the character is next to the cursor) goes on to the next
+ * match, as Vim's default 'cpoptions' (without `;`) does for a count of 1.
  */
 function search(
   ctx: MotionContext,
@@ -70,7 +66,6 @@ function search(
 
   let skip = 0;
   if (repeat && till && count === 1 && candidates.length > 0) {
-    // `;` after `t` does not stay where it is
     if (candidates[0] === at + (forward ? 1 : -1)) skip = 1;
   }
   const target = candidates[skip + count - 1];

@@ -1,15 +1,13 @@
 /**
- * A window whose file is not there to show: still being read, asked about
- * first (a very large one), or not opened (`docs/design-language.md`, "The
- * wait"). Its buffer's model is an empty stand-in then (`bufferFiles.ts`),
- * and an empty editor, a line 1 and a caret would say the file is empty. So
- * the window's element is covered by its own ground from the frame the
- * window is there; the path line above it stands.
+ * A window whose file is not there to show: still being read, asked about first
+ * (a very large one), or not opened (`docs/design-language.md`, "The wait").
+ * Its buffer's model is an empty stand-in then (`bufferFiles.ts`), so the
+ * window's element is covered by its own ground from the frame the window is
+ * there; the path line above it stands.
  *
- * The keys stay the window's, whatever the cover says: what is typed at a
- * file being read waits for it or, apart from the text, runs at once
- * (`heldTyping.ts`), so it can be left; and a file not
- * opened is read again by its button, which takes no keyboard, or by `:e`.
+ * The keys stay the window's, whatever the cover says (`heldTyping.ts`), so it
+ * can be left; and a file not opened is read again by its button, which takes
+ * no keyboard, or by `:e`.
  */
 
 import { OverWindows } from "./OverWindows";
@@ -40,7 +38,6 @@ export function UnreadWindows({
   );
 }
 
-/** What stands in the place of `buffer`'s text; nothing once its text is there. */
 export function Unread({
   controller,
   window,
@@ -55,13 +52,10 @@ export function Unread({
         <Unopened
           file={unopened}
           then={() => {
-            // The keys are back with the window that says it.
             controller.goToWindowOf(window);
           }}
         />
-      ) : // The question says what it is about, and nothing is read until it
-      // is answered.
-      controller.askedToRead(buffer) ? null : (
+      ) : controller.askedToRead(buffer) ? null : (
         <Waiting
           label={readingWords(bufferName(session, bufferOf(session, buffer)))}
         />

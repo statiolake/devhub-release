@@ -1,13 +1,18 @@
 /**
- * What the design book shows (`docs/design/book/`), drawn by the app's own
- * components: `drawings` holds one function for each part `book.js` asks for,
- * from what a figure says of it to its HTML. `designBook.test.tsx` runs the
- * book's pages over them and writes what they asked for beside the pages.
+ * What the design book shows (`docs/design-language.md`), drawn by the app's
+ * own components: `drawings` holds one function for each part `book.js` asks
+ * for, from what a figure says of it to its HTML.
  *
  * What a terminal, the Editor and a web page show is drawn by no component of
  * DevHub's, so the book draws those itself (`book.js`).
  */
 
+import {
+  aGateId,
+  aMarkedNode,
+  aPaneId,
+  aTaskId,
+} from "../model/ids.testKit.js";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { AgentWire } from "../ipc/appShell";
@@ -30,14 +35,8 @@ import { aShownTab } from "../model/browserStates.testKit";
 import type { DevhubLinkKind } from "../model/devhubLink";
 import { fakeOf } from "../model/fake.testKit";
 import { knownItem, pullState } from "../model/github.testKit";
-import {
-  aBrowserTabId,
-  anAgentId,
-  aPageId,
-  aWorkspaceId,
-} from "../model/ids.testKit";
-import { gateId, taskId } from "../model/orchestrationIds";
-import type { PageLook } from "../model/pageKinds";
+import { anAgentId, aPageId, aWorkspaceId } from "../model/ids.testKit";
+import type { PageGlyph } from "../model/page";
 import type { TaskStateKind } from "../model/taskState";
 import { IssueItemLink, PullItemLink } from "../shell/agents/ItemRow";
 import {
@@ -113,14 +112,12 @@ import { hideTooltip, showTooltip } from "../shell/tooltip/tooltipState";
 import { bareSnapshot } from "../shell/snapshot.fixture";
 import { type ToastStackProps, ToastStack } from "../shell/toasts/ToastStack";
 import { sshHost } from "../model/location";
-import { taskRef, gateRef, nodeText } from "../model/plan";
+import { taskRef, gateRef } from "../model/plan";
 
-/** One moment for everything drawn: what says a time says the same one each time. */
 export const NOW = Date.UTC(2026, 0, 15, 5, 30);
 
 const nothing = () => undefined;
 
-/** `node` drawn, `then` something done to it, and what `pick` finds of it in the document. */
 async function drawn(
   node: ReactNode,
   pick?: string,
@@ -141,7 +138,6 @@ const settled = () =>
       }),
   );
 
-/** The HTML of what `pick` finds (or of everything in `within`), and the document emptied. */
 function taken(pick: string | undefined, within: Element): string {
   const found =
     pick === undefined ? undefined : document.querySelector(pick)?.outerHTML;
@@ -152,9 +148,9 @@ function taken(pick: string | undefined, within: Element): string {
   return html;
 }
 
-/* The pictures, by the names the pages say them with. */
+const tabPage = (id: number) => aPageId(`tab${String(id)}`);
 
-const kind = (of: PageLook) => <PageKindGlyph of={of} />;
+const kind = (of: PageGlyph) => <PageKindGlyph glyph={of} />;
 
 const ICONS: Readonly<Record<string, ReactNode>> = {
   terminal: kind("terminal"),
@@ -191,8 +187,6 @@ function iconOf(name: string): ReactNode {
   return icon;
 }
 
-/* What a page says of each part. */
-
 interface RowSaid {
   readonly glyph?: string;
   readonly label: string;
@@ -209,6 +203,7 @@ interface TabSaid {
   readonly icon?: string;
   readonly label: string;
   readonly detail?: string;
+  readonly badge?: string;
   readonly current?: boolean;
   readonly busy?: boolean;
   readonly unread?: boolean;
@@ -244,7 +239,6 @@ interface WebTabs {
   readonly name?: string;
   readonly owner?: string;
   readonly tabs: readonly string[];
-  /** Its chip has been pressed. */
   readonly folded?: true;
 }
 
@@ -296,6 +290,7 @@ function stripTab(said: TabSaid, index: number): StripTab {
     current: said.current === true,
     title: said.label,
     ...(said.detail === undefined ? {} : { details: [{ text: said.detail }] }),
+    ...(said.badge === undefined ? {} : { badge: said.badge }),
     ...(said.modified === true ? { modified: true } : {}),
     ...(said.locked === true
       ? { locked: "このタブは閉じられません" }
@@ -315,7 +310,7 @@ const STRIP = {
   onNew: nothing,
 } as const;
 
-/** A drag's marks, which the strip puts on its tabs while the pointer moves. */
+/** The strip puts these on its tabs while the pointer moves. */
 function dragMarks(html: string, tabs: readonly TabSaid[]): string {
   const holder = document.createElement("div");
   holder.innerHTML = html;
@@ -329,8 +324,6 @@ function dragMarks(html: string, tabs: readonly TabSaid[]): string {
   });
   return holder.innerHTML;
 }
-
-/* The Sidebar's people and places. */
 
 const HOME = aWorkspaceId("devhub");
 const agent = (
@@ -348,7 +341,6 @@ const agent = (
     ...more,
   });
 
-/** Scratch with an Agent in it, and one Workspace. */
 const SMALL = [
   scratchWorkspace({
     agents: [agent("s-1", SCRATCH_ID, "Fix flaky pty test", "working")],
@@ -450,8 +442,6 @@ const usage = (usedPercent: number) => [
   { window: "5-hour", durationMinutes: 300, usedPercent },
 ];
 
-/* A conversation, at work or done. */
-
 const LINE_ASKED =
   "The tab strip has a line under it that cuts the current tab off from its terminal. Find where it comes from and remove it.";
 
@@ -462,7 +452,7 @@ async function conversationOf(o: {
   const done = o.done === true;
   const said = foldedTranscript([
     {
-      type: "session",
+      kind: "session",
       session: {
         ...EMPTY_SESSION,
         model: { current: "large", choices: [{ id: "large", label: "Large" }] },
@@ -514,8 +504,6 @@ async function conversationOf(o: {
   return taken(undefined, container);
 }
 
-/* A browser page. */
-
 function browserOf(o: {
   readonly groups?: readonly WebTabs[];
   readonly current?: readonly [number, number];
@@ -554,7 +542,8 @@ function browserOf(o: {
       id += 1;
       if (groupAt === atGroup && tabAt === atTab) current = id;
       return aShownTab({
-        id: aBrowserTabId(id),
+        pageId: tabPage(id),
+        number: id,
         title,
         url: `http://${o.address ?? "localhost:5173/settings.html"}`,
         container,
@@ -569,7 +558,7 @@ function browserOf(o: {
       holder: "agent",
       connections: 0,
       tabs,
-      activeTab: aBrowserTabId(current),
+      frontId: tabPage(current),
       downloads: [],
     },
   };
@@ -584,8 +573,8 @@ function browserOf(o: {
   return drawn(
     <PageHostProvider instance={1} bridge={bridge}>
       <BrowserPage
-        tab={aBrowserTabId(current)}
-        pane={aPageId("p1")}
+        tab={tabPage(current)}
+        pane={aPaneId("p1")}
         focused={false}
         slot={nothing}
       />
@@ -606,17 +595,14 @@ function browserOf(o: {
   );
 }
 
-/* The plan. */
-
 const node = (id: number) =>
   aPlanNodeWire({
-    ref: nodeText(taskRef(taskId(id))),
-    kind: "task",
+    ref: taskRef(aTaskId(id)),
     short: `%${String(id)} の後`,
     words: `%${String(id)}`,
   });
 const gate = (id: number) =>
-  aPlanNodeWire({ ref: nodeText(gateRef(gateId(id))), short: "", words: "" });
+  aPlanNodeWire({ ref: gateRef(aGateId(id)), short: "", words: "" });
 
 interface TaskSaid {
   readonly agent?: string;
@@ -632,7 +618,7 @@ const task = (
   { agent: name, at, queued, after = [] }: TaskSaid = {},
 ) =>
   taskWire({
-    id: taskId(id),
+    id: aTaskId(id),
     title,
     state,
     ...(queued === true ? { queued } : {}),
@@ -659,7 +645,7 @@ const task = (
       ? {
           escalations: [
             questionWire({
-              taskId: taskId(id),
+              taskId: aTaskId(id),
               title: "Which mark ties two bound panes?",
               question: {
                 markdown:
@@ -767,8 +753,7 @@ function boardOf(pinned: number | undefined): OrchestratorBoardWire {
     plan: {
       gates: [
         external({
-          id: gateId(3),
-          ref: "g3",
+          id: aGateId(3),
           conditions: [
             {
               words: "PR #412",
@@ -776,11 +761,10 @@ function boardOf(pinned: number | undefined): OrchestratorBoardWire {
               full: "PR #412 merged",
             },
           ],
-          before: ["t62"],
+          before: [aMarkedNode("t62")],
         }),
         external({
-          id: gateId(5),
-          ref: "g5",
+          id: aGateId(5),
           conditions: [
             {
               words: "Field form",
@@ -788,7 +772,7 @@ function boardOf(pinned: number | undefined): OrchestratorBoardWire {
               full: "Design owner chooses the field form",
             },
           ],
-          before: ["t59"],
+          before: [aMarkedNode("t59")],
         }),
       ],
     },
@@ -829,8 +813,6 @@ async function graphOf(o: {
   }
   return taken(".orchestrator-board", document.body);
 }
-
-/* A status bar. */
 
 async function statusBarOf(o: {
   readonly left?: readonly StatusSaid[];
@@ -894,7 +876,6 @@ const toastProps = (
   })),
 });
 
-/** A row of the Settings window (`settings/controls.tsx`). */
 const settingRow = (o: {
   readonly label: string;
   readonly help?: string;
@@ -937,7 +918,6 @@ const settingRow = (o: {
 
 const WINDOW = { width: 1440, height: 900 };
 
-/** Each part the book asks for by name (`book.js` `DH`). */
 export const drawings = {
   icon: (name: string) => drawn(iconOf(name)),
   status: (status: Status, word: string, worded = false) =>
@@ -1052,7 +1032,6 @@ export const drawings = {
       ),
       tabs,
     ),
-  /** One tab, out of its strip. */
   tab: async (said: TabSaid) => {
     const holder = document.createElement("div");
     holder.innerHTML = dragMarks(
@@ -1125,7 +1104,6 @@ export const drawings = {
         )}
       </div>,
     ),
-  /** Monaco's completion menu and the details beside it. */
   completion: (
     rows: readonly (readonly [string, string])[],
     typed: string,
@@ -1212,7 +1190,7 @@ export const drawings = {
     ),
   handle: (o: {
     readonly open?: boolean;
-    readonly under?: PageLook;
+    readonly under?: PageGlyph;
     readonly shared?: boolean;
     readonly zoomed?: boolean;
     readonly broadcast?: boolean;
@@ -1221,7 +1199,7 @@ export const drawings = {
   }) =>
     drawn(
       <PaneHandle
-        pane={aPageId("p1")}
+        pane={aPaneId("p1")}
         style={{}}
         near={o.open === true}
         beneath={o.under}
@@ -1277,7 +1255,10 @@ export const drawings = {
       "title" | "question" | "note" | "problem" | "answers"
     > &
       Partial<Pick<DialogProps, "cancel" | "field">>,
-    /** Its answers do not fit side by side, which the app measures. */
+    /**
+     * Its answers do not fit side by side, which the app measures and jsdom
+     * cannot.
+     */
     column = false,
   ) =>
     drawn(
@@ -1294,7 +1275,7 @@ export const drawings = {
     readonly placeholder?: string;
     readonly query?: string;
     readonly items: readonly RowSaid[];
-    /** The first row is a conversation, and is shown beside the list. */
+    /** The first row is shown beside the list. */
     readonly preview?: boolean;
     readonly note?: string;
   }) => {

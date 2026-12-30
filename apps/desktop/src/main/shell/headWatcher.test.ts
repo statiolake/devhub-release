@@ -1,24 +1,19 @@
 /**
- * The watcher, against real repositories.
- *
- * Nothing here can be learned from a stand-in: what is being pinned is that
- * git's own writes reach `fs.watch` on this platform, in an ordinary clone and
- * in a linked worktree, and that a directory with no `.git` at all is reported
- * rather than silently unwatched. Every case gets its own temporary repository
- * and closes its watchers afterwards.
+ * The watcher, against real repositories: git's own writes must reach
+ * `fs.watch` on this platform.
  */
 
 import { git } from "../../model/git.testKit.js";
 import { until } from "../../model/waiting.testKit.js";
 import { aWorkspaceId } from "../../model/ids.testKit.js";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { lookAtFollowed } from "../runtime/followedFolder.js";
 import { gitDirectoryOf } from "../runtime/gitDirectory.js";
 import { localRuntime } from "../runtime/registry.js";
 import { HEAD_DEBOUNCE_CEILING_MS, HeadWatcher } from "./headWatcher.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const cleanups: (() => void)[] = [];
 
@@ -28,7 +23,7 @@ afterEach(() => {
 
 /** A repository with one commit on `main`, removed when the case ends. */
 function repository(): string {
-	const root = mkdtempSync(join(tmpdir(), "devhub-head-"));
+	const root = makeTempDir("devhub-head-");
 	cleanups.push(() => {
 		rmSync(root, { recursive: true, force: true });
 	});
@@ -39,7 +34,6 @@ function repository(): string {
 	return root;
 }
 
-/** A watcher that records how many times it was told something moved. */
 function watching(): { watcher: HeadWatcher; changes: () => number } {
 	let changes = 0;
 	const watcher = new HeadWatcher(
@@ -57,18 +51,12 @@ function watching(): { watcher: HeadWatcher; changes: () => number } {
 /**
  * A count of the changes this case caused, and nothing else.
  *
- * A repository made moments ago is still delivering its own creation events —
- * macOS hands them over a few hundred milliseconds late — and they reach a
+ * A repository made moments ago is still delivering its own creation events
+ * (macOS hands them over a few hundred milliseconds late), and they reach a
  * watcher armed on it exactly as a checkout would. So every case waits out the
  * ceiling once the watcher is armed and takes whatever has arrived by then as
- * its zero.
- *
- * Every case, not only the ones asserting silence. A case asserting silence
- * fails on somebody else's event, which is the loud way to get this wrong; a
- * case asserting that a checkout was noticed *passes* on somebody else's event,
- * which is the quiet way, and leaves a watcher that notices nothing looking
- * fine. One rule for both: after the settle, a change is a change this case
- * caused.
+ * its zero: one asserting that a checkout was noticed too, which would *pass*
+ * on somebody else's event.
  */
 async function settled(changes: () => number): Promise<() => number> {
 	await new Promise((resolve) => setTimeout(resolve, HEAD_DEBOUNCE_CEILING_MS));
@@ -77,18 +65,13 @@ async function settled(changes: () => number): Promise<() => number> {
 }
 
 /**
- * How long one case may take.
- *
- * A case is a settle, a handful of `git` runs, and then up to `until`'s budget
- * of waiting — and vitest's default is five seconds, which is `until`'s budget
- * exactly. That arrangement can only fail one way: vitest gives up first, and
- * the sentence naming what did not happen is never printed. So the ceiling
- * here is the budget with room around it.
+ * How long one case may take. vitest's default is five seconds, which is
+ * `until`'s budget exactly: it would give up first, and the sentence naming
+ * what did not happen would never be printed.
  *
  * Measured under four spinning CPUs: the git setup of the heaviest case (a
  * clone plus a linked worktree) took 60–130 ms, and the checkout was noticed
- * 330–390 ms after the case began. The room is for a machine slower than this
- * one, not for this one.
+ * 330–390 ms after the case began.
  */
 const CASE_TIMEOUT_MS = HEAD_DEBOUNCE_CEILING_MS * 10;
 
@@ -128,9 +111,7 @@ describe("watching for a checkout", () => {
 			expect(watcher.failures()).toEqual([]);
 			const since = await settled(changes);
 
-			// The linked worktree's `HEAD` lives under the main repository's
-			// `.git/worktrees/<name>`, which is what `gitDirectoryOf` resolves and
-			// the only place this checkout is written.
+			// Its `HEAD` is under the main repository's `.git/worktrees/<name>`.
 			expect(await gitDirectoryOf(localRuntime(), linked)).toContain(
 				"worktrees",
 			);
@@ -150,8 +131,6 @@ describe("watching for a checkout", () => {
 			]);
 			const since = await settled(changes);
 
-			// The claim is about a window in which nothing happens, so the window
-			// is the whole of the case after the settle.
 			await new Promise((resolve) =>
 				setTimeout(resolve, HEAD_DEBOUNCE_CEILING_MS),
 			);
@@ -191,7 +170,7 @@ describe("watching for a checkout", () => {
 	it(
 		"says which checkout it could not watch, rather than going quiet",
 		async () => {
-			const plain = mkdtempSync(join(tmpdir(), "devhub-plain-"));
+			const plain = makeTempDir("devhub-plain-");
 			cleanups.push(() => {
 				rmSync(plain, { recursive: true, force: true });
 			});
@@ -227,7 +206,6 @@ describe("watching for a checkout", () => {
 			expect(watcher.armedCount).toBe(1);
 			const since = await settled(changes);
 
-			// The one that was dropped is silent; the one that was kept is not.
 			git(second, "checkout", "-q", "-b", "gone");
 			await new Promise((resolve) =>
 				setTimeout(resolve, HEAD_DEBOUNCE_CEILING_MS),

@@ -1,10 +1,9 @@
 import { SIGN_IN_FRAGMENT } from "../ipc/webWire";
 
 /**
- * The one-time code a QR code carried (`#signin=…`, `docs/web-ui.md`):
- * taken out of the address, and out of the history entry, before anything
- * else reads either — the fragment is never sent in a request, and once
- * read it is nowhere the browser keeps.
+ * The one-time code a QR code carried (`docs/web-ui.md`, "Signing in a phone"),
+ * taken out of the address and the history entry before anything else reads
+ * either.
  */
 export function takeSignInCode(window: Window): string | undefined {
   const { hash } = window.location;

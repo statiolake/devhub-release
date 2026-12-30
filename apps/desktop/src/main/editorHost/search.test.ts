@@ -1,12 +1,6 @@
 /**
- * The Editor's search (`search.ts`) on this machine's runtime and on the
- * runtime contract's fake ssh, with the real `rg` DevHub carries (the one in
- * `out/rg`, delivered to the fake host from it; those cases are skipped in a
- * checkout that has not fetched it), and on a scripted `rg` for the
- * streaming, the cap, the cancelling and the exits.
- *
- * The search runs `Runtime.rgProgram()`'s `rg` and no other: a PATH with an
- * `rg` on it makes no difference (the last cases).
+ * The real `rg` is the one DevHub carries (`out/rg`), delivered to the fake
+ * host from there: its cases are skipped in a checkout that has not fetched it.
  */
 
 import { needs } from "../../model/needs.testKit.js";
@@ -15,14 +9,22 @@ import {
 	chmod,
 	copyFile,
 	mkdir,
-	mkdtemp,
 	readFile,
 	rm,
 	writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
 import type {
 	EditorGrepMatchWire,
 	EditorSearchEventWire,
@@ -40,7 +42,9 @@ import {
 	FAKE_ENVIRONMENT,
 } from "../runtime/sshRuntime.testKit.js";
 import { bothRead } from "../../model/refusal.js";
+import { overriding } from "../../model/overriding.testKit.js";
 import { shellProgram } from "../../model/scratch.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 withFakeSsh();
 
@@ -48,20 +52,14 @@ let remoteHome: string;
 let workshop: string;
 
 beforeAll(async () => {
-	remoteHome = await mkdtemp(join(tmpdir(), "devhub-editor-home-"));
-	workshop = await mkdtemp(join(tmpdir(), "devhub-editor-rgbuild-"));
+	remoteHome = makeTempDir("devhub-editor-home-");
+	workshop = makeTempDir("devhub-editor-rgbuild-");
 });
-afterAll(async () => {
-	await rm(remoteHome, { recursive: true, force: true });
-	await rm(workshop, { recursive: true, force: true });
-});
-
 const REAL_RG = bundledRg();
 
-/** Why a test cannot run it. */
 const lacksRg = REAL_RG === undefined ? bundledRgMissing().message : undefined;
 
-/** The bundled `rg` as a host delivery: a tarball with `rg` at its top, as ripgrep's. */
+/** A tarball with `rg` at its top, as ripgrep's. */
 function rgDelivery(workshop: string): ToolDelivery {
 	return {
 		tool: "rg",
@@ -98,18 +96,20 @@ const runtimes: [string, () => Runtime][] = [
 	],
 ];
 
-/** `runtime`, but its `rgProgram` is `program`: the search's `rg`, scripted. */
-function withRg(runtime: Runtime, program: ToolProgram): Runtime {
-	return new Proxy(runtime, {
-		get(target, key) {
-			if (key === "rgProgram") return () => Promise.resolve(program);
-			const value: unknown = Reflect.get(target, key, target);
-			return typeof value === "function"
-				? (value as (...a: unknown[]) => unknown).bind(target)
-				: value;
-		},
-	});
-}
+const withRg = (runtime: Runtime, program: ToolProgram): Runtime =>
+	overriding(runtime, { rgProgram: () => Promise.resolve(program) });
+
+const grep = (
+	id: number,
+	pattern: string,
+	more: { readonly glob?: string; readonly ignored?: boolean } = {},
+): EditorSearchRequestWire => ({
+	id,
+	kind: "grep",
+	ignored: false,
+	pattern,
+	...more,
+});
 
 /** Matches as they came, by path and line: `rg`'s threads find them in any order. */
 const inOrder = (matches: readonly EditorGrepMatchWire[]) =>
@@ -117,7 +117,7 @@ const inOrder = (matches: readonly EditorGrepMatchWire[]) =>
 		a.path === b.path ? a.line - b.line : a.path < b.path ? -1 : 1,
 	);
 
-/** A search whose events are collected; `finished` resolves at its `done` or `error`. */
+/** `run` settles at the search's `done` or `error`. */
 function searching(runtime: Runtime, root: string) {
 	const events: EditorSearchEventWire[] = [];
 	const waiting = new Map<number, (event: EditorSearchEventWire) => void>();
@@ -147,13 +147,10 @@ function searching(runtime: Runtime, root: string) {
 
 describe("the search's argv", () => {
 	it("is words only: the pattern and glob stay one word each", () => {
-		const argv = searchArgv("/usr/bin/rg", {
-			id: 1,
-			kind: "grep",
-			ignored: false,
-			pattern: "-x; rm -rf $HOME",
-			glob: "*.ts",
-		});
+		const argv = searchArgv(
+			"/usr/bin/rg",
+			grep(1, "-x; rm -rf $HOME", { glob: "*.ts" }),
+		);
 		expect(argv).toContain("-x; rm -rf $HOME");
 		expect(argv[argv.indexOf("-e") + 1]).toBe("-x; rm -rf $HOME");
 		expect(argv.slice(-2)).toEqual(["--", "."]);
@@ -165,8 +162,8 @@ describe("the search's argv", () => {
 for (const [name, make] of runtimes) {
 	describe(`the Editor's search on the ${name} runtime`, needs(lacksRg), () => {
 		let dir: string;
-		const start = async () => {
-			dir = await mkdtemp(join(tmpdir(), "devhub-editor-search-"));
+		beforeEach(async () => {
+			dir = makeTempDir("devhub-editor-search-");
 			await mkdir(join(dir, "src"));
 			await mkdir(join(dir, "node_modules/dep"), { recursive: true });
 			await mkdir(join(dir, ".git"));
@@ -178,163 +175,90 @@ for (const [name, make] of runtimes) {
 			await writeFile(join(dir, "node_modules/dep/x.js"), "needle\n");
 			await writeFile(join(dir, ".git/config"), "needle\n");
 			await writeFile(join(dir, "bin.dat"), Buffer.from([0x6e, 0, 0x6e]));
-		};
-		const stop = () => rm(dir, { recursive: true, force: true });
+		});
+		afterEach(() => rm(dir, { recursive: true, force: true }));
 
 		it("lists the files: hidden and git-ignored ones in, the skipped folders out", async () => {
-			await start();
-			try {
-				const s = searching(make(), dir);
-				const end = await s.run({ id: 1, kind: "files" });
-				expect(s.paths(1).sort()).toEqual(
-					[
-						".gitignore",
-						".hidden",
-						"bin.dat",
-						"ignored.txt",
-						"src/a.ts",
-						"src/b.md",
-					].sort(),
-				);
-				expect(end).toEqual({ id: 1, kind: "done", count: 6, capped: false });
-			} finally {
-				await stop();
-			}
-		});
-
-		it("greps with line and column, smart case, with a glob, past no `.gitignore` unless asked", async () => {
-			await start();
-			try {
-				const s = searching(make(), dir);
-				await s.run({
-					id: 1,
-					kind: "grep",
-					ignored: false,
-					pattern: "needle",
-				});
-				expect(inOrder(s.matches(1))).toEqual([
-					{ path: ".hidden", line: 1, column: 1, text: "needle" },
-					{ path: "src/a.ts", line: 1, column: 7, text: "const needle = 1;" },
-					{ path: "src/b.md", line: 1, column: 3, text: "a needle here" },
-					{ path: "src/b.md", line: 2, column: 1, text: "Needle too" },
-				]);
-				await s.run({
-					id: 2,
-					kind: "grep",
-					ignored: false,
-					pattern: "Needle",
-				});
-				expect(s.matches(2).map((m) => m.text)).toEqual(["Needle too"]);
-				await s.run({
-					id: 3,
-					kind: "grep",
-					ignored: false,
-					pattern: "needle",
-					glob: "*.ts",
-				});
-				expect(s.matches(3).map((m) => m.path)).toEqual(["src/a.ts"]);
-				await writeFile(join(dir, ".ignore"), "src/b.md\n");
-				await s.run({
-					id: 4,
-					kind: "grep",
-					ignored: false,
-					pattern: "needle",
-				});
-				expect(inOrder(s.matches(4)).map((m) => m.path)).toEqual([
+			const s = searching(make(), dir);
+			const end = await s.run({ id: 1, kind: "files" });
+			expect(s.paths(1).sort()).toEqual(
+				[
+					".gitignore",
 					".hidden",
-					"src/a.ts",
-				]);
-				await s.run({
-					id: 5,
-					kind: "grep",
-					ignored: true,
-					pattern: "needle",
-				});
-				expect(inOrder(s.matches(5)).map((m) => m.path)).toEqual([
-					".hidden",
+					"bin.dat",
 					"ignored.txt",
 					"src/a.ts",
 					"src/b.md",
-					"src/b.md",
-				]);
-			} finally {
-				await stop();
-			}
+				].sort(),
+			);
+			expect(end).toEqual({ id: 1, kind: "done", count: 6, capped: false });
+		});
+
+		it("greps with line and column, smart case, with a glob, past no `.gitignore` unless asked", async () => {
+			const s = searching(make(), dir);
+			await s.run(grep(1, "needle"));
+			expect(inOrder(s.matches(1))).toEqual([
+				{ path: ".hidden", line: 1, column: 1, text: "needle" },
+				{ path: "src/a.ts", line: 1, column: 7, text: "const needle = 1;" },
+				{ path: "src/b.md", line: 1, column: 3, text: "a needle here" },
+				{ path: "src/b.md", line: 2, column: 1, text: "Needle too" },
+			]);
+			await s.run(grep(2, "Needle"));
+			expect(s.matches(2).map((m) => m.text)).toEqual(["Needle too"]);
+			await s.run(grep(3, "needle", { glob: "*.ts" }));
+			expect(s.matches(3).map((m) => m.path)).toEqual(["src/a.ts"]);
+			await writeFile(join(dir, ".ignore"), "src/b.md\n");
+			await s.run(grep(4, "needle"));
+			expect(inOrder(s.matches(4)).map((m) => m.path)).toEqual([
+				".hidden",
+				"src/a.ts",
+			]);
+			await s.run(grep(5, "needle", { ignored: true }));
+			expect(inOrder(s.matches(5)).map((m) => m.path)).toEqual([
+				".hidden",
+				"ignored.txt",
+				"src/a.ts",
+				"src/b.md",
+				"src/b.md",
+			]);
 		});
 
 		it("says nothing found as done, and a bad pattern as an error", async () => {
-			await start();
-			try {
-				const s = searching(make(), dir);
-				expect(
-					await s.run({
-						id: 1,
-						kind: "grep",
-						ignored: false,
-						pattern: "zzzzqq",
-					}),
-				).toEqual({ id: 1, kind: "done", count: 0, capped: false });
-				const bad = await s.run({
-					id: 2,
-					kind: "grep",
-					ignored: false,
-					pattern: "(",
-				});
-				expect(bad.kind).toBe("error");
-				const empty = await s.run({
-					id: 3,
-					kind: "grep",
-					ignored: false,
-					pattern: "",
-				});
-				expect(empty).toEqual({
-					id: 3,
-					kind: "error",
-					message: "パターンが空です",
-				});
-			} finally {
-				await stop();
-			}
+			const s = searching(make(), dir);
+			expect(await s.run(grep(1, "zzzzqq"))).toEqual({
+				id: 1,
+				kind: "done",
+				count: 0,
+				capped: false,
+			});
+			const bad = await s.run(grep(2, "("));
+			expect(bad.kind).toBe("error");
+			const empty = await s.run(grep(3, ""));
+			expect(empty).toEqual({
+				id: 3,
+				kind: "error",
+				message: "パターンが空です",
+			});
 		});
 
 		it("takes a pattern with a dash and shell characters literally", async () => {
-			await start();
-			try {
-				await writeFile(join(dir, "odd.txt"), "x -n $(touch pwned) y\n");
-				const s = searching(make(), dir);
-				await s.run({
-					id: 1,
-					kind: "grep",
-					ignored: false,
-					pattern: "-n \\$\\(touch",
-				});
-				expect(s.matches(1).map((m) => m.path)).toEqual(["odd.txt"]);
-			} finally {
-				await stop();
-			}
+			await writeFile(join(dir, "odd.txt"), "x -n $(touch pwned) y\n");
+			const s = searching(make(), dir);
+			await s.run(grep(1, "-n \\$\\(touch"));
+			expect(s.matches(1).map((m) => m.path)).toEqual(["odd.txt"]);
 		});
 
 		it("two requests are two searches, each to its end", async () => {
-			await start();
-			try {
-				const s = searching(make(), dir);
-				s.search.start({ id: 1, kind: "files" });
-				const end = await s.run({
-					id: 2,
-					kind: "grep",
-					ignored: false,
-					pattern: "needle",
-				});
-				expect(end.kind).toBe("done");
-				await vi.waitFor(() => {
-					expect(s.events.some((e) => e.id === 1 && e.kind === "done")).toBe(
-						true,
-					);
-				});
-				expect(s.matches(2)).toHaveLength(4);
-			} finally {
-				await stop();
-			}
+			const s = searching(make(), dir);
+			s.search.start({ id: 1, kind: "files" });
+			const end = await s.run(grep(2, "needle"));
+			expect(end.kind).toBe("done");
+			await vi.waitFor(() => {
+				expect(s.events.some((e) => e.id === 1 && e.kind === "done")).toBe(
+					true,
+				);
+			});
+			expect(s.matches(2)).toHaveLength(4);
 		});
 	});
 }
@@ -357,10 +281,9 @@ describe("the search without a delivered rg", () => {
 		});
 	});
 
-	// Bundled tools are never the PATH's (`docs/bundled-binaries.md`): a
-	// working `rg` first on the PATH is not a way around a build without one.
+	// A working `rg` first on the PATH.
 	it("does not fall back to an rg on the PATH", async () => {
-		const empty = await mkdtemp(join(tmpdir(), "devhub-editor-pathrg-"));
+		const empty = makeTempDir("devhub-editor-pathrg-");
 		try {
 			await writeFile(join(empty, "rg"), "#!/bin/sh\necho from/the/path\n", {
 				mode: 0o755,
@@ -401,15 +324,14 @@ describe("the search with a scripted rg", () => {
 	let dir: string;
 	let tools: string;
 	beforeAll(async () => {
-		dir = await mkdtemp(join(tmpdir(), "devhub-editor-fakerg-"));
+		dir = makeTempDir("devhub-editor-fakerg-");
 		tools = join(dir, "tools");
 		await mkdir(tools);
 	});
 	afterAll(() => rm(dir, { recursive: true, force: true }));
 
-	/** A script that is the `rg` the runtime delivers: its path. */
 	async function rg(script: string): Promise<string> {
-		const folder = await mkdtemp(join(tools, "t-"));
+		const folder = makeTempDir("t-");
 		return shellProgram(join(folder, "rg"), script);
 	}
 
@@ -443,12 +365,7 @@ describe("the search with a scripted rg", () => {
 	it("caps a grep's matches", async () => {
 		const path = await rg(`yes 'f.ts:3:4:text' | head -n 100000000`);
 		const s = searching(scripted(path), dir);
-		const end = await s.run({
-			id: 1,
-			kind: "grep",
-			ignored: false,
-			pattern: "x",
-		});
+		const end = await s.run(grep(1, "x"));
 		expect(end).toEqual({ id: 1, kind: "done", count: 5_000, capped: true });
 		expect(s.matches(1)[0]).toEqual({
 			path: "f.ts",
@@ -484,9 +401,7 @@ describe("the search with a scripted rg", () => {
 		});
 		const failed = await rg(`echo 'regex parse error' >&2; exit 2`);
 		const t = searching(scripted(failed), dir);
-		expect(
-			await t.run({ id: 1, kind: "grep", ignored: false, pattern: "(" }),
-		).toEqual({
+		expect(await t.run(grep(1, "("))).toEqual({
 			id: 1,
 			kind: "error",
 			message: "regex parse error",
@@ -496,12 +411,7 @@ describe("the search with a scripted rg", () => {
 	it("does not take a line that is not a match for one", async () => {
 		const path = await rg(`echo 'not a vimgrep line'`);
 		const s = searching(scripted(path), dir);
-		const end = await s.run({
-			id: 1,
-			kind: "grep",
-			ignored: false,
-			pattern: "x",
-		});
+		const end = await s.run(grep(1, "x"));
 		expect(end).toMatchObject({ kind: "error" });
 	});
 });

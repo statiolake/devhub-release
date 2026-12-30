@@ -1,13 +1,12 @@
-/**
- * The ways a folder is opened (`folderOpens.ts`): whose row it is, what is
- * selected and what follows. Over a real coordinator and its queue; the
- * folder is found as it was named.
- */
+/** Over a real coordinator and its queue; the folder is found as it was named. */
 
-import { anAgentProfileId } from "../../model/ids.testKit.js";
+import {
+	anAgentId,
+	anAgentProfileId,
+	aWorkspaceId,
+} from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { sidebarWorkspaces } from "../../model/sidebarOrder.js";
-import { agentId, workspaceId } from "../../model/ids.js";
 import { workspaceLocation, requestedAtPath } from "../../model/location.js";
 import { requestedLocation, type IntentOutcome } from "../../model/intents.js";
 import {
@@ -24,8 +23,8 @@ import type { SecretsWiring } from "./secretsWiring.js";
 import type { SheetAct } from "./sheetActs.js";
 import { BY_PERSON, WorkspaceOpenings } from "./workspaceOpenings.js";
 
-const WS = workspaceId("550e8400-e29b-41d4-a716-4466554400c0");
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
+const WS = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400c0");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 const FOLDER = "/dev/widget";
 const AT = requestedLocation({ kind: "local", path: FOLDER });
 
@@ -43,10 +42,10 @@ function world() {
 		moved: () => undefined,
 		perform: async (effect) => {
 			if (effect.kind === "persist_state")
-				operations.accept({ type: "state_persisted", token: effect.token });
+				operations.accept({ kind: "state_persisted", token: effect.token });
 			else if (effect.kind === "resolve_workspace_path")
 				operations.accept({
-					type: "workspace_path_resolved",
+					kind: "workspace_path_resolved",
 					token: effect.token,
 					location: workspaceLocation(
 						requestedAtPath(effect.location, effect.location.path),

@@ -1,5 +1,5 @@
+import { anEscalationId, aTaskId, aTroubleId } from "./ids.testKit.js";
 import { aFailedAct } from "./failedAct.testKit.js";
-import { troubleId, taskId, escalationId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
   needsPerson,
@@ -25,9 +25,9 @@ import {
   type Said,
   SCREENED,
 } from "./taskMoment.testKit.js";
+import { anAnswerDelivery } from "./tasks.testKit.js";
 import { isStep, stepRule, type Wait, waitKey } from "./wait.js";
 
-/** `act` failed `tries` times in a row, tried again in five minutes. */
 const failure = (act: TaskAct, tries: number): FailedAct =>
   aFailedAct({
     act,
@@ -43,12 +43,7 @@ const leaders = anEscalation({
   screening: {},
   screener: SCREENED,
 });
-const answer = {
-  escalation: escalationId(3),
-  at: 0,
-  title: "質問",
-  answers: [],
-};
+const answer = anAnswerDelivery({ escalationId: anEscalationId(3) });
 const words = { from: "leader", text: "続けて", at: 0 } as const;
 
 /** What is due about a task beside its agents and its cards, every way it can be. */
@@ -63,8 +58,8 @@ const DUE = [[], [answer]].flatMap((answers) =>
 );
 
 /**
- * Every value of every fact, combined: each way a task can be 放置. Built
- * once for every rule asked of them, and its agents once for all of `DUE`.
+ * Built once for every rule asked of them, and its agents once for all of
+ * `DUE`.
  */
 const EVERY_COMBINATION: readonly TaskMoment[] = [...worlds()].flatMap(
   (world) => DUE.map((due) => ({ ...world, ...due })),
@@ -256,19 +251,17 @@ describe("what a task nobody works on waits on next", () => {
     const troubles = [
       aTrouble(
         {
-          subject: taskSubject(taskId(1)),
+          subject: taskSubject(aTaskId(1)),
           kind: "unseen_words",
           marks: "failed",
         },
-        { id: troubleId(7), taskId: taskId(2) },
+        { id: aTroubleId(7), taskId: aTaskId(2) },
       ),
     ];
     const next = (facts: Said) =>
       nextOf(taskMoment({ troubles, ...facts })).on.kind;
     expect(next({})).toBe("reported");
-    // What keeps failing is this task's own report, whatever stands on another.
     expect(next({ failed: failure("send", REPORT_AFTER_TRIES) })).toBe("retry");
-    // A telling due goes on: the report is on something else of the task.
     expect(next({ event })).toBe("tell");
   });
 });

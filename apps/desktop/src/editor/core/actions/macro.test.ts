@@ -1,8 +1,6 @@
 /**
- * Macros: commands, typed text and ex lines recorded, and a register run on
- * every line of a selection, with N cursors too. `@:` reads the register
- * `":`, which the command line fills after each line; these tests fill it
- * themselves.
+ * `@:` reads the register `":`, which the command line fills after each line;
+ * these tests fill it themselves.
  */
 
 import { describe, expect, it } from "vitest";
@@ -96,7 +94,7 @@ describe("Q", () => {
   });
   it("asked for by its name, waits for its register as its key does", () => {
     const v = vim("|abc");
-    const entry = v.services!.registry.findAction("macroRecord")!;
+    const entry = v.services!.registry.action("macroRecord");
     v.engine.act(entry);
     expect(v.engine.recording).toBeUndefined();
     v.keys("a");
@@ -151,4 +149,10 @@ it("m and q are visual mode's too: the mark set, the recording ended there", () 
   const v = vim("|abc").keys("vlmx").isMode("visual");
   v.keys("<Esc>0`x").is("a|bc");
   vim("|abc").keys("qavq<Esc>@ad").is("|bc");
+});
+
+describe("the unnamed register", () => {
+  it("stays what it was when a macro is recorded", () => {
+    vim("|xy").keys("xqa~qp").is("Y|x");
+  });
 });

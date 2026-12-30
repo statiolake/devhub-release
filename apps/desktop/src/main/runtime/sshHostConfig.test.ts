@@ -1,5 +1,3 @@
-/** What `ssh -G` says of a host's keys and its hops. */
-
 import { describe, expect, it } from "vitest";
 import { hopArgv, hostKeysOf } from "./sshHostConfig.js";
 

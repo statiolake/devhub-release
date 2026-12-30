@@ -1,35 +1,11 @@
 /**
  * The GUI Agents' conversations, followed for the phone's page
- * (`docs/web-ui.md`, "How the page reaches DevHub").
+ * (`docs/web-ui.md`, "How the page reaches DevHub" and "When the phone is out
+ * of touch").
  *
- * A window's page attaches over a port of its own to the conversation
- * engine, so a conversation's events never pass main. The phone is no
- * window page: main holds that port itself, on the phone's behalf, and hands
- * each page the events of the conversations it attached, as the batch a
- * window's page gets (`ConversationEventBatch`).
- *
- * What a phone is short of is the network, so it is sent a conversation once,
- * its end first (`model/conversationEnd.ts`), and not again:
- *
- * - The last events of each conversation followed are kept (`Followed`), and
- *   a page that comes back on another stream says up to which one it has it.
- *   If they reach back that far it is given those after it and no more.
- * - So a conversation is followed on when the last page's stream breaks: the
- *   phone was locked, and will be back. Once the events since are more than
- *   are kept, no page can go on from what it has, and the conversation is let
- *   go of.
- * - A page that cannot go on is given the conversation anew, in the same
- *   answer: the engine that numbered the events it has was replaced, the
- *   Agent was started again, or it was away for too long.
- * - What comes before the end is sent in parts, as the page asks for them,
- *   and belongs to no stream: a page whose line breaks on the way has the
- *   parts it has, and asks for the next one.
- *
- * A held message a phone has open to change is that phone's (`HeldEditor`), and
- * its line breaking gives nothing up: it may come back to its half-written
- * words. The phone is gone from the message once no page of its sign-in shows
- * the conversation after one let go of it, once the conversation is let go of,
- * and once it is signed out.
+ * A window's page attaches over a port of its own to the conversation engine,
+ * so a conversation's events never pass main. The phone is no window page: main
+ * holds that port itself, on the phone's behalf.
  */
 
 import type { WebSessionId, WebSessions } from "./webSessions.js";
@@ -58,11 +34,9 @@ import type { EngineToPage, PageToEngine } from "../agentEngine/protocol.js";
 /** One end of a port to the engine, as main holds it (`MessagePortMain`). */
 export type EnginePortEnd = EventPort<PageToEngine>;
 
-/** What the follower needs of the engine (`EngineClient`). */
 export interface WebEngine {
-	/** A new port: one end handed to the engine, the other returned. */
+	/** One end handed to the engine, the other returned. */
 	openPort(): EnginePortEnd;
-	/** The engine was replaced: every page attaches again. */
 	onReplaced(listener: () => void): void;
 }
 
@@ -76,9 +50,8 @@ export interface WebConversationSource {
 	readonly engine: WebEngine;
 }
 
-/** One page on a phone: what it attached, and where its pushes go. */
+/** One page on a phone. */
 export interface WebConversationClient {
-	/** The sign-in it is of (`WebSession.id`). */
 	readonly session: WebSessionId;
 	readonly attached: Set<AgentId>;
 	/** A push that must be delivered, its payload already JSON. */
@@ -99,7 +72,7 @@ const KEPT_BYTES = 1024 * 1024;
  */
 const PART_BYTES = 256 * 1024;
 
-/** `entries` in parts of that size, in order; an entry larger than one is one by itself. */
+/** In order; an entry larger than a part is one by itself. */
 function inParts(
 	entries: readonly TranscriptEntry[],
 ): readonly (readonly TranscriptEntry[])[] {
@@ -142,7 +115,6 @@ class Followed {
 		this.#left = revision;
 	}
 
-	/** A page that followed it went away. */
 	leave(): void {
 		this.#left = this.#last;
 	}
@@ -171,7 +143,7 @@ class Followed {
 		return true;
 	}
 
-	/** The events a page that has `held` lacks; nothing when it cannot go on from that. */
+	/** Nothing when it cannot go on from `held`. */
 	since(held: ConversationHeldWire): ConversationEventBatch | undefined {
 		if (held.run !== this.run || !this.reaches(held.revision)) return undefined;
 		return this.#events
@@ -180,18 +152,14 @@ class Followed {
 	}
 }
 
-/** Who the phone of a sign-in is, as it changes a held message. */
 export const heldEditor = (session: WebSessionId): HeldEditor =>
 	`phone:${session}`;
 
-/** What the engine says to a question on main's port. */
 type EngineAnswer = Exclude<EngineToPage, { readonly type: "events" }>;
 
-/** The entries before the ones a page was sent first. */
 interface Earlier {
 	readonly agentId: AgentId;
 	readonly parts: ReturnType<typeof inParts>;
-	/** Gone once the page has not asked for a part for as long as it asks again after a lost answer. */
 	readonly drop: NodeJS.Timeout;
 }
 
@@ -279,7 +247,6 @@ export class WebConversations {
 		}
 	}
 
-	/** A part of the entries before those `attach` answered with; `null` when they are gone. */
 	earlier(id: string, part: number): readonly TranscriptEntry[] | null {
 		const earlier = this.#earlier.get(id);
 		earlier?.drop.refresh();
@@ -298,7 +265,6 @@ export class WebConversations {
 		return { id, parts: parts.length };
 	}
 
-	/** Nobody reads on in the Agent's conversation, or in any. */
 	#dropEarlier(agentId?: AgentId): void {
 		for (const [id, { agentId: of, drop }] of this.#earlier) {
 			if (agentId !== undefined && of !== agentId) continue;
@@ -318,7 +284,7 @@ export class WebConversations {
 			);
 	}
 
-	/** Who the phone of `session` is as it changes a held message of the Agent's: known from here on, to be given up. */
+	/** Known from here on (`#editing`), to be given up. */
 	editor(session: WebSessionId, agentId: AgentId): HeldEditor {
 		const editing = this.#editing.get(agentId) ?? new Set();
 		this.#editing.set(agentId, editing.add(session));

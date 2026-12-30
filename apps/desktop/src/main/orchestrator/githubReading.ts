@@ -1,8 +1,6 @@
 /**
- * What GitHub answered, parsed (`githubQuery.ts` asks it): the items, the
- * pull requests' details, the registered Projects' titles and lanes, the
- * rate limit, and GitHub's complaints in words. It keeps nothing and judges
- * nothing.
+ * What GitHub answered, parsed (`githubQuery.ts` asks it). It keeps nothing and
+ * judges nothing.
  */
 
 import {
@@ -19,8 +17,13 @@ import {
 	sameLogin,
 	type ItemSummary,
 } from "../../model/github.js";
-import { gitHubRefused } from "../shell/githubHttp.js";
-import { asRecord, recordsIn, listIn } from "../../model/record.js";
+import {
+	gitHubRefused,
+	GitHubUnavailable,
+	limitReached,
+	heldUntil,
+} from "../shell/githubHttp.js";
+import { asRecord, recordsIn, listIn, asString } from "../../model/record.js";
 import {
 	CARD_ACCESS_WORDS,
 	PROJECT_SCOPE,
@@ -34,11 +37,6 @@ import {
 	type GraphQlAnswer,
 } from "../shell/githubGraphQl.js";
 import {
-	GitHubUnavailable,
-	limitReached,
-	heldUntil,
-} from "../shell/githubHttp.js";
-import {
 	boardsOf,
 	nodeStateOf,
 	nodeSummaryOf,
@@ -49,9 +47,7 @@ import { boardAlias, linkedAlias } from "./githubQuery.js";
 
 /** The marker DevHub's comments open with: `[tag]`. */
 const MARKER = String.raw`\[[\w-]+\]`;
-/** A comment that opens with one. */
 const MARKED = new RegExp(String.raw`^\s*${MARKER}`, "u");
-/** Each line that opens with some, and those. */
 const MARKED_LINES = new RegExp(String.raw`^\s*((?:${MARKER}\s*)+)`, "gmu");
 const MARKERS = new RegExp(MARKER, "gu");
 
@@ -61,28 +57,21 @@ export interface LaneOption {
 	readonly name: string;
 }
 
-/**
- * One answer of a pull request's details, asked by its node id: how it stood
- * then and its own part (`KnownItem.pull`).
- */
+/** One answer of a pull request's details, asked by its node id. */
 export interface PullReading extends Pick<ItemSummary, "nodeId" | "state"> {
 	/** Which pull request it is, by the URL it gave. */
 	readonly item: GitHubItem;
 	readonly pull: PullState;
 	/**
-	 * Where its review threads go on past the page read (more than
-	 * `GITHUB_PAGE`): what `pull` says of them (`conversations`,
-	 * `awaiting`, `commentMarkers`) is not whole. A reading so is a miss
-	 * (`KnownItems.detailsOf`), and a read on demand pages through the rest
-	 * (`readNow`).
+	 * Where its review threads go on past the page read: what `pull` says of them
+	 * is not whole. A reading so is a miss (`KnownItems.detailsOf`), and a read on
+	 * demand pages through the rest (`readNow`).
 	 */
 	readonly threadsAfter?: string;
 }
 
-/** One answer, parsed. */
 export interface GitHubReading {
 	readonly viewer: string;
-	/** The search's page, when it was asked. */
 	readonly search?: {
 		readonly items: readonly KnownItem[];
 		readonly next: string | null;
@@ -91,7 +80,6 @@ export interface GitHubReading {
 	};
 	/** The linked items read, by the id each was asked under (GitHub may give it another name). */
 	readonly linked: ReadonlyMap<GitHubItemId, KnownItem>;
-	/** The registered Projects looked at, by the ref each was asked by. */
 	readonly projects: ReadonlyMap<string, ProjectSeen>;
 	/** And their lanes, the Status field's options (absent: no such field). */
 	readonly lanes: ReadonlyMap<string, readonly LaneOption[]>;
@@ -101,8 +89,6 @@ export interface GitHubReading {
 	/** One of them is its rate limit's. */
 	readonly limited: boolean;
 }
-
-// --- parsing ---------------------------------------------------------------------
 
 export function nodes(value: unknown): Record<string, unknown>[] {
 	return recordsIn(asRecord(value)?.["nodes"]);
@@ -121,20 +107,14 @@ export function githubRefused(
 	return new Refusal(words, gitHubRefused(words));
 }
 
-export function str(value: unknown): string | undefined {
-	return typeof value === "string" ? value : undefined;
-}
-
 export function login(value: unknown): string | undefined {
-	return str(asRecord(value)?.["login"]);
+	return asString(asRecord(value)?.["login"]);
 }
 
-/** Which item `node` is, by its URL. */
 function itemIn(node: Record<string, unknown>): GitHubItem | undefined {
-	return parseGitHubItemUrl(str(node["url"]) ?? "");
+	return parseGitHubItemUrl(asString(node["url"]) ?? "");
 }
 
-/** An Issue's `blockedBy`, when the answer holds all of it. */
 function blockedByOf(
 	node: Record<string, unknown>,
 ): Pick<KnownItem, "blockedBy"> {
@@ -149,7 +129,7 @@ function blockedByOf(
 	return blockedBy.every((one) => one !== undefined) ? { blockedBy } : {};
 }
 
-/** The keys of the items an item is one unit with, and whether they are all known. */
+/** The items one unit with this one, and whether they are all known. */
 function linksOf(
 	node: Record<string, unknown>,
 	issue: boolean,
@@ -174,13 +154,13 @@ function linksOf(
 	// says whether it is connected now.
 	const connected = new Map<string, boolean>();
 	for (const one of field("timelineItems")) {
-		const url = str(asRecord(one["subject"])?.["url"]);
+		const url = asString(asRecord(one["subject"])?.["url"]);
 		if (url === undefined) continue;
 		connected.delete(url);
-		connected.set(url, str(one["__typename"]) !== "DisconnectedEvent");
+		connected.set(url, asString(one["__typename"]) !== "DisconnectedEvent");
 	}
 	const urls = [
-		...field(closing).map((one) => str(one["url"])),
+		...field(closing).map((one) => asString(one["url"])),
 		...[...connected].flatMap(([url, on]) => (on ? [url] : [])),
 	];
 	return {
@@ -196,9 +176,9 @@ function linksOf(
 }
 
 /**
- * An item's comments, when GitHub gave them. That the viewer wrote the last
- * one is its author's login alone: the person typing it and an agent posting
- * with their token are the same author to GitHub.
+ * That the viewer wrote the last one is its author's login alone: the person
+ * typing it and an agent posting with their token are the same author to
+ * GitHub.
  */
 function commentsOf(
 	node: Record<string, unknown>,
@@ -208,8 +188,8 @@ function commentsOf(
 	const count = comments?.["totalCount"];
 	if (typeof count !== "number") return {};
 	const last = nodes(comments)[0];
-	const body = str(last?.["body"]) ?? "";
-	const url = str(last?.["url"]);
+	const body = asString(last?.["body"]) ?? "";
+	const url = asString(last?.["url"]);
 	const author = login(last?.["author"]);
 	return {
 		comments: {
@@ -229,16 +209,15 @@ function commentsOf(
 }
 
 /**
- * An Issue or a pull request node, as `viewer` reads it; undefined for
- * anything else. Without its pull request's own part, which is asked for by
- * itself (`parseDetails`).
+ * An Issue or a pull request node; undefined for anything else. Without its
+ * pull request's own part, which is asked for by itself (`parseDetails`).
  */
 export function parseItem(
 	node: Record<string, unknown> | undefined,
 	viewer: string,
 ): KnownItem | undefined {
 	if (node === undefined) return undefined;
-	const type = str(node["__typename"]);
+	const type = asString(node["__typename"]);
 	const item = itemIn(node);
 	const summary = nodeSummaryOf(node);
 	if (
@@ -247,7 +226,7 @@ export function parseItem(
 		(type !== "Issue" && type !== "PullRequest")
 	)
 		return undefined;
-	const updatedAt = str(node["updatedAt"]);
+	const updatedAt = asString(node["updatedAt"]);
 	const assignees = nodes(node["assignees"]).flatMap((one) => login(one) ?? []);
 	return {
 		...item,
@@ -263,14 +242,14 @@ export function parseItem(
 }
 
 /**
- * A pull request's details; undefined where the answer lacks a part of what
- * was asked, which is then not read, never none.
+ * Undefined where the answer lacks a part of what was asked, which is then not
+ * read, never none.
  */
 export function parseDetails(
 	node: Record<string, unknown>,
 	viewer: string,
 ): PullReading | undefined {
-	const nodeId = str(node["id"]);
+	const nodeId = asString(node["id"]);
 	const item = itemIn(node);
 	const state = nodeStateOf(node);
 	if (nodeId === undefined || item === undefined || state === undefined)
@@ -278,9 +257,11 @@ export function parseDetails(
 	const said = pullSummaryIn(node, item);
 	if (said === undefined) return undefined;
 	const threads = threadsOf(node["reviewThreads"], viewer);
-	const base = str(node["baseRefName"]);
-	const headRepo = str(asRecord(node["headRepository"])?.["nameWithOwner"]);
-	const headBranch = str(node["headRefName"]);
+	const base = asString(node["baseRefName"]);
+	const headRepo = asString(
+		asRecord(node["headRepository"])?.["nameWithOwner"],
+	);
+	const headBranch = asString(node["headRefName"]);
 	const { additions, deletions } = node;
 	return {
 		nodeId,
@@ -302,7 +283,6 @@ export function parseDetails(
 	};
 }
 
-/** `pullSummaryOf`, or nothing where the answer lacks a part of it. */
 function pullSummaryIn(
 	node: Record<string, unknown>,
 	item: GitHubItem,
@@ -315,28 +295,24 @@ function pullSummaryIn(
 	}
 }
 
-/** What a page of review threads tells (`REVIEW_THREADS`). */
 interface ThreadsPage {
-	/** How many threads are on it. */
 	readonly count: number;
 	readonly unresolved: number;
 	/** The unresolved ones whose last comment is not the viewer's (a deleted account's is not). */
 	readonly awaiting: number;
-	/** The bracketed markers at the start of lines of the unresolved threads' first comments. */
 	readonly commentMarkers: readonly string[];
 	/** Where the threads go on (a next page); absent: the last page. */
 	readonly after?: string;
 }
 
-/** Whether a list of GitHub's goes on past what the answer holds. */
+const pageInfo = (list: unknown) => asRecord(asRecord(list)?.["pageInfo"]);
+
 const goesOn = (list: unknown): boolean =>
-	asRecord(asRecord(list)?.["pageInfo"])?.["hasNextPage"] === true;
+	pageInfo(list)?.["hasNextPage"] === true;
 
 /** Where it goes on: the next page's place; undefined: this was the last. */
 const nextPage = (list: unknown): string | undefined =>
-	goesOn(list)
-		? str(asRecord(asRecord(list)?.["pageInfo"])?.["endCursor"])
-		: undefined;
+	goesOn(list) ? asString(pageInfo(list)?.["endCursor"]) : undefined;
 
 function threadsOf(value: unknown, viewer: string): ThreadsPage {
 	const unresolved = nodes(value).filter((one) => one["isResolved"] === false);
@@ -350,7 +326,9 @@ function threadsOf(value: unknown, viewer: string): ThreadsPage {
 		// A thread is opened by its first comment; one GitHub answers with no
 		// body has no markers.
 		commentMarkers: markersOf(
-			unresolved.map((one) => str(nodes(one["comments"])[0]?.["body"]) ?? ""),
+			unresolved.map(
+				(one) => asString(nodes(one["comments"])[0]?.["body"]) ?? "",
+			),
 		),
 		...(after === undefined ? {} : { after }),
 	};
@@ -368,7 +346,6 @@ function markersOf(bodies: readonly string[]): readonly string[] {
 	];
 }
 
-/** Details with the next page of their review threads laid on. */
 export function withThreadsPage(
 	details: PullReading,
 	page: ThreadsPage,
@@ -392,7 +369,6 @@ export function withThreadsPage(
 	};
 }
 
-/** The page of review threads a `reviewThreadsQuery` answer holds. */
 export function parseThreadsPage(
 	answer: { readonly data?: unknown },
 	id: string,
@@ -400,7 +376,7 @@ export function parseThreadsPage(
 ): ThreadsPage | undefined {
 	const list = asRecord(answer.data)?.["pulls"];
 	const node = Array.isArray(list) ? asRecord(list[0]) : undefined;
-	if (node === undefined || str(node["id"]) !== id) return undefined;
+	if (node === undefined || asString(node["id"]) !== id) return undefined;
 	if (asRecord(node["reviewThreads"]) === undefined) return undefined;
 	return threadsOf(node["reviewThreads"], viewer);
 }
@@ -408,19 +384,16 @@ export function parseThreadsPage(
 /** What a missing `read:project` scope is fixed with. */
 export const MISSING_SCOPE_FIX = `${PROJECT_SCOPE_FIX}（Project を読むには ${PROJECT_SCOPE} のスコープが必要です）`;
 
-/** What the request asked, by the names its answer's fields carry. */
+/**
+ * What the request asked, by the names its answer's fields carry (`boardAlias`,
+ * `linkedAlias`).
+ */
 export interface AskedNames {
-	/** The registered Projects looked at (`p0` is the first). */
 	readonly boards: readonly string[];
-	/** The linked items (`l0` is the first). */
 	readonly linked: readonly GitHubItem[];
 }
 
-/**
- * One of GitHub's complaints in its own words, after where it is from: the Project its
- * `path` names (`p0`), the search, a linked item (`l0`), the pull request
- * details, or the whole request.
- */
+/** One of GitHub's complaints in its own words, after where it is from. */
 export function problemOf(error: GraphQlError, asked: AskedNames): string {
 	const head = error.path?.[0];
 	const board = asked.boards.find((_, index) => head === boardAlias(index));
@@ -443,8 +416,8 @@ export function problemOf(error: GraphQlError, asked: AskedNames): string {
 }
 
 /**
- * An answer, as the source reads it. Throws when it has no data at all, or
- * not the search it was asked: nothing found is an answer, no search is not.
+ * Throws when it has no data at all, or not the search it was asked: nothing
+ * found is an answer, no search is not.
  */
 export function parseReading(
 	answer: GraphQlAnswer<unknown>,
@@ -470,8 +443,8 @@ export function parseReading(
 		const at = boardAlias(index);
 		const project = asRecord(asRecord(data[at])?.["projectV2"]);
 		if (project !== undefined) {
-			const title = str(project["title"]);
-			const url = str(project["url"]);
+			const title = asString(project["title"]);
+			const url = asString(project["url"]);
 			projects.set(board, {
 				ref: board,
 				...(title === undefined ? {} : { title }),
@@ -483,15 +456,14 @@ export function parseReading(
 					board,
 					(options as unknown[]).flatMap((one): LaneOption[] => {
 						const option = asRecord(one as Record<string, unknown>);
-						const id = str(option?.["id"]);
-						const name = str(option?.["name"]);
+						const id = asString(option?.["id"]);
+						const name = asString(option?.["name"]);
 						return id === undefined || name === undefined ? [] : [{ id, name }];
 					}),
 				);
 			continue;
 		}
-		// Said only when GitHub did not: an owner it does not know, or a
-		// Project the token cannot see, is answered as nothing at all.
+		// Said only when GitHub did not (`docs/orchestrator.md`).
 		if (!errors.some((one) => one.path === undefined || one.path[0] === at))
 			problems.push(
 				`Project ${board}: GitHub に見つかりません。番号が違うか、トークンでこの Project を読めません。設定の Project と、${CARD_ACCESS_WORDS}を確かめてください`,

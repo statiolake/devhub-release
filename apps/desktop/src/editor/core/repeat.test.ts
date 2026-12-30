@@ -1,7 +1,6 @@
 /**
- * `.` over every kind of change (`docs/editor.md` "Undo, change grouping and
- * `.`"), on the real entries, with N cursors too. A feature's own `.` case is
- * in its own test file; these are the ones that cross features.
+ * What crosses features, with N cursors too: a feature's own `.` cases are in
+ * its own test file.
  */
 
 import { describe, it } from "vitest";
@@ -138,6 +137,10 @@ describe(". repeats puts", () => {
 });
 
 describe(". repeats a visual operator by the amount of text", () => {
+  it("from a tab, whose first cell the caret is on", () => {
+    vim("|\tab\n\tcd").keys("vxj0.").is("ab\n|cd");
+    vim("|abc\nx\tbcdef").keys("vlyj0l1vd").is("abc\nx|bcdef");
+  });
   it("characterwise, linewise and over lines", () => {
     vim("|abcdef").keys("vld.").is("|ef");
     vim("|abc").keys("vd.").is("|c");
@@ -206,7 +209,7 @@ describe(". with N cursors", () => {
   });
 
   it("repeats a visual operator at every cursor", () => {
-    vim("|a b\n|c d").keys("vld.").is("‖\n|");
+    vim("|ab cd\n|ef gh").keys("vld.").is("‖d\n|h");
     vim("|ab\nab\n|cd\ncd").keys("<C-v>jrxl.").is("x‖x\nxx\nx|x\nxx");
   });
 });

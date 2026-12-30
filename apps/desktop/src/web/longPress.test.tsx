@@ -7,6 +7,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dragOver, liftAt, pressAt } from "../shell/pointer.testKit";
 import { installLongPress, LONG_PRESS_MS } from "./longPress";
 import { READ_MS } from "../model/hand";
 import { PhoneUiLayer, PhoneUiStore } from "./phoneUi";
@@ -15,29 +16,7 @@ import { installRoleKeys } from "../shell/accessibility/roleKeys";
 // As the page's document has them.
 installRoleKeys(document);
 
-/** A pointer event as a finger (or a mouse) raises it. */
-function pointer(
-  target: Element,
-  type: string,
-  init: {
-    readonly pointerType?: string;
-    readonly x?: number;
-    readonly y?: number;
-  } = {},
-): void {
-  const event = new MouseEvent(type, {
-    bubbles: true,
-    cancelable: true,
-    clientX: init.x ?? 10,
-    clientY: init.y ?? 20,
-  });
-  Object.defineProperties(event, {
-    pointerType: { value: init.pointerType ?? "touch" },
-    pointerId: { value: 1 },
-    isPrimary: { value: true },
-  });
-  target.dispatchEvent(event);
-}
+const TOUCH = { pointerType: "touch" };
 
 let stop: () => void = () => undefined;
 
@@ -76,17 +55,16 @@ describe("a long press on the phone", () => {
       </div>,
     );
     const row = screen.getByRole("button", { name: "Agent row" });
-    pointer(row, "pointerdown", { x: 30, y: 40 });
+    pressAt(row, 30, 40, TOUCH);
     act(() => vi.advanceTimersByTime(LONG_PRESS_MS - 1));
     expect(menu).not.toHaveBeenCalled();
     act(() => vi.advanceTimersByTime(1));
     expect(menu).toHaveBeenCalledWith(30, 40);
-    pointer(row, "pointerup", { x: 30, y: 40 });
+    liftAt(row, 30, 40, TOUCH);
     fireEvent.click(row);
     expect(click).not.toHaveBeenCalled();
-    // The next tap is a tap.
-    pointer(row, "pointerdown");
-    pointer(row, "pointerup");
+    pressAt(row, 10, 20, TOUCH);
+    liftAt(row, 10, 20, TOUCH);
     fireEvent.click(row);
     expect(click).toHaveBeenCalledTimes(1);
   });
@@ -95,14 +73,14 @@ describe("a long press on the phone", () => {
     const menu = vi.fn();
     render(<Row onMenu={menu} />);
     const row = screen.getByRole("button", { name: "Agent row" });
-    pointer(row, "pointerdown", { x: 0, y: 0 });
-    pointer(row, "pointermove", { x: 0, y: 30 });
+    pressAt(row, 0, 0, TOUCH);
+    dragOver(row, 0, 30, TOUCH);
     act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
-    pointer(row, "pointerdown");
+    pressAt(row, 10, 20, TOUCH);
     act(() => vi.advanceTimersByTime(LONG_PRESS_MS / 2));
-    pointer(row, "pointerup");
+    liftAt(row, 10, 20, TOUCH);
     act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
-    pointer(row, "pointerdown", { pointerType: "mouse" });
+    pressAt(row, 10, 20, { pointerType: "mouse" });
     act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
     expect(menu).not.toHaveBeenCalled();
   });
@@ -115,9 +93,9 @@ describe("a long press on the phone", () => {
       </p>,
     );
     const words = screen.getByText("Some words");
-    pointer(words, "pointerdown");
+    pressAt(words, 10, 20, TOUCH);
     act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
-    pointer(words, "pointerup");
+    liftAt(words, 10, 20, TOUCH);
     fireEvent.click(words);
     expect(click).toHaveBeenCalledTimes(1);
   });
@@ -151,7 +129,7 @@ describe("a long press on the phone", () => {
         <PhoneUiLayer store={store} />
       </>,
     );
-    pointer(screen.getByRole("button", { name: "Agent row" }), "pointerdown");
+    pressAt(screen.getByRole("button", { name: "Agent row" }), 10, 20, TOUCH);
     act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
     const items = screen.getAllByRole("menuitem");
     expect(items.map((each) => each.textContent)).toEqual([

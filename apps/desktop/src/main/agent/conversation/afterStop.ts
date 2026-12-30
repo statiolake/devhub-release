@@ -1,8 +1,7 @@
 /**
- * Going on with a turn a failure stopped (`turnStop`), once its CLI was
- * started again for what the person mended (`AgentConversation.restart`). It
- * decides nothing by itself and keeps nothing: a restart has it go on, once,
- * while the conversation stands stopped there still.
+ * Going on with a turn a failure stopped (`turnStop`), once its CLI was started
+ * again for what the person mended (`AgentConversation.restart`). It decides
+ * nothing by itself and keeps nothing.
  */
 
 import {
@@ -30,7 +29,7 @@ export class AfterStop extends Keeper {
 	async goOn(stopped: TurnStop, now: () => Promise<void>): Promise<void> {
 		// A CLI that stopped again at its start (Codex reads its account first)
 		// takes none: its stop stands, said as before.
-		if (this.ports.transcript().state.phase === "broken") return;
+		if (this.ports.transcript().state.kind === "broken") return;
 		let waits = false;
 		const over = this.say(
 			wordsWhileStopped(

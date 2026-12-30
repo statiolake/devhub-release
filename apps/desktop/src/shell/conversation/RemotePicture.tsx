@@ -1,18 +1,10 @@
 /**
  * A picture wherever a conversation shows one (Markdown's, a tool's, a
  * message's, the lightbox), and what its place says until it may be fetched.
- * One from the web is fetched once the person asks for it, never as it is
- * drawn.
  *
- * To fetch a picture is to send its address to whoever is there, and the
- * address is the words of whoever wrote the document: an Agent that read
- * something it should not have, or a file from anywhere. So its place says
- * what it is and where it would come from, and a press shows it, with every
- * other one of the same message (`RemotePictures`). What DevHub holds itself
- * (a file of the Workspace, a `data:` picture) is drawn as it is.
- *
- * The place has the box the picture is then drawn in (`Picture.tsx`), so a
- * press moves nothing.
+ * One from the web is fetched once the person asks for it, never as it is drawn
+ * (docs/agent-gui.md, "A picture from the web", says why). What DevHub holds itself (a file of the Workspace,
+ * a `data:` picture) is drawn as it is.
  */
 
 import { Listeners } from "../../model/listeners";
@@ -45,7 +37,7 @@ function subscribe(listener: () => void): () => void {
   return listeners.add(listener);
 }
 
-/** Whether the picture at `src` is drawn: DevHub's own, or asked for and not failed; `undefined`: not asked for. */
+/** DevHub's own, or asked for and not failed; `undefined`: not asked for. */
 export function usePictureShown(src: string): boolean | undefined {
   const came = useSyncExternalStore(subscribe, () => asked.get(src));
   if (holdsItsBytes(src)) return true;
@@ -74,7 +66,6 @@ export function holdsItsBytes(src: string): boolean {
   return /^(?:data|blob):/iu.test(src.trim());
 }
 
-/** What a picture that is shown needs of its place. */
 export interface ShownPicture {
   readonly onError: () => void;
   /** The control it is drawn as: given the keys once, when it takes the place of the button that had them. */
@@ -86,7 +77,6 @@ export function RemotePicture({
   alt,
   children,
 }: PictureSource & {
-  /** The picture, once it may be drawn. */
   readonly children: (shown: ShownPicture) => ReactNode;
 }) {
   const together = useContext(RemotePicturesContext);

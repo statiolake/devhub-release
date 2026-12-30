@@ -1,14 +1,11 @@
-/**
- * What an Agent uses: its context and its prompt cache, and the limits of the
- * plan it runs on, as its CLI or a reader of the plan's says them.
- */
+/** What an Agent uses: its context, its prompt cache and its plan's limits. */
+
+import { timeCount, type TimeUnit } from "./amounts.js";
 
 /**
- * The reset of the window a usage limit stopped the CLI at, from the windows
- * it reports: one that is used up (100%). With more than one, the latest
- * reset, since the CLI cannot go on before every one of them has reset. One
- * whose reset has passed at `now` has started again since, and stops nothing;
- * with no `now` known, every one counts.
+ * The latest reset of the windows used up: the CLI cannot go on before every
+ * one of them has reset. One whose reset has passed at `now` has started again
+ * since, and stops nothing; with no `now` known, every one counts.
  */
 export function usedUpReset(
   windows: readonly UsageWindow[] | undefined,
@@ -17,7 +14,7 @@ export function usedUpReset(
   let latest: number | undefined;
   for (const window of windows ?? []) {
     if (window.resetsAt === undefined) continue;
-    if (!usedUpTo(window, 100, now ?? -Infinity)) continue;
+    if (!usedUpTo(window, USED_UP_PERCENT, now ?? -Infinity)) continue;
     if (latest === undefined || window.resetsAt > latest)
       latest = window.resetsAt;
   }
@@ -25,33 +22,40 @@ export function usedUpReset(
 }
 
 /**
- * Tokens and money, as far as the CLI reports them. Every field is optional
- * because neither CLI reports all of them; an absent field is "not reported",
- * never zero.
+ * Tokens and money, as far as the CLI reports them. An absent field is "not
+ * reported", never zero.
  */
 export interface Usage {
   readonly inputTokens: number | undefined;
   readonly outputTokens: number | undefined;
   readonly cachedInputTokens: number | undefined;
-  /** How much of the context window the conversation fills now. */
+  /** Of the context window, what the conversation fills now. */
   readonly contextTokens: number | undefined;
   readonly contextWindow: number | undefined;
   readonly costUsd: number | undefined;
-  /**
-   * Every rate-limit window the CLI has reported — Claude's five-hour,
-   * seven-day and per-model weeks, whichever the plan has, Codex's primary
-   * and secondary — one entry per window, each as last reported.
-   */
+  /** One entry per window, each as last reported. */
   readonly rateLimits: readonly UsageWindow[] | undefined;
   /**
-   * The main conversation's prompt cache, as DevHub works it out from the
-   * cache token counts of each API response. Absent until the first response
-   * that reports them, and for a CLI that does not.
+   * The main conversation's. Absent until the first response that reports cache
+   * tokens, and for a CLI that does not.
    */
   readonly promptCache?: PromptCache | undefined;
 }
 
-/** Nothing reported. */
+/**
+ * What a turn spent, by its own report `usage`: what the cache gave is left
+ * out. Undefined: it said nothing of what it took in or gave out. A goal's
+ * budget is counted in it, so a CLI whose turns say it can hold a goal to one.
+ */
+export function tokensSpent(
+  usage: Pick<Usage, "inputTokens" | "outputTokens"> | undefined,
+): number | undefined {
+  const { inputTokens, outputTokens } = usage ?? {};
+  return inputTokens === undefined && outputTokens === undefined
+    ? undefined
+    : (inputTokens ?? 0) + (outputTokens ?? 0);
+}
+
 export const NO_USAGE: Usage = {
   inputTokens: undefined,
   outputTokens: undefined,
@@ -63,28 +67,24 @@ export const NO_USAGE: Usage = {
 };
 
 /**
- * A conversation's prompt cache: when it goes cold and how well it is used.
- *
- * Claude Code computes the same statistics for its status line
- * (`prompt_cache`, v2.1.251+), but a status line never runs in the `-p`
- * stream-json mode DevHub drives, so DevHub derives them itself from each
- * main-conversation response's `usage` — an estimate of the same thing,
- * computed the same way (see `main/agent/conversation/claude/promptCache.ts`).
+ * DevHub's own estimate of a conversation's prompt cache
+ * (`main/agent/conversation/claude/promptCache.ts` says why the CLI's cannot be
+ * had).
  */
 export interface PromptCache {
   /** How long the cached prefix lives after it was last read or written. */
   readonly ttlSeconds: number;
   /**
-   * Whether the TTL was read off the response (`cache_creation`'s
+   * Whether it was read off the response (`cache_creation`'s
    * `ephemeral_5m`/`ephemeral_1h` split) rather than assumed.
    */
   readonly ttlKnown: boolean;
   /**
-   * When the cached prefix goes cold, in ms since the epoch; `undefined`
-   * when the last response reported no cache tokens at all.
+   * In ms since the epoch; `undefined` when the last response reported no cache
+   * tokens at all.
    */
   readonly expiresAt: number | undefined;
-  /** Cache reads over all input tokens this session, 0..1. */
+  /** Over the session, 0..1. */
   readonly hitRatio: number | undefined;
   readonly requests: number;
   /** Requests that re-processed a prefix the cache should still have held. */
@@ -92,17 +92,16 @@ export interface PromptCache {
   /** Tokens the next request writes again if the cache is cold by then. */
   readonly recacheTokens: number | undefined;
   /**
-   * When DevHub will compact the idle conversation before the cache goes
-   * cold (`[agents] auto_compact_before_cache_expiry`); absent when it will
-   * not. Main's, added to the reading, never the adapter's.
+   * When DevHub will compact the idle conversation before the cache goes cold
+   * (`[agents] auto_compact_before_cache_expiry`). Main's, added to the
+   * reading, never the adapter's.
    */
   readonly autoCompactAt?: number | undefined;
 }
 
 /**
- * When the last response that wrote or read the cache came, in ms since the
- * epoch (the start of its TTL: `expiresAt` less `ttlSeconds`); undefined
- * while no response has, or the last one reported no cache tokens.
+ * When the last response that wrote or read the cache came: the start of its
+ * TTL.
  */
 export function promptCacheWrittenAt(
   cache: PromptCache | undefined,
@@ -112,10 +111,7 @@ export function promptCacheWrittenAt(
     : cache.expiresAt - cache.ttlSeconds * 1000;
 }
 
-/**
- * How long the cached prefix still lives at `now`, in ms: 0 once it has gone
- * cold. Undefined: there is none (`PromptCache.expiresAt`).
- */
+/** In ms, 0 once it has gone cold. */
 export function promptCacheLeft(
   { expiresAt }: Pick<PromptCache, "expiresAt">,
   now: number,
@@ -123,12 +119,11 @@ export function promptCacheLeft(
   return expiresAt === undefined ? undefined : Math.max(0, expiresAt - now);
 }
 
-/** Which window of a plan's limits is meant (`usageWindow` makes one). */
 export interface PlanLimitWindow {
   /**
-   * Which window, by name (`usageWindow`): `5-hour`, `7-day Opus`, or the
-   * CLI's own word for it. The window's identity; what a rule needs to know of
-   * it is in the fields below, never read off this.
+   * Its name (`usageWindow`), or the CLI's own word for it. The window's
+   * identity; what a rule needs to know of it is in the fields below, never
+   * read off this.
    */
   readonly window: string;
   /**
@@ -138,14 +133,12 @@ export interface PlanLimitWindow {
    */
   readonly of?: string;
   /**
-   * How long the window is, in minutes, as the CLI says it where it is
-   * decoded (Codex's `windowDurationMins`, the documented length of Claude's
-   * `five_hour` and `seven_day`); absent when the CLI does not say.
+   * As the CLI says it (Codex's `windowDurationMins`), or documents it
+   * (Claude's `five_hour` and `seven_day`); absent when it does not.
    */
   readonly durationMinutes?: number | undefined;
 }
 
-/** One window of a plan's limits and how much of it is used, as last read. */
 export interface UsageWindow extends PlanLimitWindow {
   /** 0–100. */
   readonly usedPercent?: number | undefined;
@@ -153,21 +146,21 @@ export interface UsageWindow extends PlanLimitWindow {
   readonly resetsAt?: number | undefined;
 }
 
-/** A window with when DevHub last read it (epoch ms). */
+/** `seenAt`: when DevHub last read it (epoch ms). */
 export interface SeenUsageWindow extends UsageWindow {
   readonly seenAt?: number;
 }
 
 /**
- * What a CLI's account said of its plan's limits when DevHub asked it
- * (`main/shell/usageReaders.ts`): the windows it has, or that the sign-in has
- * none — an API key, Bedrock — which is an answer, not a failure.
+ * What a CLI's account said when DevHub asked it
+ * (`main/shell/usageReaders.ts`). That the sign-in has no limits (an API key,
+ * Bedrock) is an answer, not a failure.
  */
 export type UsageReading =
   | {
       readonly kind: "windows";
       readonly windows: readonly UsageWindow[];
-      /** The plan's extra usage this month, when the account said (Claude's `get_usage`). */
+      /** This month's, when the account said. */
       readonly extraUsage?: ExtraUsage;
     }
   | { readonly kind: "no_plan_limits" };
@@ -193,28 +186,23 @@ export interface ExtraUsage {
   readonly currency?: string | undefined;
 }
 
-/** What is left under the monthly limit, in minor units; undefined: no limit, or not known. */
 export function extraUsageRemaining(extra: ExtraUsage): number | undefined {
   if (extra.monthlyLimit === undefined || extra.used === undefined)
     return undefined;
   return Math.max(0, extra.monthlyLimit - extra.used);
 }
 
-/**
- * Whether Claude Code would go on, on extra usage, past the plan's limit:
- * it is enabled and, with a limit, some of it is left.
- */
 export function extraUsageRemains(extra: ExtraUsage | undefined): boolean {
   if (extra === undefined || !extra.enabled) return false;
   const remaining = extraUsageRemaining(extra);
   return remaining === undefined || remaining > 0;
 }
 
-/** The lengths of the windows a rule asks for by their length. */
 export const FIVE_HOUR_MINUTES = 5 * 60;
 export const WEEK_MINUTES = 7 * 24 * 60;
 
-/** The two windows a plan's account runs out of. */
+export const USED_UP_PERCENT = 100;
+
 export type PlanWindow = "weekly" | "five-hour";
 
 const PLAN_WINDOWS: Readonly<Record<PlanWindow, number>> = {
@@ -222,7 +210,7 @@ const PLAN_WINDOWS: Readonly<Record<PlanWindow, number>> = {
   "five-hour": FIVE_HOUR_MINUTES,
 };
 
-/** Which of the two `window` is; undefined: one of another length. */
+/** Undefined: one of another length. */
 export function planWindowOf(
   window: Pick<PlanLimitWindow, "durationMinutes">,
 ): PlanWindow | undefined {
@@ -231,16 +219,14 @@ export function planWindowOf(
   );
 }
 
-/** The one of the two as the person reads it: 「週間枠」. */
 export function planWindowName(which: PlanWindow): string {
   return usageWindowWords(usageWindow(PLAN_WINDOWS[which]));
 }
 
 /**
- * Which window one is, as every decoder says it: by its length in minutes, or
- * by the CLI's word for it where the CLI gives no length, and by what it
- * counts, when that is not all of the account's use. Its name comes of those:
- * `5-hour`, `7-day`, `90-minute`, `7-day Opus`.
+ * Every decoder names a window by this: by its length in minutes, or by the
+ * CLI's word for it where the CLI gives no length, and by what it counts, when
+ * that is not all of the account's use (`5-hour`, `7-day Opus`).
  */
 export function usageWindow(
   length: number | string | undefined,
@@ -272,25 +258,21 @@ function lengthName(minutes: number): string {
   return `${String(count)}-${unit}`;
 }
 
-/** A length in the largest unit it is a whole number of. */
+/** In the largest unit it is a whole number of. */
 function lengthIn(minutes: number): {
   readonly count: number;
-  readonly unit: keyof typeof LENGTH_UNITS;
+  readonly unit: Exclude<TimeUnit, "second">;
 } {
   if (minutes % 1440 === 0) return { count: minutes / 1440, unit: "day" };
   if (minutes % 60 === 0) return { count: minutes / 60, unit: "hour" };
   return { count: minutes, unit: "minute" };
 }
 
-/** The units a window's length is said in, each in the person's word. */
-const LENGTH_UNITS = { minute: "分", hour: "時間", day: "日" } as const;
-
 /**
- * The windows that say whether a CLI's account runs short: the account's own.
- * One that counts a part of its use (a model's week, a pool of models) stops
- * only that part when full. The one reading for whether a profile can start a
- * session, whether Claude's Agents move to another account or the API, and
- * whether the orchestrator saves.
+ * The account's own windows: one that counts a part of its use (a model's week,
+ * a pool of models) stops only that part when full. The one reading for whether
+ * a profile can start a session, whether Claude's Agents move to another
+ * account or the API, and whether the orchestrator saves.
  */
 export function accountWindows<T extends Pick<PlanLimitWindow, "of">>(
   windows: readonly T[] | undefined,
@@ -298,21 +280,19 @@ export function accountWindows<T extends Pick<PlanLimitWindow, "of">>(
   return (windows ?? []).filter((window) => window.of === undefined);
 }
 
-/** What a window counts, where the CLI's word for it is none of the person's. */
+/** Where the CLI's word is none of the person's. */
 const WINDOW_OF = {
   "overage-included": "Extra usage 込み",
   "OAuth apps": "OAuth アプリ",
 } as const;
 
-/** A part of an account's use DevHub has words of its own for (`WINDOW_OF`). */
 export type WordedWindow = keyof typeof WINDOW_OF;
 
 const windowOf = (of: string): string =>
   Object.hasOwn(WINDOW_OF, of) ? WINDOW_OF[of as WordedWindow] : of;
 
 /**
- * A window as the person reads it, everywhere they do: `5-hour` →
- * `5 時間枠`, `7-day Opus` → `週間枠（Opus）`. The name itself is
+ * `5-hour` → `5 時間枠`, `7-day Opus` → `週間枠（Opus）`. The name itself is
  * `devhub --tell`'s; one whose length the CLI does not say is shown by it.
  */
 export function usageWindowWords({
@@ -323,13 +303,11 @@ export function usageWindowWords({
   if (durationMinutes === undefined) return window;
   const { count, unit } = lengthIn(durationMinutes);
   const span =
-    durationMinutes === WEEK_MINUTES
-      ? "週間"
-      : `${String(count)} ${LENGTH_UNITS[unit]}`;
+    durationMinutes === WEEK_MINUTES ? "週間" : timeCount(count, unit);
   return `${span}枠${of === undefined ? "" : `（${windowOf(of)}）`}`;
 }
 
-/** A share of a window as the person reads it, used or left: `42%`; `estimate`: DevHub's own reckoning, not the CLI's word. */
+/** `estimate`: DevHub's own reckoning, not the CLI's word. */
 export function usageShareWords(
   percent: number | undefined,
   { estimate = false }: { readonly estimate?: boolean } = {},
@@ -339,17 +317,16 @@ export function usageShareWords(
     : `${estimate ? "~" : ""}${String(Math.round(percent))}%`;
 }
 
-/** How much of a window is left of what is used of it. */
 export function percentLeft(
   usedPercent: number | undefined,
 ): number | undefined {
   return usedPercent === undefined ? undefined : Math.max(0, 100 - usedPercent);
 }
 
-/** The person's words for a sign-in whose plan has no windows (an API key, Bedrock). */
+/** Of an API key, Bedrock. */
 export const NO_PLAN_LIMITS = "使用上限なし";
 
-/** Whether a window's reset has passed at `now`: it has started again since. */
+/** It has started again since. */
 export function hasReset(
   one: { readonly resetsAt?: number | undefined },
   now: number,
@@ -357,7 +334,7 @@ export function hasReset(
   return one.resetsAt !== undefined && one.resetsAt <= now;
 }
 
-/** Whether as much as `threshold` percent of a window is used in the period it is in at `now`. */
+/** In the period it is in at `now`. */
 export function usedUpTo<
   W extends Pick<UsageWindow, "usedPercent" | "resetsAt">,
 >(
@@ -373,10 +350,8 @@ export function usedUpTo<
 }
 
 /**
- * What a window's last reading says of it at `now`: one whose reset has
- * passed has started again since, so nothing of it is used and that reset is
- * no longer ahead. Every readout goes by this, so none says a limit is on
- * after it is over.
+ * What a window's last reading says of it at `now`. Every readout goes by this,
+ * so none says a limit is on after it is over.
  */
 export function windowAt(
   one: Pick<UsageWindow, "usedPercent" | "resetsAt">,
@@ -388,9 +363,8 @@ export function windowAt(
 }
 
 /**
- * The windows known after a report: each window the report names replaces
- * the one of the same name, and a window it does not name stays as last seen
- * — a report that leaves a window out has not said it cleared.
+ * A window `reported` leaves out stays as last seen: a report that leaves one
+ * out has not said it cleared.
  */
 export function withRateLimits(
   known: readonly UsageWindow[] | undefined,
@@ -402,12 +376,15 @@ export function withRateLimits(
 }
 
 /**
- * How far apart two resets of one window may be said (see the top of this
- * file): far more than any source's rounding, far less than a window.
+ * How far apart two resets of one window may be said. The sources do not say
+ * one reset the same way: Claude's usage endpoint answers `14:59:59.559705`,
+ * with a fraction that differs from one request to the next, and its stream's
+ * `rate_limit_event` whole seconds, `15:00:00`. Compared exactly, the reading
+ * that said it latest would hold the window until it reset. Two windows of one
+ * limit are hours apart.
  */
 export const SAME_RESET_MS = 10 * 60_000;
 
-/** Two readings whose resets are within `SAME_RESET_MS`: one window. */
 export function sameWindow(next: UsageWindow, current: UsageWindow): boolean {
   return (
     next.resetsAt !== undefined &&
@@ -416,7 +393,13 @@ export function sameWindow(next: UsageWindow, current: UsageWindow): boolean {
   );
 }
 
-/** Whether `next` is the later reading of a window (`shell/usageLimits.ts`, "Which reading"). */
+/**
+ * Whether `next` is the later reading of a window. That is by what they say and
+ * not by when they came, since a conversation replays its journal when DevHub
+ * starts: a later window resets later, and within one usage only grows. A
+ * reading that does not say when it resets cannot be compared, and then the one
+ * that came last wins.
+ */
 export function supersedes(next: UsageWindow, current: UsageWindow): boolean {
   if (next.resetsAt === undefined || current.resetsAt === undefined) {
     return true;
@@ -427,7 +410,7 @@ export function supersedes(next: UsageWindow, current: UsageWindow): boolean {
   return (next.usedPercent ?? 0) >= (current.usedPercent ?? 0);
 }
 
-/** How full the context window is, when the CLI has said: 0–100, or undefined. */
+/** 0–100; undefined: the CLI has not said. */
 export function contextPercent(
   usage: Pick<Usage, "contextTokens" | "contextWindow">,
 ): number | undefined {

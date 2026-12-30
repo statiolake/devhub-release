@@ -2,7 +2,9 @@
 
 /** Files dropped on an Editor window: what is done. */
 
+import type { PageId } from "../../model/ids";
 import { nextMoment } from "../../model/waiting.testKit";
+import { aWorkspaceId } from "../../model/ids.testKit";
 import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import { openPath } from "../session/open";
@@ -13,29 +15,30 @@ import {
   type SessionStep,
 } from "../session/model";
 import { openWindow } from "../session/windows";
-import { oneWindow } from "../core/tree.testKit";
+import { oneWindow, aWindow } from "../core/tree.testKit";
 import { carryOutDrop, editorWindowDrop, type DropTarget } from "./drops";
 import type { FileTree } from "./fileTree/tree";
+import type { PageOver } from "../../shell/pageDrops/registry";
 import { toAppError } from "../../shell/failure";
 
 /** Window 1 on `a.ts` (current), window 2 on `b.ts`. */
 function world(): Session {
-  const made = openWindow(oneWindow("a.ts"), {});
-  return openPath(made.step.session, {
+  const made = openWindow(oneWindow("a.ts"), aWindow(2), {});
+  return openPath(made.session, {
     file: machineFile("b.ts"),
-    window: made.window,
+    window: aWindow(2),
   }).session;
 }
 
 class FakeTarget implements DropTarget {
   said: string[] = [];
   focused = 0;
-  jumps: number[] = [];
+  jumps: PageId[] = [];
   constructor(public session: Session) {}
   textWindow() {
     return undefined;
   }
-  markJump(window: number) {
+  markJump(window: PageId) {
     this.jumps.push(window);
   }
   runStep(step: SessionStep) {
@@ -57,7 +60,7 @@ class FakeTarget implements DropTarget {
 describe("carrying out a drop", () => {
   it("opens the first file in the Editor window dropped on (a jump there), the rest as buffers, focuses the page, and says a folder is not opened", async () => {
     const target = new FakeTarget(world());
-    const left = 2;
+    const left = aWindow(2);
     carryOutDrop(
       target,
       left,
@@ -71,7 +74,9 @@ describe("carrying out a drop", () => {
     const s = target.session;
     // An Editor window shows its buffers in turn: the drop switches it.
     expect(bufferOf(s, windowOf(s, left).buffer).file?.path).toBe("/work/c.ts");
-    expect(bufferOf(s, windowOf(s, 1).buffer).file?.path).toBe("/work/a.ts");
+    expect(bufferOf(s, windowOf(s, aWindow(1)).buffer).file?.path).toBe(
+      "/work/a.ts",
+    );
     expect(target.jumps).toEqual([left]);
     expect(
       [...s.buffers.values()].some((one) => one.file?.path === "/work/d.ts"),
@@ -91,8 +96,8 @@ describe("carrying out a drop", () => {
     try {
       carryOutDrop(
         target,
-        1,
-        [{ path: "/Users/me/notes.md", folder: false }],
+        aWindow(1),
+        [{ path: "/Users/user/notes.md", folder: false }],
         "nas",
       );
     } catch (error: unknown) {
@@ -102,7 +107,7 @@ describe("carrying out a drop", () => {
       code: "operation_failed",
       summary:
         "このワークスペースは nas にあるため、このマシンのファイルは開けません",
-      detail: "/Users/me/notes.md",
+      detail: "/Users/user/notes.md",
     });
     expect(target.session).toBe(before);
     expect(target.focused).toBe(0);
@@ -115,9 +120,10 @@ describe("carrying out a drop", () => {
     const { files } = editorWindowDrop(
       target,
       {} as FileTree,
-      2,
+      aWindow(2),
       () => false,
       undefined,
+      aWorkspaceId("w1"),
     );
     const at = (x: number, y: number) =>
       ({
@@ -151,15 +157,70 @@ describe("carrying out a drop", () => {
     });
     expect(JSON.stringify(sent[0]!.effects)).toContain('"split","left"');
     expect(
-      bufferOf(target.session, windowOf(target.session, 2).buffer).file?.path,
+      bufferOf(target.session, windowOf(target.session, aWindow(2)).buffer).file
+        ?.path,
     ).toBe("/work/b.ts");
   });
 
   it("a File with no path on disk is nothing to open", () => {
     const before = world();
     const target = new FakeTarget(before);
-    carryOutDrop(target, 1, [{ path: "", folder: false }], undefined);
+    carryOutDrop(target, aWindow(1), [{ path: "", folder: false }], undefined);
     expect(target.session).toBe(before);
     expect(target.focused).toBe(0);
+  });
+});
+
+describe("an Editor window dragged onto another", () => {
+  const over = (window: PageId, workspace = "w1"): PageOver => ({
+    page: "p",
+    element: document.body,
+    target: document.body,
+    x: 0,
+    y: 0,
+    again: () => {},
+    dragged: {
+      by: "pane",
+      pageId: window,
+      content: { kind: "editor" },
+      workspaceId: aWorkspaceId(workspace),
+    },
+  });
+  const drop = (target: DropTarget) =>
+    editorWindowDrop(
+      target,
+      {} as FileTree,
+      aWindow(2),
+      () => false,
+      undefined,
+      aWorkspaceId("w1"),
+    ).page!;
+
+  it("moves its buffer there, with its cursors, and closes", async () => {
+    const target = new FakeTarget(world());
+    const cursors = windowOf(target.session, aWindow(1)).cursorsByBuffer;
+    const moved = windowOf(target.session, aWindow(1)).buffer;
+    expect(drop(target).over(over(aWindow(1)))).toMatchObject({
+      says: "ここに a.ts を移す",
+    });
+    let effects: SessionStep["effects"] = [];
+    target.runStep = (step) => {
+      ({ effects } = step);
+      target.session = step.session;
+      return Promise.resolve();
+    };
+    await drop(target).take(over(aWindow(1)));
+    const into = windowOf(target.session, aWindow(2));
+    expect(into.buffer).toBe(moved);
+    expect(into.cursorsByBuffer.get(moved)).toEqual(cursors.get(moved));
+    expect(target.session.current).toBe(aWindow(2));
+    expect(JSON.stringify(effects)).toContain('"close"');
+    expect(target.focused).toBe(1);
+  });
+
+  it("is not taken from another Workspace, nor where it shows the same buffer", () => {
+    const target = new FakeTarget(world());
+    expect(drop(target).over(over(aWindow(1), "w2"))).toBeUndefined();
+    expect(drop(target).over(over(aWindow(2)))).toBeUndefined();
   });
 });

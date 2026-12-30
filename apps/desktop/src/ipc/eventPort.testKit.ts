@@ -10,7 +10,6 @@
 import type { EventPort } from "./eventPort.js";
 import { MessageChannel, type MessagePort } from "node:worker_threads";
 
-/** Node's `port` as Electron's shape: a stream's source, or a link port. */
 export function electronShaped(port: MessagePort): EventPort {
 	return {
 		postMessage: (message) => port.postMessage(message),
@@ -29,10 +28,7 @@ export function electronShaped(port: MessagePort): EventPort {
 	};
 }
 
-/**
- * A channel whose `near` end the test holds and whose `far` end, shaped as
- * Electron's, is handed to the stream.
- */
+/** The test holds `near`; `far`, shaped as Electron's, is handed to the stream. */
 export function testChannel(): { near: MessagePort; far: EventPort } {
 	const { port1, port2 } = new MessageChannel();
 	return { near: port1, far: electronShaped(port2) };

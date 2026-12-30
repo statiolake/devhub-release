@@ -5,13 +5,9 @@ import type { KeyRemedy } from "../model/apiKey.js";
 import type { CliLimits } from "../model/usageClis.js";
 import { family, state } from "./calls.js";
 
-/**
- * Every CLI with plan limits (`CliLimits`): Claude and Codex always,
- * Antigravity once its reader has said anything.
- */
 export interface UsageLimitsWire {
 	readonly clis: readonly (CliLimits & {
-		/** Claude only, while `[claude] api_switch` is on: the Usage popup's API part (`main/agent/apiUsageLine.ts`). */
+		/** Claude only. */
 		readonly api?: ApiUsageLineWire;
 	})[];
 }
@@ -23,26 +19,24 @@ export interface UsageLimitsWire {
  */
 export type ApiUsageLineWire =
 	/** No API key can be read, and what the person does about it. */
-	| ({ readonly kind: "no-api-key" } & KeyRemedy)
+	| { readonly kind: "no-api-key"; readonly remedy: KeyRemedy }
 	/** The limit is $0, a limit reached: DevHub never runs Claude on the API. */
 	| { readonly kind: "limit-zero" }
 	/**
 	 * The API refused a request for want of credit (at `at`): unusable until
-	 * the month rolls over, a request succeeds again, or the re-check time.
+	 * what `apiSpend.ts` names has come.
 	 */
 	| { readonly kind: "credit-exhausted"; readonly at: number }
 	/**
-	 * DevHub's tracked spend this month against the limit: only DevHub's own
-	 * use of the key, so an estimate (drawn hatched, `~`). The spend is what
-	 * counts against the limit (`ApiCredit.countedUsd`): requests on
-	 * `unpricedModels`, which have no pinned price, are in it at the dearest.
+	 * DevHub's tracked spend this month against the limit: only DevHub's own use
+	 * of the key, so an estimate (drawn hatched, `~`). The spend is what counts
+	 * against the limit (`ApiCredit.countedUsd`), `unpricedModels` included.
 	 */
 	| ({ readonly kind: "spend" } & Pick<
 			ApiCredit,
 			"spendUsd" | "limitUsd" | "unpricedModels" | "unread"
 	  >);
 
-/** The readout. */
 export const USAGE_LIMIT_CALLS = family("usageLimits", {
 	onUsageLimits: state<UsageLimitsWire>({ phone: "hears" }),
 });

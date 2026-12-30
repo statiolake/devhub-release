@@ -1,42 +1,21 @@
 #!/usr/bin/env python3
 """Check that every Linux binary DevHub carries starts on a baseline CPU.
 
-DevHub sends its Linux binaries to whatever SSH host the person has: a NAS
-with a Celeron that has no AVX, a Raspberry Pi whose Cortex-A53
-has no LSE atomics. A binary that uses one instruction such a CPU lacks dies
-with SIGILL (`Illegal instruction`) before it prints anything. So:
+Why, and what is compiled for it: `docs/bundled-binaries.md`, "For the oldest CPU of each
+architecture". Each ELF executable found is started under qemu-user with the oldest CPU model
+of its architecture and must exit 0. `--version` reaches only the code on its own path, so with
+`--disasm` the whole `.text` is read too, for the binaries DevHub builds itself.
 
-- **Run it on the baseline CPU.** Each ELF executable found is started with
-  `--version` (then `-V`, which is tmux's and ssh's; `START_FLAGS` for a
-  program with neither) under qemu-user with the oldest
-  CPU model of its architecture: `qemu64` for x86-64 (no SSSE3, no SSE4, no
-  AVX) and `cortex-a53` for aarch64 (ARMv8.0-A, no LSE). It must exit 0.
-- **With `--disasm`, read every instruction.** For the binaries DevHub
-  builds itself (`build_tools.py`), a `--version` run only
-  reaches the code on its own path, so the whole `.text` is disassembled too
-  and any AVX/AVX-512/BMI instruction (x86-64) or LSE/RCpc instruction
-  (aarch64) fails the check.
+Only binaries for this machine's architecture are checked; qemu runs them with this machine's
+libraries, so a glibc-linked binary is checked on its native runner.
 
-The paths are tarballs or directories; the tarballs in a directory (the
-tools' cache and `build_tools.py --out-dir` hold one per tool), and in a
-tarball, are unpacked too. Only binaries for this
-machine's architecture are checked; qemu runs them with this machine's
-libraries, so a glibc-linked binary is checked on its native runner
-(`.github/workflows/ci.yml`, `tools.yml`).
-
-A binary linked against musl (Node's musl builds) needs a musl loader this
-glibc machine does not have: `--musl-root <dir>` names an Alpine root
-(a minirootfs, unpacked) that qemu loads it from (`-L`), with the `lib/`
-beside its `bin/` as its `LD_LIBRARY_PATH`, as a host runs it
-(`runtime/nodeBuild.ts`). Without it such a binary is not started, and the
-check says so and fails: a binary that was never started is not one that
-starts.
+A binary linked against musl needs a loader this glibc machine does not have:
+`--musl-root <dir>` names an Alpine root (a minirootfs, unpacked).
 
     scripts/check_baseline_cpu.py dist --disasm
     scripts/check_baseline_cpu.py apps/desktop/out/host-tools/linux-x64 --musl-root alpine-root
 
-It needs `qemu-x86_64` or `qemu-aarch64` (`apt-get install qemu-user`) and,
-for `--disasm`, `objdump`.
+`--disasm` needs `objdump`.
 """
 
 from __future__ import annotations
@@ -57,7 +36,8 @@ from build_recipe import baseline_violations  # noqa: E402
 from build_tmux import MACHINES  # noqa: E402
 from product_metadata import host_target  # noqa: E402
 
-# qemu-user's CPU model for each architecture's baseline.
+# qemu-user's CPU model for each baseline: `qemu64` has no SSSE3, SSE4 or AVX,
+# `cortex-a53` (ARMv8.0-A) no LSE.
 QEMU = {
 	"x86_64": ("qemu-x86_64", "qemu64"),
 	"aarch64": ("qemu-aarch64", "cortex-a53"),
@@ -67,7 +47,6 @@ ELF_MACHINE = {62: "x86_64", 183: "aarch64"}
 
 
 def disasm_violations(binary: Path, machine: str) -> list[str]:
-	"""Every instruction of `binary` beyond the baseline, by the rule the build itself holds it to."""
 	listing = subprocess.run(
 		["objdump", "-d", "--no-show-raw-insn", str(binary)],
 		capture_output=True,
@@ -78,7 +57,6 @@ def disasm_violations(binary: Path, machine: str) -> list[str]:
 
 
 def elf_executable(path: Path) -> str | None:
-	"""The architecture of an ELF executable (not a shared library), else None."""
 	try:
 		with path.open("rb") as f:
 			head = f.read(64)
@@ -107,7 +85,6 @@ def elf_executable(path: Path) -> str | None:
 
 
 def unpack_all(paths: list[Path], into: Path) -> list[Path]:
-	"""Every regular file under `paths`, tarballs (nested too) unpacked into `into`."""
 	files: list[Path] = []
 	pending = list(paths)
 	count = 0
@@ -128,7 +105,7 @@ def unpack_all(paths: list[Path], into: Path) -> list[Path]:
 
 
 def interpreter(path: Path) -> str | None:
-	"""The ELF's PT_INTERP (its dynamic loader), or None when it has none."""
+	"""The ELF's PT_INTERP: its dynamic loader."""
 	with path.open("rb") as f:
 		head = f.read(64)
 		e_phoff = struct.unpack_from("<Q", head, 32)[0]
@@ -145,7 +122,6 @@ def interpreter(path: Path) -> str | None:
 
 
 def qemu_prefix(binary: Path, musl_root: Path | None) -> tuple[list[str], str | None]:
-	"""qemu's arguments for a binary's loader, or why it cannot be started here."""
 	loader = interpreter(binary)
 	if loader is None or "ld-musl-" not in loader:
 		return [], None
@@ -158,14 +134,13 @@ def qemu_prefix(binary: Path, musl_root: Path | None) -> tuple[list[str], str | 
 	return args, None
 
 
-# How a program with no version flag is started instead: OpenSSH's PKCS#11
+# What a program with no version flag is started with instead: OpenSSH's PKCS#11
 # helper (`build_openssh.py`) takes only `-v`, and with stdin at its end it
 # starts, reads EOF and exits 0.
 START_FLAGS = {"ssh-pkcs11-helper": ("-v",)}
 
 
 def run_on_baseline(binary: Path, machine: str, prefix: list[str] = []) -> tuple[bool, str]:
-	"""Start `binary --version` (or `-V`, or its `START_FLAGS`) on the baseline CPU model."""
 	qemu, cpu = QEMU[machine]
 	last = ""
 	for flag in START_FLAGS.get(binary.name, ("--version", "-V")):

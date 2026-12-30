@@ -1,7 +1,7 @@
+import { anAgentId } from "../../model/ids.testKit.js";
 import { ConversationStopped } from "../agent/conversation/failures.js";
 import { loopTurn } from "../../model/waiting.testKit.js";
 import { describe, expect, it } from "vitest";
-import { agentId } from "../../model/ids.js";
 import { ConversationRegistry } from "../agent/conversation/registry.js";
 import {
 	AgentConversations,
@@ -18,7 +18,6 @@ const CALM = fakeOf<AgentConversationsOptions>("AgentConversationsOptions", {
 	engine: { onGaveUp: () => () => undefined },
 });
 
-/** Everything `GuiConversations` asks for. */
 const ASKED: Readonly<Record<keyof GuiConversations, true>> = {
 	of: true,
 	find: true,
@@ -52,7 +51,7 @@ describe("the GUI Agents' conversations", () => {
 	});
 
 	it("are read back before what they hold is told, or it is said that they were not", async () => {
-		const id = agentId("550e8400-e29b-41d4-a716-4466554400d1");
+		const id = anAgentId("550e8400-e29b-41d4-a716-4466554400d1");
 		let facts = { journalRead: false, carries: [] as string[] };
 		const conversation = fakeOf<EngineConversation>("EngineConversation", {
 			facts: () => facts,
@@ -80,7 +79,7 @@ describe("the GUI Agents' conversations", () => {
 	});
 
 	it("begin one sign-in at a time, however close two are asked for", async () => {
-		const id = agentId("550e8400-e29b-41d4-a716-4466554400d2");
+		const id = anAgentId("550e8400-e29b-41d4-a716-4466554400d2");
 		const shown: unknown[] = [];
 		const conversation = fakeOf<EngineConversation>("EngineConversation", {
 			facts: () => ({
@@ -116,7 +115,7 @@ describe("the GUI Agents' conversations", () => {
 	});
 
 	it("begin no sign-in for an Agent closed while its environment was read", async () => {
-		const id = agentId("550e8400-e29b-41d4-a716-4466554400d3");
+		const id = anAgentId("550e8400-e29b-41d4-a716-4466554400d3");
 		const shown: unknown[] = [];
 		const conversation = fakeOf<EngineConversation>("EngineConversation", {
 			facts: () => ({
@@ -125,7 +124,7 @@ describe("the GUI Agents' conversations", () => {
 			showSignIn: (signIn: unknown) => shown.push(signIn),
 			stop: () => Promise.resolve(),
 		});
-		let beside: (() => void) | undefined;
+		const beside = Promise.withResolvers<{ env: object; secrets: object }>();
 		const conversations = Object.assign(
 			new AgentConversations(
 				CALM,
@@ -139,12 +138,7 @@ describe("the GUI Agents' conversations", () => {
 							machine: THIS_MACHINE,
 							runtime: { environment: () => new Promise(() => undefined) },
 						}),
-						commandBeside: () =>
-							new Promise((resolve) => {
-								beside = () => {
-									resolve({ env: {}, secrets: {} });
-								};
-							}),
+						commandBeside: () => beside.promise,
 					},
 				}),
 			),
@@ -159,14 +153,14 @@ describe("the GUI Agents' conversations", () => {
 		void conversations
 			.end({ machine: THIS_MACHINE, agentId: id })
 			.catch(() => undefined);
-		beside!();
+		beside.resolve({ env: {}, secrets: {} });
 		expect(await asked).toBeInstanceOf(ConversationStopped);
 		expect(shown).toEqual([]);
 	});
 
 	it("pause a goal the CLI would go on with by itself, before a close ends it", async () => {
 		const done: string[] = [];
-		const id = agentId("550e8400-e29b-41d4-a716-4466554400d0");
+		const id = anAgentId("550e8400-e29b-41d4-a716-4466554400d0");
 		let goes = true;
 		const registry: ConversationRegistry<EngineConversation> =
 			new ConversationRegistry(() =>
@@ -203,7 +197,7 @@ describe("the GUI Agents' conversations", () => {
 			conversations.stop({ machine: THIS_MACHINE, agentId: id }),
 		).rejects.toThrow("as far as");
 		expect(done).toEqual([
-			'{"kind":"goal","request":{"action":"pause"}}',
+			'{"kind":"goal","request":{"kind":"pause"}}',
 			"terminate",
 		]);
 	});

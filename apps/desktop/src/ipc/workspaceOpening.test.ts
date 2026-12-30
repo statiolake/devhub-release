@@ -1,5 +1,3 @@
-/** What the calls that open Workspaces hear of an Issue or a pull request. */
-
 import { describe, expect, it } from "vitest";
 import { itemAt } from "../model/github.testKit.js";
 import { WORKSPACE_OPENING_CALLS } from "./workspaceOpening.js";

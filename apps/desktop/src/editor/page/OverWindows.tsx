@@ -7,11 +7,12 @@
  * there. Nothing (`null`): the window is its editor's alone.
  */
 
-import { useSyncExternalStore, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { EditorController } from "./controller";
 import type { Mounted } from "./editorWindows";
-import type { WindowId } from "../session/model";
+import type { PageId } from "../../model/ids";
+import { useChrome } from "./useChrome";
 
 /**
  * What is drawn in the place of a window's text and answers the pointer: a
@@ -24,7 +25,7 @@ export function InWindow({
   children,
 }: {
   readonly controller: EditorController;
-  readonly window: WindowId;
+  readonly window: PageId;
   readonly className?: string;
   readonly children: ReactNode;
 }) {
@@ -47,10 +48,7 @@ export function OverWindows({
   readonly controller: EditorController;
   readonly children: (m: Mounted) => ReactNode;
 }) {
-  useSyncExternalStore(
-    (listener) => controller.subscribe(listener),
-    () => controller.chrome.now(),
-  );
+  useChrome(controller);
   return [...controller.windows.mounted.values()].map((m) =>
     createPortal(children(m), m.host, String(m.window)),
   );

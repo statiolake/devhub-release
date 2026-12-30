@@ -1,32 +1,23 @@
 /**
- * Where a window opens: where it was, or as large as it is made the first
- * time (`docs/window-and-pages.md`). The one rule for every window of
- * DevHub's: the main window's place outlives a run (`mainWindowPlace.ts`), a
- * page window's lasts for it (`pageWindow.ts`).
- *
- * A place is one value: the window's own rectangle, whether it filled its
- * display (maximised, or in full screen), and the area of the display it was
- * on. While that display is there the window opens exactly where the person
- * left it, partly off its edge too. With it gone, or changed, it opens whole
- * on the nearest one.
+ * Where a window opens: where it was, or as large as it is made the first time
+ * (`docs/window-and-pages.md`). The main window's place outlives a run
+ * (`mainWindowPlace.ts`), a page window's lasts for it (`pageWindow.ts`).
  */
 
 import { clamp } from "../../model/clamp.js";
 import { sameRect } from "../../model/geometry.js";
 import { electron } from "../electron.js";
 
-/** What a window can fill of its display. */
 export const WINDOW_FILLS = ["nothing", "area", "screen"] as const;
 
 export interface PlacedWindow {
-	/** Its rectangle while it fills nothing, which it goes back to. */
+	/** While it fills nothing, which it goes back to. */
 	readonly bounds: Electron.Rectangle;
 	/** What windows may cover of the display it was on. */
 	readonly area: Electron.Rectangle;
 	readonly fills: (typeof WINDOW_FILLS)[number];
 }
 
-/** What says that a window moved, or began or ceased to fill its display. */
 const MOVES = [
 	"move",
 	"resize",
@@ -37,7 +28,7 @@ const MOVES = [
 ] as const;
 
 /**
- * How long after the last of them a window is where it went. In between its
+ * How long after the last of `MOVES` a window is where it went. In between its
  * rectangle may be the display's before the window says that it fills it: the
  * window manager's two words for one act.
  */
@@ -47,12 +38,11 @@ export class WindowPlace {
 	readonly #first: Electron.Size;
 	readonly #moved: (placed: PlacedWindow) => void;
 	#placed: PlacedWindow | undefined;
-	/** Its rectangle when it last filled nothing. */
 	#own: Electron.Rectangle | undefined;
 
 	/**
 	 * `first`: its size when it has been nowhere. `placed`: where it was in an
-	 * earlier run. `moved`: told each new place.
+	 * earlier run.
 	 */
 	constructor(
 		first: Electron.Size,
@@ -64,7 +54,6 @@ export class WindowPlace {
 		this.#moved = moved;
 	}
 
-	/** The rectangle to make the window with: its size alone, and it opens where a new window does. */
 	opening(): Electron.Size | Electron.Rectangle {
 		if (this.#placed === undefined)
 			return within(this.#first, electron.screen.getPrimaryDisplay().workArea);
@@ -81,9 +70,9 @@ export class WindowPlace {
 	}
 
 	/**
-	 * `window`, made at `opening()`, fills its display again as it appears, and
-	 * is followed from then on. Not before: filling a display shows a window
-	 * (`maximize`), and when it is shown is its page's to say (`firstPaint.ts`).
+	 * `window`, made at `opening()`, fills its display again as it appears and not
+	 * before: filling a display shows a window (`maximize`), and when it is shown
+	 * is its page's to say (`firstPaint.ts`).
 	 */
 	follow(window: Electron.BrowserWindow): void {
 		let settling: ReturnType<typeof setTimeout> | undefined;
@@ -132,7 +121,6 @@ export class WindowPlace {
 	}
 }
 
-/** The area of the display `bounds` is on: the one its middle is on or nearest to. */
 function areaOf({ x, y, width, height }: Electron.Rectangle) {
 	return electron.screen.getDisplayNearestPoint({
 		x: Math.round(x + width / 2),

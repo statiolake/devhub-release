@@ -26,15 +26,12 @@
 //                                           request failed
 //   { crash: { code?, stderr? } }           the CLI dies in the turn
 // Any other action fails the turn and is named in it. Without a policy.mjs a
-// turn only says Done. The puppet shows what DevHub does around an agent
-// (delivery, nags, escalations, waits, interrupts, resume, background tasks);
-// it cannot show how a model reads a prompt, so a wording problem needs a
-// real `claude`.
+// turn only says Done.
 // Writes puppet.log, agents/<id>/{env.json,inbox.log,io.log} under $SIM_DIR;
 // a message's image blocks are listed in inbox.log under its text.
 import { setTimeout as sleep } from "node:timers/promises";
 import { spawn, spawnSync } from "node:child_process";
-import { claudeWire, usageOf } from "../harness/claudeWire.mjs";
+import { CLAUDE_VERSION, claudeWire, usageOf } from "../harness/claudeWire.mjs";
 import { built } from "../harness/profile.mjs";
 import { ownGroup, signalGroup } from "../../src/main/ownedProcess.testKit.ts";
 import { randomUUID } from "node:crypto";
@@ -69,7 +66,7 @@ const plog = (line) => {
   }
 };
 
-// ---- one-shot (-p PROMPT, no stream-json): quick_text ----
+// One-shot (`-p PROMPT`, no stream-json): DevHub's quick_text.
 if (!argv.includes("--input-format")) {
   const at = argv.indexOf("-p");
   const prompt = at >= 0 ? (argv[at + 1] ?? "") : "";
@@ -86,7 +83,6 @@ if (!argv.includes("--input-format")) {
   process.exit(0);
 }
 
-// ---- session id ----
 const ri = argv.indexOf("--resume");
 const resumed = ri >= 0 ? argv[ri + 1] : undefined;
 const forked = argv.includes("--fork-session");
@@ -135,7 +131,6 @@ plog(
 let n = 0;
 /** In every message's id: a session gone on with has the ids of its earlier processes too. */
 const life = randomUUID().slice(0, 8);
-/** Every line to and from DevHub, timed: `<agentDir>/io.log`. */
 const io = (dir, line) => {
   try {
     appendFileSync(
@@ -169,7 +164,7 @@ function record(type, message, u = randomUUID()) {
       userType: "external",
       cwd: process.cwd(),
       sessionId: SESSION,
-      version: "2.1.0",
+      version: CLAUDE_VERSION,
       gitBranch: BRANCH,
       parentUuid: lastUuid,
       type,
@@ -184,12 +179,10 @@ const assistant = (content, id = `msg_${life}_${++n}`) =>
   record("assistant", wire.assistant(id, content));
 const say = (text, id) => assistant([{ type: "text", text }], id);
 
-// ---- control requests from DevHub, and ours to DevHub ----
 const pending = new Map();
 let interrupted = false;
-/** The foreground command running now, killed by an interrupt. */
+/** Killed by an interrupt. */
 let foreground;
-/** A command's process group, named when it starts (`ownedProcess.testKit.ts`). */
 const groups = new WeakMap();
 function killGroup(proc) {
   const group = groups.get(proc);
@@ -211,8 +204,7 @@ function ask(request) {
   return new Promise((resolve) => pending.set(id, resolve));
 }
 
-// ---- actions ----
-/** What an action is; one that is none of these is a mistake of the policy's. */
+/** One that is none of these is a mistake of the policy's. */
 const ACTIONS = [
   "say",
   "stream",
@@ -393,14 +385,12 @@ async function runActions(actions, state) {
     if (a.permission)
       state.last = await permission(a.permission.tool, a.permission.input);
     if (a.hold) {
-      // wait for ctl/<agent>/release
       const f = join(SIM, "ctl", agentId, "release");
       plog("holding the turn");
       while (!existsSync(f) && !interrupted) await sleep(500);
       if (existsSync(f)) rmSync(f);
     }
     if (a.manual) {
-      // wait for a hand-written script
       const f = join(SIM, "ctl", agentId, "script.json");
       plog("waiting for ctl script");
       while (!existsSync(f) && !interrupted) await sleep(500);
@@ -464,7 +454,7 @@ async function turn(text, images = []) {
 
 let queue = Promise.resolve();
 let turnsLeft = 0;
-/** A turn on `text`, after those before it; with none left, the CLI says so. */
+/** With none left, the CLI says so. */
 function takeTurn(text, images) {
   turnsLeft += 1;
   queue = queue
@@ -481,7 +471,7 @@ function takeTurn(text, images) {
         });
     });
 }
-/** What the puppet itself does on a control request; undefined: what every stand-in answers. */
+/** Undefined: what every stand-in answers. */
 function control(subtype, request) {
   if (subtype === "interrupt") {
     interrupted = true;
@@ -519,8 +509,8 @@ wire.listen({
   },
   message: (text, uuid, content) => {
     record("user", { role: "user", content: text }, uuid);
-    // Image blocks are logged, not read: inbox.log shows what came with the
-    // words (kind and size), so a delivery's pictures can be checked.
+    // inbox.log shows what came with the words (kind and size), so a delivery's
+    // pictures can be checked.
     const images = content
       .filter((p) => p.type === "image")
       .map(

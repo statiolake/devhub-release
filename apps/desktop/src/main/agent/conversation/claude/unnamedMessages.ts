@@ -21,7 +21,6 @@ export class UnnamedMessages {
 	/** The uuids DevHub gave: an echo under one of them is of that message. */
 	readonly #given = new Set<string>();
 
-	/** A line DevHub wrote, with a name where it is a message that has none. */
 	sent(line: string): string {
 		if (!line.startsWith(USER_LINE)) return line;
 		const sent = decodeSent(line);

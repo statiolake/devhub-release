@@ -6,7 +6,10 @@ import {
 } from "./extensionSettings.js";
 
 describe("an extension's settings in the settings tree", () => {
-  /** One published when a manifest said what a repository may not set: it loads, and that is read by nothing. */
+  /**
+   * One published when a manifest said what a repository may not set: it loads,
+   * and nothing reads that.
+   */
   const manifest = () => {
     const draft = structuredClone(docker()) as Draft;
     draft.settings.interval.scope = "workspace";

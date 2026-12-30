@@ -1,7 +1,7 @@
 /**
- * What Markdown drawn on the Editor's page can ask of it: a copy as text.
- * There is no Agent, no native menu (a right-click is dismissed), and what
- * else is asked is refused, named, `where` it was asked.
+ * What Markdown drawn on the Editor's page can ask of it. There is no Agent and
+ * no native menu (a right-click is dismissed); what is refused is refused by
+ * name, `where` it was asked.
  */
 
 import { Refusal } from "../../model/refusal";

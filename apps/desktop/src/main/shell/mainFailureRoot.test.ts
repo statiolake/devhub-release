@@ -1,14 +1,3 @@
-/**
- * Main's root boundary, which is what makes `void somePromise()` honest.
- *
- * There are twenty-two of those in main. Before this, each one's rejection
- * ended at Node's `unhandledRejection` warning — stderr in a packaged app,
- * which is a file nobody opens — and the app carried on as though the thing
- * had been done. The alternative to a root is a `.catch(report)` at every one
- * of them: the same sentence twenty-two times, twenty-two places to write it
- * slightly differently.
- */
-
 import { describe, expect, it, vi } from "vitest";
 import {
 	errorWireAt,
@@ -64,8 +53,7 @@ describe("a rejection nothing caught", () => {
 });
 
 describe("a rejection main already drew", () => {
-	// A refusal main drew and handed to the request marked as drawn, which
-	// nobody then awaited. Raising it here would draw it a second time.
+	// Drawn by main and handed to the request, which nobody then awaited.
 	it("is not raised again", () => {
 		const raiseUnhandled = vi.fn();
 		const host = processWithListeners();
@@ -85,11 +73,6 @@ describe("a rejection main already drew", () => {
 
 describe("an exception nothing caught", () => {
 	it("is left alone, so the process still stops for it", () => {
-		// Taking `uncaughtException` would mean carrying on after an assumption
-		// failed, which is the thing this whole change exists to stop. A
-		// rejection is different only because nothing stops for one today
-		// either: reporting it adds what a person can see without changing what
-		// the process does.
 		const host = processWithListeners();
 		installMainFailureRoot({ raiseUnhandled: vi.fn() }, host.on, host.off);
 
@@ -125,8 +108,6 @@ describe("a cancellation nothing caught", () => {
 	});
 
 	it("is not what an error that merely mentions cancelling is", () => {
-		// The code is the test, not the words. A failure whose message happens
-		// to say "cancelled" is still a failure, and it still has to be seen.
 		const raiseUnhandled = vi.fn();
 		const host = processWithListeners();
 		installMainFailureRoot({ raiseUnhandled }, host.on, host.off);

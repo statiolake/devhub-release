@@ -1,16 +1,12 @@
 /**
- * The page's half of "the shell wears the Workbench's theme".
+ * The page's half of "the shell wears the Workbench's theme": what follows a
+ * change of theme. The page is served with the palette already in its `<head>`
+ * (`main/shell/shellPageProtocol.ts`), so nothing here runs before anything is
+ * visible.
  *
- * The other half is in main: the page arrives with the palette already in its
- * `<head>`, so the first frame is the right colour and nothing here runs before
- * anything is visible. This is only what happens *afterwards* — a workbench
- * changed theme and the chrome around it has to follow.
- *
- * It sets the same variables the served stylesheet sets, from the same mapping,
- * as inline properties on the root element: inline wins over the stylesheet, so
- * there is one rule for which of the two is showing and it is always the newer
- * one. Nothing here decides what a colour means; `paletteVariables` does, once,
- * for both sides.
+ * It sets the variables the served stylesheet sets, as inline properties on the
+ * root element: inline wins over the stylesheet, so it is always the newer one
+ * that shows.
  */
 
 import { monospaceFontOf } from "../model/fontFamily";
@@ -20,9 +16,8 @@ import type { MonospaceFont } from "../model/fontFamily";
 import type { ThemeKind } from "../model/themes/theme";
 import { useSyncExternalStore } from "react";
 import {
-  codeVariables,
   NO_MATERIAL,
-  paletteVariables,
+  rootVariables,
   type ShellPalette,
 } from "../model/palette";
 import type { Bridge } from "../ipc/calls";
@@ -33,7 +28,6 @@ import { terminalFontStack } from "./terminal/theme";
 import { terminalCellFont } from "./grid/cellFont";
 import { measureFont } from "./grid/painter";
 
-/** The page is dark: the media query of it. */
 export const DARK = "(prefers-color-scheme: dark)";
 
 export function applyPalette(
@@ -43,16 +37,12 @@ export function applyPalette(
   if (!palette) return;
   // The new colours land in one frame, everywhere. An element with a colour
   // transition (the composer, a button) otherwise eased from the old theme
-  // while the ground under it had already changed — a white box on a dark
-  // pane for a fifth of a second. So transitions are off while the
-  // variables change and the page is styled with them (`data-recoloring`,
-  // `tokens.css`), and back on the frame after, when nothing differs.
+  // while the ground under it had already changed — a white box on a dark pane
+  // for a fifth of a second. So nothing eases until the frame after
+  // (`data-recoloring`, `tokens.css`).
   root.dataset.recoloring = "";
   root.setAttribute(...NO_MATERIAL);
-  for (const [name, value] of [
-    ...paletteVariables(palette),
-    ...codeVariables(palette),
-  ]) {
+  for (const [name, value] of rootVariables(palette)) {
     root.style.setProperty(name, value);
   }
   void root.ownerDocument.body?.offsetHeight;
@@ -66,14 +56,6 @@ export function applyPalette(
   }
 }
 
-/**
- * Follow the Workbench's theme for as long as this page is open.
- *
- * Installed outside React, beside the failure handler and the selection guard,
- * because the palette is a fact about the document rather than about any
- * component — and because every page the shell bundle serves needs it, not
- * only the one with a Sidebar in it.
- */
 export function installPalette(document: Document): () => void {
   return pageBridge<Bridge<typeof PAGE_CALLS>>("current").onTheme((palette) => {
     applyPalette(document.documentElement, palette);
@@ -86,9 +68,7 @@ export function installPalette(document: Document): () => void {
  * There is no second setting. Code in a conversation, a diff, a command's
  * output, an id in a failure — all of it is what a terminal would have shown,
  * so it is set in the face `[appearance] terminal_font_family` chose, through
- * the same stack xterm draws with (`terminalFontStack`: the chosen families
- * first, then monospace fallbacks). Every stylesheet reads `--font-mono`, and
- * `tokens.css` declares it as that stack at the default until a page is told.
+ * the stack a terminal draws with (`terminalFontStack`).
  */
 export function applyMonoFont(root: HTMLElement, family: string): void {
   root.style.setProperty("--font-mono", terminalFontStack(family));
@@ -96,16 +76,14 @@ export function applyMonoFont(root: HTMLElement, family: string): void {
 
 /**
  * The one line height of DevHub's monospace text: the terminal's row and the
- * Editor's (`terminal_line_height`, `fontOptions` in `editor/monaco/options.ts`),
- * as a multiple of the font's size, for code set at any size in a page — a
- * conversation's code blocks, file previews, diffs and command output. The
- * row is measured as the terminal measures it (`measureFont`: the font's line
- * box times the setting, on whole device pixels) at the terminal's size, and
- * the ratio carries it to the smaller sizes a conversation sets code in.
- * `tokens.css` declares `--leading-code` as the line box alone (`normal`,
- * the default setting) until a page is told. `--code-size` is the size
- * itself, for code drawn as large as the Editor draws it (an extension's web
- * frame).
+ * Editor's (`terminal_line_height`, `fontOptions` in
+ * `editor/monaco/options.ts`), as a multiple of the font's size, for code set
+ * at any size in a page — a conversation's code blocks, file previews, diffs
+ * and command output. The row is measured as the terminal measures it
+ * (`measureFont`: the font's line box times the setting, on whole device
+ * pixels) at the terminal's size, and the ratio carries it to the smaller sizes
+ * a conversation sets code in. `--code-size` is the size itself, for code drawn
+ * as large as the Editor draws it (an extension's web frame).
  */
 export function applyMonoLeading(root: HTMLElement, font: MonospaceFont): void {
   const row = measureFont(terminalCellFont(font), screenDensity());
@@ -116,15 +94,6 @@ export function applyMonoLeading(root: HTMLElement, font: MonospaceFont): void {
   );
 }
 
-/**
- * Keep `--font-mono` on the terminal's family, and `--leading-code` on its
- * line height (`applyMonoLeading`), for as long as this page is open, a
- * change in `settings.toml` included.
- *
- * Installed outside React beside `installPalette`, for the same reason: the
- * family is a fact about the document, and every page with the appearance
- * sets its monospace text from it.
- */
 export function installMonoFont(document: Document): () => void {
   const bridge = pageBridge<Bridge<typeof APPEARANCE_CALLS>>("current");
   return bridge.onAppearance((appearance) => {
@@ -134,17 +103,11 @@ export function installMonoFont(document: Document): () => void {
 }
 
 /**
- * The scheme the page is in right now: the theme's, or the system's until a
- * theme has said otherwise.
- *
- * There is one answer and it is read off the document, because more than one
- * thing needs it and a disagreement between them is *visible*: the content
- * area's ground and the xterm palette painted on it are two colours that have
- * to be the same one. `color-scheme` on the root is the record — main writes
- * it from the palette before the first paint and `applyPalette` writes it on
- * every theme change afterwards — so reading it back cannot drift from what
- * the tokens actually resolved to. `light dark` is the untouched fallback and
- * means no theme has spoken yet, so the system decides.
+ * The scheme the page is in right now, read off the document: more than one
+ * thing needs it and a disagreement between them is *visible*, since the
+ * content area's ground and the xterm palette painted on it are two colours
+ * that have to be the same one. `light dark` means no theme has spoken yet, so
+ * the system decides.
  */
 export function documentColorScheme(view: Window = window): ThemeKind {
   const declared = view
@@ -155,13 +118,9 @@ export function documentColorScheme(view: Window = window): ThemeKind {
 }
 
 /**
- * Tell me when that answer can have changed.
- *
- * Two events can move it and both are watched here rather than in whoever
- * happens to be asking: a theme arrives — which `applyPalette` records as
- * inline properties on the root, so the root's `style` attribute mutating is
- * exactly the signal — or the viewer flips the system appearance under a page
- * that has no theme yet.
+ * Tell me when that answer can have changed. A theme arrives as inline
+ * properties on the root (`applyPalette`), so its `style` attribute changing is
+ * the signal.
  */
 export function observeColorScheme(
   changed: () => void,
@@ -188,7 +147,6 @@ export function useColorScheme(): ThemeKind {
   );
 }
 
-/** Which title bar the window has: the setting's own default until main has said. */
 export function titleBarShown({
   appearance,
 }: {

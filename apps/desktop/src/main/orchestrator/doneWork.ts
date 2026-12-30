@@ -31,17 +31,14 @@ export interface DoneWorkPorts extends Pick<OrchestratorLoop, "leader"> {
 export class DoneWork {
 	constructor(private readonly ports: DoneWorkPorts) {}
 
-	/** The Workspaces held for a start prepared in them that has not come up yet. */
+	/** Prepared in them, and not come up yet. */
 	heldForStart(): ReadonlySet<WorkspaceId> {
 		return new Set(this.ports.runs.startsIn().keys());
 	}
 
 	/**
-	 * Of `workspaces`, those nothing of the orchestrator's is open in: no open
-	 * task has an agent there or had its last one there, no start is prepared
-	 * there, and none of its agents there works or needs action. None before
-	 * the first reading: what needs action is not known yet. `statusOf`: what
-	 * an agent is doing, with those shown in its conversation (`drawnStatus`).
+	 * None before the first reading: what needs action is not known yet.
+	 * `statusOf`: with the agents shown in its conversation.
 	 */
 	doneOf<W extends Pick<Workspace, "id" | "agents">>(
 		workspaces: readonly W[],

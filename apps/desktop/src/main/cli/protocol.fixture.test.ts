@@ -1,9 +1,7 @@
 /**
- * The two halves of the `devhub` command's protocol, held together by what
- * each side writes in `cli/testdata/` (`cli/fixture_test.go` is the other
- * half of this file). The command's requests and its input are written there
- * and read here; the app's answers, its frames, how it expands a path and what both know without
- * saying it are written here (`DEVHUB_UPDATE_FIXTURE=1`) and read there.
+ * The two halves of the `devhub` command's protocol, held together by what each
+ * side writes in `cli/testdata/` and the other reads (`cli/fixture_test.go`).
+ * The app's half is written with `DEVHUB_UPDATE_FIXTURE=1`.
  */
 
 import { megabytes } from "../../model/amounts.js";
@@ -44,7 +42,7 @@ const linesOf = (name: string) =>
 	readFileSync(fixture(name), "utf8").split("\n").filter(Boolean);
 const lines = linesOf("requests.jsonl");
 
-/** An answer for each field one can have: a new field does not compile without. */
+/** A new field does not compile without an answer that has it. */
 const ANSWERS: {
 	readonly [F in keyof Required<ControlResponse>]: ControlResponse & {
 		readonly [K in F]-?: ControlResponse[K];
@@ -63,7 +61,6 @@ const ANSWERS: {
 const HELD: ControlHeld = { held: true };
 const HELD_FOR: ControlHeld = { held: true, message: "答えを待っています。" };
 
-/** The fields of each of a union's kinds. */
 type FieldOf<T> = T extends unknown ? keyof T : never;
 /** A frame for each field one can have. */
 const FRAMES: { readonly [F in FieldOf<ToolchainFrame>]: ToolchainFrame } = {
@@ -76,7 +73,7 @@ const FRAMES: { readonly [F in FieldOf<ToolchainFrame>]: ToolchainFrame } = {
 	message: { ok: false, message: "nothing ran" },
 };
 
-/** What the command knows of the app without being told: `cli/testdata/known.json`. */
+/** What the command knows of the app without being told. */
 const KNOWN = {
 	variables: DEVHUB_VARIABLES,
 	installHint: INSTALL_COMMAND_HINT,
@@ -130,7 +127,6 @@ const KNOWN = {
 	peerCommand: PEER_COMMAND,
 };
 
-/** Paths as typed, where, and what each is: the command expands an open's itself. */
 const PATHS = [
 	{ raw: "~", cwd: "/w", home: "/home/u" },
 	{ raw: "~", cwd: "/w", home: "/home/u/" },
@@ -146,7 +142,6 @@ const PATHS = [
 	{ raw: "../x", cwd: "/w", home: "/home/u" },
 ].map((one) => ({ ...one, path: expandPath(one.raw, one.cwd, one.home) }));
 
-/** Command lines, and whether each asks for help. */
 const HELP = [
 	[],
 	["--help"],
@@ -198,7 +193,6 @@ describe("what the devhub command sends", () => {
 
 	for (const line of lines) {
 		it(`is accepted as sent: ${line.slice(0, 60)}`, () => {
-			// Exactly the object sent: nothing dropped, nothing defaulted.
 			expect(parseControlRequest(line)).toEqual(JSON.parse(line));
 		});
 	}

@@ -1,8 +1,3 @@
-/**
- * Ex commands on lines (`:d :y :m :t :co :j :> :pu :normal :k`, `:sort`),
- * with N cursors too.
- */
-
 import { describe, expect, it } from "vitest";
 import { vim } from "../../vim.testKit";
 
@@ -277,5 +272,45 @@ describe("a wide blank after a number or an address", () => {
     vim("|a\nb").keys(":t$\u00a0<CR>").is("a\nb\n|a");
     vim("|a").keys(":ri 3\u3000<CR>").is("  |a");
     vim("  |a").keys(":le \u3000<CR>").is("|a");
+  });
+});
+
+describe("with N cursors, spans that share lines or change their number", () => {
+  it("a count after the marks takes each line once", () => {
+    const v = vim("|a\n‖b\nc\nd").keys(":>> 2<CR>");
+    expect(v.buffer.getValue()).toBe("        a\n        b\n        c\nd");
+  });
+  it("each cursor of :sort u is on its own lines after", () => {
+    vim("|b\nb\na\nx\n‖d\nd\nc").keys("Vjj:sort u<CR>").is("|a\nb\nx\n‖c\nd");
+  });
+});
+
+describe("what random command lines found (Neovim 0.9.5 does the same)", () => {
+  it("a pattern right after an address is searched from it", () => {
+    vim("|x\na\nb\na").keys(":3/a/d<CR>").is("x\na\n|b");
+    vim("|a\nb\na\nc").keys(":0;/a/d<CR>").is("|b\na\nc");
+  });
+  it("line 0 before :m and :co is the first line", () => {
+    vim("|a\nb\nc").keys(":0m2<CR>").is("b\n|a\nc");
+    vim("|a\nb\nc").keys(":.-1co2<CR>").is("a\nb\n|a\nc");
+  });
+  it(":3j 1 joins nothing, :j 1 the next line", () => {
+    vim("|a\nb\nc").keys(":1j 1<CR>").is("|a\nb\nc");
+    vim("|a\nb\nc").keys(":j 1<CR>").is("|a b\nc");
+  });
+  it(":sort f reads the number the line begins with; no number is 0", () => {
+    const v = vim("|b2\nzz\n  -10.5\n\na 7\n+3\n0x1f").keys(":sort f<CR>");
+    expect(v.buffer.getValue()).toBe("\n  -10.5\nb2\nzz\na 7\n+3\n0x1f");
+  });
+  it("the marks and gv go with the lines :m moves", () => {
+    vim("|a\nb\nc\nd").keys("Vj:m '>+1<CR>gvd").is("c\n|d");
+    vim("a\n|b\nc").keys("ma:m$<CR>gg'ax").is("a\nc\n|");
+  });
+  it("a mark stays on its line through :sort", () => {
+    vim("c\n|b\na").keys("ma:%sort<CR>G'aD").is("a\n|\nc");
+  });
+  it("a read-only register is refused, not thrown", () => {
+    const v = vim("|a\nb").keys(':let<CR>":dd').is("|a\nb");
+    expect(v.engine.lastFailed).toBe(true);
   });
 });

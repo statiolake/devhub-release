@@ -5,12 +5,24 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** The plain object a value is; undefined: it is not one. */
+/** The keys of a record made of one type of key, each still of that type. */
+export const keysIn = <K extends string>(
+  record: Readonly<Partial<Record<K, unknown>>>,
+): K[] => Object.keys(record) as K[];
+
+/** Its entries, the same way. */
+export const entriesIn = <K extends string, V>(
+  record: Readonly<Partial<Record<K, V>>>,
+): [K, V][] => Object.entries(record) as [K, V][];
+
 export function asRecord(value: unknown): Record<string, unknown> | undefined {
   return isRecord(value) ? value : undefined;
 }
 
-/** Whether a value is a list of strings and nothing else. */
+export function asString(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
 export function isStringList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((one) => typeof one === "string");
 }
@@ -31,6 +43,10 @@ export function stringsIn(value: unknown): string[] {
     ? value.filter((one): one is string => typeof one === "string")
     : [];
 }
+
+/** The strings of a list that say something: no empty one. */
+export const filledStringsIn = (value: unknown): string[] =>
+  stringsIn(value).filter((one) => one !== "");
 
 /** The plain objects of a list, what else is in it left out; of what is no list, none. */
 export function recordsIn(value: unknown): Record<string, unknown>[] {

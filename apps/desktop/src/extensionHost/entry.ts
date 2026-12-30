@@ -1,19 +1,8 @@
 /**
- * The extension host program (`out/extension-host/host.js`, one bundled
- * file, `scripts/build-extension-host.mjs`): its roles from its arguments,
- * and its ports from where it was started.
- *
- * - `--ui`: the UI host, an Electron utility process on this Mac. Its ports
- *   come on its parent port, each with who is at the other end
- *   (`UiHostConnect`); the first is main's.
- * - `--machine`, `--toolchain` (or both), with `--workspace=<id>`: a
- *   Workspace's host, started by main through the place's `nodeProgram` and
- *   `spawnStream`. Its ports are a link on its own stdin and stdout
- *   (`HOST_LINK_PORTS`); EOF on stdin is DevHub letting go, and it ends.
- *
- * It imports neither `electron` nor `main/` (`purity.test.ts`): the same
- * file runs under Electron as Node here, the delivered Node on a host, and
- * in a container.
+ * The extension host program (`docs/extensions.md`, "Hosts and the one RPC"):
+ * its roles from its arguments, and its ports from where it was started, a
+ * parent port (`UiHostConnect`) or a link on its own stdin and stdout
+ * (`HOST_LINK_PORTS`).
  */
 
 import { type EventPort, parentPortOf } from "../ipc/eventPort.js";
@@ -37,8 +26,8 @@ import { ExtensionHost, localChannels } from "./host.js";
 import { WriteGate } from "./lsp/writeGate.js";
 import { StdioLink } from "./stdioLink.js";
 
-// On a link host stdout is the frames, and one stray line breaks every
-// port: whatever logs goes to stderr instead, first of all.
+// Before anything logs: on a link host one stray line on stdout breaks every
+// port.
 const toStderr = (...words: unknown[]): void => {
   console.error(...words);
 };
@@ -46,8 +35,6 @@ console.log = toStderr;
 console.info = toStderr;
 console.debug = toStderr;
 
-// Electron as Node is how this Mac starts the host; what the host starts
-// (a language server, a part's Node) is not Electron's to run as Node.
 delete process.env["ELECTRON_RUN_AS_NODE"];
 
 function main(): void {
@@ -72,8 +59,6 @@ function main(): void {
     return;
   }
 
-  // The UI host's broker, or a link host's parts: each takes its ports'
-  // peers as they connect.
   let log: (level: HostLogLevel, text: string) => void = () => undefined;
   const broker =
     parsed.kind === "ui"
@@ -89,9 +74,8 @@ function main(): void {
           log: (l, t) => log(l, t),
         })
       : undefined;
-  // A link host's stdout is the way out of every server's volume: while
-  // it is full, the servers' stdout is not read (`WriteGate`). The UI
-  // host's ports have no such signal.
+  // A link host's stdout is the way out of every server's volume: while it is
+  // full, the servers' stdout is not read (`WriteGate`).
   const stdout = new WriteGate();
   process.stdout.on("drain", () => stdout.drained());
   const host = new ExtensionHost({
@@ -117,12 +101,9 @@ function main(): void {
     },
   });
   log = (level, text) => host.log(level, text);
-  // However it ends, its servers end with it.
   process.on("exit", () => host.endServers());
 
   if (parsed.kind === "ui") {
-    // The `ui` parts' servers are this process's own: the broker
-    // reaches its LSP client over an in-process port.
     if (broker !== undefined) {
       const [lsp, brokers] = localChannels();
       host.connectBroker(lsp);
@@ -187,18 +168,18 @@ function main(): void {
     process.exit(0);
   });
   process.stdin.on("data", (chunk: Uint8Array) => link.received(chunk));
-  // DevHub ending the host's process group (a page closed, `:restart`):
-  // each part's deactivate first, as at EOF. The parts are in groups of
-  // their own, so the signal reaches only the host.
-  process.on("SIGTERM", () => {
+  const leave = (): void => {
     void (parts?.stopAll() ?? Promise.resolve()).finally(() => process.exit(0));
+  };
+  // DevHub ending the host's process group (a page closed, `:restart`).
+  process.on("SIGTERM", () => {
+    leave();
   });
   process.stdin.on("end", () => {
-    // DevHub let go (or its `ssh`/`docker exec` dropped): end the
-    // parts and the servers (on `exit` below), and exit.
+    // DevHub let go, or its `ssh` or `docker exec` dropped. The servers end on
+    // `exit`.
     link.ended();
-    // Each part's deactivate, and its kill 5 s later, before the host goes.
-    void (parts?.stopAll() ?? Promise.resolve()).finally(() => process.exit(0));
+    leave();
   });
 }
 

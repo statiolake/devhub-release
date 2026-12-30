@@ -1,43 +1,25 @@
 /**
- * The registries' executor: a resolved `Command` run through its entry with
- * its context (`run.ts`; `docs/editor.md` "The registries", "Multiple
- * cursors").
- *
- * - A motion runs at every cursor (at the primary alone, and the cursors
- *   collapse to it, when it is `absolute`); a cursor where it fails stays,
- *   one where it stopped short (`partial`) moves, and the command fails
- *   only if it failed or stopped short at every cursor. In visual mode it
- *   moves the heads.
- * - An operator gets one target per cursor (`targets.ts`), overlapping
- *   ones merged, and runs once. In visual mode the targets are the
- *   selections, and the command ends visual mode (unless it starts insert
- *   mode).
- * - A text object in visual mode sets each selection to the text it gives
- *   (a linewise one makes the mode linewise, a charwise one in linewise
- *   visual mode charwise); after an operator it is the target.
- * - An action runs once with the count; an insert-mode entry once.
- *
- * Every edit of a command goes into one `Change` (`change.ts`): one batch,
- * one undo step, the cursors after.
+ * The registries' executor: a resolved `Command` run through its entry
+ * (`docs/editor.md` "The registries", "Multiple cursors").
  */
 
 import { uncoded } from "../../model/vimErrors";
 import { UNRESOLVED } from "./change";
 import type { ChangeContext, MotionResult } from "./context";
-import { clampPos } from "./cursors";
+import { clampPos, movedTo } from "./cursors";
 import type { EngineCore, Outcome } from "./engineCore";
 import { DEADLINE_MS, type JumpLocation, type PendingAnswer } from "./pending";
 import type { Command, FeedPart } from "./parser";
 import type { MotionEntry } from "./registry";
-import { lastCovered, mergeTargets } from "./targets";
+import { lastCovered, mergeTargets, startOf } from "./targets";
 import {
+  alone,
   primaryOf,
   isTyping,
   comparePos,
   isVisual,
   posEquals,
   rangeEnd,
-  rangeStart,
   type BufferId,
   type Cursor,
   type Pos,
@@ -50,12 +32,11 @@ import {
   normaliseResult,
   isAbsolute,
   targetsOf,
-  amountOf,
   hasJumped,
   leavesBuffer,
+  cursorsMoved,
 } from "./commandTargets";
-
-// ---- the command kinds -------------------------------------------------------
+import { amountOf } from "./amount";
 
 function runMotion(
   command: Extract<Command, { kind: "motion" }>,
@@ -65,14 +46,12 @@ function runMotion(
   const entry = services.registry.motion(command.id);
   const run = new Run(core, services, { command });
   const count = command.count ?? 1;
-  const visual = isVisual(core.mode);
   const set = core.cursors;
   const absolute = isAbsolute(entry, command.count);
-  const indices = absolute ? [set.primary] : set.cursors.map((_, i) => i);
   const moved: (Cursor | undefined)[] = set.cursors.map(() => undefined);
   const deferred = new Map<number, PendingAnswer<JumpLocation>>();
   let succeeded = false;
-  for (const i of indices) {
+  for (const i of cursorsMoved(entry, command.count, set)) {
     const cursor = set.cursors[i];
     const raw = entry.run(run, cursor, count);
     if (raw === undefined) continue;
@@ -93,7 +72,7 @@ function runMotion(
         : entry.wantX === "eol"
           ? "eol"
           : core.view.xOf(head));
-    moved[i] = { head, anchor: visual ? cursor.anchor : head, wantX };
+    moved[i] = { ...movedTo(cursor, head, core.mode), wantX };
   }
   if (deferred.size > 0) return deferMotion(entry, deferred, run);
   if (run.failed || moved.every((m) => m === undefined))
@@ -105,10 +84,10 @@ function runMotion(
     newPrimary &&
     !posEquals(newPrimary.head, primary.head)
   ) {
-    emitJump(core, set);
+    emitJump(core, primary.head);
   }
   if (absolute) {
-    core.setCursors({ cursors: [moved[set.primary] as Cursor], primary: 0 });
+    core.setCursors(alone(moved[set.primary] as Cursor));
   } else {
     core.setCursors({
       cursors: set.cursors.map((c, i) => moved[i] ?? c),
@@ -119,7 +98,6 @@ function runMotion(
   return { failed: !succeeded };
 }
 
-/** A motion's result in another buffer (`MotionResult.buffer`): the jump, then the window shows it. */
 function jumpToOtherBuffer(
   entry: MotionEntry,
   result: MotionResult,
@@ -133,7 +111,7 @@ function jumpToOtherBuffer(
     );
   }
   if (run.failed) return { failed: true };
-  if (hasJumped(entry, run)) emitJump(core, core.cursors);
+  if (hasJumped(entry, run)) emitJump(core, primaryOf(core.cursors).head);
   const port = run.session;
   port.apply(
     jumpToBuffer(port.state, {
@@ -146,11 +124,6 @@ function jumpToOtherBuffer(
   return { failed: run.failed };
 }
 
-/**
- * A motion whose answer comes later (`MotionResult.defer`): the primary's
- * (or the first) is waited for, the others cancelled; then one cursor
- * jumps there.
- */
 function deferMotion(
   entry: MotionEntry,
   deferred: ReadonlyMap<number, PendingAnswer<JumpLocation>>,
@@ -192,19 +165,15 @@ function runVisualTextObject(
     if (!range) return undefined;
     if (range.type === "block")
       throw new Error(`text object ${entry.id} gave a block`);
-    // A selection whose head is before its anchor, extended backward by an
-    // object that keeps the direction: its head stays at the start.
     const backward =
       entry.keepsDirection === true &&
       comparePos(cursor.head, cursor.anchor) < 0;
-    let first: Pos;
+    const first = startOf(range);
     let last: Pos;
     if (range.type === "line") {
       linewise = true;
-      first = { lineNumber: range.lines.start, column: 1 };
       last = { lineNumber: range.lines.end, column: 1 };
     } else {
-      first = rangeStart(range.range);
       last = lastCovered(core.buffer, first, rangeEnd(range.range));
     }
     return {
@@ -235,10 +204,24 @@ function runOperator(
 ): Outcome {
   const entry = services.registry.operator(command.id);
   const run = new Run(core, services, { command });
-  run.modeBy = command.id;
+  // Before the operator changes the text it is measured on.
+  const operated =
+    command.target.kind === "selection" && isVisual(core.mode)
+      ? amountOf(
+          core.buffer,
+          primaryOf(core.cursors),
+          core.mode,
+          core.buffer.getOptions().tabSize,
+        )
+      : undefined;
+  run.operated = operated;
   const targets = mergeTargets(targetsOf(command, run));
-  if (targets.length === 0 || run.failed) {
-    if (isVisual(core.mode)) core.setMode("done", command.id);
+  const unwritable =
+    entry.stores === true &&
+    command.register !== undefined &&
+    !services.registers.isWritable(command.register);
+  if (targets.length === 0 || run.failed || unwritable) {
+    if (isVisual(core.mode)) core.setMode("done", operated);
     return { failed: true };
   }
   entry.run(run, targets);
@@ -249,13 +232,13 @@ function runOperator(
   ) {
     run.enterMode("normal");
   }
-  const record =
-    command.target.kind === "selection" ? amountOf(core, command) : undefined;
+
   finish(run);
   return {
     failed: run.failed,
     repeatable: entry.repeatable ?? true,
-    record,
+    // As `.` repeats it: on the amount the primary selection covered.
+    record: operated && { ...command, target: { kind: "amount", ...operated } },
   };
 }
 
@@ -288,7 +271,6 @@ function runInsert(
   return { failed: run.failed };
 }
 
-/** Run a resolved command through its entry. */
 export function execute(
   command: Command,
   core: EngineCore,

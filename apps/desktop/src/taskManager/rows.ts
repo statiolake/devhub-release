@@ -1,9 +1,6 @@
-/** The order of a level of the tree, and which rows begin open. */
-
 import { byName } from "../model/nameOrder";
 import type { TaskRowWire } from "../ipc/taskManager";
 
-/** The columns sorted by, as they stand in the table: footprint, in RAM, CPU. */
 export const SORTS = ["memory", "resident", "cpu"] as const;
 
 export type SortKey = (typeof SORTS)[number];
@@ -14,10 +11,7 @@ const VALUE: Readonly<Record<SortKey, (row: TaskRowWire) => number>> = {
   cpu: (row) => row.cpuPercent,
 };
 
-/**
- * Heaviest first by the chosen column; a tie is broken by the footprint (or,
- * sorting by footprint, by CPU).
- */
+/** A tie is broken by the footprint (or, sorting by footprint, by CPU). */
 export function sortTaskRows(
   rows: readonly TaskRowWire[],
   key: SortKey,
@@ -32,11 +26,7 @@ export function sortTaskRows(
   );
 }
 
-/**
- * Whether a row is open: what the person said, else what is worth seeing
- * first — a Workspace open down to its terminal's and Agents' processes,
- * and DevHub's own, the PTY server and Other folded.
- */
+/** What the person said, else what is worth seeing first. */
 export function isRowOpen(
   row: TaskRowWire,
   depth: number,

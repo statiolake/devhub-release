@@ -1,23 +1,13 @@
-/**
- * The rules of the plan's gates: what the store checks when one is made,
- * edited, checked or taken away, and what the tasks file is then. A refusal
- * says what to do instead, and nothing has changed.
- *
- * Pure: on the tasks file, handed `now`.
- */
-
+import { SCREENED } from "./ruleCards.js";
 import { headOf } from "./cutText.js";
 import { type GitHubItem, sameItem } from "./github.js";
 import { hasWords } from "./hasWords.js";
-import {
-  gateMark,
-  gateId,
-  type TaskId,
-  type GateId,
-} from "./orchestrationIds.js";
+import { mintId, type TaskId, type GateId } from "./ids.js";
+import { type GateNumber, gateMark } from "./orchestrationNumbers.js";
 import type { TasksFile } from "./tasksFile.js";
 import { cutGate, planOf, withEdges, touched, gateIn } from "./tasksPlan.js";
 import {
+  GATEABLE,
   BY_TAKES,
   GATE_CONDITIONS_MAX,
   GateTermError,
@@ -26,7 +16,7 @@ import {
   checkedGate,
   type ItemChange,
   KINDS_SAID,
-  GATEABLE,
+  GATE_NEEDS_BY,
 } from "./gateTerms.js";
 import {
   CardStateRefusal,
@@ -39,11 +29,11 @@ import {
 import { type Task } from "./tasks.js";
 import { type SpelledVerb } from "./verbCards.js";
 
-/** That saying a gate still waits takes what was looked at. */
+/** Saying a gate still waits takes what was looked at. */
 export const GATE_WAIT_NOTE =
   'task gate wait には --note "<確かめたこと>" を付けてください: 何を確かめ、まだ満たされていなかったか。';
 
-/** The most of a note that is kept on a gate: what it waits for, or what was checked. */
+/** The most that is kept of a gate's note: what it waits for, or what was checked. */
 export const GATE_NOTE_LIMIT = 500;
 
 /** `note` as a gate keeps it. */
@@ -54,12 +44,15 @@ export function gateNote(note: string): string {
 /** A gate as `task gate new` asks for one. */
 export interface NewGate extends Pick<Gate, "conditions" | "note" | "expect"> {
   readonly by: Satisfier | undefined;
-  /** The nodes it holds (at least one). */
+  /** At least one. */
   readonly before: readonly NodeRef[];
   readonly after?: readonly NodeRef[];
 }
 
-/** Refused: a gate that waits for nothing, or for more than it may; `verb`: what asks for it. */
+/**
+ * A gate that waits for nothing, or for more than it may; `verb`: what asks for
+ * it.
+ */
 export function conditionsChecked(
   until: readonly GateTerm[],
   verb: SpelledVerb,
@@ -74,8 +67,7 @@ export function conditionsChecked(
     );
 }
 
-/** Refused: a gate that nothing waits for. */
-export function beforeChecked(before: readonly NodeRef[]): void {
+export function beforeChecked(before: readonly unknown[]): void {
   if (before.length === 0)
     throw new GateTermError(
       "task gate new には --before <task> を付けてください: ゲートを待つ作業です。",
@@ -85,7 +77,7 @@ export function beforeChecked(before: readonly NodeRef[]): void {
 const timesOnly = (conditions: readonly GateTerm[]): boolean =>
   conditions.every((one) => one.kind === "time");
 
-/** Refused: the clock as what satisfies a gate (`which`) of more than times. */
+/** `which`: the gate, in the refusal. */
 function clockChecked(
   by: Satisfier,
   conditions: readonly GateTerm[],
@@ -98,9 +90,8 @@ function clockChecked(
 }
 
 /**
- * A gate's conditions as `task gate edit --until` gives them, whole: checked
- * as a new gate's are (one to `GATE_CONDITIONS_MAX`), each `changed:` item
- * it had already keeping what it is compared against (`since`).
+ * As `task gate edit --until` gives them, whole: each `changed:` item it had
+ * already keeps what it is compared against (`since`).
  */
 function conditionsEdited(
   was: readonly GateTerm[],
@@ -118,10 +109,7 @@ function conditionsEdited(
   });
 }
 
-/**
- * Refused: a gate in `ids` whose satisfier is the task it holds or one
- * after it (`Plan.selfHeld`): it would hold nothing.
- */
+/** Its satisfier is the task it holds or one after it: it would hold nothing. */
 export function refuseSelfHeld(
   file: TasksFile,
   ids: readonly GateId[],
@@ -132,16 +120,14 @@ export function refuseSelfHeld(
     const why = plan.selfHeld(id);
     if (why !== undefined)
       throw new PlanError(
-        `${gateMark(id)} は行き詰まります: ${why}。ほかに満たす者を --by で指定してください。何も変えていません。`,
+        `${plan.mark(gateRef(id))} は行き詰まります: ${why}。ほかに満たす者を --by で指定してください。何も変えていません。`,
       );
   }
 }
 
 /**
- * The gate rule (`Plan.gateRefusal`), for gates in `ids` being added or
- * put before more work: each task a gate holds is blocked by its cards, or
- * has none. Gates already there are
- * held to it too (`Gates.keepGatesConsistent`).
+ * For gates in `ids` being added or put before more work. Gates already there
+ * are held to the rule too (`Gates.keepGatesConsistent`).
  */
 export function refuseGates(
   file: TasksFile,
@@ -151,38 +137,32 @@ export function refuseGates(
   const plan = planOf(file, ownership);
   for (const id of ids) {
     const why = plan.gateRefusal(id);
-    if (why !== undefined) throw new CardStateRefusal(gateRuleWords(id, why));
+    if (why !== undefined)
+      throw new CardStateRefusal(gateRuleWords(plan.mark(gateRef(id)), why));
   }
 }
 
-/** A refusal of the gate rule, in words: what failed, how to meet it, what else to do. */
-function gateRuleWords(id: GateId, why: string): string {
-  return `${gateMark(id)} は付けられません: ${why}。ゲートを付けられるのは、${GATEABLE}だけです。条件は ${KINDS_SAID} と --expect です。そうでなければ待たずにタスクの作業を続けるか、要るものをメンバーにエスカレーションで上げさせてください (マスターのものはスクリーナーを通ってマスターに出ます)。何も変えていません。`;
+function gateRuleWords(mark: string, why: string): string {
+  return `${mark} は付けられません: ${why}。ゲートを付けられるのは、${GATEABLE}だけ。条件は ${KINDS_SAID} と --expect です。そうでなければ待たずにタスクの作業を続けるか、要るものをメンバーにエスカレーションで上げさせてください (${SCREENED})。何も変えていません。`;
 }
 
-/** What `task gate edit` changes of a gate; what is absent stays. */
+/** What is absent stays as it was. */
 export interface GateEdit
   extends Partial<Pick<Gate, "by" | "note" | "expect">> {
   readonly until?: readonly GateTerm[];
 }
 
-/** The tasks as a gate's change leaves them, and the gate. */
 export interface GateWritten {
   readonly file: TasksFile;
   readonly gate: Gate;
 }
 
-/**
- * A gate, before `before` (and after `after`): refused with no
- * satisfier (a gate of times alone is the clock's), with nothing it
- * holds, or on a cycle.
- */
 export function gateMade(
   file: TasksFile,
   request: NewGate,
   now: number,
   ownership: Ownership | undefined,
-  /** Task `id`, or a refusal that says what became of it. */
+  /** The task, or a refusal that says what became of it. */
   requireTask: (id: TaskId) => Task,
 ): GateWritten {
   const conditions = request.conditions;
@@ -192,13 +172,15 @@ export function gateMade(
     request.by ?? (timesOnly(conditions) ? { kind: "clock" } : undefined);
   if (by === undefined)
     throw new GateTermError(
-      `ゲートには満たす者を付けてください。--by に付けるのは ${BY_TAKES}。マスターではありません (マスターにはエスカレーションで聞きます)。動かす者がいないと、作業はいつまでも待ちます。`,
+      `${GATE_NEEDS_BY}マスターではない (マスターにはエスカレーションで聞く)。動かす者がいないと、作業はいつまでも待ちます。`,
     );
   clockChecked(by, conditions, "このゲート");
-  if (by.kind === "task") requireTask(by.task);
-  const id = gateId(file.nextGate);
+  if (by.kind === "task") requireTask(by.taskId);
+  const id = mintId<GateId>();
+  const number = file.nextNumbers.gate;
   const gate: Gate = {
     id,
+    number: number as GateNumber,
     conditions,
     by,
     ...(hasWords(request.note) ? { note: gateNote(request.note) } : {}),
@@ -206,7 +188,11 @@ export function gateMade(
     createdAt: now,
   };
   const next = withEdges(
-    { ...file, nextGate: id + 1, gates: [...file.gates, gate] },
+    {
+      ...file,
+      nextNumbers: { ...file.nextNumbers, gate: number + 1 },
+      gates: [...file.gates, gate],
+    },
     [
       ...(request.after ?? []).map((from) => ({ from, to: gateRef(id) })),
       ...request.before.map((to) => ({ from: gateRef(id), to })),
@@ -219,8 +205,8 @@ export function gateMade(
 }
 
 /**
- * A `changed:` condition's reading to compare against (`since`), taken
- * when its gate is armed. Not a change of the plan: nothing moves.
+ * `since`, taken when its gate is armed. Not a change of the plan: nothing
+ * moves.
  */
 export function gateComparedWith(
   file: TasksFile,
@@ -243,35 +229,23 @@ export function gateComparedWith(
   };
 }
 
-/**
- * Who satisfies it, when it is expected, its note, or its conditions
- * (`--until`, given whole) changed. New
- * conditions are checked as `gateMade` checks them, and counted from
- * the edit: the gate is armed again at `now` at the earliest
- * (`Gate.conditionsAt`: an `--expect` duration, the default expectation
- * and the external check's slot count from it), its last "still not" is
- * dropped (it was about the old ones), and a `changed:` item it had
- * before keeps what it is compared against while a new one is read from
- * the next pass. A clock's gate given more than times needs its `--by`
- * in the same edit: DevHub names no satisfier.
- */
+/** What an edit does to the gate: `docs/orchestrator.md`, "Gates" ("Editing a gate"). */
 export function gateEdited(
   file: TasksFile,
   gate: Gate,
   edit: GateEdit,
   now: number,
   ownership: Ownership | undefined,
-  /** Task `id`, or a refusal that says what became of it. */
   requireTask: (id: TaskId) => Task,
 ): GateWritten {
   const id = gate.id;
-  if (edit.by?.kind === "task") requireTask(edit.by.task);
+  if (edit.by?.kind === "task") requireTask(edit.by.taskId);
   const by = edit.by ?? gate.by;
   const conditions =
     edit.until === undefined
       ? gate.conditions
       : conditionsEdited(gate.conditions, edit.until);
-  clockChecked(by, conditions, `編集後の ${gateMark(id)} `);
+  clockChecked(by, conditions, `編集後の ${gateMark(gate.number)} `);
   const { checked: _checked, ...rest } = gate;
   const next: Gate = {
     ...rest,
@@ -288,24 +262,17 @@ export function gateEdited(
   if (edit.by !== undefined) {
     refuseSelfHeld(edited, [id], ownership);
     const loop = planOf(edited, ownership).satisfierLoop(id);
-    if (loop !== undefined) throw new PlanError(gateRuleWords(id, loop));
+    if (loop !== undefined)
+      throw new PlanError(gateRuleWords(gateMark(gate.number), loop));
   }
   return { file: edited, gate: next };
 }
 
-/** `file` with `gate` in the place of the one of its id. */
 const withGate = (file: TasksFile, gate: Gate): TasksFile => ({
   ...file,
   gates: file.gates.map((one) => (one.id === gate.id ? gate : one)),
 });
 
-/**
- * `task gate wait`: a gate DevHub cannot check was checked and is not
- * met yet — what was checked, and when. Its next check is its interval
- * from now (`Plan.checkDueAt`). Refused on any other gate, and one
- * not armed yet (nothing before it is satisfied: there is nothing to
- * check).
- */
 export function gateFoundUnmet(
   file: TasksFile,
   gate: Gate,
@@ -315,11 +282,11 @@ export function gateFoundUnmet(
   const id = gate.id;
   if (!checkedGate(gate.conditions))
     throw new GateTermError(
-      `${gateMark(id)} は DevHub が自分で読みます (${gate.conditions.map((one) => one.kind).join(", ")})。答えることはありません。`,
+      `${gateMark(gate.number)} は DevHub が自分で読みます (${gate.conditions.map((one) => one.kind).join(", ")})。答えることはありません。`,
     );
   if (planOf(file).gateState(id) !== "open")
     throw new GateTermError(
-      `${gateMark(id)} はまだ有効ではありません。その前のものが満たされていないので、聞かれません。`,
+      `${gateMark(gate.number)} はまだ有効ではありません。その前のものが満たされていないので、聞かれません。`,
     );
   const text = note.trim();
   if (text === "") throw new GateTermError(GATE_WAIT_NOTE);
@@ -333,7 +300,7 @@ export function gateFoundUnmet(
   };
 }
 
-/** Gate `id` taken away with its edges: each task it stood beside has moved. */
+/** Each task it stood beside has moved. */
 export function withoutGate(
   file: TasksFile,
   id: GateId,

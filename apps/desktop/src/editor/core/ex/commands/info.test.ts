@@ -1,16 +1,10 @@
-/**
- * `:reg :di :marks :=`, `:ma :k`, `:undo :redo`, `:@`.
- */
-
 import { describe, expect, it } from "vitest";
-import { vim } from "../../vim.testKit";
-
-const text = (v: ReturnType<typeof vim>) => v.engine.message?.text;
+import { said, vim } from "../../vim.testKit";
 
 describe(":reg and :di", () => {
   it("list the registers that hold something", () => {
     const v = vim("|a b\nc").keys('"ayw"byy:reg<CR>');
-    expect(text(v)).toBe(
+    expect(said(v)).toBe(
       [
         "Type Name Content",
         '  l  ""   a b^J',
@@ -22,42 +16,42 @@ describe(":reg and :di", () => {
 
   it("is the :reg output, one line a message", () => {
     const v = vim("|a b\nc").keys('"ayw:reg a<CR>');
-    expect(text(v)).toBe('Type Name Content\n  c  "a   a ');
+    expect(said(v)).toBe('Type Name Content\n  c  "a   a ');
     // One buffer per command, whichever of its names ran it.
     expect(v.engine.message?.output).toBe(":registers");
   });
 
   it("only the names given", () => {
     const v = vim("|a\tb").keys('"ayy:di a<CR>');
-    expect(text(v)).toBe('Type Name Content\n  l  "a   a^Ib^J');
+    expect(said(v)).toBe('Type Name Content\n  l  "a   a^Ib^J');
   });
 });
 
 describe(":marks", () => {
   it("lists marks with their line, column and text", () => {
     const v = vim("a\n  |bc").keys("lma:marks<CR>");
-    expect(text(v)).toContain("mark line  col file/text");
-    expect(text(v)).toContain(" a      2    3 bc");
+    expect(said(v)).toContain("mark line  col file/text");
+    expect(said(v)).toContain(" a      2    3 bc");
   });
 
   it("is the :marks output", () => {
     const v = vim("a\n  |bc").keys("lma:marks a<CR>");
-    expect(text(v)).toBe("mark line  col file/text\n a      2    3 bc");
+    expect(said(v)).toBe("mark line  col file/text\n a      2    3 bc");
     expect(v.engine.message?.output).toBe(":marks");
   });
 
   it("filters, and says when none match", () => {
     const v = vim("|a").keys("ma:marks b<CR>");
-    expect(text(v)).toBe('"b" に当たるマークがありません');
+    expect(said(v)).toBe('"b" に当たるマークがありません');
     expect(v.engine.lastFailed).toBe(true);
   });
 });
 
 describe(":=", () => {
   it("the last line, or the line of the range", () => {
-    expect(text(vim("|a\nb\nc").keys(":=<CR>"))).toBe("全 3 行");
-    expect(text(vim("|a\nb\nc").keys(":2=<CR>"))).toBe("2 行目");
-    expect(text(vim("|a\nb\nc").keys(":.=<CR>"))).toBe("1 行目");
+    expect(said(vim("|a\nb\nc").keys(":=<CR>"))).toBe("全 3 行");
+    expect(said(vim("|a\nb\nc").keys(":2=<CR>"))).toBe("2 行目");
+    expect(said(vim("|a\nb\nc").keys(":.=<CR>"))).toBe("1 行目");
   });
 });
 

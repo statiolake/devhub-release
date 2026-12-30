@@ -1,8 +1,8 @@
 /**
- * What a command line does to an open Agent or Workspace (`devhub --tell`):
- * the intents a click in the window sends, with what a sheet would ask
- * answered beforehand and nothing drawn. The orchestrator's side and DevHub
- * itself stop, restart and close by the same.
+ * What a command line does to an open Agent or Workspace: the intents a click
+ * in the window sends, with what a sheet would ask answered beforehand and
+ * nothing drawn. The orchestrator's side and DevHub itself stop, restart and
+ * close by the same.
  */
 
 import { goTo } from "../../../model/intents.js";
@@ -21,24 +21,15 @@ export interface TellActsPorts extends AnsweredClosesPorts {
 		RepositoryStatusWatcher,
 		"of" | "looked" | "checkoutLooked"
 	>;
-	/** DevHub in front of whatever the person was looking at. */
 	readonly bringToFront: () => void;
 }
 
 export interface TellActs extends AnsweredCloses {
 	renameAgent(agentId: AgentId, name: string): Promise<void>;
-	/** Back to the label DevHub gives it (`reset_agent_name`). */
 	resetAgentName(agentId: AgentId): Promise<void>;
-	/**
-	 * Put an agent under the orchestrator's management; its workspace is too
-	 * (`AppModel.setAgentManaged`).
-	 */
 	manageAgent(agentId: AgentId): Promise<void>;
-	/** Put a workspace under the orchestrator's management (`AppModel.setWorkspaceManaged`). */
 	manageWorkspace(workspaceId: WorkspaceId): Promise<void>;
-	/** What is old of the Workspace's branch, Issue and pull request, read again. */
 	readonly lookAtWorkspace: RepositoryStatusWatcher["looked"];
-	/** Set (or, with undefined, remove) one of an agent's own pairs. */
 	setAgentMeta(
 		agentId: AgentId,
 		key: string,
@@ -46,56 +37,49 @@ export interface TellActs extends AnsweredCloses {
 	): Promise<void>;
 	focusWorkspace(workspaceId: WorkspaceId): Promise<void>;
 	focusAgent(agentId: AgentId): Promise<void>;
-	/** The Orchestrator row, and DevHub in front. */
 	focusOrchestrator(): Promise<void>;
 }
 
 export function tellActs(ports: TellActsPorts): TellActs {
 	const { model, dispatch } = ports;
-	/**
-	 * The command line going somewhere on purpose: the place enters Back and
-	 * Forward's history at once (`NavigationReason`).
-	 */
 	const focus = async (context: NavigationContext): Promise<void> => {
 		await dispatch(goTo(context));
 		ports.bringToFront();
 	};
 	return {
 		...answeredCloses(ports),
-		// The rename sheet's intent, and the model's own way back to its label.
 		renameAgent: async (agentId, name) => {
 			await dispatch({
-				type: "rename_agent",
+				kind: "rename_agent",
 				agentId: agentId,
 				name: name,
 			});
 		},
 		resetAgentName: async (agentId) => {
 			await dispatch({
-				type: "reset_agent_name",
+				kind: "reset_agent_name",
 				agentId: agentId,
 			});
 		},
 		manageAgent: async (agentId) => {
 			await dispatch({
-				type: "set_agent_managed",
+				kind: "set_agent_managed",
 				agentId: agentId,
 				managed: true,
 			});
 		},
 		manageWorkspace: async (workspaceId) => {
 			await dispatch({
-				type: "set_workspace_managed",
+				kind: "set_workspace_managed",
 				workspaceId: openWorkspace(model(), workspaceId).id,
 				managed: true,
 			});
 		},
 		lookAtWorkspace: (workspaceId) =>
 			ports.repositoryStatus().looked(workspaceId),
-		// One of an Agent's own pairs, set; removed without a value.
 		setAgentMeta: async (agentId, key, value) => {
 			await dispatch({
-				type: "set_agent_meta",
+				kind: "set_agent_meta",
 				agentId: agentId,
 				key,
 				...(value === undefined ? {} : { value }),

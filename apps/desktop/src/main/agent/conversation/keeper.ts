@@ -20,7 +20,6 @@ import type {
 import type { OwnWords, HeldQueue } from "./heldQueue.js";
 import type { OwnLine } from "./ownLines.js";
 
-/** What every keeper is given of the conversation. */
 export interface KeeperPorts {
 	readonly clock: Clock;
 	readonly transcript: () => Transcript;
@@ -28,34 +27,37 @@ export interface KeeperPorts {
 	readonly live: () => boolean;
 	/** Whether what DevHub says by itself, written now, would start a turn, a sleeping CLI woken for it included. */
 	readonly free: () => boolean;
-	/** Put what a keeper keeps in the transcript. */
 	readonly show: (event: ConversationEvent) => void;
 	/** Keep a line in the journal: it is there when this resolves. */
 	readonly keep: (line: OwnLine) => Promise<void>;
 	/** Keep a line nobody waits for; one that is not kept is said on the log. */
 	readonly note: (line: OwnLine) => void;
-	/** Have words said once their turn comes. */
 	readonly say: HeldQueue["say"];
 	/** Whose words wait for their turn, or are being written. */
 	readonly saying: () => readonly OwnWords["origin"][];
 }
 
-/** Words a keeper has to say, before it is said whose they are. */
 export type DueWords = Pick<OwnWords, "due" | "take">;
 
 export abstract class Keeper {
-	/** Whose words they are. */
 	protected abstract readonly origin: OwnWords["origin"];
 	/** The event that says in the transcript what it keeps: its own doing, and no news to it. */
-	protected abstract readonly shows: ConversationEvent["type"] | undefined;
+	protected abstract readonly shows: ConversationEvent["kind"] | undefined;
 	/** Whether the conversation is followed: else nothing is timed, judged or said. */
 	protected followed = true;
 
 	constructor(protected readonly ports: KeeperPorts) {}
 
+	protected get judges(): boolean {
+		return this.followed && this.ports.live();
+	}
+
 	/** The conversation moved on by `events`, all of what one line came to, or by something no event says. */
 	follow(events: readonly ConversationEvent[]): void {
-		if (events.length > 0 && events.every(({ type }) => type === this.shows))
+		if (
+			events.length > 0 &&
+			events.every(({ kind: type }) => type === this.shows)
+		)
 			return;
 		this.look(events);
 	}
@@ -63,7 +65,6 @@ export abstract class Keeper {
 	/** Judge what is to be done now, after `events` or at a time of its own. */
 	abstract look(events?: readonly ConversationEvent[]): void;
 
-	/** Whether its words are on their way. */
 	protected get saying(): boolean {
 		return this.ports.saying().includes(this.origin);
 	}
@@ -94,7 +95,6 @@ export abstract class Keeper {
 		this.halt();
 	}
 
-	/** It is followed again. */
 	resume(): void {
 		this.followed = true;
 		this.look();

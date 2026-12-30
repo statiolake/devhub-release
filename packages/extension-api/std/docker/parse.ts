@@ -1,18 +1,10 @@
 /**
- * What `docker` says, read: the pure half of `@devhub/api/std/docker`
- * (`docs/extensions.md`, "The standard library"). It imports nothing
- * and uses no Node or DOM types, so `std/docker` reads with it in any part
- * and DevHub's main process reads with it too: `main/runtime/container.ts`,
- * `pathMap.ts` and `shell/containers.ts` import it through the symlink
- * `apps/desktop/src/main/runtime/dockerJson.ts` (main is emitted with
- * `rootDir: src`, so it cannot name `packages/`). One fact in one place.
+ * What `docker` says, read: the pure half of `@devhub/api/std/docker`, which
+ * DevHub's main process reads with too (`docs/extensions.md`, "The standard
+ * library"). It imports nothing and uses no Node or DOM types.
  *
- * Everything is read from `--format json` (`{{json .}}` where Docker's own
- * `json` shorthand is not old enough everywhere): one JSON object per line
- * for `ps`, `images`, `volume ls`, `network ls` and `system df`; an array for
- * `inspect` and `compose ls`; `compose ps` is either, by Compose's version.
- * An answer DevHub does not understand is thrown, naming what was wrong,
- * never read as an empty list.
+ * An answer DevHub does not understand is thrown, naming what was wrong, never
+ * read as an empty list.
  */
 
 /** The labels Compose writes on every container it makes. */
@@ -22,7 +14,7 @@ export const COMPOSE_SERVICE_LABEL = "com.docker.compose.service";
 /** The `--format` for the commands that print a row per line. */
 export const JSON_FORMAT = "{{json .}}";
 
-/** What `docker ps` is asked for (`ps --no-trunc --format PS_FORMAT`). */
+/** For `docker ps --no-trunc`, as `parsePs` reads it. */
 export const PS_FORMAT = JSON_FORMAT;
 
 /** What `docker start` ends with, after the daemon's sentence for each container. */
@@ -53,7 +45,6 @@ function text(value: Json, key: string): string {
   return typeof found === "string" ? found : "";
 }
 
-/** The JSON object of each non-empty line, or the array one line holds. */
 function jsonLines(stdout: string, command: string): Json[] {
   const rows: Json[] = [];
   for (const line of stdout.split("\n")) {
@@ -64,14 +55,12 @@ function jsonLines(stdout: string, command: string): Json[] {
     } catch {
       throw new Error(`${command} answered a line DevHub cannot read: ${line}`);
     }
-    if (Array.isArray(parsed)) {
-      for (const each of parsed) rows.push(record(each, `${command}'s row`));
-    } else rows.push(record(parsed, `${command}'s row`));
+    for (const each of Array.isArray(parsed) ? (parsed as unknown[]) : [parsed])
+      rows.push(record(each, `${command}'s row`));
   }
   return rows;
 }
 
-/** A JSON array of objects (`inspect`, `compose ls`), or nothing printed. */
 function jsonArray(stdout: string, command: string): Json[] {
   if (stdout.trim() === "") return [];
   let parsed: unknown;
@@ -85,8 +74,6 @@ function jsonArray(stdout: string, command: string): Json[] {
   }
   return parsed.map((each) => record(each, `${command}'s element`));
 }
-
-// ---- refusals --------------------------------------------------------------------------
 
 /** What stopped a `docker` command before the container ran anything. */
 export interface DockerRefusal {
@@ -131,9 +118,6 @@ export function dockerRefusal(result: {
   return undefined;
 }
 
-// ---- ps --------------------------------------------------------------------------------
-
-/** One row of `docker ps --no-trunc --format json`. */
 export interface PsRow {
   /** The full id (`--no-trunc`). */
   readonly id: string;
@@ -178,7 +162,7 @@ export function parseLabelList(text: string): Record<string, string> {
   return labels;
 }
 
-/** A container's name: the engine writes a `/` before it. */
+/** The engine writes a `/` before a container's name. */
 const withoutSlash = (name: string): string => name.replace(/^\//u, "");
 
 /** `docker ps [--all] --no-trunc --format PS_FORMAT`'s stdout. */
@@ -207,7 +191,7 @@ export function parsePs(stdout: string): PsRow[] {
   });
 }
 
-/** The `--filter` values for one Compose project and service. */
+/** The `docker ps --filter` values for one Compose project, or one service of it. */
 export function composeFilters(project: string, service?: string): string[] {
   return [
     `label=${COMPOSE_PROJECT_LABEL}=${project}`,
@@ -217,11 +201,15 @@ export function composeFilters(project: string, service?: string): string[] {
   ];
 }
 
-/** The Compose labels of a container, when it has them. */
+function filesIn(text: string): readonly string[] {
+  return text === "" ? [] : text.split(",");
+}
+
+/** What Compose's labels say of a container. */
 export interface ComposeIdentity {
   readonly project: string;
   readonly service: string;
-  /** The `-f` files, in order, when the label is there. */
+  /** The `-f` files, in order. */
   readonly configFiles: readonly string[];
   /** The project's folder on the machine, when the label is there. */
   readonly workingDir: string | undefined;
@@ -237,14 +225,12 @@ export function composeIdentity(
   return {
     project,
     service,
-    configFiles: files === "" ? [] : files.split(","),
+    configFiles: filesIn(files),
     workingDir: labels["com.docker.compose.project.working_dir"],
   };
 }
 
-// ---- inspect ---------------------------------------------------------------------------
-
-/** One entry of `docker inspect`'s `Mounts`, as much of it as the path map reads. */
+/** One entry of `docker inspect`'s `Mounts`. */
 export interface ContainerMount {
   /**
    * Docker's `Type`: `bind` is a machine directory or file; anything else
@@ -253,18 +239,12 @@ export interface ContainerMount {
   readonly type: string;
   /** The machine's path for a bind, the volume's for a volume. */
   readonly source: string;
-  /** The path in the container. */
   readonly destination: string;
 }
 
 /**
- * `docker inspect`'s `Mounts` as `ContainerMount`s: the value of
- * `docker inspect --format '{{json .Mounts}}' <id>`, parsed.
- *
- * `null` is no mounts (Docker writes `null` for an empty list). Anything else
- * that is not a list of objects with a string `Type` and `Destination` is
- * refused, naming what was wrong: an answer DevHub does not understand is not
- * a container with no mounts.
+ * The value of `docker inspect --format '{{json .Mounts}}' <id>`, parsed.
+ * Docker writes `null` for an empty list.
  */
 export function mountsFromInspect(value: unknown): ContainerMount[] {
   if (value === null) return [];
@@ -294,7 +274,6 @@ export function mountsFromInspect(value: unknown): ContainerMount[] {
   });
 }
 
-/** A published port of a container. */
 export interface PublishedPort {
   /** `80/tcp`. */
   readonly container: string;
@@ -302,7 +281,7 @@ export interface PublishedPort {
   readonly host?: { readonly ip: string; readonly port: string };
 }
 
-/** What DevHub reads of one `docker inspect --type container`. */
+/** What `parseInspect` reads of a container. */
 export interface InspectedContainer {
   /** The full id. */
   readonly id: string;
@@ -310,7 +289,7 @@ export interface InspectedContainer {
   readonly name: string;
   readonly running: boolean;
   readonly paused: boolean;
-  /** `State.Status`, for a sentence. */
+  /** `State.Status` (`exited`). */
   readonly status: string;
   /** `Config.User`; empty is the image's default, root. */
   readonly user: string;
@@ -350,7 +329,6 @@ function publishedPorts(value: unknown): PublishedPort[] {
   return ports;
 }
 
-/** One element of `docker inspect`'s array, read. */
 export function parseInspectedContainer(value: unknown): InspectedContainer {
   const id = field(value, "Id");
   const name = field(value, "Name");
@@ -385,12 +363,10 @@ export function parseInspectedContainer(value: unknown): InspectedContainer {
   };
 }
 
-/** `docker inspect --type container <ids>`'s stdout: one container per element. */
+/** `docker inspect --type container <ids>`'s stdout. */
 export function parseInspect(stdout: string): InspectedContainer[] {
   return jsonArray(stdout, "docker inspect").map(parseInspectedContainer);
 }
-
-// ---- compose ---------------------------------------------------------------------------
 
 /** One project of `docker compose ls --all --format json`. */
 export interface ComposeProject {
@@ -410,7 +386,7 @@ export function parseComposeProjects(stdout: string): ComposeProject[] {
     return {
       name,
       status: text(row, "Status"),
-      configFiles: files === "" ? [] : files.split(","),
+      configFiles: filesIn(files),
     };
   });
 }
@@ -437,8 +413,6 @@ export function parseComposePs(stdout: string): ComposeService[] {
     };
   });
 }
-
-// ---- resources -------------------------------------------------------------------------
 
 /** One image of `docker images --no-trunc --format json`. */
 export interface ImageRow {

@@ -6,7 +6,6 @@ import type { ReconcileHost } from "./agentReconciler.js";
 import type { RuntimeCadence } from "../runtime/runtime.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 
-/** A reconciler of a machine with Agents, but for what is `given`. */
 function reconciling(
 	given: Partial<ConstructorParameters<typeof AgentReconciler>[0]> &
 		Pick<ConstructorParameters<typeof AgentReconciler>[0], "reconcile">,
@@ -19,7 +18,6 @@ function reconciling(
 	});
 }
 
-/** A machine whose loop sleeps for no time at all. */
 function host(id: MachineId, reconcileIntervalMs = 0): ReconcileHost {
 	const cadence: RuntimeCadence = {
 		reconcileIntervalMs,
@@ -116,7 +114,6 @@ describe("the agent reconciler", () => {
 		});
 		reconciler.start();
 		await until("started === 1", () => started === 1);
-		// What the first round read already may have changed since.
 		reconciler.wake();
 		first.resolve();
 		await until("started === 2", () => started === 2);
@@ -157,9 +154,7 @@ describe("one reconciler loop per machine", () => {
 				throw error;
 			},
 		});
-		// A loop that sleeps for a minute between rounds, beside one that does
-		// not. A single loop would have had to pick one of the two numbers, and
-		// whichever it picked would have been wrong for the other machine.
+		// A loop that sleeps for a minute between rounds, beside one that does not.
 		loops.follow([host(THIS_MACHINE), host(machineOfHost("far"), 60_000)]);
 		await until(
 			"(rounds.get('local') ?? 0) >= 5",
@@ -185,8 +180,7 @@ describe("one reconciler loop per machine", () => {
 			"(rounds.get('ssh:far') ?? 0) >= 2",
 			() => (rounds.get("ssh:far") ?? 0) >= 2,
 		);
-		// The far machine's last Agent has gone. Its loop stops; the local one
-		// carries on, which is the whole point of there being two.
+		// The far machine's last Agent has gone.
 		loops.follow([host(THIS_MACHINE)]);
 		const stoppedAt = rounds.get("ssh:far") ?? 0;
 		const localAt = rounds.get("local") ?? 0;
@@ -218,16 +212,11 @@ describe("one reconciler loop per machine", () => {
 		loops.stop();
 		const after = rounds;
 		await new Promise((resolve) => setTimeout(resolve, 20));
-		// Five `follow`s did not make five loops: the count kept climbing at one
-		// loop's pace, and stopped dead when the loops did.
+		// Five `follow`s did not make five loops.
 		expect(rounds).toBe(after);
 		expect(after).toBeGreaterThan(seen);
 	});
-	/**
-	 * The emptied machine, which is where the flapping notice was suspected to
-	 * come from: a host with no Workspace left on screen, still being asked,
-	 * still failing, still raising a notice about it every round.
-	 */
+	/** A host with no Workspace left on screen, which was failing its rounds. */
 	it("raises nothing more about a machine whose Agents have gone", async () => {
 		let rounds = 0;
 		const failures: unknown[] = [];

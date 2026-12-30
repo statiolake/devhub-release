@@ -1,41 +1,6 @@
 /**
- * Antigravity's plan quota, as DevHub's usage reader reads it
- * (`main/shell/usageReaders.ts`): which ACP profile is Antigravity, and what its CLI's
- * documented quota command says.
- *
- * # Which profile is Antigravity
- *
- * Antigravity runs in DevHub as any ACP agent does (`kind = "acp"`, `agy
- * acp`), and an ACP profile's command is free-form, so the command is never
- * read for a name. The agent says what it is itself: `agentInfo.name` in its
- * answer to ACP's `initialize`, the protocol's field "intended for
- * programmatic or logical use". Antigravity's says `ANTIGRAVITY_AGENT_NAME`
- * (`agy acp` 1.5.32). So the reader starts each ACP profile's command, with
- * its arguments (they are what start the ACP server), sends `initialize`
- * alone — which opens no session and answers signed out too — and stops it;
- * the first profile in Settings' order that answers with that name is the one
- * read, as the first profile of a kind is for Claude and Codex. Each ACP
- * profile is asked once per start of DevHub.
- *
- * # What is read
- *
- * `<the profile's program> usage --json`: the Antigravity CLI's own command
- * for "account quota usage" without starting a conversation (Antigravity CLI
- * 1.5.22 and later, "Model quotas (/usage)" and the CLI reference; `--json`
- * is its shorthand for `--output-format json`; read from 1.6.1,
- * `ANTIGRAVITY_USAGE_SINCE`). No model is called. Its stdin is closed at
- * once: it is sent nothing. Its JSON
- * is one object, `command.data.groups[]`, each group a pool of models
- * (`Gemini Models`, `Claude and GPT models`) with its `buckets[]`: a `window`
- * (`5h`, `weekly`), `remaining_fraction` (0–1) and `reset_time` (ISO 8601).
- * Each bucket is one window of the readout, named by its length and its
- * group — `5-hour Gemini Models`, `7-day Claude and GPT models` — so the
- * Sidebar labels it as it labels Claude's per-model weeks. The CLI leaves
- * out `remaining_fraction` when it has no figure (a count-based bucket, or
- * none known), and that window is shown with no percentage, never 0 or 100.
- * A group with no buckets is informational (a shared-pool plan) and has no
- * window. Anything else in another shape is a failure, said in the words of
- * what did not match: a number is never guessed.
+ * Antigravity's plan quota, as its CLI's quota command says it
+ * (`docs/agent-gui.md`, "Antigravity's quota").
  */
 
 import { Place } from "../../../../model/place.js";
@@ -55,24 +20,21 @@ import {
 	ProcessEnded,
 } from "../../../process/lineProcess.js";
 import type { UsageSource } from "../usageSource.js";
+import { succeeded } from "../../../../model/endedWords.js";
 
 /**
- * The first version of the Antigravity CLI DevHub reads. `agy usage` came in
- * 1.5.22, but until 1.6.1 a headless `agy usage` opened `/dev/tty` and
- * started `tmux` for terminal probes, and on macOS concurrent token
- * refreshes across `agy` and `agy acp` could sign the other sessions out —
- * what a reading every minute beside live Agents is.
+ * The first version of the Antigravity CLI DevHub reads the quota of: what an
+ * older one does with `usage` is in `docs/agent-gui.md`, "Antigravity's quota".
  */
 export const ANTIGRAVITY_USAGE_SINCE = [1, 6, 1] as const;
 
-/** The arguments of the reading, after the profile's program. */
+/**
+ * The arguments of the reading, after the profile's program. `--json` is the
+ * CLI's shorthand for `--output-format json`.
+ */
 export const ANTIGRAVITY_USAGE_ARGS = ["usage", "--json"] as const;
 
-/**
- * Whether `version` (`agentInfo.version`) is one DevHub reads
- * (`ANTIGRAVITY_USAGE_SINCE`). A version that does not read as numbers is
- * not assumed to be: an older CLI may take `usage` for a prompt.
- */
+/** Whether `version` (`agentInfo.version`) is one DevHub reads. */
 export function hasUsageCommand(version: string | undefined): boolean {
 	return atLeast(version, ANTIGRAVITY_USAGE_SINCE);
 }
@@ -114,7 +76,6 @@ export function decodeAntigravityUsage(output: string): readonly UsageWindow[] {
 		if (typeof pool !== "string" || pool.trim() === "")
 			throw mismatch(at.at("name"), "is not a name");
 		const buckets = group["buckets"];
-		// No buckets: an informational group, with no window to show.
 		if (buckets === undefined || buckets === null) continue;
 		if (!Array.isArray(buckets))
 			throw mismatch(at.at("buckets"), "is not a list");
@@ -160,10 +121,7 @@ export function decodeAntigravityUsage(output: string): readonly UsageWindow[] {
 	return windows;
 }
 
-/**
- * `agy usage --json`, read whole: every line it writes until it has ended,
- * and only an end with exit code 0 is a reading. It is sent nothing.
- */
+/** `agy usage --json`, read once it has ended. */
 export class AntigravityUsageSource implements UsageSource {
 	readonly #lines: string[] = [];
 
@@ -177,7 +135,10 @@ export class AntigravityUsageSource implements UsageSource {
 		this.child.kill();
 	}
 
-	/** Sent nothing: its stdin is closed, as a run from a shell's `</dev/null`. */
+	/**
+	 * Its stdin is closed, as a run from a shell's `</dev/null`: it is sent
+	 * nothing.
+	 */
 	open(): Promise<void> {
 		this.child.closeInput();
 		return Promise.resolve();
@@ -199,7 +160,7 @@ export class AntigravityUsageSource implements UsageSource {
 		const reason: unknown = ended.reason;
 		// Signed out, it says so on stderr with exit code 1: the reason
 		// quotes it.
-		if (!(reason instanceof ProcessEnded) || reason.code !== 0) throw reason;
+		if (!(reason instanceof ProcessEnded) || !succeeded(reason)) throw reason;
 		return {
 			kind: "windows",
 			windows: decodeAntigravityUsage(this.#lines.join("\n")),

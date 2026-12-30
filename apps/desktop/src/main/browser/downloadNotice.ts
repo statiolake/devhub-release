@@ -1,10 +1,7 @@
 /**
- * What the person is told when a download of theirs ends
- * (`BrowserHostPorts.downloaded`): saved, with the file's 開く and
- * フォルダに表示 on the notice, or broken off, the incomplete file shown
- * where it is. An Agent's saved without asking the person (its grant
- * 「ファイルを確かめずに受け取る」) is told the same way, naming the Agent
- * (`by`). Pure, so the words are tested without a window.
+ * What the person is told when a download ends: one of theirs, or an Agent's
+ * saved without asking them (`docs/browser.md`, "Files: downloads and
+ * uploads"). Pure, so the words are tested without a window.
  */
 
 import type { DownloadEnd } from "../../model/browserStates.js";
@@ -15,7 +12,6 @@ import type { BoardNotice } from "../shell/noticeBoard.js";
 /** What breaks a download off, as far as DevHub can tell. */
 export const WHY_INTERRUPTED = "接続かディスクが止めた";
 
-/** What the notice's buttons do, the host's. */
 export interface DownloadNoticeActs {
 	open(path: string): unknown;
 	reveal(path: string): unknown;

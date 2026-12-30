@@ -1,19 +1,6 @@
 /**
  * Where DevHub's Agents get built (`wireAgents`): the model's effects and
- * questions about Agents, answered by the machines they run on. Each part is a
- * class of its own, made over the ones before it:
- *
- * - what an Agent runs on, and its CLI is started with (`agentHosts.ts`);
- * - the launches, and what takes the place of a program that runs
- *   (`agentStarts.ts`);
- * - the move of an Agent an earlier DevHub ran in a terminal
- *   (`terminalMoves.ts`);
- * - the GUI Agents' conversations (`agentConversations.ts`);
- * - the rounds, which read them all for the model (`agentRounds.ts`).
- *
- * A stop and a restart are put together here. What is held for an Agent, what
- * DevHub says to it included, is one list (`agent/conversation/heldRecord.ts`), which its
- * conversation sends from.
+ * questions about Agents, answered by the machines they run on.
  */
 
 import { agentRefusal } from "../../model/requestRefusals.js";
@@ -30,7 +17,7 @@ import { readPersonPicture } from "../orchestrator/personPictures.js";
 import { AgentSessions } from "../agent/sessions.js";
 import type { AgentRecordStore } from "../agent/conversation/agentRecords.js";
 import type { GoalJudge } from "../agent/conversation/goalKeeper.js";
-import { workspaceFailure, reasonOf } from "../../model/failure.js";
+import { workspaceFailure } from "../../model/failure.js";
 import type { SettingsReader } from "./runningSettings.js";
 import { ConversationRegistry } from "../agent/conversation/registry.js";
 import type { EngineClient } from "../agentEngine/client.js";
@@ -40,7 +27,7 @@ import type { AgentCloseResult } from "../../model/intents.js";
 import type { PtyServer } from "../pty/ptyServer.js";
 import type { FolderTrust } from "../trust/folderTrust.js";
 import type { AgentAdapter, InjectionRequest } from "./adapters.js";
-import { portRefusal } from "./agentFailure.js";
+import { portRefusal, startFailed } from "./agentFailure.js";
 import type { TailscaleSignIn } from "../runtime/tailscaleCheck.js";
 import {
 	AgentConversations,
@@ -61,11 +48,8 @@ import type { SessionListing } from "./sessionListing.js";
 import type { MachineWatch } from "../terminal/machineWatch.js";
 
 export interface AgentWiringOptions {
-	/** Each machine's PTY server: where an Agent's CLI runs. */
 	readonly ptys: (machine: MachineId) => Promise<PtyServer>;
-	/** The live model: the authority on which Agents exist and where they run. */
 	readonly model: () => AppModel;
-	/** The machine itself, for a GUI Agent's host files and journal. */
 	readonly machineRuntime: typeof runtimeById;
 	/**
 	 * Say something app-wide about an Agent that is no longer there to say it
@@ -75,135 +59,59 @@ export interface AgentWiringOptions {
 	 * so for every Agent's conversation is said here too (`ENGINE_GIVEN_UP`).
 	 */
 	readonly report: (said: Wording) => void;
-	/** DevHub's version, which a protocol that asks who the client is is told. */
 	readonly clientVersion: string;
 	/** This DevHub profile's tag, which keeps its host files apart from another profile's. */
 	readonly profileTag: string;
 	/** This DevHub's id (`terminal/owner.ts`), which its host files say they are of. */
 	readonly owner: string;
 	/**
-	 * The settings DevHub runs on, asked each time a conversation needs
-	 * `[agents]` — its usage-limit and cache settings — so an edit applies to
-	 * the conversations already following. Always a `Config`: a settings file
-	 * DevHub cannot use is the last accepted settings, or at launch the
-	 * defaults with every permission at its strictest (`runningSettings.ts`:
-	 * an Agent then starts in the mode that asks), never a failure a
-	 * conversation could stop on.
+	 * Asked each time a conversation needs `[agents]`, so an edit applies to the
+	 * conversations already following.
 	 */
 	readonly settings: SettingsReader;
-	/**
-	 * Asked before a GUI Agent's host opens: the folder it starts in, and its
-	 * project MCP and hook configuration, are trusted or the Agent does not start
-	 * (`trust/folderTrust.ts`).
-	 */
 	readonly folderTrust: Pick<FolderTrust, "check">;
-	/** The messages held for each GUI Agent, kept across restarts (`heldMessages.ts`). */
 	readonly heldMessages: AgentRecordStore<readonly PendingMessage[]>;
-	/** Who judges a goal DevHub keeps for an Agent (`goalKeeper.ts`): a `quick_text` question. */
 	readonly goalJudge: Pick<GoalJudge, "ready" | "ask">;
-	/**
-	 * DevHub's conversation engine (`agentEngine/`), where the GUI Agents'
-	 * conversations run.
-	 */
 	readonly engine: EngineClient;
-	/**
-	 * The `/devhub` skill for Agents on `machine`, or nothing where there is
-	 * none (`agent/devhubSkill.ts`).
-	 */
 	readonly devhubSkill?: AgentSkills["devhub"];
 	/**
-	 * The `/devhub-orchestrator` skill when `agentId` is the
-	 * orchestrator agent (or the one being started as it), and nothing for
-	 * every other Agent (`orchestrator/orchestratorSkill.ts`). Asked at each
-	 * launch, restart and thread start, so it follows the Orchestrator row.
+	 * Nothing for an Agent that is neither the orchestrator nor its fork. Asked
+	 * at each launch, restart and thread start, so it follows the Orchestrator
+	 * row.
 	 */
 	readonly orchestratorSkill?: AgentSkills["orchestrator"];
-	/**
-	 * What the session is for, as `DEVHUB_CONTEXT` (`sessionContext.ts`),
-	 * asked at each launch and restart: told to the session, and never read
-	 * back. Absent or undefined: none.
-	 */
+	/** Asked at each launch and restart. Absent or undefined: none. */
 	readonly sessionContext?: (agentId: AgentId) => string | undefined;
-	/**
-	 * What an Agent's processes on `machine` get for ssh
-	 * (`main/secrets/ssh/sshSecrets.ts`): its own agent socket and DevHub's
-	 * askpass. Undefined: nothing (another machine, or no SSH secrets).
-	 */
+	/** Undefined: nothing (another machine, or no SSH secrets). */
 	readonly sshEnvironment?: (
 		at: AgentOnMachine,
 	) => Readonly<Record<string, string>> | undefined;
 	/**
-	 * The CLI session DevHub has on record for `agentId` (the session-meta
-	 * keeper's, else its task's record: what a task's resume goes on with).
 	 * An Agent moved out of a terminal whose CLI has exited goes on with it
-	 * (`takeOver`). Absent or undefined: none recorded.
+	 * (`takeOver`). Absent: none recorded.
 	 */
 	readonly recordedSession?: OpenSessions["recorded"];
 	/**
-	 * The other ids `agentId`, going on with `session`, ran under before
-	 * (`TaskStore.earlierRuns`): what still runs under one is ended before it
-	 * goes on. Absent: none known.
+	 * What still runs under one is ended before it goes on. Absent: none known.
 	 */
 	readonly earlierRuns?: TaskStore["earlierRuns"];
 	/**
-	 * The Agent runs from `profile` from now on, in the model and written
-	 * down (`set_agent_profile`). Throws where the model refuses it.
+	 * In the model and written down (`set_agent_profile`). Throws where the model
+	 * refuses it.
 	 */
 	readonly setProfile?: (agentId: AgentId, profile: AgentProfile) => void;
-	/**
-	 * What of DevHub's own a closed Agent left on this session of its CLI
-	 * (`ConversationFacts.carries`), for the one that goes on with it.
-	 */
 	readonly carriedInto?: RecentlyClosed["carriedInto"];
-	/**
-	 * Whether a start of `agentId`'s CLI is to be on the API key
-	 * (`claudeBilling.ts`): Claude's subscription window is full and the
-	 * order puts the API key next. Asked at each start, before its backend.
-	 */
 	readonly startsOnApi?: AgentBilling["startsOnApi"];
-	/**
-	 * The API key of a Claude GUI Agent on API billing now, placed on its
-	 * machine (`claudeBilling.ts`); undefined: the subscription. Asked at
-	 * each start of its host's CLI: launch, restart, rewind, wake.
-	 */
 	readonly claudeBackend?: AgentBilling["claudeBackend"];
-	/** An Agent's CLI has started as its last start was put together: what it ran on before is over. */
 	readonly claudeStarted?: AgentBilling["claudeStarted"];
-	/** Why what a Claude Agent runs on may not be asked for more now (`MayWrite`). */
 	readonly claudeMayWrite?: AgentBilling["mayWrite"];
-	/**
-	 * The Claude account a GUI Agent on this Mac runs on now
-	 * (`ClaudeAccounts.accountOf`), when the accounts manage it; undefined:
-	 * none. Read only: what a host's environment was composed from.
-	 */
 	readonly claudeAccount?: AgentBilling["claudeAccount"];
-	/**
-	 * What a Claude GUI Agent's CLI starts with on top of its profile's
-	 * environment (`claudeAccounts.ts`: the account it is on); undefined:
-	 * nothing. Asked at each start of its host's CLI, with the session it
-	 * resumes.
-	 */
 	readonly claudeLaunchEnv?: AgentBilling["claudeLaunchEnv"];
-	/**
-	 * The variables of the account a Claude GUI Agent on this Mac is on now
-	 * (`ClaudeAccounts.currentEnv`), for a program of its CLI beside its host:
-	 * nothing moves. Undefined: none managed.
-	 */
 	readonly claudeAccountEnv?: AgentBilling["claudeAccountEnv"];
-	/**
-	 * What a side question of a Claude GUI Agent is answered on
-	 * (`AgentBilling.claudeBeside`): what the Agent is on now, which stays as
-	 * it is. Rejects, with why, where it may not be used. Absent: the CLI,
-	 * as its profile says.
-	 */
+	/** Absent: the CLI, as its profile says. */
 	readonly claudeBeside?: AgentBilling["claudeBeside"];
-	/** Each Claude GUI Agent's reading, as it changes and every round: the billing decides on it. */
 	readonly observeBilling?: AgentBilling["observeBilling"];
-	/**
-	 * What a listing of earlier sessions knows beyond the CLI's store: the
-	 * repository the folder is in, for its other worktrees' sessions, and the
-	 * names people gave the Agents that ran them. Absent lists the folder's.
-	 */
+	/** Absent lists the folder's. */
 	readonly listingContext?: SessionListing;
 	/**
 	 * The machine's Tailscale sign-in while one stands (`SshRuntime`), and
@@ -217,19 +125,9 @@ export interface AgentWiringOptions {
 	 * not be, or is tried again: a round says it on its page.
 	 */
 	readonly startChanged?: (at: AgentOnMachine) => void;
-	/**
-	 * What a GUI Agent's conversation says of it, each time that changes: its
-	 * turn ended, it asks something, words wait for it (`AgentRounds.changed`).
-	 */
 	readonly observed: (observation: AgentObservation) => void;
-	/**
-	 * What the machine's PTY stream has said (`MachineWatch.heard`): a value
-	 * that moves whenever it says something on the machine changed, and
-	 * none while main hears nothing from it. Without it every round asks.
-	 */
 	readonly ptysHeard?: MachineWatch["heard"];
-	/** A round listed these PTYs on `machine` (`MachineWatch.listed`). */
-	readonly ptysListed?: (machine: MachineId, ids: readonly AgentId[]) => void;
+	readonly ptysListed?: MachineWatch["listed"];
 	/**
 	 * `profile` with its command looked up on `machine`, as a launch runs it,
 	 * refused with `ProfileUnavailable` where it is not there. The same
@@ -241,9 +139,7 @@ export interface AgentWiringOptions {
 	) => Promise<AgentProfile>;
 }
 
-/** What the rest of main reaches of the Agents: their sessions, and the GUI ones' conversations. */
 export interface AgentWiring {
-	/** What the effects about Agents are performed with. */
 	readonly adapter: AgentAdapter;
 	readonly sessions: AgentSessions;
 	readonly conversations: GuiConversations;
@@ -340,15 +236,8 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		},
 
 		/**
-		 * Stop every Agent of a workspace, and say so if one did not stop.
-		 *
-		 * `sessions.terminate` is idempotent by design — an Agent whose tmux
-		 * session somebody killed from outside is already stopped, and it
-		 * returns — so "already gone" is success. Anything else throws, and the
-		 * close reports *that step* as the one that failed. It used to swallow
-		 * the outcome, which made a kill that did not kill look like a finished
-		 * step and took the workspace out of the list with its Agent still
-		 * running.
+		 * One that did not stop throws, and the Workspace's close says that step
+		 * failed.
 		 */
 		async closeWorkspaceAgents(workspaceId: WorkspaceId): Promise<void> {
 			const workspace = options.model().workspace(workspaceId);
@@ -385,11 +274,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 				);
 			} catch (failure: unknown) {
 				// In the words its launch would have failed with.
-				const refusal = portRefusal(failure);
-				throw agentRefusal({
-					...refusal,
-					reason: refusal.reason ?? reasonOf(failure),
-				});
+				throw agentRefusal(startFailed(failure));
 			}
 		},
 		retryStart(agentId) {
@@ -398,14 +283,11 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 	};
 }
 
-/** The close of an Agent that has started: its CLI stopped, where it runs. */
 async function stopped(
 	conversations: AgentConversations,
 	machine: MachineId | undefined,
 	agentId: AgentId,
 ): Promise<AgentCloseResult> {
-	// An Agent whose Workspace has gone has no machine to be stopped on, and
-	// no session either: the Workspace's close killed it on the way out.
 	if (machine === undefined) return { kind: "closed" };
 	try {
 		await conversations.stop({ machine, agentId });

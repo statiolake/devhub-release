@@ -1,49 +1,39 @@
-/**
- * What a gate's popover holds.
- */
-
 import { gateUrls } from "../../model/gateTerms";
-import { refWords, type NodeText, parseNodeRef } from "../../model/plan";
-import { gitHubItemUrl } from "../../model/github";
+import { nodeKey, type NodeKey, type NodeRef } from "../../model/plan";
+import { gitHubItemUrl, isItemRead } from "../../model/github";
 import type { GraphNode } from "./planGraph";
 import { Titled } from "./orchestratorTitles";
 import { checkWords, nodeFlags, nodeStateWords, byWords } from "./NodeState";
 import { Fragment } from "react";
-import type { GateWire } from "../../ipc/orchestratorBoard";
+import type { GateWire, MarkedNode } from "../../ipc/orchestratorBoard";
 import { LinkChip, LinkedWords, useItemMenus } from "./OrchestratorLinks";
 import { ItemRowsView } from "./ItemRow";
-import { gateWords } from "./planGraph";
+import { gateWords } from "../../model/orchestrationNumbers";
 
 interface NodeLinksProps {
-  readonly refs: readonly NodeText[];
-  readonly nodes: ReadonlyMap<NodeText, GraphNode>;
+  readonly beside: readonly MarkedNode[];
+  readonly nodes: ReadonlyMap<NodeKey, GraphNode>;
   readonly now: number;
-  readonly onMove: (ref: NodeText) => void;
+  readonly onMove: (ref: NodeRef) => void;
 }
 
-/**
- * A node named in a popover (a gate's or a task's before and after): a
- * button that moves the popover to it when it is drawn, else its name.
- */
-function NodeLinks({ refs, nodes, onMove, now }: NodeLinksProps) {
+function NodeLinks({ beside, nodes, onMove, now }: NodeLinksProps) {
   return (
     <ul className="orchestrator-popover-nodes">
-      {refs.map((ref) => {
-        const node = nodes.get(ref);
+      {beside.map(({ ref, mark }) => {
+        const key = nodeKey(ref);
+        const node = nodes.get(key);
         return (
-          <li key={ref}>
+          <li key={key}>
             {node === undefined ? (
               <span>
-                <span className="orchestrator-card-id">
-                  {refWords(parseNodeRef(ref)!)}
-                </span>{" "}
-                （完了）
+                <span className="orchestrator-card-id">{mark}</span> （完了）
               </span>
             ) : (
               <button
                 type="button"
                 className="mac-hit orchestrator-popover-node"
-                data-move={ref}
+                data-move={key}
                 onClick={() => {
                   onMove(ref);
                 }}
@@ -70,12 +60,11 @@ function NodeLinks({ refs, nodes, onMove, now }: NodeLinksProps) {
   );
 }
 
-/** What stands before a gate, or after it, under its `name`; nothing for none. */
 function GateNodes({
   name,
   ...links
 }: NodeLinksProps & { readonly name: string }) {
-  if (links.refs.length === 0) return null;
+  if (links.beside.length === 0) return null;
   return (
     <section aria-label={name}>
       <span className="orchestrator-popover-sub">{name}</span>
@@ -84,11 +73,7 @@ function GateNodes({
   );
 }
 
-/**
- * A gate in full: its note, every condition uncut (`full`: a node's label
- * and a line cut a long `external:`), who satisfies it, when,
- * its checks, what is before it and what it holds — each a way there.
- */
+/** A gate in full (`docs/orchestrator.md`, "Popovers over the diagram"). */
 export function GateDetails({
   gate,
   nodes,
@@ -96,15 +81,15 @@ export function GateDetails({
   onMove,
 }: {
   readonly gate: GateWire | undefined;
-  readonly nodes: ReadonlyMap<NodeText, GraphNode>;
+  readonly nodes: ReadonlyMap<NodeKey, GraphNode>;
   readonly now: number;
-  readonly onMove: (ref: NodeText) => void;
+  readonly onMove: (ref: NodeRef) => void;
 }) {
   const menuFor = useItemMenus();
   if (gate === undefined) return null;
   // One not read yet has no title or state to draw: it stays a link below.
   const rows = gate.conditions.flatMap(({ item }) =>
-    item?.state === undefined ? [] : [item],
+    isItemRead(item) ? [item] : [],
   );
   const rowUrls = new Set(rows.map(gitHubItemUrl));
   const links = gateUrls(gate).filter((link) => !rowUrls.has(link));
@@ -116,9 +101,8 @@ export function GateDetails({
   return (
     <div className="orchestrator-popover-body">
       <header className="orchestrator-task-head">
-        <span className="orchestrator-node-id">{gateWords(gate.id)}</span>
+        <span className="orchestrator-node-id">{gateWords(gate.number)}</span>
         <h3 className="orchestrator-task-title">
-          {/* Its URLs linked here, where the condition is said. */}
           {gate.conditions.map((one, at) => (
             <span key={one.words}>
               {at === 0 ? "" : " / "}
@@ -141,18 +125,20 @@ export function GateDetails({
           ))}
         </ul>
       )}
-      {/* Who satisfies it, and for one DevHub cannot check itself, when it
-          was last checked and when it will be next: said as words. */}
       <p className="orchestrator-popover-line">{byWords(gate.by)}</p>
       {gate.check === undefined ? null : (
         <p className="orchestrator-popover-line" data-check="">
           {checkWords(gate.check, now, "whole")}
         </p>
       )}
-      <GateNodes name="この後" refs={gate.after} {...{ nodes, now, onMove }} />
+      <GateNodes
+        name="この後"
+        beside={gate.after}
+        {...{ nodes, now, onMove }}
+      />
       <GateNodes
         name="待機対象"
-        refs={gate.before}
+        beside={gate.before}
         {...{ nodes, now, onMove }}
       />
       <ItemRowsView
@@ -171,7 +157,7 @@ export function GateDetails({
   );
 }
 
-/** A condition as a gate's heading names it: its item by title when read. */
+/** Its item is named by its title once that is read. */
 function conditionHeading(one: GateWire["conditions"][number]): string {
   return one.item?.title === undefined
     ? one.full

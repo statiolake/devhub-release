@@ -7,21 +7,14 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
 import { type ScratchDay, ScratchFollower, scratchDay } from "./scratchDay.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("today's Scratch folder", () => {
 	let home: string;
 	beforeEach(() => {
-		home = makeScratchDir("scratch-day");
+		home = makeTempDir("scratch-day-");
 	});
-	afterEach(() => {
-		removeScratchDir(home);
-	});
-
 	it("is made on demand, under ~, and resolved", async () => {
 		const day = await scratchDay(
 			"~/junk/YYYYMMDD",
@@ -36,9 +29,8 @@ describe("today's Scratch folder", () => {
 	});
 
 	it("uses the folder that is already there", async () => {
-		// A folder whose name holds the template's letters, as a random
-		// scratch folder's name may: the literal part of a template is
-		// bracketed, after the `/` it must start with, so it is not read as a
+		// The literal part of a template is bracketed, after the `/` it must start
+		// with, so a folder whose name holds the template's letters is not read as a
 		// date.
 		const base = join(home, "YYYY-MM-DD");
 		mkdirSync(join(base, "junk", "20260923"), { recursive: true });
@@ -70,13 +62,12 @@ describe("ScratchFollower", () => {
 	let adopted: ScratchDay[];
 	let waiting: { count: number; resolve: () => void }[];
 	beforeEach(() => {
-		home = makeScratchDir("scratch-follower");
+		home = makeTempDir("scratch-follower-");
 		adopted = [];
 		waiting = [];
 	});
 	afterEach(() => {
 		vi.useRealTimers();
-		removeScratchDir(home);
 	});
 
 	function follower(template: string): ScratchFollower {
@@ -92,10 +83,6 @@ describe("ScratchFollower", () => {
 		});
 	}
 
-	/**
-	 * A midnight's adoption makes a folder, which is real I/O a fake timer
-	 * does not wait for; this does.
-	 */
 	function adoptions(count: number): Promise<void> {
 		if (adopted.length >= count) return Promise.resolve();
 		return new Promise((resolve) => waiting.push({ count, resolve }));
@@ -110,7 +97,6 @@ describe("ScratchFollower", () => {
 		scratch.start();
 		await scratch.settingsAccepted("~/b/YYYY/MMDD");
 		expect(roots()).toEqual([join(realpathSync(home), "b", "2026", "0923")]);
-		// The same daily again is not a change.
 		await scratch.settingsAccepted("~/b/YYYY/MMDD");
 		expect(adopted).toHaveLength(1);
 		scratch.stop();
@@ -170,7 +156,7 @@ describe("ScratchFollower", () => {
 		vi.setSystemTime(new Date(2026, 8, 23, 7, 0));
 		await scratch.resumed();
 		expect(adopted).toHaveLength(1);
-		// The stale timer, aimed two hours on from 22:00, is gone.
+		// The timer that was aimed two hours on from 22:00 is gone.
 		await vi.advanceTimersByTimeAsync(17 * 60 * 60 * 1000 - 1);
 		expect(adopted).toHaveLength(1);
 		await vi.advanceTimersByTimeAsync(1);

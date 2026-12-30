@@ -162,11 +162,7 @@ export class PointedLinks {
       });
   }
 
-  /**
-   * Cmd+click (Ctrl+click on Linux) on a link opens it, whoever has the
-   * mouse. With Alt added it is a glance: opened over this pane. Answers
-   * whether there was one.
-   */
+  /** The click that opens a link. Answers whether there was one. */
   click(event: MouseEvent, at: Cell): boolean {
     const link = this.#leadsAt(at);
     if (link === undefined) return false;
@@ -251,7 +247,7 @@ export class PointedLinks {
       this.setHover(this.#hoverAt);
   }
 
-  /** Cmd+Shift+O (Ctrl+Shift+O on Linux): what a click at the cursor opens. */
+  /** What a click at the cursor opens. */
   openAtCursor(): void {
     const at = this.#display.view.cursor;
     const link = at === undefined ? undefined : this.#leadsAt(at);

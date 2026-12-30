@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The Task Manager page: the header, the tree sorted and folded, and each
- * action handed to main — drawn from a snapshot, asked for while visible.
- */
-
 import { aWorkspaceId, anAgentId } from "../model/ids.testKit";
 import {
   aTaskRowWire,
@@ -311,8 +306,8 @@ describe("what a row does", () => {
   });
 
   /**
-   * The window draws a refusal of its own request itself: main sends nothing
-   * back, and the shell window's notices may be behind this one.
+   * The window draws a refusal of its own request itself: the shell window's
+   * notices may be behind this one.
    */
   it("says why the copy was refused, in this window", async () => {
     const api = client();

@@ -1,16 +1,12 @@
 /**
- * A program DevHub starts on this machine runs in one environment:
- * `childEnvironment()` (`loginEnvironment.ts`), the login shell's, imported
- * once. A DevHub started from the Dock or a desktop launcher has the
- * launcher's environment in `process.env` until that import lands, and a
- * spawn that read `process.env` itself (or kept a copy of it) is how one tool
- * came to find the person's `gh` and another not to.
+ * Who reads `process.env` itself, in main and in the extension host
+ * (`ALLOWED`). What a program is started in is `childEnvironment()`
+ * (`loginEnvironment.ts`).
  *
- * So `process.env` is read in main and in the extension host only where a
- * reason below says why, and as often as it says. A read of one of DevHub's
- * own variables (`process.env["DEVHUB_…"]`, `process.env.DEVHUB_…`) is a
- * fact about this process, not a child's environment, and needs no entry.
- * An entry no longer needed fails too, so the list stays the truth.
+ * A read of one of DevHub's own variables (`process.env["DEVHUB_…"]`,
+ * `process.env.DEVHUB_…`) is a fact about this process, not a child's
+ * environment, and needs no entry. An entry no longer needed fails too, so the
+ * list stays the truth.
  */
 
 import { loopTurn } from "../../model/waiting.testKit.js";
@@ -72,7 +68,6 @@ const ALLOWED: Readonly<
 	},
 };
 
-/** Whether `node` is `process.env` read for one of DevHub's own variables. */
 function ownVariable(node: ts.PropertyAccessExpression): boolean {
 	const parent = node.parent;
 	if (

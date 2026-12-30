@@ -1,8 +1,4 @@
-/**
- * How a member's conversation can stand, each with what DevHub holds for it:
- * what `memberRead.test.ts` reads through the round's own reading and asks
- * the Orchestrator about.
- */
+/** How a member's conversation can stand, each with what DevHub holds for it. */
 
 import {
 	entryId,
@@ -71,14 +67,13 @@ const held = (
 	});
 const BACKGROUND = { ...DONE, backgroundTasks: [shell("b", undefined)] };
 
-/** Each way a conversation stands. */
 const WAYS: Readonly<Record<string, Way>> = {
-	unread: { transcript: { ...DONE, state: { phase: "connecting" } } },
+	unread: { transcript: { ...DONE, state: { kind: "connecting" } } },
 	broken: {
 		transcript: {
 			...DONE,
 			state: {
-				phase: "broken",
+				kind: "broken",
 				failure: { code: "refused", detail: "it refused to start" },
 			},
 		},
@@ -87,7 +82,7 @@ const WAYS: Readonly<Record<string, Way>> = {
 		transcript: {
 			...ASKS,
 			state: {
-				phase: "broken",
+				kind: "broken",
 				failure: {
 					code: "protocol_mismatch",
 					detail: "a line DevHub cannot read",
@@ -135,7 +130,7 @@ const WAYS: Readonly<Record<string, Way>> = {
 		},
 	},
 	rewinding: {
-		transcript: { ...DONE, state: { phase: "ready", turn: "rewinding" } },
+		transcript: { ...DONE, state: { kind: "ready", turn: "rewinding" } },
 	},
 	"at a turn": { transcript: AT_WORK },
 	"at a /compact": {
@@ -144,7 +139,7 @@ const WAYS: Readonly<Record<string, Way>> = {
 			user("u", "やって"),
 			turnEnd("e", "completed"),
 			{
-				type: "entry",
+				kind: "entry",
 				entry: aCommandEntry({ id: entryId("c"), line: "/compact" }),
 			},
 			RUNNING,
@@ -184,7 +179,7 @@ const WAYS: Readonly<Record<string, Way>> = {
 	"its past read again": { transcript: AT_WORK, restoring: true },
 };
 
-/** What DevHub has for it besides: words held, written, and how long untaken. */
+/** What DevHub has besides: held, written, and how long untaken. */
 const WORDS: Readonly<
 	Record<
 		string,
@@ -210,7 +205,7 @@ const WORDS: Readonly<
 	},
 };
 
-/** Each member read by a round at `now`, by how it stands. */
+/** By a round at `now`, by how it stands. */
 export function* memberReadings(
 	now: number,
 ): Generator<readonly [string, Partial<WorldAgent>]> {

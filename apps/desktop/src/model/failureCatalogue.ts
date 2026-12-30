@@ -1,12 +1,11 @@
 /**
- * What DevHub says of each kind of failure (`AppErrorCode`): the sentence it is
- * shown as, and how it is raised as a notice. Read by `failure.ts`.
+ * The sentence each kind of failure is shown as, and how it is raised as a
+ * notice. Read by `failure.ts`.
  */
 
 import type { NoticeLevel } from "./notice.js";
 import type { AppErrorCode } from "./appError.js";
 
-/** Said after whose machine it is. */
 export const NO_DEVHUB_COMMAND =
   "ターミナルでは devhub コマンドを使用できません。";
 
@@ -16,16 +15,12 @@ export const STATE_NOT_SAVED =
   "ワークスペースとエージェントの状態を保存できませんでした";
 
 /**
- * The sentence each failure is shown as.
- *
- * It lives with the code rather than with whoever raises one, because the
- * same failure has to read the same way wherever it is drawn — the page's
- * error area, a Surface that failed, a log line. A raising site that writes
- * its own words is how one condition ends up with two names.
+ * It lives with the code rather than with whoever raises one, because the same
+ * failure has to read the same way wherever it is drawn: the page's error area,
+ * a Surface that failed, a log line.
  */
 export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCode, string>> = {
   invalid_intent: "その操作は今は使用できません。",
-  // The refusal's own sentence (`Refusal.shown`) says why and what to do.
   request_refused: "その操作はできません。",
   // Titled by what was being done (`errorWire`'s `what`).
   operation_failed: "処理を完了できませんでした。",
@@ -38,7 +33,6 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCode, string>> = {
   // Raised with why in the title and what to do as its detail
   // (`stateNotSaved`, `model/failure.ts`).
   persistence_degraded: `${STATE_NOT_SAVED}。`,
-  // All that is said of a failure nobody worded: that it is DevHub's own.
   unexpected_failure:
     "DevHub の中で問題が起きたため、処理を完了できませんでした。",
   settings_refused: "DevHub の設定ファイルを使用できませんでした。",
@@ -64,14 +58,13 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCode, string>> = {
   github_unavailable: "GitHub から取得できませんでした。",
   agent_action_empty: "この Agent Action には送る内容がありません。",
   git_fetch_failed: "リモートから最新の変更を取得できませんでした。",
-  // It names no host, because the detail does: one workspace's close can
-  // leave things behind on exactly one machine, and which one is the fact
-  // worth carrying rather than repeating in two places.
+  // It names no host, because the detail does.
   workspace_sessions_left_running:
     "ワークスペースは閉じましたが、接続できなかったマシンでターミナルがまだ動いています。",
-  // Three sentences rather than one, because they are three different things
-  // to do next. "The agent runtime is unavailable" was said for all of them,
-  // which sent the reader to look at a tmux that was answering perfectly.
+  closed_with_leftovers:
+    "強制的に停止しました。片付けられなかったものがあります。",
+  // Three sentences rather than one, because they are three different things to
+  // do next.
   tmux_command_failed: "ターミナルが操作を受け付けませんでした。",
   tmux_command_timed_out: "ターミナルが時間内に応答しませんでした。",
   tmux_session_conflict: "ターミナルの状態が DevHub の記録と一致しません。",
@@ -91,17 +84,15 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCode, string>> = {
 };
 
 /**
- * How each failure is raised as a notice, where it is not the plain case
- * (an error whose detail is the raiser's sentence to the person). Decided
- * here, by the code, never where one is raised:
- *
+ * Where it is not the plain case (an error whose detail is the raiser's
+ * sentence to the person). Decided here, by the code, never where one is
+ * raised:
  * - `level`: `info` where nothing failed: an answer to what the person just
  *   did, or a fact to know.
  * - `raw`: the detail the raiser gives is the program's or the operating
- *   system's own words, so it is the technical detail (journaled, copied by
- *   「詳細をコピー」), never the sentence.
- * - `advice`: the one thing to do, drawn as the detail (after the raiser's
- *   own, when that is drawn).
+ *   system's own words, never the sentence.
+ * - `advice`: the one thing to do, drawn as the detail (after the raiser's own,
+ *   when that is drawn).
  */
 export interface AppErrorNotice {
   readonly level?: NoticeLevel;
@@ -114,7 +105,6 @@ export const APP_ERROR_NOTICE: Readonly<
 > = {
   // An answer to a key or a command that does nothing now: one line.
   invalid_intent: { level: "info", raw: true },
-  // A refusal is an answer to what the person just did, in their words.
   request_refused: { level: "info" },
   unknown_context: { level: "info", raw: true },
   operation_pending: { level: "info", raw: true },

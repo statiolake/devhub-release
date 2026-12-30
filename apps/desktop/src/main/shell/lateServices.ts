@@ -1,13 +1,11 @@
 /**
- * What does DevHub's work: the terminals, the Agents, the Orchestrator and
- * what goes with them. Each is made on the controller's other parts, and those
- * ask it in turn, so they are handed this first and it is filled once, in the
+ * What does DevHub's work: the terminals, the Agents, the Orchestrator and what
+ * goes with them. Each is made on the controller's other parts, and those ask
+ * it in turn, so they are handed this first and it is filled once, in the
  * controller's constructor (`AppController.makeServices`): nobody outside it
  * ever meets a DevHub without them, and nobody asks whether they are there.
- *
- * Made is not started. What works by itself starts at its own step of the
- * start (`bootstrapShell.ts`); asked for meanwhile, a program waits for its
- * environment (`childEnvironmentMade`).
+ * Made is not started (`docs/window-and-pages.md`, "What starts a program waits
+ * for the login shell").
  */
 
 import { InvariantViolation } from "../../model/invariant.js";
@@ -25,38 +23,23 @@ import type { TerminalWiring } from "./terminalWiring.js";
 
 export interface StartedServices {
 	readonly terminals: TerminalWiring;
-	/**
-	 * Where the terminal surfaces' tmux control clients run (`ptyHost/`): a
-	 * utility process the pages reach over ports of their own. The only
-	 * place they run; "Restart Terminals" starts it afresh (`restart`).
-	 */
+	/** "Restart Terminals" starts it afresh (`restart`). */
 	readonly ptyHost: PtyHostClient;
 	readonly agents: AgentWiring;
-	/** What each Claude Agent runs on. */
 	readonly billing: AgentBilling;
-	/**
-	 * Where the GUI Agents' conversations run (`agentEngine/`): a utility
-	 * process, and main once it is given up on.
-	 */
+	/** A utility process, and main once it is given up on. */
 	readonly engine: EngineClient;
-	/** The board, the escalations and the events. */
 	readonly orchestrator: OrchestratorService;
-	/** The Orchestrator's tasks. */
 	readonly tasks: TaskStore;
-	/** The Workspaces' group chats. */
 	readonly groups: GroupService;
-	/** Who used how many tokens. */
 	readonly tokenUsage: TokenUsage;
-	/** Voice input: on or off, and its model. */
 	readonly voice: VoiceSetup;
-	/** The sweep of DevHub's own stray sessions, and the machines it owes. */
 	readonly sweeper: SessionSweeper;
 }
 
 export class LateServices implements StartedServices {
 	#made: StartedServices | undefined;
 
-	/** They are all here: said once, by the controller's constructor. */
 	make(services: StartedServices): void {
 		if (this.#made !== undefined)
 			throw new InvariantViolation("DevHub's services were made twice");

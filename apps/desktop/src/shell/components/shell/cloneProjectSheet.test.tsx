@@ -1,17 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * Cloning, from what somebody typed.
- *
- * The field takes the three forms `gh repo clone` takes, and the sheet's whole
- * job before it clones anything is to say which one it understood. So what
- * these check is the pair: the row that does the cloning says which repository
- * it read, and that is the repository handed to git. A preview that agreed with
- * the person and a call that did something else would be worse than none.
- *
- * It is a picker, like every other question DevHub asks — the field, the
- * heading and the pinned row that means "the thing typed above" — so these
- * drive it with the keyboard and the rows rather than with a form's buttons.
+ * The row that does the cloning says which repository it read, and that is the
+ * repository handed to git: a preview that agreed with the person and a call
+ * that did something else would be worse than none.
  */
 
 import type { GitHubLogin } from "../../../model/github";
@@ -63,9 +55,9 @@ async function type(what: string) {
   fireEvent.change(repositoryField(), { target: { value: what } });
 }
 
-/** The pinned row that clones, once what was typed can be read as a repository. */
+/** Null while what was typed cannot be read as a repository. */
 function cloneRow() {
-  return screen.queryByRole("option", { name: /^Clone it/u });
+  return screen.queryByRole("option", { name: /^クローンする/u });
 }
 
 async function takeCloneRow(preview: RegExp) {
@@ -73,7 +65,6 @@ async function takeCloneRow(preview: RegExp) {
   fireEvent.click(row);
 }
 
-/** The row names the folder and then says what would land in it. */
 async function cloneInto() {
   fireEvent.click(await screen.findByRole("option", { name: /^\/projects/u }));
 }
@@ -92,8 +83,7 @@ describe("the clone sheet reading what was typed", () => {
   it("takes a bare name as this person's own repository", async () => {
     const { cloneProject } = mount();
     // The login is asked for when the sheet opens, so the row is only right
-    // once it has arrived — which is why the sheet says it is waiting rather
-    // than guessing an owner in the meantime.
+    // once it has arrived.
     await type("devhub");
     await takeCloneRow(
       /https:\/\/github\.com\/octocat\/devhub\.git を devhub としてクローン/u,
@@ -119,7 +109,6 @@ describe("the clone sheet reading what was typed", () => {
     expect(cloneProject).toHaveBeenCalledWith(
       "https://github.com/example/widget.git",
       "/projects",
-      // No agent: this sheet was reached without the picker's Command gesture.
       undefined,
     );
   });
@@ -135,26 +124,20 @@ describe("the clone sheet reading what was typed", () => {
     expect(cloneProject).toHaveBeenCalledWith(
       "git@gitlab.example:group/thing.git",
       "/projects",
-      // No agent: this sheet was reached without the picker's Command gesture.
       undefined,
     );
   });
 
   it("keeps what was typed in the picker that asked for this sheet", async () => {
-    // Somebody typed a name, found no workspace by it, and took "Clone
-    // Project…". They have already said what they want.
     const { cloneProject } = mount(SIGNED_IN, "devhub");
 
-    // Verbatim: the field holds what was typed, not what it resolves to. The
-    // `gh` rule is a preview on the row that clones, and it does not reach back
-    // into the field and rewrite the person's typing.
+    // Verbatim: the field holds what was typed, not what it resolves to.
     expect(repositoryField()).toHaveValue("devhub");
     await takeCloneRow(/https:\/\/github\.com\/octocat\/devhub\.git を/u);
     await cloneInto();
     expect(cloneProject).toHaveBeenCalledWith(
       "https://github.com/octocat/devhub.git",
       "/projects",
-      // No agent: this sheet was reached without the picker's Command gesture.
       undefined,
     );
   });
@@ -167,7 +150,6 @@ describe("the clone sheet reading what was typed", () => {
   });
 
   it("takes Escape back to the repository, with what was typed still there", async () => {
-    // Escape is one step back wherever DevHub asks more than one question.
     mount();
     await type("example/widget");
     await takeCloneRow(/https:.* としてクローン/u);
@@ -197,9 +179,6 @@ describe("the clone sheet reading what was typed", () => {
   });
 
   it("offers no way to clone what it cannot read, and says why", async () => {
-    // Nobody signed in. The one form that needs an owner DevHub has to go and
-    // ask for is the one that can fail here, and it fails in words with
-    // something to do about it — not with a row that exists only to refuse.
     mount({ kind: "unknown", reason: "DevHub の PATH に `gh` がありません" });
     await type("devhub");
 

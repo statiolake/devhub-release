@@ -1,19 +1,6 @@
 /**
- * A page's `form`, pure: which field has the keys, whether it is being
- * typed in, and the draft. The keys are as the design's "The page" says:
- * `j`/`k` (and `gg`, `G`) move between the fields; `i`, `a` or `<CR>` enters
- * a text or number field (the view gives its input the keys, as the filter's)
- * and `<Esc>` leaves it, `<CR>` too in a one-line field; a checkbox
- * toggles on `<Space>`, `<CR>` or `i`; a select asks its options in the
- * quick pick; a button presses on `<CR>` or `<Space>`.
- *
- * A change comes back when the person leaves a field with it changed, by
- * whatever they do next (`tellWritten`, `model.ts`), as
- * `onAction(form.change, { node, field: { id, value } })` — not on each
- * key — and the new value is drawn from then (`shown`) until the part
- * renders again, which is the part's word. A number that is not one (empty
- * or not numeric) is dropped on leaving, with the bell; one outside `min` and
- * `max` is brought inside them.
+ * A page's `form`, pure: which field has the keys, whether it is being typed
+ * in, and the draft (`docs/extensions.md`, "Splits, forms and tables").
  */
 
 import type { FormOption } from "../../../model/elicitationForm";
@@ -26,12 +13,13 @@ import type {
   FormField,
   FormNode,
 } from "../../../../../../packages/extension-api/devhub";
+import { actionOf } from "./activation";
 import { draftOf, rendered, said, typed, unsaid, type Draft } from "./draft";
 import type { Key } from "../../core/types";
 import type { PageEffect, StepOutcome } from "./model";
 
 export interface FormState {
-  /** The field with the keys (an index into `fields`). */
+  /** The field with the keys, an index into `fields`. */
   readonly focus: number;
   /** What is being typed in that field: its input has the keys. */
   readonly draft: Draft | undefined;
@@ -55,7 +43,6 @@ const done = (
 ): FormStep => ({ form, effects });
 const beep = (form: FormState): FormStep => ({ form, effects: [], beep: true });
 
-/** A field's value as drawn: the person's until the part renders again. */
 export function fieldValue(form: FormState, field: FormField): FieldValue {
   if (field.kind === "button") return "";
   return form.shown.get(field.id) ?? field.value;
@@ -64,14 +51,13 @@ export function fieldValue(form: FormState, field: FormField): FieldValue {
 const nameOf = (field: FormField): string =>
   field.kind === "button" ? `button:${field.action}` : `field:${field.id}`;
 
-/** The field where it is one that is typed in. */
+/** The field, where it is one that is typed in. */
 export const typedIn = (field: FormField | undefined) =>
   field?.kind === "text" || field?.kind === "number" ? field : undefined;
 
 /**
- * A new tree: what the person set is the part's now; the focus and what is
- * being typed stay with their field, and the focus of one that is gone with
- * its place.
+ * What the person set is the part's now. The focus and what is being typed stay
+ * with their field, and the focus of one that is gone with its place.
  */
 export function diffForm(
   node: FormNode,
@@ -101,17 +87,16 @@ export function diffForm(
 /** A form's button or a strip's. */
 export type PressButton = Extract<FormField, { readonly kind: "button" }>;
 
-/** What a button does, a form's or a strip's: its action, or nothing while it is disabled. */
+/** Undefined while it is disabled. */
 export function buttonEffect(
   node: { readonly id?: string },
   button: Pick<PressButton, "action" | "disabled">,
 ): PageEffect | undefined {
   return button.disabled === undefined
-    ? { type: "action", name: button.action, item: itemOf(node) }
+    ? actionOf(button.action, itemOf(node))
     : undefined;
 }
 
-/** What a select says it is at: the label of the option of `value`. */
 export function chosenLabel(
   options: readonly FormOption[],
   value: FieldValue,
@@ -121,7 +106,6 @@ export function chosenLabel(
   );
 }
 
-/** A select's options asked in the quick pick, the one of `value` marked: choosing one does `effect`. */
 export function askOptions(
   select: Pick<
     Extract<FormField, { readonly kind: "select" }>,
@@ -143,7 +127,6 @@ export function askOptions(
   };
 }
 
-/** What an action of `node` acts on: the node, and the field that was set. */
 export function itemOf(
   node: { readonly id?: string },
   field?: ActionItem["field"],
@@ -160,15 +143,10 @@ function change(
   const shown = new Map(form.shown);
   shown.set(id, value);
   return done({ ...form, shown }, [
-    {
-      type: "action",
-      name: node.change,
-      item: itemOf(node, { id, value }),
-    },
+    actionOf(node.change, itemOf(node, { id, value })),
   ]);
 }
 
-/** Press or enter the focused field (`<CR>`). */
 function enter(node: FormNode, form: FormState): FormStep {
   const field = node.fields[form.focus];
   if (field === undefined) return beep(form);
@@ -187,11 +165,9 @@ function enter(node: FormNode, form: FormState): FormStep {
     case "select": {
       const value = fieldValue(form, field);
       return done(form, [
-        askOptions(field, value, (chosen) => ({
-          type: "action",
-          name: node.change,
-          item: itemOf(node, { id: field.id, value: chosen }),
-        })),
+        askOptions(field, value, (chosen) =>
+          actionOf(node.change, itemOf(node, { id: field.id, value: chosen })),
+        ),
       ]);
     }
     case "text":
@@ -216,7 +192,7 @@ export const FORM_KEYS = [
   },
 ] as const satisfies readonly KeyRow[];
 
-/** The keys of a form with no field being typed in. */
+/** With no field being typed in. */
 export function formKey(
   node: FormNode,
   form: FormState,
@@ -246,14 +222,13 @@ export function formKey(
   return beep(form);
 }
 
-/** The input's text, live. */
 export function typeInto(form: FormState, text: string): FormState {
   return form.draft === undefined
     ? form
     : { ...form, draft: typed(form.draft, text) };
 }
 
-/** `text` as the field's value; none when it is not one (a number that is no number). */
+/** Undefined for a number field's text that is no number. */
 function valueIn(field: FormField, text: string): FieldValue | undefined {
   if (field.kind !== "number") return text;
   const parsed = numberTyped(text);
@@ -261,7 +236,7 @@ function valueIn(field: FormField, text: string): FieldValue | undefined {
   return clamp(parsed, field.min ?? -Infinity, field.max ?? Infinity);
 }
 
-/** What is typed so far reported, the field still being typed in. */
+/** The field is still being typed in after it. */
 export function tellField(node: FormNode, form: FormState): FormStep {
   const field = node.fields[form.focus];
   if (form.draft === undefined || field === undefined || !unsaid(form.draft))
@@ -274,13 +249,11 @@ export function tellField(node: FormNode, form: FormState): FormStep {
     : change(node, told, field.id, value);
 }
 
-/** The field left, its change reported. */
 export function leaveField(node: FormNode, form: FormState): FormStep {
   const told = tellField(node, form);
   return { ...told, form: { ...told.form, draft: undefined } };
 }
 
-/** A field clicked: it has the keys, and is pressed or entered as `<CR>` does. */
 export function clickField(
   node: FormNode,
   form: FormState,

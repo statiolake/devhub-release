@@ -1,28 +1,8 @@
-/**
- * A file an answer embeds instead of repeating it: a Markdown image whose
- * target is a file on the Agent's machine, `![sales](out/sales.png)`, alone
- * in its paragraph.
- *
- * The file is found as a link's is — relative to the Agent's directory (or,
- * inside an embedded Markdown file, to that file's folder), absolute, or
- * `~/…` (`resolvePaths`) — and its bytes are read from that machine by main
- * (`readEmbedFile`, `main/agent/conversation/embedFiles.ts`). It is then drawn
- * as the kind its name and contents say (`previewKindOfFile`): a picture, an
- * SVG, a Markdown document or a Marp deck, a Mermaid diagram, a diff, a page,
- * a chart — through the same `FencePreview` a fence of that kind is, with the
- * file's path in the header as a button that opens it in the editor.
- *
- * While the embed is on screen it asks main every two seconds whether the file
- * has changed (`embedSignature`: its size, time and checksum) and, when it
- * has, reads it again and draws it in place — so an Agent that edits a chart
- * file again and again is seen editing it. A file that is not there, or that
- * may not be embedded, is one quiet line naming it, until it is there.
- */
-
+import { NOT_DRAWN } from "../../model/figures";
 import { type ReadingOf, whileAsked } from "../useReading";
 import { dataUrl } from "../../model/bytes";
 import { namesFile } from "../../model/outsideLinks";
-import { PICTURE_TYPES } from "../../model/pictures";
+import { isPictureType, PICTURE_TYPES } from "../../model/pictures";
 import { parentPath } from "../../model/pathNames";
 import {
   memo,
@@ -55,7 +35,6 @@ import {
 } from "./previewKinds";
 import { toBase64 } from "../../model/base64";
 
-/** How often an embed on screen asks whether its file has changed. */
 export const EMBED_POLL_MS = 2000;
 
 /** The fence word a file of each kind would be written under, for its source's colours. */
@@ -70,22 +49,22 @@ const LANGUAGE: Record<PreviewKind["id"], string> = {
   image: "image",
 };
 
-/** The file's reading, or that there is none. */
-type State =
-  | ReadingOf<{ readonly absolute: string; readonly file: EmbedFileWire }>
-  | { readonly kind: "missing" };
+interface NamedFile {
+  readonly absolute: string;
+  readonly file: EmbedFileWire;
+}
+
+type State = ReadingOf<NamedFile> | { readonly kind: "missing" };
 
 /** Whether `src` names a file rather than a page: no scheme, not `//host`. */
 export function isLocalSource(src: string | undefined): src is string {
   return src !== undefined && namesFile(src.trim());
 }
 
-/** Whether a file of this name can be embedded at all. */
 export function isEmbeddable(path: string): boolean {
   return previewKindsOfPath(path).length > 0;
 }
 
-/** Why a file is not shown in its place. */
 function Note({ children }: { readonly children: ReactNode }) {
   return (
     <p className="conversation-embed-note" role="note">
@@ -99,7 +78,6 @@ function readingSource(name: string, path: string): EmbedSource {
   return { name, path, absolute: path, open: () => undefined };
 }
 
-/** Whether `element` is on screen, and the page shown. */
 function useOnScreen(element: RefObject<HTMLElement | null>): boolean {
   const [shown, setShown] = useState(false);
   useEffect(() => {
@@ -115,15 +93,10 @@ function useOnScreen(element: RefObject<HTMLElement | null>): boolean {
 }
 
 /**
- * How the file `path` names is read: found as a link's is, from the folder
- * of the file it is written in or else the Agent's, then its bytes;
- * `undefined`: it is not there.
+ * How the file `path` names is read: found from the folder of the file it is
+ * written in or else the Agent's, then its bytes; `undefined`: it is not there.
  */
-function useNamedFile(
-  path: string,
-): () => Promise<
-  { readonly absolute: string; readonly file: EmbedFileWire } | undefined
-> {
+function useNamedFile(path: string): () => Promise<NamedFile | undefined> {
   const { resolvePaths, readEmbedFile } = useConversationActions();
   const agentCwd = useAgentCwd();
   const cwd = useContext(EmbedBaseContext) ?? agentCwd;
@@ -234,11 +207,12 @@ export const FileEmbed = memo(function FileEmbed({
     return kind === undefined ? undefined : { kind, code: text };
   }, [state, alt, depth]);
 
+  const name = alt || path;
   const source: EmbedSource | undefined = useMemo(
     () =>
       state.kind === "read"
         ? {
-            name: alt || path,
+            name,
             path,
             absolute: state.answer.absolute,
             open: () => {
@@ -248,14 +222,14 @@ export const FileEmbed = memo(function FileEmbed({
             },
           }
         : undefined,
-    [state, alt, path, openFile, reportFailure],
+    [state, name, path, openFile, reportFailure],
   );
 
   let body: ReactNode;
   if (!embeddable) {
     body = (
       <Note>
-        <code>{path}</code> は DevHub が描画できる種類のファイルではありません
+        <code>{path}</code> {NOT_DRAWN}
         {extensionOf(path) === "" ? "" : `（${extensionOf(path)}）`}。
       </Note>
     );
@@ -274,12 +248,12 @@ export const FileEmbed = memo(function FileEmbed({
       picture === undefined ? (
         <div className="conversation-embed-reading" aria-busy="true" />
       ) : (
-        <EmbedSourceContext.Provider value={readingSource(alt || path, path)}>
+        <EmbedSourceContext.Provider value={readingSource(name, path)}>
           <FencePreview
             key={picture.id}
             kind={picture}
             code=""
-            info={alt || path}
+            info={name}
             depth={depth}
             renderMarkdown={renderMarkdown}
           />
@@ -313,9 +287,7 @@ export const FileEmbed = memo(function FileEmbed({
             key={drawn.kind.id}
             kind={drawn.kind}
             code={drawn.code}
-            info={
-              drawn.kind.binary === true ? alt || path : LANGUAGE[drawn.kind.id]
-            }
+            info={drawn.kind.binary === true ? name : LANGUAGE[drawn.kind.id]}
             depth={depth}
             renderMarkdown={renderMarkdown}
           />
@@ -330,18 +302,15 @@ export const FileEmbed = memo(function FileEmbed({
   );
 });
 
-/** Whether a local image inside a line (a table cell) is drawn in place. */
 export function isInlinePicture(path: string): boolean {
   return extensionOf(path) in PICTURE_TYPES;
 }
 
 /**
  * A local picture inside a line of text or a table cell — a screenshot in a
- * comparison table — drawn in place from its bytes (read as an embed is:
- * `resolvePaths`, `readEmbedFile`), in a box at most the cell's width and a
- * modest height, there before the file is read, its aspect kept; a click
- * opens it large. What is not a picture,
- * or not there, is `fallback`: a link to the file, as before.
+ * comparison table — drawn in place, in a box at most the cell's width and a
+ * modest height, there before the file is read. What is not a picture, or not
+ * there, is `fallback`.
  */
 export const InlineImage = memo(function InlineImage({
   path,
@@ -363,7 +332,7 @@ export const InlineImage = memo(function InlineImage({
     if (!picture) return;
     const read = async () => {
       const file = (await named())?.file;
-      return file?.mediaType.startsWith("image/") === true
+      return file !== undefined && isPictureType(file.mediaType)
         ? dataUrl(file.mediaType, toBase64(file.bytes))
         : null;
     };
@@ -375,8 +344,6 @@ export const InlineImage = memo(function InlineImage({
   }, [picture, named]);
   if (url === null) return <>{fallback}</>;
   const label = alt || path;
-  // Its box is there while the file is read, and the picture is drawn in
-  // it: a box of a fixed shape the picture can only deepen (`Picture.tsx`).
   return (
     <>
       <Picture

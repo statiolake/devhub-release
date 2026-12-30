@@ -222,3 +222,10 @@ describe("a jump into another buffer", () => {
     expect(v.engine.message?.text).toContain("   1     4    1 b");
   });
 });
+
+describe("a jump that ends where it began", () => {
+  it("is none: '' still leads where it did", () => {
+    vim("a\nb\n|c\nd").keys("GG``x").is("a\nb\n|\nd");
+    vim("a\nb\n|c\nd").keys("G:s/d/e/<CR>``x").is("a\nb\n|\ne");
+  });
+});

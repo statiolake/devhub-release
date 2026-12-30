@@ -1,23 +1,11 @@
 /**
- * What the questions page holds, and the whole of it.
- *
- * The projection the sheets read, the agent profiles and actions they offer,
- * every way of starting a Workspace, the two ends of a reviewed message, and
- * the confirmation this page is the one place in DevHub that can both show and
- * answer. Nothing else — no repository status, no window title, no notices: a
- * sheet draws none of them, and no appearance: the monospace family a
- * reviewed message is set in is the document's (`installMonoFont` in
- * `main.tsx`), not this context's. See
- * `PickerBridge` in `ipc/contract.ts` and `preload/shell.ts`.
- *
- * The modal *set* is not here. It is subscribed to as `PickerApp`'s module is
- * evaluated, because main publishes it from the page's `did-finish-load` —
- * before any React effect has run, so the first modal of a session would be
- * pushed to nobody.
+ * What the modal layer's sheets share: the projection they read, the calls
+ * they make, and the confirmation, which this is the one place in DevHub that
+ * can both show and answer.
  */
 
 import { endsPicker } from "../../ipc/workspaceOpening";
-import type { ConfirmationId } from "../../model/intents";
+import type { ConfirmationId } from "../../model/ids";
 import type { GitHubItem } from "../../model/github";
 import type { RequestedLocation } from "../../model/location";
 import {
@@ -86,10 +74,7 @@ export interface PickerValue
   readonly agentProfiles: AgentProfilesWire;
 
   readonly workspaceSearch: WorkspaceSearch;
-  /**
-   * Open the folder a picker row named — making it first when the row said it
-   * is not there yet, which only a date source's row ever does.
-   */
+  /** `create`: it is not there yet, which only a date source's row ever says. */
   readonly selectWorkspacePicker: (
     path: string,
     create: boolean,
@@ -99,36 +84,29 @@ export interface PickerValue
   readonly chooseWorkspaceFolder:
     | (() => Promise<string | undefined>)
     | undefined;
-  /** Open a folder on another machine as a Workspace. */
   readonly openSshWorkspace: (
     host: string,
     path: string,
     withAgent?: AgentToStart,
   ) => Promise<AppOutcomeWire | undefined>;
-  /** Where a clone could go: the parents of everything the sources find. */
+  /**
+   * What the Issue flow and the Clone sheet ask main for
+   * (`ipc/workspaceOpening.ts`). The `signal` is the step's
+   * (`WizardInput.working`): left, a lookup is stopped
+   * (`cancelPickerLookup`), while a clone or a folder being made goes on
+   * (`leaveSheetAct`). It comes with the call, so that nothing can start one
+   * and forget how to leave it.
+   */
   readonly cloneParentDirectories: (
     signal?: AbortSignal,
   ) => Promise<FoundFolders>;
-  /**
-   * The four steps of assigning an Issue. Each throws what to do about it when
-   * it fails, because each is answered by re-asking the question that led to
-   * it — which is the wizard's rule, not a special case for these.
-   */
   readonly findIssueRepositories: (
     item: GitHubItem,
-    /**
-     * Stops the lookup in main, and the `gh` or `git` it started with it.
-     *
-     * Here rather than on a separate `cancel…()` the caller has to remember to
-     * pair with this one: the signal arrives with the call it belongs to, so
-     * there is no way to start a lookup and forget how to stop it.
-     */
     signal?: AbortSignal,
   ) => Promise<FoundClones>;
   readonly cloneRepository: (
     url: string,
     parentDirectory: string,
-    /** The step was left. The clone goes on, and main says how it ended. */
     signal?: AbortSignal,
   ) => Promise<string>;
   readonly assignmentBranch: (
@@ -136,22 +114,15 @@ export interface PickerValue
     place: RequestedLocation,
     signal?: AbortSignal,
   ) => Promise<AssignmentBranchWire>;
-  /**
-   * Fetch the clone's `origin` once, before the branch is asked about; see
-   * `fetchForAssignment`. Escape stops it.
-   */
   readonly fetchForAssignment: (
     place: RequestedLocation,
     signal?: AbortSignal,
   ) => Promise<OriginFetch>;
-  /** The folder first, made or found and not opened; see `IssueFolderRequest`. */
   readonly prepareIssueFolder: (
     request: IssueFolderRequest,
-    /** The step was left. It goes on, and main says how it ended. */
     signal?: AbortSignal,
   ) => Promise<RequestedLocation>;
 
-  /** The ways of starting an agent on an Issue, as Settings lists them. */
   readonly agentActions: () => Promise<readonly AgentActionWire[]>;
 
   readonly pendingConfirmation: PendingConfirmation | null;
@@ -161,10 +132,9 @@ export interface PickerValue
    *
    * Main takes a confirmation once: the answer consumes it and then the act
    * runs, so an act that failed has used it up, and answering the same
-   * question again could only be refused ("The requested action is not
-   * available" — what a failed Restart Session answered a second time). What
-   * went wrong goes to the page's root like every other failure; asking
-   * again is doing the thing again, which asks afresh.
+   * question again could only be refused. What went wrong goes to the page's
+   * root like every other failure; asking again is doing the thing again,
+   * which asks afresh.
    *
    * `save`: with the unsaved files written first.
    */
@@ -210,16 +180,11 @@ export function PickerProvider({
   const [pendingConfirmation, setPendingConfirmation] =
     useState<PendingConfirmation | null>(null);
   /**
-   * One answer at a time, and the whole of what that costs.
-   *
-   * A ref rather than state, because nothing draws it: the picker that asks
-   * the question shows the wait on the row that was taken. This only stops a
-   * second Return from sending main a confirmation it has already consumed.
+   * One answer at a time: a second Return must not send main a confirmation it
+   * has already consumed. A ref rather than state, because nothing draws it.
    */
   const confirmationBusyRef = useRef(false);
 
-  // The sheet is drawn *here*, so a confirmation is held right here: this is
-  // the one page in DevHub where a question can be both seen and answered.
   const snapshot = useModel(["snapshot"], (one) => one.snapshot);
   const state = useMemo<AppLoadState>(
     () =>
@@ -246,13 +211,9 @@ export function PickerProvider({
   const picker = useWorkspacePickerRun(bridge, reportFailure);
 
   /**
-   * Every way of opening a Workspace ends the same way.
-   *
-   * The snapshot that came back is applied the way the picker's own selection
-   * is, and the search that was running is over because what it was searching
-   * for has been found. Neither of the project sheets reports its own failure:
-   * the sheet is still on screen when it fails and is where the person is
-   * going to correct the URL or the path.
+   * Every way of opening a Workspace ends the same way. None reports its own
+   * failure: the sheet is still on screen when it fails and is where the person
+   * is going to correct the URL or the path.
    */
   const applyOpening = useCallback(
     (outcome: AppOutcomeWire) => {
@@ -268,8 +229,6 @@ export function PickerProvider({
       confirmationBusyRef.current = true;
       const confirmationId = pendingConfirmation.confirmationId;
       try {
-        // One answer per purpose, and every purpose has one: it carries its
-        // subject, so there is no confirmation that cannot be answered.
         await dispatch(
           confirmIntent(pendingConfirmation.purpose.kind, confirmationId, save),
         );
@@ -335,8 +294,6 @@ export function PickerProvider({
       },
       githubLogin: () => bridge.githubLogin(),
       findIssueRepositories: (item, signal) => {
-        // Main keeps one lookup and cancels it by name of being the one that is
-        // running, so there is nothing to pass and nothing to match up.
         signal?.addEventListener("abort", leaveLookup);
         return bridge.findIssueRepositories(item);
       },
@@ -370,9 +327,6 @@ export function PickerProvider({
       runAgentAction: async (agentId, actionId) => {
         return landed(await bridge.runAgentAction(agentId, actionId));
       },
-      // Confirming and cancelling both change what the agent's row says about
-      // its queue — waiting for a prompt, or cancelled — so the page is handed
-      // the state that says so rather than finding out on the next poll.
       confirmInjection: async (agentId, injectionId, text) => {
         return landed(
           await bridge.confirmInjection(agentId, injectionId, text),
@@ -416,7 +370,11 @@ export function PickerProvider({
 export interface WorkspaceSearch {
   readonly candidates: readonly WorkspacePickerCandidate[];
   readonly busy: boolean;
-  /** How many sources the last run asked; undefined before the first. */
+  /**
+   * How many sources the last run asked; undefined before the first. "No
+   * sources are configured" and "the sources found nothing" are different
+   * things to tell somebody.
+   */
   readonly sourceCount: number | undefined;
   /** How many folders the last run found and had no room for. */
   readonly leftOut: number;
@@ -452,17 +410,8 @@ function useWorkspacePickerRun(
 ): WorkspacePickerRun {
   const [candidates, setCandidates] = useState<WorkspacePickerCandidate[]>([]);
   const [busy, setBusy] = useState(false);
-  /**
-   * How many sources the last run had to ask.
-   *
-   * Kept because "no sources are configured" and "the sources found nothing"
-   * are different things to tell somebody, and the sheet cannot tell them
-   * apart from an empty list. `undefined` until a run has started and said.
-   */
   const [sourceCount, setSourceCount] = useState<number>();
-  /** Main gives a list its first thousand rows and counts the rest. */
   const [leftOut, setLeftOut] = useState(0);
-  /** The sources whose folders the list does not have, in the person's words. */
   const [unanswered, setUnanswered] = useState<string>();
 
   const operation = useRef<string | null>(null);
@@ -501,9 +450,6 @@ function useWorkspacePickerRun(
   const processRef = useRef(process);
   processRef.current = process;
 
-  // Subscribed once, outside any run: a run's events can begin arriving before
-  // the call that started it has answered with its id, and an event with no
-  // run to belong to yet is buffered rather than dropped.
   useEffect(
     () =>
       bridge.onWorkspacePicker((event) => {
@@ -577,11 +523,7 @@ function useWorkspacePickerRun(
   );
 }
 
-/**
- * The answer each kind of question has: Confirm, as main takes it. A
- * Workspace's close has two: with its unsaved files written first (`save`),
- * or as they are.
- */
+/** The answer each kind of question has, as main takes it. */
 function confirmIntent(
   purpose: PendingConfirmation["purpose"]["kind"],
   confirmationId: ConfirmationId,
@@ -589,12 +531,12 @@ function confirmIntent(
 ): PageIntent {
   switch (purpose) {
     case "agent_close":
-      return { type: "confirm_close_agent", confirmationId };
+      return { kind: "confirm_close_agent", confirmationId };
     case "agent_restart":
-      return { type: "confirm_restart_agent", confirmationId };
+      return { kind: "confirm_restart_agent", confirmationId };
     case "workspace_close":
       return {
-        type: "confirm_close_workspace",
+        kind: "confirm_close_workspace",
         confirmationId,
         ...(save ? { save: true } : {}),
       };

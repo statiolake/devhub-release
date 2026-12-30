@@ -11,6 +11,7 @@ import { noticeOf, type Notices } from "./notices.js";
 import { electron } from "../electron.js";
 import { openOutside, openWithSystem } from "./systemHandoff.js";
 import {
+	openPrivacyPane,
 	PRIVACY_PANE_NAMES,
 	PRIVACY_PANE_URLS,
 	type PrivacyPane,
@@ -35,13 +36,9 @@ import { pageWindows } from "./pageWindow.js";
 
 /**
  * The `devhub` launcher this DevHub writes (`cli/install.ts`): the one the
- * install command puts on the PATH and the one the `/devhub` skill names.
- *
- * It execs the `devhub` binary this app's build left for this machine
- * (`out/cli/<os>-<arch>/devhub`, Go, `docs/devhub-cli.md`), in a checkout and
- * in a bundle alike. How this DevHub is started is written down by the DevHub
- * that is running: a bundle the Finder can open, or the checkout's own dev.sh
- * (`launchCommandFor`).
+ * install command puts on the PATH and the one the `/devhub` skill names. How
+ * DevHub is started is written down by the one that runs: a bundle the Finder
+ * can open, or the checkout's own dev.sh (`launchCommandFor`).
  */
 export function launcherRequest(userDataPath: string): LauncherRequest {
 	return {
@@ -56,11 +53,9 @@ export function launcherRequest(userDataPath: string): LauncherRequest {
 export interface AppCommandsPorts {
 	readonly notices: Pick<Notices, "answer">;
 	readonly userDataPath: string;
-	/** How many extensions wait on Install or Allow at Settings ▸ Extensions. */
 	readonly extensionsAwaiting: () => number;
 }
 
-/** What DevHub does about itself, asked for as a command. */
 export class AppCommands {
 	readonly #ports: AppCommandsPorts;
 
@@ -68,11 +63,8 @@ export class AppCommands {
 		this.#ports = ports;
 	}
 
-	/** The commands carried out here (`chords.ts`): rows of the keys' table. */
 	readonly commandActs = {
 		open_settings: () => {
-			// At Settings ▸ Extensions while one waits on Install or Allow
-			// there, as Settings… in the menu says (`settingsLabel`).
 			openSettingsWindow(
 				this.#ports.extensionsAwaiting() === 0 ? undefined : "Extensions",
 			);
@@ -97,10 +89,8 @@ export class AppCommands {
 	} satisfies Partial<ChordEffects>;
 
 	/**
-	 * A pane of macOS's privacy settings (Files and Folders, Full Disk
-	 * Access), in System Settings: the button of a refusal's notice
-	 * (`privacyRefusals.ts`). There is no such pane off the Mac, and that
-	 * is said.
+	 * The button of a refusal's notice (`privacyRefusals.ts`). There is no such
+	 * pane off the Mac, and that is said.
 	 */
 	async openPrivacySettings(pane: PrivacyPane): Promise<void> {
 		if (process.platform !== "darwin") {
@@ -110,10 +100,7 @@ export class AppCommands {
 			});
 			return;
 		}
-		await openOutside(
-			PRIVACY_PANE_URLS[pane],
-			`「${PRIVACY_PANE_NAMES[pane]}」の設定を開く`,
-		);
+		await openOutside(PRIVACY_PANE_URLS[pane], openPrivacyPane(pane));
 	}
 
 	/**
@@ -123,9 +110,8 @@ export class AppCommands {
 	 *
 	 * Not in the Editor: the log is most wanted when DevHub is what misbehaves
 	 * (and opening it there would write more of the log being read), a
-	 * five-megabyte file is not a thing to put in an editor's history, and
-	 * Console follows the file as it grows. Settings' log folder button opens
-	 * the folder it is in.
+	 * five-megabyte file is not a thing to put in an editor's history, and Console
+	 * follows the file as it grows.
 	 */
 	async openLog(): Promise<void> {
 		const file = mainLogPath(this.#ports.userDataPath);
@@ -181,14 +167,6 @@ export class AppCommands {
 
 	/**
 	 * Open the Web Inspector on whatever the keyboard is in.
-	 *
-	 * One DevHub window holds its document and the browsers' pages in it, and
-	 * Settings is a window of its own. "The page" therefore names nothing on
-	 * its own, so this asks
-	 * the same question the focus rule asks and gets the same answer: Settings
-	 * when Settings has the keyboard (or the Task or Token Manager, theirs), and otherwise whatever `focusTarget` says
-	 * is on screen. Two rules would drift; there is one, and the Inspector opens
-	 * on the thing the person is looking at.
 	 *
 	 * Detached, because a docked panel would be laid out inside the window, and
 	 * what is on screen would shrink for reasons nothing there explains.

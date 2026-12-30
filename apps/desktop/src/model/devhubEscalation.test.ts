@@ -57,8 +57,6 @@ const tool = (
   });
 
 describe("transcriptExcerpt", () => {
-  // The master: 「直前のtranscript」 showed no [assistant] message — an
-  // assistant entry keeps its words in text blocks, never in `text`.
   it("carries the agent's words from its text blocks, and not its thinking", () => {
     const text = transcriptExcerpt([
       user("テストを直して"),
@@ -72,7 +70,6 @@ describe("transcriptExcerpt", () => {
     );
   });
 
-  // 「[tool] の行はノイズ」: tool calls are left out, line by line.
   it("leaves the tool calls out", () => {
     const text = transcriptExcerpt([
       user("ビルドして"),

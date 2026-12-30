@@ -1,5 +1,6 @@
-import type { PageId } from "./pageId.js";
-import { aPageId, aWorkspaceId } from "./ids.testKit.js";
+import type { PtyId } from "./ids.js";
+import { aPaneId, aWorkspaceId } from "./ids.testKit.js";
+import { aNewPane as t, laidWith, ptyOfPane, tabIn } from "./layout.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   TERMINALS_IDLE,
@@ -9,22 +10,21 @@ import {
 import { scratchModel } from "./workspaces.testKit.js";
 import { newTab, selectTab, single, split, zoom } from "./layoutTree.js";
 import { Workspace } from "./workspace.js";
-import { workspaceId } from "./ids.js";
 import { workspaceLocation } from "./location.js";
 
 const WORKING = { status: "working", unread: undefined } as const;
 const UNREAD = { status: "idle", unread: "idle" } as const;
 
-function pane(id: PageId, running: boolean): TerminalPaneObservation {
-  return { id, running };
+function pane(ptyId: PtyId, running: boolean): TerminalPaneObservation {
+  return { ptyId, running };
 }
 
-const NONE: ReadonlySet<PageId> = new Set();
-const on = (...ids: PageId[]): ReadonlySet<PageId> => new Set(ids);
+const NONE: ReadonlySet<PtyId> = new Set();
+const on = (...ids: PtyId[]): ReadonlySet<PtyId> => new Set(ids);
 
-const A = aPageId("raaaaaaaa");
-const B = aPageId("rbbbbbbbb");
-const C = aPageId("rcccccccc");
+const A = ptyOfPane("a");
+const B = ptyOfPane("b");
+const C = ptyOfPane("c");
 
 describe("a Workspace's terminals", () => {
   it("is idle and draws nothing until something runs", () => {
@@ -38,7 +38,7 @@ describe("a Workspace's terminals", () => {
     const panes = new TerminalPanes();
     const vim = { ...pane(A, false), program: "vim" };
     expect(panes.observe([vim, pane(B, false)], NONE)).toBe(true);
-    expect(panes.programs).toEqual([{ id: A, program: "vim" }]);
+    expect(panes.programs).toEqual([{ ptyId: A, program: "vim" }]);
     expect(panes.activity).toEqual(TERMINALS_IDLE);
     expect(panes.observe([vim, pane(B, false)], NONE)).toBe(false);
     expect(panes.observe([pane(A, false), pane(B, false)], NONE)).toBe(true);
@@ -58,7 +58,6 @@ describe("a Workspace's terminals", () => {
     // Another terminal is on screen, not this one.
     expect(panes.observe([pane(A, false)], on(B))).toBe(false);
     expect(panes.activity).toEqual(UNREAD);
-    // Now it is: read.
     expect(panes.observe([pane(A, false)], on(A))).toBe(true);
     expect(panes.activity).toEqual(TERMINALS_IDLE);
   });
@@ -76,7 +75,7 @@ describe("a Workspace's terminals", () => {
     panes.observe([pane(A, false)], NONE);
     expect(panes.activity).toEqual(UNREAD);
     panes.observe([pane(A, true)], NONE);
-    // Unread is still owed, and drawn as working (`unreadShows`).
+    // Unread is still owed under the working mark.
     expect(panes.activity).toEqual({ status: "working", unread: "idle" });
     panes.observe([pane(A, false)], NONE);
     expect(panes.activity).toEqual(UNREAD);
@@ -87,7 +86,6 @@ describe("a Workspace's terminals", () => {
     panes.observe([pane(A, true), pane(B, true)], NONE);
     panes.observe([pane(A, false), pane(B, false)], NONE);
     expect(panes.activity).toEqual(UNREAD);
-    // A is read; B is not on screen, so it is still owed.
     expect(panes.read(on(A))).toBe(false);
     expect(panes.activity).toEqual(UNREAD);
     // B closed: nothing left to look at, and so nothing left unread.
@@ -115,21 +113,12 @@ describe("a Workspace's terminals", () => {
 });
 
 describe("the model's half of seen", () => {
-  const WS = workspaceId("550e8400-e29b-41d4-a716-446655440000");
-  const OTHER = workspaceId("550e8400-e29b-41d4-a716-446655440001");
+  const WS = aWorkspaceId("550e8400-e29b-41d4-a716-446655440000");
+  const OTHER = aWorkspaceId("550e8400-e29b-41d4-a716-446655440001");
 
-  /** A, B split in the first tab; C alone in the second; the first shown. */
   const LAYOUT = newTab(
-    split(
-      single({ id: A, of: "terminal" }),
-      A,
-      "right",
-      { id: B, of: "terminal" },
-      {
-        focus: false,
-      },
-    ),
-    { id: C, of: "terminal" },
+    split(single(t("a")), aPaneId("a"), "right", t("b"), { focus: false }),
+    t("c"),
     false,
   );
 
@@ -143,7 +132,7 @@ describe("the model's half of seen", () => {
         new Workspace(id, workspaceLocation({ kind: "local", path })),
       );
     }
-    app.setTerminalLayout(WS, LAYOUT);
+    app.setPages(WS, laidWith(LAYOUT));
     return app;
   }
 
@@ -152,7 +141,7 @@ describe("the model's half of seen", () => {
   }
 
   /** One terminal working, then finished. */
-  function finish(app: ReturnType<typeof model>, id: PageId) {
+  function finish(app: ReturnType<typeof model>, id: PtyId) {
     app.observeTerminalActivity([{ workspaceId: WS, panes: [pane(id, true)] }]);
     app.observeTerminalActivity([
       { workspaceId: WS, panes: [pane(id, false)] },
@@ -166,9 +155,9 @@ describe("the model's half of seen", () => {
     app.selectContext({ kind: "workspace", workspaceId: WS });
     expect(app.terminalsOnScreen(WS)).toEqual(on(A, B));
     expect(app.terminalsOnScreen(OTHER)).toEqual(NONE);
-    app.setTerminalLayout(WS, zoom(LAYOUT, B));
+    app.setPages(WS, laidWith(zoom(LAYOUT, aPaneId("b"))));
     expect(app.terminalsOnScreen(WS)).toEqual(on(B));
-    app.setTerminalLayout(WS, selectTab(LAYOUT, 1));
+    app.setPages(WS, laidWith(selectTab(LAYOUT, tabIn(LAYOUT, 1))));
     expect(app.terminalsOnScreen(WS)).toEqual(on(C));
     app.selectContext({ kind: "workspace", workspaceId: OTHER });
     expect(app.terminalsOnScreen(WS)).toEqual(NONE);
@@ -205,7 +194,7 @@ describe("the model's half of seen", () => {
     app.selectContext({ kind: "workspace", workspaceId: WS });
     finish(app, C);
     expect(terminalsOf(app)).toEqual(UNREAD);
-    app.setTerminalLayout(WS, selectTab(LAYOUT, 1));
+    app.setPages(WS, laidWith(selectTab(LAYOUT, tabIn(LAYOUT, 1))));
     expect(terminalsOf(app)).toEqual(TERMINALS_IDLE);
   });
 
@@ -213,10 +202,10 @@ describe("the model's half of seen", () => {
     const app = model();
     app.setWindowFocused(true);
     app.selectContext({ kind: "workspace", workspaceId: WS });
-    app.setTerminalLayout(WS, zoom(LAYOUT, B));
+    app.setPages(WS, laidWith(zoom(LAYOUT, aPaneId("b"))));
     finish(app, A);
     expect(terminalsOf(app)).toEqual(UNREAD);
-    app.setTerminalLayout(WS, LAYOUT);
+    app.setPages(WS, laidWith(LAYOUT));
     expect(terminalsOf(app)).toEqual(TERMINALS_IDLE);
     app.selectContext({ kind: "workspace", workspaceId: OTHER });
     finish(app, A);

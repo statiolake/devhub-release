@@ -1,22 +1,13 @@
 /**
- * What a change to one of the person's settings files would change, key by
- * key, and the words that ask the person whether to reload it
- * (`docs/decisions/settings-reload.md`).
- *
- * A file changed by something other than DevHub is not applied: DevHub keeps
- * running on what it has, and asks, showing this diff — always from what it
- * runs on to what the file says now. One diff for every such file: a TOML
- * file's by key (`documentChanges`; `settings.toml` through the document
- * that states every key, `configChanges` of `config.ts`, so a key at its
- * default and a key not written are the same, and a comment or an order
- * moved is no change), a program's (`commands.ts`) by line (`programChanges`).
- *
- * The question's words are `pendingChange.ts`.
+ * What a change to one of the person's settings files would change
+ * (`docs/decisions/settings-reload.md`): a TOML file's by key
+ * (`documentChanges`), a program's (`commands.ts`) by line (`programChanges`).
+ * The question that shows it is `pendingChange.ts`.
  *
  * Pure.
  */
 
-import { mergeDiff } from "./lineDiff.js";
+import { LINE_SIGNS, mergeDiff } from "./lineDiff.js";
 import { parseTomlValue } from "./tomlSource.js";
 import { entryName } from "./tomlPath.js";
 import {
@@ -28,9 +19,12 @@ import {
   type TomlValue,
 } from "./tomlValue.js";
 
-/** One key the file would change: its value before and after, as TOML spells them. */
+/** The values as TOML spells them. */
 export interface SettingChange {
-  /** The key as the file names it (`secrets.agent_access`, `agent_profiles[claude].model`). */
+  /**
+   * The key as the file names it (`secrets.agent_access`,
+   * `agent_profiles[claude].model`).
+   */
   readonly key: string;
   /** Absent: the key is not set. */
   readonly before?: string;
@@ -40,8 +34,8 @@ export interface SettingChange {
 }
 
 /**
- * What names each element of an array of tables: its own name (`entryName`),
- * when every element has one no other has; else its place in the array.
+ * Its own name (`entryName`), when every element has one no other has; else its
+ * place in the array.
  */
 function elementNames(
   elements: readonly Record<string, TomlValue>[],
@@ -53,9 +47,9 @@ function elementNames(
 }
 
 /**
- * Every leaf of `document`, by its key path, an array of tables by element;
- * and the order of each array of tables whose elements are named: a named
- * element's key does not say where it stands.
+ * Every leaf of `document`, by its key path, an array of tables by element; and
+ * the order of each array of tables whose elements are named: a named element's
+ * key does not say where it stands.
  */
 function flattened(
   document: TomlValue,
@@ -101,20 +95,19 @@ function flattened(
   return { leaves, orders, holders };
 }
 
-/** What is at `path` of a document, in lines: each key in it and its value, as TOML spells them. */
+/** What is at `path` of a document, in lines, as TOML spells them. */
 export function contentLines(path: string, value: TomlValue): string[] {
   const { leaves } = flattened(value, path);
   return [...leaves].map(([key, item]) => `${key} = ${renderValue(item)}`);
 }
 
-/** What a diff says when the documents differ and no key's line shows it. */
 export const UNSHOWN_CHANGE = "内容が変わります（項目ごとの差分は示せません）";
 
 function shown(value: TomlValue | undefined): string | undefined {
   return value === undefined ? undefined : renderValue(value);
 }
 
-/** The keys whose values differ between two documents, in the order the documents name them. */
+/** In the order the documents name them. */
 export function documentChanges(
   before: Record<string, TomlValue>,
   after: Record<string, TomlValue>,
@@ -155,8 +148,8 @@ export function documentChanges(
 }
 
 /**
- * `documentChanges` in lines, never none for two documents that differ: a
- * difference no key's line shows is still said (`UNSHOWN_CHANGE`).
+ * Never none for two documents that differ: a difference no key's line shows is
+ * still said (`UNSHOWN_CHANGE`).
  */
 export function documentLines(
   before: Record<string, TomlValue>,
@@ -170,9 +163,8 @@ export function documentLines(
 
 /**
  * `changes` of two documents, without the values that are never shown:
- * `shownBefore` and `shownAfter` are the same documents as they may be shown
- * (a key given in plain text masked). A change whose value is not the one
- * shown names its key, and that it changed.
+ * `shownBefore` and `shownAfter` are the same documents as they may be shown (a
+ * key given in plain text masked).
  */
 export function withoutHidden(
   changes: readonly SettingChange[],
@@ -189,7 +181,6 @@ export function withoutHidden(
   );
 }
 
-/** One change, as a line: `key: before → after`. */
 export function changeLine(change: SettingChange): string {
   if (change.hidden === true)
     return `${change.key}: 値が変わります（値は表示しません）`;
@@ -200,25 +191,20 @@ export function changeLine(change: SettingChange): string {
   return `${change.key}: ${change.before} → ${change.after}`;
 }
 
-/**
- * What `after` changes of `before`, two texts of a program (`commands.ts`),
- * by line (`mergeDiff`), the old ones marked `-`, the new ones `+`. A text not
- * there is no lines; how its lines end is no change of a program.
- */
+/** A text not there is no lines; how its lines end is no change of a program. */
 export function programChanges(
   before: string | undefined,
   after: string | undefined,
 ): string[] {
   return mergeDiff(before ?? "", after ?? "").flatMap(({ kind, text }) =>
-    kind === "same" ? [] : [`${kind === "removed" ? "-" : "+"} ${text}`],
+    kind === "same" ? [] : [`${LINE_SIGNS[kind]} ${text}`],
   );
 }
 
 /**
- * What `after` changes of `before`, two texts of a TOML file read as it is
- * written (`editor-settings.toml`), in lines; a file not there is an empty
- * one. `undefined`: `after` is not TOML, so there is no diff to show (what
- * reads the file says that, as it does today).
+ * Of a TOML file read as it is written (`editor-settings.toml`); a file not
+ * there is an empty one. `undefined`: `after` is not TOML, so there is no diff
+ * to show (what reads the file says that).
  */
 export function tomlChanges(
   before: string | undefined,

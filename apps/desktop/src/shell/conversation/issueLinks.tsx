@@ -1,26 +1,11 @@
 /**
- * GitHub Issue and pull request references in the conversation, drawn as
- * links to them on GitHub.
- *
- * Which repository a reference means is the model's to say
- * (`model/issueReferences.ts`: the grammar and the resolution, one for every
- * surface). This side hands it what it resolves against: the Workspace's
- * repository and the clones DevHub knows (`IssuePlace`), and what was
- * written before the text (`IssueEvidenceProvider`: the entries before it in
- * a conversation, `issueHistory.tsx`; the document around it in Markdown,
+ * GitHub Issue and pull request references in the conversation, drawn as links
+ * to them on GitHub (docs/agent-gui.md, "Issue and pull request references open
+ * on GitHub"). This side hands it what it resolves against: the Workspace's
+ * repository and the clones DevHub knows (`IssuePlace`), and what was written
+ * before the text (`IssueEvidenceProvider`: the entries before it in a
+ * conversation, `issueHistory.tsx`; the document around it in Markdown,
  * `IssueDocument`).
- *
- * Which of the two it is — a pull request or an Issue, numbered alike — is
- * what DevHub already knows of the Workspace's own Issue and pull request
- * (`IssuePlace.items`), and for every other number what main read of GitHub
- * (`itemKinds.ts`), asked after the link is drawn: the link takes the pull
- * request's mark and opens `https://github.com/owner/repo/pull/12`, or the
- * Issue's and `/issues/12`. Until that is known it has no mark and opens
- * `/issues/12`, which GitHub sends on to the pull request when 12 is one.
- * It opens in the default browser through the page's `openLink`. Its
- * tooltip names what it resolved to (`owner/repo#12`), so a guess is read
- * before it is followed. A title is shown only for the numbers DevHub
- * already knows the title of — the Workspace's own Issue and pull request.
  */
 
 import { isOneOf } from "../../model/oneOf";
@@ -54,7 +39,6 @@ import { ItemLink } from "../agents/ItemRow";
 import { itemGlyph } from "../components/itemGlyph";
 import { linkMenuHandlers, urlMenu } from "./linkMenu";
 
-/** What DevHub already knows of a number: its title, and which of the two it is. */
 export type KnownNumber = Pick<KnownItem, "title" | "kind">;
 
 /** What a reference here is resolved against, and the items already known. */
@@ -101,7 +85,6 @@ export const IssuePlaceProvider = IssuePlaceContext.Provider;
 
 const IssueEvidenceContext = createContext<IssueEvidence>(undefined);
 
-/** What was written before the text drawn inside it (`IssueEvidence`). */
 export const IssueEvidenceProvider = IssueEvidenceContext.Provider;
 
 /**
@@ -115,7 +98,6 @@ export function IssueDocument({
   mentions,
   children,
 }: {
-  /** The document's mentions, in order (`issueMentions` of its source). */
   readonly mentions: readonly IssueMention[];
   readonly children: ReactNode;
 }) {
@@ -179,10 +161,6 @@ export function useIssueTargets(
   }, [text, wanted, place, earlier]);
 }
 
-/**
- * `children` as a link to the Issue or pull request `target`; as themselves
- * when the reference names nothing.
- */
 export function IssueLink({
   target,
   children,
@@ -199,7 +177,6 @@ export function IssueLink({
     sameRepositoryName(place.current, target)
       ? place.items.get(target.number)
       : undefined;
-  // Asked of main only for a number the page does not know already.
   const read = useItemKind(
     target === undefined || known !== undefined ? undefined : target,
   );
@@ -214,9 +191,8 @@ export function IssueLink({
     () => urlMenu(url, { openLink, copyText }),
     actions,
   );
-  // The one item link. Its state is not known here (nothing is asked of
-  // GitHub but which of the two it is), so its glyph is the quiet one; none
-  // while that is not known either.
+  // Its state is not known here (nothing is asked of GitHub but which of the
+  // two it is), so its glyph is the quiet one.
   return (
     <ItemLink
       url={url}

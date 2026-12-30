@@ -1,29 +1,11 @@
 /**
- * What one CLI's rate-limit row in the Sidebar says, decided in one place:
- * which window it shows, what that window reads now, how the row is
- * coloured, and the caption that says why when the colour is not the shown
- * window's own.
+ * What one CLI's rate-limit row in the Sidebar says: which window it shows,
+ * what that window reads now, how the row is coloured, and the caption that
+ * says why when the colour is not the shown window's own (`docs/agent-gui.md`,
+ * "Usage limits in the Sidebar").
  *
- * The row shows the CLI's shortest window — the five-hour one over the
- * seven-day one — since that is the number that moves. No window is
- * required: a plan without a five-hour limit (Claude's Ultra) shows its
- * week. The length is the CLI's own, decoded with the window
- * (`durationMinutes`: Codex's `windowDurationMins`, Claude's by its key); a
- * window of no known length comes after every one whose length is known,
- * and between those the first reported is shown — Claude's account week
+ * Of equally long windows the first reported is shown: Claude's account week
  * before its per-model ones, which the decoder reports after it.
- *
- * A reading whose reset has passed is history, and says nothing about now
- * except that its window has started again: the account reports an unstarted
- * window as nothing at all, so the last reading is what stays. The shown
- * window is still the shortest one then — it does not give way to a longer
- * window — and reads as reset, `0% (reset)`, faded because it is inferred and
- * not read.
- *
- * The colour is the strictest level (`usageLevel.ts`) among every window, a
- * reset one counting as empty, so a weekly window near its end still turns
- * the row. When that colour comes from a window other than the shown one, the
- * caption names it with its own figure: *週間枠 81%（上限に接近）*.
  */
 
 import {
@@ -48,7 +30,6 @@ interface Reading extends PlanLimitWindow {
 
 /** The shown window's reading, at the strictest window's level. */
 export interface UsageRow extends Omit<Reading, "durationMinutes" | "of"> {
-  /** Why the row is coloured, when another window than the shown one is the reason. */
   readonly caption: string | undefined;
 }
 
@@ -83,7 +64,6 @@ export function usageRow(
   };
 }
 
-/** What a window's last reading says of it now. */
 function asOf(one: UsageWindow, now: number): Reading {
   const { reset, usedPercent, resetsAt } = windowAt(one, now);
   return {
@@ -95,12 +75,10 @@ function asOf(one: UsageWindow, now: number): Reading {
   };
 }
 
-/** Its length; a window of no known length is longer than any. */
 function minutesOf(one: Reading): number {
   return one.durationMinutes ?? Infinity;
 }
 
-/** The other window, by its name and its own figure: the row's figure is not of it. */
 function caption(one: Reading): string {
   const { level, usedPercent } = one;
   return `${usageWindowWords(one)} ${usageShareWords(usedPercent)}（${level === "at" ? "上限にほぼ到達" : "上限に接近"}）`;

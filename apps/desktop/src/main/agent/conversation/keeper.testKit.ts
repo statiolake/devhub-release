@@ -1,5 +1,3 @@
-/** What a keeper is given in a test: its lines kept and its words said where the test looks. */
-
 import { ConversationRefused } from "./failures.js";
 import type { OwnWords, WrittenWords } from "./heldQueue.js";
 import type { KeeperPorts } from "./keeper.js";
@@ -11,11 +9,8 @@ export function keeperPorts(
 		readonly free?: () => boolean;
 		/** A line is in the journal. */
 		readonly kept: (line: OwnLine) => void;
-		/** Why one cannot be, if it cannot. */
 		readonly keepFails?: () => Error | undefined;
-		/** Words are written. */
 		readonly said?: (said: WrittenWords) => void;
-		/** Why they cannot be, if they cannot. */
 		readonly sayFails?: () => string | undefined;
 	},
 ): KeeperPorts {

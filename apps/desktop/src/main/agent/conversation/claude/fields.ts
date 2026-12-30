@@ -1,10 +1,5 @@
-/**
- * The fields of one JSON object of the CLI's, read by the type each has to have:
- * a field of another shape is a mismatch that says where, and in which version.
- */
-
 import { Place } from "../../../../model/place.js";
-import { listIn } from "../../../../model/record.js";
+import { listIn, asString } from "../../../../model/record.js";
 import { momentIn } from "../../../../model/clockTime.js";
 import { type SessionId, isSessionId } from "../../../../model/ids.js";
 import {
@@ -40,7 +35,6 @@ export class Fields {
 		);
 	}
 
-	/** The same, and none for a field that is not there. */
 	optionalStrings(
 		value: JsonValue | undefined,
 		path: Place,
@@ -53,7 +47,6 @@ export class Fields {
 		return value;
 	}
 
-	/** Each object of an array, read with its own path. */
 	objects<Read>(
 		value: JsonValue | undefined,
 		path: Place,
@@ -65,7 +58,6 @@ export class Fields {
 		});
 	}
 
-	/** The same, and none for a field that is not there. */
 	optionalObjects<Read>(
 		value: JsonValue | undefined,
 		path: Place,
@@ -162,7 +154,7 @@ export class SoftFields extends Fields {
 	}
 
 	override optionalString(value: JsonValue | undefined): string | undefined {
-		return typeof value === "string" ? value : undefined;
+		return asString(value);
 	}
 
 	override optionalNumber(value: JsonValue | undefined): number | undefined {

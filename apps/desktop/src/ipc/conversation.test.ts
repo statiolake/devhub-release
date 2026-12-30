@@ -1,8 +1,3 @@
-/**
- * What main hears of what is asked about a conversation: what is wrong is
- * refused before anything is done, in words that do not repeat what was given.
- */
-
 import { describe, expect, it } from "vitest";
 import {
 	CONVERSATION_CALLS,
@@ -106,12 +101,12 @@ describe("what is asked about a conversation", () => {
 			[CONVERSATION_CALLS.resolvePaths, "/w", [secret, 1]],
 			[CONVERSATION_CALLS.mcp, { action: secret }],
 			[CONVERSATION_CALLS.mcp, { action: "enable" }],
-			[CONVERSATION_CALLS.goal, { action: "set", objective: " " }],
+			[CONVERSATION_CALLS.goal, { kind: "set", objective: " " }],
 			[
 				CONVERSATION_CALLS.goal,
-				{ action: "set", objective: secret, tokenBudget: 0 },
+				{ kind: "set", objective: secret, tokenBudget: 0 },
 			],
-			[CONVERSATION_CALLS.goal, { action: secret }],
+			[CONVERSATION_CALLS.goal, { kind: secret }],
 			[CONVERSATION_CALLS.answer, "R1", null],
 			[CONVERSATION_CALLS.resumeSessionElsewhere, { id: secret, title: "t" }],
 		] as const) {

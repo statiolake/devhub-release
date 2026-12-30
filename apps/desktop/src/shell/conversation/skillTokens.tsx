@@ -1,12 +1,10 @@
 /**
- * Recognised skill and command names in the person's words, drawn as pills.
+ * Recognised skill and command names in the person's words, drawn as pills: in
+ * a sent message (`SkillText`) and under the composer's textarea
+ * (`SkillBackdrop`).
  *
- * The names are the Agent's own (`SessionFacts.commands`: Claude's
- * `slash_commands`/`skills`, Codex's skills), so a `/foo` the Agent does not
- * know stays plain. Where a name can be is `nameTokens`', and which may be
- * inside a message `mayStandAt`'s. The composer draws the same
- * tokens under its textarea (`SkillBackdrop`); the transcript draws them in
- * a sent message (`SkillText`).
+ * The names are the Agent's own (`SessionFacts.commands`), so a `/foo` it does
+ * not know stays plain.
  */
 
 import {
@@ -24,11 +22,10 @@ import { mayStandAt, nameTokens } from "./commandCompletion";
 
 export interface TextSegment {
   readonly text: string;
-  /** Whether this run is a recognised command or skill name. */
   readonly skill: boolean;
 }
 
-/** Every command by `trigger + name`, to look a typed word up. */
+/** By `trigger + name`. */
 export type SkillWords = ReadonlyMap<string, SlashCommand>;
 
 export function skillWords(commands: readonly SlashCommand[]): SkillWords {
@@ -68,7 +65,6 @@ export function tokenizeSkills(
 
 const SkillWordsContext = createContext<SkillWords>(new Map());
 
-/** The Agent's commands, for the person's messages in this surface. */
 export function SkillWordsProvider({
   commands,
   children,
@@ -88,7 +84,11 @@ export function useSkillWords(): SkillWords {
   return useContext(SkillWordsContext);
 }
 
-/** `segments` as text, each recognised name in a `Name` of its own. */
+function useSkillSegments(text: string): ReturnType<typeof tokenizeSkills> {
+  const words = useSkillWords();
+  return useMemo(() => tokenizeSkills(text, words), [text, words]);
+}
+
 const drawn = (
   segments: ReturnType<typeof tokenizeSkills>,
   Name: "span" | "mark",
@@ -103,18 +103,16 @@ const drawn = (
     ),
   );
 
-/** `text` with its recognised names as pills; the same characters as `text`. */
 export function SkillText({ text }: { readonly text: string }) {
-  const words = useSkillWords();
-  const segments = useMemo(() => tokenizeSkills(text, words), [text, words]);
+  const segments = useSkillSegments(text);
   return <>{drawn(segments, "span")}</>;
 }
 
 /**
  * The composer's mirror: the field's own words in the field's own metrics,
- * behind it, with only the recognised names tinted. It draws nothing when no
- * name is recognised, takes no pointer, and follows the field's scroll, so
- * the caret, selection, IME composition and autosizing stay the field's.
+ * behind it, with only the recognised names tinted. It takes no pointer and
+ * follows the field's scroll, so the caret, selection, IME composition and
+ * autosizing stay the field's.
  */
 export function SkillBackdrop({
   text,
@@ -123,8 +121,7 @@ export function SkillBackdrop({
   readonly text: string;
   readonly input: RefObject<HTMLTextAreaElement | null>;
 }) {
-  const words = useSkillWords();
-  const segments = useMemo(() => tokenizeSkills(text, words), [text, words]);
+  const segments = useSkillSegments(text);
   const backdrop = useRef<HTMLDivElement>(null);
   const shown = segments.some((segment) => segment.skill);
   useLayoutEffect(() => {

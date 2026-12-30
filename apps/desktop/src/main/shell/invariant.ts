@@ -1,24 +1,16 @@
 /**
- * Failures that are DevHub's own bug, and what is done with them.
+ * What is done with a failure that is DevHub's own bug.
  *
- * There are two kinds of failure in main and they want opposite treatment. A
- * fact about the world — a host that will not answer, a folder that is not
- * there, a host process that died — is news for the person, and the rules for
- * saying it are the subject rules: on the row, on the surface, once per
- * episode. A broken assumption inside DevHub is not news for anybody: nobody
- * can act on "an operation the coordinator never started was completed", and
- * drawing it as a sentence spends the one error surface on something the
- * reader cannot use.
+ * A fact about the world (a host that will not answer, a folder that is not
+ * there) is news for the person. A broken assumption inside DevHub is not:
+ * nobody can act on "an operation the coordinator never started was completed",
+ * and the paths that violate an invariant are loops (a reconcile round, a
+ * projection tick), so a notice would go up again at the loop's cadence, which
+ * a person sees as flickering.
  *
- * Worse, it is usually *repeating*. The paths that violate an invariant are
- * loops — a reconcile round, a projection tick — so the sentence goes up, and
- * up, and up, at the loop's cadence, which is what a person reports as
- * flickering. A notice is the wrong shape for a bug.
- *
- * So a broken assumption crashes. The stack at the moment the assumption broke
- * is the whole diagnosis, and a process that carries on with a broken
- * assumption produces its symptoms somewhere else entirely — which costs far
- * more than the restart does.
+ * So a broken assumption crashes. The stack at the moment it broke is the whole
+ * diagnosis, and a process that carried on would produce its symptoms somewhere
+ * else entirely, which costs far more than the restart does.
  */
 
 import { failureStack, asError } from "../../model/failure.js";
@@ -29,13 +21,9 @@ export function isInvariantViolation(error: unknown): boolean {
 }
 
 /**
- * End the process, out of band, with this as the reason.
- *
- * Thrown from a timer rather than returned to the caller, because every caller
- * of this is inside a `catch` whose whole job is to keep going: returning
- * would hand the bug straight back to the code that was about to swallow it.
- * A timer's throw is an `uncaughtException`, which is the one path nothing in
- * DevHub catches.
+ * End the process, with this as the reason. Thrown from a timer because every
+ * caller is inside a `catch` whose whole job is to keep going, which would
+ * swallow it. A timer's throw is an `uncaughtException`.
  */
 export function crash(error: unknown): void {
 	console.error("[devhub] invariant violated — stopping", failureStack(error));

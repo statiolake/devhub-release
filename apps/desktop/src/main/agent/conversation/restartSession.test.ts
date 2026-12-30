@@ -6,7 +6,6 @@
  * a second DevHub attaching to what the first left.
  */
 
-import { anAgentId } from "../../../model/ids.testKit.js";
 import { conversationWith } from "./ports.testKit.js";
 import {
 	hangUpHostGroup,
@@ -14,7 +13,7 @@ import {
 	spawnHostGroup,
 	noHostInPlace,
 } from "./hostGroups.testKit.js";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -22,11 +21,7 @@ import type { Transcript } from "../../../model/conversation.js";
 import { LocalRuntime } from "../../runtime/local.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import { hostOn } from "./conversationHost.js";
-import {
-	agentStateDirectory,
-	guiAgentCli,
-	hostSessionCommand,
-} from "./hostCommand.js";
+import { guiAgentCli, hostSessionCommand } from "./hostCommand.js";
 import { HostLink, type RestartedCli } from "./hostLink.js";
 import { startsAnotherHost, type HostStart } from "./hostStart.js";
 import { AgentProfile } from "../../../model/agentProfile.js";
@@ -35,8 +30,7 @@ import { NOTICE_WORDS } from "../../../model/noticeWords.js";
 import { idle, until } from "./conversation.testKit.js";
 import {
 	FAKE_AGENT,
-	scratchHome,
-	removeScratch,
+	scratchAgent,
 	FAKE_CLAUDE,
 	hostedCli,
 	hostedOn,
@@ -50,10 +44,8 @@ const SESSION = "00000000-0000-4000-8000-0000000000e5";
 
 afterEach(() => {
 	reapHostGroups();
-	removeScratch();
 });
 
-/** The conversation as a reader follows it: words, calls and DevHub's notices. */
 function lines(transcript: Transcript): string[] {
 	return transcript.entries.flatMap((entry) => {
 		switch (entry.kind) {
@@ -75,13 +67,7 @@ function lines(transcript: Transcript): string[] {
 
 describe("Restart session through a real host", () => {
 	it("stops the fake Claude mid-turn, starts it again on the same session under a quiet divider, and a new DevHub replays to the same", async () => {
-		const home = scratchHome("devhub-restart-");
-		const directory = agentStateDirectory(
-			home,
-			"0123456789ab",
-			anAgentId("00000000-0000-4000-8000-0000000000e4"),
-		);
-		mkdirSync(directory, { recursive: true });
+		const { directory } = scratchAgent("devhub-restart-");
 		const profile = FAKE_CLAUDE;
 		const command = hostedCli(directory, profile);
 		const hosted = (link: HostLink) => hostedOn(link, profile);
@@ -118,7 +104,7 @@ describe("Restart session through a real host", () => {
 		await conversation.restart();
 		const restarted = conversation.reading().transcript;
 		expect(restarted.session.sessionId).toBe(SESSION);
-		expect(restarted.state).toEqual({ phase: "ready", turn: "none" });
+		expect(restarted.state).toEqual({ kind: "ready", turn: "none" });
 		expect(lines(restarted)).toEqual([
 			"> Say one",
 			"< One.",
@@ -146,13 +132,7 @@ describe("Restart session through a real host", () => {
 	}, 30_000);
 
 	it("starts nothing when the profile is refused at the restart, says why, and the CLI that runs goes on", async () => {
-		const home = scratchHome("devhub-restart-");
-		const directory = agentStateDirectory(
-			home,
-			"0123456789ab",
-			anAgentId("00000000-0000-4000-8000-0000000000e6"),
-		);
-		mkdirSync(directory, { recursive: true });
+		const { directory } = scratchAgent("devhub-restart-");
 		const profile = {
 			kind: "claude",
 			command: "/bin/sh",
@@ -190,13 +170,7 @@ describe("Restart session through a real host", () => {
 		await conversation.stop();
 	}, 30_000);
 	it("starts the CLI under the next account's CLAUDE_CONFIG_DIR when the account moves: in a host of its own, the in-place restart keeping the old one", async () => {
-		const home = scratchHome("devhub-restart-");
-		const directory = agentStateDirectory(
-			home,
-			"0123456789ab",
-			anAgentId("00000000-0000-4000-8000-0000000000e7"),
-		);
-		mkdirSync(directory, { recursive: true });
+		const { home, directory } = scratchAgent("devhub-restart-");
 		const seen = join(home, "config-dirs.seen");
 		// The fake Claude, writing down the account its environment names.
 		const wrapper = join(home, "fake-claude.sh");
@@ -215,7 +189,6 @@ describe("Restart session through a real host", () => {
 			"claude",
 			"/bin/sh",
 		);
-		// What `ClaudeAccounts` says the Agent is on: a, then b once moved.
 		let account = "a";
 		const composed = (session?: readonly string[]): RestartedCli => ({
 			...guiAgentCli(
@@ -275,7 +248,6 @@ describe("Restart session through a real host", () => {
 			(transcript) => idle(transcript) && lines(transcript).includes("< One."),
 		);
 
-		// The account it was on is out: it is moved, and restarted.
 		account = "b";
 		await conversation.restart();
 		await until(conversation, (transcript) =>

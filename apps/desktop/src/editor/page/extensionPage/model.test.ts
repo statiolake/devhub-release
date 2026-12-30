@@ -168,7 +168,6 @@ describe("the page's keys", () => {
       expect(keys(s, [key]).effects).toEqual([
         { type: "action", name, item: { node: "files", row: "a" } },
       ]);
-    // `<Esc>` alone is refused: it leaves a field and a filter.
     expect(keys(s, ["<Esc>"]).effects).toEqual([]);
     expect(refusedActions(s)).toEqual(["leave（<Esc>）"]);
     const plain = page();
@@ -201,7 +200,6 @@ describe("the page's keys", () => {
     expect(keys(s, ["<Tab>"]).state.region).toBe("other");
     expect(keys(s, ["<Tab>", "<Tab>"]).state.region).toBe("files");
     expect(keys(s, ["<S-Tab>"]).state.region).toBe("other");
-    // A region that is gone leaves the keys to the one in its place.
     const later = keys(s, ["<Tab>"]).state;
     const bar = (id: string): PageNode => ({
       type: "toolbar",
@@ -396,7 +394,6 @@ describe("sections, menus, toolbars and g?", () => {
       { type: "action", name: "refresh", item: { node: "bar" } },
     ]);
     const second = keys(s, ["l"]).state;
-    // A disabled button does nothing.
     expect(keys(second, ["<CR>"]).beep).toBe(true);
     expect(keys(s, ["h"]).beep).toBe(true);
     expect(clickStrip(s, "bar", 0).effects).toHaveLength(1);
@@ -534,6 +531,7 @@ describe("forms, tables and splits", () => {
     // The button's key is the page's.
     expect(keys(s, ["<C-r>"]).effects).toHaveLength(1);
     expect(clickFormField(s, "opts", 2).effects).toEqual([change("on", true)]);
+    expect(clickFormField(s, "opts", 99).beep).toBe(true);
   });
 
   const table = (
@@ -656,7 +654,6 @@ describe("a code or diff view's keys", () => {
     expect(pageKey(inDiff.state, "i").effects).toEqual([
       { type: "view", region: "file", key: "i" },
     ]);
-    // Counts and `g` are the engine's, not the page's.
     const counted = pageKey(inDiff.state, "2");
     expect(counted.state.count).toBe("");
     expect(counted.effects).toEqual([

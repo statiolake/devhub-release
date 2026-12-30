@@ -1,10 +1,7 @@
 /**
  * The one way DevHub replaces a file, its own (`main/storage/jsonFile.ts`) or
  * the person's (`personFile.ts`), or makes a directory (`replaceDirectory`):
- * a temporary one beside it, renamed over it. A DevHub that dies in the middle
- * leaves a file as it was or the new one, never half of one, and what it left
- * of the write is removed at the first use of the file it was for
- * (`sweepStaged`).
+ * `docs/state-files.md`, "Writing".
  */
 
 import { isMissing, isProcessGone } from "./isMissing.js";
@@ -23,20 +20,17 @@ import { mkdir, open, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { failureText } from "./failure.js";
 
-/** The mode of every file DevHub keeps for itself. */
 export const PRIVATE_FILE = 0o600;
-/** The mode of a folder DevHub makes for one. */
 export const PRIVATE_FOLDER = 0o700;
 /** The same, as a shell and a person read it. */
 export const PRIVATE_FOLDER_MODE = `0${PRIVATE_FOLDER.toString(8)}`;
-/** Whether another login can do anything with what has this mode. */
 export const isOpenToOthers = (mode: number): boolean => (mode & 0o077) !== 0;
 
 /**
- * Where a write of `path` is staged: a name of its own for every write, so
- * that two of one file never share it, and one left by a DevHub that died is
- * never written into (its mode would be kept). It has the process in it, by
- * which one that is nobody's any more is known (`sweepStaged`).
+ * A name of its own for every write, so that two of one file never share it,
+ * and one left by a DevHub that died is never written into (its mode would be
+ * kept). It has the process in it, by which `sweepStaged` knows one that is
+ * nobody's any more.
  */
 function stagedPath(path: string): string {
   return `${path}.${String(process.pid)}.${randomBytes(4).toString("hex")}.tmp`;
@@ -67,12 +61,10 @@ export function leaveAsItIs(path: string): void {
   left.add(path);
 }
 
-/** Whether the file at `path` stays as it is (`leaveAsItIs`). */
 export function isLeftAsItIs(path: string): boolean {
   return left.has(path);
 }
 
-/** Remove a file of DevHub's own, if it is there and may go. */
 export function removeFile(path: string): void {
   if (!left.has(path)) rmSync(path, { force: true });
 }
@@ -80,9 +72,9 @@ export function removeFile(path: string): void {
 const swept = new Set<string>();
 
 /**
- * Remove what writes of `path` that never ended left beside it: those of a
- * process that is gone, and of this one file. Once in a run, before the file is
- * first read or written; one that cannot be removed is no reason not to.
+ * Remove what writes of `path` that never ended left beside it: of this one
+ * file, and of a process that is gone. Once in a run; one that cannot be
+ * removed is no reason not to read or write the file.
  */
 export function sweepStaged(path: string): void {
   if (swept.has(path)) return;
@@ -114,8 +106,7 @@ function isRunning(pid: number): boolean {
 }
 
 /**
- * Replace `path` with `contents`: written beside it, then renamed over it. On
- * disk when this returns; thrown when it could not be, the file as it was.
+ * On disk when this returns; thrown when it could not be, the file as it was.
  * `mode` is for a file that is not the person's alone.
  */
 export function writeFileAtomic(
@@ -180,22 +171,21 @@ export async function replaceFile(
   if (left.has(path)) return;
   sweepStaged(path);
   const staged = stagedPath(path);
+  const dropped = () => rm(staged, { recursive: true, force: true });
   try {
     await mkdir(dirname(path), { recursive: true, mode: PRIVATE_FOLDER });
     await fill(staged);
     if (wanted()) await rename(staged, path);
-    else await rm(staged, { recursive: true, force: true });
+    else await dropped();
   } catch (error: unknown) {
-    // The write's own failure is the one to say.
-    await rm(staged, { recursive: true, force: true }).catch(() => undefined);
+    await dropped().catch(() => undefined);
     throw error;
   }
 }
 
 /**
- * Make `directory` hold what `fill` puts in the staged one it is given, in
- * place of what was there: it is there whole or not at all. Answers what
- * `fill` does.
+ * Make `directory` hold what `fill` puts in the staged one it is given: it is
+ * there whole or not at all. Answers what `fill` does.
  */
 export async function replaceDirectory<T>(
   directory: string,

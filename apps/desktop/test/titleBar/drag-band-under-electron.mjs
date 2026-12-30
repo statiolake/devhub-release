@@ -1,24 +1,14 @@
 /**
- * The window's drag band stays the window's handle whatever its regions
- * hold: with every region's list scrolled, so that rows the region clips lie
- * over the band above it, the region Electron hit-tests a press against is
- * still the whole title bar (less its controls) with `shown`, and the band
- * over the Sidebar's column with `hidden`.
+ * With every region's list scrolled, rows the region clips lie over the drag
+ * band above it, and the band must stay the window's handle
+ * (`shell/window/Region.tsx` says what Electron does with them).
  *
- * Read off Electron itself, not off the DOM: a frameless window (so Electron
- * applies the page's drag regions, as it does to DevHub's `hiddenInset`
- * window on macOS) and Electron's own debugging aid,
- * `ELECTRON_DEBUG_DRAGGABLE_REGIONS`, which logs the hit-test region it
- * computed from what the renderer sent, after every change
- * ("N rect(s), bounds x,y wxh"). `run-under-electron.sh` sets it, with the
- * log in `ELECTRON_LOG_FILE`.
- *
- * Electron 44 counts a descendant's unclipped box where an `overflow` clips
- * it (electron/electron#55476), and `-webkit-app-region` is inherited: when a
- * region said `no-drag` on itself, every row of a scrolled list said it too,
- * over the title bar, and the window could not be moved by its bar (seen
- * after moving the window to another display, which lays the page out
- * again). This fails on that build.
+ * Read off Electron, not off the DOM: `ELECTRON_DEBUG_DRAGGABLE_REGIONS` (set
+ * by `run-under-electron.sh`, with the log in `ELECTRON_LOG_FILE`) logs the
+ * hit-test region it computed from what the renderer sent, after every change
+ * ("N rect(s), bounds x,y wxh"). The window is frameless, so that Electron
+ * applies the page's drag regions, as it does to DevHub's `hiddenInset` window
+ * on macOS.
  */
 
 import { runMain } from "../harness/suite.mjs";
@@ -38,7 +28,6 @@ const PAGE = fileURLToPath(
 const LOG = process.env.ELECTRON_LOG_FILE;
 const BAND = 32;
 
-/** Every hit-test region Electron logged, in order. */
 function updates() {
   const text = readFileSync(LOG, "utf8");
   return [
@@ -48,13 +37,10 @@ function updates() {
   ].map((m) => ({ update: Number(m[1]), rects: Number(m[2]), bounds: m[3] }));
 }
 
-/** How long the page and Electron's regions take to settle. */
 const SETTLE_MS = 800;
 
-/** A name far longer than the bar: cut with an ellipsis in its room. */
 const CUT = `Running: ${"pnpm exec vitest run --reporter=verbose ".repeat(12)}— devhub — DevHub`;
 
-/** The band's region with every list at its top, and again scrolled. */
 async function check(window, chrome, title) {
   window.setContentSize(1000, 600);
   await loadPage(
@@ -76,13 +62,12 @@ async function check(window, chrome, title) {
     `${chrome}: the band's region with nothing scrolled`,
   );
 
-  // Every list to its end: its first rows now lie, clipped, over the band.
   await window.webContents.executeJavaScript(
     `document.querySelectorAll('.drag-list').forEach((l) => { l.scrollTop = l.scrollHeight; }); 1`,
   );
   await sleep(300);
-  // And the page laid out again, as a move to another display does, so the
-  // renderer sends its regions again in the scrolled state.
+  // Laid out again, as a move to another display does, so the renderer sends
+  // its regions again in the scrolled state.
   window.setContentSize(1040, 600);
   await sleep(SETTLE_MS);
   const after = updates().at(-1);
@@ -107,10 +92,9 @@ async function check(window, chrome, title) {
 }
 
 /**
- * A cut title leaves the band as it is with a whole one: the name between the
- * controls is the handle's, cut or not (a name that took the pointer for a
- * tooltip once it was cut said `no-drag` over the whole room between the
- * buttons, and the window could not be moved by its title).
+ * A cut name has a tooltip, and must not say `no-drag` for it: it would say so
+ * over the whole room between the buttons, and the window could not be moved by
+ * its title.
  */
 async function checkCut(window, whole) {
   const cut = await check(window, "shown", CUT);

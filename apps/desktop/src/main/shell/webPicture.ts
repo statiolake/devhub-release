@@ -4,13 +4,12 @@ import { megabytes } from "../../model/amounts.js";
 import { failureText } from "../../model/failure.js";
 import { pictureKindOf } from "../../model/pictures.js";
 import { Refusal } from "../../model/refusal.js";
-import { withoutBrackets } from "../../model/webHost.js";
+import { isLocalName, withoutBrackets } from "../../model/webHost.js";
 
-/** The most that is read of one: a large photo, not a film. */
+/** A large photo, not a film. */
 const MAX_BYTES = 20 * 1024 * 1024;
 const TIMEOUT_MS = 30_000;
 
-/** What came of asking an address: a `Response` is one. */
 interface Answer {
 	readonly ok: boolean;
 	readonly status: number;
@@ -18,8 +17,8 @@ interface Answer {
 }
 
 /**
- * Asks `url`, and `follows` of each address the server leads on to: what that
- * throws is what came of it, and that address is not asked.
+ * `follows` is given each address the server leads on to. What it throws is
+ * what came of the asking, and that address is not asked.
  */
 type Ask = (
 	url: string,
@@ -46,17 +45,17 @@ for (const [net, prefix] of [
 ] as const)
 	INSIDE.addSubnet(net, prefix, "ipv6");
 
-/** Whether a URL's `hostname` is written as an address inside, or as this machine's name. */
+/** Whether it is written as an address inside, or as this machine's name. */
 function isInside(hostname: string): boolean {
+	if (isLocalName(hostname)) return true;
 	const host = withoutBrackets(hostname).replace(/\.$/u, "");
-	if (host === "localhost" || host.endsWith(".localhost")) return true;
 	const version = isIP(host);
 	return version !== 0 && INSIDE.check(host, version === 4 ? "ipv4" : "ipv6");
 }
 
 /**
- * Refuses to be led from `from` to `to`: off https, or inside from another
- * host. The person saw the address they pressed, not where its server leads.
+ * Refuses to be led off https, or inside from another host: the person saw the
+ * address they pressed, not where its server leads.
  */
 function mayLead(from: URL, to: string): void {
 	const next = URL.parse(to);
@@ -66,11 +65,11 @@ function mayLead(from: URL, to: string): void {
 	)
 		return;
 	throw new Refusal(
-		`${from.host} の画像を読み込みませんでした。転送先（${next?.origin ?? to}）が https でないか、このマシンや内部ネットワークのアドレスです。転送先の画像が必要なら、そのアドレスをブラウザで開いて保存してください。`,
+		`${from.host} の画像を読み込みませんでした。転送先（${next?.origin ?? to}）が https でないか、このマシンや内部ネットワークのアドレスです。転送先の画像が必要なら、その${SAVE_IT_THERE}`,
 	);
 }
 
-/** Asks by Electron's `net.request`: `net.fetch` follows where it is led without a word. */
+/** `net.fetch` follows where it is led without a word. */
 export function askWeb(net: Pick<Electron.Net, "request">): Ask {
 	return (url, signal, follows) =>
 		new Promise((resolve, reject) => {
@@ -110,7 +109,6 @@ export function askWeb(net: Pick<Electron.Net, "request">): Ask {
 		});
 }
 
-/** What `response`, asked of `host`, sends as it comes, until `signal`. */
 function bodyOf(
 	response: Electron.IncomingMessage,
 	signal: AbortSignal,
@@ -146,13 +144,12 @@ function bodyOf(
 	});
 }
 
-/** The way to the picture that DevHub does not read. */
 const SAVE_IT_THERE = "アドレスをブラウザで開いてそこから保存してください。";
 
 const notReadFrom = (host: string): string =>
 	`${host} の画像を読み込めませんでした`;
 
-/** The refusal of a picture that did not come from `host`, for `why`: another try may do. */
+/** Another try may do. */
 function notRead(host: string, why: string, cause?: unknown): Refusal {
 	return new Refusal(
 		`${notReadFrom(host)}（${why}）。もう一度試すか、${SAVE_IT_THERE}`,
@@ -162,9 +159,8 @@ function notRead(host: string, why: string, cause?: unknown): Refusal {
 }
 
 /**
- * The picture at `address`, for a Copy or a Save of one the person has asked
- * to see: over https wherever it leads (`mayLead`), and `ask` sends no
- * cookies. What it is, its bytes say.
+ * The picture the person has asked to see, for a Copy or a Save: over https
+ * wherever it leads, and with no cookies. What it is, its bytes say.
  */
 export async function readWebPicture(
 	ask: Ask,
@@ -204,7 +200,6 @@ export async function readWebPicture(
 	return { mediaType, bytes };
 }
 
-/** What `response` holds; one larger than `MAX_BYTES` is given up as it passes that. */
 async function wholeOf(response: Answer): Promise<Uint8Array> {
 	const parts: Uint8Array[] = [];
 	let size = 0;

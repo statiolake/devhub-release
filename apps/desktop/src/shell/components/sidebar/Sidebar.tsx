@@ -58,6 +58,7 @@ import { useChordKeys } from "../../ChordKeys";
 import { useSharedStructure } from "../../model/sharedStructure";
 import { useKeptScroll } from "./useKeptScroll";
 import { useReorder } from "./useReorder";
+import { TREE_ITEM } from "./treeItem";
 import { useTreeWalk } from "./useTreeWalk";
 import { useSidebarOverlay } from "./useSidebarOverlay";
 import { ORCHESTRATOR_IDENTITY, rowIdentity } from "./rowDescription";
@@ -78,13 +79,11 @@ export interface SidebarProps {
   readonly snapshot: AppSnapshotWire;
   /**
    * Whether the page may run a command, asked before a menu offers it: the
-   * phone's runs its own few (`model/phoneCommands.ts`). Absent: every one,
-   * as the window does.
+   * phone's runs its own few (`model/phoneCommands.ts`). Absent: every one.
    */
   readonly mayRun?: MayRun;
 }
 
-/** `workspace`'s part of the selection, `context`; `keyed`, the column's. */
 function rowSelection(
   context: ContextWire,
   workspace: WorkspaceWire,
@@ -110,7 +109,7 @@ function SidebarResizeHandle({
   onCommit,
 }: {
   readonly width: number;
-  /** The width the pointer asks for; null once it gave the drag up. */
+  /** Null: it gave the drag up. */
   readonly onPreview: (width: number | null) => void;
   readonly onCommit: (width: number) => void;
 }) {
@@ -152,19 +151,15 @@ function SidebarResizeHandle({
   );
 }
 
-/** A row's identity for the glide: the id its button walks the tree by. */
 function sidebarRowKey(row: HTMLElement): string | undefined {
   return (
-    row.querySelector<HTMLElement>("[data-tree-item-id]")?.dataset[
-      "treeItemId"
-    ] ?? undefined
+    row.querySelector<HTMLElement>(TREE_ITEM)?.dataset["treeItemId"] ??
+    undefined
   );
 }
 
 export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
-  // Each snapshot and status arrives as a new tree: what did not move is
-  // given back as the object the rows were last drawn with, so a memoised
-  // row whose Workspace did not change is not drawn again.
+  // So a memoised row whose Workspace did not change is not drawn again.
   const snapshot = useSharedStructure(published);
   const context = useContextOf(snapshot);
   // The keys are in the Sidebar: its selection is the current one.
@@ -190,22 +185,11 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
       ),
     [repositoryStatus],
   );
-  // Drawn in the order they arrive in. Worktrees sit under the repository
-  // they came from and everything else is by name, but that is decided once,
-  // in the projection (`model/workspaceOrder.ts`), so the rows on screen and
-  // the rows `Cmd+Q Cmd+N` steps through are the same rows in the same order.
-  //
-  // Scratch is one of them, drawn first, in the order main counts entries in
-  // (`sidebarWorkspaces`), so `Cmd+Q 0` and the row on top are the same row.
   const {
     scratch,
     orchestrator,
     rows: workspaces,
   } = useMemo(() => sidebarWorkspaces(snapshot), [snapshot]);
-  // What is under the Orchestrator row, and in which lane
-  // (`orchestratorLanes.ts`). A change of lane, or a new item, is drawn when
-  // the pointer is not in the middle of using the group
-  // (`useSettledArrangement`); every row's own content is live.
   const board = sidebar.board ?? EMPTY_BOARD;
   const selectRow = useSelectRow();
   const items = useMemo(
@@ -213,8 +197,8 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
     [snapshot, board],
   );
   const liveArrangement = useMemo(() => arrangementOf(items), [items]);
-  // Before the board's first reading every lane is a guess: it is drawn as
-  // soon as it comes, without a wait or a glide.
+  // Before the board's first reading every lane is a guess: it is drawn as soon
+  // as it comes, without a wait or a glide.
   const boardRead = board.revision > 0;
   const settled = useSettledArrangement(liveArrangement, boardRead);
   const groups = useMemo(() => {
@@ -224,8 +208,6 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
     });
     return groupByLane(drawnItems, (item) => item.lane);
   }, [items, settled.drawn]);
-  // What the group looks like, as one string: a change of it is the one
-  // cause the tree's rows glide for (`useGlide`'s `cause`).
   const groupShape = groups
     .map(
       (group) =>
@@ -233,15 +215,11 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
     )
     .join("|");
   const digits = useChordKeys()?.digits;
-  // A row that has finished closing leaves the snapshot at once, and stays on
-  // screen for its leaving, where it was: the rows below would otherwise jump
-  // up under the pointer. Only one that was closing: a snapshot replaced
-  // whole (a reload, a restore) plays no dozen exits.
+  // Only one that was closing: a snapshot replaced whole (a reload, a restore)
+  // plays no dozen exits.
   const rows = useLingering(workspaces, (one) => one.id, isClosing);
-  // The digit each live row answers to: `Cmd+Q 1` is the first workspace
-  // below Scratch, as main counts them. A row that is leaving is not counted,
-  // and rows past the ninth keep their folder. A row wears its digit only
-  // while the next key can be it (`ChordKeysWire.digits`).
+  // `select_entry_1` is the first workspace below Scratch, as main counts them:
+  // a row that is leaving is not counted.
   const liveDigits = useMemo(
     () =>
       new Map(
@@ -254,21 +232,13 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
   const workspaceTreeRef = useRef<HTMLUListElement>(null);
   const walk = useTreeWalk(workspaceTreeRef, context, snapshot, groupShape);
   const { focusSelected } = walk;
-  /**
-   * Escape: give the keyboard back.
-   *
-   * The way out of the chrome, and the counterpart of `focus_sidebar`. It is a
-   * request to main and not a `blur()` here, because the thing that should get
-   * the keyboard is usually a native workbench view this document cannot
-   * focus — `ShellWindow.focusSurface` is the one answer to where it goes, and
-   * writing a second one here is how the two would come to disagree.
-   */
+  /** A request to main, not a `blur()` here (`ipc/window.ts` says why). */
   const leaveSidebar = useCallback(() => {
     void shellBridge().focusSurface();
   }, []);
 
-  // Main's half of `focus_sidebar` has put the keyboard in this column; which
-  // row it lands on is known only here.
+  // Main has put the keyboard in this column; which row it lands on is known
+  // only here.
   useEffect(() => shellBridge().onFocusSidebar(focusSelected), [focusSelected]);
 
   // As the pointer has it while its edge is dragged; else main's.
@@ -288,10 +258,6 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
     [reportFailure],
   );
 
-  /**
-   * The row's context menu: a native menu over the window (`rowMenu.ts`), so
-   * nothing about it is state here — macOS keeps exactly one up.
-   */
   const openAgentMenu = useCallback(
     (agent: AgentWire, at: Point) => {
       openRowMenu(
@@ -345,8 +311,8 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
             ? {}
             : {
                 openGroup: (row: WorkspaceWire) => {
-                  // The command acts on the Workspace in view: the row's, once
-                  // it is. One that could not be shown is said by `dispatch`.
+                  // The command acts on the Workspace in view. One that could
+                  // not be shown is said by `dispatch`.
                   void dispatch(
                     goTo({ kind: "workspace", workspaceId: row.id }),
                   ).then((outcome) => {
@@ -372,43 +338,28 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
     ],
   );
 
-  // The width is the window layout's while it is dragged, so the Sidebar and
-  // every region beside it move in the same frame (`window/arrangement.tsx`).
   const previewResize = useCallback((width: number | null) => {
     previewLayout({ sidebarWidth: width });
   }, []);
   const resize = useCallback(
     (width: number) => {
       previewResize(width);
-      previewUntil("sidebarWidth", dispatch({ type: "resize_sidebar", width }));
+      previewUntil("sidebarWidth", dispatch({ kind: "resize_sidebar", width }));
     },
     [dispatch, previewResize],
   );
 
-  /**
-   * Rearranging the list by hand.
-   *
-   * One piece of state for the whole tree: only one row can be in the air.
-   * Where it may land is `model/workspaceOrder.ts`'s answer and not this
-   * component's — the same answer `Alt+↑` gets.
-   */
+  /** One for the whole tree: only one row can be in the air. */
   const reorder = useReorder(snapshot);
 
   /**
-   * Compact mode's floating Sidebar (`useSidebarOverlay.ts`): the rail grown
-   * to the full width over the content. While it floats — or lands as compact
-   * mode goes off — the pane is drawn as the docked column, and the docked
-   * column is the rail's arrangement with more of it shown (`tokens.css`): the
-   * same rows at the same heights, every mark at the rail's x. So nothing in
-   * it moves as it grows but its trailing edge, and it lands as exactly what
-   * it already is. The model's `collapsed` does not move for it.
+   * The model's `collapsed` does not move for the floating Sidebar: while it
+   * floats, or lands, the pane is drawn as the docked column.
    */
   const paneRef = useRef<HTMLElement>(null);
   const overlay = useSidebarOverlay(collapsed, paneRef, reorder.active);
 
   const drawnCollapsed = collapsed && overlay.phase === "closed";
-  // One list, scrolled once: where the person left it is kept as the rail
-  // grows into the card and back (`useKeptScroll.ts`).
   const scrollRegionRef = useRef<HTMLDivElement>(null);
   useKeptScroll(scrollRegionRef, drawnCollapsed ? "rail" : "column");
   const rowContext = useMemo<RowContextValue>(
@@ -442,7 +393,6 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
     ],
   );
 
-  /** A Workspace's row: Scratch's, the person's, and one in a lane. */
   const workspaceRow = (
     workspace: WorkspaceWire,
     key: string,
@@ -458,13 +408,8 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
     />
   );
 
-  // Rows that change place because the rows did — a lane change, a row
-  // dropped elsewhere, a Workspace or an Agent arriving above — glide there
-  // (240 ms, the standard curve), and what arrives rises in (`glide.ts`,
-  // docs/motion.md). Only a change of which rows there are, or their order,
-  // moves anything, and only such a commit is measured: the rail folding or
-  // a row renamed are drawn where they land, and a snapshot forces no
-  // layout.
+  // Only a change of which rows there are, or their order, is measured: a
+  // snapshot forces no layout.
   const rowOrder = workspaces
     .map(
       (workspace) =>
@@ -476,8 +421,8 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
     ".sidebar-row",
     sidebarRowKey,
     boardRead ? `${groupShape}\n${rowOrder}` : undefined,
-    // A row that changes lane passes over the rows between: it dips while
-    // it does. Its neighbours, moved a row or two, only glide.
+    // A row that changes lane passes over the rows between; its neighbours move
+    // a row or two.
     { dimBeyond: 64 },
   );
 
@@ -495,43 +440,29 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
         onBlur={(event) => {
           if (!staysIn(event.currentTarget, event)) setKeyed(false);
         }}
-        // Collapsed is drawn and never rendered differently: the same rows in the
-        // same order, with the words taken off. So the tree the arrows walk, the
-        // labels a screen reader reads and the roving tab stop are one set of
-        // markup in both states, and there is no second render path to keep in
-        // step with the first.
+        // Collapsed is the same rows in the same order, with the words taken
+        // off by the style: the tree the arrows walk and the labels a screen
+        // reader reads are one set of markup.
         data-collapsed={drawnCollapsed ? "true" : undefined}
-        // The rail grown over the content, retracting, or landing as compact
-        // mode goes off. See `sidebarPage.css` — the same pane, raised.
         data-overlay={overlay.phase === "closed" ? undefined : overlay.phase}
-        // The Agents' tree growing in out of the rail, or folding back into it.
-        // See `sidebarRail.css`, "The tree growing in".
         data-tree={overlay.tree}
         {...overlay.paneHandlers}
-        // A row chosen in the floating Sidebar does what a row does, and the
-        // card goes, the way a browser's tab bar folds away after a tab is
-        // picked.
         onClickCapture={(event) => {
           if (treeItemUnder(event.target) !== null) overlay.dismiss();
         }}
-        // A row is in the air, so the rows it may not land among are dimmed:
-        // the lit part of the list is the range. See `styles/reorder.css`.
+        // The rows it may not land among are dimmed (`styles/reorder.css`).
         data-reordering={reorder.active ? "true" : undefined}
         style={{ "--sidebar-width": `${renderedWidth}px` } as CSSProperties}
-        // Escape leaves the Sidebar, from anywhere in it: a row, the tree, the
-        // resize handle. One handler on the pane rather than one per control,
-        // because "the way out" is a fact about the pane. The row menu is a
-        // native menu (`rowMenu.ts`) and answers its own Escape before this
-        // page ever sees the key, so the key means one thing at a time.
+        // On the pane rather than per control: a row, the tree and the resize
+        // handle are all left by it. The row menu is a native menu
+        // (`rowMenu.ts`) and answers its own Escape before this page sees the
+        // key.
         onKeyDown={(event) => {
           if (!leavesBy(event)) return;
-          // The floating Sidebar goes first; the keyboard goes back with it.
           overlay.dismiss();
           leaveSidebar();
         }}
       >
-        {/* The Sidebar runs the full height of the window, so its own top strip
-          is where the window buttons live and where the window is dragged. */}
         <div
           ref={scrollRegionRef}
           className="sidebar-scroll-region"
@@ -546,8 +477,6 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
             aria-label="開いているワークスペース"
             {...walk.treeProps}
           >
-            {/* The Orchestrator first, above Scratch: the board and the agent
-                that coordinates the others. Walked like any row. */}
             <OrchestratorRow
               snapshot={snapshot}
               keyed={keyed}
@@ -582,25 +511,16 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
                   );
                 })}
             />
-            {/* Scratch first, as the tree's first row: it is a Workspace, so it
-                is walked, selected and focused the way every Workspace is. */}
             {workspaceRow(scratch, scratch.id, {
               chordDigit: digits?.includes(0) === true ? 0 : undefined,
               // An agent of the orchestrator's in Scratch is drawn under the
-              // Orchestrator row (`orchestratorItems`): this row lists the
-              // person's.
+              // Orchestrator row (`orchestratorItems`).
               side: scratch.agents.some(orchestratorsAgent) ? "own" : undefined,
             })}
-            {/* Between Scratch and the rest, as a row of the tree that is not
-                one: `role="none"` takes it out of the tree the arrows walk
-                (`treeContextButtons` only finds the rows' own buttons) and
-                leaves the heading and its buttons where they always were. */}
+            {/* Not a row: `role="none"` takes it out of the tree the arrows walk. */}
             <li role="none">
               <div className="sidebar-section-heading">
                 <h2>ワークスペース</h2>
-                {/* The two ways to start work, kept together at the trailing edge:
-                  open a workspace you have, or take an Issue and let DevHub make
-                  one. */}
                 <span className="sidebar-section-actions">
                   <IconButton
                     label={ASSIGN_AN_ISSUE}
@@ -613,10 +533,7 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
                       runCommandLine("open_issue_picker");
                     }}
                   >
-                    {/* An act, not a state: DevHub's own mark, the same one the
-                    Agent shortcut for opening an Issue wears. The Octicon a
-                    Workspace row shows is GitHub reporting on an Issue that
-                    exists, which this button's is not. */}
+                    {/* An act, not a state: the Octicon a Workspace row shows is GitHub reporting on an Issue that exists. */}
                     <Glyph name="openIssue" />
                   </IconButton>
                   <IconButton
@@ -635,10 +552,7 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
                 </span>
               </div>
             </li>
-            {/* `rows` and not the snapshot: the last Workspace to close still
-                has a ghost fading in its place, and swapping the whole list for
-                "No workspaces open" underneath it is exactly the jump the ghost
-                is there to prevent. */}
+            {/* `rows` and not the snapshot: "No workspaces open" under the last row's ghost would be the jump the ghost is there to prevent. */}
             {rows.length > 0 ? (
               rows.map(({ item: workspace, leaving }) =>
                 leaving ? (
@@ -648,9 +562,8 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
                     chordDigit: digits?.find(
                       (digit) => digit === liveDigits.get(workspace.id),
                     ),
-                    // A managed Workspace here holds an agent of the person's
-                    // (`holdsOwnAgents`): this row lists those, the
-                    // Orchestrator row's the managed ones.
+                    // One managed by the orchestrator is here for the person's
+                    // agents in it (`holdsOwnAgents`).
                     side: workspace.managed === true ? "own" : undefined,
                   })
                 ),
@@ -665,12 +578,7 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
           </ul>
         </div>
         <UsageLimits limits={usageLimits} />
-        {/* A rail has no width to set: it is exactly its glyph column, or — on a
-          window with no title bar — exactly what the traffic lights need. The
-          handle is absent rather than disabled, because a
-          disabled separator is a keyboard stop that answers nothing — and the
-          width it would set is still there, waiting, for when the Sidebar
-          comes back. */}
+        {/* Absent rather than disabled: a disabled separator is a keyboard stop that answers nothing. */}
         {collapsed || overlay.phase !== "closed" ? null : (
           <SidebarResizeHandle
             width={renderedWidth}
@@ -678,11 +586,6 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
             onCommit={resize}
           />
         )}
-        {/* One tooltip for the whole tree, decided here and drawn on a child of
-          the window. See `RowTooltip.tsx` — this view is 44px wide on a
-          collapsed rail, so a tooltip drawn in it is clipped by it, which is
-          the exact failure `title` was replaced to avoid. Where it goes is the
-          owner's and takes no argument from here: beside the row, always. */}
         <RowTooltip
           generation={overlay.generation}
           onLook={(workspaceId) => {

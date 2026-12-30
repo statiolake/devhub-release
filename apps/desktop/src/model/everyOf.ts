@@ -1,7 +1,6 @@
 /**
- * The list of every member of a union that is declared elsewhere, for what
- * has to walk it at run time: `everyOf<Role>()(["ui", ...])` does not compile
- * while it leaves one out. Pure, no import.
+ * For what has to walk at run time a union that is declared elsewhere:
+ * `everyOf<Role>()(["ui", ...])` does not compile while it leaves one out.
  */
 export const everyOf =
   <T extends string>() =>

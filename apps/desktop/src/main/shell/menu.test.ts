@@ -1,5 +1,3 @@
-/** DevHub's menu bar: what is on it, and when it is built again. */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppModel } from "../../model/appModel.js";
 import { groundOf } from "./chords.testKit.js";
@@ -99,7 +97,7 @@ function host() {
 	};
 }
 
-/** The application menu, which on a Mac is the first one on the bar. */
+/** The first menu on the bar. */
 function appMenuLabels(menu: FakeMenu | null): (string | undefined)[] {
 	return (menu?.items[0]?.submenu?.items ?? []).map((item) => item.label);
 }
@@ -114,7 +112,6 @@ beforeEach(() => {
 	applied = null;
 	awaiting = 0;
 	recentlyClosed = 0;
-	// Scratch alone, selected: a Workspace that does not close.
 	model = scratchModel();
 	commandsRun = [];
 	installMenu(host());
@@ -139,7 +136,6 @@ describe("the application menu's Settings and Developer Tools", () => {
 });
 
 describe("an item that is one of DevHub's commands", () => {
-	/** The commands of one menu, in its order. */
 	const rows = (menu: string) =>
 		(
 			applied?.items.find((item) => item.label === menu)?.submenu?.items ?? []
@@ -217,7 +213,6 @@ describe("Settings… while an extension waits on Install or Allow", () => {
 });
 
 describe("the Edit menu", () => {
-	/** The Edit menu of the bar DevHub built itself. */
 	function editItems() {
 		return (
 			applied?.items.find((item) => item.label === "編集")?.submenu?.items ?? []
@@ -247,9 +242,6 @@ describe("the Edit menu", () => {
 	});
 
 	it("registers none of the accelerators it shows", () => {
-		// A role draws its Mac shortcut next to the item, which is right — those
-		// keys work. Registering them would take them from every surface at
-		// once; `editingCommands.ts` answers them per surface instead.
 		for (const item of editItems()) {
 			if (item.type === "separator") continue;
 			expect(item.registerAccelerator).toBe(false);

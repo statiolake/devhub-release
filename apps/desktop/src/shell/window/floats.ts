@@ -1,36 +1,13 @@
 /**
- * The float layer: the one place of the document where everything that
- * floats out of a pane's frame is drawn (`docs/browser.md`, "Floats and
- * the pages").
- *
- * A browser tab's page is a native view of main's over the window's
- * document (`main/browser/tabViews.ts`), so nothing the document draws can
- * be seen over it. One rule keeps every float in sight: **while anything is
- * shown in this layer, every page on screen is a still of itself**
- * (`pageHost/browserPlaces.ts`), and live again once the layer is empty.
- * No list of floats, no measuring of where one is: being in the layer is
- * what makes a thing a float.
- *
- * What floats out of a frame: a menu, a popover, a hover, a sheet or a
- * picker (the modal layer), a dialog, the command line and what its
- * Editor's component hoists out of it (the completion menu, its details,
- * its hovers), an Editor window's own completion menu and what stands beside
- * it (`editorFloats`, `editor/monaco/load.ts`), the tooltip, a lightbox, the Editor's float and question,
- * the status bar's cards, a pane's drag, a site's question over its page.
- * Each is drawn here, portalled or appended; one drawn where its region
- * clips it (a conversation's menu inside its pane) is in its frame and is
- * no float of the window's. Two things are not in the layer, and say so
- * where they are: the notices, which stand beside the live pages
- * (`toasts/besidePages.ts`) and come into the layer only where the window
- * leaves them no room; and the floating Sidebar, which is a region and is
- * never moved (`ShellDocument.tsx` tells the pages while it is lifted).
+ * The float layer: the one place of the document where everything that floats
+ * out of a pane's frame is drawn, portalled or appended. While anything is
+ * shown in it, every browser page on screen is a still: being in the layer is
+ * what makes a thing a float (`docs/browser.md`, "Floats and the pages: one
+ * rule", which lists what floats, and what floats and is not in the layer).
  *
  * The layer is a box of no size at the window's top left, after the
  * document's root, that makes no stacking context: what is in it keeps its
- * tier in the document's one order (`tokens.css`, `--z-*`), and every rule
- * that draws a float at a float's tier is written for this layer
- * (`:where(#floats) …`, held by `floats.test.ts`), so a float drawn
- * anywhere else is not drawn as one at all.
+ * tier in the document's one order (`tokens.css`, `--z-*`).
  */
 
 import { hasNoArea } from "../../model/geometry";

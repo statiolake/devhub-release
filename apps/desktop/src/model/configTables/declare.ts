@@ -1,23 +1,22 @@
 /**
- * What `settings.toml` says, each key of it once (`docs/decisions/settings.md`).
+ * What `settings.toml` says, each key of it once
+ * (`docs/decisions/settings.md`).
  *
- * Each `[table]` and each list of things is a declaration in this folder, made
- * of what a table's key can be (`DeclaredKey`): one value (`setting`), a table of
- * keys, a table whose keys are names the person gives, a list of things, or
- * a value with a reader of its own. A declaration says what the value is, what
- * it is without the key, what it means and how its row reads. The rest derives
- * from it: the type (`ValuesOf`), the reading, the check of a save and the
- * writing (`fileValues.ts`), the keys refused by name (`retiredKeysOf`), the
- * entry `/devhub-config` gives Agents (`configReference.ts`) and the row in
- * the Settings window (`settings/SettingRow.tsx`). It is for DevHub's settings
- * what `editorSettings.ts` is for the Editor's.
+ * Each `[table]` and each list of things is a declaration in this folder. A
+ * declaration says what the value is, what it is without the key, what it means
+ * and how its row reads. The rest derives from it: the type (`ValuesOf`), the
+ * reading, the check of a save and the writing (`fileValues.ts`), the keys
+ * refused by name (`retiredKeysOf`), the entry `/devhub-config` gives Agents
+ * (`configReference.ts`) and the row in the Settings window
+ * (`settings/SettingRow.tsx`).
  *
- * What stays written by hand, in `config.ts`: the rules between two tables,
- * and what a part of the settings is where it is not what the file says.
+ * What stays written by hand, in `config.ts`: the rules between two tables, and
+ * what a part of the settings is where it is not what the file says.
  *
  * Pure: the Settings window reads the declarations too.
  */
 
+import { ok, refused, type Result } from "../result.js";
 import type { ValidationCode } from "../configError.js";
 import {
   checkValue,
@@ -31,22 +30,22 @@ import type { SecretUse } from "../secretUse.js";
 import type { TomlPath } from "../tomlPath.js";
 import { referencesIn } from "./secretReferences.js";
 
-/** How a key goes back to what DevHub ships. */
 export const BACK_TO_DEFAULT = "既定に戻すにはキーを消してください。";
 
-/** Why a value is refused. */
+/** What a permission does while its value cannot be read, `does` a sentence without its stop. */
+export const closedWhileUnread = (does: string): string =>
+  `読み取れないあいだは、${does}（DevHub の既定は使いません）。`;
+
 export interface ValueRefusal {
   readonly code: ValidationCode;
   /** Where in the value, for one part of it. */
   readonly at?: TomlPath;
-  /** What is said of this value: in whole sentences, in place of the code's own; a bare reason, after it (`diagnosticReason`). */
+  /** `ConfigDiagnostic.hint`. */
   readonly hint?: string;
 }
 
-/** A table of the file, or of the settings read of it. */
 export type TableOfValues = Readonly<Record<string, unknown>>;
 
-/** What a declaration says beside the schema, of a setting whose values are `V`. */
 export interface SettingFields<V> {
   /** The value without the key; absent: the key may be unset, and what that means is in `means` or the row's `help`. */
   readonly default?: V;
@@ -62,7 +61,6 @@ export interface SettingFields<V> {
   readonly means?: string;
   /** What its type is that the schema, `takes` and the row's `unit` do not say, after the type. */
   readonly typeNote?: string;
-  /** A value it may take, for the reference. */
   readonly example: V;
   /** True of this machine only (a path, a program): what the reference warns of when the file is copied. */
   readonly machine?: true;
@@ -79,18 +77,23 @@ export interface SettingFields<V> {
     | ((value: unknown, beside?: TableOfValues) => ValueRefusal);
   /** A list the file may give as its one entry alone: `in = "global"`. */
   readonly alone?: true;
-  /** What it takes, as its refusal says it (`takenSentence`): a noun phrase, where the schema says too little of it. */
+  /**
+   * What it takes, as its refusal says it: a noun phrase, where the schema says
+   * too little of it.
+   */
   readonly takes?: string;
-  /** Why a value the schema takes, at `path` in the file, is refused all the same: what no schema says. */
+  /**
+   * Why a value the schema takes, at `path` in the file, is refused all the
+   * same.
+   */
   rule?(value: V, path: TomlPath): ValueRefusal | undefined;
   /** What is kept of a value as written (undefined: as if the key were unset); absent: all of it. */
   kept?(value: V): V | undefined;
   /**
    * Set on a key whose value is a secret's reference, or a list of them: what
-   * the secret at `at` is for. It is what holds the value to a reference
-   * (`settingValueRefusal`), so a key that takes one says it here, and everything that
-   * goes over the settings' secrets finds it (`configSecrets.ts`,
-   * `main/secrets/migrate.ts`).
+   * the secret at `at` is for. It is what holds the value to a reference, so a
+   * key that takes one says it here, and everything that goes over the
+   * settings' secrets finds it.
    */
   secret?(at: SecretAt): SecretUse;
   /**
@@ -105,7 +108,6 @@ export interface SettingFields<V> {
   readonly row?: SettingRowWords;
 }
 
-/** Where the settings name a secret. */
 export interface SecretAt {
   readonly ref: string;
   readonly path: TomlPath;
@@ -114,11 +116,9 @@ export interface SecretAt {
 }
 
 /**
- * A key that opens something: its value lets someone other than the person
- * (an Agent, a program on another machine, another device) do more than the
- * least the key can mean. What is written there and cannot be read is read
- * as that least, never as the default, which may be more than the person
- * wrote (`PERMISSIONS`, `configPermissions.ts`).
+ * A key that opens something: its value lets someone other than the person (an
+ * Agent, a program on another machine, another device) do more than the least
+ * the key can mean (`PERMISSIONS`, `configPermissions.ts`).
  */
 export interface PermissionFields<V> {
   /**
@@ -140,7 +140,6 @@ export interface SettingRowWords {
   readonly name?: string;
   /** The sentence under the label, for what the label cannot say. */
   readonly help?: string;
-  /** What follows a number's field: `秒`. */
   readonly unit?: string;
   /** The least and the most a number's field takes, where the file takes more than anyone would type. */
   readonly least?: number;
@@ -167,28 +166,28 @@ export interface SettingRowWords {
   refused?(typed: string): string | undefined;
 }
 
-/** A declared setting: its schema, and what `SettingFields` says of it. */
 export type ConfigSetting = {
+  readonly kind: "setting";
   readonly schema: Schema;
 } & SettingFields<unknown>;
 
 /**
- * A key DevHub refuses by name: `removed`, why it went; `moved`, where what
- * it held is written now. Each is Japanese sentences, each ending in 「。」,
- * said once for every key of its kind (`retiredKeysSentences`); a function
- * is given the key's parts. In a table it stands where the key's declaration
- * was.
+ * A key DevHub refuses by name: `removed`, why it went; `moved`, where what it
+ * held is written now. Each is Japanese sentences, each ending in 「。」, said
+ * once for every key of its kind. In a table it stands where the key's
+ * declaration was.
  */
 export type RefusedKey =
-  | { readonly removed: string }
-  | { readonly moved: string | ((path: readonly string[]) => string) };
+  | { readonly kind: "removed"; readonly removed: string }
+  | {
+      readonly kind: "moved";
+      readonly moved: string | ((path: readonly string[]) => string);
+    };
 
-/** Whether what is declared of a key is that DevHub refuses it by name. */
 export function isRefusedKey(one: DeclaredKey | RefusedKey): one is RefusedKey {
-  return "removed" in one || "moved" in one;
+  return one.kind === "removed" || one.kind === "moved";
 }
 
-/** What a key of the file is. */
 export type DeclaredKey =
   | ConfigSetting
   | TableKeys
@@ -206,14 +205,13 @@ export interface Section {
   readonly note?: string;
 }
 
-/** A section whose values may be refused together, each of them taken alone. */
 interface RuledSection extends Section {
-  /** Why: a rule between keys of the table, or between entries. */
   rule?(values: never, path: TomlPath): ValueRefusal | undefined;
 }
 
 /** The keys of a table, in the order they are written. */
 export interface TableKeys extends RuledSection {
+  readonly kind: "table";
   readonly keys: Readonly<Record<string, DeclaredKey | RefusedKey>>;
   /** The table may be left out: the values have none then, and its rule asks nothing of it. */
   readonly optional?: true;
@@ -228,17 +226,18 @@ export interface SaidOfKey {
   readonly example?: unknown;
 }
 
-/** A table whose keys are names the person gives (`env`, `[themes.<name>]`), each of them what `each` is. */
+/** A table whose keys are names the person gives (`env`, `[themes.<name>]`). */
 export interface NamedKeys extends RuledSection, SaidOfKey {
+  readonly kind: "named";
   readonly each: DeclaredKey;
-  /** Why a name is refused. */
   named?(name: string): ValueRefusal | undefined;
   /** The values leave the table out where nothing is in it. */
   readonly unsaid?: Readonly<Record<string, never>>;
 }
 
-/** A list of things (`[[ssh.keys]]`), each of them what `entry` is. */
+/** A list of things (`[[ssh.keys]]`). */
 export interface Entries extends RuledSection {
+  readonly kind: "list";
   readonly entry: TableKeys | OwnValue<unknown>;
   /** What there is without the key; absent: nothing. */
   readonly default?: readonly unknown[];
@@ -248,6 +247,7 @@ export interface Entries extends RuledSection {
 
 /** A value whose keys hang on what it says, with a reader of its own. Unset without the key. */
 export interface OwnValue<V> extends SaidOfKey {
+  readonly kind: "own";
   /** What is written at `path`; throws the refusal (`fileValues.ts`, `refuse`). */
   read(written: unknown, path: TomlPath): V;
   // As methods, so that a declaration of one kind of value is a `DeclaredKey`.
@@ -263,7 +263,6 @@ export interface WrongAt {
   readonly refusal: ValueRefusal;
 }
 
-/** A `[table]` of the file's top level. */
 export interface ConfigTable extends TableKeys {
   readonly name: string;
 }
@@ -277,11 +276,10 @@ export type ConfigPart = (TableKeys | NamedKeys | Entries) & {
 export function setting<
   const S extends Schema,
   const F extends SettingFields<ValueOf<S>>,
->(schema: S, fields: F): { readonly schema: S } & F {
-  return { schema, ...fields };
+>(schema: S, fields: F): { readonly kind: "setting"; readonly schema: S } & F {
+  return { kind: "setting", schema, ...fields };
 }
 
-/** What a value declared as `D` is. */
 export type ValuesOf<D> = D extends { readonly schema: infer S }
   ? ValueOf<S>
   : D extends TableKeys
@@ -308,7 +306,6 @@ type MayBeUnset<D> = D extends { readonly unsaid: unknown }
       ? false
       : true;
 
-/** The keys of `K` that may be unset (`true`) or never are (`false`), its retired ones in neither. */
 type KeysOf<K, Unset extends boolean> = {
   [P in keyof K]: K[P] extends RefusedKey
     ? never
@@ -318,13 +315,13 @@ type KeysOf<K, Unset extends boolean> = {
 }[keyof K];
 
 /** The table's values, by key. One that may be unset is there only when it is set. */
-export type TableValues<T extends TableKeys> = {
+export type TableValues<T extends Pick<TableKeys, "keys">> = {
   readonly [K in KeysOf<T["keys"], false>]: ValuesOf<T["keys"][K]>;
 } & {
   readonly [K in KeysOf<T["keys"], true>]?: ValuesOf<T["keys"][K]>;
 };
 
-/** `table`, its values refused together by `rule`, which reads them as `table` declares them. */
+/** `table` with a `rule` that reads its values as `table` declares them. */
 export function ruled<const T extends TableKeys>(
   table: T,
   rule: (values: TableValues<T>, path: TomlPath) => ValueRefusal | undefined,
@@ -344,7 +341,7 @@ function keysOf(
   one: DeclaredKey | RefusedKey,
   at: KeyPath,
 ): readonly (readonly [KeyPath, ConfigSetting | RefusedKey])[] {
-  if ("schema" in one || isRefusedKey(one)) return [[at, one]];
+  if (one.kind === "setting" || isRefusedKey(one)) return [[at, one]];
   return partsOf(one).flatMap(([steps, inner]) =>
     keysOf(inner, [...at, ...steps]),
   );
@@ -354,10 +351,10 @@ function keysOf(
 export function partsOf(
   one: Exclude<DeclaredKey, ConfigSetting>,
 ): readonly (readonly [KeyPath, DeclaredKey | RefusedKey])[] {
-  if ("keys" in one)
+  if (one.kind === "table")
     return Object.entries(one.keys).map(([key, inner]) => [[key], inner]);
-  if ("each" in one) return [[[ANY_NAME], one.each]];
-  if ("entry" in one) return [[[ANY_ENTRY], one.entry]];
+  if (one.kind === "named") return [[[ANY_NAME], one.each]];
+  if (one.kind === "list") return [[[ANY_ENTRY], one.entry]];
   return one.keysSaid === undefined ? [] : [[[], one.keysSaid]];
 }
 
@@ -366,12 +363,12 @@ function rootOf(part: DeclaredKey): KeyPath {
   return "name" in part && typeof part.name === "string" ? [part.name] : [];
 }
 
-/** The settings `part` declares, each with its path in the file, without its retired keys. */
 export function settingsOf(
   part: DeclaredKey,
 ): readonly (readonly [KeyPath, ConfigSetting])[] {
   return keysOf(part, rootOf(part)).filter(
-    (entry): entry is readonly [KeyPath, ConfigSetting] => "schema" in entry[1],
+    (entry): entry is readonly [KeyPath, ConfigSetting] =>
+      entry[1].kind === "setting",
   );
 }
 
@@ -382,29 +379,27 @@ export function declaredAt(
 ): DeclaredKey | undefined {
   const [step, ...rest] = path;
   if (step === undefined) return one;
-  if ("keys" in one) {
+  if (one.kind === "table") {
     const inner = Object.hasOwn(one.keys, step) ? one.keys[step] : undefined;
     return inner === undefined || isRefusedKey(inner)
       ? undefined
       : declaredAt(inner, rest);
   }
-  if ("each" in one) return declaredAt(one.each, rest);
-  if ("entry" in one) return declaredAt(one.entry, rest);
-  return "keysSaid" in one && one.keysSaid !== undefined
+  if (one.kind === "named") return declaredAt(one.each, rest);
+  if (one.kind === "list") return declaredAt(one.entry, rest);
+  return one.kind === "own" && one.keysSaid !== undefined
     ? declaredAt(one.keysSaid, path)
     : undefined;
 }
 
-/** The keys of `part` DevHub refuses by name, each with its path in the file. */
 export function refusedKeysOf(
   part: DeclaredKey,
 ): readonly (readonly [KeyPath, RefusedKey])[] {
   return keysOf(part, rootOf(part)).flatMap(([path, one]) =>
-    "schema" in one ? [] : [[path, one] as const],
+    one.kind === "setting" ? [] : [[path, one] as const],
   );
 }
 
-/** `refusedKeysOf`, by the path in words: a `*` for any name or entry. */
 export function retiredKeysOf(part: DeclaredKey): Record<string, RefusedKey> {
   return Object.fromEntries(
     refusedKeysOf(part).map(([path, one]) => [
@@ -414,7 +409,6 @@ export function retiredKeysOf(part: DeclaredKey): Record<string, RefusedKey> {
   );
 }
 
-/** The settings of `part` that open something, each with its path in the file. */
 export function permissionsOf(
   part: DeclaredKey,
 ): readonly (readonly [KeyPath, PermissionFields<unknown>])[] {
@@ -437,23 +431,20 @@ export function eachKey(
   );
 }
 
-/** What `one` is without its key; undefined where it may be unset. */
 export function defaultOf(one: DeclaredKey): unknown {
-  if ("schema" in one) return one.default;
-  if ("keys" in one)
+  if (one.kind === "setting") return one.default;
+  if (one.kind === "table")
     return one.optional === true ? undefined : eachKey(one, defaultOf);
-  if ("each" in one) return one.unsaid === undefined ? {} : undefined;
-  return "entry" in one ? (one.default ?? []) : undefined;
+  if (one.kind === "named") return one.unsaid === undefined ? {} : undefined;
+  return one.kind === "list" ? (one.default ?? []) : undefined;
 }
 
-/** What `part` is in a file that does not have it. */
 export function defaultsOf<P extends TableKeys | NamedKeys | Entries>(
   part: P,
 ): ValuesOf<P> {
   return defaultOf(part) as ValuesOf<P>;
 }
 
-/** Why `setting` does not take `value`, at `path` in the file; undefined: it does. */
 export function settingValueRefusal(
   setting: ConfigSetting,
   value: unknown,
@@ -464,7 +455,7 @@ export function settingValueRefusal(
     return setting.required === undefined
       ? undefined
       : { code: "missing_required_field" };
-  if (!("error" in checkValue(setting.schema, value))) {
+  if (checkValue(setting.schema, value).kind === "ok") {
     const refusal =
       (setting.secret === undefined ? undefined : referencesIn(value, path)) ??
       setting.rule?.(value, path);
@@ -484,7 +475,6 @@ export function settingValueRefusal(
   };
 }
 
-/** What `setting` takes, whole: what is said of a value that is not one. */
 function takesSentence({ takes, schema }: ConfigSetting): string {
   return joined("書けるのは", takes ?? describeSchema(schema), "です。");
 }
@@ -494,7 +484,6 @@ export function shownSteps(steps: readonly string[]): string[] {
   return steps.map((step) => (step === ANY_NAME ? "<name>" : step));
 }
 
-/** The table `path` is, as the file heads it. */
 function headerOf(path: KeyPath): string {
   const named = (steps: KeyPath) => shownSteps(steps).join(".");
   return path.at(-1) === ANY_ENTRY
@@ -529,18 +518,18 @@ export function settledSetting(
   written: unknown,
   path: TomlPath = [],
   beside?: TableOfValues,
-): { readonly value: unknown } | { readonly refusal: ValueRefusal } {
+): Result<unknown, ValueRefusal> {
   const given =
     setting.alone === true && !Array.isArray(written) ? [written] : written;
   const checked = checkValue(setting.schema, given);
   const value =
-    "error" in checked
+    checked.kind === "refused"
       ? given
       : setting.kept === undefined
         ? checked.value
         : setting.kept(checked.value);
   const refusal = settingValueRefusal(setting, value, path, beside);
-  return refusal === undefined ? { value } : { refusal };
+  return refusal === undefined ? ok(value) : refused(refusal);
 }
 
 /** Whether an Agent can be sent `text`: it says something, and no NUL ends it early. */

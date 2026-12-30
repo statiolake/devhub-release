@@ -1,3 +1,4 @@
+import type { OngoingWork } from "./ongoingWork.js";
 import type { ModelContext } from "./modelContext.js";
 import type { AgentProfileKind } from "./agentProfile.js";
 import type { AgentFailure } from "./agentFailure.js";
@@ -11,10 +12,7 @@ import type { PromptCache } from "./usage.js";
 /** How a GUI Agent's last turn ended (`lastEnd`), whether another runs since or not. */
 export interface AgentLastTurn {
   readonly outcome: TurnOutcome;
-  /**
-   * What stopped it, while its conversation stands there (`stoppedAt`): a
-   * usage limit, no API credit left, or its program gone in the middle of it.
-   */
+  /** What stopped it, while its conversation stands there (`stoppedAt`). */
   readonly stopped?:
     | ({ readonly kind: "limit" } & AgentLimitStop)
     /** Of the turn that ended with `entry`: what is done about it is done once. */
@@ -22,15 +20,12 @@ export interface AgentLastTurn {
     | { readonly kind: "cut" };
 }
 
-/** Whether two readings say the same last turn. */
 export function sameLastTurn(
   a: AgentLastTurn | undefined,
   b: AgentLastTurn | undefined,
 ): boolean {
   const limits = [a, b].map((lastTurn) => limitStopOf({ lastTurn }));
-  const credits = [a, b].map((lastTurn) =>
-    lastTurn?.stopped?.kind === "credit" ? lastTurn.stopped.entry : undefined,
-  );
+  const credits = [a, b].map((lastTurn) => creditStopOf({ lastTurn }));
   return (
     a?.outcome === b?.outcome &&
     a?.stopped?.kind === b?.stopped?.kind &&
@@ -41,7 +36,6 @@ export function sameLastTurn(
   );
 }
 
-/** The usage limit an Agent stands stopped at, if it does. */
 export function limitStopOf({
   lastTurn,
 }: {
@@ -49,6 +43,13 @@ export function limitStopOf({
 }): AgentLimitStop | undefined {
   const stopped = lastTurn?.stopped;
   return stopped?.kind === "limit" ? stopped : undefined;
+}
+
+export function creditStopOf({
+  lastTurn,
+}: Parameters<typeof limitStopOf>[0]): EntryId | undefined {
+  const stopped = lastTurn?.stopped;
+  return stopped?.kind === "credit" ? stopped.entry : undefined;
 }
 
 /** The usage limit an Agent is held by now: it stands stopped there, and the limit has not reset. */
@@ -67,10 +68,10 @@ export function turnCut({
 }
 
 /**
- * A GUI Agent's conversation standing stopped at a usage limit
- * (`limitStop` in `conversationReadings.ts`): the stop's turn end, when the limit
- * resets, if anything says, whether it is over, as the conversation knows it
- * (`LimitResumer.limit`), and the failure's words.
+ * A GUI Agent's conversation standing stopped at a usage limit (`limitStop` in
+ * `conversationReadings.ts`). `resetsAt` is undefined where nothing says when
+ * the limit resets; `over` is as the conversation knows it
+ * (`LimitResumer.limit`).
  */
 export interface AgentLimitStop {
   readonly entry: EntryId;
@@ -97,11 +98,9 @@ export interface AgentLimitStop {
  */
 export interface AgentStop {
   readonly kind: "sign_in" | "failed" | "devhub";
-  /** What failed, in the provider's, the CLI's or DevHub's words. */
   readonly reason: Reason;
 }
 
-/** What stopped an agent of `cli`, in short: a report's title, and what its task waits on. */
 export function stopWords(
   kind: AgentStop["kind"],
   cli: AgentProfileKind,
@@ -126,22 +125,20 @@ export function stopWords(
  * failure).
  */
 export type AgentStanding = (
-  | { readonly at: "unread"; readonly stop?: AgentStop }
-  | { readonly at: "broken"; readonly stop: AgentStop }
+  | { readonly kind: "unread"; readonly stop?: AgentStop }
+  | { readonly kind: "broken"; readonly stop: AgentStop }
   | {
       /** With neither, by an MCP server's form. */
-      readonly at: "asked";
-      /** The permission prompt it waits on (`permissionAsk`). */
+      readonly kind: "asked";
       readonly permission?: PermissionAsk;
-      /** The question it asks through its CLI's question tool. */
       readonly question?: QuestionAsk;
       readonly turnFor?: TurnFor;
     }
-  | { readonly at: "changing" }
-  | { readonly at: "turn" | "going"; readonly turnFor?: TurnFor }
-  | { readonly at: "held" }
+  | { readonly kind: "changing" }
+  | { readonly kind: "turn" | "going"; readonly turnFor?: TurnFor }
+  | { readonly kind: "held" }
   | {
-      readonly at: "written" | "background" | "rest";
+      readonly kind: "written" | "background" | "rest";
       /** Its last turn failed, and nothing has gone on since. */
       readonly stop?: AgentStop;
     }
@@ -155,8 +152,8 @@ export type AgentStanding = (
 
 /**
  * What a turn is for, where that is not the Agent's work: `upkeep` of the
- * conversation (`isMaintenanceTurn`: a `/compact`, the CLI started again on
- * its session); or an answer to the Workspace's `group` chat (`isGroupTurn`).
+ * conversation (`isMaintenanceTurn`), or an answer to the Workspace's `group`
+ * chat (`isGroupTurn`).
  */
 export type TurnFor = "upkeep" | "group";
 
@@ -165,7 +162,7 @@ export function sameStanding(
   b: AgentStanding | undefined,
 ): boolean {
   return (
-    a?.at === b?.at &&
+    a?.kind === b?.kind &&
     a?.rereading === b?.rereading &&
     turnForOf(a) === turnForOf(b) &&
     permissionOf(a)?.request === permissionOf(b)?.request &&
@@ -183,7 +180,7 @@ function sameStop(a: AgentStop | undefined, b: AgentStop | undefined): boolean {
 export function turnForOf(
   standing: AgentStanding | undefined,
 ): TurnFor | undefined {
-  if (standing?.at === "changing" || standing?.rereading === true)
+  if (standing?.kind === "changing" || standing?.rereading === true)
     return "upkeep";
   return standing !== undefined && "turnFor" in standing
     ? standing.turnFor
@@ -193,13 +190,13 @@ export function turnForOf(
 export function permissionOf(
   standing: AgentStanding | undefined,
 ): PermissionAsk | undefined {
-  return standing?.at === "asked" ? standing.permission : undefined;
+  return standing?.kind === "asked" ? standing.permission : undefined;
 }
 
 export function questionOf(
   standing: AgentStanding | undefined,
 ): QuestionAsk | undefined {
-  return standing?.at === "asked" ? standing.question : undefined;
+  return standing?.kind === "asked" ? standing.question : undefined;
 }
 
 export function stopOf(
@@ -215,27 +212,26 @@ export function stopOf(
  * failure, which the model has rules of its own for. An Agent holds the last
  * one as it is (`Agent.observe`).
  */
-export interface AgentRoundReading {
+export interface AgentRoundReading
+  extends Pick<OngoingWork, "loop" | "goal" | "undelivered"> {
   /**
-   * What the Agent says it is doing, or nothing if it has not said.
-   *
-   * A reading, exactly like `status`: the round that took it carries it. A
-   * GUI Agent's conversation says it; a `custom` Agent's is the title its
-   * program gave its terminal.
+   * What the Agent says it is doing, or nothing if it has not said. A GUI
+   * Agent's conversation says it; a `custom` Agent's is the title its program
+   * gave its terminal.
    */
   readonly activity: string | undefined;
   /**
-   * A GUI Claude Agent's prompt cache, as its conversation last reported it;
-   * absent for an Agent with nothing to say about one.
+   * As its conversation last reported it; absent for an Agent with nothing to
+   * say about one.
    */
   readonly promptCache?: PromptCache | undefined;
   /** How its conversation stands; absent for an Agent in a terminal. */
   readonly standing?: AgentStanding;
-  /** Its idle CLI is stopped, the host waiting in its place; absent when running. */
+  /** No CLI is running: stopped as idle, or its program ended. */
   readonly asleep?: true;
   /**
-   * Which context a message sent to a GUI Agent now lands in
-   * (`modelContext` in `conversationReadings.ts`); absent for an Agent with none.
+   * The context a message sent now lands in (`modelContext` in
+   * `conversationReadings.ts`); absent for an Agent with none.
    */
   readonly modelContext?: ModelContext;
   /**
@@ -244,20 +240,11 @@ export interface AgentRoundReading {
    * where the CLI said it; absent until its first response.
    */
   readonly context?: { readonly tokens: number; readonly window?: number };
-  /** The model and effort a GUI Agent's session runs on (`sessionRuns`). */
   readonly runs?: SessionRuns;
-  /** How a GUI Agent's last turn ended, and what it stands stopped at. */
   readonly lastTurn?: AgentLastTurn | undefined;
-  /** What a GUI Agent goes on with by itself: its loop and its goal, each by its name (`ongoingWork`). */
-  readonly loop?: string;
-  readonly goal?: string;
-  /** How many messages wait to be delivered to it and end with it (`undeliveredOf`); absent: none. */
-  readonly undelivered?: number;
-  /** What DevHub is holding for this Agent, and why it has not gone yet. */
   readonly injection: AgentInjection;
 }
 
-/** Provider-free observation used for one atomic Agent reconciliation. */
 export interface AgentObservation extends AgentRoundReading {
   readonly agentId: AgentId;
   readonly status: AgentStatus;
@@ -266,10 +253,7 @@ export interface AgentObservation extends AgentRoundReading {
    * as the round keeps finding it, and gone the first round that does not.
    *
    * A GUI Agent's conversation can be unreadable or broken for many rounds
-   * running, so it cannot be a one-shot refusal that the next reading retires.
-   * Carried here, it is retired by the same rule — the next reading — because
-   * the next reading is simply the one that no longer says it. A terminal
-   * Agent's rounds never carry one.
+   * running; a terminal Agent's rounds never carry one.
    */
   readonly failure: AgentFailure | undefined;
 }
@@ -295,13 +279,9 @@ export interface AgentInjection {
    * into the status once this reaches it. Absent for an Agent with none.
    */
   readonly written?: number;
-  /**
-   * Since when DevHub's words have waited for it, not taken: written and
-   * silent, or held while it sat at its prompt and nothing was written
-   * (`ConversationFacts.silentSince`). Absent while nothing so waits.
-   */
+  /** `ConversationFacts.silentSince`; absent while none so waits. */
   readonly silentSince?: number;
-  /** When DevHub sends it its loop's words next (`ConversationFacts.loopAt`); absent while no loop runs. */
+  /** `ConversationFacts.loopAt`; absent while no loop runs. */
   readonly loopAt?: number;
 }
 
@@ -327,9 +307,8 @@ export function sameInjection(a: AgentInjection, b: AgentInjection): boolean {
 
 export const NO_INJECTION: AgentInjection = { queued: 0 };
 
-/** An Agent no round has read yet: what it asks is not known. */
 export const NOT_READ: AgentRoundReading = {
   activity: undefined,
-  standing: { at: "unread" },
+  standing: { kind: "unread" },
   injection: NO_INJECTION,
 };

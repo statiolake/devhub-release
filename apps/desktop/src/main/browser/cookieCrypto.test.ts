@@ -1,8 +1,4 @@
-/**
- * Chromium's cookie encryption, read: values made here the way Chromium
- * makes them (`os_crypt`), opened with the key that made them and refused
- * with any other.
- */
+/** Values made here the way Chromium makes them (`os_crypt`). */
 
 import { createCipheriv, createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
@@ -58,7 +54,6 @@ describe("a value", () => {
 		expect(
 			decryptCookieValue(encrypt("v11", keyring, "日本"), "x.com", 23, keys),
 		).toEqual({ ok: true, value: "日本" });
-		// Chromium once encrypted with an empty password; that key is tried last.
 		expect(
 			decryptCookieValue(encrypt("v11", empty, "e"), "x.com", 23, keys),
 		).toEqual({ ok: true, value: "e" });

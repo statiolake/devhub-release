@@ -4,19 +4,23 @@
  * first. What each verb answers is tested beside it (`verbs/`).
  */
 
-import { hushed } from "../../../model/console.testKit.js";
+import { idsIn } from "../../orchestrator/taskStore.testKit.js";
 import { nextMoment } from "../../../model/waiting.testKit.js";
 import {
 	escalationsShown,
 	taskWireOf,
 } from "../../orchestrator/boardWire.testKit.js";
-import { anAgentId, aWorkspaceId } from "../../../model/ids.testKit.js";
-import { taskId, escalationId } from "../../../model/orchestrationIds.js";
+import {
+	anAgentId,
+	aWorkspaceId,
+	anEscalationNumber,
+} from "../../../model/ids.testKit.js";
 import { escalationState } from "../../../model/escalations.js";
 import { itemAt, knownItem } from "../../../model/github.testKit.js";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { resetLifecycleForTests, shutdown } from "../../shell/lifecycle.js";
+import { resetLifecycleForTests } from "../../shell/lifecycle.js";
+import { holdShutdownIn } from "../../shell/lifecycle.testKit.js";
 import { VERB_CARDS, type CardedVerb } from "../../../model/verbCards.js";
 import { parseTellArguments, type TellCommand } from "./command.js";
 import { tellCaller } from "./caller.js";
@@ -43,9 +47,17 @@ describe("direct talk", () => {
 	it("in direct talk, refuses the orchestrator's acts on the agent and the agent's escalations, and no one else's", async () => {
 		const { service, ports } = orchestrated();
 		const task = ports.service.tasks.newTask({ title: "移行" });
-		ports.service.tasks.bindTask(task.id, anAgentId("aaaa1111-0000"));
-		ports.service.directTalk.setDirectTalk(anAgentId("aaaa1111-0000"), true);
-		const worker = parsePaneOrigin("local\tscratch-id\taaaa1111-0000");
+		ports.service.tasks.bindTask(
+			task.id,
+			anAgentId("aaaa1111-0000-4000-8000-000000000000"),
+		);
+		ports.service.directTalk.setDirectTalk(
+			anAgentId("aaaa1111-0000-4000-8000-000000000000"),
+			true,
+		);
+		const worker = parsePaneOrigin(
+			"local\tf0000000-0000-4000-8000-00000000005c\taaaa1111-0000-4000-8000-000000000000",
+		);
 		await expect(
 			viaSocket(
 				service,
@@ -88,7 +100,10 @@ describe("direct talk", () => {
 			),
 		).rejects.toThrow(/マスターと直接会話中です/u);
 		// Over: as ever.
-		ports.service.directTalk.setDirectTalk(anAgentId("aaaa1111-0000"), false);
+		ports.service.directTalk.setDirectTalk(
+			anAgentId("aaaa1111-0000-4000-8000-000000000000"),
+			false,
+		);
 		await nextMoment();
 		await viaSocket(
 			service,
@@ -101,7 +116,7 @@ describe("direct talk", () => {
 describe("the verbs that are the person's alone (their cards' `by`)", () => {
 	const AGENT = {
 		machine: THIS_MACHINE,
-		agentId: anAgentId("aaaa1111-0000"),
+		agentId: anAgentId("aaaa1111-0000-4000-8000-000000000000"),
 		workspaceId: undefined,
 	} as const;
 
@@ -132,7 +147,7 @@ describe("the verbs that are the person's alone (their cards' `by`)", () => {
 		const terminal = {
 			machine: THIS_MACHINE,
 			agentId: undefined,
-			workspaceId: aWorkspaceId("w1"),
+			workspaceId: aWorkspaceId("f0000000-0000-4000-8000-000000000001"),
 		};
 		const none = { kind: "none", reason: "外" } as const;
 		await service.run(askpass, { ...terminal, proof: { kind: "terminal" } });
@@ -155,7 +170,9 @@ describe("the verbs that are the person's alone (their cards' `by`)", () => {
 });
 
 describe("what gives a permission or answers for the person (VerbCard.gives)", () => {
-	const TERMINAL = parsePaneOrigin("local\tw1\tnone")!;
+	const TERMINAL = parsePaneOrigin(
+		"local\tf0000000-0000-4000-8000-000000000001\tnone",
+	)!;
 
 	const NOT_KNOWN = {
 		...TERMINAL,
@@ -225,7 +242,6 @@ describe("what gives a permission or answers for the person (VerbCard.gives)", (
 				access(["private", false], ["fill_logins", true]),
 				/ステータスバー右の許可の項目で行ってください.*許可を外す/u,
 			],
-			// Back to the settings may give one that was taken.
 			[
 				{ ...access(), settings: true } as TellCommand,
 				/ステータスバー右の許可の項目で行ってください/u,
@@ -303,14 +319,19 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 
 	function onDemand() {
 		const { service, ports } = setup();
-		ports.conversations.get("aaaa1111-0000")!.pending = [];
-		ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
+		ports.conversations.get("aaaa1111-0000-4000-8000-000000000000")!.pending =
+			[];
+		ports.service.leaderTurns.assign(
+			anAgentId("bbbb2222-0000-4000-8000-000000000000"),
+		);
 		const calls: string[] = [];
 		ports.readCard = (url) => {
 			calls.push(url);
 			return Promise.resolve();
 		};
-		ports.forks = { isFork: (id: string) => id === "handler-0000" };
+		ports.forks = {
+			isFork: (id: string) => id === "fade0001-0000-4000-8000-000000000000",
+		};
 		// A question is the person's own here: a leader raises none. Done and
 		// drop as a fork asks them.
 		const run = (args: string[]) =>
@@ -320,7 +341,9 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 				args[0] === "escalation" && args[1] === "new"
 					? undefined
 					: args[0] === "task" && (args[1] === "drop" || args[1] === "done")
-						? parsePaneOrigin("local\tscratch-id\thandler-0000")
+						? parsePaneOrigin(
+								"local\tf0000000-0000-4000-8000-00000000005c\tfade0001-0000-4000-8000-000000000000",
+							)
 						: coordinator,
 			);
 		return { service, ports, calls, run };
@@ -407,11 +430,13 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 		]);
 		// Its raiser gone (no caller), and the leader's turn that made the
 		// task over: the draft is shown at the next pass.
-		withAgent(ports, "bbbb2222-0000", { status: "idle" });
+		withAgent(ports, "bbbb2222-0000-4000-8000-000000000000", {
+			status: "idle",
+		});
 		ports.service.observe();
 		await nextMoment();
 		expect(
-			escalationState(ports.service.escalations.byId(escalationId(1))!),
+			escalationState(ports.store.escalationCalled(anEscalationNumber(1))),
 		).toBe("open");
 		const error = await run(gate).then(
 			() => undefined,
@@ -422,14 +447,17 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 		);
 		expect(error?.message).toContain("トークンのスコープ");
 		expect(error?.message).not.toContain("AAAAAAAAAAAAAAAAAAAAAAAA");
-		const cardsHold = () => taskWireOf(ports, taskId(1)).cardsHold;
+		const cardsHold = () =>
+			taskWireOf(ports, idsIn(ports.store).task(1)).cardsHold;
 		const said = () => {
 			expect(cardsHold()).toBe("カード未読");
 			// A notice is for a card that no task has.
 			expect([...ports.notices.keys()]).toEqual([]);
 			// One escalation shown per task: !1 keeps it.
 			expect(
-				escalationsShown(ports.service).filter((one) => one.taskId === 1),
+				escalationsShown(ports.service).filter(
+					(one) => one.taskId === idsIn(ports.store).task(1),
+				),
 			).toHaveLength(1);
 			expect(
 				escalationsShown(ports.service).filter(
@@ -437,7 +465,7 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 				),
 			).toEqual([]);
 			expect(
-				ports.service.escalations.byId(escalationId(1))?.question.markdown,
+				ports.store.escalationCalled(anEscalationNumber(1)).question.markdown,
 			).not.toContain(CARD);
 		};
 		said();
@@ -455,10 +483,15 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 	});
 
 	it("reads the unread card for an agent's gate and makes the gate at once", async () => {
-		const agent = parsePaneOrigin("local\tscratch-id\tbbbb2222-0000");
+		const agent = parsePaneOrigin(
+			"local\tf0000000-0000-4000-8000-00000000005c\tbbbb2222-0000-4000-8000-000000000000",
+		);
 		const ports = new FakePorts();
-		ports.conversations.get("aaaa1111-0000")!.pending = [];
-		ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
+		ports.conversations.get("aaaa1111-0000-4000-8000-000000000000")!.pending =
+			[];
+		ports.service.leaderTurns.assign(
+			anAgentId("bbbb2222-0000-4000-8000-000000000000"),
+		);
 		const calls: string[] = [];
 		ports.readCard = (url) => {
 			calls.push(url);
@@ -512,7 +545,6 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 	it("a fork drops a task with an Issue whoever is assigned, and reads no card for it: a drop is about the task, not a reading", async () => {
 		const { ports, calls, run } = onDemand();
 		ports.items = [];
-		// The card is read while the task is made: the read must not adopt it.
 		await run(["task", "new", "--title", "API", "--issue", CARD]);
 		ports.readCard = (url) => {
 			calls.push(url);
@@ -565,21 +597,6 @@ describe("devhub --tell while DevHub quits", () => {
 		vi.restoreAllMocks();
 	});
 
-	/** DevHub held in its shutdown's first step (`shell/lifecycle.ts`). */
-	const quit = () => {
-		hushed("log");
-		void shutdown(
-			{
-				stopping: [{ name: "held", run: () => new Promise(() => undefined) }],
-				stopped: [],
-			},
-			{
-				deadlineMs: 60_000,
-				clock: { after: () => () => undefined },
-			},
-		);
-	};
-
 	it("refuses a change whose cards GitHub gave only after the quit began", async () => {
 		const { service, ports } = setup();
 		const issue = "https://github.com/acme/app/issues/42";
@@ -587,7 +604,7 @@ describe("devhub --tell while DevHub quits", () => {
 		ports.readCard = (url) => {
 			read += 1;
 			readBlocked(ports, url);
-			quit();
+			holdShutdownIn("stopping");
 			return Promise.resolve();
 		};
 		const parsed = parseTellArguments([
@@ -608,7 +625,7 @@ describe("devhub --tell while DevHub quits", () => {
 
 	it("refuses a change, saying why, and still answers a reading", async () => {
 		const { service } = setup();
-		quit();
+		holdShutdownIn("stopping");
 		const parsed = parseTellArguments(["task", "new", "--title", "A"]);
 		if (parsed.kind !== "tell") throw new Error(JSON.stringify(parsed));
 		await expect(service.run(parsed.command, undefined)).rejects.toThrow(

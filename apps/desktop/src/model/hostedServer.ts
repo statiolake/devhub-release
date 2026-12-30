@@ -1,3 +1,4 @@
+import type { ExtensionKey } from "./page.js";
 import type { JsonObject } from "./jsonValue.js";
 import type { LspClientFeature } from "./languageServerTable.js";
 import type { SettingsTree } from "./workspaceSettings.js";
@@ -11,64 +12,47 @@ export interface HostedServer {
   readonly name: string;
   readonly source:
     | { readonly kind: "settings" }
-    | { readonly kind: "part"; readonly repository: string };
+    | { readonly kind: "part"; readonly repository: ExtensionKey };
   /** The argv; the program is resolved where the host runs. */
   readonly command: readonly string[];
   /** Monaco language ids; `"*"` takes every language. */
   readonly languages: readonly string[];
-  /**
-   * The nearest ancestor holding one is the root; none: the Workspace's
-   * folder. A marker with `*`, `?`, `[` or `{` is a glob matched against
-   * each directory's entries (`*.csproj`).
-   */
   readonly rootMarkers: readonly string[];
   /** Started only under a root marker: no Workspace folder to fall back on. */
   readonly rootRequired: boolean;
   /** The features never asked of it: not advertised, nor requested, nor registered. */
   readonly disable: readonly LspClientFeature[];
   /**
-   * Its defaults (a part's `servers[].settings`; `{}` for a settings
-   * server), under `HostConfiguration.workspaceSettings`;
-   * together they answer `workspace/configuration`.
+   * Its defaults (a part's `servers[].settings`), the layer under
+   * `HostConfiguration.workspaceSettings`.
    */
   readonly settings: SettingsTree;
   /**
-   * Its `initializationOptions`' defaults (a part's
-   * `servers[].initializationOptions`; `{}` for a settings server): the
-   * lowest layer of `initOptionsSection`, or all of them without one.
+   * A part's `servers[].initializationOptions`: the lowest layer of
+   * `initOptionsSection`, or all of them without one.
    */
   readonly initOptions: JsonObject;
   /**
-   * The section of the settings tree the server takes
-   * as its `initializationOptions`, over `initOptions`
-   * (`init_options_section`; a part's `initOptionsSection`): `""` the whole
-   * tree, absent none.
+   * The section of the settings tree the server takes as its
+   * `initializationOptions`: `""` the whole tree, absent none.
    */
   readonly initOptionsSection?: string;
-  /**
-   * Set on top of the host's environment for this server: a `${node}`
-   * command's Node (`NodeProgram.environment`, Electron's
-   * `ELECTRON_RUN_AS_NODE` on this Mac).
-   */
+  /** Set on top of the host's environment for this server alone. */
   readonly env?: { readonly [name: string]: string };
   /**
-   * Why this server cannot run here, said by main: a settings server whose
-   * `package` could not be installed or delivered (`main/languageServers/`,
-   * the package, target and what failed). The host never starts it and
-   * shows it `failed` with this.
+   * Why this server cannot run here: its package could not be installed or
+   * delivered. The host never starts it and shows it `failed` with this.
    */
   readonly unavailable?: string;
   /**
    * The Workspace's folder is not trusted, so nothing that can run its code
-   * starts there: why, and what starts it. The host does not start it
-   * (`untrusted` for its documents); main sends the servers again
-   * (`host/servers`) when the trust changes.
+   * starts there: why, and what starts it. The host does not start it, and its
+   * documents are `untrusted`.
    */
   readonly untrusted?: string;
   /**
-   * Main is installing its package (`main/languageServers/`): what and
-   * since when. The host does not start it; main sends the servers again
-   * (`host/servers`) once the install has ended, either way.
+   * What of its package main is installing, and since when: the host does not
+   * start it meanwhile.
    */
   readonly installing?: string;
   /**
@@ -88,26 +72,20 @@ export interface HostedServer {
    */
   readonly extensionWords?: readonly string[];
   /**
-   * A part's server: the boolean setting that gates its serving, by its
-   * full key (`<extension>.<setting>`, from the manifest's `enabledBy`).
-   * The page resolves it for each document (global, the document's
-   * language, the buffer) and withholds the documents where it is
-   * `false` (`doc/open`'s `withheld`, `doc/withheld`); the host serves a
-   * document only to the servers not withheld from it.
+   * The boolean setting that gates its serving (the manifest's `enabledBy`), by
+   * its full key, `<extension>.<setting>`.
    */
   readonly enabledBy?: string;
   /**
-   * A part's server: the command its word in the Editor's status bar
-   * runs when clicked, as a binding names it (`ext:<owner/repo>:<id>`,
-   * from the manifest's `statusCommand`).
+   * The manifest's `statusCommand`, as a binding names it
+   * (`ext:<owner/repo>:<id>`).
    */
   readonly statusCommand?: string;
   /**
-   * A part's server: the extension (`owner/repo`) whose page a click on
-   * its word opens in a card over the status bar, from the manifest's
-   * `statusPage`. Never with `statusCommand`.
+   * The extension (`owner/repo`) whose page the manifest's `statusPage` opens.
+   * Never with `statusCommand`.
    */
-  readonly statusPage?: string;
+  readonly statusPage?: ExtensionKey;
   /**
    * The words of `command` that named `${root}` (a part's), by index:
    * each is judged as a program would be, at the start too.

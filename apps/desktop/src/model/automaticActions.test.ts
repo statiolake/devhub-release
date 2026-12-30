@@ -83,7 +83,6 @@ describe("automatic actions", () => {
       "address_review_comments",
     ]);
     expect(fired(automatic, agent(pr(2), on))).toEqual([]);
-    // Switched off and on again while it still holds: once more.
     expect(fired(automatic, agent(pr(2), []))).toEqual([]);
     expect(fired(automatic, agent(pr(2), on))).toEqual([
       "address_review_comments",
@@ -117,7 +116,6 @@ describe("automatic actions", () => {
     expect(fired(automatic, agent(pr(0, "failing"), on))).toEqual([]);
     expect(fired(automatic, agent(pr(0, "pending"), on))).toEqual([]);
     expect(fired(automatic, agent(pr(0, "failing"), on))).toEqual(["fix_ci"]);
-    // Another pull request failing is another failure.
     expect(fired(automatic, agent(pr(0, "failing", 8), on))).toEqual([
       "fix_ci",
     ]);
@@ -154,8 +152,6 @@ describe("automatic actions", () => {
       "address_review_comments",
     ]);
     automatic.observe([], ACTIONS);
-    // Back under the same id with the box ticked and the condition holding:
-    // seen anew, so it fires once.
     automatic.observe([], ACTIONS);
     expect(fired(automatic, agent(pr(2), on))).toEqual([
       "address_review_comments",

@@ -1,9 +1,8 @@
 /**
- * One window's signature help: the core's `SignaturePopup` over the
- * buffer's language servers and the page's float. Keys are never held for
- * it. An answer that comes after a newer ask, after `close` or from a
- * request the window's text has moved on from is dropped (the newer ask
- * replaces it); a server's error is said as completion's is.
+ * One window's signature help: the core's `SignaturePopup` over the buffer's
+ * language servers and the page's float. An answer that comes after a newer
+ * ask, after `close` or from a request the window's text has moved on from is
+ * dropped.
  */
 
 import type { ServerFailures } from "./serverFailures";
@@ -19,11 +18,11 @@ import type { Pos } from "../core/types";
 export function windowSignature(options: {
   features: LanguageFeatures;
   floats: Floats;
-  /** The buffer's language id (the label's fence). */
+  /** The buffer's: the label is drawn as a code block of it. */
   language(): string;
-  /** The primary cursor. */
+  /** The primary's place. */
   cursor(): Pos;
-  /** That there is no help, asked for: at the cursor (`PageFloat.sayAtCursor`). */
+  /** Says, at the cursor, that there is no help. */
   report(text: string): void;
   failures: ServerFailures;
 }): SignaturePopup {

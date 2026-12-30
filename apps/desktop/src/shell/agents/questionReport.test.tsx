@@ -1,14 +1,9 @@
 // @vitest-environment jsdom
 
-/**
- * A question as the board draws it: by the conversation's renderer, its
- * pictures, its links and what DevHub recorded about it.
- */
-
+import type { NodeRef } from "../../model/plan";
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import { lessMotion } from "../motion.testKit";
 import type { AgentId } from "../../model/ids";
-import { taskId, troubleId, escalationId } from "../../model/orchestrationIds";
 import {
   withQuestions,
   tasksIn,
@@ -31,7 +26,15 @@ import type {
 import { AgentsValueProvider } from "./AgentsContext";
 import { askingTask, questionWire } from "./task.fixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
-import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
+import {
+  anAgentId,
+  anEscalationId,
+  aTaskId,
+  aTroubleId,
+  aTroubleNumber,
+  aWorkspaceId,
+  aNode,
+} from "../../model/ids.testKit";
 import { workspaceRoot } from "../../model/location";
 import { taskFolders } from "../../ipc/taskPlaces";
 import { agentsValue, mainHasSaid } from "./agents.fixture";
@@ -53,12 +56,12 @@ import {
   reportFailure,
   resolveEscalationPaths,
   showContextMenu,
+  openPopover,
 } from "./orchestratorBoard.testKit";
-import { openPopover } from "./orchestratorBoard.testKit";
 import { bareSnapshot } from "../snapshot.fixture";
 import { openAt } from "../../ipc/appShell.testKit";
 
-/** Every element measures 900 by 700, until restored. */
+/** Until restored. */
 const drawnAt900By700 = () =>
   vi
     .spyOn(HTMLElement.prototype, "getBoundingClientRect")
@@ -83,8 +86,8 @@ describe("a question's pictures", () => {
           ...tasksIn(BOARD, "answer")[0]!,
           escalations: [
             questionWire({
-              id: escalationId(1),
-              taskId: taskId(1),
+              id: anEscalationId(1),
+              taskId: aTaskId(1),
               question: { markdown, at: NOW },
             }),
           ],
@@ -143,7 +146,6 @@ describe("a question's pictures", () => {
     expect(first(one.agents)).toBe("/w/two");
     expect(first([...one.agents, member(anAgentId("b2"))])).toBe("/w/one");
     expect(first([])).toBe("/orch");
-    // Another machine's folder is no folder here.
     expect(first([...one.agents, member(anAgentId("c3"))])).toBe("/w/two");
     expect(first([member(anAgentId("c3"))])).toBe("/orch");
   });
@@ -166,21 +168,20 @@ describe("a question, drawn as the conversation draws a message", () => {
     "",
     `![backoff.png](<${ESC}/a2-backoff.png>)`,
   ].join("\n");
-  const TASK = askingTask(taskId(9), {
+  const TASK = askingTask(aTaskId(9), {
     title: "ログインの retry 方針",
     agents: [
       aTaskAgentWire({
         agentId: anAgentId("a1"),
         name: "login-fix",
-        live: true, // Its worktree: a path is looked for there first, then in its
-        // Workspace's folder.
+        live: true, // Its worktree, which is not its Workspace's folder.
         folder: "/w/wt",
       }),
     ],
     escalations: [
       questionWire({
-        id: escalationId(9),
-        taskId: taskId(9),
+        id: anEscalationId(9),
+        taskId: aTaskId(9),
         question: { markdown, at: NOW },
       }),
     ],
@@ -192,7 +193,9 @@ describe("a question, drawn as the conversation draws a message", () => {
     FILES[`${ESC}/a2-backoff.png`] = new Uint8Array([137, 80, 78, 71]);
     lessMotion();
     mount(withQuestions(BOARD, [TASK]), WORKSPACES);
-    openFull(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
+    openFull(
+      document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(9)}"]`)!,
+    );
     return document.querySelector<HTMLElement>(".orchestrator-thread")!;
   }
 
@@ -201,12 +204,13 @@ describe("a question, drawn as the conversation draws a message", () => {
     FILES[`${ESC}/a2-backoff.png`] = new Uint8Array([137, 80, 78, 71]);
     lessMotion();
     const dispatch = mount(withQuestions(BOARD, [TASK]), WORKSPACES);
-    const node = document.querySelector<HTMLElement>('[data-task-id="9"]')!;
+    const node = document.querySelector<HTMLElement>(
+      `[data-task-id="${aTaskId(9)}"]`,
+    )!;
     fireEvent.click(node);
     const popover = () => openPopover();
     const before = openPopover();
     expect(before).not.toBeNull();
-    // A picture placed in the body, drawn in place once its bytes are read.
     const thumbnail = await waitFor(() => {
       const found = before!.querySelector<HTMLElement>(
         ".conversation-diagram-picture",
@@ -236,14 +240,12 @@ describe("a question, drawn as the conversation draws a message", () => {
         fireEvent.mouseUp(target);
         fireEvent.click(target);
         if (close === "image") {
-          // A click on the picture sizes it; Esc then closes it.
           expect(
             document.querySelector(".conversation-lightbox-dialog"),
           ).not.toBeNull();
           fireEvent.keyDown(dialog, { key: "Escape" });
         }
         expect(document.querySelector(".conversation-lightbox")).toBeNull();
-        // The same popover, on the same node; nothing under it was told.
         expect(popover()).toBe(before);
         expect(before).toBeInTheDocument();
         expect(dispatch).not.toHaveBeenCalled();
@@ -252,7 +254,6 @@ describe("a question, drawn as the conversation draws a message", () => {
     } finally {
       document.removeEventListener("click", clicked);
     }
-    // A press outside it, with no picture open, still closes it.
     fireEvent.pointerDown(boardSection());
     expect(popover()).toBeNull();
   });
@@ -264,7 +265,7 @@ describe("a question, drawn as the conversation draws a message", () => {
       render(
         <AgentsValueProvider
           value={agentsValue({
-            board: withQuestions(BOARD, [TASK, askingTask(taskId(2))]),
+            board: withQuestions(BOARD, [TASK, askingTask(aTaskId(2))]),
             dispatch: vi.fn().mockResolvedValue(undefined),
             reportFailure,
           })}
@@ -274,19 +275,26 @@ describe("a question, drawn as the conversation draws a message", () => {
           />
         </AgentsValueProvider>,
       );
-      // The bold edge is drawn for `aria-expanded="true"` (orchestrator.css):
-      // an escalated node alone has none.
+      // `orchestrator.css` draws the bold edge for it.
       const emphasized = () =>
         [...document.querySelectorAll("[data-task-id]")]
           .filter((one) => one.getAttribute("aria-expanded") === "true")
           .map((one) => one.getAttribute("data-task-id"));
-      expect(document.querySelector('[data-task-id="2"]')).not.toBeNull();
+      expect(
+        document.querySelector(`[data-task-id="${aTaskId(2)}"]`),
+      ).not.toBeNull();
       expect(emphasized()).toEqual([]);
-      fireEvent.click(document.querySelector('[data-task-id="9"]')!);
+      fireEvent.click(
+        document.querySelector(`[data-task-id="${aTaskId(9)}"]`)!,
+      );
       expect(emphasized()).toEqual(["9"]);
-      fireEvent.click(document.querySelector('[data-task-id="9"]')!);
+      fireEvent.click(
+        document.querySelector(`[data-task-id="${aTaskId(9)}"]`)!,
+      );
       expect(emphasized()).toEqual([]);
-      fireEvent.click(document.querySelector('[data-task-id="2"]')!);
+      fireEvent.click(
+        document.querySelector(`[data-task-id="${aTaskId(2)}"]`)!,
+      );
       expect(emphasized()).toEqual(["2"]);
     } finally {
       rect.mockRestore();
@@ -308,17 +316,17 @@ describe("a question, drawn as the conversation draws a message", () => {
         />
       </AgentsValueProvider>
     );
-    // jsdom lays nothing out: give the pane a size, as a window has.
     const rect = drawnAt900By700();
     const { rerender } = render(view(withQuestions(BOARD, [TASK])));
-    fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
+    fireEvent.click(
+      document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(9)}"]`)!,
+    );
     const popover = openPopover()!;
     const field = popover.querySelector<HTMLTextAreaElement>("textarea")!;
     field.focus();
     fireEvent.change(field, { target: { value: "途中まで書いた答え" } });
-    // New asking tasks arrive (a poll, a new escalation): the diagram grows.
     const more = [2, 3, 4, 5].map((id) =>
-      askingTask(taskId(id), { title: `別件 ${String(id)}` }),
+      askingTask(aTaskId(id), { title: `別件 ${String(id)}` }),
     );
     rerender(view(withQuestions(BOARD, [...more, TASK])));
     const after = openPopover();
@@ -346,11 +354,12 @@ describe("a question, drawn as the conversation draws a message", () => {
     );
     const { rerender } = render(
       view(
-        askingTask(taskId(9), {
+        askingTask(aTaskId(9), {
           escalations: [],
           troubles: [
             {
-              id: troubleId(3),
+              id: aTroubleId(3),
+              number: aTroubleNumber(3),
               title: "止まった",
               markdown: "誰も解消できなかった",
               origin: "devhub",
@@ -363,11 +372,11 @@ describe("a question, drawn as the conversation draws a message", () => {
       ),
     );
     const node = () =>
-      document.querySelector<HTMLElement>('[data-task-id="9"]')!;
+      document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(9)}"]`)!;
     fireEvent.click(node());
     const popover = openPopover()!;
     within(popover).getByRole("button", { name: "再試行" }).focus();
-    rerender(view(askingTask(taskId(9), { escalations: [], troubles: [] })));
+    rerender(view(askingTask(aTaskId(9), { escalations: [], troubles: [] })));
     expect(
       within(popover).queryByRole("button", { name: "再試行" }),
     ).toBeNull();
@@ -380,21 +389,24 @@ describe("a question, drawn as the conversation draws a message", () => {
   it("moves its popover to another node with one word to the model, not a close and then an open", () => {
     lessMotion();
     const model = mountWithModel(
-      withQuestions(BOARD, [TASK, askingTask(taskId(2), { title: "別件" })]),
+      withQuestions(BOARD, [TASK, askingTask(aTaskId(2), { title: "別件" })]),
     );
     const rect = drawnAt900By700();
     const node = (id: number) =>
-      document.querySelector<HTMLElement>(`[data-task-id="${String(id)}"]`)!;
+      document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(id)}"]`)!;
     fireEvent.click(node(9));
-    // A press on another node, then its click: the press must not close
-    // the popover first, or the model's word for that close can come back
-    // after the click opened the other one, and close it.
+    // Closed at the press, the model's word for that close can come back after
+    // the click opened the other one, and close it.
     fireEvent.pointerDown(node(2));
     fireEvent.click(node(2));
     expect(openPopover()).toHaveAccessibleName(/%2/u);
     expect(model.said()).toEqual([
-      expect.objectContaining({ view: { kind: "graph", popover: "t9" } }),
-      expect.objectContaining({ view: { kind: "graph", popover: "t2" } }),
+      expect.objectContaining({
+        view: { kind: "graph", popover: aNode("t9") },
+      }),
+      expect.objectContaining({
+        view: { kind: "graph", popover: aNode("t2") },
+      }),
     ]);
     rect.mockRestore();
   });
@@ -402,11 +414,11 @@ describe("a question, drawn as the conversation draws a message", () => {
   describe("a popover closed and another opened at once", () => {
     const BOARD2 = withQuestions(BOARD, [
       TASK,
-      askingTask(taskId(2), { title: "別件" }),
+      askingTask(aTaskId(2), { title: "別件" }),
     ]);
     const mount = () => {
       lessMotion();
-      // The model's outcome of a leave arrives only when the test says.
+      // Only when the test says.
       let settleLeave: (outcome: unknown) => void = () => undefined;
       const dispatch = vi.fn((intent: { type: string }) =>
         intent.type === "leave_orchestrator_view"
@@ -426,12 +438,12 @@ describe("a question, drawn as the conversation draws a message", () => {
         </AgentsValueProvider>,
       );
       const node = (id: number) =>
-        document.querySelector<HTMLElement>(`[data-task-id="${String(id)}"]`)!;
+        document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(id)}"]`)!;
       return {
         dispatch,
         rect,
         node,
-        leaveAnswered: (popover?: string) =>
+        leaveAnswered: (popover?: NodeRef) =>
           act(async () => {
             settleLeave({
               kind: "updated",
@@ -459,13 +471,11 @@ describe("a question, drawn as the conversation draws a message", () => {
       rect.mockRestore();
     });
 
-    // A popover is not a place: closing one
-    // is never Back, so nothing the answer to the close says opens one.
     it("stays closed whatever the answer to the close says", async () => {
       const { node, rect, leaveAnswered } = mount();
       fireEvent.click(node(9));
       fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-      await leaveAnswered("t2");
+      await leaveAnswered(aNode("t2"));
       expect(open()).toBeNull();
       rect.mockRestore();
     });
@@ -489,13 +499,13 @@ describe("a question, drawn as the conversation draws a message", () => {
   describe("one popover at a time", () => {
     const BOARD2 = withQuestions(BOARD, [
       TASK,
-      askingTask(taskId(2), { title: "別件" }),
+      askingTask(aTaskId(2), { title: "別件" }),
     ]);
     const mount = () => {
       lessMotion();
       const dispatch = vi.fn().mockResolvedValue(undefined);
       const rect = drawnAt900By700();
-      const tree = (popover?: string) => (
+      const tree = (popover?: NodeRef) => (
         <AgentsValueProvider
           value={agentsValue({ board: BOARD2, dispatch, reportFailure })}
         >
@@ -512,7 +522,7 @@ describe("a question, drawn as the conversation draws a message", () => {
       );
       const view = render(tree());
       const node = (id: number) =>
-        document.querySelector<HTMLElement>(`[data-task-id="${String(id)}"]`)!;
+        document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(id)}"]`)!;
       return { dispatch, rect, node, view, tree };
     };
     const open = () => openPopover();
@@ -537,9 +547,8 @@ describe("a question, drawn as the conversation draws a message", () => {
       rect.mockRestore();
     });
 
-    // The side buttons are Back and Forward, answered on release; Back
-    // closes the popover itself. Closed by the press as well, one press
-    // was two steps.
+    // They are answered on release, and Back closes the popover itself: closed
+    // by the press as well, one press is two steps.
     it("leaves a press of the mouse's side buttons to Back and Forward", () => {
       const { dispatch, node, rect } = mount();
       fireEvent.click(node(9));
@@ -562,17 +571,15 @@ describe("a question, drawn as the conversation draws a message", () => {
     it("offers Back inside the popover after a link moved it, and the backdrop is not Back", () => {
       const { dispatch, node, rect, view, tree } = mount();
       fireEvent.click(node(9));
-      // A link inside it (`%2`) moved the popover: the model says so.
-      view.rerender(tree("t9"));
+      view.rerender(tree(aNode("t9")));
       act(mainHasSaid);
-      view.rerender(tree("t2"));
+      view.rerender(tree(aNode("t2")));
       expect(screen.getAllByRole("dialog")).toHaveLength(1);
       expect(screen.getByRole("dialog")).toHaveAccessibleName(/%2/u);
       const back = document.querySelector<HTMLElement>(
         ".orchestrator-popover-nav button",
       )!;
       expect(back).toHaveAccessibleName(/ に戻る$/u);
-      // Alt+Left goes back, as the button does.
       fireEvent.keyDown(screen.getByRole("dialog"), {
         key: "ArrowLeft",
         altKey: true,
@@ -581,16 +588,15 @@ describe("a question, drawn as the conversation draws a message", () => {
       expect(dispatch).toHaveBeenLastCalledWith(
         expect.objectContaining({
           type: "show_orchestrator_view",
-          view: { kind: "graph", popover: "t9" },
+          view: { kind: "graph", popover: aNode("t9") },
         }),
       );
       expect(
         document.querySelector(".orchestrator-popover-nav button"),
       ).toBeNull();
-      // Moved again, then the backdrop: closed whole, no trail.
-      view.rerender(tree("t9"));
+      view.rerender(tree(aNode("t9")));
       act(mainHasSaid);
-      view.rerender(tree("t2"));
+      view.rerender(tree(aNode("t2")));
       expect(
         document.querySelector(".orchestrator-popover-nav button"),
       ).not.toBeNull();
@@ -620,7 +626,7 @@ describe("a question, drawn as the conversation draws a message", () => {
         </AgentsValueProvider>,
       );
       fireEvent.click(
-        document.querySelector<HTMLElement>('[data-task-id="9"]')!,
+        document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(9)}"]`)!,
       );
       const popover = () => openPopover();
       expect(popover()).not.toBeNull();
@@ -667,8 +673,8 @@ describe("a question, drawn as the conversation draws a message", () => {
       expect(dispatch).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: "leave_orchestrator_view" }),
       );
-      // Drawn: it never comes back as the model's order, which would close
-      // the popover opened next.
+      // It never comes back as the model's order, which would close the popover
+      // opened next.
       expect(dispatch).toHaveBeenLastCalledWith({
         type: "show_orchestrator_view",
         view: { kind: "graph" },
@@ -699,7 +705,7 @@ describe("a question, drawn as the conversation draws a message", () => {
         expect.objectContaining({ message: "the orchestrator is gone" }),
       );
       fireEvent.click(
-        document.querySelector<HTMLElement>('[data-task-id="9"]')!,
+        document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(9)}"]`)!,
       );
       expect(
         popover()!.querySelector<HTMLTextAreaElement>("textarea")!.value,
@@ -717,8 +723,7 @@ describe("a question, drawn as the conversation draws a message", () => {
 
   it("draws its pictures where the body places them, and lists nothing under it", async () => {
     const thread = open();
-    // An escalation from before every attachment had to be placed: its
-    // `## 添付` section is ordinary Markdown, its pictures drawn in place.
+    // An escalation from before every attachment had to be placed.
     expect(
       within(thread).getByRole("heading", { name: "添付" }),
     ).toBeInTheDocument();
@@ -733,19 +738,21 @@ describe("a question, drawn as the conversation draws a message", () => {
 
   it("says over the body that its raiser judged words enough", () => {
     lessMotion();
-    const task = askingTask(taskId(12), {
+    const task = askingTask(aTaskId(12), {
       title: "設定の既定値",
       escalations: [
         questionWire({
-          id: escalationId(12),
-          taskId: taskId(12),
+          id: anEscalationId(12),
+          taskId: aTaskId(12),
           question: { markdown: "既定値を 30 秒にしてよいか", at: NOW },
           noVisualAppropriate: true,
         }),
       ],
     });
     mount(withQuestions(BOARD, [task]));
-    openFull(document.querySelector<HTMLElement>('[data-task-id="12"]')!);
+    openFull(
+      document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(12)}"]`)!,
+    );
     expect(
       document.querySelector(".orchestrator-thread .orchestrator-no-visual"),
     ).toHaveTextContent(NO_VISUAL_SHOWN);
@@ -759,8 +766,8 @@ describe("a question, drawn as the conversation draws a message", () => {
     const inWorkspace = await within(thread).findByTitle(
       "/w/payments/src/auth/retry.ts をエディタで開く",
     );
-    // Every relative candidate of the body, its 添付 section's file names
-    // among them (ordinary Markdown now), asked of each folder.
+    // The file names under `## 添付` are candidates as any words of the body
+    // are.
     expect(resolveEscalationPaths).toHaveBeenCalledWith("/w/wt", [
       "src/auth/login.ts",
       "src/auth/retry.ts",
@@ -793,7 +800,6 @@ describe("a question, drawn as the conversation draws a message", () => {
       ],
       at: { x: 10, y: 20 },
     });
-    // ⌘C on the focused link, nothing selected: its path.
     fireEvent.keyDown(inWorktree, { key: "c", ...COMMAND_HELD });
     await waitFor(() => {
       expect(copyText).toHaveBeenCalledWith("/w/wt/src/auth/login.ts");
@@ -802,13 +808,13 @@ describe("a question, drawn as the conversation draws a message", () => {
 
   it("opens a path in no open Workspace in the Orchestrator's own Workspace's Editor", async () => {
     lessMotion();
-    const task = askingTask(taskId(11), {
+    const task = askingTask(aTaskId(11), {
       title: "計画の見直し",
       agents: [],
       escalations: [
         questionWire({
-          id: escalationId(11),
-          taskId: taskId(11),
+          id: anEscalationId(11),
+          taskId: aTaskId(11),
           question: {
             markdown: "`/elsewhere/notes/plan.md` を読んで決める。",
             at: NOW,
@@ -818,7 +824,7 @@ describe("a question, drawn as the conversation draws a message", () => {
     });
     mount(withQuestions(BOARD, [task]), WORKSPACES);
     fireEvent.click(
-      document.querySelector<HTMLElement>('[data-task-id="11"]')!,
+      document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(11)}"]`)!,
     );
     fireEvent.click(
       await screen.findByTitle("/elsewhere/notes/plan.md をエディタで開く"),
@@ -838,7 +844,9 @@ describe("a question, drawn as the conversation draws a message", () => {
       ]),
       WORKSPACES,
     );
-    openFull(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
+    openFull(
+      document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(9)}"]`)!,
+    );
     showContextMenu.mockResolvedValueOnce("copy-link");
     fireEvent.contextMenu(
       screen.getByTitle("https://github.com/acme/app/pull/12"),
@@ -861,8 +869,8 @@ describe("a question, drawn as the conversation draws a message", () => {
 describe("a question that stands on its own", () => {
   const SHOT = "/u/devhub/escalations/5/a1-shot.png";
   const QUESTION = questionWire({
-    id: escalationId(5),
-    taskId: taskId(5),
+    id: anEscalationId(5),
+    taskId: aTaskId(5),
     title: "決済リトライのタイムアウト延長をマージしてよいか",
     question: {
       markdown: `## 背景\n\n決済が二重に失敗している。\n\n## 決めてほしいこと\n\n**マージしてよいか**\n\n## マスターに聞く理由\n\n本番の挙動が変わる。\n\n## 添付\n\n**staging** — *shot.png*\n\n![staging](<${SHOT}>)`,
@@ -873,15 +881,16 @@ describe("a question that stands on its own", () => {
       "https://github.com/acme/pay/pull/1234": "タイムアウト延長の PR",
     },
   });
-  const ONE = askingTask(taskId(5), {
+  const ONE = askingTask(aTaskId(5), {
     title: "決済リトライのタイムアウト延長",
     escalations: [QUESTION],
   });
 
   it("names a link by its label once, its short form on hover", () => {
     mount(withQuestions(BOARD, [ONE]));
-    openFull(document.querySelector<HTMLElement>('[data-task-id="5"]')!);
-    // The label alone on the chip; its short form and URL on hover.
+    openFull(
+      document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(5)}"]`)!,
+    );
     const chip = screen.getByTitle(
       "PR pay#1234 — https://github.com/acme/pay/pull/1234",
     );

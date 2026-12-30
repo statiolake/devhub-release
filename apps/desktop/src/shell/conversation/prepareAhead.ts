@@ -9,13 +9,11 @@
  * Workspaces kept live. It reads what the page holds already, so it asks
  * nothing of an Agent, awake or asleep.
  *
- * It is never in the way. One answer is formatted at a time, in a render
- * worker, once the page has been quiet for `PREPARE_QUIET_MS` and is idle. A key, a
- * press, a turned wheel, or anything arriving in any conversation ends that:
- * nothing more is asked for until the page is quiet again. Each conversation
- * is gone through once for each time it changed, never to see whether its
- * trees are still kept, and all of them together ask for `AHEAD_TREES` at
- * most.
+ * It is never in the way: one answer is formatted at a time, in a render
+ * worker, and only while the page is quiet — a key, a press, a turned wheel, or
+ * anything arriving in any conversation ends that. Each conversation is gone
+ * through once for each time it changed, never to see whether its trees are
+ * still kept.
  */
 
 import { ANSWERS_KEPT } from "./render/answersKept";
@@ -27,13 +25,11 @@ import { PERSON_ACTS } from "../personActs";
 export const PREPARE_QUIET_MS = HELD_MS;
 
 /**
- * How many answers are formatted ahead at most, of every conversation
- * together: half of what the render service keeps, so what is on view stays
- * kept.
+ * How many answers may be made ready, of all conversations together: half of
+ * what the render service keeps, so what is on view stays kept.
  */
 export const AHEAD_TREES = ANSWERS_KEPT / 2;
 
-/** A conversation, as it is made ready. */
 export interface AheadConversation {
   /** Whether it is of the Workspace on view. */
   readonly near: () => boolean;
@@ -43,10 +39,8 @@ export interface AheadConversation {
   readonly format: (answer: string) => unknown;
 }
 
-/** What is left to do for one. */
 interface Job {
   readonly conversation: AheadConversation;
-  /** How many answers it opens on. */
   size: number;
   /** The answers not asked for yet; undefined: it changed, and they are read again. */
   left: string[] | undefined;
@@ -62,7 +56,7 @@ export class PrepareAhead {
 
   /** `conversation` is in the document; nothing is made of it before `changed`. */
   add(conversation: AheadConversation): {
-    /** What it would open on is not what it was. */
+    /** What it would open on may be another than before. */
     readonly changed: () => void;
     readonly remove: () => void;
   } {
@@ -79,7 +73,6 @@ export class PrepareAhead {
     };
   }
 
-  /** Something happened: nothing is made ready until it has been quiet again. */
   readonly disturb = (): void => {
     this.#disturbedAt = performance.now();
   };
@@ -104,7 +97,6 @@ export class PrepareAhead {
       window.removeEventListener(act, this.disturb, LISTENING);
   }
 
-  /** How long until the page has been quiet for long enough. */
   #untilQuiet(): number {
     return this.#disturbedAt + PREPARE_QUIET_MS - performance.now();
   }
@@ -136,5 +128,4 @@ export class PrepareAhead {
   };
 }
 
-/** The document's one. */
 export const prepareAhead = new PrepareAhead();

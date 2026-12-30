@@ -20,7 +20,6 @@ export function groupVerbs(
 	};
 }
 
-/** `group show [W]`: the named Workspace's group, or the caller's own. */
 function groupShow(
 	ports: Ports,
 	call: TellCall,

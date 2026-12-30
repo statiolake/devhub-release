@@ -1,34 +1,28 @@
 /**
- * The helper's end of the pipe, against stand-ins for the helper.
- *
- * The real `devhub-input-source` changes the machine's input source, which a
- * test has no business doing; these scripts speak its protocol instead, so
- * what is tested is the parsing and every way the process can fail.
+ * The helper's end of the pipe, against scripts that speak its protocol: the
+ * real `devhub-input-source` changes the machine's input source, which a test
+ * has no business doing.
  */
 
 import { failureOf } from "../../model/failure.testKit.js";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { NamedFailure } from "../../model/failure.js";
 import {
 	chordInputSourcePort,
 	InputSourceHelper,
 } from "./inputSourceHelper.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 let directory: string;
 
 beforeEach(() => {
-	directory = mkdtempSync(join(tmpdir(), "devhub-input-source-"));
+	directory = makeTempDir("devhub-input-source-");
 });
 
-afterEach(() => {
-	rmSync(directory, { recursive: true, force: true });
-});
-
-/** A helper that answers each request line with what `answers` says. */
+/** A helper that answers each request line by the `case` arms of `body`. */
 function helper(body: string): string {
 	const path = join(directory, "devhub-input-source");
 	writeFileSync(

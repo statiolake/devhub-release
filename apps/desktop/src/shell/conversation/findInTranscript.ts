@@ -1,24 +1,13 @@
 /**
- * Finding words in a drawn conversation: reading its text, and showing a
- * match — what the find bar's search (`transcriptSearch.ts`) stands on.
+ * Finding words in a drawn conversation: reading its text, and showing a match
+ * — what the find bar's search (`transcriptSearch.ts`) stands on.
  *
- * It reads the transcript as the page draws it — every word of it, since
- * the whole transcript is always in the document (`ConversationSurface`) and
- * nothing that folds leaves anything out: a closed tool call keeps its input
- * and output in its `<details>`, a cut readable view keeps its end under the
- * `Clip`, a long message not from the person keeps its lines past the fold
- * `hidden`. So what is found is what the conversation says, folded or not.
+ * It reads the transcript as the page draws it — every word of it, since the
+ * whole transcript is always in the document (`ConversationSurface`) and
+ * nothing that folds leaves anything out (`docs/agent-gui.md`).
  *
- * Only the conversation's own words are read. The page's controls
- * (buttons: Copy, Rewind, Show all) and what is drawn for the eye only
- * (`aria-hidden`: a diff's line numbers) are not, nor the page's own words
- * about a message (`data-find-skip`); and a match never runs
- * from one block into the next — the end of one paragraph and the start of
- * another are not one phrase.
- *
- * A match inside a fold is revealed when it becomes the current one
- * (`revealMatch`): each `<details>` around it opens, and each fold of the
- * page's own (`FIND_FOLD`) is told to open by `REVEAL_EVENT`.
+ * A match never runs from one block into the next — the end of one paragraph
+ * and the start of another are not one phrase.
  */
 
 import { firstHolding } from "../../model/firstHolding";
@@ -27,16 +16,14 @@ import { ownBox } from "../cssZoom";
 import { foldCase } from "../../model/find";
 import { markScrollIntent } from "./followScroll";
 
-/** Marks an element that folds away part of what it holds, and opens on `REVEAL_EVENT`. */
 export const FIND_FOLD = "data-find-fold";
 
-/** Dispatched on a `FIND_FOLD` element holding the current match: open. */
+/** Dispatched on a `FIND_FOLD` element holding the current match: it opens. */
 export const REVEAL_EVENT = "conversation-find-reveal";
 
 /**
  * What stands between two blocks' text in `SectionText.text`. A query never
- * holds one — the find field is an `<input>`, which drops line breaks — so
- * no match runs across it.
+ * holds one: the find field is an `<input>`, which drops line breaks.
  */
 export const BLOCK_BREAK = "\n";
 
@@ -68,7 +55,6 @@ const INLINE = new Set([
   "U",
 ]);
 
-/** The nearest element around `node`, up to `top`, that is a block of its own. */
 function blockOf(node: Node, top: Node): Node {
   let element = node.parentElement;
   while (element !== null && element !== top && INLINE.has(element.tagName))
@@ -88,7 +74,6 @@ function blockOf(node: Node, top: Node): Node {
  */
 export class SectionText {
   readonly nodes: Text[] = [];
-  /** Where each of `nodes` starts in `text`. */
   readonly starts: number[] = [];
   #text: string | undefined;
   #folded: string | undefined;
@@ -121,12 +106,10 @@ export class SectionText {
     );
   }
 
-  /** Whether it is read to the end. */
   get read(): boolean {
     return this.#text !== undefined;
   }
 
-  /** The joined text; only once `read`. */
   get text(): string {
     if (this.#text === undefined)
       throw new Error(
@@ -182,7 +165,6 @@ export class SectionText {
 
   /** Which of `nodes` holds the character at `offset` (an `end` closes the node before it, not opens the next). */
   nodeAt(offset: number, end = false): number {
-    // The one before the first that starts past it.
     return (
       firstHolding(1, this.starts.length, (at) => {
         const start = this.starts[at]!;
@@ -191,7 +173,6 @@ export class SectionText {
     );
   }
 
-  /** The characters `offset` to `offset + length` of `text`, as a range of the document. */
   range(offset: number, length: number): Range {
     const range = this.top.ownerDocument!.createRange();
     const first = this.nodeAt(offset);
@@ -207,9 +188,9 @@ export class SectionText {
 }
 
 /**
- * Open everything folded around a match, from the outside in, so it is on
- * view: each `<details>` (a subagent's records the opening as the person's
- * own choice through its `toggle`), and each fold of the page's own.
+ * Open everything folded around a match, from the outside in, so it is on view.
+ * A subagent's `<details>` records the opening as the person's own choice
+ * through its `toggle`.
  */
 export function revealMatch(match: Range, root: Element): void {
   const folds: Element[] = [];

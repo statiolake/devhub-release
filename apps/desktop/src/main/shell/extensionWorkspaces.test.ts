@@ -1,13 +1,7 @@
-/**
- * The Workspaces as an extension has them (`extensionWorkspaces.ts`): which
- * it is told of, and which Agent stands beside its pages.
- */
-
 import { THIS_MACHINE } from "../../model/machineId.js";
-import { aWorkspaceId, aPageId } from "../../model/ids.testKit.js";
+import { anAgentId, aWorkspaceId, aPaneId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
-import { agentId } from "../../model/ids.js";
 import type { AppModel } from "../../model/appModel.js";
 import {
 	localWorkspace,
@@ -19,7 +13,7 @@ import {
 } from "./extensionWorkspaces.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400b1");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400b1");
 const workspacesOf = (
 	model: AppModel,
 	given: Partial<ExtensionWorkspacesPorts> = {},
@@ -28,7 +22,7 @@ const workspacesOf = (
 		model: () => model,
 		labels: () => new Map(),
 		memberWords: () => ({ extensionRecipient: () => undefined }),
-		pagesShown: { openTerminalTab: () => Promise.resolve(aPageId("%1")) },
+		pagesShown: { openTerminalTab: () => Promise.resolve(aPaneId("%1")) },
 		...given,
 	});
 
@@ -148,7 +142,7 @@ describe("a program an extension runs in the terminal", () => {
 				pagesShown: {
 					openTerminalTab: (...args: unknown[]) => {
 						opened.push(args);
-						return Promise.resolve(aPageId("%1"));
+						return Promise.resolve(aPaneId("%1"));
 					},
 				},
 			},

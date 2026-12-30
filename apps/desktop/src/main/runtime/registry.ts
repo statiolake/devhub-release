@@ -1,17 +1,13 @@
 /**
  * The one switch on where a Workspace's folder is.
  *
- * The rule the whole runtime module exists to make enforceable: **`kind ===
- * "ssh"` appears in exactly one place in `main/`, and it is `runtimeFor`.**
- * Nowhere else does a code path branch on which machine a folder is on. Local
- * and remote are two implementations of one interface. If a feature works
- * locally and not remotely, the difference has to be nameable inside the remote
- * runtime — not scattered across its callers.
+ * **`kind === "ssh"` appears in exactly one place in `main/`: `runtimeFor`.**
+ * If a feature works locally and not remotely, the difference has to be
+ * nameable inside the remote runtime, not scattered across its callers.
  *
- * It is a function and not a lookup because a caller must not be able to hold
- * a runtime that no longer matches its Workspace: a Workspace can be relocated,
- * and a stored runtime would be a second answer to "which machine" with no way
- * to tell which of the two had gone stale.
+ * `runtimeFor` is asked anew each time, because a Workspace can be relocated: a
+ * runtime a caller stored would be a second answer to "which machine", with no
+ * way to tell which of the two had gone stale.
  */
 
 import {
@@ -43,83 +39,51 @@ import { chooseControlDirectory } from "./sshOptions.js";
 import type { ToolDeliveries } from "./toolDelivery.js";
 
 /**
- * This machine. One instance, because there is one of it.
- *
- * Its counters and its latency window are per-instance, so a second one would
- * split the reading `devhub --metrics` prints in half.
+ * One instance: its counters are its own, and a second one would split what
+ * `devhub --metrics` reads in half.
  */
 const LOCAL = new LocalRuntime();
 
-/**
- * One runtime per host, because there is one connection per host.
- *
- * The cache is not an optimisation. An `SshRuntime` *owns* something — a
- * multiplexed connection, a `$HOME`, a window of round-trip times — and two of
- * them for one host would be two masters, two caches and a `devhub --metrics`
- * that reported half the truth twice.
- */
+/** By host. Two for one host would be two masters. */
 const SSH = new Map<string, SshRuntime>();
 
 /**
- * A host's runtime that is being let go of, until its master is gone: the
- * host's next one begins there (`SshRuntimeOptions.former`). A Workspace
- * opened on a host just after its last one closed is why.
+ * By host, what is being let go of, until its master is gone
+ * (`SshRuntimeOptions.former`), as when a Workspace is opened on a host just
+ * after its last one closed.
  */
 const LEAVING = new Map<string, Promise<void>>();
 
-/** Whether DevHub is quitting (`letGoOfMachines`): from then on, for good. */
+/** From then on, for good. */
 let quitting = false;
 
 /**
- * Where this DevHub keeps its own files, told rather than discovered.
+ * What a runtime needs that is not in the location.
  *
- * The one thing a remote runtime needs that is not on the location: the
- * directory its control socket is bound under, which is a property of the
- * *profile* — every other resource DevHub keys on the profile, and a second
- * DevHub must not adopt the first one's connection.
- *
- * It is injected rather than read from `app.getPath("userData")` because this
- * module is imported by `pty.ts`'s callers and therefore by the PTY test
- * program, which runs without Electron's named exports: a module that needs
- * Electron *at import time* makes every importer of it need one too, and the
- * failure lands in a test program that has nothing to do with ssh. The
- * argument is also the seam the control-path arithmetic already wanted — a
- * test names two temp directories and gets the real answer for both.
- *
- * With it, where each tool installed on a host comes from (`ToolDeliveries`):
- * one statement of the release the app was built against, cached under this
- * profile's own data directory, rather than a thing each host could be given a
- * different answer to.
+ * It is told rather than read from `app.getPath("userData")` because the PTY
+ * test program imports this module by way of `pty.ts`'s callers and runs
+ * without Electron's named exports: a module that needs Electron *at import
+ * time* makes every importer of it need one too.
  */
 export interface RuntimeProfile
 	extends ToolDeliveries,
 		Pick<SshRuntimeOptions, "online"> {
-	/** This profile's user-data directory. */
+	/**
+	 * The control sockets are bound under it. Their names (`%C`) hash the
+	 * connection and nothing about DevHub, so a second DevHub in the same folder
+	 * would adopt the first one's.
+	 */
 	readonly userDataDirectory: string;
 	/** `$HOME` on this machine, for the short control-path fallback. */
 	readonly home: string;
-	/**
-	 * The ssh every SSH Workspace runs, on this machine: DevHub's own OpenSSH
-	 * (`bundledSsh.ts`) at the version `product.json` pins, which is what
-	 * `ssh -V` must say before it is trusted with a host (`sshClient.ts`).
-	 * Never one from the PATH.
-	 */
+	/** DevHub's own OpenSSH (`bundledSsh.ts`), never one from the PATH. */
 	readonly ssh: Required<SshProgram>;
-	/**
-	 * DevHub's SSH secrets (`main/secrets/ssh/sshSecrets.ts`): `[[ssh.keys]]`
-	 * in its agent and the askpass for passwords and passphrases, given to
-	 * every SSH Workspace's ssh. Absent: none (tests).
-	 */
+	/** Absent: none (tests). */
 	readonly sshSecrets?: SshRuntimeSecrets;
 }
 
 let profile: RuntimeProfile | undefined;
 
-/**
- * Every container toolchain, one per machine, folder, ref and user
- * (`container.ts`). The tools they deliver come from the profile, as a
- * host's do.
- */
 const CONTAINERS = new ContainerToolchains({
 	delivery: (tool) => {
 		if (profile === undefined) {
@@ -132,21 +96,15 @@ const CONTAINERS = new ContainerToolchains({
 });
 
 /**
- * Say which profile is running, once, before anything asks for a runtime.
- *
- * `tellRuntimeProfile` calls it with the same `userDataPath` it files state
- * and settings under. Calling it twice is a bug rather than a reconfiguration:
- * a control socket that moved would leave a master nothing can reach and no
- * way to tell that had happened.
+ * Once, before anything asks for a runtime. A second call is refused: a control
+ * socket that moved would leave a master nothing can reach and no way to tell
+ * that had happened.
  */
 export function setRuntimeProfile(next: RuntimeProfile): void {
 	if (profile !== undefined) {
 		throw new Error("the runtime profile has already been set");
 	}
 	profile = next;
-	// This machine keeps its own short-lived files beside this profile's state,
-	// for the same reason every other resource is keyed on the profile: two
-	// DevHubs must not be able to pick each other's names.
 	LOCAL.keepFilesUnder(next.userDataDirectory);
 }
 
@@ -160,23 +118,14 @@ export function forgetRuntimeProfile(): void {
 }
 
 /**
- * The runtime a Workspace's folder lives on.
- *
- * This is the switch — the only one in `main/` — and both arms now return a
- * runtime, which is what the whole module was arranged for: a caller that runs
- * `git` writes the same line for both machines, and the difference between them
- * lives in `ssh.ts` where it can be named.
- *
- * The local arm needs no profile and never waits for one — this machine is
- * where `main` is running. The remote arm does, and refuses rather than
- * guessing: a control socket under a directory nobody chose is a master a
+ * The local arm needs no profile. The remote arm refuses without one rather
+ * than guessing: a control socket under a directory nobody chose is a master a
  * second DevHub would find and adopt.
  */
 export function runtimeFor(location: WorkspaceLocation): Runtime {
 	return machineRuntimeFor(location);
 }
 
-/** `runtimeFor`, as the class it is: a container is composed on its `commandLaunch`. */
 function machineRuntimeFor(
 	location: WorkspaceLocation,
 ): LocalRuntime | SshRuntime {
@@ -207,12 +156,10 @@ function machineRuntimeFor(
 					? {}
 					: { secrets: profile.sshSecrets }),
 				...(profile.online === undefined ? {} : { online: profile.online }),
-				// Off with DEVHUB_HOST_HUB=0: one ssh session per command again.
 				hub: process.env["DEVHUB_HOST_HUB"] !== "0",
 				former: LEAVING.get(location.host),
 			});
-			// Asked for by what outlives the quit's own steps: it connects to
-			// nothing, and says why.
+			// Asked for by what outlives the quit's own steps.
 			if (quitting) void runtime.letGo("quitting");
 			SSH.set(location.host, runtime);
 			return runtime;
@@ -220,72 +167,51 @@ function machineRuntimeFor(
 	}
 }
 
-/** Where a Workspace is: its machine and folder, and the container its programs run in. */
 interface ToolchainPlace {
 	readonly location: WorkspaceLocation;
 	readonly container?: ContainerAttachment | undefined;
 }
 
+function toolchainAsked(workspace: ToolchainPlace) {
+	const machine = machineRuntimeFor(workspace.location);
+	return workspace.container === undefined
+		? machine
+		: {
+				machine,
+				folder: workspace.location.path,
+				attachment: workspace.container,
+			};
+}
+
 /**
- * The runtime a Workspace's toolchain runs on: its language servers, `:!`,
- * builds and `toolchain` extension parts (`docs/container-workspaces.md`,
- * "The toolchain runtime").
+ * The runtime a Workspace's toolchain runs on (`docs/container-workspaces.md`,
+ * "The toolchain runtime"); with no container attached, `runtimeFor(location)`
+ * itself.
  *
- * With no container attached it is the machine's runtime itself —
- * `runtimeFor(location)`, the same object, whose `paths` is the identity.
- * With one, it is that container's toolchain, composed on the machine's
- * runtime; it is a promise because which container that is is a `docker ps`
- * on the machine away, and a rebuilt container (a new id) is a new toolchain.
- *
- * Structural rather than a `Workspace`, so that a snapshot or a test can ask.
  * A container is never answered with the machine: a build meant for the
  * container must not quietly run beside it.
  */
 export async function toolchainFor(
 	workspace: ToolchainPlace,
 ): Promise<ToolchainRuntime> {
-	const machine = machineRuntimeFor(workspace.location);
-	if (workspace.container === undefined) return machine;
-	return CONTAINERS.toolchainFor({
-		machine,
-		folder: workspace.location.path,
-		attachment: workspace.container,
-	});
+	const asked = toolchainAsked(workspace);
+	return "folder" in asked ? CONTAINERS.toolchainFor(asked) : asked;
 }
 
-/**
- * A Workspace's toolchain if it is open now, without opening it
- * (`ContainerToolchains.held`): the machine's runtime with no container;
- * `undefined` when its container's toolchain is not open.
- */
+/** Without opening it; `undefined` when its container's toolchain is not open. */
 export async function heldToolchainFor(
 	workspace: ToolchainPlace,
 ): Promise<ToolchainRuntime | undefined> {
-	const machine = machineRuntimeFor(workspace.location);
-	if (workspace.container === undefined) return machine;
-	return CONTAINERS.held({
-		machine,
-		folder: workspace.location.path,
-		attachment: workspace.container,
-	});
+	const asked = toolchainAsked(workspace);
+	return "folder" in asked ? CONTAINERS.held(asked) : asked;
 }
 
-/**
- * `docker` on a Workspace's machine, for listing the containers that could be
- * attached to it (`main/shell/containers.ts`). Resolved and held as a
- * container toolchain's is.
- */
 export function dockerFor(
 	location: WorkspaceLocation,
 ): Promise<DockerOnMachine> {
 	return CONTAINERS.docker(machineRuntimeFor(location));
 }
 
-/**
- * Be told each time opening a Workspace's toolchain ran `docker start` on its
- * container, so its attachment can remember the id DevHub started
- * (`startedId`, for `shutdownAction`). One listener; `undefined` removes it.
- */
 export function onContainerStarted(
 	listener: ((started: ContainerStarted) => void) | undefined,
 ): void {
@@ -293,12 +219,9 @@ export function onContainerStarted(
 }
 
 /**
- * The runtime a path a person just typed would resolve on.
- *
- * The same switch as `runtimeFor`, read on a *request* rather than a location
- * — because the step that resolves a typed path is the one step where there is
- * no location yet, and building one out of `~/src` throws before anything can
- * catch it.
+ * For the path a person just typed: the step that resolves it is the one step
+ * where there is no location yet, and building one out of `~/src` throws before
+ * anything can catch it.
  */
 export function runtimeForRequested(requested: RequestedLocation): Runtime {
 	switch (requested.kind) {
@@ -311,19 +234,14 @@ export function runtimeForRequested(requested: RequestedLocation): Runtime {
 
 export function runtimeById(id: MachineId): Runtime {
 	if (isThisMachine(id)) return LOCAL;
-	// The path is not part of which machine this is, and `runtimeFor` does not
-	// read it: one runtime per host, whatever folder is being asked about.
+	// Any path would do: `runtimeFor` does not read it.
 	return runtimeFor(locationOnMachine(id, workspaceRoot("/")));
 }
 
 /**
- * Let go of a machine no Workspace is on any more.
- *
- * Separate from `runtimeFor` because only the model knows when the last
- * Workspace on a host has gone, and a runtime that disposed itself on an idle
- * timer would be closing a connection the next reconcile round is about to
- * reopen. Disposing something that is not there is not a failure: it is the
- * state this call exists to reach.
+ * Only the model knows when the last Workspace on a host has gone: a runtime
+ * that disposed itself on an idle timer would be closing a connection the next
+ * reconcile round is about to reopen. Nothing when there is none.
  */
 export async function disposeRuntime(id: MachineId): Promise<void> {
 	for (const [host, runtime] of SSH) {
@@ -342,10 +260,9 @@ export async function disposeRuntime(id: MachineId): Promise<void> {
 }
 
 /**
- * DevHub is quitting: every machine is let go of, for good
- * (`SshRuntime.letGo`), one asked for later among them. What runs there is
- * ended and waited for. The masters are left, so that a DevHub started again
- * soon after need not sign in anew.
+ * DevHub is quitting: what runs on every machine is ended and waited for, and
+ * one asked for later is let go of too. The masters are left
+ * (`SshRuntime.letGo`).
  */
 export async function letGoOfMachines(): Promise<void> {
 	quitting = true;
@@ -355,30 +272,27 @@ export async function letGoOfMachines(): Promise<void> {
 }
 
 /**
- * This machine, for the sites that have no Workspace to ask about.
- *
- * `devhub --metrics` is one; so is a folder probe on a path a person has just
- * typed, which belongs to no Workspace yet. Neither is a way around
- * `runtimeFor`: a caller that *has* a location must use it, because a caller
- * that reaches for this one instead is a caller that will keep working when
- * the folder moves to another machine, and will be wrong.
+ * For the sites that have no Workspace to ask about (`devhub --metrics`, a
+ * folder probe on a path a person has just typed). A caller that *has* a
+ * location must use `runtimeFor`: one that reaches for this instead keeps
+ * working when the folder moves to another machine, and is wrong.
  */
 export function localRuntime(): Runtime {
 	return LOCAL;
 }
 
 /**
- * Every runtime that is live right now, for a reading.
- *
- * This machine first, then one per host DevHub has been asked about, in the
- * order it was asked — so `devhub --metrics` prints the same list in the same
- * order twice running, which is what makes two readings comparable.
+ * This machine first, then the hosts in the order they were first asked for, so
+ * that two readings can be compared.
  */
 export function liveRuntimes(): readonly Runtime[] {
 	return [LOCAL, ...SSH.values()];
 }
 
-/** The live runtime of `machine`; one DevHub has nothing to do with has none, and is not begun with to ask. */
+/**
+ * `undefined` for one DevHub has nothing to do with: it is not begun with to
+ * ask.
+ */
 export function liveRuntime(machine: MachineId): Runtime | undefined {
 	return liveRuntimes().find((runtime) => runtime.id === machine);
 }

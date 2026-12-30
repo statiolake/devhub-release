@@ -45,7 +45,7 @@ describe("the turn that took words told an agent (wordsAfterTold)", () => {
       over: true,
       text: "権限が足りない",
       outcome: "completed",
-      // What it did since: not cut at the next message (devhub#253).
+      // devhub#253.
       did: [
         "[assistant] 見ています",
         "[assistant] 権限が足りない",
@@ -108,7 +108,6 @@ describe("the turn that took words told an agent (wordsAfterTold)", () => {
         "[assistant] 進めます",
       ].join("\n"),
     });
-    // Nothing after the words: no account.
     expect(wordsAfterTold([user(told)], told)).not.toHaveProperty("did");
   });
 
@@ -131,12 +130,12 @@ describe("the turn that took words told an agent (wordsAfterTold)", () => {
 describe("why words told will have no answer (noAnswer)", () => {
   const broken = {
     state: {
-      phase: "broken",
+      kind: "broken",
       failure: { code: "refused", detail: "no such model" },
     },
     dropped: [],
   } as const;
-  const ready = { state: { phase: "ready", turn: "none" } } as const;
+  const ready = { state: { kind: "ready", turn: "none" } } as const;
   const lost = [{ send: "one", reason: "cli_gone" }] as const;
   const open = { over: false, text: "half" };
 

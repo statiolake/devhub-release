@@ -1,13 +1,7 @@
-/**
- * When the person is said to have gone to a Workspace, which brings a sign-in
- * standing on its machine back (`MachineReach.wentTo`) and has what its row
- * says read again (`RepositoryStatusWatcher.looked`).
- */
-
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
-import { agentId, workspaceId } from "../../model/ids.js";
 import { Workspace } from "../../model/workspace.js";
 import { workspaceLocation } from "../../model/location.js";
 import type { NavigationContext } from "../../model/navigationContext.js";
@@ -18,14 +12,13 @@ import {
 import { Arrivals } from "./arrivals.js";
 
 const SSH = new Workspace(
-	workspaceId(randomUUID()),
+	aWorkspaceId(randomUUID()),
 	workspaceLocation({ kind: "ssh", host: "devbox", path: "/srv/api" }),
 );
 const LOCAL = localWorkspace("/dev/project");
-const ON_SSH = agentId(randomUUID());
-const ON_LOCAL = agentId(randomUUID());
+const ON_SSH = anAgentId(randomUUID());
+const ON_LOCAL = anAgentId(randomUUID());
 
-/** Arrivals over a model with both Workspaces and an Agent in each: where it said the person went, and the Workspaces looked at. */
 function selected() {
 	const model = scratchModel();
 	for (const [workspace, agent] of [

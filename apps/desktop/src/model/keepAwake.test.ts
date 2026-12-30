@@ -1,13 +1,7 @@
-/**
- * The Keep awake switch, as the model keeps it: off at every start, one
- * switch for the app, said in the snapshot, and never carried across a
- * restart.
- */
-
+import { aWorkspaceId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { scratchModel, localWorkspace } from "./workspaces.testKit.js";
 import { hydrateModel } from "./stateProjection.js";
-import { workspaceId } from "./ids.js";
 import { stateFromSnapshot } from "./state.testKit.js";
 
 describe("Keep awake", () => {
@@ -29,7 +23,10 @@ describe("Keep awake", () => {
     const state = stateFromSnapshot(m.snapshot());
     const restored = hydrateModel(
       JSON.parse(JSON.stringify(state)) as typeof state,
-      localWorkspace("/x", workspaceId("550e8400-e29b-41d4-a716-4466554400ff")),
+      localWorkspace(
+        "/x",
+        aWorkspaceId("550e8400-e29b-41d4-a716-4466554400ff"),
+      ),
     );
     expect(restored.snapshot().keepAwake).toBe(false);
   });

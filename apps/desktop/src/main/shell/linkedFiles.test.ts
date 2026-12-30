@@ -1,24 +1,9 @@
-/**
- * A file a link or an extension names (`linkedFiles.ts`), over real folders:
- * one that is not there is refused, who may take it before the Editor does,
- * and which Workspace it goes to. What `cliOpens.ts` does with it from there
- * is `cliOpens.test.ts`'s.
- */
-
 import { claude } from "../../model/agents.testKit.js";
-import { aPageId } from "../../model/ids.testKit.js";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { anAgentId, aWorkspaceId, aPaneId } from "../../model/ids.testKit.js";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-	agentId,
-	type WorkspaceId,
-	workspaceId as parseWorkspaceId,
-} from "../../model/ids.js";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
+import { beforeEach, describe, expect, it } from "vitest";
+import { type WorkspaceId } from "../../model/ids.js";
 import { errorWire, failureLine } from "../../model/failure.js";
 import {
 	localWorkspace,
@@ -27,16 +12,17 @@ import {
 import type { OpenDestination } from "../cli/route.js";
 import type { PaneWhat } from "../pane/ports.js";
 import { LinkedFiles, type LinkedFilesPorts } from "./linkedFiles.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400b1");
-const LEAD = agentId("550e8400-e29b-41d4-a716-4466554400b2");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400b1");
+const LEAD = anAgentId("550e8400-e29b-41d4-a716-4466554400b2");
 
 let root: string;
 let app: string;
 let other: string;
 let file: string;
 beforeEach(() => {
-	root = realpathSync(makeScratchDir("linked-files"));
+	root = makeTempDir("linked-files-");
 	app = join(root, "app");
 	other = join(root, "other");
 	mkdirSync(join(app, "src"), { recursive: true });
@@ -45,10 +31,6 @@ beforeEach(() => {
 	file = join(app, "src", "main.ts");
 	writeFileSync(file, "one\n");
 });
-afterEach(() => {
-	removeScratchDir(root);
-});
-
 function world(ports: Partial<LinkedFilesPorts> = {}) {
 	const model = scratchModel(join(root, "scratch"));
 	const workspace = localWorkspace(app);
@@ -80,7 +62,7 @@ function world(ports: Partial<LinkedFilesPorts> = {}) {
 			holder: async () => undefined,
 			push: async (_workspaceId, onto, what) => {
 				pushed.push({ onto, what });
-				return aPageId("window");
+				return aPaneId("window");
 			},
 		}),
 		cliOpens: {
@@ -201,10 +183,10 @@ describe("a file link of a conversation", () => {
 	it("glanced at is a window over the Agent's own pane, and an ordinary open without one", async () => {
 		const over = world({
 			layout: () => ({
-				holder: async () => aPageId("pane-1"),
+				holder: async () => aPaneId("pane-1"),
 				push: async (_workspaceId, onto, what) => {
 					over.pushed.push({ onto, what });
-					return aPageId("window");
+					return aPaneId("window");
 				},
 			}),
 		});
@@ -219,8 +201,10 @@ describe("a file link of a conversation", () => {
 				onto: "pane-1",
 				what: {
 					kind: "new",
-					of: "editor",
-					editor: { file: { path: file, line: 2, column: 4 } },
+					start: {
+						kind: "editor",
+						editor: { file: { path: file, line: 2, column: 4 } },
+					},
 				},
 			},
 		]);
@@ -281,7 +265,7 @@ describe("a `devhub:file` link", () => {
 		expect(
 			await said(
 				files.openLinkedFile(
-					parseWorkspaceId("550e8400-e29b-41d4-a716-4466554400ff"),
+					aWorkspaceId("550e8400-e29b-41d4-a716-4466554400ff"),
 					file,
 					undefined,
 				),

@@ -1,5 +1,4 @@
-/* The MCP panel of a GUI Agent (`McpPanel`): a picker's sheet whose aside is
-   the server the person is on, its actions, and a sign-in's output. */
+/* `McpPanel`: a picker's sheet, the server the person is on in its aside. */
 .mcp-panel .mac-options > .mac-list {
   padding: var(--inset);
   gap: var(--row-gap);

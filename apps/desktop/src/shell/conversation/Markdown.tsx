@@ -1,32 +1,18 @@
 /**
- * An answer's Markdown, drawn.
+ * Elements are React components rather than an HTML string, which is what lets
+ * a code block carry its own copy button and a link open through the page's
+ * `openLink` instead of navigating this view away.
  *
- * `react-markdown` with GitHub's extensions (tables, strikethrough, task
- * lists, autolinks). Raw HTML in the source is not drawn at all (`skipHtml`):
- * the text came out of a model, and the page will not become whatever markup
- * it chose to write. Elements are React components rather than an HTML string,
- * which is what lets a code block carry its own copy button and a link open
- * through the page's `openLink` instead of navigating this view away.
- *
- * A path in the prose or in inline code that names a file on the Agent's
- * machine is a link to it, and so is an Issue or pull request reference
- * (`LinkedText.tsx`), and in the prose (not in code) a task's `%12` and
- * an escalation's `!12` when the page knows it; one in a fenced block is code and is left alone. Only a
- * settled document is looked through: a path still being written would be
- * asked about one keystroke at a time.
- *
- * A closed block of a previewable kind — ```svg, ```mermaid, ```markdown, a
- * Marp deck (`previewKinds.ts`) — is drawn as what it says, with its source a
- * toggle away (`Preview.tsx`); one still open is code like any other. A
- * Markdown preview is this renderer again, one level deeper, and stops
- * previewing Markdown at `MAX_PREVIEW_DEPTH`.
+ * Only a settled document is looked through for paths and references
+ * (`LinkedText.tsx`): a path still being written would be asked about one
+ * keystroke at a time.
  *
  * While the answer streams, its source is drawn as two documents: the settled
- * prefix, memoized so a delta does not parse it again, and the tail, which is
- * re-parsed on every delta and whose code is not coloured (see
- * `markdownBlocks.ts`). Once it has finished it is drawn as the one document
- * it is — a split can only ever be a streaming approximation, because a
- * reference link or a loose list can reach across it.
+ * prefix, whose blocks are drawn once, and the tail, which is re-parsed on
+ * every delta and whose code is not coloured (`markdownBlocks.ts`). Once it has
+ * finished it is drawn as the one document it is — a split can only ever be a
+ * streaming approximation, because a reference link or a loose list can reach
+ * across it.
  */
 
 import {
@@ -58,7 +44,12 @@ import { Table } from "./Table";
 import { pathOfHref } from "./textLinks";
 import { FileHrefLink } from "./pathLinks";
 import { linkMenuHandlers, urlMenu } from "./linkMenu";
-import { LINKS, SIGILS, SOURCE_LINE } from "./render/markdownHast";
+import {
+  LINKS,
+  SIGILS,
+  SOURCE_LINE,
+  SOURCE_LINE_ATTRIBUTE,
+} from "./render/markdownHast";
 import { Waiting } from "../components/shell/SurfaceState";
 import { useWaitSaid } from "../motion";
 import { useMarkdownTree } from "./render/useRendered";
@@ -76,7 +67,6 @@ function textOf(nodes: readonly ElementContent[]): string {
   return text;
 }
 
-/** The info word of a `code` element: `language-ts` → `ts`. */
 function languageOf(code: Element): string | undefined {
   const classes = code.properties.className;
   if (!Array.isArray(classes)) return undefined;
@@ -90,10 +80,7 @@ function languageOf(code: Element): string | undefined {
 
 /**
  * A link the Agent gave, opened outside DevHub, never in place of the page —
- * or, when its target is a file rather than a page (`pathOfHref`), drawn as
- * a path in the prose is (`FileHrefLink`): a link once main has found the
- * file, else its text, marked as naming nothing — never a link that fails
- * when followed.
+ * or, when its target is a file rather than a page, `FileHrefLink`.
  */
 export function ExternalLink({
   href,
@@ -105,7 +92,6 @@ export function ExternalLink({
   const actions = useConversationActions();
   const { openLink, glanceLink, reportFailure, copyText } = actions;
   const file = href === undefined ? undefined : pathOfHref(href);
-  // A file: a link only once it is found, as a path in the prose is.
   if (file !== undefined)
     return <FileHrefLink candidate={file}>{children}</FileHrefLink>;
   const menu =
@@ -117,10 +103,7 @@ export function ExternalLink({
       href={href}
       data-href={href}
       onClick={(event) => {
-        // The view is the Agents page; following a link in place would
-        // replace it with the link's page.
         event.preventDefault();
-        // Alt held: over this pane, to glance at it (`glanceLink`).
         if (href)
           void (
             event.altKey && glanceLink !== undefined
@@ -138,10 +121,10 @@ export function ExternalLink({
 
 /** The source line a block was tagged with, as a prop to pass on. */
 function sourceLineOf(node: Element | undefined): {
-  "data-source-line"?: number;
+  [SOURCE_LINE_ATTRIBUTE]?: number;
 } {
   const line = node?.properties[SOURCE_LINE];
-  return typeof line === "number" ? { "data-source-line": line } : {};
+  return typeof line === "number" ? { [SOURCE_LINE_ATTRIBUTE]: line } : {};
 }
 
 /**
@@ -156,7 +139,7 @@ function SourceBlock({
   readonly children: ReactNode;
 }) {
   const line = sourceLineOf(node);
-  if (line["data-source-line"] === undefined) return <>{children}</>;
+  if (line[SOURCE_LINE_ATTRIBUTE] === undefined) return <>{children}</>;
   return (
     <div className="conversation-source-block" {...line}>
       {children}
@@ -178,7 +161,6 @@ function componentsFor(settled: boolean, depth: number): Components {
       const text = code ? textOf(code.children) : "";
       const source = text.endsWith("\n") ? text.slice(0, -1) : text;
       const info = code ? languageOf(code) : undefined;
-      // Drawn only once its fence has closed: until then it is code.
       const kind = settled
         ? previewKindOfFence(info, source, depth)
         : undefined;
@@ -216,8 +198,6 @@ function componentsFor(settled: boolean, depth: number): Components {
         />
       );
     },
-    // A paragraph that is one image of a file on the Agent's machine is that
-    // file, embedded (`FileEmbed.tsx`).
     p({ node, children }) {
       const only = node?.children.filter(
         (child) => !(child.type === "text" && child.value.trim() === ""),
@@ -250,9 +230,6 @@ function componentsFor(settled: boolean, depth: number): Components {
       }
       return <p {...sourceLineOf(node)}>{children}</p>;
     },
-    // An image of a file inside a line of text or a table cell is drawn in
-    // place from the file's bytes, when it is a picture (`InlineImage`), and
-    // is a link to the file otherwise; any other is drawn as it always was.
     img({ src, alt }) {
       if (typeof src === "string" && isLocalSource(src)) {
         const link = <ExternalLink href={src}>{alt || src}</ExternalLink>;
@@ -264,8 +241,6 @@ function componentsFor(settled: boolean, depth: number): Components {
       return <OpenPicture src={src} alt={alt ?? ""} />;
     },
     a({ href, children }) {
-      // A place inside DevHub (`model/devhubLink.ts`): a chip that goes
-      // there, never a link out.
       if (href !== undefined && isDevhubLink(href))
         return <DevhubLink href={href}>{children}</DevhubLink>;
       return (
@@ -275,8 +250,6 @@ function componentsFor(settled: boolean, depth: number): Components {
       );
     },
     table({ node, children }) {
-      // Wide tables scroll inside their own box rather than widening the
-      // transcript, and copy as CSV (`Table.tsx`).
       return (
         <SourceBlock node={node}>
           <Table>{children}</Table>
@@ -299,7 +272,6 @@ function componentsAt(settled: boolean, depth: number): Components {
   return components;
 }
 
-/** A tree, drawn with the components of its depth. */
 function drawn(tree: Root, settled: boolean, depth: number): ReactNode {
   return toJsxRuntime(tree, {
     Fragment,
@@ -312,7 +284,6 @@ function drawn(tree: Root, settled: boolean, depth: number): ReactNode {
   });
 }
 
-/** A document whose tree is being made: its source, as text. */
 function MarkdownSource({ source }: { readonly source: string }) {
   return <div className="conversation-markdown-source">{source}</div>;
 }
@@ -344,12 +315,8 @@ function Undrawn({
 }
 
 /**
- * One Markdown document, drawn. `depth` is how many Markdown previews it is
- * inside: 0 for an answer, 1 for a ```markdown block's preview.
- *
- * Its tree is made in a render worker (`render/renderService.ts`); `until`
- * is what stands before the first one arrives, and a document whose source
- * changed stays drawn as it was until its new tree is there.
+ * `until` is what stands before its first tree arrives, and a document whose
+ * source changed stays drawn as it was until its new tree is there.
  */
 export const MarkdownDocument = memo(function MarkdownDocument({
   source,
@@ -362,11 +329,10 @@ export const MarkdownDocument = memo(function MarkdownDocument({
   readonly settled: boolean;
   readonly depth?: number;
   /**
-   * Tag each block with the source line it starts at (`data-source-line`):
-   * a drawing scrolled with its source. Line numbers are of `source` as
-   * given: such a source is the person's own file, taken as remark-math
-   * reads it, without `normalizeMath` (which can add lines: a one-line
-   * `$$…$$` becomes a block of three).
+   * Tag each block with the source line it starts at
+   * (`SOURCE_LINE_ATTRIBUTE`): a drawing scrolled with its source. Line
+   * numbers are of `source` as given: such a source is the person's own file,
+   * taken without `normalizeMath` (`render/markdownHast.ts`).
    */
   readonly sourceLines?: boolean;
   readonly until?: Until;
@@ -381,9 +347,8 @@ export const MarkdownDocument = memo(function MarkdownDocument({
 });
 
 /**
- * What a streaming answer has settled into so far (`markdownBlocks.ts`):
- * where its settled prefix ends, each settled block drawn once, and the
- * Issue mentions in them.
+ * What a streaming answer has settled into so far (`markdownBlocks.ts`): its
+ * settled prefix, each block of it drawn once, and the Issue mentions in them.
  */
 interface Settled {
   readonly prefix: string;
@@ -432,10 +397,9 @@ function useSettled(source: string): Settled {
 }
 
 /**
- * A streaming answer's source as the blocks it has settled into, each its
- * own document (so a delta makes one new block's tree, never the whole
- * prefix's again), and the tail still being written: the one block a delta
- * draws again.
+ * A streaming answer's source as the blocks it has settled into, each its own
+ * document (so a delta makes one new block's tree, never the whole prefix's
+ * again), and the tail still being written.
  */
 function StreamingMarkdown({
   source,
@@ -486,11 +450,8 @@ export function Markdown({
   /** What stands before one that never streamed is drawn. */
   readonly until?: Until;
 }) {
-  // Once finished it is drawn as the one document it is — a split can only
-  // ever be a streaming approximation, because a reference link or a loose
-  // list can reach across it. The blocks it streamed as stay drawn until that
-  // tree is there; one that never streamed here has no blocks, and asks for
-  // the one tree only.
+  // The blocks it streamed as stay drawn until that tree is there; one that
+  // never streamed here has no blocks, and asks for the one tree only.
   const whole = useMarkdownTree(streaming ? undefined : source, "settled");
   const streamed = useRef(streaming);
   if (streaming) streamed.current = true;
@@ -504,7 +465,6 @@ export function Markdown({
         <StreamingMarkdown source={source} streaming={streaming} />
       </RemotePictures>
     );
-  // One document: a bare `#12` anywhere in it is read by the whole of it.
   return (
     <div className="conversation-markdown">
       {whole === undefined ? (

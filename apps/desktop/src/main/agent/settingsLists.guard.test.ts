@@ -1,7 +1,6 @@
 /**
- * What the settings' descriptions and an Agent's instructions list in words
- * of their own, each against the code that holds the list: one added there is
- * to be said here too, and one gone is to go.
+ * As `promptLists.guard.test.ts`, for the settings' descriptions and an Agent's
+ * instructions.
  */
 
 import { readFileSync } from "node:fs";
@@ -26,7 +25,6 @@ const source = (path: string): string =>
 const found = (text: string, pattern: RegExp): string[] =>
 	[...new Set([...text.matchAll(pattern)].map((one) => one[1]!))].sort();
 
-/** What the setting whose key ends in `key` means, as its description says. */
 function means(key: string): string {
 	const one = configKeyReferences().filter((each) => each.key.endsWith(key));
 	expect(one.map((each) => each.key)).toHaveLength(1);

@@ -1,14 +1,9 @@
 /**
- * A Workspace's container as the person and an extension choose it: attached
- * from the running ones, brought up from the folder's `devcontainer.json`,
- * remembered when DevHub started it and stopped with the Workspace when its
- * definition says so (`docs/container-workspaces.md`).
- *
- * What the machine's `docker` is asked, and the one path that makes an
- * attachment, are `containers.ts`'s and `runtime/devcontainer.ts`'s. Here are
- * the questions to the person, the writing of the attachment
- * (`set_workspace_container`), and what is said of a failure or of a build
- * under way.
+ * A Workspace's container as the person and an extension choose it
+ * (`docs/container-workspaces.md`): the questions to the person, the writing of
+ * the attachment, and what is said of a failure or of a build under way. What
+ * the machine's `docker` is asked is `containers.ts`'s and
+ * `runtime/devcontainer.ts`'s.
  */
 
 import { CHOOSE_A_CONTAINER, NO_CONTAINER } from "../editorHost/editorHost.js";
@@ -69,22 +64,18 @@ import { fewOf } from "../../model/cutText.js";
 import type { Operations } from "./operations.js";
 
 export interface ContainersPorts {
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
-	/** An intent DevHub itself raises: one that fails is said there. */
 	readonly dispatchOwn: Operations["dispatchOwn"];
 	readonly notices: Notices;
 	readonly questions: Pick<Questions, "act" | "pick">;
-	/** The person's trust in a folder, once it has been read. */
 	readonly folderTrust: () => Pick<FolderTrust, "trustOf" | "askFolder">;
-	/** This profile's user-data directory, where a build's log is written. */
+	/** Where a build's log is written. */
 	readonly userDataPath: string;
 }
 
 /**
- * What each `HostReach` is called, in the order they are told: what is run
- * and what the container is given first, then what DevHub cannot read, then the
- * rest.
+ * In the order they are told: what is run and what the container is given
+ * first, then what DevHub cannot read, then the rest.
  */
 const REACH_WORDS: Readonly<
 	Record<HostReach["what"], Pick<QuestionFact, "label" | "note">>
@@ -106,7 +97,6 @@ const REACH_WORDS: Readonly<
 	variable: { label: "読み取る環境変数" },
 };
 
-/** What a build runs and reaches on its machine. */
 function reachSaid(
 	reach: DefinitionReach,
 	{ machine }: DockerOnMachine,
@@ -133,10 +123,9 @@ function reachSaid(
 	};
 }
 
-/** How many of a container's facts of one kind are named before the rest are counted. */
+/** How many of one kind are named before the rest are counted. */
 const NAMED = 10;
 
-/** The Workspaces' containers. */
 export class Containers {
 	readonly #ports: ContainersPorts;
 
@@ -144,7 +133,6 @@ export class Containers {
 		this.#ports = ports;
 	}
 
-	/** The commands carried out here (`chords.ts`): rows of the keys' table. */
 	readonly commandActs = {
 		"attach-container": ({ workspaceId }) =>
 			this.chooseWorkspaceContainer(workspaceId),
@@ -152,13 +140,6 @@ export class Containers {
 			this.reopenWorkspaceInContainer(workspaceId),
 	} satisfies Partial<ChordEffects>;
 
-	/**
-	 * `DevHub: Attach Container…`: the running containers on the Workspace's
-	 * machine in the quick pick, those that mount its folder choosable and
-	 * the others listed with the reason, and the chosen one attached
-	 * (`main/shell/containers.ts`). A failure to list or attach is said, never
-	 * an empty pick.
-	 */
 	async chooseWorkspaceContainer(workspaceId: WorkspaceId): Promise<void> {
 		const act = this.#ports.questions.act();
 		const workspace = this.#containerWorkspace(workspaceId);
@@ -205,15 +186,6 @@ export class Containers {
 		}
 	}
 
-	/**
-	 * `DevHub: Reopen in Container`: the folder's dev container from its
-	 * `devcontainer.json` (`main/runtime/devcontainer.ts`), chosen in the
-	 * quick pick when the folder has several. Found by its labels and started,
-	 * or built by `devcontainer up` after the person said yes, with a standing
-	 * condition naming the build log while it builds, in a trusted folder only
-	 * (`#trustToBuild`); then attached through
-	 * the one path every attachment takes (`verifiedAttachment`).
-	 */
 	async reopenWorkspaceInContainer(workspaceId: WorkspaceId): Promise<void> {
 		const act = this.#ports.questions.act();
 		const workspace = this.#containerWorkspace(workspaceId);
@@ -269,8 +241,7 @@ export class Containers {
 					const answer = await this.#ports.questions.pick({
 						act,
 						title: commandTitle("reopen_in_container"),
-						// Nothing is lost by building: Return builds. The first line
-						// is the dialog's heading.
+						// Nothing is lost by building: Return builds.
 						question: build.changed
 							? `${abbreviateHome(configFile, home)} かビルドに使うファイルが、確認したあとに変わりました。いまの内容でビルドしますか？\nまだ何もビルドしていません。`
 							: `${abbreviateHome(configFile, home)} の Dev Container が${machineCalled(docker.machine.names, "に")}ありません。ビルドしますか？\nプルとビルドに数分かかることがあります。`,
@@ -326,17 +297,10 @@ export class Containers {
 		} catch (error: unknown) {
 			this.publishContainerFailure(error);
 		} finally {
-			// However it ended, nothing builds for it any more.
 			if (this.#containerBuilds.delete(condition)) this.#sayContainerBuilds();
 		}
 	}
 
-	/**
-	 * A container is built only where the person trusts the folder: its
-	 * definition says what is run on `machine` and what of it the container
-	 * reaches. Asked about by the trust sheet, which says those (`reach`), and
-	 * a failure that says so when it is not trusted then.
-	 */
 	async #trustToBuild(
 		machine: Runtime,
 		folder: string,
@@ -349,7 +313,7 @@ export class Containers {
 		await trust.askFolder(
 			asked,
 			folder,
-			{ name: commandTitle("reopen_in_container"), waits: "build" },
+			{ name: commandTitle("reopen_in_container"), kind: "build" },
 			{ purpose: `${definition} から Dev Container をビルドする`, reach },
 		);
 		if ((await trust.trustOf(machine, folder)).trusted) return;
@@ -361,13 +325,9 @@ export class Containers {
 		});
 	}
 
-	/**
-	 * The Dev Container builds under way, by their condition's key: what
-	 * each says. Its notice is bound to it (`NoticeBoard.conditions`).
-	 */
+	/** What each build under way says, by its condition's key. */
 	readonly #containerBuilds = new Map<string, string>();
 
-	/** The builds under way, as the notices bound to them. */
 	#sayContainerBuilds(): void {
 		this.#ports.notices.board.conditions(
 			"devcontainer-build",
@@ -380,10 +340,8 @@ export class Containers {
 	}
 
 	/**
-	 * A container DevHub started while opening a Workspace's toolchain (the
-	 * `docker start`): each Workspace on that machine and folder still
-	 * attached by that ref remembers the id, so its close may apply the
-	 * definition's `shutdownAction`.
+	 * Each Workspace on that machine and folder still attached by that ref
+	 * remembers the id, for its close (`shutdownAction`).
 	 */
 	rememberContainerStarted(started: ContainerStarted): void {
 		for (const workspace of this.#ports.model().workspaces) {
@@ -397,7 +355,7 @@ export class Containers {
 			)
 				continue;
 			this.#ports.dispatchOwn({
-				type: "set_workspace_container",
+				kind: "set_workspace_container",
 				workspaceId: workspace.id,
 				container: containerAttachment({
 					ref: attached.ref,
@@ -409,12 +367,8 @@ export class Containers {
 	}
 
 	/**
-	 * At the end of a Workspace's close: its container's `shutdownAction`,
-	 * when DevHub started it and no other open Workspace uses it
-	 * (`main/runtime/devcontainer.ts`). Not a close step: a `docker stop` that
-	 * fails does not fail the close, and is said. Awaited before the close
-	 * completes, because the completion may release the machine (an SSH
-	 * host's connection) the stop runs on.
+	 * Awaited before the close completes, because the completion may release the
+	 * machine (an SSH host's connection) the stop runs on.
 	 */
 	async shutDownContainer(
 		workspaceId: WorkspaceId,
@@ -445,10 +399,9 @@ export class Containers {
 	}
 
 	/**
-	 * What runs on the machine to be in the Workspace's container's shell
-	 * (`TerminalPagesHost.containerShell`): `docker exec -it` into the
-	 * attached container (`main/shell/containers.ts`), at `folder` there, or
-	 * the Workspace's folder as the container mounts it.
+	 * What runs on the machine to be in the container's shell, at `folder` there,
+	 * or at the Workspace's folder as the container mounts it. Rejects, in words,
+	 * where the Workspace has no container.
 	 */
 	async containerShell(
 		workspaceId: WorkspaceId,
@@ -471,11 +424,10 @@ export class Containers {
 	}
 
 	/**
-	 * `workspace.attachContainer(ref)` for an extension: the same
-	 * attachment the quick pick makes, found and checked the same way. The
-	 * quick pick's choice is the person's; here `agreed` asks them, told which
-	 * container it is and what will run in it, unless the Workspace has that
-	 * one already. False: they did not agree, and nothing is attached.
+	 * `workspace.attachContainer(ref)` for an extension, which is not the person's
+	 * choice as the quick pick's is: `agreed` asks them, told which container it
+	 * is and what will run in it, unless the Workspace has that one already.
+	 * False: nothing is attached.
 	 */
 	async attachContainerRef(
 		workspaceId: WorkspaceId,
@@ -515,21 +467,19 @@ export class Containers {
 		workspaceId: WorkspaceId,
 		docker: DockerOnMachine,
 		asked: AskedAttachment,
-		/** The last word before it is attached, the container found. */
 		agreed: (container: InspectedContainer) => Promise<boolean> = async () =>
 			true,
 	): Promise<boolean> {
 		const { attachment, container } = await verifiedAttachment(docker, asked);
 		if (!(await agreed(container))) return false;
 		this.#ports.dispatchOwn({
-			type: "set_workspace_container",
+			kind: "set_workspace_container",
 			workspaceId,
 			container: attachment,
 		});
 		return true;
 	}
 
-	/** The Workspace a container may be attached to: not Scratch, not the Orchestrator's. */
 	#containerWorkspace(workspaceId: WorkspaceId): Workspace | undefined {
 		const model = this.#ports.model();
 		if (!ordinaryWorkspace(workspaceId, model)) return undefined;

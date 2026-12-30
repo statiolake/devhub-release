@@ -15,7 +15,7 @@ import {
   workStatus,
   type Status,
 } from "./StatusMark";
-import { readSheet } from "../../../test/sheet";
+import { readSheet, uncommented } from "../../../test/sheet";
 
 afterEach(cleanup);
 
@@ -37,7 +37,6 @@ const WORK: Readonly<Record<WorkState, true>> = {
   unknown: true,
 };
 
-/** The states of one kind of thing are each a state of their own. */
 function distinct(states: readonly Status[]): void {
   expect(new Set(states).size).toBe(states.length);
 }
@@ -54,7 +53,6 @@ describe("the status vocabulary", () => {
       ...statuses.map((status) => agentStatus({ status })),
       agentStatus({ status: "idle", unread: "idle" }),
     ]);
-    // Unread says something only where the status says nothing to look at.
     expect(agentStatus({ status: "unknown", unread: "idle" })).toBe("unread");
     expect(agentStatus({ status: "idle", unread: "working" })).toBe("unread");
     expect(agentStatus({ status: "waiting", unread: "idle" })).toBe("asking");
@@ -153,14 +151,10 @@ describe("a status mark", () => {
 });
 
 describe("the spinner", () => {
-  // Every sheet DevHub's pages load: the spinner is one image, turned by
-  // the compositor (`scripts/motion_images.py`), and the walk of the
-  // background mark the one rule that turns.
+  // The spinner is one image, turned by the compositor
+  // (`scripts/motion_images.py`).
   it("is the one turning image, and stands still under reduced motion", () => {
-    const css = readSheet("src/shell/styles/macos.css").replace(
-      /\/\*[\s\S]*?\*\//gu,
-      "",
-    );
+    const css = uncommented(readSheet("src/shell/styles/macos.css"));
     expect(css.match(/@keyframes mac-spin\b/gu)).toHaveLength(1);
     expect(css).toMatch(
       /\.mac-spinner \{[^}]*mask: url\("\.\/motion\/spinner\.webp"\)/u,

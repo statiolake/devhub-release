@@ -1,65 +1,22 @@
 /**
- * Going on with a GUI Agent's conversation once the usage limit that stopped
- * it has reset.
+ * Going on with a GUI Agent's conversation once the usage limit that stopped it
+ * has reset (`docs/agent-gui.md`, "Going on after a usage limit"). When the
+ * limit resets, and whether it is over, is known here alone.
  *
- * A turn a usage limit stopped ends with the limit on its `turn-end` entry
- * (the adapter reads its CLI's own signals for it), and while that end is
- * the last thing in the conversation the conversation stands stopped at the
- * limit (`limitStop`). DevHub then writes a fixed message for the person
- * (`[agents] resume_after_limit_message`) through the conversation's one
- * send, once the limit is over (`limitOverAt`) — never sooner than
- * `SOONEST_MS` after it was set to — and says so meanwhile as one line at
- * the end of the conversation (`Transcript.limitResume`). When the window
- * resets, and whether it is over, is known here alone (`limitResetAt`: the
- * CLI's own signal, else a window used up, else the words the turn failed
- * with), and is what the conversation's reading says of the stop (`limit`) to
- * the accounts, the billing and the Orchestrator, once more when it is over.
+ * The resume is for one stop, and holds exactly while that stop stands
+ * (`limitStop`): nothing else is looked at. Whether the clock or the
+ * Orchestrator sends the Agent on is asked whenever it may have changed, not
+ * decided for a stop.
  *
- * # One rule ends it
+ * When the limit is over stays known of a stop, whatever was decided about the
+ * turn it stopped, because a loop waits for it (`loopWaits`). What was decided
+ * stays also when the program ended (`Transcript.unasked`): where somebody has
+ * a word for the Agent and the stop stands still, it is due again.
  *
- * The resume is for one stop, and it holds exactly while that stop stands.
- * Whatever moves the conversation on ends it: the person's words, a turn the
- * Agent starts on its own, a restart of its CLI, a rewind, another session —
- * each of them leaves the stop no longer standing, and that is the only
- * thing looked at. So is the person pressing Cancel, and the Agent going
- * away (its conversation stops, and its record goes with it).
- *
- * # Who says when
- *
- * The clock, at the reset. Or somebody who has more to weigh than that: a
- * member of an open task goes on when the Orchestrator has a place for it
- * (`LimitOthers.orchestrators`), by a held message like any other, which ends
- * the stop as such. That is asked whenever it may have changed, not decided for
- * a stop: once its task is closed, the stop is the clock's as any other. An
- * Agent moved to what the limit is not of goes on at once, whichever it was
- * (`lifted`).
- *
- * # What else waits for the limit
- *
- * A loop does (`loopWaits`): for the reset, and, where the stopped turn is to be
- * gone on with, for that first. Turned off or cancelled, the resume is nobody's to
- * wait for, and the loop goes on once the limit is over; so when that is stays
- * known of a stop, whatever was decided about the turn it stopped.
- *
- * # The program that ran the Agent ended
- *
- * Nothing goes on by itself then (`Transcript.unasked`), this no more than
- * what is held: its time is not waited for, and the line says so and how to
- * go on. What was decided stays: where somebody has a word for the Agent and
- * the stop stands still, it is due again.
- *
- * # Across a restart of DevHub
- *
- * What was decided about a stop is a line of DevHub's own in the journal
- * (`LimitResumeRecord`, `ownLines.ts`), after the stop it is about: when its
- * resume is due, or when it resets while the clock sends nobody on, and
- * whether it is over (sent, cancelled, failed). Reading the
- * journal back decides nothing until it is read up to now: a stop on the way
- * is history, and the one that stands at its end is gone on with as was
- * decided (a time that passed while DevHub was down is `SOONEST_MS` after it
- * is seen), or is new. A new stop whose reset has already passed is not
- * resumed: it ended while nobody was following, and a message nobody asked
- * for long after is not what the person set this up for.
+ * Reading the journal back decides nothing until it is read up to now: a stop
+ * on the way is history. A new stop whose reset has already passed is not
+ * resumed: it ended while nobody was following, and a message nobody asked for
+ * long after is not what the person set this up for.
  */
 
 import { sameJson } from "../../../model/jsonValue.js";
@@ -96,17 +53,15 @@ const GO_ON_BY_MESSAGE = "続けるにはメッセージを送ってください
 /** The soonest a resume is written after it was set: time to see it, and to cancel it. */
 export const SOONEST_MS = 30_000;
 
-/** Why it is not gone on with after its program ended, and what to do. */
 export const PROGRAM_GONE = `エージェントのプログラムが終了しました。${GO_ON_BY_MESSAGE}`;
 
 export interface LimitResumeSettings {
 	/** `[agents] resume_after_limit`. */
 	readonly enabled: boolean;
-	/** `[agents] resume_after_limit_message`: what is written for the person. */
+	/** `[agents] resume_after_limit_message`. */
 	readonly message: string;
 }
 
-/** What DevHub decided about a usage-limit stop of the Agent's. */
 export interface LimitDecision {
 	/** The stop's `turn-end` entry. */
 	readonly entry: EntryId;
@@ -118,7 +73,6 @@ export interface LimitDecision {
 	readonly ended?: true;
 }
 
-/** What the rest of DevHub has to do with a stop. */
 export interface LimitOthers {
 	/** The Agent is a member of an open task, and the Orchestrator sends it on. */
 	readonly orchestrators: () => boolean;
@@ -126,18 +80,13 @@ export interface LimitOthers {
 	readonly over: () => void;
 }
 
-/** The decision as the journal keeps it (`RecordKeeper`). */
 export interface LimitResumeRecord extends KeptRecord {
 	readonly stop: LimitDecision | undefined;
 }
 
-/**
- * The stop standing now, as first seen. `resetsAt`: as the CLI reports it
- * (`reported`), else by the words it failed with (`limitResetAt`), else as was
- * kept of it.
- */
+/** The stop standing now, as first seen. */
 interface SeenStop extends Pick<AgentLimitStop, "entry" | "resetsAt"> {
-	/** When it resets, as the CLI reports it (`limitReset`): kept, for the window that says so says another once it has reset. */
+	/** What `limitReset` said of it, which it is asked with again. */
 	readonly reported: number | undefined;
 	/**
 	 * When it came to stand, for one DevHub saw happen: what its words count
@@ -156,7 +105,6 @@ interface SeenStop extends Pick<AgentLimitStop, "entry" | "resetsAt"> {
 export function wordsWhileStopped(
 	transcript: () => Transcript,
 	text: string,
-	/** The line to keep with them, asked for as they are written. */
 	own?: () => OwnLine,
 ): DueWords {
 	const { id } = goalMarker(transcript());
@@ -178,7 +126,6 @@ export function wordsWhileStopped(
 	return { due, take: () => (due() ? said() : undefined) };
 }
 
-/** That going on after `stop` is over, with when its limit resets, if anything says. */
 const endOf = ({ entry, resetsAt }: SeenStop): LimitDecision => ({
 	entry,
 	...(resetsAt === undefined ? {} : { resetsAt }),
@@ -209,7 +156,6 @@ export class LimitResumer extends RecordKeeper<LimitDecision> {
 		});
 	}
 
-	/** Its message is to come, at its time. */
 	override get busy(): boolean {
 		return this.#shown?.kind === "scheduled";
 	}
@@ -225,7 +171,6 @@ export class LimitResumer extends RecordKeeper<LimitDecision> {
 	/** What is shown is of the stop that stands and its time (`look`), not of the record alone. */
 	protected draw(): void {}
 
-	/** A record of the journal's, as it is read. */
 	restore({ n, stop }: LimitResumeRecord): void {
 		this.read(n, stop);
 	}
@@ -264,7 +209,6 @@ export class LimitResumer extends RecordKeeper<LimitDecision> {
 				this.#schedule(now, now.reported);
 			}
 		} else {
-			// The stop that stood is over, and so is anything about it.
 			if (this.#timer.at !== undefined) this.#over();
 			// Words that failed after a restart, which ends the stop, failed still.
 			if (
@@ -280,7 +224,6 @@ export class LimitResumer extends RecordKeeper<LimitDecision> {
 		this.#watchReset();
 	}
 
-	/** The limit it stands stopped at: when it resets, if anything says, and whether it is over now. */
 	get limit(): Pick<AgentLimitStop, "resetsAt" | "over"> | undefined {
 		const standing = this.#standing;
 		if (standing === undefined) return undefined;
@@ -288,22 +231,22 @@ export class LimitResumer extends RecordKeeper<LimitDecision> {
 		return { resetsAt, over: limitOver(resetsAt, this.ports.clock.now()) };
 	}
 
-	/** What a loop that is due waits for at the limit; undefined: neither it nor going on after it is in the way. */
+	/** Undefined: neither the limit nor going on after it is in the loop's way. */
 	get loopWaits(): LoopLimit | undefined {
-		if (this.saying) return { for: "resume", at: undefined };
+		if (this.saying) return { kind: "resume", at: undefined };
 		const standing = this.#standing;
 		if (standing === undefined) return undefined;
 		if (this.#shown?.kind === "scheduled")
-			return { for: "resume", at: this.#shown.at };
-		if (this.#shown?.kind === "told") return { for: "orchestrator" };
+			return { kind: "resume", at: this.#shown.at };
+		if (this.#shown?.kind === "told") return { kind: "orchestrator" };
 		const { resetsAt } = standing;
-		if (resetsAt === undefined) return { for: "word" };
+		if (resetsAt === undefined) return { kind: "word" };
 		return limitOver(resetsAt, this.ports.clock.now())
 			? undefined
-			: { for: "reset", at: limitOverAt(resetsAt) };
+			: { kind: "reset", at: limitOverAt(resetsAt) };
 	}
 
-	/** When `entry`'s limit resets, by what was decided of it: its words count from when it was seen. */
+	/** By what was decided of it: its words count from when it was seen. */
 	#keptReset(entry: EntryId): number | undefined {
 		if (this.value?.entry !== entry) return undefined;
 		const { at, resetsAt } = this.value;
@@ -317,10 +260,7 @@ export class LimitResumer extends RecordKeeper<LimitDecision> {
 		else if (at !== this.#lifts.at) this.#lifts.arm(at);
 	}
 
-	/**
-	 * The person pressed Cancel (or Dismiss): nothing is written for this stop,
-	 * now or after a restart. It goes on as it was when that cannot be kept.
-	 */
+	/** The person pressed Cancel, or Dismiss. */
 	async cancel(): Promise<void> {
 		const standing = this.#standing;
 		const entry = standing?.entry;
@@ -331,11 +271,10 @@ export class LimitResumer extends RecordKeeper<LimitDecision> {
 	}
 
 	/**
-	 * The limit it stands stopped at is not that of what its CLI is started
-	 * again on (`AgentConversation.restart`): what has its message said once
-	 * the CLI is back, if it stands at one. Neither the setting nor a Cancel is
-	 * asked: both are about waiting for the reset, and who moved the Agent did
-	 * so for it to go on.
+	 * What has its message said once a CLI is back that the limit does not hold
+	 * for (`RestartOptions.limitLifted`). Neither the setting nor a Cancel is
+	 * asked: both are about waiting for the reset, and who moved the Agent did so
+	 * for it to go on.
 	 */
 	lifted(): (() => void) | undefined {
 		const standing = this.#standing;
@@ -345,11 +284,8 @@ export class LimitResumer extends RecordKeeper<LimitDecision> {
 	}
 
 	/**
-	 * The message is due: written when its turn comes, while the conversation
-	 * stands stopped there, or never, turned off in Settings meanwhile. Where
-	 * it stands is read before a sleeping CLI is woken for it, for that ends
-	 * the stop (`limitStop`). One that could not be written is said where the
-	 * resume was; nothing retries it.
+	 * Where the conversation stands is read before a sleeping CLI is woken for the
+	 * message, for that ends the stop (`limitStop`).
 	 */
 	#send(): void {
 		const standing = this.#standing;
@@ -362,14 +298,12 @@ export class LimitResumer extends RecordKeeper<LimitDecision> {
 		this.#display(undefined);
 	}
 
-	/** Have its words said; why they were not is said where the resume was. */
 	#have(words: DueWords): void {
 		this.say(words).catch((failure: Error) => {
 			console.error(
 				"[devhub] the message after a usage limit was not sent:",
 				failure.message,
 			);
-			// Not due any more: the conversation moved on without them.
 			if (!words.due()) return;
 			this.#over();
 			this.#failedAt = goalMarker(this.ports.transcript()).id;
@@ -389,7 +323,6 @@ export class LimitResumer extends RecordKeeper<LimitDecision> {
 		);
 	}
 
-	/** What was decided about the stop that stands. */
 	#decided({ entry }: SeenStop): LimitDecision | undefined {
 		return this.value?.entry === entry ? this.value : undefined;
 	}
@@ -479,6 +412,6 @@ export class LimitResumer extends RecordKeeper<LimitDecision> {
 	#display(resume: LimitResume | undefined): void {
 		if (sameJson(resume, this.#shown)) return;
 		this.#shown = resume;
-		this.ports.show({ type: "limit-resume", resume });
+		this.ports.show({ kind: "limit-resume", resume });
 	}
 }

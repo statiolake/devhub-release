@@ -1,8 +1,6 @@
 /**
  * What the page says while it is out of touch with DevHub (`docs/web-ui.md`,
- * "When the phone is out of touch"): over each pane, in its bar, that what
- * is on screen is of a while ago and the page is getting back; and as
- * notices, what the person can do about it.
+ * "When the phone is out of touch").
  */
 
 import { clockTime } from "../model/clockTime";
@@ -18,7 +16,6 @@ import { shownAsOf } from "../model/machineSilence";
 export interface Touch {
   readonly link: Pick<Link, "state" | "subscribe" | "connect">;
   readonly calls: Pick<Calls, "waiting" | "subscribe" | "retry" | "giveUp">;
-  /** Begins the page again, with the DevHub that runs now. */
   readonly reload: () => void;
 }
 
@@ -38,10 +35,8 @@ function useLinkState(): LinkState {
 }
 
 /**
- * The second line of a pane's bar: what the pane is of, or, while the page
- * is behind, that. The one wait, over the words it stands in for: they go as
- * it comes, so a page found current again before `--wait-after` was never
- * seen to be behind.
+ * The second line of a pane's bar: what the pane is of, or, while the page is
+ * behind, that.
  */
 export function BarLine({ subtitle }: { readonly subtitle?: string }) {
   const state = useLinkState();
@@ -68,7 +63,6 @@ export function BarLine({ subtitle }: { readonly subtitle?: string }) {
   );
 }
 
-/** What stands about the page's way to DevHub, for its stack of notices. */
 export function useTouchNotices(): readonly PageNotice[] {
   const { link, calls, reload } = useTouch();
   const state = useLinkState();

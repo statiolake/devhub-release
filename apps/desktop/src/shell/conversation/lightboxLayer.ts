@@ -1,7 +1,7 @@
 /**
- * The lightboxes open on this page, so that Back and Forward close the top
- * one rather than walk the history under it (「戻るとポップアップも消えて
- * 分かりづらい」).
+ * The lightboxes open on this page, so that Back and Forward close the top one
+ * rather than walk the history under it: the person pressing Back over a
+ * picture opened large means the picture.
  */
 
 import type { ShellBridge } from "../../ipc/contract";
@@ -9,16 +9,11 @@ import { Listeners } from "../../model/listeners";
 
 type Listener = (open: boolean) => void;
 
-/** Every lightbox open on this page, each with its close, newest last. */
+/** The close of each lightbox open on this page, newest last. */
 const closers: (() => void)[] = [];
-/** Told whenever one opens or the last closes: main, by the page's start. */
+/** Told whenever the first opens or the last closes. */
 const watchers = new Listeners<Listener>();
 
-/**
- * Watch whether a lightbox is open on this page: how the page tells main
- * (`reportLightboxes`), so Back and Forward close it rather than walk the
- * history under it.
- */
 export function watchLightboxes(next: Listener): () => void {
   const off = watchers.add(next);
   if (closers.length > 0) next(true);
@@ -41,17 +36,10 @@ export function lightboxOpened(
   };
 }
 
-/** Whether a lightbox is open on this page. */
 export function lightboxOpen(): boolean {
   return closers.length > 0;
 }
 
-/**
- * Close the lightbox on top (the newest), as its own Esc would: what Back
- * and Forward do while one is open (the person: 「戻るとポップアップも消え
- * て分かりづらい」) — the lightbox goes, and nothing under it moves.
- * Whether there was one.
- */
 export function closeTopLightbox(): boolean {
   const close = closers.at(-1);
   if (close === undefined) return false;
@@ -60,9 +48,8 @@ export function closeTopLightbox(): boolean {
 }
 
 /**
- * Tell main whether a lightbox is open on this page, and close the top one
- * when main asks (a Back or a Forward while it is open). Installed once,
- * where a page that draws lightboxes starts.
+ * Tell main whether a lightbox is open on this page, and close the top one when
+ * main asks. Installed once, where a page that draws lightboxes starts.
  */
 export function reportLightboxes(
   bridge: Pick<ShellBridge, "lightboxOpen" | "onCloseLightbox">,

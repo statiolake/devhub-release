@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * Following the end of the transcript (`followScroll.ts`): it follows new
- * output while it is at the end, through anything that moves the content
- * without the person scrolling, until the person scrolls away; and a send
- * brings it back.
+ * Following the end of the transcript (`followScroll.ts`).
  *
  * jsdom lays nothing out: the scroller's geometry is set by hand, and the
  * ResizeObserver is a fake whose callbacks the test runs.
@@ -26,7 +23,12 @@ import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { markScrollIntent, useFollowScroll } from "./followScroll";
 import { keepView, takeView } from "../window/keptViews";
-import { composerField, draw } from "./surface.testKit";
+import {
+  composerField,
+  draw,
+  scroller,
+  transcriptBox,
+} from "./surface.testKit";
 import {
   assistant,
   entryEvent,
@@ -34,8 +36,6 @@ import {
   foldedTranscript,
   user,
 } from "./transcripts.fixture";
-
-/** The platform's `field:submit` chord: Command on the Mac, Control off it. */
 
 let observers: ReturnType<typeof fakeResizeObserver>;
 beforeEach(() => {
@@ -50,7 +50,6 @@ afterEach(() => {
   observers.restore();
 });
 
-/** The browser laid out what was drawn: the transcript's box has grown. */
 function laidOut() {
   observers.resized(transcriptBox());
 }
@@ -58,14 +57,6 @@ function laidOut() {
 /** Long enough for the person's last input to be over. */
 function later() {
   vi.advanceTimersByTime(1_000);
-}
-
-function scroller(): HTMLElement {
-  return document.querySelector<HTMLElement>(".conversation-scroll")!;
-}
-
-function transcriptBox(): HTMLElement {
-  return document.querySelector<HTMLElement>(".conversation-transcript")!;
 }
 
 const first = [
@@ -557,7 +548,6 @@ describe("a transcript whose region goes and comes back", () => {
     later();
     above.px = 500;
     box.grow(500);
-    /** The style properties the browser has. */
     const browserHas = (style: object) =>
       Object.defineProperty(keptScroller(), "style", {
         value: style,

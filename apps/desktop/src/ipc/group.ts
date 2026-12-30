@@ -22,17 +22,10 @@ import {
 	workspace,
 } from "./takes.js";
 
-/**
- * A Workspace's group chat as its グループ tab draws it
- * (`docs/group-chat.md`): the members, the log, who holds the floor and who
- * is due, what is held for the person, and the control's budget.
- */
 export interface GroupWire extends Pick<GroupState, "log" | "budget"> {
 	readonly workspaceId: WorkspaceId;
 	readonly members: readonly GroupMemberWire[];
-	/** The Workspace's agents not in the group: each joins, or says why not. */
 	readonly others: GroupRoster["others"];
-	/** The turn handed out, by handle. */
 	readonly floor?: Pick<GroupMember, "agentId" | "handle"> & {
 		/**
 		 * `waiting`: its message waits for it to be at its prompt — `busy`
@@ -59,7 +52,6 @@ export interface GroupMemberWire
 	readonly status: AgentStatus;
 }
 
-/** Something the person did on the グループ tab. */
 const groupAction = kinds("kind", {
 	send: { text },
 	join: { agentId: agent },
@@ -69,7 +61,6 @@ const groupAction = kinds("kind", {
 	continue: { by: whole },
 	stop: {},
 	budget: { budget: whole },
-	/** Show the member's pane (its whole turn). */
 	"open-agent": { agentId: agent },
 	/** The tab is on screen: what came is read. */
 	read: {},
@@ -88,7 +79,6 @@ export const GROUP_CALLS = family(
 	"pageHost",
 );
 
-/** Agents put together as a group (`docs/group-chat.md`, "Making a group of Agents"). */
 export const GROUPING_CALLS = family(
 	"grouping",
 	{
@@ -115,7 +105,6 @@ export const GROUPING_CALLS = family(
 				["onto", optional(agent)],
 			),
 		}),
-		/** The person picks which Agent `agentId` is put together with. */
 		chooseGrouping: call<(agentId: AgentId) => void>({
 			heard: takes(["agentId", agent]),
 		}),

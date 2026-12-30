@@ -1,11 +1,7 @@
 /**
- * What the configured runtime names actually resolve to on this machine.
- *
- * The Settings window shows three columns for each runtime — configured,
- * resolved, effective — because they are three different facts and conflating
- * them is how "I set it and nothing happened" becomes unexplainable. This file
- * produces the middle one: it looks the configured value up the way a shell
- * would, and says `unavailable` when it is not there rather than assuming it is.
+ * Where the configured runtime names lead on this machine: the middle of the
+ * three facts the Settings window shows (configured, resolved, effective),
+ * which conflated make "I set it and nothing happened" unexplainable.
  */
 
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
@@ -25,12 +21,9 @@ import { isAbsolutePath, pathFolders } from "../../model/pathNames.js";
 /**
  * Look one configured program up, the way a shell would.
  *
- * Exported because an Agent profile's `command` is the same kind of fact as
- * `runtimes.git`: a name a person wrote, which has to become a path on this
- * machine before anything can run it. Leaving the profile's command as a bare
- * name and letting tmux resolve it is what made `codex` fail while `tmux`
- * worked — two different search paths for two things DevHub launches the same
- * way. One resolver, one PATH, one answer.
+ * An Agent profile's `command` too: left a bare name for tmux to resolve, it is
+ * searched for on another PATH than DevHub's own programs, and `codex` fails
+ * where `tmux` works.
  */
 export async function resolveExecutable(
 	value: string,
@@ -46,10 +39,9 @@ export async function resolveExecutable(
 					lookup: { kind: "explicit", path: expanded },
 				};
 	}
-	// The directories are kept whether the lookup succeeds or not: on failure
-	// they are the whole diagnostic, and a search nobody can see is a search
-	// nobody can correct.
-	// A relative one would be found from wherever DevHub was started.
+	// Kept whether the lookup succeeds or not: on failure they are the whole
+	// diagnostic (`Runtime.resolveProgram`). A relative one would be found from
+	// wherever DevHub was started.
 	const directories = pathFolders(searchPath).filter(isAbsolutePath);
 	for (const directory of directories) {
 		const candidate = join(directory, expanded);
@@ -65,15 +57,9 @@ export async function resolveExecutable(
 }
 
 /**
- * Look every configured runtime, and the terminals' shell (`terminal.shell`), up
- * in `searchPath`.
- *
- * `searchPath` is not defaulted to `process.env.PATH`. A DevHub launched from
- * Finder has `launchd`'s four-entry PATH and nothing a developer installed, so
- * a default that quietly used it would make this resolution depend on how the
- * app happened to be started — the exact bug this signature exists to prevent.
- * The caller passes the PATH from the launch environment (see
- * `loginEnvironment.ts`), which is the same PATH the terminals and agents get.
+ * Look every configured runtime, and the terminals' shell, up in `searchPath`:
+ * the login shell's PATH (`loginEnvironment.ts`), never defaulted to
+ * `process.env.PATH`, which depends on how the app was started.
  */
 export async function resolveRuntimes(
 	runtimes: RuntimeConfig,
@@ -81,7 +67,6 @@ export async function resolveRuntimes(
 	searchPath: string,
 ): Promise<ResolvedPrograms> {
 	const [shell, git, op, tmux] = await Promise.all([
-		// None named is the login shell, which a terminal starts then.
 		resolveExecutable(
 			terminalShell ||
 				(childEnvironment()["SHELL"] ?? userInfo().shell ?? "/bin/sh"),
@@ -89,13 +74,12 @@ export async function resolveRuntimes(
 		),
 		resolveExecutable(runtimes.git, searchPath),
 		resolveExecutable(runtimes.op, searchPath),
-		// Not configured and not looked up: DevHub's own (`bundledTmux.ts`).
+		// Not configured and not looked up: DevHub's own.
 		resolveExecutable(bundledTmuxPath(), ""),
 	]);
 	return { shell, git, op, tmux };
 }
 
-/** The same of each Agent profile's command, by the profile's id. */
 export async function resolveAgentPrograms(
 	profiles: readonly Pick<ConfiguredAgentProfile, "id" | "command">[],
 	searchPath: string,

@@ -1,56 +1,47 @@
 /**
- * Settings, shaped like a macOS preferences window.
+ * Settings, shaped like a macOS preferences window: a toolbar of sections
+ * across the title bar, and one screen under it (`docs/window-and-pages.md`).
  *
- * A toolbar of sections across the title bar, and one screen under it. There is
- * no draft banner and no Save button: a preferences window on a Mac does not
- * have a document to save, so a change is applied when you make it, and the
- * only thing that can go wrong — the file changed underneath you — is said once,
- * at the top, where it happened.
+ * Every value is edited on a screen, in place. The one thing in this window
+ * that is a decision rather than a value — moving DevHub's terminal sessions to
+ * another tmux socket — is a sheet, because it is a question with consequences.
  *
- * What is a screen and what is a sheet:
+ * The find key is the search field's, as in every window. **No other shortcut
+ * is claimed here**: accelerators live in the menu bar and nowhere else
+ * (`main/shell/menu.ts`), so nothing on this page competes for a key with
+ * whatever is focused.
  *
- * - Every value is edited on a screen, in place. Values do not deserve a modal.
- * - The one thing in this window that is a decision rather than a value — moving
- *   DevHub's terminal sessions to another tmux socket — is a sheet, because it
- *   is a question with consequences and an answer, and the person has to be
- *   able to say no. It is the only one, and it is a picker, because every
- *   question in DevHub is (see `Picker`'s docstring): two answers, two rows,
- *   the one that changes nothing first.
+ * Escape backs out of what the person is in, outermost thing last:
  *
- * Keyboard: the section toolbar is a tab list, so the arrows move between
- * sections; a collection's list is a list box, so the arrows move between
- * entries; everything else is reached with Tab. The find key is the search
- * field's, as in every window. **No other shortcut is claimed here.**
- * Accelerators live in the menu bar and nowhere else (`main/shell/menu.ts`), so
- * Close Settings is File ▸ Close Settings and nothing on this page competes for
- * a key with whatever is focused.
+ * 1. A sheet is up: the sheet answers it and closes. It is drawn in a portal,
+ *   so it never reaches this handler at all.
  *
- * Escape is not a shortcut: it is what
- * Escape means in every window on a Mac — *back out of what I am in*. So there
- * is one rule and it is a ladder, outermost thing last:
+ * 2. A field has the keyboard: the field gives it up. What was typed stays.
  *
- * 1. A sheet is up: the sheet answers it and closes. It is a `Picker`, drawn in
- *    a portal, so it never reaches this handler at all.
- * 2. A field has the keyboard: the field gives it up. What was typed stays —
- *    this window applies changes as they are made and has nothing to roll back
- *    — so this is leaving the field, not losing the edit.
  * 3. Nothing else is holding it: the window closes.
  *
  * A ladder rather than "Escape closes unless something is focused", because
- * that phrasing has to be re-decided by every control added later; this one is
- * a single question — what has the keyboard? — asked in one place.
+ * that phrasing has to be re-decided by every control added later.
  */
 
 import { UNSAVED } from "../model/editorSession";
-import type { TomlPath } from "../model/tomlPath";
+import { type TomlPath, spelled } from "../model/tomlPath";
 import { hasTypedWords } from "../model/listFilter";
 import { SearchField } from "./SearchField";
 import { useCopied } from "../shell/components/shell/copying";
 import { typesText } from "../shell/typesText";
 import { isLeaving } from "../shell/components/shell/leavesBy";
 import { FolderGlyph, KeyGlyph } from "./glyphs";
-import type { SettingsSnapshotWire, SettingsApi } from "../ipc/settings";
-import type { SocketPreflight } from "../model/socketPreflight";
+import type {
+  SettingsSnapshotWire,
+  SettingsApi,
+  SettingsAnswer,
+  SettingsRead,
+} from "../ipc/settings";
+import {
+  type SocketPreflight,
+  SOCKET_MOVES_SESSIONS,
+} from "../model/socketPreflight";
 import { SETTINGS_FILE_NAME } from "../model/workspaceSettings";
 import {
   useCallback,
@@ -60,7 +51,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { type SettingsAnswer, type SettingsRead } from "../ipc/settings";
 import type { SettingsChange } from "../model/settingsChange";
 import { COPIED_LABEL } from "../model/noticeWords";
 import { platformChord } from "../model/keyPress";
@@ -119,8 +109,7 @@ import "../shell/styles/macos.css";
 import "./settings.css";
 import { TRIGGER_NAMES } from "../model/agentActions";
 import { atItsRow, drawnFailure, NamedFailure } from "../model/failure";
-import { drawnLine } from "../model/notice";
-import { spelled } from "../model/tomlPath";
+import { drawnLine, drawnText } from "../model/notice";
 import {
   SETTINGS_SECTION_NAMES,
   SETTINGS_SECTIONS,
@@ -130,9 +119,8 @@ import {
 
 /**
  * The screens the search draws: the forms, whose rows are the settings. The
- * rest are collections, each a list of what the person made with its own
- * filter where it is long: the search finds one by its name, and its lists
- * by their titles (`SECTION_LISTS`).
+ * rest are collections, each a list of what the person made: the search finds
+ * one by its name, and its lists by their titles (`SECTION_LISTS`).
  */
 const SEARCHED: readonly SettingsSection[] = [
   "General",
@@ -142,7 +130,6 @@ const SEARCHED: readonly SettingsSection[] = [
   "Advanced",
 ];
 
-/** The titled lists of a screen that is a collection, which the search finds by title. */
 const SECTION_LISTS: Partial<
   Readonly<Record<SettingsSection, readonly string[]>>
 > = {
@@ -151,12 +138,10 @@ const SECTION_LISTS: Partial<
   Trust: TRUST_LISTS,
 };
 
-/** The screens whose own lists hold what is on them, as the search says them. */
 const COLLECTIONS = SETTINGS_SECTIONS.filter((one) => !SEARCHED.includes(one))
   .map((one) => SETTINGS_SECTION_NAMES[one])
   .join("、");
 
-/** The screens in the order a search shows them: one the words name leads. */
 const foundOrder = (needle: string): readonly SettingsSection[] => {
   const named = (one: SettingsSection) =>
     hasTypedWords(needle, SETTINGS_SECTION_NAMES[one]);
@@ -166,7 +151,6 @@ const foundOrder = (needle: string): readonly SettingsSection[] => {
   ];
 };
 
-/** What did not come about here: the failure, and what it was where that is said before why. */
 interface Refused {
   readonly failure: AppError;
   /** What did not happen, where it is said before why. */
@@ -176,26 +160,22 @@ interface Refused {
 }
 
 /**
- * What makes two refusals the same refusal: a save that keeps being refused
- * for the same reason about the same setting is one refusal being re-raised,
- * and one about a different setting is news.
+ * A save that keeps being refused for the same reason about the same setting is
+ * one refusal being re-raised, and one about a different setting is news.
  */
 function refusalIdentity({ failure, what }: Refused): string {
-  const { summary, detail } = failureNotice(failure, what);
-  return `${summary}\u0000${detail ?? ""}`;
+  return drawnText(failureNotice(failure, what));
 }
 
-/** A refusal at the row whose change it was. */
 function rowWords({ failure, what }: Refused): string {
   return drawnLine(failureNotice(atItsRow(failure), what));
 }
 
-/** A change made here, and the refusal on screen as it was: gone when this one is answered. */
+/** `over`: the refusal on screen as it was made, gone when this one is answered. */
 interface MadeHere extends Made {
   readonly over: Refused | null;
 }
 
-/** What is said of a change that was not saved, before why (`failureNotice`). */
 const NOT_SAVED = "その変更は保存されませんでした。";
 
 /**
@@ -205,15 +185,18 @@ const NOT_SAVED = "その変更は保存されませんでした。";
 const unwritable = ({ pending, diagnostic }: SettingsSnapshotWire): boolean =>
   pending !== undefined || diagnostic !== undefined;
 
-/** Why a change waits, and what saves it. */
-const HELD_BY_CHANGE = `${SETTINGS_FILE_NAME} が DevHub の外で変更されたため、まだ保存していません。「${RELOAD_LABEL}」を押すと、この変更も保存します。`;
-const HELD_BY_BROKEN = `${SETTINGS_FILE_NAME} を読み取れないため、まだ保存していません。ファイルを直すと、この変更も保存します。`;
+const held = (why: string, mend: string): string =>
+  `${SETTINGS_FILE_NAME} ${why}ため、まだ保存していません。${mend}と、この変更も保存します。`;
+const HELD_BY_CHANGE = held(
+  "が DevHub の外で変更された",
+  `「${RELOAD_LABEL}」を押す`,
+);
+const HELD_BY_BROKEN = held("を読み取れない", "ファイルを直す");
 const heldBy = (snapshot: SettingsSnapshotWire | undefined): string =>
   snapshot?.pending === undefined ? HELD_BY_BROKEN : HELD_BY_CHANGE;
-/** Why text typed in a field is not saved as its field goes; the field says what is wrong with it. */
+/** The field says what is wrong with the text. */
 const NO_VALUE_TYPED =
   "入力欄に、まだ保存していない値があります。残って、直すか登録すると保存します。";
-/** The question before what is typed goes with its field, by what takes it. */
 const DROPS = {
   close: {
     title: `${UNSAVED}を捨てて閉じますか？`,
@@ -228,10 +211,7 @@ const DROPS = {
 } as const;
 const TAKE_BACK_LABEL = "変更を取り消す";
 
-/** And of the window's first reading that did not come. */
 const NOT_READ = "設定を読み込めませんでした";
-
-// ------------------------------------------------------------------ toolbar
 
 const SECTION_GLYPHS: Readonly<Record<SettingsSection, ReactNode>> = {
   General: (
@@ -297,7 +277,7 @@ function Toolbar({
   section,
   onSelect,
 }: {
-  /** The one on screen; none while what a search found is. */
+  /** None while what a search found is on screen. */
   readonly section: SettingsSection | undefined;
   readonly onSelect: (next: SettingsSection) => void;
 }) {
@@ -331,17 +311,13 @@ function Toolbar({
 }
 
 /**
- * The question a socket change has to ask, in the words of the situation.
- *
- * Four situations, four answers, and the title always says what will happen to
- * the sessions — that is the consequence, and it is the only thing the person
- * is actually deciding about.
+ * The title always says what will happen to the sessions: it is the only thing
+ * the person is actually deciding about.
  */
 function socketQuestion(preflight: SocketPreflight): {
   readonly title: string;
   readonly message: string;
   readonly confirm: string;
-  /** What the socket change costs, on the row that costs it. */
   readonly consequence: string;
 } {
   const name = preflight.requestedSocketName;
@@ -349,8 +325,7 @@ function socketQuestion(preflight: SocketPreflight): {
     title: `DevHub のターミナルを「${name}」に移しますか？`,
     confirm: "ターミナルを移す",
   };
-  const restarted =
-    "現在のセッションは閉じてそこに作り直すので、実行中のものは止まります。";
+  const restarted = `${SOCKET_MOVES_SESSIONS}ので、実行中のものは止まります。`;
   switch (preflight.state) {
     case "target_absent":
       return {
@@ -378,8 +353,7 @@ function socketQuestion(preflight: SocketPreflight): {
         title: `「${name}」は別の tmux サーバーのものです。`,
         message: `そこには DevHub が作っていないセッションが ${String(preflight.unknownSessionCount)} 個あります。専用のソケット名を選んでください。`,
         confirm: "それでも移す",
-        consequence:
-          "DevHub が作っていないセッションには触れません。現在のセッションは閉じてそこに作り直します。",
+        consequence: `DevHub が作っていないセッションには触れません。${restarted}`,
       };
     case "not_checked":
       return {
@@ -390,15 +364,12 @@ function socketQuestion(preflight: SocketPreflight): {
   }
 }
 
-// -------------------------------------------------------------------- app
-
 /** What is on screen: a section, at the row the person came for, if one. */
 interface Place {
   readonly section: SettingsSection;
   readonly row?: string | undefined;
 }
 
-/** The place a URL's hash or main names (`settingsPlace`); none is named: General. */
 function placeOf(named: string): Place {
   if (named === "") return { section: "General" };
   const { section, language } = readSettingsPlace(named);
@@ -413,9 +384,8 @@ interface SettingsAppProps {
 }
 
 /**
- * The Settings window: one page, keyed as the page `settings`, whose
- * notices it says itself, in a row at its foot (`PageNoticesHere`): the person
- * is looking at this window, not at the notices of the one behind.
+ * One page, keyed as the page `settings`, whose notices it says itself, in a
+ * row at its foot (`docs/page-notices.md`).
  */
 export function SettingsApp(props: SettingsAppProps) {
   return (
@@ -433,23 +403,20 @@ function SettingsWindow({ client }: SettingsAppProps) {
   const transport = transportRef.current;
 
   const [snapshot, setSnapshot] = useState<SettingsSnapshotWire>();
-  /** The changes main has not taken yet, in order (`changes.ts`). */
   const [made, setMade] = useState<readonly MadeHere[]>([]);
   // Opened at a section (`settings.html#Extensions`: a `show_page` of an
   // extension not installed, the menu's hint), or asked for one while open.
   const [{ section, row: goneTo }, setPlace] = useState<Place>(() =>
     placeOf(decodeURIComponent(window.location.hash.replace(/^#/u, ""))),
   );
-  /** What the search field has. */
   const [query, setQuery] = useState("");
   const needle = query.trim();
   const searchField = useRef<HTMLInputElement>(null);
-  /** The fields with text typed that is not committed (`RowChanges`). */
   const typed = useRef(new Set<() => boolean>()).current;
   /**
    * Commit what is typed, as leaving each field does; whether all of it is a
-   * value. The last typed first: a row being added is whole or not by what
-   * its field gives it.
+   * value. The last typed first: a row being added is whole or not by what its
+   * field gives it.
    */
   const commitTyped = useCallback(
     () =>
@@ -459,7 +426,10 @@ function SettingsWindow({ client }: SettingsAppProps) {
         .every(Boolean),
     [typed],
   );
-  /** What is not saved is asked about before it is dropped: why it is not, and where to `go` then; absent: the window closes. */
+  /**
+   * What is not saved is asked about before it is dropped: why it is not, and
+   * where to `go` then; absent: the window closes.
+   */
   const [leaving, setLeaving] = useState<{
     readonly why: string;
     readonly go?: () => void;
@@ -472,7 +442,6 @@ function SettingsWindow({ client }: SettingsAppProps) {
     },
     [commitTyped],
   );
-  /** Put a place on screen, out of what a search found. */
   const show = useCallback(
     (next: Place) => {
       // What is on screen goes, and its fields with it.
@@ -490,9 +459,11 @@ function SettingsWindow({ client }: SettingsAppProps) {
       }),
     [transport, show],
   );
-  /** The revision of the waiting change whose diff the person asked to see whole. */
+  /**
+   * The revision of the waiting change whose diff the person asked to see
+   * whole.
+   */
   const [pendingShown, setPendingShown] = useState<string>();
-  /** The folder of the logs is being opened. */
   const [opening, setOpening] = useState(false);
   const [copied, sayCopied] = useCopied<object>();
   // The socket is asked for, not typed into effect: `socketDraft` is the
@@ -501,20 +472,12 @@ function SettingsWindow({ client }: SettingsAppProps) {
   const [socketDraft, setSocketDraft] = useState<string>();
   const [socketSheet, setSocketSheet] = useState<SocketPreflight>();
 
-  /**
-   * The refusal on screen, under the rule every DevHub window uses.
-   *
-   * An arriving snapshot does not take it away. The only three things that
-   * retire it are the ones in `useAlertLifetime`: dismissed, superseded by a
-   * *different* refusal, or the person started another action.
-   */
   const {
     alert: error,
     raise: raiseError,
     clear: clearAlert,
     dismiss: dismissAlert,
   } = useAlertLifetime<Refused>(refusalIdentity);
-  /** The rows whose last change was refused, each with why. */
   const [refusedRows, setRefusedRows] = useState<ReadonlyMap<string, Refused>>(
     new Map(),
   );
@@ -530,20 +493,13 @@ function SettingsWindow({ client }: SettingsAppProps) {
     );
   };
 
-  /** Why the window's first reading did not come. */
   const [unread, setUnread] = useState<Refused>();
 
   /**
-   * A request this window made that was refused, and that nothing here
-   * answered in place: a rejected call nobody awaited, a listener that threw.
-   * The window draws it itself, because it is the window the person is
-   * looking at — the shell window's notices may be behind it, or hidden.
-   * Main is not asked to say it back.
-   *
-   * Its own slot, beside the refusal rather than sharing it. A refused save is
-   * about a field in this window and this is about something DevHub was doing
-   * here; they are not alternatives, and either can stand while the other
-   * does.
+   * A request this window made that was refused, and that nothing here answered
+   * in place: a rejected call nobody awaited, a listener that threw. Its own
+   * slot, beside the refusal: they are not alternatives, and either can stand
+   * while the other does.
    */
   const {
     alert: appFailure,
@@ -555,7 +511,10 @@ function SettingsWindow({ client }: SettingsAppProps) {
   useEffect(() => subscribeToUnhandled(drawAppFailure), [drawAppFailure]);
 
   const generation = useRef(0);
-  /** The newest settings heard, and which reading of main's they are (`SettingsRead`). */
+  /**
+   * The newest settings heard, and which reading of main's they are
+   * (`SettingsRead`).
+   */
   const held = useRef<SettingsSnapshotWire>(undefined);
   const reading = useRef(0);
   /** `made`, for what is decided between two drawings. */
@@ -564,28 +523,26 @@ function SettingsWindow({ client }: SettingsAppProps) {
     waiting.current = next;
     setMade(next);
   }, []);
-  /** Sends what waits in it, where the file can be written. */
+  /** Sends what waits in `made`, where the file can be written. */
   const sendMade = useRef<() => void>(() => undefined);
-  /** `made` is being sent, one after another. */
   const sending = useRef(false);
-  /** What this window asked that is not answered: whether each was done. The window stays for it. */
+  /**
+   * What this window asked that is not answered: whether each was done. The
+   * window stays for it.
+   */
   const asks = useRef(new Set<Promise<boolean>>()).current;
   /** The row the person acts in (`RowChanges`); none: outside every row. */
   const actingRow = useRef<string>(undefined);
 
   /**
-   * Take an answer only if it is still the one being waited for.
+   * Take an answer only if it is still the one being waited for: the single
+   * staleness rule this window has, since one enforced call site by call site
+   * is one the next call site forgets.
    *
-   * The single staleness rule this window has: one enforced call site by call
-   * site is one the next call site forgets.
-   *
-   * It owns both of them: the window generation and the wait. A refused
-   * request becomes the alert here and nowhere else, but the first reading,
-   * whose window has nothing else to show (`refused`). Resolves `undefined`
-   * when there is no answer to take, either because the window moved on or
-   * because the request was refused; an answer is wrapped so that a request
-   * answering with nothing (`Promise<void>`) is still distinguishable from no
-   * answer at all.
+   * Resolves `undefined` when there is no answer to take, either because the
+   * window moved on or because the request was refused; an answer is wrapped so
+   * that a request answering with nothing (`Promise<void>`) is still
+   * distinguishable from no answer at all.
    */
   const latest = useCallback(
     async <T,>(
@@ -620,15 +577,14 @@ function SettingsWindow({ client }: SettingsAppProps) {
    * The one rule for what an arriving snapshot changes: it is what DevHub is
    * on, and what is shown, but for what the person changed and main has not
    * taken yet (`made`), and what they are part-way through (a field's text,
-   * `socketDraft`), which is theirs until it is given up. A state is DevHub
-   * saying what it has; it is never DevHub taking the keyboard away.
+   * `socketDraft`), which is theirs until it is given up.
    */
   const hear = useCallback(
     (read: SettingsRead) => {
       if (read.revision < reading.current) return;
       reading.current = read.revision;
-      if ("unread" in read) {
-        const refused = { failure: read.unread, what: NOT_READ, ofFile: true };
+      if (read.kind === "refused") {
+        const refused = { failure: read.refusal, what: NOT_READ, ofFile: true };
         if (held.current === undefined) setUnread(refused);
         else raiseError(refused);
         return;
@@ -641,7 +597,16 @@ function SettingsWindow({ client }: SettingsAppProps) {
     [raiseError],
   );
 
-  /** Something asked of main about the file: heard, and refused where it was not done. */
+  /** `one` among what the window waits for before it goes, until it is done. */
+  const underWay = useCallback(
+    (one: Promise<boolean>) => {
+      asks.add(one);
+      return one.finally(() => asks.delete(one));
+    },
+    [asks],
+  );
+
+  /** Something asked of main about the file, but for a change. */
   const ask = useCallback(
     (work: Promise<SettingsAnswer>, whenDone?: () => void) => {
       const mine = latest(
@@ -653,14 +618,12 @@ function SettingsWindow({ client }: SettingsAppProps) {
         }),
         { ofFile: true },
       ).then((answer) => answer !== undefined);
-      asks.add(mine);
-      return mine.finally(() => asks.delete(mine));
+      return underWay(mine);
     },
-    [asks, hear, latest],
+    [underWay, hear, latest],
   );
 
-  // This window's monospace text is set in the terminal's family, like every
-  // DevHub page's: the one DevHub is on, not a family half-typed in the field.
+  // The family DevHub is on, not one half-typed in the field.
   const monoFamily = snapshot?.config.appearance.terminal_font_family;
   useEffect(() => {
     if (monoFamily !== undefined) {
@@ -681,23 +644,6 @@ function SettingsWindow({ client }: SettingsAppProps) {
     };
   }, [hear, transport]);
 
-  /**
-   * A change is applied, not staged: it is sent as it is made, and is drawn
-   * over what was heard until it is answered.
-   *
-   * A preferences window has no document, so it has no Save, and nothing it
-   * is told is half-typed: a field gives its value when it is committed
-   * (`TextField`), and a switch, a choice or a list is whole at the click.
-   * What is sent is what was changed and no more, so nothing else in the file
-   * is in its way, and it is in the way of nothing else.
-   *
-   * A change that is refused is drawn no more, so what a control shows is what
-   * is in force, and says why, in its row and in the page's notice.
-   *
-   * While the file cannot be written (`unwritable`) no change is wrong: it
-   * waits, as it was made, and is sent once the file can be, unless the
-   * person takes it back.
-   */
   const make = (change: SettingsChange) => {
     setWaiting([
       ...waiting.current,
@@ -713,7 +659,6 @@ function SettingsWindow({ client }: SettingsAppProps) {
     make({ kind: "edit", edits });
   };
 
-  /** Send what waits, in order, each once the one before it is answered. */
   sendMade.current = () => {
     if (sending.current || waiting.current.length === 0) return;
     sending.current = true;
@@ -732,8 +677,7 @@ function SettingsWindow({ client }: SettingsAppProps) {
         done = (await sent(next)) && done;
       }
     })();
-    asks.add(mine);
-    void mine.finally(() => asks.delete(mine));
+    void underWay(mine);
   };
 
   /** Whether `one`, sent, was done; one the file could not take waits on. */
@@ -748,9 +692,6 @@ function SettingsWindow({ client }: SettingsAppProps) {
     }
     if (refused !== undefined && unwritable(held.current!)) return true;
     setWaiting(waiting.current.filter((other) => other !== one));
-    // What it was made over goes now, and not as it was made: that may be a
-    // field left by pressing a button, which must not move from under the
-    // pointer. A refusal come meanwhile, of another change, stays.
     if (standing.current === one.over) clearAlert();
     const why =
       refused === undefined
@@ -767,18 +708,13 @@ function SettingsWindow({ client }: SettingsAppProps) {
     return why === undefined;
   };
 
-  /** Every change that waits, given up: the screen is as DevHub is on. */
   const takeBack = () => {
     setWaiting([]);
   };
 
-  /** The settings the page showing has rows for (`useSettingShown`). */
   const settingsShown = useRef(new Map<string, number>()).current;
 
-  /**
-   * Put the settings of the screen that is showing back to DevHub's defaults.
-   * The defaults are the model's: the page says which keys.
-   */
+  /** The defaults are the model's: the page says which keys. */
   const resetPage = (rows: ResetRows) => {
     outsideRows();
     setSocketDraft(undefined);
@@ -812,8 +748,6 @@ function SettingsWindow({ client }: SettingsAppProps) {
     ask(transport.reload());
   };
 
-  // The person's answer to the change that waits: the file as its diff
-  // showed it. One changed since comes back asked about again.
   const acceptPending = (revision: string) => {
     clearError();
     ask(transport.acceptPending(revision));
@@ -832,7 +766,10 @@ function SettingsWindow({ client }: SettingsAppProps) {
     if (answer) setSocketSheet(answer.value);
   };
 
-  /** Told to main at once, beside whatever else is under way: nothing here waits for it. */
+  /**
+   * Told to main at once, beside whatever else is under way: nothing here waits
+   * for it.
+   */
   const recordKeys = useCallback(
     (recording: boolean) => {
       transport.recordKeys(recording).catch((error: unknown) => {
@@ -851,20 +788,15 @@ function SettingsWindow({ client }: SettingsAppProps) {
   };
 
   /**
-   * Escape, once for the whole window.
-   *
    * On the document rather than on the page's root element, because the window
    * opens with nothing focused: a handler hung on a `<main>` only ever sees
-   * keys that started inside it, so the very first Escape — the one somebody
-   * presses on a window they have just opened and do not want — would be the
-   * one it missed.
+   * keys that started inside it, so it would miss the very first Escape.
    */
   useEffect(() => {
     const backOut = (event: KeyboardEvent) => {
       if (!isLeaving(event) || event.defaultPrevented) return;
       event.preventDefault();
       const active = document.activeElement;
-      // What is being typed in, or chosen from, is left before the window is.
       if (
         active instanceof HTMLElement &&
         (typesText(active) || active instanceof HTMLSelectElement)
@@ -880,10 +812,10 @@ function SettingsWindow({ client }: SettingsAppProps) {
     };
   }, [transport]);
 
-  // However the window is closed, it goes once what was changed in it is
-  // saved, text still being typed too; a change refused meanwhile keeps it, to
-  // say so, and what cannot be saved is asked about. Main is told that it
-  // stays, which a quit does not let it (`SETTINGS_CALLS.stays`).
+  // However the window is closed, it goes once what was changed in it is saved,
+  // text still being typed too; a change refused meanwhile keeps it, to say so,
+  // and what cannot be saved is asked about. Main is told that it stays, which
+  // a quit does not let it (`SETTINGS_CALLS.stays`).
   useEffect(() => {
     const stay = (event: BeforeUnloadEvent) => {
       const whole = commitTyped();
@@ -907,7 +839,6 @@ function SettingsWindow({ client }: SettingsAppProps) {
     };
   }, [transport, asks, commitTyped]);
 
-  // The find key puts the keyboard in the search field, from anywhere here.
   useEffect(() => {
     const find = (event: KeyboardEvent) => {
       if (event.defaultPrevented || !platformChord(event, "f")) return;
@@ -920,18 +851,11 @@ function SettingsWindow({ client }: SettingsAppProps) {
     };
   }, []);
 
-  // What is wrong here, this window's page notices. First what stands: a
-  // problem with the file itself — a fact about the file, gone when the file
-  // is read again and not before — and a change of it that waits. Over
-  // them what comes and goes, so that none of it moves their buttons: a
-  // refused save — the person's to put away, the third of the three gestures
-  // that retire one, and the only one that works when the same refusal keeps
-  // being raised; and a request of this window's that did not happen — which
-  // carries no Reload, there being nothing about the file to read again.
+  // What stands first, and over it what comes and goes, so that none of that
+  // moves the buttons of what stands.
   const diagnostic = snapshot?.diagnostic;
   const leftOut = snapshot?.leftOut ?? [];
   const pending = snapshot?.pending;
-  // A long diff is shown whole once asked for: that question's alone.
   const pendingWhole =
     pending !== undefined && pendingShown === pending.revision;
   usePageNotices(
@@ -960,7 +884,6 @@ function SettingsWindow({ client }: SettingsAppProps) {
                     pending.lines,
                     pendingWhole,
                   ),
-                  // The answer only beside the whole diff.
                   actions: [
                     pendingWhole || pendingFits(pending.lines)
                       ? {
@@ -991,10 +914,10 @@ function SettingsWindow({ client }: SettingsAppProps) {
                 {
                   key: "refused",
                   ...failureNotice(error.failure, error.what),
-                  // Beside a change that waits, or a file that does not
-                  // read, that notice has the one Reload.
+                  // Beside a change that waits, or a file that does not read,
+                  // that notice has the one Reload.
                   actions:
-                    error.ofFile === true && !pending && !diagnostic
+                    error.ofFile === true && !(snapshot && unwritable(snapshot))
                       ? [{ label: RELOAD_LABEL, run: reload }]
                       : [],
                   close: dismissError,
@@ -1291,15 +1214,6 @@ function SettingsWindow({ client }: SettingsAppProps) {
 const DROP_TYPED = "devhub:drop-typed";
 const CHANGE_SOCKET = "devhub:change-socket";
 
-/**
- * The one question this window asks, asked the way DevHub asks questions.
- *
- * It was an alert with two buttons and the destructive one under Return. A
- * confirmation is a list with as many rows as there are answers and the safe
- * one first, so "Keep the current socket" leads and is what Return takes, and
- * the consequence is written on the row that causes it rather than in a
- * paragraph above both of them.
- */
 function SocketChangeSheet({
   preflight,
   onCancel,

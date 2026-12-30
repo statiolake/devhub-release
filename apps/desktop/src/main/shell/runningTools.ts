@@ -1,8 +1,6 @@
 /**
- * How long an Agent's running tools have run. A transcript does not say when
- * a tool started, so each is timed from the reading that first found it
- * running, and each Agent's are kept apart: a reading of one says nothing of
- * another's.
+ * How long an Agent's running tools have run. A transcript does not say when a
+ * tool started, so each is timed from the reading that first found it running.
  */
 
 import type { AgentId } from "../../model/ids.js";
@@ -14,16 +12,14 @@ import type {
 import { isRunning } from "../../model/conversation.js";
 
 export class RunningTools {
-	/** By Agent, when each of its running tools was first seen running. */
 	readonly #seen = new Map<AgentId, ReadonlyMap<EntryId, number>>();
 	readonly #open: () => ReadonlySet<AgentId>;
 
-	/** `open`: the Agents there are; what was seen of any other is let go of. */
 	constructor(open: () => ReadonlySet<AgentId>) {
 		this.#open = open;
 	}
 
-	/** `agentId`'s conversation read at `now`: how long, in ms, each of its tools has run. */
+	/** How long, in ms, each of `agentId`'s tools has run at `now`. */
 	read(
 		agentId: AgentId,
 		entries: readonly TranscriptEntry[],

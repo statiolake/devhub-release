@@ -1,9 +1,3 @@
-/**
- * The Editor's actions and aliases run by name from the command line
- * (`docs/editor.md` "Actions on the command line"): as their keys would in
- * the mode the line was opened in.
- */
-
 import { coded } from "../../model/vimErrors";
 import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "./builtins";

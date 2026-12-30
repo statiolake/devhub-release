@@ -1,8 +1,3 @@
-/**
- * `* # g* g#`, the word under the cursor being of one script, and `gd gD`,
- * with N cursors too.
- */
-
 import { describe, expect, it } from "vitest";
 import { lastSearch, searchHistory } from "../search";
 import { vimWithVimKeys as vim } from "../vimKeys.testKit";
@@ -106,6 +101,10 @@ describe("gd gD", () => {
     vim("int y;\n\n{\n  int y;\n  x = |y;\n}")
       .keys("gd")
       .is("int y;\n\n{\n  int |y;\n  x = y;\n}");
+    // The lines before the function end at a blank one, of blanks too.
+    const v = vim("int x;\n  \nf()\n{\n |x;\n}").keys("gd");
+    v.is("int x;\n  \nf()\n{\n |x;\n}");
+    expect(v.engine.lastFailed).toBe(true);
   });
 
   it("leave out comment lines, and fail on the declaration's own line", () => {

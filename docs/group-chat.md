@@ -39,14 +39,13 @@ facts and delivers turns; `groupStore.ts` keeps them; the page is
 A group is made of Agents that exist, by putting one on another:
 
 - **Drag** an Agent's pane by its handle's grip, its tab, or its row of the
-  Sidebar onto the middle of another Agent's pane (a row: anywhere on it).
+  Sidebar onto another Agent's pane, anywhere on it, holding **Shift**.
   While it is dragged, the words beside the pointer say what letting go does
   — 「グループにする: reviewer と writer」, or, with a group there,
   「グループに入れる: writer」 and who is in it — or that it does nothing
   and why. Dropped on the group's own page, it joins. Escape gives the drag
-  up. A pane's sides, and the middle with the copy modifier (Option on the
-  Mac, Control elsewhere), are the layout's as before
-  (`docs/design-language.md`, "Dragging a pane").
+  up. Without Shift the drag is the layout's (`docs/design-language.md`,
+  "Dragging a pane"), and the words name what Shift would do.
 - **グループにする…**, in the menu of the Agent's row and of its pane's
   handle, and the command `group_agent` for the selected Agent (no default
   key), asks which other one, and says of one that cannot be picked why.
@@ -163,12 +162,8 @@ What is refused, and how it reads:
   but not found, DevHub cannot tell what became of it, so it is not sent
   again and the log says so.
 - What the person has typed in the tab's field and not sent is the group's
-  **draft** (`docs/drafts.md`): kept over another tab and a restart, cleared
-  once the message is in the log, back in the field with the reason when it is
-  refused, gone with a group taken back. Its Workspace closed, it is in the
-  field again when the folder is opened again. It is kept apart from the group:
-  writing is no change of the group, so one just made can still be taken back,
-  and `group show`, which Agents read, never has words the person has not sent.
+  **draft** (`docs/drafts.md`). It is kept apart from the group:
+  writing is no change of the group, so one just made can still be taken back.
 
 ## Command line
 

@@ -1,24 +1,11 @@
 /**
- * Which of a mason-registry package's builds a place runs: the place's OS,
- * architecture and C library, asked of the place itself (`uname` and Node's
- * `HOST_LIBC_PROBE`, over `exec`, so this Mac, an SSH host and a container
- * are asked alike), matched the way mason.nvim matches them
- * (`mason-core/platform.lua`, `installer/compiler/util.lua`):
- *
- * - A target is `os[_arch[_env]]`: `linux_x64_gnu`, `darwin_arm64`, `unix`.
- *   The OS must hold (`unix` holds on Linux and macOS), the architecture,
- *   when named, must be the place's, and the environment, when named, must
- *   be its C library (`gnu` glibc, `musl` musl; anything else never holds).
- * - Of a list of candidates the **first** whose target (or any of its
- *   targets) holds is taken, in the registry's order: ruff lists
- *   `linux_x64` before `linux_x64_musl`, and a musl host gets the first.
+ * Which of a mason-registry package's builds a place runs
+ * (`docs/language-servers.md`, "The target").
  */
 
-import { PROBE_LIMITS } from "../runtime/remoteScript.js";
+import { briefly } from "../runtime/briefly.js";
 import { joined } from "../../model/japaneseSpacing.js";
 import { machineScript, whyFailed } from "../runtime/machineScript.js";
-import { OperationDeadline } from "../terminal/command.js";
-import { CancellationToken } from "../terminal/ports.js";
 import {
 	HOST_LIBC_PROBE,
 	hostLibc,
@@ -28,8 +15,8 @@ import { architectureName } from "../runtime/remoteShellRuntime.js";
 import { type ToolchainRuntime } from "../runtime/runtime.js";
 import { machinePrefix } from "../../model/machineName.js";
 import { Refusal } from "../../model/refusal.js";
+import { succeeded } from "../../model/endedWords.js";
 
-/** A place, as a package's targets are matched against it. */
 export interface PlaceTarget {
 	/** `linux`, `darwin`, or what `uname -s` said, in lower case. */
 	readonly os: string;
@@ -37,19 +24,20 @@ export interface PlaceTarget {
 	readonly arch: string;
 	/** Linux only: `gnu`, `musl`, or `undefined` when the probe could not tell. */
 	readonly libc: "gnu" | "musl" | undefined;
-	/** What the probe said, for a sentence about it. */
+	/** What the probe said, when it could not tell. */
 	readonly libcSaid?: string;
-	/** The C library's version when the probe said it (glibc `[2, 31]`, musl `[1, 2, 5]`): pip's platform tags. */
+	/**
+	 * The C library's version, when the probe said it (glibc `[2, 31]`, musl `[1,
+	 * 2, 5]`).
+	 */
 	readonly libcVersion?: readonly number[];
 }
 
-/** The most specific name of a place: `linux_x64_gnu`, `darwin_arm64`. */
 export function placeTargetName(place: PlaceTarget): string {
 	const base = `${place.os}_${place.arch}`;
 	return place.libc === undefined ? base : `${base}_${place.libc}`;
 }
 
-/** Whether a mason target (`linux_x64_gnu`, `unix`, `darwin`) holds for `place`. */
 export function targetHolds(target: string, place: PlaceTarget): boolean {
 	const [os = "", arch, env] = target.split("_");
 	const osHolds =
@@ -62,7 +50,7 @@ export function targetHolds(target: string, place: PlaceTarget): boolean {
 	return true;
 }
 
-/** A registry candidate: an asset, a download, with its `target`. */
+/** An asset or a download. */
 export interface Targeted {
 	readonly target?: string | readonly string[];
 }
@@ -75,9 +63,8 @@ export function anyHolds(
 }
 
 /**
- * The first candidate whose target holds (mason's `coalesce_by_target`), or
- * `undefined`. A single candidate that is not a list is taken as it is,
- * as mason takes it.
+ * mason's `coalesce_by_target`. A single candidate that is not a list is taken
+ * as it is, as mason takes it.
  */
 export function coalesceByTarget<T extends Targeted>(
 	candidates: T | readonly T[],
@@ -91,7 +78,6 @@ export function coalesceByTarget<T extends Targeted>(
 	});
 }
 
-/** Every target a list of candidates names, for a sentence. */
 export function candidateTargets(
 	candidates: Targeted | readonly Targeted[],
 ): string[] {
@@ -107,7 +93,6 @@ export function candidateTargets(
 	);
 }
 
-/** Read what `probeTarget`'s script printed. */
 export function readTarget(report: string): PlaceTarget {
 	const [system = "", machine = "", ...rest] = report.split("\n");
 	const os = system.trim().toLowerCase();
@@ -128,7 +113,6 @@ export function readTarget(report: string): PlaceTarget {
 
 const PROBE_TIMEOUT_MS = 30_000;
 
-/** What a place is, asked of it: `uname -s`, `uname -m`, then its C library. */
 export async function probeTarget(
 	place: Pick<ToolchainRuntime, "exec" | "names">,
 ): Promise<PlaceTarget> {
@@ -141,11 +125,9 @@ export async function probeTarget(
 	].join("\n");
 	const result = await place.exec({
 		argv: machineScript(script),
-		deadline: OperationDeadline.in(PROBE_TIMEOUT_MS),
-		cancel: new CancellationToken(),
-		limits: PROBE_LIMITS,
+		...briefly(PROBE_TIMEOUT_MS),
 	});
-	if (result.code !== 0) {
+	if (!succeeded(result)) {
 		const failed = `${joined("DevHub は", machinePrefix(place.names, "で"))}、どのシステムか (uname) を確かめられませんでした`;
 		throw new Refusal(`${failed}: ${whyFailed(result)}`, `${failed}。`);
 	}

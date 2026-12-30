@@ -2,53 +2,24 @@
  * The Mac's editing keys, answered for DevHub's own chrome.
  *
  * On a Mac, Cmd+A, Cmd+C, Cmd+V, Cmd+X and Cmd+Z are not something a web page
- * implements. They arrive as menu accelerators on the Edit menu, and the
- * system turns them into editing commands aimed at whatever holds the
- * keyboard. DevHub's menu deliberately registers no accelerators at all (see
- * `menu.ts`): the Editor and the terminals have keys of their own, and a
- * menu that claimed Cmd+A would take it away from them.
+ * implements. They arrive as menu accelerators on the Edit menu, and the system
+ * turns them into editing commands aimed at whatever holds the keyboard.
+ * DevHub's menu registers none (`menu.ts` says why), and an ordinary text box
+ * has nothing of its own that answers Cmd+A. So a surface that cannot answer
+ * one of the Mac's chords has it answered for it by the layer in front of every
+ * surface (`keyboard.ts`), as Cmd+Left in a terminal is
+ * (`shell/terminal/control/controlKeys.ts`).
  *
- * The cost was paid by the one surface that has no keys of its own. DevHub's
- * chrome — the App Shell page, the Settings window, the modal overlay — is
- * ordinary HTML with ordinary text boxes, and an ordinary text box has nothing
- * that answers Cmd+A. So selecting all in the Settings window did nothing, and
- * so did copy, cut, paste and undo.
- *
- * This is the same shape of problem the terminal pane had, and it gets the
- * same shape of answer: a surface that cannot answer one of the Mac's chords
- * has it answered for it, by the layer in front of every surface (see
- * `../../shell/terminal/control/controlKeys.ts`, which does this for Cmd+Left
- * in a pane, and `keyboard.ts`, which is that layer). Keys stay with the surfaces; the menu
- * stays keyless; and nothing is taken from the Editor, because the answer
- * is given per web contents rather than to the whole application.
- *
- * ## Why not put the accelerators back on the Edit menu
- *
- * The menu bar is one bar for the whole application, and focus is per web
- * contents. An accelerator installed while Settings is in front is installed
- * for the Editor too — there is no "this window only" menu on macOS — so
- * making it right would mean rebuilding the bar on every focus change.
- * A key that has to be right per surface has to be decided per surface.
- *
- * ## One list, two ways to raise it
- *
- * The rows below are the whole of DevHub's editing vocabulary, and both ways
- * of reaching a command read them: `menu.ts` builds the Edit menu from them,
- * and `keyboard.ts` matches keystrokes against them. A role name is also the
- * name of the `WebContents` method that performs it, which is what lets the
- * two paths raise the *same* command rather than two implementations of it.
+ * Per surface, for the menu bar is one bar for the whole application, and focus
+ * is per web contents: an accelerator installed while Settings is in front is
+ * installed for the Editor too.
  */
 
 import { chordKey } from "../../model/keyPress.js";
 import type { KeyInput } from "../../model/vimKeys.js";
 import { isDevhubSurface, regionOf, type KeySurface } from "./keySurface.js";
 
-/**
- * What an editing command is called.
- *
- * Deliberately spelled once: this string is both the `MenuItem` role and the
- * `WebContents` method, and the two call sites type-check it as each.
- */
+/** Both the `MenuItem` role and the `WebContents` method that performs it. */
 export type EditingRole =
 	| "undo"
 	| "redo"
@@ -62,23 +33,14 @@ export type EditingRole =
 export interface EditingCommand {
 	readonly role: EditingRole;
 	/**
-	 * The key that raises it, held with Command, or nothing when the command
-	 * is reachable only by clicking the menu item.
-	 *
-	 * Command is implied because every one of these is a Command chord; Shift
-	 * is written out because Cmd+Z and Cmd+Shift+Z are different commands.
+	 * Held with Command; absent when the command is reachable only by clicking the
+	 * menu item.
 	 */
 	readonly key?: string;
 	readonly shift?: boolean;
 }
 
-/**
- * The Edit menu, in the groups the separators divide it into.
- *
- * The grouping is here rather than in `menu.ts` so that the menu's shape and
- * the keys are still one list: a command added here appears in the menu and
- * answers its key without a second edit somewhere else.
- */
+/** The groups are what the Edit menu's separators divide. */
 export const EDITING_COMMAND_GROUPS: readonly (readonly EditingCommand[])[] = [
 	[
 		{ role: "undo", key: "z" },
@@ -95,25 +57,17 @@ export const EDITING_COMMAND_GROUPS: readonly (readonly EditingCommand[])[] = [
 ];
 
 /**
- * What this keystroke means on this surface, or nothing.
- *
- * Nothing is the answer for every key on a surface that is not DevHub's own
- * chrome, and for every key that is not one of these chords. Modifiers are
- * matched exactly, as they are for chords: Cmd+Ctrl+A is not Select All, and
- * an unclaimed chord must reach the surface rather than be swallowed.
+ * Modifiers are matched exactly, as they are for chords: an unclaimed chord
+ * must reach the surface rather than be swallowed.
  */
 export function editingCommandFor(
 	surface: KeySurface,
 	pressed: KeyInput,
 ): EditingCommand | undefined {
-	// DevHub's own HTML only: the window's document and DevHub's other
-	// windows. Everything else — a browser tab's page, a Web Inspector — is a
-	// whole application with its own keys, and is left alone.
 	if (!isDevhubSurface(surface)) return undefined;
 	if (!pressed.metaKey || pressed.altKey || pressed.ctrlKey) return undefined;
 	// Case-folded, and with Shift compared separately: Cmd+Z and Cmd+Shift+Z are
-	// two commands, so this is the one place that wants the raw flag rather than
-	// the character it would otherwise be folded into.
+	// two commands.
 	const letter = chordKey(pressed).toLowerCase();
 	const command = EDITING_COMMAND_GROUPS.flat().find(
 		(one) =>

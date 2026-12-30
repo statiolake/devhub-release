@@ -6,12 +6,18 @@ import { aSuppressedEvent } from "./escalationKinds.testKit.js";
 import { aCleanupHold } from "./tasks.testKit.js";
 import { aGate } from "./plan.testKit.js";
 import { anEscalationRecord } from "./escalations.testKit.js";
-import { gateId, escalationId, taskId, troubleId } from "./orchestrationIds.js";
 import type { Hold } from "./wait.js";
 import { type Condition, type RowKind, taskCondition } from "./condition.js";
 import { sessionId } from "./ids.js";
 import type { Agent } from "./agent.js";
-import { anAgentId } from "./ids.testKit.js";
+import {
+  aGateId,
+  anAgentId,
+  anEscalationId,
+  aTaskId,
+  aTroubleId,
+  numberOf,
+} from "./ids.testKit.js";
 import { agentAs } from "./agents.testKit.js";
 import type { Escalation } from "./escalations.js";
 import { ROW_RULES, withRung, type Rung, type Row } from "./row.js";
@@ -31,16 +37,16 @@ const RECORD = {
   boundAt: 0,
 };
 
-/** Task 1, held by agent `a1`, with `over`. */
 export function aTask(over: Partial<Task> = {}): Task {
   return {
-    id: taskId(1),
+    id: aTaskId(1),
+    number: numberOf(over.id ?? aTaskId(1)),
     title: "ログイン画面の 500 エラーを直す",
     rev: 1,
     premiseRev: 1,
     pulls: [],
     agents: [RECORD],
-    member: anAgentId("a1"),
+    memberId: anAgentId("a1"),
     createdAt: 0,
     updatedAt: 0,
     ...over,
@@ -50,7 +56,7 @@ export function aTask(over: Partial<Task> = {}): Task {
 /** Task 1's row of `kind`, due on `rung` next. */
 export function aRow(kind: RowKind, rung?: Rung): Row {
   const row: Row = {
-    ...taskCondition(kind, taskId(1), SOME_MARKS[kind]),
+    ...taskCondition(kind, aTaskId(1), SOME_MARKS[kind]),
     text: "事実",
     at: 0,
   };
@@ -63,8 +69,8 @@ export function aRow(kind: RowKind, rung?: Rung): Row {
 /** An escalation of task 1 on the board, with `over`. */
 export function anEscalation(over: Partial<Escalation> = {}): Escalation {
   return anEscalationRecord({
-    id: escalationId(1),
-    taskId: taskId(1),
+    id: anEscalationId(1),
+    taskId: aTaskId(1),
     title: "質問",
     question: { markdown: "どちら?", at: 0 },
     origin: "member",
@@ -80,14 +86,14 @@ export const SCREENED: NonNullable<Escalation["screener"]> = {
   reason: { message: "", shown: "" },
 };
 
-/** An open report on task 1, with `over`. */
 export function aTrouble(
   condition?: Condition,
   over: Partial<Trouble> = {},
 ): Trouble {
   return {
-    id: troubleId(7),
-    taskId: taskId(1),
+    id: aTroubleId(7),
+    number: numberOf(over.id ?? aTroubleId(7)),
+    taskId: aTaskId(1),
     blocking: true,
     origin: "devhub",
     title: "報告",
@@ -98,7 +104,6 @@ export function aTrouble(
   };
 }
 
-/** What holds it of its own, as the rules read it. */
 export type OwnHold = Extract<
   Hold,
   {
@@ -115,16 +120,13 @@ export type OwnHold = Extract<
 /** A task's facts as plainly as a test says them; `taskMoment` makes the app's objects of them. */
 export interface Said
   extends Partial<Omit<TaskMoment, "now" | "taken" | "rows">> {
-  /** Who holds it (`holderOf`). */
   readonly holder?: TaskHolder["kind"];
   /** An agent of it is at a turn; one waits on the person, for a permission or an answer. */
   readonly working?: boolean;
   readonly asks?: "prompt" | "question" | undefined;
-  /** What of its own holds it. */
   readonly held?: OwnHold | undefined;
   /** Its clean-up runs. */
   readonly ending?: boolean;
-  /** A leader is running. */
   readonly leader?: boolean;
   readonly off?: boolean;
   readonly away?: boolean;
@@ -143,7 +145,6 @@ export interface Said
   readonly limited?: boolean;
 }
 
-/** GitHub's rate limit, as a read it holds says it. */
 export const LIMIT_WORDS = "GitHub の rate limit: 残り 3/5000";
 
 /** Nobody but who the task needs, everything read, the mode on, and the network there. */
@@ -164,13 +165,12 @@ export const NOW: Moment = {
   networkStops: new Set(),
 };
 
-/** The plan with task 1 behind a gate not met yet. */
 const GATED = new Plan({
   tasks: [aTask()],
   gates: [
-    aGate({ id: gateId(1), by: { kind: "agent", agentId: anAgentId("a1") } }),
+    aGate({ id: aGateId(1), by: { kind: "agent", agentId: anAgentId("a1") } }),
   ],
-  edges: [{ from: gateRef(gateId(1)), to: taskRef(taskId(1)) }],
+  edges: [{ from: gateRef(aGateId(1)), to: taskRef(aTaskId(1)) }],
 });
 
 /** The facts `hold` is read off. */
@@ -197,7 +197,7 @@ function holding(hold: OwnHold | undefined): {
       return {
         rows: [
           {
-            ...taskCondition("usage_limit", taskId(1), {
+            ...taskCondition("usage_limit", aTaskId(1), {
               agentId: anAgentId("a1"),
               cli: hold.cli,
               entry: entryId("e1"),
@@ -239,8 +239,13 @@ function holding(hold: OwnHold | undefined): {
   }
 }
 
-/** Task 1 as it stands: its member at rest, everything read, nothing due — but for `said`. */
-export function taskMoment(said: Said = {}): TaskMoment {
+/** The person talks with its member. */
+export const TALKED_WITH: Said = {
+  task: aTask({ agents: [{ ...aTask().agents[0]!, directTalk: 1 }] }),
+};
+
+/** Task 1 as it stands: its member at rest, everything read, nothing due — but for all of `facts`. */
+export function taskMoment(...facts: readonly Said[]): TaskMoment {
   const {
     holder = "live",
     working = false,
@@ -260,7 +265,7 @@ export function taskMoment(said: Said = {}): TaskMoment {
     limited = false,
     task = aTask(),
     ...over
-  } = said;
+  } = facts.reduce<Said>((all, one) => ({ ...all, ...one }), {});
   const holds = holding(held);
   // The one that holds it, and one of its agents for each other thing said.
   const open =
@@ -324,7 +329,7 @@ export function taskMoment(said: Said = {}): TaskMoment {
             suppressed: [
               aSuppressedEvent({
                 event: muted.kind as EventSuppression["event"],
-                by: { kind: "escalation", id: escalationId(1) },
+                by: { kind: "escalation", id: anEscalationId(1) },
               }),
             ],
           }),
@@ -333,7 +338,7 @@ export function taskMoment(said: Said = {}): TaskMoment {
       ...NOW,
       agents,
       live: new Map(agents.map((one) => [one.id, one])),
-      taken: new Map([[taskId(1), agents]]),
+      taken: new Map([[aTaskId(1), agents]]),
       leader: leader ? NOW.leader : undefined,
       off,
       away,

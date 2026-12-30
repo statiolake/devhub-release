@@ -1,27 +1,18 @@
-import { edgeJson } from "../../plan.js";
-import { tasksJson } from "../current/file.js";
-import { taskId } from "../../orchestrationIds.js";
+import {
+  storedTask,
+  written,
+  drawnEdges,
+  storedEscalation,
+  storedFile,
+} from "../stored.testKit.js";
 import { describe, expect, it } from "vitest";
-import { promoteDraft, raiseEscalation } from "../../escalationRules.js";
 import { isOpen } from "../../escalations.js";
-import { createTask } from "../../tasks.js";
-import { EMPTY_TASKS, type TasksFile } from "../../tasksFile.js";
 import { readTasksFile } from "../read.js";
 import { RETIRED_STOP_NOTE } from "./leftovers.js";
 
 const PR = "https://github.com/acme/web/pull/7";
-const task = (id: number, more: Record<string, unknown> = {}) => ({
-  id,
-  title: `t${String(id)}`,
-  rev: 1,
-  premiseRev: 1,
-  pulls: [],
-  agents: [],
-  createdAt: 1,
-  updatedAt: 1,
-  priority: id,
-  ...more,
-});
+const task = (id: number, more: Record<string, unknown> = {}) =>
+  storedTask(id, { priority: id, ...more });
 const gate = (id: number, conditions: unknown[], more = {}) => ({
   id,
   conditions,
@@ -59,17 +50,20 @@ describe("a gate of a kind that is gone", () => {
         },
         9,
       );
-      expect(file.gates.map((one) => one.id)).toEqual([2]);
-      expect(file.edges.map(edgeJson)).toEqual([{ from: "g2", to: "t3" }]);
+      expect(file.gates.map((one) => one.number)).toEqual([2]);
+      expect(drawnEdges(file)).toEqual(["gate=2 → %3"]);
       // What stood beside it moved; the other did not.
       expect(file.tasks.map((one) => one.rev)).toEqual([2, 2, 1]);
       expect(said).toContain(LINE);
       expect(rows(file)).toEqual([LINE]);
       expect(from).toBe(version);
       // Read once: what is written then has nothing left to say.
-      expect(
-        readTasksFile(JSON.parse(JSON.stringify(tasksJson(file))), 10),
-      ).toEqual({ file, ended: [], setAside: [], said: [] });
+      expect(readTasksFile(written(file), 10)).toEqual({
+        file,
+        ended: [],
+        setAside: [],
+        said: [],
+      });
     },
   );
 
@@ -111,7 +105,7 @@ describe("a gate of a kind that is gone", () => {
     );
     expect(file.gates).toEqual([]);
     expect(file.emptiedGates).toMatchObject([
-      { gate: 1, how: "checks-passed acme/web#7" },
+      { number: 1, how: "checks-passed acme/web#7" },
     ]);
     expect(rows(file)).toEqual([]);
     expect(said.join("\n")).not.toContain("廃止された");
@@ -142,46 +136,36 @@ describe("a gate of a kind that is gone", () => {
 
 describe("escalations stored under kinds no longer raised", () => {
   it("a proceed naming a step is its approval; one naming none, a blocked_by_mechanism and an observed are questions; a member's stop still pending is withdrawn (a trouble now), said", () => {
-    let file: TasksFile = {
-      ...EMPTY_TASKS,
+    // Escalation n is on task n.
+    const on = (task: number, more: Record<string, unknown>) =>
+      storedEscalation(task, task, { title: `q on ${String(task)}`, ...more });
+    const stored = storedFile(11, {
       nextTask: 6,
-      tasks: [taskId(1), taskId(2), taskId(3), taskId(4), taskId(5)].map((id) =>
-        createTask(id, { title: `task ${String(id)}` }, 0),
-      ),
-    };
-    for (const on of [taskId(1), taskId(2), taskId(3), taskId(4), taskId(5)]) {
-      const kind = on === 1 ? "approval" : "question";
-      const raised = raiseEscalation(
-        file,
-        {
-          taskId: on,
-          title: `q on ${String(on)}`,
-          markdown: "本文",
-          origin: "leader",
-          kind,
-          ...(kind === "approval" ? { step: "publish" } : {}),
-        },
-        10,
-      );
-      file = promoteDraft(raised.file, raised.escalation.id, 11).file;
-    }
-    const stored = JSON.parse(JSON.stringify(tasksJson(file))) as {
-      escalations: Record<string, unknown>[];
-    };
-    const on = (task: number) =>
-      stored.escalations.find((one) => one["taskId"] === task)!;
-    on(1)["kind"] = "proceed"; // its step kept
-    on(2)["kind"] = "proceed";
-    on(3)["kind"] = "blocked_by_mechanism";
-    on(4)["kind"] = "observed";
-    Object.assign(on(5), {
-      kind: "sign_in",
-      origin: "devhub",
-      condition: { subject: "task 5", kind: "sign_in", marks: "a1" },
+      nextEscalation: 6,
+      tasks: [1, 2, 3, 4, 5].map((id) => storedTask(id)),
+      escalations: [
+        on(1, {
+          kind: "proceed",
+          step: "publish",
+          question: {
+            markdown: "本文",
+            at: 10,
+            options: ["すすめてよい", "直してほしい"],
+          },
+        }),
+        on(2, { kind: "proceed" }),
+        on(3, { kind: "blocked_by_mechanism" }),
+        on(4, { kind: "observed" }),
+        on(5, {
+          kind: "sign_in",
+          origin: "devhub",
+          condition: { subject: "task 5", kind: "sign_in", marks: "a1" },
+        }),
+      ],
     });
     const { file: read, said } = readTasksFile(stored, 99);
     const of = (task: number) =>
-      read.escalations.find((one) => one.taskId === task)!;
+      read.escalations.find((one) => one.number === task)!;
     expect([1, 2, 3, 4, 5].map((task) => of(task).kind)).toEqual([
       "approval",
       "question",
@@ -201,16 +185,14 @@ describe("escalations stored under kinds no longer raised", () => {
     ]);
     expect(of(5).withdrawn).toEqual({ at: 99, note: RETIRED_STOP_NOTE });
     expect(said).toEqual([
+      expect.stringContaining("converted to version 12"),
       expect.stringMatching(
         /^!5「q on 5」 .*its condition, .*"kind":"sign_in"/u,
       ),
       expect.stringContaining("(a member's stop, sign_in) was withdrawn"),
     ]);
     // Read again, nothing more is said, nothing changes.
-    const again = readTasksFile(
-      JSON.parse(JSON.stringify(tasksJson(read))),
-      100,
-    );
+    const again = readTasksFile(written(read), 100);
     expect(again.said).toEqual([]);
     expect(again.file.escalations).toEqual(read.escalations);
   });

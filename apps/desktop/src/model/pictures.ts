@@ -1,20 +1,12 @@
 /**
- * The pictures DevHub knows: the one table. Each is drawn wherever a picture
- * is (Chromium decodes every one), and told by its own bytes, never by what
- * its name or the clipboard calls it.
- *
- * Every road a picture comes in by goes by it: pasted, dropped or picked into
- * a message (`shell/conversation/attachedImages.tsx`, the phone's too),
- * `--attach` (`main/orchestrator/attachments.ts`) and a path a body names
- * (`main/orchestrator/escalationFiles.ts`). What is not in it is refused with
- * the same words (`notAPicture`). What is, and is on its way to an Agent
- * whose CLI may not read it, goes as a PNG the page makes of it (`sentAsIs`).
+ * The pictures DevHub knows: the one table every road a picture comes in by
+ * goes by. Chromium draws every one. Each is told by its own bytes, never by
+ * what its name or the clipboard calls it.
  */
 
 import { GUI_AGENT_KINDS, type GuiAgentKind } from "./agentProfile.js";
 
 export interface PictureKind {
-  /** What it is called to the person. */
   readonly name: string;
   readonly mediaType: string;
   /** How a file of it ends, the usual one first. */
@@ -43,7 +35,6 @@ export const bytesSay = (bytes: Uint8Array, text: string, at = 0): boolean =>
 const SVG_START =
   /^\s*(?:(?:<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!doctype\s+svg(?:\[[\s\S]*?\]|[^>[])*>)\s*)*<svg[\s>/]/i;
 
-/** Whether `text` begins as an SVG does; never a web page with one in it. */
 export const beginsWithSvg = (text: string): boolean => SVG_START.test(text);
 
 /** The brands of the ISO file at `bytes` (its `ftyp` box), one after another. */
@@ -117,7 +108,6 @@ export const PICTURE_TYPES: Readonly<Record<string, string>> =
     ),
   );
 
-/** What `bytes` are, when they are a picture DevHub knows. */
 export function pictureKindOf(bytes: Uint8Array): PictureKind | undefined {
   return PICTURE_KINDS.find((kind) => kind.matches(bytes));
 }
@@ -127,22 +117,18 @@ export function isPictureType(mediaType: string): boolean {
   return PICTURE_KINDS.some((kind) => kind.mediaType === mediaType);
 }
 
-/** Whether it goes to an Agent as it is, whichever CLI the Agent is of. */
 export function sentAsIs(kind: PictureKind): boolean {
   return GUI_AGENT_KINDS.every((cli) => kind.takenBy.includes(cli));
 }
 
-/** The kinds a message to an Agent may hold: those some CLI reads. */
 export const MESSAGE_PICTURES: readonly PictureKind[] = PICTURE_KINDS.filter(
   ({ takenBy }) => takenBy.length > 0,
 );
 
-/** `kinds`, as a sentence says them. */
 export function pictureNames(kinds: readonly PictureKind[]): string {
   return kinds.map(({ name }) => name).join("、");
 }
 
-/** Why `file` is not taken as a picture, on whatever road it came. */
 export function notAPicture(file: string): string {
   return `${file} は画像として扱えません。扱えるのは、中身が ${pictureNames(PICTURE_KINDS)} の画像です。`;
 }

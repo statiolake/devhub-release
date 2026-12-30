@@ -1,5 +1,3 @@
-/** What a site is: one rule for logins, touched sites, cleared data and imports. */
-
 import { describe, expect, it } from "vitest";
 import { siteOf } from "./site.js";
 

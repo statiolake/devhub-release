@@ -1,11 +1,6 @@
 /**
- * What each command does, run by its keys or by its name: the Command-Q
- * chords, the menu bar, the command line and `devhub --tell run` come here.
- *
- * Every one of these is a line the menu already has, on purpose: a chord is
- * a second way to reach a command, never a second implementation of it.
- * See `chords.ts` for what a command comes to and `keyboard.ts` for where a
- * key is caught.
+ * What each command does, run by its keys or by its name: the Command-Q chords,
+ * the menu bar, the command line and `devhub --tell run` come here.
  *
  * Where one class carries out a family of commands, their rows are its own
  * (`commandActs`). What is written here is a single call of a part that knows
@@ -60,10 +55,8 @@ import type { Containers } from "./workspaceContainers.js";
 import { ORCHESTRATOR_NAME } from "../../model/windowTitles.js";
 import type { HandOver } from "./handOver.js";
 
-/** What the commands act on. */
 export interface ChordHostParts {
 	readonly model: () => AppModel;
-	/** Whether the person is in direct talk with an Agent. */
 	readonly directOf: DirectOf;
 	readonly machines: Pick<MachineReach, "silenceOf">;
 	readonly operations: Operations;
@@ -93,7 +86,6 @@ export interface ChordHostParts {
 	readonly appCommands: AppCommands;
 	readonly browserImport: BrowserImport;
 	readonly secrets: SecretsWiring;
-	/** An Agent handed to the Orchestrator, as its row's menu does it. */
 	readonly manageAgent: HandOver["manageAgent"];
 }
 
@@ -147,6 +139,7 @@ export function chordHost(parts: ChordHostParts): ChordHost {
 			repositoryOf: repositoryStatus.repositoryOf,
 			directOf,
 			orchestrated: (id) => services.orchestrator.directTalk.orchestrated(id),
+			taskNumber: (id) => services.orchestrator.task(id)?.number,
 			silent: (id) => machines.silenceOf(id).silence !== undefined,
 			recentlyClosed: saved.current.recently_closed.length,
 			browser:
@@ -156,6 +149,9 @@ export function chordHost(parts: ChordHostParts): ChordHost {
 			keysInPanes: workspaceId !== undefined && !keyboard.inSidebar,
 		};
 	};
+	/** The Orchestrator's screen first (a deliberate move, as the row's click is), then what opens on it. */
+	const onOrchestrator = (open: () => void) =>
+		operations.dispatch(goTo({ kind: "orchestrator" })).then(open);
 	const host: ChordHost = {
 		...keyboard.commandActs,
 		...panes.commandActs,
@@ -262,39 +258,24 @@ export function chordHost(parts: ChordHostParts): ChordHost {
 		},
 		reportFailure: report,
 		terminalZoom: (direction) => {
-			// A question that has the keyboard is what a key is for: the
-			// keys go through main because main is in front of every
-			// surface, and being in front of a modal and acting anyway is
-			// the one thing that would make it a modal in name only.
+			// A question that has the keyboard is what a key is for: main is in front of
+			// every surface, and acting past a modal would make it a modal in name only.
 			if (shellWindow().modals.isAsking()) return false;
-			operations.dispatchOwn({ type: "terminal_zoom", direction });
-			// The document zooms the regions that draw the Agent panes, and
-			// only those (CSS `zoom` on the conversations and the terminals,
-			// from the appearance's `terminalZoom`): `webContents.setZoomFactor`
-			// would zoom the whole document.
-			// The appearance projection carries the zoom too
-			// (`terminalZoom`), which the model's own revision does not.
+			operations.dispatchOwn({ kind: "terminal_zoom", direction });
+			// The appearance projection carries the zoom (`terminalZoom`), which the
+			// model's own revision does not.
 			windowLook.publishAppearance();
 			return true;
 		},
 		dismiss_alert: () => {
-			// The page that draws app-scoped notices, and nowhere else.
-			// Every failure main raises goes to that one page, so there is
-			// one alert to put away however it got there — and the chord has
-			// to reach the page that has it rather than every page that
-			// might. The Settings window's own refusal is not this: its
-			// Dismiss button is ordinary DOM in a window where Tab works, so
-			// it was never out of the keyboard's reach.
+			// The page that draws app-scoped notices, where every failure main raises
+			// goes. The Settings window's own refusal is dismissed there, by its own
+			// button.
 			notices.board.dismissNewest();
 		},
-		// A close typed from the keyboard is a move like every other chord
-		// that goes somewhere: it ends on the row the model repairs the
-		// selection to (`AppModel.repairSelection`), and the keyboard ends
-		// there with it — out of the Sidebar too. It is taken out now, not
-		// when the close lands: a close that asks first is answered on the
-		// sheet, which puts the keys on the surface whatever it is asked
-		// from, and one that does not ask would otherwise leave them on a
-		// row that has gone.
+		// The keys go with the selection the close leaves, out of the Sidebar
+		// too. Taken out now, not when the close lands
+		// (`docs/window-and-pages.md`, "The keyboard").
 		"close-agent": ({ agentId }) => {
 			keyboard.placeOnSurface();
 			void closeQuestions.closeAgent(agentId);
@@ -394,19 +375,14 @@ export function chordHost(parts: ChordHostParts): ChordHost {
 				});
 		},
 		"orchestrator-restart": ({ clean }) => orchestratorHome.restart(clean),
-		// The screen first (a deliberate move, as the row's click is),
-		// then the composer on it.
-		orchestrator_request: () => {
-			return operations.dispatch(goTo({ kind: "orchestrator" })).then(() => {
+		orchestrator_request: () =>
+			onOrchestrator(() => {
 				pushes.tell(ORCHESTRATOR_CALLS.onOpenOrchestratorRequest, undefined);
-			});
-		},
-		// The same way: the screen, then the memory editor on it.
-		orchestrator_memory: () => {
-			return operations.dispatch(goTo({ kind: "orchestrator" })).then(() => {
+			}),
+		orchestrator_memory: () =>
+			onOrchestrator(() => {
 				pushes.tell(ORCHESTRATOR_CALLS.onOpenOrchestratorMemory, undefined);
-			});
-		},
+			}),
 		"copy-link": ({ link, markdown }) =>
 			devhubLinks.copyDevhubLink(link, markdown),
 		open_command_line: () => {

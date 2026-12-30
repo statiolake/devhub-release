@@ -24,10 +24,8 @@ func megabytes(bytes int64) string {
 	return strconv.FormatFloat(tenths/10, 'f', -1, 64) + " MB"
 }
 
-// ReadAttachments reads the files an answer asked for (`--attach`), on this
-// machine: each a regular file, within the limits, base64 by its path. The
-// app names them by the absolute path it made of the words where they were
-// typed, so they are read as named.
+// ReadAttachments reads the files an answer asked for (docs/devhub-cli.md,
+// "Protocol"): base64, by the absolute path the app named each by.
 func ReadAttachments(paths []string) (map[string]string, error) {
 	files := make(map[string]string, len(paths))
 	total := int64(0)

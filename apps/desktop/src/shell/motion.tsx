@@ -1,16 +1,14 @@
 /**
  * What arrives and what leaves (`docs/design-language.md`, "Motion";
- * `docs/motion.md`): the one arrival, the one leaving, and what keeps a
- * thing that left drawn while it leaves.
+ * `docs/motion.md`): the one arrival, the one leaving, and what keeps a thing
+ * that left drawn while it leaves.
  *
- * Every duration, curve, distance and scale is read off the tokens
- * (`styles/tokens.css`), which are the one place they are said; under Reduce
- * Motion the tokens' distances are zero and their scales one, so an arrival
- * and a leaving are their fade alone. Where the tokens are not there (a
- * test's document without the stylesheet) a duration is 0: nothing lingers
- * and nothing is animated.
+ * Where the tokens are not there (a test's document without the stylesheet) a
+ * duration is 0: nothing lingers and nothing is animated.
  */
 
+import type { LayoutRect } from "../model/geometry";
+import { reducedMotion } from "./reducedMotion";
 import { cubicBezier } from "./window/paneMotion";
 import { rootProperty } from "./cssZoom";
 import {
@@ -27,6 +25,9 @@ import {
 
 /** Closer than this (px) is the same place: sub-pixel rounding, not a move. */
 export const STILL_PX = 0.5;
+
+/** An element as it is with nothing moving it: where a motion ends, or begins. */
+export const IN_PLACE = { opacity: 1, transform: "none" };
 
 type Duration =
   | "--motion-instant"
@@ -45,16 +46,13 @@ function milliseconds(name: string): number {
   return /[0-9.]s$/u.test(value) && !value.endsWith("ms") ? n * 1000 : n;
 }
 
-/** A duration token, in milliseconds. */
 export function motionMs(name: Duration): number {
   return milliseconds(name);
 }
 
 /**
- * How long a wait lasts before it is said (`--wait-after`), in milliseconds,
- * for a wait that is not drawn by the one component (`Waiting`): the status
- * bar's of a command that waits for a language server, a placeholder's
- * (`useWaitSaid`).
+ * How long a wait lasts before it is said, for one that the one component
+ * (`Waiting`) does not draw.
  */
 export function waitAfterMs(): number {
   return milliseconds("--wait-after");
@@ -80,7 +78,6 @@ export function useWaitSaid(waiting: boolean): boolean {
   return waiting && said;
 }
 
-/** A curve token, as CSS says it. */
 export function motionEase(name: Curve): string {
   const value = rootProperty(name).replace(/\s+/gu, " ");
   return value === "" ? "linear" : value;
@@ -99,7 +96,7 @@ function number(name: string, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
-/** How long `element` moves for, by the token `duration`; undefined: it does not move. */
+/** Undefined: `element` does not move. */
 function runsFor(
   element: HTMLElement,
   duration: Parameters<typeof motionMs>[0],
@@ -109,9 +106,8 @@ function runsFor(
 }
 
 /**
- * The arrival: fades in, rising `--motion-rise` and growing from `scale`,
- * over `--motion-base` on `--ease-enter`. A float rises half as far; what
- * has no room above it to rise in (a tab in its strip) does not.
+ * The arrival. A float rises half as far; what has no room above it to rise in
+ * (a tab in its strip) does not.
  */
 export function arrive(
   element: HTMLElement,
@@ -135,7 +131,7 @@ export function arrive(
         opacity: 0,
         transform: `translateY(${String(rise)}px) scale(${String(number(scale, 1))})`,
       },
-      { opacity: 1, transform: "none" },
+      IN_PLACE,
     ],
     {
       duration: ms,
@@ -146,16 +142,13 @@ export function arrive(
   );
 }
 
-/**
- * The leaving: fades, half a rise down, in place, over `--motion-exit` on
- * `--ease-exit`, and stays faded until it is taken away.
- */
+/** The leaving, which stays faded until the element is taken away. */
 export function leave(element: HTMLElement): Animation | undefined {
   const ms = runsFor(element, "--motion-exit");
   if (ms === undefined) return undefined;
   return element.animate(
     [
-      { opacity: 1, transform: "none" },
+      IN_PLACE,
       {
         opacity: 0,
         transform: `translateY(${String(number("--motion-rise", 0) / 2)}px)`,
@@ -166,21 +159,20 @@ export function leave(element: HTMLElement): Animation | undefined {
 }
 
 /**
- * What is already there answering again: it lifts a rise, dimmed, and comes
- * back, once, over `--motion-base`. Under Reduce Motion it only dims.
+ * What is already there answering again: it lifts, dimmed, and comes back,
+ * once.
  */
 export function nudge(element: HTMLElement): Animation | undefined {
   const ms = runsFor(element, "--motion-base");
   if (ms === undefined) return undefined;
-  const still = { opacity: 1, transform: "none" };
   return element.animate(
     [
-      still,
+      IN_PLACE,
       {
         opacity: number("--dim", 1),
         transform: `translateY(${String(-number("--motion-rise", 0))}px)`,
       },
-      still,
+      IN_PLACE,
     ],
     { duration: ms, easing: motionEase("--ease-standard") },
   );
@@ -203,7 +195,34 @@ export function useNudge(
   });
 }
 
-/** A look turning into another in place: `--motion-fast`, standard. */
+/**
+ * A flat box laid out at `to` is drawn going there from `from`, its size with
+ * it. Only for one with nothing in it: what it held would be stretched.
+ */
+export function boxFrom(
+  element: HTMLElement,
+  from: LayoutRect,
+  to: LayoutRect,
+  opacity: number,
+): Animation | undefined {
+  const ms = runsFor(element, "--motion-slow");
+  if (ms === undefined || to.width === 0 || to.height === 0) return undefined;
+  element.style.transformOrigin = "0 0";
+  return element.animate(
+    [
+      reducedMotion()
+        ? { opacity: 0 }
+        : {
+            opacity,
+            transform: `translate(${String(from.x - to.x)}px, ${String(from.y - to.y)}px) scale(${String(from.width / to.width)}, ${String(from.height / to.height)})`,
+          },
+      IN_PLACE,
+    ],
+    { duration: ms, easing: motionEase("--ease-enter") },
+  );
+}
+
+/** A look turning into another in place. */
 export function fade(
   element: HTMLElement,
   from: number,
@@ -236,7 +255,6 @@ export function useLingering<T>(
   keyOf: (item: T) => string,
   /** Whether one that goes now, as it was last seen, stays for its leaving; `false`: it is gone. */
   lingers: (item: T) => boolean = () => true,
-  /** How long its leaving takes. */
   over: Duration = "--motion-exit",
 ): readonly Lingering<T>[] {
   const [, redraw] = useReducer((n: number) => n + 1, 0);
@@ -299,10 +317,7 @@ export function useLingering<T>(
   return out;
 }
 
-/**
- * One thing that stays for its leaving: `value` while it is there, and its
- * last value, marked `leaving`, for `--motion-exit` after it went.
- */
+/** One thing that stays for its leaving (`useLingering`): `value`, or its last. */
 export function useLingeringOne<T>(
   value: T | undefined,
 ): Lingering<T> | undefined {
@@ -380,11 +395,9 @@ export function Lingers({
 }
 
 /**
- * Keyed elements, each staying for its leaving: one no longer given is
- * drawn as it last was, in a box that lays nothing out (`.mac-lingers`),
- * marked `data-leaving` and `inert`, for `over`, where it was. That box is
- * another place in the document, so the leaving is that sheet's rule
- * (`for-good`): one that comes back arrives anew.
+ * Keyed elements, each staying for its leaving, in a box that lays nothing out
+ * (`.mac-lingers`). That box is another place in the document, so the leaving
+ * is that sheet's rule (`for-good`): one that comes back arrives anew.
  */
 export function LingeringList({
   children,
@@ -420,9 +433,8 @@ export function LingeringList({
 }
 
 /**
- * A count that changes: the old number fades out as the new fades in, in
- * the same box (`.mac-count`, `macos.css`); the box takes its new width at
- * once.
+ * A count that changes: the old number fades out as the new fades in, in the
+ * same box (`.mac-count`, `macos.css`).
  */
 export function Count({
   text,

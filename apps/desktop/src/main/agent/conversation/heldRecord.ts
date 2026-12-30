@@ -1,18 +1,13 @@
 /**
- * What a conversation holds, as main has it: every message of its list
- * (`heldMessages.ts`), the person's and DevHub's, in memory and on disk.
+ * What a conversation holds, as main has it: every message of its list, the
+ * person's and DevHub's, in memory and on disk (`docs/agent-gui.md`, "Messages
+ * that wait, and sending one into a turn").
  *
- * The list is the conversation's own, from the Agent's making to its leaving:
- * the Agent need not have started, and the engine that runs the conversation
- * may end without DevHub ending. So what DevHub has said to an Agent is put
- * in the list here, and is held once `say` returns; the engine is opened with
- * the list as it is (`opening`), is handed what is said after that, and says
- * each change it makes to it before it acts on it (`keep`). On disk is what a
- * restart of DevHub is to find of it (`survives`).
- *
- * When a message goes is the engine's alone ("The messages, held",
- * `conversation.ts`). Whoever had one of DevHub's said is told once what
- * became of it (`WordsToSay.settled`).
+ * What DevHub has to say to an Agent is put in the list here, and is held once
+ * `say` returns; the engine that runs the conversation is opened with the list
+ * as it is (`opening`), is handed what is said after that, and says each change
+ * it makes to it before it acts on it (`keep`). When a message goes is the
+ * engine's alone (`conversation.ts`).
  */
 
 import type { AgentId } from "../../../model/ids.js";
@@ -43,7 +38,6 @@ import {
 } from "./heldMessages.js";
 import type { ConversationFacts, WriteReceipt } from "./reading.js";
 
-/** Something to say to an Agent. */
 export interface WordsToSay {
 	readonly text: string;
 	/** Who has it said, as the conversation labels it. */
@@ -60,8 +54,7 @@ export interface WordsToSay {
 
 /**
  * What became of words, once they are held no more:
- * - `written`: written into the Agent's conversation, `written` being its
- *   count after them (`WriteReceipt`). Its CLI has them, and the conversation
+ * - `written`: written into the Agent's conversation (`WriteReceipt`). Its CLI has them, and the conversation
  *   says from here what became of them — taken, answered by a turn's end, or
  *   dropped (`Transcript.dropped`).
  * - `withdrawn`: taken back unwritten, by the person or by who had them said.
@@ -83,7 +76,6 @@ export class HeldRecord {
 		/** `held-messages.json`. */
 		disk: AgentRecordStore<readonly PendingMessage[]>,
 		agentId: AgentId,
-		/** Told each time the list changed. */
 		changed: () => void = () => undefined,
 	) {
 		this.#disk = disk;
@@ -92,7 +84,6 @@ export class HeldRecord {
 		this.#messages = disk.get(agentId) ?? [];
 	}
 
-	/** All that is held for the Agent. */
 	get messages(): readonly PendingMessage[] {
 		return this.#messages;
 	}
@@ -133,9 +124,8 @@ export class HeldRecord {
 	}
 
 	/**
-	 * Have `words` said: held once this returns. Throws, holding nothing, when
-	 * they could not be kept. Empty words are a caller's bug: an empty message
-	 * is not a harmless version of saying nothing.
+	 * Throws, holding nothing, when they could not be kept. Empty words are a
+	 * caller's bug: an empty message is not a harmless version of saying nothing.
 	 */
 	say(words: WordsToSay): PendingMessage {
 		refuseEmpty(words.text);
@@ -155,15 +145,11 @@ export class HeldRecord {
 		return message;
 	}
 
-	/** Hold `message`, if it is not held already. */
 	hold(message: PendingMessage): void {
 		if (!this.#has(message.id)) this.#put(withGiven(this.#messages, message));
 	}
 
-	/**
-	 * With no engine to ask: the person agreed to the wording of words under
-	 * review, as `text`. Whether they are still held.
-	 */
+	/** `ConversationHandle.agree`, with no engine to ask. */
 	agree(id: PendingId, text: string): boolean {
 		const held = withAgreed(this.#messages, id, text);
 		if (held === undefined) return false;
@@ -172,9 +158,8 @@ export class HeldRecord {
 	}
 
 	/**
-	 * With no engine to ask: take words back. Whether they were still held, and
-	 * their write had not begun: one that had may have been sent, which the
-	 * next engine says.
+	 * `ConversationHandle.withdraw`, with no engine to ask. One whose write had
+	 * begun is not taken back: it may have been sent, which the next engine says.
 	 */
 	withdraw(id: PendingId): boolean {
 		const message = this.#messages.find((each) => each.id === id);
@@ -219,11 +204,7 @@ export class HeldRecord {
 	}
 }
 
-/**
- * How DevHub's words for an Agent stand, for its row and for who had them
- * said: `held` is the list, `facts` what its conversation says, once an
- * engine has it.
- */
+/** `facts` is what its conversation says, once an engine has it. */
 export function injectionOf(
 	held: readonly PendingMessage[],
 	facts:

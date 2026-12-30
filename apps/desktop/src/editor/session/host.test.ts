@@ -1,15 +1,10 @@
-/**
- * The session port: a command reaches the session through
- * `ChangeContext.session`, a step's error fails the command as Vim's
- * errors do, and a step's pane command goes to the tree. The actions here
- * are the test's own stand-ins.
- */
+/** The actions here are the test's own stand-ins. */
 
+import { aTreeTab, aTreePane } from "./treeTabs.testKit";
 import { coded } from "../../model/vimErrors";
-import { aPageId } from "../../model/ids.testKit";
 import { describe, expect, it } from "vitest";
 import { defineAction } from "../core/registry";
-import { FakeTree, oneWindow } from "../core/tree.testKit";
+import { FakeTree, oneWindow, splitWords, aWindow } from "../core/tree.testKit";
 import { vim } from "../core/vim.testKit";
 import { failed } from "./model";
 import { splitWindow } from "./windows";
@@ -23,7 +18,7 @@ const split = defineAction({
   run(ctx) {
     ctx.session.apply(
       splitWindow(ctx.session.state, {
-        side: "above",
+        side: "up",
         window: ctx.session.window,
       }),
     );
@@ -64,19 +59,7 @@ describe("session port", () => {
     const t = new FakeTree(oneWindow());
     const v = vim("a‖bc", { entries, session: t.store });
     v.keys("<C-w>s");
-    expect(t.sent).toEqual([
-      [
-        "split",
-        "up",
-        "--of",
-        "editor:1",
-        "--kind",
-        "editor",
-        "--buffer",
-        "1",
-        "--focus",
-      ],
-    ]);
+    expect(t.sent).toEqual([splitWords("up", 1)]);
     expect(v.engine.message).toBeUndefined();
   });
 
@@ -96,12 +79,7 @@ describe("session port", () => {
     applied.length = 0;
     const t = new FakeTree(oneWindow());
     t.tabs = {
-      tabs: [
-        {
-          panes: [{ id: aPageId("%1"), of: "editor", page: 1, label: "a" }],
-          focused: aPageId("%1"),
-        },
-      ],
+      tabs: [aTreeTab(aTreePane("%1", { kind: "editor" }, "a", aWindow(1)))],
       active: 0,
     };
     const v = vim("‖abc", { entries, session: t.store });

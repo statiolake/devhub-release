@@ -1,11 +1,20 @@
 import { conditionJson } from "./tasksStorage/current/condition.js";
 import { SOME_MARKS } from "./condition.testKit.js";
 import { linkId } from "./github.js";
-import { taskId, escalationId } from "./orchestrationIds.js";
 import { taskSubject } from "./subject.js";
-import { anAgentId } from "./ids.testKit.js";
-import { sameCondition, isOfCard, taskCondition } from "./condition.js";
-import { ROW_KINDS } from "./condition.js";
+import {
+  anAgentId,
+  anEscalationId,
+  aTaskId,
+  aTaskNumber,
+  aNumberedAgentId,
+} from "./ids.testKit.js";
+import {
+  sameCondition,
+  isOfCard,
+  taskCondition,
+  ROW_KINDS,
+} from "./condition.js";
 import { describe, expect, it } from "vitest";
 import { clockTime } from "./clockTime.js";
 import {
@@ -26,19 +35,19 @@ import {
 import { readRows } from "./tasksStorage/current/ledger.js";
 
 const failing: Finding = {
-  subject: taskSubject(taskId(1)),
+  subject: taskSubject(aTaskId(1)),
   kind: "ci_failing",
   marks: { card: linkId("acme/app#9"), head: "abc" },
   text: "CI が失敗しています: acme/app#9",
 };
 const noMember: Finding = {
-  subject: taskSubject(taskId(1)),
+  subject: taskSubject(aTaskId(1)),
   kind: "start_member",
   marks: null,
   text: "%1 に動ける担当がいません。",
 };
 const notMoving: Finding = {
-  subject: taskSubject(taskId(1)),
+  subject: taskSubject(aTaskId(1)),
   kind: "no_progress",
   marks: "f1",
   text: "止まっています。",
@@ -69,7 +78,6 @@ describe("the ladder (nextRung)", () => {
     rows = tell(rows, failing, "leader", 30);
     expect(nextRung(rows[0]!)).toBe("master");
     expect(rows[0]!.rungs?.map((one) => one.to)).toEqual(["member", "leader"]);
-    // The leader's own: leader, then master.
     const leaders = tell([row(noMember)], noMember, "leader", 20);
     expect(nextRung(leaders[0]!)).toBe("master");
   });
@@ -105,7 +113,7 @@ describe("the ladder (nextRung)", () => {
       "cards_closed",
     ] as const) {
       const one: Finding = {
-        ...taskCondition(kind, taskId(1), SOME_MARKS[kind]),
+        ...taskCondition(kind, aTaskId(1), SOME_MARKS[kind]),
         text: "",
       };
       expect(ROW_RULES[kind].once, kind).toBe(true);
@@ -127,7 +135,6 @@ describe("the ladder (nextRung)", () => {
       expect(keys, kind).not.toContain("limit");
       expect(keys, kind).not.toContain("then");
       expect(keys, kind).not.toContain("to");
-      // A usage limit's reset is nobody's to settle: told to nobody.
       expect(
         kind === "usage_limit" ? [undefined] : ["leader", "member"],
         kind,
@@ -142,7 +149,6 @@ describe("one event at a time (eventInFlight)", () => {
     let rows: readonly Row[] = [row(older, 5), row(failing, 10)];
     rows = tell(rows, failing, "member", 20);
     expect(eventInFlight(rows, true)?.kind).toBe("ci_failing");
-    // Read false: the next in the queue.
     rows = rowsNow(rows, [older], READ_IN_FULL, 30);
     expect(eventInFlight(rows, true)?.kind).toBe("conflict");
   });
@@ -164,7 +170,6 @@ describe("one event at a time (eventInFlight)", () => {
     expect(eventInFlight([...told, row(noMember, 3)], false)?.kind).toBe(
       "ci_failing",
     );
-    // Its next rung is the leader's: reachable without a member.
     expect(
       eventInFlight([row(failing, 1), row(noMember, 3)], false)?.kind,
     ).toBe("start_member");
@@ -173,9 +178,9 @@ describe("one event at a time (eventInFlight)", () => {
 
   it("knows only the task's events: a duty, a screening or a question is told by its own turn", () => {
     const screening: Finding = {
-      subject: taskSubject(taskId(1)),
+      subject: taskSubject(aTaskId(1)),
       kind: "screening",
-      marks: escalationId(12),
+      marks: anEscalationId(12),
       text: "!12 が審査を待っている",
     };
     expect(eventInFlight([row(screening)], true)).toBeUndefined();
@@ -201,7 +206,7 @@ describe("the ledger's rows (rowsNow)", () => {
 
   it("make a count new only past the highest recorded (told afresh from its first rung): fewer keeps the row and what was said", () => {
     const threads = (count: number): Finding => ({
-      subject: taskSubject(taskId(1)),
+      subject: taskSubject(aTaskId(1)),
       kind: "review_comments",
       marks: linkId("acme/app#9"),
       text: `未解決 ${String(count)}`,
@@ -241,7 +246,7 @@ describe("the ledger's rows (rowsNow)", () => {
 
   it("keep a one-off until it is told, then let it go", () => {
     const talked: Finding = {
-      subject: taskSubject(taskId(1)),
+      subject: taskSubject(aTaskId(1)),
       kind: "direct_talk",
       marks: 1,
       text: "直接会話が終わった",
@@ -253,7 +258,7 @@ describe("the ledger's rows (rowsNow)", () => {
   });
 
   it("are one condition per subject, kind and marks: another subject is another row", () => {
-    const other: Finding = { ...failing, subject: taskSubject(taskId(2)) };
+    const other: Finding = { ...failing, subject: taskSubject(aTaskId(2)) };
     const rows = tell(
       rowsNow([], [failing, other], READ_IN_FULL, 1),
       failing,
@@ -261,8 +266,8 @@ describe("the ledger's rows (rowsNow)", () => {
       2,
     );
     expect(rows.map((one) => [one.subject, one.rungs?.length ?? 0])).toEqual([
-      [{ kind: "task", id: 1 }, 1],
-      [{ kind: "task", id: 2 }, 0],
+      [{ kind: "task", id: aTaskId(1) }, 1],
+      [{ kind: "task", id: aTaskId(2) }, 0],
     ]);
   });
 });
@@ -308,7 +313,7 @@ describe("reading the ledger back", () => {
 describe("the master's rung (unsettledEvent)", () => {
   it("says a failure the event quotes in the person's words, and keeps an Agent's", () => {
     const failed: Finding = {
-      subject: taskSubject(taskId(1)),
+      subject: taskSubject(aTaskId(1)),
       kind: "start_failed",
       marks: "failing",
       text: "agent-new が 2 回続けて失敗しました: ENOENT: no such file",
@@ -319,10 +324,16 @@ describe("the master's rung (unsettledEvent)", () => {
     const [read] = readRows(
       JSON.parse(JSON.stringify([stored!].map(conditionJson))),
     ).rows;
-    const { markdown, reason } = unsettledEvent(read!, [], undefined, {
-      now: 0,
-      name: () => undefined,
-    });
+    const { markdown, reason } = unsettledEvent(
+      read!,
+      aTaskNumber(1),
+      [],
+      undefined,
+      {
+        now: 0,
+        name: () => undefined,
+      },
+    );
     expect(markdown).toContain(failed.shown);
     expect(markdown).not.toContain("ENOENT");
     expect(reason).toEqual({ message: failed.text, shown: failed.shown });
@@ -363,17 +374,22 @@ describe("the master's rung (unsettledEvent)", () => {
       title,
       markdown: told,
       record: markdown,
-    } = unsettledEvent(said, ["acme/app#9: 開いている"], undefined, {
-      now,
-      name: () => undefined,
-    });
-    // In the person's words: the event by what it is called, never its
-    // kind's id; times on their clock, never an ISO stamp.
+    } = unsettledEvent(
+      said,
+      aTaskNumber(1),
+      ["acme/app#9: 開いている"],
+      undefined,
+      {
+        now,
+        name: () => undefined,
+      },
+    );
     expect(title).toBe("誰も解消できなかった: %1 の CI が落ちている");
     // A kind called in Japanese stands against the の with no space.
     expect(
       unsettledEvent(
         { ...said, kind: "untracked_issue", marks: null },
+        aTaskNumber(1),
         [],
         undefined,
         {
@@ -382,8 +398,7 @@ describe("the master's rung (unsettledEvent)", () => {
         },
       ).title,
     ).toBe("誰も解消できなかった: %1 の担当になった未追跡の Issue");
-    // The person's part says what stands and what they can do; the line an
-    // agent was told, a command in it, is the record's alone.
+    // The line an agent was told, a command in it, is the record's alone.
     expect(told).toContain(
       "「%1 の CI が落ちている」が、メンバーとリーダーに伝えたあとも続いています。",
     );
@@ -408,6 +423,7 @@ describe("the master's rung (unsettledEvent)", () => {
             { to: "leader", at: now, text: "[start_member] %1 を始める" },
           ],
         },
+        aTaskNumber(1),
         [],
         undefined,
         { now, name: () => undefined },
@@ -415,7 +431,6 @@ describe("the master's rung (unsettledEvent)", () => {
     ).toContain(`- リーダー (${clockTime(now, now)}): %1 を始める`);
     expect(markdown).not.toContain("ci_failing");
     expect(markdown).not.toMatch(/\d{4}-\d\d-\d\dT/u);
-    // No retry: the master's buttons are the report's.
     expect(markdown).not.toContain("リトライ");
   });
 });
@@ -483,8 +498,7 @@ describe("the last words of those told on the ladder (lastWordsSection)", () => 
       ],
       shown,
     );
-    // A member by its name, the time on the person's clock; a leader's turn,
-    // which closed with its fork, by its role alone — never an id.
+    // A leader's turn closed with its fork: by its role alone.
     expect(section).toContain(
       `### メンバー [member-7](devhub:agent/${member})（${told} に伝えた）\n\n> 一行目\n>\n> 三行目\n`,
     );
@@ -535,11 +549,13 @@ describe("the last words of those told on the ladder (lastWordsSection)", () => 
   it("keeps on a rung whom it was told to and the words its turn said (cut), read back from the file", () => {
     const told = rowsNow([], [failing], READ_IN_FULL, 0).map((row) =>
       withRung(row, "leader", at, row.text, false, {
-        agentId: anAgentId("f0"),
+        agentId: aNumberedAgentId(9),
         said: "x".repeat(SAID_KEPT_CHARS + 1),
       }),
     );
-    expect(told[0]!.rungs![0]).toMatchObject({ agentId: "f0" });
+    expect(told[0]!.rungs![0]).toMatchObject({
+      agentId: aNumberedAgentId(9),
+    });
     expect(told[0]!.rungs![0]!.said).toHaveLength(SAID_KEPT_CHARS);
     const back = readRows(JSON.parse(JSON.stringify(told.map(conditionJson))));
     expect(back.rows).toEqual(told);

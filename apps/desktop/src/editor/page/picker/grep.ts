@@ -1,23 +1,10 @@
 /**
- * Live grep: the query as a Neovim
- * grep picker reads it, the matches as picker items, and the result
- * list `picker:send` sends a whole grep to. Pure: `pickers.ts` runs the search.
+ * Live grep's query, its matches as picker items and as lines of a result list.
+ * Pure: `pickers.ts` runs the search.
  *
- * - **The query**: `pattern -- -g glob`. What comes before the first
- *   ` -- ` (blanks around it) is the pattern, as typed; after it, `-g glob`
- *   or `--glob glob` names the files (`lib/grep.lua`'s `parse_input`). A
- *   query with no ` -- ` is all pattern. The pattern is ripgrep's regex,
- *   smart case, by the rule of the Editor's own search
- *   (`patternMatchCase`): a letter of an escape (`\W`) does not count.
- * - **A match** comes as `rg --vimgrep` gives it: a 1-based *byte* column
- *   of the line's UTF-8. It becomes a UTF-16 column (the Editor's) here,
- *   once (`matchPlace`), and its length is found by running the pattern again as a
- *   JavaScript regex at that column (smart case as ripgrep's); a pattern
- *   JavaScript does not read leaves the length 0: the row and the preview
- *   then mark nothing but the line.
- * - **The result list** (`picker:send`) is a read-only buffer of the matches'
- *   lines (`editor/core/listLine.ts`), as Neovim's quickfix list is fed;
- *   `<CR>` on one opens its file at the match.
+ * The query is a Neovim grep picker's: `pattern -- -g glob` (or `--glob glob`),
+ * all pattern with no ` -- `. The pattern is ripgrep's regex, smart case as the
+ * Editor's own search.
  */
 
 import type {
@@ -30,13 +17,11 @@ import { patternMatchCase } from "../../core/search";
 import { indentOf } from "../../core/text";
 import type { FoundItem } from "./model";
 
-/** What a grep is typed to look for, of what a search is asked. */
 export type GrepQuery = Pick<
   Extract<EditorSearchRequestWire, { readonly kind: "grep" }>,
   "pattern" | "glob"
 >;
 
-/** `pattern -- -g glob`, as `lib/grep.lua`'s `parse_input` reads it. */
 export function parseGrepQuery(input: string): GrepQuery {
   const split = /^(.*?)\s+--\s+(.+)$/su.exec(input);
   if (split === null) return { pattern: input };
@@ -46,12 +31,12 @@ export function parseGrepQuery(input: string): GrepQuery {
   return glob === undefined ? { pattern } : { pattern, glob };
 }
 
-/** `query` as it is typed: `parseGrepQuery` reads it back. */
+/** What `parseGrepQuery` reads back. */
 export function grepQueryText({ pattern, glob }: GrepQuery): string {
   return glob === undefined ? pattern : `${pattern} -- -g ${glob}`;
 }
 
-/** The UTF-16 index in `text` of UTF-8 byte offset `byte` (clamped to the text). */
+/** The UTF-16 index in `text` of UTF-8 byte offset `byte`, clamped to the text. */
 export function utf16Index(text: string, byte: number): number {
   let bytes = 0;
   let i = 0;
@@ -63,7 +48,7 @@ export function utf16Index(text: string, byte: number): number {
   return i;
 }
 
-/** The pattern as a JavaScript regex, sticky, smart case; `undefined` when JavaScript does not read it. */
+/** Sticky and smart case; `undefined` when JavaScript does not read the pattern. */
 export function matcher(pattern: string): RegExp | undefined {
   const caseless = !patternMatchCase(pattern, true, true);
   try {
@@ -77,17 +62,19 @@ export function matcher(pattern: string): RegExp | undefined {
   }
 }
 
-/** Where a match is, in the Editor's column. */
+/** `rg --vimgrep` counts a column in bytes of UTF-8, the Editor in UTF-16. */
 export function matchPlace(match: EditorGrepMatchWire): ListedPlace {
   return {
-    // ripgrep runs on the machine.
     file: machineFile(match.path),
     line: match.line,
     column: utf16Index(match.text, match.column - 1) + 1,
   };
 }
 
-/** One match of the grep as a picker item: UTF-16 columns, and the match's length when it is found again. */
+/**
+ * `length` is found by running the pattern again at the match's column; 0 where
+ * JavaScript finds none, and then only the line is marked.
+ */
 export function matchItem(
   match: EditorGrepMatchWire,
   regex: RegExp | undefined,
@@ -109,7 +96,10 @@ export function matchItem(
   };
 }
 
-/** `matches` by path (a folder's files together), line and column: they come as they are found. */
+/**
+ * By path (a folder's files together), line and column: they come as they are
+ * found.
+ */
 export function inOrder<
   T extends Pick<EditorGrepMatchWire, "path" | "line" | "column">,
 >(matches: readonly T[]): readonly T[] {
@@ -128,10 +118,9 @@ export function inOrder<
 }
 
 /**
- * The part of a long line a row shows: from a little before the match, so
- * the match is in view, leading blanks dropped. `offset` is where the shown
- * text starts in the line (UTF-16), `clipped` whether something before it
- * was left out.
+ * The part of a long line a row shows: from a little before the match, so the
+ * match is in view. `offset` is where it starts in the line (UTF-16), `clipped`
+ * whether more than blanks was left out before it.
  */
 export function rowExcerpt(
   text: string,

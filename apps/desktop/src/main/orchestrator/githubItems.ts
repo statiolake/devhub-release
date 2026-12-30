@@ -1,98 +1,14 @@
 /**
- * The GitHub source: the items — Issues and pull requests alike — the
- * invariant (`invariant.ts`) is read off. This is when GitHub is asked,
- * and what of; what was read is held in `knownItems.ts`, a request and its
- * answer are `githubQuery.ts` and `githubReading.ts`, and what DevHub
- * writes is `githubWrites.ts` (read back here soon). An
- * Issue is read with its blockers (`blockedBy`, `MAX_BLOCKED_BY`): what
- * the sync of the plan's dependencies reads, on every reading.
+ * The GitHub source: when GitHub is asked for the items — Issues and pull
+ * requests alike — and what of (`docs/orchestrator.md`, "The sources: what
+ * DevHub reads", "What DevHub reads from GitHub"). What was read is held in
+ * `knownItems.ts`, a request and its answer are `githubQuery.ts` and
+ * `githubReading.ts`, and what DevHub writes is `githubWrites.ts` (read back
+ * here soon).
  *
- * **What is read.** The population is asked of GitHub directly: one search,
- * `is:open assignee:@me archived:false` (`SEARCH_QUERY`, 100 a page — one
- * page, as a rule), giving each open Issue and pull request assigned to the
- * viewer with its state, assignees and the Projects it is on (its
- * `projectItems`, each with its lane, the Status field). An item is in the
- * population when one of those is a registered Project (`[orchestrator.github]
- * projects`); an item on several is one item, with a lane on each. An Issue
- * and a pull request are one thing here, an **item**: a pull request is an
- * item as an Issue is, whether or not an Issue goes with it. No Project is
- * read in full: a Project of thousands of cards (Done, closed) costs
- * nothing more than one of ten.
- *
- * A search gives 1,000 items at the most, whatever its pages, and counts them
- * all (`issueCount`). Where it counts more than it gave, an item it did not
- * give is not taken for gone (`NotGiven`), and the GitHub card and
- * `orchestrator status` say how many it did not give.
- *
- * **Projects only add the population.** With no Project registered nothing
- * is searched — the population is empty, and known so once a pass is in —
- * and everything else is read as ever: the items the open tasks link, and
- * their pull requests' details. DevHub works without a Project; one
- * registered makes the items assigned to the viewer on it candidate tasks.
- *
- * The items the open tasks link (`linked`) that the search did not give —
- * closed, merged, not assigned to the viewer — are read by URL
- * (`resource(url:)`, `MAX_LINKED_ITEMS` a batch, `linkedBatches` a pass),
- * so a task's merged pull request or closed Issue is seen (staleness, a
- * gate met). Every capped list (these, the pull requests' details) is
- * read fairly (`fairPick`): never read first, then the
- * least recently read, ties at random.
- *
- * **Read on demand, transparently.** Conceptually DevHub reads GitHub every
- * time; the passes and what they keep only make that rarer. So a linked
- * item the passes have not read — never, or not again for `UNREAD_PASSES`
- * passes — is due a read now (`due`): the loop reads it on demand as it
- * sweeps the tasks (`readNow`, as an operation does), each at most once a
- * pass, `MAX_LINKED_ITEMS` a pass in all, never two at once for one card.
- * So is a pull request a task links whose details are not cached (the
- * passes read open ones' only): its details are kept whatever its state
- * while a task links it, and ones older than its item in another state
- * are a miss (`KnownItems.detailsOf`). "Not read" is only a read in flight.
- * The rate limit holds them until its reset (said, `held`); a read that
- * was tried and failed is what the loop raises, with GitHub's words —
- * never being unread alone.
- *
- * For each item, its pull request — a pull request item's own, an Issue's
- * the one that closes it (the open one, else the latest) — with the review
- * decision, unresolved conversations and checks (`nodes(ids:)` for at most
- * `MAX_WATCHED_PULLS` open pull requests the last pass named): read once a
- * pass, with its first page, never with every page.
- *
- * **One request per tick**, never two in flight, no `gh` subcommands (the
- * token is `gh auth token`'s, read as the Workspace watcher reads it, and the
- * request goes through the same client, `postGraphQl`). A **pass** is the
- * search's pages (one, as a rule), the first carrying the extras — the pull
- * request details, the linked items, and a look at each registered Project
- * (its title, or that GitHub has no such Project) — and the population is
- * known once its last page is read. With no Project registered a pass is
- * its extras alone: one request, and no search. Only when the pass found
- * what the extras did not cover yet (at launch: the pull requests just
- * named) does one request of extras alone follow it. So a pass is about
- * one request.
- *
- * **Never silently unread.** Until the population is known, `state()` says
- * what is being read (`reading`: the search, and its page), and every
- * complaint names where it is from (`problem`: `Project acme/7: …`,
- * `検索: …`, `プルリクエストの詳細: …`, GitHub's own words) — a
- * Project GitHub answers as nothing (no such owner, no such Project, one the
- * token cannot see) included, and a missing `read:project` scope (which
- * `projectItems` needs) says how to add it.
- *
- * **The interval** is between passes: a pass's further pages, and the one
- * request of extras, follow the last answer at once (still one at a time);
- * a complete pass waits `[orchestrator.github] interval`. Either only ever
- * backs off (`nextDelay`): slower as `remaining` falls (mid-pass too: then
- * at the interval's pace), paused until `resetAt` when it is low, doubling
- * after a failure. A pass has a bounded number of requests, so nothing
- * here asks again and again at once.
- *
- * **It says nothing itself**: no event comes from here. What it read is
- * state (`items`), and the invariant reads it on every poll (`polled`).
- *
- * **The mode does not reach it.** It reads while there is an orchestrator,
- * whatever the mode: off pauses what DevHub does, not what it reads
- * (`docs/orchestrator.md`, "Modes"), so the board stays current while off
- * and the turn-on acts on fresh facts. Stopping (no orchestrator) forgets.
+ * One request per tick, never two in flight. It says nothing itself: no event
+ * comes from here, what it read is state (`items`). It reads while there is an
+ * orchestrator, whatever the mode (`mode.ts` says why).
  */
 
 import { tokenOf, type GitHubTokenResult } from "../shell/ghCli.js";
@@ -118,7 +34,7 @@ import {
 	itemId,
 	sameLogin,
 } from "../../model/github.js";
-import { CARD_GONE_TYPES, CardGoneError } from "./cardGone.js";
+import { CARD_GONE_TYPES, CardGoneError, notSeen } from "./cardGone.js";
 import { settledInterval } from "../../model/interval.js";
 import { parseProjectRef } from "../../model/projectRef.js";
 import { resetsWords } from "../../model/clockTime.js";
@@ -164,58 +80,42 @@ import {
 import { GITHUB_TIMEOUT_MS, limitReached } from "../shell/githubHttp.js";
 import type { CardReads } from "./cardReads.js";
 
-/** How many pull requests have their details read in a request. */
+/** In a request. */
 export const MAX_WATCHED_PULLS = 50;
 
 /**
- * Passes after which a linked item read once and not read again by a pass
- * (the cap, GitHub's errors) is stale: due a read on demand (`due`).
+ * Passes after which a linked item not read again (the cap, GitHub's errors) is
+ * stale: due a read on demand (`due`).
  */
 export const UNREAD_PASSES = 3;
 
-/**
- * The linked items the passes have not read — never, or not again for
- * `UNREAD_PASSES` passes — and the ones of them to read on demand now
- * (`GitHubItemSource.due`).
- */
 export interface LinkedDue {
 	/**
-	 * To read now (`readNow`): not in flight, not tried this pass, at most
-	 * `MAX_LINKED_ITEMS` a pass in all. Empty while `held`.
+	 * Not in flight, not tried this pass, at most `MAX_LINKED_ITEMS` a pass in
+	 * all. Empty while `held`.
 	 */
 	readonly read: readonly GitHubItem[];
-	/** Every one unread or stale now, read now or not. */
+	/** Unread or stale now, read now or not. */
 	readonly unread: readonly GitHubItem[];
 	/** Why none is read now: the rate limit, and when it resets. */
 	readonly held?: string;
 }
 
-// --- the poller ------------------------------------------------------------------
-
 export interface GitHubSourcePorts {
-	/** Where what GitHub says of an item is kept, whoever read it. */
 	readonly items: GitHubItemKeeper;
-	/** `[orchestrator.github]` now. */
 	readonly settings: () => Pick<
 		OrchestratorConfig["github"],
 		"projects" | "interval"
 	>;
-	/** The items the open tasks and gates are about (`CardReads.taskItems`). */
 	readonly linked: CardReads["taskItems"];
-	/** The token, or why there is none (said once). */
 	readonly token: () => Promise<GitHubTokenResult>;
 	readonly post: (
 		body: GraphQlBody,
 		token: string,
 	) => Promise<GraphQlAnswer<unknown>>;
-	/** GraphQL's budget, as the last answer anybody's request got said it. */
+	/** As the last answer anybody's request got said it. */
 	readonly rate: () => GitHubRate | undefined;
 	readonly after: Clock["after"];
-	/**
-	 * GitHub's REST API, conditionally (`githubRest.ts`): with it, what moved
-	 * is found by REST (`githubFreshness.ts`) and read again at once, and a
-	 * pass is skipped while REST says nothing moved (`PASS_FLOOR_MS`).
-	 */
 	readonly rest: Pick<GitHubRest, "get" | "write">;
 	/**
 	 * What blind waits are armed on — REST's rounds and the passes' own
@@ -224,7 +124,6 @@ export interface GitHubSourcePorts {
 	 * saw something move) and a read's timeout are never on it.
 	 */
 	readonly pace: PollPace;
-	/** A poll has been read: what `items` gives may have moved. */
 	readonly polled: () => void;
 	/** Another's reading said something new of an item `items` gives. */
 	readonly learned: () => void;
@@ -236,10 +135,6 @@ export interface GitHubSourcePorts {
 	readonly log: (line: string) => void;
 }
 
-/**
- * How the source stands: `active` polls; `idle` (no orchestrator) has
- * forgotten it. A Project registered or not, it is the same.
- */
 type GitHubPolling = GitHubStanding["state"];
 
 /**
@@ -248,18 +143,21 @@ type GitHubPolling = GitHubStanding["state"];
  * filter missed) is this late at worst.
  */
 export const PASS_FLOOR_MS = 10 * 60_000;
-/** The least time between two passes' first requests when REST wakes one. */
 export const MIN_PASS_GAP_MS = 15_000;
 
-/** The points GitHub's rate limit has left, and when it resets. */
+const problemsSaid = ({
+	problems,
+}: {
+	readonly problems: readonly string[];
+}): string | undefined =>
+	problems.length === 0 ? undefined : problems.join("; ");
+
 const rateWords = (rate: GitHubRate, now: number): string =>
 	`GitHub の rate limit: 残り ${grouped(rate.remaining)}/${grouped(rate.limit)} points、${resetsWords(rate.resetAt, now)}`;
 
 export class GitHubItemSource {
 	#mode: GitHubPolling = "idle";
-	/** What was read, whichever way. */
 	readonly #known: KnownItems;
-	/** REST's change detection, when there is a REST client. */
 	readonly #freshness: GitHubFreshness;
 	/** The refreshes queued or in flight, one after another. */
 	#refreshing: Promise<void> | undefined;
@@ -270,7 +168,7 @@ export class GitHubItemSource {
 	#wakeDue = false;
 	/** A pass was woken (REST, or DevHub's own write): it is not skipped. */
 	#woken = false;
-	/** What the last pass was asked with (`#askedNow`): a change is a pass. */
+	/** `#askedNow`: a change is a pass. */
 	#passAsked: string | undefined;
 	#inFlight: Promise<void> | undefined;
 	#timer: (() => void) | undefined;
@@ -289,9 +187,9 @@ export class GitHubItemSource {
 	#page = 0;
 	/** The pass just completed found what its extras did not cover. */
 	#extrasDue = false;
-	/** The linked items' ids the last extras asked. */
+	/** In the last extras. */
 	#askedLinked = new Set<GitHubItemId>();
-	/** The pull request ids the pass and the extras after it asked. */
+	/** In the pass and the extras after it. */
 	#askedPulls = new Set<string>();
 	#problem: string | undefined;
 	/** When GitHub began failing: the first error since the last read that worked. */
@@ -303,20 +201,20 @@ export class GitHubItemSource {
 	 * Gone once a pass is complete, or forgotten.
 	 */
 	#firstPass: { readonly since: number; readonly problem?: string } | undefined;
-	/** When the last request was sent. */
 	#lastAt: number | undefined;
 	#outcome: GitHubPollOutcome | undefined;
 	#nextAt: number | undefined;
 	/** The tick armed is a blind one, on the pace: it may come after `#nextAt`. */
 	#paced = false;
-	/** Complete passes so far; and each linked key's pass it was last read at, or first missed at. */
+	/** Complete ones. */
 	#passes = 0;
+	/** Of each linked key, the pass (`#passes`) it was last read at, or first missed at. */
 	#linkedPass = new Map<GitHubItemId, number>();
 	/** The on-demand reads in flight, by id: one request a card. */
 	#readingNow = new Map<GitHubItemId, Promise<KnownItem | undefined>>();
-	/** The pass (`#passes`) each card (by id) was last read on demand at, read or not. */
+	/** The pass (`#passes`) each card was last read on demand at, read or not. */
 	#triedAt = new Map<GitHubItemId, number>();
-	/** The linked items the request out asks (by id). */
+	/** In the request out. */
 	#askingLinked = new Set<GitHubItemId>();
 
 	constructor(private readonly ports: GitHubSourcePorts) {
@@ -354,7 +252,6 @@ export class GitHubItemSource {
 		return this.ports.now();
 	}
 
-	/** GitHub's rate where so little of it is left that nothing is asked now (`rateLow`). */
 	#lowRate(now: number): GitHubRate | undefined {
 		const rate = this.#rate;
 		return rate !== undefined && rateLow(rate, now) ? rate : undefined;
@@ -365,15 +262,11 @@ export class GitHubItemSource {
 		return this.#page === 0 && !this.#extrasDue;
 	}
 
-	/** The keys `items` are known by now. */
 	#keysOf(items: readonly GitHubItem[]): Set<GitHubItemId> {
 		return new Set(items.map((item) => this.#known.keyOf(itemId(item))));
 	}
 
-	/**
-	 * Poll while there is an orchestrator, a Project registered or not, in
-	 * every mode; else stop and forget.
-	 */
+	/** While there is an orchestrator, a Project registered or not, in every mode. */
 	follow(active: boolean): void {
 		if (active === (this.#mode === "active")) return;
 		if (!active) {
@@ -392,7 +285,6 @@ export class GitHubItemSource {
 	 */
 	#since = Symbol("since");
 
-	/** Stop and forget. */
 	stop(): void {
 		const was = this.#mode;
 		this.#mode = "idle";
@@ -433,7 +325,6 @@ export class GitHubItemSource {
 		this.#lastPassAt = undefined;
 	}
 
-	/** For `orchestrator status` and the board: how the source stands. */
 	state(): Omit<GitHubStanding, "apis"> {
 		const items = this.#mode === "idle" ? undefined : this.items();
 		const notGiven = this.#known.beyond()?.count;
@@ -441,8 +332,8 @@ export class GitHubItemSource {
 			this.#mode === "idle" || items !== undefined
 				? undefined
 				: this.#boardRefs().length === 0
-					? { of: "linked" }
-					: { of: "assigned", page: this.#page + 1 };
+					? { kind: "linked" }
+					: { kind: "assigned", page: this.#page + 1 };
 		const nextAt =
 			this.#mode === "idle" ||
 			this.#nextAt === undefined ||
@@ -473,30 +364,22 @@ export class GitHubItemSource {
 		};
 	}
 
-	/**
-	 * The population as last read, and the items linked outside it
-	 * (`KnownItems.items`). Undefined until the first pass is in.
-	 */
 	items(): readonly KnownItem[] | undefined {
 		return this.#known.items();
 	}
 
-	/** The names GitHub answered with another (`KnownItems.renamed`). */
 	renamed(): ItemNames {
 		return this.#known.renamed();
 	}
 
-	/** When GitHub last gave item `key`; undefined: not since launch. */
 	readAt(key: GitHubItemId): number | undefined {
 		return this.#known.readAt(key);
 	}
 
-	/** The cards read on demand (`readNow`), as facts (`KnownItems.onDemandItems`). */
 	onDemandItems(): readonly KnownItem[] {
 		return this.#known.onDemandItems();
 	}
 
-	/** The registered Projects now, the ones that name one. */
 	#boardRefs(): string[] {
 		return this.ports
 			.settings()
@@ -507,11 +390,6 @@ export class GitHubItemSource {
 		return this.ports.random();
 	}
 
-	/**
-	 * The uncovered items this pass reads by URL: never read first, then the
-	 * least recently read, ties at random (`fairPick`) — `linkedBatches`
-	 * batches of `MAX_LINKED_ITEMS`, so none is starved by the cap.
-	 */
 	#linkedToRead(): GitHubItem[] {
 		const uncovered = this.#known.uncovered();
 		const picked = fairPick(
@@ -523,7 +401,6 @@ export class GitHubItemSource {
 		return picked.map((key) => uncovered.get(key)!);
 	}
 
-	/** The ones whose details this pass reads: `MAX_WATCHED_PULLS`, fairly. */
 	#pullsToRead(): string[] {
 		return fairPick(
 			this.#known.watchedPulls(),
@@ -534,18 +411,9 @@ export class GitHubItemSource {
 	}
 
 	/**
-	 * The linked items the passes have not read, and the ones of them due a
-	 * read on demand now: never read, or read once and not read again for
-	 * `UNREAD_PASSES` passes (stale). The loop reads `read` as it sweeps the
-	 * tasks (`readNow`), and raises only a read that failed. Undefined while
-	 * not polling (idle).
-	 * A pull request a task links whose details are not cached (never read,
-	 * or older than its item: `KnownItems.detailsOf`) is a miss as its item is,
-	 * searched or not, merged or open: every fact a reader uses is read
-	 * through.
-	 * Before the first complete pass nothing is due while that pass is on its
-	 * way; once GitHub has erred on it, the linked items never read are,
-	 * each read for its own answer.
+	 * What the loop reads as it sweeps the tasks. Undefined while not polling
+	 * (idle). Before the first complete pass nothing is due while that pass is on
+	 * its way; once GitHub has erred on it, the linked items never read are.
 	 */
 	due(): LinkedDue | undefined {
 		if (this.#mode !== "active") return undefined;
@@ -610,9 +478,8 @@ export class GitHubItemSource {
 	}
 
 	/**
-	 * The next tick in `ms`. A pass's own interval is a blind wait (`paced`),
-	 * on the pace; `#nextAt` is when it is due unstretched, the soonest it
-	 * can come.
+	 * A pass's own interval is a blind wait (`paced`), on the pace; `#nextAt` is
+	 * when it is due unstretched, the soonest it can come.
 	 */
 	#schedule(ms: number, paced = false): void {
 		this.#timer?.();
@@ -641,7 +508,7 @@ export class GitHubItemSource {
 			this.#firstPass = { ...this.#firstPass, problem };
 	}
 
-	/** GitHub's "blocked by" relations written (`githubWrites.ts`), and read back soon. */
+	/** The changes GitHub refused, by index; throws when none could be sent. */
 	async writeBlockedBy(
 		changes: readonly BlockedByWrite[],
 	): Promise<readonly RefusedWrite[]> {
@@ -652,22 +519,18 @@ export class GitHubItemSource {
 		return refused;
 	}
 
-	/** A workflow's Project placement written (`placeWorkflow`), and read back soon. */
 	async changeWorkflowPlacement(
 		issue: GitHubItem,
 		project: string,
 		change: WorkflowPlacementChange,
 	): Promise<void> {
 		await placeWorkflow(this.ports, issue, project, change);
-		// DevHub's own write: read back by a pass soon, not left to whether
-		// REST's watches see the card move.
 		this.#wake();
 	}
 
 	/**
-	 * Why the Issues are read without their blockers, once GitHub refused
-	 * the field (an API without issue dependencies): the sync then has
-	 * nothing to read, and says so (`OrchestratorService`). Undefined: read.
+	 * Once GitHub refused the field (an API without issue dependencies): the sync
+	 * then has nothing to read, and says so. Undefined: read.
 	 */
 	blockedByProblem(): string | undefined {
 		return this.#blockedByRefused;
@@ -675,7 +538,6 @@ export class GitHubItemSource {
 
 	#blockedByRefused: string | undefined;
 
-	/** What an answer says to what was `asked` (absent: not asked), with the rate as it left it. */
 	#readingOf(
 		answer: Parameters<typeof parseReading>[0],
 		asked: Partial<Parameters<typeof parseReading>[1]>,
@@ -690,7 +552,6 @@ export class GitHubItemSource {
 		return reading;
 	}
 
-	/** One request of items: without the blockers once GitHub refused them. */
 	async #post(ask: GitHubAsk, token: string) {
 		const answer = await this.ports.post(
 			githubQuery(
@@ -712,9 +573,8 @@ export class GitHubItemSource {
 	}
 
 	/**
-	 * An answer refusing `blockedBy` (an undefined field fails the whole
-	 * request): read without it from now on, for this session, and said —
-	 * the next request reads everything else again.
+	 * Refused `blockedBy`: read without it from now on, for this session, and said
+	 * (`docs/orchestrator.md`, "An API without them").
 	 */
 	#watchBlockedBy(answer: Pick<GraphQlAnswer<unknown>, "errors">): void {
 		if (this.#blockedByRefused !== undefined) return;
@@ -727,17 +587,11 @@ export class GitHubItemSource {
 	}
 
 	/**
-	 * Read one card (Issue or pull request) by URL now, for an operation
-	 * that needs its facts and finds it unread (`docs/orchestrator.md`, "One
-	 * controlling Issue"): the same fields as the linked read (`ITEM`), kept like
-	 * one (`items` gives it from now on, until a pass reads it again;
-	 * `onDemandItems` even before the first complete pass). Independent of
-	 * the polling: it reads before the first pass, or not started.
-	 * Concurrent reads of one card share one request; it gives up after
-	 * `GITHUB_TIMEOUT_MS`. Throws, with GitHub's words, when the facts
-	 * cannot be had: no token, the rate limit exhausted (with its reset),
-	 * GitHub's error, not found or no access, the timeout. Gives the card's
-	 * facts.
+	 * Read one card by URL now, for an operation that needs its facts and finds it
+	 * unread. Independent of the polling: it reads before the first pass, or not
+	 * started. Concurrent reads of one card share one request; it gives up after
+	 * `GITHUB_TIMEOUT_MS`. Throws, with GitHub's words, when the facts cannot be
+	 * had.
 	 */
 	readNow(asked: GitHubItem): Promise<KnownItem | undefined> {
 		const key = itemId(asked);
@@ -754,8 +608,6 @@ export class GitHubItemSource {
 	}
 
 	async #readOne(asked: GitHubItem): Promise<KnownItem | undefined> {
-		// Independent of the polling: before the first complete pass,
-		// or not started, it reads with the same token all the same.
 		await Promise.resolve();
 		const now = this.#now();
 		const low = this.#lowRate(now);
@@ -801,16 +653,10 @@ export class GitHubItemSource {
 				(answer.errors ?? []).every((one) =>
 					CARD_GONE_TYPES.includes(one.type ?? ""),
 				);
-			if (gone)
-				throw new CardGoneError(
-					url,
-					reading.problems.length > 0 ? reading.problems.join("; ") : undefined,
-				);
+			if (gone) throw new CardGoneError(url, problemsSaid(reading));
 			throw reading.problems.length > 0
 				? githubRefused(reading.problems, reading.limited)
-				: new Refusal(
-						`GitHub に ${url} がないか、このトークンでは読めません。`,
-					);
+				: new Refusal(notSeen(url));
 		}
 		// A pull request is read with its details, whatever its state: what
 		// the workflow's facts, the news and the board read of it.
@@ -868,8 +714,7 @@ export class GitHubItemSource {
 		if (this.#refreshing !== undefined) await this.#refreshing;
 		if (this.#mode !== "active" || this.#inFlight !== undefined) return;
 		const base = settledInterval(this.ports.settings().interval);
-		// REST says nothing moved since the last pass began: the pass is not
-		// needed, until the floor says to read regardless.
+		// The pass is not needed, until the floor says to read regardless.
 		const now = this.#now();
 		if (
 			this.#passBegins() &&
@@ -926,8 +771,7 @@ export class GitHubItemSource {
 	}
 
 	/**
-	 * REST saw the population move: a full pass soon — `MIN_PASS_GAP_MS`
-	 * after the last request at the soonest, and never sooner than a low rate
+	 * REST saw the population move: a pass soon, and never sooner than a low rate
 	 * limit allows.
 	 */
 	#wake(): void {
@@ -955,11 +799,9 @@ export class GitHubItemSource {
 	}
 
 	/**
-	 * Read these items again, now — REST saw them move: one request of them
-	 * by URL (`resource(url:)`), with the details of the open pull requests
-	 * among them. Kept as the latest word on each until a pass reads it again.
-	 * Queued behind any request out (one at a time); a failure is said like a
-	 * pass's, and the next pass reads them anyway.
+	 * REST saw them move. Kept as the latest word on each until a pass reads it
+	 * again. Queued behind any request out; a failure is said like a pass's, and
+	 * the next pass reads them anyway.
 	 */
 	refresh(items: readonly GitHubItem[]): Promise<void> {
 		const run = async (): Promise<void> => {
@@ -979,7 +821,8 @@ export class GitHubItemSource {
 				),
 			);
 			const reading = this.#readingOf(answer, { linked: items });
-			if (reading.problems.length > 0) this.#say(reading.problems.join("; "));
+			const said = problemsSaid(reading);
+			if (said !== undefined) this.#say(said);
 			if (this.#isAnother(reading.viewer)) return;
 			this.#known.tookMoved(reading, this.#now(), askedAt);
 			this.ports.polled();
@@ -996,10 +839,6 @@ export class GitHubItemSource {
 		return queued;
 	}
 
-	/**
-	 * What this tick asks: the pass's next page, or its extras alone — a
-	 * pass's own with no Project registered (nothing to search).
-	 */
 	#ask(registered: readonly string[]): GitHubAsk {
 		if (this.#page > 0) return { search: { after: this.#after } };
 		const extras: GitHubAsk = {
@@ -1057,9 +896,7 @@ export class GitHubItemSource {
 			this.#askingLinked = new Set();
 		}
 		const reading = this.#readingOf(answer, asked);
-		this.#say(
-			reading.problems.length === 0 ? undefined : reading.problems.join("; "),
-		);
+		this.#say(problemsSaid(reading));
 		this.#apply(reading, ask, starts, askedAt);
 	}
 
@@ -1119,18 +956,13 @@ export class GitHubItemSource {
 		this.ports.polled();
 	}
 
-	/**
-	 * A pass complete: the search's last page read, or with no Project
-	 * registered its extras (`KnownItems.found`).
-	 */
 	#passDone(): void {
 		this.#firstPass = undefined;
 		this.#lastPassAt = this.#passStartAt;
 		this.#toFirstPage();
 		this.#passes += 1;
-		// What the extras never read yet (at launch: what the pass just
-		// named): one request of them follows. Ones read before wait their
-		// fair turn at the next pass.
+		// One request of them follows; ones read before wait their fair turn at the
+		// next pass.
 		this.#extrasDue =
 			this.#known
 				.watchedPulls()

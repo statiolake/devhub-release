@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 
+import {
+  aGateId,
+  anEscalationId,
+  anEscalationNumber,
+  aTaskId,
+  aTaskNumber,
+} from "../../model/ids.testKit";
 import { knownItem } from "../../model/github.testKit";
-import { taskId, escalationId, gateId } from "../../model/orchestrationIds";
 import {
   withQuestions,
   tasksIn,
@@ -10,20 +16,26 @@ import {
 import "@testing-library/jest-dom/vitest";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard";
+import {
+  type OrchestratorBoardWire,
+  EMPTY_BOARD,
+} from "../../ipc/orchestratorBoard";
 import { boardTitles, refText, linkedRefs } from "./orchestratorTitles";
 import { taskWire, questionWire } from "./task.fixture";
-import { gateRef, nodeText } from "../../model/plan";
-import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
+import { gateRef } from "../../model/plan";
 
 const board: OrchestratorBoardWire = {
   ...EMPTY_BOARD,
   tasks: [
     taskWire({
-      id: taskId(7),
+      id: aTaskId(7),
       title: "ログイン修正",
       escalations: [
-        { ...questionWire(), id: escalationId(12), title: "本番に出してよい?" },
+        questionWire({
+          id: anEscalationId(12),
+          number: anEscalationNumber(12),
+          title: "本番に出してよい?",
+        }),
       ],
       pulls: [
         knownItem("https://github.com/acme/app/pull/9", {
@@ -36,8 +48,8 @@ const board: OrchestratorBoardWire = {
     ...EMPTY_BOARD.plan,
     gates: [
       aGateWire({
-        id: gateId(1),
-        ref: nodeText(gateRef(gateId(1))),
+        id: aGateId(1),
+        ref: gateRef(aGateId(1)),
         conditions: [
           {
             words: "issue-closed acme/app#5",
@@ -57,8 +69,8 @@ const board: OrchestratorBoardWire = {
 describe("the board's titles", () => {
   it("finds tasks, questions, pull requests and gate items by id or URL", () => {
     const titles = boardTitles(board);
-    expect(titles.task(taskId(7))).toBe("ログイン修正");
-    expect(titles.escalation(escalationId(12))).toBe("本番に出してよい?");
+    expect(titles.task(aTaskNumber(7))).toBe("ログイン修正");
+    expect(titles.escalation(anEscalationNumber(12))).toBe("本番に出してよい?");
     const pull = titles.item("https://github.com/acme/app/pull/9/files");
     expect(pull?.title).toBe("Fix the login race");
     const issue = titles.item("https://github.com/acme/app/issues/5");
@@ -68,13 +80,14 @@ describe("the board's titles", () => {
 
   it("finds DevHub's escalation on its tracking task by its number", () => {
     const tracking = taskWire({
-      id: taskId(30),
+      id: aTaskId(30),
       title: "困りごと: カードを読めていない を追跡",
       state: "answer",
       escalations: [
         questionWire({
-          id: escalationId(40),
-          taskId: taskId(30),
+          id: anEscalationId(40),
+          number: anEscalationNumber(40),
+          taskId: aTaskId(30),
           origin: "devhub",
           kind: "question",
           title: "カードを読めていない",
@@ -84,8 +97,10 @@ describe("the board's titles", () => {
     const titles = boardTitles(
       withQuestions(board, [...tasksIn(board, "answer"), tracking]),
     );
-    expect(titles.escalation(escalationId(40))).toBe("カードを読めていない");
-    expect(titles.task(taskId(30))).toBe(
+    expect(titles.escalation(anEscalationNumber(40))).toBe(
+      "カードを読めていない",
+    );
+    expect(titles.task(aTaskNumber(30))).toBe(
       "困りごと: カードを読めていない を追跡",
     );
   });

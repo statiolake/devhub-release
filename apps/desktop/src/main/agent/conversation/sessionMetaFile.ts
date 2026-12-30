@@ -1,14 +1,7 @@
 /**
- * `session-meta.json`, beside `state.json`: the names and the metadata of the
- * Agents that ran each CLI session, kept once the Agent is stopped or closed
- * (`model/sessionMeta.ts` has what is kept and for how long).
- *
- * Read once at startup. Each write replaces the file whole
- * (`storage/jsonFile.ts`) and is synchronous: once an Agent is closed this is
- * the only place its session's metadata is. A file that does not read as this
- * one is moved aside to `<path>.corrupt` and the index starts empty;
- * `refused` says so, for the caller to tell the person. An entry that does not
- * read is left out, the file as it was kept there, and `mended` says so.
+ * `session-meta.json` (`model/sessionMeta.ts` has what is kept and for how
+ * long). A write is synchronous: once an Agent is closed this is the only place
+ * its session's metadata is.
  */
 
 import type { FileSaid } from "../../storage/fileSaid.js";
@@ -36,7 +29,6 @@ import { writeFileAtomic } from "../../../model/atomicFile.js";
 export interface SessionMetaLoad {
 	readonly index: SessionMetaFile;
 	readonly refused: FileSaid | undefined;
-	/** What of it did not read, and where the file as it was is kept. */
 	readonly mended?: Mended;
 }
 
@@ -56,8 +48,8 @@ export class SessionMetaFile {
 	}
 
 	/**
-	 * The file at `path`. `names`: what an older `state.json` kept of the names,
-	 * taken in and on disk when this returns.
+	 * `names`: what an older `state.json` kept of the names, taken in and on disk
+	 * when this returns.
 	 */
 	static load(
 		path: string,
@@ -84,8 +76,8 @@ export class SessionMetaFile {
 		const index = new SessionMetaFile(path, records, now);
 		const mended =
 			mends.length === 0 ? undefined : { file: keepAside(path), mends };
-		// Written now: the next start has nothing of it to say again, and the
-		// names are nowhere else once `state.json` is written.
+		// Written now (`readInPart` in `storage/jsonFile.ts` says why): the names are
+		// nowhere else once `state.json` is written.
 		if (mended !== undefined || records !== read)
 			writeFileAtomic(path, encodeSessionMeta(records));
 		return { index, refused, ...(mended === undefined ? {} : { mended }) };
@@ -104,11 +96,7 @@ export class SessionMetaFile {
 		return sessionMetaOf(this.#records, session);
 	}
 
-	/**
-	 * What is known of a session is now `record`
-	 * (`rememberSessionMeta`). Written at once when that changes anything;
-	 * whether it did.
-	 */
+	/** Written at once when it changes anything; whether it did. */
 	remember(record: Omit<SessionMetaRecord, "at">): boolean {
 		const next = rememberSessionMeta(this.#records, {
 			...record,

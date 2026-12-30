@@ -1,7 +1,6 @@
 /*
- * Where the title bar's name is (the design language, "Title bar"): centred
- * in the window whatever stands beside it, cut short when it does not fit and
- * never pushed. Laid out by DevHub's own Electron from the real stylesheets.
+ * Where the title bar's name is (`docs/design-language.md`), laid out by
+ * DevHub's own Electron from the real stylesheets.
  */
 
 import { needs } from "../model/needs.testKit";

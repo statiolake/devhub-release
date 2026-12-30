@@ -1,23 +1,21 @@
 /**
- * Tag block objects `it` and `at` (`:help tag-blocks`): the text between a
- * start tag and its end tag, and the whole element. The tags are read as
- * Vim reads them: names match without regard to case, `<x/>` and `<!…>` are
- * not tags, an unmatched tag is ignored. A cursor on a tag belongs to that
- * tag's element. A count goes out that many elements. In visual mode a
- * selection that is not yet bigger than the object grows to the next one:
- * `it` on the inner text of an element selects the element (`at`), and then
- * the inner text of the one around it.
+ * Tag block objects `it` and `at` (`:help tag-blocks`). The tags are read as
+ * Vim reads them: names match without regard to case, an unmatched tag is
+ * ignored. A cursor on a tag belongs to that tag's element.
+ *
+ * In visual mode a selection that is not yet bigger than the object grows to
+ * the next one: `it` on the inner text of an element selects the element
+ * (`at`), and then the inner text of the one around it.
  */
 
 import { graphemes } from "../../../model/graphemes";
-import type { TextSpan } from "../../../model/textParts";
+import { type TextSpan, isSpanIn } from "../../../model/textParts";
 import type { TextObjectContext, TypedRange } from "../context";
 import { defineTextObject } from "../registry";
 import { joinedLines } from "../search";
 import type { Cursor } from "../types";
 import { charRange } from "../targets";
 
-/** An element of the text: where its two tags are. */
 interface Element {
   readonly open: TextSpan;
   readonly close: TextSpan;
@@ -26,7 +24,7 @@ interface Element {
 /** A tag: `<name …>` (not `<x/>`, not `<!…>`) or `</name>`. */
 const TAG = /<(\/?)([^ \t\n>/!][^ \t\n>/]*)(?:[ \t\n][^>]*)?>/g;
 
-/** Every element of the text with both its tags, in the order its start tag comes. */
+/** Those with both tags, in the order of their start tags. */
 function elementsOf(text: string): Element[] {
   const stack: (TextSpan & { readonly name: string })[] = [];
   const out: Element[] = [];
@@ -58,9 +56,8 @@ const aroundOf = (e: Element): TextSpan => ({
 });
 const same = (a: TextSpan, b: TextSpan): boolean =>
   a.start === b.start && a.end === b.end;
-/** `a` covers all of `b` and is not `b`. */
 const grows = (a: TextSpan, b: TextSpan): boolean =>
-  a.start <= b.start && a.end >= b.end && !same(a, b);
+  isSpanIn(b, a) && !same(a, b);
 
 function tagObject(
   ctx: TextObjectContext,
@@ -82,7 +79,7 @@ function tagObject(
     const g = graphemes(line).find((x) => x.index === at.column - 1);
     selection = { start: first, end: last + (g ? g.text.length : 1) };
   }
-  // The elements around the (start of the) cursor, the innermost first.
+  // Around the (start of the) cursor, the innermost first.
   const enclosing = elements
     .filter((e) => e.open.start <= first && first < e.close.end)
     .reverse();

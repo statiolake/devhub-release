@@ -1,41 +1,21 @@
 #!/usr/bin/env bash
-# The terminal tests that need the native node-pty, run in DevHub's own
-# Electron (npm's `electron`, scripts/electron-path.sh) as Node
-# (ELECTRON_RUN_AS_NODE=1): the interpreter the app's utility processes load
-# node-pty in. The modules under test are compiled first, because that
-# interpreter runs JavaScript, not TypeScript.
-#
-# Everything else about the terminal is pure logic and runs under vitest.
+# The terminal tests that need the native node-pty, run in DevHub's own Electron
+# as Node (ELECTRON_RUN_AS_NODE=1): the interpreter the app's utility processes
+# load node-pty in.
 . "$(dirname "${BASH_SOURCE[0]}")/../under-electron.sh"
 
 compiled
 
-# Scratch directories the tests create live under .spike/, never in $TMPDIR.
-mkdir -p "$APP_DIR/../../.spike"
+# This run owns its tmux socket directory (test/tmuxSockets.ts says why).
+export TMUX_TMPDIR="$DEVHUB_TEST_SCRATCH"
 
-# This run owns its tmux socket directory. tmux never unlinks a socket file —
-# not when the server is killed, and not when it exits through `kill-server`
-# either — and `tmux -L <name>` puts it in the shared /tmp/tmux-<uid>/ beside
-# the developer's own live sockets, where nothing can safely sweep it up.
-# TMUX_TMPDIR moves every socket these tests create into one directory that goes
-# away with the run, which is also what makes it safe for a test to delete its
-# own socket. The vitest side does the same thing in test/tmuxSockets.ts.
-# Under /tmp rather than the checkout, like every directory the tests put a
-# socket in: tmux adds `tmux-<uid>/<name>` beneath it, and the whole path has to
-# fit in a socket address whatever directory the repository is checked out in.
-TMUX_TMPDIR="$(mktemp -d /tmp/dh-tmux-pty-XXXXXX)"
-export TMUX_TMPDIR
-trap 'rm -rf "$TMUX_TMPDIR"' EXIT
-
-# Not `exec`: the socket directory has to be read for leaks and removed after
-# the tests, which a replaced process could not do.
+# Not `exec`: the socket directory has to be read for leaks after the tests.
 status=0
 ELECTRON_RUN_AS_NODE=1 "$ELECTRON" \
 	--test \
 	"$TEST_DIR/pty-under-electron.mjs" || status=$?
 
-# Deleting the directory would hide a leak as well as clean one up, so read it
-# first. Anything still here is a server a test did not end.
+# Anything still here is a server a test did not end.
 TMUX_PROGRAM="$(ELECTRON_RUN_AS_NODE=1 "$ELECTRON" --input-type=module -e '
 const { bundledTmuxPath } = await import(process.argv[1] + "/out/test-terminal/main/terminal/bundledTmux.js");
 console.log(bundledTmuxPath(process.argv[1]));' "$APP_DIR")"

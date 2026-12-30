@@ -12,12 +12,9 @@ import type { AgentWaitUntil } from "./verbCards.js";
  * folding it into `idle` would claim a reading nobody took.
  *
  * `background` is an Agent whose turn is over while something it set going
- * still works apart from it — a command run in the background, a subagent or
- * a teammate at work. It takes the person's next message as an idle Agent
- * does, and it is not idle: stopping it stops what is still working, and
- * the Agent usually takes its turn again by itself when that ends.
- *
- * Only a conversation says any of these (`conversationStatus`).
+ * still works apart from it (`docs/agent-gui.md` says what each reader of a
+ * status makes of it). The Agent usually takes its turn again by itself when
+ * that ends.
  */
 export const AGENT_STATUSES = [
   "working",
@@ -32,7 +29,6 @@ export type AgentStatus = (typeof AGENT_STATUSES)[number];
 
 /** What a status says, each fact once: every rule over statuses reads it here. */
 interface StatusFacts {
-  /** In a word, wherever the person reads it. */
   readonly word: string;
   /** Something of it runs: its turn, or what that set going. */
   readonly runs: boolean;
@@ -52,30 +48,20 @@ const STATUS: Readonly<Record<AgentStatus, StatusFacts>> = {
   unknown: { word: "不明", runs: false, turn: "unknown" },
 };
 
-/** An Agent's status in a word, wherever the person reads it. */
 export function agentStatusWord(status: AgentStatus): string {
   return STATUS[status].word;
 }
 
-/**
- * Whether the Agent is at a prompt that takes what is sent to it: idle, or
- * `background` — its turn is over and it takes the next message as it would
- * idle, while something it started still works.
- */
 export function agentAtPrompt(status: AgentStatus): boolean {
   return STATUS[status].turn === "over";
 }
 
 /**
- * Whether the Agent is still at work: `working`, or `background` — its turn
- * is over, but a command, a subagent or a teammate it set going still runs,
- * and it usually takes its turn again by itself when that ends.
+ * Whether the Agent is still at work.
  *
- * **One rule for "is it done yet".** The other half is `agentTurnDone`. What
- * the person is told of their own Agents ("Finished", `agentNotifications.ts`), what the
- * orchestrator's invariant counts as working (`invariant.ts`, a 処理中
- * task with none of its agents at work is `idle`) all go by these two, so
- * neither says "done" while background work runs.
+ * **One rule for "is it done yet".** The other half is `agentTurnDone`:
+ * everything that says an Agent is done goes by these two, so nothing says it
+ * while background work runs.
  */
 export function agentAtWork(status: AgentStatus): boolean {
   return STATUS[status].runs;
@@ -88,7 +74,6 @@ export function betweenTurns(
   return agent.workStatus === "idle" && !agent.sending;
 }
 
-/** Whether a turn of the Agent's is not over: at work, or asking the person. */
 export function agentAtTurn(status: AgentStatus): boolean {
   return STATUS[status].runs || STATUS[status].turn === "asks";
 }
@@ -98,18 +83,13 @@ export function mayBeAtTurn(status: AgentStatus): boolean {
   return agentAtTurn(status) || status === "unknown";
 }
 
-/**
- * Whether the Agent is truly done: `idle`, with nothing it started still
- * running (not `background`). See `agentAtWork`.
- */
 export function agentTurnDone(status: AgentStatus): boolean {
   return agentAtPrompt(status) && !STATUS[status].runs;
 }
 
 /**
  * Whether the Agent's turn ended in this status: the prompt is the person's
- * again, or it failed. `waiting` is inside a turn: it asked the person and
- * goes on with the answer.
+ * again, or it failed.
  */
 export function agentTurnEnded(status: AgentStatus): boolean {
   return agentAtPrompt(status) || STATUS[status].turn === "failed";
@@ -121,9 +101,8 @@ export function agentAwaitsPerson(status: AgentStatus): boolean {
 }
 
 /**
- * Whether an Agent of `status`, `requests` of its asks open, is where
- * `agent wait` waits for it: `waiting` for somebody, `idle` with its turn
- * over, a failure's too, or either.
+ * Whether an Agent of `status`, `requests` of its asks open, is where `agent
+ * wait` waits for it.
  */
 export function isWhere(
   until: AgentWaitUntil,

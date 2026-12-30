@@ -1,7 +1,5 @@
 /**
- * The `devhub` command of each machine (`devhubCommands.ts`): installed once,
- * asked for again only after a failure or once the machine was let go of, and
- * a machine that has none said, never refused its terminals. What is put on a
+ * The `devhub` command of each machine (`devhubCommands.ts`). What is put on a
  * machine is `remoteShellRuntime`'s and `main/cli/install.test.ts`'s.
  */
 
@@ -23,7 +21,6 @@ const LAUNCHER: TerminalLauncher = {
 	binDirectory: "/home/user/.devhub/bin",
 };
 
-/** A machine whose installation answers what `install` does. */
 function machine(install: () => Promise<TerminalLauncher>) {
 	const asked: Parameters<Runtime["terminalLauncher"]>[0][] = [];
 	const runtime = aMachine({

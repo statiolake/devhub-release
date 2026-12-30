@@ -1,9 +1,8 @@
 /**
  * Who may do what in the browser, on each road an Agent comes by (a verb, a
  * script, a CDP connection): what the Agent is answered, what was done, and
- * what the log keeps of it (`docs/browser.md`, "Security").
- * A road that lets through what it refused is a line of the table below in
- * the diff.
+ * what the log keeps of it (`docs/browser.md`, "Security"). A road that lets
+ * through what it refused is a line of the table below in the diff.
  */
 
 import { anAgentId } from "../../model/ids.testKit.js";
@@ -14,9 +13,10 @@ import { makeTempDir } from "../../model/temp.testKit.js";
 import { AgentBrowser } from "./agentBrowser.js";
 import type { AuditedAct } from "./audit.js";
 import { browserCommand } from "./browserCommand.testKit.js";
-import { hostFor, holding } from "./browserHost.testKit.js";
+import { fromHere, hostFor, holding } from "./browserHost.testKit.js";
 import { FULL_SESSION } from "../../model/browserContainer.js";
 import { browser, type FakeContents } from "./containers.testKit.js";
+import { debuggedPage } from "./debugger.testKit.js";
 import { threadScriptPage } from "./scriptPage.testKit.js";
 
 vi.mock("./clipboardKept.js", () => ({ keepClipboard: async () => undefined }));
@@ -54,81 +54,66 @@ const SITUATIONS: Readonly<
 	"full + a secret filled in": { grants: ["full_session"], locked: true },
 };
 
-/** A Workspace's browser with one tab, its page and profile stood in for. */
+/** One tab, its page and profile stood in for. */
 async function world(situation: keyof typeof SITUATIONS) {
 	const { grants, person, locked } = SITUATIONS[situation]!;
 	const host = hostFor(makeTempDir("devhub-roads-"));
-	// What the pane draws is no part of this.
 	vi.spyOn(host, "publish").mockImplementation(() => undefined);
 	const audit = host["audit"];
-	/** What was done, past what a road does to follow a page. */
+	/** Past what a road does to follow a page. */
 	const done: string[] = [];
 	const page = (contents: FakeContents) => {
 		contents.url = HERE;
-		let hear: (...event: unknown[]) => void = () => undefined;
-		let attached = false;
-		contents.debugger = {
-			attach: () => (attached = true),
-			detach: () => (attached = false),
-			isAttached: () => attached,
-			on: (event: string, listener: typeof hear) => {
-				if (event === "message") hear = listener;
-			},
-			sendCommand: (method: string, params: Record<string, unknown> = {}) => {
-				switch (method) {
-					case "Runtime.enable":
-						for (const context of [
-							{ id: 1, uniqueId: "u1", name: "", auxData: { isDefault: true } },
-							{ id: 2, uniqueId: "u2", name: "Electron Isolated Context" },
-						])
-							hear(
-								undefined,
-								"Runtime.executionContextCreated",
-								{ context },
-								"",
-							);
-						return Promise.resolve({});
-					case "Target.getTargetInfo":
-						return Promise.resolve({ targetInfo: { targetId: "T1" } });
-					case "Accessibility.getFullAXTree":
-						return Promise.resolve({ nodes: [] });
-					case "Page.createIsolatedWorld":
-						return Promise.resolve({ executionContextId: 3 });
-					case "DOM.resolveNode":
-						return Promise.resolve({ object: { objectId: "1.1.1" } });
-					case "Runtime.callFunctionOn":
-						return Promise.resolve({ result: { value: true } });
-					case "Runtime.evaluate":
-						if (params["expression"] === "throws") {
-							done.push(method);
-							return Promise.reject(new Error("Cannot find context"));
-						}
-						if (String(params["expression"]).includes("theirs"))
-							done.push(method);
-						return Promise.resolve({ result: { value: ON_THE_PAGE } });
-					case "DOM.performSearch":
-						// The person approves a fill while it is under way.
-						impl.tabs()[0]?.mux.guard.lock([5]);
-						return Promise.resolve({ searchId: ON_THE_PAGE });
-					case "Page.getFrameTree":
-						return Promise.resolve({ frameTree: { frame: { id: "F" } } });
-					case "Page.captureScreenshot":
+		const debugged = debuggedPage((method, params) => {
+			switch (method) {
+				case "Runtime.enable":
+					for (const context of [
+						{ id: 1, uniqueId: "u1", name: "", auxData: { isDefault: true } },
+						{ id: 2, uniqueId: "u2", name: "Electron Isolated Context" },
+					])
+						debugged.says("Runtime.executionContextCreated", { context });
+					return {};
+				case "Target.getTargetInfo":
+					return { targetInfo: { targetId: "T1" } };
+				case "Accessibility.getFullAXTree":
+					return { nodes: [] };
+				case "Page.createIsolatedWorld":
+					return { executionContextId: 3 };
+				case "DOM.resolveNode":
+					return { object: { objectId: "1.1.1" } };
+				case "Runtime.callFunctionOn":
+					return { result: { value: true } };
+				case "Runtime.evaluate":
+					if (params["expression"] === "throws") {
 						done.push(method);
-						return Promise.resolve({ data: "" });
-					case "Page.navigate":
-					case "Network.loadNetworkResource":
-						done.push(`${method} ${String(params["url"])}`);
-						return Promise.resolve({});
-					case "Input.dispatchDragEvent":
-					case "Security.setIgnoreCertificateErrors":
-					case "Page.crash":
-					case "DOM.setFileInputFiles":
-					case "DOM.getDocument":
+						throw new Error("Cannot find context");
+					}
+					if (String(params["expression"]).includes("theirs"))
 						done.push(method);
-				}
-				return Promise.resolve({});
-			},
-		};
+					return { result: { value: ON_THE_PAGE } };
+				case "DOM.performSearch":
+					// The person approves a fill while it is under way.
+					impl.tabs()[0]?.mux.guard.lock([5]);
+					return { searchId: ON_THE_PAGE };
+				case "Page.getFrameTree":
+					return { frameTree: { frame: { id: "F" } } };
+				case "Page.captureScreenshot":
+					done.push(method);
+					return { data: "" };
+				case "Page.navigate":
+				case "Network.loadNetworkResource":
+					done.push(`${method} ${String(params["url"])}`);
+					return {};
+				case "Input.dispatchDragEvent":
+				case "Security.setIgnoreCertificateErrors":
+				case "Page.crash":
+				case "DOM.setFileInputFiles":
+				case "DOM.getDocument":
+					done.push(method);
+			}
+			return {};
+		}, false);
+		contents.debugger = debugged.page.debugger;
 		Object.assign(contents, {
 			getUserAgent: () => "UA",
 			setBackgroundThrottling: () => undefined,
@@ -196,7 +181,7 @@ async function world(situation: keyof typeof SITUATIONS) {
 		impl,
 		done,
 		log,
-		/** It waits for the person to hand the browser back. */
+		/** For the person to hand the browser back. */
 		waits: new Promise<string>((waits) => {
 			const wait = impl.control.waitForChange.bind(impl.control);
 			vi.spyOn(impl.control, "waitForChange").mockImplementation(() => {
@@ -216,8 +201,8 @@ async function world(situation: keyof typeof SITUATIONS) {
 }
 type World = Awaited<ReturnType<typeof world>>;
 
-const HOST = { local: false, cwd: "/work" };
-const MAC = { local: true, cwd: "/work" };
+const HOST = { ...fromHere, local: false, cwd: "/work" };
+const MAC = { ...fromHere, cwd: "/work" };
 
 /** `words` as a verb, from a host (no file is written here). */
 const verb = (...words: string[]) => verbOn(HOST, ...words);
@@ -437,7 +422,7 @@ const CASES: Readonly<Record<string, (world: World) => Promise<unknown>>> = {
 	"cdp SystemInfo.getProcessInfo": cdp("browser", "SystemInfo.getProcessInfo"),
 };
 
-/** What an answer or a refusal says, as far as a table needs it. */
+/** As far as a table needs it. */
 const short = (said: string) =>
 	said
 		.replace(/\s+/gu, " ")
@@ -484,7 +469,7 @@ async function answered(
 
 describe("what an Agent may do", () => {
 	it("is the pinned table's, road by road", async () => {
-		/** A case's rows: the situations that come to the same, said together. */
+		/** The situations that come to the same, said together. */
 		const rows = async (what: string): Promise<string> => {
 			const same = new Map<string, string[]>();
 			for (const situation of Object.keys(SITUATIONS)) {
@@ -516,5 +501,42 @@ describe("what an Agent may do", () => {
 		await expect(
 			cdp("page", "DOM.performSearch", { query: "x" })(asked),
 		).rejects.toThrow(/シークレットを入力した/u);
+	});
+});
+
+describe("a picture kept on this Mac", () => {
+	const taken = async (situation: keyof typeof SITUATIONS) => {
+		const made = await world(situation);
+		const gone: (AbortSignal | undefined)[] = [];
+		const answer = await made.host.agents.run(
+			anAgentId("a1"),
+			browserCommand(["take-screenshot"]),
+			{
+				...MAC,
+				keepPicture: (name, _bytes, containerGone) => {
+					gone.push(containerGone);
+					return `/kept/${name}`;
+				},
+			},
+		);
+		expect(gone).toHaveLength(1);
+		return { ...made, gone: gone[0], said: answer.message };
+	};
+
+	it("is told when the last tab of a secret container goes, and says so", async () => {
+		const { impl, gone, said } = await taken("private");
+		const [first] = impl.tabs();
+		const second = await impl.openTab(WEB, { container: first!.container });
+		impl.closeTab(first!.id);
+		expect(gone?.aborted).toBe(false);
+		impl.closeTab(second.id);
+		expect(gone?.aborted).toBe(true);
+		expect(said).toContain("コンテナが閉じるか");
+	});
+
+	it("goes with no container in the full session", async () => {
+		const { gone, said } = await taken("full");
+		expect(gone).toBeUndefined();
+		expect(said).not.toContain("コンテナが閉じるか");
 	});
 });

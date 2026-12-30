@@ -1,8 +1,7 @@
 /**
- * A browser tab's Back and Forward as they are kept while the tab is not
- * there (closed, or DevHub not running): the web addresses, and which of
- * them it was on. Addresses alone, never what was typed in a page nor how
- * far it was scrolled: going back to one fetches it again.
+ * A browser tab's Back and Forward as they are kept while the tab is not there
+ * (closed, or DevHub not running). Addresses alone, never what was typed in a
+ * page nor how far it was scrolled.
  */
 
 import { isRecord } from "./record.js";
@@ -21,9 +20,8 @@ const isWeb = (url: unknown): url is string =>
   typeof url === "string" && isWebUrl(url);
 
 /**
- * The trail of a tab on `shown` whose history is `urls`, at `at`. A page
- * asked for that has not come yet is the one after `at`, as it will be.
- * Undefined: nothing to go back or forward to.
+ * The trail of a tab on `shown`. A page asked for that has not come yet is the
+ * one after `at`, as it will be. Undefined: nothing to go back or forward to.
  */
 export function trailOf(
   urls: readonly string[],
@@ -47,7 +45,6 @@ export function trailOf(
     : { urls: [...behind, shown, ...ahead], at: behind.length };
 }
 
-/** One read back from a file; undefined for anything else. */
 export function readTrail(value: unknown): BrowserTrail | undefined {
   if (!isRecord(value)) return undefined;
   const { urls, at } = value as { urls?: unknown; at?: unknown };

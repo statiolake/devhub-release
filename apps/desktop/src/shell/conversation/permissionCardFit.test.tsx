@@ -1,22 +1,12 @@
 // @vitest-environment jsdom
 
 /**
- * A permission card whose call acts on something long — a 300-line script, a
- * line of 5,000 characters, a 2,000-character token with nowhere to break —
- * keeps its answers in the card and on screen.
+ * A permission card whose call acts on something long keeps its answers in the
+ * card and on screen (`docs/agent-gui.md`, "A long command never pushes the
+ * answers away").
  *
- * Before, the command block grew to the whole command's height, so the
- * answers were thousands of pixels below it, and Claude's "Always allow
- * Bash(<the whole command>)" was a button as wide as its text (`flex: none`)
- * that ran out past the card's leading edge, where the transcript clips.
- *
- * jsdom lays nothing out, so what is pinned here is the contract the layout
- * follows: the command is in a band of its own that the stylesheet caps and
- * scrolls and that takes the keyboard; the answers are after it in the card,
- * not in it; a long label is shortened in the middle and whole in its
- * tooltip; and a button may shrink to the card's width and wrap its words.
- * The boxes themselves were measured in Electron (docs/agent-gui.md, "A
- * permission").
+ * jsdom lays nothing out, so what is held here is the contract the layout
+ * follows, read from the card and the stylesheet.
  */
 
 import {
@@ -25,7 +15,6 @@ import {
 } from "../../model/conversation.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { requestId, type RequestChoice } from "../../model/conversation";
 import { shownLabel } from "./RequestCard";
@@ -105,9 +94,7 @@ function buttons(): HTMLButtonElement[] {
 const rule = (
   selector: string,
   sheet = "src/shell/conversation/conversation.css",
-) =>
-  // jsdom gives `import.meta.url` no file scheme; vitest runs from apps/desktop.
-  bodyFor(readSheet(resolve(process.cwd(), sheet)), selector);
+) => bodyFor(readSheet(sheet), selector);
 
 describe.each(Object.entries(LONG_COMMANDS))("%s", (_, command) => {
   it("is whole in a band of its own, and the answers come after it", () => {
@@ -117,7 +104,6 @@ describe.each(Object.entries(LONG_COMMANDS))("%s", (_, command) => {
     expect(
       scroll.querySelector(".conversation-request-command")?.textContent,
     ).toBe(command);
-    // The band takes the keyboard, so the arrow and page keys scroll it.
     expect(scroll.tabIndex).toBe(0);
     const row = card().querySelector(
       ".mac-answers.conversation-request-choices",

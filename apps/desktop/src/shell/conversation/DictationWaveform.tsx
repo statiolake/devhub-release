@@ -1,22 +1,9 @@
 /**
- * What the microphone hears, drawn behind the words while dictating.
- *
- * A strip of thin bars across the composer's box, the newest at its right
- * edge, flowing left as the voice goes on, each as tall as how loud that
- * moment was: so a glance says the microphone is open and hearing, and a
- * pause reads as a pause. It is the box's background, under the text and the
- * controls, in the accent at low contrast, and older bars fade toward the
- * left; it takes no pointer and changes no layout.
- *
  * The level is read from an `AnalyserNode` on the microphone's source, once a
- * frame (`requestAnimationFrame`, held to about 60 a second), and drawn on a
- * canvas — no React render per frame. The same level is put on the box as
- * `--dictation-level`, for the microphone button's halo. Under Reduce Motion
- * nothing flows: a level meter along the box's bottom edge, its length the
- * level, a few times a second.
+ * frame, and drawn on a canvas — no React render per frame. The same level is
+ * put on the box as `--dictation-level`, for the microphone button's halo.
  *
- * Mounted only while recording: unmounted, it has stopped its frames, let go
- * of the box's `--dictation-level`, and costs nothing.
+ * Mounted only while recording: unmounted, it costs nothing.
  */
 
 import type { LayoutRect } from "../../model/geometry";
@@ -27,7 +14,6 @@ import { reducedMotion } from "../reducedMotion";
 
 /** One bar and the gap after it, in CSS pixels. */
 export const BAR_PX = 4;
-/** A bar's own width, in CSS pixels. */
 export const BAR_WIDTH_PX = 2;
 /** New bars a second: how fast the strip flows (`BAR_PX` × this px/s). */
 export const BARS_PER_SECOND = 30;
@@ -42,7 +28,7 @@ const STILL_FRAME_MS = 150;
 /** Bars kept: wider than any box. */
 const HISTORY = 1_024;
 
-/** How loud `samples` are, 0 (silence, or below -60 dBFS) to 1. */
+/** How loud `samples` are, 0 (silence, or below `FLOOR_DB`) to 1. */
 export function loudnessOf(samples: Float32Array): number {
   let sum = 0;
   for (const sample of samples) sum += sample * sample;
@@ -52,16 +38,15 @@ export function loudnessOf(samples: Float32Array): number {
   return clamp((db - FLOOR_DB) / (CEILING_DB - FLOOR_DB), 0, 1);
 }
 
-/** A bar for each kept level, newest at the right edge; what is off the left edge is not drawn. */
 export interface Bar extends LayoutRect {
   /** Older bars fade toward the left edge. */
   readonly alpha: number;
 }
 
 /**
- * The bars for `levels` (oldest first) in a box `width` × `height` CSS px,
- * shifted left by `progress` (0 to 1) of a bar while the next is due, so the
- * strip moves smoothly between bars.
+ * The bars for `levels` (oldest first), the newest at the right edge of a box
+ * `width` × `height` CSS px, shifted left by `progress` (0 to 1) of a bar while
+ * the next is due, so the strip moves smoothly between bars.
  */
 export function waveBars(
   levels: readonly number[],

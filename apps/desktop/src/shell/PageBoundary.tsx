@@ -4,23 +4,17 @@
  * `window.error` and `unhandledrejection` catch everything that happens *in*
  * the page, but not a component that threw while rendering: React unmounts the
  * whole tree for that and rethrows, so the failure does arrive at the window
- * handler — with nothing left on screen to draw the answer it produces. A
- * blank window is the one failure DevHub cannot report, because the thing that
- * would report it has just been removed.
+ * handler — with nothing left on screen to draw the answer it produces. A blank
+ * window is the one failure DevHub cannot report, because the thing that would
+ * report it has just been removed.
  *
  * So there is exactly one of these per page role, immediately inside the root,
- * and it does the two things the rest of the failure rule does everywhere
- * else: it says the failure began here, to main, which journals it and logs
- * it; and it draws it, because on this one path the page it would otherwise be
- * published to is the page that has stopped.
+ * and it draws the failure itself.
  *
- * It is not a recovery. The tree below it is gone and nothing here puts it
- * back — what is drawn says so, with the words of the failure and the line a
- * report needs. The way back is the one every page has, whichever page this
- * is: load it again (`reloadPage`). Main already treats a page loading afresh
- * as a new page — it detaches the old document's conversations and replaces
- * its terminal clients as the new one attaches — so what the page shows is
- * read again from main, and nothing the person had running is lost.
+ * It is not a recovery: the tree below it is gone. The way back is to load the
+ * page again, which main treats as a new page — it detaches the old document's
+ * conversations and replaces its terminal clients as the new one attaches — so
+ * nothing the person had running is lost.
  */
 
 import { Component, type ErrorInfo, type ReactNode } from "react";

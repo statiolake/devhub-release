@@ -1,10 +1,5 @@
 /**
- * DevHub's own ssh, before any host: that the client is the pinned one, that
- * no other ssh is ever run in its place, that every ssh it runs names DevHub's
- * own helpers, and that masters an earlier ssh left are stopped once
- * (`sshClient.ts`, `bundledSsh.ts`; `docs/remote-ssh.md`, "DevHub's own ssh").
- *
- * Against fake ssh programs. The real binary against a real sshd is
+ * Against fake ssh programs; the real binary against a real sshd is
  * `realSshd.test.ts`.
  */
 
@@ -15,20 +10,12 @@ import {
 	run,
 } from "./sshRuntime.testKit.js";
 import { createServer, type Server } from "node:net";
-import {
-	chmod,
-	mkdir,
-	mkdtemp,
-	readFile,
-	rm,
-	writeFile,
-} from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { NamedFailure } from "../../model/failure.js";
-import { shellProgram, makeSocketDir } from "../../model/scratch.testKit.js";
+import { shellProgram } from "../../model/scratch.testKit.js";
 import { bundledSshPath, sshHelperEnvironment } from "./bundledSsh.js";
 import {
 	FAKE_SSH,
@@ -47,17 +34,12 @@ import {
 	sshClientReady,
 	stopMasterArgv,
 } from "./sshClient.js";
+import { makeSocketDir, makeTempDir } from "../../model/temp.testKit.js";
 
 let bin: string;
-let sockets: string;
 
 beforeAll(async () => {
-	bin = await mkdtemp(join(tmpdir(), "devhub-ssh-client-"));
-	sockets = makeSocketDir("sshc");
-});
-afterAll(async () => {
-	await rm(bin, { recursive: true, force: true });
-	await rm(sockets, { recursive: true, force: true });
+	bin = makeTempDir("devhub-ssh-client-");
 });
 afterEach(() => {
 	forgetSshClients();
@@ -67,7 +49,6 @@ function program(name: string, body: string): string {
 	return shellProgram(join(bin, name), body);
 }
 
-/** Every notice said while `body` runs. */
 async function noticesDuring(
 	body: () => Promise<unknown>,
 ): Promise<readonly SshNotice[]> {
@@ -88,8 +69,6 @@ describe("the bundled ssh's place", () => {
 		).toBe(
 			"/Applications/DevHub.app/Contents/Resources/app/out/openssh/bin/ssh",
 		);
-		// Never Apple's `/usr/libexec` helpers, which the binary's compiled-in
-		// paths would otherwise name.
 		expect(sshHelperEnvironment("/app/out/openssh/bin/ssh")).toEqual({
 			SSH_PKCS11_HELPER: "/app/out/openssh/libexec/ssh-pkcs11-helper",
 			SSH_SK_HELPER: "/app/out/openssh/libexec/ssh-sk-helper",
@@ -111,7 +90,7 @@ describe("the client, checked at its first use", () => {
 		expect(summary).toContain('reports "OpenSSH_9.9p1, LibreSSL 3.3.6"');
 		expect(summary).toContain("expected OpenSSH_10.6p2");
 		expect(said).toEqual([{ kind: "client", text: summary }]);
-		// A refusal is not kept: the client put right is asked again, and passes.
+		// A refusal is not kept.
 		await writeFile(
 			path,
 			"#!/bin/sh\necho 'OpenSSH_10.6p2, LibreSSL 4.4.1' >&2\n",
@@ -137,7 +116,7 @@ describe("the client, checked at its first use", () => {
 	});
 
 	it("says one it may not run as missing too, and checks it again once it may", async () => {
-		// No execute bit: the spawn's EACCES, the same as a missing one.
+		// The spawn's EACCES.
 		const path = program("ssh-not-executable", FAKE_SSH);
 		await chmod(path, 0o600);
 		await expect(sshClientReady(path, FAKE_SSH_VERSION, {})).rejects.toThrow(
@@ -177,9 +156,8 @@ describe("the client, checked at its first use", () => {
 
 describe("a runtime's ssh", () => {
 	it("is the one it was given, never one first on the PATH", async () => {
-		// An ssh on the PATH that would leave a mark, and the bundled one that
-		// works: every operation runs the bundled one.
-		const pathDirectory = await mkdtemp(join(tmpdir(), "devhub-path-ssh-"));
+		// An ssh on the PATH that would leave a mark.
+		const pathDirectory = makeTempDir("devhub-path-ssh-");
 		const mark = join(pathDirectory, "ran");
 		await writeFile(
 			join(pathDirectory, "ssh"),
@@ -189,7 +167,7 @@ describe("a runtime's ssh", () => {
 		const bundled = join(bin, "bundled-ssh");
 		await writeFile(bundled, FAKE_SSH, { mode: 0o700 });
 		const runtime = fakeRuntime({
-			controlDirectory: join(makeSocketDir("sshp"), "c"),
+			controlDirectory: join(makeSocketDir(), "c"),
 			ssh: fakeSsh(bundled),
 			localEnvironment: {
 				...FAKE_ENVIRONMENT,
@@ -204,15 +182,13 @@ describe("a runtime's ssh", () => {
 	});
 
 	it("says a client that went away as missing, and checks it again once it is back", async () => {
-		// The spawn's own ENOENT is DevHub's ssh gone, never a program missing
-		// on the host (`unavailable`).
 		const path = join(
 			bin,
 			`ssh-comes-and-goes-${String(Math.random()).slice(2)}`,
 		);
 		await writeFile(path, FAKE_SSH, { mode: 0o700 });
 		const runtime = fakeRuntime({
-			controlDirectory: join(makeSocketDir("sshg"), "c"),
+			controlDirectory: join(makeSocketDir(), "c"),
 			ssh: fakeSsh(path),
 		});
 		const echo = () => run(runtime, ["/bin/echo", "here"]);
@@ -224,15 +200,13 @@ describe("a runtime's ssh", () => {
 			`has no ssh (${path} is missing)`,
 		);
 		expect(runtime.reading().lastFailure).toContain("has no ssh");
-		// Gone is not kept: the client back, the next command checks and runs.
 		await writeFile(path, FAKE_SSH, { mode: 0o700 });
 		expect((await echo()).stdout.toString("utf8")).toBe("here\n");
 		await runtime.dispose();
 	});
 
 	it("names DevHub's own helpers on every ssh it runs", async () => {
-		// `-V`, `-G`, the command, `-O check`, `-O exit`: each one is a spawn,
-		// and each is logged with what it was given.
+		// `-V`, `-G`, the command, `-O check`, `-O exit`: each one is a spawn.
 		const log = join(bin, `helpers-${String(Math.random()).slice(2)}.log`);
 		const fake = join(bin, "fake-for-helpers");
 		await writeFile(fake, FAKE_SSH, { mode: 0o700 });
@@ -241,9 +215,8 @@ describe("a runtime's ssh", () => {
 			`printf '%s|%s|%s\\n' "$1" "$SSH_PKCS11_HELPER" "$SSH_SK_HELPER" >> ${JSON.stringify(log)}\nexec ${JSON.stringify(fake)} "$@"`,
 		);
 		const runtime = fakeRuntime({
-			controlDirectory: join(makeSocketDir("sshh"), "c"),
+			controlDirectory: join(makeSocketDir(), "c"),
 			ssh: fakeSsh(wrapper),
-			// What the person's own environment says is not what ssh gets.
 			localEnvironment: {
 				...FAKE_ENVIRONMENT,
 				SSH_PKCS11_HELPER: "/usr/libexec/ssh-pkcs11-helper",
@@ -276,14 +249,12 @@ describe("a runtime's ssh", () => {
 	});
 });
 
-/** The stamp a client of this version from one tools build writes. */
 const STAMP = controlStamp(FAKE_SSH_VERSION, "4");
 
 describe("the masters an earlier ssh left", () => {
 	/**
-	 * A control directory with a socket in it, listening, and an ssh whose
-	 * `-O stop` does what `mode` says: `stopped` (the master stops listening
-	 * and unlinks its socket), `dead` (nothing answers), `refused`.
+	 * `stopped`: the master stops listening and unlinks its socket. `dead`:
+	 * nothing answers.
 	 */
 	async function directoryWithMaster(
 		mode: "stopped" | "dead" | "refused",
@@ -294,7 +265,7 @@ describe("the masters an earlier ssh left", () => {
 		log: string;
 		server: Server;
 	}> {
-		const directory = makeSocketDir("sweep");
+		const directory = makeSocketDir();
 		const socket = join(directory, "a1b2c3");
 		const server = createServer();
 		await new Promise<void>((resolve) => server.listen(socket, resolve));
@@ -321,8 +292,6 @@ ${answer}`,
 		const refused = await controlDirectorySwept(directory, ssh, STAMP, {});
 		server.close();
 		expect(refused).toEqual([]);
-		// `-F none`: the person's config cannot stop the stop. `-O stop`, not
-		// `-O exit`: live sessions on it run on.
 		expect((await readFile(log, "utf8")).trim()).toBe(
 			stopMasterArgv(socket).join(" "),
 		);
@@ -355,7 +324,7 @@ ${answer}`,
 	});
 
 	it("stops those another build made, after an update", async () => {
-		// The same OpenSSH from another tools build (another key) is another build.
+		// The same OpenSSH from another tools build.
 		const { directory, ssh, log, server } =
 			await directoryWithMaster("stopped");
 		await writeFile(
@@ -395,7 +364,6 @@ ${answer}`,
 		expect(said[0]?.text).toContain(
 			"could not stop 1 ssh master an earlier ssh left",
 		);
-		// No stamp, and not kept: the next ssh asks again.
 		expect(existsSync(join(directory, CONTROL_STAMP))).toBe(false);
 		await controlDirectorySwept(directory, ssh, STAMP, {});
 		expect(
@@ -409,8 +377,8 @@ ${answer}`,
 	});
 
 	it("says a sweep that could not run, and sweeps again next time", async () => {
-		// The directory is a file: the stamp cannot be read (ENOTDIR).
-		const parent = makeSocketDir("sweep-fail");
+		// The stamp cannot be read (ENOTDIR).
+		const parent = makeSocketDir();
 		const directory = join(parent, "c");
 		await writeFile(directory, "not a directory");
 		const ssh = program("ssh-sweep-unused", FAKE_SSH_VERSION_LINE);
@@ -425,7 +393,6 @@ ${answer}`,
 		expect(summary).toContain(`could not check ${directory} for ssh masters`);
 		expect(summary).toContain("ENOTDIR");
 		expect(said).toEqual([{ kind: "sweep", of: directory, text: summary }]);
-		// Not kept: once the directory is one, it is swept.
 		await rm(directory);
 		await mkdir(directory, { mode: 0o700 });
 		expect(await controlDirectorySwept(directory, ssh, STAMP, {})).toEqual([]);
@@ -457,7 +424,7 @@ ${answer}`,
 				controlDirectory: directory,
 				ssh: fakeSsh(ssh),
 			});
-		// Two hosts, one directory: their first ssh each waits on one sweep.
+		// Each one's first ssh waits on the one sweep.
 		await Promise.all([
 			runtime("one.example.com").dispose(),
 			runtime("two.example.com").dispose(),
@@ -465,7 +432,6 @@ ${answer}`,
 		server.close();
 		const lines = (await readFile(log, "utf8")).trim().split("\n");
 		expect(lines.filter((line) => line.includes("-O stop"))).toHaveLength(1);
-		// The stop came before either runtime's own `-O exit`.
 		expect(lines[0]).toContain("-O stop");
 		await rm(directory, { recursive: true, force: true });
 	});

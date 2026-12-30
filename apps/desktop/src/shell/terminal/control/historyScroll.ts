@@ -33,12 +33,10 @@ export class HistoryScroll {
   readonly #surfaceKey: string;
   readonly #grid: ScrolledGrid;
   readonly #port: ViewPort;
-  /** The wheel's lines asked of the view, not yet painted (`wheelPixels.ts`). */
   readonly #owed = new WheelsOwed();
   /** Wheels the frames received took, painted with them (`VtFrame.wheels`). */
   #unpaintedWheels = 0;
   #viewTop = 0;
-  /** Rows of the history under the screen (`VtFrame.back`): 0 at the bottom. */
   #viewBack = 0;
   /**
    * Where this surface's view was scrolled back to when its region last
@@ -46,13 +44,11 @@ export class HistoryScroll {
    * the new view's first frame says where it is.
    */
   #backTo: number | undefined;
-  // The wheel over the view's own history, in pixels (`wheelPixels.ts`):
-  // a trackpad followed to the pixel, a notch gliding at least a row,
-  // each resting where it ends. The pixels of a frame's events are put
-  // together and taken in the frame (`requestTick`).
+  // The wheel over the view's own history, in pixels (`wheelPixels.ts`): the
+  // pixels of a frame's events are put together and taken in the frame
+  // (`requestTick`).
   #wheelPx = 0;
   #wheelNotched = false;
-  /** A trackpad's movement or a wheel's, by its first event (`WheelKind`). */
   readonly #wheelKind = new WheelKind();
   #tickRequested = false;
   #disposed = false;
@@ -91,7 +87,7 @@ export class HistoryScroll {
 
   /**
    * A key, text or a paste brings the view down to where the program writes
-   * (`PtyView`): the display lands on that row, not between two.
+   * (`PtyView`), and the display with it.
    */
   typed(): void {
     if (this.#viewBack > 0 || this.#grid.painter.scrollRest !== 0) {
@@ -100,10 +96,6 @@ export class HistoryScroll {
     }
   }
 
-  /**
-   * The view's history moved by `lines` (`wheel`), counted until a painted
-   * frame says it took them (`WheelsOwed`, `VtFrame.wheels`).
-   */
   sendWheel(lines: number): void {
     if (!this.#port.attached() || lines === 0) return;
     this.#owed.ask(lines);
@@ -165,7 +157,6 @@ export class HistoryScroll {
     const delta = {
       deltaY: event.deltaY,
       deltaMode: event.deltaMode,
-      // Chromium's notch count (`WheelDelta`).
       wheelDeltaY: (event as { wheelDeltaY?: number }).wheelDeltaY,
     };
     const notch = this.#wheelKind.notch(delta, event.timeStamp);

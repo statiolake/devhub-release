@@ -2,11 +2,7 @@
    window's frame, and the command line wherever it is mounted
    (`CommandLine.tsx`), so Monaco and its completion menu are drawn by the
    same rules in all. The page's box is `.devhub-editor-root`: laid over the
-   Workspace's tree, it holds the windows not drawn and lets the pointer
-   through to the places under it. What it draws over them (a question,
-   the float, the pickers) floats out of the windows' frames: it is drawn
-   in the window's float layer, over the page's box
-   (`.devhub-editor-chrome`, `shell/window/floats.ts`). */
+   Workspace's tree, it lets the pointer through to the places under it. */
 .devhub-editor-root {
   position: absolute;
   inset: 0;
@@ -15,17 +11,17 @@
   pointer-events: none;
 }
 
-/* The page's floats, in the float layer's slot over the page's box: no
-   box of its own, so what it holds is placed in the slot. */
+/* The page's floats: no box of its own, so what it holds is placed in the
+   float layer's slot over the page's box. */
 .devhub-editor-chrome {
   display: contents;
   color: var(--primary);
 }
 
 /* Monaco's own floats (its context views: a menu, a hover), in the float
-   layer (`monaco/load.ts`, `monacoFloats`): a box of no size at the
-   window's top left, which each view is placed from. Its tier is the
-   menus', and it holds the tiers Monaco gives its views itself. */
+   layer (`monaco/load.ts`, `monacoFloats`): a box of no size at the window's
+   top left, which each view is placed from. It holds the tiers Monaco gives
+   its views itself. */
 .devhub-monaco-floats {
   position: absolute;
   top: 0;
@@ -38,8 +34,8 @@
   z-index: var(--z-pane-menu);
 }
 
-/* The windows whose places are not drawn: their editors still run (the
-   current one takes a notice's line), out of sight. */
+/* The windows whose places are not drawn; the current one's editor runs here,
+   out of sight. */
 .devhub-editor-held {
   position: absolute;
   visibility: hidden;
@@ -48,8 +44,7 @@
   height: 0;
 }
 
-/* A window as drawn at its place (`editorWindows.ts`): its path line over its
-   editor, filling the place's slot (`window/slots.ts`). */
+/* A window as drawn at its place (`editorWindows.ts`). */
 .devhub-editor-frame {
   position: absolute;
   inset: 0;
@@ -61,11 +56,9 @@
   outline: none;
 }
 
-/* The path line: the window's first line. The folders in `--secondary`,
-   the name in `--primary`, a 12 chevron between; it starts at the gutter
-   and has no line under it. Cut at its head: the name stays. The line runs
-   from the right so that its ellipsis is at the left; the path in it is
-   isolated and runs from the left (`addPathLine`), so nothing is reordered. */
+/* The path line, cut at its head: the name stays. The line runs from the
+   right so that its ellipsis is at the left; the path in it is isolated and
+   runs from the left (`addPathLine`), so nothing is reordered. */
 .devhub-editor-path {
   direction: rtl;
   flex: none;
@@ -90,16 +83,15 @@
   vertical-align: middle;
 }
 
-/* One host per window, laid out by the page at its slot's size, never by
-   Monaco's `automaticLayout`. */
+/* Laid out by the page at its slot's size, never by Monaco's
+   `automaticLayout`. */
 .devhub-editor-window {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
-  /* Monaco's own z-indexes, and an extension's page over it, stay inside
-     the window, under the page's chrome (`tokens.css`, "One stacking
-     order"). */
+  /* Monaco's own z-indexes, and an extension's page over it, stay under the
+     page's chrome (`tokens.css`, "One stacking order"). */
   isolation: isolate;
 }
 
@@ -115,18 +107,12 @@
   outline: none;
 }
 
-/* The carets and highlights are `monaco/view.css`'s. */
-
 /* ---- the chrome: VS Code's look, DevHub's UI font ------------------------- */
 
-/* Every colour, size and shape here is the design language's
-   (`docs/design-language.md`, `tokens.css`, the primitives in `macos.css`):
-   the chrome is `--chrome` with the UI's type, as VS Code's status bar and
-   tab strip are its side bar's ground; text the person wrote or that keeps
-   its columns is the code role, which on the Editor's surfaces is the
-   Editor's own font. Only the view's own colours (the caret, a search's
-   matches, a yank's flash, a diff's grounds) are the Editor's
-   (`--devhub-editor-*`, `monacoTheme.ts`). */
+/* Text the person wrote or that keeps its columns is the code role, which on
+   the Editor's surfaces is the Editor's own font. Only the view's own colours
+   (the caret, a search's matches, a yank's flash, a diff's grounds) are the
+   Editor's (`--devhub-editor-*`, `monacoTheme.ts`). */
 .devhub-editor-page {
   --font-mono: var(--devhub-editor-font);
 }
@@ -135,10 +121,10 @@
 
 /* Monaco's stylesheets bring the pointing hand over what they draw as
    controls (scrollbar arrows, hover links, select boxes, the widgets of the
-   features the page does not load): DevHub's rule is the arrow over
-   controls, never `cursor: pointer` (`styles/cursor.test.ts`), so each is
-   given back what it inherits. The I-beam over the text is Monaco's own
-   and stays. Every selector of Monaco 0.58's that sets the hand is here. */
+   features the page does not load): DevHub's rule is the arrow
+   (`styles/cursor.test.ts`), so each is given back what it inherits. The
+   I-beam over the text is Monaco's own and stays. Every selector of Monaco
+   0.58's that sets the hand is here. */
 .devhub-editor-page
   :is(
     .monaco-action-bar .action-item,
@@ -231,9 +217,9 @@
   cursor: inherit;
 }
 
-/* A window whose file is not there to show (`UnreadWindows.tsx`): its ground
-   over Monaco, which has only the empty stand-in to draw. A press goes
-   through, but on a button: it makes the window current. */
+/* A window whose file is not there to show (`UnreadWindows.tsx`), over
+   Monaco, which has only the empty stand-in to draw. A press goes through,
+   but on a button: it makes the window current. */
 .devhub-editor-unread {
   position: absolute;
   inset: 0;
@@ -244,7 +230,7 @@
   pointer-events: none;
 }
 
-/* An empty unnamed buffer's keys (`EmptyWindows.tsx`): over the text, which
+/* An empty unnamed buffer's keys (`EmptyWindows.tsx`): the text under them
    keeps the pointer. */
 .devhub-editor-hints {
   position: absolute;
@@ -255,9 +241,9 @@
   pointer-events: none;
 }
 
-/* What stands about the window's file (`FileAsks.tsx`): notices, over the
-   text's last lines at the trailing edge, where they hide the least of what
-   is worked on; they take no room of the text's, so nothing moves. */
+/* What stands about the window's file (`FileAsks.tsx`), over the text's last
+   lines at the trailing edge, where it hides the least of what is worked on;
+   it takes no room of the text's, so nothing moves. */
 .devhub-editor-file-asks {
   position: absolute;
   z-index: var(--z-raised);

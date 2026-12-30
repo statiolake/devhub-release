@@ -6,16 +6,13 @@ import { machineFile } from "../../model/workspaceFile.js";
 import fs, {
 	existsSync,
 	mkdirSync,
-	mkdtempSync,
 	readdirSync,
 	readFileSync,
-	rmSync,
 	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -28,6 +25,7 @@ import { EditorHotExit, HOT_EXIT_DIRECTORY } from "./hotExit.js";
 import { sessionKey } from "./session.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 import { sha256Hex } from "../../model/sha256.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 /**
  * `run` with room for `room` bytes on the disk: a write past it is cut short
@@ -57,14 +55,12 @@ function withRoom(room: number, run: () => void): void {
 describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 	let dir: string;
 	beforeEach(() => {
-		dir = mkdtempSync(join(tmpdir(), "devhub-editor-hot-exit-"));
+		dir = makeTempDir("devhub-editor-hot-exit-");
 	});
 	afterEach(() => {
 		vi.restoreAllMocks();
-		rmSync(dir, { recursive: true, force: true });
 	});
 
-	/** What the log says of the files that do not read: what is wrong in each. */
 	const logged = () => {
 		const warn = hushed("warn");
 		return () => warn.mock.calls.map(([line]) => String(line)).join("\n");
@@ -74,7 +70,6 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 	const B = sessionKey({ machine: machineOfHost("host"), root: "/work/a" });
 	const root = () => join(dir, HOT_EXIT_DIRECTORY);
 	const folderOf = (key: string) => join(root(), sha256Hex(key, 32));
-	/** Every file under the directory, as `folder/name`. */
 	const files = () =>
 		existsSync(root())
 			? readdirSync(root(), { recursive: true, withFileTypes: true })
@@ -113,6 +108,30 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 	): EditorBackupWire => {
 		const { text: _text, ...rest } = record;
 		return { ...rest, chunks };
+	};
+
+	/** The backup at `path`, with `change` in its header. */
+	const reheaded = (
+		path: string,
+		change: Readonly<Record<string, unknown>>,
+	) => {
+		const raw = readFileSync(path, "utf8");
+		const end = raw.indexOf("\n");
+		const header = JSON.parse(raw.slice(0, end)) as object;
+		writeFileSync(
+			path,
+			`${JSON.stringify({ ...header, ...change })}${raw.slice(end)}`,
+		);
+	};
+	/** `A`'s buffers as the first format kept them: that file. */
+	const inFirstFormat = (...buffers: readonly EditorHotExitBufferWire[]) => {
+		mkdirSync(root());
+		const old = join(root(), `${sha256Hex(A, 32)}.json`);
+		writeFileSync(
+			old,
+			`${JSON.stringify({ version: 1, key: A, buffers: buffers.map(firstFormat) })}\n`,
+		);
+		return old;
 	};
 
 	it("keeps each buffer in a file of its own, written at once, across a restart", () => {
@@ -171,25 +190,10 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		kept.backup(A, sent(notes));
 		kept.backup(A, sent(container));
 		expect(new EditorHotExit(dir).get(A)).toEqual([notes, container]);
-		// A version-2 backup (before container files and encodings) is read
-		// as it is, in UTF-8.
 		const one = join(folderOf(A), "1.backup");
-		const raw = readFileSync(one, "utf8");
-		const end = raw.indexOf("\n");
-		const header = JSON.parse(raw.slice(0, end)) as Record<string, unknown>;
-		writeFileSync(
-			one,
-			`${JSON.stringify({ ...header, version: 2, encoding: undefined })}${raw.slice(end)}`,
-		);
-		// A version-2 header cannot name a container file.
+		reheaded(one, { version: 2, encoding: undefined });
 		const three = join(folderOf(A), "3.backup");
-		const raw3 = readFileSync(three, "utf8");
-		const end3 = raw3.indexOf("\n");
-		const header3 = JSON.parse(raw3.slice(0, end3)) as Record<string, unknown>;
-		writeFileSync(
-			three,
-			`${JSON.stringify({ ...header3, version: 2, encoding: undefined })}${raw3.slice(end3)}`,
-		);
+		reheaded(three, { version: 2, encoding: undefined });
 		const log = logged();
 		const again = new EditorHotExit(dir);
 		expect(again.get(A)).toEqual([{ ...notes, encoding: "utf-8" }]);
@@ -278,13 +282,7 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		const two = join(folderOf(A), "2.backup");
 		writeFileSync(join(folderOf(A), "3.backup"), readFileSync(two, "utf8"));
 		const b = join(folderOf(B), "2.backup");
-		const raw = readFileSync(b, "utf8");
-		const end = raw.indexOf("\n");
-		const header = JSON.parse(raw.slice(0, end)) as Record<string, unknown>;
-		writeFileSync(
-			b,
-			`${JSON.stringify({ ...header, key: A })}${raw.slice(end)}`,
-		);
+		reheaded(b, { key: A });
 		const log = logged();
 		const again = new EditorHotExit(dir);
 		expect(again.get(A)).toEqual([untitled]);
@@ -303,7 +301,6 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 			/ne\\ntwo|scratch/u,
 		);
 		expect(files().filter((f) => f.endsWith(".corrupt"))).toHaveLength(3);
-		// What was moved aside stays, whatever is discarded or dropped.
 		again.discard(A, 2);
 		again.drop(B);
 		expect(files().filter((f) => f.endsWith(".corrupt"))).toHaveLength(3);
@@ -355,13 +352,7 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 	});
 
 	it("moves the first format's file into backups once, then deletes it", () => {
-		mkdirSync(root());
-		const old = join(root(), `${sha256Hex(A, 32)}.json`);
-		writeFileSync(
-			old,
-			`${JSON.stringify({ version: 1, key: A, buffers: [firstFormat(notes), firstFormat(untitled)] })}\n`,
-		);
-		// The first format was written when the Editor read UTF-8 alone.
+		const old = inFirstFormat(notes, untitled);
 		const read = [{ ...notes, encoding: "utf-8" }, untitled];
 		const kept = new EditorHotExit(dir);
 		expect(kept.refused).toEqual([]);
@@ -372,12 +363,7 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 	});
 
 	it("keeps the first format's file when its backups cannot be written", () => {
-		mkdirSync(root());
-		const old = join(root(), `${sha256Hex(A, 32)}.json`);
-		writeFileSync(
-			old,
-			`${JSON.stringify({ version: 1, key: A, buffers: [firstFormat(notes)] })}\n`,
-		);
+		const old = inFirstFormat(notes);
 		// Where its backups go is taken by a file.
 		writeFileSync(join(root(), sha256Hex(A, 32)), "");
 		const kept = new EditorHotExit(dir);

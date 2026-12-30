@@ -1,4 +1,7 @@
-/** A session's permission handlers, which Electron keeps one of each kind of, with no way to read the one in place. */
+/**
+ * Electron keeps one permission handler of each kind for a session, with no way
+ * to read the one in place.
+ */
 
 export type RequestHandler = Parameters<
 	Electron.Session["setPermissionRequestHandler"]

@@ -1,18 +1,11 @@
 /**
- * Opening a host that Tailscale SSH holds for a check, against an ssh that is
- * not one (`fakeSsh.fixture.ts`, `DEVHUB_FAKE_TAILSCALE`).
- *
- * What is asserted is DevHub's half: one opening per host however many
- * commands asked, a prompt with the URL while the person signs in, no
- * deadline of DevHub's firing meanwhile, the prompt withdrawn once the
- * connection is there, and a sign-in that did not finish said — with its
- * reason — and not asked again until the person says so. OpenSSH's half
- * (the banner on stderr under `BatchMode`, the 45-second read timeout in
- * authentication that the `hold` options turn off) is asserted against the
- * real client where there is one.
+ * Against an ssh that is not one (`fakeSsh.fixture.ts`,
+ * `DEVHUB_FAKE_TAILSCALE`): what is asserted is DevHub's half. OpenSSH's half
+ * (the banner on stderr under `BatchMode`, and the read timeout in
+ * authentication) is asserted against the real client where there is one.
  */
 
-import { failureOf } from "../../model/failure.testKit.js";
+import { failureOf, thrownBy } from "../../model/failure.testKit.js";
 import { hushed } from "../../model/console.testKit.js";
 import { lacksOpenSsh, needs } from "../../model/needs.testKit.js";
 import {
@@ -22,19 +15,10 @@ import {
 } from "./sshRuntime.testKit.js";
 import type { MachineId } from "../../model/machineId.js";
 import { spawn, spawnSync } from "node:child_process";
-import {
-	mkdir,
-	mkdtemp,
-	readFile,
-	rm,
-	stat,
-	writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { identifyStartedBy, isRunning } from "../ownedProcess.testKit.js";
-import { makeSocketDir } from "../../model/scratch.testKit.js";
 import { failureText } from "../../model/failure.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, refusalSettled } from "../terminal/ports.js";
@@ -54,8 +38,8 @@ import {
 import { errorFromWire, errorToWire } from "../agentEngine/protocol.js";
 import { until } from "../../model/waiting.testKit.js";
 import { anExec } from "./runtime.testKit.js";
+import { makeSocketDir, makeTempDir } from "../../model/temp.testKit.js";
 
-/** Resolves once `runtime` waits for the person to sign in to Tailscale. */
 const prompted = (runtime: {
 	tailscaleSignIn(): { kind: string } | undefined;
 }) =>
@@ -75,18 +59,17 @@ const stops: (() => void)[] = [];
 const runtimes: SshRuntime[] = [];
 
 beforeEach(async () => {
-	scratch = await mkdtemp(join(tmpdir(), "devhub-tailscale-"));
+	scratch = makeTempDir("devhub-tailscale-");
 	tailscale = join(scratch, "ts");
 	await mkdir(tailscale);
 	// A directory of its own: the fake master's marker lives there, and a
 	// master left by another test would let this one through unchecked.
-	control = join(makeSocketDir("tssh"), "c");
+	control = join(makeSocketDir(), "c");
 });
 
 afterEach(async () => {
 	for (const stop of stops.splice(0)) stop();
 	for (const runtime of runtimes.splice(0)) await runtime.dispose();
-	await rm(scratch, { recursive: true, force: true });
 });
 
 function heldRuntime(
@@ -115,8 +98,8 @@ async function sshLog(): Promise<string[]> {
 }
 
 /**
- * What each ssh of a log was: what its master was asked, `G`, or `other`.
- * Said in place of the lines, which hold the environment of each command.
+ * What each ssh of a log was: what its master was asked, `G`, or `other`. Not
+ * the lines themselves, which hold the environment of each command.
  */
 function kinds(log: readonly string[]): string[] {
 	return log.map(
@@ -126,7 +109,7 @@ function kinds(log: readonly string[]): string[] {
 	);
 }
 
-/** A command whose own deadline is far shorter than the sign-in it waits on. */
+/** The command's own deadline is far shorter than the sign-in it waits on. */
 function echo(
 	runtime: SshRuntime,
 	word: string,
@@ -140,7 +123,6 @@ function echo(
 	);
 }
 
-/** Whether `path` is there yet. */
 async function exists(path: string): Promise<boolean> {
 	return stat(path).then(
 		() => true,
@@ -148,7 +130,13 @@ async function exists(path: string): Promise<boolean> {
 	);
 }
 
-/** A terminal the gate is asked about. */
+/** 20 KiB of it, from the fake ssh, which takes the file away once it is said. */
+async function chatter(): Promise<void> {
+	const asked = join(tailscale, "noise");
+	await writeFile(asked, "");
+	await until("the noise", async () => !(await exists(asked)));
+}
+
 const TERMINAL = {
 	file: "/bin/sh",
 	args: [],
@@ -207,7 +195,6 @@ describe("the ssh that waits for a Tailscale sign-in", () => {
 		expect(options).toContain("-o LogLevel=INFO");
 		expect(options).toContain("-o ControlPath=none");
 		expect(options).toContain("-o BatchMode=yes");
-		// The master keeps its liveness check: it is the ssh that opens.
 		const opening = sshOptionArgv("/tmp/devhub/ssh", "open").join(" ");
 		expect(opening).toContain("-o ServerAliveInterval=15");
 		expect(opening).toContain("-o LogLevel=INFO");
@@ -278,18 +265,14 @@ describe("a host Tailscale holds for a check", () => {
 		expect(waiting?.kind === "waiting" ? waiting.said : "").toContain(
 			"Tailscale SSH requires an additional check",
 		);
-		// A reading — `devhub --metrics`, a pasted issue — has the link cut
-		// to its host: it is a one-time credential.
 		const read = runtime.reading().tailscaleSignIn;
 		expect(read).toMatchObject({
 			kind: "waiting",
 			url: "https://login.tailscale.com/…",
 		});
 		expect(JSON.stringify(read)).not.toContain("fake1");
-		// The opener saw the check and gave way to the connection that can
-		// wait; nothing else asked.
 		expect(await prompts()).toEqual(["open", "hold"]);
-		// Well past the command's own 500 ms: the sign-in is the person's.
+		// Well past the command's own 500 ms.
 		await new Promise((resolve) => setTimeout(resolve, 1_200));
 		expect(runtime.tailscaleSignIn()?.kind).toBe("waiting");
 		await writeFile(join(tailscale, "approved"), "");
@@ -297,7 +280,6 @@ describe("a host Tailscale holds for a check", () => {
 		expect(result.stdout.toString("utf8").trim()).toBe("through");
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
 		expect(runtime.reading().connected).toBe(true);
-		// Approved for the check period: the master opened without a prompt.
 		expect(await prompts()).toEqual(["open", "hold"]);
 		expect(moved).toContain(runtime.id);
 		const log = await readFile(join(scratch, "ssh.log"), "utf8");
@@ -322,13 +304,10 @@ describe("a host Tailscale holds for a check", () => {
 			reason: "tailscale: failed to fetch next SSH action",
 		});
 		expect(runtime.reading().connected).toBe(false);
-		// The next round is refused at once, with the same reason, and no
-		// new prompt: asking again would be a new URL every few seconds.
 		const before = await prompts();
 		const again = await echo(runtime, "still").catch((error: unknown) => error);
 		expect(failureText(again)).toContain("failed to fetch next SSH action");
 		expect(await prompts()).toEqual(before);
-		// Until the person says so.
 		await rm(join(tailscale, "denied"));
 		void runtime.retryTailscaleSignIn();
 		await until(
@@ -384,8 +363,6 @@ describe("a host Tailscale holds for a check", () => {
 			.spyOn(console, "warn")
 			.mockImplementation((line: unknown) => warned.push(String(line)));
 		try {
-			// The press is answered by its own failure, there being no latch
-			// and no notice left to answer it.
 			const pressed = await runtime
 				.retryTailscaleSignIn()
 				.catch((error: unknown) => error);
@@ -396,16 +373,12 @@ describe("a host Tailscale holds for a check", () => {
 		} finally {
 			spy.mockRestore();
 		}
-		// No sign-in stands, so nothing keeps the machine's own condition
-		// down: the next command is a host that does not answer, said as one
-		// and asked again rather than refused with a latch.
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
 		expect(runtime.reading().connected).toBe(false);
 		const next = await echo(runtime, "next").catch((error: unknown) => error);
 		expect(failureText(next)).toContain("に到達できません");
 		expect(failureText(next)).toContain("Connection refused");
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
-		// Back up, and the next command goes through: nothing was latched.
 		await rm(join(tailscale, "down"));
 		await writeFile(join(tailscale, "approved"), "");
 		expect((await echo(runtime, "up")).stdout.toString("utf8").trim()).toBe(
@@ -427,9 +400,6 @@ describe("a host Tailscale holds for a check", () => {
 	});
 
 	it("is cancelled by the person at the second check too, and on the way out", async () => {
-		// A rule that checks every connection: the hold is approved, and the
-		// connection after it — DevHub's own — is held again, with a link of
-		// its own and the same Cancel.
 		await writeFile(join(tailscale, "always"), "");
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
@@ -442,7 +412,6 @@ describe("a host Tailscale holds for a check", () => {
 				"https://login.tailscale.com/a/fake2",
 		);
 		expect(await prompts()).toEqual(["open", "hold", "open"]);
-		// ssh's own read timeout bounds this one, and the prompt says so.
 		expect(runtime.tailscaleSignIn()).toMatchObject({
 			withinSeconds: AUTHENTICATION_READ_SECONDS,
 		});
@@ -453,7 +422,6 @@ describe("a host Tailscale holds for a check", () => {
 			host: HOST,
 			reason: "cancelled",
 		});
-		// Nothing of it is left waiting on Tailscale.
 		await until("no held ssh", async () =>
 			(await held()).every((each) => !each.alive),
 		);
@@ -477,14 +445,14 @@ describe("a host Tailscale holds for a check", () => {
 		const runtime = heldRuntime({}, 1500);
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
 		await prompted(runtime);
-		// Waited on far past the budget: that wait is the person's.
+		// Far past the budget.
 		await new Promise((resolve) => setTimeout(resolve, 2000));
 		expect(runtime.tailscaleSignIn()?.kind).toBe("waiting");
 		await writeFile(join(tailscale, "stall-after"), "");
 		await writeFile(join(tailscale, "approved"), "");
 		const started = Date.now();
 		const failure = await answer;
-		// Signed in, then silence: the connect budget, not Tailscale's hour.
+		// Signed in, then silence.
 		expect(Date.now() - started).toBeLessThan(8000);
 		expect(failureText(failure)).toContain("did not connect within");
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
@@ -497,7 +465,6 @@ describe("a host Tailscale holds for a check", () => {
 			(error: unknown) => error,
 		);
 		expect(failureText(failure)).toContain("did not connect within");
-		// Never held for: the check was passed in the same breath.
 		const log = await readFile(join(scratch, "ssh.log"), "utf8");
 		expect(log).not.toContain("ServerAliveInterval=0");
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
@@ -508,16 +475,14 @@ describe("a host Tailscale holds for a check", () => {
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
 		await prompted(runtime);
 		await runtime.letGo("quitting");
-		// Why, as it is: a Workspace is still on it.
 		expect(failureText(await answer)).toContain(
 			`let go of ${HOST}: DevHub is quitting`,
 		);
-		// Not the person's Cancel: nothing to sign in again from.
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
 		await until("no held ssh", async () =>
 			(await held()).every((each) => !each.alive),
 		);
-		// With nothing in flight, it is nothing — and says nothing.
+		// With nothing in flight.
 		const warned: string[] = [];
 		const spy = vi
 			.spyOn(console, "warn")
@@ -528,7 +493,6 @@ describe("a host Tailscale holds for a check", () => {
 			spy.mockRestore();
 		}
 		expect(warned).toEqual([]);
-		// And for good: whoever asks after it opens no other.
 		const log = await sshLog();
 		expect(
 			failureText(
@@ -550,7 +514,6 @@ describe("a host Tailscale holds for a check", () => {
 			"the prompt is up again",
 			() => runtime.tailscaleSignIn()?.kind === "waiting",
 		);
-		// DevHub quits while the second prompt waits.
 		await runtime.letGo("quitting");
 		await expect(pressed).resolves.toBeUndefined();
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
@@ -581,7 +544,7 @@ describe("a host Tailscale holds for a check", () => {
 
 	it("latches a second check left past ssh's read time-out, and says why", async () => {
 		await writeFile(join(tailscale, "always"), "");
-		// OpenSSH's 45 s, in one second.
+		// OpenSSH's read timeout.
 		const runtime = heldRuntime({ DEVHUB_FAKE_READ_TIMEOUT: "1" });
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
 		await until("the hold", async () => (await prompts()).includes("hold"));
@@ -593,7 +556,6 @@ describe("a host Tailscale holds for a check", () => {
 		expect(latched?.kind === "failed" ? latched.reason : "").toMatch(
 			/Tailscale asked again.*checks every connection.*45 s/u,
 		);
-		// Latched: the next command does not ask again by itself.
 		const before = await prompts();
 		await echo(runtime, "still").catch(() => undefined);
 		expect(await prompts()).toEqual(before);
@@ -615,8 +577,7 @@ describe("a host Tailscale holds for a check", () => {
 	});
 
 	it("keeps a Cancel latched while the cancelled ssh is still talking", async () => {
-		// The held ssh says its check again and again; what it said after
-		// the Cancel settled must not put the prompt back up.
+		// The held ssh says its check again and again, after the Cancel settled too.
 		await writeFile(join(tailscale, "chatty"), "");
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
@@ -631,23 +592,14 @@ describe("a host Tailscale holds for a check", () => {
 		});
 	});
 
-	it("reads why a wait ended from the end of what ssh said, past its first 8 KiB", async () => {
+	it("reads why a wait ended from the end of what ssh said, after 20 KiB of chatter", async () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
 		await prompted(runtime);
-		await writeFile(join(tailscale, "noise"), "");
-		await until(
-			"the noise",
-			async () =>
-				!(await readFile(join(tailscale, "noise")).then(
-					() => true,
-					() => false,
-				)),
-		);
+		await chatter();
 		await writeFile(join(tailscale, "drop"), "");
 		const failure = await answer;
-		// The network went: not latched, though "Broken pipe" came after
-		// 20 KiB of chatter.
+		// "Broken pipe" came after 20 KiB of chatter.
 		expect(failureText(failure)).toContain(`${HOST} に到達できません`);
 		expect(failureText(failure)).toContain("Broken pipe");
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
@@ -657,15 +609,7 @@ describe("a host Tailscale holds for a check", () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "never").catch((error: unknown) => error);
 		await prompted(runtime);
-		await writeFile(join(tailscale, "noise"), "");
-		await until(
-			"the noise",
-			async () =>
-				!(await readFile(join(tailscale, "noise")).then(
-					() => true,
-					() => false,
-				)),
-		);
+		await chatter();
 		await writeFile(join(tailscale, "reject"), "");
 		const failure = await answer;
 		expect(failureText(failure)).toContain("on-call rotation only");
@@ -701,11 +645,9 @@ describe("a host Tailscale holds for a check", () => {
 		await prompted(runtime);
 		await writeFile(join(tailscale, "drop"), "");
 		const failure = await answer;
-		// Said as what it is: a host DevHub could not reach.
 		expect(failureText(failure)).toContain(`${HOST} に到達できません`);
 		expect(failureText(failure)).not.toContain("sign-in");
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
-		// And not held against the next command: it opens again, and is asked.
 		await rm(join(tailscale, "drop"));
 		const again = echo(runtime, "again");
 		await until(
@@ -721,7 +663,6 @@ describe("a host Tailscale holds for a check", () => {
 		const answer = echo(runtime, "awake");
 		await prompted(runtime);
 		runtime.resumed();
-		// A fresh opening, asked afresh: a new link, nothing latched.
 		await until(
 			"the new prompt",
 			() =>
@@ -729,7 +670,6 @@ describe("a host Tailscale holds for a check", () => {
 				"https://login.tailscale.com/a/fake3",
 		);
 		expect(await prompts()).toEqual(["open", "hold", "open", "hold"]);
-		// The hold let go of is gone; the new one is waiting.
 		await until("the old hold gone", async () => {
 			const holds = await held();
 			return holds.length === 4 && !holds[1]?.alive && holds[3]?.alive === true;
@@ -755,7 +695,6 @@ describe("a host Tailscale holds for a check", () => {
 			answered = true;
 		});
 		await writeFile(join(tailscale, "approved"), "");
-		// Down as soon as Tailscale says so, before the connection is through.
 		await until(
 			"the prompt is down",
 			() => runtime.tailscaleSignIn() === undefined,
@@ -773,13 +712,12 @@ describe("a host Tailscale holds for a check", () => {
 		await prompted(runtime);
 		cancel.cancel();
 		expect(failureText(await answer)).toMatch(/cancel/iu);
-		// The host's sign-in is not the one command's to end.
 		expect(runtime.tailscaleSignIn()?.kind).toBe("waiting");
 	});
 
 	it("gives two Workspaces on one host one prompt, and both their answers", async () => {
-		// `runtimeFor` keeps one runtime per host, so two Workspaces there
-		// are two callers of one runtime: their first commands at startup.
+		// Two Workspaces on one host are two callers of one runtime: their first
+		// commands at startup.
 		const runtime = heldRuntime();
 		const one = echo(runtime, "one");
 		const two = echo(runtime, "two");
@@ -805,7 +743,6 @@ describe("a host Tailscale holds for a check", () => {
 		const all = ["a", "b", "c"].map((word) => echo(runtime, word));
 		await prompted(runtime);
 		await new Promise((resolve) => setTimeout(resolve, 300));
-		// One opening — not one check per command in flight.
 		expect(await prompts()).toEqual(["open", "hold"]);
 		await writeFile(join(tailscale, "approved"), "");
 		const answers = await Promise.all(all);
@@ -820,16 +757,13 @@ describe("a host Tailscale holds for a check", () => {
 	it("opens quietly for DevHub's own errand: a check is let go of, unasked", async () => {
 		const runtime = heldRuntime();
 		expect(await runtime.openQuietly()).toBe(false);
-		// Nothing in front of the person, nothing latched, nothing held.
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
 		expect(await prompts()).toEqual(["open"]);
 		expect(runtime.reading().connected).toBe(false);
-		// Somebody's own command asks as it always does.
 		const answer = echo(runtime, "mine");
 		await prompted(runtime);
 		await writeFile(join(tailscale, "approved"), "");
 		expect((await answer).stdout.toString("utf8").trim()).toBe("mine");
-		// A host that is open is open quietly too.
 		expect(await runtime.openQuietly()).toBe(true);
 	});
 
@@ -861,7 +795,7 @@ describe("a host Tailscale holds for a check", () => {
 		await echo(first, "first");
 		await rm(join(tailscale, "approved"));
 		await rm(join(tailscale, "prompts"), { force: true });
-		// A second DevHub start: the master left behind by the first is up.
+		// A second DevHub start: the master left by the first is up.
 		const runtime = heldRuntime();
 		expect(await runtime.openQuietly()).toBe(true);
 		expect(await prompts()).toEqual([]);
@@ -869,7 +803,7 @@ describe("a host Tailscale holds for a check", () => {
 
 	it("does not take a socket that was never there for a master lost", async () => {
 		await writeFile(join(tailscale, "approved"), "");
-		// \`ssh -G\` names a path the connection never makes: a %C left as it is.
+		// `ssh -G` names a path the connection never makes: a `%C` left as it is.
 		const runtime = heldRuntime({
 			DEVHUB_FAKE_CONTROLPATH: join(control, "%C"),
 		});
@@ -887,7 +821,6 @@ describe("a host Tailscale holds for a check", () => {
 		} finally {
 			spy.mockRestore();
 		}
-		// Never taken for a master gone, so never opened again.
 		expect(warned.filter((line) => line.includes("master is gone"))).toEqual(
 			[],
 		);
@@ -900,23 +833,12 @@ describe("a host Tailscale holds for a check", () => {
 		await rm(join(tailscale, "approved"));
 		await rm(join(control, "fake-master"));
 		await rm(join(tailscale, "prompts"), { force: true });
-		const terminal = {
-			file: "/bin/sh",
-			args: [],
-			cwd: "/",
-			cols: 80,
-			rows: 24,
-			pixelWidth: 0,
-			pixelHeight: 0,
-			env: {},
-		};
-		expect(() => runtime.ptyPlan(terminal)).toThrow(/に接続中です/u);
-		// What it asked for instead: the host opened, by the gate.
+		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(/に接続中です/u);
 		await prompted(runtime);
 		expect(await prompts()).toEqual(["open", "hold"]);
 		await writeFile(join(tailscale, "denied"), "");
 		await until("latched", () => runtime.tailscaleSignIn()?.kind === "failed");
-		expect(() => runtime.ptyPlan(terminal)).toThrow(
+		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(
 			/failed to fetch next SSH action/u,
 		);
 		expect(await prompts()).toEqual(["open", "hold"]);
@@ -926,9 +848,7 @@ describe("a host Tailscale holds for a check", () => {
 		const runtime = heldRuntime();
 		const answer = echo(runtime, "first");
 		await prompted(runtime);
-		// No socket has been seen yet: that is no master, not a master that
-		// is not known to be gone. What the terminal says is the sign-in it
-		// waits on, which is what the person can act on.
+		// No socket has been seen yet.
 		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(
 			/tailnet-box は Tailscale のサインイン待ちです/u,
 		);
@@ -964,24 +884,18 @@ describe("a host Tailscale holds for a check", () => {
 	it("asks a refused terminal again when the opening ends on a master already up", async () => {
 		await writeFile(join(tailscale, "approved"), "");
 		await echo(heldRuntime(), "first");
-		// A second start: the master is up, and this runtime has not looked.
+		// A second DevHub start: the master is up, and this runtime has not looked.
 		const runtime = heldRuntime();
 		const heard: MachineId[] = [];
 		stops.push(onRuntimeConnected((machine) => heard.push(machine)));
-		let refused: unknown;
-		try {
-			runtime.ptyPlan(TERMINAL);
-		} catch (error: unknown) {
-			refused = error;
-		}
-		const settled = refusalSettled(refused);
+		const settled = refusalSettled(
+			thrownBy(() => runtime.ptyPlan(TERMINAL), Error),
+		);
 		expect(settled).toBeDefined();
 		await settled;
-		// The opening found the master and ended without saying connected:
-		// only its settling can tell the terminal to try again.
+		// The opening found the master and ended without saying connected.
 		expect(heard).toEqual([]);
-		// And the gate lets it through now: what refuses it is the login
-		// environment, which this test never reads.
+		// What refuses it now is the login environment, which this test never reads.
 		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(/login environment/u);
 	});
 
@@ -1003,24 +917,18 @@ describe("a host Tailscale holds for a check", () => {
 		await until("the command is under way", () => exists(started));
 		await rm(join(control, "fake-master"));
 		await writeFile(join(tailscale, "hold-open"), "");
-		// The next command finds the master gone and opens the host; the
-		// opening is held until released.
+		// It finds the master gone and opens the host, which is held until released.
 		const next = echo(runtime, "next").catch((error: unknown) => error);
 		await until("the opening is under way", () =>
 			exists(join(tailscale, "open-waiting")),
 		);
-		// The command under way comes back, and reads the host connected
-		// while the opening still runs.
+		// It reads the host connected while the opening still runs.
 		await writeFile(go, "");
 		expect((await slow).stdout.toString("utf8").trim()).toBe("slow");
 		expect(runtime.reading().connected).toBe(true);
-		let refused: unknown;
-		try {
-			runtime.ptyPlan(TERMINAL);
-		} catch (error: unknown) {
-			refused = error;
-		}
-		const settled = refusalSettled(refused);
+		const settled = refusalSettled(
+			thrownBy(() => runtime.ptyPlan(TERMINAL), Error),
+		);
 		expect(settled).toBeDefined();
 		let done = false;
 		void settled?.then(() => {
@@ -1034,20 +942,16 @@ describe("a host Tailscale holds for a check", () => {
 		await writeFile(join(tailscale, "open-released"), "");
 		await settled;
 		await next;
-		// Through the gate; the login environment was read by the first echo.
+		// The login environment was read by the first echo.
 		expect(() => runtime.ptyPlan(TERMINAL)).not.toThrow();
 	});
 
 	it("asks a refused terminal again when the opening fails", async () => {
 		await writeFile(join(tailscale, "down"), "");
 		const runtime = heldRuntime();
-		let refused: unknown;
-		try {
-			runtime.ptyPlan(TERMINAL);
-		} catch (error: unknown) {
-			refused = error;
-		}
-		const settled = refusalSettled(refused);
+		const settled = refusalSettled(
+			thrownBy(() => runtime.ptyPlan(TERMINAL), Error),
+		);
 		expect(settled).toBeDefined();
 		await settled;
 		expect(runtime.reading().connected).toBe(false);
@@ -1064,7 +968,6 @@ describe("a host Tailscale holds for a check", () => {
 			.exec(anExec(["/bin/echo", "crowded"]))
 			.catch((error: unknown) => error);
 		expect(failureText(crowded)).toContain("もうコマンドを追加する余地がなく");
-		// Let go of at once: no notice for it, and the master still the way in.
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
 		expect(runtime.reading().connected).toBe(true);
 		expect((await echo(runtime, "next")).stdout.toString("utf8").trim()).toBe(
@@ -1077,8 +980,7 @@ describe("a host Tailscale holds for a check", () => {
 		const runtime = heldRuntime();
 		await echo(runtime, "first");
 		await writeFile(join(tailscale, "crowded"), "docs");
-		// Within the check period, so its own connection goes straight
-		// through; what it prints is the docs' quoted banner, on stdout.
+		// What it prints is the docs' quoted banner, on stdout.
 		const quoted =
 			"# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/docs";
 		const result = await runtime.exec(
@@ -1100,12 +1002,7 @@ describe("a host Tailscale holds for a check", () => {
 	});
 });
 
-/**
- * A machine DevHub let go of (`dispose`): whatever was under way ends with
- * it, and nothing connects to it again.
- */
 describe("a machine let go of", () => {
-	/** What `work` failed with, as text; and it did fail. */
 	async function refusal(work: Promise<unknown>): Promise<string> {
 		return work.then(
 			() => {
@@ -1115,15 +1012,13 @@ describe("a machine let go of", () => {
 		);
 	}
 
-	/** The last of a machine: its master told to exit, and seen to be gone. */
+	/** Its master told to exit, and seen to be gone. */
 	const LAST = ["exit", "check"];
 
 	const LET_GO = `let go of ${HOST}`;
 
 	it("ends what waited on its opening, and is the last ssh's to leave", async () => {
 		const runtime = heldRuntime();
-		// The first command, and with it what the machine says of itself, wait
-		// on the sign-in: so do the others, each its own way.
 		const waiting = [
 			echo(runtime, "never"),
 			runtime.home(),
@@ -1139,7 +1034,6 @@ describe("a machine let go of", () => {
 		);
 
 		const gone = runtime.dispose();
-		// A second letting go is the first.
 		await Promise.all([gone, runtime.dispose()]);
 
 		for (const said of await Promise.all(waiting))
@@ -1177,7 +1071,6 @@ describe("a machine let go of", () => {
 			expect(await refusal(asked)).toContain(LET_GO);
 		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(LET_GO);
 		expect(await runtime.openQuietly()).toBe(false);
-		// This computer waking is no reason either.
 		runtime.resumed();
 		await runtime.dispose();
 		expect(await sshLog()).toEqual(log);
@@ -1188,7 +1081,7 @@ describe("a machine let go of", () => {
 		await writeFile(join(tailscale, "approved"), "");
 		const runtime = heldRuntime();
 		await echo(runtime, "up");
-		// A command past its deadline has the machine asked, by nobody's call.
+		// Past its deadline a command has the machine asked.
 		const failure = await runtime
 			.exec(
 				anExec(["/bin/sleep", "30"], { deadline: OperationDeadline.in(100) }),
@@ -1207,16 +1100,14 @@ describe("a machine let go of", () => {
 		await writeFile(join(tailscale, "approved"), "");
 		const former = heldRuntime({ DEVHUB_FAKE_EXIT_AFTER: "0.2" });
 		await echo(former, "up");
-		// Closed and opened again at once: the next one is asked while the
-		// former is still being let go of, and both have one control socket.
+		// The next one is asked while the former is still being let go of.
 		const next = heldRuntime({}, undefined, former.dispose());
 		const answer = await echo(next, "again");
 		expect(answer.stdout.toString("utf8")).toBe("again\n");
 
 		const asked = kinds(await sshLog());
 		const after = asked.slice(asked.indexOf("exit") + 1);
-		// Until the former has seen its master gone, nothing of the next one's,
-		// whose first is `-G`; and its own master nobody tells to exit.
+		// The next one's first is `-G`; and nobody tells its own master to exit.
 		expect(after.find((kind) => kind !== "check")).toBe("G");
 		expect(after).not.toContain("exit");
 		expect(next.reading().connected).toBe(true);
@@ -1226,7 +1117,7 @@ describe("a machine let go of", () => {
 	for (const [how, exits, title, ends] of [
 		["does not go", "never", "the master", true],
 		["does not answer", "mute", "the master", true],
-		// Its pid was given to another process: that one is let be.
+		// Its pid was given to another process.
 		["cannot be told by its pid", "never", "another process", false],
 	] as const) {
 		it(`does not hold its host's next runtime up when its master ${how}`, async () => {
@@ -1285,12 +1176,10 @@ describe("a machine let go of", () => {
 });
 
 /**
- * A GUI Agent's link to its host (`hostLink.ts`) over this machine: what it
- * makes of the machine's failures is what this runtime throws, not a code a
- * test throws by hand — and the same across the conversation engine's wire.
+ * What a GUI Agent's link makes of the machine's failures is what this runtime
+ * throws, not a code a test throws by hand.
  */
 describe("an Agent's host link over a Tailscale SSH machine", () => {
-	/** `failure`, as the conversation engine gets it from main. */
 	function crossed(failure: unknown): Error {
 		return errorFromWire(errorToWire(failure));
 	}
@@ -1299,7 +1188,7 @@ describe("an Agent's host link over a Tailscale SSH machine", () => {
 		const cancel = new CancellationToken();
 		try {
 			for await (const _line of link.lines(0, cancel)) {
-				// Nothing is there to read: the machine refuses it first.
+				// Not one comes: the machine refuses the link first.
 			}
 		} catch (error: unknown) {
 			return error;
@@ -1320,7 +1209,6 @@ describe("an Agent's host link over a Tailscale SSH machine", () => {
 		const stream = await streamFailureOf(link);
 		expect(stream).toBeInstanceOf(HostLinkFailure);
 		expect((stream as HostLinkFailure).code).toBe("stream_lost");
-		// In the conversation engine, the same failure come across from main.
 		const unreachable = crossed(
 			unreachableFailure(HOST, "ssh: connect to host: Connection refused\n"),
 		);
@@ -1346,18 +1234,15 @@ describe("an Agent's host link over a Tailscale SSH machine", () => {
 		const stream = await streamFailureOf(link);
 		expect(stream).toBeInstanceOf(HostLinkFailure);
 		expect((stream as HostLinkFailure).code).toBe("sign_in_failed");
-		// The same, come across the conversation engine's wire.
 		const there = linkFailure(
 			crossed(signInFailure(HOST, "failed to fetch next SSH action")),
 			"read_failed",
 			"a read",
 		);
 		expect((there as HostLinkFailure).code).toBe("sign_in_failed");
-		// No new prompt for any of it: the latch answers at once.
 		const before = await prompts();
 		await failureOf(link.lastActivity());
 		expect(await prompts()).toEqual(before);
-		// Signed in again: the link reads the host.
 		await rm(join(tailscale, "denied"));
 		void runtime.retryTailscaleSignIn();
 		await until(
@@ -1370,9 +1255,7 @@ describe("an Agent's host link over a Tailscale SSH machine", () => {
 	});
 
 	it("makes a quiet opening the person's when a lost link follows its host again", async () => {
-		// A round following a lost link again is somebody waiting on the host
-		// (a live Agent), as a person's own command is: it joins DevHub's own
-		// quiet opening, which then asks for the sign-in — once.
+		// A round is somebody waiting on the host, as a person's own command is.
 		const runtime = heldRuntime();
 		const quietly = runtime.openQuietly();
 		const link = new HostLink(runtime, join(scratch, "state"));

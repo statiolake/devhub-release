@@ -1,20 +1,6 @@
 /**
  * Voice input, turned on and off: the setting, the model, and the download
- * between them.
- *
- * Off by default (`[voice] enabled = false`), and the model it reads is not
- * in the app. Turning it on — the switch in Settings, or the first press of
- * the microphone (or ⌘⇧M) — first says what would be downloaded: which
- * model, how big, from which host, where it is kept, and that it runs on the
- * Mac afterwards with no audio leaving it. Only on ダウンロード is the setting
- * written and the download started; キャンセル leaves voice input off and
- * downloads nothing. A model that is already here (downloaded before, or the
- * development override) is not asked about: nothing is downloaded.
- *
- * Each model is `absent`, `downloading`, `verifying`, `ready` or `failed`
- * (`ipc/voice.ts`, `VoiceModelState`). A failed download keeps what arrived
- * and is retried from there; a cancelled one is deleted. Turning voice input
- * off stops a download and, when the person says so, deletes the models.
+ * between them (`docs/agent-gui.md`, "Voice input").
  *
  * `enable` is the one way on, and says whether the person is asked first:
  * Settings draws that on its own sheet, and the microphone's press (`setUp`)
@@ -47,7 +33,6 @@ import { hostOf, modelIsReady, type VoiceModelPin } from "./voiceModels.js";
 import { errorWire, failureLine, failureText } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
 
-/** A model as the person is told of it: what of its pin says what it is and where it is from. */
 const factsOf = (pin: VoiceModelPin): Omit<VoiceModel, "state"> => ({
 	id: pin.id,
 	label: pin.label,
@@ -56,32 +41,26 @@ const factsOf = (pin: VoiceModelPin): Omit<VoiceModel, "state"> => ({
 	host: hostOf(pin),
 });
 
-/** `[voice]` as main reads and writes it. */
 export type VoiceSettings = Pick<VoiceStanding, "enabled" | "model">;
 
 export interface VoiceSetupDeps
 	extends Pick<DownloadOptions, "directory" | "fetch"> {
 	readonly pins: readonly VoiceModelPin[];
-	/** The same, as it is shown (`~` for the home directory). */
+	/** As it is shown (`~` for the home directory). */
 	readonly displayDirectory: string;
-	/** Whether the recogniser's programs are in this build. */
 	readonly recogniser: boolean;
-	/** A model file the development override has for `pin`, if any. */
 	readonly override: (pin: VoiceModelPin) => string | undefined;
 	readonly settings: {
 		read(): VoiceSettings;
-		/** Write these keys of it. */
 		write(next: Partial<VoiceSettings>): Promise<void>;
 	};
 	/** The confirmation, for `setUp`: `true` on ダウンロード. */
 	readonly ask: (consent: VoiceConsentWire) => Promise<boolean>;
-	/** For tests. */
 	readonly download?: (options: DownloadOptions) => Promise<string>;
 	readonly remove?: (directory: string, pin: VoiceModelPin) => Promise<void>;
 	readonly isReady?: (directory: string, pin: VoiceModelPin) => boolean;
 }
 
-/** What `setUp` and Settings' calls answer when there is nothing to do it with. */
 const NO_SUCH_MODEL = "その音声認識モデルはこの DevHub では選べません。";
 
 export class VoiceSetup {
@@ -111,7 +90,6 @@ export class VoiceSetup {
 		}
 	}
 
-	/** Be told whenever anything `wire` says changes. */
 	subscribe(listener: () => void): () => void {
 		return this.#listeners.add(listener);
 	}
@@ -151,17 +129,13 @@ export class VoiceSetup {
 		return voiceStatusOf(this.wire());
 	}
 
-	/**
-	 * The model dictation reads now: the chosen one, when voice input is on
-	 * and it is here. `undefined` is "refuse": `status` says why.
-	 */
+	/** `undefined` is "refuse": `status` says why. */
 	modelPath(): string | undefined {
-		if (!this.status().available) return undefined;
+		if (this.status().kind !== "ready") return undefined;
 		const pin = this.#pin(this.#deps.settings.read().model);
 		return pin === undefined ? undefined : this.#fileOf(pin);
 	}
 
-	/** The file `pin`'s model is read from: the override's, or its own once it is here and checked. */
 	#fileOf(pin: VoiceModelPin): string | undefined {
 		return (
 			this.#deps.override(pin) ??
@@ -171,12 +145,11 @@ export class VoiceSetup {
 		);
 	}
 
-	/** Whether `model` needs downloading before it can be used. */
 	#needsDownload(pin: VoiceModelPin): boolean {
 		return this.#fileOf(pin) === undefined;
 	}
 
-	/** The settings, and the model they name; refused when there is none of that name. */
+	/** Refused when the settings name no model there is. */
 	#chosen() {
 		const settings = this.#deps.settings.read();
 		const pin = this.#pin(settings.model);
@@ -184,11 +157,6 @@ export class VoiceSetup {
 		return { settings, pin };
 	}
 
-	/**
-	 * A press of the microphone while dictation cannot run: turn voice input
-	 * on (asking first when that downloads), or retry a failed download.
-	 * `true` once it is on or downloading, `false` on キャンセル.
-	 */
 	async setUp(): Promise<boolean> {
 		if (!this.#deps.recogniser) throw new Refusal(NO_RECOGNISER);
 		const { settings, pin } = this.#chosen();
@@ -207,9 +175,8 @@ export class VoiceSetup {
 	}
 
 	/**
-	 * Turn voice input on with `model`: the setting is written, and the model
-	 * downloaded if it is not here. Nothing is downloaded, or written, that the
-	 * person has not `agreed` to: what they are to be asked is the answer.
+	 * Nothing is downloaded, or written, that the person has not `agreed` to: what
+	 * they are to be asked is the answer.
 	 */
 	async enable(model: VoiceModelId, agreed: boolean): Promise<VoiceTurnedOn> {
 		const pin = this.#pin(model);
@@ -243,7 +210,6 @@ export class VoiceSetup {
 		};
 	}
 
-	/** Turn voice input off: any download stops, and the models go when asked. */
 	async disable(deleteModels: boolean): Promise<void> {
 		const settings = this.#deps.settings.read();
 		await this.#stop();
@@ -260,7 +226,6 @@ export class VoiceSetup {
 		this.#changed();
 	}
 
-	/** Delete one model (Settings asks first). */
 	async deleteModel(model: VoiceModelId): Promise<void> {
 		const pin = this.#pin(model);
 		if (pin === undefined) throw new Refusal(NO_SUCH_MODEL);
@@ -268,9 +233,13 @@ export class VoiceSetup {
 		await this.#delete(pin);
 	}
 
+	#remove(pin: VoiceModelPin): Promise<void> {
+		return (this.#deps.remove ?? realRemove)(this.#deps.directory, pin);
+	}
+
 	async #delete(pin: VoiceModelPin): Promise<void> {
 		try {
-			await (this.#deps.remove ?? realRemove)(this.#deps.directory, pin);
+			await this.#remove(pin);
 		} catch (error: unknown) {
 			throw new Refusal(
 				`${pin.file} is not deleted: ${failureText(error)}`,
@@ -281,7 +250,6 @@ export class VoiceSetup {
 		this.#set(pin.id, { kind: "absent" });
 	}
 
-	/** Download again what failed, from where it stopped. */
 	retry(): void {
 		const { settings, pin } = this.#chosen();
 		if (!settings.enabled)
@@ -289,15 +257,13 @@ export class VoiceSetup {
 		this.#startIfDue(pin);
 	}
 
-	/** Stop the download and leave voice input off: the person changed their mind. */
 	cancelDownload(): Promise<void> {
 		return this.disable(false);
 	}
 
 	/**
-	 * The settings changed (a save, or the file edited by hand). Turned off,
-	 * or onto another model, the download running stops: nothing is
-	 * downloaded that the settings no longer ask for.
+	 * The file may have been edited by hand: nothing is downloaded that the
+	 * settings no longer ask for.
 	 */
 	settingsChanged(): void {
 		const settings = this.#deps.settings.read();
@@ -311,7 +277,7 @@ export class VoiceSetup {
 		this.#changed();
 	}
 
-	/** Wait for the download running now, if any. For tests and for quitting. */
+	/** For tests and for quitting. */
 	async settled(): Promise<void> {
 		await this.#running?.done;
 	}
@@ -324,18 +290,14 @@ export class VoiceSetup {
 			running.controller.abort();
 			await running.done;
 			const pin = this.#pin(running.model);
-			if (pin !== undefined)
-				await (this.#deps.remove ?? realRemove)(
-					this.#deps.directory,
-					pin,
-				).catch(() => undefined);
+			if (pin !== undefined) await this.#remove(pin).catch(() => undefined);
 			this.#running = undefined;
 			this.#set(running.model, { kind: "absent" });
 		})();
 		return running.stopping;
 	}
 
-	/** Download `pin` if it is needed and nothing is being downloaded; whether it began. */
+	/** Whether it began. */
 	#startIfDue(pin: VoiceModelPin): boolean {
 		if (this.#running !== undefined || !this.#needsDownload(pin)) return false;
 		this.#start(pin);

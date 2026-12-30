@@ -1,13 +1,10 @@
 /**
- * The language servers DevHub can write a table for: what Settings offers
- * ready to add, and which languages the Editor says have none. Not
- * definitions a host runs: a server runs only once it is in the person's
- * `[editor.language_servers]`, which they add with one press
- * (`docs/language-servers.md`, "Adding a server").
+ * The language servers DevHub can write a table for
+ * (`docs/language-servers.md`, "Adding a server"), and which languages the
+ * Editor says have none. Not definitions a host runs.
  *
- * Each is a mason-registry package, so DevHub brings the program wherever
- * the Workspace is; `command` is its bin and the arguments that make it
- * speak over stdio.
+ * Each is a mason-registry package; `command` is its bin and the arguments that
+ * make it speak over stdio.
  */
 
 import type { LanguageServerConfig } from "./configTables/editor.js";
@@ -97,14 +94,12 @@ export const KNOWN_LANGUAGE_SERVERS: readonly KnownLanguageServer[] = [
   },
 ];
 
-/** The one DevHub can add for `language`. */
 export function knownServerFor(
   language: string,
 ): KnownLanguageServer | undefined {
   return KNOWN_LANGUAGE_SERVERS.find((one) => one.languages.includes(language));
 }
 
-/** `known` as its table in settings.toml. */
 export function serverTable(known: KnownLanguageServer): LanguageServerConfig {
   return {
     package: known.name,

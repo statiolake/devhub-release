@@ -15,7 +15,6 @@ const TOKENS = readFileSync(
   "utf8",
 );
 
-/** The pair `tokens.css` falls back to for `name`. */
 function fallback(name: string): readonly [string, string] {
   const found = new RegExp(
     `${name}: light-dark\\((#[0-9a-f]{6}), (#[0-9a-f]{6})\\);`,
@@ -151,11 +150,8 @@ describe("the colours that mean one thing", () => {
       ).toBeGreaterThanOrEqual(0.05);
   });
 
-  // A theme's severities are its own colours and may fall anywhere, so a
-  // group cannot be kept off them in every theme; a group is never drawn
-  // where a severity is (a tab's chip against a diagnostic's ink). What
-  // holds: in DevHub's own themes they are apart, and the themes where one
-  // group comes close to one severity are these and no more.
+  // A theme's severities may fall anywhere, so the themes where one group comes
+  // close to one severity are these and no more.
   it("keep the groups off the severities in DevHub's themes, and say where they come close", () => {
     const close: string[] = [];
     for (const theme of builtinThemes()) {

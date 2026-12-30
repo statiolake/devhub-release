@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * The page's half page (`<C-d>`) says the rows in sight of the list or
- * the table with the keys (`useRows.ts`), and of no other.
+ * The page's half page (`<C-d>`), told by its list and its table
+ * (`useRows.ts`).
  */
 
 import { cleanup, render } from "@testing-library/react";

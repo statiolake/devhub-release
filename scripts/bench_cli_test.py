@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""bench_cli.py reads the trace line `cli/trace.go` writes (`cli/testdata/trace.txt`).
-
-    python3 -m unittest discover -s scripts -p "*_test.py"
-"""
 
 from __future__ import annotations
 

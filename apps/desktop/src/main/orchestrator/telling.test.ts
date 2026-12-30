@@ -1,10 +1,9 @@
 import { itemAt } from "../../model/github.testKit.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
-import type { AgentId } from "../../model/ids.js";
+import type { AgentId, TroubleId } from "../../model/ids.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import { troubleRef } from "../../model/raised.js";
 import type { AgentStatus } from "../../model/agentStatus.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
 import { tasksIn } from "../../ipc/orchestratorBoard.testKit.js";
 import { describe, expect, it } from "vitest";
 import { injected } from "../../model/injectedTexts.js";
@@ -52,8 +51,8 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "誰もいない" });
 		run.service.observe();
-		expect(asks(run, task.id)).toHaveLength(1);
-		expect(asks(run, task.id)[0]).toContain("start_member");
+		expect(asks(run, task.number)).toHaveLength(1);
+		expect(asks(run, task.number)[0]).toContain("start_member");
 		// Counted when the leader's turn on it is over, not before.
 		expect(noticesOf(run, task.id)).toMatchObject([{ kind: "start_member" }]);
 		expect(noticesOf(run, task.id)[0]!.rungs).toBeUndefined();
@@ -61,7 +60,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		// The leader's turn on it runs: not asked again, nothing raised.
 		run.status(ORCH, "working");
 		run.later(61_000);
-		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.number)).toHaveLength(1);
 		expect(noticesOf(run, task.id)[0]!.rungs).toBeUndefined();
 		const troubles = () => run.service.troubles.all().filter(troubleOpen);
 		expect(troubles()).toEqual([]);
@@ -71,7 +70,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		expect(noticesOf(run, task.id)[0]!.rungs?.map((one) => one.to)).toEqual([
 			"leader",
 		]);
-		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.number)).toHaveLength(1);
 		expect(troubles()).toMatchObject([
 			{
 				origin: "devhub",
@@ -90,7 +89,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		// More turns: no second leader turn, no second report.
 		run.status(ORCH, "working");
 		run.status(ORCH, "idle");
-		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.number)).toHaveLength(1);
 		expect(troubles()).toHaveLength(1);
 		// A member bound: the condition is gone, never asked again, and the
 		// report with it, with a line in its task's history.
@@ -99,7 +98,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		run.status(WORKER, "working");
 		run.status(ORCH, "working");
 		run.status(ORCH, "idle");
-		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.number)).toHaveLength(1);
 		expect(noticesOf(run, task.id)).toEqual([]);
 		expect(troubles()).toEqual([]);
 		expect(taskWireOf(run, task.id).pastTroubles).toMatchObject([
@@ -120,21 +119,21 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const [trouble] = troubles();
 		expect(trouble?.at).toBe(turned);
 		expect(trouble!.at).toBeGreaterThan(recorded);
-		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.number)).toHaveLength(1);
 		// No hour: it stands until handled.
 		run.later(3 * 60 * 60_000);
 		expect(troubles().map((one) => one.id)).toEqual([trouble!.id]);
 		// Its rungs kept: the leader is not asked about it again.
-		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.number)).toHaveLength(1);
 		expect(noticesOf(run, task.id)[0]!.rungs?.map((one) => one.to)).toEqual([
 			"leader",
 		]);
 		// Its task dropped: the report was about it alone.
-		const { nextTask } = run.store.file;
+		const { task: next } = run.store.nextNumbers;
 		run.store.close(task.id, { what: "外す" }, run.clock.now());
 		run.later(1_000);
 		expect(troubles()).toEqual([]);
-		expect(run.store.file.nextTask).toBe(nextTask);
+		expect(run.store.nextNumbers.task).toBe(next);
 	});
 
 	it("says in its report that a card fits several steps of its workflow, naming them, never that it fits none, and what decides it", async () => {
@@ -194,13 +193,13 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			run: ReturnType<typeof world>,
 			task: Task,
 			row: Row,
-			id: number,
+			id: TroubleId,
 		) => {
 			expect(noticesOf(run, task.id)).toMatchObject([
 				{ kind: "start_member", rungs: row.rungs },
 			]);
 			expect(troubleFor(run, row)).toBe(id);
-			expect(asks(run, task.id)).toEqual([]);
+			expect(asks(run, task.number)).toEqual([]);
 		};
 
 		it("off, then on", async () => {
@@ -326,7 +325,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			const task = issueTask(first);
 			first.service.observe();
 			await nextMoment();
-			expect(asks(first, task.id)).toHaveLength(1);
+			expect(asks(first, task.number)).toHaveLength(1);
 			// DevHub restarted before the leader's turn on it was over: not counted.
 			expect(noticesOf(first, task.id)).toMatchObject([
 				{ kind: "start_member" },
@@ -337,13 +336,13 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				run.later(61_000);
 				await nextMoment();
 			}
-			expect(asks(run, task.id)).toEqual([]);
+			expect(asks(run, task.number)).toEqual([]);
 			expect(noticesOf(run, task.id)[0]!.rungs).toBeUndefined();
 			run.invariant.items = [issue()];
 			run.later(61_000);
 			await nextMoment();
-			expect(asks(run, task.id)).toHaveLength(1);
-			expect(asks(run, task.id)[0]).toContain("start_member");
+			expect(asks(run, task.number)).toHaveLength(1);
+			expect(asks(run, task.number)[0]).toContain("start_member");
 		});
 
 		it("the invariant's (wait_unrecorded) before GitHub's first complete pass, then after", async () => {
@@ -377,13 +376,13 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				["wait_unrecorded", ["leader"]],
 				["start_member", undefined],
 			]);
-			expect(asks(first, task.id)).toHaveLength(1);
+			expect(asks(first, task.number)).toHaveLength(1);
 			const run = world({ store: readBack(first), blockingLanes: ["Blocked"] });
 			const same = () => {
 				expect(key(run)).toEqual(rows);
 				expect(rows[0]!.trouble).toBeDefined();
 				expect(rows[1]!.trouble).toBeUndefined();
-				expect(asks(run, task.id)).toEqual([]);
+				expect(asks(run, task.number)).toEqual([]);
 			};
 			for (let pass = 0; pass < 3; pass += 1) {
 				run.later(61_000);
@@ -419,9 +418,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			run.status(WORKER, "working");
 			run.status(WORKER, "idle");
 			await nextMoment();
-			expect(asks(run, task.id)).toHaveLength(1);
-			expect(asks(run, task.id)[0]).toContain("[member_ignored]");
-			expect(asks(run, task.id)[0]).toContain("止まっています");
+			expect(asks(run, task.number)).toHaveLength(1);
+			expect(asks(run, task.number)[0]).toContain("[member_ignored]");
+			expect(asks(run, task.number)[0]).toContain("止まっています");
 			// The person talks with the member while the leader's turn runs.
 			run.status(ORCH, "working");
 			run.service.directTalk.setDirectTalk(WORKER, true);
@@ -432,7 +431,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			]);
 			// At the master's rung: not raised while they talk.
 			for (let pass = 0; pass < 3; pass += 1) run.later(61_000);
-			expect(asks(run, task.id)).toHaveLength(1);
+			expect(asks(run, task.number)).toHaveLength(1);
 			expect(row()[0]!.rungs).toHaveLength(2);
 			expect(troubleFor(run, row()[0]!)).toBeUndefined();
 			expect(run.service.troubles.all()).toEqual([]);
@@ -449,25 +448,25 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		});
 		const task = run.service.tasks.newTask({ title: "誰もいない" });
 		run.service.observe();
-		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.number)).toHaveLength(1);
 		// The leader's turn starts one; the start waits (the trust sheet,
 		// a slot): its turn ends before the agent is there.
 		run.status(ORCH, "working");
-		run.service.memberWords.runBackground(task.id, newAgent(task.id));
+		run.service.memberWords.runBackground(task.id, newAgent(task.number));
 		run.status(ORCH, "idle");
 		run.later(61_000);
-		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.number)).toHaveLength(1);
 		expect(noticesOf(run, task.id)).toEqual([]);
 		// A second start while it is on its way is refused.
 		expect(() =>
-			run.service.memberWords.runBackground(task.id, newAgent(task.id)),
+			run.service.memberWords.runBackground(task.id, newAgent(task.number)),
 		).toThrow(/にはもう始めているもの/u);
 		// It came up and is bound: still no ask.
 		run.service.tasks.bindTask(task.id, WORKER);
 		finish!("started");
 		await loopTurn();
 		run.status(WORKER, "working");
-		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.number)).toHaveLength(1);
 	});
 
 	it("no_progress climbs its ladder once a rung: the member, then the leader's audit, then a rule-raised blocking trouble; a move is a new event", async () => {
@@ -484,8 +483,8 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		await aTurnOf(run, WORKER);
 		expect(nags(run)).toHaveLength(1);
 		expect(run.service.escalations.all()).toEqual([]);
-		expect(asks(run, task.id)).toHaveLength(1);
-		expect(asks(run, task.id)[0]).toContain("[member_ignored]");
+		expect(asks(run, task.number)).toHaveLength(1);
+		expect(asks(run, task.number)[0]).toContain("[member_ignored]");
 		expect(run.service.states.all().get(task.id)?.kind).toBe("checking");
 		// While the leader's turn runs: nothing more.
 		run.status(ORCH, "working");
@@ -493,13 +492,12 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		run.later(61_000);
 		await nextMoment();
 		expect(nags(run)).toHaveLength(1);
-		expect(asks(run, task.id)).toHaveLength(1);
-		// Its turn ends with nothing moved: never a second audit — the
-		// master's rung, a blocking trouble raised by the rule.
+		expect(asks(run, task.number)).toHaveLength(1);
+		// The rule raises it: never a second audit.
 		run.status(ORCH, "idle");
 		await nextMoment();
 		expect(row()!.rungs?.map((one) => one.to)).toEqual(["member", "leader"]);
-		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.number)).toHaveLength(1);
 		expect(nags(run)).toHaveLength(1);
 		const troubles = () => run.service.troubles.all().filter(troubleOpen);
 		expect(troubles()).toMatchObject([
@@ -541,7 +539,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			.say("CI の権限が足りないので進めない。\nリーダーに聞きたい。");
 		run.status(WORKER, "idle");
 		await nextMoment();
-		expect(asks(run, task.id)[0]).toContain("[member_ignored]");
+		expect(asks(run, task.number)[0]).toContain("[member_ignored]");
 		// The leader's turn on the audit: long words.
 		const long = `原因はわからない。${"調査中。".repeat(700)}`;
 		run.status(ORCH, "working");
@@ -585,7 +583,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		run.conversation(WORKER).say("待っています");
 		run.status(WORKER, "idle");
 		await nextMoment();
-		expect(asks(run, task.id)[0]).toContain("[member_ignored]");
+		expect(asks(run, task.number)[0]).toContain("[member_ignored]");
 		// The leader's turn on the audit: it looks, writes to the member,
 		// and ends — the event still stands.
 		run.status(ORCH, "working");
@@ -663,8 +661,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 							resolve({
 								over: true,
 								text: summary,
-								// Its account, read with its words when its turn
-								// is read over (`forkTurnOf`).
+								// As `forkTurnOf` reads it.
 								did: `[tool] devhub --tell agent read ${WORKER} (succeeded)\n[assistant] ${summary ?? ""}`,
 							});
 						});
@@ -742,7 +739,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		run.later(61_000);
 		await nextMoment();
 		expect(reads).toHaveLength(2);
-		// DevHub restarts before they come back: the reads go with it.
+		// The reads asked before it are gone.
 		const again = world({
 			store: readBack(run),
 			start: run.clock.now(),
@@ -772,7 +769,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 	});
 
 	describe("a trouble the rule raised stands under one number: nothing more is told about its task until the person handles it", () => {
-		/** The task's rule-raised troubles open, as the person sees them. */
+		/** Raised by the rule, open. */
 		const raisedOn = (run: ReturnType<typeof world>, kind: string) =>
 			run.service.troubles
 				.all()
@@ -780,7 +777,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		/** N more passes, the leader idle: nothing new for anyone. */
 		const passes = (
 			run: ReturnType<typeof world>,
-			task: TaskId,
+			{ number: task }: Pick<Task, "number">,
 			kind: string,
 		) => {
 			const [report] = raisedOn(run, kind);
@@ -799,7 +796,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			expect(asks(run, task)).toHaveLength(turns);
 			expect(run.to).toHaveLength(told);
 		};
-		/** Task `id`'s member told, its turn and the leader's ending with nothing moved. */
+		/** The member told, its turn and the leader's ending with nothing moved. */
 		const toTheMaster = async (run: ReturnType<typeof world>) => {
 			await loopTurn();
 			for (const id of [WORKER, WORKER, ORCH]) {
@@ -815,8 +812,8 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			const task = taskWithMember(run, { title: "止まる" });
 			await toTheMaster(run);
 			await nextMoment();
-			expect(asks(run, task.id)).toHaveLength(1);
-			passes(run, task.id, "no_progress");
+			expect(asks(run, task.number)).toHaveLength(1);
+			passes(run, task, "no_progress");
 			await nextMoment();
 			expect(nags(run)).toHaveLength(1);
 		});
@@ -839,7 +836,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			await nextMoment();
 			expect(raisedOn(run, "no_progress")).toEqual([]);
 			expect(nags(run)).toHaveLength(2);
-			expect(asks(run, task.id)).toHaveLength(1);
+			expect(asks(run, task.number)).toHaveLength(1);
 		});
 
 		it("handled by 「再試行」: closed at once, nothing for the leader; the event, standing still, is told again from its first responder", async () => {
@@ -860,7 +857,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			expect(
 				run.sent
 					.slice(sent)
-					.filter((one) => one.startsWith(`[task.notice] %${String(task.id)}`)),
+					.filter((one) =>
+						one.startsWith(`[task.notice] %${String(task.number)}`),
+					),
 			).toEqual([]);
 			expect(nags(run)).toHaveLength(2);
 			expect(raisedOn(run, "no_progress")).toEqual([]);
@@ -896,7 +895,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			await loopTurn();
 			expect(troubleOpen(run.service.troubles.trouble(agents.id)!)).toBe(false);
 			expect(said()).toContain(
-				`${troubleRef(agents.id)}「devhub が読めない」にマスターが「再試行」を押した`,
+				`${troubleRef(agents.number)}「devhub が読めない」にマスターが「再試行」を押した`,
 			);
 		});
 
@@ -941,7 +940,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			expect(
 				run.sent
 					.slice(sent)
-					.filter((one) => one.startsWith(`[task.notice] %${String(task.id)}`)),
+					.filter((one) =>
+						one.startsWith(`[task.notice] %${String(task.number)}`),
+					),
 			).toEqual([]);
 			expect(raisedOn(run, "no_progress")).toEqual([]);
 			expect(summarized).toEqual([]);
@@ -955,6 +956,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			);
 			const own = report.taskId;
 			expect(run.store.task(own)?.tracking).toBe(true);
+			const ownMark = run.store.taskMark(own!);
 			const sent = run.sent.length;
 			const to = run.to.length;
 			run.service.troubles.handleTrouble(report.id, "close");
@@ -965,8 +967,8 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			// Nothing about it for any agent (the task it came from goes on
 			// with its own life meanwhile).
 			const about = (text: string) =>
-				text.includes(`%${String(own)}`) ||
-				text.includes(`trouble ${String(report.id)}`) ||
+				text.includes(ownMark) ||
+				text.includes(`trouble ${String(report.number)}`) ||
 				text.includes("遅い");
 			expect(run.sent.slice(sent).filter(about)).toEqual([]);
 			expect(run.to.slice(to).filter((one) => about(one.text))).toEqual([]);
@@ -991,7 +993,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			expect(
 				run.sent
 					.slice(sent)
-					.filter((one) => one.startsWith(`[task.notice] %${String(task.id)}`)),
+					.filter((one) =>
+						one.startsWith(`[task.notice] %${String(task.number)}`),
+					),
 			).toEqual([]);
 			run.status(WORKER, "working");
 			await nextMoment();
@@ -1019,11 +1023,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				(one) =>
 					one.agent === ORCH &&
 					one.text ===
-						`${injected("instruction_leader", { TASK: String(task.id), TITLE: task.title })}\nメンバーを立てて`,
+						`${injected("instruction_leader", { TASK: String(task.number), TITLE: task.title })}\nメンバーを立てて`,
 			);
 			expect(carried).toHaveLength(1);
-			// The master's words: shown in the leader's pane, never hidden by
-			// the band as DevHub's own.
 			expect(carried[0]!.origin).toBe("person-words");
 			run.routerDone();
 			run.service.observe();
@@ -1036,8 +1038,8 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			run.service.observe();
 			run.status(ORCH, "working");
 			run.status(ORCH, "idle");
-			expect(asks(run, task.id)).toHaveLength(1);
-			passes(run, task.id, "start_member");
+			expect(asks(run, task.number)).toHaveLength(1);
+			passes(run, task, "start_member");
 		});
 
 		it("start_member handled by 「再試行」 gives it to the leader again at once, still holding; the turn over, still holding, the master's again under a new number", () => {
@@ -1048,26 +1050,25 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			run.status(ORCH, "idle");
 			const [report] = raisedOn(run, "start_member");
 			expect(report).toBeDefined();
-			const before = asks(run, task.id).length;
+			const before = asks(run, task.number).length;
 			run.service.troubles.handleTrouble(report!.id, "retry");
 			run.service.observe();
-			expect(asks(run, task.id)).toHaveLength(before + 1);
+			expect(asks(run, task.number)).toHaveLength(before + 1);
 			expect(raisedOn(run, "start_member")).toEqual([]);
 			run.status(ORCH, "working");
 			run.status(ORCH, "idle");
 			const [again] = raisedOn(run, "start_member");
-			expect(again?.id).toBeGreaterThan(report!.id);
-			expect(asks(run, task.id)).toHaveLength(before + 1);
+			expect(again?.number).toBeGreaterThan(report!.number);
+			expect(asks(run, task.number)).toHaveLength(before + 1);
 		});
 	});
 
 	it("no audit before the member's turn on its no_progress, however the rounds around the send read it (F10)", async () => {
-		// The agents' round as it runs a send: the nag queued (`sending`),
-		// then sent — taken while the model still says it is queued — and
-		// reported, each step a projection, the clock moving as the rounds
-		// do (300 ms). `after` is what the round that sent reports: the
-		// status it read before the send, or the working the next reading
-		// has. Read wrong, a member was stalled 0.3 s after the nag.
+		// The agents' round as it runs a send: the nag queued (`sending`), then
+		// sent — taken while the model still says it is queued — and reported, each
+		// step a projection, the clock moving as the rounds do (300 ms). `after` is
+		// what the round that sent reports: the status it read before the send, or
+		// the working the next reading has.
 		for (const after of ["idle", "working"] as const) {
 			let take: ((took: boolean) => void) | undefined;
 			const run = world({
@@ -1101,17 +1102,17 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			await loopTurn();
 			// Its words queued were the nag itself, not a turn on it; the
 			// round that sent read its facts before the write: held.
-			expect(asks(run, task.id)).toEqual([]);
+			expect(asks(run, task.number)).toEqual([]);
 			// The member at it.
 			round("working", false);
 			await loopTurn();
 			expect(noticesOf(run, task.id)).toEqual([]);
-			expect(asks(run, task.id)).toEqual([]);
+			expect(asks(run, task.number)).toEqual([]);
 			// Its turn on it ends with nothing changed: the leader's audit now.
 			round("idle", false);
 			await loopTurn();
-			expect(asks(run, task.id)).toHaveLength(1);
-			expect(asks(run, task.id)[0]).toContain("[member_ignored]");
+			expect(asks(run, task.number)).toHaveLength(1);
+			expect(asks(run, task.number)[0]).toContain("[member_ignored]");
 		}
 	});
 
@@ -1141,7 +1142,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		}
 		expect(nags(run)).toHaveLength(1);
 		expect(noticesOf(run, task.id)).toEqual([]);
-		expect(asks(run, task.id)).toEqual([]);
+		expect(asks(run, task.number)).toEqual([]);
 		expect(
 			run.service.troubles.all().filter((one) => troubleOpen(one)),
 		).toEqual([]);
@@ -1209,7 +1210,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			second.to.filter(
 				(one) =>
 					one.agent === ORCH &&
-					one.text.startsWith(`[task.notice] %${String(task.id)}`) &&
+					one.text.startsWith(`[task.notice] %${String(task.number)}`) &&
 					one.text.includes("[member_ignored]"),
 			);
 		expect(
@@ -1247,14 +1248,14 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		await loopTurn();
 		expect(nags(run)).toHaveLength(2);
 		expect(noticesOf(run, task.id)).toEqual([]);
-		expect(asks(run, task.id)).toEqual([]);
-		// The next turn commits nothing: the leader's audit.
+		expect(asks(run, task.number)).toEqual([]);
+		// Commits nothing.
 		run.status(WORKER, "working");
 		run.status(WORKER, "idle");
 		await loopTurn();
 		await loopTurn();
-		expect(asks(run, task.id)).toHaveLength(1);
-		expect(asks(run, task.id)[0]).toContain("[member_ignored]");
+		expect(asks(run, task.number)).toHaveLength(1);
+		expect(asks(run, task.number)[0]).toContain("[member_ignored]");
 	});
 
 	it("the member's HEAD read a first time is not the task moving: after a restart nothing is told twice", async () => {
@@ -1273,13 +1274,12 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		});
 		again.service.modes.setMode("full");
 		await loopTurn();
-		// Its turn on the nag ends with nothing moved: the leader's audit.
 		again.status(WORKER, "working");
 		again.status(WORKER, "idle");
 		await loopTurn();
 		await loopTurn();
 		expect(nags(again)).toEqual([]);
-		expect(asks(again, task.id)).toHaveLength(1);
+		expect(asks(again, task.number)).toHaveLength(1);
 	});
 
 	it("a member whose turn on the notice was cut is not said to have ignored it", async () => {
@@ -1294,8 +1294,8 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		worker.lastTurn = { outcome: "interrupted" };
 		run.later(1_000);
 		await loopTurn();
-		expect(asks(run, task.id)).toHaveLength(1);
-		expect(asks(run, task.id)[0]).toContain("[member_cut]");
-		expect(asks(run, task.id)[0]).not.toContain("member_ignored");
+		expect(asks(run, task.number)).toHaveLength(1);
+		expect(asks(run, task.number)[0]).toContain("[member_cut]");
+		expect(asks(run, task.number)[0]).not.toContain("member_ignored");
 	});
 });

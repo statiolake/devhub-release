@@ -1,8 +1,5 @@
-/**
- * What is pressed in Settings ▸ Extensions is run whole by main: each press
- * to its end, one after another, and how far it is told at every step.
- */
-
+import type { ExtensionKey } from "../../model/page.js";
+import { anExtension } from "../../model/ids.testKit.js";
 import { anExtensionStatus } from "../../model/extensions/status.testKit.js";
 import type {
 	ExtensionAsk,
@@ -17,14 +14,14 @@ import { type Config, defaultConfig } from "../../model/config.js";
 import { Refusal } from "../../model/refusal.js";
 import { ExtensionPresses } from "./presses.js";
 
-const A = "me/a.devhub";
-const B = "me/b.devhub";
+const A = anExtension("me/a.devhub");
+const B = anExtension("me/b.devhub");
 const ASKS: readonly ExtensionAsk[] = [
-	{ role: "ui", items: [{ text: "clipboard" }] },
+	{ role: "ui", runs: "このマシンで動く", items: [{ text: "clipboard" }] },
 ];
 
 const row = (
-	repository: string,
+	repository: ExtensionKey,
 	state: ExtensionStatus["state"],
 ): ExtensionStatus =>
 	anExtensionStatus({ repository, state, version: "v1.0.0", enabled: true });
@@ -124,7 +121,6 @@ function harness() {
 		press: (press: ExtensionPress, name = A) => {
 			presses.press([{ repository: name, press }]);
 		},
-		/** Everything pressed is through: how it stands. */
 		settled: async () => {
 			await new Promise((resolve) => setTimeout(resolve, 5));
 			await Promise.all(reads);

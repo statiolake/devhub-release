@@ -25,7 +25,6 @@ const fixture = (name: string) => {
 	);
 };
 
-/** The fixtures' requests, Claude's session run by one Agent. */
 export function fixtureReport(by: "agent" | "model" = "agent"): TokenReport {
 	const store = UsageStore.in();
 	const claude = claudeUsage(fixture("claude-session.jsonl"), {});

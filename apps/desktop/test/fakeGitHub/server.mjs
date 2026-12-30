@@ -1,19 +1,7 @@
 #!/usr/bin/env node
 // A fake GitHub for driving an isolated DevHub's orchestrator end to end
-// (README.md says how to point DevHub at it). It answers what DevHub's GitHub
-// source reads and writes in a simulated week, and nothing more: the REST
-// polls (with ETag/304 and rate headers), the GraphQL reading
-// (`githubItems.ts`: viewer, rateLimit, search, repositoryOwner → projectV2
-// Status field, resource(url), nodes(ids)) and the lane write
-// (`updateProjectV2ItemFieldValue`), Projects v2 items and fields over REST
-// as a member's `gh api` moves a card, pull requests made and merged with
-// `gh api`, and their check runs.
-//
-// One owner, one Project with a single-select Status field, issues and pull
-// requests in any repository of that owner. State is in memory, written to
-// $STATE_FILE after each change (and read back at start), so a run can be
-// stopped and resumed. The control API at /_sim/* seeds and changes it
-// mid-run.
+// (README.md). One owner, one Project with a single-select Status field, issues
+// and pull requests in any repository of that owner.
 import http from "node:http";
 import { createHash } from "node:crypto";
 import {
@@ -33,7 +21,6 @@ const log = (line) => {
 };
 const sha = (s) => createHash("sha1").update(String(s)).digest("hex");
 
-/** A fresh world; `reset` may name the viewer, the owner and the lanes. */
 function fresh({
   viewer = "octocat",
   owner = "acme",
@@ -70,7 +57,6 @@ const save = () => {
 const repoOf = (r) => (S.repos[r] ??= { issues: {}, pulls: {}, next: 1 });
 const user = (login) => (S.users[login] ??= { id: `U_${login}`, login });
 
-// ---------- the model ----------
 function newIssue(repo, { title, body = "", assignees = [], lane }) {
   const R = repoOf(repo);
   const number = R.next++;
@@ -121,7 +107,7 @@ function touch(c) {
 function newPull(repo, { title, body = "", head = "feature", base = "main" }) {
   const R = repoOf(repo);
   const number = R.next++;
-  // "Fixes #n" in the body: merging closes those issues, as on GitHub.
+  // Merging closes these issues, as on GitHub.
   const closes = [
     ...String(body).matchAll(
       /(?:fixes|closes|resolves)\s+(?:[\w.-]+\/[\w.-]+)?#(\d+)/gi,
@@ -186,7 +172,7 @@ function merge(c) {
   }
 }
 
-// ---------- GraphQL: the fields DevHub's queries select ----------
+// The fields DevHub's queries select.
 const schema = buildSchema(
   readFileSync(new URL("./schema.graphql", import.meta.url), "utf8"),
 );
@@ -306,7 +292,7 @@ function toG(c) {
     deletions: 2,
     baseRefName: c.base.ref,
     headRefName: c.head.ref,
-    // Its head is in its own repository: the fake has no forks.
+    // The fake has no forks.
     headRepository: { nameWithOwner: c.repo },
     author: userG(c.author),
     reviewThreads: () => ({
@@ -397,7 +383,6 @@ const root = {
   },
 };
 
-// ---------- REST ----------
 function restIssue(c) {
   return {
     id: c.id,
@@ -434,7 +419,6 @@ function restPull(p) {
     head: {
       ref: p.head.ref,
       sha: p.head.sha,
-      // Its own repository: the fake has no forks.
       repo: {
         name: p.repo.split("/")[1],
         owner: { login: p.repo.split("/")[0] },
@@ -635,7 +619,7 @@ async function rest(req, res, url) {
   });
 }
 
-// ---------- control: POST /_sim/<action> with a JSON body ----------
+// `POST /_sim/<action>` with a JSON body (README.md).
 function control(req, res, action, b) {
   const repo = b.repo;
   const content = () => {
@@ -646,21 +630,21 @@ function control(req, res, action, b) {
   };
   let out = { ok: true };
   switch (action) {
-    case "reset": // { viewer?, owner?, project?, title?, lanes? }
+    case "reset":
       S = fresh(b);
       break;
-    case "issue": // { repo, title, body?, assignees?, lane? }
+    case "issue":
       out = restIssue(newIssue(repo, b));
       break;
-    case "lane": // { repo, number, lane }: puts it on the Project if it is not
+    case "lane":
       out = restItem(addItem(content(), b.lane));
       touch(content());
       break;
-    case "assign": // { repo, number, assignees }
+    case "assign":
       content().assignees = b.assignees;
       touch(content());
       break;
-    case "comment": // { repo, number, user, body }
+    case "comment":
       content().comments.push({
         id: ++S.seq,
         user: user(b.user).login,
@@ -669,7 +653,7 @@ function control(req, res, action, b) {
       });
       touch(content());
       break;
-    case "thread": // { repo, number, user, body }: an unresolved review thread, changes requested
+    case "thread":
       content().reviewThreads.push({
         resolved: false,
         user: user(b.user).login,
@@ -678,11 +662,11 @@ function control(req, res, action, b) {
       content().reviewDecision = "CHANGES_REQUESTED";
       touch(content());
       break;
-    case "resolve": // { repo, number }: every thread resolved
+    case "resolve":
       for (const t of content().reviewThreads) t.resolved = true;
       touch(content());
       break;
-    case "push": // { repo, number }: a new head commit, its checks not run yet
+    case "push":
       content().head.sha = sha(`${String(Date.now())}${String(Math.random())}`);
       content().checks = [];
       touch(content());
@@ -691,7 +675,7 @@ function control(req, res, action, b) {
     case "state":
       out = S;
       break;
-    case "counts": // requests served, by method and path shape
+    case "counts":
       out = counts;
       break;
     default:

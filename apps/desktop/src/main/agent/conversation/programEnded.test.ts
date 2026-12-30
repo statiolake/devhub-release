@@ -1,13 +1,3 @@
-/**
- * An Agent whose program ended (the machine restarted, its tmux server was
- * killed, its CLI exited or crashed) is asleep, and woken as any sleeping
- * Agent is ("Asleep" in `conversation.ts`, `hostOver.ts`).
- *
- * The host is the fake one (`fakeHost.testKit.ts`): its journal outlives it,
- * and a start of the CLI puts another in its place. A test ends it (`end`),
- * and makes a second conversation on it for a DevHub that starts again.
- */
-
 import { hushed } from "../../../model/console.testKit.js";
 import { recordedLines, type RecordedLine } from "./recorded.testKit.js";
 import { HandClock } from "../../../model/clock.testKit.js";
@@ -24,7 +14,7 @@ import {
 } from "../../../model/conversation.js";
 import { applyEvent } from "../../../model/transcriptFold.js";
 import { NOTICE_WORDS } from "../../../model/noticeWords.js";
-import { AcpAdapter } from "./acp/adapter.js";
+import { acpAdapter } from "./acp/adapter.testKit.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import {
 	claudeAnswer,
@@ -53,21 +43,19 @@ const exited = (code: number, stderrTail = ""): HostEnding => ({
 	stderrTail,
 });
 
-/** A Claude host whose program can end, and be started again. */
 class Host extends FakeHost {
 	/** The messages the CLI was written, in order. */
 	readonly messages: string[] = [];
-	/** The session each start of the CLI again was on. */
 	get starts(): readonly (readonly string[])[] {
 		return this.restarts.map((each) => each.args);
 	}
 	/** The CLI takes a message and does not end its turn. */
 	hold = false;
-	/** The CLI says nothing of a message it was written. */
+	/** The CLI does not echo a message it was written. */
 	mute = false;
-	/** Each CLI started from now ends so before it is ready. */
+	/** How each CLI started from now ends, before it is ready. */
 	startsEnd: HostEnding | undefined;
-	/** It ends so just as it is written to, once. */
+	/** How the CLI ends just as it is written to, once. */
 	endsAtWrite: HostEnding | undefined;
 
 	override async write(
@@ -104,7 +92,6 @@ afterEach(async () => {
 	for (const each of open.splice(0)) await each.stop();
 });
 
-/** One DevHub's conversation on `host`, holding what `held` keeps. */
 async function following(
 	host: Host,
 	held: { now: readonly PendingMessage[] } = { now: [] },
@@ -144,7 +131,6 @@ const notices = (transcript: Transcript) =>
 const words = (transcript: Transcript) => wordsSaid(transcript);
 const CUT = NOTICE_WORDS.turnCut("Claude").text;
 
-/** Idle after one turn, on session `s-1`. */
 async function idle() {
 	const host = new Host();
 	const held = { now: [] as readonly PendingMessage[] };
@@ -420,7 +406,6 @@ describe("an Agent whose program does not start", () => {
 describe("an Agent stopped at a usage limit as its program ended", () => {
 	const clock = () => new HandClock(Date.now());
 
-	/** Stopped at a limit that resets in ten minutes. */
 	async function limited() {
 		const time = clock();
 		const host = new Host();
@@ -512,7 +497,6 @@ describe("an Agent stopped at a usage limit as its program ended", () => {
 	);
 });
 
-/** The program ends after each line of a recorded conversation: whatever was going on, it is over. */
 describe("work in the background as the program ended", () => {
 	const calls = [
 		{
@@ -690,7 +674,6 @@ describe("work in the background as the program ended", () => {
 describe("a program that ends anywhere in a conversation", () => {
 	const recorded = (path: string) =>
 		recordedLines(readFileSync(new URL(path, import.meta.url), "utf8"));
-	const place = { clientVersion: "0.1.0", cwd: "/home/user/project" };
 	const cases: readonly (readonly [
 		string,
 		readonly RecordedLine[],
@@ -709,13 +692,7 @@ describe("a program that ends anywhere in a conversation", () => {
 		[
 			"opencode",
 			recorded("./opencode/fixtures/allow.capture.ndjson"),
-			() =>
-				new AcpAdapter({
-					...place,
-					resumeSessionId: undefined,
-					kind: "opencode",
-					startModes: {},
-				}),
+			() => acpAdapter("opencode"),
 		],
 	];
 	it.each(cases)("%s", (_, lines, adapter) => {
@@ -732,7 +709,7 @@ describe("a program that ends anywhere in a conversation", () => {
 			const ended = target.received(overMark(VANISHED));
 			fold(ended);
 			expect(ended.replies).toEqual([]);
-			expect(transcript.state).toEqual({ phase: "ready", turn: "none" });
+			expect(transcript.state).toEqual({ kind: "ready", turn: "none" });
 			expect(transcript.requests).toEqual([]);
 			expect(transcript.sending).toEqual([]);
 			expect(transcript.backgroundTasks).toEqual([]);
@@ -749,13 +726,12 @@ describe("a program that ends anywhere in a conversation", () => {
 			const started = target.received(RESTART_MARK);
 			fold(started);
 			expect(started.replies.length).toBeGreaterThan(0);
-			expect(transcript.state).toEqual({ phase: "ready", turn: "rewinding" });
+			expect(transcript.state).toEqual({ kind: "ready", turn: "rewinding" });
 		}
 	});
 });
 
 describe("a goal DevHub keeps", () => {
-	/** A CLI with no goal of its own, for which DevHub keeps one. */
 	class NoGoals extends ClaudeAdapter {
 		override sent(line: string, at?: number): AdapterStep {
 			return this.#kept(super.sent(line, at));
@@ -765,7 +741,7 @@ describe("a goal DevHub keeps", () => {
 		}
 		#kept(step: AdapterStep): AdapterStep {
 			const events = step.events.map((event) => {
-				if (event.type !== "session") return event;
+				if (event.kind !== "session") return event;
 				const said = {
 					...event,
 					session: {
@@ -813,8 +789,8 @@ describe("a goal DevHub keeps", () => {
 				kind: "goal",
 				request:
 					action === "set"
-						? { action, objective: "ship", tokenBudget: undefined }
-						: { action },
+						? { kind: action, objective: "ship", tokenBudget: undefined }
+						: { kind: action },
 			});
 			await settle();
 		};
@@ -847,7 +823,7 @@ describe("a goal DevHub keeps", () => {
 		host.end(VANISHED);
 		await settle();
 		expect(goal()?.status).toBe("paused");
-		expect(goal()?.lastReason).toContain("プログラムが止まった");
+		expect(goal()?.lastReason).toContain("プログラムが終了した");
 		await ask("clear");
 		expect(goal()).toBeUndefined();
 		expect(host.starts).toHaveLength(1);
@@ -891,7 +867,7 @@ describe("an Agent's loop", () => {
 		await settle();
 		await conversation.loop(
 			{
-				action: "set",
+				kind: "set",
 				instruction: "look",
 				every: 10 * MINUTE,
 				times: undefined,
@@ -984,7 +960,7 @@ describe("an Agent's loop", () => {
 		clock.advance(60 * MINUTE);
 		await settle();
 		expect(host.starts).toEqual([]);
-		await conversation.loop({ action: "resume" }, { kind: "person" });
+		await conversation.loop({ kind: "resume" }, { kind: "person" });
 		await settle();
 		expect(host.starts).toEqual([["--resume", "s-1"]]);
 		expect(host.messages).toHaveLength(3);
@@ -1009,7 +985,7 @@ describe("an Agent's loop", () => {
 		const { host, clock, conversation } = await looping();
 		host.end(VANISHED);
 		await settle();
-		await conversation.loop({ action: "resume" }, { kind: "person" });
+		await conversation.loop({ kind: "resume" }, { kind: "person" });
 		await settle();
 		await conversation.stop();
 		const again = await following(host, undefined, { clock });

@@ -1,7 +1,3 @@
-/**
- * The fields of one message of app-server's, read by the type each has to have.
- */
-
 import { Place } from "../../../../model/place.js";
 import { isOneOf } from "../../../../model/oneOf.js";
 import { type SessionId, isSessionId } from "../../../../model/ids.js";
@@ -10,18 +6,13 @@ import { describe, FieldReader, type UnreadFields } from "../fieldReader.js";
 import { ProtocolMismatch } from "../protocolAdapter.js";
 import type { RequestId as RpcId } from "./protocol/RequestId.js";
 
-/**
- * Where a reader reports what it read past: the path, and what it expected
- * there and got instead.
- */
+/** `detail`: what was expected at `path`, and what came instead. */
 export type Drift = (path: Place, detail: string) => void;
 
-/** Reads fields of one message, failing with that message's path and the CLI's version. */
 export class Reader extends FieldReader {
 	constructor(
 		/** The CLI's version, once the handshake has said it. */
 		readonly version: string | undefined,
-		/** Told of each value a newer Codex may send that a reader read past. */
 		private readonly drifted: Drift = () => undefined,
 	) {
 		super();
@@ -31,7 +22,6 @@ export class Reader extends FieldReader {
 		throw new ProtocolMismatch(path, expected, this.version);
 	}
 
-	/** Reports something read past, at `path`. */
 	drift(path: Place, detail: string): void {
 		this.drifted(path, detail);
 	}
@@ -58,10 +48,6 @@ export class Reader extends FieldReader {
 		return fallback;
 	}
 
-	/**
-	 * `read`, or — when what it reads does not have the shape it expects —
-	 * that mismatch reported and `fallback` made of it.
-	 */
 	tolerant<T, F>(
 		read: () => T,
 		fallback: (mismatch: ProtocolMismatch) => F,

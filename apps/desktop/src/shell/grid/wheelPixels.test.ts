@@ -19,7 +19,7 @@ describe("which wheel events are a mouse's notches", () => {
     expect(isNotch({ deltaY: -0.5, deltaMode: 0, wheelDeltaY: 1.5 })).toBe(
       false,
     );
-    // Chromium's trackpad: wheelDeltaY is −3 × deltaY, a multiple of 120 or not.
+    // −3 × deltaY that is a multiple of 120 too.
     expect(isNotch({ deltaY: -40, deltaMode: 0, wheelDeltaY: 120 })).toBe(
       false,
     );

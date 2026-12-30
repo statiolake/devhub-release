@@ -1,8 +1,7 @@
 /**
- * What an escalation's thread draws from files — a screenshot, an SVG, a
- * diagram file — read the way a conversation reads its embeds (the same
- * readers, the same rules: absolute, a kind an embed draws) on this Mac, so
- * an escalation draws whether or not its Agents are still there.
+ * What an escalation's thread draws from files, read as a conversation reads
+ * its embeds (`embeds.ts`) but on this Mac, so an escalation draws whether or
+ * not its Agents are still there.
  */
 
 import { family, reads } from "./calls.js";

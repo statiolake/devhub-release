@@ -1,5 +1,3 @@
-/** What the document is told without asking (`pushes.ts`), and that a closed page is told nothing. */
-
 import { afterEach, describe, expect, it } from "vitest";
 import { WINDOW_CALLS } from "../../ipc/window.js";
 import { resetLifecycleForTests, shutdown } from "./lifecycle.js";

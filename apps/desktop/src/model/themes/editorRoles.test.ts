@@ -4,7 +4,6 @@ import { editorRoles, tokenColorFor, type EditorRoles } from "./editorRoles.js";
 import { builtinThemes, completeTheme } from "./theme.js";
 import { builtin } from "./catalog.testKit.js";
 
-/** The scopes whose colour is text: each reads on the ground. */
 const TEXT_SCOPES = [
   "keyword",
   "entity.name.function",
@@ -59,7 +58,6 @@ describe("the Editor's colours", () => {
     expect(scope(roles, "entity.name.type")).toBe(palette[3]);
     expect(scope(roles, "string.quoted.double")).toBe(palette[2]);
     expect(scope(roles, "constant.character.escape")).toBe(palette[6]);
-    // Numbers are orange, made between red and yellow.
     const hue = oklchOf(scope(roles, "constant.numeric")).h;
     expect(hue).toBeGreaterThan(oklchOf(palette[1] ?? "").h);
     expect(hue).toBeLessThan(oklchOf(palette[3] ?? "").h);

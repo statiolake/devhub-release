@@ -6,7 +6,7 @@ import { NO_OPEN_TASKS } from "../words/plan.js";
 import { workspaceHolding } from "../../../../model/workspaceHolding.js";
 import { parseIssueName } from "../../../../model/github.js";
 import { isWebUrl } from "../../../../model/outsideLinks.js";
-import { parseMarkedTaskId } from "../../../../model/orchestrationIds.js";
+import { parseMarkedTaskNumber } from "../../../../model/orchestrationNumbers.js";
 import type { TellPorts, TellClock, TellAnswer } from "../ports.js";
 import { tellReview } from "../words/workspace.js";
 import type { VerbTable, TellCall } from "../call.js";
@@ -73,13 +73,7 @@ function board(ports: Ports, clock: TellClock): TellAnswer {
 	};
 }
 
-/**
- * `status <task|item|agent>`: one subject's whole state now, as one call —
- * a task's status, links (as DevHub read them), agents and
- * questions; an item's state, assignment, lanes and pull request and the
- * tasks linking it; an agent's task, and its Workspace's facts as the
- * Sidebar's tooltip has them.
- */
+/** `status <task|item|agent>`: one subject's whole state now, as one call. */
 function subjectStatus(
 	ports: Ports,
 	clock: TellClock,
@@ -88,12 +82,11 @@ function subjectStatus(
 ): TellAnswer {
 	const now = clock.now();
 	const typed = ref.trim();
-	const task = parseMarkedTaskId(typed);
+	const task = parseMarkedTaskNumber(typed);
 	if (task !== undefined) {
 		const found = ports.orchestrator.board.status({
-			task,
+			task: call.task(task).id,
 		});
-		if (found === undefined) call.task(task);
 		return {
 			message: subjectText(found!, undefined, now),
 			data: subjectJson(found!, undefined),
@@ -103,9 +96,8 @@ function subjectStatus(
 	if (isItem) {
 		const found = ports.orchestrator.board.status({ item: ref });
 		if (found === undefined) {
-			// Say why here, with what GitHub polling says now: "see another
-			// command" left the person guessing whether the item is off the
-			// Projects or the Projects were never read.
+			// Whether the item is off the Projects or the Projects were never read, with
+			// what GitHub polling says now.
 			const github = ports.orchestratorRow.github();
 			const why =
 				github.assigned === undefined

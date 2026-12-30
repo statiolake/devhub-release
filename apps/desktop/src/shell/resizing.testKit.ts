@@ -1,14 +1,10 @@
-/** What a browser says of the sizes it laid out, as the test says it. */
-
 /**
  * A ResizeObserver whose callbacks the test runs, installed until
  * `restore`: jsdom lays nothing out, so "the browser laid this out at another
  * size" is the test's to say (`resized`).
  */
 export function fakeResizeObserver(): {
-  /** Every observer watching `target` is told it resized. */
   resized(target: Element): void;
-  /** Whether something watches `target` in `box`. */
   watches(target: Element, box?: ResizeObserverBoxOptions): boolean;
   restore(): void;
 } {

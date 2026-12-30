@@ -1,12 +1,9 @@
 /**
  * 横の質問 (`/btw`, `model/aside.ts`), drawn: a pane among the subagents'
- * (`SubagentPanes.tsx`), beside the conversation or filling its place, with
- * the questions and their answers and a field for the next one.
+ * (`SubagentPanes.tsx`; docs/agent-gui.md says how it is used).
  *
  * It is there while the person has it open. What they asked stays in the
- * conversation's state either way (`Transcript.asides`), and a line under the
- * composer (`asideRow`) leads back to it. A question an Agent asked opens
- * nothing: its line says it is there.
+ * conversation's state either way (`Transcript.asides`).
  */
 
 import { AskButton } from "../components/AskButton";
@@ -32,7 +29,6 @@ import type { SidePane } from "./subagentLayout";
 
 const ASIDE: DraftPart = { kind: "aside" };
 
-/** What the conversation does of a question asked on the side. */
 interface AsideActs {
   /** Absent: nobody is there to ask any more. */
   readonly ask: ((question: string) => Promise<void>) | undefined;
@@ -48,7 +44,6 @@ const TOOLS_WORD: Readonly<Record<AsideTools, string>> = {
   read: "読み取りのみ",
 };
 
-/** A question and its answer as they are quoted into the composer. */
 export function quotedAside(aside: Aside): string {
   const said =
     aside.outcome?.kind === "answered" ? `\n\n${aside.outcome.answer}` : "";
@@ -200,7 +195,7 @@ function Question({ aside }: { readonly aside: Aside }) {
   );
 }
 
-/** What stands under a question. Another key once it is there, so it arrives. */
+/** Another key once it is there, so it arrives. */
 function Answer({
   aside,
   waits,

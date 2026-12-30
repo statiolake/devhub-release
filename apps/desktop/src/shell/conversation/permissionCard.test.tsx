@@ -1,14 +1,13 @@
 // @vitest-environment jsdom
 
-/**
- * A permission request on the card: a known tool says what the call is for
- * and exactly what it acts on, an unknown one shows its input, and one
- * answer — the first — is the filled primary.
- */
-
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import { aPendingRequest } from "../../model/conversation.testKit";
-import { aWorkspaceId, aPageId, anAgentId } from "../../model/ids.testKit";
+import {
+  aWorkspaceId,
+  aPageId,
+  anAgentId,
+  aPaneId,
+} from "../../model/ids.testKit";
 import type { JsonObject } from "../../model/jsonValue";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -49,8 +48,6 @@ import { installQuestions } from "../window/questionHere";
 import { KeysHere } from "../model/keysByLine";
 import { RequestEyebrow } from "./RequestEyebrow";
 import { agentPane } from "./windowPane.testKit";
-
-/** The platform's `field:submit` chord: Command on the Mac, Control off it. */
 
 afterEach(cleanup);
 
@@ -214,7 +211,7 @@ describe("the answers", () => {
 
 describe("the keyboard after an answer", () => {
   const closed = (id: string): ConversationEvent => ({
-    type: "request-closed",
+    kind: "request-closed",
     request: requestId(id),
   });
   const cardOf = (id: string) =>
@@ -370,9 +367,11 @@ describe("the keyboard after an answer", () => {
     const agent: ChildIdentity = {
       kind: "page",
       workspaceId: aWorkspaceId("w"),
-      of: "agent",
-      page: anAgentId("1"),
-      pane: aPageId("1"),
+      paneId: aPaneId("1"),
+      page: {
+        id: aPageId("1"),
+        content: { kind: "agent", agentId: anAgentId("1") },
+      },
     };
     registerRegion(agent, container);
     try {

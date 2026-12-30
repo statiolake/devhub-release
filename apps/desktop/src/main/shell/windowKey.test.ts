@@ -1,5 +1,3 @@
-/** Each window's own page is told whether that window is the key one. */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WINDOW_KEY_CALLS } from "../../ipc/page.js";
 import { fakeOf } from "../../model/fake.testKit.js";

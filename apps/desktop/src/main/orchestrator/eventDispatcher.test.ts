@@ -1,5 +1,10 @@
+import {
+	anEscalationId,
+	aTaskId,
+	aTaskNumber,
+	anEscalationNumber,
+} from "../../model/ids.testKit.js";
 import { type AgentId } from "../../model/ids.js";
-import { escalationId, taskId } from "../../model/orchestrationIds.js";
 import { dispatcherIn } from "./events.fixture.js";
 import { describe, expect, it } from "vitest";
 import { answerAbout, eventLine, personMessages } from "./eventWords.js";
@@ -21,13 +26,14 @@ describe("the person's words", () => {
 			personMessages({
 				type: "person.answered",
 				task: TASK,
-				escalationId: escalationId(12),
+				escalationId: anEscalationId(12),
+				number: anEscalationNumber(12),
 				title: "本番DB",
 				agents: [AGENT],
 				answers: [{ text, option: "すすめてよい" }],
 			}),
 		).toEqual([
-			`!12 選択肢「すすめてよい」 補足「${text}」\n${answerAbout(TASK, escalationId(12), "本番DB")}`,
+			`!12 選択肢「すすめてよい」 補足「${text}」\n${answerAbout(TASK, anEscalationNumber(12), "本番DB")}`,
 		]);
 	});
 
@@ -36,14 +42,15 @@ describe("the person's words", () => {
 			personMessages({
 				type: "person.answered",
 				task: TASK,
-				escalationId: escalationId(12),
+				escalationId: anEscalationId(12),
+				number: anEscalationNumber(12),
 				title: "本番DBマイグレーション承認",
 				agents: [AGENT],
 				answers,
 			});
 		const about = answerAbout(
 			TASK,
-			escalationId(12),
+			anEscalationNumber(12),
 			"本番DBマイグレーション承認",
 		);
 		expect(answer([{ text: "すすめてよい", option: "すすめてよい" }])).toEqual([
@@ -62,13 +69,14 @@ describe("the person's words", () => {
 		dispatcher.dispatch({
 			type: "person.answered",
 			task: TASK,
-			escalationId: escalationId(3),
+			escalationId: anEscalationId(3),
+			number: anEscalationNumber(3),
 			title: "t",
 			agents: [],
 			answers: [{ text: "はい" }],
 		});
 		expect(sent).toEqual([
-			`!3 「はい」\n${answerAbout(TASK, escalationId(3), "t")}`,
+			`!3 「はい」\n${answerAbout(TASK, anEscalationNumber(3), "t")}`,
 		]);
 		expect(handed.map((one) => one.type)).toEqual(["person.answered"]);
 		// The line before it was dropped, not kept behind it: nothing waits.
@@ -86,19 +94,20 @@ describe("the person's words", () => {
 			dispatcher.dispatch({
 				type: "person.answered",
 				task: TASK,
-				escalationId: escalationId(3),
+				escalationId: anEscalationId(3),
+				number: anEscalationNumber(3),
 				title: "t",
 				agents: [],
 				answers: [{ text }],
 			});
 		dispatcher.dispatch({
 			type: "person.new_request",
-			task: { id: taskId(4), title: "依頼" },
+			task: { id: aTaskId(4), number: aTaskNumber(4), title: "依頼" },
 			text: "依頼",
 		});
 		expect(sent).toEqual([
-			`!3 「一つ目」\n${answerAbout(TASK, escalationId(3), "t")}`,
-			`!3 「二つ目」\n${answerAbout(TASK, escalationId(3), "t")}`,
+			`!3 「一つ目」\n${answerAbout(TASK, anEscalationNumber(3), "t")}`,
+			`!3 「二つ目」\n${answerAbout(TASK, anEscalationNumber(3), "t")}`,
 			expect.stringMatching(/^%4 マスターからの依頼 .*\n依頼$/u),
 		]);
 		dispatcher.resume();
@@ -166,9 +175,7 @@ describe("the dispatcher", () => {
 		expect(sent[0]).not.toContain("timer.elapsed");
 	});
 
-	// A pending line past a cap was once spliced out and marked `overflow`:
-	// lost for good (a worker's screening line among them). With no queue
-	// there is no cap to fall past: a burst goes whole, each its own.
+	// A burst goes whole, each line its own.
 	it("sends a burst whole, each line its own delivery: no cap, nothing left for a next look", () => {
 		const { dispatcher, sent } = world();
 		for (let index = 0; index < 25; index += 1)
@@ -277,17 +284,15 @@ describe("nothing waits", () => {
 	const answer = (text: string): OrchestratorEvent => ({
 		type: "person.answered",
 		task: TASK,
-		escalationId: escalationId(3),
+		escalationId: anEscalationId(3),
+		number: anEscalationNumber(3),
 		title: "t",
 		agents: [],
 		answers: [{ text }],
 	});
 
-	// The person's answers once waited here for an orchestrator to start, a
-	// double of the task's `escalationAnswers` that the loop gives a leader
-	// turn once one runs (`turn`). Nothing waits here now: with nobody to
-	// tell, every line is dropped, the person's too, and one starting later
-	// is sent nothing of it.
+	// The loop gives a leader turn the person's answers once one runs (`turn`);
+	// nothing waits here.
 	it("with no orchestrator: every line is dropped, an answer too, and one running later gets none of it", () => {
 		const running: { id?: AgentId } = {};
 		const { dispatcher, sent } = world({ orchestrator: () => running.id });
@@ -300,7 +305,7 @@ describe("nothing waits", () => {
 		// The loop's turn is what gives the answer, once one runs.
 		expect(dispatcher.turn(answer("一つ目"))).toBe(true);
 		expect(sent).toEqual([
-			`!3 「一つ目」\n${answerAbout(TASK, escalationId(3), "t")}`,
+			`!3 「一つ目」\n${answerAbout(TASK, anEscalationNumber(3), "t")}`,
 		]);
 	});
 });
@@ -448,7 +453,8 @@ describe("the router's own deliveries", () => {
 		dispatcher.dispatch({
 			type: "person.answered",
 			task: TASK,
-			escalationId: escalationId(3),
+			escalationId: anEscalationId(3),
+			number: anEscalationNumber(3),
 			title: "q",
 			agents: [],
 			answers: [{ text: "はい" }],

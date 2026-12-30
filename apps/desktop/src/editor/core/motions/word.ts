@@ -1,25 +1,21 @@
 /**
- * Word motions (`:help word-motions`): `w W b B e E ge gE`, ported from Vim's
- * `fwd_word`, `bck_word`, `end_word` and `bckend_word` (`textobject.c`), so
- * the odd places agree: an empty line is a word, `w` stops on the last
- * character of the buffer, and after an operator `w` stops at the end of the
- * line (`dw` on the last word of a line leaves the line break) and `cw` is
- * `ce`. The classes are by script (`charClassAt`): a word ends where the
- * script changes. `W B E gE` use whitespace-delimited WORDs.
+ * Word motions (`:help word-motions`), ported from Vim's `fwd_word`,
+ * `bck_word`, `end_word` and `bckend_word` (`textobject.c`), so the odd places
+ * agree.
  *
- * A count that runs out part-way moves as far as it went and fails, as
- * Vim's beeps with the cursor moved (`5w` two words from the end: a
- * `partial` result). After `w W e E` Vim lets the operator go on to where
- * it stopped (`dw` on the last character of the buffer deletes it); after
- * `b B ge gE` the beep cancels it. A motion that did not move at all fails.
+ * A count that runs out part-way moves as far as it went and fails, as Vim's
+ * beeps with the cursor moved (`5w` two words from the end: a `partial`
+ * result). After `w W e E` Vim lets the operator go on to where it stopped
+ * (`dw` on the last character of the buffer deletes it); after `b B ge gE` the
+ * beep cancels it. A motion that did not move at all fails.
  */
 
 import type { MotionResult } from "../context";
 import { defineMotion } from "../registry";
 import { charClassAt, isBlank, lastGraphemeStart } from "../text";
-import { dec, inc, type At } from "../textWalk";
+import { dec, inc, type At, posOf } from "../textWalk";
 import type { Lines } from "../buffer";
-import type { Cursor, Pos, Charwise } from "../types";
+import { posEquals, type Cursor, type Pos, type Charwise } from "../types";
 
 /** Vim's cursor in a buffer: `col` is a 0-based offset and may be the line's end (Vim's NUL). */
 class Walker implements At {
@@ -40,10 +36,9 @@ class Walker implements At {
   }
 
   get pos(): Pos {
-    return { lineNumber: this.line, column: this.col + 1 };
+    return posOf(this);
   }
 
-  /** On an empty line. */
   get empty(): boolean {
     return this.col === 0 && this.text.length === 0;
   }
@@ -53,7 +48,7 @@ class Walker implements At {
     return charClassAt(this.text, this.col, this.big);
   }
 
-  /** The tab or space under the cursor (`VIM_ISWHITE`). */
+  /** `VIM_ISWHITE`. */
   get white(): boolean {
     return isBlank(this.text[this.col]);
   }
@@ -66,7 +61,7 @@ class Walker implements At {
     return dec(this.lines, this);
   }
 
-  /** Move over the characters of class `cls`; whether the buffer's edge stopped it. */
+  /** Answers whether the buffer's edge stopped it. */
   skip(cls: number, forward: boolean): boolean {
     while (this.cls() === cls) {
       if ((forward ? this.inc() : this.dec()) === -1) return true;
@@ -156,7 +151,7 @@ function backwardEnd(w: Walker, count: number): boolean {
   return true;
 }
 
-/** Where a walk that stopped at `w` leaves an operator or a move, or `undefined` for a failure. */
+/** `ok`: the walk did not run out. `undefined` for a failure. */
 function result(
   ctx: { readonly operator: string | undefined },
   from: Pos,
@@ -166,8 +161,7 @@ function result(
   operatorGoesOn: boolean,
 ): Pos | MotionResult | undefined {
   let pos = w.pos;
-  const moved =
-    pos.lineNumber !== from.lineNumber || pos.column !== from.column;
+  const moved = !posEquals(pos, from);
   const goesOn = ctx.operator !== undefined && operatorGoesOn;
   // An operator has what there is, though it be nothing (`cw` on an empty last line inserts).
   if (!ok && !moved && !goesOn) return undefined;

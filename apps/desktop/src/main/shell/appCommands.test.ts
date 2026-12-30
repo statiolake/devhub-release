@@ -1,25 +1,12 @@
-/**
- * DevHub's commands about itself (`appCommands.ts`): where each ends, and
- * what the person is told when it could not.
- */
-
 import { hushed } from "../../model/console.testKit.js";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import {
-	afterAll,
-	afterEach,
-	beforeEach,
-	describe,
-	expect,
-	it,
-	vi,
-} from "vitest";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Refusal } from "../../model/refusal.js";
 import { mainLogPath } from "../diagnostics/mainLog.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const openPath = vi.fn<(path: string) => Promise<string>>();
 vi.mock("../electron.js", () => ({
@@ -48,10 +35,9 @@ vi.mock("./settingsWindow.js", async (original) => ({
 
 const { AppCommands } = await import("./appCommands.js");
 
-const DATA = mkdtempSync(join(tmpdir(), "dh-app-commands-"));
+const DATA = makeTempDir("dh-app-commands-");
 mkdirSync(dirname(mainLogPath(DATA)), { recursive: true });
 writeFileSync(mainLogPath(DATA), "");
-afterAll(() => rmSync(DATA, { recursive: true, force: true }));
 let said: BoardNotice[];
 /** How many of them were an answer, for which the main window comes forward. */
 let answered: number;

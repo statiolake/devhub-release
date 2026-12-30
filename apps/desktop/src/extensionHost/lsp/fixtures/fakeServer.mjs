@@ -52,7 +52,7 @@ const texts = new Map();
 const versions = new Map();
 const slow = new Map();
 const waiting = new Map();
-/** The renames answered at their document's next change, by its URI. */
+/** By the document's URI: answered at its next change. */
 const renaming = new Map();
 
 function send(message) {
@@ -88,7 +88,6 @@ function diagnose(uri, version) {
   });
 }
 
-/** Answers `initialize`, once it may (FAKE_INITIALIZE_WAITS_FOR). */
 function initialize(message) {
   const waitsFor = process.env.FAKE_INITIALIZE_WAITS_FOR;
   if (waitsFor !== undefined && !existsSync(waitsFor)) {
@@ -152,7 +151,7 @@ function handle(message) {
       initialize(message);
       return;
     case "initialized":
-      // A log line, as servers send them at their start: the trace's alone.
+      // As servers send at their start.
       send({
         method: "window/logMessage",
         params: {
@@ -239,7 +238,6 @@ function handle(message) {
       });
       return;
     case "textDocument/signatureHelp":
-      // The second argument active after a comma (the trigger says which).
       send({
         id,
         result: {
@@ -270,7 +268,6 @@ function handle(message) {
       });
       return;
     case "textDocument/completion": {
-      // The word before the position replaced, as a server's textEdit.
       const { line, character } = params.position;
       const text = (texts.get(params.textDocument.uri) ?? "").split("\n")[line];
       let start = character;

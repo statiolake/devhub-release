@@ -1,15 +1,8 @@
-/**
- * The quoting contract every remote command line is built on. Every one of
- * these is a case somebody has shipped a bug for: a branch named
- * `fix/it's-broken`, a path under `~/My Documents`, a commit message with a
- * `$USER` in it that a shell was delighted to expand.
- */
-
 import { execFile } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { readableShellWord, shellQuote, shellQuoteArgv } from "./shellQuote.js";
 
-/** What `/bin/sh` actually makes of a quoted argv. The only real assertion. */
+/** What `/bin/sh` actually makes of a quoted argv: the only real assertion. */
 function shellArgv(line: string): Promise<string[]> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -53,9 +46,6 @@ describe("shellQuote", () => {
   }
 
   it("makes the empty string a word rather than nothing", () => {
-    // The case a "quote it if it looks dangerous" rule always gets wrong:
-    // unquoted, an empty argument disappears from the command line, and
-    // `-m ''` becomes `-m` with the next word as the message.
     expect(shellQuote("")).toBe("''");
   });
 });

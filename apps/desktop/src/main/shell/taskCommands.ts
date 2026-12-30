@@ -1,7 +1,4 @@
-/**
- * What DevHub runs for a task on the machine its Agent is on: git, in its
- * folder. It is one of the ports the Orchestrator is made with (`OrchestratorServicePorts`).
- */
+/** What DevHub runs for a task on the machine its Agent is on. */
 
 import type { OrchestratorServicePorts } from "../orchestrator/orchestratorService.js";
 import { runtimeById } from "../runtime/registry.js";
@@ -19,8 +16,6 @@ export function taskCommands(
 	ports: TaskCommandsPorts,
 ): Pick<OrchestratorServicePorts, "branchHeads"> {
 	return {
-		// Branches' heads, read with git in the folder of the agent the
-		// task names (or not at all).
 		branchHeads: async (taskId, branches) => {
 			const { orchestrator, tasks } = ports.services;
 			const agent =

@@ -10,9 +10,8 @@ import {
 import { siteOf } from "./site.js";
 
 /**
- * The sheet's rows: each site once, with its cookies (by `host_key`) and
- * saved passwords (by the host of the origin they are for) counted, by name;
- * and each password that would replace DevHub's, after its site.
+ * Each password that would replace DevHub's is a row of its own, after its
+ * site's.
  */
 export function cookieSiteRows(
   cookieHosts: Iterable<string>,
@@ -44,6 +43,5 @@ export function cookieSiteRows(
       replaces: login,
     }),
   );
-  // Stable: a site before what is replaced on it.
   return [...sites, ...replacing].sort((a, b) => byCodeUnit(a.site, b.site));
 }

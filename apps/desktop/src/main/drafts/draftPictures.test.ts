@@ -1,6 +1,4 @@
-/** The pictures attached to what was not sent: kept with it, and gone with it. */
-
-import { anAgentId } from "../../model/ids.testKit.js";
+import { aNumberedAgentId } from "../../model/ids.testKit.js";
 import { sessionId } from "../../model/ids.js";
 import {
 	existsSync,
@@ -14,39 +12,38 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pendingId, type SentImage } from "../../model/conversation.js";
 import type { DraftFor } from "../../model/draft.js";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
+import { draftOwners } from "./draftOwners.testKit.js";
 import { DraftPictures, PICTURES_KEPT } from "./draftPictures.js";
 import { CLOSED_DRAFTS_KEPT, Drafts } from "./drafts.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
+
+const [A1, A2] = [aNumberedAgentId(1), aNumberedAgentId(2)];
 
 let folder: string;
 let agents: Set<string>;
 const session = { cli: "claude", session: sessionId("s-1") } as const;
 let sessions: Map<string, typeof session>;
-const one: DraftFor = { kind: "agent", agentId: anAgentId("agent-1") };
-const two: DraftFor = { kind: "agent", agentId: anAgentId("agent-2") };
+const one: DraftFor = { kind: "agent", agentId: A1 };
+const two: DraftFor = { kind: "agent", agentId: A2 };
 
 beforeEach(() => {
-	folder = makeScratchDir("draft-pictures");
-	agents = new Set(["agent-1", "agent-2"]);
-	sessions = new Map([["agent-1", session]]);
+	folder = makeTempDir("draft-pictures-");
+	agents = new Set([A1, A2]);
+	sessions = new Map([[A1, session]]);
 });
 afterEach(() => {
 	vi.restoreAllMocks();
-	removeScratchDir(folder);
 });
 
 const started = () =>
-	Drafts.load(folder, {
-		agents: () => agents,
-		workspaces: () => new Set<string>(),
-		sessionOf: (agentId) => sessions.get(agentId),
-		startedOn: () => new Map(),
-		holds: () => false,
-		places: () => new Map(),
-	}).drafts;
+	Drafts.load(
+		folder,
+		draftOwners({
+			agents: () => agents,
+			workspaces: () => new Set<string>(),
+			sessionOf: (agentId) => sessions.get(agentId),
+		}),
+	).drafts;
 const picture = (shows: string): SentImage => ({
 	mediaType: "image/png",
 	source: { kind: "data", base64: Buffer.from(shows).toString("base64") },
@@ -57,7 +54,7 @@ const pictures = join("unsent-pictures");
 const files = () =>
 	existsSync(join(folder, pictures)) ? readdirSync(join(folder, pictures)) : [];
 const close = (drafts: Drafts) => {
-	agents.delete("agent-1");
+	agents.delete(A1);
 	drafts.follow();
 };
 
@@ -67,7 +64,7 @@ describe("a draft's pictures", () => {
 		drafts.set(one, "look");
 		expect(drafts.addPicture(one, given("a"))).toBeUndefined();
 		expect(drafts.addPicture(one, given("b"))).toBeUndefined();
-		// Its answer was lost: said again, it is the same one.
+		// Its answer was lost, so it is said again.
 		expect(drafts.addPicture(one, given("a"))).toBeUndefined();
 		expect(await started().picturesForPage(one)).toEqual([
 			given("a"),
@@ -100,12 +97,10 @@ describe("a draft's pictures", () => {
 		drafts.addPicture(one, given("a"));
 		const had = drafts.begin(one, "f1", "and this");
 		drafts.addPicture(one, given("b"));
-		// On disk before it is answered: both, in that order.
 		const again = started();
 		expect(again.get(one)).toBe("look\n\nand this");
 		expect(again.pictureIds(one)).toEqual(["a", "b"]);
 		expect(await had).toBe("look");
-		// Taken away again, what was typed takes nothing of the old with it.
 		await drafts.begin(one, "f1", "");
 		expect(started().get(one)).toBe("look");
 		expect(started().pictureIds(one)).toEqual(["a", "b"]);
@@ -121,7 +116,7 @@ describe("a draft's pictures", () => {
 			words: "",
 		});
 		expect(drafts.pictureIds(one)).toEqual(["b"]);
-		// DevHub ended here: both are in the draft again.
+		// As if DevHub ended here.
 		expect(started().pictureIds(one)).toEqual(["a", "b"]);
 		drafts.notKept(one, pendingId("m-1"));
 		expect(drafts.pictureIds(one)).toEqual(["a", "b"]);
@@ -146,7 +141,7 @@ describe("a draft's pictures", () => {
 		// Read by its page as it was closed.
 		expect(drafts.addPicture(one, given("late"))).toBeUndefined();
 		drafts.addPicture(two, given("b"));
-		expect(drafts.reopened(anAgentId("agent-2"), session)).toEqual({
+		expect(drafts.reopened(A2, session)).toEqual({
 			words: "",
 			pictures: [given("a"), given("late")],
 		});
@@ -186,8 +181,8 @@ describe("a draft's pictures", () => {
 		drafts.conversationGone(session);
 		expect(files()).toEqual([]);
 		for (let at = 0; at <= CLOSED_DRAFTS_KEPT; at += 1) {
-			agents = new Set(["agent-1"]);
-			sessions.set("agent-1", {
+			agents = new Set([A1]);
+			sessions.set(A1, {
 				cli: "claude",
 				session: sessionId(`n-${String(at)}`),
 			});
@@ -225,7 +220,6 @@ describe("a draft's pictures", () => {
 		const full = [{ ...kept, file: "0".repeat(64), bytes: PICTURES_KEPT }];
 		expect(store.keep("b", picture("b"), full)).toContain("200 MB");
 		expect(files()).toEqual([kept.file]);
-		// The same picture again takes no more.
 		expect(store.keep("c", picture("a"), [kept])).toMatchObject({
 			file: kept.file,
 		});

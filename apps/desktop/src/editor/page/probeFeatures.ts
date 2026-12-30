@@ -1,28 +1,24 @@
 /**
  * The probe's half of what `docs/language-servers.md` ("Completion: Monaco's
- * widget") says holds of Monaco's features: its suggest widget, inline completions,
- * markers and semantic tokens, each fed by a fake provider and driven only
- * by `editor.trigger` commands, as the diagnostics, the semantic tokens and the ghost text drive them.
+ * widget") says holds of Monaco's features, each fed by a fake provider and
+ * driven only by `editor.trigger` commands.
  *
  * A command runs inside an engine call (`EditorController.run`), as a key's
- * handler would run it, so a change it makes is not counted as one outside
- * the engine; the mouse's are. Each fake is one at a time: setting it again
- * replaces it, and `featuresOff` removes them all.
+ * handler would run it, so a change it makes is not counted as one outside the
+ * engine; the mouse's are.
  */
 
 import { markerSeverity } from "./markers";
 import { monaco, suggestInternals } from "../monaco/load";
 import type { EditorController } from "./controller";
 
-/** One completion item, as a test gives it. */
 export interface FakeItem {
   readonly label: string;
-  /** What is inserted, when it is not the label. */
+  /** Absent: the label is inserted. */
   readonly insertText?: string;
   readonly detail?: string;
 }
 
-/** The legend the fake semantic tokens provider answers in. */
 const LEGEND: monaco.languages.SemanticTokensLegend = {
   tokenTypes: ["function", "type", "variable", "keyword"],
   tokenModifiers: [],
@@ -40,7 +36,7 @@ export function featuresProbe(c: EditorController) {
     m().floats.querySelector<HTMLElement>(".editor-widget.suggest-widget");
 
   return {
-    /** A completion provider for every language: `items`, each replacing the word before the cursor. */
+    /** For every language; each item replaces the word before the cursor. */
     fakeCompletions: (items: readonly FakeItem[]) => {
       replace(
         "completions",
@@ -66,7 +62,7 @@ export function featuresProbe(c: EditorController) {
         }),
       );
     },
-    /** An inline completions provider for every language: `text` after the cursor. */
+    /** For every language, after the cursor. */
     fakeInline: (text: string) => {
       replace(
         "inline",
@@ -88,10 +84,7 @@ export function featuresProbe(c: EditorController) {
         }),
       );
     },
-    /**
-     * A full-document semantic tokens provider for every language: each
-     * `[line, column, length, type]` (one-based, a `LEGEND` type name).
-     */
+    /** Each `[line, column, length, type]`, from 1, `type` a `LEGEND` name. */
     fakeSemanticTokens: (
       tokens: readonly (readonly [number, number, number, string])[],
     ) => {
@@ -121,7 +114,7 @@ export function featuresProbe(c: EditorController) {
         }),
       );
     },
-    /** Markers on the current buffer: `[line, start column, end column, severity]`. */
+    /** Each `[line, start column, end column, severity]`. */
     fakeMarkers: (
       markers: readonly (readonly [
         number,
@@ -143,7 +136,6 @@ export function featuresProbe(c: EditorController) {
         })),
       );
     },
-    /** Every fake gone, the markers cleared, the widget and the ghost text hidden. */
     featuresOff: () => {
       for (const name of [...fakes.keys()]) replace(name);
       for (const model of monaco.editor.getModels()) {
@@ -155,7 +147,6 @@ export function featuresProbe(c: EditorController) {
         now.editor.trigger("devhub", "editor.action.inlineSuggest.hide", null);
       });
     },
-    /** One of Monaco's commands on the current window's editor, inside an engine call. */
     command: (id: string, payload?: unknown) => {
       const now = m();
       c.run(now, () => {
@@ -163,9 +154,9 @@ export function featuresProbe(c: EditorController) {
       });
     },
     /**
-     * Accept the suggest widget's focused item as `acceptSelectedSuggestion`
-     * does, but without its undo stops (`_insertSuggestion`'s flags), inside
-     * an engine call: the way that keeps an insert one undo step.
+     * As `acceptSelectedSuggestion` accepts, but without its undo stops
+     * (`_insertSuggestion`'s flags), inside an engine call: an insert stays one
+     * undo step.
      */
     acceptWithoutUndoStops: () => {
       const now = m();
@@ -176,7 +167,6 @@ export function featuresProbe(c: EditorController) {
         suggest.insert(focused);
       });
     },
-    /** The suggest widget as drawn: shown, its rows' labels, the focused one, its look. */
     suggest: () => {
       const el = suggestWidget();
       const shown = el?.classList.contains("visible") ?? false;
@@ -199,9 +189,8 @@ export function featuresProbe(c: EditorController) {
         focused: label(focused),
         background: el ? getComputedStyle(el).backgroundColor : null,
         /**
-         * The float's edge is its elevation: no line, the shadow. The line
-         * drawn: a transparent border is its `--space-1` padding (`padMenu`),
-         * no line.
+         * The float's edge is its shadow: a transparent border is its padding
+         * (`padMenu`), and no line.
          */
         edge: el
           ? getComputedStyle(el).borderTopColor === "rgba(0, 0, 0, 0)"
@@ -211,7 +200,6 @@ export function featuresProbe(c: EditorController) {
         shadow: el ? getComputedStyle(el).boxShadow : null,
         selected: focused ? getComputedStyle(focused).backgroundColor : null,
         cursor: focused ? getComputedStyle(focused).cursor : null,
-        /** The focused row's detail, when it is drawn. */
         detail: (() => {
           const el = focused?.querySelector<HTMLElement>(".details-label");
           return el && getComputedStyle(el).display !== "none"
@@ -233,14 +221,12 @@ export function featuresProbe(c: EditorController) {
         rect: box
           ? { x: box.x, y: box.y, width: box.width, height: box.height }
           : null,
-        /** A row's middle, for a click. */
         rowPoint: (() => {
           const r = rows[1]?.getBoundingClientRect();
           return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
         })(),
       };
     },
-    /** The ghost text drawn in the current window: its text, and how (italic, the tokens' colours at an opacity). */
     ghost: () => {
       const parts = [
         ...m().host.querySelectorAll<HTMLElement>(
@@ -255,7 +241,6 @@ export function featuresProbe(c: EditorController) {
           parts[0]?.classList.contains("syntax-highlighted") ?? false,
       };
     },
-    /** The squiggles drawn: each one's class and the colour in its image. */
     squiggles: () =>
       [
         ...m().host.querySelectorAll<HTMLElement>(
@@ -270,7 +255,6 @@ export function featuresProbe(c: EditorController) {
             /(?:fill|stroke)='(#[0-9a-fA-F]{6,8})'/u.exec(image)?.[1] ?? image,
         };
       }),
-    /** The colour of the span drawing `text` on line `n` of the current window. */
     tokenColor: (n: number, text: string) => {
       const editor = m().editor;
       const top = editor.getTopForLineNumber(n) - editor.getScrollTop();

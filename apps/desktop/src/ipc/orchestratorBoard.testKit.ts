@@ -3,6 +3,8 @@
  * group of them: 回答待ち; held (待機, 未読); the rest, moving.
  */
 
+import { gateRef } from "../model/plan.js";
+import { aNode, markOf, numberOf } from "../model/ids.testKit.js";
 import type { TroubleWire } from "./orchestratorBoard.js";
 import type { TaskAgentWire } from "./orchestratorBoard.js";
 import type { PlanNodeWire } from "./orchestratorBoard.js";
@@ -23,7 +25,6 @@ const groupOf = (task: TaskWire): TaskGroup => {
 	}
 };
 
-/** The tasks of `board` in `group`, in its order. */
 export function tasksIn(
 	board: { readonly tasks: readonly TaskWire[] },
 	group: TaskGroup,
@@ -31,7 +32,6 @@ export function tasksIn(
 	return board.tasks.filter((task) => groupOf(task) === group);
 }
 
-/** The tasks of `board` with those of each group named replaced. */
 export function regrouped(
 	board: { readonly tasks: readonly TaskWire[] },
 	groups: Partial<Record<TaskGroup, readonly TaskWire[]>>,
@@ -41,7 +41,6 @@ export function regrouped(
 	);
 }
 
-/** `board` with `tasks` the ones that wait for the person's answer. */
 export const withQuestions = <
 	Board extends { readonly tasks: readonly TaskWire[] },
 >(
@@ -49,10 +48,10 @@ export const withQuestions = <
 	tasks: readonly TaskWire[],
 ): Board => ({ ...board, tasks: regrouped(board, { answer: tasks }) });
 
-/** A whole `TaskWire`: a test names what its case is about. */
 export const aTaskWire = (
 	over: Pick<TaskWire, "id"> & Partial<TaskWire>,
 ): TaskWire => ({
+	number: numberOf(over.id),
 	state: { kind: "waiting", on: { kind: "closing" } },
 	plan: { after: [], before: [] },
 	agents: [],
@@ -64,11 +63,11 @@ export const aTaskWire = (
 	...over,
 });
 
-/** A whole `GateWire`: a test names what its case is about. */
 export const aGateWire = (
 	over: Pick<GateWire, "id"> & Partial<GateWire>,
 ): GateWire => ({
-	ref: "g3",
+	ref: gateRef(over.id),
+	number: numberOf(over.id),
 	state: "open",
 	conditions: [{ words: "external 'Bob'", short: "Bob", full: "Bob" }],
 	by: "upstream maintainer",
@@ -77,19 +76,17 @@ export const aGateWire = (
 	...over,
 });
 
-/** A whole `PlanNodeWire`: a test names what its case is about. */
 export const aPlanNodeWire = (
 	over: Partial<PlanNodeWire> = {},
 ): PlanNodeWire => ({
-	ref: "g1",
-	kind: "gate",
+	ref: aNode("g1"),
+	mark: markOf(over.ref ?? aNode("g1")),
 	satisfied: false,
 	short: "#9",
 	words: "gate=1",
 	...over,
 });
 
-/** A whole `TaskAgentWire`: a test names what its case is about. */
 export const aTaskAgentWire = (
 	over: Pick<TaskAgentWire, "agentId"> & Partial<TaskAgentWire>,
 ): TaskAgentWire => ({
@@ -99,10 +96,10 @@ export const aTaskAgentWire = (
 	...over,
 });
 
-/** A whole `TroubleWire`: a test names what its case is about. */
 export const aTroubleWire = (
 	over: Pick<TroubleWire, "id"> & Partial<TroubleWire>,
 ): TroubleWire => ({
+	number: numberOf(over.id),
 	blocking: true,
 	title: "不具合",
 	markdown: "x",

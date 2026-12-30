@@ -10,13 +10,11 @@ import type { KeymapMode } from "./parser";
 /** The entries a line or a menu runs by name. */
 export type NamedEntryKind = "action" | "alias";
 
-/** An entry by its kind and id, which name one at most. */
 export interface EntryRef {
   readonly kind: string;
   readonly id: string;
 }
 
-/** One a line or a menu runs. */
 export interface NamedEntryRef extends EntryRef {
   readonly kind: NamedEntryKind;
 }
@@ -29,7 +27,7 @@ export function entryName(entry: EntryRef): string {
   return `${entry.kind}:${entry.id}`;
 }
 
-/** The action or alias a text starts with the name of (`entryName`), and what comes after it. */
+/** The action or alias a text starts with the name of (`entryName`). */
 export function readActionName(
   text: string,
 ): (NamedEntryRef & { readonly rest: string }) | undefined {
@@ -41,12 +39,10 @@ export function readActionName(
 
 /**
  * One of an entry's keys: a row of the one table (`model/keybindings.ts`
- * `KeybindingSpec`) without its command, which is the entry. Keys alone
- * are its keys in every mode of the entry's, on every platform; `on` names
- * the platforms they are for (`appliesOn`, the test of a person's row
- * too): `<D-v>` on the Mac, `<C-v>` on Windows and Linux; `in`, the modes
- * of the entry's they are in (a mode it has not throws): the Mac's `<D-s>`
- * writes in visual mode, where normal mode's opens the last picker.
+ * `KeybindingSpec`) without its command, which is the entry. Keys alone are its
+ * keys in every mode of the entry's, on every platform; `on` names the
+ * platforms they are for (`appliesOn`, the test of a person's row too); `in`,
+ * the modes of the entry's they are in (a mode it has not throws).
  */
 export type EntryKey =
   | string
@@ -56,22 +52,18 @@ export type EntryKey =
       readonly in?: readonly KeymapMode[];
     };
 
-/** A key of the Mac's alone (a chord of Command's). */
 export function onMac(keys: string): EntryKey {
   return { keys, on: ["mac"] };
 }
 
-/** A key of Windows' and Linux's (a chord of Control's, where the Mac has Command's). */
 export function offMac(keys: string): EntryKey {
   return { keys, on: OFF_MAC };
 }
 
-/** An entry's key as notation, whatever platforms it is for. */
 export function keyNotation(key: EntryKey): string {
   return typeof key === "string" ? key : key.keys;
 }
 
-/** Whether no key is bound to `entry`. */
 export function isKeyless(entry: Entry): entry is KeylessEntry {
   return (
     entry.kind === "ex" || entry.kind === "option" || entry.kind === "hook"

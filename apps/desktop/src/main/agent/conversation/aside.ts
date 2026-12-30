@@ -1,10 +1,7 @@
 /**
- * How a side question (`model/aside.ts`) is answered: what the one that
- * answers is told, how long it may take, and what the conversation is handed
- * to have a session of DevHub's own answer (`AsidePorts`).
- *
- * `AsideQueue` has them answered, one at a time, and is the only place that
- * knows there are two ways (`AsideWay`).
+ * What the one that answers a side question is told (`model/aside.ts`), and
+ * what the conversation is handed to have a session of DevHub's own answer
+ * (`AsidePorts`).
  */
 
 import type { SessionId } from "../../../model/ids.js";
@@ -32,25 +29,32 @@ export const ASK_ASIDE_AGAIN = `もう一度聞くか、${ASK_IN_THE_CONVERSATIO
 
 export const ASIDE_TIMED_OUT = `${timeLength(ASIDE_TIMEOUT_MS)}待っても答えが返らなかったため、待つのをやめました。${ASK_ASIDE_AGAIN}`;
 
-/** An Agent whose CLI has no way to answer one. */
+const NO_ASIDES = `このエージェントは${ASIDES_NAME}に対応していません`;
+
 export const ASIDE_UNSUPPORTED: Reason = {
-	message: `このエージェントは${ASIDES_NAME}に対応していません（ACP の session/fork を持たないため、会話を分岐できません）。${ASK_IN_THE_CONVERSATION}`,
-	shown: `このエージェントは${ASIDES_NAME}に対応していません。${ASK_IN_THE_CONVERSATION}`,
+	message: `${NO_ASIDES}（ACP の session/fork を持たないため、会話を分岐できません）。${ASK_IN_THE_CONVERSATION}`,
+	shown: `${NO_ASIDES}。${ASK_IN_THE_CONVERSATION}`,
 };
 
-/** Nothing said yet, so there is no conversation to answer from. */
 export const ASIDE_NOTHING_YET = `まだ会話がないため、${ASIDES_NAME}に答えられません。最初のメッセージを送ってから聞いてください。`;
 
 /** For who waits for an answer the person took away (`AgentConversation.clearAsides`). */
 export const ASIDE_TAKEN_AWAY = `答えが届く前に、${ASIDES_NAME}の履歴が消されました。必要なら${ASK_IT_AGAIN}`;
 
-/** An answer that would have needed a tool. */
-export const ASIDE_NEEDS_TOOLS = `この質問に答えるにはツールが要りますが、${ASIDES_NAME}ではツールを使えません。${ASK_IN_THE_CONVERSATION}`;
+/** What the model that answers one is told of a tool it calls, and the person of an answer that needed one. */
+export const ASIDES_USE_NO_TOOLS = `${ASIDES_NAME}ではツールを使えません。`;
 
-/** An answer of no words. */
+export const ASIDE_NEEDS_TOOLS = `この質問に答えるにはツールが要りますが、${ASIDES_USE_NO_TOOLS}${ASK_IN_THE_CONVERSATION}`;
+
 export const ASIDE_EMPTY = `空の答えが返りました。${ASK_ASIDE_AGAIN}`;
 
-/** Why `cli` gave no answer, by what it said. */
+export function asideAnswered(words: string): AsideOutcome {
+	const answer = words.trim();
+	return answer === ""
+		? { kind: "failed", reason: ASIDE_EMPTY }
+		: { kind: "answered", answer };
+}
+
 export const asideFailed = (cli: string, said: string): string =>
 	`${cli} が${ASIDES_NAME}に答えられませんでした${saidBy(cli, said)}。${ASK_ASIDE_AGAIN}`;
 
@@ -61,7 +65,6 @@ export interface AsideFork {
 	/** What the Agent's session runs on now; undefined: what its profile says. */
 	readonly model: string | undefined;
 	readonly effort: string | undefined;
-	/** Its one message (`asideMessage`). */
 	readonly message: string;
 }
 
@@ -85,9 +88,8 @@ export interface SessionForkPorts {
 	readonly runtime: Runtime;
 	readonly cwd: string;
 	/**
-	 * The CLI as the Agent's own would be started again now, but off `session`
-	 * and with `args` of its arguments. `ended` is to be told what the process
-	 * came to, however it ended.
+	 * The CLI as the Agent's own would be started again now, but off `session` and
+	 * with `args` of its arguments.
 	 */
 	composed(
 		session: SessionId,
@@ -115,10 +117,6 @@ const TOOLS: Readonly<Record<AsideTools, string>> = {
 	read: "ファイルを読んで調べることはできるが、何も変更しない。変更しないと答えられないなら、そう答える。",
 };
 
-/**
- * What sets a side question apart from the conversation above it: that is
- * there to be read, not to be gone on with. The Agent at work never sees it.
- */
 export function asideBoundary(tools: AsideTools): string {
 	return [
 		`ここから先は、上の会話とは別の「${ASIDES_NAME}」です。`,
@@ -128,7 +126,6 @@ export function asideBoundary(tools: AsideTools): string {
 	].join("\n");
 }
 
-/** The questions and answers before this one, as text; undefined for none. */
 export function asideHistory(
 	history: readonly AsidePair[],
 ): string | undefined {
@@ -142,7 +139,6 @@ export function asideHistory(
 			].join("\n\n");
 }
 
-/** A question as one message: the boundary, the questions before it, and it. */
 export function asideMessage(
 	question: string,
 	history: readonly AsidePair[],

@@ -1,7 +1,3 @@
-/**
- * What can be launched in a workspace: a collection of profiles.
- */
-
 import { PROFILE_LIST } from "../model/configTables/orchestrator";
 import type { SettingsRuntimeWire } from "../ipc/settings";
 import { PROFILE_COMMAND_MISSING } from "../model/runtimeMissing";
@@ -41,7 +37,6 @@ export function AgentsSection({
   change,
   programs,
 }: SettingsPartProps & {
-  /** Each profile's command as it was found on this machine, as last looked up. */
   readonly programs: SettingsRuntimeWire["agentPrograms"];
 }) {
   useSettingShown("agent_profiles");
@@ -55,7 +50,6 @@ export function AgentsSection({
     insert,
     remove,
   } = useEntries("agent_profiles", profiles, change);
-  /** Why the selected profile cannot be `next`. */
   const problem = (next: ConfiguredAgentProfile) =>
     entryProblem(AGENT_PROFILES, profiles, selected ?? 0, next, "プロファイル");
 
@@ -147,16 +141,12 @@ export function AgentsSection({
 
 const ENVIRONMENT = "環境";
 
-/** A variable a profile adds, as its row has it. */
 type Variable = readonly [name: string, value: string];
 
 /**
- * The environment a profile adds, as ordered pairs.
- *
  * The wire shape is a map, but a map has no order and the rows on screen do, so
- * the edit is done over the entries and turned back into a map at the end. A
- * rename therefore stays where it was rather than jumping to the bottom, which
- * is what deleting and re-adding the key would do.
+ * the edit is done over ordered entries and turned back into a map at the end:
+ * a rename stays where it was rather than jumping to the bottom.
  */
 function EnvironmentList({
   env,
@@ -164,20 +154,19 @@ function EnvironmentList({
   onChange,
 }: {
   readonly env: Record<string, string>;
-  /** Why the profile cannot have `next`. */
   readonly problem: (next: Record<string, string>) => string | undefined;
   readonly onChange: (next: Record<string, string>) => void;
 }) {
   const entries: readonly Variable[] = Object.entries(env);
   const nth = (index: number) => `環境変数 ${String(index + 1)}`;
+  const called = (name: string, index: number) =>
+    name === "" ? nth(index) : name;
   return (
     <EntryList<Variable>
       label={ENVIRONMENT}
       addLabel="変数を追加"
       empty="環境変数はまだない。"
-      removeLabel={([name], index) =>
-        `${name === "" ? nth(index) : name} を削除`
-      }
+      removeLabel={([name], index) => `${called(name, index)} を削除`}
       values={entries}
       blank={["", ""]}
       fields={[
@@ -190,7 +179,7 @@ function EnvironmentList({
         },
         {
           key: "value",
-          label: ([name], index) => `${name === "" ? nth(index) : name} の値`,
+          label: ([name], index) => `${called(name, index)} の値`,
           text: ([, value]) => value,
           typed: ([name], value) => [name, value],
           mono: true,

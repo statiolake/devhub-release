@@ -1,9 +1,7 @@
 /**
- * The window's document's Content Security Policy (`index.html`): what it
- * runs is its own, and the test documents that stand in for it
- * (`test/editor/page.html`,
- * `test/extensionHost/page.html`) are held to the same policy, so a suite
- * that passes there passes under the policy the app ships.
+ * The window's document's Content Security Policy (`index.html`): what it runs
+ * is its own, and the test documents that stand in for it are held to the same
+ * policy, so a suite that passes there passes under the policy the app ships.
  */
 
 import { readFileSync } from "node:fs";

@@ -10,22 +10,13 @@ import {
 	itemId,
 } from "../../model/github.js";
 /**
- * Whether an open task may no longer match reality, worked out by DevHub
- * itself from what it already reads —
- * the GitHub poll's items and the agents' Workspace pull requests — with no
- * tokens spent:
+ * Whether an open task may no longer match reality, worked out by DevHub itself
+ * from what it already reads, with no tokens spent.
  *
- * - **a linked pull request merged or closed**;
- * - **a linked Issue closed**.
- *
- * It only marks: the task is not changed, and no event is sent for it. The
- * board shows a quiet chip with the reasons; closing the task is the
+ * It only marks: no event is sent for it, and closing the task is the
  * completion evaluator's (`docs/orchestrator.md`, "Completion").
- *
- * Pure: what was read comes in, what is no longer open goes out.
  */
 
-/** What a task with these links may be stale for now, in link order: its items that are no longer open. */
 export function staleItems(
 	links: readonly GitHubItem[],
 	item: (id: GitHubItemId) => KnownItem | undefined,

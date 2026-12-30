@@ -1,29 +1,8 @@
 /**
- * Everything DevHub hands to the system — a URL another app or the system
- * browser opens — and everything Chromium asks to hand it, in one place
- * (`docs/browser.md`, "Handed to the system").
- *
- * - `openOutside` is the one call that opens a URL outside DevHub
- *   (`shell.openExternal`): every road (the yes to a page's link to another
- *   app, システムブラウザで開く, a `mailto:` click, an extension's
- *   `browser.open`, a notice's button) names itself (`by`), and each is said
- *   on the log and on screen, so whatever opens an app is seen with the road
- *   it took.
- * - `openWithSystem` is the one call that opens a file or a folder with the
- *   system's own app for it (`shell.openPath`).
- * - `holdEverySession` is installed on every Electron session at its
- *   creation, before any page can load in it: Chromium's own launch of
- *   another app (the `openExternal` permission, asked on the navigating
- *   page's session) is refused there whatever handler the session is given
- *   later, or none — Electron grants every permission of a session without
- *   one — and each such ask is said with the page and frame it came from.
- *   The handler a profile sets (`browser/session.ts`) still hears it, to hand
- *   the link to the person's question.
- * - `holdEverySession` also says every navigation of any page of the process,
- *   in any frame, browser- or page-started, to another app's scheme, as it
- *   starts: so a launch with neither line above is known to have come from
- *   no navigation DevHub's Chromium made, and one from a page that is
- *   no tab (no guard of a tab's heard it) is seen with its page.
+ * Everything DevHub hands to the system, and everything Chromium asks to hand
+ * it, in one place (`docs/browser.md`, "Handed to the system"). A launch with
+ * neither a line of `openOutside` nor one of a held session, and no navigation
+ * said, was not DevHub's or its Chromium's.
  */
 
 import { stat } from "node:fs/promises";
@@ -38,21 +17,17 @@ import {
 	type RequestHandler,
 } from "../permissionHandlers.js";
 
-/** One thing handed (or asked to be handed) to the system, as said. */
 export interface SystemHandoff {
-	/** `opened`: DevHub handed `url` to the system; `refused`: Chromium asked to and was refused. */
 	readonly kind: "opened" | "refused";
 	readonly url: string;
-	/** The road: who opened it, or the page and frame that asked. */
+	/** Who opened it, or the page and frame that asked. */
 	readonly by: string;
 }
 
-/** Who is told of each handoff, on screen; set once the app can draw a notice. */
 let witness: ((handoff: SystemHandoff) => void) | undefined;
-/** Handoffs before there was a witness, told to it the moment it is set. */
+/** Before there was a witness: told to it the moment it is set. */
 const early: SystemHandoff[] = [];
 
-/** Say every handoff on screen from now on (and those before, at once). */
 export function setHandoffWitness(
 	tell: (handoff: SystemHandoff) => void,
 ): void {
@@ -68,7 +43,7 @@ function said(handoff: SystemHandoff): void {
 	else witness(handoff);
 }
 
-/** Why `path` cannot be reached: Linux's opener says nothing of one that is not there. */
+/** Linux's opener says nothing of a path that is not there. */
 async function missing(path: string): Promise<string | undefined> {
 	try {
 		await stat(path);
@@ -78,11 +53,6 @@ async function missing(path: string): Promise<string | undefined> {
 	}
 }
 
-/**
- * Open the file or folder `path` in whatever the system opens it with
- * (`shell.openPath`): the one call that does. One the system would not open
- * is refused with its path and why.
- */
 export async function openWithSystem(path: string): Promise<void> {
 	const why = (await missing(path)) ?? (await electron.shell.openPath(path));
 	if (why === "") return;
@@ -92,13 +62,10 @@ export async function openWithSystem(path: string): Promise<void> {
 	);
 }
 
-/** Open `url` outside DevHub, by the system (`shell.openExternal`): the one call that does. */
 export function openOutside(url: string, by: string): Promise<void> {
 	said({ kind: "opened", url, by });
 	return electron.shell.openExternal(url);
 }
-
-/** Every handler set on `session` from now on goes through these. */
 
 const held = new WeakSet<Electron.Session>();
 
@@ -108,10 +75,9 @@ function pageOf(contents: Electron.WebContents | null): string {
 }
 
 /**
- * Hold `session` to the rule above: its setters wrapped so every handler set
- * from now on (and the none it has now) refuses `openExternal`, after the
- * ask is said; every other permission is the handler's to answer, and
- * refused while it has none. Idempotent.
+ * Hold `session` to the rule: whatever handler is set from now on,
+ * `openExternal` is said and refused; every other permission is the handler's
+ * to answer, and refused while there is none.
  */
 export function holdSession(session: Electron.Session): void {
 	if (held.has(session)) return;
@@ -127,8 +93,8 @@ export function holdSession(session: Electron.Session): void {
 					url: asked.externalURL ?? "(no URL)",
 					by: `Chromium's own launch: ${pageOf(contents)}; frame ${asked.requestingUrl ?? "?"}${asked.isMainFrame === false ? " (a subframe)" : ""}; session ${where}`,
 				});
-				// The profile's handler asks the person (`handlePermissions`);
-				// whatever it answers, Chromium launches nothing.
+				// The handler asks the person; whatever it answers, Chromium launches
+				// nothing.
 				if (handler !== null)
 					handler(contents, permission, () => callback(false), details);
 				else callback(false);
@@ -149,12 +115,7 @@ export function holdSession(session: Electron.Session): void {
 	session.setPermissionCheckHandler(null);
 }
 
-/**
- * Hold every session DevHub's process makes, at its creation
- * (`session-created`), and the default one: called before `ready`, so no
- * session can load a page before it is held. Every page made from then on
- * (`web-contents-created`) has its navigations to another app said.
- */
+/** Called before `ready`, so that no session can load a page before it is held. */
 export function holdEverySession(app: Electron.App): void {
 	app.on("session-created", (session) => {
 		holdSession(session);
@@ -167,12 +128,7 @@ export function holdEverySession(app: Electron.App): void {
 	});
 }
 
-/**
- * The line said when a navigation of `contents` to another app's scheme
- * starts (`holdEverySession`); `undefined` for every other one. A
- * page whose session is not held is the anomaly: Electron would let
- * Chromium launch the app, unsaid.
- */
+/** `undefined`: not a navigation to another app's scheme. */
 export function navigationLine(
 	navigation: Pick<
 		Electron.WebContentsDidStartNavigationEventParams,

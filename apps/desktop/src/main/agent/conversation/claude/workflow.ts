@@ -22,7 +22,7 @@ const EMPTY: WorkflowRun = {
 	startedAt: undefined,
 };
 
-/** `run` (undefined before the first event) after one of its task events. */
+/** `run`: undefined before the first event. */
 export function foldWorkflow(
 	run: WorkflowRun | undefined,
 	event: TaskEvent,

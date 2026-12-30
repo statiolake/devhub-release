@@ -7,7 +7,7 @@
 import { execFileSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 
-/** One mouse event at `at`, in the page's pixels. */
+/** `at` is in the page's pixels. */
 export function sendMouse(
   contents,
   type,
@@ -25,8 +25,8 @@ export function sendMouse(
 }
 
 /**
- * A press and its release at `at`, `held` ms between them. With `moved`, the
- * pointer comes there first, that many ms before.
+ * `held` is the ms between the press and its release. With `moved`, the pointer
+ * comes there first, that many ms before.
  */
 export async function sendPress(
   contents,
@@ -42,7 +42,6 @@ export async function sendPress(
   sendMouse(contents, "mouseUp", at, how);
 }
 
-/** One key: its press, the character it types where it types one, its release. */
 export function sendKey(contents, keyCode, modifiers = []) {
   contents.sendInputEvent({ type: "keyDown", keyCode, modifiers });
   if ([...keyCode].length === 1 && !modifiers.some((m) => m !== "shift"))
@@ -50,11 +49,14 @@ export function sendKey(contents, keyCode, modifiers = []) {
   contents.sendInputEvent({ type: "keyUp", keyCode, modifiers });
 }
 
-/** The keys held with the one that types `character`, on a US keyboard. */
+/** On a US keyboard. */
 export const heldFor = (character) =>
   /[A-Z:?"]/u.test(character) ? ["shift"] : [];
 
-/** The person's own pointer at `at`, in the pixels of `window`'s page, through X: back once the X server has it there. */
+/**
+ * The person's own pointer, through X, at `at` in the pixels of `window`'s page: back once the X
+ * server has it there.
+ */
 export function pointAt(window, at) {
   const content = window.getContentBounds();
   execFileSync("xdotool", [
@@ -65,7 +67,7 @@ export function pointAt(window, at) {
   ]);
 }
 
-/** The person's own button where their pointer is, through X: a `click`, or its `mousedown` or `mouseup`. */
+/** The person's own button where their pointer is, through X: `click`, `mousedown` or `mouseup`. */
 export const button = (does) => {
   execFileSync("xdotool", [does, "1"]);
 };

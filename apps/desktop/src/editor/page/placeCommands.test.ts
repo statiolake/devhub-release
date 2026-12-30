@@ -5,13 +5,12 @@ import { aKeyInput } from "../../model/vimKeys.testKit";
 import { afterEach, describe, expect, it } from "vitest";
 import type { KeyInput } from "../../model/vimKeys";
 import { hostPlatform } from "../../model/keyNotation";
-import { placeTables } from "./placeTables.testKit";
+import { personHas } from "./placeTables.testKit";
 import {
   forgetPersonBindings,
   placeCommandOf,
   placeKeys,
   placeShortcuts,
-  setPersonBindings,
 } from "./personKeymap";
 
 const MAC = hostPlatform() === "mac";
@@ -61,19 +60,15 @@ describe("a page place's key", () => {
       MAC ? "Meta+Enter" : "Control+Enter",
     );
     expect(placeShortcuts("move", "up", "reset")).toBe("Alt+ArrowUp Alt+Home");
-    setPersonBindings({
-      bindings: [],
-      taken: [],
-      places: placeTables({
-        move: [
-          aBinding({
-            keys: ["<C-k>"],
-            place: "move",
-            command: "move:up",
-            source: ["keybindings", 0],
-          }),
-        ],
-      }),
+    personHas([], {
+      move: [
+        aBinding({
+          keys: ["<C-k>"],
+          place: "move",
+          command: "move:up",
+          source: ["keybindings", 0],
+        }),
+      ],
     });
     expect(
       placeCommandOf("move", press({ key: "k", code: "KeyK", ctrlKey: true })),

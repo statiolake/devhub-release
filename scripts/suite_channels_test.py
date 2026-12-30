@@ -4,16 +4,12 @@
 A suite's stand-in for a preload (`apps/desktop/test/*/*.cjs`) and its main
 (`*.mjs`) are plain JavaScript, which no typecheck reads: a call renamed, or a
 family left out of what the main answers the stand-in with, leaves it with
-`undefined` for a channel, and the page waits for an answer nobody gives. So
-each name they spell is looked for in the families themselves
-(`apps/desktop/src/ipc`, `calls.ts`), loaded as a suite loads them.
+`undefined` for a channel, and the page waits for an answer nobody gives.
 
 A stand-in asks its main for the channels by an event of the suite's own
 (`editor-test:channels`), answered with `channelsOf(…)`
 (`test/harness/channels.mjs`): the event is what pairs the two, so a stand-in
 used by two mains is held to both.
-
-    python3 -m unittest discover -s scripts -p "*_test.py"
 """
 
 from __future__ import annotations
@@ -25,9 +21,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-DESKTOP = Path(__file__).resolve().parent.parent / "apps" / "desktop"
+from product_metadata import DESKTOP_DIR
 
-# An export of a module of `src/ipc`: a family's members, or None for what is no family.
+# What a module of `src/ipc` exports: a family's members, or None for what is no family.
 Exports = dict[str, "list[str] | None"]
 
 ANSWER = "give its family to channelsOf there, or the channel by that name when it is in no family"
@@ -42,7 +38,6 @@ const exported = (module) => Object.fromEntries(Object.entries(module).map(([nam
 
 
 def declared(desktop: Path) -> dict[str, Exports]:
-	"""What each module of `src/ipc` exports, by the module's name."""
 	ipc = desktop / "src" / "ipc"
 	modules = sorted(one.stem for one in ipc.glob("*.ts") if not re.search(r"\.(test|testKit)$", one.stem))
 	entry = "\n".join(
@@ -56,14 +51,13 @@ def declared(desktop: Path) -> dict[str, Exports]:
 	)
 	bundle = ["--bundle", "--platform=node", "--format=esm", "--external:electron", "--log-level=error"]
 	built = subprocess.run(
-		[DESKTOP / "node_modules" / ".bin" / "esbuild", *bundle], input=entry, cwd=ipc, capture_output=True, text=True, check=True
+		[DESKTOP_DIR / "node_modules" / ".bin" / "esbuild", *bundle], input=entry, cwd=ipc, capture_output=True, text=True, check=True
 	)
 	loaded = subprocess.run(["node", "--input-type=module", "-"], input=built.stdout, capture_output=True, text=True, check=True)
 	return json.loads(loaded.stdout)
 
 
 def source(path: Path) -> str:
-	"""The file without its comments."""
 	text = re.sub(r"/\*.*?\*/", "", path.read_text(), flags=re.S)
 	return re.sub(r"^\s*//.*$", "", text, flags=re.M)
 
@@ -79,7 +73,6 @@ def call_at(text: str, start: int) -> str:
 
 
 def misspelled(desktop: Path) -> list[str]:
-	"""What the suites name that is not declared, or that a main does not answer its stand-in with."""
 	modules = declared(desktop)
 	families = {name: members for exports in modules.values() for name, members in exports.items() if members is not None}
 	tests = desktop / "test"
@@ -121,10 +114,10 @@ def misspelled(desktop: Path) -> list[str]:
 
 class SuiteChannels(unittest.TestCase):
 	def test_what_the_suites_name_is_declared_and_answered(self) -> None:
-		self.assertEqual(misspelled(DESKTOP), [])
+		self.assertEqual(misspelled(DESKTOP_DIR), [])
 
 	def test_every_suite_with_a_stand_in_is_read(self) -> None:
-		read = {path.parent.name for path in (DESKTOP / "test").glob("*/*.cjs") if re.search(r"\bchannels\.\w", source(path))}
+		read = {path.parent.name for path in (DESKTOP_DIR / "test").glob("*/*.cjs") if re.search(r"\bchannels\.\w", source(path))}
 		self.assertLessEqual({"browser", "editor", "extensionHost", "shellFocus"}, read)
 
 	def test_a_name_nobody_declares_is_found(self) -> None:

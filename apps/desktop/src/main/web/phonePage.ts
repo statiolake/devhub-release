@@ -1,12 +1,9 @@
 /**
- * The page for a phone while DevHub runs (`docs/web-ui.md`): served by
- * `webServer.ts` while `[web] enabled` asks for it, stopped when it no longer
- * does, and started anew when `host` or `port` is another. The settings DevHub
- * runs on say which; the switch in Settings → Phone is one way to change them.
+ * The page for a phone while DevHub runs, served as the settings say
+ * (`docs/web-ui.md`, "Turning it on").
  *
  * What keeps it from starting is no failure of DevHub's: it is held, and
- * Settings → Phone says it (`webSignIn.ts`). Who is signed in is the same
- * whether the page is served or not, so turning it off signs nobody out.
+ * Settings → Phone says it (`webSignIn.ts`).
  */
 
 import { PHONE_PAGE } from "../../model/settingsSections.js";
@@ -27,20 +24,18 @@ import { isProblemAt } from "../../model/configError.js";
 import { Listeners } from "../../model/listeners.js";
 import { inTurn, turnsOver, type Turns } from "../../model/inTurn.js";
 
-/** The setting a page is served on another address by. */
 const WEB_HOST: TomlPath = ["web", "host"];
 
 export interface PhonePageOptions
 	extends Omit<WebServerOptions, "addresses" | "build" | "port" | "recheckMs"> {
 	readonly settings: Pick<RunningSettings, "config" | "leftOut" | "subscribe">;
-	/** The machine's addresses now. */
 	readonly interfaces?: typeof networkInterfaces;
 }
 
 /**
  * How often what tells nobody that it moved is looked at again: the machine's
- * addresses (Tailscale came up), an address tried once more, a sign-in that
- * ran out. Read only while a page listens (`pageStates.ts`).
+ * addresses (Tailscale came up), an address tried once more, a sign-in that ran
+ * out.
  */
 const LOOK_AGAIN_MS = 3_000;
 
@@ -50,7 +45,6 @@ type ServedOn = Pick<WebConfig, "host" | "port">;
 export class PhonePage {
 	readonly #options: PhonePageOptions;
 	#running: { readonly on: ServedOn; readonly server: WebServer } | undefined;
-	/** Why it is not served as the settings say. */
 	#problem: string | undefined;
 	/**
 	 * The turns, one after another: a server is stopped before the next one
@@ -61,8 +55,8 @@ export class PhonePage {
 	readonly #listeners = new Listeners<() => void>();
 	#looking: ReturnType<typeof setInterval> | undefined;
 	/**
-	 * The build of the page this DevHub is of. Read once, as DevHub starts: a
-	 * page put in its place while this DevHub runs is the next one's.
+	 * Read once, as DevHub starts (`docs/web-ui.md`, "When DevHub is another
+	 * build").
 	 */
 	readonly #build: Promise<string>;
 
@@ -73,7 +67,7 @@ export class PhonePage {
 		inTurn(this.#turns, this, () => this.#build).catch(() => undefined);
 	}
 
-	/** Served as the settings say, from now on. Resolves once it is, or its problem is known. */
+	/** Resolves once it is served as the settings say, or its problem is known. */
 	start(): Promise<void> {
 		this.#options.settings.subscribe({
 			accepted: () => {
@@ -95,14 +89,13 @@ export class PhonePage {
 		return this.#listeners.add(listener);
 	}
 
-	/** Served no more, whatever the settings say. */
 	close(): Promise<void> {
 		this.#closed = true;
 		clearInterval(this.#looking);
 		return this.#follow();
 	}
 
-	/** What Settings → Phone is drawn from, once what was last set is done. */
+	/** Once what was last set is done. */
 	async state(): Promise<WebSignInState> {
 		await turnsOver(this.#turns, this);
 		const { settings, sessions } = this.#options;
@@ -146,7 +139,7 @@ export class PhonePage {
 		return turn;
 	}
 
-	/** Served on `wanted` alone, or not at all. Never rejects. */
+	/** Never rejects. */
 	async #serve(wanted: ServedOn | undefined): Promise<void> {
 		const before = this.#running;
 		this.#running = undefined;

@@ -1,4 +1,5 @@
-import { type RecordedLine } from "../recorded.testKit.js";
+import { hushed, loggedBy } from "../../../../model/console.testKit.js";
+import { type RecordedLine, follow } from "../recorded.testKit.js";
 import { seeded } from "../../../../model/random.testKit.js";
 import {
 	SESSION,
@@ -29,7 +30,6 @@ const json = (value: unknown) => JSON.stringify(value);
 const INIT = init({ slash_commands: ["compact", "cost"] });
 const RESULT = result();
 
-/** A conversation driven at random, every line kept for a replay. */
 class Walk {
 	readonly adapter = new ClaudeAdapter("walk");
 	readonly page = new PageFold();
@@ -56,7 +56,7 @@ class Walk {
 
 	perform(command: ConversationCommand): void {
 		const { state } = this.adapter.transcript;
-		if (state.phase !== "ready" || state.turn === "rewinding") return;
+		if (state.kind !== "ready" || state.turn === "rewinding") return;
 		for (const line of this.adapter.encode(command)) this.sent(line);
 	}
 
@@ -125,38 +125,24 @@ function step(walk: Walk, random: () => number): void {
 	}
 }
 
-/** `run`, with what it logs (a message passed over, a line skipped) kept from the test's output. */
-function quietly(run: () => void): string[] {
-	const warn = console.warn;
-	const logged: string[] = [];
-	console.warn = (line: string) => logged.push(line);
-	try {
-		run();
-	} finally {
-		console.warn = warn;
-	}
-	return logged;
-}
-
 function replayOf(walk: Walk): ClaudeAdapter {
 	const replayed = new ClaudeAdapter("walk");
-	quietly(() => {
-		for (const { side, line } of walk.lines) {
-			if (side === "sent") replayed.sent(line);
-			else replayed.received(line);
-		}
+	loggedBy("warn", () => {
+		follow(replayed, walk.lines);
 	});
 	return replayed;
 }
 
+/** What each turn's end of the walk answered, in order. */
+const endsOf = (walk: Walk): (readonly string[])[] =>
+	walk.adapter.transcript.entries.flatMap((entry) =>
+		entry.kind === "turn-end" ? [entry.answers] : [],
+	);
+
 describe("the messages written to Claude", () => {
 	for (const seed of [1, 7, 42, 2024, 31_337]) {
 		it(`are each sending, dropped, or an entry, and a replay says the same (seed ${String(seed)})`, () => {
-			const warn = console.warn;
-			console.warn = () => undefined;
-			onTestFinished(() => {
-				console.warn = warn;
-			});
+			hushed("warn");
 			const random = seeded(seed);
 			for (let walkNo = 0; walkNo < 20; walkNo += 1) {
 				const walk = new Walk();
@@ -180,7 +166,9 @@ describe("the messages written to Claude", () => {
 		send("go on");
 		send("/cost");
 		send("look");
-		const logged = quietly(() => walk.received(echo("look", walk.uuid())));
+		const logged = loggedBy("warn", () =>
+			walk.received(echo("look", walk.uuid())),
+		);
 		expect(walk.adapter.transcript.dropped).toEqual([
 			{ send: "sent:1", reason: "passed_over" },
 		]);
@@ -200,10 +188,7 @@ describe("the messages written to Claude", () => {
 		]);
 		expect(walk.problems()).toEqual([]);
 		walk.received(RESULT);
-		const ends = walk.adapter.transcript.entries.flatMap((entry) =>
-			entry.kind === "turn-end" ? [entry.answers] : [],
-		);
-		expect(ends.flat()).not.toContain("sent:1");
+		expect(endsOf(walk).flat()).not.toContain("sent:1");
 		expect(walk.problems()).toEqual([]);
 		expect(sendAccount(replayOf(walk).transcript)).toEqual(
 			sendAccount(walk.adapter.transcript),
@@ -243,19 +228,15 @@ describe("the messages written to Claude", () => {
 		walk.received(echo("go on", walk.uuid()));
 		walk.perform(aSend("look"));
 		walk.received(RESULT);
-		const ends = () =>
-			walk.adapter.transcript.entries.flatMap((entry) =>
-				entry.kind === "turn-end" ? [entry.answers] : [],
-			);
-		expect(ends()).toEqual([["sent:1"]]);
+		expect(endsOf(walk)).toEqual([["sent:1"]]);
 		walk.received(RESULT);
-		expect(ends()).toEqual([["sent:1"], []]);
+		expect(endsOf(walk)).toEqual([["sent:1"], []]);
 		expect(walk.adapter.transcript.sending.map((one) => one.id)).toEqual([
 			"sent:2",
 		]);
 		walk.received(echo("look", walk.uuid()));
 		walk.received(RESULT);
-		expect(ends()).toEqual([["sent:1"], [], ["sent:2"]]);
+		expect(endsOf(walk)).toEqual([["sent:1"], [], ["sent:2"]]);
 		expect(walk.problems()).toEqual([]);
 	});
 });
@@ -284,15 +265,11 @@ describe("whether Claude has a turn open", () => {
 		const uuid = walk.uuid();
 		walk.received(echo("go on", uuid));
 		walk.received(RESULT);
-		const warn = console.warn;
-		console.warn = () => undefined;
-		try {
+		loggedBy("warn", () => {
 			walk.received(echo("go on", uuid));
 			expect(open(walk)).toBe(false);
 			walk.received(RESULT);
-		} finally {
-			console.warn = warn;
-		}
+		});
 		expect(open(walk)).toBe(false);
 		expect(walk.problems()).toEqual([]);
 	});
@@ -406,15 +383,10 @@ describe("Claude echoing one message twice, under one uuid", () => {
 		send("go on");
 		send("go on");
 		const uuid = walk.uuid();
-		const warn = console.warn;
-		const logged: string[] = [];
-		console.warn = (line: string) => logged.push(line);
-		try {
+		const logged = loggedBy("warn", () => {
 			walk.received(echo("go on", uuid));
 			walk.received(echo("go on", uuid));
-		} finally {
-			console.warn = warn;
-		}
+		});
 		expect(logged).toEqual([
 			expect.stringMatching(
 				/printed a "user" line DevHub could not follow \(.*\); DevHub skipped it$/u,
@@ -432,17 +404,7 @@ describe("Claude echoing one message twice, under one uuid", () => {
 		walk.received(RESULT);
 		expect(walk.adapter.transcript.entries.at(-1)?.kind).toBe("turn-end");
 		expect(walk.problems()).toEqual([]);
-		const replayed = new ClaudeAdapter("walk");
-		const quiet = console.warn;
-		console.warn = () => undefined;
-		try {
-			for (const { side, line } of walk.lines) {
-				if (side === "sent") replayed.sent(line);
-				else replayed.received(line);
-			}
-		} finally {
-			console.warn = quiet;
-		}
+		const replayed = replayOf(walk);
 		expect(sendAccount(replayed.transcript)).toEqual(
 			sendAccount(walk.adapter.transcript),
 		);
@@ -475,16 +437,12 @@ describe("a message DevHub injects", () => {
 		walk.received(RESULT);
 		walk.perform(aSend("look"));
 		injected("go on");
-		quietly(() => walk.received(echo("go on", walk.uuid())));
+		loggedBy("warn", () => walk.received(echo("go on", walk.uuid())));
 		walk.received(RESULT);
 		expect(walk.adapter.transcript.dropped).toEqual([
 			{ send: "sent:2", reason: "passed_over" },
 		]);
-		expect(
-			walk.adapter.transcript.entries.flatMap((entry) =>
-				entry.kind === "turn-end" ? [entry.answers] : [],
-			),
-		).toEqual([["sent:1"], ["sent:3"]]);
+		expect(endsOf(walk)).toEqual([["sent:1"], ["sent:3"]]);
 		expect(walk.problems()).toEqual([]);
 		expect(sendAccount(replayOf(walk).transcript)).toEqual(
 			sendAccount(walk.adapter.transcript),
@@ -524,7 +482,9 @@ describe("the account of what DevHub wrote, broken in the fold", () => {
 		// A ledger that loses count once: the message it holds is no entry.
 		const lost = breakOnce();
 		onTestFinished(() => lost.mockRestore());
-		const logged = quietly(() => walk.received(echo("go on", walk.uuid())));
+		const logged = loggedBy("warn", () =>
+			walk.received(echo("go on", walk.uuid())),
+		);
 		lost.mockRestore();
 		const breakLog =
 			/^\[devhub\] claude .*: the send ledger broke: it refused \(message sent:1 left sending, but no entry is it and it was not dropped\), which the whole transcript does not; it was rebuilt from the transcript, and the line let through$/u;
@@ -546,7 +506,9 @@ describe("the account of what DevHub wrote, broken in the fold", () => {
 		// A second break is said again, not once per kind.
 		walk.perform(aSend("look"));
 		const again = breakOnce();
-		const second = quietly(() => walk.received(echo("look", walk.uuid())));
+		const second = loggedBy("warn", () =>
+			walk.received(echo("look", walk.uuid())),
+		);
 		again.mockRestore();
 		expect(second).toEqual([
 			expect.stringMatching(

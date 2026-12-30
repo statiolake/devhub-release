@@ -1,8 +1,5 @@
-/** A whole one of what `model/configTables/workspaceSources.ts` declares, for the tests that make them. */
-
 import type { FilesystemSource } from "./workspaceSources.js";
 
-/** A whole `FilesystemSource`: a test names what its case is about. */
 export const aFilesystemSource = (
   over: Partial<FilesystemSource> = {},
 ): FilesystemSource => ({

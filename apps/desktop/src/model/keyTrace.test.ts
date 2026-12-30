@@ -12,6 +12,9 @@ describe("the key trace", () => {
   it("names keys, never what was typed", () => {
     expect(traceKeyName("a")).toBe("printable");
     expect(traceKeyName("あ")).toBe("printable");
+    // One character to a person, written with several code points.
+    expect(traceKeyName("か\u3099")).toBe("printable");
+    expect(traceKeyName("👍🏽")).toBe("printable");
     expect(traceKeyName(" ")).toBe("printable");
     expect(traceKeyName("<CR>")).toBe("<CR>");
     expect(traceKeyName("<C-w>")).toBe("<C-w>");

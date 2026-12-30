@@ -101,7 +101,6 @@ describe("a Workspace nothing holds", () => {
 		expect(h.notes[0]?.line).toContain("unsaved editors: a.ts");
 		h.closer.observe();
 		expect(h.clock.waits).toEqual([]);
-		// Held again and let go again: tried again.
 		h.set([]);
 		h.closer.observe();
 		h.set(["a"]);

@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import { MIN_MASKED, maskOf, Redactions } from "./redactions.js";
 import { Refusal } from "./refusal.js";
 
-/** Of no known shape: what is cut from a refusal by its shape alone is not the mask's. */
+/**
+ * Of no known shape: what is cut from a refusal by its shape alone is not the
+ * mask's.
+ */
 const VALUE = "DEVHUB-placed-words";
 
 describe("the redaction set", () => {

@@ -1,5 +1,3 @@
-/** The person's messages, held until they are written. */
-
 import { HandClock } from "../../../model/clock.testKit.js";
 import {
 	aPendingMessage,

@@ -1,9 +1,8 @@
 /**
- * The conversation engine in main's own process: what runs the conversations
- * once the utility process was given up on (`client.ts`). It is the same
- * `ConversationEngine`, spoken to in the same messages, each one a copy that
- * arrives in a later turn of the loop as it would from another process, so
- * nothing about a conversation differs but whose time it takes.
+ * The conversation engine in main's own process, once the utility process was
+ * given up on. Each message is a copy that arrives in a later turn of the loop,
+ * as it would from another process, so nothing about a conversation differs but
+ * whose time it takes.
  */
 
 import type { Runtime } from "../runtime/runtime.js";

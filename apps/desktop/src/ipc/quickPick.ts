@@ -5,27 +5,21 @@
 
 import type { WorkspaceId } from "../model/ids.js";
 import type { PickRow } from "../model/pickRow.js";
-import type { PageLook } from "../model/pageKinds.js";
+import type { PageGlyph } from "../model/page.js";
 import type { QuestionFact, UsedOfMachine } from "../model/facts.js";
 import type { SessionRowWire } from "./sessions.js";
 import { listOf, oneOf, optional, record, type Take, text } from "./takes.js";
 
-/** One row of a quick pick a page asked for (the Editor's file tree). */
 export interface QuickPickRowWire extends PickRow {
-	/** What the row is about, when it is a page or a pane: its glyph leads the row. */
-	readonly of?: PageLook;
-	/**
-	 * The label in English, when the label is DevHub's own words: shown
-	 * under it and matched as it is (`Candidate.english`). A row whose
-	 * label is data (a file, an extension's choice) has none.
-	 */
+	/** When it is about a page or a pane: its glyph leads the row. */
+	readonly glyph?: PageGlyph;
+	/** `Candidate.english`. */
 	readonly english?: string;
 	/**
-	 * It refuses, or leaves things as they are. A question of two rows of
-	 * which one refuses is a confirmation, and is drawn as a dialog: this
-	 * row is its Cancel (`QuickPick`). `pane answer` takes such a row from
-	 * anyone but an Agent, where any other row is the person's to pick
-	 * (`PANE_GIVES`).
+	 * It refuses, or leaves things as they are: the Cancel of a confirmation,
+	 * which is drawn as a dialog (`QuickPick`; `docs/native-picker.md`). `pane
+	 * answer` takes such a row from anyone but an Agent, where any other row is
+	 * the person's to pick (`PANE_GIVES`).
 	 */
 	readonly refuses?: true;
 	/**
@@ -38,25 +32,14 @@ export interface QuickPickRowWire extends PickRow {
 	 * does not take it, but refuses.
 	 */
 	readonly alternative?: true;
-	/**
-	 * The row is an earlier session of an Agent's CLI: its last exchanges
-	 * are previewed beside the list while the person is on it
-	 * (`previewAgentSession`), in a question that declares
-	 * `sessionPreview`.
-	 */
+	/** Previewed beside the list while the person is on it (`previewAgentSession`). */
 	readonly session?: SessionRowWire;
 }
 
-/**
- * A question a page asked DevHub to put to the person in its own quick
- * pick (`docs/native-picker.md`): rows to choose from (the answer is the
- * index chosen) or, with `input`, a line to type (the answer is the text).
- * The Editor's file tree asks its create, rename and delete this way.
- */
 export interface QuickPickRequestWire {
-	/** Who is asking: drawn as the title. */
+	/** Who is asking: the heading of a question that asks nothing in words (`quickPickAsks`). */
 	readonly title: string;
-	/** The asker's prompt, as the question under the title. */
+	/** Its first line is the heading, the rest the sentence under it. */
 	readonly question: string;
 	/**
 	 * Main's alone, of a confirmation: what answering it is about, drawn
@@ -68,11 +51,8 @@ export interface QuickPickRequestWire {
 	};
 	readonly rows: readonly QuickPickRowWire[];
 	/**
-	 * The question previews its rows' earlier sessions beside the list
-	 * (`QuickPickRowWire.session`): declared by the asker when it puts the
-	 * question up, so the column is there from the first frame, before the
-	 * rows that carry a session have arrived.
-	 * Absent, the list is alone, and a row's `session` is not previewed.
+	 * Declared by the asker when it puts the question up (`PickerPreview.tsx` says
+	 * why). Absent, a row's `session` is not previewed.
 	 */
 	readonly sessionPreview?: boolean;
 	/**
@@ -97,14 +77,13 @@ export interface QuickPickRequestWire {
 
 /**
  * An answer of a question drawn outside the quick pick (a card in a
- * conversation, a question over a page): its word, its label, and whether it
- * refuses. Its role follows (`answerRole`, `shell/components/shell/Answers.tsx`).
+ * conversation, a question over a page). Its role follows (`answerRole`,
+ * `shell/components/shell/Answers.tsx`).
  */
 export type QuestionAnswerWire = {
 	readonly word: string;
 } & Pick<QuickPickRowWire, "label" | "refuses">;
 
-/** The answers of such a question, as it is sent. */
 export function answersOf(
 	rows: readonly QuestionAnswerWire[],
 ): readonly QuestionAnswerWire[] {
@@ -115,7 +94,6 @@ export function answersOf(
 	}));
 }
 
-/** What a question asks: its words, or, of one that asks nothing in words, only who it is. */
 export function quickPickAsks({
 	title,
 	question,

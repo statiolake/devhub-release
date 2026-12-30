@@ -1,17 +1,21 @@
 /**
- * A line of the command line, read and run (`commandLine.ts`): each through
- * what its key runs, for what the line was opened on. How a line is read is
- * `model/commandLine.test.ts`'s, what it names
- * `model/commandLineEntries.test.ts`'s, a row of an extension that does not
- * run `extensionNotRunning.test.ts`'s.
+ * A line of the command line, read and run (`commandLine.ts`). How a line is
+ * read is `model/commandLine.test.ts`'s, what it names
+ * `model/commandLineEntries.test.ts`'s, a row of an extension that does not run
+ * `extensionNotRunning.test.ts`'s.
  */
 
-import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
-import { taskId } from "../../model/orchestrationIds.js";
+import {
+	anAgentId,
+	anAgentProfileId,
+	anExtension,
+	aTaskId,
+	aWorkspaceId,
+	aTaskNumber,
+} from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { commandLineEntries } from "../../model/commandLineEntries.js";
 import { extensionRowId } from "../../model/commands.js";
-import { workspaceId } from "../../model/ids.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
 import type { PaneAnswer } from "../pane/paneCall.js";
 import {
@@ -24,9 +28,9 @@ import type { ChordHost } from "./keyboard.js";
 import { quietNotices } from "./notices.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
-const W = workspaceId("550e8400-e29b-41d4-a716-446655440001");
+const W = aWorkspaceId("550e8400-e29b-41d4-a716-446655440001");
 const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400b1");
-const REVIEW = "alice/review-relay";
+const REVIEW = anExtension("alice/review-relay");
 
 function world() {
 	const switchProfile = vi.fn(async () => undefined);
@@ -54,13 +58,13 @@ function world() {
 			available: () => true,
 			profiles: [{ id: anAgentProfileId("codex"), label: "Codex" }],
 			task: {
-				id: taskId(7),
+				number: aTaskNumber(7),
 				offers: [{ repository: REVIEW, entry: { id: "open", title: "開く" } }],
 			},
 			extensions: [{ repository: REVIEW, title: "Review", palette: [] }],
 		}),
 		workspaceId: W,
-		taskId: taskId(7),
+		taskId: aTaskId(7),
 		agentId: AGENT,
 	};
 	const run = (text: string) => line.run(now, text);
@@ -114,7 +118,11 @@ describe("a line of the command line", () => {
 		expect(
 			await run(extensionRowId(REVIEW, { kind: "task", id: "open" })),
 		).toBeUndefined();
-		expect(runTaskCommand).toHaveBeenCalledExactlyOnceWith(7, REVIEW, "open");
+		expect(runTaskCommand).toHaveBeenCalledExactlyOnceWith(
+			aTaskId(7),
+			REVIEW,
+			"open",
+		);
 	});
 
 	it("forgetting an approval that is not kept says so", async () => {

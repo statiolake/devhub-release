@@ -1,32 +1,15 @@
-// A question that comes up by itself takes nothing the person was already
-// doing (`docs/window-and-pages.md`, "The keyboard"): DevHub from this
-// checkout on the harness profile (`test/harness/app.mjs`), keys and presses
-// X's, as a person's keyboard and mouse give them (`xdotool`).
-//
-// The case is the trust question, in a folder nobody has trusted yet:
-//
-// - An Agent started there from the command line while the person writes to
-//   another: the words and their Returns stay the composer's, nothing is
-//   trusted and nothing refused. Once the keys have been still the keyboard is
-//   the question's, and Space and Return answer nothing yet; Tab to the button
-//   that names the folder, which is reading it, and Space trust it.
-// - An Agent the person starts there themself, its first message typed at
-//   once: there is no composer yet, and none of the keys is an answer, nor a
-//   press of what was on screen before.
-// - Started where it is trusted, the first message is the new Agent's from its
-//   first letter, and none of it another's.
-//
-//   scripts/with-xvfb.sh node test/app/question-by-itself.mjs   (after the build)
+// A question that comes up by itself takes nothing the person was already doing
+// (`docs/window-and-pages.md`, "The keyboard"). The case is the trust question,
+// in a folder nobody has trusted yet; keys are X's (`xdotool`).
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { promisify } from "node:util";
 import { folderTrustPath } from "../harness/app.mjs";
 import { key, newRun, until, windowOf, xdotool } from "../harness/drive.mjs";
 import { treeShown, COMPOSER_FIELD } from "../harness/onScreen.mjs";
 
-const run = await newRun("dh-question-", {
+const run = await newRun({
   firstEnds: true,
   seen: async () => JSON.stringify(await now()),
 });
@@ -41,7 +24,6 @@ const app = await run.start({
   },
 });
 
-/** The question as it stands, and the Agent's composer on screen. */
 const READ = `(() => {
   const list = document.querySelector(".trust-review-list");
   const agent = document.querySelector(".region[data-of='agent']:not([data-hidden])");
@@ -60,7 +42,6 @@ const READ = `(() => {
   };
 })()`;
 const now = async () => (await inDocument(READ)) ?? {};
-/** The folders trusted. */
 const trusted = () =>
   existsSync(trustFile)
     ? JSON.parse(readFileSync(trustFile, "utf8")).units.map(({ unit }) =>
@@ -103,7 +84,6 @@ async function open(folder) {
   );
 }
 
-/** Start an Agent as the person does, in the Workspace on screen. */
 async function startAgent() {
   key("super+q");
   key("c");
@@ -117,10 +97,8 @@ async function startAgent() {
   key("Return");
 }
 
-/** What the button says that trusts the one folder asked about. */
 const TRUSTS_IT = "このフォルダを信頼";
 
-/** Read the question and trust the folder it is about, with the keyboard. */
 async function trustIt() {
   const before = trusted();
   await until("the question to have the keyboard", async () => {
@@ -141,10 +119,6 @@ async function trustIt() {
   key("space");
   await until("the question answered", async () => !(await now()).up);
 }
-
-/** `devhub <args>`, for one that waits on the person's answer. */
-const devhub = (...args) =>
-  promisify(execFile)(app.cliPath, args, { cwd: root, env: app.cliEnv });
 
 const A = paths.workspaceA;
 const B = paths.workspaceB;
@@ -182,15 +156,13 @@ try {
       assert.equal(before.draft, "");
       let started;
       const times = await typingOnAndOn(WORDS, async () => {
-        started = devhub(
-          "--tell",
-          "agent",
-          "new",
-          "--workspace",
-          B,
-          "--profile",
-          "fake",
-          "--unmanaged",
+        started = app.cliEnded(
+          [
+            ...["--tell", "agent", "new", "--workspace", B],
+            ...["--profile", "fake", "--unmanaged"],
+          ],
+          root,
+          { timeout: 120_000 },
         );
         await until("the trust question", async () => (await now()).up);
         const came = await now();
@@ -209,8 +181,8 @@ try {
       );
       await trustIt();
       assert.equal(trusted().length, 2);
-      // It waited for that answer.
-      await started;
+      const { code, err } = await started;
+      assert.equal(code, 0, err);
     },
   );
 

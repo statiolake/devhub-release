@@ -1,5 +1,3 @@
-/** What a drop of files types into a page's input (`droppedPaths.ts`). */
-
 import { describe, expect, it } from "vitest";
 import { copiesOnDrop, droppedText } from "./droppedPaths.js";
 

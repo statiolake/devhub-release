@@ -1,8 +1,3 @@
-/**
- * Where an Agent pane's Smart Buttons stand: the default spot, a drag, and
- * the clamp that keeps the box inside a pane that got smaller.
- */
-
 import { describe, expect, it } from "vitest";
 import { AppModel } from "./appModel.js";
 import {

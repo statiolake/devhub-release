@@ -1,75 +1,44 @@
 /**
- * What a Workspace's own terminals are doing, in the Agents' vocabulary.
+ * What a Workspace's own terminals are doing, in the Agents' vocabulary: the
+ * person types a command into one, goes to another Workspace, and wants the row
+ * to say what an Agent's row says, *something is still going there*, and *it
+ * finished while you were away*. So the reading is an `AgentStatus` and the
+ * mark is an `AgentStatus`, and the Sidebar draws them with the Agents' own
+ * `StatusMark`.
  *
- * A Workspace's terminals are the pages of its layout
- * (`layoutTree.ts`), one PTY each. The person types a command into one, goes
- * to another Workspace, and wants the row to say two things an Agent's row
- * already says: *something is still going there*, and *it finished while you
- * were away*. So the reading is an `AgentStatus` and the mark is an
- * `AgentStatus`, and the Sidebar draws them with the Agents' own
- * `StatusMark` — one vocabulary, not a second one that could drift from it.
+ * There is no "finished" state of its own: a command that exits and one that
+ * goes quiet both finished (`main/terminal/paneActivity.ts` decides which
+ * terminal is working), an idle terminal that has been seen draws nothing at
+ * all, and one that finished unseen is unread until it is seen.
  *
- * Only two of the statuses are ever used: `working` while any terminal is
- * working, `idle` otherwise. A terminal is working while a command (not the
- * shell) is in its foreground *and* it has printed within the last few
- * seconds; a command that exits and a command that goes quiet are the same
- * event here — it finished. There is deliberately no "finished" state of its
- * own: an idle terminal that has been seen draws nothing at all (no check
- * mark), and one that finished unseen draws the unread mark until it is seen.
- * Output resuming is working again.
+ * Unread belongs to the terminal whose command finished, because "seen" is a
+ * fact about a terminal (`AppModel.terminalsOnScreen`): looking at the layout's
+ * first tab has not shown you what happened in its third.
  *
- * **Per terminal, then rolled up.** Unread belongs to the terminal whose
- * command finished, because "seen" is a fact about a terminal: looking at the
- * layout's first tab has not shown you what happened in its third. The row
- * is the roll-up — working if any terminal is, unread if any is.
- *
- * **What counts as working** is main's to decide from tmux's answer and its
- * output clock (`main/terminal/paneActivity.ts`); this module is handed a
- * boolean per terminal.
- *
- * **Seen** mirrors an Agent's rule (`AppModel.isAgentVisible`), and is the
- * model's alone (`AppModel.terminalsOnScreen`): DevHub is the window in
- * front, the Workspace's page host is on screen on its terminal tab, and the
- * terminal is in its layout's current tab — the zoomed one alone while one
- * is. It is re-applied whenever any of that changes, exactly where an Agent's
- * mark is cleared.
- *
- * Not persisted. It is a reading of live tmux state and is rebuilt by the first
- * round after a launch; a command that finished while DevHub was not running
- * was not watched finishing, so there is nothing to have missed.
+ * Not persisted: a command that finished while DevHub was not running was not
+ * watched finishing, so there is nothing to have missed.
  */
 
 import { sameList } from "./sameList.js";
-import type { PageId } from "./pageId.js";
-import type { WorkspaceId } from "./ids.js";
+import { type PtyId, type WorkspaceId } from "./ids.js";
 import type { AgentStatus } from "./agentStatus.js";
 
 /** One terminal, as one round saw it. */
 export interface TerminalPaneObservation {
-  /** The page's id (its PTY's). */
-  readonly id: PageId;
-  /**
-   * Working: a command other than the shell is in the foreground and has
-   * printed recently. False once it exits or goes quiet.
-   */
+  readonly ptyId: PtyId;
+  /** Working (`main/terminal/paneActivity.ts`). */
   readonly running: boolean;
-  /**
-   * The program a close of it would end, quiet or not
-   * (`programRunning`, `main/terminal/paneActivity.ts`); absent: a shell at
-   * its prompt, or nothing.
-   */
+  /** The program a close of it would end, quiet or not (`programRunning`). */
   readonly program?: string;
 }
 
-/** A terminal with a program in it a close would end. */
 export type RunningProgram = Required<
-  Pick<TerminalPaneObservation, "id" | "program">
+  Pick<TerminalPaneObservation, "ptyId" | "program">
 >;
 
 /** Every terminal of one Workspace, from one round. */
 export interface WorkspaceTerminalObservation {
   readonly workspaceId: WorkspaceId;
-  /** Empty when the Workspace has no terminal. */
   readonly panes: readonly TerminalPaneObservation[];
 }
 
@@ -88,41 +57,31 @@ interface PaneState extends TerminalPaneObservation {
   readonly unread: boolean;
 }
 
-/**
- * One Workspace's terminals and the rule that moves them.
- *
- * working → finished (exited or quiet) unseen → unread → seen → read;
- * finished while seen is never unread; output again while unread is working
- * (the mark is drawn as working, and unread again when it settles); a
- * terminal that closes takes its state with it.
- */
 export class TerminalPanes {
-  private panes = new Map<PageId, PaneState>();
+  private panes = new Map<PtyId, PaneState>();
 
   /**
-   * Take one round's reading. `onScreen` is the terminals being looked at
-   * (`AppModel.terminalsOnScreen`). Returns whether the roll-up or what runs
-   * (`programs`) changed.
+   * Take one round's reading; a terminal not in it has closed, and takes its
+   * state with it. Returns whether the roll-up or what runs (`programs`)
+   * changed.
    */
   observe(
     panes: readonly TerminalPaneObservation[],
-    onScreen: ReadonlySet<PageId>,
+    onScreen: ReadonlySet<PtyId>,
   ): boolean {
     const before = this.activity;
     const ran = this.programs;
-    const next = new Map<PageId, PaneState>();
+    const next = new Map<PtyId, PaneState>();
     for (const pane of panes) {
-      const previous = this.panes.get(pane.id);
+      const previous = this.panes.get(pane.ptyId);
       const finished = previous?.running === true && !pane.running;
-      next.set(pane.id, {
+      next.set(pane.ptyId, {
         ...pane,
-        unread: onScreen.has(pane.id)
+        unread: onScreen.has(pane.ptyId)
           ? false
           : (previous?.unread ?? false) || finished,
       });
     }
-    // A terminal that is not in the reading has closed: there is nothing
-    // left to look at, so there is nothing left unread.
     this.panes = next;
     return (
       !sameActivity(before, this.activity) || !samePrograms(ran, this.programs)
@@ -133,7 +92,7 @@ export class TerminalPanes {
    * What is on screen changed: every terminal in `onScreen` is read. Returns
    * whether the roll-up changed.
    */
-  read(onScreen: ReadonlySet<PageId>): boolean {
+  read(onScreen: ReadonlySet<PtyId>): boolean {
     const before = this.activity;
     for (const id of onScreen) {
       const pane = this.panes.get(id);
@@ -144,8 +103,8 @@ export class TerminalPanes {
 
   /** The terminals with a program in them a close would end. */
   get programs(): readonly RunningProgram[] {
-    return [...this.panes].flatMap(([id, { program }]) =>
-      program === undefined ? [] : [{ id, program }],
+    return [...this.panes].flatMap(([ptyId, { program }]) =>
+      program === undefined ? [] : [{ ptyId, program }],
     );
   }
 
@@ -171,7 +130,7 @@ function samePrograms(
   return sameList(
     a,
     b,
-    (one, other) => one.id === other.id && one.program === other.program,
+    (one, other) => one.ptyId === other.ptyId && one.program === other.program,
   );
 }
 

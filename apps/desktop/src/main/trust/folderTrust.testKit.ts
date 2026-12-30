@@ -1,8 +1,6 @@
-/** A whole one of what `main/trust/folderTrust.ts` declares, for the tests that make them. */
+import { anAgentId } from "../../model/ids.testKit.js";
+import type { AskTrust, TrustOutcome, TrustStart } from "./folderTrust.js";
 
-import type { TrustOutcome } from "./folderTrust.js";
-
-/** A whole `TrustOutcome`: a test names what its case is about. */
 export const aTrustOutcome = (
 	over: Partial<TrustOutcome> = {},
 ): TrustOutcome => ({
@@ -13,3 +11,25 @@ export const aTrustOutcome = (
 	projectRoot: "/w/a",
 	...over,
 });
+
+/** The Agent that asks, where which it is does not matter. */
+export const ASKER = {
+	kind: "agent",
+	agentId: anAgentId("agent-1"),
+	name: "Reviewer",
+} as const;
+
+/** A start that can go without a server, and cannot keep out of a folder. */
+export const aTrustStart = (over: Partial<TrustStart> = {}): TrustStart => ({
+	cli: "claude",
+	partial: true,
+	keepsOut: () => Promise.resolve(false),
+	env: {},
+	...over,
+});
+
+export const trustsAll: AskTrust = (request) =>
+	Promise.resolve({
+		kind: "answered",
+		answers: request.items.map(() => ({ trusted: true })),
+	});

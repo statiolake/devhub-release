@@ -1,14 +1,11 @@
 /**
- * Bracket motions (`:help %`, `:help [(`). `%` jumps to the match of the
- * bracket at or after the cursor; with a count it is `{N}%`, a line of the
- * file (the one entry, `absolute` only then, as Vim's `nv_percent`).
- * `[( [{ ]) ]}` go to the count'th unmatched bracket around the cursor.
+ * Bracket motions (`:help %`, `:help [(`). `%` with a count is `{N}%`, a line
+ * of the file: one entry, `absolute` only then, as Vim's `nv_percent`.
  *
- * Brackets in a double-quoted string, in a `'x'` character literal, or
- * escaped by a backslash are skipped, but for those in quotes on the line of
- * a search that starts in quotes. The search goes on past the quotes: `[{`
- * in a string goes to the block it is in. `%` on an escaped bracket goes to
- * an escaped one.
+ * Brackets in a double-quoted string, in a `'x'` character literal, or escaped
+ * by a backslash are skipped, but for those in quotes on the line of a search
+ * that starts in quotes. The search goes on past the quotes: `[{` in a string
+ * goes to the block it is in. `%` on an escaped bracket goes to an escaped one.
  */
 
 import { BRACKETS, type BracketPair } from "../brackets";
@@ -19,18 +16,16 @@ import type { Cursor, Pos } from "../types";
 import { toLine } from "../options/startofline";
 import { isEscaped } from "../text";
 
-/** Those `%` matches. */
 const PAIRS: readonly BracketPair[] = [
   BRACKETS.paren,
   BRACKETS.bracket,
   BRACKETS.brace,
 ];
 
-/** The pair `%` matches that `char` is one of. */
 const pairAt = (char: string): BracketPair | undefined =>
   PAIRS.find(({ open, close }) => char === open || char === close);
 
-/** Per column (0-based) of `text`: is it inside double quotes or a char literal. */
+/** Per column (0-based) of `text`. */
 function quotedColumns(text: string): boolean[] {
   const quoted: boolean[] = new Array<boolean>(text.length).fill(false);
   // An odd number of unescaped `"` makes the line's quotes unreliable: ignore them.
@@ -72,9 +67,8 @@ interface Scan extends BracketPair {
 }
 
 /**
- * The match of the bracket at `from` going `scan.forward` (depth 0 at the
- * start: the first closing bracket that is not matched by one opened since),
- * or `undefined`. `from` itself is not looked at.
+ * Depth is 0 at the start: it is the first closing bracket not matched by one
+ * opened since. `from` itself is not looked at.
  */
 function findUnmatched(lines: Lines, from: Pos, scan: Scan): Pos | undefined {
   const last = lines.getLineCount();
@@ -104,7 +98,7 @@ function findUnmatched(lines: Lines, from: Pos, scan: Scan): Pos | undefined {
   return undefined;
 }
 
-/** The scan for the bracket at 0-based `at` of `text`, going to its match. */
+/** `at` is 0-based. */
 function scanFor(text: string, at: number, pair: BracketPair): Scan {
   return {
     ...scanAround(text, at, pair, text[at] === pair.open),
@@ -112,7 +106,7 @@ function scanFor(text: string, at: number, pair: BracketPair): Scan {
   };
 }
 
-/** The scan for the unmatched `open` (or `close`) around a cursor at 0-based `at`. */
+/** For the unmatched bracket around a cursor at 0-based `at`. */
 function scanAround(
   text: string,
   at: number,
@@ -127,7 +121,7 @@ function scanAround(
   };
 }
 
-/** The bracket that closes the one at `open`, as `%` finds it (a text object's end too). */
+/** As `%` finds it; a text object's end too. */
 export function closeOf(
   lines: Lines,
   open: Pos,
@@ -147,7 +141,6 @@ export const matchPair = defineMotion({
   keys: ["%"],
   type: "inclusive",
   jump: true,
-  // `{N}%` is a line of the file; `%` alone is relative to each cursor.
   absolute: (count) => count !== undefined,
   run(ctx, cursor, count): Pos | MotionResult | undefined {
     if (ctx.count !== undefined) {
@@ -163,7 +156,6 @@ export const matchPair = defineMotion({
     }
     const { lineNumber, column } = cursor.head;
     const text = ctx.buffer.getLineContent(lineNumber);
-    // The first bracket at or after the cursor on the line.
     for (let at = column - 1; at < text.length; at++) {
       const pair = pairAt(text[at]);
       if (pair === undefined) continue;

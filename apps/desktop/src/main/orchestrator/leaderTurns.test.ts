@@ -1,3 +1,7 @@
+import {
+	storedFile,
+	storedTask,
+} from "../../model/tasksStorage/stored.testKit.js";
 import { taskSubject } from "../../model/subject.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { escalationsShown, taskWireOf } from "./boardWire.testKit.js";
@@ -13,7 +17,7 @@ import { bothRead } from "../../model/refusal.js";
 import { INJECTED_TEXTS } from "../../model/injectedTexts.js";
 import { TaskStore } from "./taskStore.js";
 import { TASKS_FILE } from "../../model/tasksFile.js";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import { RETRY_AFTER_MS } from "../../model/failedAct.js";
@@ -41,7 +45,6 @@ import {
 	aWorldAgent,
 } from "./orchestratorWorld.testKit.js";
 
-/** The heading over the master's words in the main leader's copy of an answer. */
 const LEADER_WORDS_HEAD = INJECTED_TEXTS.answered_words.text;
 
 describe("DevHub's version", () => {
@@ -63,7 +66,7 @@ describe("DevHub's version", () => {
 		expect(store.devhubVersion).toBe("1.1");
 		expect(run.to[0]?.agent).toBe(ORCH);
 		expect(run.to[0]?.text).toContain("DevHub が 1.0 → 1.1 に更新されました。");
-		// The fact alone: what to do is the charter's, told once at every start.
+		// The charter says what to do, once at every start.
 		expect(run.to[0]?.text).not.toContain("見直して");
 		expect(charterFor("fork", "devhub")).toContain(
 			"開いているタスクの困りごと (trouble N) を読み",
@@ -79,26 +82,25 @@ describe("DevHub's version", () => {
 
 	it("tells the main leader, once, of the tasks split into one per Issue", () => {
 		const dir = makeTempDir("split-");
-		const first = TaskStore.load(dir).store;
-		first.createTask({ title: "A" }, 1);
-		first.flush();
-		const path = join(dir, TASKS_FILE);
-		const raw = JSON.parse(readFileSync(path, "utf8")) as {
-			version: number;
-			tasks: Record<string, unknown>[];
-		};
 		// A file from before one controlling Issue: links, the old way, in
 		// version 5 at the latest.
-		raw.version = 5;
-		const { pulls: _pulls, ...old } = raw.tasks[0]!;
-		raw.tasks[0] = {
-			...old,
-			links: [
-				"https://github.com/acme/app/issues/1",
-				"https://github.com/acme/app/issues/2",
-			],
-		};
-		writeFileSync(path, JSON.stringify(raw));
+		const { pulls: _none, ...task } = storedTask(1, { title: "A" });
+		writeFileSync(
+			join(dir, TASKS_FILE),
+			JSON.stringify(
+				storedFile(5, {
+					tasks: [
+						{
+							...task,
+							links: [
+								"https://github.com/acme/app/issues/1",
+								"https://github.com/acme/app/issues/2",
+							],
+						},
+					],
+				}),
+			),
+		);
 		const store = TaskStore.load(dir).store;
 		const run = world({ store });
 		const told = toldTo(run, ORCH, "タスクのリンクを直しました");
@@ -128,7 +130,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		expect(started).toHaveLength(SAVING_FORK_CAP);
 		const held = run.service.leaderTurns
 			.forkList()
-			.filter((one) => one.state === "queued");
+			.filter((one) => one.kind === "queued");
 		expect(held.length).toBeGreaterThan(0);
 		expect(held[0]!.held).toEqual({
 			kind: "slots_taken",
@@ -148,7 +150,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		run.service.observe();
 		await loopTurn();
 		expect(started).toHaveLength(SAVING_FORK_CAP + 1);
-		expect(firsts.get(started.at(-1)!)).toContain(`!${String(one.id)}`);
+		expect(firsts.get(started.at(-1)!)).toContain(`!${String(one.number)}`);
 	});
 
 	it("tells the main leader each answer of the master's in one message: the escalation's summary, then the words verbatim under their own heading — never when it carries the answer itself", async () => {
@@ -159,7 +161,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			toRouter().filter(
 				(one) =>
 					one.text.startsWith(
-						`!${String(id)} (%${String(task.id)}) にマスターが答えました。`,
+						`!${String(id)} (%${String(task.number)}) にマスターが答えました。`,
 					) || one.text.startsWith(`!${String(id)} 「`),
 			);
 		// One message: the question is never read without its answer.
@@ -170,41 +172,40 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		await run.service.answers.give(words.id, "B 案にして");
 		await loopTurn();
 		expect(started.length).toBeGreaterThan(0);
-		expect(told(words.id).map((one) => [one.text, one.origin])).toEqual([
+		expect(told(words.number).map((one) => [one.text, one.origin])).toEqual([
 			[
 				expect.stringContaining("答えは別のリーダーの番が受けて動きます"),
 				undefined,
 			],
 		]);
-		expect(told(words.id)[0]!.text).toMatch(
-			new RegExp(`\\n!${String(words.id)} 「B 案にして」\\n\\n[^]*$`, "u"),
+		expect(told(words.number)[0]!.text).toMatch(
+			new RegExp(`\\n!${String(words.number)} 「B 案にして」\\n\\n[^]*$`, "u"),
 		);
-		// Last, what the main leader does with the answer.
 		expect(
-			withoutMemory(told(words.id)[0]!.text).endsWith(answeredNext(words.id)),
+			withoutMemory(told(words.number)[0]!.text).endsWith(
+				answeredNext(words.number),
+			),
 		).toBe(true);
-		expect(told(words.id)[0]!.text).toContain(
-			`${LEADER_WORDS_HEAD}\n!${String(words.id)} 「B 案にして」`,
+		expect(told(words.number)[0]!.text).toContain(
+			`${LEADER_WORDS_HEAD}\n!${String(words.number)} 「B 案にして」`,
 		);
-		// The escalation comes before the words.
-		expect(told(words.id)[0]!.text.indexOf("「q1」")).toBeLessThan(
-			told(words.id)[0]!.text.indexOf(LEADER_WORDS_HEAD),
+		expect(told(words.number)[0]!.text.indexOf("「q1」")).toBeLessThan(
+			told(words.number)[0]!.text.indexOf(LEADER_WORDS_HEAD),
 		);
 		// No screener here: the escalation's own title and body, with no
 		// preface saying why.
-		expect(told(words.id)[0]!.text).toContain(
+		expect(told(words.number)[0]!.text).toContain(
 			"■ エスカレーションの題と本文\n「q1」",
 		);
-		expect(told(words.id)[0]!.text).not.toContain("要約がないため");
-		expect(told(words.id)[0]!.text).toContain("「q1」");
+		expect(told(words.number)[0]!.text).not.toContain("要約がないため");
+		expect(told(words.number)[0]!.text).toContain("「q1」");
 		// Nothing else of the work reaches it: no fork's summary.
 		run.status(started[0]!, "working");
 		run.status(started[0]!, "idle");
 		ends.get(started[0]!)!("済み");
 		await loopTurn();
 		expect(toRouter().some((one) => one.text.includes("済み"))).toBe(false);
-		// No fork took it: the main leader carries the answer (its delivery),
-		// so it has it there, once — no copy besides, now or on a later pass.
+		// No fork took it.
 		const plain = world();
 		const other = taskWithMember(plain, { title: "B" });
 		const own = plain.service.escalations.raise(
@@ -220,12 +221,12 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		);
 		expect(atRouter).toHaveLength(1);
 		expect(atRouter[0]!.text).toMatch(
-			new RegExp(`^!${String(own.id)} 「C 案にして」`, "u"),
+			new RegExp(`^!${String(own.number)} 「C 案にして」`, "u"),
 		);
 		expect(
 			plain.to.some((one) =>
 				one.text.startsWith(
-					`!${String(own.id)} (%${String(other.id)}) にマスターが答えました。`,
+					`!${String(own.number)} (%${String(other.number)}) にマスターが答えました。`,
 				),
 			),
 		).toBe(false);
@@ -233,11 +234,11 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		// the words, as DevHub's (an event, the port's default origin,
 		// so none is given) — once.
 		expect(
-			toldTo(plain, ORCH, answeredNext(own.id)).map((one) => ({
+			toldTo(plain, ORCH, answeredNext(own.number)).map((one) => ({
 				...one,
 				text: withoutMemory(one.text),
 			})),
-		).toEqual([{ agent: ORCH, text: answeredNext(own.id) }]);
+		).toEqual([{ agent: ORCH, text: answeredNext(own.number) }]);
 		expect(plain.store.escalation(own.id)?.leaderTold).toBeDefined();
 		expect(plain.store.escalation(own.id)?.leaderCopy).toBeUndefined();
 		plain.service.observe();
@@ -264,7 +265,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				(each) =>
 					each.agent === ORCH &&
 					each.text.startsWith(
-						`!${String(one.id)} (%${String(task.id)}) にマスターが答えました。`,
+						`!${String(one.number)} (%${String(task.number)}) にマスターが答えました。`,
 					),
 			);
 		expect(copiesIn(run)).toHaveLength(1);
@@ -285,7 +286,6 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 
 	it("tells the main leader the screener's summary of an answered escalation, kept from its verdict: no second step at answer time; with none, the escalation itself in its place", async () => {
 		const prompts: string[] = [];
-		// Forks carry the answers: the main leader is told them by the copy.
 		const { run } = forkWorld({
 			purposes: { quick_text: ["quick"] },
 			screener: () =>
@@ -333,7 +333,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						"■ エスカレーションの要約 (スクリーナーが作成)\n本番 DB の移行を今夜するか。選択肢: 今夜 / 来週",
 					) &&
 					one.text.includes(
-						`${LEADER_WORDS_HEAD}\n!${String(first.id)} 「今夜で」`,
+						`${LEADER_WORDS_HEAD}\n!${String(first.number)} 「今夜で」`,
 					),
 			),
 		).toBe(true);
@@ -352,7 +352,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			(one) =>
 				one.agent === ORCH &&
 				one.text.startsWith(
-					`!${String(second.id)} (%${String(later.id)}) にマスターが答えました。`,
+					`!${String(second.number)} (%${String(later.number)}) にマスターが答えました。`,
 				),
 		);
 		expect(instead).toHaveLength(1);
@@ -360,7 +360,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		expect(instead[0]!.text).not.toContain("スクリーナーを通っていない");
 		expect(instead[0]!.text).toContain("「来週に延ばすか」");
 		expect(instead[0]!.text).toContain(
-			`${LEADER_WORDS_HEAD}\n!${String(second.id)} 「延ばさない」`,
+			`${LEADER_WORDS_HEAD}\n!${String(second.number)} 「延ばさない」`,
 		);
 		expect(
 			run.logs.some((line) => line.includes("no summary for the main leader")),
@@ -398,7 +398,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				(each) =>
 					each.agent === ORCH &&
 					each.text.startsWith(
-						`!${String(one.id)} (%${String(task.id)}) にマスターが答えました。`,
+						`!${String(one.number)} (%${String(task.number)}) にマスターが答えました。`,
 					),
 			);
 		expect(copies()).toHaveLength(1);
@@ -407,7 +407,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		);
 		// The words recorded with the copy, under it in the same message.
 		expect(copies()[0]!.text).toContain(
-			`${LEADER_WORDS_HEAD}\n!${String(one.id)} 「今夜で」`,
+			`${LEADER_WORDS_HEAD}\n!${String(one.number)} 「今夜で」`,
 		);
 		expect(again.store.escalation(one.id)?.leaderCopy).toBeUndefined();
 		expect(again.store.escalation(one.id)?.leaderTold).toBe(again.clock.now());
@@ -429,7 +429,6 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			verdict: "failed",
 			reason: bothRead("スクリーナーが何も答えなかった"),
 		});
-		// As a restart finds it: answered, its copy owed.
 		run.store.setLeaderCopy(one.id, {
 			who: "答えは別のリーダーの番が受けて動きます (中継は要りません)。",
 			words: [{ text: "今夜で" }],
@@ -439,15 +438,16 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		const told = run.to.filter(
 			(each) =>
 				each.agent === ORCH &&
-				each.text.startsWith(`!${String(one.id)} (%${String(task.id)})`),
+				each.text.startsWith(
+					`!${String(one.number)} (%${String(task.number)})`,
+				),
 		);
 		expect(told).toHaveLength(1);
 		expect(told[0]!.text).toContain("■ エスカレーションの題と本文\n");
-		// Why there is no summary is the log's, not the leader's.
 		expect(told[0]!.text).not.toContain("スクリーナーが何も答えなかった");
 		expect(told[0]!.text).toContain("「今夜移行するか」");
 		expect(told[0]!.text).toContain(
-			`${LEADER_WORDS_HEAD}\n!${String(one.id)} 「今夜で」`,
+			`${LEADER_WORDS_HEAD}\n!${String(one.number)} 「今夜で」`,
 		);
 		expect(run.store.escalation(one.id)?.leaderCopy).toBeUndefined();
 	});
@@ -480,8 +480,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		// ...the task is the fork's (確認中), and nothing about it goes elsewhere.
 		expect(run.service.states.all().get(made.id)?.kind).toBe("checking");
 		expect(started).toHaveLength(1);
-		// The fork's pass ends with the task still ownerless: the loop hands
-		// it to a leader to start a member — never left 放置.
+		// Its pass ends with the task still ownerless.
 		run.status(started[0]!, "idle");
 		ends.get(started[0]!)!("済み");
 		await loopTurn();
@@ -513,15 +512,13 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				(one) =>
 					one.agent === ORCH &&
 					one.text.includes("task.notice") &&
-					one.text.includes(`%${String(made.id)}`),
+					one.text.includes(`%${String(made.number)}`),
 			);
 		await loopTurn();
 		expect(run.service.states.all().get(made.id)?.kind).toBe("checking");
 		expect(aboutIt()).toEqual([]);
 		run.status(ORCH, "idle");
 		await loopTurn();
-		// Its turn over and the task still ownerless: the loop says it to the
-		// leader, to start a member — never 放置.
 		expect(run.service.states.all().get(made.id)?.kind).not.toBe("neglected");
 		expect(aboutIt()).toHaveLength(1);
 		// Its turn on the timer is over: a later turn makes no ephemeral task.
@@ -536,7 +533,6 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		for (const name of ["a", "b", "c", "d", "e"])
 			run.service.events.dispatch({ type: `custom.${name}`, text: name });
 		await loopTurn();
-		// The first fork's first response is read: the rest start with it.
 		run.service.observe();
 		await loopTurn();
 		expect(started).toHaveLength(FORK_CAP);
@@ -549,9 +545,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		expect(
 			run.service.leaderTurns
 				.forkList()
-				.filter(
-					(one) => one.state === "queued" && one.label === "計画の見直し",
-				),
+				.filter((one) => one.kind === "queued" && one.label === "計画の見直し"),
 		).toHaveLength(1);
 		run.service.modes.setMode("off");
 		// A slot frees while off: the review does not take it.
@@ -582,7 +576,6 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		for (const name of ["a", "b", "c", "d", "e", "f"])
 			run.service.events.dispatch({ type: `custom.${name}`, text: name });
 		await loopTurn();
-		// The first fork's first response is read: the rest start with it.
 		run.service.observe();
 		await loopTurn();
 		expect(started).toHaveLength(FORK_CAP);
@@ -599,7 +592,6 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		for (const name of ["a", "b", "c", "d", "e", "f"])
 			run.service.events.dispatch({ type: `custom.${name}`, text: name });
 		await loopTurn();
-		// The first fork's first response is read: the rest start with it.
 		run.service.observe();
 		await loopTurn();
 		// The cap is full and "f" waits.
@@ -608,7 +600,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		run.service.tasks.setPinned(pinned.id, true);
 		run.service.events.dispatch({
 			type: "task.notice",
-			task: { id: pinned.id, title: "P" },
+			task: pinned,
 			text: "メンバーを付けるか",
 			conditions: [
 				{
@@ -625,7 +617,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 });
 
 describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
-	// DevHub's own failures of `kind` on the アプリ内通知: their keys.
+	// On the アプリ内通知: their keys.
 	const routerFailures = (run: ReturnType<typeof world>, kind: string) =>
 		[...run.notices.keys()].filter((key) =>
 			key.startsWith(`orchestrator:step:${kind}:`),
@@ -635,7 +627,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "誰もいない" });
 		run.service.observe();
-		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.number)).toHaveLength(1);
 		// The router stays listed and idle: it never takes the turn up.
 		for (let minute = 0; minute < 9; minute += 1) run.later(61_000);
 		expect(failures(run, task.id)).toEqual([]);
@@ -647,25 +639,25 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		]);
 		// Told on that rung again at its time.
 		run.later(61_000);
-		expect(asks(run, task.id)).toHaveLength(2);
+		expect(asks(run, task.number)).toHaveLength(2);
 		expect(noticesOf(run, task.id)[0]!.rungs).toBeUndefined();
 		expect(stalls(run)).toEqual([]);
 		for (let minute = 0; minute < 11; minute += 1) run.later(61_000);
 		expect(stalls(run)).toEqual([[task.id, "failed leader_turn"]]);
 		for (let minute = 0; minute < 60; minute += 1) run.later(61_000);
 		expect(run.service.troubles.all()).toHaveLength(1);
-		// About no task (its init, never taken either): on the アプリ内通知.
+		// About no task (its init, never taken either).
 		expect(routerFailures(run, "router_turn_unseen").join()).not.toContain("%");
 		// The router back at work on the next one: counted once that turn is
 		// over, and the report is over with it.
-		const said = asks(run, task.id).length;
+		const said = asks(run, task.number).length;
 		for (
 			let minute = 0;
-			minute < 60 && asks(run, task.id).length === said;
+			minute < 60 && asks(run, task.number).length === said;
 			minute += 1
 		)
 			run.later(61_000);
-		expect(asks(run, task.id)).toHaveLength(said + 1);
+		expect(asks(run, task.number)).toHaveLength(said + 1);
 		run.status(ORCH, "working");
 		run.status(ORCH, "idle");
 		expect(noticesOf(run, task.id)[0]!.rungs).toMatchObject([{ to: "leader" }]);
@@ -688,7 +680,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			run.service.observe();
 			const said = () =>
 				pinned
-					? asks(run, task.id).length
+					? asks(run, task.number).length
 					: run.sent.filter((one) => one.includes("ログを見て")).length;
 			expect(said()).toBe(1);
 			for (let minute = 0; minute < 10; minute += 1) run.later(61_000);
@@ -708,10 +700,10 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "誰もいない" });
 		run.service.observe();
-		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.number)).toHaveLength(1);
 		run.service.modes.setMode("off");
 		for (let minute = 0; minute < 60; minute += 1) run.later(61_000);
-		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.number)).toHaveLength(1);
 		expect(failures(run, task.id)).toEqual([["leader_turn", 1]]);
 		expect(noticesOf(run, task.id)[0]!.rungs).toMatchObject([
 			{ to: "leader", failed: true },
@@ -756,12 +748,12 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		expect(stalls(run)).toEqual([[task.id, "failed leader_turn"]]);
 		expect(words()).toContain("オンにすると、また伝えます");
 		expect(words()).not.toContain("- 次は ");
-		const said = asks(run, task.id).length;
+		const said = asks(run, task.number).length;
 		for (let minute = 0; minute < 40; minute += 1) run.later(61_000);
-		expect(asks(run, task.id)).toHaveLength(said);
+		expect(asks(run, task.number)).toHaveLength(said);
 		run.service.modes.setMode("full");
 		run.later(1_000);
-		expect(asks(run, task.id)).toHaveLength(said + 1);
+		expect(asks(run, task.number)).toHaveLength(said + 1);
 	});
 
 	it("counts the router at work on its turn only once its words were taken", async () => {
@@ -776,12 +768,12 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		run.status(ORCH, "working");
 		const task = run.service.tasks.newTask({ title: "誰もいない" });
 		run.service.observe();
-		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.number)).toHaveLength(1);
 		// The person's turn ends; the leader's words are still queued.
 		run.status(ORCH, "idle");
 		expect(run.service.states.all().get(task.id)?.kind).toBe("checking");
 		run.later(61_000);
-		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.number)).toHaveLength(1);
 		// Taken: at work on them, then done — the leader's rung told.
 		for (const take of takes.splice(0)) take(true);
 		await nextMoment();
@@ -799,16 +791,16 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		});
 		const task = run.service.tasks.newTask({ title: "誰もいない" });
 		run.service.observe();
-		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.number)).toHaveLength(1);
 		await nextMoment();
 		expect(failures(run, task.id)).toEqual([["leader_turn", 1]]);
 		// The leader's start (no task) is a failure of its own.
 		expect(routerFailures(run, "router_turn_lost")).toHaveLength(1);
 		run.later(1_000);
-		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.number)).toHaveLength(1);
 		expect(stalls(run)).toEqual([]);
 		await retries(run, 1, 2);
-		expect(asks(run, task.id)).toHaveLength(3);
+		expect(asks(run, task.number)).toHaveLength(3);
 		expect(stalls(run)).toEqual([[task.id, "failed leader_turn"]]);
 	});
 
@@ -827,8 +819,8 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			const a = run.service.tasks.newTask({ title: "A" });
 			const b = run.service.tasks.newTask({ title: "B" });
 			run.service.observe();
-			expect(asks(run, a.id)).toHaveLength(1);
-			expect(asks(run, b.id)).toHaveLength(1);
+			expect(asks(run, a.number)).toHaveLength(1);
+			expect(asks(run, b.number)).toHaveLength(1);
 			expect(takes.length).toBeGreaterThanOrEqual(2);
 			const at = run.agents.findIndex((one) => one.id === ORCH);
 			const [router] = run.agents.splice(at, 1);
@@ -840,8 +832,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			expect(routerFailures(run, "router_turn_lost")).toEqual([]);
 			expect(run.service.troubles.all()).toEqual([]);
 			expect(run.logs.join("\n")).toContain("its session is gone");
-			// Never taken: not counted — said again once a router is there,
-			// as after a restart.
+			// Not counted: said again once a router is there, as after a restart.
 			for (const id of [a.id, b.id]) {
 				expect(noticesOf(run, id)).toMatchObject([{ kind: "start_member" }]);
 				expect(noticesOf(run, id)[0]!.rungs).toBeUndefined();
@@ -849,8 +840,8 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			run.agents.splice(at, 0, router!);
 			run.later(61_000);
 			await nextMoment();
-			expect(asks(run, a.id)).toHaveLength(2);
-			expect(asks(run, b.id)).toHaveLength(2);
+			expect(asks(run, a.number)).toHaveLength(2);
+			expect(asks(run, b.number)).toHaveLength(2);
 			for (const take of takes.splice(0)) take(true);
 			await nextMoment();
 			run.status(ORCH, "working");
@@ -882,7 +873,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const told = () =>
 			run.sent.filter(
 				(text) =>
-					text.includes(`[task.notice] %${String(task.id)}`) &&
+					text.includes(`[task.notice] %${String(task.number)}`) &&
 					text.includes("direct_talk"),
 			);
 		expect(told()).toHaveLength(1);
@@ -910,7 +901,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			const ends = new Map<string, (over: boolean) => void>();
 			const hold = where === "in a failed fork's hold";
 			let failing = hold;
-			// The first messages of the forks that failed: not a turn that ended.
+			// Not a turn that ended.
 			let failed = 0;
 			let ready = false;
 			const listed = (id: AgentId) => {
@@ -1047,9 +1038,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			}
 			// The leader (or the loop) puts a start in flight meanwhile: the
 			// CLI refuses a second one from now on.
-			run.service.memberWords.runBackground(task.id, newAgent(task.id));
+			run.service.memberWords.runBackground(task.id, newAgent(task.number));
 			expect(() =>
-				run.service.memberWords.runBackground(task.id, newAgent(task.id)),
+				run.service.memberWords.runBackground(task.id, newAgent(task.number)),
 			).toThrow(/にはもう始めているもの/u);
 			const at = run.to.length;
 			for (let look = 0; look < 4; look += 1) {

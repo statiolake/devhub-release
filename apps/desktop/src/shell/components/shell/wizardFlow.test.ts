@@ -1,16 +1,3 @@
-/**
- * The four things the runner exists to guarantee, none of which a single step
- * can be trusted with:
- *
- * 1. answers chain — a step's answer names the next step, and it is asked;
- * 2. Escape re-asks the step before, from its own code, so the question comes
- *    back with the list it had rather than a remembered snapshot of it;
- * 3. a failure that arrived with words for the person re-asks the step that
- *    caused it, carrying those words;
- * 4. a failure with no such words is not the person's to answer and leaves the
- *    wizard entirely.
- */
-
 import type { PickerChoice, PickerItem } from "./Picker";
 import { describe, expect, it, vi } from "vitest";
 import { Refusal } from "../../../model/refusal";
@@ -40,10 +27,7 @@ function answer<I extends PickerItem>(id: string): PickerChoice<I> {
   };
 }
 
-/**
- * A presenter that answers each question from a script, and records what it
- * was asked. `back` in the script is the person pressing Escape.
- */
+/** Answers each question from a script, and records what it was asked. */
 function scripted(script: readonly (string | typeof WIZARD_BACK)[]) {
   const asked: {
     title: string;
@@ -63,8 +47,6 @@ function scripted(script: readonly (string | typeof WIZARD_BACK)[]) {
     sheet: () => {
       throw new Error("these flows ask with rows, never with a sheet");
     },
-    // Nothing in the runner's own tests is abandoned part-way, so the signal
-    // handed over is one that never fires.
     working: (_message, task) => task(new AbortController().signal),
   };
   return { presenter, asked };
@@ -142,8 +124,6 @@ describe("the wizard runner", () => {
   });
 
   it("asks a step's own sheet as a question like any other", async () => {
-    // A sheet the step draws itself is on the stack, counted, and re-asked
-    // with the reason when what follows it fails — exactly as a prompt is.
     const seen: { step: number; failure: string | undefined }[] = [];
     const presenter: WizardPresenter = {
       prompt: () => Promise.resolve(answer("url")),
@@ -214,10 +194,7 @@ describe("the wizard runner", () => {
   });
 
   it("goes back past a step that decided instead of asking", async () => {
-    // The repository step skips itself when there is exactly one clone. Escape
-    // from the question after it must reach the question *before* it — coming
-    // back to a step that asks nothing would re-run it, it would decide the
-    // same way again, and the person would land where they started.
+    // As the repository step, which decides when there is exactly one clone.
     const { presenter, asked } = scripted(["a", WIZARD_BACK, "a", "b"]);
     let decisions = 0;
     const third: WizardStep = async (input) => {
@@ -241,7 +218,6 @@ describe("the wizard runner", () => {
       "agent",
       "worktree",
     ]);
-    // Walked forward twice, so decided twice — and never became a destination.
     expect(decisions).toBe(2);
   });
 

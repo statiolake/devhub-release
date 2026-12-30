@@ -1,12 +1,12 @@
 /**
  * Nothing DevHub writes is italic (`docs/design-language.md`, "Type and
- * icons"): Japanese has no italic, and what is not final is in the quieter
- * ink.
+ * icons").
  */
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { uncommented } from "../../../test/sheet";
 
 const SRC = join(__dirname, "..", "..");
 
@@ -16,10 +16,7 @@ describe("a sheet", () => {
       .filter((one) => /\.css$/u.test(one))
       .filter((file) =>
         /font-style\s*:\s*(?:italic|oblique)/u.test(
-          readFileSync(join(SRC, file), "utf8").replace(
-            /\/\*[\s\S]*?\*\//gu,
-            "",
-          ),
+          uncommented(readFileSync(join(SRC, file), "utf8")),
         ),
       );
     expect(found).toEqual([]);

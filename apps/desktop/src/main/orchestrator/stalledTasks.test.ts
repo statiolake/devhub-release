@@ -1,8 +1,8 @@
+import { anEscalationId } from "../../model/ids.testKit.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { aSuppressedEvent } from "../../model/escalationKinds.testKit.js";
-import type { AgentId } from "../../model/ids.js";
+import type { AgentId, TaskId } from "../../model/ids.js";
 import { itemAt, knownItem } from "../../model/github.testKit.js";
-import { escalationId, type TaskId } from "../../model/orchestrationIds.js";
 import { taskStateWords } from "../../model/taskState.js";
 import { describe, expect, it } from "vitest";
 import { escalationState, isDraft } from "../../model/escalations.js";
@@ -33,7 +33,7 @@ import { taskWireOf } from "./boardWire.testKit.js";
 
 describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is said with what acts next」)", () => {
 	type Run = ReturnType<typeof world>;
-	/** `minutes` of sweeps; at each, no task is 放置 with nothing acting on it and no report open. */
+	/** At each, no task is 放置 with nothing acting on it and no report open. */
 	const sweeps = async (run: Run, minutes: number) => {
 		for (let at = 0; at < minutes * MIN; at += SWEEP_INTERVAL_MS) {
 			run.later(SWEEP_INTERVAL_MS);
@@ -42,7 +42,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 				if (state.kind === "neglected")
 					expect(
 						state.overdue,
-						`%${String(id)} 放置 with nothing acting on it`,
+						`${run.store.taskMark(id)} 放置 with nothing acting on it`,
 					).toBe(false);
 		}
 	};
@@ -50,7 +50,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 		const state = run.service.states.all().get(id);
 		return state?.kind === "neglected" ? state.on : state?.kind;
 	};
-	/** The act task `id` waits on to be tried again (待機). */
+	/** What task `id` waits on to be tried again (待機). */
 	const again = (run: Run, id: TaskId) => {
 		const state = run.service.states.all().get(id);
 		return state?.kind === "waiting" && state.on.kind === "retry"
@@ -65,9 +65,11 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 		return open[0]!;
 	};
 	const asks = (run: Run, id: TaskId) =>
-		run.sent.filter((one) => one.startsWith(`[task.notice] %${String(id)}`));
+		run.sent.filter((one) =>
+			one.startsWith(`[task.notice] ${run.store.taskMark(id)}`),
+		);
 	const nags = (run: Run) => toldTo(run, WORKER, "作業が止まっています");
-	/** The leader's agent taken off the roster; given back by what it returns. */
+	/** Given back by what it returns. */
 	const leaderGone = (run: Run) => {
 		const at = run.agents.findIndex((one) => one.id === ORCH);
 		const [leader] = run.agents.splice(at, 1);
@@ -206,7 +208,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 			// Its first pass, in `world`, may tell it already: `to`, not `sent`.
 			const told = () =>
 				started.to.filter((one) =>
-					one.text.startsWith(`[task.notice] %${String(task.id)}`),
+					one.text.startsWith(`[task.notice] %${String(task.number)}`),
 				);
 			started.later(1_000);
 			expect(stalls(started)).toEqual([[task.id, "failed leader_turn"]]);
@@ -321,7 +323,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 		expect(failures(run, task.id)).toEqual([]);
 	});
 
-	/** WORKER's question raised in its turn, the turn over. */
+	/** In its turn, the turn over. */
 	const asked = (run: Run, by: AgentId) => {
 		const task = taskWithMember(run, { title: "移行" });
 		run.status(WORKER, "working");
@@ -399,7 +401,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 		expect(nags(run)).toHaveLength(1);
 		run.store.mute(
 			task.id,
-			aSuppressedEvent({ by: { kind: "escalation", id: escalationId(1) } }),
+			aSuppressedEvent({ by: { kind: "escalation", id: anEscalationId(1) } }),
 		);
 		await sweeps(run, 30);
 		await nextMoment();
@@ -435,11 +437,11 @@ describe("one cause, one report (docs/orchestrator.md, 「One cause, one report�
 	};
 	const kinds = (run: Run, ids: readonly TaskId[]) =>
 		ids.map((id) => run.service.states.all().get(id)?.kind);
-	/** No leader on the roster, `titles` as tasks; what alerted, by report. */
+	/** `titles` as tasks; what alerted, by report. */
 	const leaderless = (...titles: string[]) => {
 		const alerts: number[] = [];
 		const run = world({
-			ports: { troubleRaised: (report) => alerts.push(report.id) },
+			ports: { troubleRaised: (report) => alerts.push(report.number) },
 		});
 		const at = run.agents.findIndex((one) => one.id === ORCH);
 		const [leader] = run.agents.splice(at, 1);
@@ -463,13 +465,13 @@ describe("one cause, one report (docs/orchestrator.md, 「One cause, one report�
 		const [raised] = run.service.troubles.all();
 		for (const id of ids) {
 			const wire = taskWireOf(run, id);
-			expect(wire.troubles?.map((one) => [one.id, one.tasks])).toEqual([
-				[raised!.id, ids],
+			expect(wire.troubles?.map((one) => [one.id, one.together])).toEqual([
+				[raised!.id, [1, 2, 3]],
 			]);
-			expect(raised!.markdown).toContain(`- %${String(id)}「`);
+			expect(raised!.markdown).toContain(`- ${run.store.taskMark(id)}「`);
 		}
 		await sweeps(run, 60);
-		expect(alerts).toEqual([raised!.id]);
+		expect(alerts).toEqual([raised!.number]);
 		expect(run.service.troubles.all()).toHaveLength(1);
 		leaderBack();
 		await sweeps(run, 1);
@@ -533,7 +535,7 @@ describe("one cause, one report (docs/orchestrator.md, 「One cause, one report�
 		for (const id of ids)
 			expect(
 				run.sent.filter((one) =>
-					one.startsWith(`[task.notice] %${String(id)}`),
+					one.startsWith(`[task.notice] ${run.store.taskMark(id)}`),
 				),
 			).toHaveLength(1);
 	});
@@ -548,7 +550,7 @@ describe("one cause, one report (docs/orchestrator.md, 「One cause, one report�
 			start: first.run.clock.now(),
 			mode: "off",
 			leaderUnlisted: true,
-			ports: { troubleRaised: (report) => alerts.push(report.id) },
+			ports: { troubleRaised: (report) => alerts.push(report.number) },
 		});
 		await sweeps(run, 10);
 		expect(causes(run)).toEqual([["no_leader", first.ids]]);
@@ -580,7 +582,7 @@ describe("one cause, one report (docs/orchestrator.md, 「One cause, one report�
 				["retry"],
 			]);
 		}
-		expect(alerts).toEqual([raised!.id]);
+		expect(alerts).toEqual([raised!.number]);
 		expect(() =>
 			run.service.troubles.handleTrouble(raised!.id, "seen"),
 		).toThrow();

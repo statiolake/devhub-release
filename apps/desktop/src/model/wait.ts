@@ -1,27 +1,12 @@
 /**
- * What an open task waits on, and what ends that (`docs/orchestrator.md`,
- * "What a task waits on"): one type for all of it, whoever asks — why it is
- * 待機, why its cards are 未読, what DevHub does next on a 放置 one, what
- * several tasks stand still on together, what a report says stands still.
- *
- * - **A hold** (`Hold`): something of the task's own, or of who has it, that
- *   ends when that changes: a terminal, the mode, a gate, a usage limit, its
- *   cards, work left in its worktrees.
- * - **A step** (`NextStep`): DevHub's own next move, or a thing that ends by
- *   itself. Each has a bound (`StepRule.limit`): one the passes still find
- *   due after that long is overdue, and the person is told — so a wait
- *   nobody thought of ends in a report too.
- * - **A retry**: an act of DevHub's that failed, tried again at the time it
- *   names (`failedAct.ts`), overdue once it keeps failing (`needsPerson`).
- * - **A shared cause** (`Cause`): what stops several tasks at once, said in
- *   one report between them (`causeOf`, `waitReports.ts`).
- *
- * Pure.
+ * What an open task waits on, and what ends that (`docs/orchestrator.md`, "What
+ * a task waits on").
  */
 
 import { BAR_GOES_TO } from "./troubles.js";
 import type { AgentProfileKind } from "./agentProfile.js";
 import type { GitHubItemId } from "./github.js";
+import type { AgentId } from "./ids.js";
 import { NETWORK_WAITED_FOR } from "./forkWait.js";
 import { type Moment } from "./taskMoment.js";
 import type { TaskEnd } from "./tasks.js";
@@ -49,27 +34,25 @@ import { stopWords, type AgentStop } from "./agentReading.js";
 
 export type Wait =
   /**
-   * An agent bound to it is a terminal, whose turns DevHub cannot read:
-   * nothing is said to it or of it until the person stops it, or opens the
-   * work again as a GUI agent.
+   * An agent bound to it is a terminal: nothing is said to it or of it until
+   * the person stops it, or opens the work again as a GUI agent.
    */
   | { readonly kind: "terminal" }
-  /** Its member is an open agent DevHub does not follow: nothing is sent to it. */
+  /** Its member is an open agent DevHub does not follow. */
   | { readonly kind: "unfollowed" }
-  /** The mode is off, and it is not pinned. */
+  /** And it is not pinned. */
   | { readonly kind: "off" }
-  /** A predecessor before it in the plan is not satisfied: a task not done, a gate not met. */
+  /** Something before it in the plan: a task not done, a gate not met. */
   | { readonly kind: "gated" }
-  /** Its member stopped at a usage limit, until the reset (`usage_limit`). */
+  /** Its member's, until the reset. */
   | {
       readonly kind: "usage";
       readonly cli: AgentProfileKind;
       readonly resetsAt?: number;
     }
   /**
-   * Its member stands stopped by a failure (`Agent.stop`), until it gets
-   * going again: a sign-in refused, its provider's or its CLI's, or DevHub's
-   * own. `network`: this computer's network being away is what stopped it.
+   * Its member's (`Agent.stop`). `network`: this computer's network being away
+   * is what stopped it.
    */
   | {
       readonly kind: "stopped";
@@ -77,60 +60,55 @@ export type Wait =
       readonly why: AgentStop["kind"];
       readonly network?: true;
     }
-  /** Its cards hold it: blocked, or in a workflow state that is paused. */
   | {
       readonly kind: "cards";
       readonly cards: Extract<CardsState, { kind: "blocked" | "held" }>;
     }
   /**
-   * Its close or drop was decided and its cleanup stopped at work left in a
-   * worktree (`Task.cleanupHold`): the leader settles it (`task cleanup`).
+   * Its cleanup stopped at work left in a worktree (`Task.cleanupHold`): the
+   * leader settles it (`task cleanup`).
    */
   | { readonly kind: "cleanup"; readonly what: TaskEnd }
-  /** This computer has no network, and nothing else holds it. */
+  /** This computer has none, and nothing else holds the task. */
   | { readonly kind: "network" }
-  /** The one event that stands on it is muted: nothing is told, by the person's word. */
+  /** The one event that stands on it, by the person's word. */
   | { readonly kind: "muted" }
-  /** It is before the person already, in a report that stands on another task. */
+  /** Before the person already, in a report that stands on another task. */
   | { readonly kind: "reported" }
-  /** An act of DevHub's for it failed, and is tried again at its time. */
   | { readonly kind: "retry"; readonly failed: FailureShown }
-  /** No profile can run the leader turn about it (`PurposesExhausted`). */
+  /** For the leader turn about it. */
   | { readonly kind: "no_profile" }
-  /** A card GitHub does not show this token, by its key (`itemId`). */
+  /** One GitHub does not show this token. */
   | { readonly kind: "card"; readonly key: GitHubItemId }
-  /** Its event told on its next rung. */
   | {
       readonly kind: "tell";
       readonly rung: Rung;
       readonly event: RowKind;
     }
-  /** The next pass: nothing of the task is recorded yet. */
   | { readonly kind: "pass" }
-  /** Words of the person's or the leader's, on their way by the next pass. */
+  /** The person's or the leader's, on their way. */
   | { readonly kind: "words" }
-  /** A leader to take what is due, none running. `screening`: to judge its escalation. */
+  /** To take what is due. `screening`: to judge its escalation. */
   | { readonly kind: "no_leader"; readonly screening?: true }
-  /** Its escalation's draft, shown once its raiser's turn is over. */
+  /** Its escalation's, shown once its raiser's turn is over. */
   | { readonly kind: "draft" }
-  /** Its escalation's screening, given by the next pass. */
+  /** Its escalation's. */
   | { readonly kind: "screening" }
   /**
-   * What GitHub says of its cards. `failed`: the read before failed, and is
-   * due again; said until one has succeeded.
+   * What GitHub says of its cards. `failed`: the read before failed; said until
+   * one has succeeded.
    */
   | { readonly kind: "github"; readonly failed?: FailureShown }
-  /** GitHub's rate limit, until its reset; `words`: how it stands; `failed`: as `github`'s. */
+  /** `words`: how it stands; `failed`: as `github`'s. */
   | {
       readonly kind: "rate_limit";
       readonly words?: string;
       readonly failed?: FailureShown;
     }
-  /** The open agents' sessions, not read yet (a launch). */
+  /** The open agents', not read yet (a launch). */
   | { readonly kind: "sessions" }
-  /** The watch on the background work its member left behind an ended turn. */
+  /** The watch on the work its member left behind an ended turn. */
   | { readonly kind: "background" }
-  /** Its close or drop, being carried out. */
   | { readonly kind: "closing" };
 
 type Of<K extends Wait["kind"]> = Extract<Wait, { readonly kind: K }>;
@@ -150,12 +128,11 @@ export type NextStep = Of<
   | "closing"
 >;
 
-/** What the reading of a task's cards waits on, while they are not read. */
 export type UnreadWait = Of<"github" | "rate_limit" | "network" | "retry">;
 
 /**
- * What holds a task. `unread`: whether its cards hold it is not known, for
- * they are not read (`on`) — never folded into the holds DevHub knows of.
+ * `unread`: whether its cards hold it is not known, for they are not read
+ * (`on`) — never folded into the holds DevHub knows of.
  */
 export type Hold =
   | Of<
@@ -171,15 +148,14 @@ export type Hold =
     >
   | { readonly kind: "unread"; readonly on: UnreadWait };
 
-/** What stops several tasks at once, and is said in one report between them. */
 export type Cause = Of<(typeof LONE_CAUSES)[number] | "card">;
 
 /** The causes told from another by their kind alone. */
 export const LONE_CAUSES = ["no_leader", "no_profile", "github"] as const;
 
 /**
- * What a task waits on next, and whether that has lasted past what passes by
- * itself: the person is needed.
+ * `overdue`: it has lasted past what passes by itself, and the person is
+ * needed.
  */
 export interface Due {
   readonly on: Wait;
@@ -187,11 +163,8 @@ export interface Due {
 }
 
 /**
- * What the reading of a task's cards waits on, while one is not read: this
- * computer's network; else the next try of a card whose read failed
- * (`failed`), unless its time passed with nobody trying it; else, saying still
- * what that one failed with, the rate limit holding the reads on demand;
- * else GitHub's answer.
+ * What the reading of a task's cards waits on, while one is not read. `failed`:
+ * the card whose read failed last.
  */
 export function unreadOn(
   failed: FailedAct | undefined,
@@ -207,8 +180,8 @@ export function unreadOn(
 }
 
 /**
- * How a task's cards hold it, by its standing from them (`cardsStateOf`);
- * undefined: they do not. `unread`: what their reading waits on.
+ * How a task's cards hold it; undefined: they do not. `unread`: what their
+ * reading waits on.
  */
 export function cardsHold(
   cards: CardsState,
@@ -225,41 +198,40 @@ export function cardsHold(
   }
 }
 
-/** What there is to know of a step, whoever asks. */
 export interface StepRule {
-  /** How long it may stand not done before it is overdue. */
+  /** Not done, before it is overdue. */
   readonly limitMs: number;
-  /** What goes on with it. */
   readonly next: string;
-  /** What stands still once it is overdue. */
+  /** Once it is overdue. */
   readonly stuck: string;
-  /** What the person can do about it then. */
+  /** The person, once it is overdue. */
   readonly can?: string;
   /**
-   * The causes it may be standing behind, as far as is known: a task at such
-   * a step can still only wait for them to go (`onCause`). None: something of
-   * its own has the task.
+   * The causes it may be standing behind, as far as is known: a task at such a
+   * step can still only wait for them to go. None: something of its own has the
+   * task.
    */
   readonly behind: readonly ("leader" | "github")[];
 }
 
+const STEP_LIMIT_MS = 10 * MINUTE_MS;
+
 /**
- * The steps. Ten minutes each, but where what it waits on says otherwise: a
- * leader that is not there is either being started again (seconds) or gone;
+ * A leader that is not there is either being started again (seconds) or gone;
  * GitHub's rate limit resets within the hour; the watch on background work
- * looks every ten minutes, and a look that finds it going on starts the count
- * again.
+ * looks every `WAIT_CHECK_MS`, and a look that finds it going on starts the
+ * count again.
  */
 const STEPS: Readonly<Record<Exclude<NextStep["kind"], "tell">, StepRule>> = {
   pass: {
-    limitMs: 10 * MINUTE_MS,
+    limitMs: STEP_LIMIT_MS,
     next: "何をするか決める",
     stuck: "DevHub が次にすることを決められない",
     can: `DevHub の不具合です。急ぐなら、下のバーで${BAR_GOES_TO}に次の作業を頼んでください。`,
     behind: ["leader", "github"],
   },
   words: {
-    limitMs: 10 * MINUTE_MS,
+    limitMs: STEP_LIMIT_MS,
     next: "預かっている言葉を渡す",
     stuck: "メンバーかリーダーに渡す言葉が届かない",
     can: "相手のエージェントを開いて、入力を受け付けるか確かめてください。",
@@ -272,19 +244,19 @@ const STEPS: Readonly<Record<Exclude<NextStep["kind"], "tell">, StepRule>> = {
     behind: ["leader"],
   },
   draft: {
-    limitMs: 10 * MINUTE_MS,
+    limitMs: STEP_LIMIT_MS,
     next: "エスカレーションの下書きを、上げたエージェントの番が終わったら出す",
     stuck: "エスカレーションの下書きを出せない",
     behind: [],
   },
   screening: {
-    limitMs: 10 * MINUTE_MS,
+    limitMs: STEP_LIMIT_MS,
     next: "エスカレーションの代理判断を始める",
     stuck: "エスカレーションの代理判断が始まらない",
     behind: [],
   },
   github: {
-    limitMs: 10 * MINUTE_MS,
+    limitMs: STEP_LIMIT_MS,
     next: "GitHub からカードの状態を読み直す",
     stuck: "GitHub を読めない",
     behind: ["leader", "github"],
@@ -296,7 +268,7 @@ const STEPS: Readonly<Record<Exclude<NextStep["kind"], "tell">, StepRule>> = {
     behind: ["leader", "github"],
   },
   sessions: {
-    limitMs: 10 * MINUTE_MS,
+    limitMs: STEP_LIMIT_MS,
     next: "開いているエージェントの会話を読み終えるのを待つ",
     stuck: "開いているエージェントの会話を DevHub がまだ読めていない",
     can: "サイドバーでメンバーが開けるか確かめてください。",
@@ -311,7 +283,7 @@ const STEPS: Readonly<Record<Exclude<NextStep["kind"], "tell">, StepRule>> = {
     behind: [],
   },
   closing: {
-    limitMs: 10 * MINUTE_MS,
+    limitMs: STEP_LIMIT_MS,
     next: "後片付け中",
     stuck: "決まっていた後片付けが終わらない",
     can: "タスクの worktree で止まっている処理がないか確かめてください。",
@@ -319,12 +291,11 @@ const STEPS: Readonly<Record<Exclude<NextStep["kind"], "tell">, StepRule>> = {
   },
 };
 
-/** What there is to know of step `on`. */
 export function stepRule(on: NextStep): StepRule {
   if (on.kind === "tell") {
     const what = `「${ROW_RULES[on.event].title}」を${RUNG_WORDS[on.rung]}に`;
     return {
-      limitMs: 10 * MINUTE_MS,
+      limitMs: STEP_LIMIT_MS,
       next: `${what}伝える`,
       stuck: `${what}伝えられない`,
       // Nothing is told before the task's cards are read again.
@@ -339,12 +310,14 @@ export function stepRule(on: NextStep): StepRule {
     : STEPS[on.kind];
 }
 
-/** Whether `on` is a step: it stands within a bound. */
 export function isStep(on: Wait): on is NextStep {
   return on.kind === "tell" || Object.hasOwn(STEPS, on.kind);
 }
 
-/** What a report on a wait of one task's own says of it: the act that keeps failing, or the step that stood. */
+/**
+ * What a report on a wait of one task's own is told from another by: the act
+ * that keeps failing, or the step that stood.
+ */
 export type StallMark =
   | { readonly kind: "failed"; readonly act: TaskAct }
   | Of<"tell">
@@ -353,10 +326,6 @@ export type StallMark =
       readonly step: Exclude<Wait["kind"], "tell" | "retry" | Cause["kind"]>;
     };
 
-/**
- * What `on` is told from another by: a report on it (`Trouble.condition`),
- * and how long the passes have found the same one due (`Stood`).
- */
 export function waitMark(on: Wait): StallMark | Cause {
   switch (on.kind) {
     case "no_leader":
@@ -374,7 +343,7 @@ export function waitMark(on: Wait): StallMark | Cause {
   }
 }
 
-/** Whether `value` is one a report says stood; only a step has a bound to stand past (`StepRule`). */
+/** Only a step has a bound to stand past. */
 export function isStoodStep(
   value: string,
 ): value is Exclude<NextStep["kind"], "tell" | Cause["kind"]> {
@@ -383,15 +352,12 @@ export function isStoodStep(
   );
 }
 
-/** One key per wait told from another (`waitMark`). */
 export const waitKey = (on: Wait): string => waitText(waitMark(on));
 
-/** What the report on `cause` stands for: read by each pass off the tasks it stops. */
 export function causeCondition(cause: Cause): Condition {
   return conditionOn(DEVHUB_SUBJECT, "shared_cause", cause);
 }
 
-/** The cause a report with `condition` is on; undefined: it is on none. */
 export function causeReported(
   condition: Condition | undefined,
 ): Cause | undefined {
@@ -399,10 +365,13 @@ export function causeReported(
 }
 
 /**
- * The cause a task waiting on `on` shares with others; undefined: `on` is its
- * own. `leader`: whether one is running to take a turn.
+ * Undefined: `on` is the task's own. `leader`: the agent there to take a turn;
+ * undefined: none is.
  */
-export function causeOf(on: Wait, leader: boolean): Cause | undefined {
+export function causeOf(
+  on: Wait,
+  leader: AgentId | undefined,
+): Cause | undefined {
   switch (on.kind) {
     case "no_leader":
       return { kind: "no_leader" };
@@ -414,7 +383,7 @@ export function causeOf(on: Wait, leader: boolean): Cause | undefined {
       return on;
     case "retry": {
       const { act, card } = on.failed;
-      if (act === "words" || (act === "leader_turn" && !leader))
+      if (act === "words" || (act === "leader_turn" && leader === undefined))
         return { kind: "no_leader" };
       if (act !== "read") return undefined;
       return card === undefined
@@ -426,12 +395,10 @@ export function causeOf(on: Wait, leader: boolean): Cause | undefined {
   }
 }
 
-/** Whether `one` is cause `cause`. */
 export function isCause(one: Cause | undefined, cause: Cause): boolean {
   return one !== undefined && waitKey(one) === waitKey(cause);
 }
 
-/** What stops the tasks of `cause`, in a few words. */
 export function waitCauseWords(cause: Cause): string {
   switch (cause.kind) {
     case "no_profile":
@@ -444,7 +411,7 @@ export function waitCauseWords(cause: Cause): string {
   }
 }
 
-/** What a task waits on, in a clause: `オフ`, `前が未了`, `後片付けが失敗、05:18 に再試行`, `「…」をリーダーに伝える`, a paused workflow state's name. */
+/** In a clause: `オフ`, `後片付けが失敗、05:18 に再試行`. */
 export function waitWords(on: Wait): string {
   switch (on.kind) {
     case "terminal":
@@ -483,20 +450,21 @@ export function waitWords(on: Wait): string {
   }
 }
 
-/** Why a task is 未読: a card of it not read from GitHub yet. */
 export const UNREAD_CARDS = "カード未読";
 
-/** What holds a task, in words. */
 export function holdWords(hold: Hold): string {
   return hold.kind === "unread" ? UNREAD_CARDS : waitWords(hold);
 }
 
-/** That a task's workflow step is not decided, before why (`workflowStepWords`). */
+/** A task whose workflow state is a pause: it waits with no gate. */
+export const PAUSE_IS_A_WAIT = "一時停止 (ゲートなしでそれ自体が待ち) ";
+
+/** Said before why (`workflowStepWords`). */
 export const STEP_UNDECIDED = "ステップ未確定";
 
 /**
- * Why `reading` decides no step for a task, and what will, in words to
- * `reader`; `unread`: what the reading of its cards waits on.
+ * Why `reading` decides no step for a task, and what will. `unread`: what the
+ * reading of its cards waits on.
  */
 export function workflowStepWords(
   reading: Exclude<WorkflowReading, { readonly kind: "matched" }>,
@@ -513,11 +481,10 @@ export function workflowStepWords(
   }
 }
 
-/** What was not read from GitHub, for `why`. */
 export const notReadFromGitHub = (why: string): string =>
   `GitHub から読めない: ${why}`;
 
-/** Why a task's cards are not read, in words to `reader`: what the last read failed with, and what the next waits on. */
+/** What the last read of a task's cards failed with, and what the next waits on. */
 export function unreadWords(on: UnreadWait, reader: ReasonReader): string {
   const failed = (one: FailureShown, next: string) =>
     `${notReadFromGitHub(one.reason[reader])}（${next}）`;

@@ -1,9 +1,6 @@
-/** A whole one of what `ipc/extensionHost.ts` declares, for the tests that make them. */
-
 import type { RpcChannel } from "./extensionHost.js";
 import type { HostIdentity } from "./extensionHost.js";
 
-/** A whole `HostIdentity`: a test names what its case is about. */
 export const aHostIdentity = (
 	over: Partial<HostIdentity> = {},
 ): HostIdentity => ({
@@ -14,10 +11,7 @@ export const aHostIdentity = (
 	...over,
 });
 
-/**
- * Two channels, each the other's far end, as a port's are: a message crosses
- * as JSON and after the post, and a close is heard at both ends, once.
- */
+/** As on a framed port, a message crosses as JSON and after the post. */
 export function channelPair(): [RpcChannel, RpcChannel] {
 	type Side = {
 		onMessage?: (message: unknown) => void;

@@ -1,7 +1,3 @@
-/**
- * Codex's MCP servers in the MCP panel's vocabulary.
- */
-
 import type { CodexMcpServer } from "./decode.js";
 import type {
 	McpAction,
@@ -10,11 +6,9 @@ import type {
 } from "../../../../model/conversation.js";
 
 /**
- * A server as the panel draws it. Codex's connection state leads; one it has
- * none for that waits on a sign-in (`authStatus` `notLoggedIn`) needs one.
- * `sign-in` is offered wherever Codex says there is none, `reconnect` for
- * every server that is not disabled (Codex keeps that in its config, which
- * DevHub does not write).
+ * Codex's connection state leads; one it has none for that waits on a sign-in
+ * (`authStatus` `notLoggedIn`) needs one. A disabled one has no action: Codex
+ * keeps that in its config, which DevHub does not write.
  */
 export function codexMcpServer(server: CodexMcpServer): McpServer {
 	const status = codexMcpStatus(server);

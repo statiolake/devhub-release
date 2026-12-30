@@ -1,26 +1,7 @@
 /**
  * `window.devhub` on the phone (`docs/web-ui.md`, "How the page reaches
- * DevHub").
- *
- * The desktop's components read their page's bridge from `window.devhub`;
- * on the phone it is this object, one for every pane: the Sidebar's and the
- * Agents page's bridges together. Each member is one of four things:
- *
- * - a call to DevHub (`POST /api/call`, `calls.ts`), which the server answers
- *   only when the call is declared a phone's (`ipc/phone.ts`);
- * - a state (`ipc/calls.ts`) heard on the page's stream (`GET /api/events`,
- *   `link.ts`), as the window's document hears it;
- * - something the phone answers itself: the selection (the router is it),
- *   links, the clipboard, its menus (drawn on the page: `PhoneUi.menu`),
- *   and the window's tooltips and layout, which a phone has none of;
- * - refused, with a message that says it is not on the phone: only what has
- *   no way to the phone yet (a terminal, dictation). Nothing is quietly
- *   answered with a default.
- *
- * What the phone asks does what the desktop does (`ipc/phone.ts`). A call
- * whose effect is drawn on the desktop — a native dialog, a file in the
- * Editor — runs there, and the page says so (`PhoneUi.say`); a
- * file a link names is shown first, with the choice to open it there.
+ * DevHub"): one object for every pane, the Sidebar's and the Agents page's
+ * bridges together.
  */
 
 import type { FilePlace } from "../model/editorFileAt";
@@ -40,7 +21,12 @@ import {
   PROJECTION_CALLS,
 } from "../ipc/appShell";
 import { AGENT_ACTION_CALLS } from "../ipc/agentActions";
-import type { Bridge, Family, PhonePart } from "../ipc/calls";
+import {
+  type Bridge,
+  type Family,
+  type PhonePart,
+  isPhones,
+} from "../ipc/calls";
 import type {
   AgentsBridge,
   PickerBridge,
@@ -95,7 +81,6 @@ import { LOOP_COMMAND } from "../model/agentLoop";
 
 const SAVED_ON_DESKTOP = "スライドはデスクトップの DevHub から保存します。";
 
-/** Everything the panes on the phone read. */
 export type WebBridge = SidebarBridge &
   AgentsBridge &
   Omit<
@@ -112,19 +97,20 @@ export type WebBridge = SidebarBridge &
   // The document's Model hears it beside the sheets (`windowLayout`).
   Pick<ShellBridge, "onWindowArrangement">;
 
-/** What would be opened on the desktop, as the person is asked. */
 export interface DesktopQuestion {
   readonly title: string;
   readonly detail: string;
 }
 
-/** What the page draws for the bridge: its menus, and what it says about the desktop. */
 export interface PhoneUi {
-  /** A row's menu (the window's native one), drawn on the page; the item chosen, if one was. */
+  /**
+   * A row's menu (the window's native one), drawn on the page; the item chosen,
+   * if one was.
+   */
   menu(request: ContextMenu): Promise<string | undefined>;
   /**
-   * Before opening a file on the desktop: what it would open, and whether
-   * to. `true` opens it there.
+   * Before opening a file on the desktop: what it would open. `true` opens it
+   * there.
    */
   confirmOnDesktop(what: DesktopQuestion): Promise<boolean>;
   /**
@@ -135,7 +121,7 @@ export interface PhoneUi {
   say(message: string, during?: Promise<unknown>): void;
 }
 
-/** What stands over an Agent's box (its goal, its loop) is set and stopped on the desktop; `still` is what the phone does as before. */
+/** `still` is what the phone does as before. */
 const standingOnTheDesktop = (
   name: string,
   command: string,
@@ -144,10 +130,6 @@ const standingOnTheDesktop = (
 ): string =>
   `エージェントの${name}（${command}）の設定・一時停止・再開・${ends}はスマートフォンからはできません。デスクトップの DevHub で、そのエージェントの入力欄の ${command} か、入力欄の上の${name}のボタンから行ってください。${still}は、スマートフォンからもこれまでどおりできます。`;
 
-/**
- * An Agent's goal is set, paused, resumed and cleared on the desktop only
- * (`PHONE_CONVERSATION_CALLS`). Its ordinary messages are sent as before.
- */
 const GOAL_ON_THE_DESKTOP = standingOnTheDesktop(
   STANDING_NAMES.goal,
   `/${GOAL_COMMAND}`,
@@ -155,7 +137,6 @@ const GOAL_ON_THE_DESKTOP = standingOnTheDesktop(
   "ふつうのメッセージ",
 );
 
-/** An Agent's loop is, too. */
 const LOOP_ON_THE_DESKTOP = standingOnTheDesktop(
   STANDING_NAMES.loop,
   `/${LOOP_COMMAND}`,
@@ -163,7 +144,6 @@ const LOOP_ON_THE_DESKTOP = standingOnTheDesktop(
   "いまの番を止めることとふつうのメッセージ",
 );
 
-/** What is not on the phone: said, never answered with a default. */
 export function notOnThePhone(what: string): Refusal {
   return new Refusal(
     `${what}はスマートフォンでは使えません。デスクトップの DevHub を使ってください。`,
@@ -174,14 +154,11 @@ export function createWebBridge(options: {
   readonly transport: Transport;
   readonly stream: PushStream;
   readonly router: Router;
-  /** A failure the page raised: drawn by the page's own failure area. */
   readonly raiseFailure: FailureStore["raise"];
   readonly ui: PhoneUi;
-  /** The sheets open on the page. */
   readonly modals: PhoneModals;
 }): WebBridge {
   const { transport, stream, router, ui, modals } = options;
-  /** A call whose effect is drawn on the desktop: run there, and said on the phone. */
   const onDesktop = async <T>(
     message: string,
     asked: Promise<T>,
@@ -191,9 +168,9 @@ export function createWebBridge(options: {
     return value;
   };
   /**
-   * A call that may stop to ask the person on the desktop (a native
-   * dialog): said on the phone once it has lasted as long as any wait, until
-   * it is answered.
+   * A call that may stop to ask the person on the desktop (`docs/web-ui.md`,
+   * "What a phone may do (the allowlist)"): said once it has lasted as long as
+   * any wait.
    */
   const mayAskOnDesktop = async <T>(
     message: string,
@@ -206,7 +183,6 @@ export function createWebBridge(options: {
       clearTimeout(slow);
     }
   };
-  /** A file a link names: shown, and opened on the desktop if the person says so. */
   const openOnDesktop = async (
     path: string,
     range: FilePlace | undefined,
@@ -221,8 +197,7 @@ export function createWebBridge(options: {
     await onDesktop(`${label} をデスクトップのエディタで開きました。`, open());
   };
   /**
-   * What of a family is the phone's (`ipc/phone.ts`): its calls asked of
-   * DevHub, its states heard on the page's stream. What is not is absent,
+   * What of a family is the phone's (`ipc/phone.ts`). What is not is absent,
    * and the page says what stands for it. What is asked of the stream itself
    * (`PHONE_STREAM_CALLS`) names it, and is asked where the stream is known.
    */
@@ -236,7 +211,7 @@ export function createWebBridge(options: {
   ): PhonePart<F> =>
     Object.fromEntries(
       Object.entries(family as Family)
-        .filter(([, { phone }]) => phone !== undefined)
+        .filter(([, member]) => isPhones(member))
         .map(([name, member]) => [
           name,
           member.kind === "state"
@@ -258,7 +233,7 @@ export function createWebBridge(options: {
   const opening = ofDevHub(WORKSPACE_OPENING_CALLS);
   const slides = ofDevHub(SLIDE_CALLS);
 
-  /** The newest snapshot, as DevHub said it: where the phone is stands beside it (`here.ts`). */
+  /** As DevHub said it: where the phone is stands beside it (`here.ts`). */
   let last: AppSnapshotWire | undefined;
   /** The Agent open here whose branch was read again for it: once an opening. */
   let lookedAt: AgentId | undefined;
@@ -285,9 +260,11 @@ export function createWebBridge(options: {
     return last;
   };
 
-  /** The selection intents: the phone's router, never the window's. */
+  /** The answer of what only this page did: DevHub's state is as it was. */
+  const noop = (): AppOutcomeWire => ({ kind: "noop", snapshot: current() });
+
   const select = (intent: PageIntent): AppOutcomeWire | undefined => {
-    switch (intent.type) {
+    switch (intent.kind) {
       case "select_context": {
         const context = intent.context;
         if (context.kind === "agent")
@@ -298,7 +275,7 @@ export function createWebBridge(options: {
         else if (context.kind === "orchestrator")
           router.navigate({ kind: "orchestrator" });
         else router.navigate({ kind: "agents" });
-        return { kind: "noop", snapshot: current() };
+        return noop();
       }
       case "show_orchestrator_view": {
         const view = intent.view;
@@ -308,15 +285,14 @@ export function createWebBridge(options: {
             replace: intent.reason !== "explicit",
           });
         if (view.kind === "graph") router.keepPopover(view.popover);
-        return { kind: "noop", snapshot: current() };
+        return noop();
       }
       case "leave_orchestrator_view": {
-        // As the model leaves a view (`parentView`): a popover, then a
-        // task's page; the diagram alone is left by the pane's own arrow.
+        // As `parentView`; the diagram alone is left by the pane's own arrow.
         const at = router.current();
         if (at.kind === "task") router.up();
         else if (at.kind === "orchestrator") router.keepPopover(undefined);
-        return { kind: "noop", snapshot: current() };
+        return noop();
       }
       default:
         return undefined;
@@ -345,10 +321,16 @@ export function createWebBridge(options: {
   const fieldsOnPage = new Set<AgentId>();
   /** The last message to each Agent. */
   const delivering = new Map<string, Promise<unknown>>();
-  /** The last word on each draft, and the newest that waits for it to be told: by `draftKey`. */
+  /**
+   * The last word on each draft, and the newest that waits for it to be told:
+   * by `draftKey`.
+   */
   const saving = new Map<string, Promise<unknown>>();
   const drafted = new Map<string, string>();
-  /** The last word on each draft's pictures: a message goes after it, or one it takes along would be attached again. */
+  /**
+   * The last word on each draft's pictures: a message goes after it, or one it
+   * takes along would be attached again.
+   */
   const picturing = new Map<string, Promise<unknown>>();
   /**
    * The drafts DevHub did not take, since another was written on the desktop
@@ -360,8 +342,7 @@ export function createWebBridge(options: {
     Promise.allSettled([...saving.values(), ...picturing.values()]);
   /**
    * The draft `attachment` brings the Agent's field, if it is only now given
-   * one: attaching again does not change what a field holds. What it holds
-   * from then on began from that, then from each that DevHub took from it.
+   * one: attaching again does not change what a field holds.
    */
   const givenDraft = (agentId: AgentId, draft: string): string => {
     if (fieldsOnPage.has(agentId)) return draft;
@@ -369,7 +350,15 @@ export function createWebBridge(options: {
     // The phone's own words are still from the draft they began from.
     return draftGiven({ kind: "agent", agentId }, draft);
   };
-  /** The draft DevHub has, given a field: the phone's own words, if it has any, stand. */
+  /**
+   * The draft DevHub had last, which what is said of it began from: none is
+   * empty.
+   */
+  const draftBefore = (key: string): string => keptDrafts.get(key) ?? "";
+  /**
+   * The draft DevHub has, given a field: the phone's own words, if it has any,
+   * stand.
+   */
   const draftGiven = (of: DraftFor, draft: string): string => {
     const key = draftKey(of);
     if (refused.has(key)) return draftHere(of).words;
@@ -424,8 +413,7 @@ export function createWebBridge(options: {
         const key = draftKey({ kind: "agent", agentId });
         await picturing.get(key)?.catch(() => undefined);
         // Another may have been written on the desktop since, which stands.
-        const from =
-          left.field === undefined ? (keptDrafts.get(key) ?? "") : undefined;
+        const from = left.field === undefined ? draftBefore(key) : undefined;
         try {
           return await transport.call(
             PHONE_CONVERSATION_CALLS.send,
@@ -449,7 +437,6 @@ export function createWebBridge(options: {
           throw failure;
         }
       }),
-    // Set on the desktop alone (`docs/web-ui.md`, "What a phone may do").
     goal: () => Promise.reject(new Refusal(GOAL_ON_THE_DESKTOP)),
     loop: () => Promise.reject(new Refusal(LOOP_ON_THE_DESKTOP)),
     openFile: (agentId, path, range) =>
@@ -458,7 +445,6 @@ export function createWebBridge(options: {
 
   const drafting: Bridge<typeof DRAFT_CALLS> = {
     getDraft: async (of) => {
-      // What was typed here before is the draft before one is given.
       await saving.get(draftKey(of))?.catch(() => undefined);
       return draftGiven(of, await askedDrafts.getDraft(of));
     },
@@ -495,13 +481,10 @@ export function createWebBridge(options: {
         // Told with one before it.
         if (newest === undefined) return true;
         drafted.delete(key);
-        // Nobody pressed anything, and the whole draft is said each time: it
-        // is told whenever DevHub can be, and never asked about. By then
-        // another may have been written on the desktop, so it is said with
-        // the one it began from (`Drafts.set`).
+        // Nobody pressed anything, so it is never asked about.
         const taken = await transport.call(
           DRAFT_CALLS.saveDraft,
-          [of, newest, keptDrafts.get(key) ?? ""],
+          [of, newest, draftBefore(key)],
           { repeatable: true },
         );
         draftSaid(of, newest, taken);
@@ -528,10 +511,11 @@ export function createWebBridge(options: {
     onDraftElsewhere: () => () => undefined,
   };
 
+  const noTerminal = () => Promise.reject(notOnThePhone("ターミナル"));
   const noVoice = () => Promise.reject(notOnThePhone(SETTINGS_HEADINGS.voice));
   const voice: VoiceApi = {
     onStatus: standing({
-      available: false,
+      kind: "unavailable",
       reason: `スマートフォンでは${SETTINGS_HEADINGS.voice}は使えません。`,
     }),
     setUp: noVoice,
@@ -545,11 +529,8 @@ export function createWebBridge(options: {
   };
 
   /**
-   * Puts `content` on the phone's clipboard. A browser writes it only for a
-   * write that begins in the press that asked for it, and takes what is still
-   * being made (`ClipboardItem`): so the write begins now, whatever it waits
-   * for. What could not be made is said, not that the browser had nothing to
-   * write.
+   * The write begins now, whatever it waits for (`docs/web-ui.md` says why).
+   * What could not be made is said, not that the browser had nothing to write.
    */
   const write = async (
     content: Readonly<Record<string, Promise<Blob>>>,
@@ -577,7 +558,7 @@ export function createWebBridge(options: {
       const selected = select(intent);
       if (selected !== undefined) return selected;
       const answered = intents.dispatch(intent);
-      return intent.type === "create_agent" ? toItsAgent(answered) : answered;
+      return intent.kind === "create_agent" ? toItsAgent(answered) : answered;
     },
 
     ...ofDevHub(APPEARANCE_CALLS),
@@ -587,10 +568,9 @@ export function createWebBridge(options: {
     ...ofDevHub(ORCHESTRATOR_BOARD_CALLS),
     ...agentActions,
 
-    // Pictures go as their bytes: `{ "$bytes": … }` on the wire (`webWire.ts`).
     ...orchestrator,
-    // Words go after what was last said of their draft, or that would be a
-    // new one for what they end.
+    // Words go after what was last said of their draft, or that would be a new
+    // one for what they end.
     answerEscalation: async (...given) => {
       await draftsSaid();
       return orchestrator.answerEscalation(...given);
@@ -599,8 +579,8 @@ export function createWebBridge(options: {
       await draftsSaid();
       return orchestrator.sendOrchestratorInstruction(...given);
     },
-    // The person's answer about a secret is given at the desktop: the phone
-    // has no call for it (`ipc/secretQuestions.ts`).
+    // The person's answer about a secret is given at the desktop: the phone has
+    // no call for it (`ipc/secretQuestions.ts`).
     answerCredentialQuestion: () =>
       Promise.reject(notOnThePhone("シークレットについての質問への回答")),
     // Nor is one registered there: the value is typed at the desktop only.
@@ -615,24 +595,20 @@ export function createWebBridge(options: {
     ...drafting,
     conversation,
     voice,
-    // An Agent's terminal is not drawn on the phone (`docs/web-ui.md`).
     terminal: {
-      attach: () => Promise.reject(notOnThePhone("ターミナル")),
-      control: () => Promise.reject(notOnThePhone("ターミナル")),
-      detach: () => Promise.reject(notOnThePhone("ターミナル")),
+      attach: noTerminal,
+      control: noTerminal,
+      detach: noTerminal,
       restart: () => Promise.reject(notOnThePhone("ターミナルの再起動")),
       onRevived: never,
     },
 
-    // Links open in the phone's browser; the clipboard is the phone's.
     openLink: (url) => {
       window.open(url, "_blank", "noopener,noreferrer");
       return Promise.resolve();
     },
     copyText: copy,
     writeClipboard: copy,
-    // What the window would copy (a Markdown link names its place), on the
-    // phone's clipboard.
     copyDevhubLink: (link, markdown) =>
       copy(own.devhubLinkText(link, markdown)),
     writeClipboardImage: (png) =>
@@ -656,18 +632,16 @@ export function createWebBridge(options: {
       });
     },
 
-    // A phone has no window menus: what the window's document tells main
-    // about itself the phone keeps.
+    // A phone has no window menus: what the window's document tells main about
+    // itself the phone keeps.
     onFocusSidebar: never,
     onChordKeys: never,
     onCloseLightbox: never,
     lightboxOpen: () => Promise.resolve(),
     focusSurface: () => Promise.resolve(),
-    // A row's menu, drawn on the page (a long press opens it: `longPress.ts`).
     showContextMenu: (request) => ui.menu(request),
 
-    // The sheets are the window's own, open on this page (`phoneModals.ts`);
-    // what DevHub has to ask first comes with its answer (`Calls.onAsked`).
+    // What DevHub has to ask first comes with its answer (`Calls.onAsked`).
     openModal: (request) => Promise.resolve(modals.open(request)),
     closeModal: (id) => Promise.resolve(modals.close(id)),
     onModals: modals.listen,
@@ -695,7 +669,6 @@ export function createWebBridge(options: {
     // A search nobody waits for ends by itself, or with the next.
     cancelWorkspacePicker: () => Promise.resolve(),
     onWorkspacePicker: (listener) => finding.add(listener),
-    // They are of the desktop's selection, which is not where the phone is.
     listSelectionBranches: () => Promise.resolve(undefined),
     openCliInTerminal: (agentId) =>
       onDesktop(
@@ -707,15 +680,12 @@ export function createWebBridge(options: {
         "コンテナはデスクトップの DevHub で選びます。",
         rows.attachContainer(workspaceId),
       ),
-    // A press's command: only the phone's run (`model/phoneCommands.ts`); a
-    // sheet is this page's to open.
     runCommandLine: async (line) => {
       const opens = phoneCommandOf(line)?.opens;
       if (opens === undefined) return own.runCommandLine(line);
       modals.open({ kind: opens });
       return null;
     },
-    // The person's own words are asked about, in a dialog on the desktop.
     dropOrchestratorFork: (key) =>
       mayAskOnDesktop(
         "入力内容を破棄する前に、デスクトップで確認します。",
@@ -733,7 +703,6 @@ export function createWebBridge(options: {
       openOnDesktop(path, range, () =>
         links.openLinkedFile(workspaceId, path, range),
       ),
-    // The desktop's browser, or the desktop's system browser: run there.
     openFileInBrowser: (path, where, target) =>
       onDesktop(
         where === "builtin"

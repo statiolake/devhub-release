@@ -1,8 +1,7 @@
 /**
  * A press on what lies around a dialog, a sheet or a picture opened large
- * leaves it: a click that both began and ended there, so words dragged out
- * of it leave nothing. By the click, not the press: the press's click would
- * land on whatever is under it once it is gone.
+ * leaves it, and words dragged out of it leave nothing. By the click, not the
+ * press: the press's click would land on whatever is under it once it is gone.
  */
 
 import { useRef, type MouseEvent } from "react";

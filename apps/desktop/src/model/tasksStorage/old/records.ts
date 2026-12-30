@@ -8,15 +8,15 @@
  */
 
 import { entryId } from "../../conversation.js";
-import { conditionJson, conditionFrom } from "../current/condition.js";
+import { conditionFrom } from "../current/condition.js";
 import { DEVHUB_SUBJECT, subjectKey } from "../../subject.js";
 import { isOneOf } from "../../oneOf.js";
 import { AGENT_PROFILE_KINDS } from "../../agentProfile.js";
 import { isRecord, listIn } from "../../record.js";
-import { agentIdWritten } from "../../ids.js";
+import { type AgentId, readId } from "../../ids.js";
 import { readRaised } from "../../raised.js";
-import { memberCondition, marksText } from "../../condition.js";
-import { isNumbered, taskId as numberOfTask } from "../../orchestrationIds.js";
+import { marksText } from "../../condition.js";
+import { isNumbered } from "../../orchestrationNumbers.js";
 import {
   type EscalationKind,
   isEscalationKind,
@@ -24,13 +24,9 @@ import {
 import { reasonOf } from "../../failure.js";
 import { OUTSIDE_RAISER } from "../../screening.js";
 import { startFailedText, usageLimitText } from "../../row.js";
-import { taskSubject } from "../../subject.js";
 import { eachOf, type Stored } from "./values.js";
+import { conditionByIds, idsByNumber } from "./byIds.js";
 
-/**
- * `value`, a tasks file of today's version, with each record in today's form:
- * what of it was left out is added to `said`.
- */
 export function todaysForm(value: Stored, said: string[]): Stored {
   const escalations = listIn(value["escalations"]);
   // The rows of a task's first: they give its usage limit's escalation the
@@ -61,7 +57,7 @@ function withRowsOfTasks(file: Stored): Stored {
     ({ startFailure, usageWait, ...task }) => {
       const id = task["id"];
       if (!isNumbered(id)) return task;
-      const subject = subjectKey(taskSubject(numberOfTask(id)));
+      const subject = `task ${String(id)}`;
       if (isRecord(startFailure)) {
         const { reason } = withReason(startFailure);
         const { verb, at, count } = startFailure;
@@ -79,7 +75,7 @@ function withRowsOfTasks(file: Stored): Stored {
       }
       if (isRecord(usageWait)) {
         const { cli, entry, since, resetsAt } = usageWait;
-        const agentId = agentIdWritten(usageWait["agentId"]);
+        const agentId = readId<AgentId>(usageWait["agentId"]);
         if (agentId === undefined || !isOneOf(AGENT_PROFILE_KINDS, cli))
           return task;
         const marks = marksText({
@@ -141,11 +137,9 @@ function withReason(one: Stored): Stored {
 }
 
 /**
- * A task: its failed acts' reason (`withReason`, once `why`); what muted an
- * event (`SuppressedEvent.by`: `raisedToday`; a trouble did, by the
- * 「既知: 通知しない」 it had); what its cleanup is held at, once a sentence each
- * (`leftoverToday`); and an answer kept for the leader with no piece of the words,
- * given them (`wordsOf`).
+ * A task once kept its failed acts' reason as `why`, a mute by the 「既知:
+ * 通知しない」 a trouble had, and an answer for the leader with no piece of the
+ * words (`wordsOf`).
  */
 export function taskToday(
   task: Stored,
@@ -198,7 +192,10 @@ function raisedToday(
   stored: unknown,
   numbers: { readonly escalation: unknown; readonly trouble: unknown },
 ): unknown {
-  if (typeof stored === "string") return readRaised(stored);
+  if (typeof stored === "string") {
+    const read = readRaised(stored);
+    return read === undefined ? read : { kind: read.kind, id: read.number };
+  }
   for (const kind of ["escalation", "trouble"] as const)
     if (typeof numbers[kind] === "number") return { kind, id: numbers[kind] };
   return stored;
@@ -211,7 +208,11 @@ function raisedToday(
  */
 function withReadCondition(one: Stored, what: string, said: string[]): Stored {
   const { condition, ...rest } = one;
-  if (condition === undefined || conditionFrom(condition) !== undefined)
+  if (
+    condition === undefined ||
+    (isRecord(condition) &&
+      conditionFrom(conditionByIds(condition, idsByNumber())) !== undefined)
+  )
     return one;
   said.push(
     `${what}「${String(one["title"])}」 was kept without its condition, which this DevHub does not read: ${JSON.stringify(condition)}. DevHub does not see by it any more when what it was about is over.`,
@@ -220,10 +221,8 @@ function withReadCondition(one: Stored, what: string, said: string[]): Stored {
 }
 
 /**
- * An escalation: a kind no longer raised as what it is now (`retiredKind`);
- * what one put back is held under (`raisedToday`);
- * the reason of a screening that failed (`withReason`); and the copy of the answer owed to the main leader, recorded before it
- * held the words, given them (`wordsOf`). What is left out is added to `said`.
+ * An escalation once kept the copy of the answer owed to the main leader
+ * without the words: it is given them (`wordsOf`).
  */
 export function escalationToday(
   { screened, ...one }: Stored,
@@ -287,7 +286,6 @@ function heldToday({ escalation, trouble, under, ...held }: Stored): Stored {
   return { ...held, under: raisedToday(under, { escalation, trouble }) };
 }
 
-/** The words escalation `one` was answered with, from its own record; not there: said. */
 function wordsOf(one: unknown): {
   readonly text: string;
   readonly option?: string;
@@ -333,23 +331,27 @@ function keyCondition(key: unknown, taskId: unknown): Stored | undefined {
       typeof key === "string" ? key : "",
     ) ?? [];
   if (marks === undefined) return undefined;
-  const agentId = agentIdWritten(marks.replace(/^agent=/u, ""));
+  const agentId = readId<AgentId>(marks.replace(/^agent=/u, ""));
   return kind === "member_stopped"
     ? isNumbered(taskId) && agentId !== undefined
-      ? conditionJson(memberCondition(kind, numberOfTask(taskId), agentId))
+      ? {
+          subject: `task ${String(taskId)}`,
+          kind,
+          marks: `agent=${agentId}`,
+        }
       : undefined
     : { subject: subjectKey(DEVHUB_SUBJECT), kind, marks };
 }
 
 /**
- * A trouble: its reason (`withReason`); what it stands for as its
- * `condition`, once `ladder` on one raised by rule, and named by its `key`
- * alone on others (`keyCondition`); one handled by 「既知: 通知しない」 (`mute`)
- * is closed, the mute being the task's (`Task.suppressed`). Its origin is
- * who raised it: the ladder's (`rule`) are DevHub's, an `agent`'s are a
- * member's when it is one of `members`, else the leader's; the agent
- * (`agentId`, on DevHub's own the one its condition names already) its
- * raiser; and the leader's check of it (`Screening`) once its `review`.
+ * A trouble: what it stands for as its `condition`, once `ladder` on one raised
+ * by rule, and named by its `key` alone on others (`keyCondition`); one handled
+ * by 「既知: 通知しない」 (`mute`) is closed, the mute being the task's
+ * (`Task.suppressed`). Its origin is who raised it: the ladder's (`rule`) are
+ * DevHub's, an `agent`'s are a member's when it is one of `members`, else the
+ * leader's; the agent (`agentId`, on DevHub's own the one its condition names
+ * already) its raiser; and the leader's check of it (`Screening`) once its
+ * `review`.
  */
 function troubleToday(
   { ladder, key, agentId, review, ...one }: Stored,
@@ -392,7 +394,6 @@ function troubleToday(
   );
 }
 
-/** The ids of every agent of a task of `value`. */
 function memberIds(value: Stored): ReadonlySet<unknown> {
   return new Set(
     listIn(value["tasks"]).flatMap((task) =>

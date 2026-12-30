@@ -1,39 +1,46 @@
-/** The session as `editor-sessions.json` keeps it. */
-
+import { windowsGivenIds } from "../../model/editorSessionFile";
+import { oneCaret } from "../core/types";
 import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import { addList, deleteBuffers, noteCursors } from "./buffers";
 import { setModified } from "./session.testKit";
-import { must, oneWindow } from "../core/tree.testKit";
+import { must, oneWindow, madeWindow, aWindow } from "../core/tree.testKit";
 import { bufferName, bufferOf, type Session, isModified } from "./model";
 import { openPath } from "./open";
 import { parseSession, serializeSession } from "./persist";
-import { goToWindow, openWindow, windowsTold } from "./windows";
+import { windowsTold } from "./windows";
 import { keptWindows } from "../../model/editorSession";
-
-/** A window the tree made (on `buffer`, else `from`'s), with the keyboard. */
-function made(
-  s: Session,
-  args: { buffer?: number; from?: number } = {},
-): Session {
-  const one = openWindow(s, args);
-  return must(goToWindow(must(one.step), one.window, { place: false }));
-}
 
 function sample(): Session {
   let s = oneWindow();
   s = must(openPath(s, { file: machineFile("a") }));
-  s = made(s, { from: 1 });
+  s = madeWindow(s, { from: aWindow(1) });
   s = must(openPath(s, { file: machineFile("b") }));
   const at = { lineNumber: 7, column: 2 };
-  s = noteCursors(s, 2, { cursors: [{ head: at, anchor: at }], primary: 0 });
-  s = made(s, { from: 2 });
+  s = noteCursors(s, aWindow(2), oneCaret(at));
+  s = madeWindow(s, { from: aWindow(2) });
   s = must(openPath(s, { file: machineFile("c") }));
   s = must(openPath(s, { file: machineFile("d") }));
   s = must(openPath(s, { file: machineFile("c") })); // window 3 back on c
   s = must(deleteBuffers(s, { buffers: [4] })); // unlisted, kept
   s = setModified(s, 3, true);
   return s;
+}
+
+/** `raw` as a DevHub whose windows were their numbers wrote it, with `more`. */
+function writtenBefore(raw: string, version: number, more: object): string {
+  const stored = JSON.parse(raw) as {
+    windows: { id: string; number: number }[];
+  };
+  return JSON.stringify({
+    ...stored,
+    version,
+    windows: stored.windows.map(({ number, id: _id, ...rest }) => ({
+      ...rest,
+      id: number,
+    })),
+    ...more,
+  });
 }
 
 describe("session persistence", () => {
@@ -61,11 +68,11 @@ describe("session persistence", () => {
     expect(r.buffers.get(2)?.lastCursor).toEqual({ lineNumber: 7, column: 2 });
     expect(step.effects).toEqual([
       { type: "loadBuffer", buffer: 1 },
-      { type: "openWindow", window: 1 },
+      { type: "openWindow", window: aWindow(1) },
       { type: "loadBuffer", buffer: 2 },
-      { type: "openWindow", window: 2 },
+      { type: "openWindow", window: aWindow(2) },
       { type: "loadBuffer", buffer: 3 },
-      { type: "openWindow", window: 3 },
+      { type: "openWindow", window: aWindow(3) },
     ]);
   });
 
@@ -74,8 +81,8 @@ describe("session persistence", () => {
       undefined,
       "nonsense",
       "[]",
-      '{"version": 3}',
       '{"version": 4}',
+      '{"version": 5}',
     ]) {
       const step = parseSession(raw, "/work");
       expect(step.session.buffers.size).toBe(0);
@@ -85,19 +92,14 @@ describe("session persistence", () => {
     }
   });
 
-  it("an older DevHub's session (version 2) keeps its buffers and windows; its tab pages are not read", () => {
-    const stored = JSON.parse(serializeSession(sample())) as Record<
-      string,
-      unknown
-    >;
-    const old = {
-      ...stored,
-      version: 2,
+  it("an older DevHub's session (version 2) keeps its buffers and windows, each window given an id, its number kept; its tab pages are not read", () => {
+    const old = writtenBefore(serializeSession(sample()), 2, {
       tabs: [{ layout: { kind: "window", window: 1 }, current: 1 }],
       currentTab: 0,
-    };
-    const r = parseSession(JSON.stringify(old), "/work").session;
-    expect([...r.windows.keys()]).toEqual([1, 2, 3]);
+    });
+    const r = parseSession(windowsGivenIds(old), "/work").session;
+    expect([...r.windows.values()].map((one) => one.number)).toEqual([1, 2, 3]);
+    expect(new Set(r.windows.keys()).size).toBe(3);
     expect(r.buffers.size).toBe(4);
   });
 
@@ -105,7 +107,7 @@ describe("session persistence", () => {
     const stored = JSON.parse(serializeSession(sample())) as {
       next: { buffer: number };
       buffers: unknown[];
-      windows: { id: number; buffer: number }[];
+      windows: { buffer: number }[];
     };
     stored.next.buffer = 2; // lower than a number in the list
     stored.buffers.push({ number: "x" }, { number: 9, kind: "file" }); // no path
@@ -113,8 +115,8 @@ describe("session persistence", () => {
     const r = parseSession(JSON.stringify(stored), "/work").session;
     expect(r.next.buffer).toBe(5);
     expect(r.buffers.has(9)).toBe(false);
-    expect(r.windows.has(3)).toBe(false);
-    expect([...r.windows.keys()]).toEqual([1, 2]);
+    expect(r.windows.has(aWindow(3))).toBe(false);
+    expect([...r.windows.keys()]).toEqual([aWindow(1), aWindow(2)]);
     // The window's number is not given again either.
     expect(r.next.window).toBe(4);
   });
@@ -124,9 +126,9 @@ describe("the windows main reads of a kept session", () => {
   it("are what its page tells the tree once it has started: names, the file tree, where each file lives", () => {
     let s = oneWindow();
     s = must(openPath(s, { file: machineFile("src/a.ts") }));
-    s = made(s, { from: 1 });
+    s = madeWindow(s, { from: aWindow(1) });
     s = must(openPath(s, { file: { on: "toolchain", path: "/usr/lib/b.rs" } }));
-    s = made(s, { from: 1 });
+    s = madeWindow(s, { from: aWindow(1) });
     s = {
       ...s,
       buffers: new Map(s.buffers).set(8, {
@@ -136,8 +138,9 @@ describe("the windows main reads of a kept session", () => {
         loaded: true,
         readOnly: true,
       }),
-      windows: new Map(s.windows).set(9, {
-        id: 9,
+      windows: new Map(s.windows).set(aWindow(9), {
+        id: aWindow(9),
+        number: 9,
         buffer: 8,
         cursorsByBuffer: new Map(),
       }),
@@ -147,29 +150,38 @@ describe("the windows main reads of a kept session", () => {
     expect(kept).toEqual(windowsTold(must(parseSession(raw, "/work"))));
     expect(kept).toEqual([
       {
-        id: 1,
+        id: aWindow(1),
+        number: 1,
         label: "src/a.ts",
         buffer: 1,
         file: machineFile("/work/src/a.ts"),
       },
       {
-        id: 2,
+        id: aWindow(2),
+        number: 2,
         label: "[コンテナ] /usr/lib/b.rs",
         buffer: 2,
         file: { on: "toolchain", path: "/usr/lib/b.rs" },
       },
       {
-        id: 3,
+        id: aWindow(3),
+        number: 3,
         label: "src/a.ts",
         buffer: 1,
         file: machineFile("/work/src/a.ts"),
       },
-      { id: 9, label: "ファイルツリー", buffer: 8, files: true },
+      {
+        id: aWindow(9),
+        number: 9,
+        label: "ファイルツリー",
+        buffer: 8,
+        files: true,
+      },
     ]);
     // What hot exit keeps is modified when the page starts again.
     expect(
       keptWindows(raw, "/work", new Set([2])).filter((one) => one.modified),
-    ).toEqual([expect.objectContaining({ id: 2 })]);
+    ).toEqual([expect.objectContaining({ id: aWindow(2) })]);
   });
 
   it("are those the page restores and no other", () => {
@@ -182,7 +194,7 @@ describe("the windows main reads of a kept session", () => {
     expect(keptWindows(raw, "/work", new Set()).map((one) => one.id)).toEqual(
       restored,
     );
-    expect(restored).not.toContain(1);
+    expect(restored).not.toContain(aWindow(1));
     expect(keptWindows("nonsense", "/work", new Set())).toEqual([]);
   });
 });
@@ -191,7 +203,7 @@ describe("a container file's buffer", () => {
   it("keeps its side across a round trip, apart from the machine's file of its path; version 1 still reads", () => {
     let s = oneWindow();
     s = must(openPath(s, { file: { on: "toolchain", path: "/usr/lib/x.rs" } }));
-    s = made(s, { from: 1 });
+    s = madeWindow(s, { from: aWindow(1) });
     s = must(openPath(s, { file: machineFile("/usr/lib/x.rs") }));
     const raw = serializeSession(s);
     const r = parseSession(raw, "/work").session;
@@ -205,15 +217,15 @@ describe("a container file's buffer", () => {
       version: number;
       buffers: { on?: string }[];
     };
-    expect(stored.version).toBe(3);
-    // A version-1 session (before container files) is read as it was.
+    expect(stored.version).toBe(4);
+    // A version-1 session (before container files) keeps its buffers.
     const { on: _on, ...machine } = stored.buffers[0];
     const one = parseSession(
-      JSON.stringify({
-        ...stored,
-        version: 1,
-        buffers: [machine, ...stored.buffers.slice(1)],
-      }),
+      windowsGivenIds(
+        writtenBefore(raw, 1, {
+          buffers: [machine, ...stored.buffers.slice(1)],
+        }),
+      ),
       "/work",
     ).session;
     expect(one.buffers.get(1)?.file?.path).toBe("/usr/lib/x.rs");
@@ -226,7 +238,7 @@ describe("a container file's buffer", () => {
   });
 });
 
-describe("a list buffer (P2's result list)", () => {
+describe("a list buffer", () => {
   function withList(): { s: Session; buffer: number } {
     const s = oneWindow();
     const added = addList(must(openPath(s, { file: machineFile("a") })), {
@@ -234,7 +246,7 @@ describe("a list buffer (P2's result list)", () => {
       text: "a.ts:1:2: foo\nb.ts:3:1: foo",
     });
     return {
-      s: made(added.session, { buffer: added.buffer, from: 1 }),
+      s: madeWindow(added.session, { buffer: added.buffer, from: aWindow(1) }),
       buffer: added.buffer,
     };
   }
@@ -278,7 +290,7 @@ describe("a list buffer (P2's result list)", () => {
 
 describe("a stored page buffer", () => {
   it("is dropped, with its windows: a page is a pane of its own now", () => {
-    const s = must(openPath(oneWindow(), { file: machineFile("a") }));
+    const s = oneWindow("a");
     const stored = JSON.parse(serializeSession(s)) as {
       buffers: Record<string, unknown>[];
     };

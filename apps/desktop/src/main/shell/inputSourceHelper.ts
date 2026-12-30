@@ -1,19 +1,9 @@
 /**
- * The input source port, answered by `devhub-input-source`.
+ * The input source port, answered by `devhub-input-source`
+ * (`main/native/inputSource.c`, with its protocol).
  *
- * The Text Input Sources API is Carbon's and Electron's main process has no way
- * to call it, so a small program does (`main/native/inputSource.c`, compiled by
- * the desktop build into `out/native`). It is started once, when the keyboard
- * is installed, and kept: a chord's switch is then one line on a pipe, which
- * costs hundredths of a millisecond, where a process per chord would cost more
- * than the switch itself. It ends when DevHub does, because its stdin closes.
- *
- * Its protocol is in the C file. Replies come back in the order the requests
- * went, so the requests waiting for one are a queue.
- *
- * A helper that cannot be started, or that stops, fails every request from
- * then on with the same `input_source_unavailable`; which of those reaches the
- * person, and how often, is `ChordInputSource`'s to decide.
+ * A helper that cannot be started, or that stops, fails every request from then
+ * on with the same `input_source_unavailable`.
  */
 
 import { namedFailureAt } from "../../model/failure.js";
@@ -30,11 +20,8 @@ import { nativeHelperPath } from "./appRoot.js";
 import type { InputSourcePort } from "./chordInputSource.js";
 
 /**
- * The port chords switch on this platform: the helper, where the build puts
- * it under DevHub's own code, on macOS — the one platform whose input methods
- * take a chord's second key, and the only one the build makes the helper for
- * (`scripts/build-native.mjs`). Elsewhere there is none, and nothing is
- * started. On macOS a helper that is missing is a failure like any other.
+ * The helper, on macOS: the one platform whose input methods take a chord's
+ * second key. On macOS one that is missing is a failure like any other.
  */
 export function chordInputSourcePort(
 	platform: NodeJS.Platform = process.platform,
@@ -51,7 +38,7 @@ function unavailable(detail: string): NamedFailure {
 export class InputSourceHelper implements InputSourcePort {
 	readonly #child: LineProcess;
 	readonly #waiting: PendingRequests<string>;
-	/** Requests sent, and lines come back: the nth line answers the nth request. */
+	/** The nth line answers the nth request. */
 	#asked = 0;
 	#answered = 0;
 	#broken: NamedFailure | undefined;

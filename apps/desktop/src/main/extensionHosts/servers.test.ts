@@ -1,5 +1,5 @@
-/** The servers a host is told it runs: the settings', then the parts' (`servers.ts`). */
-
+import { anExtension } from "../../model/ids.testKit.js";
+import type { ExtensionKey } from "../../model/page.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { aBrokerExtension } from "../../ipc/extensionBroker.testKit.js";
 import type { HostedServer } from "../../model/hostedServer.js";
@@ -27,7 +27,7 @@ const container = fakeOf<ToolchainRuntime>("ToolchainRuntime", {
 });
 
 function extension(
-	repository: string,
+	repository: ExtensionKey,
 	parts: ExtensionManifest["parts"],
 	approved: BrokerExtension["approved"],
 ): BrokerExtension {
@@ -55,6 +55,17 @@ const part = (id: string, command: string[]) => ({
 		},
 	],
 });
+
+const node = () =>
+	Promise.resolve({
+		kind: "resolved" as const,
+		path: "/node",
+		environment: {},
+	});
+
+const silent = () => {
+	throw new Error("nothing to say");
+};
 
 describe("the servers a host runs", () => {
 	it("are the settings' for a toolchain host alone, a package's resolved by the packages", async () => {
@@ -176,14 +187,14 @@ describe("the servers a host runs", () => {
 		expect(told).toBe(1);
 	});
 
-	it("resolve a part's server's package as a settings server's, the part its source (decision 23)", async () => {
+	it("resolve a part's server's package as a settings server's, the part its source", async () => {
 		const asked: unknown[] = [];
 		const said: string[] = [];
 		const source = {
 			config: () => ({
 				extensions: [
 					extension(
-						"o/python",
+						anExtension("o/python"),
 						{
 							toolchain: {
 								main: "p.js",
@@ -268,8 +279,7 @@ describe("the servers a host runs", () => {
 				}) as unknown,
 			},
 		]);
-		// No packages to install with: not run, unavailable with why (the
-		// host shows it failed for each document of its languages), and said.
+		// No packages to install with.
 		expect(
 			(
 				await partServersWire(
@@ -300,12 +310,12 @@ describe("the servers a host runs", () => {
 				config: () => ({
 					extensions: [
 						extension(
-							"o/tools",
+							anExtension("o/tools"),
 							{ toolchain: part("tool-ls", ["ls", "--root=${root}"]) },
 							{ toolchain: [] },
 						),
 						extension(
-							"o/plain",
+							anExtension("o/plain"),
 							{ toolchain: part("plain-ls", ["${extension}/ls"]) },
 							{ toolchain: [] },
 						),
@@ -341,7 +351,7 @@ describe("the servers a host runs", () => {
 				config: () => ({
 					extensions: [
 						extension(
-							"o/tools",
+							anExtension("o/tools"),
 							{
 								toolchain: part("tool-ls", [
 									"${extension}/server/ls",
@@ -354,14 +364,18 @@ describe("the servers a host runs", () => {
 							},
 							{ toolchain: [] },
 						),
-						extension("o/unapproved", { toolchain: part("x", ["x"]) }, {}),
 						extension(
-							"o/dup",
+							anExtension("o/unapproved"),
+							{ toolchain: part("x", ["x"]) },
+							{},
+						),
+						extension(
+							anExtension("o/dup"),
 							{ toolchain: part("ra", ["ra"]) },
 							{ toolchain: [] },
 						),
 						extension(
-							"o/far",
+							anExtension("o/far"),
 							{ toolchain: part("far", ["f"]) },
 							{ toolchain: [] },
 						),
@@ -396,12 +410,9 @@ describe("the servers a host runs", () => {
 				disable: [],
 				settings: {},
 				initOptions: {},
-				// The word that named `${root}`: judged at the spawn.
 				rooted: [2],
-				// The delivered extension's own file.
 				extensionWords: ["/home/x/.devhub-server/ext/o/tools/server/ls"],
 			},
-			// Not delivered: unavailable with why, not left out.
 			{
 				name: "far",
 				source: { kind: "part", repository: "o/far" },
@@ -425,52 +436,33 @@ describe("the servers a host runs", () => {
 
 	it("are a ui part's for the UI host: approved, ${root} and a taken name refused, said", async () => {
 		const said: string[] = [];
-		const ui = (id: string, command: string[]) => ({
-			main: "ui.js",
-			capabilities: [],
-			servers: [
-				{
-					id,
-					command,
-					languages: ["*"],
-					initializationOptions: {},
-					settings: {},
-				},
-			],
-		});
 		let asked = 0;
 		const servers = await uiServersWire(
 			[
 				extension(
-					"o/ghost",
-					{ ui: ui("ghost", ["ghost-ls", "${extension}/x"]) },
-					{
-						ui: ["host.exec"],
-					},
-				),
-				extension("o/unapproved", { ui: ui("nope", ["nope"]) }, {}),
-				extension(
-					"o/rooted",
-					{ ui: ui("rooted", ["r", "${root}"]) },
-					{
-						ui: ["host.exec"],
-					},
+					anExtension("o/ghost"),
+					{ ui: part("ghost", ["ghost-ls", "${extension}/x"]) },
+					{ ui: ["host.exec"] },
 				),
 				extension(
-					"o/again",
-					{ ui: ui("ghost", ["${node}", "g.js"]) },
-					{
-						ui: ["host.exec"],
-					},
+					anExtension("o/unapproved"),
+					{ ui: part("nope", ["nope"]) },
+					{},
+				),
+				extension(
+					anExtension("o/rooted"),
+					{ ui: part("rooted", ["r", "${root}"]) },
+					{ ui: ["host.exec"] },
+				),
+				extension(
+					anExtension("o/again"),
+					{ ui: part("ghost", ["${node}", "g.js"]) },
+					{ ui: ["host.exec"] },
 				),
 			],
 			() => {
 				asked += 1;
-				return Promise.resolve({
-					kind: "resolved",
-					path: "/node",
-					environment: {},
-				});
+				return node();
 			},
 			"9.9.9",
 			(line) => said.push(line),
@@ -495,7 +487,7 @@ describe("the servers a host runs", () => {
 		const servers = await uiServersWire(
 			[
 				extension(
-					"o/copilot",
+					anExtension("o/copilot"),
 					{
 						ui: {
 							main: "ui.js",
@@ -525,12 +517,9 @@ describe("the servers a host runs", () => {
 					{ ui: ["host.exec"] },
 				),
 			],
-			() =>
-				Promise.resolve({ kind: "resolved", path: "/node", environment: {} }),
+			node,
 			"9.9.9",
-			() => {
-				throw new Error("nothing to say");
-			},
+			silent,
 		);
 		expect(servers.map((one) => [one.initOptions, one.settings])).toEqual([
 			[
@@ -542,14 +531,13 @@ describe("the servers a host runs", () => {
 				{ http: { proxy: "" } },
 			],
 		]);
-		// Its status command, as a binding names it.
 		expect(servers[0]?.statusCommand).toBe("ext:o/copilot:dashboard");
 	});
 	it("carry a server's status page as its extension's repository", async () => {
 		const servers = await uiServersWire(
 			[
 				extension(
-					"o/copilot",
+					anExtension("o/copilot"),
 					{
 						ui: {
 							main: "ui.js",
@@ -569,12 +557,9 @@ describe("the servers a host runs", () => {
 					{ ui: ["host.exec"] },
 				),
 			],
-			() =>
-				Promise.resolve({ kind: "resolved", path: "/node", environment: {} }),
+			node,
 			"9.9.9",
-			() => {
-				throw new Error("nothing to say");
-			},
+			silent,
 		);
 		expect(servers[0]?.statusPage).toBe("o/copilot");
 		expect(servers[0]?.statusCommand).toBeUndefined();

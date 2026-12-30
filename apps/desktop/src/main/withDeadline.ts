@@ -1,9 +1,4 @@
-/**
- * The same promise, with "it never answered" as one of its answers.
- *
- * The timer is cleared on either outcome and never keeps the process alive, so
- * an open that succeeds costs one timer and nothing else.
- */
+import { SYSTEM_CLOCK } from "../model/clock.js";
 import { asError } from "../model/failure.js";
 export function withDeadline<T>(
 	work: Promise<T>,
@@ -28,19 +23,18 @@ export function withinDeadline<T>(
 ): Promise<T> {
 	const abandoned = new AbortController();
 	return new Promise<T>((resolve, reject) => {
-		const timer = setTimeout(() => {
+		const stop = SYSTEM_CLOCK.after(timeoutMs, () => {
 			const failure = late();
 			abandoned.abort(failure);
 			reject(failure);
-		}, timeoutMs);
-		(timer as unknown as { unref?: () => void }).unref?.();
+		});
 		work(abandoned.signal).then(
 			(value) => {
-				clearTimeout(timer);
+				stop();
 				resolve(value);
 			},
 			(error: unknown) => {
-				clearTimeout(timer);
+				stop();
 				reject(asError(error));
 			},
 		);

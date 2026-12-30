@@ -11,18 +11,17 @@ import {
   type ConfigTable,
   type TableValues,
   BACK_TO_DEFAULT,
+  closedWhileUnread,
 } from "./declare.js";
 
-/** What to write for each level `agent_access` once took, a string. */
 const LEVELS_NOW =
   '"off" は `[]`、"text" は `["read", "type"]`、"full" は `["read", "type", "run"]` と書';
 
-/** `[terminal]`: DevHub's own terminals. */
 export const TERMINAL = {
+  kind: "table",
   name: "terminal",
   docs: "docs/terminal-mode.md",
   keys: {
-    /** Looked up by the terminal as it starts (`main/terminal/launchScripts.ts`). */
     shell: setting(
       { type: "string" },
       {
@@ -42,30 +41,6 @@ export const TERMINAL = {
         },
       },
     ),
-    /**
-     * What macOS's Option key is in DevHub's own terminals: `false` (the default),
-     * `true`, or `"left"`.
-     *
-     * On a Mac, Option is how a keyboard layout reaches its third level: Option+X
-     * is `≈` on a US layout, Option+¥ is `\` on a Japanese one, and German, French
-     * and the international layouts type `@`, `{`, `[` and `|` with it. A terminal
-     * that read Option as Meta would take all of those away, so by default it does
-     * not, and Option types what the layout says — which is also why a Neovim
-     * `<A-e>` or `<A-p>` mapping never fired inside a DevHub terminal: on a US
-     * layout Option+E is the dead key for `´` and Option+P is `π`, not `ESC e`
-     * and `ESC p`.
-     *
-     * `true` sends `ESC` and the key for Option with a key — what `<A-…>` and
-     * `<M-…>` mappings, readline's `M-b` and tmux's `M-` bindings read — as
-     * iTerm2's and Ghostty's own switches do. `"left"` does that for the left
-     * Option only and leaves the right one composing, which is what iTerm2
-     * ("Left Option key: Esc+") and Ghostty (`macos-option-as-alt = left`) offer:
-     * both, on one keyboard. No key is excepted from `true`: a JIS keyboard that
-     * types `\` with Option+¥ uses `"left"` (the right Option composes) or
-     * `false`; see `shell/surfaces/optionKey.ts`.
-     *
-     * DevHub's terminals only.
-     */
     mac_option_is_meta: setting(
       { type: "enum", values: [false, true, "left"] },
       {
@@ -84,13 +59,6 @@ export const TERMINAL = {
         },
       },
     ),
-    /**
-     * How much of what a terminal's program wrote it keeps above the screen.
-     * tmux holds the number (`history-limit`), one for every terminal, the
-     * open ones too; a view has all of the history and keeps as much. A view reads the whole of it again whenever its size changes, and
-     * a full 10,000 lines of 120 columns cost about 11 MB in the view, 5 MB in
-     * tmux and a tenth of a second a reading: hence the most it takes.
-     */
     history_lines: setting(
       { type: "number", integer: true, minimum: 0, maximum: 50_000 },
       {
@@ -105,13 +73,6 @@ export const TERMINAL = {
         },
       },
     ),
-    /**
-     * Whether a program on an SSH host may read this machine's clipboard:
-     * `devhub clipboard paste` and the `pbpaste`/`xclip -o` DevHub puts on a
-     * host's panes (and so an editor's paste there). Off, every read from a
-     * host is refused and copies still go to the Mac (`docs/clipboard.md`,
-     * "Security").
-     */
     remote_clipboard_read: setting(
       { type: "boolean" },
       {
@@ -120,7 +81,7 @@ export const TERMINAL = {
         example: false,
         permission: {
           closed: () => false,
-          said: `読み取れないあいだは false として扱い、SSH ホストのプログラムにクリップボードを読ませません（DevHub の既定の true は使いません）。true か false を書いてください。${BACK_TO_DEFAULT}`,
+          said: `${closedWhileUnread("false として扱い、SSH ホストのプログラムにクリップボードを読ませません")}true か false を書いてください。${BACK_TO_DEFAULT}`,
         },
         row: {
           label: `ホストからの${CLIPBOARD_WORDS.paste}`,
@@ -128,26 +89,22 @@ export const TERMINAL = {
         },
       },
     ),
-    /**
-     * What every terminal lets Agents do with it, but for the grants the
-     * person checked or unchecked on it (`model/terminalAccess.ts`).
-     */
     agent_access: agentAccess(TERMINAL_GRANTS, {
       default: DEFAULT_TERMINAL_GRANTS,
       before: `以前の文字列はもう読みません: ${LEVELS_NOW}いてください。`,
       of: "ターミナルがエージェント（とマスター以外の devhub）に許可することの既定",
       commands: "コマンドラインの pane access --read|--type|--run on|off",
-      besides: `"read" がなくても、エージェントが${OWN_SCREENS_READ}。"type" がなければ何も書き込めず、"run" も効かない。マスター自身はいつでも入力・実行できる。以前の文字列は読まない: ${LEVELS_NOW.replaceAll("`", "")}く（docs/terminal-permission.md）。`,
+      besides: `"read" がなくても、エージェントが${OWN_SCREENS_READ}。"type" がなければ何も書き込めず、"run" も効かない。以前の文字列は読まない: ${LEVELS_NOW.replaceAll("`", "")}く（docs/terminal-permission.md）。`,
       example: [...TERMINAL_GRANTS],
     }),
     tmux_control_mode: {
+      kind: "removed",
       removed:
         "DevHub のターミナルはいつも tmux のコントロールクライアントで、ペーンはすべて DevHub が描きます。選べる別のターミナルはありません（`docs/terminal-mode.md`）。",
     },
   },
 } as const satisfies ConfigTable;
 
-/** What `[terminal] mac_option_is_meta` holds. */
 export type MacOptionIsMeta = TableValues<
   typeof TERMINAL
 >["mac_option_is_meta"];

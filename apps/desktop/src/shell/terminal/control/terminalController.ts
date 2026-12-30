@@ -1,20 +1,8 @@
 /**
- * A terminal surface at work (`docs/terminal-mode.md`): one view of one PTY
- * in the pty host (`main/ptyHost/ptyView.ts`), attached for as long as the
- * surface is mounted, and the parts that draw it and take what the person
- * does to it:
- *
- * - `display.ts`: its cells, cursor and preedit; `historyScroll.ts`, where
- *   it is in its history;
- * - `marks.ts`: DevHub's selection and the scrollback mode;
- *   `pointedLinks.ts`: the links of its output;
- * - `keyboard.ts` and `mouse.ts`: the person's input.
- *
- * The connection: a view whose program ended is said to be disconnected;
- * one that lost what carried it (its pty host, its machine's stream) is
- * attached again at once. Keys typed while a view is being attached are
- * held for it (`attachHold.ts`); while its machine does not answer, none
- * are taken (`#send`).
+ * A terminal surface at work (`docs/terminal-mode.md`, "The surface"): one
+ * view of one PTY in the pty host (`main/ptyHost/ptyView.ts`), attached for as
+ * long as the surface is mounted, and the parts beside it that draw it and take
+ * what the person does to it.
  *
  * The component (`ControlTerminalSurface.tsx`) makes one as it mounts,
  * tells it what changes, and draws what it says (`TerminalSays`).
@@ -116,7 +104,6 @@ export class TerminalController {
   readonly #offKeys: () => void;
   /** The find bar's search, while it is open. */
   #find: TerminalFind | undefined;
-  /** What `setReadingBack` was last told. */
   #readingBack = false;
   #disposed = false;
   #receipt: TerminalAttachReceipt | undefined;
@@ -127,7 +114,6 @@ export class TerminalController {
   #drew = false;
   /** Attaches refused as stale in a row (`retriesAttach`). */
   #staleRetries = 0;
-  /** Messages for a view that is coming: what the person types meanwhile. */
   readonly #held = new AttachHold<PageToControl>();
   #noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -191,8 +177,6 @@ export class TerminalController {
     );
     host.addEventListener("click", this.#focusInput);
     host.addEventListener("contextmenu", this.#onContextMenu);
-    // The page's input for a drop of paths (`pageDrops/registry.ts`): shell
-    // words, pasted as a terminal pastes, and the keys here.
     this.#offDropInput = registerDropInput(host, {
       quoting: "shell",
       insert: (text) => {
@@ -205,10 +189,7 @@ export class TerminalController {
     this.#offKeys = watchKeys(host, (focused) => {
       this.#send({ kind: "focus", focused });
     });
-    // "Restart Terminals", from here or anywhere: a surface without a
-    // view attaches again (one with a view was told its host ended).
-    // With a key, only that surface: its machine connected after its attach
-    // failed — a Tailscale sign-in finished — so its failure is out of date.
+    // A surface with a view was told its host ended.
     this.#offRevived = client.onRevived((only) => {
       if (!revivesSurface(only, surfaceKey)) return;
       if (!this.#disposed && this.#receipt === undefined) void this.#attach();
@@ -349,23 +330,18 @@ export class TerminalController {
           // A host that ended has nothing to let go of.
           if (ended !== undefined && reason !== "host_restarted")
             void this.#detach(ended);
-          // What carried it ended under it: the PTY is the machine's and
-          // still there, so a new view is attached to it in a moment, over a
-          // new stream or in a new pty host — or the attach is refused, and
-          // says so (one refused because its machine is not connected is
-          // asked again when it is: `failedAttaches.ts`). A stream that ends
-          // before it has drawn anything is not tried again by itself: it
-          // would end so each time.
+          // What carried it ended under it, its PTY still there: attached
+          // again, or refused, and said (one refused because its machine is
+          // not connected is asked again when it is: `failedAttaches.ts`). A
+          // stream that ends before it has drawn anything is not tried again
+          // by itself: it would end so each time.
           if (
             reason === "host_restarted" ||
             (reason === "stream_ended" && this.#drew)
           ) {
-            // A view is coming: what is typed until then is its.
             this.#held.begin();
             this.#says.setConnection("connecting");
-            window.setTimeout(() => {
-              if (!this.#superseded(attachSerial)) void this.#attach();
-            }, REATTACH_MS);
+            this.#attachLater(attachSerial, REATTACH_MS);
             return;
           }
           this.#says.setError(undefined);
@@ -427,11 +403,15 @@ export class TerminalController {
       .catch(() => undefined);
   }
 
+  /** Attach again in `ms`, unless what came after attach `serial` has. */
+  #attachLater(serial: number, ms: number): void {
+    window.setTimeout(() => {
+      if (!this.#superseded(serial)) void this.#attach();
+    }, ms);
+  }
+
   async #attach(): Promise<void> {
     const mine = ++this.#serial;
-    // Whatever is typed while a view is being attached is the person's
-    // and goes to it: at the first show, a Retry, a reattach. One wait
-    // across the attempts it takes (`attachHold.ts`).
     this.#held.begin();
     const previous = this.#receipt;
     this.#receipt = undefined;
@@ -478,9 +458,7 @@ export class TerminalController {
       if (this.#superseded(mine)) return;
       if (retriesAttach(failure, this.#staleRetries)) {
         this.#staleRetries += 1;
-        window.setTimeout(() => {
-          if (!this.#superseded(mine)) void this.#attach();
-        }, 150 * this.#staleRetries);
+        this.#attachLater(mine, 150 * this.#staleRetries);
         return;
       }
       this.#staleRetries = 0;
@@ -497,7 +475,6 @@ export class TerminalController {
 
   // ---- what it says -------------------------------------------------------
 
-  /** What the terminal answers, for a moment. */
   #say(said: Wording): void {
     this.#says.setNotice(said);
     if (this.#noticeTimer !== undefined) clearTimeout(this.#noticeTimer);
@@ -506,10 +483,7 @@ export class TerminalController {
     }, READ_MS);
   }
 
-  // Its input drawn (mounted, or the surface shown): the window's
-  // keyboard lands in it if it is placed on its region and reaches
-  // nothing there yet (`homeShown`). Whether it takes the keys is the
-  // placement's, never the surface's.
+  // Its input is drawn: mounted, or the surface shown.
   #inputShown(): void {
     if (!this.#live.current.hidden) homeShown(this.#input);
   }

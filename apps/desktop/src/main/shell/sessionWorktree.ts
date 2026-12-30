@@ -1,30 +1,12 @@
 /**
- * Earlier sessions across a repository's worktrees: which checkouts a
- * listing reads, and where a session of another one is gone on with.
- *
- * A session is its checkout's work, on its branch, so the resume lists of a
- * Workspace offer the sessions of every worktree of its repository — each
- * labelled with its branch — and choosing one goes back to *that* checkout
- * rather than resuming somebody's feature branch conversation in `main`:
- *
- * - **The worktree is there.** Its folder is the place: its Workspace is
- *   opened, or focused when it is open already, and the Agent starts there.
- * - **The worktree was removed.** It is made again on the branch the session
- *   was on, at the folder it was in when that path is free
- *   (`WorktreeTerms.folder`) — which is where the CLIs look for it — and at
- *   DevHub's usual name for a branch's worktree otherwise. A branch that is
- *   checked out somewhere already is gone on with in that worktree instead,
- *   because git gives a branch one folder. A branch that is gone (here and on
- *   every remote) is cut again from the default branch under its name, and a
- *   session that recorded no branch gets one named for its folder, cut the
- *   same way: the conversation goes on, and its Agent puts the work back on
- *   it. Whatever was on the old branch and nowhere else is not brought back.
+ * Earlier sessions across a repository's worktrees: which checkouts a listing
+ * reads, and where a session of another one is gone on with
+ * (`docs/agent-gui.md`, "Resuming an earlier session").
  *
  * Where the CLI then finds the session is the CLI's own question, answered by
- * the caller: Claude keeps a session under the directory it ran in, so one
- * whose folder moved is copied under the new one (`carryClaudeSession`);
- * Codex's `thread/resume` takes the directory it is resumed in, and its TUI
- * asks itself when that is not the one the thread ran in.
+ * the caller: a Claude session whose folder moved is copied under the new one
+ * (`carryClaudeSession`); Codex's `thread/resume` takes the directory it is
+ * resumed in, and its TUI asks when that is not the one the thread ran in.
  */
 
 import {
@@ -41,18 +23,13 @@ import { failureReason } from "../failureReason.js";
 import { baseName } from "../../model/pathNames.js";
 
 /**
- * The checkouts of the repository `root` is in, by their real paths, or
- * nothing when git says it is in none: the listing then reads the folder's
- * own sessions. Any other failure of git is refused with git's reason, never
- * read as "no repository": that would list this folder's sessions alone, the
- * other worktrees' missing without a word.
+ * The checkouts of the repository a folder is in, by their real paths; nothing
+ * when git says it is in none. Any other failure of git is refused with its
+ * reason, never read as "no repository": that would leave the other worktrees'
+ * sessions out without a word.
  */
 export async function repositoryWorktrees(
 	git: GitIn,
-	/**
-	 * The worktrees DevHub removed from the clone whose main worktree is
-	 * given (`model/removedWorktrees.ts`); none when nobody remembers.
-	 */
 	removedOf: (mainWorktree: string) => readonly WorktreeOnBranch[] = () => [],
 ): Promise<RepositoryWorktrees | undefined> {
 	let records: readonly ListedWorktree[];
@@ -77,7 +54,7 @@ export async function repositoryWorktrees(
 	return {
 		worktrees,
 		siblingPrefix: worktreeSiblingPrefix(worktrees[0]!.path),
-		// One that is a worktree again is git's to say, not the record's.
+		// One that is a worktree again is git's to say.
 		removed: removedOf(worktrees[0]!.path).filter(
 			(gone) => !worktrees.some((worktree) => worktree.path === gone.path),
 		),
@@ -85,12 +62,9 @@ export async function repositoryWorktrees(
 }
 
 /**
- * What a session of another worktree is gone on with in: its own folder when
- * it is still there, or its worktree made again (see the top of this file).
- * `repository` is a folder of the repository git is run in — the Workspace
- * the list was asked for. The branch is looked for in the repository as it
- * is when the Workspace is opened, never as the list that offered the row saw
- * it.
+ * `repository` is a folder of the repository git is run in. The branch is
+ * looked for in the repository as it is when the Workspace is opened, never as
+ * the list that offered the row saw it.
  */
 export function sessionWorktree(
 	repository: string,
@@ -98,8 +72,6 @@ export function sessionWorktree(
 ): WorktreeWanted {
 	return {
 		clone: repository,
-		// Its own branch where it is, here or on a remote; else a new one
-		// from the default branch.
 		work: { kind: "branch", create: true },
 		branch: worktree.branch ?? folderBranch(worktree.path),
 		folder: worktree.path,
@@ -107,10 +79,8 @@ export function sessionWorktree(
 }
 
 /**
- * The branch a removed worktree whose session recorded none is made again
- * on: its folder's name, which is DevHub's name for that work
- * (`{repo}_{label}`), every character a branch name would trip on turned
- * into `-`.
+ * The branch a worktree whose session recorded none is made again on: its
+ * folder's name is DevHub's name for that work (`{repo}_{label}`).
  */
 export function folderBranch(root: string): string {
 	const name = dashed(baseName(root));

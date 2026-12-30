@@ -1,14 +1,9 @@
-/**
- * The rounds that keep the model true of the machines: over the Agents of each
- * machine that has one, and over the terminals of each with a Workspace on it.
- */
-
 import type { MachineId } from "../../model/machineId.js";
 import type { AppModel } from "../../model/appModel.js";
 import { failureText, failureStack } from "../../model/failure.js";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import { noteMainActivity } from "../diagnostics/eventLoopLag.js";
-import { isTerminal, type TerminalPty } from "../pty/ptyServer.js";
+import { isTerminal, type PtyInfo } from "../pty/ptyServer.js";
 import { TmuxPtyServer } from "../pty/tmux/tmuxPtyServer.js";
 import { runtimeById, runtimeFor } from "../runtime/registry.js";
 import { PaneActivityTracker } from "../terminal/paneActivity.js";
@@ -25,44 +20,32 @@ import type { TerminalWiring } from "./terminalWiring.js";
 import { agentMachines, workspacesOn } from "./workspaceMachines.js";
 import type { Operations } from "./operations.js";
 
-/** The machines' loops, which exist once their wiring does (`MachineRounds.start`). */
 interface RunningLoops {
-	/** One per machine with an Agent on it: the reconcile rounds. */
 	readonly agents: AgentReconcilers;
-	/** One per machine with a Workspace on it: its terminals' activity. */
 	readonly terminals: AgentReconcilers;
 }
 
 export interface MachineRoundsPorts {
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	readonly pace: PollPace;
 	/** How long a terminal says nothing before it is idle, in seconds. */
 	readonly idleSeconds: () => number;
 	readonly dispatch: Operations["dispatch"];
-	/** What a round over terminals observed, with nobody waiting on it. */
 	readonly apply: Operations["apply"];
 }
 
-/** The machines' loops, and the round each asks for. */
+/**
+ * The rounds that keep the model true of the machines: over the Agents of each
+ * machine that has one, and over the terminals of each with a Workspace on it
+ * (`terminalActivityLoop.ts`).
+ */
 export class MachineRounds {
 	readonly #ports: MachineRoundsPorts;
 	/**
-	 * The loops that keep the model true of the machines: one Agent loop per
-	 * machine with an Agent on it, and one terminal-activity loop per machine
-	 * with a Workspace on it (`terminalActivityLoop.ts`).
-	 *
-	 * They exist only once what their rounds ask through does: the start's step
-	 * of the terminals makes them (`start`), once the terminals' server runs,
-	 * and nothing before it can start one. A
-	 * round is a question to the Agent adapter and the terminal runtimes, so
-	 * a loop that could exist before them could only ask too early
-	 * (`AgentEffects.reconcile`'s invariant) or skip the question. Until then
-	 * there is nothing to follow: `start` follows the model as it is then,
-	 * and every projection change after follows it again.
+	 * None before `start`: a round asked before the adapters are there could only
+	 * fail (`AgentEffects.reconcile`'s invariant).
 	 */
 	#loops: RunningLoops | undefined;
-	/** Each machine's output clock, round to round (`PaneActivityTracker`). */
 	readonly #paneTrackers = new Map<MachineId, PaneActivityTracker>();
 	/**
 	 * Each machine's last terminal listing, with what its PTY stream had said
@@ -76,7 +59,7 @@ export class MachineRounds {
 		{
 			readonly heard: number;
 			readonly settled: boolean;
-			readonly reading: readonly TerminalPty[];
+			readonly reading: readonly PtyInfo[];
 		}
 	>();
 	readonly #terminalFailures = new FailureOnce();
@@ -86,34 +69,26 @@ export class MachineRounds {
 	}
 
 	/**
-	 * The machines' loops, made from the wiring their rounds ask through and
-	 * following the model from the moment they exist (`loops`). Called once,
-	 * by `AppController.startTerminals`, with both wirings in hand: there is no loop to start
-	 * before then, so no round can be asked before what answers it is there.
-	 * The Agent wiring is not read by a round itself — `wireAgents` registers
-	 * the adapter the round's effect asks (`adapters.ts`) — but it is what
-	 * proves that registration has happened.
+	 * Called once, when the terminals' server runs. No round reads `_agents`: it
+	 * is the proof that `wireAgents` has registered the adapter the Agents' round
+	 * asks.
 	 */
 	start(terminals: TerminalWiring, _agents: AgentWiring): void {
+		// The Agents' round reported itself, as every failed operation does; what is
+		// left is the loop's own, for the log.
+		const onFailure = (error: unknown): void => {
+			console.error(failureStack(error));
+		};
 		this.#loops = {
 			agents: new AgentReconcilers({
 				pace: this.#ports.pace,
 				reconcile: (host) => this.reconcile(host.id),
-				onFailure: (error) => {
-					// The round already reported itself: an Agent operation that
-					// failed is published where every operation failure is
-					// published. What is left here is the round's own
-					// bookkeeping, and it belongs in the log.
-					console.error(failureStack(error));
-				},
+				onFailure,
 			}),
-			// At most once a second each (`terminalActivityLoop.ts`).
 			terminals: new AgentReconcilers({
 				pace: this.#ports.pace,
 				reconcile: (host) => this.#observeTerminals(host.id, terminals),
-				onFailure: (error) => {
-					console.error(failureStack(error));
-				},
+				onFailure,
 				record: () => {
 					activityCounters.record(COUNTER.terminalActivityRound);
 				},
@@ -123,10 +98,8 @@ export class MachineRounds {
 	}
 
 	/**
-	 * Make the running loops the ones the model asks for now: a machine that
-	 * has just gained its first Agent (or Workspace) gets its loop, one that
-	 * has lost its last has it stopped. Idempotent, and it compares before it
-	 * acts. Before `start` there are no loops to make true.
+	 * Make the running loops the ones the model asks for now
+	 * (`AgentReconcilers.follow`).
 	 */
 	follow(): void {
 		this.#loops?.agents.follow(this.#agentHosts());
@@ -143,38 +116,17 @@ export class MachineRounds {
 		this.#loops?.terminals.stop();
 	}
 
-	/**
-	 * One round of the reconciler, about one machine.
-	 *
-	 * The machine is carried by the intent rather than worked out downstream,
-	 * because a round *is* one question to one tmux server: the loop that asked
-	 * is the loop that knows which one, and the answer is only ever complete
-	 * for that machine.
-	 */
 	async reconcile(machine: MachineId): Promise<void> {
 		await this.#ports.dispatch({
-			type: "reconcile_agents",
+			kind: "reconcile_agents",
 			machine,
 		});
 	}
 
-	/**
-	 * The machines with at least one Agent on them right now.
-	 *
-	 * One loop each, at each machine's own cadence, each round about that
-	 * machine's Agents only — which is what `reconcile_agents` carrying a
-	 * machine buys. A host across an ocean does not slow this Mac's Agents
-	 * down, and neither of the two loops can report the other's Agents as
-	 * ended, because neither is ever shown the other's session list.
-	 */
 	#agentHosts(): readonly ReconcileHost[] {
 		return [...agentMachines(this.#ports.model())].map(runtimeById);
 	}
 
-	/**
-	 * Every machine with a Workspace on it — the machines whose terminals the
-	 * Sidebar reports on — each at no more than one round a second.
-	 */
 	#terminalHosts(): readonly ReconcileHost[] {
 		const hosts = new Map<MachineId, ReconcileHost>();
 		for (const workspace of this.#ports.model().workspaces) {
@@ -192,20 +144,12 @@ export class MachineRounds {
 		return [...hosts.values()];
 	}
 
-	/**
-	 * One round of the terminal-activity loop, about one machine: its PTY
-	 * listing's terminals, made into a reading for every Workspace on it.
-	 *
-	 * A machine that cannot be asked is skipped — the rows keep what they last
-	 * showed — and said once per reason in the log, not raised as a notice:
-	 * see `terminalActivityLoop.ts`.
-	 */
 	async #observeTerminals(
 		machine: MachineId,
 		wiring: TerminalWiring,
 	): Promise<void> {
 		let runtime: Awaited<ReturnType<typeof wiring.runtimes.for>>;
-		let reading: readonly TerminalPty[];
+		let reading: readonly PtyInfo[];
 		try {
 			runtime = await wiring.runtimes.for(machine);
 			if (!runtime.adapterAvailable) return;
@@ -233,10 +177,8 @@ export class MachineRounds {
 				);
 			}
 		} catch (error) {
-			// A round in flight once the shutdown lets go of the runtimes ends on
-			// that (`lifecycle.ts`): said, not counted against the machine.
-			// Before that the runtimes are there, and a failure is the
-			// machine's as ever.
+			// A round in flight as the shutdown lets go of the runtimes ends on that:
+			// not the machine's failure.
 			if (
 				saidAsQuit(
 					`a terminal activity round on ${machine} ended on: ${failureText(error)}`,
@@ -262,11 +204,11 @@ export class MachineRounds {
 			Date.now(),
 			this.#ports.idleSeconds(),
 		);
-		// Read the model after the round, as the Agent round does: a Workspace
-		// that closed while tmux was being asked is not one to report on.
+		// Read after the round: a Workspace closed while tmux was asked is not
+		// reported on.
 		const workspaces = workspacesOn(this.#ports.model(), machine);
 		this.#ports.apply({
-			type: "terminal_activity_observed",
+			kind: "terminal_activity_observed",
 			workspaces: terminalObservations(verdicts, workspaces),
 		});
 	}

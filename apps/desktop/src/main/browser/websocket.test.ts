@@ -1,5 +1,3 @@
-/** The WebSocket the CDP endpoint speaks. */
-
 import type { IncomingMessage } from "node:http";
 import { Duplex } from "node:stream";
 import { describe, expect, it } from "vitest";
@@ -10,6 +8,26 @@ import {
 	decodeFrame,
 	encodeFrame,
 } from "./websocket.js";
+
+/** `written`: what the other end is sent. */
+function accepted() {
+	const written: Buffer[] = [];
+	const socket = new Duplex({
+		read: () => undefined,
+		write: (chunk: Buffer, _encoding, done) => {
+			written.push(chunk);
+			done();
+		},
+	});
+	const connection = acceptWebSocket(
+		fakeOf<IncomingMessage>("IncomingMessage", {
+			headers: { "sec-websocket-key": "k", upgrade: "websocket" },
+		}),
+		socket,
+		Buffer.alloc(0),
+	)!;
+	return { connection, socket, written };
+}
 
 describe("the WebSocket the CDP endpoint speaks", () => {
 	it("answers the handshake as RFC 6455 says", () => {
@@ -54,6 +72,14 @@ describe("the WebSocket the CDP endpoint speaks", () => {
 		}
 	});
 
+	it("refuses a frame by the length it says, before its bytes come", () => {
+		const header = Buffer.alloc(10);
+		header[0] = 0x81;
+		header[1] = 0x80 | 127;
+		header.writeBigUInt64BE(64n * 1024n * 1024n + 1n, 2);
+		expect(decodeFrame(header)).toBe("too-big");
+	});
+
 	it("writes server frames unmasked, with the length in the form it needs", () => {
 		expect(encodeFrame(1, Buffer.from("hi"))).toEqual(
 			Buffer.from([0x81, 2, 104, 105]),
@@ -65,28 +91,14 @@ describe("the WebSocket the CDP endpoint speaks", () => {
 	});
 
 	it("takes a message in many frames, and refuses one larger together than a frame may be", () => {
-		const written: Buffer[] = [];
-		const socket = new Duplex({
-			read: () => undefined,
-			write: (chunk: Buffer, _encoding, done) => {
-				written.push(chunk);
-				done();
-			},
-		});
-		const connection = acceptWebSocket(
-			fakeOf<IncomingMessage>("IncomingMessage", {
-				headers: { "sec-websocket-key": "k", upgrade: "websocket" },
-			}),
-			socket,
-			Buffer.alloc(0),
-		)!;
+		const { connection, socket, written } = accepted();
 		const said: string[] = [];
 		let closed = false;
 		connection.onMessage((text) => said.push(text));
 		connection.onClose(() => {
 			closed = true;
 		});
-		/** One frame, not the message's last: its first (text) or one after. */
+		/** Not the message's last: its first (text) or one after. */
 		const part = (opcode: 0 | 1, payload: Buffer) => {
 			const frame = encodeFrame(opcode, payload);
 			frame[0] = opcode;
@@ -102,5 +114,21 @@ describe("the WebSocket the CDP endpoint speaks", () => {
 		expect(closed).toBe(true);
 		expect(said).toEqual(["ab"]);
 		expect(written.at(-1)!.readUInt16BE(2)).toBe(1009);
+	});
+
+	it("hears nothing more once closed, not even what came with the message that closed it", () => {
+		const { connection, socket, written } = accepted();
+		const said: string[] = [];
+		connection.onMessage((text) => {
+			said.push(text);
+			connection.close(1008, "no longer allowed");
+		});
+		const text = (words: string) => encodeFrame(1, Buffer.from(words));
+		socket.emit("data", Buffer.concat([text("one"), text("two")]));
+		const until = written.length;
+		socket.emit("data", text("three"));
+		socket.emit("data", encodeFrame(9, Buffer.from("ping")));
+		expect(said).toEqual(["one"]);
+		expect(written).toHaveLength(until);
 	});
 });

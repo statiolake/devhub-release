@@ -1,32 +1,13 @@
 /**
- * DevHub's IPC, heard from DevHub's own pages only (`docs/browser.md`,
- * "Worlds"; `docs/window-and-pages.md`).
+ * DevHub's IPC, heard from DevHub's own pages only (`docs/window-and-pages.md`,
+ * "And main answers DevHub's pages only"), and the one place a handler's
+ * failure is worded for the page.
  *
- * Electron's `ipcMain` is global: a handler registered on it answers every
- * renderer that can call `ipcRenderer`, whichever web contents it is.
- * Measured on this Electron, code run in a browser tab's preload world (when
- * tabs had one) invoked a handler on `ipcMain` by name and was answered. So
- * nothing in DevHub registers on `ipcMain` itself: every handler goes
- * through `pageIpc`, which answers a sender only when it is one of DevHub's
- * pages, and refuses any other before the handler runs. One guard, here, not
- * one per handler; and a test (`pageIpc.test.ts`) fails on any main-process
- * file that reaches `ipcMain` another way.
- *
- * A DevHub page is the main frame of a web contents in the default session,
- * showing a document of DevHub's own scheme (`devhub-app://shell`,
- * `shell/shellPageProtocol.ts`). A browser tab is a view's web contents
- * in another session (the browser's profile, a secret container's, a local
- * folder's; `browser/tabViews.ts` makes no other) whose one preload uses no
- * IPC (`preload/tabPage.ts`), and a
- * frame inside a page (an extension's, the diagrams frame) is not its main
- * frame: neither is answered.
- *
- * It is also the one place a handler's failure is worded for the page: every
- * throw crosses as a named failure (`model/failure.ts`): a refusal as its
- * words for the person, and a throw nobody worded as the one sentence that
- * says so, its own words with it for 「詳細をコピー」 (`requestFailure`).
+ * Measured on this Electron: code run in a browser tab's preload world invoked
+ * a handler on `ipcMain` by name and was answered.
  */
 
+import { ok, refused } from "../model/result.js";
 import { isDevhubPage } from "../model/origins.js";
 import type { WebSessionId } from "./web/webSessions.js";
 import {
@@ -38,6 +19,7 @@ import {
 	type RegionKind,
 	type SignatureOf,
 	type State,
+	isPhones,
 } from "../ipc/calls.js";
 import type { CancelledAnswer } from "../ipc/cancelledAnswer.js";
 import { requestAnswered } from "./perfRecorder.js";
@@ -64,7 +46,6 @@ type IpcMain = Electron.IpcMain;
 export type InvokeListener = Parameters<IpcMain["handle"]>[1];
 type EventListener = Parameters<IpcMain["on"]>[1];
 
-/** What the guard reads of an IPC event. */
 export interface IpcSender {
 	readonly sender: {
 		readonly session: unknown;
@@ -73,27 +54,25 @@ export interface IpcSender {
 	readonly senderFrame: { readonly url: string } | null;
 }
 
-/**
- * Keep an ask that cannot be answered yet: `serve` is run once it can be.
- * False: it is answered now.
- */
+/** `serve` is run once the ask can be answered. False: it is answered now. */
 type HeldAsk = (
 	channel: string,
 	given: readonly unknown[],
 	serve: () => void,
 ) => boolean;
 
-/** The registrations DevHub makes: Electron's `ipcMain`, guarded. */
 export type PageIpc = Pick<
 	IpcMain,
 	"handle" | "on" | "removeHandler" | "removeListener" | "off"
 >;
-/** What a family of calls is answered on: a page's, or a phone's (`phoneIpc`). */
+/** A page's, or a phone's (`phoneIpc`). */
 export type PageAnswers = Pick<PageIpc, "handle" | "on">;
 
 /**
- * Whether an IPC event came from one of DevHub's own pages: the main frame
- * of a web contents in `defaultSession`, at `devhub-app://shell/…`.
+ * The main frame of a web contents in `defaultSession`, at
+ * `devhub-app://shell/…` (`docs/window-and-pages.md`, "One bridge, typed from
+ * the contract"). A browser tab is in another session (`browser/tabViews.ts`),
+ * and a frame inside a page is not its main frame.
  */
 export function isFromDevhubPage(
 	event: IpcSender,
@@ -115,22 +94,17 @@ const warnOfAlone = (channel: string, whose: string) => {
 	console.warn(`[devhub] ipc: refused ${channel}: not ${whose}`);
 };
 
-/** What a refused invoke says to the renderer that made it. */
 export function refusedSenderMessage(channel: string): string {
 	return `${channel} is DevHub's own: only DevHub's pages may ask it.`;
 }
 
 /**
- * A request's failure as the page is told it (`errorWire`): itself when it is
- * a named failure already, a refusal's words for the person, else DevHub's
- * sentence for what it did not expect. What the program itself said goes with
- * it as its `technical`, never in a sentence, and to the log with the
- * channel that failed. The phone's server (`web/webServer.ts`) answers with
- * it too, so there is one wording. Its words are masked
+ * A request's failure as the page, and the phone, is told it (`namedFailure`):
+ * what the program itself said goes with it as its `technical`, never in a
+ * sentence, and to the log with the channel that failed. Its words are masked
  * (`secrets/handedOut.ts`): they are drawn, kept and copied.
  */
 export function requestFailure(error: unknown, channel: string): NamedFailure {
-	// Which channel is the program's word: on the log, not in the sentence.
 	if (!saysItself(error))
 		console.error(
 			`[devhub] the ${channel} request failed:`,
@@ -149,23 +123,20 @@ export function requestFailure(error: unknown, channel: string): NamedFailure {
 }
 
 /**
- * What `read` comes to for the state it is of, or why it does not
- * (`Readout`): the page that waits for it says so, and offers it again.
+ * The page that waits for the state `of` says why it could not be read, and
+ * offers it again.
  */
 export async function readout<T>(
 	of: { readonly channel: string },
 	read: () => Promise<T>,
 ): Promise<Readout<T>> {
 	try {
-		return { value: await read() };
+		return ok(await read());
 	} catch (error) {
-		return { unread: requestFailure(error, of.channel).wire };
+		return refused(requestFailure(error, of.channel).wire);
 	}
 }
 
-/**
- * `listener`, with every throw a named failure (`requestFailure`).
- */
 function named(
 	channel: string,
 	listener: InvokeListener,
@@ -181,11 +152,9 @@ function named(
 				late(channel, error);
 				return new Promise<never>(() => undefined);
 			}
-			// A request in flight once the shutdown lets go of the runtimes
-			// ends on that (`shell/lifecycle.ts`), and its page is closed to
-			// main: nobody is left to answer, and a rejection would be logged
-			// by Electron as a handler's failure. Said on the log as the
-			// quit's. Before that, a failure is a failure.
+			// A request in flight once the shutdown lets go of the runtimes ends on
+			// that, and its page is closed to main: nobody is left to answer, and
+			// Electron would log a rejection as a handler's failure.
 			if (
 				asQuit(
 					`the ${channel} request in flight ended on: ${failureText(error)}`,
@@ -198,9 +167,8 @@ function named(
 }
 
 /**
- * `listener` for a page on this machine: a cancelled request is answered as
- * that (`ipc/cancelledAnswer.ts`), since Electron logs a rejection as the
- * handler's fault.
+ * For a page on this machine: Electron logs a rejection as the handler's fault,
+ * and a cancelled request is none (`ipc/cancelledAnswer.ts`).
  */
 function cancelled(listener: InvokeListener): InvokeListener {
 	return async (event, ...args) => {
@@ -214,9 +182,8 @@ function cancelled(listener: InvokeListener): InvokeListener {
 }
 
 /**
- * Where a message's failure goes (`guardIpc`'s `failed`): the person is
- * told, as a request's failure is told its page. Until main has a place to
- * tell them (`reportMessageFailures`), the log.
+ * Until main has a place to tell the person (`reportMessageFailures`), the log
+ * alone.
  */
 let messageFailures: ((failure: NamedFailure) => void) | undefined;
 
@@ -239,34 +206,22 @@ function lateForRegion(channel: string, gone: RegionGone): void {
 }
 
 /**
- * `ipcMain`, with every listener behind `trusted`, and every invoke's failure
- * named (`requestFailure`); one that was cancelled is no failure, and is
- * neither logged nor told (`cancelled`, `messageFailed`). A refused `invoke`
- * rejects; a refused `send` is dropped, and a refused `sendSync` answers
+ * `ipcMain`, with every listener behind `trusted`. A refused `sendSync` answers
  * `null`, so the sender is not left waiting.
  *
- * A message (a `send`) is answered by nobody, so its listener's throw has
- * nobody to go to but main itself, where it would be an uncaught exception
- * that ends DevHub: one bad message never takes DevHub down. It goes to
- * `failed` instead (logged, and the person told). A request or message of a
- * region main has ended (`RegionGone`, `regionInstances.ts`) is late, not
- * wrong: not served, and said on the log (`late`).
+ * `failed`: where the throw of a message's listener goes, which would else be
+ * an uncaught exception that ends DevHub. `late`: what a region main has ended
+ * still asks (`RegionGone`) is not served.
  *
- * Once `closed` (DevHub has closed its pages on the way out,
- * `shell/lifecycle.ts`), nothing is served: the handlers behind this door
- * assume a window and the services the shutdown is letting go of, and a page
- * still talking is one about to be destroyed with its window. A `send` is
- * not delivered, an `invoke` is never answered (its page goes before any
- * answer could reach it, and a refusal would be logged by Electron as a
- * handler's failure), a `sendSync` answers `null`. Each channel is said once
- * on the log (`closedTo`). An `invoke` let in before, whose handler fails
- * once the shutdown lets go of the runtimes (`asQuit`), is not answered
- * either: it ended on the quit, and is said on the log as that.
+ * Once `closed` (`docs/process-model.md`, the `stopped` steps), nothing is
+ * served: the handlers behind this door assume a window and the services the
+ * shutdown is letting go of. An `invoke` is never answered: its page goes
+ * before any answer could reach it, and Electron would log a refusal as a
+ * handler's failure. `asQuit`: whether the failure of one let in before is the
+ * quit's.
  *
- * While DevHub starts, what cannot be answered yet waits here (`held`,
- * `startGate.ts`) and is served in order once it can: a handler is never
- * asked for what is not there. A state listened to is never held: it is told
- * what stands, or nothing yet.
+ * `held`: while DevHub starts, what cannot be answered yet waits and is served
+ * in order once it can (`startGate.ts`).
  */
 export function guardIpc(
 	ipcMain: PageIpc,
@@ -293,7 +248,6 @@ export function guardIpc(
 				throw new Error(refusedSenderMessage(channel));
 			}
 			const serve = (): unknown => {
-				// Timed for the perf record (`perfRecorder.ts`): to its answer.
 				const at = Date.now();
 				const answered = () => {
 					requestAnswered(channel, at, Date.now() - at);
@@ -369,9 +323,9 @@ export function guardIpc(
 		removeHandler: (channel) => {
 			handlers?.delete(channel);
 			ipcMain.removeHandler(channel);
-			// A service let go of once the pages are closed takes its handlers
-			// with it; a page still asking on its channel meets the closed door,
-			// not Electron's own "No handler registered" (logged as a failure).
+			// A page still asking on the channel of a service that was let go of meets
+			// the closed door, not Electron's own "No handler registered" (logged as a
+			// failure).
 			if (closed())
 				ipcMain.handle(channel, () => {
 					closedTo(channel);
@@ -394,16 +348,14 @@ export function guardIpc(
 }
 
 /**
- * A `sendSync` waits for its `returnValue`: it is answered `null`. Every
- * `IpcMainEvent` has the property (Electron's typing): for a `sendSync` it is
- * the answer, for a `send` it answers nobody, so the one assignment serves
- * both and nothing can go wrong in it to catch.
+ * Every `IpcMainEvent` has the property (Electron's typing): for a `sendSync`,
+ * which waits for it, it is the answer, and for a `send` it answers nobody.
  */
 function answerNothing(event: { returnValue: unknown }): void {
 	event.returnValue = null;
 }
 
-/** Each channel a page used after the pages closed, said once. */
+/** Each channel is said once. */
 function sayClosed(): (channel: string) => void {
 	const said = new Set<string>();
 	return (channel) => {
@@ -430,7 +382,6 @@ function warnRefused(channel: string, event: IpcSender): void {
 let shared: PageIpc | undefined;
 const sharedHandlers = new Map<string, InvokeListener>();
 
-/** The one way DevHub registers IPC: `ipcMain`, heard from DevHub's pages only. */
 export function pageIpc(): PageIpc {
 	shared ??= guardIpc(
 		electron.ipcMain,
@@ -448,7 +399,7 @@ export function pageIpc(): PageIpc {
 	return shared;
 }
 
-/** What an answer is told of who asked, before what was heard. */
+/** Of who asked, before what was heard. */
 type Told<By> = By extends "page"
 	? [page: Electron.WebContents]
 	: By extends "stream"
@@ -460,11 +411,10 @@ type Told<By> = By extends "page"
 				: [];
 
 /**
- * A family (`ipc/calls.ts`) as main answers it: every call and send of it,
- * given what was heard, and every state of it, as it stands now: one of a
- * page's alone may be waited for. A send's
- * answer is over when it returns: work that goes on says where its failure
- * goes itself.
+ * How main answers each call and send of a family, given what was heard, and
+ * each state of it, as it stands now: one of a page's alone may be waited for.
+ * A send's answer is over when it returns: work that goes on says where its
+ * failure goes itself.
  */
 export type FamilyAnswers<F> = {
 	readonly [K in keyof F as F[K] extends Push<never>
@@ -488,8 +438,8 @@ export type FamilyAnswers<F> = {
 type Answer<D> = Awaited<ReturnType<SignatureOf<D>>>;
 
 /**
- * The pages a family can be alone (`Asker`): what each is on the log, and
- * what a refusal says of the one it is.
+ * What each page a family can be alone (`Asker`) is on the log, and in a
+ * refusal's words.
  */
 const ALONE = {
 	window: {
@@ -513,15 +463,8 @@ type Asked<F> = F[keyof F] extends { readonly asker: infer By }
 	: never;
 
 /**
- * Answer a family of a page's: each call and send by the one of `answers`
- * with its name, given what it hears of what the page gave; and a state, to
- * a page that begins to listen to it, by telling that page what stands. One
- * that is a page's alone (`ALONE`) is refused to every other before that: a
- * call rejects, the rest is dropped and said on the log, as from a page that is not
- * DevHub's. One of a region's is late when main has ended the instance it
- * names (`RegionGone`). A state's answer is the one place that says how it
- * stands: a change of it is told by reading that again (`changed`,
- * `pageStates.ts`).
+ * One that is a page's alone (`ALONE`) is refused to every other before
+ * anything is heard.
  */
 export function answerCalls<F extends Family>(
 	ipc: PageAnswers,
@@ -537,19 +480,19 @@ export function answerCalls<F extends Family>(
 		if (member.kind === "push") continue;
 		const { channel, asker } = member;
 		const alone = isAlone(asker) ? ALONE[asker] : undefined;
-		/** The page it is alone, when another asks. */
 		const refused = (event: Pick<IpcSender, "sender">) =>
 			alone === undefined || event.sender === (asks as () => unknown)()
 				? undefined
 				: alone;
 		if (member.kind === "state") {
 			const region = PAGE_REGIONS.find((kind) => kind === asker);
-			// How it stands depends on who asks where the family is a page's, or a region's.
+			// How it stands depends on who asks where the family is a page's, or a
+			// region's.
 			const own = asker === "page" || region !== undefined;
 			const state = new PageState(
 				channel,
 				own ? undefined : () => by[name]!(),
-				member.phone !== undefined,
+				isPhones(member),
 				messageFailed,
 				member.aside,
 			);
@@ -607,10 +550,10 @@ export function answerCalls<F extends Family>(
 }
 
 /**
- * Where a family that is a phone's alone is answered (`answerCalls`): the
- * phone's server reaches it (`pageIpcHandler`), and no page of DevHub's can,
- * for none of it is on `ipcMain`. It holds calls and nothing else: a phone
- * sends no message, and hears states of the pages' own families.
+ * Where a family that is a phone's alone is answered: the phone's server
+ * reaches it (`pageIpcHandler`), and no page of DevHub's can, for none of it is
+ * on `ipcMain`. It holds calls and nothing else: a phone sends no message, and
+ * hears states of the pages' own families.
  */
 export function phoneIpc(): PageAnswers {
 	return {
@@ -629,12 +572,11 @@ export function phoneIpc(): PageAnswers {
 }
 
 /**
- * The handler registered for an invoke `channel`, unguarded but with its
- * failures named: for the phone's
- * page (`web/webCalls.ts`), which is no page of the window and is let in by
- * its own sign-in and by what is declared a phone's instead. Only a handler
- * that reads nothing of its event may be reached this way, or one that reads
- * the phone's stream, which stands there for the asker (`Told`).
+ * Unguarded, but with its failures named: for the phone's page
+ * (`web/webCalls.ts`), which is let in by its own sign-in and by what is
+ * declared a phone's instead. Only a handler that reads nothing of its event
+ * may be reached this way, or one that reads the phone's stream, which stands
+ * there for the asker (`Told`).
  */
 export function pageIpcHandler(channel: string): InvokeListener | undefined {
 	return sharedHandlers.get(channel);

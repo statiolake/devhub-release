@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 
-/** Where the find bar is while the match it goes to is, or is not, under it. */
-
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FindHears } from "./engine";
@@ -75,9 +73,7 @@ it("goes just beneath a match that would be under it, and back for the next one 
   const at = open();
   // Under the bar's top right: beneath it, 20 down.
   expect(at(new DOMRect(500, 55, 30, 15))).toBe("0 20px");
-  // Where the bar belongs is what counts, not where it is now.
   expect(at(new DOMRect(500, 90, 30, 5))).toBe("0 45px");
-  // Beside it, and under it: the bar's own place again.
   expect(at(new DOMRect(120, 55, 30, 15))).toBe("0 0px");
   expect(at(new DOMRect(500, 55, 30, 15))).toBe("0 20px");
   expect(at(new DOMRect(500, 200, 30, 15))).toBe("0 0px");

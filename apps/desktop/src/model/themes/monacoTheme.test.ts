@@ -59,7 +59,6 @@ describe("the Editor's Monaco theme", () => {
       ] as const) {
         expect(monaco[id], id).toBe(colors[id]);
       }
-      // Focus is the status line's, never a ring.
       expect(monaco["focusBorder"]).toBe("#00000000");
     }
   });

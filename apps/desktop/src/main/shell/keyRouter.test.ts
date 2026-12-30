@@ -14,11 +14,7 @@ import {
 } from "../../model/keybindings.js";
 import { isModifierEvent } from "../../model/vimKeys.js";
 
-/**
- * A key as main's layer reads it, from the character and the physical key
- * Electron reports: through the reader `keyboard.ts` reads one with, so a
- * test cannot pass on a key the real path would never produce.
- */
+/** `readPressed`, of the character and the physical key Electron reports. */
 function press(
 	key: string,
 	code: string,
@@ -37,7 +33,6 @@ function press(
 	};
 }
 
-/** A key whose character is its own lower-case letter or digit. */
 function stroke(
 	code: string,
 	modifiers: Parameters<typeof press>[2] = {},
@@ -56,7 +51,6 @@ const IGNORED: ArmingListener = {
 
 const defaults = () => new MainKeymap([], "mac");
 
-/** What a decision ran, as the command's id. */
 function ran(decision: ReturnType<KeyRouter["route"]>) {
 	return decision.kind === "run"
 		? { kind: "run", command: decision.binding.command }
@@ -124,7 +118,6 @@ describe("the Command-Q sequences", () => {
 			stroke("Digit1", { metaKey: true }),
 			stroke("KeyK", { ctrlKey: true }),
 			stroke("KeyA"),
-			// The sequences' second keys: without the prefix they are ordinary.
 			stroke("KeyZ"),
 			stroke("Digit3"),
 			press("P", "KeyP", { shiftKey: true }),
@@ -172,11 +165,6 @@ describe("the Command-Q sequences", () => {
 		expect(router.route(stroke("KeyF"))).toEqual({ kind: "pass" });
 	});
 
-	/**
-	 * The table changing and DevHub being left are the only things besides
-	 * a key that drop an armed sequence: nothing about which child view holds
-	 * the keyboard can reach the one queue.
-	 */
 	it("has no way to be disarmed by a focus change", () => {
 		const reachable = new Set<string>();
 		for (
@@ -223,10 +211,7 @@ describe("the Command-Q sequences", () => {
 	});
 });
 
-/**
- * Chromium delivers a `keyDown` for Shift itself before the shifted key. It
- * must neither complete nor cancel a sequence.
- */
+/** Shift's own `keyDown`, as Chromium delivers it, comes between. */
 describe("a modifier pressed after the prefix", () => {
 	let router: KeyRouter;
 
@@ -302,9 +287,8 @@ describe("a modifier pressed after the prefix", () => {
 });
 
 /**
- * The same sequence on two keyboards: `(` is Shift+9 on a US keyboard and
- * Shift+8 on a JIS one, the key printed `{` is `BracketRight` there, and
- * `BracketLeft` is `@`. A key is read by its character, so one binding is right on both.
+ * `(` is Shift+9 on a US keyboard and Shift+8 on a JIS one; the key printed `{`
+ * is `BracketRight` there, and `BracketLeft` is `@`.
  */
 describe("a sequence on a US and a JIS keyboard", () => {
 	let router: KeyRouter;
@@ -342,7 +326,6 @@ describe("a sequence on a US and a JIS keyboard", () => {
 				[")", "Digit9", "next_workspace"],
 				["{", "BracketRight", "previous_unread_agent"],
 				["}", "Backslash", "next_unread_agent"],
-				// `@` is no binding: it cancels rather than firing the wrong one.
 				["@", "BracketLeft", undefined],
 				["<", "Comma", "open_settings"],
 				["?", "Slash", "show_chord_help"],
@@ -364,11 +347,6 @@ describe("a sequence on a US and a JIS keyboard", () => {
 	}
 });
 
-/**
- * What the router says about its arming, which the input source and the
- * window's own words follow: every key of a sequence is said with those before
- * it, and every way it ends is a `disarmed`.
- */
 describe("the arming, as the router reports it", () => {
 	let heard: string[];
 	let router: KeyRouter;

@@ -1,19 +1,11 @@
 /**
- * The `devhub` command as a static Go binary (`cli/`, docs/devhub-cli.md),
- * built from source into `out/cli/<os>-<arch>/devhub` for every platform
- * DevHub runs a `devhub` on: this Mac (darwin-arm64) and the Linux hosts it
- * reaches over SSH (linux-x64, linux-arm64). cgo is off, so each is one file
- * that cross-compiles from any machine and runs on glibc and musl alike.
+ * The `devhub` command as a static Go binary (`cli/`; docs/devhub-cli.md,
+ * "Build"), for this Mac and the Linux hosts it reaches over SSH. `SHA256SUMS`
+ * beside them is what a delivery checks the bytes against.
  *
- * Nothing is downloaded and nothing is published: the packaged app carries
- * these in `Resources/app/out`, and a host is given the one for its platform
- * from there. `SHA256SUMS` beside them is what a delivery checks the bytes
- * against.
- *
- * Go is a build dependency, like the C compiler for `out/native`; unlike the
- * native helpers there is no build without it, because there is no DevHub
- * without its command. `go.mod` states the version (`GOTOOLCHAIN` fetches it
- * if the installed Go is older).
+ * Unlike the native helpers there is no build without Go, because there is no
+ * DevHub without its command. `GOTOOLCHAIN` fetches the version `go.mod` states
+ * if the installed Go is older.
  */
 
 import { execFileSync } from "node:child_process";

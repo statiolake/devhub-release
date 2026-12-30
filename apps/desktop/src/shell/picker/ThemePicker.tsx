@@ -1,14 +1,4 @@
-/**
- * Theme: Preview… — every colour theme DevHub can wear, worn while the
- * cursor is on it.
- *
- * The rows arrive from main (`WindowLook.themePreview`), the theme
- * worn now first, so the sheet opens on what is already on screen. Moving
- * through the list tells main which row is under the cursor and main wears
- * that theme at once — the window, the Editor and the terminals — for the
- * moment only. Return keeps it for the session
- * (never written to `settings.toml`); Escape puts back what was worn before.
- */
+/** Theme: Preview… (`main/shell/themePreview.ts`): the row under the cursor is worn. */
 
 import type { ModalShows } from "../../ipc/modals";
 import { useCallback, useMemo } from "react";
@@ -20,7 +10,6 @@ interface ThemeRow extends PickerItem {
 }
 
 export interface ThemePickerProps extends ModalShows<"theme-preview"> {
-  /** The index of the row chosen, or nothing when the sheet was cancelled. */
   readonly onDismiss: (chosen?: number) => void;
 }
 

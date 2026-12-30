@@ -3,10 +3,9 @@
  * task itself.
  */
 
-import { isChord } from "../../model/keyPress";
-import { taskMark } from "../../model/orchestrationIds";
+import { taskMark } from "../../model/orchestrationNumbers";
 import { TASK_WORKSPACE_KEY } from "../../model/extensions/manifest";
-import { typesText } from "../typesText";
+import { characterKey } from "../typesText";
 import { gitHubItemUrl } from "../../model/github";
 import { escalationRef, troubleRef } from "../../model/raised";
 import type { TaskWire, TroubleWire } from "../../ipc/orchestratorBoard";
@@ -30,12 +29,6 @@ import type { ThreadPlaces } from "./orchestratorRichText";
 import { troubleActions, Troubles } from "./OrchestratorTroubles";
 import { QuestionCard } from "./QuestionReport";
 
-/**
- * Where a task is and what it is about, under its popover's head, in one
- * wrapping line and nothing else: its Workspaces and its Agents as place
- * chips, its Issue and its pull requests as item links. What is absent is
- * not there; there are no labels.
- */
 function TaskFacts({
   task,
   workspaces,
@@ -57,7 +50,7 @@ function TaskFacts({
   return (
     <section
       className="orchestrator-popover-places"
-      aria-label={`タスク ${taskMark(task.id)}`}
+      aria-label={`タスク ${taskMark(task.number)}`}
     >
       <TaskPlaceChips
         task={task}
@@ -81,16 +74,12 @@ function TaskFacts({
   );
 }
 
-/** A task's popover, and what its links open. */
 export interface TaskOpens extends TaskPlacePresses {
   readonly task: TaskWire;
   readonly onOpenTask: (task: TaskWire) => void;
 }
 
-/**
- * Any task over the diagram: its head, its places and items (`t` goes to
- * the first Workspace), and the one composer at its foot.
- */
+/** A task nothing is raised on. */
 function TaskDetails({
   task,
   onFocusAgent,
@@ -105,15 +94,11 @@ function TaskDetails({
     <div
       className="orchestrator-popover-body"
       onKeyDown={(event) => {
-        // An extension's entry by its key (never this one: the manifest refuses it).
+        // Never `TASK_WORKSPACE_KEY`: the manifest refuses it.
         if (takeTaskKey(event, task, offers, reportFailure)) return;
-        // `TASK_WORKSPACE_KEY`: its Workspace, from anywhere in the popover but a field (it
-        // has none; a pill's own keys are Enter).
         if (
-          event.key !== TASK_WORKSPACE_KEY ||
-          isChord(event) ||
           first === undefined ||
-          typesText(event.target)
+          characterKey(event, event.target) !== TASK_WORKSPACE_KEY
         )
           return;
         event.preventDefault();
@@ -130,7 +115,6 @@ function TaskDetails({
         shortcut
         contact={undefined}
       />
-      {/* The instruction, always at the popover's foot. */}
       <PopoverFoot
         task={task}
         question={undefined}
@@ -142,17 +126,10 @@ function TaskDetails({
   );
 }
 
-/** A popover with no question takes no answer. */
 function noAnswer(): void {
   throw new Error("a task popover with no question was answered");
 }
 
-/**
- * A task's popover: what is raised to the person on it — the question
- * answered (`answerSubject`: an open one, or one the person is writing
- * to, whatever the node says since), else its trouble
- * — or, when nothing is, the task itself.
- */
 export function TaskPopoverBody({
   task,
   now,
@@ -164,7 +141,6 @@ export function TaskPopoverBody({
   onOpenTask,
 }: TaskOpens & {
   readonly now: number;
-  /** For what is raised's body: where its relative paths and pictures are. */
   readonly workspaces: AppSnapshotWire["workspaces"];
   readonly orchestratorFolder: string | undefined;
   readonly onAnswered: () => void;
@@ -197,12 +173,8 @@ export function TaskPopoverBody({
 }
 
 /**
- * The question a node awaits, in one popover that scrolls as one, in the
- * order it is decided in: the head — the task's (as any task popover's),
- * then the question's kind, title, who raised it and when, what DevHub
- * recorded about it; its whole body by the full view's renderer (every
- * section, its pictures and links); the choices and the composer, with
- * 開く for the full view; then the task's facts, secondary, each once.
+ * What is raised on a task (`docs/orchestrator.md`, "Popovers over the
+ * diagram"), in one popover that scrolls as one.
  */
 function QuestionDetails({
   task,
@@ -216,19 +188,15 @@ function QuestionDetails({
   onFocusWorkspace,
   onOpenTask,
 }: TaskOpens & {
-  /** The question answered (`useAnswerSubject`), when one is. */
   readonly subject: AnswerSubject | undefined;
-  /** Else the trouble that stands. */
   readonly trouble: TroubleWire | undefined;
-  /** The person sent, discarded or put aside the answer. */
   readonly onSettled: () => void;
   readonly now: number;
   readonly places: ThreadPlaces;
   readonly onAnswered: () => void;
 }) {
   const links = useTaskLinks(task);
-  // The question answered, else the trouble that stands — never both.
-  // Either is drawn the same way, in this one popover.
+  // The question answered, else the trouble that stands: never both.
   const question = subject?.question;
   const workspaces = useTaskWorkspaces(task, question?.agentId);
   const offers = useTaskOffers(task);
@@ -254,8 +222,8 @@ function QuestionDetails({
         <QuestionCard
           question={question}
           place="popover"
-          // Less its task's Issue and pull requests, whatever URL names
-          // them: those are the task's rows, above, once.
+          // Its task's Issue and pull requests are the task's rows, above,
+          // once.
           links={linksBesides(question.links, taskItems(task).keys)}
           now={now}
           places={places}
@@ -271,15 +239,11 @@ function QuestionDetails({
           linkTarget={links(undefined)}
         />
       )}
-      {/* Held at the popover's foot while what was raised scrolls above
-          it: its quick replies — an escalation's options, a trouble's
-          special actions — the words and the pictures together, so it
-          reads while one types. */}
       <PopoverFoot
         key={
           trouble === undefined
-            ? escalationRef(question!.id)
-            : `${troubleRef(trouble.id)}`
+            ? escalationRef(question!.number)
+            : `${troubleRef(trouble.number)}`
         }
         task={task}
         question={question}

@@ -1,10 +1,4 @@
-/**
- * The tree an Agent's Markdown becomes (`markdownHast.ts`), held to what
- * makes it safe to draw in DevHub's own document: no element but the ones
- * Markdown makes, no event handler or style from the source, no address with
- * a scheme but the safe ones (and `devhub:`, drawn as a chip) — and the
- * worker's tree crosses to the window by copy, so it is plain data.
- */
+/** What makes the tree safe to draw in DevHub's own document. */
 
 import type { Element, Root, RootContent } from "hast";
 import { describe, expect, it } from "vitest";

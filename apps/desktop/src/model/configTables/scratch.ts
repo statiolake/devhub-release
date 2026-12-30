@@ -1,12 +1,11 @@
 import { DEFAULT_SCRATCH_DAILY, scratchDailyProblem } from "../scratchDay.js";
 import { setting, type ConfigTable } from "./declare.js";
 
-/** `[scratch]`: where Scratch is each day. */
 export const SCRATCH = {
+  kind: "table",
   name: "scratch",
-  docs: "README.md",
+  docs: "docs/window-and-pages.md#scratch",
   keys: {
-    /** A date path (`model/dateTemplate.ts`), e.g. `~/junk/YYYYMMDD`. */
     daily: setting(
       { type: "string" },
       {

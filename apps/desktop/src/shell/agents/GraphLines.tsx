@@ -5,17 +5,14 @@
  * node, nor the popover open over them.
  */
 
-import type { NodeText } from "../../model/plan";
+import type { NodeKey } from "../../model/plan";
 import { memo, useImperativeHandle, useState, type Ref } from "react";
 import { LingeringList } from "../motion";
 import type { PlanGraph } from "./planGraph";
 
-/** What a node tells the lines. */
 export interface GraphLinesHandle {
-  /** The node `ref` is pointed at or focused. */
-  readonly light: (ref: NodeText) => void;
-  /** It is no more. */
-  readonly dim: (ref: NodeText) => void;
+  readonly light: (ref: NodeKey) => void;
+  readonly dim: (ref: NodeKey) => void;
 }
 
 export const GraphLines = memo(function GraphLines({
@@ -25,7 +22,7 @@ export const GraphLines = memo(function GraphLines({
   readonly graph: PlanGraph;
   readonly ref: Ref<GraphLinesHandle>;
 }) {
-  const [lit, setLit] = useState<NodeText | undefined>(undefined);
+  const [lit, setLit] = useState<NodeKey | undefined>(undefined);
   useImperativeHandle(
     ref,
     () => ({
@@ -37,9 +34,8 @@ export const GraphLines = memo(function GraphLines({
     [],
   );
   const linesKey = graph.edges.map((edge) => edge.path).join();
-  // The lines are a drawing: when the plan changes, the old drawing fades
-  // out as the new one fades in, on their HTML boxes (a line is never
-  // transformed).
+  // The old drawing fades out as the new one fades in, by its HTML box: a line
+  // itself is never transformed.
   return (
     <LingeringList over="--motion-slow">
       {[

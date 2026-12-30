@@ -1,39 +1,27 @@
 /**
- * A session gone on with in the worktree it ran in (`worktreeResume.ts`):
- * from the New Agent sheet's row and `/resume`, the folder opened, the
- * worktree made again when it was removed, and a session its CLI no longer
- * keeps refused before anything is made. Over real folders and a real git;
- * the opening of the folder is `folderOpens.test.ts`'s.
+ * Over real folders and a real git. The opening of the folder is
+ * `folderOpens.test.ts`'s.
  */
 
 import { git } from "../../model/git.testKit.js";
 import { command } from "./gitRepository.testKit.js";
-import { anAgentProfileId } from "../../model/ids.testKit.js";
+import {
+	anAgentId,
+	anAgentProfileId,
+	aWorkspaceId,
+} from "../../model/ids.testKit.js";
 import { codex } from "../../model/agents.testKit.js";
 import type { PastSession } from "../../model/pastSession.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { randomUUID } from "node:crypto";
-import {
-	existsSync,
-	mkdirSync,
-	mkdtempSync,
-	realpathSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppOutcomeWire } from "../../ipc/appShell.js";
 
 import type { Workspace } from "../../model/workspace.js";
 import { AgentProfile } from "../../model/agentProfile.js";
-import {
-	agentId,
-	agentProfileId,
-	workspaceId,
-	sessionId,
-} from "../../model/ids.js";
+import { agentProfileId, sessionId } from "../../model/ids.js";
 import type { IntentOutcome } from "../../model/intents.js";
 import type { AskedAgent, AskForAgent } from "./askedAgent.js";
 import {
@@ -46,13 +34,13 @@ import { wantedWorktree } from "./gitCheckouts.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
 import { WorktreeResume, type WorktreeResumePorts } from "./worktreeResume.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
-const WS = workspaceId("550e8400-e29b-41d4-a716-4466554400c0");
+const WS = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400c0");
 
-/** What asking answers here: nothing reads it but the caller's `toBe`. */
 const OUTCOME = {} as AppOutcomeWire;
 const ASKED: AskedAgent = {
-	id: agentId(randomUUID()),
+	id: anAgentId(randomUUID()),
 	started: Promise.resolve({} as IntentOutcome),
 };
 
@@ -85,18 +73,13 @@ let dir: string;
 let repository: string;
 let config: string;
 beforeEach(() => {
-	dir = realpathSync(mkdtempSync(join(tmpdir(), "devhub-elsewhere-")));
+	dir = makeTempDir("devhub-elsewhere-");
 	repository = join(dir, "widget");
 	config = join(dir, "claude");
 	mkdirSync(repository);
 	git(repository, "init", "-q", "-b", "main");
 	git(repository, "commit", "-q", "--allow-empty", "-m", "first");
 });
-afterEach(() => {
-	rmSync(dir, { recursive: true, force: true });
-});
-
-/** A Claude profile keeping its sessions under `config`. */
 const claude: WorktreeResumePorts["sessionsProfile"] = async () => ({
 	runtime: localRuntime(),
 	profile: AgentProfile.create(
@@ -198,7 +181,7 @@ describe("a session of another worktree", () => {
 		const { model, opened, asked, resume } = world();
 		const workspace = localWorkspace(repository);
 		model.addWorkspace(workspace);
-		const agent = agentId(randomUUID());
+		const agent = anAgentId(randomUUID());
 		model.addAgent(workspace.id, agent, codex);
 		const root = join(dir, "worktree");
 		mkdirSync(root);
@@ -212,15 +195,15 @@ describe("a session of another worktree", () => {
 		expect(opened).toEqual([{ path: root }]);
 		expect(asked).toEqual([start("codex", "session-1")]);
 		await expect(
-			resume.resumeAgentSessionElsewhere(agentId(randomUUID()), session),
+			resume.resumeAgentSessionElsewhere(anAgentId(randomUUID()), session),
 		).rejects.toThrow("いません");
 	});
 });
 
 describe("a session whose worktree was removed", () => {
 	it("has it made again when its branch is gone too, on that branch cut again from the default branch, and goes on there", async () => {
-		// A case seen in use: the row was offered, and by the time it is
-		// chosen the worktree's branch has been deleted.
+		// The row was offered, and by the time it is chosen the worktree's branch has
+		// been deleted.
 		const gone = join(dir, "widget_topic");
 		keep(gone, "session-1");
 		const { said, opened, resume } = world({ sessionsProfile: claude });
@@ -266,8 +249,7 @@ describe("a session whose worktree was removed", () => {
 	});
 
 	it("has none made, and is said once with no answer, when Claude no longer keeps the session", async () => {
-		// The worktree could be made again, but there is nothing to go on
-		// with in it: asked first, so no folder is made on the way to saying so.
+		// The worktree could be made again, but there is nothing to go on with in it.
 		git(repository, "branch", "topic");
 		const gone = join(dir, "widget_topic");
 		const { said, opened, asked, resume } = world({

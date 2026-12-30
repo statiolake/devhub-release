@@ -1,8 +1,3 @@
-/**
- * `gc` and `gcc`, from the language's comment strings (the fake table of
- * `languageFeatures.testKit.ts`).
- */
-
 import { describe, expect, it } from "vitest";
 import { fakeLanguages } from "../languageFeatures.testKit";
 import { vim as harness } from "../vim.testKit";

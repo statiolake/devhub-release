@@ -13,9 +13,10 @@ export interface TableModelOptions {
 }
 
 /**
- * A `table` node's model: rows, sorted by a sortable column. Numbers sort
- * as numbers, text as names do (case aside, digits by their number), a row with no cell in the column after
- * the rest in either direction; equal rows keep their given order.
+ * A `table` node's model: rows, sorted by a sortable column. Numbers sort as
+ * numbers and before text, text as names do (case aside, digits by their
+ * number), a row with no cell in the column after the rest in either direction;
+ * equal rows keep their given order.
  */
 export interface TableModel {
   set(rows: readonly TableRow[]): void;

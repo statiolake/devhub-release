@@ -1,16 +1,11 @@
 // @vitest-environment jsdom
 
-/**
- * Cmd+F in a GUI Agent: the find bar, what it finds, how it steps through
- * the matches, and what it opens to show one.
- */
-
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import { aSubagentInfo } from "../../model/conversation.testKit";
 import { NOTHING_SEARCHED } from "../../model/find";
 import { searchedFor } from "../find/lastSearch";
 import "@testing-library/jest-dom/vitest";
-import { readFileSync } from "node:fs";
+import { readSheet } from "../../../test/sheet";
 import {
   act,
   cleanup,
@@ -37,10 +32,6 @@ import {
 } from "./transcripts.fixture";
 import { highlightsInJsdom } from "../highlight.testKit.js";
 
-/**
- * jsdom has no CSS Custom Highlight API: a registry that keeps what the page
- * sets, so a test can read which ranges are marked.
- */
 const highlights = new Map<string, Set<Range>>();
 
 /** jsdom lays nothing out: everything is drawn, in one small box on view. */
@@ -99,7 +90,6 @@ function count(): string {
   return document.querySelector(".find-bar-count")!.textContent!;
 }
 
-/** The count, once the search has run its slices. */
 async function counted(text: string) {
   await waitFor(() => expect(count()).toBe(text));
 }
@@ -125,7 +115,7 @@ const BAR = {
 
 describe("the find bar", () => {
   it("paints its matches by names the stylesheet has", () => {
-    const css = readFileSync("src/shell/find/find.css", "utf8");
+    const css = readSheet("src/shell/find/find.css");
     for (const name of [MATCH_HIGHLIGHT, CURRENT_HIGHLIGHT]) {
       expect(css).toContain(`::highlight(${name})`);
     }
@@ -395,8 +385,8 @@ describe("the find bar", () => {
 
   it("closes on Esc, clears its marks, and gives the keyboard back without stopping a running turn", async () => {
     const running = applyEvent(CONVERSATION, {
-      type: "state",
-      state: { phase: "ready", turn: "running" },
+      kind: "state",
+      state: { kind: "ready", turn: "running" },
     });
     const { actions } = draw(running);
     composerField().focus();

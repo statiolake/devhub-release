@@ -1,15 +1,6 @@
 /**
- * A node's popover over the Orchestrator's diagram holds the diagram still
- * (the person: 「ポップアップのスクロールが一番下に行ったら全体もスクロール
- * するのは使いづらい。ポップアップがある限り本体はスクロールしないでよさそう」):
- * a wheel at the popover's bottom does not go on into the diagram, a wheel
- * beside it does not scroll the diagram, nor do Page Down, Space or End from
- * inside it; closing it gives the diagram its scrolling back, from where it
- * was; nothing moves as it opens or closes.
- *
- * Driven in DevHub's own Electron with real wheel and key events over the
- * real stylesheets (`popoverScrollProbe.mjs`); skipped where there is no
- * display to run it on (`layoutPage.testKit.ts`).
+ * Driven in DevHub's own Electron with real wheel and key events over the real
+ * stylesheets (`popoverScrollProbe.mjs`).
  */
 import { needs } from "../../model/needs.testKit";
 import { execFile } from "node:child_process";
@@ -79,22 +70,18 @@ describe("the diagram behind a node's popover", needs(lacksLayout), () => {
       State
     > & { readonly snippet: Readonly<Record<string, number>> };
     const { closed, opened, wheelAtPopoverBottom, wheelOutside, keys } = result;
-    // Opening moves nothing, and keeps where the diagram was.
     expect(closed.pane).toBe(200);
     expect(opened.pane).toBe(200);
     expect(opened.canvas).toEqual(closed.canvas);
     expect(opened.paneWidth).toBe(closed.paneWidth);
-    // The popover does scroll; its bottom does not hand on to the diagram.
     expect(opened.popoverEnd).toBeGreaterThan(0);
     expect(wheelAtPopoverBottom.popover).toBe(wheelAtPopoverBottom.popoverEnd);
     expect(wheelAtPopoverBottom.pane).toBe(200);
     expect(wheelOutside.pane).toBe(200);
     expect(keys.pane).toBe(200);
-    // A wheel over a code snippet in the text scrolls the popover.
     const { snippet } = result;
     expect(snippet[".conversation-code-header"]).toBeGreaterThan(0);
     expect(snippet[".conversation-code pre"]).toBeGreaterThan(0);
-    // Closing moves nothing, and the diagram scrolls again.
     expect(result.reclosed.pane).toBe(200);
     expect(result.reclosed.canvas).toEqual(closed.canvas);
     expect(result.reclosed.paneWidth).toBe(closed.paneWidth);

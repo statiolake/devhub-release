@@ -1,8 +1,7 @@
 /**
- * The goal DevHub keeps for an Agent whose CLI has none: every way it ends,
- * and that it never says it is being worked toward when nothing is going on.
- * Driven as the conversation drives it (`look` after every line, `take` in
- * its turnstile, each record read back by `restore`).
+ * The goal DevHub keeps for an Agent whose CLI has none, driven as the
+ * conversation drives it (`look` after every line, `take` in its turnstile,
+ * each record read back by `restore`).
  */
 
 import { hushed } from "../../../model/console.testKit.js";
@@ -71,12 +70,12 @@ function world(from?: World, over: { live?: boolean } = {}) {
 		keeper.look(events);
 	};
 	const entry = (each: TranscriptEntry): ConversationEvent => ({
-		type: "entry",
+		kind: "entry",
 		entry: each,
 	});
 	const turn = (now: "none" | "running"): ConversationEvent => ({
-		type: "state",
-		state: { phase: "ready", turn: now },
+		kind: "state",
+		state: { kind: "ready", turn: now },
 	});
 	const state = (now: "none" | "running") => {
 		apply(turn(now));
@@ -89,10 +88,10 @@ function world(from?: World, over: { live?: boolean } = {}) {
 			free: () =>
 				port.free &&
 				port.live &&
-				it.transcript.state.phase === "ready" &&
+				it.transcript.state.kind === "ready" &&
 				it.transcript.state.turn === "none",
 			show: (event) => {
-				if (event.type === "goal") shown = event.goal;
+				if (event.kind === "goal") shown = event.goal;
 			},
 			kept: (line) => {
 				if (line.type === "devhub_goal") it.records.push(line.record);
@@ -136,7 +135,6 @@ function world(from?: World, over: { live?: boolean } = {}) {
 			turn("running"),
 		);
 	};
-	/** The turn running does something and ends. */
 	const end = async (
 		how: {
 			readonly outcome?: "completed" | "interrupted" | "failed";
@@ -194,7 +192,7 @@ async function started(
 ): Promise<ReturnType<typeof world>> {
 	const w = world();
 	w.state("none");
-	await w.keeper.request({ action: "set", objective, tokenBudget });
+	await w.keeper.request({ kind: "set", objective, tokenBudget });
 	await loopTurn();
 	return w;
 }
@@ -232,7 +230,7 @@ describe("a goal's course", () => {
 		const w = world();
 		w.begin("something else");
 		await w.keeper.request({
-			action: "set",
+			kind: "set",
 			objective: "x",
 			tokenBudget: undefined,
 		});
@@ -369,7 +367,7 @@ describe("a goal ends", () => {
 	it("what it was, when what somebody asked of it could not be kept", async () => {
 		const w = await started();
 		w.port.keepFails = new Error("the disk is full");
-		await expect(w.keeper.request({ action: "pause" })).rejects.toThrow(
+		await expect(w.keeper.request({ kind: "pause" })).rejects.toThrow(
 			"the disk is full",
 		);
 		expect(w.shown?.status).toBe("active");
@@ -377,7 +375,7 @@ describe("a goal ends", () => {
 
 	it("paused when the conversation is taken elsewhere", async () => {
 		const w = await started();
-		w.keeper.look([{ type: "session-switched" } as ConversationEvent]);
+		w.keeper.look([{ kind: "session-switched" } as ConversationEvent]);
 		expect(w.shown?.status).toBe("paused");
 	});
 });
@@ -386,7 +384,6 @@ describe("a check that gives no verdict", () => {
 	type W = ReturnType<typeof world>;
 	const broken = (w: W) =>
 		w.it.checks.at(-1)!.fail(new Refusal("x", "使えません"));
-	/** The time of the next try comes. */
 	const wait = async (w: W, ms: number) => {
 		w.clock.advance(ms);
 		await loopTurn();
@@ -421,7 +418,7 @@ describe("a check that gives no verdict", () => {
 			expect(w.clock.waits.length).toBe(0);
 			expect(w.it.sent).toHaveLength(1);
 			// Gone on with, the same turn's end is judged again.
-			await w.keeper.request({ action: "resume" });
+			await w.keeper.request({ kind: "resume" });
 			await w.answer("MET: done");
 			expect(w.shown?.status).toBe("complete");
 		},
@@ -444,7 +441,7 @@ describe("a check that gives no verdict", () => {
 		const w = await started();
 		await w.end();
 		await broken(w);
-		await w.keeper.request({ action: "resume" });
+		await w.keeper.request({ kind: "resume" });
 		expect(w.it.checks).toHaveLength(2);
 		await broken(w);
 		expect(w.shown?.retryAt).toBe(w.clock.now() + RETRIES_MS[0]!);
@@ -455,7 +452,7 @@ describe("a check that gives no verdict", () => {
 			const w = await started();
 			await w.end();
 			await broken(w);
-			await w.keeper.request({ action });
+			await w.keeper.request({ kind: action });
 			await wait(w, RETRIES_MS[0]!);
 			expect(w.it.checks).toHaveLength(1);
 			expect(w.shown?.status).toBe(action === "pause" ? "paused" : undefined);
@@ -479,7 +476,7 @@ describe("what the person asks of it", () => {
 		w.port.ready = new Refusal("no profile", "設定で選んでください");
 		await expect(
 			w.keeper.request({
-				action: "set",
+				kind: "set",
 				objective: "x",
 				tokenBudget: undefined,
 			}),
@@ -496,18 +493,18 @@ describe("what the person asks of it", () => {
 	it("pauses under a check, whose verdict then counts for nothing", async () => {
 		const w = await started();
 		await w.end();
-		await w.keeper.request({ action: "pause" });
+		await w.keeper.request({ kind: "pause" });
 		await w.answer("NOT_YET: まだ");
 		expect(w.shown?.status).toBe("paused");
 		expect(w.it.sent).toHaveLength(1);
-		await w.keeper.request({ action: "resume" });
+		await w.keeper.request({ kind: "resume" });
 		expect(w.it.checks).toHaveLength(2);
 	});
 
 	it("gives the goal again when gone on with after a turn that was stopped", async () => {
 		const w = await started();
 		await w.end({ outcome: "interrupted" });
-		await w.keeper.request({ action: "resume" });
+		await w.keeper.request({ kind: "resume" });
 		await loopTurn();
 		expect(w.it.sent).toHaveLength(2);
 		expect(w.it.sent[1]).toContain("目標: ");
@@ -515,18 +512,18 @@ describe("what the person asks of it", () => {
 
 	it("clears it, and refuses what there is no goal for", async () => {
 		const w = await started();
-		await w.keeper.request({ action: "clear" });
+		await w.keeper.request({ kind: "clear" });
 		expect(w.shown).toBeUndefined();
 		for (const action of ["pause", "resume", "clear"] as const)
-			await expect(w.keeper.request({ action })).rejects.toThrow();
+			await expect(w.keeper.request({ kind: action })).rejects.toThrow();
 	});
 
 	it("does not go on with one that is over", async () => {
 		const w = await started();
 		await w.end();
 		await w.answer("MET: done");
-		await expect(w.keeper.request({ action: "resume" })).rejects.toThrow();
-		await expect(w.keeper.request({ action: "pause" })).rejects.toThrow();
+		await expect(w.keeper.request({ kind: "resume" })).rejects.toThrow();
+		await expect(w.keeper.request({ kind: "pause" })).rejects.toThrow();
 	});
 });
 
@@ -572,7 +569,7 @@ describe("a DevHub that restarts", () => {
 		const w = await started();
 		w.keeper.stop();
 		w.it.transcript = applyEvents(w.it.transcript, [
-			{ type: "state", state: { phase: "ready", turn: "none" } },
+			{ kind: "state", state: { kind: "ready", turn: "none" } },
 		]);
 		const next = again(w);
 		expect(next.shown?.status).toBe("paused");
@@ -596,7 +593,7 @@ describe("a DevHub that restarts", () => {
 
 	it("changes nothing for a record older than what it holds", async () => {
 		const w = await started();
-		await w.keeper.request({ action: "clear" });
+		await w.keeper.request({ kind: "clear" });
 		w.keeper.restore(w.it.records[0]!);
 		expect(w.shown).toBeUndefined();
 	});
@@ -611,13 +608,13 @@ describe("an Agent closed and opened again", () => {
 			// The session's past, read back, and a turn that ended whole in it.
 			transcript: applyEvents(w.it.transcript, [
 				{
-					type: "entry",
+					kind: "entry",
 					entry: aTurnEndEntry({
 						id: entryId("past"),
 						usage: aUsage({ inputTokens: 7000, outputTokens: 0 }),
 					}),
 				},
-				{ type: "state", state: { phase: "ready", turn: "none" } },
+				{ kind: "state", state: { kind: "ready", turn: "none" } },
 			]),
 			records: [w.keeper.reopened!],
 			sent: [],
@@ -632,7 +629,7 @@ describe("an Agent closed and opened again", () => {
 			tokensUsed: 120,
 			lastReason: "エージェントを閉じたため、一時停止しました。",
 		});
-		await next.keeper.request({ action: "resume" });
+		await next.keeper.request({ kind: "resume" });
 		await loopTurn();
 		expect(next.it.sent).toHaveLength(1);
 		expect(next.it.sent[0]).toContain("次の目標に取り組んでください");

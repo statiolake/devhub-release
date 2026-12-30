@@ -1,17 +1,10 @@
 // @vitest-environment jsdom
 
-/**
- * The orchestrator's work under the Orchestrator row, by lane
- * (`orchestratorLanes.ts`, `docs/orchestrator.md`, "The orchestrator's work
- * in the Sidebar"): which items are there (by the managed flag), in which lane,
- * folded how, walked by which keys, and what holds still.
- */
-
+import { aTaskId } from "../../../model/ids.testKit.js";
 import { nextMoment } from "../../../model/waiting.testKit";
 import { bareSnapshot } from "../../snapshot.fixture";
 import type { WorkspaceId, AgentId } from "../../../model/ids";
 import { anAgentId, aWorkspaceId } from "../../../model/ids.testKit";
-import { taskId } from "../../../model/orchestrationIds";
 import type { TaskStateKind } from "../../../model/taskState";
 import "@testing-library/jest-dom/vitest";
 import { fileURLToPath } from "node:url";
@@ -41,9 +34,14 @@ import {
   SCRATCH_ID,
   scratchWorkspace,
 } from "../../../ipc/appShell.testKit";
-import { readSheet } from "../../../../test/sheet";
+import { readSheet, rulesOf, selectorsOf } from "../../../../test/sheet";
 import { installRoleKeys } from "../../accessibility/roleKeys";
-import { sidebarBridge, sidebarValue, SidebarOf } from "./mount.testKit.js";
+import {
+  controlsIn,
+  sidebarBridge,
+  sidebarValue,
+  SidebarOf,
+} from "./mount.testKit.js";
 import { rootedAt } from "../../../ipc/appShell.testKit.js";
 import type { AgentWire } from "../../../ipc/appShell.js";
 import type { AgentStatus } from "../../../model/agentStatus.js";
@@ -51,7 +49,6 @@ import type { AgentStatus } from "../../../model/agentStatus.js";
 // As the page's document has them.
 installRoleKeys(document);
 
-// The document's Model hears the prefix once, for every test of the file.
 let pushKeys: ((keys: ChordKeysWire | undefined) => void) | undefined;
 
 window.devhub = sidebarBridge({
@@ -65,7 +62,7 @@ window.devhub = sidebarBridge({
 afterEach(async () => {
   cleanup();
   vi.useRealTimers();
-  // Disarmed for the next test: the Model outlives the render.
+  // The Model outlives the render.
   act(() => pushKeys?.(undefined));
   await modelCommitted();
   window.sessionStorage.clear();
@@ -101,8 +98,8 @@ function workspace(
 }
 
 /**
- * The mock's fixture: a helper and five Workspaces the orchestrator manages,
- * across the lanes, two it does not, and a managed agent in Scratch.
+ * A helper and five Workspaces the orchestrator manages, across the lanes, and
+ * two it does not.
  */
 function snapshot(
   options: {
@@ -163,7 +160,7 @@ function snapshot(
 /** An agent bound to a task, in the state given: `[agent, task id, state]`. */
 type Bound = readonly [string, number, TaskStateKind];
 
-/** The fixture's: r1 asked, v1 parked, research a managed helper with no task. */
+/** r1 asked, v1 parked; research is a managed helper with no task. */
 const BOUND: readonly Bound[] = [
   ["r1", 1, "answer"],
   ["v1", 2, "waiting"],
@@ -175,10 +172,10 @@ function board(
   ...more: readonly Bound[]
 ): OrchestratorBoardWire {
   const tasks = new Map([
-    [1, askingTask(taskId(1))],
-    [2, taskWire({ id: taskId(2), state: "waiting" })],
+    [1, askingTask(aTaskId(1))],
+    [2, taskWire({ id: aTaskId(2), state: "waiting" })],
     ...more.map(
-      ([, id, state]) => [id, taskWire({ id: taskId(id), state })] as const,
+      ([, id, state]) => [id, taskWire({ id: aTaskId(id), state })] as const,
     ),
   ]);
   return {
@@ -187,7 +184,10 @@ function board(
     tasks: [...tasks.values()],
     agentStates: {
       ...Object.fromEntries(
-        [...BOUND, ...more].map(([id, task]) => [id, { taskId: taskId(task) }]),
+        [...BOUND, ...more].map(([id, task]) => [
+          id,
+          { taskId: aTaskId(task) },
+        ]),
       ),
       [anAgentId("research")]: { needsAction: "agent_untasked" },
     },
@@ -229,13 +229,16 @@ function mount(
 const orchestratorItem = () =>
   document.querySelector<HTMLElement>("[data-orchestrator='true']")!;
 
-/** What is drawn under the Orchestrator row, top to bottom: no headings. */
 const drawnItems = () =>
   [
     ...orchestratorItem().querySelectorAll<HTMLElement>(
       "[role=treeitem][aria-level='2'] > .sidebar-row [data-tree-item-id]",
     ),
   ].map((button) => button.dataset["treeItemId"]);
+
+/** The Orchestrator's own row, without the group under it. */
+const ownRow = () =>
+  orchestratorItem().querySelector<HTMLElement>(".orchestrator-row")!;
 
 const topLabels = () =>
   [
@@ -274,7 +277,7 @@ describe("which lane an item is in", () => {
         board({
           tasks: [
             taskWire({
-              id: taskId(4),
+              id: aTaskId(4),
               state: "answer",
               agents: [
                 {
@@ -291,7 +294,7 @@ describe("which lane an item is in", () => {
       ),
     ).toBe("ask");
     expect(laneOf([idle(anAgentId("x"))], undefined, value)).toBe("progress");
-    // 確認中 and 放置 are DevHub's to move on: with what is under way.
+    // 確認中 and 放置 are DevHub's to move on.
     expect(laneOf([idle(anAgentId("c"))], undefined, value)).toBe("progress");
     expect(laneOf([idle(anAgentId("l"))], undefined, value)).toBe("progress");
     expect(
@@ -307,27 +310,27 @@ describe("which lane an item is in", () => {
       ),
     ).toBe("progress");
     expect(laneOf([idle(anAgentId("v1"))], undefined, value)).toBe("waiting");
-    // Cards not read yet: 未読, on the waiting side, as the board files it.
+    // Cards not read yet.
     expect(laneOf([idle(anAgentId("u1"))], undefined, value)).toBe("waiting");
-    // Needing a task, stopped: 待機, with its △.
+    // Needing a task, stopped.
     expect(laneOf([idle(anAgentId("research"))], undefined, value)).toBe(
       "waiting",
     );
     expect(laneOf([idle(anAgentId("z"))], undefined, value)).toBe("waiting");
     expect(laneOf([], aWorkspaceId("gone"), value)).toBe("waiting");
-    // Prepared for a start that waits: its task's, and never done.
+    // Prepared for a start that waits.
     expect(
       laneOf(
         [],
         aWorkspaceId("ws"),
-        board({ startsIn: { [aWorkspaceId("ws")]: taskId(1) } }),
+        board({ startsIn: { [aWorkspaceId("ws")]: aTaskId(1) } }),
       ),
     ).toBe("ask");
     expect(
       laneOf(
         [],
         aWorkspaceId("ws"),
-        board({ startsIn: { [aWorkspaceId("ws")]: taskId(77) } }),
+        board({ startsIn: { [aWorkspaceId("ws")]: aTaskId(77) } }),
       ),
     ).toBe("progress");
   });
@@ -375,9 +378,6 @@ describe("an Agent shown in the orchestrator's conversation", () => {
 describe("the Orchestrator row's group", () => {
   it("draws the tasks' statuses in the board's order, with no 完了 lane, the person's Workspaces where they were", () => {
     mount();
-    // One column, no headings by status: a row's own icon says it. Done is
-    // not a place either (the person: 「完了タスクは消して」): DevHub closes
-    // it when safe, and until then it stays where it is.
     expect(drawnItems()).toEqual([
       "workspace:rounding",
       "workspace:investigate",
@@ -386,12 +386,13 @@ describe("the Orchestrator row's group", () => {
       "workspace:invoice",
       "workspace:finished",
     ]);
-    expect(document.querySelector(".lane-row")).toBeNull();
-    expect(button("lane:closed")).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "完了をすべて閉じる" }),
-    ).toBeNull();
-    // Needing action is the row's △, not a place.
+    // Nothing between the items: no heading of a lane, no button for all of one.
+    const group = within(orchestratorItem()).getByRole("group", {
+      name: "Orchestrator の作業",
+    });
+    expect([...group.children].map((one) => one.getAttribute("role"))).toEqual(
+      drawnItems().map(() => "treeitem"),
+    );
     expect(
       button("agent:research")!
         .closest(".agent-row")!
@@ -403,7 +404,7 @@ describe("the Orchestrator row's group", () => {
       "dotfiles",
       "notes",
     ]);
-    // Under the Orchestrator row the place says "managed": no wash.
+    // The place says "managed".
     expect(button("agent:i1")!.closest(".agent-row")).not.toHaveClass(
       "is-managed",
     );
@@ -416,7 +417,7 @@ describe("the Orchestrator row's group", () => {
         ...value,
         agentStates: {
           ...value.agentStates,
-          i1: { taskId: taskId(5), direct: true },
+          i1: { taskId: aTaskId(5), direct: true },
         },
       }))(board({}, ["i1", 5, "direct"])),
     );
@@ -428,7 +429,6 @@ describe("the Orchestrator row's group", () => {
       "aria-label",
       "直接会話中",
     );
-    // Not talked with directly: no such mark.
     expect(
       button("agent:research")!
         .closest(".agent-row")!
@@ -468,26 +468,31 @@ describe("the Orchestrator row's group", () => {
   it("draws every Workspace as its own row, one Agent in it or none, always open: it does not fold", () => {
     mount();
     expect(drawnItems()).toContain("workspace:finished");
-    // One Agent: still the Workspace's row, so selecting its terminal
-    // selects a row the Sidebar shows. Open, with no fold of its own.
     const row = () =>
       button("workspace:investigate")!.closest<HTMLElement>("[role=treeitem]")!;
     expect(row()).toHaveAttribute("aria-level", "2");
     expect(row()).toHaveAttribute("aria-expanded", "true");
-    expect(row().querySelector(".sidebar-chevron")).toBeNull();
+    expect(controlsIn(row().querySelector(".workspace-row"))).toEqual([
+      "investigate ワークスペース",
+      "investigate にエージェントを作成",
+      "investigate を閉じる",
+    ]);
     expect(button("agent:i1")!.closest("[role=treeitem]")).toHaveAttribute(
       "aria-level",
       "3",
     );
-    // A Workspace with none has nothing under it.
     expect(
       button("workspace:finished")!.closest("[role=treeitem]"),
     ).not.toHaveAttribute("aria-expanded");
   });
 
   it("says on a Workspace prepared for a start that the start waits for a slot, while it does", () => {
-    const task = taskWire({ id: taskId(7), state: "processing", queued: true });
-    const startsIn = { finished: taskId(7) };
+    const task = taskWire({
+      id: aTaskId(7),
+      state: "processing",
+      queued: true,
+    });
+    const startsIn = { finished: aTaskId(7) };
     const { update } = mount(snapshot(), board({ tasks: [task], startsIn }));
     expect(button("workspace:finished")).toHaveTextContent("キュー待ち");
     expect(button("workspace:finished")).toHaveAccessibleName(
@@ -509,7 +514,11 @@ describe("the Orchestrator row's group", () => {
         "dotfiles",
     )!;
     expect(dotfiles).toHaveAttribute("aria-expanded", "true");
-    expect(dotfiles.querySelector(".sidebar-chevron")).toBeNull();
+    expect(controlsIn(dotfiles.querySelector(".workspace-row"))).toEqual([
+      "dotfiles ワークスペース",
+      "dotfiles にエージェントを作成",
+      "dotfiles を閉じる",
+    ]);
     expect(button("agent:d1")).not.toBeNull();
   });
 
@@ -531,8 +540,6 @@ describe("the Orchestrator row's group", () => {
         ),
       });
     mount(mixed());
-    // Among the person's rows, where a Workspace of theirs stands (the
-    // model's order), and still under the Orchestrator row in its lane.
     expect(topLabels()).toEqual([
       "Orchestrator",
       "Scratch",
@@ -555,31 +562,26 @@ describe("the Orchestrator row's group", () => {
     expect(ownRow()).toHaveAttribute("aria-level", "1");
     expect(agentsOf(ownRow())).toEqual(["agent:mine"]);
     expect(drawnItems()).toContain("workspace:review");
-    // One Workspace: either row selects it.
     fireEvent.click(button("own:review")!);
     expect(dispatched).toHaveBeenCalledWith(
       expect.objectContaining({
-        type: "select_context",
+        kind: "select_context",
         context: { kind: "workspace", workspaceId: "review" },
       }),
     );
-    // Selected, both rows show it.
     cleanup();
     mount(mixed({ kind: "workspace", workspaceId: aWorkspaceId("review") }));
     for (const one of [managedRow(), ownRow()]) {
       expect(one).toHaveAttribute("aria-selected", "true");
-      // The row primitive draws its tree item's selection.
       expect(one.querySelector(":scope > .workspace-row")).toHaveClass(
         "mac-list-row",
       );
     }
-    // An agent selected is highlighted on its own row, in its own place.
     cleanup();
     mount(mixed({ kind: "agent", agentId: anAgentId("mine") }));
     expect(button("agent:mine")).toHaveAttribute("aria-current", "page");
     expect(ownRow()).toContainElement(button("agent:mine"));
     expect(managedRow()).not.toContainElement(button("agent:mine"));
-    // ↑/↓ visit both rows.
     const walked: string[] = [];
     button("orchestrator")!.focus();
     for (let step = 0; step < 30; step += 1) {
@@ -613,7 +615,7 @@ describe("the Orchestrator row's group", () => {
         ),
       }),
     );
-    // No managed agent in it and no task open: done, drawn in 待機.
+    // No managed agent in it and no task open.
     const managedRow =
       button("workspace:review")!.closest<HTMLElement>("[role=treeitem]")!;
     expect(managedRow).not.toHaveAttribute("aria-expanded");
@@ -648,8 +650,6 @@ describe("the Orchestrator row's group", () => {
     button("agent:p1")!.focus();
 
     view.update(direct(true), board());
-    // Among the person's rows, with the Workspace there too; nothing of it
-    // left under the Orchestrator row.
     expect(ownerOf("agent:p1")).toBe(rowOf("own:review"));
     expect(ownerOf("agent:p1")).toHaveAttribute("aria-level", "1");
     expect(orchestratorItem()).not.toContainElement(button("agent:p1"));
@@ -677,8 +677,11 @@ describe("the Orchestrator row's group", () => {
     const item = orchestratorItem();
     expect(item).not.toHaveAttribute("aria-expanded");
     expect(within(item).queryByRole("group")).toBeNull();
-    expect(item.querySelector(".orchestrator-disclosure")).toBeNull();
-    expect(item.querySelector(".orchestrator-total")).toBeNull();
+    expect(ownRow().textContent).toBe("Orchestrator");
+    expect(controlsIn(ownRow())).toEqual([
+      "Orchestrator",
+      "Orchestrator にエージェントを作成",
+    ]);
     expect(
       item.querySelector(".row-glyph [data-glyph='orchestrator']"),
     ).not.toBeNull();
@@ -691,8 +694,7 @@ describe("the Orchestrator row's group", () => {
   });
 
   it("always shows its items: no disclosure, no fold, nothing remembered", () => {
-    // A fresh session, and one where an older DevHub kept the group folded:
-    // the group is open in both, and nothing on the row folds it.
+    // One where an older DevHub kept the group folded.
     window.sessionStorage.setItem(
       "devhub.sidebar.orchestratorFolds",
       JSON.stringify({ group: true }),
@@ -702,19 +704,18 @@ describe("the Orchestrator row's group", () => {
     expect(drawnItems()).toContain("workspace:investigate");
     expect(button("agent:i1")).not.toBeNull();
     expect(
-      orchestratorItem().querySelector(".orchestrator-disclosure"),
-    ).toBeNull();
-    expect(orchestratorItem().querySelector(".orchestrator-total")).toBeNull();
-    expect(
       orchestratorItem().querySelector(
         ".row-glyph [data-glyph='orchestrator']",
       ),
     ).not.toBeNull();
-    // The badge is a request to the person, on the row as before.
     expect(orchestratorItem().querySelector(".mac-badge")).toHaveTextContent(
       "1",
     );
-    // ← on the row folds nothing: it stays open, the keyboard where it was.
+    expect(ownRow().textContent).toBe("Orchestrator1");
+    expect(controlsIn(ownRow())).toEqual([
+      "Orchestrator",
+      "Orchestrator にエージェントを作成",
+    ]);
     button("orchestrator")!.focus();
     fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
     expect(orchestratorItem()).toHaveAttribute("aria-expanded", "true");
@@ -726,7 +727,6 @@ describe("the Orchestrator row's group", () => {
     const expanded = drawnItems();
     cleanup();
     mount(railed(snapshot()));
-    // The same items, in the same order.
     expect(drawnItems()).toEqual(expanded);
     expect(
       orchestratorItem().querySelector(".mac-badge.is-rail"),
@@ -763,8 +763,6 @@ describe("the keyboard in the group", () => {
     button("orchestrator")!.focus();
     press("ArrowRight");
     expect(focused()).toBe("workspace:rounding");
-    // A Workspace is always open: → enters it, ← goes back to it, and ← on
-    // it goes to the Orchestrator row — nothing folds it.
     press("ArrowRight");
     expect(focused()).toBe("agent:r1");
     press("ArrowLeft");
@@ -772,8 +770,6 @@ describe("the keyboard in the group", () => {
     press("ArrowLeft");
     expect(focused()).toBe("orchestrator");
     press("ArrowRight");
-    // Down through the Workspaces and agents, to the last row: a done
-    // Workspace.
     for (
       let step = 0;
       step < 30 && focused() !== "workspace:finished";
@@ -794,8 +790,7 @@ describe("the keyboard in the group", () => {
     const view = mount();
     button("workspace:investigate")!.focus();
     expect(focused()).toBe("workspace:investigate");
-    // i1's work now waits for the person: nothing moves it, it is only drawn
-    // differently.
+    // i1's work now waits for the person.
     view.update(snapshot(), board({}, ["i1", 5, "answer"]));
     expect(focused()).toBe("workspace:investigate");
     expect(button("workspace:investigate")).toHaveAttribute("tabindex", "0");
@@ -808,7 +803,6 @@ describe("a lane change under the pointer", () => {
     const group = orchestratorItem();
     fireEvent.pointerMove(group);
     view.update(snapshot(), board({}, ["p1", 1, "answer"]));
-    // p1 is still drawn where it was; its row is live.
     expect(drawnItems()).toContain("workspace:review");
     fireEvent.pointerLeave(group);
     expect(drawnItems().slice(0, 2)).toEqual([
@@ -877,7 +871,7 @@ describe("a lane change once the board is read", () => {
     const read = (...more: readonly Bound[]) => board({ revision: 1 }, ...more);
     const view = mount(snapshot(), read());
     const asked = read(["p1", 1, "answer"]);
-    // A flicker: there and back inside the settle time moves nothing.
+    // A flicker.
     view.update(snapshot(), asked);
     act(() => {
       vi.advanceTimersByTime(SETTLE_MS / 2);
@@ -887,7 +881,6 @@ describe("a lane change once the board is read", () => {
       vi.advanceTimersByTime(SETTLE_MS * 2);
     });
     expect(drawnItems()[1]).not.toBe("workspace:review");
-    // A change that stands lands after the settle time, not before.
     view.update(snapshot(), asked);
     act(() => {
       vi.advanceTimersByTime(SETTLE_MS - 1);
@@ -910,26 +903,14 @@ const railed = (value: AppSnapshotWire): AppSnapshotWire =>
   }) as AppSnapshotWire;
 
 /**
- * The rail and the Sidebar it grows into stand every row at the same y: the
- * pointer that went for a row in the rail finds it under it once the rail has
- * grown (or the other way, when compact mode is turned on). jsdom lays
- * nothing out, so the layout is taken in its two halves, which together are
- * the whole of what sets a row's y:
- *
- * - the rows: the same rows, in the same order, in the same boxes, with the
- *   same classes, for any number of items — so whatever the stylesheets give a row in one mode they give
- *   it in the other;
- * - the stylesheets: what they say only of the rail (`data-collapsed`) or
- *   only of the tree growing in or out of it (`data-tree`) sets nothing
- *   vertical on a box a row's y depends on — no height, margin, padding,
- *   line or display of a row, a group or the tree; inside a row's first
- *   line, nothing taller than its floor. Both densities and both title-bar
- *   arrangements are tokens these rules read, so they are covered by both.
- *
- * See `docs/orchestrator.md`, "In the rail".
+ * The rail stands every row where the Sidebar does (`docs/orchestrator.md`, "In
+ * the rail"). jsdom lays nothing out, so the layout is taken in its two halves:
+ * the rows (the same, in the same order, in the same boxes, with the same
+ * classes), and the stylesheets (what they say only of the rail,
+ * `data-collapsed`, or only of the tree growing, `data-tree`, sets nothing
+ * vertical on a box a row's y depends on).
  */
 describe("the rail and the expanded Sidebar", () => {
-  /** Every row's box, from the tree down: what a row's y is made of. */
   const rowBoxes = () =>
     [
       ...screen
@@ -967,7 +948,6 @@ describe("the rail and the expanded Sidebar", () => {
   it("draws the same rows in the same boxes", () => {
     const { expanded, rail } = both(snapshot(), board());
     expect(rail).toEqual(expanded);
-    // No headings in either: the items alone.
     expect(expanded.some((row) => row.startsWith("lane:"))).toBe(false);
   });
 
@@ -995,21 +975,13 @@ describe("the rail and the expanded Sidebar", () => {
   });
 
   const stylesheet = (path: string) =>
-    readSheet(fileURLToPath(new URL(path, import.meta.url))).replace(
-      /\/\*[\s\S]*?\*\//g,
-      "",
-    );
+    readSheet(fileURLToPath(new URL(path, import.meta.url)));
 
-  /** Each rule's selectors and declarations, `@media` and the like opened. */
-  const rules = (css: string) => {
-    const found: { selector: string; body: string }[] = [];
-    const pattern = /([^{}@]+)\{([^{}]*)\}/g;
-    for (const match of css.matchAll(pattern)) {
-      for (const selector of match[1]!.split(","))
-        found.push({ selector: selector.trim(), body: match[2]! });
-    }
-    return found;
-  };
+  /** Each rule, once for each selector of its list. */
+  const rules = (css: string) =>
+    rulesOf(css).flatMap(({ selector, body }) =>
+      selectorsOf(selector).map((one) => ({ selector: one, body })),
+    );
 
   it("says nothing vertical of a row's boxes only in the rail, or as the tree grows", () => {
     const css = [
@@ -1023,14 +995,13 @@ describe("the rail and the expanded Sidebar", () => {
     const modal = rules(css).filter(
       (rule) =>
         /\[data-(collapsed|tree)[=\]]/.test(rule.selector) &&
-        // The pane itself (its width), and the usage rows at its foot,
-        // under the scroll region, below every row.
+        // Not the pane itself (its width), nor the usage rows at its foot,
+        // below every row.
         /\]\s+\S/.test(rule.selector) &&
         !/\.sidebar-usage/.test(rule.selector),
     );
     expect(modal.length).toBeGreaterThan(10);
-    // What a row's y is made of: the tree, its items and groups, the rows
-    // and their first line, the section heading.
+    // What a row's y is made of.
     const box =
       /(\.sidebar-row|\.sidebar-tree-item|\.row-head|\.agent-tree|\.orchestrator-lanes|\.workspace-tree|\.sidebar-section-heading|\.sidebar-scroll-region|\[role=treeitem\]|\.(workspace|agent|lane|orchestrator)-row)(:[a-z-]+)?$/;
     const vertical =
@@ -1042,18 +1013,16 @@ describe("the rail and the expanded Sidebar", () => {
         (match) => match[2]!,
       );
       if (box.test(subject)) {
-        // A row's own boxes: only the inline axis may differ.
         const moved = declarations.filter(
           (name) =>
-            // The tree growing in is a translation along x (`shell.css`,
-            // "The tree growing in"), checked below.
+            // Checked below.
             !(rule.selector.includes("[data-tree]") && name === "transform"),
         );
         if (moved.length > 0) faults.push(`${rule.selector}: ${moved.join()}`);
         continue;
       }
-      // Inside a row's first line: words and marks taken off, and marks
-      // drawn at a size, none taller than a row's glyph.
+      // Inside a row's first line: words and marks taken off, and marks drawn
+      // at a size, none taller than a row's glyph.
       for (const match of rule.body.matchAll(
         /(^|;)\s*(height|min-height|line-height|font-size)\s*:\s*([^;]+)/g,
       )) {
@@ -1069,7 +1038,6 @@ describe("the rail and the expanded Sidebar", () => {
       }
     }
     expect(faults).toEqual([]);
-    // The tree growing in moves along x only.
     const growth = rules(css).find(
       (rule) => rule.selector === ".sidebar[data-tree] .agent-row .row-head",
     );
@@ -1113,9 +1081,6 @@ describe("closing the orchestrator's Workspaces", () => {
       }),
     );
     expect(closed).toHaveBeenLastCalledWith("review");
-    expect(
-      screen.queryByRole("button", { name: "完了をすべて閉じる" }),
-    ).toBeNull();
   });
 
   it("says the stopped member of a task in its Workspace's tooltip: the member, and nobody in its place", () => {
@@ -1125,7 +1090,7 @@ describe("closing the orchestrator's Workspaces", () => {
         board({
           tasks: [
             taskWire({
-              id: taskId(4),
+              id: aTaskId(4),
               title: "請求の丸め",
               state: "waiting",
               ...(member ? { memberAgentId: anAgentId("gone") } : {}),
@@ -1163,7 +1128,6 @@ describe("closing the orchestrator's Workspaces", () => {
     expect(row.dataset["tooltipLines"]).toContain(
       "整理が必要: 人のエージェントあり",
     );
-    // Only under the Orchestrator row.
     expect(
       button("workspace:invoice")!
         .closest(".workspace-row")!

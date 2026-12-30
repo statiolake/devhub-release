@@ -1,8 +1,4 @@
 // @vitest-environment jsdom
-/**
- * A sheet the phone opened is drawn and answered on the phone's page, by the
- * window's own components over the phone's bridge.
- */
 
 import { aWorkspaceId } from "../model/ids.testKit";
 import {
@@ -105,7 +101,7 @@ it("starts an Agent and answers a close without the desktop", async () => {
   fireEvent.click(await screen.findByText("新しいエージェント: Claude"));
   await vi.waitFor(() =>
     expect(asked.map(({ args }) => args[0])).toContainEqual(
-      expect.objectContaining({ type: "create_agent", profileId: "claude" }),
+      expect.objectContaining({ kind: "create_agent", profileId: "claude" }),
     ),
   );
   await vi.waitFor(() =>

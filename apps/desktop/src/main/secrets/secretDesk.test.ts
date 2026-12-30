@@ -1,17 +1,9 @@
-/**
- * What the シークレット page lists, keeps and removes, and the one way to it
- * from a secret found missing: one notice per reference, the page opened at
- * its field, and what the person had asked for going on once it is saved.
- * Nothing it says has a value.
- */
-
 import { aLoginEntry } from "./logins.testKit.js";
 import { handedOut } from "./handedOut.js";
 import { SecretValue } from "./secretValue.js";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
 	secretRef,
 	DEFAULT_API_KEY,
@@ -25,6 +17,7 @@ import { addLogin, LoginBook } from "./logins.js";
 import { SecretDesk, type NamedSecret } from "./secretDesk.js";
 import { PassphraseBook } from "./ssh/passphrases.js";
 import { writeKey } from "./ssh/sshKeys.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 /** Test values: no secret. */
 const VALUE = "value-for-tests-only";
@@ -36,12 +29,8 @@ const PROFILE: NamedSecret = {
 
 let state = "";
 beforeEach(() => {
-	state = mkdtempSync(join(tmpdir(), "devhub-secret-desk-"));
+	state = makeTempDir("devhub-secret-desk-");
 });
-afterEach(() => {
-	rmSync(state, { recursive: true, force: true });
-});
-
 function setup(
 	options: {
 		uses?: readonly NamedSecret[];
@@ -56,7 +45,10 @@ function setup(
 		label: "file" as const,
 		list: () =>
 			Promise.resolve(
-				[...values.keys()].map((uri) => parseDevhubRef(uri) as DevhubRef),
+				[...values.keys()].flatMap((uri) => {
+					const ref = parseDevhubRef(uri);
+					return ref.kind === "ok" ? [ref.value] : [];
+				}),
 			),
 		has: (ref: DevhubRef) => Promise.resolve(values.has(ref.uri)),
 		set: (ref: DevhubRef, value: string) => {

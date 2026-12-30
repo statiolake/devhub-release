@@ -1,7 +1,4 @@
-/**
- * `gr` and `gO` through the fake port.
- */
-
+import { at } from "../ranges.testKit";
 import { nextMoment } from "../../../model/waiting.testKit";
 import {
   aLocation,
@@ -12,22 +9,15 @@ import { describe, expect, it } from "vitest";
 import type { DocumentSymbol, Feature } from "../../../model/languageRequests";
 import type { SessionStore } from "../../session/host";
 import { currentBuffer } from "../../session/model";
-import {
-  FakeLanguageFeatures,
-  FakePickers,
-  fakeLanguages,
-} from "../languageFeatures.testKit";
-import { vim } from "../vim.testKit";
+import { FakePickers, rustVim } from "../languageFeatures.testKit";
 
 function setup(notation: string, provided: Feature[], session?: SessionStore) {
-  const features = new FakeLanguageFeatures(new Set(provided), "fake-ls");
   const symbols = new FakePickers();
-  const v = vim(notation, {
-    language: { languages: fakeLanguages, features, pickers: symbols },
-    options: { "editor.language": "rust" },
+  const made = rustVim(notation, provided, {
+    language: { pickers: symbols },
     session,
   });
-  return { v, features, symbols };
+  return { ...made, symbols };
 }
 
 describe("gr", () => {
@@ -75,16 +65,10 @@ describe("gr", () => {
 });
 
 describe("gO", () => {
-  const range = (line: number) => ({
-    startLineNumber: line,
-    startColumn: 1,
-    endLineNumber: line,
-    endColumn: 4,
-  });
   const symbol: DocumentSymbol = aDocumentSymbol({
     name: "S",
-    range: range(1),
-    selectionRange: range(1),
+    range: at(1, 1, 4),
+    selectionRange: at(1, 1, 4),
   });
 
   it("hands the symbols to the picker", async () => {

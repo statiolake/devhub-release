@@ -1,94 +1,36 @@
 /**
- * One Claude Agent, two backends: which one each Claude GUI Agent runs on
- * (`[claude] api_switch`, `docs/claude-billing.md`).
- *
- * - **Subscription** — the Claude CLI in stream-json mode, signed in to the
- *   plan (as always).
- * - **API** — the same CLI with the API key from the secret store as
- *   `ANTHROPIC_API_KEY` (`conversation/claude/apiKeyStart.ts`), billed to the
- *   linked Console organization, which the plan's monthly API credits cover.
- *
- * The page shows one Claude Agent either way, with an "API" tag while it is
- * on the key. Both run the same session (`~/.claude/projects`), and a switch
- * is a restart of the Agent's host on that session, between turns.
- *
- * # The order
- *
- * The subscription first: its 5-hour and weekly windows are the scarce
- * resource, and they reset. Once one is full:
- *
- * 1. the API key, while the month's API spend is below the hard limit
- *    (`api_before_extra_usage`, on by default): the credits expire unused at
- *    the end of the cycle, extra usage costs money;
- * 2. extra usage, while the plan has some left (the CLI spends it by itself);
- * 3. the API key again, as the last resort, once extra usage is off or gone,
- *    still only below the limit.
- *
- * The limit is `[claude] api_monthly_limit_usd`, a hard one (`apiAllowance`
- * in `apiSpend.ts`): 0, the default, never uses the API; above 0, the API is
- * used only while DevHub's tracked spend this month (its own Agents'
- * API-billed requests at list price, `apiSpend.ts`) is below it, and not
- * while the API reports the credit balance too low. Once the API is not
- * allowed, nothing switches to it, Agents on it go back to the CLI when
- * idle, and one notice says why.
- *
- * What is detectable:
- * - a window read full by the usage reader (`get_usage`: 5-hour or weekly at
- *   100%, with its reset): an idle Agent is switched before its next turn,
- *   and new sessions start on the key;
- * - a limit stop (the CLI's word that a turn was cut short: extra usage off,
- *   used up, or not covering it): that Agent is switched, and its
- *   conversation, told that the limit is not the API's, goes on
- *   (`RestartOptions.limitLifted`).
- *
- * # On the API
- *
- * An Agent is on the API from the start that gives its CLI the key until one
- * that does not has started, or the Agent is gone. That is written down as
- * the start is put together, before the CLI has the key (`keyGiven`: the
- * record, and the period its requests are counted by), and taken back only
- * once its CLI has started on something else (`cliStarted`). A switch asks
- * for a start and writes nothing: one that failed on the way leaves what was
- * known, and an Agent that may run on the key is counted as one that does.
- *
- * A turn already running when its window fills goes on on extra usage, if
- * the plan has it on, until it ends: nothing can move a running turn, and the
- * CLI gives no warning before extra usage starts.
- *
- * # Back
- *
- * Once the subscription is back — the reset the stop or the window named has
- * passed (`limitOver`), or the usage reader reads every Claude
- * window below 100% after the switch — each Agent on API is restarted on its
- * session on the CLI, only while no turn of it runs, nor what one set going.
- *
- * Every Claude Agent can be on the key, on this Mac or another machine: the
- * key is placed on the Agent's machine for each start. What another machine's
- * CLI is signed in to is taken as the usage readout's account. The accounts
- * are folders of this Mac (`claudeAccounts.ts`), so only an Agent here moves
- * between them: `accountsHere` is where that is asked.
+ * Which of its two backends each Claude GUI Agent runs on, the subscription or
+ * the API key, and the restarts that move it (`[claude] api_switch`;
+ * `docs/claude-billing.md`).
  */
 
 import {
 	CLAUDE_KEY_VARIABLES,
 	GO_ON_BY_API_LABEL,
 	WAIT_FOR_RESET_LABEL,
+	UNTIL_THE_RESET,
+	type KeyState,
+	type KeyRemedy,
+	type ApiAsk,
 } from "../../model/apiKey.js";
 import type { AgentOnProfile } from "./claudeAccounts.js";
 import type { KeyLeft } from "./apiKeyPool.js";
 import type { SecretRef } from "../../model/secretRef.js";
 import { TRANSCRIPTS_BACK_MS } from "../tokenUsage/tokenUsageService.js";
 import { type PaidRoute, paidRouteOf } from "../../model/purposeUsability.js";
-import { limitHolding } from "../../model/agentReading.js";
+import {
+	limitHolding,
+	creditStopOf,
+	limitStopOf,
+} from "../../model/agentReading.js";
 import type { EntryId } from "../../model/conversation.js";
-import type { KeyState, KeyRemedy, ApiAsk } from "../../model/apiKey.js";
 import type { AgentWire } from "../../ipc/appShell.js";
 import { apiBar, apiLeave, type ApiFacts } from "./apiBar.js";
 import {
 	type AgentId,
-	agentIdWritten,
 	type AgentProfileId,
 	type SessionId,
+	readId,
 } from "../../model/ids.js";
 import { type MachineId, isThisMachine } from "../../model/machineId.js";
 import type { KeptValue } from "../storage/keptFile.js";
@@ -114,6 +56,7 @@ import {
 	accountWindows,
 	planWindowOf,
 	type PlanWindow,
+	USED_UP_PERCENT,
 	usedUpTo,
 	type UsageWindow,
 	type SeenUsageWindow,
@@ -133,19 +76,26 @@ import {
 import { type ApiKeyStart } from "./conversation/claude/apiKeyStart.js";
 import { DAY_MS } from "../../model/clock.js";
 import type { ApiAnswer } from "../../ipc/conversation.js";
+import {
+	RESTART_SESSION_LABEL,
+	RESTART_THE_SESSION,
+} from "../../model/noticeWords.js";
 import { hasWords } from "../../model/hasWords.js";
-
-/** What the person does to have an Agent's billing chosen anew at once. */
-const RESTART_THE_SESSION = "エージェントのセッションを再起動してください";
 
 export { apiKeySource, describeSource } from "./apiKeySource.js";
 
-/** Whether DevHub decides what an Agent of `kind` is billed to: Claude's, wherever it runs (above). */
+/**
+ * Whether DevHub decides what an Agent of `kind` is billed to: Claude's,
+ * wherever it runs.
+ */
 export function billedByDevhub(kind: AgentProfileKind): boolean {
 	return kind === "claude";
 }
 
-/** Whether an Agent of `kind` on `machine` may move between the accounts, which are this Mac's folders (above). */
+/**
+ * Whether an Agent of `kind` on `machine` may move between the accounts
+ * (`docs/multi-account.md`).
+ */
 export function accountsHere(
 	kind: AgentProfileKind,
 	machine: MachineId,
@@ -160,16 +110,14 @@ export interface ApiBillingRecord {
 	/** When the subscription's window that put it there resets; undefined: not said. */
 	readonly until: number | undefined;
 	/**
-	 * A limit stop put it there (the CLI's word, `until` its reset), not a
-	 * window the usage reader read full. With a reset named, that reset alone
-	 * ends it: the reader's account windows do not show every window that
-	 * stops a turn (a per-model week), so reading them below says nothing
-	 * about this one. Absent: a window, or a record kept from before.
+	 * A limit stop put it there, not a window the usage reader read full: with a
+	 * reset named, that reset alone ends it. Absent: a window, or a record kept
+	 * from before.
 	 */
 	readonly stop?: true;
 	/** The key its last start was given, by reference. */
 	readonly key?: string;
-	/** The turn end refused for want of credit that was acted on last (`creditRefused`). */
+	/** The turn end refused for want of credit that was acted on last. */
 	readonly refused?: string;
 }
 
@@ -177,7 +125,7 @@ export interface ApiBillingRecord {
 type WantedOnApi = Pick<ApiBillingRecord, "until" | "stop">;
 
 export const API_BILLING_RECORDS: AgentRecordsKind<ApiBillingRecord> = {
-	id: agentIdWritten,
+	id: readId<AgentId>,
 	written: (id) => id,
 	key: "api",
 	called: "API に切り替えたエージェントの記録",
@@ -212,9 +160,8 @@ export type LaunchCredentials = Pick<
 >;
 
 /**
- * The variable through which a Claude profile hands its CLI a key
- * (`[[agent_profiles]] secret_env = { ANTHROPIC_API_KEY = "<reference>" }`), if it
- * does: read off the launch DevHub built, by name, never the value.
+ * The variable through which a Claude profile hands its CLI a key, if it does
+ * (`docs/claude-billing.md`, "The API tag and notice").
  */
 export function profileKeyVariable(
 	launch: LaunchCredentials,
@@ -226,10 +173,9 @@ export function profileKeyVariable(
 }
 
 /**
- * Why an Agent's session is billed to an API key, if it is — the one place
- * that decides it, for the snapshot's `billing` (its row's tag, the band over
- * its conversation): put on the key by `api_switch` (`onApi`), or
- * started with a key by its profile. Neither: the plan's subscription.
+ * Why an Agent's session is billed to an API key, if it is
+ * (`docs/claude-billing.md`, "The API tag and notice"). Undefined: the plan's
+ * subscription pays.
  */
 export function apiBillingOf(
 	onSwitch: boolean,
@@ -241,13 +187,13 @@ export function apiBillingOf(
 	return undefined;
 }
 
-/** What a Claude Agent's next turn is billed to, by the order above. */
+/** What a Claude Agent's next turn is billed to. */
 export type BillingChoice = "subscription" | PaidRoute;
 
 export interface BillingFacts {
 	/** A subscription window is read full now (or a stop named a reset still ahead). */
 	readonly windowFull: boolean;
-	/** `api_switch` on and a key named. */
+	/** `api_switch` is on, and the key it names is there. */
 	readonly keyed: boolean;
 	/** `api_before_extra_usage`. */
 	readonly apiBeforeExtraUsage: boolean;
@@ -257,7 +203,10 @@ export interface BillingFacts {
 	readonly extraUsageRemains: boolean;
 }
 
-/** A key readable and the hard monthly limit allowing the API now. */
+/**
+ * Whether the API may be used now: the one test both `billingChoice` and the
+ * purposes' paid pass (`viaApi`, `purposeUsability.ts`) go by.
+ */
 export function apiUsable(
 	facts: Pick<BillingFacts, "keyed" | "apiAllowed">,
 ): boolean {
@@ -265,10 +214,9 @@ export function apiUsable(
 }
 
 /**
- * The order: subscription, then API (below the limit), then extra usage, then
- * API (below the limit). For one Claude Agent, which has no other profile.
- * Purpose sessions apply it across profiles: every plan of the chain first, then
- * this order's paid routes (`paidRouteFrom`, `model/purposeUsability.ts`).
+ * The order of `docs/claude-billing.md` ("The order") for one Claude Agent,
+ * which has no other profile. A purpose's session goes by it across the
+ * profiles of its chain (`paidRouteFrom`, `model/purposeUsability.ts`).
  */
 export function billingChoice(facts: BillingFacts): BillingChoice {
 	if (!facts.windowFull) return "subscription";
@@ -276,16 +224,12 @@ export function billingChoice(facts: BillingFacts): BillingChoice {
 	return paid ?? "subscription";
 }
 
-/**
- * The percentage of `window` at which a Claude Agent switches to the API key:
- * the weekly window's at `api_switch_weekly_percent`, to keep some of it for
- * interactive work; every other (the 5-hour) only when it is exhausted, 100.
- */
+/** The percentage of `window` at which a Claude Agent switches to the API key. */
 export function switchPercent(
 	window: UsageWindow,
 	weeklyPercent: number,
 ): number {
-	return planWindowOf(window) === "weekly" ? weeklyPercent : 100;
+	return planWindowOf(window) === "weekly" ? weeklyPercent : USED_UP_PERCENT;
 }
 
 /** A window a subscription ran out of: when it resets, and which it is. */
@@ -343,8 +287,7 @@ export const SWITCH_AGAIN_MS = 5 * 60_000;
 
 /**
  * How long a message to an Agent that is to leave the API waits for the
- * background tasks it set going, which its start on the subscription stops:
- * one that never ends holds it no longer.
+ * background tasks it set going, which its start on the subscription stops.
  */
 export const TASKS_WAIT_MS = 30 * 60_000;
 
@@ -381,19 +324,10 @@ export interface PeriodSession {
 }
 
 /**
- * A stretch of time one Agent ran on API billing, and the session it ran
- * then; open while `to` is undefined.
- *
- * The session is what bills: a request counts as API-billed when its
- * session's period covers its time (`billedAt`), whether its Agent is still
- * open or not. A period opens with the session its Agent was last seen
- * running, or none for a new session, which the next round's sighting fills
- * in from the period's start. Each start on the API opens its own, so a
- * different session seen while it is open is one that start or a `/clear`
- * after it began: it is billed from the period's start too, and the one
- * before it no more (`#claim`). A period without
- * one — opened before a session was seen, or kept from before periods
- * carried one — bills nothing.
+ * A stretch of time one Agent ran on API billing, and the session it ran then,
+ * by which its requests are billed (`docs/claude-billing.md`, "The hard monthly
+ * limit"); open while `to` is undefined. One opened before a session was seen,
+ * or kept from before periods carried one, has none.
  */
 export interface ApiPeriod {
 	readonly agentId: AgentId;
@@ -402,12 +336,10 @@ export interface ApiPeriod {
 	readonly to?: number;
 }
 
-/** Whether `period` was going on at `at`: from its start to its end, both counted. */
 function ranAt(period: ApiPeriod, at: number): boolean {
 	return period.from <= at && (period.to === undefined || at <= period.to);
 }
 
-/** Whether `period` ran on `session`. */
 function isOnSession(period: ApiPeriod, session: PeriodSession): boolean {
 	return (
 		period.session?.machine === session.machine &&
@@ -464,11 +396,7 @@ export interface ClaudeBillingOptions {
 	/** The person's own (`[claude]`). */
 	readonly settings: () => Pick<ApiFacts, "enabled" | "source"> &
 		Pick<ClaudeConfig, "api_before_extra_usage" | "api_switch_five_hour">;
-	/**
-	 * What is known of the key at `source` (`KeyProbe.state`: cheap, cached
-	 * briefly, never the key), nothing yet included; absent: it is there. The
-	 * key is given only where it is.
-	 */
+	/** Absent: it is there. The key is given only where it is. */
 	readonly keyState?: KeyProbe["state"];
 	readonly records: AgentRecordStore<ApiBillingRecord>;
 	/** Restart the Agent's host on its session; the start asks what it is given (`givesKey`). */
@@ -477,9 +405,9 @@ export interface ClaudeBillingOptions {
 		options?: RestartOptions,
 	) => Promise<void>;
 	/**
-	 * The subscription an Agent of this profile runs on, by a name of its own:
-	 * windows are a subscription's, and one that is out says nothing of an
-	 * Agent on another. Absent: there is one.
+	 * The subscription an Agent of this profile runs on, by a name of its own: a
+	 * window that is out says nothing of an Agent on another. Absent: there is
+	 * one.
 	 */
 	readonly subscriptionOf?: (profile: AgentProfileId) => string;
 	/** Whether `subscription` is read as back since `since`. */
@@ -489,16 +417,15 @@ export interface ClaudeBillingOptions {
 	/** Whether the hard monthly limit allows the API now (`apiAllowance`); absent: it does. */
 	readonly apiAllowance?: () => ApiAllowance;
 	/**
-	 * A turn of an Agent on the API was refused for want of credit on `key`,
-	 * said once of each: whether another key is left. With none the API is
-	 * unusable (`apiAllowance` then says so) until the state clears.
+	 * A turn of an Agent on the API was refused for want of credit on `key`, said
+	 * once of each: whether another key is left.
 	 */
 	readonly creditRefused?: (
 		agentId: AgentId,
 		key: string | undefined,
 	) => KeyLeft;
 	readonly now: () => number;
-	/** A line for the log: never the key, which main never holds. */
+	/** A line for the log: never the key. */
 	readonly log: (line: string) => void;
 	/** One notice for the person, per switch. */
 	readonly notice: (text: string) => void;
@@ -541,6 +468,8 @@ export interface AsideRan {
 	readonly creditRefused: boolean;
 }
 
+const LIMIT_UNREAD = "月間の API 上限を確かめられませんでした";
+
 export class ClaudeBilling {
 	readonly #options: ClaudeBillingOptions;
 	/** Agents being switched now, either way: one switch at a time each. */
@@ -554,9 +483,9 @@ export class ClaudeBilling {
 	 */
 	readonly #next = new Map<AgentId, WantedOnApi | "cli">();
 	/**
-	 * The turn end refused for want of credit that was acted on last, of each
-	 * Agent: it stands until a turn runs, whatever its CLI is started on
-	 * meanwhile, and says nothing of a key given after it.
+	 * Each Agent's `ApiBillingRecord.refused`, which outlives its record: that
+	 * turn end stands until a turn runs, whatever its CLI is started on meanwhile,
+	 * and says nothing of a key given after it.
 	 */
 	readonly #refused = new Map<AgentId, EntryId>();
 	/** Agents on the API whose start, under way or failed, was not given the key. */
@@ -631,9 +560,8 @@ export class ClaudeBilling {
 	}
 
 	/**
-	 * The session a round saw the Agent run: its open period, if any, bills
-	 * it from its start; one on another session is closed now, and one on this
-	 * opened in its place.
+	 * The session a round saw the Agent run: its open period takes it, or, where
+	 * that is on another session, is closed for one on this from the same start.
 	 */
 	#claim({ agent, machine, facts }: ClaudeRound): void {
 		const id = facts.sessionId;
@@ -686,19 +614,21 @@ export class ClaudeBilling {
 		return this.#options.subscriptionOf?.(profile) ?? "";
 	}
 
+	/** Where the key the settings name is kept; undefined: they name none, or its use is turned off. */
+	#keySource(): SecretRef | undefined {
+		const { enabled, source } = this.#options.settings();
+		return enabled ? source : undefined;
+	}
+
 	/** The key's own facts, now: of no subscription. */
 	#apiFacts(): Pick<BillingFacts, "keyed" | "apiAllowed"> {
-		const { enabled, source } = this.#options.settings();
+		const source = this.#keySource();
 		return {
-			keyed:
-				enabled &&
-				source !== undefined &&
-				this.#keyState(source) === "registered",
+			keyed: source !== undefined && this.#keyState(source) === "registered",
 			apiAllowed: this.#allowance().allowed,
 		};
 	}
 
-	/** The facts the order is decided on for an Agent on `subscription`, now. */
 	#facts(subscription: string): BillingFacts {
 		const full = this.#full.get(subscription);
 		let windowFull = false;
@@ -720,12 +650,6 @@ export class ClaudeBilling {
 		};
 	}
 
-	/**
-	 * Whether the API key may be used now: `api_switch` on, a key readable and
-	 * the hard monthly limit allowing it (`apiAllowance`: a limit above $0 and
-	 * this month's spend known and below it). The one test both `billingChoice`
-	 * and the purposes' paid pass (`viaApi`, `purposeUsability.ts`) go by.
-	 */
 	apiUsable(): boolean {
 		return apiUsable(this.#apiFacts());
 	}
@@ -751,19 +675,17 @@ export class ClaudeBilling {
 				allowed: false,
 				why: "unknown",
 				blocked: new Refusal(
-					`月間の API 上限を確かめられませんでした: ${failureText(error)}`,
-					"月間の API 上限を確かめられませんでした",
+					`${LIMIT_UNREAD}: ${failureText(error)}`,
+					LIMIT_UNREAD,
 				),
 			};
 		}
 	}
 
-	/** Whether the monthly limit keeps Claude off the API now. */
 	#blocked(): boolean {
 		return !this.#allowance().allowed;
 	}
 
-	/** What `apiBar.ts` goes by, now. */
 	#ladder(): ApiFacts {
 		const { enabled, source } = this.#options.settings();
 		return {
@@ -775,9 +697,8 @@ export class ClaudeBilling {
 	}
 
 	/**
-	 * The one notice, once per state, that the API was wanted (or an Agent is
-	 * on it) and the monthly limit does not allow it. The state ends once the
-	 * limit allows the API again.
+	 * The one notice, once per state, that the API was wanted (or an Agent is on
+	 * it) and the monthly limit does not allow it.
 	 */
 	#noteBlocked(wanted: boolean): void {
 		const allowance = this.#allowance();
@@ -810,16 +731,13 @@ export class ClaudeBilling {
 
 	/** Whether a key is named but cannot be had now. */
 	#keyMissing(): boolean {
-		const { enabled, source } = this.#options.settings();
-		return (
-			enabled && source !== undefined && this.#keyState(source) !== "registered"
-		);
+		const source = this.#keySource();
+		return source !== undefined && this.#keyState(source) !== "registered";
 	}
 
-	/** What the person does about a named key that cannot be had; undefined: it can, or it is not known yet. */
 	#remedy(): KeyRemedy | undefined {
-		const { enabled, source } = this.#options.settings();
-		return !enabled || source === undefined
+		const source = this.#keySource();
+		return source === undefined
 			? undefined
 			: keyRemedy(source, this.#keyState(source));
 	}
@@ -835,10 +753,9 @@ export class ClaudeBilling {
 
 	/**
 	 * The one notice, once per state and what to do about it, that a switch was
-	 * wanted and no key can be had: Agents stay on the subscription (its resume
-	 * at the reset, or extra usage). `wanted` false with a key readable again
-	 * ends the state. While it is not known whether there is a key nothing is
-	 * said: the next round says it.
+	 * wanted and no key can be had. `wanted` false with a key readable again ends
+	 * the state. While it is not known whether there is a key nothing is said: the
+	 * next round says it.
 	 */
 	#noteNoKey(wanted: boolean): void {
 		if (!wanted) {
@@ -848,17 +765,16 @@ export class ClaudeBilling {
 		const { source } = this.#options.settings();
 		const remedy = this.#remedy();
 		if (remedy === undefined) return;
-		const said = remedy.register ?? remedy.hint;
+		const said = remedy.kind === "register" ? remedy.at : remedy.words;
 		if (this.#noKeyNoticed === said) return;
 		this.#noKeyNoticed = said;
 		this.#options.log(
 			`[claude-billing] a switch to the API backend was wanted, but no API key can be read from ${source === undefined ? "anywhere" : describeSource(source)}: Claude Agents stay on the subscription`,
 		);
-		if (remedy.register !== undefined)
-			this.#options.unregistered(remedy.register);
+		if (remedy.kind === "register") this.#options.unregistered(remedy.at);
 		else
 			this.#options.unread(
-				`Claude の API キーが使えないため、Claude エージェントはサブスクリプションのままです: リセットを待つか、Extra usage がオンならそれで続行します。${remedy.hint}`,
+				`Claude の API キーが使えないため、Claude エージェントはサブスクリプションのままです: リセットを待つか、Extra usage がオンならそれで続行します。${remedy.words}`,
 			);
 	}
 
@@ -921,7 +837,6 @@ export class ClaudeBilling {
 		this.#options.changed();
 	}
 
-	/** The key an Agent on the API was given at its last start, by reference. */
 	keyOf(agentId: AgentId): string | undefined {
 		return this.#options.records.get(agentId)?.key;
 	}
@@ -945,9 +860,8 @@ export class ClaudeBilling {
 	}
 
 	/**
-	 * Note that `subscription` is out until `until`: the weekly window
-	 * read at its switch point (`api_switch_weekly_percent`), or the 5-hour
-	 * window read full, which switches only as `api_switch_five_hour` says.
+	 * Note that `subscription` is out until `until`: the weekly window read at its
+	 * switch point, or the 5-hour window read full.
 	 */
 	noteExhausted(
 		until: number | undefined,
@@ -974,9 +888,9 @@ export class ClaudeBilling {
 	}
 
 	/**
-	 * The question standing for this Agent: it stopped at a 5-hour limit, with
-	 * `api_switch_five_hour = "ask"`, and nobody has answered yet. One question
-	 * per limit, whichever of its Agents it is shown on.
+	 * The question standing for this Agent, which stopped at a 5-hour limit and
+	 * has no answer yet: one question per limit, whichever of its Agents it is
+	 * shown on.
 	 */
 	askOf(agentId: AgentId): ApiAsk | undefined {
 		const noKey = this.#remedy();
@@ -992,9 +906,7 @@ export class ClaudeBilling {
 
 	/**
 	 * The person's answer for the limit `agentId` stopped at, for every Agent
-	 * stopped at it: 「API で続ける」 switches them all to the API key and
-	 * tells each to go on; 「待つ」 leaves them for the reset, when the
-	 * subscription's own resume goes on with them as before.
+	 * stopped at it.
 	 */
 	answer(agentId: AgentId, choice: ApiAnswer): void {
 		for (const [resetsAt, agents] of this.#asks) {
@@ -1005,9 +917,9 @@ export class ClaudeBilling {
 				throw new Refusal(
 					remedy === undefined
 						? `Claude の API キーがあるかをまだ確かめている${waits}。少し待ってから、もう一度選んでください。`
-						: remedy.hint === undefined
+						: remedy.kind === "register"
 							? `Claude の API キーが登録されていない${waits}。`
-							: `Claude の API キーを読めない${waits}: ${remedy.hint}`,
+							: `Claude の API キーを読めない${waits}: ${remedy.words}`,
 				);
 			}
 			const allowance = this.#allowance();
@@ -1032,7 +944,7 @@ export class ClaudeBilling {
 		);
 	}
 
-	/** Questions whose limit is over go: the subscription's resume takes over. */
+	/** Questions whose limit is over go. */
 	#expireAsks(): void {
 		const now = this.#options.now();
 		let gone = false;
@@ -1093,11 +1005,10 @@ export class ClaudeBilling {
 		return this.#weeklyOut(subscription) ? full?.weekly : full?.["five-hour"];
 	}
 
-	/** One Claude GUI Agent, read by a round. */
 	observe(round: ClaudeRound): void {
 		const { agent, facts } = round;
-		const { status, lastTurn } = facts.observation;
-		const stopped = lastTurn?.stopped;
+		const { status } = facts.observation;
+		const outOfCredit = creditStopOf(facts.observation);
 		const subscription = this.#subscriptionOf(agent.profile.id);
 		this.#agents.set(agent.id, round.agent);
 		this.#claim(round);
@@ -1107,13 +1018,13 @@ export class ClaudeBilling {
 		const record = this.#options.records.get(agent.id);
 		if (
 			record !== undefined &&
-			stopped?.kind === "credit" &&
-			(this.#refused.get(agent.id) ?? record.refused) !== stopped.entry
+			outOfCredit !== undefined &&
+			(this.#refused.get(agent.id) ?? record.refused) !== outOfCredit
 		) {
-			this.#refused.set(agent.id, stopped.entry);
+			this.#refused.set(agent.id, outOfCredit);
 			this.#options.records.set(agent.id, {
 				...record,
-				refused: stopped.entry,
+				refused: outOfCredit,
 			});
 			// With no other key the API is out for every Agent: this one goes
 			// back by the allowance, with the one notice.
@@ -1122,21 +1033,18 @@ export class ClaudeBilling {
 				return;
 			}
 		}
-		const { enabled, source } = this.#options.settings();
+		const source = this.#keySource();
 		this.#expireAsks();
 		const key = source === undefined ? undefined : this.#keyState(source);
 		// Not known yet whether there is a key: the next round decides.
-		if (enabled && source !== undefined && key === undefined) return;
+		if (source !== undefined && key === undefined) return;
 		// Whose switch failed, and which stands at the plan's limit still, does
 		// not run on the key, whatever its start may have been given.
 		const notThere =
-			stopped?.kind === "limit" && this.#switchAgain.has(agent.id);
+			limitStopOf(facts.observation) !== undefined &&
+			this.#switchAgain.has(agent.id);
 		if (record === undefined || notThere) {
-			if (
-				!enabled ||
-				source === undefined ||
-				!billedByDevhub(agent.profile.kind)
-			) {
+			if (source === undefined || !billedByDevhub(agent.profile.kind)) {
 				this.#unask(agent.id);
 				return;
 			}
@@ -1144,11 +1052,7 @@ export class ClaudeBilling {
 			const stop = limitHolding(facts.observation);
 			if (stop === undefined) this.#unask(agent.id);
 			else {
-				// The CLI stopped: extra usage did not cover the turn. The weekly
-				// window at its switch point switches; the 5-hour asks, or as set.
-				// No key can be read: it stays on the subscription, for its
-				// resume at the reset (or extra usage), with the one notice.
-				// Not allowed by the monthly limit: the same, with its own notice.
+				// The CLI stopped: extra usage did not cover the turn.
 				const missing = this.#keyMissing();
 				const blocked = this.#blocked();
 				const switchNow = () => {
@@ -1178,8 +1082,7 @@ export class ClaudeBilling {
 				this.#switch(agent, this.#windowsUntil(subscription), "window");
 			return;
 		}
-		// What it set going would stop with its CLI; a turn that failed is over
-		// as one that ended well is, and the next would run on the key.
+		// What it set going would stop with its CLI.
 		if (!agentTurnEnded(status) || agentAtWork(status)) return;
 		const leaves = this.#leavesFor(record, agent);
 		if (leaves !== undefined) this.#takeOff(agent, leaves);
@@ -1209,11 +1112,8 @@ export class ClaudeBilling {
 	}
 
 	/**
-	 * Asked before each message to the Agent's CLI (`MayWrite`), whatever its
-	 * last turn came to: why it may not run on the key it has, and what frees
-	 * the message. One to leave the API is taken off it here, once nothing of
-	 * it runs or its background tasks were waited for long enough
-	 * (`TASKS_WAIT_MS`), and the message goes to what it is started on next.
+	 * `MayWrite`: an Agent that is to leave the API is taken off it here
+	 * (`docs/claude-billing.md`, "The hard monthly limit").
 	 */
 	mayWrite(agentId: AgentId, runs: Runs): string | undefined {
 		const record = this.#options.records.get(agentId);
@@ -1308,21 +1208,13 @@ export class ClaudeBilling {
 	#recovered(record: ApiBillingRecord, subscription: string): boolean {
 		const now = this.#options.now();
 		if (limitOver(record.until, now)) return true;
-		// A stop that named its reset is over at that reset, not before: the
-		// window that stopped it may be one the reader does not weigh (a
-		// per-model week). Taken back early, the Agent's next turn stops at
-		// the same limit and is switched again: on the API only while a turn
-		// runs, on the subscription between turns, its "API" band coming and
-		// going with each turn.
 		if (record.stop === true && record.until !== undefined) return false;
 		return this.#options.subscriptionBack(record.since, subscription);
 	}
 
 	/**
-	 * Have the Agent's CLI started again on `next`: whether it was. What it
-	 * runs on is written by that start (`keyGiven`, `cliStarted`), so a restart
-	 * that failed on the way leaves what was known of it; it is tried again
-	 * after `SWITCH_AGAIN_MS`, or by the person's own restart.
+	 * Have the Agent's CLI started again on `next`: whether it was. What it runs
+	 * on is written by that start alone (`docs/claude-billing.md`, "Switching").
 	 */
 	async #startAgain(agent: Agent, next: WantedOnApi | "cli"): Promise<boolean> {
 		const options = this.#options;
@@ -1365,9 +1257,7 @@ export class ClaudeBilling {
 			options.log(
 				`[claude-billing] ${agent.id} (${agent.name}) switched to the API key: ${why === "limit" ? "stopped at Claude's usage limit" : "Claude's subscription window is full"}${untilWords(until)}`,
 			);
-			options.notice(
-				`${agent.name} は Claude のサブスクリプションがリセットされるまで API キーで続行します。`,
-			);
+			options.notice(`${agent.name} は ${UNTIL_THE_RESET}続行します。`);
 		})();
 	}
 
@@ -1384,7 +1274,7 @@ export class ClaudeBilling {
 				);
 			else if (!started)
 				this.#options.notice(
-					`${agent.name} の API キーのクレジットが残っていませんが、次のキーで起動し直せませんでした。エージェントのセッションを再起動すると、次のキーで続けます。`,
+					`${agent.name} の API キーのクレジットが残っていませんが、次のキーで起動し直せませんでした。エージェントの${RESTART_SESSION_LABEL}すると、次のキーで続けます。`,
 				);
 		})();
 	}

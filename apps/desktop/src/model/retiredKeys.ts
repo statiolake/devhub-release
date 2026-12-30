@@ -1,7 +1,7 @@
 /**
- * The keys of `settings.toml` DevHub refuses by name: which of a document
- * they are, and what is said of them. A retired value of a key that is
- * still there is `retiredWords.ts`'s.
+ * The keys of `settings.toml` DevHub refuses by name: which of a document they
+ * are, and what is said of them. A retired value of a key that is still there
+ * is `retiredWords.ts`'s.
  */
 
 import { ConfigError } from "./configError.js";
@@ -19,8 +19,7 @@ import { isTable } from "./tomlValue.js";
 import { spelled, type TomlPath } from "./tomlPath.js";
 
 /**
- * Keys a past DevHub read and this one does not, by their path (a `*`
- * segment stands for any one key): refused by name, never ignored, since a
+ * By path; a `*` segment stands for any one key. Refused, never ignored: a
  * moved key would silently stop doing what it did, and a removed one has
  * nothing to be ignored into. Each is where its table is declared.
  */
@@ -30,7 +29,6 @@ export const REFUSED_KEYS: Readonly<Record<string, RefusedKey>> = {
   ...RETIRED_KEYBINDINGS,
 };
 
-/** `path` is `pattern`'s, a `*` segment any one key. */
 function keyMatches(pattern: string, path: TomlPath): boolean {
   const wanted = pattern.split(".");
   return (
@@ -41,7 +39,6 @@ function keyMatches(pattern: string, path: TomlPath): boolean {
   );
 }
 
-/** A key `REFUSED_KEYS` names, where it is in the document. */
 interface RefusedFound {
   readonly pattern: string;
   readonly segments: TomlPath;
@@ -50,9 +47,9 @@ interface RefusedFound {
 }
 
 /**
- * Every key of `document` that `REFUSED_KEYS` names, matched on the parts
- * of its path as read (so a name with a dot in it is one part), in the
- * document's order. What is under a refused key is not looked into.
+ * Every key of `document` that `REFUSED_KEYS` names, in the document's order. A
+ * name with a dot in it is one part of a path. What is under a refused key is
+ * not looked into.
  */
 export function refusedKeysIn(
   document: Record<string, unknown>,
@@ -76,17 +73,16 @@ export function refusedKeysIn(
   return found;
 }
 
-/** What `refused` says, the key's parts given for a `moved` function. */
 function refusedText(refused: RefusedKey, path: readonly string[]): string {
-  if ("removed" in refused) return refused.removed;
+  if (refused.kind === "removed") return refused.removed;
   return typeof refused.moved === "string"
     ? refused.moved
     : refused.moved(path);
 }
 
 /**
- * What is said of the refused keys, in Japanese: for each kind, its keys
- * once, then why they went (or where), then what to do, a sentence each.
+ * For each kind, its keys once, then why they went (or where), then what to do,
+ * a sentence each.
  */
 export function retiredKeysSentences(
   kinds: readonly {
@@ -99,7 +95,7 @@ export function retiredKeysSentences(
     .map(({ keys, refused, path }) => {
       const these = keys.length === 1 ? "このキー" : "これらのキー";
       const named = keys.join("、");
-      return "removed" in refused
+      return refused.kind === "removed"
         ? `${named} は使われなくなりました。${refusedText(refused, path)}${these}は削除してください。`
         : `${named} の内容は別の場所に移りました。${refusedText(refused, path)}今も使う値はそちらに書き移し、${these}は削除してください。`;
     })
@@ -112,7 +108,10 @@ function refusedKey(pattern: string) {
   return refused;
 }
 
-/** What is said of `pattern` of `REFUSED_KEYS` alone, quoted as code, a `*` read `<name>`. */
+/**
+ * What is said of `pattern` of `REFUSED_KEYS` alone, quoted as code, a `*` read
+ * `<name>`.
+ */
 export function retiredKeySentences(pattern: string): string {
   const refused = refusedKey(pattern);
   const path = shownSteps(pattern.split("."));
@@ -121,7 +120,7 @@ export function retiredKeySentences(pattern: string): string {
   ]);
 }
 
-/** Everything `settings.toml` once took and is refused by name, a line each: the keys, then the words. */
+/** Everything `settings.toml` once took and is refused by name, a line each. */
 export function retiredLines(): readonly string[] {
   return [
     ...Object.keys(REFUSED_KEYS).map(retiredKeySentences),
@@ -139,9 +138,8 @@ export function retiredLines(): readonly string[] {
 }
 
 /**
- * The refusal of the keys `REFUSED_KEYS` names, all of them at once, so one
- * edit of the file clears them: `retired_key` at the first, and every one
- * said in its kind's sentences (`retiredKeysSentences`).
+ * All of them at once, so one edit of the file clears them: `retired_key` at
+ * the first.
  */
 export function refusal(found: readonly RefusedFound[]): ConfigError {
   const [first] = found;
@@ -161,7 +159,6 @@ export function refusal(found: readonly RefusedFound[]): ConfigError {
   });
 }
 
-/** `found`, those of one line of `REFUSED_KEYS` together. */
 export function byKind(
   found: readonly RefusedFound[],
 ): readonly RefusedFound[][] {

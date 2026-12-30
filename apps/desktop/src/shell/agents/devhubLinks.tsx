@@ -1,10 +1,8 @@
 /**
- * `devhub:` links on the Agents page: what they resolve against and where a
- * click goes (`shell/conversation/DevhubLink.tsx` draws them).
- *
- * Resolved against the document's snapshot and board, so a chip names the
- * place as it is now. Where a click goes is `ipc/devhubLinkNavigation.ts`'s,
- * the same function a link from outside DevHub is followed by.
+ * `devhub:` links on the Agents page, resolved against the document's snapshot
+ * and board, so a chip names the place as it is now. Where a click goes is
+ * `ipc/devhubLinkNavigation.ts`'s; `shell/conversation/DevhubLink.tsx` draws
+ * them.
  */
 
 import { useMemo, type ReactNode } from "react";
@@ -23,7 +21,6 @@ import { shellBridge } from "../window/bridge";
 
 export { linkPlaces, navigateLink, type LinkNavigationPorts };
 
-/** `devhub:` links for everything under it, bound to this page. */
 export function AgentsDevhubLinks({
   children,
 }: {
@@ -31,8 +28,7 @@ export function AgentsDevhubLinks({
 }) {
   const dispatch = useAgentsPart("dispatch");
   const reportFailure = useAgentsPart("reportFailure");
-  // The places as they are now: a new object only when one of them moved,
-  // not with every snapshot.
+  // A new object only when one of the places moved, not with every snapshot.
   const places = useModel(["snapshot", "board"], ({ snapshot, board }) =>
     linkPlaces(snapshot, board),
   );
@@ -47,7 +43,8 @@ export function AgentsDevhubLinks({
       places,
       navigate: (target) => navigateLink(target, ports),
       sessionAgent: ports.sessionAgent,
-      closed: (kind, id) => shellBridge().devhubClosed(kind, id),
+      agentNow: (name) => shellBridge().devhubAgentNow(name),
+      closed: (ref) => shellBridge().devhubClosed(ref),
       reportFailure,
       copyLink: (link, markdown) =>
         shellBridge().copyDevhubLink(link, markdown),

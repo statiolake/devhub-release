@@ -1,28 +1,17 @@
 /**
  * What the person asked for from this page that its transcript does not show
- * yet: the messages they sent, and what they asked of the session.
+ * yet: the messages they sent, and what they asked of the session
+ * (docs/agent-gui.md, "The page waits for none of this" and "What is asked of
+ * the session is Busy until it is so").
  *
- * A message is DevHub's to hold and to send, and its state is
- * `Transcript.pending`'s to say, from the moment the conversation holds it.
- * Between the key and that moment is a round trip, to a phone a long one, and
- * the page does not wait for it: the message is drawn in the frame of the key,
- * as the held message it is about to be, under the id it is asked for by
- * (`newPendingId`). The transcript's own then takes its place, being the same
- * message, and this one is let go of.
- *
- * So this is only what is drawn over the transcript (`over`), and decides
- * nothing about a message but how it looks meanwhile. One that DevHub could
- * not hold is no message: it is let go of too, and whoever sent it is told
- * (`send` rejects) and has the words again.
+ * It is only what is drawn over the transcript (`over`), and decides nothing
+ * about a message but how it looks meanwhile. One that DevHub could not hold is
+ * no message: it is let go of, and whoever sent it is told (`send` rejects) and
+ * has the words again.
  *
  * A goal typed is asked of the CLI and never held (`model/goal.ts`), and is
- * drawn the same way: its line, on its way until the CLI has been asked, or
- * the transcript shows the line as one written.
- *
- * What is asked of the session (Stop, a setting) is drawn on its control, as
- * asked (`Transcript.asked`), from the press until DevHub has written it to
- * the CLI and the transcript says for itself what became of it. The session's
- * own values are never drawn over: they are the session's to change.
+ * drawn the same way: its line, on its way until the CLI has been asked, or the
+ * transcript shows the line as one written.
  */
 
 import type { ConversationSnapshot } from "../../ipc/conversation";
@@ -101,25 +90,18 @@ export class Outbox {
   #seen = 0;
 
   constructor(
-    /** Hand DevHub a message: it is held once this resolves. */
     hold: (message: SentMessage, left: DraftLeft) => Promise<HeldReceipt>,
-    /** What is drawn over the transcript is another now. */
     changed: () => void,
   ) {
     this.#hold = hold;
     this.#changed = changed;
   }
 
-  /** What was asked for and is not known to be drawn: a new list when that changes. */
+  /** A new list whenever it changes. */
   get asked(): readonly unknown[] {
     return this.#asked;
   }
 
-  /**
-   * Send a message: drawn from now on. Resolves once DevHub holds it, on
-   * disk; rejects when it could not, and then it is drawn no more. `left` is
-   * what its field's draft is without it.
-   */
   send(
     text: string,
     images: readonly SentImage[],
@@ -136,8 +118,6 @@ export class Outbox {
   /** Ask for a goal, `line` as the CLI is asked it: drawn until it is answered. */
   goal(line: string, ask: () => Promise<void>): Promise<void> {
     const message = { id: newPendingId(), text: line, images: [] };
-    // What the page has been told by then says what became of it: the line
-    // written (Claude), or the goal over the composer.
     return this.#post(
       message.id,
       { kind: "message", message, atOnce: true },
@@ -220,17 +200,12 @@ export class Outbox {
   }
 
   #shownBy(ids: readonly PendingId[], revision: number): void {
-    if (
-      !this.#asked.some(
-        (each) => each.shownBy === undefined && ids.includes(each.id),
-      )
-    )
-      return;
+    const newlyShown = (each: Asked) =>
+      each.shownBy === undefined && ids.includes(each.id);
+    if (!this.#asked.some(newlyShown)) return;
     this.#set(
       this.#asked.map((each) =>
-        each.shownBy === undefined && ids.includes(each.id)
-          ? { ...each, shownBy: revision }
-          : each,
+        newlyShown(each) ? { ...each, shownBy: revision } : each,
       ),
     );
   }
@@ -259,7 +234,6 @@ export class Outbox {
     );
     return {
       ...transcript,
-      // Each the transcript's own where nothing is drawn over it.
       pending:
         messages.length === 0
           ? transcript.pending

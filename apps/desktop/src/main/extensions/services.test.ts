@@ -1,5 +1,5 @@
 import { MAX_LINK_LENGTH } from "../../model/devhubLink.js";
-import { aWorkspaceId } from "../../model/ids.testKit.js";
+import { anExtension, aWorkspaceId } from "../../model/ids.testKit.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { aBrokerExtension } from "../../ipc/extensionBroker.testKit.js";
 import { readFileSync } from "node:fs";
@@ -14,7 +14,6 @@ import {
 	type ApiMember,
 } from "../../model/extensions/apiMembers.js";
 import type { PartPlace } from "../../model/extensions/capabilities.js";
-import { parseManifest } from "../../model/extensions/manifestCheck.js";
 import { join, posix } from "node:path";
 import { describe, expect, it } from "vitest";
 import { publishedThemeOf } from "../../model/publishedTheme.js";
@@ -30,11 +29,24 @@ import { makeTempDir } from "../../model/temp.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { IDENTITY_PATH_MAP, pathMapFromMounts } from "../runtime/pathMap.js";
 import { resolverWith } from "../secrets/resolver.testKit.js";
-import { manifestText } from "../../model/extensions/manifest.testKit.js";
+import { aManifest } from "../../model/extensions/manifest.testKit.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 
+const W1 = aWorkspaceId("f0000000-0000-4000-8000-000000000001");
+const W2 = aWorkspaceId("f0000000-0000-4000-8000-000000000002");
+
+const PICKED = {
+	url: "https://app.example.test/settings",
+	title: "Settings",
+	selector: '[data-testid="save"]',
+	xpath: "/html/body/button",
+	tag: "button",
+	text: "Save",
+	box: { x: 100, y: 120, width: 140, height: 40 },
+};
+
 const info: OpenWorkspaceInfo = {
-	id: aWorkspaceId("w1"),
+	id: W1,
 	label: "app",
 	folder: "/Users/me/app",
 	machine: { kind: "local" },
@@ -46,19 +58,16 @@ function sample(
 	grants: BrokerExtension["grants"] = [],
 ): BrokerExtension {
 	const part = (name: string) => ({ main: `dist/${name}.js`, capabilities });
-	const parsed = parseManifest(
-		manifestText({
-			parts: {
-				ui: part("ui"),
-				machine: part("machine"),
-				toolchain: part("toolchain"),
-			},
-		}),
-	);
-	if (!parsed.ok) throw new Error(JSON.stringify(parsed.problems));
+	const parsed = aManifest({
+		parts: {
+			ui: part("ui"),
+			machine: part("machine"),
+			toolchain: part("toolchain"),
+		},
+	});
 	return aBrokerExtension({
-		repository: "me/sample",
-		manifest: parsed.manifest,
+		repository: anExtension("me/sample"),
+		manifest: parsed,
 		approved: {
 			ui: capabilities,
 			machine: capabilities,
@@ -171,16 +180,18 @@ function make(
 			},
 		},
 		agentBeside: (workspace) =>
-			workspace === "w1" ? { id: "a1", name: "Claude" } : undefined,
+			workspace === "f0000000-0000-4000-8000-000000000001"
+				? { id: "30000000-0000-4000-8000-000000000001", name: "Claude" }
+				: undefined,
 		agentsOf: (workspace) =>
-			workspace === "w1"
+			workspace === "f0000000-0000-4000-8000-000000000001"
 				? [
-						{ id: "a1", name: "Claude" },
-						{ id: "a2", name: "Codex" },
+						{ id: "30000000-0000-4000-8000-000000000001", name: "Claude" },
+						{ id: "30000000-0000-4000-8000-000000000002", name: "Codex" },
 					]
 				: [],
 		workspaceOfAgent: (agent) =>
-			agent === "a1" ? aWorkspaceId("w1") : undefined,
+			agent === "30000000-0000-4000-8000-000000000001" ? W1 : undefined,
 		sendToAgent: (agent, text) => {
 			sent.push(`${agent}:${text}`);
 		},
@@ -188,10 +199,7 @@ function make(
 			opens.push([workspace, path, at, reveal, ...(split ? [split] : [])]);
 			return Promise.resolve();
 		},
-		workspaces: () => [
-			info,
-			{ ...info, id: aWorkspaceId("w2"), folder: "/elsewhere" },
-		],
+		workspaces: () => [info, { ...info, id: W2, folder: "/elsewhere" }],
 		places: () => Promise.resolve({ info, machine, toolchain }),
 		theme: () => undefined,
 		font: () => ({ family: '"SF Mono", monospace', size: 13 }),
@@ -215,16 +223,8 @@ function make(
 		pickElement: (workspace, title) => {
 			picks.push([workspace, title]);
 			return Promise.resolve(
-				workspace === "w1"
-					? {
-							url: "https://app.example.test/settings",
-							title: "Settings",
-							selector: '[data-testid="save"]',
-							xpath: "/html/body/button",
-							tag: "button",
-							text: "Save",
-							box: { x: 100, y: 120, width: 140, height: 40 },
-						}
+				workspace === "f0000000-0000-4000-8000-000000000001"
+					? PICKED
 					: undefined,
 			);
 		},
@@ -247,7 +247,7 @@ function make(
 			return true;
 		},
 		showPage: (w, repository) => {
-			if (w === "w2")
+			if (w === "f0000000-0000-4000-8000-000000000002")
 				return Promise.reject(
 					new Error("Sample is not available in this Workspace"),
 				);
@@ -260,12 +260,12 @@ function make(
 		member: string,
 		args: JsonValue[],
 		role: "ui" | "machine" | "toolchain" = "machine",
-		workspace: WorkspaceId | null = aWorkspaceId("w1"),
+		workspace: WorkspaceId | null = W1,
 		place: PartPlace | undefined = { kind: "local" },
 	) =>
 		new ExtensionServices(ports).call(
 			{
-				repository: "me/sample",
+				repository: anExtension("me/sample"),
 				role,
 				workspace,
 				reach: workspace === null ? [] : [workspace],
@@ -312,15 +312,21 @@ describe("the Workspace a part may name", () => {
 		const one = make(without);
 		expect(named).toContain("workspace.attachContainer");
 		for (const member of named) {
-			await expect(one.call(member, ["w2", "k"]), member).rejects.toMatchObject(
-				{
-					...permission,
-					message: `${member} in w2 needs "workspaces", which the machine part of sample does not declare`,
-				},
-			);
+			await expect(
+				one.call(member, ["f0000000-0000-4000-8000-000000000002", "k"]),
+				member,
+			).rejects.toMatchObject({
+				...permission,
+				message: `${member} in f0000000-0000-4000-8000-000000000002 needs "workspaces", which the machine part of sample does not declare`,
+			});
 			// A ui part is no Workspace's: the one it was last asked from too.
 			await expect(
-				one.call(member, ["w1", "k"], "ui", aWorkspaceId("w1")),
+				one.call(
+					member,
+					["f0000000-0000-4000-8000-000000000001", "k"],
+					"ui",
+					W1,
+				),
 				member,
 			).rejects.toMatchObject(permission);
 			await expect(one.call(member, [3]), member).rejects.toThrow(
@@ -332,11 +338,23 @@ describe("the Workspace a part may name", () => {
 
 	it("is its own without it, an extension no longer enabled included", async () => {
 		const { call, opens } = make({ extension: () => undefined });
-		await call("workspace.editor.open", ["w1", "/a"]);
+		await call("workspace.editor.open", [
+			"f0000000-0000-4000-8000-000000000001",
+			"/a",
+		]);
 		expect(opens).toHaveLength(1);
-		await call("workspace.storage.set", ["w1", "own", 1]);
-		await expect(call("workspace.storage.get", ["w2", "own"])).rejects.toThrow(
-			/workspace.storage.get was not done in w2: me\/sample is not installed and enabled any more/u,
+		await call("workspace.storage.set", [
+			"f0000000-0000-4000-8000-000000000001",
+			"own",
+			1,
+		]);
+		await expect(
+			call("workspace.storage.get", [
+				"f0000000-0000-4000-8000-000000000002",
+				"own",
+			]),
+		).rejects.toThrow(
+			/workspace.storage.get was not done in f0000000-0000-4000-8000-000000000002: me\/sample is not installed and enabled any more/u,
 		);
 	});
 
@@ -345,9 +363,9 @@ describe("the Workspace a part may name", () => {
 		const read = (one: ReturnType<typeof make>, place?: PartPlace) =>
 			one.call(
 				"workspace.settings.get",
-				["w2", null],
+				["f0000000-0000-4000-8000-000000000002", null],
 				"machine",
-				aWorkspaceId("w1"),
+				W1,
 				place,
 			);
 		await expect(read(make(), away)).rejects.toMatchObject({
@@ -359,7 +377,7 @@ describe("the Workspace a part may name", () => {
 		});
 		const granted = sample(["workspaces"], [["build-box", ["workspaces"]]]);
 		await expect(read(make({ extension: () => granted }), away)).resolves.toBe(
-			"w2:all",
+			"f0000000-0000-4000-8000-000000000002:all",
 		);
 	});
 
@@ -368,12 +386,12 @@ describe("the Workspace a part may name", () => {
 		await expect(
 			new ExtensionServices(ports).call(
 				{
-					repository: "me/sample",
+					repository: anExtension("me/sample"),
 					role: "machine",
-					workspace: aWorkspaceId("w1"),
-					reach: [aWorkspaceId("w1")],
+					workspace: W1,
+					reach: [W1],
 					member: "workspace.settings.set",
-					args: ["w2", "k", 1],
+					args: ["f0000000-0000-4000-8000-000000000002", "k", 1],
 				},
 				undefined,
 			),
@@ -384,22 +402,39 @@ describe("the Workspace a part may name", () => {
 	it("is read in a pane line's words too, and the window's questions are every Workspace's", async () => {
 		const { call } = make(without);
 		await call("layout.pane", [["list"]]);
-		await call("layout.pane", [["list", "--workspace", "w1"]]);
-		for (const words of [["list", "--workspace", "w2"], ["asks"]])
+		await call("layout.pane", [
+			["list", "--workspace", "f0000000-0000-4000-8000-000000000001"],
+		]);
+		for (const words of [
+			["list", "--workspace", "f0000000-0000-4000-8000-000000000002"],
+			["asks"],
+		])
 			await expect(call("layout.pane", [words])).rejects.toMatchObject(
 				permission,
 			);
 		await expect(
-			call("layout.pane", [["list", "--workspace", "w2"]], "ui", null),
+			call(
+				"layout.pane",
+				[["list", "--workspace", "f0000000-0000-4000-8000-000000000002"]],
+				"ui",
+				null,
+			),
 		).rejects.toMatchObject(permission);
 	});
 
 	it("is where its page is open when it reveals the page, without `workspaces`", async () => {
 		const { call, shown } = make(without);
-		await call("page.reveal", ["w1"], "ui", aWorkspaceId("w1"));
-		expect(shown).toEqual([["w1", "me/sample"]]);
+		await call(
+			"page.reveal",
+			["f0000000-0000-4000-8000-000000000001"],
+			"ui",
+			W1,
+		);
+		expect(shown).toEqual([
+			["f0000000-0000-4000-8000-000000000001", "me/sample"],
+		]);
 		await expect(
-			call("page.reveal", ["w2"], "ui", aWorkspaceId("w1")),
+			call("page.reveal", ["f0000000-0000-4000-8000-000000000002"], "ui", W1),
 		).rejects.toThrow(/not a Workspace this part serves/u);
 		expect(shown).toHaveLength(1);
 	});
@@ -408,11 +443,18 @@ describe("the Workspace a part may name", () => {
 describe("main's services", () => {
 	it("shows the caller's own page in a Workspace, and passes a refusal on (pages.show)", async () => {
 		const { call, shown } = make();
-		await call("pages.show", ["w1"], "ui", null);
-		expect(shown).toEqual([["w1", "me/sample"]]);
-		await expect(call("pages.show", ["w2"], "ui", null)).rejects.toThrow(
-			/not available in this Workspace/u,
+		await call(
+			"pages.show",
+			["f0000000-0000-4000-8000-000000000001"],
+			"ui",
+			null,
 		);
+		expect(shown).toEqual([
+			["f0000000-0000-4000-8000-000000000001", "me/sample"],
+		]);
+		await expect(
+			call("pages.show", ["f0000000-0000-4000-8000-000000000002"], "ui", null),
+		).rejects.toThrow(/not available in this Workspace/u);
 		await expect(call("pages.show", [3], "ui", null)).rejects.toThrow(/text/u);
 	});
 
@@ -429,27 +471,28 @@ describe("main's services", () => {
 
 	it("has the person pick an element in a Workspace the caller serves, for the extension by its name, and answers null when they picked none", async () => {
 		const { call, picks } = make();
-		await expect(call("browser.pickElement", ["w1"])).resolves.toEqual({
-			url: "https://app.example.test/settings",
-			title: "Settings",
-			selector: '[data-testid="save"]',
-			xpath: "/html/body/button",
-			tag: "button",
-			text: "Save",
-			box: { x: 100, y: 120, width: 140, height: 40 },
-		});
-		expect(picks).toEqual([["w1", "Sample"]]);
+		await expect(
+			call("browser.pickElement", ["f0000000-0000-4000-8000-000000000001"]),
+		).resolves.toEqual(PICKED);
+		expect(picks).toEqual([["f0000000-0000-4000-8000-000000000001", "Sample"]]);
 		const other = make();
 		await expect(
-			other.call("browser.pickElement", ["w2"], "ui", aWorkspaceId("w2")),
+			other.call(
+				"browser.pickElement",
+				["f0000000-0000-4000-8000-000000000002"],
+				"ui",
+				W2,
+			),
 		).resolves.toBeNull();
-		await expect(call("browser.pickElement", ["w2"])).rejects.toThrow(
-			/w2 is not a Workspace this part serves, so browser.pickElement cannot reach it/u,
+		await expect(
+			call("browser.pickElement", ["f0000000-0000-4000-8000-000000000002"]),
+		).rejects.toThrow(
+			/f0000000-0000-4000-8000-000000000002 is not a Workspace this part serves, so browser.pickElement cannot reach it/u,
 		);
 		await expect(call("browser.pickElement", [3])).rejects.toThrow(
 			/must be text/u,
 		);
-		expect(picks).toEqual([["w1", "Sample"]]);
+		expect(picks).toEqual([["f0000000-0000-4000-8000-000000000001", "Sample"]]);
 	});
 
 	it("follows devhub: links alone, refusing another scheme, a long one and one that is not a link, with the reason", async () => {
@@ -538,21 +581,27 @@ describe("main's services", () => {
 		const list = (await call("workspaces.list", [], "toolchain")) as {
 			id: string;
 		}[];
-		expect(list.map((one) => one.id)).toEqual(["w1"]);
-		await expect(call("workspaces.get", ["w9"])).rejects.toThrow(
-			/not an open/u,
-		);
+		expect(list.map((one) => one.id)).toEqual([
+			"f0000000-0000-4000-8000-000000000001",
+		]);
+		await expect(
+			call("workspaces.get", ["f0000000-0000-4000-8000-000000000009"]),
+		).rejects.toThrow(/not an open/u);
 	});
 
 	it("runs a terminal where the broker says", async () => {
 		const { call, terminals } = make();
 		await call("workspace.terminal.run", [
-			"w1",
+			"f0000000-0000-4000-8000-000000000001",
 			["make"],
 			{ in: "toolchain", title: "build" },
 		]);
 		expect(terminals).toEqual([
-			["w1", ["make"], { in: "toolchain", title: "build" }],
+			[
+				"f0000000-0000-4000-8000-000000000001",
+				["make"],
+				{ in: "toolchain", title: "build" },
+			],
 		]);
 	});
 
@@ -575,19 +624,25 @@ describe("main's services", () => {
 		const { questions, drawn } = questionsFor(() => Promise.resolve(0));
 		const { call, attached } = make({ questions });
 		await call("workspace.attachContainer", [
-			"w1",
+			"f0000000-0000-4000-8000-000000000001",
 			{ by: "name", name: "web" },
 		]);
 		await call("workspace.attachContainer", [
-			"w1",
+			"f0000000-0000-4000-8000-000000000001",
 			{ by: "compose", project: "app", service: "db" },
 		]);
 		expect(attached).toEqual([
-			["w1", { by: "name", name: "web" }],
-			["w1", { by: "compose", project: "app", service: "db" }],
+			["f0000000-0000-4000-8000-000000000001", { by: "name", name: "web" }],
+			[
+				"f0000000-0000-4000-8000-000000000001",
+				{ by: "compose", project: "app", service: "db" },
+			],
 		]);
 		await expect(
-			call("workspace.attachContainer", ["w1", { by: "image" }]),
+			call("workspace.attachContainer", [
+				"f0000000-0000-4000-8000-000000000001",
+				{ by: "image" },
+			]),
 		).rejects.toThrow(/named by/u);
 		expect(drawn[0]?.title).toContain("Sample");
 		expect(drawn[0]?.question).toContain("app?");
@@ -597,56 +652,97 @@ describe("main's services", () => {
 		const { questions } = questionsFor(() => Promise.resolve(1));
 		const { call, attached } = make({ questions });
 		await expect(
-			call("workspace.attachContainer", ["w1", { by: "name", name: "web" }]),
+			call("workspace.attachContainer", [
+				"f0000000-0000-4000-8000-000000000001",
+				{ by: "name", name: "web" },
+			]),
 		).rejects.toThrow(/The person did not agree/u);
 		expect(attached).toEqual([]);
 	});
 
-	it("reads and writes a Workspace's settings through main's store (decision 23)", async () => {
+	it("reads and writes a Workspace's settings through main's store", async () => {
 		const { call, said } = make();
 		await expect(
-			call("workspace.settings.get", ["w1", "python.analysis"]),
-		).resolves.toBe("w1:python.analysis");
-		await expect(call("workspace.settings.get", ["w1", null])).resolves.toBe(
-			"w1:all",
-		);
-		await call("workspace.settings.set", ["w1", "ruff.path", ["/x"]]);
-		await call("workspace.settings.set", ["w1", "ruff.path"]);
-		await call("workspace.settings.set", ["w1", "ruff.path", null]);
-		expect(said.filter((one) => one.startsWith("set:"))).toEqual([
-			'set:w1:ruff.path:["/x"]',
-			"set:w1:ruff.path:removed",
-			"set:w1:ruff.path:null",
+			call("workspace.settings.get", [
+				"f0000000-0000-4000-8000-000000000001",
+				"python.analysis",
+			]),
+		).resolves.toBe("f0000000-0000-4000-8000-000000000001:python.analysis");
+		await expect(
+			call("workspace.settings.get", [
+				"f0000000-0000-4000-8000-000000000001",
+				null,
+			]),
+		).resolves.toBe("f0000000-0000-4000-8000-000000000001:all");
+		await call("workspace.settings.set", [
+			"f0000000-0000-4000-8000-000000000001",
+			"ruff.path",
+			["/x"],
 		]);
-		await expect(call("workspace.settings.set", ["w1", 3, 1])).rejects.toThrow(
-			/the setting's name must be text/u,
-		);
+		await call("workspace.settings.set", [
+			"f0000000-0000-4000-8000-000000000001",
+			"ruff.path",
+		]);
+		await call("workspace.settings.set", [
+			"f0000000-0000-4000-8000-000000000001",
+			"ruff.path",
+			null,
+		]);
+		expect(said.filter((one) => one.startsWith("set:"))).toEqual([
+			'set:f0000000-0000-4000-8000-000000000001:ruff.path:["/x"]',
+			"set:f0000000-0000-4000-8000-000000000001:ruff.path:removed",
+			"set:f0000000-0000-4000-8000-000000000001:ruff.path:null",
+		]);
+		await expect(
+			call("workspace.settings.set", [
+				"f0000000-0000-4000-8000-000000000001",
+				3,
+				1,
+			]),
+		).rejects.toThrow(/the setting's name must be text/u);
 	});
 
 	it("keeps storage per extension and, per Workspace, by folder on its machine", async () => {
 		const { call } = make();
 		await call("storage.set", ["k", { a: 1 }]);
-		await call("workspace.storage.set", ["w1", "k", "here"]);
-		await call("workspace.storage.set", ["w2", "k", "there"]);
-		await expect(call("storage.get", ["k"])).resolves.toEqual({ a: 1 });
-		await expect(call("workspace.storage.get", ["w1", "k"])).resolves.toBe(
+		await call("workspace.storage.set", [
+			"f0000000-0000-4000-8000-000000000001",
+			"k",
 			"here",
-		);
-		await expect(call("workspace.storage.get", ["w2", "k"])).resolves.toBe(
+		]);
+		await call("workspace.storage.set", [
+			"f0000000-0000-4000-8000-000000000002",
+			"k",
 			"there",
-		);
+		]);
+		await expect(call("storage.get", ["k"])).resolves.toEqual({ a: 1 });
+		await expect(
+			call("workspace.storage.get", [
+				"f0000000-0000-4000-8000-000000000001",
+				"k",
+			]),
+		).resolves.toBe("here");
+		await expect(
+			call("workspace.storage.get", [
+				"f0000000-0000-4000-8000-000000000002",
+				"k",
+			]),
+		).resolves.toBe("there");
 		// A new instance reads the file again; another extension has none of it.
 		const again = make();
 		await expect(
-			again.call("workspace.storage.get", ["w1", "k"]),
+			again.call("workspace.storage.get", [
+				"f0000000-0000-4000-8000-000000000001",
+				"k",
+			]),
 		).resolves.toBe("here");
 		await expect(
 			new ExtensionServices({ ...make().ports }).call(
 				{
-					repository: "me/other",
+					repository: anExtension("me/other"),
 					role: "machine",
-					workspace: aWorkspaceId("w1"),
-					reach: [aWorkspaceId("w1")],
+					workspace: W1,
+					reach: [W1],
 					member: "storage.get",
 					args: ["k"],
 				},
@@ -683,53 +779,87 @@ describe("main's services", () => {
 
 	it("finds the Agent beside and queues text only for an Agent of a Workspace it serves", async () => {
 		const { call, sent } = make();
-		await expect(call("agents.beside", ["w1"])).resolves.toEqual({
-			id: "a1",
+		await expect(
+			call("agents.beside", ["f0000000-0000-4000-8000-000000000001"]),
+		).resolves.toEqual({
+			id: "30000000-0000-4000-8000-000000000001",
 			name: "Claude",
 		});
-		await expect(call("agents.beside", ["w2"])).rejects.toThrow(
-			/not a Workspace this part serves/u,
-		);
-		// Every Agent of it, for the person to choose a send's Agent from.
-		await expect(call("agents.list", ["w1"])).resolves.toEqual([
-			{ id: "a1", name: "Claude" },
-			{ id: "a2", name: "Codex" },
+		await expect(
+			call("agents.beside", ["f0000000-0000-4000-8000-000000000002"]),
+		).rejects.toThrow(/not a Workspace this part serves/u);
+		await expect(
+			call("agents.list", ["f0000000-0000-4000-8000-000000000001"]),
+		).resolves.toEqual([
+			{ id: "30000000-0000-4000-8000-000000000001", name: "Claude" },
+			{ id: "30000000-0000-4000-8000-000000000002", name: "Codex" },
 		]);
-		await expect(call("agents.list", ["w2"])).rejects.toThrow(
-			/not a Workspace this part serves/u,
-		);
-		await call("agents.send", ["a1", "please look"]);
-		expect(sent).toEqual(["a1:please look"]);
-		await expect(call("agents.send", ["a9", "x"])).rejects.toThrow(
-			/not an Agent of a Workspace/u,
-		);
-		await expect(call("agents.send", ["a1", "x"], "ui", null)).rejects.toThrow(
-			/not an Agent of a Workspace/u,
-		);
+		await expect(
+			call("agents.list", ["f0000000-0000-4000-8000-000000000002"]),
+		).rejects.toThrow(/not a Workspace this part serves/u);
+		await call("agents.send", [
+			"30000000-0000-4000-8000-000000000001",
+			"please look",
+		]);
+		expect(sent).toEqual(["30000000-0000-4000-8000-000000000001:please look"]);
+		await expect(
+			call("agents.send", ["30000000-0000-4000-8000-000000000009", "x"]),
+		).rejects.toThrow(/not an Agent of a Workspace/u);
+		await expect(
+			call(
+				"agents.send",
+				["30000000-0000-4000-8000-000000000001", "x"],
+				"ui",
+				null,
+			),
+		).rejects.toThrow(/not an Agent of a Workspace/u);
 		expect(sent).toHaveLength(1);
 	});
 
 	it("opens in the Editor at a position, and in a split", async () => {
 		const { call, opens } = make();
 		await call("workspace.editor.open", [
-			"w1",
+			"f0000000-0000-4000-8000-000000000001",
 			"/Users/me/app/a.rs",
 			{ at: { lineNumber: 4, column: 2 }, reveal: true },
 		]);
 		expect(opens).toEqual([
-			["w1", "/Users/me/app/a.rs", { line: 4, column: 2 }, true],
+			[
+				"f0000000-0000-4000-8000-000000000001",
+				"/Users/me/app/a.rs",
+				{ line: 4, column: 2 },
+				true,
+			],
 		]);
-		await call("workspace.editor.open", ["w1", "/a", { split: "vertical" }]);
-		expect(opens[1]).toEqual(["w1", "/a", undefined, false, "vertical"]);
+		await call("workspace.editor.open", [
+			"f0000000-0000-4000-8000-000000000001",
+			"/a",
+			{ split: "vertical" },
+		]);
+		expect(opens[1]).toEqual([
+			"f0000000-0000-4000-8000-000000000001",
+			"/a",
+			undefined,
+			false,
+			"vertical",
+		]);
 		await expect(
-			call("workspace.editor.open", ["w1", "/a", { split: "diagonal" }]),
+			call("workspace.editor.open", [
+				"f0000000-0000-4000-8000-000000000001",
+				"/a",
+				{ split: "diagonal" },
+			]),
 		).rejects.toThrow(/split must be/u);
 	});
 
 	it("reads a file with no buffer from the machine's disk where it really is, a toolchain's by its machine path", async () => {
 		const { call } = make();
 		const read = async (file: string, role?: "toolchain") =>
-			await call("workspace.editor.read", ["w1", file], role);
+			await call(
+				"workspace.editor.read",
+				["f0000000-0000-4000-8000-000000000001", file],
+				role,
+			);
 		expect(await read("/workspace/a.rs", "toolchain")).toEqual({
 			text: "on disk: /Users/me/app/a.rs",
 			finalLineEnd: false,
@@ -749,7 +879,11 @@ describe("main's services", () => {
 	it("refuses a file it does not read whole, with why, by the name it was given", async () => {
 		const { call } = make();
 		const read = (name: string) =>
-			call("workspace.editor.read", ["w1", `/workspace/${name}`], "toolchain");
+			call(
+				"workspace.editor.read",
+				["f0000000-0000-4000-8000-000000000001", `/workspace/${name}`],
+				"toolchain",
+			);
 		await expect(read("huge.log")).rejects.toThrow(
 			/\/workspace\/huge\.log.*256 MB/u,
 		);
@@ -759,21 +893,15 @@ describe("main's services", () => {
 		await expect(read("image.png")).rejects.toThrow(/バイナリ/u);
 	});
 
-	/** The names `files` answers, `null` for a file beyond the part's reach. */
 	const names = async (
 		made: ReturnType<typeof make>,
 		role: "ui" | "machine" | "toolchain",
 		to: "machine" | "place",
 		...files: string[]
 	) =>
-		(
-			await new ExtensionServices(made.ports).files(
-				aWorkspaceId("w1"),
-				role,
-				files,
-				to,
-			)
-		).map((one) => ("beyond" in one ? null : one.file));
+		(await new ExtensionServices(made.ports).files(W1, role, files, to)).map(
+			(one) => ("beyond" in one ? null : one.file),
+		);
 
 	it.each(["machine", "place"] as const)(
 		"reaches the Workspace's folder alone, by where a file really is (to: %s)",
@@ -859,7 +987,7 @@ describe("main's services", () => {
 	it("says why a file is beyond a part, and what the person can do", async () => {
 		const services = new ExtensionServices(make().ports);
 		const [machine] = await services.files(
-			aWorkspaceId("w1"),
+			W1,
 			"machine",
 			["/etc/x"],
 			"machine",
@@ -870,7 +998,7 @@ describe("main's services", () => {
 			) as string,
 		});
 		const [toolchain] = await services.files(
-			aWorkspaceId("w1"),
+			W1,
 			"toolchain",
 			["/etc/x"],
 			"machine",

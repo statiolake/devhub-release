@@ -1,32 +1,11 @@
 /**
- * How well a candidate matches what was typed, and at which characters:
- * the one scorer (`docs/native-picker.md`, "One list"). Every list DevHub
- * narrows by typing ranks with it — the pickers, the window's and the
- * Editor's alike (`model/picker.ts`), the workspace search that feeds one
- * from main, the command line's and the composers' completion — so a person
- * never sees two answers to "does this match" depending on who decided.
+ * How well a candidate matches what was typed, and at which characters: the
+ * one scorer, whose rules are `docs/native-picker.md`, "One list". Of every
+ * way a term matches, the best scoring is taken (fzf's v2). A term with an
+ * upper-case letter matches case sensitively, any other ignores case.
  *
- * - **Terms**: the query is split at blanks, and every term must match
- *   (`fo ba` finds `foo/bar.ts`); the score is the terms' sum and the
- *   positions their union.
- * - **Smart case**: a term with an upper-case letter matches case
- *   sensitively, any other ignores case (as `editor.smart_case` and fzf do).
- * - **A term** matches as a subsequence of the candidate. Of every way it
- *   does, the best scoring is taken (fzf's v2: a match scores, a gap costs,
- *   a character at the start of a word, after `/` or a separator, or at a
- *   camelCase hump earns a bonus, as do consecutive characters).
- * - **Path-aware** (`path: true`): a term that matches within the basename
- *   alone is matched there, and scores above any match that needs the
- *   folders (VS Code's Quick Open puts a basename match first). The
- *   positions are still indices into the whole candidate.
- * - **Whole**: a term that is all of a name (or of a path's basename)
- *   scores above any term that is part of one: `w` finds the command whose
- *   short name is `w` before `wq`.
- * - **Names**: one thing can have several (`searchNames`, `matchNames`):
- *   each term matches the name it matches best, so `claude dev` finds the
- *   Agent "Claude" of the Workspace "devhub". Positions are each name's own.
- *
- * Positions are UTF-16 indices into the name, ascending.
+ * Positions are UTF-16 indices into the whole name, ascending, also of a term
+ * matched within its basename.
  */
 
 import { hasLetter } from "./letters.js";
@@ -35,12 +14,10 @@ import { baseName } from "./pathNames.js";
 
 export interface FuzzyMatch {
   readonly score: number;
-  /** The candidate's matched characters, ascending UTF-16 indices. */
   readonly positions: readonly number[];
 }
 
 export interface FuzzyOptions {
-  /** The candidate is a path: basename matches first. */
   readonly path?: boolean;
 }
 
@@ -62,16 +39,14 @@ const BONUS_WHOLE = 1000;
 
 const NONE = -1e9;
 
-/** The characters of each name that were matched, ascending; a name with none is not there. */
 export type MatchedNames = ReadonlyMap<string, readonly number[]>;
 
-/** How well a thing of `names` matches, and where in which of them. */
+/** How well a thing of several names matches, and where in which of them. */
 export interface NamesMatch {
   readonly score: number;
   readonly positions: MatchedNames;
 }
 
-/** Whether `query` matches a thing of `names`: its score and positions, or `undefined`. */
 export function matchNames(
   query: string,
   names: readonly string[],
@@ -102,7 +77,7 @@ export function matchNames(
   return { score, positions };
 }
 
-/** Whether `query` matches `candidate`, a thing of one name (`matchNames`). */
+/** `matchNames` of a thing of one name. */
 export function fuzzyMatch(
   query: string,
   candidate: string,
@@ -117,7 +92,7 @@ export function fuzzyMatch(
   );
 }
 
-/** One term in one name: in its basename first when it is a path. */
+/** In its basename first when it is a path. */
 function matchName(
   term: string,
   name: string,
@@ -141,11 +116,8 @@ function matchName(
 }
 
 /**
- * What a candidate is found by (`matchNames`). The one rule for every
- * list: a folder is its path and what the Sidebar calls it (today's daily
- * folder is found as "Scratch"), an Agent its name and its Workspace's. A
- * name that is already another's last path component, or said twice, is
- * left out.
+ * What a candidate is matched by (`docs/native-picker.md`, "One list"). A name
+ * that is already another's last path component, or said twice, is left out.
  */
 export function searchNames(names: readonly string[]): readonly string[] {
   const kept: string[] = [];
@@ -157,7 +129,6 @@ export function searchNames(names: readonly string[]): readonly string[] {
   return kept;
 }
 
-/** One candidate the picker ranks: its match and what it stands for. */
 export interface Ranked<T> extends NamesMatch {
   readonly item: T;
 }
@@ -172,7 +143,7 @@ function isLower(c: string): boolean {
   return c !== c.toUpperCase() && c === c.toLowerCase();
 }
 
-/** The bonus for a match at `i` of `text`, whose region starts at `start`. */
+/** `start`: where the region matched in begins. */
 function bonusAt(text: string, i: number, start: number): number {
   if (i === start) return BONUS_START;
   const prev = text[i - 1];
@@ -185,10 +156,8 @@ function bonusAt(text: string, i: number, start: number): number {
 }
 
 /**
- * The best match of `term` in `text` from `start` on: a dynamic programme
- * over (term character, text position), each cell the best score with that
- * term character at that position, a gap costing `GAP_START` and then
- * `GAP_EXTENSION` a character.
+ * A dynamic programme over (term character, text position), each cell the best
+ * score with that term character at that position.
  */
 function matchTerm(
   term: string,

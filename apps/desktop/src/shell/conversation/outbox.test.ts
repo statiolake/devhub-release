@@ -1,19 +1,18 @@
 /**
  * What the page draws of a message between the key and the conversation's own
- * word of it: the message once, at every step and in every order the answer
- * and the events can come in.
+ * word of it (`outbox.ts`).
  */
 
 import { aSendingMessage } from "../../model/conversation.testKit";
-import { isGoing } from "../../model/conversation";
+import {
+  isGoing,
+  type HeldReceipt,
+  type PendingMessage,
+  type SentMessage,
+  type Transcript,
+} from "../../model/conversation";
 import { describe, expect, it, vi } from "vitest";
 import { applyEvent } from "../../model/transcriptFold";
-import type {
-  HeldReceipt,
-  PendingMessage,
-  SentMessage,
-  Transcript,
-} from "../../model/conversation";
 import { Outbox } from "./outbox";
 import { entryEvent, foldedTranscript, user } from "./transcripts.fixture";
 import { RUNNING } from "../../model/conversation.testKit.js";
@@ -57,13 +56,12 @@ const held = (
 });
 
 const pending = (...messages: PendingMessage[]) =>
-  ({ type: "pending", pending: messages }) as const;
+  ({ kind: "pending", pending: messages }) as const;
 
 const IDLE = foldedTranscript([]);
 const words = (transcript: Transcript) =>
   transcript.pending.map((each) => [each.text, isGoing(each)]);
 
-/** The message leaves its field empty. */
 const NONE_LEFT = { words: "" };
 
 describe("a message sent from the page", () => {
@@ -186,7 +184,7 @@ describe("a goal asked for from the page", () => {
     const { box } = outbox();
     void box.goal("/goal ship it", () => new Promise(() => undefined));
     const written = applyEvent(IDLE, {
-      type: "sending",
+      kind: "sending",
       sending: [aSendingMessage({ text: "/goal ship it" })],
     });
     expect(box.over(at(written, 2))).toBe(written);
@@ -219,7 +217,7 @@ describe("what is asked of the session with a control", () => {
     expect(drawn.pending).toBe(IDLE.pending);
     // Main writes it, and the page has been told so by the time it answers.
     const told = applyEvent(IDLE, {
-      type: "asked",
+      kind: "asked",
       asked: [{ control: "model" }],
     });
     box.saw(2, []);

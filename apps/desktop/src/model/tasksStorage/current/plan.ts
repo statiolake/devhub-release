@@ -2,7 +2,7 @@
 
 import { finiteNumber } from "../../jsonValue.js";
 import { isRecord, stringsIn } from "../../record.js";
-import { agentIdWritten } from "../../ids.js";
+import { type AgentId, type GateId, readId, type TaskId } from "../../ids.js";
 import {
   CHECKS_STATES,
   gitHubItemUrl,
@@ -12,7 +12,7 @@ import {
   stateSansDraft,
 } from "../../github.js";
 import { isOneOf } from "../../oneOf.js";
-import { gateId, isNumbered, taskId } from "../../orchestrationIds.js";
+import { type GateNumber, isNumbered } from "../../orchestrationNumbers.js";
 import {
   type GateTerm,
   type ItemChange,
@@ -21,20 +21,20 @@ import {
 import {
   type Gate,
   expectationOf,
-  parseNodeRef,
+  readNodeRef,
   type PlanEdge,
 } from "../../plan.js";
 
 /**
- * A gate read back; undefined when it, or any of its conditions, does not
- * read. Never read in part: a condition left out would let the gate's
- * tasks go on the rest.
+ * Never read in part: a condition left out would let the gate's tasks go on the
+ * rest.
  */
 export function gateFrom(value: unknown): Gate | undefined {
   if (!isRecord(value)) return undefined;
   const record = value as Record<string, unknown>;
-  const id = record["id"];
-  if (!isNumbered(id)) return undefined;
+  const id = readId<GateId>(record["id"]);
+  const { number } = record;
+  if (id === undefined || !isNumbered(number)) return undefined;
   if (!Array.isArray(record["conditions"])) return undefined;
   const conditions = record["conditions"].map((one: unknown) =>
     gateTermFrom(one),
@@ -51,7 +51,8 @@ export function gateFrom(value: unknown): Gate | undefined {
   const num = (key: string) =>
     finiteNumber(record[key]) === undefined ? {} : { [key]: record[key] };
   return {
-    id: gateId(id),
+    id,
+    number: number as GateNumber,
     conditions,
     by,
     ...(typeof record["note"] === "string" && record["note"] !== ""
@@ -60,8 +61,6 @@ export function gateFrom(value: unknown): Gate | undefined {
     ...(expect === undefined ? {} : { expect }),
     ...num("conditionsAt"),
     ...num("freedAt"),
-    // A per-gate `checkEveryMs` stored before is the loader's to drop, said
-    // (`withoutLeftovers`): one cadence.
     ...(isRecord(record["checked"]) &&
     typeof (record["checked"] as Record<string, unknown>)["at"] === "number"
       ? {
@@ -77,10 +76,6 @@ export function gateFrom(value: unknown): Gate | undefined {
   } as Gate;
 }
 
-/**
- * `gate` as it is stored: the item of a `changed:` condition by URL, and when
- * it is expected as `expectMs` or `expectAt`.
- */
 export function gateJson({ expect, ...gate }: Gate): object {
   return {
     ...gate,
@@ -89,27 +84,22 @@ export function gateJson({ expect, ...gate }: Gate): object {
       : expect.kind === "within"
         ? { expectMs: expect.ms }
         : { expectAt: expect.at }),
-    conditions: gate.conditions.map((one) =>
-      one.kind === "changed" ? { ...one, item: gitHubItemUrl(one.item) } : one,
-    ),
+    conditions: gate.conditions.map(gateTermJson),
   };
 }
 
-/**
- * An edge read back; undefined when it does not read (no node at an end,
- * or one node at both). Never left out by the reader: an edge dropped
- * would let the node after it go.
- */
+export const gateTermJson = (one: GateTerm): object =>
+  one.kind === "changed" ? { ...one, item: gitHubItemUrl(one.item) } : one;
+
 export function edgeFrom(value: unknown): PlanEdge | undefined {
   if (!isRecord(value)) return undefined;
   const record = value as Record<string, unknown>;
-  const from = parseNodeRef(String(record["from"] ?? ""));
-  const to = parseNodeRef(String(record["to"] ?? ""));
+  const from = readNodeRef(record["from"]);
+  const to = readNodeRef(record["to"]);
   if (from === undefined || to === undefined || from === to) return undefined;
   return { from, to };
 }
 
-/** One condition read back from the file; undefined when it does not read. */
 export function gateTermFrom(value: unknown): GateTerm | undefined {
   if (!isRecord(value)) return undefined;
   const record = value as Record<string, unknown>;
@@ -158,17 +148,16 @@ function changeFrom(value: unknown): ItemChange | undefined {
   };
 }
 
-/** A satisfier read back; undefined when it does not read. */
 export function satisfierFrom(value: unknown): Satisfier | undefined {
   if (!isRecord(value)) return undefined;
   const record = value as Record<string, unknown>;
   switch (record["kind"]) {
-    case "task":
-      return isNumbered(record["task"])
-        ? { kind: "task", task: taskId(record["task"]) }
-        : undefined;
+    case "task": {
+      const taskId = readId<TaskId>(record["taskId"]);
+      return taskId === undefined ? undefined : { kind: "task", taskId };
+    }
     case "agent": {
-      const agentId = agentIdWritten(record["agentId"]);
+      const agentId = readId<AgentId>(record["agentId"]);
       return agentId === undefined
         ? undefined
         : {

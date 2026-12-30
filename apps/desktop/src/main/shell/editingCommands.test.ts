@@ -1,11 +1,7 @@
 /**
- * The Mac's editing keys reach DevHub's chrome, and nothing else.
- *
- * Two halves, and both matter. A text box in the Settings window has no way to
- * answer Cmd+A on its own, so DevHub has to answer it. The Editor and a
- * browser's page answer it perfectly well, and an answer given there would
- * take Select All away from them — so the same key, one surface over, must
- * come back as nothing.
+ * A text box in the Settings window has no way to answer Cmd+A on its own. The
+ * Editor and a browser's page answer it perfectly well, and an answer given
+ * there would take Select All away from them.
  */
 
 import { region } from "./chords.testKit.js";
@@ -50,15 +46,12 @@ describe("the editing keys on DevHub's own chrome", () => {
 	});
 
 	it("do not care which case the key arrives in", () => {
-		// macOS reports the shifted character, so Cmd+Shift+Z arrives as "Z".
 		expect(
 			editingCommandFor(SETTINGS, stroke("Z", { shiftKey: true }))?.role,
 		).toBe("redo");
 	});
 
 	it("are answered in every region of the window's document but the Editor", () => {
-		// A rule that held for only some of them would leave the picker's
-		// search box, or a composer, broken.
 		for (const name of [
 			"shell",
 			"sidebar",
@@ -104,14 +97,12 @@ describe("the keys DevHub does not claim", () => {
 				stroke("a"),
 			),
 		).toBeUndefined();
-		// A web contents that has not loaded anything yet.
 		expect(editingCommandFor({ url: "" }, stroke("a"))).toBeUndefined();
 	});
 
 	it("matches modifiers exactly", () => {
-		// Ctrl+A is the beginning of the line to a terminal, and Cmd+Option+A is
-		// not Select All anywhere. Swallowing either would take a key from a
-		// surface that means something by it.
+		// Ctrl+A is the beginning of the line to a terminal, and Cmd+Option+A is not
+		// Select All anywhere.
 		expect(
 			editingCommandFor(
 				SETTINGS,
@@ -130,7 +121,6 @@ describe("the keys DevHub does not claim", () => {
 		expect(
 			editingCommandFor(SETTINGS, stroke("ArrowLeft", { metaKey: false })),
 		).toBeUndefined();
-		// Cmd+Left is the terminal pane's, and it is not on this list.
 		expect(editingCommandFor(SETTINGS, stroke("ArrowLeft"))).toBeUndefined();
 	});
 });

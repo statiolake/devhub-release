@@ -1,34 +1,9 @@
 /**
- * The Editor page's half of the extension hosts' mesh
- * (`docs/extensions.md`, "Hosts and the one RPC").
+ * The Editor page's half of the extension hosts' mesh (`docs/extensions.md`,
+ * "Hosts and the one RPC").
  *
- * - **Ends.** Each of the page's ports, to the UI host or to one of its
- *   Workspace's hosts (by its roles), comes with a generation; a newer one
- *   replaces the page's end for that peer, and an older one is closed
- *   unused. On each new end the page asks `lsp/servers`: which servers the
- *   host runs for it, and the languages each takes.
- * - **Documents.** The controller says which buffers may be sent (a file's
- *   buffer, read, not in Monaco's large-file mode: never a `list` or `page`
- *   buffer, nor an untitled one) whenever it changes (`documents`). Each is
- *   opened in every host with a server that takes its language, whole, and
- *   then followed by its `ContentChange`s as they come, in order, under the
- *   page's own version (one count per buffer, growing while it is open
- *   anywhere). A file read again into a new model is the whole text again;
- *   a new language or a new name closes it and opens it again; a host whose
- *   servers change is given what it now takes, and loses what it does not.
- * - **Features.** `lsp/provides` says, per document, what each server
- *   provides; `lsp/diagnostics` its diagnostics. A request goes to every
- *   server that provides the feature, the Workspace's hosts first and the UI
- *   host after, and their answers are merged (`hostAnswers.ts`).
- * - **Drops.** A host's state comes from main (`ExtensionHostStateWire`). A
- *   `disconnected` one is asked for again (`reconnect`) at the next request
- *   or the next document to open, once per drop; its new end then opens
- *   every document it takes again.
- * - **Standing.** How each server stands for a buffer, in words and as the
- *   status bar's items, is `hostStanding.ts`.
- *
- * Pure: no Monaco and no bridge. The controller gives it the documents and
- * the ports; `languageFeatures.ts` makes the core's port of it.
+ * Pure: no Monaco and no bridge. The controller gives it the documents and the
+ * ports; `languageFeatures.ts` makes the core's port of it.
  */
 
 import type { Pos } from "../../../../../packages/extension-api/devhub";
@@ -60,6 +35,7 @@ import {
   type LspTraceLevel,
   type RpcChannel,
   PAGE_REQUEST_TIMEOUT_MS,
+  endKey,
 } from "../../ipc/extensionHost";
 import { Refusal } from "../../model/refusal";
 import { fromServer, MERGE, mergeAnswers } from "./hostAnswers";
@@ -85,9 +61,8 @@ import type { LspTraceStore } from "./lspTrace/store";
 import type { EditorController } from "./controller";
 
 /**
- * Each end of an extension host's port for the region `instance`, as the
- * preload posts it to the document, marked with whose it is: every
- * Editor's and every page host's arrive there.
+ * Every Editor's and every page host's ends arrive at the document, marked with
+ * whose they are: `take` hears the region `instance`'s.
  */
 export function onExtensionHostEnd(
   instance: number,
@@ -110,8 +85,8 @@ export function onExtensionHostEnd(
 }
 
 /**
- * A page's `MessagePort` as a channel. Chromium says a port's end with its
- * `close` event, when the other end is closed or its process is gone.
+ * Chromium says a port's end with its `close` event, when the other end is
+ * closed or its process is gone.
  */
 export function channelOfMessagePort(port: MessagePort): RpcChannel {
   return {
@@ -131,7 +106,7 @@ export function channelOfMessagePort(port: MessagePort): RpcChannel {
   };
 }
 
-/** What a document's text is: the buffer's model, as the core reads it. */
+/** The buffer's model, as the core reads it. */
 export type HostDocSource = Pick<
   TextBuffer,
   "getValue" | "getEOL" | "onDidChangeContent"
@@ -143,10 +118,10 @@ export type HostDocSource = Pick<
  * (W292, eslint's `eol-last`) is told there is one. It is always there, also
  * where `:w` leaves it out (`files.ts` `writtenText`: a file read with none,
  * `editor.fix_end_of_line` off; an empty one): what `:w` writes changes with
- * settings, which a server is told of by no change of the text. Its changes are the buffer's, which never
- * reach past its last line, so the final line end stays where it is; an
- * edit a server makes through it is the buffer's end (`core/buffer.ts`
- * `fromDocument`).
+ * settings, which a server is told of by no change of the text. Its changes
+ * are the buffer's, which never reach past its last line, so the final line
+ * end stays where it is; an edit a server makes through it: `core/buffer.ts`
+ * `fromDocument`.
  */
 export function asFileText(source: HostDocSource): HostDocSource {
   return {
@@ -156,52 +131,34 @@ export function asFileText(source: HostDocSource): HostDocSource {
   };
 }
 
-/** A buffer the hosts may be sent. */
 export interface HostDocument {
-  /** Its buffer number. */
   readonly doc: number;
   readonly file: FileRef;
-  /** Monaco's language id. */
   readonly language: string;
-  /** Its model: a new one (a file read again) is the whole text again. */
   readonly source: HostDocSource;
   /**
-   * A server's gate (`LspServerInfo.enabledBy`, a boolean setting's key)
-   * resolved for this buffer: `undefined` while it is `true`, else where
-   * it is set `false` (`buffer`, `typescript, editor-settings.toml`).
-   * Absent: every gate is open.
+   * A server's gate (`LspServerInfo.enabledBy`) resolved for this buffer:
+   * `undefined` while it is on, else where it is set `false` (`buffer`,
+   * `typescript, editor-settings.toml`). Absent: every gate is open.
    */
   readonly offBy?: (key: string) => string | undefined;
 }
 
 export interface PageHostsOptions {
-  /** The page's next request after a drop (`reconnectExtensionHosts`). */
   reconnect(): void;
   /** Something a host sent that the page cannot take: said, never dropped. */
   anomaly(text: string): void;
-  /**
-   * A host that will not say its servers (`serversUnsaid`): said to the
-   * person whole, the peer's own words as `technical`.
-   */
   readonly report: EditorController["report"];
-  /** Servers, states, what is provided or diagnosed changed: draw again. */
+  /** Servers, states, or what is provided or diagnosed changed. */
   changed(): void;
   /** Milliseconds a request may wait at most (the core's deadlines are shorter). */
   readonly requestTimeoutMs?: number;
-  /** Each new end to the UI host, for the extension pages' messages. */
   ui(rpc: RpcPeer): void;
-  /** What a server asks of the client, carried out by the page. */
   readonly servers: PageServerPorts;
-  /**
-   * The LSP trace: what host `host` recorded since the last
-   * (`lsp/trace/entries`), and each new end, whose record is read again.
-   */
+  /** A new end's record is read again. */
   readonly traceEntries?: LspTraceStore["entries"];
   traceConnected?(host: string): void;
-  /**
-   * Buffer `doc` changed, now at `version` (`editor.onDidChange`):
-   * every change with its range, a whole text's the old text's extent.
-   */
+  /** `changes` have each its range, a whole text's the old text's extent. */
   documentChanged?(
     doc: number,
     file: FileRef,
@@ -210,33 +167,25 @@ export interface PageHostsOptions {
   ): void;
 }
 
-/** A server's messages and requests to the client, as the page carries them out. */
 export interface PageServerPorts {
-  /** `window/showMessage`. */
   message(message: LspMessage): void;
-  /** `window/showMessageRequest`: the action chosen, or `null`. */
+  /** The answer is the action chosen, or `null`. */
   ask(ask: LspAsk): Promise<number | null>;
-  /** `window/showDocument`: whether it was shown. */
   showDocument(show: LspShowDocument): Promise<boolean>;
-  /** `workspace/applyEdit`: the edit applier. */
   applyEdit(edit: LspApplyEdit): Promise<LspApplied>;
 }
 
-/** One end of the page's, with what its host said on it. */
 interface Connection extends HostConnection {
   readonly generation: number;
   readonly rpc: RpcPeer;
-  /** The documents open in it: each buffer's id for this open. */
+  /** Each open buffer's id for this open. */
   readonly open: Map<number, number>;
-  /** The buffer of each open id. */
   readonly byId: Map<number, number>;
   /** The next open's id: every id below it was given out on this port. */
   nextId: number;
-  /** Per document, per server, what it provides. */
+  /** By document, then by server, as are `triggers` and `diagnostics`. */
   readonly provides: Map<number, Map<string, ReadonlySet<Feature>>>;
-  /** Per document, per server, its trigger characters (`lsp/provides`). */
   readonly triggers: Map<number, Map<string, LspTriggers>>;
-  /** Per document, per server, its diagnostics. */
   readonly diagnostics: Map<number, Map<string, readonly Diagnostic[]>>;
   /** Per open document, the servers it is withheld from, as last sent. */
   readonly withheld: Map<number, string>;
@@ -258,10 +207,9 @@ export class PageHosts {
   /** The disconnected hosts asked for again since they dropped. */
   readonly #asked = new Set<string>();
   readonly #tracked = new Map<number, Tracked>();
-  /** How the servers stand, for `:lsp info` and the status bar. */
   readonly standing: HostStanding;
   #nextToken = 1;
-  /** What the page wants of the LSP trace: told each host, and each new end first. */
+  /** Told each host, and each new end first. */
   #traceLevel: LspTraceLevel = { on: false, full: [] };
 
   constructor(options: PageHostsOptions) {
@@ -275,10 +223,9 @@ export class PageHosts {
 
   // ---- ends and states -------------------------------------------------------------
 
-  /** One of the page's ends, as main handed it. */
   connect(end: ExtensionHostEndWire, channel: RpcChannel): void {
     const ui = end.peer.kind === "ui";
-    const key = end.peer.kind === "ui" ? "ui" : rolesText(end.peer.roles);
+    const key = endKey(end.peer);
     const newest = this.#generations.get(key);
     if (newest !== undefined && newest >= end.generation) {
       // Crossed a newer end on the way: never used.
@@ -327,9 +274,10 @@ export class PageHosts {
       this.#connections.delete(key);
       this.#options.changed();
     });
-    rpc.on("lsp/serversChanged", (said) => {
+    const servers = (said: LspServers): void => {
       this.#servers(connection, said);
-    });
+    };
+    rpc.on("lsp/serversChanged", servers);
     rpc.on("lsp/standing", ({ doc: id, servers }) => {
       const doc = this.#bufferOf(connection, id, name);
       if (doc === undefined) return;
@@ -344,7 +292,6 @@ export class PageHosts {
       ports.message(message);
     });
     rpc.on("lsp/progress", (progress) => {
-      // A server's work in progress is its status item's, until it ends.
       const byToken = connection.progress.get(progress.server) ?? new Map();
       if (progress.done) byToken.delete(progress.token);
       else byToken.set(progress.token, progress);
@@ -383,11 +330,9 @@ export class PageHosts {
     });
     // A host still being readied (its extensions delivered, its packages
     // installed) answers once it is: waited for as long as it waits.
-    rpc.request("lsp/servers", null, LSP_SERVERS_TIMEOUT_MS).then(
-      (said) => {
-        this.#servers(connection, said);
-      },
-      (failure: unknown) => {
+    rpc
+      .request("lsp/servers", null, LSP_SERVERS_TIMEOUT_MS)
+      .then(servers, (failure: unknown) => {
         // A port replaced or closed meanwhile is no fault of the host's.
         if (rpc.closed) return;
         const notice = serversUnsaid(name, failure);
@@ -397,11 +342,9 @@ export class PageHosts {
           problems: [notice.summary],
         });
         this.#options.report(notice);
-      },
-    );
+      });
   }
 
-  /** A host's state, as main says it. */
   state(state: ExtensionHostStateWire): void {
     const key = rolesText(state.roles);
     this.#states.set(key, state);
@@ -411,7 +354,7 @@ export class PageHosts {
 
   // ---- documents --------------------------------------------------------------------
 
-  /** The buffers the hosts may be sent now, all of them. */
+  /** `docs` are all of them: one not named is closed. */
   documents(docs: readonly HostDocument[]): void {
     const now = new Map(docs.map((doc) => [doc.doc, doc]));
     for (const [number, tracked] of this.#tracked) {
@@ -447,7 +390,6 @@ export class PageHosts {
     if (opened) this.#reconnectIfDropped();
   }
 
-  /** Buffer `doc` was written (`didSave`). */
   saved(doc: number): void {
     for (const connection of this.#connections.values()) {
       const id = connection.open.get(doc);
@@ -455,7 +397,6 @@ export class PageHosts {
     }
   }
 
-  /** What the hosts have of buffer `doc`, if it is sent: its text (`asFileText`), the version they count it at and its language. */
   sent(
     doc: number,
   ): Pick<DocOpen, "text" | "version" | "language"> | undefined {
@@ -469,7 +410,6 @@ export class PageHosts {
     );
   }
 
-  /** The version the hosts have of buffer `doc`, if it is sent. */
   version(doc: number): number | undefined {
     return this.#tracked.get(doc)?.version;
   }
@@ -480,10 +420,6 @@ export class PageHosts {
     return this.#providers(doc, feature).length > 0;
   }
 
-  /**
-   * The trigger characters of every server that provides `feature` for
-   * `doc`, together (`LanguageFeatures.triggerCharacters`).
-   */
   triggerCharacters(doc: number, feature: TriggeredFeature): readonly string[] {
     const all = new Set<string>();
     for (const { connection, server } of this.#providers(doc, feature)) {
@@ -494,12 +430,7 @@ export class PageHosts {
     return [...all];
   }
 
-  /**
-   * An inline completion item of `server`'s was shown or partly accepted
-   *: to the host that runs `server` for `doc` (`lsp/inline`), whose
-   * parts may tell the server. One no host serves now is dropped: the
-   * host went with its items.
-   */
+  /** An item no host serves now is dropped: the host went with its items. */
   inlineEvent(
     doc: number,
     server: string,
@@ -515,7 +446,6 @@ export class PageHosts {
     });
   }
 
-  /** Every server's diagnostics of `doc`, sorted by where they start. */
   diagnostics(doc: number): readonly Diagnostic[] {
     const all: Diagnostic[] = [];
     for (const connection of workspaceFirst(this.#connections)) {
@@ -526,9 +456,8 @@ export class PageHosts {
   }
 
   /**
-   * Every file's diagnostics the hosts' servers hold for this page
-   * (`lsp/allDiagnostics`), one entry per server and file, as they come
-   * (`languageServers.ts` `joinFileDiagnostics` joins and sorts them).
+   * One entry per server and file, as they come (`joinFileDiagnostics` joins
+   * and sorts them).
    */
   async allDiagnostics(): Promise<readonly FileDiagnostics[]> {
     this.#reconnectIfDropped();
@@ -544,7 +473,7 @@ export class PageHosts {
 
   // ---- :lsp --------------------------------------------------------------------
 
-  /** `:lsp restart`, `:lsp stop`: on every host that has the server (all of them for `null`). */
+  /** Done on every host that has the server (all of them for `null`). */
   async act(
     method: "lsp/restart" | "lsp/stop",
     server: string | null,
@@ -558,12 +487,11 @@ export class PageHosts {
 
   // ---- the LSP trace ----------------------------------------------------------------
 
-  /** Whether `server` is a server of one of the hosts (an unknown name is an error). */
+  /** An unknown name is an error. */
   knowsServer(server: string): void {
     this.#hostsOf(server);
   }
 
-  /** The names of every host's servers, for completion. */
   serverNames(): readonly string[] {
     const names = new Set<string>();
     for (const connection of this.#connections.values())
@@ -571,7 +499,6 @@ export class PageHosts {
     return [...names].sort();
   }
 
-  /** What the page wants recorded, told every host. */
   traceLevel(level: LspTraceLevel): void {
     this.#traceLevel = level;
     for (const connection of this.#connections.values())
@@ -579,7 +506,7 @@ export class PageHosts {
         connection.rpc.notify("lsp/trace/level", level);
   }
 
-  /** Every host's record as it is now (one host's, given `host`). */
+  /** Every host's record, or `host`'s alone. */
   async traceRead(
     host: string | undefined,
     failed: (failure: unknown) => void,
@@ -603,14 +530,13 @@ export class PageHosts {
     return answers;
   }
 
-  /** Every host forgets its record. */
   traceClear(): void {
     for (const connection of this.#connections.values())
       if (!connection.rpc.closed)
         connection.rpc.notify("lsp/trace/clear", null);
   }
 
-  /** The hosts whose servers include `server` (every host for `null`); none is an error. */
+  /** Every host for `null`; none is an error. */
   #hostsOf(server: string | null): Connection[] {
     const hosts = [...this.#connections.values()].filter(
       (connection) =>
@@ -622,11 +548,7 @@ export class PageHosts {
     return hosts;
   }
 
-  /**
-   * Ask the servers that provide `feature` for `doc` (`provides` first).
-   * With several, the answers are merged; the request fails only if every
-   * server's does, with the first one's error.
-   */
+  /** The caller asks `provides` first: with no server for `feature` this throws. */
   request<F extends RequestFeature>(
     doc: number,
     feature: F,
@@ -752,7 +674,6 @@ export class PageHosts {
       this.#close(connection, tracked.doc.doc);
   }
 
-  /** Hear the document's model, and only its current one. */
   #follow(tracked: Tracked): void {
     tracked.subscription.dispose();
     const source = tracked.doc.source;
@@ -832,8 +753,8 @@ export class PageHosts {
   }
 
   /**
-   * The servers each host withholds the document from, sent where they
-   * changed (`doc/withheld`): its gates are read again at each sync.
+   * The gates are read again at each sync, so what is withheld is sent only
+   * where it changed.
    */
   #sendWithheld(tracked: Tracked): void {
     for (const connection of this.#connections.values()) {
@@ -890,7 +811,6 @@ export class PageHosts {
     this.#options.changed();
   }
 
-  /** A `disconnected` host is asked for again, once per drop. */
   #reconnectIfDropped(): void {
     let ask = false;
     for (const [key, state] of this.#states) {
@@ -902,20 +822,18 @@ export class PageHosts {
   }
 }
 
-/** The servers of `connection` whose gate is off for `doc`, by name. */
 function withheldFrom(connection: Connection, doc: HostDocument): string[] {
   return (connection.servers ?? [])
     .filter((server) => offOf(doc, server) !== undefined)
     .map((server) => server.name);
 }
 
-/** A server that provides a feature for a document, and the document's number there. */
+/** `id` is the document's number at that host. */
 interface Provider {
   readonly connection: Connection;
   readonly server: string;
   readonly id: number;
 }
 
-/** The position after the last character of `text`. */
 const endOf = (text: string): Pos =>
   endOfText(text, { lineNumber: 1, column: 1 });

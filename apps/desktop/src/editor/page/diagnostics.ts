@@ -1,9 +1,6 @@
 /**
- * The page's diagnostics (`docs/language-servers.md` "Features, keys and
- * how each is drawn"): a buffer's are the language servers' (`lsp/diagnostics`,
- * through `PageHosts`) joined with an extension's (`editor.diagnostics(source)`),
- * sorted, as `]d` and `gd` read them. `markers.ts` draws them as Monaco
- * markers in the theme's roles; the status bar counts them (`statusCounts`).
+ * The page's diagnostics (`docs/language-servers.md` "Features, keys and how
+ * each is drawn"): a buffer's language servers' joined with an extension's.
  */
 
 import {
@@ -15,17 +12,15 @@ import {
 import type { StatusBarFacts } from "./frames";
 import { countedWords } from "../../model/amounts";
 
-/** The sources that are not language servers: an extension's, by source name and file. */
+/** By source name (with its extension) and file. */
 export class ExtensionDiagnostics {
   readonly #by = new Map<string, Map<string, readonly Diagnostic[]>>();
 
   constructor(private readonly changed: () => void) {}
 
   /**
-   * `editor.diagnostics(source).set(file, items)`: `items` replace the
-   * source's for the file (none clears them). The source names each item
-   * that names none. Two extensions' sources of one name are apart
-   * (`extension`).
+   * `items` replace the source's for the file (none clears them). Two
+   * extensions' sources of one name are apart (`extension`).
    */
   set(
     source: string,
@@ -55,7 +50,7 @@ export class ExtensionDiagnostics {
     this.changed();
   }
 
-  /** Every file the extensions have diagnostics for, with them (unsorted). */
+  /** By the file's path on the machine, unsorted. */
   files(): ReadonlyMap<string, readonly Diagnostic[]> {
     const all = new Map<string, Diagnostic[]>();
     for (const files of this.#by.values())
@@ -64,7 +59,6 @@ export class ExtensionDiagnostics {
     return all;
   }
 
-  /** The language servers' diagnostics of a buffer and the extensions' of its file, sorted. */
   join(
     servers: readonly Diagnostic[],
     file: string | undefined,
@@ -76,7 +70,7 @@ export class ExtensionDiagnostics {
   }
 }
 
-/** The status bar's item (an error icon and 2, a warning icon and 1); none without an error or a warning. */
+/** None without an error or a warning. */
 export function statusCounts(
   list: readonly Diagnostic[],
 ): Pick<StatusBarFacts, "diagnostics"> {

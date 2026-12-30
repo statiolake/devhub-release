@@ -1,5 +1,3 @@
-/** An Agent's CLI by hand in a plain terminal: signing in, and going on (`agentCliTerminal.ts`). */
-
 import { fakeOf } from "../../model/fake.testKit.js";
 import { describe, expect, it } from "vitest";
 import type { Agent } from "../../model/agent.js";

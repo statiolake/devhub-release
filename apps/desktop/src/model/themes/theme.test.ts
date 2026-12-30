@@ -1,3 +1,4 @@
+import { ok } from "../result.js";
 import { describe, expect, it } from "vitest";
 import {
   contrast,
@@ -62,17 +63,15 @@ describe("the built-in themes", () => {
 
 describe("[appearance] theme", () => {
   it("is one name, or a light/dark pair in either order", () => {
-    expect(parseThemeSelection(" Nord ")).toEqual({
-      light: "Nord",
-      dark: "Nord",
-    });
-    expect(parseThemeSelection("dark:A B,light: C")).toEqual({
-      light: "C",
-      dark: "A B",
-    });
+    expect(parseThemeSelection(" Nord ")).toEqual(
+      ok({ light: "Nord", dark: "Nord" }),
+    );
+    expect(parseThemeSelection("dark:A B,light: C")).toEqual(
+      ok({ light: "C", dark: "A B" }),
+    );
     expect(
       parseThemeSelection("light:Analog Heartbeat: Phosphor,dark:X"),
-    ).toEqual({ light: "Analog Heartbeat: Phosphor", dark: "X" });
+    ).toEqual(ok({ light: "Analog Heartbeat: Phosphor", dark: "X" }));
     for (const bad of [
       "",
       "light:A",
@@ -80,7 +79,7 @@ describe("[appearance] theme", () => {
       "light:,dark:B",
       "light:A,night:B",
     ]) {
-      expect(parseThemeSelection(bad)).toHaveProperty("problem");
+      expect(parseThemeSelection(bad).kind, bad).toBe("refused");
     }
     expect(formatThemeSelection({ light: "A", dark: "A" })).toBe("A");
     expect(formatThemeSelection({ light: "A", dark: "B" })).toBe(

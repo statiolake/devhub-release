@@ -19,12 +19,11 @@ import { failureWords } from "../failure";
 import type { SpecialAction } from "./OrchestratorReport";
 import { recommendedWords } from "../../model/screener";
 
-/** "Yes" as a quick reply: the recommendation, short. */
 function yesLabel(text: string): string {
   return lineTo(text, 40);
 }
 
-/** The options `question` offers, the answer it goes on with (`goesOn`) first, from the one definition. */
+/** The answer it goes on with (`goesOn`) first. */
 function optionsOf(question: EscalationWire | undefined): {
   readonly goesOn: string | undefined;
   readonly options: readonly string[];
@@ -37,7 +36,7 @@ function optionsOf(question: EscalationWire | undefined): {
   };
 }
 
-/** How many answers are offered over the field, an extension's entries not among them. */
+/** An extension's entries not among them. */
 export function quickReplyCount(
   question: EscalationWire | undefined,
   actions: readonly SpecialAction[],
@@ -57,18 +56,15 @@ export function QuickReplies({
   readonly question: EscalationWire | undefined;
   readonly actions: readonly SpecialAction[];
   readonly entries: readonly ReactElement[];
-  /** No option can be pressed now: an answer is on its way, or the question is not there to take one. */
+  /** An answer is on its way, or the question is not there to take one. */
   readonly held: boolean;
-  /** Why an option may not go with what is attached; undefined: it may (`picturesUnread`). */
+  /** Why an option may not go with what is attached (`picturesUnread`). */
   readonly refusal: (option: string) => string | undefined;
   readonly onOption: (option: string) => void;
-  /** Why what was pressed did not go; undefined as another is pressed. */
+  /** Undefined as another is pressed. */
   readonly onProblem: (why: string | undefined) => void;
 }) {
-  // While one special action runs none can be pressed; one that failed
-  // says why, where it was pressed.
   const [acting, setActing] = useState<string>();
-  // "Yes" takes the recommendation: its option, or a quick reply of its own.
   const recommended = question?.recommendation;
   const takesIt = question && recommendedReply(question);
   const { goesOn, options } = optionsOf(question);
@@ -89,10 +85,8 @@ export function QuickReplies({
                 type="button"
                 className="mac-button orchestrator-option"
                 data-size="small"
-                // The recommended option is the default answer: the one
-                // fill of the accent in the question says so, and nothing
-                // else does (no 推奨 tag on it). Its tooltip
-                // and its description say why it is recommended.
+                // The default answer (`docs/design-language.md`, "The order of
+                // answers").
                 data-kind={isRecommended ? "primary" : undefined}
                 data-recommended={isRecommended || undefined}
                 title={why}
@@ -100,7 +94,7 @@ export function QuickReplies({
                 disabled={held}
                 onClick={() => {
                   const refused = refusal(option);
-                  // Said here, before anything goes: the pictures stay.
+                  // Before anything goes: the pictures stay.
                   if (refused !== undefined) {
                     onProblem(refused);
                     return;
@@ -147,9 +141,6 @@ export function QuickReplies({
       aria-label={choices > 0 ? "クイック返信" : undefined}
       data-empty={choices + entries.length === 0 || undefined}
       by={{
-        // The answer that goes on (the recommended one, else an approval's
-        // yes) is last. The others, and a trouble's own actions, in
-        // their own order.
         default: optionButtons
           .filter((one) => one.goesOn)
           .map((one) => one.button),

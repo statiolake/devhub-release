@@ -1,26 +1,8 @@
 /**
  * macOS's privacy refusals of a file access, told apart from every other
- * failure, in one place (`docs/mac-privacy.md`).
+ * failure (`docs/mac-privacy.md`, "How a refusal is told apart").
  *
- * macOS guards some places on the disk behind its privacy settings (TCC):
- * the Desktop, Documents and Downloads folders, iCloud Drive, removable and
- * network volumes (System Settings ▸ Privacy & Security ▸ Files and
- * Folders), and the places only Full Disk Access opens (Mail, Safari,
- * Messages, the Trash, ...). The first access asks the person; an answer of
- * "Don't Allow" is kept, and macOS never asks again. From then on every
- * access fails with EPERM ("Operation not permitted"), where an ordinary
- * permission (the owner, the mode bits) fails with EACCES ("Permission
- * denied").
- *
- * So a failure is said to be the privacy settings' only when all three
- * hold: this is a Mac, the failure is EPERM (its errno, or the words a
- * command said for it on its stderr), and the path is in one of those
- * places. Anything else is not claimed: an EPERM elsewhere has causes of
- * its own. Even in one of those places EPERM can have another (a locked
- * file), so the words say "likely".
- *
- * The function is pure: the platform and the home folder are given, never
- * read here.
+ * Pure: the platform and the home folder are given, never read here.
  */
 
 import { FILES_NAME } from "./editorSession.js";
@@ -39,7 +21,6 @@ import type { Wording } from "./notice.js";
 import { tidyPath, isAbsolutePath } from "./pathNames.js";
 import { causesOf } from "./causesOf.js";
 
-/** What DevHub was doing for the person when it was refused, by name. */
 export const PRIVACY_FEATURES = {
   editor: "エディタ",
   file_tree: FILES_NAME,
@@ -51,18 +32,16 @@ export const PRIVACY_FEATURES = {
 
 export type PrivacyFeature = keyof typeof PRIVACY_FEATURES;
 
-/** What turns a place on in System Settings. */
 interface PrivacySwitch {
   readonly pane: PrivacyPane;
-  /** The switch to turn on in the pane: its name there, for Files and Folders. */
+  /** The switch's name in the pane, for Files and Folders. */
   readonly toggle?: string;
 }
 
-/** A place macOS refused DevHub, as the notice says it. */
 export interface PrivacyRefusal extends PrivacySwitch {
-  /** The guarded place's own folder: one notice per place (its key). */
+  /** The guarded place's own folder. */
   readonly place: string;
-  /** The place, as the person knows it (「ダウンロード」フォルダ). */
+  /** 「ダウンロード」フォルダ. */
   readonly name: string;
   /** `place` with the home folder as `~`. */
   readonly shown: string;
@@ -74,7 +53,6 @@ interface GuardedPlace extends PrivacySwitch {
   readonly name?: string;
 }
 
-/** The places under the home folder macOS guards, and the switch for each. */
 const GUARDED_IN_HOME: readonly GuardedPlace[] = [
   {
     under: "Desktop",
@@ -128,13 +106,12 @@ const GUARDED_IN_HOME: readonly GuardedPlace[] = [
   { under: "Library/Containers/com.apple.Safari", pane: "full_disk_access" },
 ];
 
-/** Removable and network volumes are mounted here, one folder each. */
+/** One folder each. */
 const VOLUMES = "/Volumes";
 
 /**
- * Whether the failure is EPERM: its errno (`code`, on it or on what it was
- * caused by), or the words a command said for it (`Operation not
- * permitted`, macOS's strerror of EPERM). EACCES is not.
+ * By its errno (`code`, on it or on what it was caused by), or by the words a
+ * command said for it, macOS's strerror of EPERM.
  */
 export function isOperationNotPermitted(failure: unknown): boolean {
   for (const at of causesOf(failure)) {
@@ -147,7 +124,7 @@ export function isOperationNotPermitted(failure: unknown): boolean {
   return false;
 }
 
-/** The path a failure names (an errno's `path`, a runtime's file error), if any. */
+/** An errno's `path`, a runtime's file error's. */
 export function pathOfFailure(failure: unknown): string | undefined {
   for (const at of causesOf(failure)) {
     if (!isRecord(at)) return undefined;
@@ -157,7 +134,6 @@ export function pathOfFailure(failure: unknown): string | undefined {
   return undefined;
 }
 
-/** The guarded place `path` is in, or `undefined` when it is in none. */
 export function guardedPlace(
   path: string,
   home: string,
@@ -191,11 +167,7 @@ export function guardedPlace(
   return undefined;
 }
 
-/**
- * The privacy refusal `failure` is, or `undefined` when it is not one: on
- * a Mac, EPERM, in a guarded place. `path` is the operation's own, used
- * when the failure names none.
- */
+/** `path` is the operation's own, used when the failure names none. */
 export function privacyRefusal(
   failure: unknown,
   where: {
@@ -211,15 +183,13 @@ export function privacyRefusal(
   return guardedPlace(path, where.home);
 }
 
-/** The notice's key: one per place, standing while it is refused. */
+/** One per place, standing while it is refused. */
 export function privacyNoticeKey(refusal: PrivacyRefusal): string {
   return `mac-privacy:${refusal.place}`;
 }
 
-/** The label of the notice's button, which opens the pane in System Settings. */
 export const OPEN_PRIVACY_SETTINGS_LABEL = "システム設定を開く";
 
-/** What the notice says: what was refused, why, and how to allow it. */
 export function privacyNoticeWords(
   refusal: PrivacyRefusal,
   feature: PrivacyFeature,

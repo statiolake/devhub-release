@@ -1,8 +1,7 @@
 /**
- * A `browser run` script's page (`main/browser/scriptPage.ts`): it starts
- * the script's Worker and hands it the run's port. The page itself runs
- * nothing of the script's; it says so on the port when the Worker cannot
- * start.
+ * A `browser run` script's page (`main/browser/scriptPage.ts`): it starts the
+ * script's Worker and relays the run's port, and runs nothing of the script's
+ * itself.
  */
 
 import type { FromScript, ScriptStart } from "./protocol.js";

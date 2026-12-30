@@ -1,41 +1,10 @@
 /**
- * The command line (`docs/keybindings.md` "The command line"): one line of
- * the Editor's own component, Monaco and the Vim engine, wherever a
- * command is typed by name, the Editor's `:` and DevHub's `<D-q>:` alike.
+ * The command line (`docs/keybindings.md` "The command line"): one line of the
+ * Editor's own component, Monaco and the Vim engine, wherever a command is
+ * typed by name, the Editor's `:` and DevHub's `open_command_line` alike.
  *
- * - **It is a buffer**, as Vim's command-line window is: the lines run
- *   before (oldest first) and the line being typed, the cursor at its end,
- *   in insert mode. The engine and the person's bindings are the Editor's
- *   (`builtinRegistry`, `personKeymap`): `<Up>` is the line before, `<Esc>`
- *   is normal mode, `k` and `/` find an earlier line, `<C-r>` puts a
- *   register. A paste is one line, by the clipboard's event or by any key
- *   bound to the act (`linePaste.ts`: the line's own paste entries).
- * - **`<CR>` runs the cursor's line as it reads**, in any mode. In a line
- *   with a list, an item selected in the menu is taken first (it is in
- *   the line already: the menu closes) and the next `<CR>` runs. `:w<CR>`
- *   writes while the menu offers `wall`: nothing is selected, so nothing
- *   is in the line.
- *   `<C-c>`, and `<Esc>` in normal mode with nothing pending, close it
- *   without running. These keys, and `<Tab>` below, are the line's own, as
- *   a list's Return is a widget's (`docs/keybindings.md` "What is not in
- *   the table").
- * - **Completion** is the Editor's: Monaco's suggest widget (`windowMenu`)
- *   over the line's language features (`lineFeatures`), which answer from
- *   what the line's table and its sets offer at the caret (`complete`).
- *   `<C-x><C-o>` opens it (`<C-n>` too in a line with no list; with one,
- *   it is the list's next row while no menu shows), and typing does when
- *   `editor.completion.auto` is on, with nothing selected
- *   (`editor.completion.preselect` is a buffer's). `<Tab>` opens it in insert
- *   mode with its first item selected; while it shows, `<Tab>` takes the
- *   selected item (the first when none is selected) and closes it, as
- *   `<Tab>` does in a buffer (`insert:acceptCompletion`). It never goes
- *   through the items: `<C-n>` `<C-p>` and the cursor keys do.
- * - **The selected item is in the line**, as Neovim's wildmenu inserts the
- *   match `<Tab>` `<C-n>` `<C-p>` go to (`:help c_<Tab>`): each time the
- *   selection moves, the item's text takes the place of what was typed (or
- *   of the item before), and the menu keeps the items it offered for what
- *   was typed. `<C-e>` puts back what was typed and closes the menu
- *   (`:help 'wildmenu'`); any other key goes on from the line as it reads.
+ * In a line with no list `<C-n>` opens the completion menu, as `<C-x><C-o>`
+ * does; with one, it is the list's next row while no menu shows.
  */
 
 import { hostPlatform } from "../../model/keyNotation";
@@ -73,13 +42,13 @@ import { personKeymap, placeCommandOfKey } from "./personKeymap";
 import { ServerFailures } from "./serverFailures";
 import { noCompletions } from "../../model/commandLine";
 
-/** The language of a command line's model: only the line's provider answers it. */
+/** Only the line's provider answers a model of this language. */
 export const LINE_LANGUAGE = "devhub-command-line";
 
-/** The class of a command line's element: the page's listeners let its events through. */
+/** The page's listeners let the events of an element with this class through. */
 export const LINE_EDITOR = "devhub-line-editor";
 
-/** The command line made in an element (for its probe). */
+/** For the line's probe. */
 const made = new WeakMap<Element, LineEditor>();
 
 export function lineEditorIn(root: Element): LineEditor | undefined {
@@ -89,48 +58,42 @@ export function lineEditorIn(root: Element): LineEditor | undefined {
 let registered = false;
 
 export interface LineEditorOptions {
-  /** Where the line's Monaco is made. */
   readonly root: HTMLElement;
-  /** The lines run before, oldest first. */
+  /** The oldest is first. */
   readonly history: readonly string[];
-  /** What the line starts with (`'<,'>`, a line that failed). */
+  /** `'<,'>`, or a line that failed. */
   readonly start: string;
   readonly complete: LineCompleter;
-  /** The cursor's line was run (`<CR>`). */
   readonly submit: (text: string) => void;
-  /** It was closed without running. */
   readonly cancel: () => void;
-  /** The line's text changed (a preview: `:s`'s matches). */
+  /** For what is drawn of the text typed so far (`:s`'s matches). */
   readonly edited?: (text: string) => void;
-  /** A completion's failure, said. */
+  /** Takes a completion's failure. */
   readonly say: (text: string) => void;
-  /** DevHub's commands for its bindings, run where it was opened. */
   readonly commands: BoundCommands;
-  /** The registers and settings of the Editor it is opened in; default: its own. */
+  /** The Editor's it is opened in; default: its own. */
   readonly shared?: SharedServices;
   readonly optionIsMeta: () => boolean;
   /**
-   * The rows under the line (the `:` line's history, `CommandLine.tsx`):
-   * while the completion menu is closed, the one picker's keys (`picker` in
-   * the binding table) move in them (up with none chosen puts the line typed
-   * before in the field), run the selected row (`<CR>`) and put it in the
-   * line (`<Tab>`). With it the lines run before are these rows, not lines of the
-   * buffer above the one typed.
+   * The rows under the line (the `:` line's history, `CommandLine.tsx`). With
+   * it the lines run before are these rows, not lines of the buffer above the
+   * one typed.
    */
   readonly list?: LineList;
 }
 
 export interface LineList {
-  /** The row chosen `by` rows on (`movedTo`); or, returned, the line to put in the field (one typed before). */
+  /**
+   * Chooses the row `by` rows on (`movedTo`); or, returned, the line to put in
+   * the field (one typed before).
+   */
   move(by: number): string | undefined;
-  /** Rows a page is. */
   page(): number;
-  /** The selected row's line; none selected: undefined. */
   selected(): string | undefined;
   clear(): void;
 }
 
-/** What was typed, from the column it starts at. */
+/** `column` is where it starts. */
 interface TypedPart {
   readonly column: number;
   readonly text: string;
@@ -141,17 +104,16 @@ export class LineEditor {
   readonly #model: monaco.editor.ITextModel;
   readonly #engine: Engine;
   readonly #menu: ReturnType<typeof windowMenu>;
-  /** A paste's text, until its `<Paste>` is handled (`lineRegistry` takes it). */
   #pasted: string | undefined;
   readonly #disposables: { dispose(): void }[] = [];
   #closed = false;
   #text: string;
   readonly #suggest: SuggestInternals;
-  /** `<Tab>` is opening the menu: with its first item selected, as Vim's wildmenu completes. */
+  /** The menu is to open with its first item selected. */
   #tabOpens = false;
   /** A key is being handled: the engine takes Monaco's cursors after it. */
   #inKey = false;
-  /** What was typed where the selected item now is: `<C-e>` puts it back. */
+  /** What was typed where the selected item now is. */
   #typed: TypedPart | undefined;
   /** What `#typed` was when the key being handled came: kept by a key that moves the selection, put back by one that cancels the menu. */
   #typedBefore: TypedPart | undefined;
@@ -161,9 +123,8 @@ export class LineEditor {
       monaco.languages.register({ id: LINE_LANGUAGE });
       registered = true;
     }
-    // The line is made at once, whatever has come yet: keys typed straight
-    // after the key that opened it are its own. The Editor's look comes
-    // with its theme, worn now or when it is (`wearTheme`).
+    // The line is made whether the Editor's theme has come or not; its look is
+    // worn when it does.
     const theme = wornEditorTheme();
     const value = [
       ...(options.list === undefined ? options.history : []),
@@ -187,7 +148,6 @@ export class LineEditor {
       overviewRulerLanes: 0,
       automaticLayout: true,
       fixedOverflowWidgets: true,
-      // The Editor's font, wherever the line is: one fact (`wearEditorTheme`).
       ...(theme === undefined ? {} : fontOptions(theme.font)),
     });
     this.#fitHeight();
@@ -228,8 +188,6 @@ export class LineEditor {
         features,
         menu: {
           ...this.#menu,
-          // Only `<Tab>` opens it with an item selected: one selected is
-          // in the line, and typing never puts one there.
           open: (how) => {
             this.#menu.open({ ...how, preselect: this.#tabOpens });
           },
@@ -281,8 +239,7 @@ export class LineEditor {
         clipboardText: () => "",
       }),
     );
-    // The theme worn later (it came after the line opened, or changed):
-    // the Editor's font, and the line as high as one of its lines.
+    // The theme came after the line opened, or changed.
     const unsubscribe = subscribeEditorTheme(() => {
       const worn = wornEditorTheme();
       if (worn === undefined) return;
@@ -299,14 +256,13 @@ export class LineEditor {
   }
 
   /**
-   * One line shows, whole: the root is one line of the editor high, so the
-   * lines run before (above it, as history) never show a sliver.
+   * The root is one line of the editor high, so the lines run before (above it,
+   * as history) never show a sliver.
    */
   #fitHeight(): void {
     this.options.root.style.height = `${String(this.#editor.getOption(monaco.editor.EditorOption.lineHeight))}px`;
   }
 
-  /** The cursor's line, as it would be run. */
   get text(): string {
     return this.#text;
   }
@@ -315,17 +271,15 @@ export class LineEditor {
     return this.#engine.mode;
   }
 
-  /** The caret's column in the cursor's line (0-based). */
+  /** 0-based, in the cursor's line. */
   get caret(): number {
     return this.#head().column - 1;
   }
 
-  /** Whether its keys are its own: the focus is in its element. */
   get focused(): boolean {
     return this.#editor.hasTextFocus();
   }
 
-  /** One key: the line's own three, or the engine's. */
   key(key: Key): void {
     this.#inOne(() => {
       this.#key(key);
@@ -342,7 +296,7 @@ export class LineEditor {
     }
   }
 
-  /** `entry` done in the line, asked for by no key of the engine's (a press on a row). */
+  /** Asked for by no key of the engine's: a press on a row. */
   #asked(entry: KeyedEntry): void {
     this.#inOne(() => {
       this.#typed = undefined;
@@ -357,8 +311,6 @@ export class LineEditor {
     const list = this.options.list;
     if (list !== undefined && idle && engine.mode === "insert") {
       if (this.#menu.visible()) {
-        // The menu has the keys that move and choose: a chosen candidate
-        // goes into the line and nothing runs.
         if (key === "<Down>" || key === "<Up>") {
           engine.act(key === "<Down>" ? completeNext : completePrevious);
           this.#changed();
@@ -371,8 +323,6 @@ export class LineEditor {
           return;
         }
       } else {
-        // The one picker's keys: they move in the rows, run one or put it
-        // in the line.
         const does = placeCommandOfKey("picker", key);
         const by =
           does === "down"
@@ -400,7 +350,6 @@ export class LineEditor {
           this.#replaceLine(row);
           return;
         }
-        // Any other key goes on from the line as typed.
         if (row !== undefined) list.clear();
       }
     }
@@ -413,12 +362,9 @@ export class LineEditor {
     // the selection in the menu or cancel it (the menu's `move`, `cancel`).
     const typed = this.#typed;
     this.#typed = undefined;
-    // `<Tab>` completes in insert mode, as in Vim's command-line window.
     if (engine.mode === "insert" && key === "<Tab>") {
       if (this.#menu.visible()) {
-        // `<Tab>` takes the selected candidate, or the first when none is
-        // selected yet, and the menu closes: it never goes through the
-        // candidates (`<C-n>` `<C-p>` and the cursor keys do).
+        // Taken, or the first when none is selected yet.
         if (typed === undefined) {
           engine.act(completeNext);
           if (this.#typed === undefined) this.#putSelected();
@@ -483,10 +429,8 @@ export class LineEditor {
   }
 
   /**
-   * The selected item into the line (the selection moved, or the items
-   * showed with the first selected): in place of what was typed, which is
-   * kept for `<C-e>`. A move made by no key (the first item showing after
-   * `<Tab>`, a press on a row) gives the engine Monaco's cursor.
+   * In place of what was typed. A move made by no key (the first item showing
+   * after `<Tab>`, a press on a row) gives the engine Monaco's cursor.
    */
   #putSelected(): void {
     if (this.#closed) return;
@@ -510,7 +454,6 @@ export class LineEditor {
     this.#changed();
   }
 
-  /** What was typed back where the selected item is (`<C-e>`). */
   #putBack(typed: TypedPart): void {
     const at = this.#editor.getPosition();
     if (!at) return;
@@ -531,7 +474,6 @@ export class LineEditor {
     });
   }
 
-  /** The cursor's line becomes `text`, the cursor at its end (a history row put in the line). */
   #replaceLine(text: string): void {
     const at = this.#head().lineNumber;
     this.#editor.executeEdits("devhub.historyRow", [
@@ -545,7 +487,7 @@ export class LineEditor {
     this.#changed();
   }
 
-  /** The engine's cursor where Monaco's is, after a change made by no key. */
+  /** After a change made by no key. */
   #syncCursor(): void {
     const at = this.#editor.getPosition();
     if (!at) return;
@@ -566,16 +508,11 @@ export class LineEditor {
 }
 
 /**
- * Make one line out of sight, without the keys, type a key in it and drop
- * it: the first Monaco editor of a document and the line's own first run
- * (its engine, its listeners, a key typed) cost some 120 ms once, which
- * every later line does not pay. Done as the document can first open a
- * line (`DocumentCommandLine`, before it says how), and before any Editor
- * is drawn: every line opened, the first `:` or `<D-q>:` too, comes after
- * it, whenever the person types, so it is drawn as soon as every later
- * one. Monaco's first editor is then made before an Editor's, a code
- * view's or a picker's preview too. Never beside a real line: one drawn
- * first skips it.
+ * Makes one line out of sight, without the keys, types a key in it and drops
+ * it: the first Monaco editor of a document and the line's own first run (its
+ * engine, its listeners, a key typed) cost some 120 ms once, which every later
+ * line does not pay. Done before any Editor is drawn, so Monaco's first editor
+ * is made before an Editor's, a code view's or a picker's preview too.
  */
 export function prepareLine(doc: Document): void {
   // A line opened first was made already: none beside it, which could
@@ -601,8 +538,7 @@ export function prepareLine(doc: Document): void {
       },
       optionIsMeta: () => false,
     });
-    // A key through it, as the first typed after `:` goes: its engine's
-    // and Monaco's paths for an edit run once here.
+    // An engine's and Monaco's paths for an edit run once here.
     line.key("x");
     line.dispose();
   } finally {

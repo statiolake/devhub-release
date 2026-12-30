@@ -1,7 +1,6 @@
 import { lacksCompiler, lacksLinux, needs } from "../../model/needs.testKit.js";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -13,6 +12,7 @@ import {
 	setExecCleanHelper,
 } from "./cleanSpawn.js";
 import { runChildHere } from "./childRun.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const SOURCE = fileURLToPath(new URL("../native/execClean.c", import.meta.url));
 
@@ -117,11 +117,9 @@ describe("ownedSpawnArgs", () => {
 });
 
 /**
- * A descriptor of the parent's that is not close-on-exec, and the child's
- * `/proc/<pid>/fd` read while it runs. The shell opens descriptor 7 without
- * close-on-exec, as Electron's processes have theirs, and then execs: so the
- * program started is in the same position as a child of main or of a utility
- * process.
+ * The shell opens descriptor 7 without close-on-exec, as Electron's processes
+ * have theirs, and then execs: so the program started is in the same position
+ * as a child of main or of a utility process.
  */
 describe(
 	"a child started through devhub-exec-clean (Linux)",
@@ -131,7 +129,7 @@ describe(
 		let helper: string;
 
 		beforeAll(() => {
-			directory = mkdtempSync(join(tmpdir(), "devhub-exec-clean-"));
+			directory = makeTempDir("devhub-exec-clean-");
 			helper = join(directory, "devhub-exec-clean");
 			const built = spawnSync("cc", [
 				"-O2",
@@ -147,7 +145,6 @@ describe(
 
 		afterAll(() => {
 			setExecCleanHelper(undefined);
-			rmSync(directory, { recursive: true, force: true });
 		});
 
 		const openFdsOf = async (wrapped: boolean): Promise<string[]> => {
@@ -214,8 +211,7 @@ describe(
 			expect(outcome.kind).toBe("closed");
 			if (outcome.kind !== "closed") return;
 			expect(outcome.code).toBe(3);
-			// stdin is /dev/null, stdout and stderr the pipes, and `ls`'s own
-			// listing descriptor: nothing of this process's.
+			// Its stdio, and `ls`'s own listing descriptor.
 			const fds = new TextDecoder().decode(outcome.stdout).trim().split(/\s+/u);
 			expect(fds.filter((fd) => Number(fd) > 3)).toEqual([]);
 		});

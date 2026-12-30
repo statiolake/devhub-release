@@ -1,8 +1,6 @@
 /**
- * The Workspaces' containers as the person chooses them
- * (`workspaceContainers.ts`): what is said while one is built and when it
- * fails, and what DevHub remembers of one it started. What `docker` is asked
- * is `containers.test.ts`'s and `runtime/devcontainer.test.ts`'s.
+ * What `docker` is asked is `containers.test.ts`'s and
+ * `runtime/devcontainer.test.ts`'s.
  */
 
 import { reachLines } from "../../model/reachLines.js";
@@ -69,7 +67,6 @@ vi.mock("./containers.js", async (original) => ({
 
 const { Containers } = await import("./workspaceContainers.js");
 
-/** The containers of a model with one Workspace, `/home/user/app`. */
 function world(
 	trust: { trusted: boolean; onAsk?: boolean } = { trusted: true },
 	answer?: Parameters<typeof questionsFor>[0],
@@ -115,7 +112,6 @@ function world(
 	};
 }
 
-/** `workspace` attached by `REF`, `startedId` the container DevHub started. */
 function attach(model: AppModel, workspace: Workspace, startedId?: string) {
 	const attachment = containerAttachment({ ref: REF, startedId });
 	model.setWorkspaceContainer(workspace.id, attachment);
@@ -168,7 +164,6 @@ describe("the first build of a dev container", () => {
 			{ what: "privilege", value: "privileged" },
 		],
 	} as const;
-	/** What of each is said. */
 	const SAID: readonly (readonly [
 		Parameters<
 			Parameters<typeof reopenInContainer>[0]["confirmBuild"]
@@ -186,7 +181,6 @@ describe("the first build of a dev container", () => {
 		],
 		[{ kind: "unread" }, ["定義を JSON として読めないため"]],
 	];
-	/** Asks whether to build, as `reopenInContainer` does, and says the answer. */
 	const building = (
 		onMachine: Parameters<
 			Parameters<typeof reopenInContainer>[0]["confirmBuild"]
@@ -311,7 +305,7 @@ describe("a container an extension attaches", () => {
 		).toBe(true);
 		expect(dispatched).toEqual([
 			{
-				type: "set_workspace_container",
+				kind: "set_workspace_container",
 				workspaceId: workspace.id,
 				container: containerAttachment({ ref: WEB }),
 			},
@@ -357,7 +351,7 @@ describe("a container DevHub started", () => {
 		containers.rememberContainerStarted(started);
 		expect(dispatched).toEqual([
 			{
-				type: "set_workspace_container",
+				kind: "set_workspace_container",
 				workspaceId: workspace.id,
 				container: containerAttachment({ ref: REF, startedId: STARTED }),
 			},

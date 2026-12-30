@@ -1,7 +1,7 @@
-import { hushed } from "../../../model/console.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VERB_CARDS, type CardedVerb } from "../../../model/verbCards.js";
-import { resetLifecycleForTests, shutdown } from "../../shell/lifecycle.js";
+import { resetLifecycleForTests } from "../../shell/lifecycle.js";
+import { holdShutdownIn } from "../../shell/lifecycle.testKit.js";
 import { callerDecides } from "./mayRun.js";
 import { ORCHESTRATOR } from "./service.testKit.js";
 import {
@@ -65,18 +65,7 @@ describe("who may run what", () => {
 	}, 60_000);
 
 	it("while DevHub quits, is only to read", async () => {
-		hushed("log");
-		// DevHub held in its shutdown's first step (`shell/lifecycle.ts`).
-		void shutdown(
-			{
-				stopping: [{ name: "held", run: () => new Promise(() => undefined) }],
-				stopped: [],
-			},
-			{
-				deadlineMs: 60_000,
-				clock: { after: () => () => undefined },
-			},
-		);
+		holdShutdownIn("stopping");
 		const runs: string[] = [];
 		for (const line of CALLED_LINES)
 			if (!(await answered(commandOf(line), undefined)).includes("終了中"))

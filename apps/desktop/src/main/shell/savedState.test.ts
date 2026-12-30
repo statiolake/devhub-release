@@ -1,20 +1,14 @@
-/**
- * `state.json`'s contents and their writing (`savedState.ts`): the order a
- * save goes in, and a save that did not happen.
- */
-
 import { nextMoment } from "../../model/waiting.testKit.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import {
+	anAgentId,
+	anOperationId,
+	aWorkspaceId,
+} from "../../model/ids.testKit.js";
 import { machineOfHost } from "../../model/machineId.js";
 import { describe, expect, it, vi } from "vitest";
 import { Workspace } from "../../model/workspace.js";
-import { workspaceId } from "../../model/ids.js";
 import { workspaceLocation } from "../../model/location.js";
-import {
-	operationId,
-	operationToken,
-	type ProviderEvent,
-} from "../../model/intents.js";
+import { operationToken, type ProviderEvent } from "../../model/intents.js";
 import { freshState, type PersistedAppState } from "../../model/stateRecord.js";
 import type { JsonStateStore } from "../storage/stateStore.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
@@ -25,7 +19,7 @@ import { SavedState } from "./savedState.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
 const TOKEN = operationToken(
-	operationId("550e8400-e29b-41d4-a716-000000000001"),
+	anOperationId("550e8400-e29b-41d4-a716-000000000001"),
 	1,
 );
 
@@ -37,7 +31,7 @@ function world(save: () => Promise<void> = async () => undefined) {
 	const model = scratchModel();
 	model.addWorkspace(
 		new Workspace(
-			workspaceId("550e8400-e29b-41d4-a716-4466554400c0"),
+			aWorkspaceId("550e8400-e29b-41d4-a716-4466554400c0"),
 			workspaceLocation({ kind: "ssh", host: "example.com", path: "/srv/api" }),
 		),
 	);
@@ -66,8 +60,7 @@ describe("a save the model asks for", () => {
 		const { saved, did, accepted, written } = world();
 		await saved.persist({ kind: "persist_state", token: TOKEN });
 		expect(did).toEqual(["taken", "written"]);
-		expect(accepted).toEqual([{ type: "state_persisted", token: TOKEN }]);
-		// The machines DevHub has had sessions on are in it.
+		expect(accepted).toEqual([{ kind: "state_persisted", token: TOKEN }]);
 		expect(written[0]?.session_machines).toEqual(
 			expect.arrayContaining(["local", "ssh:example.com"]),
 		);
@@ -80,7 +73,7 @@ describe("a save the model asks for", () => {
 		await saved.persist({ kind: "persist_state", token: TOKEN });
 		expect(accepted).toEqual([
 			{
-				type: "state_persistence_failed",
+				kind: "state_persistence_failed",
 				token: TOKEN,
 				reason: expect.stringContaining("/state.json: ") as unknown,
 			},

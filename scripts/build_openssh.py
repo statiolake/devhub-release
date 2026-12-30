@@ -1,68 +1,18 @@
 #!/usr/bin/env python3
-"""The build of the OpenSSH client DevHub runs for SSH Workspaces, on this machine.
+"""The build of the OpenSSH client DevHub runs for SSH Workspaces, on this machine,
+as a recipe: `docs/remote-ssh.md`, "DevHub's own ssh". What is linked statically,
+what comes from the OS, and why is in `docs/bundled-binaries.md`, "Where they
+come from". Why each part is there:
 
-This script builds nothing itself: `recipe` states the whole build as data,
-and `scripts/build_tools.py` performs it (`build_recipe.py`).
-
-Every ssh `SshRuntime` starts — the master, every command, `-G`, `-O
-check|exit|forward|cancel`, the hub, a terminal's `ssh -tt`, the Tailscale
-hold, the one-off connection beside a full master — is this one, named by its
-absolute path (`apps/desktop/src/main/runtime/bundledSsh.ts`). Never the
-`ssh` that happens to come first on the PATH: on one Mac that was Apple's
-patched OpenSSH, on the next Homebrew's, and what DevHub parses out of ssh
-(`-G`'s expanded `controlpath`, the mux client's errors, Tailscale's banner)
-differed between them. One pinned version is a version the tests are about.
-
-It is built here, beside tmux and bash for every app build
-(`build_tools.py`), and unpacked into `out/openssh` by the app build
-(`apps/desktop/scripts/fetch-binaries.mjs`). It is for *this machine* only:
-it is not a host tool and never goes to an SSH host.
-
-## What is linked, and how
-
-- **OpenSSH portable**, the client only: `ssh` and `ssh-pkcs11-helper`.
-- **LibreSSL, static.** `--without-openssl` drops RSA and ECDSA and is
-  marked experimental upstream; LibreSSL is OpenBSD's own library, the one
-  OpenSSH is developed against. On Linux `--disable-asm`: every byte is C,
-  compiled for the baseline CPU, so `check_baseline_cpu.py --disasm` holds it
-  like tmux (its assembly dispatches to AVX at runtime, which that check
-  refuses). That check is Linux's alone, so macOS keeps LibreSSL's assembly.
-  Only its libcrypto is built, with the headers (`libressl`): OpenSSH uses
-  nothing of libssl, libtls and LibreSSL's own programs, which are half of
-  what `make` there compiles.
-- **zlib, static.** Without it `Compression yes` in a person's config is a
-  fatal parse error.
-- **The C library: dynamic.** macOS has no static libc (as for tmux). On Linux
-  this is glibc, dynamically, and not tmux's static musl: tmux goes to hosts
-  whose libc is unknown, this ssh runs on the desktop. A static musl client
-  cannot resolve an LDAP/sssd user (`getpwuid` without NSS: ssh finds
-  `~/.ssh` through `pw_dir`, not `$HOME`) and has no `dlopen`, which PKCS#11
-  needs. `Loads` allows only glibc's own libraries and the OS's Kerberos
-  (below), and a glibc symbol version no newer than `GLIBC_CEILING`.
-- **GSSAPI, from the OS.** On macOS its Kerberos framework (`/System/...`,
-  allowed by `SystemOnly`); on Linux MIT Kerberos's
-  `libgssapi_krb5.so.2`, dynamically (`libkrb5-dev` to build,
-  `libgssapi-krb5-2` to run: on every desktop Ubuntu). Without it,
-  `GSSAPIAuthentication`, which Debian's and Ubuntu's own
-  `/etc/ssh/ssh_config` set, draws "Unsupported option" before every ssh's
-  output, and a host that wants Kerberos cannot be reached.
-- **PKCS#11**: on, with `ssh-pkcs11-helper` shipped.
-- **FIDO**: security-key *types* are compiled in (an agent-held `-sk` key
-  needs them in the key table), no built-in provider and no
-  `ssh-sk-helper` in phase 1. DevHub names the helpers by environment
-  (`SSH_PKCS11_HELPER`, `SSH_SK_HELPER`), since the app can be moved and no
-  compiled-in path into it is right.
-- `--sysconfdir=/etc/ssh`: the machine's `/etc/ssh/ssh_config` and
-  `ssh_known_hosts` are read as the system's own ssh reads them.
+- LibreSSL, since `--without-openssl` drops RSA and ECDSA and is marked experimental
+  upstream; LibreSSL is OpenBSD's own library, the one OpenSSH is developed against.
+- zlib, since without it `Compression yes` in a person's config is a fatal parse
+  error.
+- FIDO: security-key *types* are compiled in (an agent-held `-sk` key needs them in
+  the key table), and no built-in provider.
 
 Not claimed: a bit-for-bit reproducible build (macOS linkers embed a UUID).
-`SOURCE_DATE_EPOCH` is set anyway. What DevHub guarantees is that the bytes it
-ships are the bytes built from these pins, in the same run as the app
-(`build_tools.py`, `.github/workflows/tools.yml`).
-
-There is no cross-build, as for tmux: the build runs the binary it made.
-
-    scripts/build_tools.py --tools openssh --out-dir dist      builds this machine's
+`SOURCE_DATE_EPOCH` is set anyway.
 """
 
 from __future__ import annotations
@@ -81,11 +31,10 @@ from build_recipe import (  # noqa: E402
 	Loads,
 	Recipe,
 	Run,
-	SystemOnly,
 	Unpack,
 )
 from build_sources import Source, pins  # noqa: E402
-from build_tmux import MACHINES, environment, library, licenses  # noqa: E402
+from build_tmux import MACHINES, environment, library, licenses, linkage  # noqa: E402
 
 # OpenSSH 10.6p2 (2026-11-05) is the newest portable release. Its digest is the
 # one Homebrew's formula pins for the same file from the same CDN; the tarball
@@ -124,47 +73,35 @@ ZLIB = Source(
 
 # Built in this order: OpenSSH links the other two.
 SOURCES = (ZLIB, LIBRESSL, OPENSSH)
-# Every file the build downloads.
 DOWNLOADS = SOURCES
 
-# What the tarball's `bin/` and `libexec/` hold.
 PROGRAMS = ("ssh",)
 HELPERS = ("ssh-pkcs11-helper",)
 
-# What `product.json` pins, and what the first word of `ssh -V` ends with.
 VERSION = OPENSSH.version
 
-# The newest glibc symbol version the Linux ssh may need. Ubuntu 24.04's glibc
-# (2.39), the tools runners' (`tools.yml`) and build container's
-# (`tools-build.Dockerfile`): a binary linked there refers to
+# Ubuntu 24.04's glibc. A binary linked there refers to
 # `__libc_start_main@GLIBC_2.34` and, under `_GNU_SOURCE`, to the C23
-# `__isoc23_strtol@GLIBC_2.38`, so it cannot be held to Electron 43's own
-# floor (GLIBC_2.25) without building against an older glibc. DevHub's Linux
-# builds run from source, on CI and on the machines its tests run on, all of
-# them 24.04 or newer; this ceiling makes a runner that moves to a newer glibc
-# fail the build instead of raising the floor quietly.
+# `__isoc23_strtol@GLIBC_2.38`. A runner that moves to a newer glibc fails the
+# build instead of raising the floor quietly.
 GLIBC_CEILING = (2, 39)
 
-# glibc's own libraries, which the Linux ssh may load: everything else is
-# linked in, but Kerberos. libcrypt is libxcrypt's, not glibc's, and is not
-# allowed.
+# `libcrypt` is not among glibc's own: it is libxcrypt's.
 GLIBC_LIBRARIES = (
 	r"linux-vdso\.so\.1|ld-linux-(x86-64|aarch64)\.so\.[12]|"
 	r"lib(c|m|dl|pthread|resolv|rt|util)\.so\.[0-9]+"
 )
 
-# The OS's MIT Kerberos, for GSSAPI, and what it loads in turn (`ldd` lists
-# every library, not only the ones ssh names): named one by one, by the
-# soname the OS's packages install.
+# The OS's MIT Kerberos and what it loads in turn, by the sonames the OS's
+# packages install: `ldd` lists every library, not only the ones ssh names.
 KERBEROS_LIBRARIES = (
 	r"lib(gssapi_krb5\.so\.2|krb5\.so\.3|k5crypto\.so\.3|com_err\.so\.2|"
 	r"krb5support\.so\.0|keyutils\.so\.1)"
 )
 
 
-# Options this build must parse without a word: GSSAPI (Q5), compression, and
-# PKCS#11 (`-G` prints "Unsupported option" for any it was built without).
-# GSSAPI above all: Debian's and Ubuntu's own ssh_config sets it.
+# Options this build must parse without a word: `-G` prints "Unsupported option"
+# for any it was built without.
 KNOWN_OPTIONS = (
 	"GSSAPIAuthentication=yes",
 	"GSSAPIDelegateCredentials=no",
@@ -174,12 +111,6 @@ KNOWN_OPTIONS = (
 
 
 def openssh_environment(target: str) -> dict[str, str]:
-	"""`build_tmux.environment` with the system C compiler, not musl-gcc (see the module docstring).
-
-	As for tmux, `PKG_CONFIG_LIBDIR` hides the machine's own libraries: a
-	runner with `libfido2-dev` or `libedit-dev` installed must not produce an
-	ssh linked against a library this build never checksummed.
-	"""
 	return {
 		**environment(target, linux_compiler="cc"),
 		"SOURCE_DATE_EPOCH": "1793836800",  # 2026-11-05, OpenSSH 10.6p2's day
@@ -191,20 +122,18 @@ def libressl_flags(target: str) -> tuple[str, ...]:
 		"--disable-shared",
 		"--enable-static",
 		"--disable-tests",
-		# Where libcrypto looks for its configuration and certificates: the
-		# system's directory, which only root writes. OpenSSH asks for neither;
-		# the default is a directory of the build, compiled into the program.
 		"--with-openssldir=/etc/ssl",
 		# What each object was compiled from is for a second `make` in the same
 		# tree, and every build starts from an empty one.
 		"--disable-dependency-tracking",
-		# C only, for the baseline-CPU check: see the module docstring.
+		# C only, so that `check_baseline_cpu.py --disasm` can hold it: LibreSSL's
+		# assembly dispatches to AVX at runtime, which that check, Linux's alone,
+		# refuses.
 		*(("--disable-asm",) if target.startswith("linux-") else ()),
 	)
 
 
 def libressl(target: str) -> tuple:
-	"""LibreSSL's libcrypto and its headers, in the prefix OpenSSH links: nothing else of it is made."""
 	tree = f"{{src}}/{LIBRESSL.unpacked}"
 	return (
 		Configure(LIBRESSL.label, ("./configure", "--prefix={prefix}", *libressl_flags(target)), tree),
@@ -215,12 +144,9 @@ def libressl(target: str) -> tuple:
 
 
 def openssh_flags(target: str) -> tuple[str, ...]:
-	"""The client's configure flags, each for a reason the module docstring gives."""
 	return (
-		# Nothing is installed from here (the two programs are taken from the
-		# tree), so the prefix only decides the paths compiled in as defaults:
-		# the system's usual ones, never a build directory. DevHub names its own
-		# helpers by environment (`SSH_PKCS11_HELPER`, `SSH_SK_HELPER`).
+		# Nothing is installed from here: the prefix only decides the paths compiled
+		# in as defaults.
 		"--prefix=/usr",
 		"--libexecdir=/usr/libexec",
 		"--sysconfdir=/etc/ssh",
@@ -240,7 +166,6 @@ def openssh_flags(target: str) -> tuple[str, ...]:
 
 
 def recipe(target: str) -> Recipe:
-	"""The whole build of `target`'s ssh: the client and its PKCS#11 helper, and nothing of the server."""
 	os_name, _, arch = target.partition("-")
 	tree = f"{{src}}/{OPENSSH.unpacked}"
 	programs = {**{f"bin/{name}": name for name in PROGRAMS}, **{f"libexec/{name}": name for name in HELPERS}}
@@ -268,7 +193,7 @@ def recipe(target: str) -> Recipe:
 				check
 				for place in programs
 				for check in (
-					(SystemOnly(f"{{stage}}/{place}"),)
+					linkage(f"{{stage}}/{place}", target)
 					if os_name == "darwin"
 					else (
 						Loads(f"{{stage}}/{place}", (GLIBC_LIBRARIES, KERBEROS_LIBRARIES), GLIBC_CEILING),
@@ -276,7 +201,6 @@ def recipe(target: str) -> Recipe:
 					)
 				)
 			),
-			# `OpenSSH_10.6p2, LibreSSL 4.4.1`
 			Answers(
 				(ssh, "-V"),
 				stderr=rf"{re.escape(f'OpenSSH_{VERSION}')}, .*{re.escape(f'LibreSSL {LIBRESSL.version}')}.*",

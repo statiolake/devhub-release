@@ -1,9 +1,7 @@
 /**
- * Unpacking `devhub-extension.tgz` here, in Node: no `tar` is run on this
- * Mac (`docs/bundled-binaries.md`). Only what an extension ships is
- * accepted: regular files and directories, under the archive's root, with
- * no `..`, no absolute path, no link and no device. Anything else refuses
- * the whole archive, and nothing is left behind.
+ * Unpacking `devhub-extension.tgz` in Node: no `tar` is run on this Mac
+ * (`docs/bundled-binaries.md`). Whatever is no file or directory under the
+ * archive's root refuses the whole archive.
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -14,7 +12,6 @@ import { safePath, tarRecords, type TarFile, fileMode } from "../tar.js";
 /** An extension is bundled files; this is far past any real one. */
 const MAX_UNPACKED = 256 * 1024 * 1024;
 
-/** Every regular file of a gzipped tar, validated. */
 export function readTgz(tgz: Uint8Array): readonly TarFile[] {
 	const tar = gunzipSync(tgz, { maxOutputLength: MAX_UNPACKED });
 	const files: TarFile[] = [];
@@ -45,8 +42,8 @@ export function readTgz(tgz: Uint8Array): readonly TarFile[] {
 }
 
 /**
- * Write `files` under `directory`. A file whose parent is another file, or
- * that leaves `directory`, is refused before anything is written.
+ * Nothing is written when one of `files` is inside another. That none leaves
+ * `directory` is `readTgz`'s to have checked.
  */
 export function writeFiles(directory: string, files: readonly TarFile[]): void {
 	const paths = new Set(files.map((file) => file.path));

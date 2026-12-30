@@ -1,3 +1,4 @@
+import { ok, refused } from "./result.js";
 import { describe, expect, it } from "vitest";
 import {
   devhubRef,
@@ -11,12 +12,14 @@ import {
 
 describe("a secret reference", () => {
   it("reads DevHub's own store's, by namespace and name", () => {
-    expect(parseSecretRef("devhub://work/anthropic-api-key")).toEqual({
-      scheme: "devhub",
-      namespace: "work",
-      name: "anthropic-api-key",
-      uri: "devhub://work/anthropic-api-key",
-    });
+    expect(parseSecretRef("devhub://work/anthropic-api-key")).toEqual(
+      ok({
+        kind: "devhub",
+        namespace: "work",
+        name: "anthropic-api-key",
+        uri: "devhub://work/anthropic-api-key",
+      }),
+    );
   });
 
   it("hands a 1Password one over as written, its parts only checked to be there", () => {
@@ -25,11 +28,13 @@ describe("a secret reference", () => {
       "op://Private/Anthropic Key/API/credential",
       "op://Work Vault/item with spaces/field",
     ])
-      expect(parseSecretRef(uri)).toEqual({
-        scheme: "op",
-        vault: uri.slice("op://".length).split("/")[0],
-        uri,
-      });
+      expect(parseSecretRef(uri)).toEqual(
+        ok({
+          kind: "op",
+          vault: uri.slice("op://".length).split("/")[0],
+          uri,
+        }),
+      );
   });
 
   it("does not say again what is no reference: it may be the key itself", () => {
@@ -52,8 +57,8 @@ describe("a secret reference", () => {
     ["op://Private/Item/fi\neld", "制御文字は書けません"],
   ])("refuses %j, saying why and both forms", (text, why) => {
     const parsed = parseSecretRef(text);
-    expect(parsed).toHaveProperty("problem");
-    const problem = (parsed as { problem: string }).problem;
+    if (parsed.kind === "ok") throw new Error(`${text} parsed`);
+    const problem = parsed.refusal;
     expect(problem).toContain(why);
     expect(problem).toContain("devhub://<名前空間>/<名前>");
     expect(problem).toContain("op://<保管庫>/<項目>/<フィールド>");
@@ -87,12 +92,12 @@ describe("a secret reference", () => {
   });
 
   it("is DevHub's own where only that is allowed", () => {
-    expect(parseDevhubRef("devhub://local/k")).toMatchObject({
-      scheme: "devhub",
-    });
-    expect(parseDevhubRef("op://Private/A/k")).toEqual({
-      problem: expect.stringContaining("1Password の参照です"),
-    });
+    expect(parseDevhubRef("devhub://local/k")).toMatchObject(
+      ok({ kind: "devhub" }),
+    );
+    expect(parseDevhubRef("op://Private/A/k")).toEqual(
+      refused(expect.stringContaining("1Password の参照です")),
+    );
   });
 
   it("has a source, as remember_until_quit lists them", () => {

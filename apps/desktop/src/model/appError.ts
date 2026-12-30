@@ -4,6 +4,7 @@
  * `failureCatalogue.ts`'s; it is made and read with `failure.ts`.
  */
 
+import type { Result } from "./result.js";
 /**
  * The buttons a failure's code offers wherever it is drawn: `open_settings`
  * opens DevHub's settings, `open_microphone_settings` System Settings at
@@ -52,50 +53,29 @@ export type AppErrorCode =
   | "file_not_found"
   /**
    * A theme `[appearance] theme` names is neither built in nor one of the
-   * file's `[themes.*]` (`main/shell/shellTheme.ts`), or Theme: Preview…
-   * could not wear the one under its cursor.
-   *
-   * Its own code because the consequence is a fallback and not a failed
-   * action: DevHub wears its own theme for that half instead. Said once per
-   * name.
+   * file's `[themes.*]` (`main/shell/shellTheme.ts`), or Theme: Preview… could
+   * not wear the one under its cursor.
    */
   | "color_theme_unavailable"
-  /** The Agent Surface has no live channel to its Agent. */
   | "agent_not_connected"
-  /** The Agent is gone: it ended, or something ended it. */
   | "agent_exited"
-  /** The Agent runtime is not answering, so no Agent can be started. */
   | "agent_runtime_unavailable"
   /** The profile cannot start this Agent the way it was asked to. */
   | "agent_profile_unavailable"
-  /** The Agent Surface asked to attach and got no answer in time. */
   | "agent_attach_timed_out"
-  /**
-   * A session DevHub was asked to go on with cannot be gone on with: a GUI
-   * Agent's CLI has not named one yet, which Claude session a terminal
-   * Agent is in cannot be told, the one a `/resume` names is not there.
-   * The detail says which (`SessionNotResumable`).
-   */
+  /** `SessionNotResumable`: the detail says which session, and why. */
   | "conversation_not_resumable"
   /**
-   * A GUI Agent's conversation will not take what it was asked, and says
-   * why: a turn is running, it is being taken back, a held message is open
-   * to change or already gone, its CLI cannot take turns back
-   * (`ConversationRefused`). Nothing is wrong; the person does something
-   * else first.
+   * `ConversationRefused`. Nothing is wrong; the person does something else
+   * first.
    */
   | "conversation_refused"
   /**
-   * A GUI Agent's conversation stopped while, or before, it was asked
-   * something: it stopped taking input, or it stopped before a rewind or a
-   * `/resume` was over (`ConversationStopped`).
+   * `ConversationStopped`: it stopped taking input, or stopped before a rewind
+   * or a `/resume` was over.
    */
   | "conversation_stopped"
-  /**
-   * What a CLI keeps of its sessions on the Workspace's machine could not be
-   * read: the machine did not answer, the CLI would not list them, or a
-   * file is not in the shape the CLI writes it in (`SessionsUnreadable`).
-   */
+  /** `SessionsUnreadable`. */
   | "sessions_unreadable"
   /**
    * The machine a Workspace is on did not answer, or answered in a way
@@ -104,9 +84,7 @@ export type AppErrorCode =
    * could not read (`PortFailure` "unavailable", and the like).
    */
   | "machine_unavailable"
-  /** The machine did not answer DevHub's command inside its bound. */
   | "machine_timed_out"
-  /** The machine ran DevHub's command and refused it. */
   | "machine_command_failed"
   /**
    * DevHub stopped connecting to the machine until the person signs in
@@ -115,23 +93,18 @@ export type AppErrorCode =
    * opens it again.
    */
   | "machine_sign_in_failed"
-  /** What was asked was cancelled before it finished. */
   | "operation_cancelled"
   /** A file or folder DevHub needs could not be read or written (`RuntimeFileError`). */
   | "file_unreadable"
-  /** GitHub did not give DevHub what it asked for (`GitHubUnavailable`). */
   | "github_unavailable"
-  /** An agent action's wording is empty, so there is nothing to send. */
   | "agent_action_empty"
-  /** A request DevHub accepted never reached an answer. */
   | "operation_timed_out"
   /**
    * A branch was going to start from the remote's default branch, and the
    * fetch that makes that current did not work.
    *
-   * Its own code because it is the one failure here with a second answer: the
-   * copy of `origin` already on disk is usable, and whether to start from
-   * something that may be days old is the person's decision, not DevHub's.
+   * Its own code because it has a second answer, the copy of `origin` already
+   * on disk (`gitCheckouts.ts` says why it is the person's).
    */
   | "git_fetch_failed"
   /**
@@ -143,11 +116,11 @@ export type AppErrorCode =
    * here: processes on a computer this one cannot currently reach.
    */
   | "workspace_sessions_left_running"
-  /** tmux ran DevHub's command and refused it. */
+  /** Closed by force, with something that could not be cleaned up. */
+  | "closed_with_leftovers"
+  /** The three of tmux: `AGENT_FAILURE_CODES`. */
   | "tmux_command_failed"
-  /** tmux did not answer DevHub's command inside its bound. */
   | "tmux_command_timed_out"
-  /** The session DevHub needs is not the session that is there. */
   | "tmux_session_conflict"
   /**
    * tmux's socket path does not fit in a socket address (`sun_path`: 104
@@ -182,29 +155,18 @@ export type AppErrorCode =
    */
   | "api_billing_switched"
   /**
-   * A chord could not put an ASCII-capable input source in place, so with an
-   * input method on, a chord's second key goes to the input method instead
-   * (`main/shell/chordInputSource.ts`).
-   *
-   * Its own code because, like the settings file, the consequence is a
-   * missing feature and not a failed action: chords still work while the
-   * input source is already ASCII-capable, and only this one thing is gone.
-   * Said once; DevHub does not try again until it is started again.
+   * A chord could not put an ASCII-capable input source in place
+   * (`main/shell/chordInputSource.ts`). What is missing then is in
+   * `docs/window-and-pages.md`.
    */
   | "input_source_unavailable"
   /**
    * A CLI's usage limits could not be read in the background
-   * (`main/shell/usageReaders.ts`): its process would not start or stopped,
-   * it refused the request, or it answered in a shape DevHub does not read.
-   *
-   * Its own code because, like the input source, the consequence is a
-   * missing reading and not a failed action: the Sidebar goes on with what
-   * GUI Agents report. Said once per run of failures; the next reading
-   * asks again.
+   * (`main/shell/usageReaders.ts`).
    */
   | "usage_unreadable"
   /**
-   * `Cmd+Q Cmd+Shift+T` could not bring back what was closed — its folder is
+   * `reopen_closed` could not bring back what was closed — its folder is
    * gone, its session cannot be resumed, its machine did not answer. The
    * detail says which and what became of the entry (`model/recentlyClosed.ts`).
    */
@@ -273,8 +235,8 @@ export interface AppError {
    * pane, the Workspace's row, the machine's condition, or the app notice —
    * and hands it to the request that was waiting only so that it is answered
    * in the same words. Whoever receives it reads it and does not raise it
-   * again: that would be a second notice for one failure. So with the person's
-   * own no (`Declined`), which they know: there is nothing to draw of it.
+   * again: that would be a second notice for one failure. So with `Declined`
+   * (`docs/page-notices.md`, "A person's own no is no notice").
    */
   readonly reported?: true;
 }
@@ -284,4 +246,4 @@ export interface AppError {
  * and the programs it names, the store of secrets): what was read last, or
  * why it could not be.
  */
-export type Readout<T> = { readonly value: T } | { readonly unread: AppError };
+export type Readout<T> = Result<T, AppError>;

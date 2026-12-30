@@ -1,15 +1,13 @@
 /**
  * Whether a pane has the keys: the one answer every page's cursor is drawn
- * from (`docs/design-language.md`, "The focused pane": other panes are not
- * dimmed, their carets are hollow).
+ * from (`docs/design-language.md`, "The focused pane").
  *
- * A pane has the keys when the window's document has the focus and that
- * focus is inside the pane's element: where a key typed now would go, not
- * where main last said it should go (`keyboard.ts`) nor which window is
- * DevHub's current one. A terminal's cursor (`control.css`) and the
- * Editor's caret (`editor/page/editorWindows.ts`, `editor.css`) both read
- * this, so the two never disagree about the same pane: filled with the
- * keys, a hollow block in the cursor's colour without them.
+ * A pane has the keys when the window's document has the focus and that focus
+ * is inside the pane's element: where a key typed now would go, not where main
+ * last said it should go (`keyboard.ts`) nor which window is DevHub's current
+ * one. A terminal's cursor (`control.css`) and the Editor's caret
+ * (`editor/page/editorWindows.ts`, `editor.css`) both read this, so the two
+ * never disagree about the same pane.
  */
 
 /** Whether `element` has the keys now. */

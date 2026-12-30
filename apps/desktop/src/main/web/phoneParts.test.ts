@@ -1,11 +1,3 @@
-/**
- * What the phone's page reaches of DevHub (`phoneParts.ts`): a call nothing
- * answers is a defect, a command with nothing to act on says so, and the
- * conversations are followed on a port of main's own to the engine. What a
- * phone may call is `webCalls.test.ts`'s, how a conversation is followed
- * `webConversations.test.ts`'s.
- */
-
 import type { WorkspacePickerEvent } from "../../ipc/workspaceOpening.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
@@ -41,7 +33,7 @@ vi.mock("../electron.js", () => ({
 
 const { answerPhone } = await import("./phoneParts.js");
 
-/** What only a phone asks, answered: what the server is given, and each call by its channel. */
+/** What the server is given, and each of the phone's own calls by its channel. */
 function answered(parts: Partial<PhoneParts> = {}) {
 	const own = new Map<string, (...given: unknown[]) => unknown>();
 	const given = answerPhone(

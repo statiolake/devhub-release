@@ -1,14 +1,10 @@
 /**
- * The ssh client itself, before any host: is it the pinned one, and is the
- * control directory clear of masters an earlier ssh made.
+ * Whether the ssh client is the pinned one, and the control directory clear of
+ * masters an earlier ssh made (`docs/remote-ssh.md`, "DevHub's own ssh").
  *
  * Both are facts about this machine, not about a host, so every `SshRuntime`
- * waits on the same answer (`SshRuntime#prepare`): the client is asked once
- * per path and version, the directory once per directory — for as long as
- * the answer is yes. A failure is never kept: the next ssh asks again (a
- * build:binaries run, an app put back, a directory made writable). A runtime
- * whose client fails these fails that operation with the reason; nothing
- * falls back to another ssh.
+ * waits on the same answer. A failure is never kept: the next ssh asks again (a
+ * build:binaries run, an app put back, a directory made writable).
  */
 
 import { type ExecResult } from "./runtime.js";
@@ -16,7 +12,7 @@ import { whyFailed } from "./machineScript.js";
 import { firstSaid } from "../../model/cutText.js";
 import { PRIVATE_FILE } from "../../model/atomicFile.js";
 import { isMissing } from "../../model/isMissing.js";
-import { endedAs } from "../../model/endedWords.js";
+import { endedAs, succeeded } from "../../model/endedWords.js";
 import { failureSaying } from "../../model/failure.js";
 import { isRecord } from "../../model/record.js";
 import { controlPathOption } from "./sshOptions.js";
@@ -41,60 +37,44 @@ import { programSaid, programWhy } from "../../model/programSaid.js";
 import { answersVersion, versionAnswer } from "../shell/toolVersion.js";
 import { PROBE_LIMITS, PROBE_TIMEOUT_MS } from "./remoteScript.js";
 
-// --- notices ------------------------------------------------------------------
-
-/** One thing the ssh client has to say to the person, of its kind. */
 export interface SshNotice {
-	/** The client itself does not run; masters an earlier ssh left would not stop; an option it was built without. */
+	/**
+	 * `client`: it does not run. `sweep`: masters an earlier ssh left would not
+	 * stop.
+	 */
 	readonly kind: "client" | "sweep" | "unsupportedOption";
-	/** Which of the kind, where there can be more: the control directory, the config's line and option. */
+	/** The control directory, or the config's line and option. */
 	readonly of?: string;
-	/** What is so; undefined: it no longer is. */
+	/** Undefined: it no longer is so. */
 	readonly text: string | undefined;
 }
 
 type NoticeListener = (notice: SshNotice) => void;
 const noticeListeners = new Listeners<NoticeListener>();
 
-/**
- * Hear what the ssh client has to say to the person. Returns the way to
- * stop.
- */
 export function onSshNotice(listener: NoticeListener): () => void {
 	return noticeListeners.add(listener);
 }
 
-/** Say one, to whoever listens (`appController`'s notices). */
 export function sshNotice(notice: SshNotice): void {
 	noticeListeners.tellAll((error) => {
 		console.error("[devhub] ssh: a notice listener threw", failureStack(error));
 	}, notice);
 }
 
-/** Say what is wrong, on the log too. */
 function sshTrouble(notice: SshNotice & { readonly text: string }): void {
 	console.error(`[devhub] ssh: ${notice.text}`);
 	sshNotice(notice);
 }
 
-// --- a build anomaly ------------------------------------------------------------
-
-/**
- * ssh's own line for an option it was built without (`readconf.c`,
- * `oUnsupported`): `<file> line N: Unsupported option "x"`.
- */
+/** As ssh says it (`readconf.c`, `oUnsupported`). */
 const UNSUPPORTED_OPTION = /^(.+ line \d+): Unsupported option "([^"]+)"$/u;
 
 const unsupportedSaid = new Set<string>();
 
 /**
- * An option the person's (or the system's) ssh config sets that DevHub's ssh
- * was built without. DevHub's build carries every option a desktop's own
- * config sets — GSSAPI included, from the OS (`scripts/build_openssh.py`) —
- * so one here is a fault in that build, not in the config: said as an error,
- * once per `file line N: option` in this run, whichever host's `-G` showed it,
- * and never taken out of ssh's stderr (docs/remote-ssh.md, "DevHub's own
- * ssh"). Returns what it said.
+ * A fault in DevHub's build, not in the config (`docs/remote-ssh.md`, "DevHub's
+ * own ssh"), whichever host's `-G` showed it. Returns what it said.
  */
 export function sayUnsupportedOptions(stderr: string): string[] {
 	const said: string[] = [];
@@ -115,21 +95,14 @@ export function sayUnsupportedOptions(stderr: string): string[] {
 	return said;
 }
 
-// --- the client ---------------------------------------------------------------
-
-/** Per client's path, per version it is to be: whether it is. */
+/** By the client's path, then by the version it is to be. */
 const clients = new Map<string, Map<string, Promise<void>>>();
 
 /**
- * The client at `path` is there, can be named in a jump's command, starts,
- * and is OpenSSH `version`. A yes is kept per path and version for this run;
- * a refusal is not, so the next ssh asks again, and so is a client whose
- * spawn later fails (`sshClientGone`).
+ * A yes is kept for this run, until a spawn of it fails (`sshClientGone`).
  *
- * Integrity is the build's (sha256 pins) and the signature's (macOS kills a
- * binary whose signature does not match, which arrives here as "did not
- * start"); this is the check that the file at the path is the program it
- * was meant to be, at the first use.
+ * Integrity is the build's (sha256 pins) and the signature's; this is the check
+ * that the file at the path is the program it was meant to be.
  */
 export function sshClientReady(
 	path: string,
@@ -143,7 +116,6 @@ export function sshClientReady(
 		const asked = checkClient(path, version, env);
 		ready = asked;
 		checked.set(version, asked);
-		// Only a yes is kept: a refusal is asked again by the next ssh.
 		asked.catch(() => {
 			if (checked.get(version) === asked) checked.delete(version);
 		});
@@ -152,22 +124,23 @@ export function sshClientReady(
 }
 
 /**
- * The client at `path` could not be started at all: it is gone (or no longer
- * executable) since it was checked. Forgets the check, so the next ssh asks
- * again, and is told what a build without one is told.
+ * It is gone, or no longer executable, since it was checked: the next ssh asks
+ * again.
  */
 export function sshClientGone(path: string): NamedFailure {
 	clients.delete(path);
-	const reason = bundledSshMissing(path);
+	return clientUnusable(bundledSshMissing(path));
+}
+
+function clientUnusable(reason: string): NamedFailure {
 	sshTrouble({ kind: "client", text: reason });
 	return failureSaying("workspace_unavailable", reason);
 }
 
 /**
- * Whether a failure of running the client is the client not starting: the
- * spawn's own `ENOENT` or `EACCES` (`runBounded` says `unavailable`, which
- * for any other program means "not there on that machine" — here it is
- * DevHub's own ssh, on this one).
+ * The spawn's own `ENOENT` or `EACCES`. `runBounded` says `unavailable`, which
+ * for any other program means "not there on that machine"; here it is DevHub's
+ * own ssh, on this one.
  */
 export function isClientSpawnFailure(failure: unknown): boolean {
 	if (!(failure instanceof PortFailure) || failure.code !== "unavailable") {
@@ -181,7 +154,7 @@ export function isClientSpawnFailure(failure: unknown): boolean {
 	return noProgram(code);
 }
 
-/** For tests: ask every client again. */
+/** For tests. */
 export function forgetSshClients(): void {
 	clients.clear();
 	directories.clear();
@@ -194,8 +167,7 @@ async function checkClient(
 	env: Readonly<Record<string, string | undefined>>,
 ): Promise<void> {
 	const refuse = (reason: string): never => {
-		sshTrouble({ kind: "client", text: reason });
-		throw failureSaying("workspace_unavailable", reason);
+		throw clientUnusable(reason);
 	};
 	if (version === "") {
 		refuse(
@@ -221,9 +193,9 @@ async function checkClient(
 		return notStarted(failure.message);
 	});
 	const said = ran.stderr.toString("utf8");
-	if (ran.code !== 0) {
-		// A wrong architecture, a signal (a signature macOS refused kills it):
-		// the program did not run as one.
+	if (!succeeded(ran)) {
+		// A wrong architecture, or a signal: macOS kills a binary whose signature it
+		// refuses.
 		const why = programWhy(said);
 		notStarted(`${endedAs(ran)}${why === "" ? "" : `: ${why}`}`);
 	}
@@ -236,16 +208,9 @@ async function checkClient(
 	sshNotice({ kind: "client", text: undefined });
 }
 
-// --- the control directory -------------------------------------------------------
-
-/** The stamp: which ssh makes the masters in a control directory. */
 export const CONTROL_STAMP = ".openssh";
 
-/**
- * What the stamp says for a client: its OpenSSH version and which build of it
- * this is (`bundledSshBuild`, its key in DevHub's tools), since one OpenSSH
- * can be built again with other options.
- */
+/** `build`: `bundledSshBuild`'s. */
 export function controlStamp(version: string, build: string): string {
 	const { says } = versionAnswer("openssh", version);
 	return build === "" ? says : `${says} tools-${build}`;
@@ -254,35 +219,12 @@ export function controlStamp(version: string, build: string): string {
 const directories = new Map<string, Promise<readonly string[]>>();
 
 /**
- * Masters an earlier ssh made in `directory`, stopped — once per directory,
- * before any master is opened there (`docs/remote-ssh.md`, "DevHub's own
- * ssh").
+ * Once per directory, before any master is opened there (`docs/remote-ssh.md`,
+ * "DevHub's own ssh"). Resolves with those that would not stop, each with why.
  *
- * A master outlives the app (`ControlPersist`), and the one an earlier ssh
- * made — the system's, before DevHub carried its own; an earlier build,
- * after an update — would otherwise be adopted by `ControlMaster=auto` and
- * carry every byte through that ssh, or be orphaned under a `%C` that now
- * expands differently and hold its `-L` ports. So the stamp
- * `<directory>/.openssh` says which build made the masters there
- * (`controlStamp`), and when it is missing or another, every socket in the
- * directory is asked to stop:
- *
- * - `-O stop`, not `-O exit`: the master stops listening (and unlinks its
- *   socket), so nothing new is adopted, and every session open on it runs on
- *   until it ends — then the master goes, and its forwards with it. A
- *   person's live session is never cut; a port held by one is held until it
- *   ends, and the forward that wanted it says so.
- * - `-F none`: the person's config is not read, so an option DevHub's ssh
- *   rejects (`UseKeychain` with no `IgnoreUnknown`) cannot stop the stop; the
- *   socket is named, and nothing else is needed.
- * - a socket that does not answer is a dead file, and is removed;
- * - a socket that answers and refuses, or does not answer in time, is said
- *   (the returned reasons, logged and on a notice), the stamp is not
- *   written, and nothing is kept: the next ssh asks again.
- *
- * The sweep itself failing — the directory unreadable, the stamp unwritable,
- * the client gone — rejects with the reason, said the same way, and is not
- * kept: the next ssh sweeps again.
+ * One left running would be adopted by `ControlMaster=auto` and carry every
+ * byte through the ssh that made it, or be orphaned under a `%C` that now
+ * expands differently and hold its `-L` ports.
  */
 export function controlDirectorySwept(
 	directory: string,
@@ -295,8 +237,6 @@ export function controlDirectorySwept(
 		const asked = sweep(directory, sshPath, stamp, env);
 		swept = asked;
 		directories.set(directory, asked);
-		// Only a clean sweep is kept: a master that refused or did not answer
-		// in time is asked again at the next ssh, as is a sweep that failed.
 		const forget = (): void => {
 			if (directories.get(directory) === asked) directories.delete(directory);
 		};
@@ -307,7 +247,6 @@ export function controlDirectorySwept(
 	return swept;
 }
 
-/** The argv that asks the master at `socket` to stop. */
 export function stopMasterArgv(socket: string): string[] {
 	return ["-F", "none", "-o", controlPathOption(socket), "-O", "stop", "_"];
 }
@@ -331,7 +270,7 @@ async function sweep(
 	}
 }
 
-/** The client could not be started during the sweep: said as such, not as the sweep's. */
+/** Said as such, not as the sweep's. */
 class ClientGone extends Error {
 	constructor(readonly said: NamedFailure) {
 		super(said.message);
@@ -370,12 +309,10 @@ async function sweepOnce(
 			if (isClientSpawnFailure(failure)) {
 				throw new ClientGone(sshClientGone(sshPath));
 			}
-			// A master that did not answer in time, or an ssh that failed some
-			// other way: said, and asked again next start.
 			refused.push(`${socket}: ${failureText(failure)}`);
 			continue;
 		}
-		if (result.code === 0) {
+		if (succeeded(result)) {
 			console.info(
 				`[devhub] ssh: stopped the master at ${socket}, made by ` +
 					`${made ?? "an ssh before DevHub carried its own"}; its open ` +

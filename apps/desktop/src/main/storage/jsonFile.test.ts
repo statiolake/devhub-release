@@ -1,3 +1,4 @@
+import { thrownBy } from "../../model/failure.testKit.js";
 import { hushed } from "../../model/console.testKit.js";
 import { FileUnopened, unopenedFile, unwrittenFile } from "./fileSaid.js";
 import {
@@ -95,8 +96,6 @@ describe("a small JSON file of DevHub's own", () => {
 			expect.stringMatching(/periods\.json does not read: .*JSON/u),
 			`[devhub] ${path} does not read: it is not a list`,
 		]);
-		// Never over the one an earlier read set aside: that is the only copy
-		// of what the file held then.
 		expect(shaped.refused?.detail).toContain(`${path}.corrupt.1 に移し、`);
 		expect(readFileSync(`${path}.corrupt`, "utf8")).toBe("{ half");
 		expect(readFileSync(`${path}.corrupt.1`, "utf8")).toBe('{"a":1}');
@@ -105,17 +104,11 @@ describe("a small JSON file of DevHub's own", () => {
 	it("throws what is not the file's own failure, rather than starting empty", () => {
 		const folder = makeTempDir("devhub-json-");
 		// A folder where the file should be: not a document that does not read.
-		// It is said whole: which one, why, and what to do.
-		const thrown = (() => {
-			try {
-				readJsonFile(folder, list, "x");
-			} catch (error: unknown) {
-				return error;
-			}
-			return undefined;
-		})();
-		expect(thrown).toBeInstanceOf(FileUnopened);
-		const { shown, message } = thrown as FileUnopened;
+		const thrown = thrownBy(
+			() => readJsonFile(folder, list, "x"),
+			FileUnopened,
+		)!;
+		const { shown, message } = thrown;
 		expect(shown).toContain(
 			`DevHub の記録 ${basename(folder)} を開けませんでした（フォルダです）。`,
 		);

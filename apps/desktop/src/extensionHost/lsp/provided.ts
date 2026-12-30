@@ -1,7 +1,7 @@
 /**
- * What one server provides: what its `initialize` said, and what it
- * registered since (`client/registerCapability`), without what its settings
- * switch off (`disable`).
+ * What one server provides: what its `initialize` said, and what it registered
+ * since (`client/registerCapability`), without what its settings switch off
+ * (`disable`).
  */
 
 import type { LspClientFeature } from "../../model/languageServerTable.js";
@@ -22,11 +22,10 @@ import {
 import { semanticProviderOf, type SemanticProvider } from "./semanticTokens.js";
 
 export class Provided {
-  /** What its `disable` switches off: never provided, so never asked. */
   readonly disabled: ReadonlySet<Feature>;
   #static = new Set<Feature>();
   readonly #registered = new Map<string, readonly Feature[]>();
-  /** Trigger characters, from `initialize` and per registration id. */
+  /** From `initialize`, and by registration id. */
   #staticTriggers: LspTriggers = {};
   readonly #registeredTriggers = new Map<string, LspTriggers>();
   /** The semantic tokens provider, from `initialize` and per registration id (the last one wins). */
@@ -44,7 +43,6 @@ export class Provided {
     return [...all].filter((feature) => !this.disabled.has(feature));
   }
 
-  /** Its trigger characters, by feature. */
   triggers(): LspTriggers {
     const all: Partial<Record<TriggeredFeature, string[]>> = {};
     for (const one of [
@@ -62,14 +60,12 @@ export class Provided {
     return all;
   }
 
-  /** Its semantic tokens provider: the last registration's, else `initialize`'s. */
   semantic(): SemanticProvider | undefined {
     return (
       [...this.#registeredSemantic.values()].at(-1) ?? this.#staticSemantic
     );
   }
 
-  /** `initialize`'s answer. */
   initialized(capabilities: unknown): void {
     this.#static = featuresOf(capabilities);
     this.#staticTriggers = triggersOf(capabilities);
@@ -96,7 +92,6 @@ export class Provided {
     this.#registeredSemantic.delete(id);
   }
 
-  /** Its process ended: what it registered goes with it. */
   ended(): void {
     this.#registered.clear();
     this.#registeredTriggers.clear();

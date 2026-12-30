@@ -1,10 +1,7 @@
-/*
- * The Editor page (`docs/editor.md` "The page", "The view: Monaco"), one sheet
- * per part, in the order they rule. The colours are the theme's
- * (`model/themes/monacoTheme.ts`), set as custom properties on the root by the
- * page; DevHub's own tokens (`tokens.css`) give the arrow pointer and the
- * type.
- */
+/* The Editor page (`docs/editor.md` "The page"), one sheet per part, in the
+   order they rule. The colours are the theme's
+   (`model/themes/monacoTheme.ts`), set as custom properties on the root by
+   the page. */
 @import "./page.css";
 @import "./commandLine.css";
 @import "./question.css";

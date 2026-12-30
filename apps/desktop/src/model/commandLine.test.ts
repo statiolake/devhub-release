@@ -134,7 +134,6 @@ const refused = (line: string) => {
   return r;
 };
 
-/** What each argument is follows from its declared type alone. */
 const NOTE: CommandDeclaration = {
   name: "note",
   title: "Note",
@@ -299,7 +298,6 @@ describe("resolution against the signatures", () => {
   });
 
   it("refuses a flag given twice, saying why, but one declared many", () => {
-    // Neither value is dropped for the other: nothing says which is meant.
     expect(
       readLine(TABLE, "workspace.open x --depth 1 --depth=2"),
     ).toMatchObject({

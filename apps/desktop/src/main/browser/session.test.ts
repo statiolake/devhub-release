@@ -1,5 +1,3 @@
-/** The profile, its downloads, and the address the person types. */
-
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, basename } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -41,6 +39,7 @@ describe("the profile and the address", () => {
 	it("reads what the person typed as an address, with no search engine to send words to", () => {
 		expect(personUrl("example.com/a")).toBe("https://example.com/a");
 		expect(personUrl("localhost:3000")).toBe("http://localhost:3000");
+		expect(personUrl("app.localhost:3000")).toBe("http://app.localhost:3000");
 		expect(personUrl("https://x.test")).toBe("https://x.test");
 		expect(personUrl("how to sign in")).toBeUndefined();
 		expect(personUrl("  ")).toBeUndefined();
@@ -65,7 +64,7 @@ describe("the profile and the address", () => {
 		expect(uniquePath(directory, "link.txt")).toBe(
 			join(directory, "link (2).txt"),
 		);
-		// A name no disk takes whole keeps its extension, twice over.
+		// More bytes than a disk takes, twice.
 		const long = uniquePath(directory, `${"報告書".repeat(60)}.pdf`);
 		expect(long).toMatch(/報\.pdf$|告\.pdf$|書\.pdf$/u);
 		writeFileSync(long, "");
@@ -136,6 +135,20 @@ describe("a download, allowed by the person first", () => {
 		};
 	}
 
+	/** Asked about a download, and answering the last one. */
+	function thePerson() {
+		let settle: (yes: boolean) => void = () => undefined;
+		return {
+			asked: () =>
+				new Promise<boolean>((resolve) => {
+					settle = resolve;
+				}),
+			answer: (yes: boolean) => {
+				settle(yes);
+			},
+		};
+	}
+
 	it("goes on at once for a site allowed for good, its path set before anything else", () => {
 		const { folder, item, started } = downloadOf(() => true);
 		expect(item.setSavePath).toHaveBeenCalledWith(join(folder, "report.pdf"));
@@ -158,7 +171,7 @@ describe("a download, allowed by the person first", () => {
 		expect(asked.started.mock.calls[0]?.[2]).toBe(
 			join(folder, "report (3).pdf"),
 		);
-		// One that came to nothing gives its name back.
+		// One that came to nothing.
 		first.end("cancelled");
 		await Promise.resolve();
 		const next = downloadOf(() => true, folder);
@@ -176,14 +189,8 @@ describe("a download, allowed by the person first", () => {
 	});
 
 	it("waits paused for the person's answer: resumed on a yes, cancelled on a no", async () => {
-		let answer!: (yes: boolean) => void;
-		const asked = () =>
-			new Promise<boolean>((resolve) => {
-				answer = resolve;
-			});
+		const { asked, answer } = thePerson();
 		const yes = downloadOf(asked);
-		// The path is set even while asking: Chromium shows its own dialog
-		// for a download left without one.
 		expect(yes.item.setSavePath).toHaveBeenCalled();
 		expect(yes.item.pause).toHaveBeenCalled();
 		expect(yes.started.mock.calls[0]?.[4]).toBe(true);
@@ -201,16 +208,12 @@ describe("a download, allowed by the person first", () => {
 		);
 	});
 
-	/** Where the download the person is asked about is kept meanwhile. */
+	/** Where the download is meanwhile. */
 	const keptAt = (one: ReturnType<typeof downloadOf>): string =>
 		one.item.setSavePath.mock.calls[0]![0] as string;
 
 	it("has no name of the page's until the person says yes, whichever ends first", async () => {
-		let answer!: (yes: boolean) => void;
-		const asked = () =>
-			new Promise<boolean>((resolve) => {
-				answer = resolve;
-			});
+		const { asked, answer } = thePerson();
 		for (const endsFirst of [true, false]) {
 			const one = downloadOf(asked);
 			const named = join(one.folder, "report.pdf");
@@ -243,11 +246,7 @@ describe("a download, allowed by the person first", () => {
 	});
 
 	it("leaves nothing behind on a no that comes after it was saved, and resumes nothing ended", async () => {
-		let answer!: (yes: boolean) => void;
-		const asked = () =>
-			new Promise<boolean>((resolve) => {
-				answer = resolve;
-			});
+		const { asked, answer } = thePerson();
 		const no = downloadOf(asked);
 		const saved = keptAt(no);
 		writeFileSync(saved, "bytes");

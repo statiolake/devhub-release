@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { machineFile } from "../../../model/workspaceFile";
 import { currentWindow, type Session } from "../../session/model";
 import { openPath } from "../../session/open";
-import { oneWindow } from "../../core/tree.testKit";
+import { oneWindow, splitWords } from "../../core/tree.testKit";
 import type { FoundItem } from "./model";
 import { bufferItems, openIn, openItem } from "./pickers";
 
@@ -13,7 +13,7 @@ describe("the Editor's candidates", () => {
   it("opens with Command in a split to the right, with Command and Shift in one below", () => {
     expect(openIn({ split: false, alternate: false })).toBe("window");
     expect(openIn({ split: false, alternate: true })).toBe("right");
-    expect(openIn({ split: true, alternate: false })).toBe("below");
+    expect(openIn({ split: true, alternate: false })).toBe("down");
   });
 });
 
@@ -47,20 +47,10 @@ describe("opening an item", () => {
     // The tree makes the new place's window on the file's buffer.
     const buffer = [...split.session.buffers.values()].find(
       (one) => one.file?.path === "/work/src/x.ts",
-    )?.number;
+    )!.number;
     expect(split.effects).toContainEqual({
       type: "pane",
-      words: [
-        "split",
-        "right",
-        "--of",
-        "editor:1",
-        "--kind",
-        "editor",
-        "--buffer",
-        String(buffer),
-        "--focus",
-      ],
+      words: splitWords("right", buffer),
     });
   });
 

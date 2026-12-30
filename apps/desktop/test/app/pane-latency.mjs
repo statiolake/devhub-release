@@ -1,34 +1,15 @@
-// A pane key's way to the screen, end to end (`docs/pane-motion.md`, "The
-// card first"): DevHub from this checkout on the harness profile
-// (`test/harness/app.mjs`), a Workspace's terminal, and the prefix keys typed
-// as X input. For each of a split, a new tab, a move of the keyboard, a zoom
-// and a close: the time from the key going down to the first frame in which
-// the layout is another one — a pane's place or clip, a card, the tab strip,
-// where the keyboard is. And a character typed 80 ms after the key that
-// splits is the new pane's, on its screen once its shell is up.
+// A key's way to the screen, end to end (`docs/pane-motion.md`, "The card first"), typed as X
+// input: from the key going down to the first frame in which the layout is another one, or what it
+// opens is there (`docs/design-language.md`, section 11).
 //
-// And what opens over the panes or beside them, by the same clock: a picker,
-// a dialog, the command line, the Sidebar folded and unfolded, the file tree
-// made from the picker and closed (`docs/design-language.md`, section 11: the motion
-// begins on the frame after the input).
+// The bounds are two frames for what only changes the tree, and one reading of the terminals more
+// for a close (which asks what runs in front first). Measured on 4 CPUs under Xvfb from the key's
+// own event, medians of 10: 8-17 ms and 40-44 ms.
 //
-// The bounds are two frames for what only changes the tree, and one reading
-// of the terminals more for a close (which asks what runs in front first).
-// Measured on 4 CPUs under Xvfb from the key's own event, medians of 10:
-// 8-17 ms and 40-44 ms.
-// Before the card came first a split waited for a reading and the PTY (83
-// ms, worst 137), a move of the keyboard for a reading (45 ms), a close for
-// three readings and the PTY's end (147 ms, worst 257), and the character
-// went to the pane the keys were typed in.
-//
-// A picker, a dialog and the Sidebar are main's answer (1-7 ms after the
-// key) and the document's commits of it: first change 9-21 ms after the key
-// on the same machine, its frame 15-29 ms. The command line and the file
-// tree make an editor in the document before anything of them is drawn
-// (first change 27-34 ms, frame 31-51 ms). The file tree's going was 59 ms
-// (worst 102) while its close listed the terminals first; it is 17 ms.
-//
-//   ../../scripts/with-xvfb.sh node test/app/pane-latency.mjs     (after the app's build; Linux: xdotool)
+// A picker, a dialog and the Sidebar are main's answer (1-7 ms after the key) and the document's
+// commits of it: first change 9-21 ms after the key on the same machine, its frame 15-29 ms. The
+// command line and the file tree make an editor in the document before anything of them is drawn
+// (first change 27-34 ms, frame 31-51 ms). The file tree leaves the screen in 17 ms.
 import { SAMPLED_BOX, laidOut } from "../harness/onScreen.mjs";
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
@@ -40,16 +21,14 @@ import { terminalOrigin } from "../harness/app.mjs";
 import { firstTerminal, newRun, xdotool } from "../harness/drive.mjs";
 import { median } from "../../src/model/median.ts";
 
-const run = await newRun("dh-panelat-");
+const run = await newRun();
 const { root, paths } = run;
-/** Rounds: each key is measured once a round, and its median bounded. */
 const ROUNDS = 8;
 /**
  * A key that only changes the tree: the frame it lands in and the next,
  * and xdotool's own start (the time is read before it; 3-8 ms).
  */
 const TREE_BOUND_MS = 40;
-/** A close: one reading of the terminals (a tmux started), then the tree. */
 const CLOSE_BOUND_MS = 90;
 /**
  * What opens from main's answer alone (a picker, a dialog, the Sidebar's
@@ -60,27 +39,19 @@ const OPEN_BOUND_MS = 60;
 /** What makes an editor in the document first (the command line, the file tree). */
 const EDITOR_BOUND_MS = 90;
 /**
- * A split's terminal, from the key to its first picture, over what tmux
- * itself takes from `split-window` to the new pane's first byte with the
- * same shell and home (measured here each run; 14 ms on 4 CPUs). DevHub
- * took 300 ms over it while the view listed the terminals again for a
- * pane the layout had just made, 160 ms while the PTY's making was six
- * tmux clients and every kind's pages were read for the folder first, and
- * takes 90 ms over it on a quiet machine now (99 and 103 ms against 12):
- * the origin's kind read, two tmux clients, the view and its frame. The
- * bound is that with the stage's own load on it (190 ms over at a load of
- * 7 on 4 CPUs).
+ * A split's terminal, from the key to its first picture, over what tmux itself
+ * takes from `split-window` to the new pane's first byte with the same shell
+ * and home (measured here each run; 14 ms on 4 CPUs). DevHub takes 90 ms over
+ * it on a quiet machine (99 and 103 ms against 12): the origin's kind read, two
+ * tmux clients, the view and its frame. The bound is that with the stage's own
+ * load on it (190 ms over at a load of 7 on 4 CPUs).
  */
 const PICTURE_OVER_TMUX_MS = 250;
-/** A fast typist's next key after the one that splits. */
 const TYPED_AFTER_MS = 80;
 
 const app = await run.start();
 const now = () => performance.timeOrigin + performance.now();
 
-// Installed in the page: each frame, what the layout looks like (every
-// pane's page with its place and clip, every card, the tabs, where the
-// keyboard is), and each key the page was given with the pane it went to.
 // Times are the wall clock's, as this process reads it.
 const SAMPLER = `(() => {
   const m = (window.__paneLatency = { frames: [], keys: [] });
@@ -115,14 +86,13 @@ const SAMPLER = `(() => {
 
 const said = (values) =>
   `median ${String(Math.round(median(values)))} ms, each ${JSON.stringify(values.map(Math.round))}`;
-/** The machine, for a failure's report: a bound is a quiet machine's. */
+/** For a failure's report: a bound is a quiet machine's. */
 const machine = () =>
   `${String(cpus().length)} CPUs, load ${readFileSync("/proc/loadavg", "utf8").trim().split(" ").slice(0, 3).join(" ")}`;
 
 /**
- * tmux alone, on a server of its own: `split-window` to the first byte the
- * new pane's shell writes, the median of 9. Nothing when there is no tmux
- * to ask.
+ * On a server of its own: `split-window` to the first byte the new pane's shell
+ * writes, the median of 9. Nothing when there is no tmux to ask.
  */
 async function tmuxFloor(home) {
   const tmux = spawn(
@@ -191,10 +161,9 @@ try {
   await sleep(300);
 
   /**
-   * `<D-q>` then `key` (`key` alone with `prefix` false), and what
-   * followed: the time from the key going down to the first frame that
-   * looks another way (or, with `shows`, the first that has that drawn),
-   * and the panes of the frame before.
+   * `<D-q>` then `key` (`key` alone with `prefix` false), and what followed:
+   * the time to the first frame that looks another way (or, with `shows`, the
+   * first that has that drawn), and the panes of the frame before.
    */
   const press = async (key, then, shows, prefix = true) => {
     if (prefix) xdotool("key", "super+q");
@@ -222,8 +191,10 @@ try {
       await sleep(50);
     }
   };
-  /** A pane's id, from its page's region key. */
-  const paneOf = (regionKey) => regionKey.split(":").at(-1);
+  const paneOf = (regionKey) =>
+    page.evaluate(
+      `document.querySelector('[data-region-key="${regionKey}"] .pane-page').dataset.pane`,
+    );
   const capture = (pane) =>
     execFileSync(
       app.cliPath,
@@ -255,7 +226,6 @@ try {
   const typed = [];
   const prompt = [];
   for (let round = 0; round < ROUNDS; round += 1) {
-    // A split, and a character typed after it as a person would.
     await page.evaluate("window.__paneLatency.keys.length = 0");
     const split = await press("shift+v", async (down) => {
       await sleep(Math.max(0, TYPED_AFTER_MS - (now() - down)));
@@ -274,12 +244,12 @@ try {
       state.made,
       `the split made no pane: ${JSON.stringify({ split, state })}`,
     );
-    // Where it went, and that it got there: on the new pane's screen.
-    // Once its shell has it: a shell still starting has not drawn its
-    // prompt yet, on a machine that is busy.
+    // That it got there: on the new pane's screen, once its shell has it. A
+    // shell still starting has not drawn its prompt yet, on a machine that is
+    // busy.
     let screen = "";
     for (let tries = 0; tries < 8; tries += 1) {
-      screen = capture(paneOf(state.made));
+      screen = capture(await paneOf(state.made));
       if (/[#$] a\s*$/u.test(screen.trimEnd())) break;
       await sleep(500);
     }
@@ -306,7 +276,6 @@ try {
     await sleep(800);
     took.close.push((await press("x")).ms);
     await sleep(800);
-    // What opens over the panes, each closed again by its own key.
     took.picker.push((await press("g")).ms);
     await sleep(500);
     xdotool("key", "Escape");
@@ -323,14 +292,12 @@ try {
     await sleep(600);
     xdotool("key", "ctrl+c");
     await sleep(500);
-    // And beside them.
     took.fold.push((await press("b")).ms);
     await sleep(700);
     took.unfold.push((await press("b")).ms);
     await sleep(700);
-    // The file tree, made as any page: the new-page picker asked for on
-    // the command line, its row chosen, timed from that Return; then
-    // closed as any pane (`<D-q>x`) from the tree, which has the keys.
+    // Made as any page: the new-page picker asked for on the command line, its
+    // row chosen, timed from that Return.
     await press("colon", undefined, "commandLine");
     await sleep(300);
     xdotool("type", "--delay", "0", "pane split left --choose --focus");
@@ -344,9 +311,9 @@ try {
     await sleep(800);
   }
 
-  // Two splits and a character with nothing between them: the second
-  // split is the first's pane's, and the character the second's. Each key
-  // waits for the placements before it (`main/shell/heldKeys.ts`).
+  // With nothing between them, each key waits for the placements before it
+  // (`main/shell/heldKeys.ts`): the second split is the first's pane's, and the
+  // character the second's.
   const burst = [];
   for (let round = 0; round < 4; round += 1) {
     await page.evaluate("window.__paneLatency.keys.length = 0");
@@ -373,14 +340,13 @@ try {
     })()`);
     let screens = [];
     for (let tries = 0; tries < 8; tries += 1) {
-      screens = state.made.map((one) => capture(paneOf(one)).trimEnd());
+      const made = await Promise.all(state.made.map(paneOf));
+      screens = made.map((one) => capture(one).trimEnd());
       if (screens.some((screen) => /[#$] x$/u.test(screen))) break;
       await sleep(500);
     }
     burst.push({
       panes: state.made.length,
-      // The character went to the pane that has the keyboard, a new one,
-      // and is on that pane's screen and no other's.
       pane: state.made.includes(state.key) && state.key === state.keyboard,
       screen:
         screens.filter((screen) => /[#$] x$/u.test(screen)).length === 1 &&

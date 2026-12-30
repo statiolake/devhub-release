@@ -128,4 +128,12 @@ describe("per-host grants", () => {
     expect(on("terminal", { kind: "local" })).toBe("undeclared");
     expect(on("clipboard.read", { kind: "local" }, [])).toBe("unapproved");
   });
+
+  it("has a capability of this machine's alone nowhere else, whatever is approved and granted", () => {
+    const grants = new Map([["build-box", ["page"] as const]]);
+    const on = (place: PartPlace) =>
+      accessOf("ui", manifest.parts.ui, ["page"], "page", place, grants);
+    expect(on({ kind: "local" })).toBe("granted");
+    expect(on({ kind: "remote", hostKey: "build-box" })).toBe("notThere");
+  });
 });

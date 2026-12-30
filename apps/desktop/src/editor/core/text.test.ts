@@ -1,8 +1,3 @@
-/**
- * The text helpers (`text.ts`): graphemes, script classes and the words they
- * make, cells, and the text work of a few commands.
- */
-
 import { graphemes } from "../../model/graphemes";
 import { describe, expect, it } from "vitest";
 import {
@@ -30,7 +25,6 @@ const indices = (text: string) =>
 const classes = (line: string) =>
   indices(line).map((i) => scriptClassAt(line, i));
 
-/** The words of `line` for `w`: runs of one non-blank class. */
 function words(line: string): string[] {
   const out: string[] = [];
   let start = -1;

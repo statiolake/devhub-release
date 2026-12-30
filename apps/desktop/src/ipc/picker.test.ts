@@ -1,8 +1,3 @@
-/*
- * What the picker's document asks for is checked where it is declared
- * (`picker.ts`): what is not that is refused before main reads it.
- */
-
 import { describe, expect, it } from "vitest";
 import { PICKER_CALLS } from "./picker.js";
 

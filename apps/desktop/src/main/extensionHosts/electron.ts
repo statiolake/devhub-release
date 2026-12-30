@@ -1,8 +1,5 @@
 /**
- * The extension hosts in Electron (`hosts.ts` is the supervisor): the UI
- * host as a utility process, the mesh's ports as `MessageChannelMain`s, the
- * Editors' and page hosts' ends and states sent to their instances, their
- * requests, and where the host program is on each place.
+ * The extension hosts in Electron (`hosts.ts` is the supervisor).
  */
 
 import type { PortPair } from "../../ipc/eventPort.js";
@@ -34,15 +31,12 @@ import {
 import type { ExtensionHosts, PageEnds, UiHostProcess } from "./hosts.js";
 import { keptUnlessFailed } from "../../model/keptUnlessFailed.js";
 
-/** The app's build of the host program. */
 export const HOST_DIRECTORY = builtPath("extensionHost");
 
-/** A pair of ports, Electron's. */
 export function electronChannel(): PortPair {
 	return new electron.MessageChannelMain();
 }
 
-/** The UI host: the host program as a utility process, `--ui`. */
 export function electronUiHost(): UiHostProcess {
 	const child = electron.utilityProcess.fork(
 		hostProgram(HOST_DIRECTORY),
@@ -77,8 +71,8 @@ export function electronUiHost(): UiHostProcess {
 }
 
 /**
- * An Editor's (or a page host's) ends, sent to its instance while it lives,
- * and the hosts' states, on `said`, its own family's push.
+ * An Editor's (or a page host's) ends, sent to its instance while it lives, and
+ * the hosts' states, on `said`.
  */
 function endsOf(
 	instance: RegionInstance,
@@ -98,7 +92,6 @@ function endsOf(
 	};
 }
 
-/** Each instance's ends, made at its first asking and let go of (`detach`) when it ends. */
 function endsWhileThere(
 	said: Pushed<ExtensionHostStateWire>,
 	detach: (workspace: WorkspaceId, ends: PageEnds) => void,
@@ -119,7 +112,6 @@ function endsWhileThere(
 
 let appScript: Promise<HostScript> | undefined;
 
-/** The app's host program, read once: what every host runs and is held to. */
 export function appHostScript(): Promise<HostScript> {
 	appScript ??= readHostScript(HOST_DIRECTORY);
 	return appScript;
@@ -146,21 +138,15 @@ export function hostProgramOn(
 	};
 }
 
-/**
- * Answer the Editors and the page hosts about their extension hosts, each
- * by its instance (`regionInstances.ts`); an instance that ends ends its
- * hosts.
- */
 export function installExtensionHostIpc(
 	hosts: ExtensionHosts,
 	ipc: PageAnswers,
 	instance: (id: unknown, kind: RegionKind) => RegionInstance,
 ): void {
-	// A page host's port to the UI host, for its extension tabs.
-	const side = endsWhileThere(
+	const pageHost = endsWhileThere(
 		PAGE_HOST_HOST_CALLS.onExtensionHostState,
 		(workspace, ends) => {
-			hosts.detachSide(workspace, ends);
+			hosts.detachPageHost(workspace, ends);
 		},
 	);
 	answerCalls(
@@ -168,7 +154,7 @@ export function installExtensionHostIpc(
 		PAGE_HOST_HOST_CALLS,
 		{
 			startPageHostPages: (region) => {
-				hosts.attachSide(region.workspaceId, side(region));
+				hosts.attachPageHost(region.workspaceId, pageHost(region));
 			},
 		},
 		instance,

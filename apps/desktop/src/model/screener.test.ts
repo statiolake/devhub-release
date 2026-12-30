@@ -1,20 +1,24 @@
-import { taskId } from "./orchestrationIds.js";
+import { aTaskNumber } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   SCREENER_CRITERIA,
   SCREENER_ORDER,
   SEND_BACK_ASKS,
   SUBJECT_IDENTIFIED,
+  OPTIONS_ARE_BUTTONS,
+  STEPLESS_CRITERION,
 } from "./ruleCards.js";
 import { screenerPrompt, screenerReplyOf } from "./screener.js";
 import { cardFactsLine, stepFactsLine } from "./escalationBrief.js";
-import { STEPLESS_CRITERION } from "./ruleCards.js";
 import { bothRead } from "./refusal.js";
 import { anEscalation } from "./taskMoment.testKit.js";
 
-/** The facts of a task with no steps, Issue or pull request, as every prompt is given some. */
-const NO_STEPS = stepFactsLine(taskId(1), { kind: "none" });
-const NO_CARDS = cardFactsLine(taskId(1), { issue: undefined, pulls: [] });
+const NO_STEPS = stepFactsLine(aTaskNumber(1), { kind: "none" });
+const NO_CARDS = cardFactsLine({
+  number: aTaskNumber(1),
+  issue: undefined,
+  pulls: [],
+});
 const FACTS = [NO_STEPS, NO_CARDS];
 
 describe("the screener's reply", () => {
@@ -29,7 +33,6 @@ describe("the screener's reply", () => {
       reason: "本番への作用で取り消せない",
       summary: "本番 DB を今夜移すか\n選択肢: 今夜 / 来週",
     });
-    // The summary on the label's own line, the label emphasised.
     expect(screenerReplyOf("leader\n理由\n**要約:** 実装の選び方")).toEqual({
       kind: "verdict",
       verdict: "leader",
@@ -103,7 +106,6 @@ describe("the screener's reply", () => {
     });
     const prompt = screenerPrompt(one, 0, FACTS);
     expect(prompt).toContain(`${SCREENER_ORDER.ja}。`);
-    // The order is said after the criteria and before the verdicts.
     expect(prompt.indexOf(SCREENER_ORDER.ja)).toBeLessThan(
       prompt.indexOf("判定 (どれか 1 つ):"),
     );
@@ -125,7 +127,7 @@ describe("the screener's reply", () => {
     });
     const prompt = screenerPrompt(one, 0, FACTS);
     expect(prompt).toContain(SUBJECT_IDENTIFIED.ja);
-    expect(prompt).toContain(SEND_BACK_ASKS.ja);
+    expect(prompt).toContain(SEND_BACK_ASKS);
     expect(prompt).toContain(NO_CARDS);
     // Nothing else in it wants a URL whatever the subject.
     expect(SCREENER_CRITERIA.selfContained.ja).not.toContain(
@@ -213,7 +215,7 @@ describe("the screener's reply", () => {
     );
     expect(prompt).toContain("後から書き足した形");
     expect(prompt).toContain(
-      "1 つの問いとして書き直し escalation new で新しく上げるよう書く",
+      "いま確認したいことを 1 つの問いに書き直してもらう",
     );
   });
 
@@ -228,7 +230,7 @@ describe("the screener's reply", () => {
       FACTS,
     );
     expect(prompt).toContain(
-      "理由の末尾に「--option で選択肢を付けるとマスターはボタンで答えられる」と添えてよい。これは提案で、差し戻す理由にはしない。",
+      `理由の末尾に「${OPTIONS_ARE_BUTTONS}」と添えてよい。これは提案で、差し戻す理由にはしない。`,
     );
     expect(prompt).not.toContain("ボタン:");
   });

@@ -1,11 +1,9 @@
 /**
- * The host's copy of one document's text, kept from `doc/open` through each
- * `doc/change`: a server that is started again (a crash, `:lsp restart`) is
- * given each of its documents whole as they are now, and `prepareRename`'s
- * placeholder is read from it when the server names only a range.
+ * The host's copy of one document's text: what a server started again (a crash,
+ * `:lsp restart`) is given.
  *
- * Positions are the page's (`Pos`: from 1, UTF-16 columns); a line ends
- * at `\n`, `\r\n` or `\r`, as Monaco's and LSP's do.
+ * Positions are the page's (`Pos`: from 1, UTF-16 columns); a line ends at
+ * `\n`, `\r\n` or `\r`, as Monaco's and LSP's do.
  */
 
 import { clamp } from "../../model/clamp.js";
@@ -29,7 +27,6 @@ export class DocText {
     return this.#text;
   }
 
-  /** The changes in order, each in the text the ones before it left. */
   apply(changes: readonly DocTextChange[]): void {
     for (const change of changes) {
       if (change.range === undefined) {
@@ -51,7 +48,6 @@ export class DocText {
     );
   }
 
-  /** The name at `pos` (`nameAt`), or `null`. */
   wordAt({ lineNumber, column }: Pos): { range: Range; text: string } | null {
     const lineRange = (startColumn: number, endColumn: number): Range =>
       rangeInLine(lineNumber, startColumn, endColumn);

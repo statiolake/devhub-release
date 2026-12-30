@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 
-/** The entries of the file DevHub runs without, as Settings says them. */
-
 import type { SettingsSnapshotWire } from "../ipc/settings";
 import type { ConfigDiagnostic } from "../model/configError";
 import "@testing-library/jest-dom/vitest";
@@ -70,14 +68,13 @@ async function open(
   return { deletions, saves, chosen, resets };
 }
 
-/** `open`, at 詳細: its rows. */
 async function openAdvanced(...given: Parameters<typeof open>) {
   const heard = await open(...given);
   fireEvent.click(screen.getByRole("tab", { name: "詳細" }));
   const heading = await screen.findByRole("heading", {
     name: "settings.toml で使っていない項目",
   });
-  return { ...heard, rows: within(heading.parentElement!) };
+  return { ...heard, heading, rows: within(heading.parentElement!) };
 }
 
 const notice = () => document.querySelector("[data-page-notice]");
@@ -89,12 +86,7 @@ describe("an entry of settings.toml DevHub does not use", () => {
   });
 
   it("is a row of 詳細, where one that can be is deleted", async () => {
-    const { deletions } = await open();
-    fireEvent.click(screen.getByRole("tab", { name: "詳細" }));
-    const heading = await screen.findByRole("heading", {
-      name: "settings.toml で使っていない項目",
-    });
-    const rows = within(heading.parentElement!);
+    const { deletions, heading, rows } = await openAdvanced();
     expect(rows.getByText("agent_profiles[1]")).toBeInTheDocument();
     expect(
       rows
@@ -105,7 +97,6 @@ describe("an entry of settings.toml DevHub does not use", () => {
     await waitFor(() => {
       expect(deletions).toEqual(["general.colour"]);
     });
-    // The file has none now: they are said no more.
     await waitFor(() => {
       expect(heading).not.toBeInTheDocument();
     });
@@ -119,7 +110,6 @@ describe("an entry of settings.toml DevHub does not use", () => {
       expect(saves).toHaveLength(1);
     });
     expect(saves[0]!.general.notify_sound).toBe(!before);
-    // What the save says is the page's own settings, not the entries.
     expect(saves[0]).toEqual({
       ...testConfig(),
       general: { ...testConfig().general, notify_sound: !before },
@@ -168,7 +158,6 @@ describe("an entry of settings.toml DevHub does not use", () => {
     expect(question).toHaveTextContent("次の許可は、今より広くなります");
     expect(within(question).getByText(line)).toBeInTheDocument();
     expect(question).not.toHaveTextContent("なくなります");
-    // Not answered yes: nothing goes.
     fireEvent.click(
       within(question).getByRole("button", { name: "キャンセル" }),
     );

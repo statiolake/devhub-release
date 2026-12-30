@@ -1,25 +1,23 @@
 /**
- * What stands over the window without asking a question: the layer a picker
- * and a wizard's wait hang in (`PanelLayer`), and a panel on it (`Panel`) that is read or acted
- * on and closed — the shortcut help, the notification history, an Agent's
- * MCP servers. What must be answered is a `Dialog`, and a choice from a
- * list a `Picker`.
+ * What stands over the window without asking a question: the layer a picker and
+ * a wizard's wait hang in (`PanelLayer`), and a panel on it (`Panel`) that is
+ * read or acted on and closed.
  *
- * The layer is clear (a scrim is a dialog's alone) and takes the press
- * outside that closes what it holds. It hangs that under the title bar, or
- * from a control (`anchor`: the title bar's bell), where the panes keep
- * their mark: the float belongs to the control, not to the window.
+ * The layer is clear: a scrim is a dialog's alone. Hung from a control
+ * (`anchor`: the title bar's bell), it leaves the panes their mark: the float
+ * belongs to the control, not to the window.
  */
 
-import { keepsTabWithin } from "../../accessibility/tabStops";
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { LayoutRect } from "../../../model/geometry";
-import { isImeComposing } from "../../../model/ime";
 import { useInitialFocus } from "../../picker/initialFocus";
 import { useKeysOffPanes } from "../../window/keysOffPanes";
 import { useFloatHost } from "./floatHost";
-import { leavesBy } from "./leavesBy";
+import { overKeys } from "./overKeys";
+
+const popover = (anchor: LayoutRect | undefined): string =>
+  anchor === undefined ? "" : " is-popover";
 
 export function PanelLayer({
   anchor,
@@ -27,7 +25,7 @@ export function PanelLayer({
   onPressOutside,
   children,
 }: {
-  /** The control it hangs from; none, under the title bar. */
+  /** None: it hangs under the title bar. */
   readonly anchor?: LayoutRect | undefined;
   /** Drawn where it is mounted rather than in the window's float layer. */
   readonly inPlace?: boolean;
@@ -38,10 +36,10 @@ export function PanelLayer({
   useKeysOffPanes(anchor === undefined);
   const layer = (
     <div
-      className={`picker-layer mac${anchor === undefined ? "" : " is-popover"}`}
+      className={`picker-layer mac${popover(anchor)}`}
       role="presentation"
-      // Where the anchor is, for the stylesheet to lay the float by
-      // (`.picker.is-popover` in `macos.css`): its middle and its foot.
+      // For the stylesheet to lay the float by (`.picker.is-popover` in
+      // `macos.css`).
       style={
         anchor === undefined
           ? undefined
@@ -62,13 +60,9 @@ export function PanelLayer({
   return inPlace ? layer : createPortal(layer, host);
 }
 
-/**
- * What a sheet on the layer is, a picker's list or a panel: a float with the
- * large corner, at the window's height, or a popover's from a control.
- */
 export function panelSheet(anchor: LayoutRect | undefined, own: string) {
   return {
-    className: `mac-float picker ${own}${anchor === undefined ? "" : " is-popover"}`,
+    className: `mac-float picker ${own}${popover(anchor)}`,
     "data-shape": "panel",
     "data-height": anchor === undefined ? "modal" : undefined,
   };
@@ -78,7 +72,6 @@ export interface PanelProps {
   /** What it is called: its heading's id, or the words where it has none. */
   readonly name: { readonly labelledBy: string } | { readonly label: string };
   readonly describedBy?: string;
-  /** The panel's own name in the stylesheet: its size and its bands. */
   readonly className: string;
   readonly anchor?: LayoutRect | undefined;
   /** Its own keys. Escape is the panel's. */
@@ -89,10 +82,7 @@ export interface PanelProps {
   readonly children: ReactNode;
 }
 
-/**
- * A panel. It takes the keys as it opens (nothing in it need be
- * focusable), and Escape or a press outside closes it.
- */
+/** It takes the keys as it opens: nothing in it need be focusable. */
 export function Panel({
   name,
   describedBy,
@@ -121,13 +111,7 @@ export function Panel({
         aria-describedby={describedBy}
         tabIndex={-1}
         onKeyDown={(event) => {
-          if (isImeComposing(event.nativeEvent)) return;
-          if (leavesBy(event)) {
-            onClose();
-            return;
-          }
-          if (keepsTabWithin(event)) return;
-          onKeyDown?.(event);
+          overKeys(event, onClose, onKeyDown);
         }}
       >
         {children}

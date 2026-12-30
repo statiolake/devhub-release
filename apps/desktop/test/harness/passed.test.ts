@@ -1,5 +1,3 @@
-// What a run of the checks may not have of whoever started it is told by
-// name, whatever the name is made of.
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";

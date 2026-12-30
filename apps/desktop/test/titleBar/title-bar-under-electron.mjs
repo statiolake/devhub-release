@@ -1,13 +1,7 @@
 /**
- * The title bar's name stays out of the controls: a title as long as a very
- * long running command, in windows from narrow to wide, is cut with an
- * ellipsis, in the middle of the window, between the traffic lights and the Sidebar, Back and
- * Forward buttons on one side and the Keep awake and notifications buttons on the
- * other — and never reaches any of them. A short title is whole, and a cut one
- * never takes the pointer (the band stays the window's handle). The control: with the name placed as
- * it was before (absolutely, inset from the Sidebar button only) the same
- * measurement finds it under Back and Forward, so it does measure what it
- * claims to.
+ * However long the window's name is and however narrow the window, it never runs under a control of
+ * the title bar. The control case places the name absolutely, inset from the Sidebar button only:
+ * the same measurement must find it under Back and Forward.
  */
 
 import { runMain } from "../harness/suite.mjs";
@@ -26,13 +20,11 @@ const LIGHTS = 76;
 const WIDTHS = [420, 600, 800, 1000, 1400, 2000];
 const SUFFIX = " — payments — DevHub";
 const COMMAND = `Running: ${"pnpm exec vitest run --reporter=verbose ".repeat(12)}${SUFFIX}`;
-// How the name was placed before: out of the flow, inset from the Sidebar
-// button alone, so Back and Forward were under it.
+// The control case's placing.
 const BEFORE = `.title-bar-name { position: absolute; flex: none;
   right: calc(76px + 8px + 22px + 12px); left: calc(76px + 8px + 22px + 12px); }
   .title-bar-trailing { grid-column: 3; }`;
 
-/** Where each part of the bar is, and what the name shows. */
 const MEASURE = `(() => {
   const box = (selector) => {
     const element = document.querySelector(selector);
@@ -100,13 +92,11 @@ async function measured(window, width, title, css, awake = "1", keys) {
   return window.webContents.executeJavaScript(MEASURE);
 }
 
-/** The name is in the middle of the bar, whatever stands beside it. */
 function centred(m, what) {
   const off = (m.name.left + m.name.right) / 2 - (m.bar.left + m.bar.right) / 2;
   assert.ok(Math.abs(off) <= 0.5, `${what}: the name is ${off}px off centre`);
 }
 
-/** The controls the name must keep clear of, with what is wrong if it does not. */
 function overlaps(m, width) {
   const problems = [];
   if (m.ink.left < LIGHTS)
@@ -122,7 +112,6 @@ function overlaps(m, width) {
   return problems;
 }
 
-/** The Keep awake switch's box, its label's, and the ink of the wording shown. */
 const MEASURE_AWAKE = `(() => {
   const button = document.querySelector(".title-bar-keep-awake");
   const sibling = document.querySelector(".title-bar-notifications");
@@ -165,19 +154,15 @@ async function main() {
       SUFFIX,
       `${width}px: the suffix is not its own part`,
     );
-    // The command gives way first: while any of it shows, the suffix is whole.
-    // (A bar too narrow even for the suffix cuts that, never past a control.)
+    // A bar too narrow even for the suffix cuts that, never past a control.
     if (m.tail.headWidth > 0)
       assert.ok(m.tail.whole, `${width}px: the suffix is cut`);
     assert.ok(
       m.tail.inside,
       `${width}px: the suffix is outside the name ${JSON.stringify(m.tail.rects)}`,
     );
-    // Cut or not, the name is the drag handle's: the whole of it is the
-    // window's own title, never a tooltip that needs the pointer.
     assert.equal(m.tooltip, null, `${width}px: a cut name has a tooltip`);
     assert.equal(m.pointer, "none", `${width}px: a cut name takes the pointer`);
-    // Back and Forward are the buttons the name once ran under.
     assert.deepEqual(m.buttons.map((b) => b.label).slice(0, 3), [
       "サイドバーの表示切替",
       "戻る",
@@ -189,8 +174,7 @@ async function main() {
     `ok - a long title keeps clear of the controls at ${WIDTHS.join(", ")}px`,
   );
 
-  // The keys of a sequence under way stand after Forward: a long title is
-  // cut for them, still centred. From the narrowest the window can be.
+  // From the narrowest the window can be.
   for (const width of [720, 1000, 1400]) {
     const m = await measured(window, width, COMMAND, undefined, "1", "⌘Q");
     const [forward, waiting] = [m.buttons[2], m.buttons.at(-1)];
@@ -210,7 +194,6 @@ async function main() {
   assert.deepEqual(overlaps(short, 1000), []);
   console.log("ok - a short title is whole, and leaves the bar a drag handle");
 
-  // Keep awake takes the width of its wording, the same on and off.
   await measured(window, 1000, "t", undefined, "0");
   const offBox = await window.webContents.executeJavaScript(MEASURE_AWAKE);
   await measured(window, 1000, "t", undefined, "1");
@@ -225,7 +208,6 @@ async function main() {
     "the Keep awake button changes width between on and off",
   );
   assert.equal(onBox.label, offBox.label);
-  // The label is as wide as the longer wording's ink, not a fixed room.
   assert.ok(
     offBox.label - offBox.ink <= 1,
     `the Keep awake label is ${offBox.label}px for ${offBox.ink}px of text`,

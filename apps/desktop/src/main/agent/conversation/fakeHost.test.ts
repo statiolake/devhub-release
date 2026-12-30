@@ -1,5 +1,3 @@
-/** The fake hosts keep the real one's rules (`conversationHost.suite.ts`). */
-
 import { hostOn } from "./conversationHost.js";
 import { describeConversationHost } from "./conversationHost.suite.js";
 import { FakeHost, FakeMachine } from "./fakeHost.testKit.js";

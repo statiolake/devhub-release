@@ -1,12 +1,17 @@
 /**
- * `[[orchestrator.github.workflows."OWNER/NUMBER"]]`: the states of a
- * Project's tasks (docs/orchestrator.md, "Workflows"). What a state says,
- * each key once: its type, its reading, its check and its writing derive from
- * here, as every setting's do. What a state comes to for a task is
+ * The states of a Project's tasks, as
+ * `[[orchestrator.github.workflows."OWNER/NUMBER"]]` declares them
+ * (`docs/orchestrator.md`, "Workflows"). What they come to for a task is
  * `projectWorkflow.ts`.
  */
 
-import { APPROVE_YES, DONE_YES } from "../escalationKinds.js";
+import {
+  APPROVE_YES,
+  AUTO_CLOSES,
+  CLOSES_UNASKED,
+  DONE_CLOSES,
+  AUTO_DONE_TOO,
+} from "../escalationKinds.js";
 import { joined } from "../japaneseSpacing.js";
 import { retiredWord } from "../retiredWords.js";
 import { OBSERVED_KINDS } from "../row.js";
@@ -34,7 +39,6 @@ const refusal = (hint?: string, at?: ValueRefusal["at"]): ValueRefusal => ({
 
 const isBlank = (text: string): boolean => text.trim() === "";
 
-/** A text with something in it; `hint`: what is said of one that is not. */
 const filled = (hint: string) => ({
   refused: () => refusal(hint),
   rule: (text: string) => (isBlank(text) ? refusal(hint) : undefined),
@@ -42,10 +46,6 @@ const filled = (hint: string) => ({
 
 const NEEDS_A_START = "starts_with には、空でない文字列を書いてください。";
 
-/**
- * How the value of a fact is compared, by what the fact is: true or false,
- * one word, or some of them.
- */
 const COMPARED = {
   truth: {
     equals: setting(
@@ -75,14 +75,9 @@ const COMPARED = {
 } as const;
 type Compared = keyof typeof COMPARED;
 
-/**
- * The fact `approved`: the task's proceeded steps. Not read from the facts but
- * from the task's approvals (`StepApproval`), so a state can say that a step
- * is not proceeded yet (`contains` with `not = true`).
- */
+/** Not read from the facts but from the task's approvals (`StepApproval`). */
 export const APPROVED = "approved";
 
-/** The facts a condition may ask of, each with what its value is. */
 const FACTS = {
   "issue.state": "word",
   "issue.lane": "word",
@@ -102,10 +97,8 @@ const FACTS = {
   [APPROVED]: "words",
 } as const satisfies Readonly<Record<string, Compared>>;
 type Fact = keyof typeof FACTS;
-/** The facts read of a task's cards: all but `approved`. */
 export type WorkflowField = Exclude<Fact, typeof APPROVED>;
 
-/** What every condition says first. */
 const FACT = {
   fact: setting(
     { type: "enum", values: Object.keys(FACTS) as Fact[] },
@@ -122,7 +115,6 @@ const FACT = {
   ),
 } as const;
 
-/** What every condition may say last. */
 const NOT = {
   not: setting(
     { type: "boolean" },
@@ -140,12 +132,12 @@ export type StateCondition = TableValues<{
 } & Pick<By<"word">, "starts_with"> &
   By<"words">;
 
-/** A condition of `fact`, as a table of its own keys: one comparison, of those its value has. */
 function conditionTable(fact: Fact): TableKeys {
   const compared: TableKeys["keys"] = COMPARED[FACTS[fact]];
   const names = Object.keys(compared);
   const takes = `fact = "${fact}" の条件には ${names.join(" か ")} を${names.length > 1 ? "、どちらか 1 つだけ" : ""}書いてください。`;
   return {
+    kind: "table",
     keys: { ...FACT, ...compared, ...NOT },
     stray: (key) =>
       Object.values(COMPARED).some((keys) => Object.hasOwn(keys, key))
@@ -160,7 +152,9 @@ function conditionTable(fact: Fact): TableKeys {
 
 /** A condition of a state: its `fact` says how it is compared. */
 const CONDITION: OwnValue<StateCondition> = {
+  kind: "own",
   keysSaid: {
+    kind: "table",
     keys: { ...FACT, ...COMPARED.word, ...COMPARED.words, ...NOT },
   },
   read: (written, path) => {
@@ -179,9 +173,9 @@ const CONDITION: OwnValue<StateCondition> = {
     documentOf(conditionTable(condition.fact), condition),
 };
 
-/** Where DevHub puts a task's Issue to have it in the state. */
 const ENTRY = ruled(
   {
+    kind: "table",
     optional: true,
     keys: {
       lane: setting(TEXT, {
@@ -208,44 +202,43 @@ const ENTRY = ruled(
 );
 export type WorkflowEntry = ValuesOf<typeof ENTRY>;
 
-/** What `primary_entry_point` must be, said when it is not. */
 const PRIMARY_ENTRY_POINT_RULE =
   "Project のワークフローごとに、ちょうど 1 つの状態に primary_entry_point = true を付け、その状態に entry の表を置いてください（DevHub は起動時に、どれにも当てはまらないタスクをそこへ入れます: docs/orchestrator.md「Reading and entering」）。";
 
-/** What `drop` must be, said when it is not. */
 const DROP_RULE =
   "drop = true は、DevHub が規則でタスクを外す状態の印です（docs/orchestrator.md「Workflows」）。値は true だけで、entry のある状態や primary_entry_point の状態には付けられません。";
 
-const APPROVAL_RULE =
-  'approval = "<step>" は、タスクがこの状態に入る前にマスターが許す工程（それを名指すエスカレーション: --step）の名前です。空でない文字列で、primary_entry_point の状態や drop の状態には付けられません。';
+const STEP_NAMED =
+  "マスターが許す工程（それを名指すエスカレーション: --step）の名前です";
 
-const EXIT_APPROVAL_RULE =
-  'exit_approval = "<step>" は、タスクがこの状態を出る前にマスターが許す工程（それを名指すエスカレーション: --step）の名前です。許しなく出たことはメンバーとリーダーに伝え、書き戻しません。空でない文字列で、done = "auto" の状態や drop の状態には付けられません。';
+const APPROVAL_RULE = `approval = "<step>" は、タスクがこの状態に入る前に${STEP_NAMED}。空でない文字列で、primary_entry_point の状態や drop の状態には付けられません。`;
 
-/** What the master's 進める on a step is good for. */
-export const STEP_IS_USED = "留まるのは止めず、出ると使い切る";
+const EXIT_APPROVAL_RULE = `exit_approval = "<step>" は、タスクがこの状態を出る前に${STEP_NAMED}。空でない文字列で、done = "auto" の状態や drop の状態には付けられません。`;
 
-/** What `mute` takes, said when it is refused. */
-const MUTE_RULE = `mute には、タスクのカードで見るイベントを重複なく並べます: ${[...OBSERVED_KINDS].join("、")}`;
+const STEP_IS_USED = "留まるのは止めず、出ると使い切る";
+export const ENTERED_ONCE_ALLOWED = `その工程についてのメンバーのエスカレーション（工程を名指す --step）への、そのときのタスクの前提でのマスターの答えが「${APPROVE_YES}」のときだけ入る（${STEP_IS_USED}）`;
+export const MOVED_PAST_A_STEP =
+  "approval と exit_approval のどちらかを工程なしで越える GitHub での移動は、移動ごとにリーダーに伝え、残ればマスターに困りごととして出し、書き戻さない";
+export const STEP_OF_A_STATE =
+  'approved に書けるのは、どれかの状態の approval = "<step>" か exit_approval = "<step>" の工程だけ';
+
+const MUTED_EVENTS = `タスクのカードで見るイベント（${[...OBSERVED_KINDS].join("、")}）`;
+const MUTE_RULE = `mute には、${MUTED_EVENTS}を重複なく並べます`;
 
 const DONE = { type: "enum", values: ["confirm", "self", "auto"] } as const;
 
-/** What each way a task is done in a state is. */
 const DONE_SAYS: Readonly<Record<(typeof DONE.values)[number], string>> = {
-  confirm: `task done が done を上げ、マスターの ${DONE_YES} で閉じる`,
-  self: `task done で確かめずにすぐ閉じる。${DONE_YES} と同じ`,
-  auto: "タスクがその状態に入るとすぐ DevHub が規則で閉じる",
+  confirm: `task done が完了のエスカレーションを上げ、${DONE_CLOSES}`,
+  self: `task done で、${CLOSES_UNASKED}`,
+  auto: AUTO_CLOSES,
 };
 
-/** The ways a task is done in a state: what `done` takes. */
 const DONE_WAYS = DONE.values
   .map((way) => `"${way}"（${DONE_SAYS[way]}）`)
   .join("、");
 
-/** What `done` takes, said when it is refused. */
 const DONE_RULE = `done には ${DONE_WAYS} のどれかを書きます`;
 
-/** `rule`, and what the state called `name` has instead. */
 const notBy = (rule: string, name: unknown, value: unknown): string =>
   `${rule}。状態「${String(name)}」には ${JSON.stringify(value)} と書かれています`;
 
@@ -262,7 +255,6 @@ const STATE_KEYS = {
     means: "状態の名前。ワークフローの中で 1 つだけ。",
     example: "review",
   }),
-  /** Absent exactly on a `done = "auto"` state: nobody works there, DevHub closes the task. */
   work: setting(WORK, {
     refused: (value) =>
       refusal(
@@ -272,88 +264,45 @@ const STATE_KEYS = {
     means: `作業のモード（${WORK.values.join("、")}）。done = "auto" の状態だけが持たない。`,
     example: "active",
   }),
-  when: { required: true, entry: CONDITION },
+  when: { kind: "list", required: true, entry: CONDITION },
   instruction: setting(TEXT, {
     means: "その状態にいるタスクのメンバーへの指示。",
     example: "レビューの指摘に答える。",
   }),
-  /**
-   * Where work outside the workflow is put back in: exactly one state per
-   * workflow, with an `entry` (docs/orchestrator.md, "Reading and
-   * entering"). At DevHub's start every unmatched task is entered here.
-   */
   primary_entry_point: setting(ONLY_TRUE, {
     refused: () => refusal(PRIMARY_ENTRY_POINT_RULE),
     means:
       "Project ごとにちょうど 1 つの状態が true で、entry を持つ: DevHub の起動時、Issue がどの状態にも当てはまらないタスクはすべてそこへ入れる（ログに残し、リーダーに伝える）。",
     example: true,
   }),
-  /**
-   * A task whose Issue matches this state is dropped by rule: DevHub stops
-   * tracking it (`task drop`: its agents stopped, its worktrees cleaned),
-   * logged and told to the main leader; GitHub is not touched. Never with
-   * `entry` or `primary_entry_point`: a state DevHub enters a task into is
-   * not one it drops it from.
-   */
   drop: setting(ONLY_TRUE, {
     refused: () => refusal(DROP_RULE),
     means:
       "true の状態（entry や primary_entry_point とは使えない）のタスクは規則で外す: DevHub は追跡をやめてリーダーに伝える。GitHub には触れない。",
     example: true,
   }),
-  /**
-   * The step the person must let the task proceed to before it enters this
-   * state: the state matches only while the step is proceeded
-   * (`StepApproval`) — recorded by 「すすめてよい」 on the member's escalation
-   * for it (`--step`, an `approval`), kept while the task stays in a state of
-   * the step, consumed when it leaves. The gate is on entering, never on
-   * staying.
-   */
   approval: setting(TEXT, {
     ...filled(APPROVAL_RULE),
-    means: `"<step>" の状態には、その工程についてのメンバーのエスカレーション（--step）にマスターの答えが「${APPROVE_YES}」のときだけ入る（${STEP_IS_USED}）。`,
+    means: `"<step>" の状態には、${ENTERED_ONCE_ALLOWED}。`,
     example: "publish",
   }),
-  /**
-   * The step the person must let the task proceed to before it leaves this
-   * state: read in the state, the task may be read in another only while the
-   * step is proceeded; a move out without it is said, never written back
-   * (`workflowBreach`). The proceed is in use while the task is in the state,
-   * and consumed when it leaves.
-   */
   exit_approval: setting(TEXT, {
     ...filled(EXIT_APPROVAL_RULE),
-    means: `"<step>" の状態は、その工程の「${APPROVE_YES}」があるときだけ出られる。approval と exit_approval のどちらかを工程なしで越える GitHub での移動は、移動ごとに 1 度メンバー、リーダー、マスターに伝え、書き戻さない。`,
+    means: `"<step>" の状態は、その工程の「${APPROVE_YES}」があるときだけ出られる。${MOVED_PAST_A_STEP}。`,
     example: "publish",
   }),
-  /**
-   * How a task is done in the state (docs/orchestrator.md, "Completion"):
-   * `confirm` — `task done` raises the `done` escalation, the master's
-   * 「完了」 closes the task; `self` — `task done` closes it at once, as
-   * 「完了」 would; `auto` — DevHub closes it by rule as soon as it is read
-   * in the state (the completion evaluator), `task done` there closing it
-   * at once too. Absent: `task done` there raises the escalation with the
-   * state said at its head, for the master to judge.
-   */
   done: setting(DONE, {
     refused: (value, state) =>
       refusal(notBy(DONE_RULE, state?.["name"], value)),
-    means: `その状態でのタスクの完了の仕方: ${DONE_WAYS}。"auto" の状態に入るのがいつかは自分の when が言う（例: { fact = "cards.all_closed", equals = true }）。エージェントの番はなく、エージェントを止めてワークツリーを消す。そこで作業する者はいないので work も entry も drop も持たず、そこでの task done もすぐ閉じる。done がなければ、task done はいまの状態を先頭に書いて done を上げ、マスターが決める。`,
+    means: `その状態でのタスクの完了の仕方: ${DONE_WAYS}。"auto" の状態に入るのがいつかは自分の when が言う（例: { fact = "cards.all_closed", equals = true }）。エージェントの番はなく、エージェントを止めてワークツリーを消す。そこで作業する者はいないので work も entry も drop も持たず、${AUTO_DONE_TOO}。done がなければ、task done はいまの状態を先頭に書いて done を上げ、マスターが決める。`,
     example: "confirm",
   }),
-  /**
-   * The task's events DevHub observes on its cards (`OBSERVED_KINDS`) that are
-   * not said while the task is in this state: read by the one reading of a
-   * task's observations (`readInvariant`), so a muted event is told to
-   * nobody, and is said again once the task is read in a state that does not
-   * mute it, if it still holds.
-   */
   mute: setting(
     { type: "list", of: { type: "enum", values: [...OBSERVED_KINDS] } },
     {
       refused: (value, state) =>
         refusal(notBy(MUTE_RULE, state?.["name"], value)),
-      means: `タスクがその状態にある間は知らせない、タスクのカードで見るイベント（${[...OBSERVED_KINDS].join("、")}）の並び。`,
+      means: `タスクがその状態にある間は知らせない、${MUTED_EVENTS}の並び。`,
       example: ["ci_failing", "review_comments"],
     },
   ),
@@ -363,18 +312,16 @@ const STATE_KEYS = {
 export type WorkflowState = TableValues<{ readonly keys: typeof STATE_KEYS }>;
 export type DoneMode = NonNullable<WorkflowState["done"]>;
 
-/** Why the values each key of a state takes are refused together. */
 function stateRefusal(state: WorkflowState): ValueRefusal | undefined {
   const { name, work, when, entry, drop, approval, exit_approval, mute } =
     state;
   const primary = state.primary_entry_point;
   const auto = state.done === "auto";
   const at = (key: keyof WorkflowState, hint: string) => refusal(hint, [key]);
-  // A done = "auto" state is not worked in: the task closes there.
   if (auto && work !== undefined)
     return at(
       "work",
-      `状態「${name}」は done = "auto" です: タスクが入るとすぐ DevHub が閉じるので、そこで作業する者はいません。work を消してください`,
+      `状態「${name}」は done = "auto" です（${AUTO_CLOSES}）。そこで作業する者はいないので、work を消してください`,
     );
   if (!auto && work === undefined)
     return at(
@@ -392,24 +339,20 @@ function stateRefusal(state: WorkflowState): ValueRefusal | undefined {
       "done",
       `状態「${name}」は done = "auto" で条件がありません: ほかのどの状態にも当てはまらないタスクをすべて閉じてしまいます。作業が終わる条件を when に書いてください（例: { fact = "cards.all_closed", equals = true }）`,
     );
-  // DevHub enters a task into a state to put work back in; entering one that
-  // closes it would close the work instead.
   if (entry !== undefined && auto)
     return at(
       "entry",
-      `状態「${name}」は done = "auto" です: タスクを入れると閉じてしまいます。DevHub が入れるのは作業が続く状態だけです`,
+      `状態「${name}」は done = "auto" です（${AUTO_CLOSES}）。DevHub が入れるのは作業が続く状態だけです。entry を消してください`,
     );
   if (entry !== undefined && when.length === 0)
     return at(
       "entry",
       `状態「${name}」には条件（when）がありません: 入れたタスクがこの状態にあると読めません。when を書くか、entry を消してください`,
     );
-  // The primary entry point is entered by DevHub: it needs an entry.
   if (primary !== undefined && entry === undefined)
     return at("primary_entry_point", PRIMARY_ENTRY_POINT_RULE);
   if (drop !== undefined && (entry !== undefined || primary !== undefined))
     return at("drop", DROP_RULE);
-  // Dropped or closed by rule: one state does one.
   if (drop !== undefined && auto)
     return at(
       "done",
@@ -430,21 +373,18 @@ function stateRefusal(state: WorkflowState): ValueRefusal | undefined {
   return undefined;
 }
 
-/** The steps a state names: its `approval` and its `exit_approval`. */
 export function stateSteps(state: WorkflowState): readonly string[] {
   return [state.approval, state.exit_approval].filter(
     (one): one is string => one !== undefined,
   );
 }
 
-/** Every step a workflow names (`stateSteps` of each state), once each. */
 export function workflowSteps(
   states: readonly WorkflowState[],
 ): readonly string[] {
   return [...new Set(states.flatMap(stateSteps))];
 }
 
-/** Why the states of one workflow are refused together. */
 function workflowRefusal(
   states: readonly WorkflowState[],
 ): ValueRefusal | undefined {
@@ -462,12 +402,10 @@ function workflowRefusal(
         `状態「${name}」には条件がありません。when = [] は「ほかのどの状態にも当てはまらない」で、最後の状態にだけ書けます。`,
         [index, "when"],
       );
-    // `approved` names a step of this workflow: some state's approval or
-    // exit_approval.
     for (const [ordinal, { fact, contains = "" }] of when.entries())
       if (fact === APPROVED && !steps.includes(contains))
         return refusal(
-          `"${contains}" はこのワークフローの工程ではありません: approved には、どれかの状態の approval = "<step>" か exit_approval = "<step>" を書きます`,
+          `"${contains}" はこのワークフローの工程ではありません: ${STEP_OF_A_STATE}です`,
           [index, "when", ordinal, "contains"],
         );
   }
@@ -476,14 +414,12 @@ function workflowRefusal(
     : refusal(PRIMARY_ENTRY_POINT_RULE, ["primary_entry_point"]);
 }
 
-/** The facts compared as `one`, in words. */
 const factsOf = (one: Compared): string =>
   Object.entries(FACTS)
     .filter(([, compared]) => compared === one)
     .map(([fact]) => fact)
     .join("、");
 
-/** Each of `keys` that says what it does, and that, for the reference. */
 const said = (keys: TableKeys["keys"]): string =>
   Object.entries(keys)
     .flatMap(([key, one]) =>
@@ -492,8 +428,11 @@ const said = (keys: TableKeys["keys"]): string =>
     .join("");
 
 export const WORKFLOWS = {
+  kind: "named",
   each: {
+    kind: "list",
     entry: {
+      kind: "table",
       keys: STATE_KEYS,
       // By name, saying what to write, and never as a retired key of the
       // settings is: that one alone would be left out, and a state read

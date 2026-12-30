@@ -1,12 +1,6 @@
 /**
- * A workflow a call runs (Claude's Workflow tool), drawn inline under its
- * call: its name and errand, how far it has got, and each phase with its
- * agents, as the CLI last reported them. It updates with every report, and a
- * resumed session draws the run as it ended (`claude/workflow.ts`).
- *
- * A phase is a fold, open while it has agents at work or failed; an agent is
- * a row — its mark, label, what it last did and how long it has run — that
- * unfolds to what it was asked and what it returned.
+ * A workflow a call runs (Claude's Workflow tool), drawn under its call as the
+ * CLI last reported it (docs/agent-gui.md, "A workflow's card").
  */
 
 import { firstSaid } from "../../model/cutText";
@@ -36,7 +30,6 @@ const AGENT_SHAPES: Readonly<Record<WorkflowAgent["state"], Status>> = {
   unknown: "unknown",
 };
 
-/** An agent's mark, and a phase's: a phase stands as its agents do together. */
 function agentMark(state: WorkflowAgent["state"]): SaidStatus {
   return { status: AGENT_SHAPES[state], word: WORKFLOW_AGENT_WORDS[state] };
 }
@@ -256,7 +249,6 @@ function countWords(counts: Counts): string {
   return words.length === 0 ? "未開始" : words.join(" · ");
 }
 
-/** How long a run, or one agent of it, took, or has taken so far. */
 function elapsed(
   {
     durationMs,

@@ -1,34 +1,7 @@
 /**
- * The host's LSP client (`docs/language-servers.md`, "What the client
- * does"): the page's `doc/*` and `lsp/*` on one side, its servers on the
- * other.
- *
- * - **Its servers** are the ones main names in `host/configuration`: the
- *   settings' (`[editor.language_servers]`), and a part's, each
- *   with its `source`. Until main has answered, every page message waits
- *   for it, in order.
- * - **One server per (name, root).** A document of one of its languages
- *   starts it under the root its markers find (the nearest ancestor of the
- *   file holding one; else the Workspace's folder, as the server names it).
- *   A file outside the Workspace's folder that a server named (a library's,
- *   by a jump to a definition) stays with that server, as in stock Neovim:
- *   none is started for it.
- *   It stops when its Workspace is inactive (`suspend`), and starts again
- *   with it.
- * - **The UI host's** (`folderOf` given): the `ui` parts' servers are
- *   DevHub's, one per name, fed by every Editor page, the paths as each
- *   page has them; each is told the folders of the Workspaces holding its
- *   documents, and one path from two pages is given the first only.
- * - **Documents** are named by the page's id, per page port; the host keeps
- *   each one's text (`DocText`) so a server started again is given it whole.
- *   A file no mount holds is not sent to a server in a container: said.
- * - **Server → client**: `showMessage`, progress, a question, a document to
- *   show and an edit to apply go to the page (`lsp/message`,
- *   `lsp/progress`, `lsp/ask`, `lsp/showDocument`, `lsp/applyEdit`).
- * - **The LSP trace** (`trace.ts`): each server's record, its messages
- *   while a page wants them (`lsp/trace/level`), its log messages, stderr
- *   and process always; a page reads it (`lsp/trace/read`) and hears what
- *   is added (`lsp/trace/entries`).
+ * The host's LSP client (`docs/language-servers.md`, "What the client does"):
+ * the pages' `doc/*` and `lsp/*` on one side, the servers main names in
+ * `host/configuration` on the other.
  */
 
 import { sameJson } from "../../model/jsonValue.js";
@@ -52,8 +25,6 @@ import { isWithin } from "../../model/pathWithin.js";
 import {
   type ProgramAsked,
   LSP_INLINE_EVENTS,
-  RpcError,
-  RPC_ERRORS,
   type DocOpen,
   type LspDocStanding,
   type HostConfiguration,
@@ -66,6 +37,7 @@ import {
   type LspServers,
   type ProgramRefused,
   type RpcPeer,
+  invalidParams,
 } from "../../ipc/extensionHost.js";
 
 import { CancellationTokenSource } from "./connection.js";
@@ -100,51 +72,39 @@ import { LspTrace } from "./trace.js";
 const ASK_TIMEOUT_MS = 30 * 60_000;
 
 export interface LspClientOptions {
-  /** Main's answer to `host/configuration`. */
   readonly configuration: Promise<HostConfiguration>;
   readonly outbound: Outbound;
   readonly now: () => number;
   readonly env: NodeJS.ProcessEnv;
-  /** To main's log. */
   readonly log: (level: HostLogLevel, text: string) => void;
-  /** Secrets known by value (the broker's), replaced in the LSP trace. */
+  /** For the LSP trace (`redactText`). */
   readonly redact?: (text: string) => string;
   /**
-   * The UI host's: a Workspace's folder, asked of main. Given, the
-   * servers are DevHub's — one per name, fed by every Editor page, told
-   * the folder of each Workspace holding one of their documents — rather
-   * than one per (name, root) of one Workspace.
+   * The UI host's: a Workspace's folder, asked of main. Given, the servers are
+   * DevHub's.
    */
   readonly folderOf?: (workspace: WorkspaceId) => Promise<string | null>;
-  /**
-   * Whether a server's program may run for the folder `root`, asked of main
-   * just before each spawn (`host/program`): why not, or `undefined`.
-   */
   readonly checkProgram: (
     asked: ProgramAsked,
   ) => Promise<ProgramRefused | undefined>;
-  /** Every server that does not run, with why, each time that changes (`host/serverFailures`). */
   readonly failing: (failures: readonly LspServerFailure[]) => void;
-  /** A document wants servers main sent `unavailable` or `untrusted`: which (`host/serversWanted`). */
   readonly wanted: (servers: readonly string[]) => void;
 }
 
 interface Page {
   readonly rpc: RpcPeer;
-  /** The configuration, and with `folderOf` its Workspace's folder: what its messages wait for. */
+  /** What its messages wait for: with `folderOf`, `folder` too. */
   readonly ready: Promise<Ready>;
   /** Its Workspace's folder (`folderOf`), once known. */
   folder: string | null;
   readonly docs: Map<number, OpenDoc>;
   /**
-   * Its documents no server here can be given: a file in no mount of the
-   * container. Kept so how each server stands for them is said
-   * (`lsp/standing`).
+   * Its documents in no mount of the container, which no server here can be
+   * given: kept to say so.
    */
   readonly unmapped: Map<number, Pick<DocOpen, "file" | "language">>;
   /** What `lsp/standing` last said of each document, by id. */
   readonly said: Map<number, string>;
-  /** `lsp/request` tokens: each one's cancellation (`$/cancelRequest`). */
   readonly tokens: Map<number, { readonly cancel: CancellationTokenSource }>;
 }
 
@@ -153,12 +113,10 @@ interface OpenDoc extends ServedDoc {
   readonly id: number;
   readonly servers: LanguageServer[];
   /**
-   * The servers (by name) the page withholds it from: their `enabledBy`
-   * setting is `false` for it (`doc/open`'s `withheld`, `doc/withheld`).
-   * It is not given to them, so nothing is asked of them for it.
+   * The servers (by name) the page withholds it from
+   * (`HostedServer.enabledBy`).
    */
   withheld: ReadonlySet<string>;
-  /** Where each server config places it (`#placement`), decided once per config. */
   readonly placed: WeakMap<HostedServer, Placement>;
 }
 
@@ -167,16 +125,12 @@ const lacks = (doc: OpenDoc, config: HostedServer): boolean =>
   !doc.withheld.has(config.name) &&
   !doc.servers.some((one) => one.name === config.name);
 
-/** `server` is one of `doc`'s no longer. */
 function leave(doc: OpenDoc, server: LanguageServer): void {
   const at = doc.servers.indexOf(server);
   if (at >= 0) doc.servers.splice(at, 1);
 }
 
-/**
- * Where a server's documents go: its instance for a root, or no instance
- * and why. Decided once per document and server (`LspClient.#placement`).
- */
+/** Where a server's documents go: its instance for a root, or none and why. */
 type Placement =
   | { readonly kind: "root"; readonly root: string; readonly id: string }
   | { readonly kind: "none"; readonly reason: string };
@@ -193,33 +147,24 @@ export class LspClient {
   #known: Ready | undefined;
   readonly #pages = new Set<Page>();
   readonly #servers = new Map<string, LanguageServer>();
-  /**
-   * Its Workspace is inactive (`host/suspend`): every server
-   * is stopped, its documents kept, and a new one is not started.
-   */
   #suspended = false;
   /** The stops `suspend` began, awaited before `resume` starts them again. */
   #suspending: Promise<unknown> = Promise.resolve();
-  /** Every server's record (`trace.ts`). */
   readonly #trace: LspTrace;
   /**
-   * The files outside the Workspace's folder its servers named, as they name
-   * them: by server name and path, the root of the instance that did last
-   * (`#placement`).
+   * By server name and path, the files outside the Workspace's folder that a
+   * server named: the root of the instance that did last.
    */
   readonly #named = new Map<string, string>();
   /** Files said not to be in the container, once each. */
   readonly #unmapped = new Set<string>();
-  /** Let go of and on their way out (`#retire`), until their processes have ended. */
+  /** On their way out (`#retire`), until their processes have ended. */
   readonly #retiring = new Set<LanguageServer>();
   #disposed = false;
-  /** The instances (by id, each with its server's name) `:lsp stop` stopped: none is made for them until a document opens or `:lsp restart`. */
+  /** The instances (by id, each with its server's name) `:lsp stop` stopped. */
   readonly #stopped = new Map<string, string>();
-  /** The parts' hold on their servers. */
   readonly #parts: PartServers;
-  /** The servers are DevHub's (`folderOf` given): one per name, whatever the Workspace. */
   readonly #ofDevHub: boolean;
-  /** A `lsp/standing` pass is queued (`#publish`). */
   #publishing = false;
 
   constructor(options: LspClientOptions) {
@@ -239,20 +184,18 @@ export class LspClient {
     );
     this.#parts = new PartServers({
       ready: this.#ready,
-      instances: (name) =>
-        [...this.#servers.values()].filter((one) => one.name === name),
+      instances: (name) => this.#instances(name),
       statusChanged: (server, serving) => {
         this.#serversChanged();
         if (!serving) return;
-        for (const one of this.#servers.values())
-          if (one.name === server)
-            for (const doc of one.docs) this.#sendProvides(doc as OpenDoc);
+        for (const one of this.#instances(server))
+          for (const doc of one.docs) this.#sendProvides(doc as OpenDoc);
       },
       log: options.log,
     });
   }
 
-  /** A page's port: its documents and its requests; `workspace` the page's (the UI host's `folderOf` asks it). */
+  /** `workspace` is the page's, which the UI host's `folderOf` is asked of. */
   attachPage(rpc: RpcPeer, workspace?: WorkspaceId): void {
     const folderOf = this.#options.folderOf;
     const page: Page = {
@@ -341,8 +284,6 @@ export class LspClient {
         this.#publish();
       }),
     );
-    // An inline completion item shown or partly accepted: to the
-    // parts of its server's extension that listen.
     rpc.on("lsp/inline", (params) =>
       after(() => {
         const doc = this.#doc(page, params.doc, "lsp/inline");
@@ -370,16 +311,14 @@ export class LspClient {
         await page.ready;
         const doc = page.docs.get(params.doc);
         if (doc === undefined)
-          throw new RpcError({
-            code: RPC_ERRORS.invalidParams,
-            message: `document ${String(params.doc)} is not open here`,
-          });
+          throw invalidParams(
+            `document ${String(params.doc)} is not open here`,
+          );
         const server = doc.servers.find((one) => one.name === params.server);
         if (server === undefined)
-          throw new RpcError({
-            code: RPC_ERRORS.invalidParams,
-            message: `${params.server} does not serve ${doc.file.path}`,
-          });
+          throw invalidParams(
+            `${params.server} does not serve ${doc.file.path}`,
+          );
         const call = { cancel: new CancellationTokenSource() };
         page.tokens.set(params.token, call);
         try {
@@ -399,8 +338,7 @@ export class LspClient {
     );
     rpc.on("lsp/cancel", ({ token }) => {
       const call = page.tokens.get(token);
-      // A token already answered crossed the cancel: nothing to do. The
-      // library sends `$/cancelRequest` (once, however often it is asked).
+      // The library sends `$/cancelRequest` once, however often it is asked.
       call?.cancel.cancel();
     });
     rpc.handle("lsp/info", async (): Promise<LspInfo> => {
@@ -414,7 +352,6 @@ export class LspClient {
       const ready = await this.#ready;
       const chosen = this.#chosen(ready, server);
       await this.#startAgain(chosen);
-      // One `:lsp stop` stopped is made again for the documents it had.
       const again = [...this.#stopped].filter(
         ([, name]) => server === null || name === server,
       );
@@ -430,8 +367,7 @@ export class LspClient {
     rpc.handle("lsp/stop", async ({ server }) => {
       const ready = await this.#ready;
       const chosen = this.#chosen(ready, server);
-      for (const one of chosen)
-        this.#stopped.set(this.#idOf(one.name, one.root), one.name);
+      for (const one of chosen) this.#stopped.set(this.#keyOf(one), one.name);
       await Promise.all(chosen.map((one) => this.#retire(one)));
       return { servers: unique(chosen.map((one) => one.name)) };
     });
@@ -465,12 +401,12 @@ export class LspClient {
     );
   }
 
-  /**
-   * The Workspace is inactive (`host/suspend`): every server stops
-   * (`shutdown`, `exit`), each keeping its documents for `resume`.
-   */
+  get #resting(): boolean {
+    return this.#suspended || this.#disposed;
+  }
+
   suspend(): void {
-    if (this.#suspended || this.#disposed) return;
+    if (this.#resting) return;
     this.#suspended = true;
     const servers = [...this.#servers.values()];
     this.#suspending = Promise.all(servers.map((one) => one.stop())).then(() =>
@@ -478,12 +414,6 @@ export class LspClient {
     );
   }
 
-  /**
-   * Active again (`host/resume`): every server starts again, initialized
-   * afresh, and is given its documents again (`didOpen`, then its
-   * diagnostics). One that does not come back is `failed`, shown by the
-   * page's status bar like any.
-   */
   resume(): void {
     if (!this.#suspended) return;
     this.#suspended = false;
@@ -492,12 +422,6 @@ export class LspClient {
     });
   }
 
-  /**
-   * Its servers again (`host/servers`): a server no
-   * longer named, or named with another command, is stopped and forgotten;
-   * a new one is given every open document of its languages, as a page
-   * opening them would; the pages hear the list (`lsp/serversChanged`).
-   */
   reconfigure(
     servers: readonly HostedServer[],
     problems?: readonly string[],
@@ -519,27 +443,20 @@ export class LspClient {
         for (const server of [...this.#servers.values()])
           if (!among(servers, server.config)) void this.#retire(server);
         const added = servers.filter((one) => !among(before, one));
-        for (const page of this.#pages)
-          for (const doc of page.docs.values()) {
-            const configs = added.filter((one) =>
-              takesLanguage(one, doc.language),
-            );
-            if (configs.length === 0) continue;
-            this.#serve(ready, doc, configs);
-            this.#sendProvides(doc);
-          }
+        for (const doc of this.#docs()) {
+          const configs = added.filter((one) =>
+            takesLanguage(one, doc.language),
+          );
+          if (configs.length === 0) continue;
+          this.#serve(ready, doc, configs);
+          this.#sendProvides(doc);
+        }
         this.#serversChanged();
       },
       () => undefined,
     );
   }
 
-  /**
-   * The Workspace's settings again (`host/workspaceSettings`):
-   * kept for every start from now, and each running server told; with
-   * `restart` (a value taken only on trust is gone), each is started again
-   * on them, as `lsp/restart` does.
-   */
   setWorkspaceSettings(settings: SettingsTree, restart = false): void {
     void this.#ready.then(
       async (ready) => {
@@ -549,8 +466,7 @@ export class LspClient {
           ...ready.configuration,
           workspaceSettings: settings,
         };
-        // A program a server was started on is never changed under it: a
-        // change of one starts each again, asking main for it (`host/program`).
+        // A program a server was started on is never changed under it.
         if (!sameJson(programSettingsOf(settings), before)) restart = true;
         if (!restart) {
           for (const server of this.#servers.values()) server.settingsChanged();
@@ -562,21 +478,14 @@ export class LspClient {
     );
   }
 
-  /**
-   * Which folders are trusted changed (`host/recheck`): each running
-   * server's program is asked again, and one now refused is stopped; one
-   * that waited for trust is started, if it may be now.
-   */
   recheck(): void {
     for (const server of this.#servers.values()) void server.recheck();
   }
 
-  /** The broker's port: its parts' way to their servers here. */
   attachBroker(rpc: RpcPeer): void {
     this.#parts.attach(rpc);
   }
 
-  /** The host is ending: every server is killed now. */
   dispose(): void {
     this.#disposed = true;
     for (const server of [...this.#servers.values(), ...this.#retiring])
@@ -588,7 +497,6 @@ export class LspClient {
 
   #doc(page: Page, id: number, method: string): OpenDoc | undefined {
     const doc = page.docs.get(id);
-    // A file no server here can be given: its changes go nowhere.
     if (doc === undefined && !page.unmapped.has(id))
       this.#options.log(
         "warn",
@@ -611,7 +519,6 @@ export class LspClient {
       this.#options.wanted(unavailable.map((one) => one.name));
     const path = ready.paths.toServer(params.file);
     if (path === undefined) {
-      // Kept, so `lsp/standing` says why no server has it.
       page.unmapped.set(params.doc, {
         language: params.language,
         file: params.file,
@@ -645,12 +552,9 @@ export class LspClient {
   }
 
   /**
-   * `doc` given to each of `configs`' servers it is placed with
-   * (`#placement`), started if need be: not to one that withholds it, one
-   * being installed, one with no root for it, or one that waits for the
-   * folder's trust, which main is told is wanted. A server made now is
-   * given every open document placed with it too, so the documents of an
-   * instance `:lsp stop` stopped are given to it again.
+   * `doc` given to each of `configs`' servers it is placed with, started if
+   * need be. A server made now is given every open document placed with it too,
+   * so an instance `:lsp stop` stopped has its documents again.
    */
   #serve(ready: Ready, doc: OpenDoc, configs: readonly HostedServer[]): void {
     for (const config of configs) {
@@ -665,29 +569,23 @@ export class LspClient {
       const server = this.#serverFor(ready, config, place);
       this.#join(server, doc);
       if (!made) continue;
-      for (const page of this.#pages)
-        for (const other of page.docs.values()) {
-          if (
-            other === doc ||
-            !lacks(other, config) ||
-            !takesLanguage(config, other.language)
-          )
-            continue;
-          const there = this.#placement(ready, config, other);
-          if (there.kind === "root" && there.id === place.id)
-            this.#join(server, other);
-        }
+      for (const other of this.#docs()) {
+        if (
+          other === doc ||
+          !lacks(other, config) ||
+          !takesLanguage(config, other.language)
+        )
+          continue;
+        const there = this.#placement(ready, config, other);
+        if (there.kind === "root" && there.id === place.id)
+          this.#join(server, other);
+      }
     }
   }
 
-  /** `doc` given to `server`: not a second document of the same URI. */
   #join(server: LanguageServer, doc: OpenDoc): void {
-    // One URI is one document to a server: the UI host's servers are
-    // fed by every Workspace's page, and two machines may each have the
-    // same path. The second is not sent, and said.
-    const same = [...server.docs].find(
-      (one) => one.uri === doc.uri && one !== doc,
-    );
+    // Two Workspaces on two machines may each have the same path.
+    const same = sameUriDoc(doc, server);
     if (same !== undefined) {
       server.trace.system("devhub", sameUriText(doc, server));
       return;
@@ -701,21 +599,18 @@ export class LspClient {
     }
   }
 
-  /** Every open document given to each server it is not given to and could be (`:lsp restart` after `:lsp stop`). */
   #serveAll(ready: Ready): void {
-    for (const page of this.#pages)
-      for (const doc of page.docs.values()) {
-        this.#serve(ready, doc, serversOf(ready, doc.language));
-        this.#sendProvides(doc);
-      }
+    for (const doc of this.#docs()) {
+      this.#serve(ready, doc, serversOf(ready, doc.language));
+      this.#sendProvides(doc);
+    }
     this.#publish();
   }
 
   /**
-   * The servers withheld from `doc` are now `names`: it is closed on each
-   * newly withheld one (`didClose`, its diagnostics of it cleared, its
-   * features gone from the page's provides) and given to each one no
-   * longer withheld that takes its language.
+   * The servers withheld from `doc` are now `names`: it is closed on each newly
+   * withheld one, its diagnostics and features gone from the page, and given to
+   * each one freed.
    */
   #withhold(ready: Ready, doc: OpenDoc, names: readonly string[]): void {
     const before = doc.withheld;
@@ -736,8 +631,6 @@ export class LspClient {
   }
 
   #close(doc: OpenDoc): void {
-    // A server stays while its Workspace is active, documents or none: it
-    // stops when the Workspace is inactive (`suspend`).
     for (const server of doc.servers) {
       server.close(doc);
       this.#foldersChanged(server);
@@ -745,11 +638,7 @@ export class LspClient {
     doc.servers.length = 0;
   }
 
-  /**
-   * A DevHub server's workspace folders: the folder of each
-   * Workspace holding one of its documents, in the order they came, the
-   * last one kept while it has none.
-   */
+  /** The last folder stays while the server has none. */
   #foldersChanged(server: LanguageServer): void {
     if (!this.#ofDevHub) return;
     const folders = unique(
@@ -764,10 +653,8 @@ export class LspClient {
   // ---- servers ---------------------------------------------------------------------
 
   /**
-   * Where `config`'s server takes `doc`: the one decision of its root, and
-   * of no instance (`root_required` with no marker), kept for the document
-   * (`placed`) so `lsp/standing` says what was decided. A file a server
-   * named outside the Workspace's folder is that server's (`#named`).
+   * The one decision of a document's root, kept for the document (`placed`) so
+   * `lsp/standing` says what was decided.
    */
   #placement(ready: Ready, config: HostedServer, doc: OpenDoc): Placement {
     const known = doc.placed.get(config);
@@ -779,7 +666,6 @@ export class LspClient {
       : (this.#named.get(namedKey(config.name, path)) ??
         rootOf(path, config.rootMarkers));
     let place: Placement;
-    // `root_required` (lspconfig's `workspace_required`): no marker, no server.
     if (!devhub && config.rootRequired && marked === undefined)
       place = {
         kind: "none",
@@ -803,10 +689,9 @@ export class LspClient {
     const { root, id } = place;
     const known = this.#servers.get(id);
     if (known !== undefined) {
-      // A failed one is tried again for a new document only by `:lsp restart`.
+      // A failed one is tried again only by `:lsp restart`.
       return known;
     }
-    // Made again: what `:lsp stop` said of it is over.
     this.#stopped.delete(id);
     const link = this.#parts.link(config);
     const server = new LanguageServer({
@@ -835,10 +720,9 @@ export class LspClient {
   }
 
   /**
-   * `ready.paths` for one server: every path it names is one the person may
-   * go to, so a file outside the Workspace's folder is known as its from
-   * then (`#placement`). One already open that waits for trust under a root
-   * of its own is given to it.
+   * `ready.paths` for one server, remembering the files outside the Workspace's
+   * folder that it names (`#named`). One already open that waits for the trust
+   * of its own root is given to it at once.
    */
   #pathsOf(ready: Ready, name: string, root: string): Paths {
     if (this.#ofDevHub) return ready.paths;
@@ -860,37 +744,33 @@ export class LspClient {
     };
   }
 
-  /** Each open document of `path` whose own server `name` waits for trust, placed and served again. */
   #freeWaiting(ready: Ready, name: string, path: string): void {
-    for (const page of this.#pages)
-      for (const doc of page.docs.values()) {
-        if (doc.path !== path) continue;
-        const waiting = doc.servers.find(
-          (one) => one.name === name && one.state === "untrusted",
-        );
-        if (waiting === undefined) continue;
-        leave(doc, waiting);
-        waiting.close(doc);
-        doc.placed.delete(waiting.config);
-        this.#serve(ready, doc, [waiting.config]);
-        if (waiting.docs.size === 0) void this.#retire(waiting);
-        this.#publish();
-      }
+    for (const doc of this.#docs()) {
+      if (doc.path !== path) continue;
+      const waiting = doc.servers.find(
+        (one) => one.name === name && one.state === "untrusted",
+      );
+      if (waiting === undefined) continue;
+      leave(doc, waiting);
+      waiting.close(doc);
+      doc.placed.delete(waiting.config);
+      this.#serve(ready, doc, [waiting.config]);
+      if (waiting.docs.size === 0) void this.#retire(waiting);
+      this.#publish();
+    }
   }
 
   /**
-   * Start a server: the one place that says whether it may run now. Not once
-   * the host ends, not one let go of meanwhile (`#retire`), and none while
-   * the Workspace is inactive: `resume` starts those.
+   * The one place that says whether a server may run now: not one let go of
+   * meanwhile (`#retire`), and none while the Workspace is inactive (`resume`
+   * starts those).
    */
   #start(server: LanguageServer): void {
-    if (this.#disposed || this.#suspended) return;
-    if (this.#servers.get(this.#idOf(server.name, server.root)) !== server)
-      return;
+    if (this.#resting) return;
+    if (this.#servers.get(this.#keyOf(server)) !== server) return;
     server.start();
   }
 
-  /** Stop each and start it again, where it may run. */
   async #startAgain(servers: readonly LanguageServer[]): Promise<void> {
     await Promise.all(
       servers.map(async (server) => {
@@ -905,29 +785,35 @@ export class LspClient {
     return serverKey(name, this.#ofDevHub ? undefined : root);
   }
 
+  #keyOf(server: LanguageServer): string {
+    return this.#idOf(server.name, server.root);
+  }
+
+  #instances(name: string): LanguageServer[] {
+    return [...this.#servers.values()].filter((one) => one.name === name);
+  }
+
+  *#docs(): Generator<OpenDoc> {
+    for (const page of this.#pages) yield* page.docs.values();
+  }
+
   #folder(ready: Ready): string | undefined {
     const folder = ready.configuration.folder;
     return folder === null ? undefined : ready.paths.machineToServer(folder);
   }
 
-  /** The running servers `name` picks (every one when `null`); an unknown name is an error. */
+  /** The servers `name` picks, every one when `null`. */
   #chosen(ready: Ready, name: string | null): LanguageServer[] {
     if (
       name !== null &&
       !ready.configuration.servers.some((one) => one.name === name)
     )
-      throw new RpcError({
-        code: RPC_ERRORS.invalidParams,
-        message: `no server is named ${name} here`,
-      });
-    return [...this.#servers.values()].filter(
-      (one) => name === null || one.name === name,
-    );
+      throw invalidParams(`no server is named ${name} here`);
+    return name === null ? [...this.#servers.values()] : this.#instances(name);
   }
 
-  /** Stop it and forget it: a document opened later starts it again. */
   async #retire(server: LanguageServer): Promise<void> {
-    const id = this.#idOf(server.name, server.root);
+    const id = this.#keyOf(server);
     if (this.#servers.get(id) === server) this.#servers.delete(id);
     const docs = [...server.docs] as OpenDoc[];
     for (const doc of docs) leave(doc, server);
@@ -947,9 +833,7 @@ export class LspClient {
   #serverInfos(): LspServerInfo[] {
     const servers = this.#known?.configuration.servers ?? [];
     return servers.map((config) => {
-      const running = [...this.#servers.values()].filter(
-        (one) => one.name === config.name,
-      );
+      const running = this.#instances(config.name);
       const failed = running.find((one) => one.state === "failed");
       const state: LspServerInfo["state"] =
         failed !== undefined
@@ -990,10 +874,9 @@ export class LspClient {
     });
   }
 
-  /** The servers that do not run, as main was last told (`failing`). */
+  /** What main was last told (`failing`), as JSON. */
   #failingSaid = "[]";
 
-  /** Main told which servers do not run, when that changed. */
   #sayFailing(): void {
     if (this.#disposed) return;
     // One name under two roots fails for the same reason: said once.
@@ -1017,9 +900,7 @@ export class LspClient {
     this.#publish();
   }
 
-  /** The servers, and what is wrong around them (`lsp/servers`, `lsp/serversChanged`). */
   #serversNow(): LspServers {
-    // Servers of one root share its watcher, and so what it says.
     const unfollowed = new Set(
       [...this.#servers.values()].flatMap((one) => one.unfollowed ?? []),
     );
@@ -1034,9 +915,8 @@ export class LspClient {
   }
 
   /**
-   * Each page told, for each of its documents, how each server that takes
-   * its language stands for it (`lsp/standing`), when that changed: once
-   * after whatever changed it, in the same turn.
+   * `lsp/standing` to each page, for each document it changed for: once, after
+   * everything of this turn that may have changed it.
    */
   #publish(): void {
     if (this.#publishing) return;
@@ -1073,11 +953,6 @@ export class LspClient {
     });
   }
 
-  /**
-   * How `config`'s server stands for `doc`: from what decides serving it
-   * (`#serve`, `#placement`) and its instance, never worked out again
-   * elsewhere.
-   */
   #standing(ready: Ready, config: HostedServer, doc: OpenDoc): LspStanding {
     const name = config.name;
     if (config.installing !== undefined)
@@ -1116,7 +991,7 @@ export class LspClient {
       restarts: server.restarts,
     };
     if (!doc.servers.includes(server)) {
-      const same = [...server.docs].find((one) => one.uri === doc.uri);
+      const same = sameUriDoc(doc, server);
       return {
         name,
         state: "none",
@@ -1189,7 +1064,6 @@ export class LspClient {
       servers: doc.servers
         .map((server) => {
           const triggers = server.triggers();
-          // Withheld by its part (`serving: false`): it provides nothing now.
           const serving = isServing(this.#parts.status(server.name));
           return {
             name: server.name,
@@ -1201,7 +1075,7 @@ export class LspClient {
     });
   }
 
-  /** The server's diagnostics of `path` as the page's; `undefined` (logged as an anomaly) when they cannot be read. */
+  /** `undefined`, said in the trace, when they cannot be read. */
   #diagnosticsOf(
     server: LanguageServer,
     path: string,
@@ -1223,7 +1097,6 @@ export class LspClient {
       this.#showDiagnostics(server, doc, diagnostics);
   }
 
-  /** `diagnostics` are now what the page shows of `server`'s for `doc`. */
   #showDiagnostics(
     server: LanguageServer,
     doc: OpenDoc,
@@ -1237,9 +1110,8 @@ export class LspClient {
   }
 
   /**
-   * The pages holding one of the server's documents, else every page: a
-   * UI host's server serves several Workspaces' pages, and one's
-   * message is not another's.
+   * The pages holding one of the server's documents, else every page: one
+   * Workspace's message is not another's.
    */
   #pagesOf(server: LanguageServer): ReadonlySet<Page> {
     const pages = new Set<Page>();
@@ -1247,7 +1119,6 @@ export class LspClient {
     return pages.size > 0 ? pages : this.#pages;
   }
 
-  /** The first page holding one of the server's documents, else any. */
   #pageOf(server: LanguageServer): Page | undefined {
     for (const doc of server.docs) return (doc as OpenDoc).page;
     return this.#pages.values().next().value;
@@ -1327,7 +1198,8 @@ export class LspClient {
         };
       let edit: WorkspaceEdit;
       try {
-        // Nothing was asked: what it was last sent is the newest it can have made this for.
+        // Nothing was asked: what it was last sent is the newest it can have
+        // made this for.
         edit = workspaceEditOf(params["edit"], ready.paths, server.versions());
       } catch (failure: unknown) {
         return { applied: false, failureReason: failureText(failure) };
@@ -1347,19 +1219,24 @@ export class LspClient {
   };
 }
 
-/** The most files outside the folder known as a server's (`#named`): past it the oldest is placed as any file is. */
+/** Past it the oldest is placed as any file is. */
 const NAMED_MOST = 10_000;
 
 function namedKey(name: string, path: string): string {
   return `${name}\0${path}`;
 }
 
-/** Why a second document of one path is not given to a server (the UI host's, fed by every Workspace). */
+/** Another document of `doc`'s URI, which `server` has already. */
+const sameUriDoc = (
+  doc: ServedDoc,
+  server: LanguageServer,
+): ServedDoc | undefined =>
+  [...server.docs].find((one) => one.uri === doc.uri && one !== doc);
+
 function sameUriText(doc: ServedDoc, server: LanguageServer): string {
   return `${doc.file.path} は別のワークスペースのエディタでも開いています。${server.name} が受け持つ文書はパスごとに 1 つで、先に開いたほうだけを渡しています`;
 }
 
-/** The servers of the configuration that take documents of `language`. */
 function serversOf({ configuration }: Ready, language: string): HostedServer[] {
   return configuration.servers.filter((one) => takesLanguage(one, language));
 }

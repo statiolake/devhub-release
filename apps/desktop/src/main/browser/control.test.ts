@@ -1,16 +1,18 @@
-/** Who has the browser: the take-over, the ask, and what switching an Agent off does. */
-
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import { questionsFor } from "../questions/questions.testKit.js";
-import { controlOf, fakeBrowser, hostFor } from "./browserHost.testKit.js";
+import {
+	fromHere,
+	controlOf,
+	fakeBrowser,
+	hostFor,
+} from "./browserHost.testKit.js";
 import { tellHelp } from "../cli/tell/command.js";
 import { NotTheAgentsTurn } from "./control.js";
 
 vi.mock("../electron.js", () => ({ electron: {} }));
 
-/** What a view refuses with, in these tests. */
 const NOT_GRANTED = "not granted";
 
 describe("who has the browser", () => {
@@ -79,6 +81,17 @@ describe("who has the browser", () => {
 		);
 		shared.handBack();
 		await expect(browser.act("type", async () => "ok")).resolves.toBe("ok");
+	});
+
+	it("tells each Agent whose ask the person has it for", async () => {
+		const { shared } = control();
+		const one = shared.forAgent(anAgentId("a1"), () => undefined);
+		const two = shared.forAgent(anAgentId("a2"), () => undefined);
+		const asking = one.ask("サインインして");
+		expect(one.refusal()).toMatch(/^あなたの頼みで、/u);
+		expect(two.refusal()).toMatch(/^ほかのエージェントの頼みで、/u);
+		shared.handBack();
+		await asking;
 	});
 
 	it("holds a CDP command while the person has it, and runs it when they hand back", async () => {
@@ -207,7 +220,7 @@ describe("who has the browser", () => {
 		const asked = host.agents.run(
 			anAgentId("a1"),
 			{ verb: "ask", text: "Sign in" },
-			{ local: true, cwd: "/", gone: gone.signal },
+			{ ...fromHere, gone: gone.signal },
 		);
 		await Promise.resolve();
 		expect(host.agents.askOf(anAgentId("a1"))).toMatchObject({
@@ -230,7 +243,7 @@ describe("who has the browser", () => {
 		const asked = host.agents.run(
 			anAgentId("a1"),
 			{ verb: "ask", text: "Solve the captcha" },
-			{ local: true, cwd: "/" },
+			fromHere,
 		);
 		await Promise.resolve();
 		expect(host.agents.askOf(anAgentId("a1"))).toBeDefined();

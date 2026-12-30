@@ -1,31 +1,18 @@
 /**
- * The harness every feature test reads as `vim("he|llo").keys("dw").is("he|")`:
- * a `StringBuffer`, a `FakeView` and an `Engine`
- * from the notation (`notation.ts`), keys given to the engine, and the
- * result compared as notation, so a failure prints both buffers with their
- * cursors.
- *
- * - `keys("d2w")`, `keys("ix<Esc>")`: Vim notation (`keys.ts`). While the
- *   engine waits for a command line (`:`, `/`, `?`), the keys up to `<CR>`
- *   go to the command line's reducer (`cmdline.ts`), as the page's
- *   `<input>` and its special keys take them: characters, `<BS>`, `<C-w>`,
- *   `<C-r>a`, `<Up>`, `<Esc>`; it starts with `engine.lineStart` (`'<,'>`).
- * - `commit("日本")`: an IME commit (in insert and replace mode typed through
- *   the view first, as Monaco does).
- * - A command that throws makes `keys` throw, after the engine has put
- *   itself back to normal mode (`engine.ts`).
- *
- * The engine runs the built-in registry (`builtins.ts`). A test adds
- * entries of its own with `entries`: one with the kind and id of a built-in
- * replaces it, any other key clash throws (`Registry.with`). So a feature's
- * tests can stand in for an entry another task writes, under that entry's
- * id. `options` sets options by name before the first key.
- *
- * Waiting commands (`ChangeContext.awaitResult`): the engine's clock is
- * `vim.clock`, a `HandClock`; a `FakePending`
- * (`pending.testKit.ts`) is the answer the test settles.
+ * The harness of the feature tests: `vim("he|llo").keys("dw").is("he|")`. Text
+ * and cursors are written and compared as notation (`notation.testKit.ts`), so
+ * a failure prints both buffers with their cursors.
+ * - While the engine waits for a command line (`:`, `/`, `?`), the keys up to
+ *   `<CR>` go to the command line's reducer (`cmdline.ts`), as the page's
+ *   `<input>` and its special keys take them.
+ * - A command that throws makes `keys` throw, after the engine has put itself
+ *   back to normal mode (`engine.ts`).
+ * - A command that waits (`ChangeContext.awaitResult`) is answered by a
+ *   `FakePending` (`pending.testKit.ts`); its deadlines are `vim.clock`'s.
  */
 
+import { errorMessage } from "./engineCore";
+import { vimError } from "../../model/vimErrors";
 import type { SettingValue } from "../../model/settingLayers";
 import { HandClock } from "../../model/clock.testKit";
 import { Refusal } from "../../model/refusal";
@@ -70,38 +57,32 @@ export interface VimOptions {
   /** The mode to start in: `visual` when the notation has a selection, else `normal`. */
   readonly mode?: Mode;
   readonly view?: FakeViewOptions;
-  /** Entries added to the built-in registry (replacing one of the same kind and id). */
   readonly entries?: readonly Entry[];
-  /** A registry of its own instead of the built-in one. */
+  /** Instead of the built-in one. */
   readonly registry?: Registry;
-  /** What the system clipboard holds to start with (`vim.clipboard` is it after). */
+  /** What it holds to start with; `vim.clipboard` is it after. */
   readonly clipboard?: string;
-  /** The buffer's file name (`"%`). */
   readonly fileName?: string;
-  /** The editor's session (`ChangeContext.session`): a `SessionStore` the test reads. */
   readonly session?: SessionHost;
   /**
-   * The language ports (`createEngine`'s `language`): the fakes of
-   * `languageFeatures.ts` (`fakeLanguages`, `FakeLanguageFeatures`,
-   * `FakeInline`, `FakeMenu`). Without them the engine has none.
+   * The fakes of `languageFeatures.testKit.ts`; without them the engine has
+   * none.
    */
   readonly language?: LanguagePorts;
-  /** What git says of the lines (`createEngine`'s `gitLines`), of the buffer's text as it is. */
+  /** Of the buffer's text as it is. */
   readonly gitLines?: (lines: readonly string[]) => GitLinesNow;
-  /** Options set by name before the first key (`{ shiftwidth: 2 }`). */
+  /** Set before the first key, by key (`{ "editor.indent_width": 2 }`). */
   readonly options?: Readonly<Record<string, SettingValue>>;
   /**
-   * A keymap and an executor of the test's own instead of the registry's:
-   * the engine loop alone (`engine.test.ts`).
+   * Of the test's own instead of the registry's: the engine loop alone
+   * (`engine.test.ts`).
    */
   readonly keymap?: Keymap;
   readonly execute?: Executor;
-  /** The buffer is never changed (`CreateEngine.readOnly`: a page's view). */
   readonly readOnly?: boolean;
   /**
-   * The person's `[[keybindings]]` in the Editor's modes, as the page
-   * resolves them (`Registry.withBindings`); `vim.keybindingProblems` is
-   * what it refused.
+   * The person's `[[keybindings]]` in the Editor's modes;
+   * `vim.keybindingProblems` is what `Registry.withBindings` refused.
    */
   readonly bindings?: readonly {
     readonly keys: string;
@@ -115,18 +96,14 @@ export interface VimOptions {
     readonly command: string;
   }[];
   /**
-   * The platform the built-in registry's keys are for (`builtinRegistry`).
-   * Default: the Mac, whose keys the tests are written in; a test of
-   * another platform's keys names it.
+   * Default: the Mac, whose keys the tests are written in; a test of another
+   * platform's keys names it.
    */
   readonly platform?: Platform;
-  /** What runs DevHub's, an extension's or the person's command from a binding. */
   readonly commands?: BoundCommands;
-  /** Main as the settings' owner (`createEngine`'s `settings`). Default: one that has not answered yet. */
+  /** Default: one that has not answered yet. */
   readonly settings?: SettingsOwner;
-  /** The command line's history, the window's (`createEngine`'s `commandHistory`). */
   readonly commandHistory?: readonly string[];
-  /** Who runs a line naming DevHub's command (`createEngine`'s `devhub`). */
   readonly devhub?: DevHubLines;
 }
 
@@ -134,15 +111,14 @@ export class Vim {
   readonly buffer: StringBuffer;
   readonly view: FakeView;
   readonly engine: Engine;
-  /** The registry, options and state behind the engine (unset with a keymap of the test's own). */
+  /** Unset with a keymap of the test's own. */
   readonly services: ExecutorServices | undefined;
-  /** The system clipboard's text: set it to stand for another app's copy. */
+  /** Set it to stand for another app's copy. */
   clipboard = "";
-  /** The engine's clock: the deadlines and the busy status of a wait. */
   readonly clock = Object.assign(new HandClock(), { waitAfterMs: 320 });
-  /** The command line being typed, while the engine waits for one. */
+  /** While the engine waits for one. */
   private line: CmdlineState | undefined;
-  /** What `Registry.withBindings` refused of `VimOptions.bindings`. */
+  /** What `Registry.withBindings` refused. */
   readonly keybindingProblems: readonly string[] = [];
 
   constructor(notation: string, options: VimOptions = {}) {
@@ -212,11 +188,7 @@ export class Vim {
         : {
             gitLines: {
               changes: () =>
-                options.gitLines!(
-                  Array.from({ length: this.buffer.getLineCount() }, (_, i) =>
-                    this.buffer.getLineContent(i + 1),
-                  ),
-                ),
+                options.gitLines!(this.buffer.getValue().split("\n")),
             },
           }),
       readOnly: options.readOnly,
@@ -257,13 +229,11 @@ export class Vim {
     return this.engine.cursors;
   }
 
-  /** Type `keys` (Vim notation, `"d2w"`, `"ix<Esc>"`). */
   keys(keys: string): this {
     for (const key of parseKeys(keys)) this.press(key);
     return this;
   }
 
-  /** An IME commit of `text`. */
   commit(text: string): this {
     // Monaco types the commit itself while its input can be edited, before
     // the engine hears of it (`monaco/input.ts`).
@@ -297,7 +267,7 @@ export class Vim {
     }
   }
 
-  /** The command line being typed (its text and caret), while the engine waits for one. */
+  /** While the engine waits for one. */
   get cmdline(): CmdlineState | undefined {
     if (this.engine.awaitedLine === undefined) return undefined;
     return (
@@ -305,7 +275,6 @@ export class Vim {
     );
   }
 
-  /** The buffer and the cursors are `notation`'s. */
   is(notation: string): this {
     const expected = parse(notation);
     const visual = isVisual(this.mode);
@@ -315,7 +284,6 @@ export class Vim {
     return this;
   }
 
-  /** A setting's value, by key. */
   option(name: string): SettingValue {
     if (!this.services)
       throw new Error("vim(…): no options with a keymap of the test's own");
@@ -324,12 +292,12 @@ export class Vim {
     return this.services.options.get(name, this.buffer);
   }
 
-  /** The same, as a command reads one it names (`ctx.option`). */
+  /** As a command reads one it names (`ctx.option`). */
   optionOf<T extends SettingValue>(ref: OptionRef<T>): T {
     return this.option(ref.key) as T;
   }
 
-  /** What a register holds, as Vim's lines per cursor (`undefined`: empty). */
+  /** `undefined`: empty. */
   register(name: string): RegisterValue | undefined {
     if (!this.services)
       throw new Error("vim(…): no registers with a keymap of the test's own");
@@ -341,7 +309,6 @@ export class Vim {
     return this;
   }
 
-  /** The state as notation. */
   notation(): string {
     return print(this.buffer.getValue(), this.cursors, {
       visual: isVisual(this.mode),
@@ -353,6 +320,12 @@ export function vim(notation: string, options?: VimOptions): Vim {
   return new Vim(notation, options);
 }
 
-/** A registry of `entries` alone, its keymap the Mac's. */
+/** What `v` tells on its engine's message, if anything. */
+export const said = (v: Vim) => v.engine.message?.text;
+
+/** Its keymap is the Mac's. */
 export const registryOf = (entries: readonly Entry[]) =>
   new Registry(entries, "mac");
+
+/** What a change in a buffer that takes none says. */
+export const E21 = errorMessage(vimError.notModifiable());

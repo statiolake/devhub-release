@@ -1,3 +1,4 @@
+import { PAGE_OPENS } from "./manifest.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { type Draft, docker, valid, SAMPLE } from "./manifest.testKit.js";
@@ -8,13 +9,12 @@ import {
   manifestRefusal,
 } from "./manifestCheck.js";
 
-/** The problems of a manifest changed by `change`, as `path: message` lines. */
 function refusals(change: (m: Draft) => void): string[] {
   const manifest = structuredClone(docker()) as Draft;
   change(manifest);
   const result = validateManifest(manifest);
-  if (result.ok) throw new Error("accepted");
-  return result.problems.map((p) => `${p.path}: ${p.message}`);
+  if (result.kind === "ok") throw new Error("accepted");
+  return result.refusal.map((p) => `${p.path}: ${p.message}`);
 }
 
 describe("validateManifest", () => {
@@ -22,12 +22,13 @@ describe("validateManifest", () => {
     const manifest = structuredClone(docker()) as Draft;
     manifest.settings.interval.scope = "person";
     const result = validateManifest(manifest);
-    expect(result.ok && result.unread.map((one) => one.path)).toEqual([
-      "settings.interval.scope",
-    ]);
-    expect(result.ok && "scope" in result.manifest.settings.interval).toBe(
-      false,
-    );
+    expect(
+      result.kind === "ok" && result.value.unread.map((one) => one.path),
+    ).toEqual(["settings.interval.scope"]);
+    expect(
+      result.kind === "ok" &&
+        "scope" in result.value.manifest.settings.interval,
+    ).toBe(false);
   });
 
   it("takes the design's example, with the defaults filled in", () => {
@@ -70,8 +71,9 @@ describe("validateManifest", () => {
 
   it("takes the sample extension's manifest, all three roles", () => {
     const result = parseManifest(readFileSync(SAMPLE, "utf8"));
-    if (!result.ok) throw new Error(describeProblems(result.problems));
-    const { manifest } = result;
+    if (result.kind === "refused")
+      throw new Error(describeProblems(result.refusal));
+    const { manifest } = result.value;
     expect(Object.keys(manifest.parts)).toEqual(["ui", "machine", "toolchain"]);
     expect(manifest.page).toEqual({
       title: "Sample",
@@ -120,8 +122,8 @@ describe("validateManifest", () => {
   it("says another API version to the person in Japanese, and what to do", () => {
     const problems = (api: number) => {
       const result = validateManifest({ ...docker(), apiVersion: api });
-      if (result.ok) throw new Error("accepted");
-      return result.problems;
+      if (result.kind === "ok") throw new Error("accepted");
+      return result.refusal;
     };
     expect(manifestRefusal(problems(4), "me/copilot.devhub v0.10.0")).toBe(
       "me/copilot.devhub v0.10.0 は拡張 API 4 向けです。この DevHub は API 5 です。設定の「拡張機能」で API 5 向けの版に上げてください。その版がまだ出ていなければ、出るまでこの拡張機能は動きません。",
@@ -133,10 +135,10 @@ describe("validateManifest", () => {
 
   it("refuses text that is not JSON", () => {
     const result = parseManifest("{");
-    expect(result.ok).toBe(false);
-    expect(!result.ok && describeProblems(result.problems)).toMatch(
-      /^マニフェスト: JSON として読めません: /u,
-    );
+    expect(result.kind === "ok").toBe(false);
+    expect(
+      result.kind === "refused" && describeProblems(result.refusal),
+    ).toMatch(/^マニフェスト: JSON として読めません: /u);
   });
 
   it.each<[string, (m: Draft) => void, string]>([
@@ -248,7 +250,7 @@ describe("validateManifest", () => {
     [
       "a page's placement (one placement: a pane of its own)",
       (m) => (m.page.placement = "editor"),
-      "page.placement: マニフェストにはもう書けません。ページの置き場所は専用のペーン 1 つだけで、show_page:<owner/repo>（または拡張機能の ex コマンド）でフォーカス中のペーンの右に開きます。削除してください",
+      `page.placement: マニフェストにはもう書けません。${PAGE_OPENS}削除してください`,
     ],
     [
       "a chord in the manifest (keys are the person's, decision 13)",

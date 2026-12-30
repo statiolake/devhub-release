@@ -1,11 +1,6 @@
 /**
- * Invisible and confusable characters made visible (`docs/editor.md`
- * "Invisible characters"), as Vim's `'list'` (`nbsp`) and VS Code's
- * `unicodeHighlight.invisibleCharacters` do. Monaco's own highlighter is not
- * loaded and its locale tables are not ours to depend on (NBSP is "invisible"
- * only in some of its locales), so the page marks the characters itself, with
- * decorations: a pure scan of a line (`scanLine`) and the collection that
- * keeps a model's marks (`InvisibleMarks`).
+ * Invisible and confusable characters made visible: `docs/editor.md` "Invisible
+ * characters".
  */
 
 import type { TextSpan } from "../../model/textParts";
@@ -15,30 +10,21 @@ import { isNotDrawn } from "../../model/unseenCharacters";
 import type { EditorSettingKey } from "../../model/editorSettings";
 import { monaco } from "./load";
 
-/** What a mark looks like. */
 export type InvisibleKind =
-  /** NBSP: a space that is not one (`nbsp`), the one marked by default. */
   | "nbsp"
-  /** U+2000-U+200A, U+202F, U+205F: spaces of another width. */
   | "space"
-  /** U+3000: legitimate in Japanese prose, marked only under `editor.show_whitespace`, faintly. */
   | "ideographic"
-  /** Takes no width: a box with its code point is shown in its place. */
   | "zerowidth"
-  /** DEL and the C1 controls (Monaco's `renderControlCharacters` takes C0). */
   | "control";
 
-/** One character marked, where it is in its line. */
 export interface InvisibleMark extends TextSpan {
   readonly kind: InvisibleKind;
-  /** The code point, for the label of the kinds drawn as a box. */
   readonly codePoint: number;
 }
 
-/** How much is marked: `off`, the default set, or `editor.show_whitespace` (also U+3000). */
+/** `list` marks U+3000 too. */
 export type InvisibleMode = "off" | "on" | "list";
 
-/** How much a window marks, by its settings read with `get`. */
 export function invisibleMode(
   get: (key: EditorSettingKey) => SettingValue,
 ): InvisibleMode {
@@ -52,8 +38,8 @@ const SPACES = new Set<number>([
 ]);
 
 /**
- * The flags of England, Scotland and Wales: a black flag and tag characters
- * that are drawn as the one emoji. After any other text the tags are unseen.
+ * The flags of England, Scotland and Wales: a black flag and tag characters,
+ * drawn as the one emoji. After any other text the tags are unseen.
  */
 const TAG_FLAGS = new RegExp(
   `\u{1f3f4}(?:${["gbeng", "gbsct", "gbwls"]
@@ -66,7 +52,6 @@ const TAG_FLAGS = new RegExp(
   "uy",
 );
 
-/** The kind of `cp`, if it is marked. */
 export function invisibleKind(cp: number): InvisibleKind | undefined {
   if (cp === 0xa0) return "nbsp";
   if (SPACES.has(cp)) return "space";
@@ -76,10 +61,9 @@ export function invisibleKind(cp: number): InvisibleKind | undefined {
   return undefined;
 }
 
-/** Printable ASCII and tabs hold none of them: the quick test before a scan. */
+/** None of them is in such a line: the quick test before a scan. */
 const PLAIN = /^[\t\x20-\x7e]*$/;
 
-/** The marks of `line`; U+3000 only for `mode` "list". */
 export function scanLine(
   line: string,
   mode: InvisibleMode = "on",
@@ -103,10 +87,8 @@ export function scanLine(
   return marks;
 }
 
-/** A text of more than this is not scanned (Monaco's large-file mode is far past it). */
 const SCAN_MAX_LINES = 100_000;
 
-/** Whether `model` is too long for its characters to be marked: the status bar says so (`pageChrome.ts`). */
 export function unscanned(model: monaco.editor.ITextModel): boolean {
   return model.getLineCount() > SCAN_MAX_LINES;
 }
@@ -131,10 +113,6 @@ function decoration(
   return { range, options };
 }
 
-/**
- * The marks of one model, kept as decorations and refreshed (once per
- * burst of edits) as the text changes.
- */
 export class InvisibleMarks {
   private readonly collection: monaco.editor.IEditorDecorationsCollection;
   private mode: InvisibleMode = "off";
@@ -159,7 +137,6 @@ export class InvisibleMarks {
     this.refresh();
   }
 
-  /** The decorations now. */
   refresh(): void {
     const model = this.editor.getModel();
     if (this.mode === "off" || !model || unscanned(model)) {

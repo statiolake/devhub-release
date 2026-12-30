@@ -1,3 +1,4 @@
+import { type PtyId, readId } from "../../model/ids.js";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { FakePtyServer } from "../pty/fakePtyServer.testKit.js";
@@ -25,28 +26,39 @@ const spec = {
 	runs: "cli" as const,
 };
 
+/** The PTY the Agent was given, by the id minted for it. */
+function ptyIn(server: FakePtyServer): PtyId {
+	const [id] = server.ptys.keys();
+	if (id === undefined) throw new Error("no PTY runs");
+	return readId<PtyId>(id)!;
+}
+
 describe("an Agent's PTY, through the PTY server", () => {
 	it("starts on its Workspace's machine and is listed while it runs", async () => {
 		const { local, host, agents } = sessions();
 		await agents.launch(spec);
-		expect([...local.ptys.keys()]).toEqual([AGENT]);
+		expect([...local.ptys.values()].map((one) => one.spec.owner)).toEqual([
+			{ kind: "agent", agentId: AGENT },
+		]);
+		const ptyId = ptyIn(local);
 		expect(host.ptys.size).toBe(0);
 		expect(await agents.list(THIS_MACHINE)).toEqual([
 			{
+				ptyId,
 				agentId: AGENT,
 				workspaceId: WORKSPACE,
 				runs: "cli",
 				title: "",
 			},
 		]);
-		local.end(AGENT);
+		local.end(ptyId);
 		expect(await agents.list(THIS_MACHINE)).toEqual([]);
 	});
 
 	it("says the title its program set, which is its own word for what it does", async () => {
 		const { local, agents } = sessions();
 		await agents.launch(spec);
-		local.show(AGENT, "> ready", "npm test");
+		local.show(ptyIn(local), "> ready", "npm test");
 		expect((await agents.list(THIS_MACHINE))[0]?.title).toBe("npm test");
 	});
 
@@ -56,15 +68,16 @@ describe("an Agent's PTY, through the PTY server", () => {
 		expect(
 			await agents.panePid({ machine: THIS_MACHINE, agentId: AGENT }),
 		).toBe(1000);
+		const ptyId = ptyIn(local);
 		await agents.terminate({ machine: THIS_MACHINE, agentId: AGENT });
 		await agents.terminate({ machine: THIS_MACHINE, agentId: AGENT });
-		expect(local.killed).toEqual([AGENT]);
+		expect(local.killed).toEqual([ptyId]);
 	});
 
 	it("starts a GUI Agent's host as the Agent's host, not as a CLI to view", async () => {
 		const { local, agents } = sessions();
 		await agents.launch({ ...spec, runs: "host" });
-		expect(local.ptys.get(AGENT)?.spec.owner).toEqual({
+		expect(local.ptys.get(ptyIn(local))?.spec.owner).toEqual({
 			kind: "agent-host",
 			agentId: AGENT,
 		});
@@ -87,6 +100,6 @@ describe("an Agent's PTY, through the PTY server", () => {
 		await launching;
 		expect(agents.isLaunching(AGENT)).toBe(false);
 		await agents.respawn(spec);
-		expect(local.respawned).toEqual([AGENT]);
+		expect(local.respawned).toEqual([ptyIn(local)]);
 	});
 });

@@ -1,49 +1,15 @@
 /**
- * The Editor page's controller (`docs/editor.md` "Buffers, windows, tab
- * pages", "The view: Monaco"): the session, and what follows each command.
+ * The Editor page's controller (`docs/editor.md` "Buffers, windows, tab pages",
+ * "The view: Monaco"): the session, and what follows each command.
  *
- * - **The session** is a `SessionStore` every engine is given
- *   (`createEngine({ session })`). A step's effects are queued while the
- *   command that applied it is still running and carried out once its
- *   engine call returns (`settle`): a window closed or rebuilt mid-command
- *   would otherwise lose its editor under the engine still using it.
- * - **One store per Workspace's editor, shared by every engine**
- *   (`createEngine({ shared })`): the registers, the options and the
- *   feature state (`defineState`). Engine-scope state (file marks, the last
- *   search, the last `f`, macros, `lastVisual`) is the editor's, not a
- *   window's: a second window, or a window's new engine after its buffer
- *   changed, sees the same; buffer-scope state stays per buffer, by its
- *   number. The editor's too (`EditorHub`): `.`'s last change, `".`, the
- *   macro being recorded, and the buffer changes, which the hooks hear
- *   once per buffer however many windows show it. What stays per engine is
- *   the engine's own (the pending keys, the mode, the cursors).
- * - **The windows as they are drawn** are `editorWindows.ts`: an editor and
- *   its engine each, made and gone with their places. How an engine is wired
- *   to the page is here (`engineOn`). `openWindow { from }` starts the new
- *   window with the view of the one it was split from (`windowViews.ts`).
- * - **After every command** the window's cursors are noted
- *   (`noteCursors`). Whether a buffer is modified nothing sets: the session
- *   has each loaded buffer's text (`Loaded`) and asks it (`isModified`), so
- *   undoing back to the saved text clears `[+]`.
- * - **Keys fed after a step that changes the current window** (a macro's
- *   `<C-w>j` then `dd`, `:normal`, the rest of an ex line `:sp | s/a/b/`)
- *   go on in the new current window's engine (`elsewhere`): the session
- *   is carried out there and then, mid-command, so a new window has its
- *   engine; the editors and models it leaves are disposed only once the
- *   outermost command is done (the engines on the call stack still use
- *   them). A window whose file is still being read takes none: the rest
- *   fails, said so, rather than run on a text the read replaces.
- * - **The buffers' text models** are `bufferTexts.ts`: one per loaded
- *   buffer, and what changes one from outside the engines.
- * - **The command line** of the Editor is `lineOwner.ts`: while one is open
- *   it is given every key first.
- * - **The buffers' files** are `bufferFiles.ts`: read, written and followed
- *   on the disk. What is typed at a file being read waits for its text in
- *   `heldTyping.ts`.
- * - **What outlives the page** (the session, the modified buffers' backups)
- *   is `editorPersistence.ts`, told after every change (`changed`).
+ * A step's effects are queued while the command that applied it is still
+ * running and carried out once its engine call returns (`settle`): a window
+ * closed or rebuilt mid-command would otherwise lose its editor under the
+ * engine still using it.
  */
 
+import type { ExtensionKey } from "../../model/page.js";
+import { refused } from "../../model/result.js";
 import type { EditorBridge } from "../../ipc/contract";
 import type { StepAgain } from "../session/afterWrites";
 import { emitJump } from "../core/run";
@@ -54,7 +20,7 @@ import {
   FILES_NAME,
   LSP_TRACE_NAME,
 } from "../../model/editorSession";
-import { selectionTarget, targetHolds } from "../core/targets";
+import { targetHolds } from "../core/targets";
 import { isLargeModel } from "../monaco/options";
 import { withOwnBuffer } from "../session/ownBuffers";
 import type { Decoding } from "../../model/textEncoding";
@@ -90,6 +56,7 @@ import {
   type Mounted,
   showsStill,
   type WindowEditor,
+  selectedIn,
 } from "./editorWindows";
 import { WindowPlaces, type WindowPlacesTarget } from "./windowPlaces";
 import { WindowViews } from "./windowViews";
@@ -137,10 +104,12 @@ import {
   posKey,
   primaryOf,
   comparePos,
+  posEquals,
   type CursorPlaces,
   type Key,
   type Pos,
   isVisual,
+  alone,
   oneCaret,
   placesOf,
 } from "../core/types";
@@ -191,10 +160,10 @@ import {
   type SessionEffect,
   type Session,
   type SessionStep,
-  type WindowId,
   ensureLoaded,
   isModified,
 } from "../session/model";
+import type { PageId } from "../../model/ids";
 import { closeWindows, goToWindow, openWindow } from "../session/windows";
 import type { QuickPickRequestWire } from "../../ipc/quickPick";
 import type { EditorBackupWire } from "../../ipc/editorHotExit";
@@ -219,7 +188,7 @@ import { outputBuffer, refreshOutput, showOutput } from "../session/output";
 import { LSP_INFO, lspInfoText } from "../core/lspInfo";
 import { EditorNotices, errorNotice, type EditorNoticePort } from "./notices";
 import type { Notice } from "../../model/notice";
-import { feedbackOf } from "./feedback";
+import { isUnsaid } from "./feedback";
 import { ServerFailures } from "./serverFailures";
 import { PageHosts } from "./hosts";
 import { HostDocuments, type HostDocumentsTarget } from "./hostDocuments";
@@ -270,10 +239,8 @@ import { mayTakeFocus } from "../../shell/window/keyboard";
 import { Refusal } from "../../model/refusal";
 import { vimError, uncoded, type EditorError } from "../../model/vimErrors";
 
-/** The notice of the person's bindings the Editor cannot use (`setKeybindings`). */
 const KEYBINDINGS_NOTICE = "keybindings";
 
-/** What the controller needs of the bridge. */
 export interface EditorPagePorts
   extends EditorNoticePort,
     Pick<
@@ -288,20 +255,21 @@ export interface EditorPagePorts
     > {
   saveSession(session: string): void;
   /**
-   * The whole set of `window`'s page notices from its buffers' files
-   * (`syncFileNotices`), replacing the last (`[]` resolves them): the
-   * trouble of that page, its page notices (`docs/page-notices.md`).
+   * The whole set of `window`'s page notices, replacing the last (`[]` resolves
+   * them).
    */
-  declareNotices(window: WindowId, notices: readonly PageNotice[]): void;
-  /** A right-click's menu (`editMenu.ts`), native: the id chosen, if any. */
+  declareNotices(window: PageId, notices: readonly PageNotice[]): void;
+  /** Native: the id chosen, if any. */
   showMenu(request: ContextMenu): Promise<string | undefined>;
-  /** A web page a server asked to show: in this Workspace's browser, as a clicked link (main's `openLink`). */
+  /** In this Workspace's browser, as a clicked link. */
   openLink(url: string): Promise<void>;
-  /** `:setglobal`, `:setlanguage`: a run-time value (`null`: dropped), global or that language's, set by main for every page: the `runRevision` that has it; rejects with why not. */
+  /**
+   * `:setglobal`, `:setlanguage` (`ipc/editor.ts`): the `runRevision` that has
+   * it; rejects with why not.
+   */
   setRunSetting(...setting: SettingGiven): Promise<number>;
-  /** `--persist`: a setting written to its file (`null`: removed), its language's section for a language; rejects with why not. */
+  /** `--persist` (`ipc/editor.ts`); rejects with why not. */
   persistSetting(...setting: SettingGiven): Promise<void>;
-  /** DevHub's commands for the command line, those that would do nothing now disabled (`commandLineEntries`). */
   commandLineEntries(): Promise<readonly CommandDeclaration[]>;
   /**
    * A command line naming DevHub's command, read and run by main through
@@ -309,16 +277,14 @@ export interface EditorPagePorts
    */
   runCommandLine(line: string): Promise<LineAnswer | null>;
   /**
-   * A file of the Workspace, on its machine or a container file, its
-   * bytes taken as text as `decoding` says (`decoding()`).
-   * `large`: even past the large-file confirmation limit (the person said yes).
+   * `decoding`: how its bytes are read as text. `large`: as `readEditorFile`
+   * takes it.
    */
   readFile(
     file: FileRef,
     decoding: Decoding,
     large?: boolean,
   ): Promise<EditorFileReadWire>;
-  /** The attached container's name (`api`), for a container file's marks; `null` with none. */
   containerName(): Promise<string | null>;
   /** A question in DevHub's quick pick: the row's index, or -1 when cancelled. */
   ask(request: QuickPickRequestWire): Promise<number | string>;
@@ -326,38 +292,33 @@ export interface EditorPagePorts
   watchFiles(files: readonly FileRef[]): void;
   /** Whether anything shown here is git's to say something of (`gitMarks.ts`). */
   followGit(follow: boolean): void;
-  /** A file as git's index has it. */
+  /** As git's index has it. */
   readGitBase(path: string, decoding: Decoding): Promise<GitBaseWire>;
   tellModified(names: readonly string[]): void;
-  /** Hot exit: keep this modified buffer as it is now (`hotExit.ts`). */
   backup(backup: EditorBackupWire): void;
-  /** Hot exit: buffer `number` no longer needs keeping. */
   discardBackup(number: BufferId): void;
-  /** A directory's entries on the Workspace's machine (`<Tab>` completion of file names). */
   listDirectory(path: string): Promise<EditorListingWire>;
   /** The extension hosts' next request after a drop (`reconnectExtensionHosts`). */
   reconnectHosts(): void;
-  /** Make an empty file or a folder (`EditorFiles.create`): the edit applier's file operations. */
+  /** Makes an empty file or a folder (`EditorFiles.create`). */
   createPath(path: string, directory: boolean): Promise<EditorPathDoneWire>;
   renamePath(from: string, to: string): Promise<EditorPathDoneWire>;
   /** Delete a file or a folder and everything in it. */
   removePath(path: string): Promise<EditorPathDoneWire>;
   /**
-   * A pane command of the Workspace's tree (a step's `pane` effect):
-   * settled once the tree has answered and its reading has reached the
-   * page; `byKey`: a key asked for it, so a locked tab's refusal is its mark.
+   * Settled once the tree has answered and its reading has reached the page;
+   * `byKey`: a key asked for it, so a locked tab's refusal is its mark.
    */
   runPane(words: readonly string[], byKey: boolean): Promise<void>;
-  /** The windows, for the tree's port (`EditorBridge.tellEditorWindows`), whenever they change. */
+  /** Called whenever they change. */
   tellWindows(windows: readonly EditorWindow[]): void;
   /**
-   * Hear the keys, pastes and compositions on a window's frame, as on the
-   * page (`listenInput`): a window is drawn at its place, outside the page.
+   * Hears the keys, pastes and compositions on a window's frame, as on the page
+   * (`listenInput`): a window is drawn at its place, outside the page.
    */
   listenFrame(frame: HTMLElement): Disposable;
 }
 
-/** The engines' clock (`CreateEngine.clock`): a wait's deadline and busy status. */
 const PAGE_CLOCK: EngineClock = {
   after: SYSTEM_CLOCK.after,
   get waitAfterMs() {
@@ -365,29 +326,25 @@ const PAGE_CLOCK: EngineClock = {
   },
 };
 
-/** A place opened in a buffer (the `placeCursor` effect). */
 type PlaceOpened = Extract<SessionEffect, { type: "placeCursor" }>;
 
 export class EditorController {
   readonly store: SessionStore;
-  /** Every effect waiting for the running command to end. */
   private readonly queue: SessionEffect[] = [];
   /** By buffer, the place opened in it that no window has shown yet. */
   private readonly opened = new Map<BufferId, PlaceOpened>();
-  /** Places a window's new engine started at whose text is still to be selected. */
-  private readonly selecting: [WindowId, PlaceOpened][] = [];
-  /** The buffers' text models, and what changes them from outside the engines. */
+  /**
+   * Places a window's new engine started at whose text is still to be selected
+   * (`selectArrived`).
+   */
+  private readonly selecting: [PageId, PlaceOpened][] = [];
   readonly texts: BufferTexts;
-  /** The layout tree's places of the windows. */
   readonly places: WindowPlaces;
-  /** The windows as they are drawn: each its editor and its engine. */
   readonly windows: EditorWindows;
-  /** Where each window is scrolled while it has no editor. */
   readonly views: WindowViews;
   /**
-   * This Editor's port to the UI host's broker for its extensions'
-   * commands (`:{Ex}`, their completion, info and log). Their pages are
-   * panes of their own (`shell/pageHost/PageHostPages.tsx`), never the Editor's.
+   * This Editor's port to the UI host's broker for its extensions' commands
+   * (`:{Ex}`, their completion, info and log).
    */
   readonly extensions = (() => {
     const surface = new PageSurface();
@@ -397,29 +354,27 @@ export class EditorController {
     return surface;
   })();
   private readonly registry: Registry;
-  /** The keymap with the person's bindings (`personKeymap.ts`), every engine's. */
   private readonly keymap: Keymap;
-  /** DevHub's commands as the person's bindings run them, in this Editor's Workspace. */
   private readonly boundCommands: BoundCommands;
 
-  /** DevHub's commands for a command line's bindings: this Editor's, for its Workspace. */
   get lineCommands(): BoundCommands {
     return this.boundCommands;
   }
-  /** The extensions' ex commands by name: the extension each runs. */
-  private readonly extensionCommands: ReadonlyMap<string, string>;
+  /** By the ex command's name, the extension it runs. */
+  private readonly extensionCommands: ReadonlyMap<string, ExtensionKey>;
   private readonly shared: SharedServices;
   private readonly listeners = new Listeners<() => void>();
-  /** What the page's chrome draws. */
   readonly chrome: PageChrome;
   /** The engines the running command's fed keys went on in (`elsewhere`). */
   private readonly handedTo = new Set<Mounted>();
   /** `:restart` was asked for mid-command: the page is made again once the command is done. */
   private restartLater = false;
   private depth = 0;
+  private get running(): boolean {
+    return this.depth > 0;
+  }
   /** IME (and drop) commits given to an engine. */
   commits = 0;
-  /** The errors and warnings that are not a page's own, as DevHub's notices. */
   readonly notices = new EditorNotices({
     report: (notice) => {
       this.ports.report(notice);
@@ -428,54 +383,37 @@ export class EditorController {
       this.ports.resolve(key);
     },
   });
-  /** The system clipboard, as the engines read and write it. */
   readonly clipboard: PageClipboard;
-  /** The float over the current window, while one is open. */
   readonly float: PageFloat;
-  /** The buffers' files: reading them, writing them, and what is said when that fails. */
   readonly files: BufferFiles;
-  /** What outlives this page: the session saved, and the modified buffers' backups. */
   readonly persistence: EditorPersistence;
-  /** The command line of this Editor: what is typed in it, and who has the keys while it is open. */
   readonly line: LineOwner;
-  /** The status bar's message and the panel. */
   readonly messages = new MessageCenter();
-  /** The page's ends of the extension hosts, and the documents sent to them. */
   readonly hosts: PageHosts;
-  /** The page's copy of the hosts' LSP traces, and the level it asks (`lspTrace/store.ts`). */
   readonly lspTrace: LspTraceStore;
-  /** The page's semantic tokens provider. */
   private readonly semantic: SemanticTokensProvider;
-  /** The edit applier: a language server's `WorkspaceEdit`. */
   readonly edits: EditApplier;
-  /** An extension's diagnostics (`editor.diagnostics`); the servers' are the hosts'. */
+  /** The language servers' are the hosts'. */
   readonly extensionDiagnostics = new ExtensionDiagnostics(() => {
     this.changed();
   });
   private readonly diagnostics: DiagnosticsDrawn;
-  /** What git says of the files shown (`gitMarks.ts`). */
   readonly git: GitMarks;
-  /** A file changed under unsaved changes, compared with them. */
   readonly diskDiff: DiskDiff;
-  /** A Workspace's `editor` for extensions: the broker's `editor/*`. */
   readonly extensionEditor: ExtensionEditor;
-  /** A language server's failing request, said once while it fails. */
   private readonly serverFailures = new ServerFailures((text) => {
     this.reportRaw("言語サーバーが要求に応えられませんでした。", text);
   });
-  /** The buffers the hosts have, and the one the broker is told the person is in. */
   private readonly documents: HostDocuments;
-  /** What is typed at a file still being read. */
   private readonly held: HeldTyping;
 
-  /** What this Workspace goes without for want of its folder's trust, and why (`EditorSettingsWire.untrusted`). */
+  /** This Workspace's (`EditorSettingsWire.untrusted`). */
   private untrusted: string | undefined;
-  /** This page's Workspace (`EditorSettingsWire.workspaces`). */
   private readonly workspace: WorkspaceId;
 
   constructor(
     private readonly windowsEl: HTMLElement,
-    /** What the page draws in the float layer: its question, float and pickers (`mount.tsx`). */
+    /** Where the page draws in the float layer: its question, float and pickers. */
     private readonly floatsEl: HTMLElement,
     start: EditorStartWire,
     theme: EditorThemeWire,
@@ -516,7 +454,6 @@ export class EditorController {
     // Of a model: its buffer's servers', where a window shows it.
     const featuresOf = (model: monaco.editor.ITextModel) =>
       this.windows.showing(model)?.services.language?.features;
-    // Semantic tokens: never of one in Monaco's large-file mode.
     this.semantic = registerSemanticTokens({
       features: (model) => {
         if (isLargeModel(model)) return undefined;
@@ -565,13 +502,10 @@ export class EditorController {
     });
     this.edits = new EditApplier(this.editTarget());
     this.extensionEditor = new ExtensionEditor(this.extensionEditorTarget());
-    // The one completion provider.
     registerCompletion({
       features: featuresOf,
       failures: this.serverFailures,
     });
-    // The one inline completions provider, its items' events back to their
-    // servers.
     registerInline({
       features: featuresOf,
       indent: (model) => {
@@ -591,9 +525,6 @@ export class EditorController {
       },
       failures: this.serverFailures,
     });
-    // The keys moving (to another pane, a command line, the window going
-    // to the background): the current window's caret is filled or hollow
-    // (`syncActive`).
     watchFocus(windowsEl.ownerDocument, () => {
       this.windows.syncActive();
     });
@@ -603,8 +534,8 @@ export class EditorController {
     const state = new StateStore();
     state.set(machineHome, 0, start.home);
     const hub = new EditorHub();
-    // A change no command made (an IME commit Monaco typed, a reload) is
-    // the current window's, when it shows the buffer.
+    // A change no command made is the current window's, when it shows the
+    // buffer (`docs/editor.md`).
     hub.fallback = (buffer) => {
       const m = this.windows.current;
       return m?.buffer === buffer ? m.engine : undefined;
@@ -639,8 +570,6 @@ export class EditorController {
     this.shared = {
       hub,
       registers: new RegisterStore(this.clipboard, {
-        // `"/`: the last search, which is the editor's (engine-scope state
-        // in the shared store).
         lastSearch: () =>
           state.get(
             lastSearch,
@@ -665,10 +594,9 @@ export class EditorController {
     this.diskDiff = new DiskDiff(this.diskDiffTarget());
     this.chrome = new PageChrome(this.chromeTarget());
     this.persistence = new EditorPersistence(this.persistenceTarget(), start);
-    // The buffers' and windows' own settings, as the page before this one
-    // left them; what is refused now is said.
+    // As the page before this one left them.
     if (start.settings !== undefined) {
-      // An extension's setting is declared when main's layers come.
+      // `true`: an extension's setting is declared when main's layers come.
       const refused = this.shared.options.restoreLocals(start.settings, true);
       if (refused.length > 0)
         this.report({
@@ -682,7 +610,6 @@ export class EditorController {
         this.queue.push(...effects);
       },
       {
-        // A command reads the writes under way as they are now (`:w | qa`).
         live: (session) => this.liveWrites(session),
         pane: (words) => this.sendPane(words),
         tabs: () => this.places.tabs(),
@@ -702,15 +629,13 @@ export class EditorController {
         // key is its, which takes the focus back.
         const waiting = this.windows.waiting();
         if (waiting) {
-          // Windows share buffers: while a command waits its engine has the
-          // keys, page-wide: CTRL-C cancels; the others are dropped (the
-          // shell's) or held until the answer (a language server's).
+          // Windows share buffers, so a waiting command's engine has the keys
+          // page-wide.
           this.run(waiting, () => {
             waiting.engine.handleKey(key);
           });
           return;
         }
-        // A question (`:s///c`) takes every key until it is answered.
         const asking = this.windows.asking();
         if (asking) {
           this.run(asking, () => {
@@ -743,7 +668,7 @@ export class EditorController {
         });
       },
     };
-    // As after a command: the restored windows' cursors are noted, and the chrome told.
+    // The restored windows' cursors are noted, and the chrome told.
     this.afterCommand(undefined);
     void this.clipboard.refresh();
   }
@@ -754,7 +679,6 @@ export class EditorController {
     return this.store.state;
   }
 
-  /** The current window's editor and engine. */
   current(): Mounted {
     const m = this.windows.current;
     if (!m) throw new Error("the editor page has no current window on screen");
@@ -762,32 +686,33 @@ export class EditorController {
   }
 
   /**
-   * Whether buffer `buffer`'s file is still being read. Its model is an
-   * empty stand-in until then: nothing draws it (`UnreadWindows.tsx`),
-   * and nothing is typed in it or run on it (`heldTyping.ts`, `elsewhere`).
+   * Its model is an empty stand-in until then: nothing draws it
+   * (`UnreadWindows.tsx`), and nothing is typed in it or run on it
+   * (`heldTyping.ts`, `elsewhere`).
    */
   beingRead(buffer: BufferId): boolean {
     return this.texts.models.get(buffer)?.beingRead === true;
   }
 
-  /** Why buffer `buffer`'s file was not opened, and the way on; its model stays the empty stand-in. */
   unopened(buffer: BufferId): UnopenedFile | undefined {
     return this.files.unopened(buffer);
   }
 
-  /** Whether the person is asked first whether to read buffer `buffer`'s file: it is not being read. */
   askedToRead(buffer: BufferId): boolean {
     const status = this.texts.models.get(buffer)?.file?.status;
     return status?.kind === "loading" && status.asking === true;
   }
 
-  /** The text model of a loaded buffer, once its file is read (a preview shows it). */
+  /** Once its file is read. */
   modelOf(buffer: BufferId): monaco.editor.ITextModel | undefined {
     const loaded = this.texts.models.get(buffer);
     return loaded?.textAbsent === undefined ? loaded?.model : undefined;
   }
 
-  /** What buffer `buffer` has to show once its file is read: its model, or why it was not opened; nothing when it is not loaded. */
+  /**
+   * Once its file is read: its model, or why it was not opened; nothing when it
+   * is not loaded.
+   */
   async whenShown(
     buffer: BufferId,
   ): Promise<monaco.editor.ITextModel | UnopenedFile | undefined> {
@@ -801,33 +726,29 @@ export class EditorController {
 
   // ---- input ----------------------------------------------------------------------
 
-  /** What the page's listeners drive: the current window's engine. */
   readonly target: InputTarget & Pick<Mounted["engine"], "mode">;
 
-  /** The status bar's 未信頼 was pressed: the person is asked whether its folder is trusted. */
   askFolderTrust(folder: string | null): void {
     this.ports.askFolderTrust(folder).catch((failure: unknown) => {
       this.reportRaw("フォルダを信頼するかを確認できませんでした。", failure);
     });
   }
 
-  /**
-   * A server's word in the status bar was clicked: the command its part
-   * declared (`statusCommand`, `ext:<owner/repo>:<id>`), run as a key
-   * bound to it is; its failure said as a command's.
-   */
+  /** Run as a key bound to it is, its failure said as a command's. */
   runStatusCommand(command: string): void {
     this.ports.runBoundCommand(command, []).catch((failure: unknown) => {
       this.commandFailed(failure);
     });
   }
 
-  /** A command another owner runs (a line, a bound one) failed. */
   commandFailed(failure: unknown): void {
     this.reportRaw("コマンドを実行できませんでした。", failure);
   }
 
-  /** Whether `node` is this Editor's: its page, what it draws in the float layer, or a window's frame at its place. */
+  /**
+   * Its page, what it draws in the float layer, or a window's frame at its
+   * place.
+   */
   owns(node: Node): boolean {
     return (
       this.windowsEl.parentElement?.contains(node) === true ||
@@ -836,7 +757,6 @@ export class EditorController {
     );
   }
 
-  /** Whether `element` holds this Editor's page or one of its windows' frames (a place's region). */
   drawnIn(element: Element): boolean {
     const page = this.windowsEl.parentElement;
     return (
@@ -845,15 +765,10 @@ export class EditorController {
     );
   }
 
-  /**
-   * What a command line opened here shares with the Editor: its registers
-   * (`<C-r>`) and its settings; its own state and its own engines.
-   */
   lineServices(): SharedServices {
     return lineServicesOf(this.shared);
   }
 
-  /** What the command line reads: the histories and the registers (`cmdline.ts`). */
   cmdlineEnv(): CmdlineEnv {
     return cmdlineEnv({ ...this.shared, commandHistory }, this.current().lines);
   }
@@ -864,20 +779,20 @@ export class EditorController {
 
   private shellSeq = 0;
 
-  /** The shell of one window's engine: main runs it; the answer is a command of that engine. */
+  private pathOf(buffer: BufferId) {
+    return machinePath(this.store.state.buffers.get(buffer));
+  }
+
   private shellHost(mountedNow: () => Mounted | undefined): ShellHost {
     return {
       cwd: this.store.state.root,
-      // A container file has no machine path for `%` to name.
-      fileOf: (id) => machinePath(this.store.state.buffers.get(id)),
+      fileOf: (id) => this.pathOf(id),
       start: (requests, done) => {
         const id = (this.shellSeq += 1);
         void this.ports.runShell(id, requests).then(
           (outcome) => this.answered(mountedNow(), done, outcome),
           (error: unknown) =>
-            this.answered(mountedNow(), done, {
-              error: failureWords(error),
-            }),
+            this.answered(mountedNow(), done, refused(failureWords(error))),
         );
         return {
           cancel: () => {
@@ -888,7 +803,7 @@ export class EditorController {
     };
   }
 
-  /** A shell answer for `m`'s engine: a command of its own, unless its window is gone. */
+  /** Nothing once `m`'s window is gone. */
   private answered(
     m: Mounted | undefined,
     done: (outcome: ShellOutcome) => void,
@@ -901,8 +816,8 @@ export class EditorController {
   }
 
   /**
-   * A question (`:s///c`) or a shell command waits: the next key is the
-   * editor's, whatever else has the focus (the file tree).
+   * The next key is the editor's then, whatever else has the focus (the file
+   * tree).
    */
   waitsForKey(): boolean {
     return (
@@ -911,10 +826,8 @@ export class EditorController {
     );
   }
 
-  /** The windows whose question's match is highlighted. */
   private readonly questionLit = new WeakSet<Mounted>();
 
-  /** Highlight what `m`'s question asks about, or no longer. */
   private showQuestion(m: Mounted): void {
     const range = m.engine.question?.range;
     if (range !== undefined) {
@@ -926,9 +839,9 @@ export class EditorController {
     }
   }
 
-  /** Run `f` as one engine call of `m`'s: what follows a command follows it. */
+  /** Runs `f` as one engine call of `m`'s, and what follows a command after it. */
   run<T>(m: Mounted, f: () => T): T {
-    if (this.depth > 0) return f();
+    if (this.running) return f();
     this.depth += 1;
     try {
       return this.texts.changing(f);
@@ -938,13 +851,12 @@ export class EditorController {
     }
   }
 
-  /** Settled once buffer `buffer`'s file is read (`BufferFiles.whenRead`). */
   whenRead(buffer: BufferId): Promise<void> {
     return this.files.whenRead(buffer);
   }
 
   /**
-   * Apply a step from outside a command (a click into another window, the
+   * Applies a step from outside a command (a click into another window, the
    * probe). Settled once the tree has answered its pane command, if it sent
    * one.
    */
@@ -955,24 +867,24 @@ export class EditorController {
   }
 
   /**
-   * The tree's answer to a pane command a step sent from outside a command
-   * (a click, a notice's button, a write that landed): no key waits for
-   * it, and a refusal is said as a command's error is. Settled either way.
+   * No key waits for the answer to a pane command sent from outside a command
+   * (a click, a notice's button, a write that landed): a refusal is said as a
+   * command's error is. Settled either way.
    */
   private outsideAnswer(
     answer: PendingAnswer<void> | undefined,
   ): Promise<void> {
     if (answer === undefined) return Promise.resolve();
-    return answer.settled.catch((error: unknown) => {
-      this.stepFailed(uncoded(failureWords(error)));
-    });
+    return answer.settled.catch(this.failed);
   }
 
+  private readonly failed = (error: unknown): void => {
+    this.stepFailed(uncoded(failureWords(error)));
+  };
+
   /**
-   * A step asked for from outside the keys (the Markdown preview's toggle,
-   * from the command line or a chord): applied, or its error said as a
-   * command's is. A close that waited and would lose changes now
-   * (`StepAgain`) asks as it would have at the keys.
+   * A step asked for from outside the keys, or its error said. `asked`: a close
+   * that waited and would lose changes now asks as it would have at the keys.
    */
   runStep(step: SessionStep, asked?: StepAgain): Promise<void> {
     if (isFailed(step)) {
@@ -992,8 +904,7 @@ export class EditorController {
     this.documents.tellActive();
     const ran = m ? [m, ...this.handedTo] : [...this.handedTo];
     this.handedTo.clear();
-    // A change carried the cursors of the other windows on its buffer. The
-    // buffer's own last cursor is where the command was: noted last.
+    // The buffer's own last cursor is where the command was: noted last.
     for (const other of this.windows.mounted.values())
       if (!ran.includes(other) && ran.some((r) => r.buffer === other.buffer))
         this.noteCursorsOf(other);
@@ -1012,11 +923,7 @@ export class EditorController {
     this.settle();
   }
 
-  /**
-   * A command's output of more than one line: its output buffer, below
-   * the current window, the focus where it was (`session/output.ts`).
-   * `about`: the buffer the command ran in.
-   */
+  /** `about`: the buffer the command ran in. */
   private showOutput(output: CommandOutput, about: BufferId): void {
     const step = showOutput(this.store.state, {
       command: output.command,
@@ -1030,19 +937,17 @@ export class EditorController {
     this.outsideAnswer(this.store.apply(step));
   }
 
-  /** `showOutput` from outside a command: settled after. */
   private showOutputNow(output: CommandOutput, about: BufferId): void {
     this.showOutput(output, about);
     this.afterCommand(undefined);
   }
 
-  /** A `refreshLspInfo` is waiting for the turn to end. */
   private lspInfoQueued = false;
 
   /**
-   * `:lsp info`'s output buffer, while there is one, says what the hosts
-   * say now of the buffer it is about: after whatever changed, once, when
-   * the turn ends (a change can come in the middle of carrying out a step).
+   * `:lsp info`'s output buffer, while there is one, kept up to date: once,
+   * when the turn ends (a change can come in the middle of carrying out a
+   * step).
    */
   private refreshLspInfo(): void {
     if (this.lspInfoQueued) return;
@@ -1066,13 +971,16 @@ export class EditorController {
     });
   }
 
+  private isMounted(m: Mounted): boolean {
+    return this.windows.mounted.get(m.window) === m;
+  }
+
   /**
-   * `m`'s cursors to the session, while its window still shows its buffer.
    * Those on a file being read, or not opened, are of its stand-in: the
    * session's stay the ones it starts at.
    */
   private noteCursorsOf(m: Mounted): void {
-    if (this.windows.mounted.get(m.window) !== m) return;
+    if (!this.isMounted(m)) return;
     if (this.modelOf(m.buffer) === undefined) return;
     if (!showsStill(m, this.store.state, this.texts.models)) return;
     this.store.update((now) =>
@@ -1081,11 +989,9 @@ export class EditorController {
   }
 
   /**
-   * Fed keys or an ex line of `from`'s go on after a command (`Handoff`):
-   * undefined while its window is current with it; else the session is
-   * carried out now (a split's window gets its engine, a window that came
-   * to show another buffer a new one) and the current window's engine
-   * takes the rest, unless its file is still being read.
+   * The engine that takes the rest of `from`'s fed keys or ex line (`Handoff`):
+   * undefined while its window is current with it; else the session is carried
+   * out now, so that the current window has its engine.
    */
   private elsewhere(from: Mounted): ServicesHandoff {
     const s = this.store.state;
@@ -1126,22 +1032,20 @@ export class EditorController {
     return s;
   }
 
-  // ---- the tree: its tabs, and where each window is drawn ------------------------------
+  // ---- the layout tree: its tabs, and where each window is drawn
+  // ------------------------------
 
-  /** The Editor window last used, in the tab on screen (`WindowPlaces.textWindow`). */
-  textWindow(): WindowId | undefined {
+  textWindow(): PageId | undefined {
     return this.places.textWindow();
   }
 
-  /** Whether the page has the keys: the current window's frame has the focus. */
   hasKeys(): boolean {
     const m = this.windows.current;
     return m !== undefined && hasKeys(m.frame);
   }
 
-  /** Window `window`'s place was drawn (its slot) or went (undefined). */
-  setSlot(window: WindowId, element: HTMLElement | undefined): void {
-    if (!this.windows.setSlot(window, element) || this.depth > 0) return;
+  setSlot(window: PageId, element: HTMLElement | undefined): void {
+    if (!this.windows.setSlot(window, element) || this.running) return;
     this.windows.reconcile(new Set());
     this.windows.layout();
     this.windows.syncActive();
@@ -1151,7 +1055,6 @@ export class EditorController {
 
   // ---- the tree's asks: a window made for a place, windows ended with theirs ----------
 
-  /** The keys that run an action, a motion or an alias in normal mode now, for a hint. */
   keysOf(kind: "action" | "motion" | "alias", id: string): readonly string[] {
     return keysOf(this.registry, kind, id);
   }
@@ -1170,13 +1073,10 @@ export class EditorController {
   }
 
   /**
-   * A window for a place the tree is making (`EditorPaneAskWire` open):
-   * on `buffer`, else `from`'s, else a new empty one. Its number is the
-   * place's subject.
+   * A window for a place the tree is making: on `buffer`, else `from`'s, else a
+   * new empty one.
    */
-  openWindowFor(args: NewEditorWindow): WindowId {
-    // The file tree's buffer: the session's one, made when first asked for.
-    // A file's: the one it has, else a new one, the cursor where asked.
+  openWindowFor(window: PageId, args: NewEditorWindow): void {
     const files: ReturnType<typeof fileBufferAt> | undefined =
       args.buffer === "files"
         ? withOwnBuffer(this.store.state, "files")
@@ -1187,11 +1087,11 @@ export class EditorController {
     const buffer = files?.buffer ?? (args.buffer as BufferId | "new");
     if (buffer !== undefined && buffer !== "new" && !s.buffers.has(buffer))
       throw new Refusal(vimError.noBufferNumbered(buffer).words);
-    if (args.from !== undefined && !s.windows.has(args.from))
-      throw new Refusal(`ペーン ${String(args.from)} はありません`);
-    const made = openWindow(s, {
+    if (args.fromId !== undefined && !s.windows.has(args.fromId))
+      throw new Refusal("分割する元のエディタのペーンはもうありません");
+    const made = openWindow(s, window, {
       ...(buffer === undefined ? {} : { buffer }),
-      ...(args.from === undefined ? {} : { from: args.from }),
+      ...(args.fromId === undefined ? {} : { from: args.fromId }),
     });
     const place: SessionEffect[] =
       files?.at === undefined
@@ -1200,22 +1100,20 @@ export class EditorController {
             {
               type: "placeCursor",
               buffer: files.buffer,
-              window: made.window,
+              window,
               at: files.at,
               ...(files.to === undefined ? {} : { to: files.to }),
             },
           ];
-    this.apply(andThen(made.step, (now) => ok(now, place)));
-    return made.window;
+    this.apply(andThen(made, (now) => ok(now, place)));
   }
 
   /**
-   * `:w` of what these windows show, or of every buffer where none are
-   * named (`EditorPaneAskWire` save): the name of the first that was not
-   * written, whose reason is said here.
+   * `:w` of what these windows show, or of every buffer where none are named:
+   * the name of the first that was not written, whose reason is said here.
    */
   async saveFor(
-    windows: readonly WindowId[] | undefined,
+    windows: readonly PageId[] | undefined,
   ): Promise<string | undefined> {
     const s = this.store.state;
     const buffers =
@@ -1232,15 +1130,13 @@ export class EditorController {
   }
 
   /**
-   * The tree closed these windows' places (`EditorPaneAskWire` close): they
-   * go; with `force`, a modified buffer no window shows any more drops its
-   * changes.
+   * The tree closed these windows' places. With `force`, a modified buffer no
+   * window shows any more drops its changes.
    */
-  closeWindowsFor(windows: readonly WindowId[], force: boolean): void {
+  closeWindowsFor(windows: readonly PageId[], force: boolean): void {
     this.apply(closeWindows(this.store.state, windows, force));
   }
 
-  /** Send a step's pane command to the tree: settled once it has answered. */
   private sendPane(words: readonly string[]): PendingAnswer<void> {
     return {
       server: "DevHub",
@@ -1253,10 +1149,13 @@ export class EditorController {
 
   // ---- carrying out the session ------------------------------------------------------
 
-  /** Carry out the queued effects, make the editors match the session, and tell the chrome. */
+  /**
+   * Carries out the queued effects, makes the editors match the session, and
+   * tells the chrome.
+   */
   private settle(): void {
     this.held.follow();
-    const closed = new Set<WindowId>();
+    const closed = new Set<PageId>();
     let restart = false;
     const placements: PlaceOpened[] = [];
     for (const effect of this.queue.splice(0)) {
@@ -1329,7 +1228,7 @@ export class EditorController {
     this.windows.reconcile(closed);
     this.windows.syncActive();
     this.windows.applyEveryOptions();
-    if (this.depth > 0) {
+    if (this.running) {
       // Mid-command (`elsewhere`): the engines on the call stack still use them.
       this.restartLater ||= restart;
       restart = false;
@@ -1347,38 +1246,29 @@ export class EditorController {
     this.changed();
     for (const placement of placements) this.placeCursor(placement);
     this.selectArrived();
-    // `:restart`, last: the page sends what it has not sent on `pagehide`,
-    // and main gives the reloaded page the session and the kept buffers.
     if (restart) this.windowsEl.ownerDocument.defaultView?.location.reload();
   }
 
   /**
-   * The keys follow the current window: after a step that changed it (`gt`,
-   * `CTRL-W w`, a window closed) its editor takes the focus, so an IME
-   * composition types where the engine that hears it is. Not while the
-   * command line has it, nor from another pane (`mayTakeKeys`): this runs
-   * after every step, a write landing while a terminal has the keys too.
+   * After a step that changed the current window its editor takes the focus, so
+   * an IME composition types where the engine that hears it is.
    */
   private followFocus(): void {
-    // The file tree or a picker has the keys: nothing takes them from it.
     if (this.keysElsewhere()) return;
-    // A command line has them, this Editor's or the document's (opened
-    // before this Editor was drawn, say): they are its (`docs/keybindings.md`
-    // "It owns the keys").
+    // This Editor's, or the document's (opened before this Editor was drawn,
+    // say).
     if (inCommandLine(this.windowsEl.ownerDocument.activeElement)) return;
     const m = this.windows.current;
     if (!m || this.line.openOver(m)) return;
     if (!m.editor.hasTextFocus() && this.mayTakeKeys(m)) m.editor.focus();
   }
 
-  /** The engine of `on`'s window (`EditorWindowsTarget.engine`): what the page gives it. */
   private engineOn(
     on: WindowEditor,
     now: () => Mounted | undefined,
   ): EngineParts {
     const { window, buffer, editor, view, lines, model } = on;
     const cursors = this.startCursors(window, lines);
-    // Monaco's suggest widget: a press on a row takes it.
     const menu = windowMenu(
       editor,
       on.floats,
@@ -1402,7 +1292,6 @@ export class EditorController {
         });
       },
     );
-    // Ghost text: an accepted item's command goes back to its server.
     const inline = windowInline(editor, {
       command: (_model, item) => {
         const { server } = item;
@@ -1423,7 +1312,7 @@ export class EditorController {
         }
       },
     });
-    const pathOf = () => machinePath(this.store.state.buffers.get(buffer));
+    const pathOf = () => this.pathOf(buffer);
     const features = hostLanguageFeatures(
       this.hosts,
       buffer,
@@ -1448,7 +1337,6 @@ export class EditorController {
         this.float.close();
       },
     };
-    // Signature help: the servers and the float, asked by typing.
     const signature = windowSignature({
       features,
       floats,
@@ -1489,12 +1377,11 @@ export class EditorController {
         const m = now();
         return m && this.elsewhere(m);
       },
-      // A wait's deadline and busy status, and its answer, come later: as
-      // an engine call of this window's, unless its engine is gone.
+      // As an engine call of this window's, unless its engine is gone.
       clock: PAGE_CLOCK,
       wake: (f) => {
         const m = now();
-        if (!m || this.windows.mounted.get(window) !== m) return;
+        if (!m || !this.isMounted(m)) return;
         this.run(m, f);
         // Keys typed meanwhile that the window it left current could not
         // take (`gd` into a file being read): as typed there (`HeldTyping.typed`).
@@ -1503,14 +1390,14 @@ export class EditorController {
           else this.target.handleCommit(input.commit);
         }
       },
-      // The hosts' servers, the page's float, the suggest widget and the ghost text.
       language: {
         languages: monacoLanguages,
         features,
         edits: {
           apply: (edit, here) =>
             this.edits.applyHere(edit, here, (rest) => {
-              // After the command: loading a file applies a session step.
+              // After the command (`docs/language-servers.md` "The edit
+              // applier").
               queueMicrotask(() => {
                 void this.applyWorkspaceEdit(rest).then((failure) => {
                   if (failure !== undefined)
@@ -1535,7 +1422,6 @@ export class EditorController {
     return { engine, services, disposables: [menu] };
   }
 
-  /** A window is there (`EditorWindowsTarget.opened`): what the keyboard and the pointer do on it. */
   private windowOpened(m: Mounted): void {
     const { window, frame, editor, view, engine, lines } = m;
     // A press on words that can be selected leaves the focus it moves here,
@@ -1573,22 +1459,18 @@ export class EditorController {
     });
     m.disposables.push(
       this.ports.listenFrame(frame),
-      // `editor.highlight_search` draws the lines on screen: a scroll may show others.
       editor.onDidScrollChange((e) => {
-        if (e.scrollTopChanged && this.windows.mounted.get(window) === m)
+        if (e.scrollTopChanged && this.isMounted(m))
           followScroll(this.highlightHost(m));
       }),
       // A click into another window makes it current first, so the
       // selection it makes is reported to that window's engine.
       editor.onMouseDown(() => {
-        // While a question waits no other window becomes current.
         if (this.windows.asking()) return;
-        // The tree hears the press on its place (`PageApp`).
         if (this.store.state.current !== window && !this.line.giveBackFocus())
           this.toWindow(window);
       }),
       listenMouse(editor, lines, (reported, unit) => {
-        // A click while a line is typed moves nothing.
         if (this.line.giveBackFocus()) {
           view.showCursors(engine.cursors, engine.mode);
           return;
@@ -1597,8 +1479,7 @@ export class EditorController {
           engine.handleViewCursors(reported, unit);
         });
       }),
-      // A right-click: the edit menu (`editMenu.ts`), Vim's 'mousemodel'
-      // `popup_setpos`: outside the selection the cursor goes there first.
+      // Vim's 'mousemodel' `popup_setpos`.
       editor.onContextMenu((e) => {
         if (this.pressTaken()) return;
         const at = {
@@ -1617,9 +1498,9 @@ export class EditorController {
   }
 
   /**
-   * A place opened in a window that kept its engine (it showed the buffer
-   * already): the cursor goes there. A window made for it, or whose file is
-   * still being read, starts there once it is made (`arrivesAt`).
+   * The cursor to a place opened in a window that kept its engine. A window
+   * made for it, or whose file is still being read, starts there once it is
+   * made (`arrivesAt`).
    */
   private placeCursor(e: PlaceOpened): void {
     const m = e.window && this.windows.mounted.get(e.window);
@@ -1630,8 +1511,8 @@ export class EditorController {
   }
 
   /**
-   * `m`'s cursor at the place opened; with a `to`, the text to it selected as
-   * a drag back to the place would (visual mode), whole lines as `V` does.
+   * With a `to`, the text to it is selected as a drag back to the place would
+   * (visual mode), whole lines as `V` does.
    */
   private placeIn(m: Mounted, { at, to }: PlaceOpened): void {
     const head = clampPos(m.lines, at, "normal");
@@ -1643,24 +1524,26 @@ export class EditorController {
     this.run(m, () => {
       m.engine.arrive();
       m.engine.handleViewCursors(
-        { cursors: [{ head, anchor }], primary: 0 },
+        alone({ head, anchor }),
         lines ? "line" : "char",
       );
     });
   }
 
-  /** Select what the engines made since then started at (`arrivesAt`). */
   private selectArrived(): void {
-    if (this.depth > 0) return;
+    if (this.running) return;
     for (const [window, place] of this.selecting.splice(0)) {
       const m = this.windows.mounted.get(window);
       if (m?.buffer === place.buffer) this.placeIn(m, place);
     }
   }
 
-  /** Whether an engine made for `window`, at `cursors`, starts at a place opened: it is shown as one. */
+  /**
+   * Whether an engine made for `window`, at `cursors`, starts at a place
+   * opened.
+   */
   private arrivesAt(
-    window: WindowId,
+    window: PageId,
     lines: EngineBuffer,
     cursors: CursorPlaces | undefined,
   ): boolean {
@@ -1681,23 +1564,19 @@ export class EditorController {
     return true;
   }
 
-  /**
-   * An open from outside a command (a picker, the file tree, the result
-   * list) is a jump: `window`'s engine hears it from its primary cursor, so
-   * `CTRL-O` there comes back (Vim's setpcmark).
-   */
-  markJump(window: WindowId): void {
+  /** `window`'s engine hears the jump from its primary cursor (Vim's setpcmark). */
+  markJump(window: PageId): void {
     const m = this.windows.mounted.get(window);
     if (!m) return;
-    const set = m.engine.cursors;
+    const from = primaryOf(m.engine.cursors).head;
     this.run(m, () => {
-      emitJump(m.engine, set);
+      emitJump(m.engine, from);
     });
   }
 
-  /** The cursors a window starts with, clamped to its text (a file may have changed). */
+  /** Clamped to its text: a file may have changed. */
   private startCursors(
-    window: WindowId,
+    window: PageId,
     lines: EngineBuffer,
   ): CursorPlaces | undefined {
     const kept = cursorsFor(this.store.state, window);
@@ -1710,18 +1589,17 @@ export class EditorController {
     // Clamped onto each other: the primary alone.
     return heads.size === cursors.length
       ? { cursors, primary: kept.primary }
-      : { cursors: [cursors[kept.primary]], primary: 0 };
+      : alone(cursors[kept.primary]);
   }
 
   // ---- files ---------------------------------------------------------------------------
 
-  /** What changed outside a command (a file read, written, changed on disk): as after one. */
   private afterFiles(): void {
     this.afterCommand(undefined);
     this.held.fileAnswered();
   }
 
-  /** `:w` of `buffer`, whichever window is current: whether it was written; why not is said. */
+  /** Written whichever window is current. */
   private saveBuffer(buffer: BufferId): Promise<boolean> {
     const step = writeOwnFile(this.store.state, buffer, false);
     if (step.error !== undefined) {
@@ -1736,26 +1614,25 @@ export class EditorController {
     return bufferName(s, bufferOf(s, buffer));
   }
 
-  /** Whether something beside the windows has the keys (the file tree, a picker): the focus stays there. */
+  /** The file tree or a picker has the keys (`mount.tsx` sets it). */
   keysElsewhere: () => boolean = () => false;
-  /** The file tree's search, for its window's status bar (`mount.tsx` sets it to the tree's `searchCount`). */
+  /** `mount.tsx` sets it to the tree's `searchCount`. */
   treeStatus: () => TreeStatus = () => ({ place: { line: 0, rows: 0 } });
-  /**
-   * The file tree's command run from a line (`files:<id>`; `mount.tsx`
-   * sets it to the tree's `lineCommand`): why it did not run, or nothing.
-   */
+  /** `mount.tsx` sets it to the tree's `lineCommand`. */
   treeCommand: (id: FileTreeCommandId) => string | undefined = () =>
     `${FILES_NAME}がありません`;
 
-  /** Something the status bar says changed outside the windows (the file tree's search): drawn again. */
+  /**
+   * Something the status bar says changed outside the windows (the file tree's
+   * search).
+   */
   statusChanged(): void {
     this.redraw();
   }
 
-  /** The page's pickers (`mount.tsx` sets them). */
+  /** `mount.tsx` sets them. */
   pickers: PickerPort = noPickers;
 
-  /** DevHub's quick pick as the core's `Prompts` (`rename`'s name, `codeAction`'s actions): a cancel answers `undefined`. */
   private readonly prompts: Prompts = {
     choose: (request) =>
       askLater("quick pick", async () => {
@@ -1780,7 +1657,6 @@ export class EditorController {
       }),
   };
 
-  /** What the LSP client's page side needs of the controller (`languageServers.ts`). */
   private serversTarget(): ServersTarget {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const controller = this;
@@ -1811,7 +1687,10 @@ export class EditorController {
     };
   }
 
-  /** What the buffers' files need of the controller (`bufferFiles.ts`). */
+  private readonly update: BufferFilesTarget["update"] = (change) => {
+    this.store.update(change);
+  };
+
   private filesTarget(): BufferFilesTarget {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const controller = this;
@@ -1832,9 +1711,7 @@ export class EditorController {
       sayCannot: (text) => {
         this.sayCannot(text);
       },
-      update: (change) => {
-        this.store.update(change);
-      },
+      update: this.update,
       runStep: (step, asked) => this.runStep(step, asked),
       run: (m, f) => this.run(m, f),
       restoreKept: (loaded, file, read) =>
@@ -1852,9 +1729,7 @@ export class EditorController {
         this.askContainerName();
       },
       compare: (buffer) => {
-        void this.diskDiff.show(buffer).catch((error: unknown) => {
-          this.stepFailed(uncoded(failureWords(error)));
-        });
+        void this.diskDiff.show(buffer).catch(this.failed);
       },
       nameOf: (buffer) => this.nameOf(buffer),
       saved: (buffer) => {
@@ -1878,7 +1753,6 @@ export class EditorController {
     };
   }
 
-  /** What the comparison with the disk needs of the controller (`diskDiff.ts`). */
   private diskDiffTarget(): DiskDiffTarget {
     const session = () => this.store.state;
     return {
@@ -1906,7 +1780,6 @@ export class EditorController {
     };
   }
 
-  /** What the persistence needs of the controller (`editorPersistence.ts`). */
   private persistenceTarget(): EditorPersistenceTarget {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const controller = this;
@@ -1916,13 +1789,10 @@ export class EditorController {
       },
       texts: this.texts,
       ports: this.ports,
-      update: (change) => {
-        this.store.update(change);
-      },
+      update: this.update,
     };
   }
 
-  /** What the texts need of the controller (`bufferTexts.ts`). */
   private textsTarget(options: OptionStore): BufferTextsTarget {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const controller = this;
@@ -1939,7 +1809,6 @@ export class EditorController {
     };
   }
 
-  /** What the windows need of the controller (`editorWindows.ts`). */
   private windowsTarget(options: OptionStore): EditorWindowsTarget {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const controller = this;
@@ -1950,7 +1819,7 @@ export class EditorController {
       texts: this.texts,
       options,
       get running() {
-        return controller.depth > 0;
+        return controller.running;
       },
       keysElsewhere: () => this.keysElsewhere(),
       engine: (on, now) => this.engineOn(on, now),
@@ -1963,7 +1832,6 @@ export class EditorController {
     };
   }
 
-  /** What the hosts' documents need of the controller (`hostDocuments.ts`). */
   private documentsTarget(): HostDocumentsTarget {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const controller = this;
@@ -1977,14 +1845,15 @@ export class EditorController {
       texts: this.texts,
       windows: this.windows,
       hosts: this.hosts,
-      // Extensions' `language:<id>`: each language the Editor has a file buffer of, to the broker.
+      get line() {
+        return controller.line;
+      },
       activation: new LanguageActivation((text) => {
         this.reportRaw("拡張機能を開始できませんでした。", text);
       }),
     };
   }
 
-  /** What the diagnostics are read from and drawn on (`diagnosticsDrawn.ts`). */
   private diagnosticsTarget(): DiagnosticsDrawnTarget {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const controller = this;
@@ -2003,7 +1872,6 @@ export class EditorController {
     };
   }
 
-  /** What git's marks are drawn on (`gitMarks.ts`). */
   private gitTarget(): GitMarksTarget {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const controller = this;
@@ -2021,7 +1889,6 @@ export class EditorController {
     };
   }
 
-  /** What the page's chrome is read off (`pageChrome.ts`). */
   private chromeTarget(): PageChromeTarget {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const controller = this;
@@ -2052,7 +1919,6 @@ export class EditorController {
     };
   }
 
-  /** What the windows' places need of the controller (`windowPlaces.ts`). */
   private placesTarget(): WindowPlacesTarget {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const controller = this;
@@ -2068,7 +1934,6 @@ export class EditorController {
     };
   }
 
-  /** What the held typing needs of the controller (`heldTyping.ts`). */
   private heldTarget(): HeldTypingTarget {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const controller = this;
@@ -2100,7 +1965,6 @@ export class EditorController {
     };
   }
 
-  /** What the float needs of the controller (`pageFloat.ts`). */
   private floatTarget(): PageFloatTarget {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const controller = this;
@@ -2113,7 +1977,7 @@ export class EditorController {
       },
       current: () => this.current(),
       get running() {
-        return controller.depth > 0;
+        return controller.running;
       },
       // A float is its window's: with the window's tab behind another, it
       // is not shown over that tab.
@@ -2135,7 +1999,6 @@ export class EditorController {
     };
   }
 
-  /** What the command line needs of the controller (`lineOwner.ts`). */
   private lineTarget(): LineOwnerTarget {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const controller = this;
@@ -2209,12 +2072,11 @@ export class EditorController {
   }
 
   /**
-   * An extension's info or call log, from the command line: each its
-   * command's output buffer (`extension_info:`, `extension_log:`), the
-   * focus where it was; a failure is said.
+   * An extension's info or call log, asked for from the command line, the focus
+   * where it was.
    */
   async showExtension(
-    repository: string,
+    repository: ExtensionKey,
     what: EditorShowExtensionWire["what"],
   ): Promise<void> {
     try {
@@ -2242,32 +2104,29 @@ export class EditorController {
     }
   }
 
-  /** A step asked for outside a command line that failed: nothing when it is no error (`feedback.ts`), else a notice. */
+  /** Nothing when it is no error (`feedback.ts`), else a notice. */
   stepFailed(error: EditorError): void {
-    if (feedbackOf(error, "keys").kind === "none") return;
+    if (isUnsaid(error)) return;
     this.report(errorNotice(error.words));
   }
 
-  /** What a key in the current window cannot do, said at its cursor (`PageFloat.sayAtCursor`). */
   sayCannot(text: string): void {
     const m = this.windows.current;
     if (m !== undefined) this.float.sayAtCursor(m, text);
   }
 
   /**
-   * An answer the person asked for, or a result the screen does not
-   * show: an info notice, never an error (`report`). What only confirms
-   * what the person did and sees is not said at all.
+   * An answer the person asked for, or a result the screen does not show
+   * (`docs/editor.md` "What a command says").
    */
   say(text: string): void {
     this.report({ summary: text, level: "info" });
   }
 
   /**
-   * What the registry leaves out of the person's bindings in the Editor's
-   * modes (`personKeymap.ts`): a fact of the document's, which every
-   * Editor says alike, so one notice for all of them (a keyed
-   * `EditorNotices`), held while there are any.
+   * What the registry leaves out of the person's bindings is a fact of the
+   * document's, which every Editor says alike: one notice for all of them, held
+   * while there are any.
    */
   private sayKeybindingProblems(): void {
     const problems = personProblems(this.registry);
@@ -2281,7 +2140,6 @@ export class EditorController {
     }
   }
 
-  /** A failure or a fact to know: DevHub's notice (`notices.ts`). */
   report(notice: Notice): void {
     this.notices.report(notice);
   }
@@ -2299,9 +2157,8 @@ export class EditorController {
   }
 
   /**
-   * The attached container's name, for a container file's breadcrumb and
-   * status (`api:`): asked of main at each container file's read, since a
-   * container may be attached or detached while the page lives.
+   * Asked of main at each container file's read, since a container may be
+   * attached or detached while the page lives.
    */
   private askContainerName(): void {
     void this.ports.containerName().then(
@@ -2317,7 +2174,6 @@ export class EditorController {
     );
   }
 
-  /** What the edit applier carries out an edit on (`workspaceEdit.ts`). */
   private editTarget(): EditTarget {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const controller = this;
@@ -2381,18 +2237,15 @@ export class EditorController {
     };
   }
 
-  /** What was at or under the path `from` is at `to` now: its buffers follow. */
   moved(from: string, to: string): void {
     const step = movedBuffers(this.store.state, from, to);
     if (step.session !== this.store.state) this.apply(step);
   }
 
-  /** Why nothing may be moved to `path`, if so (`session/buffers.ts` `unsavedAt`). */
   unsavedAt(path: string): string | undefined {
     return unsavedAt(this.store.state, path);
   }
 
-  /** What an extension's `editor` needs of the page. */
   private extensionEditorTarget(): ExtensionEditorTarget {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const controller = this;
@@ -2422,10 +2275,7 @@ export class EditorController {
     };
   }
 
-  /**
-   * `workspace/applyEdit` (`languageServers.ts`): the edit on the page's
-   * own path, then the page as after a command.
-   */
+  /** The refusal in words, else `undefined`. */
   async applyWorkspaceEdit(edit: WorkspaceEdit): Promise<string | undefined> {
     try {
       return await this.edits.apply(edit);
@@ -2436,43 +2286,34 @@ export class EditorController {
 
   // ---- layout, theme, the chrome -----------------------------------------------------
 
-  /** Where `element` is in the page (the overlay over the tree's area), in its pixels. */
   private rectIn(element: Element): LayoutRect {
     return rectInPage(this.windowsEl.parentElement, element);
   }
 
-  /** The keyboard placed on a window's place: it is current, its editor has the keys. */
-  private focusFrame(window: WindowId): void {
+  /** The keyboard was placed on a window's place. */
+  private focusFrame(window: PageId): void {
     const s = this.store.state;
     if (s.current !== window && s.windows.has(window) && !this.windows.asking())
       this.apply(goToWindow(s, window, { place: false }));
     this.focus();
   }
 
-  /**
-   * Put the keys in the current window's editor, where the Editor may
-   * (`mayTakeKeys`).
-   */
   focus(): void {
     if (this.float.focused) return;
-    // The keys given to the Editor while its line is open are the line's.
     if (this.line.toLine([])) return;
     const m = this.windows.current;
     if (m !== undefined && this.mayTakeKeys(m)) m.editor.focus();
   }
 
   /**
-   * Whether the Editor may put the keys in `m`'s editor now: they are its
-   * own already (a window, its page's chrome, the command line typed for
-   * it), or the window's rule lets `m`'s place take them (`mayTakeFocus`:
-   * from inside its region, or from nowhere into the region the keyboard
-   * is placed on). Never from another pane: where the keys go between
-   * panes is the tree's focused pane, said by main's placement or by the
-   * person's press, and the Editor's `session.current` is not that — it
-   * stays on its window while a terminal beside it has the keys. A step
-   * the Editor carries out by itself (a write or a read landing, a file
-   * changed on disk) once took them back from the terminal just clicked,
-   * and the tree followed the theft (`PageApp`'s focus).
+   * Whether the Editor may put the keys in `m`'s editor now: they are its own
+   * already, or the window's rule lets `m`'s place take them (`mayTakeFocus`).
+   * Never from another pane: where the keys go between panes is the tree's
+   * focused pane, said by main's placement or by the person's press, and the
+   * Editor's `session.current` is not that — it stays on its window while a
+   * terminal beside it has the keys. A step the Editor carries out by itself (a
+   * write or a read landing, a file changed on disk) would take them back from
+   * the terminal just clicked, and the tree would follow (`PageApp`'s focus).
    */
   private mayTakeKeys(m: Mounted): boolean {
     const active = this.windowsEl.ownerDocument.activeElement;
@@ -2481,7 +2322,7 @@ export class EditorController {
     return mayTakeFocus(m.frame);
   }
 
-  /** Only the chrome changed (a command line's note): drawn again. */
+  /** Only the chrome changed. */
   private redraw(): void {
     this.chrome.forget();
     this.listeners.tell();
@@ -2504,15 +2345,17 @@ export class EditorController {
     this.persistence.scheduleSave();
   }
 
-  /** What a float asks of the page: the system clipboard (as `"+y` writes it), and a failure to report. */
   readonly floatPorts: FloatPorts = {
     writeClipboard: (text) => this.clipboard.put(text),
     reportFailure: throwUnhandled,
   };
 
-  /** The edit menu at `at` (this page's coordinates), after a right-click at `pos` in `window`. */
+  /**
+   * At `at` (this page's coordinates), after a right-click at `pos` in
+   * `window`.
+   */
   private async openEditMenu(
-    window: WindowId,
+    window: PageId,
     pos: Pos | undefined,
     at: Point,
   ): Promise<void> {
@@ -2523,11 +2366,8 @@ export class EditorController {
       pos !== undefined &&
       !m.engine.cursors.cursors.some((c) =>
         isVisual(mode)
-          ? targetHolds(
-              selectionTarget(m.model, c, mode, m.model.getOptions().tabSize),
-              pos,
-            )
-          : comparePos(c.head, pos) === 0,
+          ? targetHolds(selectedIn(m, c, mode), pos)
+          : posEquals(c.head, pos),
       )
     ) {
       this.run(m, () => {
@@ -2554,7 +2394,7 @@ export class EditorController {
       at,
     });
     const item = items.find((one) => one.id === chosen);
-    if (!item || this.windows.mounted.get(window) !== m) return;
+    if (!item || !this.isMounted(m)) return;
     if (this.current() !== m) this.goToWindowOf(window);
     // A paste reads the system clipboard first: the page's copy can lag it.
     if (item.id === guiPaste.id) await this.clipboard.refresh();
@@ -2572,35 +2412,33 @@ export class EditorController {
     });
   }
 
-  /** Whether a press here only answers what is asked, or gives the line the keys back. */
+  /** A press here only answers what is asked, or gives the line the keys back. */
   private pressTaken(): boolean {
     return this.windows.asking() !== undefined || this.line.giveBackFocus();
   }
 
-  private toWindow(window: WindowId): void {
+  private toWindow(window: PageId): void {
     this.apply(goToWindow(this.store.state, window, { place: false }));
   }
 
   /**
-   * A window chosen by the pointer (its edit menu, a press on a preview):
-   * it is current, as a click into its text makes it. The tree hears the
-   * press on its place (`PageApp`).
+   * A window chosen by the pointer (its edit menu, a press on a preview) is
+   * current, as a click into its text makes it. The tree hears the press on its
+   * place (`PageApp`).
    */
-  goToWindowOf(window: WindowId): void {
+  goToWindowOf(window: PageId): void {
     if (this.pressTaken()) return;
     if (this.store.state.current !== window) this.toWindow(window);
     this.focus();
   }
 
-  /** The buffers' and windows' own setting values, for the page made again (`editorFlushed`). */
   settingLocals(): LocalValues {
     return this.shared.options.locals();
   }
 
   /**
-   * The settings' global layers from main (the file's, the run-time
-   * ones): every window is drawn again with them; what the page's own
-   * checks refuse is said.
+   * The settings' global layers from main; what the page's own checks refuse is
+   * said.
    */
   setSettingLayers(layers: EditorSettingsWire): void {
     this.untrusted = layers.untrusted[this.workspace];

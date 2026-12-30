@@ -9,7 +9,6 @@ export interface Clock {
   after(ms: number, run: () => void): () => void;
 }
 
-/** The longest delay a timer takes. */
 export const LONGEST_TIMER_MS = 2 ** 31 - 1;
 
 /**
@@ -29,7 +28,6 @@ export const SYSTEM_CLOCK: Clock = {
   },
 };
 
-/** `ms` on `clock`, awaited. */
 export function sleep(clock: Pick<Clock, "after">, ms: number): Promise<void> {
   return new Promise((resolve) => {
     clock.after(ms, resolve);

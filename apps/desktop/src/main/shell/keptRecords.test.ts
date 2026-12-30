@@ -1,16 +1,20 @@
 /**
- * What is kept of an Agent a start held for a key it could not move
- * (`heldSnapshot`): its draft and its waiting messages stay while its record
- * is in the state, though the model does not have it.
+ * `held` is of an Agent a start held for a key it could not move
+ * (`heldSnapshot`).
  */
 
+import { anAgentId } from "../../model/ids.testKit.js";
 import { heldAgentIds } from "../../model/snapshotKeys.js";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { codex, addRunningAgent } from "../../model/agents.testKit.js";
-import { agentId } from "../../model/ids.js";
 import {
 	localWorkspace,
 	scratchModel,
@@ -18,10 +22,11 @@ import {
 import { KeptRecords } from "./keptRecords.js";
 import { quietNotices } from "./notices.testKit.js";
 import { stateFromSnapshot } from "../../model/state.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 it("counts an Agent the state holds among those it keeps the records of, and only there", () => {
-	const there = agentId("550e8400-e29b-41d4-a716-446655440001");
-	const held = agentId("550e8400-e29b-41d4-a716-446655440002");
+	const there = anAgentId("550e8400-e29b-41d4-a716-446655440001");
+	const held = anAgentId("550e8400-e29b-41d4-a716-446655440002");
 	const model = scratchModel();
 	const workspace = localWorkspace("/dev/project");
 	model.addWorkspace(workspace);
@@ -33,8 +38,8 @@ it("counts an Agent the state holds among those it keeps the records of, and onl
 		agent_id: held,
 		profile_env: { OPENAI_API_KEY: "value-for-tests-only" },
 	});
-	const gone = agentId("550e8400-e29b-41d4-a716-446655440003");
-	const stateFolder = mkdtempSync(join(tmpdir(), "devhub-kept-"));
+	const gone = anAgentId("550e8400-e29b-41d4-a716-446655440003");
+	const stateFolder = makeTempDir("devhub-kept-");
 	onTestFinished(() => {
 		rmSync(stateFolder, { recursive: true, force: true });
 	});
@@ -47,6 +52,11 @@ it("counts an Agent the state holds among those it keeps the records of, and onl
 			held: { [there]: waiting, [held]: waiting, [gone]: waiting },
 		}),
 	);
+	const pictures = join(stateFolder, "agent-pictures");
+	for (const id of [there, held, gone]) {
+		mkdirSync(join(pictures, id), { recursive: true });
+		writeFileSync(join(pictures, id, "page.png"), "");
+	}
 	const kept = new KeptRecords({
 		stateFolder,
 		stateWhole: true,
@@ -61,8 +71,10 @@ it("counts an Agent the state holds among those it keeps the records of, and onl
 		false,
 	]);
 	expect(kept.heldMessages.ids()).toEqual([there, held]);
+	expect(readdirSync(pictures).toSorted()).toEqual([there, held]);
 	state.workspaces[0]!.agents.pop();
 	kept.follow();
 	expect(kept.heldMessages.ids()).toEqual([there]);
+	expect(readdirSync(pictures)).toEqual([there]);
 	expect(readFileSync(file, "utf8")).not.toContain(held);
 });

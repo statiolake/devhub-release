@@ -1,6 +1,3 @@
-// The harness starts DevHub on an allowlisted environment: nothing of the
-// host's secrets or enclosing session reaches the app, its terminals or an
-// Agent CLI.
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JavaScript, no declarations
 import { environment } from "./app.mjs";
@@ -10,6 +7,7 @@ const paths = {
   config: "/scratch/config",
   state: "/scratch/state",
   tmux: "/scratch/tmux",
+  temp: "/scratch",
 };
 
 describe("the harness environment", () => {
@@ -49,9 +47,10 @@ describe("the harness environment", () => {
       expect(env).not.toHaveProperty(name);
   });
 
-  it("moves HOME, XDG and tmux into the scratch directory", () => {
+  it("moves HOME, XDG, tmux and the temporary place into the scratch directory", () => {
     expect(env["HOME"]).toBe("/scratch/home");
     expect(env["XDG_CONFIG_HOME"]).toBe("/scratch/config");
     expect(env["TMUX_TMPDIR"]).toBe("/scratch/tmux");
+    expect(env["TMPDIR"]).toBe("/scratch");
   });
 });

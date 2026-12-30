@@ -1,20 +1,8 @@
 /**
  * `@devhub/api/std/docker`: a docker and Compose client over `std/exec`
- * (`docs/extensions.md`, "The standard library"). DevHub-specific:
- * it knows which `--format json` to ask for and reads the answers with
- * `./parse.ts`, the pure module main's `container.ts` reads with too.
- *
- * - **Argv only**, through `std/exec`: the part's place's login environment,
- *   `resolveProgram`'s "could not find 'docker'" sentence (a
- *   `ProgramUnavailable`, passed through) and cancellation (`signal`).
- * - **Docker's refusals are told apart.** A daemon that does not answer, a
- *   container that is gone, stopped or paused is a `DockerError` whose
- *   `refusal` says which and whose message is a sentence; any other failure
- *   is an `ExecError`.
- * - **`logs` is stdout and stderr together**, as a terminal shows them
- *   (Docker writes a container's stderr to its own stderr), so it runs
- *   `docker` under `/bin/sh -c 'exec "$0" "$@" 2>&1'` with docker's resolved
- *   absolute path and the argv as arguments, never as text.
+ * (`docs/extensions.md`, "The standard library"), which says how a program is
+ * run and what a missing `docker` is. It knows which `--format json` to ask for
+ * and reads the answers with `./parse.ts`.
  *
  * A `machine` or `toolchain` part's: it needs Node, which `ui` parts lack.
  */
@@ -86,7 +74,10 @@ function execOptions(options: DockerOptions): ExecOptions {
   return { cwd: options.cwd, env: options.env, signal: options.signal };
 }
 
-/** Runs `docker …args`, answering stdout; a failure is a `DockerError` when Docker refused. */
+/**
+ * Runs `docker …args`, answering stdout; a failure is a `DockerError` when
+ * Docker refused, else `exec`'s.
+ */
 export async function docker(
   ctx: ExtensionContext,
   args: readonly string[],
@@ -178,7 +169,7 @@ export interface LogsOptions extends DockerOptions {
 
 /**
  * `docker logs [--tail N] [-f] <id>`, stdout and stderr in the order they
- * arrive, as a `LineStream` (`ended` carries a failure: await it).
+ * arrive, as a terminal shows them.
  */
 export async function logs(
   ctx: ExtensionContext,
@@ -190,6 +181,9 @@ export async function logs(
     env: options.env,
   });
   if (resolved.kind === "unavailable") throw new ProgramUnavailable(resolved);
+  // Docker writes a container's stderr to its own stderr, which `sh` joins to
+  // stdout. Docker's resolved absolute path and the argv are `sh`'s
+  // arguments, never text it reads.
   const argv = [
     "/bin/sh",
     "-c",

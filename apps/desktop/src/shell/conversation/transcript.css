@@ -15,10 +15,6 @@
   line-height: var(--leading);
 }
 
-/* Japanese is typeset the usual way here as everywhere: the root sets it
-   (`text-autospace`, `text-spacing-trim` in `tokens.css`), and monospace,
-   the fields typed into and paths opt out. */
-
 .conversation-surface[hidden] {
   display: none;
 }
@@ -29,17 +25,12 @@
   flex: none;
 }
 
-/* Between the header and the composer: the conversation, and beside it the
-   column of subagents when the pane is wide — or, in its place, the one
-   subagent that fills the pane (`SubagentPanes.tsx`). */
 .conversation-views {
   display: flex;
   min-height: 0;
   flex: 1;
 }
 
-/* The conversation's own column: what is shown in it, and the composer, which
-   talks to the conversation whatever is shown above it. */
 .conversation-main {
   position: relative;
   display: flex;
@@ -52,7 +43,7 @@
   display: none;
 }
 
-/* The transcript's own rectangle: what the way-back-down button floats in. */
+/* What the way-back-down button floats in. */
 .conversation-body {
   container: conversation-body / inline-size;
   min-width: 0;
@@ -64,20 +55,17 @@
 }
 
 /* The scroll is the browser's own: no JS moves it except to follow the end
-   (and to hold what is read, in Safari, which has no scroll anchoring).
-   `overflow-anchor` is what holds the entry being read still while anything
-   above it reflows — a resize, an entry laid out for the first time. The
+   (and to hold what is read, in Safari, which has no scroll anchoring). The
    scroller is the entries' offset parent, so an entry's `offsetTop` is in the
-   scroller's own coordinates (see `followScroll.ts`). */
+   scroller's own coordinates (`followScroll.ts`). */
 .conversation-scroll {
   position: relative;
   flex: 1;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  /* The bar's room is kept on both sides whether or not there is anything
-     to scroll, so the column stays centred and keeps its width when the
-     transcript first grows past the pane (docs/motion.md). */
+  /* On both sides, so the column stays centred and keeps its width when the
+     transcript first grows past the pane. */
   scrollbar-gutter: stable both-edges;
   overflow-anchor: auto;
 }
@@ -87,12 +75,9 @@
   overflow-anchor: none;
 }
 
-/* The transcript's own box in the scroll, clipping its block overflow: what a
-   follow's glide (`followGlide.ts`) translates past the end is under the
-   composer, and must not make the scroll any longer — a translated box
-   counts towards its scroller's overflow, and the end would move down by the
-   glide's offset while it ran. `clip` is not a scroll container, so nothing
-   inside loses its scroller. */
+/* What a follow's glide translates past the end must not make the scroll any
+   longer (`docs/motion.md`, "Following new entries"). `clip` is not a scroll
+   container, so nothing inside loses its scroller. */
 .conversation-follow {
   overflow-x: visible;
   overflow-y: clip;
@@ -107,10 +92,7 @@
   margin: 0 auto;
 }
 
-/* The transcript is text to read and quote: it is selectable
-   (`conversation-selectable`, granted in `tokens.css` and let through by the
-   page's selection guard). A wait in it is not: its words are
-   DevHub's, in no copy of the conversation. */
+/* A wait's words are DevHub's, in no copy of the conversation. */
 .conversation-selectable .mac-wait {
   user-select: none;
 }
@@ -123,14 +105,14 @@
   contain-intrinsic-size: auto 120px;
 }
 
-/* In the conversation's own transcript that is done a chunk at a time
-   (`entryChunks.tsx`): the page keeps an observer of its own on everything it
-   may skip and works out where each one is every frame, which for thousands
-   of entries was a fifth of the page's thread while it streamed. The entries
-   of a chunk on view are drawn as they are. */
+/* In the conversation's own transcript a chunk is skipped at a time
+   (`entryChunks.tsx`), and the entries of one on view are drawn as they are:
+   the browser keeps an observer on everything it may skip and works out where
+   each one is every frame, which for thousands of entries was a fifth of the
+   page's thread while it streamed. */
 .conversation-chunks {
-  /* What a chunk never laid out is taken to be, until those the view opens
-     on say better (`entryChunks.tsx`). */
+  /* What a chunk never laid out is taken to be, until those the view opens on
+     say better (`entryChunks.tsx`). */
   --unseen-chunk: 6000px;
 }
 
@@ -148,11 +130,11 @@
   contain-intrinsic-size: none;
 }
 
-/* A chunk whose entries are not in the document yet (`entryChunks.tsx`)
-   keeps the same room by a height of its own: the browser stops skipping
-   it as the view comes near, and empty it would be nothing tall. The scroll
-   is never anchored on it. There is nothing in it to read, and what is read
-   below it is what has to stay where it is when it is filled. */
+/* A chunk whose entries are not in the document yet (`entryChunks.tsx`) keeps
+   the same room by a height of its own: the browser stops skipping it as the
+   view comes near, and empty it would be nothing tall. The scroll is never
+   anchored on it: what is read below it is what has to stay where it is when
+   it is filled. */
 .conversation-chunk[data-unfilled] {
   height: var(--unseen-chunk);
   overflow-anchor: none;
@@ -163,7 +145,7 @@
   overflow-anchor: none;
 }
 
-/* What it waits for, in the middle of the view wherever in it the view is. */
+/* In the middle of the view, wherever in it the view is. */
 .conversation-chunk[data-unfilled] > .mac-wait {
   position: sticky;
   top: 40%;
@@ -187,31 +169,25 @@
   content-visibility: visible;
 }
 
-/* What is drawn again while an answer streams is the answer's tail and
-   nothing else: each entry of the last chunk, and each block of a streaming
-   answer (`Markdown.tsx`), is a group of its own (`isolation`), so the
-   browser keeps what it painted for every one the delta did not touch and
-   walks past it: a delta costs what the delta is, not what the chunk and the
-   answer have grown to. It draws nothing of its own; what an entry opens over
-   the others (a lightbox, a menu) is portaled out of it. The chunks before
-   the last do not change, and are skipped off screen. */
+/* Each entry of the last chunk, and each block of a streaming answer, is a
+   group of its own, so the browser keeps what it painted for every one the
+   delta did not touch: a delta costs what the delta is, not what the chunk and
+   the answer have grown to. It draws nothing of its own; what an entry opens
+   over the others (a lightbox, a menu) is portaled out of it. */
 .conversation-chunk:last-child > .conversation-entry,
 .conversation-markdown[data-streaming] > * {
   isolation: isolate;
 }
 
-/* The top-level entries are in chunks (`entryChunks.tsx`): the first entry of
-   a chunk after another is spaced as the entry after the last drawn one of
-   the chunk before, whose kind is the chunk's `data-after`. A chunk is a
+/* The first entry of a chunk is spaced as the entry after the last drawn one
+   of the chunk before, whose kind is the chunk's `data-after`. A chunk is a
    plain block, so its first entry's margin is the gap between chunks. */
 .conversation-entry + .conversation-entry,
 .conversation-chunk + .conversation-chunk > .conversation-entry:first-child {
   margin-top: var(--space-3);
 }
 
-/* A person's message opens an exchange: it stands apart from what came
-   before. What the Agent did in a row — one call after another — stays
-   together as a list. */
+/* A person's message opens an exchange. */
 .conversation-entry
   + .conversation-entry:is([data-kind="user"], [data-kind="answer"]),
 .conversation-chunk
@@ -243,8 +219,6 @@
   margin-top: 0;
 }
 
-/* The one empty state (`mac-empty`), the wait for a past still being read, or
-   why it could not be, in the transcript's place. */
 .conversation-scroll > .mac-empty {
   position: absolute;
   inset: 0;
@@ -266,12 +240,7 @@
   margin-top: var(--space-6);
 }
 
-/* The transcript's last line while a turn runs: after the newest entry, in
-   the history's own flow. Working is the spinner and one phrase at the
-   small size (`docs/design-language.md`, "Working"); asking for permission
-   it is the waiting colour's dot, because the Agent is not working then,
-   the person is being waited on. A new phase's words fade in; at the end
-   of the turn the line lets go quickly. */
+/* `docs/design-language.md`, "Working". */
 .conversation-activity {
   display: flex;
   height: var(--leading);
@@ -287,8 +256,7 @@
     transform var(--motion-exit) var(--ease-exit);
 }
 
-/* The line's room while no turn runs: as tall as the line, so its coming
-   and going changes nothing about the transcript's length. */
+/* The line's room while no turn runs (`ActivityLine.tsx` says why). */
 .conversation-activity-slot {
   height: var(--leading);
   margin-top: var(--space-3);
@@ -308,8 +276,7 @@
   text-overflow: ellipsis;
 }
 
-/* Its facts, one line of them: the last goes whole, with its `·`, where it
-   does not fit. */
+/* One line: the last goes whole, with its `·`, where it does not fit. */
 .conversation-activity-facts {
   display: flex;
   height: var(--leading);
@@ -330,19 +297,6 @@
   animation: mac-fade-in var(--motion-base) var(--ease-enter);
 }
 
-/* Motion: how state changes in the conversation are shown, in the terms of
-   `tokens.css`. Each is short and moves only opacity and transform, or a
-   disclosure's own height — never anything while it streams.
-
-   Three arrivals, by what arrives:
-   - `mac-arrive`: content — an entry, a card, a queued message.
-     It rises `--motion-rise`, grows from `--motion-scale-in` and fades in.
-   - `picker-popover-in`: a popover, grown from the edge it opens from.
-   - `mac-pop-in`: a small control that pops into being (the way
-     back to the end, Stop, the requests chip, a copy's check), on a spring.
-
-   New entries rise in, but only those `useFreshEntries` marks: output that
-   arrived, not a transcript being loaded or redrawn. */
 /* An entry grows from the side it stands on: the person's from the right,
    everything else from the left. */
 .conversation-entry[data-fresh] {
@@ -355,9 +309,8 @@
   transform-origin: 100% 100%;
 }
 
-/* What appears inside an entry once the transcript is drawn: a request for
-   permission or an answer, a notice, an error. `@starting-style` applies to
-   new elements only, so nothing already there replays it. */
+/* What appears inside an entry once the transcript is drawn: `@starting-style`
+   applies to new elements only, so nothing already there replays it. */
 .conversation-transcript[data-settled]
   :is(.conversation-request, .conversation-notice) {
   transform-origin: 50% 0;
@@ -374,10 +327,8 @@
   }
 }
 
-/* Disclosures open and close to their height rather than snapping: the
-   thinking block, a tool's details, a denial, a notice's raw text, an
-   image. Closed, the content leaves layout as before (`content-visibility`
-   switches discretely once the close has run). */
+/* Closed, the content leaves layout: `content-visibility` switches discretely
+   once the close has run. */
 .conversation-transcript details::details-content {
   block-size: 0;
   overflow-y: clip;
@@ -395,8 +346,6 @@
   opacity: 1;
 }
 
-/* A touch device has no keyboard to number the answers with: the hints that
-   name the keys go. */
 @media (pointer: coarse) {
   .conversation-empty-keys {
     display: none;

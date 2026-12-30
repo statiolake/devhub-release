@@ -1,5 +1,4 @@
-"""The X display through libX11 by ctypes: no X tool beyond xdotool is
-provisioned (`scripts/test-local.sh`)."""
+"""By ctypes: no X tool beyond xdotool is provisioned (`scripts/test-local.sh`)."""
 
 import ctypes
 import ctypes.util
@@ -9,7 +8,7 @@ from contextlib import contextmanager
 
 @contextmanager
 def x_display() -> Iterator[tuple[ctypes.CDLL, int, Callable[[str], int]]]:
-    """libX11, its display opened, and an atom by its name; what was asked of
+    """libX11, its display opened, and an atom by its name. What was asked of
     the server has been done when the block ends."""
     x = ctypes.cdll.LoadLibrary(ctypes.util.find_library("X11") or "libX11.so.6")
     x.XOpenDisplay.restype = ctypes.c_void_p

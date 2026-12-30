@@ -1,14 +1,8 @@
-// Main-process load harness: DevHub from this checkout (as `test/harness`
-// starts it, under Xvfb), the orchestrator with TASKS tasks, and
-// CLAUDE fake Claude Agents plus CODEX fake Codex Agents streaming at the
-// real rate (fake-claude-stream.mjs, fake-codex-stream.mjs). Measures, from
-// /proc, main's thread CPU and the CPU of every process of the app: each is
-// named by `devhub --metrics` (Electron's metrics: the conversation engine,
-// the pty host, the process host and the UI host by their service names, each
-// renderer by the page it draws), and the rest of the app's process tree (an
-// extension host, tmux clients, the Agents' CLIs) by its command. With
-// --profile, takes main's CPU profile through `devhub --tell debug
-// cpu-profile`, as a person would on their Mac.
+// Main-process load harness: an isolated DevHub, the orchestrator with TASKS
+// tasks, and CLAUDE fake Claude Agents plus CODEX fake Codex Agents streaming
+// at the real rate (fake-claude-stream.mjs, fake-codex-stream.mjs). Measures,
+// from /proc, main's thread CPU and the CPU of every process of the app. With
+// --profile, takes main's CPU profile too.
 //
 //   ../../scripts/with-xvfb.sh node test/perf/load.mjs [--claude 4] [--codex 1] [--tasks 20]
 //       [--seconds 20] [--idle] [--profile] [--out <dir>]
@@ -16,10 +10,11 @@
 // --idle: the agents are started but never told anything (the idle case).
 // Prints one JSON line: per phase, main's thread and each process's busy
 // fraction (CPU / wall; 1 is one core). A step that fails (a task or an Agent
-// not made) is in `errors`, and the run exits 1.
+// not made) is in `errors`, and the run exits 1. What the app wrote goes with
+// the run; with --out it is in that folder, and stays.
 import { setTimeout as sleep } from "node:timers/promises";
-import { mkdtempSync, readFileSync, appendFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { makeSocketDir } from "../../src/model/temp.testKit.ts";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import minimist from "minimist";
@@ -38,10 +33,11 @@ import {
 
 const argv = minimist(process.argv.slice(2), {
   boolean: ["idle", "profile"],
-  default: { claude: 4, codex: 1, tasks: 20, seconds: 20, out: tmpdir() },
+  default: { claude: 4, codex: 1, tasks: 20, seconds: 20 },
 });
 const here = new URL(".", import.meta.url).pathname;
-const root = mkdtempSync(join(argv.out, "devhub-load-"));
+const root = argv.out ?? makeSocketDir();
+mkdirSync(root, { recursive: true });
 const paths = makeProfile(root);
 appendFileSync(
   paths.settings,
@@ -49,12 +45,9 @@ appendFileSync(
     '\n[[agent_profiles]]\nid = "fakecodex"\ndisplay_name = "FakeCodex"\nkind = "codex"\n' +
     `command = ${JSON.stringify(join(here, "fake-codex-stream.mjs"))}\n`,
 );
-// The orchestrator, its forks and handlers run `claude`: the harness's fake, which answers each message with one streamed paragraph.
 const bin = fakeClaudeIn(root);
-/** What a failed `devhub` call said: its stderr, else its stdout, else the error. */
 const failure = (e) =>
   `${String(e.stderr ?? "")}${String(e.stdout ?? "")}`.trim() || String(e);
-/** `root` and every process under it, now. */
 function tree(root) {
   const children = new Map();
   for (const [pid, { ppid }] of linuxProcesses())
@@ -97,8 +90,8 @@ function names(appPid) {
   return named;
 }
 /**
- * Busy fractions over `seconds`: main's thread, and each process of the app
- * (a name shared by several processes is summed), the whole tree as `total`.
+ * Busy fractions over `seconds` (a name shared by several processes is summed),
+ * the whole tree as `total`.
  */
 async function busy(appPid, seconds) {
   const named = names(appPid);
@@ -131,17 +124,17 @@ async function busy(appPid, seconds) {
 const app = await startApp(paths, {
   port: await freePort(),
   logPath: join(root, "app.log"),
-  // Its folders trusted beforehand: nobody is here to answer the trust sheet.
+  // Nobody is here to answer the trust sheet.
   seed: (userData) => trustUnder(userData, root),
   env: {
     PATH: `${bin}:${process.env.PATH}`,
-    // Main's startup stages on stderr (`diagnostics/startupTrace.ts`).
     DEVHUB_STARTUP_TRACE: "1",
     ...(argv.env
       ? Object.fromEntries([argv.env].flat().map((e) => e.split("=")))
       : {}),
   },
 });
+const profileIn = (said) => said.trim().split("): ").pop();
 const tell = (...args) => app.cli(["--tell", ...args], paths.workspaceA);
 const result = { root, errors: [] };
 try {
@@ -152,7 +145,7 @@ try {
   } catch (e) {
     result.errors.push(`orchestrator start: ${failure(e).slice(0, 300)}`);
   }
-  // --profile-setup: main's profile across the tasks' and agents' making.
+  // Main's profile across the tasks' and agents' making.
   const setupProfile = argv["profile-setup"]
     ? new Promise((resolve) => {
         const child = spawn(
@@ -162,7 +155,7 @@ try {
         );
         let text = "";
         child.stdout.on("data", (d) => (text += d));
-        child.on("close", () => resolve(text.trim().split("): ").pop()));
+        child.on("close", () => resolve(profileIn(text)));
       })
     : undefined;
   try {
@@ -239,14 +232,13 @@ try {
       "cpu-profile",
       String(Math.min(argv.seconds, 20)),
     );
-    result.profile = out.trim().split("): ").pop();
+    result.profile = profileIn(out);
   }
   const log = readFileSync(join(root, "app.log"), "utf8").split("\n");
   const perf = log.filter(
     (l) => l.includes("[perf]") || l.includes("event loop blocked"),
   );
   result.perf = perf.slice(-6);
-  // Main's startup stages, in ms from the first.
   const stages = log
     .map((l) => /\[startup-trace\] ([\d.]+) (.*)$/.exec(l))
     .filter((m) => m !== null);

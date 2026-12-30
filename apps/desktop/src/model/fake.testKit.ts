@@ -10,8 +10,8 @@
 import { expect } from "vitest";
 
 /**
- * What a test answers of a port, by the port's own names: a method by a
- * function, and each as much of what the port has as the test uses.
+ * By the port's own names: a method by a function, and each as much of what the
+ * port has as the test uses.
  */
 export type Answers<Port> = {
   readonly [Name in keyof Port]?: NonNullable<Port[Name]> extends (
@@ -21,7 +21,6 @@ export type Answers<Port> = {
     : unknown;
 };
 
-/** What the language and the test runner ask of any object, to know what it is. */
 function askedOfAnything(name: string | symbol): boolean {
   return (
     typeof name === "symbol" ||
@@ -39,11 +38,10 @@ function refuse(asked: string): never {
 }
 
 /**
- * `port` (its type's name, for the refusal) as a test fakes it: `answers`,
- * and `unasked` for any other member. Reading one is no use of it (a part
- * takes its ports' methods before it needs them); calling it or asking
- * anything of it is. An optional member the port is to be without is named
- * too, as `undefined`.
+ * `port`: its type's name, for the refusal. Reading a member the test does not
+ * answer is no use of it (a part takes its ports' methods before it needs
+ * them); calling it or asking anything of it is. An optional member the port is
+ * to be without is named too, as `undefined`.
  */
 export function fakeOf<Port extends object>(
   port: string,
@@ -63,8 +61,8 @@ export function fakeOf<Port extends object>(
 }
 
 /**
- * `fakeOf`, for what a test goes on asking of its own fake: `as` is what the
- * product is handed for one (the same each time), `of` the fake behind it.
+ * For what a test goes on asking of its own fake: `as` is what the product is
+ * handed for one (the same each time), `of` the fake behind it.
  */
 export function fakesOf<
   Port extends object,

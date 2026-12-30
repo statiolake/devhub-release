@@ -1,7 +1,7 @@
 /**
- * An icon a page's node names (`icon`: a toolbar's button, a list's row): a
- * codicon by VS Code's name, from the library Monaco has. `<name>~spin` is
- * VS Code's way to say that something is on its way, and is the one spinner.
+ * An icon a page's node names: a codicon by VS Code's name, from the library
+ * Monaco has. `<name>~spin` is VS Code's way to say that something is on its
+ * way, and is the one spinner.
  */
 
 import "monaco-editor/base/common/codicons.js";

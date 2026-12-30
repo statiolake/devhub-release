@@ -1,3 +1,4 @@
+import { ok } from "../../model/result.js";
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { loneFolder, anUntrustedFolder } from "../../model/trust.testKit.js";
 import { describe, expect, it, vi } from "vitest";
@@ -11,10 +12,7 @@ const waits = (folder: string, own: boolean): UntrustedFolder =>
 		own,
 		files: [],
 		servers: ["gopls"],
-		trust: {
-			unit: loneFolder(folder),
-			realFolder: folder,
-		},
+		trust: ok({ unit: loneFolder(folder), realFolder: folder }),
 	});
 
 describe("the question a press on 未信頼 asks", () => {

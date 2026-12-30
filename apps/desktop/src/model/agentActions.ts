@@ -15,10 +15,6 @@
  * trigger, its rule in `smartButtonTriggers` and its entry in
  * `BUILT_IN_ACTIONS` — the config schema does not move, and a person's
  * existing wording is untouched.
- *
- * Two things happen to a template before it is sent, and both are here so that
- * they cannot be done differently in two places: the variables are filled in,
- * and the skill notation is translated for whichever agent is being spoken to.
  */
 
 import { SETTINGS_FILE_NAME } from "./workspaceSettings.js";
@@ -27,6 +23,7 @@ import {
   anyUnresolved,
   gitHubItemUrl,
   isItemOpen,
+  isPullRead,
   unresolvedCount,
 } from "./github.js";
 import { agentAtPrompt, type AgentStatus } from "./agentStatus.js";
@@ -36,18 +33,13 @@ import type { ConfiguredAgentAction } from "./configTables/agentActions.js";
 import { errorWireAt, NamedFailure, withDetail } from "./failure.js";
 
 /**
- * What makes DevHub say an action.
+ * What makes DevHub say an action: an Issue assigned, or the condition of a
+ * Smart Button (`smartButtonTriggers`).
  *
- * Assigning an Issue, or one of the Smart Buttons: the things an Agent pane
- * offers to say next while work is under way, each drawn only while its own
- * condition about the Workspace's repository holds (`smartButtonTriggers`).
- * A trigger is the thing that fires, the wording is the thing a person owns,
- * and the pair is the whole extension point.
- *
- * `issue` is also what an action DevHub has never heard of is treated as.
- * A person who works two ways — implement it, review it — writes a second
- * action and picks between them where the Issue flow asks; the Smart Buttons
- * have no picker, because a button *is* the choice.
+ * `issue` is also what an action DevHub has never heard of is treated as. A
+ * person who works two ways — implement it, review it — writes a second action
+ * and picks between them where the Issue flow asks; the Smart Buttons have no
+ * picker, because a button *is* the choice.
  */
 export type AgentActionTrigger = (typeof ACTION_TRIGGERS)[number];
 
@@ -71,7 +63,6 @@ export const ACTION_TRIGGERS = [
   "always",
 ] as const;
 
-/** The actions the person has on, as they are arranged; `trigger`'s alone when given. */
 export function enabledActions(
   config: Pick<Config, "agent_actions">,
   trigger?: AgentActionTrigger,
@@ -82,14 +73,10 @@ export function enabledActions(
   );
 }
 
-/** Whether a trigger is a Smart Button's: every one but the Issue flow. */
 export function isSmartButtonTrigger(trigger: AgentActionTrigger): boolean {
   return trigger !== "issue";
 }
 
-/**
- * What each trigger is, in one line, for the group headings in Settings.
- */
 export const TRIGGER_NAMES: Readonly<Record<AgentActionTrigger, string>> = {
   issue: "Issue をアサインしたとき",
   commit: "未コミットの変更",
@@ -102,12 +89,9 @@ export const TRIGGER_NAMES: Readonly<Record<AgentActionTrigger, string>> = {
 };
 
 /**
- * What the Smart Buttons read about a Workspace's repository.
- *
- * The Sidebar's projection (`WorkspaceRepository`), on the same two clocks:
- * nothing is asked of git or GitHub for a button. So a button appears within a
- * poll of the change that justifies it, and goes again on its own when the
- * next poll says the condition no longer holds.
+ * What the Smart Buttons read about a Workspace's repository: the Sidebar's
+ * projection, so a button appears within a poll of the change that justifies
+ * it, and goes when the next poll says the condition no longer holds.
  */
 export type SmartButtonRepository = Pick<
   WorkspaceRepository,
@@ -122,40 +106,25 @@ export type SmartButtonRepository = Pick<
 /**
  * Which Smart Button triggers hold for an Agent, in `ACTION_TRIGGERS` order.
  *
- * Nothing unless the Agent is at its prompt: idle, or `background` — its
- * turn is over and it takes the next message as it would idle, while
- * something it started (a dev server, a watcher) keeps running, which may be
- * for the rest of the session. A button is a sentence for the Agent's next
- * turn; while it is working, waiting on a question, or unreadable, there is
- * no next turn to offer one for — and a message pressed then would queue
- * behind the work and land on a repository that has moved on. Hidden rather
- * than disabled: a row of dead buttons over a working Agent is noise about a
- * moment that has not come.
+ * Nothing unless the Agent is at its prompt: a button is a sentence for its
+ * next turn. While it is working, waiting on a question, or unreadable, there
+ * is no next turn to offer one for — and a message pressed then would queue
+ * behind the work and land on a repository that has moved on. What a
+ * `background` one started (a dev server, a watcher) may run for the rest of
+ * the session, so it is at its prompt; an automatic action still fires on
+ * `idle` alone (`model/automaticActions.ts`). Hidden rather than disabled: a
+ * row of dead buttons over a working Agent is noise about a moment that has not
+ * come.
  *
- * Only the buttons: an automatic action still fires on `idle` alone
- * (`model/automaticActions.ts`), which asks this with "idle" itself.
+ * `pull_request` does not wait for the branch to be pushed: the wording asks
+ * the Agent to push first if it has to. It is not offered where DevHub cannot
+ * tell: which branch is the trunk is not known, or GitHub has not said yet what
+ * is out from the branch. A merged or closed pull request counts as one: the
+ * button is for the branch that never had one, and a merged branch offering a
+ * second would be suggesting the work be done again.
  *
- * Then one rule per trigger:
- *
- *   - `commit`: there is something uncommitted.
- *   - `push`: there are commits the branch's upstream does not have.
- *   - `pull_request`: a branch that is not the trunk, with no pull request out
- *     from it. It does not wait for the branch to be pushed — the wording asks
- *     the Agent to push first if it has to. Not knowing which branch is the
- *     trunk means not offering it, the rule "DevHub cannot tell" gets
- *     everywhere else, and so is GitHub not having said yet what is out from
- *     the branch. A merged or closed pull request still counts as one:
- *     the button is for the branch that never had one, and a merged branch
- *     offering a second would be suggesting the work be done again.
- *   - `draft_pull_request`: the branch's pull request is a draft.
- *   - `unresolved_review_comments`: its pull request is open or a draft and
- *     has review conversations nobody resolved — or ones past the page the
- *     count was read from, which may be.
- *   - `ci_failing`: its pull request is open or a draft and CI says failing.
- *   - `always`: no condition. Held whenever the Agent is idle, repository
- *     read or not, so it is the one trigger that survives `repository` being
- *     undefined. It is never automatic (`AUTOMATIC_TRIGGERS`): an
- *     always-true condition would fire on every idle.
+ * `always` is never automatic (`AUTOMATIC_TRIGGERS`): an always-true condition
+ * would fire on every idle.
  */
 export function smartButtonTriggers(
   status: AgentStatus,
@@ -165,7 +134,7 @@ export function smartButtonTriggers(
   if (repository === undefined) return ["always"];
   const pullRequest = repository.pullRequest;
   const live =
-    pullRequest?.pull !== undefined && isItemOpen(pullRequest.state)
+    isPullRead(pullRequest) && isItemOpen(pullRequest.state)
       ? pullRequest.pull
       : undefined;
   const holds: Readonly<Record<AgentActionTrigger, boolean>> = {
@@ -189,15 +158,8 @@ export function smartButtonTriggers(
 
 /**
  * The values a Smart Button's wording is filled from, out of the same
- * projection its condition was read from — so the message names the branch
- * and the pull request the person was looking at when they pressed it.
- *
- * Only what is known. A name with no value stays as written in the sentence
- * (`fillVariables`), which is a hole somebody can see.
- *
- * `UNRESOLVED` is a lower bound when some threads went uncounted, and says so
- * (`"100+"`): the count is of the first page only, and a bare number would be
- * merely what fitted.
+ * projection its condition was read from — so the message names the branch and
+ * the pull request the person was looking at when they pressed it.
  */
 export function smartButtonValues(
   repository: SmartButtonRepository | undefined,
@@ -220,20 +182,19 @@ export function smartButtonValues(
 /** `issue assign --action none`: start the Agent and tell it nothing. */
 export const NO_ACTION = "none";
 
-/**
- * The action DevHub ships for the Issue flow, and the id it ships it under.
- */
 export const DEFAULT_ACTION_ID = "issue_assignment";
+
+/** What becomes of an Issue action's text. */
+export const ACTION_SENT = "その文面を最初のメッセージとして送る";
 
 /**
  * The Issue assignment prompt.
  *
  * It asks for the branch by name because the branch is the whole of the link
- * between a workspace and its Issue (see `issueFromBranch`): DevHub makes
- * `feature/128-wip` so that work can start immediately, and the Agent is asked
- * to rename it to something that says what it is. Nothing enforces that — it is
- * a sentence to a program that reads sentences — which is exactly why it has to
- * be editable.
+ * between a workspace and its Issue (see `issueFromBranch`), and the Agent is
+ * asked to rename the one DevHub made (`wipBranchForIssue`). Nothing enforces
+ * that — it is a sentence to a program that reads sentences — which is exactly
+ * why it has to be editable.
  */
 const ISSUE_ASSIGNMENT_TEMPLATE = `この Issue を読み、実装をしてください。
 {{ISSUE_URL}}
@@ -255,7 +216,6 @@ type ActionVariable =
   | "UNRESOLVED"
   | "FAILING";
 
-/** The values there are for them. One not known is not in it. */
 export type ActionValues = Partial<Readonly<Record<ActionVariable, string>>>;
 
 /**
@@ -263,11 +223,9 @@ export type ActionValues = Partial<Readonly<Record<ActionVariable, string>>>;
  * (`renderAgentAction`): Settings lists these, and names the others a message
  * has.
  *
- * The Issue flow knows a URL and a number. A Smart Button knows the branch of
- * its Workspace, and the pull request out from it: where the trigger does not
- * say there is one, it may have no value, and the message is then looked at
- * before it goes (`unfilledIn`). `pull_request` is the trigger of a branch
- * that has none.
+ * Where a Smart Button's trigger does not say that there is a pull request, its
+ * variables may have no value, and the message is then looked at before it goes
+ * (`unfilledIn`).
  */
 export const ACTION_VARIABLES: Readonly<
   Record<AgentActionTrigger, readonly ActionVariable[]>
@@ -282,7 +240,6 @@ export const ACTION_VARIABLES: Readonly<
   always: ["BRANCH", "PR_URL", "PR_NO"],
 };
 
-/** Every one of them, once, as a set to look a name up in. */
 const KNOWN_VARIABLES: ReadonlySet<string> = new Set(
   Object.values(ACTION_VARIABLES).flat(),
 );
@@ -304,7 +261,6 @@ export function unfilledIn(
   );
 }
 
-/** `names` as a template writes them, for a sentence. */
 export function variablesSaid(names: readonly string[]): string {
   return names.map((name) => `{{${name}}}`).join("、");
 }
@@ -352,8 +308,6 @@ const CI_FAILING_TEMPLATE = `プルリクエスト #{{PR_NO}} の CI が失敗�
  *
  * The list the config's defaults are built from and the list a trigger is
  * looked up in, so a built-in action cannot exist in one and not the other.
- * An id that is not here is an Issue action somebody wrote, which is the
- * extension point working as intended.
  *
  * **Why `confirm_before_send` differs between them.** A Smart Button is the
  * whole sentence: "Commit the changes" is what the button says and what it
@@ -431,12 +385,9 @@ export const BUILT_IN_ACTIONS: readonly Pick<
   },
 ];
 
-/** `{{NAME}}` in a template. */
 const VARIABLE = /\{\{([A-Z0-9_]+)\}\}/gu;
 
 /**
- * `{{NAME}}`, replaced.
- *
  * A name with no value is left as it was written rather than becoming an empty
  * string: a template that says `{{ISSUE_NO}}` and gets nothing is a template
  * DevHub misread, and a prompt with a hole where the number should be is easier
@@ -462,13 +413,9 @@ export function fillVariables(
  * because guessing a syntax for a program nobody has confirmed is how a prompt
  * turns into a command that means something else.
  *
- * `custom` names a program DevHub knows nothing about. Speaking a CLI's
- * protocol is not knowing how it spells a skill either, and nothing here has
- * seen how the rest spell one, so the safe answer for them is the literal one
- * too.
- *
  * Only at the start of a line. `$HOME` in the middle of a sentence is a
- * variable somebody is talking about, and a price is not a skill.
+ * variable somebody is talking about, and a price is not a skill. Speaking a
+ * CLI's protocol is not knowing how it spells a skill.
  */
 export function applySkillNotation(
   text: string,
@@ -509,7 +456,6 @@ export function renderAgentAction(
   return text;
 }
 
-/** An agent action whose wording comes to nothing (`renderAgentAction`). */
 export class AgentActionEmpty extends NamedFailure {
   constructor(reason: string) {
     super(withDetail(errorWireAt("agent_action_empty"), reason));

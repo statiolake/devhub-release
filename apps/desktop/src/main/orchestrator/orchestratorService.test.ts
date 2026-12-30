@@ -1,11 +1,15 @@
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { workspaceRoot } from "../../model/location.js";
-import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
+import {
+	anAgentId,
+	aTaskNumber,
+	aWorkspaceId,
+} from "../../model/ids.testKit.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import { itemAt, knownItem, pullState } from "../../model/github.testKit.js";
 import type { KnownItem } from "../../model/github.js";
-import { taskId, type TaskId } from "../../model/orchestrationIds.js";
+import type { TaskId } from "../../model/ids.js";
 import { agentTask } from "../../ipc/boardReading.js";
 import { tasksIn } from "../../ipc/orchestratorBoard.testKit.js";
 import { describe, expect, it, vi } from "vitest";
@@ -64,7 +68,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			workspace: "w",
 			profile: "claude",
 			managed: true,
-			task: taskId(2),
+			task: aTaskNumber(2),
 			prompt,
 		},
 		caller: {
@@ -230,7 +234,6 @@ describe("DevHub quitting", () => {
 			origin: "devhub",
 			title: "壊れた",
 			markdown: "壊れた",
-			taskId: 0,
 			blocking: false,
 		});
 		run.service.dispose();
@@ -371,8 +374,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		// More unresolved threads than recorded, with no restart: news, said
 		// (the CI passing, so the threads are the event in flight).
 		const fresh = world({ items: [] });
-		withPulls(fresh, issueTask(fresh, ISSUE1), [PR]);
-		fresh.service.tasks.bindTask(task.id, WORKER);
+		const its = issueTask(fresh, ISSUE1);
+		withPulls(fresh, its, [PR]);
+		fresh.service.tasks.bindTask(its.id, WORKER);
 		fresh.status(WORKER, "working");
 		fresh.invariant.items = items(2, "passing");
 		fresh.status(WORKER, "idle");
@@ -522,7 +526,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 
 	it("reads the same whether the members' slots are free or full: a start accepted is 処理中, and starts once a slot frees", async () => {
 		const states = async (limit: number) => {
-			const started: number[] = [];
+			const started: TaskId[] = [];
 			const run = world({
 				maxRunning: limit,
 				runStart: (id) => {
@@ -533,7 +537,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			const busy = taskWithMember(run, { title: "動いている" }, OTHER);
 			run.status(OTHER, "working");
 			const task = run.service.tasks.newTask({ title: "次" });
-			run.service.memberWords.runBackground(task.id, newAgent(task.id));
+			run.service.memberWords.runBackground(task.id, newAgent(task.number));
 			const seen = taskWireOf(run, task.id);
 			await loopTurn();
 			const before = [...started];
@@ -544,6 +548,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				state: seen.state,
 				before,
 				after: started,
+				next: task.id,
 			};
 		};
 		const free = await states(5);
@@ -551,13 +556,13 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		expect(full.state).toEqual(free.state);
 		expect(free.state).toEqual({ kind: "processing" });
 		// Only when differs: at once with a slot free, once one frees.
-		expect(free.before).toEqual([2]);
+		expect(free.before).toEqual([free.next]);
 		expect(full.before).toEqual([]);
-		expect(full.after).toEqual([2]);
+		expect(full.after).toEqual([full.next]);
 	});
 
 	it("marks on the wire which tasks 処理中 are held for a slot (queued) and which run, as max_running counts them: the state stays 処理中", async () => {
-		const started: number[] = [];
+		const started: TaskId[] = [];
 		const run = world({
 			maxRunning: 1,
 			runStart: (id) => {
@@ -568,16 +573,16 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const busy = taskWithMember(run, { title: "動いている" }, OTHER);
 		run.status(OTHER, "working");
 		const next = taskWithMember(run, { title: "次" });
-		run.service.memberWords.runBackground(next.id, newAgent(next.id));
+		run.service.memberWords.runBackground(next.id, newAgent(next.number));
 		await loopTurn();
 		const wire = () => run.service.board.wire();
-		const of = (id: number) =>
-			tasksIn(wire(), "moving").find((one) => one.id === id);
+		const of = (number: number) =>
+			tasksIn(wire(), "moving").find((one) => one.number === number);
 		// Both 処理中; only the one waiting for the slot is marked.
-		expect(of(busy.id)?.state.kind).toBe("processing");
-		expect(of(next.id)?.state.kind).toBe("processing");
-		expect(of(busy.id)?.queued).toBeUndefined();
-		expect(of(next.id)?.queued).toBe(true);
+		expect(of(busy.number)?.state.kind).toBe("processing");
+		expect(of(next.number)?.state.kind).toBe("processing");
+		expect(of(busy.number)?.queued).toBeUndefined();
+		expect(of(next.number)?.queued).toBe(true);
 		expect(started).toEqual([]);
 		// The agent's row says it too, from the same fact.
 		expect(agentTask(wire(), WORKER)).toMatchObject({
@@ -592,7 +597,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		run.service.observe();
 		await loopTurn();
 		expect(started).toEqual([next.id]);
-		expect(of(next.id)?.queued).toBeUndefined();
+		expect(of(next.number)?.queued).toBeUndefined();
 		expect(agentTask(wire(), WORKER)?.queued).toBeUndefined();
 	});
 
@@ -606,7 +611,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const two = taskWithMember(run, { title: "二" });
 		run.status(WORKER, "working");
 		const held = run.service.tasks.newTask({ title: "三" });
-		run.service.memberWords.runBackground(held.id, newAgent(held.id));
+		run.service.memberWords.runBackground(held.id, newAgent(held.number));
 		await loopTurn();
 		const board = run.service.board.wire();
 		expect(
@@ -659,7 +664,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				},
 			],
 		};
-		const finished: number[] = [];
+		const finished: TaskId[] = [];
 		const run = world({
 			items: [],
 			workflows,
@@ -697,7 +702,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		expect(run.store.task(notRead.id)).toBeDefined();
 		// Logged; the main leader is not told (only the master's answers
 		// reach it).
-		expect(toldTo(run, ORCH, `%${String(drop.id)}「`)).toEqual([]);
+		expect(toldTo(run, ORCH, `%${String(drop.number)}「`)).toEqual([]);
 		expect(run.logs.some((line) => line.startsWith("[task.drop]"))).toBe(true);
 	});
 
@@ -740,12 +745,9 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		expect(told()[0]!.text).not.toContain("issuecomment-4");
 	});
 
-	// A comment by the viewer (the person, or an agent with their token:
-	// GitHub tells them apart by nothing) is said to nobody: told, it would
-	// set the member running and withdraw the shown escalation, raised
-	// again. Nor is it carried as the master's words: an agent's own gh
-	// comment would come back to it as the master's. Another's comment
-	// waits while the escalation is open, as ever.
+	// A comment by the viewer is said to nobody (`invariant.ts` says why). Nor is
+	// it carried as the master's words (`docs/orchestrator.md` says why).
+	// Another's comment waits while the escalation is open, as ever.
 	it("says the viewer's own comment on the task's Issue to nobody, never as the master's words, keeping the shown escalation; another's waits while the escalation is open", async () => {
 		const run = world({ items: [] });
 		const task = taskWithMember(run, {
@@ -783,7 +785,6 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		expect(fromMaster()).toEqual([]);
 		expect(told()).toEqual([]);
 		expect(state()).toBe("open");
-		// Another's comment waits while it is open.
 		commented(5, "carol", "ここは仕様が違うのでは?");
 		await loopTurn();
 		expect(told()).toEqual([]);

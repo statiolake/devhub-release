@@ -2,17 +2,14 @@ import { failureOf as failureIn } from "../../../model/failure.testKit.js";
 import { HostLinkFailure } from "./hostFailure.js";
 import { type JournalLine } from "./hostLink.js";
 /**
- * The hosts a test starts, as process groups that are always reaped.
+ * The hosts a test starts, as process groups that are always reaped
+ * (`ownedProcess.testKit.ts` says why, and when one is still ours to signal).
  *
- * A host is its own process group, so that a hang-up reaches it and the CLI
- * under it as tmux's does. `spawnHostGroup` is the only way a test here
- * starts one and `reapHostGroups` (from `afterEach`) the only way it ends one:
- * the whole group, whether or not the host itself had exited, since the CLI
- * can outlive it. A run cut short never reaches `afterEach`, so each group
- * also gets a watcher (`ownedProcess.testKit.ts watch`), which kills it once
- * this process is gone. Both signal the group only while it is still the one
- * started (`ownedProcess.testKit.ts`): its id may have gone to another
- * process by then.
+ * `spawnHostGroup` is the only way a test here starts one and `reapHostGroups`
+ * (from `afterEach`) the only way it ends one: the whole group, whether or not
+ * the host itself had exited, since the CLI can outlive it. A run cut short
+ * never reaches `afterEach`, so each group also gets a watcher, which kills it
+ * once this process is gone.
  */
 
 import {
@@ -36,7 +33,6 @@ const KIT = fileURLToPath(
 
 const started = new Map<ChildProcess, OwnedGroup>();
 
-/** `file args` as its own process group. */
 export function spawnHostGroup(
 	file: string,
 	args: readonly string[],
@@ -79,7 +75,6 @@ export function hangUpHostGroup(host: ChildProcess): void {
 		);
 }
 
-/** Every group started so far is gone. */
 export function reapHostGroups(): void {
 	for (const group of started.values()) signalGroup(group, "SIGKILL");
 	started.clear();

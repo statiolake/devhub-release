@@ -1,12 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The import's sheet: a site's cookies and passwords checked apart,
- * sensitive sites with neither and saying why, the rest with each kind
- * they have, a filter that each column's header acts on, a password that
- * would replace DevHub's on a row of its own, and the answer what is checked.
- */
-
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";

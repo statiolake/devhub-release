@@ -1,7 +1,6 @@
 /**
- * The conversation engine and main's client of it, back to back in the
- * test's own process: every message a copy that arrives a turn later, as it
- * would crossing processes, and an engine that dies when the test says.
+ * The conversation engine and main's client of it in the test's own process: an
+ * engine dies when the test says.
  */
 
 import type { Clock } from "../../model/clock.js";
@@ -11,7 +10,10 @@ import { ConversationEngine } from "./engine.js";
 import type { EnginePort } from "./enginePages.js";
 import type { FromEngine, ToEngine } from "./protocol.js";
 
-/** A port pair whose messages and close arrive a turn later, in order, cloned. */
+/**
+ * What crosses arrives a turn later, in order, as a copy, as it would between
+ * processes.
+ */
 export function fakeChannel(): StreamChannel {
 	let listener: ((event: { data: unknown }) => void) | undefined;
 	let closed: (() => void) | undefined;
@@ -37,7 +39,6 @@ export function fakeChannel(): StreamChannel {
 	return { port1, port2 };
 }
 
-/** Engines started by the client, each its own `ConversationEngine` behind a cloning wire. */
 export function launcher(
 	clock?: Clock,
 	localRuntime: () => HostRuntime = () => {

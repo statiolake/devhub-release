@@ -90,10 +90,6 @@ func TestOkWith(t *testing.T) {
 	}
 }
 
-// TestHelpAnywhere: `--help` or `-h` before any `--` is help wherever it
-// stands, for every kind of command line (AsksForHelp), and never an
-// argument: after `--` it is the agent's or the command's. `--tell`'s
-// words are the app's, which reads them by the same rule.
 func TestHelpAnywhere(t *testing.T) {
 	lines := [][]string{
 		{"src"},

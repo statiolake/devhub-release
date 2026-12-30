@@ -1,26 +1,6 @@
 /**
- * Ghost text in insert mode (`docs/language-servers.md` "Ghost text" and
- * "Keys that depend on what is shown"): the buffer's servers' inline
- * completions, drawn by the page with Monaco's inline completions
- * (`InsertContext.inline`, `page/inline.ts`).
- *
- * - **Asked by typing.** A character or IME commit a person typed in
- *   insert mode, with one cursor, a server providing `inlineCompletion`:
- *   `request()`; the page asks once typing has stopped a moment, and a
- *   new request supersedes the last (its `$/cancelRequest`). A macro,
- *   `:normal` and `.` ask nothing.
- * - **The keys.** `<Tab>` accepts it (`insert/basic.ts`); on the Mac
- *   `<D-Right>` accepts a word of it (on Windows and Linux `<C-Right>` is
- *   insert mode's WORD forward, so no key does: a person binds
- *   `insert:inlineAcceptWord`); `<M-]>` show the next item and `<M-[>` the
- *   previous one (asking when none is shown), and on the Mac `<D-]>`
- *   `<D-[>` too; `<C-]>` dismisses it.
- * - **Cancelled** by a move (an input that moved the primary cursor without
- *   typing), by a second cursor and by leaving insert mode: the ghost text
- *   goes and its request is cancelled.
- * - **The insert log.** Accepted text is logged as the text typed
- *   (`acceptedLog`), so `.` types it again without asking; the keys that
- *   only cycle or dismiss are logged as nothing.
+ * Ghost text in insert mode (`docs/language-servers.md` "Ghost text" and "Keys
+ * that depend on what is shown").
  */
 
 import { primaryOf, posEquals, leavesInsert } from "../types";
@@ -46,13 +26,12 @@ function primary(ctx: HookContext | InsertContext): Pos {
   return primaryOf(ctx.cursors).head;
 }
 
-/** The ghost text goes, and what was asked for of it. */
 function dismiss(ctx: HookContext | InsertContext): void {
   ctx.inline.dismiss();
   ctx.set(inlineAt, null);
 }
 
-/** Accept `part` of the ghost text and log what it typed; `false` when none is shown. */
+/** Accepted, it is logged as what it typed; `false` when none is shown. */
 export function acceptInline(ctx: InsertContext, part: InlinePart): boolean {
   if (!ctx.inline.shown()) return false;
   const item = ctx.inline.accept(part);

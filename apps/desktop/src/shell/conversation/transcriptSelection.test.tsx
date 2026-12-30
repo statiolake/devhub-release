@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * A GUI Agent's transcript is text to read and quote: the page's selection
- * guard lets a selection start anywhere in it — an answer, a code block, a
- * subagent's pane — and nowhere in the chrome around it.
- */
-
 import { aSubagentInfo } from "../../model/conversation.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";

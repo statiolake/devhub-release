@@ -1,7 +1,7 @@
 /**
- * A file as the one picker's row, and what is said under a list of files or
- * matches about the search behind it: the same wherever files are listed
- * (the Editor's pickers, a question that offers a Workspace's files).
+ * A file as the one picker's row, and what is said under a list about the
+ * search behind it: the same wherever files are listed (the Editor's pickers, a
+ * question that offers a Workspace's files).
  */
 
 import { grouped } from "../../../model/amounts";
@@ -11,7 +11,7 @@ import type { PickerItem } from "../../../shell/components/shell/Picker";
 import { FileGlyph } from "../icons";
 import { itemKey, type FoundItem, type PickerStatus } from "./model";
 
-/** `path`, relative to the Workspace's folder or as a buffer is named by it, for what was found there. */
+/** `path` is relative to the Workspace's folder, or as a buffer is named by it. */
 export function fileRow(
   path: string,
   found: FoundItem = { kind: "file", path },
@@ -28,7 +28,6 @@ export function fileRow(
   };
 }
 
-/** A search that stopped at `count` of `of`, what was searched for. */
 export function cutShortWords(of: string, count: number): string {
   return `${of}が多すぎるため、見つかった順に ${grouped(count)} 件で止めました。`;
 }

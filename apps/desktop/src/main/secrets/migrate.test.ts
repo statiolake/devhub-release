@@ -1,11 +1,4 @@
-/**
- * `devhub --tell secrets migrate`: the store's and the settings file's
- * forms of before references moved to them, comments kept, and a second
- * run that changes nothing.
- */
-
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig, parseConfigText } from "../../model/config.js";
@@ -19,13 +12,14 @@ import { migrateSecrets, migrationWords } from "./migrate.js";
 import { FileSecretStore } from "./secretStore.js";
 import { Refusal } from "../../model/refusal.js";
 import { VERSION, MINIMAL } from "../../model/config.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const KEY = "sk-ant-api03-not-a-real-key";
 
 function secretRefOf(uri: string): DevhubRef {
 	const parsed = parseDevhubRef(uri);
-	if ("problem" in parsed) throw new Error(parsed.problem);
-	return parsed;
+	if (parsed.kind === "refused") throw new Error(parsed.refusal);
+	return parsed.value;
 }
 
 /** A store of references beside its items of before, as a fake Keychain. */
@@ -113,7 +107,7 @@ describe("secrets migrate", () => {
 	});
 
 	it("moves the file store's item named as its new folder with its value in a place at every moment, and goes on where a run was cut off", async () => {
-		const where = mkdtempSync(join(tmpdir(), "devhub-migrate-"));
+		const where = makeTempDir("devhub-migrate-");
 		try {
 			writeFileSync(join(where, "local"), KEY, { mode: 0o600 });
 			writeFileSync(join(where, "github-token"), "one-value", { mode: 0o600 });

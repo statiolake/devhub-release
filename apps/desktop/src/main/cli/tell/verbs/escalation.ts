@@ -3,16 +3,17 @@
  * of it.
  */
 
+import { ANSWER_GOES_THERE } from "../../../../model/verbCards.js";
 import { checkMarkdown } from "../../../../model/escalationChecks.js";
 import type { Task } from "../../../../model/tasks.js";
 import { escalationTold } from "../../../orchestrator/boardWire.js";
 import { timeLength } from "../../../../model/amounts.js";
-import { escalationRef } from "../../../../model/raised.js";
+import { escalationRef, escalationTag } from "../../../../model/raised.js";
 import {
+	type EscalationNumber,
 	taskMark,
-	type TaskId,
-	type EscalationId,
-} from "../../../../model/orchestrationIds.js";
+	type TaskNumber,
+} from "../../../../model/orchestrationNumbers.js";
 import type { TellPorts, TellClock, TellAnswer } from "../ports.js";
 import type { VerbTable, TellCall } from "../call.js";
 import { Refusal } from "../../../../model/refusal.js";
@@ -25,17 +26,19 @@ import {
 	attachedWords,
 	checksWords,
 	escalationLines,
+	OUT_AT_TURNS_END,
 } from "../words/escalation.js";
 import {
 	screenedKind,
 	type EscalationKind,
 } from "../../../../model/escalationKinds.js";
 import {
-	causeWords,
+	causeLine,
+	closedAt,
+	type Escalation,
 	escalationState,
 	isPending,
 	type PendingState,
-	closedAt,
 } from "../../../../model/escalations.js";
 import {
 	type AttachmentFile,
@@ -44,7 +47,7 @@ import {
 } from "../../../orchestrator/attachments.js";
 import { closedAnswer } from "../words/closed.js";
 import { taskLine } from "../words/task.js";
-import { ESCALATION_IS, screenerLine } from "../../../../model/ruleCards.js";
+import { ESCALATION_IS, screenerNoted } from "../../../../model/ruleCards.js";
 import { boundAgentId } from "../taskAgents.js";
 import { baseName } from "../../../../model/pathNames.js";
 import { WORDS_TO_TASK } from "../words/raised.js";
@@ -92,12 +95,17 @@ export function escalationVerbs(
 			if (command.body !== undefined) checkMarkdown(command.body);
 			const attachments = attachedFiles(command.attachments);
 			const edited = ports.orchestrator.escalations.editEscalation(
-				command.id,
+				one.id,
 				{
 					...(command.agent === undefined
 						? {}
 						: {
-								agentId: boundAgentId(ports, call, one.taskId, command.agent),
+								agentId: boundAgentId(
+									ports,
+									call,
+									heldTask(ports, one),
+									command.agent,
+								),
 							}),
 					...(command.title === undefined ? {} : { title: command.title }),
 					...(command.body === undefined
@@ -109,8 +117,8 @@ export function escalationVerbs(
 									withPictures(
 										ports,
 										markdown,
-										one.id,
-										call.task(one.taskId),
+										one.number,
+										heldTask(ports, one),
 										attachments,
 									),
 							}),
@@ -122,24 +130,24 @@ export function escalationVerbs(
 					...(command.title === undefined && command.body === undefined
 						? []
 						: [
-								`下書き ${escalationRef(edited.id)}「${edited.title}」を直しました。あなたのターンが終わると (タスクにほかのエスカレーションが出ていなければ) 出ます。`,
+								`下書き ${escalationTag(edited)}を直しました。${OUT_AT_TURNS_END} 出ます。`,
 							]),
 					...(command.agent === undefined
 						? []
 						: [
-								`${escalationRef(edited.id)}「${edited.title}」の窓口を ${edited.agentId ?? "なし"} にしました。答えはそのエージェントに届きます。`,
+								`${escalationTag(edited)}の窓口を ${edited.agentId ?? "なし"} にしました (${ANSWER_GOES_THERE})。`,
 							]),
 				].join(" "),
 				data: escalationTold(edited),
 			};
 		},
 		"escalation-screen": (command, call) =>
-			command.verdict === "answer"
+			command.kind === "answer"
 				? answerFor(ports, call, command)
 				: screenEscalation(ports, call, command),
 		"escalation-withdraw": (command, call) => {
 			const withdrawn = ports.orchestrator.escalations.withdraw(
-				command.id,
+				call.escalation(command.id).id,
 				command.note,
 				{
 					who: call.who(),
@@ -149,7 +157,7 @@ export function escalationVerbs(
 				},
 			);
 			return {
-				message: `${escalationRef(withdrawn.id)}「${withdrawn.title}」(${taskMark(withdrawn.taskId)}) を取り下げました。`,
+				message: `${escalationTag(withdrawn)}(${ports.orchestrator.marks.taskMark(withdrawn.taskId)}) を取り下げました。`,
 				data: escalationTold(withdrawn),
 			};
 		},
@@ -165,24 +173,21 @@ export function escalationVerbs(
 	};
 }
 
-/**
- * `escalation answer`: DevHub's leader turn (a fork) or
- * the router answers an open question for the person. Only those, and
- * only what `leaderTurnAnswerRefusal` leaves (checked again in the service).
- */
+/** The task an open escalation is about, open as long as it is. */
+function heldTask(ports: Pick<Ports, "taskStore">, one: Escalation): Task {
+	return ports.taskStore.requireTask(one.taskId);
+}
+
 async function answerFor(
 	ports: Ports,
 	call: TellCall,
-	command: Extract<
-		TellCommand,
-		{ verb: "escalation-screen"; verdict: "answer" }
-	>,
+	command: Extract<TellCommand, { verb: "escalation-screen"; kind: "answer" }>,
 ): Promise<TellAnswer> {
 	// The leader's alone (its card): one of its sessions.
 	const agentId = call.caller!.agentId!;
 	const markdown = command.text;
 	const done = await ports.orchestrator.answers.answerFor(
-		command.id,
+		call.escalation(command.id).id,
 		markdown,
 		{
 			agentId,
@@ -191,7 +196,7 @@ async function answerFor(
 		},
 	);
 	const answered = done.escalation;
-	const id = `${escalationRef(answered.id)} 「${answered.title}」`;
+	const id = escalationTag(answered);
 	if (done.outcome.kind === "unchanged")
 		return {
 			message: `${id} はもう閉じています (${escalationState(answered)})。何も変えていません。`,
@@ -208,15 +213,9 @@ async function answerFor(
 }
 
 /**
- * `escalation new` (`docs/orchestrator.md`, "Raising one: a draft"): an
- * agent's question for the master — an approval when it names a step, a
- * mute when it names an event — refused only for what cannot be an
- * escalation at all — an empty body, no task, an attachment that cannot
- * be read; what only looks wrong is raised with its pre-checks
- * (`Escalation.checks`). Whoever raised it, the screener reads it on
- * its way up one level (`screenedKind`): a member's to the leader, the
- * leader's own — an outside caller's among them — to the master. A
- * DevHub bug is no escalation: `trouble` reports it.
+ * `escalation new` (`docs/orchestrator.md`, "Raising one: a draft"), refused
+ * only for what cannot be an escalation at all: an empty body, no task, an
+ * attachment that cannot be read.
  */
 async function raise(
 	ports: Ports,
@@ -244,7 +243,7 @@ async function raise(
 			? {}
 			: {
 					returns: ports.orchestrator.escalations.returnsAnswered(
-						command.returned.id,
+						call.escalation(command.returned.id).id,
 						command.returned.reply,
 						task.id,
 					),
@@ -259,48 +258,66 @@ async function raise(
 				}),
 		origin,
 		title: command.title,
-		markdown: withPictures(
-			ports,
-			command.body,
-			ports.orchestrator.escalations.nextEscalationId(),
-			task,
-			attachments,
-		),
-		links,
-		...labelsFor(command.links, links, command.linkLabels),
-		// The contact: the member itself by default.
+		...reportOf(ports, call, command, task, links, attachments),
 		...(command.agent !== undefined
-			? { agentId: boundAgentId(ports, call, task.id, command.agent) }
+			? { agentId: boundAgentId(ports, call, task, command.agent) }
 			: memberId !== undefined
 				? { agentId: memberId }
 				: {}),
-		...(call.caller?.agentId === undefined
-			? {}
-			: { raisedBy: call.caller.agentId }),
 		...(dropped.length === 0 ? {} : { checks: dropped }),
-		visual: visualRule(command.noVisualAppropriate === true),
 	});
 	return {
-		message: `${escalationRef(made.id)}「${made.title}」(${made.kind}) を ${taskMark(task.id)} の下書きとして上げました。${draftWords(made.id, made.origin, screenedKind(made.kind), call.caller?.agentId !== undefined)}${attachedWords(attachments)}${checksWords(made.checks)}`,
+		message: `${escalationTag(made)}(${made.kind}) を ${taskMark(task.number)} の下書きとして上げました。${draftWords(made.number, made.origin, screenedKind(made.kind), call.caller?.agentId !== undefined)}${attachedWords(attachments)}${checksWords(made.checks)}`,
 		data: escalationTold(made),
 	};
 }
 
 /**
- * `markdown` with its pictures taken into escalation `id`'s own folder: those
- * a command attached and those it names, read where the task's agents work,
- * the newest first.
+ * The report a command brings to the person, as the next escalation holds it.
+ * Made in the turn that raises it: the pictures go into that escalation's
+ * folder.
+ */
+export function reportOf(
+	ports: Pick<TellPorts, "escalationFolders" | "orchestrator">,
+	call: TellCall,
+	command: Pick<
+		Extract<TellCommand, { verb: "escalation-new" }>,
+		"body" | "links" | "linkLabels" | "noVisualAppropriate"
+	>,
+	task: Task,
+	links: readonly string[],
+	attachments: readonly AttachmentFile[],
+) {
+	const raisedBy = call.caller?.agentId;
+	return {
+		markdown: withPictures(
+			ports,
+			command.body,
+			ports.orchestrator.escalations.nextNumber(),
+			task,
+			attachments,
+		),
+		links,
+		...labelsFor(command.links, links, command.linkLabels),
+		...(raisedBy === undefined ? {} : { raisedBy }),
+		visual: visualRule(command.noVisualAppropriate === true),
+	};
+}
+
+/**
+ * `markdown` with its pictures taken into escalation `number`'s own folder, those
+ * it names read where the task's agents work, the newest first.
  */
 export function withPictures(
 	ports: Pick<TellPorts, "escalationFolders" | "orchestrator">,
 	markdown: string,
-	id: EscalationId,
+	number: EscalationNumber,
 	task: Task,
 	attachments: readonly AttachmentFile[],
 ): string {
 	return ports.escalationFolders.withFiles(
 		markdown,
-		id,
+		number,
 		[...ports.orchestrator.members.agentsOf(task)]
 			.reverse()
 			.map((agent) => agent.id),
@@ -308,32 +325,28 @@ export function withPictures(
 	);
 }
 
-/** `escalation screen ID release`: the leader's proxy turn's release. */
 async function screenEscalation(
 	ports: Ports,
 	call: TellCall,
-	command: Extract<
-		TellCommand,
-		{ verb: "escalation-screen"; verdict: "release" }
-	>,
+	command: Extract<TellCommand, { verb: "escalation-screen"; kind: "release" }>,
 ): Promise<TellAnswer> {
 	// The leader's alone (its card): one of its sessions.
 	const agentId = call.caller!.agentId!;
-	const done = ports.orchestrator.escalations.screen(command.id, {
-		by: agentId,
-		reason: command.reason,
-	});
-	const id = `${escalationRef(done.id)} 「${done.title}」`;
+	const done = ports.orchestrator.escalations.screen(
+		call.escalation(command.id).id,
+		{
+			by: agentId,
+			reason: command.reason,
+		},
+	);
+	const id = escalationTag(done);
 	return {
 		message: `${id} をそのままマスターのボードに出しました (${done.kind})。`,
 		data: escalationTold(done),
 	};
 }
 
-/**
- * `--attach`'s pictures, bytes in hand, as the command sent them.
- * Checked here, so a refusal comes before anything is written.
- */
+/** Checked here, so a refusal comes before anything is written. */
 export function attachedFiles(
 	all: readonly TellAttachment[] | undefined,
 ): readonly AttachmentFile[] {
@@ -357,18 +370,17 @@ export function attachedFiles(
 function showEscalation(
 	ports: Ports,
 	call: TellCall,
-	id: EscalationId,
+	number: EscalationNumber,
 	bodyOnly = false,
 ): TellAnswer {
-	// A closed one no longer held: what it was, from the archive.
-	const closed = call.closedShown({ kind: "escalation", id });
+	const closed = call.closedShown({ kind: "escalation", number });
 	if (closed?.kind === "escalation") {
 		const question = closed.was?.question.markdown;
 		return bodyOnly && question !== undefined
 			? { message: question, data: { markdown: question } }
 			: closedAnswer(closed);
 	}
-	const one = call.escalation(id);
+	const one = call.escalation(number);
 	if (bodyOnly)
 		return {
 			message: one.question.markdown,
@@ -381,7 +393,7 @@ function showEscalation(
 				// A closed one may name a task closed since.
 				const task = ports.taskStore.task(one.taskId);
 				return task === undefined
-					? `${taskMark(one.taskId)} (closed)`
+					? `${ports.orchestrator.marks.taskMark(one.taskId)} (closed)`
 					: taskLine(ports.orchestrator.board.taskRef(task));
 			})()}`,
 			...escalationLines(told),
@@ -390,23 +402,18 @@ function showEscalation(
 	};
 }
 
-/**
- * `escalation reraise N` (`docs/orchestrator.md`, "Raising one: a draft"): a
- * withdrawn escalation raised again as it was — the task's member or the
- * leader. Changed words are a new escalation (`RAISE_NEW`).
- */
 function reraiseEscalation(
 	ports: Ports,
 	call: TellCall,
 	command: Extract<TellCommand, { verb: "escalation-reraise" }>,
 ): TellAnswer {
 	const raised = ports.orchestrator.escalations.reraiseEscalation(
-		command.id,
+		call.escalation(command.id).id,
 		call.caller?.agentId,
 		command.reply,
 	);
 	return {
-		message: `${escalationRef(command.id)} を下書き ${escalationRef(raised.id)}「${raised.title}」(${raised.kind}) として上げ直しました。${draftWords(raised.id, raised.origin, screenedKind(raised.kind), call.caller?.agentId !== undefined)}`,
+		message: `${escalationRef(command.id)} を下書き ${escalationTag(raised)}(${raised.kind}) として上げ直しました。${draftWords(raised.number, raised.origin, screenedKind(raised.kind), call.caller?.agentId !== undefined)}`,
 		data: escalationTold(raised),
 	};
 }
@@ -415,20 +422,20 @@ function listEscalations(
 	ports: Ports,
 	clock: TellClock,
 	state: PendingState | undefined,
-	task: TaskId | undefined,
+	task: TaskNumber | undefined,
 	cause: string | undefined,
 	kind: EscalationKind | undefined,
 ): TellAnswer {
-	// Every pending one unless a state is named: open, and a member's
-	// waiting for the leader's screening (screening) — that one is on no
-	// board yet, so a list that left it out hid it.
+	// A member's waiting for the leader's screening is on no board yet: a list
+	// that left it out hid it.
 	const all = ports.orchestrator.escalations
 		.all()
 		.map((one) => ({ one, stands: escalationState(one) }))
 		.filter(
 			({ one, stands }) =>
 				(state === undefined ? isPending(one) : stands === state) &&
-				(task === undefined || one.taskId === task) &&
+				(task === undefined ||
+					ports.orchestrator.marks.taskNumber(one.taskId) === task) &&
 				(kind === undefined || one.kind === kind) &&
 				(cause === undefined ||
 					(one.cause?.kinds ?? ["unknown"]).includes(cause)),
@@ -441,7 +448,7 @@ function listEscalations(
 				: all
 						.map(
 							({ one, stands }) =>
-								`${escalationRef(one.id)}  ${stands}  ${taskMark(one.taskId)}  ${one.kind}  ${timeLength(now - (closedAt(one) ?? one.question.at), { language: "en" })}  ${one.title}${one.screener === undefined ? "" : `  (スクリーナー: ${screenerLine(one.screener, one.origin, "message")})`}${one.cause === undefined ? "" : `  (起票のきっかけ: ${causeWords(one.cause)})`}`,
+								`${escalationRef(one.number)}  ${stands}  ${ports.orchestrator.marks.taskMark(one.taskId)}  ${one.kind}  ${timeLength(now - (closedAt(one) ?? one.question.at), { language: "en" })}  ${one.title}${one.screener === undefined ? "" : `  (${screenerNoted(one.screener, one.origin)})`}${one.cause === undefined ? "" : `  (${causeLine(one.cause)})`}`,
 						)
 						.join("\n"),
 		data: { escalations: all.map(({ one }) => escalationTold(one)) },

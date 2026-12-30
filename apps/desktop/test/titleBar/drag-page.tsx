@@ -1,14 +1,9 @@
 /**
- * The window's drag band as `drag-band-under-electron.mjs` measures it: the
- * real `TitleBar` and drag strip in the shell region, then the real `Region`s
- * at the layout's own rectangles (`sidebarRect`, `surfaceRect`), in the
- * document's order — the shell region first, every other region after it —
- * and the real stylesheets. Each region holds a long list in a scroll
- * container, as the Sidebar's tree and a transcript do, so scrolling it lays
- * rows (clipped by the region) over the band above it.
+ * The window's drag band for `drag-band-under-electron.mjs`: the real title
+ * bar, drag strip and `Region`s, in the document's order (the shell region
+ * first), each region with a long list to scroll.
  *
- * `?chrome=shown|hidden` is the title bar mode, `?title=` the window's name
- * (a short one when absent).
+ * `?chrome=shown|hidden` is the title bar mode, `?title=` the window's name.
  */
 
 import { readyWhen } from "./ready";
@@ -50,7 +45,6 @@ const state: LayoutState = {
   keyboard: "editor",
 };
 
-/** A list taller than any window, scrolled by the test (`.drag-list`). */
 function List() {
   return (
     <div className="drag-list" style={{ height: "100%", overflow: "auto" }}>
@@ -109,7 +103,6 @@ const render = () => {
   root.render(<Page />);
 };
 render();
-// The layout follows the window, as the document's does.
 window.addEventListener("resize", render);
 readyWhen(
   () =>

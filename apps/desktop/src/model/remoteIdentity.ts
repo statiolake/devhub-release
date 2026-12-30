@@ -1,5 +1,3 @@
-/** Which repository a git remote names, however its URL is written. */
-
 import { withoutQuery } from "./urlText.js";
 import { DomainErrorCode, invalid } from "./domainError.js";
 import type { RemoteIdentity } from "./location.js";
@@ -10,7 +8,6 @@ import {
 } from "./github.js";
 import { isNamesOnly } from "./pathNames.js";
 
-/** A repository's name or path without the `.git` a remote may end it with. */
 export function withoutGitSuffix(name: string): string {
   return name.replace(/\.git$/iu, "");
 }
@@ -42,9 +39,8 @@ function normalizeAuthority(authority: string): [string, number | undefined] {
 }
 
 /**
- * A normalised remote identity. Credentials, scheme, leading slash and a
- * trailing `.git` are deliberately absent, so HTTPS and SSH aliases compare
- * equal without touching Git or the network.
+ * Credentials and scheme are left out, so HTTPS and SSH aliases compare equal
+ * without touching Git or the network.
  */
 export function remoteIdentity(input: string): RemoteIdentity {
   const raw = input.trim();
@@ -117,14 +113,14 @@ export function remoteIdentity(input: string): RemoteIdentity {
   return `${finalAuthority}/${finalPath}` as RemoteIdentity;
 }
 
-/** The identity a clone's remote has when it is this GitHub repository, however its URL is written. */
+/** The identity a clone's remote has when it is this GitHub repository. */
 export function gitHubRemote(repository: RepositoryReference): RemoteIdentity {
   return remoteIdentity(repositoryUrl(repository));
 }
 
 /**
- * The GitHub repository a remote is; nothing for any other host (one of the
- * person's own, an ssh alias), so nothing is asked or linked by a guess.
+ * Nothing for any other host (one of the person's own, an ssh alias), so
+ * nothing is asked or linked by a guess.
  */
 export function gitHubRepositoryOf(
   remote: RemoteIdentity,

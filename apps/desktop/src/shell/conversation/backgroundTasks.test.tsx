@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * What the Agent has working in the background, under the composer: a quiet
- * line while anything is, opened into a list whose each line goes to the call
- * that started it.
- */
-
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -108,7 +102,6 @@ describe("the background tasks line", () => {
       const mark = within(item).getByRole("img");
       expect(mark).toHaveClass("mac-status");
       expect(mark).toHaveAccessibleName("処理中");
-      // The glyph leads the line.
       expect(mark.parentElement!.firstElementChild).toBe(mark);
     }
   });
@@ -116,7 +109,7 @@ describe("the background tasks line", () => {
   it("opens under the row, across the composer's width, not beside the context readout", () => {
     draw(
       applyEvent(withTasks(SERVER, RESEARCH), {
-        type: "usage",
+        kind: "usage",
         usage: { ...USAGE, contextTokens: 90_000, contextWindow: 200_000 },
       }),
     );
@@ -287,10 +280,11 @@ describe("stopping a background task", () => {
       ),
     );
     fireEvent.click(toggle());
-    expect(item("reviewer")).toHaveTextContent("チームメイト");
-    expect(item("release")).toHaveTextContent("ワークフロー");
-    expect(item("live updates")).toHaveTextContent("タスク");
-    expect(item("live updates")).not.toHaveTextContent("some_kind");
+    const kind = (title: string) =>
+      item(title).querySelector(".conversation-background-kind")!.textContent;
+    expect(kind("reviewer")).toBe("チームメイト");
+    expect(kind("release")).toBe("ワークフロー");
+    expect(kind("live updates")).toBe("タスク");
   });
 
   it("is greyed for a task that cannot be stopped, its tooltip saying why", () => {

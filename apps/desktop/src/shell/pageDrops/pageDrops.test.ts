@@ -1,15 +1,8 @@
 // @vitest-environment jsdom
 
-/**
- * Drops (`registry.ts`, `router.ts`, `agentDrop.ts`): the router hands a
- * drag to the page under the pointer, a page that declares nothing types
- * files' paths into its input and takes no page, what could not be done is
- * the page's notice, and an Agent's page asks how files from the OS go in.
- */
-
 import { nextMoment } from "../../model/waiting.testKit";
 import { aWorkspaceId, anAgentId } from "../../model/ids.testKit";
-import { fireEvent } from "@testing-library/react";
+import { createEvent, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DropPlacementWire } from "../../ipc/pageDrops";
 import {
@@ -36,7 +29,7 @@ import { NamedFailure } from "../../model/failure";
 import { operationFailed } from "../failure";
 
 let stop: () => void = () => undefined;
-/** The document's bridge for its page notices: said nowhere here. */
+/** `page` connects the document's notices, which are told nowhere here. */
 let unhost: () => void = () => undefined;
 
 beforeEach(() => {
@@ -51,7 +44,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-/** A page `key` with an input of `quoting` in it, and what it was given. */
+/** A page `key` with an input of `quoting` in it, and what was typed into it. */
 function page(
   key: string,
   quoting: DropInput["quoting"] = "shell",
@@ -78,7 +71,6 @@ function page(
   return { element, field, typed };
 }
 
-/** What a tree row's drag carries. */
 function rowDrag(path: string) {
   return {
     types: [TREE_ROW_TYPE],
@@ -88,7 +80,6 @@ function rowDrag(path: string) {
   };
 }
 
-/** What a drag of files from the OS carries. */
 function filesDrag(files: readonly File[]) {
   return {
     types: ["Files"],
@@ -153,7 +144,7 @@ describe("the router", () => {
       expect.objectContaining({
         key: "page-drop",
         summary: "ドロップしたものを受け取れませんでした。",
-        detail: "開けません /w/a.txt",
+        detail: "開けません。/w/a.txt",
       }),
     ]);
   });
@@ -179,11 +170,21 @@ describe("a page over a page", () => {
   const dragged: DraggedPage = {
     by: "row",
     workspaceId: aWorkspaceId("w1"),
-    of: "agent",
-    page: anAgentId("a1"),
+    pageId: undefined,
+    content: { kind: "agent", agentId: anAgentId("a1") },
   };
-  /** What a Sidebar row's drag carries: which page it is cannot be read. */
+  /** As a Sidebar row's drag has it: which page it is cannot be read. */
   const carried = () => ({ types: [DRAGGED_PAGE_TYPE], dropEffect: "none" });
+  /** jsdom's drag events have no modifiers. */
+  const underShift = (
+    kind: "dragOver" | "drop",
+    field: HTMLElement,
+    dataTransfer: ReturnType<typeof carried>,
+  ) => {
+    const event = createEvent[kind](field, { dataTransfer });
+    Object.defineProperty(event, "shiftKey", { value: true });
+    fireEvent(field, event);
+  };
   const words = () => document.querySelector(".drag-words")?.textContent;
 
   function taking(over: NonNullable<PageDrop["page"]>["over"]) {
@@ -194,21 +195,35 @@ describe("a page over a page", () => {
     return { field, take, left };
   }
 
-  it("says beside the pointer what letting go does, and does it", async () => {
+  it("says beside the pointer what letting go does under Shift, and does it", async () => {
     const { field, take } = taking(() => ({
       effect: "move",
       says: "グループにする",
-      more: "Option を押すと入れ替え",
+    }));
+    carryPage(dragged);
+    const dataTransfer = carried();
+    underShift("dragOver", field, dataTransfer);
+    expect(dataTransfer.dropEffect).toBe("move");
+    expect(words()).toContain("グループにする");
+    underShift("drop", field, carried());
+    await nextMoment();
+    expect(words()).toBeUndefined();
+    expect(take.mock.calls[0]?.[0].dragged).toBe(dragged);
+  });
+
+  it("without Shift only says what Shift does, and letting go does nothing", async () => {
+    const { field, take } = taking(() => ({
+      effect: "move",
+      says: "グループにする",
     }));
     carryPage(dragged);
     const dataTransfer = carried();
     fireEvent.dragOver(field, { dataTransfer });
-    expect(dataTransfer.dropEffect).toBe("move");
-    expect(words()).toContain("グループにする");
+    expect(dataTransfer.dropEffect).toBe("none");
+    expect(words()).toBe("Shift を押している間: グループにする");
     fireEvent.drop(field, { dataTransfer: carried() });
     await nextMoment();
-    expect(words()).toBeUndefined();
-    expect(take.mock.calls[0]?.[0].dragged).toBe(dragged);
+    expect(take).not.toHaveBeenCalled();
   });
 
   it("says why not while it is dragged, and letting go does nothing", async () => {
@@ -218,10 +233,10 @@ describe("a page over a page", () => {
     }));
     carryPage(dragged);
     const dataTransfer = carried();
-    fireEvent.dragOver(field, { dataTransfer });
+    underShift("dragOver", field, dataTransfer);
     expect(dataTransfer.dropEffect).toBe("none");
     expect(words()).toContain("すでに入っています");
-    fireEvent.drop(field, { dataTransfer: carried() });
+    underShift("drop", field, carried());
     await nextMoment();
     expect(take).not.toHaveBeenCalled();
   });
@@ -229,24 +244,25 @@ describe("a page over a page", () => {
   it("is taken by no page that does not say so, nor with nothing in the air", () => {
     const { field } = page("page:w1:terminal:t1");
     carryPage(dragged);
-    const over = { dataTransfer: carried() };
-    fireEvent.dragOver(field, over);
-    expect(over.dataTransfer.dropEffect).toBe("none");
+    const dataTransfer = carried();
+    underShift("dragOver", field, dataTransfer);
+    expect(dataTransfer.dropEffect).toBe("none");
     expect(words()).toBeUndefined();
     const asked = vi.fn(() => ({ effect: "move" }) as const);
     const other = taking(asked);
     carryPage(undefined);
-    fireEvent.dragOver(other.field, { dataTransfer: carried() });
+    underShift("dragOver", other.field, carried());
     expect(asked).not.toHaveBeenCalled();
   });
 
   it("is the same page's answer when the layout drags the pane", async () => {
     const { field, take, left } = taking(() => ({ effect: "move" }));
+    const AT = { x: 10, y: 10 };
     const again = vi.fn();
-    expect(pageOver(field, dragged, again)).toEqual({ effect: "move" });
-    expect(pageOver(document.body, dragged, again)).toBeUndefined();
+    expect(pageOver(field, dragged, AT, again)).toEqual({ effect: "move" });
+    expect(pageOver(document.body, dragged, AT, again)).toBeUndefined();
     expect(left).toHaveBeenCalledOnce();
-    letGoOnPage(field, dragged);
+    letGoOnPage(field, dragged, AT);
     await nextMoment();
     expect(take).toHaveBeenCalledOnce();
   });
@@ -262,7 +278,10 @@ describe("an Agent's page", () => {
     );
     const place = vi.fn(() => Promise.resolve(placed));
     declarePageDrop("page:w1:agent:a1", {
-      files: agentFiles({ workspaceId: aWorkspaceId("w1"), place }),
+      files: agentFiles({
+        workspaceId: aWorkspaceId("w1"),
+        bridge: { placeDroppedFiles: place },
+      }),
     });
     return { ...made, attached, place };
   }
@@ -271,7 +290,6 @@ describe("an Agent's page", () => {
     const { field, typed, place } = agentPage({ kind: "as-is" });
     fireEvent.drop(field, { dataTransfer: filesDrag([png]) });
     await nextMoment();
-    // Every file a picture and the input attaches: attaching is offered.
     expect(place).toHaveBeenCalledWith("w1", ["/Users/me/shot.png"], true);
     expect(typed).toEqual(["/Users/me/shot.png"]);
   });

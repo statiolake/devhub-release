@@ -1,8 +1,3 @@
-/**
- * `gd` `gD` `CTRL-]` `CTRL-W ]` `gy` `gI` `declarationJump` through the
- * fake port.
- */
-
 import { nextMoment } from "../../../model/waiting.testKit";
 import { VIM_WINDOW_ENTRIES } from "../windowKeys.testKit";
 import { onRustFile, FakeTree } from "../tree.testKit";
@@ -10,11 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { Feature } from "../../../model/languageRequests";
 import { SessionStore } from "../../session/host";
 import { currentBuffer, currentWindow } from "../../session/model";
-import {
-  FakeLanguageFeatures,
-  fakeLanguages,
-} from "../languageFeatures.testKit";
-import { vim } from "../vim.testKit";
+import { rustVim } from "../languageFeatures.testKit";
 import { localDeclaration } from "../motions/searchWord";
 import { declarationJump } from "./definition";
 import { diagnosticFloat } from "./diagnostic";
@@ -25,10 +16,7 @@ function store(): SessionStore {
 }
 
 function setup(notation: string, provided: Feature[], session?: SessionStore) {
-  const features = new FakeLanguageFeatures(new Set(provided), "fake-ls");
-  const v = vim(notation, {
-    language: { languages: fakeLanguages, features },
-    options: { "editor.language": "rust" },
+  return rustVim(notation, provided, {
     session,
     // `declarationJump` has no key of its own; a binding gives it one.
     // `definitionSplit` on Vim's `<C-w>]`: the Editor binds none by default.
@@ -40,7 +28,6 @@ function setup(notation: string, provided: Feature[], session?: SessionStore) {
       { ...diagnosticFloat, keys: [] },
     ],
   });
-  return { v, features };
 }
 
 describe("CTRL-] and gd with a server", () => {

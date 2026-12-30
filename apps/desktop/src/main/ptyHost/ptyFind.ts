@@ -1,12 +1,6 @@
 /**
- * The find bar's search of one terminal (`docs/terminal-mode.md`, "Find"):
- * over every row its view's engine keeps, history first, in slices, so the
- * output goes on between them. What the person reads is searched first, from
- * there up to the first row, and then what is under it, from the bottom up:
- * the matches at hand are there at once however long the history is. The
- * current match is the
- * search's: it is brought on screen when the person moves to it, and stays
- * on its text as the program writes and as the rows are numbered anew.
+ * The find bar's search of one terminal (`docs/terminal-mode.md`, "Find"): the
+ * matches, the current one and its place among them.
  */
 
 import type { Clock } from "../../model/clock.js";
@@ -19,6 +13,7 @@ import {
 	sameCell,
 	type Rows,
 	type CellRange,
+	rangeBelow,
 } from "../../model/terminalSelection.js";
 import { SEARCH_SLICE_MS, type Search } from "../../model/find.js";
 import type { PtyViewOptions, screenRows } from "./ptyView.js";
@@ -27,7 +22,7 @@ import type { VtPane } from "./vt/libghosttyVt.js";
 export interface PtyFindPorts extends Pick<PtyViewOptions, "post"> {
 	readonly engine: () => VtPane | undefined;
 	readonly rows: typeof screenRows;
-	/** Move the view by rows, down positive. */
+	/** By rows, down positive. */
 	readonly scroll: (lines: number) => void;
 	readonly clock: Pick<Clock, "after">;
 	/**
@@ -40,7 +35,10 @@ export interface PtyFindPorts extends Pick<PtyViewOptions, "post"> {
 
 /** How long the output rests before what it wrote is searched, at least. */
 const SETTLE_MS = 250;
-/** …and how much of the time a terminal that never rests is searched: one part in this many. */
+/**
+ * …and a terminal that never rests waits this many times as long as its last
+ * search took.
+ */
 const SHARE = 5;
 
 /** Rows still to search, from `next` up to `top`; none once `next` is over it. */
@@ -51,12 +49,10 @@ interface Stretch {
 	readonly found: CellRange[];
 }
 
-/** The search under way. */
 interface Run {
 	readonly rows: Rows;
 	/** From the last row the person saw up: searched first. */
 	readonly above: Stretch;
-	/** What is under it. */
 	readonly below: Stretch;
 	spent: number;
 	/** What was found before still stands until this ends: the count does not blink as the program writes. */
@@ -67,7 +63,7 @@ function stretchLeft({ above, below }: Run): Stretch | undefined {
 	return [above, below].find((one) => one.next >= one.top);
 }
 
-/** Everything found so far, the lowest first. */
+/** The lowest first. */
 function foundIn({ above, below }: Run): readonly CellRange[] {
 	return [...below.found, ...above.found];
 }
@@ -76,13 +72,10 @@ export class PtyFind {
 	readonly #ports: PtyFindPorts;
 	readonly #searched: Search;
 	#run: Run | undefined;
-	/** The matches of the last search that ended, the lowest first. */
+	/** The last search's that ended, the lowest first. */
 	#found: readonly CellRange[] = [];
 	#current: CellRange | undefined;
-	/**
-	 * The last row the person saw when the bar began to look: a query's first
-	 * match is the nearest above it, however far the ones before it went.
-	 */
+	/** The last row the person saw when the bar began to look. */
 	#origin: number;
 	/** This query's first match is not current yet. */
 	#looking = true;
@@ -103,7 +96,6 @@ export class PtyFind {
 		return this.#origin;
 	}
 
-	/** Go to the next match (1) or the previous (-1), around the ends. */
 	step(delta: 1 | -1): void {
 		const found = this.#all();
 		if (found.length === 0) return;
@@ -118,9 +110,8 @@ export class PtyFind {
 	}
 
 	/**
-	 * The program wrote: what is there now is searched once it rests.
-	 * `shift`: how far the rows that were there are renumbered, the oldest
-	 * having left the history.
+	 * The program wrote, and the rows that were there are `shift` rows from where
+	 * they were, the oldest having left the history.
 	 */
 	wrote(shift: number): void {
 		this.#shift(shift);
@@ -129,7 +120,10 @@ export class PtyFind {
 		this.#later(Math.max(SETTLE_MS, this.#tookMs * SHARE));
 	}
 
-	/** The rows are read anew, `shift` rows from where they were: searched at once. */
+	/**
+	 * The rows are read anew, `shift` rows from where they were: searched at
+	 * once.
+	 */
 	renumbered(shift: number): void {
 		this.#shift(shift);
 		this.#clear();
@@ -157,11 +151,7 @@ export class PtyFind {
 
 	#shift(by: number): void {
 		if (by === 0) return;
-		const moved = ({ start, end }: CellRange): CellRange => ({
-			start: { x: start.x, y: start.y + by },
-			end: { x: end.x, y: end.y + by },
-		});
-		// The search under way goes on in the new numbers, its rows read anew.
+		const moved = (match: CellRange) => rangeBelow(match, by);
 		const run = this.#run;
 		const engine = this.#ports.engine();
 		if (run !== undefined && engine !== undefined) {
@@ -182,7 +172,10 @@ export class PtyFind {
 		this.#found = this.#found.map(moved);
 	}
 
-	/** Whether what the last search found is what is shown: none is under way, or one that searches again what was written over. */
+	/**
+	 * What the last search found is what is shown: none is under way, or one that
+	 * searches again what was written over.
+	 */
 	#stands(): boolean {
 		return this.#run === undefined || this.#run.again;
 	}
@@ -257,7 +250,6 @@ export class PtyFind {
 		if (this.#stale) this.wrote(0);
 	}
 
-	/** A new query's first match: the nearest above where the person reads, else the nearest under it. */
 	#first(found: readonly CellRange[], done: boolean): void {
 		if (!this.#looking) return;
 		const above = found.find(({ start }) => start.y <= this.#origin);
@@ -268,7 +260,7 @@ export class PtyFind {
 		else this.#show(match);
 	}
 
-	/** The current match is the one where it was, else the nearest above. */
+	/** Where it was, else the nearest above. */
 	#keep(found: readonly CellRange[]): void {
 		const at = this.#current?.start;
 		if (at === undefined) return;
@@ -276,7 +268,7 @@ export class PtyFind {
 			found.find(({ start }) => !before(at, start)) ?? found.at(-1);
 	}
 
-	/** Make `match` current and bring it on screen, to its middle when it is not. */
+	/** On screen already, the view stays; else the match comes to its middle. */
 	#show(match: CellRange): void {
 		this.#current = match;
 		const engine = this.#ports.engine();

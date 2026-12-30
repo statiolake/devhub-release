@@ -36,7 +36,7 @@ function decodeUtf8(bytes: Buffer): string {
 }
 
 /**
- * The identity of the settings' text (`ConfigStore.readToWrite`). A save carries the revision it was
+ * The identity of the settings' text. A save carries the revision it was
  * started from, so an edit made in another window (or in an editor) is a
  * refusal rather than a silent overwrite.
  */
@@ -47,8 +47,8 @@ export function contentRevision(bytes: Buffer | string): ContentRevision {
 }
 
 /**
- * A file read (`readConfig`), at a revision of it: its problems belong to
- * this revision, and stand while these bytes do. None: the file is used whole.
+ * A file read, at a revision of it: its problems belong to this revision, and
+ * stand while these bytes do.
  */
 export interface LoadedConfig extends ConfigReading {
   readonly revision: ContentRevision;
@@ -68,7 +68,6 @@ function notRead(error: unknown): ConfigError {
   );
 }
 
-/** Whether `error`, met reading the settings (`notRead`, `notSaved`), is that there is no file. */
 export function isNoSettingsFile(error: unknown): boolean {
   return error instanceof ConfigError && isMissing(error.cause);
 }
@@ -95,7 +94,6 @@ function notSaved(
   );
 }
 
-/** Where the keys the problems at `paths` can have taken out are (`LeftOut.deletes`). */
 function placesAt(
   leftOut: readonly LeftOut[],
   paths: readonly TomlPath[],
@@ -113,8 +111,8 @@ function placesAt(
 }
 
 /**
- * The file DevHub makes where there is none: no setting, as the person has
- * changed none, and what a person who opens it needs to know to add one.
+ * The file DevHub makes where there is none: no setting, and what a person who
+ * opens it needs to know to add one.
  */
 const firstFile =
   (): string => `# DevHub の設定。ここに書いたキーだけが効き、書いていないキーは既定のまま。
@@ -124,14 +122,6 @@ const firstFile =
 version = ${String(CONFIG_SCHEMA_VERSION)}
 `;
 
-/**
- * The one owner of DevHub's settings file in this process.
- *
- * `load` adopts it; `reload` adopts a newer one, or keeps the
- * last good config and records the diagnostic; `change` writes it atomically and
- * only over the revision it was given, so an edit made outside DevHub is never
- * silently overwritten.
- */
 export class ConfigStore {
   private active: LoadedConfig | undefined;
   private diagnostic: ConfigDiagnostic | undefined;
@@ -143,8 +133,8 @@ export class ConfigStore {
   }
 
   /**
-   * What reads the file: a refusal is the last problem (`lastDiagnostic`),
-   * which the Settings page shows, and is still the caller's to decide on.
+   * A refusal is the last problem (`lastDiagnostic`), which the Settings page
+   * shows, and is still the caller's to decide on.
    */
   private async recorded<T>(read: () => Promise<T>): Promise<T> {
     try {
@@ -179,10 +169,9 @@ export class ConfigStore {
   }
 
   /**
-   * The file as it is now, read and decoded, against what was last adopted:
-   * the same bytes, or a candidate. Reading adopts nothing: what DevHub runs
-   * on moves only by `adopt` (or a save of DevHub's own), so an edit made
-   * outside DevHub waits for the person (`RunningSettings.check`).
+   * The file as it is now against what was last adopted: the same bytes, or a
+   * candidate. Reading adopts nothing, so an edit made outside DevHub waits for
+   * the person (`RunningSettings.check`).
    */
   async peek(): Promise<ReloadOutcome> {
     return this.recorded(() => this.peekOnce());
@@ -201,7 +190,6 @@ export class ConfigStore {
     return { kind: "changed", loaded };
   }
 
-  /** `loaded` (a `peek`'s candidate) is the file DevHub runs on from now on. */
   adopt(loaded: LoadedConfig): void {
     this.active = loaded;
     this.diagnostic = undefined;
@@ -216,26 +204,20 @@ export class ConfigStore {
   }
 
   /**
-   * Refuse, as a save would, while the file does not read at all. For what
-   * acts before it saves (a socket move).
+   * Refuse, as a save would, while the file does not read at all: for what acts
+   * before it saves (a socket move).
    */
   checkWritable(): void {
     if (this.diagnostic !== undefined) throw new ConfigError(this.diagnostic);
   }
 
   /**
-   * Write the settings down as `edit` has them, over what the file says.
-   *
-   * Written over the document that is there, not in place of it: the file keeps
-   * its comments, its grouping and its order, only the spans whose values
-   * changed are rewritten, and no key the person left out is filled in. Nor is
-   * an entry DevHub leaves out touched, unless what is saved gives its key a
-   * value.
+   * Write the settings down as `edit` has them, over what the file says
+   * (`changedText`).
    *
    * `chosen` are the keys, each the `path` of a problem with a value in force
-   * (`ConfigDiagnostic.now`), that the person gives that value: it is written
-   * in place of the one that cannot be read, though it changes nothing in
-   * force.
+   * (`ConfigDiagnostic.now`), that the person gives that value though it
+   * changes nothing in force.
    */
   change(
     expectedRevision: ContentRevision,
@@ -247,7 +229,6 @@ export class ConfigStore {
     });
   }
 
-  /** The one way DevHub changes the settings in the file (`changedText`). */
   private async rewritten(
     expectedRevision: ContentRevision,
     change: (written: Config) => Config,
@@ -267,22 +248,20 @@ export class ConfigStore {
   }
 
   /**
-   * The file's text `from`, rewritten by DevHub itself as `to`: a save of
-   * text, for what rewrites keys the settings refuse (`secrets migrate`).
+   * A save of text, for what rewrites keys the settings refuse (`secrets
+   * migrate`).
    */
   async rewrite(from: string, to: string): Promise<void> {
     await this.write(to, contentRevision(from));
   }
 
   /**
-   * Put the settings a page of Settings has rows for back to DevHub's
-   * defaults (`settingsReset.ts`); everything else the file says stays. It is
-   * an ordinary save with some of the values replaced, so there is one path
-   * that writes settings and one place that decides what a refused value does;
-   * and a key the file has keeps its place, with the default in it. What
-   * DevHub leaves out of those settings goes: what is there after a reset is
-   * what DevHub comes with, and the person is told what goes before they
-   * answer.
+   * Put the settings a page of Settings has rows for back to DevHub's defaults;
+   * everything else the file says stays. It is an ordinary save with some of
+   * the values replaced, so there is one path that writes settings and one
+   * place that decides what a refused value does. What DevHub leaves out of
+   * those settings goes: what is there after a reset is what DevHub comes with,
+   * and the person is told what goes before they answer.
    */
   resetRows(
     expectedRevision: ContentRevision,
@@ -306,9 +285,9 @@ export class ConfigStore {
   }
 
   /**
-   * Take out of the file what the problem at `path` is about, one that says it
-   * can be (`ConfigDiagnostic.deletes`): a write that changes no setting
-   * DevHub has read.
+   * Take out of the file what the problem at `path` is about
+   * (`ConfigDiagnostic.deletes`): a write that changes no setting DevHub has
+   * read.
    */
   deleteLeftOut(
     expectedRevision: ContentRevision,
@@ -320,8 +299,8 @@ export class ConfigStore {
   }
 
   /**
-   * The file as text, without an editor's byte order mark: what a revision is
-   * of. A missing file is the `ENOENT` io error.
+   * The file without an editor's byte order mark: what a revision is of. A
+   * missing file is the `ENOENT` io error.
    */
   private async read(): Promise<string> {
     try {
@@ -331,7 +310,7 @@ export class ConfigStore {
     }
   }
 
-  /** The file as text (`read`), to be written over: a failure is that of the write. */
+  /** `read`, to be written over: a failure is that of the write. */
   async readToWrite(): Promise<string> {
     try {
       return await this.read();
@@ -352,8 +331,8 @@ export class ConfigStore {
   }
 
   /**
-   * `text` as the file, whole or not at all (`writePersonFile`): over the
-   * revision it was made from, when it was made from one.
+   * `text` as the file, whole or not at all, over the revision it was made
+   * from, when it was made from one.
    */
   private async write(
     text: string,

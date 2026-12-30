@@ -1,10 +1,7 @@
 /**
- * The one rule for a file DevHub reads a secret from — its store's files
- * (`secretStore.ts`), a profile's secret on another machine
- * (`secretLaunch.ts`), Claude's API key (`apiKeyStart.ts`): a regular file, not a symlink, of
- * this login's own, that no one else can read or write (0600 or 0400). The
- * shell reader on any machine checks the same with `find`
- * (`secretReaderLines`).
+ * The one rule for a file DevHub reads a secret from: a regular file, not a
+ * symlink, of this login's own, that no one else can read or write. The shell
+ * reader on any machine checks the same with `find` (`secretReaderLines`).
  */
 
 import { isOpenToOthers, PRIVATE_FILE } from "../../model/atomicFile.js";
@@ -13,18 +10,14 @@ import { constants, promises as fs } from "node:fs";
 import { failureText } from "../../model/failure.js";
 import { failureReason } from "../failureReason.js";
 
-/** What the mode of such a file is: this login's to read, and to write. */
 export const SECRET_FILE_MODES: readonly number[] = [PRIVATE_FILE, 0o400];
 
-/** A file's mode as a sentence writes it: `0600`. */
 export const modeSaid = (mode: number): string =>
 	mode.toString(8).padStart(4, "0");
 
-/** `SECRET_FILE_MODES`, as a sentence names them. */
 export const SECRET_FILE_MODES_SAID =
 	SECRET_FILE_MODES.map(modeSaid).join(" か ");
 
-/** What of a `stat` (of an open file, or an `lstat`) the rule reads. */
 export interface SecretFileStat {
 	readonly mode: number;
 	readonly uid: number;
@@ -37,10 +30,9 @@ function symlinkRefusal(path: string): string {
 }
 
 /**
- * Why `path` is not a file DevHub reads a secret from, by `stat` (of the
- * open file, `readSecretFile`; or an `lstat`, so a symlink is seen as one);
- * none: it is. `uid` is this login's;
- * a platform with none (Windows) is not asked about the owner.
+ * Why `path` is not a file DevHub reads a secret from. `stat` is of the open
+ * file, or an `lstat`, so a symlink is seen as one. A platform with no `uid`
+ * (Windows) is not asked about the owner.
  */
 export function secretFileRefusal(
 	path: string,
@@ -64,20 +56,16 @@ export function secretFileRefusal(
  */
 export const SECRET_FILE_BYTES = 64 * 1024;
 
-/** What reading a secret file came to (`readSecretFile`). */
 export type SecretFileRead =
 	| { readonly kind: "absent" }
 	| { readonly kind: "refused"; readonly reason: string }
 	| { readonly kind: "read"; readonly text: string };
 
 /**
- * Read the secret at `path` by the rule, judged on the very file read: it is
- * opened first — not following a symlink, and not waiting on a pipe — and
- * that open file's own `stat` is what `secretFileRefusal` is asked, so
- * nothing put in its place between a check and a read is what is read.
- * Not there, or not even the folder it would be in, is `absent`; anything
- * else that stops it (a symlink, a file this login may not open) is
- * `refused`, saying why.
+ * Judged on the very file read: it is opened first (not following a symlink,
+ * and not waiting on a pipe), and that open file's own `stat` is what
+ * `secretFileRefusal` is asked, so nothing put in its place between a check and
+ * a read is what is read.
  */
 export async function readSecretFile(
 	path: string,

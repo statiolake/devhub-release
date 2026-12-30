@@ -1,52 +1,55 @@
 /** The leader's stored memory (`model/leaderMemory.ts`) read back. */
 
 import { isWhole } from "../../wholeNumber.js";
+import { finiteNumber } from "../../jsonValue.js";
 import { isRecord, isStringList } from "../../record.js";
-import { agentIdWritten, asSessionId } from "../../ids.js";
-import { escalationId, isNumbered } from "../../orchestrationIds.js";
+import {
+  type AgentId,
+  asSessionId,
+  type EscalationId,
+  readId,
+} from "../../ids.js";
 import type {
   LessonFailure,
   MemoryGiven,
   MemoryLesson,
 } from "../../leaderMemory.js";
 
-/** A stored lesson read back; undefined: it does not read. */
 export function lessonFrom(value: unknown): MemoryLesson | undefined {
   if (!isRecord(value)) return undefined;
-  const { text, at, from } = value;
+  const { text } = value;
+  const fromId = readId<EscalationId>(value["fromId"]);
+  const at = finiteNumber(value.at);
   if (
     typeof text !== "string" ||
     text.trim() === "" ||
-    typeof at !== "number" ||
-    !Number.isFinite(at) ||
-    (from !== undefined &&
-      (typeof from !== "number" || !Number.isInteger(from)))
+    at === undefined ||
+    (value["fromId"] !== undefined && fromId === undefined)
   )
     return undefined;
-  return { text, at, ...(from === undefined ? {} : { from }) };
+  return { text, at, ...(fromId === undefined ? {} : { fromId }) };
 }
 
-/** A stored `LessonFailure` read back; undefined: none, or it does not read. */
 export function lessonFailureFrom(value: unknown): LessonFailure | undefined {
   if (!isRecord(value)) return undefined;
-  const { at, reason, from } = value;
+  const { reason } = value;
+  const fromId = readId<EscalationId>(value["fromId"]);
+  const at = finiteNumber(value.at);
   if (
-    typeof at !== "number" ||
-    !Number.isFinite(at) ||
+    at === undefined ||
     typeof reason !== "string" ||
     reason.trim() === "" ||
-    !isNumbered(from)
+    fromId === undefined
   )
     return undefined;
-  return { at, reason, from: escalationId(from) };
+  return { at, reason, fromId };
 }
 
-/** A stored `MemoryGiven` read back; undefined: none, or it does not read. */
 export function memoryGivenFrom(value: unknown): MemoryGiven | undefined {
   if (!isRecord(value)) return undefined;
   const { compactions, lines } = value;
   const session = asSessionId(value["session"]);
-  const agentId = agentIdWritten(value["agentId"]);
+  const agentId = readId<AgentId>(value["agentId"]);
   if (
     agentId === undefined ||
     (value["session"] !== undefined && session === undefined) ||
@@ -63,9 +66,8 @@ export function memoryGivenFrom(value: unknown): MemoryGiven | undefined {
 }
 
 /**
- * The stored memory (`TasksFile.lessons`): the lessons that read, and
- * those that do not, which are left out — said by the load
- * (`unparsedMemory`), never refusing the tasks file for them.
+ * The lessons that do not read are left out and said by the load
+ * (`unparsedMemory`): the tasks file is never refused for them.
  */
 export function readLessons(value: unknown): {
   readonly lessons: readonly MemoryLesson[];
@@ -87,10 +89,9 @@ export function readLessons(value: unknown): {
 }
 
 /**
- * The load's lines for the memory: its lessons that do not read
- * (`readLessons`), its last failed reading if it does not read, and the first version's record of every answered
- * escalation (`memory`, with its `memoryGiven`), discarded once — the
- * memory keeps only lessons now, and none can be drawn from that record.
+ * The load's lines for the memory: what of it does not read, and the first
+ * version's record of every answered escalation (`memory`), discarded once —
+ * the memory keeps only lessons now, and none can be drawn from that record.
  */
 export function unparsedMemory(value: unknown): readonly string[] {
   if (!isRecord(value)) return [];

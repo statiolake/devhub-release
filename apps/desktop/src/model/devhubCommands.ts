@@ -39,9 +39,8 @@ const COMMANDS = {
 export type DevhubCommandName = keyof typeof COMMANDS;
 
 /**
- * A session's commands: those its CLI `listed`, and DevHub's own that the
- * session has, each in the place of one the CLI lists by the same name, else
- * after them all.
+ * DevHub's own each take the place of one the CLI lists by the same name, else
+ * come after them all.
  */
 export function sessionCommands(
   listed: readonly SlashCommand[],

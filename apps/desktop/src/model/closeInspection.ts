@@ -16,6 +16,7 @@ import {
   fewLines,
   namelessWords,
   unsavedLines,
+  closeAsked,
   closeHeading,
 } from "./closing.js";
 import { closeWhy } from "./closeFailureWords.js";
@@ -27,10 +28,10 @@ import type {
 import type { ClosingAgent } from "./ongoingWork.js";
 import { type Reason } from "./refusal.js";
 import { countedWords } from "./amounts.js";
+import { LOOSE_COMMITS } from "./workAtRisk.js";
 
 const GONE_FOR_GOOD = "消すと元に戻せません";
 
-/** One input to the consolidated Workspace close inspection. */
 export type ResourceInspection =
   | { readonly kind: "clean" }
   | {
@@ -43,14 +44,9 @@ export type ResourceInspection =
       readonly kind: "unknown";
       readonly diagnostic: DiagnosticCode;
       /**
-       * What says *why*, when the diagnostic's stock words leave the reader
-       * nowhere to go: its words for the person, whoever asked.
-       *
-       * A Workspace on another machine made this necessary. "Could not verify
-       * terminal state", said three times about one unreachable host, names
-       * neither the host nor the reason, and the person reading it cannot tell
-       * a tmux that refused a command from a machine that is simply not there.
-       * The diagnostic stays the category; this is the fact.
+       * Why, for the person, where the diagnostic's stock words leave the
+       * reader nowhere to go: "Could not verify terminal state", of a host that
+       * does not answer, names neither the host nor the reason.
        */
       readonly reason?: Reason;
     };
@@ -69,13 +65,8 @@ export function busy(
 }
 
 /**
- * What the Agents in a Workspace amount to, for a close.
- *
- * Only the ones stopping would interrupt are counted — `closingInterruptsNothing` says
- * which, and it is the same predicate `Cmd+Q X` on a single Agent reads, so a
- * workspace full of idle Agents closes with no question and stops them on the
- * way out. Counting every Agent is what made "close this workspace" ask about
- * three Agents that were all sitting at a prompt.
+ * What the Agents in a Workspace amount to, for a close: only the ones stopping
+ * would interrupt are counted (`closingInterruptsNothing`).
  */
 export function agentsInspection(
   agents: readonly (Parameters<typeof closingInterruptsNothing>[0] & {
@@ -94,14 +85,12 @@ export function agentsInspection(
   );
 }
 
-/** So many in the way, or none. */
 export function busyIfAny(
   count: number,
 ): Exclude<ResourceInspection, { kind: "unknown" }> {
   return count === 0 ? CLEAN : busy(count);
 }
 
-/** What is busy, each by its name. */
 export function busyEnds(ends: readonly CloseEnd[]): ResourceInspection {
   return ends.length === 0
     ? CLEAN
@@ -118,13 +107,10 @@ export function unknownResource(
 }
 
 /**
- * What a Workspace's workbench holds that a close would throw away.
- *
- * Its own type rather than a `ResourceInspection`, because the confirmation
- * says *which* — the tabs by name — and a count is not that. `unsaved` is
- * never empty: a workbench with nothing modified is `clean`. `unknown` is a
- * workbench whose answer could not be had, and is asked about, never read as
- * clean.
+ * What a Workspace's workbench holds that a close would throw away: the tabs by
+ * name, which a count would not say. `unsaved` is never empty: a workbench with
+ * nothing modified is `clean`. `unknown` is a workbench whose answer could not
+ * be had, and is asked about, never read as clean.
  */
 export type UnsavedEditorsInspection =
   | Extract<ResourceInspection, { kind: "clean" | "unknown" }>
@@ -154,15 +140,13 @@ export function unsavedBeyondTold(
   }
 }
 
-/** Resource counts collected before a Workspace close confirmation. */
 export interface CloseInspectionInputs {
   readonly agents: ResourceInspection;
   readonly terminalProcesses: ResourceInspection;
   readonly unsavedEditors: UnsavedEditorsInspection;
   /**
    * The commits no branch has that go with its worktree, where the close
-   * removes it: nothing brings them back, so the close goes on with no more
-   * of them than this said (`refuseUntoldCommits`).
+   * removes it (`refuseUntoldCommits`).
    */
   readonly looseCommits: ResourceInspection;
   /** What closes with it with nothing to lose, counted: it is no reason to ask. */
@@ -182,14 +166,6 @@ export const CLEAN_INSPECTION: CloseInspectionInputs = {
   idle: { agents: 0, terminals: 0 },
 };
 
-/** What a worktree's files changed, added or untracked are called in a sentence, wherever they are said. */
-export const UNCOMMITTED = "コミットしていない変更";
-/** And its branch's commits its upstream has not. */
-export const UNPUSHED = "push していないコミット";
-/** And its commits no branch has. */
-export const LOOSE_COMMITS = "どのブランチにもないコミット";
-
-/** What cannot be told of a resource: the category's words, then the reason's own. */
 function unknownText({
   diagnostic,
   reason,
@@ -197,7 +173,6 @@ function unknownText({
   return closeWhy(diagnostic, reason?.shown);
 }
 
-/** A resource's lines: each by its name, or that it is not known. */
 function resourceLines(
   what: string,
   resource: ResourceInspection,
@@ -236,7 +211,6 @@ export function inspectionLines({
   };
 }
 
-/** Whether a close is asked about before anything closes. */
 export function asksBeforeClose(inspection: CloseInspectionInputs): boolean {
   const { agents, terminalProcesses, unsavedEditors, looseCommits } =
     inspection;
@@ -266,7 +240,6 @@ function savable(
     : { unsaved: "savable" };
 }
 
-/** What the question says of commits no branch has, which nothing brings back. */
 function looseCommitsSay(commits: ResourceInspection): string {
   switch (commits.kind) {
     case "clean":
@@ -278,10 +251,6 @@ function looseCommitsSay(commits: ResourceInspection): string {
   }
 }
 
-/**
- * All that closing a Workspace does, doing `worktree` with its folder;
- * `agents`: those in it.
- */
 export function closesOfInspection(
   inspection: CloseInspectionInputs,
   worktree: WorktreeDisposition,
@@ -332,12 +301,10 @@ export function closeInspectionProjection(
   return { workspaceId: workspace, workspaceLabel, ...inputs };
 }
 
-/** What a question says of commits no branch has, which nothing brings back. */
 export function looseCommitsWords(count: number): string {
   return `${LOOSE_COMMITS}が ${String(count)} 件あります。${GONE_FOR_GOOD}。残すには、キャンセルして、先にブランチを作ってください。`;
 }
 
-/** What a close's confirmation is headed; `agentName`, where it is known. */
 export function confirmationHeading(
   purpose: Sent<
     ConfirmationOutcomePurpose,
@@ -351,15 +318,12 @@ export function confirmationHeading(
     case "workspace_close":
       return closeHeading(purpose.inspection.workspaceLabel);
     case "agent_close":
-      return agentName === undefined
-        ? "このエージェントを閉じますか？"
-        : closeHeading(agentName);
+      return closeAsked(agent);
     case "agent_restart":
       return `${agent}のセッションを再起動しますか？`;
   }
 }
 
-/** How many there are of what a close would end. */
 export function busyCount(resource: ResourceInspection): number {
   return resource.kind === "busy" ? resource.count : 0;
 }

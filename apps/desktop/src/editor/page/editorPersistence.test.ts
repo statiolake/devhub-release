@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 /**
- * What the page keeps of the Editor (`editorPersistence.ts`): the session
- * saved, the modified buffers told and backed up, and all put back; in the
- * Editor's page driven whole (`controller.testKit.ts`). Which text a kept
- * buffer gets is `hotExit.test.ts`'.
+ * What the page keeps of the Editor (`editorPersistence.ts`) and puts back, in
+ * the Editor's page driven whole. The text a kept buffer gets is
+ * `hotExit.test.ts`'.
  */
 
+import { aWindow } from "../core/tree.testKit";
 import { describe, expect, it } from "vitest";
 import { serializeSession } from "../session/persist";
 import { SAVE_MS } from "./editorPersistence";
@@ -85,7 +85,7 @@ describe("the session", () => {
     before.keys("jl");
     const session = serializeSession(before.controller.session);
     const e = new TestEditor({ files: { [A]: ONE }, start: { session } });
-    e.place(1);
+    e.place(aWindow(1));
     await settled();
     expect(e.cursor).toEqual([2, 2]);
     // The session is main's already.

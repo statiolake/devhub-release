@@ -1,17 +1,9 @@
 /**
- * The Editor's pickers' candidates: what
- * each source lists, and how one is named. Listing, ranking, the order and
- * the selection are the one picker's (`model/picker.ts`, drawn by
- * `shell/components/shell/Picker.tsx`); `pickers.ts` feeds it the search's
- * batches, `Picker.tsx` here says how a candidate is drawn as its row.
- *
- * - **files** and **buffers** are ranked by the one scorer, a path's
- *   basename first.
- * - **grep**'s items are the search's own results for the query, by path:
- *   nothing is filtered (`ordered`).
+ * The candidates of the Editor's pickers, and how one is named. Listing,
+ * ranking and the selection are the one picker's (`model/picker.ts`).
  */
 
-import type { SourceLocation } from "../../../model/configError";
+import type { SourceLocation } from "../../../model/amounts";
 import type { PickerKind } from "../../core/languageFeatures";
 import type { BufferId } from "../../core/types";
 import type {
@@ -19,14 +11,13 @@ import type {
   EditorGrepMatchWire,
 } from "../../../ipc/editorFiles";
 
-/** What a picker lists: `resume` opens one of these again, and only a command gives it symbols. */
+/** `resume` opens one of these again, and only a command gives it symbols. */
 export type PickerSource = Exclude<PickerKind, "resume"> | "symbols";
 
-/** One of what a source lists. */
 export type FoundItem =
-  /** A file of the Workspace's folder, `path` relative to it. */
+  /** `path` is relative to the Workspace's folder. */
   | { readonly kind: "file"; readonly path: string }
-  /** A buffer: `name` as `:ls` gives it, `path` its file's absolute path when it has one. */
+  /** `name` is as `:ls` gives it, `path` its file's absolute path. */
   | {
       readonly kind: "buffer";
       readonly number: BufferId;
@@ -35,9 +26,8 @@ export type FoundItem =
       readonly modified: boolean;
     }
   /**
-   * A symbol of the buffer (`gO`, `symbols.ts`): LSP's kind by name, the
-   * containers' names, the position of its name (UTF-16 column, 1-based) and
-   * the buffer's absolute path.
+   * `gO`: a symbol of the buffer, whose absolute path is `path`; the position
+   * is its name's.
    */
   | (SourceLocation & {
       readonly kind: "symbol";
@@ -48,24 +38,21 @@ export type FoundItem =
       readonly path: string;
     })
   /**
-   * A grep match: `path` relative to the folder, the 1-based line, and the
-   * match as UTF-16 columns of `text` (1-based; `length` 0 when its end is
-   * not known).
+   * `path` is relative to the folder; `length` is in UTF-16, 0 when the match's
+   * end is not known.
    */
   | ({ readonly kind: "match"; readonly length: number } & SourceLocation &
       Omit<EditorGrepMatchWire, keyof SourceLocation>);
 
-/** How the search behind the list stands. */
 export interface PickerStatus {
-  /** Still listing or searching. */
   readonly loading: boolean;
-  /** The search stopped at its cap: there are more. */
+  /** It stopped at its cap: there are more. */
   readonly capped: boolean;
   readonly error?: string;
   readonly warning?: string;
 }
 
-/** How a search stands once main says it is over: `error` in the words of `failed`. */
+/** `error` is in the words of `failed`. */
 export function endedStatus(
   event: Extract<EditorSearchEventWire, { kind: "done" | "error" }>,
   failed: (message: string) => string = (message) => message,
@@ -79,7 +66,7 @@ export function endedStatus(
       };
 }
 
-/** What identifies an item across batches and rankings. */
+/** The same across batches and rankings. */
 export function itemKey(item: FoundItem): string {
   switch (item.kind) {
     case "file":

@@ -1,9 +1,6 @@
 /**
- * The Token Manager window's contract with the main process.
- *
- * The page asks for a token report while it is visible and draws it
- * (`model/tokenUsage.ts` has the report); the only other thing it can do is
- * close itself. See `docs/token-manager.md`.
+ * The Token Manager window's contract with the main process
+ * (`docs/token-manager.md`).
  */
 
 import {
@@ -26,9 +23,8 @@ const query = recordOf<TokenQuery>({
 	by: oneOf(...TOKEN_GROUPINGS),
 });
 
-/** What the Token Manager window asks of main. */
 export const TOKEN_MANAGER_CALLS = family("tokenManager", {
-	/** Who used how many tokens (`model/tokenUsage.ts`), after a reading. */
+	/** After a reading. */
 	tokens: call<(query: TokenQuery) => TokenReport>({
 		heard: takes(["query", query]),
 	}),
@@ -39,5 +35,4 @@ export const TOKEN_MANAGER_CALLS = family("tokenManager", {
 	close: call<() => void>({ heard: nothing }),
 });
 
-/** `window.devhubTokenManager`, as the preload builds it. */
 export type TokenManagerApi = Bridge<typeof TOKEN_MANAGER_CALLS>;

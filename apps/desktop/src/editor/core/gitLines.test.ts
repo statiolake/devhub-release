@@ -1,5 +1,3 @@
-/** `]c` `[c`, `do` and `:diffget` over a text git's index has another version of. */
-
 import { describe, expect, it } from "vitest";
 import { lineChanges, splitLines } from "../../model/lineDiff";
 import { vim } from "./vim.testKit";

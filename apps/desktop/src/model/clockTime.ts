@@ -1,13 +1,12 @@
-import type { FigureLanguage } from "./amounts.js";
+import { timeCount, twoDigits, type FigureLanguage } from "./amounts.js";
 import { HOUR_MS } from "./clock.js";
 
-/** How near a moment is still said by the clock alone, without its date. */
 const CLOCK_HORIZON_MS = 12 * HOUR_MS;
 
 /**
  * When something happened or will happen, as a line of text says it to the
  * person (*resuming at 16:50*, a report's 「16:50 に伝えた」): on the reader's
- * own clock, 24-hour — the time alone within twelve hours of now, the short
+ * own clock, 24-hour — the time alone within `CLOCK_HORIZON_MS` of now, the short
  * date and the time further off, `10/3 16:50`. Never UTC, never ISO: those
  * are for the journal.
  */
@@ -18,11 +17,6 @@ export function clockTime(epochMs: number, now: number): string {
 /** Whether a moment is near enough `now` that the time alone says which it is. */
 export function saidByClock(epochMs: number, now: number): boolean {
   return Math.abs(epochMs - now) <= CLOCK_HORIZON_MS;
-}
-
-/** `n` as a clock and a date write it: `05`. */
-export function twoDigits(n: number): string {
-  return String(n).padStart(2, "0");
 }
 
 /**
@@ -47,7 +41,6 @@ export function timeOfDay(
     : time;
 }
 
-/** The date alone, `10/3`. */
 export function shortDate(epochMs: number): string {
   const at = new Date(epochMs);
   return `${String(at.getMonth() + 1)}/${String(at.getDate())}`;
@@ -98,11 +91,12 @@ export function fileTime(at: Date): string {
   return at.toISOString().replace(/[:.]/gu, "-");
 }
 
-/** When a limit starts again: `18:00 にリセット`. */
-export const resetsWords = (at: string | number, now: number): string =>
-  `${clockTime(typeof at === "string" ? Date.parse(at) : at, now)} にリセット`;
+/** When a limit starts again, its time in words already: `18:00 にリセット`. */
+export const resetsAtWords = (time: string): string => `${time} にリセット`;
 
-/** Under a minute ago. */
+export const resetsWords = (at: string | number, now: number): string =>
+  resetsAtWords(clockTime(typeof at === "string" ? Date.parse(at) : at, now));
+
 export const JUST_NOW = "たった今";
 
 /**
@@ -113,23 +107,24 @@ export function agoWords(ms: number, language: FigureLanguage = "ja"): string {
   const minutes = Math.floor(Math.max(0, ms) / 60_000);
   const ja = language === "ja";
   if (minutes < 1) return ja ? JUST_NOW : "just now";
-  if (minutes < 60) return ja ? `${minutes} 分前` : `${minutes}m ago`;
+  const ago = (length: string): string =>
+    ja ? `${length}前` : `${length} ago`;
+  if (minutes < 60) return ago(timeCount(minutes, "minute", language));
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return ja ? `${hours} 時間前` : `${hours}h ago`;
+  if (hours < 24) return ago(timeCount(hours, "hour", language));
   const days = Math.floor(hours / 24);
   if (days === 1) return ja ? "昨日" : "yesterday";
-  if (days < 7) return ja ? `${days} 日前` : `${days}d ago`;
+  if (days < 7) return ago(timeCount(days, "day", language));
   const [length, unit, short] =
     days < 30
       ? ([7, "週間", "w"] as const)
       : days < 365
         ? ([30, "か月", "mo"] as const)
         : ([365, "年", "y"] as const);
-  const many = Math.floor(days / length);
-  return ja ? `${many} ${unit}前` : `${many}${short} ago`;
+  const many = String(Math.floor(days / length));
+  return ago(ja ? `${many} ${unit}` : `${many}${short}`);
 }
 
-/** The first of `times`; undefined when there is none. */
 export function earliest(times: readonly number[]): number | undefined {
   return times.length === 0 ? undefined : Math.min(...times);
 }

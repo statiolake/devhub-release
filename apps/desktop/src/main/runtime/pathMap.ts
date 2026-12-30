@@ -1,35 +1,8 @@
 /**
- * Which path on the machine is which path in the container, and back.
+ * Which path on the machine is which path in the container, and back
+ * (`docs/container-workspaces.md`, "Path mapping").
  *
- * A Workspace's files are on its machine, and a container attached to it sees
- * them through bind mounts (`docs/container-workspaces.md`, "Path mapping").
- * The Editor's buffers are machine paths; a language server in the container
- * names the container's paths. This is the table between the two, made from
- * `docker inspect`'s `Mounts` and nothing else, so it is pure: no realpath, no
- * Docker Desktop prefix stripped. The caller (the container toolchain)
- * canonicalises each bind's `Source` through the machine runtime before it
- * builds the map, because a Workspace's root is canonical and Docker's
- * `Source` is the spelling the container was created with.
- *
- * The one rule: **a path maps only if it maps back.** A machine path is taken
- * in through the bind with the longest `Source` that contains it; a container
- * path is taken out through the mount with the longest `Destination` that
- * contains it. A mapping counts only when the other direction gives the
- * original path again, and that one check refuses both ways a mount can hide
- * another:
- *
- * - a machine file under an outer bind whose place in the container is covered
- *   by a deeper mount (`node_modules` as a volume): the container does not see
- *   the machine's file there;
- * - a container path inside a volume, a tmpfs, or anything that is not a bind:
- *   it is not on the machine at all.
- *
- * A path that maps nowhere is `undefined`, never a guess. The caller says so
- * (a container file, `container-workspaces.md`), it does not fall back to the
- * same string on the other side.
- *
- * Without a container the map is the identity (`IDENTITY_PATH_MAP`): the
- * machine is the toolchain, and every path is its own.
+ * The one rule: **a path maps only if it maps back.**
  */
 
 import type { ContainerMount } from "./dockerJson.js";
@@ -37,28 +10,21 @@ import { pathBelow } from "../../model/pathWithin.js";
 import { joinPath, tidyPath, isAbsolutePath } from "../../model/pathNames.js";
 
 /**
- * The table between a Workspace's machine and its toolchain.
- *
  * Both methods take an absolute path and answer an absolute path, or
- * `undefined` when the path is not on the other side (above).
+ * `undefined` when the path is not on the other side.
  */
 export interface PathMap {
 	/** The mounts it was made from; `undefined` for the identity. */
 	readonly mounts: readonly ContainerMount[] | undefined;
 	/** Those of them that are a folder of the machine; `undefined` for the identity. */
 	readonly binds: readonly ContainerMount[] | undefined;
-	/** A machine path as the toolchain names it. */
 	toToolchain(machinePath: string): string | undefined;
-	/** A toolchain path as the machine names it. */
 	toMachine(toolchainPath: string): string | undefined;
 }
 
 /**
- * The machine as its own toolchain: every absolute path is itself.
- *
- * A relative path is still refused, as it is by a container's map, so that a
- * caller tested without a container cannot come to rely on one being let
- * through.
+ * A relative path is refused, as by a container's map, so that a caller tested
+ * without a container cannot come to rely on one being let through.
  */
 export const IDENTITY_PATH_MAP: PathMap = Object.freeze({
 	mounts: undefined,
@@ -67,26 +33,22 @@ export const IDENTITY_PATH_MAP: PathMap = Object.freeze({
 	toMachine: (path: string) => normalised(path),
 });
 
-/** An absolute path without `.`, `..`, doubled or trailing slashes; else `undefined`. */
 function normalised(path: string): string | undefined {
 	if (!isAbsolutePath(path)) return undefined;
 	return tidyPath(path);
 }
 
-/** Only a bind is a folder of the machine: a volume is the engine's own. */
-const isBind = (mount: ContainerMount): boolean => mount.type === "bind";
+export const isBind = (mount: ContainerMount): boolean => mount.type === "bind";
 
 function joined(base: string, rest: string): string {
 	return rest === "" ? base : joinPath(base, rest);
 }
 
-/** The mount a path is on, and the rest of the path below it. */
 interface MountHolding {
 	readonly mount: ContainerMount;
 	readonly rest: string;
 }
 
-/** The mount whose `pick`ed side holds `path` most deeply, and the rest of the path. */
 function deepest(
 	mounts: readonly ContainerMount[],
 	path: string,
@@ -96,8 +58,8 @@ function deepest(
 	for (const mount of mounts) {
 		const rest = pathBelow(path, pick(mount));
 		if (rest === undefined) continue;
-		// Strictly longer: of two mounts with the same side, the first one in
-		// `docker inspect`'s order wins, so the answer does not depend on luck.
+		// Strictly longer: of two mounts with the same side, the first in `docker
+		// inspect`'s order wins.
 		if (best === undefined || pick(mount).length > pick(best.mount).length) {
 			best = { mount, rest };
 		}
@@ -106,9 +68,7 @@ function deepest(
 }
 
 class MountPathMap implements PathMap {
-	/** Every mount, by destination, for what the container sees. */
 	readonly mounts: readonly ContainerMount[];
-	/** The binds alone, for what the machine has. */
 	readonly binds: readonly ContainerMount[];
 
 	constructor(mounts: readonly ContainerMount[]) {
@@ -128,14 +88,10 @@ class MountPathMap implements PathMap {
 	toMachine(toolchainPath: string): string | undefined {
 		const path = normalised(toolchainPath);
 		if (path === undefined) return undefined;
-		// Out through the deepest mount is already the round trip's other half:
-		// the bind it went through holds the answer, so the answer maps in. A
-		// machine directory bound at two destinations maps out from both, and
-		// in through the first (`deepest`).
+		// The bind it went out through holds the answer, so the answer maps in.
 		return this.outOf(path);
 	}
 
-	/** Through the deepest mount by destination, refusing a non-bind. */
 	private outOf(path: string): string | undefined {
 		const found = deepest(this.mounts, path, (mount) => mount.destination);
 		if (found === undefined || !isBind(found.mount)) return undefined;
@@ -144,10 +100,8 @@ class MountPathMap implements PathMap {
 }
 
 /**
- * The map a container's mounts make.
- *
- * Every `Source` and `Destination` must be absolute; a mount that is not is
- * refused here, by name, rather than read as a prefix of nothing.
+ * A mount whose `Source` or `Destination` is not absolute is refused by name,
+ * rather than read as a prefix of nothing.
  */
 export function pathMapFromMounts(mounts: readonly ContainerMount[]): PathMap {
 	const clean = mounts.map((mount) => {

@@ -1,8 +1,6 @@
 /**
- * The space between Japanese and what stands in it, a value or a word in
- * Latin letters (`docs/ui-glossary.md`): one half-width space between the
- * two, none between Japanese and Japanese, none beside Japanese punctuation
- * or a bracket.
+ * The space between Japanese and what stands in it, a value or a word in Latin
+ * letters (`docs/ui-glossary.md`).
  */
 
 import { JAPANESE, WIDE_PUNCTUATION } from "./japaneseText.js";
@@ -17,9 +15,8 @@ const PUNCTUATION = new RegExp(
 );
 
 /**
- * The pieces of a Japanese sentence put together, each edge spaced by what
- * stands on its two sides, whatever space a piece brought. A piece that is
- * empty is not there.
+ * The pieces of a Japanese sentence put together, whatever space each brought.
+ * An empty piece is not there.
  */
 export function joined(...pieces: readonly string[]): string {
   return pieces

@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The terminal's preedit, where it is drawn and where the textarea is: a
- * Japanese IME's auto-commit starts the next preedit before the program has
- * echoed the commit, and that preedit goes after the committed text.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   advance,
@@ -92,13 +86,13 @@ describe("the preedit after an IME's auto-commit", () => {
     h.preedit.cursorSeen(cursor(4, 3));
     // 変換 left unconfirmed, the next key: the IME commits 日本語 and the
     // next composition starts in the same tick.
-    h.preedit.event({ type: "compositionstart" });
-    h.preedit.event({ type: "compositionupdate", data: "にほんご" });
-    h.preedit.event({ type: "compositionupdate", data: "日本語" });
+    h.preedit.event({ kind: "compositionstart" });
+    h.preedit.event({ kind: "compositionupdate", data: "にほんご" });
+    h.preedit.event({ kind: "compositionupdate", data: "日本語" });
     expect(h.at()).toEqual(h.px(4, 3));
-    h.preedit.event({ type: "compositionend", data: "日本語" });
-    h.preedit.event({ type: "compositionstart" });
-    h.preedit.event({ type: "compositionupdate", data: "を" });
+    h.preedit.event({ kind: "compositionend", data: "日本語" });
+    h.preedit.event({ kind: "compositionstart" });
+    h.preedit.event({ kind: "compositionupdate", data: "を" });
     expect(h.sent).toEqual(["日本語"]);
     // Six cells on: where the program will put the cursor.
     expect(h.at()).toEqual(h.px(10, 3));
@@ -122,10 +116,10 @@ describe("the preedit after an IME's auto-commit", () => {
     const h = harness();
     h.preedit.cursorSeen(cursor(4, 3));
     h.take(false);
-    h.preedit.event({ type: "compositionstart" });
-    h.preedit.event({ type: "compositionend", data: "日本語" });
-    h.preedit.event({ type: "compositionstart" });
-    h.preedit.event({ type: "compositionupdate", data: "を" });
+    h.preedit.event({ kind: "compositionstart" });
+    h.preedit.event({ kind: "compositionend", data: "日本語" });
+    h.preedit.event({ kind: "compositionstart" });
+    h.preedit.event({ kind: "compositionupdate", data: "を" });
     expect(h.sent).toEqual([]);
     expect(h.preedit.anchor.pending).toEqual([]);
     expect(h.at()).toEqual(h.px(4, 3));
@@ -135,12 +129,12 @@ describe("the preedit after an IME's auto-commit", () => {
     const h = harness();
     h.preedit.cursorSeen(cursor(0, 0));
     for (const word of ["今日は", "いい", "天気"]) {
-      h.preedit.event({ type: "compositionstart" });
-      h.preedit.event({ type: "compositionupdate", data: word });
-      h.preedit.event({ type: "compositionend", data: word });
+      h.preedit.event({ kind: "compositionstart" });
+      h.preedit.event({ kind: "compositionupdate", data: word });
+      h.preedit.event({ kind: "compositionend", data: word });
     }
-    h.preedit.event({ type: "compositionstart" });
-    h.preedit.event({ type: "compositionupdate", data: "だ" });
+    h.preedit.event({ kind: "compositionstart" });
+    h.preedit.event({ kind: "compositionupdate", data: "だ" });
     expect(h.at()).toEqual(h.px(14, 0));
     // The first echo: the rest are still after it, never before.
     h.preedit.cursorSeen(cursor(6, 0));
@@ -153,10 +147,10 @@ describe("the preedit after an IME's auto-commit", () => {
   it("takes the program's cursor when it went elsewhere", () => {
     const h = harness();
     h.preedit.cursorSeen(cursor(4, 3));
-    h.preedit.event({ type: "compositionstart" });
-    h.preedit.event({ type: "compositionend", data: "日本" });
-    h.preedit.event({ type: "compositionstart" });
-    h.preedit.event({ type: "compositionupdate", data: "語" });
+    h.preedit.event({ kind: "compositionstart" });
+    h.preedit.event({ kind: "compositionend", data: "日本" });
+    h.preedit.event({ kind: "compositionstart" });
+    h.preedit.event({ kind: "compositionupdate", data: "語" });
     expect(h.at()).toEqual(h.px(8, 3));
     // A TUI that wraps its input box itself put it on the next line.
     h.preedit.cursorSeen(cursor(2, 4));
@@ -166,8 +160,8 @@ describe("the preedit after an IME's auto-commit", () => {
   it("drops a prediction no echo confirmed", () => {
     const h = harness();
     h.preedit.cursorSeen(cursor(4, 3));
-    h.preedit.event({ type: "compositionstart" });
-    h.preedit.event({ type: "compositionend", data: "日本" });
+    h.preedit.event({ kind: "compositionstart" });
+    h.preedit.event({ kind: "compositionend", data: "日本" });
     expect(h.textarea()).toEqual(h.px(8, 3));
     h.wait(PREDICTION_TTL_MS);
     expect(h.textarea()).toEqual(h.px(4, 3));
@@ -176,8 +170,8 @@ describe("the preedit after an IME's auto-commit", () => {
   it("drops the prediction when a key goes to the program", () => {
     const h = harness();
     h.preedit.cursorSeen(cursor(4, 3));
-    h.preedit.event({ type: "compositionstart" });
-    h.preedit.event({ type: "compositionend", data: "日本" });
+    h.preedit.event({ kind: "compositionstart" });
+    h.preedit.event({ kind: "compositionend", data: "日本" });
     h.preedit.keySent();
     h.preedit.cursorSeen(cursor(4, 3));
     expect(h.textarea()).toEqual(h.px(4, 3));
@@ -189,21 +183,21 @@ describe("a single composition", () => {
     const h = harness();
     h.preedit.cursorSeen(cursor(4, 3));
     expect(h.textarea()).toEqual(h.px(4, 3));
-    h.preedit.event({ type: "compositionstart" });
-    h.preedit.event({ type: "compositionupdate", data: "かんじ" });
+    h.preedit.event({ kind: "compositionstart" });
+    h.preedit.event({ kind: "compositionupdate", data: "かんじ" });
     expect(h.canvas.hidden).toBe(false);
     expect(h.at()).toEqual(h.px(4, 3));
     expect(h.textarea()).toEqual(h.px(4, 3));
     // Backspace in the IME: the preedit shrinks, the candidates follow.
-    h.preedit.event({ type: "compositionupdate", data: "かん" });
+    h.preedit.event({ kind: "compositionupdate", data: "かん" });
     expect(h.textarea()).toEqual(h.px(4, 3));
     // A program that redraws moves it while composing.
     h.preedit.cursorSeen(cursor(5, 3));
     expect(h.at()).toEqual(h.px(5, 3));
     expect(h.textarea()).toEqual(h.px(5, 3));
     // Cancelled: nothing sent, nothing predicted.
-    h.preedit.event({ type: "compositionupdate", data: "" });
-    h.preedit.event({ type: "compositionend", data: "" });
+    h.preedit.event({ kind: "compositionupdate", data: "" });
+    h.preedit.event({ kind: "compositionend", data: "" });
     expect(h.sent).toEqual([]);
     expect(h.canvas.hidden).toBe(true);
     expect(h.textarea()).toEqual(h.px(5, 3));
@@ -212,17 +206,17 @@ describe("a single composition", () => {
   it("sends a macOS commit once, its input events interleaved", () => {
     const h = harness();
     h.preedit.cursorSeen(cursor(0, 0));
-    h.preedit.event({ type: "compositionstart" });
+    h.preedit.event({ kind: "compositionstart" });
     h.preedit.event({
-      type: "input",
+      kind: "input",
       inputType: "insertCompositionText",
       data: "あ",
       isComposing: true,
     });
-    h.preedit.event({ type: "compositionupdate", data: "あ" });
-    h.preedit.event({ type: "compositionend", data: "あ" });
+    h.preedit.event({ kind: "compositionupdate", data: "あ" });
+    h.preedit.event({ kind: "compositionend", data: "あ" });
     h.preedit.event({
-      type: "input",
+      kind: "input",
       inputType: "insertFromComposition",
       data: "あ",
       isComposing: false,
@@ -261,24 +255,24 @@ describe("the textarea the IME's candidates open at", () => {
   function compose(h: ReturnType<typeof harness>, data: string) {
     h.input.value = data;
     h.input.setSelectionRange(data.length, data.length);
-    h.preedit.event({ type: "compositionupdate", data });
+    h.preedit.event({ kind: "compositionupdate", data });
   }
 
   it("is on the predicted anchor at every step of an auto-commit, before any frame", () => {
     const h = harness();
     h.preedit.cursorSeen(cursor(4, 3));
-    h.preedit.event({ type: "compositionstart" });
+    h.preedit.event({ kind: "compositionstart" });
     compose(h, "にほんご");
     compose(h, "日本語");
     // The next key: compositionend, compositionstart, compositionupdate in
     // one task, nothing painted in between.
-    h.preedit.event({ type: "compositionend", data: "日本語" });
+    h.preedit.event({ kind: "compositionend", data: "日本語" });
     expect(h.textarea()).toEqual(h.px(10, 3));
     // Emptied: its caret at offset 0, on the anchor.
     expect(h.input.value).toBe("");
     expect(h.input.selectionStart).toBe(0);
     expect(h.input.style.letterSpacing).toBe("0px");
-    h.preedit.event({ type: "compositionstart" });
+    h.preedit.event({ kind: "compositionstart" });
     expect(h.textarea()).toEqual(h.px(10, 3));
     compose(h, "を");
     expect(h.textarea()).toEqual(h.px(10, 3));
@@ -288,7 +282,7 @@ describe("the textarea the IME's candidates open at", () => {
   it("lays each character, and the caret, on the preedit's cells", () => {
     const h = harness();
     h.preedit.cursorSeen(cursor(4, 3));
-    h.preedit.event({ type: "compositionstart" });
+    h.preedit.event({ kind: "compositionstart" });
     compose(h, "今日はいい天気");
     // Each character at its cell: a clause's rect is the clause drawn.
     [0, 1, 2, 3, 4, 5, 6].forEach((k) => {

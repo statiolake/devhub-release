@@ -1,37 +1,10 @@
 /**
- * Search on the Workspace's machine: the
- * Editor's file list and grep, one `EditorSearch` per Editor page.
- *
- * Each search is `rg` through `Runtime.spawnStream`, run in the Workspace's
- * folder, with the `rg` DevHub carries — `Runtime.rgProgram()`: the one
- * inside the app for a local Workspace, the one delivered to the host
- * (`~/.devhub-server/rg/<version>`) for an SSH Workspace. Never the PATH's or
- * the host's own, as for tmux and bash (`docs/bundled-binaries.md`). The argv
- * is built here, word by word, and never joined into a shell string; the
- * user's pattern and glob are one word each. No `rg` (a build without one, a
- * host it cannot be installed on) is an `error` event with the reason.
- *
- * - **Files**: `rg --files --hidden --no-ignore-vcs -g '!{.git,...}'`: a file
- *   is opened by its name, a git-ignored one too (`.env`).
- * - **Grep**: `rg --vimgrep --hidden --smart-case -g '!{.git,...}'`, the
- *   pattern after `-e` and an optional `-g glob`. What `.gitignore` and its
- *   like leave out is left out, as `rg` and VS Code do, unless the request
- *   says otherwise (`ignored`). The matches come as `rg`'s threads find them,
- *   the first at once: sorted here (`--sort`) they would be read by one
- *   thread. The page orders what it shows. The folder is named
- *   (`.`) so that `rg` never reads the stdin DevHub holds open for the
- *   stream, and its `./` is taken off the paths.
- *
- * The results are streamed to the page in batches (`EditorSearchEventWire`),
- * paths relative to the folder. Each request is a search of its own, until
- * the page cancels it: nothing is said for a cancelled one.
- * Results are capped (`MAX_FILES`, `MAX_MATCHES`): at the cap `rg` is
- * stopped and `done` says `capped`: there are more, and those sent are the
- * ones found first. `rg` exit 1 is "nothing found"; exit 2 with results is a
- * `warning` (an unreadable folder), without any an `error` (a bad pattern).
+ * The Editor's file list and grep (`docs/editor.md` "Finding files and text"),
+ * with the `rg` DevHub carries and never the machine's own
+ * (`docs/bundled-binaries.md`), streamed to the page in batches.
  */
 
-import { programEnded } from "../../model/endedWords.js";
+import { programEnded, succeeded } from "../../model/endedWords.js";
 import { programSaid } from "../../model/programSaid.js";
 import { StringDecoder } from "node:string_decoder";
 import type {
@@ -43,20 +16,23 @@ import type { Runtime } from "../runtime/runtime.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { failureReason } from "../failureReason.js";
 
-/** The most files one listing sends. */
 export const MAX_FILES = 100_000;
-/** The most matches one grep sends. */
 export const MAX_MATCHES = 5_000;
-/** The most results in one batch. */
 const BATCH = 1_000;
 /** Longer lines are cut by `rg`, so one match is never a megabyte. */
 const MAX_COLUMNS = "1000";
 
-/** What a search never goes into (they are not ignored by `.gitignore` everywhere). */
+/** They are not in every `.gitignore`. */
 const SKIPPED = "!{.git,node_modules,target,.mypy_cache,__pycache__}";
 
 const VIMGREP = /^(.*?):(\d+):(\d+):(.*)$/su;
 
+/**
+ * Each word is one of `rg`'s: the person's pattern and glob never reach a
+ * shell. The matches are not sorted (`--sort`): `rg` would read with one
+ * thread. A grep names the folder (`.`), or `rg` would read the stdin DevHub
+ * holds open for the stream.
+ */
 export function searchArgv(
 	rg: string,
 	request: EditorSearchRequestWire,
@@ -87,13 +63,11 @@ interface Job {
 }
 
 export class EditorSearch {
-	/** Those under way, by id. */
 	private readonly jobs = new Map<number, Job>();
 	private closed = false;
 
 	constructor(
 		private readonly runtime: Runtime,
-		/** The Workspace's folder on the machine. */
 		private readonly root: string,
 		private readonly send: (event: EditorSearchEventWire) => void,
 	) {}
@@ -158,6 +132,8 @@ export class EditorSearch {
 		let paths: string[] = [];
 		let matches: EditorGrepMatchWire[] = [];
 		let unparsed: string | undefined;
+		/** Nothing more is read: the cap, or a line it cannot read. */
+		const enough = () => capped || unparsed !== undefined;
 
 		const flush = (): void => {
 			if (paths.length > 0) this.say(job, { id, kind: "files", paths: paths });
@@ -167,7 +143,7 @@ export class EditorSearch {
 			matches = [];
 		};
 		const take = (line: string): void => {
-			if (line === "" || capped || unparsed !== undefined) return;
+			if (line === "" || enough()) return;
 			if (grep) {
 				const m = VIMGREP.exec(line);
 				if (m === null) {
@@ -194,19 +170,19 @@ export class EditorSearch {
 				rest = lines.pop() ?? "";
 				for (const line of lines) take(line);
 				flush();
-				if (capped || unparsed !== undefined) {
+				if (enough()) {
 					stream.kill();
 					break;
 				}
 			}
-			if (!capped && unparsed === undefined) {
+			if (!enough()) {
 				take(rest + decoder.end());
 				flush();
 			}
 		} finally {
 			// The reader stopped early (the cap, a line it cannot read) or the
 			// stream is over: either way the process is not left running.
-			if (capped || unparsed !== undefined) stream.kill();
+			if (enough()) stream.kill();
 		}
 		const end = await stream.ended;
 		if (job.cancel.isCancelled) return;
@@ -230,7 +206,8 @@ export class EditorSearch {
 				kind: "error",
 				message: `検索が途中で止められました（${end.signal}${said === "" ? "" : `: ${said}`}）。もう一度検索してください`,
 			});
-		} else if (end.code === 0 || end.code === 1) {
+		} else if (succeeded(end) || end.code === 1) {
+			// 1: nothing found.
 			this.say(job, { id, kind: "done", count, capped: false });
 		} else if (count > 0) {
 			this.say(job, {

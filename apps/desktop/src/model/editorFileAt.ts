@@ -1,4 +1,4 @@
-import type { SourceLocation } from "./configError.js";
+import type { SourceLocation } from "./amounts.js";
 
 /**
  * A place in a file: the caret at a 1-based line and column, and with an
@@ -9,7 +9,6 @@ export interface FilePlace extends SourceLocation {
   readonly end?: SourceLocation;
 }
 
-/** The lines `from` to `to`, whole. */
 export const linesSelected = (from: number, to: number): FilePlace => ({
   line: from,
   column: 1,
@@ -17,8 +16,8 @@ export const linesSelected = (from: number, to: number): FilePlace => ({
 });
 
 /**
- * A file, by its absolute path on the Workspace's machine, and where in it;
- * without a `column`, the line's first.
+ * `path` is absolute, on the Workspace's machine. Without a `column`, the
+ * line's first.
  */
 export interface EditorFileAt extends Partial<FilePlace> {
   readonly path: string;

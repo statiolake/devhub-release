@@ -1,12 +1,10 @@
-/**
- * The pages' notices and the window's document (`pageNotices.ts`): the name
- * a page has in its notice, where 「そのページを表示」 leads, and whose calls
- * are heard. What a declared notice becomes is `pageNoticeRelay.test.ts`'s.
- */
+/** What a declared notice becomes is `pageNoticeRelay.test.ts`'s. */
 
+import { paneHolding } from "../../model/layoutShape.js";
+import { pageOfAgent } from "../../model/workspacePages.js";
 import { hushed } from "../../model/console.testKit.js";
 import { aPageNoticeSaidWire } from "../../ipc/pageNotices.testKit.js";
-import { aPageId } from "../../model/ids.testKit.js";
+import { anAgentId } from "../../model/ids.testKit.js";
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { NOTICE_CALLS } from "../../ipc/notices.js";
@@ -15,9 +13,7 @@ import {
 	type PageNoticeSaidWire,
 } from "../../ipc/pageNotices.js";
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
-import { agentId, type WorkspaceId } from "../../model/ids.js";
-import { pageKey } from "../../model/pageKinds.js";
-import type { WorkspaceLayout } from "../../model/layoutShape.js";
+import { type WorkspaceId, type PageId } from "../../model/ids.js";
 import {
 	localWorkspace,
 	scratchModel,
@@ -41,22 +37,15 @@ vi.mock("./shellWindow.js", () => ({ shellDocument: () => contents }));
 
 const { answerNoticeCalls, PageNotices } = await import("./pageNotices.js");
 
-const AGENT = agentId("3f2a9c1e-7b4d-4e2a-9c1e-7b4d4e2a9c1e");
+const AGENT = anAgentId("3f2a9c1e-7b4d-4e2a-9c1e-7b4d4e2a9c1e");
 function world(notices = quietNotices()) {
 	contents = new Contents();
 	const model = scratchModel();
 	const workspace = localWorkspace("/home/user/app");
 	model.addWorkspace(workspace);
 	addRunningAgent(model, workspace.id, AGENT, claude);
-	const layout: WorkspaceLayout = {
-		active: 0,
-		tabs: [
-			{
-				root: { kind: "pane", id: aPageId("p1"), of: "agent", page: AGENT },
-				focused: aPageId("p1"),
-			},
-		],
-	};
+	const shown = pageOfAgent(model.pages(workspace.id), AGENT)!;
+	const pane = paneHolding(model.layout(workspace.id), shown.id)!;
 	const focused: string[] = [];
 	const dispatched: unknown[] = [];
 	const pages = new PageNotices({
@@ -66,7 +55,7 @@ function world(notices = quietNotices()) {
 		inView: () => false,
 		layout: () =>
 			fakeOf<ReturnType<PageNoticesPorts["layout"]>>("TreeLayout", {
-				current: () => layout,
+				pages: (workspaceId) => model.pages(workspaceId),
 				focus: async (_workspace: string, pane: string) => {
 					focused.push(pane);
 				},
@@ -81,21 +70,30 @@ function world(notices = quietNotices()) {
 		said: readonly PageNoticeSaidWire[],
 		from: unknown = contents,
 	) => heard.tell(from, PAGE_NOTICE_CALLS.tellPageNotices, said);
-	return { pages, workspace, notices, focused, dispatched, heard, tell };
+	return {
+		said: said(workspace.id, shown.id),
+		pane,
+		pages,
+		notices,
+		focused,
+		dispatched,
+		heard,
+		tell,
+	};
 }
 
-/** An Agent's notice, as its page in `workspaceId` says it. */
-const said = (workspaceId: WorkspaceId): PageNoticeSaidWire =>
+/** Said by its page in `workspaceId`. */
+const said = (workspaceId: WorkspaceId, pageId: PageId): PageNoticeSaidWire =>
 	aPageNoticeSaidWire({
-		page: pageKey(workspaceId, "agent", AGENT),
-		about: { kind: "page", workspaceId, of: "agent", page: AGENT },
+		page: `page:${pageId}`,
+		about: { kind: "page", workspaceId, pageId },
 		level: "info",
 	});
 
 describe("a page's notice", () => {
 	it("names an Agent by its name and its Workspace, and shows it where it stands", async () => {
-		const { workspace, notices, focused, tell } = world();
-		tell([said(workspace.id)]);
+		const { said: one, pane, notices, focused, tell } = world();
+		tell([one]);
 		const [toast] = notices.board.toasts();
 		expect(JSON.stringify(toast)).toContain("（app）");
 		notices.board.act(
@@ -103,21 +101,21 @@ describe("a page's notice", () => {
 			toast!.actions!.findIndex((one) => one.label === SHOW_PAGE_LABEL),
 		);
 		await vi.waitFor(() => {
-			expect(focused).toEqual(["p1"]);
+			expect(focused).toEqual([pane.id]);
 		});
 	});
 
 	it("goes with its document", () => {
-		const { workspace, notices, tell } = world();
-		tell([said(workspace.id)]);
+		const { said: one, notices, tell } = world();
+		tell([one]);
 		contents.emit("destroyed");
 		expect(notices.board.toasts()).toEqual([]);
 	});
 
 	it("is heard from the window's document alone", () => {
 		hushed("warn");
-		const { workspace, notices, tell } = world();
-		tell([said(workspace.id)], new Contents());
+		const { said: one, notices, tell } = world();
+		tell([one], new Contents());
 		expect(notices.board.toasts()).toEqual([]);
 	});
 });
@@ -142,7 +140,6 @@ describe("a DevHub page reloaded because its renderer died or hung", () => {
 		pages.reloaded("sidebar", "its renderer went (crashed, 11); reloaded");
 		pages.reloaded("sidebar", "its renderer went (crashed, 11); reloaded");
 		pages.reloaded("agents", "it did not respond for 30s; reloaded");
-		// A result, one line; which page and why are journaled.
 		expect(published.map((one) => one.level)).toEqual(["info", "info"]);
 		expect(published.map((one) => one.technical)).toEqual([
 			"sidebar: its renderer went (crashed, 11); reloaded",

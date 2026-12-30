@@ -1,17 +1,9 @@
-/**
- * One page's view of one PTY (`ptyView.ts`), on the real engine and a
- * stream faked in memory: what the page is shown comes from the snapshot
- * and the output after it; its keys, bytes and size go back on the stream;
- * a resync or a new size starts again from a fresh snapshot; the PTY's end
- * ends the view.
- */
+/** A view on the real engine and a stream faked in memory. */
 
 import type { Clock } from "../../model/clock.js";
 import type { GridSize } from "../../model/geometry.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
-import { aPageId } from "../../model/ids.testKit.js";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { aPtyId } from "../../model/ids.testKit.js";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
 	INPUT_UNREACHED,
@@ -30,31 +22,36 @@ import {
 	PANE_STATE_FIELDS,
 	restoreSequence,
 } from "../pty/tmux/restore.js";
-import { LibGhosttyVt } from "./vt/libghosttyVt.js";
-
-const WASM = fileURLToPath(
-	new URL("../../../vendor/libghostty-vt/ghostty-vt.wasm", import.meta.url),
-);
+import type { LibGhosttyVt } from "./vt/libghosttyVt.js";
+import { vendoredEngine } from "./vt/libghosttyVt.testKit.js";
+import { aPtySnapshot } from "../pty/ptyServer.testKit.js";
 
 let vt: LibGhosttyVt;
 beforeAll(async () => {
-	vt = await LibGhosttyVt.load(readFileSync(WASM));
+	vt = await vendoredEngine();
 });
 
 const enc = (text: string) => new TextEncoder().encode(text);
+const PTY = aPtyId("agent-1");
+/** `count` lines, numbered from 0. */
+const numbered = (count: number) =>
+	Array.from({ length: count }, (_, n) => `line ${String(n)}`);
+/** The pointer on the first cell, no key held. */
+const AT = { x: 0, y: 0, shift: false, alt: false, ctrl: false };
 
-/** One PTY's stream, in memory: what was watched, typed and sized. */
 class FakeStream implements PtyStream {
 	readonly watches: ((event: PtyEvent) => void)[] = [];
 	readonly typed: PtyInput[] = [];
 	readonly sized: GridSize[] = [];
 	screen = "";
 	size: GridSize = { cols: 20, rows: 4 };
-	/** The screen is given as tmux's is (`restoreSequence`), a line for each row; else as it stands. */
+	/**
+	 * The screen is given as tmux's is (`restoreSequence`), a line for each row;
+	 * else as it stands.
+	 */
 	wraps = false;
-	/** A full-screen program has the screen. */
 	alternate = false;
-	/** Its program has ended, with this status. */
+	/** Its program has ended, with this. */
 	status: number | undefined;
 
 	watch(
@@ -85,16 +82,15 @@ class FakeStream implements PtyStream {
 			fields[PANE_STATE.modes + 2] = "1";
 		}
 		return Promise.resolve({
-			snapshot: {
+			snapshot: aPtySnapshot({
 				...this.size,
 				vt: enc(
 					this.wraps ? restoreSequence(lines, fields) : lines.join("\r\n"),
 				),
-				facts: { title: "", command: "zsh", cwd: "/w/api" },
 				alternate: this.alternate,
 				history: Math.max(0, lines.length - rows),
 				historyLimit: this.historyLimit,
-			},
+			}),
 			dispose: () => undefined,
 		});
 	}
@@ -102,7 +98,6 @@ class FakeStream implements PtyStream {
 		return { dispose: () => undefined };
 	}
 	historyLimit = 2000;
-	/** Why nothing typed arrives, while it does not. */
 	refuses: Error | undefined;
 	input(_id: string, input: PtyInput): Promise<void> {
 		if (this.refuses !== undefined) return Promise.reject(this.refuses);
@@ -118,20 +113,30 @@ class FakeStream implements PtyStream {
 	emit(event: PtyEvent): void {
 		this.watches.at(-1)?.(event);
 	}
+	wrote(text: string): void {
+		this.emit({ kind: "output", id: PTY, bytes: enc(text) });
+	}
+	resync(): void {
+		this.emit({ kind: "resync", id: PTY });
+	}
 }
 
-/** A clock whose timers the test runs: a frame is drawn when the test says. */
+/** Its timers run when the test says. */
 class Frames implements Clock {
-	private due: (() => void)[] = [];
+	private due: { readonly ms: number; readonly run: () => void }[] = [];
 	now = (): number => Date.now();
-	after = (_ms: number, run: () => void): (() => void) => {
-		this.due.push(run);
+	after = (ms: number, run: () => void): (() => void) => {
+		const timer = { ms, run };
+		this.due.push(timer);
 		return () => {
-			this.due = this.due.filter((one) => one !== run);
+			this.due = this.due.filter((one) => one !== timer);
 		};
 	};
-	run(): void {
-		for (const fn of this.due.splice(0)) fn();
+	/** Those set for `within` ms at most. */
+	run(within = Number.POSITIVE_INFINITY): void {
+		const now = this.due.filter((one) => one.ms <= within);
+		this.due = this.due.filter((one) => one.ms > within);
+		for (const { run } of now) run();
 	}
 }
 
@@ -141,7 +146,7 @@ function view(stream = new FakeStream()) {
 	const frames = new Frames();
 	const v = new PtyView({
 		stream,
-		id: aPageId("agent-1"),
+		id: PTY,
 		vt,
 		cols: stream.size.cols,
 		rows: stream.size.rows,
@@ -156,7 +161,11 @@ function view(stream = new FakeStream()) {
 				? message.frame.dirty.map((row) => row.cells.join("").trimEnd())
 				: [],
 		);
-	return { v, stream, posted, ended, frames, shown };
+	/** The page has drawn every frame it was sent. */
+	const drawn = () => {
+		v.receive({ kind: "ack", seq: Number.MAX_SAFE_INTEGER });
+	};
+	return { v, stream, posted, ended, frames, shown, drawn };
 }
 
 describe("a PTY's view in the pty host", () => {
@@ -168,13 +177,26 @@ describe("a PTY's view in the pty host", () => {
 		frames.run();
 		expect(posted[0]).toMatchObject({ kind: "layout", cols: 20, rows: 4 });
 		expect(shown()).toContain("before");
-		stream.emit({
-			kind: "output",
-			id: aPageId("agent-1"),
-			bytes: enc("\r\nafter"),
-		});
+		stream.wrote("\r\nafter");
 		frames.run();
 		expect(shown()).toContain("after");
+	});
+
+	it("sends a page that draws nothing a few frames, and the rest in one once it has", async () => {
+		const { stream, posted, frames, shown, drawn } = view();
+		await nextMoment();
+		const sent = () => posted.filter((message) => message.kind === "pane");
+		for (let n = 0; n < 20; n += 1) {
+			stream.wrote(`\r\nline ${String(n)}`);
+			frames.run(100);
+		}
+		const waiting = sent().length;
+		expect(waiting).toBeLessThan(10);
+		expect(shown()).not.toContain("line 19");
+		drawn();
+		frames.run(100);
+		expect(sent()).toHaveLength(waiting + 1);
+		expect(shown()).toContain("line 19");
 	});
 
 	it("sends the page's keys, text and pastes on the stream, by what they are", async () => {
@@ -182,7 +204,7 @@ describe("a PTY's view in the pty host", () => {
 		await nextMoment();
 		v.receive({ kind: "keys", keys: ["<CR>", "<C-c>", "a"] });
 		v.receive({ kind: "paste", text: "two\nlines" });
-		// Text no key carried (an IME's commit) is written as it reads.
+		// An IME's commit.
 		v.receive({ kind: "text", text: "日本" });
 		expect(stream.typed).toEqual([
 			{
@@ -210,7 +232,6 @@ describe("a PTY's view in the pty host", () => {
 		]);
 		stream.refuses = undefined;
 		await press();
-		// One worded for the person is said in its words.
 		stream.refuses = new Refusal("a NUL", "NUL は貼り付けられません。");
 		v.receive({ kind: "paste", text: "\0" });
 		await nextMoment();
@@ -235,10 +256,7 @@ describe("a PTY's view in the pty host", () => {
 	it("keeps as much history as its PTY does", async () => {
 		const stream = new FakeStream();
 		stream.historyLimit = 3000;
-		stream.screen = Array.from(
-			{ length: 2500 },
-			(_, i) => `line ${String(i)}`,
-		).join("\r\n");
+		stream.screen = numbered(2500).join("\r\n");
 		const { v, frames, shown } = view(stream);
 		await nextMoment();
 		frames.run();
@@ -250,22 +268,22 @@ describe("a PTY's view in the pty host", () => {
 		const stream = new FakeStream();
 		stream.wraps = true;
 		stream.historyLimit = 100;
-		const lines = Array.from({ length: 2500 }, (_, i) => `line ${String(i)}`);
+		const lines = numbered(2500);
 		stream.screen = lines.join("\r\n");
-		const { v, frames, shown } = view(stream);
+		const { v, frames, shown, drawn } = view(stream);
 		await nextMoment();
 		frames.run();
 		v.receive({ kind: "wheel", lines: -50 });
 		/** The first row of the picture drawn last. */
 		const top = () => {
 			frames.run();
-			v.receive({ kind: "ack", seq: Number.MAX_SAFE_INTEGER });
+			drawn();
 			return shown().at(-4);
 		};
 		const text = top();
 		expect(text).toBe("line 2446");
 		stream.historyLimit = 3000;
-		stream.emit({ kind: "resync", id: aPageId("agent-1") });
+		stream.resync();
 		await nextMoment();
 		expect(top()).toBe(text);
 		v.receive({ kind: "wheel", lines: -2500 });
@@ -277,7 +295,7 @@ describe("a PTY's view in the pty host", () => {
 		const { frames, shown } = view(stream);
 		await nextMoment();
 		stream.screen = "caught up";
-		stream.emit({ kind: "resync", id: aPageId("agent-1") });
+		stream.resync();
 		await nextMoment();
 		frames.run();
 		expect(stream.watches).toHaveLength(2);
@@ -287,23 +305,19 @@ describe("a PTY's view in the pty host", () => {
 	it("reads what was under a full-screen program sized in it as it leaves, and draws nothing before", async () => {
 		const stream = new FakeStream();
 		stream.screen = "$ vim";
-		const { v, frames, shown } = view(stream);
+		const { v, frames, shown, drawn } = view(stream);
 		await nextMoment();
 		stream.alternate = true;
 		stream.screen = "\x1b[?1049hthe file";
 		v.receive({ kind: "resize", cols: 30, rows: 4 });
 		await nextMoment();
 		frames.run();
-		v.receive({ kind: "ack", seq: Number.MAX_SAFE_INTEGER });
+		drawn();
 		expect(shown().at(-4)).toBe("the file");
 		const before = shown().length;
 		stream.alternate = false;
 		stream.screen = "$ vim\r\n$ ";
-		stream.emit({
-			kind: "output",
-			id: aPageId("agent-1"),
-			bytes: enc("\x1b[?1049l\r\n$ "),
-		});
+		stream.wrote("\x1b[?1049l\r\n$ ");
 		frames.run();
 		expect(shown()).toHaveLength(before);
 		await nextMoment();
@@ -338,7 +352,6 @@ describe("a PTY's view in the pty host", () => {
 		expect(stream.sized).toHaveLength(2);
 		// The first picture, and one at each size asked for.
 		expect(stream.watches).toHaveLength(3);
-		// The next size is asked for as any.
 		v.receive({ kind: "resize", cols: 61, rows: 4 });
 		expect(stream.sized.at(-1)).toEqual({ cols: 61, rows: 4 });
 	});
@@ -352,14 +365,14 @@ describe("a PTY's view in the pty host", () => {
 		const lines = (count: number) =>
 			Array.from({ length: count }, (_, n) => line(n)).join("\r\n");
 		stream.screen = lines(100);
-		const { v, frames, posted } = view(stream);
+		const { v, frames, posted, drawn } = view(stream);
 		await nextMoment();
 		frames.run();
 		/** The first row on screen, and how far it is from the bottom. */
 		const top = () => {
 			frames.run();
 			const frame = posted.filter((m) => m.kind === "pane").at(-1)?.frame;
-			v.receive({ kind: "ack", seq: Number.MAX_SAFE_INTEGER });
+			drawn();
 			return [
 				frame?.dirty
 					.find((row) => row.y === 0)
@@ -380,7 +393,7 @@ describe("a PTY's view in the pty host", () => {
 		expect(top()[0]).toBe(text);
 		// Output dropped while it was read: more of it under the view.
 		stream.screen = lines(180);
-		stream.emit({ kind: "resync", id: aPageId("agent-1") });
+		stream.resync();
 		await nextMoment();
 		expect(top()[0]).toBe(text);
 		// At the bottom it stays at the bottom.
@@ -401,13 +414,13 @@ describe("a PTY's view in the pty host", () => {
 			{ length: 9000 },
 			(_, n) => `line ${String(n)}${n < 4500 ? ` ${"w".repeat(25)}` : ""}`,
 		).join("\r\n");
-		const { v, frames, posted } = view(stream);
+		const { v, frames, posted, drawn } = view(stream);
 		await nextMoment();
 		frames.run();
 		const top = () => {
 			frames.run();
 			const frame = posted.filter((m) => m.kind === "pane").at(-1)?.frame;
-			v.receive({ kind: "ack", seq: Number.MAX_SAFE_INTEGER });
+			drawn();
 			return frame?.dirty
 				.find((row) => row.y === 0)
 				?.cells.join("")
@@ -426,7 +439,7 @@ describe("a PTY's view in the pty host", () => {
 		stream.screen = "\x1b[?1000h";
 		const { v, frames, posted } = view(stream);
 		await nextMoment();
-		const at = { x: 0, y: 1, shift: false, alt: false, ctrl: false };
+		const at = { ...AT, y: 1 };
 		const click = () => {
 			v.receive({
 				kind: "mouse",
@@ -435,22 +448,13 @@ describe("a PTY's view in the pty host", () => {
 			return stream.typed.splice(0);
 		};
 		expect(click()).toEqual([{ kind: "bytes", bytes: enc('\x1b[M !"') }]);
-		stream.emit({
-			kind: "output",
-			id: aPageId("agent-1"),
-			bytes: enc("\x1b[?1006h"),
-		});
+		stream.wrote("\x1b[?1006h");
 		expect(click()).toEqual([{ kind: "bytes", bytes: enc("\x1b[<0;1;2M") }]);
-		// What it did not ask for is not written.
 		v.receive({ kind: "mouse", input: { ...at, action: "move", button: 0 } });
 		expect(stream.typed).toEqual([]);
 		// It lets go of the mouse, and draws nothing: the page hears of it.
 		frames.run();
-		stream.emit({
-			kind: "output",
-			id: aPageId("agent-1"),
-			bytes: enc("\x1b[?1000l"),
-		});
+		stream.wrote("\x1b[?1000l");
 		frames.run();
 		expect(posted.at(-1)).toMatchObject({ modes: { mouse: false } });
 		expect(click()).toEqual([]);
@@ -465,11 +469,7 @@ describe("a PTY's view in the pty host", () => {
 			v.receive({
 				kind: "mouse",
 				input: {
-					x: 0,
-					y: 0,
-					shift: false,
-					alt: false,
-					ctrl: false,
+					...AT,
 					action,
 					times: 2,
 				},
@@ -482,32 +482,20 @@ describe("a PTY's view in the pty host", () => {
 		expect(wheel("wheel-down")).toEqual([
 			{ kind: "keys", keys: ["<Down>", "<Down>"] },
 		]);
-		stream.emit({
-			kind: "output",
-			id: aPageId("agent-1"),
-			bytes: enc("\x1b[?1007l"),
-		});
+		stream.wrote("\x1b[?1007l");
 		expect(wheel("wheel-up")).toEqual([]);
-		// Read again, by a picture that does not say so: as it was.
+		// Read again, by a picture that does not say so.
 		v.receive({ kind: "resize", cols: 30, rows: 5 });
 		await nextMoment();
 		expect(wheel("wheel-up")).toEqual([]);
-		stream.emit({
-			kind: "output",
-			id: aPageId("agent-1"),
-			bytes: enc("\x1b[?9h"),
-		});
+		stream.wrote("\x1b[?9h");
 		stream.historyLimit = 100;
-		stream.emit({ kind: "resync", id: aPageId("agent-1") });
+		stream.resync();
 		await nextMoment();
 		v.receive({
 			kind: "mouse",
 			input: {
-				x: 0,
-				y: 0,
-				shift: false,
-				alt: false,
-				ctrl: false,
+				...AT,
 				action: "press",
 				button: 0,
 			},
@@ -527,11 +515,7 @@ describe("a PTY's view in the pty host", () => {
 		const came = [{ kind: "bytes", bytes: enc("\x1b[I") }];
 		const went = [{ kind: "bytes", bytes: enc("\x1b[O") }];
 		expect([said(true), said(false)]).toEqual([[], []]);
-		stream.emit({
-			kind: "output",
-			id: aPageId("agent-1"),
-			bytes: enc("\x1b[?1004h"),
-		});
+		stream.wrote("\x1b[?1004h");
 		expect([said(true), said(true), said(false)]).toEqual([came, [], went]);
 		v.receive({ kind: "resize", cols: 30, rows: 5 });
 		await nextMoment();
@@ -542,11 +526,7 @@ describe("a PTY's view in the pty host", () => {
 		expect(stream.typed.splice(0)).toEqual(went);
 		v.adopt();
 		expect(said(true)).toEqual(came);
-		stream.emit({
-			kind: "output",
-			id: aPageId("agent-1"),
-			bytes: enc("\x1b[?1004l"),
-		});
+		stream.wrote("\x1b[?1004l");
 		expect(said(false)).toEqual([]);
 	});
 
@@ -556,7 +536,7 @@ describe("a PTY's view in the pty host", () => {
 		stream.screen = "last words";
 		stream.emit({
 			kind: "exited",
-			id: aPageId("agent-1"),
+			id: PTY,
 			exit: { code: 3, signal: null },
 		});
 		await nextMoment();
@@ -588,7 +568,7 @@ describe("a PTY's view in the pty host", () => {
 		await nextMoment();
 		stream.emit({
 			kind: "exited",
-			id: aPageId("agent-1"),
+			id: PTY,
 			exit: { code: null, signal: null },
 		});
 		expect(ended).toEqual(["exited"]);
@@ -599,22 +579,13 @@ describe("a PTY's view in the pty host", () => {
 
 	it("draws a wheel's scroll at once, not after the frame timer", async () => {
 		const stream = new FakeStream();
-		stream.screen = Array.from(
-			{ length: 30 },
-			(_, n) => `line ${String(n)}`,
-		).join("\r\n");
-		const { v, frames, posted } = view(stream);
+		stream.screen = numbered(30).join("\r\n");
+		const { v, frames, posted, drawn } = view(stream);
 		await nextMoment();
 		frames.run();
-		for (const m of posted)
-			if (m.kind === "pane") v.receive({ kind: "ack", seq: m.seq });
-		// Output pending on the timer, then the wheel: one frame, now, with
-		// the output and the move in it.
-		stream.emit({
-			kind: "output",
-			id: aPageId("agent-1"),
-			bytes: enc("\r\nmore"),
-		});
+		drawn();
+		// Output waits on the timer as the wheel turns.
+		stream.wrote("\r\nmore");
 		const before = posted.length;
 		v.receive({ kind: "wheel", lines: -3 });
 		const fresh = posted.slice(before);
@@ -627,10 +598,7 @@ describe("a PTY's view in the pty host", () => {
 
 	it("scrolls its own history by the wheel, says how far each frame moved, and comes back down for a key, however much was written meanwhile", async () => {
 		const stream = new FakeStream();
-		stream.screen = Array.from(
-			{ length: 30 },
-			(_, n) => `line ${String(n)}`,
-		).join("\r\n");
+		stream.screen = numbered(30).join("\r\n");
 		const { v, frames, posted } = view(stream);
 		await nextMoment();
 		frames.run();
@@ -648,24 +616,17 @@ describe("a PTY's view in the pty host", () => {
 		};
 		v.receive({ kind: "wheel", lines: -3 });
 		expect(moved()).toEqual([-3]);
-		// Past the top: as far as the history goes, and said so.
+		// Past the top.
 		v.receive({ kind: "wheel", lines: -100 });
 		expect(moved()).toEqual([-23]);
-		// At the top, a wheel up moves nothing: a frame says it was taken.
+		// At the top: a frame says it was taken.
 		v.receive({ kind: "wheel", lines: -1 });
 		expect(moved()).toEqual([undefined]);
-		// Output while it is up: the view stays where it was.
-		stream.emit({
-			kind: "output",
-			id: aPageId("agent-1"),
-			bytes: enc("\r\nmore\r\nand more"),
-		});
+		// Output while it is up.
+		stream.wrote("\r\nmore\r\nand more");
 		expect(moved().filter((one) => one !== undefined)).toEqual([]);
-		// A key brings it down to the bottom: every row between, the output
-		// that came meanwhile included.
 		v.receive({ kind: "keys", keys: ["a"] });
 		expect(moved()).toEqual([28]);
-		// At the bottom, a wheel down moves nothing.
 		v.receive({ kind: "wheel", lines: 5 });
 		expect(moved()).toEqual([undefined]);
 	});
@@ -677,11 +638,7 @@ describe("a PTY's view in the pty host", () => {
 		await nextMoment();
 		frames.run();
 		// What zsh writes for Ctrl+L in a pane (`TERM=tmux-256color`).
-		stream.emit({
-			kind: "output",
-			id: aPageId("agent-1"),
-			bytes: enc("\x1b[H\x1b[J\x1b[0m\x1b[27m\x1b[24m\x1b[J% \x1b[K"),
-		});
+		stream.wrote("\x1b[H\x1b[J\x1b[0m\x1b[27m\x1b[24m\x1b[J% \x1b[K");
 		frames.run();
 		expect(shown().slice(-4)).toEqual(["%", "", "", ""]);
 		v.receive({ kind: "wheel", lines: -4 });
@@ -690,15 +647,11 @@ describe("a PTY's view in the pty host", () => {
 
 	it("says how many wheels each frame took, and sends the rows under the screen while it is scrolled back", async () => {
 		const stream = new FakeStream();
-		stream.screen = Array.from(
-			{ length: 30 },
-			(_, n) => `line ${String(n)}`,
-		).join("\r\n");
-		const { v, frames, posted } = view(stream);
+		stream.screen = numbered(30).join("\r\n");
+		const { v, frames, posted, drawn } = view(stream);
 		await nextMoment();
 		frames.run();
-		for (const m of posted)
-			if (m.kind === "pane") v.receive({ kind: "ack", seq: m.seq });
+		drawn();
 		const frameAfter = (before: number) => {
 			const fresh = posted.slice(before).filter((m) => m.kind === "pane");
 			for (const m of fresh) v.receive({ kind: "ack", seq: m.seq });
@@ -715,12 +668,11 @@ describe("a PTY's view in the pty host", () => {
 		const last = Number(
 			text(up?.dirty.find((r) => r.y === rows - 1) ?? { cells: [] }).slice(5),
 		);
-		// The two rows under the screen, numbered on from its last.
 		expect(up?.below?.map((row) => [row.y, text(row)])).toEqual([
 			[rows, `line ${String(last + 1)}`],
 			[rows + 1, `line ${String(last + 2)}`],
 		]);
-		// Back down to the last row: only the one row under it.
+		// Back down to one row above the bottom.
 		before = posted.length;
 		v.receive({ kind: "wheel", lines: 4 });
 		expect(frameAfter(before)?.below).toHaveLength(1);
@@ -734,26 +686,23 @@ describe("a PTY's view in the pty host", () => {
 	it("copies a selection from every row the engine keeps: the rows the view scrolled past too", async () => {
 		const stream = new FakeStream();
 		// 30 lines on a screen of 4, and a line that wraps across two rows.
-		stream.screen = [
-			...Array.from({ length: 30 }, (_, n) => `line ${String(n)}`),
-			"abcdefghijklmnopqrstuvwxyz",
-			"end",
-		].join("\r\n");
-		const { v, frames, posted } = view(stream);
+		stream.screen = [...numbered(30), "abcdefghijklmnopqrstuvwxyz", "end"].join(
+			"\r\n",
+		);
+		const { v, frames, posted, drawn } = view(stream);
 		await nextMoment();
 		frames.run();
 		const tops = () =>
 			posted.flatMap((m) => (m.kind === "pane" ? [m.frame.top] : []));
-		// The screen's first row in the engine's: 33 rows kept, 4 on screen.
+		// 33 rows kept, 4 on screen.
 		expect(tops().at(-1)).toBe(29);
-		for (const m of posted)
-			if (m.kind === "pane") v.receive({ kind: "ack", seq: m.seq });
+		drawn();
 		v.receive({ kind: "wheel", lines: -10 });
 		frames.run();
 		expect(tops().at(-1)).toBe(19);
 		const before = posted.length;
-		// From "line 2" (far above the screen) to the wrapped line's end
-		// (below it): one clipboard, every row between, the wrap joined.
+		// From "line 2" (far above the screen) to the wrapped line's end (below
+		// it).
 		v.receive({
 			kind: "copy",
 			selection: {
@@ -796,10 +745,9 @@ describe("the find bar's search of a terminal", () => {
 		all.frames.run();
 		const last = () =>
 			all.posted.filter((one): one is Found => one.kind === "found").at(-1);
-		/** The search's slices, and the frames they ask for. */
 		const ends = () => {
 			for (let at = 0; at < 50; at++) {
-				all.v.receive({ kind: "ack", seq: Number.MAX_SAFE_INTEGER });
+				all.drawn();
 				all.frames.run();
 			}
 			return last();
@@ -850,11 +798,7 @@ describe("the find bar's search of a terminal", () => {
 		v.receive(find("needle"));
 		ends();
 		v.receive({ kind: "find-step", delta: -1 });
-		stream.emit({
-			kind: "output",
-			id: aPageId("agent-1"),
-			bytes: enc("\r\nneedle new"),
-		});
+		stream.wrote("\r\nneedle new");
 		expect(ends()).toMatchObject({
 			total: 7,
 			current: { index: 4, start: { y: 40 } },
@@ -887,11 +831,7 @@ describe("the find bar's search of a terminal", () => {
 		expect(ends()).toEqual({ kind: "found", total: 0, complete: true });
 		v.receive(find(""));
 		posted.length = 0;
-		stream.emit({
-			kind: "output",
-			id: aPageId("agent-1"),
-			bytes: enc("needl"),
-		});
+		stream.wrote("needl");
 		expect(ends()).toBeUndefined();
 	});
 

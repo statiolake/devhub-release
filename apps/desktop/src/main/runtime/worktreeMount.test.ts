@@ -1,10 +1,6 @@
 /**
- * Which mounts a dev container gets so git works in a worktree's folder.
- *
- * The decision is pure — what git said about the folder, and where the
- * definition puts it — so it is tested here without a repository, a CLI or
- * docker. The layouts are the ones from the field: a custom `/workspace`
- * mount, the CLI's default `/workspaces/<name>`, and an absolute link.
+ * The layouts are the ones from the field: a custom `/workspace` mount, the
+ * CLI's default `/workspaces/<name>`, and an absolute link.
  */
 
 import { savesTexts } from "./textFile.testKit.js";
@@ -26,18 +22,16 @@ import {
 import { mainCheckout } from "../../model/worktrees.js";
 import { gitdirLink } from "../../model/gitdirLink.js";
 
-const MAIN = "/Users/me/src/vscode-pahcer-ui";
+const MAIN = "/Users/me/src/widget";
 const COMMON = `${MAIN}/.git`;
-const WORKTREE = "/Users/me/src/vscode-pahcer-ui_5";
-const RECORD = `${COMMON}/worktrees/vscode-pahcer-ui_5`;
+const WORKTREE = "/Users/me/src/widget_5";
+const RECORD = `${COMMON}/worktrees/widget_5`;
 
 function worktree(dotGit: string | undefined): WorktreeFacts {
 	return { toplevel: WORKTREE, gitDir: RECORD, commonDir: COMMON, dotGit };
 }
 
-const RELATIVE = worktree(
-	"gitdir: ../vscode-pahcer-ui/.git/worktrees/vscode-pahcer-ui_5\n",
-);
+const RELATIVE = worktree("gitdir: ../widget/.git/worktrees/widget_5\n");
 const ABSOLUTE = worktree(`gitdir: ${RECORD}\n`);
 const FIXED = containerCommonDir(COMMON);
 
@@ -69,21 +63,16 @@ describe("reading git's answer", () => {
 describe("the fixed path of a common dir", () => {
 	it("names the repository and a hash of where it is", () => {
 		expect(FIXED).toMatch(
-			new RegExp(
-				`^${CONTAINER_GIT_ROOT}/vscode-pahcer-ui-[0-9a-f]{12}\\.git$`,
-				"u",
-			),
+			new RegExp(`^${CONTAINER_GIT_ROOT}/widget-[0-9a-f]{12}\\.git$`, "u"),
 		);
-		expect(containerCommonDir("/elsewhere/vscode-pahcer-ui/.git")).not.toBe(
-			FIXED,
-		);
+		expect(containerCommonDir("/elsewhere/widget/.git")).not.toBe(FIXED);
 		expect(containerCommonDir("/x/my repo,1/.git")).toMatch(/\/my_repo_1-/u);
 	});
 });
 
 describe("a custom /workspace mount and a relative link", () => {
 	// Inside, git said:
-	// fatal: not a git repository: /workspace/../vscode-pahcer-ui/.git/worktrees/vscode-pahcer-ui_5
+	// fatal: not a git repository: /workspace/../widget/.git/worktrees/widget_5
 	const layout = containerLayout(
 		WORKTREE,
 		WORKTREE,
@@ -106,7 +95,7 @@ describe("a custom /workspace mount and a relative link", () => {
 			commonDir: COMMON,
 			containerCommonDir: FIXED,
 			dotGitFile: `${RECORD}/devhub-container-gitdir`,
-			dotGitContent: `gitdir: ${FIXED}/worktrees/vscode-pahcer-ui_5\n`,
+			dotGitContent: `gitdir: ${FIXED}/worktrees/widget_5\n`,
 			containerDotGit: "/workspace/.git",
 		});
 		expect(upArguments(mount)).toEqual([
@@ -118,8 +107,7 @@ describe("a custom /workspace mount and a relative link", () => {
 	});
 
 	it("works however deep the relative path goes", () => {
-		// `../../../x/.git` from `/workspace` would escape `/`; the fixed path
-		// does not care.
+		// `../../../x/.git` from `/workspace` would escape `/`.
 		const deep: WorktreeFacts = {
 			toplevel: "/Users/me/a/b/c/wt",
 			gitDir: "/Users/me/x/.git/worktrees/wt",
@@ -156,7 +144,7 @@ describe("a custom /workspace mount and a relative link", () => {
 		const mount = planWorktreeMount(RELATIVE, layout);
 		await writeWorktreeFiles(files(false), mount);
 		expect(written).toEqual([
-			`${RECORD}/devhub-container-gitdir=gitdir: ${FIXED}/worktrees/vscode-pahcer-ui_5\n`,
+			`${RECORD}/devhub-container-gitdir=gitdir: ${FIXED}/worktrees/widget_5\n`,
 		]);
 		written.length = 0;
 		await writeWorktreeFiles(files(true), mount);
@@ -186,20 +174,20 @@ describe("the CLI's default /workspaces mount", () => {
 		const layout = containerLayout(WORKTREE, WORKTREE, {}, undefined);
 		expect(layout).toEqual({
 			kind: "single",
-			containerToplevel: "/workspaces/vscode-pahcer-ui_5",
+			containerToplevel: "/workspaces/widget_5",
 		});
 		const mount = planWorktreeMount(RELATIVE, layout);
 		expect(mount.kind === "overlay" && mount.containerDotGit).toBe(
-			"/workspaces/vscode-pahcer-ui_5/.git",
+			"/workspaces/widget_5/.git",
 		);
 	});
 
 	it("follows read-configuration's workspaceFolder when it is given", () => {
 		expect(
-			containerLayout(WORKTREE, WORKTREE, {}, "/workspaces/vscode-pahcer-ui_5"),
+			containerLayout(WORKTREE, WORKTREE, {}, "/workspaces/widget_5"),
 		).toEqual({
 			kind: "single",
-			containerToplevel: "/workspaces/vscode-pahcer-ui_5",
+			containerToplevel: "/workspaces/widget_5",
 		});
 	});
 });
@@ -320,21 +308,21 @@ describe("a worktree goes where its main checkout would", () => {
 	it("uses /workspaces/<main checkout's name> by default", () => {
 		const result = plan({ image: "x" });
 		expect(result).toMatchObject({
-			containerToplevel: "/workspaces/vscode-pahcer-ui",
+			containerToplevel: "/workspaces/widget",
 			mounts: [],
 			file: `${RECORD}/${CONTAINER_OVERRIDE_FILE}`,
 		});
 		expect(written(result)).toEqual({
 			image: "x",
-			workspaceMount: `type=bind,source=${WORKTREE},target=/workspaces/vscode-pahcer-ui,consistency=cached`,
-			workspaceFolder: "/workspaces/vscode-pahcer-ui",
+			workspaceMount: `type=bind,source=${WORKTREE},target=/workspaces/widget,consistency=cached`,
+			workspaceFolder: "/workspaces/widget",
 		});
 	});
 
 	it("keeps a subfolder below the main checkout's place", () => {
 		const result = plan({}, `${WORKTREE}/packages/a`);
 		expect(written(result)["workspaceFolder"]).toBe(
-			"/workspaces/vscode-pahcer-ui/packages/a",
+			"/workspaces/widget/packages/a",
 		);
 	});
 
@@ -345,12 +333,12 @@ describe("a worktree goes where its main checkout would", () => {
 			workspaceFolder: "/src/${localWorkspaceFolderBasename}",
 		});
 		expect(result).toMatchObject({
-			containerToplevel: "/src/vscode-pahcer-ui",
+			containerToplevel: "/src/widget",
 			mounts: [],
 		});
 		expect(written(result)).toEqual({
-			workspaceMount: `source=${WORKTREE},target=/src/vscode-pahcer-ui,type=bind`,
-			workspaceFolder: "/src/vscode-pahcer-ui",
+			workspaceMount: `source=${WORKTREE},target=/src/widget,type=bind`,
+			workspaceFolder: "/src/widget",
 		});
 	});
 
@@ -361,22 +349,20 @@ describe("a worktree goes where its main checkout would", () => {
 			workspaceFolder: "/workspace/${localWorkspaceFolderBasename}",
 		});
 		expect(result).toMatchObject({
-			containerToplevel: "/workspace/vscode-pahcer-ui",
-			mounts: [
-				`type=bind,source=${WORKTREE},target=/workspace/vscode-pahcer-ui`,
-			],
+			containerToplevel: "/workspace/widget",
+			mounts: [`type=bind,source=${WORKTREE},target=/workspace/widget`],
 		});
 		expect(written(result)).toEqual({
 			workspaceMount: `source=${MAIN}/..,target=/workspace,type=bind`,
-			workspaceFolder: "/workspace/vscode-pahcer-ui",
+			workspaceFolder: "/workspace/widget",
 		});
 		const mount = planWorktreeMount(
 			RELATIVE,
-			{ kind: "single", containerToplevel: "/workspace/vscode-pahcer-ui" },
+			{ kind: "single", containerToplevel: "/workspace/widget" },
 			result,
 		);
 		expect(mount.kind === "overlay" && mount.containerDotGit).toBe(
-			"/workspace/vscode-pahcer-ui/.git",
+			"/workspace/widget/.git",
 		);
 		expect(configArguments(mount)).toEqual([
 			"--override-config",
@@ -384,7 +370,7 @@ describe("a worktree goes where its main checkout would", () => {
 		]);
 		expect(upArguments(mount).slice(0, 2)).toEqual([
 			"--mount",
-			`type=bind,source=${WORKTREE},target=/workspace/vscode-pahcer-ui`,
+			`type=bind,source=${WORKTREE},target=/workspace/widget`,
 		]);
 		const paths: string[] = [];
 		await writeWorktreeFiles(

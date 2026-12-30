@@ -1,10 +1,9 @@
 /**
  * Codex's items as the transcript draws them: from the start of each, through
- * the deltas that grow it, to its completion, which says it whole. A call left
- * running, or a message left open, ends with its thread's turn.
+ * the deltas that grow it, to its completion, which says it whole.
  */
 
-import { fileDiffs } from "./items.js";
+import { fileDiffs, type CodexFileChange, type Item } from "./items.js";
 import { timeLength } from "../../../../model/amounts.js";
 import { withTurnEnded } from "../../../../model/transcriptFold.js";
 import type { JsonValue } from "../../../../model/jsonValue.js";
@@ -21,7 +20,6 @@ import {
 	toolCallStatus,
 } from "./itemWords.js";
 import { rawEntry } from "./entryIds.js";
-import type { CodexFileChange, Item } from "./items.js";
 import type {
 	PatchUpdated,
 	PlanUpdated,
@@ -57,7 +55,6 @@ import {
 	type CallTitle,
 } from "../../../../model/conversation.js";
 
-/** Which of the two notifications of an item it is. */
 export type ItemPhase = "started" | "completed";
 
 export class DrawnItems {
@@ -65,34 +62,29 @@ export class DrawnItems {
 
 	private readonly fileChanges = new Map<EntryId, readonly CodexFileChange[]>();
 
-	/** Running tools and streaming messages, by thread: a thread runs one turn at a time. */
+	/** By thread: one runs one turn at a time. */
 	private readonly unfinished = new Map<string, Set<EntryId>>();
 
 	constructor(
 		private readonly writer: TranscriptWriter,
 		private readonly children: ChildThreads,
-		/** Says, once per `key`, what contradicts what Codex said before; it is read past. */
 		private readonly readPast: (key: string, text: string) => void,
 	) {}
 
-	/** app-server was replaced: it finishes nothing the one before it had running. */
 	serverReplaced(): void {
 		this.unfinished.clear();
 	}
 
-	/** The conversation goes on with another thread. */
 	forget(): void {
 		this.unfinished.clear();
 		this.commandOutput.clear();
 		this.fileChanges.clear();
 	}
 
-	/** What a `fileChange` item changes, as Codex last said. */
 	changesOf(of: ItemOfThread): readonly CodexFileChange[] {
 		return this.fileChanges.get(itemEntryId(of.threadId, of.itemId)) ?? [];
 	}
 
-	/** The turn `threadId` was running is over, and so is all it had running. */
 	turnEnded(threadId: string): void {
 		this.writer.turnLeft(
 			[...(this.unfinished.get(threadId) ?? [])].flatMap(
@@ -102,16 +94,18 @@ export class DrawnItems {
 		this.unfinished.delete(threadId);
 	}
 
-	/** Adds or replaces an item's entry, and remembers whether its thread's turn has to finish it. */
 	put(entry: TranscriptEntry, threadId: string): void {
-		this.writer.emit({ type: "entry", entry });
+		this.writer.emit({ kind: "entry", entry });
 		const set = this.unfinished.get(threadId) ?? new Set<EntryId>();
 		if (withTurnEnded(entry) !== entry) set.add(entry.id);
 		else set.delete(entry.id);
 		this.unfinished.set(threadId, set);
 	}
 
-	/** An item as it stands; a message of the person's is drawn by the adapter (`put`), which knows whether DevHub wrote it. */
+	/**
+	 * A message of the person's is drawn by the adapter (`put`), which knows
+	 * whether DevHub wrote it.
+	 */
 	item(
 		threadId: string,
 		item: Exclude<Item, { type: "userMessage" | "unreadable" }>,
@@ -277,8 +271,6 @@ export class DrawnItems {
 						titled("画像を見る", item.path),
 						{ path: item.path },
 						streaming ? "running" : "succeeded",
-						// A file on the Agent's machine, which the page names
-						// rather than opens.
 						[{ kind: "image", image: imageAtPath(item.path) }],
 					),
 					threadId,
@@ -358,7 +350,6 @@ export class DrawnItems {
 		}
 	}
 
-	/** An item DevHub cannot read, as a notice of its own. */
 	unreadable(
 		threadId: string,
 		item: Extract<Item, { type: "unreadable" }>,
@@ -495,15 +486,12 @@ export class DrawnItems {
 	}
 
 	/**
-	 * A subagent's news in the thread of the agent that runs it, as
-	 * multi-agent v2 reports its calls instead of a `collabAgentToolCall`.
-	 * `started` is the spawn call itself, by its call id: the subagent's card,
-	 * and the link from its thread to that card. `interacted` (a message or a
-	 * follow-up task) and `interrupted` are calls about a subagent already
-	 * started, drawn as such; the subagent's state follows its thread's turns,
-	 * since a message need not start one. `completed` is not a call but a
-	 * turn of the subagent's having ended, which its own `turn/completed`
-	 * says too; it counts unless the subagent is running a later turn.
+	 * As multi-agent v2 reports its calls instead of a `collabAgentToolCall`.
+	 * `started` is the spawn call itself, by its call id. `interacted` (a message
+	 * or a follow-up task) and `interrupted` are calls about a subagent already
+	 * started; its state follows its thread's turns, since a message need not
+	 * start one. `completed` is not a call but a turn of the subagent's having
+	 * ended, which its own `turn/completed` says too.
 	 */
 	private onSubagentActivity(
 		id: EntryId,
@@ -591,14 +579,13 @@ export class DrawnItems {
 		const entry = this.streamingEntry({ threadId, itemId });
 		if (entry === undefined) return;
 		this.writer.emit({
-			type: "text-delta",
+			kind: "text-delta",
 			entry: entry.id,
 			block: 0,
 			text: delta,
 		});
 	}
 
-	/** Makes sure the reasoning entry has a thinking block at `index`, adding empty ones up to it. */
 	reasoningBlock(of: ItemOfThread, index: number, raw: boolean) {
 		if (!this.children.placed(of.threadId)) return undefined;
 		const base = itemEntryId(of.threadId, of.itemId);
@@ -614,7 +601,7 @@ export class DrawnItems {
 			const blocks: AssistantBlock[] = [...entry.blocks];
 			while (blocks.length <= index)
 				blocks.push({ kind: "thinking", text: "" });
-			this.writer.emit({ type: "entry", entry: { ...entry, blocks } });
+			this.writer.emit({ kind: "entry", entry: { ...entry, blocks } });
 		}
 		return id;
 	}
@@ -623,7 +610,7 @@ export class DrawnItems {
 		const id = this.reasoningBlock(delta, delta.index, raw);
 		if (id === undefined) return;
 		this.writer.emit({
-			type: "text-delta",
+			kind: "text-delta",
 			entry: id,
 			block: delta.index,
 			text: delta.delta,
@@ -646,7 +633,7 @@ export class DrawnItems {
 		const output = (this.commandOutput.get(id) ?? "") + delta;
 		this.commandOutput.set(id, output);
 		this.writer.emit({
-			type: "entry",
+			kind: "entry",
 			entry: {
 				...entry,
 				output: [commandPart(undefined, output)],
@@ -666,16 +653,15 @@ export class DrawnItems {
 		}
 		this.fileChanges.set(id, changes);
 		this.writer.emit({
-			type: "entry",
+			kind: "entry",
 			entry: this.fileChangeEntry(id, entry.parent, changes, entry.status),
 		});
 	}
 
-	/** The plan of a turn, on a thread that is placed. */
 	plan({ threadId, turnId, plan }: PlanUpdated): void {
 		const parent = this.children.parentOf(threadId)!;
 		this.writer.emit({
-			type: "entry",
+			kind: "entry",
 			entry: {
 				kind: "assistant",
 				id: entryId(`${threadId}/plan/${turnId}`),

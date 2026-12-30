@@ -1,38 +1,26 @@
 #!/usr/bin/env node
-// Starts an isolated DevHub on the harness (`../harness/app.mjs`, whose
-// environment is an allowlist: no TMUX*, CLAUDE*, NVIM*, HOME and XDG_* in
-// the scratch root) and stays up until it is killed. For simulated use
-// (`docs/simulated-use.md`), never for a test stage.
+// Starts an isolated DevHub on the harness (`../harness/app.mjs`) and stays up
+// until it is killed. For simulated use (`docs/simulated-use.md`), never for a
+// test stage.
 //
 //   node launch.mjs <root> [--port <a free one>] [--size 1400x900] [--scale 1]
 //     [--settings-tail FILE] [--env NAME=VALUE]... [--puppet]
 //     [--trust alpha|beta|home|PATH]... [--mode dark|light]
 //
-// `--mode` is `appearance.mode` (dark unless given): the profile's settings
-// have an [appearance] table already, so a tail cannot set it (a table
-// written twice is not TOML).
-// `root` is a scratch directory; delete it when done. `--settings-tail`
-// appends a TOML file to the profile's settings.toml (agent profiles,
-// [orchestrator], ...); `@HOME@` and `@ROOT@` in it become the scratch HOME
-// and root. `--env` adds to the app's environment (PATH for the fake gh,
-// NODE_OPTIONS for the fetch redirect, SIM_DIR for the puppet). `--puppet`
-// points the harness's own `fake` profile at `puppet-claude.mjs`: it is the
-// first Claude profile, so the Orchestrator's sessions (which run the first
-// Claude profile's command, `orchestratorLaunchProfile`) are puppets too,
-// as is every `--profile fake` start. `--trust` grants a folder and all
-// below it, as Settings ▸ Trust would (`workspaceA`, `workspaceB` or the
-// scratch HOME by name, or a path). Writes <root>/state.json for cdp.mjs
-// and x.sh. Stop it with SIGTERM to this node process (the app and its tmux
-// server), or SIGHUP for a restart (the app only); never by a pattern that
-// also matches flock or the display's helper. Start it under
-// `scripts/with-xvfb.sh`, never `xvfb-run`: a killed xvfb-run leaves its
-// Xvfb behind, holding every descriptor it was given (a caller's lock too).
+// `root` is a scratch directory; delete it when done. `--mode` is
+// `appearance.mode` (dark unless given). `--settings-tail` appends a TOML file
+// to the profile's settings.toml (agent profiles, [orchestrator], ...);
+// `@HOME@` and `@ROOT@` in it become the scratch HOME and root. `--env` adds to
+// the app's environment (PATH for the fake gh, NODE_OPTIONS for the fetch
+// redirect, SIM_DIR for the puppet). `--puppet` points the harness's own `fake`
+// profile at `puppet-claude.mjs`. `--trust` grants a folder and all below it
+// (`workspaceA`, `workspaceB` or the scratch HOME by name, or a path). Writes
+// <root>/state.json for cdp.mjs and x.sh.
 //
-// Agents run `devhub --tell …`, which a person has on PATH from "Install
-// 'devhub' command in PATH" (`docs/devhub-cli.md`). The harness has none, so
-// this writes that launcher as <root>/bin/devhub (the built CLI on this
-// app's control socket) and puts <root>/bin first on the app's PATH, which
-// its terminals and Agents inherit.
+// Stop it with SIGTERM to this node process (the app and its tmux server), or
+// SIGHUP for a restart (the app only); never by a pattern that also matches
+// flock or the display's helper.
+
 import { freePort } from "../../src/main/loopback.ts";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -129,8 +117,7 @@ const start = async () => {
     },
   }).catch((error) => {
     // The control socket lives deep in the scratch HOME (the user data
-    // directory), and a Unix socket path has a limit: under a long root the
-    // app stops at startup with `listen EINVAL`.
+    // directory).
     if (/listen EINVAL/.test(readFileSync(logPath, "utf8")))
       console.error(
         `${root} is too long a root for the app's control socket (a Unix socket path is at most ${built("main/runtime/socketDirectory").socketPathMost(process.platform)} bytes): use a short one, like /tmp/sim.`,
@@ -161,9 +148,8 @@ const stop = () => {
 };
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);
-// SIGHUP: a restart — the app alone ends, as a person quitting it would, and
-// starts again on this root; its tmux server (and the Agents on it) stays,
-// because this process does. SIGTERM ends both, for the end of a run.
+// A restart: the tmux server (and the Agents on it) stays, because this process
+// does.
 process.on("SIGHUP", async () => {
   if (restarting) return;
   restarting = true;

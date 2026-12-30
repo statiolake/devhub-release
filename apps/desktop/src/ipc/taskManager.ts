@@ -1,11 +1,10 @@
 /**
- * The Task Manager window's contract with the main process.
+ * The Task Manager window's contract with the main process
+ * (`docs/task-manager.md`).
  *
- * The page asks for a snapshot while it is visible, every `REFRESH_MS` of its own,
- * and draws it; everything it can do to what it shows is one request here,
- * carried out by main through the same path the rest of DevHub uses (Stop is
- * an Agent's stop). See
- * `docs/task-manager.md`.
+ * The page asks for a snapshot while it is visible, and draws it; everything it
+ * can do to what it shows is one request here, carried out by main through the
+ * same path the rest of DevHub uses (Stop is an Agent's stop).
  */
 
 import type { AgentId, WorkspaceId } from "../model/ids.js";
@@ -22,7 +21,7 @@ import {
 	workspace,
 } from "./takes.js";
 
-/** How hard the OS says memory is pressed; `unknown` where it cannot say. */
+/** `unknown` where the OS cannot say. */
 export type MemoryPressureWire = "normal" | "warning" | "critical" | "unknown";
 
 export type TaskRowKind =
@@ -34,7 +33,7 @@ export type TaskRowKind =
 	| "pty-server"
 	| "other";
 
-/** What a row offers. Main decides; the page only draws what it is given. */
+/** Main decides; the page only draws what it is given. */
 export type TaskActionWire = "stop" | "reveal" | "kill";
 
 const runningProcess = record({
@@ -56,9 +55,8 @@ export function sameProcess(a: RunningProcess, b: RunningProcess): boolean {
 	return a.pid === b.pid && a.started === b.started && a.args === b.args;
 }
 
-/** What processes cost the machine, added up. */
 export interface ResourceUseWire {
-	/** Their footprint: what they cost wherever their pages are, compressed and swapped out included. */
+	/** Their footprint (`main/diagnostics/taskTree.ts`). */
 	readonly memoryBytes: number;
 	/** What of `memoryBytes` is in RAM now. */
 	readonly residentBytes: number;
@@ -71,9 +69,8 @@ export interface TaskRowWire extends ResourceUseWire {
 	readonly id: string;
 	readonly kind: TaskRowKind;
 	readonly label: string;
-	/** What the row is, said more exactly: a folder, a session. */
+	/** Said more exactly: a folder, a session. */
 	readonly detail?: string;
-	/** A process row's own process. */
 	readonly process?: RunningProcess;
 	readonly actions: readonly TaskActionWire[];
 	readonly workspaceId?: WorkspaceId;
@@ -81,28 +78,28 @@ export interface TaskRowWire extends ResourceUseWire {
 	readonly children: readonly TaskRowWire[];
 }
 
+/** A process's is told where it is explained, not here. */
+export function detailBeside(row: TaskRowWire): string | undefined {
+	return row.kind === "process" ? undefined : row.detail;
+}
+
 /**
- * Where the machine's memory is, the way Activity Monitor breaks it down.
- * The five parts add up to the total. See `docs/task-manager.md`.
+ * Where the machine's memory is (`docs/task-manager.md`): the five parts add up
+ * to the total.
  */
 export interface MemoryBreakdownWire {
-	/** Processes' own (anonymous) memory, purgeable excluded. */
 	readonly appBytes: number;
-	/** Wired down: the kernel's, never compressed or paged. */
 	readonly wiredBytes: number;
-	/** RAM the compressor occupies. */
 	readonly compressedBytes: number;
 	/** What the compressor holds, uncompressed: what `compressedBytes` stores. */
 	readonly compressorStoredBytes: number;
-	/** File-backed and purgeable: given back as soon as something needs it. */
 	readonly cachedBytes: number;
-	/** Not used for anything. */
 	readonly freeBytes: number;
 }
 
 export interface SystemMemoryWire {
 	readonly totalBytes: number;
-	/** App, wired and compressed: Activity Monitor's "Memory Used". */
+	/** "Used" (`main/diagnostics/systemMemory.ts`). */
 	readonly usedBytes: number;
 	readonly breakdown: MemoryBreakdownWire;
 	readonly swapUsedBytes: number;
@@ -114,8 +111,7 @@ export interface SystemMemoryWire {
 /**
  * Where a row's two memory figures come from: macOS's physical footprint
  * (`devhub-footprint`) with the resident set as in RAM; Linux's `VmRSS +
- * VmSwap` with `VmRSS`; or, where neither could be read, `ps`'s resident set
- * for both.
+ * VmSwap` with `VmRSS`; or `ps`'s where neither could be read.
  */
 export type MemoryMetricWire = "footprint" | "rss-swap" | "rss";
 
@@ -128,14 +124,12 @@ export interface TaskSnapshotWire {
 	readonly rows: readonly TaskRowWire[];
 }
 
-/** What Reveal goes to. */
 const taskReveal = kinds("kind", {
 	workspace: { workspaceId: workspace },
 	agent: { agentId: agent },
 });
 export type TaskReveal = Taken<typeof taskReveal>;
 
-/** What the Task Manager window asks of main: a snapshot, and what a row offers. */
 export const TASK_MANAGER_CALLS = family("taskManager", {
 	snapshot: call<() => TaskSnapshotWire>({ heard: nothing }),
 	stopAgent: call<(agentId: AgentId) => void>({
@@ -144,7 +138,7 @@ export const TASK_MANAGER_CALLS = family("taskManager", {
 	reveal: call<(target: TaskReveal) => void>({
 		heard: takes(["target", taskReveal]),
 	}),
-	/** End the process the person confirmed in the window's own dialog. */
+	/** Confirmed by the person in the window's own dialog. */
 	kill: call<(process: RunningProcess) => void>({
 		heard: takes(["process", runningProcess]),
 	}),
@@ -153,5 +147,4 @@ export const TASK_MANAGER_CALLS = family("taskManager", {
 	close: call<() => void>({ heard: nothing }),
 });
 
-/** `window.devhubTaskManager`, as the preload builds it. */
 export type TaskManagerApi = Bridge<typeof TASK_MANAGER_CALLS>;

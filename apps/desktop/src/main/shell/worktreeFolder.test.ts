@@ -1,27 +1,13 @@
 import { command } from "./gitRepository.testKit.js";
 import { looseBeyondTold, looseTold } from "../../model/looseCommits.js";
 /**
- * What a folder says about itself, and what a disposal does about it.
- *
- * Against a real repository and a real filesystem, because every fact under
- * test belongs to one of those two: what `git worktree remove` refuses, what
- * `stat` reports when a parent's permission bit changes, and what git leaves
- * behind when it half-succeeds. A mock of either would only prove that this
- * file agrees with itself.
+ * Against a real repository and a real file system: what `git worktree remove`
+ * refuses, what `stat` says when a parent's permission bit changes, and what
+ * git leaves behind when it half succeeds.
  */
 
 import { needs } from "../../model/needs.testKit.js";
-import {
-	chmod,
-	mkdir,
-	readFile,
-	realpath,
-	rm,
-	stat,
-	writeFile,
-} from "node:fs/promises";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NamedFailure } from "../../model/failure.js";
@@ -41,13 +27,12 @@ import {
 	refuseUntoldCommits,
 } from "./worktreeFolder.js";
 import { folderIsDirectory } from "./folderThere.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 let parent: string;
 let repository: string;
-/** Set by a test that locks a directory, so teardown can unlock it first. */
 let locked: string | undefined;
 
-/** The paths `git worktree list` currently admits to. */
 async function listedWorktrees(): Promise<readonly string[]> {
 	const listing = await runGit(command, ["worktree", "list", "--porcelain"], {
 		cwd: repository,
@@ -66,9 +51,22 @@ async function addWorktree(name: string): Promise<string> {
 	return path;
 }
 
+const commitEmpty = (path: string) =>
+	runGit(
+		command,
+		["commit", "--quiet", "--allow-empty", "--message", "loose"],
+		{ cwd: path },
+	);
+
+/** Off its branch, with `commits` that no branch has. */
+async function detach(path: string, commits: number): Promise<void> {
+	await runGit(command, ["switch", "--quiet", "--detach"], { cwd: path });
+	for (let made = 0; made < commits; made += 1) await commitEmpty(path);
+}
+
 beforeEach(async () => {
-	// git answers with real paths, so the test measures from one too.
-	parent = await realpath(await mkdtemp(join(tmpdir(), "devhub-worktree-")));
+	// git answers with real paths.
+	parent = makeTempDir("devhub-worktree-");
 	repository = join(parent, "widget");
 	await mkdir(repository);
 	await runGit(command, ["init", "-b", "main", repository]);
@@ -80,7 +78,6 @@ beforeEach(async () => {
 
 afterEach(async () => {
 	if (locked !== undefined) await chmod(locked, 0o755);
-	await rm(parent, { recursive: true, force: true });
 });
 
 describe("what a folder says about itself", () => {
@@ -117,9 +114,8 @@ describe("what a folder says about itself", () => {
 	});
 
 	it("still recognises a worktree git has forgotten", async () => {
-		// The state a half-finished `git worktree remove` leaves: the record is
-		// gone, the folder is not. git's list no longer mentions it; the folder
-		// does, which is the whole reason the folder is what DevHub reads.
+		// As a half-finished `git worktree remove` leaves it: the record is gone, the
+		// folder is not.
 		const path = await addWorktree("feature");
 		await rm(join(repository, ".git", "worktrees"), {
 			recursive: true,
@@ -189,8 +185,6 @@ describe("disposing of a worktree", () => {
 		await expect(
 			disposeWorktreeFolder(gitIn(command, repository), path, false),
 		).rejects.toBeInstanceOf(NamedFailure);
-		// Nothing has happened: the refusal is the last check standing between
-		// somebody and work they cannot get back.
 		expect(await stat(join(path, "scratch.txt"))).toBeTruthy();
 		expect(await listedWorktrees()).toContain(path);
 	});
@@ -205,12 +199,7 @@ describe("disposing of a worktree", () => {
 
 	it("keeps commits no branch has that nobody was told of, until a branch has them", async () => {
 		const path = await addWorktree("feature");
-		await runGit(command, ["switch", "--quiet", "--detach"], { cwd: path });
-		await runGit(
-			command,
-			["commit", "--quiet", "--allow-empty", "--message", "loose"],
-			{ cwd: path },
-		);
+		await detach(path, 1);
 		for (const force of [false, true])
 			await expect(
 				disposeWorktreeFolder(gitIn(command, repository), path, force),
@@ -221,12 +210,8 @@ describe("disposing of a worktree", () => {
 					),
 				},
 			});
-		// Told of fewer than there are is not told of them.
-		await runGit(
-			command,
-			["commit", "--quiet", "--allow-empty", "--message", "another"],
-			{ cwd: path },
-		);
+		// Told of fewer than there are.
+		await commitEmpty(path);
 		await expect(
 			disposeWorktreeFolder(gitIn(command, repository), path, true, {
 				kind: "busy",
@@ -236,16 +221,15 @@ describe("disposing of a worktree", () => {
 			wire: { summary: expect.stringContaining("コミットが 2 件") },
 		});
 		expect(await listedWorktrees()).toContain(path);
-		// Read before a task's cleanup stops anything (`readLeftovers`).
+		// Read before a task's cleanup stops anything.
 		const left = await readLeftovers({ git: command, root: path });
-		expect(left.dirty).toBe(false);
+		expect(left.changed).toBe(0);
 		expect(left.left).toEqual([
 			{
 				root: path,
 				reason: expect.stringContaining("どのブランチにもないコミット 2 件"),
 			},
 		]);
-		// Those the person was told of are not left; one more, and all are said.
 		const told = (count: number) =>
 			readLeftovers({ git: command, root: path, told: busy(count) });
 		expect(await told(2)).toMatchObject({ loose: 2, left: [] });
@@ -261,13 +245,7 @@ describe("disposing of a worktree", () => {
 
 	it("a count of them keeps the worktree beyond what was told, for each asker alike", async () => {
 		const path = await addWorktree("feature");
-		await runGit(command, ["switch", "--quiet", "--detach"], { cwd: path });
-		for (const message of ["one", "two"])
-			await runGit(
-				command,
-				["commit", "--quiet", "--allow-empty", "--message", message],
-				{ cwd: path },
-			);
+		await detach(path, 2);
 		for (const [told, kept] of [
 			[undefined, true],
 			[0, true],
@@ -279,7 +257,6 @@ describe("disposing of a worktree", () => {
 			expect(looseBeyondTold(2, of)).toBe(kept ? 2 : 0);
 			const tree = { git: command, root: path, told: of };
 			expect((await readLeftovers(tree)).left).toHaveLength(kept ? 1 : 0);
-			// The word to discard is no answer about these.
 			for (const discard of [false, true]) {
 				const checked = checkTaskWorktrees([tree], discard);
 				if (kept)
@@ -326,12 +303,7 @@ describe("disposing of a worktree", () => {
 			{ kind: "unknown", diagnostic: "close_commits_unknown" },
 		] as const) {
 			const path = await addWorktree(`feature-${told.kind}`);
-			await runGit(command, ["switch", "--quiet", "--detach"], { cwd: path });
-			await runGit(
-				command,
-				["commit", "--quiet", "--allow-empty", "--message", "loose"],
-				{ cwd: path },
-			);
+			await detach(path, 1);
 			await disposeWorktreeFolder(
 				gitIn(command, repository),
 				path,
@@ -344,7 +316,7 @@ describe("disposing of a worktree", () => {
 
 	it("removes a clean worktree detached where a branch is", async () => {
 		const path = await addWorktree("feature");
-		await runGit(command, ["switch", "--quiet", "--detach"], { cwd: path });
+		await detach(path, 0);
 		await disposeWorktreeFolder(gitIn(command, repository), path, false);
 		await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
 	});
@@ -353,10 +325,9 @@ describe("disposing of a worktree", () => {
 		"fails, and deletes nothing, when the folder cannot be read",
 		needs(lacksPermissions),
 		async () => {
-			// The bug this exists for: `stat` failing with EACCES used to read as
-			// "the folder is already gone", so the disposal pruned git's record and
-			// reported success, leaving a folder full of work that nothing in git
-			// remembered.
+			// A `stat` that fails with EACCES is not a folder that is gone: pruning
+			// git's record then would leave a folder full of work that nothing in git
+			// remembers.
 			const path = await addWorktree("feature");
 			await writeFile(join(path, "scratch.txt"), "unsaved\n");
 			locked = parent;
@@ -385,15 +356,12 @@ describe("disposing of a worktree", () => {
 			recursive: true,
 			force: true,
 		});
-		// What is left in it nothing can say: only the forced answer takes it.
 		await expect(
 			disposeWorktreeFolder(gitIn(command, repository), path, false),
 		).rejects.toMatchObject({
 			wire: { summary: expect.stringContaining("git の記録が消えていて") },
 		});
 		expect(await readFile(join(path, "scratch.txt"), "utf8")).toBe("unsaved\n");
-		// git now refuses — it has no record to remove — and without the folder's
-		// own claim the folder would stay there for ever.
 		await disposeWorktreeFolder(gitIn(command, repository), path, true);
 		await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
 	});
@@ -405,7 +373,7 @@ describe("disposing of a worktree", () => {
 			force: true,
 		});
 		const left = await readLeftovers({ git: command, root: worktree });
-		expect(left.dirty).toBe(true);
+		expect(left.changed).toBe(1);
 		expect(left.left).toEqual([
 			{
 				root: worktree,
@@ -447,12 +415,18 @@ describe("disposing of a worktree", () => {
 	});
 
 	it("never deletes a folder that does not name this repository", async () => {
-		// The fallback has none of `git worktree remove`'s protection, so this is
-		// where it gets it: a folder that is not this repository's worktree is a
-		// folder DevHub does not delete, whatever the close was asked to do.
 		const stranger = join(parent, "stranger");
 		await mkdir(stranger);
 		await writeFile(join(stranger, "keep.txt"), "mine\n");
+		await expect(
+			disposeWorktreeFolder(gitIn(command, repository), stranger, true),
+		).rejects.toBeInstanceOf(NamedFailure);
+		expect(await readFile(join(stranger, "keep.txt"), "utf8")).toBe("mine\n");
+		// Another repository's worktree, whose record that one lost.
+		await writeFile(
+			join(stranger, ".git"),
+			`gitdir: ${join(parent, "other", ".git", "worktrees", "stranger")}\n`,
+		);
 		await expect(
 			disposeWorktreeFolder(gitIn(command, repository), stranger, true),
 		).rejects.toBeInstanceOf(NamedFailure);

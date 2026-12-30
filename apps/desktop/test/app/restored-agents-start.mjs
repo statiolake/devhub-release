@@ -1,38 +1,14 @@
-// A launch after the machine went down: DevHub from this checkout on the
-// harness profile (`test/harness/app.mjs`), started again on what it kept,
-// with the tmux server and every program in it gone.
+// A launch after the machine went down: started again on what it kept, with the tmux
+// server and every program in it gone (`docs/agent-gui.md`, "Its program gone";
+// `docs/decisions/layout.md`, record 5).
 //
-// The first run opens a Workspace with a terminal and three GUI Agents: one that
-// is idle, with words in its composer, one in the middle of a turn, with a
-// message waiting for it to end, and one that could not start (its CLI is not
-// there), with its first message waiting. DevHub and its tmux server are then
-// killed at once (`app.stop`). In the second run (`docs/agent-gui.md`, "Its program
-// gone"; `docs/decisions/layout.md`, record 5):
-//
-// - both Agents are where they were, asleep, and no CLI is started for them;
-//   the draft and the waiting message are kept, and nothing is said as a
-//   failure;
-// - the terminal has a new shell, in the folder the old one was in;
-// - a message to the idle one starts its CLI once, on its session;
-// - the turn that was cut says so; the next message brings the waiting one with
-//   it, each once;
-// - the one that never started is there, saying so; 再試行 starts it and its
-//   message goes, once.
-//
-// The second run also has something to say before its runtimes are up, a
-// colour theme in the settings that nobody has: `bootstrapShell` raises
-// that notice before the terminals are started, and a notice changes the projection.
-// A projection change follows the machines' loops; a loop for the restored
-// Agent's machine that existed then would ask for a reconcile round before
-// the Agent adapter was wired, which ends the process
-// (`AgentEffects.reconcile`'s invariant). The loops are made from the wiring
-// (`MachineRounds.start`), so the second run comes up and its rounds
-// run.
-//
-//   scripts/with-xvfb.sh node test/app/restored-agents-start.mjs   (after the build)
+// The second run also has something to say before its runtimes are up, a colour
+// theme in the settings that nobody has: that notice is raised before the terminals
+// are started, and a notice changes the projection, which the machines' loops
+// follow. A loop for the restored Agent's machine that existed then would ask for a
+// reconcile round before the Agent adapter was wired, which ends the process.
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
@@ -42,27 +18,29 @@ import {
 } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { freePort } from "../../src/main/loopback.ts";
-import { trustUnder } from "../harness/app.mjs";
+import { keptFile, trustUnder } from "../harness/app.mjs";
+import { FAKE_SESSION } from "../harness/claudeWire.mjs";
 import { newRun, until, windowOf } from "../harness/drive.mjs";
 import { COMPOSER_FIELD, laidOut } from "../harness/onScreen.mjs";
+import { built } from "../harness/profile.mjs";
 
-const run = await newRun("dh-restore-");
+const { STATE_FILES } = built("main/storage/recordFiles");
+const { ptyName } = built("main/pty/tmux/names");
+const run = await newRun();
 const { root, paths } = run;
 const secondPort = await freePort();
 const { inDocument: inFirst } = windowOf(run.port);
 const { inDocument: inSecond } = windowOf(secondPort);
 
-// Everything under the run's root trusted, so the Agent starts without asking.
 const seed = (userData) => {
   trustUnder(userData, root);
 };
 
 // Two profiles of the harness's stand-in CLI, each start written down with its
 // arguments: one that answers at once, and one whose turn does not get past its
-// first step the first time it is started.
-// A third has no command until `install` is called.
+// first step the first time it is started. A third has no command until
+// `install` is called.
 const starts = join(root, "starts.log");
 const fakeClaude = fileURLToPath(
   new URL("../harness/fake-claude.mjs", import.meta.url),
@@ -94,25 +72,23 @@ appendFileSync(
     // A notice holds until it is looked for here.
     "\n[general]\nnotice_seconds = 0\n",
 );
-/** Each start of a CLI so far, of profile `id`. */
 const startsOf = (id) =>
   readFileSync(starts, "utf8")
     .split("\n")
     .filter((line) => line.startsWith(`${id} `));
 
-/** `devhub --tell --json <words>` of `app`, read. */
 async function tell(app, ...words) {
-  const { stdout } = await promisify(execFile)(
-    app.cliPath,
+  const { code, out, err } = await app.cliEnded(
     ["--tell", "--json", ...words],
-    { cwd: paths.workspaceA, env: app.cliEnv, timeout: 60_000 },
+    paths.workspaceA,
+    { timeout: 60_000 },
   );
-  return JSON.parse(stdout);
+  assert.equal(code, 0, `devhub ${words.join(" ")}: ${out}${err}`);
+  return JSON.parse(out);
 }
 
-/** The restored model's Agents' names, from the state file. */
 function agentsInState(userData) {
-  const file = join(userData, "devhub", "state.json");
+  const file = keptFile(userData, built("model/stateFile").STATE_FILE);
   if (!existsSync(file)) return [];
   const text = readFileSync(file, "utf8");
   return [...text.matchAll(/"temporary_name":\s*"(restored-[a-z]+)"/gu)].map(
@@ -124,18 +100,16 @@ const DRAFT = "words not sent yet";
 const WAITING = "after this turn";
 const FIRST = "the first words of all";
 const FOLDER = join(paths.workspaceA, "src");
-/** The composer on screen of the Agent, and of no other: another's is there until the window has gone to this one. */
-const composerOf = (agent) =>
-  `${laidOut(`[data-region-key$=":agent:${agent}"] ${COMPOSER_FIELD}`)}[0]`;
+/** The Agent's, and no other's: another's is there until the window has gone to this one. */
+const composerOf = (pane) =>
+  `${laidOut(`.pane-page[data-pane="${pane}"] ${COMPOSER_FIELD}`)}[0]`;
 
-/** Type `words` in the composer of `agent`, on screen. */
-const typed = (agent, words) =>
+const typed = (pane, words) =>
   `(() => {
-    const field = ${composerOf(agent)};
+    const field = ${composerOf(pane)};
     field.focus();
     return document.execCommand("insertText", false, ${JSON.stringify(words)});
   })()`;
-/** Press the button on screen that `selector` or, with it, `label` finds. */
 const pressed = (selector, label) =>
   `(() => {
     const button = ${laidOut(selector)}.find(
@@ -150,7 +124,7 @@ const onScreen = (words) =>
   `document.body.innerText.includes(${JSON.stringify(words)})`;
 
 const draftsIn = (app) => {
-  const file = join(app.userData, "devhub", "unsent.json");
+  const file = keptFile(app.userData, built("main/drafts/drafts").UNSENT_FILE);
   return existsSync(file) ? readFileSync(file, "utf8") : "";
 };
 async function agentCalled(app, name) {
@@ -159,7 +133,19 @@ async function agentCalled(app, name) {
   assert.ok(agent, `${name} is in DevHub: ${JSON.stringify(agents)}`);
   return agent;
 }
-/** A file of the Agent's host (`hostScript.ts`), whichever profile's folder it is in. */
+/** The pane that shows the Agent. */
+const paneOf = (app, agent) =>
+  until(`a pane that shows ${agent.name}`, async () => {
+    const { panes } = await tell(
+      app,
+      "pane",
+      "list",
+      "--workspace",
+      agent.workspace.id,
+    );
+    return panes.find((one) => one.page === agent.id)?.id;
+  });
+/** A file of the Agent's host, whichever profile's folder it is in. */
 function hostFile(id, name) {
   const under = join(paths.home, ".devhub");
   const folder = readdirSync(under).find((one) =>
@@ -172,7 +158,6 @@ function hostFile(id, name) {
 let terminal;
 let drafts;
 try {
-  // The first run: a Workspace, and a GUI Agent in it, written down.
   const first = await run.start({
     logPath: join(root, "first.log"),
     size: [1200, 800],
@@ -198,59 +183,59 @@ try {
       async () =>
         (await agentCalled(first, "restored-cut")).status === "working",
     );
-    // Theirs to have after its turn, which never ends.
+    // Waits for the turn's end, which never comes.
     await tell(first, "agent", "send", "restored-cut", "--text", WAITING);
 
-    // A terminal, moved to another folder.
     const made = await tell(
       first,
       ...["pane", "tab", "new", "--workspace", paths.workspaceA],
     );
     terminal = made.pane ?? made.id;
-    first.tmux("send-keys", "-t", `devhub-pty:${terminal}`, "cd src", "Enter");
-    const places = join(first.userData, "devhub", "terminal-places.json");
+    first.tmux("send-keys", "-t", ptyName(terminal), "cd src", "Enter");
+    const places = keptFile(first.userData, STATE_FILES.terminalPlaces);
     await until("the terminal's folder is kept", () =>
       readFileSync(places, "utf8").includes(FOLDER),
     );
 
-    // One whose CLI is not there, started from the window as the person does:
-    // it stays, and is written to.
+    // Started from the window, as the person does: from there it stays, and is
+    // written to.
     const { workspace } = await agentCalled(first, "restored-idle");
     const asked = { type: "create_agent", workspaceId: workspace.id };
     void inFirst(
       `void window.devhub.dispatch(${JSON.stringify({ ...asked, profileId: "absent" })})`,
     );
-    const absentId = await until("the third Agent did not start", async () => {
-      const absent = await agentCalled(first, "absent");
-      return absent.control === "launch-failed" && absent.id;
+    const absent = await until("the third Agent did not start", async () => {
+      const one = await agentCalled(first, "absent");
+      return one.control === "launch-failed" && one;
     });
+    const absentPane = await paneOf(first, absent);
     await until("its composer", () =>
       inFirst(
-        `${composerOf(absentId)}?.placeholder.startsWith("起動していません")`,
+        `${composerOf(absentPane)}?.placeholder.startsWith("起動していません")`,
       ),
     );
-    await inFirst(typed(absentId, FIRST));
+    await inFirst(typed(absentPane, FIRST));
     await until("its message is sent", () =>
       inFirst(pressed("button.conversation-send")),
     );
     await until("its message waits", () =>
       readFileSync(
-        join(first.userData, "devhub", "held-messages.json"),
+        keptFile(first.userData, STATE_FILES.heldMessages),
         "utf8",
       ).includes(FIRST),
     );
 
-    // Words in the idle one's composer, not sent.
     await tell(first, "focus", "restored-idle");
-    const { id: idleId } = await agentCalled(first, "restored-idle");
+    const idle = await agentCalled(first, "restored-idle");
+    const idlePane = await paneOf(first, idle);
     await until("the composer", () =>
-      inFirst(`${composerOf(idleId)} !== undefined`),
+      inFirst(`${composerOf(idlePane)} !== undefined`),
     );
-    await inFirst(typed(idleId, DRAFT));
+    await inFirst(typed(idlePane, DRAFT));
     await until("the draft is kept", () => draftsIn(first).includes(DRAFT));
     assert.deepEqual(
       JSON.parse(draftsIn(first)).words,
-      { [JSON.stringify({ kind: "agent", agentId: idleId })]: DRAFT },
+      { [JSON.stringify({ kind: "agent", agentId: idle.id })]: DRAFT },
       "the draft is the Agent's it was written to",
     );
     drafts = draftsIn(first);
@@ -264,7 +249,6 @@ try {
     first.stop();
   }
 
-  // The second run: the same state, and a theme nobody has.
   const settings = readFileSync(paths.settings, "utf8");
   const broken = settings.replace(
     /^theme = .*$/mu,
@@ -301,20 +285,21 @@ try {
   );
   run.held("a launch with restored Agents and an early notice");
 
-  // Both are there, asleep, and nothing was started or lost.
   const asleep = async (name, status) => {
     const agent = await agentCalled(second, name);
     assert.equal(agent.status, status, name);
     assert.equal(agent.asleep, true, `${name} is asleep`);
   };
   await asleep("restored-idle", "idle");
-  // On the person, whose message waits.
   await asleep("restored-cut", "waiting");
   assert.equal(startsOf("quick").length, 1, "no CLI started by the launch");
   assert.equal(startsOf("stuck").length, 1, "no CLI started by the launch");
   assert.equal(draftsIn(second), drafts, "the draft is as it was");
   await tell(second, "focus", "restored-idle");
-  const { id: idleAgain } = await agentCalled(second, "restored-idle");
+  const idleAgain = await paneOf(
+    second,
+    await agentCalled(second, "restored-idle"),
+  );
   await until("the draft is in the composer", () =>
     inSecond(`${composerOf(idleAgain)}?.value === ${JSON.stringify(DRAFT)}`),
   );
@@ -324,8 +309,7 @@ try {
     ),
   );
   assert.deepEqual(
-    // Of an Agent, a pane or a terminal: the stand-in CLI has notices of its
-    // own (it tells no usage limits).
+    // The stand-in CLI has notices of its own (it tells no usage limits).
     said.filter(
       (one) =>
         /restored-|ペーン|ターミナル/u.test(one) &&
@@ -336,7 +320,6 @@ try {
   );
   run.held("the Agents are asleep where they were, the draft kept");
 
-  // The terminal: a new shell in the same pane, where the old one was.
   const panes = await tell(
     second,
     ...["pane", "list", "--workspace", paths.workspaceA],
@@ -346,7 +329,6 @@ try {
   assert.equal(shell.command, "bash");
   run.held("the terminal has a new shell in its folder");
 
-  // The idle one: a message wakes it, once, on its session.
   await tell(second, "agent", "send", "restored-idle", "--text", "go on");
   const idle = await agentCalled(second, "restored-idle");
   await until(
@@ -357,7 +339,7 @@ try {
   );
   const woken = startsOf("quick");
   assert.equal(woken.length, 2, "one CLI, once");
-  assert.match(woken[1], /--resume 00000000-0000-4000-8000-00000000057a/u);
+  assert.ok(woken[1].includes(`--resume ${FAKE_SESSION}`), woken[1]);
   assert.equal(
     draftsIn(second),
     drafts,
@@ -365,7 +347,6 @@ try {
   );
   run.held("a message wakes the idle one on its session");
 
-  // The cut one: nothing went by itself; the next word brings what waited.
   assert.equal(startsOf("stuck").length, 1, "nothing woke the cut one");
   const cut = await tell(second, "agent", "read", "restored-cut");
   assert.match(JSON.stringify(cut), /ターンはここで切れています/u);
@@ -390,7 +371,6 @@ try {
     );
   run.held("the cut one goes on when it is told to, nothing twice");
 
-  // The one that never started: there, saying so, until it is tried again.
   const absent = await agentCalled(second, "absent");
   assert.equal(absent.control, "launch-failed");
   assert.match(absent.failure, /^not_started: /u);

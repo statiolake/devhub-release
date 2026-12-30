@@ -1,18 +1,6 @@
 /**
- * A `ui` part's bundle as a module its Worker can import (`worker.ts`):
- * from a `blob:` URL, with no `'unsafe-eval'` and no import maps (Workers
- * have none).
- *
- * - **An ES module**: each `@devhub/api` specifier it imports (static,
- *   `export … from` and `import()`) is rewritten to the `blob:` URL of
- *   DevHub's module (`provided.ts`); one this place does not provide is
- *   refused by name.
- * - **CommonJS**: wrapped in a function given `exports`, `module` and a
- *   `require` that answers `@devhub/api` alone, its `module.exports` the
- *   module's default export.
- *
- * Anything else a bundle imports is not there: a `ui` part is one file
- * (esbuild), `@devhub/api` external.
+ * A `ui` part's bundle as a module its Worker can import (`docs/extensions.md`,
+ * "The `ui` part runner").
  *
  * Pure: no DOM, no Node.
  */
@@ -22,7 +10,6 @@ import {
   notProvided,
 } from "../extensionHost/parts/provided.js";
 
-/** What a `ui` part's file is held to, as a refusal says it. */
 export const ONE_BUNDLED_FILE =
   "a ui part is one bundled file with only @devhub/api external";
 
@@ -36,7 +23,6 @@ export const PART_REQUIRE = Symbol.for("devhub.api.require");
 const SPECIFIER =
   /(?<=(?:^|[^\w$.])(?:from|import)\s*(?:\(\s*)?)(["'])([^"'\n\\]+)\1/gu;
 
-/** Each `@devhub/api` specifier in an ES module's text. */
 export function apiSpecifiers(source: string): string[] {
   const found = new Set<string>();
   for (const match of source.matchAll(SPECIFIER)) {
@@ -46,7 +32,6 @@ export function apiSpecifiers(source: string): string[] {
   return [...found];
 }
 
-/** An ES module's text with its `@devhub/api` specifiers at `url(specifier)`. */
 export function rewriteApiImports(
   source: string,
   provided: Readonly<Record<string, object>>,
@@ -62,7 +47,6 @@ export function rewriteApiImports(
   );
 }
 
-/** A CommonJS bundle as an ES module whose default export is its `module.exports`. */
 export function wrapCommonJs(source: string, main: string): string {
   const slash = main.lastIndexOf("/");
   const directory = slash < 0 ? "." : main.slice(0, slash);
@@ -76,7 +60,6 @@ export function wrapCommonJs(source: string, main: string): string {
   ].join("\n");
 }
 
-/** The `require` a CommonJS `ui` part is given. */
 export function partRequire(
   provided: Readonly<Record<string, object>>,
 ): (specifier: string) => object {

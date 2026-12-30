@@ -45,7 +45,6 @@ export const GRAMMARS = {
 
 export type GrammarId = keyof typeof GRAMMARS;
 
-/** What people write after the fence, for the grammars above. */
 const ALIASES: Readonly<Record<string, GrammarId>> = {
   bash: "shellscript",
   cjs: "javascript",

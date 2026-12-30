@@ -69,8 +69,8 @@ describe("editorPagesWanted", () => {
 			new Set(["a"].map(aWorkspaceId)),
 			new Set(["d"].map(aWorkspaceId)),
 		);
-		// `a` on screen is made; `b` lives and has a page; `c` has a page
-		// but is no longer live; `d` is waited on.
+		// `a` is on screen; `b` lives and has a page; `c` has a page but is no longer
+		// live; `d` is waited on.
 		expect([...wanted].sort()).toEqual(["a", "b", "d"]);
 	});
 

@@ -1,10 +1,9 @@
 /**
- * An extension the settings declare that does not run (not installed, not
- * allowed), asked for by its page (`show_page:<owner/repo>`) or by its row on
- * the command line: said as that, with a button to Settings ▸ Extensions,
- * never nothing.
+ * An extension the settings declare that does not run, asked for by its page
+ * (`show_page:<owner/repo>`) or by its row on the command line.
  */
 
+import { anExtension, aWorkspaceId } from "../../model/ids.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunningExtensions } from "../extensions/running.js";
 import type { ExtensionHosts } from "../extensionHosts/hosts.js";
@@ -12,7 +11,6 @@ import type { ExtensionService } from "../extensions/service.js";
 import type { CommandLinePorts } from "./commandLine.js";
 import { quietNotices } from "./notices.testKit.js";
 import type { PagesShownPorts } from "./pagesShown.js";
-import { workspaceId } from "../../model/ids.js";
 import { settingsPath } from "../../model/menuPath.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
@@ -28,7 +26,7 @@ const { CommandLine } = await import("./commandLine.js");
 const { EnabledExtensions } = await import("./enabledExtensions.js");
 const { PagesShown } = await import("./pagesShown.js");
 
-const W1 = workspaceId("550e8400-e29b-41d4-a716-446655440001");
+const W1 = aWorkspaceId("550e8400-e29b-41d4-a716-446655440001");
 
 interface Local {
 	readonly repository: string;
@@ -102,7 +100,7 @@ describe("show_page of a declared extension that is not installed", () => {
 			version: "v0.7.0",
 			problems: [],
 		});
-		pages.showPage(W1, "alice/review-relay");
+		pages.showPage(W1, anExtension("alice/review-relay"));
 		expect(shown).toEqual([]);
 		const said = board.toasts();
 		expect(said).toHaveLength(1);
@@ -112,7 +110,6 @@ describe("show_page of a declared extension that is not installed", () => {
 		expect(said[0]?.actions).toEqual([{ label: "拡張機能を開く" }]);
 		board.act(said[0]?.id ?? -1, 0);
 		expect(opened).toEqual(["Extensions"]);
-		// The notice goes with the press.
 		expect(board.toasts()).toEqual([]);
 		expect(board.history()[0]?.actions).toEqual([]);
 	});
@@ -126,9 +123,8 @@ describe("show_page of a declared extension that is not installed", () => {
 			title: "Review",
 			problems: [],
 		});
-		pages.showPage(W1, "alice/review-relay");
-		pages.showPage(W1, "alice/review-relay");
-		// Pressed again: said again, a toast of its own.
+		pages.showPage(W1, anExtension("alice/review-relay"));
+		pages.showPage(W1, anExtension("alice/review-relay"));
 		const said = board.history();
 		expect(said).toHaveLength(2);
 		expect(said[0]?.summary).toMatch(
@@ -138,11 +134,11 @@ describe("show_page of a declared extension that is not installed", () => {
 
 	it("shows the page of one that runs, and leaves one not declared to the page's own refusal", () => {
 		const running = controller(undefined, true);
-		running.pages.showPage(W1, "alice/review-relay");
+		running.pages.showPage(W1, anExtension("alice/review-relay"));
 		expect(running.shown).toEqual(["alice/review-relay"]);
 		expect(running.board.history()).toEqual([]);
 		const undeclared = controller(undefined);
-		undeclared.pages.showPage(W1, "someone/else");
+		undeclared.pages.showPage(W1, anExtension("someone/else"));
 		expect(undeclared.shown).toEqual(["someone/else"]);
 		expect(undeclared.board.history()).toEqual([]);
 	});
@@ -166,7 +162,7 @@ describe("the command line's entry of a declared extension that does not run", (
 			available: () => false,
 			notRunning: [
 				{
-					repository: "alice/review-relay",
+					repository: anExtension("alice/review-relay"),
 					reason:
 						"Review Relay v0.11.0 はインストール済みですが、まだ許可されていません",
 				},

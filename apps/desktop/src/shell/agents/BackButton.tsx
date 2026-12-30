@@ -23,7 +23,6 @@ export function BackButton({
   readonly to: string | undefined;
   /** The key that does the same (`model/keyNotation.ts`), where one does. */
   readonly keys: string | undefined;
-  /** It has the keyboard as its page opens. */
   readonly autoFocus?: boolean;
   readonly onBack: () => void;
 }) {

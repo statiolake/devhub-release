@@ -1,5 +1,3 @@
-/** What the log keeps of what an Agent did, and of what it typed. */
-
 import { anAgentId } from "../../model/ids.testKit.js";
 import {
 	mkdirSync,
@@ -15,17 +13,21 @@ import { AppendedFile } from "../storage/appendedFile.js";
 import { flushUnwrittenFiles } from "../storage/unwrittenFiles.js";
 import { type AuditedAct, AuditLog, KEEP_DAYS, typedLength } from "./audit.js";
 
+const AGENT = { kind: "agent", agentId: anAgentId("a") } as const;
+const logPath = () => join(makeTempDir("audit-"), "browser-audit.jsonl");
+const logFile = (path: string) => new AppendedFile(path, "what was done");
+
 describe("the audit log", () => {
 	it("keeps how long typed text was, never the text", () => {
 		expect(typedLength("Input.insertText", { text: "hunter2" })).toBe(7);
 		expect(
 			typedLength("Runtime.evaluate", { expression: "x" }),
 		).toBeUndefined();
-		const path = join(makeTempDir("audit-"), "browser-audit.jsonl");
-		const log = new AuditLog(new AppendedFile(path, "what was done"));
+		const path = logPath();
+		const log = new AuditLog(logFile(path));
 		log.record({
 			kept: true,
-			by: { kind: "agent", agentId: "a" },
+			by: AGENT,
 			road: "cli",
 			action: "type",
 			target: "Password",
@@ -34,7 +36,7 @@ describe("the audit log", () => {
 		});
 		log.record({
 			kept: true,
-			by: { kind: "agent", agentId: "a" },
+			by: AGENT,
 			road: "cdp",
 			action: "Input.insertText",
 			textLength: 7,
@@ -55,11 +57,11 @@ describe("the audit log", () => {
 	it("goes on when it cannot be written, and shows what the file does not have yet", () => {
 		const folder = makeTempDir("audit-");
 		const path = join(folder, "log.jsonl");
-		const log = new AuditLog(new AppendedFile(path, "what was done"));
+		const log = new AuditLog(logFile(path));
 		const click = (target: string) => {
 			log.record({
 				kept: true,
-				by: { kind: "agent", agentId: "a" },
+				by: AGENT,
 				road: "cli",
 				action: "click",
 				target,
@@ -82,11 +84,11 @@ describe("the audit log", () => {
 	});
 
 	it("leaves out a line that is none of the log's, and says so", () => {
-		const path = join(makeTempDir("audit-"), "log.jsonl");
-		const file = new AppendedFile(path, "what was done");
+		const path = logPath();
+		const file = logFile(path);
 		const log = new AuditLog(file);
 		const line = {
-			by: { kind: "agent", agentId: "a" },
+			by: AGENT,
 			action: "click",
 			outcome: "ok",
 		} as const;
@@ -109,10 +111,10 @@ describe("the audit log", () => {
 	});
 
 	it("writes nothing of a page nothing is kept of, and tells it while DevHub runs", () => {
-		const path = join(makeTempDir("devhub-audit-"), "browser-audit.jsonl");
-		const log = new AuditLog(new AppendedFile(path, "the log"), () => 1);
+		const path = logPath();
+		const log = new AuditLog(logFile(path), () => 1);
 		const read = {
-			by: { kind: "agent", agentId: "a1" },
+			by: AGENT,
 			road: "cli",
 			action: "snapshot",
 		} as const;
@@ -129,7 +131,7 @@ describe("the audit log", () => {
 			kept: false,
 			outcome: "refused",
 		});
-		expect(log.lines(anAgentId("a1")).map((one) => one.url)).toEqual([
+		expect(log.lines(AGENT.agentId).map((one) => one.url)).toEqual([
 			"https://example.com/kept",
 			"https://example.com/private",
 			"https://example.com/private",
@@ -140,10 +142,10 @@ describe("the audit log", () => {
 	});
 
 	it("reads a line that names who it is of by a text as it stands", () => {
-		const path = join(makeTempDir("audit-"), "log.jsonl");
+		const path = logPath();
 		const line = { at: 1, road: "ssh", action: "ssh-sign", outcome: "ok" };
 		const words = "(エージェントでないターミナル)";
-		const file = new AppendedFile(path, "what was done");
+		const file = logFile(path);
 		const log = new AuditLog(file);
 		file.append(JSON.stringify({ ...line, agentId: words }));
 		expect(log.history()).toEqual({
@@ -153,21 +155,18 @@ describe("the audit log", () => {
 
 	it("folds a burst of reads into one line, and drops lines older than it keeps", () => {
 		let now = 1_000_000;
-		const path = join(makeTempDir("audit-"), "log.jsonl");
+		const path = logPath();
 		writeFileSync(
 			path,
 			`${JSON.stringify({ at: now - (KEEP_DAYS + 1) * 86_400_000, agentId: "old" })}\n${JSON.stringify({ at: now - 1, agentId: "new" })}\n`,
 		);
-		const log = new AuditLog(
-			new AppendedFile(path, "what was done"),
-			() => now,
-		);
+		const log = new AuditLog(logFile(path), () => now);
 		expect(readFileSync(path, "utf8")).not.toContain('"old"');
 		for (let index = 0; index < 5; index += 1) {
 			now += 100;
 			log.record({
 				kept: true,
-				by: { kind: "agent", agentId: "a" },
+				by: AGENT,
 				road: "cdp",
 				action: "Runtime.evaluate",
 				outcome: "ok",
@@ -175,12 +174,12 @@ describe("the audit log", () => {
 		}
 		log.record({
 			kept: true,
-			by: { kind: "agent", agentId: "a" },
+			by: AGENT,
 			road: "cdp",
 			action: "Input.dispatchMouseEvent",
 			outcome: "ok",
 		});
-		const lines = log.lines(anAgentId("a"));
+		const lines = log.lines(AGENT.agentId);
 		expect(lines.map((one) => [one.action, one.count])).toEqual([
 			["reads", 5],
 			["Input.dispatchMouseEvent", undefined],
@@ -188,12 +187,12 @@ describe("the audit log", () => {
 	});
 
 	it("writes the line it is folding as DevHub quits", () => {
-		const path = join(makeTempDir("audit-"), "log.jsonl");
-		const log = new AuditLog(new AppendedFile(path, "what was done"));
+		const path = logPath();
+		const log = new AuditLog(logFile(path));
 		for (let index = 0; index < 2; index += 1)
 			log.record({
 				kept: true,
-				by: { kind: "agent", agentId: "a" },
+				by: AGENT,
 				road: "cdp",
 				action: "Runtime.evaluate",
 				outcome: "failed",
@@ -215,7 +214,7 @@ describe("the audit log", () => {
 			now += 100;
 			log.record({
 				kept: true,
-				by: { kind: "agent", agentId: "a" },
+				by: AGENT,
 				road: "cdp",
 				tab: 1,
 				url: "https://example.com/",
@@ -238,7 +237,7 @@ describe("the audit log", () => {
 		say();
 		expect(
 			log
-				.lines(anAgentId("a"))
+				.lines(AGENT.agentId)
 				.map(({ tab, action, outcome, detail, count }) => [
 					tab,
 					action,

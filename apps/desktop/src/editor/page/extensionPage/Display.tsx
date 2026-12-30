@@ -1,10 +1,6 @@
 /**
- * A page's display components: `markdown`, `text`, `badge`,
- * `progress` and `kbd`, in the UI font and the page's colours. Nothing here
- * takes the keys. A `markdown` is GitHub-flavoured and its raw HTML is
- * dropped (`skipHtml`: the text is the part's); a link is drawn, not
- * followed (a click would navigate the renderer), and an image is its alt
- * text; only code is monospace.
+ * A page's display components (`docs/extensions.md` "Splits, forms and
+ * tables"). None takes the keys.
  */
 
 import { clamp } from "../../../model/clamp";
@@ -32,6 +28,7 @@ const COMPONENTS = {
   img: ({ alt }: { alt?: string }) => <span>{alt}</span>,
 };
 
+/** The text is an extension's, or what it read somewhere: nothing in it acts. */
 export function MarkdownView({ node }: { readonly node: MarkdownNode }) {
   return (
     <div className="devhub-extension-page-markdown">

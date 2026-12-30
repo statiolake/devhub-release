@@ -52,7 +52,6 @@ describe("the model, effort and mode new sessions start on, as [agents.claude] a
     for (const cli of ["claude", "codex"] as const) {
       expect(agents[cli].model).not.toBe("");
       expect(agents[cli].effort).not.toBe("");
-      // Both CLIs start in their Auto mode unless told otherwise.
       expect(agents[cli].mode).toBe("auto");
     }
   });
@@ -95,7 +94,6 @@ describe("the model, effort and mode new sessions start on, as [agents.claude] a
   });
 
   it("refuses a mode the CLI does not have, naming the key", () => {
-    // Codex's modes are its own: Claude's names are not among them.
     const codex = source('[agents.codex]\nmode = "acceptEdits"');
     expect(codeOf(() => parseConfig(codex))).toBe("invalid_cli_default");
     expect(pathOf(() => parseConfig(codex))).toBe("agents.codex.mode");

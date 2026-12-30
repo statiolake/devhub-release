@@ -1,47 +1,21 @@
 /**
  * The messages a GUI Agent's conversation holds (`Transcript.pending`), the
- * person's and DevHub's, kept across a restart of DevHub.
+ * person's and DevHub's, as `held-messages.json` keeps them across a restart of
+ * DevHub (`docs/agent-gui.md`, "Messages that wait, and sending one into a
+ * turn").
  *
- * Every message is held from the moment it is sent, one that goes at once
- * too, and the composer has let go of the words by then: a held message only
- * in memory would be gone, with nothing to say so, when DevHub quits.
- * Each Agent's held messages are a record in `held-messages.json` beside
- * `state.json` (`agentRecords.ts`): written on every change to them — one
- * held, changed, taken back, written — and read back when the Agent's
- * conversation is opened, which shows them held as before and writes each
- * once the Agent is idle.
- *
- * **Never written twice.** Before a held message is written to the CLI, its
- * record says its write has begun (`writing`), and only once the write is done
- * does it go. A record that still says so when it is read back
- * (`writesLeft`) is one a DevHub that quit (or crashed) may or may not have
- * written. It is not written again by itself:
- * it is held with that said as its failure (`MAYBE_SENT`), so the person
- * reads the conversation and sends it again (Send now) or takes it back.
- * A message lost in silence and one sent twice are both worse than a
- * question the person can answer at a glance. It is so of DevHub's messages
- * too: nobody but a reader of the conversation knows whether it arrived.
- *
- * **Not everything held is on disk** (`survives`): a message whose owner says
- * it again after a restart (`DevhubWords.owned`) would be said twice, and one
- * whose wording is under review is the sheet's, which a restart closes. Main
- * holds them all the same, in memory: the engine that ran the conversation can
- * end without DevHub ending.
- *
- * Whether the person has a held message open to change is the page's, and is
- * not kept, nor that one is on its way before its write begins (`toKeep`):
- * after a restart it is what it was before.
- *
- * How the file has a message (`StoredMessage`) is known here alone.
+ * One whose write had begun when DevHub ended is never written again by itself,
+ * DevHub's own included: a message lost in silence and one sent twice are both
+ * worse than a question the person can answer at a glance.
  */
 
 import { eachRead } from "../../storage/jsonFile.js";
-import { agentIdWritten } from "../../../model/ids.js";
-import type { AgentId } from "../../../model/ids.js";
+import { PROGRAM_GONE_WHY } from "../../../model/agentLoop.js";
+import { type AgentId, readId } from "../../../model/ids.js";
 import { isRecord } from "../../../model/record.js";
 import {
 	attachedImages,
-	INJECTED_ORIGINS,
+	isInjectedOrigin,
 	pendingId,
 	heldFailure,
 	standsHeld,
@@ -60,7 +34,7 @@ import {
 	WORDS_KEPT,
 } from "./agentRecords.js";
 
-/** One held message as the file has it. */
+/** One held message as the file has it, which only this module knows. */
 interface StoredMessage extends Pick<PendingMessage, "id" | "text" | "images"> {
 	/** Why it did not go: it stands. */
 	readonly failure?: string;
@@ -88,6 +62,9 @@ export const MAYBE_SENT = maybeSent(
 	"このメッセージをエージェントに書き込んでいる途中で DevHub が止まったため",
 );
 
+/** What a message stands as whose write was not seen to end. */
+const WRITE_UNFINISHED = { kind: "stands", failure: MAYBE_SENT } as const;
+
 /** Its write was not answered (`write_unanswered`). */
 export const UNANSWERED_WRITE = maybeSent(
 	"このメッセージの書き込みに返事がなかったため",
@@ -95,11 +72,11 @@ export const UNANSWERED_WRITE = maybeSent(
 
 /** Its write was done, and the Agent's program ended before saying it took it. */
 export const ENDED_WRITE = maybeSent(
-	"このメッセージを送った直後にエージェントのプログラムが終了したため",
+	`このメッセージを送った直後に${PROGRAM_GONE_WHY}`,
 );
 
 export const HELD_RECORDS: AgentRecordsKind<readonly PendingMessage[]> = {
-	id: agentIdWritten,
+	id: readId<AgentId>,
 	written: (id) => id,
 	key: "held",
 	called: "エージェントに送るために預かっていたメッセージ",
@@ -138,7 +115,7 @@ export const HELD_RECORDS: AgentRecordsKind<readonly PendingMessage[]> = {
 				images,
 				state:
 					record.writing === true
-						? { kind: "stands", failure: MAYBE_SENT }
+						? WRITE_UNFINISHED
 						: record.failure === undefined
 							? WAITING
 							: { kind: "stands", failure: record.failure },
@@ -166,12 +143,11 @@ export const HELD_RECORDS: AgentRecordsKind<readonly PendingMessage[]> = {
 /** Whose of DevHub's a message on disk is: all there is to say of one that survives. */
 function devhubOrigin(value: unknown, agentId: AgentId): InjectedOrigin {
 	const { origin } = (value ?? {}) as { readonly origin?: unknown };
-	const found = INJECTED_ORIGINS.find((each) => each === origin);
-	if (found === undefined)
+	if (!isInjectedOrigin(origin))
 		throw new RecordRefused(
 			`a message of DevHub's held for ${agentId} does not say whose it is`,
 		);
-	return found;
+	return origin;
 }
 
 /** Its write has begun and is not seen to have ended: it may have arrived. */
@@ -197,9 +173,7 @@ export function writesLeft(
 ): readonly PendingMessage[] {
 	if (!messages.some(beingWritten)) return messages;
 	return messages.map((each) =>
-		beingWritten(each)
-			? { ...each, state: { kind: "stands", failure: MAYBE_SENT } }
-			: each,
+		beingWritten(each) ? { ...each, state: WRITE_UNFINISHED } : each,
 	);
 }
 
@@ -222,7 +196,6 @@ export function withGiven(
 		: [...held.slice(0, at), message, ...held.slice(at)];
 }
 
-/** DevHub's words for an Agent, first said or as agreed to, are some. */
 export function refuseEmpty(text: string): void {
 	if (text.trim() === "") throw new Error("an Agent cannot be sent empty text");
 }
@@ -251,7 +224,6 @@ export interface LetGoMessage {
 	readonly written?: number;
 }
 
-/** Where a conversation keeps its held messages: what was kept, and how to keep them now. */
 export interface HeldKeeping {
 	/** What was kept when the conversation was opened: none of it being written (`writesLeft`). */
 	readonly kept: readonly PendingMessage[];

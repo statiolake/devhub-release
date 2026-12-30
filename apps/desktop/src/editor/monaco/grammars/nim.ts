@@ -1,12 +1,3 @@
-/**
- * Nim (`.nim`, `.nims`, `.nimble`), which Monaco ships no grammar for: a
- * minimal Monarch grammar and configuration (`docs/language-servers.md`
- * "Languages, roots and feature switches"), registered by `load.ts` under the id `nim`. Keywords,
- * literals (numbers with their type suffixes, strings, raw and triple
- * quoted ones, characters), comments (`#`, `##`, the nesting `#[ ]#`),
- * pragmas `{. .}` and operators; folding by indentation (Nim is off-side).
- */
-
 import type { monaco } from "../load";
 
 export const conf: monaco.languages.LanguageConfiguration = {

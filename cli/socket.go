@@ -16,7 +16,6 @@ import (
 // (main/cli/protocol.ts). The types here are the command's half, held to it by
 // the lines each side writes (testdata, fixture_test.go).
 
-// The kinds of a request.
 const (
 	RequestPing           = "ping"
 	RequestActivate       = "activate"
@@ -41,20 +40,17 @@ type Request struct {
 	Tty            string    `json:"tty,omitempty"` // tell, open, activate: the controlling terminal (Caller.Tty)
 	Position       *Position `json:"position,omitempty"`
 	WaitMarkerPath string    `json:"waitMarkerPath,omitempty"`
-	// open without --wait, and activate, from a terminal: the marker this
-	// command waits on when the app answers that the editor opened over
-	// that terminal.
+	// open without --wait, and activate, from a terminal: waited on when the
+	// answer is Response.Waiting.
 	TerminalMarkerPath string `json:"terminalMarkerPath,omitempty"`
 	ProfileID          string `json:"profileId,omitempty"`
 	// add-agent: always sent, empty included; the app requires the array.
 	Args  *[]string `json:"args,omitempty"`
 	Argv  []string  `json:"argv,omitempty"`
 	Stdin *string   `json:"stdin,omitempty"`
-	// tell only: the files the app asked for (an answer's `files`), read
-	// on this machine, each by the absolute path it named, base64.
+	// tell only: Response.Files read (ReadAttachments).
 	Files map[string]string `json:"files,omitempty"`
-	// clipboard-copy only.
-	Text *string `json:"text,omitempty"`
+	Text  *string           `json:"text,omitempty"` // clipboard-copy only
 }
 
 // Response is protocol.ts's ControlResponse.
@@ -62,29 +58,24 @@ type Response struct {
 	OK      bool            `json:"ok"`
 	Message string          `json:"message"`
 	Data    json.RawMessage `json:"data,omitempty"`
-	// tell only: --json was given; the refusal is one of the command line
-	// (exit 2); a `-` in the words is text, so send what is piped in.
-	JSON  bool `json:"json,omitempty"`
-	Usage bool `json:"usage,omitempty"`
-	Stdin bool `json:"stdin,omitempty"`
-	// tell only: the words name files (`--attach`) to be read here, where
-	// the command runs, and sent with the request again.
+	// tell only (docs/devhub-cli.md, "Protocol").
+	JSON  bool     `json:"json,omitempty"`
+	Usage bool     `json:"usage,omitempty"`
+	Stdin bool     `json:"stdin,omitempty"`
 	Files []string `json:"files,omitempty"`
-	// open only: the file opened over this command's own terminal, so the
-	// command waits for it to be closed (its marker to go) as --wait does.
+	// open and activate only: the editor opened over this command's own
+	// terminal, so the command waits for its marker to go, as --wait does.
 	Waiting bool `json:"waiting,omitempty"`
 	// Set on a line that comes before the answer (protocol.ts's ControlHeld):
 	// the request waits for what Message says, or, with none, for DevHub to
 	// start.
-	Held bool `json:"held,omitempty"`
-	// ping only: DevHub is there, but still starting.
+	Held     bool `json:"held,omitempty"`
 	Starting bool `json:"starting,omitempty"`
 }
 
 // ErrNotRunning is a socket with nobody behind it.
 var ErrNotRunning = errors.New("DevHub が動いていません。")
 
-// say writes `value` as one line of the wire.
 func say(to io.Writer, value any) error {
 	line, err := encodeLine(value)
 	if err != nil {
@@ -105,8 +96,7 @@ func encodeLine(value any) ([]byte, error) {
 	return buffer.Bytes(), nil
 }
 
-// Ask sends one request on a connection of its own and reads the one line
-// that answers it.
+// Ask sends one request on a connection of its own.
 func Ask(socketPath string, request Request) (Response, error) {
 	session, err := Dial(socketPath)
 	if err != nil {
@@ -116,12 +106,8 @@ func Ask(socketPath string, request Request) (Response, error) {
 	return session.Ask(request)
 }
 
-// Session is one connection to the control socket. The app answers a request
-// and closes, except when the answer asks for what only the command can read
-// (`--tell`'s piped text or attached files): then it keeps the connection
-// open for the request again, so the second asking costs no new connection —
-// over a host's forwarded socket, a new channel on the ssh connection and so
-// a network round trip (docs/devhub-cli.md, "Protocol").
+// Session is one connection to the control socket, kept for the request again
+// where the answer asks for more (docs/devhub-cli.md, "Protocol").
 type Session struct {
 	socketPath string
 	connection net.Conn
@@ -132,7 +118,6 @@ type Session struct {
 	Held func(why string)
 }
 
-// Dial connects to the control socket.
 func Dial(socketPath string) (*Session, error) {
 	traceAsk()
 	connection, err := net.Dial("unix", socketPath)
@@ -146,7 +131,6 @@ func Dial(socketPath string) (*Session, error) {
 	return &Session{socketPath: socketPath, connection: connection}, nil
 }
 
-// Close lets the connection go.
 func (s *Session) Close() {
 	if s.connection != nil {
 		s.connection.Close()
@@ -186,7 +170,6 @@ func (s *Session) Ask(request Request) (Response, error) {
 	}
 }
 
-// errClosedUnanswered: the connection ended before the app answered on it.
 // unread is an answer of DevHub's that this command cannot read, and why:
 // the two are of different builds.
 func unread(why error) error {
@@ -195,10 +178,9 @@ func unread(why error) error {
 
 var errClosedUnanswered = errors.New("DevHub が答えずに接続を閉じました。もう一度やり直してください。")
 
-// AskAgain sends a request once more after an answer that asked for
-// something, on this connection, which the app kept open for it. Never on a
-// new one if this one failed: the app may have read the request and acted on
-// it before the answer was lost, and `agent send` twice is two messages.
+// AskAgain sends a request once more on this connection. Never on a new one if
+// this one failed: the app may have read the request and acted on it before the
+// answer was lost, and `agent send` twice is two messages.
 func (s *Session) AskAgain(request Request) (Response, error) {
 	if s.connection == nil {
 		return Response{}, errClosedUnanswered
@@ -207,8 +189,6 @@ func (s *Session) AskAgain(request Request) (Response, error) {
 	return s.Ask(request)
 }
 
-// LivenessTimeout bounds a ping: an app that does not answer one in this long
-// is Silent.
 const LivenessTimeout = 2 * time.Second
 
 // Presence is what a ping finds behind the socket.
@@ -221,14 +201,13 @@ const (
 	// DevHub gone, or a DevHub that cannot answer just now.
 	Silent
 	// Starting is a DevHub that takes requests and holds them until it has
-	// started. No file is open in it for a --wait begun before.
+	// started.
 	Starting
 	Running
 )
 
-// Ping asks whether a DevHub answers on the socket. A connection alone proves
-// nothing: a socket reverse-forwarded with ssh -R belongs to the host's sshd,
-// which accepts long after DevHub has quit.
+// Ping asks for an answer, since a connection alone proves nothing (`ping`,
+// protocol.ts).
 func Ping(socketPath string, timeout time.Duration) Presence {
 	connection, err := net.DialTimeout("unix", socketPath, timeout)
 	if err != nil {

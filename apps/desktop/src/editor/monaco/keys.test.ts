@@ -41,7 +41,6 @@ describe("a keydown as a Key", () => {
       "<D-M-Down>",
     );
     expect(read(ev("Home", { altKey: true }))).toBe("<M-Home>");
-    // Keys that type something stay the layout's.
     expect(read(ev("Backspace", { altKey: true }))).toBe("<BS>");
     expect(read(ev("Enter", { altKey: true }))).toBe("<CR>");
   });

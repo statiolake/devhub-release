@@ -2,21 +2,12 @@
  * Opening a file from outside DevHub: Finder's "Open With", a drop on the Dock
  * tile, `open -a DevHub notes.md`, Quick Look's "Open with".
  *
- * macOS delivers all of them as one Electron event, `open-file`, and it delivers
- * them to the *running* application — Launch Services never starts a second
- * copy of a bundle for a document open, which is why nothing here has to think
- * about a second instance. The one thing it does have to think about is time:
- * for a launch-by-file the event fires before `ready`, long before DevHub has a
- * model, a window or an Editor to put the file in. So the paths are queued
- * (`earlyOpens.ts`), and answered once the App Shell's controller exists.
+ * macOS delivers all of them as one Electron event, `open-file`, and to the
+ * *running* application: Launch Services never starts a second copy of a bundle
+ * for a document open, so nothing here thinks about a second instance.
  *
- * **There is one rule for where a file lands, and it is not written here.**
- * `CliOpens.open` is that rule — the workspace whose root contains
- * the file, or the Scratch editor when no open workspace does, with the window
- * brought to the front because a document you cannot see has not been opened.
- * A Finder open is the same request the `devhub` command makes, arriving by a
- * different door, so it goes through the same function; `finderOpen` below is
- * the whole of the adaptation, and it is deliberately one line.
+ * Where a file lands is the `devhub` command's rule (`CliOpens.open`), and only
+ * that.
  */
 
 import { THIS_MACHINE } from "../../model/machineId.js";
@@ -32,15 +23,9 @@ export interface CliOpener {
 }
 
 /**
- * The `devhub` command's own entry point, addressed as Finder addresses it.
- *
- * `cwd` is the file's own directory. The CLI sends the directory the person
- * typed the command in, and `CliOpens.open` does not read it — but a Finder open
- * has no terminal to have been typed in, and the containing directory is the
- * only honest answer to "where did this come from" if it ever starts reading
- * it. There is no `--goto` position and no `--wait` marker: Finder has no way
- * to ask for either, and inventing one here would be a second dialect of a
- * request that has one. A file dropped on this Dock is a file on this Mac.
+ * `cwd`: the file's own directory, the only honest answer there is; Finder has
+ * no terminal it was typed in. A file dropped on this Dock is a file on this
+ * Mac.
  *
  * macOS hands out decomposed Unicode; everything downstream compares the path
  * with workspace roots that came from somewhere else, so it is composed here.
@@ -52,14 +37,12 @@ export function finderOpen(opens: CliOpener): Open {
 	};
 }
 
-/** The one queue: one macOS, one DevHub. Answered once there is one (`bootstrapShell.ts`). */
+/** The one queue, answered by `bootstrapShell.ts`. */
 export const finderOpens = new EarlyOpens();
 
 /**
- * Start collecting `open-file`, before anything can answer it.
- *
  * Called from `main.ts` at module scope, which is the only place early enough:
- * macOS delivers a launch-by-file's document immediately after
+ * macOS delivers a launch-by-file's document right after
  * `will-finish-launching`, and a listener added once the app is ready has
  * already missed it.
  */

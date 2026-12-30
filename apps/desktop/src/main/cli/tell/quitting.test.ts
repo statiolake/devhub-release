@@ -11,7 +11,7 @@ vi.mock(import("../../shell/lifecycle.js"), async (original) => ({
 	isQuitting: () => true,
 }));
 
-const WORKER = anAgentId("dddd4444-0000");
+const WORKER = anAgentId("dddd4444-0000-4000-8000-000000000000");
 
 describe("while DevHub quits", () => {
 	it("a task's stopped Agent is gone on with neither by the command nor from the board", async () => {

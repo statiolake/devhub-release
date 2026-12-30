@@ -1,24 +1,12 @@
 /**
  * Where the Workspaces' group chats are kept across a restart of DevHub
- * (`docs/group-chat.md`, rule 10), beside `state.json`:
+ * (`docs/group-chat.md`, "Failures and restarts"), beside `state.json`:
+ * `groups.json`, each Workspace's group but its log, written whole on every
+ * change, and `groups/<workspace>.jsonl`, its log, one entry a line, appended
+ * to.
  *
- * - `groups.json`: each Workspace's group but its log — the members (their
- *   handles and cursors), the round, the queue, what is held, the turn in
- *   flight and the budget the control is at — written whole on every
- *   change (`AgentRecords`, keyed by Workspace), a file that does not read
- *   moved to `.corrupt` and said, with every log beside it (as they are where
- *   it is not there at all), a Workspace gone pruned. A group that does not read costs itself and its log.
- * - `groups/<workspace>.jsonl`: its log, one entry a line, appended to; put
- *   back whole only when Agents put together are taken apart again before
- *   anything was said (`GroupService.joinTogether`).
- *
- * What the person was writing to each and has not sent is a draft
- * (`drafts/drafts.ts`), apart from the group: writing changes nothing of it (a
- * group just made can still be taken back), and what is not sent is no Agent's
- * to read. It ends with its group.
- *
- * Both are on disk when a call returns: a member's cursor in the one is a
- * line of the other.
+ * Both are on disk when a call returns: a member's cursor in the one is a line
+ * of the other.
  */
 
 import { isWhole } from "../../model/wholeNumber.js";
@@ -40,10 +28,10 @@ import {
 	type Read,
 } from "../../model/stateReading.js";
 import {
-	workspaceIdWritten,
-	agentIdWritten,
-	isWorkspaceId,
+	type AgentId,
 	type WorkspaceId,
+	isId,
+	readId,
 } from "../../model/ids.js";
 import { type FileSaid, goneFile, unreadFile } from "../storage/fileSaid.js";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -75,25 +63,25 @@ import {
 } from "../../model/group.js";
 import { STATE_FILES, STATE_FOLDERS } from "../storage/recordFiles.js";
 
-/** A group as `groups.json` keeps it: everything but its log. */
 export type GroupRecord = Omit<GroupState, "log">;
 
-/** What the service keeps its groups in. */
 export interface GroupStore {
-	/** Every group kept, with its log; `refused`: what could not be read, for the person. */
+	/** `refused`: what could not be read, for the person. */
 	load(): {
 		readonly groups: ReadonlyMap<WorkspaceId, GroupState>;
 		readonly refused: readonly FileSaid[];
 	};
-	/** The group of `workspaceId` is now `state` (its log apart); undefined: none, and its draft goes too. */
+	/** Undefined: it has none, and its draft goes too. */
 	save(workspaceId: WorkspaceId, state: GroupState | undefined): void;
-	/** These entries were added to its log. */
 	append(workspaceId: WorkspaceId, entries: readonly GroupEntry[]): void;
-	/** The group of `workspaceId` is again as it was: `state`, its log whole. */
+	/**
+	 * The group is again as it was, its log whole: Agents put together are taken
+	 * apart before anything was said.
+	 */
 	putBack(workspaceId: WorkspaceId, state: GroupState): void;
 }
 
-/** A store that keeps nothing across a restart: a test's. */
+/** Keeps nothing across a restart: a test's. */
 export function groupsInMemory(
 	kept: Map<WorkspaceId, GroupState> = new Map(),
 ): GroupStore & { readonly kept: Map<WorkspaceId, GroupState> } {
@@ -111,13 +99,11 @@ export function groupsInMemory(
 	};
 }
 
-/** What a log's name ends in, after its Workspace's id. */
 const LOG_END = ".jsonl";
 
 /**
- * The files beside `state.json` in `folder`, for the Workspaces `open` says are
- * there. One `kept` keeps that is not open stays in the files, and is no group
- * of this run.
+ * One `kept` keeps that is not open stays in the files, and is no group of this
+ * run.
  */
 export function groupsOnDisk(
 	folder: string,
@@ -195,10 +181,9 @@ export function groupsOnDisk(
 					if (!file.endsWith(LOG_END)) continue;
 					const path = join(logs, file);
 					const workspaceId = file.slice(0, -LOG_END.length);
-					// A newer DevHub's groups stay as they are, and so do their logs.
 					if (loaded.read === "newer") leaveAsItIs(path);
 					else if (
-						!isWorkspaceId(workspaceId) ||
+						!isId<WorkspaceId>(workspaceId) ||
 						records.get(workspaceId) !== undefined
 					)
 						continue;
@@ -224,7 +209,7 @@ export function groupsOnDisk(
 }
 
 const GROUP_RECORDS: AgentRecordsKind<GroupRecord, WorkspaceId> = {
-	id: workspaceIdWritten,
+	id: readId<WorkspaceId>,
 	written: (id) => id,
 	key: "groups",
 	called: "ワークスペースのグループ",
@@ -232,12 +217,15 @@ const GROUP_RECORDS: AgentRecordsKind<GroupRecord, WorkspaceId> = {
 	decode: (value) => groupRecord("the group", value),
 };
 
-const agent = readAs(agentIdWritten, "an Agent's id");
+const agent = readAs(readId<AgentId>, "an Agent's id");
 const count = checked(number, (value) => isWhole(value, 0), "a whole number");
 
 const why = tagged("kind", { person: { n: count }, ask: { by: text } });
 
-/** A receipt is one run's: after a restart the turn is read off its conversation alone (rule 7). */
+/**
+ * A receipt is one run's: after a restart the turn is read off its conversation
+ * alone.
+ */
 const groupRecord: Read<GroupRecord> = record({
 	members: listOf(
 		record({
@@ -265,7 +253,6 @@ const groupRecord: Read<GroupRecord> = record({
 	),
 });
 
-/** What a line of a log says besides its place. */
 const logEntry = tagged("kind", {
 	person: { at: count, text, to: listOf(text), drawn: yesOrNo },
 	said: { at: count, agentId: agent, handle: text, text, asked: listOf(text) },
@@ -314,5 +301,4 @@ function readLog(lines: string): {
 	return { log, left };
 }
 
-/** An entry that is not where its number says: what refers to entries by number cannot go on. */
 class LogOutOfOrder extends RecordRefused {}

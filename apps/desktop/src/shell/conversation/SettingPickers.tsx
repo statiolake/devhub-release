@@ -1,21 +1,7 @@
 /**
- * The session's settings, as the pickers in the composer's toolbar.
- *
- * The pickers list the session's own choices (`SessionFacts`), so the page
- * offers exactly what the adapter says this CLI accepts and nothing it had to
- * guess. A picker shows the session's current value and nothing else: a
- * change is asked for, the picker is Busy (its arrow is the spinner) from
- * then until the session has answered (`Transcript.asked`), and it moves when
- * the session says it has moved. A change that failed therefore leaves it
- * where it truthfully is.
- * While the session has not named a value, the picker is there by the
- * setting's own name when there is something to choose, and not at all when
- * there is not: "not known" would tell the person nothing. A value the session
- * gave no other to choose instead of says why it can't be changed
- * (`unchangeable`).
- *
- * The picker itself is `SettingPicker.tsx`, and the profile's
- * `ProfilePicker.tsx`.
+ * The session's settings, as the pickers in the composer's toolbar
+ * (`docs/agent-gui.md`, "Settings in the composer"). A change that failed
+ * leaves a picker where it truthfully is.
  */
 
 import { whileAsked } from "../useReading";
@@ -37,7 +23,6 @@ import {
 import { ProfilePicker } from "./ProfilePicker";
 import type { ComposerProps } from "./Composer";
 
-/** Whether a setting has anything to show: its value, or something to choose. */
 function shown({ current, choices }: AgentSetting): boolean {
   return current !== undefined || choices.length > 0;
 }
@@ -54,9 +39,7 @@ export function SettingPickers({
   readonly pickers: Readonly<
     Record<SettingName, RefObject<SettingPickerHandle | null>>
   >;
-  /** What the session was asked and has not answered. */
   readonly asked: Transcript["asked"];
-  /** What was asked of the session with a picker: whoever says refusals has it. */
   readonly askSession: ComposerProps["askSession"];
 }) {
   const { cliDefaults, setCliDefault, reportFailure, settingsRevision } =
@@ -77,7 +60,6 @@ export function SettingPickers({
       defaults,
       known,
       set: (id) => {
-        // Read back as the settings move (`settingsRevision`).
         setCliDefault(name, id).catch(reportFailure);
       },
     };

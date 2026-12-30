@@ -1,12 +1,6 @@
 // @vitest-environment jsdom
 
-/**
- * Settings ▸ Trust: every remembered decision as a tree by machine and
- * parent grant, with each MCP server's identity; a filter over all of it;
- * adding a parent grant on a chosen machine; Revoke, from the keyboard,
- * that applies at once and says so when it did not.
- */
-
+import { refused, ok } from "../model/result.js";
 import { anNpxPackage } from "../model/mcpIdentity.testKit";
 import { aWorkspaceId } from "../model/ids.testKit";
 import { anUntrustedFolder } from "../model/trust.testKit";
@@ -40,7 +34,6 @@ import { Refusal } from "../model/refusal";
 import { subscribeToUnhandled } from "../shell/failure";
 import { installRoleKeys } from "../shell/accessibility/roleKeys";
 
-// As the page's document has them.
 installRoleKeys(document);
 
 afterEach(cleanup);
@@ -245,14 +238,14 @@ describe("Settings ▸ Trust", () => {
         folder: "/Users/me/new",
         own: true,
         files: [".vscode/settings.json"],
-        trust: { unit, realFolder: "/Users/me/new" },
+        trust: ok({ unit, realFolder: "/Users/me/new" }),
       }),
       anUntrustedFolder({
         workspace: aWorkspaceId("w2"),
         folder: "/Users/me/other",
         own: true,
         files: [".devhub/editor-settings.toml"],
-        trust: { unknown: "git did not answer" },
+        trust: refused("git did not answer"),
       }),
     ]);
     render(<TrustSection trust={api} />);
@@ -261,7 +254,6 @@ describe("Settings ▸ Trust", () => {
     });
     expect(options()[0]).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText(".vscode/settings.json")).toBeVisible();
-    // Where it cannot be told, there is why, and nothing to press.
     fireEvent.click(options()[1]!);
     expect(screen.getByText("git did not answer")).toBeVisible();
     expect(screen.queryByRole("button", { name: /を信頼$/u })).toBeNull();
@@ -297,7 +289,6 @@ describe("Settings ▸ Trust", () => {
     ).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "信頼を確認…" }));
     expect(api.askGitFolder).toHaveBeenCalledWith("local", "/home/user/api");
-    // The one after it is the first grant.
     fireEvent.click(options()[1]!);
     expect(screen.getByRole("button", { name: "取り消す" })).toBeVisible();
   });
@@ -314,7 +305,6 @@ describe("Settings ▸ Trust", () => {
       "tool/Users/me/src/app/bin/tool · sha256:0123456789ab…",
       "scratch/srv/scratch",
     ]);
-    // What each is, which its glyph alone says in the list.
     expect(
       options().map((option) =>
         within(option).getByRole("img").getAttribute("aria-label"),
@@ -334,7 +324,6 @@ describe("Settings ▸ Trust", () => {
     const machineRow = () =>
       screen.getByText("マシン").closest(".sf-row")?.textContent;
     expect(machineRow()).toBe("マシンlocalこのマシン");
-    // The arrows move the selection; the inspector follows.
     keyInList("ArrowDown");
     expect(screen.getByText("/Users/me/src/app/.git")).toBeInTheDocument();
     expect(screen.getByText("/Users/me/src 以下をすべて")).toBeInTheDocument();
@@ -364,7 +353,6 @@ describe("Settings ▸ Trust", () => {
     expect(options()).toHaveLength(1);
     fireEvent.change(filter, { target: { value: "app/.git" } });
     expect(options()).toHaveLength(1);
-    // Each word of it, in any order, and Return goes to what is found.
     fireEvent.change(filter, { target: { value: "1.2.0 DOCS" } });
     expect(options()).toHaveLength(1);
     fireEvent.keyDown(filter, { key: "Enter" });
@@ -425,7 +413,7 @@ describe("Settings ▸ Trust", () => {
     await waitFor(() => {
       expect(options()).toHaveLength(4);
     });
-    // The first in the tree: the parent grant.
+    // The first in the tree is the parent grant.
     expect(trust.api.revoke).toHaveBeenCalledWith(GRANTS[3]?.id);
     act(() => {
       trust.push([]);
@@ -445,7 +433,6 @@ describe("Settings ▸ Trust", () => {
       "the file is read-only",
     );
     expect(options()).toHaveLength(5);
-    // It was of that one, and is not said of the next.
     fireEvent.click(options()[1]!);
     expect(screen.queryByRole("alert")).toBeNull();
   });

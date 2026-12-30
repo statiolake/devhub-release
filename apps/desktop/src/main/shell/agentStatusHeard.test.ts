@@ -1,21 +1,14 @@
 /**
- * What a GUI Agent's conversation says is the Agent's status at once, however
- * long the machine's rounds wait: the real wiring, engine client, rounds and
- * pace, with the engine's own words told by the test.
+ * The real wiring, engine client, rounds and pace, with the engine's own words
+ * told by the test.
  */
 
-/**
- * What a GUI Agent's conversation says is the Agent's status at once, however
- * long the machine's rounds wait: the real wiring, engine client, rounds and
- * pace, with the engine's own words told by the test.
- */
-
+import { anAgentId, aWorkspaceId, aPtyId } from "../../model/ids.testKit.js";
 import { until } from "../../model/waiting.testKit.js";
 import { aPtySpec } from "../pty/ptyServer.testKit.js";
 import { afterEach, describe, it } from "vitest";
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
 import { AppModel } from "../../model/appModel.js";
-import { agentId, workspaceId } from "../../model/ids.js";
 import { EMPTY_TRANSCRIPT } from "../../model/conversation.js";
 import {
 	observeConversation,
@@ -31,10 +24,9 @@ import { wireAgentsWith } from "./agentWiring.testKit.js";
 import { localWorkspace } from "../../model/workspaces.testKit.js";
 import { aMachine } from "../runtime/runtime.testKit.js";
 
-const WORKSPACE = workspaceId("00000000-0000-4000-8000-0000000000f1");
-const AGENT = agentId("00000000-0000-4000-8000-0000000000f2");
+const WORKSPACE = aWorkspaceId("00000000-0000-4000-8000-0000000000f1");
+const AGENT = anAgentId("00000000-0000-4000-8000-0000000000f2");
 
-/** What the engine says of a conversation whose Agent is `status`. */
 function facts(status: "idle" | "working"): ConversationFacts {
 	return {
 		observation: {
@@ -43,7 +35,7 @@ function facts(status: "idle" | "working"): ConversationFacts {
 				lost: undefined,
 				crashed: undefined,
 			}),
-			standing: { at: status === "idle" ? "rest" : "turn" },
+			standing: { kind: status === "idle" ? "rest" : "turn" },
 			status,
 		},
 		sessionId: undefined,
@@ -73,7 +65,7 @@ async function outOfSight(intervalMs: number) {
 	const server = new FakePtyServer();
 	await server.spawn(
 		aPtySpec({
-			id: AGENT,
+			id: aPtyId("pty-agent"),
 			owner: { kind: "agent-host", agentId: AGENT },
 			workspaceId: WORKSPACE,
 			root: "/srv/api",

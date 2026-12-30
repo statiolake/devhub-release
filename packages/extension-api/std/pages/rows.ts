@@ -26,14 +26,12 @@ export const duplicateRow = (id: string) =>
   new Error(`duplicate row id "${id}"`);
 
 /**
- * Applies the collapse state: a row's is `state`'s, else its own
- * `collapsed`, else `byDefault`. A duplicate id is an error: ids are what
- * the page and the focus are kept by.
+ * Applies the collapse state. A duplicate id is an error: ids are what the page
+ * and the focus are kept by.
  */
 export function resolveRows(
   rows: readonly ListRow[],
   state: ReadonlyMap<string, boolean>,
-  byDefault: boolean,
   parents: Map<string, string | undefined> = new Map(),
   visible: string[] = [],
   folders: string[] = [],
@@ -46,11 +44,10 @@ export function resolveRows(
     if (shown) visible.push(row.id);
     if (row.children === undefined || row.children.length === 0) return row;
     folders.push(row.id);
-    const collapsed = state.get(row.id) ?? row.collapsed ?? byDefault;
+    const collapsed = state.get(row.id) ?? row.collapsed ?? false;
     const inner = resolveRows(
       row.children,
       state,
-      byDefault,
       parents,
       visible,
       folders,

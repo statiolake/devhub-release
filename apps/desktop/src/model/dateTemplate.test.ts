@@ -51,8 +51,6 @@ describe("a date template", () => {
 
 describe("a folder name with a token hiding in it", () => {
   it("names the segment, the token, and the way to write it", () => {
-    // The expansion nobody sees: "summaries" has "mm" in it, so the picker
-    // would go looking for "~/Documents/su25aries/2026".
     expect(dateTemplateAmbiguity("~/Documents/summaries/YYYY")).toEqual({
       segment: "summaries",
       token: "mm",
@@ -82,7 +80,6 @@ describe("a folder name with a token hiding in it", () => {
   });
 
   it("leaves a segment that is only a date alone", () => {
-    // Punctuation between tokens is how a date is written, not a word.
     expect(dateTemplateAmbiguity("~/YYYY-MM-DD")).toBeUndefined();
     expect(dateTemplateAmbiguity("~/YYYY/MMDD")).toBeUndefined();
   });

@@ -1,7 +1,3 @@
-/**
- * The programs DevHub runs, what of the file it does not use, and diagnostics.
- */
-
 import { NAMED_BEFORE, SETTINGS_FILE_NAME } from "../model/workspaceSettings";
 import { type ConfigDiagnostic, isProblemAt } from "../model/configError";
 import { AskButton } from "../shell/components/AskButton";
@@ -34,9 +30,8 @@ import { spelled, type TomlPath } from "../model/tomlPath";
 const DELETE_LEFT_OUT = "devhub:delete-left-out";
 
 /**
- * An entry of the file DevHub runs without: what it is and why, and what can be
- * done about it here. Deleting it asks only where the person loses more than a
- * value DevHub does not use (`Loss`).
+ * Deleting the entry asks only where the person loses more than a value DevHub
+ * does not use (`Loss`).
  */
 function LeftOutRow({
   leftOut,
@@ -123,13 +118,9 @@ export function AdvancedSection({
 }: SettingsPartProps & {
   readonly runtime: SettingsRuntimeWire;
   readonly diagnostics: SettingsSnapshotWire["diagnostics"];
-  /** The entries of the file DevHub runs without. */
   readonly leftOut: NonNullable<SettingsSnapshotWire["leftOut"]>;
-  /** The settings files by names DevHub no longer reads. */
   readonly unreadFiles: SettingsSnapshotWire["unreadFiles"];
-  /** Take the one of this path out of the file. */
   readonly onDeleteLeftOut: (path: TomlPath) => void;
-  /** Write the value in force in place of the one of this path. */
   readonly onReplaceLeftOut: (path: TomlPath) => void;
   readonly onRecheck: () => Promise<unknown>;
   readonly onOpenLogs: () => Promise<unknown>;
@@ -175,10 +166,6 @@ export function AdvancedSection({
             help: <ResolvedValue value={runtime.resolved[one]} />,
           }),
         )}
-        {/*
-          Not a setting: DevHub runs its own tmux, inside the app, never one
-          from the PATH (the same one an SSH host is given).
-        */}
         <Row label="tmux" help="PATH 上の tmux は使わない。">
           <ResolvedValue value={runtime.resolved.tmux} />
         </Row>

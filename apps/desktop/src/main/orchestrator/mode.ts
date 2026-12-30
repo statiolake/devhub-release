@@ -2,61 +2,6 @@
  * The Orchestrator's mode: **full**, **saving** or **off**
  * (`docs/orchestrator.md`, "Modes").
  *
- * The orchestrator is sent **events** — one-off facts: the person's acts,
- * `devhub.init`, a timer, `custom.*` — once each, and **states** — conditions that
- * hold about a subject (`STATE_KINDS`) — once while they hold, as rows of
- * the ledger (`model/row.ts`), and again only when they come back.
- * So the modes differ only in how much runs at once, how much is said
- * again, and in what goes while off:
- *
- * - **full** delivers each line the moment it comes up — **each to a fork
- *   of its own** (`eventDispatcher.ts`, `#send`): one event, one forked turn that
- *   knows nothing else.
- * - **saving** is full with lower concurrency, and nothing else: fewer
- *   leader turns at once (`SAVING_FORK_CAP`) and fewer tasks running at once
- *   (`SAVING_MAX_RUNNING`). Every interval, every retry and every delivery
- *   is full's. It cuts new work, never what the master waits on: the
- *   person's words and a member's escalation to screen get full's leader turns
- *   (`leaderTurnCap`).
- * - **off** sends **what the person did** (their answers, their direct
- *   words to an agent, their requests, an agent handed over: `isPersonInput`)
- *   at once, as in full — the person is right there, and acted — and
- *   nothing else: there is no queue, so what comes up meanwhile is dropped
- *   (`eventDispatcher.ts`, reason `off`), and a rule of DevHub's does not even
- *   dispatch it (`EventDispatcher.takes`): its row of the ledger stays due,
- *   and the first pass once the mode turns on says it, once, however long
- *   it stood. The timers are off: a timer (`[[orchestrator.timers]]`) that
- *   comes due while off is dropped, and its next firing is on its
- *   schedule. A time gate is the plan's, not a timer: it is met when its
- *   time comes in every mode, and what it frees is a state like any other.
- *   Off pauses what DevHub does, never what it reads: GitHub is read as in
- *   full (`githubItems.ts`), so the board stays current and the turn-on
- *   acts on fresh facts; what a reading would do (a guarded move said,
- *   say) waits for the turn-on, as the condition it is.
- *
- * **A pinned task** (`Task.pinned`) goes as in full whatever the mode:
- * through off and past every cap, counted toward the
- * caps (`docs/orchestrator.md`, "Pinned tasks").
- *
- * **Off at every launch.** Nothing of the mode is written anywhere: a DevHub
- * that starts is off until the person turns it on (or starts an
- * orchestrator, which asks for it to run).
- *
- * **The automatic switch** (`observe`). While the mode is full and a plan
- * window of the usage readout (Claude's 5-hour or weekly, Codex's when it is
- * read) stands at `[orchestrator] saving_threshold` or more in its current
- * period, the mode becomes saving, and remembers why (`auto`). Once no window
- * does — each has reset, or reads below — a saving entered that way goes back
- * to full. A saving the person chose stays saving; off is never left
- * automatically.
- *
- * **The person's choice is kept.** Choosing full while saving was in force
- * and a window is still over (leaving saving by hand) holds full until every
- * window is back under: the automatic switch does not undo what the person
- * just did. Choosing full from off while a window is over is not that: the
- * switch happens at once, with its reason, as it would have had the mode
- * been full when the window crossed.
- *
  * Pure: the readout and the time come in, the decision goes out.
  */
 
@@ -89,7 +34,6 @@ export type ModeChange = {
 
 export class OrchestratorModeControl {
 	#mode: OrchestratorMode;
-	/** Saving entered automatically, and the window that did it. */
 	#auto: UsageOver | undefined;
 	/** The person left saving for full while over: not undone until under. */
 	#heldFull = false;
@@ -129,10 +73,7 @@ export class OrchestratorModeControl {
 		return changes;
 	}
 
-	/**
-	 * The nightly switch's hour (`at`): off, as the person choosing it, when
-	 * it is not off already. It never switches anything on.
-	 */
+	/** The nightly switch's hour (`at`) has come. */
 	switchOff(at: number): ModeChange | undefined {
 		const from = this.#mode;
 		if (from === "off") return undefined;
@@ -147,14 +88,15 @@ export class OrchestratorModeControl {
 	 * window over the threshold now, if any. The change it makes, if one.
 	 */
 	observe(over: UsageOver | undefined): ModeChange | undefined {
+		const savesByItself = this.#mode === "saving" && this.#auto !== undefined;
 		if (over === undefined) {
 			this.#heldFull = false;
-			if (this.#mode !== "saving" || this.#auto === undefined) return undefined;
+			if (!savesByItself) return undefined;
 			this.#auto = undefined;
 			this.#mode = "full";
 			return { by: "usage", from: "saving", to: "full" };
 		}
-		if (this.#mode === "saving" && this.#auto !== undefined) {
+		if (savesByItself) {
 			this.#auto = over;
 			return undefined;
 		}

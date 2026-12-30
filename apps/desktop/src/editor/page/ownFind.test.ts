@@ -1,8 +1,9 @@
 /** @vitest-environment jsdom */
 /** An Editor window's own search as `find_in_page` (`ownFind.ts`). */
 
+import { aWindow } from "../core/tree.testKit";
 import { anEditorBinding } from "../../model/keybindings.testKit";
-import { placeTables } from "./placeTables.testKit";
+import { personHas } from "./placeTables.testKit";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PageFind } from "../../shell/find/finds";
 import { pageUnderJsdom, TestEditor } from "./controller.testKit";
@@ -10,7 +11,7 @@ import { searchForward } from "../core/motions/search";
 import { editBuffer } from "../session/buffers";
 import { withOwnBuffer } from "../session/ownBuffers";
 import { followOwnFind } from "./ownFind";
-import { forgetPersonBindings, setPersonBindings } from "./personKeymap";
+import { forgetPersonBindings } from "./personKeymap";
 
 const registered = vi.hoisted((): { find: PageFind | undefined } => ({
   find: undefined,
@@ -44,22 +45,14 @@ it("tells the keys of its search as they are now, and searches when asked", asyn
   expect(e.modified()).toBe(false);
   e.controller.line.cancelLine();
 
-  setPersonBindings({
-    bindings: [
-      anEditorBinding({ keys: ["g", "s"], source: ["keybindings", 0] }),
-    ],
-    taken: [],
-    places: placeTables(),
-  });
+  personHas([
+    anEditorBinding({ keys: ["g", "s"], source: ["keybindings", 0] }),
+  ]);
   expect(registered.find?.open).toMatchObject({ own: { open: ["gs", "/"] } });
   // With no key of its own left, it is still found by.
-  setPersonBindings({
-    bindings: [
-      anEditorBinding({ keys: ["/"], command: "", source: ["keybindings", 0] }),
-    ],
-    taken: [],
-    places: placeTables(),
-  });
+  personHas([
+    anEditorBinding({ keys: ["/"], command: "", source: ["keybindings", 0] }),
+  ]);
   expect(registered.find?.open).toMatchObject({ own: { open: [] } });
   registered.find?.act("open");
   expect(e.controller.windows.current?.engine.awaitedLine).toBe("/");
@@ -72,13 +65,12 @@ it("tells the keys of its search as they are now, and searches when asked", asyn
   expect(e.controller.windows.current?.engine.awaitedLine).toBeUndefined();
   view.mockRestore();
 
-  // A window that draws no text has none of this, nor a count of the last
-  // search in the editor under what it draws.
+  // A window that draws no text.
   forgetPersonBindings();
   e.keys("/");
   e.drawLine().submit("one");
   expect(e.controller.chrome.now().windows[0]?.status).toHaveProperty("search");
-  const text = e.controller.session.windows.get(1)!.buffer;
+  const text = e.controller.session.windows.get(aWindow(1))!.buffer;
   const made = withOwnBuffer(e.controller.session, "lspTrace");
   e.controller.runStep(editBuffer(made.session, { buffer: made.buffer }));
   expect(registered.find).toBeUndefined();

@@ -12,15 +12,7 @@
   <body data-full>
     <main>
       <h1>A picker over the window</h1>
-      <p class="lead">The one picker: the palette, the page chooser, every question with a list. It is a float at the modal height, hung under the title bar, with rows of two lines: the title, and its English title beneath.</p>
-      <ul class="notes">
-        <li><b>One ground inside a float.</b> The input, the list and the hints are all on <code>--raised</code>, parted by soft dividers; no band of chrome inside it.</li>
-        <li><b>Elevation parts it from the window</b>: a ring and a shadow. No scrim: a picker does not stop the person reading what is under it. A question that must be answered has one.</li>
-        <li><b>Two-line rows are 44px</b>: the title at 13/20, the second line at 12/16 in the secondary ink, the glyph and the keys centred on the row.</li>
-        <li><b>The current row is the accent’s wash</b>, because the keys are in the picker. The pane that had them shows no focus ring meanwhile; the status bar keeps showing its items, because it is the pane that gets the keys back.</li>
-        <li><b>Matched characters</b> are semibold in the accent, in both lines.</li>
-        <li><b>An unavailable row</b> is in the tertiary ink and says why on its second line.</li>
-      </ul>
+      <p class="lead">The palette, over the window whose pane gets the keys back. The rules: <code>docs/design-language.md</code>, “Picker and command line”.</p>
       <div class="window-scroll"><div class="window-frame" id="window"></div></div>
     </main>
     <script>

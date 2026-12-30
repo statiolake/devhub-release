@@ -1,26 +1,21 @@
-/**
- * An event (`events.ts`) in words: the line the Orchestrator reads of it
- * (`eventLine`), what the person gave as the message it is sent as
- * (`personMessages`), and the prompt a delivery of lines is put in
- * (`eventsMessage`).
- */
+/** An event (`events.ts`) in words. */
 
-import { isWord } from "../../model/ids.js";
+import type { WorkspaceId } from "../../model/ids.js";
 import type { OrchestratorConfig } from "../../model/configTables/orchestrator.js";
 import { subjectKey } from "../../model/subject.js";
 import { marksText } from "../../model/condition.js";
-import type { WorkspaceId } from "../../model/ids.js";
 import { pickedAnswer } from "../../model/leaderMemory.js";
 import { lineTo, NAME_CHARS } from "../../model/cutText.js";
 import { shortId, agentMark } from "../../model/idNames.js";
 import {
 	taskMark,
+	taskTag,
 	gateMark,
-	type EscalationId,
+	type EscalationNumber,
 	type TitledTask,
-} from "../../model/orchestrationIds.js";
+} from "../../model/orchestrationNumbers.js";
 import type { OtherEscalation, PersonWords } from "../../model/escalations.js";
-import { escalationRef } from "../../model/raised.js";
+import { escalationRef, escalationTag } from "../../model/raised.js";
 import { injected, withTroubleLine } from "../../model/injectedTexts.js";
 import { withPermissionGrant } from "../../model/orchestratorPermissions.js";
 import {
@@ -42,7 +37,8 @@ import {
 	type GateToReview,
 	isInit,
 } from "./events.js";
-import { twoDigits, timeOfDay, saidByClock } from "../../model/clockTime.js";
+import { twoDigits } from "../../model/amounts.js";
+import { timeOfDay, saidByClock } from "../../model/clockTime.js";
 import { PERMISSION_ASKED } from "../../model/requestChoices.js";
 
 function priorityChangeWords(event: PriorityChange): string {
@@ -59,27 +55,21 @@ function priorityChangeWords(event: PriorityChange): string {
  * name has a space in it (then its id, which it takes too).
  */
 export function workspaceToken(label: string, id: WorkspaceId): string {
-	return isWord(label) ? label : id;
-}
-
-/** One line, whitespace folded, at most `max` characters. */
-export function excerpt(text: string | undefined, max = 120): string {
-	return lineTo(text ?? "", max);
+	return /^\S+$/u.test(label) ? label : id;
 }
 
 function agentToken(agent: EventAgent): string {
-	return agentMark(agent.id, excerpt(agent.name, NAME_CHARS));
+	return agentMark(agent.id, lineTo(agent.name, NAME_CHARS));
 }
 
-/** `%12「…」`: a task as a line names it. */
 function taskToken(task: TitledTask): string {
-	return `${taskMark(task.id)}${title(task.title)}`;
+	return taskTag({ ...task, title: lineTo(task.title, NAME_CHARS) });
 }
 
 function title(text: string | undefined): string {
 	return text === undefined || text.length === 0
 		? ""
-		: `「${excerpt(text, NAME_CHARS)}」`;
+		: `「${lineTo(text, NAME_CHARS)}」`;
 }
 
 /**
@@ -157,7 +147,7 @@ function upgradedWords({ from, to }: DevHubVersionChange): string {
 function scriptParts({ type, text }: ScriptLine): LineParts {
 	return {
 		head: [],
-		summary: `スクリプトか別のツールが送った知らせ (${type}): ${excerpt(text, 200)}`,
+		summary: `スクリプトか別のツールが送った知らせ (${type}): ${lineTo(text, 200)}`,
 	};
 }
 
@@ -172,10 +162,10 @@ function linePartsOf(event: OrchestratorEvent): LineParts {
 			return {
 				head: [
 					taskToken(event.task),
-					`${escalationRef(event.escalationId)}${title(event.title)}`,
+					`${escalationRef(event.number)}${title(event.title)}`,
 					...event.agents.map(agentToken),
 				],
-				summary: `マスターが答えました (答えは下)。${event.contact === undefined ? "タスクのエージェントに続きをさせてください (いなければ始める)" : event.agents.some((one) => one.id === event.contact) ? `agent send ${event.contact} --text "…" で伝えてください` : `連絡先のエージェント (${event.contact}) は止まっています: agent resume ${String(event.task.id)} で戻して伝えてください`}`,
+				summary: `マスターが答えました (答えは下)。${event.contactId === undefined ? "タスクのエージェントに続きをさせてください (いなければ始める)" : event.agents.some((one) => one.id === event.contactId) ? `agent send ${event.contactId} --text "…" で伝えてください` : `連絡先のエージェント (${event.contactId}) は止まっています: agent resume ${String(event.task.number)} で戻して伝えてください`}`,
 			};
 		case "gate.check":
 		case "agent.untasked":
@@ -194,7 +184,7 @@ function linePartsOf(event: OrchestratorEvent): LineParts {
 		case "person.instructed":
 			return {
 				head: [taskToken(event.task)],
-				summary: excerpt(event.text, 200),
+				summary: lineTo(event.text, 200),
 			};
 		case "task.notice":
 			return {
@@ -203,7 +193,7 @@ function linePartsOf(event: OrchestratorEvent): LineParts {
 			};
 		case "devhub.gate_overdue":
 			return {
-				head: [gateMark(event.gate)],
+				head: [gateMark(event.gate.number)],
 				summary: withTroubleLine(event.text, "通知"),
 			};
 		case "person.changed_priority":
@@ -217,7 +207,6 @@ function linePartsOf(event: OrchestratorEvent): LineParts {
 				],
 				summary: "マスターが管理下に移しました",
 			};
-		// DevHub's own lines are read whole: their instructions are the point.
 		case "devhub.screening":
 		case "devhub.member_question":
 		case "devhub.untracked_issues":
@@ -238,19 +227,15 @@ const OTHERS_FOLLOW =
 
 /** The message the related ones follow an answer in. */
 export function relatedMessage(
-	escalationId: EscalationId,
+	answered: EscalationNumber,
 	related: readonly OtherEscalation[],
 ): string {
-	return `${escalationRef(escalationId)} への回答の続き: ${othersWords(related)}`;
+	return `${escalationRef(answered)} への回答の続き: ${othersWords(related)}`;
 }
 
-/**
- * The other open escalations an answer's message lists; none, or not worked
- * out: nothing is said of them.
- */
 function othersWords(others: readonly OtherEscalation[] | undefined): string {
 	if (others === undefined || others.length === 0) return "";
-	return `関係しそうな開いているエスカレーション: ${others.map((one) => `${escalationRef(one.id)} ${taskMark(one.taskId)}「${one.title}」`).join("、")}`;
+	return `関係しそうな開いているエスカレーション: ${others.map((one) => `${escalationTag(one)} (${taskMark(one.taskNumber)})`).join("、")}`;
 }
 
 /**
@@ -260,54 +245,47 @@ function othersWords(others: readonly OtherEscalation[] | undefined): string {
  */
 export function answerAbout(
 	task: TitledTask,
-	id: EscalationId,
+	number: EscalationNumber,
 	question: string | undefined,
 ): string {
-	return `(${taskMark(task.id)} の質問 ${escalationRef(id)}${title(question)}への答え)`;
+	return `(${taskMark(task.number)} の質問 ${escalationRef(number)}${title(question)}への答え)`;
 }
 
 /**
- * One piece of the person's answer to escalation `id`, as they wrote it:
+ * One piece of the person's answer to escalation `number`, as they wrote it:
  * `!12 「…」`, the text exactly as typed and uncut; a quick reply picked
  * with other words names the option first (`!12 選択肢「すすめてよい」
  * 補足「…」`). The one form their answer is quoted in, to a leader turn
  * and to the main leader alike.
  */
-export function answerQuote(id: EscalationId, piece: PersonWords): string {
-	return `${escalationRef(id)} ${pickedAnswer(piece.option, piece.text)}`;
+export function answerQuote(
+	number: EscalationNumber,
+	piece: PersonWords,
+): string {
+	return `${escalationRef(number)} ${pickedAnswer(piece.option, piece.text)}`;
 }
 
 /**
- * The one message the main leader is told the master's answer to
- * escalation `id` in (`AnswerCopies.tellAnswered`):
- * `about` — who acts on it and the
- * screener's summary of the escalation (`Escalation.summary`), or its
- * own title and body when there is none
- * (`answered_summary`, `answered_unsummarized`) — then, under its own
- * heading (`answered_words`), the master's words as they wrote them
- * (`answerQuote`), and last what the main leader does with them
- * (`answeredNext`). Joined here, not in a template, so no text set in
- * `[orchestrator.texts]` can leave the answer out.
+ * The one message the main leader is told the master's answer to escalation
+ * `id` in (`AnswerCopies.tellAnswered`).
  */
 export function leaderCopyText(
-	id: EscalationId,
+	number: EscalationNumber,
 	about: string,
 	words: readonly PersonWords[],
 ): string {
-	const quoted = words.map((piece) => answerQuote(id, piece)).join("\n");
-	return `${about}\n\n${injected("answered_words")}\n${quoted}\n\n${answeredNext(id)}`;
+	const quoted = words.map((piece) => answerQuote(number, piece)).join("\n");
+	return `${about}\n\n${injected("answered_words")}\n${quoted}\n\n${answeredNext(number)}`;
 }
 
 /**
- * What the main leader does once it has the master's answer to escalation
- * `id` (`answered_next`): apply it to the
- * other open escalations it settles. What the leader is to learn from it is
- * the light step's to draw (`model/leaderMemory.ts`), not the leader's. The
- * end of the one message it gets the answer in, whichever it is: the copy
- * (`leaderCopyText`) or the delivery it carries itself.
+ * What the main leader does once it has the master's answer to escalation `number`
+ * (`answered_next`), at the end of the one message it gets it in, the copy or
+ * the delivery. What it is to learn from it is the light step's to draw
+ * (`model/leaderMemory.ts`).
  */
-export function answeredNext(id: EscalationId): string {
-	return injected("answered_next", { ID: String(id) });
+export function answeredNext(number: EscalationNumber): string {
+	return injected("answered_next", { ID: String(number) });
 }
 
 /** What the leader is told of the choice DevHub gave a CLI's permission prompt, the words beside it being the leader's. */
@@ -315,16 +293,12 @@ export function passedWords(choice: string): string {
 	return `${PERMISSION_ASKED}には、DevHub がもう「${choice}」を CLI に渡しています (agent answer は要りません)。添えられた言葉と画像をどう生かすかを決めてください。`;
 }
 
-/**
- * The message one piece of the person's answer goes as: the quote
- * (`answerQuote`) on a line of its own, then what it is an answer to
- * (`answerAbout`), and what DevHub did or picked out for it.
- */
+/** The message one piece of the person's answer goes as. */
 export function personMessage(
 	event: Extract<OrchestratorEvent, { type: "person.answered" }>,
 	piece: PersonWords,
 ): string {
-	const words = answerQuote(event.escalationId, piece);
+	const words = answerQuote(event.number, piece);
 	const pictures = picturesWords(piece.pictures);
 	const accepted =
 		event.accepted === undefined
@@ -332,25 +306,20 @@ export function personMessage(
 			: `\n推奨どおり: ${event.accepted.recommendation}`;
 	const others =
 		event.othersFollow === true ? OTHERS_FOLLOW : othersWords(event.others);
-	return `${words}${pictures}\n${answerAbout(event.task, event.escalationId, event.title)}${accepted}${event.passed === undefined ? "" : `\n${passedWords(event.passed)}`}${others === "" ? "" : `\n${others}`}`;
+	return `${words}${pictures}\n${answerAbout(event.task, event.number, event.title)}${accepted}${event.passed === undefined ? "" : `\n${passedWords(event.passed)}`}${others === "" ? "" : `\n${others}`}`;
 }
 
-/**
- * The message an agent handed over (`person.manage_agent`) goes as: who and
- * where it is, its link, what it was doing, and what the orchestrator does
- * now.
- */
 function handoverMessage(event: AgentHandover): string {
 	const agent = shortId(event.agent.id);
 	const where = [
-		excerpt(event.agent.name, NAME_CHARS),
+		lineTo(event.agent.name, NAME_CHARS),
 		`ws=${event.ws}`,
 		...(event.branch === undefined ? [] : [`branch=${event.branch}`]),
 	].join(", ");
 	const request =
 		event.request === undefined || event.request.length === 0
 			? ""
-			: `最後の依頼:「${excerpt(event.request, 200)}」。`;
+			: `最後の依頼:「${lineTo(event.request, 200)}」。`;
 	const task =
 		event.task === undefined ? "" : `${taskToken(event.task)} に紐づき済み。`;
 	return [
@@ -366,11 +335,11 @@ export function personMessages(event: PersonInputEvent): string[] {
 	if (isHandover(event)) return [handoverMessage(event)];
 	if (event.type === "person.new_request")
 		return [
-			`${taskMark(event.task.id)} マスターからの依頼 (タスクを作成済み):\n${event.text}`,
+			`${taskMark(event.task.number)} マスターからの依頼 (タスクを作成済み):\n${event.text}`,
 		];
 	if (event.type === "person.instructed")
 		return [
-			`${injected("instruction_leader", { TASK: String(event.task.id), TITLE: event.task.title })}${picturesWords(event.pictures)}\n${event.text}`,
+			`${injected("instruction_leader", { TASK: String(event.task.number), TITLE: event.task.title })}${picturesWords(event.pictures)}\n${event.text}`,
 		];
 	return event.answers.map((piece) => personMessage(event, piece));
 }
@@ -402,12 +371,13 @@ export function eventJson(event: OrchestratorEvent): Record<string, unknown> {
 /**
  * What a line is sent through: the two templates, and `permissions`, which a
  * message carrying `devhub.init` — the router's first — says after it as the
- * person's grant (`orchestratorPermissions.ts`).
+ * person's grant (`orchestratorPermissions.ts`). A template that invokes a
+ * skill (`/make-progress {EVENT}`) invokes it with every delivery: a model
+ * given only a pointer forgets the skill's instructions.
  */
 export type EventPrompts = Pick<OrchestratorConfig, "event_prompt"> &
 	Partial<Pick<OrchestratorConfig, "init_prompt" | "permissions">>;
 
-/** The template a batch of `events` goes through: `init_prompt` when it carries `devhub.init` (and one is set). */
 function templateFor(
 	events: readonly OrchestratorEvent[],
 	prompts: EventPrompts,
@@ -418,10 +388,9 @@ function templateFor(
 }
 
 /**
- * The message a batch is sent as: `init_prompt` when it carries `devhub.init` (and
- * one is set), else `event_prompt`; `{EVENT}` the lines, one per subject,
- * `{EVENT_JSON}` — only when the template names it — the array. A template
- * that invokes a skill invokes it every time.
+ * The message a batch is sent as: `init_prompt` when it carries `devhub.init`
+ * (and one is set), else `event_prompt`; `{EVENT}` the lines, one per subject,
+ * `{EVENT_JSON}` — only when the template names it — the array.
  */
 export function eventsMessage(
 	events: readonly OrchestratorEvent[],
@@ -449,17 +418,13 @@ export function eventsMessage(
 		: message;
 }
 
-/** The plan review's order line: the inversions to reorder or explain. */
 function reviewOrderWords(inversions: readonly string[]): string {
 	if (inversions.length === 0) return "";
 	return ` / ${ORDER_LINE} ${inversions.join(" / ")}`;
 }
 
-/**
- * The plan review's open gates, and the question it asks of each: not
- * whether it is met, but whether it is still the right wait.
- */
+/** The plan review's open gates, and the question it asks of each. */
 export function reviewGatesWords(gates: readonly GateToReview[]): string {
 	if (gates.length === 0) return "";
-	return ` / ゲート: ${gates.map((one) => `${gateMark(one.id)} (${one.age}前から; ${one.words})`).join(" / ")}`;
+	return ` / ゲート: ${gates.map((one) => `${gateMark(one.number)} (${one.age}前から; ${one.words})`).join(" / ")}`;
 }

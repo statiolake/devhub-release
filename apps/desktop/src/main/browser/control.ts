@@ -138,12 +138,14 @@ export class BrowserControl {
 	}
 
 	/** Why no Agent may act now for the person's sake, or nothing. */
-	personRefusal(): string | undefined {
-		if (this.holder === "person")
-			return this.waiting() === undefined
-				? `マスターがブラウザを引き継いで使っている。${UNTIL_HANDED_BACK}`
-				: `あなたの頼みで、マスターがブラウザを使っている。${UNTIL_HANDED_BACK}`;
-		return undefined;
+	personRefusal(agentId: AgentId): string | undefined {
+		if (this.holder !== "person") return undefined;
+		const ask = this.waiting();
+		if (ask === undefined)
+			return `マスターがブラウザを引き継いで使っている。${UNTIL_HANDED_BACK}`;
+		return ask.agentId === agentId
+			? `あなたの頼みで、マスターがブラウザを使っている。${UNTIL_HANDED_BACK}`
+			: `ほかのエージェントの頼みで、マスターがブラウザを使っている。${UNTIL_HANDED_BACK}`;
 	}
 
 	/** Whether the person has the browser now. */
@@ -384,7 +386,7 @@ export class AgentControl {
 	 * CLI's refusal.
 	 */
 	refusal(): string | undefined {
-		return this.refused() ?? this.control.personRefusal();
+		return this.refused() ?? this.control.personRefusal(this.agentId);
 	}
 
 	state(): BrowserControlState {

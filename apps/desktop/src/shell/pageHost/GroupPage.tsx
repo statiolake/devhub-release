@@ -1,32 +1,13 @@
 /**
- * A Workspace's group chat (`docs/group-chat.md`): its GUI agents and the
- * person in one conversation, a page of the Workspace's layout tree
- * (`GroupChatPage`, `main/pane/groupPages.ts`). Every fact is main's
- * (`GroupWire`, read on the Workspace's port), every act a `GroupAction`.
+ * A Workspace's group chat (`docs/group-chat.md`), a page of its layout tree.
+ * Every fact is main's (`GroupWire`, read on the Workspace's port), every act
+ * a `GroupAction`.
  *
  * It is drawn with the conversation's parts (`conversation-surface`): its
  * scroll and rows, its activity line, its dock and the one message box.
- *
- * - **The members**: handles (double-click renames), each with its status
- *   mark, removed with ×; the Workspace's other agents join from the menu
- *   (one that cannot says why).
- * - **The log**: the person's messages as their bubble, the addressees in
- *   answering order over it; each 発言 as an answer, under who said it (a
- *   link to the agent's pane) and the 指名 it made; DevHub's notes as
- *   notices. Nothing said yet is the empty state: what the group is for and
- *   how to begin.
- * - **The floor**: who answers now and who is due, as the conversation's
- *   activity line at the log's end; a member at work on its own keeps it
- *   (順番待ち), and the person may skip it.
- * - **Held 指名**: 続ける（+N） and 打ち切る, over the composer.
- * - **The input**: the message box. `@` completes a handle; its toolbar
- *   leads with the addressees in their answering order (`@全員`: everyone in a
- *   random order), that nobody is mentioned and so nobody answers, or a
- *   mention of no member, and the budget of turns by 指名
- *   a round starts with. What is typed and not sent is the group's draft, as
- *   an Agent's composer has one (`useGroupField`).
  */
 
+import { GROUPS_AGENTS } from "../../model/group";
 import { IconButton } from "../components/IconButton";
 import { numberTyped } from "../../model/numberTyped";
 import { isWhole } from "../../model/wholeNumber";
@@ -56,6 +37,7 @@ import {
   type GroupEntry,
   handleOf,
   GROUP_IS_EMPTY,
+  endedWordless,
 } from "../../model/group";
 import { bestFirst, matching } from "../../model/picker";
 import { completed } from "../conversation/commandCompletion";
@@ -180,7 +162,6 @@ export function GroupChatPage({
   readonly visible: boolean;
 }) {
   const { bridge } = usePageHost();
-  // An Agent dragged onto it joins (`pageDrops/groupDrop.ts`).
   usePageDrop({ page: groupDrop(workspaceId, undefined) });
   const [group, setGroup] = useState<GroupWire | undefined>(undefined);
   useEffect(() => bridge.onGroup(setGroup), [bridge]);
@@ -216,8 +197,6 @@ export function GroupPage({
   const end = useRef<TranscriptEnd>(null);
   if (group === undefined) return <Waiting label="グループを読み込み中…" />;
   return (
-    // The conversation's surface: its scroll, its rows, its dock and the one
-    // message box, under the group's own bar of members.
     <section className="conversation-surface group" aria-label="グループ">
       <Members group={group} act={act} />
       <div className="conversation-main">
@@ -326,17 +305,17 @@ const Members = memo(function Members({ group, act }: GroupPartProps) {
   );
 });
 
-/**
- * The log, in the conversation's scroll and with its rows: it follows its end
- * while it is there, and stays where it is read otherwise. Nothing said yet
- * is the one empty state, saying what the group is for and how to begin.
- */
+/** Whether a turn runs or is due: the log then ends with who has it. */
+const turnsLeft = (group: Pick<GroupWire, "floor" | "queue">): boolean =>
+  group.floor !== undefined || group.queue.length > 0;
+
+/** The log, in the conversation's scroll and with its rows. */
 const Log = memo(function Log({
   group,
   act,
   end,
 }: GroupPartProps & { readonly end: Ref<TranscriptEnd> }) {
-  const floored = group.floor !== undefined || group.queue.length > 0;
+  const floored = turnsLeft(group);
   const nothing = group.log.length === 0 && !floored;
   return (
     <FollowedTranscript
@@ -360,7 +339,7 @@ const Log = memo(function Log({
               group.others.length > 0
                 ? `「${ADD_MEMBER_LABEL}…」で加えてから、下に書き込みます`
                 : `エージェントを始めると、ここに「${ADD_MEMBER_LABEL}…」が出ます`
-            }（入れるのは、このワークスペースの GUI エージェントだけです）。`}
+            }（入れるのは、この${GROUPS_AGENTS}だけです）。`}
           />
         )
       }
@@ -381,14 +360,11 @@ function Entry({
   readonly entry: GroupEntry;
   readonly act: GroupPartProps["act"];
 }) {
+  const id = `group:${String(entry.n)}`;
   switch (entry.kind) {
     case "person":
       return (
-        <div
-          className="conversation-entry"
-          data-kind="user"
-          data-entry-id={`group:${String(entry.n)}`}
-        >
+        <div className="conversation-entry" data-kind="user" data-entry-id={id}>
           <div className="conversation-user">
             <PersonBubble
               origin={{
@@ -409,7 +385,7 @@ function Entry({
         <div
           className="conversation-entry"
           data-kind="assistant"
-          data-entry-id={`group:${String(entry.n)}`}
+          data-entry-id={id}
         >
           <div className="conversation-assistant">
             <div className="group-said">
@@ -427,7 +403,7 @@ function Entry({
                 ? null
                 : ` → 指名: ${entry.asked.join("、")}`}
             </div>
-            {entry.text === "" ? (
+            {endedWordless(entry) ? (
               <div className="group-none">最終発言なし</div>
             ) : (
               // The conversation's Markdown look, by the group's own reading
@@ -451,7 +427,7 @@ function Entry({
         <div
           className="conversation-entry"
           data-kind="notice"
-          data-entry-id={`group:${String(entry.n)}`}
+          data-entry-id={id}
         >
           <Notice level="info" text={entry.text} />
         </div>
@@ -459,7 +435,7 @@ function Entry({
   }
 }
 
-/** A link in a 発言: its words, with where it goes in its title (it opens in the agent's pane). */
+/** A link in a 発言: its words, with where it goes in its title. */
 function PlainLink({
   href,
   children,
@@ -486,7 +462,7 @@ function NoPicture({ alt }: { readonly alt?: string }) {
  */
 function Floor({ group, act }: GroupPartProps) {
   const floor = group.floor;
-  if (floor === undefined && group.queue.length === 0) return null;
+  if (!turnsLeft(group)) return null;
   return (
     <div
       className="conversation-activity group-floor"

@@ -1,5 +1,3 @@
-/** Which code is coloured, and what is left in the text's own ink. */
-
 import { expect, it } from "vitest";
 import { COLOURED_LINE, colourCode } from "./colourCode";
 

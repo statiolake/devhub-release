@@ -1,26 +1,8 @@
 /**
- * One language server's JSON-RPC: Microsoft's `vscode-jsonrpc` over the
- * server's stdin and stdout (`StreamMessageReader`/`StreamMessageWriter`,
- * `createMessageConnection`), with what DevHub needs of it on top
- * (`docs/language-servers.md`, "Microsoft's wire, DevHub's client"):
- *
- * - **A server's death** fails every call waiting with `LSP_GONE` and
- *   `"<why> before it answered <method>"`, and a call or notification after
- *   it is refused (a call) or dropped (a notification), never thrown.
- * - **Anomalies are said**: a request nothing here answers (refused with
- *   MethodNotFound), a notification nothing hears (but `$/`, which LSP lets a
- *   client ignore), a write that failed, and whatever the library's logger
- *   says. Stdout that is not LSP ends the server (`notLsp`), and so does a
- *   message larger than DevHub holds (`MESSAGE_BYTES`), as soon as it says so.
- * - **Handlers get the params as sent** (one star handler each way, so a
- *   request without params is not handed a cancellation token instead).
- * - **Cancellation** is the library's: a request's `CancellationToken`
- *   sends `$/cancelRequest` when it is cancelled.
- * - **The one recording point** of the LSP trace (`trace.ts`): each
- *   message as it is read from stdout or written to stdin, whatever sent
- *   or answers it (DevHub, the library, a part).
+ * One language server's JSON-RPC (`docs/language-servers.md`, "Microsoft's
+ * wire, DevHub's client"). The LSP trace records messages here and nowhere
+ * else.
  */
-
 import type { Readable, Writable } from "node:stream";
 import {
   CancellationTokenSource,
@@ -53,17 +35,13 @@ export const PROGRESS = "$/progress";
 type LspRequestHandler = (params: unknown) => unknown | Promise<unknown>;
 
 export interface LspConnectionOptions {
-  /** The server's stdout. */
   readonly input: Readable;
-  /** The server's stdin. */
   readonly output: Writable;
-  /** Something the server sent that is not LSP, or answers nothing: said. */
+  /** Something the server sent that is not LSP, or answers nothing. */
   readonly anomaly: (text: string) => void;
   /** A request the server sent that nothing here answers: said, and refused. */
   readonly unhandled: (method: string) => void;
-  /** Its stdout cannot be read as LSP: the server is ended. */
   readonly notLsp: (why: string) => void;
-  /** Where each message is recorded as it is read or written (`trace.ts`). */
   readonly trace?: TraceSink;
 }
 
@@ -72,7 +50,6 @@ export interface LspConnectionOptions {
  * past this the host's memory, every server's of the Workspace, is at stake.
  */
 export const MESSAGE_BYTES = 256 * 1024 * 1024;
-/** The longest header of a message. */
 export const HEADER_BYTES = 16 * 1024;
 
 /**
@@ -130,7 +107,6 @@ function watchSizes(input: Readable, tooLarge: (why: string) => void): void {
   input.on("data", follow);
 }
 
-/** The server's stdout, each message recorded as it is read. */
 class TracedReader extends StreamMessageReader {
   readonly #trace: TraceSink;
 
@@ -147,7 +123,6 @@ class TracedReader extends StreamMessageReader {
   }
 }
 
-/** The server's stdin, each message recorded as it is written. */
 class TracedWriter extends StreamMessageWriter {
   readonly #trace: TraceSink;
 
@@ -170,7 +145,6 @@ function paramsArgs(params: unknown): unknown[] {
   return [params];
 }
 
-/** One server's JSON-RPC, both ways. */
 export class LspConnection {
   readonly #options: LspConnectionOptions;
   readonly #connection: MessageConnection;
@@ -217,13 +191,13 @@ export class LspConnection {
       info: said,
       log: said,
     });
+    // One star handler each way: a handler by name is given a cancellation
+    // token for a request that has no params.
     this.#connection.onRequest((method, params) =>
       this.#answer(method, params),
     );
     this.#connection.onNotification((method, params) => {
       const listener = this.#notifications.get(method);
-      // `$/` notifications a client may ignore (LSP's rule); any other
-      // unheard one is said.
       if (listener !== undefined) listener(params ?? null);
       else if (this.#otherNotification(method, params ?? null)) return;
       else if (!method.startsWith("$/"))
@@ -241,7 +215,6 @@ export class LspConnection {
     return this.#over;
   }
 
-  /** Answer the server's request `method`. A handler that throws answers with its message. */
   onRequest(method: string, handler: LspRequestHandler): void {
     this.#requests.set(method, handler);
   }
@@ -251,8 +224,8 @@ export class LspConnection {
   }
 
   /**
-   * What hears a notification and answers a request no handler here takes
-   * (a part's): `false` and `undefined` when it does not.
+   * What takes a notification and a request no handler here does (a part's):
+   * `false` and `undefined` when it does not.
    */
   onOther(
     notification: (method: string, params: unknown) => boolean,
@@ -262,7 +235,6 @@ export class LspConnection {
     this.#otherRequest = request;
   }
 
-  /** Ask the server; cancelling `token` sends `$/cancelRequest`. */
   request(
     method: string,
     params: unknown,
@@ -312,13 +284,11 @@ export class LspConnection {
         .sendNotification(method, ...paramsArgs(params))
         .catch(said);
     } catch (failure: unknown) {
-      // Closed with the server's pipes, before its exit.
       said(failure);
       return Promise.resolve();
     }
   }
 
-  /** The server is gone: every call waiting fails with `why`. */
   end(why: string): void {
     if (this.#over) return;
     this.#over = true;

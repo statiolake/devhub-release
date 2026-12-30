@@ -1,8 +1,6 @@
 /**
- * Where a document or the settings in use have something the declarations
- * mark, by the path each mark is declared at (`settingsOf`).
- *
- * Pure.
+ * Where a document or the settings in use have something the declarations mark,
+ * by the path each mark is declared at (`settingsOf`).
  */
 
 import { isRecord } from "../record.js";
@@ -18,11 +16,9 @@ import { entryName, type TomlPath } from "../tomlPath.js";
 
 type Table = Readonly<Record<string, unknown>>;
 
-/** One place that has a value. */
 export interface ValuePlace {
   readonly path: TomlPath;
   readonly value: unknown;
-  /** The entry of a list it is in, the nearest. */
   readonly entry?: Table;
   /**
    * The same place in another version of the settings has the same one: its
@@ -86,11 +82,9 @@ export function withValueAt<D>(document: D, path: TomlPath, value: unknown): D {
   return { ...table, [step]: withValueAt(table[step], rest, value) } as D;
 }
 
-/** The settings that `marked` says something of. */
 const settingsWith = (marked: (one: ConfigSetting) => boolean) =>
   settingsOf(SETTINGS_FILE).filter(([, one]) => marked(one));
 
-/** The settings whose values are secrets' references, each with its path. */
 export const SECRET_SETTINGS = settingsWith((one) => one.secret !== undefined);
 
 /** Where the file may have a key in plain text, each a table of variables or a program's arguments. */

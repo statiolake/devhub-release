@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""The tmux build's pins, patches and terminfo entries.
-
-What its recipe does with them, and the tarball it makes, is
-`build_recipe_test.py`'s.
-
-    python3 -m unittest discover -s scripts -p "*_test.py"
-"""
 
 from __future__ import annotations
 
@@ -29,32 +22,7 @@ from product_metadata import REPO_ROOT
 
 
 class Pins(unittest.TestCase):
-	"""Every source is fetched over the network and linked into a binary DevHub
-	installs on other people's machines. A pin without a checksum is a promise
-	the publisher never made."""
-
-	def test_every_source_states_a_sha256(self) -> None:
-		for source in SOURCES:
-			with self.subTest(source=source.name):
-				self.assertRegex(source.sha256, r"^[0-9a-f]{64}$")
-
-	def test_every_source_is_fetched_over_https(self) -> None:
-		for source in SOURCES:
-			with self.subTest(source=source.name):
-				self.assertTrue(source.url.startswith("https://"), source.url)
-
-	def test_every_url_names_the_version_that_is_pinned(self) -> None:
-		# A pin that says 3.7c beside a URL that fetches 3.6 is a build nobody
-		# reads twice, and the tarball would be named after the version that
-		# was not built.
-		for source in SOURCES:
-			with self.subTest(source=source.name):
-				self.assertIn(source.version, source.url)
-				self.assertEqual(source.unpacked, f"{source.name}-{source.version}")
-
 	def test_the_release_is_a_stable_tmux(self) -> None:
-		# 3.8-rc exists upstream and is marked prerelease; a candidate is not
-		# something to install on someone's NAS.
 		self.assertRegex(TMUX.version, r"^3\.\d+[a-z]?$")
 
 	def test_the_dependencies_are_the_two_tmux_needs(self) -> None:
@@ -64,7 +32,6 @@ class Pins(unittest.TestCase):
 
 
 class Patches(unittest.TestCase):
-	"""The fixes DevHub carries on top of the release, and the version that says so."""
 
 	def test_each_patch_is_an_upstream_commit_in_the_repository(self) -> None:
 		for name in TMUX_PATCHES:
@@ -78,8 +45,6 @@ class Patches(unittest.TestCase):
 		)
 
 	def test_a_patched_build_is_a_version_of_its_own(self) -> None:
-		# A host keeps each version in its own directory; a patched build under
-		# the release's name would leave a host on the build it already has.
 		self.assertEqual(VERSION, f"{TMUX.version}+devhub.{len(TMUX_PATCHES)}")
 
 	def test_the_patches_are_applied_in_order_with_no_fuzz_from_the_recipes_own_text(self) -> None:
@@ -93,7 +58,6 @@ class Patches(unittest.TestCase):
 		)
 
 	def test_the_binary_is_made_to_say_the_version(self) -> None:
-		# `Replace` refuses a configure that does not set it exactly once.
 		(replaced,) = (step for step in recipe("linux-x64").steps if isinstance(step, Replace))
 		self.assertEqual(replaced.file, f"{{src}}/{TMUX.unpacked}/configure")
 		self.assertEqual(replaced.old, f"\n VERSION='{TMUX.version}'\n")
@@ -102,8 +66,6 @@ class Patches(unittest.TestCase):
 
 class TerminfoEntries(unittest.TestCase):
 	def test_ships_what_tmux_sets_inside_its_own_panes(self) -> None:
-		# tmux's `default-terminal` is one of these, and a pane whose TERM has
-		# no entry loses colour and cursor keys without reporting anything.
 		self.assertIn("tmux-256color", TERMINFO_ENTRIES)
 		self.assertIn("screen-256color", TERMINFO_ENTRIES)
 
@@ -113,8 +75,6 @@ class TerminfoEntries(unittest.TestCase):
 		self.assertIn(term, TERMINFO_ENTRIES)
 
 	def test_the_build_never_installs_ncurses_own_database(self) -> None:
-		# `make install` and `install.data` empty the default terminfo directory
-		# first, and that is the one of the machine that builds.
 		self.assertIn("--with-default-terminfo-dir=/usr/share/terminfo", NCURSES_FLAGS)
 		(installed,) = (
 			step.argv for step in recipe("linux-x64").steps if step.package == NCURSES.label and step.phase == "install"

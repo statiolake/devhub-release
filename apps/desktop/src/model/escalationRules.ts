@@ -1,52 +1,28 @@
 /**
- * The rules of escalations (`docs/orchestrator.md`, "Escalations"): what
- * the store checks when one is raised, raised again, released, withdrawn
- * or answered.
- *
- * - **Two slots per task, one each: its escalation and its draft.** What
- *   an agent raises (`escalation new`, `task done`) is the task's draft —
- *   not shown, amended by its raiser (`escalation edit`), refused while
- *   one is there — until its raiser's turn stops and the slot is empty
- *   (`promoteDraft`). What DevHub raises is shown at once
- *   (`raiseByDevhub`): on its task (by the precedence below, what is
- *   outranked there is put back to the draft), or, about no task, on a tracking
- *   task made for it (the store's) — never dropped, never mixed into
- *   another's. One stands per DevHub condition.
- * - **One thing is shown on a task at a time, the strongest**
- *   (`model/forMaster.ts`): a trouble, then a member's live request
- *   (DevHub's raise), then any other escalation. What is outranked is put
- *   back to the task's draft (`applyPrecedence`, on every write of the
- *   store) — a live request raised where one stands is held at once — and
- *   comes back by the draft's promotion once nothing stands there. Where a
- *   trouble stands, DevHub's raise is not made.
- * - **An escalation touches no gate, no edge and no plan**: its task
- *   waits on the master, and nothing else.
+ * The rules of escalations (`docs/orchestrator.md`, "What stands on a task"
+ * and "Raising one: a draft"): what the store checks when one is raised, raised
+ * again, released, withdrawn or answered.
+ * - **An escalation touches no gate, no edge and no plan**: its task waits on
+ *   the master, and nothing else.
  * - **The person's answer is given now, to what stands now**: it is never
- *   checked against what stood when the question was asked, and never
- *   thrown away for what moved since.
- * - **Idempotence.** An answer to one already closed changes nothing.
+ *   checked against what stood when the question was asked, and never thrown
+ *   away for what moved since.
  *
  * Pure: on the tasks file, handed `now`.
  */
 
 import { subjectKey } from "./subject.js";
-import { agentOfTask, idAndName } from "./taskAgents.js";
+import { agentOfTask, idAndName, type TaskAgent } from "./taskAgents.js";
 import { isOneOf } from "./oneOf.js";
-import { refuse } from "./escalationChecks.js";
-import type { AgentId } from "./ids.js";
+import { mintId, type AgentId, type EscalationId, type TaskId } from "./ids.js";
 import { type ReportActor, raiserOf, unreleased } from "./screening.js";
-import { raisedRef, troubleRef, escalationRef } from "./raised.js";
-import { isEscalationKind, askedMute } from "./escalationKinds.js";
+import { troubleRef, escalationRef } from "./raised.js";
 import { type Condition, type AskOf, sameAsk } from "./condition.js";
-import type { TaskAgent } from "./taskAgents.js";
 import type { VerbCaller } from "./verbCards.js";
+import type { EscalationNumber } from "./orchestrationNumbers.js";
 import {
-  taskMark,
-  type TaskId,
-  escalationId,
-  type EscalationId,
-} from "./orchestrationIds.js";
-import {
+  isEscalationKind,
+  askedMute,
   ASKED_KIND_FLAG,
   ASKED_KINDS,
   KIND_CARDS,
@@ -55,6 +31,7 @@ import {
   type AskedKind,
 } from "./escalationKinds.js";
 import {
+  refuse,
   EscalationError,
   checkLinks,
   checkMarkdown,
@@ -86,21 +63,23 @@ import {
   isScreened,
   standsForCondition,
   answeredByLeader,
+  MEANWHILE,
 } from "./escalations.js";
 import {
   RAISE_NEW,
-  sentBackWays,
-  FIX_AND_RAISE_ANEW,
+  REPLY_IS_THE_SCREENERS,
   FOR_WHY,
   ONLY_ITS_RAISER_EDITS,
-  EDITS_DRAFTS,
+  REWORDED_IS_NEW,
+  FIXED_AND_ANEW,
+  LEADER_REWRITES_NONE,
+  DRAFT_SHOWN_WHEN,
 } from "./ruleCards.js";
 import { NOT_HELD_SHOWN } from "./archive.js";
-import { unknownRefusal } from "./archiveForAgents.js";
 import type { TasksFile } from "./tasksFile.js";
 import { overridingTrouble, isLiveRequest } from "./forMaster.js";
 
-const ONLY_DRAFTS_EDITED = `${EDITS_DRAFTS}です。`;
+const ONLY_DRAFTS_EDITED = "escalation edit で直せるのは下書きだけです。";
 
 export function escalationOf(
   file: Pick<TasksFile, "escalations">,
@@ -109,21 +88,20 @@ export function escalationOf(
   return file.escalations.find((one) => one.id === id);
 }
 
-/** Escalation `id` of `file`, or the refusal that there is none. */
 function escalationIn(file: TasksFile, id: EscalationId): Escalation {
   const found = escalationOf(file, id);
   if (found === undefined)
     throw new EscalationError(
-      unknownRefusal({ kind: "escalation", id }),
+      NOT_HELD_SHOWN.escalation,
       NOT_HELD_SHOWN.escalation,
     );
   return found;
 }
 
 /**
- * The person's own answer to what DevHub raised on the CLI's `prompt`,
- * the latest: what alone lets another answer the prompt
- * for them. One a leader's turn gave (`answer.by`) is none.
+ * What alone lets another answer the CLI's `prompt` for the person: their own
+ * answer, the latest, to what DevHub raised on it. One a leader's turn gave
+ * (`answer.by`) is none.
  */
 export function promptAnswered(
   escalations: readonly Escalation[],
@@ -140,7 +118,7 @@ export function promptAnswered(
     .sort(answeredLastFirst)[0];
 }
 
-/** The one of the CLI's `choices` that `answer` is, by its button or its words; undefined: words to be read. */
+/** Undefined: the answer is words to be read, no choice. */
 export function choiceAnswered<C extends { readonly label: string }>(
   answer: EscalationAnswer | undefined,
   choices: readonly C[],
@@ -149,7 +127,6 @@ export function choiceAnswered<C extends { readonly label: string }>(
   return choices.find((one) => one.label === said);
 }
 
-/** `file` with escalation `next` in the place of the one of its number. */
 export function withEscalation(file: TasksFile, next: Escalation): TasksFile {
   return {
     ...file,
@@ -165,29 +142,33 @@ export interface RaiseOptions {
 }
 
 /**
- * The most closed escalations (answered or withdrawn) the store keeps:
- * the board's past, `escalation show`, `escalation reraise`. The oldest
- * goes first.
+ * Of the closed ones: the board's past, `escalation show`, `escalation
+ * reraise`. The oldest goes first.
  */
 export const CLOSED_ESCALATIONS_KEPT = 50;
 
-/** An escalation as answered, and what became of the answer. */
 export interface AnsweredEscalation {
   readonly escalation: Escalation;
   readonly outcome: AnswerOutcome;
 }
 
-/** An escalation made or changed, and the file with it. */
 export interface EscalationInFile {
   readonly file: TasksFile;
   readonly escalation: Escalation;
 }
 
+const written = (
+  file: TasksFile,
+  escalation: Escalation,
+): EscalationInFile => ({
+  file: withEscalation(file, escalation),
+  escalation,
+});
+
 /**
- * The file with an agent's escalation `request` registered as the task's
- * draft (`Escalation.draft`), and it. Never refused for
- * another draft on the task: drafts wait their turn (`ShownEscalations.promoteDrafts`
- * shows them one at a time, strongest first), so no state blocks a raise.
+ * Registered as the task's draft. Never refused for another draft on the task:
+ * drafts wait their turn (`ShownEscalations.promoteDrafts` shows them one at a
+ * time, strongest first).
  */
 export function raiseEscalation(
   given: TasksFile,
@@ -200,51 +181,37 @@ export function raiseEscalation(
   if (task === undefined)
     refuse(
       options.finished?.(taskId) === true
-        ? `${taskMark(taskId)} は終わっています。エスカレーションは開いている作業について上げてください。`
-        : unknownRefusal({ kind: "task", id: taskId }),
+        ? "このタスクは終わっています。エスカレーションは開いている作業について上げてください。"
+        : NOT_HELD_SHOWN.task,
     );
-  return withNewEscalation(given, (id) =>
-    onTheBoard(createEscalation(id, { ...request, draft: {} }, now)),
+  return withNewEscalation(given, (id, number) =>
+    onTheBoard(createEscalation(id, number, { ...request, draft: {} }, now)),
   );
 }
 
-/** `file` with the escalation `made` makes under the next number. */
 function withNewEscalation(
   file: TasksFile,
-  made: (id: EscalationId) => Escalation,
+  made: (id: EscalationId, number: EscalationNumber) => Escalation,
 ): EscalationInFile {
-  const escalation = made(escalationId(file.nextEscalation));
+  const number = file.nextNumbers.escalation;
+  const escalation = made(mintId<EscalationId>(), number as EscalationNumber);
   return {
     file: {
       ...file,
-      nextEscalation: file.nextEscalation + 1,
+      nextNumbers: { ...file.nextNumbers, escalation: number + 1 },
       escalations: [...file.escalations, escalation],
     },
     escalation,
   };
 }
 
-/**
- * What its raiser changes of a draft's words (`escalation edit`): `title`
- * and `markdown` (`--title`, `--body`) each replace that field whole;
- * whatever is not given is carried as it was (`amendedWords`). Nothing is
- * appended: a body is always written whole.
- */
 export interface WordsChanges {
   readonly title?: string;
   readonly markdown?: string;
-  /**
-   * With `markdown`: whether the new body is raised with
-   * `--no-visual-appropriate` (`Escalation.noVisualAppropriate`), set or
-   * cleared with it. Without `markdown`, as it was.
-   */
+  /** Set or cleared with `markdown`; without it, as it was. */
   readonly noVisualAppropriate?: boolean;
 }
 
-/**
- * Escalation `was`'s words with `changes` (`WordsChanges`): the whole
- * current text, every field the raiser did not replace carried.
- */
 export function amendedWords(
   was: Pick<Escalation, "title" | "question">,
   changes: WordsChanges,
@@ -259,26 +226,14 @@ export function amendedWords(
 }
 
 /**
- * How the raiser changes escalation `one`'s words in the state it is in
- * now — the one fact `escalation edit` and `escalation reraise` both refuse
- * by, so neither names a command the other refuses:
- *
- * - a **draft** is its raiser's: amended in place (`editDraft`);
- * - a **withdrawn** one is raised again as it was (`reraiseRequest`), or,
- *   its words to change, followed by a new one (`RAISE_NEW`): a reraise
- *   never rewords;
- * - a **shown** one, in screening (the screener's and the leader's to read)
- *   or on the board (the master's), is no longer amended: what was read
- *   stays what was read. It is withdrawn when its member runs (the
- *   raiser is told), or by its raiser's or the leader's `escalation withdraw`, and then
- *   raised again;
- * - an **answered** one is followed by a new one.
- *
- * Said in the words the raiser reads, the command that works now named.
+ * The one fact `escalation edit` and `escalation reraise` both refuse by, so
+ * neither names a command the other refuses: what the raiser may do in the
+ * state it is in, in the words the raiser reads, the command that works now
+ * named (`docs/orchestrator.md`, "Raising one: a draft").
  */
 export function howToReword(one: Escalation): string {
-  const id = String(one.id);
-  const ref = escalationRef(one.id);
+  const id = String(one.number);
+  const ref = escalationRef(one.number);
   const words = `--title "…" で題を、--body - で本文をまるごと置き換えます`;
   switch (escalationState(one)) {
     case "draft":
@@ -286,29 +241,26 @@ export function howToReword(one: Escalation): string {
     case "withdrawn": {
       const back = screenerSentBack(one);
       if (back !== undefined)
-        return `${ref} はスクリーナーが${back.verdict === "return" ? "差し戻した" : "リーダーが決められるとした"}ものです (${back.reason})。上げ直すには、その理由への返事が要ります。${ONLY_DRAFTS_EDITED}${back.verdict === "leader" ? "自分で決めて進めるか、" : ""}${sentBackWays(id)}`;
-      return `${ref} は取り下げられています (withdrawn${one.withdrawn?.note === undefined ? "" : `: ${one.withdrawn.note}`})。${ONLY_DRAFTS_EDITED}同じ文面のまま要るなら escalation reraise ${id} で上げ直せます (題・本文・種類・ボタン・リンク・添付などはそのまま)。文面を変えるなら、上げ直さず ${RAISE_NEW}。`;
+        return `${ref} はスクリーナーが${back.verdict === "return" ? "差し戻した" : "リーダーが決められるとした"}ものです (${back.reason})。上げ直すには、その理由への返事が要ります。${ONLY_DRAFTS_EDITED}${back.verdict === "leader" ? "自分で決めて進めるか、" : ""}理由が当たらないなら (例: マスターに必ず確認するよう指示されている)、文面はそのままで escalation reraise ${id} --reply "<なぜマスターが要るか>" と返事を付けて上げ直します。理由が当たるなら書き直し、--returned ${id} --reply "<何を直したか>" も付けて、${RAISE_NEW}。返事は${REPLY_IS_THE_SCREENERS}もので、マスターには見えません: 判断に要ることは本文に書きます。`;
+      return `${ref} は取り下げられています (withdrawn${one.withdrawn?.note === undefined ? "" : `: ${one.withdrawn.note}`})。${ONLY_DRAFTS_EDITED}同じ文面のまま要るなら escalation reraise ${id} で上げ直せます (題・本文・種類・ボタン・リンク・添付などはそのまま)。${REWORDED_IS_NEW}。`;
     }
     case "screening":
     case "open":
-      return `${ref} はもう下書きではないので直せません (${isScreened(one) ? "screening: 代理判断待ちで、スクリーナーかリーダーが読んでいます" : "open: ボードに出ていて、マスターが読みます"})。読まれている文面は変えません (リーダーも直さず、直すべきなら上げた者に差し戻します)。${standsForCondition(one) ? "" : "タスクのメンバーが動き出すと DevHub が取り下げて上げた者に伝えます。"}上げた本人かリーダーは escalation withdraw ${id} で取り下げられます。差し戻されたり取り下げられたりしたら、文面を変えるものは ${RAISE_NEW}。`;
+      return `${ref} はもう下書きではないので直せません (${isScreened(one) ? "screening: 代理判断待ちで、スクリーナーかリーダーが読んでいます" : "open: ボードに出ていて、マスターが読みます"})。読まれている文面は変えません (リーダーも直さず、直すべきなら上げた者に差し戻します)。${standsForCondition(one) ? "" : `答えの前に取り下げられることがあります (タスクのメンバーが動き出すと、DevHub が取り下げて上げた者に伝える)。`}上げた本人かリーダーは escalation withdraw ${id} で取り下げられます。差し戻されたり取り下げられたりしたら、文面を変えるものは ${RAISE_NEW}。`;
     case "answered":
       return `${ref} には答えが出ています。続きの問いは ${RAISE_NEW} (答えに書かれたことも、要るなら本文に)。`;
   }
 }
 
 /**
- * What raising withdrawn escalation `one` again as a new one takes, said
- * to its raiser after the notice (`Escalations.tellRaiser`):
- * every flag it carried, named again (nothing is carried: `RAISE_NEW`),
- * and the rules `escalation new` would refuse this one by, read from the
- * same facts the refusals read (`ruledKinds` through the card's own
- * buttons, `CONTACT_RULE`), so one retry is enough.
- * `agents`: its task's agents now. The
- * leader's (`report_withdrawn`) is raised again by a leader turn, an
- * agent, so on a task with agents it names its contact; a member's is
- * itself by default. Empty for what `escalation new` does not raise
- * (`task done`'s, DevHub's).
+ * Said to its raiser after the notice (`Escalations.tellRaiser`), as nothing is
+ * carried to a new one (`RAISE_NEW`): every flag it had, named again, and the
+ * rules `escalation new` would refuse this one by, so one retry is enough.
+ * `agents`: its task's agents now.
+ *
+ * The leader's is raised again by a leader turn, an agent, so on a task with
+ * agents it names its contact; a member's is itself by default. Empty for what
+ * `escalation new` does not raise (`task done`'s, DevHub's).
  */
 export function reattachWords(
   one: Escalation,
@@ -338,36 +290,31 @@ export function reattachWords(
     const kept = agentOfTask({ agents }, one.agentId);
     if (kept !== undefined) flags.push(`--agent ${kept.agentId}`);
     rules.push(
-      `${taskMark(one.taskId)} にはエージェントがいるので、リーダーが上げるときも --agent が要ります${kept === undefined ? ` (${agents.map(idAndName).join("、")} のどれか)` : ` (前と同じ ${idAndName(kept)})`}`,
+      `このタスクにはエージェントがいるので、リーダーが上げるときも --agent が要ります${kept === undefined ? ` (${agents.map(idAndName).join("、")} のどれか)` : ` (前と同じ ${idAndName(kept)})`}`,
     );
   }
   const named =
     flags.length === 0
       ? "題と本文のほかに付け直すフラグはありません"
       : `付け直すもの: ${flags.join(" ")}`;
-  return `${escalationRef(one.id)} を escalation new で新しく上げるなら、${named}。${rules.map((rule) => `${rule}。`).join("")}`;
+  return `${escalationRef(one.number)} を新しく上げるときに、${named}。${rules.map((rule) => `${rule}。`).join("")}`;
 }
 
-/** The leader stands in for the master: a member's words are the member's. */
-const LEADER_REWRITES_NONE =
-  "リーダーはメンバーのエスカレーションの文面を直しません";
+/** How the member that raised an escalation hears what to mend in it. */
+const TELL_ITS_RAISER = "agent send で上げた本人に直すべき点を伝えてください";
 
 /**
- * Why `by` may not change escalation `one`'s words, which another raised:
- * the leader stands in for the master and
- * never rewrites what a member wrote — the member is its author. What is to
- * be fixed goes back to the member, who fixes it and raises it anew: in
- * screening, by the leader's proxy answer (`escalation screen N answer`,
- * its words the member's instruction); on the board, withdrawn and the
- * member told (`agent send`). A draft's is `editDraft`'s own refusal.
+ * Why another than its raiser may not change its words, and how what is to be
+ * fixed goes back to the member (`docs/orchestrator.md`, "Screening: the
+ * screener, then the leader"). A draft's is `editableDraft`'s own refusal.
  */
 function othersToReword(one: Escalation): string {
-  const id = String(one.id);
-  const ref = escalationRef(one.id);
+  const id = String(one.number);
+  const ref = escalationRef(one.number);
   const how = isScreened(one)
-    ? `代理判断の番なら escalation screen ${id} ${FIX_AND_RAISE_ANEW} ${FOR_WHY} でメンバーに差し戻してください`
-    : `マスターが答える前に直すべきなら、リーダーが escalation withdraw ${id} で取り下げ、agent send で上げた本人に直すべき点を伝えてください (本人が直して escalation new で新しく上げます)`;
-  return `${ref} はほかの者 (${raiserOf(one)}) が上げたものなので、${ONLY_ITS_RAISER_EDITS}です。${LEADER_REWRITES_NONE}: 直させるのはメンバーです。${how}。`;
+    ? `代理判断の番なら escalation screen ${id} answer --text "<直すべき点。${FIXED_AND_ANEW}こと>" ${FOR_WHY} でメンバーに差し戻してください`
+    : `マスターが答える前に直すべきなら、リーダーが escalation withdraw ${id} で取り下げ、${TELL_ITS_RAISER} (本人が${FIXED_AND_ANEW})`;
+  return `${ref} はほかの者 (${raiserOf(one)}) が上げたものなので、${ONLY_ITS_RAISER_EDITS}です (${LEADER_REWRITES_NONE})。${how}。`;
 }
 
 /** Who takes an escalation back (`escalation withdraw`). */
@@ -376,10 +323,6 @@ export interface Withdrawer {
   readonly agentId?: AgentId;
 }
 
-/**
- * Whether `by` raised `one`: the Agent that did, or, neither named, an outside
- * caller. The one answer, for its words and for its end.
- */
 function raised(
   one: Pick<Escalation, "raisedBy">,
   by: AgentId | undefined,
@@ -388,11 +331,9 @@ function raised(
 }
 
 /**
- * Why `by` may not take back `one`: it is its raiser's own to end, and the
- * leader's and the person's. DevHub's own stands on what it saw: only the
- * person's answer, or that reading false, takes it down, never a command (a
- * CLI's prompt answered around the person, `agent answer`). Undefined: they
- * may.
+ * Undefined: they may. DevHub's own stands on what it saw: only the person's
+ * answer, or that reading false, takes it down, never a command (a CLI's prompt
+ * answered around the person, `agent answer`).
  */
 export function withdrawRefusal(
   one: Escalation,
@@ -406,48 +347,44 @@ export function withdrawRefusal(
   if (may)
     return one.condition === undefined && one.origin !== "devhub"
       ? undefined
-      : `${escalationRef(one.id)} は DevHub が見たことから上げたもの (${one.condition?.kind ?? one.kind}) です。答えるのはマスターだけで、そうでなければ元のことが終わると消えます。それまでにすることをメンバーに伝えてください (agent send)。`;
-  return `${escalationRef(one.id)} は ${raiserOf(one)} が上げたものなので、取り下げられるのは上げた本人とリーダー、マスターだけです。何もしていません。もう要らないと思うなら、そのわけを添えてリーダーに頼んでください。`;
+      : `${escalationRef(one.number)} は DevHub が見たことから上げたもの (${one.condition?.kind ?? one.kind}) です。答えるのはマスターだけで、そうでなければ元のことが終わると消えます。${MEANWHILE}`;
+  return `${escalationRef(one.number)} は ${raiserOf(one)} が上げたものなので、取り下げられるのは上げた本人とリーダー、マスターだけです。何もしていません。もう要らないと思うなら、そのわけを添えてリーダーに頼んでください。`;
+}
+
+/** `leader`, the leader's to decide, goes back on the leader's own. */
+export function goesBackToRaiser(
+  origin: Escalation["origin"],
+  verdict: EscalationScreener["verdict"],
+): boolean {
+  return verdict === "return" || (verdict === "leader" && origin === "leader");
 }
 
 /**
- * The verdict by which the screener sent withdrawn `one` back to its raiser:
- * `return`, or, the leader's own, `leader` (the leader's to decide). Raised
- * again, it takes its raiser's reply to that (`returnsAnswered`): the same
- * words with nothing said would be judged the same.
+ * Raised again, it takes its raiser's reply to that (`returnsAnswered`): the
+ * same words with nothing said would be judged the same.
  */
 function screenerSentBack(
   one: Escalation,
 ): Exclude<EscalationScreener, { readonly verdict: "failed" }> | undefined {
-  const { origin } = one;
   const screener = screenerJudged(one);
   return screener !== undefined &&
-    (screener.verdict === "return" ||
-      (screener.verdict === "leader" && origin === "leader"))
+    goesBackToRaiser(one.origin, screener.verdict)
     ? screener
     : undefined;
 }
 
-/**
- * The file with draft `id` amended by `by` (`escalation edit`): refused
- * when it is not a draft, or `by` did not raise it.
- */
 export function editDraft(
   file: TasksFile,
   id: EscalationId,
   by: AgentId | undefined,
   changes: WordsChanges,
 ): EscalationInFile {
-  const one = editableDraft(file, id, by);
-  if (changes.title === undefined && changes.markdown === undefined)
-    refuse("escalation edit には --title か --body を付けてください。");
-  return amendDraft(file, one, changes);
+  return amendDraft(file, editableDraft(file, id, by), changes);
 }
 
 /**
- * Escalation `id`, when `by` may amend its words now (`editDraft`): its
- * own draft, not held. Refused, saying what works instead, otherwise —
- * asked before anything is written for a new body (its pictures).
+ * Asked before anything is written for a new body (its pictures). Refused,
+ * saying what works instead, when `by` may not amend it now.
  */
 export function editableDraft(
   file: TasksFile,
@@ -458,8 +395,7 @@ export function editableDraft(
   const own = raised(one, by);
   if (!isDraft(one))
     refuse(
-      // A member's, still being read, by another: back to its raiser,
-      // never rewritten.
+      // A member's, still being read, by another: back to its raiser.
       one.origin === "member" &&
         one.raisedBy !== undefined &&
         !own &&
@@ -469,11 +405,11 @@ export function editableDraft(
     );
   if (one.draft?.held !== undefined)
     refuse(
-      `${escalationRef(id)} は一度マスターに出て、いまは ${raisedRef(one.draft.held.under)} の下で待っているので直せません (マスターが読んだかもしれません)。それが済めば元のまま出ます。もう要ることを言っていなければ escalation withdraw ${String(id)} で取り下げ、新しく上げてください。`,
+      `${escalationRef(one.number)} は一度マスターに出て、いまは${one.draft.held.under.kind === "trouble" ? "困りごと" : "別のエスカレーション"}の下で待っているので直せません (マスターが読んだかもしれません)。それが済めば元のまま出ます。もう要ることを言っていなければ escalation withdraw ${String(one.number)} で取り下げ、新しく上げてください。`,
     );
   if (!own)
     refuse(
-      `${escalationRef(id)} は ${raiserOf(one)} の下書きです。${ONLY_ITS_RAISER_EDITS}です。${one.origin === "member" ? `${LEADER_REWRITES_NONE}: agent send で本人に直すべき点を伝えてください (本人が escalation edit ${String(id)} … で直します)。` : ""}`,
+      `${escalationRef(one.number)} は ${raiserOf(one)} の下書きです。${ONLY_ITS_RAISER_EDITS}です。${one.origin === "member" ? `${LEADER_REWRITES_NONE}: ${TELL_ITS_RAISER} (本人が escalation edit ${String(one.number)} … で直します)。` : ""}`,
     );
   return one;
 }
@@ -496,19 +432,15 @@ function amendDraft(
     question: { ...one.question, markdown: words.markdown },
     ...(noVisual ? { noVisualAppropriate: true as const } : {}),
   };
-  return {
-    file: withEscalation(file, edited),
-    escalation: edited,
-  };
+  return written(file, edited);
 }
 
 /**
- * The file with draft `id` made its task's escalation (`now`: its hour
- * runs from here): its raiser stopped and the slot empty, which the
- * caller read. A member's waits for the leader's screening, any other is
- * on the board. An `approval` keeps where its pull request was
- * (`heads`; absent: not known) as it was first shown: held back and shown
- * again, it is the same question.
+ * `now`: its hour runs from here. That its raiser stopped and the slot is
+ * empty, the caller read.
+ *
+ * An `approval` keeps where its pull request was (`heads`; absent: not known)
+ * as it was first shown: held back and shown again, it is the same question.
  */
 export function promoteDraft(
   file: TasksFile,
@@ -517,8 +449,9 @@ export function promoteDraft(
   heads?: ShownHeads,
 ): EscalationInFile {
   const one = escalationOf(file, id);
-  if (one === undefined || !isDraft(one))
-    refuse(`${escalationRef(id)} は下書きではありません。`);
+  if (one === undefined) refuse(NOT_HELD_SHOWN.escalation);
+  if (!isDraft(one))
+    refuse(`${escalationRef(one.number)} は下書きではありません。`);
   const { draft: _draft, ...rest } = one;
   void _draft;
   const promoted: Escalation = {
@@ -531,16 +464,12 @@ export function promoteDraft(
       ? {}
       : { shownHeads: heads }),
   };
-  return {
-    file: withEscalation(file, promoted),
-    escalation: promoted,
-  };
+  return written(file, promoted);
 }
 
 /**
- * The file with `own`, the `HEAD` of task `taskId`'s member's worktree,
- * filled in on its approvals shown before git had answered it
- * (`ShownHeads.own`); the file itself when none waits for it.
+ * `own`: the `HEAD` of the worktree of task `taskId`'s member
+ * (`ShownHeads.own`). The file itself when none waits for it.
  */
 export function fillOwnHead(
   file: TasksFile,
@@ -561,7 +490,6 @@ export function fillOwnHead(
   };
 }
 
-/** What DevHub raises (`raiseByDevhub`): an escalation on its condition. */
 export interface DevhubRaise
   extends Pick<
     NewEscalation,
@@ -574,9 +502,8 @@ export interface DevhubRaise
     | "linkLabels"
   > {
   /**
-   * The open task to show it on, when it may be shown there; absent: it
-   * names none (DevHub's own, an agent on no task) or may not be shown on
-   * it — the store puts it on a tracking task made for it.
+   * Absent: it names none (DevHub's own, an agent on no task) or may not be
+   * shown on it, and the store puts it on a tracking task made for it.
    */
   readonly taskId?: TaskId;
   readonly condition: Condition;
@@ -584,13 +511,11 @@ export interface DevhubRaise
   readonly origin?: "devhub" | "leader";
 }
 
-/** What `raiseByDevhub` did. */
 export type DevhubRaised =
   /** One stands for the condition already: nothing changed. */
   | { readonly kind: "stands"; readonly escalation: Escalation }
   | { readonly kind: "raised"; readonly escalation: Escalation };
 
-/** What stands for DevHub's `condition` in `file`, if anything. */
 export function standingFor(
   file: TasksFile,
   condition: Condition,
@@ -599,14 +524,11 @@ export function standingFor(
 }
 
 /**
- * The file with DevHub's escalation `raise` registered on task `taskId`
- * (see the module): nothing while one stands for its condition; else
- * raised on it, of its kind (`devhubKindOf`), pending: the store's
- * precedence (`applyPrecedence`) then puts back to the draft whichever of
- * it and what the task showed is outranked. The store picks `taskId` (its
- * task, else a tracking task): one not open, or one where a trouble
- * stands (`overridingTrouble`: the caller holds the raise), is a DevHub bug,
- * thrown.
+ * Pending on task `taskId`: the store's precedence (`applyPrecedence`) then
+ * puts back to the draft whichever of it and what the task showed is outranked.
+ * The store picks `taskId` (its task, else a tracking task): one not open, or
+ * one where a trouble stands (`overridingTrouble`: the caller holds the raise),
+ * is a DevHub bug, thrown.
  */
 export function raiseByDevhub(
   file: TasksFile,
@@ -619,20 +541,19 @@ export function raiseByDevhub(
     return { file, raised: { kind: "stands", escalation: standing } };
   if (!file.tasks.some((one) => one.id === taskId))
     throw new Error(
-      `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${subjectKey(raise.condition.subject)} was put on ${taskMark(taskId)}, which is not open.`,
+      `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${subjectKey(raise.condition.subject)} was put on task ${taskId}, which is not open.`,
     );
-  // A trouble standing there overrides it (`model/forMaster.ts`): the
-  // caller holds it (`overridingTrouble`), its condition read again each pass.
   const trouble = overridingTrouble(file, taskId);
   if (trouble !== undefined)
     throw new Error(
-      `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${subjectKey(raise.condition.subject)} was put on ${taskMark(taskId)}, where ${troubleRef(trouble.id)} stands: never both.`,
+      `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${subjectKey(raise.condition.subject)} was put on task ${taskId}, where ${troubleRef(trouble.number)} stands: never both.`,
     );
   const kind = devhubKindOf(raise.condition);
   const options = raise.options ?? [];
-  const made = withNewEscalation(file, (id) =>
+  const made = withNewEscalation(file, (id, number) =>
     createEscalation(
       id,
+      number,
       {
         taskId,
         title: raise.title,
@@ -659,17 +580,11 @@ export function raiseByDevhub(
   };
 }
 
-/**
- * The kind of what DevHub raises on `condition`: the condition's own, where
- * its buttons act on it (`KIND_CARDS`: a usage limit, a browser handed over,
- * a question about a secret); any other — a CLI's permission prompt or
- * question — is a plain `question`.
- */
+/** The condition's own kind, where its buttons act on it (`KIND_CARDS`). */
 export function devhubKindOf(condition: Condition): EscalationKind {
   return isEscalationKind(condition.kind) ? condition.kind : "question";
 }
 
-/** The file with escalation `id` withdrawn (`note`): closed, kept as it was. */
 export function withdrawInFile(
   file: TasksFile,
   id: EscalationId,
@@ -678,16 +593,13 @@ export function withdrawInFile(
 ): EscalationInFile {
   const one = escalationIn(file, id);
   const withdrawn = withdrawEscalation(one, note, now);
-  return {
-    file: withEscalation(file, withdrawn),
-    escalation: withdrawn,
-  };
+  return written(file, withdrawn);
 }
 
 /**
- * What the screener is to be shown of the times `id` was sent back
- * (`Escalation.returns`), now that its raiser answers the last with `reply`,
- * raising again on `taskId`. Refused where nothing was sent back.
+ * What the screener is to be shown (`Escalation.returns`), now that its raiser
+ * answers the last with `reply`, raising again on `taskId`. Refused where
+ * nothing was sent back.
  */
 export function returnsAnswered(
   file: TasksFile,
@@ -699,11 +611,11 @@ export function returnsAnswered(
   const back = screenerSentBack(old);
   if (back === undefined || escalationState(old) !== "withdrawn")
     refuse(
-      `${escalationRef(id)} はスクリーナーに差し戻されたものではないので、--reply は付けられません。--reply${old.taskId === taskId ? "" : " と --returned"} を外してください。`,
+      `${escalationRef(old.number)} はスクリーナーに差し戻されたものではないので、--reply は付けられません。--reply${old.taskId === taskId ? "" : " と --returned"} を外してください。`,
     );
   if (old.taskId !== taskId)
     refuse(
-      `${escalationRef(id)} は ${taskMark(old.taskId)} のものなので、${taskMark(taskId)} のエスカレーションの --returned には付けられません。`,
+      `${escalationRef(old.number)} は別のタスクのものなので、このタスクのエスカレーションの --returned には付けられません。`,
     );
   if (reply.trim() === "")
     refuse(
@@ -713,14 +625,9 @@ export function returnsAnswered(
 }
 
 /**
- * The escalation to raise again for withdrawn `id` (`escalation reraise`):
- * a new escalation, the withdrawn one as it was — its title and body, kind,
- * step or event, buttons, recommendation, links and contact. Never
- * reworded: changed words are a new escalation (`RAISE_NEW`). Refused when
- * `id` was not withdrawn (an answered one's follow-up is new), and when the
- * screener sent it back and no `reply` to its reason comes with it
- * (`returnsAnswered`). Raising it is `raiseEscalation`'s; its attachments are
- * copied by the caller.
+ * A new escalation, the withdrawn one as it was, never reworded (`RAISE_NEW`).
+ * Refused when the screener sent it back and no `reply` to its reason comes
+ * with it. Its attachments are copied by the caller.
  */
 export function reraiseRequest(
   file: TasksFile,
@@ -730,11 +637,11 @@ export function reraiseRequest(
   const old = escalationOf(file, id);
   if (old === undefined)
     refuse(
-      `${escalationRef(id)} はもう残っていません (閉じたものは最後の ${String(CLOSED_ESCALATIONS_KEPT)} 件だけ残ります)。${RAISE_NEW}。`,
+      `このエスカレーションはもう残っていません (閉じたものは最後の ${String(CLOSED_ESCALATIONS_KEPT)} 件だけ残ります)。${RAISE_NEW}。`,
     );
   if (isLiveRequest(old))
     refuse(
-      `${escalationRef(id)} は DevHub が上げたものです。上げた理由がまだマスターを要する間は、DevHub が自分で上げ直します。`,
+      `${escalationRef(old.number)} は DevHub が上げたものです。上げた理由がまだマスターを要する間は、DevHub が自分で上げ直します。`,
     );
   if (
     escalationState(old) !== "withdrawn" ||
@@ -766,19 +673,13 @@ export function reraiseRequest(
     ...(old.noVisualAppropriate === true
       ? { noVisualAppropriate: true as const }
       : {}),
-    // Its buttons as they were raised: a question's own, a kind's card's.
     ...(old.question.options === undefined
       ? {}
       : { options: old.question.options }),
   };
 }
 
-/**
- * The leader's screening turn releases escalation `id` to the person
- * (`escalation screen … release`): shown now, as the member wrote it, with
- * its kind's buttons. Never an `approval`'s (`screenedKind`). Whether it
- * was screened is the caller's, before.
- */
+/** As the member wrote it, with its kind's buttons. */
 export function releaseScreened(
   file: TasksFile,
   id: EscalationId,
@@ -789,16 +690,12 @@ export function releaseScreened(
   const was = escalationIn(file, id);
   const screened = screenEscalation(was, by, reason, now);
   const passed = onTheBoard(screened);
-  return {
-    file: withEscalation(file, passed),
-    escalation: passed,
-  };
+  return written(file, passed);
 }
 
 /**
- * An escalation raised straight to the board (not held for screening: the
- * leader's, DevHub's, `done`, an `approval`) as a release makes it: its
- * kind's buttons unless it brought its own.
+ * With its kind's buttons unless it brought its own; one held for screening
+ * gets them at its release.
  */
 export function onTheBoard(made: Escalation): Escalation {
   if (unreleased(made)) return made;
@@ -827,26 +724,22 @@ export type AnswerOutcome =
    */
   | { readonly kind: "accepted" };
 
-/** The person's answer to escalation `id`, applied (see the module). */
 export function answerInFile(
   file: TasksFile,
   id: EscalationId,
   markdown: string,
   now: number,
   choice?: string,
-  /** Answered by DevHub's handler or router for the person: recorded on it. */
   by?: EscalationAnsweredBy,
 ): EscalationInFile & AnsweredEscalation {
   const found = escalationIn(file, id);
   if (choice !== undefined && !isOpen(found))
     refuse("答えられるのは開いているエスカレーションだけです。");
-  // A draft is not shown yet: nobody answers it (its raiser amends it).
+  // Nobody answers it: it is not shown yet.
   if (isDraft(found))
     refuse(
-      `${escalationRef(id)} はまだ下書きで、マスターには出ていません。上げた者が止まり、タスクのメンバーが動いておらず、ほかのエスカレーションが出ていないときに出ます。`,
+      `${escalationRef(found.number)} はまだ下書きで、マスターには出ていません。上げた者が止まり、${DRAFT_SHOWN_WHEN}に出ます。`,
     );
-  // Open, or in the leader's screening, whose turn answers it
-  // (`escalation screen N answer`).
   const one = found;
   if (!isPending(one))
     return {

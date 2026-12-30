@@ -1,22 +1,9 @@
-/**
- * A folder picked in Settings ▸ Trust, on this machine and its real files:
- * what is listed there, and what trusting everything under it takes and
- * refuses. The rules of the grants are `folderTrust.test.ts`'s.
- */
+/** On this machine and its real files. */
 
 import { THIS_MACHINE } from "../../model/machineId.js";
-import {
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	realpathSync,
-	rmSync,
-	symlinkSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
 import type { SitePermissions } from "../browser/browserFile.js";
@@ -25,19 +12,16 @@ import { LocalRuntime } from "../runtime/local.js";
 import { trustSettings } from "../shell/trustSettings.js";
 import { FolderTrust } from "./folderTrust.js";
 import type { McpProbe } from "./mcpIdentity.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 let base: string;
 beforeEach(() => {
-	base = realpathSync(mkdtempSync(join(tmpdir(), "devhub-trusted-")));
+	base = makeTempDir("devhub-trusted-");
 	mkdirSync(join(base, "work", "app"), { recursive: true });
 	writeFileSync(join(base, "work", "notes.txt"), "");
 	symlinkSync(join(base, "work"), join(base, "link"));
 	symlinkSync(join(base, "work", "notes.txt"), join(base, "file-link"));
 });
-afterEach(() => {
-	rmSync(base, { recursive: true, force: true });
-});
-
 const file = () => join(base, "folder-trust.json");
 const load = () =>
 	FolderTrust.load(file(), {

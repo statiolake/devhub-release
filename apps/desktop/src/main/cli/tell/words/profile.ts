@@ -1,7 +1,3 @@
-/**
- * An agent profile in an answer.
- */
-
 import { resetsWords } from "../../../../model/clockTime.js";
 import { noSuchProfileWords } from "../../../../model/configuredProfiles.js";
 import { clockAt } from "../../../orchestrator/eventWords.js";
@@ -13,12 +9,10 @@ import {
 import type { MemberProfileProblem } from "../../../../model/startRules.js";
 import { type TellProfile } from "../../../shell/agentProfiles.js";
 
-/** Why the leader's side starts no Agent of `profile` (`leaderStarts`). */
 export function noGuiWords(profile: Pick<TellProfile, "kind">): string {
 	return `GUI のない ${profile.kind} のプロファイルです (ターミナルでしか動きません。リーダーの側から始めるのは GUI エージェントだけです)`;
 }
 
-/** What limits a profile now, and until when, where that is known. */
 function limitedWords(
 	limited: NonNullable<TellProfile["limited"]>,
 	now: number,
@@ -26,7 +20,6 @@ function limitedWords(
 	return `${limited.reason.message}${limited.until === undefined ? "" : ` (${clockAt(limited.until, now)} まで)`}`;
 }
 
-/** Why a member cannot run on `profile` now (`memberProfileProblem`), in words. */
 export function memberProblemWords(
 	profile: Pick<TellProfile, "kind">,
 	problem: MemberProfileProblem<NonNullable<TellProfile["limited"]>>,
@@ -43,10 +36,8 @@ export function memberProblemWords(
 }
 
 /**
- * One profile as `profile list` shows it: its line (id, name, kind, GUI or TUI,
- * model, purposes, bare, hidden, whether it can start here), then what its
- * plan has left and why it cannot start now, whether a member may run on
- * it (`member`, when known), then its description.
+ * One profile as `profile list` shows it. `unavailable`, `member`: why not;
+ * null when nothing is against it, absent when that is not known.
  */
 export function profileRowText(
 	row: TellProfile & {
@@ -83,7 +74,7 @@ export function profileRowText(
 	);
 }
 
-/** A profile's plan left, in a line of `profile list`: `left: 5-hour 84% (resets 19:20), 7-day 61%`. */
+/** `left: 5-hour 84% (resets 19:20), 7-day 61%`. */
 function leftWords(left: TellProfile["left"], now: number): string {
 	switch (left?.kind) {
 		case undefined:
@@ -102,7 +93,6 @@ function leftWords(left: TellProfile["left"], now: number): string {
 	}
 }
 
-/** The refusal of a profile `id` that is not one of `profiles`. */
 export function noProfile(
 	id: string,
 	profiles: readonly TellProfile[],

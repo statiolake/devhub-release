@@ -1,5 +1,3 @@
-/** `J` and `gJ`, and their spacing rules. */
-
 import type { SettingValue } from "../../../model/settingLayers";
 import { describe, expect, it } from "vitest";
 import { fakeLanguages } from "../languageFeatures.testKit";

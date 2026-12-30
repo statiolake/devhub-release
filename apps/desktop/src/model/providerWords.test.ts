@@ -1,5 +1,3 @@
-/** A refusal read from its words. */
-
 import { describe, it, expect } from "vitest";
 import { NOTICE_WORDS } from "./noticeWords.js";
 import {
@@ -42,7 +40,7 @@ describe("a provider saying the agent is not signed in", () => {
     expect(
       signInStop({
         state: {
-          phase: "broken",
+          kind: "broken",
           failure: { code: "not_signed_in", detail: "sign in" },
         },
       }),
@@ -50,13 +48,13 @@ describe("a provider saying the agent is not signed in", () => {
     expect(
       signInStop({
         state: {
-          phase: "broken",
+          kind: "broken",
           failure: { code: "refused", detail: "no" },
         },
       }),
     ).toBeUndefined();
     expect(
-      signInStop({ state: { phase: "ready", turn: "none" } }),
+      signInStop({ state: { kind: "ready", turn: "none" } }),
     ).toBeUndefined();
   });
 });
@@ -76,7 +74,6 @@ describe("a failure in words", () => {
       ['{"error":{"message":"No such model"},"status":400}', "No such model"],
       ['{"message":"Bad request"}', "Bad request"],
       ['{"error":"quota exceeded"}', "quota exceeded"],
-      // A reply whose message is a reply.
       [
         '{"error":{"message":"{\\"error\\":{\\"message\\":\\"Too long\\"}}"}}',
         "Too long",
@@ -109,7 +106,6 @@ describe("how to sign a CLI in", () => {
     expect(signInHow("cursor")).toBe(
       "このエージェントのマシンのターミナルで `cursor-agent login` を実行してサインインし (または CURSOR_API_KEY を設定し)、もう一度試してください。",
     );
-    // A program of the person's own has whatever sign-in it has.
     expect(signInHow("acp")).toBe(
       "このエージェントのマシンのターミナルで、そのエージェントの説明書どおりにサインインし、もう一度試してください。",
     );

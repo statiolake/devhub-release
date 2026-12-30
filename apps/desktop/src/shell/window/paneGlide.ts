@@ -1,49 +1,28 @@
 /**
- * Panes move when their layout changes (`docs/pane-motion.md`;
- * `docs/design-language.md`, "Motion").
- *
- * The layout is final at the commit: every region, edge and handle is laid
- * at its resting rectangle, with the keys, before anything here runs. What
- * is drawn then starts from what was seen and ends on that layout, by the
- * planner's tracks (`paneMotion.ts`, `paneScene.ts`):
- *
- * - a pane kept: its page travels with its corner (a transform) inside a
- *   clip that goes from the rectangle it was seen in to its own box; where
- *   it was larger, its ground stays under the edge that travels (a ghost
- *   card under every region), so what the edge leaves is uncovered by it;
- * - a pane that is new is uncovered in place by that edge, or comes back
- *   from where a zoom sent it;
- * - a pane that is gone is its card's ground where it was, covered by the
- *   panes that grow over it, or receding under a zoom.
- *
- * A page's content is laid out at its final size from the first frame and
- * is never scaled: a terminal's cells are not animated, the clip and the
- * whole page travel. A browser pane's page is a view laid at its slot's
- * measured place (`pageHost/browserPlaces.ts`), so its region is placed at
- * once and only its card's edge and handle travel.
- *
- * A drag, a held key, a window resize, another tab and Reduce Motion are
- * placed at once. Per frame only `transform`, `opacity` and `clip-path` are
- * written, but for a card's edge: an empty box laid over the gap, whose
- * ring cannot be clipped or scaled without changing its line, so its box is
- * what travels; nothing is laid out by it.
+ * Draws the panes' motion when their layout changes (`docs/pane-motion.md`):
+ * the planner's tracks (`paneMotion.ts`, `paneScene.ts`), put on the regions,
+ * edges and handles, which are at rest in the new layout already, and on the
+ * grounds of what was (`.pane-ghost`).
  */
 
+import { pageOf } from "../../model/workspacePages";
 import { screenDensity } from "../cssZoom";
 import { keyOfRegion } from "./focusAt";
-import type { PageId } from "../../model/pageId";
-import type { WorkspaceId } from "../../model/ids";
+import { type PaneId, type WorkspaceId } from "../../model/ids";
 import { useLayoutEffect, useRef } from "react";
 import {
-  paneShown,
-  type WorkspaceLayout,
-  panesOfTab,
-  tabOnScreen,
   focusedOf,
+  paneShown,
+  panesOfTab,
+  placeOfTab,
+  tabOnScreen,
+  type WorkspaceLayout,
 } from "../../model/layoutShape";
 import { drawnElsewhere } from "../../model/layoutRenderings";
 import {
-  pageOfPane,
+  pageRegion,
+  type WorkspaceTree,
+  mountedTree,
   regionKey,
   PANE_SEAM,
   treePanes,
@@ -68,13 +47,14 @@ import {
   glanceLeft,
   glancesArrived,
   type PaneScene,
-  type PaneTops,
+  type PaneDepths,
+  sameTab,
 } from "./paneScene";
-import { arrive } from "../motion";
+import { arrive, IN_PLACE } from "../motion";
 import { takeDropOrigin } from "./paneDropOrigin";
 
 interface Running {
-  readonly transition: Transition<PageId>;
+  readonly transition: Transition<PaneId>;
   /** How far into it the last frame drawn is, in milliseconds. */
   readonly elapsed: () => number;
   /** Everything at rest, now. */
@@ -83,21 +63,17 @@ interface Running {
 
 interface GlidingTree {
   scene: PaneScene;
-  /** Each pane's page on top, and how many it covers. */
-  tops: PaneTops;
+  depths: PaneDepths;
   running?: Running;
   steppedAt?: number;
 }
 
-export function topsOf(layout: WorkspaceLayout): PaneTops {
+export function depthsOf(layout: WorkspaceLayout): PaneDepths {
   const tab = tabOnScreen(layout);
   return new Map(
     tab === undefined
       ? []
-      : panesOfTab(tab).map((one) => [
-          one.id,
-          (one.under ?? []).map((ref) => ref.id),
-        ]),
+      : panesOfTab(tab).map((one) => [one.id, one.coveredIds.length]),
   );
 }
 
@@ -117,10 +93,12 @@ function sceneOf(
   const tab = tabOnScreen(layout);
   return {
     body: tree.rect,
-    tab: layout.active,
+    tab: layout.activeId,
     tabs: layout.tabs.length,
-    zoomed: tab?.zoomed,
-    panes: treePanes(layout, tree.rect, input.dividing)[layout.active]!.panes,
+    zoomed: tab?.zoomedId,
+    panes: treePanes(layout, tree.rect, input.dividing)[
+      placeOfTab(layout, layout.activeId)
+    ]!.panes,
     cell,
   };
 }
@@ -136,10 +114,10 @@ function regionElement(
 }
 
 function elementsOf(
-  workspaceId: WorkspaceId,
+  tree: WorkspaceTree,
   layout: WorkspaceLayout,
   treeElement: HTMLElement,
-  pane: PageId,
+  pane: PaneId,
 ): PaneElements {
   const find = (selector: string) =>
     [...treeElement.querySelectorAll<HTMLElement>(selector)].find(
@@ -150,10 +128,10 @@ function elementsOf(
   if (
     node !== undefined &&
     !drawnElsewhere(layout).has(pane) &&
-    // A guest's place is measured off its slot: never moved by a transform.
-    node.of !== "browser"
+    // A browser pane's page does not travel (`docs/pane-motion.md`).
+    pageOf(tree, node.pageId).content.kind !== "browser"
   ) {
-    page = regionElement("page", regionKey(pageOfPane(workspaceId, node)));
+    page = regionElement("page", regionKey(pageRegion(tree, node)));
   }
   return { page, edge: find(".pane-edge"), handle: find(".pane-handle") };
 }
@@ -166,17 +144,8 @@ interface Inset {
   readonly round: string;
 }
 
-/** An `inset()` this module wrote: one length or four, and its rounding. */
-function insetOf(clip: string): Inset {
-  const match = /^inset\(([^)]*?)(?: round ([^)]*))?\)$/u.exec(clip);
-  if (match === null) throw new Error(`not an inset this draws: ${clip}`);
-  const lengths = match[1]!
-    .trim()
-    .split(/\s+/u)
-    .map((one) => Number.parseFloat(one));
-  const [top = 0, right = top, bottom = top, left = right] = lengths;
-  return { sides: [top, right, bottom, left], round: match[2] ?? "0px" };
-}
+/** `clip-path: inset(...)` with nothing cut. */
+const uncut = (round: string): Inset => ({ sides: [0, 0, 0, 0], round });
 
 /** A clip on its way, in pixels. */
 interface Clip {
@@ -197,14 +166,12 @@ interface Clip {
  * It starts at the first frame drawn, not at the commit: what a split makes
  * is not taken out of the motion.
  *
- * A clip is written to the element's style, not animated: an animation of
- * `clip-path` beside one of transform or opacity stops DevHub's Chromium
- * (152) for good: the renderer's main thread never comes back, seen on the
- * first split (`docs/pane-motion.md`, "What is not transform and opacity").
+ * A clip is written to the element's style, never animated beside a transform
+ * or an opacity (`docs/pane-motion.md`, "What is not transform and opacity").
  * The clip moves nothing that is laid out.
  */
 export function runTogether(
-  transition: Transition<PageId>,
+  transition: Transition<PaneId>,
   animations: readonly Animation[],
   clips: readonly Clip[],
   over: () => void,
@@ -247,32 +214,27 @@ export function runTogether(
   return { elapsed: () => elapsed, stop };
 }
 
-/**
- * Draws one transition. `origin` is the tree region's corner: its edges and
- * handles are laid in its own coordinates.
- */
+const FADE_IN = [{ opacity: 0 }, { opacity: 1 }];
+
 function draw(
-  transition: Transition<PageId>,
-  elements: (pane: PageId) => PaneElements,
+  transition: Transition<PaneId>,
+  elements: (pane: PaneId) => PaneElements,
   ghosts: HTMLElement,
 ): Running {
   const animations: Animation[] = [];
   const clipped: Clip[] = [];
   const made: HTMLElement[] = [];
-  const play = (element: HTMLElement, frames: Keyframe[]) => {
-    // The clip is not given to the animation: see `runTogether`.
-    const clips = frames.map((frame) => frame["clipPath"]);
-    const rest = frames.map((frame) => {
-      const { clipPath: _clip, ...others } = frame;
-      return others;
-    });
+  // The clip is not given to the animation: see `runTogether`.
+  const play = (
+    element: HTMLElement,
+    frames: Keyframe[],
+    clip?: Omit<Clip, "element">,
+  ) => {
     // Linear: the curve is in where `runTogether` puts it.
     animations.push(
-      element.animate(rest, { duration: transition.ms, easing: "linear" }),
+      element.animate(frames, { duration: transition.ms, easing: "linear" }),
     );
-    const [first, last] = [clips[0], clips.at(-1)];
-    if (typeof first === "string" && typeof last === "string")
-      clipped.push({ element, from: insetOf(first), to: insetOf(last) });
+    if (clip !== undefined) clipped.push({ element, ...clip });
   };
   const ghost = (rect: Edges) => {
     const element = document.createElement("div");
@@ -317,17 +279,18 @@ function draw(
         // Where it was larger: its ground, under the edge that travels.
         const under = ghost(from.rect);
         const round = page === undefined ? "0px" : radius(page);
-        play(under, [
-          { clipPath: `inset(0px round ${round})`, opacity: from.opacity },
-          {
-            clipPath: `inset(${px(Math.max(0, to.rect.top - from.rect.top))} ${px(
+        play(under, [{ opacity: from.opacity }, { opacity: 1 }], {
+          from: uncut(round),
+          to: {
+            sides: [
+              Math.max(0, to.rect.top - from.rect.top),
               Math.max(0, from.rect.right - to.rect.right),
-            )} ${px(Math.max(0, from.rect.bottom - to.rect.bottom))} ${px(
+              Math.max(0, from.rect.bottom - to.rect.bottom),
               Math.max(0, to.rect.left - from.rect.left),
-            )} round ${round})`,
-            opacity: 1,
+            ],
+            round,
           },
-        ]);
+        });
       }
       if (page !== undefined) {
         const round = radius(page);
@@ -336,18 +299,14 @@ function draw(
         const left = from.rect.left - from.x;
         const right = width - (from.rect.right - from.x);
         const bottom = height - (from.rect.bottom - from.y);
-        play(page, [
+        play(
+          page,
+          [{ transform: moved(from, to), opacity: from.opacity }, IN_PLACE],
           {
-            transform: moved(from, to),
-            clipPath: `inset(${px(top)} ${px(right)} ${px(bottom)} ${px(left)} round ${round})`,
-            opacity: from.opacity,
+            from: { sides: [top, right, bottom, left], round },
+            to: uncut(round),
           },
-          {
-            transform: "none",
-            clipPath: `inset(0px round ${round})`,
-            opacity: 1,
-          },
-        ]);
+        );
       }
       if (edge !== undefined) {
         // Its own box: laid in the tree's coordinates, which its resting
@@ -379,7 +338,7 @@ function draw(
             )})`,
             opacity: from.opacity,
           },
-          { transform: "none", opacity: 1 },
+          IN_PLACE,
         ]);
       continue;
     }
@@ -389,29 +348,25 @@ function draw(
         if (element !== undefined)
           play(element, [
             { transform: moved(from, to), opacity: from.opacity },
-            { transform: "none", opacity: 1 },
+            IN_PLACE,
           ]);
       continue;
     }
-    // Uncovered in place by the edges of the panes that were over its place.
     const cut = uncoveredBy(
       to.rect,
       keeps.map((keep) => ({ from: keep.from.rect, to: keep.to.rect })),
       PANE_SEAM,
     );
     if (page !== undefined) {
-      const round = radius(page);
-      play(
-        page,
-        cut === undefined
-          ? [{ opacity: 0 }, { opacity: 1 }]
-          : [
-              {
-                clipPath: `inset(${px(cut.top)} ${px(cut.right)} ${px(cut.bottom)} ${px(cut.left)} round ${round})`,
-              },
-              { clipPath: `inset(0px round ${round})` },
-            ],
-      );
+      if (cut === undefined) play(page, FADE_IN);
+      else {
+        const { top, right, bottom, left } = cut;
+        const round = radius(page);
+        play(page, [], {
+          from: { sides: [top, right, bottom, left], round },
+          to: uncut(round),
+        });
+      }
     }
     if (edge !== undefined) {
       // Its ring is the page's: uncovered with it, never around what the
@@ -434,7 +389,7 @@ function draw(
         },
       ]);
     }
-    if (handle !== undefined) play(handle, [{ opacity: 0 }, { opacity: 1 }]);
+    if (handle !== undefined) play(handle, FADE_IN);
   }
 
   return {
@@ -466,7 +421,7 @@ export function usePaneMotion(
     for (const child of regions) {
       if (child.identity.kind !== "tree" || !child.visible) continue;
       const editorKey = child.identity.editorKey;
-      const entry = input?.trees?.find((one) => one.editorKey === editorKey);
+      const entry = input && mountedTree(input, editorKey);
       const layout = entry?.layout;
       if (entry === undefined || layout === undefined || input === undefined)
         continue;
@@ -476,25 +431,20 @@ export function usePaneMotion(
       const state = trees.current.get(key);
       const before = state?.scene;
       const change = changeBetween(before, after);
-      const tops = topsOf(layout);
+      const depths = depthsOf(layout);
       if (state === undefined || before === undefined) {
-        trees.current.set(key, { scene: after, tops });
+        trees.current.set(key, { scene: after, depths });
         continue;
       }
       const treeElement = regionElement("tree", key);
       // A glance: a page that arrives over a pane's page arrives inside
       // the card, which does not move.
       if (change !== "at once" && treeElement !== undefined)
-        for (const pane of glancesArrived(state.tops, tops)) {
-          const page = elementsOf(
-            entry.workspaceId,
-            layout,
-            treeElement,
-            pane,
-          ).page;
+        for (const pane of glancesArrived(state.depths, depths)) {
+          const page = elementsOf(entry, layout, treeElement, pane).page;
           if (page !== undefined) arrive(page);
         }
-      state.tops = tops;
+      state.depths = depths;
       state.scene = after;
       if (change === "same") continue;
       const now = performance.now();
@@ -522,7 +472,7 @@ export function usePaneMotion(
       }
       // What is seen: where the last frame of a motion still running drew
       // each pane.
-      const shown = new Map<PageId, DrawnPlace>();
+      const shown = new Map<PaneId, DrawnPlace>();
       for (const [id, box] of before.panes) shown.set(id, restingPlace(box));
       const drawn = running?.elapsed();
       if (
@@ -553,7 +503,7 @@ export function usePaneMotion(
       });
       state.running = draw(
         transition,
-        (pane) => elementsOf(entry.workspaceId, layout, treeElement, pane),
+        (pane) => elementsOf(entry, layout, treeElement, pane),
         layer,
       );
     }
@@ -565,9 +515,9 @@ export function usePaneMotion(
   }, [regions, input, ghosts, cell]);
 }
 
-/** A tree as last rendered: its tab on screen of how many, and that tab's pages on top. */
+/** A tree as last rendered: its tab on screen of how many, and how much that tab's panes cover. */
 interface LastTree extends Pick<PaneScene, "tab" | "tabs"> {
-  readonly tops: PaneTops;
+  readonly depths: PaneDepths;
 }
 
 /**
@@ -589,17 +539,16 @@ export function useGlanceLeft(input: LayoutInput | undefined): boolean {
     const layout = tree.layout;
     if (layout === undefined) continue;
     const now = {
-      tab: layout.active,
+      tab: layout.activeId,
       tabs: layout.tabs.length,
-      tops: topsOf(layout),
+      depths: depthsOf(layout),
     };
     next.set(tree.workspaceId, now);
     const was = last.current.get(tree.workspaceId);
     if (
       was !== undefined &&
-      was.tab === now.tab &&
-      was.tabs === now.tabs &&
-      glanceLeft(was.tops, now.tops)
+      sameTab(was, now) &&
+      glanceLeft(was.depths, now.depths)
     )
       left = true;
   }

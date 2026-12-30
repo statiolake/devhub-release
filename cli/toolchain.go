@@ -12,23 +12,19 @@ import (
 	"syscall"
 )
 
-// parseToolchain reads `toolchain -- <cmd> [args...]`. The words after `--`
-// are the command's argv, verbatim: nothing is joined into a shell string
-// here or in the app.
+const toolchainUsage = "`--` のあとにコマンドを付けてください。例: devhub toolchain -- cargo test"
+
 func parseToolchain(rest []string) Command {
 	if len(rest) == 0 || rest[0] != "--" {
-		return invalid("toolchain はワークスペースのツールチェーンでコマンドを実行します。`--` のあとにコマンドを付けてください。例: devhub toolchain -- cargo test")
+		return invalid("toolchain はワークスペースのツールチェーンでコマンドを実行します。" + toolchainUsage)
 	}
 	if len(rest) == 1 || rest[1] == "" {
-		return invalid("`--` のあとにコマンドを付けてください。例: devhub toolchain -- cargo test")
+		return invalid(toolchainUsage)
 	}
 	return Command{Kind: KindToolchain, Args: append([]string{}, rest[1:]...)}
 }
 
-// toolchainFrame is one line the app sends back on a toolchain connection:
-// output bytes (base64), then one answer, `ok` with the exit status or not
-// with the sentence to print. Before them all, `held` while DevHub is still
-// starting. `stdin` asks for this command's stdin.
+// toolchainFrame is protocol.ts's ToolchainFrame.
 type toolchainFrame struct {
 	Held    bool    `json:"held"`
 	Stdin   bool    `json:"stdin"`
@@ -39,18 +35,14 @@ type toolchainFrame struct {
 	Message string  `json:"message"`
 }
 
-// toolchainInput is one line this command sends once it was asked for its
-// stdin: bytes (base64), or that they have ended.
+// toolchainInput is protocol.ts's ToolchainInput.
 type toolchainInput struct {
 	Stdin    string `json:"stdin,omitempty"`
 	StdinEnd bool   `json:"stdinEnd,omitempty"`
 }
 
-// runToolchain is `devhub toolchain -- <cmd>`: the request goes out, then
-// this command is the program's terminal — its stdin forwarded until EOF once
-// the app asks for it, its stdout and stderr written to this one's, its exit
-// status this one's. When this process is interrupted the connection closes,
-// which ends the program in DevHub.
+// runToolchain is `devhub toolchain -- <cmd>` (docs/devhub-cli.md, "Streaming:
+// `devhub toolchain`").
 func runToolchain(command Command, socketPath string, launcher Launcher, caller Caller, waiting func(), io_ IO) int {
 	request, _ := RequestFor(command, io_.Cwd, io_.Home, "", caller)
 	var session *Session

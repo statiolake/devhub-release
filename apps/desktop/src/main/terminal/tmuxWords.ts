@@ -1,7 +1,4 @@
-/**
- * How a text of the person's is said to tmux: as an argument, as a format,
- * as a word of its configuration, as a pane's own variables.
- */
+/** How a text of the person's is said to tmux. */
 
 import { portFailure } from "./ports.js";
 import { isEnvironmentName } from "../../model/agentProfile.js";
@@ -26,14 +23,8 @@ export function tmuxFormatText(text: string): string {
 }
 
 /**
- * `new-session -e KEY=VALUE` for each of a session's own variables.
- *
- * Sorted, so the argv a launch produces depends on what is being launched and
- * nothing else. The server's global environment — this DevHub's, stated to
- * the server before it makes a pane there (`stateServerEnvironment`) — is
- * what every pane inherits, PATH aside (`PaneTools.path`); these are the additions
- * to it: the session's origin, always, and an Agent profile's own variables
- * on top.
+ * Each variable as `-e KEY=VALUE`, over the server's global environment.
+ * Sorted, so that the argv depends on what is launched and nothing else.
  */
 export function envArguments(
 	env: Readonly<Record<string, string>> | undefined,
@@ -49,7 +40,6 @@ export function envArguments(
 	return args;
 }
 
-/** The command that makes `target`'s window `size`. */
 export const resizeWindow = (target: string, size: GridSize): string[] => [
 	"resize-window",
 	"-t",

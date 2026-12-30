@@ -1,23 +1,14 @@
 /**
- * Something main keeps for each GUI Agent across a restart of DevHub, in a
- * file of its own beside `state.json`: an Agent's unsent draft
- * (`drafts.ts`), what DevHub is to do about the usage limit it stopped at
- * (`limitResume.ts`), the messages held for it (`heldMessages.ts`).
+ * Something main keeps for each GUI Agent across a restart of DevHub, in a file
+ * of its own beside `state.json` (`docs/state-files.md`).
  *
- * A record lives exactly as long as its Agent, and the store is told which
- * Agents there are (`accounted`) rather than trusting anyone to remember to
- * say one went away: a record set for an Agent that is not there is dropped,
- * and `prune` (run whenever the projection changes, and at load) drops every
- * record whose Agent has gone. That is why these are not in the Agent's own
- * host directory, which lives as long but sits on the Agent's machine — an
- * SSH round trip per write, and a write that could not finish after main is
- * told to quit — nor in `state.json`, whose every save is a snapshot of the
- * whole model. Being beside it, they outlive a `state.json` that does not
- * read, and are kept through a run that began without it (`keptIds`).
+ * Not in the Agent's own host directory, which lives as long but sits on the
+ * Agent's machine — an SSH round trip per write, and a write that could not
+ * finish after main is told to quit — nor in `state.json`, whose every save is
+ * a snapshot of the whole model.
  *
- * Each write replaces the file whole (`storage/jsonFile.ts`) and is
- * synchronous, so a record main has set is on disk before anything after it
- * can run: a message marked as being sent is marked before it is sent.
+ * A record lives exactly as long as its Agent: the store is told which Agents
+ * there are (`accounted`) rather than trusting anyone to say one went away.
  */
 
 import { existsSync } from "node:fs";
@@ -31,6 +22,7 @@ import {
 	type LeaveOut,
 	readJsonFile,
 	recordForm,
+	readInPart,
 } from "../../storage/jsonFile.js";
 import { writeFileAtomic } from "../../../model/atomicFile.js";
 import { type NamingFile, namingFile } from "../../storage/namedFiles.js";
@@ -69,20 +61,16 @@ export interface AgentRecordsKind<T, K = AgentId> {
 	readonly encode?: (record: T) => unknown;
 }
 
-/** What of the store a user of one kind of record needs: each Agent's, read and set. */
 export interface AgentRecordStore<T, K = AgentId> {
 	get(id: K): T | undefined;
 	set(id: K, record: T | undefined): void;
 }
 
-/** Whose records are kept. */
 export type KeptIds<K = AgentId> = Pick<ReadonlySet<K>, "has">;
 
 /**
- * Whose records are kept in this run, `there` being whose there are now: only
- * those, where the run began from the last state saved (`whole`). Where that did
- * not read, one this run never had is not known to be gone, and its record is
- * kept too: put back, the state names it again.
+ * Whose records are kept in this run, `there` being whose there are now
+ * (`docs/state-files.md`). `whole`: the run began from the last state saved.
  */
 export function keptIds<K extends string>(
 	there: () => ReadonlySet<K>,
@@ -97,7 +85,6 @@ export function keptIds<K extends string>(
 	};
 }
 
-/** A record, and what it is kept by. */
 interface Kept<T, K> {
 	readonly id: K;
 	readonly record: T;
@@ -123,11 +110,11 @@ export class AgentRecords<T, K = AgentId> implements AgentRecordStore<T, K> {
 	}
 
 	/**
-	 * The records at `path`, none when there is no file yet. A file that does
-	 * not read as records is moved aside to `<path>.corrupt` and the store
-	 * starts empty; a record that does not is left out, the rest gone on with
-	 * and the file kept there as it was. `refused` says so, for the caller to
-	 * tell the person. `read`: how it read, for whoever keeps files it names.
+	 * The records at `path`, none when there is no file yet. A file that does not
+	 * read as records is moved aside to `<path>.corrupt` and the store starts
+	 * empty; a record that does not is left out, the rest gone on with and the
+	 * file kept there as it was. `read`: how it read, for whoever keeps files it
+	 * names.
 	 */
 	static load<T, K>(
 		path: string,
@@ -139,15 +126,15 @@ export class AgentRecords<T, K = AgentId> implements AgentRecordStore<T, K> {
 		readonly read: NamingFile;
 	} {
 		const there = existsSync(path);
-		const { value, refused } = readJsonFile(
+		const read = readJsonFile(
 			path,
-			(read, leaveOut) => decode(read, kind, leaveOut),
+			(from, leaveOut) => decode(from, kind, leaveOut),
 			kind.lost,
 		);
+		const { value, refused } = read;
 		const records = new AgentRecords(path, kind, accounted, value ?? new Map());
 		records.prune();
-		// Written now: the next start has nothing of it to say again.
-		if (value !== undefined && refused !== undefined) records.#write();
+		if (readInPart(read)) records.#write();
 		return { records, refused, read: namingFile(path, there, refused) };
 	}
 
@@ -161,9 +148,8 @@ export class AgentRecords<T, K = AgentId> implements AgentRecordStore<T, K> {
 	}
 
 	/**
-	 * The Agent's record is now `record`; undefined is none. Dropped when the
-	 * Agent is not there: a record set after its Agent went away is a record
-	 * of nothing. Throws when it could not be written, the record as it was.
+	 * The Agent's record is now `record`; undefined is none. On disk when this
+	 * returns. Throws when it could not be written, the record as it was.
 	 */
 	set(id: K, record: T | undefined): void {
 		const written = this.#kind.written(id);
@@ -187,7 +173,6 @@ export class AgentRecords<T, K = AgentId> implements AgentRecordStore<T, K> {
 		}
 	}
 
-	/** Drop the record of every Agent that is not there any more. */
 	prune(): void {
 		const accounted = this.#accounted();
 		let dropped = false;

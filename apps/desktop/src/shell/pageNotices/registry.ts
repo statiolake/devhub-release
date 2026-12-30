@@ -1,27 +1,9 @@
 /**
- * A page's notices (`docs/page-notices.md`): what is wrong with this page,
- * or stands about it. The one interface by which any page — a
- * conversation, a browser, an Editor, an extension's page, Settings — says
- * a trouble of its own.
+ * A page's notices (`docs/page-notices.md`).
  *
- * A page declares its whole set, keyed by trouble, whenever its facts move
- * (`usePageNotices`); nothing raises or withdraws one by hand. The same key
- * is the same notice, its words updated in place; a key the page stops
- * declaring is resolved.
- *
- * Where they are said is the document's edge, not the page's. The
- * window's document tells its whole set through its bridge
- * (`ShellBridge.tellPageNotices`, connected once by its entry,
- * `connectPageNotices`), to DevHub's notices, each naming its page, and a
- * press comes back here, to the closure the page gave last. A document the
- * person looks at instead of the window (Settings, the Task Manager, the
- * Token Manager, the phone) says its own in itself (`PageNoticesHere`).
- *
- * Notices are registered under the page's key (`StatusPage`, the one the
- * page's status items are registered under: its region's). A notice
- * declared where there is no page has nowhere to be said: that throws,
- * never says nothing. Nor does one declared in a document that never
- * connected its bridge: that is reported as the window's failure.
+ * A page declares its whole set (`usePageNotices`); the document says them,
+ * through its bridge (`connectPageNotices`) or in itself
+ * (`sayPageNoticesHere`).
  */
 
 import { Listeners } from "../../model/listeners";
@@ -38,25 +20,17 @@ import { reportUnhandled } from "../failure";
 import { StatusPage } from "../statusBar/registry";
 
 export interface PageNotice extends Notice {
-  /**
-   * The trouble it is: the same key is the same notice while the page
-   * declares it, so a trouble that moves updates rather than stacks.
-   * Unique among the page's notices.
-   */
+  /** The trouble it is: unique among the page's notices. */
   readonly key: string;
-  /**
-   * The person may put it away (×, Escape): what the page does then. A
-   * notice without it is there until the page stops declaring it.
-   */
+  /** The person may put it away: what the page does then. */
   readonly close?: () => void;
 }
 
 const declared = new PageParts<PageNotice>("page notices", (one) => one.key);
 const listeners = new Listeners<() => void>();
 /**
- * The notices a part withdrew as they were — it unmounted, or is not shown
- * — by page and key: their words. Not resolved: declared again with the
- * same words, they are the same notices returning (`again`).
+ * The notices a part withdrew, by page and key, with their words: what `again`
+ * is told by (`docs/page-notices.md`, "Where it is said").
  */
 const withdrawn = new Map<
   string,
@@ -68,20 +42,14 @@ const withdrawn = new Map<
 >();
 /** Declared again as they were withdrawn, until the next telling. */
 const returning = new Set<string>();
-/** How many withdrawn notices are remembered. */
 const WITHDRAWN_KEPT = 200;
 
 function idOf(page: string, key: string): string {
   return `${page}\u0000${key}`;
 }
 
-/**
- * Where the document's notices go: told through the window's bridge
- * (`connectPageNotices`), or drawn in the document itself
- * (`sayPageNoticesHere`).
- */
+/** Where the document's notices go; undefined until one is connected. */
 let outlet: Pick<ShellBridge, "tellPageNotices"> | "here" | undefined;
-/** Every page's notices, in order: what a document saying them itself draws. */
 let everything: readonly PageNotice[] = [];
 const pageOfNotice = new WeakMap<PageNotice, string>();
 let telling = false;
@@ -91,8 +59,8 @@ function told(): void {
   everything = [...declared.pages.values()].flat();
   listeners.tell();
   if (telling) return;
-  // Once the render's declarations have settled: a part that moves its
-  // set (one resolved, one declared) is one telling.
+  // Once the render's declarations have settled: one resolved and one declared
+  // are one telling.
   telling = true;
   queueMicrotask(() => {
     telling = false;
@@ -131,7 +99,7 @@ function tell(): void {
   outlet.tellPageNotices(all);
 }
 
-/** The notices of `page` now, in the order its parts declared them. */
+/** In the order its parts declared them. */
 export function pageNotices(page: string | undefined): readonly PageNotice[] {
   return declared.of(page);
 }
@@ -140,20 +108,16 @@ export function watchPageNotices(listener: () => void): () => void {
   return listeners.add(listener);
 }
 
-/** Every page's notices now, in order, and the page each is about. */
 export function allPageNotices(): readonly PageNotice[] {
   return everything;
 }
 
-/** The page `notice` (one of `allPageNotices`) is about. */
+/** The key of the page `notice` (one of `allPageNotices`) is about. */
 export function noticePage(notice: PageNotice): string | undefined {
   return pageOfNotice.get(notice);
 }
 
-/**
- * The document draws its notices itself (`PageNoticesHere`) until the
- * returned function is called.
- */
+/** Until the returned function is called. */
 export function sayPageNoticesHere(): () => void {
   outlet = "here";
   return () => {
@@ -161,11 +125,7 @@ export function sayPageNoticesHere(): () => void {
   };
 }
 
-/**
- * The document's notices said through `bridge` from now on, and its
- * presses run here: once, by the document's entry. What is declared
- * already is said now (a document that starts says none from before).
- */
+/** Once, by the document's entry. What is declared already is said now. */
 export function connectPageNotices(
   bridge: Pick<ShellBridge, "tellPageNotices" | "onPageNoticePress">,
   /** Which page a page's key is (`pageAbout.ts`). */
@@ -181,11 +141,9 @@ export function connectPageNotices(
   };
 }
 
-/** A press from where the notice was said: the page's latest closure. */
 function pressed(press: PageNoticePressWire): void {
   const notice = pageNotices(press.page).find((one) => one.key === press.key);
-  // Resolved since it was said: its buttons went with it, and the press
-  // that crossed it answers nothing.
+  // Resolved since it was said: its buttons went with it.
   if (notice === undefined) return;
   if (press.press === "close") {
     notice.close?.();
@@ -194,7 +152,6 @@ function pressed(press: PageNoticePressWire): void {
   notice.actions?.[press.press]?.run();
 }
 
-/** For tests: nothing declared, and nowhere to say it. */
 export function resetPageNotices(): void {
   declared.clear();
   withdrawn.clear();
@@ -205,12 +162,9 @@ export function resetPageNotices(): void {
 }
 
 /**
- * A part's whole set for `page`, replacing what it declared before (`[]`
- * resolves them): for what holds its page's key itself rather than in
- * context (the Editor's windows). Components declare with
- * `usePageNotices`, which is this. `withdrawing`: the part leaves (it
- * unmounts, or is not shown), and what it said is not resolved but
- * withdrawn — declared again as it was, it returns (`again`).
+ * A part's whole set for `page`: for what holds its page's key itself (the
+ * Editor's windows). `withdrawing`: the part leaves, and its notices are
+ * `withdrawn`, not resolved.
  */
 export function declarePageNotices(
   page: string,
@@ -241,7 +195,7 @@ export function declarePageNotices(
   if (had || notices.length > 0) told();
 }
 
-/** What a set says, without its callbacks: what is said. */
+/** What a set says, without its callbacks. */
 function saidOf(notices: readonly PageNotice[]): string {
   return JSON.stringify(
     notices.map(({ actions, close, ...words }) => [
@@ -253,13 +207,8 @@ function saidOf(notices: readonly PageNotice[]): string {
 }
 
 /**
- * The page's notices from this part while it is mounted (a page drawn by
- * several components declares each part; they are said as one page's).
- * `notices` is the part's whole set now: one it no longer declares is
- * resolved. A part that is not `shown` (another Agent of its pane's pool
- * is on screen) or unmounts withdraws its set: declared again as it was,
- * each is the same notice returning, not a new one. Inside a page only: a
- * notice declared outside one throws.
+ * This part's whole set for the page it is in, while it is mounted; not `shown`
+ * (another Agent of its pane's pool is on screen), it is `withdrawn`.
  */
 export function usePageNotices(
   part: string,
@@ -301,7 +250,6 @@ export function usePageNotices(
       })),
     );
   }, [page, part, said, shown]);
-  // Unmounted (or moved to another page or part): withdrawn, not resolved.
   useEffect(
     () => () => {
       if (page !== undefined) declarePageNotices(page, part, [], true);

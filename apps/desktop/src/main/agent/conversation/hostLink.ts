@@ -1,31 +1,24 @@
 /**
  * DevHub's side of one GUI Agent's host: its journal, its input, its ending.
  *
- * Bytes and lines only. What a line *means* is the protocol adapter's
- * business, a layer up; this knows the state directory contract
- * (`hostScript.ts`) and the `Runtime` of the machine it is on, and nothing
- * about Claude or Codex.
+ * Bytes and lines only. What a line *means* is the protocol adapter's business,
+ * a layer up; this knows the state directory contract (`hostScript.ts`) and
+ * nothing about Claude or Codex.
  *
- * It holds nothing that a DevHub restart could lose. The host keeps running in
- * its tmux session whatever happens here, and a new `HostLink` on the same
- * directory — in the same DevHub or the next one — is attached by asking for
- * the journal from an offset. So "re-attach" is not an operation; it is
- * `lines(offset)` again.
+ * It holds nothing that a DevHub restart could lose: a new `HostLink` on the
+ * same directory is attached by asking for the journal from an offset. So
+ * "re-attach" is not an operation; it is `lines(offset)` again.
  *
  * Every way this can fail is a `HostLinkFailure` with a code, and nothing is
- * caught and left there: a stream that stopped, a journal that shrank, a host
- * that is not there to write to, all reach the caller, which is the one place
- * that decides what a person sees. A command DevHub runs on the machine that
- * the machine failed — it did not answer in time, could not be reached —
- * is one too, read or write alike (`linkFailure`): the host is out of reach
- * for now, not over, and following it again is what recovers.
+ * caught and left there: the caller is the one place that decides what a person
+ * sees.
  */
 
 import type { SpawnArgs } from "../../terminal/cleanSpawn.js";
 import { jsonRecord } from "./sessionReading.js";
 import { isWhole } from "../../../model/wholeNumber.js";
 import { failureWithoutLinks } from "../../../model/withoutLinks.js";
-import { endedWords } from "../../../model/endedWords.js";
+import { endedWords, succeeded } from "../../../model/endedWords.js";
 import { machineScript } from "../../runtime/machineScript.js";
 import type {
 	ExecLimits,
@@ -88,16 +81,13 @@ import { type HostOver, overMark, type HostEnding } from "./hostOver.js";
 import { posix } from "node:path";
 import { oneAtATime } from "../../../model/inTurn.js";
 
-/**
- * How long a GUI Agent has sat, as its host's files say (`HostLink.lastActivity`).
- */
 export interface LastActivity {
 	/** Seconds since the journal or the input log last changed. */
 	readonly journalAgeSeconds: number;
 	/**
-	 * DevHub's own record of when the conversation last became idle
-	 * (`HostLink.markIdle`): at which journal offset, and how many seconds
-	 * ago. Absent when no DevHub left one.
+	 * When the conversation last became idle (`HostLink.markIdle`): at which
+	 * journal offset, and how many seconds ago. Absent when no DevHub left a
+	 * record of it.
 	 */
 	readonly idle:
 		| { readonly offset: number; readonly ageSeconds: number }
@@ -112,14 +102,9 @@ export interface LastActivity {
  */
 export interface RestartedCli extends AgentSessionCommand {
 	/**
-	 * The host's own environment is not this CLI's (`hostStart.ts`): its
-	 * Agent was switched to another profile or account since the host
-	 * started (`restart_agent` with a profile), whose variables and secrets
-	 * (a `CLAUDE_CONFIG_DIR`, a key) the host does not have, or the host was
-	 * started by an earlier DevHub, in that DevHub's environment (its PATH).
-	 * Such a start is never made in place, where the old environment would
-	 * stay: a host is started in its place under this one's (`hostOn`,
-	 * `ReplaceHost`).
+	 * The host's own environment is not this CLI's (`hostStart.ts` says when):
+	 * never in place, where the old environment would stay. A host is started in
+	 * its place under this one's (`hostOn`, `ReplaceHost`).
 	 */
 	readonly freshHost?: true;
 }
@@ -162,9 +147,7 @@ export const LINK_COMMAND = {
 	markIdle: "devhub-agent-mark-idle",
 } as const;
 
-/** How long a write may take before the host is reported as not taking it. */
 export const HOST_WRITE_TIMEOUT_MS = 10_000;
-/** How long a read of the host's small files may take. */
 const HOST_READ_TIMEOUT_MS = 20_000;
 /**
  * The most of a journal (or of `in.log`) one read will take.
@@ -217,16 +200,10 @@ function streamSaid(buffer: Buffer): string {
 }
 
 /**
- * What a conversation says on its Agent's pane when the host's files are not
- * where DevHub made them, while its session is still there.
- *
- * The host removed them (a clean of the home), the path DevHub works out moved
- * under the Agent (its profile tag, or the home the machine reports), or a
- * DevHub that started on a state without this Agent swept them as nobody's
- * (`stateUnread.ts`) and the state was put back after. Which one, nothing
- * here says. They do not come back, so the conversation can neither
- * be read nor written again, and it says so once, with what is left to do.
- * The host's own sentence goes to the log.
+ * What a conversation says when the host's files are not where DevHub made them
+ * (`STATE_GONE` says how that comes about), while its session is still there.
+ * They do not come back, so it says so once, with what is left to do. The
+ * host's own sentence goes to the log.
  */
 function stateMissing(
 	directory: string,
@@ -241,7 +218,6 @@ function stateMissing(
 	return `このエージェントのホストの状態 ${machinePrefix(machine)}${directory} が見つかりません。${STATE_GONE}`;
 }
 
-/** A mark as it goes into the journal: its lines, each a journal line of its own. */
 function markLines(mark: readonly string[]): string {
 	if (mark.length === 0) throw new Error("a restart's mark has no line");
 	if (mark.some((line) => line.includes("\n"))) {
@@ -250,7 +226,7 @@ function markLines(mark: readonly string[]): string {
 	return mark.map((line) => `${line}\n`).join("");
 }
 
-/** A line of `in.log` (`writtenOf` reads it back): `line`, written after `afterOffset` of the journal at the time `at`. */
+/** A line of `in.log`. */
 export function writtenRecord(
 	line: string,
 	afterOffset: number,
@@ -287,7 +263,6 @@ export class HostLink {
 	/** The writes, one after another: the failure of one is its asker's. */
 	readonly #writes = oneAtATime();
 
-	/** The host as a failure names it: its machine and its directory. */
 	get #host(): string {
 		return `エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory})`;
 	}
@@ -297,7 +272,7 @@ export class HostLink {
 		stateDirectory: string,
 		options: {
 			readonly writeTimeoutMs?: number;
-			/** `STREAM_SCRIPT`'s `$3`: how often the stream looks for the host's start and end. */
+			/** `STREAM_SCRIPT`'s `$3`. */
 			readonly pollTenths?: number;
 		} = {},
 	) {
@@ -350,7 +325,6 @@ export class HostLink {
 		/** Everything before this was delivered as whole lines. */
 		let delivered = fromOffset;
 		let pending: Buffer = Buffer.alloc(0);
-		/** Each line that has come whole, taken out of `pending`. */
 		function* whole(): Generator<JournalLine> {
 			for (;;) {
 				const newline = pending.indexOf(0x0a);
@@ -385,8 +359,7 @@ export class HostLink {
 		} catch (failure: unknown) {
 			throw this.#streamLost(failure, delivered);
 		} finally {
-			// A consumer that stopped early lets go of the stream here; one that
-			// read to the end finds it already over, and this does nothing.
+			// A consumer that stopped early lets go of the stream here.
 			stream.kill();
 		}
 		if (misplaced) {
@@ -406,7 +379,7 @@ export class HostLink {
 		}
 		if (cancel.isCancelled) return;
 		if (end.code === STREAM_EXIT.hostOver && end.signal === null) {
-			// The host is over, so the journal is final: whatever `tail` had not
+			// The host is over (`STREAM_EXIT.hostOver`): whatever `tail` had not
 			// passed on yet is read once, to the end, and the stream is done.
 			const rest = await this.#readFrom(delivered + pending.byteLength);
 			pending = Buffer.concat([pending, rest]);
@@ -421,16 +394,15 @@ export class HostLink {
 	}
 
 	/**
-	 * One line into the CLI's stdin, and into `in.log` as `afterOffset@at `
-	 * and the line: the journal offset the caller had read when it wrote,
-	 * which is what lets a replay put the line back where it was written, and
-	 * when that was, which nothing the CLI prints says.
+	 * One line into the CLI's stdin, and into `in.log` with the journal offset the
+	 * caller had read when it wrote, which is what lets a replay put the line back
+	 * where it was written, and the time, which nothing the CLI prints says.
 	 *
-	 * Writes run one at a time, in the order they were asked for: a line
-	 * longer than `PIPE_BUF` is not written atomically, and two of them at
-	 * once could interleave into two lines that are neither. The line must not
-	 * contain a newline — that is the framing, and a caller that has one in a
-	 * line has not encoded it.
+	 * Writes run one at a time, in the order they were asked for: a line longer
+	 * than `PIPE_BUF` is not written atomically, and two of them at once could
+	 * interleave into two lines that are neither. The line must not contain a
+	 * newline: that is the framing, and a caller that has one in a line has not
+	 * encoded it.
 	 */
 	write(line: string, afterOffset: number, at = Date.now()): Promise<void> {
 		return this.#logged(line, afterOffset, at, async (record) => {
@@ -479,16 +451,16 @@ export class HostLink {
 	}
 
 	/**
-	 * Have the host start its CLI again as `cli` — its whole argv, in place of
-	 * the one the host was started with (its environment stays) — and the
-	 * lines of `mark` in the journal between the two CLIs' output
-	 * (`RESTART_SCRIPT`). Resolves once the old CLI has been told to
-	 * stop; the mark in the journal is how the caller learns the new one
-	 * started. In order with the writes, like one of them.
+	 * Have the host start its CLI again as `cli`, its whole argv in place of the
+	 * one the host was started with (its environment stays), with the lines of
+	 * `mark` in the journal between the two CLIs' output (`RESTART_SCRIPT`).
+	 * Resolves once the old CLI has been told to stop; the mark in the journal is
+	 * how the caller learns the new one started. In order with the writes, like
+	 * one of them.
 	 *
-	 * The argv may be anything an argv can hold — a profile's own prompt,
-	 * many lines long — and goes to the host as `argvWords` frames it. The mark's lines are journal lines, so none of them may
-	 * contain a newline, as a written line may not.
+	 * The argv may be anything an argv can hold (a profile's own prompt, many
+	 * lines long); a line of the mark may contain no newline, as a written line
+	 * may not.
 	 */
 	restart(cli: SpawnArgs, mark: readonly string[]): Promise<void> {
 		const lines = markLines(mark);
@@ -506,13 +478,8 @@ export class HostLink {
 
 	/**
 	 * Make ready for a host started in this one's place (`REPLACE_SCRIPT`,
-	 * "Replacing a host" in `hostScript.ts`): the mark is left for the next
-	 * host to put in the journal, and the old host's processes are written
-	 * down for it to stop — when the system names the process at the recorded
-	 * pid as this directory's host (`identified`); otherwise nothing will be
-	 * signalled (`unidentified`). A host that is over leaves at most a CLI that
-	 * outlived it (`over`). In order with the writes. Signals nothing
-	 * itself: whoever starts the next host closes this one's pane.
+	 * "Replacing a host" in `hostScript.ts`). In order with the writes. Signals
+	 * nothing itself: whoever starts the next host closes this one's pane.
 	 */
 	beginReplacement(
 		mark: readonly string[],
@@ -553,6 +520,14 @@ export class HostLink {
 		);
 	}
 
+	#argvOf(
+		script: string,
+		name: (typeof LINK_COMMAND)[keyof typeof LINK_COMMAND],
+		extra: readonly string[],
+	): readonly string[] {
+		return machineScript(script, [this.#directory, ...extra], name);
+	}
+
 	/**
 	 * Run one of the host's input scripts with `stdin`; its refusals are
 	 * `HostLinkFailure`s, worded by `refused`, and by `unanswered` when no
@@ -571,7 +546,7 @@ export class HostLink {
 	): Promise<Buffer> {
 		const result = await this.#exec(
 			{
-				argv: machineScript(script, [this.#directory, ...extra], name),
+				argv: this.#argvOf(script, name, extra),
 				stdin: Buffer.from(stdin, "utf8"),
 				deadline: OperationDeadline.in(this.#writeTimeoutMs),
 				cancel: new CancellationToken(),
@@ -580,7 +555,7 @@ export class HostLink {
 			unanswered.code,
 			`${this.#host} は${unanswered.said}`,
 		);
-		if (result.code === 0) return result.stdout;
+		if (succeeded(result)) return result.stdout;
 		const said = `${saidIn(result.stderr)}${machineNote(this.#runtime.names)}`;
 		if (result.code === REAP_EXIT.leftRunning) {
 			throw new HostLinkFailure(
@@ -670,7 +645,7 @@ export class HostLink {
 			"エージェントが待機に入った時刻の記録",
 			"write_failed",
 		);
-		if (result.code === 0) return;
+		if (succeeded(result)) return;
 		throw new HostLinkFailure(
 			"write_failed",
 			`${this.#host} に、エージェントが待機に入った時刻を記録できませんでした: ${saidIn(result.stderr)}`,
@@ -782,7 +757,6 @@ export class HostLink {
 		);
 	}
 
-	/** The journal from a byte offset to its end, for a host that is over. */
 	async #readFrom(offset: number): Promise<Buffer> {
 		const result = await this.#readOf(
 			JOURNAL_END_SCRIPT,
@@ -811,7 +785,7 @@ export class HostLink {
 	): Promise<ExecResult> {
 		return this.#exec(
 			{
-				argv: machineScript(script, [this.#directory, ...extra], name),
+				argv: this.#argvOf(script, name, extra),
 				deadline: OperationDeadline.in(HOST_READ_TIMEOUT_MS),
 				cancel: new CancellationToken(),
 				limits: bounds,
@@ -835,9 +809,8 @@ export class HostLink {
 	}
 
 	/**
-	 * Read `what` of the host's files, called so wherever the read fails: past
-	 * its limit, not done, or done and not answered. `refused` says first what
-	 * an answer of its own means.
+	 * Read `what` of the host's files, called so wherever the read fails.
+	 * `refused` says first what an answer of its own means.
 	 */
 	async #readOf(
 		script: string,
@@ -865,9 +838,8 @@ export class HostLink {
 		return result;
 	}
 
-	/** A read that did not answer is a failure in the machine's own words. */
 	#answered(result: ExecResult, what: string): void {
-		if (result.code === 0) return;
+		if (succeeded(result)) return;
 		throw new HostLinkFailure(
 			"unreadable",
 			`${this.#host} の${what}を読めませんでした: ${saidIn(result.stderr)}`,
@@ -875,10 +847,6 @@ export class HostLink {
 		);
 	}
 
-	/**
-	 * The stream failed before it ended by itself: lost, or, when the machine
-	 * refused it for a sign-in that stands, that (`machineFailure`).
-	 */
 	#streamLost(failure: unknown, offset: number): HostLinkFailure {
 		return new HostLinkFailure(
 			machineFailure(failure) === "sign_in" ? "sign_in_failed" : "stream_lost",
@@ -926,7 +894,6 @@ export class HostLink {
 	}
 }
 
-/** Refuses what is no place in an Agent host's journal. */
 function journalOffset(offset: number): void {
 	if (!isWhole(offset, 0))
 		throw new Error(`${String(offset)} is not a journal offset`);

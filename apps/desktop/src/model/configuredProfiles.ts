@@ -1,8 +1,3 @@
-/**
- * An Agent profile by its id, what is said when there is none, and which one
- * an Agent can be switched to.
- */
-
 import { listed } from "./cutText.js";
 import type { AgentProfile } from "./agentProfile.js";
 import { ORCHESTRATOR_LAUNCH_ID } from "./agentProfile.js";
@@ -11,7 +6,6 @@ import type { ConfiguredAgentProfile } from "./configTables/agentProfiles.js";
 import { orchestratorLaunchProfile } from "./orchestratorLaunch.js";
 import { offeredProfiles } from "./purposeUsability.js";
 
-/** The profile of the settings with `id`: what someone can name. */
 export function settingsProfile(
   { agent_profiles }: Pick<Config, "agent_profiles">,
   id: string | undefined,
@@ -19,11 +13,6 @@ export function settingsProfile(
   return agent_profiles.find((one) => one.id === id);
 }
 
-/**
- * The profile an Agent of `id` is launched from: one of the settings', or the
- * Orchestrator's own (`ORCHESTRATOR_LAUNCH_ID`), which `[orchestrator]` makes
- * and nobody can name.
- */
 export function launchProfile(
   config: Pick<Config, "agent_profiles" | "orchestrator">,
   id: string,
@@ -33,7 +22,6 @@ export function launchProfile(
     : settingsProfile(config, id);
 }
 
-/** That no profile has `id`; `known`: those there are, for whoever typed it. */
 export function noSuchProfileWords(
   id: string,
   known?: readonly Pick<ConfiguredAgentProfile, "id">[],
@@ -63,7 +51,7 @@ export function switchProblem(
   return (to.bare === true) === from.bare ? undefined : "tools";
 }
 
-/** The profiles offered for a switch from `from`: each it can be switched to that is not hidden, and its own. */
+/** Its own is among them even when it is hidden. */
 export function switchChoices(
   { agent_profiles }: Pick<Config, "agent_profiles">,
   from: Pick<AgentProfile, "id" | "kind" | "bare">,
@@ -76,7 +64,6 @@ export function switchChoices(
   );
 }
 
-/** The configured profiles, by name, in a sentence. */
 export function profileNames(
   known: readonly Pick<ConfiguredAgentProfile, "id">[],
 ): string {

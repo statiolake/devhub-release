@@ -18,7 +18,7 @@ import { stripSlashes } from "../../../../model/pathNames.js";
 import { Refusal } from "../../../../model/refusal.js";
 import type { MachineFolder } from "../../../../model/machineId.js";
 
-/** Where `session list` and `agent resume` look (`verbs/session.ts`, `sessionsWhere`). */
+/** Where `session list` and `agent resume` look (`sessionsWhere`). */
 export type SessionsWhere =
 	| WorkspacePlace
 	/** Every folder's, read from `base` (whose repository's worktrees are placed). */
@@ -27,7 +27,6 @@ export type SessionsWhere =
 			readonly base: TellWorkspace;
 	  });
 
-/** The folder and the machine that `where` is. */
 export function rootOf(where: SessionsWhere): MachineFolder {
 	const { root, machine } =
 		where.kind === "workspace" ? where.workspace : where;
@@ -47,13 +46,11 @@ export function sessionFolder(
 	return session.cwd === undefined ? undefined : stripSlashes(session.cwd);
 }
 
-/** A past session, and the profile it is listed under. */
 export interface SessionOfProfile {
 	readonly profile: AgentProfileId;
 	readonly session: PastSession;
 }
 
-/** The one session `id` names (`named`); undefined for none. */
 export function matchSession(
 	sessions: readonly SessionOfProfile[],
 	id: string,
@@ -67,8 +64,8 @@ export function matchSession(
 }
 
 /**
- * That no earlier session is `id` in any of `places`, a place as a person
- * reads it, and `find`, the command that shows which there are.
+ * `places` as a person reads them; `find`: the command that shows which
+ * sessions there are.
  */
 export function noSuchSession(
 	id: string,
@@ -87,10 +84,9 @@ export function sessionLine(
 	{ profile, session }: SessionOfProfile,
 	now: number,
 	place: {
-		/** The folder listed (absent for --all): rows there say nothing more. */
+		/** The folder listed, which its own rows do not say; absent for --all. */
 		readonly listedRoot: string | undefined;
 		readonly folder: string | undefined;
-		/** The open workspace that has `folder`, if one does. */
 		readonly open: WorkspaceId | undefined;
 	},
 ): string {
@@ -128,13 +124,11 @@ export function sessionLine(
 		.join("  ");
 }
 
-/** The worktree a session ran in, as `--json` has it. */
 export function worktreeJson(worktree: SessionWorktree | undefined) {
 	if (worktree === undefined) return null;
 	const { path: root, ...rest } = worktree;
 	return { root, ...rest };
 }
 
-/** The line that lists the sessions of a Workspace, by its id or its folder. */
 export const sessionListOf = (workspace: string): string =>
 	`devhub --tell session list --workspace ${workspace}`;

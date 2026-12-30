@@ -1,45 +1,14 @@
 /**
  * The orchestrator's work in the Sidebar: what is drawn under the Orchestrator
- * row, and under which status (`docs/orchestrator.md`, "The orchestrator's
- * work in the Sidebar").
- *
- * **What is there.** Two kinds of item, read off the snapshot and never
- * stored here:
- *
- * - the helpers: the Agents in the Orchestrator row's own Workspace but the
- *   orchestrator agent itself, and those shown in its conversation (its
- *   forks: `listedAgents`);
- * - the Workspaces the orchestrator manages (`managed`: the same flag as an
- *   Agent's, kept in `state.json`) — set when its side opened the folder,
- *   when one of its Agents was put under management, or by `workspace
- *   manage` and the row's Manage with Orchestrator — whoever's Agents are in
- *   them now, and with none. Only Scratch's managed Agents stay where they
- *   are, with their wash: Scratch is a row of its own.
- *
- * **Which status.** The board's task statuses, in the board's order. An item
- * is under the first that holds of the tasks its Agents are bound to (or, for
- * a Workspace, the open tasks with an agent that ran there, or with a start
- * prepared there that has not come up yet):
- *
- * 1. Needs answer — one of those tasks is 回答待ち (an open escalation, or a
- *    trouble on it);
- * 2. In progress — one is moving or due to (`stateLane`), or one of its Agents is at work (`working`,
- *    `background`, `waiting` on a prompt, `unknown` while it is read);
- * 3. Waiting — everything else: a task that waits, an Agent that needs action
- *    with no task (the △ says so), and a Workspace nothing about is open in,
- *    which DevHub closes when nothing would be lost
- *    (`main/orchestrator/autoClose.ts`); until then, or when it is not safe,
- *    it stands here with 要整理 and the reason (`board.tidy`).
- *
- * Needing action (要対応) is not a place: it is the △ on the row
- * (`agentStates.needsAction`), wherever the row stands.
+ * row, and in which place (`docs/orchestrator.md`, "The orchestrator's work in
+ * the Sidebar"), read off the snapshot and the board and never stored here.
  */
 
 import type { WorkspaceId } from "../model/ids.js";
 import { mayBeAtTurn } from "../model/agentStatus.js";
 import type { AgentWire, AppSnapshotWire, WorkspaceWire } from "./appShell.js";
 import {
-	listedAgents,
+	agentsOfRow,
 	orchestratorsAgent,
 	sidebarWorkspaces,
 } from "../model/sidebarOrder.js";
@@ -53,13 +22,10 @@ export type LaneId = "ask" | "progress" | "waiting";
 
 export interface LaneSpec {
 	readonly id: LaneId;
-	/** The word of the state it is named after, as the board says it. */
 	readonly title: string;
-	/** What it means, for the tooltip. */
 	readonly hint: string;
 }
 
-/** In the board's order. */
 export const LANES: readonly LaneSpec[] = [
 	{
 		id: "ask",
@@ -89,17 +55,11 @@ export type OrchestratorItem = {
 	| { readonly kind: "workspace" }
 );
 
-/** What of the board the lanes are read off: no delivery, no GitHub. */
 export type LaneBoard = Pick<
 	OrchestratorBoardWire,
 	"tasks" | "agentStates" | "startsIn"
 >;
 
-/**
- * The lane of an item with these Agents, in this Workspace (a Workspace's
- * open tasks include those whose agent ran there and has stopped, and the one
- * a start prepared there is for).
- */
 export function laneOf(
 	agents: readonly Pick<AgentWire, "id" | "drawn">[],
 	workspaceId: WorkspaceId | undefined,
@@ -152,9 +112,9 @@ function stateLane(state: TaskStateKind): LaneId {
 }
 
 /**
- * Everything under the Orchestrator row, each with its lane: the helpers
- * first, as they are listed in their Workspace, then the Workspaces the
- * orchestrator opened, in the order they arrive in. A lane keeps that order.
+ * The helpers first, as they are listed in their Workspace, then the Workspaces
+ * the orchestrator opened, in the order they arrive in. A lane keeps that
+ * order.
  */
 export function orchestratorItems(
 	snapshot: Pick<
@@ -168,24 +128,25 @@ export function orchestratorItems(
 ): readonly OrchestratorItem[] {
 	const sides = sidebarWorkspaces(snapshot);
 	const { orchestrator } = sides;
-	// Every agent the orchestrator runs is under its row: Scratch never is
-	// managed, but an agent of the orchestrator's in it is drawn here, in
-	// Scratch's item, and Scratch's own row keeps the person's.
+	// Scratch never is managed: an agent of the orchestrator's in it is drawn
+	// here, in Scratch's item.
 	const managed = sides.scratch.agents.some(orchestratorsAgent)
 		? [...sides.managed, sides.scratch]
 		: sides.managed;
 	const helpers: OrchestratorItem[] =
 		orchestrator === undefined
 			? []
-			: listedAgents(orchestrator.agents)
-					.filter((agent) => agent.id !== snapshot.orchestratorAgentId)
-					.map((agent) => ({
-						kind: "helper",
-						key: `agent:${agent.id}`,
-						agent,
-						workspace: orchestrator,
-						lane: laneOf([agent], undefined, board),
-					}));
+			: agentsOfRow(
+					orchestrator.agents,
+					undefined,
+					snapshot.orchestratorAgentId,
+				).map((agent) => ({
+					kind: "helper",
+					key: `agent:${agent.id}`,
+					agent,
+					workspace: orchestrator,
+					lane: laneOf([agent], undefined, board),
+				}));
 	const workspaces: OrchestratorItem[] = managed.map((workspace) => ({
 		kind: "workspace",
 		key: `workspace:${workspace.id}`,
@@ -211,10 +172,7 @@ export interface LaneGroup<T> {
 	readonly items: readonly T[];
 }
 
-/**
- * The lanes with something in them, in the board's order, each with its items
- * in the order given. An empty lane has no heading.
- */
+/** In the board's order; an empty lane has no heading. */
 export function groupByLane<T>(
 	items: readonly T[],
 	laneOfItem: (item: T) => LaneId,

@@ -3,61 +3,40 @@
 How the Editor gives a language's features: diagnostics, jumps, hover,
 completion, ghost text, signature help, rename, formatting, semantic
 tokens. It builds on [`editor.md`](editor.md), the plain editor, and on
-[`container-workspaces.md`](container-workspaces.md): a Workspace is a
-machine with an optional container on it. The processes the client and the
+[`container-workspaces.md`](container-workspaces.md), the container a Workspace
+may have. The processes the client and the
 servers run in, and what an extension adds to them, are
 [`extensions.md`](extensions.md)'s; Copilot is [`copilot.md`](copilot.md)'s.
 Why it is so is in the decision records
 ([`decisions/editor-extensions.md`](decisions/editor-extensions.md)).
 
-- **The servers run where the Workspace's language tools are**: its
-  container when it has one, else its machine.
-- **Never swallow an anomaly.** A server that errors or times out says so,
-  and nothing falls back silently.
-- **Everything works from the keyboard.**
+- **The servers run where the Workspace's language tools are**: its container
+  when it has one, else its machine. A server an extension declares runs where
+  its part does ([extensions.md](extensions.md), "Roles: where each part
+  runs").
 - **The look is VS Code's** ([decisions/editor.md](decisions/editor.md): a
-  modern editor, not a terminal one). Hovers, the completion menu, ghost
-  text and the status items use DevHub's UI font and VS Code's layout.
-  Monospace is used only for buffer text and quoted code.
-
-## The decisions, in one table
-
-| Question                              | Decision                                                                                                                                                                                                                                                                                                                                                    |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where LSP lives                       | In the Workspace's **toolchain host**, next to the servers (in its machine host for a server a `machine` part declares, and in the UI host on this Mac for a server a `ui` part declares, such as Copilot's; the page merges them). The Editor core stays pure: it has a `LanguageFeatures` port and an async-result rule ([Into the core](#into-the-core)) |
-| Which servers                         | Named in `settings.toml` (`[editor.language_servers.<name>]`) or declared by an extension. They are the person's programs, resolved in the toolchain (`bundled-binaries.md`, "the person's programs"), or a mason-registry `package` DevHub downloads here and delivers                                                                                     |
-| Paths                                 | The Editor's buffers are machine paths. The toolchain host maps them to the container's paths and back (`PathMap`, from the container's mounts). A path outside every mount opens as a marked **container file** (`container-workspaces.md`)                                                                                                                |
-| Async results in a synchronous engine | `ChangeContext.awaitResult`: keys typed meanwhile are held, `<C-c>` cancels, there is a deadline with a message, the result joins the undo step, and macros and `.` wait and go on ([Async results](#async-results))                                                                                                                                        |
-| Keys that depend on what is shown     | Insert `<Tab>`, `<C-y>` and `<C-e>` consult the insert-mode ports (`ctx.inline`, `ctx.menu`) first, as Vim's `i_CTRL-Y` does when the popup menu is visible                                                                                                                                                                                                 |
-| Completion menu                       | Monaco's suggest widget driven by commands ([Completion: Monaco's widget](#completion-monacos-widget))                                                                                                                                                                                                                                                      |
-| Hover, signature help, a diagnostic   | DevHub-drawn floats in VS Code's hover look ([Floats](#floats))                                                                                                                                                                                                                                                                                             |
-| Diagnostics                           | Monaco markers, `]d [d ]D [D`, `gd`, counts in the status bar                                                                                                                                                                                                                                                                                               |
-| Ghost text                            | Monaco's inline completions feature driven by commands, with one cursor ([Ghost text](#ghost-text-monacos-inline-completions))                                                                                                                                                                                                                              |
+  modern editor, not a terminal one).
 
 ## Into the core
 
 ### Language facts
 
-- `CommandContext.language`: `{ id, lineComment?, blockComment? }` of the
-  buffer, from Monaco's language configuration, which one file reads
-  (`monaco/languageConfig.ts`); folding reads its rules through it.
-- **`'filetype'`** (`ft`, buffer scope) is the model's language id, and
-  `:set editor.language rust` calls `setModelLanguage`.
-- **The comment leader.** `gq` takes it from `lineComment` when there is
-  one, else from the current list (`//` `#` `%`).
+- **`Language`** (`core/languageFeatures.ts`) is the facts of the buffer's
+  `'filetype'`, its id and its comments, in `CommandContext.language`,
+  through the `Languages` port (`facts(id)`) the
+  engine is given (`createEngine({ language: { languages } })`); without
+  one it is `{ id }` alone. The page's is `monaco/languageConfig.ts`'s
+  `monacoLanguages`, the one reader of Monaco's resolved configuration
+  (folding reads its rules through it), whose `lineComment`, a string or
+  `{ comment, noIndent }`, Monaco normalises
+  into `lineCommentToken`. The harness's is `languageFeatures.testKit.ts`'s
+  `fakeLanguages`, a table of Monaco's own strings.
+- **The comment leader** of `gq` is `lineComment` when the language has one,
+  and only that one: in Python `//` is text ([editor.md](editor.md),
+  "Formatting and joining").
 - **`gc`/`gcc`**, Neovim's built-in commenting, uses `lineComment`, else
   `blockComment`. A language with neither is
   `'<language>' のコメント文字列がありません`.
-
-- `Language` (`core/languageFeatures.ts`) is `{ id, lineComment?,
-blockComment?: [start, end] }`. `ctx.language` is the facts of the
-  buffer's `'filetype'`, through the `Languages` port (`facts(id)`) the
-  engine is given (`createEngine({ language: { languages } })`); without
-  one it is `{ id }` alone. The page's is `monaco/languageConfig.ts`'s
-  `monacoLanguages`, which reads the resolved configuration's `comments`
-  (Monaco normalises `lineComment`, a string or `{ comment, noIndent }`,
-  into `lineCommentToken`). The harness's is `languageFeatures.testKit.ts`'s
-  `fakeLanguages`, a table of Monaco's own strings.
 - **Lazy configurations.** Each Monarch language (`monaco/load.ts`: every
   one Monaco ships and DevHub's own, "Languages, roots and feature switches")
   loads its configuration the first time a model has the language (with an
@@ -65,23 +44,21 @@ blockComment?: [start, end] }`. `ctx.language` is the facts of the
   Until it has, its facts are its id alone, so a `gq` in the same
   breath as `:set editor.language rust` takes Vim's default leaders. A file's model is
   made when it is read, so by the time a person types the facts are there.
-- **`editor.language`** is bound to the model with `OptionStore.bind(name,
-{ get, set })`: a buffer setting whose value is the page's. It admits the
-  buffer scope alone, so it is no `[editor]` value. An alias names its language
-  (`sh` is `shell`), and a name Monaco does not know is refused with
-  E474: checked in Monaco 0.58, `setModelLanguage` with an unknown id
-  quietly takes `plaintext`. A reload of the file (`retext`) keeps the
-  model's language, as it keeps the indent options.
-- `gq`'s leader is `lineComment` when the language has one, and only
-  that one (in Python `//` is text); else Vim's list.
+- **`editor.language`** (`'filetype'`, `ft`) is the model's language id, set
+  with `setModelLanguage`. It is bound to the model with
+  `OptionStore.bind(name, { get, set })`: a buffer setting whose value is the
+  page's. An alias names its language (`sh` is `shell`), and a name Monaco
+  does not know is refused with E474: checked in Monaco 0.58,
+  `setModelLanguage` with an unknown id quietly takes `plaintext`. A reload of
+  the file (`retext`) keeps the model's language, as it keeps the indent
+  options.
 
 ### `LanguageFeatures`
 
 `core/languageFeatures.ts` holds the port: what the current buffer's servers
 provide and which of them do not run, its diagnostics, their trigger
 characters, and `request(feature, at)`, which answers a `PendingAnswer`
-(`core/pending.ts`). The page implements it over the hosts, and the harness
-takes a fake.
+(`core/pending.ts`).
 
 What is asked and answered is declared once, in
 `model/languageRequests.ts`: `Requests`, each feature's question (`at`) and
@@ -98,43 +75,31 @@ request) and its parameters and answer (`EXCHANGES`,
 
 A `PendingAnswer`'s `server` names who answers (`rust-analyzer`) and `what` what is
 asked, in the feature's words (`定義`): the messages and the status bar say
-both. `settled` rejects with the server's error, whose `message` is shown in its
-words. `cancel` sends `$/cancelRequest`; a late answer is ignored.
+both.
 
 Positions and ranges are DevHub's (`@devhub/api`'s `Pos` and `Range`): LSP's
 UTF-16 characters are their columns, minus one.
 
 In `core/languageFeatures.ts`:
 
-- `ctx.features` (`CommandContext`) is the port; the engine is given it
+- `ctx.features` (`CommandContext`) is the port, which the page implements
+  over the hosts; the engine is given it
   (`createEngine({ language: { features } })`), and without one it is
-  `noLanguageFeatures`, which provides nothing. The harness takes `FakeLanguageFeatures` (`languageFeatures.testKit.ts`:
-  what it provides is a set, each request is kept for the test to
-  `resolve`, `reject`, or see `cancelled`).
+  `noLanguageFeatures`, which provides nothing. The harness takes
+  `FakeLanguageFeatures` (`languageFeatures.testKit.ts`: what it provides is a
+  set, each request is kept for the test to `resolve`, `reject`, or see
+  `cancelled`).
 - `FileRef` (`{ on: "machine" | "toolchain", path }`,
   `model/workspaceFile.ts`) is the one name of a file, in the core, the
   page, main and the hosts.
-- `Pending<T>` is here, where `awaitResult` takes it.
-- **The LSP keys** are entries in files of their own,
-  and each says `noLanguageServer` (`rust の言語サーバーはどれもホバーを提供していません`) where no server
-  provides the feature (one that is still being started or installed, or
-  does not run, is said first, by name: what it would offer is not known
-  yet, `LanguageFeatures.servers`): `actions/hover.ts`
-  (`hover`);
-  `actions/definition.ts` (`definitionJump` `definitionSplit`
-  `typeDefinition` `implementation`,
-  each a jump); `actions/references.ts` (`references`
-  `documentSymbols`); `actions/rename.ts` (`rename`);
-  `actions/codeAction.ts` (`codeAction`);
-  `motions/diagnostic.ts` (`nextDiagnostic` `previousDiagnostic`
-  `lastDiagnostic` `firstDiagnostic`) and `actions/diagnostic.ts`
-  (`diagnosticFloat` `diagnosticsList`); insert `<C-x><C-o>` `<C-n>` `<C-p>`
-  (`insert/completion.ts` `omniComplete` `completeNext` `completePrevious`);
-  insert `<M-i>` (`insert/signature.ts` `signatureHelp`),
-  which does nothing without a server, as the table says. Each declares its
-  own keys; [`keybindings.md`](keybindings.md) ("The Editor's own keys")
-  lists those that are not Neovim's. The inline keys (`<C-]>` `<M-]>` `<D-Right>` …) are under
-  "Ghost text".
+- **The LSP keys** are entries in files of their own, each declaring its keys
+  ("Features, keys and how each is drawn"; those that are not Neovim's are in
+  [`keybindings.md`](keybindings.md), "The Editor's own keys"). Where no
+  server provides the feature each says why (`noLanguageServer`): the language
+  has none (`:lsp add` adds one), the folder is not trusted, one is still
+  being started or installed or does not run, by name, since what it would
+  offer is not known yet, or, with all of them running,
+  `rust の言語サーバーはどれもホバーを提供していません`.
 
 ### Async results
 
@@ -159,7 +124,7 @@ timers) and `allPending` (several requests as one); the fakes are in
   `:` opens the command line and the held keys after it type into it; the
   page's input opens with what they typed (`Engine.lineStart`). The page
   gives every key to the waiting engine (`Engine.waiting`), page-wide.
-- **`<C-c>` cancels**: `$/cancelRequest`, and the command fails with
+- **`<C-c>` cancels** it, and the command fails with
   `割込まれました`.
 - **A deadline** (`DEADLINE_MS`): shorter for a jump, `K` and a rename's
   prepare than for formatting, rename and code actions. Missing it fails with
@@ -173,7 +138,7 @@ timers) and `allPending` (several requests as one); the fakes are in
   `<server> を待つ間にバッファが変更されました`. A server's error is the
   command's error, in the server's words: `<server>: <message>`.
 - **Undo.** `then`'s edits are in the waiting command's undo step.
-- **`.` repeats** a waiting command (`=` or `gq` with a formatter), which
+- **`.` repeats** a waiting command (`=` with a formatter), which
   waits again. A waiting command becomes the last change once its answer
   went well; a failed one records none.
 - **Macros, fed keys and `.` resume.** The replay suspends at the waiting
@@ -189,89 +154,45 @@ timers) and `allPending` (several requests as one); the fakes are in
   request is cancelled. That is the question's rule (editor.md "The
   chrome"). `:lsp format` as a line's last command waits, typed or from a
   macro. A second wait in one command is refused alike.
-- **N cursors.** A jump, `K` and a rename ask at the primary. Formatting
-  asks once per target and applies every edit in one batch.
+- **N cursors.** A jump, `K` and a rename ask at the primary; formatting asks
+  for the lines of every cursor ("What the client does").
 
-**A deferred motion.** `MotionResult.defer: Pending<JumpLocation>` is
-allowed only with no operator and outside visual mode (the executor throws
-otherwise, as for `MotionResult.buffer`; `pos` is not read). The executor
-awaits it (`DEADLINE_MS.short`) and jumps with one cursor: the jump list,
-and `jumpToBuffer` for another buffer or file. `JumpLocation` (`pending.ts`)
-is `{ pos, file?: FileRef, buffer? }`:
-the motion maps a `Location` to it (its range's start). A machine path
-opens through `addBuffer`; a container file opens as its own marked buffer
-(`addBuffer(…, "toolchain")`). With
-several cursors the primary's request is awaited and the others
-cancelled. No built-in motion defers: `gd` and `gD` are a text search
-only, as Neovim's are.
+**A deferred motion.** `MotionResult.defer: Pending<JumpLocation>` is allowed
+only with no operator and outside visual mode (the executor throws otherwise,
+as for `MotionResult.buffer`; `pos` is not read). The executor awaits it
+(`DEADLINE_MS.short`) and jumps with one cursor: the jump list, and
+`jumpToBuffer` for another buffer or file. `JumpLocation` (`pending.ts`) is
+`{ pos, file?: FileRef, buffer? }`: the motion maps a `Location` to it (its
+range's start). A machine path opens through `addBuffer`; a container file
+opens as its own marked buffer (`addBuffer(…, "toolchain")`). With several
+cursors the primary's request is awaited and the others cancelled. No built-in
+motion defers.
 
 ### Keys that depend on what is shown
 
-`InsertContext` has two ports, implemented by the page:
-
-```ts
-interface InlineSuggestions {
-  shown(): boolean;
-  accept(part: "all" | "word" | "line"): AcceptedItem | undefined;
-  dismiss(): void;
-  cycle(by: 1 | -1): void;
-  request(): void;
-}
-interface CompletionMenu {
-  visible(): boolean;
-  open(how?: { auto?: boolean; trigger?: string }): void;
-  move(by: number): void;
-  accept(): AcceptedItem | undefined;
-  cancel(): void;
-}
-interface AcceptedItem {
-  text: string;
-  before: string;
-  after: string;
-}
-```
+`InsertContext` has two ports, implemented by the page: `InlineSuggestions` and
+`CompletionMenu` (`core/languageFeatures.ts`).
 
 What asks them:
 
 - `insert/basic.ts`'s `<Tab>` accepts the ghost text when it is
-  `shown()`. **This is the whole `<Tab>` rule in insert mode:** ghost text
-  shown, accept it; else the key itself (a tab, or spaces under
-  `'expandtab'`). The completion menu does not take it (`<C-y>` accepts),
-  and there is no snippet session for it to jump in: a snippet a server
-  sends is inserted as plain text ("Completion: Monaco's widget"), so
-  Neovim's `vim.snippet` `<Tab>`/`<S-Tab>` jumps have nothing to jump.
-- `insert/keys.ts`'s `<C-y>` and `<C-e>` accept or cancel the menu
-  when it is `visible()`. That is Vim's own rule
-  (`:help popupmenu-keys`).
+  `shown()`. **This is the whole `<Tab>` rule of the place
+  `insert`:** ghost text shown, accept it; else the key itself (a tab, or
+  spaces under `'expandtab'`). While the menu shows, the key is the place
+  `completion`'s ([`keybindings.md`](keybindings.md), "Places").
+- `insert/keys.ts`'s `<C-y>` and `<C-e>` are the menu's when it is
+  `visible()`, as in Vim (`:help popupmenu-keys`).
 
-`ctx.inline` and `ctx.menu` (`InsertContext`) are the
-window's ports, given to its engine (`createEngine({ language: { inline,
-menu } })`). The page gives `noInlineSuggestions` and `noCompletionMenu`
-(never shown) to a page with no ghost text or completion ("Completion: Monaco's widget", "Ghost text"). **While keys are fed or `.` replays**
-both read as hidden, whatever the page shows: a macro, `:normal` and `.`
-type what they recorded, so a replayed `<Tab>` is a tab. `<C-y>` with the
-menu visible and no item selected fails and copies nothing. Accepted text
-in the insert log (below) is the completion's and the ghost text's.
-
-The keys that drive them:
-
-- insert `<C-n>` `<C-p>` (the menu);
-- insert `<C-x><C-o>` (omni completion);
-- insert `<C-]>` (dismiss);
-- insert `<M-]>` `<M-[>` (cycle, every platform) and, on the Mac,
-  `<D-]>` `<D-[>`. The Cmd forms are there because Option keys do not
-  arrive as Meta on a Mac.
-- insert `<D-Right>` on the Mac (accept a word, VS Code's). On Windows and
-  Linux VS Code's `<C-Right>` is insert mode's WORD forward, so no key
-  accepts a word there by default (a row of the person's can bind
-  `insert:inlineAcceptWord`);
-- insert `<M-i>` and, on the Mac, `<C-s>`, Neovim's (signature help; off
-  the Mac `<C-s>` is the GUI write).
+`ctx.inline` and `ctx.menu` (`InsertContext`) are the window's ports, given to
+its engine (`createEngine({ language: { inline, menu } })`). The page gives
+`noInlineSuggestions` and `noCompletionMenu` (never shown) to a page with no
+ghost text or completion ("Completion: Monaco's widget", "Ghost text").
+**While keys are fed or `.` replays** both read as hidden, whatever the page
+shows: a macro, `:normal` and `.` type what they recorded, so a replayed
+`<Tab>` is a tab.
 
 **`.` and accepted text.** Accepted text goes into the insert log as the
 text inserted, as a commit does, so `.` types it again without asking.
-`additionalTextEdits` are not repeated. Snippets are not asked for
-(`snippetSupport: false`).
 
 ## The LSP client
 
@@ -292,10 +213,8 @@ root_required = true                        # no marker found: no server (lspcon
 disable = ["semanticTokens", "inlayHint"]   # never asked of this server: not advertised, not requested
 ```
 
-What a server is told is not here: it is the **settings tree**
-([The settings tree](#the-settings-tree)), VS Code's settings in
-`editor-settings.toml` beside `settings.toml`, under the Workspace's
-`.vscode/settings.json` and `.devhub/editor-settings.toml`:
+What a server is told is not here: it is VS Code's settings in
+`editor-settings.toml`, a layer of [the settings tree](#the-settings-tree):
 
 ```toml
 # ~/.config/devhub/editor-settings.toml
@@ -303,16 +222,12 @@ rust-analyzer.check.command = "clippy"      # a TOML dotted key is a path
 
 [gopls]                                     # a table is the same path
 staticcheck = true
-# "gopls.staticcheck" = true                # quoted: one key with a dot, which names no setting (said)
+# "gopls.staticcheck" = true                # quoted: one key with a dot, which names no setting
 ```
 
-A `settings` key in `[editor.language_servers.<name>]` is refused, saying
-where it went.
-
-`model/configTables/editor.ts` declares the table. A change reaches every running
-host at once ("What the client does"). A command the toolchain cannot resolve
-is said once per Workspace, naming the directories searched. There are no
-built-in server definitions: nothing runs that is not in the person's file.
+`model/configTables/editor.ts` declares the table. There are no built-in
+server definitions: what runs is what the person's file names and what an
+extension they allowed declares.
 
 #### Adding a server
 
@@ -327,29 +242,26 @@ A buffer whose language has no server, and which DevHub can add one for,
 says 言語サーバーなし in the status bar, once every host has said its
 servers (`HostsStatus.addable`), and never as a notice. Pressing it is
 `:lsp add`: Settings, with that server's 追加 holding the keys, so Return
-adds it. Nothing is written or fetched before that. `K`, `gd` and the other
-commands that ask a server say the same line where the language has none
-(`noLanguageServer`), and so does `:lsp info`.
+adds it. Nothing is written or fetched before that.
 
 #### Language servers from mason-registry
 
 A server may name a package of
-[mason-registry](https://github.com/mason-org/mason-registry) (Neovim
-Mason's registry, Apache-2.0) instead of a program the place already has.
-DevHub downloads it **on this machine**, keeps it, and delivers it to the
-server's place, because that place (an SSH host, a container) may have no
-internet; it is downloaded once and reused, like DevHub's delivered Node.
-A `pkg:golang` package is the exception: it is built **on the place**, with the place's own `go`.
+[mason-registry](https://github.com/mason-org/mason-registry) (Neovim Mason's
+registry, Apache-2.0) instead of a program the place already has. DevHub
+downloads it **on this machine**, keeps it, and delivers it to the server's
+place, because that place (an SSH host, a container) may have no internet. A
+`pkg:golang` package is the exception (**Go packages** below).
 
 ```toml
 [editor.language_servers.lua]
 package = "lua-language-server"             # a mason-registry package
-command = ["lua-language-server"]           # optional: its first word is one of the package's bins
+command = ["lua-language-server"]           # optional
 languages = ["lua"]
 
 [editor.language_servers.ts]
 package = "typescript-language-server"
-version = "6.1.0"                           # optional: absent, the locked version, else the registry's
+version = "6.1.0"                           # optional
 command = ["typescript-language-server", "--stdio"]
 languages = ["typescript", "javascript"]
 ```
@@ -377,8 +289,8 @@ api.github.com/repos/mason-org/mason-registry/releases/latest`, a generic
   - **When it is asked**: at DevHub's start when the settings name a
     `package`, at the first need otherwise, and every
     `REGISTRY_CHECK_MS` after. A DevHub that starts with a copy reads it at
-    once and asks again in the background only when `checkedAt` is 6
-    hours old or more.
+    once and asks again in the background only when `checkedAt` is that
+    old.
   - **Offline** DevHub works from the kept copy; a check that fails is said
     in main's log ("… could not ask GitHub …, and keeps `<tag>`"). With no
     copy and no network the package's server is `unavailable`, saying the
@@ -432,8 +344,7 @@ api.github.com/repos/mason-org/mason-registry/releases/latest`, a generic
   - `pkg:pypi`: wheels installed
     here by pip, run on the Python DevHub delivers. See **DevHub's
     Python** below.
-  - `pkg:golang`: built on the
-    place with the place's `go`. See **Go packages** below.
+  - `pkg:golang`: see **Go packages** below.
   - **Refused**, each with a sentence naming the package, version, source
     and target: `pkg:cargo` (built from source with its toolchain), a
     `build` recipe, every other source (`gem`, `openvsx`, `nuget`, `composer`,
@@ -449,20 +360,18 @@ api.github.com/repos/mason-org/mason-registry/releases/latest`, a generic
     from the recipe).
 - **DevHub's Python** (`languageServers/python.ts`,
   `pip.ts`), delivered as DevHub's Node is:
-  - **The build**: [python-build-standalone](https://github.com/astral-sh/python-build-standalone)'s
+  - **The build**:
+    [python-build-standalone](https://github.com/astral-sh/python-build-standalone)'s
     `install_only_stripped` CPython (Astral's relocatable builds; its build
     scripts MPL-2.0, `LICENSE.python-build-standalone`; each distribution
-    carries CPython's PSF licence and its libraries' in
-    `python/lib/python3.13/LICENSE.txt`), release `20261201`, CPython
-    3.13.18, pinned in `languageServers/fetch.ts` (`PYTHON`) per target
-    with its sha256 from the release's `SHA256SUMS`: `linux_x64_gnu`,
-    `linux_x64_musl`, `linux_arm64_gnu`, `linux_arm64_musl`, `darwin_x64`,
-    `darwin_arm64`. The tarball's top is `python/`, its interpreter
-    `python/bin/python3` (a link to `python3.13`), pip 26.3 inside. The
-    x64 glibc build needs glibc 2.17 (its newest symbol version, checked);
-    the musl builds are dynamically linked against `ld-musl` (checked), so
-    native wheels load. A place with glibc older than 2.17, or a target
-    not pinned, is refused.
+    carries CPython's PSF licence and its libraries' in its `LICENSE.txt`),
+    its release and each target's sha256 (from the release's `SHA256SUMS`)
+    pinned in `languageServers/fetch.ts` (`PYTHON`). The tarball's top is
+    `python/`, its interpreter `python/bin/python3`, pip inside. The x64 glibc
+    build needs glibc 2.17 (its newest symbol version, checked); the musl
+    builds are dynamically linked against `ld-musl` (checked), so native
+    wheels load. A place with glibc older than 2.17, or a target not pinned,
+    is refused.
   - **Not in the app.** It is downloaded on this machine the first time a
     `pkg:pypi` package needs it (the third exception of
     `bundled-binaries.md`), checked against the pin and kept as
@@ -472,18 +381,16 @@ api.github.com/repos/mason-org/mason-registry/releases/latest`, a generic
     `language-servers/python/<sha256>/`; **another place** is given the
     tarball as it is, by its digest, at
     `~/.devhub-server/python/<sha256>/` (`deliverArchive`, once per place,
-    asked first), so the place never reaches the internet.
-  - **pip runs here** on this machine's DevHub Python: `python3 -I -m pip
-install --isolated --only-binary=:all: --index-url
-https://pypi.org/simple --target <staging>/site --report …` with the
-    package (`name[extra]==version`, the purl's `?extra=`) and its
-    `extra_packages`. `-I` and `--isolated` keep out the person's
-    `pip.conf`, `PIP_*` and user site. For a place whose target is not
-    this machine's, pip is told the place's wheels: `--platform`
-    `manylinux_2_<n>_<arch>` from the place's glibc down to 2.5 (and the
-    `manylinux2014`/`2010`/`1` aliases), `musllinux_1_<n>_<arch>`, or
-    `macosx_11_0_arm64`/`macosx_10_13_x86_64`, with `--python-version 3.13
---implementation cp --abi cp313 --abi abi3 --abi none`.
+    asked first).
+  - **pip runs here** on this machine's DevHub Python:
+    `python3 -I -m pip install --isolated --only-binary=:all: --index-url https://pypi.org/simple --target <staging>/site --report …`
+    with the package (`name[extra]==version`, the purl's `?extra=`) and its
+    `extra_packages`. `-I` and `--isolated` keep out the person's `pip.conf`,
+    `PIP_*` and user site. For a place whose target is not this machine's, pip
+    is told the place's wheels: `--platform` `manylinux_2_<n>_<arch>` from the
+    place's glibc down to 2.5 (and the `manylinux2014`/`2010`/`1` aliases),
+    `musllinux_1_<n>_<arch>`, or macOS's, with the version and ABIs of
+    DevHub's Python.
   - **Wheels only, everywhere.** A source distribution is built by running
     its own build, which DevHub does not run, as it runs no npm script; for
     another target it would also build for this machine, not the place. A
@@ -528,13 +435,11 @@ https://pypi.org/simple --target <staging>/site --report …` with the
     The person's `GOTOOLCHAIN` is left as it is: a module that needs a
     newer Go is built as their own `go install` would build it (Go's
     default `auto` fetches that toolchain into the module cache, DevHub's
-    area below; `local` fails, saying so). DevHub itself provides no Go.
-  - **Where**: this machine builds into
-    `<userData>/devhub/language-servers/packages/<name>/<version>/<target>/`
-    like any package; an SSH host or a container into
-    `~/.devhub-server/language-servers/packages/<name>/<version>/<target>/`
-    there, through a staging directory, `devhub-package.json` written
-    last. Nothing is delivered by digest: the binary is the place's own
+    area below; `local` fails, saying so).
+  - **Where**: this machine builds where it installs any package (below); an SSH
+    host or a container into the same
+    `packages/<name>/<version>/<target>/` under its own
+    `~/.devhub-server/language-servers/`, made the same way. Nothing is delivered by digest: the binary is the place's own
     build. Once per place, package, version and target; another version is
     another directory, so writing `version` builds it.
   - **Go's state is DevHub's**: `GOPATH=<area>/path`,
@@ -582,11 +487,11 @@ https://pypi.org/simple --target <staging>/site --report …` with the
     perhaps not the `go` DevHub ran). Whether a place has the install is
     asked of it first; a question that fails is said, never taken as
     "not installed" (which would build over a working install).
-  - **Failures**, said as the server's `unavailable` and in main's log: no
-    `go` (above), and a failed build with its last 15 lines, links cut to
-    their host, quoted as go's; nothing is left of it. A
-    build must finish within `SERVER_INSTALL_TIMEOUT_MS`, as an install
-    by pip or npm must, inside the host's 10-minute wait.
+  - **Failures**, said as the server's `unavailable` and in main's log: no `go`
+    (above), and a failed build with its last 15 lines, links cut to their host,
+    quoted as go's; nothing is left of it. A build must finish within
+    `SERVER_INSTALL_TIMEOUT_MS`, as an install by pip or npm must, inside the
+    host's wait (`HOST_CONFIGURATION_TIMEOUT_MS`).
 - **Installed here** at
   `<userData>/devhub/language-servers/packages/<name>/<version>/<target>/`,
   through a staging directory, `devhub-package.json` (its bins) written
@@ -604,28 +509,23 @@ https://pypi.org/simple --target <staging>/site --report …` with the
   server by itself; the registry's version is taken only at the first
   install. Updating is writing `version` in `settings.toml`: the settings
   window has no action for it.
-- **Delivery.** This machine runs the package from its directory. Any
-  other place is given the tree as one gzipped tar, the same bytes for
-  the same tree, at `~/.devhub-server/language-servers/<sha256>/`
-  (`deliverArchive` in `extensions/deliver.ts`, which delivers the
-  extensions too: once per place per digest, staging and rename, present
-  when `devhub-package.json` is there; the place is asked first, with no
-  bytes, so an archive already there is not sent again).
-  Nothing on the place reaches the internet, except a golang package's
-  build there (its `go` fetches modules as the person's would).
-- **Running.** Main resolves the settings' servers when a toolchain host
-  asks (`host/configuration`: `languageServersWire` with
-  `LanguageServerPackages`, `main/languageServers/packages.ts`), the
-  packages concurrently, so the host (which waits up to 10 minutes) gets
-  every server; the command is the delivered bin. The rest (a server's
-  lifecycle, its stop and resume, `:lsp info`) is any server's. **Never
-  swallowed**: a package that could not be had makes the server's wire
-  carry `unavailable` (`HostedServer.unavailable`: the package, the
-  place, the target and what failed, in the person's words); the host never
-  starts it and shows it `failed` with that sentence (status item, `:lsp
-info`), and main's log has the program's words. A package DevHub cannot
-  install (`cannotInstall`, `languageServers/registry.ts`) says what is left:
-  a server the person installed, named by `command` with no `package`.
+- **Delivery.** This machine runs the package from its directory. Any other
+  place is given the tree as one gzipped tar, the same bytes for the same tree,
+  at `~/.devhub-server/language-servers/<sha256>/` (`deliverArchive` in
+  `extensions/deliver.ts`, which delivers the extensions too:
+  `docs/extensions.md`), present when `devhub-package.json` is there; the place
+  is asked first, with no bytes, so an archive already there is not sent again.
+- **Running.** Main resolves the settings' servers when a toolchain host asks
+  (`host/configuration`: `languageServersWire` with `LanguageServerPackages`,
+  `main/languageServers/packages.ts`), the packages concurrently, so the host
+  gets every server in its one wait; the command is the delivered bin. **Never
+  swallowed**: a package that could not be had makes the server's wire carry
+  `unavailable` (`HostedServer.unavailable`: the package, the place, the
+  target and what failed, in the person's words); the host never starts it and
+  shows it `failed` with that sentence, and main's log has the program's
+  words. A package DevHub cannot install (`cannotInstall`,
+  `languageServers/registry.ts`) says what is left: a server the person
+  installed, named by `command` with no `package`.
 - **Attribution.** mason-registry is Apache-2.0; its licence is
   `apps/desktop/src/main/languageServers/LICENSE.mason-registry`. DevHub
   ships none of its data: the registry is downloaded from its release.
@@ -666,30 +566,26 @@ info`), and main's log has the program's words. A package DevHub cannot
     comments and `#` as the comment fact. It is there so a commit message
     has a language of its own for `[language.gitcommit.editor]`
     (`text_width = 72`, as Vim's ftplugin sets it; `editor.md` "Settings").
-  - DevHub's grammars are bundled with `load.ts` (they are small); their
-    tokens are made and their configuration set the first time a model has
-    the language, as Monaco's own. Large-file mode is Monaco's and
-    unchanged: a model past the threshold is not tokenised, whatever its
-    language.
+  - DevHub's grammars are bundled with `load.ts` (they are small).
   - **A file's language** (`languageForPath`, `languageConfig.ts`): a
     language naming the file exactly wins, else the longest extension the
     name ends in, the first registered on a tie (`.pp` is pascal's, ahead
     of ruby's), in any case; else plain text.
 - **Glob root markers.** A `root_markers` entry holding `*`, `?`, `[` or
   `{` (`isGlob`, `model/languageServerTable.ts`) is a glob of one name,
-  matched (`globRegex`, LSP's glob syntax, `watchedFiles.ts`) against the entries
+  matched (`globOf`, LSP's glob syntax, `glob.ts`) against the entries
   of each directory while walking up; a directory that is missing or may
   not be listed holds none, any other failure is thrown. A glob with a `/`
   is refused in the settings (`model/configTables/editor.ts`). A plain marker is looked for as a path
   (`existsSync`), so `.vim/` works.
-- **`root_required = true`** (lspconfig's `workspace_required`): a file
-  under no marker is given no server of that name: no fallback to the
-  Workspace's folder or the file's directory (`#serverFor` answers none).
-  It needs `root_markers` (refused otherwise). With no instance, `:lsp info`
-  shows the configured server `idle`.
+- **`root_required = true`** (lspconfig's `workspace_required`): a file under
+  no marker is given no server of that name: no fallback to the Workspace's
+  folder or the file's directory (`#serverFor` answers none). It needs
+  `root_markers` (refused otherwise). `:lsp info` says `none` of it for that
+  file, with the markers looked for.
 - **`disable = [...]`**: features never asked of that server. The names
   are LSP's `textDocument` client capabilities (`LSP_CLIENT_FEATURES`,
-  `ipc/extensionHost.ts`; an unknown or repeated name is refused):
+  `model/languageServerTable.ts`; an unknown or repeated name is refused):
   - each named one is left out of the `capabilities` the server's
     `initialize` carries (`clientCapabilitiesWithout`, `convert.ts`), so a
     server that heeds them neither provides nor registers it;
@@ -703,11 +599,6 @@ info`), and main's log has the program's words. A package DevHub cannot
     of no server yet are accepted: they are off already, and stay off for
     that server once DevHub has them. There is no global switch: a feature
     off for every server is a `disable` on each.
-- **Where they reach.** `LanguageServerConfig.rootRequired`/`disable`
-  (declared in `model/configTables/editor.ts`), the settings window (its help names them),
-  `HostedServer.rootRequired`/`disable` (`languageServersWire`,
-  `packages.ts`; a part's servers have `false` and none) and
-  `model/diagnosticReason.ts`.
 
 #### Serving per document
 
@@ -778,61 +669,45 @@ server's settings are written.
   Main reads 2–4 (`WorkspaceSettings`, `model/workspaceSettings.ts`'s
   `workspaceSettings({ person, vscode, devhub })`, in `SETTINGS_LAYERS`'
   order) and sends them as one
-  tree; the host puts 1 under it (`LanguageServer.#settings`), so
-  `workspace/configuration`, `didChangeConfiguration`, the
-  `init_options_section` and DevHub's own `ruff.path` and the like are
-  all answered from the whole. A part's `initializationOptions` is the
-  section's lowest layer, under the tree.
+  tree; the host puts 1 under it (`LanguageServer.#settings`).
 
-- **TOML, VS Code's keys.** `editor-settings.toml` is TOML like the rest
-  of DevHub's files, and a key there means what TOML says: VS Code's
-  setting id is written as TOML's dotted key or tables
-  (`rust-analyzer.check.command = "clippy"` and `[rust-analyzer.check]
-command = "clippy"` are the same path). A quoted `"rust-analyzer.check.command"`
-  is one key with dots in it, which names no setting: it is left out and
-  said, with the spelling that is the path. Only VS Code's JSON reads a
-  **top-level** dotted key as a path, as VS Code does; a key inside a
-  value is the server's own and kept whole in every file
+- **TOML, VS Code's keys.** `editor-settings.toml` is TOML like the rest of
+  DevHub's files, and a key there means what TOML says: a dotted key and a
+  table are the same path, a quoted key with dots in it is one key, left out
+  and said, with the spelling that is the path. Only VS Code's JSON reads a
+  **top-level** dotted key as a path, as VS Code does; a key inside a value is
+  the server's own and kept whole in every file
   (`[deno.suggest.imports.hosts] "https://deno.land" = true`).
-  `settingWritten` writes a key's dots as tables. What a file gives that names no setting is
-  said, never taken quietly (`settingsTree`, `workspaceSettings`): in the
-  two TOML files a value `settings.toml` declares (`editor.tab_width`,
-  `appearance.mode`, `version`; `TreeRules.own`), which DevHub reads there
-  and nowhere else, is left out, unless an extension of its table's name
-  declares settings, and any other value in such a table (`editor.tabSize`)
-  is given to the servers, and only logged and listed by `settings check`; a key with an empty part
-  (`"a..b"`, `""`) or a part `__proto__` is left out, a setting VS Code's
-  file gives twice (`"a.b"` and `"a": { "b" }`) takes the later one, and
-  a language override is left out (in
-  `.vscode/settings.json` as what DevHub does not read; in the two TOML
-  files as a key it does not take). A key of any other name is not judged:
-  which sections a server or a part asks for is its own to say.
-- **Out of `settings.toml`.** `[editor.language_servers.<name>] settings`
-  is refused on load (`retired_key`, the sentence naming
-  `editor-settings.toml` and its spelling), never read: one fact in one
-  place, and no shim. What says how a server is run stays there:
-  `command`, `package`, `version`, `languages`, `root_markers`,
-  `root_required`, `disable` and `init_options_section`. A server's
-  `initializationOptions` are a section of the tree, which
-  `init_options_section` names (rust-analyzer's is its settings section;
-  a csharp-ls's `AutomaticWorkspaceInit` is a section of its own,
-  `[csharp-ls]`): `init_options` is refused as `settings` is, the hint
-  naming that spelling, so nothing is written twice and there is one
-  place a server's options are written. A settings server's
-  `HostedServer.settings` and `initOptions` are `{}`.
+  `settingWritten` writes a key's dots as tables. What a file gives that names
+  no setting is said, never taken quietly (`settingsTree`,
+  `workspaceSettings`): in the two TOML files a value `settings.toml` declares
+  (`editor.tab_width`, `appearance.mode`, `version`; `TreeRules.own`), which
+  DevHub reads there and nowhere else, is left out, unless an extension of its
+  table's name declares settings, and any other value in such a table
+  (`editor.tabSize`) is given to the servers, and only logged and listed by
+  `settings check`; a key with an empty part (`"a..b"`, `""`) or a part
+  `__proto__` is left out, a setting VS Code's file gives twice (`"a.b"` and
+  `"a": { "b" }`) takes the later one, and a language override (`"[python]"`)
+  is left out (in `.vscode/settings.json` as what DevHub does not read; in the
+  two TOML files as a key it does not take: a language's section there is
+  `[language.<id>]`, `editor.md` "Settings"). A key of any other name is not
+  judged: which sections a server or a part asks for is its own to say.
+- **Out of `settings.toml`.** `[editor.language_servers.<name>] settings` is
+  refused on load (`retired_key`, the sentence naming `editor-settings.toml`
+  and its spelling), never read. A server's `initializationOptions` are a
+  section of the tree (below), so `init_options` is refused as `settings` is,
+  the hint naming that spelling. A settings server's `HostedServer.settings`
+  and `initOptions` are `{}`.
 - **Watched.** `editor-settings.toml` is read on this Mac and watched as
   `settings.toml` is: its folder (and a link's target's) through
-  `watchSettingsFile` (`runningSettings.ts`). It is held as `settings.toml`
-  is (`main/shell/heldFile.ts`, `docs/decisions/settings-reload.md`): the
-  store reads the text DevHub runs on, and an edit made outside DevHub
-  that changes a key waits for the person's 「再読み込み」, asked with the
-  diff by key. Accepted (or made by DevHub's own `--persist`), it calls
-  `WorkspaceSettings.checkUser`: every Workspace already read is read again, and
-  each whose tree changed is told as a write is (`host/workspaceSettings`
-  → `workspace/didChangeConfiguration`, `broker/workspaceSettings`). DevHub
-  writes it only for `--persist` (`WorkspaceSettings.setPerson`);
-  `workspace.settings.set` writes `.devhub/editor-settings.toml` alone,
-  in place, and refuses `null`.
+  `watchSettingsFile` (`runningSettings.ts`). It is held as `settings.toml` is
+  (`main/shell/heldFile.ts`; `docs/secrets.md`, "What the settings permit"):
+  the store reads the text DevHub runs on, and an edit made outside DevHub
+  waits for the person. Accepted (or made by DevHub's own `--persist`), it
+  calls `WorkspaceSettings.checkUser`: every Workspace already read is read
+  again, and each whose tree changed is told as a write is
+  (`host/workspaceSettings`, `broker/workspaceSettings`). DevHub writes it
+  only for `--persist` (`WorkspaceSettings.setPerson`).
 - **What could not be taken** (any of the three files: one DevHub could
   not open or parse, a key that names no setting, a program it may not
   name) is said in main's log, in the log of each of the
@@ -887,9 +762,10 @@ command = "clippy"` are the same path). A quoted `"rust-analyzer.check.command"`
   section the server names, `init_options_section` in
   `[editor.language_servers.<name>]` or `initOptionsSection` in a part's
   `servers` entry (`""` the whole tree), over a part's own
-  `initializationOptions`, the section's lowest layer. DevHub keeps no table of which server reads settings where: there
-  are no built-in server definitions, so the person (or the extension)
-  says it.
+  `initializationOptions`, the section's lowest layer: rust-analyzer's is
+  its settings section, and csharp-ls's `AutomaticWorkspaceInit` a section
+  of its own, `[csharp-ls]`. DevHub keeps no table of which server reads
+  settings where: the person (or the extension) says it.
 - **What DevHub honours itself** (`extensionHost/lsp/interpreters.ts`), of
   the VS Code settings that name a program or an interpreter, where it is
   simple: `ruff.path` (a server whose program is `ruff` runs the first of
@@ -921,21 +797,20 @@ command = "clippy"` are the same path). A quoted `"rust-analyzer.check.command"`
     told stands until trust changes;
   - **its servers** (`WorkspaceSettings.whyUntrusted`): each server of a
     `machine` or `toolchain` host is sent with why it waits
-    (`HostedServer.untrusted`), and is asked about once more just
-    before a host spawns it (`host/program`), so that a trust taken back
-    since is a refusal all the same. A server is started for the root
-    nearest its document, which is another folder than the Workspace's when a
-    file of another repository is open: that folder's trust is asked too, by
-    the same check and the rule of a program ("A program in a folder"), so
-    one in no repository outside the Workspace's (a library's sources) is the
-    machine's own, and taken. Not trusted, the server waits as one of the
-    Workspace's own folder does: 未信頼 on that document, its press asking
-    about that folder (`LspStanding.folder`, which main takes only as the name
-    of one it has on record as waited for), a row of its own in Settings ▸
-    Trust, and its start by itself once trusted (`host/recheck`). A library a
-    server led to needs none of this: it stays with that server ("Roots").
-    A `ui` part's servers are DevHub's own
-    place's, hold nothing of the folder, and run;
+    (`HostedServer.untrusted`), and is asked about once more just before a
+    host spawns it ("A program in a folder", below). A server is started for
+    the root nearest its document, which is another folder than the
+    Workspace's when a file of another repository is open: that folder's trust
+    is asked too, by the same check and the rule of a program ("A program in a
+    folder"), so one in no repository outside the Workspace's (a library's
+    sources) is the machine's own, and taken. Not trusted, the server waits as
+    one of the Workspace's own folder does: 未信頼 on that document, its press
+    asking about that folder (`LspStanding.folder`, which main takes only as
+    the name of one it has on record as waited for), a row of its own in
+    Settings ▸ Trust, and its start by itself once trusted (`host/recheck`). A
+    library a server led to needs none of this: it stays with that server
+    ("What the client does"). A `ui` part's servers are DevHub's own place's,
+    hold nothing of the folder, and run;
   - **an extension's part that can run the folder's code**
     ([extensions.md](extensions.md), "Activation and processes").
 
@@ -1088,31 +963,29 @@ command = "clippy"` are the same path). A quoted `"rust-analyzer.check.command"`
   trust (Settings ▸ Trust, a parent folder) to run it. `settings check` of
   one file alone judges no program, since it is in no Workspace.
 
-  In a folder that is not trusted nothing starts, so this decides for a
-  trusted one: a program that sits in another folder needs that folder's
-  trust too. Only these keys and commands are judged. Another setting that holds a path is not: a
+  This decides for a trusted folder: a program that sits in another one needs
+  that folder's trust too. Only these keys and commands are judged. Another setting that holds a path is not: a
   repository's own is taken only when its folder is trusted, and a relative
   one in the person's own file is resolved by its server, not by DevHub.
 
 - **When trust goes, or comes** (`trustChain.ts`). Changes are followed in turn,
   each after the last: first each host's servers are built again and sent
-  (`host/servers`: all of a folder that is trusted now start for the
-  documents that are open, those of one that is not any more stop, and one
-  whose command or default is now refused, or allowed, is started again on
-  what it is now), the broker asks again for each extension's part that runs
-  by its folder's trust and starts those that waited
-  (`broker/trustChanged`), and each host asks again
-  about every server it has spawned (`host/recheck`), stopping one now
-  refused; a host that fails at it is said for its Workspace, and the
-  others are still told. Then, whatever the hosts did, every Workspace's
-  settings are read again. Its files taken before and no longer, or not
-  read before and now taken, or a program value no longer taken, start that
-  Workspace's servers again on the new tree (`host/workspaceSettings` with
-  `restart`: some of what a server is told it takes only as it starts), each
-  host first sent its servers built again under the trust now. A read
-  during which trust changed is read again; one whose trust changed each
-  of 3 times is read as untrusted, with no program named by any layer,
-  and said, until the read after the last change.
+  (`host/servers`: all of a folder that is trusted now start for the documents
+  that are open, those of one that is not any more stop, and one whose command
+  or default is now refused, or allowed, is started again on what it is now),
+  the broker asks again for each extension's part that runs by its folder's
+  trust and starts those that waited (`broker/trustChanged`), and each host asks
+  again about every server it has spawned (`host/recheck`), stopping one now
+  refused; a host that fails at it is said for its Workspace, and the others are
+  still told. Then, whatever the hosts did, every Workspace's settings are read
+  again. Its files taken before and no longer, or not read before and now taken,
+  or a program value no longer taken, start that Workspace's servers again on
+  the new tree (`host/workspaceSettings` with `restart`: some of what a server
+  is told it takes only as it starts), each host first sent its servers built
+  again under the trust now. A read during which trust changed is read again;
+  one whose trust changed each time (`TRIES`, `trustGate.ts`) is read as
+  untrusted, with no program named by any layer, and said, until the read after
+  the last change.
 - **Extensions read and write them** (`Workspace.settings`):
   `get(section?)` and `onDidChange(fn)` need `settings.read`, `set(key,
 value)` needs `settings.write`; a part reaches its own Workspace's, and
@@ -1136,146 +1009,85 @@ value)` needs `settings.write`; a part reaches its own Workspace's, and
   is read again at once (`WorkspaceSettings.fileChanged`): what is wrong in
   it is said then, and a change is told to the hosts. An edit made elsewhere
   while no Editor has the file open is seen at the next read: the hosts'
-  next start, or an extension's next `get`, which tells the listeners when
+  next start (`:lsp restart` reads nothing again), or an extension's next `get`, which tells the listeners when
   what it read differs. A Workspace's files have no watch of their own: a
   remote place has none (`runtime.ts`).
-- **A part controls its server's launch** (`languages.resolveLaunch(server,
-fn)`, `languages`, the part's own declared servers only, as "A part talks
-  to its own servers" says): before **each** start of a part's server, the host asks the
-  broker (`lsp/part/launch`), which first starts the declaring part (its
-  `activate` run, as any call starts it), so a hook
-  `activate` registers is held even for the first start, the one a
-  document of its language causes while that same document activates the
-  part; then it gives each hook in turn the launch
-  (`@devhub/api`'s `ServerLaunch`) as the
-  one before left it; a hook returns `{ command?, env? }` or nothing. The
-  launch it is given is DevHub's: the declared command, or the package's
-  delivered bin, after `ruff.path` and the like. A hook that throws, or
-  returns something that is not a launch, fails the server with that
-  sentence; with no hook the launch is DevHub's. A `ui` part's server
-  serves every Workspace and is DevHub's, so the broker answers its launch
-  with none and refuses `resolveLaunch` to a `ui` part. A host whose broker port
-  is not attached yet waits for it up to 30 s, then fails the server,
-  saying so: a part's server never starts without its launch asked. A
-  Python extension's
-  `.venv/bin/ruff` when there is one, else DevHub's delivered `ruff`, is
-  one hook.
+- **A part controls its server's launch**
+  (`languages.resolveLaunch(server, fn)`; "A part talks to its own servers"):
+  before **each** start of a part's server, the host asks the broker
+  (`lsp/part/launch`), which first starts the declaring part (its `activate`
+  run, as any call starts it), so a hook `activate` registers is held even for
+  the first start, the one a document of its language causes while that same
+  document activates the part; then it gives each hook in turn the launch
+  (`@devhub/api`'s `ServerLaunch`) as the one before left it; a hook returns
+  `{ command?, env? }` or nothing. The launch it is given is DevHub's: the
+  declared command, or the package's delivered bin, after `ruff.path` and the
+  like. A hook that throws, or returns something that is not a launch, fails
+  the server with that sentence; with no hook the launch is DevHub's. A `ui`
+  part's server serves every Workspace and is DevHub's, so the broker answers
+  its launch with none and refuses `resolveLaunch` to a `ui` part. A host
+  whose broker port is not attached yet waits for it up to `BROKER_WAIT_MS`,
+  then fails the server, saying so: a part's server never starts without its
+  launch asked. A Python extension's `.venv/bin/ruff` when there is one, else
+  DevHub's delivered `ruff`, is one hook.
 - **A part's server may name a package**: `servers[].package` (with
   `version`, as the settings') is installed and delivered by DevHub as a
   settings server's is (`partServersWire` with `LanguageServerPackages`),
   its command's first word one of the package's bins and the rest with
   `${extension}` and `${root}` resolved; its source stays the part's, so
   its hooks are the part's. A `ui` part's server cannot name one.
-- **The wire.** `HostConfiguration.workspaceSettings` (for the UI host,
-  whose servers serve every Workspace, the person's layer alone); `host/workspaceSettings`;
-  `HostedServer.initOptionsSection`; `lsp/part/launch`;
-  `broker/workspaceSettings`; `API_MEMBERS`
-  `workspace.settings.get`/`set` (call), `onDidChange` (subscribe),
-  `languages.resolveLaunch` (register); `BROKER_MESSAGES`
-  `workspace.settings.didChange`, `languages.launch`; capabilities
-  `settings.read`, `settings.write`. `model/workspaceSettings.ts` is pure
-  and shared with the hosts (`purity.test.ts` allows it).
 
 ### What the client does
 
-- **One server per (name, root).** It starts at the first `didOpen` of one
-  of its languages under that root. Closing its documents does not stop
-  it; its Workspace going inactive does (below).
-- **Sync.** Incremental `didChange` comes from `TextBuffer`'s
-  `ContentChange`, with `didSave` and `didClose`, in the `utf-16`
-  encoding.
-  - URIs are the toolchain's paths: the host maps each machine path
-    through the `PathMap` and maps every path in an answer back.
-  - A path in an answer outside every mount is a container file.
-  - A `list` or `page` buffer is never sent, and neither is a buffer in
-    Monaco's large-file mode (its status says so).
-- **Server → client.**
-  - `window/showMessage` is a message in the Editor, an error DevHub's
-    notice; `logMessage` is in the server's trace ("The LSP trace").
-  - `window/showMessageRequest` is a quick pick question.
-  - `$/progress` is a status item.
-  - `workspace/configuration` answers from `settings`.
-  - `workspace/applyEdit` goes to the edit applier.
-  - `window/showDocument` is an Editor open, or the browser for a URL.
-  - `client/registerCapability` covers dynamic features and file
-    watching: `fs.watch` where the host runs. In a container that is the
-    bind mount's view, so a machine change is seen through it. A watch that
-    ends begins again by the rule of every folder DevHub follows
-    (`main/runtime/followedFolder.ts`, one part for main and the host).
-    Folders that cannot be watched are compared about once a minute, their
-    changes told then, and said in `:lsp info` and the status item for as
-    long as that is so.
-- **The LSP trace.** Each server's conversation with DevHub, its stderr
-  and its process are kept in memory and drawn as a chat by `:lsp trace`
-  ("The LSP trace", below). Nothing of it is written to disk.
-- **Status and commands.** The status bar has an item for each server,
-  showing its state. `:lsp add` opens Settings at the server to add
-  ("Adding a server"). `:lsp info`, `:lsp restart [name]` and
-  `:lsp stop [name]` follow Neovim 0.12's `:lsp`.
-
-- **Where it runs.** `src/extensionHost/lsp/` (`client.ts` the page's side
-  and the servers by (name, root), `roots.ts` that root, `partServers.ts`
-  the parts' hold on their servers, `server.ts` one server, with what it
-  provides (`provided.ts`), the files it asked to be told of
-  (`watchedFiles.ts`), its messages through its parts' hooks
-  (`partHooks.ts`) and where its program is found (`program.ts`), `connection.ts`
-  LSP's framing and JSON-RPC, Microsoft's `vscode-jsonrpc` ("Microsoft's
-  wire, DevHub's client"), `features.ts` what each feature is
-  in the protocol, `convert.ts` positions, paths, requests and answers,
-  `docText.ts` the host's copy of each document, `writeGate.ts`). Every
+- **Where it runs.** `src/extensionHost/lsp/`: `client.ts` is the page's
+  side and the servers by (name, root), `server.ts` one server,
+  `convert.ts` everything between the page's words and LSP's. Every
   host runs the client; a host is given the servers of its roles.
-- **Configuration: `host/configuration`.** The host asks main on its
-  control port once, at its start (`HostConfiguration`: `folder`, the
-  Workspace's on its machine, `null` for the UI host; `servers`,
-  `HostedServer[]`; `mounts`, the toolchain's `docker inspect`
-  mounts or `null` for the machine). Main answers from
-  `ExtensionHostsPorts.languageServers(workspace, roles, place)` (async;
-  `main/extensionHosts/servers.ts`: the settings' table, to a host with
-  the `toolchain` role), `WorkspacePlaces.info.folder` and the
-  place's `paths.mounts`. Each server carries its `source` (`settings`, or
-  `part` with its extension). **A part's declared servers** (the
-  manifest's `servers`) are joined after the settings' by
-  `partServersWire` (`servers.ts`, through `HostsExtensions.config` and
-  `deliver`): each runnable extension's `machine`/`toolchain` part of the
-  host's roles, approved for that role (declaring a server is
-  in what Settings ▸ Extensions shows before Allow; `languages` is the part's API to its own
-  servers, not their running), named by its `id`, `${extension}` the
-  extension delivered on the place and `${root}` the folder as the place
-  sees it; no root markers, settings or init options. A name already
-  taken (settings first) is not run, and said in main's log and the
-  host's; so is a part whose extension could not be delivered. The host
-  waits up to 10 minutes for the answer (a delivery over ssh). The UI host
-  gets the `ui` parts'. Every page message waits for the answer, in order, so
-  `lsp/servers` lists each configured server `idle` before any starts.
-- **Roots.** The nearest ancestor of the file (as the server names it)
-  holding a `root_markers` entry, looked for in the host's own file
-  system; else the Workspace's folder mapped into the toolchain; else the
-  file's directory. A file outside the Workspace's folder that a server
-  named (by a jump to a definition, a list of references) is given to that
-  server, as stock Neovim gives a library's file to the client that led to
-  it, and none is started for it, whatever markers or repository the library
-  has; one that nothing led to (opened by its path, or restored) goes by
-  its own markers. A glob marker, and `root_required` (no marker: no
-  server), are under "Languages, roots and feature switches". A server stops
-  (`shutdown`, waited for `SHUTDOWN_MS`, `exit`, a kill `EXIT_MS` later) when
-  its Workspace has been inactive (not the one on screen) for `INACTIVE_STOP_MS`
-  (`main/extensionHosts/hosts.ts`), with documents open or none, and starts
-  again with its documents when the Workspace is active again.
+- **Configuration: `host/configuration`.** The host asks main on its control
+  port once, at its start (`HostConfiguration`: `folder`, the Workspace's on its
+  machine, `null` for the UI host; `servers`, `HostedServer[]`; `mounts`, the
+  toolchain's `docker inspect` mounts or `null` for the machine). Main answers
+  from `ExtensionHostsPorts.languageServers(workspace, roles, place)` (async;
+  `main/extensionHosts/servers.ts`: the settings' table, to a host with the
+  `toolchain` role), `WorkspacePlaces.info.folder` and the place's
+  `paths.mounts`. Each server carries its `source` (`settings`, or `part` with
+  its extension). **A part's declared servers** (the manifest's `servers`) are
+  joined after the settings' by `partServersWire` (`servers.ts`, through
+  `HostsExtensions.config` and `deliver`): each runnable extension's
+  `machine`/`toolchain` part of the host's roles, approved for that role
+  (declaring a server is in what Settings ▸ Extensions shows before Allow;
+  `languages` is the part's API to its own servers, not their running), named by
+  its `id`, `${extension}` the extension delivered on the place and `${root}`
+  the folder as the place sees it, with the entry's `settings` and
+  `initializationOptions` ("The settings tree") and no root markers. A
+  name already taken (settings first) is not run, and is one of the host's
+  `problems`; a part whose extension could not be delivered has its servers
+  `unavailable`, saying so. The host waits up
+  to `HOST_CONFIGURATION_TIMEOUT_MS` for the answer (a delivery over ssh). The
+  UI host gets the `ui` parts'. Every page message waits for the answer, in
+  order, so `lsp/servers` lists each configured server `idle` before any starts.
+- **One server per (name, root)**, started at the first `didOpen` of one of
+  its languages under that root. The root is the nearest ancestor of the file
+  (as the server names it) holding a `root_markers` entry, looked for in the
+  host's own file system; else the Workspace's folder mapped into the
+  toolchain; else the file's directory. A file outside the Workspace's folder
+  that a server named (by a jump to a definition, a list of references) is
+  given to that server, as stock Neovim gives a library's file to the client
+  that led to it, and none is started for it, whatever markers or repository
+  the library has; one that nothing led to (opened by its path, or restored)
+  goes by its own markers. A glob marker and `root_required` are under
+  "Languages, roots and feature switches". Closing its documents does not stop
+  a server; it stops (`shutdown`, waited for `SHUTDOWN_MS`, `exit`, a kill
+  `EXIT_MS` later) when its Workspace has been inactive, with documents open
+  or none ([extensions.md](extensions.md), "Hosts always up; the heavy things
+  follow activity").
 - **The program** is resolved on the host's own `PATH` (a toolchain host's
   environment is its place's); one not found fails the server with
-  `<name>: <program> was not found on PATH (searched …)`, shown in the
-  status item's tooltip and `:lsp info`.
-- **Initialize.** `processId`, `clientInfo` DevHub, `rootUri`, one
-  workspace folder, `initializationOptions` when not empty, and
-  `CLIENT_CAPABILITIES`: `positionEncodings: ["utf-16"]`,
-  `snippetSupport: false`, links, hierarchical symbols, code action
-  literals, `prepareSupport`, `workDoneProgress`, `showDocument`,
-  `applyEdit` with `documentChanges`, `resourceOperations` (`create`,
-  `rename`, `delete`) and `failureHandling: "textOnlyTransactional"`,
-  `configuration`,
-  `didChangeWatchedFiles` registration. A server answering another
-  `positionEncoding` is failed. `initialized`, then
-  `workspace/didChangeConfiguration` with `settings` when not empty.
+  `<name>: <program> was not found on PATH (searched …)`.
+- **Initialize.** `CLIENT_CAPABILITIES` (`convert.ts`) is what DevHub
+  says it can do, `initializationOptions` is left out when empty, and a
+  server answering a
+  `positionEncoding` other than `utf-16` is failed.
 - **Sync.** `doc/*` as the page sends them. A document opened while its server
   starts is sent at `initialized` with its text and version as they are
   then (changes meanwhile are in it). `didChange` is incremental, the
@@ -1301,38 +1113,33 @@ LocationLink[]`; hover's `MarkupContent`, `MarkedString` or a list (plain
   `changes`, its version the page's, and its file operations (`create`,
   `rename`, `delete` with their options). `prepareRename`'s placeholder, when the server gives a
   bare range or `defaultBehavior`, is read from the host's copy of the
-  text. **Formatting's options** are the request's `tabSize` and
-  `insertSpaces`, the buffer's.
-- **Cancellation.** `lsp/cancel` sends `$/cancelRequest` for the token's
-  request; the server's `RequestCancelled` (`-32800`) is the answer. A
-  server's errors keep their codes on the page's port.
-- **Server → client.** `window/logMessage` and stderr to the server's
-  trace; `window/showMessage` → `lsp/message` (a message on the page; an
-  error is DevHub's notice, `EditorPagePorts.failed`); `$/progress` → `lsp/progress` (the status
-  item: `rust-analyzer: Indexing 40%`, until it ends);
-  `window/showMessageRequest` → `lsp/ask` (DevHub's quick pick, the
-  actions as rows); `window/showDocument` → `lsp/showDocument` (a file
-  opens in the current window at the selection, a container file as one;
-  a web page, `http:` or `https:`, through DevHub's one
-  link opener: `EditorBridge.openEditorLink` →
-  main, the Workspace's own browser for a web
-  page, the system's for another scheme, a `devhub:` link refused; the
-  answer is `success: false` with the failure said when it fails);
-  `workspace/applyEdit` → `lsp/applyEdit`, converted as an answer's edit,
-  carried out by the page's edit applier;
-  `workspace/configuration` from `settings` by dotted section;
-  `workspace/workspaceFolders`; `client/registerCapability` and its
-  unregistration (the features by method, joined into `lsp/provides`;
-  `didChangeWatchedFiles` is the root's one watcher on the host, shared by
-  all its servers (`extensionHost/lsp/rootWatcher.ts`): heavy directories
-  (`.git`, `node_modules`, `target`, `dist`, `out`, `build`, virtual
-  environments, caches) left out unless a pattern names one; on Linux a
-  walk of its own, asynchronous, one watch per directory, elsewhere the
-  platform's recursive watch; no file system call per event, the renamed
-  paths `lstat`ed at the flush; matched against each server's globs, its
-  literal prefix first, sent in 100 ms batches); `workDoneProgress/create` and
-  the `*/refresh` requests answered `null`. Anything else is
-  `MethodNotFound`, said in the server's trace.
+  text.
+- **Server → client.** `window/logMessage` and stderr to the server's trace;
+  `window/showMessage` → `lsp/message` (a notice, a failure only when the
+  server calls it an error); `$/progress` → `lsp/progress` (the status item:
+  `rust-analyzer: Indexing 40%`, until it ends); `window/showMessageRequest` →
+  `lsp/ask` (DevHub's quick pick, the actions as rows); `window/showDocument`
+  → `lsp/showDocument` (a file opens in the current window at the selection, a
+  container file as one; a web page, `http:` or `https:`, through DevHub's one
+  link opener: `EditorBridge.openEditorLink` → main, the Workspace's own
+  browser for a web page, the system's for another scheme, a `devhub:` link
+  refused; the answer is `success: false` with the failure said when it
+  fails); `workspace/applyEdit` → `lsp/applyEdit`, converted as an answer's
+  edit, carried out by the page's edit applier; `workspace/configuration`
+  ("The settings tree"); `workspace/workspaceFolders`;
+  `client/registerCapability` and its unregistration (the features by method,
+  joined into `lsp/provides`; `didChangeWatchedFiles` is the root's one
+  watcher on the host, shared by all its servers
+  (`extensionHost/lsp/rootWatcher.ts`): heavy directories (`EXCLUDED`) left
+  out unless a pattern names one; it runs where the host does, which in a
+  container is the bind mount's view, so a machine change is seen through it;
+  it goes by the rule of every folder DevHub follows ([editor.md](editor.md),
+  "Files on the Workspace's machine"), and folders that cannot be watched are
+  said in `:lsp info` and the status item for as long as that is so; matched
+  against each server's globs, its literal prefix first, sent in batches, one
+  every `FLUSH_MS`); `workDoneProgress/create` and the `*/refresh` requests
+  answered `null`. Anything else is `MethodNotFound`, said in the server's
+  trace.
 - **Restarts and logs.** A server that dies is started again under the
   hosts' `RestartBudget` (`EXTENSION_RESTARTS`, `model/restartBudget.ts`), its documents opened again as
   they are now; past it, `failed` with the last lines of its stderr. Its
@@ -1343,25 +1150,20 @@ LocationLink[]`; hover's `MarkupContent`, `MarkedString` or a list (plain
   `:lsp restart`, and a line of its trace; what it answers later is taken.
 - **Back-pressure.** A link host's `process.stdout.write`
   answering false closes the `WriteGate` until `drain`; each server's
-  stdout reader pauses after a chunk while it is closed, so a server's
+  stdout pauses after the chunk being read while it is closed, so a server's
   volume waits in its pipe. The UI host's ports (a utility process's
   `MessagePort`s) give no such signal and are not gated.
 - **The host's end.** On stdin's EOF, and on any exit, the host kills its
   servers.
-- **`:lsp`** (`core/ex/commands/lsp.ts`, the core's `ExContext.lsp:
-LspHost`, given as `createEngine({ lsp })`; the page's in
-  `page/languageServers.ts` over `PageHosts.view`/`act`):
-  `:lsp [info]` is how every server stands for the current buffer
-  ("How a server stands for a document" below), in its output buffer
-  (`editor.md` "Command output"), kept up to date while it is open;
-  `:lsp restart [name]`, `:lsp stop [name]` (every server without a
-  name; the status bar shows it, and with none running it says
-  `再起動する言語サーバーが動いていません`),
-  `:lsp trace [name]` the LSP trace ("The LSP trace"). Each
-  waits as `:terminal` does; an unknown name is `ここに … という言語サーバーはありません`. The rows: `host/configuration`, `lsp/info`,
-  `lsp/restart`, `lsp/stop`, `lsp/trace/*`, `lsp/ask`, `lsp/showDocument`,
-  `lsp/applyEdit` (requests), `lsp/message`, `lsp/progress`
-  (notifications).
+- **`:lsp`** (`core/ex/commands/lsp.ts`, the core's `ExContext.lsp: LspHost`,
+  given as `createEngine({ lsp })`; the page's in `page/languageServers.ts`
+  over `PageHosts.view`/`act`): as Neovim 0.12's. `:lsp [info]` is how every
+  server stands for the current buffer ("How a server stands for a document"
+  below), in its output buffer (`editor.md` "Command output");
+  `:lsp restart [name]`, `:lsp stop [name]` (every server without a name; with
+  none running it says `再起動する言語サーバーが動いていません`), `:lsp trace [name]` the LSP
+  trace ("The LSP trace"). Each waits as `:terminal` does; an unknown name is
+  `ここに … という言語サーバーはありません`.
 - **How a server stands for a document** (`lsp/standing`, `LspStanding`).
   What decides whether a server serves a document — the host's
   `LspClient` (`#serve`, `#placement`, `#standing`), the page's
@@ -1398,29 +1200,32 @@ LspHost`, given as `createEngine({ lsp })`; the page's in
     not read yet, or in the large-file mode; or not for its language.
 
   Beside the servers, `LspServers.problems` (`HostConfiguration.problems`,
-  `host/servers`) says what keeps servers away while it holds: the
-  settings file refused (the servers are those DevHub runs on instead),
-  an extension's server whose name is taken. The page adds the hosts lost
-  or down (`LspInfoView.problems`), and says apart from them what comes by
-  itself (`LspInfoView.waits`): a host starting, one that has not said
-  its servers yet. The status bar has an item for every server configured
-  for the buffer's language (one `言語サーバー N` item for more than two):
-  its name and its state's icon — serving, at work (starting, installing,
-  `$/progress`), off (`untrusted` too), a warning (`none`, `late`, a part's warning), an error
-  (`failed`, a part's error); the language item warns while something
-  keeps servers away, and never for what only has to be waited for: a
-  warning is something the person can act on. The words are the tooltip's and `:lsp info`'s, which
-  a press on the item opens (`docs/design-language.md`, "Status bar").
+  `host/servers`) says what keeps servers away while it holds: the settings
+  file refused (the servers are those DevHub runs on instead), an extension's
+  server whose name is taken. The page adds the hosts lost or down
+  (`LspInfoView.problems`), and says apart from them what comes by itself
+  (`LspInfoView.waits`): a host starting, one that has not said its servers
+  yet. The status bar has an item for every server configured for the buffer's
+  language (one `言語サーバー N` item for more than two that have no command or page
+  of their own): its name and its state's icon — serving, at work (starting,
+  installing, `$/progress`), off (`untrusted` too), a warning (`none`, `late`,
+  a part's warning), an error (`failed`, a part's error); the language item
+  warns while something keeps servers away, and never for what only has to be
+  waited for: a warning is something the person can act on. The words are the
+  tooltip's and `:lsp info`'s.
 
-- **Settings reach every host at once.** A change of
-  `[editor.language_servers]` (or of the extensions) is sent to every
-  running host (`ExtensionHosts.reconfigure`, `host/servers`): a server
-  whose definition changed is restarted, a new one given the open
-  documents; a refused settings file is said with them.
-- **Imports from `main/`.** The host imports one pure `main/` module,
-  `main/runtime/pathMap.ts` (one fact in one place); `purity.test.ts`
-  allows exactly it and checks that it imports nothing but `node:`. The
-  restart rule is `model/restartBudget.ts`, main's too.
+- **A change of the servers reaches every host at once**: of
+  `[editor.language_servers]`, or an extension's install, change or Allow
+  (`ExtensionHosts.reconfigure`, `host/servers`). A server no longer
+  named, or named with another command, is stopped and forgotten
+  (`LspClient.reconfigure`); a new one is given every open document of its
+  languages; the pages hear `lsp/serversChanged` and open or close their
+  documents. A refused settings file is said with them.
+- **Imports from `main/`.** The host shares main's `PathMap`, its rule of a
+  followed folder and its check of a runnable file: `purity.test.ts` names
+  each such module and checks that it imports nothing but `node:` and what
+  every process shares. The restart rule is `model/restartBudget.ts`, main's
+  too.
 - **Checked against a real server.** pyright 1.1.414 (`pyright-langserver
 --stdio`, offline): diagnostics, hover and a definition mapped back to
   the machine path; `client.test.ts` runs it where the program is on
@@ -1428,28 +1233,17 @@ LspHost`, given as `createEngine({ lsp })`; the page's in
 
 A `ui` part's servers, in the UI host on this Mac:
 
-- **Which.** Main's `uiServersWire` (`main/extensionHosts/servers.ts`):
-  each runnable extension's `parts.ui.servers`, approved for
-  `ui` (Allow's list shows each as `host.exec` with its command), `source`
-  `part`, no root markers, settings or init options. `${extension}` is the
-  extension's directory here, `${node}` this Mac's Node
-  (`ExtensionHostsPorts.uiNode()`, `localRuntime().nodeProgram()`: the
-  app's Electron, `{ ELECTRON_RUN_AS_NODE: "1" }`); a command using
-  `${root}` is `unavailable` with why (the host shows it `failed` for each
-  document of its languages), and a name already taken is one of the
-  host's `problems`. `partServersWire` resolves `${node}` too, with the
-  place's `nodeProgram()`; a Node unavailable there makes the server
-  `unavailable`. `HostedServer.env` carries the program's environment,
-  set on top of the host's for that server only (the host
-  deletes `ELECTRON_RUN_AS_NODE` from its own). The UI host's
-  `host/configuration` is `{ folder: null, servers, mounts: null }`.
-- **Live.** Main sends
-  `host/servers` (main → every running host) after `reconfigure()` (an
-  install, an Allow, a change of the extensions or the settings). `LspClient.reconfigure(servers)`: a server no longer
-  named, or named with another command, is stopped and forgotten
-  (`#retire`); a new one is given every open document of its languages;
-  the pages hear `lsp/serversChanged` and open or close their documents as
-  they do for any host.
+- **Which.** Main's `uiServersWire` (`main/extensionHosts/servers.ts`): each
+  runnable extension's `parts.ui.servers`, approved for `ui` (Allow's list
+  shows each as `host.exec` with its command), resolved as a Workspace part's
+  are. `${extension}` is the extension's directory here, `${node}` this Mac's
+  Node (`ExtensionHostsPorts.uiNode()`, `localRuntime().nodeProgram()`: the
+  app's Electron, `{ ELECTRON_RUN_AS_NODE: "1" }`); a command using `${root}`
+  is `unavailable`, with why. `partServersWire` resolves `${node}` too, with
+  the place's `nodeProgram()`; a Node unavailable there makes the server
+  `unavailable`. `HostedServer.env` carries the program's environment, set on
+  top of the host's for that server only (the host deletes
+  `ELECTRON_RUN_AS_NODE` from its own).
 - **DevHub's servers, not a Workspace's.** The UI host's client is given
   `folderOf` (`LspClientOptions`): its servers are one per name (not per
   root), fed by every Editor page (`attachPage(rpc, workspace)`), the
@@ -1492,12 +1286,12 @@ A `ui` part's servers, in the UI host on this Mac:
 
 The jumps over `LanguageFeatures`:
 
-- `gD` is a text search, with a server or without, as in
-  Neovim, whose LSP definition is `CTRL-]` (`tagfunc`). The declaration
-  is the `declarationJump` action, on no key (Neovim maps
-  `vim.lsp.buf.declaration()` to none). A server's error is the jump's
-  error (`<server>: <words>`); the text is never searched instead. No
-  answer is `<server>: 定義が見つかりません`; several, the first.
+- `gD`, and `localDeclaration` (Vim's `gd`, on no key here), are text
+  searches, with a server or without, as in Neovim, whose LSP definition is
+  `CTRL-]` (`tagfunc`). The declaration is the `declarationJump` action, on no
+  key (Neovim maps `vim.lsp.buf.declaration()` to none). After a server's
+  error the text is never searched instead. No answer is
+  `<server>: 定義が見つかりません`; several, the first.
 - `definitionJump` and `definitionSplit` go to the first definition;
   `typeDefinition` and `implementation`
   with several answers open a read-only result list below the window
@@ -1508,16 +1302,13 @@ The jumps over `LanguageFeatures`:
   of the current buffer only: the other files' lines have none.
 - `ChangeContext.jumpTo(JumpLocation)` is a deferred motion's jump, for
   an action's answer; `core/locations.ts` writes every list of locations.
-- A container file (`on: "toolchain"`) opens as its own marked buffer,
-  as for a deferred motion.
 
 References and symbols:
 
 - `references` (`actions/references.ts`) asks `references` with
   `includeDeclaration: true` and always opens the result list below the
   window, even for one answer (`参照: N 箇所`); no answer is
-  `<server>: 参照が見つかりません`. `showLocationList` (`core/locations.ts`)
-  is the list the jumps share.
+  `<server>: 参照が見つかりません`.
 - `documentSymbols` asks `documentSymbol` and hands the answer to `Pickers.showSymbols`
   (`page/picker/pickers.ts`), a port of the engine's. The picker has a source `symbols` and an item `symbol`
   (`page/picker/symbols.ts` `symbolItems`): the tree in document order, a
@@ -1546,9 +1337,9 @@ Rename, and the two seams code actions share:
   (`Engine.suspendForResult`): no deadline timer and no busy status; keys
   typed meanwhile are held as for any wait. Never a large `deadlineMs`
   (timers over 2^31-1 ms fire at once).
-- **A wait that ignores the text.** `awaitResult(..., { ignoreChanges:
-true })` skips the check that the buffer has not changed meanwhile (for
-  `executeCommand`).
+- **A wait that ignores the text.**
+  `awaitResult(..., { ignoreChanges: true })` skips the check that the buffer
+  has not changed meanwhile.
 - **`Prompts`** (`core/languageFeatures.ts`; `CommandContext.prompts`,
   `LanguagePorts.prompts`, `noPrompts`, `FakePrompts`): `choose({ title,
 question, rows })` and `input({ title, question, default })` as
@@ -1585,20 +1376,21 @@ Formatting (`core/formatting.ts`):
   `at`: the buffer's effective `'shiftwidth'` and `'expandtab'`, as
   Neovim's `make_formatting_params` does (`formatOptions`). The host sends
   them as given: a request without them is an `AnswerError`.
-- `=` (`operators/shift.ts`) and `gq` (`operators/format.ts`) with a
-  `rangeFormatting` provider ask it once per run of whole lines (the lines
-  of the targets, overlapping and adjacent runs one; N cursors are one
-  request per run), wait for every answer (`allPending`, long deadline) and
-  make all the edits through `ctx.edit` in the command's undo step and `.`.
-  Edits that overlap fail the command with `フォーマッタの編集が重なっています`, nothing changed. Cursors: `=` on the first line of each target
-  at its indent, `gq` on the first non-blank of the last line, both mapped
-  through the edits. Without a provider `=` keeps the previous line's
-  indent and `gq` is Vim's formatter.
-- **`gw`** is never the server's: `:help gw` says
+- `=` (`operators/shift.ts`) and `operator:format` (`operators/format.ts`, no
+  default key) with a `rangeFormatting` provider ask it once per run of whole
+  lines (the lines of the targets, overlapping and adjacent runs one; N
+  cursors are one request per run), wait for every answer (`allPending`, long
+  deadline) and make all the edits through `ctx.edit` in the command's undo
+  step and `.`. Edits that overlap fail the command with `フォーマッタの編集が重なっています`,
+  nothing changed. Cursors: `=` on the first line of each target at its
+  indent, `operator:format` on the first non-blank of the last line, both
+  mapped through the edits.
+- **`gq` and `gw`** are both `operator:formatKeep`, Vim's formatter and
+  never the server's: `:help gw` says
   "'formatprg' and 'formatexpr' are not used" (Vim 9.1's `change.txt`,
   checked).
 - `:lsp format` formats the whole buffer with `formatting` (edits as one
-  undo step; no argument; no provider is `noLanguageServer`'s error). It takes no range.
+  undo step; no argument). It takes no range.
 
 Diagnostics:
 
@@ -1609,28 +1401,22 @@ Diagnostics:
   extension item named by its source, sorted by `sortDiagnostics`
   (`model/languageRequests.ts`: start, then the worst). `LanguageFeatures.provides("diagnostics")`
   is a server's, or any diagnostic present.
-- **On screen, as `editor.diagnostics.*` say.** Three settings
-  (`options/diagnosticopt.ts`, `[editor.diagnostics]` or `:set`, global or
-  a buffer's) are `vim.diagnostic.config`'s drawing switches, with
-  Neovim's defaults: `underline` (`true`), `signs` (`true`) and
-  `virtual_text` (`off`; `all`, or `current_line`: Neovim's
-  `virtual_text = { current_line = true }`). Nothing more than Neovim
-  draws is drawn unless asked.
+- **On screen**, as `editor.diagnostics.*` say. Three settings
+  (`options/diagnosticopt.ts`, `[editor.diagnostics]` or `:set`) are `vim.diagnostic.config`'s drawing switches
+  (`underline`, `signs`, `virtual_text`), with Neovim's defaults: nothing more
+  than Neovim draws is drawn unless asked.
   - _Underline_: Monaco markers. `page/markers.ts` `MarkerSync` sets them
     on every loaded model after each state change (`controller.changed`),
     owner `devhub-diagnostics`, only when what is drawn changed; without
     `underline` it sets none. The roles are `editorError`,
     `editorWarning`, `editorInfo.foreground` (blue) and
     `editorHint.foreground` (the comment colour) in
-    `editorRoles`/`monacoTheme`: wavy for an error and a warning, Monaco's
-    three dots under the start for a hint, as VS Code draws them. A
-    diagnostic tagged `Unnecessary` fades its range and one tagged
-    `Deprecated` strikes it through (LSP `tagSupport`, Monaco's marker
-    tags).
+    `editorRoles`/`monacoTheme`, drawn as `docs/design-language.md`
+    ("Editor window") says; `Unnecessary` and `Deprecated` are LSP's
+    `tagSupport` and Monaco's marker tags.
   - _Signs_: a line's worst severity as its icon (`.mac-severity`, a
     codicon in the severity's colour, `docs/design-language.md`), in
-    Monaco's glyph margin. The margin is there only while the window has
-    a sign (Neovim's `signcolumn=auto`).
+    Monaco's glyph margin.
   - _Virtual text_: after the line's end, well clear of the code, the
     worst severity's icon and the first line of the worst one's message
     in its colour on a faint ground of it, then `+N` for the others on
@@ -1651,19 +1437,17 @@ Diagnostics:
   action `diagnosticsList` runs it, and the right-click menu has it and
   `diagnosticFloat`, as Neovim's PopUp menu has both.
 - **Status bar.** The error icon and the count of errors, the warning icon
-  and the count of warnings (nothing without an error or a warning), after
-  the name; its tooltip adds information and hints, and a press runs
-  `:diagnostics`.
+  and the count of warnings (nothing without an error or a warning); its
+  tooltip adds information and hints.
 - **`]d [d`** (count, wrapping) and **`]D [D`** (first and last, count
   ignored) are exclusive jump motions per cursor over the distinct start
   positions (one past a line's last character is on it); landed, what the
   primary's says is open there, in `gd`'s float (`MotionSpec.landed`), as
-  Neovim's `vim.diagnostic.jump` with `float`; no server is `noLanguageServer`'s
-  error, none published 「移動できる診断はこれ以上ありません」.
+  Neovim's `vim.diagnostic.jump` with `float`; none published says 「移動できる診断はこれ以上ありません」.
 - **`gd`** opens the float below the cursor with the diagnostics of the
-  cursor's line (`**エラー** · rustc(E0308)`, then the message; several joined
-  by a rule; a message is plain text, shown as it is), `カーソル位置に診断はありません` when none; again it focuses the
-  float. Positions are as published: a text change moves nothing until the
+  cursor's line (`**エラー** · rustc(E0308)`, then the message; several joined by
+  a rule; a message is plain text, shown as it is), `カーソル位置に診断はありません` when
+  none. Positions are as published: a text change moves nothing until the
   server publishes again.
 
 #### The LSP trace
@@ -1699,15 +1483,15 @@ part.
   line. Anomalies on a message (a response to no request) stay on their
   messages, which are content.
 - **One record per server**, by (name, root), in the host's memory
-  (`extensionHost/lsp/trace.ts`, `TraceRing`): the last
-  `LSP_TRACE_ENTRIES` lines or `TRACE_CHARS` of payload and text, whichever is
-  less, the oldest let go. A string past 4,096 characters, an array past 100
-  items and anything past 20,000 values of one payload are cut, saying so in
-  place (`…[120345 characters in all]`, `…[4900 more
-items]`), with the payload's whole JSON length (`size`). A method named in
-  the view's "省略せず残すメソッド" is kept whole (still redacted). What is
-  nested deeper than 200 levels is cut either way. The
-  record outlives a server's stop (`:lsp stop`), not its host.
+  (`extensionHost/lsp/trace.ts`, `TraceRing`): the last `LSP_TRACE_ENTRIES`
+  lines or `TRACE_CHARS` of payload and text, whichever is less, the oldest
+  let go. A string past `TRACE_STRING`, an array past `TRACE_ITEMS` and
+  anything past `TRACE_NODES` values of one payload are cut, saying so in
+  place (`…[120345 characters in all]`, `…[4900 more items]`), with the
+  payload's whole JSON length (`size`). A method named in the view's
+  "省略せず残すメソッド" is kept whole (still redacted). What is nested deeper than
+  `TRACE_DEPTH` levels is cut either way. The record outlives a server's stop
+  (`:lsp stop`), not its host.
 - **The level.** Messages are recorded while some page wants them: while
   a trace view is open, or with `editor.lsp_trace` (`:set
 editor.lsp_trace true`, or `lsp_trace = true` under `[editor]` in
@@ -1740,14 +1524,14 @@ editor.lsp_trace true`, or `lsp_trace = true` under `[editor]` in
   token) never reaches the record, the page or a copy. A document's text
   is summarised in its line (`main.go v1 go, 412 chars, fnv1a 9f3c21aa`)
   and shown, cut as any string, only when its message is expanded.
-- **To the page.** `lsp/trace/read` answers the host's records; while the
-  page wants the trace, what is added comes every 100 ms
-  (`lsp/trace/entries`), over the host's existing port to the page: for
-  an SSH or container Workspace the host's link, so an open view adds
-  each message's kept payload (cut as above) to that link, and opening the
-  view sends the records whole (up to 8 MiB a server). The page's copy
-  (`page/lspTrace/store.ts`) keeps at most 20,000 lines a server; a host
-  started again is a new copy, the old one kept to be read.
+- **To the page.** `lsp/trace/read` answers the host's records; while the page
+  wants the trace, what is added comes every `TRACE_FLUSH_MS`
+  (`lsp/trace/entries`), over the host's existing port to the page: for an SSH
+  or container Workspace the host's link, so an open view adds each message's
+  kept payload (cut as above) to that link, and opening the view sends the
+  records whole. The page's copy (`page/lspTrace/store.ts`) keeps at most
+  `LSP_TRACE_ENTRIES` lines a server; a host started again is a new copy, the
+  old one kept to be read.
 - **The view: `:lsp trace [name]`** (`page/lspTrace/TraceView.tsx`; the
   session's one `lspTrace` buffer, `session/lspTrace.ts`, in a split below,
   or the window showing it). DevHub's messages are on the right, the
@@ -1768,20 +1552,20 @@ editor.lsp_trace true`, or `lsp_trace = true` under `[editor]` in
 - **Copies** (`page/lspTrace/transcript.ts`): the picked messages, the
   view, or its last N seconds as a transcript; the view as JSON Lines (one
   `LspTraceEntry` a line, with its server, root and host). The clipboard
-  is the only way out: nothing is written to disk. A payload is in a copy
+  is the only way out: nothing of a trace is written to disk. A payload is in a copy
   when it is expanded in the view. The transcript:
 
   ```
   # DevHub LSP trace
   # server: gopls (gopls v0.20.0)
-  # root: /home/me/project
+  # root: /home/user/project
   # host: machine+toolchain
   # client: DevHub 0.1.0; initializationOptions: (none)
   # capabilities: codeAction, completion, definition, hover, …
   # DevHub 0.1.0, Electron 44.12.2
   # → DevHub to the server, ← the server to DevHub, · DevHub, ! stderr or an anomaly (× N: said N times); …
-  +0.000 · devhub: started: /usr/bin/gopls (pid 4242) in /home/me/project
-  +0.004 → initialize #0 file:///home/me/project, DevHub
+  +0.000 · devhub: started: /usr/bin/gopls (pid 4242) in /home/user/project
+  +0.004 → initialize #0 file:///home/user/project, DevHub
   +0.161 ← initialize #0 157ms gopls v0.20.0, 31 capabilities
   +1.204 → textDocument/completion #7 main.go:5:3
   +1.246 ← textDocument/completion #7 42ms 42 items, incomplete
@@ -1792,59 +1576,52 @@ editor.lsp_trace true`, or `lsp_trace = true` under `[editor]` in
   +1.300 ! anomaly: the notification gopls/progressReport, which nothing here hears × 12, last +9.880
   ```
 
-  With several servers each line names its own (`[gopls]`). What the
-  server says in words (`window/logMessage`, `showMessage`,
-  `showMessageRequest`, an error's message) and a system line follow
-  whole, as the host kept them (cut past 4,096 characters), on `   |`
-  lines when the line's one-line summary does not hold them.
+  With several servers each line names its own (`[gopls]`). What the server says
+  in words (`window/logMessage`, `showMessage`, `showMessageRequest`, an error's
+  message) and a system line follow whole, as the host kept them (cut past
+  `TRACE_STRING`), on `   |` lines when the line's one-line summary does not
+  hold them.
 
 ### Features, keys and how each is drawn
 
-| Feature                         | Entry (each declares its keys)                                                                                                                        | Drawn as                                                                                       | Without a provider                                            |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| Diagnostics                     | `nextDiagnostic` `previousDiagnostic` `lastDiagnostic` `firstDiagnostic` (motions, per cursor), `diagnosticFloat`, `diagnosticsList` (`:diagnostics`) | as `editor.diagnostics.*` say (underline, signs, virtual text); a float; a list; status counts | none shown                                                    |
-| Definition, declaration         | `definitionJump`, `definitionSplit`; `declarationJump`                                                                                                | a jump                                                                                         | E (`gD` is a text search, never the server's)                 |
-| Type definition, implementation | `typeDefinition` `implementation`                                                                                                                     | a jump; several answers are a result list                                                      | E                                                             |
-| References                      | `references`                                                                                                                                          | a result list buffer (`addList`)                                                               | E                                                             |
-| Hover                           | `hover`; again, it focuses the float                                                                                                                  | a float                                                                                        | E                                                             |
-| Signature help                  | insert `signatureHelp`, and the server's trigger characters                                                                                           | a float above the cursor                                                                       | nothing                                                       |
-| Rename                          | `rename`                                                                                                                                              | prepareRename, the command input with the name, the edit applier                               | E                                                             |
-| Code actions                    | `codeAction` (normal, visual)                                                                                                                         | the quick pick; an edit to the applier, a command to the server                                | E                                                             |
-| Formatting                      | `=` and `gq` (range formatting), `:lsp format`                                                                                                        | edits, one undo step                                                                           | `=` keeps the previous line's indent; `gq` is Vim's formatter |
-| Completion                      | insert `omniComplete` `completeNext` `completePrevious`; as typed when `editor.completion.auto` is on                                                 | Monaco's suggest widget, driven by commands ([Completion](#completion-monacos-widget))         | E                                                             |
-| Document symbols                | `documentSymbols`                                                                                                                                     | the picker, VS Code's Go to Symbol look                                                        | E                                                             |
-| Semantic tokens                 | —                                                                                                                                                     | a full-document provider on the model, theme rules from `editorRoles`                          | Monarch colours                                               |
+| Feature                         | Entry (each declares its keys)                                                                                                  | Drawn as                                                              | Without a provider                                                         |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Diagnostics                     | `nextDiagnostic` `previousDiagnostic` `lastDiagnostic` `firstDiagnostic`, `diagnosticFloat`, `diagnosticsList` (`:diagnostics`) | in the text (`editor.diagnostics.*`); a float; a list; status counts  | none shown                                                                 |
+| Definition, declaration         | `definitionJump`, `definitionSplit`; `declarationJump`                                                                          | a jump                                                                | E (`gD` is a text search, never the server's)                              |
+| Type definition, implementation | `typeDefinition` `implementation`                                                                                               | a jump; several answers are a result list                             | E                                                                          |
+| References                      | `references`                                                                                                                    | a result list buffer (`addList`)                                      | E                                                                          |
+| Hover                           | `hover`                                                                                                                         | a float                                                               | E                                                                          |
+| Signature help                  | insert `signatureHelp`, and the server's trigger characters                                                                     | a float above the cursor                                              | nothing                                                                    |
+| Rename                          | `rename`                                                                                                                        | prepareRename, the command input with the name, the edit applier      | E                                                                          |
+| Code actions                    | `codeAction` (normal, visual)                                                                                                   | the quick pick; an edit to the applier, a command to the server       | E                                                                          |
+| Formatting                      | `=` and `operator:format` (range formatting), `:lsp format`                                                                     | edits, one undo step                                                  | `=` keeps the previous line's indent; `operator:format` is Vim's formatter |
+| Completion                      | insert `omniComplete` `completeNext` `completePrevious`; as typed when `editor.completion.auto` is on                           | the menu ([Completion](#completion-monacos-widget))                   | E                                                                          |
+| Document symbols                | `documentSymbols`                                                                                                               | the picker, VS Code's Go to Symbol look                               | E                                                                          |
+| Semantic tokens                 | —                                                                                                                               | a full-document provider on the model, theme rules from `editorRoles` | Monarch colours                                                            |
 
 Notes on the table:
 
-- **`gw` is not formatting.** It keeps Vim's formatter.
 - **`=` differs from Neovim.** Neovim's `=` is the filetype's indenter
-  (`'indentexpr'`), never the server. DevHub has no indenters, so a
-  server's range formatter is its stand-in, and without one each line
-  takes the indent before it.
-- **`editor.completion.auto`** is Neovim 0.12's `'autocomplete'`. It is off by default, as
-  Neovim's is: the menu opens on `<C-x><C-o>` `<C-n>` `<C-p>` until it is
-  set.
+  (`'indentexpr'`), never the server. DevHub has no indenters, so a server's
+  range formatter is its stand-in.
+- **`editor.completion.auto`** is Neovim 0.12's `'autocomplete'`, off by default as
+  there: only `<C-x><C-o>` `<C-n>` `<C-p>` open the menu then, no trigger
+  character either.
 - **`editor.completion.preselect`** is off by default, as `'completeopt'`
-  with `noselect` (unlike Neovim's default, `docs/editor.md` "Settings"):
-  the menu opens with nothing selected and nothing typed; `<C-n>` `<C-p>`
+  with `noselect`, which Neovim's default is without: the menu opens with nothing selected and nothing typed; `<C-n>` `<C-p>`
   select (the first press the first item, or the last). On, the first
   item is selected as the menu shows (each time it is refiltered).
-- **The menu's keys** (`:help popupmenu-keys`): `<C-y>` accepts the
-  selected item, `<C-e>` closes the menu, and `<CR>` accepts the selected
-  item (no line break) or, with none selected, is a line break: an item
-  nobody chose is never typed. `<Tab>` is not the menu's by default
-  (`insert:tab`: the ghost text when shown, else a tab). The place
-  `completion` in `[[keybindings]]` is insert mode while the menu shows
-  ([`keybindings.md`](keybindings.md) "Places"), looked up before
-  `insert`, so a key bound there is the menu's and the same key keeps its
-  `insert` binding without the menu. Its commands: `insert:acceptCompletion`
-  (the selected item, or the first when none is: blink.cmp's
-  `select_and_accept`), `insert:cancelCompletion`, and `insert:completeNext`
-  / `insert:completePrevious` (`<C-n>` `<C-p>`). One rule decides `<Tab>`
-  when both the menu and the ghost text show: `completion` is looked up
-  first, so `<Tab>` bound there takes the menu's item; unbound, `<Tab>` is
-  insert mode's and takes the ghost text.
+- **The menu's keys** (`:help popupmenu-keys`): `<C-y>` accepts the selected
+  item (with none it fails, and copies nothing), `<C-e>` closes the menu, and
+  `<CR>` accepts the selected item (no line break) or, with none selected, is
+  a line break: an item nobody chose is never typed. `<Tab>` accepts too: the
+  selected item, or the first (`insert:acceptCompletion`, blink.cmp's
+  `select_and_accept`). They are bound in the place `completion`
+  ([`keybindings.md`](keybindings.md) "Places"), beside
+  `insert:cancelCompletion`, `insert:completeNext` and
+  `insert:completePrevious` (`<C-n>` `<C-p>`). So with both the menu and the
+  ghost text shown `<Tab>` takes the menu's item; with its binding there
+  removed it is insert mode's and takes the ghost text.
 
 ### Completion: Monaco's widget
 
@@ -1864,7 +1641,6 @@ How it is loaded (`monaco/load.ts`, `monaco/options.ts`):
 - **Semantic tokens** need `documentSemanticTokens.js`, imported directly
   for the full-document provider. `features/semanticTokens` loads only the
   viewport range provider, and it is loaded too.
-- **Markers** need no feature.
 - **What starts nothing by itself**:
   - no quick suggestions and no trigger characters (`editor.completion.auto` and
     trigger characters go through the port);
@@ -1872,8 +1648,7 @@ How it is loaded (`monaco/load.ts`, `monaco/options.ts`):
     `acceptSuggestionOnCommitCharacter: false`. The engine types through
     `type` with the keyboard's source, so a commit character would accept;
   - `tabCompletion: "off"` and `snippetSuggestions: "none"`;
-  - no status bar and no preview. The focused row's detail stays, at its
-    right, as VS Code draws it;
+  - no status bar and no preview;
   - `inlineSuggest: { enabled: false, showToolbar: "never" }`. Ghost text
     comes only from an explicit trigger: typing asks for none, and none is
     asked again after an accept;
@@ -1886,72 +1661,53 @@ with fake providers from `page/probeFeatures.ts`):
 
 | Concern                           | Found                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Keys                              | The page's capture listener takes every key first. `<CR>`, `<Tab>` and `<Down>` with the widget open are the engine's (a line break, a tab, a cursor move), and nothing reaches Monaco's textarea. The control: without the listener, `<Down>` moves the widget                                                                                                                                                                                     |
+| Keys                              | The page's capture listener takes every key first. `<CR>`, `<Tab>` and `<Down>` with the widget open are the engine's, never the widget's, and nothing reaches Monaco's textarea. The control: without the listener, `<Down>` moves the widget                                                                                                                                                                                                      |
 | Commands                          | `editor.action.triggerSuggest`, `selectNextSuggestion`, `acceptSelectedSuggestion` and `hideSuggestWidget` open, move, accept and hide it, run inside an engine call (no change counted outside the engine). The input keeps the focus throughout                                                                                                                                                                                                   |
 | Insert-mode authority, `readOnly` | Outside insert mode a trigger opens nothing (the editor is `readOnly`). `<Esc>` closes the widget and the ghost text, and leaves only DevHub's block carets                                                                                                                                                                                                                                                                                         |
 | Windows                           | With `:vs`, the widget opens in the current window's editor                                                                                                                                                                                                                                                                                                                                                                                         |
 | IME                               | With the widget open, a composition leaves it open and unfiltered (after `fo`, composing `o` still lists `fob`), the commit refilters it (`fob` gone), and the engine hears the commit once                                                                                                                                                                                                                                                         |
 | N cursors                         | VS Code's rule. At a cursor whose text before it is the primary's prefix, the item replaces the prefix. Elsewhere the whole item is inserted (`fo`, `ba`, `fo` with `foo` accepted give `foo`, `bafoo`, `foo`)                                                                                                                                                                                                                                      |
 | Undo stops                        | An accepted item alone is one `u`. Inside an insert the stops are Monaco's typing stops (editor.md "Undo"), so an item followed by typing is two `u`, as `x<CR>y` is. `acceptSelectedSuggestion` pushes a stop of its own before the item, so the item is inserted without it (`_insertSuggestion` with `NoBeforeUndoStop \| NoAfterUndoStop`): `o` typed, then an item, is one `u`                                                                 |
-| The mouse                         | A press on a row selects it and gives the engine `<C-y>` (`page/completion.ts`), so a click is the key                                                                                                                                                                                                                                                                                                                                              |
 | The theme                         | `monacoTheme.ts` gives `editorSuggestWidget.*`, `editorWidget.*` and `list.hoverBackground` their colours, light and dark, for the Editor and the command line alike, and `editorError` / `editorWarning.foreground` the roles                                                                                                                                                                                                                      |
 | The look                          | VS Code's own widget: kind icons (codicons, under the page's CSP), the typed part highlighted, the focused row's detail at its right. Monaco sets the editor's monospace on each row's label inline and sizes the widget by it; the labels are not the buffer's text, so one rule in `editor.css` (`.suggest-widget .monaco-list-row > .contents > .main`) puts them in the UI font. The widget, sized for monospace, is wider than its labels need |
-| Ghost text                        | Shown by `editor.action.inlineSuggest.trigger` and accepted by `editor.action.inlineSuggest.commit`. Drawn as VS Code draws it, in the item's own token colours, italic, at 0.7 opacity (`syntaxHighlightingEnabled`). Only while editable: Monaco drops the inline model while the editor is `readOnly`. Two ghost text changes within 50 ms leave a `CancellationError` unhandled (its accessibility signal), which the page drops                |
-| Semantic tokens                   | A full-document provider's token takes the theme's rule for its type (`type` drew `greet` in the `type` rule's colour). The legend's types are matched to the Monarch token rules                                                                                                                                                                                                                                                                   |
-| Markers                           | Drawn in the roles' error and warning colours, in normal mode as in insert mode. `editorInfo` and `editorHint` have roles of their own                                                                                                                                                                                                                                                                                                              |
+| Ghost text                        | Shown by `editor.action.inlineSuggest.trigger` and accepted by `editor.action.inlineSuggest.commit`. Drawn as VS Code draws it, in the item's own token colours, italic, at 0.7 opacity (`syntaxHighlightingEnabled`). Only while editable: Monaco drops the inline model while the editor is `readOnly`.                                                                                                                                           |
 
 Completion over Monaco's widget:
 
-- **The port** (`core/languageFeatures.ts`):
-  `CompletionMenu.open(how?: { auto?, trigger? })` (`auto`: opened by
-  typing, so an empty answer shows nothing; `trigger`: the character typed)
-  and `accept(): AcceptedItem | undefined`, where `AcceptedItem` is
-  `{ text, before, after }`: the item's text and what of the primary's line
-  it replaced before and after the cursor. `LanguageFeatures` answers
-  `triggerCharacters(feature: TriggeredFeature)` (`"completion"` and
-  `"signatureHelp"`).
-- **The core** (`insert/completion.ts`): `<C-x><C-o>` opens the menu,
-  `<C-n>` `<C-p>` open it or move it; without a server, `noLanguageServer`'s
-  error. `<C-y>` `<C-e>` (`insert/keys.ts`)
-  accept and cancel it while `visible()`. `editor.completion.auto` (Neovim's `'ac'`,
-  `options/autocomplete.ts`, global, off as in Neovim): a word character a person typed (a key
-  or an IME commit) opens it with `auto` when it is closed, a server's
-  trigger character always (again while open, with the trigger). Off, only
-  the keys open it, trigger characters included. Leaving insert mode
+- **The port** is `CompletionMenu` (`core/languageFeatures.ts`).
+  `LanguageFeatures` answers `triggerCharacters(feature)` for completion and
+  signature help.
+- **The core** (`insert/completion.ts`): with `editor.completion.auto`, a word character a person typed (a key
+  or an IME commit) opens the menu when it is closed, a server's
+  trigger character always (again while open, with the trigger). Leaving insert mode
   cancels it (a `mode` hook).
 - **The insert log.** `InsertContext.logAs(items)` replaces the running
   command's keys in the insert log (beside `i_CTRL-O`'s splice; not while
-  `.` replays). An accepted item is logged by `acceptedLog`: an item that
-  goes on from the prefix (`fo` → `foo`, nothing after the cursor) as what
-  it adds (`o`), as Vim's redo of a completion is; any other as `<BS>` per
-  character of `before`, `<Del>` per character of `after`, then its text
-  (a line break as `<CR>`). The keys that only open, move or cancel the
-  menu, and a `<C-y>` that accepts nothing, are logged as nothing, so `.`,
-  `".` and `CTRL-A` type the text without a menu. `additionalTextEdits` are
-  not repeated. With N cursors the log is the primary's prefix: Monaco
+  `.` replays). An accepted item is logged by `acceptedLog`
+  (`insert/completion.ts`), which says as what. The keys that only open, move
+  or cancel the menu, and a `<C-y>` that accepts nothing, are logged as nothing, so `.`,
+  `".` and `CTRL-A` type the text without a menu. With N cursors the log is the primary's prefix: Monaco
   applies its own rule at each cursor (the table above), `.` the primary's
   text at each.
 - **Hooks see the ports.** `HookContext` has `features` and `menu` (the
   menu as shown, even while keys are fed), and `inputDone` carries
   `typed`: the character or commit a person typed in insert mode (not fed,
   not a special key), which `editor.completion.auto` reads.
-- **The page** (`page/completion.ts`): `registerCompletion` is the page's
-  one completion provider for every language, asking the model's buffer's
+- **The page** (`page/completion.ts`): `registerCompletion` is the page's one
+  completion provider for every language, asking the model's buffer's
   `LanguageFeatures` (`hosts.ts` merges the servers) with the trigger
   character Monaco passes. Items keep the server's range, or else the word
-  before the cursor (VS Code's default: pyright gives no range).
-  Monaco's cancel is
-  `$/cancelRequest`; a server's error is said as `<server>: <message>`.
-  **Completion does not hold keys** (unlike "Async results"): Monaco owns
-  the request, typing goes on and refilters, and an incomplete list is
-  asked again by Monaco. `windowMenu(editor, onRow)` is each window's port:
-  `visible()` is the controller's model not idle or the widget not hidden
-  (the `visible` class comes 100 ms late); `open` triggers the controller's
-  model directly (the `triggerSuggest` command is refused while the widget
-  shows, and could not pass a trigger character); `move` is
-  `selectNext`/`PrevSuggestion`; `accept` reads the focused item and
-  Monaco's overwrite counts and inserts with `_insertSuggestion(…,
-NoBeforeUndoStop | NoAfterUndoStop)`; `cancel` is
+  before the cursor (VS Code's default: pyright gives no range). Monaco's
+  cancel is `$/cancelRequest`; a server's error is said. **Completion does not
+  hold keys** (unlike "Async results"): Monaco owns the request, typing goes
+  on and refilters, and an incomplete list is asked again by Monaco.
+  `windowMenu(editor, onRow)` is each window's port: `visible()` is the
+  controller's model not idle or the widget not hidden (the `visible` class
+  comes 100 ms late); `open` triggers the controller's model directly (the
+  `triggerSuggest` command is refused while the widget shows, and could not
+  pass a trigger character); `move` is `selectNext`/`PrevSuggestion`; `accept`
+  reads the focused item and Monaco's overwrite counts and inserts with
+  `_insertSuggestion` (the table's "Undo stops"); `cancel` is
   `cancelSuggestWidget`. The internals are `monaco/load.ts`'s
   `suggestInternals(editor)`, which the probe uses too.
 - **Resolving the item** (`completionItem/resolve`). DevHub advertises
@@ -1976,32 +1732,19 @@ NoBeforeUndoStop | NoAfterUndoStop)`; `cancel` is
   the engine) is never taken: `suggestInternals.insert` empties the
   item's edits first. `.` repeats the text, not the edits.
 - **Documentation beside the menu: `editor.completion.documentation`**
-  (Neovim's `'completeopt'` `popup`, `options/autocomplete.ts`, on by default as
-  in Neovim's `menu,popup`): the selected item's details pane is shown
-  beside the menu; `:set editor.completion.documentation false` hides it.
-- **Snippets are plain text.** DevHub keeps `snippetSupport: false`, and
-  an item that is a snippet anyway (`insertTextFormat` 2; or an inline
-  completion's `StringValue` snippet) is converted to the text it would
-  leave if every tabstop were left empty (`convert.ts` `snippetText`:
-  placeholders keep their text, a choice its first option, a variable its
-  default or its name, `$0` and tabstops nothing, escapes undone). Real
-  snippets are not sound in this engine: their placeholders would be
-  selections outside visual mode (the engine has none, and no select
-  mode), and jumping between tabstops is not something the insert log
-  can repeat with `.`.
-- **The mouse.** A capture listener on the editor's DOM keeps every press
-  on a row from the widget: on `mousedown` the row is focused and the page
-  gives the engine `<C-y>`, so a click is the key (logged, `.`-repeated,
-  one undo step, no change outside the engine). Pointer events are only
-  stopped, since cancelling `pointerdown` would cancel the `mousedown`.
-- **The wire.** `lsp/provides` gives each server's `triggers?:
-LspTriggers` (by feature: `completion`), from its capabilities'
-  `completionProvider.triggerCharacters` and a registration's
-  `registerOptions.triggerCharacters` (kept per registration id,
-  `features.ts` `triggersOf`, `triggersOfRegistration`). `PageHosts`
-  `triggerCharacters(doc, feature)` joins those of the servers that
-  provide the feature. The fake server provides `.` and answers completion;
-  pyright's test asks for completion after `gr`.
+  (`options/autocomplete.ts`): whether the selected item's details pane is
+  shown beside the menu.
+- **Snippets are plain text.** DevHub keeps `snippetSupport: false`, and an item
+  that is a snippet anyway (`insertTextFormat` 2; or an inline completion's
+  `StringValue` snippet) is converted to the text it would leave if every
+  tabstop were left empty (`convert.ts` `snippetText`). Real snippets are not
+  sound in this engine: their placeholders would be selections outside visual
+  mode (the engine has none, and no select mode), and jumping between tabstops
+  is not something the insert log can repeat with `.`.
+- **The mouse.** A capture listener on the editor's DOM keeps every press on a
+  row from the widget: on `mousedown` the row is focused and the page gives the
+  engine `<C-y>`, so a click is the key (logged, `.`-repeated, one undo step, no
+  change outside the engine).
 
 ### Ghost text: Monaco's inline completions
 
@@ -2011,42 +1754,33 @@ The items of the servers that provide `inlineCompletion` (Copilot's,
 
 - **The port** (`core/languageFeatures.ts`):
   `InlineSuggestions.accept(part)` answers the `AcceptedItem` it typed (as
-  `CompletionMenu.accept` does), or `undefined`. `inlineCompletion` is a
-  request feature (`Requests.inlineCompletion`, at `{ pos, invoked,
-tabSize, insertSpaces }`, answering `InlineCompletions { items:
-InlineItem[] }`: `insertText`, `range?`, `command?`, `filterText?`,
-  `source` (the item as the server sent it) and `server`, set by the
-  page's hosts). `HookContext` has `inline` (as shown, even while keys
-  are fed).
-- **The core** (`insert/inline.ts`): a character or IME commit a person
-  typed in insert mode, with one cursor and a server providing
-  `inlineCompletion`, calls `request()`; a macro, `:normal` and `.` ask
-  nothing. `<Tab>` (`insert/basic.ts`) accepts all of it, `<D-Right>` (the
-  Mac's) a word; `<M-]>` and `<M-[>` (and the Mac's `<D-]>` `<D-[>`) cycle (asking when none is
-  shown; without a server, `noLanguageServer`'s error); `<C-]>` dismisses.
-  Accepting a line is on the port,
-  on no key. A move (an input that moved the primary cursor without
-  typing), a second cursor and leaving insert mode dismiss it (a buffer
-  state `inline.at` remembers where it was asked). Accepted text is
-  logged by `acceptedLog`, so `.` types it again without asking;
-  the keys that only cycle or dismiss, and a `<D-Right>` with nothing
-  shown, are logged as nothing. With keys fed or `.` replaying the port
-  reads as hidden, so a replayed `<Tab>` is a tab; the replay's `<Esc>`
-  still dismisses what the page shows.
-- **The page** (`page/inline.ts`): `registerInline` is the page's one
-  inline completions provider for every language, asking the model's
-  buffer's `LanguageFeatures` (`hosts.ts` merges every server's items,
+  `CompletionMenu.accept` does), or `undefined`.
+- **The core** (`insert/inline.ts`): a character or IME commit a person typed
+  in insert mode, with one cursor and a server providing `inlineCompletion`,
+  calls `request()`; a macro, `:normal` and `.` ask nothing. `<Tab>`
+  (`insert/basic.ts`) accepts all of it, `<D-Right>` (the Mac's) a word;
+  `<M-]>` and `<M-[>` (and the Mac's `<D-]>` `<D-[>`, since Option does not
+  arrive as Meta there) cycle (asking when none is shown); `<C-]>` dismisses.
+  Accepting a line is on the port, on no key. A move (an input that moved the
+  primary cursor without typing), a second cursor and leaving insert mode
+  dismiss it (a buffer state `inline.at` remembers where it was asked).
+  Accepted text is logged by `acceptedLog`; the keys that only cycle or
+  dismiss, and a `<D-Right>` with nothing shown, are logged as nothing. A
+  replay's `<Esc>` dismisses what the page shows, though the port reads as
+  hidden to it.
+- **The page** (`page/inline.ts`): `registerInline` is the page's one inline
+  completions provider for every language, asking the model's buffer's
+  `LanguageFeatures` (`hosts.ts` merges every server's items,
   `MERGE.inlineCompletion = "inline"`) with how it was asked (Monaco's
   explicit trigger or a cycle: `invoked`) and the model's indent options.
-  `debounceDelayMs` is `INLINE_DEBOUNCE_MS`; a cancel and a server's error
-  are completion's (above), so a new request supersedes the last. `inlineSuggest.enabled` stays off:
-  Monaco asks nothing and takes no key itself. `windowInline` drives its
-  controller's model (`inlineInternals`: `trigger`, `accept`,
+  `debounceDelayMs` is `INLINE_DEBOUNCE_MS`; a cancel and a server's error are
+  completion's (above), so a new request supersedes the last. `windowInline`
+  drives its controller's model (`inlineInternals`: `trigger`, `accept`,
   `acceptNextWord`, `acceptNextLine`, `next`, `previous`, `stop`), whose
   accepts edit at once, inside the key's engine call; the text it typed is
-  read from the model's change at the cursor (an item's other edits are
-  not typed again by `.`). A whole accept runs the item's `command` in its
-  server (`executeCommand`).
+  read from the model's change at the cursor (an item's other edits are not
+  typed again by `.`). A whole accept runs the item's `command` in its server
+  (`executeCommand`).
 - **The provider's events** (`handleItemDidShow`,
   `handlePartialAccept`) go back to the server that gave the item:
   `PageHosts.inlineEvent(doc, server, event)` sends `lsp/inline` (`{ doc,
@@ -2060,11 +1794,9 @@ acceptedLength? }` (Monaco's accepted length, from the start of the
   extension's part sends Copilot's `textDocument/didShowCompletion` and
   `didPartiallyAcceptCompletion` from them (it lists both methods in its
   `notifications` hooks).
-- **The LSP client** (`extensionHost/lsp/convert.ts`): the capability
-  `textDocument.inlineCompletion`; the request carries
-  `textDocument.version`, `context.triggerKind`
-  (1 invoked, 2 automatic) and `formattingOptions`; the answer, a list or
-  an array, is refused when an item's text is a snippet.
+- **The LSP client** (`extensionHost/lsp/convert.ts`): the request carries
+  what Copilot's server reads beside LSP's own, `textDocument.version`
+  and `formattingOptions`.
 - **Monaco's unhandled cancellations** (checked in the Electron test):
   the inline completions controller's accessibility signal
   (`playAccessibilitySignalAndReadSuggestion`) waits `timeout(50, token)`
@@ -2082,35 +1814,22 @@ acceptedLength? }` (Monaco's accepted length, from the start of the
 `page/workspaceEdit.ts` applies a rename, a code action or
 `workspace/applyEdit`:
 
-- **A loaded buffer** gets one batch, one undo step. It goes through
-  `ChangeContext` when a command made the edit, else through the reload
-  path. Marks and cursors map through it.
-- **A file not loaded** is opened as a hidden buffer and edited the same
-  way. It is left modified and is not written, as VS Code leaves it.
+- **What it takes.** The steps of a `WorkspaceEdit`
+  (`model/languageRequests.ts`) in order, each a file's text edits or a
+  file operation (create, rename, delete).
 - **Text it was not made for** refuses the whole edit, with a message. An
   edit names the version it was made for. Where the server names none (a
   `changes` map, a `null`), the host names the one that server had when it
   was asked, or, for its own `workspace/applyEdit`, the one last sent to it.
   A file that server was never given has none: the edit was made from the
-  file on the disk, and a buffer with unsaved changes refuses it.
-- **File operations** (create, rename, delete) go through
-  `EditorFiles` `create`, `rename` and `remove`.
-
-- **Its shape.** `WorkspaceEdit` (`model/languageRequests.ts`) is
-  `WorkspaceEditStep[]`, in order: `FileTextEdit` (`{ file, version?,
-edits }`) or `FileOperation` (`create` `{ file, overwrite?,
-ignoreIfExists? }`, `rename` `{ from, to, overwrite?, ignoreIfExists? }`,
-  `delete` `{ file, recursive?, ignoreIfNotExists? }`); `isFileOperation`
-  tells them apart. The host converts LSP's `CreateFile`/`RenameFile`/
-  `DeleteFile` (`convert.ts` `workspaceEditOf`) and advertises
-  `resourceOperations` and `failureHandling: "textOnlyTransactional"`.
-- **`page/workspaceEdit.ts`** (`EditApplier` over the controller's
-  `EditTarget`). Text edits only: every file not loaded is loaded first
-  (a hidden buffer: listed, loaded, no window, left modified and not
-  written), then, with nothing awaited, every step is checked (its version
-  against `PageHosts.version`; a version for a buffer the hosts were never
-  sent refuses too, and with none a buffer with unsaved changes; ranges; overlapping edits; a buffer read-only, a list,
-  refused) and only then applied: all or nothing. With file operations the
+  file on the disk, and a buffer with unsaved changes refuses it. A version
+  for a buffer the hosts were never sent refuses too.
+- **Text edits only: all or nothing.** Every file not loaded is loaded first
+  as a hidden buffer (listed, no window, left modified and not
+  written, as VS Code leaves it), then, with nothing awaited, every step is
+  checked (its version, its ranges, overlapping edits, a buffer read-only
+  or a list) and only then applied.
+- **With file operations** the
   steps run in order, each checked at its turn, stopping at the first
   failure (LSP's `abort`); a later step on a buffer is for the text the
   steps before it left there. The message says how many steps were carried
@@ -2153,23 +1872,24 @@ ignoreIfExists? }`, `rename` `{ from, to, overwrite?, ignoreIfExists? }`,
 ### Floats
 
 `page/Float.tsx` draws one float in VS Code's hover look: the UI font,
-Markdown through the conversation view's renderer, and code coloured with
-`monaco.editor.colorize`. It is anchored at a position of a window. Its
-keys:
+Markdown through the conversation view's renderer, and code coloured by
+Monaco. Its keys:
 
 - `K` again focuses it, and `gd` again a diagnostic's: a float takes the
   keys of the command it is of, never of another (`about`), and what a key
   could not do and signature help take none. A press in it focuses any;
 - `j k <C-d> <C-u> <C-f> <C-b> gg G` scroll it, and `y` copies;
-- `<Esc>` or `q` closes it, and so does any edit or cursor move; `<Esc>`
+- `<Esc>` or `q` closes it; `<Esc>`
   closes one that is not focused too;
 - any other key is the text's: the float closes and the key is typed there.
 
-While it is open it is drawn where its text is, frame by frame
+It closes by itself when the buffer's version, the primary cursor, the
+current window or the window's scroll changes (`check` after each command,
+a scroll listener), so a second `K` that changes nothing keeps it. The
+scroll that was still bringing its place into view as it opened takes it
+along instead. While it is open it is drawn where its text is, frame by frame
 (`PageFloat.follow`): a pane zoomed, resized or moved takes it along, and
-text that leaves the window closes it. A scroll of the window closes it.
-
-Monaco's hover feature is never loaded.
+text that leaves the window closes it.
 
 The seam for a hover, a diagnostic and signature help is the page's `PageFloat`
 (`page/pageFloat.ts`), not in the core:
@@ -2177,108 +1897,88 @@ The seam for a hover, a diagnostic and signature help is the page's `PageFloat`
 - `open({ at: Pos, parts, prefer? })` opens the one float at a
   position of the current window, unfocused (the editor keeps the keys),
   replacing an open one. Opened by a command (`]d`) it is there once the
-  command is done, where the cursor ended, and it goes along with the scroll
-  that brings that place into view. `parts` is `floatParts(markdown)` (`page/floatParts.ts`:
+  command is done, where the cursor ended. `parts` is `floatParts(markdown)` (`page/floatParts.ts`:
   a fenced block is a `code` part with its language, the rest `markdown`),
   or parts built directly (a signature's label as `code`). `prefer` is
   `"above"` (default; a hover, signature help) or `"below"`; it flips when
   that side has no room, and is shortened to the larger side when neither
   fits (VS Code's limits: 500 wide, 250 tall, then it scrolls).
-- `focus(about): boolean` is what `K` again calls (false when none of
-  `about` is open); `close()` closes it. A float closes by itself when the
-  buffer's version, the primary cursor, the current window or the window's
-  scroll changes (`check` after each command, a scroll listener), so a
-  second `K` that changes nothing keeps it. Core actions reach these
-  through the page, as the others in this document do.
-- **The core's port.** `Floats` (`core/languageFeatures.ts`:
-  `open`, `focus`, `close`) is
+- `focus(about): boolean` is false when none of
+  `about` is open; `close()` closes it.
+- **The core's port** is `Floats` (`core/languageFeatures.ts`),
   `CommandContext.floats`, given by `createEngine`'s `language.floats`
-  (`noFloats` by default; `FakeFloats` in tests). The page's is
-  `PageFloat`'s `open` (with `floatParts(markdown)`), `focus`,
-  `close`. Diagnostics and signature help use it too: signature help builds its markdown
-  with a fenced block for the label.
-- **`K` (`actions/hover.ts`).** `floats.focus("hover", "diagnostic")` first (a
-  second `K`, or
-  `K` over a diagnostic's float, takes the keys). Else the diagnostics the
-  cursor stands on open at once, and the server's hover comes under them;
-  nothing below is said then. Else with no server for
-  hover: `rust の言語サーバーはどれもホバーを提供していません`. Else a hover
-  request at the primary cursor, waited for (`DEADLINE_MS.short`); `null` or
-  an empty answer says `情報はありません` at the cursor; the float opens
-  at the cursor, unfocused, with the server's Markdown. An error is the
-  server's own words.
-- Keys while focused are `floatKey` (`page/floatParts.ts`), a pure reducer that
-  answers an action (`scroll` by line, half or page, or to an end; `copy`;
-  `close`), applied to the float's pixel scroll. The element carries
-  `FLOAT_INPUT`, which the page's listeners let through, so the
-  float has the keys and the engine hears none of them. `focus()` does not
-  take the keys from a focused float; a click into it focuses it.
+  (`noFloats` by default; `FakeFloats` in tests).
+- **`K` (`actions/hover.ts`).** `floats.focus("hover", "diagnostic")` first.
+  Else the diagnostics the cursor stands on open at once, and the server's
+  hover comes under them; nothing below is said then. Else a hover request at
+  the primary cursor, waited for (`DEADLINE_MS.short`); `null` or an empty
+  answer says `情報はありません` at the cursor; the float opens at the cursor with the
+  server's Markdown.
+- Keys while focused are `floatKey` (`page/floatParts.ts`), a pure reducer
+  that answers an action (`scroll` by line, half or page, or to an end;
+  `copy`; `close`), applied to the float's pixel scroll. The element carries
+  `FLOAT_INPUT`, which the page's listeners let through, so the float has the
+  keys and the engine hears none of them. `focus()` does not take the keys
+  from a focused float.
 - `y` copies the float's Markdown (`floatText`, code parts fenced again)
   to the system clipboard as `"+y` does (`floatPorts`).
 - Prose is the conversation view's `Markdown`, which needs a
   `ConversationActions`: a float gives it copy and failure reporting; a
   link or an image of a file **rejects with an error** (a float opens
   nothing), a context menu
-  is dismissed, paths name no file. Code parts are coloured with
-  `monaco.editor.colorize` (language by `resolveLanguage`; unknown ones
-  are plain text); a fenced block _inside_ a Markdown part is not
+  is dismissed, paths name no file. A code part's language is by `resolveLanguage` (an unknown one
+  is plain text); a fenced block _inside_ a Markdown part is not
   produced, as `floatParts` splits them out.
-- The renderer's stylesheet inlines KaTeX's fonts, so the Editor page's CSP
-  has `data:` in `font-src`.
-- Floats use only `monaco.editor.colorize`, which needs the
-  languages' tokenizers loaded, and `getScrolledVisiblePosition`; `hover`
-  and `parameterHints` stay unloaded.
+- Monaco's `hover` and `parameterHints` are never loaded: a float needs
+  `monaco.editor.colorize`, with the
+  languages' tokenizers loaded, and `getScrolledVisiblePosition` alone.
 
 ### Signature help
 
 `insert/signature.ts` and `page/signature.ts`, drawn as a float
 ([Floats](#floats)):
 
-- **The port.** `SignaturePopup` (`core/languageFeatures.ts`:
-  `visible()`, `open({ auto?, trigger? })`, `close()`) is
-  `InsertContext.signature` (never shown while keys are fed, as `menu`) and
-  `HookContext.signature` (as shown); `LanguagePorts.signature`, `noSignaturePopup`,
-  `FakeSignature`. A server's `retriggerCharacters` are joined into the one
-  list with its `triggerCharacters` (`convert.ts`).
-  `Floats.open` and `FloatRequest` have `follows`: the float stays while
+- **The port** is `SignaturePopup` (`core/languageFeatures.ts`). A server's
+  `retriggerCharacters` are joined into the one list with its
+  `triggerCharacters` (`convert.ts`). Its float has `follows`: it stays while
   the text and cursor change (the window changing or scrolling still closes
   it).
-- **The keys.** `<M-i>` (and `<C-s>` on the Mac) asks (nothing at all without a provider, as the table
-  says; logged as nothing, so `.` does not repeat it). The `inputDone`
-  hook asks with `auto` when the typed character is a trigger character, and
-  again, without the trigger, for any typed character while it shows (the
-  active parameter follows the commas; a server answering `null` after `)`
-  closes it). Leaving insert mode closes it (a `mode` hook).
-- **The page.** `windowSignature` asks `LanguageFeatures.request("signatureHelp")`
-  at the primary cursor, never holding keys; an answer for an older ask or
-  after `close` is dropped; an asked (not `auto`) `null` says
-  `シグネチャヘルプはありません`; a server's error is `<server>: <message>`. The float
-  (`prefer: "above"`, `follows`) is `signatureMarkdown`: `n/m` when the server
-  has several signatures, the label as a fenced block in the buffer's
-  language, the active parameter in bold with its documentation, then the
-  signature's documentation. The label is not coloured per parameter (a code
-  part has no inline marks): the bold line names it.
+- **The keys.** `<M-i>` (and `<C-s>` on the Mac) asks (logged as nothing, so
+  `.` does not repeat it). The `inputDone` hook asks with `auto` when the
+  typed character is a trigger character, and again, without the trigger, for
+  any typed character while it shows (the active parameter follows the commas;
+  a server answering `null` after `)` closes it). Leaving insert mode closes
+  it (a `mode` hook).
+- **The page.** `windowSignature` asks
+  `LanguageFeatures.request("signatureHelp")` at the primary cursor, never
+  holding keys; an answer for an older ask or after `close` is dropped; an
+  asked (not `auto`) `null` says `シグネチャヘルプはありません`, a server's error is said.
+  The float (`prefer: "above"`, `follows`) is `signatureMarkdown`: `n/m` when
+  the server has several signatures, the label as a fenced block in the
+  buffer's language, the active parameter in bold with its documentation, then
+  the signature's documentation. The label is not coloured per parameter (a
+  code part has no inline marks): the bold line names it.
 
 ### Semantic tokens
 
 `page/semanticTokens.ts`, over what the servers answer:
 
-- **One legend.** Monaco's provider has one legend for every language, so
-  the legend is DevHub's: LSP's standard types and modifiers
-  (`SEMANTIC_TOKEN_TYPES`, `SEMANTIC_TOKEN_MODIFIERS` in `ipc/extensionHost.ts`;
-  `readonly` and `defaultLibrary` first among the modifiers, because Monaco
-  joins a token's modifiers to its type in bit order and the theme's rules
-  match as a dotted prefix). The host asks each server in its own legend
-  (the client's `textDocument.semanticTokens` capabilities say ours; `full`
-  with `delta`, and `range`; `relative`, no overlap, no multiline) and
-  **re-encodes** the answer (`semanticTokensOf`, `semanticProviderOf`: the
-  server's legend and what it offers, from `initialize` or a registration):
-  a type DevHub's legend lacks drops the token (the next one's deltas absorb
-  it), a modifier it lacks is left off. The whole document and the range
-  are features of their own (`semanticTokens`, `semanticTokensRange`), each
-  provided as the server offers it (`featuresOf`). A server's
-  `workspace/semanticTokens/refresh` is answered and ignored: Monaco
-  asks again after each edit.
+- **One legend.** Monaco's provider has one legend for every language, so the
+  legend is DevHub's: LSP's standard types and modifiers
+  (`SEMANTIC_TOKEN_TYPES`, `SEMANTIC_TOKEN_MODIFIERS` in
+  `model/semanticTokenNames.ts`; `readonly` and `defaultLibrary` first among
+  the modifiers, because Monaco joins a token's modifiers to its type in bit
+  order and the theme's rules match as a dotted prefix). The host asks each
+  server in its own legend (the client's `textDocument.semanticTokens`
+  capabilities say ours; `full` with `delta`, and `range`; `relative`, no
+  overlap, no multiline) and **re-encodes** the answer (`semanticTokensOf`,
+  `semanticProviderOf`: the server's legend and what it offers, from
+  `initialize` or a registration): a type DevHub's legend lacks drops the
+  token (the next one's deltas absorb it), a modifier it lacks is left off.
+  The whole document and the range are features of their own
+  (`semanticTokens`, `semanticTokensRange`), each provided as the server
+  offers it (`featuresOf`). A server's refresh request needs nothing done:
+  Monaco asks again after each edit.
 - **The request** is `semanticTokens` in `Requests`
   (`textDocument/semanticTokens/full`, `at` the `previousResultId` the page
   holds, answer `{ resultId, data }` or `{ resultId, edits }`), and
@@ -2323,10 +2023,10 @@ The seam for a hover, a diagnostic and signature help is the page's `PageFloat`
 
 The wire is Microsoft's; everything above it is DevHub's.
 
-- **The packages.** `vscode-jsonrpc` 10.0.2 and
-  `vscode-languageserver-protocol` 3.18.7, pinned exactly in
-  `apps/desktop/package.json` (with `vscode-languageserver-types` 3.18.6,
-  the protocol's own dependency, one copy of each in the lockfile). The
+- **The packages.** `vscode-jsonrpc` and `vscode-languageserver-protocol`,
+  pinned exactly in `apps/desktop/package.json` (with
+  `vscode-languageserver-types`, the protocol's own dependency, one copy of
+  each in the lockfile). The
   host imports them only by their `/node` entries; `purity.test.ts` allows
   these two and no other package, never in the modules shared with the
   page, and checks that
@@ -2335,33 +2035,28 @@ The wire is Microsoft's; everything above it is DevHub's.
   types 66 kB): the packages are CommonJS and esbuild cannot drop what is
   not used.
 - **`connection.ts`** is a thin `LspConnection` over
-  `createMessageConnection(StreamMessageReader(stdout),
-StreamMessageWriter(stdin))`. Where DevHub needs what the library does
-  not do: a server's death fails every call waiting with
-  DevHub's `LSP_GONE` (-32099) and "… before it answered `method`" (the
-  library's own close leaves calls hanging and its dispose has other
-  words); a call after the end is refused and a notification dropped, not
-  thrown; a request nothing answers is said and refused (MethodNotFound,
-  "DevHub does not answer …"); a notification nothing hears is said unless
-  it is `$/`; `$/progress` the library keeps for itself comes back through
-  `onUnhandledProgress`; one star handler each way, so a handler is given
-  the params as sent (the library hands a handler of a request with no
-  params its cancellation token instead); a failed write and the
-  library's logger go to the server's log as `[anomaly]`; stdout that is
-  not LSP (the reader's error) kills the server, and so does a message said to
-  be larger than 256 MiB (`MESSAGE_BYTES`), before it has come. Params are
-  sent as given (`ParameterStructures.byName` for an object, by position
-  for a list, none for `null`): the library's `auto` would send `null` as
-  `[null]`. A notification resolves once it is written: `exit` is awaited
-  before stdin is ended, since the library writes a turn later.
+  `createMessageConnection(StreamMessageReader(stdout), StreamMessageWriter(stdin))`.
+  Where DevHub needs what the library does not do: a server's death fails every
+  call waiting with DevHub's `LSP_GONE` (-32099) and "… before it answered
+  `method`" (the library's own close leaves calls hanging and its dispose has
+  other words); a call after the end is refused and a notification dropped, not
+  thrown; a request nothing answers is said and refused (MethodNotFound, "DevHub
+  does not answer …"); a notification nothing hears is said unless it is `$/`;
+  `$/progress` the library keeps for itself comes back through
+  `onUnhandledProgress`; one star handler each way (`connection.ts`); a failed
+  write and the library's logger go to the server's log as `[anomaly]`; stdout
+  that is not LSP (the reader's error) kills the server, and so does a message
+  said to be larger than `MESSAGE_BYTES`, before it has come. Params are sent as
+  given (`ParameterStructures.byName` for an object, by position for a list,
+  none for `null`): the library's `auto` would send `null` as `[null]`. A
+  notification resolves once it is written: `exit` is awaited before stdin is
+  ended, since the library writes a turn later.
 - **Cancellation** is the library's: `lsp/request` makes a
   `CancellationTokenSource` per page token, `lsp/cancel` cancels it, and
   the library sends `$/cancelRequest` with the request's id (also for a
-  cancel that came before the request was written).
-- **Back-pressure** (`WriteGate`) is a second `data` listener on the
-  server's stdout, after the reader's: the chunk is read, then stdout is
-  paused while the host's own way out is congested and resumed on its
-  drain.
+  cancel that came before the request was written). The server's
+  `RequestCancelled` (`-32800`) is the answer, and a server's errors keep
+  their codes on the page's port.
 - **The protocol's names and types.** `server.ts` names every method it
   sends and answers by the protocol's `…Request.method` and
   `…Notification.method`, `initialize`'s params are `InitializeParams` and
@@ -2375,8 +2070,7 @@ StreamMessageWriter(stdin))`. Where DevHub needs what the library does
 `ctx.languages` (`languages`) reaches the servers **the calling part's own
 manifest entry declares** (`parts.<role>.servers`, by `id`), in its own
 Workspace, on the host that runs both the part and the server. A `ui`
-part's servers are the UI host's own, DevHub's rather than a Workspace's
-(the broker reaches them over an in-process port, the same wire);
+part's servers are the UI host's own;
 another part's, another extension's and the settings' servers are refused.
 
 - **`sendRequest`, `sendNotification`**: a message to the server as given,
@@ -2390,14 +2084,13 @@ another part's, another extension's and the settings' servers are refused.
   **`onNotification`** hears a notification, beside DevHub where DevHub
   hears it too (`textDocument/publishDiagnostics`).
 - **`ignoreNotifications(server, { method: why })`** declares the server's
-  notifications the part deliberately does not hear, each with its
-  reason, rather than an empty handler: DevHub takes them as heard, so
-  they are no anomaly in the trace, and `:lsp info` lists them with their
-  reasons (its `Ignored` column, there when a part says some). The whole
-  set, each call replacing the last; the broker holds it for the part, as `setStatus`, and drops it
-  when the part ends. A notification neither heard nor declared is an
-  anomaly. Copilot's server says each status change three times
-  (`didChangeStatus`, `statusNotification`, `didChangeStatus/v2`): its
+  notifications the part deliberately does not hear, each with its reason,
+  rather than an empty handler: DevHub takes them as heard, so they are no
+  anomaly in the trace, and `:lsp info` lists them with their reasons (its
+  `Ignored` column, there when a part says some). The whole set, each call
+  replacing the last; the broker holds it for the part, as `setStatus`, and
+  drops it when the part ends. Copilot's server says each status change three
+  times (`didChangeStatus`, `statusNotification`, `didChangeStatus/v2`): its
   part hears the first and declares the other two.
 - **`middleware(server, methods, { send, receive })`** sees DevHub's own
   traffic with the server for the named methods only, so the rest never
@@ -2420,22 +2113,5 @@ another part's, another extension's and the settings' servers are refused.
   and hooked, and sends the host the whole set for a server each time it
   changes (`lsp/part/hooks`), so a part that ends takes its hooks with it.
   The call log names the server and the method, never params.
-- `API_MEMBERS`: `languages.sendRequest` (call),
-  `sendNotification` and `ignoreNotifications` (notify), `onRequest` and
-  `middleware` (register), `onNotification` (subscribe), all `languages`; `BROKER_MESSAGES`:
-  `languages.notification`, `languages.serverRequest`, `languages.send`,
-  `languages.receive`.
-  The wire (`ipc/extensionBroker.ts`): the
-  broker → the host `lsp/part/request`, `lsp/part/notify`,
-  `lsp/part/hooks` (`LspPartHooks`, with `status` and `ignored`); the host → the broker
-  `lsp/part/notification`, `lsp/part/asked`, `lsp/part/hook`, each an
-  `LspPartMessage` (`extension`, `server`, `method`, `params`). The
-  broker's side is `broker/languages.ts` (`BrokerLanguages`; a host is
-  believed about a server only when it runs the part that declares it);
-  the host's is `LspClient.attachBroker` on its port to the UI host and
-  `LanguageServer`'s `PartLink` (`partRequest`, `partNotify`, the two
-  queues). A subscription the broker refuses is not held by it
-  (`#extCall`). Tested by `client.test.ts` (the fake server's `fake/echo`,
-  `fake/ping` → `fake/pong` and `fake/ask`, hooks on `didOpen`,
-  diagnostics and hover), `broker.test.ts` and `parts.real.test.ts` (the
-  sample's `toolchain` part and its fake server, for real).
+- A host is believed about a server only when it runs the part that
+  declares it. A subscription the broker refuses is not held by it.

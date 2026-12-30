@@ -1,5 +1,3 @@
-/** The socket each ssh host's requests come to (`hostRoads.ts`), and what one may say of itself (`originOnRoad.ts`). */
-
 import {
 	machineId,
 	machineOfHost,
@@ -10,20 +8,17 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AppModel } from "../../model/appModel.js";
 import { fakeOf } from "../../model/fake.testKit.js";
-import {
-	socketAnswers,
-	makeSocketDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
+import { socketAnswers } from "../../model/scratch.testKit.js";
 import type { ControlHandlers } from "./controlServer.js";
 import { DevhubStart } from "./devhubStart.js";
 import { HostRoads } from "./hostRoads.js";
 import { checkOrigin } from "./originOnRoad.js";
+import { makeSocketDir } from "../../model/temp.testKit.js";
 
 let scratch: string;
 let roads: HostRoads;
 beforeEach(() => {
-	scratch = makeSocketDir("roads");
+	scratch = makeSocketDir();
 	roads = new HostRoads({
 		userDataPath: scratch,
 		home: scratch,
@@ -32,7 +27,6 @@ beforeEach(() => {
 });
 afterEach(async () => {
 	await roads.close();
-	removeScratchDir(scratch);
 });
 
 describe("a host's road", () => {
@@ -64,14 +58,14 @@ describe("the pane a request names", () => {
 	const model = fakeOf<AppModel>("AppModel", {
 		workspaces: [
 			{
-				id: "here",
+				id: "f0000000-0000-4000-8000-00000000004e",
 				machine: THIS_MACHINE,
-				agents: [{ id: "agent-here" }],
+				agents: [{ id: "30000000-0000-4000-8000-00000000004e" }],
 			},
 			{
-				id: "there",
+				id: "f0000000-0000-4000-8000-00000000007e",
 				machine: machineOfHost("box"),
-				agents: [{ id: "agent-there" }],
+				agents: [{ id: "30000000-0000-4000-8000-00000000007e" }],
 			},
 		],
 	});
@@ -80,9 +74,21 @@ describe("the pane a request names", () => {
 			checkOrigin({ origin, machine: machineId(machine) }, model);
 
 	it("is one of the machine it came from, an Agent or a terminal", () => {
-		expect(from("ssh:box", "ssh:box\tthere\tagent-there")).not.toThrow();
-		expect(from("ssh:box", "ssh:box\tthere\tnone")).not.toThrow();
-		expect(from("local", "local\there\tagent-here")).not.toThrow();
+		expect(
+			from(
+				"ssh:box",
+				"ssh:box\tf0000000-0000-4000-8000-00000000007e\t30000000-0000-4000-8000-00000000007e",
+			),
+		).not.toThrow();
+		expect(
+			from("ssh:box", "ssh:box\tf0000000-0000-4000-8000-00000000007e\tnone"),
+		).not.toThrow();
+		expect(
+			from(
+				"local",
+				"local\tf0000000-0000-4000-8000-00000000004e\t30000000-0000-4000-8000-00000000004e",
+			),
+		).not.toThrow();
 		expect(from("ssh:box", undefined)).not.toThrow();
 		// A pane outlives its Workspace.
 		expect(from("ssh:box", "ssh:box\tclosed\tnone")).not.toThrow();
@@ -90,14 +96,19 @@ describe("the pane a request names", () => {
 
 	it("is refused when it is another machine's, however it is spelt", () => {
 		for (const origin of [
-			"local\there\tagent-here",
-			"local\there\tnone",
-			"ssh:box\there\tnone",
-			"ssh:box\there\tagent-here",
-			"ssh:box\tthere\tagent-here",
-			"ssh:other\tthere\tnone",
+			"local\tf0000000-0000-4000-8000-00000000004e\t30000000-0000-4000-8000-00000000004e",
+			"local\tf0000000-0000-4000-8000-00000000004e\tnone",
+			"ssh:box\tf0000000-0000-4000-8000-00000000004e\tnone",
+			"ssh:box\tf0000000-0000-4000-8000-00000000004e\t30000000-0000-4000-8000-00000000004e",
+			"ssh:box\tf0000000-0000-4000-8000-00000000007e\t30000000-0000-4000-8000-00000000004e",
+			"ssh:other\tf0000000-0000-4000-8000-00000000007e\tnone",
 		])
 			expect(from("ssh:box", origin), origin).toThrow(/届いた経路/u);
-		expect(from("local", "ssh:box\tthere\tagent-there")).toThrow(/届いた経路/u);
+		expect(
+			from(
+				"local",
+				"ssh:box\tf0000000-0000-4000-8000-00000000007e\t30000000-0000-4000-8000-00000000007e",
+			),
+		).toThrow(/届いた経路/u);
 	});
 });

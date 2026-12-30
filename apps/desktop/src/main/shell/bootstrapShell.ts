@@ -1,12 +1,9 @@
 /**
- * Bring up the App Shell. `main.ts` calls it once, on `ready`.
- *
- * It is one list of named steps (`startPlan.ts`), in an order that is
- * load-bearing at every step: the control socket, the settings, the theme, the
- * window, the controller with everything that does DevHub's work, the window
- * drawn from what is kept, and then, once the login shell has answered, what
- * starts programs. What a quit has something to do about is told to `runs` as
- * it is made (`lifecycle.ts`): a start that is quit ends at the step it is in.
+ * Bring up the App Shell, as one list of named steps (`startPlan.ts`) in an
+ * order that is load-bearing at every step: the control socket, the settings,
+ * the theme, the window, the controller with everything that does DevHub's
+ * work, the window drawn from what is kept, and then, once the login shell has
+ * answered, what starts programs.
  */
 
 import { START_STEPS } from "./startSteps.js";
@@ -42,10 +39,10 @@ import { noticeAbout } from "./notices.js";
 import { installRendererRecovery } from "./pageRecovery.js";
 import {
 	installSettingsWindow,
-	logDirectoryFor,
 	openSettingsWindow,
 	settingsWindow,
 } from "./settingsWindow.js";
+import { logDirectoryFor } from "../diagnostics/mainLog.js";
 import { installTaskManagerWindow } from "./taskManagerWindow.js";
 import { installTokenManagerWindow } from "./tokenManagerWindow.js";
 import { processAt } from "./taskManagerReading.js";
@@ -111,7 +108,6 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 	// under way is over.
 	quitSignal().addEventListener("abort", () => start.quit(), { once: true });
 	const roads = new HostRoads({ userDataPath, home: homedir(), start });
-	/** The doors open so far. */
 	const doors = new Doors(roads);
 	try {
 		await startPlan({ userDataPath, start, roads, doors }).carryOut();
@@ -144,10 +140,9 @@ class Doors {
 	}
 
 	/**
-	 * Nothing new is accepted from outside, and what has been answered is
-	 * written. The connections open on purpose (an EDITOR's `--wait`, a
-	 * toolchain stream) are not waited for: they would hold a shutdown to its
-	 * deadline.
+	 * What has been answered is written. The connections open on purpose (an
+	 * EDITOR's `--wait`, a toolchain stream) are not waited for: they would
+	 * hold a shutdown to its deadline.
 	 */
 	async close(): Promise<void> {
 		void this.#control?.close();
@@ -158,25 +153,19 @@ class Doors {
 
 interface StartParts {
 	readonly userDataPath: string;
-	/** What a `devhub` command run meanwhile waits for: done once a request can be asked of all of DevHub. */
 	readonly start: DevhubStart<ControlHandlers>;
 	readonly roads: HostRoads;
 	readonly doors: Doors;
 }
 
-/** The start, whole. */
 export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 	return (
 		StartPlan.begin
-			// DevHub's own front door, open before the house is there: a `devhub`
-			// command run meanwhile, a person's or an Agent's that ran on through
-			// the last quit, waits for the start instead of being told that DevHub
-			// is not running (`cli/devhubStart.ts`). It is a startup failure rather
-			// than a warning if the socket cannot be taken, since a `devhub` command
-			// that silently does nothing is worse than one that says DevHub is not
-			// running.
 			.step({
 				name: START_STEPS.commands,
+				// A socket that cannot be taken fails the start, with no warning in
+				// its place: a `devhub` command that silently does nothing is worse
+				// than one that says DevHub is not running.
 				run: async () => {
 					await doors.open(userDataPath, start);
 					runs({
@@ -186,11 +175,10 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 					});
 				},
 			})
-			// The settings DevHub runs on, loaded before anything is made from
-			// them: the window is made with `appearance.title_bar` and in the colour
-			// theme they name, and everything after asks the same object
-			// (`runningSettings.ts`). A file DevHub cannot use is the defaults here
-			// and one notice once there is a page to show it on.
+			// Loaded before anything is made from them: the window is made with
+			// `appearance.title_bar` and in the colour theme they name. A file DevHub
+			// cannot use is the defaults here, and one notice once there is a page to
+			// show it on.
 			.step({
 				name: START_STEPS.settings,
 				run: async () => ({
@@ -215,14 +203,12 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 					wearTheme(settings);
 				},
 			})
-			// The window is created first: the controller is built around it.
 			.step({
 				name: START_STEPS.window,
 				run: ({ settings }) => {
 					registerShellPageProtocol(join(APP_ROOT, "dist", "shell"), () =>
 						shellTheme().palette(),
 					);
-					// Extension pages' web frames, served by asking their page.
 					installWebFrames();
 					const { place, refused } = mainWindowPlace(userDataPath);
 					createShellWindow(
@@ -235,9 +221,8 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 					return { placeRefused: refused };
 				},
 			})
-			// Whose the sessions are that DevHub makes, before anything is made or
-			// ended by it: a data folder brought from another machine is asked
-			// about here.
+			// Before anything is made or ended by it: a data folder brought from another
+			// machine is asked about here.
 			.step({
 				name: START_STEPS.owner,
 				run: async () => ({
@@ -248,9 +233,6 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 					}),
 				}),
 			})
-			// One step, from the state file's first read to the controller that
-			// writes it as DevHub quits: a quit never finds a state that was read,
-			// or marked as this run's, and has nobody to write it.
 			.step({
 				name: START_STEPS.lastState,
 				run: async ({ settings, owner }) => {
@@ -264,10 +246,8 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 					return { controller };
 				},
 			})
-			// The window's document is read while the rest is made: the window
-			// appears in the theme's ground, and the page is there once what it
-			// draws is. It says that it is read, and asks for nothing until it is told
-			// that what answers it is there (`openWindow`).
+			// The window appears in the theme's ground while the rest is made, and the
+			// page is there once what it draws is.
 			.step({
 				name: "画面の読み込みの開始",
 				run: ({ controller }) => {
@@ -290,12 +270,10 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 				name: "画面の読み込み",
 				run: () => shellWindow().pageRead(quitSignal()),
 			})
-			// The window is drawn from here on, and its document answered, from what
-			// has been read: the model, the settings, the files of the Editors.
-			// Nothing that is drawn waits for the login shell. What starts no
-			// program is opened here; every other ask waits for the last step, and
-			// so does one nobody has thought of. A state is never among those that
-			// wait: it says what stands, or nothing yet.
+			// Nothing that is drawn waits for the login shell. What starts no program is
+			// opened here; every other ask waits for the last step, and so does one
+			// nobody has thought of. A state is never among those that wait: it says
+			// what stands, or nothing yet.
 			.step({
 				name: START_STEPS.screen,
 				run: ({ controller }) => {
@@ -313,7 +291,6 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 				name: START_STEPS.loginEnvironment,
 				run: async ({ controller, login }) => {
 					const answered = await login;
-					// One that a quit ended was given up on, and did not fail.
 					if (!isQuitting()) controller.adoptEnvironment(answered);
 				},
 			})
@@ -354,9 +331,6 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 					controller.notices.fileSaid(placeRefused);
 					openToTheDesktop(controller);
 					const phone = phonePage(controller, settings, userDataPath);
-					// As lazy.nvim's: the declared extensions against what is
-					// installed, Settings ▸ Extensions opened while they differ.
-					// Installs nothing.
 					checkExtensionsAtStart(
 						controller.extensions.service,
 						() => {
@@ -392,7 +366,6 @@ export const OPENS_PAGE_READ: readonly Opened[] = [
  * starts no program. Exported for its test.
  */
 export function opensWithoutPrograms(
-	/** Whether an Editor's Workspace has its files on this machine. */
 	filesHere: (editor: unknown) => boolean,
 ): readonly Opened[] {
 	return [
@@ -422,11 +395,10 @@ export function opensWithoutPrograms(
 		callsOf(INTENT_CALLS, ["dispatch"], ([wire]) => {
 			const intent = wire as PageIntent;
 			return !(
-				intent.type === "set_agent_managed" ||
-				(intent.type === "create_agent" && "resume" in intent)
+				intent.kind === "set_agent_managed" ||
+				(intent.kind === "create_agent" && "resume" in intent)
 			);
 		}),
-		// The Editors' files on this machine.
 		callsOf(
 			EDITOR_CALLS,
 			[
@@ -465,21 +437,14 @@ export function opensWithoutPrograms(
 }
 
 /**
- * The colour theme DevHub's own settings select (`model/themes/theme.ts`),
- * before the page is servable and before the window exists, because both are
+ * Before the page is servable and before the window exists, because both are
  * created wearing it.
  */
 function wearTheme(settings: RunningSettings): void {
-	// Which of the two is the appearance's answer, so the appearance the
-	// settings ask for is applied first; the controller applies it again on
-	// every change. `nativeTheme.themeSource` is what carries it: what
-	// Electron reports the appearance to be, to `shouldUseDarkColors` (and so
-	// to the half of the theme worn) and to every page's
-	// `prefers-color-scheme`.
+	// Which of the two is the appearance's answer, so the appearance the settings
+	// ask for is applied first.
 	appearanceMode().ownNativeTheme(electron.nativeTheme);
 	appearanceMode().apply(settings.config.appearance.mode);
-	// What the programs in DevHub's terminals are told about the theme
-	// (`themePublication.ts`); the controller publishes into it.
 	installThemePublication(
 		new ThemePublication({
 			file: themeFilePath(activeProfile()),
@@ -497,14 +462,11 @@ function wearTheme(settings: RunningSettings): void {
 			customThemesOf(settings.config),
 		),
 	);
-	// Light or dark changing — the OS, or `appearance.mode` — is the other
-	// half of which theme is worn.
 	electron.nativeTheme.on("updated", () => {
 		shellTheme().appearanceChanged();
 	});
 }
 
-/** What DevHub says of itself is said on its pages, and their look follows the theme's. */
 function sayOnThePages(controller: AppController): void {
 	// The GPU process going, and waking up: every page repaints. The pages'
 	// own renderers are watched where each page is made (`supervisePage`),
@@ -522,8 +484,6 @@ function sayOnThePages(controller: AppController): void {
 		shellWindow().applyPalette(next);
 		for (const window of pageWindows()) window.applyPalette(next);
 		changed(PAGE_CALLS.onTheme);
-		// The Agent panes' colours are part of the appearance, so every pane
-		// learns them the way it learns an edited setting.
 		controller.windowLook.publishAppearance();
 	});
 	for (const problem of shellTheme().takeProblems()) {
@@ -531,7 +491,6 @@ function sayOnThePages(controller: AppController): void {
 	}
 }
 
-/** Settings, the Task Manager and the Token Manager: each opened by its command. */
 function installWindows(
 	controller: AppController,
 	settings: RunningSettings,
@@ -580,24 +539,15 @@ function installWindows(
 	});
 }
 
-/** What the desktop opens in DevHub, and the window coming back to the front. */
 function openToTheDesktop(controller: AppController): void {
-	// The desktop's door, opened at the same moment and onto the same room as `devhub`'s.
-	// `open-file` has been collecting paths since before `ready` (see
-	// `openFromFinder.ts`); this is the point where there is a DevHub to open
-	// them in, and what opens them is `CliOpens.open` — the `devhub` command's own
-	// entry point.
+	// `open-file` has been collecting paths since before `ready`
+	// (`openFromFinder.ts`): this is where there is a DevHub to open them in, by
+	// the `devhub` command's own entry point.
 	finderOpens.answerWith(finderOpen(controller.cliOpens), (error) =>
 		controller.notices.noteFailure(error),
 	);
 
 	// macOS: the dock icon brings the shell back after its window was hidden.
-	// DevHub is the app, not the window, and the window it comes back to is the
-	// same one, with every editor, terminal and agent still in it.
-	//
-	// What that means for a window that is already showing is
-	// `ShellWindow.raiseFromAppActivation`, which is where every rule about
-	// DevHub coming to the front lives.
 	electron.app.on("activate", () => {
 		shellWindow().raiseFromAppActivation();
 	});
@@ -615,10 +565,7 @@ function openToTheDesktop(controller: AppController): void {
 /**
  * The page for a phone (`docs/web-ui.md`), served while `[web] enabled` asks.
  * What keeps it from starting, or from an address, is a warning, not a startup
- * failure: DevHub works without it, and Settings → Phone says why. A phone
- * signs in with a QR code Settings → Phone shows (`webSignIn.ts`); the sessions
- * it gets are kept in the user-data directory, so they outlive a restart
- * (`webSessions.ts`).
+ * failure: DevHub works without it, and Settings → Phone says why.
  */
 function phonePage(
 	controller: AppController,

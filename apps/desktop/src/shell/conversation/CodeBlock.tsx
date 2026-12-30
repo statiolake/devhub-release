@@ -10,14 +10,12 @@ import { Tokens } from "./Tokens";
 /**
  * One fenced code block of an answer.
  *
- * `settled` says the fence has closed (see `markdownBlocks.ts`). Until it has,
- * the block is plain monospace; once it has, it is coloured — in a render
- * worker (`render/renderService.ts`), and drawn plain until the colouring
- * arrives, so the text is on screen and findable from the first frame
- * either way.
+ * Until `settled` (the fence has closed, `markdownBlocks.ts`) and its colouring
+ * has arrived, it is plain, so the text is on screen and findable from the
+ * first frame.
  *
- * A failure to colour (a chunk that would not load) is not caught here: the
- * rejection reaches the page's root handler, and the block stays plain.
+ * A failure to colour is not caught here: the rejection reaches the page's root
+ * handler, and the block stays plain.
  */
 export const CodeBlock = memo(function CodeBlock({
   code,

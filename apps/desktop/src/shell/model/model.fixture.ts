@@ -1,6 +1,6 @@
 /**
- * A test's document Model: the parts a view reads, given outright
- * (`DocumentModel.seed`), on a bridge of their own when the test has none.
+ * The parts a view reads, given outright (`DocumentModel.seed`), on a bridge of
+ * their own when the test has none.
  */
 
 import type { AgentId } from "../../model/ids";
@@ -33,10 +33,7 @@ export function holdingAll(
   );
 }
 
-/**
- * What main pushed is committed: the Model applies what arrives once per
- * frame, so the frame after the push has it, and React has drawn it.
- */
+/** The frame after a push: the Model has applied it, and React has drawn it. */
 export async function modelCommitted(): Promise<void> {
   await act(
     () =>

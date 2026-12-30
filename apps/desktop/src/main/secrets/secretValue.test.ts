@@ -1,8 +1,3 @@
-/**
- * A resolved value cannot be turned into text by mistake, and the code that
- * reads it is a short list this file holds.
- */
-
 import { format, inspect } from "node:util";
 import { describe, expect, it } from "vitest";
 import { maskOf } from "../../model/redactions.js";

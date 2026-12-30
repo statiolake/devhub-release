@@ -17,9 +17,9 @@ import { MIN_PASS_GAP_MS, PASS_FLOOR_MS } from "./githubItems.js";
 const START = Date.parse("2026-11-05T00:00:00Z");
 
 /**
- * GitHub's REST API as the client answers it: each path's body and version;
- * a path not listed is a 404, and `refuse` makes one fail with a status. A
- * list with `after` has those pages behind its body, read as `more` says.
+ * Each path's body and version; a path not listed is a 404, and `refuse` makes
+ * one fail with a status. A list with `after` has those pages behind its body,
+ * read as `more` says.
  */
 function fakeRest(world: {
 	bodies: Record<
@@ -583,9 +583,6 @@ describe("REST's change detection", () => {
 	});
 });
 
-// --- with the source -------------------------------------------------------------
-
-/** A GraphQL item node, as the source reads one. */
 function itemNode(number: number, state = "OPEN") {
 	return {
 		__typename: "Issue",

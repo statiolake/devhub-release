@@ -1,12 +1,7 @@
 /**
- * A file of this machine that may go into a page: where it really is, and
- * which file it was when that was looked up.
- *
- * A name an Agent gives is resolved here once, and everything after goes by
- * the real path: what the person is shown, what is held to the Workspace's
- * folder, and what the page is handed. It is looked at again right before it
- * is handed over (`filesToHand`), so a file put in its place, or a link made
- * on its way, between the answer and the sending is refused, not sent.
+ * A file of this machine that may go into a page, resolved once
+ * (`docs/browser.md`, "Files: downloads and uploads"): where it really is, and
+ * which file it was then.
  */
 
 import { lstat, realpath } from "node:fs/promises";
@@ -22,7 +17,7 @@ export interface PageFile {
 	readonly ino: number;
 }
 
-/** The file `named` is now; refused when it is none. */
+/** Refused when it is no file. */
 export async function pageFile(named: string): Promise<PageFile> {
 	let path: string;
 	let stat: Awaited<ReturnType<typeof lstat>>;
@@ -39,10 +34,13 @@ export async function pageFile(named: string): Promise<PageFile> {
 	return { path, named, dev: stat.dev, ino: stat.ino };
 }
 
-/** What every refusal to hand files over says of them. */
 export const SENT_NOTHING = "何も送っていない。";
 
-/** The paths of `files`, each still the file it was; asked right before a page is handed them. */
+/**
+ * Each still the file it was: asked right before a page is handed them, so that
+ * a file put in its place, or a link made on its way, between the answer and
+ * the sending is refused, not sent.
+ */
 export async function filesToHand(
 	files: readonly PageFile[],
 ): Promise<readonly string[]> {

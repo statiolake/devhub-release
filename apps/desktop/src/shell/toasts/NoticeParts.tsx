@@ -1,14 +1,10 @@
 /**
- * What a notice is made of, drawn once: its mark, its summary, its detail
- * and its buttons (`docs/design-language.md`, "Notice and notice history").
- *
- * The notice on screen (`ToastStack.tsx`), its entry in the notification
- * history (`picker/NotificationHistory.tsx`) and a page's notice in a
- * window of its own or on the phone (`pageNotices/PageNoticesHere.tsx`)
- * are the same content with the same actions, so
- * all three draw these parts and differ only in what is at the summary's
- * end (`end`): the close on screen (`NoticeClose`), the time in the
- * history. The parts lay themselves on the grid of `.notice`
+ * What a notice is made of, drawn once (`docs/design-language.md`, "Notice and
+ * notice history"), for the notice on screen (`ToastStack.tsx`), its entry in
+ * the notification history (`picker/NotificationHistory.tsx`) and a page's
+ * notice in a window of its own or on the phone
+ * (`pageNotices/PageNoticesHere.tsx`). They differ only in what is at the
+ * summary's end (`end`). The parts lay themselves on the grid of `.notice`
  * (`styles/toast.css`).
  */
 
@@ -28,7 +24,10 @@ import {
 } from "../../model/notice";
 import type { NoticeTypedWire } from "../../ipc/notices";
 
-/** How a notice is read out: a failure interrupts, since the person may be waiting on what it is about; the rest does not. */
+/**
+ * A failure interrupts, since the person may be waiting on what it is about;
+ * the rest does not.
+ */
 export const noticeRole = (notice: Wording): "alert" | "status" =>
   noticeLevelOf(notice) === "error" ? "alert" : "status";
 
@@ -41,14 +40,13 @@ export function NoticeParts({
   readonly notice: Notice<NoticeButton>;
   /** What is at the summary's end: the close, or the time. */
   readonly end: ReactNode;
-  /** Button `index` was pressed, with what is typed when the notice has an input. */
   readonly onAct: (index: number, typed?: NoticeTypedWire) => void;
-  /** A button already pressed that left the notice as it was: it says so. */
+  /** The button already pressed that left the notice as it was: it says so. */
   readonly done?: number;
 }) {
   const copying = useCopying(done);
-  // What is typed stays here until a button takes it: never in the
-  // notice's words, and gone with the notice.
+  // What is typed stays here until a button takes it: never in the notice's
+  // words, and gone with the notice.
   const masked = useMasked();
   const { input, actions = [] } = notice;
   const act = (index: number) => {
@@ -63,8 +61,6 @@ export function NoticeParts({
       {...(action.copies === true
         ? { "data-kind": "quiet", "data-size": "small" }
         : {})}
-      // The button that takes what was typed: with nothing typed there is
-      // nothing to answer with.
       disabled={input?.action === index && masked.empty}
       onClick={() => {
         copying.pressed(action, index);
@@ -74,8 +70,6 @@ export function NoticeParts({
       {copying.said(action, index)}
     </button>
   ));
-  // What it offers to do is a button, however many there are. 「詳細をコピー」
-  // answers nothing: it is quiet, with the detail it copies.
   const isCopy = (_: unknown, index: number) => actions[index]?.copies === true;
   const more = buttons.filter(isCopy);
   const answers = buttons.filter((one, index) => !isCopy(one, index));
@@ -84,7 +78,6 @@ export function NoticeParts({
       <SeverityMark className="toast-mark" level={noticeLevelOf(notice)} />
       <p className="toast-summary">{notice.summary}</p>
       {end}
-      {/* The summary says what happened; the detail why, and what to do. */}
       {notice.detail ? <p className="toast-detail">{notice.detail}</p> : null}
       {more.length === 0 ? null : <div className="toast-more">{more}</div>}
       {input === undefined ? null : (
@@ -96,9 +89,6 @@ export function NoticeParts({
           }}
         />
       )}
-      {/* The answers, on a row of their own (`AnswerRow`). None is a primary
-          (a notice never has the keys), so they keep the notice's order,
-          its own answer last (`NoticeBoard`), in a row and in a column. */}
       {answers.length === 0 ? null : (
         <AnswerRow className="toast-actions" by={{ alternative: answers }} />
       )}
@@ -106,7 +96,6 @@ export function NoticeParts({
   );
 }
 
-/** The close at a notice's summary's end: the one small icon button. */
 export function NoticeClose({ onClose }: { readonly onClose: () => void }) {
   return (
     <IconButton className="toast-close" label="閉じる" onPress={onClose}>

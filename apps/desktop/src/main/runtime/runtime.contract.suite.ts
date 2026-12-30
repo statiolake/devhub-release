@@ -1,14 +1,10 @@
 /**
- * What any `Runtime` must do, asked of every implementation there is.
+ * The definition of `Runtime`, as cases every implementation is asked: that a
+ * feature that works on one machine works on the other is checked here rather
+ * than asserted.
  *
- * The definition of the interface, written as cases rather than as a
- * docstring: the one way the promise the seam makes — *a feature that works on
- * one machine works on the other* — is checked rather than asserted.
- *
- * A suite, not a test file: vitest does not collect it, and each runtime's
- * own test file runs it once (`runtime.contract.test.ts` for the local one,
- * `ssh.test.ts` for ssh). Were it a test file, importing it would run its
- * local instance again inside every file that runs another.
+ * A suite, not a test file: were it one, importing it would run its local
+ * instance again inside every file that runs another.
  */
 
 import { needs } from "../../model/needs.testKit.js";
@@ -103,7 +99,6 @@ process.stdin.on("data", (chunk) => {
 process.stdin.on("end", () => process.stdout.end(() => process.exit(0)));
 `;
 
-/** Every case any runtime has to pass. */
 export function describeRuntimeContract(
 	name: string,
 	make: () => Runtime,
@@ -144,9 +139,8 @@ export function describeRuntimeContract(
 			});
 
 			it("passes each argument as one word, whatever is in it", async () => {
-				// The property `exec` takes an argv for. A remote runtime gets it
-				// back by quoting; a local one gets it from `spawn`; neither may
-				// let a space, a quote or a `$` split or expand.
+				// A remote runtime gets it back by quoting, a local one from `spawn`;
+				// neither may split or expand it.
 				const awkward = "one two 'three' $HOME\nfour";
 				const result = await run(runtime, ["/bin/echo", "-n", awkward]);
 				expect(result.stdout.toString("utf8")).toBe(awkward);
@@ -170,9 +164,6 @@ export function describeRuntimeContract(
 			});
 
 			it("runs a command that names no environment in the machine's own, never an empty one", async () => {
-				// The default that keeps a caller who forgets `env` from
-				// starting a shell whose PATH finds none of the person's tools.
-				//
 				const machine = await runtime.environment();
 				expect(machine["PATH"]).toBeTruthy();
 				const result = await runtime.exec(
@@ -399,11 +390,11 @@ export function describeRuntimeContract(
 				expect(await nextMessage(seven.near)).toEqual({
 					echo: ["seven", null, 7],
 				});
-				// The program ends port 1: it is closed here.
+				// The program ended port 1.
 				const oneClosed = closed(one.near);
 				one.near.postMessage("end");
 				await oneClosed;
-				// Every port closed, so its stdin is over, and so is it.
+				// Every port closed, so its stdin is over.
 				seven.near.close();
 				expect(await reading).toBe("");
 				expect((await running.ended).code).toBe(0);
@@ -450,8 +441,8 @@ export function describeRuntimeContract(
 			});
 
 			it("says nothing-there for a path under a file, not a failure", async () => {
-				// `ENOTDIR`. It is the same answer as `ENOENT` and always has
-				// been: there is nothing at that path.
+				// `ENOTDIR`, which is the same answer as `ENOENT`: there is nothing at that
+				// path.
 				await writeFile(join(scratch, "a-file"), "x");
 				expect(await runtime.stat(join(scratch, "a-file", "deeper"))).toBe(
 					"absent",
@@ -475,7 +466,6 @@ export function describeRuntimeContract(
 				await writeText(runtime, path, "hi", 0o600);
 				await writeText(runtime, path, "ho", 0o600);
 				expect(await writeNewText(runtime, path, "mine", 0o600)).toBe(false);
-				// What is there already says the same: it is still not one made here.
 				expect(await writeNewText(runtime, path, "ho", 0o600)).toBe(false);
 				expect(await readText(runtime, path, 64)).toBe("ho");
 				expect(
@@ -565,7 +555,6 @@ export function describeRuntimeContract(
 					join(real, "project", "src", "main.ts"),
 					join(scratch, "file-link"),
 				);
-				// The same runtime, asked one question at a time.
 				const stepByStep = {
 					stat: (path: string) => runtime.stat(path),
 					realpath: (path: string) => runtime.realpath(path),
@@ -605,20 +594,17 @@ export function describeRuntimeContract(
 		});
 
 		/**
-		 * A watch that is a poll (`cadence.headWatchPollMs`: ssh's, every 2 s)
-		 * sees a change on the first poll to start after it, which is the
-		 * tick after next when a poll is still in flight, and each poll is a
-		 * round trip of its own; arming the watch is a few more. On a loaded
-		 * machine that took a case past vitest's default 5 s, which was all a
-		 * case had, its wait for the watch included.
+		 * A watch that is a poll sees a change on the first poll to start after it,
+		 * which is the tick after next when a poll is still in flight, and each poll
+		 * is a round trip of its own; arming the watch is a few more. On a loaded
+		 * machine that took a case past vitest's default 5 s.
 		 */
 		const firesWithinMs = () =>
 			5000 + 2 * (runtime.cadence.headWatchPollMs ?? 0);
 
 		/**
-		 * Write with `write` until `fired` says the watch has; a watch that
-		 * never does is said with what the machine was asked meanwhile, which
-		 * tells a poll that never ran from one that saw nothing new.
+		 * A watch that never fires is said with what the machine was asked meanwhile,
+		 * which tells a poll that never ran from one that saw nothing new.
 		 */
 		async function writtenUntilFired(
 			write: () => Promise<void>,
@@ -656,9 +642,8 @@ export function describeRuntimeContract(
 					},
 					() => {},
 				);
-				// Kept writing until it is seen: arming a watch is not
-				// instantaneous on every platform, and a single write racing the
-				// arm would make this a test of the scheduler.
+				// Arming a watch is not instantaneous on every platform, and a single write
+				// racing the arm would make this a test of the scheduler.
 				await writtenUntilFired(
 					() =>
 						writeFile(
@@ -741,6 +726,12 @@ export function describeRuntimeContract(
 						code: "ELOOP",
 					});
 					await expect(runtime.readFile(path, MUCH)).rejects.toMatchObject({
+						code: "ELOOP",
+					});
+					await expect(runtime.readdir(path)).rejects.toMatchObject({
+						code: "ELOOP",
+					});
+					await expect(runtime.realpath(path)).rejects.toMatchObject({
 						code: "ELOOP",
 					});
 				}
@@ -1023,7 +1014,6 @@ export function describeRuntimeContract(
 					});
 					expect(await readFile(path, "utf8")).toBe(name);
 				}
-				// The fake host's commands run in this process's directory.
 				expect(existsSync("ran")).toBe(false);
 			});
 
@@ -1085,11 +1075,8 @@ export function describeRuntimeContract(
 
 		describe("reading", () => {
 			it("names the machine and counts what has been run on it", async () => {
-				// Reach the machine first. What a runtime asks a machine it has
-				// not spoken to yet — its `$HOME`, its login environment — is
-				// counted too, because those are round trips and a reading that
-				// hid them would under-report what DevHub costs a host. They
-				// happen once, so the count is taken after they have.
+				// Reach the machine first: what a runtime asks once of a machine it has not
+				// spoken to yet (its `$HOME`, its login environment) is counted too.
 				await run(runtime, ["/bin/echo", "x"]);
 				const before = runtime.reading();
 				expect(before.id).toBe(runtime.id);

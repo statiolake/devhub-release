@@ -1,33 +1,21 @@
 /**
- * The person's deletion of a task (docs/orchestrator.md, "Deleting a task"):
- * 「タスクを削除」 and 「タスクとワークツリーを削除」, on the board's
- * right-click and as `delete_task` / `delete_task_and_worktree`.
- *
- * What is asked before anything is done, in words: the task, the agents
- * stopped, each worktree removed or kept with what is left in it (counts:
- * changed files, commits not pushed, commits no branch has), its branch
- * kept. Work left in a worktree to be removed refuses the plain deletion: the
- * only way on is the forced choice, which names what is lost.
- *
- * Asked in the window's quick pick (`docs/native-picker.md`), the row that
- * keeps everything first, so Return on the question as it opens deletes
- * nothing. Pure, so what the person is asked is tested without a window.
+ * What the person is asked before a task is deleted (docs/orchestrator.md,
+ * "Deleting a task"). Pure, so it is tested without a window.
  */
 
-import { taskTag, type TitledTask } from "../../model/orchestrationIds.js";
+import { taskTag, type TitledTask } from "../../model/orchestrationNumbers.js";
 import { type QuestionRow, CANCEL_ROW } from "../questions/questions.js";
+import { looseCommitsWords } from "../../model/closeInspection.js";
 import {
 	LOOSE_COMMITS,
 	UNCOMMITTED,
 	UNPUSHED,
-	looseCommitsWords,
-} from "../../model/closeInspection.js";
+} from "../../model/workAtRisk.js";
 import type { WorktreeLeftovers } from "./taskWorktrees.js";
 import { countedWords } from "../../model/amounts.js";
 
 export const NO_AGENTS_RUN = "動いているエージェントはありません。";
 
-/** A worktree that stays, and why. */
 export interface KeptWorktree {
 	readonly root: string;
 	readonly reason: string;
@@ -36,28 +24,27 @@ const DISCARD_LABEL = "変更を破棄して削除";
 
 export interface DeletionAsk {
 	readonly task: TitledTask;
-	/** The task's agents open now: stopped first. */
+	/** Open now: stopped first. */
 	readonly agents: readonly string[];
-	/** Its worktrees: removed with it, each as read now (「タスクとワークツリーを削除」), or kept, by their roots. */
+	/** Each as read now where it goes, and by its root where it stays. */
 	readonly worktrees:
 		| { readonly removed: readonly WorktreeLeftovers[] }
 		| { readonly stay: readonly string[] };
-	/** Folders its agents ran in that are not removed, and why. */
+	/** Folders its agents ran in that are not removed. */
 	readonly kept: readonly KeptWorktree[];
 }
 
-/** One answer of the question. Only `delete` deletes. */
+/** Only `delete` deletes. */
 export interface DeletionRow extends QuestionRow<"cancel" | "delete"> {
 	readonly english: string;
 }
 
-/** What the confirm says, and its rows. */
 export interface DeletionConfirm {
 	readonly message: string;
 	readonly detail: string;
-	/** Its rows, the one that keeps everything first. */
+	/** The one that keeps everything first. */
 	readonly rows: readonly DeletionRow[];
-	/** The deleting row discards what is left in the worktrees. */
+	/** By the deleting row: what is left in the worktrees. */
 	readonly discards: boolean;
 }
 
@@ -77,7 +64,6 @@ function worktreeLine(worktree: WorktreeLeftovers): string {
 	return `・${worktree.root}${facts.length === 0 ? "" : `（${facts.join("、")}）`}`;
 }
 
-/** The confirm for `ask`. */
 export function deletionConfirm(ask: DeletionAsk): DeletionConfirm {
 	const name = taskTag(ask.task);
 	const message =

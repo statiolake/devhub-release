@@ -13,8 +13,7 @@ import (
 
 // fakeToolchain answers a toolchain request as the app does: the frames of
 // `before`, then the command's stdin asked for and read to its end, then the
-// frames of `reply`. With no `reply` the stdin is never asked for, and nothing
-// of it may come.
+// frames of `reply`. With no `reply` the stdin is never asked for.
 func fakeToolchain(t *testing.T, socket string, before []string, reply func(stdin string) []string) (request func() map[string]any) {
 	t.Helper()
 	seen := make(chan map[string]any, 1)
@@ -72,7 +71,7 @@ func TestToolchainKeepsStreamsApartAndPassesStatusAndStdin(t *testing.T) {
 		}
 	})
 	env := localEnv(socket)
-	env["DEVHUB_ORIGIN"] = "local\tws1\tnone"
+	env[OriginVariable] = "local\tws1\tnone"
 	code, stdout, stderr := run(t, []string{"toolchain", "--", "sh", "-c", "a && b", ";"}, env, "piped", false)
 	if code != 7 || stdout != "out:piped\x00more" || stderr != "err\n" {
 		t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)

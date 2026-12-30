@@ -1,7 +1,4 @@
-/**
- * The Editor's settings, a control for each `[editor]` takes.
- */
-
+import { packageSaid } from "../model/languageServerTable";
 import { SERVERS_GIVE } from "../model/languageServerStanding";
 import { SETTINGS_FILE_NAME } from "../model/workspaceSettings";
 import { Fragment, useState } from "react";
@@ -47,10 +44,9 @@ export function addServerRow(language: string): string | undefined {
 }
 
 /**
- * The Editor's settings and its language servers, as `settings.toml` has
- * them. A server's table is edited in the file (a shell command line does
- * not become a form); what the window does is show it, and write the table
- * of a common one (`model/knownLanguageServers.ts`).
+ * A server's table is edited in the file (a shell command line does not become
+ * a form); what the window does is show it, and write the table of a common one
+ * (`model/knownLanguageServers.ts`).
  */
 export function EditorSection({ config, change }: SettingsPartProps) {
   useSettingShown("editor");
@@ -76,8 +72,8 @@ export function EditorSection({ config, change }: SettingsPartProps) {
   };
   const languages = config.editor.languages;
   const [adding, setAdding] = useState(false);
-  // A language's value equal to the global one is no value: the key
-  // leaves its section, and the global one shows through.
+  // Equal to the global one is no value either, and the global one shows
+  // through.
   const setFor = (language: string, key: string, value: SettingValue) => {
     change([
       putAt(
@@ -198,7 +194,7 @@ export function EditorSection({ config, change }: SettingsPartProps) {
               {server.package === undefined ? null : (
                 <span className="mac-caption">
                   {server.command.length === 0 ? "" : " "}
-                  {`mason-registry から: ${server.package}${server.version === undefined ? "" : ` ${server.version}`}`}
+                  {`mason-registry から: ${packageSaid(server.package, server.version)}`}
                 </span>
               )}
             </Row>
@@ -239,7 +235,6 @@ export function EditorSection({ config, change }: SettingsPartProps) {
   );
 }
 
-/** One Editor setting's row: its name in the file, and its words. */
 function EditorSettingRow({
   setting,
   value,
@@ -266,7 +261,9 @@ function EditorSettingRow({
           schema,
           schema.type === "number" ? numberTyped(typed) : typed,
         );
-        return "error" in checked ? `${label}: ${checked.error}` : undefined;
+        return checked.kind === "refused"
+          ? `${label}: ${checked.refusal.reason}`
+          : undefined;
       }}
       onChange={onChange}
     />

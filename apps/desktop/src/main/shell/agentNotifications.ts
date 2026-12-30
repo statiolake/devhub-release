@@ -1,40 +1,32 @@
 /**
  * "Your turn" — tell the person when an Agent has finished or needs them.
  *
- * Watches the model for an Agent that was working and has settled into
- * idle (its turn is over) or waiting (permission or input), and says so once.
- * The Dock badge (`windowAttention.ts`) is the standing signal; this is the
- * event: a notification and a sound.
+ * Watches the model for an Agent that was working and has settled into idle
+ * (its turn is over) or waiting (permission or input), and says so once. The
+ * Dock badge (`windowAttention.ts`) is the standing signal; this is the event:
+ * a notification and a sound.
  *
  * Rules, all here and all testable without Electron:
- * - Only at work -> idle/waiting fires. At work is `working` or `background`
- *   (`agentAtWork`): "Finished" waits until the background shells, tasks and
- *   subagents are done too and the Agent is `idle` (`agentTurnDone`) — the
- *   rule the orchestrator's invariant goes by. The first sight of an Agent, a restored
- *   Agent, and a resumed conversation replaying its history never do: an Agent
- *   must have been observed working by this run first.
- * - That wait has a bound: what never ends by itself (a dev server) would hold
- *   "Finished" back, and the CLI awake (docs/agent-gui.md, "Asleep when
- *   idle"), for good with nobody told. `background` for a whole
- *   `WAIT_CHECK_MS`, as long as a member's is let stand before it is looked
- *   at, is said once for that turn, with what is left: what runs, or what
- *   ended and the Agent has not been told of (`runningTaskWords`). "Finished"
- *   still follows once nothing is.
+ * - Only at work (`agentAtWork`) -> idle/waiting fires. "Finished" waits for
+ *   `agentTurnDone`, the rule the orchestrator's invariant goes by. The first
+ *   sight of an Agent, a restored Agent, and a resumed conversation replaying
+ *   its history never do: an Agent must have been observed working by this run
+ *   first.
+ * - That wait is told of once it is `WAIT_CHECK_MS` long, as long as a member's
+ *   is let stand before it is looked at (docs/agent-gui.md,
+ *   "Asleep when idle").
  * - A turn that did not end but was cut, its program gone in the middle of it
  *   (`conversation.ts`, "Asleep"), is said as that, never as finished.
- * - Debounced: the new status must hold for `NOTIFICATION_DEBOUNCE_MS`. A status that flaps
- *   idle for a moment between tool calls cancels itself.
- * - Not when the person is already looking (`AppModel.isAgentVisible`, by
- *   which it is not unread either).
+ * - Debounced: the new status must hold for `NOTIFICATION_DEBOUNCE_MS`. A
+ *   status that flaps idle for a moment between tool calls cancels itself.
+ * - Not when the person is already looking (`AppModel.isAgentVisible`, by which
+ *   it is not unread either).
  * - A maintenance turn (`isMaintenanceTurn`: a `/compact`, DevHub's keep-warm
  *   one or the person's) is not work: the Agent is read at the status it had
- *   before it (`workStatus`), so it neither arms nor ends anything. So is
- *   a group turn (`isGroupTurn`): it is read in the group's tab
- *   (`docs/group-chat.md`).
- * - Not for the orchestrator's own (`orchestratorOwns`: the orchestrator,
- *   its forks and leader turns, the agents it manages): their turns end all
+ *   before it (`workStatus`), so it neither arms nor ends anything.
+ * - Not for the orchestrator's own (`orchestratorOwns`): their turns end all
  *   the time and are its to watch. What reaches the person from them is an
- *   escalation, and that is notified instead (`escalationNotifications.ts`).
+ *   escalation, which is notified instead (`escalationNotifications.ts`).
  */
 
 import { turnCut } from "../../model/agentReading.js";
@@ -58,7 +50,6 @@ export const NOTIFICATION_DEBOUNCE_MS = 1500;
 
 export type NotifyKind = "finished" | "waiting" | "background" | "cut";
 
-/** What the person is told in a notification of the system's. */
 export interface NotificationWords {
 	readonly title: string;
 	readonly body: string;
@@ -72,17 +63,15 @@ export interface AgentNotification extends NotificationWords {
 export interface NotifierHost {
 	model(): AppModel;
 	readonly directOf: DirectOf;
-	/** The person is told, where the settings have them told. */
 	notify(notification: AgentNotification): void;
 	readonly clock: Pick<Clock, "after">;
 }
 
-/** A short single-line excerpt, or nothing. */
 export function snippet(text: string | undefined, max = 100): string {
 	return lineTo(text ?? "", max);
 }
 
-/** What the notification says; `extra`: what the Agent did last, or what is left (`conversationActivity`). */
+/** `extra`: what the Agent did last, or what is left (`conversationActivity`). */
 function words(kind: NotifyKind, extra: string): string {
 	if (kind === "background")
 		return `ターンは終わりましたが、バックグラウンドの作業が片づいていません${extra ? `: ${extra}` : ""}。片づくまで、完了の通知は出ず、スリープもしません。動いているものは、会話の入力欄の下の一覧から止められます。`;
@@ -98,7 +87,6 @@ interface Tracked {
 	 * group started runs, which is none of its own.
 	 */
 	status: AgentStatus | undefined;
-	/** Calls its timer off, while one runs. */
 	off: (() => void) | undefined;
 	pending: NotifyKind | undefined;
 	/** What its last turn left running was said: not again until it takes another. */
@@ -110,7 +98,6 @@ export class AgentNotifier {
 
 	constructor(private readonly host: NotifierHost) {}
 
-	/** The model moved. */
 	observe(): void {
 		const model = this.host.model();
 		const seen = new Set<AgentId>();
@@ -184,7 +171,7 @@ export class AgentNotifier {
 		if (status === "error") tracked.armed = false;
 	}
 
-	/** Say `kind` once it has held for `ms`: counted from its first reading. */
+	/** Counted from its first reading. */
 	private after(
 		tracked: Tracked,
 		id: AgentId,

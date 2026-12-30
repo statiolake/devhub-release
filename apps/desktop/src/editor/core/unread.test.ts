@@ -1,8 +1,3 @@
-/**
- * What is typed at a file still being read, told apart (`unread.ts`): which
- * keys and lines run at once, and that the registry says it of itself.
- */
-
 import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "./builtins";
 import { parseKeys } from "./keys";
@@ -21,7 +16,6 @@ const bound = (keys: string, command: string, ...args: string[]) =>
     source: ["keybindings", 0],
   }) satisfies EditorBinding;
 
-/** A reader with the person's bindings `person`. */
 function reader(...person: EditorBinding[]): UnreadReader {
   const { keymap, problems } = registry.withBindings(person, []);
   expect(problems).toEqual([]);

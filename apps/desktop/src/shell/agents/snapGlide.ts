@@ -1,29 +1,16 @@
 /**
- * How the Smart Buttons box goes onto the composer's edge mid-drag, and how it
- * comes off it.
+ * How the Smart Buttons' box goes onto the composer's edge mid-drag, and comes
+ * off it.
  *
- * While the box is carried freely it is exactly under the pointer: its place
- * (`right`/`bottom`) follows every move and nothing eases it. Only the two
- * moments its place jumps are animated — entering the snap range, where the
- * place jumps onto the edge, and pulling out past it, where the place jumps
- * back under the pointer. At each the box is drawn where it was a frame
- * before, by a `transform` that makes up the jump, and that offset is then
- * let go of:
+ * Only the two moments its place (`right`/`bottom`) jumps are animated: the box
+ * is drawn where it was a frame before, by a `transform` that makes up the
+ * jump, and that offset is then let go of. The place itself is never animated,
+ * so nothing is laid out again for the motion and the box goes on following the
+ * pointer one to one while the offset springs back.
  *
- * - **onto the edge** (`data-snapping="in"`): a short decelerating glide,
- *   `--motion-base`, so it slides in and sticks;
- * - **off the edge** (`data-snapping="out"`): a spring with a little
- *   overshoot (`SNAP_OUT_SPRING`), so it catches up with the pointer
- *   elastically — the pointer keeps moving meanwhile, the place follows it
- *   one to one, and only the offset springs back to nothing.
- *
- * The place itself is never animated, so nothing is laid out again for the
- * motion; only the box's transform changes from frame to frame. Under Reduce
- * Motion there is no offset: the box is where its place says, at once.
- *
- * It reads the box as drawn — its `right`/`bottom`, and `data-dragging` /
- * `data-anchored` — after each render, so it is told nothing and adds no
- * render of its own.
+ * It reads the box as drawn (its `right`/`bottom`, and `data-dragging` /
+ * `data-anchored`) after each render, so it is told nothing and adds no render
+ * of its own.
  */
 
 import { clamp } from "../../model/clamp";
@@ -32,31 +19,26 @@ import { motionMs } from "../motion";
 import { reducedMotion } from "../reducedMotion";
 import type { Edges, Point } from "../../model/geometry";
 
-/**
- * The spring off the edge, per unit mass: about 12% overshoot, at rest in
- * about a third of a second.
- */
+/** Per unit mass: about 12% overshoot, at rest in about a third of a second. */
 export const SNAP_OUT_SPRING = { stiffness: 380, damping: 22 } as const;
 
-/** Under this offset (px) and speed (px/s) the spring is at rest. */
+/** In px and px/s. */
 const REST = { offset: 0.5, speed: 8 } as const;
 
 /** The longest frame a step takes, so a stalled tab does not fling the box. */
 const MAX_STEP_S = 1 / 30;
 
-/** Decelerating: fast at first, at rest at the end. */
 export function easeOutCubic(t: number): number {
   const clamped = clamp(t, 0, 1);
   return 1 - (1 - clamped) ** 3;
 }
 
-/** Where the spring has something, and how fast that moves. */
 interface Sway {
   readonly offset: Point;
   readonly velocity: Point;
 }
 
-/** One step of the spring pulling `offset` to nothing; `dt` in seconds. */
+/** `dt` in seconds. */
 export function springStep({ offset, velocity }: Sway, dt: number): Sway {
   const step = Math.min(dt, MAX_STEP_S);
   const { stiffness, damping } = SNAP_OUT_SPRING;
@@ -68,7 +50,6 @@ export function springStep({ offset, velocity }: Sway, dt: number): Sway {
   };
 }
 
-/** Whether the spring has come to rest. */
 export function springAtRest({ offset, velocity }: Sway): boolean {
   return (
     Math.hypot(offset.x, offset.y) < REST.offset &&
@@ -81,7 +62,6 @@ type Motion =
       readonly kind: "in";
       readonly from: Point;
       readonly start: number;
-      /** How long it takes. */
       readonly over: number;
     }
   | {
@@ -109,7 +89,7 @@ export function useSnapGlide(own: RefObject<HTMLElement | null>): void {
   const motion = useRef<Motion | undefined>(undefined);
   const frame = useRef<number | undefined>(undefined);
 
-  /** Where the box is drawn from its place now (in `right`/`bottom` terms). */
+  /** In `right`/`bottom` terms, from its place now. */
   const current = (now: number): Point => {
     const each = motion.current;
     if (each === undefined) return { x: 0, y: 0 };
@@ -180,7 +160,6 @@ export function useSnapGlide(own: RefObject<HTMLElement | null>): void {
     ) {
       return;
     }
-    // The place jumped onto the edge or off it: drawn where it was, then let go.
     const over = motionMs("--motion-base");
     if (snap === "on" && over === 0) {
       stop(element);

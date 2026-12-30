@@ -1,10 +1,3 @@
-/**
- * Where the window's Editors are put together (`docs/editor.md`,
- * `EditorHost`), and handed over whole: over the Workspaces and where each
- * runs, the settings and the keys, what the enabled extensions add to them,
- * and the panes, the pages and the links they open.
- */
-
 import type { CheckoutChanges } from "./checkoutChanges.js";
 import { openSettingsWindow } from "./settingsWindow.js";
 import type { AppCoordinator } from "../../model/coordinator.js";
@@ -29,14 +22,10 @@ import { shellWindow } from "./shellWindow.js";
 import { themePublicationIfInstalled } from "./themePublication.js";
 import type { WindowLook } from "./windowLook.js";
 
-/** What the Editors are made of. */
 export interface EditorParts {
-	/** Where DevHub's state is: `state.json`'s folder. */
 	readonly stateFolder: string;
 	readonly settings: SettingsReader;
-	/** The settings an Editor resolves with, and what sets one. */
 	readonly editorSettings: EditorSettings;
-	/** DevHub's own keys, as the settings bind them. */
 	readonly keymap: RunningKeymap;
 	readonly coordinator: AppCoordinator;
 	readonly extensions: EnabledExtensions;
@@ -45,13 +34,10 @@ export interface EditorParts {
 	readonly pages: PagePublication;
 	readonly pagesShown: PagesShown;
 	readonly windowLook: WindowLook;
-	/** The one register of what the person is asked. */
 	readonly questions: Questions;
 	readonly notices: Notices;
 	readonly askFolderTrust: EditorHostPorts["askFolderTrust"];
-	/** What is changed in each Workspace's checkout. */
 	readonly git: CheckoutChanges;
-	/** What a Workspace's Editor holds unsaved changed (`EditorHost.unsaved`). */
 	readonly unsavedChanged: () => void;
 }
 
@@ -99,8 +85,6 @@ export function wireEditors(parts: EditorParts): EditorHost {
 		addLanguageServer: (language) => {
 			openSettingsWindow("Editor", language);
 		},
-		// The Editor's window commands (`editor/session/windows.ts`): the
-		// person's, in its own Workspace.
 		runPane: async (workspaceId, words, byKey) => {
 			await panes.lockMarked(
 				byKey,
@@ -131,8 +115,6 @@ export function wireEditors(parts: EditorParts): EditorHost {
 			notices.resolve(key);
 		},
 		openLink: async (url, workspaceId) => {
-			// A `devhub:` link is a place inside DevHub, never the
-			// system's to open (`model/devhubLink.ts`).
 			if (isDevhubLink(url))
 				throw new Refusal(`${url} は DevHub の外で開くリンクではありません`);
 			await pagesShown.openLink(url, { workspaceId, page: workspaceId });

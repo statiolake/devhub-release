@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-/** The parts that are elements, and the menus, as a frame's script has them. */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { templates } from "./templates";
 import { installMenus } from "./menus";

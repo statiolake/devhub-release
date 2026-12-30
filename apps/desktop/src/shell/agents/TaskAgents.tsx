@@ -1,8 +1,6 @@
-/**
- * A task's Agents as the board draws them, with the Workspaces they work in:
- * a chip each, and the end of a direct talk beside its Agent's.
- */
+/** A task's Agents as the board draws them, with the Workspaces they work in. */
 
+import { isTaskMember } from "../../ipc/boardReading";
 import { RUNS_ON } from "../../model/conversation";
 import { AskButton } from "../components/AskButton";
 import type { AgentId, WorkspaceId } from "../../model/ids";
@@ -16,7 +14,7 @@ import {
   DIRECT_TALK,
   DIRECT_TALK_END,
   DIRECT_TALK_STATE,
-  HOLDS_THE_REST,
+  HOLDING_THE_REST,
 } from "../../model/directTalk";
 import { shellBridge } from "../window/bridge";
 import { agentStatusWord } from "../../model/agentStatus";
@@ -25,11 +23,9 @@ import { PlaceChip, PlaceChipFacts } from "../components/PlaceChip";
 import { CLOSING_WORD, stoppedSaid } from "../../model/stoppedAgent";
 import { SETTING_LABELS } from "../conversation/SettingPicker";
 
-/** What pressing a task's places does. */
 export interface TaskPlacePresses {
-  /** An agent pill: jump to it (a deliberate move). */
+  /** A deliberate move. */
   readonly onFocusAgent: (agentId: AgentId) => void;
-  /** A Workspace's chip: selected, as the sidebar does. */
   readonly onFocusWorkspace: (workspaceId: WorkspaceId) => void;
 }
 
@@ -44,10 +40,8 @@ export interface TaskPlaceChipsProps extends TaskPlacePresses {
 }
 
 /**
- * Where a task is worked, as chips for its page and its popover: its agents
- * (`shownAgents`), beside each the end of a direct talk with it and the
- * Workspace it is in, which is selected as the sidebar does. A Workspace no
- * agent of it is in comes first.
+ * Beside each Agent the Workspace it is in; a Workspace no agent of it is in
+ * comes first.
  */
 export function TaskPlaceChips({
   task,
@@ -84,7 +78,7 @@ export function TaskPlaceChips({
         <Fragment key={agent.agentId}>
           <AgentPill
             agent={agent}
-            member={agent.agentId === task.memberAgentId}
+            member={isTaskMember(task, agent)}
             onFocusAgent={onFocusAgent}
           />
           {agent.directTalk === undefined ? null : (
@@ -100,19 +94,16 @@ export function TaskPlaceChips({
 }
 
 /**
- * The person talks with a task's agent directly (`TaskAgentWire.directTalk`):
- * said beside its pill, with the end of it — the switch on its conversation's
- * status bar turned off (`DirectTalk.setDirectTalk`), after which
- * the held deliveries go and the leader catches up (`direct_talk`). Unlike
- * the switch, it does not send the composer's words, which are not in view
- * here: they stay, and main says so in a notice (`endDirectTalk`).
+ * The end of a direct talk, beside the pill of the agent it is with. Unlike the
+ * switch of its conversation, it does not send the composer's words, which are
+ * not in view here (`endDirectTalk`).
  */
 function EndDirectTalk({ agent }: { readonly agent: TaskAgentWire }) {
   const reportFailure = useAgentsPart("reportFailure");
   return (
     <AskButton
       data-size="small"
-      title={`${agent.name} と${DIRECT_TALK_STATE}: ${HOLDS_THE_REST}。終了しても入力欄の文は送らない。`}
+      title={`${agent.name} と${DIRECT_TALK_STATE}: ${HOLDING_THE_REST}。終了しても入力欄の文は送らない。`}
       ask={() => shellBridge().endDirectTalk(agent.agentId)}
       failed={reportFailure}
     >
@@ -122,16 +113,14 @@ function EndDirectTalk({ agent }: { readonly agent: TaskAgentWire }) {
 }
 
 /**
- * The model and the effort an Agent runs on, as its pill's facts, in the
- * words its conversation's pickers show (`TaskAgentWire.runs`): the model
- * first, so the effort gives way first. A CLI with no effort says the
- * model alone; nothing known says nothing.
+ * In the words its conversation's pickers show (`TaskAgentWire.runs`): the
+ * model first, so the effort gives way first.
  */
 export function runsFacts(runs: TaskAgentWire["runs"]): readonly string[] {
   return RUNS_ON.flatMap((part) => runs?.[part] ?? []);
 }
 
-/** The same, named, for a tooltip: where the pill is too small or cut. */
+/** For a tooltip: where the pill is too small or cut. */
 function runsTold(runs: TaskAgentWire["runs"]): string {
   return RUNS_ON.map((part) =>
     runs?.[part] === undefined
@@ -147,15 +136,15 @@ function endWord(agent: TaskAgentWire): string | undefined {
 }
 
 /**
- * A task's agent on its node in the plan: the pill with room for its name
- * alone, and not pressed (the node is). The rest is its tooltip's.
+ * On its node in the plan: the pill with room for its name alone, and not
+ * pressed (the node is).
  */
 export function AgentMark({
   agent,
   status,
 }: {
   readonly agent: TaskAgentWire;
-  /** The mark its node draws of its status (`nodeAgentStatus`). */
+  /** `nodeAgentStatus`'s. */
   readonly status: TaskAgentWire["status"];
 }) {
   const word =
@@ -173,27 +162,18 @@ export function AgentMark({
   );
 }
 
-/**
- * What opens a task's ended agent's conversation over the board
- * (`EndedConversation`): the board's, given to every pill under it.
- */
+/** The board's, given to every pill under it. */
 export const OpenEnded = createContext<(agent: TaskAgentWire) => void>(() => {
   throw new Error("a task's agent pill is drawn outside the board");
 });
 
-/**
- * A task's agent, as a pill: open, it jumps to it; stopped, it opens its
- * conversation as it ended, read without starting its CLI
- * (`EndedConversation`), where it can be resumed — `agent resume <id>`'s
- * path, the person's own act.
- */
+/** `docs/orchestrator.md`, "A task's agent pill". */
 export function AgentPill({
   agent,
   member,
   onFocusAgent,
 }: {
   readonly agent: TaskAgentWire;
-  /** The task's member (`TaskWire.memberAgentId`): marked 担当. */
   readonly member: boolean;
   readonly onFocusAgent: TaskPlacePresses["onFocusAgent"];
 }) {

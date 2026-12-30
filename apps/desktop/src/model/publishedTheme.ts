@@ -1,59 +1,36 @@
 /**
  * What DevHub tells the programs in its terminals about the colour theme it
- * wears.
- *
- * It *publishes* the theme — its name, its kind, and the sixteen ANSI colours
- * with the background, foreground, cursor and selection its own terminals
- * were given — for a person's config to use (fzf, a shell prompt, an
- * editor). Two channels carry the same value
- * (`main/shell/themePublication.ts` sends it):
- *
- * - **the environment** of every new pane (`themeEnvironment`), stated in each
- *   DevHub tmux server's global environment;
- * - **a file** (`themeFileText`, at `themeFilePath`), rewritten atomically on
- *   every change, for programs already running to watch.
- *
- * This module is the value and its spellings, with nothing to do with how they
- * are delivered. The documented interface is `docs/window-and-pages.md`,
- * "Terminal programs".
+ * wears (`docs/window-and-pages.md`, "Terminal programs"): the value and its
+ * spellings. `main/shell/themePublication.ts` delivers it.
  */
 
 import { join } from "node:path";
 import type { ProfileLocations } from "./profile.js";
 import { ANSI_COLOURS, hexOf, over, parseCssColor } from "./themes/color.js";
 import { type ThemeKind, themeKindOf, type Theme } from "./themes/theme.js";
+import { jsonFileText } from "./jsonFileText.js";
 
-/**
- * The theme's colours, each as `#rrggbb`, made opaque over the background; its
- * `palette` is called `ansi` in the file.
- */
 export type PublishedThemeColors = Omit<Theme, "name" | "palette"> & {
   readonly ansi: Theme["palette"];
 };
 
-/** The value itself, as `theme.json` holds it. */
 export interface PublishedTheme {
-  /** The format of this object; a reader may refuse one it does not know. */
+  /** A reader may refuse one it does not know. */
   readonly version: 2;
-  /** What `[appearance] theme` names it by. */
   readonly name: string;
   readonly kind: ThemeKind;
-  /** What `background` a program that only knows two should take. */
   readonly background: ThemeKind;
-  /** True while a theme is only being worn for this session (Theme: Preview…). */
+  /** Worn for this session only (Theme: Preview…). */
   readonly temporary: boolean;
   readonly colors: PublishedThemeColors;
-  /** A ready `fzf --color=` value. */
   readonly fzf: string;
 }
 
-/** The theme a published one is of, its colours as they were published. */
 export function themeOfPublished(published: PublishedTheme): Theme {
   const { ansi, ...colors } = published.colors;
   return { name: published.name, ...colors, palette: ansi };
 }
 
-/** The variable names, in one place: they are the interface. */
 export const THEME_ENV = {
   name: "DEVHUB_THEME",
   kind: "DEVHUB_THEME_KIND",
@@ -66,8 +43,8 @@ export const THEME_ENV = {
 const BLACK = { r: 0, g: 0, b: 0 };
 
 /**
- * A CSS colour as `#rrggbb`, a translucent one painted on `ground` (which
- * is itself opaque). `undefined` for a value that is not a colour.
+ * A CSS colour as `#rrggbb`, a translucent one painted on `ground`, which is
+ * itself opaque. Undefined for what is no colour.
  */
 export function opaqueHex(value: string, ground?: string): string | undefined {
   const color = parseCssColor(value);
@@ -76,7 +53,6 @@ export function opaqueHex(value: string, ground?: string): string | undefined {
   return hexOf(over(color, under ?? BLACK));
 }
 
-/** The theme's colours, every one made `#rrggbb`. */
 function publishedColorsOf(theme: Theme): PublishedThemeColors {
   const background = opaqueHex(theme.background) ?? "#000000";
   const foreground = opaqueHex(theme.foreground, background) ?? "#cccccc";
@@ -101,9 +77,8 @@ function publishedColorsOf(theme: Theme): PublishedThemeColors {
 }
 
 /**
- * `fzf --color=` from the terminal palette: the ground and ink are the
- * terminal's own, the current line is the selection, and the accents are the
- * ANSI colours a hand-made fzf scheme usually takes them from.
+ * The accents are the ANSI colours a hand-made fzf scheme usually takes them
+ * from.
  */
 export function fzfColorsOf(colors: PublishedThemeColors): string {
   const ansi = (index: number): string =>
@@ -127,11 +102,7 @@ export function fzfColorsOf(colors: PublishedThemeColors): string {
   ].join(",");
 }
 
-/**
- * `DEVHUB_THEME_COLORS`: `key=#rrggbb` pairs separated by spaces — `bg fg
- * cursor cursor_text selection [selection_fg] color0 … color15` — which a
- * shell splits with nothing but its own word splitting.
- */
+/** A shell splits it with nothing but its own word splitting. */
 export function themeColorsString(colors: PublishedThemeColors): string {
   return [
     `bg=${colors.background}`,
@@ -163,10 +134,7 @@ export function publishedThemeOf(
   };
 }
 
-/**
- * The variables a new pane is given. `themeFile` only where the file is on the
- * machine the pane runs on — this Mac's; a host's panes are told the rest.
- */
+/** `themeFile` only where the file is on the machine the pane runs on. */
 export function themeEnvironment(
   theme: PublishedTheme,
   themeFile: string | undefined,
@@ -181,17 +149,10 @@ export function themeEnvironment(
   };
 }
 
-/** `theme.json`'s text: stable key order, one trailing newline. */
 export function themeFileText(theme: PublishedTheme): string {
-  return `${JSON.stringify(theme, null, 2)}\n`;
+  return jsonFileText(theme);
 }
 
-/**
- * `$XDG_STATE_HOME/devhub/theme.json` (`~/.local/state/devhub/theme.json`
- * when it is unset) — a path a config outside DevHub can name without asking
- * DevHub where it is. A profile other than the default writes its own,
- * `devhub-<profile>/`, as it has its own config directory.
- */
 export function themeFilePath(
   profile: Pick<ProfileLocations, "stateDirectory">,
 ): string {

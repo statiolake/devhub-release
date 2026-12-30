@@ -1,20 +1,19 @@
-/**
- * The two moments of a Workspace asked for (`workspaceOpenings.ts`): in the
- * model, and open. Against the coordinator itself; what answers for the
- * machine is this file.
- */
+/** Against the coordinator itself. What answers for the machine is this file. */
 
+import type { OperationId } from "../../model/ids.js";
+import {
+	aConfirmationId,
+	anAgentId,
+	aWorkspaceId,
+	anOperationId,
+} from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { sidebarWorkspaces } from "../../model/sidebarOrder.js";
 import type { Effect } from "../../model/coordinator.js";
-import { agentId, workspaceId } from "../../model/ids.js";
 import { workspaceLocation } from "../../model/location.js";
 import {
-	confirmationId,
-	operationId,
 	requestedLocation,
 	type IntentOutcome,
-	type OperationId,
 	type ProviderEvent,
 	type UserIntent,
 } from "../../model/intents.js";
@@ -29,14 +28,14 @@ import { PortFailure } from "../terminal/ports.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { WorkspaceOpenings } from "./workspaceOpenings.js";
 
-const WS_A = workspaceId("550e8400-e29b-41d4-a716-446655440000");
-const WS_B = workspaceId("550e8400-e29b-41d4-a716-446655440001");
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
+const WS_A = aWorkspaceId("550e8400-e29b-41d4-a716-446655440000");
+const WS_B = aWorkspaceId("550e8400-e29b-41d4-a716-446655440001");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 const at = (path: string) =>
 	requestedLocation({ kind: "ssh", host: "build.example.com", path });
 
 const operationAt = (count: number) =>
-	operationId(
+	anOperationId(
 		`550e8400-e29b-41d4-a716-${count.toString(16).padStart(12, "0")}`,
 	);
 
@@ -46,7 +45,7 @@ function setup() {
 		workspaceId: () => ids.shift() ?? WS_B,
 		agentId: () => AGENT,
 		confirmationId: () =>
-			confirmationId("550e8400-e29b-41d4-a716-4466554400c0"),
+			aConfirmationId("550e8400-e29b-41d4-a716-4466554400c0"),
 	});
 	let operations = 0;
 	const waiting = new Map<OperationId, PromiseWithResolvers<IntentOutcome>>();
@@ -94,7 +93,6 @@ function setup() {
 		labelOf: () => "api",
 		report: (notice) => notices.push(notice),
 	});
-	/** The machine answers what it was last asked. */
 	const answer = (path: string | undefined) => {
 		const effect = effects.findLast(
 			(one) => one.kind === "resolve_workspace_path",
@@ -105,14 +103,14 @@ function setup() {
 			token.operationId,
 			path === undefined
 				? {
-						type: "workspace_path_unresolved",
+						kind: "workspace_path_unresolved",
 						token,
 						failure: namedFailureAt("workspace_unavailable", "no such folder")
 							.wire,
 						reason: "no such folder",
 					}
 				: {
-						type: "workspace_path_resolved",
+						kind: "workspace_path_resolved",
 						token,
 						location: workspaceLocation(at(path)),
 					},
@@ -139,7 +137,7 @@ function setup() {
 describe("a Workspace asked for", () => {
 	it("is in the model before its machine answers, and open once it has", async () => {
 		const { openings, answer, model, rows } = setup();
-		// Where its name would put it (`api`) is above both.
+		// Its name (`api`) would put it above both.
 		const [first, second] = ["/dev/first", "/dev/second"].map((path) => {
 			const workspace = localWorkspace(path);
 			model.addWorkspace(workspace);
@@ -152,7 +150,6 @@ describe("a Workspace asked for", () => {
 		);
 		expect(asked.id).toBe(WS_A);
 		expect(model.workspace(WS_A)?.opened).toBe(false);
-		// Under the row it was asked for from.
 		expect(rows()).toEqual([first, WS_A, second]);
 		const place = openings.launchPlace(WS_A);
 		answer("/srv/api");
@@ -200,7 +197,6 @@ describe("a Workspace asked for", () => {
 			kind: "failed",
 			detail: "no such folder",
 		});
-		// Asked of it later, the same.
 		await expect(openings.whenOpened(WS_A)).rejects.toMatchObject({
 			wire: { detail: "no such folder" },
 		});
@@ -244,10 +240,9 @@ describe("how a Workspace asked for ends", () => {
 		dispatched.length = 0;
 		openings.again(WS_A);
 		expect(dispatched).toEqual([
-			{ type: "retry_workspace", workspaceId: WS_A },
+			{ kind: "retry_workspace", workspaceId: WS_A },
 		]);
 		expect(model.workspace(WS_A)?.state).toEqual({ kind: "under_way" });
-		// Pressed twice, it is tried once.
 		openings.again(WS_A);
 		expect(dispatched).toHaveLength(1);
 	});

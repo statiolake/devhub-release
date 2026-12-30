@@ -3,14 +3,11 @@ import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ConversationActionsProvider } from "./ConversationContext";
-import { Markdown } from "./Markdown";
 import { deckOf, MARP_OPTIONS, offlineCss, renderMarp } from "./marp";
 import { deckName, SLIDE_MENU } from "./MarpPreview";
 import {
@@ -21,7 +18,7 @@ import {
   previewKindOfFile,
   previewKindsOfPath,
 } from "./previewKinds";
-import { fakeActions, type FakeActions } from "./surface.testKit";
+import { drawMarkdown, fakeActions } from "./surface.testKit";
 
 const png = vi.hoisted(() => ({ svgToPng: vi.fn() }));
 vi.mock("./diagramCopy", async (original) => ({
@@ -30,15 +27,6 @@ vi.mock("./diagramCopy", async (original) => ({
 }));
 
 afterEach(cleanup);
-
-function draw(source: string, actions: FakeActions = fakeActions()) {
-  const view = render(
-    <ConversationActionsProvider value={actions}>
-      <Markdown source={source} streaming={false} />
-    </ConversationActionsProvider>,
-  );
-  return { ...view, actions };
-}
 
 const DECK =
   "---\nmarp: true\ntitle: Atlas pitch\n---\n\n# One\n\n---\n\n# Two\n";
@@ -108,7 +96,6 @@ describe("the registry of previewable kinds", () => {
     expect(
       previewKindOfFence("markdown", "# A", MAX_PREVIEW_DEPTH),
     ).toBeUndefined();
-    // Not Markdown drawn by the conversation: a deck is still a deck.
     expect(previewKindOfFence("marp", "# A", MAX_PREVIEW_DEPTH)?.id).toBe(
       "marp",
     );
@@ -158,7 +145,6 @@ describe("a Marp deck", () => {
       expect(slide).toContain('class="marpit"');
       expect(slide).not.toMatch(/@import/u);
     }
-    // Raw HTML in the deck is its text, never an element.
     expect(slides[2]).not.toMatch(/<script/iu);
     expect(slides[2]).toContain("&lt;script&gt;");
     expect(printHtml).toMatch(/@page\{size:1280px 720px;margin:0\}/u);
@@ -173,7 +159,7 @@ describe("a Marp deck", () => {
   });
 
   it("is drawn one slide at a time, flipped by button and arrow key", async () => {
-    draw(`\`\`\`marp\n${DECK}\`\`\`\n`);
+    drawMarkdown(`\`\`\`marp\n${DECK}\`\`\`\n`);
     const first = await screen.findByRole("img", { name: "スライド 1 / 2" });
     expect(first.getAttribute("src")).toMatch(/^data:image\/svg\+xml/u);
     expect(screen.getByText("1 / 2")).toBeInTheDocument();
@@ -183,7 +169,6 @@ describe("a Marp deck", () => {
       screen.getByRole("img", { name: "スライド 2 / 2" }),
     ).toBeInTheDocument();
     const stage = screen.getByRole("group", { name: "スライド 2 / 2" });
-    // With ⌘ the arrow is not the deck's.
     fireEvent.keyDown(stage, { key: "ArrowLeft", metaKey: true });
     expect(
       screen.getByRole("img", { name: "スライド 2 / 2" }),
@@ -192,7 +177,6 @@ describe("a Marp deck", () => {
     expect(
       screen.getByRole("img", { name: "スライド 1 / 2" }),
     ).toBeInTheDocument();
-    // Nothing of the deck is markup in the page.
     expect(document.querySelector("section, foreignObject")).toBeNull();
   });
 
@@ -204,7 +188,7 @@ describe("a Marp deck", () => {
         .mockResolvedValueOnce("save-pdf")
         .mockResolvedValueOnce("save-images"),
     });
-    draw(`\`\`\`markdown\n${DECK}\`\`\`\n`, actions);
+    drawMarkdown(`\`\`\`markdown\n${DECK}\`\`\`\n`, actions);
     await screen.findByRole("img", { name: "スライド 1 / 2" });
     fireEvent.click(screen.getByRole("button", { name: "スライドを保存" }));
     await waitFor(() => expect(actions.saveSlidesPdf).toHaveBeenCalled());
@@ -233,7 +217,7 @@ describe("a Marp deck", () => {
     const actions = fakeActions({
       showContextMenu: vi.fn().mockResolvedValue("copy-source"),
     });
-    draw(`\`\`\`marp\n${DECK}\`\`\`\n`, actions);
+    drawMarkdown(`\`\`\`marp\n${DECK}\`\`\`\n`, actions);
     const slide = await screen.findByRole("img", { name: "スライド 1 / 2" });
     fireEvent.contextMenu(slide, { clientX: 5, clientY: 6 });
     await waitFor(() =>
@@ -255,7 +239,7 @@ describe("a Markdown block", () => {
     "````markdown\n# Atlas\n\nA **small** tool.\n\n```js\nconst a = 1;\n```\n````\n";
 
   it("is drawn by the conversation's own renderer, in a frame", () => {
-    const { container } = draw(README);
+    const { container } = drawMarkdown(README);
     const figure = container.querySelector(
       'figure[data-kind="markdown"]',
     ) as HTMLElement;
@@ -264,14 +248,13 @@ describe("a Markdown block", () => {
       within(figure).getByRole("heading", { name: "Atlas" }),
     ).toBeInTheDocument();
     expect(within(figure).getByText("small").tagName).toBe("STRONG");
-    // The code inside it is a code block of its own.
     expect(figure.querySelector(".conversation-code code")?.textContent).toBe(
       "const a = 1;",
     );
   });
 
   it("toggles to its source and back", () => {
-    draw(README);
+    drawMarkdown(README);
     fireEvent.click(screen.getByRole("button", { name: "ソースを表示" }));
     expect(screen.getByText(/# Atlas/u)).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Atlas" })).toBeNull();
@@ -280,7 +263,7 @@ describe("a Markdown block", () => {
   });
 
   it("copies its source, with the drawn document as HTML beside it", async () => {
-    const { actions } = draw(README);
+    const { actions } = drawMarkdown(README);
     fireEvent.click(screen.getByRole("button", { name: "Markdown をコピー" }));
     await waitFor(() => expect(actions.writeClipboardRich).toHaveBeenCalled());
     const content = await vi.mocked(actions.writeClipboardRich).mock
@@ -289,7 +272,6 @@ describe("a Markdown block", () => {
       "# Atlas\n\nA **small** tool.\n\n```js\nconst a = 1;\n```",
     );
     expect(content.html).toContain("<strong>small</strong>");
-    // What the conversation draws around a block is not part of the copy.
     expect(content.html).not.toContain("<button");
     expect(content.html).not.toContain("conversation-code-header");
   });
@@ -298,7 +280,7 @@ describe("a Markdown block", () => {
     const actions = fakeActions({
       showContextMenu: vi.fn().mockResolvedValue("copy-source"),
     });
-    draw(README, actions);
+    drawMarkdown(README, actions);
     fireEvent.contextMenu(screen.getByRole("heading", { name: "Atlas" }));
     await waitFor(() => expect(actions.writeClipboard).toHaveBeenCalled());
     expect(actions.showContextMenu).toHaveBeenCalledWith(
@@ -315,20 +297,15 @@ describe("a Markdown block", () => {
         ? "# Innermost"
         : `${fence}markdown\n# Level ${depth}\n\n${nest(depth - 1)}\n${fence}`;
     };
-    const { container } = draw(`${nest(4)}\n`);
+    const { container } = drawMarkdown(`${nest(4)}\n`);
     expect(
       container.querySelectorAll('figure[data-kind="markdown"]'),
     ).toHaveLength(MAX_PREVIEW_DEPTH);
-    // The level past the guard is its source, as code.
     expect(screen.getByText(/# Level 2/u).closest("pre")).not.toBeNull();
   });
 
   it("is code while its fence is still open", () => {
-    render(
-      <ConversationActionsProvider value={fakeActions()}>
-        <Markdown source={"```markdown\n# Atlas\n"} streaming />
-      </ConversationActionsProvider>,
-    );
+    drawMarkdown("```markdown\n# Atlas\n", undefined, true);
     expect(screen.queryByRole("heading", { name: "Atlas" })).toBeNull();
     expect(screen.getByText("# Atlas")).toBeInTheDocument();
   });

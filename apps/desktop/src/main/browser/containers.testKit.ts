@@ -1,7 +1,6 @@
 /**
- * A Workspace's browser whose tabs' pages are stood in for: what its
- * containers are and may do is a rule; the real profiles are
- * `test/browser`'s.
+ * A Workspace's browser whose tabs' pages are stood in for; the real profiles
+ * are `test/browser`'s.
  */
 
 import { aWorkspaceId } from "../../model/ids.testKit.js";
@@ -65,20 +64,17 @@ export class FakeContents extends EventEmitter {
 
 const PAGES = fakesOf<Electron.WebContents, FakeContents>("WebContents");
 
-/** `page` as a browser is handed it, and the page behind a tab. */
 export const pageMadeAs = (page: FakeContents) => PAGES.as(page);
 export const fakePage = (tab: Pick<BrowserTab, "contents">) =>
 	PAGES.of(tab.contents);
 
-/** A profile's session, of what a test says it answers. */
 export const aSession = (
 	answers: Parameters<typeof fakeOf<Electron.Session>>[1] = {},
 ) => fakeOf<Electron.Session>("Session", answers);
 
 /**
- * Where the tabs' pages are made (`tabViews.ts`), stood in for: a page in
- * the session of the partition main decided, `prepare`d first when a test
- * says how its loads go.
+ * Pages in the session of the partition main decided, each `prepare`d first
+ * when a test says how its loads go.
  */
 export function fakePages(
 	sessions: (partition: string) => unknown,
@@ -99,13 +95,12 @@ export function fakePages(
 	};
 }
 
-/** No file reaches a page in these tests. */
 export const NO_FILES: BrowserFilePorts = {
 	approve: () => Promise.reject(new Error("not in this test")),
 	personChooses: () => undefined,
 };
 
-/** What a Workspace's browser asks of the rest of DevHub: nothing is told, and nobody asks. */
+/** Nothing is told, and nobody asks. */
 export const quietBrowser = () =>
 	({
 		clearSite: () => Promise.reject(new Error("not in this test")),
@@ -138,7 +133,7 @@ export const quietBrowser = () =>
 
 export function browser(
 	given: {
-		/** Where what is done is logged; nothing is to be, without it. */
+		/** Nothing is to be logged, without it. */
 		readonly audit?: AuditLog;
 		/** The kept profile. */
 		readonly full?: Parameters<typeof aSession>[0];

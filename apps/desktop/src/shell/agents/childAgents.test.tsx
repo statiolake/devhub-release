@@ -1,17 +1,12 @@
 // @vitest-environment jsdom
 
-/**
- * What an Agent shown in another's conversation says of itself as a
- * subagent, and its line — and a waiting or failed delivery's — among the
- * background tasks.
- */
-
-import { taskId } from "../../model/orchestrationIds";
+import { bothRead } from "../../model/refusal";
+import { aTaskId } from "../../model/ids.testKit.js";
 import type { Fork, QueuedFork, WorkingFork } from "../../model/forkWait";
-import { anAgentId, aWorkspaceId } from "../../model/ids.testKit";
+import { anAgentId } from "../../model/ids.testKit";
 import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Standing } from "../../model/conversationStanding";
+import type { AgentStanding } from "../../model/agentReading";
 import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
 import {
   childAgent,
@@ -22,6 +17,7 @@ import {
   type ShownAgent,
   type ShownWork,
 } from "./childAgents";
+import { aShownAgent } from "./agents.fixture";
 import { shellBridgeOf } from "../bridge.testKit.js";
 import { taskWire } from "./task.fixture.js";
 
@@ -31,43 +27,21 @@ afterEach(() => {
 
 const LEADER = anAgentId("leader");
 
-function agent(over: Partial<ShownAgent> = {}): ShownAgent {
-  return {
-    id: anAgentId("agent-2"),
-    workspaceId: aWorkspaceId("w-1"),
-    name: "!12 の対応",
-    title: "!12 の対応",
-    cli: "Claude",
-    notStarted: undefined,
-    billingVia: undefined,
-    apiAsk: undefined,
-    credentialQuestions: undefined,
-    notice: undefined,
-    filesHere: true,
-    drawn: { status: "working", unread: undefined },
-    standing: { at: "turn" },
-    launch: undefined,
-    failure: undefined,
-    failed: false,
-    ...over,
-  };
-}
-
 const DELIVERY = {
   key: "fork-1",
   label: "%7 の対応",
-  tasks: [taskId(7)],
+  taskIds: [aTaskId(7)],
   queuedAt: 1_000,
 };
 const queued = (over: Partial<QueuedFork> = {}): QueuedFork => ({
   ...DELIVERY,
-  state: "queued",
+  kind: "queued",
   held: { kind: "starting" },
   ...over,
 });
 const working = (over: Partial<WorkingFork> = {}): WorkingFork => ({
   ...DELIVERY,
-  state: "working",
+  kind: "working",
   agentId: anAgentId("agent-2"),
   startedAt: 2_000,
   ...over,
@@ -77,7 +51,7 @@ const child = (of: ShownAgent) =>
   childAgent(of, () => null, { current: undefined });
 /** What the pane has of an Agent before it is placed. */
 const seen = (over: Partial<ShownAgent> = {}) => {
-  const { failed: _failed, title: _title, ...rest } = agent(over);
+  const { failed: _failed, title: _title, ...rest } = aShownAgent(over);
   return rest;
 };
 
@@ -85,7 +59,7 @@ describe("what is shown in a conversation", () => {
   const board = {
     ...EMPTY_BOARD,
     orchestratorAgentId: LEADER,
-    tasks: [taskWire({ id: taskId(7), title: "Fix the parser" })],
+    tasks: [taskWire({ id: aTaskId(7), title: "Fix the parser" })],
     forks: [working({ activity: "Read a.ts" }), queued({ key: "fork-2" })],
   };
 
@@ -103,7 +77,7 @@ describe("what is shown in a conversation", () => {
 
   it("leaves the deliveries to the main leader's own, and is nothing where there is nothing", () => {
     expect(shownIn(anAgentId("another"), [seen()], board)).toEqual({
-      agents: [{ agent: agent(), fork: undefined }],
+      agents: [{ agent: aShownAgent(), fork: undefined }],
       deliveries: [],
     });
     expect(shownIn(anAgentId("another"), [], board)).toBeUndefined();
@@ -113,19 +87,25 @@ describe("what is shown in a conversation", () => {
 
 describe("an Agent as a subagent", () => {
   it("has not ended while it is there, unless it or what it was for failed", () => {
-    expect(child(agent()).spawns.state).toBe("running");
+    expect(child(aShownAgent()).spawns.state).toBe("running");
     expect(
-      child(agent({ drawn: { status: "waiting", unread: undefined } })).spawns
-        .state,
+      child(aShownAgent({ drawn: { status: "waiting", unread: undefined } }))
+        .spawns.state,
     ).toBe("running");
     expect(
-      child(agent({ drawn: { status: "idle", unread: undefined } })).spawns
-        .state,
+      child(aShownAgent({ drawn: { status: "idle", unread: undefined } }))
+        .spawns.state,
     ).toBe("idle");
     for (const [failed, word] of [
-      [agent({ drawn: { status: "error", unread: undefined } }), "エラー"],
       [
-        agent({ drawn: { status: "idle", unread: undefined }, failed: true }),
+        aShownAgent({ drawn: { status: "error", unread: undefined } }),
+        "エラー",
+      ],
+      [
+        aShownAgent({
+          drawn: { status: "idle", unread: undefined },
+          failed: true,
+        }),
         "失敗",
       ],
     ] as const)
@@ -136,13 +116,13 @@ describe("an Agent as a subagent", () => {
   });
 
   it("asks with the mark an Agent's question has; at work it is the mark alone", () => {
-    expect(child(agent())).toMatchObject({
+    expect(child(aShownAgent())).toMatchObject({
       asking: false,
       mark: { status: "working", word: "処理中" },
       note: undefined,
     });
     expect(
-      child(agent({ drawn: { status: "waiting", unread: undefined } })),
+      child(aShownAgent({ drawn: { status: "waiting", unread: undefined } })),
     ).toMatchObject({
       asking: true,
       mark: { status: "asking", word: "回答待ち" },
@@ -150,7 +130,7 @@ describe("an Agent as a subagent", () => {
     });
     expect(
       child(
-        agent({
+        aShownAgent({
           credentialQuestions: [],
         }),
       ).asking,
@@ -165,7 +145,7 @@ describe("its line among the background tasks", () => {
   it("opens it, says what it is doing, and stops its turn", async () => {
     const interrupt = vi.fn(() => Promise.resolve());
     window.devhub = shellBridgeOf({ conversation: { interrupt } });
-    const row = line(agent());
+    const row = line(aShownAgent());
     expect(row).toMatchObject({
       title: "!12 の対応",
       kind: "サブエージェント",
@@ -176,45 +156,50 @@ describe("its line among the background tasks", () => {
     await row.stop!.run();
     expect(interrupt).toHaveBeenCalledWith("agent-2");
     const works = working({ activity: "Read a.ts" });
-    expect(line(agent(), works).kind).toBe("Read a.ts");
+    expect(line(aShownAgent(), works).kind).toBe("Read a.ts");
     expect(
-      line(agent({ drawn: { status: "waiting", unread: undefined } }), works)
-        .kind,
+      line(
+        aShownAgent({ drawn: { status: "waiting", unread: undefined } }),
+        works,
+      ).kind,
     ).toBe("回答待ち");
     expect(
-      line(agent({ drawn: { status: "error", unread: undefined } })).kind,
+      line(aShownAgent({ drawn: { status: "error", unread: undefined } })).kind,
     ).toBe("エラー");
   });
 
   it("says why there is nothing to stop", () => {
-    const stoppable = (at: Standing | undefined, status = "idle") =>
+    const stoppable = (standing: AgentStanding | undefined, status = "idle") =>
       line(
-        agent({
+        aShownAgent({
           drawn: {
             status: status as ShownAgent["drawn"]["status"],
             unread: undefined,
           },
-          standing: at === undefined ? undefined : { at },
+          standing,
         }),
       ).stop!.stoppable;
     // One whose message did not go waits for the person, with no turn to stop.
     for (const [standing, status] of [
-      ["rest", "idle"],
-      ["background", "background"],
-      ["rest", "error"],
-      ["held", "waiting"],
-      ["broken", "error"],
+      [{ kind: "rest" }, "idle"],
+      [{ kind: "background" }, "background"],
+      [{ kind: "rest" }, "error"],
+      [{ kind: "held" }, "waiting"],
+      [
+        { kind: "broken", stop: { kind: "failed", reason: bothRead("x") } },
+        "error",
+      ],
       [undefined, "unknown"],
     ] as const)
-      expect(stoppable(standing, status), standing).toEqual({
+      expect(stoppable(standing, status), standing?.kind).toEqual({
         reason: expect.any(String) as string,
       });
-    // Not "nothing runs": it is being taken back.
-    expect(stoppable("changing", "working")).toEqual({
+    // It is being taken back, so not "nothing runs".
+    expect(stoppable({ kind: "changing" }, "working")).toEqual({
       reason: expect.stringContaining("巻き戻し") as string,
     });
-    for (const standing of ["turn", "asked", "going", "written"] as const)
-      expect(stoppable(standing), standing).toBe(true);
+    for (const kind of ["turn", "asked", "going", "written"] as const)
+      expect(stoppable({ kind }), kind).toBe(true);
   });
 
   it("of one whose delivery failed says why, and has what can be done in place of Stop", async () => {
@@ -225,10 +210,13 @@ describe("its line among the background tasks", () => {
       dropOrchestratorFork,
     });
     const row = line(
-      agent({ drawn: { status: "idle", unread: undefined }, failed: true }),
+      aShownAgent({
+        drawn: { status: "idle", unread: undefined },
+        failed: true,
+      }),
       {
         ...DELIVERY,
-        state: "failed",
+        kind: "failed",
         startedAt: 2_000,
         endedAt: 3_000,
         failure: { message: "its agent failed", shown: "失敗しました" },
@@ -275,7 +263,7 @@ describe("a delivery's line, with no Agent to open", () => {
     });
     // One whose Agent is still being started is not the leader's.
     const starts = deliveryRow(
-      { ...DELIVERY, state: "starting", startedAt: 2_000 },
+      { ...DELIVERY, kind: "starting", startedAt: 2_000 },
       LEADER,
     );
     expect(starts.kind).toBe("開始中");
@@ -290,7 +278,7 @@ describe("drawing them", () => {
       ({ shown }: { shown: ShownWork }) => useShownHere(LEADER, shown, draw),
       { initialProps: { shown: first } },
     );
-  const its = agent();
+  const its = aShownAgent();
   const first: ShownWork = {
     agents: [{ agent: its, fork: undefined }],
     deliveries: [],
@@ -305,7 +293,9 @@ describe("drawing them", () => {
       shown: {
         agents: [
           {
-            agent: agent({ drawn: { status: "waiting", unread: undefined } }),
+            agent: aShownAgent({
+              drawn: { status: "waiting", unread: undefined },
+            }),
             fork: undefined,
           },
         ],

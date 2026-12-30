@@ -5,11 +5,8 @@
  * key it was; how a program is told of it is the PTY's to say
  * (`main/pty/tmux/input.ts`).
  *
- * Option is Meta per `[terminal] mac_option_is_meta` (`optionKey.ts`): when
- * it is, Option+x is `<M-x>`, by the physical key read through the layout
- * (`baseKeys.ts`); when it is not, the character the layout puts on Option
- * is the key. Cmd chords are DevHub's or the system's, never the terminal's,
- * except Ghostty's editing bindings (below).
+ * Cmd chords are DevHub's or the system's, never the terminal's, except
+ * Ghostty's editing bindings (`EDITING_KEYS`).
  */
 
 import { isImeComposing } from "../../../model/ime";
@@ -27,10 +24,23 @@ import {
   OptionKeys,
   type OptionKeyEvent,
 } from "../../surfaces/optionKey";
+import { typesCharacter } from "../../../model/keyPress";
 
 export interface KeyLike
   extends KeyInput,
     Partial<Pick<OptionKeyEvent, "type" | "location">> {}
+
+/**
+ * Ghostty's macOS editing bindings, exactly their modifiers, either Option,
+ * whatever the setting: an arrow is a chord with it in any (`readKey`).
+ */
+const EDITING_KEYS: Readonly<Record<Key, Key>> = {
+  "<D-Left>": "<C-a>",
+  "<D-Right>": "<C-e>",
+  "<D-BS>": "<C-u>",
+  "<M-Left>": "<M-b>",
+  "<M-Right>": "<M-f>",
+};
 
 /**
  * The key of a keydown, or `undefined` when it is not the terminal's (a bare
@@ -43,25 +53,30 @@ export function terminalKey(
   meta: boolean,
   layout: BaseKeys = US_ONLY,
 ): Key | undefined {
-  const editing = editingKey(event);
-  if (editing !== undefined) return editing;
-  if (event.metaKey) return undefined;
+  // No editing binding is Cmd with a character: given up before it is read.
+  if (event.metaKey && typesCharacter(event.key)) return undefined;
   const read = readKey(event, meta, layout);
   if (read.kind !== "key") return undefined;
+  return EDITING_KEYS[read.key] ?? programKey(event, read.key);
+}
+
+/** The key itself, as a program is told of it; a Cmd chord is none. */
+function programKey(event: KeyLike, key: Key): Key | undefined {
+  if (event.metaKey) return undefined;
   // Ctrl with a letter is the letter's control character, Shift or not.
-  const { modifiers, char } = keyParts(read.key);
+  const { modifiers, char } = keyParts(key);
   return modifiers.has("C") && /^[a-z]$/u.test(char ?? "")
-    ? withoutModifier(read.key, "S")
-    : read.key;
+    ? withoutModifier(key, "S")
+    : key;
 }
 
 /**
- * A key by its physical key: one typed while the composition a Meta dead key
- * started is being dropped, whose `key` macOS has already composed (`ñ` for
- * Option+N then n). Read as the Meta chord it would be, without its Meta.
+ * A key typed while the composition a Meta dead key started is being dropped,
+ * by its physical key (`docs/terminal-mode.md`, "The Option key"): macOS has
+ * already composed its `key` (`ñ` for Option+N then n).
  */
 function physicalKey(event: KeyLike, layout: BaseKeys): Key | undefined {
-  const chord = terminalKey(
+  const read = readKey(
     {
       key: event.key,
       code: event.code,
@@ -73,42 +88,18 @@ function physicalKey(event: KeyLike, layout: BaseKeys): Key | undefined {
     true,
     layout,
   );
+  if (read.kind !== "key") return undefined;
+  const chord = programKey(event, read.key);
   return chord === undefined ? undefined : withoutModifier(chord, "M");
 }
 
 /**
- * Ghostty's macOS editing bindings, exactly their modifier sets: Cmd+Left
- * `<C-a>`, Cmd+Right `<C-e>`, Cmd+Backspace `<C-u>`, Option+Left `<M-b>` and
- * Option+Right `<M-f>`, either Option, whatever the setting.
- */
-function editingKey(event: KeyLike): Key | undefined {
-  if (event.shiftKey || event.ctrlKey) return undefined;
-  if (event.metaKey && !event.altKey) {
-    if (event.key === "ArrowLeft") return "<C-a>";
-    if (event.key === "ArrowRight") return "<C-e>";
-    if (event.key === "Backspace") return "<C-u>";
-    return undefined;
-  }
-  if (event.altKey && !event.metaKey) {
-    if (event.key === "ArrowLeft") return "<M-b>";
-    if (event.key === "ArrowRight") return "<M-f>";
-  }
-  return undefined;
-}
-
-/**
- * A terminal's keyboard: each keydown as the key to send,
- * Option as Meta per the setting and by the physical key, and the
- * composition a Meta dead key starts kept from the pane.
+ * A terminal's keyboard: each keydown as the key to send
+ * (`docs/terminal-mode.md`, "The Option key").
  *
- * Option as Meta is decided before the composition check: Chromium may hand
- * an Option chord to the input method (a dead key: `key` "Dead", keyCode
- * 229) and it is still Meta. A composition such a key starts is dropped,
- * and the keys typed during it are named here by their physical key — the
- * next Meta chord (Option+N then Option+P is `<M-n>`, `<M-p>`), or the plain key
- * that would have committed the mark (Option+N then n is `<M-n>`, `n`). An
- * IME's composition, and one the right Option starts under `"left"`, are
- * untouched.
+ * Option as Meta is decided before the composition check: Chromium may hand an
+ * Option chord to the input method (a dead key: `key` "Dead", keyCode 229) and
+ * it is still Meta.
  */
 export class TerminalKeys {
   readonly layout = new BaseKeys();
@@ -139,20 +130,14 @@ export class TerminalKeys {
     this.option.isMeta(setting, optionEvent("keyup", event));
   }
 
-  /**
-   * A composition or input event: `true` when it belongs to a Meta key's
-   * composition and is to be dropped (`MetaComposition`).
-   */
   drops(type: string): boolean {
     return this.composition.drops(type);
   }
 
-  /** Whether a Meta key's composition is being dropped now. */
   get dropping(): boolean {
     return this.composition.active;
   }
 
-  /** Focus lost: whatever composition was in flight is over. */
   reset(): void {
     this.composition.reset();
   }

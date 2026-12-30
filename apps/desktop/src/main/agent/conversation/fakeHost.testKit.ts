@@ -1,9 +1,7 @@
 /**
- * An Agent's host with none of its processes: `FakeHost`, the journal, the
- * input log and the ending a conversation is held on, and `FakeMachine`, the
- * same host behind the commands a real `HostLink` runs. What the CLI says is
- * the test's (`onWrite`, `print`); the host's own rules are the real one's,
- * and `conversationHost.suite.ts` holds all of them to it.
+ * An Agent's host with none of its processes (`FakeHost`), and the same host
+ * behind the commands a real `HostLink` runs (`FakeMachine`). What the CLI says
+ * is the test's (`onWrite`, `print`).
  */
 
 import { textOrJson } from "../../../model/jsonValue.js";
@@ -36,7 +34,6 @@ import {
 } from "./hostOver.js";
 import { STREAM_EXIT, WRITE_EXIT } from "./hostScript.js";
 
-/** What work a host has ended is refused with. */
 export const hostGone = () =>
 	new HostLinkFailure("host_gone", "the host has ended", undefined);
 
@@ -68,12 +65,10 @@ export class FakeHost implements ConversationHost {
 	/** Writes return a turn of the event loop after the CLI has taken them, as a real exec does. */
 	slowWrites = false;
 
-	/** The journal as the file holds it. */
 	get bytes(): Buffer {
 		return this.#bytes;
 	}
 
-	/** How the host ended; undefined while it runs. */
 	get ending(): HostEnding | undefined {
 		return this.#ending;
 	}
@@ -94,7 +89,6 @@ export class FakeHost implements ConversationHost {
 		this.#wake();
 	}
 
-	/** The program ends, and with it the host. */
 	end(ending: HostEnding = { kind: "vanished", stderrTail: "" }): void {
 		this.#ending = ending;
 		this.#wake();
@@ -207,11 +201,10 @@ export class FakeHost implements ConversationHost {
 	}
 
 	/**
-	 * DevHub's idle record as the host keeps it (`markIdle`): the offset, and
-	 * how many seconds ago it names. `elapse` ages it with the journal.
+	 * DevHub's idle record as the host keeps it (`markIdle`). `elapse` ages it
+	 * with the journal.
 	 */
 	idle: { offset: number; ageSeconds: number } | undefined;
-	/** Each `markIdle`: the journal offset, and how long ago. */
 	readonly marks: { offset: number; ago: number }[] = [];
 
 	async lastActivity(): Promise<LastActivity> {
@@ -278,14 +271,12 @@ export class FakeMachine implements HostRuntime {
 		readonly flow: () => void;
 		readonly end: (end: StreamEnd) => void;
 	}[] = [];
-	/** Every command asked, by its name in `LINK_COMMAND`. */
 	readonly asked: LinkCommand[] = [];
 	/**
 	 * What the next commands meet instead of an answer: a failure, or a
 	 * promise that settles when the test says.
 	 */
 	refuse: (what: LinkCommand) => Promise<never> | undefined = () => undefined;
-	/** How many streams of the journal were started. */
 	streams = 0;
 	/** New streams neither follow nor fail, as an ssh slow to connect, until `loseStreams`. */
 	holdStreams = false;

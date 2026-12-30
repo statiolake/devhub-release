@@ -1,8 +1,3 @@
-/**
- * A pin's mark and its overlay's box (`pinMark.ts`): the numbers are the
- * design language's, and the box holds the whole mark, cut to the page.
- */
-
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
@@ -45,7 +40,6 @@ describe("a pin's mark", () => {
       height: 20,
     });
     expect(pinMark(pin(1, -30, -200))).toMatchObject({ x: 1, y: 1 });
-    // A wider number, a wider mark.
     expect(pinMark(pin(123, 100, 50)).width).toBe(3 * 7 + 2 * MARK_PAD);
   });
 });

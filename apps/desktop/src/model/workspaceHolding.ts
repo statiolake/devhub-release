@@ -1,5 +1,3 @@
-/** The Workspace of `workspaces` the Agent `agentId` is in: an Agent is in one. */
-
 import type { AgentId } from "./ids.js";
 export function workspaceHolding<
   One extends { readonly agents: readonly { readonly id: string }[] },

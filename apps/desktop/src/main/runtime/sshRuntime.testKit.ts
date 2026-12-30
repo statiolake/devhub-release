@@ -1,30 +1,27 @@
 /**
  * An `SshRuntime` against an ssh that is not one: `fakeSsh.fixture.ts`'s
- * script, which runs the command here. For the tests of the runtime and of the
- * parts it is made of.
+ * script, which runs the command here.
  */
 
 import { type SshProgram, SshRuntime, type SshRuntimeOptions } from "./ssh.js";
-import { deliveredDirectory } from "./machineHome.js";
 import {
 	FAKE_SSH_VERSION,
 	FAKE_SSH_VERSION_LINE,
 	fakeSshFolder,
 } from "./fakeSsh.fixture.js";
-import type { ToolDelivery } from "./toolDelivery.js";
+import { noDelivery } from "./toolDelivery.testKit.js";
 import { join } from "node:path";
-import { chmod, rm, writeFile } from "node:fs/promises";
-import { afterAll, beforeAll } from "vitest";
-import { makeSocketDir } from "../../model/scratch.testKit.js";
+import { chmod, writeFile } from "node:fs/promises";
+import { beforeAll } from "vitest";
 import { anExec } from "./runtime.testKit.js";
+import { makeSocketDir } from "../../model/temp.testKit.js";
 
-/** The one directory a bundled tool's tarball holds: DevHub's builds name it
- * after the tool and the platform. */
+/** What DevHub's builds name the one directory in a tool's tarball. */
 export function topLevelOf(tool: "tmux" | "bash", platform: string): string {
 	return `devhub-${tool}-${platform}`;
 }
 
-/** An `ssh` that only ever refuses, in the words OpenSSH refuses in. */
+/** In the words OpenSSH refuses in. */
 export const REFUSING_SSH = (stderr: string) => `#!/bin/sh
 ${FAKE_SSH_VERSION_LINE}
 echo ${JSON.stringify(stderr)} >&2
@@ -34,50 +31,29 @@ exit 255
 export let bin: string;
 
 /**
- * A socket directory: a test that put the control socket anywhere deep would
- * be testing the limit rather than the runtime. The limit is the same reason
- * `chooseControlDirectory` has a fallback at all.
+ * Short: a control socket put deep would test the limit rather than the
+ * runtime.
  */
 export let sockets: string;
 
 export let control: string;
 
 /**
- * The environment the fake ssh inherits, with the login shell pinned.
- *
- * The runtime reads `$SHELL` on the far machine and runs `$SHELL -lc env` in
- * it, and the far machine here is this one — so without this the suite would
- * source whoever is running it's own `.zshrc`, which is neither reproducible
- * nor theirs to spend. `/bin/sh` is on every machine a test runs on and its
- * `-lc` is the path the runtime actually has to work with.
+ * What the fake ssh inherits. The login shell is pinned: the far machine is
+ * this one, and the runtime reads the login environment there, so the suite
+ * would otherwise source the `.zshrc` of whoever runs it. `/bin/sh` is on every
+ * machine a test runs on, and its `-lc` is what the runtime has to work with.
  */
 export const FAKE_ENVIRONMENT: Readonly<Record<string, string | undefined>> = {
 	...process.env,
 	SHELL: "/bin/sh",
 };
 
-/**
- * The tmux every runtime here is told about, and none of these ask for.
- *
- * `runtimeFor` always passes one, so a runtime in a test has one too — the
- * suite that leaves it out is the one below that is about leaving it out. The
- * tarball refuses because nothing in these cases installs a tmux, and a test
- * that started to should say so rather than quietly build one.
- */
-export const FAKE_TMUX: ToolDelivery = {
-	tool: "tmux",
-	version: "3.7c",
-	directory: deliveredDirectory("tmux"),
-	tarball: () => Promise.reject(new Error("no tmux is installed in this test")),
-};
-
-/** The ssh client at `path`, which says it is the fake's version. */
 export const fakeSsh = (path: string): SshProgram => ({
 	path,
 	version: FAKE_SSH_VERSION,
 });
 
-/** A host reached by the fake ssh: `given` in place of what the test is about. */
 export function fakeRuntime(
 	given: Partial<SshRuntimeOptions> = {},
 ): SshRuntime {
@@ -87,7 +63,7 @@ export function fakeRuntime(
 		// `bin` is there where `withFakeSsh` made it: not for one with its own.
 		ssh: given.ssh ?? fakeSsh(join(bin, "ssh")),
 		localEnvironment: FAKE_ENVIRONMENT,
-		tmux: FAKE_TMUX,
+		tmux: noDelivery("tmux"),
 		...given,
 	});
 }
@@ -103,14 +79,10 @@ export function run(runtime: SshRuntime, argv: readonly string[]) {
 	return runtime.exec(anExec(argv));
 }
 
-/** The fake ssh and the directories it needs, for the file that calls this. */
 export function withFakeSsh(): void {
 	beforeAll(async () => {
 		bin = fakeSshFolder();
-		sockets = makeSocketDir("ssh");
+		sockets = makeSocketDir();
 		control = join(sockets, "c");
-	});
-	afterAll(async () => {
-		await rm(sockets, { recursive: true, force: true });
 	});
 }

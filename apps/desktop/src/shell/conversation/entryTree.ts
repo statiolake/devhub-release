@@ -22,7 +22,6 @@ import type {
 } from "../../model/conversation";
 
 export interface EntryTree {
-  /** The entries directly under a parent, `null` being the top level. */
   readonly children: ReadonlyMap<EntryId | null, readonly TranscriptEntry[]>;
   /** The open requests about each tool call, in the order they opened. */
   readonly requests: ReadonlyMap<EntryId, readonly PendingRequest[]>;
@@ -30,7 +29,7 @@ export interface EntryTree {
   readonly unattached: readonly PendingRequest[];
   /** The entry the Agent's plan last stood on (`latestPlan`), whose checklist is drawn unfolded. */
   readonly latestPlan: EntryId | undefined;
-  /** The calls whose work the CLI can move to the background now (`Transcript.foregroundTasks`). */
+  /** The calls of `Transcript.foregroundTasks`. */
   readonly foreground: ReadonlySet<EntryId>;
 }
 
@@ -98,9 +97,8 @@ export function lineage(
   id: EntryId,
 ): readonly EntryId[] {
   const entry = entries.find((each) => each.id === id);
-  if (entry === undefined || entry.kind === "turn-end" || entry.parent === null)
-    return [id];
-  return [id, ...lineage(entries, entry.parent)];
+  const parent = entry === undefined ? null : entryParent(entry);
+  return parent === null ? [id] : [id, ...lineage(entries, parent)];
 }
 
 const NO_CALLS: ReadonlySet<EntryId> = new Set();
@@ -116,7 +114,6 @@ export function sameIds(
     : new Set(ids);
 }
 
-/** The parents whose part of the tree is not the same between two trees. */
 export function changedParts(
   before: EntryTree,
   after: EntryTree,
@@ -169,7 +166,6 @@ export class EntryTreeStore {
     this.#value = value;
   }
 
-  /** The value is committed: the readers of each part that changed compare what they read. */
   publish(): void {
     const before = this.#published;
     const after = this.#value;

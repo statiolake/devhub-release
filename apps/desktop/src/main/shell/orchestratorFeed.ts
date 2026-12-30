@@ -1,12 +1,7 @@
 /**
- * What the orchestrator's service is given of the rest of DevHub: the open
- * Agents, as its board, its tasks and its invariant each read them, and the
- * items on GitHub; told to it again whenever they move (`sync`).
- *
- * What it makes of them is `OrchestratorService`'s. Two things are done here
- * for its tasks: an Agent an open task holds is put under its management
- * (`adoptTaskAgents`), and a terminal is taken out of it
- * (`releaseTerminalAgents`).
+ * What the orchestrator's service is given of the rest of DevHub, and told
+ * again whenever it moves (`sync`): the open Agents, as its board, its tasks
+ * and its invariant each read them, and the items on GitHub.
  */
 
 import { openAgentIds } from "./openIds.js";
@@ -48,24 +43,16 @@ import type { childEnvironmentMade } from "./loginEnvironment.js";
 
 export interface OrchestratorFeedPorts {
 	readonly services: LateServices;
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	readonly config: () => Config;
-	/** An intent of DevHub's own, applied to the model and carried out. */
 	readonly apply: Operations["apply"];
 	readonly dispatch: Operations["dispatch"];
 	readonly notices: Notices;
-	/** The CLI session each Agent runs, and its model. */
 	readonly sessionMeta: () => Pick<SessionMetaKeeper, "modelOf">;
-	/** Where what GitHub says of an item is kept, whoever asked it. */
 	readonly items: GitHubItemKeeper;
-	/** What git and GitHub last said of each Workspace. */
 	readonly repositories: () => WorkspaceRepositories;
-	/** The environment `gh` is run in (`childEnvironmentMade`). */
 	readonly environment: typeof childEnvironmentMade;
-	/** The pace of every blind poll. */
 	readonly pace: PollCadence;
-	/** The model's orchestrator folder follows the settings (`OrchestratorHome.syncRoot`). */
 	readonly syncRoot: () => void;
 }
 
@@ -73,13 +60,11 @@ export class OrchestratorFeed {
 	readonly #ports: OrchestratorFeedPorts;
 	#syncing = false;
 	/**
-	 * The items the invariant is read off — every open Issue or pull request
-	 * assigned to the viewer, and the ones agents are linked to — polled
-	 * while an orchestrator runs. Shares the Workspace watcher's token and
-	 * client.
+	 * The items the invariant is read off, polled while an orchestrator runs:
+	 * every open Issue or pull request assigned to the viewer, and the ones agents
+	 * are linked to.
 	 */
 	readonly githubItems: GitHubItemSource;
-	/** How GitHub stands, for whoever reads it (`onGitHubStatus`). */
 	readonly githubStatus: GitHubStatus;
 
 	constructor(ports: OrchestratorFeedPorts) {
@@ -87,20 +72,18 @@ export class OrchestratorFeed {
 		this.githubItems = new GitHubItemSource({
 			items: ports.items,
 			settings: () => this.#ports.config().orchestrator.github,
-			// Read by URL when the search does not give them: the open tasks'
-			// Issues and pull requests — a merged or closed one marks the task as
-			// maybe stale, and a 待機 task waiting on one hears of it.
+			// Read by URL when the search does not give them: a merged or closed one
+			// marks its task as maybe stale, and a 待機 task waiting on one hears of it.
 			linked: () => this.#ports.services.orchestrator.cardReads.taskItems(),
 			token: async () => readGitHubToken(await this.#ports.environment()),
 			post: postGraphQl,
 			rate: () => graphQlRate(gitHubBudgets().graphql),
-			// REST first: what moved is found by conditional requests (free while
-			// nothing moves), sharing the Workspace watcher's client and budget.
+			// The Workspace watcher's client, and so its budget: what moved is found by
+			// conditional requests, free while nothing moves.
 			rest: gitHubRest,
-			// What the invariant reads may have moved.
 			polled: () => this.#ports.services.orchestrator.githubPolled(),
-			// Nothing was read to bring together with GitHub's (`githubPolled`):
-			// what the invariant says of the items is read again, no more.
+			// Nothing was read to bring together with GitHub's (`githubPolled`): what
+			// the invariant says of the items is read again, no more.
 			learned: () => this.#ports.services.orchestrator.observe(),
 			changed: () => {
 				this.githubStatus.publish();
@@ -115,12 +98,15 @@ export class OrchestratorFeed {
 		this.githubStatus = new GitHubStatus(this.githubItems);
 	}
 
-	/** Every Agent open now: whom a task's record may name (`recordTakes`). */
+	/** Whom a task's record may name (`recordTakes`). */
 	openAgentIds(): ReadonlySet<AgentId> {
 		return openAgentIds(this.#ports.model());
 	}
 
-	/** The open Agents the orchestrator follows (`followOf`): whom a task's record keeps up with. */
+	/**
+	 * The open Agents the orchestrator follows: whom a task's record keeps up
+	 * with.
+	 */
 	workAgents(): readonly Agent[] {
 		const orchestrator = this.#ports.services.orchestrator.orchestratorAgentId;
 		return this.#ports
@@ -128,7 +114,7 @@ export class OrchestratorFeed {
 			.agents.filter((agent) => followOf(agent, orchestrator) === "followed");
 	}
 
-	/** Where open Agent `agent` runs, as a task's record of it keeps it. */
+	/** As a task's record of it keeps it. */
 	placeOf(agent: Agent): TaskAgentPlace {
 		const { machine, root } = this.#ports.model().workspace(agent.workspaceId)!;
 		const branch = this.#repository(agent.workspaceId)?.branch;
@@ -141,17 +127,16 @@ export class OrchestratorFeed {
 		};
 	}
 
-	/** What git and GitHub last said of Workspace `id`. */
 	#repository(id: WorkspaceId) {
 		return repositoryOf(this.#ports.repositories(), id);
 	}
 
-	/** Workspace `id`'s pull request, as the Sidebar has it. */
+	/** As the Sidebar has it. */
 	workspacePull(id: WorkspaceId): KnownItem | undefined {
 		return this.#repository(id)?.pullRequest;
 	}
 
-	/** Workspace `id` as `ws=` names it. */
+	/** As `ws=` names it. */
 	workspaceToken(id: WorkspaceId): string {
 		const model = this.#ports.model();
 		return id === model.scratchWorkspaceId
@@ -161,10 +146,8 @@ export class OrchestratorFeed {
 
 	/**
 	 * The open Agents that are a task's work and not managed, put under the
-	 * orchestrator's management (`adoption`), on launch and every save: a GUI
-	 * agent an open task's record takes. A terminal never is
-	 * (`turnReadable`): its task stands still until a GUI agent takes it,
-	 * as the board shows it (`Suppression`: unreadable, ターミナルのエージェント).
+	 * orchestrator's management (`adoption`), on launch and every save. A terminal
+	 * never is (`turnReadable`): its task stands still until a GUI agent takes it.
 	 */
 	adoptTaskAgents(store: TaskStore): void {
 		const adopt = adoption(
@@ -172,9 +155,6 @@ export class OrchestratorFeed {
 			openWorkRecords(store.tasks()),
 			this.#ports.services.orchestrator.orchestratorAgentId,
 		);
-		// A failure stands on the agent's row while the agent is still a
-		// task's work and not managed (`BoardWire.adoptionFailed`):
-		// level, not edge.
 		this.#ports.services.orchestrator.board.adoptionTried(
 			new Set(adopt.map((agent) => agent.id)),
 		);
@@ -184,15 +164,14 @@ export class OrchestratorFeed {
 			);
 			void this.#ports
 				.dispatch({
-					type: "set_agent_managed",
+					kind: "set_agent_managed",
 					agentId: agent.id,
 					managed: true,
 				})
 				.then(
 					() => this.#ports.services.orchestrator.board.adoptionDone(agent.id),
 					(error: unknown) => {
-						// Tried again every save: said once a failure, in the log and
-						// in `orchestrator events`; on its row while it lasts.
+						// Tried again every save: said once a failure.
 						const why = failureText(error);
 						const fresh =
 							this.#ports.services.orchestrator.board.adoptionFailed(
@@ -216,12 +195,9 @@ export class OrchestratorFeed {
 	}
 
 	/**
-	 * Terminal agents kept managed from before a terminal was refused the
-	 * orchestrator (`turnReadable`): taken out of its management once, on
-	 * launch, each said in the log and in `orchestrator events`. One a task
-	 * holds stays as it is — its task waits, said on the board
-	 * (`Suppression`: unreadable), until the person gives it to a GUI agent
-	 * or unbinds it.
+	 * Takes terminals out of the orchestrator's management (`terminalRelease`),
+	 * once, on launch. One a task holds stays as it is, its task waiting, until
+	 * the person gives it to a GUI agent or unbinds it.
 	 */
 	releaseTerminalAgents(store: TaskStore): void {
 		const { release, held } = terminalRelease(
@@ -245,7 +221,7 @@ export class OrchestratorFeed {
 			);
 			void this.#ports
 				.dispatch({
-					type: "set_agent_managed",
+					kind: "set_agent_managed",
 					agentId: agent.id,
 					managed: false,
 				})
@@ -258,16 +234,15 @@ export class OrchestratorFeed {
 	}
 
 	/**
-	 * `sync` once per turn of the event loop, however many
-	 * projections the turn sent: a burst of them (agents' statuses moving
-	 * together) is one projection to the orchestrator, read at its end.
+	 * A burst of projections (agents' statuses moving together) is one to the
+	 * orchestrator, read at its end.
 	 */
 	readonly syncSoon = onceSoon(() => this.sync());
 
 	/**
 	 * The model's Orchestrator row follows the store: the agent it names, while
-	 * that agent is there. An orchestrator that has gone (stopped, exited) is
-	 * released, so the row offers to start one again.
+	 * that agent is there. One that has gone (stopped, exited) is released, so the
+	 * row offers to start one again.
 	 */
 	sync(): void {
 		const service = this.#ports.services.orchestrator;
@@ -275,8 +250,8 @@ export class OrchestratorFeed {
 		const model = this.#ports.model();
 		const stored = service.orchestratorAgentId;
 		if (model.orchestratorAgentId !== stored && !this.#syncing) {
-			// After the projection that showed the difference has gone out:
-			// this runs inside one, and a dispatch from here would re-enter it.
+			// After the projection that showed the difference has gone out: this runs
+			// inside one, and a dispatch from here would re-enter it.
 			this.#syncing = true;
 			queueMicrotask(() => {
 				this.#syncing = false;
@@ -285,24 +260,18 @@ export class OrchestratorFeed {
 				if (now === undefined && stored !== undefined)
 					service.leaderTurns.release();
 				this.#ports.apply({
-					type: "orchestrator_assigned",
+					kind: "orchestrator_assigned",
 					...(now === undefined ? {} : { agentId: now }),
 				});
 			});
 		}
 		service.observe();
-		this.#observeLiveEvents();
-	}
-
-	/** GitHub polling follows the orchestrator, read off every projection. */
-	#observeLiveEvents(): void {
 		this.followGitHub();
 	}
 
 	/**
-	 * GitHub polling follows the orchestrator: active while one runs, in
-	 * every mode (off pauses what DevHub does, not what it reads), idle
-	 * (forgotten) without one.
+	 * Polled while an orchestrator runs, in every mode: off pauses what DevHub
+	 * does, not what it reads.
 	 */
 	followGitHub(): void {
 		this.githubItems.follow(
@@ -310,7 +279,6 @@ export class OrchestratorFeed {
 		);
 	}
 
-	/** Nothing is asked of GitHub, and nothing told of it, any more. */
 	stop(): void {
 		this.githubItems.stop();
 		this.githubStatus.stop();

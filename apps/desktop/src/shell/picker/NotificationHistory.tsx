@@ -1,21 +1,6 @@
 /**
- * The notification history — every notice DevHub raised this run, newest
- * first: `通知履歴…` in the command line, `Cmd+Q M`, and the title bar's
- * bell (`model/notificationHistory.ts`).
- *
- * The bell's float (`docs/design-language.md`, "Notice and notice
- * history"): under the bell, read off where it is drawn (`anchor`); with no
- * bell (a window made without the title bar) it hangs where every sheet
- * does. It is the place to see a missed notice again and to act on it
- * again, no more and no less: a heading row with "clear all", then each
- * notice as it was — the same parts the notice on screen draws
- * (`NoticeParts`), its buttons pressable, its time where the close was.
- *
- * Not a picker: its entries have buttons, so it is not a list of rows to
- * choose from. Tab goes through the buttons, Escape or a press outside
- * closes it. The float says which button was pressed (`historyPress`);
- * main does the rest. "Clear all" runs its command
- * (`clear_notification_history`) and puts the float away.
+ * The notification history (`open_notification_history`, and the title bar's
+ * bell), as `docs/design-language.md` has it ("Notice and notice history").
  */
 
 import type { ModalShows } from "../../ipc/modals";

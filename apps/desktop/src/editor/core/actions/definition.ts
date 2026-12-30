@@ -1,20 +1,14 @@
 /**
- * The jumps a language server answers (`docs/language-servers.md`
- * "Features, keys and how each is drawn"): `definitionJump` to the
- * definition, `definitionSplit` the same in a split below, `typeDefinition`,
- * `implementation`, and `declarationJump` to the declaration.
- *
- * Without a server for the feature each says so (`rust の言語サーバーはどれも定義を提供していません`). A server's error is the command's error: the
- * text is never searched instead. No answer is `<server>: 定義が見つかりません`. The definition's and the declaration's go to the first answer;
- * the type definition's and the implementation's with several answers open them as a result list below the window
- * (`<CR>` on a line opens it), with one jump.
+ * The jumps a language server answers (`docs/language-servers.md` "Features,
+ * keys and how each is drawn"). Without a server for the feature each says so,
+ * and a server's error is the command's error: the text is never searched
+ * instead.
  */
 
-import { uncoded } from "../../../model/vimErrors";
 import { primaryOf } from "../types";
 import type { ChangeContext, JumpOptions } from "../context";
 import type { RequestFeature } from "../../../model/languageRequests";
-import { FEATURE_WORDS, serves } from "../languageFeatures";
+import { FEATURE_WORDS, notFound, serves } from "../languageFeatures";
 import { jumpOf, showLocationList } from "../locations";
 import { DEADLINE_MS } from "../pending";
 import { defineAction } from "../registry";
@@ -33,7 +27,7 @@ interface Options extends JumpOptions {
   readonly list?: "several" | "always";
 }
 
-/** Ask for `feature` at the primary cursor and go where it answers, or list it (`actions/references.ts` too). */
+/** Asked at the primary cursor (by `actions/references.ts` too). */
 export function go(
   ctx: ChangeContext,
   feature: Jumping,
@@ -49,11 +43,7 @@ export function go(
     pending,
     (after, locations) => {
       if (locations.length === 0) {
-        after.error(
-          uncoded(
-            `${pending.server}: ${FEATURE_WORDS[feature]}が見つかりません`,
-          ),
-        );
+        after.error(notFound(pending.server, FEATURE_WORDS[feature]));
         return;
       }
       if (

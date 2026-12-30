@@ -1,13 +1,10 @@
+import { newPage } from "../../src/model/workspacePages";
 /**
- * The attachment ledger, on a fake pty host.
- *
- * What is checked is who owns which view: the receipt, the generation, a
- * surface replacing its own view, an older attach losing to a newer one, and
- * the releases of a page, a target and the app. The view's data path is the
- * pty host's (`src/main/ptyHost/ptyHost.test.ts`).
+ * The attachment ledger, on a fake pty host. The view's data path is the pty
+ * host's (`src/main/ptyHost/ptyHost.test.ts`).
  */
 
-import { aPageId, aWorkspaceId } from "../../src/model/ids.testKit";
+import { aPtyNamed, aWorkspaceId } from "../../src/model/ids.testKit";
 import { describe, expect, it, vi } from "vitest";
 import {
   AttachmentManager,
@@ -28,10 +25,13 @@ const WORKSPACE_SURFACE = "page:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:rpane0001";
 const OTHER_WORKSPACE_SURFACE =
   "page:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb:rpane0001";
 
+const terminalPage = (name: string) =>
+  newPage({ kind: "terminal", ptyId: aPtyNamed(name) });
+
 const SCRATCH_TARGET = pageTarget(
   THIS_MACHINE,
   aWorkspaceId("00000000-0000-4000-8000-00000000005c"),
-  aPageId("r0000000s"),
+  terminalPage("r0000000s"),
   "/scratch",
 );
 
@@ -41,19 +41,18 @@ function targetFor(surfaceKey: string): TerminalTarget {
     return pageTarget(
       THIS_MACHINE,
       aWorkspaceId("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"),
-      aPageId("r0000000b"),
+      terminalPage("r0000000b"),
       "/other",
     );
   }
   return pageTarget(
     THIS_MACHINE,
     aWorkspaceId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
-    aPageId("r0000000a"),
+    terminalPage("r0000000a"),
     "/ws",
   );
 }
 
-/** The pty host as the ledger sees it: what it was asked to start and stop. */
 class FakeHost implements HostedPtys {
   available = true;
   readonly opened: HostedOpen[] = [];
@@ -99,7 +98,7 @@ function harness(
       plan: (launch) => ({ launch, ended }),
       route: { page: {}, channelId: "c" },
       pool: `local\u0000devhub-pty:${surfaceKey}`,
-      pty: { id: aPageId("r0000000a"), stream: "local" },
+      pty: { id: aPtyNamed("r0000000a"), stream: "local" },
       ...overrides,
     };
   };
@@ -110,8 +109,7 @@ function harness(
     context,
     async attach(overrides?: Partial<AttachContext>) {
       const full = context(overrides);
-      // Two phases, as in production: claim the ledger, resolve the session,
-      // then publish. The test does the resolving instantly.
+      // Two phases, as in production, the session resolved at once.
       const permit = manager.beginAttach(
         full.target,
         full.surfaceKey,
@@ -155,8 +153,8 @@ describe("attach", () => {
       targetGeneration: receipt.targetGeneration,
       route: { channelId: "c" },
     });
-    // Its machine's stream is tmux -C on pipes, never a shell: the shell
-    // lives in the PTY.
+    // Its machine's stream is tmux -C on pipes, never a shell: the shell lives
+    // in the PTY.
     expect(spec.launch.file).toBe("/usr/bin/tmux");
     expect(spec.launch.args).toEqual([
       "-L",
@@ -167,7 +165,7 @@ describe("attach", () => {
       "=devhub-pty",
     ]);
     expect(spec.launch.pipes).toBe(true);
-    expect(spec.pty).toEqual({ id: "r0000000a", stream: "local" });
+    expect(spec.pty).toEqual({ id: aPtyNamed("r0000000a"), stream: "local" });
     expect(test.manager.hostedGeneration(receipt.attachmentId)).toBe(1);
   });
 
@@ -192,7 +190,7 @@ describe("attach", () => {
 
   it("supersedes an older in-flight attach before either can publish", async () => {
     // Resolving a tmux session is not instantaneous, so two attaches for one
-    // view can overlap. The older one must lose definitively — not by timing.
+    // view can overlap.
     const test = harness();
     const first = test.manager.beginAttach(
       SCRATCH_TARGET,
@@ -212,8 +210,7 @@ describe("attach", () => {
       test.manager.attach(first, test.context()),
     ).rejects.toMatchObject({ code: "stale_target" });
     expect(test.host.opened).toHaveLength(0);
-    // Releasing the stale permit must not unregister the replacement: that is
-    // the publication barrier the receipt depends on.
+    // Releasing the stale permit must not unregister the replacement.
     first.release();
     expect((await test.manager.attach(second, test.context())).surfaceKey).toBe(
       SCRATCH_SURFACE,
@@ -245,8 +242,8 @@ describe("attach", () => {
       surfaceKey: WORKSPACE_SURFACE,
       target: targetFor(WORKSPACE_SURFACE),
     });
-    // A closed view and quit stop the client first: neither is a session
-    // that ended.
+    // A closed view and quit stop the client first: neither is a session that
+    // ended.
     const view = await test.attach({
       surfaceKey: OTHER_WORKSPACE_SURFACE,
       viewLabel: "pane:2",
@@ -274,7 +271,6 @@ describe("detach", () => {
     );
     test.manager.detach(identity);
     expect(test.host.stopped.has(receipt.attachmentId)).toBe(true);
-    // The handle is gone, and a second release of it is not an error.
     expect(() => test.manager.detach(identity)).not.toThrow();
     expect(test.manager.count).toBe(0);
   });
@@ -296,12 +292,7 @@ describe("detach", () => {
 });
 
 /**
- * Who owns an attachment.
- *
- * Every terminal surface of a window can be a component of one page, so the
- * page label names the page and nothing finer. Ownership is the (page,
- * surface) pair: these are the cases that pair has to get right, and every one
- * of them is what the page label alone would get wrong.
+ * The page label alone would get every one of these wrong (`attachments.ts`).
  */
 describe("ownership", () => {
   const PAGE = "7";
@@ -317,9 +308,7 @@ describe("ownership", () => {
   });
 
   it("keeps two attaches of one page in flight together", () => {
-    // Startup attaches Scratch and a workspace terminal at once, and neither
-    // resolves instantly: the ledger must not treat the second as a
-    // replacement for the first.
+    // Startup attaches Scratch and a Workspace's terminal at once.
     const test = harness();
     const scratch = test.manager.beginAttach(
       SCRATCH_TARGET,
@@ -356,8 +345,8 @@ describe("ownership", () => {
     expect(test.host.stopped.has(remounted.receipt.attachmentId)).toBe(false);
     expect(test.host.stopped.has(scratch.receipt.attachmentId)).toBe(false);
     expect(test.manager.count).toBe(2);
-    // The superseded handle is the one stale one; a live handle presented by
-    // another page is still foreign.
+    // The superseded handle is stale; a live one presented by another page is
+    // foreign.
     expect(() =>
       test.manager.detach(identityOf(workspace.receipt, PAGE)),
     ).not.toThrow();

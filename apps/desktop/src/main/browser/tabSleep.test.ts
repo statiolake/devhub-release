@@ -1,3 +1,4 @@
+import type { PageId } from "../../model/ids.js";
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { FULL_SESSION } from "../../model/browserContainer.js";
@@ -7,7 +8,7 @@ import type { BrowserTab } from "./types.js";
 
 const HOUR = 3_600_000;
 
-/** Two loaded tabs, the first in front; `seen` are the ones on screen. */
+/** Loaded, the first in front. `seen`: those on screen. */
 async function twoTabs() {
 	const { impl } = browser({
 		prepare: (page) => {
@@ -20,7 +21,7 @@ async function twoTabs() {
 	for (const url of ["https://a.example/", "https://b.example/"])
 		await impl.openTab(url, { container: FULL_SESSION });
 	impl.activate(impl.tabs()[0]!.id);
-	const seen = new Set<number>();
+	const seen = new Set<PageId>();
 	const sleep = new TabSleep({
 		browsers: new Map([[aWorkspaceId("w1"), impl]]),
 		onScreen: (tab) => seen.has(tab.id),

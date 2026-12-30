@@ -1,9 +1,8 @@
 /**
  * How a part's `.js` is read: decided inside the extension's own directory,
- * never above it (`runner.ts` explains why). One rule for a `machine` or
- * `toolchain` part's process (`runner.ts`'s load hook) and for a `ui` part,
- * whose bundle main reads and hands to the UI part runner
- * (`main/extensions/uiRunner.ts`).
+ * never above it (`docs/extensions.md`, "The broker's messages"). One rule for
+ * a part's process (`runner.ts`'s load hook) and for a `ui` part, whose bundle
+ * main reads (`main/extensions/uiRunner.ts`).
  */
 
 import { joinPath, selfAndAncestors } from "../../model/pathNames.js";
@@ -27,7 +26,6 @@ export function hasModuleSyntax(source: string): boolean {
   }
 }
 
-/** The extension's own `package.json` nearest `file`, inside `directory`. */
 function ownPackageJson(file: string, directory: string): string | undefined {
   for (const at of selfAndAncestors(dirname(file))) {
     const own = joinPath(at, "package.json");
@@ -46,11 +44,13 @@ export function ownFormat(
   directory: string,
 ): ModuleFormat | undefined {
   if (ownPackageJson(file, directory) !== undefined) return undefined;
-  return hasModuleSyntax(readFileSync(file, "utf8")) ? "module" : "commonjs";
+  return formatBySyntax(readFileSync(file, "utf8"));
 }
 
-/** What a JavaScript file is loaded as. */
 export type ModuleFormat = "module" | "commonjs";
+
+const formatBySyntax = (source: string): ModuleFormat =>
+  hasModuleSyntax(source) ? "module" : "commonjs";
 
 /**
  * The format of `source`, the part's `.js` file inside `directory`, as Node
@@ -63,9 +63,7 @@ export function partFormat(
   source: string,
 ): ModuleFormat {
   const packageJson = ownPackageJson(file, directory);
-  if (packageJson === undefined) {
-    return hasModuleSyntax(source) ? "module" : "commonjs";
-  }
+  if (packageJson === undefined) return formatBySyntax(source);
   const type = (
     JSON.parse(readFileSync(packageJson, "utf8")) as { type?: unknown }
   ).type;

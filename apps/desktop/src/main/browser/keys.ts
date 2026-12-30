@@ -1,6 +1,7 @@
 /** A key as Playwright names one (`Enter`, `Control+a`), as Chromium's Input domain takes it. */
 
 import { FUNCTION_KEYS, isFunctionKey } from "../../model/keyNotation.js";
+import { typesCharacter } from "../../model/keyPress.js";
 import type { Modifier } from "../../model/browserVerbCards.js";
 import { Refusal } from "../../model/refusal.js";
 
@@ -18,6 +19,8 @@ interface KeyDefinition {
 	readonly text?: string;
 }
 
+const SPACE = { key: " ", code: "Space", keyCode: 32, text: " " };
+
 const NAMED_KEYS: Readonly<Record<string, KeyDefinition>> = {
 	Enter: { key: "Enter", code: "Enter", keyCode: 13, text: "\r" },
 	Tab: { key: "Tab", code: "Tab", keyCode: 9 },
@@ -32,8 +35,8 @@ const NAMED_KEYS: Readonly<Record<string, KeyDefinition>> = {
 	PageDown: { key: "PageDown", code: "PageDown", keyCode: 34 },
 	Home: { key: "Home", code: "Home", keyCode: 36 },
 	End: { key: "End", code: "End", keyCode: 35 },
-	Space: { key: " ", code: "Space", keyCode: 32, text: " " },
-	" ": { key: " ", code: "Space", keyCode: 32, text: " " },
+	Space: SPACE,
+	" ": SPACE,
 };
 
 /** Each modifier's bit, as Chromium's Input domain counts them. */
@@ -44,14 +47,12 @@ export const MODIFIER_BITS: Readonly<Record<Modifier, number>> = {
 	Shift: 8,
 };
 
-/** The modifiers in a CDP command's `modifiers`. */
 export function modifiersIn(bits: number): readonly Modifier[] {
 	return (Object.keys(MODIFIER_BITS) as Modifier[]).filter(
 		(one) => (bits & MODIFIER_BITS[one]) !== 0,
 	);
 }
 
-/** A key as Playwright names one: `Enter`, `a`, `Control+a`, `Shift+ArrowLeft`. */
 export function parseKey(spec: string): {
 	readonly key: KeyDefinition;
 	readonly modifiers: number;
@@ -69,11 +70,11 @@ export function parseKey(spec: string): {
 	}
 	const named = NAMED_KEYS[last];
 	if (named !== undefined) return { key: named, modifiers };
-	if (last.length === 1) {
+	if (typesCharacter(last)) {
 		const upper = last.toUpperCase();
-		const code = /[a-z]/iu.test(last)
+		const code = /^[a-z]$/iu.test(last)
 			? `Key${upper}`
-			: /\d/u.test(last)
+			: /^\d$/u.test(last)
 				? `Digit${last}`
 				: "";
 		return {

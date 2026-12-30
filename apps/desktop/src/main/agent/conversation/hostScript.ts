@@ -1,13 +1,11 @@
 /**
- * The host: a GUI Agent's CLI, wired to files, inside the Agent's tmux session.
- *
- * A GUI Agent is a tmux session like every other Agent, and this is its
- * session command. It connects the structured-mode CLI's stdin to a FIFO and
- * its stdout to a file that is only ever appended to, and when the CLI exits
- * it writes down how. That is all it does, and all of it is POSIX `sh`,
+ * The host: a GUI Agent's CLI, wired to files, in the Agent's tmux window: this
+ * is that window's command. It connects the structured-mode CLI's stdin to a
+ * FIFO and its stdout to a file that is only ever appended to, and when the CLI
+ * exits it writes down how. That is all it does, and all of it is POSIX `sh`,
  * `mkfifo`, `tail`, `tee`, `wc` and `cat` — so it runs the same on this Mac,
  * on a Linux host and on a busybox appliance with no Node on it, and there is
- * nothing to install: the script travels as the session command's own argv,
+ * nothing to install: the script travels as the window command's own argv,
  * which also means a running host can never be edited underneath itself by a
  * newer DevHub writing a newer copy. (tmux is handed that argv in a one-shot
  * script that `exec`s it, `terminal/launchScripts.ts`: tmux's own
@@ -50,8 +48,8 @@
  *            DevHub stops to have the CLI started again — only while the
  *            process at that pid started when `cli.start`, written first by
  *            the CLI's own process, says.
- * - `version` written before `pid`: `4`, a host whose `again` is the CLI's
- *            whole argv in words of any number of lines (`ARGV_WORDS`), and
+ * - `version` written before `pid`: `HOST_VERSION`, a host whose `again` is the CLI's
+ *            whole argv in words of any number of lines (`argvWords`), and
  *            whose CLI reads its secrets from the files DevHub places before
  *            each start, deleting them (`SECRET_READER`). A host of an
  *            earlier version (`3` read its secrets from DevHub's store
@@ -60,7 +58,7 @@
  *            is replaced ("Replacing a host").
  * - `again`  written by DevHub (`RESTART_SCRIPT`) to have the CLI started
  *            again once it ends: the CLI's whole argv for that start, as
- *            `ARGV_WORDS` says, which replaces the one the host was started
+ *            `argvWords` writes it, which replaces the one the host was started
  *            with. With it, `again.mark`: the lines the host
  *            appends to `out` between the two CLIs' output, so the journal
  *            itself says where the one ended and the other began. The host
@@ -92,37 +90,30 @@
  *
  * # A host that is over
  *
- * The directory outlives its host, and so does the Agent: a host that is over
- * is an Agent asleep with nothing in the CLI's place (`conversation.ts`,
- * "Asleep"). DevHub writes that down in the journal itself, once
- * (`OVER_SCRIPT`), with how the host ended, so that a replay reads it where it
- * happened; and what wakes the Agent has a host started in its place, as for
- * one that cannot start its CLI again (below), with nothing to stop but what
- * outlived it.
+ * The directory outlives its host, and so does the Agent, asleep
+ * (`docs/agent-gui.md`, "Its program gone"). DevHub writes in the journal
+ * itself, once, that the host is over (`OVER_SCRIPT`), and what wakes the
+ * Agent has a host started in its place, as for one that cannot start its CLI
+ * again (below), with nothing to stop but what outlived it.
  *
  * # Replacing a host
  *
- * A host outlives the DevHub that started it, so one may be running an
- * earlier DevHub's script: it wrote no `cli.start` (so nothing says its
- * `cli` pid is still its CLI's), or it cannot take a restart's whole argv.
- * `RESTART_SCRIPT` signals nothing for such a host and says so with
+ * A host outlives the DevHub that started it, so one may be running an earlier
+ * DevHub's script, which cannot start its CLI again as this one does
+ * (`docs/agent-gui.md`, "The host, the journal, and restarts", has what it may
+ * lack). `RESTART_SCRIPT` signals nothing for such a host and says so with
  * `WRITE_EXIT.notInPlace`, and DevHub starts a host of its own script in the
- * same pane, state directory and journal, on the argv the restart asked for
- * (the CLI resumes its session by id): `REPLACE_SCRIPT`, then tmux's
- * `respawn-pane -k`.
+ * same pane, state directory and journal, on the argv the restart asked for:
+ * `REPLACE_SCRIPT`, then tmux's `respawn-pane -k`, which hangs up the old host
+ * and its CLI by tmux's own handle on the pane, never by a pid.
  *
- * What is stopped, and by what: tmux closes the old pane's terminal, which
- * hangs up the old host and its CLI by tmux's own handle on the pane, never
- * by a pid. A pid is signalled only for a process the system itself names
- * as the old host's: the process at `pid` whose command line is the host's
- * for this directory (`HOSTS_FUNCTION`), and its descendants, each acted on
- * only while it is still the process read (pid and start). The new host
- * stops those that outlived the hang-up before it starts its CLI, and
- * refuses to start one while any still runs: two CLIs never write one
- * session. Where the process at `pid` is not this directory's host, nothing
- * is signalled: the pane is closed, the old input pipe is removed (a CLI
- * left reading it has no writer and reads its end), the stale records go,
- * and the new CLI starts.
+ * A pid is signalled only for a process the system itself names as the old
+ * host's (`HOSTS_FUNCTION`) and its descendants, each only while it is still
+ * the process read (pid and start), and the new host starts no CLI while any
+ * of them still runs. Where the process at `pid` is not this directory's
+ * host, nothing is signalled: the old input pipe is removed (a CLI left
+ * reading it has no writer and reads its end), the stale records go, and the
+ * new CLI starts.
  */
 
 import { lineStart } from "./devhubLines.js";
@@ -132,6 +123,7 @@ import {
 	REAP_EXIT,
 	REAP_FUNCTION,
 	REAP_GRACE_TENTHS,
+	TICK_FUNCTION,
 	TREE_FUNCTION,
 } from "../../terminal/processTree.js";
 
@@ -218,14 +210,11 @@ const CLI_UMASK = "DEVHUB_CLI_UMASK";
  * The host's variable holding the lines that read the CLI's secrets
  * (`secretReaderLines`): the files DevHub places them in, never a value. The
  * shell a CLI is started through runs them before each start, the first and
- * every restart, reading each file and deleting it; DevHub places them again
- * before each start (`profileProcess` under the Agent's slot), so a key put
- * in the store since is the one the CLI gets. Then it takes the variable
+ * every restart (`main/secrets/secretLaunch.ts`). Then it takes the variable
  * away, and the CLI never sees it.
  */
 export const SECRET_READER = "DEVHUB_SECRET_READER";
 
-/** What `exit` holds, in a status's place, when the host could not start the CLI. */
 export const HOST_FAILED = "host";
 
 /**
@@ -372,16 +361,13 @@ const GONE_FUNCTION = `gone() { [ -f "$D/${HOST_FILE.exit}" ] || ! alive "$D/${H
  * and for `ENDING_SCRIPT`.
  *
  * Neither file is read at the same instant as the other, and a replacement
- * moves both: DevHub writes `replacing` and only then has the old host hung
- * up, and the next host removes it only once its own `pid` is written. So
- * `replacing` is looked for after the host was found gone (looked for
- * first, it could be missing just before DevHub wrote it, and the host
- * found gone just after its hang-up: a journal ended in the middle of a
- * replacement), and the host is looked at again after `replacing` was found
- * missing (the next host may have taken its place in between, and is
- * running). A replacement takes seconds: one written longer ago than
- * `COMING_MINUTES` never came about, the machine having gone down under
- * it, and is nothing to wait for.
+ * moves both: DevHub writes `replacing` and only then has the old host hung up,
+ * and the next host removes it only once its own `pid` is written. So
+ * `replacing` is looked for after the host was found gone (looked for first, it
+ * could be missing just before DevHub wrote it, and the host found gone just
+ * after its hang-up: a journal ended in the middle of a replacement), and the
+ * host is looked at again after `replacing` was found missing (the next host
+ * may have taken its place in between, and is running).
  */
 export const OVER_FUNCTION = `${GONE_FUNCTION}
 coming() { [ -f "$D/${HOST_FILE.replacing}" ] && [ -n "$(find "$D/${HOST_FILE.replacing}" -mmin -${String(COMING_MINUTES)} 2>/dev/null)" ]; }
@@ -409,18 +395,15 @@ export const STREAM_EXIT = {
 /** How long a stream waits for a host that has not written its `pid` yet. */
 export const HOST_START_SECONDS = 30;
 
-/** How often a stream looks for its host's start and end: once a second. */
 export const STREAM_POLL_TENTHS = 10;
 
-/** Of how many of those looks one is whole (`STREAM_SCRIPT`): one in 30 seconds. */
+/** Of how many of those looks one is whole (`STREAM_SCRIPT`). */
 const STREAM_WHOLE_LOOK = 30;
 
 /**
  * Follow the journal from a byte offset. `$1` is the state directory, `$2`
  * the number of bytes already read, `$3` how often the two waits below look,
- * in tenths of a second (`STREAM_POLL_TENTHS`; the tests look more often, so
- * that a host's start and end are not each a second of every test). The
- * start wait stays `HOST_START_SECONDS` long whatever the interval.
+ * in tenths of a second (`STREAM_POLL_TENTHS`). The start wait stays `HOST_START_SECONDS` long whatever the interval.
  *
  * `tail -f` is the follower, and it is fast where it can be (kqueue on macOS,
  * inotify on GNU) and a one-second poll on busybox. Beside it runs a watchdog,
@@ -513,7 +496,6 @@ done
 export const WRITE_EXIT = {
 	stateMissing: 3,
 	hostGone: 4,
-	/** The host cannot start its CLI again itself ("Replacing a host"). */
 	notInPlace: 6,
 } as const;
 
@@ -525,8 +507,8 @@ const lineEnded = (file: string) =>
 	`if [ -s "$D/${file}" ] && [ -n "$(tail -c 1 "$D/${file}")" ]; then printf '\\n' >>"$D/${file}" || exit 1; fi`;
 
 /**
- * One line into the CLI, and into `in.log`. `$1` is the state directory; stdin
- * is `<offset>@<ms> <line>`, all of which goes to `in.log` and only the line to the
+ * `HostLink.write`. `$1` is the state directory; stdin is
+ * `<offset>@<ms> <line>`, all of which goes to `in.log` and only the line to the
  * CLI.
  *
  * A host that has not written its `pid` yet is waited for — the first line a
@@ -547,12 +529,13 @@ export const WRITE_SCRIPT = `set -u
 umask 077
 ${PROCESS_START}
 ${GONE_FUNCTION}
+${TICK_FUNCTION}
 D=$1
 # A host being replaced is waited for like one starting: its pipe is the next's to make.
 while [ ! -f "$D/${HOST_FILE.pid}" ] || [ -f "$D/${HOST_FILE.replacing}" ]; do
   ${STATE_THERE}
   [ ! -f "$D/${HOST_FILE.exit}" ] || [ -f "$D/${HOST_FILE.replacing}" ] || { echo "the host in $D ended before it started" >&2; exit ${WRITE_EXIT.hostGone}; }
-  sleep 0.1 2>/dev/null || sleep 1
+  tick
 done
 [ -p "$D/${HOST_FILE.input}" ] || { echo "there is no input pipe at $D/${HOST_FILE.input}" >&2; exit ${WRITE_EXIT.stateMissing}; }
 if gone; then
@@ -581,32 +564,21 @@ printf '%s\\n' "$x" >>"$D/${HOST_FILE.sent}"
 /**
  * Have the host start its CLI again. `$1` is the state directory; stdin is the
  * number of words in the CLI's whole argv for that start, on a line, those
- * words as `argvWords` writes them, and then the mark: every line left, for
- * the journal. The arguments are read a line at a time and the mark copied
- * whole, because a mark can be long (a resumed session's past). The CLI is sent
- * SIGTERM; the host, finding `again` when it ends, appends the mark to the
- * journal and starts it again.
+ * words as `argvWords` writes them, and then the mark: every line left, for the
+ * journal. The arguments are read a line at a time and the mark copied whole,
+ * because a mark can be long (a resumed session's past). The CLI is sent
+ * SIGTERM, and the host finds `again` when it ends.
  *
- * `again` and its mark are the CLI's argv and a session's past, so they are
- * the person's own: 0600 (`umask 077`, and a `chmod` that says so), each
- * made new, never a leftover of an earlier restart whose mode it would keep.
+ * `again` and its mark are the CLI's argv and a session's past, so they are the
+ * person's own: 0600 (`umask 077`, and a `chmod` that says so), each made new,
+ * never a leftover of an earlier restart whose mode it would keep.
  *
- * Everything the CLI started goes with it (`processTree.ts`): its tree is
- * read before the SIGTERM, and what of it is still running after the grace
- * is killed — an MCP server, a tool's background shell, a dev server it
- * started detached. A CLI that ignores SIGTERM is killed too, so the host
- * does start the next one. This waits until they have ended; what is still
- * running even then is said, with `REAP_EXIT.leftRunning`, after the CLI was
- * stopped and the restart set going.
+ * Everything the CLI started goes with it (`docs/agent-gui.md`, "Asleep when
+ * idle"). This waits until they have ended; what is still running even then is
+ * said, with `REAP_EXIT.leftRunning`, after the CLI was stopped and the restart
+ * set going.
  *
- * A host an earlier DevHub started that cannot do this is not asked to, and
- * nothing of it is signalled: `WRITE_EXIT.notInPlace`, with which host on
- * stderr, and DevHub starts a host of its own in its place ("Replacing a
- * host"). Those are a host from before restarts (no `cli`: stopping its CLI
- * would end the Agent), one that wrote no `cli.start` (nothing says the
- * process at its `cli` pid is still its CLI), one that would add the argv to
- * its own (no `version`), and one of an earlier version than `HOST_VERSION` (which reads
- * `again` otherwise, or its secrets from where DevHub no longer keeps them).
+ * A host that cannot do this ("Replacing a host") is named on stderr, with why.
  * Like `WRITE_SCRIPT`'s, no sentence here may say "is not running".
  */
 export const RESTART_SCRIPT = `set -u
@@ -681,16 +653,14 @@ export const REPLACED = {
 
 /**
  * Make ready for a new host in the place of the one in `$1` ("Replacing a
- * host"); stdin is the mark. Writes `replacing.old` (the old host's tree,
- * when the system names the process at `pid` as this directory's host) and
- * then `replacing`, and says which of `REPLACED` on stdout. It signals
- * nothing and removes nothing of the running host's: a replacement that
- * does not come about (`UNREPLACE_SCRIPT`) leaves that host as it was.
+ * host"); stdin is the mark. Writes `replacing.old` and then `replacing`, and
+ * says which of `REPLACED` on stdout. It signals nothing and removes nothing of
+ * the running host's: a replacement that does not come about
+ * (`UNREPLACE_SCRIPT`) leaves that host as it was.
  *
- * A host that is over leaves nothing to stop but a CLI that outlived it
- * (tmux's hang-up is a signal a program may ignore): still the process
- * recorded at `cli`, it is stopped with what it started, so that no two CLIs
- * write one session.
+ * A host that is over leaves nothing to stop but a CLI that outlived it (tmux's
+ * hang-up is a signal a program may ignore): still the process recorded at
+ * `cli`, it is stopped with what it started.
  */
 export const REPLACE_SCRIPT = `set -u
 umask 077
@@ -724,7 +694,6 @@ echo "$found"
 export const UNREPLACE_SCRIPT = `rm -f "$1/${HOST_FILE.replacing}" "$1/${HOST_FILE.replacing}.new" "$1/${HOST_FILE.replacingOld}"
 `;
 
-/** Everything DevHub has written to the host. `$1` is the state directory. */
 export const SENT_LOG_SCRIPT = `D=$1
 ${STATE_THERE}
 [ -f "$D/${HOST_FILE.sent}" ] || exit 0
@@ -764,18 +733,14 @@ printf '%s %s\\n' "$2" "$t" >"$1/${HOST_FILE.idle}.new" || exit 1
 exec mv -f "$1/${HOST_FILE.idle}.new" "$1/${HOST_FILE.idle}"
 `;
 
-/** How many bytes of `err` an ending carries. */
 export const STDERR_TAIL_BYTES = 4096;
 
 /** How each line that says the CLI is not running begins. */
 const SLEEP_LINE = lineStart("devhub_sleep");
 const OVER_LINE = lineStart("devhub_over");
 
-/** What `OVER_SCRIPT` says when it wrote nothing. */
 export const OVER_SAID = {
-	/** The host is not over. */
 	running: "running",
-	/** The journal said so already. */
 	known: "known",
 } as const;
 

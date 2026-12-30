@@ -1,7 +1,6 @@
 /**
- * What the CLI reports beside the conversation is one quiet line, by one rule
- * on the notice's level and not one per event: the page cannot lay anything
- * out in a test, so the rule is read from the stylesheet itself.
+ * How a notice is drawn, read from the stylesheet itself: the page cannot lay
+ * anything out in a test.
  */
 
 import { fileURLToPath } from "node:url";

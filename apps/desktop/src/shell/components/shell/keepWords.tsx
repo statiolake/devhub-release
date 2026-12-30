@@ -6,10 +6,7 @@ import type { ReactNode } from "react";
  */
 const WORD = /((?:<[^\s<>]+>)+|(?<![\w/.~:-])--?[A-Za-z][\w-]*)/u;
 
-/**
- * `text` with each key and option in it kept on one line (`.mac-word`): a
- * browser breaks a line after a hyphen, and half a key is no key.
- */
+/** A browser breaks a line after a hyphen, and half a key is no key. */
 export function keepWords(text: string): ReactNode {
   const parts = text.split(WORD);
   if (parts.length === 1) return text;

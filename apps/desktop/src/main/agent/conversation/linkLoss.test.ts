@@ -1,15 +1,10 @@
-/**
- * A conversation whose link to its host fails: lost, followed again by the
- * round, given up on, and followed again when the person asks.
- */
-
 import { failureOf } from "../../../model/failure.testKit.js";
 import { HandClock } from "../../../model/clock.testKit.js";
 import type { Clock } from "../../../model/clock.js";
 import { sessionId } from "../../../model/ids.js";
 import { SLEEP_OFF } from "./sleepPlan.js";
 import { conversationWith, claudeOn } from "./ports.testKit.js";
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import {
 	settle,
 	TRIES_AGAIN,
@@ -17,6 +12,7 @@ import {
 	ownFailure,
 	answeringCli,
 } from "./conversation.testKit.js";
+import { hushed } from "../../../model/console.testKit.js";
 import { FakeHost, FakeMachine, type LinkCommand } from "./fakeHost.testKit.js";
 import type { AgentConversation } from "./conversation.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
@@ -63,7 +59,6 @@ describe("a journal stream that is lost", () => {
 		conversation.reattach();
 		await settle();
 		expect(conversation.reading().lost).toBeUndefined();
-		// The second line, once — neither lost nor repeated.
 		expect(
 			conversation.reading().transcript.entries.map((each) => each.kind),
 		).toEqual(["notice"]);
@@ -150,7 +145,6 @@ describe("a failure that is neither the host's nor the protocol's", () => {
 		const reading = conversation.reading();
 		expect(reading.crashed).toBeInstanceOf(TypeError);
 		expect(reading.crashed?.message).toBe("a bug of DevHub's own");
-		// It does not start again on its own, and it takes no input.
 		conversation.reattach();
 		await expect(conversation.command({ kind: "interrupt" })).rejects.toThrow(
 			/a bug of DevHub's own/,
@@ -160,12 +154,8 @@ describe("a failure that is neither the host's nor the protocol's", () => {
 });
 
 /**
- * DevHub stopped following because a machine's failure reached the
- * conversation other than through the host's link, which takes the ones it
- * meets as its own (`linkFailure`: lost, and followed again by the round —
- * "a command the machine did not answer", below). The fake host here hands
- * one on as it is. Retry (`followAgain`) clears it, and the round's
- * `reattach` — the one place that follows again — does the rest.
+ * The fake host here hands a machine's failure on as it is, which the link to a
+ * real one takes as its own (`linkFailure`).
  */
 describe("following again after the machine failed it", () => {
 	const TIMED_OUT = "マシンが時間内に応答しませんでした。";
@@ -200,7 +190,6 @@ describe("following again after the machine failed it", () => {
 			},
 			retryable: true,
 		});
-		// The round alone does not follow a conversation that stopped.
 		conversation.reattach();
 		await settle();
 		expect(conversation.reading().crashed).toBeDefined();
@@ -215,7 +204,6 @@ describe("following again after the machine failed it", () => {
 		await settle();
 		expect(conversation.reading().crashed).toBeUndefined();
 		expect(kinds(conversation)).toEqual(["notice"]);
-		// Followed once: a later round leaves a followed conversation alone.
 		conversation.reattach();
 		host.print(JSON.stringify({ type: "hologram-2" }));
 		await settle();
@@ -243,7 +231,6 @@ describe("following again after the machine failed it", () => {
 			reason: bothRead("マシンを使用できません。ssh: connection refused"),
 			retryable: true,
 		});
-		// And it can be asked again.
 		await conversation.followAgain();
 		conversation.reattach();
 		await settle();
@@ -411,11 +398,8 @@ describe("following again after the machine failed it", () => {
 
 /**
  * A case seen in use: a command DevHub ran on the host's machine that the
- * machine did not answer in time — opening the host, a read on attaching,
- * the idle record, the journal's end at the host's exit. It is the host lost,
- * as a write's is: said on the pane with its reason for as long as it lasts,
- * and followed again by the round, with no Retry and no "Conversation
- * stopped".
+ * machine did not answer in time (opening the host, a read on attaching, the
+ * idle record, the journal's end at the host's exit).
  */
 describe("a command the machine did not answer", () => {
 	const TIMED_OUT =
@@ -445,7 +429,6 @@ describe("a command the machine did not answer", () => {
 		});
 	}
 
-	/** `what` fails the first `times` it is asked, and is answered after. */
 	function timesOut(
 		machine: FakeMachine,
 		what: LinkCommand,
@@ -460,34 +443,14 @@ describe("a command the machine did not answer", () => {
 		};
 	}
 
-	/** What the console said meanwhile, by how. */
-	function said(): {
-		readonly warned: string[];
-		readonly told: string[];
-		readonly restore: () => void;
-	} {
-		const warned: string[] = [];
-		const told: string[] = [];
-		const { warn, info } = console;
-		console.warn = (...args: unknown[]) => warned.push(args.join(" "));
-		console.info = (...args: unknown[]) => told.push(args.join(" "));
-		return {
-			warned,
-			told,
-			restore: () => {
-				console.warn = warn;
-				console.info = info;
-			},
-		};
-	}
-
-	let console_: ReturnType<typeof said>;
+	let warned: ReturnType<typeof hushed>;
+	let informed: ReturnType<typeof hushed>;
 	beforeEach(() => {
-		console_ = said();
+		warned = hushed("warn");
+		informed = hushed("info");
 	});
-	afterEach(() => {
-		console_.restore();
-	});
+	const lines = (heard: ReturnType<typeof hushed>) =>
+		heard.mock.calls.map((args) => args.join(" "));
 
 	it("is the link's failure when the machine failed it, read or write alike, and anything else is not", async () => {
 		const machine = new FakeMachine();
@@ -533,7 +496,7 @@ describe("a command the machine did not answer", () => {
 		expect(conversation.reading().crashed).toBeUndefined();
 		expect(conversation.facts().observation).toEqual({
 			status: "unknown",
-			standing: { at: "unread" },
+			standing: { kind: "unread" },
 			activity: undefined,
 			failure: {
 				code: "conversation_host_lost",
@@ -543,7 +506,7 @@ describe("a command the machine did not answer", () => {
 				},
 			},
 		});
-		expect(console_.warned.join("\n")).toContain(
+		expect(lines(warned).join("\n")).toContain(
 			`(attempt 1; DevHub follows it again each round): ${SENT_LOG_LOST}`,
 		);
 
@@ -551,7 +514,7 @@ describe("a command the machine did not answer", () => {
 		await settle();
 		expect(conversation.facts().observation.failure).toBeUndefined();
 		expect(conversation.reading().crashed).toBeUndefined();
-		expect(console_.told.join("\n")).toContain(
+		expect(lines(informed).join("\n")).toContain(
 			`is read again, after 1 failed attempt(s): ${SENT_LOG_LOST}`,
 		);
 		machine.host.print(JSON.stringify({ type: "hologram" }));
@@ -579,8 +542,6 @@ describe("a command the machine did not answer", () => {
 			conversation.resumeSession(sessionId("s-2"), []),
 		).rejects.toThrow(unread);
 		await expect(conversation.restart()).rejects.toThrow(unread);
-		// The person's message is held, not written, while the CLI is not
-		// known to be ready — and cannot be sent at once.
 		await conversation.submit("hello", []);
 		const held = conversation.reading().transcript.pending;
 		expect(held).toHaveLength(1);
@@ -658,16 +619,15 @@ describe("a command the machine did not answer", () => {
 			expect(conversation.facts().observation).toEqual(lost);
 		}
 		expect(conversation.reading().crashed).toBeUndefined();
-		// The same reason again is nothing new: not told, not said again.
 		expect(published).toHaveLength(told);
 		expect(
-			console_.warned.filter((line) => line.includes("cannot be read")),
+			lines(warned).filter((line) => line.includes("cannot be read")),
 		).toHaveLength(1);
 		answering = true;
 		conversation.reattach();
 		await settle();
 		expect(conversation.facts().observation.failure).toBeUndefined();
-		expect(console_.told.join("\n")).toContain("after 4 failed attempt(s)");
+		expect(lines(informed).join("\n")).toContain("after 4 failed attempt(s)");
 		await conversation.stop();
 	});
 
@@ -724,7 +684,6 @@ describe("a command the machine did not answer", () => {
 		conversation.reattach();
 		await settle();
 		expect(conversation.facts().observation.failure).toBeUndefined();
-		// Nothing read twice.
 		expect(kinds(conversation)).toEqual(["notice"]);
 		await conversation.stop();
 	});
@@ -762,7 +721,6 @@ describe("a command the machine did not answer", () => {
 		expect(failure?.reason?.shown).toContain(NOT_READ);
 		expect(failure?.reason?.shown).not.toContain("spawn EMFILE");
 		expect(failure?.reason?.message).toContain("spawn EMFILE");
-		// Retry starts the count again.
 		await conversation.followAgain();
 		conversation.reattach();
 		await settle();
@@ -947,7 +905,7 @@ describe("a command the machine did not answer", () => {
 		expect(machine.asked).toContain("markIdle");
 		expect(conversation.reading().crashed).toBeUndefined();
 		expect(conversation.reading().lost).toBeUndefined();
-		expect(console_.warned.join("\n")).toContain(
+		expect(lines(warned).join("\n")).toContain(
 			`idle time will count from its journal's last change after a restart of DevHub: エージェントホスト (the fake の ${STATE}) でエージェントが待機に入った時刻の記録ができませんでした: ${TIMED_OUT}`,
 		);
 		await conversation.stop();

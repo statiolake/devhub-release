@@ -29,16 +29,11 @@ export class GroupChatPages {
 		this.#ports = ports;
 	}
 
-	/** A Workspace's group chat moved: its page host, if it has one, is told. */
 	publish(workspaceId: WorkspaceId): void {
 		const side = shellWindow().regions.of("pageHost", workspaceId);
 		if (side !== undefined) changed(GROUP_CALLS.onGroup, side);
 	}
 
-	/**
-	 * The groups read the agents once per turn of the event loop, however
-	 * many projections it sent, and every group page follows them.
-	 */
 	readonly syncSoon = onceSoon(() => {
 		const groups = this.#ports.services.groups;
 		groups.observe();
@@ -46,12 +41,7 @@ export class GroupChatPages {
 			this.publish(workspaceId);
 	});
 
-	/** Answers `GROUP_CALLS`, each naming the instance of its page. */
-	answer(
-		ipc: PageAnswers,
-		/** The region's instance a request names; an ended one is refused. */
-		region: RegionInstances["get"],
-	): void {
+	answer(ipc: PageAnswers, region: RegionInstances["get"]): void {
 		answerCalls(
 			ipc,
 			GROUP_CALLS,
@@ -64,7 +54,6 @@ export class GroupChatPages {
 		);
 	}
 
-	/** What the person did on a グループ tab. */
 	async #act(workspaceId: WorkspaceId, action: GroupAction): Promise<void> {
 		const { groups } = this.#ports.services;
 		switch (action.kind) {

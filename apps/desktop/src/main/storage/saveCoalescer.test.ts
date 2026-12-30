@@ -1,14 +1,14 @@
-import { nextMoment } from "../../model/waiting.testKit.js";
+import { deferred, nextMoment } from "../../model/waiting.testKit.js";
 import { describe, expect, it } from "vitest";
 import { SaveCoalescer } from "./saveCoalescer.js";
 
 function deferredSaves() {
-	const started: Array<{ resolve: () => void; reject: (e: unknown) => void }> =
-		[];
-	const save = () =>
-		new Promise<void>((resolve, reject) => {
-			started.push({ resolve, reject });
-		});
+	const started: ReturnType<typeof deferred<void>>[] = [];
+	const save = () => {
+		const one = deferred<void>();
+		started.push(one);
+		return one.promise;
+	};
 	return { started, save };
 }
 

@@ -1,5 +1,3 @@
-/** A cookie in the words of CDP and Playwright, and back in Electron's. */
-
 import { describe, expect, it } from "vitest";
 import { cookieUrl, electronCookie, outsideCookie } from "./cookieShapes.js";
 

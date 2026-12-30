@@ -1,9 +1,6 @@
 /**
- * An Issue's place on GitHub Projects (v2) boards: the lane (the "Status"
- * single-select) it sits in, per board.
- *
- * Pure, and shared by main (which reads the lanes, `main/shell/githubItemParts.ts`) and the shell
- * (which draws the letter and the tooltip), so the two cannot disagree.
+ * The lane (`STATUS_FIELD`) an Issue sits in on each GitHub Projects (v2)
+ * board, as DevHub draws it.
  */
 
 import { sameGitHubName } from "./github.js";
@@ -14,10 +11,8 @@ import type { ItemBoard } from "./github.js";
 export const STATUS_FIELD = "Status";
 
 /**
- * The first letter of the status's last word, upper-cased: "In Progress" is P.
- * Words split on whitespace, punctuation and symbols (so emoji are skipped). A
- * Japanese name has no spaces, so it is its first character. Undefined when
- * nothing letter-like is there.
+ * The first letter of the status's last word: "In Progress" is P, 「進行中」 is
+ * 進.
  */
 export function statusLetter(status: string | null): string | undefined {
   if (!status) return undefined;
@@ -30,12 +25,10 @@ export function statusLetter(status: string | null): string | undefined {
   return first?.toLocaleUpperCase();
 }
 
-/** What a Project is called: its title, or where GitHub gave none, its ref. */
 function boardName({ title, ref }: ItemBoard): string {
   return title?.trim() || ref;
 }
 
-/** The board the badge speaks for: one named like the repository, else the first with a status. */
 export function primaryLane(
   boards: readonly ItemBoard[],
   repository?: string,
@@ -47,7 +40,6 @@ export function primaryLane(
   return named ?? withStatus[0];
 }
 
-/** "Projects: DevHub Roadmap — In Review; Triage". */
 export function projectsTooltip(boards: readonly ItemBoard[]): string {
   const parts = boards.map((l) => {
     const lane = l.lane?.trim();
@@ -56,19 +48,14 @@ export function projectsTooltip(boards: readonly ItemBoard[]): string {
   return `Projects: ${parts.join("; ")}`;
 }
 
-/** The scope of a GitHub token that reads Projects. */
 export const PROJECT_SCOPE = "read:project";
 
-/** What the person checks where GitHub does not show a card. */
 export const CARD_ACCESS_WORDS = `トークンのスコープ（repo, ${PROJECT_SCOPE}）と、リポジトリ・Project へのアクセス`;
 
-/** What gives `gh`'s token the scope that reads Projects. */
 export const PROJECT_SCOPE_FIX = `\`gh auth refresh -s ${PROJECT_SCOPE}\` を実行してください`;
 
-/** Shown in the tooltip when the token cannot read Projects. */
 export const PROJECT_SCOPE_HINT = `Project を読めません。${PROJECT_SCOPE_FIX}`;
 
-/** GitHub colour name to a theme token (CSS variable name). */
 const COLOR_TOKENS: Readonly<Record<string, string>> = {
   GREEN: "--status-idle",
   BLUE: "--status-waiting",
@@ -79,7 +66,7 @@ const COLOR_TOKENS: Readonly<Record<string, string>> = {
   PURPLE: "--status-done",
 };
 
-/** Token for a GitHub colour name; undefined (muted) when unknown or GRAY. */
+/** Undefined (muted): a colour GitHub does not name, or GRAY. */
 export function laneColorToken(color: string | undefined): string | undefined {
   return color ? COLOR_TOKENS[color.toUpperCase()] : undefined;
 }

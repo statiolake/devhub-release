@@ -1,25 +1,23 @@
 /**
- * A terminal's scrollback mode (`docs/keybindings.md`, `<D-q>[`): the keys
- * go to DevHub instead of the program, a cursor moves over what the
- * terminal shows and through its history with Vim's keys, `v` or `V`
- * begins a selection, `y` copies it and leaves, `/` finds, `q` leaves.
+ * A terminal's scrollback mode (`docs/keybindings.md`, `terminal_scroll_mode`).
  *
  * Pure: the surface's marks (`marks.ts`) hold the mode, draw its cursor and
- * selection as DevHub's selection (`selection.ts`), scroll the view's
- * history and copy. The cursor is on the screen; where the selection began
- * is in the engine's rows (`VtFrame.top`), so it stays on its text as the
- * view scrolls, however far, and the whole selection is copied, the rows
- * that left the screen too.
+ * selection as DevHub's selection (`selection.ts`), scroll the view's history
+ * and copy.
  */
 
 import { MODE_NAMES } from "../../../editor/core/modeNames";
-import { isBlankCell, cellIn } from "../../../model/terminalSelection";
+import {
+  isBlankCell,
+  cellIn,
+  cellBelow,
+} from "../../../model/terminalSelection";
 import { halfPage } from "../../../model/halfPage";
-import type { KeyInput } from "../../../model/vimKeys";
+import { keyParts, withoutModifier, type Key } from "../../../model/vimKeys";
 import { wordAt, type Cell, type Rows, type Selection } from "./selection";
 
 export interface ScrollMode {
-  /** Where the cursor is, in the view's cells. */
+  /** Where the cursor is, on the screen. */
   readonly cursor: Cell;
   /**
    * Where the selection began, once `v` or `V` began one: in the engine's
@@ -49,9 +47,6 @@ export const TERMINAL_MODE_NAMES: Readonly<Record<TerminalMode, string>> = {
   visual: `スクロールバック · ${MODE_NAMES.visual}`,
   visualLine: `スクロールバック · ${MODE_NAMES.visualLine}`,
 };
-
-/** A key as the page's `keydown` names it (`KeyboardEvent.key`). */
-export type ScrollKey = Pick<KeyInput, "key" | "ctrlKey">;
 
 export interface ScrollStep {
   /** The mode after the key; absent: the mode is left. */
@@ -83,7 +78,7 @@ export function startScrollMode(
  * cursor's cell, or the selection to it. `top`: the screen's first row.
  */
 export function scrollModeSelection(mode: ScrollMode, top = 0): Selection {
-  const head = { x: mode.cursor.x, y: mode.cursor.y + top };
+  const head = cellBelow(mode.cursor, top);
   return {
     anchor: mode.anchor ?? head,
     head,
@@ -110,12 +105,13 @@ function firstInk(rows: Rows, y: number): number {
 }
 
 /**
- * One key in the mode. A key that means nothing here changes nothing.
+ * One key in the mode; Shift with a key that has a name is that key. A key
+ * that means nothing here changes nothing.
  * `top`: the screen's first row in the engine's, where `v` and `V` begin.
  */
 export function scrollModeKey(
   mode: ScrollMode,
-  { key, ctrlKey }: ScrollKey,
+  pressed: Key,
   rows: Rows,
   top = 0,
 ): ScrollStep {
@@ -132,50 +128,51 @@ export function scrollModeKey(
   };
   const page = (n: number): ScrollStep => ({ mode, scroll: n });
   const { x, y } = mode.cursor;
-  if (ctrlKey) {
-    switch (key) {
-      case "u":
-        return page(-halfPage(rows.height));
-      case "d":
-        return page(halfPage(rows.height));
-      case "b":
-        return page(-rows.height);
-      case "f":
-        return page(rows.height);
-      case "y":
-        return page(-1);
-      case "e":
-        return page(1);
-      case "c":
-        return { scroll: SCROLL_TO_END };
-      default:
-        return { mode };
-    }
-  }
+  const key =
+    keyParts(pressed).name === undefined
+      ? pressed
+      : withoutModifier(pressed, "S");
+  const selectsNothing: ScrollStep = {
+    mode: { cursor: mode.cursor, unit: "cell" },
+  };
   switch (key) {
+    case "<C-u>":
+      return page(-halfPage(rows.height));
+    case "<C-d>":
+      return page(halfPage(rows.height));
+    case "<C-b>":
+      return page(-rows.height);
+    case "<C-f>":
+      return page(rows.height);
+    case "<C-y>":
+      return page(-1);
+    case "<C-e>":
+      return page(1);
+    case "<C-c>":
+      return { scroll: SCROLL_TO_END };
     case "h":
-    case "ArrowLeft":
+    case "<Left>":
       return at({ x: x - 1, y });
     case "l":
-    case "ArrowRight":
+    case "<Right>":
       return at({ x: x + 1, y });
     case "k":
-    case "ArrowUp":
+    case "<Up>":
       return vertical(-1);
     case "j":
-    case "ArrowDown":
+    case "<Down>":
       return vertical(1);
-    case "PageUp":
+    case "<PageUp>":
       return page(-rows.height);
-    case "PageDown":
+    case "<PageDown>":
       return page(rows.height);
     case "0":
-    case "Home":
+    case "<Home>":
       return at({ x: 0, y });
     case "^":
       return at({ x: firstInk(rows, y), y });
     case "$":
-    case "End":
+    case "<End>":
       return at({ x: lineEnd(rows, y), y });
     case "w": {
       // The start of the next word: past this one, then past what is between.
@@ -220,23 +217,23 @@ export function scrollModeKey(
       const unit = key === "v" ? "cell" : "line";
       // The same key again puts the selection away; the other changes its unit.
       if (mode.anchor !== undefined && mode.unit === unit)
-        return { mode: { cursor: mode.cursor, unit: "cell" } };
-      const anchor = mode.anchor ?? { x, y: y + top };
+        return selectsNothing;
+      const anchor = mode.anchor ?? cellBelow(mode.cursor, top);
       return { mode: { ...mode, anchor, unit } };
     }
     case "/":
     case "?":
       return { mode, find: true };
     case "y":
-    case "Enter":
+    case "<CR>":
       return mode.anchor === undefined
         ? { mode }
         : { copy: true, scroll: SCROLL_TO_END };
-    case "Escape":
+    case "<Esc>":
       // A selection is put away first; with none, the mode is left.
       return mode.anchor === undefined
         ? { scroll: SCROLL_TO_END }
-        : { mode: { cursor: mode.cursor, unit: "cell" } };
+        : selectsNothing;
     case "q":
     case "i":
       return { scroll: SCROLL_TO_END };

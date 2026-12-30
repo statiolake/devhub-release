@@ -1,5 +1,3 @@
-/** The host of an Agent on another machine, as the engine reaches it. */
-
 import type { AgentId } from "../../model/ids.js";
 import {
 	type ConversationHost,

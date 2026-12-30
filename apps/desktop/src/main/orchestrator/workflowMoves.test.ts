@@ -1,6 +1,7 @@
+import type { TaskId } from "../../model/ids.js";
+import { anEscalationId } from "../../model/ids.testKit.js";
 import { itemAt } from "../../model/github.testKit.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
-import { escalationId } from "../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import type { OrchestratorConfig } from "../../model/configTables/orchestrator.js";
 import { rowsOf } from "../../model/row.js";
@@ -27,7 +28,7 @@ describe("a blocked task starts as any other: DevHub moves no lane", () => {
 	const blocked = () => issue({ boards: [{ ref: "acme/7", lane: "Blocked" }] });
 
 	it("carries out a start of a blocked task as of any other", async () => {
-		const started: number[] = [];
+		const started: TaskId[] = [];
 		const run = world({
 			items: [blocked()],
 			blockingLanes: ["Blocked"],
@@ -40,7 +41,7 @@ describe("a blocked task starts as any other: DevHub moves no lane", () => {
 			title: "API",
 			issue: itemAt(ISSUE_URL),
 		});
-		run.service.memberWords.runBackground(task.id, newAgent(task.id));
+		run.service.memberWords.runBackground(task.id, newAgent(task.number));
 		await loopTurn();
 		expect(started).toEqual([task.id]);
 	});
@@ -108,7 +109,7 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 			},
 		});
 		const task = taskWithMember(run, { title: "A", issue: itemAt(ISSUE_URL) });
-		// Its member, idle: a task with none has its start_member first.
+		// A task with no member has its start_member first.
 		run.service.observe();
 		/** Someone (an agent's `gh`, the person in GitHub's UI) moves the card. */
 		const move = async (name: string, state: "open" | "closed" = "open") => {
@@ -117,9 +118,12 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 			for (let i = 0; i < 5; i += 1) await nextMoment();
 		};
 		const approve = (step: string) =>
-			run.store.approve(task.id, step, { escalation: escalationId(99), at: 1 });
+			run.store.approve(task.id, step, {
+				escalationId: anEscalationId(99),
+				at: 1,
+			});
 		const state = () => taskWireOf(run, task.id).workflow;
-		/** The leader told of the move: its `workflow_unmatched`, as DevHub read it. */
+		/** As DevHub read the move. */
 		const told = () =>
 			toldTo(run, ORCH, "[workflow_unmatched]").map((one) => one.text);
 		/** The move's row: the leader's, never the member's. */
@@ -169,9 +173,8 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 				/^\[task\.notice\] %1「A」 — \[workflow_unmatched\] Issue が承認なしで工程「merge」に移されています \(レーン Merge、担当者 alice、承認の工程 "merge"\)。前に正しく読んだ工程: 「work」\(レーン Workbench、担当者 alice\)。.*\n.*trouble new .*困りごと.*$/u,
 			),
 		]);
-		// A fact, never what to do; nothing written back, nothing said undone.
+		// A fact, never what to do.
 		expect(told()[0]).not.toMatch(/戻しました|戻させ/u);
-		// Counted once the leader's turn on it is over.
 		await quiet();
 		expect(guardRows()).toHaveLength(1);
 		expect(guardRows()[0]!.rungs?.map((one) => one.to)).toEqual(["leader"]);
@@ -250,14 +253,11 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		await quiet();
 		expect(told()).toHaveLength(1);
 		expect(memberKeys(run, task.id)).toEqual([]);
-		// Once per move; nothing written.
 		await move("Merge");
 		expect(told()).toHaveLength(1);
 		expect(writes).toEqual([]);
 	});
 
-	// Off pauses what DevHub does: saying the move is an act, so it waits
-	// for the turn-on; the breach stands meanwhile, as GitHub shows it.
 	it("says nothing of a guarded move while off, and says it once on the turn-on, writing nothing", async () => {
 		const { run, task, writes, move, state, told, quiet } =
 			guarded("Workbench");
@@ -327,7 +327,7 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		const { run, task, writes, move, approve, state, told, quiet } =
 			guarded("Review");
 		run.store.approve(task.id, "merge", {
-			escalation: escalationId(98),
+			escalationId: anEscalationId(98),
 			at: 1,
 		});
 		await move("Workbench");

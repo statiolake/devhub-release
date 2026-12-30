@@ -1,49 +1,7 @@
 /**
- * Claude's, Codex's and Antigravity's rate limits, at the foot of the Sidebar.
- *
- * One slim row per CLI that has reported: its name, a bar of how much is used
- * of its shortest window (the five-hour one over the seven-day one) and the
- * percentage. When that window resets is the tooltip's to say, not the row's:
- * a parenthesis there took its width from every bar in the grid. A reset that
- * has passed means the window has started again since its last reading, and
- * the row is `0%`, in the ink of what is unavailable. The row is coloured by the strictest of the CLI's
- * windows, and when that is not the shown one a small caption under
- * the bar names it with its figure, *週間枠 81%（上限に接近）* (`usageRow.ts` decides all
- * three). On the rail the names and numbers go and the bars stay, one per
- * CLI, so a limit coming close still shows.
- *
- * The rows share one grid, so every bar has the same edges whatever the
- * width of the words beside it.
- *
- * A CLI whose sign-in has no plan limits (an API key, Bedrock) and no
- * reading of any window has a quiet row saying so, *No plan limits*, and no
- * bar; on the rail it has nothing.
- *
- * The detail is on hover, through the same tooltip every row uses: per CLI,
- * every window it reported (five-hour, seven-day, per-model weeks such as
- * *7-day Opus*, …) as a labelled bar with
- * its reset, and what DevHub's reader of the account said besides — no plan
- * limits, or a command that is not on this Mac — or that nothing has been
- * read yet. The numbers are what DevHub's background reader of each account
- * and the CLIs' GUI Agents last said, merged per window
- * (`main/shell/usageLimits.ts`); a CLI nothing has read is unknown, and says
- * so, rather than zero.
- *
- * The tooltip also says, per CLI, when its limits were last read and by what
- * — DevHub's reader of the account or a live GUI Agent's report — and, when the
- * reader's latest attempt gave nothing, why (the failure or the CLI's own
- * "could not fetch"). A row whose reader cannot read and that nothing has read for
- * `OUTDATED_MS` is in that ink too, as the reset one is, so a number that has
- * stopped moving does not pass for a current one.
- *
- * While `[claude] api_switch` is on, the hover's Claude section ends with an
- * API part below its 7-day bar (`apiUsage.ts`): this month's Console spend
- * against the hard limit `[claude] api_monthly_limit_usd`, as a bar like the
- * windows', with a short line under it — and, where a key is missing, the
- * button that registers it. Never a key.
- *
- * Nothing at all is drawn while neither CLI has anything to say: a readout
- * that only ever says "unknown" is noise in a column that is about Workspaces.
+ * Claude's, Codex's and Antigravity's rate limits, at the foot of the Sidebar,
+ * and the detail of each on its tooltip (`docs/agent-gui.md`, "Usage limits in
+ * the Sidebar"). `usageRow.ts` decides what a row says.
  */
 
 import { UsageBar } from "../UsageBar";
@@ -67,7 +25,6 @@ import {
 import { PROFILE_COMMAND_MISSING } from "../../../model/runtimeMissing";
 import { usageRow, type UsageRow } from "./usageRow";
 
-/** What the tooltip says of a CLI besides its windows. */
 const NOTES = {
   no_plan_limits: (cli: string) =>
     `この ${cli} のサインインには${NO_PLAN_LIMITS}: API キーまたはクラウドプロバイダー`,
@@ -77,15 +34,15 @@ const NOTES = {
 
 /**
  * How long the reader may go without a reading, while its attempts give
- * nothing, before the row says its number is old: a few of its attempts, so
- * one that failed once does not flicker the row.
+ * nothing, before the row is faded so that a number that has stopped moving
+ * does not pass for a current one: a few of its attempts, so one that failed
+ * once does not flicker the row.
  */
 export const OUTDATED_MS = 10 * 60_000;
 
-/** The longest reason the tooltip quotes; a CLI's stderr can run on. */
+/** A CLI's stderr can run on. */
 const PROBLEM_CHARS = 300;
 
-/** Whether nothing has read a CLI's limits for a while and the reader's latest attempt gave nothing. */
 function outdated(one: CliLimits, now: number): boolean {
   if (one.problem === undefined) return false;
   return one.read === undefined || now - one.read.at >= OUTDATED_MS;
@@ -96,7 +53,7 @@ export function UsageLimits({
   now,
 }: {
   readonly limits: UsageLimitsWire;
-  /** When "history" is measured from; the clock, except in a test. */
+  /** The clock, except in a test. */
   readonly now?: number;
 }) {
   const clock = useNow(60_000);
@@ -175,7 +132,6 @@ export function UsageLimits({
   );
 }
 
-/** When the shown window resets, or that it has; nothing when that is unknown. */
 function until(shown: UsageRow, now: number): string | undefined {
   if (shown.stale) return "リセット済み";
   return shown.resetsAt === undefined
@@ -184,8 +140,8 @@ function until(shown: UsageRow, now: number): string | undefined {
 }
 
 /**
- * The hover: per CLI, its name and a bar per window. The words about time are
- * the tooltip page's, worked out as it draws (`TooltipMeterLine`).
+ * The words about time are worked out as the tooltip draws
+ * (`TooltipMeterLine`).
  */
 function tooltipLines(
   limits: UsageLimitsWire,
@@ -219,16 +175,12 @@ function tooltipLines(
             : { resetsAt: window.resetsAt }),
         }),
       ),
-      // Below the 7-day bar: it is about Claude, and only while api_switch is on.
+      // Below the 7-day bar.
       ...(one.api === undefined ? [] : [apiMeter(one.api)]),
     ];
   });
 }
 
-/**
- * When a CLI's limits were last read and by what, and why the reader's latest
- * attempt gave nothing, when it did.
- */
 function readerLines(one: CliLimits, now: number): TooltipLine[] {
   const { read, problem } = one;
   const lines: TooltipLine[] = [];

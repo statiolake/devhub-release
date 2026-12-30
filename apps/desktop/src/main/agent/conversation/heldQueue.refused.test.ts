@@ -1,9 +1,7 @@
 /**
- * A message the CLI answers with a refusal did not arrive: it is held again in
- * its place and goes by itself. The app-server here answers as Codex 0.156.1
- * was measured to: a turn takes in what is written while it runs, but for one
- * that compacts or reviews, which refuses it, and may do so before it is said
- * to have begun.
+ * The app-server here answers as Codex 0.156.1 was measured to: a turn takes in
+ * what is written while it runs, but for one that compacts or reviews, which
+ * refuses it, and may do so before it is said to have begun.
  */
 
 import { HandClock } from "../../../model/clock.testKit.js";
@@ -18,11 +16,11 @@ import {
 } from "../../../model/conversation.js";
 import { HeldRecord, type WordsOutcome } from "./heldRecord.js";
 import { CodexAdapter } from "./codex/adapter.js";
-import { fixture, MAIN, OPTIONS } from "./codex/adapter.testKit.js";
+import { aCodexTurn, fixture, MAIN, OPTIONS } from "./codex/adapter.testKit.js";
 import type { AgentConversation } from "./conversation.js";
 import { keepingOf, sayTo } from "./handle.testKit.js";
 import { FakeHost } from "./fakeHost.testKit.js";
-
+import { seeded } from "../../../model/random.testKit.js";
 import { RESAY_MS } from "./heldQueue.js";
 import { memoryRecords } from "./limitResume.testKit.js";
 
@@ -53,16 +51,7 @@ const ANSWERS: Record<string, object | undefined> = {
 
 const turn = (id: string, status: string) => ({
 	threadId: MAIN,
-	turn: {
-		id,
-		status,
-		items: [],
-		itemsView: "notLoaded",
-		error: null,
-		startedAt: null,
-		completedAt: null,
-		durationMs: null,
-	},
+	turn: aCodexTurn(id, { status, itemsView: "notLoaded" }),
 });
 
 class FakeCodexHost extends FakeHost {
@@ -294,7 +283,7 @@ describe("a message Codex refuses in a turn it began by itself", () => {
 		one.host.endTurn();
 		await settle();
 		expect(one.conversation.reading().transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "none",
 		});
 		await one.conversation.stop();
@@ -431,7 +420,7 @@ describe("what DevHub says by itself, refused by Codex in a turn it began by its
 			words: "look again",
 			refused: async (one) => {
 				await one.conversation.loop(
-					{ action: "set", instruction: "look again", every: HOUR, times: 1 },
+					{ kind: "set", instruction: "look again", every: HOUR, times: 1 },
 					{ kind: "person" },
 				);
 				one.host.compacts(false);
@@ -524,7 +513,7 @@ describe("what DevHub says by itself, refused by Codex in a turn it began by its
 		await kinds["a loop's only run"]!.refused(one);
 		await settle();
 		await one.conversation.loop(
-			{ action: "set", instruction: "another", every: HOUR, times: 1 },
+			{ kind: "set", instruction: "another", every: HOUR, times: 1 },
 			{ kind: "person" },
 		);
 		one.host.endTurn();
@@ -536,14 +525,9 @@ describe("what DevHub says by itself, refused by Codex in a turn it began by its
 });
 
 describe("refusals, in whatever order", () => {
-	/** Numbers in [0, 1), the same for the same seed. */
-	const drawnFrom = (seed: number) => () => {
-		seed = (Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x9e3779b9) | 0;
-		return ((seed ^ (seed >>> 13)) >>> 0) / 4294967296;
-	};
 	for (let seed = 1; seed <= 100; seed += 1)
 		it(`lose, double and disorder nothing (order ${String(seed)})`, async () => {
-			const draw = drawnFrom(seed);
+			const draw = seeded(seed);
 			const one = await new Run().open();
 			const { host } = one;
 			const given: Record<"person" | "devhub", string[]> = {

@@ -1,7 +1,6 @@
 /**
- * Whose a CLI session's tokens are, among DevHub's own Agents: an Agent that
- * is open, or, for a session no Agent was seen running, what is written down
- * of it (a task's binding, its Agent's metadata).
+ * Whose a CLI session's tokens are, among DevHub's own Agents
+ * (`docs/token-manager.md`, "Who a session is").
  */
 
 import type { SessionKey } from "../../model/tokenRequest.js";
@@ -15,7 +14,6 @@ import type { Workspace } from "../../model/workspace.js";
 import type { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
 import type { TokenReportContext } from "./tokenUsageService.js";
 
-/** `agent` of `workspace`, open now. */
 export function openOwner(
 	model: Pick<AppModel, "workspaceLabel">,
 	workspace: Workspace,
@@ -39,7 +37,7 @@ export interface Recorded {
 	readonly orchestrator: AgentId | undefined;
 }
 
-/** Whose `session` was, by what is written down; undefined: nothing says. */
+/** By what is written down; undefined: nothing says. */
 export function recordedOwner(
 	{ tasks, recordOf, orchestrator }: Recorded,
 	of: SessionKey,

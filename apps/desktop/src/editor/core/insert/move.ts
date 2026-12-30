@@ -1,22 +1,11 @@
 /**
- * Insert mode's cursor keys (`:help ins-special-special`), as Vim has them:
- * `<Left>` `<Right>` `<Up>` `<Down>`, `<Home>` `<End>`, `<C-Home>`
- * `<C-End>`, `<S-Left>` `<S-Right>` (a word, as `b` `w`), `<C-Left>`
- * `<C-Right>` (a WORD, as `B` `W`), and `<PageUp>` `<PageDown>` `<S-Up>`
- * `<S-Down>` (a page). `<M-Left>` `<M-Right>` are `<C-Left>` `<C-Right>`,
- * as MacVim maps them: Option+arrow on a Mac.
- *
- * Each moves every cursor, in insert and replace mode alike, and the insert
- * starts again there (Vim's start_arrow): the undo step closes, and `.`
- * repeats only what is typed after it, with no count
- * (`InsertContext.restartInsert`). `<Left>` and `<Right>` leave the line
- * only where `editor.which_wrap` holds `[` and `]`; `<Up>` and `<Down>` keep the
- * cursor's x. A key that moves no cursor fails (Vim beeps) and the insert
- * goes on.
+ * Insert mode's cursor keys (`docs/editor.md` "Insert mode's cursor keys"), in
+ * insert and replace mode alike. A key that moves no cursor fails (Vim beeps)
+ * and the insert goes on.
  */
 
 import { afterGrapheme, beforeGrapheme } from "../targets";
-import { lineEnd } from "../buffer";
+import { lineEnd, hasLine } from "../buffer";
 import { scrollPages } from "../actions/scroll";
 import type { InsertContext, Placement } from "../context";
 import { positionAtWantX, wantedX } from "../change";
@@ -33,7 +22,6 @@ import { normaliseResult } from "../commandTargets";
 
 type Mover = (ctx: InsertContext, cursor: Cursor) => Pos | undefined;
 
-/** Move every cursor by `move`; the insert starts again where they land. */
 function moveAll(ctx: InsertContext, move: Mover): void {
   const places: Placement[] = [];
   let moved = false;
@@ -64,7 +52,7 @@ const right: Mover = (ctx, { head }) => {
     : undefined;
 };
 
-/** The cursor's x: where it is now (insert mode types, so curswant is where the caret is). */
+/** Where it is now: insert mode types, so curswant is where the caret is. */
 function xOf(ctx: InsertContext, cursor: Cursor): WantX {
   return cursor.wantX === "eol" ? "eol" : ctx.view.xOf(cursor.head);
 }
@@ -72,12 +60,11 @@ function xOf(ctx: InsertContext, cursor: Cursor): WantX {
 function vertical(lines: number): Mover {
   return (ctx, cursor) => {
     const to = cursor.head.lineNumber + lines;
-    if (to < 1 || to > ctx.buffer.getLineCount()) return undefined;
+    if (!hasLine(ctx.buffer, to)) return undefined;
     return positionAtWantX(ctx.view, to, xOf(ctx, cursor));
   };
 }
 
-/** A word motion of normal mode's, at one cursor. */
 function word(entry: typeof wordForward, forward: boolean): Mover {
   return (ctx, cursor) => {
     const motionCtx = Object.assign(Object.create(ctx) as InsertContext, {

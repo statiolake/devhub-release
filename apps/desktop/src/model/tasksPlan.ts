@@ -1,17 +1,16 @@
 /**
- * The plan (`plan.ts`) on the tasks file: read off its tasks, gates and
- * edges, and the edits of those — an edge added or taken away, a gate met, a
- * gate that holds nothing gone — each with the tasks it touches.
+ * The plan (`plan.ts`) on the tasks file: read off it, and its edits, each with
+ * the tasks it touches.
  */
 
 import { refuse } from "./escalationChecks.js";
 import { termsShort } from "./gateTerms.js";
-import { type GateId, taskId, type TaskId } from "./orchestrationIds.js";
+import { type GateId, mintId, type TaskId } from "./ids.js";
+import type { TaskNumber } from "./orchestrationNumbers.js";
 import {
   Plan,
   checkEdge,
   isTaskRef,
-  refWords,
   gateRef,
   type PlanEdge,
   type Ownership,
@@ -61,7 +60,6 @@ export function withGatesFreed(
     : file;
 }
 
-/** The records of the gates gone, `record` the newest: the last so many. */
 function withEmptied(
   file: TasksFile,
   record: EmptiedGate,
@@ -70,14 +68,10 @@ function withEmptied(
 }
 
 /**
- * The file with every **empty** gate deleted: one that holds nothing — no
- * open task after it, and no gate after it that holds something (its tasks
- * done, its edges out removed, an escalation releasing it, its successors
- * gone) — or one with no condition left. Repeated until none is: a gate
- * whose only successor was an empty gate is empty in turn. Each one goes
- * with its edges and its record on the file (`emptiedGates`). Plan
- * bookkeeping and nothing more: no task's `rev` moves, and nothing is
- * said of it — it held nothing.
+ * The file with every **empty** gate deleted: one that holds nothing — no open
+ * task after it, and no gate after it that holds something — or one with no
+ * condition left. Repeated until none is: a gate whose only successor was an
+ * empty gate is empty in turn. Nothing is said of it: it held nothing.
  */
 export function withoutEmptyGates(file: TasksFile, now: number): TasksFile {
   let next = file;
@@ -97,7 +91,8 @@ export function withoutEmptyGates(file: TasksFile, now: number): TasksFile {
     next = {
       ...cutGate(next, empty.id),
       emptiedGates: withEmptied(next, {
-        gate: empty.id,
+        gateId: empty.id,
+        number: empty.number,
         words: termsShort(empty.conditions),
         at: now,
       }),
@@ -105,9 +100,6 @@ export function withoutEmptyGates(file: TasksFile, now: number): TasksFile {
   }
 }
 
-// --- the plan, on the file ------------------------------------------------------
-
-/** The plan the file holds (`model/plan.ts`). */
 export function planOf(file: TasksFile, ownership?: Ownership): Plan {
   return new Plan({
     tasks: file.tasks,
@@ -117,42 +109,40 @@ export function planOf(file: TasksFile, ownership?: Ownership): Plan {
   });
 }
 
-/** Whether open task `task` is waiting in the file's plan. */
 export function waitingIn(file: TasksFile, task: Task): boolean {
   return planOf(file).taskState(task.id) === "waiting";
 }
 
-/** The file with a task made in it, and that task's id. */
 export interface FileWithTask {
   readonly file: TasksFile;
   readonly id: TaskId;
 }
 
-/**
- * The file with the task `request` asks for made in it, and its id; at
- * `priority`, or below the lowest open task.
- */
 export function withTask(
   file: TasksFile,
   request: NewTask,
   now: number,
   priority: number = defaultPriority(file.tasks),
 ): FileWithTask {
-  const id = taskId(file.nextTask);
+  const id = mintId<TaskId>();
+  const number = file.nextNumbers.task;
+  const made = createTask(id, number as TaskNumber, request, now);
   return {
     id,
     file: {
       ...file,
-      nextTask: id + 1,
-      tasks: [...file.tasks, { ...createTask(id, request, now), priority }],
+      nextNumbers: { ...file.nextNumbers, task: number + 1 },
+      tasks: [...file.tasks, { ...made, priority }],
     },
   };
 }
 
+const hasEdge = (file: TasksFile, edge: PlanEdge): boolean =>
+  file.edges.some((one) => sameEdge(one, edge));
+
 /**
- * The file with edges `from → to` added (each refused when it names a
- * node not there or closes a cycle, the earlier ones of the call
- * included), and every task an edge touches counted as moved (`rev`).
+ * Each edge is checked with the earlier ones of the call there, so that
+ * together they close no cycle either.
  */
 export function withEdges(
   file: TasksFile,
@@ -161,7 +151,7 @@ export function withEdges(
 ): TasksFile {
   let next = file;
   for (const edge of edges) {
-    if (next.edges.some((one) => sameEdge(one, edge))) continue;
+    if (hasEdge(next, edge)) continue;
     checkEdge(planOf(next), edge.from, edge.to);
     next = touch({ ...next, edges: [...next.edges, edge] }, edge, now);
   }
@@ -169,12 +159,10 @@ export function withEdges(
 }
 
 /**
- * The file with gate `id` met and deleted (a met gate holds nothing):
- * the gate and its edges out of the plan, its record on the file
- * (`emptiedGates`, with what met it), each task after it counted as moved
- * for a plan edit (`rev`, not `premiseRev`: plan bookkeeping), so a task
- * it alone held is a root. If
- * the orchestrator needs to wait again, it adds a new gate.
+ * The file with gate `id` met and deleted (a met gate holds nothing), each task
+ * after it counted as moved for a plan edit (`rev`, not `premiseRev`), so a
+ * task it alone held is a root. If the orchestrator needs to wait again, it
+ * adds a new gate.
  */
 export function withGateMet(
   file: TasksFile,
@@ -195,7 +183,8 @@ export function withGateMet(
       .map((to) => to.id),
   );
   const record: EmptiedGate = {
-    gate: id,
+    gateId: id,
+    number: gate.number,
     words: termsShort(gate.conditions),
     at: now,
     how,
@@ -214,7 +203,6 @@ export function withGateMet(
   };
 }
 
-/** The file without edges `edges` (refused for one not there). */
 export function withoutEdges(
   file: TasksFile,
   edges: readonly PlanEdge[],
@@ -222,16 +210,16 @@ export function withoutEdges(
 ): TasksFile {
   let next = file;
   for (const edge of edges) {
-    if (!next.edges.some((one) => sameEdge(one, edge)))
+    if (!hasEdge(next, edge)) {
+      const plan = planOf(next);
       refuse(
-        `計画で ${refWords(edge.to)} は ${refWords(edge.from)} を待っていません。何も変えていません。`,
+        `計画で ${plan.mark(edge.to)} は ${plan.mark(edge.from)} を待っていません。何も変えていません。`,
       );
+    }
     next = touch(
       {
         ...next,
-        edges: next.edges.filter(
-          (one) => one.from !== edge.from || one.to !== edge.to,
-        ),
+        edges: next.edges.filter((one) => !sameEdge(one, edge)),
       },
       edge,
       now,
@@ -240,13 +228,12 @@ export function withoutEdges(
   return next;
 }
 
-/** `tasks`, each that is among the plan's `refs` counted as moved (`bumped`). */
 export function touched(
   tasks: readonly Task[],
   refs: readonly NodeRef[],
   now: number,
 ): readonly Task[] {
-  const ids = new Set<number>(refs.filter(isTaskRef).map((ref) => ref.id));
+  const ids = new Set(refs.filter(isTaskRef).map((ref) => ref.id));
   return tasks.map((one) => (ids.has(one.id) ? bumped(one, now) : one));
 }
 

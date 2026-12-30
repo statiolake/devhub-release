@@ -1,17 +1,11 @@
-/**
- * The Sidebar lists the Workspaces the person opened explicitly (prefix `f`
- * or `i`: `Workspace.pinned`), and no others. One the orchestrator opened by
- * itself exists and works, but is not a row.
- */
-
+import { aWorkspaceId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { sidebarWorkspaces } from "./sidebarOrder.js";
-import { workspaceId } from "./ids.js";
 import { localWorkspace, scratchModel } from "./workspaces.testKit.js";
 
-const OPENED = workspaceId("550e8400-e29b-41d4-a716-4466554400a1");
-const BY_ORCHESTRATOR = workspaceId("550e8400-e29b-41d4-a716-4466554400a2");
-const MANAGED = workspaceId("550e8400-e29b-41d4-a716-4466554400a3");
+const OPENED = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400a1");
+const BY_ORCHESTRATOR = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400a2");
+const MANAGED = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400a3");
 
 function world() {
   const model = scratchModel();
@@ -33,7 +27,6 @@ describe("the Sidebar lists what the person opened", () => {
   it("leaves out a Workspace nobody opened explicitly, managed or not", () => {
     const model = world();
     expect(rowIds(model)).toEqual([OPENED]);
-    // It exists and is in the snapshot all the same.
     expect(model.snapshot().workspaces.map((one) => one.id)).toContain(
       BY_ORCHESTRATOR,
     );
@@ -49,7 +42,6 @@ describe("the Sidebar lists what the person opened", () => {
     model.pinWorkspace(BY_ORCHESTRATOR);
     model.pinWorkspace(MANAGED);
     expect(rowIds(model)).toEqual([OPENED, BY_ORCHESTRATOR, MANAGED]);
-    // Pinning again changes nothing.
     const revision = model.snapshot().revision;
     model.pinWorkspace(MANAGED);
     expect(model.snapshot().revision).toBe(revision);

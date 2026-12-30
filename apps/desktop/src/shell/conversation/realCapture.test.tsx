@@ -1,18 +1,10 @@
 // @vitest-environment jsdom
 
 /**
- * A real Claude session, drawn.
- *
- * `claude-session.capture.ndjson` is a scrubbed capture of claude 2.1.281
- * run through DevHub's host (design §8 stage 0). Played through the real
- * `ClaudeAdapter`, it is the transcript the page is handed for such a
- * session, and these are the things the live pass checked on screen: the
- * person's messages, a table, highlighted TypeScript, a tool call and what it
- * printed, a subagent's work inside the call that started it, the permission
- * card its Bash call raised (after the turn had ended, the subagent running
- * in the background), and no fold for thinking that came without text.
- * The capture is the protocol as the CLI really spoke it; the hand-written
- * fixtures are the protocol as it is documented.
+ * `claude-session.capture.ndjson` is a scrubbed capture of claude 2.1.281 run
+ * through DevHub's host, and is played through the real `ClaudeAdapter`: the
+ * protocol as the CLI spoke it, where the hand-written fixtures are the
+ * protocol as it is documented.
  */
 
 import { claudeLines } from "../../main/agent/conversation/recorded.testKit";
@@ -27,8 +19,6 @@ import { readSheet } from "../../../test/sheet";
 
 afterEach(cleanup);
 
-// Relative to the package, where vitest runs: `import.meta.url` is not a
-// file URL in the jsdom environment.
 const CAPTURE = claudeLines(
   readFileSync(
     "src/main/agent/conversation/fixtures/claude-session.capture.ndjson",
@@ -93,9 +83,8 @@ describe("a real claude session, as the page draws it", () => {
         ? each.blocks.filter((block) => block.kind === "thinking")
         : [],
     );
-    // The CLI withheld its thinking in this session: the capture carries
-    // thinking blocks with no text. Whether the adapter keeps them or not,
-    // none of them may be drawn as a fold with nothing in it.
+    // The capture carries thinking blocks with no text: whether the adapter
+    // keeps them or not, none may be drawn as a fold with nothing in it.
     expect(
       CAPTURE.some((each) =>
         each.line.includes('"type":"thinking","thinking":""'),
@@ -125,7 +114,6 @@ describe("a real claude session, as the page draws it", () => {
   });
 
   it("wraps what a tool was given and printed, as the live pass read it", () => {
-    // jsdom applies no stylesheet, so the rule is read where it is written.
     const css = readSheet("src/shell/conversation/conversation.css");
     const rule =
       /\*\/\n\.conversation-json,\s*\.conversation-output,\s*\.conversation-request-command\s*\{([^}]*)\}/.exec(
@@ -176,15 +164,11 @@ describe("a real claude session, as the page draws it", () => {
     const buttons = within(card!)
       .getAllByRole("button")
       .map((button) => [button.textContent, button.title]);
-    // Each face is the answer's name; its digit, of the CLI's order, is in the
-    // tooltip. The one Return presses is last in the row.
     const [first, ...others] = request.choices.map((choice, index) => [
       `${choice.label}${choice.takesText ? "…" : ""}`,
       `${choice.label}（${index + 1}）`,
     ]);
     expect(buttons).toEqual([...others, first]);
-    // The request is about the subagent's own Bash call, so its card stands
-    // under that call, inside the subagent.
     const about = toolWhere(
       (tool) => tool.id === request.entry,
       waiting.entries,
@@ -194,17 +178,14 @@ describe("a real claude session, as the page draws it", () => {
     expect(
       entry(about.parent!).querySelector("details.conversation-subagent"),
     ).toContainElement(card);
-    // The subagent ran in the background: its request arrives after the
-    // turn that started it ended. The card and the waiting line show all
-    // the same, and the composer stays usable, because no turn is running.
-    expect(waiting.state).toEqual({ phase: "ready", turn: "none" });
+    // The request arrived after the turn that started the subagent had ended.
+    expect(waiting.state).toEqual({ kind: "ready", turn: "none" });
     expect(document.querySelector(".conversation-waiting")).toHaveTextContent(
       "回答待ちのリクエスト 1 件",
     );
     expect(
       document.querySelector("textarea.conversation-composer-input"),
     ).toBeEnabled();
-    // Once answered, the session holds no open request and draws no card.
     cleanup();
     draw(SESSION);
     expect(SESSION.requests).toHaveLength(0);

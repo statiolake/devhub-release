@@ -1,7 +1,6 @@
 /**
  * What `devhub --tell workspace open` and `agent new --branch` open, and any
- * other folder a command names: on the machine it is on (an SSH Workspace's
- * host), whose git is the one every other git of that Workspace goes through.
+ * other folder a command names, on the machine it is on.
  */
 
 import { requestedOnMachine } from "../../model/location.js";
@@ -20,21 +19,18 @@ import { type GitCommand, gitIn } from "./git.js";
 import type { MachineId } from "../../model/machineId.js";
 
 /**
- * What `--worktree <branch>` asks for of the clone at `clone`: the worktree of
- * that branch, found or made as its Workspace is opened (`openedFolder.ts`).
+ * What `--worktree <branch>` asks for of the clone at `clone`.
  *
  * A folder named by the caller (`--worktree-name`, required from the
- * orchestrator's side) is taken exactly, whatever the branch says. Otherwise
- * a branch that names an Issue is that Issue's work, in its folder; one that
- * names none is work with no Issue yet (the investigation an Issue is
- * written from), in a folder named for the branch — the picker's New Branch
- * row, made the same way.
+ * orchestrator's side) is taken exactly, whatever the branch says. Otherwise a
+ * branch that names an Issue is that Issue's work, in its folder; one that
+ * names none is work with no Issue yet (`WorktreeWork`), in a folder named for
+ * the branch.
  */
 export function worktreeAsked(
 	clone: RequestedLocation,
 	branch: string,
 	folderName: string | undefined,
-	/** The orchestrator's side asked. */
 	forOrchestrator: boolean,
 ): WorktreeWanted {
 	return {
@@ -46,11 +42,6 @@ export function worktreeAsked(
 	};
 }
 
-/**
- * Is `path` a clone's main checkout (`readCheckout`), asked of the git of
- * the machine it is on? A git that could not even be resolved there is
- * `unknown` with its reason, like any other git that did not answer.
- */
 export async function checkoutAt(
 	path: string,
 	git: () => Promise<GitCommand>,
@@ -64,7 +55,6 @@ export async function checkoutAt(
 	return readCheckout(gitIn(command, path));
 }
 
-/** What is at `path` on `machine` now. */
 export function pathKindOn(
 	path: string,
 	machine: MachineId,
@@ -75,7 +65,6 @@ export function pathKindOn(
 	return whileOnMachine(runtime.id, () => runtime.stat(path));
 }
 
-/** `path` canonical on `machine` (`cli/canonical.ts`), as far as it exists. */
 export async function canonicalOn(
 	path: string,
 	machine: MachineId,

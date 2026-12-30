@@ -1,14 +1,12 @@
 /**
- * What a connection to DevHub's SSH agent proves of the host it is for, and
- * of what it asks signed. The one rule, on every road (DevHub's own socket,
- * an Agent's; a key DevHub holds, one another agent holds): what counts as
- * signed for a host is the login of the ssh session bound to that host's key,
- * and nothing else (`docs/decisions/secrets.md`, record 25).
+ * What a connection to DevHub's SSH agent proves of the host it is for, and of
+ * what it asks signed: one rule on every road (`docs/decisions/secrets.md`,
+ * record 25).
  */
 
 import { WireReader } from "./sshWire.js";
 
-/** A connection's binding to a host, as `session-bind@openssh.com` said it. */
+/** As `session-bind@openssh.com` said it. */
 export interface SessionBinding {
 	readonly hostKey: Buffer;
 	readonly sessionId: Buffer;
@@ -16,17 +14,14 @@ export interface SessionBinding {
 	readonly forwarding: boolean;
 }
 
-/** What a signature is for, as far as its connection proves it. */
 export type SignedFor =
 	/** The login of the connection's own session, to the host whose key this is. */
 	| { readonly kind: "login"; readonly hostKey: Buffer }
-	/** No host can be told. */
 	| {
 			readonly kind: "unknown";
 			readonly why: "unbound" | "forwarded" | "not-its-login";
 	  };
 
-/** What a signature of `data` with the key `blob` is for, on a connection bound as `binding` says. */
 export function signedFor(
 	binding: SessionBinding | undefined,
 	blob: Buffer,
@@ -39,15 +34,14 @@ export function signedFor(
 		: { kind: "unknown", why: "not-its-login" };
 }
 
-/** `SSH_MSG_USERAUTH_REQUEST` (RFC 4252). */
+/** RFC 4252's `SSH_MSG_USERAUTH_REQUEST`. */
 const USERAUTH_REQUEST = 50;
 /** The method whose request names the host's key too (OpenSSH's `PROTOCOL`, 8.9 and later). */
 const HOSTBOUND = "publickey-hostbound-v00@openssh.com";
 
 /**
- * Whether `data` is the public key login (RFC 4252, section 7) with the key
- * `blob` in the session `binding` names; one that names the host's key names
- * the bound one.
+ * The public key login of RFC 4252, section 7. A method that names the host's
+ * key must name the bound one.
  */
 function isLogin(binding: SessionBinding, blob: Buffer, data: Buffer): boolean {
 	try {

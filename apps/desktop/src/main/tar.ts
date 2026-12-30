@@ -1,22 +1,20 @@
 /**
  * A tar's entries, read as it says them and written: what DevHub unpacks and
  * packs here goes through Node, and no `tar` is run
- * (`docs/bundled-binaries.md`). Which kinds of entry are taken is its caller's
- * (`extensions/tgz.ts`, `languageServers/archive.ts`, and the build's
- * `scripts/fetch-binaries.mjs`, which imports this file as it is).
+ * (`docs/bundled-binaries.md`). Which kinds of entry are taken is its caller's.
+ * The build's `scripts/fetch-binaries.mjs` imports this file as it is.
  */
 
 import { posix } from "node:path";
 import { goesUp } from "../model/pathNames.ts";
 import { isWhole } from "../model/wholeNumber.ts";
 
-/** A tar is made of blocks of so many bytes. */
+/** The bytes of one of a tar's blocks. */
 export const BLOCK = 512;
 
 export interface TarRecord {
 	/** As the archive spells it: `safePath` makes it a path. */
 	readonly name: string;
-	/** What a link points at. */
 	readonly link: string;
 	/** The header's type: `0` a file, `5` a directory, `2` a symbolic link ... */
 	readonly type: string;
@@ -25,7 +23,7 @@ export interface TarRecord {
 	readonly body: Uint8Array;
 }
 
-/** The safe, normalised relative path of an entry, or why it is refused. */
+/** Normalised and relative; throws why it is refused. */
 export function safePath(name: string): string {
 	if (name.includes("\0") || name.includes("\\"))
 		throw new Error(`"${name}" is not a path DevHub unpacks`);
@@ -53,7 +51,7 @@ function octal(header: Uint8Array, start: number, length: number): number {
 	return parseInt(text, 8);
 }
 
-/** A pax header's records, `<length> <key>=<value>\\n` each, the length in bytes. */
+/** `<length> <key>=<value>\n` each, the length in bytes. */
 function paxRecords(bytes: Uint8Array): Record<string, string> {
 	const records: Record<string, string> = {};
 	let at = 0;
@@ -73,7 +71,6 @@ function paxRecords(bytes: Uint8Array): Record<string, string> {
 	return records;
 }
 
-/** A regular file of an archive. */
 export interface TarFile {
 	/** Relative, `/`-separated, normalised. */
 	readonly path: string;
@@ -82,9 +79,9 @@ export interface TarFile {
 }
 
 /**
- * Every entry of `tar`, in order, long names (GNU's, pax's) put on the entry
- * they are of. A pax header is refused with `noPax`, its sentence, where one
- * is given. It returns where the entries end.
+ * In order, long names (GNU's, pax's) put on the entry they are of. A pax
+ * header is refused with `noPax`, its sentence, where one is given. It returns
+ * where the entries end.
  */
 export function* tarRecords(
 	tar: Uint8Array,
@@ -136,7 +133,7 @@ export function* tarRecords(
 	return offset;
 }
 
-/** Where `tar`'s entries end, and what is appended to it goes. */
+/** What is appended to `tar` goes there. */
 export function tarEnd(tar: Uint8Array): number {
 	const records = tarRecords(tar);
 	let next = records.next();
@@ -144,7 +141,6 @@ export function tarEnd(tar: Uint8Array): number {
 	return next.value;
 }
 
-/** What closes an archive. */
 export const TAR_END = new Uint8Array(BLOCK * 2);
 
 /** How many bytes a header has for a name, and for a link's target. */
@@ -154,7 +150,7 @@ const PATH_BYTES = 100;
 export const fitsHeader = (path: string): boolean =>
 	Buffer.byteLength(path) < PATH_BYTES;
 
-/** An entry's header: owner 0, time 0, so one tree is always the same bytes. */
+/** Owner 0, time 0, so one tree is always the same bytes. */
 export function tarHeader(
 	name: string,
 	type: string,
@@ -188,21 +184,20 @@ export function tarHeader(
 	return block;
 }
 
-/** An entry's bytes, filled up to whole blocks. */
+/** Filled up to whole blocks. */
 export function padded(bytes: Uint8Array): Uint8Array[] {
 	const rest = bytes.length % BLOCK;
 	return rest === 0 ? [bytes] : [bytes, new Uint8Array(BLOCK - rest)];
 }
 
-/** Whether a file of this mode is one that runs, for anyone. */
+/** For anyone. */
 export const runs = (mode: number): boolean => (mode & 0o111) !== 0;
 
-/** The mode of a file out of an archive, or in one: of what it had, only whether it runs is kept. */
+/** Of the mode a file has in an archive, only whether it runs is kept. */
 export function fileMode(executable: boolean): number {
 	return executable ? 0o755 : 0o644;
 }
 
-/** One regular file, as an archive holds it. */
 export function tarFile(
 	name: string,
 	bytes: Uint8Array,

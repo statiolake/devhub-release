@@ -1,8 +1,6 @@
 /**
- * The way back to the end of what goes on by itself (a transcript, a
- * terminal's output), while the view stays where it was read: a small float
- * at the foot, centred, over what it leads out of
- * (`docs/design-language.md`, "Back to the end").
+ * The way back to the end of what goes on by itself (`docs/design-language.md`,
+ * "Back to the end").
  */
 
 import { ArrowDownIcon } from "../conversation/icons";

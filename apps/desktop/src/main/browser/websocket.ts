@@ -1,13 +1,11 @@
 /**
- * The server half of RFC 6455, as much of it as the CDP endpoint uses: the
- * handshake, text frames either way (fragmented or not, any length), ping,
- * pong and close. Written here rather than taken as a dependency because it
- * is small, it is the whole of what DevHub needs, and the main process is not
- * bundled: a package is a tree the app would carry for a hundred lines.
+ * The server half of RFC 6455, as much of it as the CDP endpoint uses. Written
+ * here rather than taken as a dependency because it is small and the main
+ * process is not bundled: a package is a tree the app would carry for a hundred
+ * lines.
  *
- * Deliberately not here: extensions (no `permessage-deflate`), binary
- * messages (CDP is text), subprotocols. A client that sends a binary frame is
- * closed with 1003.
+ * Deliberately not here: extensions (no `permessage-deflate`), binary messages
+ * (CDP is text), subprotocols.
  */
 
 import { createHash } from "node:crypto";
@@ -26,12 +24,12 @@ export interface WebSocketConnection {
 	readonly open: boolean;
 }
 
-/** The `Sec-WebSocket-Accept` for a key: the handshake's one computation. */
+/** The `Sec-WebSocket-Accept` for a key. */
 export function acceptKey(key: string): string {
 	return createHash("sha1").update(`${key}${GUID}`).digest("base64");
 }
 
-/** One server frame, unmasked, FIN set. */
+/** Unmasked, FIN set. */
 export function encodeFrame(opcode: number, payload: Buffer): Buffer {
 	const length = payload.length;
 	let header: Buffer;
@@ -55,11 +53,11 @@ interface Frame {
 	readonly fin: boolean;
 	readonly opcode: number;
 	readonly payload: Buffer;
-	/** Bytes of the buffer this frame took. */
+	/** Of the buffer, taken by this frame. */
 	readonly size: number;
 }
 
-/** One frame off the front of `buffer`, or nothing until more has arrived. */
+/** One off the front of `buffer`, or nothing until more has arrived. */
 export function decodeFrame(buffer: Buffer): Frame | undefined | "too-big" {
 	if (buffer.length < 2) return undefined;
 	const fin = (buffer[0]! & 0x80) !== 0;
@@ -78,7 +76,6 @@ export function decodeFrame(buffer: Buffer): Frame | undefined | "too-big" {
 		length = Number(big);
 		offset = 10;
 	}
-	if (length > MAX_INCOMING) return "too-big";
 	const maskOffset = offset;
 	if (masked) offset += 4;
 	if (buffer.length < offset + length) return undefined;
@@ -92,8 +89,8 @@ export function decodeFrame(buffer: Buffer): Frame | undefined | "too-big" {
 }
 
 /**
- * Answer an upgrade the caller has decided to accept, and speak WebSocket on
- * the socket from then on.
+ * Answer an upgrade the caller has decided to accept. Undefined: it was no
+ * WebSocket's, and is answered 400.
  */
 export function acceptWebSocket(
 	request: IncomingMessage,
@@ -120,7 +117,7 @@ export function acceptWebSocket(
 	);
 	let buffer: Buffer = head.length > 0 ? Buffer.from(head) : Buffer.alloc(0);
 	let fragments: Buffer[] = [];
-	/** The bytes of `fragments`: a message is bounded as a frame is. */
+	/** A message is bounded as a frame is. */
 	let held = 0;
 	let open = true;
 	const messageListeners: Array<(text: string) => void> = [];
@@ -139,12 +136,16 @@ export function acceptWebSocket(
 		socket.end();
 		closed();
 	};
+	const tooBig = (): void => {
+		close(1009, "message too big");
+	};
+	/** Once closed, nothing is read or kept: what comes after is nobody's. */
 	const drain = (): void => {
-		for (;;) {
+		while (open) {
 			const frame = decodeFrame(buffer);
 			if (frame === undefined) return;
 			if (frame === "too-big") {
-				close(1009, "message too big");
+				tooBig();
 				return;
 			}
 			buffer = buffer.subarray(frame.size);
@@ -154,7 +155,7 @@ export function acceptWebSocket(
 					fragments.push(frame.payload);
 					held += frame.payload.length;
 					if (held > MAX_INCOMING) {
-						close(1009, "message too big");
+						tooBig();
 						return;
 					}
 					if (frame.fin) {
@@ -179,6 +180,7 @@ export function acceptWebSocket(
 		}
 	};
 	socket.on("data", (chunk: Buffer) => {
+		if (!open) return;
 		buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
 		drain();
 	});

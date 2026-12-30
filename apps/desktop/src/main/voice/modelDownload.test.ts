@@ -1,22 +1,8 @@
-/**
- * A model's download, against a fake server: resumed from what arrived,
- * restarted when the server sends it all again, checked against the pin
- * before it is used, and deleted when it does not match.
- */
-
 import { hushed } from "../../model/console.testKit.js";
 import { createHash } from "node:crypto";
-import {
-	existsSync,
-	mkdtempSync,
-	readFileSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
-import { rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import {
 	contentRangeTotal,
@@ -33,6 +19,7 @@ import {
 	type VoiceModelPin,
 } from "./voiceModels.js";
 import { sha256Hex } from "../../model/sha256.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const MODEL = new Uint8Array(Array.from({ length: 1000 }, (_, i) => i % 251));
 
@@ -50,7 +37,7 @@ function pinFor(bytes: Uint8Array, overrides: Partial<VoiceModelPin> = {}) {
 	} satisfies VoiceModelPin;
 }
 
-/** A server holding `bytes`, answering ranges unless told not to; what it was asked. */
+/** Answers ranges unless told not to. */
 function server(
 	bytes: Uint8Array,
 	options: { ranges?: boolean; status?: number; cutAfter?: number } = {},
@@ -96,13 +83,9 @@ function server(
 
 let directory: string;
 beforeEach(() => {
-	directory = mkdtempSync(join(tmpdir(), "devhub-voice-model-"));
+	directory = makeTempDir("devhub-voice-model-");
 });
-afterEach(async () => {
-	await rm(directory, { recursive: true, force: true });
-});
-
-/** `pin` downloaded to the test's folder; the whole of it is served, unless `fetch` answers. */
+/** Into the test's folder; the whole of it is served, unless `fetch` answers. */
 const download = (
 	pin: VoiceModelPin,
 	fetch: ModelFetcher = server(MODEL).fetch,
@@ -180,6 +163,37 @@ describe("a model's download", () => {
 		expect((failure as Error).message).toMatch(/ハッシュが/);
 		expect(existsSync(join(directory, pin.file))).toBe(false);
 		expect(existsSync(partialPath(directory, pin.file))).toBe(false);
+		expect(modelIsReady(directory, pin)).toBe(false);
+	});
+
+	it("takes a file only by every hash its pin states", async () => {
+		for (const hash of [{ sha1: "0".repeat(40) }, { sha256: "0".repeat(64) }]) {
+			const pin = pinFor(MODEL, hash);
+			await expect(download(pin)).rejects.toThrow(/ハッシュが/);
+			expect(modelIsReady(directory, pin)).toBe(false);
+		}
+	});
+
+	it("does not join a part to a rest from another place", async () => {
+		const pin = pinFor(MODEL);
+		writeFileSync(partialPath(directory, pin.file), MODEL.subarray(0, 400));
+		const elsewhere: ModelFetcher = () =>
+			Promise.resolve(
+				new Response(MODEL.subarray(300), {
+					status: 206,
+					headers: { "content-range": "bytes 300-999/1000" },
+				}),
+			);
+		await expect(download(pin, elsewhere)).rejects.toThrow(/途中からの続き/);
+		expect(existsSync(partialPath(directory, pin.file))).toBe(false);
+	});
+
+	it("is not ready once another download of it began, however that ends", async () => {
+		const pin = pinFor(MODEL);
+		await download(pin);
+		await expect(
+			download(pin, server(MODEL, { status: 503 }).fetch),
+		).rejects.toThrow(/503/);
 		expect(modelIsReady(directory, pin)).toBe(false);
 	});
 

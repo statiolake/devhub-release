@@ -1,6 +1,6 @@
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { thrownBy } from "./failure.testKit.js";
+import { readFile } from "node:fs/promises";
+import { describe, expect, it } from "vitest";
 import { codex, addRunningAgent } from "./agents.testKit.js";
 import { AGENT_NAME_MAX } from "./agentName.js";
 import { AgentProfile } from "./agentProfile.js";
@@ -11,12 +11,8 @@ import {
   validateState,
   type PersistedAppState,
 } from "./stateRecord.js";
-import {
-  JsonStateStore,
-  type LoadMetadata,
-  type StateLoad,
-} from "../main/storage/stateStore.js";
-import { makeScratchDir, removeScratchDir } from "./scratch.testKit.js";
+import type { LoadMetadata, StateLoad } from "../main/storage/stateStore.js";
+import { scratchStateFile } from "./stateFile.testKit.js";
 import {
   today,
   AG_A,
@@ -47,29 +43,9 @@ describe("validation", () => {
   });
 });
 
-/**
- * The state file is bytes, and this is where they become typed values.
- *
- * Every case here used to be accepted: `object["sidebar"] as SidebarState` is
- * an assertion, not a check, so `"width": "300"` passed the range test that
- * follows it — `"300" < 200` and `"300" > 400` are both false — and reached
- * the model and the wire as a string. `"status": "banana"` hydrated into an
- * Agent whose row drew nothing, arbitrarily far from the file that caused it.
- */
 describe("decoding the state file", () => {
-  let directory: string;
-  let path: string;
+  const stateFile = scratchStateFile();
 
-  beforeEach(() => {
-    directory = makeScratchDir("decode");
-    path = join(directory, "state.json");
-  });
-
-  afterEach(() => {
-    removeScratchDir(directory);
-  });
-
-  /** A good file with one thing changed, loaded, and what the load said. */
   async function loadWith(
     mutate: (document: Record<string, unknown>) => void,
   ): Promise<LoadMetadata & Pick<StateLoad, "state" | "sessionNames">> {
@@ -79,8 +55,7 @@ describe("decoding the state file", () => {
       unknown
     >;
     mutate(document);
-    await writeFile(path, JSON.stringify(document), { mode: 0o600 });
-    const load = await new JsonStateStore(path).loadState();
+    const load = await stateFile.loadedFrom(document);
     return { ...load, ...load.metadata };
   }
 
@@ -107,8 +82,6 @@ describe("decoding the state file", () => {
   });
 
   it("takes the default for a number written as a string, before anything compares it", async () => {
-    // The whole bug: `"300"` is inside the sidebar's range because neither
-    // comparison against a string is true.
     const load = await loadWith((document) => {
       document["sidebar"] = { width: "300" };
     });
@@ -140,7 +113,7 @@ describe("decoding the state file", () => {
       AG_B,
       AgentProfile.create(codex.id, name, "codex", "codex", args, env),
     );
-    const store = new JsonStateStore(path);
+    const store = stateFile.store();
     await store.saveState(stateFromSnapshot(model.snapshot()));
     const { state, metadata } = await store.loadState();
     expect(metadata.mended).toBeUndefined();
@@ -173,7 +146,6 @@ describe("decoding the state file", () => {
       "cut",
     ]);
     expect(load.mended?.mends[0]?.what).toContain("\u{1f600}");
-    // Nothing is out: only the names are shorter.
     expect(load.setAside).toEqual([]);
     expect(load.sessionNames[0]?.name).toBe(cut);
     const agent = hydrateModel(load.state, today()).agent(AG_A);
@@ -182,9 +154,7 @@ describe("decoding the state file", () => {
   });
 
   it("takes a lifecycle that names a close and gives back an open one", async () => {
-    // Version 3's two close variants, whatever they carried. They decode so
-    // an older file is not quarantined, and they decode to `available`: a
-    // close named in a file is a close nothing is running.
+    // Version 3's two, which carried how far the close was.
     for (const lifecycle of [
       {
         kind: "closing",
@@ -195,8 +165,7 @@ describe("decoding the state file", () => {
         },
       },
       { kind: "closing_failed", diagnostic: "cleanup_failed", progress: {} },
-      // Even a progress record this build could not have made sense of: it is
-      // not read at all, so there is nothing in it to refuse.
+      // A progress no build wrote: nothing in it is read.
       { kind: "closing", progress: { agents_step: "banana" } },
     ]) {
       const load = await loadWith((document) => {
@@ -236,13 +205,11 @@ describe("decoding the state file", () => {
     ]);
     expect(whyOf(load)).toContain("workspaces[0].workspace_id");
     expect(whyOf(load)).toContain("nothing");
-    // It is not known to be gone: the file as it was is there to go back to.
-    expect(load.setAside).toEqual([`${path}.corrupt`]);
+    expect(load.setAside).toEqual([`${stateFile.path}.corrupt`]);
   });
 
   it("decodes an optional field once, into the type the model uses", async () => {
-    // `unread: true` is version 16's spelling of "waiting", and it is
-    // translated as the file is read rather than travelling as a boolean.
+    // Version 16's spelling of "waiting".
     const load = await loadWith((document) => {
       document["schema_version"] = 16;
       firstAgent(document)["unread"] = true;
@@ -333,7 +300,6 @@ describe("decoding the state file", () => {
     expect(screen.state).toMatchObject({ sidebar, terminal });
     expect(screen.state.workspaces).toHaveLength(2);
     expect(screen.mended?.mends).toHaveLength(5);
-    // A history is its entries: what it named is not known to be gone.
     expect(
       screen.mended?.mends
         .filter((one) => one.how === "out")
@@ -343,9 +309,6 @@ describe("decoding the state file", () => {
   });
 
   it("ignores keys this build has no use for, and drops them", async () => {
-    // The policy, and it is deliberate: `navigation.activity`, `issue_url` and
-    // `sidebar.expanded` are all fields a past DevHub wrote. Refusing them
-    // would make every key ever retired a file this build cannot open.
     const load = await loadWith((document) => {
       document["nonsense"] = 1;
       document["sidebar"] = { width: 321, expanded: false };
@@ -362,48 +325,19 @@ describe("decoding the state file", () => {
   });
 });
 
-/**
- * One gate, not two.
- *
- * The state file used to have two validators that disagreed. `validateState`
- * checked the schema and called a record valid; `hydrateModel` then read
- * fields the schema check had never looked at, and a record without one of
- * them came out as a bare `TypeError` — on a state that had just been pronounced good. An unnamed crash is not a refusal:
- * the store's integrity path quarantines a `StateError` and recovers from the
- * backup with a notice, and a `TypeError` goes past it to the top of the app.
- *
- * So the rule these tests hold to: validation is the single gate, and every
- * field hydration reads is checked there, by the same decoder the file is read
- * with. Past it, hydration is total for shape.
- */
 describe("what validation checks and hydration may then assume", () => {
-  /** A good state with one record broken, and the refusal it produced. */
+  const stateFile = scratchStateFile();
+
   function refusalFrom(mutate: (state: PersistedAppState) => void): StateError {
     const state = stateFromSnapshot(populatedModel().snapshot());
     mutate(state);
-    let refusal: unknown;
-    try {
-      validateState(state);
-    } catch (error) {
-      refusal = error;
-    }
+    const refusal = thrownBy(() => validateState(state), Error);
     expect(refusal).toBeInstanceOf(StateError);
-    // The same state through the other road: hydration must refuse it the same
-    // way, and never with the unnamed error this whole rule exists to stop.
     expect(() => hydrateModel(state, today())).toThrow(StateError);
     expect(() => hydrateModel(state, today())).not.toThrow(TypeError);
     return refusal as StateError;
   }
 
-  /**
-   * Every field hydration reads that the schema check used to skip.
-   *
-   * `profile_kind`, `unread`, a workspace's
-   * `lifecycle` and `location`, the sidebar's width and collapse, the split's
-   * ratio and the navigation context's kind were all read by hydration and
-   * checked by nothing, because the decoder that checks them is only on the
-   * road that comes from a file.
-   */
   const gaps: readonly (readonly [
     string,
     string,
@@ -478,15 +412,6 @@ describe("what validation checks and hydration may then assume", () => {
     });
   }
 
-  /**
-   * The property, over the records this build can write.
-   *
-   * Every optional key dropped, one at a time, from a good state: whatever
-   * `validateState` accepts, `hydrateModel` projects. The absent ones that are
-   * migrations — `location`, `profile_kind` and the rest of the launch
-   * snapshot, `last_agent_id` — are accepted and hydrate; the ones that are
-   * gaps are refused as `StateError`. Neither road ends in a `TypeError`.
-   */
   it("hydrates every record it accepts, whichever key is absent", () => {
     const good = stateFromSnapshot(populatedModel().snapshot());
     const paths: string[] = [
@@ -520,42 +445,42 @@ describe("what validation checks and hydration may then assume", () => {
       accepted += 1;
       expect(() => hydrateModel(state, today()), path).not.toThrow();
     }
-    // The absences that are migrations, not gaps — if this ever reaches zero
-    // the loop is passing because nothing gets through it.
+    // At zero, the loop would pass because nothing got through it.
     expect(accepted).toBeGreaterThan(0);
   });
 
   it("goes on from a file with a wrong value rather than the backup before it, keeps that file, and says it once", async () => {
-    const directory = makeScratchDir("gate");
-    const path = join(directory, "state.json");
-    const store = new JsonStateStore(path);
+    const store = stateFile.store();
     const good = stateFromSnapshot(populatedModel().snapshot());
     await store.saveState(emptied(good));
     await store.saveState(good);
     const document = JSON.parse(JSON.stringify(good)) as PersistedAppState;
     document.sidebar.width = wrong("wide");
-    await writeFile(path, JSON.stringify(document), { mode: 0o600 });
+    await stateFile.write(JSON.stringify(document));
 
-    const next = new JsonStateStore(path);
+    const next = stateFile.store();
     const load = await next.loadState();
     expect(load.metadata.origin).toBe("primary");
     expect(load.state).toEqual(good);
-    expect(load.metadata.mended?.file).toBe(`${path}.corrupt`);
-    // Until the run that accepts it writes, the file is as it was.
-    expect(await readFile(path, "utf8")).toBe(JSON.stringify(document));
+    expect(load.metadata.mended?.file).toBe(`${stateFile.path}.corrupt`);
+    expect(await readFile(stateFile.path, "utf8")).toBe(
+      JSON.stringify(document),
+    );
 
     await next.saveState(load.state);
-    expect(await readFile(`${path}.corrupt`, "utf8")).toBe(
+    expect(await readFile(`${stateFile.path}.corrupt`, "utf8")).toBe(
       JSON.stringify(document),
     );
     // The backup is of a file that read whole, still.
     expect(
-      (JSON.parse(await readFile(`${path}.bak`, "utf8")) as PersistedAppState)
-        .workspaces,
+      (
+        JSON.parse(
+          await readFile(`${stateFile.path}.bak`, "utf8"),
+        ) as PersistedAppState
+      ).workspaces,
     ).toEqual([]);
-    const again = (await new JsonStateStore(path).loadState()).metadata;
+    const again = (await stateFile.store().loadState()).metadata;
     expect(again.mended).toBeUndefined();
     expect(again.setAside).toEqual([]);
-    removeScratchDir(directory);
   });
 });

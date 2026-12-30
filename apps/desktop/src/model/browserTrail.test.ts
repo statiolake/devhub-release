@@ -1,5 +1,3 @@
-/** A tab's Back and Forward as they are kept (`browserTrail.ts`). */
-
 import { describe, expect, it } from "vitest";
 import { readTrail, trailOf } from "./browserTrail.js";
 

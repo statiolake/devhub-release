@@ -2,11 +2,9 @@
  * The terminal's cells: what its view (`terminal/control/terminalView.ts`)
  * folds the PTY's frames into, and the painter (`painter.ts`) draws.
  *
- * The state is mutated in place — a grid is a few thousand cells, rewritten
- * a row at a time on every keystroke, and copying it per change is what a
- * GUI cannot afford. What changed is said beside it: the rows rewritten by
- * the grid (`Grid.dirty`, cleared as they are painted), the rest by
- * `GridChanges`.
+ * The state is mutated in place — a grid is a few thousand cells, rewritten a
+ * row at a time on every keystroke, and copying it per change is what a GUI
+ * cannot afford.
  */
 
 import type { EngineColors } from "../../ipc/terminalControl";
@@ -27,7 +25,7 @@ export interface Grid {
   readonly height: number;
   /** The cell's text; `""` for the right half of a double-width character. */
   readonly chars: string[];
-  /** The cell's style id (`GridState.hl`); 0 is the default colours. */
+  /** The cell's style id (`GridState.hl`), as `VtRow.styles` has it. */
   readonly hls: Int32Array;
   /** Rows rewritten since they were last painted. */
   readonly dirty: Set<number>;
@@ -38,7 +36,6 @@ export interface DefaultColours extends Omit<EngineColors, "palette"> {
   readonly special: number;
 }
 
-/** The grid, the styles its cells name, and the default colours. */
 export interface GridState {
   /** Absent until the first frame says its size. */
   grid: Grid | undefined;
@@ -62,14 +59,12 @@ export interface GridView {
 export interface GridChanges {
   /** Every row is painted again: the size, the font or the colours. */
   readonly whole: boolean;
-  /**
-   * Rows the view moved by in its history (down positive): it glides in
-   * from where it was (`scrollGlide.ts`).
-   */
+  /** Rows the view moved by in its history (down positive). */
   readonly scrolled: number;
 }
 
 export const NO_CHANGES: GridChanges = { whole: false, scrolled: 0 };
+export const WHOLE: GridChanges = { whole: true, scrolled: 0 };
 
 export function initialGridState(defaults: DefaultColours): GridState {
   return { grid: undefined, hl: new Map(), defaults: { ...defaults } };

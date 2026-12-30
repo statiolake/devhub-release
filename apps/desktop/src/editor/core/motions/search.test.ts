@@ -1,9 +1,3 @@
-/**
- * `/ ? n N`, offsets, the JavaScript patterns, `E383`, 'ignorecase' and
- * 'smartcase', 'wrapscan' and the history, with N cursors too. The command
- * line is the harness's (`vim.testKit.ts` types `/…<CR>`).
- */
-
 import { describe, expect, it } from "vitest";
 import {
   lastSearch,

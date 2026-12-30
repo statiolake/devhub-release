@@ -1,20 +1,8 @@
 /**
  * The page's calls to DevHub (`docs/web-ui.md`, "When the phone is out of
  * touch"): each is asked until it is answered, and never waited for in
- * silence.
- *
- * DevHub answers a call within `CALL_HELD_MS`, if only to say it is still at
- * work on it, so a longer silence is the network's. What was asked may have
- * arrived all the same; so each call has an id, and what the page asks next
- * is what became of that id (`main/web/askedCalls.ts`). That does nothing
- * and may be asked at any time, by itself.
- *
- * Only when DevHub never had the call is it sent whole again. By itself,
- * when it is a read, or when the person still waits for what they pressed.
- * An act they asked for longer ago than `WANTED_MS` is theirs to ask for
- * again: an Agent stopped, or a permission given, minutes later is not what
- * they meant. That, and an act DevHub cannot be asked about at all, waits
- * for them in a notice (`waiting`), with why.
+ * silence. What may have arrived all the same is asked about by its id, which
+ * does nothing and may be done at any time.
  */
 
 import { later } from "../model/later";
@@ -79,11 +67,9 @@ export interface CallTo {
   readonly repeatable?: boolean;
 }
 
-/** What a call is answered with. */
 type Answered<D> = Promise<Awaited<ReturnType<SignatureOf<D>>>>;
 
 export interface Transport {
-  /** Ask `asked`, a phone's call by its declaration (`ipc/phone.ts`). */
   call<D extends PhoneCall>(
     asked: D,
     args: Parameters<SignatureOf<D>>,
@@ -117,7 +103,6 @@ interface Waiting extends Wording {
   readonly giveUp: () => void;
 }
 
-/** What one try came to. */
 type Tried =
   | { readonly kind: "answered"; readonly answer: CallAnswerWire }
   | { readonly kind: "refused"; readonly error: WebCallError }

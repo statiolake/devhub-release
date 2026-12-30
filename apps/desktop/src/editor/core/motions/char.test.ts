@@ -1,8 +1,3 @@
-/**
- * `h j k l <BS> <Space>` and the arrows, with counts, 'whichwrap', curswant
- * as a pixel x and N cursors.
- */
-
 import { describe, expect, it } from "vitest";
 import { vim } from "../vim.testKit";
 

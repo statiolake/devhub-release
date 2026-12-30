@@ -1,11 +1,8 @@
 /**
- * What a conversation asks of its Claude Code by a control request: the one
- * list of them and of their fields, as the CLI takes them (the usage reader's
- * are of a CLI of its own, `usageSource.ts`). The adapter writes them, and
- * reads them back from `in.log`.
- *
- * And the other way (`ClaudeAsk`): what a CLI asks of DevHub, which the
- * decoder reads.
+ * What a conversation asks of its Claude Code by a control request
+ * (`ClaudeControl`), and what the CLI asks of DevHub by one (`ClaudeAsk`): the
+ * one list of them and of their fields, as the CLI takes them. The usage
+ * reader's are of a CLI of its own (`usageSource.ts`).
  */
 
 import { Place } from "../../../../model/place.js";
@@ -78,7 +75,6 @@ export function readControl(
 	}
 }
 
-/** What a CLI asks of DevHub by a control request. */
 export type ClaudeAsk =
 	| {
 			readonly subtype: "can_use_tool";

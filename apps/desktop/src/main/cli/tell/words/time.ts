@@ -1,7 +1,3 @@
-/**
- * Moments in an answer.
- */
-
 import { timeLength } from "../../../../model/amounts.js";
 import { dateTime } from "../../../../model/clockTime.js";
 

@@ -3,13 +3,13 @@
  * names too: what is printed and what an Agent is told to look for are one.
  */
 
-/** The part that says what the page waits for (a dialog, a file choice). */
+/** What reloading the answer to a form does, as far as its verb. */
+export const SENDS_THE_FORM_AGAIN =
+  "読み込み直すと、同じフォームがもう一度送信され、注文や登録が二重になることがあ";
+
 export const MODAL_PART = "Modal state";
-/** The part that says what became of its downloads. */
 export const DOWNLOADS_PART = "Downloads";
-/** The line that says where the page is. */
 export const PAGE_URL_LINE = "Page URL";
-/** The mark of a page's dialog in `MODAL_PART`. */
 export const DIALOG_MARK = "[ダイアログ]";
 /** What a tab is that no page was loaded into since DevHub started. */
 export const TAB_NOT_LOADED = "未読み込み";

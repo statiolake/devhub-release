@@ -38,7 +38,7 @@ describe("GitHub polling's health", () => {
     expect(
       githubHealth({ state: "active", apis: apis(1000) }, now).reason,
     ).toBe("レート制限の残りが 20%。間隔を空けて取得");
-    // A low reading whose window is over is not believed.
+    // A low reading whose window is over.
     expect(
       githubHealth({ state: "active", apis: apis(50) }, now + 3_600_000),
     ).toEqual({ health: "active" });

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-/** Why what a field holds, or what was asked, is not taken: under it, and read out as it appears. */
+/** Why what a field holds, or what was asked, is not taken. */
 export function FieldError({
   id,
   children,

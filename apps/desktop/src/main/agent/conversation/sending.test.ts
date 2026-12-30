@@ -1,9 +1,4 @@
 /**
- * Sending the person's message: it is DevHub's, on disk and shown, before the
- * Agent's host has answered anything, and from there on it is somewhere the
- * person can see it, once: on its way, waiting, held with the reason it did
- * not go, or in the conversation.
- *
  * The host is a fake whose answer to a message's write the test gives; the
  * adapter is the real Claude adapter.
  */
@@ -32,11 +27,11 @@ import { SLEEP_MARK } from "./conversationHost.js";
 import type { HeldKeeping } from "./heldMessages.js";
 import { HostLinkFailure } from "./hostFailure.js";
 
-/** Where the held messages are kept: as main's file, a moment after it is asked. */
+/** As main's file, it keeps a moment after it is asked. */
 class Kept implements HeldKeeping {
 	readonly kept: readonly PendingMessage[] = [];
 	now: readonly PendingMessage[] = [];
-	/** Each list there was: what a DevHub ending at that moment leaves. */
+	/** What a DevHub ending at each moment would leave. */
 	readonly each: (readonly PendingMessage[])[] = [];
 	async keep(records: readonly PendingMessage[]): Promise<void> {
 		await loopTurn();
@@ -109,7 +104,6 @@ describe("a message sent", () => {
 			}),
 		]);
 		expect(kept.now.map((each) => each.text)).toEqual(["やって"]);
-		// The Agent is not waiting for the person: this is its next turn.
 		expect(conversationStatus(now())).toBe("working");
 		await settle();
 		host.answer();
@@ -146,7 +140,7 @@ describe("a message sent", () => {
 		const { host, now, send } = await idleAgent();
 		await send("一つ目");
 		await settle();
-		// The first one's write is not answered yet: the second waits for none of it.
+		// The first one's write is not answered yet.
 		await send("二つ目");
 		expect(now().pending.map((each) => [each.text, isGoing(each)])).toEqual([
 			["一つ目", true],
@@ -181,7 +175,6 @@ describe("a message sent", () => {
 		]);
 		expect(conversationStatus(now())).toBe("waiting");
 		const again = conversation.sendPendingNow(id);
-		// Pressed twice is sent once.
 		const twice = conversation.sendPendingNow(id);
 		await settle();
 		expect(now().pending).toEqual([
@@ -313,7 +306,7 @@ describe("a message sent", () => {
 
 	it("waits while the link to the host is lost, and goes once it is followed again", async () => {
 		const { host, conversation, now, send } = await idleAgent();
-		// Something read: following goes on from there.
+		// Something read, for following to go on from.
 		host.endTurn();
 		await settle();
 		host.lose();

@@ -1,7 +1,3 @@
-/**
- * `devhub --tell link …`, and the links an escalation carries.
- */
-
 import { describe, expect, it } from "vitest";
 import { parseTellArguments } from "../command.js";
 import {
@@ -22,9 +18,15 @@ describe("devhub: links from the command line", () => {
 		);
 		const link = async (...argv: string[]) =>
 			(await viaSocket(service, ["link", ...argv], coordinator)).message;
-		expect(await link("agent", "Claude 1")).toBe("devhub:agent/aaaa1111-0000");
-		expect(await link("agent", "aaaa")).toBe("devhub:agent/aaaa1111-0000");
-		expect(await link("workspace", "app")).toBe("devhub:workspace/w1");
+		expect(await link("agent", "Claude 1")).toBe(
+			"devhub:agent/aaaa1111-0000-4000-8000-000000000000",
+		);
+		expect(await link("agent", "aaaa")).toBe(
+			"devhub:agent/aaaa1111-0000-4000-8000-000000000000",
+		);
+		expect(await link("workspace", "app")).toBe(
+			"devhub:workspace/f0000000-0000-4000-8000-000000000001",
+		);
 		expect(await link("file", "/src/app/src/main.ts:12:3")).toBe(
 			"devhub:file/src/app/src/main.ts:12:3",
 		);
@@ -78,7 +80,7 @@ describe("devhub: links from the command line", () => {
 		);
 		expect(made.data).toMatchObject({
 			links: [
-				"devhub:agent/aaaa1111-0000",
+				"devhub:agent/aaaa1111-0000-4000-8000-000000000000",
 				"https://github.com/acme/app/pull/7",
 			],
 		});
@@ -99,7 +101,7 @@ describe("devhub: links from the command line", () => {
 			undefined,
 		);
 		expect(ports.service.escalations.all()[1]!.links).toContain(
-			"devhub:workspace/w1",
+			"devhub:workspace/f0000000-0000-4000-8000-000000000001",
 		);
 		const refused = (argv: string[]) =>
 			viaSocket(
@@ -117,15 +119,11 @@ describe("devhub: links from the command line", () => {
 				],
 				undefined,
 			);
-		// An invalid scheme: the valid forms are listed.
 		await expect(refused(["--link", "devhub:robot/1"])).rejects.toThrow(
-			/は正しい devhub: リンクではありません[\s\S]*devhub:agent\/[\s\S]*devhub:orchestrator/u,
+			/は devhub: リンクとして読めません[\s\S]*devhub:agent\/[\s\S]*devhub:orchestrator/u,
 		);
-		// Nothing was raised by a refusal.
 		expect(ports.service.escalations.all()).toHaveLength(2);
-		// A target that is not open: never a refusal of the whole
-		// escalation. A --link is left out, a body's link is said; each is a
-		// pre-check the screening reads too.
+		// A target that is not open.
 		const dead = await refused(["--link", "devhub:agent/ffff9999"]);
 		expect(dead.message).toMatch(
 			/次の点に気づきました[\s\S]*--link devhub:agent\/ffff9999 は行き先がない \(.*というエージェントはいません.*\) ので、リンクから外しました/u,

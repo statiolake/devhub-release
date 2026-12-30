@@ -12,21 +12,20 @@ import { agentStopped } from "./memberState.js";
 import { wordsDue, type TaskMoment } from "./taskMoment.js";
 
 /**
- * Whether draft `one` of the open task of `moment` may be shown now:
+ * Whether draft `one` of the open task of `moment` may be shown now: its task
+ * is at rest, its member's run apart from it (`judge`), and nothing else stands
+ * on it.
  *
- * - nothing else stands on the task: no other escalation, no trouble;
- * - its member is neither busy (`memberBusy`) nor about to be (`wordsDue`: a
- *   pass would send it words, and the run would withdraw what was shown). A
- *   held one that stands for a condition (`standsForCondition`: a
- *   `browser_handover`, whose turn is the wait) does not wait for the run:
- *   the condition rules it;
- * - the task is not otherwise active (`judge` with its member set aside: the
- *   person's answer on its way, a leader turn about it);
- * - no CLI's prompt of its member waits to be raised (`promptWaits`), which
- *   takes the slot first;
- * - its raiser stopped (`agentStopped`: idle or gone; a CLI's prompt waiting
- *   on the person is not stopping). A held one was shown before: its
- *   raiser's turn has ended since.
+ * Words due to the member (`wordsDue`) would start a run, which would withdraw
+ * what was shown. A held one that stands for a condition (`standsForCondition`:
+ * a `browser_handover`, whose turn is the wait) does not wait for the run: the
+ * condition rules it.
+ *
+ * A CLI's prompt waiting to be raised (`promptWaits`) takes the slot first.
+ *
+ * Its raiser has stopped (`agentStopped`): a CLI's prompt waiting on the person
+ * is not stopping. A held one was shown before: its raiser's turn has ended
+ * since.
  */
 export function draftMayShow(
   one: Escalation,

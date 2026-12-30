@@ -1,10 +1,10 @@
 /**
- * What `pane` and `term` ask the person, and `pane asks` and `pane answer`:
+ * What `pane` and `term` ask the person, and `pane asks` and `pane answer`, of
  * every question DevHub puts, whoever asked it (`questions/questions.ts`).
  */
 
 import { PANE_GIVES, type PaneRequest } from "../../model/paneCommands.js";
-import type { PageLook } from "../../model/pageKinds.js";
+import type { PageGlyph } from "../../model/page.js";
 import { Declined, Refusal } from "../../model/refusal.js";
 import {
 	type GivenAnswer,
@@ -23,13 +23,12 @@ import {
 } from "./paneCall.js";
 
 /**
- * One row of a question: DevHub's own words in both languages, or, where the
- * label is what something is called (a pane), its page's kind.
+ * DevHub's own words in both languages, or, where the label is what something
+ * is called (a pane), its page's kind.
  */
 export type AskRow<W extends string = string> = QuestionRow<W> &
-	({ readonly english: string } | { readonly of: PageLook });
+	({ readonly english: string } | { readonly glyph: PageGlyph });
 
-/** One question to the person (`PaneQuestions.ask`). */
 export type AskOf<W extends string> = Pick<
 	PersonQuestion<W>,
 	| "who"
@@ -53,7 +52,7 @@ export class PaneQuestions {
 		this.#questions = questions;
 	}
 
-	/** `caller` with the act its questions are of: the person's, or none. */
+	/** The person's act, or none. */
 	of(caller: PaneCaller): PaneCaller {
 		if (caller.actor.kind !== "person") return caller;
 		const act = this.#questions.act();
@@ -61,8 +60,8 @@ export class PaneQuestions {
 	}
 
 	/**
-	 * Put one question to the person, answered in the window or by `pane
-	 * answer` (`answer`: who may), and gone with the command that asked.
+	 * Answered in the window or by `pane answer`, and gone with the command that
+	 * asked.
 	 */
 	ask<W extends string>(
 		caller: PaneCaller,
@@ -78,18 +77,16 @@ export class PaneQuestions {
 	}
 
 	/**
-	 * The word the person picked, for a question with nothing to refuse.
-	 * Closed without a pick, it is `Declined`, which is theirs
-	 * (`PaneService.run` answers the request with it); one that
-	 * nobody answered throws, saying why. To the person's own hand in the
-	 * window that is no failure where they see why: the same question stands
-	 * in front of them, or what it asked about is gone.
+	 * The word picked, for a question with nothing to refuse. Closed without a
+	 * pick, it is `Declined`; one that nobody answered throws, saying why. To the
+	 * person's own hand in the window that is no failure where they see why: the
+	 * same question stands in front of them, or what it asked about is gone.
 	 */
 	async pick<W extends string>(caller: PaneCaller, ask: AskOf<W>): Promise<W> {
 		return (await this.picked(caller, ask)).word;
 	}
 
-	/** `pick`, with what a row that is not one of the question's says (`files`). */
+	/** With what a row that is not one of the question's says (`files`). */
 	async picked<W extends string>(
 		caller: PaneCaller,
 		ask: AskOf<W>,
@@ -113,7 +110,6 @@ export class PaneQuestions {
 		}
 	}
 
-	/** `pane asks`. */
 	asks(): PaneAnswer {
 		return asksAnswer(this.#questions.standing());
 	}
@@ -149,7 +145,6 @@ export class PaneQuestions {
 	}
 }
 
-/** `pane asks`: every question that stands, whoever asked and wherever it is drawn. */
 function asksAnswer(asked: readonly StandingQuestion[]): PaneAnswer {
 	const asks = asked.map((one) => ({
 		id: one.id,

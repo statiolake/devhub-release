@@ -1,9 +1,3 @@
-/**
- * Why a collection's entry (a workspace source, a profile), with what is typed
- * in one of its fields, or a table of the settings, is not one, and what a
- * filesystem source can look for.
- */
-
 import type {
   ConfigPart,
   DeclaredKey,
@@ -16,9 +10,9 @@ import { samePath } from "../model/tomlPath";
 
 /**
  * Why `next` cannot be the entry at `at` of `part`, whose entries are
- * `entries`: the first thing its declaration refuses, in the words of a
- * refused save; undefined: it can. What was wrong of it before is not what is
- * typed now. `another`: what the entries are called.
+ * `entries`: the first thing its declaration refuses, in the words of a refused
+ * save; undefined: it can. What was wrong of it before is not what is typed
+ * now. `another`: what the entries are called.
  */
 export function entryProblem<T>(
   part: ConfigPart & Entries,
@@ -38,7 +32,10 @@ export function entryProblem<T>(
     : diagnosticReason(wrong.refusal);
 }
 
-/** Why `value` cannot be what the settings have as `part`, in the words of a refused save; undefined: it can. */
+/**
+ * Why `value` cannot be what the settings have as `part`, in the words of a
+ * refused save; undefined: it can.
+ */
 export function partProblem(
   part: DeclaredKey,
   value: unknown,
@@ -47,7 +44,7 @@ export function partProblem(
   return wrong === undefined ? undefined : diagnosticReason(wrong.refusal);
 }
 
-/** `list` with `one` at `at`, which is one past the last for a new one (`TokenList`). */
+/** `list` with `one` at `at`, which is one past the last for a new one. */
 export function withEntryAt<T>(
   list: readonly T[],
   at: number,
@@ -57,14 +54,12 @@ export function withEntryAt<T>(
 }
 
 /**
- * The four things a filesystem source can look for.
+ * What a filesystem source can look for.
  *
- * The config allows any non-empty set of kinds *except* one mixing `directory`
- * with a git kind — the loader refuses that combination outright. Three
- * independent checkboxes could therefore be ticked into a config that could not
- * be saved, with the refusal arriving later and naming `kinds`. A popup over
- * the four sets that are actually legal cannot express the illegal one at all,
- * which is the difference between validating a mistake and not offering it.
+ * The config refuses a set of kinds mixing `directory` with a git kind.
+ * Independent checkboxes could be ticked into it, with the refusal arriving
+ * later and naming `kinds`; a popup over the sets that are legal cannot express
+ * it.
  */
 export type MatchChoice = WorkspaceKind | "git_both";
 

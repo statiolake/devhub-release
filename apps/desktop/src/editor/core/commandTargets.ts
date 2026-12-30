@@ -1,12 +1,7 @@
-/**
- * What an operator covers at each cursor (`docs/editor.md` "The
- * registries"), by the kind of its target: a motion, a text object, the
- * line, the selection, and the amount `.` repeats.
- */
+/** What an operator covers at each cursor (`docs/editor.md` "The registries"). */
 
-import { graphemes } from "../../model/graphemes";
-import { lineEnd, lineWithin } from "./buffer";
-import { clampPos } from "./cursors";
+import { lineEnd, type Lines } from "./buffer";
+
 import type { MotionResult, OperatorTarget, TypedRange } from "./context";
 import type { EngineCore } from "./engineCore";
 import type { Command, Forced, Target } from "./parser";
@@ -25,27 +20,27 @@ import {
   charRange,
   firstNonBlankOf,
 } from "./targets";
-import { nextGrapheme, vcolOf } from "./text";
+
 import {
-  primaryOf,
   isVisual,
   order,
+  type Amount,
   type Pos,
-  rangeStart,
   rangeEnd,
+  type CursorSet,
 } from "./types";
 import { Run } from "./run";
+import { headOfAmount } from "./amount";
+import { linesSelected } from "./lineSpans";
 
 export function normaliseResult(result: Pos | MotionResult): MotionResult {
   return "pos" in result ? result : { pos: result };
 }
 
-/** Whether what the motion did is a jump: its own kind, or what this run of it says. */
 export function hasJumped(entry: MotionEntry, run: Run): boolean {
-  return entry.jump === true || run.jumped;
+  return entry.jump === true || run.jumped !== false;
 }
 
-/** Whether a motion's result is in another buffer than the engine's. */
 export function leavesBuffer(result: MotionResult, core: EngineCore): boolean {
   return result.buffer !== undefined && result.buffer !== core.buffer.id;
 }
@@ -59,10 +54,13 @@ export function isAbsolute(
     : (entry.absolute ?? false);
 }
 
-/**
- * Lines as an operator takes them: a closed fold at either end whole, as
- * the one line it is shown as (`dd` on one deletes what it hides).
- */
+export const cursorsMoved = (
+  entry: MotionEntry,
+  count: number | undefined,
+  set: CursorSet,
+): readonly number[] =>
+  isAbsolute(entry, count) ? [set.primary] : [...set.cursors.keys()];
+
 function overFolds(
   core: EngineCore,
   { lines: { start, end } }: Extract<TypedRange, { type: "line" }>,
@@ -76,7 +74,6 @@ function overFolds(
   };
 }
 
-/** One target at each cursor, by the target kind. */
 export function targetsOf(
   command: Extract<Command, { kind: "operator" }>,
   run: Run,
@@ -115,7 +112,7 @@ export function targetsOf(
     }
     case "amount":
       set.cursors.forEach((c, i) =>
-        push(amountTarget(core, c.head, target, tabSize), i, {
+        push(amountTarget(core.buffer, c.head, target, tabSize), i, {
           visual: true,
           start: c.head,
         }),
@@ -142,10 +139,7 @@ export function targetsOf(
         operator: command.id,
         forced: target.forced,
       });
-      const indices = isAbsolute(entry, command.count)
-        ? [set.primary]
-        : set.cursors.map((_, i) => i);
-      for (const i of indices) {
+      for (const i of cursorsMoved(entry, command.count, set)) {
         const cursor = set.cursors[i];
         const raw = entry.run(motionRun, cursor, count);
         if (raw === undefined) continue;
@@ -161,7 +155,6 @@ export function targetsOf(
             `execute: motion ${entry.id} went to another buffer after the operator ${command.id}`,
           );
         }
-        // Stopped short: Vim's beep cancels the operator at this cursor.
         if (result.partial === true) continue;
         push(
           motionTarget(
@@ -212,87 +205,32 @@ export function targetsOf(
   return out;
 }
 
-/** A visual operator's command as `.` repeats it: the amount the primary selection covered. */
-export function amountOf(
-  core: EngineCore,
-  command: Extract<Command, { kind: "operator" }>,
-): Command {
-  const mode = core.mode;
-  if (!isVisual(mode))
-    throw new Error("execute: an amount is a visual selection's");
-  const c = primaryOf(core.cursors);
-  const [start, end] = order(c.anchor, c.head);
-  const lines = end.lineNumber - start.lineNumber;
-  let columns: number;
-  if (mode === "visualBlock") {
-    // The block's width in cells, from its corners (a short line between
-    // them does not narrow it).
-    const tabSize = core.buffer.getOptions().tabSize;
-    const a = cellSpan(core.buffer, c.anchor, tabSize);
-    const b = cellSpan(core.buffer, c.head, tabSize);
-    columns = Math.max(a.end, b.end) - Math.min(a.start, b.start);
-    if (c.wantX === "eol") {
-      return {
-        ...command,
-        target: { kind: "amount", mode, lines, columns, toEol: true },
-      };
-    }
-  } else if (lines === 0) {
-    const text = core.buffer.getLineContent(start.lineNumber);
-    columns =
-      graphemes(text.slice(start.column - 1, end.column - 1)).length + 1;
-  } else {
-    columns = end.column;
-  }
-  return { ...command, target: { kind: "amount", mode, lines, columns } };
-}
-
-/** The same amount of text from `head`, for `.` after a visual operator. */
 function amountTarget(
-  core: EngineCore,
+  lines: Lines,
   head: Pos,
-  amount: Extract<Target, { kind: "amount" }>,
+  amount: Amount,
   tabSize: number,
 ): TypedRange {
-  const last = lineWithin(core.buffer, head.lineNumber + amount.lines);
-  if (amount.mode === "visualLine") {
-    return { type: "line", lines: { start: head.lineNumber, end: last } };
-  }
-  if (amount.mode === "visualBlock") {
-    const left = vcolOf(
-      core.buffer.getLineContent(head.lineNumber),
-      head.column - 1,
+  const selected = {
+    anchor: head,
+    head: headOfAmount(lines, head, amount, tabSize),
+  };
+  if (amount.mode !== "visualBlock")
+    return selectionTarget(
+      lines,
+      { ...selected, wantX: 0 },
+      amount.mode,
       tabSize,
     );
-    return blockOfCells(
-      core.buffer,
-      { start: head.lineNumber, end: last },
-      left,
-      left + amount.columns,
-      tabSize,
-      amount.toEol === true,
-    );
-  }
-  let end: Pos;
-  if (amount.lines === 0) {
-    // The start of the `columns`th grapheme from the head, or of the last.
-    const text = core.buffer.getLineContent(head.lineNumber);
-    let at = head.column - 1;
-    for (let k = 1; k < amount.columns && at < text.length; k++) {
-      const next = nextGrapheme(text, at);
-      if (next >= text.length) break;
-      at = next;
-    }
-    end = { lineNumber: head.lineNumber, column: at + 1 };
-  } else {
-    const column = Math.max(1, amount.columns);
-    end = clampPos(core.buffer, { lineNumber: last, column }, "normal");
-  }
-  return selectionTarget(
-    core.buffer,
-    { anchor: head, head: end, wantX: 0 },
-    "visual",
+  // As wide as it was: its last line may be too short to say so.
+  const left = cellSpan(lines, head, tabSize).start;
+  return blockOfCells(
+    lines,
+    linesSelected(selected),
+    left,
+    left + amount.columns,
     tabSize,
+    amount.toEol,
   );
 }
 
@@ -304,6 +242,7 @@ function forceObject(
   tabSize: number,
 ): TypedRange {
   if (forced === undefined || found.type === "block") return found;
+  // Vim's lines are up to where the object ends, that line too where it ends at its start (`dVas`).
   if (forced === "V") {
     return found.type === "line"
       ? found
@@ -315,10 +254,7 @@ function forceObject(
           },
         };
   }
-  const start: Pos =
-    found.type === "line"
-      ? { lineNumber: found.lines.start, column: 1 }
-      : rangeStart(found.range);
+  const start = startOf(found);
   const end: Pos =
     found.type === "line"
       ? afterGrapheme(core.buffer, lineEnd(core.buffer, found.lines.end))

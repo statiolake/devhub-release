@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 
-/** What a test leaves of React's `act` is over before the next one draws. */
-
 import { hushed } from "../src/model/console.testKit";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -9,7 +7,7 @@ import { endActs } from "./reactActs.js";
 
 afterEach(cleanup);
 
-/** Draws, and says whether it was drawn at once, as `act` promises. */
+/** At once, as `act` promises. */
 const draws = () => {
   const drawn = render(<p>drawn</p>).container.textContent;
   cleanup();
@@ -26,7 +24,7 @@ describe("what a test leaves of React's act", () => {
       wentOn = true;
     })();
     await turn();
-    // Every `act` is taken for one inside it, and draws nothing.
+    // Every `act` is taken for one inside it.
     expect(draws()).toBe("");
     await endActs();
     await turn();

@@ -1,17 +1,11 @@
 /**
- * Option as Meta on a Mac, end to end through the pure parts the control-mode
- * terminal (`terminal/control/controlKeys.ts`) is made of, with the
- * KeyboardEvent shapes Chromium
- * reports on macOS.
- *
- * Under Xvfb there is no Option key, so the shapes are written out. They
- * follow Chromium's macOS rules: `key` is what the layout and Option made of
- * the key (Option+X `≈`), `code` is the physical key named by its US
- * position, a dead key's keydown is `key` "Dead" with keyCode 229, and the
- * composition it starts reaches the page whether or not the keydown was
- * cancelled. On a JIS keyboard `code` is still US-named: `BracketLeft` is
- * the key printed `@`, `Quote` the one printed `:`, `IntlYen` the ¥ key
- * (Option+¥ types `\`).
+ * Under Xvfb there is no Option key, so the KeyboardEvent shapes Chromium
+ * reports on macOS are written out: `key` is what the layout and Option made of
+ * the key (Option+X `≈`), `code` is the physical key named by its US position,
+ * on a JIS keyboard too (`BracketLeft` is the key printed `@`, `Quote` the one
+ * printed `:`, `IntlYen` the ¥ key), a dead key's keydown is `key` "Dead" with
+ * keyCode 229, and the composition it starts reaches the page whether or not
+ * the keydown was cancelled.
  */
 
 import { describe, expect, it } from "vitest";
@@ -43,7 +37,6 @@ const ev = (
   ...mods,
 });
 
-/** Recorded-style shapes: Option held, US (ABC) layout. */
 const US = {
   leftOptionDown: ev("Alt", "AltLeft", 18, { altKey: true, location: 1 }),
   leftOptionUp: ev("Alt", "AltLeft", 18, { type: "keyup", location: 1 }),
@@ -67,7 +60,6 @@ const US = {
   cmdLeft: ev("ArrowLeft", "ArrowLeft", 37, { metaKey: true }),
 };
 
-/** JIS keyboard, its layout's own characters. */
 const JIS = {
   optYen: ev("\\", "IntlYen", 220, { altKey: true }),
   optShiftYen: ev("|", "IntlYen", 220, { altKey: true, shiftKey: true }),
@@ -91,7 +83,6 @@ const JIS = {
   ]),
 };
 
-/** The control-mode terminal under `setting`, fed key events in order. */
 function terminal(setting: boolean | "left") {
   const keys = new TerminalKeys();
   const sent: string[] = [];
@@ -153,11 +144,11 @@ describe("the left Option as Meta, US layout", () => {
   it("sends a dead key as Meta and drops the composition it starts", () => {
     const t = terminal("left");
     expect(t.press(US.leftOptionDown, US.optE)).toEqual(["<M-e>"]);
-    // macOS starts the mark anyway: nothing of it reaches the pane.
+    // macOS starts the mark anyway.
     expect(t.keys.drops("compositionstart")).toBe(true);
     expect(t.keys.drops("compositionupdate")).toBe(true);
     expect(t.keys.drops("input")).toBe(true);
-    // Option+N then Option+P while the mark is up: both are Meta.
+    // Option+N then Option+P while the mark is up.
     t.press(US.optN, US.optP);
     expect(t.keys.drops("compositionend")).toBe(true);
     expect(t.press()).toEqual(["<M-e>", "<M-n>", "<M-p>"]);
@@ -170,6 +161,16 @@ describe("the left Option as Meta, US layout", () => {
     t.press(US.nDuringMark);
     expect(t.keys.drops("compositionend")).toBe(true);
     expect(t.press()).toEqual(["<M-n>", "n"]);
+  });
+
+  it("sends an arrow pressed in a dropped mark as that arrow", () => {
+    const t = terminal("left");
+    t.press(US.leftOptionDown, US.optN, US.leftOptionUp);
+    t.keys.drops("compositionstart");
+    expect(t.press({ ...US.optLeft, altKey: false })).toEqual([
+      "<M-n>",
+      "<Left>",
+    ]);
   });
 
   it("leaves a dead key on the right Option composing (Option+E, e is é)", () => {
@@ -296,7 +297,6 @@ describe("the left Option, told by a forwarded key", () => {
   });
 });
 
-// `terminalKey` alone, as before: no layout is US.
 it("names a Meta chord by its US key when no layout is known", () => {
   expect(terminalKey(US.optX, true)).toBe("<M-x>");
 });

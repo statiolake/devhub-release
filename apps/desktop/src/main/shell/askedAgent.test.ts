@@ -1,17 +1,11 @@
-/**
- * An Agent asked for (`askedAgent.ts`): there at once, started later, and what
- * its launch is for until then. Against the coordinator itself.
- */
+/** Against the coordinator itself. */
 
+import { anOperationId } from "../../model/ids.testKit.js";
 import { claude } from "../../model/agents.testKit.js";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { sessionId, type AgentId } from "../../model/ids.js";
-import {
-	operationId,
-	type IntentOutcome,
-	type UserIntent,
-} from "../../model/intents.js";
+import { type IntentOutcome, type UserIntent } from "../../model/intents.js";
 import {
 	coordinatorFor,
 	localWorkspace,
@@ -33,7 +27,7 @@ function world(ports: Partial<AskedAgentsPorts> = {}) {
 		coordinator,
 		dispatch: (intent, began) => {
 			dispatched.push(intent);
-			const operation = operationId(randomUUID());
+			const operation = anOperationId(randomUUID());
 			const outcome = coordinator.dispatchUser(intent, operation);
 			began?.(operation);
 			// The profile is found at once, as the running app answers it.
@@ -43,7 +37,7 @@ function world(ports: Partial<AskedAgentsPorts> = {}) {
 					event.effect.kind === "resolve_agent_profile"
 				)
 					coordinator.acceptProviderEvent({
-						type: "profile_resolution_completed",
+						kind: "profile_resolution_completed",
 						token: event.effect.token,
 						workspaceId: workspace.id,
 						result: { kind: "resolved", profile: claude },
@@ -93,7 +87,7 @@ describe("an Agent asked for", () => {
 		expect(again.id).toBe(first.id);
 		expect(dispatched).toEqual([
 			{
-				type: "select_context",
+				kind: "select_context",
 				context: { kind: "agent", agentId: first.id },
 				reason: "explicit",
 			},
@@ -125,7 +119,7 @@ describe("an Agent asked for", () => {
 		const other = await agents.ask(start);
 		const trust = (agentId: AgentId, name: string) =>
 			void askTrust(questions, {
-				asker: { waits: "agent", agentId, name },
+				asker: { kind: "agent", agentId, name },
 				items: [
 					{
 						kind: "unit",

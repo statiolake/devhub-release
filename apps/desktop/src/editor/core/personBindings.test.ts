@@ -1,11 +1,3 @@
-/**
- * The person's `[[keybindings]]` in the Editor's modes
- * (`Registry.withBindings`, `docs/keybindings.md`): the one table's rule
- * (theirs replaces DevHub's on the same keys in the same mode, `""`
- * removes it), what the keymap refuses and says, and `keys` (typed as
- * keys, noremap) with `<Cmd>…<CR>` running a command among them.
- */
-
 import { describe, expect, it } from "vitest";
 import { vim, type VimOptions } from "./vim.testKit";
 import { FakePending } from "./pending.testKit";

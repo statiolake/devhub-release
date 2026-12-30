@@ -3,32 +3,21 @@
  * the proxies main holds for its conversations, and what the engine asks of
  * main.
  *
- * Each proxy is a `ConversationHandle`. Its `facts()` are what the engine last
- * pushed; its calls are messages, answered by the engine; its `snapshot()` is
- * a request. Pages attach to the engine over a `MessagePort` this hands out
- * (`pagePorts.ts`), so a conversation's events never pass main. For an Agent on
- * another machine the engine follows the journal itself, and main brokers
- * what needs the machine: a stream its runtime starts (in the process host)
- * with its bytes sent to the engine on a port of their own, how that stream
- * ended, and a command.
+ * A proxy's `facts()` are what the engine last pushed. A page attaches to the
+ * engine over a port of its own (`pagePorts.ts`), so a conversation's events
+ * never pass main.
  *
- * **When the engine is gone.** An engine that exits fails the calls it held
- * (`ConversationStopped`), and every conversation reads as one nobody follows
- * (status unknown, the reason said) until a new engine, started at once,
- * has been told to open each again; it replays them from their journals,
- * which are on disk. The pages are told to attach again (`onRestarted`). An
- * engine that keeps dying is given up on (`process/supervised.ts`): the same
- * engine runs in main from then on (`inMain.ts`), taking over as any new one
- * does, and the person is told so (`onGaveUp`, `ENGINE_GIVEN_UP`). The process
- * is not started again while DevHub runs: moving the conversations back is
- * stopping each with whatever it is sending
- * (`docs/decisions/helper-processes.md`).
+ * **When the engine is gone** (`docs/process-model.md`, "When a helper process
+ * dies"), its pages are told to attach again to the one that takes over
+ * (`onRestarted`). One that is given up on is not started as a process again
+ * while DevHub runs (`docs/decisions/helper-processes.md`).
  */
 
 import {
 	DIED_TOO_OFTEN,
 	GIVEN_UP_WORDS,
 	GOES_ON_SLOWER,
+	givenUpSummary,
 } from "../../model/restartBudget.js";
 import { HELPERS } from "../process/helpers.js";
 import type { CodexNow } from "../agent/conversation/agentAdapter.js";
@@ -68,7 +57,8 @@ import type { ConversationHandle } from "../agent/conversation/handle.js";
 import { CancellationToken } from "../terminal/ports.js";
 import type { StreamSink } from "../terminal/streamRun.js";
 import {
-	errorFromWire,
+	settle,
+	type WaitingCall,
 	errorToWire,
 	type CallMethod,
 	type FromEngine,
@@ -79,26 +69,22 @@ import {
 import { bothRead } from "../../model/refusal.js";
 import type { ConversationSnapshot } from "../../ipc/conversation.js";
 
-/** The engine as its client talks to it. */
 export type EngineProcess = HelperProcess<ToEngine, FromEngine>;
 
 export type EngineLauncher = HelperLauncher<ToEngine, FromEngine>;
 
 export const ENGINE_ENTRY = helperEntry("agentEngine");
 
-/** The conversation engine as an Electron utility process. */
 export const electronEngineLauncher: EngineLauncher = utilityProcess(
 	ENGINE_ENTRY,
 	HELPERS.agentEngine.serviceName,
 );
 
-/** What the person is told once it is given up on. */
 export const ENGINE_GIVEN_UP = {
-	summary: `DevHub の${HELPERS.agentEngine.label}が停止しました。`,
+	summary: givenUpSummary(HELPERS.agentEngine.label),
 	detail: `エージェントの会話を動かすプロセスが${GIVEN_UP_WORDS}会話は DevHub 本体で続くので、エージェントは${GOES_ON_SLOWER}DevHub を再起動すると元に戻ります。再起動の間もエージェントは動き続けます。`,
 } as const;
 
-/** Why nobody follows a conversation now: the engine that did is gone. */
 function whyEnded(end: ProcessEnd): string {
 	if (end.how === "disposed") return "DevHub を終了しています。";
 	return end.how === "died" && end.givenUp
@@ -108,16 +94,15 @@ function whyEnded(end: ProcessEnd): string {
 
 export interface EngineClientOptions {
 	readonly launch: EngineLauncher;
-	/** The engine that takes over once that one is given up on (`inMain.ts`). */
+	/** Takes over once the process is given up on (`inMain.ts`). */
 	readonly here: EngineLauncher;
 	readonly settings: () => ConversationSettings;
 	readonly log?: (line: string) => void;
 	readonly now?: () => number;
-	/** A new port pair for a stream: Electron's `MessageChannelMain`; tests pass their own. */
 	readonly channel?: () => StreamChannel;
 }
 
-/** A stream's port pair: the sink end goes to the stream's process, the other to the engine. */
+/** The sink end goes to the stream's process, the other to the engine. */
 export interface StreamChannel {
 	readonly port1: StreamSink & TransferablePort;
 	readonly port2: TransferablePort;
@@ -129,17 +114,15 @@ interface Proxy {
 	readonly services: ConversationServices;
 	readonly held: HeldRecord;
 	readonly changed: () => void;
-	/** The engine's last word of it. */
 	facts: ConversationFacts;
 	/** Why no engine follows it, until one says something of it again. */
 	unfollowed: string | undefined;
-	/** The session last told of (`onSession`): a replay to it is not told again. */
+	/** The session last told of (`onSession`). */
 	named: SessionId | undefined;
 	codex: CodexNow | undefined;
 	host: ConversationHost | undefined;
 }
 
-/** A conversation as main holds it, whichever engine runs it. */
 export interface EngineConversation extends ConversationHandle {
 	/** Its engine has it from here on, and every one after that: started with what is held. Once. */
 	open(spec: EngineSpec, services: ConversationServices): void;
@@ -147,14 +130,11 @@ export interface EngineConversation extends ConversationHandle {
 
 export class EngineClient {
 	readonly #options: EngineClientOptions;
-	/** Started at once when it died with a conversation open: nobody follows one meanwhile. */
 	readonly #engine: SupervisedProcess<ToEngine, FromEngine>;
 	readonly #proxies = new Map<AgentId, Proxy>();
 	readonly #pending = new Map<
 		number,
-		{
-			resolve: (value: unknown) => void;
-			reject: (error: Error) => void;
+		WaitingCall & {
 			/** What answers the call when the engine ends under it; without one it is refused. */
 			readonly ended: (() => unknown) | undefined;
 		}
@@ -164,7 +144,6 @@ export class EngineClient {
 	#nextPage = 1;
 	/** As last told (`membersAre`). */
 	#members: ReadonlySet<AgentId> = new Set();
-	/** The process was given up on: the engine runs in main. */
 	#here = false;
 
 	constructor(options: EngineClientOptions) {
@@ -195,23 +174,20 @@ export class EngineClient {
 		});
 	}
 
-	/** The engine of the moment, for a page's port: the same number until it is replaced. */
 	get generation(): number {
 		return this.#engine.generation;
 	}
 
-	/** A new engine took over from one that ended, in main or not: pages attach again. */
+	/** The new engine may be main's own. Pages attach again. */
 	onRestarted(listener: () => void): void {
 		this.#engine.onRestarted(listener);
 		this.#engine.onGaveUp(listener);
 	}
 
-	/** The engine's process was given up on: conversations run in main from now on. */
 	onGaveUp(listener: () => void): () => void {
 		return this.#engine.onGaveUp(listener);
 	}
 
-	/** `[agents]` changed: every conversation runs on the new settings. */
 	settingsChanged(): void {
 		this.#engine.running?.postMessage({
 			type: "settings",
@@ -226,7 +202,7 @@ export class EngineClient {
 		this.#engine.running?.postMessage({ type: "members", ids: [...ids] });
 	}
 
-	/** Hand the engine one end of a page's port; the page gets the other. Returns the page's number. */
+	/** `port`: the engine's end. */
 	attachPage(port: TransferablePort): number {
 		const page = this.#nextPage++;
 		this.#engine.ensure().postMessage({ type: "page", page }, [port]);
@@ -237,7 +213,6 @@ export class EngineClient {
 		this.#engine.running?.postMessage({ type: "page-gone", page });
 	}
 
-	/** What Codex's adapter asks for may have changed: told to its adapter if they did. */
 	codexChanged(agentId: AgentId): void {
 		const proxy = this.#proxies.get(agentId);
 		if (proxy === undefined) return;
@@ -405,10 +380,6 @@ export class EngineClient {
 		});
 	}
 
-	/**
-	 * The engine ended, and what it held with it: its calls are answered, its
-	 * streams stopped, and every conversation reads as one nobody follows.
-	 */
 	#ended(end: ProcessEnd): void {
 		const why = whyEnded(end);
 		const quitting = end.how === "disposed";
@@ -463,8 +434,7 @@ export class EngineClient {
 				const call = this.#pending.get(message.id);
 				if (call === undefined) return;
 				this.#pending.delete(message.id);
-				if (message.ok) call.resolve(message.value);
-				else call.reject(errorFromWire(message.error));
+				settle(call, message);
 				return;
 			}
 			case "ask":
@@ -481,7 +451,6 @@ export class EngineClient {
 
 	readonly #usage = new Listeners<(agentId: AgentId, usage: Usage) => void>();
 
-	/** Each conversation's usage, as the engine reports it. */
 	onUsage(listener: (agentId: AgentId, usage: Usage) => void): () => void {
 		return this.#usage.add(listener);
 	}
@@ -490,7 +459,6 @@ export class EngineClient {
 		(agentId: AgentId, requests: readonly LiveRequest[]) => void
 	>();
 
-	/** The requests each conversation's CLI was answered, as it is. */
 	onUsed(
 		listener: (agentId: AgentId, requests: readonly LiveRequest[]) => void,
 	): () => void {
@@ -502,11 +470,9 @@ export class EngineClient {
 	>();
 
 	/**
-	 * Each conversation's CLI session, as the engine reports it: told when
-	 * its facts name one they did not before (its first, or another after
-	 * `/resume`). A conversation opened again on a new engine replays to the
-	 * session it had, which its proxy keeps (`Proxy.named`), so it is not
-	 * told again.
+	 * Told when a conversation's facts name a session they did not before (its
+	 * first, or another after `/resume`). One opened again on a new engine replays
+	 * to the session it had (`Proxy.named`), and is not told again.
 	 */
 	onSession(
 		listener: (agentId: AgentId, session: SessionId) => void,
@@ -515,9 +481,8 @@ export class EngineClient {
 	}
 
 	/**
-	 * The conversation the engine asks something for. One closed since it
-	 * asked (an Agent closed while its conversation was opening) has stopped:
-	 * the engine is still to hear of it.
+	 * A conversation closed since the engine asked (while it was opening) has
+	 * stopped: the engine is still to hear of it.
 	 */
 	#asking(agentId: AgentId): Proxy {
 		const proxy = this.#proxies.get(agentId);
@@ -532,7 +497,6 @@ export class EngineClient {
 		return (proxy.host ??= proxy.services.host());
 	}
 
-	/** Tell `engine`, as long as it is the one that runs. */
 	#sayingTo(engine: EngineProcess): (answer: ToEngine) => void {
 		return (answer) => {
 			if (engine === this.#engine.running) engine.postMessage(answer);
@@ -566,11 +530,6 @@ export class EngineClient {
 		}
 	}
 
-	/**
-	 * Start a stream on an Agent's machine for the engine: main's runtime
-	 * composes and starts it, its bytes go to the engine on a port of their
-	 * own, and main tells the engine how it ended.
-	 */
 	async #stream(
 		engine: EngineProcess,
 		message: Extract<FromEngine, { type: "stream-open" }>,

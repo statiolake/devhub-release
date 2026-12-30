@@ -1,5 +1,3 @@
-/** The Agent's cursor: where it is, how long it glides, and when it is seen. */
-
 import { hushed } from "../../model/console.testKit.js";
 import type { BrowserTab } from "./types.js";
 import { describe, expect, it, vi } from "vitest";
@@ -67,6 +65,7 @@ describe("the Agent's cursor", () => {
 		let hear: (
 			method: string,
 			params: Record<string, unknown>,
+			sessionId?: string,
 		) => Promise<void> | undefined = () => undefined;
 		const tab = fakeOf<BrowserTab>("BrowserTab", {
 			zoom: undefined,
@@ -79,15 +78,16 @@ describe("the Agent's cursor", () => {
 						sessionId?: string,
 					) => Promise<void> | undefined,
 				) => {
-					hear = (method, params) => listener(method, params, undefined);
+					hear = listener;
 					return () => undefined;
 				},
 				internal: () => Promise.resolve({}),
 			},
 		});
 		const said: { state: CursorState; glide: Glide }[] = [];
+		const at = { work: true };
 		const cursor = new AgentCursor({
-			driving: () => true,
+			driving: () => at.work,
 			output: (state, glide) => said.push({ state, glide }),
 		});
 		cursor.watch(tab);
@@ -105,7 +105,7 @@ describe("the Agent's cursor", () => {
 			});
 			return { sent, done };
 		};
-		return { cursor, said, press };
+		return { cursor, said, press, tab, at, hear };
 	}
 
 	it("presses once the document has drawn the cursor there, however late it draws the glide", async () => {
@@ -175,6 +175,35 @@ describe("the Agent's cursor", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it("is seen only while an Agent drives, and not from the person's move until its next act", async () => {
+		const { cursor, said, press, at } = driven();
+		const seen = () => said.at(-1)!.state.shown;
+		await press(10, 10).done;
+		expect(seen()).toBe(true);
+		cursor.personMoved();
+		expect(seen()).toBe(false);
+		await press(10, 10).done;
+		expect(seen()).toBe(true);
+		at.work = false;
+		cursor.sync();
+		expect(seen()).toBe(false);
+		await press(10, 10).done;
+		expect(seen()).toBe(false);
+	});
+
+	it("draws nothing of a frame's own session nor of a tab not in front, and keeps no read waiting", async () => {
+		const { cursor, said, tab, hear } = driven();
+		const press = { type: "mousePressed", x: 1, y: 1 };
+		expect(
+			hear("Input.dispatchMouseEvent", press, "a frame's"),
+		).toBeUndefined();
+		cursor.place(fakeOf<BrowserTab>("BrowserTab", {}), true);
+		await hear("Input.dispatchMouseEvent", press);
+		expect(said).toEqual([]);
+		cursor.place(tab, true);
+		expect(hear("Page.captureScreenshot", {})).toBeUndefined();
 	});
 
 	it("maps a content quad into the view over the page by the page's zoom", () => {

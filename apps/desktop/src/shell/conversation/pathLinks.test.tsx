@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * File paths in the conversation as links to the editor: drawn only when
- * main says the file is there, and opened with the range the text gave.
- */
-
 import { linesSelected } from "../../model/editorFileAt";
 import { machineWith } from "./pathLinks.testKit";
 import "@testing-library/jest-dom/vitest";
@@ -32,11 +27,10 @@ afterEach(() => {
 const CWD = "/work/app";
 
 const IN_CWD: ConversationEvent = {
-  type: "session",
+  kind: "session",
   session: { ...EMPTY_SESSION, cwd: CWD },
 };
 
-/** Let the batch be asked, and its answer drawn. */
 async function answered(): Promise<void> {
   await act(async () => {
     await Promise.resolve();
@@ -99,8 +93,6 @@ describe("a path in the Agent's prose", () => {
   });
 
   it("goes back to plain text when its file has gone, and other links still open", async () => {
-    // One click on a file that had gone since its link was drawn used to
-    // leave the link up, failing the same way every time it was followed.
     let files = [`${CWD}/src/a.ts`, `${CWD}/src/b.ts`];
     const resolvePaths = machineWith(() => files);
     const gone = new Error("ファイルが見つかりません: /work/app/src/a.ts");
@@ -147,7 +139,6 @@ describe("a path in the Agent's prose", () => {
       actions,
     );
     await answered();
-    // Asked about before it is drawn, with the prose's words.
     expect(resolvePaths).toHaveBeenCalledWith(CWD, [
       "notes/gone.md",
       "notes/here.md",
@@ -168,7 +159,6 @@ describe("a path in the Agent's prose", () => {
     await answered();
     expect(actions.openFile).not.toHaveBeenCalled();
     expect(actions.reportFailure).not.toHaveBeenCalled();
-    // The one that is there is a link, at its line.
     fireEvent.click(screen.getByRole("link", { name: "these" }));
     await answered();
     expect(actions.openFile).toHaveBeenCalledWith(`${CWD}/notes/here.md`, {
@@ -201,7 +191,6 @@ describe("a path in the Agent's prose", () => {
       ]),
     );
     await answered();
-    // Once: the prose's, not the code's.
     expect(links()).toHaveLength(1);
     expect(links()[0]!.closest("pre")).toBeNull();
   });
@@ -216,14 +205,13 @@ describe("a path in the Agent's prose", () => {
           ),
         ),
     );
-    // Said while the turn runs; the turn ending is the state leaving it.
     const running: ConversationEvent = {
-      type: "state",
-      state: { phase: "ready", turn: "running" },
+      kind: "state",
+      state: { kind: "ready", turn: "running" },
     };
     const ended: ConversationEvent = {
-      type: "state",
-      state: { phase: "ready", turn: "none" },
+      kind: "state",
+      state: { kind: "ready", turn: "none" },
     };
     const said = entryEvent(assistant("a1", "I will write src/new.ts next.\n"));
     const view = draw(
@@ -284,8 +272,6 @@ describe("the conversation's file links", () => {
     expect(links.file(CWD, "/b.ts")).toBeNull();
     expect(a).toHaveBeenCalledTimes(1);
     expect(b).toHaveBeenCalledTimes(1);
-    // A turn ended: the word that named nothing is asked about again, and
-    // stays what it was until main says otherwise.
     links.askAgainAbsent();
     expect(links.file(CWD, "/b.ts")).toBeNull();
     await answered();
@@ -343,7 +329,6 @@ describe("a path in a tool call", () => {
     expect(title).toHaveTextContent("src/a.ts");
     fireEvent.click(title!);
     expect(openFile).toHaveBeenLastCalledWith(`${CWD}/src/a.ts`, undefined);
-    // The link is followed; the row it is on does not open.
     expect(entry("t2").querySelector("details")).not.toHaveAttribute("open");
 
     const header = entry("t3").querySelector<HTMLElement>(

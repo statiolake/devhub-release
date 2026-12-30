@@ -4,13 +4,14 @@
  * the person's pointer does on its tabs, panes and borders.
  */
 
-import type { WorkspaceId } from "../model/ids.js";
+import type { SplitId, WorkspaceId } from "../model/ids.js";
 import type { LayoutArea } from "../model/layoutPlaces.js";
 import { call, family, push } from "./calls.js";
 import {
 	finite,
 	listOf,
 	record,
+	split,
 	such,
 	type Take,
 	takes,
@@ -19,7 +20,7 @@ import {
 	workspace,
 } from "./takes.js";
 
-/** An area as its page says it: measured, so nothing of it is left out. */
+/** Measured by the page, so nothing of it is left out. */
 export type PaneAreaWire = Required<LayoutArea>;
 
 const size = such(finite, (given) => given > 0, "a size");
@@ -30,14 +31,14 @@ const area: Take<PaneAreaWire> = record({
 	cell: record({ width: size, height: size }),
 });
 
-/** What refused a key that was pressed: the screen lock, or the pane it was for. */
+/** What refused it: the screen lock, or the pane the key was for. */
 export type KeyRefusedAt = "lock" | "pane";
 
 export const PANE_CALLS = family("panes", {
 	/**
 	 * The Workspace's terminal page is on screen, its area this many cells
-	 * (`main/pane/treeLayout.ts`, `shown`): its terminal starts if it has
-	 * none. A failure rejects, and the page hands it to main.
+	 * (`main/pane/treeLayout.ts`, `shown`). A failure rejects, and the page
+	 * hands it to main.
 	 */
 	paneShown: call<(workspaceId: WorkspaceId, area: PaneAreaWire) => void>({
 		heard: takes(["workspaceId", workspace], ["area", area]),
@@ -57,24 +58,18 @@ export const PANE_CALLS = family("panes", {
 	 * is nothing for it, the edge of the pane with the keys.
 	 */
 	onKeyRefused: push<KeyRefusedAt>(),
-	/**
-	 * A border dragged: the split at `path` of tab `tab` shared out
-	 * as `sizes`, each child's pixels (`model/layoutTree.ts`, `divide`). A
-	 * failure rejects.
-	 */
+	/** `sizes` in pixels (`model/layoutTree.ts`, `divide`). A failure rejects. */
 	paneDivide: call<
 		(
 			workspaceId: WorkspaceId,
-			tab: number,
-			path: readonly number[],
+			splitId: SplitId,
 			sizes: readonly number[],
 		) => void
 	>({
 		afterSaid: true,
 		heard: takes(
 			["workspaceId", workspace],
-			["tab", whole],
-			["path", listOf(whole)],
+			["splitId", split],
 			["sizes", listOf(finite)],
 		),
 	}),

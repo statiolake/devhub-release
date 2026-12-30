@@ -6,6 +6,7 @@
  * The line's editor is a stand-in that keeps what it was given.
  */
 
+import { anExtension } from "../../model/ids.testKit.js";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -45,7 +46,7 @@ const NOW: CommandLineNowWire = {
     { name: "new_workspace", category: "", keys: [], needs: "nothing" },
   ],
   extensionEditorCommands: [
-    { repository: "o/r", name: "Review", ex: "review" },
+    { repository: anExtension("o/r"), name: "Review", ex: "review" },
   ],
 };
 

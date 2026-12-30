@@ -1,13 +1,10 @@
 /**
  * How an Agent's page and the group's take an Agent dragged onto them
- * (`docs/group-chat.md`, "Making a group of Agents"): the two are made a
- * group, or it joins the one there is. What it would do, or why it cannot,
- * is said while it is in the air (`groupingOf`), of the Workspace's Agents
- * as main has them, asked once for each drag; main carries it out
- * (`GROUPING_CALLS`), by the same rule.
+ * (`docs/group-chat.md`, "Making a group of Agents"). What it would do is said
+ * while it is in the air, by the rule main carries it out by (`groupingOf`), of
+ * the Workspace's Agents as main has them.
  */
 
-import { agentOnPage } from "../../model/pageKinds";
 import type { AgentId, WorkspaceId } from "../../model/ids";
 import { failureStack } from "../../model/failure";
 import { groupingOf, type GroupRoster } from "../../model/grouping";
@@ -15,7 +12,10 @@ import { failureWords, reportUnhandled } from "../failure";
 import { shellBridge } from "../window/bridge";
 import type { DraggedPage, PageOver, Taking } from "./registry";
 
-/** What main answered for a drag, or that it has not yet; kept as long as the drag's page is. */
+/**
+ * The answer main gave once for each drag and Workspace, kept as long as the
+ * drag's page is.
+ */
 type Asked = "asking" | { readonly failed: string } | GroupRoster;
 const asked = new WeakMap<DraggedPage, Map<string, Asked>>();
 
@@ -43,14 +43,17 @@ function rosterFor(workspaceId: WorkspaceId, drag: PageOver): Asked {
 
 const CANNOT = "グループにできません";
 
-/** How the page of the Agent `onto`, or (undefined) the group's own, takes an Agent. */
+const agentDragged = ({ content }: DraggedPage): AgentId | undefined =>
+  content.kind === "agent" ? content.agentId : undefined;
+
+/** `onto` undefined: the group's own page. */
 export function groupDrop(
   workspaceId: WorkspaceId,
   onto: AgentId | undefined,
 ): Taking<PageOver, PageOver> {
   return {
     over: (drag) => {
-      const agentId = agentOnPage(drag.dragged);
+      const agentId = agentDragged(drag.dragged);
       // Only an Agent is anybody to talk with, and none with itself.
       if (agentId === undefined || agentId === onto) return undefined;
       const roster = rosterFor(workspaceId, drag);
@@ -68,7 +71,7 @@ export function groupDrop(
           };
     },
     take: async ({ dragged }) => {
-      const agentId = agentOnPage(dragged);
+      const agentId = agentDragged(dragged);
       if (agentId !== undefined)
         await shellBridge().groupAgents(workspaceId, agentId, onto);
     },

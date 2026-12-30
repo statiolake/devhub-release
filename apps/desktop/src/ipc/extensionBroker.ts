@@ -1,62 +1,35 @@
 /**
- * Parts and the broker on the one RPC (`docs/extensions.md`, "The
- * broker", "Activation and processes"): the messages of `part/*` and
- * `ext/*`, between a part, its host, the broker in the UI host, main and
- * the Editor page. `RpcMethods` and `RpcNotifications`
- * (`extensionHost.ts`) extend the two tables here.
- *
- * Who sends what:
- *
- * - **main → the UI host** (control port): `broker/configure`, the
- *   extensions that may run and what each was approved and granted.
- * - **the UI host → main** (control port): `ext/deliver` (the extension's
- *   directory on a Workspace's place), `part/runUi` (start a `ui` part in
- *   the runner).
- * - **main → the broker** (control port): `ext/info` (an extension's parts
- *   and their states, for Settings ▸ Extensions) and `broker/retry` (a
- *   part down past the restart rule, started afresh).
- * - **the broker → a host or a `ui` part**: `part/start`, `part/stop`,
- *   `part/call` (another part's call, to a `handle`d method) and
- *   `part/event` (a `BROKER_MESSAGES` entry for a subscription).
- * - **a host or a `ui` part → the broker**: `ext/call`, `ext/notify`,
- *   `ext/unsubscribe` (a part's calls into DevHub), `part/call` (to another
- *   part) and `part/exited` (a part's process ended on its own).
- * - **the Editor page → the broker**: `ext/activate` (an activation
- *   event), `ext/info` and `ext/log` (the command line's info and log rows).
- * - **a page's surface (the Editor page, a Workspace's page host) ↔ the
- *   broker**: `page/open` and `page/event` from the surface,
- *   `page/render`, `page/badge` and `page/reveal` to it; the broker asks
- *   main for a Workspace's facts with `ext/workspace`. A page's web frames
- *  : `frame/read` (a file) and `frame/message` from the surface,
- *   `frame/post` to it.
- * - **the broker ↔ the Editor page**: a Workspace's `editor` —
- *   `editor/documents`, `editor/read`, `editor/edit`, `editor/listBuffer`,
- *   `editor/listAppend`, `editor/listClose` asked, `editor/decorations` and
- *   `editor/diagnostics` told, `editor/changed` from the page; the broker
- *   asks main which files a part reaches, and their names, with `ext/files`.
+ * Parts and the broker on the one RPC (`docs/extensions.md`, "The broker",
+ * "Activation and processes"): the messages of `part/*` and `ext/*`, between a
+ * part, its host, the broker in the UI host, main and the Editor page.
+ * `RpcMethods` and `RpcNotifications` (`extensionHost.ts`) extend the two
+ * tables here. Each entry, or its message's type, says who sends it; a page's
+ * surface is the Editor page or a Workspace's page host.
  *
  * A host speaks to a part's own process with the same messages, over Node
  * IPC (`part/activate`, `part/deactivate` beside them). The `extension`
- * and `role` a host or a part puts in a message are claims: the broker
- * believes a host only about the parts it started on that host's port, and
- * a `ui` part's port is its identity.
+ * and `role` a host or a part puts in a message are claims ("The broker's
+ * messages").
  *
  * Pure, with type-only imports, like `extensionHost.ts`.
  */
 
+import type { ExtensionKey } from "../model/page.js";
 import type { RegisteredCommand } from "../model/registeredCommand.js";
 import type { WorkspaceId } from "../model/ids.js";
-import type { StoredList, ListDrawn } from "../model/editorSessionFile.js";
+import type { StoredList } from "../model/editorSessionFile.js";
 import type { ProgramEnded } from "../model/endedWords.js";
 import type { ApprovedCapabilities } from "../model/extensions/capabilities.js";
 import type {
 	Editor,
 	ActiveEditor,
 	Capability,
+	BufferChange,
 	CommandContext,
 	Decoration,
 	Diagnostic,
 	DocumentInfo,
+	ListBufferOptions,
 	PageNotice,
 	PartRole,
 	ServerLaunch,
@@ -95,12 +68,10 @@ export interface HostPlaceWire {
 	readonly container: boolean;
 }
 
-/** One extension the broker may run, as main has it installed. */
 export interface BrokerExtension extends ExtensionRelease {
 	readonly manifest: ExtensionManifest;
 	/**
-	 * What the person allowed this version, by role (`lock.json`): an
-	 * extension not allowed is not configured at all (Settings ▸
+	 * An extension the person has not allowed is not configured at all (Settings ▸
 	 * Extensions' Allow).
 	 */
 	readonly approved: ApprovedCapabilities;
@@ -116,10 +87,9 @@ export interface BrokerConfig {
 	readonly extensions: readonly BrokerExtension[];
 }
 
-/** The extension of `repository` among those that may run; undefined: none is. */
 export const extensionOf = (
 	config: BrokerConfig,
-	repository: string,
+	repository: ExtensionKey,
 ): BrokerExtension | undefined =>
 	config.extensions.find((one) => one.repository === repository);
 
@@ -128,47 +98,47 @@ export interface PartInit {
 	readonly extension: Pick<
 		ExtensionContext["extension"],
 		"name" | "version" | "directory"
-	> & { readonly repository: string };
+	> & { readonly repository: ExtensionKey };
 	readonly role: PartRole;
 	/** The part's bundled file, absolute in its place. */
 	readonly main: string;
-	/** The Workspace's folder in the part's place; absent for a `ui` part. */
+	/**
+	 * The Workspace's folder in the part's place; absent, as `workspace` is, for a
+	 * `ui` part.
+	 */
 	readonly root?: string;
-	/** The Workspace a `machine` or `toolchain` part serves. */
 	readonly workspace?: OpenWorkspaceInfo;
-	/** Its settings in effect (`extensionPartSettings`). */
 	readonly settings: PartSettingsWire;
 }
 
 /** The broker to a host: start a part's process and activate it. */
 export interface PartStartParams {
 	readonly init: PartInit;
-	/** Its seat belt (`machine` and `toolchain` parts). */
 	readonly node: NodeFlags;
 }
 
 /** A part, by its extension (`repository`, its `owner/repo`) and role. */
 export interface PartAddress {
-	readonly repository: string;
+	readonly repository: ExtensionKey;
 	readonly role: PartRole;
 }
 
-/** One word for a part, to keep it by. */
 export const partKey = ({ repository, role }: PartAddress): string =>
 	`${repository}\u0000${role}`;
 
-/** One part's call to another's `handle`d method. */
 export interface PartCallParams {
-	readonly repository: string;
+	readonly repository: ExtensionKey;
 	readonly from: PartRole;
 	readonly to: PartRole;
 	readonly method: string;
 	readonly args: readonly JsonValue[];
-	/** The Workspace whose part a `ui` part reaches, as it named it (`part(role, { workspace })`). */
+	/**
+	 * Whose part a `ui` part reaches, as it named it (`part(role, { workspace
+	 * })`).
+	 */
 	readonly workspace?: string;
 }
 
-/** A part's call into DevHub: an `API_MEMBERS` member and its arguments. */
 export interface ExtCallParams extends PartAddress {
 	/** An `API_MEMBERS` path. */
 	readonly member: string;
@@ -180,14 +150,13 @@ export interface ExtCallParams extends PartAddress {
 	readonly subscription?: string;
 }
 
-/** An extension's list buffer to make (`editor.listBuffer`); `id` is the broker's. */
+/** `id` is the broker's. */
 export interface NewListBuffer
 	extends Pick<StoredList, "title" | "text">,
-		ListDrawn {
+		ListBufferOptions {
 	readonly id: string;
 }
 
-/** A `BROKER_MESSAGES` entry, to a part's subscription. */
 export interface PartEventParams extends PartAddress {
 	/** A key of `BROKER_MESSAGES`. */
 	readonly message: string;
@@ -196,28 +165,23 @@ export interface PartEventParams extends PartAddress {
 }
 
 export interface PartExitedParams extends PartAddress, ProgramEnded {
-	/** Its last lines of stderr. */
 	readonly stderr: string;
 }
 
-/** The words after an extension's ex command (`:{Ex} words…`). */
 interface CommandWords {
-	readonly repository: string;
+	readonly repository: ExtensionKey;
 	readonly words: readonly string[];
 }
 
-/** The command line's info row (`ext/info`). */
 export interface ExtensionInfoWire
 	extends Pick<BrokerExtension, "repository" | "tag" | "grants">,
 		Pick<ExtensionManifest, "name" | "title" | "version"> {
-	/** Its page's title. */
 	readonly page: { readonly title: string } | null;
 	readonly parts: readonly {
 		readonly role: PartRole;
 		readonly capabilities: readonly Capability[];
 		readonly approved: readonly Capability[] | null;
 		readonly node: NodeFlags | null;
-		/** Each instance: where it runs and its state. */
 		readonly instances: readonly (Pick<PlacedPart, "workspace"> & {
 			readonly place: string;
 			readonly state: PartStateWire;
@@ -226,26 +190,27 @@ export interface ExtensionInfoWire
 	}[];
 }
 
-/** An Editor extension's ex command, as the Editor page defines it (`EditorStartWire.commands`). */
 export type EditorCommandWire = Required<
 	Pick<ExtensionCommandWire, "repository" | "name" | "ex">
 >;
 
 // ---- pages -------------------------------------------------------------------------
 
-/** The Editor page's current window (`ui.active`), the machine's paths. */
+/** `ui.active`, in the machine's paths. */
 export interface ActiveEditorWire
 	extends Omit<ActiveEditor, "workspace" | "settings"> {
 	/**
-	 * Every extension's setting in effect for this document, by key
-	 * (`<name>.<setting>`): its value and where it comes from, in `:set`'s
-	 * words (`this buffer`, `markdown, editor-settings.toml`). The broker
-	 * gives each extension its own, by name (`ActiveEditor.settings`).
+	 * Every extension's, by its key in full (`<name>.<setting>`), its source in
+	 * the API's English words (`sourceWords`). The broker gives each extension its
+	 * own.
 	 */
 	readonly settings: ActiveEditor["settings"];
 }
 
-/** A file as a part reaches it: its name in the place asked for, or why it is `beyond` the part's reach. */
+/**
+ * `file`: its name in the place asked for; `beyond`: why it is out of the
+ * part's reach.
+ */
 export type PartFile = { readonly file: string } | { readonly beyond: string };
 
 /** What a `pane` line would do, as far as who may run it goes (`main/extensions/paneLine.ts`). */
@@ -258,30 +223,25 @@ export interface PaneLineWire {
 	readonly starts: { readonly program: string | null } | null;
 }
 
-/** An open Workspace's facts, as the extension API has them, by DevHub's own id. */
 export interface OpenWorkspaceInfo extends WorkspaceInfo {
 	readonly id: WorkspaceId;
 }
 
-/** One part in one place. */
 export interface PlacedPart extends PartAddress {
 	/** The Workspace it serves; `null` for a `ui` part. */
 	readonly workspace: WorkspaceId | null;
 }
 
-/** A part of a Workspace: one that is no `ui` part. */
 interface WorkspacePart extends PlacedPart {
 	readonly workspace: WorkspaceId;
 }
 
-/** An extension in a Workspace: whichever of its parts there. */
 export type WorkspaceExtension = Omit<WorkspacePart, "role">;
 
 /**
- * A member main answers (`ext/service`): the clipboard, the
- * browser, a Workspace's terminal, notifications and questions, secrets,
- * storage, Agents. `args` are the member's as a part sent them, a Workspace member's first one the id
- * (`page.reveal`'s too: the one its page is open in).
+ * A member main answers (`ext/service`). `args` are the member's as a part sent
+ * them, a Workspace member's first one the id (`page.reveal`'s too: the one its
+ * page is open in).
  */
 export interface MainServiceParams
 	extends PlacedPart,
@@ -309,13 +269,11 @@ export type TerminalRunArgs = readonly [
 ];
 
 /**
- * A surface opens an extension's page (`page/open`): the broker starts its
- * `ui` part (a long wait) and sends it `pages.open`.
  * `surfacePage` is the surface's, unique in it; the broker keys the page by its
  * port and this id.
  */
 export interface PageOpenParams {
-	readonly repository: string;
+	readonly repository: ExtensionKey;
 	readonly surfacePage: string;
 }
 
@@ -331,24 +289,22 @@ export type PageEvent<Item> =
 	  }
 	| { readonly event: "show" | "hide" | "close" };
 
-/** The same, from its surface (`page/event`). */
 export type PageEventParams = PageEvent<JsonValue> & {
 	readonly surfacePage: string;
 };
 
-/** The page's tree, to its surface (`page/render`); `regions` are `PageNode`s. */
+/** `regions` are `PageNode`s. */
 export interface PageRenderParams {
 	readonly surfacePage: string;
 	readonly regions: readonly JsonValue[];
 }
 
-/** The page's badge (`page/badge`); `null` clears it. */
 export interface PageBadgeParams {
 	readonly surfacePage: string;
-	readonly badge: number | string | null;
+	/** As it is drawn (`model/pageBadge.ts`); null: none. */
+	readonly badge: string | null;
 }
 
-/** The page's whole set of notices (`page/notices`); `[]` resolves them. */
 export interface PageNoticesParams {
 	readonly surfacePage: string;
 	readonly notices: readonly PageNotice[];
@@ -382,7 +338,6 @@ export interface FrameReadParams {
 	readonly path: string;
 }
 
-/** A frame's message (`devhub.post` there; `frame/message`), or one to it (`frame.post`; `frame/post`). */
 export interface FrameMessageParams {
 	readonly surfacePage: string;
 	/** The `frame` node's id. */
@@ -396,7 +351,7 @@ export interface FrameMessageParams {
  * `[]` clears.
  */
 export interface EditorMarksParams<T> {
-	readonly repository: string;
+	readonly repository: ExtensionKey;
 	readonly name: string;
 	readonly file: string;
 	readonly items: readonly T[];
@@ -418,14 +373,10 @@ export type PartStateWire =
 
 /** A server a part has: `repository`'s, by its manifest `id`. */
 export interface PartServer {
-	readonly repository: string;
+	readonly repository: ExtensionKey;
 	readonly server: string;
 }
 
-/**
- * A part's message to or from one of its own servers (
- * `languages`), between the broker and the host that runs both.
- */
 export interface LspPartMessage extends PartServer {
 	readonly method: string;
 	readonly params: JsonValue;
@@ -452,25 +403,22 @@ export interface LspPartHooks extends PartServer {
 	readonly requests: readonly string[];
 	readonly send: readonly string[];
 	readonly receive: readonly string[];
-	/** What its part says of it (`languages.setStatus`); `null` nothing. */
+	/** `null`: its part says none. */
 	readonly status: LspServerStatus | null;
-	/**
-	 * The notifications its parts deliberately do not hear, each with why
-	 * (`languages.ignoreNotifications`): heard, so no anomaly.
-	 */
+	/** Each with why (`languages.ignoreNotifications`): one of these is no anomaly. */
 	readonly ignored: { readonly [method: string]: string };
 }
 
 /**
- * How long a part that is stopped has for its `deactivate`: then its process
- * is killed, or a `ui` part's Worker terminated, whatever it is at.
+ * For its `deactivate`; then its process is killed, or a `ui` part's Worker
+ * terminated, whatever it is at.
  */
 export const DEACTIVATE_MS = 5_000;
 
 /** Whose names a part's files are told in: the machine's, or the part's own place's. */
 export type FilesSide = "machine" | "place";
 
-/** How long a part's calls wait, either way: on a person (`ui.ask`) or a long build. */
+/** Either way: on a person (`ui.ask`) or a long build. */
 export const PART_CALL_TIMEOUT_MS = HOUR_MS;
 
 /**
@@ -480,7 +428,7 @@ export const PART_CALL_TIMEOUT_MS = HOUR_MS;
 export interface BrokerMethods {
 	/** Main: the parts of `repository` that are down or did not activate are let go, to start afresh at their next event. */
 	"broker/retry": {
-		readonly params: { readonly repository: string };
+		readonly params: { readonly repository: ExtensionKey };
 		readonly result: null;
 	};
 	/**
@@ -492,6 +440,7 @@ export interface BrokerMethods {
 		readonly params: Omit<WorkspacePart, "repository">;
 		readonly result: { readonly down: string | null };
 	};
+	/** The broker asks main for the extension's directory on a Workspace's place. */
 	"ext/deliver": {
 		readonly params: WorkspacePart;
 		readonly result:
@@ -505,27 +454,32 @@ export interface BrokerMethods {
 			/** It can run the folder's code (`runsFolderCode`), and the folder is not trusted: why it does not start. */
 			| { readonly untrusted: string };
 	};
+	/** The broker asks main to start a `ui` part in the runner. */
 	"part/runUi": {
-		readonly params: { readonly repository: string };
+		readonly params: { readonly repository: ExtensionKey };
 		readonly result: null;
 	};
 	"part/start": { readonly params: PartStartParams; readonly result: null };
+	/** The broker to a host or a `ui` part, as `part/event`. */
 	"part/stop": { readonly params: PartAddress; readonly result: null };
 	"part/call": { readonly params: PartCallParams; readonly result: JsonValue };
 	"part/event": {
 		readonly params: PartEventParams;
 		readonly result: JsonValue;
 	};
+	/** A part to the broker, as `ext/notify` and `ext/unsubscribe`. */
 	"ext/call": { readonly params: ExtCallParams; readonly result: JsonValue };
+	/** The Editor page to the broker: an activation event. */
 	"ext/activate": {
 		readonly params: { readonly event: ActivationEvent };
 		readonly result: { readonly activated: readonly PartAddress[] };
 	};
+	/** Main (Settings ▸ Extensions) or the Editor page asks the broker: an extension's parts and their states. */
 	"ext/info": {
 		readonly params: { readonly name: string };
 		readonly result: ExtensionInfoWire;
 	};
-	/** The enabled extensions' ex commands. */
+	/** The Editor page asks the broker, as with the three after this one: the enabled extensions' ex commands. */
 	"ext/commands": {
 		readonly params: null;
 		readonly result: { readonly commands: readonly ExtensionCommandWire[] };
@@ -546,7 +500,7 @@ export interface BrokerMethods {
 	};
 	/** A surface opens a page: its part started and told; a long wait (a host starting). */
 	"page/open": { readonly params: PageOpenParams; readonly result: null };
-	/** A surface asks for a file of a page's frame: its bytes, base64. */
+	/** From a surface. */
 	"frame/read": {
 		readonly params: FrameReadParams;
 		readonly result: { readonly bytes: string };
@@ -562,8 +516,7 @@ export interface BrokerMethods {
 	};
 	/**
 	 * The broker asks main to set a part's own setting for this run
-	 * (`settings.set`): `key` is `<name>.<setting>`, `language` the
-	 * language's value (`null`: the global one), `value` `null` drops it.
+	 * (`settings.set`).
 	 */
 	"broker/setSetting": {
 		readonly params: { readonly setting: SettingGiven };
@@ -611,9 +564,7 @@ export interface BrokerMethods {
 	};
 	/**
 	 * The broker asks main which of `files` a part of `role` reaches in the
-	 * Workspace's Editor, and their names in the other place: the part's own
-	 * as the machine's (`to: "machine"`), or the machine's as the part's
-	 * (`to: "place"`).
+	 * Workspace's Editor, and their names in the other place.
 	 */
 	"ext/files": {
 		readonly params: Omit<WorkspacePart, "repository"> & {
@@ -646,7 +597,10 @@ export interface BrokerMethods {
 		};
 		readonly result: null;
 	};
-	/** The broker to the Editor page: a new `list` buffer, below the current window; `id` is the broker's. */
+	/**
+	 * The broker to the Editor page: a new `list` buffer, below the current
+	 * window.
+	 */
 	"editor/listBuffer": {
 		readonly params: NewListBuffer;
 		readonly result: null;
@@ -705,7 +659,7 @@ export interface BrokerMethods {
 		readonly params: LspPartMessage;
 		readonly result: JsonValue;
 	};
-	/** A host to the broker: DevHub's message (`send`) or the server's (`receive`), through the parts' `middleware`. */
+	/** A host to the broker, through the parts' `middleware`. */
 	"lsp/part/hook": {
 		readonly params: LspPartMessage & { readonly hook: HookWay };
 		readonly result: JsonValue;
@@ -720,13 +674,12 @@ export interface BrokerMethods {
 		readonly params: PartServer & { readonly launch: ServerLaunch };
 		readonly result: ServerLaunchOverride | null;
 	};
-	/** A host to a part's process (Node IPC): run `activate`. */
 	"part/activate": { readonly params: PartInit; readonly result: null };
-	/** A host to a part's process: run `deactivate`. */
 	"part/deactivate": { readonly params: null; readonly result: null };
 }
 
 export interface BrokerNotifications {
+	/** Main to the broker: the extensions that may run, and what each was approved and granted. */
 	"broker/configure": BrokerConfig;
 	/**
 	 * Main to the broker: which folders are trusted changed. Each part that
@@ -771,14 +724,17 @@ export interface BrokerNotifications {
 		PartEventParams,
 		"repository" | "role" | "subscription"
 	>;
+	/** A host or the runner to the broker: a part ended on its own. */
 	"part/exited": PartExitedParams;
 	/** The broker to a part's host: `languages.sendNotification`. */
 	"lsp/part/notify": LspPartMessage;
 	/** A host to the broker: the server's notification, for the parts' `onNotification`. */
 	"lsp/part/notification": LspPartMessage;
-	/** The broker to a part's host: what its parts hear, answer and hook of a server, all of it. */
+	/** The broker to a part's host. */
 	"lsp/part/hooks": LspPartHooks;
+	/** A page's surface to the broker. */
 	"page/event": PageEventParams;
+	/** The broker to the page's surface, as with the four after this one. */
 	"page/render": PageRenderParams;
 	"page/badge": PageBadgeParams;
 	"page/notices": PageNoticesParams;
@@ -788,14 +744,8 @@ export interface BrokerNotifications {
 	"frame/message": FrameMessageParams;
 	/** A part's `frame.post`, to the frame's surface. */
 	"frame/post": FrameMessageParams;
-	/** The broker to the Editor page: an extension's decorations of a file. */
 	"editor/decorations": EditorMarksParams<Decoration>;
-	/** The broker to the Editor page: an extension's diagnostics of a file, `name` the source. */
 	"editor/diagnostics": EditorMarksParams<Diagnostic>;
 	/** The Editor page to the broker: a buffer the hosts have changed (`editor.onDidChange`). */
-	"editor/changed": {
-		readonly file: string;
-		readonly version: number;
-		readonly changes: readonly TextEdit[];
-	};
+	"editor/changed": BufferChange;
 }

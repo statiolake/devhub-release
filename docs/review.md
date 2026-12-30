@@ -15,18 +15,13 @@ The person's settings name it at a release, as every extension
 ```toml
 # ~/.config/devhub/settings.toml
 [extensions."statiolake/review-relay"]
-version = "v0.7.0"   # a release tag of statiolake/review-relay; there is no "latest"
+version = "v0.7.0"   # a release tag of statiolake/review-relay
 ```
-
-DevHub downloads that release's `devhub-extension.tgz` with the person's
-`gh`, locks its sha256, and asks the capabilities question once per
-version. Its release must be one written for this DevHub's extension API
-(`apiVersion`); another is refused at install with what to do.
 
 ## What it is in DevHub
 
 - **A page**, レビュー, a pane of its own in the Workspace's layout tree
-  ([`decisions/layout.md`](decisions/layout.md)): the Workspace's changes as a
+  ([`panes.md`](panes.md)): the Workspace's changes as a
   diff, viewed marks and changed since viewed, and the person's comments,
   sent to the Workspace's Agent. What it draws in its page is the
   extension's (its own frame); its README says what it shows and its keys.
@@ -105,8 +100,5 @@ marks: { path: blob | "-" } }] }`). The extension's `machine` part,
   an entry for a folder the extension already keeps its own review of (the
   newer, the person's since; its ref still goes). A file that is not JSON
   is moved aside (`review.json.corrupt`) and said.
-- **The tab shown** on a Workspace (`side_tab = "review"` in the state
-  file) reads as the terminal's: a page is a pane now, opened by its
-  command.
 
 Nothing else reads the old shapes.

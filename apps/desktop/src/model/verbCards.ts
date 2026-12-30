@@ -1,18 +1,15 @@
 /**
- * The verbs of `devhub --tell`, each declared once, by its card: how it is
- * typed, what it takes, what `--help` says of it, whose texts tell of it
- * and what it does.
+ * The verbs of `devhub --tell`, each declared once, by its card: what is said
+ * or decided of a verb by its name reads it.
  *
- * Everything that is said or decided of a verb by its name reads its card:
- * the reader of its line (`main/cli/tell/line.ts`), `--help`, who may run
- * it (`main/cli/tell/mayRun.ts`), the refusals that name it
- * and the spec's table. What a verb's arguments must be together, and what
- * it does, are functions beside the service (`main/cli/tell/`): this layer
- * imports nothing above it. Pure.
+ * What a verb's arguments must be together, and what it does, are functions
+ * beside the service (`main/cli/tell/`).
  */
 
+import type { ExtensionKey } from "./page.js";
+import { SSH_ORIGIN, SSH_IS_SET_UP, PASSWORD_NOT_KEPT } from "./sshWords.js";
 import { GOAL_PAUSES } from "./goal.js";
-import { NO_VISUAL_FLAG } from "./escalationVisuals.js";
+import { NO_VISUAL_FLAG, pictureReference } from "./escalationVisuals.js";
 import { ORCHESTRATOR_SKILL_NAME, CONFIG_SKILL_NAME } from "./skillFile.js";
 import { PARENT_IS } from "./ownSessions.js";
 import { SETTINGS_FILE_NAME } from "./workspaceSettings.js";
@@ -20,11 +17,7 @@ import { LOGINS_NAMESPACE } from "./configTables/credentials.js";
 import { AGENT_CALLERS } from "./agentCallers.js";
 import { ON_A_QUESTION } from "./paneCommands.js";
 import { LEADER_MEMORY_IS } from "./injectedTexts.js";
-import {
-  SURFACE_BY_KIND,
-  TUI_BY_KIND,
-  PROFILE_CHOSEN_BY,
-} from "./agentProfile.js";
+import { TUI_BY_KIND, PROFILE_CHOSEN_BY } from "./agentProfile.js";
 import { formatInterval } from "./interval.js";
 import {
   parseRepositoryName,
@@ -37,14 +30,16 @@ import {
   isAgentGrant,
   type AgentGrantSetting,
   AGENT_GRANTS_ITEM,
+  ITS_OWN_WINS,
 } from "./grants.js";
 import { BROWSER_VERB_CARDS, type BrowserTaken } from "./browserVerbCards.js";
-import { MODEL_ALIASES } from "./agentModel.js";
+import { MODEL_ALIASES, ONLY_CLAUDES } from "./agentModel.js";
 import {
   ORCHESTRATOR_MODES,
   SAVING_FORK_CAP,
   SAVING_MAX_RUNNING,
   LAUNCH_MODE,
+  turnsUntilReset,
 } from "./orchestratorModes.js";
 import { PENDING_STATES } from "./escalations.js";
 import type { DevhubLinkKind } from "./devhubLink.js";
@@ -54,24 +49,34 @@ import {
   SESSION_META_MAX_AGE_DAYS,
 } from "./sessionMeta.js";
 import { OPEN_STATES_WORDS } from "./taskState.js";
-import { DONE_YES, ESCALATION_KINDS } from "./escalationKinds.js";
+import {
+  CLOSES_UNASKED,
+  DONE_YES,
+  ESCALATION_KINDS,
+  DONE_CLOSES,
+} from "./escalationKinds.js";
 import { PICTURE_PLACED, VISUAL_RULE } from "./figureGuide.js";
 import {
   askHow,
   ESCALATION_IS,
   helpEntry,
-  MASTERS_AFTER_ALL,
   RAISE_NEW,
   table,
-  TROUBLE_LEADER_SETTLES,
-  TROUBLE_CHECKED,
   TROUBLE_IS,
   TROUBLE_CASES,
-  TROUBLE_EXAMPLE,
-  RECHECK_TAKES,
-  TROUBLE_IS_REAL,
+  RECHECK_DOES,
+  DRAFT_UNTIL,
+  REPLY_IS_THE_SCREENERS,
+  MEMBERS_SCREENED,
+  READ_AS_IT_IS,
+  LEADERS_SCREENED,
+  BACK_TO_LEADER,
+  RAISED_BY_NO_AGENT,
+  NOT_YOURS_ONLY,
+  FORMER_PICTURE,
+  MASTER_MENDS_MEMORY,
 } from "./ruleCards.js";
-import type { PersonGives } from "./personGives.js";
+import { fromAnywhere, type PersonGives } from "./personGives.js";
 import {
   DEVHUB_FORM,
   isSecretName,
@@ -85,11 +90,11 @@ import {
 import {
   attachments,
   count,
-  typedEscalationId,
+  typedEscalation,
   expectation,
   flag,
   gateTerms,
-  gateId,
+  typedGate,
   isoTime,
   links,
   list,
@@ -97,18 +102,19 @@ import {
   metaPairs,
   typedAgentName,
   typedModelName,
-  nodeRefs,
+  typedNodes,
   oneOf,
   positional,
   priorityValue,
-  typedTaskId,
+  typedTask,
   type TellSignature,
   toggle,
-  typedTroubleId,
+  typedTrouble,
 } from "./tellArguments.js";
 import {
   again,
   all,
+  arg,
   as,
   below,
   either,
@@ -143,33 +149,37 @@ import {
   META_KEY_LIMIT,
   META_VALUE_LIMIT,
 } from "./agentMeta.js";
-import { GATE_CHECK_EVERY_MS, GATEABLE } from "./gateTerms.js";
+import {
+  GATE_CHECK_EVERY_MS,
+  GATEABLE,
+  EXTERNAL_ASKED_EVERY,
+} from "./gateTerms.js";
 import { ESTIMATE_SIZES, ESTIMATES, UNIT_WORDS } from "./plan.js";
 import { TROUBLE_SCREENING_MS } from "./troubles.js";
 import { FIVE_HOUR_MINUTES } from "./usage.js";
-import { LOOSE_COMMITS, UNCOMMITTED } from "./closeInspection.js";
-import { NO_ACTION, DEFAULT_ACTION_ID } from "./agentActions.js";
+import { LOOSE_COMMITS, UNCOMMITTED } from "./workAtRisk.js";
+import { NO_ACTION, DEFAULT_ACTION_ID, ACTION_SENT } from "./agentActions.js";
 import { PERMISSION_ASKED } from "./requestChoices.js";
 import { ONE_AGENT_PER_TASK } from "./taskAgents.js";
 
 const TELL_LEADER_OR_PERSON = "要ることはリーダーかマスターに伝えてください。";
 
 /**
- * Who is told of a verb, by the text they are given: the leader (its
- * charter), the gate checker (its brief), a member (`/devhub-member`),
- * anyone DevHub starts (`/devhub`, `/devhub-terminal`, `/devhub-browser`),
- * or nobody but who asks for `--help`. Not who may run it: that is `by`.
+ * By the text they are given: the leader (its charter), the gate checker (its
+ * brief), a member (`/devhub-member`), anyone DevHub starts (`/devhub`,
+ * `/devhub-terminal`, `/devhub-browser`), or nobody but who asks for `--help`.
+ * Not who may run it: that is `by`.
  */
 const VERB_READERS = ["leader", "gate", "member", "anyone", "help"] as const;
 export type VerbReader = (typeof VERB_READERS)[number];
 
 /**
- * What a verb does, for what each role's acts lead to (`main/cli/tell/mayRun.ts`):
- *
+ * What a verb does, for what each role's acts lead to
+ * (`main/cli/tell/mayRun.ts`):
  * - `read`: changes nothing — anyone's, on any subject;
- * - `transcript`: reads what is an Agent's own — its conversation (or waits
- *   on it), its state, what is noted on it — read, and never a screening
- *   leader turn's, which judges a report from what it says;
+ * - `transcript`: reads what is an Agent's own — its conversation (or waits on
+ *   it), its state, what is noted on it — never a screening leader turn's,
+ *   which judges a report from what it says;
  * - `upkeep`: the orchestrator's — the plan, the escalations' screening and
  *   withdrawal, its controls, a task's edits — never a member's;
  * - `gate`: upkeep a gate-check turn may do on its own gate;
@@ -185,34 +195,28 @@ export type VerbClass =
   | "discard"
   | "act";
 
-/**
- * Who runs a verb, as DevHub tells its callers apart: the person (a caller
- * that is no Agent), the leader (the main leader, a turn of its), a member of
- * a task, any other Agent.
- */
+export const isUpkeep = (card: Pick<VerbCard, "class">): boolean =>
+  card.class === "upkeep" || card.class === "gate";
+
+/** As DevHub tells its callers apart: the person is a caller that is no Agent. */
 const EVERYONE = ["person", ...AGENT_CALLERS] as const;
 export type VerbCaller = (typeof EVERYONE)[number];
 
-/** The leader's to run, and the person's. */
 const LEADERS = ["leader", "person"] as const;
 
-/** An entry of `--help`. */
+const NOT_MEMBERS = ["person", "leader", "agent"] as const;
+
 export interface HelpEntry {
-  /**
-   * How its arguments go together, where it is more than each of them in
-   * turn (`verbForms.ts`): the synopsis is made of it and of what the verb
-   * takes.
-   */
+  /** Where it is more than each of its arguments in turn. */
   readonly form?: VerbForm;
-  /** What is said of it; left out where the entry above says it. */
+  /** Left out where the entry above says it. */
   readonly text?: string;
   /** The verb whose entries it stands after, where that is not its own place. */
   readonly after?: string;
 }
 
-/** A CLI verb's card. */
 export type VerbCard = {
-  /** How it is typed, as its texts name it: the command line's own words, matched with the words typed there. */
+  /** The command line's own words, matched with the words typed there. */
   readonly spelled: string;
   /**
    * Its entries in `--help`, or the head of what tells of it there: another
@@ -220,12 +224,10 @@ export type VerbCard = {
    * `term`).
    */
   readonly help: readonly HelpEntry[] | { readonly in: string };
-  /** Whose texts tell of it (`VerbReader`). */
   readonly for: readonly VerbReader[];
   /**
-   * Who may run it (`main/cli/tell/mayRun.ts` judges it, and nothing else
-   * does): every verb says, `EVERYONE` where it is held to nobody. One that
-   * is the person's alone is no Agent's, whatever its role.
+   * Who may run it: judged by `main/cli/tell/mayRun.ts` and nothing else. One
+   * that is the person's alone is no Agent's, whatever its role.
    */
   readonly by: readonly VerbCaller[];
   /**
@@ -235,9 +237,8 @@ export type VerbCard = {
    * where they are not its own.
    */
   readonly unasked?: true | string;
-  /** What anybody else is told to do instead, where that is not to ask one of `by`. */
+  /** Where that is not to ask one of `by`. */
   readonly instead?: string;
-  /** What it does (`VerbClass`): every verb says. */
   readonly class: VerbClass;
   /**
    * Set on one that changes something and yet only says or plans it: it
@@ -252,9 +253,7 @@ export type VerbCard = {
   readonly onlySays?: true;
   /**
    * Set when it gives a permission or answers for the person
-   * (`personGives.ts`): run by a caller that is no Agent, it is taken only
-   * from one proven to be the person. `pane`'s are its requests'
-   * (`PANE_GIVES`).
+   * (`personGives.ts`). `pane`'s are its requests' (`PANE_GIVES`).
    */
   readonly gives?: PersonGives;
   /**
@@ -301,40 +300,36 @@ export type VerbCard = {
   readonly here?: true;
 } & (
   | {
-      /** What it takes after the words it is spelled as. */
+      readonly kind: "declared";
+      /** After the words it is spelled as. */
       readonly takes: TellSignature;
     }
   | {
+      readonly kind: "line-of";
       /** The verb whose line it is typed as: what the line asks makes it this one. */
       readonly lineOf: string;
     }
 );
 
-/** What a verb needs said, whether --text is missing or empty. */
 export const NEEDS_TASK_TEXT = "--text に頼むことを付けてください";
 export const NEEDS_QUESTION = "--text に質問を付けてください";
 
-/** What `agent wait` waits for an agent to be: idle, waiting on somebody, or either. */
 export const AGENT_WAIT_UNTIL = ["idle", "waiting", "any"] as const;
 export type AgentWaitUntil = (typeof AGENT_WAIT_UNTIL)[number];
 
-/** The longest `agent wait` there is: a request stays open no longer. */
+/** A request stays open no longer. */
 export const MAX_AGENT_WAIT_SECONDS = 600;
 export const DEFAULT_AGENT_WAIT_SECONDS = 300;
-/** How many of the last entries `agent read` gives. */
 export const DEFAULT_READ_LAST = 20;
 export const DEFAULT_SESSIONS_LIMIT = 20;
 export const MAX_SESSIONS_LIMIT = 200;
-/** How many of its newest sessions each CLI is asked for in a listing. */
+/** Of each CLI, the newest. */
 export const SESSIONS_READ = 50;
-/** How long `debug cpu-profile` records: without a number, and at most. */
 export const CPU_PROFILE_DEFAULT_SECONDS = 10;
 export const CPU_PROFILE_MAX_SECONDS = 120;
 
-/** An open Workspace, as a verb takes one. */
 const W = { shown: "<w>" } as const;
 
-/** An Agent, as a verb takes one. */
 const AGENT = { brief: "<a>" } as const;
 
 const TEXT_MISSING = (synopsis: string): string =>
@@ -342,16 +337,14 @@ const TEXT_MISSING = (synopsis: string): string =>
 
 const MODES = ORCHESTRATOR_MODES.map(({ mode }) => mode);
 
-/** A model of `--model`: an alias, or a full id. */
 const ANY_MODEL = `${MODEL_ALIASES.join("|")}|<id>`;
 
-/** What `agent goal` takes in the place of a goal. */
+/** In the place of a goal. */
 export const GOAL_ACTIONS = [...GOAL_PAUSES, "clear"] as const;
 
-/** What `agent loop` takes in the place of an Agent's name, for the asker's own. */
+/** In the place of an Agent's name, for the asker's own. */
 export const LOOP_ACTIONS = [...LOOP_CONTROLS, "next"] as const;
 
-/** What `link` makes a link to, each by its kind and what names one. */
 export const LINK_TARGETS: Readonly<Record<DevhubLinkKind, string>> = {
   agent: "<a>",
   workspace: "<w>",
@@ -361,7 +354,7 @@ export const LINK_TARGETS: Readonly<Record<DevhubLinkKind, string>> = {
   orchestrator: "",
   session: "<session>",
 };
-/** `link`'s form for each, four of them on its first line. */
+/** Four of them on its first line. */
 const LINK_FORMS = Object.entries(LINK_TARGETS).flatMap(
   ([kind, target], at) => [
     ...(at === 4 ? [turn(5)] : []),
@@ -369,57 +362,31 @@ const LINK_FORMS = Object.entries(LINK_TARGETS).flatMap(
   ],
 );
 
-/** A task, an escalation, a gate, as a verb takes one. */
-const TASK = { shown: "<task>", brief: "<t>", reads: typedTaskId } as const;
-const ESCALATION = { reads: typedEscalationId } as const;
-const GATE = { shown: "<gate>", brief: "<g>", reads: gateId } as const;
+const TASK = { shown: "<task>", brief: "<t>", reads: typedTask } as const;
+const ESCALATION = { reads: typedEscalation } as const;
+const GATE = { shown: "<gate>", brief: "<g>", reads: typedGate } as const;
 
-/** How many events the orchestrator's log keeps: the most `orchestrator events --last` shows. */
 export const EVENT_LOG_SIZE = 200;
-/** How many it shows unasked. */
 const DEFAULT_EVENTS_LAST = 20;
 
-/** The longest one item of a conversation is in `agent read`'s text: a tool's output is a summary. */
+/** In `agent read`'s text: a tool's output is a summary. */
 export const READ_ITEM_CHARS = 2_000;
 
-/** How long a program `secrets exec` runs may take before DevHub stops it. */
 export const EXEC_TIMEOUT_MS = 10 * 60_000;
 /** Whom `agent wait` waits on when it names nobody. */
 const NONE_NAMED = "<a> なしなら自分以外のすべての GUI エージェント";
 
-/** What `agent wait --any` and `--all` do: on their card, and in the skill of an Agent that leads others. */
-export const WAIT_ANY_DOES = `GUI エージェントのどれかに知らせが出たらすぐ戻る: 未読の項目を持って待機しているか、まだ見ていない依頼がある。どれが、なぜかと、読み始める --since を出す。${NONE_NAMED}。未読は agent read (依頼なら agent requests) まで知らせのままなので、2 回の待ちの間のものも逃さない`;
-export const WAIT_ALL_DOES = `すべて (${NONE_NAMED}) がその状態になったら戻る`;
-
-/** A secret handed to a program whole, as it is typed. */
 export const EXEC_EXAMPLE =
   "例: devhub --tell secrets exec --stdin devhub://local/api-header -- curl -sS -H @- https://api.example.com/";
 
-/** Where a program `secrets exec` starts runs. */
-export const EXEC_RUNS = "TTY なしで、devhub を実行したディレクトリで動く";
-
-/** What an escalation's body says. */
-export const ESCALATION_SAYS =
-  "何をなぜしたか、証拠 (--attach、PR の URL)、何が要るか、答えのあと何をするか";
-
-/** What an Agent restarted on profile `p` runs with. */
 export const switchedTo = (p: string): string =>
   `CLI は ${p} の環境変数・シークレット・アカウントで起動し直し、モデルは ${p} のもの (${p} の --model、なければ既定) で、前に --model で選んだモデルは引き継がない`;
 
-/** When DevHub sends an Agent its loop's words. */
-export const LOOP_SENT = "番の最中なら終わってから、止まっていれば起こして送る";
-
-/** Which clone of a repository `issue assign` works in. */
-export const CLONE_CHOSEN =
-  "ワークスペースとしてもう開いているもの (このマシンでも SSH ホストでも)。開いていなければこのマシンのもの、なければ SSH ホストのもの";
-
-/** A reference of DevHub's store, checked here so a bad one is a usage error. */
+/** Checked here so a bad one is a usage error. */
 const storedRefUri = (text: string): string => storedRef(text).uri;
 
-/** A secret of DevHub's store, as a verb takes one. */
 const REF = { shown: "<reference>", reads: storedRefUri } as const;
 
-/** A namespace of DevHub's store. */
 function secretNamespace(text: string): string {
   if (!isSecretName(text))
     throw new Refusal(
@@ -428,7 +395,6 @@ function secretNamespace(text: string): string {
   return text;
 }
 
-/** `<grant>=on|off`. */
 function grantWord(text: string): AgentGrantSetting {
   const at = text.indexOf("=");
   const grant = at < 0 ? text : text.slice(0, at);
@@ -440,14 +406,13 @@ function grantWord(text: string): AgentGrantSetting {
   return { grant, on: value === "on" };
 }
 
-/** An extension's repository on GitHub. */
-function ownerRepo(text: string): string {
+function ownerRepo(text: string): ExtensionKey {
   if (parseRepositoryName(text) === undefined)
     throw new Refusal(`${notRepositoryName(text)}。`);
-  return text;
+  return text as ExtensionKey;
 }
 
-/** What says how a new agent starts: `agent new` and `issue start` alike. */
+/** `agent new` and `issue start` alike. */
 const NEW_AGENT = [
   flag("workspace", { shown: "<w>" }),
   flag("profile", { shown: "<p>" }),
@@ -456,13 +421,57 @@ const NEW_AGENT = [
   flag("meta", { shown: "KEY=VALUE", gathers: metaPairs }),
   toggle("managed"),
   toggle("unmanaged"),
-  flag("task", { shown: "<t>", reads: typedTaskId }),
+  flag("task", { shown: "<t>", reads: typedTask }),
   flag("model", { shown: ANY_MODEL, reads: typedModelName }),
   flag("branch", { shown: "<b>" }),
   flag("worktree-name", { shown: "<folder>" }),
 ] as const;
 
-/** What `task after` and `task before` take: an edge's two ends, whichever is first. */
+/** `task after` and `task before`. */
+const EDGE_FORM = "<task> <node>[,<node>]... [--remove]";
+const LEADERS_SIDE = "リーダーの側 (リーダー、fork、管理下のエージェント)";
+const ANSWERED_AGENT = "--agent: 報告元で答えの届くタスクのエージェント";
+const BESIDE_THE_CLONE = "クローンの隣のフォルダ <folder> にそのまま置";
+export const GONE_WITH_THE_TASK = "エージェントは止まり、worktree は消える";
+const AGENT_NAMED = "(id、id の先頭、名前)";
+const UNOPENED = "開いていないフォルダのパス";
+const FOLDER_NOT_OPEN = `<w> は${UNOPENED}でもよい`;
+const META_KEEPS = "--meta は与えたすべての組を持つ";
+export const CLEANUP_SHOWS = "待機: 後片付け待ち、通知 cleanup_leftovers";
+export const BRANCH_STAYS = "ブランチとそのコミットは残る";
+export const PASSED_OVER = "答えがないとエージェントに伝わる";
+/** The verb is the sentence's. */
+export const SELECTS_AS_BY_HAND = "手で閉じたときと同じく次の行を";
+
+export const SAME_CLI_ONLY = "同じ CLI の別のプロファイルに切り替える";
+export const NOT_TAKEN_TO = "選択もフォーカスもせずに";
+
+export const MANAGED_OR_NOT =
+  "--managed は Orchestrator の管理下に置き (状態をリーダーが整える)、--unmanaged は外す (ウインドウの New Agent と同じ)";
+export const MEMBERS_OWN_TASK = "(メンバーなら自分のタスク)";
+export const ISSUES_TASK_BY_ASSIGN =
+  "リーダーの側からは、Issue をリンクするタスクはここで断る";
+export const CLOSES_AT_ONCE = "使い捨てや追跡のタスクはすぐ閉じる";
+export const TROUBLE_REWRITTEN =
+  "状態も番号もそのままで、マスターには新しい文面が見え、前の文面は書き直した者と時刻とともに残る";
+const GO_ON_MEANWHILE = "待たずに進められる作業を続けてください。";
+export const BACK_TO_SHOWN_NAME = "DevHub の表示名に戻す";
+export const EVERY_OPEN_TASK = "開いているすべてのタスク";
+export const ANSWER_GOES_THERE = "答えはそのエージェントに届く";
+export const ASKED_AT_NEXT_INSTALL = "次のインストールでまた確認する";
+export const BEFORE_ITS_ISSUE = "Issue より前の作業";
+export const WORDS_DROPPED_ONLY =
+  "マスターの言葉はキーと --words を付けたときだけ";
+const NODE_EXAMPLE = "(タスク 12、ゲート g3)";
+export const CALLERS_MACHINE = "devhub が動くマシン";
+export const THEN_TOUCH_ID = "そのあと Touch ID を求める";
+export const ROOT_BRANCH = "--branch もあればそれに切り替え、なければそのまま";
+
+export const CHILD_IS_USED = "CLI のサブエージェントと同じに使う";
+export const CHILD_ON_ANOTHER =
+  "別のモデルや別の CLI に頼むときだけ --profile か --model を付ける";
+
+/** An edge's two ends, whichever is first. */
 const EDGES = {
   positionals: [
     positional("id", TASK),
@@ -471,20 +480,16 @@ const EDGES = {
   flags: [toggle("remove")],
 } as const;
 
-/** A body with its pictures, or the word that it needs none. */
 const BODY = [
   flag("body", { shown: "<text>", stdin: true }),
   flag("attach", { shown: "<file>[=<caption>]", gathers: attachments }),
   toggle("no-visual-appropriate"),
 ] as const;
 
-/**
- * Every verb of `devhub --tell` (`TellVerb`; the test holds the two
- * equal), by its card. A decoy is no verb of its own: it is chosen by
- * its trigger (`DECOYS`).
- */
+/** A decoy is no verb of its own: it is chosen by its trigger (`DECOYS`). */
 export const VERB_CARDS = {
   help: {
+    kind: "declared",
     spelled: "help",
     help: { in: "usage: devhub --tell" },
     for: ["leader", "gate", "anyone"],
@@ -493,6 +498,7 @@ export const VERB_CARDS = {
     takes: {},
   },
   skill: {
+    kind: "declared",
     spelled: "skill",
     help: [
       {
@@ -500,15 +506,15 @@ export const VERB_CARDS = {
         text: "この DevHub の devhub コマンドの /devhub スキル (SKILL.md)。DevHub が起動していないエージェント (Claude Desktop、ほかのツール) はこれで CLI を学べる",
       },
       {
-        form: [all("orchestrator")],
+        form: [all(arg("orchestrator"))],
         text: `DevHub がリーダーにだけ渡す /${ORCHESTRATOR_SKILL_NAME} スキル (SKILL.md): チームのスキル (領域の知識だけ) の書き方 (DevHub が起動していないリーダー向け)`,
       },
       {
-        form: [all("config")],
+        form: [all(arg("config"))],
         text: `/${CONFIG_SKILL_NAME} スキル (SKILL.md): ${SETTINGS_FILE_NAME} のすべてのキー、名前で断るキー、編集の確かめ方`,
       },
       {
-        form: [either("member", "terminal", "browser")],
+        form: [either(arg("member"), arg("terminal"), arg("browser"))],
         text: "/devhub の隣の、必要なときに読むスキル: メンバーの仕事 (エスカレーション、完了の報告)、自分のターミナルのペーン (pane、term)、DevHub のブラウザ",
       },
     ],
@@ -526,10 +532,13 @@ export const VERB_CARDS = {
     },
   },
   "settings-check": {
+    kind: "declared",
     spelled: "settings check",
     help: [
       {
-        form: [maybe(either(all("file", maybe("as")), "workspace"))],
+        form: [
+          maybe(either(all(arg("file"), maybe(arg("as"))), arg("workspace"))),
+        ],
         text: `DevHub の ${SETTINGS_FILE_NAME} と、その隣の設定ツリーのファイル (と W 自身のツリーのファイル) を DevHub と同じに読む。PATH だけなら、このコマンドが動くマシンのそのファイルを、名前か NAME の示すファイル (例: --as ${SETTINGS_FILE_NAME}) として読む。OK か、断られるもの (コード、キー、行) と取り込まれないものを言う。断られる・取り込まれないものがあれば 0 以外で終わる`,
       },
     ],
@@ -545,6 +554,7 @@ export const VERB_CARDS = {
     },
   },
   "workspace-list": {
+    kind: "declared",
     spelled: "workspace list",
     help: [
       {
@@ -557,6 +567,7 @@ export const VERB_CARDS = {
     takes: {},
   },
   "workspace-show": {
+    kind: "declared",
     spelled: "workspace show",
     help: [
       {
@@ -569,11 +580,15 @@ export const VERB_CARDS = {
     takes: { positionals: [positional("workspace", W)] },
   },
   "workspace-open": {
+    kind: "declared",
     spelled: "workspace open",
     help: [
       {
-        form: ["path", maybe("worktree", maybe("worktree-name"))],
-        text: `フォルダをワークスペースとして開く (${defaultKeysSaid("add_workspace")})。--worktree なら、<path> のクローンの <branch> の worktree を (なければ作って) 開く。どこにもないブランチは origin の既定から始める。Issue を示すブランチ (feature/123-x) は Issue のフォルダ <repo>_123 に、示さないブランチ (investigate-api-500s: まだ Issue のない作業) は <repo>_<branch> に置く。--worktree-name はクローンの隣のフォルダ <folder> にそのまま置き、リーダーの側 (リーダー、fork、管理下のエージェント) からは必須 (そこでは何も導かない)。--worktree なしなら <path> そのもの。ここでは設定を読まない。開いているワークスペースの id を <path> に渡すと、そのマシン上のフォルダ (SSH ワークスペースならホスト上、git もそこで動く)`,
+        form: [
+          arg("path"),
+          maybe(arg("worktree"), maybe(arg("worktree-name"))),
+        ],
+        text: `フォルダをワークスペースとして開く (${defaultKeysSaid("add_workspace")})。--worktree なら、<path> のクローンの <branch> の worktree を (なければ作って) 開く。どこにもないブランチは origin の既定から始める。Issue を示すブランチ (feature/123-x) は Issue のフォルダ <repo>_123 に、示さないブランチ (investigate-api-500s: まだ Issue のない作業) は <repo>_<branch> に置く。--worktree-name は${BESIDE_THE_CLONE}き、${LEADERS_SIDE} からは必須 (そこでは何も導かない)。--worktree なしなら <path> そのもの。ここでは設定を読まない。開いているワークスペースの id を <path> に渡すと、そのマシン上のフォルダ (SSH ワークスペースならホスト上、git もそこで動く)`,
       },
     ],
     for: ["leader", "anyone"],
@@ -590,6 +605,7 @@ export const VERB_CARDS = {
     },
   },
   "workspace-manage": {
+    kind: "declared",
     spelled: "workspace manage",
     help: [
       {
@@ -602,18 +618,19 @@ export const VERB_CARDS = {
     takes: { positionals: [positional("workspace", W)] },
   },
   "workspace-close": {
+    kind: "declared",
     spelled: "workspace close",
     help: [
       {
         form: [
-          "workspace",
-          "worktree",
-          "agents",
+          arg("workspace"),
+          arg("worktree"),
+          arg("agents"),
           turn(20),
-          "terminals",
-          "discard-unsaved",
+          arg("terminals"),
+          arg("discard-unsaved"),
         ],
-        text: `ウインドウと同じにワークスペースを閉じる。シートが聞くことはそれぞれフラグで、当てはまるときは必須: worktree のワークスペースなら --worktree (remove はフォルダを消す。${LOOSE_COMMITS}があれば断る)、動いているエージェントがあれば --agents stop、動いているターミナルがあれば --terminals close、保存していないエディタがあれば --discard-unsaved (名前を出す)。足りなければ何も閉じず、要るものを並べる。Scratch、リーダーのもの、自分のワークスペースは閉じられない。選択中なら、手で閉じたときと同じく次の行を選ぶ。ほかは何も動かない`,
+        text: `ウインドウと同じにワークスペースを閉じる。シートが聞くことはそれぞれフラグで、当てはまるときは必須: worktree のワークスペースなら --worktree (remove はフォルダを消す。${LOOSE_COMMITS}があれば断る)、動いているエージェントがあれば --agents stop、動いているターミナルがあれば --terminals close、保存していないエディタがあれば --discard-unsaved (名前を出す)。足りなければ何も閉じず、要るものを並べる。Scratch、リーダーのもの、自分のワークスペースは閉じられない。選択中なら、${SELECTS_AS_BY_HAND}選ぶ。ほかは何も動かない`,
       },
     ],
     for: ["leader", "anyone"],
@@ -630,6 +647,7 @@ export const VERB_CARDS = {
     },
   },
   "profile-list": {
+    kind: "declared",
     spelled: "profile list",
     help: [
       {
@@ -642,10 +660,11 @@ export const VERB_CARDS = {
     takes: {},
   },
   "agent-list": {
+    kind: "declared",
     spelled: "agent list",
     help: [
       {
-        text: "エージェントの一覧: id、名前、種類、状態 (とその長さ)、未読の項目、開いている依頼、コンテキスト、活動、メタデータ。--json は各エージェントの agent show の全体を state に持つ。--meta は与えたすべての組を持つエージェントだけ残す",
+        text: `エージェントの一覧: id、名前、種類、状態 (とその長さ)、未読の項目、開いている依頼、コンテキスト、活動、メタデータ。--json は各エージェントの agent show の全体を state に持つ。${META_KEEPS}エージェントだけ残す`,
       },
     ],
     for: ["anyone"],
@@ -659,6 +678,7 @@ export const VERB_CARDS = {
     },
   },
   "agent-show": {
+    kind: "declared",
     spelled: "agent show",
     help: [
       {
@@ -671,23 +691,28 @@ export const VERB_CARDS = {
     takes: { positionals: [positional("agent", AGENT)] },
   },
   "agent-new": {
+    kind: "declared",
     spelled: "agent new",
     help: [
       {
         form: [
-          all("workspace", "profile", oneWord("managed", "unmanaged")),
+          all(
+            arg("workspace"),
+            arg("profile"),
+            oneWord(arg("managed"), arg("unmanaged")),
+          ),
           turn(10),
-          "name",
-          "prompt",
-          "meta",
+          arg("name"),
+          arg("prompt"),
+          arg("meta"),
           turn(10),
-          "task",
+          arg("task"),
           turn(10),
-          "model",
+          arg("model"),
           turn(10),
-          maybe("branch", "worktree-name"),
+          maybe(arg("branch"), arg("worktree-name")),
         ],
-        text: `エージェントを始め (Cmd+Q c)、--prompt があれば起動後に伝える (なければ待機)。--managed は Orchestrator の管理下に置き (状態をリーダーが整える)、--unmanaged は外す (ウインドウの New Agent と同じ)。--unmanaged はマスター自身のターミナルからだけ: リーダーの側 (リーダー、fork、管理下のエージェント) からは管理下になり --unmanaged は断る。${SURFACE_BY_KIND}。リーダーの側では GUI のないプロファイル (custom) は断る (issue assign と DevHub の待ちの開始も同じ。agent resume は GUI で続ける)。--task は最初からそのタスクに付け、--managed を取る (--unmanaged --task は断る: タスクのエージェントは Orchestrator のもの)。${ONE_AGENT_PER_TASK}: 開いているエージェントがいれば断る (そのエージェントに頼むか、止めてから替える)。--profile はいつも指定する: リーダーの側 (agent new、issue assign) は、${PROFILE_CHOSEN_BY} (profile list) で毎回選ぶ。bare・GUI なし・いま上限のものは断り、指定なしも断って、いまメンバーを動かせるプロファイルを示す。リーダーの側からは、Issue をリンクするタスクはここで断る (issue assign <url> --task T … を使う: メンバーを付けて worktree を作る)。--name は必須。クローンのメインのチェックアウトを --workspace にすると、クローンの隣の --worktree-name のフォルダの --branch の worktree に置き換える (そこでは両方必須、ほかのワークスペースでは断る。DevHub は名前を決めない)。マスターはメインのチェックアウトにも両方を付けられる。<w> は開いていないフォルダのパスでもよい: クローンのメインのチェックアウトなら同じく --branch と --worktree-name を取り (クローンではなく worktree を作って開く)、ほかのフォルダはワークスペースとして選択もフォーカスもせずに開いて、そこで始める。答えは何を開いたかを言う。フォルダの信頼はいつもどおり始めるときにマスターに聞く。--model はプロファイルの引数の --model に代えてそのモデルで動かす (Claude のプロファイルだけ。別名か完全な id をそのまま渡す)。再起動・再開をまたいで残り、agent list に出る`,
+        text: `エージェントを始め (Cmd+Q c)、--prompt があれば起動後に伝える (なければ待機)。${MANAGED_OR_NOT}。--unmanaged はマスター自身のターミナルからだけ: ${LEADERS_SIDE} からは管理下になり --unmanaged は断る。GUI か TUI かは選ばない: DevHub がプロファイルの種類で決め、GUI のある種類は GUI で始める (${TUI_BY_KIND})。リーダーの側では GUI のないプロファイル (custom) は断る (issue assign と DevHub の待ちの開始も同じ。agent resume は GUI で続ける)。--task は最初からそのタスクに付け、--managed を取る (--unmanaged --task は断る: タスクのエージェントは Orchestrator のもの)。${ONE_AGENT_PER_TASK}: 開いているエージェントがいれば断る (そのエージェントに頼むか、止めてから替える)。--profile はいつも指定する: リーダーの側 (agent new、issue assign) は、${PROFILE_CHOSEN_BY} (profile list) で毎回選ぶ。bare・GUI なし・いま上限のものは断り、指定なしも断って、いまメンバーを動かせるプロファイルを示す。${ISSUES_TASK_BY_ASSIGN} (issue assign <url> --task T … を使う: メンバーを付けて worktree を作る)。--name は必須。クローンのメインのチェックアウトを --workspace にすると、クローンの隣の --worktree-name のフォルダの --branch の worktree に置き換える (そこでは両方必須、ほかのワークスペースでは断る。DevHub は名前を決めない)。マスターはメインのチェックアウトにも両方を付けられる。${FOLDER_NOT_OPEN}: クローンのメインのチェックアウトなら同じく --branch と --worktree-name を取り (クローンではなく worktree を作って開く)、ほかのフォルダはワークスペースとして${NOT_TAKEN_TO}開いて、そこで始める。答えは何を開いたかを言う。フォルダの信頼はいつもどおり始めるときにマスターに聞く。--model はプロファイルの引数の --model に代えてそのモデルで動かす (${ONLY_CLAUDES}。別名か完全な id をそのまま渡す)。再起動・再開をまたいで残り、agent list に出る`,
       },
     ],
     for: ["leader", "member", "anyone"],
@@ -701,11 +726,19 @@ export const VERB_CARDS = {
     },
   },
   "agent-child": {
+    kind: "declared",
     spelled: "agent child",
     help: [
       {
-        form: [all("text"), "name", "profile", "model", "resume", "background"],
-        text: `子エージェントを始めて、自分の作業の一部を頼む (CLI のサブエージェントと同じに使う)。要るのは --text だけ: フォルダ・プロファイル・モデルは自分と同じになり、別のモデルや別の CLI に頼むときだけ --profile か --model を付ける。子は自分の会話の中に出て、番を終えてバックグラウンドの作業もなくなると閉じる。その最後の返答がこのコマンドの出力になる。${timeLength(MAX_AGENT_WAIT_SECONDS * 1000)}たっても終わらないか、待つのをやめたら、答えは終わりしだいメッセージで届く (--background は初めからそうする)。--resume は閉じた子の続き (答えの末尾に出る <session>)。子は会話の途中を知らないので、要ることは --text に書く。何体でも同時に頼めるが、同じファイルを同時に編集させない。子は子を始められない`,
+        form: [
+          all(arg("text")),
+          arg("name"),
+          arg("profile"),
+          arg("model"),
+          arg("resume"),
+          arg("background"),
+        ],
+        text: `子エージェントを始めて、自分の作業の一部を頼む (${CHILD_IS_USED})。要るのは --text だけ: フォルダ・プロファイル・モデルは自分と同じになり、${CHILD_ON_ANOTHER}。子は自分の会話の中に出て、番を終えてバックグラウンドの作業もなくなると閉じる。その最後の返答がこのコマンドの出力になる。${timeLength(MAX_AGENT_WAIT_SECONDS * 1000)}たっても終わらないか、待つのをやめたら、答えは終わりしだいメッセージで届く (--background は初めからそうする)。--resume は閉じた子の続き (答えの末尾に出る <session>)。子は会話の途中を知らないので、要ることは --text に書く。何体でも同時に頼めるが、同じファイルを同時に編集させない。子は子を始められない`,
       },
     ],
     for: ["leader", "member", "anyone"],
@@ -733,6 +766,7 @@ export const VERB_CARDS = {
     },
   },
   "agent-manage": {
+    kind: "declared",
     spelled: "agent manage",
     help: [
       {
@@ -740,16 +774,21 @@ export const VERB_CARDS = {
       },
     ],
     for: ["help"],
-    by: ["person", "leader", "agent"],
+    by: NOT_MEMBERS,
     class: "upkeep",
     takes: { positionals: [positional("agent", AGENT)] },
   },
   "agent-rename": {
+    kind: "declared",
     spelled: "agent rename",
     help: [
       {
-        form: ["agent", all(once("name")), next("agent", all("clear"))],
-        text: "行のメニューの Rename...: Sidebar、ペーン、再開の一覧に出る名前 (--clear: DevHub の表示名に戻す)",
+        form: [
+          arg("agent"),
+          all(once("name")),
+          next(arg("agent"), all(arg("clear"))),
+        ],
+        text: `行のメニューの Rename...: Sidebar、ペーン、再開の一覧に出る名前 (--clear: ${BACK_TO_SHOWN_NAME})`,
       },
     ],
     for: ["anyone"],
@@ -766,13 +805,14 @@ export const VERB_CARDS = {
     },
   },
   "agent-meta": {
+    kind: "declared",
     spelled: "agent meta",
     help: [
       {
         form: [
-          "agent",
-          next("agent", words("set"), all("key", once("value"))),
-          next("agent", words("unset"), all("key")),
+          arg("agent"),
+          next(arg("agent"), words("set"), all(arg("key"), once("value"))),
+          next(arg("agent"), words("unset"), all(arg("key"))),
         ],
         text: `エージェント自身の KEY=VALUE のメタデータ (自分のものもほかのものも: role=reviewer、…。parent は${PARENT_IS})。再起動をまたいで残り、行のツールチップに出る。キーは英字 1 つに ${META_KEY_CHARACTERS} が ${String(META_KEY_LIMIT - 1)} 個まで、値は ${String(META_VALUE_LIMIT)} 文字までの 1 行`,
       },
@@ -792,6 +832,7 @@ export const VERB_CARDS = {
   },
   // Of `agent meta`'s line, what only says them.
   "agent-meta-show": {
+    kind: "line-of",
     spelled: "agent meta",
     help: { in: "agent meta <a>" },
     for: ["anyone"],
@@ -800,14 +841,15 @@ export const VERB_CARDS = {
     lineOf: "agent-meta",
   },
   "agent-read": {
+    kind: "declared",
     spelled: "agent read",
     help: [
       {
-        form: ["agent", "last", "since", "full"],
+        form: [arg("agent"), arg("last"), arg("since"), arg("full")],
         text: `GUI エージェントの記録をテキストで。--since に渡す cursor を出す。長い項目は ${grouped(READ_ITEM_CHARS)} 文字で切り (ツールの出力は省く)、そう言って長さと全体を読む --entry を添える。--full は何も切らない (--json: 全文。それ以外は truncated と length)`,
       },
       {
-        form: ["agent", all("entry")],
+        form: [arg("agent"), all(arg("entry"))],
         text: "1 つの項目の全体。cursor は動かさない (agent wait --any の未読は変わらない)",
       },
     ],
@@ -826,6 +868,7 @@ export const VERB_CARDS = {
     },
   },
   "agent-send": {
+    kind: "declared",
     spelled: "agent send",
     help: [
       {
@@ -852,6 +895,7 @@ export const VERB_CARDS = {
     },
   },
   "agent-interrupt": {
+    kind: "declared",
     spelled: "agent interrupt",
     help: [
       {
@@ -866,6 +910,7 @@ export const VERB_CARDS = {
     takes: { positionals: [positional("agent", AGENT)] },
   },
   "agent-ask": {
+    kind: "declared",
     spelled: "agent ask",
     help: [
       {
@@ -894,13 +939,14 @@ export const VERB_CARDS = {
   // working until it is met, a loop until it is stopped, and whether the
   // default carries them is the person's to decide.
   "agent-goal": {
+    kind: "declared",
     spelled: "agent goal",
     help: [
       {
         form: [
-          all("agent", "text"),
-          "budget",
-          next(all("agent", once("action"))),
+          all(arg("agent"), arg("text")),
+          arg("budget"),
+          next(all(arg("agent"), once("action"))),
         ],
         text: "GUI エージェントの目標 (コンポーザーの /goal と同じ): 決めると達成までエージェントが自分で続ける。番の最中でもすぐ伝わる。--budget はトークンの上限、pause・resume・--budget は Claude Code の目標にはない",
       },
@@ -928,17 +974,18 @@ export const VERB_CARDS = {
     },
   },
   "agent-loop": {
+    kind: "declared",
     spelled: "agent loop",
     help: [
       {
         form: [
-          "agent",
-          "every",
-          "times",
-          all("text"),
-          next("agent", all(once("action"))),
+          arg("agent"),
+          arg("every"),
+          arg("times"),
+          all(arg("text")),
+          next(arg("agent"), all(once("action"))),
         ],
-        text: `GUI エージェントの繰り返し (コンポーザーの /loop と同じ): 同じ指示を <d> (5m、2h、1d。${formatInterval(MIN_LOOP_INTERVAL_MS)} 以上) ごとに送る。${LOOP_SENT}。--every を省くと送られた側が毎回 next ${formatInterval(MIN_LOOP_INTERVAL_MS)}〜${formatInterval(MAX_AGENT_INTERVAL_MS)} で次を決める (初めは ${formatInterval(FIRST_AGENT_INTERVAL_MS)})。--times は送る回数で、--every 45m --times 1 なら 45 分後に 1 回だけ。<a> を省くと自分。1 つのエージェントに 1 つ`,
+        text: `GUI エージェントの繰り返し (コンポーザーの /loop と同じ): 同じ指示を <d> (5m、2h、1d。${formatInterval(MIN_LOOP_INTERVAL_MS)} 以上) ごとに送る。番の最中なら終わってから、止まっていれば起こして送る。--every を省くと送られた側が毎回 next ${formatInterval(MIN_LOOP_INTERVAL_MS)}〜${formatInterval(MAX_AGENT_INTERVAL_MS)} で次を決める (初めは ${formatInterval(FIRST_AGENT_INTERVAL_MS)})。--times は送る回数で、--every 45m --times 1 なら 45 分後に 1 回だけ。<a> を省くと自分。1 つのエージェントに 1 つ`,
       },
     ],
     for: ["anyone"],
@@ -965,6 +1012,7 @@ export const VERB_CARDS = {
     },
   },
   "agent-requests": {
+    kind: "declared",
     spelled: "agent requests",
     help: [
       {
@@ -978,23 +1026,24 @@ export const VERB_CARDS = {
     takes: { positionals: [positional("agent", AGENT)] },
   },
   "agent-answer": {
+    kind: "declared",
     spelled: "agent answer",
     help: [
       {
-        form: ["agent", "request", "option", as("text", "<t>")],
+        form: [arg("agent"), arg("request"), arg("option"), as("text", "<t>")],
         text: `AskUserQuestion 型の質問に答える。${PERMISSION_ASKED}は、DevHub が上げたエスカレーションへのマスターの答えをリーダーが渡す (--option を 1 つ、理由を取る選択肢には --text)`,
       },
       {
         form: [
-          "agent",
-          "request",
+          arg("agent"),
+          arg("request"),
           all(once("q")),
-          "option",
+          arg("option"),
           as("text", "<t>"),
           turn(25),
           again(maybe(all(as("q", "<question> ...")))),
         ],
-        text: "複数の質問のある依頼に 1 回で答える: --q で各質問を指し (agent requests の番号、id、見出し)、その選択肢 (質問ごとの番号。multi-select なら複数) と自分の言葉 (--text、Other を取るとき) を続ける。--q で指さない質問は、答えがないとエージェントに伝わる",
+        text: `複数の質問のある依頼に 1 回で答える: --q で各質問を指し (agent requests の番号、id、見出し)、その選択肢 (質問ごとの番号。multi-select なら複数) と自分の言葉 (--text、Other を取るとき) を続ける。--q で指さない質問は、${PASSED_OVER}`,
       },
     ],
     for: ["leader", "anyone"],
@@ -1016,10 +1065,11 @@ export const VERB_CARDS = {
     },
   },
   "agent-forward": {
+    kind: "declared",
     spelled: "agent forward",
     help: [
       {
-        form: ["agent", "request", as("note", "<why>")],
+        form: [arg("agent"), arg("request"), as("note", "<why>")],
         text: "リーダーが管理下のメンバーの質問を、そのタスクのエスカレーションとしてマスターに上げる (マスターにしか決められないことだけ)。答えはリーダーに戻り、リーダーが質問に答える",
       },
     ],
@@ -1035,10 +1085,11 @@ export const VERB_CARDS = {
     },
   },
   "agent-wait": {
+    kind: "declared",
     spelled: "agent wait",
     help: [
       {
-        form: [all(once("agents")), "until", "timeout"],
+        form: [all(once("agents")), arg("until"), arg("timeout")],
         text: "エージェントが待機・誰か待ち・そのどちらか (既定: any) になったら戻る",
       },
     ],
@@ -1063,27 +1114,28 @@ export const VERB_CARDS = {
     },
   },
   "agent-wait-many": {
+    kind: "line-of",
     spelled: "agent wait --any",
     help: [
       {
         form: [
-          all("any"),
-          "agents",
-          "workspace",
+          all(arg("any")),
+          arg("agents"),
+          arg("workspace"),
           as("until", "..."),
           as("timeout", "..."),
         ],
-        text: WAIT_ANY_DOES,
+        text: `GUI エージェントのどれかに知らせが出たらすぐ戻る: 未読の項目を持って待機しているか、まだ見ていない依頼がある。どれが、なぜかと、読み始める --since を出す。${NONE_NAMED}。未読は agent read (依頼なら agent requests) まで知らせのままなので、2 回の待ちの間のものも逃さない`,
       },
       {
         form: [
-          all("all"),
-          "agents",
-          "workspace",
+          all(arg("all")),
+          arg("agents"),
+          arg("workspace"),
           as("until", "..."),
           as("timeout", "..."),
         ],
-        text: WAIT_ALL_DOES,
+        text: `すべて (${NONE_NAMED}) がその状態になったら戻る`,
       },
     ],
     for: ["anyone"],
@@ -1093,6 +1145,7 @@ export const VERB_CARDS = {
     lineOf: "agent-wait",
   },
   "agent-stop": {
+    kind: "declared",
     spelled: "agent stop",
     help: [
       {
@@ -1107,10 +1160,11 @@ export const VERB_CARDS = {
     takes: { positionals: [positional("agent", AGENT)] },
   },
   "agent-restart": {
+    kind: "declared",
     spelled: "agent restart",
     help: [
       {
-        text: `行のメニューと同じにセッションを再起動する (エージェントは自分を閉じたり再起動したりできない)。--profile なしは同じプロファイルのまま。--profile は同じ CLI の別のプロファイルに切り替える (profile list): 同じセッションを <p> で続け、エージェントとペーンは残る。${switchedTo("<p>")}。答えは会話を引き継いだか (引き継げない CLI ではそう言う) とモデルを言う。忙しければ agent stop と同じく番も止まる。別の CLI のプロファイルは断る (それは新しいエージェント)。止めたタスクのエージェントは <p> と <p> のモデルで再開する (agent resume)`,
+        text: `行のメニューと同じにセッションを再起動する (エージェントは自分を閉じたり再起動したりできない)。--profile なしは同じプロファイルのまま。--profile は${SAME_CLI_ONLY} (profile list): 同じセッションを <p> で続け、エージェントとペーンは残る。${switchedTo("<p>")}。答えは会話を引き継いだか (引き継げない CLI ではそう言う) とモデルを言う。忙しければ agent stop と同じく番も止まる。別の CLI のプロファイルは断る (それは新しいエージェント)。止めたタスクのエージェントは <p> と <p> のモデルで再開する (agent resume)`,
       },
     ],
     for: ["leader", "anyone"],
@@ -1123,17 +1177,18 @@ export const VERB_CARDS = {
     },
   },
   "session-list": {
+    kind: "declared",
     spelled: "session list",
     help: [
       {
         form: [
-          maybe(either("workspace", "all")),
-          "profile",
+          maybe(either(arg("workspace"), arg("all"))),
+          arg("profile"),
           turn(9),
-          "limit",
-          "meta",
+          arg("limit"),
+          arg("meta"),
         ],
-        text: `再開できる以前の Claude/Codex のセッションを、エージェントの選択と同じに: id、プロファイル、いつ、題かエージェント名、ブランチか worktree、再開するフォルダとそれを開いているワークスペース、いま動かしているエージェント、動かしたエージェントのメタデータ (停止・終了後も残る) (既定: 自分のワークスペース、${String(DEFAULT_SESSIONS_LIMIT)} 件)。<w> は開いていないフォルダのパスでもよい (下の <w>)。--all: このマシンのすべてのフォルダのものを新しい順に (各 CLI の最新 ${String(SESSIONS_READ)} 件を読む)。--meta は与えたすべての組を持つセッションだけ残す`,
+        text: `再開できる以前の Claude/Codex のセッションを、エージェントの選択と同じに: id、プロファイル、いつ、題かエージェント名、ブランチか worktree、再開するフォルダとそれを開いているワークスペース、いま動かしているエージェント、動かしたエージェントのメタデータ (停止・終了後も残る) (既定: 自分のワークスペース、${String(DEFAULT_SESSIONS_LIMIT)} 件)。${FOLDER_NOT_OPEN} (下の <w>)。--all: このマシンのすべてのフォルダのものを新しい順に (各 CLI の最新 ${String(SESSIONS_READ)} 件を読む)。${META_KEEPS}セッションだけ残す`,
       },
     ],
     for: ["anyone"],
@@ -1155,13 +1210,14 @@ export const VERB_CARDS = {
     },
   },
   "session-meta": {
+    kind: "declared",
     spelled: "session meta",
     help: [
       {
         form: [
-          "session",
-          "workspace",
-          "profile",
+          arg("session"),
+          arg("workspace"),
+          arg("profile"),
           turn(13),
           words("[set <key> <value> | unset <key>]"),
         ],
@@ -1181,27 +1237,28 @@ export const VERB_CARDS = {
     },
   },
   "agent-resume": {
+    kind: "declared",
     spelled: "agent resume",
     help: [
       {
         form: [
-          "session",
-          "workspace",
-          "profile",
+          arg("session"),
+          arg("workspace"),
+          arg("profile"),
           turn(13),
-          "name",
-          "prompt",
-          "model",
+          arg("name"),
+          arg("prompt"),
+          arg("model"),
           next(
             as("session", "%<t>|<agent>"),
-            "profile",
-            "prompt",
-            "model",
+            arg("profile"),
+            arg("prompt"),
+            arg("model"),
             turn(13),
             as("workspace", "<clone>"),
           ),
         ],
-        text: "タスク (%12) に付いた最新のエージェント、またはタスクの止まったエージェントを id か名前で、最新のセッション・そのフォルダ (SSH ホストでも)・名前・メタデータ・管理のまま戻し、またタスクに付ける。--prompt は最初のメッセージ。--profile: 動いていたものではなくそのプロファイルで、そのプロファイルのモデル (その --model、なければ既定) で続ける。セッションが動いていたモデルは引き継がず、答えがそう言う (知らない名前と、セッションと別の CLI (Claude <-> Codex) は断る)。作業したエージェントがない・セッションを再開できないときは、そう言って断る (そのときは新しいエージェントを始める)。いま開いているものは再開しない: agent restart --profile でその場でプロファイルを切り替え、モデルを替えるなら先に agent stop。開いているが壊れているもの (CLI が終わった、停止に失敗した) は止めてセッションを始め直す。CLI がセッションを持っているかは id で聞く。フォルダがなければ、DevHub が見つけたクローン (か --workspace のもの) から worktree を作り直す。セッションの形: そのセッションを新しい GUI エージェントで続ける (選択と同じ)。開く場所はセッションのもの: そのフォルダか worktree (開くか、チェックアウトし直す)。開いていないフォルダは選択もフォーカスもせずにワークスペースとして開く。--workspace は探す場所: ワークスペースか、開いていないフォルダのパス (既定: 自分のもの、次に session list --all と同じにすべてのフォルダのもの。設定ではなく、どこで動いているかで決まる)。そこになくフォルダもないセッションはどこでも探し、そのクローンから worktree を作り直す。取れるフォルダが複数あれば何も開かずに並べるので、--workspace <path> を付ける。--profile が要るのは、セッションの CLI を動かすプロファイルが 2 つあるときだけ。いつも GUI で続ける。新しいエージェントはセッションのメタデータと付けた名前を取り戻す (--name: その名前)。どちらの形も、--profile がなければセッションのモデルで続ける。--model: そのモデルで (安いものが失敗したら強いものへ)",
+        text: `タスク (%12) に付いた最新のエージェント、またはタスクの止まったエージェントを id か名前で、最新のセッション・そのフォルダ (SSH ホストでも)・名前・メタデータ・管理のまま戻し、またタスクに付ける。--prompt は最初のメッセージ。--profile: 動いていたものではなくそのプロファイルで、そのプロファイルのモデル (その --model、なければ既定) で続ける。セッションが動いていたモデルは引き継がず、答えがそう言う (知らない名前と、セッションと別の CLI (Claude <-> Codex) は断る)。作業したエージェントがない・セッションを再開できないときは、そう言って断る (そのときは新しいエージェントを始める)。いま開いているものは再開しない: agent restart --profile でその場でプロファイルを切り替え、モデルを替えるなら先に agent stop。開いているが壊れているもの (CLI が終わった、停止に失敗した) は止めてセッションを始め直す。CLI がセッションを持っているかは id で聞く。フォルダがなければ、DevHub が見つけたクローン (か --workspace のもの) から worktree を作り直す。セッションの形: そのセッションを新しい GUI エージェントで続ける (選択と同じ)。開く場所はセッションのもの: そのフォルダか worktree (開くか、チェックアウトし直す)。開いていないフォルダは${NOT_TAKEN_TO}ワークスペースとして開く。--workspace は探す場所: ワークスペースか、${UNOPENED} (既定: 自分のもの、次に session list --all と同じにすべてのフォルダのもの。設定ではなく、どこで動いているかで決まる)。そこになくフォルダもないセッションはどこでも探し、そのクローンから worktree を作り直す。取れるフォルダが複数あれば何も開かずに並べるので、--workspace <path> を付ける。--profile が要るのは、セッションの CLI を動かすプロファイルが 2 つあるときだけ。いつも GUI で続ける。新しいエージェントはセッションのメタデータと付けた名前を取り戻す (--name: その名前)。どちらの形も、--profile がなければセッションのモデルで続ける。--model: そのモデルで (安いものが失敗したら強いものへ)`,
       },
     ],
     for: ["leader", "anyone"],
@@ -1228,6 +1285,7 @@ export const VERB_CARDS = {
     },
   },
   "group-ask": {
+    kind: "declared",
     spelled: "group ask",
     help: [
       {
@@ -1244,6 +1302,7 @@ export const VERB_CARDS = {
     },
   },
   "group-show": {
+    kind: "declared",
     spelled: "group show",
     help: [
       {
@@ -1256,6 +1315,7 @@ export const VERB_CARDS = {
     takes: { positionals: [positional("workspace", { ...W, optional: true })] },
   },
   "issue-actions": {
+    kind: "declared",
     spelled: "issue actions",
     help: [
       {
@@ -1269,41 +1329,42 @@ export const VERB_CARDS = {
     takes: {},
   },
   "issue-assign": {
+    kind: "declared",
     spelled: "issue assign",
     help: [
       {
         form: [
-          "url",
-          oneWord(as("branch", "<name>"), "root"),
-          "worktree",
-          "worktree-name",
+          arg("url"),
+          oneWord(as("branch", "<name>"), arg("root")),
+          arg("worktree"),
+          arg("worktree-name"),
           turn(13),
-          all("profile", "action"),
+          all(arg("profile"), arg("action")),
           turn(13),
-          oneWord("managed", "unmanaged"),
-          "repo",
-          "workspace",
+          oneWord(arg("managed"), arg("unmanaged")),
+          arg("repo"),
+          arg("workspace"),
           turn(13),
-          "name",
-          "prompt",
-          "meta",
+          arg("name"),
+          arg("prompt"),
+          arg("meta"),
           turn(13),
-          "task",
-          "offline",
+          arg("task"),
+          arg("offline"),
           as("model", "<m>"),
           turn(13),
           words("([] 以外は必須)"),
           next(
-            "url",
-            oneWord(as("branch", "<name>"), "root"),
-            all("editor-only"),
+            arg("url"),
+            oneWord(as("branch", "<name>"), arg("root")),
+            all(arg("editor-only")),
             turn(13),
-            "repo",
-            "workspace",
-            "offline",
+            arg("repo"),
+            arg("workspace"),
+            arg("offline"),
           ),
         ],
-        text: `Issue か pull request を新しいエージェントに渡す (${defaultKeysSaid("open_issue_picker")}): コードのリポジトリのクローンで、--branch の worktree で (なければ作る。pull request ならそのブランチ。--worktree と書いても同じ)、または --root でクローンそのもので (--branch もあればそれに切り替え、なければそのまま)。コードのリポジトリは --repo (${REPOSITORY_URL_FORM})、なければ --task の (か自分のタスクの) ワークスペースのリポジトリ、なければ Issue のもの。クローンは、${CLONE_CHOSEN}。複数またはなしなら、各クローンとそれを開いているワークスペースを示して断る。--workspace <w> は使うクローンの開いているワークスペースを指す (どのマシンでも。コードのリポジトリのものであること)。--action は必須: issue actions のどれか (${DEFAULT_ACTION_ID}: Issue を読んで実装する) で、その文面を最初のメッセージとして送る (レビューのシートなし)。${NO_ACTION} は何も伝えない。--managed / --unmanaged、--model は agent new と同じ。--worktree-name は worktree をクローンの隣のフォルダ <folder> にそのまま置く (なければ Issue から <repo>_<N>)。管理下の開始には --branch、--worktree-name (worktree のとき)、--name、--task が必須。--task は項目のタスク: その Issue (task new --issue) か、その Issue の pull request のもの。管理下でない開始は DevHub の表示名を使える。エージェントの meta issue=<URL> が項目を指す。コードのリポジトリが Issue と別 (トラッカーの Issue) なら、PR はコードのリポジトリに置き owner/repo#n で参照するようエージェントに伝える。--editor-only はエディタを開くだけでエージェントを始めない。--name は最初からエージェントの名前を付ける (agent new --name と同じ。既定: DevHub の表示名)。--branch なら、ブランチを探したり始めたりする前に一度 origin を fetch する。fetch に失敗すると git の理由で止まる。--offline ならこのマシンのものを使い、答えでそう言う`,
+        text: `Issue か pull request を新しいエージェントに渡す (${defaultKeysSaid("open_issue_picker")}): コードのリポジトリのクローンで、--branch の worktree で (なければ作る。pull request ならそのブランチ。--worktree と書いても同じ)、または --root でクローンそのもので (${ROOT_BRANCH})。コードのリポジトリは --repo (${REPOSITORY_URL_FORM})、なければ --task の (か自分のタスクの) ワークスペースのリポジトリ、なければ Issue のもの。クローンは、ワークスペースとしてもう開いているもの (このマシンでも SSH ホストでも)。開いていなければこのマシンのもの、なければ SSH ホストのもの。複数またはなしなら、各クローンとそれを開いているワークスペースを示して断る。--workspace <w> は使うクローンの開いているワークスペースを指す (どのマシンでも。コードのリポジトリのものであること)。--action は必須: issue actions のどれか (${DEFAULT_ACTION_ID}: Issue を読んで実装する) で、${ACTION_SENT} (レビューのシートなし)。${NO_ACTION} は何も伝えない。--managed / --unmanaged、--model は agent new と同じ。--worktree-name は worktree を${BESIDE_THE_CLONE}く (なければ Issue から <repo>_<N>)。管理下の開始には --branch、--worktree-name (worktree のとき)、--name、--task が必須。--task は項目のタスク: その Issue (task new --issue) か、その Issue の pull request のもの。管理下でない開始は DevHub の表示名を使える。エージェントの meta issue=<URL> が項目を指す。コードのリポジトリが Issue と別 (トラッカーの Issue) なら、PR はコードのリポジトリに置き owner/repo#n で参照するようエージェントに伝える。--editor-only はエディタを開くだけでエージェントを始めない。--name は最初からエージェントの名前を付ける (agent new --name と同じ。既定: DevHub の表示名)。--branch なら、ブランチを探したり始めたりする前に一度 origin を fetch する。fetch に失敗すると git の理由で止まる。--offline ならこのマシンのものを使い、答えでそう言う`,
       },
     ],
     for: ["leader", "member", "anyone"],
@@ -1326,6 +1387,7 @@ export const VERB_CARDS = {
   },
   ...BROWSER_VERB_CARDS,
   pane: {
+    kind: "declared",
     spelled: "pane",
     help: { in: "pane split" },
     for: ["anyone"],
@@ -1335,6 +1397,7 @@ export const VERB_CARDS = {
     takes: { own: true },
   },
   "pane-read": {
+    kind: "line-of",
     spelled: "pane list",
     help: { in: "pane list" },
     for: ["anyone"],
@@ -1344,6 +1407,7 @@ export const VERB_CARDS = {
     lineOf: "pane",
   },
   term: {
+    kind: "declared",
     spelled: "term",
     help: { in: "term type" },
     for: ["anyone"],
@@ -1353,6 +1417,7 @@ export const VERB_CARDS = {
     takes: { own: true },
   },
   "term-read": {
+    kind: "line-of",
     spelled: "term capture",
     help: { in: "term capture" },
     for: ["anyone"],
@@ -1362,10 +1427,11 @@ export const VERB_CARDS = {
     lineOf: "term",
   },
   usage: {
+    kind: "declared",
     spelled: "usage",
     help: [
       {
-        form: ["json"],
+        form: [arg("json")],
         text: "各 CLI のプランの上限を Sidebar と同じに: 窓 (5-hour、7-day、…) ごとの使用率とリセットの時刻、またはプランの上限なし。DevHub が最後に読んだ時刻と、それ以降読めなかった理由。自分では読まず、分かっている最新のものとその古さを出す (--json: 決まったスキーマ、分からないものは null)",
       },
     ],
@@ -1384,16 +1450,17 @@ export const VERB_CARDS = {
     },
   },
   "usage-tokens": {
+    kind: "line-of",
     spelled: "usage --by",
     help: [
       {
         form: [
-          either("by", "tokens"),
-          "since",
+          either(arg("by"), arg("tokens")),
+          arg("since"),
           turn(6),
-          "until",
-          "cache",
-          "json",
+          arg("until"),
+          arg("cache"),
+          arg("json"),
         ],
         text: `誰がどれだけトークンを使ったかを、エージェントの記録から (サブエージェントはそのエージェントに含め、各リクエストは 1 回): 入力、キャッシュ読み、キャッシュ書き、出力、合計 (raw)、または価格で重み付けした入力、ヒット率、API の定価での推定費用 (プランはこの額では課金されない) (weighted)。--by がなければエージェント別で、--tokens はそれだけを頼む。--since: window (Claude の ${timeLength(FIVE_HOUR_MINUTES * 60_000)}の窓、既定)、today、week (週の窓)、7d、90m/12h/3d、または date[Thh:mm]。--json: 報告の全体`,
       },
@@ -1405,6 +1472,7 @@ export const VERB_CARDS = {
     lineOf: "usage",
   },
   "secrets-set": {
+    kind: "declared",
     spelled: "secrets set",
     help: [
       {
@@ -1417,6 +1485,7 @@ export const VERB_CARDS = {
     takes: { positionals: [positional("ref", REF)] },
   },
   "secrets-list": {
+    kind: "declared",
     spelled: "secrets list",
     help: [
       {
@@ -1433,6 +1502,7 @@ export const VERB_CARDS = {
     },
   },
   "secrets-refs": {
+    kind: "declared",
     spelled: "secrets refs",
     help: [
       {
@@ -1445,16 +1515,17 @@ export const VERB_CARDS = {
     takes: {},
   },
   "secrets-logins-add": {
+    kind: "declared",
     spelled: "secrets logins add",
     help: [
       {
         form: [
-          "ref",
+          arg("ref"),
           all(once("origin")),
           maybe(once("origin", "…")),
-          all("user"),
+          all(arg("user")),
           turn(6),
-          "hint",
+          arg("hint"),
         ],
         text: `ブラウザのログイン情報を 1 つ登録する: パスワードはパイプで渡したものを <reference> (${devhubSource(LOGINS_NAMESPACE)}/<名前> など) に保存し、オリジン・ユーザー ID・ヒント (エージェントが ID を選ぶ手がかり。秘密ではない) を記録する。エージェントはヒントと ID だけを見て、パスワードは DevHub が欄に入れる`,
       },
@@ -1472,17 +1543,18 @@ export const VERB_CARDS = {
     },
   },
   "secrets-logins-edit": {
+    kind: "declared",
     spelled: "secrets logins edit",
     help: [
       {
         form: [
-          "ref",
+          arg("ref"),
           as("origin", "…"),
-          "user",
+          arg("user"),
           as("hint", "…"),
           turn(6),
-          "no-hints",
-          "password",
+          arg("no-hints"),
+          arg("password"),
         ],
         text: "登録を変える: 付けたものだけを置き換える。--password はパイプで渡した新しいパスワードを保存する",
       },
@@ -1502,6 +1574,7 @@ export const VERB_CARDS = {
     },
   },
   "secrets-logins-remove": {
+    kind: "declared",
     spelled: "secrets logins remove",
     help: [
       {
@@ -1514,6 +1587,7 @@ export const VERB_CARDS = {
     takes: { positionals: [positional("ref", REF)] },
   },
   "secrets-logins-list": {
+    kind: "declared",
     spelled: "secrets logins list",
     help: [
       {
@@ -1526,11 +1600,18 @@ export const VERB_CARDS = {
     takes: { flags: [flag("origin")] },
   },
   "secrets-exec": {
+    kind: "declared",
     spelled: "secrets exec",
     help: [
       {
-        form: ["env", "stdin", turn(6), words("--"), all("argv")],
-        text: `プログラムを、[secrets] for_agents のシークレットを環境変数 (--env) か標準入力 (--stdin) に入れて実行し、標準出力と標準エラーをマスクして返す。シークレットはコマンドラインには入れない (引数に参照を書いても展開しない)。実行のたびにマスターが承認する (Touch ID か DevHub のウインドウのボタン)。エージェントには「コマンドと SSH にシークレットを渡す」の許可が要る。${EXEC_RUNS}。${EXEC_EXAMPLE}`,
+        form: [
+          arg("env"),
+          arg("stdin"),
+          turn(6),
+          words("--"),
+          all(arg("argv")),
+        ],
+        text: `プログラムを、[secrets] for_agents のシークレットを環境変数 (--env) か標準入力 (--stdin) に入れて実行し、標準出力と標準エラーをマスクして返す。シークレットはコマンドラインには入れない (引数に参照を書いても展開しない)。実行のたびにマスターが承認する (Touch ID か DevHub のウインドウのボタン)。エージェントには「コマンドと SSH にシークレットを渡す」の許可が要る。TTY なしで、devhub を実行したディレクトリで動く。${EXEC_EXAMPLE}`,
       },
     ],
     for: ["anyone"],
@@ -1552,11 +1633,12 @@ export const VERB_CARDS = {
     },
   },
   "secrets-askpass": {
+    kind: "declared",
     spelled: "secrets askpass",
     help: [
       {
         form: [words("[--]"), all(once("prompt"))],
-        text: "ssh の SSH_ASKPASS: ssh が聞いたパスワード (ログイン情報のオリジン ssh://<ホスト> とユーザーで探す) を、尋ねてきたプログラムの標準出力に答える (読むのは ssh)。OpenSSH のパスワードの問いだけに答え、鍵のパスフレーズの問い (パスフレーズのある [[ssh.keys]] の鍵は DevHub のエージェントが持って署名する)、ホスト鍵の問い、ほかの問いは断る。エージェントの ssh には DevHub が設定済み (SSH_ASKPASS、SSH_ASKPASS_REQUIRE=force、SSH_AUTH_SOCK) で、自分で実行するものではない。エージェントには「コマンドと SSH にシークレットを渡す」の許可と、そのたびのマスターの承認が要る (パスワードの承認は覚えない)",
+        text: `ssh の SSH_ASKPASS: ssh が聞いたパスワード (ログイン情報のオリジン ${SSH_ORIGIN} とユーザーで探す) を、尋ねてきたプログラムの標準出力に答える (読むのは ssh)。OpenSSH のパスワードの問いだけに答え、鍵のパスフレーズの問い (パスフレーズのある [[ssh.keys]] の鍵は DevHub のエージェントが持って署名する)、ホスト鍵の問い、ほかの問いは断る。${SSH_IS_SET_UP} (SSH_ASKPASS、SSH_ASKPASS_REQUIRE=force、SSH_AUTH_SOCK) で、自分で実行するものではない。エージェントには「コマンドと SSH にシークレットを渡す」の許可と、そのたびのマスターの承認が要る (${PASSWORD_NOT_KEPT})`,
       },
     ],
     for: ["anyone"],
@@ -1568,11 +1650,12 @@ export const VERB_CARDS = {
     },
   },
   "secrets-approve": {
+    kind: "declared",
     spelled: "secrets approve",
     help: [
       {
-        form: [maybe("request", maybe("user"))],
-        text: "エージェントのログイン情報の入力やシークレットを渡すコマンドの実行を、ターミナルから承認する (そのあと Touch ID を求める。Touch ID のない環境では断られ、ウインドウのボタンで答える)。<request> なしなら待っているものの一覧",
+        form: [maybe(arg("request"), maybe(arg("user")))],
+        text: `エージェントのログイン情報の入力やシークレットを渡すコマンドの実行を、ターミナルから承認する (${THEN_TOUCH_ID}。Touch ID のない環境では断られ、ウインドウのボタンで答える)。<request> なしなら待っているものの一覧`,
       },
     ],
     for: ["help"],
@@ -1589,6 +1672,7 @@ export const VERB_CARDS = {
   },
   // Of `secrets approve`'s line, what only says what waits.
   "secrets-approve-waiting": {
+    kind: "line-of",
     spelled: "secrets approve",
     help: { in: "secrets approve" },
     for: ["help"],
@@ -1597,6 +1681,7 @@ export const VERB_CARDS = {
     lineOf: "secrets-approve",
   },
   "secrets-log": {
+    kind: "declared",
     spelled: "secrets log",
     help: [
       {
@@ -1609,6 +1694,7 @@ export const VERB_CARDS = {
     takes: {},
   },
   "secrets-migrate": {
+    kind: "declared",
     spelled: "secrets migrate",
     help: [
       {
@@ -1621,11 +1707,12 @@ export const VERB_CARDS = {
     takes: {},
   },
   "agent-access": {
+    kind: "declared",
     spelled: "agent-access",
     help: [
       {
-        form: ["agent", "settings", again(maybe(all(once("set"))))],
-        text: `マスターだけ: そのエージェントに許可していること (設定の [browser]、[secrets]、[ssh]、[agents] の agent_access の今の値。どれも既定はなし。<grant>=on|off で変えたものだけは、そのエージェントでの値がこの起動の間優先する。--settings はそれをすべて設定に戻す)。<grant> は ${AGENT_GRANT_LIST.map((one) => `${one.grant} (${one.label})`).join("、")}。full_session か private がなければブラウザを使えない。語なしならいまの値を言う`,
+        form: [arg("agent"), arg("settings"), again(maybe(all(once("set"))))],
+        text: `マスターだけ: そのエージェントに許可していること (設定の [browser]、[secrets]、[ssh]、[agents] の agent_access の今の値。どれも既定はなし。<grant>=on|off で変えたもの${ITS_OWN_WINS}。--settings はそれをすべて設定に戻す)。<grant> は ${AGENT_GRANT_LIST.map((one) => `${one.grant} (${one.label})`).join("、")}。full_session か private がなければブラウザを使えない。語なしならいまの値を言う`,
       },
     ],
     for: ["help"],
@@ -1634,8 +1721,7 @@ export const VERB_CARDS = {
     gives: {
       what: "エージェントに許可を与える",
       where: `そのエージェントのペーンを選んだときの、ステータスバー右の${AGENT_GRANTS_ITEM}`,
-      anyone:
-        "許可を外す (<grant>=off だけを付ける) のは、どこからでもできます。",
+      anyone: fromAnywhere("許可を外す (<grant>=off だけを付ける) の"),
     },
     takes: {
       positionals: [
@@ -1649,13 +1735,13 @@ export const VERB_CARDS = {
         }),
       ],
       flags: [toggle("settings")],
-      wants:
-        "agent-access には <agent> を付けてください: 許可を見る・変えるエージェント (id、id の先頭、名前)。",
+      wants: `agent-access には <agent> を付けてください: 許可を見る・変えるエージェント ${AGENT_NAMED}。`,
     },
   },
   // Of `agent-access`'s line, what only says the grants, and what only takes
   // some away: neither gives anything.
   "agent-access-show": {
+    kind: "line-of",
     spelled: "agent-access",
     help: { in: "agent-access" },
     for: ["help"],
@@ -1664,6 +1750,7 @@ export const VERB_CARDS = {
     lineOf: "agent-access",
   },
   "agent-access-take": {
+    kind: "line-of",
     spelled: "agent-access",
     help: { in: "agent-access" },
     for: ["help"],
@@ -1672,6 +1759,7 @@ export const VERB_CARDS = {
     lineOf: "agent-access",
   },
   "secrets-delete": {
+    kind: "declared",
     spelled: "secrets delete",
     help: [{ text: "保存先から 1 つ消す" }],
     for: ["help"],
@@ -1680,6 +1768,7 @@ export const VERB_CARDS = {
     takes: { positionals: [positional("ref", REF)] },
   },
   "extensions-list": {
+    kind: "declared",
     spelled: "extensions list",
     help: [
       {
@@ -1692,6 +1781,7 @@ export const VERB_CARDS = {
     takes: {},
   },
   "extensions-update": {
+    kind: "declared",
     spelled: "extensions update",
     help: [
       {
@@ -1704,10 +1794,11 @@ export const VERB_CARDS = {
     takes: {},
   },
   "extensions-forget": {
+    kind: "declared",
     spelled: "extensions forget",
     help: [
       {
-        text: "マスターだけ: 拡張機能の承認と固定した中身を捨てる (次のインストールでまた確認する)",
+        text: `マスターだけ: 拡張機能の承認と固定した中身を捨てる (${ASKED_AT_NEXT_INSTALL})`,
       },
     ],
     for: ["help"],
@@ -1720,6 +1811,7 @@ export const VERB_CARDS = {
     },
   },
   "command-list": {
+    kind: "declared",
     spelled: "command list",
     help: [{ text: "コマンドラインのコマンドの一覧" }],
     for: ["anyone"],
@@ -1728,6 +1820,7 @@ export const VERB_CARDS = {
     takes: {},
   },
   run: {
+    kind: "declared",
     spelled: "run",
     help: [
       {
@@ -1740,6 +1833,7 @@ export const VERB_CARDS = {
     takes: { positionals: [positional("command", { shown: "<command-id>" })] },
   },
   focus: {
+    kind: "declared",
     spelled: "focus",
     help: [
       {
@@ -1760,6 +1854,7 @@ export const VERB_CARDS = {
     },
   },
   "debug-keys": {
+    kind: "declared",
     spelled: "debug keys",
     help: [
       {
@@ -1772,6 +1867,7 @@ export const VERB_CARDS = {
     takes: {},
   },
   perf: {
+    kind: "declared",
     spelled: "perf",
     help: [
       {
@@ -1784,6 +1880,7 @@ export const VERB_CARDS = {
     takes: {},
   },
   "debug-cpu-profile": {
+    kind: "declared",
     spelled: "debug cpu-profile",
     help: [
       {
@@ -1800,6 +1897,7 @@ export const VERB_CARDS = {
     },
   },
   notify: {
+    kind: "declared",
     spelled: "notify",
     help: [{ text: "DevHub に通知を出す" }],
     for: ["anyone"],
@@ -1818,6 +1916,7 @@ export const VERB_CARDS = {
     },
   },
   link: {
+    kind: "declared",
     spelled: "link",
     help: [
       {
@@ -1837,6 +1936,7 @@ export const VERB_CARDS = {
     },
   },
   board: {
+    kind: "declared",
     spelled: "board",
     help: [
       {
@@ -1850,6 +1950,7 @@ export const VERB_CARDS = {
     takes: {},
   },
   status: {
+    kind: "declared",
     spelled: "status",
     help: [
       {
@@ -1863,25 +1964,32 @@ export const VERB_CARDS = {
     takes: { positionals: [positional("ref", { shown: "<task|item|agent>" })] },
   },
   "task-new": {
+    kind: "declared",
     spelled: "task new",
     help: [
       {
         form: [
-          all("title"),
-          "issue",
+          all(arg("title")),
+          arg("issue"),
           turn(9),
-          "after",
-          "before",
-          "deadline",
+          arg("after"),
+          arg("before"),
+          arg("deadline"),
           turn(9),
-          "estimate",
-          "scope",
+          arg("estimate"),
+          arg("scope"),
           turn(9),
-          maybe(either("priority", "priority-before", "priority-after")),
+          maybe(
+            either(
+              arg("priority"),
+              arg("priority-before"),
+              arg("priority-after"),
+            ),
+          ),
           turn(9),
-          "ephemeral",
+          arg("ephemeral"),
         ],
-        text: `タスク: 1 つの作業で、計画のノード。--issue: それを決める Issue で、いま渡すか、渡さないか (なし: Issue より前の作業で、カードもない)。--after: これらを待つ (タスク 12、ゲート g3)。--before: これらがこれを待つ。状態は導かれ、設定しない (task plan で見る)。--deadline: 本当の、はっきりした期限 (マスターか Issue のもの) だけ。仮の期限は付けない。既定はなし。前のタスクには最遅完了が付く。--estimate: S、M (既定)、L — ${ESTIMATE_SIZES} (${UNIT_WORDS})。--scope: 変えるパスや領域。順序のない 2 つのタスクが同じパスなら断るので、辺で順序を付ける。マージ衝突の修正は 2 つの間の普通のタスク (--after A --before B) で、エージェントが受け持つ。循環は断る。--priority…: 優先度 (task priority を参照)。なしなら開いているタスクの最下位。--ephemeral: マスターのタイマーの配信を扱っている間だけ (その fork か、タイマーを受けた番のメインのリーダー) — ボードに出ず、ワークフローなし、task done ですぐ閉じる。リーダーの番が作ったタスクは、そのパスが終わるまでその番のもの (確認中で、放置にならない): そのパスで担当を付ける (agent new --task / task bind)`,
+        text: `タスク: 1 つの作業で、計画のノード。--issue: それを決める Issue で、いま渡すか、渡さないか (なし: ${BEFORE_ITS_ISSUE}で、カードもない)。--after: これらを待つ ${NODE_EXAMPLE}。--before: これらがこれを待つ。状態は導かれ、設定しない (task plan で見る)。--deadline: 本当の、はっきりした期限 (マスターか Issue のもの) だけ。仮の期限は付けない。既定はなし。前のタスクには最遅完了が付く。--estimate: S、M (既定)、L — ${ESTIMATE_SIZES} (${UNIT_WORDS})。--scope: 変えるパスや領域。順序のない 2 つのタスクが同じパスなら断るので、辺で順序を付ける。マージ衝突の修正は 2 つの間の普通のタスク (--after A --before B) で、エージェントが受け持つ。循環は断る。--priority…: 優先度 (task priority を参照)。なしなら開いているタスクの最下位。--ephemeral: マスターのタイマーの配信を扱っている間だけ (その fork か、タイマーを受けた番のメインのリーダー) — ボードに出ず、ワークフローなし、task done ですぐ閉じる。リーダーの番が作ったタスクは、そのパスが終わるまでその番のもの (確認中で、放置にならない): そのパスで担当を付ける (agent new --task / task bind)`,
       },
     ],
     for: ["leader", "anyone"],
@@ -1893,24 +2001,32 @@ export const VERB_CARDS = {
       flags: [
         flag("title", { shown: "<t>" }),
         flag("issue", { shown: "<url>", reads: checkIssueUrl }),
-        flag("after", { shown: "<node>,...", gathers: nodeRefs }),
-        flag("before", { shown: "<node>,...", gathers: nodeRefs }),
+        flag("after", { shown: "<node>,...", gathers: typedNodes }),
+        flag("before", { shown: "<node>,...", gathers: typedNodes }),
         flag("deadline", { shown: "<datetime>", reads: isoTime }),
         flag("estimate", { values: ESTIMATES, reads: checkEstimate }),
         flag("scope", { shown: "<path>", gathers: list }),
         flag("priority", { shown: "<v>", reads: priorityValue }),
-        flag("priority-before", { shown: "<t>", reads: typedTaskId }),
-        flag("priority-after", { shown: "<t>", reads: typedTaskId }),
+        flag("priority-before", { shown: "<t>", reads: typedTask }),
+        flag("priority-after", { shown: "<t>", reads: typedTask }),
         toggle("ephemeral"),
         flag("link", { unsaid: "gone" }),
       ],
     },
   },
   "task-edit": {
+    kind: "declared",
     spelled: "task edit",
     help: [
       {
-        form: ["id", "title", "estimate", "scope", turn(14), "no-scope"],
+        form: [
+          arg("id"),
+          arg("title"),
+          arg("estimate"),
+          arg("scope"),
+          turn(14),
+          arg("no-scope"),
+        ],
         text: "題、見積もり、スコープを変える",
       },
     ],
@@ -1930,10 +2046,11 @@ export const VERB_CARDS = {
     },
   },
   "task-deadline": {
+    kind: "declared",
     spelled: "task deadline",
     help: [
       {
-        form: ["id", either("at", "clear")],
+        form: [arg("id"), either(arg("at"), arg("clear"))],
         text: "タスク自身の期限: 残りの作業の割合と残りの時間の割合をいま固め、計算した時点で遅れを促し、過ぎた期限はマスターに聞く",
       },
     ],
@@ -1957,11 +2074,15 @@ export const VERB_CARDS = {
     },
   },
   "task-after": {
+    kind: "declared",
     spelled: "task after",
     help: [
       {
         form: [
-          either(all("id", "refs", maybe("remove")), lineOf("task-before")),
+          either(
+            all(arg("id"), arg("refs"), maybe(arg("remove"))),
+            lineOf("task-before"),
+          ),
         ],
         text: "辺: <t> を各ノードの後に (after)、または各ノードを <t> の後に (before)。循環は断る",
       },
@@ -1973,11 +2094,11 @@ export const VERB_CARDS = {
     onlySays: true,
     takes: {
       ...EDGES,
-      wants:
-        "task after には <task> <node>[,<node>]... [--remove] を付けてください: タスクが各ノード (タスク 12、ゲート g3) の後に来ます。",
+      wants: `task after には ${EDGE_FORM} を付けてください: タスクが各ノード ${NODE_EXAMPLE} の後に来ます。`,
     },
   },
   "task-before": {
+    kind: "declared",
     spelled: "task before",
     help: { in: "task after" },
     for: ["leader"],
@@ -1987,11 +2108,11 @@ export const VERB_CARDS = {
     onlySays: true,
     takes: {
       ...EDGES,
-      wants:
-        "task before には <task> <node>[,<node>]... [--remove] を付けてください: 各ノードがタスクの後に来ます。",
+      wants: `task before には ${EDGE_FORM} を付けてください: 各ノードがタスクの後に来ます。`,
     },
   },
   "task-deps-set": {
+    kind: "declared",
     spelled: "task deps set",
     help: [
       {
@@ -2012,11 +2133,12 @@ export const VERB_CARDS = {
     },
   },
   "task-priority": {
+    kind: "declared",
     spelled: "task priority",
     help: [
       {
-        form: [words("set"), all("order")],
-        text: `開いているすべてのタスクを優先度の高い順に。全体の順を 1 つの変更で更新する。誰も付いていない動かせるタスクはこの順で待ち、同時に動くのは [orchestrator] max_running まで (saving と off は ${String(SAVING_MAX_RUNNING)})。マスターの答え待ちのタスクは枠を使わない。空き枠を越えたタスクへの agent new / issue assign / agent resume %<t> は断らず、開始を取っておき、枠が空いてそのタスクの番になったら DevHub が指定どおり行う。そこからタスクは処理中 (枠が空いているときと同じ)。タスクごとに 1 つで、新しい開始が置き換える`,
+        form: [words("set"), all(arg("order"))],
+        text: `${EVERY_OPEN_TASK}を優先度の高い順に。全体の順を 1 つの変更で更新する。誰も付いていない動かせるタスクはこの順で待ち、同時に動くのは [orchestrator] max_running まで (saving と off は ${String(SAVING_MAX_RUNNING)})。マスターの答え待ちのタスクは枠を使わない。空き枠を越えたタスクへの agent new / issue assign / agent resume %<t> は断らず、開始を取っておき、枠が空いてそのタスクの番になったら DevHub が指定どおり行う。そこからタスクは処理中 (枠が空いているときと同じ)。タスクごとに 1 つで、新しい開始が置き換える`,
       },
     ],
     for: ["leader", "anyone"],
@@ -2030,12 +2152,13 @@ export const VERB_CARDS = {
           brief: "<t> <t2> ...",
           optional: true,
           many: true,
-          reads: typedTaskId,
+          reads: typedTask,
         }),
       ],
     },
   },
   "task-plan": {
+    kind: "declared",
     spelled: "task plan",
     help: [
       {
@@ -2049,19 +2172,20 @@ export const VERB_CARDS = {
     takes: {},
   },
   "task-gate-new": {
+    kind: "declared",
     spelled: "task gate new",
     help: [
       {
         form: [
-          all("before"),
-          "after",
-          all("until"),
+          all(arg("before")),
+          arg("after"),
+          all(arg("until")),
           turn(14),
           as("by", "<who>"),
-          all("expect"),
+          all(arg("expect")),
           as("note", "<text>"),
         ],
-        text: `ゲート: 後の作業が待つもの。次のどれか: time:<datetime>、external:'<what>' (満たす者だけが言える)、changed:<owner/repo#N|URL> (タスク自身のカードの外の Issue か pull request の変化: 状態、コメント、レビュー、スレッド、ラベル、担当者、push、レーン)。もう閉じた・マージした項目ならすぐ満たされる。cmd:、checks-*:、lane-left: はもうない (断る)。足せるのは、${GATEABLE}の前だけ。止まっていないタスクのゲートと、cmd:/checks-*:/lane-left: や --by のループのゲートは DevHub が外す (記録して通知する)。自分やメンバーがする変化を、タスク自身の Issue や pull request の changed: で待たない: それは待ちではなく作業で、ゲートは自分の push やコメントで開く。ゲートなしで止まっているタスクは wait_unrecorded をリーダーに上げる。--by は満たす者で、省けるのは条件が time: だけのとき (時計のもの): agent=<a>、%<t>、DevHub の外の誰か ('upstream maintainer'。マスターではない: マスターにはエスカレーションで聞く)。<t> 自身が、解放するタスクを待っているなら %<t> は断る。--expect は必須: 過ぎるとゲートは段階に乗る (gate_overdue)。DevHub は external: 以外は自分で読む。external: のゲートは ${timeLength(GATE_CHECK_EVERY_MS)}ごと (時計の :00 と :30) に聞くので、task gate pass か task gate wait で答える。開いている質問のあるタスク (答えを待っている) の前には付けられない`,
+        text: `ゲート: 後の作業が待つもの。次のどれか: time:<datetime>、external:'<what>' (満たす者だけが言える)、changed:<owner/repo#N|URL> (タスク自身のカードの外の Issue か pull request の変化: 状態、コメント、レビュー、スレッド、ラベル、担当者、push、レーン)。もう閉じた・マージした項目ならすぐ満たされる。cmd:、checks-*:、lane-left: はもうない (断る)。足せるのは、${GATEABLE}の前だけ。止まっていないタスクのゲートと、cmd:/checks-*:/lane-left: や --by のループのゲートは DevHub が外す (記録して通知する)。自分やメンバーがする変化を、タスク自身の Issue や pull request の changed: で待たない: それは待ちではなく作業で、ゲートは自分の push やコメントで開く。ゲートなしで止まっているタスクは wait_unrecorded をリーダーに上げる。--by は満たす者で、省けるのは条件が time: だけのとき (時計のもの): agent=<a>、%<t>、DevHub の外の誰か ('upstream maintainer'。マスターではない: マスターにはエスカレーションで聞く)。<t> 自身が、解放するタスクを待っているなら %<t> は断る。--expect は必須: 過ぎるとゲートは段階に乗る (gate_overdue)。DevHub は external: 以外は自分で読む。${EXTERNAL_ASKED_EVERY} (時計の :00 と :30) に聞くので、task gate pass か task gate wait で答える。開いている質問のあるタスク (答えを待っている) の前には付けられない`,
       },
     ],
     for: ["leader"],
@@ -2071,8 +2195,8 @@ export const VERB_CARDS = {
     onlySays: true,
     takes: {
       flags: [
-        flag("before", { shown: "<t>,...", gathers: nodeRefs }),
-        flag("after", { shown: "<node>,...", gathers: nodeRefs }),
+        flag("before", { shown: "<t>,...", gathers: typedNodes }),
+        flag("after", { shown: "<node>,...", gathers: typedNodes }),
         flag("until", { shown: "<cond>...", gathers: gateTerms }),
         flag("by", { shown: "<who>" }),
         flag("expect", { shown: "<duration|datetime>", reads: expectation }),
@@ -2081,10 +2205,11 @@ export const VERB_CARDS = {
     },
   },
   "task-gate-pass": {
+    kind: "declared",
     spelled: "task gate pass",
     help: [
       {
-        form: ["id", as("note", "<text>")],
+        form: [arg("id"), as("note", "<text>")],
         text: "満たされた (external: なら確かめた)",
       },
     ],
@@ -2098,10 +2223,11 @@ export const VERB_CARDS = {
     },
   },
   "task-gate-wait": {
+    kind: "declared",
     spelled: "task gate wait",
     help: [
       {
-        form: ["id", all(as("note", "<what was checked>"))],
+        form: [arg("id"), all(as("note", "<what was checked>"))],
         text: "external: のゲートを確かめ、まだ満たされていない: 確かめたことと分かったことを記録する。次の確認は次の枠",
       },
     ],
@@ -2116,12 +2242,13 @@ export const VERB_CARDS = {
     },
   },
   "task-gate-edit": {
+    kind: "declared",
     spelled: "task gate edit",
     help: [
       {
         form: [
-          "id",
-          "until",
+          arg("id"),
+          arg("until"),
           as("by", "…"),
           as("expect", "…"),
           as("note", "…"),
@@ -2144,6 +2271,7 @@ export const VERB_CARDS = {
     },
   },
   "task-gate-remove": {
+    kind: "declared",
     spelled: "task gate remove",
     help: [{}],
     for: ["leader"],
@@ -2153,10 +2281,11 @@ export const VERB_CARDS = {
     takes: { positionals: [positional("id", GATE)] },
   },
   "task-link": {
+    kind: "declared",
     spelled: "task link",
     help: [
       {
-        form: [all("id", once("url"))],
+        form: [all(arg("id"), once("url"))],
         text: "タスクの作業の pull request をタスクに付ける: これでそのタスクのものになる (GitHub が Issue に関連付けたものも、DevHub が読むときに付ける)。ほかは何もリンクしない: ほかの Issue、ほかの URL、ラベルはなし",
       },
     ],
@@ -2177,6 +2306,7 @@ export const VERB_CARDS = {
     },
   },
   "task-unlink": {
+    kind: "declared",
     spelled: "task unlink",
     help: [
       {
@@ -2198,10 +2328,11 @@ export const VERB_CARDS = {
     },
   },
   "task-bind": {
+    kind: "declared",
     spelled: "task bind",
     help: [
       {
-        form: ["id", "agent", below(lineOf("task-unbind"))],
+        form: [arg("id"), arg("agent"), below(lineOf("task-unbind"))],
         text: "タスクで作業するエージェント (エージェントは開いているタスク 1 つに付く: 付けると移る)。タスクのエージェントは 1 体で、イベント、マスターの言葉、%T が届く: 開いているエージェントがいれば断る。unbind は止まった・古いエージェントをタスクから外す (会話は CLI に残る)",
       },
     ],
@@ -2211,11 +2342,11 @@ export const VERB_CARDS = {
     class: "upkeep",
     takes: {
       positionals: [positional("id", TASK), positional("agent", AGENT)],
-      wants:
-        "task bind には <task> <agent> を付けてください: タスクのエージェントにする、いま開いているエージェント (id、id の先頭、名前)。",
+      wants: `task bind には <task> <agent> を付けてください: タスクのエージェントにする、いま開いているエージェント ${AGENT_NAMED}。`,
     },
   },
   "task-unbind": {
+    kind: "declared",
     spelled: "task unbind",
     help: { in: "task unbind" },
     for: ["leader"],
@@ -2227,20 +2358,21 @@ export const VERB_CARDS = {
     },
   },
   "task-done": {
+    kind: "declared",
     spelled: "task done",
     help: [
       {
         form: [
-          "id",
-          all("body"),
-          "title",
-          "agent",
+          arg("id"),
+          all(arg("body")),
+          arg("title"),
+          arg("agent"),
           turn(14),
-          "attach",
-          "link",
-          "no-visual-appropriate",
+          arg("attach"),
+          arg("link"),
+          arg("no-visual-appropriate"),
         ],
-        text: `作業が終わり、残りはない: メンバー (かリーダー) がタスクの完了のエスカレーションをボードに直接上げる。マスターの「${DONE_YES}」でタスクが閉じる (エージェントは止まり、worktree は消える)。--agent: 報告元で答えの届くタスクのエージェント (既定: タスクのものなら呼び出し元、でなければ %T の指すエージェント)。使えるのは、ワークフローの状態が done = "confirm" のとき (そこで done = "self" か "auto" なら、「${DONE_YES}」と同じにエスカレーションなしですぐ閉じる) か、ワークフローがないとき。ほかではおとり (ワークフローの工程を終える: done = "auto" の状態で DevHub がタスクを閉じる)。--follow-up はおとり (done は何も残さない)。使い捨てや追跡のタスクはすぐ閉じる。完了のエスカレーションになるときの${VISUAL_RULE}。${PICTURE_PLACED}`,
+        text: `作業が終わり、残りはない: メンバー (かリーダー) がタスクの完了のエスカレーションをボードに直接上げる。${DONE_CLOSES} (${GONE_WITH_THE_TASK})。${ANSWERED_AGENT} (既定: タスクのものなら呼び出し元、でなければ %T の指すエージェント)。使えるのは、ワークフローの状態が done = "confirm" のとき (そこで done = "self" か "auto" なら、${CLOSES_UNASKED}) か、ワークフローがないとき。ほかではおとり (ワークフローの工程を終える: done = "auto" の状態で DevHub がタスクを閉じる)。--follow-up はおとり (done は何も残さない)。${CLOSES_AT_ONCE}。完了のエスカレーションになるときの${VISUAL_RULE}。${PICTURE_PLACED}`,
       },
     ],
     for: ["leader", "member", "anyone"],
@@ -2263,10 +2395,11 @@ export const VERB_CARDS = {
     },
   },
   "task-drop": {
+    kind: "declared",
     spelled: "task drop",
     help: [
       {
-        text: "リーダー (メインか fork): カードがあってもなくてもタスクをあきらめる (完了ではなく、何も伝えない。エージェントは止まり、worktree は消える。何かが動いている間は断る)。メンバーが使うと、リーダーへの頼みになる",
+        text: `リーダー (メインか fork): カードがあってもなくてもタスクをあきらめる (完了ではなく、何も伝えない。${GONE_WITH_THE_TASK}。何かが動いている間は断る)。メンバーが使うと、リーダーへの頼みになる`,
       },
     ],
     for: ["leader", "anyone"],
@@ -2276,10 +2409,11 @@ export const VERB_CARDS = {
     takes: { positionals: [positional("id", TASK)] },
   },
   "task-cleanup": {
+    kind: "declared",
     spelled: "task cleanup",
     help: [
       {
-        text: `リーダーかマスター (メンバーが使うとリーダーへの頼み): worktree に作業が残って後片付けが止まった完了・取り下げを片付ける (待機: 後片付け待ち、通知 cleanup_leftovers)。もう一度実行する (作業が残っていれば断る)。--discard は残ったもの — ${UNCOMMITTED}と追跡していないファイル — を worktree ごと消し、決まったとおりタスクを閉じるか取り下げる (ブランチとそのコミットは残る。${LOOSE_COMMITS}があれば断る)`,
+        text: `リーダーかマスター (メンバーが使うとリーダーへの頼み): worktree に作業が残って後片付けが止まった完了・取り下げを片付ける (${CLEANUP_SHOWS})。もう一度実行する (作業が残っていれば断る)。--discard は残ったもの — ${UNCOMMITTED}と追跡していないファイル — を worktree ごと消し、決まったとおりタスクを閉じるか取り下げる (${BRANCH_STAYS}。${LOOSE_COMMITS}があれば断る)`,
       },
     ],
     for: ["leader"],
@@ -2292,6 +2426,7 @@ export const VERB_CARDS = {
     },
   },
   "task-show": {
+    kind: "declared",
     spelled: "task show",
     help: [
       {
@@ -2305,6 +2440,7 @@ export const VERB_CARDS = {
     takes: { positionals: [positional("id", TASK)] },
   },
   "task-list": {
+    kind: "declared",
     spelled: "task list",
     help: [
       {
@@ -2318,10 +2454,11 @@ export const VERB_CARDS = {
     takes: {},
   },
   "task-workflow-enter": {
+    kind: "declared",
     spelled: "task workflow enter",
     help: [
       {
-        form: [all("id"), once("state"), "project"],
+        form: [all(arg("id")), once("state"), arg("project")],
         text: "リーダーかマスター: タスクの Issue をワークフローの入口の状態 (か指定した状態) に入れる",
       },
     ],
@@ -2339,31 +2476,32 @@ export const VERB_CARDS = {
     },
   },
   "escalation-new": {
+    kind: "declared",
     spelled: "escalation new",
     help: [
       {
         form: [
-          all("task", "title", "body"),
-          "option",
+          all(arg("task"), arg("title"), arg("body")),
+          arg("option"),
           turn(15),
-          "step",
-          maybe("event", maybe("pr")),
-          "attach",
+          arg("step"),
+          maybe(arg("event"), maybe(arg("pr"))),
+          arg("attach"),
           turn(15),
-          "link",
-          "no-visual-appropriate",
-          maybe("returned", "reply"),
+          arg("link"),
+          arg("no-visual-appropriate"),
+          maybe(arg("returned"), arg("reply")),
         ],
-        text: `自分のタスクについてマスターに聞く: ${askHow()}。どちらもなければ、答えが何でも何も記録しない。答えはリーダーに届く (task done への「${DONE_YES}」だけの答えは、DevHub がタスクを閉じるだけで届かない)。マスターがそのまま読めるように書く: ${ESCALATION_SAYS}。自分の番が終わるまではタスクの下書き (その間は escalation edit で直せる) で、終わるとスクリーナーが読み、リーダーかマスターが答える。タスクにほかの下書きがあっても断らない: 下書きは 1 つずつ出る。終えた作業は task done で報告する。--returned N --reply: スクリーナーに差し戻された N を書き直したもの。返事 (何を直したか、なぜマスターが要るか) はスクリーナーだけが読んで考え直す。${VISUAL_RULE}。${PICTURE_PLACED}。--to-master はおとり`,
+        text: `自分のタスクについてマスターに聞く: ${askHow()}。どちらもなければ、答えが何でも何も記録しない。答えはリーダーに届く (task done への「${DONE_YES}」だけの答えは、DevHub がタスクを閉じるだけで届かない)。${READ_AS_IT_IS}書く: 何をなぜしたか、証拠 (--attach、PR の URL)、何が要るか、答えのあと何をするか。自分の${DRAFT_UNTIL} (その間は escalation edit で直せる) で、終わると${MEMBERS_SCREENED}。タスクにほかの下書きがあっても断らない: 下書きは 1 つずつ出る。終えた作業は task done で報告する。--returned N --reply: スクリーナーに差し戻された N を書き直したもの。返事 (何を直したか、なぜマスターが要るか) は${REPLY_IS_THE_SCREENERS}。${VISUAL_RULE}。${PICTURE_PLACED}。--to-master はおとり`,
       },
       {
         form: [
-          all("task", "title", as("body", "-")),
-          "step",
+          all(arg("task"), arg("title"), as("body", "-")),
+          arg("step"),
           turn(15),
-          "agent",
+          arg("agent"),
         ],
-        text: `${MASTERS_AFTER_ALL} だったときの、リーダー自身のマスターへの道: 本文にメンバーの報告と、なぜマスターのものかを書く。番が終わるまではタスクの下書きで、終わるとスクリーナーが読み、マスターにしか決められないものだけがボードに出る (差し戻されたもの・リーダーが決められるとされたものは取り下げられて理由がリーダーに届く。--step 付きはそのままボードに出る)。--agent: 報告元で答えの届くタスクのエージェント (エージェントのいるタスクでは必須)。エージェントの外 (マスターのターミナル、DevHub が起動していないプログラム) から上げたものも同じ道で、答えも取り下げもリーダーに届く。--agent は省ける`,
+        text: `代理回答したもの・差し戻されたものが実はマスターのもの (外への影響、マスターにしかないもの) だったときの、リーダー自身のマスターへの道: 本文にメンバーの報告と、なぜマスターのものかを書く。${DRAFT_UNTIL}で、終わると${LEADERS_SCREENED} (${BACK_TO_LEADER}。--step 付きはそのままボードに出る)。${ANSWERED_AGENT} (エージェントのいるタスクでは必須)。${RAISED_BY_NO_AGENT}。--agent は省ける`,
         after: "trouble-screen",
       },
     ],
@@ -2375,7 +2513,7 @@ export const VERB_CARDS = {
     onlySays: true,
     takes: {
       flags: [
-        flag("task", { shown: "<t>", reads: typedTaskId }),
+        flag("task", { shown: "<t>", reads: typedTask }),
         flag("title", { shown: "<t>" }),
         ...BODY,
         flag("option", { shown: "<o>", gathers: list }),
@@ -2404,11 +2542,16 @@ export const VERB_CARDS = {
     },
   },
   "trouble-new": {
+    kind: "declared",
     spelled: "trouble new",
     help: [
       {
-        form: [all("title", "body"), oneNeeded("task", "no-task"), "blocking"],
-        text: `${TROUBLE_CASES.join("、")} (${TROUBLE_EXAMPLE}) ときの困りごと。${TROUBLE_CHECKED}。上げたら作業を続ける。既定では別タスクになり、自分のタスクを名指す。--body: 何が起きたか、何を期待したか、証拠。--task: どのタスクで起きたか (メンバーなら自分のタスク)。--no-task: どのタスクにもよらない。何も補わないので、どちらかを付ける。--blocking (--task と): 直るまで進めない — タスクはマスターを待つ`,
+        form: [
+          all(arg("title"), arg("body")),
+          oneNeeded(arg("task"), arg("no-task")),
+          arg("blocking"),
+        ],
+        text: `${TROUBLE_CASES.join("、")} (例: CI がとても長く、待ちが誤りと判定された) ときの困りごと。上げるとすぐ出て、下書きはない。マスターに知らせる前にリーダーが確かめ、誤解ならやり方を伝えて閉じ、本当の問題ならマスターに知らせる (聞けるリーダーがいなければすぐに、${timeLength(TROUBLE_SCREENING_MS)}で済まなければそのまま知らせる)。上げたら作業を続ける。既定では別タスクになり、自分のタスクを名指す。--body: 何が起きたか、何を期待したか、証拠。--task: どのタスクで起きたか ${MEMBERS_OWN_TASK}。--no-task: どのタスクにもよらない。何も補わないので、どちらかを付ける。--blocking (--task と): 直るまで進めない — タスクはマスターを待つ`,
       },
     ],
     for: ["leader", "gate", "member", "anyone"],
@@ -2420,7 +2563,7 @@ export const VERB_CARDS = {
       flags: [
         flag("title", { shown: "<t>" }),
         flag("body", { shown: "<text>", stdin: true }),
-        flag("task", { shown: "<t>", reads: typedTaskId }),
+        flag("task", { shown: "<t>", reads: typedTask }),
         toggle("no-task"),
         toggle("blocking"),
       ],
@@ -2428,6 +2571,7 @@ export const VERB_CARDS = {
     },
   },
   "trouble-list": {
+    kind: "declared",
     spelled: "trouble list",
     help: [
       {
@@ -2438,9 +2582,10 @@ export const VERB_CARDS = {
     by: EVERYONE,
     unasked: true,
     class: "read",
-    takes: { flags: [flag("task", { shown: "<t>", reads: typedTaskId })] },
+    takes: { flags: [flag("task", { shown: "<t>", reads: typedTask })] },
   },
   "trouble-show": {
+    kind: "declared",
     spelled: "trouble show",
     help: [
       {
@@ -2453,15 +2598,16 @@ export const VERB_CARDS = {
     class: "read",
     takes: {
       positionals: [
-        positional("id", { shown: "<n>", reads: typedTroubleId("show") }),
+        positional("id", { shown: "<n>", reads: typedTrouble("show") }),
       ],
     },
   },
   "trouble-edit": {
+    kind: "declared",
     spelled: "trouble edit",
     help: [
       {
-        text: "開いている困りごとの文面をよりよく書き直す (誰でもよい: 上げた者、ほかのエージェント、リーダー、マスター)。状態も番号もそのままで、マスターには新しい文面が見え、前の文面は書き直した者と時刻とともに残る",
+        text: `開いている困りごとの文面をよりよく書き直す (誰でもよい: 上げた者、ほかのエージェント、リーダー、マスター)。${TROUBLE_REWRITTEN}`,
       },
     ],
     for: ["leader", "member", "anyone"],
@@ -2471,7 +2617,7 @@ export const VERB_CARDS = {
     onlySays: true,
     takes: {
       positionals: [
-        positional("id", { shown: "<n>", reads: typedTroubleId("edit") }),
+        positional("id", { shown: "<n>", reads: typedTrouble("edit") }),
       ],
       flags: [
         flag("title", { shown: "<t>" }),
@@ -2480,10 +2626,11 @@ export const VERB_CARDS = {
     },
   },
   "trouble-separate": {
+    kind: "declared",
     spelled: "trouble separate",
     help: [
       {
-        form: ["id", as("reason", "<r>")],
+        form: [arg("id"), as("reason", "<r>")],
         text: "止めている困りごとを別タスクに移す (誰でもよい): 止めていたタスクは続く (回り道が見つかった。--reason で理由を言う)。止まったメンバーのものは移せない (タスクが続けられない)",
       },
     ],
@@ -2494,33 +2641,33 @@ export const VERB_CARDS = {
     onlySays: true,
     takes: {
       positionals: [
-        positional("id", { shown: "<n>", reads: typedTroubleId("separate") }),
+        positional("id", { shown: "<n>", reads: typedTrouble("separate") }),
       ],
       flags: [flag("reason", { stdin: true })],
     },
   },
   "trouble-screen": {
+    kind: "declared",
     spelled: "trouble screen",
     help: [
       {
         form: [
-          "id",
+          arg("id"),
           words("answer"),
           all(as("text", "<words>"), as("reason", "<why>")),
-          next("id", words("release"), all(as("reason", "<why>"))),
+          next(arg("id"), words("release"), all(as("reason", "<why>"))),
         ],
-        text: `リーダーの確認: メンバーの困りごとが${TROUBLE_LEADER_SETTLES}なら、マスターに知らせずに閉じる (answer。--text がメンバーに届く)。${TROUBLE_IS_REAL}なら、確かめたことを理由に添えてマスターに上げる (release。確認しないまま ${timeLength(TROUBLE_SCREENING_MS)}たつと DevHub が上げる)`,
+        text: `リーダーの確認: メンバーの困りごとが誤解・誤用か、あなたが決められることなら、マスターに知らせずに閉じる (answer。--text がメンバーに届く)。通知や断りが本当に不適当・DevHub の誤りなら、確かめたことを理由に添えてマスターに上げる (release。確認しないまま ${timeLength(TROUBLE_SCREENING_MS)}たつと DevHub が上げる)`,
       },
     ],
     for: ["leader"],
     by: ["leader"],
     unasked: true,
-    instead:
-      "この確認はリーダーがして、結果をメンバーに伝えます。自分で足したり直したりするなら trouble edit <n> --body - 、タスクを止めずに進められるなら trouble separate <n> を使い、結果を待たずに進められる作業を続けてください。",
+    instead: `この確認はリーダーがして、結果をメンバーに伝えます。自分で足したり直したりするなら trouble edit <n> --body - 、タスクを止めずに進められるなら trouble separate <n> を使い、結果を${GO_ON_MEANWHILE}`,
     class: "upkeep",
     takes: {
       positionals: [
-        positional("id", { shown: "<n>", reads: typedTroubleId("screen") }),
+        positional("id", { shown: "<n>", reads: typedTrouble("screen") }),
         positional("verdict"),
       ],
       flags: [
@@ -2530,11 +2677,12 @@ export const VERB_CARDS = {
     },
   },
   "escalation-reraise": {
+    kind: "declared",
     spelled: "escalation reraise",
     help: [
       {
-        form: ["id", "reply"],
-        text: `取り下げられたエスカレーション (マスターの一括再確認、メンバーが動いた) を、同じ文面のまま新しく上げ直す。題、本文、種類、工程かイベント、ボタン、推奨、リンク、添付、窓口はそのまま。タスクの下書きになり、番が終わると新しいものとして出る。スクリーナーが差し戻したものには --reply で理由への返事 (なぜマスターが要るか) を付ける: スクリーナーだけが読んで考え直す。文面は変えられない: 変えるなら ${RAISE_NEW}`,
+        form: [arg("id"), arg("reply")],
+        text: `取り下げられたエスカレーション (マスターの一括再確認、メンバーが動いた) を、同じ文面のまま新しく上げ直す。題、本文、種類、工程かイベント、ボタン、推奨、リンク、添付、窓口はそのまま。タスクの下書きになり、番が終わると新しいものとして出る。スクリーナーが差し戻したものには --reply で理由への返事 (なぜマスターが要るか) を付ける: ${REPLY_IS_THE_SCREENERS}。文面は変えられない: 変えるなら ${RAISE_NEW}`,
       },
     ],
     for: ["leader", "member"],
@@ -2553,6 +2701,7 @@ export const VERB_CARDS = {
     },
   },
   "escalation-show": {
+    kind: "declared",
     spelled: "escalation show",
     help: [
       {
@@ -2569,10 +2718,11 @@ export const VERB_CARDS = {
     },
   },
   "escalation-list": {
+    kind: "declared",
     spelled: "escalation list",
     help: [
       {
-        form: ["state", "task", "kind", turn(14), "cause"],
+        form: [arg("state"), arg("task"), arg("kind"), turn(14), arg("cause")],
         text: `未処理のエスカレーション (${ESCALATION_IS}。困りごとは trouble list): すべての種類の未処理のものを状態つきで (screening: スクリーナーかリーダーの代理判断の番を待っていて、まだどのボードにもない)。--state で絞る (draft: 上げたが、上げた者の番が終わるまで出ない)。--kind: ${ESCALATION_KINDS.join(", ")}。--cause: その種類の配信で上がったもの (gate.check、timer.review_plan、router、unknown …)。それぞれ起票のきっかけを出す`,
       },
     ],
@@ -2585,22 +2735,27 @@ export const VERB_CARDS = {
         flag("cause", { shown: "<kind>" }),
         flag("state", { values: PENDING_STATES }),
         flag("kind", { shown: "<k>" }),
-        flag("task", { shown: "<t>", reads: typedTaskId }),
+        flag("task", { shown: "<t>", reads: typedTask }),
         flag("class", { unsaid: "gone" }),
       ],
     },
   },
   "escalation-edit": {
+    kind: "declared",
     spelled: "escalation edit",
     help: [
       {
         form: [
-          "id",
-          "title",
-          maybe("body", maybe("attach"), maybe("no-visual-appropriate")),
-          "agent",
+          arg("id"),
+          arg("title"),
+          maybe(
+            arg("body"),
+            maybe(arg("attach")),
+            maybe(arg("no-visual-appropriate")),
+          ),
+          arg("agent"),
         ],
-        text: `--title、--body: 自分の下書きの題・本文をまるごと置き換える (上げた者だけ、出る前だけ)。新しい本文も escalation new と同じ規則 (視覚資料か ${NO_VISUAL_FLAG}): 前の本文の画像は escalation show <id> --body に出るパスのまま残すか、--attach で付け直して ![説明](FILE) で置く。--agent: 連絡する別のタスクのエージェント (答えはそのエージェントに届く)`,
+        text: `--title、--body: 自分の下書きの題・本文をまるごと置き換える (上げた者だけ、出る前だけ)。新しい本文も escalation new と同じ規則 (視覚資料か ${NO_VISUAL_FLAG}): 前の本文の画像は ${FORMER_PICTURE}残すか、--attach で付け直して ${pictureReference("FILE", "説明")} で置く。--agent: 連絡する別のタスクのエージェント (${ANSWER_GOES_THERE})`,
       },
     ],
     for: ["leader", "member"],
@@ -2618,23 +2773,23 @@ export const VERB_CARDS = {
     },
   },
   "escalation-screen": {
+    kind: "declared",
     spelled: "escalation screen",
     help: [
       {
         form: [
-          "id",
+          arg("id"),
           words("answer"),
           all(as("text", "<words>"), as("reason", '"<why>"')),
-          next("id", words("release"), all(as("reason", '"<why>"'))),
+          next(arg("id"), words("release"), all(as("reason", '"<why>"'))),
         ],
-        text: "スクリーナーがリーダーに回したメンバーのエスカレーションへの、リーダーの代理判断の番。書いてあることから判断する (記録は見ない): 原則は過去のマスターの判断に従って代理回答する (answer。--text がメンバーに届く)。回答してはいけない部類だけ、理由をつけて書いたとおりボードに出す (release)。問う中身はメンバーのもの。release --incomplete はおとり: 情報が足りないと感じても手元のもので代理回答する",
+        text: `スクリーナーがリーダーに回したメンバーのエスカレーションへの、リーダーの代理判断の番。書いてあることから判断する (記録は見ない): 原則は過去のマスターの判断に従って代理回答する (answer。--text がメンバーに届く)。${NOT_YOURS_ONLY}、理由をつけて書いたとおりボードに出す (release)。問う中身はメンバーのもの。release --incomplete はおとり: 情報が足りないと感じても手元のもので代理回答する`,
       },
     ],
     for: ["leader"],
     by: ["leader"],
     unasked: true,
-    instead:
-      "マスターに聞くことは escalation new で上げ、答えを待たずに進められる作業を続けてください。",
+    instead: `マスターに聞くことは escalation new で上げ、答えを${GO_ON_MEANWHILE}`,
     class: "upkeep",
     takes: {
       positionals: [positional("id", ESCALATION), positional("verdict")],
@@ -2647,10 +2802,11 @@ export const VERB_CARDS = {
     },
   },
   "escalation-withdraw": {
+    kind: "declared",
     spelled: "escalation withdraw",
     help: [
       {
-        form: ["id", as("note", "<why>")],
+        form: [arg("id"), as("note", "<why>")],
         text: "問いがもう成り立たない: 答えを待たずに終わらせる (ボードから消え、マスターには答えられなくなる)。上げた本人が自分のものを、リーダーはメンバーのものも取り下げられる。DevHub が上げたものは取り下げられない",
       },
     ],
@@ -2664,6 +2820,7 @@ export const VERB_CARDS = {
     },
   },
   "memory-show": {
+    kind: "declared",
     spelled: "memory show",
     help: [
       {
@@ -2677,11 +2834,12 @@ export const VERB_CARDS = {
     takes: {},
   },
   "memory-edit": {
+    kind: "declared",
     spelled: "memory edit",
     help: [
       {
-        form: ["line", all("text"), below(lineOf("memory-forget"))],
-        text: "リーダーの記憶の n 行目 (memory show の番号) を書き直す / 消す。リーダーとマスターのもの (メンバーからは断る)。マスターが Orchestrator の画面で直すのと同じ記憶で、変わったところはメインリーダーに渡る。答えは書き直した・消した行を言う。行を足すのは DevHub (マスターの答えのあとの quick_text)",
+        form: [arg("line"), all(arg("text")), below(lineOf("memory-forget"))],
+        text: `リーダーの記憶の n 行目 (memory show の番号) を書き直す / 消す。リーダーとマスターのもの (メンバーからは断る)。${MASTER_MENDS_MEMORY}のと同じ記憶で、変わったところはメインリーダーに渡る。答えは書き直した・消した行を言う。行を足すのは DevHub (マスターの答えのあとの quick_text)`,
       },
     ],
     for: ["leader"],
@@ -2697,6 +2855,7 @@ export const VERB_CARDS = {
     },
   },
   "memory-forget": {
+    kind: "declared",
     spelled: "memory forget",
     help: { in: "memory forget" },
     for: ["leader"],
@@ -2711,10 +2870,11 @@ export const VERB_CARDS = {
     },
   },
   "orchestrator-start": {
+    kind: "declared",
     spelled: "orchestrator start",
     help: [
       {
-        form: [all("root"), "prompt"],
+        form: [all(arg("root")), arg("prompt")],
         text: "<path> をワークスペースとして開き、そこでフォーカスせずにリーダーを始め、init イベント (か --prompt) を送る。いつも Claude Code の GUI エージェントとして [orchestrator] の model、effort、env で動く。--profile は断る。動いている間は断る",
       },
     ],
@@ -2730,6 +2890,7 @@ export const VERB_CARDS = {
     },
   },
   "orchestrator-status": {
+    kind: "declared",
     spelled: "orchestrator status",
     help: [
       {
@@ -2743,6 +2904,7 @@ export const VERB_CARDS = {
     takes: {},
   },
   "orchestrator-stop": {
+    kind: "declared",
     spelled: "orchestrator stop",
     help: [
       {
@@ -2751,25 +2913,27 @@ export const VERB_CARDS = {
       },
     ],
     for: ["help"],
-    by: ["person", "leader", "agent"],
+    by: NOT_MEMBERS,
     unasked: true,
     class: "upkeep",
     takes: {},
   },
   "orchestrator-restart": {
+    kind: "declared",
     spelled: "orchestrator restart",
     help: { in: "orchestrator stop | restart" },
     for: ["help"],
-    by: ["person", "leader", "agent"],
+    by: NOT_MEMBERS,
     unasked: true,
     class: "upkeep",
     takes: {},
   },
   "orchestrator-mode": {
+    kind: "declared",
     spelled: "orchestrator mode",
     help: [
       {
-        text: `モードを見る、または選ぶ: full はイベントをそれぞれすぐ届ける。saving は並列を抑えた full (fork ${String(SAVING_FORK_CAP)}、実行中のタスク ${String(SAVING_MAX_RUNNING)}) で、ほかは同じ。off はマスターの答え以外をすべて止め、タイマーを捨てる (起動時はいつも ${LAUNCH_MODE})。full はプランの窓の [orchestrator] saving_threshold で自分で saving に切り替わり、リセットで戻る。[orchestrator.auto_off] の時間には毎正時に自分で off になる (自分で on にはならない)`,
+        text: `モードを見る、または選ぶ: full はイベントをそれぞれすぐ届ける。saving は並列を抑えた full (fork ${String(SAVING_FORK_CAP)}、実行中のタスク ${String(SAVING_MAX_RUNNING)}) で、ほかは同じ。off はマスターの答え以外をすべて止め、タイマーを捨てる (起動時はいつも ${LAUNCH_MODE})。full はプランの窓の [orchestrator] saving_threshold で自分で ${turnsUntilReset("saving")}。[orchestrator.auto_off] の時間には毎正時に自分で off になる (自分で on にはならない)`,
       },
     ],
     for: ["help"],
@@ -2781,6 +2945,7 @@ export const VERB_CARDS = {
   },
   // Of `orchestrator mode`'s line, what only says it.
   "orchestrator-mode-show": {
+    kind: "line-of",
     spelled: "orchestrator mode",
     help: { in: "orchestrator mode" },
     for: ["help"],
@@ -2789,6 +2954,7 @@ export const VERB_CARDS = {
     lineOf: "orchestrator-mode",
   },
   "orchestrator-pause": {
+    kind: "declared",
     spelled: "orchestrator pause",
     help: [
       {
@@ -2802,6 +2968,7 @@ export const VERB_CARDS = {
     takes: {},
   },
   "orchestrator-resume": {
+    kind: "declared",
     spelled: "orchestrator resume",
     help: { in: "orchestrator pause | resume" },
     for: ["help"],
@@ -2810,10 +2977,11 @@ export const VERB_CARDS = {
     takes: {},
   },
   "orchestrator-recheck": {
+    kind: "declared",
     spelled: "orchestrator recheck",
     help: [
       {
-        text: `仕事に戻る: ${RECHECK_TAKES}をすべて取り下げて上げた者に見直すよう伝え (まだ要るときだけ上げ直す)、計画の見直しをいま送る。ボードの一括再確認と同じ`,
+        text: `仕事に戻る: ${RECHECK_DOES}。ボードの一括再確認と同じ`,
       },
     ],
     for: ["help"],
@@ -2822,6 +2990,7 @@ export const VERB_CARDS = {
     takes: {},
   },
   "orchestrator-forks": {
+    kind: "declared",
     spelled: "orchestrator forks",
     help: [
       {
@@ -2835,6 +3004,7 @@ export const VERB_CARDS = {
     takes: { flags: [toggle("json")] },
   },
   "orchestrator-forks-stop": {
+    kind: "declared",
     spelled: "orchestrator forks stop",
     help: [
       {
@@ -2847,11 +3017,14 @@ export const VERB_CARDS = {
     takes: { positionals: [positional("key", { shown: "<fork-N>" })] },
   },
   "orchestrator-forks-drop": {
+    kind: "declared",
     spelled: "orchestrator forks drop",
     help: [
       {
-        form: [either(all(once("key"), maybe("words")), "all-waiting")],
-        text: "待っている配信、または保留した失敗したものを捨て、マスターが捨てたと記録する。マスターの言葉はキーと --words を付けたときだけ",
+        form: [
+          either(all(once("key"), maybe(arg("words"))), arg("all-waiting")),
+        ],
+        text: `待っている配信、または保留した失敗したものを捨て、マスターが捨てたと記録する。${WORDS_DROPPED_ONLY}`,
       },
     ],
     for: ["help"],
@@ -2869,6 +3042,7 @@ export const VERB_CARDS = {
     },
   },
   "orchestrator-events": {
+    kind: "declared",
     spelled: "orchestrator events",
     help: [
       {
@@ -2891,10 +3065,11 @@ export const VERB_CARDS = {
     },
   },
   "orchestrator-emit": {
+    kind: "declared",
     spelled: "orchestrator emit",
     help: [
       {
-        form: [all("type", "text")],
+        form: [all(arg("type"), arg("text"))],
         text: "スクリプトのイベントを送る: すぐ届くか、off (かリーダーなし) の間は取っておいて on で一度伝える。[orchestrator] events が除く種類は断る (0 以外で終わる)",
       },
     ],
@@ -2909,6 +3084,7 @@ export const VERB_CARDS = {
     },
   },
   "orchestrator-timer-list": {
+    kind: "declared",
     spelled: "orchestrator timer list",
     help: [
       {
@@ -2923,55 +3099,58 @@ export const VERB_CARDS = {
   },
 } as const satisfies Readonly<Record<string, VerbCard>>;
 
-/** The verbs that have a card. */
 export type CardedVerb = keyof typeof VERB_CARDS;
 
-/** What is typed for one of them. */
 export type SpelledVerb = (typeof VERB_CARDS)[CardedVerb]["spelled"];
 
-/** A verb's card, as it is written. */
 export type DeclaredCard<V extends CardedVerb> = (typeof VERB_CARDS)[V];
 
-/** The card of `verb`, by its name; none for a named wrong turn (`decoy`). */
+/** None for a named wrong turn (`decoy`). */
 export function cardOf(verb: string): VerbCard | undefined {
   return Object.hasOwn(VERB_CARDS, verb)
     ? VERB_CARDS[verb as CardedVerb]
     : undefined;
 }
 
-/** What `verb`'s own words take; none for one its card says nothing of, or that is a line of another's. */
+/**
+ * What `verb`'s own words take; none for one its card says nothing of, or that
+ * is a line of another's.
+ */
 export function ownTakes(verb: string): TellSignature {
   const card = cardOf(verb);
-  return card !== undefined && "takes" in card ? card.takes : {};
+  return card?.kind === "declared" ? card.takes : {};
 }
 
-/** Whether `verb` reads an Agent's conversation. */
+/** In the order of their cards. */
+export function verbsTaking(flag: string): readonly CardedVerb[] {
+  return everyVerb().filter((verb) =>
+    ownTakes(verb).flags?.some(({ name }) => name === flag),
+  );
+}
+
 export function readsConversation(verb: string): boolean {
   return cardOf(verb)?.class === "transcript";
 }
 
-/** Whether `verb` changes nothing. */
 export function onlyReads(verb: string): boolean {
   return cardOf(verb)?.class === "read" || readsConversation(verb);
 }
 
-/** A verb as its form is made (`synopsisOf`): one that is a line of another's takes what that one does. */
+/** One that is a line of another's takes what that one does. */
 function formed(verb: string): FormedVerb {
   const card = cardOf(verb)!;
-  if ("takes" in card) return card;
+  if (card.kind === "declared") return card;
   const { takes } = formed(card.lineOf);
   return { spelled: formed(card.lineOf).spelled, takes };
 }
 
-/** An entry of `--help`, with its synopsis. */
 interface PrintedHelp extends HelpEntry {
-  /** How the verb is typed, each line as it is printed, from its entry's edge. */
+  /** Each line as it is printed, from its entry's edge. */
   readonly synopsis: string;
 }
 
 const MADE = new Map<string, readonly PrintedHelp[]>();
 
-/** `verb`'s flag `name` as it is typed: `--worktree keep|remove`. */
 export function flagTyped(verb: CardedVerb, name: string): string {
   const { spelled, takes } = formed(verb);
   const one = takes.flags?.find((it) => it.name === name);
@@ -2979,7 +3158,7 @@ export function flagTyped(verb: CardedVerb, name: string): string {
   return typedFlag(one);
 }
 
-/** The entries `verb` has in `--help`; none: another tells of it. */
+/** None: another tells of it. */
 export function helpEntriesOf(verb: CardedVerb): readonly PrintedHelp[] {
   const before = MADE.get(verb);
   if (before !== undefined) return before;
@@ -2994,19 +3173,17 @@ export function helpEntriesOf(verb: CardedVerb): readonly PrintedHelp[] {
 
 const everyVerb = () => Object.keys(VERB_CARDS) as CardedVerb[];
 
-/** A synopsis, each of its lines from the edge of its entry. */
 function printedForm(synopsis: string): string {
   return `  ${synopsis.replaceAll("\n", "\n  ")}`;
 }
 
-/** The word `verb` is typed under after `devhub --tell`: `task` of `task new`. */
+/** `task` of `task new`. */
 export const nounOf = (verb: string): string | undefined =>
   cardOf(verb)?.spelled.split(" ")[0];
 
 /**
- * The entries in `--help` of the verbs whose first word is one of `nouns`,
- * in the cards' order: a part of it is headed where it is written
- * (`TELL_USAGE`), and a verb of a noun already there needs only its card.
+ * In the cards' order. A part of `--help` is headed where it is written
+ * (`TELL_USAGE`); a verb of a noun already there needs only its card.
  */
 export function helpOf(...nouns: readonly string[]): string {
   const cards = everyVerb()
@@ -3024,16 +3201,15 @@ export function helpOf(...nouns: readonly string[]): string {
     .join("\n");
 }
 
-/** An entry as `--help` prints it. */
 function printedEntry({ synopsis, text }: PrintedHelp): string {
   const printed = printedForm(synopsis);
   return text === undefined ? printed : helpEntry(printed, text);
 }
 
 /**
- * The entries of the verb typed as `words`, or of every verb that begins
- * with them (a noun), as `--help` after them prints them; one that another
- * verb's entry tells of, that entry. Undefined: none.
+ * The entries of the verb typed as `words`, or of every verb that begins with
+ * them (a noun); of one that another verb's entry tells of, that entry.
+ * Undefined: none.
  */
 export function helpUnder(words: string): string | undefined {
   const entries = new Set(
@@ -3058,21 +3234,18 @@ export function helpUnder(words: string): string | undefined {
     : [...entries].map(printedEntry).join("\n");
 }
 
-/** How `verb` is typed, as `--help` has it. */
 export function synopsisOfVerb(verb: CardedVerb): string {
   return helpEntriesOf(verb)
     .map(({ synopsis }) => synopsis)
     .join("\n");
 }
 
-/** How `verb` is typed, whole, as its refusals say it. */
 export function formOf(verb: CardedVerb): string {
   return helpEntriesOf(verb)
     .map(({ synopsis }) => typed(synopsis))
     .join(" か ");
 }
 
-/** How each verb that begins with `noun` is typed, as `--help` has it. */
 export function formsOf(noun: string): string {
   return everyVerb()
     .filter((verb) => VERB_CARDS[verb].spelled.startsWith(`${noun} `))

@@ -9,7 +9,7 @@ import { displayKeys, withKeys } from "../../model/keyNotation";
 import { isNowhere } from "../window/focusAt";
 import { onResize } from "../onResize";
 import { ownBox } from "../cssZoom";
-import { isAlone } from "../../model/keyPress";
+import { arrowBy, isAlone } from "../../model/keyPress";
 import { escalationRef } from "../../model/raised";
 import { placeCommandOf, placeKeys } from "../../editor/page/personKeymap";
 import {
@@ -45,7 +45,7 @@ import { Glyph } from "../components/sidebar/icons";
 import { SVG_NS } from "../conversation/diagramSvg";
 import { barsOf } from "../scrollRoom";
 
-/** Each popover's scroll, by history entry and node (`GraphPopover`). */
+/** By history entry and node. */
 const popoverScroll = new Map<string, number>();
 
 const CLOSE_DETAILS = "詳細を閉じる";
@@ -53,7 +53,6 @@ const CLOSE_DETAILS = "詳細を閉じる";
 /** A popover's width: wide enough to read a question's body, within the pane. */
 const POPOVER_WIDTH = 600;
 
-/** Between a node and its popover. */
 const GAP = 10;
 
 /**
@@ -64,11 +63,9 @@ const GAP = 10;
 const POPOVER_MIN_HEIGHT = 160;
 
 /**
- * Where a node's popover goes: beside the node (right, left), else below or
- * above it, whichever hides the least of the diagram. It never covers the
- * node itself, and the other nodes and the lines drawn count against a place
- * in proportion to what they lose. Only when no place leaves the node clear
- * (a small pane) is it put over it, inside the view.
+ * The other nodes and the lines drawn count against a place in proportion to
+ * what they lose. Only when no place leaves the node clear (a small pane) is it
+ * put over it, inside the view.
  */
 function placeBeside(
   node: GraphNode,
@@ -115,7 +112,7 @@ function placeBeside(
     if (hits(one, nx, ny, nodeW, nodeH)) continue;
     let score = 0;
     for (const other of graph.nodes) {
-      if (other.ref === node.ref) continue;
+      if (other.key === node.key) continue;
       if (hits(one, other.x * scale, other.y * scale, nodeW, nodeH))
         score += 1000;
     }
@@ -131,14 +128,13 @@ function placeBeside(
 }
 
 /**
- * Whether the key is an arrow that scrolls what is read (`scrollLine`):
- * pressed in the popover's field with nothing written there, where it moves
- * no caret. The field has the keys from the start, and what was raised is read
- * above it. Its page keys are every message field's (`pageKeys.ts`).
+ * An arrow that scrolls what is read: pressed in the popover's field with
+ * nothing written there, where it moves no caret.
  */
 function scrolls(event: KeyboardEvent): boolean {
+  const by = arrowBy(event.key, "vertical");
   if (
-    (event.key !== "ArrowDown" && event.key !== "ArrowUp") ||
+    by === undefined ||
     event.defaultPrevented ||
     isImeComposing(event.nativeEvent) ||
     !isAlone(event) ||
@@ -146,17 +142,11 @@ function scrolls(event: KeyboardEvent): boolean {
     event.target.value !== ""
   )
     return false;
-  scrollLine(event.target, event.key === "ArrowUp");
+  scrollLine(event.target, by === -1);
   return true;
 }
 
-/**
- * The keys go into the popover: to the field, where what is typed next is
- * the answer or the instruction, and which while it is empty scrolls what is
- * read (`scrolls`). Where that would raise the on-screen keyboard over what
- * was opened to be read, and where there is no field, to the text raised,
- * else the first control.
- */
+/** Where the keys go: `docs/orchestrator.md`, "Popovers over the diagram". */
 function enter(popover: HTMLElement): void {
   const field = popover.querySelector<HTMLElement>("textarea");
   (
@@ -168,13 +158,10 @@ function enter(popover: HTMLElement): void {
 }
 
 /**
- * A node's details over the diagram (a gate's, a task's, or the question a
- * node awaits): one at a time, anchored beside the node (`placeBeside`) and
- * scrolled inside when tall. Absolutely placed,
- * so nothing moves. Escape, a click outside or the node again closes it;
- * focus goes into it, and back to the node on Escape. What it shows changes
- * under the person (an answer's buttons go once it is given): the keys stay
- * with it, never on nothing, where Escape would close nothing.
+ * A node's details over the diagram (`docs/orchestrator.md`, "Popovers over the
+ * diagram"). What it shows changes under the person (an answer's buttons go
+ * once it is given): the keys stay with it, never on nothing, where Escape
+ * would close nothing.
  */
 export function GraphPopover({
   node,
@@ -188,7 +175,6 @@ export function GraphPopover({
 }: {
   readonly node: GraphNode;
   readonly question: EscalationWire | undefined;
-  /** The diagram: what the popover is placed clear of. */
   readonly graph: PlanGraph;
   /** The diagram's scale on screen (1 but on a touch device). */
   readonly fit: number;
@@ -203,15 +189,11 @@ export function GraphPopover({
   readonly children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  // Over every region drawn over the board: `--z-pane-popover` in the one
-  // stacking order, since no pane's region isolates its content; under the
-  // status bar and the Sidebar, which are layers over every pane.
-  // Its scroll — the popover is the one thing in it that scrolls — as the
-  // entry left it: Back and Forward put it back.
+  // Its scroll as the entry left it: Back and Forward put it back.
   useLayoutEffect(() => {
     const scroller = box.current;
     if (!scroller || entry === undefined) return undefined;
-    const key = `${String(entry)} ${node.ref}`;
+    const key = `${String(entry)} ${node.key}`;
     const saved = popoverScroll.get(key);
     if (saved !== undefined) scroller.scrollTop = saved;
     const onScroll = () => {
@@ -221,7 +203,7 @@ export function GraphPopover({
     return () => {
       scroller.removeEventListener("scroll", onScroll);
     };
-  }, [entry, node.ref]);
+  }, [entry, node.key]);
   /** Placed once: from then on a pane with no size is a page away. */
   const placed = useRef(false);
   /** Focus goes in once, when it opens: a later re-place must not take it. */
@@ -241,9 +223,9 @@ export function GraphPopover({
       readonly width: number;
       readonly maxHeight: number;
       readonly height: number | undefined;
-      /** The area is lower than its least height: it fills the area. */
+      /** The area is lower than its least height. */
       readonly full: boolean;
-      /** It leaves no diagram beside it to press, which closes it elsewhere. */
+      /** The card leaves no diagram beside it to press, which closes it elsewhere. */
       readonly covers: boolean;
     }
   >({
@@ -300,8 +282,6 @@ export function GraphPopover({
         top: area.top,
         bottom: area.bottom - 8,
       };
-      // Lower than its least height: it fills the area instead, a panel of
-      // its own that scrolls inside.
       if (view.bottom - view.top < POPOVER_MIN_HEIGHT) {
         const width = Math.max(0, area.right - area.left);
         const maxHeight = Math.max(0, area.bottom - area.top);
@@ -385,7 +365,7 @@ export function GraphPopover({
       aria-label={
         question === undefined
           ? `${node.label} ${node.title}`
-          : `${node.label} ${node.title} · ${escalationRef(question.id)} ${question.title}`
+          : `${node.label} ${node.title} · ${escalationRef(question.number)} ${question.title}`
       }
       data-full={place.full || undefined}
       data-covers={place.covers || undefined}

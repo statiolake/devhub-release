@@ -2,11 +2,12 @@
  * DevHub's directories under a machine's `$HOME`: what there is, and what
  * each is called. Every path here is relative to that home, with `/`.
  *
- * Two, because they end differently. `~/.devhub` holds what a running
- * DevHub is using (scripts, sockets, secrets on their way, an Agent's
- * host): each owner sweeps its own. `~/.devhub-server` holds what was
- * delivered, by version or digest: it is only added to, and may be deleted
- * whole while no DevHub is connected.
+ * Two, because they end differently. `~/.devhub` holds what a running DevHub is
+ * using (scripts, sockets, secrets on their way, an Agent's host): each owner
+ * sweeps its own. `~/.devhub-server` holds what was delivered, by version or
+ * digest: it is added to, but for old builds' `devhub` commands, which go
+ * (`hostLauncher.ts`), and it may be deleted whole while no DevHub is
+ * connected.
  *
  * `.devhub` in a Workspace (`model/devhubFolder.ts`) is spelled the same and
  * is another thing: a folder of the repository's.
@@ -22,7 +23,6 @@ import type { HostTool } from "./toolDelivery.js";
 const LIVE = ".devhub";
 const DELIVERED = ".devhub-server";
 
-/** Both, whole. */
 export const HOME_DIRECTORIES = [LIVE, DELIVERED] as const;
 
 export const LIVE_DIRECTORY = {
@@ -39,14 +39,12 @@ export const LIVE_DIRECTORY = {
 		`${LIVE}/${folder}/${profileTag}`,
 } as const;
 
-/** What is delivered beside the tools, each into versions of its own. */
 type DeliveredPart =
 	| "extension-host"
 	| "extensions"
 	| "language-servers"
 	| "python";
 
-/** Where the versions of `what` go on a machine. */
 export function deliveredDirectory(what: HostTool | DeliveredPart): string {
 	return `${DELIVERED}/${what}`;
 }

@@ -1,24 +1,14 @@
 /**
  * The wording DevHub is about to say, before it says it.
  *
- * This sheet is up *while the agent starts behind it*, and that is the whole
- * reason it is a modal rather than one more question in the Issue wizard's
- * chain. Two waits run at once — a person reading a rendered template, and a
- * CLI drawing its first prompt — and neither is made to queue behind the other.
- * Whichever finishes second is the one the send waits on: confirming does not
- * send anything, it only lets the words go when their turn comes
- * (`main/agent/conversation/heldRecord.ts`).
+ * It is up *while the agent starts behind it*, which is why it is a sheet of
+ * its own rather than one more question of the Issue wizard: a person reading
+ * a rendered message and a CLI drawing its first prompt wait at once, and
+ * neither queues behind the other.
  *
- * Escape cancels the message and nothing else. The agent stays running, because
- * it was started for a reason and reading its first instruction and deciding
- * against that wording is not deciding against the agent. What is cancelled is
- * recorded — the row says so — because a message that disappeared silently is
- * indistinguishable from one still waiting for a prompt that never comes.
- *
- * It is the dialog (`components/shell/Dialog`) with a field of several
- * lines and nothing of its own: Return is a newline in a message that is
- * several lines long, Cmd+Return sends, and a send that fails leaves the
- * dialog up with the message as typed.
+ * Cancelling is recorded: the Agent's row says so, because a message that
+ * disappeared silently is indistinguishable from one still waiting for a
+ * prompt that never comes.
  */
 
 import type { ModalShows } from "../../ipc/modals";
@@ -43,35 +33,23 @@ export function InjectionReview({
 }: InjectionReviewProps) {
   const { state, confirmInjection, cancelInjection } = usePicker();
 
-  /** Undefined: not told yet (`snapshotIn`). */
   const snapshot = snapshotIn(state);
   const agent = agentById(snapshot, agentId);
 
   /**
-   * The agent this message was for is not there to receive it.
-   *
-   * Shown rather than dismissed. A launch that failed, or an agent somebody
-   * stopped while the sheet stood, is exactly the case where closing the sheet
-   * silently would leave a person believing their message went — so the sheet
-   * stays, says what happened, and offers only the way out.
+   * The agent this message was for is not there to receive it. Said rather than
+   * dismissed: a sheet that closed silently would leave a person believing
+   * their message went.
    */
   const gone =
     snapshot !== undefined && (agent === undefined || beingClosed(agent))
-      ? agent === undefined
-        ? "そのエージェントは閉じられたため、このメッセージは送信できません。"
-        : "そのエージェントはもう実行されていないため、このメッセージは送信できません。"
+      ? `そのエージェントは${agent === undefined ? "閉じられた" : "もう実行されていない"}ため、このメッセージは送信できません。`
       : undefined;
 
   /** The variables with no value, which are in the message as written. */
   const unfilled = unfilledIn(text);
 
-  /**
-   * Closing is cancelling, wherever the close came from.
-   *
-   * Escape, the Cancel button and a click on the scrim are one act with one
-   * consequence, so they are one function. A sheet where two of the three ways
-   * out did different things to the queue would teach nothing that stayed true.
-   */
+  /** Closing is cancelling, wherever the close came from. */
   const cancel = useCallback(() => {
     void cancelInjection(agentId, injectionId).finally(onDismiss);
   }, [agentId, cancelInjection, injectionId, onDismiss]);
@@ -91,11 +69,8 @@ export function InjectionReview({
         multiline: true,
         required: true,
       }}
-      // Why it has not gone yet, in the dialog's own voice. The agent is
-      // starting behind it, so "waiting for the agent" is news rather than
-      // an excuse. Once it cannot go, or did not, the dialog says that in
-      // this line's place: one line either way.
-      // Before it, what of the message has no value: the reason to look.
+      // What of the message has no value, which is the reason to look; then
+      // why it has not gone yet.
       note={`${
         unfilled.length === 0
           ? ""
@@ -114,8 +89,6 @@ export function InjectionReview({
         },
       }}
       cancel={{ label: gone === undefined ? "キャンセル" : "閉じる" }}
-      // A send that fails leaves the dialog up with the message as typed
-      // and the refusal said in it (`Dialog`).
       onChoose={async (_id, value) => {
         await confirmInjection(agentId, injectionId, value);
         onDismiss();

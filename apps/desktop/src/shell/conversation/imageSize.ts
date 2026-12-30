@@ -1,17 +1,9 @@
 /**
- * How big a picture is, read off its first bytes rather than off a decode.
- *
- * An `<img>` has no size until its picture is decoded, so one inserted bare
- * grows into place a frame or more later and pushes everything after it.
- * Every picture DevHub draws from its own bytes (a file an answer embeds, an
- * image a tool returned) has its size in its header: PNG's IHDR, GIF's
- * logical screen, JPEG's start-of-frame, WebP's VP8/VP8L/VP8X chunk, BMP's
- * info header, an SVG's `width`/`height` or `viewBox`. Read here, the room is
- * taken from the first frame (`Picture.tsx`, `docs/motion.md`).
+ * How big a picture is, read off its first bytes rather than off a decode, so
+ * that its room is taken from the first frame (`Picture.tsx`).
  *
  * Nothing here decodes a picture or trusts a header further than its own
- * bounds: a header that does not parse is `undefined`, and the picture is
- * then drawn in a box of a fixed shape instead.
+ * bounds: a header that does not parse is `undefined`.
  */
 
 import { type Size, hasNoArea } from "../../model/geometry";
@@ -35,13 +27,11 @@ function sized(width: number, height: number): Size | undefined {
 
 const u16be = (b: Uint8Array, at: number) => (b[at]! << 8) | b[at + 1]!;
 const u16le = (b: Uint8Array, at: number) => b[at]! | (b[at + 1]! << 8);
-const u24le = (b: Uint8Array, at: number) =>
-  b[at]! | (b[at + 1]! << 8) | (b[at + 2]! << 16);
+const u24le = (b: Uint8Array, at: number) => u16le(b, at) | (b[at + 2]! << 16);
 const u32be = (b: Uint8Array, at: number) =>
   ((b[at]! << 24) >>> 0) +
   ((b[at + 1]! << 16) | (b[at + 2]! << 8) | b[at + 3]!);
-const i32le = (b: Uint8Array, at: number) =>
-  b[at]! | (b[at + 1]! << 8) | (b[at + 2]! << 16) | (b[at + 3]! << 24);
+const i32le = (b: Uint8Array, at: number) => u24le(b, at) | (b[at + 3]! << 24);
 
 function pngSize(b: Uint8Array): Size | undefined {
   if (b.length < 24 || !bytesSay(b, "IHDR", 12)) {
@@ -90,7 +80,7 @@ function webpSize(b: Uint8Array): Size | undefined {
     return sized(u16le(b, 26) & 0x3fff, u16le(b, 28) & 0x3fff);
   }
   if (bytesSay(b, "VP8L", 12)) {
-    const bits = b[21]! | (b[22]! << 8) | (b[23]! << 16) | (b[24]! << 24);
+    const bits = i32le(b, 21);
     return sized((bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1);
   }
   if (bytesSay(b, "VP8X", 12)) {
@@ -116,7 +106,6 @@ const SIZE_IN: Readonly<
   "image/svg+xml": (bytes) => svgSize(textHead(bytes)),
 };
 
-/** A picture's size from its bytes, when its header says it. */
 export function pictureSizeOfBytes(bytes: Uint8Array): Size | undefined {
   const kind = pictureKindOf(bytes);
   return kind === undefined ? undefined : SIZE_IN[kind.mediaType]?.(bytes);
@@ -134,9 +123,7 @@ export function svgSize(text: string): Size | undefined {
     new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`, "iu").exec(tag)?.[1];
   const { width, height, box } = svgSays(attribute);
   if (width !== undefined && height !== undefined) return sized(width, height);
-  return box === undefined || width !== undefined || height !== undefined
-    ? undefined
-    : sized(300, (300 * box.height) / box.width);
+  return box && sized(300, (300 * box.height) / box.width);
 }
 
 /**

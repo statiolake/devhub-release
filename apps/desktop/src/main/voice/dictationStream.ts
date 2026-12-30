@@ -1,54 +1,28 @@
 /**
- * One dictation as it is spoken: the recording so far, the utterances found
- * in it, what of it is committed, and the tentative words of the utterance
- * being spoken.
+ * One dictation as it is spoken, streamed around a recogniser that is not a
+ * streaming one (`docs/agent-gui.md`, "Voice input": how it runs).
  *
- * Whisper is not a streaming recogniser — it reads a stretch of audio and
- * writes its words — so streaming is done around it, as cheaply as it can be:
+ * Cutting at pauses rather than every N seconds keeps words whole: a word cut
+ * in two is two wrong words. On a slow Mac that leaves fewer, not queued,
+ * tentative passes; none runs while a finished utterance waits for its own.
  *
- * - The recording is cut into *utterances* as it arrives (`Segmenter`): a
- *   hysteresis energy test per 20 ms frame. An utterance starts after 200 ms loud enough to be
- *   speech and ends after 400 ms quiet enough to be silence; it keeps 300 ms
- *   of audio either side of the speech, so a soft first or last syllable is
- *   not clipped; one shorter than 0.8 s with that padding (a cough, a click)
- *   is dropped; and one that runs 10 s without a pause is cut at its
- *   quietest moment in its second half, so no transcription grows past what
- *   is quick. Cutting at pauses rather than every N seconds keeps words
- *   whole: a word cut in two is two wrong words.
- * - Each finished utterance is transcribed once, on its own, with the
- *   recogniser's full decoder (temperature fallback included), and that text
- *   is *committed*: it never changes, and it is never transcribed again.
- * - While an utterance is still being spoken it is transcribed from its start
- *   now and then, for the tentative text the page shows dimmed — greedily,
- *   with no fallback, and only when the recogniser is idle *and* at least a
- *   second more of it has come in since the last time. On a slow Mac that is
- *   fewer, not queued, tentative passes; and none run while a finished
- *   utterance waits for its own.
- *
- * The test for speech is energy against a threshold that follows the noise
- * floor of the last few seconds (three times its 20th percentile), between a
- * minimum and a fixed maximum: a quiet room lets a quiet
- * voice count, a noisy one does not count its fan, and a loud voice always
- * counts. The browser has already suppressed noise; a model-based VAD would
- * be another model to ship.
- *
- * Committed text is passed back to Whisper as the prompt for what follows, so
- * the next utterance continues in the same language and style.
- *
- * A recogniser that is not `live` (the per-recording CLI, from a recogniser
- * directory built before the server existed) is only run once, at the end,
- * over everything from the first utterance to the last.
+ * The threshold follows the noise so that a quiet room lets a quiet voice count
+ * and a noisy one does not count its fan. The browser has already suppressed
+ * noise; a model-based VAD would be another model to ship.
  */
 
 import { clamp } from "../../model/clamp.js";
 import { bytesOf } from "../../model/bytes.js";
-import { VOICE_SAMPLE_RATE, type VoiceUpdate } from "../../ipc/voice.js";
+import {
+	VOICE_SAMPLE_BYTES,
+	VOICE_SAMPLE_RATE,
+	type VoiceUpdate,
+} from "../../ipc/voice.js";
 import type { VoiceLanguage } from "../../model/voiceInput.js";
 import { joinSpoken } from "../../model/spokenText.js";
 
 export interface TranscribeOptions {
 	readonly language: VoiceLanguage;
-	/** Text the audio continues, for context. */
 	readonly prompt?: string;
 	/**
 	 * A tentative pass over an utterance still being spoken: the cheapest
@@ -57,36 +31,40 @@ export interface TranscribeOptions {
 	readonly partial?: boolean;
 }
 
-/** Something that turns 16 kHz mono 16-bit PCM into words. */
+/** From 16 kHz mono 16-bit PCM. */
 export interface Transcriber {
-	/** Whether it is cheap enough to run over and over while the person speaks. */
+	/**
+	 * Cheap enough to run over and over while the person speaks. One that is not
+	 * (the per-recording CLI) runs once, at the end, over everything from the
+	 * first utterance to the last.
+	 */
 	readonly live: boolean;
 	transcribe(pcm: Uint8Array, options: TranscribeOptions): Promise<string>;
 }
 
 export interface VadTuning {
-	/** This many seconds above the start threshold start an utterance. */
+	/** Seconds above the start threshold. */
 	readonly startSeconds: number;
-	/** This many seconds below the end threshold end one. */
+	/** Seconds below the end threshold. */
 	readonly endSeconds: number;
-	/** Audio kept before the speech starts and after it ends. */
+	/**
+	 * On either side of the speech, so a soft first or last syllable is not
+	 * clipped.
+	 */
 	readonly paddingSeconds: number;
-	/** An utterance shorter than this, padding included, is dropped. */
+	/** Seconds, padding included: a shorter one (a cough, a click) is dropped. */
 	readonly minUtteranceSeconds: number;
-	/** An utterance longer than this is cut at its quietest point. */
+	/** Seconds: a longer one is cut, so no transcription grows past what is quick. */
 	readonly maxUtteranceSeconds: number;
-	/** The start threshold at its highest (RMS of 1.0 full scale): always speech. */
+	/** RMS of 1.0 full scale: above it is always speech. */
 	readonly startLevel: number;
-	/** The end threshold at its highest: below it, always silence. */
+	/** Below it is always silence. */
 	readonly endLevel: number;
-	/** The start threshold at its lowest, however quiet the room. */
 	readonly minLevel: number;
-	/** How many seconds of recent audio the noise floor is taken over. */
 	readonly floorSeconds: number;
 }
 
 export interface StreamTuning extends VadTuning {
-	/** A tentative pass needs at least this much new audio since the last one. */
 	readonly partialEverySeconds: number;
 }
 
@@ -106,7 +84,6 @@ export const DEFAULT_TUNING: StreamTuning = {
 /** 20 ms, in samples. */
 export const FRAME_SAMPLES = Math.round(VOICE_SAMPLE_RATE * 0.02);
 
-/** RMS of each whole 20 ms frame of `samples`, 0 to 1. */
 export function frameLevels(samples: Int16Array): Float32Array {
 	const frames = Math.floor(samples.length / FRAME_SAMPLES);
 	const out = new Float32Array(frames);
@@ -122,9 +99,8 @@ export function frameLevels(samples: Int16Array): Float32Array {
 }
 
 /**
- * The start and end thresholds over a noise floor: three times the floor,
- * held between `minLevel` and `startLevel`, and the end threshold in the
- * same proportion to it as `endLevel` is to `startLevel`.
+ * The end threshold is in the same proportion to the start's as `endLevel` is
+ * to `startLevel`.
  */
 export function thresholds(
 	floor: number,
@@ -146,12 +122,7 @@ function frames(seconds: number): number {
 	return Math.max(1, Math.round((seconds * VOICE_SAMPLE_RATE) / FRAME_SAMPLES));
 }
 
-/**
- * The utterances in a recording, frame by frame as it arrives (see the
- * module comment). `feed` takes the next frame's level and answers the
- * utterance it finished, if it finished one; `open` is where the one being
- * spoken started.
- */
+/** Fed frame by frame. */
 export class Segmenter {
 	private readonly levels: number[] = [];
 	private readonly startFrames: number;
@@ -183,12 +154,11 @@ export class Segmenter {
 		this.floorFrames = frames(tuning.floorSeconds);
 	}
 
-	/** Frames fed so far. */
 	get length(): number {
 		return this.levels.length;
 	}
 
-	/** Where the utterance being spoken starts, padding included, or `undefined` between utterances. */
+	/** Padding included; undefined between utterances. */
 	get open(): number | undefined {
 		return this.speechFrom;
 	}
@@ -254,7 +224,7 @@ export class Segmenter {
 			: undefined;
 	}
 
-	/** Cut at the quietest frame of the second half; the rest is the next utterance, still in speech. */
+	/** The rest is the next utterance, still in speech. */
 	private split(endFrame: number): Utterance {
 		const start = this.speechFrom!;
 		let cut = start + Math.floor((endFrame - start) / 2);
@@ -266,7 +236,7 @@ export class Segmenter {
 	}
 }
 
-/** An utterance in samples. */
+/** In samples. */
 interface Span {
 	readonly start: number;
 	readonly end: number;
@@ -276,9 +246,11 @@ export class DictationStream {
 	private samples = new Int16Array(VOICE_SAMPLE_RATE * 10);
 	private length = 0;
 	private readonly segmenter: Segmenter;
-	/** Finished utterances not transcribed yet, oldest first. */
 	private readonly pending: Span[] = [];
-	/** Every utterance found, for a recogniser that runs only at the end. */
+	/**
+	 * From the first utterance's start, in samples, to the last's end: for a
+	 * recogniser that runs only at the end.
+	 */
 	private first: number | undefined;
 	private last = 0;
 	/** How far the recording had got at the last tentative pass. */
@@ -286,9 +258,7 @@ export class DictationStream {
 	private committed = "";
 	private tentative = "";
 	private busy: Promise<void> | undefined;
-	/** Nothing more is taken in. */
 	private closed = false;
-	/** Thrown away: nothing more is said either. */
 	private cancelled = false;
 	private failure: unknown;
 
@@ -301,15 +271,13 @@ export class DictationStream {
 		this.segmenter = new Segmenter(tuning);
 	}
 
-	/** Seconds recorded so far. */
 	get seconds(): number {
 		return this.length / VOICE_SAMPLE_RATE;
 	}
 
-	/** More of the recording, as 16-bit little-endian bytes. */
 	push(pcm: Uint8Array): void {
 		if (this.closed) return;
-		const count = pcm.byteLength >> 1;
+		const count = Math.floor(pcm.byteLength / VOICE_SAMPLE_BYTES);
 		if (this.length + count > this.samples.length) {
 			const grown = new Int16Array(
 				Math.max(this.samples.length * 2, this.length + count),
@@ -317,9 +285,16 @@ export class DictationStream {
 			grown.set(this.samples.subarray(0, this.length));
 			this.samples = grown;
 		}
-		const view = new DataView(pcm.buffer, pcm.byteOffset, count * 2);
+		const view = new DataView(
+			pcm.buffer,
+			pcm.byteOffset,
+			count * VOICE_SAMPLE_BYTES,
+		);
 		for (let i = 0; i < count; i++)
-			this.samples[this.length + i] = view.getInt16(i * 2, true);
+			this.samples[this.length + i] = view.getInt16(
+				i * VOICE_SAMPLE_BYTES,
+				true,
+			);
 		this.length += count;
 		const done = this.segmenter.length;
 		const levels = frameLevels(
@@ -332,10 +307,6 @@ export class DictationStream {
 		this.pump();
 	}
 
-	/**
-	 * The recording has ended: wait for what is running, transcribe what is
-	 * left, and answer everything committed.
-	 */
 	async finish(): Promise<string> {
 		this.closed = true;
 		while (this.busy !== undefined) await this.busy;
@@ -351,7 +322,6 @@ export class DictationStream {
 		return this.committed;
 	}
 
-	/** Throw it away: nothing more is transcribed or reported. */
 	cancel(): void {
 		this.closed = true;
 		this.cancelled = true;
@@ -390,7 +360,6 @@ export class DictationStream {
 			});
 	}
 
-	/** Start the next transcription, if one is due and none is running. */
 	private pump(): void {
 		if (this.busy !== undefined || this.closed || !this.transcriber.live)
 			return;

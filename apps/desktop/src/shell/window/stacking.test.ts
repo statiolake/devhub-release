@@ -3,22 +3,18 @@ import { describe, expect, it } from "vitest";
 import { readSheet, bodyFor, rulesOf } from "../../../test/sheet";
 
 /*
- * One document draws every region, and a region drawn later (the
- * Conversations region over a GUI orchestrator's pane, the Workspace's
- * terminal over the board's Terminal tab) paints over an earlier one. A
- * popup still shows whole over those regions because it sits in the one
- * stacking order (`tokens.css`) and no region isolates its content: what
- * main once did by lifting the popup's view over the others.
+ * A region drawn later paints over an earlier one. A popup still shows whole
+ * over it, because it sits in the one stacking order (`tokens.css`) and no
+ * region isolates its content.
  */
 
 const rule = (file: string, selector: string) =>
   bodyFor(readSheet(file), selector);
+const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
+const tier = (name: string) =>
+  Number(new RegExp(`--z-${name}: (-?\\d+);`, "u").exec(tokens)?.[1]);
 
-/*
- * The popups drawn in a frame: clipped by their region to it, over what
- * the region draws. A float of the window's is in the float layer, and its
- * tier only there (`floats.test.ts`).
- */
+/* The popups drawn in a frame; a float of the window's is `floats.test.ts`'s. */
 const POPUPS: readonly (readonly [string, string, string])[] = [
   [
     "src/shell/agents/orchestrator.css",
@@ -65,9 +61,6 @@ describe("what is over a browser's page", () => {
     const says = rule("src/shell/styles/shell.css", ".surface");
     expect(says).toContain("pointer-events: auto;");
     expect(says).not.toContain("z-index");
-    const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
-    const tier = (name: string) =>
-      Number(new RegExp(`--z-${name}: (-?\\d+);`, "u").exec(tokens)?.[1]);
     // The ground under a page's still (z auto).
     expect(tier("behind")).toBeLessThan(0);
   });
@@ -121,14 +114,8 @@ describe("what is over a browser's page", () => {
     expect(cover).toContain("pointer-events: none;");
   });
 
-  /*
-   * `-webkit-app-region` is inherited, and since Electron 44 a descendant's
-   * unclipped box counts where its region clips it (electron/electron#55476):
-   * a region that says it has every scrolled row it holds say it over the
-   * title bar. So the one declaration a region makes is its cover's, and
-   * the only others that say it at all are the shell region's band: the bar
-   * and its controls (`titleBar.css`), and the strip (`layout.css`).
-   */
+  // The only others that say it at all are the shell region's band: the bar
+  // and its controls (`titleBar.css`), and the strip (`layout.css`).
   it("declares app-region on no region itself, only on its cover", () => {
     const declaring = (file: string): string[] => {
       return rulesOf(readFileSync(file, "utf8"))
@@ -181,17 +168,7 @@ describe("a pane's furniture over its page", () => {
   });
 });
 
-/*
- * The layers (`tokens.css`): the panes, then the status bar, then the
- * Sidebar, each popup in the layer of what opened it. A pane's popup is
- * never over the status bar or its card, and nothing but the window's
- * sheet, toasts and tooltip is over the Sidebar.
- */
 describe("the layers: panes, then the status bar, then the Sidebar", () => {
-  const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
-  const tier = (name: string) =>
-    Number(new RegExp(`--z-${name}: (-?\\d+);`, "u").exec(tokens)?.[1]);
-
   it("stacks them in that order, popups with their owner", () => {
     const order = [
       "chrome",

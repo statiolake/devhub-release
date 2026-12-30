@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The wizard as the person meets it: one picker at a time, Escape going back a
- * question rather than closing everything, and a slow step saying what it is
- * doing instead of leaving an empty sheet up.
- */
-
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -94,9 +88,6 @@ describe("the wizard on screen", () => {
   });
 
   it("numbers the question by where it is, so Escape counts back down", async () => {
-    // Not by how many pickers have been drawn. Going back to the first
-    // question and being told it is "ステップ 3" describes the drawing rather than
-    // the flow, and tells the person there is more behind them than there is.
     const second: WizardStep = async (input) => {
       await input.ask(prompt("ブランチ", "main"));
       return undefined;
@@ -110,7 +101,6 @@ describe("the wizard on screen", () => {
     expect(
       await screen.findByRole("dialog", { name: "エージェント" }),
     ).toBeVisible();
-    // The first question has no ordinal: only a step behind another says one.
     expect(screen.queryByText(/^ステップ/u)).toBeNull();
 
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
@@ -123,7 +113,6 @@ describe("the wizard on screen", () => {
     expect(
       await screen.findByRole("dialog", { name: "エージェント" }),
     ).toBeVisible();
-    // The first question has no ordinal: only a step behind another says one.
     expect(screen.queryByText(/^ステップ/u)).toBeNull();
   });
 
@@ -148,13 +137,7 @@ describe("the wizard on screen", () => {
   });
 
   it("answers Escape while a slow step is still running", async () => {
-    // The state this covers is the one a person reported: a lookup that never
-    // came back, a spinner, and no key that did anything. A modal that cannot
-    // be left is worse than a modal that fails, because failing at least says
-    // something.
-    const never = new Promise<void>(() => {
-      /* never settles, which is the whole point */
-    });
+    const never = new Promise<void>(() => {});
     const first: WizardStep = async (input) => {
       await input.ask(prompt("リポジトリ", "devhub"));
       await input.working("owner/devhub を探しています…", () => never);
@@ -169,21 +152,15 @@ describe("the wizard on screen", () => {
     });
     fireEvent.keyDown(working, { key: "Escape" });
 
-    // One step back, to the question that led here — the same thing Escape
-    // means on every other screen the wizard draws.
     expect(
       await screen.findByRole("dialog", { name: "リポジトリ" }),
     ).toBeVisible();
   });
 
   it("does not take the focus back from a field opened over its working panel", async () => {
-    // The prompt-review sheet opens over the Issue wizard while the agent
-    // starts; the wizard re-renders on every projection change, and its
-    // working panel used to re-focus itself each time, leaving the sheet's
-    // textarea unfocused.
-    const never = new Promise<void>(() => {
-      /* never settles */
-    });
+    // The prompt-review sheet, over the Issue wizard while the agent starts;
+    // the wizard is drawn again on every projection change.
+    const never = new Promise<void>(() => {});
     const first: WizardStep = async (input) => {
       await input.working("Starting the agent…", () => never);
       return undefined;

@@ -1,7 +1,3 @@
-/**
- * The second look an Agent is asked for at the gate it made.
- */
-
 import { describe, expect, it } from "vitest";
 import { parsePaneOrigin } from "../../../model/paneOrigin.js";
 import { TellService } from "./service.js";
@@ -11,11 +7,14 @@ import { FakePorts, viaSocket, ORCHESTRATOR } from "./service.testKit.js";
 describe("a second look at an agent's gate, after it is made", () => {
 	const LOOK = "ゲートを作りました。見直してください:";
 
-	const agentA = parsePaneOrigin("local\tscratch-id\tbbbb2222-0000");
+	const agentA = parsePaneOrigin(
+		"local\tf0000000-0000-4000-8000-00000000005c\tbbbb2222-0000-4000-8000-000000000000",
+	);
 
 	function made() {
 		const ports = new FakePorts();
-		ports.conversations.get("aaaa1111-0000")!.pending = [];
+		ports.conversations.get("aaaa1111-0000-4000-8000-000000000000")!.pending =
+			[];
 		ports.service.leaderTurns.assign(ORCHESTRATOR);
 		const service = new TellService(ports, { now: () => 0 }, new TellMemory());
 		const task = ports.service.tasks.newTask({ title: "待つ" });
@@ -24,7 +23,7 @@ describe("a second look at an agent's gate, after it is made", () => {
 			"gate",
 			"new",
 			"--before",
-			String(task.id),
+			String(task.number),
 			...until.flatMap((one) => ["--until", one]),
 			"--by",
 			"upstream maintainer",

@@ -1,9 +1,3 @@
-/**
- * Where a server's program is found (`docs/language-servers.md`): by name on
- * the host's `PATH`, in its absolute folders alone, and the `PATH` the server
- * itself is given, which holds no other.
- */
-
 import { isRunnable } from "../../main/runtime/runnable.js";
 import { delimiter, join } from "node:path";
 import {
@@ -42,12 +36,8 @@ export function resolveProgram(
 export const FALLBACK_PATH = "/usr/bin:/bin";
 
 /**
- * `env` with its `PATH` holding only absolute folders: a server's own
- * `#!/usr/bin/env node`, or a program it runs by name, would otherwise find
- * one in `.` or `node_modules/.bin` of the folder it runs in. One with
- * none left, or none at all, is `FALLBACK_PATH`, not an empty one (which
- * some shells and `execvp` read as the current folder). Applied to the
- * environment as spawned, after the wire's and a `resolveLaunch`'s.
+ * `env` with `PATH`'s absolute folders alone. Never an empty `PATH`, which some
+ * shells and `execvp` read as the current folder.
  */
 export function absolutePath(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const kept = absoluteFolders(env).join(delimiter);

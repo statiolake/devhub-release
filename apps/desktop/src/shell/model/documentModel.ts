@@ -43,6 +43,7 @@ import { type ShellBridge } from "../../ipc/contract";
 import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
 import type { KeyboardPlacedWire } from "../../ipc/window";
 import type { Size } from "../../model/geometry";
+import { windowSize } from "../windowSize";
 import { GRAPH_VIEW } from "../../model/orchestratorView";
 import type { TreeDividing } from "../../model/windowLayout";
 import { raise } from "../failure";
@@ -57,9 +58,8 @@ import { shareStructure } from "./sharedStructure";
  */
 export interface Here {
   readonly context?: ContextWire;
-  /** The tree that goes with it (`previewed`). */
+  /** The tree that goes with `context` (`previewed`). */
   readonly editorKey?: string;
-  /** What the Orchestrator's pane shows. */
   readonly view?: OrchestratorViewStateWire;
 }
 
@@ -71,7 +71,7 @@ export interface Here {
  */
 export interface LayoutPreview {
   readonly here?: Here;
-  /** What the Orchestrator's pane was just told to show, until main says it (`#foreseeView`). */
+  /** Until main says it (`#foreseeView`). */
   readonly orchestratorView?: OrchestratorViewStateWire;
   readonly sidebarWidth?: number;
   readonly sidebarOverlay?: boolean;
@@ -80,18 +80,14 @@ export interface LayoutPreview {
 }
 
 /**
- * The parts main tells the document as they stand, each by the bridge's way
- * to hear it, which says what it is. A new one is a line here, and its value
- * until main has said it in `UNTIL_SAID` where that is not "nothing".
+ * The parts main tells the document as they stand, each by the bridge's way to
+ * hear it, which says what it is.
  */
 const PUSHED = {
-  /** Main's projection. */
   snapshot: "onSnapshot",
   promptCaches: "onPromptCaches",
   appearance: "onAppearance",
-  /** What the window holds. */
   arrangement: "onWindowArrangement",
-  /** The questions on the modal layer. */
   modals: "onModals",
   repositoryStatus: "onRepositoryStatus",
   usageLimits: "onUsageLimits",
@@ -99,15 +95,12 @@ const PUSHED = {
   githubStatus: "onGitHubStatus",
   agentProfiles: "onAgentProfiles",
   agentActions: "onAgentActions",
-  /** The window's name, as main gave it to the OS. */
   windowTitle: "onWindowTitle",
-  /** Whether the chord prefix is armed. */
   chordKeys: "onChordKeys",
 } as const satisfies Readonly<Record<string, keyof ShellBridge>>;
 
 type PushedPart = keyof typeof PUSHED;
 
-/** What main says of a part. */
 type Said<P extends PushedPart> = Parameters<
   Parameters<ShellBridge[(typeof PUSHED)[P]]>[0]
 >[0];
@@ -142,27 +135,20 @@ export interface Model extends PushedParts {
    * frame is never acted on (`window/keyboard.ts`).
    */
   readonly placement: KeyboardPlacedWire | undefined;
-  /** The document's size. */
   readonly size: Size;
-  /** What the document says over main's now. */
   readonly preview: LayoutPreview;
 }
 
 export type DocumentPart = keyof Model;
 
-/** What a dispatch came back asking to have confirmed. */
 export type PendingConfirmation = ModalShows<"close-confirmation">;
-
-function windowSize(): Size {
-  return { width: window.innerWidth, height: window.innerHeight };
-}
 
 interface Listener {
   readonly parts: ReadonlySet<DocumentPart>;
   readonly heard: () => void;
 }
 
-/** A part of the preview; `null` for a part ends it. */
+/** `null` for a part ends it. */
 export type LayoutPreviewChange = {
   readonly [K in keyof LayoutPreview]?: LayoutPreview[K] | null;
 };
@@ -173,7 +159,7 @@ export class DocumentModel {
   readonly #connected = new Set<DocumentPart>();
   readonly #pending = new Map<DocumentPart, unknown>();
   readonly #listeners = new Listeners<Listener>();
-  /** What was said apart from the Model, to apply with it (`atFrame`). */
+  /** Applied with the next frame's arrivals (`atFrame`). */
   readonly #alongside: (() => void)[] = [];
   #frame: number | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -194,20 +180,15 @@ export class DocumentModel {
     };
   }
 
-  /** The Model as it stands. */
   readonly get = (): Model => this.#model;
 
-  /**
-   * Hear every change of `parts`, connecting each the first time it is
-   * read. Returns the unsubscribing.
-   */
+  /** Connects each part the first time it is read. */
   subscribe(parts: readonly DocumentPart[], heard: () => void): () => void {
     for (const part of parts) this.#connect(part);
     const listener: Listener = { parts: new Set(parts), heard };
     return this.#listeners.add(listener);
   }
 
-  /** Hand a failure to main. What arrived is never raised again. */
   readonly raise = (error: unknown): void => {
     raise(this.#bridge, error);
   };
@@ -251,7 +232,7 @@ export class DocumentModel {
    */
   foresee(intent: PageIntent, asked: Promise<unknown>): void {
     this.#foreseeView(intent, asked);
-    if (intent.type !== "select_context" || intent.context.kind !== "workspace")
+    if (intent.kind !== "select_context" || intent.context.kind !== "workspace")
       return;
     const { arrangement } = this.#model;
     if (arrangement?.state.surface.kind !== "editor") return;
@@ -278,13 +259,13 @@ export class DocumentModel {
     if (preview.here?.view !== undefined) return;
     const now = preview.orchestratorView ?? snapshot?.orchestratorView;
     let view: OrchestratorPlaceWire;
-    if (intent.type === "show_orchestrator_view") {
+    if (intent.kind === "show_orchestrator_view") {
       view =
         intent.view.kind === "task"
           ? { kind: "task", id: intent.view.id }
           : intent.view;
       if (view.kind === "graph") this.#under = view;
-    } else if (intent.type === "leave_orchestrator_view") {
+    } else if (intent.kind === "leave_orchestrator_view") {
       view = now?.view.kind === "task" ? this.#under : GRAPH_VIEW;
       this.#under = view;
     } else return;
@@ -300,12 +281,10 @@ export class DocumentModel {
       .catch(this.raise);
   };
 
-  /** A snapshot a call answered with, under the pushes' ordering rule. */
   readonly applySnapshot = (snapshot: AppSnapshotWire): void => {
     this.#offer("snapshot", snapshot);
   };
 
-  /** What the document says now changes; `null` for a part ends it. */
   preview(change: LayoutPreviewChange): void {
     const next: Record<string, unknown> = { ...this.#model.preview };
     for (const [key, value] of Object.entries(change))
@@ -333,8 +312,8 @@ export class DocumentModel {
   }
 
   /**
-   * Parts given outright, now, and never asked of main: a test's state of
-   * the document (`model.fixture.ts`).
+   * Parts given outright and never asked of main: a test's
+   * (`model.fixture.ts`).
    */
   seed(parts: Partial<Model>): void {
     for (const part of Object.keys(parts) as DocumentPart[])
@@ -342,7 +321,6 @@ export class DocumentModel {
     this.#applyNow(parts);
   }
 
-  /** As it arrives: only the newest waits. */
   #offer<P extends DocumentPart>(part: P, value: Model[P]): void {
     if (!this.#newest(part, value)) return;
     this.#pending.set(part, value);
@@ -389,7 +367,6 @@ export class DocumentModel {
     this.#schedule();
   }
 
-  /** Apply `changes` sharing structure, and tell the readers of what moved. */
   #applyNow(changes: Partial<Model>): void {
     const before = this.#model;
     const moved = new Set<DocumentPart>();
@@ -412,7 +389,6 @@ export class DocumentModel {
     });
   }
 
-  /** Subscribe to `part`, the first time it is needed. */
   #connect(part: DocumentPart): void {
     if (this.#connected.has(part)) return;
     this.#connected.add(part);
@@ -463,7 +439,6 @@ export const documentModel = onePerDocument(
   (bridge) => new DocumentModel(bridge),
 );
 
-/** Some parts of the Model, as they stand. */
 export function partsOf<P extends DocumentPart>(
   model: Model,
   parts: readonly P[],
@@ -513,7 +488,6 @@ export function contextOf(
   return here?.context ?? selection.context;
 }
 
-/** `contextOf` of the snapshot a view is given. */
 export function useContextOf(
   snapshot: Pick<AppSnapshotWire, "selection">,
 ): ContextWire {

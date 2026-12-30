@@ -1,12 +1,12 @@
 /**
  * A sentence that names a setting names one the tables declare
- * (`configTables/`): the person who is told which key to write is never sent
- * to one DevHub refuses. Read are the sentences in Japanese that name a table
- * as the file writes it, `[orchestrator]` or `[[ssh.keys]]`, on one line of
- * the source; of each, the table, the key right after it (`[secrets]
- * for_agents`, `[agents] の agent_access`) and any it is told to write
- * (`passphrase = …`). The tables' own words are theirs: they name the keys
- * they refuse, and hold whole pieces of the file.
+ * (`configTables/`): the person who is told which key to write is never sent to
+ * one DevHub refuses. Read are the sentences in Japanese that name a table as
+ * the file writes it, `[orchestrator]` or `[[ssh.keys]]`, on one line of the
+ * source; of each, the table, the key right after it (`[secrets] for_agents`,
+ * `[agents] の agent_access`) and any it is told to write (`passphrase = …`).
+ * The tables' own words are not read: they name the keys they refuse, and hold
+ * whole pieces of the file.
  */
 
 import { hasJapanese } from "./japaneseText.js";
@@ -23,21 +23,20 @@ const namesTable = (open: string, name: string, rest: string): boolean =>
   Object.hasOwn(SETTINGS_FILE.keys, name.split(".")[0]!) ||
   /^ の [a-z]|^ [a-z]+_[a-z]/u.test(rest);
 
-/** What `sentence` names that is not declared, with `[table]` before it. */
 function undeclaredIn(sentence: string): string[] {
   const found: string[] = [];
   const [before, open, name, after] = sentence.split(TABLE);
   if (before === undefined || open === undefined) return [];
   const header = `${open}${name!}${open === "[[" ? "]]" : "]"}`;
   const table = declaredAt(SETTINGS_FILE, name!.split("."));
-  const kind = table === undefined ? "" : "entry" in table ? "[[" : "[";
+  const kind = table === undefined ? "" : table.kind === "list" ? "[[" : "[";
   const rest = sentence.slice(before.length + header.length);
   if (table === undefined && !namesTable(open, name!, rest)) {
     // An event's name (`[task.cleanup]`) or a list in the code.
-  } else if (table === undefined || "schema" in table || kind !== open)
+  } else if (table === undefined || table.kind === "setting" || kind !== open)
     found.push(header);
   else {
-    const of = "entry" in table ? table.entry : table;
+    const of = table.kind === "list" ? table.entry : table;
     const own = rest.split(TABLE)[0]!;
     const keys = [
       ...(/^ (?:の )?([a-z][a-z_]*)/u.exec(own)?.slice(1) ?? []),
@@ -51,7 +50,7 @@ function undeclaredIn(sentence: string): string[] {
   return [...found, ...(after === undefined ? [] : undeclaredIn(rest))];
 }
 
-/** Of one source: comments are not sentences for the person. */
+/** Comments are not sentences for the person. */
 const undeclared = ({ path, text }: Source): string[] =>
   text.split("\n").flatMap((line, at) =>
     hasJapanese(line) && !/^\s*(?:\/?\*|\/\/)/u.test(line)

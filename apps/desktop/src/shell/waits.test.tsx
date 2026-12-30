@@ -1,12 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * The one wait (`docs/design-language.md`, "The wait"), on every surface
- * that waits for what it shows: with a backend that never answers, the
- * screen says what it waits for, and never looks like a result (nothing
- * there, a count of 0, the row before).
- *
- * The Editor's own surfaces are held to the same in `editor/page/waits.test.tsx`.
+ * The one wait (`docs/design-language.md`, "The wait") with a backend that
+ * never answers. The Editor's own surfaces are in `editor/page/waits.test.tsx`.
  */
 
 import { standing } from "../ipc/standing";
@@ -26,12 +22,11 @@ import type { AppSnapshotWire } from "../ipc/appShell";
 import type { ShellBridge } from "../ipc/contract";
 import type { TaskManagerApi } from "../ipc/taskManager";
 import type { TokenManagerApi } from "../ipc/tokenManager";
-import type { AppError } from "../model/appError";
 import type { SecretsSettingsApi } from "../ipc/secrets";
 import type { TrustSettingsApi } from "../ipc/trust";
 import type { VoiceSetupApi } from "../ipc/voice";
 import type { WebSignInApi } from "../ipc/web";
-import type { SettingsApi } from "../ipc/settings";
+import type { SettingsApi, SettingsRead } from "../ipc/settings";
 import { PhoneGroup } from "../settings/PhoneGroup";
 import { SettingsApp } from "../settings/SettingsApp";
 import { testConfig } from "../settings/settings.testKit";
@@ -81,7 +76,6 @@ function silent<T extends object>(given: Partial<T> = {}): T {
   });
 }
 
-/** What the waits on screen say. */
 const said = () =>
   [...document.querySelectorAll(".mac-wait")].map((one) => {
     expect(one).toHaveAttribute("role", "status");
@@ -200,19 +194,22 @@ describe("a surface whose backend never answers", () => {
 });
 
 describe("what could not be read", () => {
-  /** The first reading fails, the next never answers. */
   function failsOnce<T>(): () => Promise<T> {
     let asked = 0;
     return () =>
       asked++ === 0 ? Promise.reject(new Refusal("応答なし")) : never<T>();
   }
-  /** A state main could not read, as it says so. */
-  function unread<E extends object>(
-    listener: (read: { readonly unread: AppError } & E) => void,
-    beside = {} as E,
+  function unread(
+    listener: (
+      read: Extract<SettingsRead, { readonly kind: "refused" }>,
+    ) => void,
   ) {
     queueMicrotask(() => {
-      listener({ ...beside, unread: errorWire(new Refusal("応答なし")) });
+      listener({
+        kind: "refused",
+        refusal: errorWire(new Refusal("応答なし")),
+        revision: 1,
+      });
     });
     return () => undefined;
   }
@@ -227,7 +224,7 @@ describe("what could not be read", () => {
       () => (
         <SettingsApp
           client={silent<SettingsApi>({
-            onSnapshot: (listener) => unread(listener, { revision: 1 }),
+            onSnapshot: unread,
           })}
         />
       ),
@@ -371,7 +368,7 @@ describe("a conversation", () => {
   const quiet = () => act(async () => void (await Promise.resolve()));
 
   it("whose past is still being read says so in its middle, then at the end of what is there", async () => {
-    const reading: ConversationEvent = { type: "restoring", restoring: true };
+    const reading: ConversationEvent = { kind: "restoring", restoring: true };
     const view = draw(foldedTranscript([reading]));
     await quiet();
     expect(said()).toEqual([READING]);

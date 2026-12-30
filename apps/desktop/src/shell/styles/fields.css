@@ -1,14 +1,7 @@
-/* What is typed into or set: a field, a popup, a checkbox, a switch, a badge,
-   a keycap. */
-
 /*
- * A field: a well with a quiet edge (`--field` with a `--line` hairline).
- * The edge is what says "type here" when it is empty and what tells it
- * from a button, which never has one. Hover is the stronger well and
- * edge; with the caret, the edge is the focus mark; in error the error's
- * edge; disabled the weakest well. A select is a field with a chevron, which
- * is a picture in its ground: a state sets the ground's colour alone, since
- * the shorthand would tile the chevron over the words.
+ * A select is a field with a chevron, which is a picture in its ground: a state
+ * sets the ground's colour alone, since the shorthand would tile the chevron
+ * over the words.
  */
 .mac-field,
 .mac-popup {
@@ -43,8 +36,10 @@
   color: var(--tertiary);
 }
 
-/* A field with the caret: the one focus mark, on its own edge. A text
-   field has it whenever it has the caret, by pointer too. */
+/*
+ * `:focus` for a text field: it has the mark whenever it has the caret, by
+ * pointer too.
+ */
 .mac-field:focus,
 .mac-popup:focus-visible {
   border-color: var(--focus-ring);
@@ -52,10 +47,12 @@
   outline-offset: var(--focus-mark-offset);
 }
 
-/* A box that is the field, a bare input inside it (`.mac-field-box`: the
-   composer, a browser's address, a question's Other row, a picker's band):
-   the ground, the edge and the caret's mark are the box's, and the input in
-   it is its text alone, so no second edge hugs the text inside the first. */
+/*
+ * A box that is the field, with a bare input inside it (the composer, a
+ * browser's address, a question's Other row, a picker's band): the ground, the
+ * edge and the caret's mark are the box's, so no second edge hugs the text
+ * inside the first.
+ */
 .mac-field-box:focus-within {
   outline: var(--focus-mark);
   outline-offset: var(--focus-mark-offset);
@@ -74,28 +71,22 @@
   color: var(--tertiary);
 }
 
-/* A field's panel form (`data-size="panel"`): the composer and any field
-   of several lines. */
+/* The composer, and any field of several lines. */
 .mac-field[data-size="panel"] {
   padding: var(--space-3);
   border-radius: var(--radius-large);
 }
 
-/* A field for a message is as tall as what is in it, up to the window's share,
-   then it scrolls. The browser does the measuring (`field-sizing`): a script
-   would measure a pooled pane, mounted hidden, before it has a width. */
+/*
+ * The browser does the measuring (`field-sizing`): a script would measure a
+ * pooled pane, mounted hidden, before it has a width.
+ */
 .mac-field-grows {
   max-height: calc(var(--window-share) * var(--window-height));
   field-sizing: content;
   resize: none;
 }
 
-/*
- * A popup button's trailing chevrons.
- *
- * They are the whole difference between "this opens a menu" and "type here":
- * without them the control is a text field that ignores typing.
- */
 .mac-popup {
   appearance: none;
   padding-right: var(--space-6);
@@ -118,12 +109,11 @@
   }
 }
 
-/* A number: room for five figures and the stepper. */
+/* Room for five figures and the stepper. */
 .mac-field[type="number"] {
   width: calc(var(--space-8) * 2 + var(--space-2));
 }
 
-/* What a field says under itself; in error, in the error's colour. */
 .mac-field-note {
   margin: var(--space-1) 0 0;
   color: var(--secondary);
@@ -135,11 +125,6 @@
   color: var(--severity-error);
 }
 
-/*
- * A checkbox: one of several that may each be on. The field's well and
- * edge at 16; on, the accent's fill and its ink's check. (A setting that
- * takes effect at once is a switch.)
- */
 .mac-checkbox {
   position: relative;
   width: var(--icon-size);
@@ -165,7 +150,7 @@
   background: var(--accent);
 }
 
-/* The check: two edges of a turned box, in the accent's ink. */
+/* The check: two edges of a turned box. */
 .mac-checkbox:checked::after {
   position: absolute;
   top: 1px;
@@ -188,16 +173,11 @@
   background: var(--wash-strong);
 }
 
-/* On the accent's fill the focus edge is cut from the fill by the ground,
-   as on a primary button. */
+/* The focus edge is cut from the fill by the ground, as on a primary button. */
 .mac-checkbox:checked:focus-visible {
   box-shadow: inset 0 0 0 2px var(--ground);
 }
 
-/*
- * A switch. macOS uses these for a setting that takes effect immediately,
- * which is what every setting in a preferences window does.
- */
 .mac-switch {
   position: relative;
   flex: none;
@@ -230,8 +210,6 @@
   transform: translateX(var(--space-3));
 }
 
-/* A badge: a number or a word beside a label. A pill 16 tall on the strong
-   wash; one that asks is on the accent. */
 .mac-badge {
   display: inline-flex;
   min-width: var(--space-4);
@@ -254,8 +232,6 @@
   color: var(--accent-ink);
 }
 
-/* A keycap (`<kbd class="mac-keycap">`): the keys that do something, 20
-   tall on the wash. */
 .mac-keycap {
   display: inline-flex;
   min-width: var(--control-height-small);
@@ -278,9 +254,7 @@
   white-space: nowrap;
 }
 
-/* What is typed masked beside a question's answers (`MaskedInput.tsx`): the
-   one field under a small caption, the whole width, and the checkbox that
-   keeps it. */
+/* `MaskedInput.tsx`. */
 .masked-input {
   display: grid;
   margin-top: var(--space-2);

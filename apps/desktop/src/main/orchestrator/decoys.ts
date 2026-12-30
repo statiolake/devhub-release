@@ -9,19 +9,15 @@ import type { DecoyName } from "../../model/ruleCards.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 
 export interface DecoysPorts extends Pick<OrchestratorLoop, "publish"> {
-	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "log">;
 }
 
-/** The named wrong turns chosen, counted (`model/decoys.ts`). */
 export class Decoys {
 	constructor(private readonly ports: DecoysPorts) {}
 
 	/**
-	 * A named wrong turn chosen (`model/decoys.ts`): logged as `decoy
-	 * <name>` and counted by the role that chose it — repeated choices are a
-	 * sign the instructions need work. Nothing is carried out: its answer is
-	 * what the caller refuses with.
+	 * Logged as `decoy <name>` and counted by the role that chose it. Nothing is
+	 * carried out: its answer is what the caller refuses with.
 	 */
 	chosen(
 		name: DecoyName,
@@ -36,7 +32,6 @@ export class Decoys {
 		return decoyAnswer(name, values);
 	}
 
-	/** How often each decoy was chosen, by role (`chosen`). */
 	get counts(): DecoyCounts {
 		return this.#decoys;
 	}

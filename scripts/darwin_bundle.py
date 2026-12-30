@@ -4,29 +4,12 @@ macOS takes an application's name from the *running bundle's* `Info.plist`, not
 from anything the process says about itself. `app.setName()` renames what
 Electron and JavaScript produce; it cannot reach the menu bar's application
 menu, the Dock tile, Mission Control or the window switcher. Those read
-`CFBundleName`, and the bundle npm's `electron` package unpacks is
-`Electron.app`. So an unbranded run calls itself "Electron" everywhere macOS
-does the naming.
-
-The answer is to run inside a bundle of DevHub's own. This module holds that
-rename so the two users of it cannot drift — `apps/desktop/scripts/dev.sh`
-runs it to brand the bundle a source run boots, and
-`scripts/package-nightly.py` imports it to brand the one it ships. Both take
-every name from `apps/desktop/product.json`, which is the single place DevHub
-says what it is called.
-
-As a command it clones the Electron bundle, brands the clone and ad-hoc signs
-it:
+`CFBundleName`, so DevHub runs in a bundle of its own:
+`scripts/package-nightly.py` brands the one it ships with these functions, and
+`apps/desktop/scripts/dev.sh` runs this as a command to make the one a source
+run boots:
 
     scripts/darwin_bundle.py <destination-directory>
-
-The clone is a copy-on-write clone on APFS, so it costs no disk beyond the
-files the rename actually rewrites. macOS on Apple Silicon refuses to launch a
-bundle whose signature no longer matches its contents, so the signature is
-replaced after the rename rather than left stale.
-
-The clone gets one thing the packaged bundle does not: a launcher, so that
-macOS can open it. See `install_dev_launcher`.
 """
 
 from __future__ import annotations
@@ -40,34 +23,25 @@ import sys
 from pathlib import Path
 
 from made_folder import emptied
-from product_metadata import DESKTOP_DIR, PRODUCT, PRODUCT_FILE, REPO_ROOT, devhub_version, npm_electron
+from product_metadata import DARWIN_MINIMUM_VERSION, DESKTOP_DIR, PRODUCT, PRODUCT_FILE, REPO_ROOT, devhub_version, npm_electron
 
 APP_NAME = PRODUCT["nameShort"]
 BUNDLE_IDENTIFIER = PRODUCT["darwinBundleIdentifier"]
 
-# Rendered from assets/icon-master.svg by scripts/package-icon.sh and committed;
-# that script says why it is committed rather than built here.
 ICON_FILE = REPO_ROOT / "distribution" / f"{APP_NAME}.icns"
 
-# The names npm's Electron bundle arrives with. Ours renames it.
 BASE_PRODUCT_NAME = "Electron"
 
 
 def base_app() -> Path:
-	"""npm's `Electron.app`, the version apps/desktop/package.json pins.
-
-	The program there is `.../Electron.app/Contents/MacOS/Electron`.
-	"""
 	return npm_electron(DESKTOP_DIR).parents[2]
 
 
-# What "About DevHub" says about who made it. The macOS About panel reads this
-# key straight from the running bundle, and Electron's own bundle arrives with
-# GitHub's. The holder and year are LICENSE's own copyright line, read from
-# it so the two never disagree. The licences of what DevHub redistributes
-# ride along in `Contents/Resources/licenses`, written by package-nightly.py.
+# "About DevHub" says who made it from the bundle's `NSHumanReadableCopyright`,
+# and Electron's own bundle arrives with GitHub's. The licences of what DevHub
+# redistributes are in `Contents/Resources/licenses`, written by
+# package-nightly.py.
 def copyright_line(license_text: str) -> str:
-	"""LICENSE's `Copyright (c) <year> <holder>` line, as the About panel says it."""
 	for line in license_text.splitlines():
 		if line.startswith("Copyright "):
 			return f"{line.strip()}. MIT licensed."
@@ -77,21 +51,16 @@ def copyright_line(license_text: str) -> str:
 COPYRIGHT = copyright_line((REPO_ROOT / "LICENSE").read_text())
 
 
-# What macOS shows in the microphone prompt, the first time the GUI Agent
-# composer's dictation asks (`docs/agent-gui.md`, "Voice input"). Without the
-# key macOS does not ask at all: it ends the process that touched the
-# microphone.
+# Without a text for its microphone prompt macOS does not ask at all: it ends
+# the process that touched the microphone.
 MICROPHONE_USAGE = (
 	"DevHub listens only while you dictate into an Agent's message box, and "
 	"transcribes what you say on this Mac. Nothing you say is sent anywhere."
 )
 
 
-# The file types DevHub offers to open from Finder (`shell/openFromFinder.ts`,
-# which opens them as `devhub <path>` does: in the Workspace that contains
-# them, in its Editor). Text and source formats, by extension. `Alternate`:
-# DevHub appears in "Open With" and never becomes the default by being
-# installed. Every type wears DevHub's icon.
+# What Finder's "Open With" offers DevHub for; `shell/openFromFinder.ts` opens
+# them.
 DOCUMENT_EXTENSIONS: dict[str, tuple[str, ...]] = {
 	"Plain text": ("txt", "text", "log", "csv", "tsv"),
 	"Markdown": ("md", "markdown", "mdx"),
@@ -107,7 +76,8 @@ DOCUMENT_EXTENSIONS: dict[str, tuple[str, ...]] = {
 
 
 def document_types() -> list[dict]:
-	"""`CFBundleDocumentTypes` for `DOCUMENT_EXTENSIONS`; no extension twice."""
+	"""Ranked `Alternate`: installing DevHub never makes it what a double click
+	opens."""
 	seen: dict[str, str] = {}
 	types: list[dict] = []
 	for name, extensions in DOCUMENT_EXTENSIONS.items():
@@ -127,16 +97,14 @@ def document_types() -> list[dict]:
 	return types
 
 
-# The URL scheme a `devhub:` link is written in (apps/desktop/src/model/devhubLink.ts):
-# `devhub:agent/<id>` pasted into Slack, Notes or a browser opens DevHub there
-# (apps/desktop/src/main/shell/openFromUrl.ts). Only the packaged app declares it
-# (`package-nightly.py`): a source run is another DevHub with other Agents, and
-# Launch Services must not hand it a link meant for the one the person uses.
+# Where a `devhub:` link leads: `docs/orchestrator.md`, "And opens one from outside
+# DevHub". Only the packaged app declares it: a source run is another DevHub with other
+# Agents, and Launch Services must not hand it a link meant for the one the person
+# uses.
 URL_SCHEME = "devhub"
 
 
 def url_types() -> list[dict]:
-	"""`CFBundleURLTypes`: the `devhub` scheme, DevHub's."""
 	return [
 		{
 			"CFBundleURLName": f"{BUNDLE_IDENTIFIER}.link",
@@ -158,35 +126,31 @@ def patch_plist(path: Path, values: dict[str, object]) -> None:
 		plistlib.dump(plist, handle, fmt=plistlib.FMT_XML)
 
 
-def rebrand(app: Path, main_plist_extra: dict[str, object] | None = None) -> None:
-	"""Make the Electron bundle DevHub's.
+def hold_minimum_version(plist: dict) -> None:
+	"""Refused unless DevHub's programs are built for the macOS it starts at."""
+	electrons = plist.get("LSMinimumSystemVersion")
+	if electrons != DARWIN_MINIMUM_VERSION:
+		raise SystemExit(
+			f"this Electron starts on macOS {electrons} or later, and DevHub's own programs are built for "
+			f"{DARWIN_MINIMUM_VERSION} (`darwinMinimumVersion`). Set it in {PRODUCT_FILE.relative_to(REPO_ROOT)} to "
+			f"{electrons} and build again."
+		)
 
-	Electron locates its helper processes at
+
+def rebrand(app: Path, main_plist_extra: dict[str, object] | None = None) -> None:
+	"""Electron locates its helper processes at
 	`Contents/Frameworks/<CFBundleName> Helper*.app`, so the helper bundles are
 	renamed in the same pass as the plist. Renaming one without the other
 	produces an app that dies at startup with "Unable to find helper app".
 
-	The icon is part of the rename for the same reason the name is. A bundle that
-	says DevHub in the menu bar and shows Electron's default icon in the Dock is
-	branded in one place and not the other, and that is exactly the drift this
-	function exists to prevent — it is how a source run came to sit in the Dock
-	as a bare Electron tile while the packaged app had DevHub's icon. Both
-	callers want the same icon, so neither is asked for it.
-
-	The copyright is part of the rename for the same reason: "About DevHub" is
-	branding, and a source run and a nightly must not answer it differently.
-
-	So is the version. `CFBundleShortVersionString` is the number the macOS
-	About panel puts under the name, and left alone it is Electron's — a source
-	run called itself "Version 42.7.0" while the nightly beside it said "0.1.0",
-	and neither agreed with the workbench's own About dialog. Both callers want
-	the same answer, so neither is asked for it.
-
-	`main_plist_extra` is for what only one caller knows — *which* build this
-	is, as opposed to which version — so that everything both callers share
-	stays stated once, here.
+	The icon, the copyright, the version and the file types are set here and not
+	asked of the caller: a source run and a nightly must not answer them
+	differently. `main_plist_extra` is for what only one caller knows: *which*
+	build this is, as opposed to which version.
 	"""
 	contents = app / "Contents"
+	main_plist = contents / "Info.plist"
+	hold_minimum_version(read_plist(main_plist))
 
 	if not ICON_FILE.exists():
 		raise FileNotFoundError(f"missing {ICON_FILE}; produce it with: scripts/package-icon.sh")
@@ -212,10 +176,6 @@ def rebrand(app: Path, main_plist_extra: dict[str, object] | None = None) -> Non
 			},
 		)
 
-	# The file types are DevHub's answer to "Open With", and they are the same
-	# answer for the source run's bundle and the nightly's — so they are here,
-	# with the name and the icon, rather than in either caller.
-	main_plist = contents / "Info.plist"
 	patch_plist(
 		main_plist,
 		{
@@ -237,24 +197,21 @@ def sign(app: Path) -> None:
 	"""Replace the signature the rename invalidated, under a stable identity.
 
 	Apple Silicon will not launch a bundle whose contents no longer match its
-	signature, and every rename above changed contents. Ad-hoc is the weakest
-	signature macOS accepts, and the strongest one available without a
-	certificate.
+	signature. Ad-hoc is the strongest signature available without a certificate.
 
-	An ad-hoc signature's *designated requirement* is the code directory hash,
-	so it changes with every build. A macOS keychain ACL records the requirement
-	of whoever stored an item, which makes each rebuild of DevHub a stranger to
-	the item the previous one wrote: reading it needs the user's consent, and
-	Electron asks through a synchronous Security.framework call on the main
-	thread. Until that dialog is answered the main thread never returns, so
-	Electron never pumps libuv again — every timer, every socket and the control
-	socket with them go silent, and the app stands there answering nothing.
+	An ad-hoc signature's *designated requirement* is the code directory hash, so
+	it changes with every build. A macOS keychain ACL records the requirement of
+	whoever stored an item, which makes each rebuild of DevHub a stranger to the
+	item the previous one wrote: reading it needs the user's consent, and Electron
+	asks through a synchronous Security.framework call on the main thread. Until
+	that dialog is answered every timer, every socket and the control socket with
+	them are silent.
 
 	Naming the requirement after the bundle identifier pins the identity to
-	something every build shares, so one grant covers all of them. `--deep`
-	cannot carry it: the nested helpers have identifiers of their own, and a
-	requirement naming this one would contradict them. So the tree is signed
-	first and the outer bundle re-signed with the requirement afterwards.
+	something every build shares, so one grant covers all of them. `--deep` cannot
+	carry it: the nested helpers have identifiers of their own, and a requirement
+	naming this one would contradict them. So the tree is signed first and the
+	outer bundle re-signed with the requirement afterwards.
 	"""
 	subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app)], check=True)
 	subprocess.run(
@@ -273,17 +230,13 @@ def sign(app: Path) -> None:
 
 
 # --- the source run's bundle -----------------------------------------------
-#
-# Everything below is only for the bundle a source run boots. The packaged app
-# assembles its own bundle and imports the functions above.
 
 
-# The clone's `CFBundleExecutable`, sitting beside the real Electron rather than
-# replacing it: `dev.sh` still runs `Contents/MacOS/DevHub` directly, and would
-# call itself forever if that name were the one taken over.
+# Beside the real Electron rather than replacing it: `dev.sh` still runs
+# `Contents/MacOS/DevHub` directly, and would call itself forever if that name
+# were the one taken over.
 DEV_LAUNCHER_NAME = f"{APP_NAME} Launcher"
 
-# `{root}` and `{dev_sh}` are this checkout, written in when the clone is made.
 DEV_LAUNCHER_SOURCE = """#!/bin/sh
 # Generated by scripts/darwin_bundle.py. Editing it is pointless: the clone is
 # rebuilt from scratch whenever anything it was made from changes.
@@ -324,26 +277,10 @@ exec {dev_sh} "$@"
 
 
 def install_dev_launcher(app: Path) -> None:
-	"""Make the clone something macOS can open, not just something dev.sh can run.
-
-	The clone has always been a bundle only in the sense the menu bar cares
-	about: it carried DevHub's names, and a source run reached the Electron
-	inside it by path. Nothing could *open* it. Launch Services runs a bundle's
-	executable with no arguments, which for a bare Electron means exiting at
-	once, so `open -b net.statiolake.devhub` on a development machine started nothing
-	and reported success — and since the dev clone is the bundle Launch Services
-	resolves that identifier to here, a bare `devhub` inherited the same silence
-	and spent its thirty-second timeout on it.
-
-	So `CFBundleExecutable` points at a launcher that hands over to the
-	checkout's `dev.sh`. The launcher is added rather than substituted: the real
-	Electron keeps its name, because `dev.sh` runs it by that name and a
-	launcher standing in that spot would exec itself until the stack ran out.
-
-	The checkout's path is written into the launcher. That is not a guess about
-	the machine but a fact about this bundle: the clone is a build product of a
-	checkout, it lives inside one, and it is rebuilt whenever that changes —
-	which is why `REPO_ROOT` is one of the things the stamp is taken over.
+	"""Launch Services runs a bundle's executable with no arguments, which for a bare
+	Electron means exiting at once. The dev clone is the bundle it resolves
+	`net.statiolake.devhub` to on a development machine, so a bare `devhub` opens
+	the clone too.
 	"""
 	launcher = app / "Contents" / "MacOS" / DEV_LAUNCHER_NAME
 	launcher.write_text(
@@ -357,29 +294,14 @@ def install_dev_launcher(app: Path) -> None:
 
 
 def _stamp_state(base: Path) -> str:
-	"""What the branded clone was made from: the Electron, DevHub's version, the names, the icon, the checkout, and this file.
+	"""What the clone was made from. The checkout's path is written into the launcher, so a clone
+	carried to a new path would point at a checkout that is no longer there. This file holds how a
+	bundle is renamed, launched and signed: without it a fix to `sign()` keeps the clone from before
+	the fix, and its signature.
 
-	All of them belong in the stamp. The Electron moves with its pinned version,
-	DevHub's version is now written into the plist and so a bumped version with
-	a kept clone is a bundle claiming the version before it, the names change
-	whenever `apps/desktop/product.json` does, the icon changes
-	whenever `scripts/package-icon.sh` is re-run, the checkout's path is written
-	into the launcher and so a clone carried to a new path is a clone pointing
-	at a checkout that is no longer there, and this file holds how a bundle is
-	renamed, launched and signed — a change to any one of them is exactly as
-	much a reason to rebuild as a change to any other.
-
-	Leaving this file out is how a fix to `sign()` came to land with no effect:
-	the stamp still matched, so the clone from before the fix was kept, and it
-	kept the signature the fix existed to replace. The bundle then went on
-	asking the keychain for consent it had already been given under a name it no
-	longer used.
-
-	Hashing the file rather than tracking a scheme version means nobody has to
-	remember to bump anything, at the cost of rebranding after edits that change
-	nothing observable. That is the cheap side of the trade: the clone is an
-	APFS copy-on-write and costs almost no disk or time, while a stamp that
-	misses a real change costs an afternoon of not believing your own build.
+	The whole file is hashed, so an edit that changes nothing observable rebrands too: the clone is an
+	APFS copy-on-write and costs almost no disk or time, while a stamp that misses a real change costs
+	an afternoon of not believing your own build.
 	"""
 	electron_version = (base.parent / "version").read_text().strip()
 	overrides = PRODUCT_FILE.read_bytes()
@@ -397,11 +319,8 @@ def _stamp_state(base: Path) -> str:
 
 
 def clone_and_rebrand(destination: Path) -> Path:
-	"""Produce `<destination>/<name>.app` from npm's Electron bundle.
-
-	Idempotent: a clone already made from this Electron and these names is left
-	alone. Anything else is rebuilt from scratch, because a half-renamed bundle
-	is not repairable by renaming it again.
+	"""A clone whose stamp does not match is rebuilt from scratch: a half-renamed
+	bundle is not repairable by renaming it again.
 	"""
 	app = destination / f"{APP_NAME}.app"
 	stamp = destination / ".brand.stamp"

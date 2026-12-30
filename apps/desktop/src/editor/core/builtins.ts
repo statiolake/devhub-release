@@ -1,9 +1,6 @@
 /**
- * Every built-in entry: the files of the registry folders, loaded with
- * `import.meta.glob` (`docs/editor.md` "The code"), so a new feature is a
- * new file and no list is edited. Each file must export at least one entry
- * and nothing else but state (`defineState`) and functions (helpers other
- * files may import); anything else is a mistake and throws.
+ * The built-in entries: the files of the registry folders (`docs/editor.md`
+ * "The code").
  */
 
 import { byCodeUnit } from "../../model/nameOrder";
@@ -25,7 +22,6 @@ const modules: Record<string, Record<string, unknown>> = import.meta.glob(
   { eager: true },
 );
 
-/** The entries of `files` (a glob's modules), checked. */
 export function entriesOf(
   files: Record<string, Record<string, unknown>>,
 ): Entry[] {

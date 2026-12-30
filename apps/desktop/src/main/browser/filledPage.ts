@@ -1,20 +1,8 @@
 /**
  * What DevHub's own hands do for an Agent on a page DevHub filled a secret
- * into, until the page goes (`documentGuard.ts`, "Locked"; `docs/secrets.md`,
- * "Logins in the browser"): the page is still driven, and it answers nothing
- * of what its fields hold.
- *
- * - Each verb and each call of a script is here with what becomes of it; one
- *   that is not here is refused.
- * - An act goes on. What it finds its element by is compared whole, so that
- *   its "there is none" is no way to try a value letter by letter.
- * - A question about the contents is refused; a wait for them waits until the
- *   page has gone, and asks then.
- * - No key and no press of the mouse selects, copies, cuts or drags what is
- *   in the page: only the ones named here go. (What the person presses is
- *   never asked here.)
- *
- * Pure.
+ * into, until the page goes (`docs/secrets.md`, "Logins in the browser"): it is
+ * still driven, and it answers nothing of what its fields hold. What the person
+ * presses is never asked here. Pure.
  */
 
 import { UNLOCKED_BY } from "./documentGuard.js";
@@ -32,7 +20,10 @@ const WHY =
 
 type Held = "goes on" | "refused";
 
-/** The verbs that act on a page, or read it. */
+/**
+ * The verbs. One that is not here is refused, as a call that is not in `CALLS`
+ * is.
+ */
 const VERBS: Readonly<Record<BrowserCommand["verb"], Held>> = {
 	ask: "goes on",
 	"cdp-endpoint": "goes on",
@@ -70,19 +61,19 @@ const VERBS: Readonly<Record<BrowserCommand["verb"], Held>> = {
 	"wait-for": "goes on",
 };
 
-/** Why `verb` is refused on a filled page; none: it goes on. */
+/** None: it goes on. */
 export function verbRefusal(verb: BrowserCommand["verb"]): string | undefined {
 	return VERBS[verb] === "goes on"
 		? undefined
 		: `${WHY} ${verb} は使えません (ページの内容を取り出せるため)。${WORKS_ON_FILLED} は使えます。${UNLOCKED_BY}`;
 }
 
-/** A script's call on a page: an operation of the page's, or of a locator's. */
+/** An operation of the page's, or of a locator's. */
 export type PageCall =
 	| Exclude<PageOperation, "locator">
 	| `locator.${LocatorAction}`;
 
-/** A script's calls on a page: those that go on act, or say where the page is. */
+/** Those that go on act, or say where the page is. */
 const CALLS: Readonly<Record<PageCall, Held>> = {
 	url: "goes on",
 	title: "goes on",
@@ -114,7 +105,7 @@ const CALLS: Readonly<Record<PageCall, Held>> = {
 	"locator.isChecked": "refused",
 };
 
-/** Why a script's call is refused on a filled page; none: it goes on. */
+/** None: it goes on. */
 export function callRefusal(call: PageCall): string | undefined {
 	return CALLS[call] === "goes on"
 		? undefined
@@ -127,7 +118,10 @@ const PLAIN_ATTRIBUTE =
 const PLACE =
 	/:(?:(?:first|last|only)-(?:child|of-type)|nth-(?:last-)?(?:child|of-type)\(\s*\d+\s*\))/gu;
 
-/** A locator's steps on a filled page: each text whole (`RESOLVE`), or why they may not be asked. */
+/**
+ * Each text is compared whole (`RESOLVE`), so that "there is none" is no way to
+ * try a value letter by letter; or why they may not be asked.
+ */
 export function wholeSteps(
 	steps: readonly LocatorStep[],
 ):
@@ -152,7 +146,6 @@ export function wholeSteps(
 	return steps.map((step) => ({ ...step, whole: true }));
 }
 
-/** Why a wait for an element ended with nothing asked. */
 export function waitedOut(description: string): string {
 	return `${WHY} ${description} があるかは確かめません。待つあいだにページは変わりませんでした。画面の様子は page.ariaSnapshot() で見られます (欄の値は伏せます)。${UNLOCKED_BY}`;
 }
@@ -160,7 +153,7 @@ export function waitedOut(description: string): string {
 /** Said after "there is none" on a filled page. */
 export const WHOLE_NAMES = `${WHY}、文字列の名前は一部ではなく全体で比べています。snapshot にある名前をそのまま渡してください。`;
 
-/** The keys that move, edit or send, and select or copy nothing by themselves. */
+/** Those that move, edit or send, and select or copy nothing by themselves. */
 const KEYS: ReadonlySet<string> = new Set([
 	"Enter",
 	"Tab",
@@ -178,7 +171,10 @@ const KEYS: ReadonlySet<string> = new Set([
 ]);
 const { Shift: SHIFT } = MODIFIER_BITS;
 
-/** Why an input of an Agent's is refused on a filled page; none: it goes on. */
+/**
+ * None: it goes on. No key and no press of the mouse goes that selects, copies,
+ * cuts or drags what is in the page.
+ */
 export function inputRefusal(
 	method: string,
 	params: Readonly<Record<string, unknown>>,

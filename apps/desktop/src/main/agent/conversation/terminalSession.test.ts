@@ -1,24 +1,12 @@
-/**
- * The session the CLI in a pane is in: the script runs for real, against the
- * processes of a real one.
- */
+/** The script runs for real, against the processes of a real pane. */
 
 import { until } from "../../../model/waiting.testKit.js";
 import { drawnAs } from "./conversation.testKit.js";
 import { needs } from "../../../model/needs.testKit.js";
 import { describe, beforeEach, afterEach, it, expect } from "vitest";
 import { type ChildProcess, spawn, execFile } from "node:child_process";
-import {
-	mkdtemp,
-	rm,
-	readFile,
-	writeFile,
-	chmod,
-	mkdir,
-	readdir,
-} from "node:fs/promises";
+import { readFile, writeFile, chmod, mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { terminalSession, parsePaneRecords } from "./terminalSession.js";
 import { codexPaneThread } from "./codex/rollout.js";
 import { fakeRuntime, CLAUDE, CODEX } from "./sessions.testKit.js";
@@ -26,22 +14,21 @@ import { SessionNotResumable } from "./failures.js";
 import { Refusal } from "../../../model/refusal.js";
 import type { Runtime } from "../../runtime/runtime.js";
 import { existsSync } from "node:fs";
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
 describe("the session of a terminal Agent", () => {
 	let dir: string;
 	const panes: ChildProcess[] = [];
 	beforeEach(async () => {
-		dir = await mkdtemp(join(tmpdir(), "devhub-terminal-session-"));
+		dir = makeTempDir("devhub-terminal-session-");
 	});
 	afterEach(async () => {
 		for (const pane of panes.splice(0)) pane.kill("SIGKILL");
-		await rm(dir, { recursive: true, force: true });
 	});
 
 	/**
-	 * A pane running `command` under a shell that does not exec it, as a
-	 * profile's wrapper would: the CLI is a child of the pane's process, not
-	 * the process itself. Ready once the command has touched `ready`.
+	 * A pane running `command` under a shell that does not exec it, as a profile's
+	 * wrapper would. Ready once the command has touched `ready`.
 	 */
 	async function pane(command: string): Promise<number> {
 		const ready = join(dir, `ready-${String(panes.length)}`);
@@ -54,7 +41,6 @@ describe("the session of a terminal Agent", () => {
 		return child.pid!;
 	}
 
-	/** Until process `pid` runs `command`. */
 	const commandIs = (pid: number, command: string) =>
 		until(`process ${String(pid)} runs ${command}`, async () => {
 			const name = await new Promise<string>((resolve) =>
@@ -65,7 +51,7 @@ describe("the session of a terminal Agent", () => {
 			return name.split("/").pop() === command;
 		});
 
-	/** Until a process under `pid` has exited and is not reaped. */
+	/** A process that has exited and is not reaped. */
 	const zombieUnder = (pid: number) =>
 		until(`a process under ${String(pid)} is a zombie`, async () => {
 			const table = await new Promise<string>((resolve) =>
@@ -117,13 +103,11 @@ exec sleep 30
 	}
 
 	/**
-	 * A fake `codex` that holds its rollouts open as the TUI does while it
-	 * writes a thread: one of the thread it is in — begun by its terminal
-	 * mode (`source: cli`) unless `source` says otherwise, its first line
-	 * `firstLine` when that is given (one Codex is writing this moment) — and,
-	 * when asked, a subagent's beside it. `zombie` leaves a child under it
-	 * that has exited and nobody reaps, as a command Codex ran can be for a
-	 * moment.
+	 * A fake `codex` that holds its rollouts open as the TUI does while it writes
+	 * a thread: the thread's own and, when asked, a subagent's beside it.
+	 * `firstLine`: what Codex has written so far, this moment. `zombie` leaves a
+	 * child under it that has exited and nobody reaps, as a command Codex ran can
+	 * be for a moment.
 	 */
 	async function fakeCodex(
 		thread: string,
@@ -184,11 +168,9 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 		).toBe("s-second");
 	});
 
-	// A case seen in use: Claude went on in a new session (after a compaction)
-	// without a SessionStart, so what a hook last wrote down — DevHub gave
-	// terminal Claudes one until it was taken out, and its file is still in
-	// their directories — named the session before. Claude's record followed;
-	// it is the one source, and a file beside it is not read.
+	// As when Claude went on in a new session after a compaction without a
+	// SessionStart: an old hook's file, which an earlier DevHub's terminal Claudes
+	// still have in their directories, names the session before.
 	it("follows Claude's record when the session changes under a running Claude, whatever an old hook's file says", async () => {
 		const running = await pane(await fakeClaude("s-before"));
 		const agent = join(dir, "agent");
@@ -289,8 +271,7 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 			? undefined
 			: "There is no lsof in /usr/bin or /usr/sbin: `apt-get install lsof`.";
 
-	// macOS has no /proc: the files Codex holds open are lsof's word, asked
-	// once for every process of the pane.
+	// macOS has no /proc.
 	it(
 		"is the thread the Agent's Codex holds open as lsof lists it, as on macOS",
 		needs(lacksLsof),
@@ -314,9 +295,8 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 		},
 	);
 
-	// It used to be that lsof failing on any one process still there — a
-	// command Codex ran that had exited and was not yet reaped — failed the
-	// whole ask, though Codex's own process held the thread open.
+	// `lsof` fails for the whole ask when any one process still there has exited
+	// and is not yet reaped.
 	it(
 		"is found past a process under the pane that has exited and is not reaped",
 		needs(lacksLsof),
@@ -341,8 +321,7 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 		},
 	);
 
-	// The thread a GUI Agent began, carried on in a terminal Agent: its
-	// rollout's session_meta still says app-server started it.
+	// Its rollout's session_meta still says app-server started it.
 	it("is a thread begun elsewhere and resumed in the TUI, not only one its terminal mode began", async () => {
 		const resumed = await pane(
 			await fakeCodex("t-from-gui", undefined, { source: "vscode" }),

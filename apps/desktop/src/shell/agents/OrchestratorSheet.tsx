@@ -1,12 +1,9 @@
 /**
- * The sheet at the Orchestrator board's top in which the person writes to
- * it: a request (`OrchestratorRequest.tsx`) and the leader's memory
- * (`OrchestratorMemoryEditor.tsx`). One hint, the conversation composer's
- * box and keys, what failed, and the two answers: a form of some lines with
- * its answers by name, so not the composer itself (`MessageBox`), whose Send is
- * in the box. `field:submit` (or its
- * button) answers, Esc closes. What is written, sent and said is the
- * caller's; the sheet draws it and hears the keys.
+ * The sheet at the Orchestrator board's top in which the person writes to it: a
+ * request (`OrchestratorRequest.tsx`) and the leader's memory
+ * (`OrchestratorMemoryEditor.tsx`). A form of some lines with its answers by
+ * name, so not the composer itself (`MessageBox`), whose Send is in the box.
+ * What is written, sent and said is the caller's.
  */
 
 import { useMounted } from "../useMounted";
@@ -21,17 +18,15 @@ import { AnswerRow } from "../components/shell/Answers";
 import { leavesBy } from "../components/shell/leavesBy";
 import { useMessageKeys } from "../conversation/messageKeys";
 
-/** An answer of the sheet's under way, or what the last one met. */
 export interface SheetAnswer {
   readonly busy: boolean;
   readonly failure: string | undefined;
 }
 
 /**
- * The sheet's answers: one at a time. Taken, the draft is `over` and the
- * sheet closes; refused, it stays and says why. Put away meanwhile (Esc), it
- * is not there to say so: the window does, and the keyboard stays where the
- * person took it.
+ * One answer at a time. Refused, the sheet stays and says why. Put away
+ * meanwhile (Esc), it is not there to say so: the window does, and the keyboard
+ * stays where the person took it.
  */
 export function useSheetAnswer(over: () => void, onClose: () => void) {
   const reportFailure = useAgentsPart("reportFailure");
@@ -39,7 +34,6 @@ export function useSheetAnswer(over: () => void, onClose: () => void) {
   const open = useMounted();
   return {
     answer,
-    /** What the last one met is no longer so. */
     clear: () => setAnswer(AT_REST),
     give: (asked: () => Promise<void>) => {
       if (answer.busy) return;
@@ -77,10 +71,8 @@ export function OrchestratorSheet({
   readonly id: string;
   /** The opening it stands for: another one takes the keys again. */
   readonly opened: unknown;
-  /** The sheet's name. */
   readonly label: string;
   readonly hint: string;
-  /** What else stands about it, under the hint. */
   readonly note?: ReactNode;
   readonly field: {
     readonly label: string;
@@ -89,14 +81,12 @@ export function OrchestratorSheet({
   };
   readonly text: string;
   readonly onText: (text: string) => void;
-  /** The way on: its name, whether it is under way, whether it can be taken. */
   readonly answer: {
     readonly label: string;
     readonly busy: boolean;
     readonly disabled: boolean;
     readonly run: () => void;
   };
-  /** What the last answer met. */
   readonly failure: string | undefined;
   readonly onClose: () => void;
 }): ReactNode {

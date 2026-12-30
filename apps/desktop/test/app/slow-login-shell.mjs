@@ -1,25 +1,6 @@
-// A start whose login shell takes its time: DevHub from this checkout on the
-// harness profile (`test/harness/app.mjs`), started again on what it kept,
-// with a shell profile that waits until it is let go.
-//
-// The first run leaves a Workspace with a GUI Agent that has answered, a
-// terminal and a file in the Editor, and is quit. In the second, while the
-// login shell has not answered (`opensWithoutPrograms`, `src/main/shell/bootstrapShell.ts`):
-//
-// - the window is drawn with what was kept: the Workspace, the Agent, its
-//   conversation, the file's text;
-// - no program is started; a terminal says that it is still coming;
-// - what is typed into it is kept, and a pane asked for with its chord is
-//   there and takes keys too; the command line and Settings open.
-//
-// Once the shell answers, what was typed arrives, in order, and the new
-// pane's shell has what the login shell gave: nothing started with the
-// environment DevHub was launched with.
-//
-// The keys are X's, as a person's keyboard gives them (`xdotool`): the chords
-// are read in main. CDP only reads the documents.
-//
-//   scripts/with-xvfb.sh node test/app/slow-login-shell.mjs   (after the build)
+// A start whose login shell takes its time (`opensWithoutPrograms`,
+// `src/main/shell/bootstrapShell.ts`), on what a first run kept. The window is drawn and
+// used meanwhile, and no program is started with the environment DevHub was launched with.
 import { LINE_HAS_KEYS } from "../harness/onScreen.mjs";
 import { START_STEPS, stepTrace } from "../../src/main/shell/startSteps.ts";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -37,18 +18,18 @@ import {
   windowOf,
 } from "../harness/drive.mjs";
 
-/** What a terminal says until its shell is there (`ControlTerminalSurface`). */
+/** Of `ControlTerminalSurface`. */
 const CONNECTING = "ターミナルに接続中";
 
-const run = await newRun("dh-slow-shell-");
+const run = await newRun();
 const { root, paths } = run;
 
 const secondLog = join(root, "second.log");
 const go = join(root, "go");
 writeFileSync(go, "");
 // Asked for its environment the shell waits for `go`, for as long as this run's
-// directory is there; and it alone gives
-// `FROM_LOGIN`: a terminal's own shell is no login shell.
+// directory is there. It alone gives `FROM_LOGIN`: a terminal's own shell is no
+// login shell.
 writeFileSync(
   join(paths.home, ".bash_profile"),
   `if [ -n "$DEVHUB_RESOLVING_ENVIRONMENT" ]; then
@@ -59,7 +40,6 @@ export FROM_LOGIN=yes
 `,
 );
 
-// Everything under the run's root trusted, so the Agent starts without asking.
 const seed = (userData) => {
   trustUnder(userData, root);
 };
@@ -122,7 +102,6 @@ try {
     );
   };
 
-  /** The terminals that wait for their shell. */
   const waiting = async (port) =>
     (await drawn(port)).words.split(CONNECTING).length - 1;
   const commandLine = async (port) => {
@@ -132,7 +111,6 @@ try {
     );
   };
 
-  // The second run: the shell waits.
   rmSync(go);
   const port = await freePort();
   const startedAt = Date.now();
@@ -151,7 +129,6 @@ try {
   await until("the terminal says that it is coming", async () =>
     (await drawn(port)).words.includes(CONNECTING),
   );
-  // Into the terminal under the pointer, which is not there yet.
   const at = JSON.parse(
     await windowOf(port).inDocument(
       `(() => {
@@ -167,13 +144,11 @@ try {
   await sleep(200);
   type("echo kept-abcdefghij");
   key("Return");
-  // "The same" below: another terminal, with the keys in it.
   key("super+q", "S");
   await until("the new pane is there", async () => (await waiting(port)) === 3);
   await sleep(200);
   type("echo new-$FROM_LOGIN-0123456789");
   key("Return");
-  // The command line, opened and left again.
   await commandLine(port);
   key("Escape");
   key("super+q", "less");
@@ -217,7 +192,6 @@ try {
   run.held("nothing was asked for before it was there");
   await quit(app);
 
-  // The third run is quit while its shell waits, and so does what was asked.
   rmSync(go);
   const lastPort = await freePort();
   app = await run.start({
@@ -231,7 +205,6 @@ try {
   await commandLine(lastPort);
   type("pane split down");
   key("Return");
-  // Beside the three of the run before.
   await until(
     "the new terminal waits",
     async () => (await waiting(lastPort)) === 4,

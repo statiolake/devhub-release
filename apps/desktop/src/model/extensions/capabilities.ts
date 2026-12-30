@@ -13,7 +13,11 @@ import type {
   PartRole,
   WorkspaceInfo,
 } from "../../../../../packages/extension-api/devhub.js";
-import type { PartManifest, ExtensionManifest } from "./manifest.js";
+import {
+  rolesOf,
+  type PartManifest,
+  type ExtensionManifest,
+} from "./manifest.js";
 import {
   byName,
   Findings,
@@ -66,13 +70,11 @@ export const CAPABILITIES = Object.keys(WHOSE) as readonly Capability[];
 const whoseIs = (whose: "machine" | "ui"): ReadonlySet<Capability> =>
   new Set(CAPABILITIES.filter((one) => WHOSE[one] === whose));
 
-/** The capabilities that are the Mac's (`WHOSE`). */
 export const HOST_SENSITIVE = whoseIs("machine");
 
-/** Capabilities only a `ui` part may declare. */
 export const UI_ONLY = whoseIs("ui");
 
-/** What the person approved of a version, by part role; a role that is absent has nothing approved. */
+/** What the person approved of a version; a role that is absent has nothing approved. */
 export type ApprovedCapabilities = Readonly<
   Partial<Record<PartRole, readonly Capability[]>>
 >;
@@ -81,7 +83,6 @@ export function isCapability(value: string): value is Capability {
   return isOneOf(CAPABILITIES, value);
 }
 
-/** A capability by its name; one that a part of `role` cannot declare is refused. */
 export function capabilityOf(role?: PartRole): Shape<Capability> {
   const known = textOf(
     isCapability,
@@ -95,10 +96,10 @@ export function capabilityOf(role?: PartRole): Shape<Capability> {
 }
 
 /**
- * The capabilities a part is approved and checked for: its declared ones,
- * plus `host.exec` for a `ui` part that declares a server (the UI host
- * starts it on this Mac, with the Mac's files and network). The approval
- * shows that one with the server's command.
+ * What a part is approved and checked for: its declared ones, plus `host.exec`
+ * for a `ui` part that declares a server (the UI host starts it on this Mac,
+ * with the Mac's files and network). The approval shows that one with the
+ * server's command.
  */
 export function effectiveCapabilities(
   role: PartRole,
@@ -113,6 +114,17 @@ export function effectiveCapabilities(
   }
   return part.capabilities;
 }
+
+/** Each part's effective capabilities: what Settings ▸ Extensions' Allow approves. */
+export const capabilitiesAsked = (
+  manifest: ExtensionManifest,
+): ApprovedCapabilities =>
+  Object.fromEntries(
+    rolesOf(manifest).map((role) => [
+      role,
+      effectiveCapabilities(role, manifest.parts[role] as PartManifest),
+    ]),
+  );
 
 /**
  * Where a part runs, as the broker knows it from the port its call came in
@@ -132,17 +144,20 @@ export type PartPlace =
 /** What the key of a machine's containers has after the machine's. */
 export const CONTAINERS = "/toolchain";
 
-/** Whether `key` is a machine's containers' (`local/toolchain`, `box/toolchain`), not the machine's own. */
+/** `local/toolchain`, `box/toolchain`. */
 export function isContainerKey(key: string): boolean {
   return key.endsWith(CONTAINERS);
 }
 
-/** A machine's key, as the person writes it in the settings (`HostGrants`): the host as they call it, not a `MachineId`. */
+/**
+ * As the person writes it in the settings: the host as they call it, not a
+ * `MachineId`.
+ */
 function machineKey(machine: WorkspaceInfo["machine"]): string {
   return machine.kind === "local" ? "local" : machine.host;
 }
 
-/** Whether a part at `place`, no container's, runs on `machine`. */
+/** A part in a container is not on the machine. */
 export function isOnMachine(
   place: PartPlace,
   machine: WorkspaceInfo["machine"],
@@ -156,10 +171,8 @@ export function isOnMachine(
 }
 
 /**
- * The place of a part of a Workspace. A toolchain part of a Workspace
- * with no container runs in the machine host, so it is the machine's
- * place; in a container it is `<machine>/toolchain` (`local/toolchain` for
- * this Mac's Docker).
+ * A toolchain part of a Workspace with no container runs in the machine host,
+ * so it is the machine's place.
  */
 export function partPlace(
   role: PartRole,
@@ -173,14 +186,14 @@ export function partPlace(
   return { kind: "remote", hostKey: name };
 }
 
-/** `[extensions."o/r".hosts]`: a host key to the host-sensitive capabilities granted there. */
 export type HostGrants = ReadonlyMap<string, readonly Capability[]>;
 
 /**
- * Reads the `hosts` table's shape (`model/configTables/extensions.ts` gives it the table as
- * TOML parsed it): keys are an SSH host's DevHub name, `<name>/toolchain`
- * for its containers, or `local/toolchain` for this Mac's. `local` alone is
- * refused: a part on this Mac has its capabilities at approval.
+ * Of `[extensions."o/r".hosts]`, as TOML parsed it
+ * (`model/configTables/extensions.ts` hands it over): a host's key to the
+ * host-sensitive capabilities granted there. `docs/extensions.md` says the
+ * keys; `local` alone is refused, as a part on this Mac has its capabilities at
+ * approval.
  */
 export function parseHostGrants(value: unknown): {
   readonly grants: HostGrants;
@@ -212,9 +225,9 @@ const hostGrants = byName(
 );
 
 /**
- * The grants checked against the installed manifest: a capability that is
- * not host-sensitive is granted at approval already, and one no part that
- * can run at that key declares grants nothing. Each is a diagnostic.
+ * Against the installed manifest: a capability that is not host-sensitive is
+ * granted at approval already, and one no part that can run at that key
+ * declares grants nothing.
  */
 export function checkHostGrants(
   manifest: ExtensionManifest,
@@ -222,9 +235,9 @@ export function checkHostGrants(
 ): readonly ManifestProblem[] {
   const problems: ManifestProblem[] = [];
   for (const [key, capabilities] of grants) {
-    // A container's key: only the toolchain part runs
-    // there. A host's own key is its machine host, where the machine
-    // part runs, and the toolchain part of a Workspace with no container.
+    // A container's key: only the toolchain part runs there. A host's own key:
+    // the machine part, and the toolchain part of a Workspace with no
+    // container.
     const roles: readonly PartRole[] = isContainerKey(key)
       ? ["toolchain"]
       : WORKSPACE_SIDES;
@@ -255,23 +268,17 @@ export function checkHostGrants(
   return problems;
 }
 
-/** Whether a part has a capability where it runs, and what it lacks when it has not. */
+/** Whether a part has a capability where it runs, else what it lacks. */
 export type Access =
   | "granted"
-  /** Its manifest does not declare it. */
   | "undeclared"
-  /** Declared, and not in what the person approved for this version. */
   | "unapproved"
   /** No part away from this machine has it (`page`). */
   | "notThere"
   /** Had only by the line of its host. */
   | { readonly hostsLine: string };
 
-/**
- * The access rule: declared by the part, approved (`approved`: the lock's
- * list for this version), and, for a remote part, granted by its host's line
- * when it is host-sensitive; `page` it never has there.
- */
+/** `approved`: the lock's list for this version. */
 export function accessOf(
   role: PartRole,
   part: PartManifest | undefined,

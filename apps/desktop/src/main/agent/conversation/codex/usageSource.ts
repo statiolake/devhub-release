@@ -1,5 +1,3 @@
-/** Codex's plan limits, asked of `codex app-server`. */
-
 import { signInCommand } from "../../../../model/providerWords.js";
 import type { AppServerAnswer } from "./askAppServer.js";
 import { usageRefused } from "../usageSource.js";
@@ -21,12 +19,10 @@ import type { GetAccountParams } from "./protocol/v2/GetAccountParams.js";
 import { Reader } from "./reader.js";
 
 /**
- * `codex app-server`, asked for its account and its rate limits.
- *
  * Notifications are not read — `account/rateLimits/updated` among them, which
- * says again what the next read says. A request *from* the server is refused
- * as a failure: a reader opens no thread, so there is nothing for Codex to
- * ask about, and leaving one unanswered could hold the server.
+ * says again what the next read says. A request *from* the server is refused as
+ * a failure: a reader opens no thread, so there is nothing for Codex to ask
+ * about, and leaving one unanswered could hold the server.
  */
 export class CodexUsageSource implements UsageSource {
 	readonly #pending: PendingRequests<AppServerAnswer>;
@@ -57,7 +53,7 @@ export class CodexUsageSource implements UsageSource {
 			this.#reader,
 			await this.#call("account/read", {} satisfies GetAccountParams),
 		);
-		if (account.account === null) {
+		if (account.needsSignIn) {
 			throw new Refusal(
 				`codex is not signed in, so it has no limits to read. Run \`${signInCommand("codex")}\` in a terminal.`,
 				`Codex にサインインしていないため、上限を読めません。ターミナルで \`${signInCommand("codex")}\` を実行してください。`,

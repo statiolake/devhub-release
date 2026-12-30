@@ -25,7 +25,6 @@ import { bothRead } from "./refusal.js";
 const start = new Date(2026, 0, 5, 12, 0).getTime();
 const ACTS: readonly TaskAct[] = Object.keys(ACT_WORDS).filter(isTaskAct);
 
-/** `act` failed `times` times in a row, each try made at its time and failing at once. */
 function failing(act: TaskAct, times: number): readonly FailedAct[] {
   let failed: readonly FailedAct[] = [];
   let at = start;

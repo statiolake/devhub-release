@@ -2,14 +2,12 @@
  * The context menus of the tree (`docs/design-language.md`, "Menu"): a tab's,
  * a pane handle's and a terminal's. Each item is one of DevHub's lines, the
  * one its key runs, under the name the key help gives it (`paneLineTitle`),
- * so the pointer and the keys cannot do different things; closing the pane
- * pressed, renaming its tab and opening the last closed one again are
- * DevHub's commands, named as their controls are (`commandLabel`). A line acts on the
- * pane with the keys: they are given to the pane pressed first.
+ * so the pointer and the keys cannot do different things; the rest are
+ * DevHub's commands, named as their controls are (`commandLabel`). A line acts
+ * on the pane with the keys: they are given to the pane pressed first.
  */
 
-import type { PageId } from "../../model/pageId";
-import type { WorkspaceId } from "../../model/ids";
+import { type PaneId, type WorkspaceId } from "../../model/ids";
 import type { PaneBridge } from "../../ipc/contract";
 import { commandLabel } from "../../model/commands";
 import { paneKeyWords, paneLineTitle } from "../../model/paneCommands";
@@ -24,7 +22,6 @@ export interface PaneMenuPorts {
   readonly command: (name: string) => void;
 }
 
-/** A press's `pane` lines in a Workspace, each acting on what the one before left. */
 export function paneActs(
   bridge: Pick<PaneBridge, "paneAct">,
   workspaceId: WorkspaceId,
@@ -42,7 +39,7 @@ export function paneActs(
 /** The item of the default key `key` after the prefix, on `pane`. */
 function keyItem(
   ports: PaneMenuPorts,
-  pane: PageId,
+  pane: PaneId,
   key: string,
   more: Partial<RowMenuItem> = {},
 ): RowMenuItem {
@@ -55,10 +52,13 @@ function keyItem(
   };
 }
 
-/** What a right-click on a pane offers, on its handle and on a terminal's text. */
+/** The line that closes the tab whose pane with the keys is `pane`, shown or not. */
+export const closeTabWords = (pane: PaneId): readonly string[] =>
+  paneKeyWords("X").map((word) => (word === "focused" ? pane : word));
+
 export function paneMenu(
   ports: PaneMenuPorts,
-  pane: PageId,
+  pane: PaneId,
   facts: { readonly locked: boolean; readonly alone: boolean },
 ): RowMenuItem[] {
   if (facts.locked) return facts.alone ? [] : [keyItem(ports, pane, "z")];
@@ -81,10 +81,10 @@ export function paneMenu(
   ];
 }
 
-/** What a right-click on a tab offers, `pane` its pane with the keys. */
+/** `pane`: the tab's pane with the keys. */
 export function tabMenu(
   ports: PaneMenuPorts,
-  pane: PageId,
+  pane: PaneId,
   facts: {
     readonly locked: boolean;
     readonly first: boolean;
@@ -125,13 +125,7 @@ export function tabMenu(
       : [
           {
             ...keyItem(ports, pane, "X"),
-            // Named by its pane: a tab closed from its menu is not shown first.
-            run: () =>
-              ports.act(
-                paneKeyWords("X").map((word) =>
-                  word === "focused" ? pane : word,
-                ),
-              ),
+            run: () => ports.act(closeTabWords(pane)),
           },
         ]),
   ];

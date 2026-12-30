@@ -1,13 +1,9 @@
 /**
- * Tabs inside a page (`docs/design-language.md`, "Browser page, and tabs
- * inside a page"): which groups a row of them is in, which colour a group
- * has, and what leaves the row when it runs out.
- *
- * A browser's web tabs are in containers. The kept session's tabs stand
- * first, in their order; every other container is a **group**: a chip and
- * its tabs, in the order the containers were first opened.
+ * Tabs inside a page (`docs/design-language.md`, "Browser page, and tabs inside
+ * a page"): which groups a row of them is in, which colour a group has, and
+ * what leaves the row when it runs out.
  */
-import type { BrowserTabId } from "./browserTabId.js";
+import type { PageId } from "./ids.js";
 import { GROUP_COLOURS } from "./themes/meaningColours.js";
 
 /** A tab is never narrower than this; under it, something leaves the row. */
@@ -16,12 +12,10 @@ export const INNER_TAB_MIN = 64;
 export const INNER_TAB_GAP = 2;
 /** Before a group's chip. */
 export const INNER_GROUP_MARGIN = 6;
-/** How many group colours there are (`--group-1` and on). */
 export const GROUP_COLOUR_COUNT = GROUP_COLOURS.length;
 
 /** One run of a row: the kept session's tabs (`key` absent) or a group. */
 export interface InnerRun<Tab> {
-  /** The group's container; absent for the tabs in no group. */
   readonly key?: string;
   readonly tabs: readonly Tab[];
 }
@@ -79,7 +73,7 @@ export function groupColours(
 }
 
 /** A run as the fit reads it: its chip's width (0 without one) and its tabs. */
-export interface FitRun extends InnerRun<BrowserTabId> {
+export interface FitRun extends InnerRun<PageId> {
   readonly chip: number;
 }
 
@@ -93,18 +87,18 @@ export interface FitRun extends InnerRun<BrowserTabId> {
 export function fitInnerTabs(
   width: number,
   runs: readonly FitRun[],
-  current: BrowserTabId,
+  current: PageId,
   foldedByPerson: ReadonlySet<string>,
 ): {
   readonly folded: ReadonlySet<string>;
-  readonly hidden: readonly BrowserTabId[];
+  readonly hidden: readonly PageId[];
 } {
   const folded = new Set<string>(
     runs.flatMap((run) =>
       run.key !== undefined && foldedByPerson.has(run.key) ? [run.key] : [],
     ),
   );
-  const hidden = new Set<BrowserTabId>();
+  const hidden = new Set<PageId>();
   const home = runs.findIndex((run) => run.tabs.includes(current));
   const shownOf = (run: FitRun) =>
     run.key !== undefined && folded.has(run.key)

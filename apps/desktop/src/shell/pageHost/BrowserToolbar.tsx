@@ -6,6 +6,7 @@
 import { useInnerWidth } from "../onResize";
 import { HAND_BACK_LABEL, TAKE_OVER_LABEL } from "../../model/noticeWords";
 import { setApart } from "../../ipc/contextMenu";
+import { under } from "../conversation/linkMenu";
 import type { ShownTab } from "../../model/browserStates";
 import { containerLabel, keeps } from "../../model/browserContainer";
 import { useRef, type ReactNode } from "react";
@@ -60,24 +61,18 @@ export function browserState(
   return "idle";
 }
 
-/**
- * What the new-tab button's menu offers, past the plain new tab: a tab in
- * the full-session container (the kept profile), whatever the front tab's
- * is, and the next free secret container — each its command, its keys
- * named after its label.
- */
+/** What the new-tab button's menu offers, past the plain new tab. */
 const NEW_TAB_MENU = [
   "browser_new_full_session_tab",
   "browser_new_secret_tab",
 ] as const satisfies readonly BrowserCommandId[];
 
 /**
- * What leaves the toolbar when its pane is too narrow for all of it, first
- * to last (`docs/design-language.md`, "A narrow pane"), once the address is
- * at its least: the words a colour or a glyph beside them says already (who
- * has the browser, then the container's and the driving button's), then the
- * buttons, the ones pressed least first, each into the menu at the row's
- * end. The address, the take-over and the new tab never leave.
+ * What leaves the toolbar when its pane is too narrow for all of it, first to
+ * last (`docs/design-language.md`, "A narrow pane"): the words (who has the
+ * browser, then the container's and the driving button's), then the buttons,
+ * the ones pressed least first. The address, the take-over and the new tab
+ * never leave.
  */
 const LEAVES = [
   "who",
@@ -104,19 +99,14 @@ interface MenuCommand {
 interface ToolbarCommand extends MenuCommand {
   readonly leaves: Leaving;
   readonly glyph: ReactNode;
-  /** A switch: whether it is on. */
+  /** As `IconButton`'s. */
   readonly pressed?: boolean;
 }
 
 /**
- * New tab at the row's end, as one split button: [+] opens a tab in the
- * front tab's container (`Cmd+T`), and the chevron beside it puts up the
- * other kinds (`NEW_TAB_MENU`) and, under them, the toolbar's buttons that
- * its pane has no room for (`LEAVES`) and what is only here: clearing the
- * site's data. The menu is a native one, put up by main
- * (`main/shell/contextMenu.ts`), as every menu of DevHub's is: it answers the
- * keyboard as every menu does; the chevron opens it from the keys with
- * Return, Space, or `↓` / `Alt+↓` as a dropdown does.
+ * New tab at the row's end, as one split button: [+], and a chevron whose menu
+ * has the other kinds (`NEW_TAB_MENU`), the buttons that left the row
+ * (`LEAVES`) and what is only here: clearing the site's data.
  */
 function NewTabSplit({
   run,
@@ -128,7 +118,6 @@ function NewTabSplit({
 }) {
   const keys = useKeysByLine();
   const open = (button: HTMLElement) => {
-    const box = button.getBoundingClientRect();
     openRowMenu(
       [
         ...NEW_TAB_MENU.map((command) => ({
@@ -140,7 +129,7 @@ function NewTabSplit({
         })),
         ...setApart(left),
       ],
-      { x: box.left, y: box.bottom },
+      under(button),
     );
   };
   return (
@@ -188,26 +177,16 @@ export function BrowserToolbar({
   /** The tab its pane shows: what its buttons act on. */
   readonly tab: ShownTab;
   readonly act: BrowserPaneProps["act"];
-  /**
-   * The keys back to the page: what was done in the toolbar is done, and a
-   * key after it (Back again, a reload) is the page's.
-   */
+  /** The keys back to the page. */
   readonly toPage: () => void;
   readonly run: BrowserPaneProps["run"];
   /** Hand the browser back with words: opens the field for them. */
   readonly writeWords: () => void;
   readonly state: BrowserState;
-  /** Its tab is the browser's in front: `Cmd+L` is its. */
   readonly inFront: boolean;
-  /** Its tab is blank and its pane has the keys: they go to the address. */
   readonly blankWithKeys: boolean;
 }) {
   const keys = useKeysByLine();
-  // Each button is its command, pressable exactly when the command would
-  // do something on this pane's page (`browserCommandAvailable`), and its
-  // tooltip names the keys in effect for it. While an Agent operates the
-  // page, what acts on it waits for the take-over, as the page itself does
-  // (its overlay's guard, `pageOverlay/`).
   const can = (command: BrowserCommandId) =>
     browserCommandAvailable(command, browser, tab);
   const named = (name: string, command: BrowserCommandId) =>
@@ -303,8 +282,6 @@ export function BrowserToolbar({
       run: writeWords,
     });
   return (
-    // A browser's keys, over the page and while the toolbar has them, are
-    // the binding table's (`browser_*`, `model/browserCommands.ts`).
     <div className="browser-toolbar" ref={row}>
       {button(back)}
       {button(forward)}
@@ -359,11 +336,11 @@ function Driving({
   gone,
 }: {
   readonly browser: BrowserChromeWire;
-  /** The tab its pane shows. */ readonly tab: ShownTab /** What its pane has no room for. */;
+  /** The tab its pane shows. */
+  readonly tab: ShownTab;
+  /** What its pane has no room for. */
   readonly gone: ReadonlySet<Leaving>;
-  /** Both of its buttons are `browser_take_over`, as its key is. */
   readonly run: (command: "browser_take_over") => void;
-  /** Hand back with words: opens the field for them. */
   readonly writeWords: () => void;
   readonly state: BrowserState;
 }) {

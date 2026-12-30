@@ -9,19 +9,20 @@ import { finiteNumber } from "../../jsonValue.js";
 import { isRecord, recordsIn, listIn } from "../../record.js";
 import { isRowKind } from "../../condition.js";
 import { failureText } from "../../failure.js";
-import { isNumbered, taskId as numberOfTask } from "../../orchestrationIds.js";
-import { escalationToday, todaysForm } from "./records.js";
+import { isNumbered } from "../../orchestrationNumbers.js";
+import { escalationToday } from "./records.js";
+import type { Stored, ToldStored } from "./values.js";
+import { escalationByIds, type IdOf } from "./byIds.js";
+import { migrateTasksV11 } from "./version11.js";
 import { TITLE_LIMIT } from "../../escalationChecks.js";
 import { TASK_CLOSED_NOTE } from "../../escalations.js";
 import { defaultPriority } from "../../priority.js";
 import { ROW_RULES } from "../../row.js";
 import { readSubject } from "../../subject.js";
-import { createTask, type Task, trackingTitle } from "../../tasks.js";
+import { trackingTitle } from "../../tasks.js";
 import { escalationFrom } from "../current/escalation.js";
-import { nextNumber, tasksFromJson } from "../current/file.js";
-import { unparsedRows } from "../current/ledger.js";
+import { nextNumber } from "../current/file.js";
 import type { ToldTasks } from "../../tasksFile.js";
-import type { ToldStored } from "./values.js";
 
 /**
  * The kinds of a version 6 ledger that went to the person after the
@@ -95,6 +96,7 @@ function rowEscalation(
   const subject = String(row["subject"]);
   const at = finiteNumber(row["at"]) ?? 0;
   const about = readSubject(subject);
+  const taskId = /^task (\d+)$/u.exec(subject)?.[1];
   const text = String(row["text"] ?? "");
   const turned = V6_TURNED[kind];
   // What 「リトライ」 runs again (`retryable`): a failure, deliveries held
@@ -147,7 +149,7 @@ function rowEscalation(
       : /(?:^|\s)agent=(\S+)/u.exec(String(row["marks"]))?.[1];
   return {
     id: finiteNumber(row["board"]),
-    ...(about?.kind === "task" ? { taskId: about.id } : {}),
+    ...(taskId === undefined ? {} : { taskId: Number(taskId) }),
     title,
     question: {
       markdown,
@@ -181,27 +183,28 @@ function rowEscalation(
 }
 
 /**
- * Version 6 → 7 (`TASKS_FILE_VERSION`): one store for everything that asks
- * the person (`docs/orchestrator.md`, "Escalations"), on the file as
- * parsed. The ledger's rows on the board (a CLI's prompt, DevHub's alarm,
- * a notice turned to the person) become escalations under the same
- * numbers; the past alarms become withdrawn ones; a notice the person
- * answered goes back to the leader (its count starts again). One task
- * shows one (the old board let a report, a prompt and an alarm stand side
- * by side): an agent's keeps the task (it has a contact, and may be in
- * its screening), else the lowest-numbered; DevHub's others go on about no
- * task (their condition names it), said. A row that would not read is
- * left out, said; a title made one line. A report's `workflowState` (its
- * withdrawal on a workflow move) and a withdrawal's `stale` are gone.
+ * Version 6 → 7: one store for everything that asks the person
+ * (`docs/orchestrator.md`, "Escalations"). The ledger's rows on the board (a
+ * CLI's prompt, DevHub's alarm, a notice turned to the person) become
+ * escalations under the same numbers; the past alarms become withdrawn ones; a
+ * notice the person answered goes back to the leader (its count starts again).
+ * One task shows one (the old board let a report, a prompt and an alarm stand
+ * side by side): an agent's keeps the task (it has a contact, and may be in its
+ * screening), else the lowest-numbered; DevHub's others go on about no task
+ * (their condition names it), said. A row that would not read is left out,
+ * said; a title made one line. A report's `workflowState` (its withdrawal on a
+ * workflow move) and a withdrawal's `stale` are gone.
  */
-export function migrateTasksV6(value: Record<string, unknown>): ToldStored {
+export function migrateTasksV6(
+  value: Record<string, unknown>,
+  idOf: IdOf,
+): ToldStored {
   const said: string[] = [];
   const escalations: Record<string, unknown>[] = recordsIn(
     value["escalations"],
   ).map((one) => {
     const { workflowState: _state, ...rest } = one;
     void _state;
-    // How a premise had moved (`withdrawn.stale`) is not kept.
     if (isRecord(rest["withdrawn"])) {
       const { stale: _stale, ...withdrawn } = rest["withdrawn"];
       void _stale;
@@ -209,8 +212,6 @@ export function migrateTasksV6(value: Record<string, unknown>): ToldStored {
     }
     return rest;
   });
-  // A row of the board that does not make an escalation the version 7
-  // reader takes is left out, said: never the whole file for one row.
   const converted = (
     one: Record<string, unknown>,
     what: string,
@@ -221,13 +222,16 @@ export function migrateTasksV6(value: Record<string, unknown>): ToldStored {
       // `observed`: version 8 to 9 turns it into a bug report
       // (`migrateTasksV8`), so this reader no longer has its kind.
       escalationFrom(
-        escalationToday(
-          {
-            ...one,
-            taskId: one["taskId"] ?? 1,
-            ...(one["kind"] === "devhub_bug" ? { kind: "observed" } : {}),
-          },
-          [],
+        escalationByIds(
+          escalationToday(
+            {
+              ...one,
+              taskId: one["taskId"] ?? 1,
+              ...(one["kind"] === "devhub_bug" ? { kind: "observed" } : {}),
+            },
+            [],
+          ),
+          idOf,
         ),
         what,
       );
@@ -290,11 +294,8 @@ export function migrateTasksV6(value: Record<string, unknown>): ToldStored {
     );
     if (one !== undefined) escalations.push(one);
   }
-  // One shown per task: an agent's (no condition: it has a contact, and
-  // may be screening) keeps it, else the lowest number. DevHub's others go
-  // on about no task, their condition naming the task, their numbers kept;
-  // a second agent's (the old board did not allow one) is withdrawn, kept
-  // for its raiser to raise again.
+  // A second agent's (the old board did not allow one) is withdrawn, kept for
+  // its raiser to raise again.
   const pending = (one: Record<string, unknown>) =>
     one["answer"] === undefined && one["withdrawn"] === undefined;
   const byId = (a: Record<string, unknown>, b: Record<string, unknown>) =>
@@ -354,26 +355,25 @@ export function migrateTasksV6(value: Record<string, unknown>): ToldStored {
 }
 
 /**
- * Version 7 → 8 (`TASKS_FILE_VERSION`): every escalation is on a task
- * (docs/orchestrator.md, "Tracking tasks"), on the file as parsed, read
- * then. An open one about no task (DevHub's own, an agent on no task, one
- * that went off its task) gets a tracking task of its own, made as the
- * store makes one; a closed one about no task is dropped (nothing
- * shows it). An open one whose task is not open any more is withdrawn with
- * it. Each said.
+ * Version 7 → 8: every escalation is on a task (docs/orchestrator.md, "Tracking
+ * tasks"). An open one about no task (DevHub's own, an agent on no task, one
+ * that went off its task) gets a tracking task of its own, made as the store
+ * makes one; a closed one about no task is dropped (nothing shows it). An open
+ * one whose task is not open any more is withdrawn with it. Each said.
  */
 export function migrateTasksV7(
   value: Record<string, unknown>,
   now: number,
+  idOf: IdOf,
 ): ToldTasks {
   const said: string[] = [];
   const tasks = recordsIn(value["tasks"]);
   const open = new Set(tasks.map((one) => finiteNumber(one["id"])));
   let nextTask = nextNumber(
     value["nextTask"],
-    Math.max(0, ...tasks.map((one) => one["id"]).filter(isNumbered)),
+    tasks.map((one) => one["id"]).filter(isNumbered),
   );
-  const made: Task[] = [];
+  const made: Stored[] = [];
   const escalations: Record<string, unknown>[] = [];
   for (const one of listIn(value["escalations"])) {
     if (!isRecord(one)) {
@@ -391,14 +391,17 @@ export function migrateTasksV7(
       continue;
     }
     if (taskId === undefined) {
-      const task = createTask(
-        numberOfTask(nextTask),
-        {
-          title: trackingTitle(String(one["title"] ?? "")),
-          tracking: true,
-        },
-        now,
-      );
+      const task = {
+        id: nextTask,
+        title: trackingTitle(String(one["title"] ?? "")),
+        tracking: true,
+        rev: 1,
+        premiseRev: 1,
+        pulls: [],
+        agents: [],
+        createdAt: now,
+        updatedAt: now,
+      };
       nextTask += 1;
       made.push(task);
       escalations.push({ ...one, taskId: task.id });
@@ -464,17 +467,16 @@ export function migrateTasksV7(
       escalations,
     },
     now,
+    idOf,
   );
   said.push(...v9.said);
   let file = v9.file;
-  // Each given the default priority, as the store gives a task it makes
-  // (`TaskStore.createTask`); no deadline (one is set only when given).
-  for (const task of made) {
+  for (const { id: number } of made) {
     const priority = defaultPriority(file.tasks);
     file = {
       ...file,
       tasks: file.tasks.map((one) =>
-        one.id === task.id ? { ...one, priority } : one,
+        one.number === number ? { ...one, priority } : one,
       ),
     };
   }
@@ -512,9 +514,8 @@ const V8_DROPPED_CONDITIONS: Readonly<Record<string, string>> = {
 };
 
 /**
- * Version 8 → 9 (`TASKS_FILE_VERSION`): one ladder, bug reports apart
- * (`docs/orchestrator.md`, "Events, notifications and escalation"), on
- * the file as parsed.
+ * Version 8 → 9: one ladder, bug reports apart (`docs/orchestrator.md`,
+ * "Events, notifications and escalation").
  *
  * - A row's `given` (how many times it was said) becomes the rung of its
  *   first responder, told when it was recorded: each rung is told once.
@@ -534,6 +535,7 @@ const V8_DROPPED_CONDITIONS: Readonly<Record<string, string>> = {
 export function migrateTasksV8(
   value: Record<string, unknown>,
   now: number,
+  idOf: IdOf,
 ): ToldTasks {
   const said: string[] = [];
   const standings = Array.isArray(value["standings"])
@@ -563,7 +565,6 @@ export function migrateTasksV8(
         return [{ ...rest, rungs: [{ to, at: row["at"], text: row["text"] }] }];
       })
     : value["standings"];
-  said.push(...unparsedRows({ standings }));
   const tracking = new Set(
     recordsIn(value["tasks"])
       .filter((task) => task["tracking"] === true)
@@ -640,8 +641,6 @@ export function migrateTasksV8(
     );
     return [];
   });
-  // What an answer on its way to the leader names: an escalation this
-  // conversion took away (dropped, a bug report now) is left out, said.
   const kept = new Set(
     escalations.flatMap((one) => (isRecord(one) ? [String(one["id"])] : [])),
   );
@@ -675,20 +674,25 @@ export function migrateTasksV8(
       }),
     };
   });
-  const v10 = migrateTasksV9({
-    ...value,
-    version: 9,
-    tasks,
-    escalations,
-    ...(standings === undefined ? {} : { standings }),
-    ...(bugReports.length === 0 ? {} : { bugReports, nextBugReport: nextBug }),
-  });
+  const v10 = migrateTasksV9(
+    {
+      ...value,
+      version: 9,
+      tasks,
+      escalations,
+      ...(standings === undefined ? {} : { standings }),
+      ...(bugReports.length === 0
+        ? {}
+        : { bugReports, nextBugReport: nextBug }),
+    },
+    idOf,
+  );
   return { file: v10.file, said: [...said, ...v10.said] };
 }
 
 /**
- * Version 9 → 10 (`TASKS_FILE_VERSION`): each task records its primary
- * member (`Task.member`, stored as `primary`), on the file as parsed.
+ * Version 9 → 10: each task records its primary member (`Task.member`, stored
+ * as `primary`).
  *
  * - An entry provably superseded — stopped, its last session one a later
  *   entry of the task went on with — is dropped (`withoutSuperseded`'s
@@ -699,7 +703,10 @@ export function migrateTasksV8(
  *
  * Each thing dropped or chosen is a line of `said`.
  */
-export function migrateTasksV9(value: Record<string, unknown>): ToldTasks {
+export function migrateTasksV9(
+  value: Record<string, unknown>,
+  idOf: IdOf,
+): ToldTasks {
   const said: string[] = [];
   const tasks = listIn(value["tasks"]).map((task) => {
     if (!isRecord(task) || task["primary"] !== undefined) return task;
@@ -737,11 +744,10 @@ export function migrateTasksV9(value: Record<string, unknown>): ToldTasks {
       );
     return { ...task, agents };
   });
-  const v11 = migrateTasksV10({ ...value, version: 10, tasks });
+  const v11 = migrateTasksV10({ ...value, version: 10, tasks }, idOf);
   return { file: v11.file, said: [...said, ...v11.said] };
 }
 
-/** `record` with its key `from` renamed `to` (absent: as it is). */
 function renamed(
   record: Record<string, unknown>,
   from: string,
@@ -753,14 +759,15 @@ function renamed(
 }
 
 /**
- * Version 10 → 11 (`TASKS_FILE_VERSION`): the bug report is the 困りごと
- * (`model/troubles.ts`), its stored names renamed once: the file's
- * `bugReports` and `nextBugReport` are `troubles` and `nextTrouble`, and
- * what names one — an escalation's draft held under it, a task's mute
- * stored by it — names it as `trouble`, not `bug`.
+ * Version 10 → 11: the bug report is the 困りごと (`model/troubles.ts`), its
+ * stored names renamed once: the file's `bugReports` and `nextBugReport` are
+ * `troubles` and `nextTrouble`, and what names one — an escalation's draft held
+ * under it, a task's mute stored by it — names it as `trouble`, not `bug`.
  */
-export function migrateTasksV10(value: Record<string, unknown>): ToldTasks {
-  const said: string[] = [];
+export function migrateTasksV10(
+  value: Record<string, unknown>,
+  idOf: IdOf,
+): ToldTasks {
   const escalations = listIn(value["escalations"]).map((one) => {
     if (!isRecord(one) || !isRecord(one["draft"])) return one;
     const draft = one["draft"];
@@ -786,18 +793,13 @@ export function migrateTasksV10(value: Record<string, unknown>): ToldTasks {
     "nextBugReport",
     "nextTrouble",
   );
-  return {
-    file: tasksFromJson(
-      todaysForm(
-        {
-          ...file,
-          ...("escalations" in value ? { escalations } : {}),
-          ...("tasks" in value ? { tasks } : {}),
-          version: 11,
-        },
-        said,
-      ),
-    ),
-    said,
-  };
+  return migrateTasksV11(
+    {
+      ...file,
+      ...("escalations" in value ? { escalations } : {}),
+      ...("tasks" in value ? { tasks } : {}),
+      version: 11,
+    },
+    idOf,
+  );
 }

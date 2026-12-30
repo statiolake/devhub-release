@@ -1,5 +1,3 @@
-/** What the invariant is read off (`readInvariant`), where a test does not say. */
-
 import { itemAt } from "../../model/github.testKit.js";
 import { cardTreeOf } from "../../model/cardTree.js";
 import { NOW } from "../../model/taskMoment.testKit.js";
@@ -8,7 +6,7 @@ import type { Task } from "../../model/tasks.js";
 import type { InvariantInput } from "./invariant.js";
 import type { CardsReading, TaskWorkflow } from "./taskCards.js";
 
-/** A task's cards by its links alone, in no workflow, with `over`. */
+/** By its links alone, in no workflow, with `over`. */
 export function cardsRead(
 	task: Task,
 	over: Partial<CardsReading> = {},
@@ -23,7 +21,7 @@ export function cardsRead(
 	};
 }
 
-/** Its place in its Project's workflow: `reading`, as its Issue stands in lane Todo. */
+/** Its Issue stands in lane Todo. */
 export function inWorkflow(reading: WorkflowReading): TaskWorkflow {
 	return {
 		project: "acme/7",

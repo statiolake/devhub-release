@@ -1,5 +1,3 @@
-/** GitHub's GraphQL client: how a request ends, and what each end says of the limits. */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { postGraphQl } from "./githubGraphQl.js";
 import {
@@ -191,7 +189,7 @@ describe("GitHub's rate-limit headers", () => {
 			reason: { message: "GitHub: API rate limit exceeded" },
 			rateLimited: true,
 		});
-		// The network: a failure, not a limit's; nothing of REST's moved.
+		// The network.
 		vi.stubGlobal(
 			"fetch",
 			vi.fn().mockRejectedValue(new Error("fetch failed")),

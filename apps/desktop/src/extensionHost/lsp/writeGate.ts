@@ -1,8 +1,6 @@
 /**
- * Back-pressure for the host's way out (`Outbound`): `full` when a write
- * was not taken whole (Node's `write` answered false), `drained` on the
- * stream's `drain`. The servers' readers pause while it is congested and
- * resume when it drains, so their volume waits in their pipes.
+ * Back-pressure for the host's way out: `full` when a write was not taken whole
+ * (Node's `write` answered false), `drained` on the stream's `drain`.
  */
 
 import type { Outbound } from "./server.js";

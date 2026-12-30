@@ -1,17 +1,37 @@
 /** A stored task read back, with its agents and what waits on it. */
 
-import { gitHubItemUrl, linkId } from "../../github.js";
+import { gitHubItemUrl } from "../../github.js";
 import { finiteNumber } from "../../jsonValue.js";
 import { isOneOf } from "../../oneOf.js";
-import { refuse, checkNumbered } from "../../escalationChecks.js";
-import { isRecord, isStringList, stringsIn, listIn } from "../../record.js";
-import { agentIdWritten, isSessionId } from "../../ids.js";
+import {
+  refuse,
+  identityFrom,
+  checkTitle,
+  finiteTime,
+  strings,
+} from "../../escalationChecks.js";
+import {
+  isRecord,
+  isStringList,
+  stringsIn,
+  filledStringsIn,
+  listIn,
+} from "../../record.js";
+import {
+  type AgentId,
+  type EscalationId,
+  isSessionId,
+  readId,
+  type TaskId,
+} from "../../ids.js";
 import type { OtherEscalation, PersonWords } from "../../escalations.js";
 import { raisedFrom } from "./raised.js";
-import { isRowKind } from "../../condition.js";
-import { isNumbered, taskId, escalationId } from "../../orchestrationIds.js";
-import { checkTitle, finiteTime, strings } from "../../escalationChecks.js";
-import type { SuppressedEvent } from "../../escalationKinds.js";
+import {
+  type EscalationNumber,
+  isNumbered,
+  type TaskNumber,
+} from "../../orchestrationNumbers.js";
+import { type SuppressedEvent, suppressionOf } from "../../escalationKinds.js";
 import { ESTIMATES } from "../../plan.js";
 import type { FolderObstacle } from "../../resumeObstacle.js";
 import { TASK_SESSIONS_MAX, type TaskAgent } from "../../taskAgents.js";
@@ -36,23 +56,21 @@ import { isMachineId, type MachineId } from "../../machineId.js";
 export function taskFrom(value: unknown, index: number): Task {
   const where = `task ${String(index + 1)}`;
   if (!isRecord(value)) refuse(`${where} is not a task.`);
-  const id = value["id"];
-  checkNumbered(id, where);
   if (typeof value["title"] !== "string") refuse(`${where} has no title.`);
   const agents = listIn(value["agents"]);
   const request = value["request"];
-  const rev = value["rev"];
+  const rev = isNumbered(value["rev"]) ? value["rev"] : 1;
   const premiseRev = value["premiseRev"];
   const estimate = value["estimate"];
   const deadline = value["deadline"];
   const scope = strings(value["scope"], `${where}'s scope`);
   const priority = finiteNumber(value["priority"]);
   return {
-    id: taskId(id),
+    ...identityFrom<TaskId, TaskNumber>(value, where),
     title: checkTitle(value["title"], "a task"),
-    rev: isNumbered(rev) ? rev : 1,
+    rev,
     // Kept before the split: its rev.
-    premiseRev: isNumbered(premiseRev) ? premiseRev : isNumbered(rev) ? rev : 1,
+    premiseRev: isNumbered(premiseRev) ? premiseRev : rev,
     ...(isOneOf(ESTIMATES, estimate) ? { estimate } : {}),
     ...(scope.length === 0 ? {} : { scope: checkScopes(scope) }),
     ...(value["ephemeral"] === true ? { ephemeral: true as const } : {}),
@@ -66,15 +84,9 @@ export function taskFrom(value: unknown, index: number): Task {
             at: deadline["at"],
             setAt: deadline["setAt"],
             weight0: deadline["weight0"],
-            ...(isNumbered(deadline["escalated"])
-              ? { escalated: escalationId(deadline["escalated"]) }
-              : {}),
           },
         }
       : {}),
-    // A file from before one controlling Issue (`links`, `linkLabels`,
-    // `relations`) was converted with version 6 (`migrateTasksV5`,
-    // `../old/oneIssuePerTask.ts`): only what the task keeps now is read.
     ...(typeof value["issue"] === "string"
       ? { issue: checkIssueUrl(value["issue"]) }
       : {}),
@@ -84,7 +96,7 @@ export function taskFrom(value: unknown, index: number): Task {
     agents: agents.map((one: unknown, at: number) =>
       agentFrom(one, `${where}'s agent ${String(at + 1)}`),
     ),
-    ...memberFrom(value["primary"], agents, where),
+    ...memberFrom(value["memberId"], agents, where),
     ...(isRecord(request) && typeof request["text"] === "string"
       ? {
           request: {
@@ -98,8 +110,6 @@ export function taskFrom(value: unknown, index: number): Task {
       : {}),
     createdAt: finiteTime(value["createdAt"], `${where}'s creation`),
     updatedAt: finiteTime(value["updatedAt"], `${where}'s update`),
-    // `lastReview` (the retired 完了 review) is the loader's to drop, said
-    // (`../old/leftovers.ts`, `withoutLeftovers`).
     ...approvalsFrom(value["approvals"]),
     ...placedFrom(value["placed"]),
     ...suppressedFrom(value["suppressed"]),
@@ -108,8 +118,6 @@ export function taskFrom(value: unknown, index: number): Task {
           metWaits: stringsIn(value["metWaits"]),
         }
       : {}),
-    // The loop's fields (`queuedStart`, `lastNeedsHandling`: the retired
-    // run queue's and reminder's) are the loader's to drop, said.
     ...failedActsFrom(value["failedActs"]),
     ...cleanupHoldFrom(value["cleanupHold"]),
     ...wordsFrom(value["instruction"]),
@@ -121,7 +129,7 @@ export function taskFrom(value: unknown, index: number): Task {
 
 function agentFrom(value: unknown, where: string): TaskAgent {
   if (!isRecord(value)) refuse(`${where} is not an agent.`);
-  const agentId = agentIdWritten(value["agentId"]);
+  const agentId = readId<AgentId>(value["agentId"]);
   const name = value["name"];
   if (agentId === undefined) refuse(`${where} has no agent id.`);
   const text = (key: string) =>
@@ -160,7 +168,7 @@ function agentFrom(value: unknown, where: string): TaskAgent {
       ? {}
       : {
           ranAs: strings(value["ranAs"], `${where}'s earlier ids`).flatMap(
-            (id) => agentIdWritten(id) ?? [],
+            (id) => readId<AgentId>(id) ?? [],
           ),
         }),
     boundAt: finiteTime(value["boundAt"], `${where}'s binding`),
@@ -179,10 +187,7 @@ function agentFrom(value: unknown, where: string): TaskAgent {
   } as TaskAgent;
 }
 
-/**
- * A record's `folderGone`, when it is one; anything else is no record of
- * it (the resume asks again).
- */
+/** Anything that is no record of it is left out: the resume asks again. */
 function folderGoneFrom(
   value: unknown,
 ): { readonly folderGone: FolderObstacle } | Record<string, never> {
@@ -198,9 +203,7 @@ function folderGoneFrom(
   return {};
 }
 
-/** `task` as it is stored: its member under `primary` (`memberFrom` reads it back), its Issue and pull requests by URL. */
 export function taskJson({
-  member,
   issue,
   pulls,
   ...task
@@ -209,12 +212,11 @@ export function taskJson({
     ...task,
     ...(issue === undefined ? {} : { issue: gitHubItemUrl(issue) }),
     pulls: pulls.map(gitHubItemUrl),
-    ...(member === undefined ? {} : { primary: member }),
   };
 }
 
 /**
- * A task's member, stored as `primary`: one of its agents' ids, or refused —
+ * A task's member: one of its agents' ids, or refused —
  * a stored one that names no agent of the task is a corrupt file, not a task
  * with no member.
  */
@@ -222,20 +224,19 @@ function memberFrom(
   value: unknown,
   agents: readonly unknown[],
   where: string,
-): Pick<Task, "member"> {
+): Pick<Task, "memberId"> {
   if (value === undefined) return {};
-  const member = agentIdWritten(value);
+  const memberId = readId<AgentId>(value);
   if (
-    member === undefined ||
-    !agents.some((one) => isRecord(one) && one["agentId"] === member)
+    memberId === undefined ||
+    !agents.some((one) => isRecord(one) && one["agentId"] === memberId)
   )
     refuse(
-      `${where}'s primary ${JSON.stringify(value)} is not one of its agents.`,
+      `${where}'s member ${JSON.stringify(value)} is not one of its agents.`,
     );
-  return { member };
+  return { memberId };
 }
 
-/** A task's `suppressed`, read back; one that does not read is left out. */
 function suppressedFrom(value: unknown): { suppressed?: Task["suppressed"] } {
   if (!Array.isArray(value)) return {};
   const suppressed = value.flatMap((one): SuppressedEvent[] => {
@@ -244,25 +245,17 @@ function suppressedFrom(value: unknown): { suppressed?: Task["suppressed"] } {
     const by = raisedFrom(one["by"]);
     if (
       typeof event !== "string" ||
-      !isRowKind(event) ||
       typeof subject !== "string" ||
       by === undefined ||
       typeof at !== "number"
     )
       return [];
-    return [
-      {
-        event,
-        subject: subject === "" ? "" : linkId(subject),
-        by,
-        at,
-      },
-    ];
+    const mute = suppressionOf(event, subject);
+    return mute === undefined ? [] : [{ ...mute, by, at }];
   });
   return suppressed.length === 0 ? {} : { suppressed };
 }
 
-/** A task's `placed`, read back; one that does not read is left out. */
 function placedFrom(value: unknown): { placed?: TaskPlacement } {
   if (!isRecord(value)) return {};
   const { project, state, lane, assignees, at } = value;
@@ -281,36 +274,37 @@ function placedFrom(value: unknown): { placed?: TaskPlacement } {
   };
 }
 
-/** A task's `approvals`, read back; one that does not read is left out. */
 function approvalsFrom(value: unknown): { approvals?: Task["approvals"] } {
   if (!isRecord(value)) return {};
   const approvals = Object.fromEntries(
-    Object.entries(value).flatMap(([step, one]) =>
-      isRecord(one) &&
-      step !== "" &&
-      isNumbered(one["escalation"]) &&
-      typeof one["at"] === "number"
+    Object.entries(value).flatMap(([step, one]) => {
+      const escalationId = isRecord(one)
+        ? readId<EscalationId>(one["escalationId"])
+        : undefined;
+      return isRecord(one) &&
+        step !== "" &&
+        escalationId !== undefined &&
+        typeof one["at"] === "number"
         ? [
             [
               step,
               {
-                escalation: escalationId(one["escalation"]),
+                escalationId,
                 at: one["at"],
                 ...(one["entered"] === true ? { entered: true as const } : {}),
               },
             ] as const,
           ]
-        : [],
-    ),
+        : [];
+    }),
   );
   return Object.keys(approvals).length === 0 ? {} : { approvals };
 }
 
-/** Pictures' paths as kept: a list of strings, none empty; else none. */
 function picturesFrom(value: unknown): {
   readonly pictures?: readonly string[];
 } {
-  const paths = stringsIn(value).filter((one) => one !== "");
+  const paths = filledStringsIn(value);
   return paths.length === 0 ? {} : { pictures: paths };
 }
 
@@ -335,9 +329,8 @@ function wordsFrom(value: unknown): Pick<Task, "instruction"> {
 }
 
 /**
- * A task's answers waiting for the leader, read back. One that does not
- * read is the person's answer lost: the file is refused, never read
- * without it (`answerFrom`).
+ * One that does not read is the person's answer lost: the file is refused,
+ * never read without it.
  */
 function escalationAnswersFrom(
   value: unknown,
@@ -357,11 +350,13 @@ function escalationAnswersFrom(
   return answers.length === 0 ? {} : { escalationAnswers: answers };
 }
 
-/** One answer for the leader as kept (`AnswerDelivery`); undefined: it does not read. */
 export function answerFrom(value: unknown): AnswerDelivery | undefined {
+  if (!isRecord(value)) return undefined;
+  const escalationId = readId<EscalationId>(value["escalationId"]);
+  const { number } = value;
   if (
-    !isRecord(value) ||
-    !isNumbered(value["escalation"]) ||
+    escalationId === undefined ||
+    !isNumbered(number) ||
     typeof value["at"] !== "number" ||
     typeof value["title"] !== "string" ||
     !Array.isArray(value["answers"])
@@ -380,27 +375,26 @@ export function answerFrom(value: unknown): AnswerDelivery | undefined {
   if (value["others"] !== undefined) {
     if (!Array.isArray(value["others"])) return undefined;
     for (const one of value["others"]) {
-      if (
-        !isRecord(one) ||
-        !isNumbered(one["id"]) ||
-        !isNumbered(one["taskId"]) ||
-        typeof one["title"] !== "string"
-      )
-        return undefined;
+      if (!isRecord(one) || typeof one["title"] !== "string") return undefined;
+      const taskId = readId<TaskId>(one["taskId"]);
+      const { taskNumber } = one;
+      if (taskId === undefined || !isNumbered(taskNumber)) return undefined;
       others.push({
-        id: escalationId(one["id"]),
-        taskId: taskId(one["taskId"]),
+        ...identityFrom<EscalationId, EscalationNumber>(one, "an answer"),
+        taskId,
+        taskNumber: taskNumber as TaskNumber,
         title: one["title"],
       });
     }
   }
   const accepted = value["accepted"];
-  const contact = agentIdWritten(value["contact"]);
+  const contactId = readId<AgentId>(value["contactId"]);
   return {
-    escalation: escalationId(value["escalation"]),
+    escalationId,
+    number: number as EscalationNumber,
     at: value["at"],
     title: value["title"],
-    ...(contact === undefined ? {} : { contact }),
+    ...(contactId === undefined ? {} : { contactId }),
     answers,
     ...(isRecord(accepted) && typeof accepted["recommendation"] === "string"
       ? { accepted: { recommendation: accepted["recommendation"] } }
@@ -420,7 +414,6 @@ function isLeftover(value: unknown): value is Leftover {
   );
 }
 
-/** A cleanup's hold read back; undefined when it does not read. */
 function cleanupHoldFrom(value: unknown): { cleanupHold?: CleanupHold } {
   if (!isRecord(value)) return {};
   const { what, why, note, leftovers, at, keepWorktrees, worktrees } = value;

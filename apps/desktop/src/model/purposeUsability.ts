@@ -1,38 +1,7 @@
 /**
- * Whether a profile can start a session now, for `[orchestrator.purposes]`
- * (`pickPurposeProfile`), from what DevHub already knows of its provider:
- *
- * - its start problem (the CLI not found, the profile not resolvable);
- * - the usage reader's note that the CLI is not on this Mac;
- * - a usage window at or over `threshold` percent, until its reset — the
- *   Task Manager's readings (Claude's 5-hour and weekly windows from
- *   `get_usage` and the stream's `rate_limit_event`; Codex's primary and
- *   secondary from `account/rateLimits/updated` and its reader);
- * - an agent of that provider stopped at a usage limit, until the limit is
- *   over (`limitOverAt`), whether or not DevHub goes on with it by itself;
- * - an agent of that provider stopped because its provider says it is not
- *   signed in (`AgentStop` `sign_in`), while it stands: a condition of the
- *   CLI as the limit is, so a member started afresh on it (「閉じて開き直す」)
- *   would stop the same way. A turn that failed for another reason is that
- *   turn's, not the CLI's: it makes nothing unusable.
- *
- * Subscriptions come before pay-per-use. `pickPurposeProfile` asks in two
- * passes over the whole chain: first `subscription`, where only the
- * profile's own plan counts (`viaApi` and extra usage ignored); then
- * `paid`, where Claude's paid routes count too:
- *
- * - the API key (`viaApi`: `[claude] api_switch`, a key readable and the
- *   hard monthly limit allowing it): windows and limit stops do not make it
- *   unusable, the session runs on the API key
- *   (`main/agent/claudeBilling.ts`);
- * - extra usage (`extraUsageRemains`: enabled and under its monthly limit, as
- *   the usage endpoint last said): a full window does not make it unusable,
- *   Claude Code goes on past the plan's limit by itself. A limit stop still
- *   does: it says extra usage did not cover that turn.
- *
- * Which of the two is taken follows `billingChoice`: the API first when
- * `api_before_extra_usage` (the default), else extra usage first
- * (`paidRouteFrom`). Start problems make a profile unusable in either pass.
+ * What DevHub knows of a profile's provider, from which it is told whether the
+ * profile can start a session now (`docs/orchestrator.md`, "Usable
+ * now").
  */
 
 import type { AgentProfileKind } from "./agentProfile.js";
@@ -47,52 +16,55 @@ import {
 
 export interface UsabilityFacts {
   readonly provider: AgentProfileKind;
-  /** Why the profile cannot be started here; undefined: it can. */
+  /** Why the profile cannot be started here. */
   readonly problem?: Reason;
   readonly cliNotFound?: boolean;
   readonly windows?: readonly UsageWindow[];
-  /** When the limit of each agent of this provider stopped at one is over. */
   readonly limitStops?: readonly number[];
-  /** An open agent of this provider stopped for want of a sign-in, by name; undefined: none. */
+  /**
+   * An open agent of this provider stopped for want of a sign-in, by name. A
+   * member started afresh on that CLI would stop the same way; a turn that
+   * failed for another reason says nothing of the CLI.
+   */
   readonly signedOut?: string;
   readonly threshold: number;
   readonly now: number;
-  /** The provider runs on API billing where its subscription is out (Claude's fallback). */
   readonly viaApi?: boolean;
-  /** Claude's extra usage covers what the plan's windows do not. */
   readonly extraUsageRemains?: boolean;
-  /** `[claude] api_before_extra_usage`; default true. */
+  /** `[claude] api_before_extra_usage`: true when absent. */
   readonly apiBeforeExtraUsage?: boolean;
 }
 
-/** A pass of `pickPurposeProfile`: the plans alone, then the paid routes too. */
+/** A pass of `pickPurposeProfile`. */
 export const PURPOSE_PASSES = ["subscription", "paid"] as const;
 export type PurposePass = (typeof PURPOSE_PASSES)[number];
-/** A paid route a profile is usable through, past its plan. */
 export type PaidRoute = "api" | "extra-usage";
 
-/** What stands in the way of a profile in a pass: why it cannot start, or, in the `paid` one, the paid route it can start by. */
-export type PassUsability = Unusable | { readonly route: PaidRoute };
+/** What a profile is, that cannot start on its plan. */
+export type PassUsability =
+  | { readonly kind: "unusable"; readonly unusable: Unusable }
+  | { readonly kind: "paid"; readonly route: PaidRoute };
 
 /**
- * Why the profile cannot start a session in `pass`; undefined: it can on its
- * plan. In the `paid` pass, a profile usable only through a paid route gives
- * that route (`paidRouteFrom`).
+ * Undefined: it can start on its plan. A profile usable only by a paid route
+ * gives that route in the `paid` pass.
  */
 export function purposeUsability(
   facts: UsabilityFacts,
   pass: PurposePass,
 ): PassUsability | undefined {
   const own = unusableFrom(facts, "subscription");
-  if (own === undefined || pass === "subscription") return own;
-  if (facts.problem !== undefined || facts.cliNotFound === true) return own;
+  if (own === undefined) return undefined;
+  const unusable = { kind: "unusable", unusable: own } as const;
+  if (pass === "subscription" || unstartable(facts) !== undefined)
+    return unusable;
   const route = paidRouteFrom(facts);
-  return route === undefined ? own : { route };
+  return route === undefined ? unusable : { kind: "paid", route };
 }
 
 /**
- * The paid route Claude would take past its plan now, in `billingChoice`'s
- * order; undefined: none. Extra usage does not cover a limit stop still ahead.
+ * Extra usage does not cover a limit stop still ahead: the stop says so of that
+ * turn.
  */
 export function paidRouteFrom(facts: UsabilityFacts): PaidRoute | undefined {
   const extraUsageRemains =
@@ -105,10 +77,6 @@ export function paidRouteFrom(facts: UsabilityFacts): PaidRoute | undefined {
   });
 }
 
-/**
- * The paid route taken of those open: the API or the plan's extra usage,
- * the API first where the person has it so.
- */
 export function paidRouteOf(
   open: Required<
     Pick<UsabilityFacts, "viaApi" | "extraUsageRemains" | "apiBeforeExtraUsage">
@@ -119,15 +87,9 @@ export function paidRouteOf(
   return open.viaApi ? "api" : undefined;
 }
 
-/**
- * Why the profile cannot start a session now. `paid` (the default): through
- * any route, its plan or a paid one; `subscription`: on its plan alone.
- */
-export function unusableFrom(
-  facts: UsabilityFacts,
-  pass: PurposePass = "paid",
-): Unusable | undefined {
-  const { provider, now } = facts;
+/** Whatever pays for it. */
+function unstartable(facts: UsabilityFacts): Unusable | undefined {
+  const { provider } = facts;
   if (facts.problem !== undefined) return { provider, reason: facts.problem };
   if (facts.cliNotFound === true)
     return {
@@ -137,6 +99,20 @@ export function unusableFrom(
         shown: "CLI がこのマシンにない",
       },
     };
+  return undefined;
+}
+
+/**
+ * Why the profile cannot start a session now by any route, or, in the
+ * `subscription` pass, on its plan alone.
+ */
+export function unusableFrom(
+  facts: UsabilityFacts,
+  pass: PurposePass = "paid",
+): Unusable | undefined {
+  const { provider, now } = facts;
+  const none = unstartable(facts);
+  if (none !== undefined) return none;
   const paid = pass === "paid";
   if (paid && facts.viaApi === true) return undefined;
   if (facts.signedOut !== undefined)
@@ -169,7 +145,6 @@ export function unusableFrom(
   return undefined;
 }
 
-/** The profiles the person's pickers and menus offer: never a hidden one. */
 export function offeredProfiles<T extends { readonly hidden?: boolean }>(
   profiles: readonly T[],
 ): readonly T[] {

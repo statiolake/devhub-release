@@ -7,66 +7,108 @@
  * (`pane/usePaneDrag.ts`) — so there is one mark and one picture, whatever is
  * dragged and wherever it is.
  *
- * The mark is over the pages, in the window's coordinates, taking no input;
- * moved, the old one fades as the new one comes. What is beside the pointer
- * is a float of the window's (`window/floats.ts`), and follows the pointer
- * with no motion. While it is shown every browser page is a still of itself,
- * so a drag of files, which such a page may take itself, says no words.
+ * The mark is over the pages, in the window's coordinates, taking no input:
+ * it grows out of the pointer, and goes from place to place as one box. What
+ * is beside the pointer is a float of the window's (`window/floats.ts`), and
+ * follows the pointer with no motion.
  */
 
 import { placedAt, type LayoutRect, type Point } from "../../model/geometry";
-import { motionMs } from "../motion";
+import { boxFrom, fade, motionMs } from "../motion";
 import { floatLayer } from "../window/floats";
 import "./pageDrops.css";
 
-/** What is said beside the pointer. */
 export interface DragWords {
-  /** What is dragged, where DevHub draws it itself: the browser draws a row it drags. */
+  /**
+   * Only where DevHub draws what is dragged itself: the browser draws a row it
+   * drags.
+   */
   readonly name?: string | undefined;
-  /** What letting go here does, or that it does nothing. */
   readonly says?: string | undefined;
   /** Why not, or more of what it does. */
   readonly more?: string | undefined;
-  /** Another way to let go here. */
   readonly hint?: string | undefined;
   /** Letting go here does nothing, and `more` says why. */
   readonly refused?: boolean;
 }
 
 export interface DragPicture {
-  /** The place that would take it; none: nothing does. */
   readonly mark?: LayoutRect | undefined;
-  /** What is said, and where the pointer is. */
   readonly words?: (DragWords & Point) | undefined;
 }
 
 /** How far from the pointer the words begin, and from the window's edges they end (`--space-3`). */
 export const WORDS_AWAY = 12;
 
-let mark: { readonly element: HTMLElement; readonly at: string } | undefined;
+let mark:
+  | {
+      readonly element: HTMLElement;
+      at: string;
+      moving?: Animation | undefined;
+    }
+  | undefined;
 let words: { readonly element: HTMLElement; readonly said: string } | undefined;
 
-function drawMark(rect: LayoutRect | undefined): void {
+/** How large the mark is as it comes out of the pointer, of its size there. */
+const COMES_AT = 0.6;
+
+/** `rect` as the mark comes out of `pointer`; out of its own middle where there is none. */
+function outOf(rect: LayoutRect, pointer: Point | undefined): LayoutRect {
+  const from = pointer ?? {
+    x: rect.x + rect.width / 2,
+    y: rect.y + rect.height / 2,
+  };
+  return {
+    x: from.x + (rect.x - from.x) * COMES_AT,
+    y: from.y + (rect.y - from.y) * COMES_AT,
+    width: rect.width * COMES_AT,
+    height: rect.height * COMES_AT,
+  };
+}
+
+/** It goes where it is drawn now, which may be on its way. */
+function leaveMark({ element, moving }: NonNullable<typeof mark>): void {
+  const opacity = Number(getComputedStyle(element).opacity);
+  Object.assign(element.style, placedAt(element.getBoundingClientRect()));
+  moving?.cancel();
+  const going = fade(element, opacity, 0);
+  if (going === undefined) {
+    element.remove();
+    return;
+  }
+  element.dataset["leaving"] = "";
+  setTimeout(() => {
+    element.remove();
+  }, motionMs("--motion-fast"));
+}
+
+function drawMark(
+  rect: LayoutRect | undefined,
+  pointer: Point | undefined,
+): void {
   const at = rect === undefined ? undefined : JSON.stringify(rect);
   if (mark?.at === at) return;
-  const was = mark?.element;
-  mark = undefined;
-  if (was !== undefined) {
-    const fade = motionMs("--motion-fast");
-    if (fade === 0) was.remove();
-    else {
-      was.dataset["leaving"] = "";
-      setTimeout(() => {
-        was.remove();
-      }, fade);
-    }
+  if (rect === undefined || at === undefined) {
+    if (mark !== undefined) leaveMark(mark);
+    mark = undefined;
+    return;
   }
-  if (rect === undefined || at === undefined) return;
-  const element = document.createElement("div");
-  element.className = "drop-mark";
+  if (mark === undefined) {
+    const element = document.createElement("div");
+    element.className = "drop-mark";
+    Object.assign(element.style, placedAt(rect));
+    document.body.append(element);
+    mark = { element, at };
+    mark.moving = boxFrom(element, outOf(rect, pointer), rect, 0);
+    return;
+  }
+  const { element, moving } = mark;
+  const from = element.getBoundingClientRect();
+  const opacity = Number(getComputedStyle(element).opacity);
+  moving?.cancel();
   Object.assign(element.style, placedAt(rect));
-  document.body.append(element);
-  mark = { element, at };
+  mark.at = at;
+  mark.moving = boxFrom(element, from, rect, opacity);
 }
 
 function line(className: string, text: string): HTMLElement {
@@ -110,13 +152,12 @@ function drawWords(now: DragPicture["words"]): void {
   element.style.transform = `translate(${String(beside(x, width, window.innerWidth))}px, ${String(beside(y, height, window.innerHeight))}px)`;
 }
 
-/** The drag as it is now, whole: what is not given is not drawn. */
+/** What is not given is not drawn. */
 export function drawDrag(picture: DragPicture): void {
-  drawMark(picture.mark);
+  drawMark(picture.mark, picture.words);
   drawWords(picture.words);
 }
 
-/** No drag: nothing is drawn of one. */
 export function clearDrag(): void {
   drawDrag({});
 }

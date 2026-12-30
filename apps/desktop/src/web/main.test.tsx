@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
 /**
- * The phone's page as it starts (`main.tsx`, `pageStart.ts`): it is never an
- * empty page. A phone reloading as it comes back from the background often
- * asks before its network is back; that request failing, hanging, or meeting
- * a 502 from the server in front of DevHub drew nothing at all, which on a
- * phone in dark mode is a black screen.
+ * The phone's page as it starts, or cannot (`docs/web-ui.md`, "When the page
+ * cannot start, or stops").
  */
 
 import { hushed } from "../model/console.testKit";
@@ -36,7 +33,6 @@ function json(status: number, body: unknown): Response {
   });
 }
 
-/** Load the page afresh, as a reload does, with `fetch` answering as given. */
 async function loadPage(answer: Fetch): Promise<void> {
   document.body.innerHTML = '<div id="root"></div>';
   vi.stubGlobal("fetch", vi.fn(answer));
@@ -46,7 +42,6 @@ async function loadPage(answer: Fetch): Promise<void> {
   });
 }
 
-/** A request that never comes back until it is aborted. */
 const hangs: Fetch = (_input, init) =>
   new Promise((_resolve, reject) => {
     init?.signal?.addEventListener("abort", () =>
@@ -54,7 +49,6 @@ const hangs: Fetch = (_input, init) =>
     );
   });
 
-/** What DevHub answers a refused request with: the refusal's wire. */
 const refusal = (words: string) => errorWire(new Refusal(words));
 
 afterEach(() => {
@@ -132,7 +126,6 @@ describe("DevHub's theme on a page that is signed out", () => {
 });
 
 describe("a page of another build than DevHub", () => {
-  /** How the browser came by the page. */
   const loadedBy = (type: string | undefined) =>
     vi
       .spyOn(performance, "getEntriesByType")
@@ -220,7 +213,6 @@ describe("pageStart", () => {
     expect(
       await beginSignedIn("x", { fetch: answering(() => json(200, {})) }),
     ).toEqual({ kind: "signed-in" });
-    // One that is not is told of its code.
     expect(
       await beginSignedIn("x", {
         fetch: answering(() =>

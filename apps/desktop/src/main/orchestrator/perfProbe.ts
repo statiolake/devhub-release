@@ -2,7 +2,7 @@
  * A dev-only probe of what the orchestrator costs the main process
  * (`DEVHUB_ORCH_PERF=1`): the event loop's lag — how long IPC and window
  * input wait behind main's work — and the time each projection
- * (`observe`) and each board (`wire`) takes, summed up every 10 s on the
+ * (`observe`) and each board (`wire`) takes, summed up every `EVERY_MS` on the
  * log. Off (the default): `timed` runs its work and nothing else.
  */
 import { LoopDelay } from "../loopDelay.js";
@@ -19,7 +19,6 @@ interface Tally {
 const tallies = new Map<string, Tally>();
 let timer: ReturnType<typeof setInterval> | undefined;
 
-/** Run `work`, timed under `name` while the probe is on. */
 export function timed<T>(name: string, work: () => T): T {
 	if (!ON) return work();
 	const started = performance.now();
@@ -35,7 +34,7 @@ export function timed<T>(name: string, work: () => T): T {
 	}
 }
 
-/** Start the probe's summaries on `log` (once; nothing while it is off). */
+/** Once; nothing while it is off. */
 export function startPerfProbe(log: (line: string) => void): void {
 	if (!ON || timer !== undefined) return;
 	const delay = new LoopDelay();

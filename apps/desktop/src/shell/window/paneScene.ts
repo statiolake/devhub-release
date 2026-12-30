@@ -5,7 +5,7 @@
  * `paneGlide.ts` draws them.
  */
 
-import type { PageId } from "../../model/pageId";
+import type { PaneId, TabId } from "../../model/ids";
 import { RESIZE_STEP_CELLS } from "../../model/paneCommands";
 import {
   edgesOf,
@@ -27,11 +27,11 @@ export interface PaneScene {
   /** The tree's rectangle: when it changes, the window or a column did. */
   readonly body: LayoutRect;
   /** The tab on screen, and how many there are. */
-  readonly tab: number;
+  readonly tab: TabId;
   readonly tabs: number;
-  readonly zoomed: PageId | undefined;
+  readonly zoomed: PaneId | undefined;
   /** Every pane drawn, by id. */
-  readonly panes: ReadonlyMap<PageId, LayoutRect>;
+  readonly panes: ReadonlyMap<PaneId, LayoutRect>;
   /** A terminal's cell: what a key sizes a pane by (`RESIZE_STEP_CELLS`). */
   readonly cell: Size;
 }
@@ -70,7 +70,7 @@ export function goesOnStepping(
 
 /** Whether every pane is still on the side of every other that it was on: however far a divider goes, it is. */
 function sameOrder(before: PaneScene, after: PaneScene): boolean {
-  const besides = (scene: PaneScene, one: PageId, other: PageId) => {
+  const besides = (scene: PaneScene, one: PaneId, other: PaneId) => {
     const a = scene.panes.get(one)!;
     const b = scene.panes.get(other)!;
     return { left: a.x + a.width <= b.x, above: a.y + a.height <= b.y };
@@ -93,6 +93,12 @@ function samePanes(before: PaneScene, after: PaneScene): boolean {
   );
 }
 
+/** Whether two pictures of a tree are of one tab: as many tabs, the same one on screen. */
+export const sameTab = (
+  before: Pick<PaneScene, "tab" | "tabs">,
+  after: Pick<PaneScene, "tab" | "tabs">,
+): boolean => before.tab === after.tab && before.tabs === after.tabs;
+
 /**
  * How `before` turns into `after`: a planner's change; `"same"` when no
  * pane moved (a motion still running goes on to where it was going); or
@@ -106,7 +112,7 @@ export function changeBetween(
 ): SceneChange {
   if (before === undefined) return "at once";
   if (!sameRect(before.body, after.body)) return "at once";
-  if (before.tab !== after.tab || before.tabs !== after.tabs) return "at once";
+  if (!sameTab(before, after)) return "at once";
   if (before.zoomed !== after.zoomed)
     return { kind: "zoom", zoomIn: after.zoomed !== undefined };
   if (!samePanes(before, after)) return { kind: "structural" };
@@ -144,12 +150,12 @@ export function restingPlace(box: LayoutRect): DrawnPlace {
  * the keys is over the others.
  */
 export function sceneTransition(
-  opts: Leaving<PageId> & {
+  opts: Leaving<PaneId> & {
     readonly before: PaneScene;
     readonly after: PaneScene;
-    readonly focused?: PageId;
+    readonly focused?: PaneId;
   },
-): Transition<PageId> {
+): Transition<PaneId> {
   const { change, shown, before, after } = opts;
   return plan({
     change,
@@ -255,31 +261,20 @@ export function uncoveredBy(
   return Object.values(insets).some((one) => one > 0) ? insets : undefined;
 }
 
-/**
- * What each pane of a tab covers, by pane. A pane is named by the page on
- * top of it (`layoutTree.ts`), so a glance changes its pane's name: the
- * pane that arrives covers the one that was, and the pane that comes back
- * is one that was covered.
- */
-export type PaneTops = ReadonlyMap<PageId, readonly PageId[]>;
+/** How many pages each pane of a tab covers with the one it shows. */
+export type PaneDepths = ReadonlyMap<PaneId, number>;
 
-/** The panes that arrived as a glance: each covers a pane that was shown. */
+/** The panes in which a glance arrived: over the page each of them showed. */
 export function glancesArrived(
-  before: PaneTops,
-  after: PaneTops,
-): readonly PageId[] {
+  before: PaneDepths,
+  after: PaneDepths,
+): readonly PaneId[] {
   return [...after]
-    .filter(
-      ([pane, under]) =>
-        !before.has(pane) && under.some((one) => before.has(one)),
-    )
+    .filter(([pane, depth]) => depth > (before.get(pane) ?? depth))
     .map(([pane]) => pane);
 }
 
-/**
- * Whether a glance left between two pictures of one tab: a pane shown now
- * was covered by a pane that is gone.
- */
-export function glanceLeft(before: PaneTops, after: PaneTops): boolean {
+/** Whether a glance left between two pictures of one tab: what it covered is shown again. */
+export function glanceLeft(before: PaneDepths, after: PaneDepths): boolean {
   return glancesArrived(after, before).length > 0;
 }

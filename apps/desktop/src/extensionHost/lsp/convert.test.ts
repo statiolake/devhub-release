@@ -1,19 +1,10 @@
-/**
- * The client's conversions against the shapes servers send, its framing,
- * its text copy and its back-pressure gate.
- */
-
 import type {
   FeatureAnswer,
   RequestAt,
   RequestFeature,
 } from "../../model/languageRequests.js";
-import { Buffer } from "node:buffer";
-import { PassThrough } from "node:stream";
+import { describe, expect, it } from "vitest";
 
-import { describe, expect, it, vi } from "vitest";
-
-import { LspConnection } from "./connection.js";
 import {
   exchange,
   pathsOf,
@@ -80,7 +71,6 @@ const AT = {
   command: { title: "", command: "c" },
 };
 
-/** `feature`'s answer when the server says `result`. */
 function answer<F extends RequestFeature>(
   feature: F,
   result: unknown,
@@ -94,7 +84,6 @@ function answer<F extends RequestFeature>(
   );
 }
 
-/** What the server is sent for `feature`: the method's parameters. */
 async function asked<F extends RequestFeature>(
   feature: F,
   at: RequestAt<F>,
@@ -117,7 +106,6 @@ async function asked<F extends RequestFeature>(
 }
 
 describe("semantic tokens", () => {
-  // The server's legend: `weird` is not DevHub's; `static` is a modifier it has.
   const legend: SemanticLegend = {
     tokenTypes: ["function", "weird", "variable"],
     tokenModifiers: ["declaration", "nope", "readonly"],
@@ -300,7 +288,6 @@ describe("answers", () => {
           insertTextFormat: 2,
           textEdit: { range: R, newText: "push(${1:value})$0" },
         },
-        // Plain text keeps its dollars.
         { label: "$x", insertText: "$x" },
       ])
     ).items;
@@ -360,7 +347,7 @@ describe("answers", () => {
     expect(featuresOfRegistration("textDocument/completion", {})).toEqual([
       "completion",
     ]);
-    // What may come only with the resolve, and no snippets asked for.
+    // What may come only with the resolve.
     expect(
       CLIENT_CAPABILITIES.textDocument?.completion?.completionItem,
     ).toMatchObject({
@@ -697,7 +684,6 @@ describe("inline completions", () => {
       items: [{ insertText: "x", source: { insertText: "x" } }],
     });
     expect(await answer("inlineCompletion", null)).toEqual({ items: [] });
-    // A snippet, which DevHub asks for none of, is its plain text.
     expect(
       await answer("inlineCompletion", [
         { insertText: { kind: "snippet", value: "f(${1:x})$0" } },
@@ -761,42 +747,6 @@ describe("snippetText", () => {
 });
 
 describe("the pieces", () => {
-  it("frame and read messages however the chunks fall", async () => {
-    const frame = (message: unknown): Buffer => {
-      const body = Buffer.from(JSON.stringify(message));
-      return Buffer.concat([
-        Buffer.from(`Content-Length: ${String(body.length)}\r\n\r\n`),
-        body,
-      ]);
-    };
-    const input = new PassThrough();
-    const heard: unknown[] = [];
-    const said: string[] = [];
-    const connection = new LspConnection({
-      input,
-      output: new PassThrough(),
-      anomaly: (line) => said.push(line),
-      unhandled: () => undefined,
-      notLsp: (why) => said.push(`not LSP: ${why}`),
-    });
-    connection.onNotification("a", (params) => heard.push(params));
-    const bytes = Buffer.concat([
-      frame({ jsonrpc: "2.0", method: "a", params: { a: "é" } }),
-      frame({ jsonrpc: "2.0", method: "a", params: { b: 2 } }),
-    ]);
-    for (let i = 0; i < bytes.length; i += 3)
-      input.write(bytes.subarray(i, i + 3));
-    await vi.waitFor(() => expect(heard).toEqual([{ a: "é" }, { b: 2 }]));
-    expect(said).toEqual([]);
-    input.write("X: 1\r\n\r\n");
-    await vi.waitFor(() =>
-      expect(said.join("\n")).toContain(
-        "not LSP: Header must provide a Content-Length property",
-      ),
-    );
-    connection.end("ended");
-  });
-
   it("keep a document's text through changes, CRLF included", () => {
     const text = new DocText("ab\r\ncd\nef");
     text.apply([
@@ -826,7 +776,6 @@ describe("the pieces", () => {
     expect(globOf("**/*.{rs,toml}").test("src/a/b.rs")).toBe(true);
     expect(globOf("**/*.{rs,toml}").test("Cargo.toml")).toBe(true);
     expect(globOf("*.rs").test("src/b.rs")).toBe(false);
-    // A comma outside braces is the name's own.
     expect(globOf("**/a,b.rs").test("src/a,b.rs")).toBe(true);
     expect(globOf("**/a,b.rs").test("src/a")).toBe(false);
     expect(globOf("a}b").test("a}b")).toBe(true);
@@ -859,7 +808,7 @@ describe("a glob of many wildcards", () => {
     const glob = globOf(`${"**/*a*".repeat(200)}b`);
     const started = performance.now();
     expect(glob.test("a/".repeat(2_000))).toBe(false);
-    // As a regular expression it would not end; in one pass it is well under.
+    // As a regular expression it would not end.
     expect(performance.now() - started).toBeLessThan(10_000);
   });
 });

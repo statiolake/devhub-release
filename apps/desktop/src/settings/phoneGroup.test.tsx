@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * General → Phone: the QR code a phone signs in with, the phones signed in,
- * and — the point of most of these — that what goes wrong is said there.
- */
-
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -40,13 +35,11 @@ const RUNNING: WebStatusWire = {
   sessions: [],
 };
 
-/** The settings with the page on, or off. */
 function served(enabled: boolean): Config {
   const config = testConfig();
   return { ...config, web: { ...config.web, enabled } };
 }
 
-/** The group with the page on, and nobody changing the settings. */
 function PhoneGroup({
   client: api,
   config = served(true),
@@ -103,7 +96,6 @@ describe("Settings → Phone", () => {
     ).toBeVisible();
     expect(screen.getByText(/残り (4 分 5\d 秒|5 分)/)).toBeVisible();
     expect(api.showCode).toHaveBeenCalledTimes(1);
-    // It is many times the button's height: brought into the window whole.
     expect(scrolledTo).toHaveBeenCalledExactlyOnceWith("sf-qr-box");
   });
 
@@ -129,8 +121,6 @@ describe("Settings → Phone", () => {
     expect(api.showCode).toHaveBeenCalledTimes(1);
     url = "http://100.100.1.2:8787";
     page.told({ ...RUNNING, url });
-    // The code goes with it at once: the one shown opens an address nothing
-    // answers on.
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByText("http://100.100.1.2:8787")).toBeVisible();
     expect(api.showCode).toHaveBeenCalledTimes(2);

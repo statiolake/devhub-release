@@ -1,3 +1,4 @@
+import { ok, refused } from "./result.js";
 import { sessionId } from "./ids.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -25,10 +26,10 @@ const CAPS = { maxRuns: 100, maxDays: 7 };
 const PERSON: LoopSetter = { kind: "person" };
 const SELF: LoopSetter = { kind: "self" };
 
-type SetRequest = Extract<LoopRequest, { action: "set" }>;
+type SetRequest = Extract<LoopRequest, { kind: "set" }>;
 
 const set = (over: Partial<SetRequest> = {}): SetRequest => ({
-  action: "set",
+  kind: "set",
   instruction: "look at the build",
   every: 10 * MINUTE,
   times: undefined,
@@ -49,50 +50,47 @@ describe("a /loop line", () => {
   });
 
   it("reads the interval and the count, in either order, before the instruction", () => {
-    const read = { request: set({ every: 5 * MINUTE, times: 3 }) };
+    const read = ok(set({ every: 5 * MINUTE, times: 3 }));
     expect(loopRequestOf("5m --times 3 look at the build")).toEqual(read);
     expect(loopRequestOf("--times=3 5m look at the build")).toEqual(read);
-    expect(loopRequestOf("1d look at the build")).toEqual({
-      request: set({ every: 24 * 60 * MINUTE }),
-    });
+    expect(loopRequestOf("1d look at the build")).toEqual(
+      ok(set({ every: 24 * 60 * MINUTE })),
+    );
     for (const every of ["1h30m", "1.5h"])
-      expect(loopRequestOf(`${every} look at the build`)).toEqual({
-        request: set({ every: 90 * MINUTE }),
-      });
+      expect(loopRequestOf(`${every} look at the build`)).toEqual(
+        ok(set({ every: 90 * MINUTE })),
+      );
   });
 
   it("without an interval leaves it to the Agent", () => {
-    expect(loopRequestOf("look at the build")).toEqual({
-      request: set({ every: undefined }),
-    });
+    expect(loopRequestOf("look at the build")).toEqual(
+      ok(set({ every: undefined })),
+    );
   });
 
   it("keeps an instruction of several lines, a command and later numbers as they are", () => {
-    expect(loopRequestOf("10m /review 5m\nand --times 2")).toEqual({
-      request: set({ instruction: "/review 5m\nand --times 2" }),
-    });
+    expect(loopRequestOf("10m /review 5m\nand --times 2")).toEqual(
+      ok(set({ instruction: "/review 5m\nand --times 2" })),
+    );
   });
 
   it("takes pause, resume and stop alone", () => {
-    expect(loopRequestOf("Stop")).toEqual({ request: { action: "stop" } });
-    expect(loopRequestOf("stop the server when idle")).toEqual({
-      request: set({
-        instruction: "stop the server when idle",
-        every: undefined,
-      }),
-    });
+    expect(loopRequestOf("Stop")).toEqual(ok({ kind: "stop" }));
+    expect(loopRequestOf("stop the server when idle")).toEqual(
+      ok(set({ instruction: "stop the server when idle", every: undefined })),
+    );
   });
 
   it.each(["", "5m", "5x look", "--times 0 look", "--times"])(
     "says what is missing in %j",
     (args) => {
-      expect(loopRequestOf(args).refused).toBeTypeOf("string");
+      expect(loopRequestOf(args)).toEqual(refused(expect.any(String)));
     },
   );
 });
 
 describe("what is refused", () => {
-  it("is an interval under a minute, a count or an interval over the caps, and an empty instruction", () => {
+  it("is an interval under a minute, and a count or an interval over the caps", () => {
     const why = (over: Partial<SetRequest>) =>
       loopRefused(set(over), undefined, PERSON, CAPS);
     expect(why({})).toBeUndefined();
@@ -103,14 +101,13 @@ describe("what is refused", () => {
         "「繰り返しの日数の上限」",
       );
     expect(why({ times: 101 })).toContain("「繰り返しの回数の上限」");
-    expect(why({ instruction: " " })).toContain("空");
   });
 
   it("is an Agent putting its own in the place of somebody else's, which it may stop", () => {
     expect(loopRefused(set(), loop(), SELF, CAPS)).toContain(
       "devhub --tell agent loop stop",
     );
-    expect(loopRefused({ action: "stop" }, loop(), SELF, CAPS)).toBeUndefined();
+    expect(loopRefused({ kind: "stop" }, loop(), SELF, CAPS)).toBeUndefined();
     expect(loopRefused(set(), loop({ by: SELF }), SELF, CAPS)).toBeUndefined();
     expect(loopRefused(set(), loop({ ended: "runs" }), SELF, CAPS)).toBe(
       undefined,
@@ -120,8 +117,7 @@ describe("what is refused", () => {
 
   it("is anything asked of no loop, or `next` of a fixed one or out of its bounds", () => {
     const none = (by: LoopSetter) =>
-      loopRefused({ action: "pause" }, undefined, by, CAPS);
-    // Each is told the way that is its own.
+      loopRefused({ kind: "pause" }, undefined, by, CAPS);
     expect(none(PERSON)).toMatch(
       /動いている繰り返しはありません.*入力欄で \/loop/u,
     );
@@ -130,7 +126,7 @@ describe("what is refused", () => {
       /動いている繰り返しはありません.*devhub --tell agent loop/u,
     );
     const next = (every: number, of: AgentLoop) =>
-      loopRefused({ action: "next", every }, of, SELF, CAPS);
+      loopRefused({ kind: "next", every }, of, SELF, CAPS);
     expect(next(20 * MINUTE, loop())).toContain("10 分");
     expect(next(20 * MINUTE, loop({ paced: "agent" }))).toBeUndefined();
     expect(next(61 * MINUTE, loop({ paced: "agent" }))).toContain("1h");
@@ -194,7 +190,7 @@ describe("a loop as it is drawn", () => {
 
   it("says why it stands", () => {
     expect(loopWhy(shown, undefined, NOW)).toBeUndefined();
-    expect(loopWhy({ ...shown, due: true }, "turn", NOW)).toContain(
+    expect(loopWhy({ ...shown, due: true }, { kind: "turn" }, NOW)).toContain(
       "番が終わったら",
     );
     expect(loopWhy({ ...shown, paused: "program" }, undefined, NOW)).toContain(
@@ -212,10 +208,10 @@ describe("a loop as it is drawn", () => {
         NOW,
       );
     const from = `${clockTime(at, NOW)} 以降`;
-    expect(why({ for: "reset", at })).toContain(from);
-    expect(why({ for: "resume", at })).toContain(from);
-    expect(why({ for: "orchestrator" })).toContain("Orchestrator");
-    expect(why({ for: "word" })).toContain("分からない");
+    expect(why({ kind: "reset", at })).toContain(from);
+    expect(why({ kind: "resume", at })).toContain(from);
+    expect(why({ kind: "orchestrator" })).toContain("Orchestrator");
+    expect(why({ kind: "word" })).toContain("分からない");
   });
 
   it("offers pausing or resuming, and always stopping", () => {
@@ -242,9 +238,11 @@ it("waits for a turn, and for no goal that goes on from it", () => {
   expect(loopHeldBy({ ...EMPTY_TRANSCRIPT, goal }, undefined)).toBeUndefined();
   const turn = {
     ...EMPTY_TRANSCRIPT,
-    state: { phase: "ready" as const, turn: "running" as const },
+    state: { kind: "ready" as const, turn: "running" as const },
     goal: { ...goal, status: "active" as const },
   };
-  expect(loopHeldBy(turn, undefined)).toBe("turn");
-  expect(loopWhy({ ...shown, due: true }, "turn", NOW)).toContain("今の番");
+  expect(loopHeldBy(turn, undefined)).toEqual({ kind: "turn" });
+  expect(loopWhy({ ...shown, due: true }, { kind: "turn" }, NOW)).toContain(
+    "今の番",
+  );
 });

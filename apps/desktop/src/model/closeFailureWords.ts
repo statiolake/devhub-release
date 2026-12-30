@@ -1,12 +1,7 @@
 import { UNSAVED_FILES } from "./editorSession.js";
 import type { CloseFailure, CloseStep, DiagnosticCode } from "./close.js";
 
-/**
- * Why a workspace is in the state it is in.
- *
- * The same vocabulary the sidebar's inspection uses, so a reason reads the
- * same wherever it is shown.
- */
+/** Why a Workspace is in the state it is in: one sentence, wherever it is shown. */
 export function closeDiagnosticLabel(diagnostic: DiagnosticCode): string {
   switch (diagnostic) {
     case "root_missing":
@@ -43,7 +38,6 @@ export function closeWhy(diagnostic: DiagnosticCode, detail = ""): string {
   ].join(" ");
 }
 
-/** What each step of a close was doing, in the words a person would use. */
 function closeStepLabel(step: CloseStep): string {
   switch (step) {
     case "editor":
@@ -60,16 +54,9 @@ function closeStepLabel(step: CloseStep): string {
 }
 
 /**
- * What a close that stopped has to say: the step, why it stopped, and — when
- * the thing that refused had words of its own — those words.
- *
- * One sentence, built in one place, so the row, the pane and the notice
- * cannot describe the same failure differently. Naming the step is the point — every step
- * reports the same handful of diagnostics, and "a cleanup step did not finish"
- * on its own never said which.
- *
- * The detail is the words of what refused, carried from main rather than
- * composed here or there (`closeWhy`).
+ * What a close that stopped has to say, built once for the row, the pane and
+ * the notice. It names the step, because every step reports the same handful of
+ * diagnostics.
  */
 export function closeFailureLabel({
   step,

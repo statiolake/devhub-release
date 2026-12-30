@@ -1,29 +1,28 @@
 /**
- * What tells panes of one name from each other in a list of a Workspace's
- * panes (five shells of one tab, all 「bash · api」): only what differs among
- * them is said, the program's command line first, then its folder, then
- * where in its tab the pane is.
+ * What tells panes of one name from each other in a list of a Workspace's panes
+ * (five shells of one tab, all 「bash · api」): only what differs among them is
+ * said.
  */
 
-import type { PageId } from "../../model/pageId.js";
+import { type PaneId } from "../../model/ids.js";
+import { DIRECTION_WORDS } from "../../model/layoutPlaces.js";
 import { paneWhere } from "../../model/paneCommands.js";
-import type { Pane } from "./ports.js";
+import { type Pane, panesWith } from "./ports.js";
 import { pathFrom } from "../../model/pathWithin.js";
-import { panesOfTab } from "./ports.js";
 
-/** What each pane is told by, in words, by its id; none for one that reads as no other. */
+/** By pane; none for one that reads as no other. */
 export function panesTold(
 	panes: readonly Pane[],
-	/** What the pane's row reads without this. */
+	/** Without this. */
 	reads: (pane: Pane) => string,
-	/** The Workspace's folder: a folder in it is said from there. */
+	/** A folder in it is said from there. */
 	root: string,
-): ReadonlyMap<PageId, string> {
-	const said = new Map<PageId, readonly string[]>();
+): ReadonlyMap<PaneId, string> {
+	const said = new Map<PaneId, readonly string[]>();
 	const facts: readonly ((pane: Pane) => string)[] = [
 		({ program }) => program?.argv ?? program?.command ?? "",
 		({ program }) => pathFrom(program?.cwd ?? "", root),
-		(pane) => placeIn(pane, panesOfTab(panes, pane.tab)),
+		(pane) => placeIn(pane, panesWith(panes, pane.tabId)),
 	];
 	const tell = (
 		group: readonly Pane[],
@@ -42,15 +41,15 @@ export function panesTold(
 	return new Map([...said].map(([id, words]) => [id, words.join(" · ")]));
 }
 
-/** The sides of its tab a pane is at (`paneWhere`), as they are said, across before down. */
+/** Across before down. */
 const SIDES = [
-	["left", "左"],
-	["right", "右"],
-	["top", "上"],
-	["bottom", "下"],
+	["left", DIRECTION_WORDS.left],
+	["right", DIRECTION_WORDS.right],
+	["top", DIRECTION_WORDS.up],
+	["bottom", DIRECTION_WORDS.down],
 ] as const;
 
-/** Where in its tab a pane is: 左上, 右, 中央. */
+/** 左上, 右, 中央. */
 function placeIn(pane: Pane, tab: readonly Pane[]): string {
 	const where = paneWhere(pane, tab);
 	return (

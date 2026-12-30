@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * Which page's find the find commands are for, and what main is told of it:
- * the page in the region the keyboard is placed on, and no other.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KeyboardPlacementWire } from "../../ipc/window";
 import { registerRegion, resetKeyboardForTests } from "../window/keyboard";

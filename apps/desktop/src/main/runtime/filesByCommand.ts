@@ -1,10 +1,10 @@
 /**
- * A file read or saved whole, a folder listed, and many of both looked at
- * for whether they changed, each as one command,
+ * Files read, saved, listed and looked at for changes, each as one command
  * wherever `exec` runs it: every machine that is not this one, and this one
  * while its disk does not answer (`fileThreads.ts`).
  */
 
+import { briefly } from "./briefly.js";
 import { isSha256Hex } from "../../model/sha256.js";
 import { machineScript, whyFailed } from "./machineScript.js";
 import { Buffer } from "node:buffer";
@@ -19,7 +19,9 @@ import {
 } from "./wholeFile.js";
 import { OperationDeadline } from "../terminal/command.js";
 import {
+	ABSENT,
 	ANSWER_LINE_BYTES,
+	LISTED,
 	answerBytes,
 	bytesComing,
 	fileFound,
@@ -40,13 +42,11 @@ import {
 import { failureText } from "../../model/failure.js";
 import { programWhy } from "../../model/programSaid.js";
 import type { DirectoryEntry } from "../../model/directoryEntry.js";
+import { succeeded } from "../../model/endedWords.js";
 
 type RunCommand = (request: ExecRequest) => Promise<ExecResult>;
 
-/**
- * `Runtime.readFile` as one command (`READ_FILE`), wherever `exec` runs it:
- * how long the bytes may take is known once their number has come.
- */
+/** How long the bytes may take is known once their number has come. */
 export async function readFileBy(
 	exec: RunCommand,
 	path: string,
@@ -68,12 +68,11 @@ export async function readFileBy(
 			deadline.allow(transferTimeoutMs(bytes));
 		},
 	});
-	if (result.code !== 0) throw saidFileError(path, result);
+	if (!succeeded(result)) throw saidFileError(path, result);
 	return fileFound(result.stdout);
 }
 
 /**
- * `Runtime.saveFile` as one command (`SAVE_FILE`), wherever `exec` runs it.
  * The command is ended at `deadline`, which on this machine can stop it half
  * way through a write; on another it goes on without its connection.
  */
@@ -108,7 +107,7 @@ export async function saveFileBy(
 		case 1:
 			throw saidFileError(path, result);
 		default:
-			// The script ends in 0 or 1: this is the way to it (ssh's 255).
+			// The script ends in 0 or 1: this is the way to it (ssh's `SSH_FAILED`).
 			return {
 				kind: "unanswered",
 				reason: whyFailed(result),
@@ -118,13 +117,12 @@ export async function saveFileBy(
 
 /**
  * The most paths, and bytes of them, one command is given: on its way to
- * another machine it is one word of a command line, which Linux keeps under
- * 128 KiB, and it is quoted more than once.
+ * another machine it is one word of a command line, which
+ * `EXEC_ARGUMENT_LIMIT` bounds, and it is quoted more than once.
  */
 const BATCH_PATHS = 200;
 const BATCH_BYTES = 16 * 1024;
 
-/** `items`, each about one path, in as many commands as they need. */
 export function* batches<T>(
 	items: readonly T[],
 	path: (item: T) => string,
@@ -147,18 +145,15 @@ export function* batches<T>(
 	if (batch.length > 0) yield batch;
 }
 
-/** A path whose changes are followed, and as what. */
 export interface Followed {
 	readonly path: string;
 	readonly as: "file" | "folder";
 }
 
 /**
- * The version of what is at each path, in their order, in one command: the
- * hash of a file's bytes, or of a folder's listing (`listingVersion`), or
- * `null` where nothing is. `undefined`: not told so, which a look at that one
- * path tells more of. It rejects for nothing: a machine that did not answer
- * told of none.
+ * In the order of `followed`: the hash of a file's bytes or of a folder's
+ * listing, `null` where nothing is, and `undefined` where the machine did not
+ * say, which a look at that one path tells more of. It rejects for nothing.
  */
 export async function versionsBy(
 	exec: RunCommand,
@@ -174,9 +169,7 @@ export async function versionsBy(
 					String(atMost),
 					...batch.flatMap(({ as, path }) => [as, path]),
 				]),
-				deadline: OperationDeadline.in(FILE_LOOK_TIMEOUT_MS),
-				cancel: new CancellationToken(),
-				limits: PROBE_LIMITS,
+				...briefly(FILE_LOOK_TIMEOUT_MS),
 			});
 			lines = result.stdout.toString("latin1").split("\n");
 		} catch {
@@ -193,15 +186,17 @@ export async function versionsBy(
 }
 
 const LIST_DIRECTORY = [
-	`if [ -d "$1" ]; then exec ls -A1p -- "$1"; fi`,
+	ABSENT,
+	LISTED,
+	`if [ -d "$1" ]; then listed "$1"; exit; fi`,
 	`if [ -e "$1" ]; then echo "ls: $1: Not a directory" >&2; exit 1; fi`,
+	`absent "$1"`,
 	`echo "ls: $1: No such file or directory" >&2; exit 1`,
 ].join("\n");
 
 /** The most of a folder's names read: hundreds of thousands of them. */
 const LISTING_BYTES = 16 * 1024 * 1024;
 
-/** `Runtime.readdir` as one command, wherever `run` runs it. */
 export async function listBy(
 	run: RunCommand,
 	path: string,
@@ -212,7 +207,7 @@ export async function listBy(
 		cancel: new CancellationToken(),
 		limits: wholeAnswer(LISTING_BYTES),
 	});
-	if (result.code !== 0) throw saidFileError(path, result);
+	if (!succeeded(result)) throw saidFileError(path, result);
 	return result.stdout
 		.toString("utf8")
 		.split("\n")

@@ -1,23 +1,19 @@
 /**
  * A stand-in for an agent's CLI, for the orchestrator's tests: what became of
- * what DevHub wrote to it, as the Transcript an adapter would have folded
- * (`transcript`). It is read as the app reads one: the words after a message
- * (`wordsAfterTold`), the account of the messages (`sendAccountOf`), the law
- * they keep (`conservationProblems`).
+ * what DevHub wrote to it, as the Transcript an adapter would have folded, read
+ * as the app reads one.
  *
  * It follows the CLI's contract as the adapters see it (measured against
  * Claude's stream-json, and in each adapter's own tests):
  * - the CLI reads its input in order, so a turn that starts takes every word
  *   written and not taken yet;
- * - a turn ends with a turn-end that answers what that turn took — nothing
- *   it did not take;
+ * - a turn ends with a turn-end that answers what that turn took — nothing it
+ *   did not take;
  * - a maintenance turn (`/compact`, a restart's replay) takes nothing.
  *
- * Driven by the status a test sets (`status`): at work, a turn runs (taking
- * what waits); back to idle, it ends, completed; at `error`, failed;
- * waiting on the person, it goes on. A CLI started again drops what it
- * had (`drop`, the harness's `restartCli`); a restart of DevHub keeps the
- * conversations (the CLIs went on).
+ * Driven by the status a test sets (`status`): waiting on the person, a turn
+ * goes on. A CLI started again drops what it had (`drop`); a restart of DevHub
+ * keeps the conversations (the CLIs went on).
  */
 
 import type { AgentId } from "../../model/ids.js";
@@ -42,16 +38,14 @@ import { wordsAfterTold, type TurnWords } from "../../model/turns.js";
 import { conservationProblems } from "../agent/conversation/conservation.testKit.js";
 
 export class ConversationFake {
-	/** The conversation as it stands. */
 	transcript: Transcript = EMPTY_TRANSCRIPT;
 	/** The id of every message ever written. */
 	readonly written: string[] = [];
-	/** A turn runs; `maintenance`: one that takes nothing. */
 	running: "none" | "work" | "maintenance" = "none";
 
 	constructor(readonly agentId: AgentId) {}
 
-	/** DevHub wrote `text` to the CLI: its send id. */
+	/** By DevHub, to the CLI: its send id. */
 	write(text: string): string {
 		const id = `${this.agentId}:send:${String(this.written.length + 1)}`;
 		this.written.push(id);
@@ -76,7 +70,7 @@ export class ConversationFake {
 			return;
 		}
 		if (this.running === "none") return;
-		// Waiting on the person (a prompt, a question): the turn goes on.
+		// Waiting on the person: the turn goes on.
 		if (status === "idle") this.end("completed");
 		else if (status === "error") this.end("failed");
 	}
@@ -88,7 +82,7 @@ export class ConversationFake {
 		);
 	}
 
-	/** The turn running makes a call (`command`), which went through. */
+	/** The turn running makes the call, which went through. */
 	act(command: string): void {
 		this.#add((id) =>
 			toolEntry({
@@ -103,14 +97,13 @@ export class ConversationFake {
 		);
 	}
 
-	/** The turn running ends: it answers what it took. */
+	/** It answers what it took. */
 	end(outcome: TurnOutcome): void {
 		const { taken } = sendAccountOf(this.transcript);
 		this.#add((id) => aTurnEndEntry({ id, outcome, answers: taken }));
 		this.running = "none";
 	}
 
-	/** The turn that took words `told`, read as the app reads it. */
 	wordsAfter(told: string): TurnWords | undefined {
 		return wordsAfterTold(this.transcript.entries, told);
 	}

@@ -1,76 +1,67 @@
 /**
- * A Workspace's panes as a request reads them: its tree's panes, and what a
+ * A Workspace's panes as a request reads them: its layout's panes, and what a
  * reading of the kinds' pages said of what each shows.
  */
 
+import type { PageId } from "../../model/ids.js";
 import { layOut, type LayoutArea } from "../../model/layoutPlaces.js";
-import {
-	allPanes,
-	type PaneNode,
-	type WorkspaceLayout,
-} from "../../model/layoutShape.js";
-import {
-	type PageKind,
-	pageHeld,
-	type PageName,
-	kindPage,
-} from "../../model/pageKinds.js";
-import { receivesBroadcast, unitOf } from "../../model/layoutTree.js";
+import { allPanes, placeOfTab, tabWith } from "../../model/layoutShape.js";
 import { drawnElsewhere } from "../../model/layoutRenderings.js";
+import { unitOf } from "../../model/layoutTree.js";
+import { type Page, PAGE_KIND } from "../../model/page.js";
+import {
+	pageOf,
+	receivesBroadcast,
+	type WorkspacePages,
+} from "../../model/workspacePages.js";
 import type { PageEntry, Pane } from "./ports.js";
 
-/** A Workspace's pages, by kind, as one reading found them. */
-export type PagesRead = ReadonlyMap<PageKind, ReadonlyMap<PageName, PageEntry>>;
+/** As one reading found them. */
+export type PagesRead = ReadonlyMap<PageId, PageEntry>;
 
-/** The panes as `pane` reads them: the tree's panes and their pages. */
 export function panesOf(
-	layout: WorkspaceLayout,
+	pages: WorkspacePages,
 	area: LayoutArea,
-	reading: PagesRead,
-	/** What stands for a page the reading did not find; absent: its pane is left out. */
-	unread?: (node: PaneNode) => PageEntry,
+	/** Undefined: the pane is left out. */
+	read: (page: Page) => PageEntry | undefined,
 ): readonly Pane[] {
+	const { layout } = pages;
+	if (layout === undefined) return [];
 	const elsewhere = drawnElsewhere(layout);
 	const nodes = new Map(allPanes(layout).map((one) => [one.id, one]));
 	return layOut(layout, area).flatMap((where) => {
-		const node = nodes.get(where.id)!;
-		const tab = layout.tabs[where.tab]!;
+		const { id, tabId } = where;
+		const node = nodes.get(id)!;
+		const tab = tabWith(layout, id)!;
+		const page = pageOf(pages, node.pageId);
 		// A locked tab's panes are there whatever became of their pages (the
 		// board, a leader not started): the keyboard is in one of them.
-		const page: PageEntry | undefined =
-			reading.get(node.of)?.get(pageHeld(node)) ??
+		const entry =
+			read(page) ??
 			(tab.locked === true
-				? { id: pageHeld(node), label: tab.name ?? node.of }
-				: unread?.(node));
-		if (page === undefined) return [];
-		const drawnAt = elsewhere.get(where.id);
+				? { page, label: tab.name ?? PAGE_KIND[page.content.kind].word }
+				: undefined);
+		if (entry === undefined) return [];
+		const drawnAt = elsewhere.get(id);
+		const boundTo = unitOf(layout, id).find((one) => one !== id);
 		return [
 			{
-				id: where.id,
-				...kindPage(node.of, pageHeld(node)),
-				label: page.label,
+				...where,
+				page,
+				label: entry.label,
+				...(entry.glyph === undefined ? {} : { glyph: entry.glyph }),
+				...(entry.number === undefined ? {} : { number: entry.number }),
 				...(drawnAt === undefined ? {} : { drawnAt }),
-				tab: where.tab,
-				tabActive: where.tab === layout.active,
-				active: tab.focused === where.id,
-				...(tab.previous === where.id ? { previous: true as const } : {}),
-				zoomed: tab.zoomed === where.id,
-				...(() => {
-					const partner = unitOf(layout, where.id).find(
-						(one) => one !== where.id,
-					);
-					return partner === undefined ? {} : { bound: partner };
-				})(),
+				tabPlace: placeOfTab(layout, tabId),
+				tabActive: tabId === layout.activeId,
+				active: tab.focusedId === id,
+				...(tab.previousId === id ? { previous: true as const } : {}),
+				zoomed: tab.zoomedId === id,
+				...(boundTo === undefined ? {} : { boundTo }),
 				...(tab.locked === true ? { locked: true as const } : {}),
 				...(node.fixed === undefined ? {} : { fixed: true as const }),
-				...(receivesBroadcast(layout, where.id)
-					? { broadcast: true as const }
-					: {}),
-				left: where.left,
-				top: where.top,
-				width: where.width,
-				height: where.height,
-				...(page.program === undefined ? {} : { program: page.program }),
+				...(receivesBroadcast(pages, id) ? { broadcast: true as const } : {}),
+				...(entry.program === undefined ? {} : { program: entry.program }),
 			},
 		];
 	});

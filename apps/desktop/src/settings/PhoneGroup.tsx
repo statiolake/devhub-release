@@ -1,17 +1,9 @@
 /**
- * General → Phone: DevHub's page for a phone (`docs/web-ui.md`), turned on
- * and off, and signing a phone in to it.
+ * General → Phone: DevHub's page for a phone (`docs/web-ui.md`), turned on and
+ * off, and signing a phone in to it.
  *
- * The switch is `[web] enabled`, an ordinary value of the settings. Beside it
- * stands what it opens, on or off: where the page answers, and that nobody
- * gets in without signing in (`WebStatusWire.opens`).
- *
- * "Show QR code" asks main for a one-time sign-in code and draws it as a QR
- * code (`ipc/web.ts`): the phone's camera opens the page with it and the
- * page signs in for a week. The code is good for a few minutes and once; it
- * is replaced by a new one when it runs out while still shown. Below it, the
- * phones signed in and when each one's sign-in ends, and a button that signs
- * them all out. A failure is said under the row it happened in.
+ * The code is asked of main (`ipc/web.ts`) and replaced by a new one when it
+ * runs out while still shown.
  */
 
 import {
@@ -31,7 +23,6 @@ import { timeLength } from "../model/amounts";
 import { dateTime } from "../model/clockTime";
 import { CODE_MS, SESSION_MS } from "../ipc/web";
 
-/** The QR code, drawn as one path of squares on a white field. */
 function QrCode({ modules }: { readonly modules: readonly string[] }) {
   const size = modules.length;
   const quiet = 4;
@@ -73,7 +64,10 @@ export function PhoneGroup({
 
   useEffect(() => client.onStatus(setStatus), [client]);
 
-  /** Counts what the code was last asked or hidden by: an answer to an earlier one is not drawn. */
+  /**
+   * Counts what the code was last asked or hidden by: an answer to an earlier
+   * one is not drawn.
+   */
   const latest = useRef(0);
   const show = useCallback(async () => {
     const asked = (latest.current += 1);
@@ -106,7 +100,6 @@ export function PhoneGroup({
     if (moved) void show();
   }, [moved, show]);
 
-  // A code shown counts down, and a new one takes its place when it runs out.
   useEffect(() => {
     if (code === undefined) return undefined;
     let renewing = false;

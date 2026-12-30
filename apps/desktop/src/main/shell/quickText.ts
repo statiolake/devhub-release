@@ -1,8 +1,6 @@
 /**
- * One short text step of DevHub's own, `quick_text` or the screener: which
- * profile answers it, as its CLI's one-shot mode (`orchestrator/oneShot.ts`)
- * or as a session of its own (`orchestrator/quickAsk.ts`), and the session
- * it leaves behind.
+ * One short text step of DevHub's own, run on what
+ * `orchestrator/quickAnswerer.ts` picks, and the session it leaves behind.
  */
 
 import { scrubSecrets } from "../../model/secretShapes.js";
@@ -34,7 +32,11 @@ import {
 	oneShotReply,
 	type OneShotKind,
 } from "../agent/conversation/bareOneShot.js";
-import { type Answerer, quickAnswerer } from "../orchestrator/quickAnswerer.js";
+import {
+	type Answerer,
+	quickAnswerer,
+	stepOn,
+} from "../orchestrator/quickAnswerer.js";
 import { runOneShot } from "../orchestrator/oneShot.js";
 import { writeFileAtomic } from "../../model/atomicFile.js";
 import {
@@ -63,9 +65,7 @@ export interface QuickTextPorts {
 	readonly ownSessions: Pick<OwnSessions, "hold" | "close">;
 	readonly askForAgent: AskedAgents["ask"];
 	readonly dispatch: Operations["dispatch"];
-	/** What DevHub keeps about each CLI's sessions. */
 	readonly sessions: () => Pick<SessionMetaFile, "remember">;
-	/** DevHub's own folder, where a one-shot run has its own. */
 	readonly userDataPath: string;
 }
 
@@ -80,13 +80,7 @@ export class QuickText {
 		this.#ports = ports;
 	}
 
-	/**
-	 * One short text step, `quick_text` or the screener: the reply of the
-	 * first usable profile of the step's chain (`PURPOSE_FALLBACK`);
-	 * undefined: none usable. A bare profile answers as its CLI's one-shot
-	 * mode (`#oneShot`); any other, as a
-	 * fresh GUI session (`quickAsk.ts`).
-	 */
+	/** Undefined: no profile of the step's chain (`PURPOSE_FALLBACK`) is usable. */
 	async ask(
 		prompt: string,
 		step: QuickStep = "quick_text",
@@ -97,18 +91,13 @@ export class QuickText {
 			: this.#answered(prompt, step, found);
 	}
 
-	/** `ask`, for who cannot go on without a reply: none usable is refused, with what to set and where. */
+	/** `ask`, for who cannot go on without a reply: none usable is refused. */
 	async reply(prompt: string, step: QuickStep = "quick_text"): Promise<string> {
 		const found = this.#answerer(step);
 		if (found.kind === "none") throw found.reason;
 		return this.#answered(prompt, step, found);
 	}
 
-	/**
-	 * What `found` answers `question` (under the one rule of every step,
-	 * `FROM_THE_WORDS_ALONE`, and with any secret its words carry replaced), or why it does not: within
-	 * `QUICK_STEP_LONGEST_MS` either way.
-	 */
 	#answered(
 		question: string,
 		step: QuickStep,
@@ -143,15 +132,14 @@ export class QuickText {
 	}
 
 	/**
-	 * Refuses, with what to set and where, when `ask` could not be answered
-	 * now: for what must not begin before its first question can be.
+	 * Refuses when `ask` could not be answered now: for what must not begin before
+	 * its first question can be.
 	 */
 	ready(step: QuickStep = "quick_text"): void {
 		const found = this.#answerer(step);
 		if (found.kind === "none") throw found.reason;
 	}
 
-	/** What answers the step now (`quickAnswerer`). */
 	#answerer(step: QuickStep): Answerer {
 		const model = this.#ports.model();
 		const leaders = model.orchestratorWorkspaceId;
@@ -163,24 +151,14 @@ export class QuickText {
 		});
 	}
 
-	/**
-	 * A bare profile's step as its CLI's one-shot mode (`oneShot.ts`,
-	 * `bareOneShot.ts`'s `oneShotArgs`): on this Mac, the profile resolved as a
-	 * launch resolves it (its command looked up, `[agents.<cli>]`'s
-	 * defaults), its environment and secrets as every program of it gets
-	 * them (`profileRun`; a key never in argv), on the account it would
-	 * start on (`ClaudeAccounts.oneShotEnv`), in DevHub's own folder for
-	 * these runs. Its session is kept with `purpose=<step>` (and the
-	 * orchestrator as its `parent`) in `session-meta.json`, for `--tell
-	 * session list` and the Token Manager.
-	 */
+	/** A step on a bare profile (`docs/orchestrator.md`, "quick_text steps"). */
 	async #oneShot(
 		prompt: string,
 		step: QuickStep,
 		configured: ConfiguredAgentProfile,
 		cli: OneShotKind,
 	): Promise<string> {
-		const name = `${step} (${configured.id})`;
+		const name = stepOn(step, configured);
 		const local = homeLocation();
 		const resolved = await this.#ports.profiles.resolvedOn(
 			local,
@@ -241,7 +219,13 @@ export class QuickText {
 		}
 	}
 
-	/** A one-shot run's session, kept as one of DevHub's own (`purpose=<step>`). */
+	#meta(step: QuickStep) {
+		return ownSessionMeta(
+			step,
+			this.#ports.services.orchestrator.orchestratorAgentId,
+		);
+	}
+
 	#keep(kind: OneShotKind, session: SessionId, step: QuickStep): void {
 		if (!isSessionId(session)) {
 			console.warn(
@@ -249,20 +233,13 @@ export class QuickText {
 			);
 			return;
 		}
-		const meta = ownSessionMeta(
-			step,
-			this.#ports.services.orchestrator.orchestratorAgentId,
-		);
+		const meta = this.#meta(step);
 		this.#ports.sessions().remember({ kind, session, meta, name: step });
 	}
 
 	/**
-	 * A short text step's own session on a profile that is not bare: a GUI
-	 * agent in the orchestrator's Workspace on `profile` — shown in the
-	 * orchestrator's conversation while it runs (as the gate checker is), its
-	 * session kept with `purpose=<step>` (and the orchestrator as its
-	 * `parent`) once it is closed, for `--tell session list` and the Token
-	 * Manager — with `prompt` queued as its first message. Its id.
+	 * A step on a profile that is not bare: its Agent's id
+	 * (`docs/orchestrator.md`, "quick_text steps").
 	 */
 	async #session(
 		prompt: string,
@@ -277,10 +254,7 @@ export class QuickText {
 						workspaceId,
 						profileId: profile.id,
 						focus: "none",
-						meta: ownSessionMeta(
-							step,
-							this.#ports.services.orchestrator.orchestratorAgentId,
-						),
+						meta: this.#meta(step),
 					}),
 				ownSessions: this.#ports.ownSessions,
 				dispatch: this.#ports.dispatch,

@@ -11,15 +11,15 @@ import { SendLedger } from "./sendLedger.js";
 import { ledgerProblems } from "./sendLedger.testKit.js";
 
 const ready: ConversationEvent = {
-  type: "state",
-  state: { phase: "ready", turn: "none" },
+  kind: "state",
+  state: { kind: "ready", turn: "none" },
 };
 const sending = (...ids: string[]): ConversationEvent => ({
-  type: "sending",
+  kind: "sending",
   sending: ids.map((id) => ({ id, text: id, images: [], origin: "person" })),
 });
 const taken = (id: string, send: string): ConversationEvent => ({
-  type: "entry",
+  kind: "entry",
   entry: aUserEntry({
     id: entryId(id),
     text: send,
@@ -29,7 +29,7 @@ const taken = (id: string, send: string): ConversationEvent => ({
   }),
 });
 const ended = (id: string, answers: string[]): ConversationEvent => ({
-  type: "entry",
+  kind: "entry",
   entry: aTurnEndEntry({ id: entryId(id), answers }),
 });
 /** `send` written, taken as `u<n>`, answered by `t<n>`. */
@@ -46,10 +46,6 @@ function folded(events: readonly ConversationEvent[]): TranscriptFold {
   return fold;
 }
 
-/**
- * After every event of `events`: the fold's account is the transcript's
- * read whole.
- */
 function agreesThroughout(events: readonly ConversationEvent[]): void {
   const fold = new TranscriptFold();
   fold.account();
@@ -74,7 +70,7 @@ describe("the account of the messages DevHub wrote", () => {
     const settled: ConversationEvent[] = [ready];
     for (let n = 1; n <= 100; n += 1) settled.push(...answered(n));
     settled.push(sending("d1"), {
-      type: "dropped",
+      kind: "dropped",
       sends: ["d1"],
       reason: "cli_gone",
     });
@@ -96,14 +92,14 @@ describe("the account of the messages DevHub wrote", () => {
     // A rewind to the second message takes its answer back: dropped, by name.
     const rewound = account([
       ...base,
-      { type: "rewound", from: entryId("u2") },
+      { kind: "rewound", from: entryId("u2") },
     ]);
     expect(rewound.ends.flatMap((end) => end.answers)).toEqual(["s1"]);
     expect(rewound.dropped).toEqual([{ send: "s2", reason: "left" }]);
     // A new session takes every answer with it.
     const switched = account([
       ...base,
-      { type: "session-switched", session: sessionId("next") },
+      { kind: "session-switched", session: sessionId("next") },
     ]);
     expect(switched.ends).toEqual([]);
     expect(switched.dropped).toEqual([
@@ -123,25 +119,25 @@ describe("the account of the messages DevHub wrote", () => {
       ended("t2", ["s2"]),
       taken("u3", "s3"),
       sending(),
-      { type: "rewound", from: entryId("u3") },
+      { kind: "rewound", from: entryId("u3") },
       ...answered(4),
       {
-        type: "entry",
+        kind: "entry",
         entry: anAssistantEntry({
           id: entryId("a5"),
           blocks: [{ kind: "text", markdown: "ok" }],
         }),
       },
-      { type: "retracted", entries: [entryId("a5")] },
+      { kind: "retracted", entries: [entryId("a5")] },
       sending("s5"),
-      { type: "dropped", sends: ["s5"], reason: "cli_gone" },
+      { kind: "dropped", sends: ["s5"], reason: "cli_gone" },
       ...answered(6),
-      { type: "session-switched", session: sessionId("next") },
+      { kind: "session-switched", session: sessionId("next") },
       ...answered(7),
       // An entry that becomes the message written, then is answered.
       sending("s8"),
       {
-        type: "entry",
+        kind: "entry",
         entry: aUserEntry({
           id: entryId("u8"),
           text: "s8",
@@ -176,7 +172,7 @@ describe("a refusal on the ledger's word", () => {
   it("is the adapter's break when the whole transcript says the same", () => {
     const fold = folded([ready, ...answered(1)]);
     expect(() =>
-      fold.apply({ type: "dropped", sends: ["s1"], reason: "cli_gone" }),
+      fold.apply({ kind: "dropped", sends: ["s1"], reason: "cli_gone" }),
     ).toThrow(
       expect.objectContaining({
         name: "TranscriptInvariantError",
@@ -193,13 +189,12 @@ describe("a refusal on the ledger's word", () => {
     const fold = folded([ready, sending("s1"), taken("u1", "s1")]);
     // A ledger that has lost count once: it holds s1 dropped, which nothing did.
     vi.spyOn(SendLedger.prototype, "isDropped").mockReturnValueOnce(true);
-    fold.apply({ type: "dropped", sends: ["s1"], reason: "cli_gone" });
+    fold.apply({ kind: "dropped", sends: ["s1"], reason: "cli_gone" });
     expect(fold.current.dropped).toEqual([{ send: "s1", reason: "cli_gone" }]);
     expect(fold.takeLedgerBreaks()).toEqual([
       "the send ledger broke: it refused (message s1 was dropped twice), which the whole transcript does not; it was rebuilt from the transcript, and the line let through",
     ]);
     expect(fold.takeLedgerBreaks()).toEqual([]);
-    // The rebuilt ledger is the transcript's account, and refuses on its word.
     expect(ledgerProblems(fold)).toEqual([]);
     expect(() => fold.apply(ended("t1", ["s1"]))).toThrow(
       TranscriptInvariantError,

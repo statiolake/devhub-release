@@ -1,38 +1,11 @@
 /**
  * A GUI Agent's conversation, drawn: the Agents page's counterpart of
- * `TerminalSurface`.
+ * `TerminalSurface`. It draws a `Transcript` and nothing else: where that comes
+ * from is the page's wiring, which is also what lets a test hand it a fixture.
  *
- * It draws a `Transcript` and nothing else. Where the Transcript comes from —
- * the snapshot and the events that follow it — is the page's wiring; this
- * component is handed the current one and draws it, which is also what lets a
- * test hand it a fixture.
- *
- * The whole transcript is in the document, always. There is no windowing:
- * each entry is `content-visibility: auto`, so the browser skips laying out
- * and painting what is off screen, while Cmd+F, a drag selection and a copy
- * still reach every word of it and the scroll is the browser's own, pixel for
- * pixel. See `transcript.css`. The top-level entries are drawn in chunks
- * (`entryChunks.tsx`), so what an entry added costs does not grow with the
- * transcript; and what the view opens on is drawn first, the rest behind it,
- * so neither does what opening it costs.
- *
- * Around the transcript: the header (usage, the way out to a terminal) above
- * it, and below it a line naming the requests still waiting, while none of
- * their cards is in view, and the composer
- * (with the settings and Stop in its toolbar). The messages held for a busy
- * Agent are the transcript's last lines (`QueuedMessages`), in its scroll. Before the first entry, the
- * transcript's place says what the pane is for. Beside the conversation, when
- * the pane is wide, a column of subagents; in its place, a subagent the
- * person maximized (`SubagentPanes`). Esc and Ctrl+C stop a running turn from anywhere in the
- * pane, as they do in a terminal Agent (Ctrl+B is the composer's own: what the
- * turn waits on goes to the background from its call's row); being shown puts the keyboard in the
- * composer, as being shown puts it in a terminal Agent's xterm. Cmd+F opens
- * the find bar (`FindBar`), and F3 / Shift+F3 step through its matches from
- * anywhere in the pane while it is open. "Anywhere in the pane" includes the
- * keyboard being nowhere — on the page's body, where a click on the
- * transcript's words leaves it — so the pane shown takes those keys from the
- * document, not from its own element. Cmd+Q and
- * the chords after it never reach here — main takes them first.
+ * The whole transcript is in the document, always
+ * (`docs/decisions/long-conversations.md`): the find bar, a drag selection and
+ * a copy reach every word of it, and the scroll is the browser's own.
  */
 
 import { CLIPBOARD_WORDS } from "../../model/clipboardWords";
@@ -152,12 +125,12 @@ import { keptClear } from "../toasts/clearPlaces";
 import { isLeaving } from "../components/shell/leavesBy";
 import { byFinger } from "../coarsePointer";
 import { agentStatusWord } from "../../model/agentStatus";
+import { TranscriptContent } from "./FollowedTranscript";
 
 export function waitingSentence(count: number): string {
   return `${agentStatusWord("waiting")}のリクエスト ${count} 件`;
 }
 
-/** An Agent that has not started, as its conversation shows it. */
 export interface NotStarted {
   /** What its launch waits for (`launchWait`); absent: it failed. */
   readonly wait?: string;
@@ -171,8 +144,8 @@ export function UnreadConversation({ unread }: { readonly unread: Unread }) {
 }
 
 /**
- * What the transcript's place shows before anything has been said. What its
- * Agent's start waits for (`awaited`) is said under it, in a line kept for it.
+ * What its Agent's start waits for (`awaited`) is said under it, in a line kept
+ * for it.
  */
 function EmptyTranscript({
   awaited,
@@ -211,11 +184,9 @@ const WAITING_CARDS = {
 };
 
 /**
- * Whether what `card` can be answered with is on view: its keys are never
- * taken where they cannot be seen. It is looked at as it is, and not brought:
- * a place the person was reading at stays, with the line that points at what
- * waits. A view that follows its end is on it, which one drawn just now is not
- * put at until its size is told (`useFollowScroll`).
+ * Whether what `card` can be answered with is on view. A view that follows its
+ * end is on it, which one drawn just now is not put at until its size is told
+ * (`useFollowScroll`).
  */
 function answersOnView(card: HTMLElement): boolean {
   if (card.closest(".conversation-body[hidden], details:not([open])") !== null)
@@ -243,7 +214,6 @@ export interface ShownHere {
   readonly rows: readonly BackgroundRow[];
 }
 
-/** What 「続ける」 says to the Agent. */
 const GO_ON_LINE = "続けてください。";
 
 const NO_TARGETS: ReadonlySet<EntryId> = new Set();
@@ -269,12 +239,11 @@ export function ConversationSurface({
   readonly transcript: Transcript;
   readonly actions: ConversationActions;
   /**
-   * The Agent has not started: what is waited for stands where its
-   * conversation will be, and what is typed is held for it. No `wait`: its
-   * launch failed (`stopped`).
+   * What is waited for stands where its conversation will be, and what is typed
+   * is held for it.
    */
   readonly notStarted?: NotStarted | undefined;
-  /** The Agents shown in it; the same object while it says the same. Absent: none. */
+  /** The same object while it says the same. */
   readonly shownHere?: ShownHere | undefined;
   /**
    * What stands where the composer would: the Agent has ended (`ended.tsx`),
@@ -284,16 +253,14 @@ export function ConversationSurface({
   readonly instead?: ReactNode;
   /**
    * It could not be read, or no longer is: said where its wait was, in the
-   * middle or at the end of what is drawn. Absent: it is read, or being
-   * read. Nothing while `notStarted` says why there is none.
+   * middle or at the end of what is drawn. Nothing while `notStarted` says why
+   * there is none.
    */
   readonly unread?: Unread | undefined;
-  /** The page has only the conversation's end yet (`ConversationAttachment.partial`). */
   readonly partial?: boolean;
   /**
-   * The Agent's failure and what can be done about it, said where `unread` is
-   * for as long as the Agent does not go on: its launch failed, or its CLI
-   * takes no more input. The same object while it says the same. Absent: none.
+   * Why the Agent does not go on, said where `unread` is. The same object while
+   * it says the same.
    */
   readonly stopped?: Stopped | undefined;
   /**
@@ -302,30 +269,19 @@ export function ConversationSurface({
    * and this is filled with what brings it into view.
    */
   readonly inside?: RefObject<(() => void) | undefined>;
-  /**
-   * What the conversation's Issue references are resolved against: the
-   * Agent's Workspace's GitHub repository and the clones DevHub knows
-   * (`issueLinks.tsx`). The same object while it says the same.
-   */
+  /** The same object while it says the same. */
   readonly issues: IssuePlace;
   /**
-   * What the person had typed to this Agent and not sent, as main kept it
-   * (`ConversationAttachment.draft`); `undefined` until main has said. It
-   * comes back into the composer once.
+   * What main kept (`ConversationAttachment.draft`); `undefined` until main has
+   * said.
    */
   readonly savedDraft: string | undefined;
   /** Parked in the pool: mounted, not shown. */
   readonly hidden: boolean;
   /** The Agent's name, for the screen reader. */
   readonly label: string;
-  /** Filled with what sends the composer's words now (`ComposerSend`). */
   readonly composerSend?: RefObject<ComposerSend>;
-  /**
-   * The name where it was scrolled to is kept under while it is not
-   * mounted (`useFollowScroll`, `shell/window/keptViews.ts`).
-   */
   readonly kept?: string;
-  /** The words left unsent in the session it was put on: they come to the composer once. */
   readonly cameBack?: CameBack | undefined;
 }) {
   const previousTree = useRef<EntryTree | undefined>(undefined);
@@ -334,14 +290,9 @@ export function ConversationSurface({
     previousTree.current = next;
     return next;
   }, [transcript]);
-  // What each entry's bare `#12` is read by: the entries before it.
   const issueHistory = useIssueHistory(transcript.entries, issues);
-  // What the tool calls read their children from (`EntryTreeContext`).
   const treeStore = useEntryTreeStore(tree);
 
-  // The conversation's file links (`pathLinks.tsx`): asked about in batches,
-  // remembered for as long as the surface is mounted, and a word that named
-  // no file asked about again once a turn has ended — it may have made it.
   const pathLinks = useMemo(
     () => new PathLinks(actions.resolvePaths, actions.reportFailure),
     [actions.resolvePaths, actions.reportFailure],
@@ -355,9 +306,7 @@ export function ConversationSurface({
 
   const surface = useRef<HTMLElement>(null);
   const children = shownHere?.agents ?? NO_CHILD_AGENTS;
-  /** Filled with what puts words in the composer's field, unsent. */
   const composerInsert = useRef<(words: string) => void>(() => undefined);
-  /** Filled with what sends a line as the person's, past the field. */
   const composerSay = useRef<(line: string) => void>(() => undefined);
   const quote = useCallback(
     (words: string) => composerInsert.current(words),
@@ -386,14 +335,10 @@ export function ConversationSurface({
   const { maximized } = subagents;
   /** The transcript is out of sight: its pane is, or one part fills it. */
   const covered = hidden || maximized !== undefined;
-  // The side questions take the page with their field: one field to write in,
-  // the conversation's composer and what stands on it back with ←. What waits
-  // for the person is still said, and leads there.
   const setAside = maximized?.kind === "aside";
 
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  // First: what arrived in a draw is known before following the end reads it.
   const arrivals = useFreshEntries(content, transcript);
   const { following, unseen, jumpToLatest, opensAt } = useFollowScroll({
     scroller,
@@ -413,8 +358,6 @@ export function ConversationSurface({
   }, [hidden, transcript]);
   useNoReplayOnShow(surface, hidden, maximized?.id);
 
-  // What the composer recalls is read when it recalls it: the transcript
-  // as it is then.
   const latest = useRef(transcript);
   latest.current = transcript;
   const history = useCallback(() => inputHistory(latest.current), []);
@@ -464,14 +407,11 @@ export function ConversationSurface({
         : composer.current,
     [setAside],
   );
-  /** When the person arrived at a card here (`arrive`). */
   const arrivedAt = useRef(Number.NEGATIVE_INFINITY);
   /**
-   * Where the person who arrives here has the keyboard: on the card that waits
-   * for them, when they were writing nothing and it is on view with its
-   * answers, since what is asked is what they came for and its keys are drawn
-   * on it; else in the field. `at` is where it would be otherwise: a card they
-   * left the keyboard in keeps its place.
+   * Where the person who arrives here has the keyboard (`docs/agent-gui.md`,
+   * "Arriving at an Agent that waits"). `at` is where it would be otherwise: a
+   * card they left the keyboard in keeps its place.
    */
   const arrive = useCallback(
     (at: Element | null): HTMLElement | null => {
@@ -491,8 +431,8 @@ export function ConversationSurface({
     [field],
   );
   // Placed here from another pane, the keyboard lands on what had it last, or
-  // on the composer (`window/keyboard.ts`): from there it goes where the
-  // person who arrives has it. A card that comes up later takes nothing.
+  // on the composer (`window/keyboard.ts`): from there it goes where the person
+  // who arrives has it.
   const belongs = useCallback(
     (target: HTMLElement, held: HTMLElement | undefined) => {
       const written = target === composer.current;
@@ -510,7 +450,6 @@ export function ConversationSurface({
     hold.release();
     field()?.focus();
   }, [field, hold]);
-  /** Whether the person's last act here was a press, not a key. */
   const pointed = useRef(false);
   const handover = useMemo((): RequestHandover => {
     // Where the keyboard was left, until the person uses it.
@@ -546,9 +485,7 @@ export function ConversationSurface({
     };
   }, [hold]);
 
-  // A rewound message's words go back to the composer, each rewind once.
   const [restored, setRestored] = useState<CameBack | undefined>(undefined);
-  // So do those left unsent in a session gone on with.
   useEffect(() => {
     if (cameBack !== undefined) setRestored(cameBack);
   }, [cameBack]);
@@ -641,7 +578,7 @@ export function ConversationSurface({
   const read =
     unread === undefined &&
     notStarted === undefined &&
-    transcript.state.phase === "ready" &&
+    transcript.state.kind === "ready" &&
     !isRestoring(transcript, partial);
   const arrived = useRef(false);
   useLayoutEffect(() => {
@@ -687,8 +624,6 @@ export function ConversationSurface({
     shown: holdsKeys,
     focus: focusComposer,
   });
-  // What is shown is searched: the conversation, or the subagent that fills
-  // the pane.
   const startFind = useCallback(
     (hears: FindHears) => {
       const root =
@@ -724,14 +659,11 @@ export function ConversationSurface({
     if (!running) return;
     if (!isLeaving(event) && !interrupts(event)) return;
     event.preventDefault();
-    // Held down, it was pressed for what it closed (an edit given up, a
-    // list): one press does one thing.
     if (event.repeat) return;
     askSession(actions.interrupt());
   };
-  // The pane's keys are the shown pane's wherever the keyboard is in it —
-  // and also when it is nowhere: a click on the transcript's words, which
-  // take no focus, leaves it on the page's body, outside the pane.
+  // The pane's keys, taken from the document: the keyboard may be nowhere, on
+  // the page's body, where a click on the transcript's words leaves it.
   const paneKeys = useRef(onKeyDown);
   paneKeys.current = onKeyDown;
   useEffect(() => {
@@ -817,7 +749,6 @@ export function ConversationSurface({
     [transcript.backgroundTasks, stopTask, rows, asides],
   );
 
-  /** Bring the side questions' pane on view: beside the conversation, or filling a narrow pane. */
   const { wide } = subagents;
   const { setOpen: openSide } = side;
   const showAsides = useCallback(() => {
@@ -833,8 +764,6 @@ export function ConversationSurface({
     [askAside, showAsides],
   );
 
-  // A background task's call, opened: a subagent fills the pane, in a narrow
-  // pane and a wide one alike; any other call is opened where it is drawn.
   const openTask = useCallback(
     (call: EntryId) => {
       if (call === ASIDES_PANE) return showAsides();
@@ -869,9 +798,7 @@ export function ConversationSurface({
     [transcript.session.commands],
   );
 
-  /** How many things wait for the person here: `showWaiting` goes to the first. */
   const waiting = transcript.requests.length + asking.length;
-  /** A card of what waits is in view: the line that points at it has nothing to say. */
   const goToWaiting = useRef(showWaiting);
   goToWaiting.current = showWaiting;
   const secrets = useContext(CredentialQuestions)?.questions.length ?? 0;
@@ -912,8 +839,9 @@ export function ConversationSurface({
     tree.unattached.length === 0;
   // What the conversation does not go on for, one at a time: its Agent's
   // failure, then its reading's. `null`: it does not, and why is still to come.
-  const goesOn =
-    notStarted === undefined ? accepting : notStarted.wait !== undefined;
+  const launchFailed =
+    notStarted !== undefined && notStarted.wait === undefined;
+  const goesOn = notStarted === undefined ? accepting : !launchFailed;
   const trouble =
     !goesOn && stopped !== undefined ? (
       <AgentStopped
@@ -932,8 +860,8 @@ export function ConversationSurface({
       : trouble === undefined && isRestoring(transcript, partial)
         ? READING_CONVERSATION
         : undefined;
-  // A new Agent's conversation is empty before anything has read it, and is
-  // drawn with its page: until it has been read once.
+  // Drawn with its page until it has been read once (`docs/motion.md`,
+  // "Reserved space for late content").
   const [blank, setBlank] = useState(notStarted?.blank === true);
   if (blank && awaited === undefined) setBlank(false);
   return (
@@ -991,10 +919,6 @@ export function ConversationSurface({
                                         className="conversation-scroll"
                                         ref={scroller}
                                       >
-                                        {/* A past still being read is not an
-                                    empty conversation: it is waited for,
-                                    here until some of it is drawn, then at
-                                    the transcript's end (`ActivityLine`). */}
                                         {!nothingDrawn ? null : awaited !==
                                             undefined && !blank ? (
                                           <Waiting
@@ -1008,75 +932,66 @@ export function ConversationSurface({
                                             awaited={notStarted?.wait}
                                           />
                                         )}
-                                        {/* Clips what a follow's glide moves past
-                                    the end (`followGlide.ts`). */}
-                                        <div className="conversation-follow">
-                                          <div
-                                            className="conversation-transcript conversation-selectable"
-                                            onContextMenu={selectionMenu}
-                                            ref={content}
-                                          >
-                                            <ChunkedEntries
-                                              entries={topLevel}
-                                              read={
-                                                awaited === undefined &&
-                                                unread === undefined
+                                        <TranscriptContent
+                                          onContextMenu={selectionMenu}
+                                          ref={content}
+                                        >
+                                          <ChunkedEntries
+                                            entries={topLevel}
+                                            read={
+                                              awaited === undefined &&
+                                              unread === undefined
+                                            }
+                                            hidden={covered}
+                                            openAt={opensAt}
+                                          />
+                                          {sendingNow.map((message) => (
+                                            <SendingView
+                                              key={message.id}
+                                              message={message}
+                                            />
+                                          ))}
+                                          {transcript.compacting ? (
+                                            <CompactingView />
+                                          ) : null}
+                                          {tree.unattached.map((request) => (
+                                            <div
+                                              className="conversation-entry"
+                                              data-kind="request"
+                                              data-entry-id={`request:${request.id}`}
+                                              key={request.id}
+                                            >
+                                              <RequestCard request={request} />
+                                            </div>
+                                          ))}
+                                          <CredentialQuestionList />
+                                          {!nothingDrawn &&
+                                          trouble !== undefined &&
+                                          trouble !== null ? (
+                                            trouble
+                                          ) : (
+                                            <ActivityLine
+                                              transcript={transcript}
+                                              partial={partial}
+                                              awaited={
+                                                nothingDrawn
+                                                  ? undefined
+                                                  : awaited
                                               }
-                                              hidden={covered}
-                                              openAt={opensAt}
                                             />
-                                            {sendingNow.map((message) => (
-                                              <SendingView
-                                                key={message.id}
-                                                message={message}
-                                              />
-                                            ))}
-                                            {transcript.compacting ? (
-                                              <CompactingView />
-                                            ) : null}
-                                            {tree.unattached.map((request) => (
-                                              <div
-                                                className="conversation-entry"
-                                                data-kind="request"
-                                                data-entry-id={`request:${request.id}`}
-                                                key={request.id}
-                                              >
-                                                <RequestCard
-                                                  request={request}
-                                                />
-                                              </div>
-                                            ))}
-                                            {/* DevHub's own questions about a
-                                        secret, after the Agent's. */}
-                                            <CredentialQuestionList />
-                                            {!nothingDrawn &&
-                                            trouble !== undefined &&
-                                            trouble !== null ? (
-                                              trouble
-                                            ) : (
-                                              <ActivityLine
-                                                transcript={transcript}
-                                                partial={partial}
-                                                awaited={
-                                                  nothingDrawn
-                                                    ? undefined
-                                                    : awaited
-                                                }
-                                              />
+                                          )}
+                                          <QueuedMessages
+                                            pending={held}
+                                            state={transcript.state}
+                                            unasked={transcript.unasked}
+                                            withheld={transcript.withheld}
+                                            afterFailure={endedFailed(
+                                              transcript,
                                             )}
-                                            <QueuedMessages
-                                              pending={held}
-                                              state={transcript.state}
-                                              unasked={transcript.unasked}
-                                              withheld={transcript.withheld}
-                                              afterFailure={endedFailed(
-                                                transcript,
-                                              )}
-                                              reportEdit={reportEdit}
-                                              flushDraft={flushDraft}
-                                            />
-                                          </div>
-                                        </div>
+                                            reportEdit={reportEdit}
+                                            flushDraft={flushDraft}
+                                          />
+                                        </TranscriptContent>
                                       </div>
                                       {following ? null : (
                                         <BackToEnd
@@ -1094,7 +1009,6 @@ export function ConversationSurface({
                                         tree={tree}
                                       />
                                     ) : null}
-                                    {/* The composer and what stands on it. */}
                                     <div
                                       className="conversation-dock"
                                       ref={keptClear}
@@ -1163,10 +1077,7 @@ export function ConversationSurface({
                                             composerInsert={composerInsert}
                                             composerSay={composerSay}
                                             aside={aside}
-                                            launchFailed={
-                                              notStarted !== undefined &&
-                                              notStarted.wait === undefined
-                                            }
+                                            launchFailed={launchFailed}
                                             onSend={jumpToLatest}
                                           />
                                         </div>

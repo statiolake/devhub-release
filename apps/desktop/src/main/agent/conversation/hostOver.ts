@@ -1,32 +1,22 @@
 /**
  * A host that is over, as the journal says it: the line DevHub writes there
  * once it finds one (`HostLink.over`), and what that line is to the
- * conversation.
- *
- * An Agent leaves DevHub by the person's close or the Orchestrator's own
- * clean-up, never because its program went: the machine restarted, the tmux
- * server was killed, the CLI exited or crashed. Without its program it is
- * asleep (`conversation.ts`, "Asleep"), and is woken as any sleeping Agent is.
- * How the program ended changes only what is said of it, and is in the line
- * because a replay has to say the same.
- *
- * - `vanished` or an exit of 0 with nothing going on is nothing to say: the
- *   row reads as asleep.
- * - A turn it cut short is said to be cut, and is not gone on with: whether
- *   to is the person's word.
- * - A CLI that ended before it was ready did not start (`startFailed`). It is
- *   not started again by itself, which would only end the same way: the
- *   conversation says why and waits for a restart.
+ * conversation (`docs/agent-gui.md`, "Its program gone"). How the program ended
+ * changes only what is said of it, and is in the line because a replay has to
+ * say the same.
  */
 
 import { tailOf } from "../../../model/cutText.js";
-import { exitCodeWords, endedAs } from "../../../model/endedWords.js";
+import {
+	exitCodeWords,
+	endedAs,
+	succeeded,
+} from "../../../model/endedWords.js";
 import { programSaid } from "../../../model/programSaid.js";
 import { devhubLine, lineTypeOf } from "./devhubLines.js";
 
-/** How a host that is no longer running ended. */
 export type HostEnding =
-	/** The CLI exited, and this is its status (128 + n for a signal). */
+	/** 128 + n for a signal. */
 	| {
 			readonly kind: "exited";
 			readonly code: number;
@@ -49,7 +39,6 @@ export type HostOver = "running" | "said" | "known";
 /** The most of the CLI's last words the journal keeps. */
 const LAST_WORDS = 1_000;
 
-/** The journal's line for a host that ended so. */
 export function overMark(ending: HostEnding): string {
 	const { stderrTail, ...how } = ending;
 	return devhubLine({
@@ -59,10 +48,7 @@ export function overMark(ending: HostEnding): string {
 	});
 }
 
-/**
- * What the line says, if `line` is one. One cut short (the disk was full)
- * says no more than that the host is over.
- */
+/** One cut short (the disk was full) says no more than that the host is over. */
 export function overOf(line: string): HostEnding | undefined {
 	if (lineTypeOf("gone", line) !== "devhub_over") return undefined;
 	let value: {
@@ -88,7 +74,7 @@ export function overOf(line: string): HostEnding | undefined {
 export function wantedTerminal(ending: HostEnding): boolean {
 	return (
 		ending.kind === "exited" &&
-		ending.code !== 0 &&
+		!succeeded(ending) &&
 		/\b(?:is )?not an? (?:terminal|tty)\b/i.test(ending.stderrTail)
 	);
 }
@@ -112,9 +98,8 @@ export function startFailed(ending: HostEnding, ready: boolean): boolean {
 	return ending.kind === "host_failed" || (!ready && !takenAway(ending));
 }
 
-/** Whether the CLI ended in an error of its own. */
 export function crashed(ending: HostEnding): boolean {
-	return ending.kind === "exited" && ending.code !== 0 && !takenAway(ending);
+	return ending.kind === "exited" && !succeeded(ending) && !takenAway(ending);
 }
 
 /** The program's account of the ending, for the log and what the person copies. */

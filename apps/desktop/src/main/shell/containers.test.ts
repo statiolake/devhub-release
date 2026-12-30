@@ -1,21 +1,12 @@
 /**
- * Attaching a container, against a `docker` that is a script on this machine:
- * the listing, the mount filter, the ref chosen and what is refused. What
- * Docker says is as `runtime/container.test.ts` records it.
+ * Against a `docker` that is a script on this machine. What Docker says is as
+ * `runtime/container.test.ts` records it.
  */
 
-import {
-	readFile,
-	mkdir,
-	mkdtemp,
-	rm,
-	symlink,
-	writeFile,
-} from "node:fs/promises";
+import { readFile, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { containerAttachment } from "../../model/container.js";
 import { ContainerToolchains, DockerOnMachine } from "../runtime/container.js";
 import { spawnSync } from "node:child_process";
@@ -42,8 +33,8 @@ import {
 	fakeContainers,
 	fakeDocker,
 } from "../runtime/fakeDocker.fixture.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
-/** What can be attached to from a folder that has no container yet, but for what is `given`. */
 function attachable(
 	runtime: Parameters<typeof listAttachable>[0],
 	given: Partial<Parameters<typeof listAttachable>[1]> = {},
@@ -65,8 +56,7 @@ let folder: string;
 let docker: DockerOnMachine;
 
 beforeEach(async () => {
-	state = await mkdtemp(join(tmpdir(), "devhub-attach-container-"));
-	// Canonical, as a Workspace's root is.
+	state = makeTempDir("devhub-attach-container-");
 	state = realpathSync(state);
 	folder = join(state, "src", "app");
 	await mkdir(folder, { recursive: true });
@@ -75,10 +65,6 @@ beforeEach(async () => {
 		(await fakeDocker(state)).docker,
 	);
 });
-afterEach(async () => {
-	await rm(state, { recursive: true, force: true });
-});
-
 const fake = (
 	running: readonly FakeContainer[],
 	all: readonly FakeContainer[] = running,
@@ -221,7 +207,6 @@ describe("the ref a chosen container is attached by", () => {
 			by: "devcontainer",
 			configFile: config,
 		});
-		// Another folder's dev container is not this folder's.
 		const [other] = await attachable(docker, {
 			folder: join(state, "src"),
 			current: containerAttachment({

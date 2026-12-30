@@ -1,20 +1,11 @@
 /**
  * The leader's memory as the person reads and edits it (`docs/orchestrator.md`,
- * "The leader's memory"), the way Claude Code's `/memory` opens its file:
- * plain text, one lesson a line. 「リーダーの記憶…」 on the command line
- * shows the Orchestrator screen and opens this at the board's top, in the
- * request's sheet (`OrchestratorSheet.tsx`): `field:submit` (or its
- * button) saves, Esc closes, and what was changed is there when it is opened
- * again, a restart later too (`docs/drafts.md`). Deleting a line forgets it; editing one
- * rewrites it. The text is the board's (`OrchestratorBoardWire.memory`) as
- * it stood when it opened; a save made on a list that changed meanwhile is
- * refused by main, in words shown here. The last lesson reading that
- * failed (`memory.failure`) is one line under the hint, as the board has
- * it now, until a later reading succeeds.
+ * "The leader's memory"), in the board's sheet (`OrchestratorSheet.tsx`). The
+ * text is the board's (`OrchestratorBoardWire.memory`) as it stood when it
+ * opened; the last lesson reading that failed is said as the board has it now.
  */
 
 import { LEADER_MEMORY_IS } from "../../model/injectedTexts";
-import { escalationRef } from "../../model/raised";
 import { useEffect, useRef, useState } from "react";
 import { shellBridge } from "../window/bridge";
 import { clockTime } from "../../model/clockTime";
@@ -25,16 +16,15 @@ import { OrchestratorSheet, useSheetAnswer } from "./OrchestratorSheet";
 
 const LEADERS_MEMORY = "リーダーの記憶";
 
-/** The leader's memory as text to edit; what keeps it is main's `LeaderMemory`. */
 type MemoryText = OrchestratorBoardWire["memory"];
 
 export function MemoryEditor({
   memory,
   onClose,
 }: {
-  /** The board's memory now: what opening reads. */
+  /** What opening reads. */
   readonly memory: MemoryText;
-  /** Closed: the keys go back to the board. */
+  /** The keys go back to the board. */
   readonly onClose: () => void;
 }) {
   const [opened, setOpened] = useState<MemoryText | undefined>();
@@ -61,30 +51,34 @@ export function MemoryEditor({
   );
 }
 
-/** The words being written, on the memory they are a change of. */
 interface Edited extends Pick<MemoryText, "digest" | "text"> {
   readonly base: string | undefined;
 }
 
-/** The memory as it was being changed, and which one that was made on. */
+/**
+ * What was being changed when it was last put away, and the memory that was
+ * made on.
+ */
 function changed(): Omit<Edited, "base"> | undefined {
   for (const { of, words } of boardDraftsHere())
     if (of.kind === "leaderMemory") return { digest: of.digest, text: words };
   return undefined;
 }
 
-/** The editor while it is open. */
 function MemorySheet({
   opened,
   memory,
   onClose,
 }: {
-  /** The memory as it stood when this was opened. */
+  /** As it stood when this was opened. */
   readonly opened: MemoryText;
   readonly memory: MemoryText;
   readonly onClose: () => void;
 }) {
-  /** The memory the words are a change of, where its text is known, and the words. */
+  /**
+   * `base`: the text of the memory the words are a change of, where it is
+   * known.
+   */
   const [edited, setEdited] = useState<Edited>(() => {
     const were = changed() ?? opened;
     return {
@@ -93,8 +87,6 @@ function MemorySheet({
       base: were.digest === opened.digest ? opened.text : undefined,
     };
   });
-  /** Made on a memory that is not the one there now: main refuses it. */
-  const outdated = edited.digest !== memory.digest;
   const { over } = useBoardDraft(
     { kind: "leaderMemory", digest: edited.digest },
     edited.text === edited.base ? "" : edited.text,
@@ -104,6 +96,8 @@ function MemorySheet({
     },
   );
   const { answer, give, clear } = useSheetAnswer(over, onClose);
+  /** Made on a memory that is not the one there now: main refuses it. Not said while its own save goes: that moves the memory. */
+  const outdated = edited.digest !== memory.digest && !answer.busy;
   const save = () =>
     give(() =>
       shellBridge().saveOrchestratorMemory(edited.text, edited.digest),
@@ -118,10 +112,10 @@ function MemorySheet({
         <>
           {memory.failure === undefined ? null : (
             <p className="orchestrator-composer-error" role="status">
-              {`前回の教訓の読み取りに失敗しました（${clockTime(memory.failure.at, Date.now())}、${escalationRef(memory.failure.from)} の答え）: ${memory.failure.reason}`}
+              {`前回の教訓の読み取りに失敗しました（${clockTime(memory.failure.at, Date.now())}、${memory.failure.from} の答え）: ${memory.failure.reason}`}
             </p>
           )}
-          {outdated && !answer.busy ? (
+          {outdated ? (
             <p className="orchestrator-composer-error" role="status">
               これを書いたあとでリーダーの記憶が変わったため、このままでは保存できません。残したい行をコピーしてから、今の記憶に戻して書き直してください。{" "}
               <button
@@ -153,7 +147,7 @@ function MemorySheet({
       answer={{
         label: "保存",
         busy: answer.busy,
-        disabled: outdated && !answer.busy,
+        disabled: outdated,
         run: save,
       }}
       failure={answer.failure}

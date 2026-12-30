@@ -26,7 +26,6 @@ export class CliRun {
 	#down: "stopping" | "stopped" | undefined;
 	/** Settles once the CLI being stopped is, or nothing will say so any more. */
 	#stopping: Awaited | undefined;
-	/** The CLI is being started again: settles once it is ready. */
 	#starting: Promise<void> | undefined;
 	/** The host is over, and none is in its place yet. */
 	#hostless: Awaited | undefined;
@@ -41,7 +40,6 @@ export class CliRun {
 		return this.#down !== undefined;
 	}
 
-	/** No CLI is running. */
 	get stopped(): boolean {
 		return this.#down === "stopped";
 	}
@@ -68,7 +66,6 @@ export class CliRun {
 		this.#stopping?.resolve();
 	}
 
-	/** The journal says it stopped, or its program ended. */
 	ended(): void {
 		this.#down = "stopped";
 	}
@@ -78,7 +75,6 @@ export class CliRun {
 		this.#stopping?.resolve();
 	}
 
-	/** The journal has a line of a CLI's. */
 	printed(): void {
 		if (this.stopped) this.#down = undefined;
 	}

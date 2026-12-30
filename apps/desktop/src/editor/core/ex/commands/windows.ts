@@ -1,27 +1,19 @@
 /**
- * Windows and quitting (`:help :split`, `:help :quit`, `docs/editor.md`
- * "Buffers, windows, tab pages"): `:sp :vs :new :vne`, `:q :q! :clo :on`, `:wq :x
- * :exit`, `:qa :qa! :wqa :xa`, and `:restart`. Where windows are is the
- * Workspace's layout tree's, so each is a pane command about the current
- * window's place (`session/windows.ts`): `pane split`, and `pane close`
- * with its scope — the window (`:q`), the others of its tab (`:on`), every
- * Editor window of the Workspace (`:qa`) — all or none, refused for the
- * last window on a modified buffer (E37) unless `!` forces it. Each
- * runs once however many cursors there are and waits for the tree.
+ * Windows and quitting (`:help :split`, `:help :quit`, `docs/editor.md` "Window
+ * commands are pane commands").
  *
  * `:wq` `:x` `:wqa` `:xa` write through the ex commands `w` and `wa`
  * (`files.ts`), so a write that fails (E32, E212, a conflict) stops them before
- * anything closes.
+ * anything closes. `:x` writes only a modified buffer, as its text is when `:x`
+ * runs (`:s/a/b/ | x`).
  *
- * A number before the name is the new place's height (`:3sp`, `:3new`) or
- * width (`:20vs`, `:20vne`), in the tree's cells. A file argument
- * has `%`, `#` and `~` expanded (`core/fileNames.ts`); `:wq {file}` and
- * `:x {file}` hand theirs to `:w`, which expands it. `:x` writes only a
- * modified buffer, as its text is when `:x` runs (`:s/a/b/ | x`).
+ * A number before the name is the new place's height (`:3sp`) or width
+ * (`:20vs`), in the tree's cells.
  *
  * Not here: `:resize`, `+cmd` and `++opt` arguments.
  */
 
+import type { LayoutDirection } from "../../../../model/layoutPlaces";
 import { UNSAVED } from "../../../../model/editorSession";
 import {
   ok,
@@ -31,27 +23,21 @@ import {
 } from "../../../session/model";
 import { openPath } from "../../../session/open";
 import { quitAll } from "../../../session/quit";
-import {
-  closeWindow,
-  splitWindow,
-  type SplitSide,
-} from "../../../session/windows";
+import { closeWindow, splitWindow } from "../../../session/windows";
 import type { ExContext } from "../../context";
 import { defineEx, defineExAs } from "../../registry";
+import { numberBefore } from "../dispatch";
 import { fileArgument } from "./files";
 
-/**
- * Split on `side`: showing the file named (opening it if need be), else the
- * same buffer, or a new empty one; the number before the name is its size.
- */
+/** `empty`: what it shows with no file named. */
 function split(
   ctx: ExContext,
-  side: SplitSide,
+  side: LayoutDirection,
   arg: string,
   empty: "same" | "new",
 ): void {
   const { state } = ctx.session;
-  const size = ctx.command.spans?.[0].end;
+  const size = numberBefore(ctx.command);
   const sized = size === undefined ? {} : { size };
   let step: SessionStep;
   if (arg !== "") {
@@ -78,7 +64,7 @@ export const splitWindowEx = defineEx({
   bar: true,
   args: "raw",
   complete: "file",
-  run: (ctx, command) => split(ctx, "below", command.args, "same"),
+  run: (ctx, command) => split(ctx, "down", command.args, "same"),
 });
 
 export const vsplitWindowEx = defineEx({
@@ -103,7 +89,7 @@ export const newWindowEx = defineEx({
   bar: true,
   args: "raw",
   complete: "file",
-  run: (ctx, command) => split(ctx, "below", command.args, "new"),
+  run: (ctx, command) => split(ctx, "down", command.args, "new"),
 });
 
 export const vnewWindowEx = defineEx({
@@ -137,16 +123,15 @@ export const quit = defineEx({
 
 export const closeEx = defineExAs(quit, "close", "clo");
 
-/** The write command line for `:wq [file]`: `:w[!] [file]`. */
 function writeLine(name: string, bang: boolean, args = ""): string {
   return `${name}${bang ? "!" : ""}${args === "" ? "" : ` ${args}`}`;
 }
 
 /**
- * `:wq` `:x`: write (`:x`: only a modified buffer), then close as `:q`. The
- * `!` is the write's: what was typed while it was under way is not in it, and
- * is asked about as at any `:q`. Written to another file, the buffer's own
- * changes stay, and there the `!` closes over them, as in Vim.
+ * `:wq` `:x`: write, then close as `:q`. The `!` is the write's: what was typed
+ * while it was under way is not in it, and is asked about as at any `:q`.
+ * Written to another file, the buffer's own changes stay, and there the `!`
+ * closes over them, as in Vim.
  */
 function writeAndClose(ctx: ExContext, bang: boolean, always: boolean): void {
   const { state } = ctx.session;
@@ -204,7 +189,7 @@ export const qall = defineEx({
 
 export const quitall = defineExAs(qall, "quitall", "quita");
 
-/** `:wqa` `:xa`: write every modified buffer (`:wa`), then as `:qa`: the `!` is the write's (`writeAndClose`). */
+/** The `!` is the write's (`writeAndClose`). */
 function writeAllAndQuit(ctx: ExContext, force: boolean): void {
   if (!ctx.runEx(writeLine("wa", force))) {
     ctx.fail();
@@ -227,8 +212,8 @@ export const wqall = defineEx({
 export const xall = defineExAs(wqall, "xall", "xa");
 
 /**
- * `:restart`: restart the Editor: the page reloads, keeping
- * the session and the unsaved buffers (hot exit), so nothing asks.
+ * The page reloads, keeping the session and the unsaved buffers (hot exit), so
+ * nothing asks.
  */
 export const restart = defineEx({
   name: "restart",

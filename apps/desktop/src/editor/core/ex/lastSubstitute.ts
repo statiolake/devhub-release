@@ -19,7 +19,6 @@ export interface SubstituteFlags {
   readonly ignoreCase: boolean | undefined;
 }
 
-/** `:s` with none given. */
 export const NO_FLAGS: SubstituteFlags = {
   all: false,
   ask: false,
@@ -31,7 +30,6 @@ export const NO_FLAGS: SubstituteFlags = {
   ignoreCase: undefined,
 };
 
-/** The last `:s`: its pattern (`\&`, `:&`), replacement and flags (`:&&`). */
 export interface LastSubstitute extends Pattern {
   /** `undefined` where only `:g` named the pattern: there is nothing to repeat. */
   readonly replacement: string | undefined;

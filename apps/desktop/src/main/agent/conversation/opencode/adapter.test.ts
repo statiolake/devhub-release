@@ -1,7 +1,7 @@
 /**
- * The OpenCode adapter, driven by what `opencode acp` 1.19.6 really printed
- * (`./fixtures/`, captured without an account) and, for what only an account
- * shows, by lines written from the ACP specification — each such test says so.
+ * Driven by what `opencode acp` 1.19.6 really printed (`./fixtures/`, captured
+ * without an account) and, for what only an account shows, by lines written
+ * from the ACP specification — each such test says so.
  */
 
 import { type RecordedLine } from "../recorded.testKit.js";
@@ -28,7 +28,6 @@ function adapter(resumeSessionId?: SessionId): AcpAdapter {
 	return acpAdapter("opencode", { cwd: CWD, resumeSessionId });
 }
 
-/** Feed a capture through, as a replay of the journal and `in.log` does. */
 function replay(
 	target: AcpAdapter,
 	lines: readonly RecordedLine[],
@@ -81,7 +80,6 @@ function users(entries: readonly TranscriptEntry[]) {
 	return entries.flatMap((entry) => (entry.kind === "user" ? [entry] : []));
 }
 
-/** Where the last prompt DevHub wrote is in a capture. */
 function lastPrompt(lines: readonly RecordedLine[]): number {
 	let at = -1;
 	lines.forEach((each, index) => {
@@ -138,7 +136,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 			each.line.includes('"method":"session/prompt"'),
 		);
 		const { session, state } = target.transcript;
-		expect(state).toEqual({ phase: "ready", turn: "none" });
+		expect(state).toEqual({ kind: "ready", turn: "none" });
 		expect(session.sessionId).toBe("ses_df9964c17ffeaQXoS1TGVlpFAE");
 		expect(session.model.current).toBe("opencode/big-pickle");
 		expect(session.model.choices.length).toBeGreaterThan(1);
@@ -203,10 +201,10 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 			...target.received(plan.kind === "restart" ? plan.mark[0]! : "").replies,
 		];
 		expect(target.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "rewinding",
 		});
-		// Nothing is dropped until the fork is known.
+		// Nothing is dropped while the fork is not known.
 		expect(users(target.transcript.entries)).toHaveLength(2);
 		const fork = capture("rewind-fork.capture.ndjson");
 		const asked = fork.findIndex((each) =>
@@ -214,12 +212,11 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 		);
 		converse(target, fork.slice(0, asked), queued);
 		const forked = "ses_df90626a4ffeZH83cFhqv2ECcb";
-		expect(target.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(target.transcript.state).toEqual({ kind: "ready", turn: "none" });
 		expect(target.transcript.session.sessionId).toBe(forked);
 		expect(users(target.transcript.entries).map((each) => each.id)).toEqual([
 			first!.id,
 		]);
-		// The CLI went on with the fork, not loaded it: nothing replayed twice.
 		const written = fork
 			.filter((each) => each.side === "sent")
 			.map((each) => JSON.parse(each.line) as { method: string });
@@ -255,7 +252,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 		];
 		converse(target, capture("rewind-fork-failed.capture.ndjson"), queued);
 		const { entries, session, state } = target.transcript;
-		expect(state).toEqual({ phase: "ready", turn: "none" });
+		expect(state).toEqual({ kind: "ready", turn: "none" });
 		expect(session.sessionId).toBe(REWOUND_SESSION);
 		expect(users(entries)).toHaveLength(2);
 		expect(entries.at(-1)).toMatchObject({
@@ -299,7 +296,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 			each.line.includes('"method":"session/load"'),
 		);
 		const { entries, state, requests } = target.transcript;
-		expect(state).toEqual({ phase: "ready", turn: "none" });
+		expect(state).toEqual({ kind: "ready", turn: "none" });
 		expect(requests).toEqual([]);
 		const ends = entries.flatMap((entry) =>
 			entry.kind === "turn-end" ? [entry.outcome] : [],
@@ -341,7 +338,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 		]);
 		expect(request?.entry).toBe(entryId("tool/chatcmpl-tool-8340a03a2549b7a4"));
 		expect(target.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "running",
 		});
 
@@ -433,7 +430,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 		});
 		target.sent(prompt!);
 		expect(target.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "running",
 		});
 		const [cancel] = target.encode({ kind: "interrupt" });
@@ -563,7 +560,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 		expect(target.restart().mark).toEqual([RESTART_MARK]);
 		const step = target.received(RESTART_MARK);
 		expect(target.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "rewinding",
 		});
 		expect(JSON.parse(step.replies[0]!)).toMatchObject({
@@ -579,9 +576,8 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 			params: { sessionId: "ses_df9964c17ffeaQXoS1TGVlpFAE", cwd: CWD },
 		});
 		target.sent(greeted.replies[0]!);
-		// The resumed session's answer, with its id put to this one's call.
 		target.received(answering(greeted.replies[0]!, resume[3]!.line));
-		expect(target.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(target.transcript.state).toEqual({ kind: "ready", turn: "none" });
 		expect(target.transcript.entries.length).toBeGreaterThan(before);
 		expect(kinds(target.transcript.entries)).toContain("turn-end");
 	});
@@ -607,7 +603,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 			target.received(JSON.stringify(message));
 		}
 		const { entries, state } = target.transcript;
-		expect(state).toEqual({ phase: "ready", turn: "none" });
+		expect(state).toEqual({ kind: "ready", turn: "none" });
 		expect(entries.filter((entry) => entry.kind === "user")).toHaveLength(3);
 		expect(tools(entries)).toHaveLength(1);
 		expect(
@@ -663,7 +659,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 			answering(step.replies[0]!, capture("resume.capture.ndjson")[1]!.line),
 		);
 		expect(
-			greeted.events.some((event) => event.type === "session-switched"),
+			greeted.events.some((event) => event.kind === "session-switched"),
 		).toBe(true);
 		expect(JSON.parse(greeted.replies[0]!)).toMatchObject({
 			method: "session/load",
@@ -679,8 +675,8 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 		target.sent(step.replies[0]!);
 		target.received(lines[3]!.line);
 		const { state } = target.transcript;
-		expect(state.phase).toBe("broken");
-		if (state.phase !== "broken") return;
+		expect(state.kind).toBe("broken");
+		if (state.kind !== "broken") return;
 		expect(state.failure.code).toBe("refused");
 		expect(state.failure.detail).toContain("OpenCode service failure");
 	});
@@ -719,8 +715,8 @@ describe("what only an account shows, read from the ACP specification", () => {
 			}),
 		);
 		const { state } = target.transcript;
-		expect(state.phase).toBe("broken");
-		if (state.phase !== "broken") return;
+		expect(state.kind).toBe("broken");
+		if (state.kind !== "broken") return;
 		expect(state.failure.code).toBe("not_signed_in");
 		expect(state.failure.detail).toContain("opencode auth login");
 	});
@@ -737,13 +733,12 @@ describe("what only an account shows, read from the ACP specification", () => {
 			target.received(JSON.stringify({ jsonrpc: "2.0", id, error }));
 			const { state } = target.transcript;
 			expect(state).toMatchObject({
-				phase: "broken",
+				kind: "broken",
 				failure: {
 					code: "not_signed_in",
 					detail: expect.stringContaining("opencode auth login") as string,
 				},
 			});
-			// The refused turn is over: nothing reads as running.
 			expect(target.transcript.entries.at(-1)).toMatchObject({
 				kind: "turn-end",
 				outcome: "failed",
@@ -766,7 +761,7 @@ describe("what only an account shows, read from the ACP specification", () => {
 		);
 		const last = target.transcript.entries.at(-1);
 		expect(last).toMatchObject({ kind: "turn-end", outcome: "failed" });
-		expect(target.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(target.transcript.state).toEqual({ kind: "ready", turn: "none" });
 	});
 
 	it("draws a plan", () => {

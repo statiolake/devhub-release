@@ -1,13 +1,11 @@
 /**
- * The command line of one Editor (`docs/keybindings.md` "The command
- * line"), the side of what it runs in (`LineTarget`): which line is open and
- * from when, whose the keys are meanwhile, who runs what was typed (the
- * Editor's engine, main for DevHub's command, the file tree for its own),
- * and what is said of a line that failed. How the line is drawn and typed
+ * The command line of one Editor (`docs/keybindings.md` "The command line"),
+ * the side of what it runs in (`LineTarget`). How the line is drawn and typed
  * in is `CommandLine.tsx`; the controller (`controller.ts`) gives it the
  * current window and hands it the keys first.
  */
 
+import type { ExtensionKey } from "../../model/page";
 import { ownWindow } from "../session/ownBuffers";
 import { exCommandLine } from "../core/actions/cmdline";
 import { oneNormalCommand } from "../core/insert/keys";
@@ -70,13 +68,8 @@ import {
 import { isPlainChar } from "../../model/vimKeys";
 import { languageFacts } from "../monaco/languageConfig";
 import { listBuffers } from "../session/buffers";
-import {
-  bufferName,
-  currentWindowIfAny,
-  namedInCommand,
-  type UnsavedLoss,
-  type WindowId,
-} from "../session/model";
+import { bufferName, namesOf, type UnsavedLoss } from "../session/model";
+import type { PageId } from "../../model/ids";
 import type {
   LineContext,
   LineNote,
@@ -106,17 +99,15 @@ import type { PageFloat } from "./pageFloat";
 import type { HeldTyping } from "./heldTyping";
 import type { PageHosts } from "./hosts";
 
-/** A close by the keys, given again. */
+/** For a close given by the keys. */
 const CLOSE_AGAIN: CommandAgain = { line: "q", forced: "q!" };
 
-/** What opens each line. */
 const OPENS = {
   ":": exCommandLine,
   "/": searchForward,
   "?": searchBackward,
 } as const satisfies Record<CmdlineKind, KeyedEntry>;
 
-/** What the command line needs of its Editor (`EditorController.lineTarget`). */
 export interface LineOwnerTarget
   extends Pick<
     EditorController,
@@ -133,49 +124,38 @@ export interface LineOwnerTarget
     | "report"
   > {
   readonly registry: Registry;
-  /** The Editor's registers, settings and feature state. */
   readonly shared: SharedServices;
-  /** DevHub's commands for the line's own bindings. */
   readonly commands: BoundCommands;
   readonly ports: Pick<
     EditorPagePorts,
     "commandLineEntries" | "runCommandLine" | "listDirectory"
   >;
   readonly extensions: Pick<PageSurface, "complete">;
-  /** The extensions' ex commands by name: the extension each runs. */
-  readonly extensionCommands: ReadonlyMap<string, string>;
+  readonly extensionCommands: ReadonlyMap<string, ExtensionKey>;
   readonly document: Document;
   currentMounted(): Mounted | undefined;
-  /** Whether a line of `kind` waits: for the current window's file, still being read, or what was typed at it before. */
   readonly lineWaits: HeldTyping["lineWaits"];
-  /** `line`, typed into the command `into`, given once what it waits for is there. */
   readonly holdLine: HeldTyping["holdLine"];
-  /** The command line was left without being run. */
   lineLeft(): void;
-  /** The window whose engine asks a question, which has the keys. */
   asking(): Mounted | undefined;
-  /** The window whose engine waits for the shell or a result. */
+  /** Its engine waits for the shell or a result. */
   shellWaiting(): Mounted | undefined;
   readonly nameOf: EditorController["nameOf"];
-  /** `buffer` written to its file, as `:w` in it: whether it was; why not is said. */
+  /** Whether it was written; why not is said. */
   save(buffer: BufferId): Promise<boolean>;
   readonly highlightHost: PageChromeTarget["highlightHost"];
-  /** The hosts' language servers by name (`:lsp`'s words). */
   readonly serverNames: PageHosts["serverNames"];
-  /** A command's output buffer, shown from outside a command. */
   showOutput(output: CommandOutput, about: BufferId): void;
   readonly sayAtCursor: PageFloat["sayAtCursor"];
-  /** The unsaved-changes question about `buffer` (`BufferFiles.askUnsaved`). */
   readonly askUnsaved: BufferFiles["askUnsaved"];
-  /** `window` is the current one from now on, its place given the keyboard. */
-  goTo(window: WindowId): void;
+  /** `window` is the current one from now on. */
+  goTo(window: PageId): void;
   reportRaw(what: string, failure: unknown): void;
-  /** Only the line changed: the page's chrome drawn again. */
   redraw(): void;
   changed(): void;
 }
 
-/** A line's candidate's kind as LSP names it: the completion menu's icon. */
+/** As LSP names it: the completion menu's icon. */
 const LINE_KINDS: Readonly<Record<CompletionKind, string>> = {
   command: "function",
   option: "property",
@@ -186,39 +166,43 @@ const LINE_KINDS: Readonly<Record<CompletionKind, string>> = {
   encoding: "enum",
 };
 
-/** A command line that failed, and why. */
 interface FailedLine {
   readonly text: string;
   readonly reason: string;
 }
 
 export class LineOwner implements LineTarget {
-  /** What the command running came from: its error is said there (`feedback.ts`). */
+  /** What the command running came from. */
   private origin: RanFrom = "keys";
-  /** The command line running, as typed. */
+  /** The line that command came from, as typed. */
   private originLine = "";
-  /** A command line that failed: opened again with it, and why (`handleLine`). */
   private failedLine: FailedLine | undefined;
   private lineNote: LineNote | undefined;
   private lineText: string | undefined;
   private lineSerial = 0;
   /**
-   * The command line open here, from the key that opened it until it is
-   * run (`handleLine`) or cancelled (`cancelLine`): its kind and the text
-   * it opened with. It owns the keys (`keepLine`, `toLine`).
+   * The command line open here, from the key that opened it until it is run
+   * (`handleLine`) or cancelled (`cancelLine`). It owns the keys (`keepLine`,
+   * `toLine`).
    */
   private typing:
     | { readonly kind: CmdlineKind; readonly start: string }
     | undefined;
-  /** The open line, once it is drawn (`lineOpened`): it takes a key that came to a window, and says what is typed in it. */
+  /** The open line, once it is drawn (`lineOpened`). */
   private openLine: OpenLine | undefined;
-  /** Keys for the open line that came before it was drawn: given to it when it is. */
+  /** Keys that came before the open line was drawn. */
   private readonly lineKeys: Key[] = [];
-  /** The current window back where it was scrolled when a search line opened (`<Esc>`). */
+  /**
+   * Puts the current window back where it was scrolled when a search line
+   * opened.
+   */
   private scrollBack: (() => void) | undefined;
-  /** DevHub's commands as the command line last named them: who runs a line (`devhubLines`). */
+  /** As the command line last named them. */
   private entries: readonly CommandDeclaration[] = [];
-  /** They were named, or could not be, once: until then a name is not known to be nobody's (`mayNameAnother`). */
+  /**
+   * Settled once they were named, or could not be: until then a name is not
+   * known to be nobody's (`mayNameAnother`).
+   */
   private named: Promise<void> | undefined;
 
   constructor(private readonly editor: LineOwnerTarget) {
@@ -232,17 +216,14 @@ export class LineOwner implements LineTarget {
     );
   }
 
-  /** Whether the command running came from the keys, not from a command line. */
   get fromKeys(): boolean {
     return this.origin === "keys";
   }
 
-  /** Whether a command line is open over `m`, the current window. */
   openOver(m: Mounted): boolean {
     return this.typing !== undefined || m.engine.awaitedLine !== undefined;
   }
 
-  /** The command line as the page draws it over `m`, the current window (`Chrome`). */
   drawnOver(
     m: Mounted | undefined,
   ): Pick<Chrome, "awaited" | "lineStart" | "lineNote" | "lineSerial"> {
@@ -259,8 +240,8 @@ export class LineOwner implements LineTarget {
     const m = this.editor.current();
     const kind = m.engine.awaitedLine;
     // The file under it is still being read, or what was typed at it comes
-    // first: a line on the text waits as a key does, and is typed again
-    // then. Run now it would run on the empty stand-in, or before them.
+    // first: run now it would run on the empty stand-in, or before them. It is
+    // typed again then.
     if (kind !== undefined && this.editor.lineWaits(kind, line)) {
       const { partTyped } = m.engine;
       this.cancelLine();
@@ -268,8 +249,7 @@ export class LineOwner implements LineTarget {
       return;
     }
     // A name that is not the Editor's, before DevHub's commands were first
-    // named: typed again once they are, never refused for a table that has
-    // not come.
+    // named.
     if (
       kind === ":" &&
       this.named !== undefined &&
@@ -305,11 +285,6 @@ export class LineOwner implements LineTarget {
       this.reopenLine(kind, failed);
   }
 
-  /**
-   * What a command line opened in this Editor is given (`CommandLine.tsx`):
-   * this Editor, DevHub's commands now and the Editor's, the lines of its
-   * kind typed before, its registers and settings.
-   */
   lineContext(kind: CmdlineKind): LineContext {
     return {
       target: this,
@@ -323,7 +298,6 @@ export class LineOwner implements LineTarget {
     };
   }
 
-  /** The Editor's own commands, as a line opened now names them. */
   private commandsHere(): readonly CommandDeclaration[] {
     return editorCommands(this.editor.registry, {
       mode: isVisual(this.editor.currentMounted()?.engine.mode ?? "normal")
@@ -333,24 +307,20 @@ export class LineOwner implements LineTarget {
     });
   }
 
-  /** `LineTarget.reads`: an action, or ex commands the parser takes. */
   reads(line: string): boolean {
     const { registry } = this.editor;
     const read = readExLine(line, registry);
     if (read.kind === "ex")
       return read.commands.every((one) => one.error === undefined);
     if (read.kind === "devhub" || "error" in read.action) return false;
-    const { kind, id } = read.action;
-    return kind === "action"
-      ? registry.findAction(id) !== undefined
-      : registry.findAlias(id) !== undefined;
+    return registry.findNamed(read.action) !== undefined;
   }
 
   focus(): void {
     this.editor.focus();
   }
 
-  /** DevHub's commands now, asked of main and kept for the lines run after. */
+  /** Kept for the lines run after. */
   private refreshEntries(): Promise<readonly CommandDeclaration[]> {
     const asked = this.editor.ports.commandLineEntries();
     asked.then(
@@ -362,10 +332,6 @@ export class LineOwner implements LineTarget {
     return asked;
   }
 
-  /**
-   * Who runs a line this Editor is given, however it came (typed, `@:`, a
-   * mapping, `:normal`): `whoRuns`, over the one table.
-   */
   private runnerOf(line: string): LineRunner {
     return whoRuns(
       commandLineTable(this.entries, this.commandsHere()),
@@ -374,7 +340,6 @@ export class LineOwner implements LineTarget {
     );
   }
 
-  /** The lines that are not the Editor's own: DevHub's commands, and the file tree's. */
   readonly devhubLines: DevHubLines = {
     owns: (line) => this.runnerOf(line).kind !== "editor",
     run: (line) => {
@@ -384,11 +349,7 @@ export class LineOwner implements LineTarget {
     },
   };
 
-  /**
-   * A line naming the file tree's command (`files:<id>`): the tree runs it
-   * on its cursor row, as its key would (`mount.tsx` sets `treeCommand`),
-   * and what it says back is said as DevHub's are.
-   */
+  /** The tree runs the line's command on its cursor row, as its key would. */
   private runTreeLine(
     line: string,
     { command, read }: Extract<LineRunner, { kind: "tree" }>,
@@ -413,7 +374,7 @@ export class LineOwner implements LineTarget {
     });
   }
 
-  /** What a line that is not the Editor's says back: the line again with why, or a usage in an output buffer. */
+  /** A refused line opens again with why; a usage is an output buffer. */
   private lineAnswered(line: string, answer: LineAnswer): void {
     if (answer.kind === "refused") {
       this.reopenLine(":", { text: line, reason: answer.reason });
@@ -422,18 +383,11 @@ export class LineOwner implements LineTarget {
     this.editor.showOutput(answer, this.editor.current().buffer);
   }
 
-  /** The current window is the file tree's: a line opened there is over the tree. */
   private overTree(): boolean {
     const s = this.editor.session;
     return s.current === ownWindow(s, "files");
   }
 
-  /**
-   * A line naming DevHub's command: main runs it through the path its key
-   * takes. A refusal opens the line again with what was typed and why, as
-   * a failed ex line does; a command's usage (`--help`) is its output
-   * buffer, as the Editor's own commands' is.
-   */
   private runDevHubLine(line: string): void {
     this.editor.ports
       .runCommandLine(line)
@@ -446,10 +400,8 @@ export class LineOwner implements LineTarget {
   }
 
   /**
-   * `<D-q>:` with the keys in this Editor: the command line, opened as `:`
-   * opens it (a count, a visual selection's `'<,'>`), so the two keys are
-   * one here; from insert mode as `<C-o>:`, one command and back to insert.
-   * A line open already keeps the keys.
+   * `open_command_line` with the keys in this Editor (`docs/keybindings.md`
+   * "Where it is typed").
    */
   openCommandLine(): void {
     if (this.giveBackFocus()) return;
@@ -459,11 +411,9 @@ export class LineOwner implements LineTarget {
   }
 
   /**
-   * The Editor's own completion of a line one of its commands reads
-   * (`core/cmdlineComplete.ts`): files, buffers, settings, an extension's
-   * words. The directory a file word needs is listed, and an extension's
-   * command asked, before the items are given; what was listed is kept for
-   * the line's life.
+   * The directory a file word needs is listed, and an extension's command
+   * asked, before the items are given; what was listed is kept for the line's
+   * life.
    */
   lineCompletion(): (text: string, caret: number) => Promise<Completions> {
     const listings = new Map<string, readonly DirectoryEntry[]>();
@@ -501,10 +451,8 @@ export class LineOwner implements LineTarget {
   }
 
   /**
-   * A command line that failed opens again holding what was typed, and why
-   * under it, as a quick input keeps its text with a validation message
-   * (`docs/editor.md` "Feedback"). Only from normal mode: a line that left
-   * the window in another mode is not typed again.
+   * Only from normal mode: a line that left the window in another mode is not
+   * typed again.
    */
   private reopenLine(kind: CmdlineKind, failed: FailedLine): void {
     const m = this.editor.currentMounted();
@@ -519,7 +467,7 @@ export class LineOwner implements LineTarget {
     this.editor.changed();
   }
 
-  /** The command line's text was edited: a failure said under it is about another text now. */
+  /** A failure said under the line is about another text once it is edited. */
   lineEdited(): void {
     if (
       this.lineNote?.error !== true ||
@@ -530,10 +478,6 @@ export class LineOwner implements LineTarget {
     this.editor.redraw();
   }
 
-  /**
-   * An error a command said, where it belongs (`feedback.ts`): nothing, the
-   * command line, the cursor, or the question of an unsaved close.
-   */
   sayError(error: EngineMessage, m: Mounted): void {
     if (error.unsaved !== undefined) {
       this.askUnsaved(error.unsaved, error.again ?? CLOSE_AGAIN, m);
@@ -553,15 +497,10 @@ export class LineOwner implements LineTarget {
   }
 
   /**
-   * The unsaved-changes question (`feedback.ts`, class 4), the one prompt
-   * for every close that would lose changes, by the keys or by the pointer:
-   * a fact of the buffer that stops it, over its text for as long as it
-   * holds (`BufferFiles.askUnsaved`), with the buttons
-   * 保存して{verb} / 破棄して{verb}. To save writes that buffer, whichever is
-   * the current one, and once it is written gives the command again; of
-   * several (`:qa`) the next is asked about then. The command was given in
-   * `m`'s window, and is again, wherever the question was answered: in the
-   * window the person has gone to it would drop another buffer's changes.
+   * The unsaved-changes question (`BufferFiles.askUnsaved`) for every close
+   * that would lose changes, by the keys or by the pointer. The command was
+   * given in `m`'s window, and is again, wherever the question was answered: in
+   * the window the person has gone to it would drop another buffer's changes.
    */
   askUnsaved(
     { buffer, by }: UnsavedLoss,
@@ -596,7 +535,7 @@ export class LineOwner implements LineTarget {
     });
   }
 
-  /** An ex command line, as if typed after `:` (a notice's answer). */
+  /** Runs an ex command line as if typed after `:` (a notice's answer). */
   runLine(line: string): void {
     const m = this.editor.current();
     // `<Esc>` is the engine's own: no person's binding takes it.
@@ -609,7 +548,6 @@ export class LineOwner implements LineTarget {
     this.handleLine(line);
   }
 
-  /** A click in this Editor (`owns`) keeps the line: its next key gives the line the keys back (`giveBackFocus`). */
   keepsLineAt(element: Element): boolean {
     return this.editor.owns(element);
   }
@@ -618,7 +556,6 @@ export class LineOwner implements LineTarget {
     return this.editor.current().engine.awaitedLine !== undefined;
   }
 
-  /** What the window drew for the line being typed is gone. */
   private endDrawn(m: Mounted, kind: CmdlineKind | undefined): void {
     if (isSearchLine(kind)) endIncsearch(this.editor.highlightHost(m));
     if (kind === ":") endSubstitutePreview(this.editor.highlightHost(m));
@@ -639,26 +576,17 @@ export class LineOwner implements LineTarget {
     this.editor.lineLeft();
   }
 
-  /**
-   * While a command line is typed, the keys are its: its element takes
-   * the focus again. False when none is.
-   */
+  /** The open line takes the focus again. False when none is open. */
   giveBackFocus(): boolean {
     return this.toLine([]);
   }
 
   /**
-   * While a command line is open the keys are its (`docs/keybindings.md`
-   * "It owns the keys"): `keys` that came to a window go into the line,
-   * which takes the focus back, or wait for it to be drawn; never to the
-   * buffer. False when no line is open.
+   * `keys` that came to a window go into the open line, or wait for it to be
+   * drawn. False when no line is open.
    */
   toLine(keys: readonly Key[]): boolean {
-    if (
-      this.typing === undefined &&
-      this.editor.current().engine.awaitedLine === undefined
-    )
-      return false;
+    if (!this.openOver(this.editor.current())) return false;
     const line = this.openLine;
     if (line === undefined) {
       this.lineKeys.push(...keys);
@@ -673,12 +601,10 @@ export class LineOwner implements LineTarget {
   }
 
   /**
-   * The open line's engine is the current window's, whatever happened
-   * under it: a view's cursors set (an open's position, a reload, an edit
-   * from outside), which leaves an engine's line, or another engine made
-   * current (a late open, a window shown again). Opened again there as its
-   * key opens it, its text kept (`typing.start`, and the line drawn stays,
-   * as its serial does). A line opened by a key is noted here.
+   * The open line's engine is the current window's, whatever happened under it:
+   * a view's cursors set (an open's position, a reload, an edit from outside),
+   * which leaves an engine's line, or another engine made current (a late open,
+   * a window shown again). A line opened by a key is noted here.
    */
   keepLine(): void {
     const m = this.editor.currentMounted();
@@ -706,9 +632,7 @@ export class LineOwner implements LineTarget {
         engine.act(OPENS[typing.kind]);
       });
     if (m.engine.awaitedLine === typing.kind) return;
-    // Nothing to type it in: closed, and said. What was typed is kept as
-    // the newest line of its kind's history, for `<Up>` in the next line;
-    // its keys went nowhere else.
+    // Nothing to type it in.
     const typed = this.typedInLine(typing.start);
     this.lineClosed();
     this.lineText = undefined;
@@ -729,32 +653,23 @@ export class LineOwner implements LineTarget {
         `${typing.kind} の行は ${name} で開き直せないため閉じました${typed === "" ? "" : `。入力した「${typed}」は履歴に残しました（${typing.kind} のあと <Up> で戻せます）`}`,
       ),
     );
-    // The keys back to the window, as a line closed gives them.
     this.editor.focus();
   }
 
-  /**
-   * What is typed in the open line: its text once it is drawn, else what
-   * it opened with and the characters held for it.
-   */
+  /** Before it is drawn, what it opened with and the characters held for it. */
   private typedInLine(start: string): string {
     if (this.openLine !== undefined) return this.openLine.text;
     const held = this.lineKeys.filter(isPlainChar);
     return start + held.join("");
   }
 
-  /** The line is run or left: the keys are the windows' again. */
+  /** Run or left: the keys are the windows' again. */
   private lineClosed(): void {
     this.typing = undefined;
     this.openLine = undefined;
     this.lineKeys.length = 0;
   }
 
-  /**
-   * A command line opened: where the window was, for `<Esc>` after an
-   * incsearch scrolled it; `line` takes the keys that come to a window
-   * while it is open. The keys that came before it was drawn go in now.
-   */
   lineOpened(line: OpenLine): () => void {
     const m = this.editor.current();
     this.scrollBack = scrollBack(m.editor, m.view);
@@ -765,15 +680,12 @@ export class LineOwner implements LineTarget {
     };
   }
 
-  /** What `:` line completion reads (`core/cmdlineComplete.ts`); `listings` are the directories listed so far. */
+  /** `listings` are the directories listed so far. */
   private completionSource(
     listings: ReadonlyMap<string, readonly DirectoryEntry[]>,
     answers: ReadonlyMap<string, readonly string[]> = new Map(),
   ): CompletionSource {
     const state = this.editor.session;
-    const win = currentWindowIfAny(state);
-    // `%` of a container file is `container:/…`, as the file commands read it.
-    const pathOf = (n: number) => namedInCommand(state, n);
     return {
       registry: this.editor.registry,
       settings: () => this.editor.shared.options.list(),
@@ -781,14 +693,7 @@ export class LineOwner implements LineTarget {
         const m = this.editor.current();
         return this.editor.shared.options.resolve(name, m.lines, m.window);
       },
-      names: {
-        root: state.root,
-        home: this.editor.shared.state.get(machineHome, 0),
-        current: win === undefined ? undefined : pathOf(win.buffer),
-        alternate:
-          win?.alternate === undefined ? undefined : pathOf(win.alternate),
-        ofBuffer: pathOf,
-      },
+      names: namesOf(state, this.editor.shared.state.get(machineHome, 0)),
       buffers: () =>
         listBuffers(state)
           .filter((entry) => entry.file !== undefined)
@@ -802,7 +707,7 @@ export class LineOwner implements LineTarget {
     };
   }
 
-  /** What an extension's command completes after `before` (its part may start for it); none on a failure, which is said. */
+  /** The extension's part may start for it. None on a failure, which is said. */
   private async completeForExtension(
     command: string,
     before: readonly string[],
@@ -819,7 +724,7 @@ export class LineOwner implements LineTarget {
     }
   }
 
-  /** A directory's entries for completion; a directory that cannot be listed has none. */
+  /** A directory that cannot be listed has none. */
   private async listForCompletion(
     directory: string,
   ): Promise<readonly DirectoryEntry[]> {
@@ -827,7 +732,6 @@ export class LineOwner implements LineTarget {
     return listing.kind === "entries" ? listing.entries : [];
   }
 
-  /** `editor.incremental_search` and `editor.incremental_command`: the command line's text changed. */
   previewSearch(kind: CmdlineKind, text: string): void {
     const m = this.editor.current();
     if (kind === ":") {
@@ -848,10 +752,9 @@ export class LineOwner implements LineTarget {
   }
 
   /**
-   * `editor.incremental_command`: a `:s` typed so far shows what it would replace, in the
-   * spans its range has now; anything else shows nothing. Reading the line
-   * changes nothing: a pattern address does not become the last search,
-   * and its errors are not said.
+   * A `:s` typed so far shows what it would replace
+   * (`editor.incremental_command`). Reading the line changes nothing: a pattern
+   * address does not become the last search, and its errors are not said.
    */
   private previewCommand(m: Mounted, text: string): void {
     const host = this.editor.highlightHost(m);

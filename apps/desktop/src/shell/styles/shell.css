@@ -1,15 +1,6 @@
 /*
- * DevHub App Shell, one sheet per part, in the order they rule.
- *
- * The shell is native chrome around provider-owned Surfaces: a source-list
- * Sidebar and, beside it, the content area. Whether there is a title bar above
- * both of them is `appearance.title_bar`: with `shown` DevHub draws one and
- * the Sidebar is only a sidebar; with `hidden` there is none, the workbench
- * spans the content area's full height and the Sidebar is what the window is
- * dragged by. The window itself is the same window either way — see
- * `shellWindowOptions`. The geometry of each chrome is in tokens.css under
- * `data-title-bar`; everything here follows the active colour theme through
- * those same tokens.
+ * The window's own sheet: one per part, in the order they rule. The geometry of
+ * each chrome is in `tokens.css`, under `data-title-bar`.
  */
 @import "./layout.css";
 @import "../components/shell/titleBar.css";

@@ -1,10 +1,3 @@
-/**
- * Two windows on one buffer (`docs/editor.md` "Buffers, windows, tab
- * pages"): two engines over one text, sharing the editor's stores and its
- * `EditorHub`. The hooks hear a change once, in the engine that made it;
- * `.`, `".` and a macro being recorded are the editor's, not a window's.
- */
-
 import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "./builtins";
 import { createEngine } from "./createEngine";
@@ -20,7 +13,6 @@ import type { Engine } from "./engine";
 
 const registry = builtinRegistry("mac");
 
-/** One buffer, `engines` windows on it, each at its own cursor; a second buffer (2) with its own window. */
 function editor(text: string, at: readonly number[], other = "") {
   const hub = new EditorHub();
   const shared: SharedServices = {

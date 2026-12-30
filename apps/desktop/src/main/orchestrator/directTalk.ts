@@ -1,20 +1,19 @@
 /**
  * Direct talk (`TaskAgent.directTalk`): the person talks with a task's agent
- * themself. Meanwhile DevHub delivers nothing to it and runs no leader turn
- * about its task; once it is over, the leader is told to catch up.
+ * themself.
  */
 
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { shortId, agentMark } from "../../model/idNames.js";
 import type { Agent } from "../../model/agent.js";
-import type { AgentId } from "../../model/ids.js";
-import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
+import type { AgentId, TaskId } from "../../model/ids.js";
+import { taskMark } from "../../model/orchestrationNumbers.js";
 import type { PlanReview } from "./planReview.js";
 import { directEnterMessage } from "./memberMessages.js";
 import { DIRECT_TALK } from "../../model/directTalk.js";
 import type { Task } from "../../model/tasks.js";
 import { recordTaking } from "../../model/taskPresence.js";
-import type { TaskAgent } from "../../model/taskAgents.js";
+import { type TaskAgent, talkedWith } from "../../model/taskAgents.js";
 import type { TaskStore } from "./taskStore.js";
 import {
 	isDevhubs,
@@ -32,11 +31,9 @@ import type { Members } from "./members.js";
 import type { MemberWords } from "./memberWords.js";
 import type { Ledger } from "./ledger.js";
 import type { LeaderTurns } from "./leaderTurns.js";
-import { talkedWith } from "../../model/taskAgents.js";
 
 export interface DirectTalkPorts
 	extends Pick<OrchestratorLoop, "now" | "publish" | "observe"> {
-	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "agent" | "agents" | "log">;
 	readonly store: Pick<
 		TaskStore,
@@ -51,11 +48,7 @@ export interface DirectTalkPorts
 	readonly reviews: PlanReview;
 }
 
-/**
- * Whether the person talks to an agent themself, since when, and what of it
- * the leader is told. That it holds is on the task (it outlives a restart);
- * here is only what was just written and is not seen taken up yet.
- */
+/** That it holds is on the task: it outlives a restart. */
 export class DirectTalk {
 	constructor(private readonly ports: DirectTalkPorts) {}
 
@@ -67,17 +60,14 @@ export class DirectTalk {
 	readonly #direct = new Map<AgentId, { armed: boolean }>();
 
 	/**
-	 * The person sent `agentId` a message from its own composer in the window
-	 * — the conversation IPC's submit, and nothing else (`agent send`, the
-	 * orchestrator's events and templates never come here). It counts as an
-	 * act of theirs once the agent is seen to start on it (`watchWorking`).
+	 * From its own composer in the window — the conversation IPC's submit, and
+	 * nothing else (`agent send`, the orchestrator's events and templates never
+	 * come here). What it returns goes before their words, in the same message.
 	 */
 	personSent(agentId: AgentId): string | undefined {
 		const live = this.ports.host.agent(agentId);
 		if (live === undefined) return undefined;
 		this.#direct.set(agentId, { armed: live.status !== "working" });
-		// Writing to an agent the orchestrator manages starts direct talk:
-		// the notice goes before their words, in the same message.
 		// On no task there is nothing to hold for it: the words just go.
 		if (this.isDirectTalk(agentId) || !this.canDirectTalk(agentId))
 			return undefined;
@@ -97,9 +87,8 @@ export class DirectTalk {
 	}
 
 	/**
-	 * Whether direct talk can hold for `agentId`: on an open task, whose loop
-	 * and leader are what it holds. One managed on no task is `orchestrated`
-	 * and has nothing to hold.
+	 * It is on an open task, whose loop and leader are what direct talk holds. One
+	 * managed on no task is `orchestrated` and has nothing to hold.
 	 */
 	canDirectTalk(
 		agentId: AgentId,
@@ -111,10 +100,6 @@ export class DirectTalk {
 		);
 	}
 
-	/**
-	 * The tasks whose agent the person is talking with now (direct talk,
-	 * `TaskAgent.directTalk`): kept on the task, it outlives a restart.
-	 */
 	directTalkTasks(): ReadonlySet<TaskId> {
 		return new Set(
 			this.ports.store
@@ -124,7 +109,7 @@ export class DirectTalk {
 		);
 	}
 
-	/** The open task `agentId` is in direct talk on, and since when. */
+	/** And since when. */
 	talkOf(
 		agentId: AgentId,
 		roster: readonly Agent[] = this.ports.host.agents(),
@@ -136,11 +121,6 @@ export class DirectTalk {
 			: { task: found.task, since };
 	}
 
-	/**
-	 * The open task that takes `agentId` and the record of it that does
-	 * (`recordTaking`): a continuation from the window included, before a
-	 * save's observe takes the record to it.
-	 */
 	#recordOf(
 		agentId: AgentId,
 		roster: readonly Agent[] = this.ports.host.agents(),
@@ -154,11 +134,9 @@ export class DirectTalk {
 	}
 
 	/**
-	 * Whether `event` is only about agents in direct talk, or their tasks:
-	 * not dispatched while the person talks with them — a timer's firing,
-	 * the sweep's 放置 lines. The person's own acts (`person.*`) and DevHub's
-	 * go as ever. A state line that stands is held in the fork queue
-	 * instead (`holds`), so what was said is not said again after.
+	 * Not dispatched while the person talks with them. The person's own acts
+	 * (`person.*`) and DevHub's go as ever. A state line that stands is held in
+	 * the fork queue instead (`holds`), so what was said is not said again after.
 	 */
 	heldByDirectTalk(event: OrchestratorEvent): boolean {
 		if (isPersonInput(event) || isDevhubs(event) || isScriptLine(event))
@@ -183,20 +161,14 @@ export class DirectTalk {
 		);
 	}
 
-	/** Whether the person talks with `agentId` directly (direct talk). */
 	isDirectTalk(agentId: AgentId, roster?: readonly Agent[]): boolean {
 		return this.talkOf(agentId, roster) !== undefined;
 	}
 
 	/**
-	 * Direct talk on or off for `agentId`, the person's act (its pane's
-	 * banner, or writing to it). On: a fact on the agent's entry on its task
-	 * (`TaskAgent.directTalk`) — the loop delivers nothing to it and runs no
-	 * leader turn about the task meanwhile, the orchestrator's acts on it
-	 * are refused (`TellService.directRefusal`), and the agent told. Off: the
-	 * fact cleared, the agent told, and the leader catches up (`direct_talk`).
-	 * `byInput`: the notice is returned, for the caller to put before the
-	 * person's words, instead of sent. The notice, when on.
+	 * The person's act (its pane's banner, or writing to it). `byInput`: the
+	 * notice is returned, for the caller to put before the person's words, instead
+	 * of sent. The notice, when on.
 	 */
 	setDirectTalk(
 		agentId: AgentId,
@@ -220,44 +192,41 @@ export class DirectTalk {
 		const { task } = found;
 		this.ports.store.setDirectTalk(found.record.agentId, this.ports.now());
 		this.ports.host.log(
-			`[direct] ${taskMark(task.id)}: the person talks with ${agentMark(agentId)} directly: its deliveries held`,
+			`[direct] ${taskMark(task.number)}: the person talks with ${agentMark(agentId)} directly: its deliveries held`,
 		);
 		if (options.byInput !== true)
 			this.ports.memory.deliver(
 				agentId,
-				{ text: directEnterMessage(task.id) },
+				{ text: directEnterMessage(task.number) },
 				{
 					ofDirectTalk: true,
 				},
 			);
 		this.ports.publish();
-		return directEnterMessage(task.id);
+		return directEnterMessage(task.number);
 	}
 
-	/** Direct talk over: the fact cleared, the agent told, the leader to catch up. */
 	#leaveDirectTalk(agentId: AgentId, task: Task): void {
 		this.ports.store.setDirectTalk(
 			this.#recordOf(agentId)?.record.agentId ?? agentId,
 			undefined,
 		);
 		this.ports.host.log(
-			`[direct] ${taskMark(task.id)}: the person ended direct talk with ${agentMark(agentId)}`,
+			`[direct] ${taskMark(task.number)}: the person ended direct talk with ${agentMark(agentId)}`,
 		);
 		this.#directTalkOver(agentId, task.id);
 		this.ports.observe();
 	}
 
 	/**
-	 * Direct talk over: the member is told, as the task's `instruction` sent
-	 * by the loop (which held its words while the person talked), and the
-	 * leader catches up on the conversation by the notice `direct_talk`
-	 * (the plan).
+	 * The member is told by the task's `instruction`, sent by the loop (which held
+	 * its words while the person talked), and the leader catches up on the
+	 * conversation by the notice `direct_talk`.
 	 */
 	#directTalkOver(agentId: AgentId, taskId: TaskId): void {
 		const store = this.ports.store;
 		const task = store.task(taskId);
 		if (task === undefined) return;
-		// The loop says DevHub's words as its notice (`instructionMessage`).
 		this.ports.memberWords.words(taskId, "devhub", injected("direct_leave"));
 		const short = shortId(agentId);
 		this.ports.ledger.noticeOnce(
@@ -269,9 +238,9 @@ export class DirectTalk {
 
 	/**
 	 * Every agent that went from waiting (idle, or stopped on a question) to
-	 * working since the last projection: set going from the person's own
-	 * composer, and the orchestrator's to follow, it is an act of theirs the
-	 * plan review counts (`PlanReview.personActed`).
+	 * working since the last projection: set going from the person's own composer,
+	 * and the orchestrator's to follow, it is an act of theirs the plan review
+	 * counts.
 	 */
 	watchWorking(agents: readonly Agent[], now: number): void {
 		const before = this.ports.members.takeStatuses(agents);

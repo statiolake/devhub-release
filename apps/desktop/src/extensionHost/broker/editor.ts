@@ -1,22 +1,9 @@
 /**
- * A Workspace's `editor` (`docs/extensions.md`, "The API"): the broker asks
- * the Workspace's Editor page over its port (`editor/*`), naming files as the
- * machine does; `open` is main's, which shows the page too.
- *
- * - **Which files.** Every file a part names, and every one it is told of,
- *   goes through `PartFiles`: one beyond the part's reach is refused going in
- *   and left out coming back, and one within it is named in the place it is
- *   going to.
- * - **No Editor page** (the hosts are up before it): `documents`
- *   is empty, `read` is the disk's (main), and `edit` and `listBuffer` are
- *   refused in words. Decorations and diagnostics are kept here and given
- *   to each Editor page of the Workspace as it attaches, so a reload or a
- *   page made later shows them; an extension configured away has its own
- *   cleared.
- * - **List buffers** are the broker's ids, each its extension's and its
- *   Workspace's: another extension's id is refused.
+ * A Workspace's `editor`, and the decorations and diagnostics, asked of its
+ * Editor page (`docs/extensions.md`, "The Editor API").
  */
 
+import type { ExtensionKey } from "../../model/page.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import type {
   Decoration,
@@ -35,17 +22,14 @@ import type {
   WorkspaceExtension,
 } from "../../ipc/extensionBroker.js";
 import type { SettingValue } from "../../model/settingLayers.js";
+import { ofWorkspace } from "./subscriptions.js";
 
-/** How long the Editor page may take to answer. */
 const PAGE_TIMEOUT_MS = 30_000;
 
-/** What the Editor's members need of the broker. */
 export interface EditorBroker
   extends Pick<MemberServices, "serve" | "publish" | "subscriptionsOf"> {
-  /** The Workspace's Editor page, when one is attached. */
   page(workspace: WorkspaceId): RpcPeer | undefined;
   readonly files: PartFiles;
-  /** Main answers `member` for `caller` (`ext/service`). */
   main(
     caller: Caller,
     member: ApiMemberName,
@@ -53,7 +37,6 @@ export interface EditorBroker
   ): Promise<JsonValue>;
 }
 
-/** One kept set of an extension's marks of a file. */
 type Kept = Omit<EditorMarksParams<never>, "items"> & {
   readonly workspace: WorkspaceId;
 } & Marks;
@@ -62,16 +45,18 @@ type Marks =
   | { readonly kind: "decorations"; readonly items: readonly Decoration[] }
   | { readonly kind: "diagnostics"; readonly items: readonly Diagnostic[] };
 
-/** What cannot be done without `workspace`'s Editor page, and `so` why. */
 function notOpen(workspace: WorkspaceId, so: string): Error {
   return refused(`the Editor of ${workspace} is not open, so ${so}`);
 }
 
 export class BrokerEditor {
   readonly #broker: EditorBroker;
-  /** Decorations and diagnostics as last set, by whose they are and where (`#marks`). */
+  /**
+   * Decorations and diagnostics as last set, for an Editor page that attaches
+   * later, by `#marks`' key.
+   */
   readonly #kept = new Map<string, Kept>();
-  /** List buffers: the broker's id to its extension and Workspace. */
+  /** Whose each list buffer is, by the broker's id for it. */
   readonly #lists = new Map<string, WorkspaceExtension>();
   #nextList = 1;
 
@@ -116,11 +101,7 @@ export class BrokerEditor {
     });
   }
 
-  /**
-   * `settings.set` at a file: the extension's setting `key` (in full)
-   * as that file's buffer's own value in `workspace`'s Editor page
-   * (`null` drops it); refused without an Editor page.
-   */
+  /** `settings.set` at a file; `key` is the setting's whole name. */
   async setBufferSetting(
     caller: Caller,
     workspace: WorkspaceId,
@@ -141,7 +122,6 @@ export class BrokerEditor {
     );
   }
 
-  /** An Editor page of `workspace` attached: what is kept for it, drawn there. */
   pageAttached(workspace: WorkspaceId, page: RpcPeer): void {
     for (const kept of this.#kept.values()) {
       if (kept.workspace === workspace) this.#send(page, kept);
@@ -151,8 +131,7 @@ export class BrokerEditor {
     });
   }
 
-  /** An extension configured away: its decorations and diagnostics cleared, its lists forgotten. */
-  extensionGone(repository: string): void {
+  extensionGone(repository: ExtensionKey): void {
     for (const [key, kept] of this.#kept) {
       if (kept.repository !== repository) continue;
       this.#kept.delete(key);
@@ -166,7 +145,6 @@ export class BrokerEditor {
 
   // ---- the members -----------------------------------------------------------------
 
-  /** The Workspace and the file in it that a member's first two arguments name. */
   async #named(caller: Caller, args: readonly JsonValue[]) {
     const workspace = read.workspace(args[0]);
     const file = await this.#broker.files.inward(
@@ -223,7 +201,7 @@ export class BrokerEditor {
       );
       if (buffer !== null) return buffer;
     }
-    // No buffer: the file on the machine, read by main where it really is.
+    // No buffer: main reads the file, where it really is.
     return this.#broker.main(caller, "workspace.editor.read", args);
   }
 
@@ -329,7 +307,6 @@ export class BrokerEditor {
     return id;
   }
 
-  /** A list buffer of the caller's extension, on its Workspace's Editor page. */
   #list(
     caller: Caller,
     value: JsonValue | undefined,
@@ -347,14 +324,13 @@ export class BrokerEditor {
     return { page, id };
   }
 
-  /** A buffer changed: told to each subscriber of its Workspace, in its place. */
   async #changed(
     workspace: WorkspaceId,
     change: BrokerNotifications["editor/changed"],
   ): Promise<void> {
     const subscribers = this.#broker.subscriptionsOf(
       "workspace.editor.onDidChange",
-      (s) => s.args[0] === workspace,
+      ofWorkspace(workspace),
     );
     for (const subscriber of subscribers) {
       let file: string | null | undefined;
@@ -363,7 +339,6 @@ export class BrokerEditor {
           change.file,
         ]);
       } catch {
-        // A Workspace main no longer knows: nothing to tell.
         continue;
       }
       if (file === null || file === undefined) continue;

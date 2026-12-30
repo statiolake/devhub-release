@@ -8,7 +8,6 @@ export interface PreeditCell {
   readonly cells: number;
 }
 
-/** Composed text laid in cells. */
 export interface PreeditLayout {
   readonly chars: readonly PreeditCell[];
   readonly cells: number;

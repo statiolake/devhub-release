@@ -1,13 +1,11 @@
 /**
- * One jsdom page for many test files, put back between them.
+ * One jsdom page for many test files (`vite.config.ts`, the `page` project),
+ * put back between them.
  *
- * The jsdom files share a worker (`vite.config.ts`, the `page` project) so
- * that each does not pay for a worker, a jsdom and React of its own. What a
- * fresh worker gave a file for free is given here instead: the app's modules
- * are forgotten before each file (`freshModules.ts`), so a module-level store
- * starts empty, and after it everything the file can have left on the page is
- * taken back — the document, storage, listeners, timers, and any global or
- * prototype it replaced.
+ * What a fresh worker gave a file for free is given here instead: the app's
+ * modules are forgotten before each file (`freshModules.ts`), so a module-level
+ * store starts empty, and after it everything the file can have left on the
+ * page is taken back.
  */
 
 // Before the testing library, which keeps the `act` React has as it is
@@ -125,15 +123,18 @@ function fromLibrary(): boolean {
   window.matchMedia ??= mediaWhere(() => false);
   // A pointer event is a mouse event with its pointer: without one of its own
   // the testing library makes a bare `Event`, and the page hears a press of no
-  // button. It has the members the pages read, not a pen's.
+  // button. It has the members the pages read, not a pen's, and is the one
+  // pointer there is unless the test says otherwise.
   // eslint-disable-next-line no-restricted-syntax -- a pen is not in it, as said above
   globalThis.PointerEvent ??= class extends MouseEvent {
     readonly pointerId: number;
     readonly pointerType: string;
+    readonly isPrimary: boolean;
     constructor(type: string, init: PointerEventInit = {}) {
       super(type, init);
       this.pointerId = init.pointerId ?? 0;
       this.pointerType = init.pointerType ?? "";
+      this.isPrimary = init.isPrimary ?? true;
     }
   } as unknown as typeof PointerEvent;
   globalThis.ResizeObserver ??= class {
@@ -149,7 +150,6 @@ function fromLibrary(): boolean {
   Element.prototype.releasePointerCapture ??= () => undefined;
   Element.prototype.hasPointerCapture ??= () => false;
 
-  // Listeners and timers, taken back when the file ends.
   const listeners: [EventTarget, string, unknown, unknown][] = [];
   const add = EventTarget.prototype.addEventListener;
   EventTarget.prototype.addEventListener = function (

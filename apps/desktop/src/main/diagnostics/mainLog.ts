@@ -1,19 +1,8 @@
 /**
- * DevHub main's console, kept in a file as well.
- *
- * Everything main says — every `[devhub] …` line, every warning and every
- * stack — goes to stdout and stderr, which nobody sees in a packaged app
- * launched from the Dock. So the same lines are appended, with a timestamp and
- * a level, to `devhub-main.log` in the log folder (`<userData>/logs`, the one
- * Settings' log button opens), and `DevHub: Open Log` opens it.
- *
- * The file is kept small by one rotation: past `MAIN_LOG_MAX_BYTES` it becomes
- * `devhub-main.log.1`, replacing the one before, and a fresh file starts. A
- * line is written synchronously, as `console` itself writes, so a line said
- * just before a crash is in the file after it. Nothing here may break the
- * console it wraps: a file that cannot be written is said once on the real
- * stderr, and tried again a minute later (a disk that was full), each time
- * until it can: what it has not then is said in it (`RotatingLog.write`).
+ * Main's console, kept in a file as well: nobody sees the stdout of an app
+ * launched from the Dock (`docs/state-files.md` says which files). A line is
+ * written synchronously, as `console` itself writes, so one said just before a
+ * crash is in the file after it. Nothing here may break the console it wraps.
  *
  * What is said is masked first (`secrets/handedOut.ts`), as the text it is
  * printed as: a line about a failure is read, and sent on, by people.
@@ -37,25 +26,23 @@ import { PRIVATE_FILE } from "../../model/atomicFile.js";
 
 export const MAIN_LOG_FILE = "devhub-main.log";
 
-/** Past this, the file is rotated. */
 export const MAIN_LOG_MAX_BYTES = 5 * 1024 * 1024;
 
-/** How long a file that could not be written is left alone. */
+/** How long a file that could not be written (a full disk) is left alone. */
 const TRY_AGAIN_MS = 60_000;
 
-/** The folder DevHub's logs are in, given the app's user-data directory. */
 export function logDirectoryFor(userDataPath: string): string {
 	return join(userDataPath, "logs");
 }
 
-/** Where main's log is, given the app's user-data directory. */
 export function mainLogPath(userDataPath: string): string {
 	return join(logDirectoryFor(userDataPath), MAIN_LOG_FILE);
 }
 
 /**
- * One file, appended to, rotated once past `maxBytes`. It is the person's
- * alone (0600): what main says names their folders, machines and accounts.
+ * One file, appended to, and put aside past `maxBytes` (`docs/state-files.md`,
+ * "Which file is written when"). It is the person's alone (0600): what main
+ * says names their folders, machines and accounts.
  */
 export class RotatingLog {
 	private fd: number | undefined;
@@ -137,7 +124,7 @@ export class RotatingLog {
 		if (this.fd !== undefined) return this.fd;
 		mkdirSync(dirname(this.path), { recursive: true });
 		try {
-			chmodSync(`${this.path}.1`, PRIVATE_FILE);
+			chmodSync(this.aside, PRIVATE_FILE);
 		} catch {
 			// None was moved aside yet.
 		}
@@ -155,15 +142,18 @@ export class RotatingLog {
 		return fd;
 	}
 
+	private get aside(): string {
+		return `${this.path}.1`;
+	}
+
 	private rotate(): void {
 		this.close();
 		this.moveAside();
 	}
 
-	/** The current file becomes `.1`; one that has gone is nothing to move. */
 	private moveAside(): void {
 		try {
-			renameSync(this.path, `${this.path}.1`);
+			renameSync(this.path, this.aside);
 		} catch {
 			// Deleted from under DevHub, most likely: appending recreates it.
 		}
@@ -184,16 +174,13 @@ function openPrivate(path: string): number {
 const LEVELS = ["log", "info", "warn", "error", "debug"] as const;
 type Level = (typeof LEVELS)[number];
 
-/** `2026-10-25T09:41:07.123Z INFO  [devhub] …`, one line per call. */
+/** `2026-10-25T09:41:07.123Z INFO  [devhub] …` */
 export function logLine(level: Level, when: Date, said: string): string {
 	const name = level === "log" ? "INFO" : level.toUpperCase();
 	return `${when.toISOString()} ${name.padEnd(5)} ${said}\n`;
 }
 
-/**
- * Tee `console.log/info/warn/error/debug` into the log file. Answers with
- * the file's path and a way to put the console back (for tests).
- */
+/** Tee `target`'s lines into the log file, until `uninstall`. */
 export function installMainLog(
 	logPath: string,
 	options: {

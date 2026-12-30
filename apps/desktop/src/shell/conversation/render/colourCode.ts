@@ -1,15 +1,10 @@
 /**
- * Syntax colouring for a closed code block, done in a render worker
- * (`renderService.ts`).
+ * Syntax colouring for a closed code block.
  *
  * Shiki with the grammars and the two default themes of VS Code itself, so a
  * block in a transcript is coloured the way the editor beside it colours the
- * same file. The regex engine is Shiki's JavaScript one: no WebAssembly to
- * ship or instantiate.
- *
- * Nothing loads until the first block asks. The highlighter, each grammar and
- * the themes are their own chunks, fetched on first use and kept: a person who
- * never sees a Rust block never downloads the Rust grammar (`grammars.ts`).
+ * same file. The regex engine is Shiki's JavaScript one: no WebAssembly to ship
+ * or instantiate.
  *
  * Every token carries both themes' colours, and the stylesheet picks one with
  * `light-dark()`. A change of appearance is therefore a restyle, not a second
@@ -33,7 +28,6 @@ export const COLOURED_LINE = 1000;
 
 interface Palette {
   readonly highlighter: HighlighterCore;
-  /** Each theme's foreground: a token in it is drawn in the text's own ink. */
   readonly lightForeground: string;
   readonly darkForeground: string;
 }
@@ -94,7 +88,6 @@ export type Colouring = readonly (readonly Token[])[];
 
 const palette = new Library(createPalette);
 
-/** `code`, coloured by `grammar`: one array of tokens per line. */
 export async function colourCode(
   code: string,
   grammar: GrammarId,

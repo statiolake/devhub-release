@@ -5,10 +5,6 @@
  * Agents were given, in the two resume lists: New Agent's earlier sessions
  * and `/resume`.
  *
- * A session of another worktree says which branch and worktree it ran in, and
- * taking it goes on with it *there* — never in the Workspace the list was
- * asked for. A session whose Agent somebody named leads with that name, and
- * still says what the CLI called it.
  */
 
 import { aWorkspaceId, aSessionId } from "../../model/ids.testKit";
@@ -20,7 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PickerContext } from "./PickerContext";
 import { AgentPicker } from "./AgentPicker";
 import { SessionPicker } from "../components/shell/SessionPicker";
-import { aPickerValue } from "./pickerValue.testKit";
+import { aPickerValue, oneWorkspaceOpen } from "./pickerValue.testKit";
 import { optionNames } from "./options.testKit";
 
 afterEach(cleanup);
@@ -58,10 +54,7 @@ const SESSIONS: readonly PastSession[] = [
   },
 ];
 
-/**
- * A session whose worktree was removed and whose branch was then deleted:
- * offered all the same, since the resume cuts the branch again.
- */
+/** Its worktree was removed and its branch then deleted; a resume cuts the branch again. */
 const LOST: PastSession = {
   id: sessionId("s-lost"),
   title: "Deleted branch",
@@ -85,19 +78,7 @@ function mountNewAgent(
     dispatch,
     reportFailure,
     resumeSessionElsewhere,
-    state: {
-      status: "ready",
-      snapshot: {
-        workspaces: [
-          {
-            id: WORKSPACE,
-            location: { kind: "local" },
-            root: ROOT,
-            agents: [],
-          },
-        ],
-      },
-    },
+    state: oneWorkspaceOpen(WORKSPACE, ROOT),
     missingAgentClis: vi.fn().mockResolvedValue({}),
     listAgentSessions: vi.fn((_place: unknown, profileId: string) =>
       Promise.resolve(profileId === "claude" ? sessions : []),
@@ -207,7 +188,7 @@ describe("New Agent's earlier sessions", () => {
     expect(resumeSessionElsewhere).not.toHaveBeenCalled();
     expect(dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
-        type: "create_agent",
+        kind: "create_agent",
         resume: "s-here",
       }),
     );

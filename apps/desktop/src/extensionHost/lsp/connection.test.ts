@@ -57,4 +57,11 @@ describe("a server's messages", () => {
     await expect.poll(() => ended).toHaveLength(1);
     expect(ended[0]).toContain("a header longer than");
   });
+
+  it("end it when a header names no length", async () => {
+    const { input, ended } = connected();
+    input.write("X: 1\r\n\r\n");
+    await expect.poll(() => ended).toHaveLength(1);
+    expect(ended[0]).toContain("must provide a Content-Length");
+  });
 });

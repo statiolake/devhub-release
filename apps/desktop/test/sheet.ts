@@ -7,6 +7,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+/**
+ * A relative `path` is from the package, where vitest runs: a test in jsdom has
+ * no file URL to go by, its `import.meta.url` being none.
+ */
 export function readSheet(path: string | URL): string {
   const file = path instanceof URL ? fileURLToPath(path) : path;
   return readFileSync(file, "utf8").replace(
@@ -15,7 +19,6 @@ export function readSheet(path: string | URL): string {
   );
 }
 
-/** Every style sheet under `directory`, by its path. */
 export function stylesheets(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((each) => {
     const path = join(directory, each.name);
@@ -24,17 +27,27 @@ export function stylesheets(directory: string): string[] {
   });
 }
 
-/** A rule of a sheet. */
+/** A sheet without its comments, which name what no rule says. */
+export function uncommented(css: string): string {
+  return css.replace(/\/\*[\s\S]*?\*\//gu, "");
+}
+
+export function declaredTokens(css: string): readonly string[] {
+  const declared = uncommented(css).matchAll(
+    /(?:^|[;{\s])(--[a-z0-9-]+)\s*:/gu,
+  );
+  return [...new Set([...declared].map((one) => one[1]!))];
+}
+
 export interface SheetRule {
-  /** Its whole selector list, on one line. */
+  /** On one line. */
   readonly selector: string;
   readonly body: string;
 }
 
-/** Every innermost rule of a sheet, comments dropped. */
+/** The innermost ones, comments dropped. */
 export function rulesOf(css: string): readonly SheetRule[] {
-  const bare = css.replace(/\/\*[\s\S]*?\*\//gu, "");
-  return [...bare.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(
+  return [...uncommented(css).matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(
     ([, selector = "", body = ""]) => ({
       selector: selector.replace(/\s+/gu, " ").trim(),
       body,
@@ -42,7 +55,7 @@ export function rulesOf(css: string): readonly SheetRule[] {
   );
 }
 
-/** The selectors of a rule's head, parted at the commas outside brackets. */
+/** Parted at the commas outside brackets. */
 export function selectorsOf(head: string): readonly string[] {
   const found = [""];
   let depth = 0;

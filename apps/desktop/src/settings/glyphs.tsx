@@ -1,6 +1,5 @@
 /** What the pages of Settings, and the lists in them, both draw. */
 
-/** A folder, and where Workspaces are looked for. */
 export function FolderGlyph() {
   return (
     <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
@@ -9,7 +8,6 @@ export function FolderGlyph() {
   );
 }
 
-/** A key: a secret. */
 export function KeyGlyph() {
   return (
     <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">

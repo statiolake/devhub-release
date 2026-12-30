@@ -34,15 +34,11 @@ export class GrantStore<G extends Grant, H extends string> {
     },
   ) {}
 
-  /** What a holder the person has not set holds: the settings' grants. */
   defaults(): readonly G[] {
     return this.ports.defaults();
   }
 
-  /**
-   * What `holder` holds: the settings' grants (`defaults`: another time's,
-   * for what it held then) with the person's own for it over them.
-   */
+  /** `defaults`: another time's settings, for what it held then. */
   grants(holder: H, defaults = this.ports.defaults()): readonly G[] {
     let grants = defaults;
     for (const [grant, on] of this.#here.get(holder) ?? [])
@@ -50,17 +46,14 @@ export class GrantStore<G extends Grant, H extends string> {
     return grants;
   }
 
-  /** The grants the person gave or took on `holder` itself; the others are the settings'. */
   here(holder: H): readonly G[] {
     return grantsOf(this.#here.get(holder)?.keys() ?? []);
   }
 
-  /** What `holder` holds, with whose word each is. */
   held(holder: H): HeldGrants<G> {
     return { on: this.grants(holder), here: this.here(holder) };
   }
 
-  /** Give (`on`) or take one of `holder`'s grants. */
   set(holder: H, grant: G, on: boolean): void {
     this.#change(holder, (here) => {
       if (this.ports.defaults().includes(grant) === on) here.delete(grant);
@@ -68,7 +61,6 @@ export class GrantStore<G extends Grant, H extends string> {
     });
   }
 
-  /** Every grant of `holder` is the settings' again. */
   reset(holder: H): void {
     this.#change(holder, (here) => {
       here.clear();
@@ -90,17 +82,14 @@ export class GrantStore<G extends Grant, H extends string> {
       this.ports.changed?.(holder, before, after);
   }
 
-  /** `holder` is gone: what the person set on it goes with it. */
   forget(holder: H): void {
     this.#here.delete(holder);
   }
 
   /**
-   * `holders` are the holders there are now: what the person set on any
-   * other goes, so one that comes later under its name is at the
-   * settings'. For holders whose ending has more than one way (a terminal's
-   * pane): read off what is there, at every change, rather than told at
-   * each way.
+   * `holders` are the holders there are now. For holders whose ending has more
+   * than one way (a terminal's pane): read off what is there, at every change,
+   * rather than told at each way.
    */
   keepOnly(holders: ReadonlySet<string>): void {
     for (const holder of [...this.#here.keys()])

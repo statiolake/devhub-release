@@ -1,11 +1,7 @@
 /**
- * One Node worker for many test files, its process put back between them.
- *
- * The Node files share a worker (`vite.config.ts`) so that each does not pay
- * for a worker of its own. What a fresh worker gave a file for free is given
- * here instead: when the file ends, the environment variables and any global
- * or stub it set are put back as the file found them. (A worker thread has no
- * working directory of its own to change: `process.chdir` throws in one.)
+ * One Node worker for many test files (`vite.config.ts`), its process put back
+ * between them. (A worker thread has no working directory of its own to change:
+ * `process.chdir` throws in one.)
  */
 
 import { afterAll, vi } from "vitest";

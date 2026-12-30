@@ -1,15 +1,8 @@
-// A file opened with the `devhub` command takes the keyboard, end to end:
-// DevHub from this checkout on the harness
-// profile (`test/harness/app.mjs`), a terminal holding the keys — the
-// Workspace's own, and then one beside an Agent; last an Agent's composer
-// — `devhub FILE`
-// (and `-g FILE:LINE`) from its folder, and then keys typed as a person types
-// them: X input through `xdotool`, which goes wherever the window and
-// Chromium have put the focus, not to a page the test names. The keys must
-// land in the Editor at the file, and none in the terminal: written with
-// `:w`, the file on disk says so.
-//
-//   scripts/with-xvfb.sh node test/app/cli-open-focus.mjs   (after the build)
+// A file opened with the `devhub` command takes the keyboard from whatever
+// holds it, a terminal or an Agent's composer. The keys are X input
+// (`xdotool`), which goes wherever the window and Chromium have put the focus,
+// not to a page the test names; written with `:w`, the file on disk says where
+// they landed.
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -33,14 +26,12 @@ import {
   COMPOSER_FIELD,
 } from "../harness/onScreen.mjs";
 
-const run = await newRun("dh-open-");
+const run = await newRun();
 const { root, paths, port } = run;
 const { check } = run;
 const { inDocument } = windowOf(port);
 const app = await run.start({
   size: [1200, 800],
-  // Everything under the run's root trusted, as Settings ▸ Trust would
-  // have it: the Agent starts without asking (as `quit-fuzz.mjs` does).
   seed: (userData) => {
     trustUnder(userData, root);
   },
@@ -55,7 +46,6 @@ const { panes, paneIn, screenOf } = terminalsOf(app);
 const COMPOSER = `.region[data-of='agent']:not([data-hidden]) ${COMPOSER_FIELD}`;
 
 try {
-  /** `echo marker` typed: it lands in `pane`'s shell. */
   const inTerminal = async (pane, marker) => {
     type(`echo ${marker}`);
     key("Return");
@@ -64,7 +54,6 @@ try {
     );
   };
 
-  /** `:w` has put `marker` in the file at `path`. */
   const written = (marker, path) =>
     until(
       `${marker} written to ${path}`,
@@ -73,9 +62,8 @@ try {
     );
 
   /**
-   * `devhub args`, from `folder`; then a line typed as the Editor's normal
-   * mode takes it (`O`, the text, Escape) and `:w`. The file must have it,
-   * and the terminal that had the keys must not have seen it.
+   * A line is typed as the Editor's normal mode takes it (`O`, the text,
+   * Escape), then `:w`.
    */
   const openAndType = async (name, folder, pane, args, file, marker) => {
     await check(name, async () => {
@@ -101,11 +89,9 @@ try {
     });
   };
 
-  // An Agent in a Workspace, a terminal of the Workspace beside it (a
-  // place split off the Agent's, by the person's `pane split`), and the
-  // keys in that terminal: the Editor, made for the open, is not there
-  // while the keys are moved to it, and the terminal holds them meanwhile.
-  //
+  // A terminal of the Workspace split off beside its Agent, the keys in that
+  // terminal: the Editor, made for the open, is not there while the keys are
+  // moved to it, and the terminal holds them meanwhile.
   app.cli([paths.workspaceB], paths.workspaceB);
   app.newTab(paths.workspaceB);
   const paneB = await paneIn(paths.workspaceB);
@@ -148,7 +134,6 @@ try {
   await sleep(1500);
   const place = windowPlace();
   const { x, y, width, height } = place;
-  // A click into it, the right half of the window, as the person does.
   pointAt(width * 0.85, height * 0.5, "click", "1");
   await sleep(800);
   await check(
@@ -172,7 +157,6 @@ try {
     "ZZBESIDE",
   );
 
-  // The other Workspace in its own view, its terminal holding the keys.
   app.cli([paths.workspaceA], paths.workspaceA);
   app.newTab(paths.workspaceA);
   const paneA = await paneIn(paths.workspaceA);
@@ -190,7 +174,7 @@ try {
     "src/core/core0.ts",
     "ZZFIRST",
   );
-  // The Editor exists now; `-g FILE:LINE` to another file.
+  // The Editor exists now.
   await openAndType(
     "devhub -g FILE:LINE: the keys land in the Editor",
     paths.workspaceA,
@@ -199,8 +183,7 @@ try {
     "src/ui/ui1.ts",
     "ZZSECOND",
   );
-  // `devhub --wait FILE`, as an EDITOR: its own tab page, the keys in it,
-  // and `:wq` ends the wait.
+  // As an `EDITOR` is run.
   await check(
     "devhub --wait FILE: the keys land in the Editor, and :wq returns",
     async () => {
@@ -228,8 +211,7 @@ try {
     },
   );
 
-  // A third Workspace with an Agent filling the screen, the keys in the
-  // Agent's composer, and no Editor yet.
+  // The keys in an Agent's composer, and no Editor yet.
   const gamma = join(paths.home, "work", "gamma");
   mkdirSync(join(gamma, "src"), { recursive: true });
   writeFileSync(join(gamma, "src", "main.ts"), "export const one = 1;\n");

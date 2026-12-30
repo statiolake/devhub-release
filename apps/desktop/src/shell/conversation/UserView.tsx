@@ -1,9 +1,3 @@
-/**
- * What was said to the Agent, as the transcript draws it: the person's
- * message, one on its way, the person's answer to a question, and words that
- * are not the person's own, with whose they are.
- */
-
 import { IconButton } from "../components/IconButton";
 import { foldLabel } from "./Clip";
 import {
@@ -31,12 +25,7 @@ const REWIND_HERE = "ここまで巻き戻す";
 
 const COPY_MESSAGE = "メッセージをコピー";
 
-/**
- * The person's bubble, on the right: their messages, those on their way, and
- * their answers to the Agent's questions are all this one bubble. A message
- * DevHub sent for them — a template's, or the one that goes on after a usage
- * limit — says so above it.
- */
+/** What a message DevHub sent for the person says above it. */
 const ORIGIN_NOTES: Readonly<Record<SentOrigin, string | undefined>> = {
   person: undefined,
   injection: "テンプレートから送信",
@@ -78,7 +67,6 @@ export function PersonBubble({
   );
 }
 
-/** What "Copy" on an answer to the Agent's questions copies: each question, then its answer. */
 export function answerText(entry: AnswerEntry): string {
   return entry.answers
     .map((answer) =>
@@ -101,7 +89,6 @@ function answerLines(answer: QuestionAnswer): string[] {
   ];
 }
 
-/** An answer in the bubble, under its question. */
 function AnswerGiven({ answer }: { readonly answer: QuestionAnswer }) {
   const { given, none, note } = answerSaid(answer);
   return (
@@ -128,9 +115,8 @@ function AnswerGiven({ answer }: { readonly answer: QuestionAnswer }) {
 }
 
 /**
- * The person's answer to questions the Agent asked, as their message: each
- * question, quietly, over what was chosen or written — every option of a
- * multi-select one, and a note when there is one.
+ * Drawn as the person's own message (docs/agent-gui.md, "your answer is your
+ * message").
  */
 export function AnswerView({ entry }: { readonly entry: AnswerEntry }) {
   return (
@@ -158,31 +144,24 @@ export function AnswerView({ entry }: { readonly entry: AnswerEntry }) {
 }
 
 /**
- * A message from the person: a bubble on the right, as it reads in any chat,
- * with its actions under it on hover — Copy, and Rewind on each message the
- * conversation can be taken back to before (`rewindTargets`), which asks
- * once more before it drops anything.
+ * Rewind is on each message the conversation can be taken back to before
+ * (`rewindTargets`).
  */
 export function UserView({ entry }: { readonly entry: UserEntry }) {
   if (entry.origin === "other") return <NotFromYouView entry={entry} />;
   return <PersonMessageView entry={entry} origin={entry.origin} />;
 }
 
-/** Past this many lines, a message not from the person is folded. */
+/** The lines of a message not from the person that show before it is folded. */
 export const NOT_FROM_YOU_LINES = 8;
 
-/**
- * A message that reached the Agent as a user message DevHub did not send:
- * not the person's bubble but a muted card on the left that says so, its
- * words as they came, folded when they run long.
- */
 function NotFromYouView({ entry }: { readonly entry: UserEntry }) {
   const [unfolded, setUnfolded] = useState(false);
   const lines = entry.text.split("\n");
   const long = lines.length > NOT_FROM_YOU_LINES;
   const folded = long && !unfolded;
-  // Folded, its lines past the fold are hidden, not left out: the find bar
-  // reaches them, and a match there unfolds it.
+  // Folded, its lines past the fold are hidden, not left out, so the find bar
+  // reaches them; a match there unfolds it.
   const text = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = text.current;
@@ -229,7 +208,6 @@ function NotFromYouView({ entry }: { readonly entry: UserEntry }) {
   );
 }
 
-/** What Rewind says before it drops anything. */
 export const REWIND_NOTE =
   "このメッセージの前まで巻き戻しますか？ このメッセージ以降は会話から消え、その文面は入力欄に戻ります。エージェントが変更したファイルは元に戻りません。";
 
@@ -288,9 +266,8 @@ function PersonMessageView({
 }
 
 /**
- * A message written to the Agent that its CLI has not taken yet: the
- * person's bubble, drawn at once where the message will land, and quieter
- * until the CLI's echo puts the message itself there.
+ * A message written to the Agent that its CLI has not taken yet, drawn where it
+ * will land, and quieter until the CLI's echo puts the message itself there.
  */
 export function SendingView({ message }: { readonly message: SendingMessage }) {
   return (
@@ -310,8 +287,8 @@ export function SendingView({ message }: { readonly message: SendingMessage }) {
           {message.text !== "" ? message.text : null}
         </PersonBubble>
         <ImageStrip images={message.images} />
-        {/* The actions' row, empty and hidden: the bubble takes the room its
-            echo will, so the echo replaces it without moving anything. */}
+        {/* The actions' row, empty and hidden: the room the echo's will take
+            (`docs/motion.md` says why). */}
         <div className="conversation-message-actions" aria-hidden="true" />
       </div>
     </div>

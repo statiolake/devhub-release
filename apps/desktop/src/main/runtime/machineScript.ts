@@ -7,13 +7,14 @@
  * environment is the request's (`ExecRequest.env`).
  */
 
-import { endedAs } from "../../model/endedWords.js";
+import { endedAs, endedWords } from "../../model/endedWords.js";
 import type { ExecResult } from "./runtime.js";
 import { programWhy } from "../../model/programSaid.js";
+import { Refusal } from "../../model/refusal.js";
 
 /**
- * The argv of `script` with `args`. `name` is its `$0`: what a process
- * listing shows it as, and what a script that looks for its own kind finds.
+ * `name` is the script's `$0`: what a process listing shows it as, and what a
+ * script that looks for its own kind finds.
  */
 export function machineScript(
 	script: string,
@@ -23,18 +24,20 @@ export function machineScript(
 	return ["/bin/sh", "-c", script, name, ...args];
 }
 
-/** What `stat` says of a file: in GNU's and busybox's spelling, and in BSD's. */
+/** In GNU's and busybox's spelling, and in BSD's. */
 const STAT = {
 	/** Epoch seconds. */
 	mtime: ["%Y", "%m"],
 	size: ["%s", "%z"],
 	path: ["%n", "%N"],
+	/** Its permissions, octal. */
+	mode: ["%a", "%Lp"],
 } as const;
 
 /**
- * The command that writes `fields` of each of `files` (as the script names
- * them: `"$1"`, `"$@"`), a line each, on any machine. It has no single quote,
- * so it can stand between them.
+ * The command that writes `fields`, a line for each of `files` (as the script
+ * names them: `"$1"`, `"$@"`), on any machine. It has no single quote, so it
+ * can stand between them.
  */
 export function statOf(
 	fields: readonly (keyof typeof STAT)[],
@@ -46,12 +49,21 @@ export function statOf(
 	return `stat -c "${gnu}" -- ${files} 2>/dev/null || stat -f "${bsd}" -- ${files}`;
 }
 
-/** A script's answer about `path` that is none of the words it has. */
 export function unknownAnswer(word: string, path: string): Error {
 	return new Error(`the machine answered "${word}" about ${path}`);
 }
 
-/** Why a command failed: the line of its stderr that says it, else how it ended. */
+/** `failed` is a sentence without its end. */
+export function commandRefusal(
+	failed: string,
+	result: Pick<ExecResult, "code" | "signal" | "stderr">,
+): Refusal {
+	return new Refusal(
+		`${failed} (${endedWords(result)}): ${programWhy(result.stderr)}`,
+		`${failed}。`,
+	);
+}
+
 export function whyFailed(
 	result: Pick<ExecResult, "code" | "stderr"> &
 		Partial<Pick<ExecResult, "signal">>,

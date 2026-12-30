@@ -1,9 +1,3 @@
-/**
- * What a CLI's rate-limit row shows: its shortest window, as reset once its
- * last reading's reset has passed, coloured by the strictest window, with a
- * caption naming that window when it is not the shown one.
- */
-
 import { describe, expect, it } from "vitest";
 import { usageRow } from "./usageRow";
 
@@ -57,7 +51,7 @@ describe("a usage row", () => {
       level: "calm",
       caption: undefined,
     });
-    // Every reading history: still the shortest, reset, and calm.
+    // Every reading is history.
     expect(
       usageRow([{ ...seven, usedPercent: 95, resetsAt: NOW - 1 }, five], NOW),
     ).toEqual({
@@ -134,14 +128,12 @@ describe("a usage row", () => {
       usedPercent: 60,
       resetsAt: NOW + 2 * HOUR,
     };
-    // Codex names a window by its slot when it does not say the length.
     const secondary = { window: "secondary", usedPercent: 10 };
     expect(usageRow([secondary, day, session], NOW)?.window).toBe("session");
     expect(usageRow([secondary, day], NOW)?.window).toBe("1-day");
     // A name that reads as a length is no length.
     const named = { window: "5-minute", usedPercent: 1 };
     expect(usageRow([named, day], NOW)?.window).toBe("1-day");
-    // Between windows of no known length, the first reported.
     const primary = { window: "primary", usedPercent: 50 };
     expect(usageRow([primary, secondary], NOW)?.window).toBe("primary");
   });

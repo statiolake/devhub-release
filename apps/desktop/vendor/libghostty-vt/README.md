@@ -1,17 +1,16 @@
 # libghostty-vt (wasm32)
 
-`ghostty-vt.wasm` is Ghostty's terminal core, libghostty-vt 1.0.0 (MIT, see
+`ghostty-vt.wasm` is Ghostty's terminal core, libghostty-vt (MIT, see
 `distribution/licenses/Ghostty-MIT.txt`), compiled for `wasm32-freestanding`:
 the per-pane engine of the tmux control-mode terminal
 (`src/main/ptyHost/vt/libghosttyVt.ts`, `docs/terminal-mode.md`).
 
 It is built by `scripts/build_libghostty_vt.py`, which writes it and
-`BUILD.json` beside it: the `vt-1.0.0` tag at its commit, Zig 0.17.0 (PyPI's
-`ziglang`), `ReleaseFast` with `simd128` (the wasm target's default CPU) and
-debug info stripped, every dependency checked against the hash Ghostty's
-manifests name and built with `--system`, so nothing else is reached.
-`BUILD.json` holds the module's sha256; `libghosttyVt.test.ts` checks the
-committed bytes against it.
+`BUILD.json` beside it (the tag, its commit, the Zig and the flags):
+`ReleaseFast` with `simd128` (the wasm target's default CPU) and debug info
+stripped, every dependency checked against the hash Ghostty's manifests name
+and built with `--system`, so nothing else is reached. `BUILD.json` holds the
+module's sha256; `libghosttyVt.test.ts` checks the committed bytes against it.
 
 Why it is committed rather than built with the app (as tmux and bash are): those
 are per-platform binaries; this is one file, the same everywhere, that

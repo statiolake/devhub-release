@@ -1,6 +1,6 @@
 /**
- * A program run for its answer, whoever asked for it gone (`endsWithOwner.ts`):
- * each of DevHub's ways to run one, in a process of its own that then goes.
+ * Each of DevHub's ways to run a program for its answer, in a process of its
+ * own that then goes.
  */
 
 import { execFileSync, spawn } from "node:child_process";
@@ -17,7 +17,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const scratch = makeTempDir("devhub-ends-with-owner-");
 const owner = join(scratch, "owner.mjs");
 
-/** Each way to run a program for its answer, given one that never answers. */
+/** Each is given a program that never answers. */
 const WAYS = {
 	"a bounded command": `runChildHere({
 		file: program, args: [], cwd: undefined, env: process.env, stdin: undefined,
@@ -36,7 +36,7 @@ const WAYS = {
 	);`,
 } as const;
 
-/** How the one that asked goes; the last, in the same breath as it asked. */
+/** The last, in the same breath as it asked. */
 const GOES = [
 	"has quit",
 	"was killed",

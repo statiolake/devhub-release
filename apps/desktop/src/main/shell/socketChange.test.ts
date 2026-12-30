@@ -1,10 +1,4 @@
-/**
- * A change of the terminal socket (`socketChange.ts`): the clients are let go
- * of, each machine's sessions on the socket being left are closed, and only
- * then is the new socket DevHub's (its server is made by the next spawn).
- */
-
-import { THIS_MACHINE } from "../../model/machineId.js";
+import { machineOfHost, THIS_MACHINE } from "../../model/machineId.js";
 import type { MachineId } from "../../model/machineId.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -17,13 +11,16 @@ class FakeWorld implements SocketChangeWorld {
 	current = "devhub";
 	readonly calls: string[] = [];
 	adopted: string | undefined;
+	machines_: readonly MachineId[] = [THIS_MACHINE];
+	/** What a machine's sessions cannot be ended for. */
+	failure: Error | undefined;
 
 	letGo(): void {
 		this.calls.push("letGo");
 	}
 
 	machines(): readonly MachineId[] {
-		return [THIS_MACHINE];
+		return this.machines_;
 	}
 
 	async runtimeFor(): Promise<SocketTransition> {
@@ -35,6 +32,7 @@ class FakeWorld implements SocketChangeWorld {
 			},
 			transitionEndOwn: async (socket) => {
 				calls.push(`transitionEndOwn ${socket}`);
+				if (this.failure !== undefined) throw this.failure;
 			},
 		};
 	}
@@ -54,6 +52,24 @@ describe("a change of the terminal socket", () => {
 			"transitionEndOwn devhub",
 			"release",
 		]);
+		expect(world.adopted).toBe("devhub-2");
+	});
+
+	it("stays on the old one while a machine's sessions there could not be ended", async () => {
+		const world = new FakeWorld();
+		world.failure = new Error("the host does not answer");
+		await expect(changeSocket(world, "devhub-2")).rejects.toBe(world.failure);
+		expect(world.calls.at(-1)).toBe("release");
+		expect(world.adopted).toBeUndefined();
+	});
+
+	it("ends every machine's, a host's too", async () => {
+		const world = new FakeWorld();
+		world.machines_ = [THIS_MACHINE, machineOfHost("test-host")];
+		await changeSocket(world, "devhub-2");
+		expect(
+			world.calls.filter((call) => call === "transitionEndOwn devhub"),
+		).toHaveLength(2);
 		expect(world.adopted).toBe("devhub-2");
 	});
 

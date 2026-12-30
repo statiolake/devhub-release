@@ -1,11 +1,14 @@
 /**
  * What DevHub's git knows of the person's trust in a folder (`GitTrust`), and
- * the folders whose repository's own programs it did not use: listed in
- * Settings ▸ Trust for as long as that is so, and told as a standing note
- * (`noticeBoard.ts`, rule 10).
+ * the folders whose repository's own programs it did not use
+ * (`docs/agent-gui.md`, "DevHub's own git in a folder not trusted").
  */
 
-import { TRUST_NOT_TOLD } from "../trust/folderTrust.js";
+import {
+	TRUST_NOT_TOLD,
+	type FolderTrust,
+	type TrustOf,
+} from "../trust/folderTrust.js";
 import { trustActions } from "./untrustedFolders.js";
 import { failureStack } from "../../model/failure.js";
 import type { MachineId } from "../../model/machineId.js";
@@ -16,7 +19,6 @@ import {
 	GIT_WITHOUT_PROGRAMS,
 	withoutPrograms,
 } from "../../model/settingsProblems.js";
-import type { FolderTrust, TrustOf } from "../trust/folderTrust.js";
 import { failureReason } from "../failureReason.js";
 import type { Runtime } from "../runtime/runtime.js";
 import type { GitTrust } from "./git.js";
@@ -38,7 +40,6 @@ const KEPT_MS = 5 * 60_000;
 const keyOf = (machine: MachineId, folder: string): string =>
 	`${machine}\0${folder}`;
 
-/** The one note about the git of `folder` on a machine. */
 const noteKey = (machine: MachineId, folder: string): string =>
 	`git-untrusted:${machine}:${folder}`;
 
@@ -69,7 +70,6 @@ export class GitTrusts {
 		});
 	}
 
-	/** For the git of `runtime`'s machine. */
 	on(runtime: Runtime): GitTrust {
 		return {
 			trusted: (folder) => this.#trusted(runtime, folder),
@@ -79,7 +79,6 @@ export class GitTrusts {
 		};
 	}
 
-	/** The folders whose repository's own programs are not used, for want of trust. */
 	list(): readonly GitFolderWire[] {
 		return [...this.#without.values()].map(({ runtime, root, programs }) => ({
 			machine: runtime.id,
@@ -107,7 +106,7 @@ export class GitTrusts {
 		}
 		await this.ports.trust.askFolder(asked, folder, {
 			name: "Git（リポジトリが指定するプログラムを使うため）",
-			waits: "git",
+			kind: "git",
 		});
 	}
 
@@ -136,7 +135,6 @@ export class GitTrusts {
 		return trusted;
 	}
 
-	/** The folder is trusted: git uses its repository's programs. */
 	#used(machine: MachineId, folder: string): void {
 		// Also what a run before this one said of it.
 		this.ports.notices.resolve(noteKey(machine, folder));

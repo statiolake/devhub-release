@@ -4,7 +4,6 @@ interface Ending {
   readonly signalCode: string | null;
 }
 
-/** Whether a process DevHub started has not ended yet. */
 export function stillRuns(child: Ending): boolean {
   return child.exitCode === null && child.signalCode === null;
 }

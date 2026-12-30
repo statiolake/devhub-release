@@ -1,7 +1,6 @@
 /**
- * The file tree's search line: the one command line (`CommandLine.tsx`)
- * opened with `/` or `?` over the tree, where the cursor goes as it is
- * typed, and what it found.
+ * The file tree's search line: the one command line opened with `/` or `?` over
+ * the tree.
  */
 
 import type { FilesOfTree } from "./treeFiles";
@@ -20,14 +19,12 @@ import {
   type TreeSearch,
 } from "./model";
 
-/** What the search line needs of the tree (`FileTree`). */
 interface LineOfTree extends Pick<FilesOfTree, "state" | "editor" | "changed"> {
-  /** The tree has the keys. */
   focus(): void;
 }
 
 export class TreeSearchLine {
-  /** The search line open: its kind, and the row the cursor was on (`<Esc>` goes back to it). */
+  /** `from` is the row the cursor was on, which `<Esc>` goes back to. */
   private lineNow:
     | { readonly kind: SearchKind; readonly from: string | undefined }
     | undefined;
@@ -35,12 +32,10 @@ export class TreeSearchLine {
 
   constructor(private readonly tree: LineOfTree) {}
 
-  /** The line open now, if one is. */
   get kind(): SearchKind | undefined {
     return this.lineNow?.kind;
   }
 
-  /** What the line typed so far finds. */
   get note(): LineNote | undefined {
     return this.lineNoteNow;
   }
@@ -50,7 +45,6 @@ export class TreeSearchLine {
     this.lineNow = undefined;
   }
 
-  /** `/` or `?` was pressed: the line opens from the cursor's row. */
   open(backwards: boolean): void {
     this.lineNow = {
       kind: backwards ? "?" : "/",
@@ -60,7 +54,7 @@ export class TreeSearchLine {
     this.tree.changed();
   }
 
-  /** `pattern` read as the Editor reads a search: its case and wrap options. */
+  /** With the Editor's case and wrap options. */
   private searchOf(pattern: string, backwards: boolean): TreeSearch {
     const { options } = this.tree.editor.lineServices();
     const option = <V extends SettingValue>(ref: OptionRef<V>) =>
@@ -72,7 +66,10 @@ export class TreeSearchLine {
     };
   }
 
-  /** The cursor on the row `text` finds from where the line was opened, or back there. */
+  /**
+   * The cursor on the row `text` finds from where the line was opened, or back
+   * there.
+   */
   private seek(text: string): TreeSearch | undefined {
     const line = this.lineNow;
     if (line === undefined) return undefined;
@@ -95,13 +92,6 @@ export class TreeSearchLine {
     return search;
   }
 
-  /**
-   * What the one command line (`CommandLine.tsx`) is opened with here: the
-   * tree is what it runs in. As it is typed the cursor goes to the row it
-   * finds (`seek`); `<CR>` stays there and keeps the search for `n` `N`,
-   * `<Esc>` goes back to the row it was opened on. The keys come back to
-   * the tree either way.
-   */
   lineContext(kind: SearchKind): LineContext {
     const closed = () => {
       this.lineNow = undefined;
@@ -141,7 +131,7 @@ export class TreeSearchLine {
     );
   }
 
-  /** What the status bar says of the search: none while its line is open (the line says it). */
+  /** None while its line is open: the line says it. */
   searchCount(): SearchCount | undefined {
     const search = this.tree.state.search;
     if (this.lineNow !== undefined || search === undefined) return undefined;

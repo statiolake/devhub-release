@@ -1,17 +1,7 @@
-/**
- * Put (`docs/editor.md` "Registers"): linewise, charwise and multi-line, with
- * counts. `y` is a stand-in under its id. Block puts are in
- * `visualBlock.test.ts`.
- */
+/** Block puts are in `visualBlock.test.ts`. */
 
-import { yank } from "../yank.testKit";
 import { describe, expect, it } from "vitest";
-import { vimWithVimKeys as harness } from "../vimKeys.testKit";
-
-const vim = (
-  text: string,
-  options: { clipboard?: string; options?: Record<string, boolean> } = {},
-) => harness(text, { entries: [yank], ...options });
+import { vimWithVimKeys as vim } from "../vimKeys.testKit";
 
 describe("p and P", () => {
   it("linewise, with counts", () => {
@@ -95,7 +85,7 @@ describe("]p [p ]P [P", () => {
   it("act as p on a characterwise text, and use tabs without expandtab", () => {
     vim("|ab").keys("yl]p").is("a|ab");
     vim("|ab").keys("yl[p").is("|aab");
-    harness("\t\t|b", {
+    vim("\t\t|b", {
       clipboard: "a\n",
       options: { "editor.insert_spaces": false },
     })

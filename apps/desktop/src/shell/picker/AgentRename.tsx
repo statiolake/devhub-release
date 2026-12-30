@@ -1,27 +1,4 @@
-/**
- * "Rename Agent": one line of typing, so one picker.
- *
- * It was an alert with a text field in it, which is the shape a rename has had
- * since long before there was a rule about it — and that made it a second kind
- * of sheet with its own keyboard: focus on a field rather than a list, Return
- * meaning "the default button" rather than "the row I am on", and no way for a
- * person to know which of the two they were looking at before pressing a key.
- * A line of text is a list with the pinned row that means *what I typed*; see
- * `Picker`'s docstring for why that is the whole of the rule.
- *
- * The name it already has is what the field starts with, so the caret lands
- * after it and a person who wants to append a word types one. An empty field
- * offers no row: `needsQuery` means a pinned row that can only fail is not
- * there to be taken.
- *
- * The Agent is named by its id rather than carried in the request, so the
- * sheet keeps describing the Agent as the model sees it: if it stops running
- * while the sheet is up, the sheet goes, exactly as it did when the sidebar
- * drew it.
- *
- * A refusal keeps the sheet and re-asks with what was typed still in the field
- * (`useAskedAgain`).
- */
+/** Renaming an Agent: a dialog of one line, the name it has in it to begin with. */
 
 import { useAskedAgain } from "../components/shell/useAskedAgain";
 import type { ModalShows } from "../../ipc/modals";
@@ -40,19 +17,17 @@ export interface AgentRenameProps extends ModalShows<"agent-rename"> {
   readonly onDismiss: () => void;
 }
 
-/** The pinned row that means "rename it to what is in the field". */
 const RENAME_TO_TYPED = "devhub:rename-to-typed";
 
 export function AgentRename({ agentId, onDismiss }: AgentRenameProps) {
   const { state, dispatch } = usePicker();
-  /** Undefined: not told yet (`snapshotIn`). */
   const snapshot = snapshotIn(state);
   const agent = agentById(snapshot, agentId);
 
   const { attempt, problem: failure, typed, askAgain } = useAskedAgain();
 
   // An Agent that is no longer running cannot be renamed, so the question
-  // stops being asked rather than standing with a row that can only fail.
+  // stops being asked rather than standing with an answer that can only fail.
   useEffect(() => {
     if (!snapshot) return;
     if (!agent || beingClosed(agent)) onDismiss();
@@ -68,7 +43,7 @@ export function AgentRename({ agentId, onDismiss }: AgentRenameProps) {
       return;
     }
     void dispatch({
-      type: "rename_agent",
+      kind: "rename_agent",
       agentId: agent.id,
       name: trimmed,
     }).then((outcome) => {

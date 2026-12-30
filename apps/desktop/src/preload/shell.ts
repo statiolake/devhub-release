@@ -1,15 +1,3 @@
-/**
- * The window's one bridge — `index.html`, the window's one document
- * (`docs/window-and-pages.md`). See `ShellBridge`.
- *
- * Every region of the window is drawn in one document, so this is the one
- * preload a DevHub window has: the members every region shares, flat, and
- * the page hosts' and the Editors' reached through their instance
- * (`RegionInstanceWire`). A request of theirs carries the instance; a push
- * main makes to one of them carries it first, and is handed only to the
- * listeners of that instance.
- */
-
 import { EDITOR_GIT_CALLS } from "../ipc/editorGit.js";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import {
@@ -69,12 +57,10 @@ import { familyBridge } from "./bridge.js";
 import { conversationApi } from "./conversation.js";
 import { terminalApi } from "./terminal.js";
 
-/** The command line, and what the Editors draw with: the document's, and each Editor's. */
 const commandRun = familyBridge(COMMAND_RUN_CALLS);
 const commandLine = familyBridge(COMMAND_LINE_CALLS);
 const editors = familyBridge(EDITORS_CALLS);
 
-/** A context menu of the document's, or of an Editor's. */
 const contextMenu = familyBridge(CONTEXT_MENU_CALLS);
 
 const frames = familyBridge(WEB_FRAME_CALLS);
@@ -86,7 +72,6 @@ function onceMade<T>(
 	return async (content) => write(await content);
 }
 
-/** This Mac's clipboard: the document's, and each of its regions'. */
 const clipboardCalls = familyBridge(CLIPBOARD_CALLS);
 const clipboard: typeof clipboardCalls = {
 	...clipboardCalls,
@@ -136,11 +121,9 @@ const api: ShellBridge = {
 	...familyBridge(AGENT_ACTION_CALLS),
 	...familyBridge(WORKSPACE_OPENING_CALLS),
 
-	// The window.
 	...familyBridge(WINDOW_CALLS),
 	...familyBridge(TERMINAL_SURFACE_CALLS),
 
-	// The shared requests.
 	...familyBridge(MODAL_CALLS),
 	...familyBridge(ROW_CALLS),
 	...contextMenu,
@@ -151,7 +134,6 @@ const api: ShellBridge = {
 	...familyBridge(PAGE_DROP_CALLS),
 	...familyBridge(GROUPING_CALLS),
 
-	// The Agents and the conversations.
 	...familyBridge(LIGHTBOX_CALLS),
 	...familyBridge(ESCALATION_EMBED_CALLS),
 	...familyBridge(SLIDE_CALLS),
@@ -167,23 +149,18 @@ const api: ShellBridge = {
 	...commandLine,
 	...editors,
 
-	// The questions.
 	...familyBridge(PICKER_CALLS),
 
 	notices: familyBridge(NOTICE_CALLS),
 
-	// The browsers.
 	...familyBridge(BROWSER_CALLS),
 
-	// The regions main keeps state for, by instance.
 	pageHost: pageHostBridge,
 	editor: editorBridge,
 	...familyBridge(PANE_CALLS),
 };
 
-// What main said in one turn (`main/shell/documentOutbox.ts`): each part to
-// its channel's listeners, in order, in this one task — so the document
-// applies one action's consequences together.
+// Each part to its channel's listeners, in order, in this one task.
 ipcRenderer.on(
 	DOCUMENT_BATCH_CHANNEL,
 	(event, held: readonly (readonly [string, readonly unknown[]])[]) => {
@@ -192,10 +169,8 @@ ipcRenderer.on(
 	},
 );
 
-// A port cannot cross the context bridge: an instance's end of the
-// extension hosts' mesh (an Editor's, a page host's) is posted into the
-// document's own world as it comes, with its instance. Main posts the two as
-// one message (`RegionInstance.postPort`): a posted message is one value.
+// A port cannot cross the context bridge: it is posted into the document's own
+// world as it comes, with its instance.
 ipcRenderer.on(
 	EXTENSION_HOST_PORT_CHANNEL,
 	(event, [instance, end]: readonly [number, ExtensionHostEndWire]) => {

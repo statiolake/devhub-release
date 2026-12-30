@@ -1,5 +1,3 @@
-/** Which open Workspace a word typed names (`--workspace`). */
-
 import { describe, expect, it } from "vitest";
 import { machineOfHost, THIS_MACHINE } from "./machineId.js";
 import type { WorkspaceRoot } from "./location.js";

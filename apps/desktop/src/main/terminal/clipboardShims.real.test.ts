@@ -1,15 +1,13 @@
 /**
- * DevHub as the clipboard of the programs in its panes, end to end: the
- * scripts `TmuxTerminalRuntime` writes among a pane's tools
- * (`clipboardShims.ts`), the real `devhub clipboard` they run
- * (`cli/clipboard.go`, the app build's, `devhub.testKit.ts`), and the real
- * control socket (`startControlServer`) — reached as a host's pane reaches
- * it, through the `devhub` shim a host gets (`remoteCliScript`).
+ * DevHub as the clipboard of the programs in its panes, end to end: the scripts
+ * written among a pane's tools, the real `devhub clipboard` they run
+ * (`cli/clipboard.go`), and the real control socket, reached as a host's pane
+ * reaches it, through the `devhub` shim a host gets.
  */
 
 import { MAX_CLIPBOARD_SAID } from "../cli/protocol.js";
 import { needs } from "../../model/needs.testKit.js";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
 	chmodSync,
 	mkdirSync,
@@ -20,7 +18,6 @@ import {
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Refusal } from "../../model/refusal.js";
-import { makeSocketDir } from "../../model/scratch.testKit.js";
 import {
 	startControlServer,
 	type ControlHandlers,
@@ -39,11 +36,11 @@ import {
 	THIS_MACHINE,
 	machineOfHost,
 } from "../../model/machineId.js";
+import { makeSocketDir } from "../../model/temp.testKit.js";
 
 const DEVHUB = TEST_DEVHUB;
 const BASE_PATH = "/usr/bin:/bin";
 
-/** The Mac: its clipboard, what was asked of it, and whether hosts may read it. */
 const mac = {
 	text: "",
 	asked: [] as string[],
@@ -75,9 +72,7 @@ const handlers: ControlHandlers = {
 
 let scratch = "";
 let server: ControlServer | undefined;
-/** The socket the host's requests come to. */
 let hostServer: ControlServer | undefined;
-/** A host's pane's tools (`remote`), and this Mac's (`local`). */
 let hostTools = "";
 let localTools = "";
 
@@ -94,7 +89,7 @@ function writeTools(directory: string, target: ClipboardShimTarget): void {
 
 beforeAll(async () => {
 	if (DEVHUB === undefined) return;
-	scratch = makeSocketDir("clip");
+	scratch = makeSocketDir();
 	const socket = join(scratch, "c.sock");
 	server = await startControlServer(
 		socket,
@@ -107,7 +102,7 @@ beforeAll(async () => {
 		startedWith(handlers),
 		machineOfHost("box"),
 	);
-	// The host's `devhub`, as `SshRuntime.terminalLauncher` writes it.
+	// As `SshRuntime.terminalLauncher` writes it.
 	const hostDevhub = join(scratch, "bin", "devhub");
 	mkdirSync(join(scratch, "bin"));
 	writeFileSync(
@@ -141,8 +136,8 @@ afterEach(() => {
 });
 
 /**
- * `command` with the pane's PATH (the tools first) and `input` on stdin.
- * Not `spawnSync`: the control socket answering it is in this process.
+ * With the pane's PATH, the tools first. Not `spawnSync`: the control socket
+ * answering it is in this process.
  */
 function run(
 	directory: string,
@@ -171,9 +166,9 @@ function run(
 	});
 }
 
-// Each test runs real tools one after another — a shell shim, DevHub's CLI and
-// a round trip over the control socket, a few hundred ms apiece — so it is
-// given a real-process budget, not the unit tests' 5 s.
+// Real tools one after another (a shell shim, DevHub's CLI and a round trip
+// over the control socket), a few hundred ms apiece: more than the unit tests'
+// 5 s.
 describe(
 	"a pane's clipboard tools",
 	{ timeout: 20_000, ...needs(lacksDevhub) },
@@ -246,7 +241,7 @@ describe(
 			expect((await run(localTools, "pbcopy", "mine", path)).code).toBe(0);
 			expect(readFileSync(join(own, "copied"), "utf8")).toBe("mine");
 			expect(mac.asked).toEqual([]);
-			// No wl-copy on this Mac (and an xclip with no display is none): DevHub's.
+			// No wl-copy on this Mac.
 			expect((await run(localTools, "wl-copy", "x11", path)).code).toBe(0);
 			expect(mac.text).toBe("x11");
 			expect(mac.asked).toEqual(["copy"]);
@@ -264,7 +259,8 @@ describe(
 					)
 				).stdout,
 			).toBe("x11");
-			// Another profile's tools further down are not this Mac's own: no loop.
+			// Another profile's tools further down the PATH are not this Mac's own: no
+			// loop.
 			const other = join(scratch, "other");
 			writeTools(other, {
 				kind: "local",
@@ -284,8 +280,3 @@ describe(
 		});
 	},
 );
-
-const children: ChildProcess[] = [];
-afterEach(() => {
-	for (const child of children.splice(0)) child.kill("SIGKILL");
-});

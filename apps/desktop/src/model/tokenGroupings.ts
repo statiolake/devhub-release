@@ -1,6 +1,6 @@
 /**
- * How a token report may be asked for: what its rows are, and which counts.
- * The Token Manager window and `devhub --tell usage` offer the same. Pure.
+ * How a token report may be asked for: what its rows are, and which counts. The
+ * Token Manager window and `devhub --tell usage` offer the same.
  */
 
 import { isOneOf } from "./oneOf.js";

@@ -1,9 +1,8 @@
 /**
- * What an earlier DevHub kept of the tokens used, taken into the database
- * once: its index of the transcripts (`token-usage.json`), which is all there
- * is of a transcript deleted since, and the side questions answered on the
- * API (`api-asides.json`), which are in none. A file taken in is moved aside
- * (`<path>.imported`), so it is read once.
+ * What an earlier DevHub kept of the tokens used, taken into the database once
+ * (`docs/token-manager.md`, "Incremental, and cheap to restart").
+ * `token-usage.json` is all there is of a transcript deleted since, and the
+ * side questions of `api-asides.json` are in no transcript.
  *
  * How far each transcript was read is not taken: those still there are read
  * again from the start, each request the row it is already.
@@ -25,7 +24,6 @@ import type { UsageEvent, SessionKey } from "../../model/tokenRequest.js";
 import { isTokenCli, UNNAMED_MODEL } from "../../model/tokenTranscripts.js";
 import type { OwnedSession, UsageStore } from "./usageStore.js";
 
-/** Whether a request of `session` on `machine` at `at` was paid for by the API key. */
 export type Billed = (
 	machine: MachineId,
 	session: SessionId,
@@ -51,7 +49,10 @@ async function putAll(
 	}
 }
 
-/** `token-usage.json`, of either of its versions: the second alone names the files that say another's request too. */
+/**
+ * Either version of `token-usage.json`: the second alone names the files that
+ * say another's request too.
+ */
 export async function importIndex(
 	store: UsageStore,
 	value: unknown,

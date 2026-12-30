@@ -1,35 +1,8 @@
 /**
- * The Editor's colours, from DevHub's theme (`docs/themes.md` "The
- * Editor's colours"), mapped the way a VS Code theme states them: the
- * workbench colours by their VS Code ids (`editor.background`,
- * `editor.selectionBackground`, `editor.lineHighlightBackground`,
- * `editorLineNumber.foreground`, `statusBar.background`, …) and the token
- * colours by TextMate scopes (`comment`, `keyword`, `string`,
- * `constant.numeric`, `entity.name.function`, …).
- *
- * A DevHub theme is a terminal palette — sixteen ANSI colours, the ground,
- * the text, the cursor and the selection — so the step from it to a VS
- * Code theme is fixed here:
- *
- * - **Syntax hues** come from the six hue slots (red, green, yellow, blue,
- *   magenta, cyan), each the theme's own colour where it reads on the
- *   ground (4.5:1), else its bright variant, else lifted until it reads. A
- *   slot with no hue (grey where a colour should be) or a copy of another is
- *   given its canonical hue; a theme grey on purpose stays grey and tells
- *   keywords by weight. Which slot is which scope is what the well-known
- *   VS Code themes agree on (Dark+, One Dark Pro, Tokyo Night, Catppuccin):
- *   keywords magenta, functions blue, types yellow, strings green, numbers
- *   and constants orange (made between red and yellow), escapes and regexps
- *   cyan.
- * - **Comments** are ANSI 8, the terminal's own dim colour, when it sits
- *   between the ground and the text, at 3:1; line numbers quieter still.
- * - **Grounds** — the current line, the status bar, the bracket match — are
- *   the background mixed toward the text in OKLab, so they separate
- *   without a new hue. The selection is the theme's own while the text
- *   still reads on it.
- *
- * Pure: the same theme always gives the same colours. `monacoTheme.ts`
- * makes Monaco's theme and the page's own colours from them.
+ * The Editor's colours, from DevHub's theme (`docs/themes.md` "The Editor's
+ * colours" says which colour each takes, and why), stated the way a VS Code
+ * theme states them: the workbench colours by their VS Code ids and the token
+ * colours by TextMate scopes.
  */
 
 import { median } from "../median.js";
@@ -44,6 +17,7 @@ import {
   HUE_SLOTS,
   TEXT_CONTRAST,
   clearer,
+  tintedUnder,
 } from "./color.js";
 import type { Theme } from "./theme.js";
 
@@ -52,7 +26,6 @@ export type ThemeColours = Omit<Theme, "name">;
 
 /** One token colour rule, as a VS Code theme's `tokenColors` states it. */
 export interface TokenColor {
-  /** TextMate scopes; a rule matches a scope and every scope under it. */
   readonly scope: readonly string[];
   readonly foreground: string;
   readonly fontStyle?: "italic" | "bold";
@@ -98,8 +71,8 @@ export interface EditorColors {
   readonly "editorInfo.foreground": string;
   readonly "editorHint.foreground": string;
   /**
-   * A diff's grounds (the `diffView`): an added and a removed line, and the
-   * characters changed within one, deeper.
+   * An added and a removed line's ground, and that of the characters changed
+   * within one.
    */
   readonly "diffEditor.insertedLineBackground": string;
   readonly "diffEditor.removedLineBackground": string;
@@ -114,8 +87,8 @@ export interface EditorRoles {
 
 /** Comments are meant to recede, not to vanish: AA for large text. */
 const COMMENT_CONTRAST = 3;
-/** Line numbers and fold markers: present, below comments. */
 const SUBTLE_CONTRAST = 2.2;
+const SELECTED_CONTRAST = 3.5;
 
 /** The hue each ANSI slot is meant to have, in OKLCH degrees. */
 const CANONICAL_HUE: Readonly<Record<number, number>> = {
@@ -127,11 +100,6 @@ const CANONICAL_HUE: Readonly<Record<number, number>> = {
   6: 200, // cyan
 };
 
-/**
- * One hue slot's syntax colour: the normal variant when it reads, else the
- * bright one, lifted to `TEXT_CONTRAST` if neither does. A theme's own colour
- * is never changed when it already reads.
- */
 function readable(normal: string, bright: string, bg: string): string {
   if (contrast(normal, bg) >= TEXT_CONTRAST) return normal;
   if (contrast(bright, bg) >= TEXT_CONTRAST) return bright;
@@ -139,11 +107,10 @@ function readable(normal: string, bright: string, bg: string): string {
 }
 
 /**
- * The six hue slots, repaired: a slot with no hue of its own (chroma near
- * zero) in a theme whose other slots have one, or one that is the same colour
- * as a slot before it, gets its canonical hue at the theme's typical
- * lightness and chroma. A theme that is grey on purpose (most slots without
- * chroma) is left grey: its roles are then told apart by weight and slant.
+ * The six hue slots, repaired: a slot with no hue of its own (chroma near zero)
+ * in a theme whose other slots have one, or one that is the same colour as a
+ * slot before it, gets its canonical hue at the theme's typical lightness and
+ * chroma. A theme that is grey on purpose is left so.
  */
 function hueSlots(theme: ThemeColours): {
   readonly colors: Readonly<Record<number, string>>;
@@ -211,39 +178,31 @@ export function editorRoles(theme: ThemeColours): EditorRoles {
   const cyan = hues[6] ?? fg;
   const orange = withContrast(between(red, yellow, 0.5), bg, TEXT_CONTRAST);
 
-  // ANSI 8 is the terminal's own "dim" colour and what most terminal themes
-  // mean comments to be; it is used when it sits between the ground and the
-  // text, else the foreground half-way to the background.
-  const brightBlack = theme.palette[8] ?? mix(fg, bg, 0.45);
+  const halfway = mix(fg, bg, 0.45);
+  const brightBlack = theme.palette[8] ?? halfway;
   const comment = withContrast(
     contrast(brightBlack, bg) < contrast(fg, bg) * 0.85 &&
       distance(brightBlack, bg) > 0.05
       ? brightBlack
-      : mix(fg, bg, 0.45),
+      : halfway,
     bg,
     COMMENT_CONTRAST,
   );
   const lineNumber = withContrast(mix(comment, bg, 0.3), bg, SUBTLE_CONTRAST);
 
-  // The theme's selection when the text still reads on it (a terminal's
-  // selection may be meant to swap the text's colour too, as Catppuccin's
-  // is); else the ground tinted toward a blueish foreground, as far as the
-  // text keeps 3.5:1.
-  const reads = (ground: Parameters<typeof contrast>[1]) =>
-    contrast(fg, ground) >= 3.5;
+  // A terminal's selection may be meant to swap the text's colour too, as
+  // Catppuccin's is, and the text would not read on it here.
   const ownSelection = theme.selectionBackground;
-  let selection = ownSelection;
-  if (!reads(ownSelection) || distance(ownSelection, bg) <= 0.04) {
-    const tint = mix(fg, blue, 0.6);
-    selection = mix(bg, tint, 0.06);
-    for (let amount = 0.24; amount > 0.06; amount -= 0.02) {
-      const candidate = mix(bg, tint, amount);
-      if (reads(candidate)) {
-        selection = candidate;
-        break;
-      }
-    }
-  }
+  const selection =
+    contrast(fg, ownSelection) >= SELECTED_CONTRAST &&
+    distance(ownSelection, bg) > 0.04
+      ? ownSelection
+      : tintedUnder(fg, bg, mix(fg, blue, 0.6), {
+          from: 0.24,
+          least: 0.06,
+          step: 0.02,
+          ratio: SELECTED_CONTRAST,
+        });
 
   const keyword = monochrome ? fg : magenta;
   const member = withContrast(mix(blue, fg, 0.45), bg, TEXT_CONTRAST);
@@ -294,7 +253,6 @@ export function editorRoles(theme: ThemeColours): EditorRoles {
     },
     tokenColors: [
       rule(["comment"], comment, "italic"),
-      // In a grey theme there is no hue to tell keywords by.
       rule(["keyword", "storage"], keyword, monochrome ? "bold" : undefined),
       rule(["keyword.operator", "punctuation"], muted),
       rule(["string"], green),
@@ -319,9 +277,8 @@ export function editorRoles(theme: ThemeColours): EditorRoles {
 }
 
 /**
- * The token colour a scope takes, as VS Code picks it: the rule whose
- * scope is the longest prefix of it (`constant.numeric` before
- * `constant`).
+ * The token colour a scope takes, as VS Code picks it: the rule whose scope is
+ * the longest prefix of it.
  */
 export function tokenColorFor(
   rules: readonly TokenColor[],

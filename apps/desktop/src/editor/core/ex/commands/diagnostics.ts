@@ -1,14 +1,7 @@
 /**
- * `:diagnostics`: every file's diagnostics in the Workspace as a result
- * list below the window (`docs/language-servers.md` "What the client
- * does"), as Neovim's `vim.diagnostic.setqflist()` puts them in the
- * quickfix list (its right-click menu's "Show All Diagnostics"). The
- * language servers' (`ExContext.lsp`, `LspHost.diagnostics`: what they
- * published, open in the Editor or not) and the extensions'. Each line is
- * `path:line:column:severity: message (source code)` (`<CR>` on it opens
- * the place), the files by path, each file's by where they start, the
- * worst first. None is said, not an error. The action `diagnosticsList`
- * runs it.
+ * `:diagnostics` (`docs/language-servers.md` "What the client does"), as
+ * Neovim's `vim.diagnostic.setqflist()` puts them in the quickfix list. The
+ * servers' are what they published, open in the Editor or not.
  */
 
 import { grouped } from "../../../../model/amounts";
@@ -24,17 +17,12 @@ import { DEADLINE_MS, askLater } from "../../pending";
 import { defineEx } from "../../registry";
 import { diagnosticFloat } from "../../actions/diagnostic";
 
-/** A diagnostic as a result list line's text, its severity first. */
 export function diagnosticListText(d: Diagnostic): string {
   const who = diagnosticWho(d);
   return `${SEVERITY_WORDS[d.severity]}: ${d.message}${who === "" ? "" : ` (${who})`}`;
 }
 
-/**
- * `:diagnostic`: the diagnostics at the cursor, in a float (the action
- * `diagnosticFloat`, on `gd` and `g;`); this is how the Editor's menu
- * reaches it.
- */
+/** This is how the Editor's menu reaches the action `diagnosticFloat`. */
 export const diagnostic = defineEx({
   name: "diagnostic",
   title: "カーソル位置の診断を表示する",

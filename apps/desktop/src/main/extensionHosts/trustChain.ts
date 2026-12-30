@@ -1,11 +1,10 @@
 /**
- * What follows a change of which folders are trusted (`FolderTrust`): each
- * host's servers judged again (`ExtensionHosts.trustChanged`), then the
- * Workspaces' settings read again (`WorkspaceSettings.trustChanged`), whose
- * restart then finds a command now refused already `unavailable`. The
- * settings are read again whatever the hosts did, and changes are told in
- * turn: one that comes while another is told waits for it, so the last
- * change is the last told.
+ * What follows a change of which folders are trusted
+ * (`docs/language-servers.md`, "The settings tree"): each host's servers judged
+ * again, then, whatever the hosts did, the Workspaces' settings read again,
+ * whose restart so finds a command now refused already `unavailable`. Changes
+ * are told in turn: one that comes while another is told waits for it, so the
+ * last change is the last told.
  */
 
 import { failureText } from "../../model/failure.js";
@@ -14,7 +13,6 @@ import { oneAtATime } from "../../model/inTurn.js";
 export interface TrustFollowers {
 	readonly hosts: { trustChanged(): Promise<void> };
 	readonly settings: { trustChanged(): Promise<void> };
-	/** What failed, for main's log. */
 	failed(line: string): void;
 }
 

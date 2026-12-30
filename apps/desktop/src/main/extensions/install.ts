@@ -1,22 +1,4 @@
-/**
- * Installing an extension: an immutable release, `gh release download`, its
- * attestation, the sha256 lock, unpack (`docs/extensions.md`,
- * "Packaging, versions, updates").
- *
- * The person's `gh` fetches, with their GitHub sign-in, so private
- * repositories work with no token of DevHub's. A release that GitHub does not
- * report as immutable is refused before anything is downloaded. The asset is
- * checked against the release's attestation (`gh release verify-asset`, its
- * JSON read: this tag, this repository, this file name, these bytes), hashed,
- * checked against the lock (a tag whose bytes moved is refused), validated as an
- * extension (manifest, the bundled file of every part, the one API
- * version, nothing one extension alone holds: `extensionConflict`) and only
- * then unpacked into
- * `<root>/<owner>/<repo>/<tag>-<sha256>/`. The asset itself is kept beside
- * it as `<tag>-<sha256>.tgz`: it is what is delivered to hosts.
- */
-
-import type { ProgramSaid } from "../../model/endedWords.js";
+import { type ProgramSaid, succeeded } from "../../model/endedWords.js";
 import { sha256Hex } from "../../model/sha256.js";
 import { isRecord } from "../../model/record.js";
 import {
@@ -58,22 +40,19 @@ import type { TarFile } from "../tar.js";
 
 export const EXTENSION_ASSET = "devhub-extension.tgz";
 
-/** The predicate type of GitHub's release attestation. */
 const RELEASE_PREDICATE = "https://in-toto.io/attestation/release/";
 
 /** A tag is an argument to `gh`: never one that could be read as a flag. */
 const TAG = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/u;
 
-/** Runs the person's `gh`. */
 export type RunGh = (args: readonly string[]) => Promise<ProgramSaid>;
 
 const GH_TIMEOUT_MS = 120_000;
 
 /**
- * The person's `gh`, run with DevHub's environment. DevHub's words stand where
- * `gh`'s own would be for one that did not run to its end, which has no exit,
- * and for one that is not signed in, whose own end with the way of a script
- * (`GH_TOKEN`).
+ * DevHub's words stand where `gh`'s own would be for one that did not run to
+ * its end, which has no exit, and for one that is not signed in, whose own end
+ * with the way of a script (`GH_TOKEN`).
  */
 export function runGhProgram(
 	environment: () => Promise<Readonly<Record<string, string | undefined>>>,
@@ -91,7 +70,6 @@ export function runGhProgram(
 	};
 }
 
-/** An install refused, with the sentence the settings window shows. */
 export class InstallRefused extends Refusal {
 	constructor(
 		message: string,
@@ -119,8 +97,8 @@ export interface InstallEnvironment {
 }
 
 /**
- * What an asset must be to be an extension, checked before anything is
- * unpacked or locked. Throws `InstallRefused`.
+ * Whether the asset is an extension, asked before anything is unpacked or
+ * locked.
  */
 export function validateAsset(
 	release: ExtensionRelease,
@@ -135,13 +113,13 @@ export function validateAsset(
 		);
 	}
 	const parsed = parseManifest(new TextDecoder().decode(manifestFile.bytes));
-	if (!parsed.ok) {
+	if (parsed.kind === "refused") {
 		throw new InstallRefused(
-			manifestRefusal(parsed.problems, `${repository} ${tag}`),
+			manifestRefusal(parsed.refusal, `${repository} ${tag}`),
 			"invalid",
 		);
 	}
-	const manifest = parsed.manifest;
+	const manifest = parsed.value.manifest;
 	const paths = new Set(files.map((file) => file.path));
 	for (const [role, part] of Object.entries(manifest.parts)) {
 		if (part !== undefined && !paths.has(normalize(part.main))) {
@@ -190,7 +168,7 @@ export async function installExtension(
 			scratch,
 		]);
 		const assetPath = join(scratch, EXTENSION_ASSET);
-		if (download.code !== 0 || !existsSync(assetPath)) {
+		if (!succeeded(download) || !existsSync(assetPath)) {
 			const why = programWhy(download.stderr);
 			throw new InstallRefused(
 				`\`gh release download ${tag} -R ${repository}\` が失敗しました: ${why || "アセットが届きませんでした"}`,
@@ -211,9 +189,8 @@ export async function installExtension(
 }
 
 /**
- * The release must be immutable (GitHub's `immutable` on the REST release):
- * once published, its tag cannot move and its assets cannot change, and
- * GitHub attests them. Anything else, an absent field included, is refused.
+ * Refused unless GitHub says `immutable: true`: an absent field is a refusal
+ * too.
  */
 async function requireImmutable(
 	gh: RunGh,
@@ -222,7 +199,7 @@ async function requireImmutable(
 	const { repository, tag } = release;
 	const path = `repos/${repository}/releases/tags/${tag}`;
 	const result = await gh(["api", path]);
-	if (result.code !== 0) {
+	if (!succeeded(result)) {
 		throw new InstallRefused(
 			`${repository} ${tag}: \`gh api ${path}\` が失敗しました: ${programWhy(result.stderr) || "応答なし"}`,
 			"gh",
@@ -261,9 +238,8 @@ interface AttestedStatement {
 }
 
 /**
- * `gh release verify-asset <tag> <file> --format json`: gh checks the
- * release attestation's signature and that it names the file's digest; the
- * JSON is then read for what gh does not check: the attestation is this
+ * `gh` checks the attestation's signature and that it names the file's digest.
+ * Read here is what gh does not check: that the attestation is this
  * repository's release of this tag, and names this file by name and sha256.
  */
 async function verifyAttestation(
@@ -288,7 +264,7 @@ async function verifyAttestation(
 			`${repository} ${tag}: ${EXTENSION_ASSET} はリリースのアテステーションで検証できません: ${why}`,
 			"unverified",
 		);
-	if (result.code !== 0) {
+	if (!succeeded(result)) {
 		if (/unknown command "verify-asset"/u.test(result.stderr)) {
 			throw new InstallRefused(
 				`${repository} ${tag}: この \`gh\` にはリリースのアテステーションを確認する \`release verify-asset\` がありません。GitHub CLI を更新してください`,

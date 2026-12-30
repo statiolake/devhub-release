@@ -1,11 +1,10 @@
 /**
- * The files one server asked to be told of
- * (`workspace/didChangeWatchedFiles`): the globs it registered, and its
- * subscription to the root's shared watcher (`rootWatcher.ts`) while it has
- * any.
+ * The files one server asked to be told of (`workspace/didChangeWatchedFiles`):
+ * the globs it registered, on the root's shared watcher (`rootWatcher.ts`)
+ * while it has any.
  */
 
-import { isRecord } from "../../model/record.js";
+import { asRecord, isRecord, listIn } from "../../model/record.js";
 import { pathBelow, isWithin } from "../../model/pathWithin.js";
 import { sep } from "node:path";
 import { WatchKind } from "vscode-languageserver-protocol/node";
@@ -27,10 +26,9 @@ export class WatchedFiles {
   readonly #ports: Pick<RootSubscriber, "changed" | "log" | "unfollowed">;
   /** By registration id. */
   readonly #watchers = new Map<string, readonly WatchPattern[]>();
-  /** Its subscription to the root's shared watcher (`rootWatcher.ts`). */
   #watching: RootSubscription | undefined;
 
-  /** `root` as the server names it; `ports` hear what changed there. */
+  /** `root` is as the server names it. */
   constructor(
     root: string,
     ports: Pick<RootSubscriber, "changed" | "log" | "unfollowed">,
@@ -39,20 +37,9 @@ export class WatchedFiles {
     this.#ports = ports;
   }
 
-  /**
-   * `workspace/didChangeWatchedFiles`: the root's watcher where the host runs
-   * (in a container, the bind mount's view, so a machine change is seen
-   * through it), shared with the root's other servers and leaving out heavy
-   * directories its patterns do not name (`rootWatcher.ts`); the changes its
-   * globs match are sent in batches.
-   */
   register(id: string, options: unknown): void {
-    const watchers =
-      isRecord(options) && Array.isArray(options["watchers"])
-        ? options["watchers"]
-        : [];
     const patterns: WatchPattern[] = [];
-    for (const one of watchers) {
+    for (const one of listIn(asRecord(options)?.["watchers"])) {
       if (!isRecord(one)) continue;
       const glob = one["globPattern"];
       const kind = typeof one["kind"] === "number" ? one["kind"] : EVERY_KIND;
@@ -94,12 +81,11 @@ export class WatchedFiles {
     });
   }
 
-  /** The server took a registration back: with none left, nothing is watched. */
   unregister(id: string): void {
     if (this.#watchers.delete(id) && this.#watchers.size === 0) this.stop();
   }
 
-  /** The process that asked is over: what it registered goes with it. */
+  /** The server's process is over, and its registrations with it. */
   stop(): void {
     if (this.#watching !== undefined) this.#ports.unfollowed(undefined);
     this.#watching?.close();
@@ -114,15 +100,13 @@ function watchPattern(
   base: string | undefined,
   kind: number,
 ): WatchPattern {
-  // The glob's leading segments with no wildcard: a path not under them
-  // (relative to its base) cannot match.
+  // A path not under them (relative to its base) cannot match.
   const segments = glob.split("/");
   const literal: string[] = [];
   for (const segment of segments.slice(0, -1)) {
     if (isGlob(segment)) break;
     literal.push(segment);
   }
-  // The directories left out by default that it asks for by name.
   const named = new Set(
     [...(base?.split(sep) ?? []), ...segments].filter((name) =>
       EXCLUDED.has(name),
@@ -137,7 +121,6 @@ function watchPattern(
   };
 }
 
-/** Whether a change of `path` of kind `bit` is one `pattern` registered for. */
 export function matchesPattern(
   pattern: WatchPattern,
   root: string,
@@ -158,7 +141,6 @@ export interface WatchPattern {
   /** The glob's leading literal directories, `/`-joined; `""`: none. */
   readonly prefix: string;
   readonly glob: Glob;
-  /** LSP's `WatchKind` bits. */
   readonly kind: number;
   /** The names of `EXCLUDED` it asks for by name. */
   readonly named: ReadonlySet<string>;

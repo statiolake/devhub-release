@@ -1,14 +1,22 @@
-/** A whole one of what `main/browser/browserFile.ts` declares, for the tests that make them. */
+import { aPageId } from "../../model/ids.testKit.js";
+import type { KeptTab, KeptTabs } from "./browserFile.js";
 
-import { aBrowserTabId } from "../../model/ids.testKit.js";
-import type { KeptTabs } from "./browserFile.js";
+/** Its page is `tab3` for number 3. */
+export const aKeptTab = (
+	number: number,
+	url = "https://team.slack.example/archives/C1",
+	title = "",
+	more: Partial<KeptTab> = {},
+): KeptTab => ({
+	id: aPageId(`tab${String(number)}`),
+	number,
+	url,
+	title,
+	...more,
+});
 
-/** A whole `KeptTabs`: a test names what its case is about. */
-export const aKeptTabs = (over: Partial<KeptTabs> = {}): KeptTabs => ({
-	urls: ["https://team.slack.example/archives/C1"],
-	ids: [aBrowserTabId(3)],
-	titles: ["A"],
-	trails: [],
-	front: 0,
-	...over,
+/** The first in front. */
+export const keptWith = (...tabs: readonly KeptTab[]): KeptTabs => ({
+	tabs,
+	...(tabs[0] === undefined ? {} : { frontId: tabs[0].id }),
 });

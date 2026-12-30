@@ -1,9 +1,7 @@
 /**
- * The containers one Workspace's browser has its tabs in (`docs/browser.md`,
- * "The browser"), by number: container 0 is the full session (DevHub's kept
- * profile); 1, 2, 3 … are in-memory profiles of their own
- * (`BrowserContainer`). Makes each one, once, and its profile; what may be
- * done in one is `model/browserContainer.ts`'s.
+ * The containers one Workspace's browser has its tabs in, by number, and the
+ * profile of each. 0 is the full session; 1, 2, 3 … are in-memory profiles of
+ * their own. What may be done in one is `model/browserContainer.ts`'s to say.
  */
 
 import type { AgentId } from "../../model/ids.js";
@@ -14,34 +12,35 @@ import {
 } from "../../model/browserContainer.js";
 import type { BrowserProfiles } from "./browserProfiles.js";
 
-/** A profile tabs are made in: the session, and the partition that names it. */
 export interface BrowserProfile {
 	readonly session: Electron.Session;
 	readonly partition: string;
 }
 
 export interface TabContainersPorts {
-	/** The kept profile: the full session's. */
 	readonly profile: BrowserProfile;
-	/** The in-memory profile of secret container `container` (1, 2, 3 …). */
+	/** `container`: 1, 2, 3 … */
 	incognitoProfile(container: number): BrowserProfile;
-	/**
-	 * The profile of the local folder at real path `root`, which serves
-	 * `file:` inside it and nothing else (`localFiles.ts`).
-	 */
 	readonly localProfile: BrowserProfiles["folder"];
 }
 
 export class TabContainers {
-	/** Each container there is but the full session, by number, and its in-memory profile once a tab went in it. */
+	/**
+	 * By number: each but the full session, with its profile once a tab went in
+	 * it.
+	 */
 	private readonly made = new Map<
 		number,
-		{ readonly container: BrowserContainer; profile?: BrowserProfile }
+		{
+			readonly container: BrowserContainer;
+			readonly gone: AbortController;
+			profile?: BrowserProfile;
+		}
 	>();
 
 	constructor(private readonly ports: TabContainersPorts) {}
 
-	/** The profile of `container`, made the first time a tab goes in it. */
+	/** Made the first time a tab goes in it. */
 	profileOf(container: BrowserContainer): BrowserProfile {
 		if (keeps(container)) return this.ports.profile;
 		const made = this.made.get(container.number);
@@ -56,12 +55,15 @@ export class TabContainers {
 		return made.profile;
 	}
 
-	/** A new secret container of the person's. */
+	/** Of the person's. */
 	fresh(): BrowserContainer {
 		return this.make({ kind: "secret", number: this.free() });
 	}
 
-	/** The container of the folder at real path `folder`: the one its pages are in already, else a new one. */
+	/**
+	 * `folder`: its real path. The container its pages are in already, else a new
+	 * one.
+	 */
 	ofFolder(folder: string): BrowserContainer {
 		return (
 			this.all().find((one) => one.kind === "local" && one.folder === folder) ??
@@ -69,7 +71,7 @@ export class TabContainers {
 		);
 	}
 
-	/** An Agent's container of that name: the one it has, else a new one. */
+	/** The one the Agent has, else a new one. */
 	named(agent: AgentId, name: string): BrowserContainer {
 		return (
 			this.ofAgent(agent).find((one) => one.of?.name === name) ??
@@ -77,7 +79,7 @@ export class TabContainers {
 		);
 	}
 
-	/** An Agent's container of its own, new, by the smallest of 1, 2, 3 … that names none of its. */
+	/** A new one, by the smallest of 1, 2, 3 … that names none of the Agent's. */
 	freshOf(agent: AgentId): BrowserContainer {
 		const used = new Set(this.ofAgent(agent).map((one) => one.of?.name));
 		let n = 1;
@@ -85,7 +87,6 @@ export class TabContainers {
 		return this.named(agent, String(n));
 	}
 
-	/** Every container of the Agent's. */
 	ofAgent(
 		agent: AgentId,
 	): readonly Extract<BrowserContainer, { readonly kind: "secret" }>[] {
@@ -94,9 +95,21 @@ export class TabContainers {
 		) as Extract<BrowserContainer, { readonly kind: "secret" }>[];
 	}
 
-	/** `container` is gone: its number is free again, and its next profile a new one. */
+	/** Its number is free again, and that number's next profile a new one. */
 	release(container: BrowserContainer): void {
+		const made = this.made.get(container.number);
+		if (made?.container !== container) return;
 		this.made.delete(container.number);
+		made.gone.abort();
+	}
+
+	/** Aborts as `container` goes; undefined: it is kept. */
+	gone(container: BrowserContainer): AbortSignal | undefined {
+		if (keeps(container)) return undefined;
+		const made = this.made.get(container.number);
+		return made?.container === container
+			? made.gone.signal
+			: AbortSignal.abort();
 	}
 
 	private all(): readonly BrowserContainer[] {
@@ -104,11 +117,11 @@ export class TabContainers {
 	}
 
 	private make<Made extends BrowserContainer>(container: Made): Made {
-		this.made.set(container.number, { container });
+		this.made.set(container.number, { container, gone: new AbortController() });
 		return container;
 	}
 
-	/** The smallest number no container has. */
+	/** The smallest. */
 	private free(): number {
 		let n = 1;
 		while (this.made.has(n)) n += 1;

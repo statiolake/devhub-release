@@ -1,27 +1,16 @@
 /*
  * The Settings window.
  *
- * Two shapes and no third: a **form** — one centred column of groups under
- * caption headings, each row a name and its control at the line's end — and a
- * **split** — a source
- * list on the left with `+`/`−` under it, and the selected entry's form on the
- * right. Every section is one or the other, so a section a person has not
- * opened before is still a section they already know how to read.
+ * Two shapes and no third: a **form**, one centred column of groups, and a
+ * **split**, a source list on the left with `+`/`−` under it and the selected
+ * entry's form on the right. Every section is one or the other, so a section a
+ * person has not opened before is still a section they already know how to
+ * read.
  *
- * The `sf-` pieces below are this window's form: the group box, the row, the
- * label column, the split. They were `mac-group` / `mac-row` in `macos.css`,
- * which is the wrong drawer — that file holds AppKit *control shapes*, the
- * things any DevHub surface draws (a button, a field, a popup, a switch, an
- * alert, a list, an empty state), and this is a layout only one window has.
- * The controls are still taken from there, unchanged.
- *
- * The row is stated once here, and every control in every section stands at
- * its line's end.
+ * The `sf-` pieces are a layout only this window has, so they are not in
+ * `macos.css`, which holds control shapes.
  */
 
-/* The type, the line height, the text spacing and the form controls'
-   inheritance are the root's (`tokens.css`, which this window loads); the
-   window only says what it is drawn on. */
 body {
   background: var(--chrome);
 }
@@ -42,14 +31,14 @@ body {
   text-align: center;
 }
 
-/* ------------------------------------------------------------- toolbar */
-
 :root {
   --settings-tab-height: 48px;
   --settings-search-height: var(--control-height);
 
-  /* The window's notices stand under its tabs: one that stays until it is
-     mended must not keep a section from being opened (`toast.css`). */
+  /*
+   * The window's notices stand under its tabs: one that stays until it is
+   * mended must not keep a section from being opened (`toast.css`).
+   */
   --toolbar-height: calc(
     var(--inset-lights-clearance) + var(--settings-tab-height) +
       var(--settings-search-height) + var(--space-2) * 2
@@ -57,9 +46,8 @@ body {
 }
 
 /*
- * The section switcher lives in the title bar, as a Mac preferences window's
- * does. The window is `hiddenInset`, so the leading padding clears the traffic
- * lights and the strip itself is the drag region.
+ * The strip is the title bar too (`hiddenInset`): the padding clears the
+ * traffic lights, and it is the drag region.
  */
 .settings-toolbar {
   display: flex;
@@ -92,8 +80,6 @@ body {
   white-space: nowrap;
 }
 
-/* Narrower than the tabs at their width, they are their words' width, so
-   the first and the last are never cut off at the window's edges. */
 @media (width < 880px) {
   .settings-tab {
     min-width: 0;
@@ -115,7 +101,6 @@ body {
   color: var(--accent);
 }
 
-/* The search over every setting, over the page and as wide as its column. */
 .settings-search {
   display: flex;
   flex: none;
@@ -159,15 +144,11 @@ body {
   white-space: normal;
 }
 
-/* The row gone to from there. */
 .sf-row[data-gone-to] .sf-label {
   color: var(--accent);
 }
 
-/* ---------------------------------------------------------------- body */
-
-/* The page is a card on the surface under the toolbar, the inset in from
-   the window's edges, as a pane is in the main window. */
+/* The page is a card, as a pane is in the main window. */
 .settings-body {
   --ground: var(--surface);
 
@@ -186,15 +167,6 @@ body {
   min-width: 0;
 }
 
-/* --------------------------------------------------------------- a form */
-
-/*
- * One centred column, not the whole window.
- *
- * A form row is a label and a control, and a control stretched across a wide
- * window puts them so far apart that the pair stops reading as one thing. The
- * window can be as wide as the person likes; the form stays where the eye is.
- */
 .sf-form {
   overflow-y: auto;
   scrollbar-gutter: stable;
@@ -219,7 +191,6 @@ body {
   color: var(--secondary);
 }
 
-/* A group has no box: its rows are parted by the soft line, on the page. */
 .sf-box {
   overflow: hidden;
 }
@@ -229,14 +200,6 @@ body {
   max-width: 64ch;
 }
 
-/* ---------------------------------------------------------------- a row */
-
-/*
- * A setting is a line: its name, a sentence under it where the name cannot
- * say it, and its control at the line's end. The name takes what the control
- * leaves; a control never takes more than two thirds of the line. A field
- * of many lines, and a row with no name, take the line whole.
- */
 .sf-row {
   display: flex;
   align-items: center;
@@ -244,8 +207,7 @@ body {
   padding: var(--space-3) 0;
 }
 
-/* What is said (not a control) can wrap: it is read on from the name, so its
-   first line is on the name's. */
+/* What is said (not a control) can wrap: it is read on from the name. */
 .sf-row:has(> .sf-value .sf-fact) {
   align-items: baseline;
 }
@@ -296,19 +258,13 @@ body {
   max-width: none;
 }
 
-/* A row whose control is wider than a control: a list, a bar of buttons. */
 .sf-row-wide {
   display: block;
 }
 
-/* ----------------------------------------------------------- a control */
-
 /*
- * A field and whatever has to be said about it, stacked.
- *
- * The note belongs under the field, not beside it: "Not applied yet" next to a
- * field pushes the field narrower every time it appears, and the sentence ends
- * up reading as a second control.
+ * The note belongs under the field, not beside it, where it pushes the field
+ * narrower every time it appears and reads as a second control.
  */
 .sf-stack {
   display: flex;
@@ -317,8 +273,10 @@ body {
   min-width: 0;
 }
 
-/* At the line's end the field stays where it is, and what is said of it goes
-   from its end as far as it needs. */
+/*
+ * At the line's end the field stays where it is, and what is said of it goes
+ * from its end as far as it needs.
+ */
 .sf-row:not(:has(> .sf-value textarea))
   > .sf-value:not(:only-child)
   > .sf-stack {
@@ -359,9 +317,10 @@ body {
   flex: none;
 }
 
-/* A stack around a narrow field does not grow either: otherwise the field's
-   unit — "px", "to" — is pushed to the far side of the row, away from the
-   number it belongs to. */
+/*
+ * Otherwise the field's unit ("px", "to") is pushed to the far side of the row,
+ * away from the number it belongs to.
+ */
 .sf-stack.is-narrow {
   flex: none;
 }
@@ -373,9 +332,10 @@ body {
   font-size: var(--text-small);
 }
 
-/* A prompt is written, read back and edited, so it gets room to be read in and
-   grows no further on its own: a field that resized as it was typed into would
-   move everything under it on every keystroke. */
+/*
+ * It grows no further on its own: a field that resized as it was typed into
+ * would move everything under it on every keystroke.
+ */
 .sf-textarea {
   width: 100%;
   min-height: 8lh;
@@ -384,8 +344,6 @@ body {
   white-space: pre-wrap;
 }
 
-/* A list with nothing in it: one plain line where its first row would be,
-   in the secondary ink. */
 .sf-empty-line {
   padding: var(--space-3) 0;
   margin: 0;
@@ -413,8 +371,7 @@ body {
   gap: var(--space-2);
 }
 
-/* What an answer takes with it (`LossNote`): lines as the file has them, each
-   whole however long it is. */
+/* What an answer takes with it (`LossNote`): lines as the file has them. */
 .sf-loss + .sf-loss {
   margin-top: var(--space-3);
 }
@@ -432,19 +389,11 @@ body {
   overflow-wrap: anywhere;
 }
 
-/*
- * A missing program is a sentence, not a chip: it names the program and every
- * directory that was searched. It is the warning's mark and the sentence
- * (`.picker-note-failure`), as a failure is said everywhere; no ground of
- * its own.
- */
 .sf-resolved-missing {
   font-size: var(--text-small);
   overflow-wrap: anywhere;
 }
 
-/* The places a missing program was looked for in: a whole PATH, folded
-   as an extension's asks are (`.sf-extension-asks`). */
 .sf-resolved-words {
   min-width: 0;
 }
@@ -467,7 +416,6 @@ body {
   stroke-width: 1.6;
 }
 
-/* A list of strings: one row each, with the add button under them. */
 .sf-tokens {
   display: flex;
   flex: 1;
@@ -483,9 +431,7 @@ body {
   min-width: 0;
 }
 
-/* A name and its value, the name narrower: the names are short and the values
-   are not, and two equal halves waste the width on the half that never uses
-   it. */
+/* The names are short and the values are not. */
 .sf-token-pair > .sf-stack:first-child {
   flex: 0 0 34%;
 }
@@ -495,16 +441,8 @@ body {
   padding-left: 0;
 }
 
-/* -------------------------------------------------------------- a split */
-
-/*
- * A collection: the list of entries, and the selected one's form.
- *
- * The list is the index and the inspector is the form; neither scrolls the
- * other. That is the whole reason this shape exists — with the entries stacked
- * as forms, finding the third source meant scrolling past the first two, and
- * "which one am I editing" had no answer on screen at all.
- */
+/* A collection: the list of entries, and the selected one's form. Neither
+   scrolls the other. */
 .sf-split {
   display: grid;
   grid-template-columns: var(--sf-list-width) 1fr;
@@ -539,7 +477,6 @@ body {
   color: var(--accent);
 }
 
-/* `+` and `−` under the list they act on: the list's foot. */
 .sf-list-actions {
   display: flex;
   flex: none;
@@ -547,15 +484,15 @@ body {
   padding: var(--space-1) var(--space-2) var(--space-2);
 }
 
-/* A column, always: the inspector, the empty state and the screen's reset link
-   are one stack, and the empty state stretches inside it rather than beside
-   it. */
+/*
+ * A column, always: the empty state stretches inside it rather than beside the
+ * inspector.
+ */
 .sf-detail {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  /* The form screen's own padding: the two kinds of screen start on one
-     line. */
+  /* The form screen's own padding: the two kinds of screen start on one line. */
   padding: var(--space-6) calc(var(--space-6) - var(--inset)) var(--space-8)
     var(--space-6);
   gap: var(--space-6);
@@ -564,9 +501,6 @@ body {
   scrollbar-gutter: stable;
 }
 
-/* The inspector is a form, so it is the same bounded column a form screen is —
-   a label and its control stop reading as one thing once the window stretches
-   them apart, and a wide window is exactly what a split invites. */
 .sf-detail-column {
   display: flex;
   flex-direction: column;
@@ -575,41 +509,21 @@ body {
   max-width: var(--sf-detail-measure);
 }
 
-/* The screen's head ends where the inspector's controls end: one trailing
-   edge, as on a form screen, where the head is inside the column. */
+/*
+ * The screen's head ends where the inspector's controls end: one trailing edge,
+ * as on a form screen, where the head is inside the column.
+ */
 .sf-detail > .sf-screen-head {
   width: 100%;
   max-width: var(--sf-detail-measure);
 }
 
-/*
- * The screen's way back to DevHub's defaults.
- *
- * A line of muted text at the trailing edge of the screen, above the first
- * group and on the line its heading starts, and that is the whole of it. It
- * is the one control in this window that can throw work away, so it is
- * deliberately the quietest thing on the screen: nobody is looking for it
- * until they want it, and then it is exactly where the screen starts.
- *
- * The question it asks is a `Picker`, like every other question DevHub asks.
- *
- * A collection's other way in (`Collection`'s `another`) stands on the same
- * trailing edge, at the head of the inspector's own column: a button, since it
- * is looked for.
- */
+/* `ResetLink`, and a collection's other way in (`Collection`'s `another`). */
 .sf-screen-head {
   display: flex;
   justify-content: end;
 }
 
-/* ---------------------------------------------------------------- keyboard */
-
-/*
- * One command's row: what it is bound to, and the three things that can be done
- * about it. The recorder is a button rather than a text field on purpose: a
- * binding is a key you press, not a string you type, so pressing the key is
- * the one gesture that cannot describe a stroke the keyboard never makes.
- */
 .keyboard-row {
   display: flex;
   flex: 0 1 auto;
@@ -619,8 +533,6 @@ body {
   gap: var(--space-2);
 }
 
-/* The keys end the line, as every control does; what is done to them stands
-   before them. */
 .keyboard-controls {
   display: flex;
   max-width: 100%;
@@ -641,8 +553,10 @@ body {
   text-spacing-trim: space-all;
 }
 
-/* Every key is read whole: they go on to the next line, one key's own words
-   only where it is wider than the row. */
+/*
+ * Every key is read whole: they go on to the next line, one key's own words
+ * only where it is wider than the row.
+ */
 .keyboard-keys {
   display: flex;
   flex-wrap: wrap;
@@ -654,15 +568,15 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* While it is listening, in the colour of where the keys are, so that a
-   person can tell it from a button they have merely focused. */
 .keyboard-record.is-recording {
   color: var(--accent);
   font-family: inherit;
 }
 
-/* What cannot act is not drawn; its room stays, so the other does not
-   move under the pointer. */
+/*
+ * What cannot act is not drawn; its room stays, so the other does not move
+ * under the pointer.
+ */
 .keyboard-controls > .mac-button:disabled {
   visibility: hidden;
 }
@@ -677,7 +591,6 @@ body {
   padding-inline-start: var(--space-4);
 }
 
-/* General → 音声入力: where the chosen model is, and the ones on this Mac. */
 .sf-voice-status {
   display: inline-flex;
   flex-wrap: wrap;
@@ -709,7 +622,6 @@ body {
   gap: var(--space-3);
 }
 
-/* Phone: the sign-in QR code and the phones signed in (`PhoneGroup`). */
 .sf-qr-box {
   display: flex;
   flex-direction: column;
@@ -736,7 +648,6 @@ body {
   list-style: none;
 }
 
-/* A collection's filter, above its list, in the list's own column. */
 .sf-list-filter {
   padding: var(--space-2) var(--space-2) 0;
 }
@@ -745,8 +656,10 @@ body {
   width: 100%;
 }
 
-/* What an inspector says is so (a path that is trusted, what a secret is
-   for): never cut short. */
+/*
+ * What an inspector says is so (a path that is trusted, what a secret is for):
+ * never cut short.
+ */
 .sf-fact {
   overflow-wrap: anywhere;
   text-align: end;
@@ -769,7 +682,6 @@ body {
   min-width: 0;
 }
 
-/* The folders of the folder picker: one plain row each, keyboard-reachable. */
 .sf-trust-folders {
   display: flex;
   flex: 1;
@@ -783,8 +695,6 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* What could not be listed, and the way to try again, under the list: seen
-   wherever the list is scrolled. */
 .sf-trust-unlisted {
   display: flex;
   align-items: center;
@@ -799,9 +709,10 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* A program and its arguments (a language server's command): it wraps between
-   tokens, never inside one, and a token wider than the card is cut with an
-   ellipsis (its whole is the tooltip) instead of running out of it. */
+/*
+ * A program and its arguments wrap between tokens, never inside one; one wider
+ * than the card is cut, its whole in the tooltip.
+ */
 .sf-command {
   min-width: 0;
   max-width: 100%;
@@ -818,11 +729,8 @@ body {
 }
 
 /*
- * Settings ▸ Extensions. Each extension is one card: its name, version and
- * switch on one line, its state under them, then everything that is its own
- * (the page's presence, a press, what it asks for). A divider runs between
- * cards only, never inside one, so nothing reads as the next extension's.
- * The block of what does not match the settings sits above them.
+ * Settings ▸ Extensions. A divider runs between cards only, never inside one,
+ * so nothing reads as the next extension's.
  */
 .sf-extension {
   display: flex;
@@ -867,8 +775,10 @@ body {
   font-size: var(--text-small);
 }
 
-/* `owner/` and `repo` on one line, whole: it may wrap after the slash, never
-   inside a name, and is never cut at its start. */
+/*
+ * `owner/` and `repo` on one line, whole: it may wrap after the slash, never
+ * inside a name, and is never cut at its start.
+ */
 .sf-extension-repository {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -900,7 +810,6 @@ body {
   background: var(--managed-tint);
 }
 
-/* What a version asks for: one disclosure, its parts listed in words. */
 .sf-extension-asks {
   font-size: var(--text-small);
   color: var(--secondary);
@@ -911,6 +820,12 @@ body {
   color: var(--accent);
 }
 
+.sf-extension-parts {
+  max-height: calc(var(--window-share) * var(--window-height));
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
 .sf-extension-part {
   margin: var(--space-1) 0 0 var(--space-4);
 }
@@ -919,6 +834,10 @@ body {
   margin: 0;
   font-weight: var(--weight-semibold);
   color: var(--primary);
+}
+
+.sf-extension-role .mac-caption {
+  font-weight: var(--weight-regular);
 }
 
 .sf-extension-part ul {
@@ -936,8 +855,10 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  /* On the page's own ground, as the cards under it: what is in progress is
-     said by the spinner and its phrase, not by a ground of its own. */
+  /*
+   * No ground of its own: what is in progress is said by the spinner and its
+   * phrase.
+   */
   padding: var(--space-3) 0;
 }
 

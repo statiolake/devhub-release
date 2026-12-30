@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 
-/** The window's own focus, as one attribute of the page's root. */
-
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { installWindowKey } from "./windowKey";

@@ -1,47 +1,24 @@
 /**
- * The microphone half of dictation (see `dictation.ts` for the whole of it).
+ * The microphone half of dictation (`docs/agent-gui.md`, "Voice input").
  *
- * A recording is streamed: the microphone's samples are brought down to
- * 16 kHz as they come (`StreamingDownsampler`) and sent to main as 16-bit PCM
- * about four times a second, and main answers with what it has heard so far
- * (`VoiceUpdate`). Each update's committed words are handed to the composer
- * as they arrive — only what is new — and its tentative words are kept here
- * for the composer to show. When the recording ends, main transcribes what is
- * left and answers the whole; what of it the composer has not had yet is
- * handed over then. The microphone is released the moment the recording ends
- * — the menu bar's orange dot goes out then, not when the last words come
- * back.
+ * The microphone is released the moment the recording ends — the menu bar's
+ * orange dot goes out then, not when the last words come back.
  *
- * A press shows at once and captures at once. The button turns to the
- * recording colour in the frame after the press ("starting"); the
- * recognition session (`begin`), the microphone permission and the device
- * are asked for together, and what the microphone hears is kept from the
- * moment it opens — before main has answered `begin` — and sent once it has.
- * The first press in a page also pays for Chromium's audio service and its
- * device list (a few hundred milliseconds, measured under Electron), so the
- * moment the microphone is likely to be used — the pointer on it, the
- * composer focused by someone who dictates — warms those, and main's
- * recogniser, ahead of the press (`warm`). A microphone that does not open
- * within `MICROPHONE_OPEN_MS` is given up on and said so, and a second press
- * while it opens gives up too. Until both the microphone and main's
- * recogniser are live (`warm` answers when the recogniser can take audio),
- * the press says which it waits on (`waitingFor`), and the button spins.
+ * The recognition session (`begin`), the microphone permission and the device
+ * are asked for together, and what the microphone hears before main has
+ * answered `begin` is kept, and sent once it has.
  *
- * The level drawn under the words (`DictationWaveform`) is read from an
- * `AnalyserNode` on the same source, by that component's own animation
- * frames: nothing here re-renders the composer per chunk of audio.
- *
- * The samples are read with a `ScriptProcessorNode`. It is deprecated in
- * favour of the `AudioWorklet`, which needs a module loaded by URL into the
- * audio thread; for a callback that only copies and forwards, the main-thread
+ * The samples are read with a `ScriptProcessorNode`. It is deprecated in favour
+ * of the `AudioWorklet`, which needs a module loaded by URL into the audio
+ * thread; for a callback that only copies and forwards, the main-thread
  * callback is the same result with nothing to load, and Chromium still ships
  * it. Its buffer is 2048 frames (~43 ms at 48 kHz), so what is sent lags the
  * voice by a few tens of milliseconds at most.
  *
  * Echo cancellation and noise suppression are asked for: the composer is used
  * with the speakers on and a fan running, and Whisper is better on what the
- * browser's own processing leaves than on the raw signal. Auto gain is not:
- * it pumps the level in pauses, which Whisper hears as words.
+ * browser's own processing leaves than on the raw signal. Auto gain is not: it
+ * pumps the level in pauses, which Whisper hears as words.
  */
 
 import { afterPaint } from "./nextTask";
@@ -70,15 +47,12 @@ import {
 import { failureWords } from "../failure";
 import { whenIdle } from "../whenIdle";
 
-const NO_VOICE_HERE = "ここでは音声入力は使えません。";
-
 export type DictationPhase =
   /** No recogniser in this build, or no bridge: a press says why. */
   | "unavailable"
   /**
-   * Voice input is off, or its model is not here yet: a press turns it on
-   * (main asks first, where that downloads the model), retries a failed
-   * download, or shows how the download is going. See `Dictation.step`.
+   * Voice input is off, or its model is not here yet: a press takes the next
+   * step (`Dictation.step`).
    */
   | "setup"
   | "idle"
@@ -88,7 +62,6 @@ export type DictationPhase =
   /** Recording ended; main is transcribing the last words. */
   | "transcribing";
 
-/** How much audio is collected before it is sent to main, in seconds. */
 const SEND_EVERY_SECONDS = 0.25;
 
 /** One press: the session main opens for it, once main has answered. */
@@ -116,22 +89,22 @@ export type DictationWait = "microphone" | "recogniser";
 
 export interface Dictation {
   readonly phase: DictationPhase;
-  /** What the press still waits on, while it waits; `undefined` once all is live. */
+  /** `undefined` once all is live. */
   readonly waitingFor: DictationWait | undefined;
   /** Why dictation is unavailable, when it is. */
   readonly reason: string | undefined;
-  /** While `setup`: what a press does about it. */
+  /** While `setup`: what a press does about it (`VoiceStatus.step`). */
   readonly step: VoiceSetupStep | undefined;
   /**
    * Whether this composer's press set voice input up (or asked how it is
    * going), so it shows the download's progress and, if it fails, a retry.
    */
   readonly settingUp: boolean;
-  /** Retry a download that failed. */
+  /** Of a download that failed. */
   readonly retry: () => void;
   /** The microphone's level, to draw, while recording. */
   readonly analyser: AnalyserNode | undefined;
-  /** The words since the last pause, which may still change. */
+  /** The words that may still change (`VoiceUpdate`). */
   readonly tentative: string;
   /** Start a recording, end the one running, or give up on one opening. */
   readonly toggle: () => void;
@@ -141,7 +114,7 @@ export interface Dictation {
   readonly warm: () => void;
 }
 
-/** `localStorage`, where the page has one it may use. */
+/** Undefined where the page may not use it. */
 export function storage(): Storage | undefined {
   try {
     return window.localStorage;
@@ -153,9 +126,11 @@ export function storage(): Storage | undefined {
 let audioPrimed = false;
 
 /**
- * Chromium's audio service and its list of devices, brought up once per page:
- * a first `AudioContext` blocks the page while the service starts, and a first
- * `getUserMedia` waits on the device list. Neither opens the microphone.
+ * Chromium's audio service and its list of devices, brought up once per page,
+ * ahead of the first press, which would else pay for them (a few hundred
+ * milliseconds, measured under Electron): a first `AudioContext` blocks the
+ * page while the service starts, and a first `getUserMedia` waits on the device
+ * list. Neither opens the microphone.
  */
 function primeAudio(): void {
   if (audioPrimed) return;
@@ -219,14 +194,13 @@ function openMicrophone(): Promise<MediaStream> {
  */
 const lastStatus = new WeakMap<VoiceApi, VoiceStatus>();
 
-/** Whether there is no recogniser to speak to: not set up, or not to be had. */
 export const isWithoutVoice = (
   phase: DictationPhase,
 ): phase is "setup" | "unavailable" =>
   phase === "setup" || phase === "unavailable";
 
 const restingPhase = (status: VoiceStatus): DictationPhase =>
-  status.available
+  status.kind === "ready"
     ? "idle"
     : status.step === undefined
       ? "unavailable"
@@ -244,20 +218,20 @@ export function useDictation(options: {
   const { voice, language } = options;
   const [known] = useState<VoiceStatus>(() =>
     voice === undefined
-      ? { available: false, reason: NO_VOICE_HERE }
-      : (lastStatus.get(voice) ?? { available: true }),
+      ? // With no recogniser to say why, the notice's title says it all.
+        { kind: "unavailable", reason: "" }
+      : (lastStatus.get(voice) ?? { kind: "ready" }),
   );
   const [phase, setPhase] = useState<DictationPhase>(restingPhase(known));
   const [reason, setReason] = useState<string | undefined>(
-    known.available ? undefined : known.reason,
+    known.kind === "ready" ? undefined : known.reason,
   );
   const [step, setStep] = useState<VoiceSetupStep | undefined>(
-    known.available ? undefined : known.step,
+    known.kind === "ready" ? undefined : known.step,
   );
   const [settingUp, setSettingUp] = useState(false);
   const [analyser, setAnalyser] = useState<AnalyserNode | undefined>(undefined);
   const [tentative, setTentative] = useState("");
-  /** Whether main's recogniser has said it can take this press's audio. */
   const [recogniserLive, setRecogniserLive] = useState(false);
   /** The press being answered: opening, recording or transcribing. */
   const attempt = useRef<Attempt | undefined>(undefined);
@@ -283,7 +257,7 @@ export function useDictation(options: {
       setPhase((current) =>
         settled(current) ? restingPhase(status) : current,
       );
-      if (status.available) {
+      if (status.kind === "ready") {
         setReason(undefined);
         setStep(undefined);
         setSettingUp(false);
@@ -294,7 +268,6 @@ export function useDictation(options: {
     });
   }, [voice]);
 
-  /** A press while voice input is not ready: main asks, enables, downloads. */
   const setUp = useCallback(() => {
     if (voice === undefined) return;
     if (isComing(step)) {
@@ -311,7 +284,6 @@ export function useDictation(options: {
     );
   }, [step, voice]);
 
-  /** Hand over what of `committed` the composer has not had yet. */
   const deliver = useCallback((session: number, committed: string) => {
     const current = delivery.current;
     if (current?.session !== session) return;
@@ -330,7 +302,6 @@ export function useDictation(options: {
     });
   }, [deliver, voice]);
 
-  /** The microphone closed: what was collected is sent if it can be. */
   const release = useCallback((): Recording | undefined => {
     const current = recording.current;
     recording.current = undefined;
@@ -343,7 +314,6 @@ export function useDictation(options: {
     return current;
   }, []);
 
-  /** The press given up on: the microphone closed, main's session dropped. */
   const abandon = useCallback(
     (given: Attempt) => {
       given.cancelled = true;
@@ -416,7 +386,6 @@ export function useDictation(options: {
 
   const start = useCallback(async () => {
     if (voice === undefined) return;
-    // Everything the press waits on is asked for now, together.
     const given: Attempt = {
       cancelled: false,
       session: voice.begin(language),
@@ -437,8 +406,6 @@ export function useDictation(options: {
       fail("transcribe", error);
     };
 
-    // Live once main has the session and the recogniser can take audio;
-    // until then what the microphone hears is kept.
     void Promise.all([given.session, recogniser]).then(() => {
       if (!given.cancelled) setRecogniserLive(true);
     }, unable);
@@ -468,8 +435,8 @@ export function useDictation(options: {
       return;
     }
     const opening = openMicrophone();
-    // The press is drawn before the audio service is asked for a context: a
-    // first one blocks the page while the service starts.
+    // The press is drawn first: a page's first context blocks it
+    // (`primeAudio`).
     await new Promise<void>(afterPaint);
     if (given.cancelled) {
       void opening.then(closeMicrophone, () => undefined);
@@ -551,9 +518,7 @@ export function useDictation(options: {
   const toggle = useCallback(() => {
     if (phase === "setup") setUp();
     else if (phase === "unavailable") {
-      latest.current.reportFailure(
-        dictationUnavailable(reason ?? NO_VOICE_HERE),
-      );
+      latest.current.reportFailure(dictationUnavailable(reason ?? ""));
     } else if (phase === "idle") {
       void start().catch((error: unknown) => {
         const given = attempt.current;

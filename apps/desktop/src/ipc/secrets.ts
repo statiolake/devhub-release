@@ -14,7 +14,7 @@ import type { Readout } from "../model/appError.js";
 import { type Bridge, call, family, nothing, state } from "./calls.js";
 import { kinds, listOf, type Taken, takes, text } from "./takes.js";
 
-/** What a row is, which is also the group it is listed in. */
+/** Also the group it is listed in. */
 export type SecretRowKindWire =
 	/** An API key, or any other value the settings name. */
 	| "key"
@@ -39,25 +39,20 @@ export interface SecretRowWire {
 	readonly unused?: string;
 	/** What does not work without it, each a clause (`withoutWords`). */
 	readonly without: readonly string[];
-	/** Whether a value is registered. For 1Password, DevHub does not ask. */
+	/** For 1Password, DevHub does not ask. */
 	readonly stored: boolean;
-	/** When it was last used, in epoch ms; absent: not known. */
+	/** Epoch ms; absent: not known. */
 	readonly lastUsed?: number;
 	readonly login?: Login;
-	/** The key files a passphrase opens. */
 	readonly keyFiles?: readonly KeyFile[];
 	/** Where the person makes one of these: the Console, for a Claude API key. */
 	readonly makeAt?: { readonly label: string; readonly url: string };
-	/**
-	 * Why its value cannot be typed here, when it cannot; `removable` says
-	 * whether it can still be removed.
-	 */
+	/** Why its value cannot be typed here, when it cannot. */
 	readonly fixed?: string;
 	readonly removable: boolean;
 }
 
 export interface SecretsWire {
-	/** Where DevHub keeps the values, in words. */
 	readonly store: string;
 	readonly rows: readonly SecretRowWire[];
 	/**
@@ -72,9 +67,9 @@ export interface SecretsWire {
 
 /** What the person typed, once: the one message that carries a value. */
 const secretSave = kinds("kind", {
-	/** A listed row's value: registered, or typed again. */
+	/** Registered, or typed again. */
 	row: { ref: text, value: text },
-	/** A new one, at a reference nothing is at. */
+	/** At a reference nothing is at. */
 	key: { ref: text, value: text },
 	/** A new login. `site`: an origin, or an ssh host as `ssh://<host>`. */
 	login: { site: text, user: text, hints: listOf(text), value: text },
@@ -87,27 +82,25 @@ export const SECRET_CALLS = family(
 	"secrets",
 	{
 		onSecrets: state<Readout<SecretsWire>>(),
-		/** Read them again: 「再試行」, where they could not be. */
 		readAgain: call<() => void>({ heard: nothing }),
 		/**
-		 * Keep a value; the reference it is at. Refused in words when it cannot
-		 * be kept; nothing of the value is in them.
+		 * The reference it is at. Refused in words when it cannot be kept; nothing of
+		 * the value is in them.
 		 */
 		save: call<(request: SecretSaveWire) => string>({
 			heard: takes(["request", secretSave]),
 		}),
 		remove: call<(ref: string) => void>({ heard: takes(["ref", text]) }),
-		/** Go to the row for `ref`, from another section: what a button elsewhere does. */
+		/** Go to the row for `ref`, from another section. */
 		register: call<(ref: string) => void>({ heard: takes(["ref", text]) }),
-		/** What main asked for (`asked`) is put away, unregistered. */
+		/** `asked` is put away, unregistered. */
 		dismiss: call<() => void>({ heard: nothing }),
-		/** 「再試行」 on Claude's API key: `SECRET_QUESTION_CALLS.readApiKeyAgain`, from Settings. */
+		/** `SECRET_QUESTION_CALLS.readApiKeyAgain`, from Settings. */
 		readApiKeyAgain: call<() => void>({ heard: nothing }),
-		/** Open where a value is made (`makeAt`), in the browser. */
+		/** `makeAt`, in the browser. */
 		openMakeAt: call<(ref: string) => void>({ heard: takes(["ref", text]) }),
 	},
 	"settings",
 );
 
-/** シークレット as the Settings page reaches it: `window.devhubSettings.secrets`. */
 export type SecretsSettingsApi = Bridge<typeof SECRET_CALLS>;

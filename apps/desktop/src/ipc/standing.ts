@@ -1,17 +1,10 @@
-/**
- * A state (`calls.ts`, `state`) that stays `value`: who listens is told it
- * once it has begun, as a preload tells it, unless it has stopped by then.
- */
+import { HeardState } from "./heardState.js";
+
+/** A state (`calls.ts`, `state`) that stays `value`, heard as a page hears one. */
 export function standing<T>(
 	value: T,
 ): (listener: (value: T) => void) => () => void {
-	return (listener) => {
-		let listening = true;
-		queueMicrotask(() => {
-			if (listening) listener(value);
-		});
-		return () => {
-			listening = false;
-		};
-	};
+	const state = new HeardState<T>();
+	state.told(value);
+	return (listener) => state.listen(listener);
 }

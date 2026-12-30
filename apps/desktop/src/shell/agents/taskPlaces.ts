@@ -1,8 +1,3 @@
-/**
- * A task's places as its page and its popover draw them: the rules are
- * `ipc/taskPlaces.ts`.
- */
-
 import type { AgentId } from "../../model/ids";
 import { createContext, useContext } from "react";
 import type { AppSnapshotWire, WorkspaceWire } from "../../ipc/appShell";
@@ -19,7 +14,10 @@ import {
 import { useAgentsPart } from "./AgentsContext";
 import type { ThreadPlaces } from "./orchestratorRichText";
 
-/** What a task's texts are read against, `orchestratorFolder` being the Orchestrator's own. */
+/**
+ * What a task's texts are read against, `orchestratorFolder` being the
+ * Orchestrator's own.
+ */
 export function taskPlaces(
   task: TaskWire,
   workspaces: AppSnapshotWire["workspaces"],
@@ -36,8 +34,8 @@ export function taskPlaces(
 }
 
 /**
- * One object per target, so a `memo`ed thread (`RichText`) given the same
- * target from a new board is not drawn again for it.
+ * One object per target, so a `memo`ed thread (`RichText`) is not drawn again
+ * for the same target from a new board.
  */
 const linkTargets = new Map<string, LinkTarget>();
 
@@ -50,7 +48,7 @@ function sameTarget(target: LinkTarget | undefined): LinkTarget | undefined {
   return target;
 }
 
-/** The open Workspaces a task's links are routed by (`taskLinkTarget`). */
+/** The open ones, which a task's links are routed by (`taskLinkTarget`). */
 export const LinkWorkspaces = createContext<
   AppSnapshotWire["workspaces"] | undefined
 >(undefined);
@@ -67,17 +65,15 @@ export function useTaskLinks(
     sameTarget(taskLinkTarget(task, workspaces, repositories, prefer));
 }
 
-/** A Workspace a task is worked in, as its chip names and selects it. */
 export interface TaskWorkspace extends Pick<WorkspaceWire, "id" | "label"> {
   /** The agent it is drawn beside: the first shown that is in it. */
   readonly beside?: AgentId;
 }
 
 /**
- * The open Workspaces a task is worked in, to select as the sidebar does, on
- * its page and in its popover alike: the one its links open in
- * (`taskLinkTarget`) first, then every other bound agent's, as they are
- * shown — for a stopped one, the Workspace open at its folder.
+ * The open Workspaces a task is worked in: the one its links open in first,
+ * then every other bound agent's, as they are shown (for a stopped one, the
+ * Workspace open at its folder).
  */
 export function useTaskWorkspaces(
   task: TaskWire,

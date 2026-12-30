@@ -1,6 +1,6 @@
+import { anAgentId, aWorkspaceId, aPtyId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { AppModel } from "../../model/appModel.js";
-import { agentId, workspaceId } from "../../model/ids.js";
 import { codex, addRunningAgent } from "../../model/agents.testKit.js";
 import { TerminalMoves } from "./terminalMoves.js";
 import { bothRead, Refusal } from "../../model/refusal.js";
@@ -8,19 +8,27 @@ import { fakeOf } from "../../model/fake.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import { localWorkspace } from "../../model/workspaces.testKit.js";
 
-const WORKSPACE = workspaceId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
-const AGENT = agentId("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+const WORKSPACE = aWorkspaceId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+const AGENT = anAgentId("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
 
-/** A Codex Agent an earlier DevHub ran in a terminal, whose move fails until `there`. */
+/**
+ * A Codex Agent an earlier DevHub ran in a terminal, whose move fails until its
+ * host's files are there (`answer`).
+ */
 function terminalAgent() {
 	const model = new AppModel(localWorkspace("/srv/api", WORKSPACE));
 	addRunningAgent(model, WORKSPACE, AGENT, codex);
 	const live = [
-		{ agentId: AGENT, workspaceId: WORKSPACE, runs: "cli" as const, title: "" },
+		{
+			ptyId: aPtyId("pty-agent"),
+			agentId: AGENT,
+			workspaceId: WORKSPACE,
+			runs: "cli" as const,
+			title: "",
+		},
 	];
 	const changed = vi.fn();
 	const startAgain = vi.fn(() => Promise.resolve());
-	/** Its host's files are there: nothing to move. */
 	let there = false;
 	const moves = new TerminalMoves(
 		{

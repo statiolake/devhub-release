@@ -30,7 +30,8 @@
  *   immediately above it. The document is what `desired` says and nothing
  *   else — a heading nobody claims is an entry that comes back on the next
  *   read. A `[heading]` stays when its last key goes; a table that is only
- *   the dots of its keys goes with the last of them.
+ *   the dots of its keys, or its sub-tables' headings, goes with the last of
+ *   them.
  * - A list changes entry by entry (`align`), whether its entries are
  *   `[[blocks]]` or elements of an array, and whether they have an `id` or
  *   not. An entry that did not change is not touched, one that changed
@@ -58,7 +59,7 @@
  * made sure of here: it is read back before anyone has it (`readBack`).
  */
 
-import type { TextSpan } from "./textParts.js";
+import { type TextSpan, isSpanIn } from "./textParts.js";
 import type { AST } from "toml-eslint-parser";
 import { type PlacedEntry, align } from "./listAlignment.js";
 import { readBack } from "./tomlReadBack.js";
@@ -96,7 +97,7 @@ import {
  *
  * A table in it is a block too, an empty one as well: a heading with nothing
  * under it says where the lines go, and `key = {}` would make the
- * `[path.key.more]` somebody adds define the key twice. An array is a value.
+ * `[path.key.more]` somebody adds define the key twice.
  */
 function renderBlock(
   path: readonly string[],
@@ -126,12 +127,11 @@ interface Edit extends TextSpan {
 /**
  * How a table path is written in a heading.
  *
- * A numeric segment is an element of an array of tables, and TOML has no way
- * to name one by position: `[agent_profiles.env]` means "the `env` of the
- * `[[agent_profiles]]` block most recently opened". So the element's index is
- * dropped from the spelling — and that spelling only says the right thing when
- * the heading is written inside that element's block, which is what
- * `Changes.blocks` is for.
+ * A numeric segment is an element of an array of tables, which TOML cannot name
+ * by position: `[agent_profiles.env]` means "the `env` of the
+ * `[[agent_profiles]]` block most recently opened". So the index is dropped,
+ * and the heading only says the right thing inside that element's block
+ * (`Changes.blocks`).
  */
 function headingPath(path: TomlPath): string[] {
   return path.filter((part): part is string => typeof part === "string");
@@ -189,17 +189,12 @@ function bodiesOf(ast: AST.TOMLProgram): readonly Body[] {
   return bodies;
 }
 
-/** What is to be between two brackets: an entry that is there, or a new one. */
 interface Item extends PlacedEntry {
   /** Undefined: as it is written. */
   readonly text: string | undefined;
 }
 
-/**
- * An array or an inline table with `items` for entries. One that is gone takes
- * the text that is its own with it, one that moved has it with it, and every
- * other comment stays.
- */
+/** `node` with `items` for entries. */
 function listed(
   source: string,
   node: AST.TOMLArray | AST.TOMLInlineTable,
@@ -210,7 +205,6 @@ function listed(
 
   /** What a new entry on a line of its own is indented by. */
   const indent = /[ \t]*$/u.exec(entries[0]?.own ?? "  ")?.[0] ?? "";
-  /** The text so far, apart where a comma goes when another entry follows. */
   const parts = [head];
   const say = (text: string): void => {
     parts[parts.length - 1] += text;
@@ -262,7 +256,6 @@ function listed(
   return `${parts.join(",")}${trails ? "," : ""}${end}${source[closing]}`;
 }
 
-/** `source` from `start` to `end`, with `edits` made to it. */
 function edited(
   source: string,
   { start, end }: TextSpan,
@@ -314,14 +307,7 @@ function dotted(name: string, value: TomlValue): string[] {
 
 /**
  * Rewrite `source`, the text of `file`, so it expresses `desired`, changing as
- * little as possible.
- *
- * Anything the two agree about is not touched at all — not re-rendered, not
- * reordered, not reindented — which is what keeps a hand-written config
- * recognisable after a save.
- *
- * What it answers was read back (`readBack`): it says what is `desired`, or
- * this refuses and there is nothing to write.
+ * little as possible (the rules above).
  */
 export function updateTomlDocument(
   source: string,
@@ -336,12 +322,9 @@ export function updateTomlDocument(
 }
 
 /**
- * The text of a document changed to say `desired`.
- *
- * What changes is found by the path of each key, and what becomes of each
- * `key = value` is said once, whatever spells its path: a heading, dots, the
- * braces of an inline table. Only the last step asks where it is written: on
- * a line, or between brackets.
+ * What becomes of each `key = value` is said once, by its path, whatever spells
+ * it. Only the last step asks where it is written: on a line, or between
+ * brackets.
  */
 function changedText(
   { source, ast, value: current }: TomlDocument,
@@ -398,9 +381,8 @@ function changedText(
   };
 
   /**
-   * Take out everything at or under `path`, however it is written. A heading
-   * left behind is an entry that comes back on the next read, and one whose
-   * key is a value now defines it twice, which does not parse.
+   * Take out everything at or under `path`, however it is written: a heading
+   * left behind whose key is a value now would define it twice.
    */
   const remove = (path: TomlPath, { edits }: Changes): void => {
     // One at or under it goes with its heading, or with the value it is in.
@@ -413,10 +395,8 @@ function changedText(
   };
 
   /**
-   * Where a new key of the table at `path` goes: under its heading or between
-   * its braces, after the last one there; for a table written with dots,
-   * after the last of its keys, with dots as well. Undefined for one that
-   * only the headings of its sub-tables imply.
+   * Where a new key of the table at `path` goes. Undefined for one that only
+   * the headings of its sub-tables imply.
    */
   const homeOf = (path: TomlPath): Home | undefined => {
     const body = bodyAt(path);
@@ -555,11 +535,7 @@ function changedText(
     );
   };
 
-  /**
-   * Change the table at `path` from what it says, `was`, to `want`. A table
-   * that is written only as the dots of its keys, or as the headings of its
-   * sub-tables, is gone with the last of them.
-   */
+  /** Change the table at `path` from what it says, `was`, to `want`. */
   const change = (
     path: TomlPath,
     was: Readonly<Record<string, unknown>>,
@@ -583,9 +559,7 @@ function changedText(
       const pair = pairAt(at);
       const elements = elementsAt(at);
       const home = homeOf(path);
-      // An empty list has no block spelling: `key = []` is how DevHub writes
-      // that there is none, not a choice of spelling, so one that gets
-      // entries has blocks, where a block can stand.
+      // An empty list that gets entries has blocks, where a block can stand.
       const becomesBlocks =
         pair !== undefined &&
         isTableList(value) &&
@@ -610,8 +584,7 @@ function changedText(
           value as readonly Record<string, TomlValue>[],
           changes,
         );
-        // Exactly one of the two spellings: blocks when there is anything to
-        // put in them, `key = []` when there is not.
+        // Exactly one of the two spellings.
         if (value.length === 0) entries.push([key, value]);
       } else if (
         pair === undefined &&
@@ -629,7 +602,6 @@ function changedText(
     if (entries.length > 0) add(path, entries, changes);
   };
 
-  /** Text put at `at`, with a blank line between it and what is around it. */
   const between = (at: number, text: string): Edit => ({
     start: at,
     end: at,
@@ -648,7 +620,6 @@ function changedText(
     };
   };
 
-  /** What is done to the pairs of a body that is lines. */
   const linesOf = (body: Body): Edit[] => {
     const put = (
       at: number,
@@ -748,17 +719,14 @@ function changedText(
         for (const body of inside) moved.add(body);
         const block = edited(source, span, [
           ...inside.flatMap(linesOf),
-          ...own.edits.filter(
-            ({ start, end }) => start >= span.start && end <= span.end,
-          ),
+          ...own.edits.filter((edit) => isSpanIn(edit, span)),
         ]).trimEnd();
         return block === "" ? [] : [block];
       });
       put.set(after, [...(put.get(after) ?? []), ...text]);
     });
 
-    // Every element the list is not to have goes: a block left behind is an
-    // entry that comes back on the next read. So does one that moved, from
+    // Every element the list is not to have goes. So does one that moved, from
     // where it was.
     blocks.forEach((spans, index) => {
       if (!staying.includes(index))

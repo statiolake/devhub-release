@@ -1,3 +1,4 @@
+import { reread } from "../../model/tasksStorage/stored.testKit.js";
 import { agentMarked } from "../../model/condition.js";
 import { itemAt } from "../../model/github.testKit.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
@@ -12,10 +13,6 @@ import { describe, expect, it } from "vitest";
 import type { QuestionAsk } from "../../model/conversationReadings.js";
 import { HANDOVER_MS } from "./handover.js";
 import { TaskStore } from "./taskStore.js";
-import {
-	tasksFromJson,
-	tasksJson,
-} from "../../model/tasksStorage/current/file.js";
 import { YES_REPLY } from "../../model/escalationKinds.js";
 import { RECHECK_NOTE } from "./escalations.js";
 import { troubleOpen } from "../../model/troubles.js";
@@ -45,7 +42,7 @@ import {
 	stateOf,
 } from "./orchestratorWorld.testKit.js";
 
-/** A managed task whose member is a terminal Agent, idle. */
+/** Idle. */
 const withTerminalMember = () =>
 	world({ managed: true, worker: { status: "idle", presentation: "tui" } });
 
@@ -61,7 +58,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			run.service.tasks.bindTask(task.id, OTHER);
 			closeIn(run, OTHER);
 			run.service.tasks.bindTask(task.id, WORKER);
-			expect(run.store.task(task.id)!.member).toBe(WORKER);
+			expect(run.store.task(task.id)!.memberId).toBe(WORKER);
 			expect(run.store.task(task.id)!.agents.map((one) => one.agentId)).toEqual(
 				[OTHER, WORKER],
 			);
@@ -79,14 +76,14 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			run.store.bind(task.id, { agentId: OTHER, name: "b" }, run.clock.now());
 			run.store.bind(task.id, { agentId: WORKER, name: "a" }, run.clock.now());
 			run.store.unbind(task.id, WORKER, run.clock.now());
-			expect(run.store.task(task.id)!.member).toBeUndefined();
+			expect(run.store.task(task.id)!.memberId).toBeUndefined();
 			expect(run.service.tasks.pickAgent(task.id)).toBeUndefined();
 			run.service.observe();
 			await nextMoment();
 			const told = run.sent.join("\n");
 			expect(told).toContain("start_member");
-			expect(told).toContain(`%${String(task.id)} に動ける担当がいません`);
-			expect(told).toContain(`task bind ${String(task.id)} <agent>`);
+			expect(told).toContain(`%${String(task.number)} に動ける担当がいません`);
+			expect(told).toContain(`task bind ${String(task.number)} <agent>`);
 			expect(told).toContain(`(${OTHER.slice(0, 8)})`);
 		});
 
@@ -118,14 +115,14 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			const run = world();
 			const task = taskWithMember(run, { title: "移行" });
 			const next = run.service.tasks.succeedTaskAgent(task.id, WORKER, OTHER);
-			expect(next.member).toBe(OTHER);
+			expect(next.memberId).toBe(OTHER);
 			expect(next.agents.map((one) => one.agentId)).toEqual([OTHER]);
 		});
 
 		it("puts no agent in a stopped one's place while the task has another open member", () => {
 			const run = world();
 			const task = run.service.tasks.newTask({ title: "移行" });
-			const gone = anAgentId("dddd4444-0000");
+			const gone = anAgentId("dddd4444-0000-4000-8000-000000000000");
 			run.store.bind(task.id, { agentId: gone, name: "前" }, 1);
 			run.service.tasks.bindTask(task.id, WORKER);
 			const kept = run.store.task(task.id)?.agents;
@@ -154,7 +151,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			await nextMoment();
 			expect(toMember(run, "続けて")).toEqual([]);
 			expect(run.store.task(task.id)?.instruction).toHaveLength(1);
-			expect(asks(run, task.id).join("\n")).not.toContain("start_member");
+			expect(asks(run, task.number).join("\n")).not.toContain("start_member");
 			// It stands still and says so: the board row and task show.
 			expect(run.service.states.all().get(task.id)).toEqual({
 				kind: "waiting",
@@ -214,7 +211,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			).toMatchObject({
 				state: { kind: "waiting", on: { kind: "off" } },
 			});
-			expect(asks(run, task.id)).toEqual([]);
+			expect(asks(run, task.number)).toEqual([]);
 		});
 
 		it("is given its task's events once followed again: once, not on later passes", async () => {
@@ -262,7 +259,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			closeIn(run, WORKER);
 			run.service.observe();
 			await nextMoment();
-			expect(asks(run, task.id).join("\n")).toContain("start_member");
+			expect(asks(run, task.number).join("\n")).toContain("start_member");
 		});
 
 		it("its member closed mid-turn (the agent leaves the roster), the task is never left: resumed on its session, and what cannot be resumed reaches the master as a trouble within one leader turn", async () => {
@@ -392,11 +389,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			expect(holder()).toEqual(before);
 			// DevHub again, on the store read back: no observe yet.
 			const run = world({
-				store: TaskStore.inMemory(
-					tasksFromJson(
-						JSON.parse(JSON.stringify(tasksJson(first.store.file))),
-					),
-				),
+				store: TaskStore.inMemory(reread(first.store.file)),
 			});
 			expect(run.service.members.taskHeldBy(WORKER)).toEqual(before);
 			expect(run.service.memberWords.instructMember(task.id, "続けて")).toBe(
@@ -407,7 +400,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			run.service.observe();
 			await nextMoment();
 			expect(toMember(run, "続けて")).toHaveLength(1);
-			expect(asks(run, task.id).join("\n")).not.toContain("start_member");
+			expect(asks(run, task.number).join("\n")).not.toContain("start_member");
 		});
 
 		it("closed before the open agents' sessions are read (a launch): nothing resumed, no member asked for, until they are", async () => {
@@ -425,7 +418,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				"sessionsNotRead",
 			);
 			run.service.observe();
-			expect(asks(run, task.id).join("\n")).not.toContain("start_member");
+			expect(asks(run, task.number).join("\n")).not.toContain("start_member");
 			// What the pass before it was gone sent it is over.
 			await nextMoment();
 			run.later(HANDOVER_MS);
@@ -470,7 +463,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			);
 			run.service.observe();
 			await nextMoment();
-			const told = asks(run, task.id).join("\n");
+			const told = asks(run, task.number).join("\n");
 			expect(told).toContain("start_member");
 			expect(told).toContain(
 				"- 担当 fix は再開できません: ワークツリー app_128 は削除済みで、作り直す元のリポジトリが見つかりません。元のリポジトリをワークスペースとして開くと再開できます。",
@@ -525,7 +518,7 @@ describe("a terminal agent", () => {
 		expect(
 			run.to.filter(
 				(one) =>
-					one.agent !== WORKER && one.text.includes(`%${String(task.id)}`),
+					one.agent !== WORKER && one.text.includes(`%${String(task.number)}`),
 			),
 		).toEqual([]);
 		expect(run.service.escalations.byId(asked.id)?.withdrawn).toBeUndefined();
@@ -549,7 +542,7 @@ describe("a terminal agent", () => {
 		await run.service.answers.give(asked.id, "済ませた", "済ませた");
 		await nextMoment();
 		expect(run.store.task(task.id)?.escalationAnswers).toMatchObject([
-			{ escalation: asked.id },
+			{ escalationId: asked.id },
 		]);
 		expect(toldTo(run, WORKER)).toEqual([]);
 	});
@@ -629,7 +622,7 @@ describe("a terminal agent", () => {
 		await run.service.answers.give(asked.id, YES_REPLY, YES_REPLY);
 		await nextMoment();
 		expect(run.store.task(task.id)?.escalationAnswers).toMatchObject([
-			{ escalation: asked.id },
+			{ escalationId: asked.id },
 		]);
 	});
 
@@ -680,7 +673,7 @@ describe("a terminal agent", () => {
 		// The leader's turn on the untasked agent over: the answer goes.
 		run.routerDone();
 		await nextMoment();
-		expect(answerDeliveries(run, report.id)).toHaveLength(1);
+		expect(answerDeliveries(run, report.number)).toHaveLength(1);
 		expect(toldTo(run, WORKER)).toEqual([]);
 		expect(run.store.task(task.id)).toBeDefined();
 	});
@@ -780,7 +773,7 @@ describe("an agent going on with a member's session from the window, before obse
 		await loopTurn();
 		const lines = questionLines(run);
 		expect(lines).toHaveLength(1);
-		expect(lines[0]).toContain(`%${String(task.id)}`);
+		expect(lines[0]).toContain(`%${String(task.number)}`);
 		expect(
 			run.to.filter((one) => one.text.includes("が止まっています")),
 		).toEqual([]);
@@ -881,7 +874,7 @@ describe("a member that takes nothing written to it and says nothing", () => {
 		run.service.troubles.handleTrouble(row!.id, "close");
 		run.later(61_000);
 		const [fresh] = untaken(run);
-		expect(fresh?.id).toBeGreaterThan(row!.id);
+		expect(fresh?.number).toBeGreaterThan(row!.number);
 		expect(fresh?.taskId).toBe(task.id);
 	});
 

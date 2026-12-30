@@ -1,19 +1,8 @@
 // @vitest-environment jsdom
 
-/**
- * The status bar on the phone (`StatusSheet.tsx`, `docs/web-ui.md`, "The
- * status sheet"): the items the pane registered, stacked in a sheet a
- * swipe up from the foot or the handle opens, each usable there.
- */
-
 import "@testing-library/jest-dom/vitest";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { dragOver, pressAt } from "../shell/pointer.testKit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   registerStatus,
@@ -27,20 +16,6 @@ afterEach(() => {
   cleanup();
   resetStatus();
 });
-
-/** A pointer event as a finger raises it, at `y`, on `at`. */
-function finger(type: string, y: number, at: EventTarget = window): void {
-  const event = new MouseEvent(type, {
-    bubbles: true,
-    cancelable: true,
-    clientX: 100,
-    clientY: y,
-  });
-  Object.defineProperty(event, "pointerId", { value: 1 });
-  act(() => {
-    at.dispatchEvent(event);
-  });
-}
 
 describe("the phone's status sheet", () => {
   it("lists the pane's items, the left side first, each with its tooltip said", () => {
@@ -97,7 +72,6 @@ describe("the phone's status sheet", () => {
     const item = document.querySelector('[data-item="agent-access.grants"]')!;
     fireEvent.click(item.querySelector("button[aria-expanded]")!);
     const rows = [...item.querySelectorAll('[role="menuitemcheckbox"]')];
-    // The phone sets the containers only, as before grants were per Agent.
     expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
       "Full Session",
       "プライベート",
@@ -112,23 +86,23 @@ describe("the phone's status sheet", () => {
     ]);
     render(<StatusSheet page="p" />);
     const foot = window.innerHeight - 4;
-    finger("pointerdown", foot);
-    finger("pointermove", foot - 8);
+    pressAt(window, 100, foot);
+    dragOver(window, 100, foot - 8);
     expect(screen.queryByRole("dialog")).toBeNull();
-    finger("pointermove", foot - 40);
+    dragOver(window, 100, foot - 40);
     expect(screen.getByRole("dialog", { name: "ステータス" })).toBeVisible();
     const around = document.querySelector(".web-sheet-backdrop")!;
     fireEvent.mouseDown(around);
     fireEvent.click(around);
     expect(screen.queryByRole("dialog")).toBeNull();
     // A swipe that starts above the edge is the page's own.
-    finger("pointerdown", foot - 200);
-    finger("pointermove", foot - 300);
+    pressAt(window, 100, foot - 200);
+    dragOver(window, 100, foot - 300);
     expect(screen.queryByRole("dialog")).toBeNull();
     // One on the handle opens it, wherever the handle is.
     const handle = screen.getByRole("button", { name: /ステータス/u });
-    finger("pointerdown", foot - 200, handle);
-    finger("pointermove", foot - 300, handle);
+    pressAt(handle, 100, foot - 200);
+    dragOver(handle, 100, foot - 300);
     expect(screen.getByRole("dialog", { name: "ステータス" })).toBeVisible();
   });
 

@@ -43,11 +43,7 @@ skipped.
 
 ## Setup
 
-Heavy parts first: an Electron on Xvfb, a build, several processes. Run one
-simulation at a time and put the heavy commands (install, build, launch)
-behind the machine's lock (`flock -o <lock> nice -n 10 …` where agents
-share a machine: `-o`, or Xvfb and the app inherit the lock's descriptor and
-an Xvfb left behind holds it for everyone). Build first (`pnpm run build`), since the harness runs
+Build first (`pnpm --filter @devhub/desktop build`), since the harness runs
 `apps/desktop/out`.
 
 ### Isolate DevHub
@@ -60,9 +56,9 @@ your own shell (exit 137). Start it only through the harness
 `CLAUDE*`, `NVIM*` and the rest never pass; `HOME`, `XDG_*_HOME` and
 `TMUX_TMPDIR` point into a scratch root; the app has its own
 `--user-data-dir` and tmux socket (`-L devhub-harness`).
-`test/sim/launch.mjs <root>` is that, plus a settings tail and extra
-variables; do not add variables to the allowlist in the harness to make a
-simulation work, pass them with `--env`.
+`test/sim/launch.mjs <root>` is that, and its head says what it takes; do not add
+variables to the allowlist in the harness to make a simulation work, pass them
+with `--env`.
 
 Run it under a virtual display big enough for the window at its scale
 (the helper's own screen is 1280x1024): `scripts/with-xvfb.sh --screen
@@ -76,8 +72,8 @@ a Unix socket path of more than 107 bytes stops the app at startup
 (`listen EINVAL`; `launch.mjs` says so). `launch.mjs` puts a `devhub`
 launcher (the built CLI on this app's socket) at `<root>/bin`, first on the
 app's PATH, so Agents and terminals can run `devhub --tell …` as they do
-after "Install 'devhub' command in PATH". Under root, remember the app starts with `--no-sandbox` and the test stages
-use the `devhub-test` user; a simulation does not need that user.
+after 「'devhub' コマンドを PATH にインストール」. Under root the app starts with
+`--no-sandbox`.
 
 ### Drive it like a person, read it like a developer
 
@@ -93,11 +89,12 @@ use the `devhub-test` user; a simulation does not need that user.
 - **The app's own face**: `devhub --tell …` (task, escalation, agent,
   status) as the person would type it; `tell()` in a step does that from the
   scratch HOME. The app log (`<root>/app-*.log`) is evidence too: read it
-  for WARN lines and for `[loop]`, `[rule]`, `[run.start]` lines after every
+  for WARN lines and for `[loop]`, `[trouble]`, `[run.start]` lines after every
   scenario.
 - **Screenshots**: 1440x900 at scale 2 for a UI pass, light and dark (the
   profile starts dark; `launch.mjs --mode light` starts it light, since
-  the settings tail cannot write the `[appearance]` table a second time). Name files by area and theme. Look at them, do not diff them.
+  the settings tail cannot write the `[appearance]` table a second time). Name
+  files by area and theme. Look at them, do not diff them.
 
 ### The phone
 
@@ -139,15 +136,16 @@ the Orchestrator's purposes (`[orchestrator.purposes]`, `quick_text`,
 for the members it starts. The Orchestrator itself (its main leader and every
 leader turn: forks, screening) runs the **first** Claude profile's command,
 which is the harness's own `fake`: `launch.mjs --puppet` points that profile
-at the puppet, so the leader is a puppet too. Screening is a leader turn
-(`esc=N` in its context), not a purpose of its own. Its turns come from `policy.mjs` and the
-`ctl/<agent>/script.json` hand-off, so the person simulating can hold a
-turn, release it, or write the next turn live. Everything it does is in
+at the puppet, so the leader is a puppet too and `fake` is the profile to
+name. Screening is a leader turn
+(`esc=N` in its context), not a purpose of its own. Its turns come from
+`policy.mjs` and the `ctl/<agent>/script.json` hand-off, so the person simulating
+can hold a turn, release it, or write the next turn live. Everything it does is in
 `puppet.log` and `agents/<id>/inbox.log` (every message DevHub delivered,
 verbatim): the inbox files are how you check what DevHub told an agent.
-`agents/<id>/io.log` has every stream-json line to and from DevHub, timed to
-the millisecond: what to read when DevHub closes or interrupts an agent and
-you need to know where in its turn it was.
+`agents/<id>/io.log` has every stream-json line to and from DevHub, timed to the
+millisecond: what to read when DevHub closes or interrupts an agent and you need
+to know where in its turn it was.
 
 A real `claude` can stand in where one is signed in. Never put a key in the
 scratch root. A real model is for the last pass of a wording change,
@@ -157,8 +155,8 @@ explicitly with `--env` and nothing more.
 
 ### Memory and time
 
-Electron, Xvfb, Chrome for the phone, tmux and a build are a lot at once.
-Serialize heavy runs: one simulation at a time, the phone browser closed
+Electron, Xvfb, Chrome for the phone, tmux and a build are a lot at once: one
+simulation at a time, the phone browser closed
 after its step, the scratch app stopped before a rebuild. The Orchestrator
 loop is time-driven (a 30 s poll, a nag delay, the hour); shorten intervals
 in the settings tail where the setting exists, and for the hour rule wait or
@@ -260,32 +258,29 @@ draft`), not on the board; a second raise is another draft (never
    the leader's screening, then the board). News reaches a member whose
    escalation is shown and it starts running: the escalation is withdrawn
    at once and the member told to `escalation reraise N` (as it was;
-   changed words are a new `escalation new`); the re-raise is a draft again, shown once it stops. A
-   permission prompt while a draft waits: DevHub's escalation is shown at
-   once, answered, the leader passes it on (`agent answer`), the member
-   resumes, and the draft is shown only after it stops again. A report
-   left for hours stays; pressing 「一括再確認」 in the status bar
-   withdraws it and tells its raiser, once, to look again (「マスターが作業を
-   再開し、一括で再確認したため」); a leader's by the notice
-   `report_withdrawn`; the plan review goes at once. Type into another's
-   answer box and press it: that one stays. A trouble and a CLI's
-   prompt stand through it. _Look for_: an escalation on
-   the board while its member runs; a draft shown while its raiser still
-   works; the raiser told twice, or not at all; a report withdrawn under
-   the person's unsent draft; a re-raise that does not reach the board; a
-   DevHub escalation raised twice for one condition, or raised again the
-   moment the person answered it.
+   changed words are a new `escalation new`); the re-raise is a draft again, shown
+   once it stops. A permission prompt while a draft waits: DevHub's escalation is
+   shown at once, answered, the leader passes it on (`agent answer`), the member
+   resumes, and the draft is shown only after it stops again. A report left for
+   hours stays; pressing 「一括再確認」 in the status bar withdraws it and tells its
+   raiser, once, to look again (「マスターが作業を 再開し、一括で再確認したため」); a leader's by the
+   notice `report_withdrawn`; the plan review goes at once. Type into another's
+   answer box and press it: that one stays. A trouble and a CLI's prompt stand
+   through it. _Look for_: an escalation on the board while its member runs; a
+   draft shown while its raiser still works; the raiser told twice, or not at all;
+   a report withdrawn under the person's unsent draft; a re-raise that does not
+   reach the board; a DevHub escalation raised twice for one condition, or raised
+   again the moment the person answered it.
 6. **Illegal waits.** A member starts a dev server in the background, or
    sleeps in the foreground, and "waits". DevHub's wait check should stop
    the wait and say not to wait. _Look for_: the check firing on an agent
    that is waiting on a permission rather than on a process; the same wait
-   told off every pass; a trouble raised for what was one wait. Typical failure seen before: the wait check interrupted and
-   stopped a background task of an agent that was only waiting for
-   permission.
-7. **No progress.** A member that does nothing is told `no_progress`
-   once; still nothing when the task is quiescent again, the leader gets
-   the audit (`member_ignored`), and after that the master a trouble
-   blocking the task. _Look for_: the same rung told twice, a rung told
+   told off every pass; a trouble raised for what was one wait. Typical failure
+   seen before: the wait check interrupted and stopped a background task of an
+   agent that was only waiting for permission.
+7. **No progress.** A member that does nothing climbs the ladder of
+   `docs/orchestrator.md`, "Nagging: `no_progress`", a rung at a time.
+   _Look for_: the same rung told twice, a rung told
    while the task is active or an escalation is open, `no_progress` for
    a member that was working, a second member started for a task that
    has one.
@@ -311,10 +306,9 @@ draft`), not on the board; a second raise is another draft (never
     escalation re-raised as a new one, an Orchestrator that has "no session
     to fork" and so queues leader turns behind its own, an Agent closed
     because its conversation ended, a draft lost or shown by the restart.
-    A tasks file of an older version (version 6: a report, a CLI's
-    permission prompt and DevHub's own on the board) is converted once,
-    the old file copied aside (`orchestrator-tasks.json.v6.migrated`), and
-    shows one board of escalations under the same numbers.
+    A tasks file of an older version is converted once, the old file copied
+    aside (`….v<n>.migrated`), and shows the same tasks and escalations under the
+    same numbers.
 11. **Completion and cleanup.** Tasks complete; their members stop; the
     Workspaces, worktrees, windows and tmux sessions made for them are
     cleaned up, and nothing else is. _Look for_: a cleanup that closes the

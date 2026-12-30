@@ -1,27 +1,22 @@
 /**
- * What a credential looks like, for everything that must not show one: a
- * failure's words and a log (`scrubSecrets`), a language server's trace, and
- * what a project's settings say (`shownOf`, `shownText`): an MCP server's,
- * a hook's. A new vendor's token is one line of `TOKENS`.
+ * What a credential looks like, for everything that must not show one. A value
+ * DevHub handed out is known by value and masked by it, whatever its shape
+ * (`redactions.ts`).
  *
- * It finds what is shaped so, by two kinds of shape: what can be nothing but
- * a credential (`UNMISTAKABLE`), and what is likely one (`GUESSED`). A value DevHub handed out is known by value
- * and masked by it, whatever its shape (`redactions.ts`).
- *
- * A reference to a secret (`secretRef.ts`, `${NAME}`) is not one, and stays:
- * it is what the person mends a setting by. What is written in it for when
- * the name is not set (`${NAME:-…}`) is a value, and is shown or cut as the
- * same value outside it would be.
- *
- * Pure.
+ * A reference to a secret (`secretRef.ts`, `${NAME}`) is not one, and stays: it
+ * is what the person mends a setting by. What is written in it for when the
+ * name is not set (`${NAME:-…}`) is a value, and is shown or cut as the same
+ * value outside it would be.
  */
 
 import { REFERENCE_START } from "./secretScheme.js";
 
-/** What a secret is replaced with. */
 export const REDACTED = "[redacted]";
 
-/** Tokens known by how they begin: the beginning, then in running text at least so many of its characters. */
+/**
+ * Tokens known by how they begin; `least`: how many characters must follow in
+ * running text.
+ */
 const TOKENS: readonly {
   readonly begins: string;
   readonly then: string;
@@ -42,11 +37,10 @@ const TOKENS: readonly {
 
 /**
  * What the name of a secret has in it, and where it is read as one.
- *
- * - `text`: anywhere, so plain is it: in running text what follows it after
- *   `=` or `:` is one. A longer name ends so (`GITHUB_TOKEN`).
- * - `field`: also at the end of a message's field, whose names are a
- *   protocol's or a program's own.
+ * - `text`: anywhere: in running text what follows it after `=` or `:` is one.
+ *   A longer name ends so (`GITHUB_TOKEN`).
+ * - `field`: also at the end of a message's field, whose names are a protocol's
+ *   or a program's own.
  * - `name`: only where a value is given to a name (a variable, a flag, a
  *   header): "session: 3" is a sentence, and a field `key`, `private` or
  *   `signature` is mostly not one.
@@ -88,7 +82,7 @@ const NAMES_IN_TEXT = wordsIn("text");
 const NAMES_SECRET = new RegExp(wordsIn("text", "field", "name"), "iu");
 const FIELD_NAMES_SECRET = new RegExp(`${wordsIn("text", "field")}$`, "iu");
 
-/** Whether what `name` (a variable, a flag, a header) is given is a secret. */
+/** `name`: a variable, a flag or a header. */
 export function namesSecret(name: string): boolean {
   return NAMES_SECRET.test(name);
 }
@@ -101,13 +95,15 @@ export function fieldNamesSecret(name: string): boolean {
   return FIELD_NAMES_SECRET.test(name);
 }
 
-/** What a placeholder names: a variable of the environment. */
 const VARIABLE = "(?:env:)?[A-Za-z_][A-Za-z0-9_.]*";
 
 /** `${NAME}`, `${env:NAME}`: names alone. */
 const PLACEHOLDER = `\\$\\{(?:${VARIABLE}|(?:input|config):[A-Za-z_][A-Za-z0-9_.-]*)\\}`;
 
-/** How a placeholder begins that says what to use when its variable is not set: `${NAME:-`. */
+/**
+ * How a placeholder begins that says what to use when its variable is not set:
+ * `${NAME:-`.
+ */
 const WITH_DEFAULT = `\\$\\{(${VARIABLE})(:?[-=+?])`;
 
 /** A default as `cutDefaults` leaves it, seen after the colon or the sign its name ends in. */
@@ -125,8 +121,8 @@ const KEY_LINE = (end: "BEGIN" | "END") =>
 
 /**
  * What can be nothing but a credential, wherever it stands. No sentence of
- * DevHub's holds one, so it is cut on every path a failure is read by,
- * DevHub's own words included (`scrubCredentials`).
+ * DevHub's holds one, so it is cut on every path a failure is read by, DevHub's
+ * own words included.
  */
 const UNMISTAKABLE: readonly Shape[] = [
   ...TOKENS.map(
@@ -199,17 +195,19 @@ function cut(text: string, shapes: readonly Shape[]): string {
   return out;
 }
 
-/** `text`, whoever wrote it, without what can be nothing but a credential. */
 export function scrubCredentials(text: string): string {
   return cut(text, UNMISTAKABLE);
 }
 
-/** Another's `text` without that and without what is likely one. */
+/** For another's words only: it cuts what is likely a credential too. */
 export function scrubSecrets(text: string): string {
   return cut(cutDefaults(scrubCredentials(text)), GUESSED);
 }
 
-/** Where the placeholder whose inside begins at `from` ends: at its `}`; one never closed, at the end of the word. */
+/**
+ * Where the placeholder whose inside begins at `from` ends: at its `}`; one
+ * never closed, at the end of the word.
+ */
 function insideEnds(text: string, from: number): number {
   let depth = 1;
   for (let at = from; at < text.length; at += 1) {
@@ -237,13 +235,12 @@ function cutDefaults(text: string): string {
   }
 }
 
-/** A whole value that is a credential: it begins as one, or is one long unbroken run. */
+/** One long unbroken run is one too. */
 const WHOLE = new RegExp(
   `^(?:${TOKENS.map(({ begins }) => begins).join("|")}|Bearer\\s)|^[A-Za-z0-9+/_\\-=.:]{32,}$`,
   "u",
 );
 
-/** Whether `value`, whole, is shaped as a credential. */
 export function shapedAsSecret(value: string): boolean {
   return WHOLE.test(value);
 }
@@ -253,9 +250,9 @@ const ONLY_WITH_DEFAULT = new RegExp(`^${WITH_DEFAULT}`, "u");
 const ONLY_REFERENCE = new RegExp(`^${REFERENCE_START}`, "u");
 
 /**
- * Whether `value`, whole, only names where a value is: a reference, a
- * placeholder, `$NAME` as variables are written (a password may begin with a
- * dollar), or a placeholder whose default is no more than that.
+ * Whether `value`, whole, only names where a value is: `$NAME` only as
+ * variables are written, since a password may begin with a dollar, and a
+ * placeholder only when its default is no more than that.
  */
 export function isReference(value: string): boolean {
   if (ONLY_PLACEHOLDER.test(value) || /^\$[A-Z_][A-Z0-9_]*$/u.test(value))
@@ -268,7 +265,7 @@ export function isReference(value: string): boolean {
   return inside === "" || isReference(inside);
 }
 
-/** `value`, given to `name`, or nothing of it: whether it is a secret as a whole. */
+/** Undefined: it is a secret as a whole. */
 function shownWhole(name: string, value: string): string | undefined {
   if (isReference(value)) return value;
   if (namesSecret(name) || shapedAsSecret(value)) return undefined;
@@ -276,10 +273,9 @@ function shownWhole(name: string, value: string): string | undefined {
 }
 
 /**
- * What may be shown of `value`, which `name` is given (`""`: nothing says
- * what it is): all of it, it without the secrets in it, or, where it is one,
- * nothing (undefined). Every value of a project's settings that is shown or
- * stored goes through here.
+ * What may be shown of `value`, which `name` is given (`""`: nothing says what
+ * it is); undefined: nothing of it. Every value of a project's settings that is
+ * shown or stored goes through here.
  */
 export function shownOf(name: string, value: string): string | undefined {
   const shown = shownWhole(name, value);
@@ -289,9 +285,9 @@ export function shownOf(name: string, value: string): string | undefined {
 const ADDRESS = /\b([a-z][a-z0-9+.-]*:\/\/[^\s/?#"'`]*)([^\s"'`]*)/giu;
 
 /**
- * `text` of a project's settings (a command, an address) without the secrets
- * in it: as `scrubSecrets`, and in an address also a part of its path shaped
- * as one, and what a parameter named as one is given.
+ * `text` of a project's settings (a command, an address): as `scrubSecrets`,
+ * and in an address also a part of its path shaped as a secret, and what a
+ * parameter named as one is given.
  */
 export function shownText(text: string): string {
   return scrubSecrets(text).replace(

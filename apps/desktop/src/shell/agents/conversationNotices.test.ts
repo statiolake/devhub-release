@@ -1,10 +1,3 @@
-/**
- * What a GUI Agent's page says about itself (`conversationNotices.ts`): the
- * API billing while it lasts, the 5-hour limit's question, and what DevHub
- * will do about the usage limit — page notices, said as DevHub's notices
- * (`docs/page-notices.md`).
- */
-
 import { anAgentId } from "../../model/ids.testKit";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -52,7 +45,10 @@ describe("the 5-hour limit's question", () => {
   it("offers to register the key where there is none, in place of 「API で続ける」", () => {
     const register = vi.fn();
     const notice = apiAskNotice(
-      { agents: [anAgentId("a")], noKey: { register: DEFAULT_API_KEY } },
+      {
+        agents: [anAgentId("a")],
+        noKey: { kind: "register", at: DEFAULT_API_KEY },
+      },
       vi.fn(),
       register,
       vi.fn(),
@@ -71,7 +67,7 @@ describe("the 5-hour limit's question", () => {
     const notice = apiAskNotice(
       {
         agents: [anAgentId("a")],
-        noKey: { hint: "1Password を確かめてください" },
+        noKey: { kind: "hint", words: "1Password を確かめてください" },
       },
       vi.fn(),
       vi.fn(),

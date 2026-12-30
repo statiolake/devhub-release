@@ -1,21 +1,18 @@
 /**
- * Small changes (`:help x`): `x X <Del> s S r r<CR> C D Y`. Everything but
- * `r` stands for an operator and a motion, as in Vim (`x` is `dl`, `X` is
- * `dh`, `s` is `cl`, `S` is `cc`, `C` is `c$`, `D` is `d$`, `Y` is `yy`), so
- * the count, the register, `.` and every cursor are the operator's. In
- * visual mode `x` and `<Del>` are `d`, and `s` is `c`.
+ * Small changes (`:help x`). Everything but `r` stands for an operator and a
+ * motion, as in Vim (each one's `to`), so the count, the register, `.` and
+ * every cursor are the operator's.
  *
- * `r{char}` replaces `count` characters from the cursor with `char`, and
- * fails (as Vim beeps) where any cursor has fewer than `count` characters
- * left on its line. The cursor ends on the last replaced character.
- * `r<CR>` replaces them, and the blanks after them, with one line break
- * ('autoindent'): the new line takes the indent, and the cursor is where
- * `<Esc>` leaves it, one character left of the text. Neovim's stays on the
- * text when that is a single character: what is left of the way its `<Esc>`
- * looks for an indent nothing was typed after, not a rule of `r`.
+ * `r<CR>` replaces the characters, and the blanks after them, with one line
+ * break ('autoindent'), and the cursor is where `<Esc>` leaves it, one
+ * character left of the text. Neovim's stays on the text when that is a single
+ * character: what is left of the way its `<Esc>` looks for an indent nothing
+ * was typed after, not a rule of `r`.
  */
 
 import { rangeInLine } from "../../../model/rangeInLine";
+import { roomAt } from "../cursors";
+import { graphemes } from "../../../model/graphemes";
 import { charRange } from "../targets";
 import { rangeEnd, rangeStart } from "../types";
 import { tabAt } from "../options/indent";
@@ -114,11 +111,11 @@ export const yankToLineEnd = defineAlias({
   to: "y$",
 });
 
-/** The characters of one line `r` replaces. */
 interface Replaced {
   readonly lineNumber: number;
   readonly startColumn: number;
   readonly endColumn: number;
+  readonly times: number;
 }
 
 export const replaceChar = defineAction({
@@ -142,10 +139,9 @@ export const replaceChar = defineAction({
       return endColumn > text.length ? "\n" : `\n${indent}`;
     };
     // every cursor needs `count` characters; check before any edit
-    const ranges = ctx.cursors.cursors.map((cursor) => {
+    const ranges = ctx.cursors.cursors.map((cursor, index) => {
       const { lineNumber, column } = cursor.head;
       const text = ctx.buffer.getLineContent(lineNumber);
-      // The first grapheme at the cursor or after it, and `count` of them.
       let start = column - 1;
       if (start < text.length && graphemeStart(text, start) !== start)
         start = nextGrapheme(text, start);
@@ -156,7 +152,13 @@ export const replaceChar = defineAction({
         end = nextGrapheme(text, end);
       }
       if (lineBreak) end = text.length - withoutIndent(text.slice(end)).length;
-      return { lineNumber, startColumn: start + 1, endColumn: end + 1 };
+      const room = roomAt(ctx.buffer, ctx.cursors, index).end;
+      return {
+        lineNumber,
+        startColumn: start + 1,
+        endColumn: Math.min(end + 1, room),
+        times: graphemes(text.slice(start, Math.min(end, room - 1))).length,
+      };
     });
     if (ranges.some((r) => r === undefined)) {
       ctx.fail();
@@ -164,16 +166,17 @@ export const replaceChar = defineAction({
     }
     const edits = ranges.flatMap((range, index) => {
       if (range === undefined) return [];
+      const { times } = range;
       let tabs = "";
       if (typed === "\t") {
         const at = range.startColumn - 1;
         const before = ctx.buffer.getLineContent(range.lineNumber).slice(0, at);
-        for (let n = 0; n < count; n++)
+        for (let n = 0; n < times; n++)
           tabs += tabAt(ctx, before + tabs, at + tabs.length);
       }
       const edit = ctx.edit(
         rangeInLine(range.lineNumber, range.startColumn, range.endColumn),
-        lineBreak ? broken(range) : typed === "\t" ? tabs : typed.repeat(count),
+        lineBreak ? broken(range) : typed === "\t" ? tabs : typed.repeat(times),
       );
       ctx.placeCursor(index, (after) => {
         const end = after.rangeOf(edit);

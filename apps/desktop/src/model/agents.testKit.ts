@@ -1,5 +1,3 @@
-/** Agents, for tests that are not about launching one. */
-
 import { aPromptCache } from "./usage.testKit.js";
 import { NO_META, type AgentMeta } from "./agentMeta.js";
 import type { AppModel } from "./appModel.js";
@@ -29,7 +27,6 @@ import type { Close } from "./close.js";
 import type { PermissionAsk, QuestionAsk } from "./conversationReadings.js";
 import type { PromptCache } from "./usage.js";
 
-/** Profiles as a person has them: Claude Code, Codex, and a program of their own. */
 export const claude = AgentProfile.create(
   agentProfileId("claude"),
   "Claude",
@@ -75,7 +72,6 @@ export interface AgentSaid
   /** `tui`: the person's own command, where no `kind` is said. */
   readonly presentation?: AgentPresentation;
   readonly args?: readonly string[];
-  /** The model its start chose (`AgentProfile.chosenModel`). */
   readonly chosenModel?: string;
   readonly profileId?: string;
   readonly managed?: boolean;
@@ -97,7 +93,6 @@ export interface AgentSaid
   readonly cacheWrittenAt?: number;
 }
 
-/** A prompt cache last written at `at`. */
 function cacheWritten(at: number): PromptCache {
   return aPromptCache({
     ttlSeconds: 300,
@@ -150,7 +145,6 @@ export function agentAs(said: AgentSaid): Agent {
   return agent;
 }
 
-/** How its conversation stands, for its status and what the test says it stands at. */
 function standingAs({
   presentation,
   status = "idle",
@@ -162,24 +156,23 @@ function standingAs({
 }: AgentSaid): AgentStanding | undefined {
   const stopped = stop === undefined ? {} : { stop };
   const turn = turnFor === undefined ? {} : { turnFor };
-  if (notRead === true) return { at: "unread", ...stopped };
+  if (notRead === true) return { kind: "unread", ...stopped };
   if (presentation === "tui" || (status === "unknown" && stop === undefined))
     return undefined;
   if (permission !== undefined || question !== undefined)
     return {
-      at: "asked",
+      kind: "asked",
       ...(permission === undefined ? {} : { permission }),
       ...(question === undefined ? {} : { question }),
       ...turn,
     };
-  if (stop !== undefined) return { at: "rest", stop };
+  if (stop !== undefined) return { kind: "rest", stop };
   if (turnFor !== undefined || status === "working")
-    return { at: "turn", ...turn };
-  if (status === "waiting") return { at: "asked" };
-  return { at: status === "background" ? "background" : "rest" };
+    return { kind: "turn", ...turn };
+  if (status === "waiting") return { kind: "asked" };
+  return { kind: status === "background" ? "background" : "rest" };
 }
 
-/** A round reads `agent` as the test says it now. */
 function readAs(agent: Agent, said: AgentSaid): void {
   const {
     id: _id,
@@ -249,7 +242,6 @@ export class SaidAgents {
     return agents;
   }
 
-  /** The Agent said to be `one`, as it is said now. */
   one(one: AgentSaid): Agent {
     const is = JSON.stringify([
       one.name,

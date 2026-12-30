@@ -1,7 +1,8 @@
-/* The float (`mac-float`) over the control it opened from, in a pane: its first edges are that
-   control's box's, it grows from the edge it opens from, and it is no taller
-   than leaves the pane to be read; a list in it scrolls. What opens it hands
-   over only its width and, where its box is not the control, the edges. */
+/*
+ * The float over the control it opened from, in a pane: no taller than leaves
+ * the pane to be read. What opens it hands over only its width and, where its
+ * box is not the control, the edges.
+ */
 :where(.mac-float[data-over="control"]) {
   position: absolute;
   z-index: var(--z-pane-menu);

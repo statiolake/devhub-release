@@ -1,26 +1,13 @@
 // @vitest-environment jsdom
 
 /**
- * What typing an answer, and updates that are not about what is on screen,
- * draw again: neither the diagram's layout nor any question's Markdown. The
- * board drawn again whole for each keystroke's neighbour — every app
- * snapshot while agents run — is what made answering an escalation stutter
- * while the orchestrator was on screen.
+ * A board drawn again whole at every app snapshot while agents run makes
+ * answering an escalation stutter.
  */
 
-// @vitest-environment jsdom
-
-/**
- * What typing an answer, and updates that are not about what is on screen,
- * draw again: neither the diagram's layout nor any question's Markdown. The
- * board drawn again whole for each keystroke's neighbour — every app
- * snapshot while agents run — is what made answering an escalation stutter
- * while the orchestrator was on screen.
- */
-
+import { anEscalationId, aTaskId } from "../../model/ids.testKit.js";
 import { lessMotion } from "../motion.testKit";
 import { anAgentId } from "../../model/ids.testKit";
-import { taskId, escalationId } from "../../model/orchestrationIds";
 import { withQuestions } from "../../ipc/orchestratorBoard.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -87,12 +74,12 @@ window.devhub = boardBridge();
 
 const TASKS = Array.from({ length: 12 }, (_, index) => {
   const id = index + 1;
-  return askingTask(taskId(id), {
+  return askingTask(aTaskId(id), {
     title: `task ${String(id)}`,
     escalations: [
       questionWire({
-        id: escalationId(id),
-        taskId: taskId(id),
+        id: anEscalationId(id),
+        taskId: aTaskId(id),
         title: `task ${String(id)}`,
         question: {
           markdown: "## 背景\n\n本文 `x`\n\n```sql\nSELECT 1;\n```",
@@ -113,7 +100,6 @@ const BOARD: OrchestratorBoardWire = {
 
 const WORKSPACES = [workspaceRow("w1", "one")];
 
-/** A new app snapshot, saying the same of the Workspaces. */
 function snapshot(): AppSnapshotWire {
   return bareSnapshot({
     workspaces: JSON.parse(JSON.stringify(WORKSPACES)) as typeof WORKSPACES,
@@ -174,7 +160,7 @@ describe("what typing an answer draws again", () => {
       page(base, {
         ...snapshot(),
         orchestratorView: {
-          view: { kind: "task", id: taskId(2) },
+          view: { kind: "task", id: aTaskId(2) },
           arrived: "open",
         },
       }),
@@ -236,12 +222,12 @@ describe("what pointing at a node draws again", () => {
 
 describe("an escalation that names no task", () => {
   it("is on its tracking task, a node of the graph like any task: no section of escalations about no task over the plan", () => {
-    const tracking = askingTask(taskId(40), {
+    const tracking = askingTask(aTaskId(40), {
       title: "タスクがリンクする 1 枚のカードを GitHub から読めていない を追跡",
       escalations: [
         questionWire({
-          id: escalationId(40),
-          taskId: taskId(40),
+          id: anEscalationId(40),
+          taskId: aTaskId(40),
           origin: "devhub",
           kind: "question",
           title: "タスクがリンクする 1 枚のカードを GitHub から読めていない",

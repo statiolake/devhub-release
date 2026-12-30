@@ -1,17 +1,10 @@
 /**
- * An extension's page drawn: the part's regions top to bottom, from
- * the model (`model.ts`) its surface keeps (`surface.ts`). The same view in
- * an Editor's `page` window and in a right-area tab. A `list` is drawn here,
- * in Explorer's look (`List.tsx`), a `toolbar` and `empty` in `Toolbar.tsx`,
- * a `form` in `Form.tsx`, a `table` in `Table.tsx`, the display components in
- * `Display.tsx`, a `split` here, a `codeView` and a `diffView` in
- * `CodeView.tsx` and `DiffView.tsx` (the Editor's Monaco, loaded with
- * them, so a page host loads Monaco only once it draws one), a `frame` in
- * `Frame.tsx` (a sandboxed iframe): every component.
+ * An extension's page drawn: the part's regions top to bottom, from the model
+ * its surface keeps. The two code views are loaded only once one is drawn, and
+ * the Editor's Monaco with them.
  *
- * The keys are not this view's: the surface's listener routes them to the
- * page (`ExtensionPage.key`). A click focuses a row; a double-click
- * activates it, as `<CR>` does.
+ * The keys are not this view's: the surface's listener routes them to the page
+ * (`ExtensionPage.key`).
  */
 
 import { clamp } from "../../../model/clamp";
@@ -53,7 +46,6 @@ export function ExtensionPageView({
   keys,
 }: {
   readonly page: ExtensionPage;
-  /** The page's title, for its status and its region's label. */
   readonly title: string;
   /** The page has the keys: its focused item is drawn with them. */
   readonly keys: boolean;
@@ -67,9 +59,6 @@ export function ExtensionPageView({
     () => page.status,
   );
   const refused = refusedActions(state);
-  // What is wrong with the page while it is drawn: DevHub's word on it and
-  // the part's own (`Page.setNotices`), its page notices
-  // (`docs/page-notices.md`).
   const told = useSyncExternalStore(
     (listener) => page.subscribe(listener),
     () => page.notices,
@@ -135,7 +124,6 @@ export function ExtensionPageView({
   );
 }
 
-/** One node: a `split` its two panes (each node of the page has a path), anything else its region. */
 function NodeView({
   page,
   state,
@@ -152,8 +140,8 @@ function NodeView({
   readonly keys: boolean;
 }) {
   const current = path === state.region;
-  /** The keys act on this region: what is focused in it says so. */
   const focused = keys && current;
+  const strip = focused ? stripAt(state, path) : undefined;
   // A page taller than its place scrolls: the region the keys act on is seen.
   const region = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -203,19 +191,9 @@ function NodeView({
           label={title}
         />
       ) : node.type === "toolbar" ? (
-        <Toolbar
-          page={page}
-          region={path}
-          node={node}
-          focused={focused ? stripAt(state, path) : undefined}
-        />
+        <Toolbar page={page} region={path} node={node} focused={strip} />
       ) : node.type === "empty" ? (
-        <EmptyView
-          page={page}
-          region={path}
-          node={node}
-          focused={focused ? stripAt(state, path) : undefined}
-        />
+        <EmptyView page={page} region={path} node={node} focused={strip} />
       ) : node.type === "form" ? (
         <FormView
           page={page}
@@ -253,7 +231,7 @@ function NodeView({
           <DiffView page={page} region={path} node={node} focused={focused} />
         </Suspense>
       ) : (
-        // A node no component is (the part's tree is not checked).
+        // The part's tree is not checked: a node no component is.
         <div className="devhub-extension-page-later">
           {String((node as { type?: unknown }).type)} は DevHub
           が描画するコンポーネントではありません。

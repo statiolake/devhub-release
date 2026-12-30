@@ -1,7 +1,7 @@
 /**
  * The pointer's shape over the terminal: on its surface for what is beside
- * the cells, and through `--grid-pointer` for the cells' canvas, whose own is
- * the I-beam (`grid.css`). Empty: the I-beam.
+ * the cells, and through `--grid-pointer` for the cells' canvas. Empty: the
+ * canvas's own (`grid.css`).
  */
 export function pointerShape(layer: HTMLElement, shape: string): void {
   if (layer.style.cursor === shape) return;

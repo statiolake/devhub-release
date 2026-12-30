@@ -1,12 +1,15 @@
 import { anNpxPackage } from "../../model/mcpIdentity.testKit.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import type { AgentId } from "../../model/ids.js";
-import type { MachineId } from "../../model/machineId.js";
+import {
+	type MachineId,
+	THIS_MACHINE,
+	machineOfHost,
+} from "../../model/machineId.js";
 import { readsTexts } from "../runtime/textFile.testKit.js";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TrustItem } from "../../model/trust.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { Declined, Refusal } from "../../model/refusal.js";
@@ -25,17 +28,11 @@ import type { OwnFoldersIn } from "./ownFolders.js";
 import { isWithin } from "../../model/pathWithin.js";
 import type { LookAtProject } from "./projectFiles.js";
 import type { McpProbe } from "./mcpIdentity.js";
-import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 import { sha256Hex } from "../../model/sha256.js";
 import { aMachine } from "../runtime/runtime.testKit.js";
+import { ASKER, aTrustStart } from "./folderTrust.testKit.js";
 import { loneFolder } from "../../model/trust.testKit.js";
-
-/** The Agent that asks, where which it is does not matter. */
-const ASKER = {
-	waits: "agent",
-	agentId: anAgentId("agent-1"),
-	name: "Reviewer",
-} as const;
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const MCP = JSON.stringify({
 	mcpServers: {
@@ -45,8 +42,8 @@ const MCP = JSON.stringify({
 });
 
 /**
- * A machine of files: `files` by path, `links` a symlinked folder to where
- * it really is. Folders are every prefix of a file, and every link.
+ * `links`: a symlinked folder to where it really is. Folders are every prefix
+ * of a file, and every link.
  */
 function machineWith(
 	files: Map<string, string>,
@@ -83,12 +80,11 @@ function machineWith(
 	return machine;
 }
 
-/** The files of each `machineWith`. */
 const filesOf = new WeakMap<object, ReadonlyMap<string, string>>();
 
 /**
- * Every file that is a CLI's in the folder or one above it, however far up:
- * how far each is looked for is `projectFiles.test.ts`'s.
+ * Every file that is a CLI's in the folder or one above it, however far up: how
+ * far each is looked for is `codeAbove.test.ts`'s.
  */
 const look: LookAtProject = (runtime, { cli, folder }) => {
 	const place = {
@@ -108,7 +104,7 @@ const look: LookAtProject = (runtime, { cli, folder }) => {
 	return Promise.resolve({ files, home: undefined });
 };
 
-/** The registries and files a probe answers from, changeable mid-test. */
+/** Changeable mid-test. */
 interface World {
 	npm: Map<string, { version: string; digest: string }>;
 	files: Map<string, string>;
@@ -179,18 +175,8 @@ function unasked(): Promise<never> {
 	return Promise.reject(new Error("no work tree is asked in these tests"));
 }
 
-const CLAUDE = {
-	cli: "claude",
-	partial: true,
-	keepsOut: () => Promise.resolve(false),
-	env: {},
-} as const;
-const CURSOR = {
-	cli: "cursor",
-	partial: false,
-	keepsOut: () => Promise.resolve(false),
-	env: {},
-} as const;
+const CLAUDE = aTrustStart();
+const CURSOR = aTrustStart({ cli: "cursor", partial: false });
 
 describe("trustUnitOf", () => {
 	it("is the repository, by its common git dir, for its tops and committed subfolders", async () => {
@@ -255,7 +241,7 @@ describe("trustUnitOf", () => {
 	});
 });
 
-/** DevHub's own folders on this machine, as every test here has them. */
+/** On this machine. */
 const ownFolders: OwnFoldersIn = (_runtime, { folder }) =>
 	Promise.resolve(OWN.filter((path) => isWithin(path, folder)));
 const OWN = ["/holds/.config/devhub", "/holds/.devhub"];
@@ -266,7 +252,7 @@ describe("FolderTrust", () => {
 	let answer: (item: TrustItem) => TrustAnswer;
 	let world: World;
 
-	/** The trust kept at `path`, nobody asked for a work tree, but for what is `given`. */
+	/** Nobody is asked for a work tree. */
 	function loadTrust(
 		path: Parameters<typeof FolderTrust.load>[0],
 		given: Partial<Parameters<typeof FolderTrust.load>[1]> &
@@ -287,6 +273,10 @@ describe("FolderTrust", () => {
 		loadTrust(file(), {
 			ask: (request) => {
 				requests.push(request);
+				// An answer that settles nothing is asked again at once, for ever:
+				// said here, since no timeout ends it.
+				if (requests.length > 20)
+					throw new Error("the answer settled nothing: asked again and again");
 				return Promise.resolve({
 					kind: "answered",
 					answers: request.items.map((item) => answer(item)),
@@ -302,7 +292,7 @@ describe("FolderTrust", () => {
 		);
 
 	beforeEach(() => {
-		directory = mkdtempSync(join(tmpdir(), "folder-trust-"));
+		directory = makeTempDir("folder-trust-");
 		requests = [];
 		answer = () => ({ trusted: true });
 		world = {
@@ -313,7 +303,6 @@ describe("FolderTrust", () => {
 			files: new Map(),
 		};
 	});
-	afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
 	it("asks about a repository the first time only, and remembers it across a restart", async () => {
 		const runtime = machineWith(new Map());
@@ -329,12 +318,7 @@ describe("FolderTrust", () => {
 	});
 
 	describe("a folder above whose files the CLI loads too", () => {
-		const OPENCODE = {
-			cli: "opencode",
-			partial: true,
-			keepsOut: () => Promise.resolve(false),
-			env: {},
-		} as const;
+		const OPENCODE = aTrustStart({ cli: "opencode" });
 		const PLUGIN = "/work/.opencode/plugin/x.js";
 		const LSP = JSON.stringify({
 			lsp: { foo: { command: ["foo-lsp", "--stdio"], extensions: [".foo"] } },
@@ -461,13 +445,13 @@ describe("FolderTrust", () => {
 			trust.askFolder(
 				await trust.trustOf(runtime, "/work/app/sub"),
 				"/work/app/sub",
-				{ name: "the Editor", waits: "editor" },
+				{ name: "the Editor", kind: "editor" },
 				SETTINGS,
 			);
 		await ask();
 		expect(requests).toMatchObject([
 			{
-				asker: { name: "the Editor", waits: "editor" },
+				asker: { name: "the Editor", kind: "editor" },
 				items: [
 					{
 						kind: "unit",
@@ -501,19 +485,19 @@ describe("FolderTrust", () => {
 	it("tells Codex the repository's top only when the start is covered by the repository's trust", async () => {
 		const runtime = machineWith(new Map());
 		const trust = load();
-		const sub = await trust.check(runtime, "/work/app/sub", ASKER, {
-			cli: "codex",
-			partial: true,
-			keepsOut: () => Promise.resolve(false),
-			env: {},
-		});
+		const sub = await trust.check(
+			runtime,
+			"/work/app/sub",
+			ASKER,
+			aTrustStart({ cli: "codex" }),
+		);
 		expect(sub.projectRoot).toBe("/work/app");
-		const scratch = await trust.check(runtime, "/work/app/scratch", ASKER, {
-			cli: "codex",
-			partial: true,
-			keepsOut: () => Promise.resolve(false),
-			env: {},
-		});
+		const scratch = await trust.check(
+			runtime,
+			"/work/app/scratch",
+			ASKER,
+			aTrustStart({ cli: "codex" }),
+		);
 		expect(scratch.projectRoot).toBe("/work/app/scratch");
 	});
 
@@ -530,12 +514,7 @@ describe("FolderTrust", () => {
 				machineWith(new Map()),
 				"/work/app/scratch",
 				ASKER,
-				{
-					cli: "codex",
-					partial: true,
-					keepsOut: () => Promise.resolve(false),
-					env: {},
-				},
+				aTrustStart({ cli: "codex" }),
 			);
 			expect(projectRoot).toBe("/work/app");
 		},
@@ -574,7 +553,7 @@ describe("FolderTrust", () => {
 			trust.check(
 				runtime,
 				"/work/app",
-				{ waits: "agent", agentId, name: agentId },
+				{ kind: "agent", agentId, name: agentId },
 				CLAUDE,
 				gone,
 			);
@@ -618,6 +597,22 @@ describe("FolderTrust", () => {
 			expect(trust.grants()).toEqual([]);
 		},
 	);
+
+	it("takes no answer that is not one for each row", async () => {
+		const { trust } = loadTrust(file(), {
+			ask: () =>
+				Promise.resolve({ kind: "answered", answers: [{ trusted: true }] }),
+		});
+		await expect(
+			trust.check(
+				machineWith(new Map([["/work/app/.mcp.json", MCP]])),
+				"/work/app",
+				ASKER,
+				aTrustStart(),
+			),
+		).rejects.toThrow("answered 1 of 3 items");
+		expect(trust.grants()).toEqual([]);
+	});
 
 	it("asks again only what was not before the person as they answered, and keeps what they said", async () => {
 		const asked: string[][] = [];
@@ -889,12 +884,24 @@ describe("FolderTrust", () => {
 			expect(servers()).toEqual(["db"]);
 		});
 
+		it("compares a server with what was trusted on its own machine alone", async () => {
+			const files = new Map([["/work/app/.mcp.json", MCP]]);
+			const trust = load();
+			const box = machineWith(files, new Map(), machineOfHost("box"));
+			await trust.check(box, "/work/app", ASKER, aTrustStart());
+			world.npm.set("@acme/docs", { version: "2.0.0", digest: "sha512-two" });
+			requests = [];
+			await trust.check(machineWith(files), "/work/app", ASKER, aTrustStart());
+			expect(servers()).toEqual(["docs", "web"]);
+			for (const item of items()) expect(item).not.toHaveProperty("was");
+		});
+
 		it("finds Claude's .mcp.json above the folder, past the repository's top", async () => {
 			const machine = machineWith(new Map([["/work/.mcp.json", MCP]]));
 			await load().check(machine, "/work/app/sub", ASKER, CLAUDE);
 			expect(servers()).toEqual(["docs", "web"]);
 			requests = [];
-			// Cursor reads only the folder's own.
+			// Cursor reads another file.
 			await load().check(machine, "/work/app/sub", ASKER, CURSOR);
 			expect(servers()).toEqual([]);
 		});
@@ -914,12 +921,12 @@ describe("FolderTrust", () => {
 					],
 				]),
 			);
-			await load().check(machine, "/work/app/sub", ASKER, {
-				cli: "codex",
-				partial: true,
-				keepsOut: () => Promise.resolve(false),
-				env: {},
-			});
+			await load().check(
+				machine,
+				"/work/app/sub",
+				ASKER,
+				aTrustStart({ cli: "codex" }),
+			);
 			expect(items()[1]).toMatchObject({
 				server: {
 					name: "git",
@@ -935,12 +942,12 @@ describe("FolderTrust", () => {
 			});
 			expect(servers()).toEqual(["git"]);
 			requests = [];
-			await load().check(machine, "/work/app", ASKER, {
-				cli: "opencode",
-				partial: true,
-				keepsOut: () => Promise.resolve(false),
-				env: {},
-			});
+			await load().check(
+				machine,
+				"/work/app",
+				ASKER,
+				aTrustStart({ cli: "opencode" }),
+			);
 			expect(items()[0]).toMatchObject({
 				server: {
 					name: "img",
@@ -972,12 +979,7 @@ describe("FolderTrust", () => {
 				]),
 				new Map([["/work/link", "/elsewhere/in/own"]]),
 			);
-			const opencode = {
-				cli: "opencode",
-				partial: true,
-				keepsOut: () => Promise.resolve(false),
-				env: {},
-			} as const;
+			const opencode = aTrustStart({ cli: "opencode" });
 			await load().check(machine, "/work/link", ASKER, opencode);
 			expect(servers()).toEqual(["above"]);
 			expect(requests[0]?.items[0]).toMatchObject({
@@ -1150,7 +1152,10 @@ describe("FolderTrust", () => {
 		it("is added from Settings by its real path, and never for /", async () => {
 			const runtime = machineWith(
 				new Map(),
-				new Map([["/home/me/w", "/work"]]),
+				new Map([
+					["/home/me/w", "/work"],
+					["/home/me/all", "/"],
+				]),
 			);
 			const trust = load();
 			await trust.trustParent(runtime, "/home/me/w");
@@ -1159,9 +1164,14 @@ describe("FolderTrust", () => {
 					unit: { kind: "parent", machine: THIS_MACHINE, path: "/work" },
 				}),
 			]);
-			await expect(trust.trustParent(runtime, "/")).rejects.toThrow(
-				/\/ より下のフォルダ/,
+			for (const all of ["/", "/home/me/all"])
+				await expect(trust.trustParent(runtime, all)).rejects.toThrow(
+					/\/ より下のフォルダ/,
+				);
+			await expect(trust.trustParent(runtime, "work")).rejects.toThrow(
+				/not an absolute path/,
 			);
+			expect(trust.grants()).toHaveLength(1);
 			await trust.check(runtime, "/work/app", ASKER, CLAUDE);
 			expect(requests).toEqual([]);
 		});

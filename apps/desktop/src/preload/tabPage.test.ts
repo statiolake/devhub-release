@@ -1,9 +1,6 @@
 /*
- * A browser tab's preload (`tabPage.ts`), run against a fake `electron`:
- * it hands the page's main world a `prompt` that calls Chromium's own,
- * borrowed from a world Electron never sets up, and gives the page nothing
- * else. That Chromium's `prompt` is whole in that world, and that its
- * dialog is DevHub's question, is held under Electron
+ * That Chromium's `prompt` is whole in the borrowed world, and that its dialog
+ * is DevHub's question, is held under Electron
  * (`test/browser/browser-under-electron.mjs`, "a page's dialogs").
  */
 
@@ -59,7 +56,6 @@ afterEach(() => {
 	vi.resetModules();
 });
 
-/** The preload, run: the handover it offers, and the page's `prompt` it makes. */
 async function preload(): Promise<{
 	give: (prompt: Prompt) => void;
 	pagePrompt: (...args: unknown[]) => unknown;

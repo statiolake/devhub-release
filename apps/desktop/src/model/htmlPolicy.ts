@@ -12,7 +12,6 @@ export function doctypeApart(
   return [doctype, html.slice(doctype.length)];
 }
 
-/** `html` under the policy `csp`, then `head`, then the rest of it unchanged. */
 export function underPolicy(html: string, csp: string, head = ""): string {
   const [doctype, rest] = doctypeApart(html);
   const policy = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;

@@ -18,7 +18,6 @@ export function SearchField({
 }: {
   readonly ref?: Ref<HTMLInputElement>;
   readonly label: string;
-  /** The name, where nothing else is given. */
   readonly placeholder?: string;
   readonly value: string;
   readonly onChange: (next: string) => void;

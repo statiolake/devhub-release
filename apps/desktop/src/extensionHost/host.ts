@@ -1,27 +1,8 @@
 /**
- * The extension host (`docs/extensions.md`, "Hosts and the one RPC"):
- * one program, started with its roles, holding one `RpcPeer` per port of
- * the mesh it is given.
- *
- * What every host answers, whatever its roles (`host/*`):
- *
- * - `host/hello` to main on its control port, first: its roles, pid, Node
- *   and protocol;
- * - `host/log` to main: its log, kept here until main's port is there (a
- *   bounded number of lines), and on stderr when main is not there at all;
- * - `host/ping`, answered on every port: who it is;
- * - `host/status`, answered on every port: who it is and each of its other
- *   peers asked `host/ping` now — which pairs of the mesh carry a message;
- * - `host/configuration`, asked of main once its port is there: the
- *   servers this host runs, its Workspace's folder and its path mounts;
- * - the LSP client (`lsp/client.ts`) on every page's port: `doc/*` and
- *   `lsp/*`;
- * - `host/suspend` and `host/resume` from main: its servers stop and come
- *   back with its Workspace's activity.
- *
- * The transport is not here: `entry.ts` gives it channels, from the UI
- * host's parent port or from the framed stdin and stdout of a link
- * (`stdioLink.ts`), so the tests give it channels of their own.
+ * The extension host (`docs/extensions.md`, "Hosts and the one RPC"), whatever
+ * its roles: one `RpcPeer` per port of the mesh, what every host answers on
+ * them (`host/*`), and the LSP client. It is given its channels (`entry.ts`),
+ * so the tests give it their own.
  */
 
 import type { Broker } from "./broker/broker.js";
@@ -45,7 +26,6 @@ import { failureText } from "../model/failure.js";
 import { LspClient, type LspClientOptions } from "./lsp/client.js";
 import { NEVER_CONGESTED } from "./lsp/server.js";
 
-/** How long `host/status` waits for each peer's `host/ping`. */
 export const STATUS_PING_TIMEOUT_MS = 5_000;
 
 /**
@@ -54,19 +34,14 @@ export const STATUS_PING_TIMEOUT_MS = 5_000;
  */
 const PROGRAM_CHECK_TIMEOUT_MS = 2 * 60_000;
 
-/** Log lines kept for main while its port is not there yet. */
 const EARLY_LOG_LINES = 200;
 
 export interface ExtensionHostOptions
   extends Pick<HostIdentity, "roles" | "pid" | "node" | "digest">,
     Pick<LspClientOptions, "now" | "redact">,
     Partial<Pick<LspClientOptions, "outbound" | "env">> {
-  /** A line for stderr: where the log goes when main cannot be told. */
   readonly stderr: (line: string) => void;
-  /**
-   * Each port's peer, once its `host/*` is answered: the UI host's broker
-   * and a link host's parts take theirs (`entry.ts`).
-   */
+  /** Called with each port's peer once its `host/*` is answered. */
   readonly attach?: Broker["attach"];
 }
 
@@ -88,11 +63,13 @@ export class ExtensionHost {
 
   constructor(options: ExtensionHostOptions) {
     this.#options = options;
-    /** Main, where it hears of this host's servers: the UI host's are its parts', and main asks nothing of them. */
+    const servesUi = options.roles.includes("ui");
+    /**
+     * Main, where it hears of this host's servers. It asks nothing of the UI
+     * host's, which are its parts'.
+     */
     const listening = (): RpcPeer | undefined =>
-      options.roles.includes("ui") || this.#main?.closed === true
-        ? undefined
-        : this.#main;
+      servesUi || this.#main?.closed === true ? undefined : this.#main;
     this.#lsp = new LspClient({
       configuration: new Promise<HostConfiguration>((resolve) => {
         this.#configure = resolve;
@@ -102,7 +79,6 @@ export class ExtensionHost {
       env: options.env ?? process.env,
       log: (level, text) => this.log(level, text),
       ...(options.redact === undefined ? {} : { redact: options.redact }),
-      // Asked just before each server's spawn; no main, no answer, no start.
       checkProgram: async (asked) => {
         const { refused } = await this.#mainRpc().request(
           "host/program",
@@ -117,9 +93,7 @@ export class ExtensionHost {
       wanted: (servers) => {
         listening()?.notify("host/serversWanted", { servers });
       },
-      // The UI host's servers are DevHub's, fed by every page: each
-      // is told the folders of the Workspaces it serves, asked of main.
-      ...(options.roles.includes("ui")
+      ...(servesUi
         ? {
             folderOf: async (workspace: WorkspaceId) => {
               return (
@@ -142,18 +116,15 @@ export class ExtensionHost {
     return this.#identity;
   }
 
-  /** Main, to ask it something: refused while it is not there. */
   #mainRpc(): RpcPeer {
     if (!isOpen(this.#main)) throw new Error("main's port is not there");
     return this.#main;
   }
 
-  /** The peers it holds now. */
   peers(): readonly HostPeer[] {
     return [...this.#connections].map((connection) => connection.peer);
   }
 
-  /** A port of the mesh, and who is at its other end. */
   connect(peer: HostPeer, channel: RpcChannel, place?: HostPlaceWire): void {
     const name = describePeer(peer);
     const rpc = new RpcPeer(channel, {
@@ -179,31 +150,22 @@ export class ExtensionHost {
           .map((other) => this.#ping(other)),
       ),
     }));
-    // The page's documents and requests: the LSP client's.
     if (peer.kind === "page") this.#lsp.attachPage(rpc, peer.workspace);
-    // A part's messages to its own servers, from the broker.
     if (peer.kind === "ui") this.#lsp.attachBroker(rpc);
     this.#options.attach?.(peer, rpc, place);
     if (peer.kind === "main") {
       this.#main = rpc;
-      // Its Workspace's activity: the servers follow it.
       rpc.on("host/suspend", () => this.#lsp.suspend());
       rpc.on("host/resume", () => this.#lsp.resume());
-      // The UI host's servers again, after an install or an approval.
       rpc.on("host/servers", ({ servers, problems }) =>
         this.#lsp.reconfigure(servers, problems),
       );
-      // Trust changed: each running server's program asked again.
       rpc.on("host/recheck", () => this.#lsp.recheck());
-      // The Workspace's settings, changed by DevHub.
       rpc.on("host/workspaceSettings", ({ settings, restart }) =>
         this.#lsp.setWorkspaceSettings(settings, restart === true),
       );
       rpc.notify("host/hello", this.#identity);
       for (const line of this.#early.splice(0)) rpc.notify("host/log", line);
-      // Asked once: a change of the settings is the next host's.
-      // A part's servers may wait for its extension to be delivered on
-      // this place (over ssh, a while): long, not RpcPeer's default.
       const configuration = rpc.request(
         "host/configuration",
         null,
@@ -214,11 +176,6 @@ export class ExtensionHost {
     }
   }
 
-  /**
-   * The UI host's own broker, in this process: a `ui` part's
-   * messages to its servers on `channel`, one end of an
-   * in-process pair (`localChannels`) whose other end the broker holds.
-   */
   connectBroker(channel: RpcChannel): void {
     const rpc = new RpcPeer(channel, {
       name: "the broker",
@@ -227,7 +184,10 @@ export class ExtensionHost {
     this.#lsp.attachBroker(rpc);
   }
 
-  /** A line of the host's log, to main. */
+  /**
+   * A line of the host's log to main, kept until main's port is there and on
+   * stderr meanwhile.
+   */
   log(level: HostLogLevel, text: string): void {
     if (isOpen(this.#main)) {
       this.#main.notify("host/log", { level, text });
@@ -238,12 +198,11 @@ export class ExtensionHost {
     this.#options.stderr(`[${level}] ${text}`);
   }
 
-  /** Kill every server now: the process is exiting. */
+  /** For the process's own `exit`, which waits for nothing. */
   endServers(): void {
     this.#lsp.dispose();
   }
 
-  /** Close every port and kill every server: the host is ending. */
   closeAll(): void {
     this.#lsp.dispose();
     for (const connection of [...this.#connections]) connection.rpc.close();
@@ -273,12 +232,7 @@ export class ExtensionHost {
   }
 }
 
-/**
- * Two ends of a port inside one process (the UI host's broker and
- * its LSP client), so their messages are the same wire as between
- * processes. A message is copied as a port would (JSON), delivered a turn
- * later, and held until the other end listens; a close is both ends'.
- */
+/** The two ends of a port inside one process. */
 export function localChannels(): readonly [RpcChannel, RpcChannel] {
   const ends = [new ChannelEnd(), new ChannelEnd()] as const;
   let closed = false;

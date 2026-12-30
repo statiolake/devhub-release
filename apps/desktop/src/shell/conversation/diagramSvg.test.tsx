@@ -4,7 +4,6 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -21,7 +20,7 @@ import { rasterScale } from "./diagramCopy";
 import { COPY_THEME, resolveDiagramTheme } from "./diagramTheme";
 import { DIAGRAM_MENU } from "./Diagram";
 import { Markdown } from "./Markdown";
-import { fakeActions, type FakeActions } from "./surface.testKit";
+import { drawMarkdown, fakeActions, type FakeActions } from "./surface.testKit";
 import { readSheet } from "../../../test/sheet";
 
 const mermaid = vi.hoisted(() => ({
@@ -44,7 +43,6 @@ const PICTURE =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20"/></svg>';
 const PNG_BYTES = Uint8Array.from([0x89, 0x50, 0x4e, 0x47]);
 
-/** The picture the first copy was given, once it is drawn. */
 function copiedImage(actions: FakeActions) {
   return vi.mocked(actions.writeClipboardImage).mock.calls[0]![0];
 }
@@ -63,19 +61,6 @@ beforeEach(() => {
 });
 
 afterEach(cleanup);
-
-function draw(
-  source: string,
-  streaming = false,
-  actions: FakeActions = fakeActions(),
-) {
-  const view = render(
-    <ConversationActionsProvider value={actions}>
-      <Markdown source={source} streaming={streaming} />
-    </ConversationActionsProvider>,
-  );
-  return { ...view, actions };
-}
 
 const FLOW = "```mermaid\ngraph TD\n  A --> B\n```\n";
 
@@ -121,6 +106,14 @@ describe("an SVG prepared to be drawn", () => {
     const result = prepareSvg('<svg viewBox="0 0 4 2"><rect width="4"/></svg>');
     expect(result.ok).toBe(true);
     expect(result.ok && result.svg).toContain("<rect");
+  });
+
+  it("keeps nothing the markup has outside its <svg>", () => {
+    const result = prepareSvg(
+      `<?xml version="1.0"?><!-- before --><?xml-stylesheet href="https://example.com/a.css"?><!DOCTYPE svg SYSTEM "https://example.com/a.dtd">${PICTURE}<!-- after --><?after it?>`,
+    );
+    expect(result.ok && result.svg).toMatch(/^<svg [^]*<\/svg>$/u);
+    expect(result.ok && result.svg).not.toMatch(/<[!?]|example\.com/u);
   });
 
   it("writes the theme's ink as currentColor, unless the picture says", () => {
@@ -207,7 +200,7 @@ describe("the theme a diagram is drawn in", () => {
 
 describe("a diagram in an answer", () => {
   it("is never markup in the page: a script in an SVG stays in its image", () => {
-    draw(
+    drawMarkdown(
       '```svg\n<svg xmlns="http://www.w3.org/2000/svg" onload="x()"><script>x()</script><rect width="4" height="2"/></svg>\n```\n',
     );
     const image = screen.getByRole("img", { name: "SVG 画像" });
@@ -220,7 +213,7 @@ describe("a diagram in an answer", () => {
   });
 
   it("draws a closed mermaid block as a picture, from a data URL", async () => {
-    draw(`Here:\n\n${FLOW}`);
+    drawMarkdown(`Here:\n\n${FLOW}`);
     const image = await screen.findByRole("img", { name: "Mermaid の図" });
     expect(image.getAttribute("src")).toMatch(/^data:image\/svg\+xml/);
     expect(image).toHaveAttribute("width", "40");
@@ -235,14 +228,14 @@ describe("a diagram in an answer", () => {
   });
 
   it("draws an svg block as an image at once", () => {
-    draw("```svg\n" + PICTURE + "\n```\n");
+    drawMarkdown("```svg\n" + PICTURE + "\n```\n");
     const image = screen.getByRole("img", { name: "SVG 画像" });
     expect(decodeURIComponent(image.getAttribute("src")!)).toContain("<rect");
   });
 
   it("is code while its fence is open, and a picture once it closes", async () => {
     const open = "```mermaid\ngraph TD\n  A --> B\n";
-    const { rerender, actions } = draw(open, true);
+    const { rerender, actions } = drawMarkdown(open, undefined, true);
     expect(screen.queryByRole("img")).toBeNull();
     expect(document.querySelector(".conversation-code pre")?.textContent).toBe(
       "graph TD\n  A --> B",
@@ -260,7 +253,7 @@ describe("a diagram in an answer", () => {
 
   it("shows its code until Mermaid has drawn it", () => {
     mermaid.render.mockReturnValue(new Promise(() => {}));
-    draw(FLOW);
+    drawMarkdown(FLOW);
     expect(screen.queryByRole("img")).toBeNull();
     expect(document.querySelector(".conversation-code pre")?.textContent).toBe(
       "graph TD\n  A --> B",
@@ -268,7 +261,7 @@ describe("a diagram in an answer", () => {
   });
 
   it("turns in one place, which the scroll is anchored around and never in", async () => {
-    draw(FLOW);
+    drawMarkdown(FLOW);
     const place = document.querySelector(".conversation-diagram-place");
     expect(place?.querySelector(".conversation-code")).not.toBeNull();
     const image = await screen.findByRole("img", { name: "Mermaid の図" });
@@ -286,7 +279,7 @@ describe("a diagram in an answer", () => {
   });
 
   it("draws a source that will not draw as its code, with why", async () => {
-    draw("```mermaid\nbad graph\n```\n");
+    drawMarkdown("```mermaid\nbad graph\n```\n");
     expect(
       await screen.findByText(
         "図 を描画できません: Parse error on line 1: bad",
@@ -296,14 +289,16 @@ describe("a diagram in an answer", () => {
       "bad graph",
     );
     cleanup();
-    draw("```svg\n<svg xmlns='http://www.w3.org/2000/svg'><g></svg>\n```\n");
+    drawMarkdown(
+      "```svg\n<svg xmlns='http://www.w3.org/2000/svg'><g></svg>\n```\n",
+    );
     expect(
       screen.getByText(/^SVG を描画できません: SVG を解析できません/),
     ).toBeInTheDocument();
   });
 
   it("toggles between the picture and its source, by icon", async () => {
-    draw(FLOW);
+    drawMarkdown(FLOW);
     await screen.findByRole("img");
     const show = screen.getByRole("button", { name: "ソースを表示" });
     expect(show).toHaveAttribute("title", "ソースを表示");
@@ -313,7 +308,6 @@ describe("a diagram in an answer", () => {
     expect(document.querySelector(".conversation-code pre")?.textContent).toBe(
       "graph TD\n  A --> B",
     );
-    // Its source's copy is the code's.
     expect(
       screen.getByRole("button", { name: "コードをコピー" }),
     ).toBeInTheDocument();
@@ -322,7 +316,7 @@ describe("a diagram in an answer", () => {
   });
 
   it("copies the picture as a transparent PNG through main, and says so", async () => {
-    const { actions } = draw(FLOW);
+    const { actions } = drawMarkdown(FLOW);
     await screen.findByRole("img");
     const copy = screen.getByRole("button", { name: "画像をコピー" });
     await act(async () => {
@@ -341,7 +335,7 @@ describe("a diagram in an answer", () => {
   it("copies a picture drawn for a light page, whatever the screen's theme", async () => {
     document.documentElement.style.colorScheme = "dark";
     try {
-      draw(FLOW);
+      drawMarkdown(FLOW);
       await screen.findByRole("img");
       expect(mermaid.render).toHaveBeenLastCalledWith(
         "graph TD\n  A --> B",
@@ -355,7 +349,6 @@ describe("a diagram in an answer", () => {
         COPY_THEME,
       );
       expect(COPY_THEME.scheme).toBe("light");
-      // Dark ink, for a white or light ground.
       expect(parseCssColor(COPY_THEME.ink)!.r).toBeLessThan(0.25);
     } finally {
       document.documentElement.style.colorScheme = "";
@@ -363,7 +356,9 @@ describe("a diagram in an answer", () => {
   });
 
   it("copies an SVG with currentColor as the copy's dark ink", async () => {
-    draw("```svg\n<svg xmlns='http://www.w3.org/2000/svg'><g/></svg>\n```\n");
+    drawMarkdown(
+      "```svg\n<svg xmlns='http://www.w3.org/2000/svg'><g/></svg>\n```\n",
+    );
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "画像をコピー" }));
     });
@@ -373,7 +368,7 @@ describe("a diagram in an answer", () => {
 
   it("begins its copy at the press, the picture still being drawn", async () => {
     png.svgToPng.mockReturnValue(new Promise(() => undefined));
-    const { actions } = draw(FLOW);
+    const { actions } = drawMarkdown(FLOW);
     await screen.findByRole("img");
     fireEvent.click(screen.getByRole("button", { name: "画像をコピー" }));
     expect(actions.writeClipboardImage).toHaveBeenCalledOnce();
@@ -381,7 +376,7 @@ describe("a diagram in an answer", () => {
 
   it("does not say Copied when the picture could not be made", async () => {
     png.svgToPng.mockRejectedValue(new Error("no canvas"));
-    const { actions } = draw(FLOW);
+    const { actions } = drawMarkdown(FLOW);
     await screen.findByRole("img");
     const copy = screen.getByRole("button", { name: "画像をコピー" });
     await act(async () => {
@@ -396,7 +391,7 @@ describe("a diagram in an answer", () => {
       const actions = fakeActions({
         showContextMenu: vi.fn(() => Promise.resolve(id)),
       });
-      draw(FLOW, false, actions);
+      drawMarkdown(FLOW, actions);
       const image = await screen.findByRole("img");
       await act(async () => {
         fireEvent.contextMenu(image, { clientX: 12, clientY: 34 });
@@ -452,7 +447,7 @@ describe("a diagram in an answer", () => {
   });
 
   it("leaves a code block's right-click to the page", () => {
-    const { actions } = draw("```ts\nconst a = 1\n```\n");
+    const { actions } = drawMarkdown("```ts\nconst a = 1\n```\n");
     fireEvent.contextMenu(document.querySelector(".conversation-code pre")!);
     expect(actions.showContextMenu).not.toHaveBeenCalled();
   });

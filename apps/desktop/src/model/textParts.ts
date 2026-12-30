@@ -4,6 +4,10 @@ export interface TextSpan {
   readonly end: number;
 }
 
+/** Whether `span` is all in `of`, which may be the same: of characters, or of lines. */
+export const isSpanIn = (span: TextSpan, of: TextSpan): boolean =>
+  span.start >= of.start && span.end <= of.end;
+
 /**
  * A text cut where what was found in it stands: the words between as they
  * are, and each find in its place. `spans` in order, none over another.

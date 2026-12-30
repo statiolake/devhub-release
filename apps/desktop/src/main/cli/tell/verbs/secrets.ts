@@ -14,6 +14,7 @@ import {
 	SECRETS_PAGE,
 	sourceOf,
 	withRefUri,
+	KEPT_PASSPHRASE,
 } from "../../../../model/secretRef.js";
 import {
 	addLogin,
@@ -22,6 +23,7 @@ import {
 	removeLogin,
 	type LoginRecord,
 	unlistedSourceWords,
+	noLoginBy,
 } from "../../../secrets/logins.js";
 import { grantToggleName } from "../../../../model/commands.js";
 import { execAnswer, execWithSecrets } from "../../../secrets/exec.js";
@@ -30,6 +32,7 @@ import type { TellCall, VerbTable } from "../call.js";
 import { NO_AGENT, noAgentName } from "../caller.js";
 import type { TellAnswer, TellPorts } from "../ports.js";
 import { Refusal } from "../../../../model/refusal.js";
+import { succeeded } from "../../../../model/endedWords.js";
 
 type Ports = Pick<TellPorts, "secrets" | "browser" | "machine">;
 
@@ -69,7 +72,7 @@ export function secretsVerbs(
 	};
 }
 
-/** What was piped in as a secret, a `SecretValue` from here on; none: nothing was. */
+/** What was piped in as a secret; undefined: nothing was. */
 function piped(value: string | undefined): SecretValue | undefined {
 	return value === undefined || value === ""
 		? undefined
@@ -81,7 +84,6 @@ function piped(value: string | undefined): SecretValue | undefined {
  * (`VerbCard.by`). No answer, message or datum carries a value.
  */
 
-/** `secrets set`: the value piped in, kept at the reference. */
 async function set(
 	ports: Ports,
 	command: Extract<TellCommand, { verb: "secrets-set" }>,
@@ -105,7 +107,6 @@ async function set(
 	};
 }
 
-/** `secrets list`: the references that have a value. */
 async function list(
 	ports: Ports,
 	command: Extract<TellCommand, { verb: "secrets-list" }>,
@@ -121,7 +122,6 @@ async function list(
 	};
 }
 
-/** `secrets delete`. */
 async function remove(
 	ports: Ports,
 	command: Extract<TellCommand, { verb: "secrets-delete" }>,
@@ -130,7 +130,7 @@ async function remove(
 	const ref = storedRef(command.ref);
 	if (reservedRefProblem(ref) !== undefined)
 		throw new Refusal(
-			`${ref.uri} は DevHub が覚えた SSH の鍵のパスフレーズです。何も消していません。${SECRETS_PAGE}で消してください (どの鍵のものかの記録も一緒に消えます)。`,
+			`${ref.uri} は ${KEPT_PASSPHRASE}です。何も消していません。${SECRETS_PAGE}で消してください (どの鍵のものかの記録も一緒に消えます)。`,
 		);
 	const deleted = await store.delete(ref);
 	if (deleted) ports.secrets.changed();
@@ -142,7 +142,6 @@ async function remove(
 	};
 }
 
-/** `secrets refs`: every reference the settings make, with where. */
 function references(ports: Ports): TellAnswer {
 	const refs = ports.secrets.references();
 	return {
@@ -156,7 +155,6 @@ function references(ports: Ports): TellAnswer {
 	};
 }
 
-/** `secrets migrate`: the old forms moved to references. */
 async function migrate(ports: Ports): Promise<TellAnswer> {
 	const report = await ports.secrets.migrate();
 	return { message: migrationWords(report), data: report };
@@ -167,7 +165,7 @@ async function migrate(ports: Ports): Promise<TellAnswer> {
  * store at its reference. The person's too, and no answer holds a password.
  */
 
-/** A login as it is listed: everything of it but its password. */
+/** Everything of a login but its password. */
 function loginLine(record: LoginRecord): string {
 	return [
 		record.ref.uri,
@@ -177,7 +175,6 @@ function loginLine(record: LoginRecord): string {
 	].join("  ");
 }
 
-/** `secrets logins add`: the password piped in. */
 async function loginsAdd(
 	ports: Ports,
 	command: Extract<TellCommand, { verb: "secrets-logins-add" }>,
@@ -216,7 +213,6 @@ async function loginsAdd(
 	};
 }
 
-/** Said after `logins add` when `[credentials] sources` does not read its namespace. */
 function loginSourceWords(ports: Ports, text: string): string {
 	const words = unlistedSourceWords(
 		sourceOf(storedRef(text)),
@@ -225,7 +221,7 @@ function loginSourceWords(ports: Ports, text: string): string {
 	return words === "" ? "" : ` ${words}`;
 }
 
-/** `secrets logins edit`: what is given of it; its password with `--password`, piped in. */
+/** Its password with `--password`, piped in. */
 async function loginsEdit(
 	ports: Ports,
 	command: Extract<TellCommand, { verb: "secrets-logins-edit" }>,
@@ -257,7 +253,6 @@ async function loginsEdit(
 	};
 }
 
-/** `secrets logins remove`: the record and its password. */
 async function loginsRemove(
 	ports: Ports,
 	command: Extract<TellCommand, { verb: "secrets-logins-remove" }>,
@@ -265,19 +260,17 @@ async function loginsRemove(
 	const { store, credentials } = ports.secrets;
 	const { book } = credentials;
 	const ref = storedRef(command.ref);
-	const { removed, deleted } = await removeLogin(book, store, ref);
+	const { removed, deleted, gone } = await removeLogin(book, store, ref);
 	credentials.forget();
 	if (deleted) ports.secrets.changed();
 	return {
-		message:
-			removed || deleted
-				? `${command.ref} のログイン情報を消しました${deleted ? ` (パスワードも ${store.label} から)` : ""}。`
-				: `${command.ref} のログイン情報はありません。`,
+		message: gone
+			? `${command.ref} のログイン情報を消しました${deleted ? ` (パスワードも ${store.label} から)` : ""}。`
+			: noLoginBy(command.ref),
 		data: { ref: command.ref, removed, deleted },
 	};
 }
 
-/** `secrets logins list`: all, or those that match a page's origin. */
 function loginsList(
 	ports: Ports,
 	command: Extract<TellCommand, { verb: "secrets-logins-list" }>,
@@ -299,7 +292,6 @@ function loginsList(
 	};
 }
 
-/** `secrets approve`: what waits for the person's word. */
 function approvalsWaiting(ports: Ports): TellAnswer {
 	const waiting = ports.secrets.credentials.pending();
 	return {
@@ -316,7 +308,6 @@ function approvalsWaiting(ports: Ports): TellAnswer {
 	};
 }
 
-/** `secrets approve Q`: one of them approved. */
 function approve(
 	ports: Ports,
 	command: Extract<TellCommand, { verb: "secrets-approve" }>,
@@ -328,7 +319,6 @@ function approve(
 	return { message, data: { request: command.request } };
 }
 
-/** Who a line of the log is of. */
 function callerWords(by: AuditEntry["by"]): string {
 	switch (by.kind) {
 		case "agent":
@@ -341,7 +331,6 @@ function callerWords(by: AuditEntry["by"]): string {
 	}
 }
 
-/** `secrets log`: the fills and the runs with a secret, so far. */
 function log(ports: Ports): TellAnswer {
 	const { entries, unread } = ports.secrets.credentials.log();
 	const said =
@@ -369,11 +358,9 @@ function log(ports: Ports): TellAnswer {
 }
 
 /**
- * `secrets exec`: a program run with secrets of `[secrets] for_agents`
- * (`main/secrets/exec.ts`), on the caller's machine, in its directory.
- * An Agent's needs `secrets_for_programs`; every run, whoever asks, is
- * approved by the person. A program that ends other than with 0 is an
- * error carrying the same output, so the `devhub` that asked fails too.
+ * `secrets exec` (`main/secrets/exec.ts`), on the caller's machine, in its
+ * directory. A program that ends other than with 0 is an error carrying the
+ * same output, so the `devhub` that asked fails too.
  */
 async function secretsExec(
 	ports: Ports,
@@ -381,10 +368,7 @@ async function secretsExec(
 	command: Extract<TellCommand, { verb: "secrets-exec" }>,
 ): Promise<TellAnswer> {
 	const caller = call.caller;
-	const agent =
-		caller?.agentId === undefined
-			? undefined
-			: call.callerAgent(["secrets", "exec"]);
+	const agent = call.agentAsking(["secrets", "exec"]);
 	const workspaceId =
 		agent === undefined ? caller?.workspaceId : call.workspaceOf(agent).id;
 	const outcome = await execWithSecrets(
@@ -406,15 +390,15 @@ async function secretsExec(
 		},
 	);
 	const answer = execAnswer(outcome);
-	if (outcome.code !== 0) throw new Refusal(answer.message);
+	if (!succeeded(outcome)) throw new Refusal(answer.message);
 	return answer;
 }
 
 /**
- * `secrets askpass`: ssh's question answered (`main/secrets/ssh/`), the
- * value alone as the answer's message, for the askpass program to print
- * to ssh. DevHub's own ssh is known by its process, and an Agent by its
- * process or its origin (`whoConnected.ts`); anything else is a terminal that is not an Agent,
+ * ssh's question answered (`main/secrets/ssh/`), the value alone as the
+ * answer's message, for the askpass program to print to ssh. DevHub's own ssh
+ * is known by its process, and an Agent by its process or its origin
+ * (`whoConnected.ts`); anything else is a terminal that is not an Agent,
  * approved every time.
  */
 async function secretsAskpass(
@@ -423,10 +407,7 @@ async function secretsAskpass(
 	command: Extract<TellCommand, { verb: "secrets-askpass" }>,
 ): Promise<TellAnswer> {
 	const caller = call.caller;
-	const agent =
-		caller?.agentId === undefined
-			? undefined
-			: call.callerAgent(["secrets", "askpass"]);
+	const agent = call.agentAsking(["secrets", "askpass"]);
 	const value = await ports.secrets.ssh.askpass(
 		command.prompt,
 		caller?.ownSsh !== undefined

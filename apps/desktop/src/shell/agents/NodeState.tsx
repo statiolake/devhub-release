@@ -23,7 +23,6 @@ import {
 import { retryMark, retryWords } from "../../model/failedAct";
 import { clockTime, dateTime } from "../../model/clockTime";
 
-/** A node's state in words: a task's by the one function, with its number. */
 export function nodeStateWords(
   node: Pick<GraphNode, "state" | "place">,
 ): string {
@@ -35,10 +34,8 @@ export function nodeStateWords(
 }
 
 /**
- * A task's or a gate's state, as the status primitive says it: its mark
- * and its word. 処理中 held for a run slot (`TaskWire.queued`) is still
- * 処理中 in words, and its mark is the held one, so what runs now is the
- * only thing that turns.
+ * A task held for a run slot (`TaskWire.queued`) is still 処理中 in words; its
+ * mark is the held one, so what runs now is the only thing that turns.
  */
 export function NodeState({
   state,
@@ -49,7 +46,6 @@ export function NodeState({
   readonly state: GraphNodeState;
   readonly queued: boolean;
   readonly words: string;
-  /** The task it is the state of: stopped on a trouble, it says so. */
   readonly task: TaskWire | undefined;
 }) {
   if (state === "none") return null;
@@ -66,22 +62,13 @@ export function NodeState({
   );
 }
 
-/** Which step of its workflow a task is at, said on its own. */
 export const stepWords = (step: string): string => `工程: ${step}`;
 
-/**
- * The step of its workflow a task is at, by the name the flow gives it;
- * none when it is on no flow or matches no step of it.
- */
+/** None when it is on no flow or matches no step of it. */
 export function workflowStep(task: TaskWire | undefined): string | undefined {
   return stateIn(task?.workflow?.reading)?.name;
 }
 
-/**
- * The mark of a 処理中 task held for a member's run slot
- * (`TaskWire.queued`), beside its state in the task's view, as the node's
- * flag says it (`nodeFlags`).
- */
 export function QueuedMark() {
   return (
     <span className="mac-flag" title={QUEUED_TITLE}>
@@ -91,11 +78,8 @@ export function QueuedMark() {
 }
 
 /**
- * A node's flags, as its card and a popover's lists say them: held for a
- * run slot (`TaskWire.queued`; its state stays 処理中), and what DevHub
- * failed to do for it, with when it is tried again (`TaskWire.retry`).
- * Deadlines and everything derived from them are the leader's data and
- * drawn nowhere.
+ * What DevHub failed to do for it is `TaskWire.retry`. No flag comes from a
+ * deadline (`docs/design-language.md`, "Orchestrator plan").
  */
 export function nodeFlags(
   node: GraphNode,
@@ -120,8 +104,8 @@ export function nodeFlags(
 }
 
 /**
- * A gate's checks in words, `確認 10:12 → 次回 10:42`, wherever they are said:
- * `whole` with the dates and what the last one found, `short` on its node.
+ * `確認 10:12 → 次回 10:42`: `whole` with the dates and what the last check
+ * found, `short` on its node.
  */
 export function checkWords(
   check: NonNullable<GraphNode["check"]>,
@@ -137,12 +121,10 @@ export function checkWords(
   return `${said} → 次回 ${nextAt <= now ? "確認待ち" : at(nextAt)}`;
 }
 
-/** Who a gate waits on. */
 export const byWords = (by: string): string => `担当: ${by}`;
 
-/** A gate's whole say, on hover: who, when expected, its checks. */
 export function gateTooltip(node: GraphNode, now: number): string | undefined {
-  if (node.kind !== "gate") return undefined;
+  if (node.ref.kind !== "gate") return undefined;
   return [
     node.title,
     ...(node.by === undefined ? [] : [byWords(node.by)]),

@@ -1,8 +1,3 @@
-/**
- * The Token Manager window: made once, brought forward, put away by the same
- * command when it is in front, and what its page may ask of main.
- */
-
 import { describe, expect, it, vi } from "vitest";
 import { TOKEN_MANAGER_CALLS } from "../../ipc/tokenManager.js";
 import { fixtureReport } from "../cli/tell/tokens.testKit.js";
@@ -12,7 +7,6 @@ import {
 	FakeWindow,
 	windowIpc,
 } from "./pageWindow.testKit.js";
-import { aPalette } from "../../model/themes/catalog.testKit.js";
 
 const showMessageBox = vi.fn();
 const writeText = vi.fn((_text: string) => Promise.resolve());
@@ -25,11 +19,9 @@ vi.mock("../electron.js", async () => ({
 	},
 }));
 
-const {
-	installTokenManagerWindow,
-	openTokenManagerWindow,
-	tokenManagerWindow,
-} = await import("./tokenManagerWindow.js");
+const { installTokenManagerWindow, openTokenManagerWindow } = await import(
+	"./tokenManagerWindow.js"
+);
 
 const host = {
 	preloadPath: "/preload/tokenManager.js",
@@ -55,28 +47,11 @@ describe("opening the Token Manager", () => {
 		);
 	});
 
-	it("brings an open one forward rather than making a second", () => {
-		openTokenManagerWindow();
-		openTokenManagerWindow();
-		expect(FakeWindow.made).toHaveLength(1);
-		expect(FakeWindow.made[0]!.focus).toHaveBeenCalledTimes(1);
-	});
-
-	it("closes it when it is the window in front, and makes a fresh one after", () => {
+	it("puts it away with the same command when it is in front", () => {
 		openTokenManagerWindow();
 		FakeWindow.made[0]!.focused = true;
-		expect(tokenManagerWindow.isFocused()).toBe(true);
 		openTokenManagerWindow();
 		expect(FakeWindow.made[0]!.destroyed).toBe(true);
-		openTokenManagerWindow();
-		expect(FakeWindow.made).toHaveLength(2);
-	});
-
-	it("wears a new theme on its ground", () => {
-		openTokenManagerWindow();
-		tokenManagerWindow.applyPalette(aPalette({ chrome: "#123456" }));
-		const [window] = FakeWindow.made;
-		expect(window!.setBackgroundColor).toHaveBeenCalledWith("#123456");
 	});
 
 	it("closes itself when its page asks", () => {

@@ -1,11 +1,10 @@
-/**
- * The person's comments on a page (`comments.ts`, `browserComments.ts`):
- * the message they are sent as, what is kept and how much, and what is said
- * of one whose element has no place on the page — never dropped.
- */
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { nothingLeftOut } from "../storage/jsonFile.testKit.js";
-import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
+import {
+	aWorkspaceId,
+	anAgentId,
+	aNumberedWorkspaceId,
+} from "../../model/ids.testKit.js";
 import type { AgentId } from "../../model/ids.js";
 import {
 	FULL_SESSION,
@@ -186,6 +185,12 @@ describe("the message, of an element in an iframe", () => {
 	});
 });
 
+const W1 = aNumberedWorkspaceId(1);
+const W2 = aNumberedWorkspaceId(2);
+const W3 = aNumberedWorkspaceId(3);
+const W4 = aNumberedWorkspaceId(4);
+const W5 = aNumberedWorkspaceId(5);
+
 describe("what is kept", () => {
 	it("keeps the full session's, at most MAX_COMMENTS a Workspace, and reads back only comments", () => {
 		const many = Array.from({ length: MAX_COMMENTS + 5 }, (_, n) =>
@@ -193,19 +198,19 @@ describe("what is kept", () => {
 		);
 		const kept = keptComments(
 			new Map([
-				["w1", [comment("s", { secret: true }), ...many]],
-				["w2", [comment("s2", { secret: true })]],
+				[W1, [comment("s", { secret: true }), ...many]],
+				[W2, [comment("s2", { secret: true })]],
 			]),
 		);
-		expect(Object.keys(kept)).toEqual(["w1"]);
-		expect(kept["w1"]).toHaveLength(MAX_COMMENTS);
-		expect(kept["w1"]!.some((one) => one.secret === true)).toBe(false);
+		expect(Object.keys(kept)).toEqual([W1]);
+		expect(kept[W1]).toHaveLength(MAX_COMMENTS);
+		expect(kept[W1]!.some((one) => one.secret === true)).toBe(false);
 		const leftOut: string[] = [];
 		const read = readComments(
 			JSON.parse(
 				JSON.stringify({
 					...kept,
-					w3: [
+					[W3]: [
 						{ id: "broken" },
 						{ ...comment("frames"), frames: [{ selector: "#pay" }] },
 						comment("ok", {
@@ -213,8 +218,8 @@ describe("what is kept", () => {
 							frames: [{ selector: "#pay", xpath: "/html/body/iframe" }],
 						}),
 					],
-					w4: "nonsense",
-					w5: [
+					[W4]: "nonsense",
+					[W5]: [
 						"/kept/a.jpg",
 						"/kept/../home/user/key",
 						"/home/user/key",
@@ -227,28 +232,28 @@ describe("what is kept", () => {
 			(record) => leftOut.push(record),
 		);
 		expect(leftOut).toEqual([
-			"ワークスペース w3 のページへのコメントの 1 件",
-			"ワークスペース w3 のページへのコメントの 1 件",
-			"ワークスペース w4 のページへのコメント",
+			`ワークスペース ${W3} のページへのコメントの 1 件`,
+			`ワークスペース ${W3} のページへのコメントの 1 件`,
+			`ワークスペース ${W4} のページへのコメント`,
 		]);
 		// A picture is one DevHub wrote, in its folder, or none.
-		expect(read["w5"]!.map((one) => one.screenshot)).toEqual([
+		expect(read[W5]!.map((one) => one.screenshot)).toEqual([
 			"/kept/a.jpg",
 			undefined,
 			undefined,
 			undefined,
 			undefined,
 		]);
-		expect(read["w1"]).toHaveLength(MAX_COMMENTS);
-		expect(read["w3"]!.map((one) => one.id)).toEqual(["ok"]);
-		expect(read["w3"]![0]!.frames).toEqual([
+		expect(read[W1]).toHaveLength(MAX_COMMENTS);
+		expect(read[W3]!.map((one) => one.id)).toEqual(["ok"]);
+		expect(read[W3]![0]!.frames).toEqual([
 			{ selector: "#pay", xpath: "/html/body/iframe" },
 		]);
 		// Why it has no picture is said after a restart too.
-		expect(commentsMessage(read["w3"]!)).toContain(
+		expect(commentsMessage(read[W3]!)).toContain(
 			"DevHub が入力したシークレットの値",
 		);
-		expect(read["w4"]).toBeUndefined();
+		expect(read[W4]).toBeUndefined();
 		expect(readComments(undefined, "/kept", nothingLeftOut)).toEqual({});
 		expect(addRefusal(MAX_COMMENTS - 1)).toBeUndefined();
 		expect(addRefusal(MAX_COMMENTS)).toMatch(
@@ -278,7 +283,6 @@ const modelOf = ({ x, y, width, height }: Box) => {
 	return { model: { content: quad, border: quad, width, height } };
 };
 
-/** A browser on the page these tests comment on, none of its elements drawn. */
 const onSettingsPage = () =>
 	fakeBrowser("https://app.example.test/settings", () => ({}));
 
@@ -430,7 +434,7 @@ describe("the pictures of comments whose file did not read", () => {
 		const { pictures } = start((folder) =>
 			JSON.stringify({
 				comments: {
-					w1: [{ ...kept, screenshot: join(folder, PICTURE) }, { id: 1 }],
+					[W1]: [{ ...kept, screenshot: join(folder, PICTURE) }, { id: 1 }],
 				},
 			}),
 		);
@@ -474,13 +478,13 @@ describe("the comments of a Workspace", () => {
 		const { browser } = onSettingsPage();
 		const words = `${"長".repeat(20_000)}終わり`;
 		const { comments, delivered, saved } = host(browser, {
-			w1: [comment("a")],
+			[W1]: [comment("a")],
 		});
-		comments.edit(aWorkspaceId("w1"), "a", words);
+		comments.edit(W1, "a", words);
 		expect(
-			readComments(saved.at(-1), "/kept", nothingLeftOut)["w1"]![0]!.comment,
+			readComments(saved.at(-1), "/kept", nothingLeftOut)[W1]![0]!.comment,
 		).toBe(words);
-		comments.send(aWorkspaceId("w1"), []);
+		comments.send(W1, []);
 		expect(delivered[0]!.text).toContain(words);
 		comments.dispose();
 	});
@@ -596,7 +600,7 @@ describe("the comments of a Workspace", () => {
 			"   - 画像: 添付の 2 枚目",
 		]);
 		const said =
-			"2 番のコメントの画像は付けていません（1 通でエージェントに送れる画像は合わせて 25 MB まで）。3 番のコメントの画像は、ファイルを読めなかったので付けていません。画像も見せるには、その要素を選び直して、別に送ってください。";
+			"2 番のコメントの画像は、前の画像と合わせると大きすぎるため（1 通でエージェントに送れる画像は合わせて 25 MB まで）付けていません。3 番のコメントの画像は、撮ってあった画像のファイルを読めなかったため付けていません。画像も見せるには、その要素を選び直して、別に送ってください。";
 		expect(comments.wire(aWorkspaceId("w1"))!.note?.text).toContain(said);
 		delivered[0]!.done(true);
 		expect(comments.wire(aWorkspaceId("w1"))!.note?.text).toContain(said);
@@ -692,7 +696,7 @@ function pickableBrowser(
 		readonly container?: BrowserContainer;
 		/** Chromium's answer to turning its picker on, held until this settles. */
 		readonly armed?: Promise<void>;
-		/** The tab's first page still loading: not handed to Agents yet. */
+		/** The tab's first page still loading. */
 		readonly loadingFirst?: boolean;
 		/** The iframe of another site that has the keyboard: its address. */
 		readonly focusedFrame?: string;

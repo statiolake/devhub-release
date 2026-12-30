@@ -1,34 +1,12 @@
 /**
- * The person's pictures with their words to the orchestrator's agents: an
- * instruction about a task (the task popover's composer) and an answer to an
- * escalation (`docs/orchestrator.md`, "Pictures with the person's words").
- *
- * The page sends each picture's bytes (`PictureUpload`; on the phone's wire
- * as `{ "$bytes": … }`, `ipc/webWire.ts`). They are written **once**, the
- * way an escalation's `--attach` files are (`attachments.ts`), into the
- * folder of what they are about under `<userData>/devhub/`:
- *
- * - an answer's into its escalation's folder, `escalations/<id>/`, beside
- *   the question's own attachments (`answer-…`, never a member's `a1-…`);
- * - an instruction's into its task's folder, `tasks/<id>/` (`instruction-…`);
- * - those of one still unsent when its task ended into `unsent/`
- *   (`task-<id>-…`): the person is told where, and for how long
- *   (`UNSENT_KEPT_DAYS`, `releaseUnsent`).
- *
- * The record that carries the words (`Task.instruction`, the answer's
- * `person.answered` event) holds the copies' paths, and nothing else holds
- * them: no bytes in `orchestrator-tasks.json`, no second copy. The bytes are
- * read again only when the words are sent (`readPersonPicture`), as the
- * image blocks of the message — so the pictures wait wherever the words wait
- * (off, the members' cap, a restart).
- *
- * Only what a CLI reads as an image (`MESSAGE_PICTURES`; the page has made
- * anything else a PNG), told by the bytes, at most `MAX_FILE` each and
- * `MESSAGE_PICTURES_BYTES` for one message.
+ * The person's pictures with their words to the orchestrator's agents
+ * (`docs/orchestrator.md`, "Pictures with the person's words"): written once,
+ * the way an escalation's `--attach` files are (`attachments.ts`), into the
+ * folder of what they are about, and read again only when the words are sent.
  */
 
-import type { Subject } from "../../model/subject.js";
-import { uniquePictureName } from "../../model/escalationVisuals.js";
+import type { BoardRef } from "../../model/archive.js";
+import { pictureNamesBeside } from "../../model/escalationVisuals.js";
 import { megabytes } from "../../model/amounts.js";
 import {
 	MESSAGE_PICTURES_LIMIT,
@@ -36,13 +14,10 @@ import {
 } from "../../model/messagePictures.js";
 import { DAY_MS } from "../../model/clock.js";
 import { failureText } from "../../model/failure.js";
-import {
-	isNumbered,
-	escalationId,
-	taskId,
-	type TaskId,
-	type EscalationId,
-} from "../../model/orchestrationIds.js";
+import type {
+	EscalationNumber,
+	TaskNumber,
+} from "../../model/orchestrationNumbers.js";
 import {
 	existsSync,
 	mkdirSync,
@@ -74,39 +49,31 @@ export class PictureError extends Refusal {
 	override readonly name = "PictureError";
 }
 
-/** What the person's pictures are about: the folder they are kept in. */
-export type PictureSubject =
-	| { readonly kind: "escalation"; readonly id: EscalationId }
-	| Extract<Subject, { kind: "task" }>;
-
-/** `<userData>/devhub/…`: the folder of the folders of every `kind`. */
-export function picturesOf(
-	devhubRoot: string,
-	kind: PictureSubject["kind"],
-): string {
+/**
+ * `<userData>/devhub/…`: the folder of the folders of every `kind`, each named by
+ * its number, for the person and the Agents who read the paths.
+ */
+export function picturesOf(devhubRoot: string, kind: BoardRef["kind"]): string {
 	return join(devhubRoot, kind === "escalation" ? "escalations" : "tasks");
 }
 
-/** What a subject's folder is named: its number. */
 const SUBJECT_NUMBER = "[1-9][0-9]*";
 export const SUBJECT_FOLDER = new RegExp(`^${SUBJECT_NUMBER}$`, "u");
 
 /** The subject's own folder; an escalation's holds its attachments too (`shell/escalationFolders.ts`). */
-export function pictureFolder(
-	devhubRoot: string,
-	subject: PictureSubject,
-): string {
-	return join(picturesOf(devhubRoot, subject.kind), String(subject.id));
+export function pictureFolder(devhubRoot: string, subject: BoardRef): string {
+	return join(picturesOf(devhubRoot, subject.kind), String(subject.number));
 }
 
-/** Where the pictures of words that were never sent are. */
 function unsentFolder(devhubRoot: string): string {
 	return join(devhubRoot, "unsent");
 }
 
-/** How the name of each begins, its task's number after it: what `releaseUnsent` knows them by. */
-const UNSENT = "task-";
-const UNSENT_NAME = new RegExp(`^${UNSENT}${SUBJECT_NUMBER}-`, "u");
+const UNSENT = "task";
+const UNSENT_NAME = new RegExp(
+	`^${UNSENT}(-${SUBJECT_NUMBER})?-${SUBJECT_NUMBER}`,
+	"u",
+);
 
 /**
  * The pictures of words to `task` that were never sent, kept for
@@ -115,12 +82,13 @@ const UNSENT_NAME = new RegExp(`^${UNSENT}${SUBJECT_NUMBER}-`, "u");
  */
 export function keepUnsent(
 	devhubRoot: string,
-	task: TaskId,
+	/** Undefined: no record of it was kept. */
+	task: TaskNumber | undefined,
 	pictures: readonly PictureUpload[],
 ): readonly string[] {
 	return writePictures(
 		unsentFolder(devhubRoot),
-		`${UNSENT}${String(task)}`,
+		task === undefined ? UNSENT : `${UNSENT}-${String(task)}`,
 		pictures,
 	);
 }
@@ -156,7 +124,7 @@ export function releaseUnsent(
  */
 export function releaseFolders(
 	devhubRoot: string,
-	held: (subject: PictureSubject) => boolean,
+	held: (subject: BoardRef) => boolean,
 ): readonly string[] {
 	const removed: string[] = [];
 	for (const kind of ["task", "escalation"] as const) {
@@ -170,11 +138,10 @@ export function releaseFolders(
 		for (const name of names) {
 			if (!SUBJECT_FOLDER.test(name)) continue;
 			const number = Number(name);
-			if (!isNumbered(number)) continue;
-			const subject: PictureSubject =
+			const subject =
 				kind === "task"
-					? { kind, id: taskId(number) }
-					: { kind, id: escalationId(number) };
+					? { kind, number: number as TaskNumber }
+					: { kind, number: number as EscalationNumber };
 			if (held(subject)) continue;
 			const folder = pictureFolder(devhubRoot, subject);
 			rmSync(folder, { recursive: true, force: true });
@@ -231,12 +198,7 @@ export function keepPictures(
 	return writePictures(folder, prefix, pictures);
 }
 
-/**
- * Write `pictures` into `folder`, each once, named `<prefix>-<n>.<ext>` (the
- * extension its bytes say), never over a file already there: the copies'
- * paths, in order. Nothing is written when one is not what a model reads as
- * an image.
- */
+/** The copies' paths, in order; no picture is written when one is not what a model reads as an image. */
 function writePictures(
 	folder: string,
 	prefix: string,
@@ -249,15 +211,13 @@ function writePictures(
 				`${calledPicture(picture)} は ${pictureNames(MESSAGE_PICTURES)} の画像ではありません。エージェントが画像として読めるのはそれだけです。`,
 			);
 	mkdirSync(folder, { recursive: true });
-	const taken = new Set(readdirSync(folder));
+	const nameFor = pictureNamesBeside(readdirSync(folder));
 	return pictures.map((picture, index) => {
 		const extension = messagePicture(picture.bytes)!.endings[0];
-		const name = uniquePictureName(
-			`${prefix}-${String(index + 1)}${extension}`,
-			taken,
+		const path = join(
+			folder,
+			nameFor(`${prefix}-${String(index + 1)}${extension}`),
 		);
-		taken.add(name);
-		const path = join(folder, name);
 		writeFileSync(path, picture.bytes, { flag: "wx" });
 		return path;
 	});

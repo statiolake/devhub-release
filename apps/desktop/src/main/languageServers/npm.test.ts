@@ -1,13 +1,11 @@
-/** What of an npm install is recorded, and refused when it cannot be (`npm.ts`). */
-
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { npmArtifacts, npmBin } from "./npm.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 function installed(packages: Record<string, unknown>): string {
-	const directory = mkdtempSync(join(tmpdir(), "devhub-npm-"));
+	const directory = makeTempDir("devhub-npm-");
 	writeFileSync(
 		join(directory, "package-lock.json"),
 		JSON.stringify({ packages: { "": {}, ...packages } }),
@@ -51,7 +49,7 @@ describe("npmArtifacts", () => {
 
 describe("npmBin", () => {
 	function linked(target: string): string {
-		const directory = mkdtempSync(join(tmpdir(), "devhub-npm-"));
+		const directory = makeTempDir("devhub-npm-");
 		mkdirSync(join(directory, "node_modules", ".bin"), { recursive: true });
 		symlinkSync(target, join(directory, "node_modules", ".bin", "server"));
 		return directory;

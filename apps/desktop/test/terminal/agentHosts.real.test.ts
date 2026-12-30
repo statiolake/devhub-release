@@ -1,8 +1,4 @@
-/**
- * A GUI Agent's host in a real tmux: the program the Agent's PTY runs
- * (`agent/conversation/hostScript.ts`), started, talked to and, when a new
- * DevHub finds it, taken up again.
- */
+/** A GUI Agent's host (`agent/conversation/hostScript.ts`) in a real tmux. */
 
 import { OWNER } from "../../src/main/terminal/tmux.testKit";
 import { identify, isRunning } from "../../src/main/ownedProcess.testKit.js";
@@ -45,12 +41,7 @@ import { wireAgents } from "../../src/main/shell/agentWiring";
 import { CancellationToken } from "../../src/main/terminal/ports";
 import type { TmuxTerminalRuntime } from "../../src/main/terminal/tmux";
 import { AppModel } from "../../src/model/appModel";
-import {
-  agentId,
-  workspaceId,
-  agentProfileId,
-  type AgentId,
-} from "../../src/model/ids";
+import { agentProfileId, type AgentId } from "../../src/model/ids";
 import { Workspace } from "../../src/model/workspace";
 import { workspaceLocation } from "../../src/model/location";
 import { AgentProfile } from "../../src/model/agentProfile";
@@ -66,14 +57,11 @@ import { THIS_MACHINE } from "../../src/model/machineId.js";
 afterEach(stopFixtures);
 
 /**
- * A GUI Agent's host, as the Agent session it is.
- *
- * `hostLink.test.ts` runs the host as a bare process group; this is the part
- * only tmux can show. The session *is* the host, so DevHub's Stop — the same
- * `terminate` a TUI Agent gets — has to end it without an `exit` written,
- * which is how "stopped" stays distinguishable from "ended"; and an agent that
- * exits on its own has to take the session with it and leave its status
- * behind.
+ * What only tmux can show of the host (`hostLink.test.ts` runs it as a bare
+ * process group). The session is the host, so Stop has to end it without an
+ * `exit` written, which is how "stopped" stays distinguishable from "ended";
+ * and an agent that exits on its own has to take the session with it and leave
+ * its status behind.
  */
 describe(
   "a GUI Agent's host in its tmux session",
@@ -193,8 +181,8 @@ describe(
       for await (const line of lines) {
         throw new Error(`nothing more was written, and yet: ${line.line}`);
       }
-      // The session goes when its command does, which is the host writing
-      // its ending and returning: the reconcile round's one signal.
+      // The session goes when its command does: the reconcile round's one
+      // signal.
       for (let attempt = 0; attempt < 100; attempt += 1) {
         if ((await listAgents(test.runtime)).length === 0) break;
         await new Promise((resolve) => setTimeout(resolve, 50));
@@ -208,10 +196,8 @@ describe(
 );
 
 /**
- * A GUI Agent across a restart of DevHub, as the wiring lives it: launched,
- * read by the round, then DevHub gone and a new one wired up on the same
- * tmux and the same host files — which must find the conversation again from
- * the journal, by itself, with nobody attaching.
+ * DevHub gone, a new one on the same tmux and the same host files must find the
+ * conversation again from the journal, by itself, with nobody attaching.
  */
 describe(
   "a GUI Agent across a restart of DevHub",
@@ -226,10 +212,9 @@ describe(
         import.meta.url,
       ),
     );
-    const WORKSPACE = workspaceId("00000000-0000-4000-8000-0000000000f5");
-    const AGENT = agentId("00000000-0000-4000-8000-0000000000f6");
+    const WORKSPACE = aWorkspaceId("00000000-0000-4000-8000-0000000000f5");
+    const AGENT = anAgentId("00000000-0000-4000-8000-0000000000f6");
 
-    /** This machine, with its home where the fixture's is. */
     const machineAt = (home: string, broken = false): Runtime =>
       overriding(localRuntime(), {
         home: () =>
@@ -240,12 +225,11 @@ describe(
             : Promise.resolve(home),
       });
 
-    /** One DevHub's wiring of the Agents, over the same model, tmux and home. */
     function devhub(
       model: AppModel,
       tmux: TmuxTerminalRuntime,
       machine: Runtime,
-      /** tmux refuses to respawn a pane: the reason it gives. */
+      /** The reason tmux gives as it refuses to respawn a pane. */
       noRespawn?: string,
     ) {
       const reports: string[] = [];
@@ -288,10 +272,6 @@ describe(
     /** The session the fixture's `system/init` names. */
     const SESSION = "00000000-0000-4000-8000-000000000001";
 
-    /**
-     * Rounds until the Agent reads as `status` and `also` holds of its
-     * conversation, or the reason it never did.
-     */
     async function roundsUntil(
       one: ReturnType<typeof devhub>,
       status: string,
@@ -319,9 +299,8 @@ describe(
     /**
      * The conversation has read all the fake CLI prints before it waits for a
      * turn. `idle` alone is not that: the Agent is idle from the answer to
-     * `initialize` on, and the answer to `mcp_status` and then `system/init`
-     * — the line that names the session, and the last one — come after it, in
-     * the journal the round may be reading while they are written.
+     * `initialize` on, and `system/init`, which names the session and is the
+     * last line, comes after it.
      */
     function sessionNamed(facts: ConversationFacts): boolean {
       return facts.sessionId === SESSION;
@@ -417,11 +396,10 @@ describe(
 
       await conversation.restart();
 
-      // Nothing for the person: no notice, the Agent as it was.
       expect(first.reports).toEqual([]);
       expect(conversation.facts().observation.failure).toBeUndefined();
       expect(conversation.facts().sessionId).toBe(session);
-      // The same session of tmux, a host of this DevHub's in it.
+      // The same session of tmux.
       expect((await listAgents(test.runtime)).map((each) => each.id)).toEqual(
         before,
       );
@@ -436,14 +414,13 @@ describe(
       expect(pidIn("cli")).not.toBe(oldCli);
       expect(existsSync(join(directory, "cli.start"))).toBe(true);
       expect(existsSync(join(directory, "replacing"))).toBe(false);
-      // The same journal, gone on with.
       expect(statSync(join(directory, "out")).size).toBeGreaterThan(journal);
-      // The old host and its CLI are gone (a zombie has ended).
+      // A zombie has ended.
       for (const pid of [oldHost, oldCli])
         expect(isRunning(identify(pid))).toBe(false);
 
-      // The new CLI is on the session (the fake plays this only when it
-      // was started with `--resume` of that one), and takes the next turn.
+      // The fake plays this only when it was started with `--resume` of that
+      // session.
       await say("Go on");
       await said("Going on.");
       expect(first.reports).toEqual([]);
@@ -468,7 +445,6 @@ describe(
             "FAKE_AGENT_RESUME_SCRIPT",
             join(FIXTURES, "claude-restart.restarted.ndjson"),
           ],
-          // Started on any other session, the fake exits instead.
           ["FAKE_AGENT_RESUME_SESSION", session],
         ]),
       );
@@ -503,7 +479,6 @@ describe(
         failure: undefined,
       });
       expect((await second.adapter.reconcile(THIS_MACHINE)).exited).toEqual([]);
-      // Nothing was started for it.
       expect(await second.wiring.sessions.list(THIS_MACHINE)).toEqual([]);
 
       await sayTo(second, "Go on");
@@ -552,12 +527,12 @@ describe(
       const sentence = "「Fake Claude」の CLI を起動し直せませんでした。";
       expect(failure).toBeInstanceOf(HostLinkFailure);
       expect((failure as HostLinkFailure).code).toBe("not_replaced");
-      // The sentence, and nothing of the program's: no path, pid or tmux text.
+      // Nothing of the program's: no path, pid or tmux text.
       expect((failure as HostLinkFailure).message).toBe(
         `${sentence}このエージェントを閉じて、新しいエージェントの「セッションを再開」から同じ会話を続けられます。`,
       );
       expect(second.reports).toEqual([sentence]);
-      // The host is as it was: nothing signalled, nothing left behind.
+      // The host is as it was.
       expect(existsSync(join(directory, "replacing"))).toBe(false);
       expect(readFileSync(join(directory, "cli"), "utf8")).toBe(cli);
       expect(await roundsUntil(second, "idle", sessionNamed)).toMatchObject({
@@ -578,7 +553,7 @@ describe(
         await first.wiring.conversations.of(AGENT)
       ).snapshot();
 
-      // DevHub goes: its conversation stops following, the host keeps running.
+      // Its conversation stops following, the host keeps running.
       await first.wiring.conversations.registry.close(AGENT);
 
       // The journal holds nothing after `system/init` until a turn is sent, so
@@ -589,7 +564,7 @@ describe(
       const after = await (
         await second.wiring.conversations.of(AGENT)
       ).snapshot();
-      // The same transcript; only the moment each was read differs.
+      // Only the moment each was read differs.
       expect(after.transcript).toEqual({
         ...before.transcript,
         asOf: after.transcript.asOf,
@@ -597,8 +572,8 @@ describe(
       expect(after.transcript.asOf).toBeGreaterThanOrEqual(
         before.transcript.asOf!,
       );
-      // It was not greeted a second time: the greeting, and the one
-      // question about its MCP servers the greeting's answer asked.
+      // Greeted once: the second is the question about its MCP servers the
+      // greeting's answer asked.
       const sent = await new HostLink(
         localRuntime(),
         agentStateDirectory(home, "0123456789ab", AGENT),

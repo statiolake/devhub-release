@@ -1,4 +1,4 @@
-/** The steps of a start (`bootstrapShell.ts`) known by name elsewhere too: the person reads the name when one fails. */
+/** The person reads the name when a step fails. */
 export const START_STEPS = {
 	commands: "devhubコマンドの受付",
 	settings: "設定の読み込み",
@@ -11,5 +11,5 @@ export const START_STEPS = {
 	record: "起動の記録",
 } as const;
 
-/** What the startup trace says as the step `name` is done. */
+/** The startup trace's mark for the end of the step. */
 export const stepTrace = (name: string): string => `main:${name}`;

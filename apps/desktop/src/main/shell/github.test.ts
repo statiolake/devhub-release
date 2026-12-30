@@ -1,5 +1,3 @@
-/** What GitHub says of a branch, a pull request and an Issue, and what the answers can come to. */
-
 import { drawnAs } from "../agent/conversation/conversation.testKit.js";
 import { parseGitHubItemUrl } from "../../model/github.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -91,8 +89,8 @@ const FORKED = {
 
 /**
  * GitHub as a branch's read meets it: REST's pull requests of a head, its
- * Issue, and the head commit's check runs and status; GraphQL's details of
- * the pull requests and the Issues' Projects, by node id.
+ * Issue, and the head commit's check runs and status; GraphQL's details by node
+ * id.
  */
 function withPullRequests(
 	pulls: readonly ReturnType<typeof pullRequest>[],
@@ -215,13 +213,6 @@ beforeEach(() => {
 	resetGitHubBudgets();
 });
 
-/**
- * A branch's pull request is asked of REST by its head — `owner:branch` —
- * rather than by reading pull requests' bodies for a closing keyword. That is
- * what makes a merged pull request, a closed one, and a pull request on a
- * branch that names no Issue all visible; these are the small decisions that
- * answer leaves open.
- */
 describe("the pull request a branch is about", () => {
 	it("is the one out from the branch, whatever its body says", async () => {
 		withPullRequests([pullRequest({ number: 7 })]);
@@ -234,7 +225,6 @@ describe("the pull request a branch is about", () => {
 			nodeId: "PR_7",
 			title: "Tidy the picker",
 			state: "open",
-			// Nobody asks a row's pull request what Projects it is on.
 			boards: [],
 			boardsUnread: "partial",
 			pull: { conversations: { unresolved: 0, uncounted: 0 } },
@@ -261,8 +251,7 @@ describe("the pull request a branch is about", () => {
 	});
 
 	it("asks a tracker's Issue of the tracker, and the pull request of the code repository", async () => {
-		// `feature/acme/tracker#128-tidy` in a clone of example/widget: the
-		// Issue is acme/tracker#128, never example/widget#128.
+		// `feature/acme/tracker#128-tidy` in a clone of example/widget.
 		const fetchMock = withPullRequests([]);
 		const status = await readBranchStatus(
 			{
@@ -352,11 +341,6 @@ describe("the pull request a branch is about", () => {
 	});
 });
 
-/**
- * What only GraphQL says of the pull request — its review decision, its
- * conversations, its CI verdict — is read again only when REST saw something
- * move, or the floor went by.
- */
 describe("GraphQL, on demand, for a branch", () => {
 	const graphql = (fetchMock: ReturnType<typeof vi.fn>) =>
 		urlsOf(fetchMock).filter((url) => url.endsWith("/graphql")).length;
@@ -370,7 +354,7 @@ describe("GraphQL, on demand, for a branch", () => {
 	it("is not asked again while REST sees nothing move, and is after the floor", async () => {
 		const fetchMock = withPullRequests([pullRequest({ number: 7 })]);
 		await readBranchStatus(REFERENCE, "token", 1_000);
-		// Details and the Issue's Projects: two GraphQL requests.
+		// The pull request's details and the Issue's Projects.
 		expect(graphql(fetchMock)).toBe(2);
 		await readBranchStatus(REFERENCE, "token", 61_000);
 		expect(graphql(fetchMock)).toBe(2);
@@ -448,7 +432,7 @@ describe("GraphQL, on demand, for a branch", () => {
 	});
 });
 
-/** Review threads, as GitHub lists them: oldest first, resolved or not. */
+/** Review threads, as GitHub lists them. */
 function threads(resolved: readonly boolean[], totalCount = resolved.length) {
 	return {
 		totalCount,
@@ -550,10 +534,7 @@ describe("the conversations in a branch's pull request", () => {
 	});
 });
 
-/**
- * The head commit's CI rollup, as GitHub answers it: the verdict, and the
- * counts by state of check runs and of commit statuses.
- */
+/** The head commit's CI rollup, as GitHub answers it. */
 function rollup(
 	state: string,
 	checkRuns: Record<string, number>,
@@ -583,11 +564,6 @@ function rollup(
 	};
 }
 
-/**
- * What the pull request's CI says: GitHub's own rollup on its head commit
- * (GraphQL — REST's check runs do not carry branch protection's EXPECTED),
- * never one recomputed from REST.
- */
 describe("the CI of a branch's pull request", () => {
 	async function checksOf(commits: unknown) {
 		withPullRequests([pullRequest({ commits })]);
@@ -891,7 +867,6 @@ describe("a refusal", () => {
 	});
 });
 
-/** What a failure is drawn as, once whatever raised it has settled. */
 describe("an Issue's Projects lanes", () => {
 	/** The fake GitHub, with GraphQL's answer about Projects replaced. */
 	function withLanes(answer: (ids: readonly string[]) => unknown) {
@@ -973,7 +948,6 @@ describe("an Issue's Projects lanes", () => {
 	});
 });
 
-/** However many there are, they are one look: nobody waits for a next round. */
 describe("many branches at once", () => {
 	/** `count` branches of one repository, each with an Issue and a pull request. */
 	function branches(count: number): readonly BranchReference[] {
@@ -1173,8 +1147,7 @@ describe("many branches at once", () => {
 		const [held] = (await look(branches(1), Date.now(), 0)).flat();
 		expect(held?.status?.pullRequest?.pull?.review).toBe("approved");
 		expect(held?.failure?.until).toBe(reset * 1000);
-		// Until then GraphQL is not asked at all, and one with nothing known
-		// has nothing but the reason.
+		// One known, one not.
 		const before = sent.length;
 		const answers = (await look(branches(2), Date.now(), 0)).flat();
 		expect(sent).toHaveLength(before);

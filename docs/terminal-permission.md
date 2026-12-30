@@ -5,7 +5,7 @@ run outside DevHub — may do with it, as **grants** of the one grant list
 (`model/grants.ts`, the group ターミナル): the list, words, store,
 status item and Settings group an Agent's browser grants use
 (`docs/browser.md`, "What an Agent may do"), with the terminal as the
-holder (`docs/decisions/layout.md`, record 2). What each grant lets
+holder. What each grant lets
 through is one rule, `terminalVerdict` in `model/terminalAccess.ts`, which
 the pane gate reads (`PaneRights`, `main/pane/paneRights.ts`); the
 status bar, Settings, `pane access`, `pane list` and the refusals say the
@@ -43,11 +43,31 @@ terminal's grants, for an Agent to read before it tries. Like the rest of
 the gate, this guards against a mistake, not an adversary: the processes
 an Agent runs can still reach the terminals by other means.
 
-Arranging, stopping and closing panes is apart from the grants: an Agent
-does those in its own panes and in those the person let it have, and asks
-in the others (`docs/decisions/layout.md`, "Who may do what").
-
 **The person is never held to them**: they type and run anything.
+
+## Whose a pane is
+
+Arranging, stopping and closing panes is apart from the grants
+(`PaneRights`). DevHub keeps who opened each pane, an Agent or a program
+DevHub did not start, over a restart (`main/pane/owners.ts`); one with no
+record is the person's. Anyone but the person does those in a pane of its own
+and in one the person let it have (`pane share`, or 「このペーン」 to a
+question), and in any other is asked about: a signal, closing, moving, sizing
+or zooming it, equalizing a tab that holds one.
+
+An Agent's pane is also the Agent's that started it (`parent`), and, while it
+is under the orchestrator's management, the orchestrator's and its forks'
+(`AppModel.agentIsOf`). What a command does to an Agent in the person's place
+goes by the same: its own at once, any other's when the person says so
+(`cli/tell/othersAgents.ts`). Those are the commands that end it (`agent stop`,
+`agent restart`, `agent resume` over a broken row, `workspace close`), take it
+over (`agent manage`, `task bind`), steer it (`agent interrupt`, `agent goal`,
+`agent loop`) or speak for the person (`agent answer`). What an Agent says to
+another under its own name (`agent send`, `agent ask`) is not asked about here.
+
+The question names an Agent as the Sidebar does. A request whose `DEVHUB_ORIGIN`
+names an Agent DevHub does not have stays guarded as an Agent, and is said once,
+as a notice naming the id.
 
 ## What a terminal starts with, and how long a change lasts
 
@@ -84,22 +104,9 @@ is judged by what it would start with: refused without 文字を打つ, run
 unasked with 確かめずに実行する, asked otherwise. A terminal with no
 command is made whatever the default.
 
-The default is for a file that does not have the key. A key that is
-there and cannot be read (not a list, or a list with a name that is not
-one of the three) gives **no grants**, not the default, until it is
-rewritten: the notice names the key, says how it is written and that
-nothing is granted meanwhile. It is the rule of every `agent_access` key
-(`docs/decisions/layout.md`, record 2, "A default that cannot be read
-gives nothing").
-
-The same holds above the key. A `[terminal]` that is not a table gives no
-grants, and so does a settings file that does not read at all when DevHub
-starts (not TOML, or not readable): DevHub then runs on its defaults,
-but with no grants in any terminal, until the file is fixed and saved,
-which it reads at once. The notice for the file says so, with each such
-key and the value in force (record 2, "A permission that cannot be read
-is at its strictest"). A file that stops reading later changes nothing:
-DevHub keeps the settings it last accepted.
+A key that is there and cannot be read, a `[terminal]` that is not a table and
+a settings file that does not read when DevHub starts give **no grants**, not
+the default (`docs/secrets.md`, "What the settings permit").
 
 ## The question
 

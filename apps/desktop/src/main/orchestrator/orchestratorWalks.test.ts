@@ -1,19 +1,22 @@
+import { reread } from "../../model/tasksStorage/stored.testKit.js";
 import { taskSubject, isTask, subjectKey } from "../../model/subject.js";
 import { drawn } from "../../model/random.testKit.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { requestId } from "../../model/conversation.js";
 import { aQuestion, aQuestionAsk } from "../../model/conversation.testKit.js";
 import { escalationsShown } from "./boardWire.testKit.js";
-import type { AgentId } from "../../model/ids.js";
-import { ranOut } from "../../model/row.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import type {
+	AgentId,
+	EscalationId,
+	TaskId,
+	TroubleId,
+} from "../../model/ids.js";
+import { ranOut, ROW_RULES, type Row } from "../../model/row.js";
 import {
-	type EscalationId,
-	taskId,
-	type TaskId,
-	troubleId,
-	escalationId,
-} from "../../model/orchestrationIds.js";
+	anAgentId,
+	aTaskNumber,
+	anEscalationNumber,
+} from "../../model/ids.testKit.js";
 import {
 	sameCondition,
 	type Condition,
@@ -25,10 +28,6 @@ import { FAILED_HOLD_MS, FORK_TURN_WAIT_MS } from "./forks.js";
 import { describe, expect, it } from "vitest";
 import { bothRead } from "../../model/refusal.js";
 import { TaskStore } from "./taskStore.js";
-import {
-	tasksFromJson,
-	tasksJson,
-} from "../../model/tasksStorage/current/file.js";
 import { CONDITION_GONE_NOTE, RUNNING_NOTE } from "../../model/forMaster.js";
 import {
 	escalationState,
@@ -41,7 +40,6 @@ import {
 import { DONE_YES } from "../../model/escalationKinds.js";
 import { type Leftover, leftoverLine } from "../../model/tasks.js";
 import { LeftoverWork } from "./taskEndings.js";
-import { ROW_RULES, type Row } from "../../model/row.js";
 import { troubleOn, troubleOpen } from "../../model/troubles.js";
 import { agentRuns } from "../../model/memberState.js";
 import { HANDOVER_MS } from "./handover.js";
@@ -67,8 +65,8 @@ import {
 } from "./orchestratorWorld.testKit.js";
 
 /**
- * The walk's seeds: `DEVHUB_WALK_SEEDS` (`100-249`, or `7,11`) when set, to
- * walk a range by hand; else `fixed`.
+ * `DEVHUB_WALK_SEEDS` (`100-249`, or `7,11`) when set, to walk a range by hand;
+ * else `fixed`.
  */
 function walkSeeds(fixed: readonly number[]): readonly number[] {
 	const given = process.env["DEVHUB_WALK_SEEDS"];
@@ -157,7 +155,11 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						if (id === undefined) break;
 						run.service.events.dispatch({
 							type: "task.notice",
-							task: { id, title: "x" },
+							task: {
+								id,
+								number: run.store.requireTask(id).number,
+								title: "x",
+							},
 							text: "メンバーを付けるか",
 							conditions: [
 								{
@@ -217,18 +219,24 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 					/\[task\.notice\] %(\d+)「[^」]*」 — \[(\w+)\]/gu,
 				)) {
 					seen.kinds += 1;
-					const task = Number(id);
-					if (
-						(kind === "start_member" || kind === "start_failed") &&
-						run.service.memberWords.startRefusal(taskId(task)) !== undefined
-					)
+					if (kind !== "start_member" && kind !== "start_failed") continue;
+					const task = run.store
+						.tasks()
+						.find((one) => one.number === Number(id));
+					const refused =
+						task === undefined
+							? "it is closed"
+							: run.service.memberWords.startRefusal(task.id);
+					if (refused !== undefined)
 						wrong.push(
-							`step ${String(step)} ${to}: ${kind} on %${String(task)} while ${run.service.memberWords.startRefusal(taskId(task)) ?? ""}`,
+							`step ${String(step)} ${to}: ${kind} on %${String(id)} while ${refused}`,
 						);
 				}
 				if (text.includes("[devhub.screening]"))
 					for (const [, id] of text.matchAll(/escalation screen (\d+)/gu)) {
-						const one = run.service.escalations.byId(escalationId(Number(id)));
+						const one = run.service.escalations
+							.all()
+							.find((each) => each.number === Number(id));
 						if (one === undefined || escalationState(one) !== "screening")
 							wrong.push(
 								`step ${String(step)} ${to}: screening of !${String(id)}, ${one === undefined ? "gone" : escalationState(one)}`,
@@ -324,7 +332,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 							id !== undefined &&
 							run.service.memberWords.startRefusal(id) === undefined
 						)
-							run.service.memberWords.runBackground(id, newAgent(id));
+							run.service.memberWords.runBackground(
+								id,
+								newAgent(run.store.requireTask(id).number),
+							);
 						break;
 					}
 					case 2: {
@@ -336,7 +347,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						const task = run.store.task(one.task);
 						if (
 							outcome === 0 &&
-							!run.agents.some((each) => each.id === task?.member)
+							!run.agents.some((each) => each.id === task?.memberId)
 						) {
 							agents += 1;
 							const id = `a${String(agents)}${"0".repeat(31)}`;
@@ -481,35 +492,32 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			 * short by the next restart (its close decided, written on the
 			 * task, and closed by a pass after it).
 			 */
-			let hanging = new Set<number>();
+			let hanging = new Set<TaskId>();
 			/**
 			 * The tasks whose worktree holds work: the world's, kept
 			 * across DevHub's restarts; drawn from a stream of its own, so the
 			 * walk's other draws stay as they were.
 			 */
-			const left = new Set<number>();
+			const left = new Set<TaskId>();
 			const aside = drawn(start * 7 + 1);
-			const leftIn = (id: number): Leftover => ({
-				root: `/w/%${String(id)}`,
+			const leftIn = (id: TaskId): Leftover => ({
+				root: `/w/${id}`,
 				reason: "?? notes.md",
 			});
 			const finishTaskWork = (task: {
-				readonly id: number;
+				readonly id: TaskId;
 				readonly discard?: true;
 			}) => {
-				// Work left holds the cleanup, nothing done (`LeftoverWork`).
 				if (task.discard !== true && left.has(task.id))
 					return Promise.reject(new LeftoverWork([leftIn(task.id)]));
 				if (random(3) !== 0) return Promise.resolve(["済み"]);
 				hanging.add(task.id);
 				return new Promise<readonly string[]>(() => undefined);
 			};
-			// What is raised is the task's draft, shown by the passes as in
-			// the app (`drafts`).
-			/** The archive's lines: DevHub's, kept across its restarts. */
+			/** Kept across its restarts. */
 			const archive: string[] = [];
-			/** What is left, read from the world (`readLeftovers`). */
-			const readLeftovers = (task: { readonly id: number }) =>
+			/** Read from the world. */
+			const readLeftovers = (task: { readonly id: TaskId }) =>
 				Promise.resolve(left.has(task.id) ? [leftIn(task.id)] : []);
 			let run = world({
 				drafts: true,
@@ -536,10 +544,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			let goingFor = 0;
 			// The words the router has taken so far (this DevHub's run).
 			let routed = 0;
-			// Each notice gone up to the master, by its condition: its trouble's number.
+			// Each notice gone up to the master, by its condition: its trouble.
 			const turned = new Map<
 				string,
-				{ readonly number: number; readonly notice: Row }
+				{ readonly id: TroubleId; readonly notice: Row }
 			>();
 			// The turns logged so far (this DevHub's run), and each task's
 			// kind turned whose row has stood at every check since.
@@ -558,7 +566,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			 * in a row with nothing standing on it while nothing keeps it
 			 * quiet — no report, no escalation, no turn about it.
 			 */
-			const bare = new Map<number, number>();
+			const bare = new Map<TaskId, number>();
 			/**
 			 * Whether what an escalation or a report stands for reads true,
 			 * read here off the walk's own facts (WORKER's CLI and the ledger),
@@ -609,12 +617,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 							.some((row) => sameCondition(row, condition));
 				}
 			};
-			/** The number of the trouble DevHub raised for `notice`'s condition. */
 			const raisedFor = (notice: Row) => troubleFor(run, notice);
 			/**
-			 * Whether an escalation is open on task `id` (shown, in screening,
-			 * a draft), or its member's CLI waits on the person: the task waits
-			 * for the person, and nothing is told about it meanwhile.
+			 * Or its member's CLI waits on the person: nothing is told about the task
+			 * meanwhile.
 			 */
 			const escalatedOn = (id: TaskId) =>
 				run.service.escalations
@@ -631,8 +637,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				const subjects = new Set(
 					run.service.leaderTurns
 						.forkList()
-						.filter((one) => one.state === "working" && one.agentId === ORCH)
-						.flatMap((one) => one.tasks.map((n) => subjectKey(taskSubject(n)))),
+						.filter((one) => one.kind === "working" && one.agentId === ORCH)
+						.flatMap((one) =>
+							one.taskIds.map((n) => subjectKey(taskSubject(n))),
+						),
 				);
 				return new Map(
 					run.store
@@ -656,9 +664,8 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				// Where a check fails: the seed (a report may cut the test's
 				// name), the step, the mode, and who holds the member
 				// (`taskHeldBy`).
-				const at = (id: number) =>
-					`seed ${String(start)} step ${String(step)} ${run.service.modes.mode} WORKER:${run.service.members.taskHeldBy(WORKER)?.as ?? "-"} %${String(id)}`;
-				// Whether WORKER stood stopped as the step began (`AgentRoundReading.stop`).
+				const at = (id: TaskId | undefined) =>
+					`seed ${String(start)} step ${String(step)} ${run.service.modes.mode} WORKER:${run.service.members.taskHeldBy(WORKER)?.as ?? "-"} ${id === undefined ? "no task" : run.store.taskMark(id)}`;
 				const stoppedAtStart = member().stop !== undefined;
 				const toWorkerAtStart = toldTo(run, WORKER).length;
 				// Now and then a task's worktree takes work left behind (the
@@ -693,9 +700,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 									(one) =>
 										one.taskId === id && (isPending(one) || isDraft(one)),
 								);
-						// Or the leader raises a withdrawn one of its again
-						// (`escalation reraise`): its title and body written
-						// whole again, every other field carried.
+						// Or the leader's `escalation reraise`.
 						const withdrawn = run.service.escalations
 							.all()
 							.filter(
@@ -718,7 +723,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 									recommendation: again.recommendation,
 									links: again.links,
 								},
-								`step ${String(step)}: !${String(again.id)} reraised from !${String(withdrawn.id)}`,
+								`step ${String(step)}: !${String(again.number)} reraised from !${String(withdrawn.number)}`,
 							).toEqual({
 								kind: withdrawn.kind,
 								title: withdrawn.title,
@@ -791,12 +796,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						// What was cutting a cleanup short ends with this run.
 						hanging = new Set();
 						run = world({
-							store: TaskStore.inMemory(
-								tasksFromJson(
-									JSON.parse(JSON.stringify(tasksJson(run.store.file))),
-								),
-								archive,
-							),
+							store: TaskStore.inMemory(reread(run.store.file), archive),
 							conversations: run.conversations,
 							drafts: true,
 							finishTaskWork,
@@ -968,7 +968,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				// this step (behind one that just ended), never earlier.
 				if (run === stepRun)
 					for (const row of run.service.leaderTurns.forkList())
-						if (row.state === "working" && row.agentId === ORCH)
+						if (row.kind === "working" && row.agentId === ORCH)
 							expect(
 								row.startedAt,
 								`step ${String(step)} ${row.label}`,
@@ -1229,27 +1229,27 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 					if (one.withdrawn !== undefined)
 						expect(
 							[RUNNING_NOTE, TASK_CLOSED_NOTE, CONDITION_GONE_NOTE],
-							`${at(one.taskId)} !${String(id)} withdrawn: ${one.withdrawn.note ?? ""}`,
+							`${at(one.taskId)} ${run.store.escalationMark(id)} withdrawn: ${one.withdrawn.note ?? ""}`,
 						).toContain(one.withdrawn.note);
 					// Else it came back: shown again (and maybe answered since).
 				}
-				for (const [key, { number, notice: was }] of [...turned]) {
+				for (const [key, { id, notice: was }] of [...turned]) {
 					const notice = now.get(key);
 					const answered =
-						run.service.troubles.trouble(troubleId(number))?.handled !==
-						undefined;
+						run.service.troubles.trouble(id)?.handled !== undefined;
 					if (notice === undefined || answered) {
 						turned.delete(key);
 						// Handled: once nobody works on the task again, a row
 						// still standing is raised again — no clock holds it.
 						if (was.subject.kind === "task")
-							stood.delete(`${String(was.subject.id)} ${was.kind}`);
-					} else
-						expect(raisedFor(notice), `${at(tasks[0]!)} ${key}`).toBe(number);
+							stood.delete(
+								`${String(run.store.taskNumber(was.subject.id))} ${was.kind}`,
+							);
+					} else expect(raisedFor(notice), `${at(tasks[0]!)} ${key}`).toBe(id);
 				}
 				for (const [key, notice] of now) {
-					const number = raisedFor(notice);
-					if (number !== undefined) turned.set(key, { number, notice });
+					const id = raisedFor(notice);
+					if (id !== undefined) turned.set(key, { id, notice });
 				}
 				// Nor is one turned again while its row stood all along: a
 				// row that left the board and came back between two checks.
@@ -1267,33 +1267,39 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				// is what it was in the archive — its title, how and when it
 				// ended —, its number never given again; every escalation
 				// that was is held, or there.
-				for (const task of run.store.tasks()) titles.set(task.id, task.title);
-				const { nextTask, nextEscalation } = run.store.file;
-				for (let id = taskId(1); id < nextTask; id = taskId(id + 1)) {
-					if (run.store.task(id) !== undefined) continue;
-					const was = run.service.closed({ kind: "task", id });
+				for (const task of run.store.tasks())
+					titles.set(task.number, task.title);
+				const next = run.store.nextNumbers;
+				const openNow = new Set<number>(
+					run.store.tasks().map((one) => one.number),
+				);
+				for (let n = 1; n < next.task; n += 1) {
+					if (openNow.has(n)) continue;
+					const was = run.store.closedCalled({
+						kind: "task",
+						number: aTaskNumber(n),
+					});
 					expect(
 						was,
-						`${at(tasks[0]!)} %${String(id)} closed, not in the archive`,
+						`${at(tasks[0]!)} %${String(n)} closed, not in the archive`,
 					).toMatchObject({
 						kind: "task",
-						id,
-						...(titles.has(id) ? { title: titles.get(id) } : {}),
+						number: n,
+						...(titles.has(n) ? { title: titles.get(n) } : {}),
 					});
 					expect(["完了", "外す"]).toContain(
 						was?.kind === "task" ? was.what : "",
 					);
 				}
-				for (
-					let id = escalationId(1);
-					id < nextEscalation;
-					id = escalationId(id + 1)
-				)
-					if (run.service.escalations.all().every((one) => one.id !== id))
+				for (let n = 1; n < next.escalation; n += 1)
+					if (run.service.escalations.all().every((one) => one.number !== n))
 						expect(
-							run.service.closed({ kind: "escalation", id }),
-							`${at(tasks[0]!)} !${String(id)} closed, not in the archive`,
-						).toMatchObject({ kind: "escalation", id });
+							run.store.closedCalled({
+								kind: "escalation",
+								number: anEscalationNumber(n),
+							}),
+							`${at(tasks[0]!)} !${String(n)} closed, not in the archive`,
+						).toMatchObject({ kind: "escalation", number: n });
 				// The ladder run out: its report is raised with the last
 				// words of each agent it told — none unknown, as every rung now
 				// names whom it went to.
@@ -1301,20 +1307,25 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 					if (ranOut(one) === undefined) continue;
 					expect(
 						one.record,
-						`${at(one.taskId)} trouble ${String(one.id)}: the last words of its ladder`,
+						`${at(one.taskId)} trouble ${String(one.number)}: the last words of its ladder`,
 					).toContain("## 最後のセリフ");
 					expect(one.record).not.toContain("誰に伝えたか記録がない");
 				}
 				for (const key of [...stood]) {
-					const [id, kind] = key.split(" ");
+					const [number, kind] = key.split(" ");
+					const task = run.store
+						.tasks()
+						.find((one) => one.number === Number(number));
 					// Work gone from the worktree now, and left there again before
 					// the board is read next, holds the cleanup afresh, on a row
 					// of its own.
 					const gone =
-						kind === "cleanup_leftovers" && !left.has(taskId(Number(id)));
+						kind === "cleanup_leftovers" &&
+						(task === undefined || !left.has(task.id));
 					if (
 						gone ||
-						!noticesOf(run, taskId(Number(id))).some((one) => one.kind === kind)
+						task === undefined ||
+						!noticesOf(run, task.id).some((one) => one.kind === kind)
 					)
 						stood.delete(key);
 				}
@@ -1326,14 +1337,14 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 					if (!isPending(one) && !isDraft(one)) continue;
 					expect(
 						reads(one.condition),
-						`step ${String(step)}: !${String(one.id)} (${escalationState(one)}) stands for ${conditionSaid(one.condition)}, read false`,
+						`step ${String(step)}: !${String(one.number)} (${escalationState(one)}) stands for ${conditionSaid(one.condition)}, read false`,
 					).toBe(true);
 				}
 				for (const one of run.service.troubles.all())
 					if (troubleOpen(one) && one.condition !== undefined)
 						expect(
 							reads(one.condition),
-							`step ${String(step)}: trouble ${String(one.id)} open for ${conditionSaid(one.condition)}, read false`,
+							`step ${String(step)}: trouble ${String(one.number)} open for ${conditionSaid(one.condition)}, read false`,
 						).toBe(true);
 				// A held one comes back within a few passes once nothing keeps
 				// it: nothing outranks it on its task, its member and its raiser
@@ -1346,7 +1357,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				};
 				for (const one of run.service.escalations.all()) {
 					if (!isHeld(one)) {
-						heldFree.delete(one.id);
+						heldFree.delete(one.number);
 						continue;
 					}
 					// Its task ended (its close decided, its cleanup running):
@@ -1366,11 +1377,11 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						run.service.states.all().get(one.taskId)?.kind !== "processing" &&
 						member().question === undefined &&
 						member().stop === undefined;
-					const steps = free ? (heldFree.get(one.id) ?? 0) + 1 : 0;
-					heldFree.set(one.id, steps);
+					const steps = free ? (heldFree.get(one.number) ?? 0) + 1 : 0;
+					heldFree.set(one.number, steps);
 					expect(
 						steps,
-						`step ${String(step)}: !${String(one.id)} held with nothing keeping it (${run.service.modes.mode}, ${JSON.stringify(one.draft)})`,
+						`step ${String(step)}: !${String(one.number)} held with nothing keeping it (${run.service.modes.mode}, ${JSON.stringify(one.draft)})`,
 					).toBeLessThanOrEqual(HELD_FREE_STEPS);
 				}
 				// A notice the leader's turns did not settle goes to the master as
@@ -1401,7 +1412,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			// as any draft waits, behind an escalation shown there — once a
 			// pass with nobody acting has run: the walk may end on a step that
 			// keeps every draft waiting a pass (the person's words just handed
-			// to the member, its task 処理中: `#promoteDrafts`).
+			// to the member, its task 処理中: `ShownEscalations.promoteDrafts`).
 			run.later(60_000);
 			await nextMoment();
 			for (const id of held) {
@@ -1414,7 +1425,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						run.service.escalations
 							.all()
 							.some((each) => each.taskId === one.taskId && isPending(each)),
-					`!${String(id)} held at the end with nothing standing on %${String(one.taskId)}`,
+					`!${String(one.number)} held at the end with nothing standing on ${run.store.taskMark(one.taskId)}`,
 				).toBe(true);
 			}
 		},

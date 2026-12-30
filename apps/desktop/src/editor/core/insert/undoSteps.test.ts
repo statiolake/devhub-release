@@ -1,18 +1,14 @@
 /**
- * Where an insert's undo step ends (`Engine.breakUndo`), each as stock
- * Neovim 0.9.5 answers: the text after each `u`, until it is as it was.
+ * Each as stock Neovim 0.9.5 answers: the text after each `u`, until it is as
+ * it was.
  */
 
 import { describe, expect, it } from "vitest";
 import { vim, type VimOptions } from "../vim.testKit";
 
-/** The text once `keys` were typed on `x` and `y`, then after each `u`. */
 function steps(keys: string, options: VimOptions = {}): string[] {
   const v = vim("|x\ny", options).keys(keys);
-  const text = () =>
-    Array.from({ length: v.buffer.getLineCount() }, (_, i) =>
-      v.buffer.getLineContent(i + 1),
-    ).join("/");
+  const text = () => v.buffer.getValue().replaceAll("\n", "/");
   const said = [text()];
   while (said.at(-1) !== "x/y" && said.length < 9) {
     v.keys("u");

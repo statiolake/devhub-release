@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { failureWords } from "./failure";
 
-/** Why something could not be read, and what reads it again. */
 export interface Unread {
   readonly failure: string;
   /** Absent: another reading would fail alike, or there is nothing to read any more. */
@@ -10,16 +9,21 @@ export interface Unread {
 
 /** How a page's reading of main went, while it has no answer. */
 export interface PageReading extends Pick<Required<Unread>, "again"> {
-  /** Why it did not come; nothing while it is read. */
+  /** Nothing while it is read. */
   readonly failure: string | undefined;
 }
+
+export const stillRead = (
+  answer: unknown,
+  { failure }: Pick<PageReading, "failure">,
+): boolean => answer === undefined && failure === undefined;
 
 /**
  * `read`'s answer, given to `take` while it is asked for: until what this
  * returns is called, which an effect does as it returns it. An answer that
  * comes later is dropped. A failure is `draw`n, in words, while it is asked
  * for, and `say`s itself whenever it comes. With neither, it is the
- * document's (`rootFailureHandler.ts`).
+ * document's (`installRootFailureHandler`).
  */
 export function whileAsked<T>(
   read: Promise<T>,
@@ -72,7 +76,6 @@ export function useReading<T>(
   return { failure, again };
 }
 
-/** One of several readings: under way, its answer, or why it did not come. */
 export type ReadingOf<T> =
   | { readonly kind: "reading" }
   | { readonly kind: "read"; readonly answer: T }

@@ -1,26 +1,22 @@
 /**
- * A lock file: what was downloaded and trusted, one entry a name, so a
- * version whose bytes changed since is refused by its owner
- * (`extensions/lock.ts`, `languageServers/lock.ts`). What an entry holds
- * and what a moved digest means to the person are the owner's: an
- * approval of an extension, or the artifacts of a language server.
+ * A lock file: what was downloaded and trusted, one entry a name, so a version
+ * whose bytes changed since is refused by its owner (`extensions/lock.ts`,
+ * `languageServers/lock.ts`). What an entry holds and what a moved digest means
+ * to the person are the owner's: an approval of an extension, or the artifacts
+ * of a language server.
  *
- * It is read once, and held: what is written into it while DevHub runs is
- * no pin of DevHub's. One that cannot be read is refused and stays where it
- * is, never replaced by an empty one, which would forget every pin without
- * the person saying so. A change is on disk before it returns.
+ * It is read once, and held: what is written into it while DevHub runs is no
+ * pin of DevHub's.
  */
 
 import { writeFileAtomic } from "../../model/atomicFile.js";
 import { readJsonFile, type UnreadFile } from "./jsonFile.js";
 
 export interface PinnedForm<Entry> {
-	/** The name an entry is kept by. */
 	readonly nameOf: (entry: Entry) => string;
-	/** The entries of what the file holds, each checked; throws `JsonShapeRefused`. */
+	/** Throws `JsonShapeRefused`. */
 	readonly decode: (value: unknown) => readonly Entry[];
 	readonly text: (entries: readonly Entry[]) => string;
-	/** What is said when it cannot be read: which file, and what to do. */
 	readonly refuse: (unread: UnreadFile) => Error;
 }
 
@@ -43,7 +39,6 @@ export class PinnedFile<Entry> {
 		return this.entries().find((entry) => this.form.nameOf(entry) === name);
 	}
 
-	/** `entry` in place of the one of its name. */
 	put(entry: Entry): void {
 		this.#keep([...this.#without(this.form.nameOf(entry)), entry]);
 	}

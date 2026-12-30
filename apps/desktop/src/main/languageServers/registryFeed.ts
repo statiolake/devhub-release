@@ -1,59 +1,41 @@
 /**
- * Which mason-registry DevHub reads (`docs/decisions/editor-extensions.md`,
- * decision 21): its **latest release**, asked of GitHub at the first need, at
- * DevHub's start when the settings name a package, and every
- * `checkEveryMs` after, and kept on this machine so DevHub works offline
- * from the copy it has.
- *
- * - `<root>/registry/current.json` says which release is kept (`tag`), its
- *   `registry.json.zip`'s sha256 and when GitHub was last asked
- *   (`checkedAt`); the zip is `<root>/registry/<tag>.json.zip`.
- * - A check asks GitHub's REST API for the latest release's `tag_name`. A
- *   tag other than the kept one is fetched: its `checksums.txt`, then its
- *   `registry.json.zip`, which must hash to what `checksums.txt` states.
- *   Only then is it kept and read; the release before it is removed.
- * - A check that fails keeps the release DevHub has, and the failure is
- *   said in main's log. With nothing kept, the failure is the caller's: a
- *   package cannot be had without a registry, and that is said whole.
- *
- * The registry's data moving never updates an installed server: a server
- * with no `version` takes the lock's (`lock.ts`). The trust given to the
- * registry is that of its release (the master accepted it); a
- * package's own files stay checked by the lock.
+ * Which mason-registry DevHub reads (`docs/language-servers.md`, "The
+ * registry").
  */
-
 import { sha256Sums } from "../../model/sha256Sums.js";
-import { sha256Hex } from "../../model/sha256.js";
 import { GITHUB_API_HEADERS } from "../shell/githubHttp.js";
 import { drawnLine } from "../../model/notice.js";
 import { existsSync, readdirSync } from "node:fs";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { JsonShapeRefused, readJsonFileAsync } from "../storage/jsonFile.js";
+import { readJsonFileAsync } from "../storage/jsonFile.js";
 import { replaceFile, writeFileAtomic } from "../../model/atomicFile.js";
 import {
 	download,
+	downloadPublished,
 	githubAssetUrl,
+	keptDownload,
 	latestReleaseUrl,
 	MASON_REGISTRY,
-	notWhatWasPublished,
 	type PackageFetcher,
 } from "./fetch.js";
 import { MasonRegistry } from "./registry.js";
 import { failureText, reasonOf } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
 import { HOUR_MS } from "../../model/clock.js";
+import { jsonFileText } from "../../model/jsonFileText.js";
+import { record, text } from "../../model/stateReading.js";
 
-/** Six hours: a registry release is cut on every push to it, several a day. */
+/** How old the kept one may be: a registry release is cut on every push to it, several a day. */
 export const REGISTRY_CHECK_MS = 6 * HOUR_MS;
 
-/** What `<root>/registry/current.json` holds. */
-export interface KeptRegistry {
-	readonly tag: string;
-	readonly sha256: string;
+const keptRegistry = record({
+	tag: text,
+	sha256: text,
 	/** When GitHub was last asked (ISO). */
-	readonly checkedAt: string;
-}
+	checkedAt: text,
+});
+export type KeptRegistry = ReturnType<typeof keptRegistry>;
 
 export interface RegistryFeedOptions {
 	/** `<userData>/devhub/language-servers`: the feed keeps `registry/` in it. */
@@ -65,22 +47,10 @@ export interface RegistryFeedOptions {
 	log(line: string): void;
 }
 
-/** The answer of a check. */
 export interface RegistryCheck {
 	readonly tag: string;
 	/** The tag kept before, when it changed. */
 	readonly was?: string;
-}
-
-function decodeKept(value: unknown): KeptRegistry {
-	const record = value as Partial<KeptRegistry> | null;
-	if (
-		typeof record?.tag !== "string" ||
-		typeof record.sha256 !== "string" ||
-		typeof record.checkedAt !== "string"
-	)
-		throw new JsonShapeRefused("it does not say tag, sha256 and checkedAt");
-	return record as KeptRegistry;
 }
 
 export class RegistryFeed {
@@ -100,11 +70,6 @@ export class RegistryFeed {
 		return this.#options.checkEveryMs ?? REGISTRY_CHECK_MS;
 	}
 
-	/**
-	 * The registry: the one in memory, else the kept one (and a check in the
-	 * background when it was last asked about `checkEveryMs` ago or more),
-	 * else GitHub's latest, fetched now.
-	 */
 	current(): Promise<MasonRegistry> {
 		if (this.#registry !== undefined) return Promise.resolve(this.#registry);
 		this.#loading ??= this.#load();
@@ -118,14 +83,10 @@ export class RegistryFeed {
 		return join(this.#directory, "current.json");
 	}
 
-	/**
-	 * The kept release, as `current.json` says; `undefined` with none. One that
-	 * does not read is set aside and said: GitHub is asked again.
-	 */
 	async kept(): Promise<KeptRegistry | undefined> {
 		const { value, refused } = await readJsonFileAsync(
 			this.#currentPath,
-			decodeKept,
+			(value) => keptRegistry("", value),
 			"mason-registry の最新のリリースを GitHub に尋ね直します",
 		);
 		if (refused !== undefined) this.#options.log(drawnLine(refused));
@@ -161,20 +122,18 @@ export class RegistryFeed {
 		return this.#registry;
 	}
 
-	/** The kept release's own file is the registry, when it is there and undamaged: whether it is. */
+	/**
+	 * Whether the kept release's file was there and undamaged; it is the registry
+	 * then.
+	 */
 	async #takeKept({ tag, sha256 }: KeptRegistry): Promise<boolean> {
 		const path = this.#zipPath(tag);
-		if (!existsSync(path)) return false;
-		const bytes = new Uint8Array(await readFile(path));
-		if (sha256Hex(bytes) !== sha256) return false;
+		const bytes = await keptDownload(path, sha256);
+		if (bytes === undefined) return false;
 		this.#registry = MasonRegistry.fromZip(bytes, tag);
 		return true;
 	}
 
-	/**
-	 * Ask GitHub for the latest release and keep it when it is new. One check
-	 * at a time: a second caller shares the first's.
-	 */
 	check(): Promise<RegistryCheck> {
 		this.#checking ??= this.#check().finally(() => {
 			this.#checking = undefined;
@@ -225,17 +184,15 @@ export class RegistryFeed {
 			);
 		}
 		const url = githubAssetUrl(repository, tag, MASON_REGISTRY.asset);
-		const bytes = await download(fetcher, url);
-		const actual = sha256Hex(bytes);
-		if (actual !== stated) {
-			throw notWhatWasPublished(
-				url,
+		const bytes = await downloadPublished(
+			fetcher,
+			{ url, sha256: stated },
+			(actual) =>
 				`${url} hashes to ${actual}, and its release's ${MASON_REGISTRY.checksums} states ${stated}: it is refused`,
-			);
-		}
+		);
 		const registry = MasonRegistry.fromZip(bytes, tag);
 		await replaceFile(this.#zipPath(tag), (staged) => writeFile(staged, bytes));
-		this.#record({ tag, sha256: actual, checkedAt });
+		this.#record({ tag, sha256: stated, checkedAt });
 		const was = this.#registry?.tag ?? kept?.tag;
 		this.#registry = registry;
 		for (const name of readdirSync(this.#directory)) {
@@ -251,14 +208,12 @@ export class RegistryFeed {
 		return was === undefined || was === tag ? { tag } : { tag, was };
 	}
 
-	/** A check every `checkEveryMs` from now; each failure said. Idempotent. */
 	start(): void {
 		if (this.#timer !== undefined) return;
 		this.#timer = setInterval(() => this.#checkInBackground(), this.#every);
 		this.#timer.unref();
 	}
 
-	/** DevHub's start: the periodic checks, and one now, in the background. */
 	startNow(): void {
 		this.start();
 		this.#checkInBackground();
@@ -282,7 +237,6 @@ export class RegistryFeed {
 		return join(this.#directory, `${tag}.json.zip`);
 	}
 
-	/** `kept`, or none and said, when the file is there and could not be opened. */
 	async #keptIfReadable(): Promise<KeptRegistry | undefined> {
 		try {
 			return await this.kept();
@@ -295,6 +249,6 @@ export class RegistryFeed {
 	}
 
 	#record(record: KeptRegistry): void {
-		writeFileAtomic(this.#currentPath, `${JSON.stringify(record, null, 2)}\n`);
+		writeFileAtomic(this.#currentPath, jsonFileText(record));
 	}
 }

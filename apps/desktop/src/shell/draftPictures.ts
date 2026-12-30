@@ -1,10 +1,7 @@
 /**
- * The pictures attached to what the person is writing, told to main, which
- * keeps them with its words (`docs/drafts.md`): the one way of any composer's.
- *
- * Main is told of each as it is attached and as it is taken away, never which
- * there are, so a composer only now drawn takes none away. Those a message took
- * along are not told of at all: main sees them in it.
+ * The pictures attached to what the person is writing, told to main
+ * (`docs/drafts.md`, "Pictures"): each as it comes and goes, never which there
+ * are, so a composer only now drawn takes none away.
  */
 
 import { Listeners } from "../model/listeners";
@@ -26,13 +23,12 @@ import {
 } from "../model/draft";
 import { shellBridge } from "./window/bridge";
 
-/** Where main has one draft's pictures. */
 export interface PicturePlace {
   readonly get: () => Promise<readonly DraftPicture[]>;
   /** Answers why it is not kept; null: it is. */
   readonly add: (picture: DraftPicture) => Promise<string | null>;
   readonly drop: (id: string) => Promise<unknown>;
-  /** Hear which it has, as a phone or a message changed them; answers the unlistening. */
+  /** Which it has, as a phone or a message changed them. */
   readonly heard: (listener: (ids: readonly string[]) => void) => () => void;
 }
 
@@ -118,7 +114,6 @@ export function useDraftPictures(
     },
     [],
   );
-  /** Main is asked to keep each. */
   const keep = useCallback((given: readonly DraftPicture[]) => {
     for (const picture of given) {
       // One asked for again says why it was not kept until it is.
@@ -134,7 +129,6 @@ export function useDraftPictures(
       }, latest.current.failed);
     }
   }, []);
-  /** The person attached these. */
   const add = useCallback(
     (images: readonly SentImage[], ahead = false) => {
       const given = images.map((image) => ({ id: newDraftPictureId(), image }));
@@ -190,7 +184,6 @@ export function useDraftPictures(
   );
   useSyncExternalStore(subscribe, () => changes);
   const images = useMemo(() => pictures.map((one) => one.image), [pictures]);
-  /** What is said of those main does not keep. */
   const notKept = pictures.flatMap(({ id, image }) => {
     const why = picturesHere.get(id);
     return why === undefined

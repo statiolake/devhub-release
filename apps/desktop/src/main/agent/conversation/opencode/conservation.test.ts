@@ -1,5 +1,9 @@
 import { seeded } from "../../../../model/random.testKit.js";
-import { type RecordedLine, beforePrompt } from "../recorded.testKit.js";
+import {
+	type RecordedLine,
+	beforePrompt,
+	follow,
+} from "../recorded.testKit.js";
 import { describe, expect, it } from "vitest";
 import { TranscriptInvariantError } from "../../../../model/transcriptFold.js";
 import { RESTART_MARK } from "../journalMarks.js";
@@ -11,6 +15,7 @@ import {
 import { answering, capture } from "./crossed.testKit.js";
 import { aSend } from "../commands.testKit.js";
 import { acpAdapter } from "../acp/adapter.testKit.js";
+import { loggedBy } from "../../../../model/console.testKit.js";
 import { ledgerProblems } from "../../../../model/sendLedger.testKit.js";
 
 const TURN = capture("turn.capture.ndjson");
@@ -20,8 +25,7 @@ const OPEN = beforePrompt(TURN);
 const fresh = () => acpAdapter("opencode");
 
 /**
- * A conversation with OpenCode played at random: prompts written, each
- * ended or refused, the CLI started again — every line kept for a replay.
+ * A conversation with OpenCode played at random, every line kept for a replay.
  * A prompt the CLI took is an entry at once, so what is written is read from
  * the prompts written.
  */
@@ -30,15 +34,12 @@ class Walk {
 	readonly page = new PageFold();
 	readonly lines: RecordedLine[] = [];
 	readonly written = new Set<string>();
-	/** Prompts written under the id of one written before (none, ever). */
+	/** Prompts written under the id of one written before: there should be none. */
 	readonly reused: string[] = [];
 	prompt: number | undefined;
 
 	constructor() {
-		for (const crossed of OPEN) {
-			if (crossed.side === "sent") this.sent(crossed.line);
-			else this.received(crossed.line);
-		}
+		follow(this, OPEN);
 	}
 
 	sent(line: string): void {
@@ -62,7 +63,7 @@ class Walk {
 
 	send(text: string): void {
 		const { state } = this.adapter.transcript;
-		if (state.phase !== "ready" || state.turn !== "none") return;
+		if (state.kind !== "ready" || state.turn !== "none") return;
 		const [prompt] = this.adapter.encode(aSend(text));
 		this.sent(prompt!);
 	}
@@ -80,7 +81,6 @@ class Walk {
 		);
 	}
 
-	/** The CLI stopped and started again, greeted and on its session again. */
 	restart(): void {
 		this.prompt = undefined;
 		const [initialize] = this.received(RESTART_MARK);
@@ -116,11 +116,7 @@ describe("the prompts written to OpenCode", () => {
 						`walk ${String(walkNo)} step ${String(n)}`,
 					).toEqual([]);
 				}
-				const replayed = fresh();
-				for (const { side, line } of walk.lines) {
-					if (side === "sent") replayed.sent(line);
-					else replayed.received(line);
-				}
+				const replayed = follow(fresh(), walk.lines);
 				expect(sendAccount(replayed.transcript)).toEqual(
 					sendAccount(walk.adapter.transcript),
 				);
@@ -184,11 +180,7 @@ describe("a prompt DevHub writes", () => {
 		]);
 		walk.send("again");
 		expect(walk.problems()).toEqual([]);
-		const replayed = fresh();
-		for (const { side, line } of walk.lines) {
-			if (side === "sent") replayed.sent(line);
-			else replayed.received(line);
-		}
+		const replayed = follow(fresh(), walk.lines);
 		expect(sendAccount(replayed.transcript)).toEqual(
 			sendAccount(walk.adapter.transcript),
 		);
@@ -210,7 +202,7 @@ describe("whether OpenCode has a turn open", () => {
 
 	it("is from the first update of the prompt running, not for the prompt alone nor a session's past, and not once it ends or the CLI starts again", () => {
 		const walk = new Walk();
-		// A session's past, read back with no prompt running.
+		// As a session's past, read back with no prompt running.
 		walk.received(update);
 		expect(walk.adapter.transcript.turnOpen).toBe(false);
 		walk.send("hi");
@@ -239,16 +231,13 @@ describe("a line OpenCode sent that breaks the transcript's invariants", () => {
 		const apply = fold.apply.bind(fold);
 		let breakNext = true;
 		fold.apply = (event) => {
-			if (breakNext && event.type === "turn-open") {
+			if (breakNext && event.kind === "turn-open") {
 				breakNext = false;
 				throw new TranscriptInvariantError("a test's broken fold");
 			}
 			apply(event);
 		};
-		const warn = console.warn;
-		const logged: string[] = [];
-		console.warn = (line: string) => logged.push(line);
-		try {
+		const logged = loggedBy("warn", () => {
 			walk.send("hi");
 			walk.received(
 				JSON.stringify({
@@ -263,9 +252,7 @@ describe("a line OpenCode sent that breaks the transcript's invariants", () => {
 					},
 				}),
 			);
-		} finally {
-			console.warn = warn;
-		}
+		});
 		expect(logged).toEqual([
 			expect.stringMatching(
 				/a "session\/update" line DevHub could not follow \(a test's broken fold\); DevHub skipped it$/u,

@@ -1,15 +1,6 @@
 // @vitest-environment jsdom
 
-/**
- * The way into the Sidebar with a keyboard, and the way back out.
- *
- * Everything the Sidebar can do with a keyboard was already written — a roving
- * tree, arrows, Home/End, `:focus-visible` row controls — and none of it could
- * be reached: a workbench is a native view that never gives Tab back, and the
- * Agent pane is an xterm that swallows it. So there is one command that puts
- * the keyboard on the selected row and one key that hands it back, and these
- * are the tests that say both are true.
- */
+/** The way into the Sidebar with a keyboard, and the way back out. */
 
 import type { WorkspaceId } from "../../../model/ids";
 import { bareSnapshot } from "../../snapshot.fixture";
@@ -31,7 +22,6 @@ import { sidebarBridge } from "./mount.testKit.js";
 // As the page's document has them.
 installRoleKeys(document);
 
-/** Who hears `focus_sidebar` from main. */
 let listeners: (() => void)[] = [];
 const focusSurface = vi.fn(() => Promise.resolve());
 

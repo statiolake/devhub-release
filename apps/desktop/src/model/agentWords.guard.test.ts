@@ -17,7 +17,6 @@ import {
   treeOf,
 } from "./sourceImports.testKit.js";
 
-/** Where the words an Agent is given of the rules it works under are written. */
 const WORDS = [
   "main/agent/devhubSkill.ts",
   "main/orchestrator/backgroundWait.ts",
@@ -31,7 +30,6 @@ const WORDS = [
 /** Every file of the browser is one too: its verbs' answers and refusals are written where each is decided. */
 const BROWSER = "main/browser/";
 
-/** What stands typed out and is no limit of DevHub's: where, and in what words. */
 const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   "main/agent/devhubSkill.ts": [
     "--every 30m",

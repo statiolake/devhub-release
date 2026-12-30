@@ -15,7 +15,11 @@ import {
   type SettingScope,
 } from "../settingLayers.js";
 import type { TomlValue } from "../tomlValue.js";
-import { settingsFilesWhere, USER_SETTINGS } from "../workspaceSettings.js";
+import {
+  settingsFilesWhere,
+  USER_SETTINGS,
+  READ_WHEN_TRUSTED,
+} from "../workspaceSettings.js";
 import {
   ruled,
   setting,
@@ -29,10 +33,10 @@ import {
 import { SETTINGS_SECTION_NAMES } from "../settingsSections.js";
 import { isNamesOnly } from "../pathNames.js";
 
-/** Where a language server's own options are written, and how: said here, in the config skill, and in the refusal of one written in its table. */
-export const SERVER_OPTIONS_WRITTEN = `設定ツリー、${settingsFilesWhere()} に、VS Code の設定 ID を TOML のキーとして書く（\`rust-analyzer.check.command = "clippy"\`、\`[gopls]\`。引用した \`"a.b"\` は 1 つのキーで、どの設定も指さない）`;
+export const SERVER_OPTIONS_WRITTEN = `サーバーのオプションは設定ツリー、${settingsFilesWhere()} に、VS Code の設定 ID を TOML のキーとして書く（\`rust-analyzer.check.command = "clippy"\`、\`[gopls]\`。引用した \`"a.b"\` は 1 つのキーで、どの設定も指さない）`;
 
-/** What `init_options_section` names. */
+const ONE_NAMES_GLOB = "1 つの名前のグロブ（`/` は不可）";
+
 export const INIT_OPTIONS_SECTION_IS =
   "設定ツリーのうち、サーバーが `initializationOptions` として受け取るセクション";
 
@@ -40,30 +44,24 @@ const NOT_TAKEN = {
   code: "invalid_language_server",
 } as const satisfies ValueRefusal;
 
-/** A language server's name: what `:lsp info <name>` is typed with; a package's of mason-registry too. */
 const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const SERVER_NAME_RULE =
   "言語サーバーの名前には英字、数字、`.`、`_`、`-` を使い、英字か数字で始めてください。";
 
 /**
- * `[editor.language_servers.<name>]`: the person's language servers
- * (`docs/language-servers.md` "Configuration"), by name, in file order.
- * There are no built-in definitions.
+ * `[editor.language_servers.<name>]` (`docs/language-servers.md`,
+ * "Configuration").
  */
 const LANGUAGE_SERVERS = {
+  kind: "named",
   named: (name: string) =>
     SERVER_NAME.test(name)
       ? undefined
       : { ...NOT_TAKEN, hint: SERVER_NAME_RULE },
   each: ruled(
     {
+      kind: "table",
       keys: {
-        /**
-         * The argv; the program is resolved in the toolchain. With `package`, its
-         * first word names one of the package's bins (empty: the package's only
-         * bin), which resolves to the delivered file (`docs/language-servers.md`,
-         * "Language servers from mason-registry").
-         */
         command: setting(
           { type: "list", of: { type: "string" } },
           {
@@ -82,7 +80,6 @@ const LANGUAGE_SERVERS = {
             machine: true,
           },
         ),
-        /** A mason-registry package that provides the program, installed by DevHub. */
         package: setting(
           { type: "string" },
           {
@@ -93,7 +90,6 @@ const LANGUAGE_SERVERS = {
             example: "lua-language-server",
           },
         ),
-        /** The package's version; absent: the locked one, else the registry's. */
         version: setting(
           { type: "string" },
           {
@@ -110,7 +106,6 @@ const LANGUAGE_SERVERS = {
             example: "3.19.2",
           },
         ),
-        /** Monaco language ids it serves. */
         languages: setting(
           { type: "list", of: { type: "string" } },
           {
@@ -126,17 +121,12 @@ const LANGUAGE_SERVERS = {
             example: ["rust"],
           },
         ),
-        /**
-         * The nearest ancestor holding one is the root; none: the Workspace's
-         * folder. A marker with `*`, `?`, `[` or `{` is a glob of one name,
-         * matched against each directory's entries (`*.csproj`).
-         */
         root_markers: setting(
           { type: "list", of: { type: "string" } },
           {
             default: [],
             refused: NOT_TAKEN.code,
-            takes: "ファイル名か、1 つの名前のグロブ（`/` は不可）",
+            takes: `ファイル名か、${ONE_NAMES_GLOB}`,
             rule: (markers) =>
               markers.some(
                 (marker) =>
@@ -144,15 +134,10 @@ const LANGUAGE_SERVERS = {
               )
                 ? NOT_TAKEN
                 : undefined,
-            means:
-              "これを持つ最も近い祖先がサーバーのルート。書かないか見つからなければワークスペースのフォルダ。`*`、`?`、`[`、`{` を含むものは 1 つの名前のグロブ（`/` なし）で、各フォルダの中身と照らし合わせる。",
+            means: `これを持つ最も近い祖先がサーバーのルート。書かないか見つからなければワークスペースのフォルダ。\`*\`、\`?\`、\`[\`、\`{\` を含むものは${ONE_NAMES_GLOB}で、各フォルダの中身と照らし合わせる。`,
             example: ["*.csproj", "*.sln", ".git"],
           },
         ),
-        /**
-         * Started only for a file under a root marker, never at the Workspace's
-         * folder (lspconfig's `workspace_required`).
-         */
         root_required: setting(
           { type: "boolean" },
           {
@@ -162,7 +147,6 @@ const LANGUAGE_SERVERS = {
             example: true,
           },
         ),
-        /** The features never asked of this server. */
         disable: setting(
           { type: "list", of: { type: "enum", values: LSP_CLIENT_FEATURES } },
           {
@@ -184,27 +168,23 @@ const LANGUAGE_SERVERS = {
             ],
           },
         ),
-        /**
-         * The section of the settings tree (`SETTINGS_LAYERS`) the server takes as its
-         * `initializationOptions`; `""` the whole tree, absent none. The tree is
-         * the one place a server's options are written.
-         */
         init_options_section: setting(
           { type: "string" },
           {
-            means: `${INIT_OPTIONS_SECTION_IS}。空: すべて。なし: 渡さない。サーバーのオプションは${SERVER_OPTIONS_WRITTEN}。\`workspace/configuration\` の要求にもそこから答える。`,
+            means: `${INIT_OPTIONS_SECTION_IS}。空: すべて。なし: 渡さない。${SERVER_OPTIONS_WRITTEN}。\`workspace/configuration\` の要求にもそこから答える。`,
             example: "rust-analyzer",
           },
         ),
         person_only: {
-          removed:
-            "リポジトリの設定ファイルは、そのフォルダを信頼しているときだけ読むので、キーを並べておく必要はありません。",
+          kind: "removed",
+          removed: `${READ_WHEN_TRUSTED}。キーを並べておく必要はありません。`,
         },
-        // What a server is told is the settings tree's, one fact in one place.
         settings: {
-          moved: `サーバーのオプションは${SERVER_OPTIONS_WRITTEN}。`,
+          kind: "moved",
+          moved: `${SERVER_OPTIONS_WRITTEN}。`,
         },
         init_options: {
+          kind: "moved",
           moved: (path: readonly string[]) =>
             `サーバーの \`initializationOptions\` は、このファイルの隣の \`${USER_SETTINGS}\` の、ここの \`init_options_section\` が指すセクションに書きます（\`init_options_section = "${path[2] ?? ""}"\` と、そちらの \`[${path[2] ?? ""}]\` テーブル）。`,
         },
@@ -240,7 +220,6 @@ const LANGUAGE_SERVERS = {
 
 export type LanguageServerConfig = ValuesOf<typeof LANGUAGE_SERVERS.each>;
 
-/** A scope of an Editor setting, as the reference names it. */
 const SCOPE_WORDS: Readonly<Record<SettingScope, string>> = {
   global: "全体",
   language: "言語",
@@ -249,27 +228,29 @@ const SCOPE_WORDS: Readonly<Record<SettingScope, string>> = {
 };
 
 /**
- * The Editor's settings a file takes (`model/editorSettings.ts`), as the keys
- * of a table: a namespace's (`completion`, `diagnostics`) a table of its own.
- * Each is unset without its key, its default the Editor's to know: a value
- * written in the file is the file's even when it equals the default (`:set`
- * says `settings.toml` as its source), so the default is in `means`.
+ * Each is unset without its key: a value written in the file is the file's even
+ * when it equals the default (`:set` says `settings.toml` as its source), so
+ * the default is said in `means`.
  */
 function editorKeys(
   settings: readonly SettingDeclaration[],
   means: (setting: SettingDeclaration) => string,
 ): TableKeys["keys"] {
-  const keys: Record<string, ConfigSetting | { keys: typeof keys }> = {};
+  const keys: Record<
+    string,
+    ConfigSetting | { kind: "table"; keys: typeof keys }
+  > = {};
   for (const one of settings) {
     const path = filePath(one.key);
     let at = keys;
     for (const part of path.slice(0, -1)) {
-      const table = (at[part] ??= { keys: {} });
-      if (!("keys" in table))
+      const table = (at[part] ??= { kind: "table", keys: {} });
+      if (table.kind !== "table")
         throw new Error(`${one.key} is under ${part}, which is a setting`);
       at = table.keys;
     }
     at[path[path.length - 1] as string] = {
+      kind: "setting",
       schema: one.schema,
       means: means(one),
       example: typeof one.default === "boolean" ? !one.default : one.default,
@@ -278,8 +259,8 @@ function editorKeys(
   return keys;
 }
 
-/** `[editor]`: the Editor's own settings (`docs/editor.md` "Settings") and its language servers. */
 export const EDITOR: ConfigPart = {
+  kind: "table",
   name: "editor",
   docs: "docs/editor.md",
   keys: {
@@ -295,13 +276,8 @@ export const EDITOR: ConfigPart = {
   },
 };
 
-/**
- * `[language.<id>.editor]`: the Editor settings that admit the language
- * scope, for the buffers of language `<id>` (`docs/editor.md` "Settings").
- * A language section holds only `editor` in this file (an extension's
- * settings' sections are `editor-settings.toml`'s).
- */
 export const LANGUAGE_PART: ConfigPart = {
+  kind: "named",
   name: LANGUAGE_SECTION,
   header: "[language.<id>.editor]",
   docs: "docs/editor.md",
@@ -309,8 +285,10 @@ export const LANGUAGE_PART: ConfigPart = {
   named: (language) =>
     LANGUAGE_ID.test(language) ? undefined : { code: "invalid_type" },
   each: {
+    kind: "table",
     keys: {
       editor: {
+        kind: "table",
         keys: editorKeys(
           LANGUAGE_FILE_SETTINGS,
           ({ description }) =>
@@ -325,16 +303,13 @@ export const LANGUAGE_PART: ConfigPart = {
 type EditorValues = LayerValues["global"];
 
 /**
- * What the file says of the Editor: the values its settings have, the file
- * layer of the one resolver (`global` `[editor]`'s, `languages`
- * `[language.<id>.editor]`'s, a language that sets one), and its language
- * servers.
+ * What the file says of the Editor: the file layer of the one resolver, and its
+ * language servers.
  */
 export interface EditorConfig extends LayerValues {
   readonly language_servers: ValuesOf<typeof LANGUAGE_SERVERS>;
 }
 
-/** The two parts of the file that are the Editor's, as it has them. */
 export interface EditorTables {
   readonly editor: Readonly<Record<string, unknown>>;
   readonly language: Readonly<
@@ -342,7 +317,6 @@ export interface EditorTables {
   >;
 }
 
-/** The values of `settings` that `table` sets, by key. */
 function valuesByKey(
   table: unknown,
   settings: readonly SettingDeclaration[],
@@ -372,7 +346,6 @@ export function editorOf({ editor, language }: EditorTables): EditorConfig {
   };
 }
 
-/** `values`, by key, as the keys of a table and of its namespaces. */
 function editorTable(values: EditorValues): Record<string, TomlValue> {
   const table: Record<string, TomlValue> = {};
   for (const [key, value] of Object.entries(values)) {

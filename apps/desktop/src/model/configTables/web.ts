@@ -6,14 +6,17 @@ import {
   isWebHost,
   WEB_HOST_CLOSED,
   webHostRefusal,
-  TAILSCALE_RANGES,
+  WEB_HOST_TAKES,
 } from "../webHost.js";
 import {
   setting,
   type ConfigTable,
   type ValueRefusal,
   type TableValues,
+  closedWhileUnread,
 } from "./declare.js";
+
+const LISTENS_ON = "ループバックとこのマシンの Tailscale のアドレス";
 
 const notWebHost = (value: unknown): ValueRefusal => ({
   code: "invalid_web_host",
@@ -21,12 +24,11 @@ const notWebHost = (value: unknown): ValueRefusal => ({
 });
 
 /**
- * `[web]`: DevHub's own small web page, for reaching the Agents from a phone
- * (`docs/web-ui.md`). Its group in the Settings window
- * (`settings/PhoneGroup.tsx`) has the switch, beside what it opens and the
- * sign-in; the other keys are set in the file.
+ * Its group in the Settings window (`settings/PhoneGroup.tsx`) has the switch,
+ * beside what it opens and the sign-in; the other keys are set in the file.
  */
 export const WEB = {
+  kind: "table",
   name: "web",
   keys: {
     enabled: setting(
@@ -37,11 +39,6 @@ export const WEB = {
         example: true,
       },
     ),
-    /**
-     * The one address it listens on, a loopback or a Tailscale one
-     * (`webHost.ts`); unset, the loopback and the machine's Tailscale
-     * addresses as they come and go (`main/web/webAddresses.ts`).
-     */
     host: setting(
       { type: "string" },
       {
@@ -49,11 +46,12 @@ export const WEB = {
         rule: (host) => (isWebHost(host) ? undefined : notWebHost(host)),
         permission: {
           closed: () => WEB_HOST_CLOSED,
-          said: "読み取れないあいだは、このマシンの中（ループバック）だけで待ち受けます。",
-          unset:
-            "ループバックとこのマシンの Tailscale のアドレスで待ち受けます",
+          said: closedWhileUnread(
+            "このマシンの中（ループバック）だけで待ち受けます",
+          ),
+          unset: `${LISTENS_ON}で待ち受けます`,
         },
-        means: `待ち受けるアドレスを 1 つに固定する。なし: ループバックとこのマシンの Tailscale のアドレス（${TAILSCALE_RANGES.join(" と ")}）だけで待ち受け、Tailscale の接続や切断、アドレスの変更に数秒で追従する。ループバック（"127.0.0.1"）ならこのマシンの中だけ（\`tailscale serve\` でだけ tailnet に出すとき）。書けるのはループバックと Tailscale のアドレスだけで、それより広いもの（"0.0.0.0"、LAN のアドレスなど）とホスト名は断る。`,
+        means: `待ち受けるアドレスを 1 つに固定する。なし: ${LISTENS_ON}だけで待ち受け、Tailscale の接続や切断、アドレスの変更に数秒で追従する。ループバック（"127.0.0.1"）ならこのマシンの中だけ（\`tailscale serve\` でだけ tailnet に出すとき）。${WEB_HOST_TAKES}で、それより広いもの（"0.0.0.0"、LAN のアドレスなど）とホスト名は断る。`,
         example: "127.0.0.1",
       },
     ),
@@ -65,11 +63,6 @@ export const WEB = {
         example: 8787,
       },
     ),
-    /**
-     * The address the QR code opens on the phone
-     * (`https://<machine>.<tailnet>.ts.net` behind `tailscale serve`);
-     * unset, or empty in the file: the Tailscale address it listens on.
-     */
     url: setting(
       { type: "string" },
       {

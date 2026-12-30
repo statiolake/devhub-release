@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { isLoopback, isTailscaleAddress, isWebHost } from "./webHost.js";
+import {
+  isLocalName,
+  isLoopback,
+  isTailscaleAddress,
+  isWebHost,
+} from "./webHost.js";
 
 describe("the addresses the page for a phone may be served on", () => {
   it("knows Tailscale's ranges to their edges", () => {
@@ -58,4 +63,16 @@ describe("the addresses the page for a phone may be served on", () => {
     ])
       expect(isWebHost(value), value).toBe(false);
   });
+});
+
+it("takes localhost and what is under it for this machine, and no name that only looks like it", () => {
+  for (const name of ["localhost", "localhost.", "app.localhost"])
+    expect(isLocalName(name), name).toBe(true);
+  for (const name of [
+    "evillocalhost",
+    "my-localhost",
+    "localhost.example.com",
+    "localhost..",
+  ])
+    expect(isLocalName(name), name).toBe(false);
 });

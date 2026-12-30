@@ -1,23 +1,23 @@
 import { lacksOpenSsh, needs } from "../../../model/needs.testKit.js";
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { bcryptPbkdf, piWords } from "./bcryptPbkdf.js";
 import {
 	fingerprint,
-	opensshKeyText,
 	parsePrivateKey,
 	RSA_SHA2_256,
 	RSA_SHA2_512,
 	SshKeyRefused,
 	verifySignature,
 } from "./sshKeys.js";
+import { opensshKeyText } from "./sshKeys.testKit.js";
 import { WireReader } from "./sshWire.js";
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
-/** Test values: no secret. Every key is made when the test runs. */
+/** A test value: no secret. */
 const PASSPHRASE = "value-for-tests-only";
 const DATA = Buffer.from("data to sign");
 
@@ -118,7 +118,7 @@ describe("a private key", () => {
 		"is the key ssh-keygen reads, with the same fingerprint",
 		needs(lacksOpenSsh("ssh-keygen")),
 		() => {
-			const directory = mkdtempSync(join(tmpdir(), "devhub-sshkey-"));
+			const directory = makeTempDir("devhub-sshkey-");
 			const { privateKey } = generateKeyPairSync("ed25519");
 			const file = join(directory, "id_ed25519");
 			writeFileSync(file, opensshKeyText(privateKey, "test", PASSPHRASE, 4), {

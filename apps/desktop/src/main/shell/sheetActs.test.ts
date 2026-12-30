@@ -1,13 +1,9 @@
-/**
- * Who says how a sheet's work ended: the sheet while it stands, main once it
- * was left. One failure is said once either way.
- */
-
 import { describe, expect, it, vi } from "vitest";
 import {
 	NamedFailure,
 	errorWireAt,
 	workspaceFailure,
+	alreadyReported,
 } from "../../model/failure.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { SheetActs, cloneWords, type SheetAct } from "./sheetActs.js";
@@ -24,18 +20,6 @@ function acts() {
 		report,
 	});
 	return { all, open, report };
-}
-
-/** Work that ends when the test says so. */
-function pending() {
-	let end!: (error?: unknown) => void;
-	const done = new Promise<string>((resolve, reject) => {
-		end = (error) => {
-			if (error === undefined) resolve("/projects/widget");
-			else reject(error as Error);
-		};
-	});
-	return { done, end };
 }
 
 const WORDS = cloneWords("https://example.com/alice/widget.git");
@@ -56,7 +40,7 @@ describe("what a sheet set going", () => {
 
 	it("goes on when the sheet is closed, and the work can tell", async () => {
 		const { all, open } = acts();
-		const { done, end } = pending();
+		const { promise: done, resolve } = Promise.withResolvers<string>();
 		let asked: SheetAct | undefined;
 		const answer = all.run(WORDS, async (act) => {
 			asked = act;
@@ -66,20 +50,18 @@ describe("what a sheet set going", () => {
 		expect(asked?.left).toBe(false);
 		open.delete("sheet");
 		expect(asked?.left).toBe(true);
-		end();
+		resolve("/projects/widget");
 		await expect(answer).resolves.toBe(true);
 	});
 
 	it("says a failure nobody waits for, once, with what did not happen, why, and 再試行", async () => {
 		const { all, open, report } = acts();
-		const { done, end } = pending();
+		const { promise: done, reject } = Promise.withResolvers<string>();
 		const answer = all.run(WORDS, () => done);
 		open.delete("sheet");
-		end(workspaceFailure("Repository not found"));
+		reject(workspaceFailure("Repository not found"));
 
-		await expect(answer).rejects.toSatisfy(
-			(error) => error instanceof NamedFailure && error.wire.reported === true,
-		);
+		await expect(answer).rejects.toSatisfy((error) => alreadyReported(error));
 		expect(report).toHaveBeenCalledTimes(1);
 		expect(report.mock.calls[0]?.[0]).toMatchObject({
 			summary: "widget をクローンできませんでした。",
@@ -95,10 +77,10 @@ describe("what a sheet set going", () => {
 			{ ...errorWireAt("workspace_unavailable"), secret: "TOKEN" },
 		]) {
 			open.add("sheet");
-			const { done, end } = pending();
+			const { promise: done, reject } = Promise.withResolvers<string>();
 			const answer = all.run(WORDS, () => done);
 			open.delete("sheet");
-			end(new NamedFailure(wire));
+			reject(new NamedFailure(wire));
 			await expect(answer).rejects.toBeInstanceOf(NamedFailure);
 		}
 		expect(report).not.toHaveBeenCalled();
@@ -106,14 +88,13 @@ describe("what a sheet set going", () => {
 
 	it("counts a step gone back from as left, though its sheet stands", async () => {
 		const { all, report } = acts();
-		const { done, end } = pending();
+		const { promise: done, reject } = Promise.withResolvers<string>();
 		const answer = all.run(WORDS, () => done);
 		all.goneBack();
-		end(workspaceFailure("Repository not found"));
+		reject(workspaceFailure("Repository not found"));
 		await expect(answer).rejects.toBeInstanceOf(NamedFailure);
 		expect(report).toHaveBeenCalledTimes(1);
 
-		// The next step of the same sheet is waited for again.
 		await expect(
 			all.run(WORDS, (act) => Promise.resolve(act.left)),
 		).resolves.toBe(false);

@@ -31,7 +31,7 @@ export function sameGrid(a: GridSize, b: GridSize): boolean {
   return a.cols === b.cols && a.rows === b.rows;
 }
 
-/** Whether two points are one; two that are nowhere are too. */
+/** Two that are nowhere are one too. */
 export function samePoint(a: Point | undefined, b: Point | undefined): boolean {
   return a?.x === b?.x && a?.y === b?.y;
 }
@@ -43,7 +43,7 @@ export function sameSize(a: Size, b: Size): boolean {
 /** A place by its corner and its size: how one is laid. */
 export interface LayoutRect extends Point, Size {}
 
-/** The same place by its four edges: how one is compared or clipped. */
+/** A place by its four edges: how one is compared or clipped. */
 export interface Edges {
   readonly top: number;
   readonly right: number;
@@ -54,7 +54,7 @@ export interface Edges {
 /** Where a box's top left corner is put, as CSS says it. */
 export type Corner = Pick<Edges, "left" | "top">;
 
-/** Where an element's box is, in whole pixels: what main lays something over. */
+/** An element's box in whole pixels, for what main lays over it. */
 export function wholeRect(box: Size & Corner): LayoutRect {
   return {
     x: Math.round(box.left),
@@ -64,12 +64,15 @@ export function wholeRect(box: Size & Corner): LayoutRect {
   };
 }
 
-/** All of something `size` big, counted from its own corner. */
+/** All of something, counted from its own corner. */
 export function wholeOf({ width, height }: Size): LayoutRect {
   return { x: 0, y: 0, width, height };
 }
 
-/** Whether `box` has no area: an element not laid out measures so, and is nowhere; a picture that says so has no size of its own. */
+/**
+ * An element not laid out measures so, and is nowhere; a picture that says so
+ * has no size of its own.
+ */
 export function hasNoArea({ width, height }: Size): boolean {
   return width <= 0 || height <= 0;
 }
@@ -83,7 +86,7 @@ export function edgesOf(rect: LayoutRect): Edges {
   };
 }
 
-/** Whether `point` is over `rect`: its far edges are the next one's. */
+/** Its far edges are the next one's. */
 export function within(point: Point, rect: LayoutRect): boolean {
   return (
     point.x >= rect.x &&
@@ -109,19 +112,17 @@ export function sameEdges(a: Edges, b: Edges): boolean {
   );
 }
 
-/** Whether two boxes share any area. */
 export function boxesOverlap(a: LayoutRect, b: LayoutRect): boolean {
   return edgesOverlap(edgesOf(a), edgesOf(b));
 }
 
-/** The same of two boxes known by their edges. */
+/** Whether two boxes known by their edges have area in common. */
 export function edgesOverlap(a: Edges, b: Edges): boolean {
   return (
     a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
   );
 }
 
-/** Whether `inner` lies wholly in `outer`. */
 export function liesWithin(inner: Edges, outer: Edges): boolean {
   return (
     inner.left >= outer.left &&
@@ -131,7 +132,6 @@ export function liesWithin(inner: Edges, outer: Edges): boolean {
   );
 }
 
-/** `rect` as the style of an element placed absolutely. */
 export function placedAt(rect: LayoutRect): {
   readonly left: string;
   readonly top: string;

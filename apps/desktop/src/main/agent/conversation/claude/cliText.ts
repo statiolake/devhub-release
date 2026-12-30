@@ -1,9 +1,3 @@
-/**
- * What a text the CLI put in the conversation is: a person's or the model's
- * words, or one of the elements the CLI writes its own business in (a task that
- * ended, a command it ran, a teammate's message).
- */
-
 import { withoutEscapes } from "../../../../model/terminalEscapes.js";
 import { isRecord } from "../../../../model/record.js";
 import type { UserBlock, TeamSignal } from "./decode.js";
@@ -17,7 +11,7 @@ const OPENS_WITH_ONE = new RegExp(
 	"u",
 );
 
-/** Whether a text is task notifications: it opens with one, bare or in a system reminder. */
+/** It opens with one, bare or in a system reminder. */
 export function isTaskNotificationText(text: string): boolean {
 	return OPENS_WITH_ONE.test(text);
 }
@@ -28,11 +22,9 @@ const TASK_NOTIFICATION = new RegExp(
 );
 
 /**
- * A text the CLI put in the conversation. One made of `<task-notification>`
- * elements is not anybody's words: it is how the CLI tells the model that a
- * background task ended (a session file records it so), and each element is
- * that task's end. Whatever wraps them (a system reminder) is the model's
- * reading aid, not something to draw.
+ * A text made of `<task-notification>` elements is not anybody's words: it is
+ * how the CLI tells the model that a background task ended. Whatever wraps them
+ * (a system reminder) is the model's reading aid, not something to draw.
  */
 export function textBlock(text: string): UserBlock[] {
 	const command = commandBlock(text);
@@ -57,11 +49,9 @@ export function textBlock(text: string): UserBlock[] {
 }
 
 /**
- * A text the CLI wrote of a command it ran itself, as the session file
- * records it: the command (`<command-name>` and `<command-args>`, or a
- * shell-mode `<bash-input>`), what it printed (`<local-command-stdout>` /
- * `-stderr`, `<bash-stdout>` / `-stderr`), or the caveat it puts before
- * them, which is for the model and is not drawn.
+ * A text the CLI wrote of a command it ran itself, as the session file records
+ * it: the command, what it printed, or the caveat it puts before them, which is
+ * for the model and is not drawn.
  */
 function commandBlock(text: string): UserBlock[] | undefined {
 	const opening = /^\s*<([a-z-]+)>/u.exec(text)?.[1];
@@ -108,9 +98,8 @@ const TEAMMATE_MESSAGE =
 	/<teammate-message([^>]*)>([\s\S]*?)<\/teammate-message>/gu;
 
 /**
- * Messages from teammates, as the CLI hands them to the model: each in a
- * `<teammate-message teammate_id="…">` element, its body words or one of the
- * team protocol's JSON messages (which may have words after it).
+ * Each in a `<teammate-message teammate_id="…">` element, its body words or one
+ * of the team protocol's JSON messages (which may have words after it).
  */
 function teammateMessages(text: string): UserBlock[] {
 	return [...text.matchAll(TEAMMATE_MESSAGE)].map(([, attributes, body]) => {

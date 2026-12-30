@@ -1,17 +1,15 @@
-/**
- * `devhub --tell issue assign|actions`.
- */
-
+import { taskRef } from "../../../../model/plan.js";
+import type { Task } from "../../../../model/tasks.js";
+import { MANAGED_OR_NOT } from "../../../../model/verbCards.js";
 import { itemId } from "../../../../model/github.js";
 import {
 	anAgentId,
 	aWorkspaceId,
-	aNode,
+	aTaskNumber,
 } from "../../../../model/ids.testKit.js";
 import { machineOfHost } from "../../../../model/machineId.js";
 import { workspaceRoot } from "../../../../model/location.js";
 import { itemAt, knownItem } from "../../../../model/github.testKit.js";
-import { taskId, type TaskId } from "../../../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import { type IssueAssignRequest } from "../../../shell/issueAssignments.js";
 import {
@@ -30,8 +28,8 @@ import {
 	carryOut,
 } from "../service.testKit.js";
 
-function assignTo(task: TaskId): string[] {
-	return [...FULL_ASSIGN, "--task", String(task)];
+function assignTo(task: Pick<Task, "number">): string[] {
+	return [...FULL_ASSIGN, "--task", String(task.number)];
 }
 
 describe("issue assign", () => {
@@ -69,7 +67,7 @@ describe("issue assign, its choices named", () => {
 			title: "T",
 			issue: itemAt(ASSIGNED_ISSUE),
 		});
-		const args = assignTo(task.id);
+		const args = assignTo(task);
 		await carriedOut(ports, service, args, coordinator);
 		const assigned = JSON.parse(
 			ports.calls[0]!.slice("assign ".length),
@@ -84,7 +82,7 @@ describe("issue assign, its choices named", () => {
 		expect(ports.calls.slice(1)).toEqual([
 			"managed issue-agent true",
 			"meta issue-agent role implementer",
-			"meta issue-agent parent bbbb2222-0000",
+			"meta issue-agent parent bbbb2222-0000-4000-8000-000000000000",
 		]);
 		// --action none: no action, and so nothing to send.
 		ports.calls = [];
@@ -145,7 +143,7 @@ describe("issue assign, its choices named", () => {
 					"agent",
 					"new",
 					"--workspace",
-					"w1",
+					"f0000000-0000-4000-8000-000000000001",
 					"--profile",
 					"claude",
 					"--unmanaged",
@@ -155,7 +153,6 @@ describe("issue assign, its choices named", () => {
 				coordinator,
 			),
 		).rejects.toThrow(said);
-		// A start held for a slot is checked again when it is carried out.
 		await expect(
 			service.runStart({
 				command: {
@@ -184,7 +181,7 @@ describe("issue assign, its choices named", () => {
 		await carriedOut(
 			other.ports,
 			other.service,
-			assignTo(task.id).map((word) =>
+			assignTo(task).map((word) =>
 				word === "https://github.com/o/r/issues/7"
 					? "https://github.com/o/r/issues/8"
 					: word,
@@ -206,8 +203,6 @@ describe("issue assign, its choices named", () => {
 		expect(ports.calls.some((one) => one.startsWith("assign "))).toBe(false);
 	});
 
-	// A task waiting on a gate is assigned all
-	// the same; its wait is said with the answer, never a refusal.
 	it("assigns an issue to a task that waits on a gate, saying what it waits on", async () => {
 		const { service, ports } = setup();
 		// In a lane its workflow waits in: what a gate may stand before.
@@ -220,14 +215,17 @@ describe("issue assign, its choices named", () => {
 			}),
 		];
 		ports.service.observe();
-		ports.service.tasks.newTask({ title: "T", issue: itemAt(ASSIGNED_ISSUE) });
+		const task = ports.service.tasks.newTask({
+			title: "T",
+			issue: itemAt(ASSIGNED_ISSUE),
+		});
 		ports.service.gates.newGate({
 			conditions: [{ kind: "external", what: "Bob の返事" }],
 			by: { kind: "party", name: "Bob" },
-			before: [aNode("t1")],
+			before: [taskRef(task.id)],
 			expect: { kind: "within", ms: 86_400_000 },
 		});
-		const held = await viaSocket(service, assignTo(taskId(1)), coordinator);
+		const held = await viaSocket(service, assignTo(task), coordinator);
 		expect(held.message).toMatch(
 			/^開始しました: DevHub が %1 の issue assign を実行し/u,
 		);
@@ -277,13 +275,17 @@ describe("issue assign, its choices named", () => {
 		).rejects.toThrow(
 			/%2 は https:\/\/github.com\/o\/r\/issues\/8 のタスクで、.* はその Issue でもその pull request でもありません/u,
 		);
-		expect(ports.store.task(taskId(1))?.issue).toBeUndefined();
+		expect(ports.store.taskCalled(aTaskNumber(1)).issue).toBeUndefined();
 		expect(ports.prepares).toEqual([]);
 		const own = ports.service.tasks.newTask({
 			title: "V",
 			issue: itemAt(ASSIGNED_ISSUE),
 		});
-		await viaSocket(service, [...args, "--task", String(own.id)], coordinator);
+		await viaSocket(
+			service,
+			[...args, "--task", String(own.number)],
+			coordinator,
+		);
 		expect(ports.store.task(own.id)!.issue).toEqual(itemAt(ASSIGNED_ISSUE));
 	});
 
@@ -293,7 +295,7 @@ describe("issue assign, its choices named", () => {
 			title: "T",
 			issue: itemAt(ASSIGNED_ISSUE),
 		});
-		const args = assignTo(task.id);
+		const args = assignTo(task);
 		await expect(
 			viaSocket(
 				service,
@@ -302,13 +304,12 @@ describe("issue assign, its choices named", () => {
 			),
 		).rejects.toThrow(
 			[
-				"--branch <name> か --root を付けてください: --branch NAME は NAME の worktree (なければ作る) で、--root はクローンそのもので作業します (--branch があれば NAME に切り替え、なければそのまま)",
+				"--branch <name> か --root を付けてください: --branch NAME は NAME の worktree (なければ作る) で、--root はクローンそのもので作業します (--branch もあればそれに切り替え、なければそのまま)",
 				"--profile を付けてください: claude, codex, cursor (devhub --tell profile list で確かめられます)",
-				"--managed か --unmanaged を付けてください: --managed は Orchestrator の管理下に置き (不変条件で見張り、状態を報告します)、--unmanaged はマスターのものとして残します",
+				`--managed か --unmanaged を付けてください: ${MANAGED_OR_NOT}`,
 				"--action <id> を付けてください: 新しいエージェントに最初に伝えることです。次から選んでください: issue_assignment (Work on the Issue: このIssueを読み、実装をしてください。); review (Review it: Review {{ISSUE_URL}} and leave comments.); none (エージェントを始めて何も伝えない)",
 			].join("\n"),
 		);
-		// Each one missing on its own is named on its own.
 		const without = (flag: string, values = 1) => {
 			const at = args.indexOf(flag);
 			return [...args.slice(0, at), ...args.slice(at + 1 + values)];
@@ -340,10 +341,8 @@ describe("issue assign, its choices named", () => {
 		).rejects.toThrow(
 			"'nope' という Issue のアクションはありません。--action は次から選んでください: issue_assignment (Work on the Issue: このIssueを読み、実装をしてください。); review (Review it: Review {{ISSUE_URL}} and leave comments.); none (エージェントを始めて何も伝えない)",
 		);
-		// Nothing at all was done by any of those.
 		expect(ports.calls).toEqual([]);
-		// --root is a choice: the clone itself, switched to --branch (which
-		// the orchestrator's side names; the person may leave it out).
+		// The clone itself, switched to --branch.
 		await carriedOut(
 			ports,
 			service,
@@ -384,7 +383,7 @@ describe("issue assign, its choices named", () => {
 			title: "T",
 			issue: itemAt(ASSIGNED_ISSUE),
 		});
-		const args = assignTo(task.id);
+		const args = assignTo(task);
 		const answer = await carriedOut(
 			ports,
 			service,
@@ -396,12 +395,10 @@ describe("issue assign, its choices named", () => {
 		const assigned = JSON.parse(
 			ports.calls[0]!.slice("assign ".length),
 		) as IssueAssignRequest;
-		// Handed to the assignment itself, which names the agent as it starts —
-		// not a rename afterwards from here.
 		expect(assigned).toMatchObject({ name: "login fix", offline: false });
 		expect(ports.calls.some((call) => call.startsWith("rename "))).toBe(false);
 		expect(answer.message).toContain("エージェント issue-agent (login fix) が");
-		// The person may leave it out: nothing is named and no default is read.
+		// The person's, with no name.
 		ports.calls = [];
 		await viaSocket(
 			service,
@@ -469,7 +466,7 @@ describe("issue assign, its choices named", () => {
 					"none",
 					"--unmanaged",
 					"--task",
-					String(task.id),
+					String(task.number),
 				],
 				undefined,
 			),
@@ -485,12 +482,12 @@ describe("issue assign, its choices named", () => {
 			title: "T",
 			issue: itemAt(ASSIGNED_ISSUE),
 		});
-		const args = assignTo(task.id);
+		const args = assignTo(task);
 		const requests: IssueAssignRequest[] = [];
 		ports.assignIssue = (request) => {
 			requests.push(request);
 			return Promise.resolve({
-				workspaceId: aWorkspaceId("w1"),
+				workspaceId: aWorkspaceId("f0000000-0000-4000-8000-000000000001"),
 				agentId: anAgentId("issue-agent"),
 				origin: request.offline ? "on-disk" : "fetched",
 			});
@@ -508,7 +505,6 @@ describe("issue assign, its choices named", () => {
 		expect(offline.message).toContain(
 			"origin は fetch していません。このマシンにあるブランチから始めました。",
 		);
-		// A failed fetch without it is the answer, in git's words.
 		ports.assignIssue = () =>
 			Promise.reject(
 				new Error(
@@ -544,7 +540,7 @@ describe("issue assign, its choices named", () => {
 			title: "T",
 			issue: itemAt(ASSIGNED_ISSUE),
 		});
-		const args = assignTo(task.id);
+		const args = assignTo(task);
 		ports.spaces = [
 			workspace({
 				id: aWorkspaceId("w-remote"),

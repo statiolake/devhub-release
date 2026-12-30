@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Assemble a runnable DevHub.app for macOS Apple Silicon.
 
-A source run (apps/desktop/scripts/dev.sh) and the packaged app run the same
-thing: npm's Electron at the version apps/desktop/package.json pins, loading
-`apps/desktop` — `out/bundle/main.js` (the Node-side processes as bundles,
-apps/desktop/scripts/build-main-bundles.mjs, beside the module tree tsc
-emitted) and the pages Vite built. Packaging copies that output into the bundle
-as it is; nothing is bundled again and nothing is archived, so there is one
-layout to reason about and Node's own resolver finds every dependency in every
-process.
+A source run (apps/desktop/scripts/dev.sh) and the packaged app run the same thing: npm's
+Electron at the version apps/desktop/package.json pins, loading `apps/desktop`,
+`out/bundle/main.js` (the Node-side processes as bundles,
+apps/desktop/scripts/build-main-bundles.mjs, beside the module tree tsc emitted) and the
+pages Vite built. Packaging copies that output into the bundle as it is; nothing is
+bundled again and nothing is archived, so there is one layout to reason about and Node's
+own resolver finds every dependency in every process.
 
     DevHub.app/Contents/
       MacOS/DevHub                  npm's Electron, renamed
@@ -31,14 +30,7 @@ process.
                                     apps/desktop and copied as real files —
                                     node-pty with this platform's prebuild only
 
-`out/vt/ghostty-vt.wasm` (libghostty-vt, the control-mode terminal's engine),
-`out/native/` (DevHub's helpers), `out/bash/` (the bash Claude Agents run
-in), `out/rg/` (the ripgrep the Editor's search runs), `out/tmux/` (the tmux
-DevHub runs), `out/openssh/` (the ssh every SSH Workspace runs) and
-`out/host-tools/` (every Linux host's tools, as tarballs) travel inside
-`out/`. `build:binaries` (`apps/desktop/scripts/fetch-binaries.mjs`) puts
-the bash, ripgrep, tmux, OpenSSH and host tools there, from the published tools
-release and ripgrep's own.
+The programs in `out/` are listed in `docs/bundled-binaries.md`.
 
 Usage:
     scripts/package-nightly.py [--out-dir DIR] [--zip] [--zip-name NAME]
@@ -46,13 +38,11 @@ Usage:
                                [--whisper-dir DIR | --without-whisper]
     scripts/package-nightly.py --layout-only DIR
 
-`--layout-only DIR` writes only `Resources/app` (into DIR), on any platform:
-it is how the packaged layout is checked on Linux
-(scripts/smoke_packaged_app.py). Everything else needs macOS.
+`--layout-only DIR` writes only `Resources/app` (into DIR), on any platform: it is how the
+packaged layout is checked on Linux (scripts/smoke_packaged_app.py). Everything else needs
+macOS.
 
-Requires a built `apps/desktop` (`pnpm run build:packages`). The result is
-signed ad hoc, which is the minimum macOS accepts for a modified bundle on
-Apple Silicon; it is not notarized.
+Requires a built `apps/desktop` (`pnpm run build:packages`).
 """
 
 from __future__ import annotations
@@ -64,6 +54,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterable
 from datetime import date
 from pathlib import Path
 
@@ -79,6 +70,7 @@ from build_whisper import (  # noqa: E402
 from built_app import (  # noqa: E402
 	OWN_TOOLS,
 	bundled_app,
+	bundled_resources,
 	built_outputs,
 	built_part,
 	cli_directory,
@@ -125,15 +117,12 @@ def _newest_mtime(root: Path) -> float:
 
 
 def check_inputs() -> None:
-	"""A built apps/desktop, and not one older than its sources.
-
-	`out/` and `dist/` are copied verbatim; nothing here rebuilds them. So an
+	"""`out/` and `dist/` are copied verbatim; nothing here rebuilds them. So an
 	edit that was never compiled would ship as the *previous* compile, and
-	nothing about the result would say so. Nor is anything filtered out of
-	them: apps/desktop's `build` deletes both before it compiles (its `clean`
-	script), so they hold what the current sources emit and nothing a source
-	since deleted left behind — which the dependency scan below would
-	otherwise read, and fail on, as if it were live code.
+	nothing about the result would say so. Nor is anything filtered out of them:
+	apps/desktop's `build` deletes both before it compiles, so they hold nothing
+	a source since deleted left behind, which the dependency scan would read as
+	if it were live code.
 	"""
 	for required in (
 		*built_outputs(DESKTOP_DIR),
@@ -164,10 +153,8 @@ def check_inputs() -> None:
 
 # --- the main process's dependencies ---------------------------------------
 
-# Node's builtins and Electron's: never copied.
 NOT_A_DEPENDENCY = {"electron", "original-fs"}
 
-# What the compiled tree imports, according to a parser rather than a pattern:
 # TypeScript's own module scanner reads static imports, dynamic `import()`,
 # re-exports and `require`, and knows code from the comments around it.
 SCAN_HELPER = """
@@ -197,7 +184,6 @@ console.log(JSON.stringify([...specifiers].sort()));
 
 
 def package_name(specifier: str) -> str | None:
-	"""The package a bare specifier names, or None for a relative or builtin one."""
 	if specifier.startswith((".", "/", "node:")):
 		return None
 	parts = specifier.split("/")
@@ -206,7 +192,6 @@ def package_name(specifier: str) -> str | None:
 
 
 def main_process_dependencies(out_dir: Path) -> dict[str, Path]:
-	"""Every npm package the compiled tree imports, with its own dependencies."""
 	scan = subprocess.run(
 		["node", "-e", SCAN_HELPER, str(DESKTOP_DIR), str(out_dir)],
 		cwd=DESKTOP_DIR, capture_output=True, text=True,
@@ -222,7 +207,7 @@ def main_process_dependencies(out_dir: Path) -> dict[str, Path]:
 
 
 def one_directory_each(closure: list[dict]) -> dict[str, Path]:
-	"""Where each package of `closure` is, or a refusal: the bundle's `node_modules` is flat, with room for one version of a name."""
+	"""The bundle's `node_modules` is flat, with room for one version of a name."""
 	found: dict[str, Path] = {}
 	for package in closure:
 		name, directory = package["name"], Path(package["directory"])
@@ -232,7 +217,6 @@ def one_directory_each(closure: list[dict]) -> dict[str, Path]:
 	return found
 
 
-# Node's builtin modules imported without `node:` (`fs`, `path`, …).
 NODE_BUILTINS = set(
 	json.loads(
 		subprocess.run(
@@ -246,34 +230,31 @@ NODE_BUILTINS = set(
 # --- copying ---------------------------------------------------------------
 
 
-# Test support is told by its name (`src/model/testSupport.testKit.ts`). It
-# imports the test runner, which must not come along as a dependency.
+# Test support imports the test runner, which must not come along as a
+# dependency.
 TEST_SUPPORT = re.compile(r"\.(?:test|testKit|suite|fixture)\.(?:js|d\.ts)$")
 
 
 def ignore_tests(directory: str, names: list[str]) -> set[str]:
-	"""Everything a running app never reads: tests, and nested installs."""
 	drop = {n for n in names if TEST_SUPPORT.search(n) or n.endswith(".map")}
 	# The bundles' source maps are what keeps a packaged app's stacks readable
 	# (apps/desktop/scripts/build-main-bundles.mjs).
 	if Path(directory).parent == built_part(DESKTOP_DIR, "bundles"):
 		drop = {n for n in drop if not n.endswith(".js.map")}
 	drop |= {n for n in names if n in ("test", "tests", "node_modules", ".git")}
-	# What the Electron suites compile for themselves (out/test-terminal,
-	# out/test-browser, ...), left beside a build they did not empty.
+	# What the Electron suites compile for themselves, left beside a build they did
+	# not empty.
 	if Path(directory).name == "out":
 		drop |= {n for n in names if n.startswith("test-")}
 	return drop
 
 
 def ignore_other_platforms(platform: str):
-	"""node-pty ships a prebuild per platform; the app carries its own only."""
 
 	def ignore(directory: str, names: list[str]) -> set[str]:
 		drop = ignore_tests(directory, names)
 		if Path(directory).name == "prebuilds":
 			drop |= {n for n in names if n != platform}
-		# node-pty's sources, its build scripts and its Windows halves.
 		if Path(directory).name == "node-pty":
 			drop |= {n for n in names if n in ("src", "scripts", "third_party", "deps", "binding.gyp", "typings")}
 		return drop
@@ -290,12 +271,10 @@ def directory_size(root: Path) -> int:
 	return sum(p.stat().st_size for p in root.rglob("*") if p.is_file() and not p.is_symlink())
 
 
-# What `assemble_app_directory` puts in a `Resources/app`.
 APP_DIRECTORY = frozenset({"out", "dist", "package.json", "product.json", "node_modules"})
 
 
 def assemble_app_directory(resources: Path, platform: str) -> None:
-	"""`Resources/app`: the build, its metadata, and its dependencies."""
 	emptied(resources, APP_DIRECTORY)
 
 	step("DevHub's own code")
@@ -331,18 +310,20 @@ def assemble_app_directory(resources: Path, platform: str) -> None:
 
 
 def write_licenses(app: Path, electron_dir: Path) -> None:
-	"""`Resources/licenses`: every licence text THIRD-PARTY-NOTICES.txt names
-	there (scripts/third_party.py), the npm packages' read from what
-	`Resources/app` carries, so it comes after `assemble_app_directory`."""
-	third_party.write_licenses(app / "Contents" / "Resources", electron_dir)
+	"""After `assemble_app_directory`: the npm packages' licences are read from
+	what `Resources/app` carries."""
+	third_party.write_licenses(bundled_resources(app), electron_dir)
+
+
+def sign_programs(programs: Iterable[Path]) -> None:
+	"""A Mach-O under Resources is only sealed as a resource by the bundle's
+	signature, not signed as code, and Apple Silicon kills an arm64 program with
+	no code signature of its own the moment it is spawned."""
+	for program in programs:
+		run(["codesign", "--force", "--sign", "-", str(program)])
 
 
 def bundle_whisper(app: Path, whisper_dir: Path) -> None:
-	"""Put the speech recogniser's programs in the app, or refuse to package.
-
-	Not a model: voice input downloads the one it reads when the person turns
-	it on (`src/main/voice/voiceSetup.ts`), so a development model in
-	`whisper_dir` (`build_whisper.py --model`) is left where it is."""
 	problems = whisper_install_problems(whisper_dir)
 	if problems:
 		fail(
@@ -356,32 +337,19 @@ def bundle_whisper(app: Path, whisper_dir: Path) -> None:
 	target.mkdir(parents=True)
 	for source in whisper_bundled_files(whisper_dir):
 		shutil.copy2(source, target / source.name)
-	# A Mach-O under Resources is sealed as a resource by the bundle's
-	# signature, not signed as code, and Apple Silicon kills an arm64 program
-	# with no signature of its own the moment it is spawned.
-	for _, program in WHISPER_PROGRAMS:
-		run(["codesign", "--force", "--sign", "-", str(target / program)])
+	sign_programs(target / program for _, program in WHISPER_PROGRAMS)
 	print(f"    {directory_size(target) / 1e6:.0f} MB")
 
 
 def sign_tool(app: Path, tool: str) -> None:
-	"""Give a tool's programs an ad-hoc code signature of their own.
-
-	A Mach-O under Resources is only sealed as a resource by the bundle's
-	signature, and Apple Silicon kills an arm64 program with no code signature
-	of its own when it is spawned. Signed here, each runs; a file changed
-	after signing is killed at its first run, which DevHub reports as the tool
-	not starting (for its ssh, `main/runtime/sshClient.ts`)."""
+	"""A program changed after this is killed at its first run, which DevHub
+	reports as the tool not starting (for its ssh, `main/runtime/sshClient.ts`)."""
 	app_dir = bundled_app(app)
-	for program in tool_programs(app_dir, tool):
-		run(["codesign", "--force", "--sign", "-", str(program)])
+	sign_programs(tool_programs(app_dir, tool))
 	print(f"    {directory_size(tool_directory(app_dir, tool)) / 1e6:.1f} MB")
 
 
 def nightly_plist(version: str, day: str, commit: str) -> dict[str, object]:
-	"""What only the packaged bundle's Info.plist says: which build this is, and
-	that `devhub:` links open it (`darwin_bundle.url_types`; a source run's
-	bundle does not claim them)."""
 	from darwin_bundle import url_types
 
 	return {
@@ -432,8 +400,7 @@ def main() -> int:
 	from darwin_bundle import APP_NAME, base_app, rebrand, sign
 
 	if not args.without_whisper:
-		# Before the long steps: the first build on a Mac compiles whisper.cpp,
-		# cached under ~/.cache/devhub/whisper. No model is downloaded.
+		# Before the long steps: the first build on a Mac compiles whisper.cpp.
 		step("speech recogniser")
 		if ensure_whisper(Path(args.whisper_dir).resolve()) != 0:
 			return 1
@@ -452,8 +419,7 @@ def main() -> int:
 	# ditto, not copytree: the Electron bundle is full of framework symlinks and
 	# signed binaries, and ditto is the only copier macOS guarantees for those.
 	run(["ditto", str(base), str(app)])
-	# Electron's own sample app, which an app with Resources/app never loads.
-	(app / "Contents" / "Resources" / "default_app.asar").unlink(missing_ok=True)
+	(bundled_resources(app) / "default_app.asar").unlink(missing_ok=True)
 
 	step("bundle identity")
 	rebrand(app, nightly_plist(version, f"{date.today():%Y%m%d}", devhub_commit()))
@@ -471,18 +437,15 @@ def main() -> int:
 		sign_tool(app, tool)
 
 	step("ad-hoc signature")
-	# Ad hoc is not notarisation: the first launch of a downloaded zip still
-	# needs `xattr -dr com.apple.quarantine`.
 	sign(app)
 	print(f"\n    {app}  {directory_size(app) / 1e6:.0f} MB")
 
-	# Packaging does not start the app it made: scripts/smoke_packaged_app.py
-	# does, and CI runs it against this bundle.
+	# Starting the app it made is not packaging's: it takes over the machine's tmux
+	# socket and its Agents.
 
 	if args.zip:
-		# The same name every build: the nightly release's asset, which
-		# `releases/latest/download/<name>` serves. Which build it is, the
-		# bundle says (its version and commit).
+		# The same name every build: `docs/release-mirror.md`, "Immutable releases on
+		# the mirror".
 		name = args.zip_name or f"{APP_NAME}-darwin-arm64.zip"
 		archive = out_dir / name
 		archive.unlink(missing_ok=True)

@@ -1,15 +1,9 @@
 /**
- * Going on with a session of another worktree of a repository, in that
- * worktree: a row of the New Agent sheet, `/resume` in a GUI Agent, and
- * `agent resume` of a session the CLI kept elsewhere.
+ * Going on with a session of another worktree of a repository, in that worktree
+ * (`docs/agent-gui.md`).
  *
- * Which checkouts there are, and which folder a removed worktree is made
- * again in, is `sessionWorktree.ts`'s; what a CLI keeps of a session is
- * `agent/conversation/resume.ts`'s. Here the two are put together: the
- * session asked for before anything is made, the Workspace opened, the Agent
- * started, and a refusal said. A session of the place itself that `devhub
- * --tell` goes on with is started here too: it is the same act, nothing
- * selected.
+ * Which folder a removed worktree is made again in is `sessionWorktree.ts`'s;
+ * what a CLI keeps of a session is `agent/conversation/resume.ts`'s.
  */
 
 import { resumeRefusedNotice } from "../../model/resumeRefusedNotice.js";
@@ -54,29 +48,23 @@ import type { Projection } from "./projection.js";
 import type { AgentProfiles } from "./agentProfiles.js";
 
 export interface WorktreeResumePorts {
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	readonly notices: Notices;
-	/** A profile resolved on a place's machine, to ask its CLI about a session. */
 	readonly sessionsProfile: AgentProfiles["forSessions"];
 	/**
-	 * A worktree found or made and opened under the selection's Workspace,
-	 * the person taken there or not: its Workspace, and where it is.
+	 * Found or made, and opened under the selection's Workspace, the person taken
+	 * there or not.
 	 */
 	readonly openWorktree: (
 		location: RequestedWorkspaceLocation,
 		worktree: WorktreeWanted,
 		to: Extract<FolderWanted["to"], "agent" | "nowhere">,
 	) => Promise<Workspace>;
-	/** Ask for an Agent: answered once it is in the model, before it has started. */
 	readonly askForAgent: AskedAgents["ask"];
-	/** The open Agent the session is on already, gone to (`AskedAgents.held`). */
 	readonly held: AskedAgents["held"];
-	/** What a page is told of an intent that has ended. */
 	readonly outcomeOf: Projection["outcomeOf"];
 }
 
-/** Going on with a session of another worktree of a repository, there. */
 export class WorktreeResume {
 	readonly #ports: WorktreeResumePorts;
 
@@ -85,18 +73,15 @@ export class WorktreeResume {
 	}
 
 	/**
-	 * Go on with a session of another worktree of the repository at `place`,
-	 * in that worktree: see `sessionWorktree.ts`. The Workspace is opened (or
-	 * focused) under the selection's, the session carried where its CLI will
-	 * look for it, and an Agent of the profile started there on it.
+	 * The Workspace is opened (or focused) under the selection's, the session
+	 * carried where its CLI will look for it, and an Agent of the profile started
+	 * there on it.
 	 */
 	async resumeSessionElsewhere(
 		request: ResumeElsewhere,
 		focus?: IntentFocus,
 		model?: StartModel,
-		/** What its session is for (`DEVHUB_CONTEXT`). */
 		context?: SessionContext,
-		/** As `AskedAgents.ask`'s. */
 		held?: AgentStart["held"],
 	): Promise<AskedAgent> {
 		const { session } = request;
@@ -106,8 +91,6 @@ export class WorktreeResume {
 		const runtime = runtimeFor(location);
 		// Its machine is asked before a Workspace is on it.
 		return whileOnMachine(runtime.id, async () => {
-			// Asked before the Workspace is, and its worktree made: a session
-			// its CLI no longer keeps has nothing to go on with there.
 			await this.#sessionKept(request);
 			const { id: workspaceId, root } = await this.#ports.openWorktree(
 				requestedLocation({ ...request.place, path: session.worktree.path }),
@@ -142,12 +125,9 @@ export class WorktreeResume {
 	}
 
 	/**
-	 * Go on with an earlier session for `devhub --tell`, nothing selected: the
-	 * agent picker's two ways on (`AgentProfilePicker`). Another worktree's
-	 * session goes on in that worktree of the clone at `place`, the rest in
-	 * the Workspace `here` answers — always in DevHub's conversation view,
-	 * which is what can be read from there. The new Agent's id, once it has
-	 * started.
+	 * For `devhub --tell`, nothing selected: another worktree's session goes on in
+	 * that worktree of the clone at `place`, the rest in the Workspace `here`
+	 * answers. Answers once the Agent has started.
 	 */
 	async resumeUnfocused(
 		place: RequestedLocation,
@@ -185,8 +165,8 @@ export class WorktreeResume {
 	}
 
 	/**
-	 * Refuse (`ResumeRefused`) when the CLI no longer keeps the session where
-	 * it ran, asked of its store by the id (`sessionPresent`).
+	 * Asked before a Workspace is opened or a worktree made: a session its CLI no
+	 * longer keeps has nothing to go on with there.
 	 */
 	async #sessionKept({
 		place,
@@ -204,12 +184,10 @@ export class WorktreeResume {
 	}
 
 	/**
-	 * A person's resume of a session of another worktree (the New Agent
-	 * sheet's row, `/resume`): `resumeSessionElsewhere`, and a refusal said.
+	 * A person's resume (the New Agent sheet's row, `/resume`), its refusal said.
+	 * A removed worktree is made again, so what refuses it is the CLI no longer
+	 * keeping the session, and nothing has been opened or drawn by then.
 	 *
-	 * A removed worktree is made again (`sessionWorktree`), so what refuses it
-	 * is the CLI no longer keeping the session: that has opened and drawn
-	 * nothing, so nothing is taken back, and the notice says so.
 	 * Undefined: it was refused, and said.
 	 */
 	async resumeElsewhereAnswered(
@@ -231,7 +209,6 @@ export class WorktreeResume {
 		}
 	}
 
-	/** `/resume` in a GUI Agent, on a session of another worktree. */
 	async resumeAgentSessionElsewhere(
 		agentId: AgentId,
 		session: SessionElsewhere,

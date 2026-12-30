@@ -1,17 +1,14 @@
 #!/usr/bin/env node
-// A stand-in Claude CLI in stream-json mode, for the harness's
-// conversations (`test/perf/load.mjs`). Never a model: it answers the handshake, and each
-// message it is sent is answered with one streamed paragraph — the message
-// opened, its text grown by a delta every STEP ms (a word or two each, some
-// of them starting a new line or a list item), then the whole message and the
-// turn's result. A `devhub:` Markdown link in the message is said back at
-// the answer's end, so a scenario has a link to click.
+// A stand-in Claude CLI in stream-json mode, never a model: it answers the handshake, and
+// each message with one streamed paragraph, a delta every STEP ms. A `devhub:` Markdown
+// link in the message is said back at the answer's end, so a scenario has a link to
+// click.
 import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
-import { claudeWire, usageOf } from "./claudeWire.mjs";
+import { claudeWire, FAKE_SESSION, usageOf } from "./claudeWire.mjs";
 
 const wire = claudeWire({
-  session: "00000000-0000-4000-8000-00000000057a",
+  session: FAKE_SESSION,
   model: "fake",
 });
 const STEP = Number(process.env.FAKE_STEP_MS ?? "60");
@@ -48,7 +45,6 @@ const ANSWER = [
   "doing.",
 ];
 
-/** The answer to `text`: ANSWER, then the `devhub:` links it names. */
 function answerTo(text) {
   const links = text.match(/\[[^\]]*\]\(devhub:[^)\s]+\)/g) ?? [];
   return links.length === 0

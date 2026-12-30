@@ -1,7 +1,3 @@
-/**
- * `memory`: what the Orchestrator keeps in mind between its turns.
- */
-
 import type { TellPorts, TellAnswer } from "../ports.js";
 import type { VerbTable, TellCall } from "../call.js";
 import {
@@ -25,7 +21,6 @@ export function memoryVerbs(
 	};
 }
 
-/** `memory show`: the leader's memory, a numbered line each. */
 function memoryShow(ports: Ports): TellAnswer {
 	const lines = memoryLines(lessonsAsText(ports.orchestrator.memory.lessons()));
 	return {
@@ -41,11 +36,9 @@ function memoryShow(ports: Ports): TellAnswer {
 }
 
 /**
- * `memory edit N` / `memory forget N`: line N of the leader's memory
- * rewritten or gone, through the person's own save
- * (`LeaderMemory.editMemory`). The leader's and the master's
- * alone (their cards' `by`). The answer names the line as it was, so a number read from
- * an older list is seen at once.
+ * `memory edit N` / `memory forget N`, through the person's own save
+ * (`LeaderMemory.editMemory`). The leader's and the master's alone (their
+ * cards' `by`).
  */
 function memoryChange(
 	ports: Ports,
@@ -60,17 +53,17 @@ function memoryChange(
 	const lessons = ports.orchestrator.memory.lessons();
 	const now = command.verb === "memory-edit" ? command.text.trim() : undefined;
 	const next = withLine(lessons, command.line, now);
-	if ("refused" in next) throw new Refusal(next.refused);
-	const { was } = next;
+	if (next.kind === "refused") throw new Refusal(next.refusal);
+	const { text, was, count } = next.value;
 	ports.orchestrator.memory.editMemory(
-		next.text,
+		text,
 		memoryDigest(lessons),
 		agentId === undefined ? "the master (CLI)" : `the leader (${agentId})`,
 	);
 	return {
 		message:
 			now === undefined
-				? `リーダーの記憶の ${String(command.line)} 行目「${was}」を消しました (いま ${String(next.count)} 行)。`
+				? `リーダーの記憶の ${String(command.line)} 行目「${was}」を消しました (いま ${String(count)} 行)。`
 				: `リーダーの記憶の ${String(command.line)} 行目「${was}」を「${now}」に書き直しました。`,
 		data: { line: command.line, was, ...(now === undefined ? {} : { now }) },
 	};

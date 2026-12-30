@@ -1,60 +1,58 @@
 /**
- * A Workspace's tree and its kinds' pages, made to agree and read
- * (`treeLayout.ts` says the rule): what the last reading found, and what
- * each pane is called.
+ * A Workspace's pages and what their kinds have, made to agree
+ * (`treeLayout.ts` says the rule) and read.
  */
 
-import { sameMap } from "../../model/sameMap.js";
 import { byCodeUnit } from "../../model/nameOrder.js";
-import type { WorkspaceId } from "../../model/ids.js";
 import {
-	covered,
-	held,
-	type LayoutTab,
+	mintId,
+	type PageId,
+	type PtyId,
+	type TabId,
+	type WorkspaceId,
+} from "../../model/ids.js";
+import {
 	allPanes,
+	held,
+	pagesHeld,
+	paneIds,
 	paneShown,
-	paneIdsOf,
-	type WorkspaceLayout,
 } from "../../model/layoutShape.js";
-import { layOut, gridSizeOf } from "../../model/layoutPlaces.js";
+import { gridSizeOf, layOut } from "../../model/layoutPlaces.js";
 import {
-	lockedAt,
-	pop,
 	putInNewTab,
 	remove,
-	showInView,
-	uncover,
+	selectTab,
 	unitOf,
+	withoutPages,
 } from "../../model/layoutTree.js";
+import { type Page, PAGE_KIND, type PageKind } from "../../model/page.js";
+import { type PageFaces, sameFaces } from "../../model/tabNames.js";
 import {
-	OWNED,
-	type PageKind,
-	holdsPage,
-	pageHeld,
-	pageOfKind,
-	pageOfRef,
-	type PageRef,
-	VIEWS,
-	paneOfPage,
-	type PageName,
-	pageRef,
-} from "../../model/pageKinds.js";
-import { mintPageId, type PageId } from "../../model/pageId.js";
+	havingPage,
+	laidOut,
+	pageOf,
+	pageOfPty,
+	pagesEnded,
+	pagesOf,
+	type WorkspacePages,
+} from "../../model/workspacePages.js";
 import type { AdoptedTab } from "../pty/ptyServer.js";
-import { type EndingPage, ownedBy, type PageKinds } from "./pageKinds.js";
+import { endingWith, type PageKinds } from "./pageKinds.js";
 import { panesOf, type PagesRead } from "./panesRead.js";
-import type { PageEntry, Pane } from "./ports.js";
+import { entryFace, type PageEntry, type Pane } from "./ports.js";
 import type { NewPages } from "./newPages.js";
 import type { TreeLayout, TreeLayoutHost } from "./treeLayout.js";
 
-/** What agreeing needs of the app (`TreeLayoutHost`). */
+/** Of `TreeLayoutHost`. */
 export type PageAgreementHost = Pick<
 	TreeLayoutHost,
-	| "layout"
+	| "pages"
 	| "opened"
-	| "setLayout"
-	| "labels"
-	| "setLabels"
+	| "setPages"
+	| "faces"
+	| "setFaces"
+	| "takenIn"
 	| "notAnew"
 	| "tell"
 >;
@@ -62,14 +60,14 @@ export type PageAgreementHost = Pick<
 export class PageAgreement {
 	readonly #host: PageAgreementHost;
 	readonly #kinds: PageKinds;
-	/** The Workspace's area, in cells. */
+	/** In cells. */
 	readonly #area: TreeLayout["area"];
 	readonly #beingMade: NewPages["beingMade"];
-	/** The Workspaces read once in this run: the first makes pages anew (`anew`). */
+	/** In this run: the first reading makes pages anew (`anew`). */
 	readonly #read = new Set<WorkspaceId>();
-	/** Said once a run, whatever number of Workspaces it is of (`anew`). */
+	/** Once a run, whatever number of Workspaces it is of. */
 	#saidAnew = false;
-	/** Each Workspace's pages as its last reading found them (`known`). */
+	/** As its last reading found them (`known`). */
 	readonly #readings = new Map<WorkspaceId, PagesRead>();
 
 	constructor(ports: {
@@ -84,181 +82,135 @@ export class PageAgreement {
 		this.#beingMade = ports.beingMade;
 	}
 
-	/** Whether the Workspace was read in this run. */
+	/** In this run. */
 	hasRead(workspaceId: WorkspaceId): boolean {
 		return this.#read.has(workspaceId);
 	}
 
 	known(workspaceId: WorkspaceId): readonly Pane[] | undefined {
-		const layout = this.#host.layout(workspaceId);
-		if (layout === undefined) return undefined;
-		const reading: PagesRead = this.#readings.get(workspaceId) ?? new Map();
-		const { labels } = this.#host.labels(workspaceId);
-		// A pane the reading did not find (made since) is a pane all the same.
-		return panesOf(layout, this.#area(workspaceId), reading, (node) => ({
-			id: pageHeld(node),
-			label: labels.get(node.id) ?? node.of,
-		})).map((pane) => {
-			// The reading's name is of when it was read; the model's, of now.
-			const name = this.#kinds.nameOf(pane.of)?.(workspaceId, pane.page);
-			return name === undefined ? pane : { ...pane, label: name };
-		});
+		const pages = this.#host.pages(workspaceId);
+		if (pages.layout === undefined) return undefined;
+		const reading = this.#readings.get(workspaceId);
+		const faces = this.#host.faces(workspaceId);
+		// A page the reading did not find (made since) is a page all the same, and
+		// what the reading called one is of when it was read.
+		return panesOf(pages, this.#area(workspaceId), (page) => ({
+			...(reading?.get(page.id) ?? { page }),
+			label:
+				this.#kinds.nameOf(page) ??
+				faces[page.id]?.label ??
+				PAGE_KIND[page.content.kind].word,
+		}));
 	}
 
 	/**
-	 * The tree and the kinds' pages made to agree, and read: panes
-	 * whose page is gone leave; pages owned by their pane that the
-	 * tree does not hold come in as tabs. The panes of a kind the model
-	 * lays out are as it says (`PageKindPort.modelLays`).
+	 * Made to agree, and read. The panes of a kind the model lays out are as it
+	 * says (`Making`), and a kind this DevHub cannot ask keeps its pages.
 	 */
 	async agreed(workspaceId: WorkspaceId): Promise<PagesRead> {
 		const first = !this.#read.has(workspaceId);
-		const reading = new Map<PageKind, ReadonlyMap<PageName, PageEntry>>();
-		for (const port of this.#kinds.all())
-			reading.set(
-				port.of,
-				port.of === "agent" || this.#host.opened(workspaceId)
-					? await this.#kinds.pages(workspaceId, port.of)
-					: new Map(),
-			);
-		if (first && this.#host.opened(workspaceId))
-			await this.anew(workspaceId, reading);
-		let layout = this.#host.layout(workspaceId);
-		const before = layout;
-		// A kind this DevHub cannot read keeps its panes as they are.
-		// One whose page is being made (`placed`) is there, as it will be.
-		// Which panes a kind of the model's has is not agreed here.
-		const there = (one: PageRef) =>
-			this.#kinds.modelLays(one.of) ||
-			reading.get(one.of)?.has(pageHeld(one)) !== false ||
-			this.#beingMade(one.of, pageHeld(one));
-		// What ended under a pane leaves it first, so a pane whose top is
-		// gone shows what is still there under it, else leaves.
-		for (const { ref } of layout === undefined ? [] : covered(layout))
-			if (layout !== undefined && !there(ref)) layout = uncover(layout, ref.id);
-		// A locked tab keeps its panes whatever became of their pages (the
-		// page says so in its pane).
-		// A pane that leaves because its page ended takes its bound partner
-		// with it (the set rule), unless the partner's kind refuses.
-		const partners: PageId[] = [];
-		const ends: EndingPage[] = [];
-		for (const one of allPanes(layout)) {
-			if (layout === undefined) break;
-			if (there(one) || lockedAt(layout, one.id)) continue;
-			// A view whose page ended (a browser view, its web tab closed)
-			// shows another of its kind's: one no pane shows, else the last.
-			const others = [...(reading.get(one.of)?.keys() ?? [])];
-			if (VIEWS[one.of] && others.length > 0) {
-				const shown = new Set(
-					allPanes(layout)
-						.filter((other) => other.of === one.of)
-						.map(pageHeld),
-				);
-				layout = showInView(
-					layout,
-					one.id,
-					others.filter((other) => !shown.has(other)).at(-1) ?? others.at(-1)!,
-				);
-				continue;
-			}
-			if (one.under === undefined)
-				partners.push(
-					...unitOf(layout, one.id).filter((other) => other !== one.id),
-				);
-			layout = pop(layout, one.id);
+		const opened = this.#host.opened(workspaceId);
+		const reading = new Map<PageId, PageEntry>();
+		const asked = new Set<PageKind>();
+		for (const { kind } of this.#kinds.all()) {
+			if (kind !== "agent" && !opened) continue;
+			for (const entry of await this.#kinds.pages(workspaceId, kind))
+				reading.set(entry.page.id, entry);
+			asked.add(kind);
 		}
-		for (const id of partners) {
-			const pane = paneShown(layout, id);
-			if (layout === undefined || pane === undefined) continue;
-			const ending = ownedBy(pane).flatMap((one): EndingPage[] => {
-				const page = reading.get(one.of)?.get(pageHeld(one));
-				return page === undefined ? [] : [{ of: one.of, page }];
-			});
+		if (first && opened) await this.#anew(workspaceId, reading);
+		const agreeing = ({ content }: Page) =>
+			asked.has(content.kind) &&
+			this.#kinds.of(content.kind).making?.kind !== "by-model";
+		const before = this.#host.pages(workspaceId);
+		const ended = new Set(
+			pagesOf(before)
+				.filter(
+					(one) =>
+						agreeing(one) && !reading.has(one.id) && !this.#beingMade(one.id),
+				)
+				.map((one) => one.id),
+		);
+		let now = ended.size === 0 ? before : pagesEnded(before, ended);
+		const ends: Page[] = [];
+		for (const id of partnersLeft(before, now)) {
+			const pane = paneShown(now.layout, id);
+			if (now.layout === undefined || pane === undefined) continue;
+			const ending = endingWith(now, pane, reading);
 			const refused = this.#kinds.refusals(workspaceId, ending)[0];
 			if (refused !== undefined) {
-				// It stays, an ordinary pane now (`pop` left it unbound).
+				// It stays, an ordinary pane now.
 				this.#host.tell(
-					`結ばれていたペーンが閉じましたが、「${refused.page.label}」は閉じると失われるか止まるものがあるため残しました。`,
+					`結ばれていたペーンが閉じましたが、「${refused.entry.label}」は閉じると失われるか止まるものがあるため残しました。`,
 				);
 				continue;
 			}
-			for (const one of ending) {
-				ends.push(one);
-				const { of, page } = one;
-				const pages = new Map(reading.get(of));
-				pages.delete(page.id);
-				reading.set(of, pages);
+			for (const { entry } of ending) {
+				ends.push(entry.page);
+				reading.delete(entry.page.id);
 			}
-			layout = remove(layout, id);
+			now = laidOut(now, remove(now.layout, id));
 		}
 		this.#read.add(workspaceId);
-		const inTree = new Set(
-			layout === undefined ? [] : held(layout).map(pageOfRef),
+		const strays = [...reading.values()].filter(
+			({ page }) => now.pages[page.id] === undefined && agreeing(page),
 		);
-		for (const [of, pages] of reading) {
-			if (!OWNED[of] || this.#kinds.modelLays(of)) continue;
-			layout = takeIn(
-				layout,
-				of,
-				[...pages.values()].filter(
-					(one) => !inTree.has(pageOfKind(of, one.id)),
-				),
-			);
-		}
-		if (layout !== before) this.#host.setLayout(workspaceId, layout);
-		const called = this.#host.labels(workspaceId).labels;
-		this.label(
+		const taken = strays.filter(({ page }) => endsWithItsPane(page));
+		for (const { page } of strays)
+			if (!endsWithItsPane(page)) now = havingPage(now, page);
+		if (taken.length > 0) now = takeIn(now, taken);
+		if (now !== before) this.#host.setPages(workspaceId, now);
+		for (const { page } of taken) this.#host.takenIn(workspaceId, page);
+		const faces = this.#host.faces(workspaceId);
+		this.#setFaces(
 			workspaceId,
-			new Map(
-				allPanes(layout).flatMap((one) => {
-					// A page whose name the model holds is not named again here.
-					if (this.#kinds.nameOf(one.of) !== undefined) return [];
-					const page = reading.get(one.of)?.get(pageHeld(one));
+			Object.fromEntries(
+				pagesOf(now).flatMap((page) => {
+					const entry = reading.get(page.id);
 					// One being made is called what it was laid out as (`called`).
-					const label =
-						page?.label ??
-						(this.#beingMade(one.of, pageHeld(one))
-							? called.get(one.id)
-							: undefined);
-					return label === undefined ? [] : [[one.id, label] as const];
+					const face = entry === undefined ? faces[page.id] : entryFace(entry);
+					return face === undefined ||
+						this.#kinds.namesItself(page.content.kind)
+						? []
+						: [[page.id, face] as const];
 				}),
 			),
 		);
 		this.#readings.set(workspaceId, reading);
-		// Behind the tree, as a close ends them (`TreeLayout.close`): nothing is
-		// waited for between reading the tree and writing it.
-		for (const { of, page } of ends)
-			await this.#kinds.of(of).end(workspaceId, page.id, false);
+		// Behind the layout, as a close ends them (`TreeLayout.close`): nothing is
+		// waited for between reading it and writing it.
+		for (const page of ends) await this.#kinds.end(workspaceId, page, false);
 		return reading;
 	}
 
 	/**
-	 * This run's first reading: the pages that went while DevHub was not
-	 * running are made again in their panes, by the kinds that can
-	 * (`PageKindPort.again`), and are in `reading` as the kind reads them. One
-	 * that cannot be is said, and its pane leaves as any whose page is gone.
+	 * This run's first reading: the pages that went while DevHub was not running
+	 * are made again (`PageKindPort.again`), and are in `reading` as the kind
+	 * reads them. One that cannot be is said, and its pane leaves as any whose
+	 * page is gone.
 	 */
-	private async anew(
+	async #anew(
 		workspaceId: WorkspaceId,
-		reading: Map<PageKind, ReadonlyMap<PageName, PageEntry>>,
+		reading: Map<PageId, PageEntry>,
 	): Promise<void> {
-		const layout = this.#host.layout(workspaceId);
-		if (layout === undefined) return;
+		const pages = this.#host.pages(workspaceId);
+		if (pages.layout === undefined) return;
 		const area = this.#area(workspaceId);
-		const places = layOut(layout, area);
+		const places = layOut(pages.layout, area);
+		const gone = allPanes(pages.layout).flatMap((pane) =>
+			pagesHeld(pane)
+				.filter((id) => !reading.has(id))
+				.map((id) => ({ page: pageOf(pages, id), paneId: pane.id })),
+		);
 		for (const port of this.#kinds.all()) {
-			const gone = held(layout).filter(
-				(one) =>
-					one.of === port.of &&
-					reading.get(one.of)?.has(pageHeld(one)) !== true,
-			);
-			if (port.again === undefined || gone.length === 0) continue;
+			const its = gone.filter(({ page }) => page.content.kind === port.kind);
+			if (port.again === undefined || its.length === 0) continue;
 			const made = await Promise.allSettled(
-				gone.map((one) => {
-					const place = places.find((pane) => pane.id === one.id);
+				its.map(({ page, paneId }) => {
+					const place = places.find((one) => one.id === paneId);
 					return port.again!(
 						workspaceId,
-						one.id,
+						page,
 						place === undefined ? area : gridSizeOf(place),
 					);
 				}),
@@ -266,7 +218,8 @@ export class PageAgreement {
 			const failed = made.filter((one) => one.status === "rejected");
 			for (const one of failed) this.#host.notAnew(one.reason);
 			if (failed.length === made.length) continue;
-			reading.set(port.of, await this.#kinds.pages(workspaceId, port.of));
+			for (const entry of await this.#kinds.pages(workspaceId, port.kind))
+				reading.set(entry.page.id, entry);
 			if (this.#saidAnew) continue;
 			this.#saidAnew = true;
 			this.#host.tell(
@@ -275,135 +228,92 @@ export class PageAgreement {
 		}
 	}
 
-	/**
-	 * Publish the Workspace's labels, and what its pages are drawn as (read
-	 * here: it changes only as a label does), when either changed.
-	 */
-	private label(
-		workspaceId: WorkspaceId,
-		labels: ReadonlyMap<PageId, string>,
-	): void {
-		const layout = this.#host.layout(workspaceId);
-		const looks = new Map(
-			(layout === undefined ? [] : held(layout)).flatMap((one) => {
-				const look = this.#kinds.lookOf(workspaceId, one.of, pageHeld(one));
-				return look === one.of ? [] : [[one.id, look] as const];
-			}),
-		);
-		const said = this.#host.labels(workspaceId);
-		if (sameMap(said.labels, labels) && sameMap(said.looks, looks)) return;
-		this.#host.setLabels(workspaceId, { labels, looks });
+	#setFaces(workspaceId: WorkspaceId, faces: PageFaces): void {
+		if (!sameFaces(this.#host.faces(workspaceId), faces))
+			this.#host.setFaces(workspaceId, faces);
 	}
 
-	/**
-	 * A page's label changed (a terminal's program, title or folder, as
-	 * its stream said), or a pane was turned to the page: every pane showing
-	 * it is called by it.
-	 */
+	/** Said before the page is laid out, too: its tab comes with its name. */
+	called(workspaceId: WorkspaceId, { id, content }: Page, label: string): void {
+		// The model holds these names, and they are not named again here.
+		if (this.#kinds.namesItself(content.kind)) return;
+		const faces = this.#host.faces(workspaceId);
+		this.#setFaces(workspaceId, {
+			...faces,
+			[id]: { label, glyph: faces[id]?.glyph ?? content.kind },
+		});
+	}
+
+	/** A terminal's label changed, in whichever of the Workspaces has it. */
 	relabel(
 		workspaceIds: readonly WorkspaceId[],
-		of: PageKind,
-		page: PageName,
+		ptyId: PtyId,
 		label: string,
 	): void {
-		// The model holds these names, and they are not named again here.
-		if (this.#kinds.nameOf(of) !== undefined) return;
 		for (const workspaceId of workspaceIds) {
-			const layout = this.#host.layout(workspaceId);
-			if (layout === undefined) continue;
-			const panes = allPanes(layout).filter((one) => holdsPage(one, of, page));
-			if (panes.length === 0) continue;
-			const next = new Map<PageId, string>(
-				this.#host.labels(workspaceId).labels,
-			);
-			for (const one of panes) next.set(one.id, label);
-			this.label(workspaceId, next);
+			const page = pageOfPty(this.#host.pages(workspaceId), ptyId);
+			if (page !== undefined) this.called(workspaceId, page, label);
 		}
-	}
-
-	/** A pane about to be laid out for a page called `label`: its tab comes with its name. */
-	called(workspaceId: WorkspaceId, pane: PageId, label: string): void {
-		this.label(
-			workspaceId,
-			new Map<PageId, string>(this.#host.labels(workspaceId).labels).set(
-				pane,
-				label,
-			),
-		);
-	}
-
-	/** The panes `gone` left the tree: they are called nothing. */
-	unlabel(workspaceId: WorkspaceId, gone: readonly PageId[]): void {
-		this.label(
-			workspaceId,
-			new Map(
-				[...this.#host.labels(workspaceId).labels].filter(
-					([id]) => !gone.includes(id),
-				),
-			),
-		);
 	}
 }
 
+const endsWithItsPane = ({ content }: Page): boolean =>
+	PAGE_KIND[content.kind].livesIn === "pane";
+
+/** The panes that were bound to one that has gone: all of a unit goes, or none. */
+function partnersLeft({ layout }: WorkspacePages, now: WorkspacePages) {
+	if (layout === undefined) return [];
+	const left = new Set(paneIds(now.layout));
+	return paneIds(layout)
+		.filter((id) => !left.has(id))
+		.flatMap((id) => unitOf(layout, id).filter((one) => left.has(one)));
+}
+
 /**
- * Pages owned by their pane that the tree does not hold, taken in:
- * terminals that were laid out before step 3 (`PageEntry.adopted`) as the
- * tabs they were in, in order, the one that was on screen on screen when
- * the tree had none; every other one a tab of its own.
+ * With pages that end with their pane and have none: terminals an earlier
+ * DevHub laid out (`PageEntry.adopted`) as the tabs they were in, in order, the
+ * one that was on screen on screen when there was no layout; every other one a
+ * tab of its own.
  */
 export function takeIn(
-	layout: WorkspaceLayout | undefined,
-	of: PageKind,
-	strays: readonly Pick<PageEntry, "id" | "adopted">[],
-): WorkspaceLayout | undefined {
-	const ids = new Set<PageName>(strays.map((pty) => pty.id));
-	const tabs = new Map<string, AdoptedTab>();
-	for (const pty of strays) {
-		const tab = pty.adopted;
-		if (tab === undefined || !paneIdsOf(tab.root).some((id) => id === pty.id))
-			continue;
-		tabs.set(`${tab.group}\u0000${String(tab.order)}`, tab);
-	}
-	const ordered = [...tabs.values()].sort(
+	of: WorkspacePages,
+	strays: readonly Pick<PageEntry, "page" | "adopted">[],
+): WorkspacePages {
+	const left = new Map(strays.map(({ page }) => [page.id, page] as const));
+	const adopted = new Map<TabId, AdoptedTab>();
+	for (const { adopted: one } of strays)
+		if (one !== undefined) adopted.set(one.tab.id, one);
+	let now: WorkspacePages = {
+		pages: {
+			...of.pages,
+			...Object.fromEntries(strays.map(({ page }) => [page.id, page])),
+		},
+		layout: of.layout,
+	};
+	let shown: TabId | undefined;
+	for (const { tab, active } of [...adopted.values()].sort(
 		(a, b) => byCodeUnit(a.group, b.group) || a.order - b.order,
-	);
-	const taken = new Set<PageName>();
-	const made: LayoutTab[] = [];
-	let shown: number | undefined;
-	for (const tab of ordered) {
-		let one: WorkspaceLayout | undefined = {
-			tabs: [
-				{
-					root: tab.root,
-					focused: tab.focused,
-					...(tab.zoomed === undefined ? {} : { zoomed: tab.zoomed }),
-				},
-			],
-			active: 0,
-		};
-		for (const id of paneIdsOf(tab.root))
-			if (!ids.has(id) || taken.has(id)) one = one && remove(one, id);
-		const kept = one?.tabs[0];
+	)) {
+		const layout = { tabs: [tab], activeId: tab.id };
+		const gone = new Set(held(layout).filter((id) => !left.has(id)));
+		const kept = withoutPages(layout, gone);
 		if (kept === undefined) continue;
-		for (const id of paneIdsOf(kept.root)) taken.add(id);
-		if (tab.active && shown === undefined) shown = made.length;
-		made.push(kept);
+		for (const id of held(kept)) left.delete(id);
+		if (active && of.layout === undefined) shown ??= tab.id;
+		now = {
+			pages: now.pages,
+			layout:
+				now.layout === undefined
+					? kept
+					: { ...now.layout, tabs: [...now.layout.tabs, ...kept.tabs] },
+		};
 	}
-	let next = layout;
-	if (made.length > 0)
-		next =
-			next === undefined
-				? { tabs: made, active: shown ?? 0 }
-				: { ...next, tabs: [...next.tabs, ...made] };
-	for (const pty of strays) {
-		if (taken.has(pty.id)) continue;
-		// A terminal's page is its pane's own id; any other kind's pane
-		// is a new id showing it.
-		const page =
-			of === "terminal"
-				? pageRef(paneOfPage(pty.id), of)
-				: pageRef(mintPageId(), of, pty.id);
-		next = putInNewTab(next, page, false);
-	}
-	return next;
+	if (shown !== undefined && now.layout !== undefined)
+		now = { ...now, layout: selectTab(now.layout, shown) };
+	for (const { id } of left.values())
+		now = {
+			pages: now.pages,
+			layout: putInNewTab(now.layout, { id: mintId(), pageId: id }, false),
+		};
+	return now;
 }

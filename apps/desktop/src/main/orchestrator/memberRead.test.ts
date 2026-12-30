@@ -13,7 +13,6 @@ import { MIN, WORKER } from "./orchestratorWorld.testKit.js";
 
 const START = 1_000_000;
 
-/** What the rules on one Agent say of each way it can stand. */
 it("a member's conversation, each way it stands, is read as", async () => {
 	const lines = [...memberReadings(START)].map(([name, reading]) => {
 		// At work before it, for a turn of upkeep is read as what was before.

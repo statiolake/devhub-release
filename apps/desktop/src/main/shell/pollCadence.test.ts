@@ -1,8 +1,3 @@
-/**
- * The one rule every blind poll is stretched by, and how a wait armed on it
- * snaps back.
- */
-
 import { HandClock } from "../../model/clock.testKit.js";
 import { describe, expect, it } from "vitest";
 import {

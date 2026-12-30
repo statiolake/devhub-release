@@ -1,5 +1,3 @@
-/** Codex's subcommand that speaks its JSON-RPC protocol on stdio. */
-
 import { hasValueAfter } from "../sessionWords.js";
 export const APP_SERVER = "app-server";
 
@@ -7,9 +5,7 @@ export const APP_SERVER = "app-server";
  * The argv that makes a Codex profile speak `app-server` instead of its TUI.
  *
  * The profile's own arguments come first and the subcommand last, so that
- * global options (`-c key=value`, `--profile`) still apply. Whether every
- * argument a profile may carry is accepted before `app-server` is not yet
- * verified against a real Codex (design §8 stage 0).
+ * global options (`-c key=value`, `--profile`) still apply.
  *
  * Before `app-server` there may be options only: Codex takes its first
  * word that is neither an option nor an option's value for its subcommand

@@ -1,19 +1,6 @@
 /**
- * The OpenSSH client inside DevHub: OpenSSH at the version `product.json`
- * pins (`opensshVersion`), built from `scripts/build_openssh.py`'s recipe with
- * DevHub's other tools (`scripts/build_tools.py`) and unpacked into `out/openssh` by
- * `scripts/fetch-binaries.mjs` at build time — `apps/desktop/out/openssh` in
- * a checkout, `Contents/Resources/app/out/openssh` in the packaged app, where
- * packaging signs it (`scripts/package-nightly.py`).
- *
- * Every ssh an SSH Workspace runs is this one, never one found on the PATH
- * (`docs/bundled-binaries.md`, `docs/remote-ssh.md`): `SshRuntime` is given
- * this path (`registry.ts`), and a build without it has SSH Workspaces that
- * fail, saying so. It runs on this machine only and never goes to a host.
- *
- *     out/openssh/bin/ssh
- *     out/openssh/libexec/ssh-pkcs11-helper
- *     out/openssh/licenses/{openssh,libressl,zlib}.txt
+ * DevHub's own OpenSSH client, `out/openssh` (`docs/remote-ssh.md`, "DevHub's
+ * own ssh").
  */
 
 import { hostToolsManifest } from "./toolDelivery.js";
@@ -27,32 +14,21 @@ import {
 } from "../shell/appRoot.js";
 
 /**
- * Which build of that client this is: the key `scripts/build_tools.py`
- * names it by, as the app build recorded it in
- * `out/host-tools/manifest.json` (`opensshKey`), or "" when that file is not
- * there. One OpenSSH version can be built again with other options, and
- * the key tells the two builds apart (`controlStamp`).
+ * The key `scripts/build_tools.py` names the client's build by, or "" where the
+ * app build's manifest is not there. One OpenSSH version can be built again
+ * with other options, and the key tells the two apart.
  */
 export function bundledSshBuild(): string {
 	return hostToolsManifest(HOST_TOOLS)?.opensshKey ?? "";
 }
 
-/** Where it is, whether or not this build has one. */
 export function bundledSshPath(appRoot = APP_ROOT): string {
 	return builtProgramPath("openssh", appRoot);
 }
 
 /**
- * The environment that names the client's helpers, for every ssh DevHub runs.
- *
- * ssh execs a helper for a `PKCS11Provider` (`ssh-pkcs11-helper`) and for a
- * FIDO key on disk (`ssh-sk-helper`), from the path compiled into it unless
- * the environment names one. The compiled-in path is `/usr/libexec/…`, which
- * on a Mac is Apple's helper, of another version and protocol: so DevHub
- * always names its own, beside `bin/ssh` in `libexec/`. Phase 1 ships no
- * `ssh-sk-helper` (no FIDO keys on disk; a key in an agent needs none): the
- * variable still names where it would be, so such a key fails with ssh
- * saying it cannot run that file, never by reaching Apple's.
+ * Names the client's helpers (`docs/remote-ssh.md`, "Its helpers are its own"),
+ * `ssh-sk-helper` too, though none is shipped: unnamed, ssh would run Apple's.
  */
 export function sshHelperEnvironment(
 	sshPath: string,
@@ -64,7 +40,6 @@ export function sshHelperEnvironment(
 	};
 }
 
-/** What a build without one is told. */
 export function bundledSshMissing(sshPath: string): string {
 	return appLacksBuilt(
 		"ssh",
@@ -73,13 +48,6 @@ export function bundledSshMissing(sshPath: string): string {
 	).message;
 }
 
-/**
- * What DevHub at a path with whitespace in it is told.
- *
- * OpenSSH builds a `ProxyJump` hop's command from its own `argv[0]`, unquoted
- * (`ssh.c`), and runs it with the shell: a space in the path breaks every
- * jump host, as a mysterious connection failure. So it is refused up front.
- */
 export function bundledSshSpaced(sshPath: string): string {
 	return (
 		`DevHub's ssh is at ${sshPath}, and that path has a space in it: OpenSSH ` +

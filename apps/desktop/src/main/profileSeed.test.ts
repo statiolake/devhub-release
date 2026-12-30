@@ -1,9 +1,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_PROFILE, profileLocations } from "../model/profile.js";
-import { makeScratchDir, removeScratchDir } from "../model/scratch.testKit.js";
 import { seedProfileSettings } from "./profileSeed.js";
+import { makeTempDir } from "../model/temp.testKit.js";
 
 describe("a new profile's first settings", () => {
 	let home: string;
@@ -20,11 +20,7 @@ describe("a new profile's first settings", () => {
 	}
 
 	beforeEach(() => {
-		home = makeScratchDir("profile-seed");
-	});
-
-	afterEach(() => {
-		removeScratchDir(home);
+		home = makeTempDir("profile-seed-");
 	});
 
 	it("copies the production settings on a first launch", () => {
@@ -60,7 +56,6 @@ describe("a new profile's first settings", () => {
 		).toBe('"gopls.staticcheck" = true\n');
 	});
 
-	/** A copy, so that the two profiles can drift — which is the point of one. */
 	it("copies rather than links, so a later edit reaches one profile only", () => {
 		const source = writeProduction("first\n");
 		seedProfileSettings(dev(), production());

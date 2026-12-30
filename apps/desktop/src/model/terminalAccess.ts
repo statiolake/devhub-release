@@ -1,14 +1,11 @@
 /**
- * What a terminal's grants (`TERMINAL_GRANTS`, `model/grants.ts`)
- * let anyone but the person do with it (`docs/terminal-permission.md`):
- * the one rule the pane gate reads (`PaneRights`), and the words `pane
- * list`, `pane access` and the refusals say it in.
- *
- * It is about anyone but the person (an Agent, a `devhub` run outside
- * DevHub): the person types and runs anything whatever a terminal holds.
+ * What a terminal's grants (`TERMINAL_GRANTS`) let anyone but the person do
+ * with it (`docs/terminal-permission.md`): the one rule the pane gate reads
+ * (`PaneRights`), and the words `pane list`, `pane access` and the refusals say
+ * it in.
  */
 
-import type { PageId } from "./pageId.js";
+import { type PaneId } from "./ids.js";
 import { SETTINGS_HEADINGS } from "./settingsSections.js";
 import {
   ALL_TYPING,
@@ -20,6 +17,7 @@ import {
   type TerminalGrant,
   goesOn,
   TERMINAL_GRANTS_ITEM,
+  checkedAt,
 } from "./grants.js";
 import { settingsPath } from "./menuPath.js";
 
@@ -33,13 +31,10 @@ export type TerminalAct = "read" | "text" | "run";
 
 /** What the caller holds in the pane, beside the terminal's grants. */
 export interface TerminalHold {
-  /** The pane is the caller's own, or the person let it have it. */
   readonly reach: boolean;
-  /** The person let the caller have it (`pane share`, `ALLOW_IN_PANE`). */
   readonly let: boolean;
 }
 
-/** The gate's answer: go on, ask the person first, or refuse for want of a grant. */
 export type TerminalVerdict =
   | { readonly kind: "go" }
   | { readonly kind: "ask" }
@@ -48,17 +43,8 @@ export type TerminalVerdict =
 const GO: TerminalVerdict = { kind: "go" };
 
 /**
- * Whether `act` goes in a terminal holding `grants`, for a caller that
- * holds `hold` in its pane.
- *
- * - Reading goes with `read`, and without it in a pane within the caller's
- *   reach (its own, or let to it): what shows there is what it ran or was
- *   handed.
- * - Writing anything needs `type`: without it nothing is written, and
- *   nobody is asked, the caller's own pane and one let to it included.
- * - What runs something goes with `run`, or in a pane the person let the
- *   caller have; else the person is asked, the caller's own pane
- *   included. `run` without `type` lets nothing through.
+ * Whether `act` goes in a terminal holding `grants`, for a caller that holds
+ * `hold` in its pane (`docs/terminal-permission.md`).
  */
 export function terminalVerdict(
   grants: readonly TerminalGrant[],
@@ -75,9 +61,8 @@ export function terminalVerdict(
 }
 
 /**
- * The same for a terminal that is not made yet (`term run`, `pane split|tab
- * new -- CMD`): it would start with `defaults`, and nobody holds anything
- * in it.
+ * The same for a terminal that is not made yet: it would start with `defaults`,
+ * and nobody holds anything in it.
  */
 export function newTerminalVerdict(
   defaults: readonly TerminalGrant[],
@@ -102,37 +87,32 @@ export function terminalAccessLine(grants: readonly TerminalGrant[]): string {
   return `${grantsLine(grants)}（${terminalReach(grants)}）`;
 }
 
-/** How the person checks `grants` of terminal `pane` from DevHub's command line. */
 export function terminalGrantLine(
-  pane: PageId,
+  pane: PaneId,
   grants: readonly TerminalGrant[],
 ): string {
   return `pane access ${pane} ${grants.map((grant) => `--${grant} on`).join(" ")}`;
 }
 
 /**
- * The words that ask the person to check `grants` for terminal `pane`
- * (`name`, what its tab calls it).
+ * The words that ask the person to check `grants` for terminal `pane` (`name`,
+ * what its tab calls it, which is how the person knows it).
  */
 export function terminalGrantWords(
-  pane: PageId,
+  pane: PaneId,
   name: string,
   grants: readonly TerminalGrant[],
 ): string {
   const labels = grants.map((grant) => `「${grantLabel(grant)}」`).join("と");
-  return `ターミナル「${name}」でエージェントに${labels}を許可してください: そのターミナルを選び、ステータスバー右の${TERMINAL_GRANTS_ITEM}で${labels}にチェックを付けます (選ばずに、コマンドラインの「${terminalGrantLine(pane, grants)}」でも)。`;
+  return `ターミナル「${name}」でエージェントに${labels}を許可してください: そのターミナルを選び、${checkedAt(TERMINAL_GRANTS_ITEM, labels)} (選ばずに、コマンドラインの「${terminalGrantLine(pane, grants)}」でも)。`;
 }
-
-/** What a terminal's grants are set for. */
-export const PER_TERMINAL = "許可はターミナルごとで、";
 
 /**
  * The refusal anyone but the person gets for want of `needed` in terminal
- * `pane` (its id; `name`, what its tab calls it, which is how the person
- * knows it).
+ * `pane`.
  */
 export function terminalGrantRefusal(
-  pane: PageId,
+  pane: PaneId,
   name: string,
   needed: TerminalGrant,
 ): string {
@@ -143,7 +123,7 @@ export function terminalGrantRefusal(
       : `何も書き込んでいません (${ALL_TYPING})`;
   return grantRefusal({
     lacking: `ターミナル ${pane} (${name}) は、エージェントに「${label}」を許可されていません (${undone})`,
-    scope: PER_TERMINAL,
+    scope: "許可はターミナルごとで、",
     noOther:
       "別の方法 (スクリプトやほかのプログラム) でこのターミナルに届こうとせず、",
     words: terminalGrantWords(pane, name, [needed]),
@@ -153,9 +133,8 @@ export function terminalGrantRefusal(
 }
 
 /**
- * The refusal of a new terminal given a command (`term run`, `pane split|tab
- * new -- CMD`) while new terminals start without 「文字を打つ」: the default
- * is the person's setting.
+ * The refusal of a new terminal given a command while new terminals start
+ * without 「文字を打つ」.
  */
 export function newTerminalRefusal(): string {
   const label = grantLabel("type");

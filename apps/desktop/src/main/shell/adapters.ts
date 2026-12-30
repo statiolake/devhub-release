@@ -1,21 +1,11 @@
 /**
- * What the shell asks of the two subsystems that live outside this directory.
- *
- * The coordinator emits effects; something has to perform them. Those about
- * terminals and Agents are performed on DevHub's own tmux socket
- * (`main/terminal`, `main/agent`), behind these two interfaces: each is made
+ * What the shell asks of the terminals (`main/terminal`) and of the Agents
+ * (`main/agent`), which live outside this directory. Each interface is made
  * whole by its wiring (`terminalWiring.ts`, `agentWiring.ts`) and is its
- * `adapter`. Before the wiring is made there is none, and each has a *stated*
- * answer for that:
+ * `adapter`.
  *
- * - **Agents.** Nothing else can launch, stop or observe one: an Agent effect
- *   is refused, saying so.
- * - **Terminals.** A terminal exists only because the adapter's side created
- *   it. Without one there are no terminals, so "close the workspace's
- *   terminals" is already true and the step completes.
- *
- * Editors are deliberately not one of these: the App Controller reads what a
- * close would lose from the Editor's host itself (`EditorHost.unsaved`).
+ * Editors are deliberately not one of these: what a close would lose is read
+ * from the Editor's host itself (`EditorHost.unsaved`).
  */
 
 import type { PendingId } from "../../model/conversation.js";
@@ -30,26 +20,19 @@ import {
 	type CloseInspectionInputs,
 	type ResourceInspection,
 	type UnsavedEditorsInspection,
-	CLEAN,
 } from "../../model/closeInspection.js";
 import type {
 	AgentCloseResult,
 	AgentLaunchResult,
 } from "../../model/intents.js";
 
-/** Something to say to an Agent, as its caller gives it (`AgentAdapter.queueInjection`). */
 export interface InjectionRequest extends Omit<WordsToSay, "images"> {
 	readonly agentId: AgentId;
-	/**
-	 * The person's pictures with the words (`orchestrator/personPictures.ts`),
-	 * by path: read now, as the message's image blocks.
-	 */
+	/** The person's pictures with the words, by path: read as the words are queued. */
 	readonly pictures?: readonly string[] | undefined;
 }
 
-/** What an Agent's launch says while it goes on. */
 export interface AgentLaunchSays {
-	/** What it does now. */
 	step(step: AgentLaunchStep): void;
 	/**
 	 * Its machine waits for the person (a Tailscale sign-in), so it may be
@@ -73,53 +56,35 @@ export interface AgentAdapter {
 		place: Promise<Workspace>,
 		says: AgentLaunchSays,
 	): Promise<AgentLaunchResult>;
-	/** End whatever there is of an Agent, started or not; one already gone is closed. */
+	/** One already gone, or never started, is closed. */
 	close(agentId: AgentId): Promise<AgentCloseResult>;
-	/**
-	 * One round against one machine.
-	 *
-	 * The machine is a parameter and not something the adapter works out,
-	 * because a round *is* one question to one tmux server: the session list it
-	 * comes back with is complete for that server and says nothing at all about
-	 * any other, so an Agent on a second machine judged against it would be
-	 * reported as ended.
-	 */
 	reconcile(
 		machine: MachineId,
 		agentId?: AgentId,
 	): Promise<AgentReconciliation>;
-	/** Close every Agent belonging to a workspace. Resolves when they are gone. */
 	closeWorkspaceAgents(workspaceId: WorkspaceId): Promise<void>;
 	/**
-	 * Hold something to say to an Agent.
+	 * When the message goes, if it goes, is not the caller's to decide
+	 * (`agent/conversation/heldRecord.ts`).
 	 *
-	 * It does not go now, and it may not go at all. The Agent may be mid-turn,
-	 * or stopped on a question, and the words wait for its prompt; and words
-	 * held for review wait additionally on the person confirming the wording.
-	 * Callers build the text and say which of those two waits apply; when it is
-	 * delivered is not theirs to decide. See `agent/conversation/heldRecord.ts`.
-	 *
-	 * Returns its id, which is what a review sheet later confirms or
-	 * cancels. Throws if the text is empty, which is a caller's bug rather than
-	 * a state of the world, and when it cannot be held (a picture of it gone).
-	 * Throws, with words for whoever asked, for an Agent whose state is never
-	 * known (`turnReadable`): it would wait for good.
+	 * Throws if the text is empty, which is a caller's bug rather than a state
+	 * of the world, and when it cannot be held (a picture of it gone). Throws,
+	 * with words for whoever asked, for an Agent whose state is never known
+	 * (`turnReadable`): it would wait for good.
 	 */
 	queueInjection(injection: InjectionRequest): PendingId;
-	/** The wording as the person settled on it. False if it is no longer there. */
+	/** False if it is no longer there. */
 	confirmInjection(
 		agentId: AgentId,
 		injectionId: PendingId,
 		text: string,
 	): Promise<boolean>;
-	/** Drop an intent unsent. False if it is no longer there. */
 	cancelInjection(agentId: AgentId, injectionId: PendingId): Promise<boolean>;
 }
 
 export interface TerminalAdapter {
-	/** Close every terminal belonging to a workspace, scratch excluded. */
+	/** The scratch terminals stay. */
 	closeWorkspaceTerminals(workspaceId: WorkspaceId): Promise<void>;
-	/** What a close confirmation should say about this workspace's terminals. */
 	inspect(workspaceId: WorkspaceId): Promise<{
 		readonly processes: ResourceInspection;
 		/** How many are at their prompt. */
@@ -127,30 +92,20 @@ export interface TerminalAdapter {
 	}>;
 }
 
-/**
- * Collect what a close confirmation needs, asking whoever owns each answer.
- *
- * `agents` comes from the model, which is the only place that knows what this
- * Workspace's Agents are doing — the adapter knows about sessions, not about
- * DevHub's Agents. Which of them count is `agentsInspection`'s rule and not a
- * second one here.
- */
 export async function inspectWorkspaceResources(
 	workspaceId: WorkspaceId,
-	terminal: TerminalAdapter | undefined,
+	terminal: TerminalAdapter,
 	agents: ResourceInspection,
 	unsavedEditors: UnsavedEditorsInspection,
 	looseCommits: ResourceInspection,
 	idleAgents: number,
 ): Promise<CloseInspectionInputs> {
-	const terminalInspection = terminal
-		? await terminal.inspect(workspaceId)
-		: { processes: CLEAN, idle: 0 };
+	const { processes, idle } = await terminal.inspect(workspaceId);
 	return {
 		agents,
-		terminalProcesses: terminalInspection.processes,
+		terminalProcesses: processes,
 		unsavedEditors,
 		looseCommits,
-		idle: { agents: idleAgents, terminals: terminalInspection.idle },
+		idle: { agents: idleAgents, terminals: idle },
 	};
 }

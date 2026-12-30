@@ -10,12 +10,7 @@
  * the Agent. The Agent's field is always there: a variable whose shape depends
  * on what wrote it is one every reader has to branch on.
  */
-import {
-  agentIdWritten,
-  type AgentId,
-  type WorkspaceId,
-  workspaceIdWritten,
-} from "./ids.js";
+import { type AgentId, type WorkspaceId, readId } from "./ids.js";
 
 import { isMachineId, type MachineId } from "./machineId.js";
 
@@ -26,7 +21,6 @@ export interface PaneOrigin {
   readonly agentId: AgentId | undefined;
 }
 
-/** The last field of a pane that is not an Agent's. */
 const NO_AGENT = "none";
 
 export function originValue(origin: PaneOrigin): string {
@@ -36,19 +30,18 @@ export function originValue(origin: PaneOrigin): string {
 }
 
 /**
- * What a request's origin says; undefined for anything but the three fields
- * DevHub writes. Not a silent repair: a value of another shape came from
- * somewhere else (a person's own export, a stale shell), and says nothing
- * about DevHub.
+ * Undefined for anything but the three fields DevHub writes: a value of another
+ * shape came from somewhere else (a person's own export, a stale shell), and
+ * says nothing about DevHub.
  */
 export function parsePaneOrigin(
   value: string | undefined,
 ): PaneOrigin | undefined {
   const [machine, workspace, written, ...more] = value?.split("	") ?? [];
-  const workspaceId = workspaceIdWritten(workspace);
+  const workspaceId = readId<WorkspaceId>(workspace);
   if (!isMachineId(machine) || workspaceId === undefined || more.length > 0)
     return undefined;
   if (written === NO_AGENT) return { machine, workspaceId, agentId: undefined };
-  const agentId = agentIdWritten(written);
+  const agentId = readId<AgentId>(written);
   return agentId === undefined ? undefined : { machine, workspaceId, agentId };
 }

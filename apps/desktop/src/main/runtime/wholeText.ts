@@ -1,8 +1,7 @@
 /**
  * A text file on a machine, read whole and written back: what is written is
- * made from what was read, so it goes in only over that (`Runtime.readFile`,
- * `Runtime.saveFile`). Neither a cut text nor one with bytes that are no
- * UTF-8 is ever written back, and a change made meanwhile is not lost.
+ * made from what was read, so it goes in only over that. Neither a cut text nor
+ * one with bytes that are no UTF-8 is ever written back.
  *
  * Each refusal names the file and says what to do next.
  */
@@ -21,16 +20,16 @@ import {
 	type FileSaved,
 } from "./wholeFile.js";
 
-/** What a path that is no file with a text to read or write is, as the end of a sentence. */
+/** The end of a sentence about a path that is no file with a text. */
 export const NOT_A_FILE = {
 	directory: IS_A_FOLDER,
 	special: "通常のファイルではありません（デバイスやパイプなど）",
 } as const;
 
-/** How often a file written while it was read is read again. */
+/** Of a file written while it was read. */
 const READ_TRIES = 3;
 
-/** `Runtime.readFile`, again while the file is written under it; `changing`: it was at every try. */
+/** `changing`: it was at every try. */
 export async function readSettled(
 	machine: Pick<Runtime, "readFile">,
 	path: string,
@@ -42,17 +41,14 @@ export async function readSettled(
 	}
 }
 
-/** The text of a file, and which version of the file it is. */
 export interface WholeText {
 	readonly text: string;
 	readonly version: string;
 }
 
-/** The machine of a text file, as much of it as a read or a write takes. */
 export type ReadingMachine = Pick<Runtime, "names" | "readFile">;
 export type SavingMachine = Pick<Runtime, "names" | "saveFile">;
 
-/** Why a file found so was not read whole. */
 export function unread(
 	machine: Pick<Runtime, "names">,
 	path: string,
@@ -91,10 +87,7 @@ async function wholeBytes(
 	throw unread(machine, path, found, atMost);
 }
 
-/**
- * The whole text of a file of at most `atMost` bytes; `undefined`: nothing is
- * there. Throws why it could not be read whole: never a part of it.
- */
+/** `undefined`: nothing is there. Throws why it could not be read whole. */
 export async function readText(
 	machine: ReadingMachine,
 	path: string,
@@ -103,7 +96,7 @@ export async function readText(
 	return (await wholeBytes(machine, path, atMost))?.toString("utf8");
 }
 
-/** `readText`, for a text that is written back (`writeOver`). */
+/** For a text that is written back (`writeOver`). */
 export async function readWholeText(
 	machine: ReadingMachine,
 	path: string,
@@ -114,8 +107,8 @@ export async function readWholeText(
 }
 
 /**
- * `text` as the file at `path`, whatever is there: for a file whose text is
- * DevHub's to say. A new one gets `mode`. Throws why it was not written.
+ * Whatever is there, for a file whose text is DevHub's to say. A new one gets
+ * `mode`. Throws why it was not written.
  */
 export async function writeText(
 	machine: SavingMachine,
@@ -132,7 +125,7 @@ export async function writeText(
 	if (saved.kind !== "written") throw unsaved(machine, path, saved);
 }
 
-/** `writeText`, only while the name is free: whether it was. */
+/** Only while the name is free: whether it was. */
 export async function writeNewText(
 	machine: SavingMachine,
 	path: string,
@@ -173,14 +166,14 @@ export async function writeOver(
 	if (saved.kind !== "written") throw unsaved(machine, path, saved);
 }
 
-/** Why a text made from what was read of `file` is not written: some of its bytes are in no text. */
+/** Some of what was read of `file` is in no text. */
 export function notUtf8(file: string): Refusal {
 	return new Refusal(
 		`${file} に UTF-8 として読めない文字があるため、書き込みませんでした（書き込むと、その文字が失われます）。ファイルを UTF-8 で保存し直してから、もう一度行ってください。`,
 	);
 }
 
-/** That a save's answer never came (`FileSaved`'s `unanswered`), and what became of the file. */
+/** `FileSaved`'s `unanswered`, and what became of the file. */
 export function saveUnanswered(reason: string): string {
 	return `書き込んだ結果を受け取れませんでした（${withoutStop(reason)}）。ファイルは元のままか、全体が書き込まれたかのどちらかです`;
 }

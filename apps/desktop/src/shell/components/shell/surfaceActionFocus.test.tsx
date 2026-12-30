@@ -1,20 +1,19 @@
 // @vitest-environment jsdom
 
 /**
- * A Surface that is asking for something puts the keyboard on the answer.
- *
- * These panes are the one state in which DevHub's own DOM *is* the content
- * area, and so the one state in which the keyboard has somewhere in the page
- * to be. It had nowhere: `focusMainSurface` finds no Agent pane here and blurs
- * to `body`, from which Tab walks the whole Sidebar before it reaches the
- * button the pane exists to offer. So the panes that ask — Unavailable,
- * close-failed, and the whole-app error Surface — focus their primary
- * action. Only the keyboard's own pane does: one that fails beside someone
- * typing takes nothing from them.
+ * The panes that ask (`Unavailable`, a close that failed, `Empty`): in the
+ * window's document, where from `body` Tab would walk the whole Sidebar before
+ * it reached the button.
  */
 
 import { workspaceRow } from "../../../ipc/appShell.testKit";
-import { aWorkspaceId, aPageId, anAgentId } from "../../../model/ids.testKit";
+import {
+  aWorkspaceId,
+  aPageId,
+  anAgentId,
+  aPaneId,
+  aPtyId,
+} from "../../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -56,18 +55,23 @@ function quiet(): void {
 const TERMINAL: ChildIdentity = {
   kind: "page",
   workspaceId: aWorkspaceId("w"),
-  of: "terminal",
-  page: aPageId("1"),
-  pane: aPageId("1"),
+  paneId: aPaneId("pane1"),
+  page: {
+    id: aPageId("page1"),
+    content: { kind: "terminal", ptyId: aPtyId("pty1") },
+  },
 };
 const AGENT: ChildIdentity = {
-  ...TERMINAL,
-  of: "agent",
-  page: anAgentId("2"),
-  pane: aPageId("2"),
+  kind: "page",
+  workspaceId: aWorkspaceId("w"),
+  paneId: aPaneId("pane2"),
+  page: {
+    id: aPageId("page2"),
+    content: { kind: "agent", agentId: anAgentId("agent2") },
+  },
 };
 
-/** A pane of the window, registered for the keyboard as `Region` does. */
+/** Registered for the keyboard as `Region` does. */
 function Pane({
   identity,
   children,

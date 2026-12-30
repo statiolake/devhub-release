@@ -1,13 +1,13 @@
-import { until } from "../../../model/waiting.testKit.js";
 import { anAgentId } from "../../../model/ids.testKit.js";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:net";
+import { statSync, writeFileSync } from "node:fs";
+import { createConnection, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	AGENT_FAILURE,
 	EXTENSION,
+	frame,
 	IDENTITIES_ANSWER,
 	REQUEST_IDENTITIES,
 	SESSION_BIND,
@@ -23,13 +23,13 @@ import { verifySignature, type HeldKey } from "./sshKeys.js";
 import { WireReader, WireWriter } from "./sshWire.js";
 import { namesOfHostKey } from "./knownHosts.js";
 import {
+	knownLine,
 	loginData,
-	framed,
 	session,
 	onMessages,
 } from "./sshSecrets.testKit.js";
 import { newKey } from "./sshKeys.testKit.js";
-import { socketAnswers } from "../../../model/scratch.testKit.js";
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
 const servers: Server[] = [];
 const agents: SshAgent[] = [];
@@ -57,10 +57,9 @@ interface Setup {
 	readonly asked: boolean[];
 	/** Each choice of upstream: whose, and whether the connection was bound by then. */
 	readonly upstreamAsked: { owner: AgentOwner; bound: boolean }[];
-	/** Each `unreachable` report. */
 	readonly unreachable: string[];
-	/** What `admit` says of each connection from now on. */
-	admission: Admission;
+	/** An Error: who connected could not be looked up at all. */
+	admission: Admission | Error;
 	/** The socket path of each connection `admit` was asked about. */
 	readonly admitted: string[];
 	/** Each signature of the person's agent's key the policy was asked to allow. */
@@ -79,7 +78,7 @@ function setup(
 		owner?: AgentOwner;
 	} = {},
 ): Setup {
-	const directory = mkdtempSync(join(tmpdir(), "devhub-agent-"));
+	const directory = makeTempDir("devhub-agent-");
 	const key = newKey("devhub");
 	const signed: Setup["signed"] = [];
 	const refused: string[] = [];
@@ -92,7 +91,9 @@ function setup(
 	const policy: AgentPolicy = {
 		admit: (_owner, _socket, at) => {
 			made.admitted.push(at);
-			return Promise.resolve(made.admission);
+			return made.admission instanceof Error
+				? Promise.reject(made.admission)
+				: Promise.resolve(made.admission);
 		},
 		keys: () => [entry],
 		withheld: (_owner, binding) => {
@@ -167,13 +168,9 @@ function setup(
 	return made;
 }
 
-const listening = (path: string) =>
-	until(`something listens at ${path}`, () => socketAnswers(path));
-
 describe("DevHub's ssh-agent", () => {
 	it("lists DevHub's keys and signs with them, for the socket's owner", async () => {
 		const { path, key, signed } = setup([]);
-		await listening(path);
 		const agent = await session(path);
 		const listed = await agent.list();
 		expect(listed).toEqual([
@@ -194,30 +191,34 @@ describe("DevHub's ssh-agent", () => {
 		agent.close();
 	});
 
-	it("answers nothing, and passes nothing through, on a connection the policy refuses", async () => {
-		const made = setup([], { upstream: join(tmpdir(), "never-asked.sock") });
-		const { path, key, signed } = made;
-		await listening(path);
-		made.admission = { kind: "refused" };
-		const agent = await session(path);
-		expect((await agent.raw(Buffer.from([REQUEST_IDENTITIES])))[0]).toBe(
-			AGENT_FAILURE,
-		);
-		expect(await agent.sign(key.blob, Buffer.from("x"))).toBe(AGENT_FAILURE);
-		expect(signed).toEqual([]);
-		expect(made.reads.count).toBe(0);
-		expect(made.upstreamAsked).toEqual([]);
-		expect(made.admitted.at(-1)).toBe(path);
-		agent.close();
-	});
+	it.each<[string, Admission | Error]>([
+		["the policy refuses", { kind: "refused" }],
+		["whose check failed", new Error("no answer")],
+	])(
+		"answers nothing, and passes nothing through, on a connection %s",
+		async (_what, admission) => {
+			const made = setup([], { upstream: join(tmpdir(), "never-asked.sock") });
+			const { path, key, signed } = made;
+			made.admission = admission;
+			const agent = await session(path);
+			expect((await agent.raw(Buffer.from([REQUEST_IDENTITIES])))[0]).toBe(
+				AGENT_FAILURE,
+			);
+			expect(await agent.sign(key.blob, Buffer.from("x"))).toBe(AGENT_FAILURE);
+			expect(signed).toEqual([]);
+			expect(made.reads.count).toBe(0);
+			expect(made.upstreamAsked).toEqual([]);
+			expect(made.admitted.at(-1)).toBe(path);
+			agent.close();
+		},
+	);
 
 	it("takes a foreign connection to DevHub's own socket as unbound, whatever it binds", async () => {
 		const host = newKey("host");
 		const made = setup([], {
 			owner: { kind: "devhub", host: "build" },
-			knownHosts: `build.example.com ssh-ed25519 ${host.blob.toString("base64")}\n`,
+			knownHosts: knownLine("build.example.com", host),
 		});
-		await listening(made.path);
 		made.admission = { kind: "foreign" };
 		const agent = await session(made.path);
 		expect((await agent.bind(host, Buffer.from("s")))[0]).toBe(6);
@@ -233,7 +234,6 @@ describe("DevHub's ssh-agent", () => {
 
 	it("tells the policy a connection it could not check is unproven", async () => {
 		const made = setup([]);
-		await listening(made.path);
 		made.admission = { kind: "admitted", proven: false };
 		const agent = await session(made.path);
 		const answer = await agent.signed(made.key.blob, Buffer.from("to sign"));
@@ -245,9 +245,8 @@ describe("DevHub's ssh-agent", () => {
 	it("signs with a key for some hosts only on a connection bound to one of them, for its login", async () => {
 		const host = newKey("host");
 		const { path, key, signed, refused } = setup(["build.example.com"], {
-			knownHosts: `build.example.com ssh-ed25519 ${host.blob.toString("base64")}\n`,
+			knownHosts: knownLine("build.example.com", host),
 		});
-		await listening(path);
 
 		// Unbound: who the other end is is not known.
 		const unbound = await session(path);
@@ -276,7 +275,6 @@ describe("DevHub's ssh-agent", () => {
 
 	it("refuses a bind whose host signature is wrong", async () => {
 		const { path } = setup([]);
-		await listening(path);
 		const agent = await session(path);
 		const host = newKey("host");
 		const forged = new WireWriter()
@@ -293,7 +291,6 @@ describe("DevHub's ssh-agent", () => {
 
 	it("is bound once: the session it named is not another host's afterwards", async () => {
 		const { path } = setup([]);
-		await listening(path);
 		const agent = await session(path);
 		const host = newKey("host");
 		const id = Buffer.from("session");
@@ -308,7 +305,6 @@ describe("DevHub's ssh-agent", () => {
 
 	it("offers no DevHub key to a forwarded connection", async () => {
 		const { path, key, refused } = setup([]);
-		await listening(path);
 		const agent = await session(path);
 		expect(
 			(await agent.bind(newKey("host"), Buffer.from("session"), true))[0],
@@ -319,10 +315,40 @@ describe("DevHub's ssh-agent", () => {
 		agent.close();
 	});
 
+	it("stays forwarded whatever a later bind of the same session says", async () => {
+		const { path, key } = setup([]);
+		const agent = await session(path);
+		const host = newKey("host");
+		const id = Buffer.from("session");
+		expect((await agent.bind(host, id, true))[0]).toBe(6);
+		expect((await agent.bind(host, id))[0]).toBe(6);
+		expect(await agent.list()).toEqual([]);
+		expect(await agent.sign(key.blob, loginData(id, key.blob))).toBe(
+			AGENT_FAILURE,
+		);
+		agent.close();
+	});
+
+	it("lets no other account to its socket", async () => {
+		const { path } = setup([]);
+		(await session(path)).close();
+		expect(statSync(path).mode & 0o777).toBe(0o600);
+	});
+
+	it("ends a connection whose message is longer than OpenSSH's own agent takes", async () => {
+		const { path } = setup([]);
+		const socket = createConnection(path);
+		const ended = new Promise((resolve) => socket.once("close", resolve));
+		socket.on("error", () => undefined);
+		const length = Buffer.alloc(4);
+		length.writeUInt32BE(256 * 1024 + 1);
+		socket.write(length);
+		await ended;
+	});
+
 	it("shows a withheld owner none of DevHub's keys and reads none, asked at each request", async () => {
 		const made = setup([]);
 		made.withheld = "no grant";
-		await listening(made.path);
 		const agent = await session(made.path);
 		expect(await agent.list()).toEqual([]);
 		expect(await agent.list()).toEqual([]);
@@ -342,7 +368,6 @@ describe("DevHub's ssh-agent", () => {
 
 	it("asks the policy with the connection's binding, and signs only its login on DevHub's own socket", async () => {
 		const made = setup([], { owner: { kind: "devhub", host: "build" } });
-		await listening(made.path);
 		const agent = await session(made.path);
 		// The policy decides whether an unbound connection is the host's:
 		// here it says it is not.
@@ -369,14 +394,14 @@ describe("DevHub's ssh-agent", () => {
 	});
 
 	it("chooses the host's IdentityAgent after the bind, and asks it a listing and that login's signature only", async () => {
-		const directory = mkdtempSync(join(tmpdir(), "devhub-configured-"));
+		const directory = makeTempDir("devhub-configured-");
 		const upstreamPath = join(directory, "chosen agent.sock");
 		const seen: number[] = [];
 		const upstream = createServer((socket) => {
 			onMessages(socket, (message) => {
 				seen.push(message[0]!);
 				socket.write(
-					framed(
+					frame(
 						seen.at(-1) === SIGN_REQUEST
 							? new WireWriter()
 									.byte(SIGN_RESPONSE)
@@ -396,7 +421,6 @@ describe("DevHub's ssh-agent", () => {
 			configured: true,
 			owner: { kind: "devhub", host: "build" },
 		});
-		await listening(made.path);
 		const host = newKey("host");
 		const sessionId = Buffer.from("session-for-the-chosen-agent");
 		const agent = await session(made.path);
@@ -421,13 +445,12 @@ describe("DevHub's ssh-agent", () => {
 	});
 
 	it("says when the host's IdentityAgent does not answer, once per connection", async () => {
-		const directory = mkdtempSync(join(tmpdir(), "devhub-configured-"));
+		const directory = makeTempDir("devhub-configured-");
 		const made = setup([], {
 			upstream: join(directory, "nobody.sock"),
 			configured: true,
 			owner: { kind: "devhub", host: "build" },
 		});
-		await listening(made.path);
 		const agent = await session(made.path);
 		await agent.list();
 		await agent.list();
@@ -437,14 +460,14 @@ describe("DevHub's ssh-agent", () => {
 	});
 
 	it("lists the person's own agent's keys, and passes on a signature the policy allows and nothing else", async () => {
-		const directory = mkdtempSync(join(tmpdir(), "devhub-upstream-"));
+		const directory = makeTempDir("devhub-upstream-");
 		const theirs = newKey("theirs");
 		const upstreamPath = join(directory, "upstream.sock");
 		const upstream = createServer((socket) => {
 			onMessages(socket, (message) => {
 				if (message[0] === REQUEST_IDENTITIES)
 					socket.write(
-						framed(
+						frame(
 							new WireWriter()
 								.byte(IDENTITIES_ANSWER)
 								.uint32(1)
@@ -458,14 +481,14 @@ describe("DevHub's ssh-agent", () => {
 					reader.string();
 					const data = reader.string();
 					socket.write(
-						framed(
+						frame(
 							new WireWriter()
 								.byte(SIGN_RESPONSE)
 								.string(theirs.sign(data, 0))
 								.bytes(),
 						),
 					);
-				} else socket.write(framed(Buffer.from([AGENT_FAILURE])));
+				} else socket.write(frame(Buffer.from([AGENT_FAILURE])));
 			});
 		});
 		servers.push(upstream);
@@ -474,7 +497,6 @@ describe("DevHub's ssh-agent", () => {
 		);
 		const made = setup([], { upstream: upstreamPath });
 		const { path, key, signed } = made;
-		await listening(path);
 		const agent = await session(path);
 		const listed = await agent.list();
 		expect(listed.map((one) => one.comment)).toEqual([

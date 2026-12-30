@@ -1,5 +1,3 @@
-/** What Claude says that DevHub does not know or cannot follow. */
-
 import { hushed } from "../../../../model/console.testKit.js";
 import { anAgentId } from "../../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
@@ -21,6 +19,7 @@ import {
 	toolUse,
 	controlAnswer,
 	historyOf,
+	systemLine,
 } from "./adapter.testKit.js";
 import { ClaudeAdapter } from "./adapter.js";
 import { claudeHistoryLines } from "./history.js";
@@ -244,7 +243,7 @@ describe("a line DevHub cannot follow", () => {
 		const step = adapter.received(line);
 		expect(step.events).toEqual([
 			{
-				type: "entry",
+				kind: "entry",
 				entry: expect.objectContaining({
 					kind: "notice",
 					level: "warning",
@@ -340,13 +339,6 @@ describe("a line DevHub cannot follow", () => {
 });
 
 describe("the CLI's other system events", () => {
-	function system(
-		subtype: string,
-		fields: Record<string, unknown> = {},
-	): string {
-		return json({ type: "system", subtype, session_id: SESSION, ...fields });
-	}
-
 	function notices(adapter: ClaudeAdapter): [string, string][] {
 		return adapter.transcript.entries.flatMap((each) =>
 			each.kind === "notice" ? [[each.level, noticeAccount(each)]] : [],
@@ -356,13 +348,13 @@ describe("the CLI's other system events", () => {
 	it("are drawn as what each says, or left out by a rule, never as an event DevHub does not know", () => {
 		const adapter = inTurn();
 		for (const line of [
-			system("turn_duration", { durationMs: 1200, messageCount: 4 }),
-			system("thinking_tokens", { tokens: 10 }),
-			system("bridge_status", {
+			systemLine("turn_duration", { durationMs: 1200, messageCount: 4 }),
+			systemLine("thinking_tokens", { tokens: 10 }),
+			systemLine("bridge_status", {
 				content: "Remote Control on",
 				url: "https://example.com/x",
 			}),
-			system("stop_hook_summary", {
+			systemLine("stop_hook_summary", {
 				hookCount: 1,
 				hookInfos: [{ command: "true", durationMs: 3 }],
 				hookErrors: [],
@@ -370,20 +362,23 @@ describe("the CLI's other system events", () => {
 				hasOutput: false,
 				level: "info",
 			}),
-			system("away_summary", {
+			systemLine("away_summary", {
 				content: "You were away; the tests were fixed.",
 			}),
-			system("informational", {
+			systemLine("informational", {
 				content: "Auto-update installed.",
 				level: "info",
 			}),
-			system("informational", { content: "Low disk space.", level: "warning" }),
-			system("model_refusal_no_fallback", {
+			systemLine("informational", {
+				content: "Low disk space.",
+				level: "warning",
+			}),
+			systemLine("model_refusal_no_fallback", {
 				content: "The model declined to answer.",
 				level: "error",
 				api_refusal_explanation: "policy",
 			}),
-			system("stop_hook_summary", {
+			systemLine("stop_hook_summary", {
 				hookCount: 1,
 				hookInfos: [],
 				hookErrors: ["lint failed"],
@@ -442,7 +437,7 @@ describe("the CLI's other system events", () => {
 			);
 			expect(shown(adapter)).toBe(PRIMARY);
 			adapter.received(
-				system("model_refusal_fallback", {
+				systemLine("model_refusal_fallback", {
 					uuid: "u-fallback",
 					trigger: "refusal",
 					direction: "retry",
@@ -471,7 +466,7 @@ describe("the CLI's other system events", () => {
 		it("after a subagent's refusal leaves the session's model as it was", () => {
 			const adapter = onPrimary();
 			adapter.received(
-				system("model_refusal_fallback", {
+				systemLine("model_refusal_fallback", {
 					trigger: "refusal",
 					direction: "retry",
 					scope: "local",
@@ -494,7 +489,7 @@ describe("the CLI's other system events", () => {
 		it("for an overloaded model lasts the turn: the next turn shows the model the CLI names", () => {
 			const adapter = onPrimary();
 			adapter.received(
-				system("model_fallback", {
+				systemLine("model_fallback", {
 					trigger: "overloaded",
 					original_model: PRIMARY,
 					fallback_model: FALLBACK,
@@ -515,7 +510,7 @@ describe("the CLI's other system events", () => {
 		it("by a consent gate shows the fallback for the session", () => {
 			const adapter = onPrimary();
 			adapter.received(
-				system("model_consent_fallback", {
+				systemLine("model_consent_fallback", {
 					choice: "cancelled",
 					original_model: PRIMARY,
 					fallback_model: FALLBACK,
@@ -558,7 +553,7 @@ describe("the CLI's other system events", () => {
 		});
 
 		// The refused partial: a text block and a call, under uuids of one
-		// message (derived per block, alike in their first 24 characters).
+		// message (`RETRACTED_UUID_PREFIX`).
 		const REFUSED_TEXT = "11111111-2222-4333-8444-000000000001";
 		const REFUSED_CALL = "11111111-2222-4333-8444-000000000002";
 		const refusedLines = (): string[] => [
@@ -584,7 +579,7 @@ describe("the CLI's other system events", () => {
 			}),
 		];
 		const retraction = (): string =>
-			system("model_refusal_fallback", {
+			systemLine("model_refusal_fallback", {
 				trigger: "refusal",
 				direction: "retry",
 				scope: "session",
@@ -610,21 +605,22 @@ describe("the CLI's other system events", () => {
 		const ids = (adapter: ClaudeAdapter) =>
 			adapter.transcript.entries.map((each) => each.id);
 
+		/** An answer of the refusing model's, before the message it refused. */
+		const beforeLine = () =>
+			assistantLine("msg_before", [], null, {
+				uuid: "00000000-aaaa-4333-8444-000000000001",
+				message: {
+					id: "msg_before",
+					role: "assistant",
+					model: PRIMARY,
+					content: [{ type: "text", text: "Looking." }],
+					usage: { input_tokens: 10, output_tokens: 20 },
+				},
+			});
+
 		function retracted(): { adapter: ClaudeAdapter; lines: string[] } {
 			const adapter = onPrimary();
-			const before = adapter.received(
-				assistantLine("msg_before", [], null, {
-					uuid: "00000000-aaaa-4333-8444-000000000001",
-					message: {
-						id: "msg_before",
-						role: "assistant",
-						model: PRIMARY,
-						content: [{ type: "text", text: "Looking." }],
-						usage: { input_tokens: 10, output_tokens: 20 },
-					},
-				}),
-			);
-			void before;
+			adapter.received(beforeLine());
 			const lines = [...refusedLines(), retraction(), answerLine()];
 			for (const line of lines) adapter.received(line);
 			return { adapter, lines };
@@ -645,7 +641,6 @@ describe("the CLI's other system events", () => {
 				"assistant:msg_refused:0",
 				"tool:toolu_refused",
 			]);
-			// The refused message's size is not the conversation's.
 			expect(adapter.transcript.usage?.contextTokens).toBeUndefined();
 			// What the CLI says of the call afterwards is not drawn either.
 			adapter.received(toolResult("toolu_refused", "tombstoned"));
@@ -665,17 +660,7 @@ describe("the CLI's other system events", () => {
 			const { adapter } = retracted();
 			expect(adapter.transcript.usage?.contextTokens).toBe(15);
 			const fresh = onPrimary();
-			fresh.received(
-				assistantLine("msg_before", [], null, {
-					message: {
-						id: "msg_before",
-						role: "assistant",
-						model: PRIMARY,
-						content: [{ type: "text", text: "Looking." }],
-						usage: { input_tokens: 10, output_tokens: 20 },
-					},
-				}),
-			);
+			fresh.received(beforeLine());
 			for (const line of refusedLines()) fresh.received(line);
 			fresh.received(retraction());
 			expect(fresh.transcript.usage?.contextTokens).toBe(30);
@@ -684,18 +669,7 @@ describe("the CLI's other system events", () => {
 		it("reads the same when the journal is replayed", () => {
 			const { adapter: live, lines } = retracted();
 			const replayed = onPrimary();
-			replayed.received(
-				assistantLine("msg_before", [], null, {
-					uuid: "00000000-aaaa-4333-8444-000000000001",
-					message: {
-						id: "msg_before",
-						role: "assistant",
-						model: PRIMARY,
-						content: [{ type: "text", text: "Looking." }],
-						usage: { input_tokens: 10, output_tokens: 20 },
-					},
-				}),
-			);
+			replayed.received(beforeLine());
 			for (const line of lines) replayed.received(line);
 			expect(replayed.transcript).toEqual(live.transcript);
 			expect(ids(replayed)).not.toContain("tool:toolu_refused");
@@ -819,7 +793,7 @@ describe("the CLI's other system events", () => {
 	it("draw a change the CLI made to the repository as a quiet line saying what it did, on which branch", () => {
 		const adapter = inTurn();
 		const vcs = (fields: Record<string, unknown>) =>
-			system("vcs_state_changed", {
+			systemLine("vcs_state_changed", {
 				cwd: "/home/testuser/project",
 				uuid: "u-vcs",
 				...fields,
@@ -868,7 +842,7 @@ describe("the CLI's other system events", () => {
 
 	it("skip a repository change that does not say its kind, and go on", () => {
 		const adapter = inTurn();
-		adapter.received(system("vcs_state_changed", { branch: "main" }));
+		adapter.received(systemLine("vcs_state_changed", { branch: "main" }));
 		expect(skippedLines(adapter)).toEqual([
 			expect.stringContaining("vcs_state_changed"),
 		]);
@@ -878,14 +852,14 @@ describe("the CLI's other system events", () => {
 	it("draw a local command the CLI ran as that command and its output", () => {
 		const adapter = inTurn();
 		adapter.received(
-			system("local_command", {
+			systemLine("local_command", {
 				content:
 					"<command-name>/cost</command-name>\n<command-args></command-args>",
 				level: "info",
 			}),
 		);
 		adapter.received(
-			system("local_command", {
+			systemLine("local_command", {
 				content:
 					"<local-command-stdout>Total cost: $0.10</local-command-stdout>",
 				level: "info",
@@ -908,14 +882,14 @@ describe("the CLI's other system events", () => {
 			]),
 		);
 		adapter.received(
-			system("task_started", {
+			systemLine("task_started", {
 				task_id: "b7",
 				tool_use_id: "toolu_bg",
 				description: "watch",
 			}),
 		);
 		adapter.received(
-			system("task_notification", {
+			systemLine("task_notification", {
 				task_id: "b7",
 				status: "stopped",
 				summary: "stopped",
@@ -952,7 +926,7 @@ describe("the CLI's other system events", () => {
 				background: { state: "running", summary: undefined },
 			});
 			adapter.received(
-				system("task_notification", {
+				systemLine("task_notification", {
 					task_id: "b5",
 					status: "completed",
 					summary: "build finished",

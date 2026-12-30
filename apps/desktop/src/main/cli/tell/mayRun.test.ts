@@ -1,33 +1,31 @@
 import {
-	taskId,
-	escalationId,
-	gateId,
-} from "../../../model/orchestrationIds.js";
+	aGateId,
+	anEscalationId,
+	aTaskId,
+} from "../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import type { SessionContext } from "../../orchestrator/sessionContext.js";
 import { onlyReads, VERB_CARDS } from "../../../model/verbCards.js";
 import { actStanding } from "./mayRun.js";
+import { typedSubjects } from "./subjects.js";
 import { answered, CALLERS, commandOf, TARGET } from "./whoMayRun.testKit.js";
 
-const worker: SessionContext = { role: "worker", task: taskId(12) };
-const gateCheck: SessionContext = { role: "gate-check", gate: gateId(4) };
+const worker: SessionContext = { role: "worker", task: aTaskId(12) };
+const gateCheck: SessionContext = { role: "gate-check", gate: aGateId(4) };
 const gatesCheck: SessionContext = {
 	role: "gate-check",
-	gates: [gateId(4), gateId(6)],
+	gates: [aGateId(4), aGateId(6)],
 };
 const handler: SessionContext = {
 	role: "handler",
-	task: taskId(3),
-	escalation: escalationId(5),
+	task: aTaskId(3),
+	escalation: anEscalationId(5),
 };
 
 const OWN = { told: false, also: false };
 const ALSO = { told: false, also: true };
 
-/**
- * Where an act that runs stands to its caller's own subject; who may run what
- * is `whoMayRun.test.ts`'s, whole.
- */
+/** Who may run what is `whoMayRun.test.ts`'s, whole. */
 describe("an act and its caller's own subject", () => {
 	it.each<[string, SessionContext | undefined, string, object]>([
 		["no session's", undefined, "task edit 3 --title T", OWN],
@@ -90,12 +88,19 @@ describe("an act and its caller's own subject", () => {
 			OWN,
 		],
 	])("%s", (_name, context, line, lane) => {
-		expect(actStanding(context, commandOf(line))).toEqual(lane);
+		const command = commandOf(line);
+		const { tasks, escalations, gates } = typedSubjects(command);
+		expect(
+			actStanding(context, command, {
+				tasks: tasks.map(aTaskId),
+				escalations: escalations.map(anEscalationId),
+				gates: gates.map(aGateId),
+			}),
+		).toEqual(lane);
 	});
 });
 
 describe("a line of which one form only reads", () => {
-	/** What each says, beside what already says it to the same caller. */
 	const READS = [
 		["orchestrator mode", "orchestrator status"],
 		[`agent meta ${TARGET}`, `agent show ${TARGET}`],
@@ -133,7 +138,7 @@ describe("a line of which one form only reads", () => {
 						answered(commandOf(line), caller, { words: true }),
 					),
 				);
-				// Refused or asked of the person: so is the whole of it.
+				// Refused, or asked of the person.
 				const held = /^(?:「|ホストの外を聞く \([^)]*\))/u.exec(said!)?.[0];
 				if (held !== undefined) {
 					expect(all!.startsWith(held), `${name}: ${part}`).toBe(true);

@@ -1,23 +1,15 @@
-/**
- * Ghost text in insert mode over the `InlineSuggestions` port: asked
- * by typing, its keys, cancelled by a move and by leaving insert mode, and
- * the accepted text in the insert log.
- */
-
 import { describe, expect, it } from "vitest";
 import type { Feature } from "../../../model/languageRequests";
-import { FakeInline, FakeLanguageFeatures } from "../languageFeatures.testKit";
-import { vim } from "../vim.testKit";
+import { rustVim, FakeInline } from "../languageFeatures.testKit";
 
 function setup(
   notation: string,
   provided: readonly Feature[] = ["inlineCompletion"],
 ) {
   const inline = new FakeInline();
-  const features = new FakeLanguageFeatures(new Set(provided));
-  const v = vim(notation, {
-    options: { "editor.language": "rust", "editor.insert_spaces": false },
-    language: { inline, features },
+  const { v, features } = rustVim(notation, provided, {
+    options: { "editor.insert_spaces": false },
+    language: { inline },
   });
   inline.typing = v.view.insert;
   return { v, inline, features };

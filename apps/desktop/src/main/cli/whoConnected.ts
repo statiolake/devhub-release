@@ -1,42 +1,36 @@
 /**
- * Who runs the `devhub` that connected to the control socket, as this
- * machine tells it, and who a `devhub --tell` is taken for
- * (`docs/decisions/secrets.md`, records 17 and 19).
+ * Who runs the `devhub` that connected to the control socket, as this machine
+ * tells it, and who a `devhub --tell` is taken for
+ * (`docs/decisions/secrets.md`, records 17, 19 and 26).
  *
  * `DEVHUB_ORIGIN` names the caller, and any process can drop or change it.
- * What an Agent may do is the person's grants, so where that is decided
- * (`callerDecides`, `tell/mayRun.ts`) the caller is read from the kernel as
- * well: the process that connected (`readPeer`, as for a socket of DevHub's
- * SSH agent), looked for among the processes of this machine's PTYs. A
- * process started in an Agent's PTY, or in a terminal an Agent opened, is
- * that Agent's, whatever its environment says and whatever session it is in.
- * One that DevHub's own ssh started is that ssh's, for the host it goes to
- * (record 26): ssh's askpass, which is answered as such and as nobody else.
+ * Where who asks decides (`callerDecides`, `tell/mayRun.ts`), the caller is
+ * read from the kernel as well: the process that connected (`readPeer`), looked
+ * for among the processes of this machine's PTYs and of DevHub's own ssh.
  *
- * A process found in none of those PTYs, and one on a host, whose `devhub`
- * comes by that host's own road (`hostRoads.ts`), is who it says it is, of
- * that machine. One that names no Agent is not known to be
- * the person either (`TellCaller.proof`): what gives a permission or answers
- * for them (`model/personGives.ts`) is not taken from it.
+ * A process found in none of them, and one on a host, whose `devhub` comes by
+ * that host's own road (`hostRoads.ts`), is who it says it is, of that machine.
+ * One that names no Agent is not known to be the person either
+ * (`TellCaller.proof`): what gives a permission or answers for them
+ * (`model/personGives.ts`) is not taken from it.
  */
 
 import {
-	agentIdWritten,
 	type AgentId,
+	type PageId,
+	type PtyId,
 	type WorkspaceId,
 } from "../../model/ids.js";
 import type { Socket } from "node:net";
 
 import { readPeer } from "../secrets/ssh/sshPeer.js";
-import type { PtyInfo } from "../pty/ptyServer.js";
+import { agentOfPty, type PtyInfo } from "../pty/ptyServer.js";
 import type { TellCaller } from "./tell/caller.js";
 import { Refusal } from "../../model/refusal.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import type { OwnSshProcesses } from "../terminal/ownSsh.js";
-import { isTerminal } from "../pty/ptyServer.js";
 import type { PaneRights } from "../pane/paneRights.js";
 
-/** Where on this machine the process that connected was started. */
 export type Connected =
 	/** In the Agent's PTY, or (`opened`) in a terminal it opened. */
 	| {
@@ -54,21 +48,17 @@ export type Connected =
 	| { readonly kind: "unknown"; readonly reason: string };
 
 export interface ConnectedPorts {
-	/** The `devhub` command on this machine. */
 	readonly devhub: string;
-	/** This machine's PTYs now. */
-	ptys(): Promise<readonly Pick<PtyInfo, "id" | "kind" | "pid">[]>;
-	/** DevHub's own ssh processes now (`OwnSshProcesses.now`). */
+	ptys(): Promise<readonly Pick<PtyInfo, "id" | "owner" | "pid">[]>;
 	readonly ownSsh: OwnSshProcesses["now"];
-	/** The Agent of DevHub's now that opened terminal `pty`, if one did. */
+	/** Undefined: no page shows it. */
+	pageOfPty(ptyId: PtyId): PageId | undefined;
 	readonly openedBy: PaneRights["openedBy"];
-	/** Whether anyone but the person ran a command in terminal `pty` or typed into it. */
 	readonly usedByOthers: PaneRights["usedByOthers"];
-	/** `readPeer`; tests give their own. */
+	/** Tests give their own. */
 	readonly peer?: typeof readPeer;
 }
 
-/** Where the process at the other end of `socket` was started. */
 export async function whoConnected(
 	socket: Socket,
 	ports: ConnectedPorts,
@@ -103,26 +93,20 @@ export async function whoConnected(
 }
 
 function placeOf(
-	pty: Pick<PtyInfo, "id" | "kind">,
+	pty: Pick<PtyInfo, "id" | "owner">,
 	ports: ConnectedPorts,
 ): Connected {
-	if (!isTerminal(pty)) {
-		const own = agentIdWritten(pty.id);
-		return own === undefined
-			? {
-					kind: "unknown",
-					reason: `PTY ${JSON.stringify(pty.id)} がどのエージェントのものか読めない`,
-				}
-			: { kind: "agent", agentId: own };
-	}
-	const agentId = ports.openedBy(pty.id);
+	const own = agentOfPty(pty);
+	if (own !== undefined) return { kind: "agent", agentId: own };
+	const pageId = ports.pageOfPty(pty.id);
+	const agentId = pageId && ports.openedBy(pageId);
 	if (agentId !== undefined) return { kind: "agent", agentId, opened: true };
-	return ports.usedByOthers(pty.id)
+	// Of one no page shows, who has used it is not known.
+	return pageId === undefined || ports.usedByOthers(pageId)
 		? { kind: "terminal", others: true }
 		: { kind: "terminal" };
 }
 
-/** Why a caller that names no Agent is not known to be the person (`PersonProof`). */
 const NOT_KNOWN = {
 	others:
 		"このターミナルは、マスターのほかにエージェントやほかのプログラムが、コマンドを動かしたか文字を送ったものなので、ここで実行したものがマスターのものだと DevHub は確かめられません",
@@ -131,11 +115,10 @@ const NOT_KNOWN = {
 } as const;
 
 /**
- * Who `claimed` (what the environment says) is taken for, now that
- * `connected` is known: the Agent it was started by, whatever it says; else
- * who it says it is, with whether it is known to be the person. A caller
- * that names no Agent and could not be checked is refused, since it may be
- * one.
+ * `claimed` is what the environment says. The Agent the process was started by,
+ * whatever it says; else who it says it is, with whether it is known to be the
+ * person. A caller that names no Agent and could not be checked is refused,
+ * since it may be one.
  */
 export function settledCaller(
 	claimed: TellCaller,

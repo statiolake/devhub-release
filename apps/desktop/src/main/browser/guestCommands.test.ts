@@ -8,7 +8,7 @@ import {
 	GuestRefusal,
 	keyEvents,
 } from "./guestCommands.js";
-import { attachedPage } from "./debugger.testKit.js";
+import { debuggedPage } from "./debugger.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
 const nobodyHears = fakeOf<Pick<GuestPage, "on" | "off">>("GuestPage", {
@@ -143,10 +143,10 @@ describe("an Agent's keys, by the page's own input", () => {
 		const sent: string[] = [];
 		const { keyboard, done } = page();
 		const mux = new DebuggerMux(
-			attachedPage(async (method: string) => {
+			debuggedPage((method) => {
 				sent.push(method);
 				return {};
-			}),
+			}).page,
 			keyboard,
 		);
 		const client = mux.open(() => undefined);

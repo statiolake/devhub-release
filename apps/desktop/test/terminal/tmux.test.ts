@@ -1,8 +1,6 @@
 /**
- * The tmux runtime's seams, without a tmux server.
- *
- * Version acceptance, config precedence, and what a refused or silent tmux is
- * said to be. The tests that need a real server are the `*.real.test.ts` here.
+ * The tmux runtime's seams, without a tmux server. The tests that need a real
+ * one are the `*.real.test.ts` here.
  */
 
 import { OWNER } from "../../src/main/terminal/tmux.testKit";
@@ -14,8 +12,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   OperationDeadline,
   parseRecords,
@@ -43,13 +42,12 @@ import {
   tmuxRelease,
 } from "../../src/main/terminal/tmuxServer";
 import { launchScriptText } from "../../src/main/terminal/launchScripts";
-import { SCRATCH_ROOT, scratchHomes } from "./scratch";
+import { makeTempDir } from "../../src/model/temp.testKit";
 import { charterFor } from "../../src/main/orchestrator/orchestratorCharter";
 import { errorWire } from "../../src/model/failure";
 import { bothRead } from "../../src/model/refusal";
 
-const { home, remove } = scratchHomes("tmux-unit");
-afterEach(remove);
+const home = () => makeTempDir("tmux-unit-");
 
 function runtime(overrides: {
   home?: string;
@@ -62,7 +60,7 @@ function runtime(overrides: {
   serverVersion?: string;
   reportAnomaly?: (failure: unknown, what: string) => void;
 }) {
-  const root = overrides.home ?? SCRATCH_ROOT;
+  const root = overrides.home ?? tmpdir();
   return new TmuxTerminalRuntime({
     owner: OWNER,
     historyLines: () => 2000,
@@ -93,7 +91,6 @@ function runtime(overrides: {
   });
 }
 
-/** A stand-in tmux that does exactly what the script says and nothing else. */
 function fakeTmux(script: string): { path: string } {
   const directory = home();
   const path = join(directory, "tmux");
@@ -102,14 +99,12 @@ function fakeTmux(script: string): { path: string } {
   return { path };
 }
 
-/** A fake tmux's answer for a server that does not carry DevHub's mark. */
+/** For a server that does not carry DevHub's mark. */
 const UNMARKED = "printf 'server-look\\037\\03742\\036\\n'";
 
 describe("configuration", () => {
   it("disables the adapter when the socket selector is passed as an argument", () => {
-    // `-L evil` in tmux_args would silently move every session to another
-    // socket, so a config containing it disables the runtime outright
-    // instead of being filtered into a config nobody asked for.
+    // `-L evil` would silently move every session to another socket.
     expect(isSafeTmuxArgument("-u")).toBe(true);
     expect(isSafeTmuxArgument("-2")).toBe(true);
     expect(isSafeTmuxArgument("-L")).toBe(false);
@@ -153,9 +148,8 @@ describe("what a failed tmux client says about its server", () => {
   const reach = (stderr: string) => serverReach(Buffer.from(stderr, "utf8"));
 
   /**
-   * Everything read as `reached` is a foreign server to a marker probe and
-   * refuses the socket, so each of these sentences is one way DevHub could
-   * declare its own tmux somebody else's.
+   * What is read as `reached` is a foreign server to a marker probe, so either
+   * of these read so would declare DevHub's own tmux somebody else's.
    */
   it("covers every way tmux says the server is gone", () => {
     for (const stderr of [
@@ -167,9 +161,8 @@ describe("what a failed tmux client says about its server", () => {
   });
 
   /**
-   * The client connected and the server went away under it: no server now,
-   * but one was there — the end DevHub gave it, or a death, which the
-   * runtime tells apart and reports.
+   * One was there: the end DevHub gave it, or a death, which the runtime tells
+   * apart.
    */
   it("reads a server that went away under the client as lost, not absent", () => {
     expect(reach("server exited unexpectedly\n")).toEqual({
@@ -177,11 +170,7 @@ describe("what a failed tmux client says about its server", () => {
     });
   });
 
-  /**
-   * The case that used to be a conflict: a `TMUX_TMPDIR` deep enough that
-   * the socket's path does not fit in a socket address. There is no server
-   * on the other end to be another DevHub's.
-   */
+  /** There is no server on the other end to be another DevHub's. */
   it("names a socket path too long for a socket address, with its length and the fix", () => {
     const path = `/private/tmp/${"a".repeat(90)}/tmux-501/devhub`;
     for (const stderr of [
@@ -239,17 +228,13 @@ describe("what a failed tmux client says about its server", () => {
 });
 
 /**
- * What a refused or silent tmux tells the person looking at the pane.
- *
- * Run against a real child, because the whole point is that the argv and the
- * stderr meet at one place: a fake that returned an `ExecResult` would be
+ * Run against a real child: a fake that returned an `ExecResult` would be
  * asserting the shape of the test's own object.
  */
 describe("what a tmux command says when it goes wrong", () => {
   it("names the subcommand, whatever flags come before or after it", () => {
     expect(tmuxSubcommand(["kill-session", "-t", "a"])).toBe("kill-session");
     expect(tmuxSubcommand(["-u", "capture-pane", "-p"])).toBe("capture-pane");
-    // A queue is named by the command that says what the queue was for.
     // Not by an option set for it in the same queue.
     expect(
       tmuxSubcommand([
@@ -257,6 +242,9 @@ describe("what a tmux command says when it goes wrong", () => {
         ...["new-session", "-d", ";", "set-option", "@a", "1"],
       ]),
     ).toBe("new-session");
+    expect(tmuxSubcommand(["copy-mode", "-q", ";", "paste-buffer", "-p"])).toBe(
+      "paste-buffer",
+    );
     expect(tmuxSubcommand(["set-option", "@a", "1"])).toBe("set-option");
     expect(
       tmuxSubcommand(["display-message", "-p", "x", ";", "list-sessions"]),
@@ -277,8 +265,7 @@ describe("what a tmux command says when it goes wrong", () => {
       OperationDeadline.in(5_000),
     );
     expect(output.success).toBe(false);
-    // The last line, not the first: tmux prints the usage line before the
-    // reason it actually stopped.
+    // tmux prints the usage line before the reason it actually stopped.
     expect(output.refusal()).toMatchObject({
       code: "failed",
       reason: {
@@ -289,12 +276,6 @@ describe("what a tmux command says when it goes wrong", () => {
     });
   });
 
-  /**
-   * The report this was written for: a socket path too long for a socket
-   * address reached the person as a conflict with "another DevHub", because
-   * the marker probe read every failure that was not "no server" as a
-   * foreign server. The listing now says what tmux said.
-   */
   it("reports a socket it could not connect through as that, not as a conflict", async () => {
     const path = `/private/tmp/${"a".repeat(90)}/tmux-501/devhub`;
     for (const [said, code] of [
@@ -341,11 +322,7 @@ describe("what a tmux command says when it goes wrong", () => {
     ).rejects.toMatchObject(words);
   });
 
-  /**
-   * A server an older DevHub started with the PATH's tmux keeps that tmux's
-   * behaviour under DevHub's own client, so it is refused — named, with the
-   * command that stops it — and never driven or stopped by DevHub.
-   */
+  /** It keeps its own version's behaviour under DevHub's client. */
   it("refuses a running server of another tmux version, and stops nothing", async () => {
     const log = join(home(), "argv");
     const runner = runtime({
@@ -425,9 +402,7 @@ describe("what a tmux command says when it goes wrong", () => {
   });
 
   /**
-   * DevHub's build is the release plus the fixes it carries; a server an
-   * earlier DevHub started from the release itself behaves as the release
-   * does, so it is driven, not refused. Another release still is.
+   * DevHub's build is the release plus the fixes it carries (`tmuxServer.ts`).
    */
   it("drives a server of its release built without DevHub's fixes", async () => {
     const answering = (version: string) =>
@@ -456,10 +431,9 @@ describe("what a tmux command says when it goes wrong", () => {
   });
 
   /**
-   * A server that dies takes every terminal and Agent on it, and the next
-   * thing opened starts a new, empty one: without a word, the loss would
-   * look like nothing at all. Not every server going away is a death,
-   * though: no server yet is not, nor the end DevHub itself gave it.
+   * A death takes every terminal and Agent on the server, and the next thing
+   * opened starts a new, empty one: without a word, the loss would look like
+   * nothing at all.
    */
   it("says so when the server it was using dies, and only then", async () => {
     const reported: { failure: unknown; what: string }[] = [];
@@ -480,7 +454,7 @@ describe("what a tmux command says when it goes wrong", () => {
     const lost = await run("server exited unexpectedly", "list-sessions");
     expect(lost).toMatchObject({ noServer: true, serverLost: true });
     expect(reported).toHaveLength(1);
-    // As the notice draws it (`appController.ts`): the person's words whole.
+    // As the notice draws it (`appController.ts`).
     expect(errorWire(reported[0]?.failure, reported[0]?.what)).toMatchObject({
       summary: "ターミナル用の tmux サーバーが予期せず終了しました。",
       detail:
@@ -497,9 +471,9 @@ describe("what a tmux command says when it goes wrong", () => {
     await run("server exited unexpectedly", "kill-session", "-t", "x");
     expect(reported).toHaveLength(0);
 
-    // Ending the last session ends the server, a moment after the kill
-    // answers: the command after it may see the server go. Until a command
-    // there succeeds again, that is DevHub's own end, not a death.
+    // Ending the last session ends the server, a moment after the kill answers:
+    // the command after it may see the server go. Until a command there
+    // succeeds again, that is DevHub's own end, not a death.
     const shared = runtime({
       timeoutMs: 5_000,
       tmux: fakeTmux(
@@ -566,8 +540,7 @@ describe("what a tmux command says when it goes wrong", () => {
   });
 
   it("keeps a malformed answer's own words, which name no command", () => {
-    // Nothing tmux said is involved: it answered, and the answer was not a
-    // shape DevHub asked for. So the sentence is about the shape.
+    // tmux answered, and not in a shape DevHub asked for.
     let thrown: unknown;
     try {
       parseRecords(Buffer.from("one\u001ftwo\n"), 2);
@@ -582,17 +555,11 @@ describe("what a tmux command says when it goes wrong", () => {
   });
 });
 
-/**
- * A tmux client sends its command as one message of at most
- * `TMUX_COMMAND_LIMIT` bytes, and an orchestrator's charter alone is over
- * three times that. The reproduction: a leader's `new-session` was 56,877
- * bytes and tmux refused it as `command too long`.
- */
+/** An orchestrator's charter alone is over three times the limit. */
 describe("a command too long for tmux", () => {
   /**
-   * A Claude argv with a prompt over 64 KiB inline — a charter with a
-   * `worker_guide`, as a leader's was before it became a file: under the
-   * 128 KiB `exec` takes for one argument (`EXEC_ARGUMENT_LIMIT`).
+   * Over 64 KiB inline, and under the 128 KiB `exec` takes for one argument
+   * (`EXEC_ARGUMENT_LIMIT`).
    */
   function leaderArgs(): readonly string[] {
     const guide = `指示 'quoted' "double" $HOME \\ \`tick\`\n`.repeat(1000);
@@ -625,7 +592,7 @@ describe("a command too long for tmux", () => {
     const [pid, ...received] = printed.split("\0").slice(0, -1);
     expect(received).toEqual(args);
     expect(Number(pid)).toBeGreaterThan(0);
-    // It removes itself as it runs: none of the argv stays on disk.
+    // None of the argv stays on disk.
     expect(existsSync(script)).toBe(false);
   });
 

@@ -139,14 +139,12 @@ describe("zj zk [z ]z", () => {
   });
 
   it("run at every cursor", () => {
-    const text = "a\n  b\nc\n  d\ne";
     vim("|a\n  b\n|c\n  d\ne").keys("zc").is("|a\n  b\n|c\n  d\ne");
     const v = vim("|a\n  b\n|c\n  d\ne").keys("zc");
     expect(v.view.viewLineCount()).toBe(3);
     v.keys("zo");
     expect(v.view.viewLineCount()).toBe(5);
     vim("a\n  |b\nc\n  |d\ne").keys("[z").is("|a\n  b\n|c\n  d\ne");
-    expect(text).toBeTruthy();
   });
 });
 

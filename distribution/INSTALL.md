@@ -1,14 +1,13 @@
 # Install DevHub
 
-DevHub requires macOS 15 or later on Apple Silicon (arm64). Nothing else has to
-be installed: the application bundle carries its own editor.
+DevHub requires macOS 15 or later on Apple Silicon (arm64). The app
+carries the programs of its own that it runs (`docs/bundled-binaries.md`); the
+Agents' CLIs, git and `gh` are yours.
 
 ## From a nightly release
 
-Every night that `main` has moved, `.github/workflows/nightly.yml` packages
-it and publishes a release of its own, tagged `nightly-<date>`, holding
-`DevHub-darwin-arm64.zip`. The newest nightly is always the repository's
-latest release, so the download link never changes:
+Every night that `main` has moved is a release of its own, tagged
+`nightly-<date>` (`docs/ci.md`, "Nightly"). The newest is always at one link:
 
 ```text
 <homepage>/releases/latest/download/DevHub-darwin-arm64.zip
@@ -46,32 +45,26 @@ If you unzipped first, the recursive form is still the way out:
 xattr -dr com.apple.quarantine /Applications/DevHub.app
 ```
 
-The first launch asks for access to the keychain item "DevHub Safe Storage".
-That is the app creating the store the editor keeps secrets in; answer once and
-it stops asking.
+macOS may ask once for access to the keychain item "DevHub Safe Storage". It is
+Electron's own; DevHub keeps none of your secrets in it (where they are is
+`docs/secrets.md`).
 
 DevHub has no update mechanism. To update, replace the app with a later
 nightly.
 
 ## From a local build
 
-The packaging script assembles the same bundle from a built tree, and is the
-only supported way to reproduce a release locally:
+One command builds the same bundle, and is the only supported way to reproduce a
+release locally:
 
 ```sh
 pnpm run build                       # scripts/build-app.sh: install, build, package
 ```
 
-`scripts/build-app.sh` runs `pnpm install --frozen-lockfile`, `pnpm run
-build:packages` (DevHub, with the tools it builds itself: tmux, bash and
-OpenSSH, `docs/bundled-binaries.md`) and `scripts/package-nightly.py --zip`,
-and refuses, with a message, anything but macOS on Apple Silicon and a
-machine without the Xcode command line tools, python3 or pnpm. The `devhub`
-command's build needs Go on PATH, and the speech recogniser's cmake. The
-result is `dist/DevHub.app` and the archive beside it. The
-script neither signs with a real identity, notarises, nor publishes
-anything; it fetches only the pinned sources and releases the build names
-(`docs/bundled-binaries.md`).
+What the machine needs first, and what the build leaves, is in the README,
+"Building the app". The script neither signs with a real identity, notarises,
+nor publishes anything; it fetches only the pinned sources and releases the
+build names (`docs/bundled-binaries.md`).
 
 `scripts/package-icon.sh` regenerates `distribution/DevHub.icns` from
 `assets/icon-master.svg` and `assets/icon-master-small.svg` — the second is the
@@ -83,8 +76,7 @@ imagemagick`) alongside macOS's own `qlmanage` and `iconutil`.
 ## What is inside
 
 `DevHub.app/Contents/Resources/app` holds DevHub's main process and App
-Shell (`out/`, `dist/`), the npm packages they load (`node_modules/`, the
-Claude Agent SDK and its Claude Code among them), and the tools DevHub
+Shell (`out/`, `dist/`), the npm packages they load (`node_modules/`), and the tools DevHub
 carries (`out/bash`, `out/rg`, `out/tmux`, `out/openssh`, `out/cli`, and
 `out/host-tools` for SSH hosts); `Resources/whisper` holds the speech
 recogniser's programs. `docs/bundled-binaries.md` lists each one. The

@@ -1,21 +1,6 @@
 /**
- * The page's side of the LSP client: what a server asks of the
- * client, carried out here (`PageServerPorts`), and `:lsp` over the hosts
- * (`LspHost`, the core's port).
- *
- * - `window/showMessage`: an error or a warning is DevHub's notice
- *   (`ServersTarget.report`); the rest is the status bar's message.
- * - `window/showMessageRequest` is DevHub's quick pick: its actions as rows.
- * - `window/showDocument`: a file opens in the Editor window last used
- *   (`openOutside`), at the selection's start, a container file as one, a
- *   jump there; the keys move only with `takeFocus`. Any other URI opens
- *   as a link clicked in this Workspace does (main's `openLink`: a web page
- *   in its own browser, another scheme by the system). Copilot's sign-in
- *   page comes this way. A failure is said, and the server told `false`.
- * - `workspace/applyEdit` goes to the edit applier (`workspaceEdit.ts`,
- *   the edit applier); a refusal is said, with the server's label for the edit.
- * - `:lsp trace [name]` shows the LSP trace (`lspTrace/`) in a split below
- *   the current window, or goes to the window showing it; `name`'s alone.
+ * The page's side of the LSP client (`docs/language-servers.md`): what a server
+ * asks of the client, and `:lsp` over the hosts.
  */
 
 import { LSP_TRACE_NAME } from "../../model/editorSession";
@@ -39,7 +24,7 @@ import { Refusal } from "../../model/refusal";
 import type { EditorController, EditorPagePorts } from "./controller";
 import type { ExtensionDiagnostics } from "./diagnostics";
 
-/** The row of `rows` a quick pick's answer is; undefined: cancelled, or words typed. */
+/** Undefined: cancelled, or words typed. */
 export const rowChosen = (
   answer: number | string,
   rows: readonly unknown[],
@@ -48,16 +33,12 @@ export const rowChosen = (
     ? answer
     : undefined;
 
-/** What this needs of the controller. */
 export interface ServersTarget
   extends OutsideOpener,
     Pick<EditorController, "apply" | "runStep" | "say" | "report" | "focus">,
     Pick<EditorPagePorts, "ask" | "openLink"> {
-  /** The edit applier on the page's own path: the failure in words, or `undefined`. */
   readonly applyEdit: EditorController["applyWorkspaceEdit"];
-  /** The extensions' diagnostics (`editor.diagnostics`), by machine path. */
   readonly extensionDiagnostics: ExtensionDiagnostics["files"];
-  /** `:lsp info` for the current buffer (`HostStanding.view`). */
   lspInfo(): LspInfoView;
 }
 
@@ -100,9 +81,6 @@ export function pageServerPorts(target: ServersTarget): PageServerPorts {
           },
         );
       }
-      // From outside the windows, as `gd` would: in the Editor window last
-      // used (the one that asked, when it has the keys), a jump there
-      // (`openOutside`). The keys move only when the server asks.
       const current = target.session.current;
       const step = openOutside(target, {
         file: shown.file,
@@ -133,9 +111,8 @@ export function pageServerPorts(target: ServersTarget): PageServerPorts {
 }
 
 /**
- * The servers' diagnostics of every file joined with the extensions',
- * each file's sorted, the files by where they are (`machine` before
- * `toolchain`) and then by path.
+ * The files are sorted by where they are (`machine` before `toolchain`) and
+ * then by path.
  */
 export function joinFileDiagnostics(
   servers: readonly FileDiagnostics[],
@@ -164,7 +141,7 @@ export function lspHost(
   hosts: PageHosts,
   target: ServersTarget,
   trace: LspTraceStore,
-  /** Settings, at the server to add for a language (`EditorPagePorts`). */
+  /** Opens Settings at the server to add for a language. */
   add: (language: string) => Promise<void>,
 ): LspHost {
   return {

@@ -1,85 +1,23 @@
 /**
- * Events for the orchestrator: the seam everything that wants the
- * orchestrator to act goes through.
- *
- * A source — the board, the invariant (`invariant.ts`, read off GitHub's
- * items, `githubItems.ts`), the timers (`timers.ts`), the usage readout,
- * `orchestrator emit` — calls `dispatch` with an `OrchestratorEvent`. The
- * dispatcher
- *
- * 1. drops what the `[orchestrator] events` patterns filter out;
- * 2. sends **the person's words** (`person.answered`,
- *    `person.new_request`, `person.instructed`: `isPersonInput`) at once, each as a message of
- *    its own whose text is what they typed, after the ids naming where it
- *    comes from (`personMessage`: `!12 「…」`) — never inside an event line or the
- *    `event_prompt` template, so the orchestrator reads it as the person's
- *    own input. They are what the person did, and nothing holds them in any
- *    mode, off included. With no orchestrator running nothing is sent: an
- *    answer is the task's `escalationAnswers`, given by the loop to a
- *    leader turn once one runs (`turn`); a request is kept by the task
- *    store (`#releaseRequests`); an agent handed over (`person.manage_agent`)
- *    is dropped — the next start's board says it (`no_task`);
- * 3. sends **the rest at once, or not at all** — there is no queue. A
- *    line goes as a delivery of its own (its line, `eventLine`, as
- *    `{EVENT}`, and as JSON for `{EVENT_JSON}` only when the template has
- *    it) the moment it is dispatched, to a fork if one takes it
- *    (`forward`), else to the router. A line that cannot go now — off for
- *    it (`#modeOf`), no orchestrator, or filtered — is not kept: a rule of
- *    DevHub's asks first (`takes`) and does not dispatch it, its row of the
- *    ledger staying due, so the pass that can say it says it (level); a
- *    line that comes anyway (a person's timer) is dropped and logged with
- *    why (`dropped`, reason `off`, or `filtered`). A script's `custom.*`
- *    (`orchestrator emit`) is a one-off row of the ledger too (`emitted`).
- *    Nothing gathers several lines into one.
- *
- * **States** (`STATE_KINDS`: `gate.check`, `agent.untasked`) are rows of
- * the ledger (`model/row.ts`): the loop dispatches one as any event
- * when its row is due — a subject entering the state, or a gate's check
- * on its next slot (`GATE_CHECK_EVERY_MS`, on the clock's slots) — and the
- * line carries the rows it says (`StateEvent.conditions`), so it goes
- * stale when they no longer stand. Nothing here keeps what was said.
- *
- * **One event, one fork.** Each line goes to a fork of its own (`#send`,
- * `forks.ts`): nothing it reads refers to another line, and none assumes
- * the router remembers an earlier one.
- *
- * **The mode** (`mode.ts`): `full` and `saving` deliver alike, as above;
- * saving differs only in running fewer at once (`SAVING_FORK_CAP`,
- * `SAVING_MAX_RUNNING`). `off` is the pause below.
- *
- * **Paused** (`off`) sends nothing but what the person did (above: as
- * in full) and a pinned task's lines. What DevHub reads (GitHub) is read as
- * in full: off pauses the telling, not the reading. What comes while off is dropped (`dropped`, reason `off`), never sent
- * later: a row of the ledger stays due and is said by the first pass once
- * the mode turns on.
- *
- * A template that invokes a skill (`/make-progress {EVENT}`) invokes it
- * with every delivery: a model given only a pointer forgets the skill's
- * instructions.
- *
- * With no orchestrator assigned there is nobody to tell, and an event is
- * dropped (and kept in the log as dropped): the next start's `devhub.init`
- * sends it to the board anyway. Nothing waits here: what the person said
- * is kept by the task store until one runs (above).
- *
- * Every event, whatever came of it, is kept in a short log (`log`) for
- * `devhub --tell orchestrator events`.
+ * Events for the orchestrator: the seam everything that wants the orchestrator
+ * to act goes through. A source calls `dispatch` with an `OrchestratorEvent`;
+ * what happens to it is `docs/orchestrator.md`, "What goes to the leader, and
+ * how".
  *
  * This file is what the events are; the dispatcher is `eventDispatcher.ts`,
  * their words `eventWords.ts`. Adding an event is a variant here, its line in
- * `linePartsOf`, and a `dispatch` where it happens. See `docs/orchestrator.md`, "What goes to the leader, and how".
+ * `linePartsOf`, and a `dispatch` where it happens.
  */
 
+import type { Gate } from "../../model/plan.js";
 import type { StatusTold } from "../../model/memberState.js";
 import type { TimerView } from "./timers.js";
-import type { AgentId } from "../../model/ids.js";
+import type { AgentId, EscalationId, GateId } from "../../model/ids.js";
 import type { EmittedLine, NeedsActionKind } from "../../model/condition.js";
 import type {
-	GateId,
-	TaskId,
-	EscalationId,
-	TitledTask,
-} from "../../model/orchestrationIds.js";
+	GateNumber,
+	TaskNumber,
+} from "../../model/orchestrationNumbers.js";
 import type { Finding } from "../../model/row.js";
 import type { Task, AnswerDelivery, TaskWords } from "../../model/tasks.js";
 import { subjectKey, taskSubject, type Subject } from "../../model/subject.js";
@@ -88,7 +26,6 @@ import {
 	EVENT_NAME_LENGTH,
 } from "../../model/orchestratorEvents.js";
 
-/** An agent, as an event names it: its id (to address it by) and its name. */
 export interface EventAgent {
 	readonly id: AgentId;
 	readonly name: string;
@@ -105,22 +42,23 @@ export function answeredEvent(
 	answer: AnswerDelivery,
 	names: ReadonlyMap<AgentId, string>,
 ): Extract<OrchestratorEvent, { type: "person.answered" }> {
-	const { contact } = answer;
+	const { contactId } = answer;
 	return {
 		type: "person.answered",
-		task: { id: task.id, title: task.title },
-		escalationId: answer.escalation,
+		task: { id: task.id, number: task.number, title: task.title },
+		escalationId: answer.escalationId,
+		number: answer.number,
 		title: answer.title,
 		agents: task.agents
 			.filter((one) => names.has(one.agentId))
 			.filter(
 				(one) =>
-					contact === undefined ||
-					!names.has(contact) ||
-					one.agentId === contact,
+					contactId === undefined ||
+					!names.has(contactId) ||
+					one.agentId === contactId,
 			)
 			.map((one) => ({ id: one.agentId, name: names.get(one.agentId)! })),
-		...(contact === undefined ? {} : { contact }),
+		...(contactId === undefined ? {} : { contactId }),
 		answers: answer.answers,
 		...(answer.accepted === undefined ? {} : { accepted: answer.accepted }),
 		...(answer.passed === undefined ? {} : { passed: answer.passed }),
@@ -129,15 +67,18 @@ export function answeredEvent(
 	};
 }
 
-/** The current DevHub version differs from the previous record, if any. */
+/** `from`: absent with no record of a start before. */
 export interface DevHubVersionChange {
 	readonly from?: string;
 	readonly to: string;
 }
 
+/** The task an event is about, as it was when the event was made. */
+export type EventTask = Pick<Task, "id" | "number" | "title">;
+
 /** An open gate as the plan review asks about it: since how long, and what it waits on. */
 export interface GateToReview {
-	readonly id: GateId;
+	readonly number: GateNumber;
 	readonly age: string;
 	readonly words: string;
 }
@@ -154,18 +95,19 @@ export type OrchestratorEvent =
 			readonly prompt?: string;
 	  }
 	/**
-	 * The person answered an escalation: it is closed, and its task is
-	 * 処理中 — the answer is work to carry out. Their words, at once.
+	 * The person answered an escalation: it is closed, and its task is 処理中 —
+	 * the answer is work to carry out.
 	 */
 	| ({
 			readonly type: "person.answered";
-			readonly task: TitledTask;
-			readonly escalationId: EscalationId;
+			readonly task: EventTask;
 			readonly agents: readonly EventAgent[];
 	  } & Pick<
 			AnswerDelivery,
+			| "escalationId"
+			| "number"
 			| "title"
-			| "contact"
+			| "contactId"
 			| "answers"
 			| "accepted"
 			| "passed"
@@ -173,16 +115,15 @@ export type OrchestratorEvent =
 			| "othersFollow"
 	  >)
 	/**
-	 * The person reordered tasks in the graph (dragged a node, or
-	 * Alt+Up/Down): the net pairs that changed order, debounced
-	 * (`TaskPlan.moveTaskFromGraph`). At once.
+	 * The person reordered tasks in the graph (dragged a node, or Alt+Up/Down):
+	 * the net pairs that changed order, debounced (`TaskPlan.moveTaskFromGraph`).
 	 */
 	| PriorityChange
 	/**
-	 * The person handed an agent over to the orchestrator from DevHub's
-	 * window (the row menu's Manage with Orchestrator, `Cmd+Q Shift+M`):
-	 * the orchestrator adopts it — binds it to a task, or makes one — and
-	 * decides its next step. Its own message, at once (`personMessages`).
+	 * The person handed an agent over to the orchestrator from DevHub's window
+	 * (the row menu's Manage with Orchestrator, `toggle_workspace_managed`): the
+	 * orchestrator adopts it — binds it to a task, or makes one — and decides its
+	 * next step.
 	 */
 	| AgentHandover
 	/**
@@ -190,12 +131,7 @@ export type OrchestratorEvent =
 	 * while its rows of the ledger are due (`StateEvent.conditions`).
 	 */
 	| StateEvent
-	/**
-	 * The plan review (`planReview.ts`), every 30m
-	 * (`PLAN_REVIEW_EVERY_MS`) while a task is open: re-check the order and the
-	 * deadlines — every deadline at risk is in it — restructure, re-check
-	 * the priorities (`task priority`), and say what changed (or "no change" and why).
-	 */
+	/** The plan review (`planReview.ts`). */
 	| {
 			readonly type: "timer.review_plan";
 			/** How many tasks are open. */
@@ -206,72 +142,46 @@ export type OrchestratorEvent =
 			 * (`task plan`), so nothing goes stale while the line waits.
 			 */
 			readonly changed: readonly string[];
-			/**
-			 * Every open gate: its id, how long it has stood, and what it waits
-			 * on, by whom, before what — each to be asked whether it is still
-			 * the right wait, so none is left out.
-			 */
+			/** Every open one. */
 			readonly gates?: readonly GateToReview[];
 			/**
-			 * The inversions of the plan order (at most six): a task that
-			 * cannot move now (待機, 回答待ち, behind an overdue gate) ranked
-			 * above one that can, in words (`%9 (待機: gate=3) が %12 (放置) より上`).
+			 * `docs/orchestrator.md`, "Keeping the order by priority", in words (`%9
+			 * (待機: gate=3) が %12 (放置) より上`).
 			 */
 			readonly inversions?: readonly string[];
 	  }
 	| (Pick<TimerView, "name" | "interval"> & {
 			readonly type: "timer.elapsed";
-			/**
-			 * One of the person's `[[orchestrator.timers]]`, always: the
-			 * orchestrator sets none (`orchestrator timer set` is gone). Sent
-			 * on time (`onTime`).
-			 */
+			/** One of the person's `[[orchestrator.timers]]`. */
 			readonly source?: "settings";
 	  })
 	/**
-	 * The person's request, from the Orchestrator screen's +: a task made
-	 * with their words, not placed in the plan yet — the orchestrator places
-	 * it — which go at once as their own message (`isPersonInput`).
+	 * The person's request, from the Orchestrator screen's +: a task made with
+	 * their words, not placed in the plan yet — the orchestrator places it.
 	 */
 	| {
 			readonly type: "person.new_request";
-			readonly task: TitledTask;
+			readonly task: EventTask;
 			readonly text: string;
 	  }
 	/**
-	 * The master's instruction about a task with no member, from the task's
-	 * popover: the leader, who owns the task, receives it
-	 * (`MemberWords.wordsRecipient`) — at once as their own message
-	 * (`isPersonInput`), with their pictures' kept paths. `at`: which of the
+	 * The master's instruction about a task with no member. `at`: which of the
 	 * task's words it is (`saysWords`).
 	 */
 	| ({
 			readonly type: "person.instructed";
-			readonly task: TitledTask;
+			readonly task: EventTask;
 	  } & Omit<TaskWords, "from">)
 	/**
 	 * The loop's notices to the leader about a task (`docs/orchestrator.md`,
-	 * "Notices to the leader"): `start_member` (no member: start one or end
-	 * the need), `no_progress`, `card_held`, … Given while their condition
-	 * holds, once and once more as the retry, never while a leader turn
-	 * about the task is outstanding. Its text says each.
+	 * "Notices to the leader"). Its text says each.
 	 */
 	| (TaskConditions & {
 			readonly type: "task.notice";
 			/** It says the task has left the plan: true of a task no longer there. */
 			readonly left?: true;
 	  })
-	/**
-	 * A member's escalation for the leader's screening turn
-	 * (`devhub.screening`): about its task, so the turn is that
-	 * task's leader work like any other, and naming the escalation it judges.
-	 */
 	| ScreeningEvent
-	/**
-	 * A member's question for a leader turn of its own
-	 * (`devhub.member_question`): about its task, so the turn is that
-	 * task's leader work like any other.
-	 */
 	| QuestionEvent
 	| GateOverdueEvent
 	| DevhubLine
@@ -286,7 +196,6 @@ export interface ScriptLine extends EmittedLine {
 /** Every type but the open family's. */
 export type EventType = Exclude<OrchestratorEvent["type"], ScriptLine["type"]>;
 
-/** What the table says of a type (`EVENT_KINDS`). */
 interface KindSaid {
 	readonly act?: true;
 	readonly words?: true;
@@ -338,13 +247,11 @@ export function isScriptLine(event: OrchestratorEvent): event is ScriptLine {
 }
 
 /**
- * DevHub's own lines to the leader, besides screening and a member's
- * question: each a rule's turn (`OrchestratorService`), read whole, never
- * cut to an excerpt — they carry instructions and lists
- * (`devhub.untracked_issues` names every Issue; cut, it named 1 of 6, and
- * the rest were never said again) — and never filtered by
- * `[orchestrator] events` (`eventAllowed`). A script's line is
- * `custom.*`; `orchestrator emit` cannot send one of these.
+ * DevHub's own lines to the leader, besides screening and a member's question:
+ * each a rule's turn (`OrchestratorService`), read whole, never cut to an
+ * excerpt — they carry instructions and lists (`devhub.untracked_issues` names
+ * every Issue; cut, it named 1 of 6, and the rest were never said again) — and
+ * never filtered by `[orchestrator] events` (`eventAllowed`).
  */
 export interface DevhubLine extends Omit<ScriptLine, "type"> {
 	readonly type:
@@ -357,13 +264,12 @@ export interface DevhubLine extends Omit<ScriptLine, "type"> {
 }
 
 /**
- * A gate past its expected time (`gate_overdue`): a turn of its own, one
- * per gate, whatever tasks it holds — about the gate (`gate N`), its row's
- * marks the time it was expected by, so a new `--expect` says it again.
+ * A gate past its expected time (`gate_overdue`): a turn of its own, one per
+ * gate (`docs/orchestrator.md`).
  */
 export interface GateOverdueEvent extends ConditionsTold {
 	readonly type: "devhub.gate_overdue";
-	readonly gate: GateId;
+	readonly gate: Pick<Gate, "id" | "number">;
 }
 
 /** What is told of conditions: the words, whole on their own, and the rows of the ledger they say. */
@@ -372,17 +278,14 @@ interface ConditionsTold {
 	readonly conditions: readonly Finding[];
 }
 
-/** What is told of a task's conditions. */
 interface TaskConditions extends ConditionsTold {
-	readonly task: TitledTask;
+	readonly task: EventTask;
 }
 
-/** The line a member's question goes to its leader by (`QUESTION_EVENT`). */
 export interface QuestionEvent extends TaskConditions {
 	readonly type: typeof QUESTION_EVENT;
 }
 
-/** The line a member's escalation is screened through (`SCREENING_EVENT`). */
 export interface ScreeningEvent extends TaskConditions {
 	readonly type: typeof SCREENING_KIND;
 	readonly escalationId: EscalationId;
@@ -406,13 +309,12 @@ export function conditionsOf(event: OrchestratorEvent): readonly Finding[] {
 export interface AgentHandover {
 	readonly type: "person.manage_agent";
 	readonly agent: EventAgent;
-	/** Its Workspace as `ws=` names it (`workspaceToken`). */
 	readonly ws: string;
 	/** Its Workspace's branch, when it is a repository. */
 	readonly branch?: string;
 	readonly status: StatusTold;
 	/** The open task it is bound to, when it is. */
-	readonly task?: TitledTask;
+	readonly task?: EventTask;
 	/** The person's last message to it (`excerpt`), when it has one. */
 	readonly request?: string;
 }
@@ -420,10 +322,9 @@ export interface AgentHandover {
 /** Each pair changed order in the graph, with the higher priority first. */
 export type PriorityChange = {
 	readonly type: "person.changed_priority";
-	readonly pairs: readonly (readonly [higher: TaskId, lower: TaskId])[];
+	readonly pairs: readonly (readonly [higher: TaskNumber, lower: TaskNumber])[];
 };
 
-/** The person handed an agent over. */
 export function isHandover(event: OrchestratorEvent): event is AgentHandover {
 	return event.type === "person.manage_agent";
 }
@@ -496,10 +397,6 @@ export function customTypeProblem(type: string): boolean {
 	return name === undefined || name.length > EVENT_NAME_LENGTH;
 }
 
-/**
- * An event that carries the person's own words, or their own act: a
- * message of its own, at once.
- */
 export type PersonInputEvent = Extract<
 	OrchestratorEvent,
 	{
@@ -511,10 +408,6 @@ export type PersonInputEvent = Extract<
 	}
 >;
 
-/**
- * The person's own words (sent as they typed them), or their own act — an
- * agent handed over: sent at once, as a message of its own.
- */
 export function isPersonInput(
 	event: OrchestratorEvent,
 ): event is PersonInputEvent {
@@ -528,7 +421,6 @@ export function isPersonInput(
  */
 export const SCREENING_EVENT = SCREENING_KIND;
 
-/** Whether `event` is a screening line (`ScreeningEvent`). */
 export function isScreening(event: OrchestratorEvent): event is ScreeningEvent {
 	return event.type === SCREENING_EVENT && "escalationId" in event;
 }
@@ -536,17 +428,14 @@ export function isScreening(event: OrchestratorEvent): event is ScreeningEvent {
 /** The line a member's question goes to its leader by (`QuestionEvent`). */
 export const QUESTION_EVENT = "devhub.member_question";
 
-/** Whether `event` is a member's question to its leader (`QuestionEvent`). */
 export function isQuestion(event: OrchestratorEvent): event is QuestionEvent {
 	return event.type === QUESTION_EVENT && "task" in event;
 }
 
-/** Whether a delivery is the router's init (`devhub.init`). */
 export function isInit(events: readonly OrchestratorEvent[]): boolean {
 	return events.some((event) => event.type === "devhub.init");
 }
 
-/** Whether `event` is the person's answer to escalation `id`. */
 export function answersEscalation(
 	event: OrchestratorEvent,
 	id: EscalationId,
@@ -554,28 +443,29 @@ export function answersEscalation(
 	return event.type === "person.answered" && event.escalationId === id;
 }
 
-/** The escalation a screening line is about. */
 export function screeningIdOf(
 	event: OrchestratorEvent,
 ): EscalationId | undefined {
 	return isScreening(event) ? event.escalationId : undefined;
 }
 
-/**
- * Whether `event`'s messages (`personMessages`) are the person's own words
- * — an answer, an instruction, a request — rather than DevHub's account of
- * an act of theirs (a priority moved, an agent handed over): written to the
- * main leader as `person-words`, which its pane labels as the master's.
- */
+/** Whether `event`'s messages (`personMessages`) go as `person-words` (`RouterOrigin`). */
 export function carriesPersonWords(event: OrchestratorEvent): boolean {
 	return kindOf(event).words === true;
+}
+
+/** The pictures the person gave with an answer's pieces, in order. */
+export function answerPictures(
+	answers: Extract<OrchestratorEvent, { type: "person.answered" }>["answers"],
+): string[] {
+	return answers.flatMap((piece) => piece.pictures ?? []);
 }
 
 /** Every picture the person gave with these events, in order: one delivery's. */
 export function eventPictures(events: readonly OrchestratorEvent[]): string[] {
 	return events.flatMap((event) =>
 		event.type === "person.answered"
-			? event.answers.flatMap((piece) => piece.pictures ?? [])
+			? answerPictures(event.answers)
 			: event.type === "person.instructed"
 				? (event.pictures ?? [])
 				: [],
@@ -630,14 +520,13 @@ export function subjectOf(event: OrchestratorEvent): TurnSubject {
 		case QUESTION_EVENT:
 			return taskSubject(event.task.id);
 		case "devhub.gate_overdue":
-			return { kind: "gate", id: event.gate };
+			return { kind: "gate", id: event.gate.id };
 		case "devhub.untracked_issues":
 		case "devhub.shared_issue":
 		case "devhub.dependency_sync":
 		case "devhub.gate_removed":
 		case "devhub.workflow_reset":
 		case "devhub.links_changed":
-			// Each line its own.
 			return lineSubject(event);
 		default:
 			return lineSubject(event satisfies ScriptLine);

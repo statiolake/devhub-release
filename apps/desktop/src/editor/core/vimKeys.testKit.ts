@@ -1,11 +1,8 @@
 /**
- * Vim's own keys for the commands DevHub's defaults took the keys of
- * (`docs/keybindings.md`, "The Editor's own keys"): `gd` the text search
- * for a declaration, `gp`, `g;`, `gI`, `<C-n>` `<C-p>` as `j` `k`, and
- * `gq` the formatter. The Editor binds none of them by default, so a test
- * of one takes these entries (`VimOptions.entries`, `Registry.with`), as a
- * person's binding gives a command a key: each command with Vim's keys,
- * and the default that has those keys now without them.
+ * Vim's own keys for the commands whose keys DevHub's defaults took
+ * (`docs/keybindings.md` "The Editor's own keys"). A test of one takes these
+ * entries: each command with Vim's keys, and the default that has those keys
+ * now without them.
  */
 
 import { implementation } from "./actions/definition";
@@ -36,7 +33,7 @@ export const VIM_DISPLACED_ENTRIES: readonly Entry[] = [
   { ...formatKeepOperator, keys: ["gw"] },
 ];
 
-/** `vim` (`vim.testKit.ts`) with Vim's keys for those commands; a test's own entries after them. */
+/** A test's own entries come after them. */
 export function vimWithVimKeys(
   notation: string,
   options: VimOptions = {},

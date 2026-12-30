@@ -1,14 +1,8 @@
 /**
- * A window's path line, its first line (`docs/editor.md` "The chrome:
- * status lines, command input, messages"): its buffer's name (`shownName`),
- * one part per folder with a chevron between, the last part the name.
+ * A window's path line, its first line (`docs/editor.md` "The chrome: status
+ * lines, command input, messages").
  */
 
-/**
- * The path line of `frame`, empty until it is written. The path is isolated
- * in it (`bdi`), left to right: the line itself runs from the right, which
- * puts the ellipsis of one too long at its head.
- */
 export function addPathLine(frame: HTMLElement): void {
   const doc = frame.ownerDocument;
   const line = doc.createElement("div");

@@ -22,6 +22,7 @@ import {
 } from "./exec.js";
 import { LoginBook } from "./logins.js";
 import type { AgentGrant } from "../../model/grants.js";
+import { EXEC_TIMEOUT_MS } from "../../model/verbCards.js";
 import { resolverWith, storeOf } from "./resolver.testKit.js";
 
 /** Test values: no secret. */
@@ -171,6 +172,19 @@ describe("a program run with secrets", () => {
 		expect(programOf(fake).stdin?.length).toBe(0);
 	});
 
+	it("is stopped when the command that asked is gone, and has a time limit", async () => {
+		const fake = setup();
+		const gone = new AbortController();
+		fake.output = (request) => {
+			expect(request.cancel?.isCancelled).toBe(false);
+			gone.abort();
+			expect(request.cancel?.isCancelled).toBe(true);
+			return {};
+		};
+		await run(fake, { gone: gone.signal });
+		expect(programOf(fake).deadline.budgetMs).toBe(EXEC_TIMEOUT_MS);
+	});
+
 	it("comes back masked by main's redaction set, in each encoded form", async () => {
 		const fake = setup();
 		fake.output = () => ({
@@ -312,9 +326,8 @@ describe("a program run with secrets", () => {
 });
 
 /**
- * Who a value is read for, case by case: what each asker comes to with each
- * reference, by what the person does. A change of who may read one is a line
- * of this table.
+ * Case by case, by what the person does. A change of who may read a value is a
+ * line of this table.
  */
 describe("who gets a secret to a program", () => {
 	const ASKERS = {
@@ -381,7 +394,6 @@ describe("who gets a secret to a program", () => {
 			);
 			const runs = RUNS.has(`${one.asker} | ${one.ref} | ${one.person}`);
 			expect(came).toBe(runs ? "ran" : "refused");
-			// Refused: no value was delivered, and nothing ran.
 			expect(fake.execs.length > 0).toBe(runs);
 			expect(fake.questions.length).toBe(
 				ASKED.has(`${one.asker} | ${one.ref}`) ? 1 : 0,

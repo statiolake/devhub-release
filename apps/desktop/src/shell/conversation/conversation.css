@@ -1,26 +1,9 @@
 /*
  * A GUI Agent's conversation, one sheet per part, in the order they rule.
+ * How it looks is docs/design-language.md's, "Agent conversation".
  *
- * It reads as a chat: the person's messages are bubbles on the right, the
- * Agent's answers are prose in one centred column of a comfortable measure,
- * and what the Agent did along the way — tool calls, thinking — is a quiet
- * one-line row that opens to the detail. Actions on a message (copy, edit)
- * stand quietly under it.
- *
- * Every colour is a token from `styles/tokens.css`, so the transcript wears
- * the workbench's theme the way the rest of the chrome does, in light and in
- * dark, with no rule of its own for either. The one exception is a code
- * block's syntax colours, which are VS Code's own Light+ and Dark+ — the same
- * colours the editor beside it uses — and are picked with `light-dark()` from
- * whichever scheme the page is in.
- *
- * Depth and motion follow `tokens.css`. The transcript is the flat page:
- * tool rows, code and diffs are set apart by hairlines and recesses, never by
- * shadows. The composer stands under it, in the flow, and lies over no line;
- * pickers, the `/` list and the find bar are floats. What is new arrives by
- * `mac-arrive` (entries, cards, queued messages) or
- * `mac-pop-in` (small controls); nothing loops but what says work is
- * going on, and that stops under Reduce Motion.
+ * A code block's syntax colours are VS Code's own Light+ and Dark+, picked
+ * with `light-dark()` from whichever scheme the page is in.
  */
 @import "./transcript.css";
 @import "./messages.css";

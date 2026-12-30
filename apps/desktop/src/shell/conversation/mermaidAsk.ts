@@ -1,7 +1,6 @@
 /**
- * What the diagrams frame (`mermaidFrame.ts`) answers: an ask from the
- * window that holds it, at DevHub's own origin, and nothing else. Apart
- * from the frame's entry so that it is tested without running it.
+ * The one ask the diagrams frame (`mermaidFrame.ts`) answers. Apart from the
+ * frame's entry so that it is tested without running it.
  */
 
 import type { MermaidAsk } from "./mermaid";

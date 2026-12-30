@@ -1,12 +1,8 @@
 /**
- * What an Agent runs on and what its CLI is started as: its machine and place,
- * its host's files there, and the program, arguments, environment and secrets
- * of each start (`#composed`), with the trust, the account and the backend it
- * is made with. A launch (`agentStarts.ts`), and the conversation that starts
- * the CLI again, in its host or in another in that one's place, or forks it
- * (`agentConversations.ts`), all ask here, so a restart goes on with the
- * answers its launch had. What one start differs by is its argument
- * (`HostedStart`).
+ * What an Agent runs on and what its CLI is started as (`docs/agent-gui.md`,
+ * "The host, the journal, and restarts"). A launch (`agentStarts.ts`), and the
+ * conversation that starts the CLI again or forks it (`agentConversations.ts`),
+ * all ask here, so a restart goes on with the answers its launch had.
  */
 
 import { machineOfAgent } from "./workspaceMachines.js";
@@ -105,14 +101,8 @@ export type AgentHostsOptions = Pick<
 	| "startsOnApi"
 >;
 
-/** An Agent, where it runs: its Workspace's machine and folder. */
 export interface AgentPlace extends MachineFolder, AgentOnMachine {}
 
-/**
- * What one start of an Agent's CLI differs by from another. All else (the
- * program, its environment, what is asked before it and in which order) is
- * the same for every start (`AgentHosts.#composed`).
- */
 interface HostedStart {
 	/**
 	 * The arguments that pick its session, in place of the profile's own;
@@ -128,16 +118,13 @@ interface HostedStart {
 	readonly slot: AgentId | undefined;
 	/** Its Agent was closed: nobody waits for the trust question's answer. */
 	readonly closed?: CancellationToken;
-	/** The profile's arguments, DevHub's among them, as this start has them. */
 	readonly args?: (args: readonly string[]) => readonly string[];
 	/** What it is billed to: asked once nothing of the profile's refuses the start, for it may move the Agent. */
 	readonly on: (plain: AgentSessionCommand) => Promise<ClaudeOn>;
 }
 
-/** What a Claude CLI runs on: its account's variables, and the API key while it is on that. */
 type ClaudeOn = Partial<Pick<BesideAgent, "env" | "apiKey">>;
 
-/** What came of the question of an Agent's folder, and what a Codex kept out of some of it is started with. */
 type StartTrust = TrustOutcome & { readonly workspace?: WorkspaceWrite };
 
 /** What `codexProfileWorkspace` was asked with: another profile's is asked for again. */
@@ -146,9 +133,9 @@ function madeFrom({ command, args, env }: AgentProfile): string {
 }
 
 /**
- * Whether `profile`'s CLI can be told to keep out of folders below `root`.
- * One that cannot be asked is taken for one that cannot, and the question
- * says what it could then do.
+ * Whether this Codex can be kept out of an untrusted folder. One that could not
+ * be asked is taken for one that cannot, so the question of trust says what it
+ * could do there.
  */
 async function keepsOut(
 	runtime: Runtime,
@@ -171,23 +158,19 @@ async function keepsOut(
 export class AgentHosts {
 	readonly #options: AgentHostsOptions;
 	/**
-	 * The GUI Agents whose running host this DevHub started — launched, or
-	 * started in another's place — and so runs in this DevHub's environment,
-	 * with what each was started as (`hostStart.ts`). A host found running from an earlier DevHub is not
-	 * here: the next start of its CLI is made in a host of this DevHub's, so
-	 * a PATH fixed by starting DevHub again reaches the Agent's CLI.
+	 * What each GUI Agent's running host was started as. One an earlier DevHub
+	 * started is not here (`hostStart.ts`).
 	 */
 	readonly #startedHere = new Map<AgentId, HostStart>();
 	/** What each GUI Agent's last start was composed as: what a host started now runs. */
 	readonly #composedAs = new Map<AgentId, HostStart>();
-	/** `/devhub` on each GUI Agent's machine, as last found (`skillFor`). */
+	/** As last found (`skillFor`). */
 	readonly #skills = new Map<AgentId, DevhubSkill | undefined>();
 	/**
-	 * Each GUI Agent's trust, asked once per open in this DevHub
-	 * (`trust/folderTrust.ts`): its launch asks, and its conversation, which
-	 * starts the CLI again on a restart, goes on with the same answer, so a
-	 * server left out at the launch stays out and is not asked about twice.
-	 * Forgotten when the Agent ends or the question fails.
+	 * Each GUI Agent's trust, asked once per open in this DevHub: its
+	 * conversation, which starts the CLI again on a restart, goes on with the
+	 * launch's answer, so a server left out at the launch stays out and is not
+	 * asked about twice.
 	 */
 	readonly #trustOutcomes = new Map<AgentId, Promise<StartTrust>>();
 	/** The Codexes started with DevHub's permission profile, each by what of its profile that was made from (`madeFrom`). */
@@ -199,22 +182,13 @@ export class AgentHosts {
 		this.#options = options;
 	}
 
-	/**
-	 * The machine an Agent is on, from the model.
-	 *
-	 * Never remembered beside the Agent: a Workspace can be relocated, and a
-	 * cached machine would be a second answer to "where does this run" with no
-	 * way to tell which of the two had gone stale.
-	 */
 	machineOfAgent(agentId: AgentId): MachineId | undefined {
 		return machineOfAgent(this.#options.model(), agentId);
 	}
 
-	/** The sign-in `machine` is held for, if any (`AgentWiringOptions.signInOf`). */
 	readonly signInOf = (machine: MachineId): TailscaleSignIn | undefined =>
 		this.#options.signInOf?.(machine);
 
-	/** Where an Agent runs and what it runs: what its sessions are read with. */
 	placeOf(agentId: AgentId) {
 		const place = this.#options.model().agentPlace(agentId);
 		if (place === undefined) throw new AgentNotOpen(agentId);
@@ -228,17 +202,12 @@ export class AgentHosts {
 		};
 	}
 
-	/**
-	 * What the person knows a running Agent by. Its conversation is made for
-	 * an Agent the model has; one it does not is DevHub's own bug.
-	 */
 	agentName(agentId: AgentId): string {
 		if (this.#options.model().agent(agentId) === undefined)
 			throw new Error(`Agent ${agentId} is not in the model`);
 		return this.#options.model().agentLabel(agentId);
 	}
 
-	/** Where its host keeps its files on `machine`. */
 	async stateDirectory(at: AgentOnMachine) {
 		return agentStateDirectory(
 			await this.#options.machineRuntime(at.machine).home(),
@@ -247,11 +216,9 @@ export class AgentHosts {
 		);
 	}
 
-	/** Its trust, asked about on the first ask of this open (`#trustOutcomes`). */
 	#trustOf(
 		{ agentId, machine, root }: AgentPlace,
 		profile: AgentProfile,
-		/** Its Agent was closed: nobody waits for the answer. */
 		gone: CancellationToken | undefined,
 	): Promise<StartTrust> {
 		const known = this.#trustOutcomes.get(agentId);
@@ -263,14 +230,13 @@ export class AgentHosts {
 			return known;
 		this.#onProfile.delete(agentId);
 		const kind = guiAgentKind(profile.kind);
-		// What the person knows it by: the question names it so.
 		const name = this.agentName(agentId);
 		const runtime = this.#options.machineRuntime(machine);
 		const run = this.#options.folderTrust
 			.check(
 				runtime,
 				root,
-				{ waits: "agent", agentId, name },
+				{ kind: "agent", agentId, name },
 				{
 					cli: kind,
 					partial: canStartWithout(profile),
@@ -280,17 +246,21 @@ export class AgentHosts {
 				gone,
 			)
 			.then(async (outcome): Promise<StartTrust> => {
+				const startsWithout = (what: string): string =>
+					`「${name}」は、信頼されていない${what}を使わずに起動します。`;
 				if (outcome.leftOut.length > 0) {
 					this.#options.report({
 						level: "info",
-						summary: `「${name}」は、信頼されていない MCP サーバーを使わずに起動します。`,
+						summary: startsWithout(" MCP サーバー"),
 						detail: `${outcome.leftOut.map(describeServer).join("、")}\n${ASKED_ON_REOPEN}`,
 					});
 				}
 				if (outcome.programsOff.length > 0) {
 					this.#options.report({
 						level: "info",
-						summary: `「${name}」は、信頼されていない上のフォルダのフォーマッターと言語サーバーを使わずに起動します。`,
+						summary: startsWithout(
+							"上のフォルダのフォーマッターと言語サーバー",
+						),
 						detail: `${outcome.programsOff.map((program) => program.name).join("、")}\n${ASKED_ON_REOPEN}`,
 					});
 				}
@@ -313,21 +283,15 @@ export class AgentHosts {
 	}
 
 	/**
-	 * The CLI (or the person's own command) of an Agent at `at` started from
-	 * `profile`: the one place a start is put together. In this order:
+	 * The one place a start is put together. The order is of what waits: a
+	 * plain-text key or a machine with no shell refuses it before anything is
+	 * asked; the trust can wait for the person for hours; and the secrets are
+	 * placed only once nothing waits any more, for a delivery file is swept after
+	 * `SWEEP_MINUTES`.
 	 *
-	 * 1. What refuses it whatever the person answers: a key the profile gives
-	 *    as plain text, a machine with no shell Claude Code can use.
-	 * 2. The trust of its folder, which can wait for the person for hours.
-	 * 3. DevHub's skills, which it would run with.
-	 * 4. The profile's secrets, placed for it once nothing waits any more: a
-	 *    delivery file is swept after `SWEEP_MINUTES`.
-	 * 5. What it is billed to (`how.on`).
-	 *
-	 * Its variables, the later over the earlier: DevHub's shell, the profile's
-	 * own (with what trust adds), those of the CLI's structured mode, its
-	 * account's. A bare session loads nothing of the project and is given
-	 * none of DevHub's additions (`bare.ts`): nothing to trust, nothing added.
+	 * The CLI's variables, the later over the earlier: its machine's shell for
+	 * it (`agentShellEnvironment`), the profile's own with what trust adds,
+	 * those of its structured mode, and its account's (`how.on`).
 	 */
 	async #composed(
 		at: AgentPlace,
@@ -382,9 +346,8 @@ export class AgentHosts {
 	}
 
 	/**
-	 * What a turn put on Auto keeps of the person's settings, for a Codex
-	 * whose thread will not say it. One that does not answer starts all the
-	 * same: Auto then says that they are not used (`CodexSession.facts`).
+	 * What a turn put on Auto keeps of the person's settings, for a Codex whose
+	 * thread will not say it.
 	 */
 	async #readWorkspace(
 		{ agentId, machine, root }: AgentPlace,
@@ -434,7 +397,6 @@ export class AgentHosts {
 		};
 	}
 
-	/** A start of the Agent's own is composed: what its next host is started as. */
 	#noted(at: AgentPlace, profile: AgentProfile): HostStart {
 		const start = {
 			profile,
@@ -473,11 +435,8 @@ export class AgentHosts {
 	}
 
 	/**
-	 * The CLI of an Agent that has a host, on the session `session` picks:
-	 * for every start but the first (a restart, a rewind, a `/resume`, a wake,
-	 * a switch of profile, account or backend). `freshHost`: its environment
-	 * is not the running host's (`hostStart.ts`), asked once the account is
-	 * decided.
+	 * The CLI of an Agent that has a host, on the session `session` picks: for
+	 * every start but the first.
 	 */
 	async again(
 		at: AgentPlace,
@@ -498,12 +457,9 @@ export class AgentHosts {
 	}
 
 	/**
-	 * A process beside the Agent's, forked off its session (a side
-	 * question's): on what the Agent is on now, which stays as it is, for the
-	 * Agent's own turn may be running on it. It is no session of DevHub's, so
-	 * it has neither the Agent's ssh nor its context (`inSession`). `ended` is
-	 * told what it used, however it ended: it is counted, and its key's file
-	 * goes.
+	 * A process beside the Agent's, forked off its session (a side question's). It
+	 * is no session of DevHub's, so it has neither the Agent's ssh nor its context
+	 * (`inSession`).
 	 */
 	async forked(
 		at: AgentPlace,
@@ -551,7 +507,6 @@ export class AgentHosts {
 		};
 	}
 
-	/** `cli` under a host in `directory`, as the Agent's session runs it. */
 	hosted(
 		at: AgentPlace,
 		directory: string,
@@ -560,7 +515,6 @@ export class AgentHosts {
 		return this.inSession(at, hostSessionCommand(directory, cli, secrets));
 	}
 
-	/** `command` as the Agent's session: with DevHub's ssh on this machine, and what the session is for. */
 	inSession(at: AgentPlace, command: AgentSessionCommand): AgentSessionCommand {
 		return withContext(
 			withEnvironment(command, this.#options.sshEnvironment?.(at)),
@@ -568,7 +522,6 @@ export class AgentHosts {
 		);
 	}
 
-	/** `/devhub` on its machine as of now; none for a bare one, which is given nothing of DevHub's. */
 	async skillFor(
 		{ agentId, machine }: AgentPlace,
 		profile: AgentProfile,
@@ -580,7 +533,6 @@ export class AgentHosts {
 		return skill;
 	}
 
-	/** What the adapter of a Codex asks for as it goes (`CodexNow`). */
 	codexNow(at: AgentPlace, profile: AgentProfile): CodexNow {
 		return {
 			instructions: this.#codexInstructions(at, profile),
@@ -589,7 +541,6 @@ export class AgentHosts {
 		};
 	}
 
-	/** What Codex's thread is told of DevHub, by the skill last found on its machine; none for a bare one. */
 	#codexInstructions(
 		{ agentId }: AgentPlace,
 		profile: AgentProfile,
@@ -605,9 +556,8 @@ export class AgentHosts {
 	}
 
 	/**
-	 * A host was started for `agentId`, as its last start was composed. None is
-	 * known of an Agent closed while its host started (`forget`), which has no
-	 * next start.
+	 * None is known of an Agent closed while its host started (`forget`), which
+	 * has no next start.
 	 */
 	started(agentId: AgentId): void {
 		const start = this.#composedAs.get(agentId);
@@ -620,7 +570,6 @@ export class AgentHosts {
 		this.#options.claudeStarted?.(agentId);
 	}
 
-	/** Whether what it runs on may be asked for more (`MayWrite`). */
 	async mayWrite(agentId: AgentId, runs: Runs): Promise<string | undefined> {
 		return this.#options.claudeMayWrite?.(agentId, runs);
 	}

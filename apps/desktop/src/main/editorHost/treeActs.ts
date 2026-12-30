@@ -1,24 +1,15 @@
 /**
- * What the file tree does to files, as one command on their machine: making,
- * renaming, moving, copying and deleting, and where a path really is.
+ * What the file tree does to files, as one command on their machine
+ * (`docs/editor.md` "Files: what the tree does with them").
  *
- * One script for every machine, this one included. All that can refuse an act
- * is looked at in the command that acts: a path that resolves (symbolic links
- * followed) outside the root, a name that is taken, a folder into itself,
- * nothing there. So nothing is asked first and acted on later, and an act on
- * another machine is one round trip, whatever number of paths it is on.
- *
- * The script is constant text. Paths are its arguments, so no name is ever
- * read by the shell; and what became of each is answered in order, in fields
- * that end in a NUL, the one byte no name holds.
- *
- * The connection to it going away does not stop it: an act whose answer was
- * lost was done, or is under way, or never began, and is said to be so.
+ * What became of each path is answered in order, in fields that end in a NUL,
+ * the one byte no name holds.
  */
 
 import { withoutStop } from "../../model/cutText.js";
 import {
 	machineScript,
+	statOf,
 	whyFailed,
 	unknownAnswer,
 } from "../runtime/machineScript.js";
@@ -41,6 +32,7 @@ import { failureText, notAFolder } from "../../model/failure.js";
 import { PROBE_LIMITS } from "../runtime/remoteScript.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 import { batches } from "../runtime/filesByCommand.js";
+import { TAKE_NAME } from "../runtime/takeName.js";
 import { NOTHING_THERE } from "../runtime/wholeFileScripts.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
@@ -63,15 +55,15 @@ export type TreeResult =
 	| { readonly kind: "done"; readonly path: string; readonly to: string }
 	/**
 	 * Not done, and why: `refused`, for the person; `failed`, the machine
-	 * could not, in its own words.
+	 * could not, in its own words, and where the part it did is (`left`).
 	 */
 	| {
 			readonly kind: "refused" | "failed";
 			readonly path: string;
 			readonly reason: string;
+			readonly left?: string;
 	  };
 
-/** How long the machine may take to begin. */
 const BEGIN_TIMEOUT_MS = 30_000;
 /** How long one path may take once it has: a copy or a delete is of a whole folder. */
 const PATH_TIMEOUT_MS = 10 * 60_000;
@@ -93,21 +85,16 @@ type ScriptAct =
 
 /**
  * `act root other nonce path…`, `other` being the folder of a move or a copy
- * and the new path of a rename. Paths are absolute and plain: no `.`, no
- * `..`, no `/` twice or at the end.
+ * and the new path of a rename. Paths are absolute and plain: no `.`, no `..`,
+ * no `/` twice or at the end.
  *
- * What is at a path and what is put there are looked at and done next to each
- * other, and what is put there never replaces: a name that was free a moment
- * ago is made with no-clobber, or taken with `mv -n`. A copied file is
- * made whole under a name of its own first, so its place gets all of it or
- * nothing. A folder copied or moved to a name that became a folder meanwhile
- * goes into that folder.
+ * A folder copied, or moved to another disk, is made in its place: what there
+ * is of one that failed stays, and is said (`half`).
  *
- * A disk that ignores case (a Mac's default) has something at `foo` when
- * `Foo` is there, and it is `Foo` itself: a rename that changes only the
- * case of the last name is done when both names are one file and the folder
- * has only the old one (`own`). Two files, two hard links of one file
- * included, are both in the folder, and the new name is taken.
+ * A disk that ignores case has something at `foo` when `Foo` is there, and it
+ * is `Foo` itself: such a rename is done when both names are one file and the
+ * folder has only the old one (`own`). Two hard links of one file are both in
+ * the folder, and the new name is taken.
  *
  * It keeps to what GNU of any age, BusyBox and macOS share.
  */
@@ -121,8 +108,8 @@ shift 4
 say() { printf '%s\\0%s\\0' "$1" "$2"; }
 # The first line of what a tool said.
 failed() { say failed "\${why%%"$nl"*}"; }
-# Something is at $1, if only a link to nothing.
-there() { [ -e "$1" ] || [ -L "$1" ]; }
+# The same of a folder being put at $1, and whether part of it is there.
+half() { if there "$1"; then say half "\${why%%"$nl"*}$nl$1"; else failed; fi; }
 # $found: whether something is at $1. 1 when it could not be looked at.
 look() {
 	found=1
@@ -161,17 +148,17 @@ under() {
 	case $1 in "$top"/?*) return 0;; esac
 	return 1
 }
-# Put $1 at $2, where nothing was a moment ago. 1: it could not. 2: something
-# is there now, and both are as they were.
-settle() {
-	why=$(mv -n -- "$1" "$2" 2>&1) || {
-		case $why in *"not replacing"*) return 2;; esac
-		return 1
-	}
-	if there "$1"; then return 2; fi
-	return 0
+${TAKE_NAME}
+# Copy what is in the folder $1 into $2, just made, which gets the mode cp
+# gives a folder it makes: that of $1, less the umask.
+fill() {
+	why=$(cp -R -- "$1/." "$2/" 2>&1)
+	copied=$?
+	mode=$({ ${statOf(["mode"], '"$1"')}; } 2>/dev/null) || mode=777
+	chmod "$(printf %o "$((0$mode & 0777 & ~0$(umask)))")" "$2" 2>/dev/null
+	[ "$copied" -eq 0 ] || rmdir -- "$2" 2>/dev/null
+	return "$copied"
 }
-inode() { ls -di -- "$1" 2>/dev/null | { read -r one rest; printf %s "$one"; }; }
 # Whether what is at $2 is $1 itself, by a name its folder does not have.
 own() {
 	[ "\${1%/*}" = "\${2%/*}" ] && [ "$(inode "$1")" = "$(inode "$2")" ] || return 1
@@ -190,11 +177,12 @@ create() {
 	look "$real" || { failed; return; }
 	[ -z "$found" ] || { say taken "$1"; return; }
 	why=$(mkdir -p -- "\${real%/*}/" 2>&1) || { failed; return; }
-	case $act in
-	create-folder) why=$(mkdir -- "$real" 2>&1);;
-	*) why=$( (set -C; : > "$real") 2>&1);;
-	esac && { say done; return; }
-	if there "$real"; then say taken "$1"; else failed; fi
+	claim "\${act#create-}" "$real"
+	case $? in
+	0) say done;;
+	2) say taken "$1";;
+	*) failed;;
+	esac
 }
 rename() {
 	place "$1" || { failed; return; }
@@ -226,7 +214,7 @@ rename() {
 	case $got in
 	0) say done;;
 	2) say taken "$other";;
-	*) failed;;
+	*) if [ -z "$found" ]; then half "$real"; else failed; fi;;
 	esac
 }
 # A move or a copy into $folder, under the name $1 has, or when that is taken
@@ -252,7 +240,7 @@ carry() {
 	*) stem=$name after=;;
 	esac
 	what=$from
-	if [ "$act" != move ] && { [ -L "$from" ] || [ ! -d "$from" ]; }; then
+	if [ "$act" != move ] && ! folder "$from"; then
 		what=$folder/$aside
 		why=$(cp -R -- "$from" "$what" 2>&1) || {
 			failed
@@ -266,14 +254,16 @@ carry() {
 		look "$folder/$to" || { failed; break; }
 		if [ -z "$found" ]; then
 			if [ "$act" != move ] && [ "$what" = "$from" ]; then
-				why=$(cp -R -- "$from" "$folder/$to" 2>&1) || { failed; break; }
-				say done "$to"
-				return
+				claim closed-folder "$folder/$to"
+				got=$?
+				[ "$got" -ne 0 ] || fill "$from" "$folder/$to" || { half "$folder/$to"; return; }
+			else
+				settle "$what" "$folder/$to"
+				got=$?
 			fi
-			settle "$what" "$folder/$to"
-			case $? in
+			case $got in
 			0) say done "$to"; return;;
-			1) failed; break;;
+			1) half "$folder/$to"; break;;
 			esac
 		fi
 		n=$((n + 1))
@@ -328,7 +318,6 @@ function plainPath(path: string): string | undefined {
 	return tidyPath(path);
 }
 
-/** What an act is called in what is said of it. */
 function nounOf(act: FileTreeAct): string {
 	switch (act.kind) {
 		case "create":
@@ -344,7 +333,6 @@ function nounOf(act: FileTreeAct): string {
 	}
 }
 
-/** The paths `act` is on. */
 export function actPaths(act: FileTreeAct): readonly string[] {
 	switch (act.kind) {
 		case "create":
@@ -356,7 +344,6 @@ export function actPaths(act: FileTreeAct): readonly string[] {
 	}
 }
 
-/** The act as the script is asked it, and the other path of a rename or a transfer. */
 function asked(act: FileTreeAct): {
 	readonly name: ScriptAct;
 	readonly other: string;
@@ -383,7 +370,6 @@ function asked(act: FileTreeAct): {
 	}
 }
 
-/** Whether two paths are one but for the case of the last name. */
 function onlyCaseDiffers(from: string, to: string): boolean {
 	return (
 		from !== to &&
@@ -392,16 +378,14 @@ function onlyCaseDiffers(from: string, to: string): boolean {
 	);
 }
 
-/** The script's answer about a path: a word, and the path or the message it is about. */
 interface Answer {
 	readonly word: string;
 	readonly about: string;
 }
 
 /**
- * Do `act` on its machine, and say what became of each of its paths, in their
- * order. It rejects for nothing: a machine that did not answer is a refusal of
- * each path it was asked about.
+ * What became of each of its paths, in their order. It rejects for nothing: a
+ * machine that did not answer is a refusal of each path it was asked about.
  */
 export async function treeAct(
 	runtime: Pick<ToolchainRuntime, "exec">,
@@ -449,7 +433,7 @@ export async function treeAct(
 	return results.flatMap((result) => result ?? []);
 }
 
-/** What one answer says of `path`; `ended`: how the command ended, when it says nothing. */
+/** `ended`: how the command ended, when there is no answer. */
 function resultOf(
 	act: FileTreeAct,
 	path: string,
@@ -479,6 +463,15 @@ function resultOf(
 			return undefined;
 		case "failed":
 			return { kind: "failed", path, reason: about };
+		case "half": {
+			const end = about.indexOf("\n");
+			return {
+				kind: "failed",
+				path,
+				reason: about.slice(0, end),
+				left: about.slice(end + 1),
+			};
+		}
 		case "outside":
 			return refused(outsideTree(act.root, about));
 		case "gone":
@@ -500,7 +493,6 @@ function resultOf(
 	}
 }
 
-/** Why the page's own rule refuses it, if it does. */
 function refusedPlan(
 	from: string,
 	folder: string,
@@ -510,12 +502,10 @@ function refusedPlan(
 	return plan.kind === "refused" ? plan.reason : undefined;
 }
 
-/** `path` is not in the tree drawn from `root`. */
 export function outsideTree(root: string, path: string): string {
 	return `${baseName(path)} はツリーのルート（${root}）の外にあります`;
 }
 
-/** What is said of a path whose answer never came. */
 function unanswered(act: FileTreeAct, reason: string): string {
 	const lost = `${nounOf(act)}の結果を受け取れませんでした（${withoutStop(reason)}）。`;
 	return act.kind === "place"
@@ -523,7 +513,7 @@ function unanswered(act: FileTreeAct, reason: string): string {
 		: `${lost}もう済んだか、途中か、まだ行われていないかのどれかです。フォルダの中を確かめてから、必要ならもう一度行ってください`;
 }
 
-/** The script's answers, one for each path it got to, and how it ended: why there are no more. */
+/** The answers, one for each path it got to, and why there are no more. */
 async function ask(
 	runtime: Pick<ToolchainRuntime, "exec">,
 	args: readonly string[],

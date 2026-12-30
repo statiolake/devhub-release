@@ -1,19 +1,9 @@
-/**
- * A stored escalation read back: its JSON checked into an `Escalation`.
- */
+/** A stored escalation read back. */
 
 import { linkId } from "../../github.js";
-import { refuse, checkNumbered } from "../../escalationChecks.js";
-import { isRecord, stringsIn, listIn } from "../../record.js";
-import type { RaisedBy } from "../../screening.js";
-import { agentIdWritten } from "../../ids.js";
-import { isRaisedBy } from "../../screening.js";
-import { reportedFrom } from "./screening.js";
-import { isRowKind } from "../../condition.js";
-import { conditionFrom } from "./condition.js";
-import { raisedFrom } from "./raised.js";
-import { isNumbered, taskId, escalationId } from "../../orchestrationIds.js";
 import {
+  refuse,
+  identityFrom,
   checkLinks,
   checkMarkdown,
   checkOptions,
@@ -21,10 +11,23 @@ import {
   finiteTime,
   strings,
 } from "../../escalationChecks.js";
+import { isRecord, stringsIn, listIn } from "../../record.js";
+import { type RaisedBy, isRaisedBy } from "../../screening.js";
+import {
+  type AgentId,
+  type EscalationId,
+  readId,
+  type TaskId,
+} from "../../ids.js";
+import { reportedFrom } from "./screening.js";
+import { conditionFrom } from "./condition.js";
+import { raisedFrom } from "./raised.js";
+import type { EscalationNumber } from "../../orchestrationNumbers.js";
 import {
   type EscalationKind,
   type EventSuppression,
   isEscalationKind,
+  suppressionOf,
 } from "../../escalationKinds.js";
 import {
   type Escalation,
@@ -38,18 +41,16 @@ import {
 } from "../../escalations.js";
 import { reasonFrom } from "./failure.js";
 
+const optionIn = (stored: Readonly<Record<string, unknown>>) =>
+  typeof stored["option"] === "string" ? { option: stored["option"] } : {};
+
 /**
- * One escalation read back from the file; refused when it does not read.
- * One from before the kinds was converted with the file's version 6
- * (`migrateTasksV5`): every one here has its origin and kind.
+ * Refused when it does not read. Every one has its origin and kind.
  */
 export function escalationFrom(value: unknown, where: string): Escalation {
   if (!isRecord(value)) refuse(`${where} is not an escalation.`);
-  const id = value["id"];
-  checkNumbered(id, where);
-  const task = value["taskId"];
-  if (!isNumbered(task))
-    refuse(`${where}'s task is not a positive whole number.`);
+  const taskId = readId<TaskId>(value["taskId"]);
+  if (taskId === undefined) refuse(`${where} is on no task.`);
   for (const gone of [
     "workflowState",
     "subject",
@@ -77,8 +78,8 @@ export function escalationFrom(value: unknown, where: string): Escalation {
   if (withdrawn !== undefined && !isRecord(withdrawn))
     refuse(`${where}'s withdrawal is not a record.`);
   return {
-    id: escalationId(id),
-    taskId: taskId(task),
+    ...identityFrom<EscalationId, EscalationNumber>(value, where),
+    taskId,
     title: checkTitle(value["title"]),
     question: {
       markdown: checkMarkdown(question["markdown"]),
@@ -99,9 +100,7 @@ export function escalationFrom(value: unknown, where: string): Escalation {
               `${where}'s answer`,
             ),
             at: finiteTime(answer["at"], `${where}'s answer time`),
-            ...(typeof answer["option"] === "string"
-              ? { option: answer["option"] }
-              : {}),
+            ...optionIn(answer),
             ...(answer["accepted"] === true ? { accepted: true as const } : {}),
             ...(answer["quickReply"] === true
               ? { quickReply: true as const }
@@ -123,7 +122,6 @@ export function escalationFrom(value: unknown, where: string): Escalation {
     ...ruleFieldsFrom(value),
     origin: read.origin,
     kind: read.kind,
-    // A step is an approval's alone (`checkStep`).
     ...(read.kind === "approval" && typeof value["step"] === "string"
       ? { step: value["step"] }
       : {}),
@@ -146,7 +144,6 @@ function labelsFrom(
   );
 }
 
-/** The condition, read back; refused when it does not read. */
 function conditionFieldsFrom(
   value: Record<string, unknown>,
   where: string,
@@ -158,16 +155,11 @@ function conditionFieldsFrom(
   return { condition };
 }
 
-/** What a stored escalation is (`escalationFrom`). */
 interface ReadKind {
   readonly origin: RaisedBy;
   readonly kind: EscalationKind;
 }
 
-/**
- * A stored escalation's origin and kind, both as this DevHub knows them;
- * refused otherwise.
- */
 function kindOf(value: Record<string, unknown>, where: string): ReadKind {
   const origin = value["origin"];
   if (!isRaisedBy(origin))
@@ -180,7 +172,6 @@ function kindOf(value: Record<string, unknown>, where: string): ReadKind {
   return { origin, kind };
 }
 
-/** A stored `Escalation.draft`, read back. */
 function draftFrom(value: Record<string, unknown>): EscalationDraft {
   const held = isRecord(value["held"]) ? value["held"] : {};
   const under = raisedFrom(held["under"]);
@@ -191,7 +182,6 @@ function draftFrom(value: Record<string, unknown>): EscalationDraft {
   };
 }
 
-/** The recommendation and the rule's fields, read back. */
 function ruleFieldsFrom(
   value: Record<string, unknown>,
 ): Partial<
@@ -216,7 +206,7 @@ function ruleFieldsFrom(
 > {
   const recommendation = value["recommendation"];
   const shown = value["shownHeads"];
-  const agentId = agentIdWritten(value["agentId"]);
+  const agentId = readId<AgentId>(value["agentId"]);
   return {
     ...(isRecord(shown) &&
     typeof shown["pull"] === "string" &&
@@ -233,9 +223,7 @@ function ruleFieldsFrom(
       ? {
           recommendation: {
             text: recommendation["text"],
-            ...(typeof recommendation["option"] === "string"
-              ? { option: recommendation["option"] }
-              : {}),
+            ...optionIn(recommendation),
             reversible: recommendation["reversible"] === true,
             ...(typeof recommendation["undo"] === "string"
               ? { undo: recommendation["undo"] }
@@ -281,9 +269,7 @@ function leaderCopyFrom(value: unknown): { leaderCopy?: LeaderCopy } {
           : [
               {
                 text: one["text"],
-                ...(typeof one["option"] === "string"
-                  ? { option: one["option"] }
-                  : {}),
+                ...optionIn(one),
                 ...(Array.isArray(one["pictures"])
                   ? { pictures: stringsIn(one["pictures"]) }
                   : {}),
@@ -294,7 +280,6 @@ function leaderCopyFrom(value: unknown): { leaderCopy?: LeaderCopy } {
   };
 }
 
-/** The screener's verdict, read back; one that does not read is left out. */
 function screenerFrom(value: unknown): { screener?: EscalationScreener } {
   if (!isRecord(value)) return {};
   const { at, verdict, reason } = value;
@@ -308,7 +293,6 @@ function screenerFrom(value: unknown): { screener?: EscalationScreener } {
     : {};
 }
 
-/** The times it was sent back, read back; one that does not read is left out. */
 function returnsFrom(value: unknown): {
   returns?: readonly ScreenerReturn[];
 } {
@@ -323,21 +307,18 @@ function returnsFrom(value: unknown): {
   return returns.length === 0 ? {} : { returns };
 }
 
-/** A `suppress_event`'s event and subject, read back; one that does not read is left out. */
 function suppressFrom(value: unknown): { suppress?: EventSuppression } {
   if (!isRecord(value)) return {};
   const event = value["event"];
   const subject = value["subject"];
-  if (typeof event !== "string" || !isRowKind(event)) return {};
-  if (typeof subject !== "string") return {};
-  return {
-    suppress: { event, subject: subject === "" ? "" : linkId(subject) },
-  };
+  if (typeof event !== "string" || typeof subject !== "string") return {};
+  const suppress = suppressionOf(event, subject);
+  return suppress === undefined ? {} : { suppress };
 }
 
 /**
- * `cause`, read back; one that does not read is left out, and so is the
- * "unknown" one DevHub once stored where it knew none (it says nothing).
+ * The "unknown" cause DevHub once stored where it knew none is left out too: it
+ * says nothing.
  */
 function causeFrom(value: unknown): { cause?: EscalationCause } {
   if (!isRecord(value) || typeof value["words"] !== "string") return {};
@@ -359,10 +340,9 @@ function causeFrom(value: unknown): { cause?: EscalationCause } {
   };
 }
 
-/** An answer's `by`, read back; anything that does not read is left out. */
 function answeredByFrom(value: unknown): { by?: EscalationAnsweredBy } {
   if (!isRecord(value)) return {};
-  const agentId = agentIdWritten(value["agentId"]);
+  const agentId = readId<AgentId>(value["agentId"]);
   const reason = value["reason"];
   if (agentId === undefined) return {};
   if (typeof reason !== "string") return {};

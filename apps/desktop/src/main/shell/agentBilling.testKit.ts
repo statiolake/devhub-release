@@ -18,7 +18,6 @@ import { fakeOf } from "../../model/fake.testKit.js";
 /** The one Claude profile there is where a test says no others. */
 export const PROFILE = anAgentProfileId("claude");
 
-/** A Claude profile whose `CLAUDE_CONFIG_DIR` is `configDir`, or its CLI's own. */
 export const claudeProfile = (
 	id: AgentProfileId,
 	configDir?: string,
@@ -63,7 +62,6 @@ export function billingIn(
 		limitUsd: 0,
 		remainingUsd: 0,
 	};
-	/** What is known of each key: one not named here is registered. */
 	const keys = new Map<string, KeyState>();
 	const keyState = (source: SecretRef): KeyState =>
 		keys.get(source.uri) ?? "registered";

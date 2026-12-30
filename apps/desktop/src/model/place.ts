@@ -14,12 +14,10 @@ export class Place {
     return new Place(undefined, name);
   }
 
-  /** What is under `key` here. */
   at(key: string): Place {
     return new Place(this, key);
   }
 
-  /** The item at `index` here. */
   item(index: number): Place {
     return new Place(this, index);
   }

@@ -1,18 +1,6 @@
 /**
- * An ACP agent's side questions (`../asideForks.ts`): each is a session of
- * its own on the Agent's process.
- *
- * - `session/fork`, which an agent offers by advertising it
- *   (`sessionCapabilities.fork`).
- * - `session/prompt` with the question, once the fork is there.
- * - `session/delete`, else `session/close`, whichever it advertises, once
- *   the prompt is answered.
- *
- * ACP has no way to open a session without tools. The question says to use
- * none; an answer that begins with one is stopped there (`session/cancel`),
- * and whatever the fork asks of the person is turned down. In a mode where the
- * agent asks for nothing, a tool may have run by then
- * (`docs/agent-gui.md`, "A question on the side").
+ * An ACP agent's side questions, each a session of its own on the Agent's
+ * process (`docs/agent-gui.md`, "A question on the side").
  */
 
 import type { AnsweredStep } from "../asideRequest.js";
@@ -33,6 +21,8 @@ import {
 	sessionUpdate,
 	stopReason,
 	stringField,
+	RPC,
+	rpcLine,
 } from "./wire.js";
 import { asideFailed, ASIDE_NEEDS_TOOLS, ASK_ASIDE_AGAIN } from "../aside.js";
 import { AsideForks, type AsideForksPorts } from "../asideForks.js";
@@ -51,7 +41,6 @@ function asObject(result: unknown, method: string): JsonObject {
 	return result;
 }
 
-/** How an agent lets go of a session. */
 export type LeaveMethod = "session/delete" | "session/close";
 
 /** What a question is asked with. */
@@ -62,7 +51,6 @@ export interface AsidePrompt {
 }
 
 export interface AsideSessionsPorts extends AsideForksPorts {
-	/** The agent, as the person's sentences name it. */
 	readonly agent: () => string;
 	/** The conversation's own session. */
 	readonly session: () => string | undefined;
@@ -71,7 +59,7 @@ export interface AsideSessionsPorts extends AsideForksPorts {
 }
 
 export class AsideSessions extends AsideForks<AsidePrompt> {
-	protected readonly envelope = { jsonrpc: "2.0" };
+	protected readonly envelope = RPC;
 	/** The message each answer's last words were of (`messageId`), by the question. */
 	readonly #messages = new Map<string, string | undefined>();
 
@@ -166,8 +154,7 @@ export class AsideSessions extends AsideForks<AsidePrompt> {
 		const question = this.#about(params, true);
 		if (question === undefined) return false;
 		this.write(
-			JSON.stringify({
-				jsonrpc: "2.0",
+			rpcLine({
 				id,
 				...(method === ASK_PERMISSION
 					? { result: { outcome: CANCELLED } }
@@ -179,9 +166,8 @@ export class AsideSessions extends AsideForks<AsidePrompt> {
 	}
 
 	/**
-	 * Whose question what is said with `params` is about. An agent may speak
-	 * of a fork before it names it in its reply: `early`, a session that is
-	 * not the conversation's is then the one being forked.
+	 * Whose question what is said with `params` is about. `early`: a session that
+	 * is not the conversation's is the one being forked.
 	 */
 	#about(params: JsonValue | undefined, early: boolean): string | undefined {
 		const session = sessionOf(params);
@@ -190,7 +176,6 @@ export class AsideSessions extends AsideForks<AsidePrompt> {
 		return this.questionOf(session) ?? (early ? this.forking : undefined);
 	}
 
-	/** It went for a tool: stop it there. */
 	#stop(question: string): void {
 		const session = this.openOf(question)?.fork;
 		if (session === undefined) return;

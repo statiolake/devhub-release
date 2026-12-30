@@ -1,5 +1,3 @@
-/** The ex commands the settings' descriptions name are ones the Editor has. */
-
 import { expect, it } from "vitest";
 import { configKeyReferences } from "../../model/configReference";
 import { builtinRegistry } from "./builtins";

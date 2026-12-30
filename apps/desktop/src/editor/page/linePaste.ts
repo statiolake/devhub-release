@@ -1,18 +1,10 @@
 /**
- * A command line's paste (`lineEditor.ts`, `docs/keybindings.md` "The
- * command line"): a paste is one line, however it comes. The GUI paste's
- * entries (`guiPaste`, `guiPasteInsert`: their keys on the line's
- * platform, `<Paste>`, and any key the person binds to them) are the
- * line's own here, so the clipboard's event and every key bound to the
- * act go one way: the text the event brought with `<Paste>` (or, for a
- * key, the clipboard, `"+`) is put in as one line (`registerAsLine`).
+ * A command line's paste is one line (`docs/keybindings.md` "The command
+ * line"). The GUI paste's entries (`guiPaste`, `guiPasteInsert`) are the line's
+ * own here, so the clipboard's event and every key bound to the act go one way.
  *
- * - Insert and replace mode: at every cursor, as `CTRL-R +` would, between
- *   two undo breaks; the cursor after it.
- * - Normal mode: before the cursor, as `P` would, the cursor on its last
- *   character. Visual mode (charwise): in place of the selection, back to
- *   normal mode. A line or block selection is no place for one line: the
- *   paste fails (a beep).
+ * In visual mode it takes the place of a charwise selection; a line or block
+ * selection is no place for one line: the paste fails (a beep).
  */
 
 import { putAtCursors } from "../core/putText";
@@ -35,9 +27,8 @@ import { selectionTarget } from "../core/targets";
 import type { Platform } from "../../model/keyNotation";
 
 /**
- * The line's registry on `platform`: the Editor's, with its paste put in
- * as one line. `pasted` is the paste event's text, taken once, when the
- * `<Paste>` it typed is being handled; `undefined` for a key.
+ * `pasted` is the paste event's text, taken once, when the `<Paste>` it typed
+ * is being handled; `undefined` for a key.
  */
 export function lineRegistry(
   platform: Platform,

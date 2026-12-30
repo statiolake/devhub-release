@@ -1,55 +1,39 @@
 # The window, its document, and what each part of it may say
 
 DevHub is one window with **one document** in it (`index.html`,
-`shell/window/ShellDocument.tsx`): the title bar, the Sidebar, the Agents
-and their conversations, every terminal, the Orchestrator's board and the
-task pages, the Workspaces' trees and their panes, the Editor (Monaco), the browsers'
-pages, the notices, the tooltip, the questions, every popover, sheet and
-divider. Settings, Task Manager and Token Manager are windows of their own,
+`shell/window/ShellDocument.tsx`): the title bar, the Sidebar, the Agents and
+their conversations, every terminal, the Orchestrator's board and the task
+pages, the Workspaces' trees and their panes, the Editor (Monaco), the
+browsers' pages, the notices, the tooltip, the questions, every popover, sheet
+and divider. Settings, Task Manager and Token Manager are windows of their own,
 an extension's frames are frames, and the phone's page is the phone's. One
-document is what lets a popup be drawn over anything, a divider be one line, and
-the focus be the document's own ([decisions/window.md](decisions/window.md)):
-it is rendered plainly, the heavy work is off its thread, and nothing is lost to
-the browser.
+document is what lets a popup be drawn over anything, a divider be one line,
+and the focus be the document's own
+([decisions/window.md](decisions/window.md)).
 
 ## One document, laid out by CSS
 
-`model/windowLayout.ts` is the one function from the window's size
-and the arrangement to each region's rectangle; the document runs it
+`model/windowLayout.ts` is the one function from the window's size and the
+arrangement to each region's rectangle; the document runs it
 (`shell/window/arrangement.tsx`) against its own size and the `LayoutState`
-main pushes, and draws each region as an absolutely positioned element at
-its rectangle (`ShellDocument.tsx`). A region not on screen is kept, laid
-out where it was, and skipped (`content-visibility: hidden`, `inert`),
-while its Workspace was shown recently; every other Workspace's are
-discarded ([Pages of Workspaces not shown recently](#pages-of-workspaces-not-shown-recently)).
-No region makes a stacking context but the Sidebar, so a popover, a menu,
-a sheet, a toast and the tooltip sit in **one stacking order**, the z tiers
-of `tokens.css` (`--z-*`); `window/stacking.test.ts` holds `document.css`
-and every popup class to it. The order is in layers — the panes, then the
-status bar, then the Sidebar, then the window's sheet, toasts and tooltip —
-and a popup is in the layer of what opened it: a pane's menu is under the
-status bar, the status bar's card under the Sidebar. Nothing lifts a popup;
-its layer places it.
+main pushes, and draws each region as an absolutely positioned element at its
+rectangle (`ShellDocument.tsx`). A region not on screen is kept, laid out where
+it was, and skipped (`content-visibility: hidden`, `inert`), while its
+Workspace was shown recently; every other Workspace's are discarded ([Pages of
+Workspaces not shown recently](#pages-of-workspaces-not-shown-recently)). What
+is over what is [rendering-layers.md](rendering-layers.md), "One stacking
+order".
 
 **A divider is the gap, in the DOM.** What is dragged to resize what lies
 either side of it — the gap between two panes of a tree (`PANE_SEAM`), the
 Sidebar's edge, the subagents' column and the panes in it — is one element
-over the gap (`shell/components/Divider.tsx`). Its press takes the pointer
-(`setPointerCapture`) and only the pointer ends the drag: the release, a
-`pointercancel`, a lost capture, or a move with no button held, for a release
-the window never heard (`shell/window/pointerDrag.ts`). So it goes on over a
-browser's page, an iframe or outside the window, with none of them hearing
-it, and through a change of the focus: a press beside a browser's page that
-has the keys gives them to the document and back to the page within
-milliseconds. A pane dragged by its grip follows the pointer the same way.
+over the gap (`shell/components/Divider.tsx`). It is dragged as everything
+that follows the pointer is, a pane by its grip among them
+(`shell/window/pointerDrag.ts`).
 
-**A browser's page is a view of main's**, one `WebContentsView` per tab, over
-the document at the page slot of the pane that shows its tab. The document says
-where each page is seen and main lays it there (`main/browser/tabViews.ts`). A
-native view is over everything the document draws, so while anything floats (a
-menu, a sheet, the tooltip: the float layer, `#floats`, `shell/window/floats.ts`)
-every page is a still of itself in the document. The rules are one list:
-[browser.md](browser.md), "A tab is a view" and "What is over a page".
+**A browser's page is a view of main's**, over the document at the page slot of
+the pane that shows its tab: [browser.md](browser.md), "A tab is a view" and
+"What is over a page".
 
 ## One bridge, typed from the contract
 
@@ -132,18 +116,16 @@ A call reads what a state also says only where what was read is compared with
 the answer to another call: `getSnapshot`, the window's document's alone, is
 asked after an answer because what main tells is in no order with one.
 
-`heard` is where arguments are checked: main answers with what it returns,
-and one that throws refuses what was asked before anything is done. Every
-member that is given anything has one, and it names what it is given:
-`heard: takes(["agentId", agent], ["on", flag])` (`ipc/takes.ts`). A shape is
-declared once, as a take, and its type is `Taken<typeof …>`; what the model has
-already (an id, a file of a Workspace, a view of the board) is taken by the
-model's own reader. So an answer is given the model's own values, and checks
-only what depends on how things stand (the Task Manager ends only a process its
-last snapshot offered). What a page asks of the model is the model's own intent,
-of those a page may raise (`pageIntent`, `ipc/appShell.ts`).
-`ipc/takes.test.ts` gives every member of every family what none is for, and
-each has to refuse it.
+`heard` is where arguments are checked (`ipc/calls.ts`). Every member that is
+given anything has one, and it names what it is given: `heard: takes(["agentId",
+agent], ["on", flag])` (`ipc/takes.ts`). A shape is declared once, as a take,
+and its type is `Taken<typeof …>`; what the model has already (an id, a file of
+a Workspace, a view of the board) is taken by the model's own reader. So an
+answer is given the model's own values, and checks only what depends on how
+things stand (the Task Manager ends only a process its last snapshot offered).
+What a page asks of the model is the model's own intent, of those a page may
+raise (`pageIntent`, `ipc/appShell.ts`). `ipc/takes.test.ts` gives every member
+of every family what none is for, and each has to refuse it.
 
 **A family says who may ask it, and whether its answers are told.** Most say
 nothing: every page that has them is answered the same. One of the `window`'s own, or
@@ -215,19 +197,19 @@ contents in the default session showing `devhub-app://shell/…`. A browser
 tab, the diagrams frame, a frame inside a page are refused: an `invoke`
 rejects, a `send` is dropped, a `sendSync` answers `null`.
 
-**The document is read while DevHub starts, and is drawn before the login
-shell has answered.** It is loaded once, by `ShellWindow.openPage`, as soon as
-there is a controller, while the login shell is asked for its environment,
-which may take seconds. Main serves the page its files, so the start goes on only once
-the page is read, or after two seconds (`ShellWindow.pageRead`): what has main's
-thread at the same time would hold it back. Its entry (`shell/start.ts`) brings the
-theme's ground and nothing else, and the window appears with that frame
-(`main/shell/firstPaint.ts`). `shell/main.tsx`, read after it, waits in one
-place, before it subscribes to or asks
-for anything: `WINDOW_CALLS.started`, which main answers at the step the
-window is drawn at (`AppController.openWindow`), once everything that does
-DevHub's work is made. So no part of the page
-ever asks for something that is not there. Nothing loads later.
+**The document is read while DevHub starts, and is drawn before the login shell
+has answered.** It is loaded once, by `ShellWindow.openPage`, as soon as there
+is a controller, while the login shell is asked for its environment, which may
+take seconds. Main serves the page its files, so the start goes on only once the
+page is read, or after `PAGE_READ_LIMIT_MS` (`ShellWindow.pageRead`): what has
+main's thread at the same time would hold it back. Its entry (`shell/start.ts`)
+brings the theme's ground and nothing else, and the window appears with that
+frame (`main/shell/firstPaint.ts`). `shell/main.tsx`, read after it, waits in
+one place, before it subscribes to or asks for anything: `WINDOW_CALLS.started`,
+which main answers at the step the window is drawn at
+(`AppController.openWindow`), once everything that does DevHub's work is made.
+So no part of the page ever asks for something that is not there. Nothing loads
+later.
 
 **What starts a program waits for the login shell; nothing else does.** Every
 program DevHub starts gets the environment the login shell gave
@@ -284,30 +266,25 @@ One document is one thread for every key the person types, so what is heavy
 runs elsewhere ([process-model.md](process-model.md)):
 
 - a conversation's Markdown (with KaTeX and DevHub's links) and Shiki's
-  colouring run in a pool of two workers (`conversation/render/`), per
-  settled block while an answer streams, and the result is drawn in a React
-  transition;
+  colouring run in a pool of two workers (`conversation/render/`), per settled
+  block while an answer streams;
 - Mermaid lays a diagram out in a hidden frame at an origin of its own, so
   a process of its own (`conversation/mermaid.ts`);
 - terminals parse in their own workers; Monaco's language work is
   in its workers.
 
-Measured with the spike (three conversations streaming, a terminal and
-Monaco typed into): the terminal's key→paint was p50/p90/max 117/149/168 ms
-with the parse on the thread and 46/58/100 ms with it in workers; Monaco
-30/43/49 ms (`docs/decisions/window.md`). The latency guard (`test/latency`)
-holds that bound.
+What that bought was measured, and the latency guard (`test/latency`) holds it
+([decisions/window.md](decisions/window.md), record 1).
 
-What was slow on the person's own machine is kept as it happens, always on
-and never in the way (`model/perfRecord.ts`): the document records each
-interaction slower than 40 ms from its input to the next paint (the
-browser's Event Timing: waiting, handlers, rendering) and each long
-animation frame split into script, style and layout, and the rest of
-rendering (`shell/perfRecorder.ts`); main times every request it answers
-and how late its event loop runs (`main/perfRecorder.ts`). Fixed rings, no
-I/O per event. `devhub --tell perf` prints the slowest recent interactions
-with that breakdown, the requests main answered and its lateness during
-each.
+What was slow on the person's own machine is kept as it happens, always on and
+never in the way (`model/perfRecord.ts`): the document records each interaction
+slower than `KEPT_INTERACTION_MS` from its input to the next paint (the
+browser's Event Timing: waiting, handlers, rendering) and each long animation
+frame split into script, style and layout, and the rest of rendering
+(`shell/perfRecorder.ts`); main times every request it answers and how late its
+event loop runs (`main/perfRecorder.ts`). Fixed rings, no I/O per event.
+`devhub --tell perf` prints the slowest recent interactions with that breakdown,
+the requests main answered and its lateness during each.
 
 ## When the document's renderer goes
 
@@ -339,46 +316,52 @@ confirmation carries that disposition and says so among what is lost. The Editor
 first, and one not written stops the close there with everything still open;
 保存せずに閉じる drops them. Return takes 保存して閉じる where they are all there
 is to lose, else Cancel.
-So are, counted, the commits no branch has that would go with the worktree
-(made with HEAD detached, as in the middle of a rebase), read from git before
-the question, a clean worktree's too: nothing brings them back.
 
 Once the person has chosen to close, the close carries the answer out. Every
 step has a deadline, and a step that fails reaches the person down the one
-failure path below. **Commits no branch has go only by the person's answer to
-that question.** They are counted again before the first step, and at the
-removal: more than were asked about, and the worktree stays, with the
-`git branch` command that keeps them (`refuseUntoldCommits`). The person
-deleting a task with its worktrees is asked the same (`docs/orchestrator.md`,
-"Deleting a task"). Nobody else can give the answer: `devhub --tell workspace
-close`, the sweeps and the leader's cleanup of a task are refused before
-anything is stopped (`docs/orchestrator.md`, "Completion").
+failure path below. **Commits no branch has go only by the person's answer.**
+Nothing brings back those that would go with the worktree (made with HEAD
+detached, as in the middle of a rebase), so they are counted from git before
+the question, a clean worktree's too, and said in it. They are counted again
+before the first step, and at the removal: more than were asked about, and the
+worktree stays, with the `git branch` command that keeps them
+(`refuseUntoldCommits`). The person deleting a task with its worktrees is asked
+the same (`docs/orchestrator.md`, "Deleting a task"). Nobody else can give the
+answer: `devhub --tell workspace close`, the sweeps and the leader's cleanup of
+a task are refused before anything is stopped (`docs/orchestrator.md`,
+"Completion").
 
-**A close lands on the next row of what held it, and on the previous one
-when there is no next.** An Agent is held by its Workspace, so closing one
-never leaves that Workspace: it lands on the Agent under it, on the Agent
-above it when it was the Workspace's last, and on the Workspace's own row
-when it was the only one — the row stays, and it is the one row above. The
-last row on screen is only another last Agent, and Scratch's Agents are the
-same. So are the Orchestrator row's: that row is its Workspace's row (the
-orchestrator's folder, `docs/orchestrator.md`), so closing its last helper
-lands on the row itself — the board, not the orchestrator agent drawn as a
-pane. A Workspace is held by the Sidebar, so closing one lands on the next
-row as drawn — the Orchestrator row's Workspace, the Workspaces the
-orchestrator opened, Scratch, each Workspace followed by its Agents
-(`sidebarOrder`), the same list `Cmd+Q N` from the Sidebar and `Cmd+Q Cmd+]` walk — which is the next Workspace's row, because its
-own Agents are removed first by the Agent rule; when it was drawn last, the
-row above it. The row landed on is arrived at as if it had been selected
-(`AppModel.arriveAt`): an Agent's tab is on screen and its pane has the
-keys, whichever tab or pane stood beside the one that went. The rule is one
-function, `landingTab` (`model/sidebarOrder.ts`), handed the
-rows of what held the removed row and run by every removal: an Agent stopped
-from its row, from `Cmd+Q X` or from the confirmation sheet, an Agent that
-exited on its own, a Workspace closed any way it can be. A start of DevHub
-lands by it too: an Agent that was selected and does not come back is an
-Agent removed. A Workspace that does not come back is no row the saved state
-knows the neighbours of, so that start opens on Scratch. A close that asks
-moves nothing until it is answered; Cancel leaves the selection where it was.
+**A close that fails can be forced.** The person's own close of an Agent or a
+Workspace that failed, at any step and for any reason (a machine that does not
+answer, a tmux that refuses, a folder git will not remove), is asked about in
+the same sheet: why it failed, and 「強制的に停止する」 in the place of 閉じる.
+That close runs the same steps, waits 3 s for each at most
+(`FORCED_STEP_TIMEOUT_MS`), and ends as closed whatever they came to. What it
+could not do is said in one notice: sessions left on a machine, which the
+sweep ends once it answers (`SessionSweeper.leftOn`), and a worktree's folder,
+which is kept wherever an earlier step failed. It deletes nothing the close
+itself would have refused to: commits no branch has keep their folder. A close
+nobody can be asked about (`devhub --tell`, DevHub's own) fails as it did.
+Closing again from the row tries the ordinary close first.
+
+**A close lands on the next row of what held it, and on the previous one when
+there is no next.** An Agent is held by its Workspace, so closing one never
+leaves that Workspace: closing its only one lands on the Workspace's own row.
+The Orchestrator row is such a row too: closing its last helper lands on the
+row itself — the board, not the orchestrator agent drawn as a pane. A Workspace
+is held by the Sidebar, so closing one lands on the next row as drawn
+(`sidebarOrder`), which is the next Workspace's, because its own Agents are
+removed first by the Agent rule. The row landed on is arrived at as if it had
+been selected (`AppModel.arriveAt`): an Agent's tab is on screen and its pane
+has the keys, whichever tab or pane stood beside the one that went. The rule is
+one function, `landingTab` (`model/sidebarOrder.ts`), handed the rows of what
+held the removed row and run by every removal: an Agent stopped from its row,
+from `Cmd+Q x` or from the confirmation sheet, an Agent that exited on its own,
+a Workspace closed any way it can be. A start of DevHub lands by it too: an
+Agent that was selected and does not come back is an Agent removed. A Workspace
+that does not come back is no row the saved state knows the neighbours of, so
+that start opens on Scratch. A close that asks moves nothing until it is
+answered; Cancel leaves the selection where it was.
 
 The Workspace order is not the model's to work out: the Sidebar groups
 worktrees under their repository, which is git's answer, and the model does
@@ -387,16 +370,93 @@ drawn order (`DrawnOrder`), read by the projection's own function
 (`drawnWorkspaceOrder` in `model/drawnOrder.ts`) with main's repository status —
 the same order every page and chord reads.
 
+## A Workspace being opened
+
+A Workspace that takes time to open — a folder on another machine, a worktree git
+has to make — has its row from the ask (`main/shell/workspaceOpenings.ts`), in the
+frame after it: selected when the person asked, under the path that was asked for
+until the machine or git says the real one. Its state (`WorkspaceState`:
+`under_way`, `failed`) is said on the row and in its panes, with how far it is
+(`step`): waiting for a git in the same clone, making the worktree, opening the
+folder. When another Workspace has that folder already, that one is what was asked
+for. A folder on this computer that is there is open before a frame could show the
+state, and a path that starts with `~` has no row until the machine says its place.
+
+- **What needs the folder does not see it**: `AppModel.workspaces` are the open
+  ones, which git, the Editor, the terminals and the CLI's list go by; `rows` has
+  the others too, for what is drawn. Whoever asks for an open Workspace
+  (`workspace open`, `issue assign`, a session resumed there) waits for it.
+- **An Agent can be asked for in it at once**; its launch waits for the folder, and
+  its pane says so. Nothing else can be opened there until then, and is refused in
+  words.
+- **One a program asks for takes no focus**, and its row is where that program's
+  Workspaces are. When it fails the refusal reaches the program and the row goes,
+  unless the person is looking at it.
+- **One the person asked for stays when it fails**, with its reason, 再試行 (the
+  Agents that waited for it are tried too) and 閉じる. A notice says the end only
+  to a person who is somewhere else. It is there after a restart, not open; so is
+  one that was still being opened, saying that DevHub ended meanwhile.
+- **Closing it asks nothing and is at once.** The machine's answer, if one still
+  comes, is dropped, and a worktree being made is taken away with its branch if
+  that was made for it. One git leaves behind (a hook or somebody put files in it)
+  is said in a notice with its path, git's reason and a way to open it. A close
+  after the worktree is made and before the folder is read leaves it, complete.
+
+### What the Open Workspace picker offers
+
+`Cmd+Q f` asks one question: a Sidebar entry, or a new one. Every Workspace the
+Sidebar lists is a row, whatever machine it is on (an SSH host's says
+`SSH: host` before its path), marked `開いている`; choosing it selects it and
+opens nothing. These rows lead the list for any query, in the Sidebar's order
+while nothing is typed. Below them are the new ones: the folders
+`workspace_sources` find on this Mac, less any that is a Sidebar entry already
+(the same path on the same machine; a local folder named like one open on a NAS
+is another folder, and stays), the repository's branches, SSH hosts and New
+Project…/Clone…/SSH/Other…. A row shows its folder's name; a Sidebar entry is
+found by what the Sidebar calls it too.
+
+## Scratch
+
+Scratch is today's daily folder and an ordinary Workspace: git or not, with a
+terminal and Agents like any other. What is special about it is which Workspace
+it is. The Sidebar draws it as its fixed entry 1, called "Scratch", with the
+real folder in its tooltip and its accessible name; `Cmd+Q Cmd+Shift+J` and
+`Cmd+Q 0` select it.
+
+- **Which folder.** `[scratch] daily` in `settings.toml`, a path in the date
+  language a `workspace_sources` entry of type `date` takes: `YYYY`, `YY`, `MM`,
+  `DD`, `MMDD`, with `[text]` for text used as written. What is no path from the
+  root or from `~`, has an unclosed bracket or a token hiding in a word
+  (`summaries` has `mm` in it: write `[summaries]`), or is not exactly one folder
+  per day (no date at all, or a time in it) is refused as a settings failure
+  (`invalid_scratch_daily`), never passed through. The folder is made when it is
+  first needed.
+- **Midnight.** At local midnight Scratch becomes the new day's folder.
+  Yesterday's stays open as an ordinary row named by its folder (`20260922`),
+  with its Agents and its terminal untouched, and closes like any row. The timer
+  is aimed again on wake; a launch works Scratch out from the clock and the
+  setting, so a state file from yesterday opens with yesterday's row and today's
+  Scratch.
+- **A change of the setting** moves Scratch to that folder as it takes effect.
+- **Closing.** Today's Scratch cannot be closed.
+- **In the Open Workspace picker** it is shown by its folder's name, and found by
+  `scratch` as well. Yesterday's is found by its folder only.
+- **What opens there.** What `devhub` is given from outside DevHub that no open Workspace
+  contains, and any request for an empty window
+  ([devhub-cli.md](devhub-cli.md), "Which Workspace a path opens in").
+- **A folder that cannot be made** (a file in the way, no permission) leaves
+  Scratch as an unavailable row with Retry and Locate…, and the reason is
+  reported.
+
 ## What holds a Workspace open
 
-The rule: once the last Agent in a Workspace has gone, it stays if it
-is among the person's rows of the Sidebar, and is closed if it is not.
-"Among the person's rows" is the Sidebar's own fact
-(`sidebarWorkspaces(...).rows` in `model/sidebarOrder.ts`), read by the rule and
-never restated: the person opened it (`pinned`: `Cmd+Q F`, `Cmd+Q I`,
-`devhub --tell` from their side), or an Agent of theirs is in it
-(`holdsOwnAgents`). So a Workspace stays open while one of these holds it,
-and only these (`model/unheldWorkspaces.ts`):
+The rule: once the last Agent in a Workspace has gone, it stays if it is among
+the person's rows of the Sidebar, and is closed if it is not. "Among the
+person's rows" is the Sidebar's own fact (`sidebarWorkspaces(...).rows` in
+`model/sidebarOrder.ts`), read by the rule and never restated: the person
+opened it (`pinned`: `Cmd+Q f`, `Cmd+Q i`, `devhub --tell` from their side), or
+an Agent of theirs is in it (`holdsOwnAgents`). One of these holds it, and only
+these (`model/unheldWorkspaces.ts`):
 
 | what holds it                                | until                                                                           |
 | -------------------------------------------- | ------------------------------------------------------------------------------- |
@@ -425,16 +485,16 @@ tree and the window's region instances for it, comments and pins.
 They go with it.
 
 A Workspace nothing holds is closed once it has stayed so for a minute (read
-again then, so an Agent being started in it keeps it), as
-`devhub --tell workspace close … --worktree keep --terminals close` closes it
-— its folder, a worktree included, kept: nobody asked for it to go. A close
-refused is said on the notice (`[workspace.unheld_close_failed]` with why), and
-not tried again while it stays so. The rule is read off the projection at every change
-(`projectionChanged`), not at one close path, so every way the last Agent
-goes — the person, the orchestrator, a `custom` one's exit — and every way a Workspace
-leaves the person's rows reaches it: the person closing one the orchestrator
-holds too only unpins it, and once no Agent is left in it the same rule
-closes it. The orchestrator's done sweep is read the same way.
+again then, so an Agent being started in it keeps it), as `devhub --tell
+workspace close … --worktree keep --terminals close` closes it — its folder, a
+worktree included, kept: nobody asked for it to go. A close refused is said on
+the notice (`[workspace.unheld_close_failed]` with why), and not tried again
+while it stays so. The rule is read off the projection at every change
+(`projectionChanged`), not at one close path, so every way the last Agent goes
+— the person, the orchestrator, a `custom` one's exit — and every way a
+Workspace leaves the person's rows reaches it: the person closing one the
+orchestrator holds too only unpins it, and once no Agent is left in it the same
+rule closes it.
 
 ### What runs in a terminal
 
@@ -474,13 +534,15 @@ and brings an entry back (`RecentlyClosed`, `main/shell/recentlyClosed.ts`).
   An Agent's or a script's close, a program that ended by itself, an unnamed
   buffer, a container's file and a secret browser tab are not remembered. A
   file that is gone is said, and the entry dropped.
-- **What is remembered.** An Agent stopped from its row, `Cmd+Q X` or its
+- **What is remembered.** An Agent stopped from its row, `Cmd+Q x` or its
   sheet, and a Workspace closed any way it can be. An Agent whose program is
   gone was not closed: it is still there, asleep (`docs/agent-gui.md`, "Its
-  program gone"). Not a worktree its close deleted (there is no
-  folder to come back to), and never Scratch. A Workspace entry is its place —
-  the machine (this Mac or an ssh host) and the canonical folder — and the dev
-  container its editor was attached to, with the Agents running in it. An
+  program gone"). Never Scratch. A worktree its close deleted is remembered
+  as its branch, which a close never deletes, and is made again at the same
+  path, where the CLIs look for the Agents' sessions; one on no branch is not
+  remembered. A Workspace entry is its place —
+  the machine (this Mac or an ssh host) and the canonical folder — with the
+  Agents running in it. An
   Agent entry is its Workspace's place, its profile, its name and whether a
   person gave it (`Agent.named`), where it was among the Workspace's rows and
   tabs (it comes back there), and the session id its CLI
@@ -504,8 +566,9 @@ and brings an entry back (`RecentlyClosed`, `main/shell/recentlyClosed.ts`).
   its editor to its dev container again, and starts again every one of its
   Agents that can be resumed; the ones that cannot are named in the notice.
   If the folder is open already it is focused instead, and its Agents are put
-  back on the stack to be brought back one press at a time. A folder that is
-  gone is said, and the entry dropped.
+  back on the stack to be brought back one press at a time (somebody opened it
+  by hand, and may have resumed them already). A folder that is
+  gone, and of no branch to make it again from, is said, and the entry dropped.
 - **A `devhub:agent` link to a closed Agent** reopens it the same way, and
   the reopened Agent's new id is kept beside the old one (`agent_aliases`)
   so the link still leads to it. See `docs/orchestrator.md` (Links).
@@ -537,7 +600,7 @@ that did not run, and draws nothing where main has drawn the failure already
   is a new toast — it recurred. `sweep:<machine>`, `settings_refused`,
   `settings-file-unread:<file>` (a settings file by a name no longer read),
   `settings_pending:<file>` (a settings file changed outside DevHub, its
-  diff and 「再読み込み」: `docs/decisions/settings-reload.md`),
+  diff and 「再読み込み」: `docs/secrets.md`, "What the settings permit"),
   `state_not_saved`, `inject:<agent>`,
   `tailscale-sign-in-…:<machine>` and the rest are keys.
 - **Facts of one source are said whole** (`standing(source, notices)`): what
@@ -578,23 +641,19 @@ that did not run, and draws nothing where main has drawn the failure already
   fell back from.
 
 A page reports only what began on it, and once (`raiseFailure`): its root
-handler's `error` and `unhandledrejection`, the intents it started, and what
-it was given to say and could not say itself — a terminal's own failures
-(a key it cannot send: `ControlToPage` `failure`),
-the Editor's failures (a read of a file that failed, a language server's or
-an extension's error, a command that could not run). Main reports it as an
-event. The Editor reports a fact that holds for every Editor (the person's
-bindings it cannot use) under a key it names: `EditorPagePorts.report` /
-`resolve`, which main namespaces (`editor:<key>`) and resolves when the
-page is gone; a button on one is a closure kept in the page, which main
-runs back by the notice's handle (`onEditorNoticeAction`). The states of a
-buffer's file that hold (a conflict with the disk, a file deleted under it,
-a read or a write that failed) are not DevHub's: they stand over the text of
-the window showing the buffer (`docs/editor.md`, Feedback).
-What the person typed and the Editor answers where it was typed (the
-search field's count, the command line's note, a float at the cursor) is
-not a notice at all (`docs/editor.md`, Feedback). **What arrived is drawn and never raised again; what
-began here is raised and never drawn here.**
+handler's `error` and `unhandledrejection`, the intents it started, and what it
+was given to say and could not say itself — a terminal's own failures (a key it
+cannot send: `ControlToPage` `failure`), the Editor's failures (a read of a
+file that failed, a language server's or an extension's error, a command that
+could not run). Main reports it as an event. The Editor reports a fact that
+holds for every Editor (the person's bindings it cannot use) under a key it
+names: `EditorPagePorts.report` / `resolve`, which main namespaces
+(`editor:<key>`) and resolves when the page is gone; a button on one is a
+closure kept in the page, which main runs back by the notice's handle
+(`onEditorNoticeAction`). The states of a buffer's file that hold, and what the
+Editor answers where the person typed, are not DevHub's to say
+(`docs/editor.md`, Feedback). **What arrived is drawn and never raised again;
+what began here is raised and never drawn here.**
 
 A failure about one Agent is the Agent's own state (`AgentWire.failure`),
 the trouble of that Agent's page: its page notice, with its 再試行 and its
@@ -605,45 +664,26 @@ queued for an Agent that it could not send is main's toast
 the pane says what still waits.
 
 What is wrong with one page — not with DevHub — is that page's **page
-notice** (`shell/pageNotices/`, `docs/page-notices.md`): the page declares
-its whole set by key (`usePageNotices`), and the document tells it to main
-(`PAGE_NOTICE_CALLS`), where each is a notice on the board like
-any other, naming its page, with 「そのページを表示」 first
-(`main/shell/pageNoticeRelay.ts`); nothing is drawn in the pane. A
-conversation's API billing, its 5-hour limit's question and its resume
-after a usage limit, a browser's Agent asking and its downloads, an
-extension page that could not start or binds keys it cannot use, a
-terminal's answer that a link will not open: page notices, never a band
-of the page's own.
+notice** ([page-notices.md](page-notices.md)): declared by the page, a notice
+on the board like any other, never a band of the page's own.
 
-What is dragged onto a page — files from the OS, rows of the file tree —
-is that page's to take, by the same shape: the page declares how under its
-key (`usePageDrop`, `shell/pageDrops/`), the document's one router hands
-it the drop under the pointer, and what could not be done is its page
-notice ([page-drops.md](page-drops.md)).
+The toasts are main's notice board (`main/shell/noticeBoard.ts`), sent whole to
+the window's document whenever they change (`notices`, `ToastWire`) and when it
+(re)starts listening. `toasts/ToastsApp.tsx` draws them, and says back only
+what the person did: a button pressed (`act`), a toast put away or its time up
+(`hide`), a toast seen (`seen`). It holds no model and no snapshot, and its own
+`PageBoundary`, so nothing else in the document that failed can take down the
+thing telling you something failed.
 
-The toasts are main's notice board (`main/shell/noticeBoard.ts`), sent whole
-to the window's document whenever they change (`notices`, `ToastWire`) and
-when it (re)starts listening. `toasts/ToastsApp.tsx` draws them at the
-window's corner over every region (`--z-toast`) — over a browser's page too,
-which is under the document's ground — and under a dialog or a picker, while
-which the time of each waits, and says back only what the person
-did: a button pressed (`act`), a toast put away or its time up
-(`hide`), a toast seen (`seen`). It holds no model and no
-snapshot, and its own `PageBoundary`, so nothing else in the document that
-failed can take down the thing telling you something failed.
-
-The Settings, Task Manager and Token Manager windows are their own windows
-(one part's, `main/shell/pageWindow.ts`: how one is opened, brought forward,
-closed by its own command, put back where it was, coloured and loaded again),
-and the toasts are in the shell window behind them: a report about the window
-the person is looking at, drawn on a window they are not, is a report nobody
-reads. So they do not raise what their root handler catches — a request of
-theirs that was refused and that nothing answered in place, a listener that
-threw. They draw it themselves, as their page notices
-(`PageNoticesHere`): the toast's parts in a row of the window's own under
-its page, which covers nothing (`docs/page-notices.md`) — and main sends nothing back to them. Only a crash of one of their pages (`PageBoundary`) is
-raised, and it is drawn on the window's toasts like any other failure.
+The Settings, Task Manager and Token Manager windows are their own windows (one
+part's, `main/shell/pageWindow.ts`: how one is opened, brought forward, closed
+by its own command, put back where it was, coloured and loaded again), and the
+toasts are in the shell window behind them. So they do not raise what their
+root handler catches — a request of theirs that was refused and that nothing
+answered in place, a listener that threw — but draw it themselves
+(`docs/page-notices.md`, "Where it is said"), and main sends nothing back to
+them. Only a crash of one of their pages (`PageBoundary`) is raised, and it is
+drawn on the window's toasts like any other failure.
 
 Settings has one search over every setting (its field under the tabs, ⌘F).
 It has no list of its own: the forms are drawn, and a row without the words
@@ -748,21 +788,21 @@ log: `failureAnswer` answers a refusal in its `message`, and says of an error
 nobody worded the same one sentence, with the program's words after it.
 
 `model/refusal.guard.test.ts` refuses a plain error made with a sentence in
-Japanese. It reads the source alone, so a sentence that comes from a call or
-a variable is its writer's to throw as a `Refusal`.
+Japanese, and says what it cannot see.
 
 ## The notices hide themselves into the notification history
 
 A toast stays up for `general.notice_seconds` (Settings ▸ 一般 ▸ 通知; `0` never
-hides one) and then hides itself (`shell/toasts/autoHide.ts`); one that `stays`
-(a sign-in waiting on the person) never does. The clock stops while the pointer
-is on the toast, while the keyboard is in it, and while words in it are
-selected; when the person moves away it runs on from where it stopped, with at
-least two seconds left. Hiding is not resolving: a keyed entry stays open in the
-history with its actions, so its 再試行 still works after the toast faded, and a
-report under its key while it stands does not bring it back. Main's journal
-hears an event leave with reason `timeout` or `person`, and a keyed entry close
-with `resolved`.
+hides one) and then hides itself (`shell/toasts/autoHide.ts`). Three are on
+screen at most (`NOTICE_STACK_LIMIT`): a newer one sends the oldest that would
+hide by itself to the history, and a one-line info takes the place of the one
+before it. The clock stops while the pointer is on the toast, while the
+keyboard is in it, and while words in it are selected; when the person moves
+away it runs on from where it stopped, with at least two seconds left. Hiding
+is not resolving: a keyed entry stays open in the history with its actions, so
+its 再試行 still works after the toast faded, and a report under its key while it
+stands does not bring it back. Main's journal hears an event leave with reason
+`timeout` or `person`, and a keyed entry close with `resolved`.
 
 ## The notification history
 
@@ -772,42 +812,29 @@ notifications DevHub sends (an Agent finished or waits, an escalation,
 `devhub notify`) are not in it: the system keeps those.
 
 **One list, one keeper: main's board.** The last 100 entries, in memory for
-this run, newest first (the oldest closed ones go first; one that still
-stands is kept) — a keyed entry whose words moved while it stood is the same
-entry. Each is open while what it reports holds and unread until the person
+this run, newest first (the oldest closed ones go first; one that still stands
+is kept). Each is open while what it reports holds and unread until the person
 has seen it (the pointer or the keyboard on its toast, its ×, or opening the
 history).
 
-**What a row says** (`model/notificationHistory.ts`,
-`shell/picker/NotificationHistory.tsx`): what the toast said (the row's
-name); when, and its detail if it had one (under it); and, at the row's right
-end while the entry is open, its first action's label. Nothing above the
-rows: the title and the rows say what the list is. An empty history says
-通知はありません。
+It is no list to pick from: each entry is the notice as it was, its buttons
+with it, pressed in main as the toast's would be, for as long as the entry is
+open (`shell/picker/NotificationHistory.tsx`; what it looks like is
+[design-language.md](design-language.md), "Notice and notice history"). A press
+closes the history, but one that leaves its entry as it was (「詳細をコピー」):
+the history is up again saying so where it was pressed. 「すべて消す」 clears it
+(`clear_notification_history`). An empty one says 「通知はありません。」
 
-**Choosing a row** presses that first action, in main, as the toast's button
-would; an entry that has closed offers nothing, and choosing it only closes
-the history.
-
-It drops from the title bar's bell as a popover on the questions page
-(`notification-history`): from the bell, and from `Cmd+Q Cmd+M`
-(`open_notification_history`, 通知履歴… on the command line) all the same — the
-popover points at the bell however it was opened. Opening it marks every
-entry seen, so the bell's count goes. The request says `atBell`, and the picker,
-in the same document as the title bar, draws itself under the bell
-(`bellAnchor`) as a bubble: the popover's radius and elevation, its arrow on the
-bell's middle, as wide as fits between the window's leading edge and just past
-the bell. It is the
-picker control all the same (the field, the arrows, Return, Escape), and the
-layer under it is not dimmed (`isPopover` in `ipc/modals.ts`): it covers
-the window clear, so a click anywhere outside the popover — the bell
-included — closes it. A window made without the title bar has no bell, and
-there the history is a sheet like every other list. The phone's page
-(`docs/web-ui.md`) has no title bar and does not list the history.
+It hangs under the title bar's bell (`notification-history`, `bellAnchor`), from
+the bell and from `Cmd+Q Cmd+M` (`open_notification_history`, 通知履歴… on the
+command line) alike, and a press anywhere outside it, the bell included, closes
+it. Opening it marks every entry seen, so the bell's count goes. A window made
+without the title bar has no bell, and there the history is a sheet
+(`atBell`). The phone's page (`docs/web-ui.md`) does not list it.
 
 It is named once (`NOTIFICATION_HISTORY` in `model/notificationHistory.ts`):
-the command line's command, the bell's tooltip and the popover's title all read
-it.
+the command line's command, the bell's tooltip and the history's heading all
+read it.
 
 The bell is the one count outside the list: the snapshot carries how many
 entries the person has not seen (`unreadNotifications`, added by main in
@@ -830,18 +857,9 @@ as one attribute of its root (`data-window-not-key`, `shell/windowKey.ts`). It
 is the window's focus and not the page's, which a built-in browser's page in
 the same window also takes.
 
-The palette is DevHub's own answer. `[appearance] theme`
-selects a colour theme — one name, or `light:<name>,dark:<name>` as Ghostty
-spells it — among DevHub's built-in themes and the file's own
-`[themes.<name>]` tables, and the appearance the process is in
-(`appearance.mode`, the OS under `auto`) picks the half
-(`main/shell/shellTheme.ts`). A theme is a terminal palette: sixteen ANSI
-colours, the background and foreground, the cursor, the selection. The
-shell's anchors, its accent, the terminals' colours and the Editor's are all
-derived from it (`model/themes/theme.ts`); see
-[themes.md](themes.md) for the themes, the settings and the derivation. A
-name no theme has is said once (`color_theme_unavailable`) and DevHub's own
-theme for that half is worn instead.
+The palette is DevHub's own answer: the theme `[appearance] theme` names for
+the appearance the process is in (`main/shell/shellTheme.ts`), and what is
+derived from it ([themes.md](themes.md)).
 
 ### テーマ: プレビュー…
 
@@ -888,7 +906,8 @@ starts — synchronously, so a Neovim colouring its first frame from it never
 finds it missing — and again a moment after every change (one write per pause
 while the preview moves), always whole: written beside and renamed into place,
 so a watcher (`fs_event`, `inotify`, kqueue) sees only complete files. Its
-object:
+inode changes with each: **watch the directory (or re-arm after each event),
+not the file**. Its object:
 
 ```json
 {
@@ -912,44 +931,22 @@ object:
 
 Every colour is `#rrggbb`.
 
-A Neovim in a terminal follows the theme from these alone: the variables,
-or the file watched ([themes.md](themes.md), "Programs in the terminal
-follow the theme").
-
-Three scopes survive underneath this, and they are about _subject_ rather than
-about routing: an Agent's own failure is drawn over that Agent's pane, a
-Workspace's over its surface, and the failure that stopped a page from starting
-fills that page, because there is nothing behind it to draw instead.
-
 ## The keyboard
 
-`keyboardChild(layoutInput())` (`model/windowLayout.ts`) is the only answer
-to "which region do the keys go to", and main holds it. Focus is a function
-of the same state the arrangement is a function of — all of it, not only the
+`keyboardChild(layoutInput())` (`model/windowLayout.ts`) is the only answer to
+"which region do the keys go to", and main holds it. Focus is a function of the
+same state the arrangement is a function of — all of it, not only the
 arrangement: whenever that answer changes (`ShellWindow.placeKeyboardIfMoved`:
 a region arriving, a modal standing, the window resized) main tells the
-document the region (`WINDOW_CALLS.onPlaceKeyboard`), so an editor that was chosen
-before it existed (a folder just opened, one on another machine) gets the
-keys when it arrives rather than leaving them wherever they went while there
-was nothing else.
+document the region (`WINDOW_CALLS.onPlaceKeyboard`), so an editor that was
+chosen before it existed (a folder just opened, one on another machine) gets
+the keys when it arrives. Until then the tree's own region, its strip, has
+them: a focus main placed there is `placed` and not the person's choice, a
+click into it is, and what is typed after `devhub FILE` never goes to the
+strip's tab buttons.
 
-The document puts its focus there (`shell/window/keyboard.ts`). Where in the
-region: the element the person last had there, while it is still there and
-drawn — what Chromium did for each page when every region was a page of its
-own — else the region's home, the first drawn element marked
-`data-focus-home` (a terminal's input, the Agent's composer) that is not
-disabled, else the region itself: an Agent whose CLI did not start takes no
-words, so its pane holds the keys and nothing is missed, from the moment its
-composer is disabled with the keys in it, and its composer has
-them once it takes words again. A surface that shows a failure, or that there is nothing yet, where its
-content would be has its one answer as its home, ahead of both
-(`data-focus-home="answer"`, `SurfaceState`): what was typed into under it takes
-no key while it stands. So has an extension's page whose current region is a
-web frame: the keys it is given are the frame's (`data-focus-home="frame"`,
-`docs/extensions.md`). A browser tab's page is main's view, which the
-document cannot focus: it asks main (`focusBrowserPage`). A region that was placed while it
-was hidden (a hidden element takes no focus) takes the keys when it comes on
-screen (`regionShown`).
+The document puts its focus there; `shell/window/keyboard.ts` says where in the
+region, and what becomes of a placement that comes before its region does.
 
 **What is opened over a pane has its keys.** A picker, a dialog, a menu or the
 command line takes the focus into the float layer, and no pane is expected to
@@ -967,32 +964,18 @@ main hears where the keys are, as after a press on anything else. One rule for
 every frame DevHub draws: an extension's web frame, in a pane, in the Editor or
 in a status item's card, and an HTML preview, in a conversation, its enlarged
 view, a question, the Editor's Markdown preview or its hovers. (The diagrams
-frame, `mermaid.ts`, is not shown and takes no press.) It is read when a
-document says the focus moved: the window's own, as it loses it (`blur`), and
-an extension's frame, as it gains or loses it, because the window hears nothing
-of a move from one frame to another. An HTML preview runs no script and so says
-nothing: a press that goes from one preview straight into another, with nothing
-else pressed between, leaves the first one's pane the focused one.
-
-A frame has the keys only by such a press, or as its page's home
-(`data-focus-home="frame"`). A preview pressed once is not where the keyboard
-goes when the person comes back to the conversation: that is the composer.
+frame, `mermaid.ts`, is not shown and takes no press.)
 
 **Nothing takes the keyboard by appearing.** A conversation becoming able to
 take input, an extension's page coming to the front, a failure's button, words
 coming back to a composer, a question drawn after the last one was answered:
-each asks one question first (`mayTakeFocus`), and
-takes the focus only inside the region it already is in, or, when nothing has
-it, in the region main placed. (A terminal's input says that it is drawn,
-`homeShown`, and the placement lands in it or not.) Never from
-another region, and never from a field someone is typing in, in its own region
-either (a tab's address, while the page under it fails): the Space or Return
-they were about to type would press what appeared. On a touch screen a field
-never takes it by itself: its focus is the on-screen keyboard, over half the
-page. What did not take the
-keyboard is its region's home, so it has it as soon as the person comes there.
-A question asks for more: the keys are nowhere at all, since the composer it
-is drawn above may be being written in (`RequestCard.tsx`).
+each asks one question first (`mayTakeFocus`), and takes the focus only inside
+the region it already is in, or, when nothing has it, in the region main placed.
+(A terminal's input says that it is drawn, `homeShown`, and the placement lands
+in it or not.) What did not take the keyboard is its region's home, so it has it
+as soon as the person comes there. A question asks for more: the keys are
+nowhere at all, since the composer it is drawn above may be being written in
+(`RequestCard.tsx`).
 
 **A question that comes up by itself takes nothing the person was already
 doing.** The folders an Agent waits to have trusted, a message an automatic
@@ -1045,10 +1028,9 @@ question's. The question moves once (`OpenModal.again`). One that waits for the
 keyboard holds back nothing: the keys are still what they were.
 
 A person who comes to a pane from another one is a different case: what waits
-there was there first. `arrivingKeyboard` says it while the keyboard is placed
-(not for a picker or a dialog in between, nor for a press in the Sidebar), and a
-conversation then hands it to the card that waits (`agent-gui.md`, "Arriving at
-an Agent that waits").
+there was there first. `arrivingKeyboard` says it while the keyboard is placed,
+and a conversation then hands it to the card that waits (`agent-gui.md`,
+"Arriving at an Agent that waits").
 
 An Editor is one more such taker (`EditorController.mayTakeKeys`): its own steps — a
 window made current, a write or a read landing, a file changed on disk —
@@ -1062,42 +1044,26 @@ Every move of the focus from one region to another is told back to main
 (`main/shell/keySurface.ts`). A move the document made because main placed
 it is marked `placed`, and is not read as the person's choice.
 
-`ShellWindow.placeKeyboardIn` is the only `webContents.focus()` call in
-DevHub. It declines while any other window is in front — another app, the
-Settings window, an undocked Web Inspector — because seven callers reach it
-that are not a person asking DevHub to come forward. The one place DevHub
-comes to the front is `raise`, called only from paths that carry a person's
-intent (**What the person asked for is in front of them**, below).
+`ShellWindow.placeKeyboardIn` is the only `webContents.focus()` call in DevHub.
+It declines while any other window is in front — another app, the Settings
+window, an undocked Web Inspector — because seven callers reach it that are not
+a person asking DevHub to come forward. The one place DevHub comes to the front
+is `raise` (**What the person asked for is in front of them**, below).
 
-**A press on nothing that takes keys moves none.** A press on a
-conversation's empty ground, on the title bar, on a button there or on a
-notice's × leaves the focus on something no word can be typed into. So once
-it is released (a drag, a Sidebar row's say, ends it too), the keys go back where main placed them (`pressReleased`,
-`shell/window/keyboard.ts`): the composer, the terminal, the web page, the
-Editor. They go to the pane's home even where a button had them last there,
-one pressed just now included, since a button takes no word; another field
-that had them (a search) has them again. A walk by the keyboard is not
-touched by this: a pane left on a button by keys comes back to it. Words the
-press selected stay selected, and `Cmd+C` copies them; what it opened (a
-menu, a card, a dialog) keeps the keys: its trigger carries `aria-haspopup`,
-as every such trigger must, and a disclosure, which opens words in place,
-carries `aria-expanded` alone and gives them up. It is not done at
-the first key typed instead, which would leave the press alone altogether:
-with no field focused the system's input method is off, so the first key of
-a word in Japanese would arrive as a bare letter.
+**A press on nothing that takes keys moves none.** A press on a conversation's
+empty ground, on the title bar, on a button there or on a notice's × leaves the
+focus on something no word can be typed into. So once it is released (a drag, a
+Sidebar row's say, ends it too), the keys go back where main placed them
+(`pressReleased`, `shell/window/keyboard.ts`): the composer, the terminal, the
+web page, the Editor. Its doc says what a press leaves alone, and why it is not
+done at the first key typed instead.
 
-**The Sidebar holds the keys only when it was asked for.** Whether the
-keyboard is in the Sidebar is one fact (`KeyboardPlace.inSidebar`,
+**The Sidebar holds the keys only when it was asked for.** Whether the keyboard
+is in the Sidebar is one fact (`KeyboardPlace.inSidebar`,
 `main/shell/keyboardPlace.ts`, set by `focus_sidebar` alone and cleared by
-`focusSurface`), and the window
-keeps the keys where that fact and the selection say — level, not on an
-edge one handler has to remember to send. A press in the Sidebar focuses
-what it lands on, as a press in any document does, and a click beside a row,
-on a heading or in the empty column would leave the keys in a column nobody is
-walking. So once a press in the Sidebar is released,
-the document puts the keys back where main placed them (`pressReleased`):
-on the surface, or in the Sidebar while it was asked for. A field of the
-Sidebar's own (a rename, the filter) keeps them. In short:
+`focusSurface`), and the window keeps the keys where that fact and the
+selection say. A field of the Sidebar's own (a rename, the filter) keeps them;
+after anything else:
 
 | In the Sidebar                                      | Where the keys are after it                          |
 | --------------------------------------------------- | ---------------------------------------------------- |
@@ -1107,45 +1073,26 @@ Sidebar's own (a rename, the filter) keeps them. In short:
 | a click while it was asked for, not on a row        | the Sidebar                                          |
 | Escape in it                                        | the surface                                          |
 
-**The tree's own region holds the keys only until the subject's is
-there.** The tree's region — its strip — is where main puts the keys while
-the region of the place with them is not in the window yet: a Workspace's
-Editor being made for the file `devhub FILE` opens (`keyboardChild` gives
-the place's keys to the Editor only once `editors` holds it). A focus
-there that main placed is `placed` and is not the person's choice; a click
-into it while the keys are anywhere else is. When the Editor arrives the
-keys move to it, so what is typed next never goes to the strip's tab
-buttons: `devhub FILE` from a terminal pane
-that had the keys lands them in the Editor once its page is there, whether
-or not the page existed before.
-
-Selecting a row in the Sidebar is the one thing that means two different things,
-and which it means is on the event. **A pointer selection hands the keyboard
-over**: somebody clicked a row — expanded or on the rail — and what they want
-next is the thing they clicked, so the Sidebar asks for the surface and
-`keyboardChild` answers with the editor or with the Agent's terminal. **A
-keyboard selection stays**: somebody is standing in the Sidebar after
-`focus_sidebar` (the command line), and Return there
-chooses a row without leaving the list, because the
-next ↓ has to still be a ↓. It is read off the activation — a click raised by a
-pointer carries a `detail` of at least one, and a focused button activated from
-the keyboard carries zero — rather than kept as a flag one handler sets and
-another clears. Both go through `focusSurface`, the same door Escape uses, and
-the ask is sent after the selection has been applied, because which child the
-keys belong to is a function of the selection.
+A pointer's selection hands the keyboard over, for what the person wants next
+is what they clicked; the keyboard's stays, because the next ↓ has to still be
+a ↓. Which it was is read off the activation — a click raised by a pointer
+carries a `detail` of at least one, and a focused button activated from the
+keyboard carries zero — rather than kept as a flag one handler sets and another
+clears. The ask is sent after the selection has been applied, because which
+child the keys belong to is a function of the selection.
 
 **A move made from the keyboard lands the keyboard in what it chose.** Every
 chord that goes somewhere — a digit, `n`/`p`, `Cmd+]`/`Cmd+[`, `}`/`{`,
 `)`/`(`, `e`, `Cmd+J`, `Cmd+Shift+J`, `Shift+O` — goes through one door,
-`KeyboardPlace.arrive`: the
-move is made, and the keyboard is placed on the new selection, out of the
-Sidebar too if that is where the chord was typed. A chord typed in the Sidebar
-is not the Sidebar's own Return: were the keys kept there, they would be on a
-row no longer selected. The arrival is placed even when the move changed nothing (`Cmd+Q 0`
-from the Sidebar with Scratch already selected is still somebody asking to be
-in Scratch). An answer to a question is the same kind of move: a row chosen in
-Go to, and every way of opening a folder (`openFolder`), land in what was
-chosen rather than back in the Sidebar the question was asked from.
+`KeyboardPlace.arrive`: the move is made, and the keyboard is placed on the new
+selection, out of the Sidebar too if that is where the chord was typed. A chord
+typed in the Sidebar is not the Sidebar's own Return: were the keys kept there,
+they would be on a row no longer selected. The arrival is placed even when the
+move changed nothing (`Cmd+Q 0` from the Sidebar with Scratch already selected
+is still somebody asking to be in Scratch). An answer to a question is the same
+kind of move: a row chosen in Go to, and every way of opening a folder
+(`openFolder`), new or open already, land in what was chosen rather than back
+in the Sidebar the question was asked from.
 
 Go to opens on where the person most likely wants to be: the Agents that wait
 for them (one that asks, then one that finished unseen), then the places they
@@ -1160,12 +1107,7 @@ when the chord is typed rather than when the close lands, because a close is
 not over in one call: one that asks is answered on the sheet, which puts the
 keys on the surface, and one that does not must end in the same place.
 
-Opening a folder is choosing it, new or not — the model's `open_folder`
-selects the Workspace it adds exactly as it selects one that was already open.
-
-Where a DevHub change lost the focus, the change puts it back itself. Notices
-never take the keys; the notification history is a question like the others,
-which hands them back as every question does.
+Where a DevHub change lost the focus, the change puts it back itself.
 
 **`Cmd+]` and `Cmd+[` (after the prefix) step from the tab you are on.** Every
 tab stands on its own row of the tab order — the list `n`/`p` walk from the Sidebar and a Workspace's close lands by,
@@ -1288,95 +1230,6 @@ chord in the document and completing it in a browser's page is one chord.
 in main, and `dismiss_alert` is delivered to the document, which answers with
 nothing when it has nothing to put away.
 
-## The Workspace's pages: panes of its tree
-
-A Workspace's pages are **panes of its one layout tree**
-([decisions/layout.md](decisions/layout.md)): its terminals, its Agents,
-each of its browser's tabs ([browser.md](browser.md)), its Editor, its
-file tree, its group chat and extensions' pages (レビュー is the Review
-extension's, [review.md](review.md)). There is one strip of tabs — the
-tree's — and one set of pane commands; there is no second area beside an
-Agent, and no fixed area for the file tree. Selecting the Workspace shows
-its tree; nothing needs an Agent to show a page.
-
-**A new page is made one way**: the new-page picker (`pane split --choose`,
-`pane tab new --choose`; `<D-q>v`, `<D-q>s`, `<D-q>c`), a row for each
-thing a kind can make (`PageKindPort.variants`: a terminal, an Agent of
-each profile, an Editor window, the file tree — ファイルツリー, a window on
-the Editor's `files` buffer — a browser tab, …) and then the Workspace's
-pages a pane may show again. Once something is typed the Workspace's files
-are in the list too, beneath those rows: the Editor's file list, listed at
-the first letter and ranked as there (`QuickPickRequestWire.files`), and one
-taken opens in an Editor window. What is made lands where the picker was asked
-for, and is placed, moved, closed and kept across a restart as any pane is.
-
-**Each subject is a region of its own, at its live place.** The tree's
-own region (`tree`, `shell/pane/PaneApp.tsx`) draws only the tree's UI —
-its strip, its seams, a dimmed place's placeholder, the mark on the place
-with the keys — and paints nothing under its places. Every subject is a
-`page` region (`PageApp.tsx`) laid at the rectangle of its place
-(`pageRegions`, `windowRegions`); a subject shown at several places is drawn
-at its one live place, and every other is a placeholder that takes the
-rendering back when pressed. The Workspace's Editor is its own `editor`
-region, laid at its place the same way. A browser pane's region is the
-pane's, not a tab's (`regionPage`): it draws the pane's tab strip and
-toolbar, which stay as the pane shows another tab, and leaves its page slot
-empty: main lays the tab's view over that slot. While the page is a still, the
-still is drawn in the layer under every region, and the tree's region and the
-browser pane's region take no pointer there (`window/document.css`).
-
-**Where a page goes** is the tree's one rule (`TreeLayout.show`): where it is
-shown already, its rendering taken if that place was dimmed; else a new place
-right of the pane with the keys, or a new tab when nothing is laid out (the
-group chat takes a tab of its own instead, `ownTab`). It never
-goes in place of a pane's page: a page mounted in a pane is never replaced
-(only a browser view shows another of its own web tabs;
-[decisions/layout.md](decisions/layout.md), "A pane's page is never
-replaced"). Every way of showing one asks it
-(`PagesShown.showWorkspacePage`: a file opened by `devhub <file>` or
-`--wait`, a link, an extension's `editor.open` with `reveal` or `pages.show`,
-`show_terminal`, `show_browser`, `show_editor`, `show_group` and
-`show_page:<owner/repo>`). The Orchestrator row's Workspace is shown the same
-way, in its ordinary tabs beside its locked one.
-
-**A seam is a divider** (`PaneSeam.tsx`): the whole gap the layout leaves
-between two panes. Dragging it says the sizes the pointer asks for
-(`previewLayout({ dividing })`), laid by the rule that lays the committed
-tree (`layoutShares.ts`, `sized`), and letting go tells main the sizes as they
-were drawn (`paneDivide`): what is let go is what was on screen. The preview
-stays until the frame main's own arrangement is drawn in (`previewUntil`),
-the Sidebar's width likewise, so no frame shows the size from before the
-drag.
-
-**The keyboard.** `LayoutState.keyboard` is the Sidebar, the focused
-page or the picker (`KeyboardHalf`); `keyboardChild` gives the keys to
-the region of the place with them, and to the tree's own region while that
-subject's region is not in the window yet (the Editor made on demand).
-Moving between panes is `pane go` by direction; in the tree, `Cmd+Q X`
-closes the focused pane, `Cmd+Q R` renames the tab and `Cmd+Q N`/`P` walk
-the tabs, whatever the tab holds, an Agent too; with the keys in the Sidebar
-they are the selected row's.
-
-**For an Agent** (`devhub --tell pane …`, `devhub --tell term …`): the
-asker's Workspace's terminal (another with `--workspace`), through the same
-`pane` and `term` commands the `:` line and key bindings run
-(`model/paneCommands.ts`; the decisions in
-[decisions/layout.md](decisions/layout.md)). `pane show terminal
-[--focus]` brings the Workspace's terminal to its pane, and `pane close`
-closes a pane, ending what it owns. `pane list` gives every pane of
-every tab with its id (`r…`), where it is in its tab (`top-left`,
-`bottom-right`, … — so "the bottom-right pane" is a lookup, and a selector
-itself), what runs in it and whose it is. `term run -- CMD` runs a command
-in a tab of the Agent's own and answers its output and exit status; `term
-type|keys|paste|capture|wait|signal` act on one pane. Nothing in an answer
-names the backend: no socket, session or backend pane id. In a pane the
-person opened, what would run or stop something asks the person first, in
-a question the CLI also answers (`pane asks`, `pane answer`); running
-something (`term run`, a new pane's command, Return) asks in an Agent's own
-pane too, unless the person let it have that pane. The browser's
-verbs are in [browser.md](browser.md). The bundled `/devhub-terminal` skill
-says when and how.
-
 ## Pages of Workspaces not shown recently
 
 A tree in the document has its pages with it (each terminal, Agent, browser pane
@@ -1406,14 +1259,8 @@ the window the arrangement.
   `EditorStartWire.fileTree`) — and a page that cannot (a command running,
   no answer) keeps its whole Workspace live, its windows being panes of
   that tree ([editor.md](editor.md), "Pages kept").
-- **What only the document held** is how a page was looked at: where a
-  conversation was scrolled to (by entry, as a parked one is) and where a
-  terminal was scrolled back into its history (by its first row among the
-  engine's, `VtFrame.top` and `back`). It is kept in the document, which
-  outlives every region in it, under the page's name, written as the region
-  goes and taken back as it is made again (`shell/window/keptViews.ts`); a
-  view at its default (following the end, at the bottom) is not kept. A
-  document started over has only main's facts.
+- **What only the document held** is how a page was looked at, which it keeps
+  itself (`shell/window/keptViews.ts`).
 - **An extension's page is not discarded** with its Workspace
   (`DISCARD_KEEPS`): its frames hold what only the extension knows, and the
   extension API has no way to save and restore it (`Storage` is the
@@ -1426,9 +1273,7 @@ the window the arrangement.
 - **Coming back** to a discarded Workspace lays its tree in the same frame
   the document foresees the move in (`#foresee`: a tree on screen is laid
   whatever `discarded` says); its terminals attach again, its Editor is made
-  again as `:restart` makes it. The Editor that went stopped hearing the
-  tree and its slots as its region went (`mountEditor`'s stop), so the
-  slots laid again are the new one's alone.
+  again as `:restart` makes it.
 
 Measured with `test/perf/navigation.mjs --busy` (Xvfb, 4 CPUs, the window at
 rest after every Workspace was shown once): 1693 DOM nodes with one Workspace,
@@ -1442,51 +1287,36 @@ is not measured.
 
 `Cmd+Q :` opens the command line (`open_command_line`), described with its
 grammar in [keybindings.md](keybindings.md) "The command line". It names the
-command registry (`model/commands.ts`): every command there has an id, a
-label, a category (`Navigate`, `View`, `Workspace`, `Agent`, `DevHub`) and
-what it `needs`, and the line's completion shows each by its id with
-`Category: Label` and the keys actually in effect, so a rebound key reads as
-the person's own. A command may be command line only — no default key — when
-it already has a gesture elsewhere or is rare; those are named in one list
+command registry (`model/commands.ts`): every command there has an id, a label,
+a category (`Navigate`, `View`, `Workspace`, `Agent`, `DevHub`) and what it
+`needs`. A command may be command line only — no default key — when it already
+has a gesture elsewhere or is rare; those are named in one list
 (`LINE_ONLY_COMMANDS`): `focus_sidebar`, `open_log`, `open_recently_closed`,
 `preview_color_theme`, `install_cli` and the like. Of those, what a person
-looks for by sight has a row in the menu bar (`main/shell/menu.ts`):
-最近閉じた項目… and the import from Chrome or Edge in ファイル, Task Manager and
-Token Manager in ウインドウ, the install of the `devhub` command in DevHub. A
-rare act has only the line.
-`navigate_back` and `navigate_forward` are `Cmd+Q ,` / `Cmd+Q .` (the keys
-under `<` and `>`) and nothing else: Back is DevHub's, not the page's, so it
-takes no key without the prefix (`docs/keybindings.md`, "Only the prefix");
-`Cmd+Q Cmd+[` / `Cmd+Q Cmd+]` are the Agent cycle.
+looks for by sight has a row in the menu bar (`main/shell/menu.ts`): 最近閉じた項目…
+and the import from Chrome or Edge in ファイル, Task Manager and Token Manager in
+ウインドウ, the install of the `devhub` command in DevHub. A rare act has only the
+line.
 
-The stroke is the character `:`, not a physical key, so it is Shift+; on a US
-layout and the unshifted key beside L on a JIS one (`model/vimKeys.ts`).
+Main builds the entries (`model/commandLineEntries.ts`) whenever a line opens:
+`forward_prefix` and the line itself are left out, and a command `resolveChord`
+would give nothing to do against the current snapshot is a disabled item — an
+Agent's commands with a workspace selected, Back with nowhere to go back to.
 
-Main builds the entries (`model/commandLineEntries.ts`) whenever a line
-opens: `forward_prefix` and the line itself are left out, and a command is
-named only if `resolveChord` would give it something to do against the
-current snapshot — an Agent's commands are not offered with a workspace
-selected, Back is not offered with nowhere to go back to. Main keeps the
-lines typed (`editor/page/commandHistory.ts`), and they are the lines above
-the one typed.
-
-`<D-q>:` is not a sheet: main tells the document to open the one command
-line in what has the keys (`editor/page/lineLayer.ts`; in an Editor as its
-`:` opens it), drawn where every line is (`docs/keybindings.md` "Where it
-is typed"). A line naming DevHub's command comes to main
-(`COMMAND_RUN_CALLS`), which reads it with the interpreter
-(`readLine`) and runs the command by its name (`runNamedCommand` in
-`keyboard.ts`) — the same path a completed chord takes, to the one table of what
-each command does (`chordHost.ts`) — so the line and the keys cannot disagree
-about what a command does.
+A line naming DevHub's command comes to main (`COMMAND_RUN_CALLS`), which reads
+it with the interpreter (`readLine`) and runs the command by its name
+(`runNamedCommand` in `keyboard.ts`) — the same path a completed chord takes,
+to the one table of what each command does (`chordHost.ts`) — so the line and
+the keys cannot disagree about what a command does.
 
 ## The terminal zoom keys
 
 `Cmd+-`, `Cmd+Shift+-` and `Cmd+Shift+0` (and `Cmd+0`, below) zoom the Agent
 panes: one step smaller, one step larger, and back to the size the settings
-name. They are bindings of the one table (`keybindings.md`) like any other:
-`terminal_zoom_out`, `terminal_zoom_in` and `terminal_zoom_reset`, bound in
-the places that are the Agents' and the terminals' (`agents`, `terminal`) and nowhere else, so they take nothing from any other surface.
+name. They are bindings like any other (`terminal_zoom_*`,
+`docs/keybindings.md`, "Only the prefix"), bound in the places that are the
+Agents' and the terminals' (`agents`, `terminal`) and nowhere else, so they
+take nothing from any other surface.
 
 A modal is not an exception to that, it is an instance of it — a question
 that has the keyboard (`Modals.isAsking`) holds it, so the keystroke arrives from the picker's
@@ -1494,22 +1324,20 @@ region and matches nothing. Main asks its own picker once more before
 acting, because whether a question is up is main's fact and not one to
 infer from a URL, and a key it declines is left alone rather than swallowed.
 
-**Matched by the character**, as every binding is. Shift and the key
-printed `-` is `_` on a US keyboard and `=` on a JIS one, so "larger" is
-bound on `<D-_>`, `<D-=>` and `<D-+>`, and "back" on `<D-0>` and `<D-)>`:
-the key the person is looking at, on either layout.
+A binding is of a character and Shift with the key printed `-` is `_` on a US
+keyboard and `=` on a JIS one, so "larger" is bound on `<D-_>`, `<D-=>` and
+`<D-+>`, and "back" on `<D-0>` and `<D-)>`: the key the person is looking at,
+on either layout.
 
 Plain `Cmd+0` is a reset too: a terminal sends nothing for a chord with Command
 in it (`controlKeys.ts`) and neither does a composer, so it takes nothing from
 them.
 
-**The zoom is a scale, and it lives in main.** It is a percentage on a
-ladder — 67, 75, 80, 90, 100, 110, 125, 150, 175, 200 — kept in DevHub's own
-state file (`terminal.zoom_percent`) because `settings.toml`
-is the person's file and DevHub does not write it. Editing the setting
-therefore moves the zoomed size with it, and reset is `100` — there is no copy
-of the base anywhere to go stale. The ends of the ladder are the clamp: at the
-default 13 px it reaches 8.7 to 26 px. `model/terminalZoom.ts` holds the ladder.
+**The zoom is a scale, and it lives in main.** It is a percentage on a ladder,
+the browser's own (`model/terminalZoom.ts`), kept in DevHub's own state file
+(`terminal.zoom_percent`), not in `settings.toml`: it is no second spelling of
+the size the settings name. Editing that setting therefore moves the zoomed size
+with it, and reset is `100`: there is no copy of the base anywhere to go stale.
 
 **Applied as CSS `zoom` on the regions that draw the Agent panes**, every
 terminal's and the conversations' (`.region-zoomed` in `window/document.css`,
@@ -1529,7 +1357,8 @@ a style's length or a scroll offset is first told in the region's pixels
 element inside the region, so the region keeps its place in the window; what
 crosses between the page and main in its own coordinates is scaled at the
 boundary (a context menu's point). The Sidebar and every other region stay at
-100 %. A badge says the new percentage for a moment (`shell/zoomIndicator.ts`).
+100 %. A badge at the top says the new percentage for a moment
+(`shell/zoomIndicator.ts`).
 
 ## The window's title
 
@@ -1580,19 +1409,19 @@ following a link is, so it is an entry of its own, and Back from it is the
 board it was opened from.
 
 **History is per window**, as a browser's is per tab. DevHub has one main
-window; Settings, the Task Manager and the Token Manager are windows of their own with no places
-in them, and are not in it. It is per session: the state file says where the
-window opens, and Back starts there.
+window; Settings, the Task Manager and the Token Manager are windows of their
+own with no places in them, and are not in it. It is per session: the state
+file says where the window opens, and Back starts there.
 
 **A place enters it when the person goes there on purpose, or does something
 there** — not when the selection only passes over it:
 
 | What happened                                                                                                                                                                                                                                                                                                                                                                                       | Recorded?                                                |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| going there on purpose: a click on a `devhub:` link's chip (in a conversation, an escalation's thread, the board), a click on a Sidebar row, `Cmd+Q F`'s picker, the Go to picker (`Cmd+Q G`), `Cmd+Q 0`–`9`, a command chosen in the command line, `Cmd+Q Cmd+Shift+J` and `Cmd+Q Shift+O` (both ways), a new Agent, `devhub --tell focus`, Enter or a click on a not-running editor's placeholder | yes, at once                                             |
+| going there on purpose: a click on a `devhub:` link's chip (in a conversation, an escalation's thread, the board), a click on a Sidebar row, `Cmd+Q f`'s picker, the Go to picker (`Cmd+Q g`), `Cmd+Q 0`–`9`, a command chosen in the command line, `Cmd+Q Cmd+Shift+J` and `Cmd+Q Shift+O` (both ways), a new Agent, `devhub --tell focus`, Enter or a click on a not-running editor's placeholder | yes, at once                                             |
 | on the Orchestrator pane: an escalation opened (a card clicked, Enter on the board, a `devhub:escalation` link), a file opened in the row's Workspace's Editor (a path in a task or an escalation that no open Workspace holds)                                                                                                                                                                     | yes, at once                                             |
 | a key typed into the place (not a chord's strokes, not a modifier alone, not Back or Forward's own keys), a press or a scroll in it                                                                                                                                                                                                                                                                 | yes, at the first one                                    |
-| `Cmd+Q N`/`P` (stepping past places), the Sidebar walked from the keyboard (its Return included), a selection repaired after a close or an exit, a command line that does not take focus, an Agent finishing                                                                                                                                                                                        | no                                                       |
+| `Cmd+Q n`/`p` (stepping past places), the Sidebar walked from the keyboard (its Return included), a selection repaired after a close or an exit, a command line that does not take focus, an Agent finishing                                                                                                                                                                                        | no                                                       |
 | a tab chosen on the Orchestrator pane, an escalation that left the board while it was read                                                                                                                                                                                                                                                                                                          | written over the entry on screen, as `replaceState` does |
 | Back and Forward themselves (the arrows, keys, side buttons, swipes)                                                                                                                                                                                                                                                                                                                                | no                                                       |
 | a node's popover opened, moved or closed on the diagram — the state of the entry on screen, not a place (`placeView`): written into that entry (`NavigationHistory.keep`), so Back and Forward bring the entry back with it open, and Back with one open closes it and moves nothing else                                                                                                           | no — the entry on screen is written, Forward kept        |
@@ -1608,7 +1437,7 @@ is asked first, so a thousand keystrokes dispatch one `note_interaction`. From
 a place with no entry, Back goes to the cursor's own entry — the last place
 recorded — and Forward is what it was: passing on cuts nothing off.
 
-`Cmd+Q N`/`P` stay out on purpose: stepping through five Agents to reach the
+`Cmd+Q n`/`p` stay out on purpose: stepping through five Agents to reach the
 sixth is walking past five places, and five entries would make Back a walk
 through them again. A digit names its place, as a link does, so it is in.
 
@@ -1626,8 +1455,7 @@ chord is still stepping.
 - **A new navigation after Back cuts Forward off.**
 - **Back and Forward do not record themselves.**
 - **The same place twice in a row is one entry**: the row you are on clicked
-  again, the escalation open opened again. The two halves of one split are one
-  place (swapping the keyboard between them updates the entry).
+  again, the escalation open opened again.
 - **A place that has gone is skipped**, not removed and not refused: a closed
   Agent or Workspace, an Agent that another place shows now (in its parent's
   conversation, or on the Orchestrator row: `AppModel.shownAs`), an escalation
@@ -1636,7 +1464,9 @@ chord is still stepping.
   closed tab's answer rather than a 404's — the person's position never jumps
   under them, and each arrow is enabled only when there is somewhere it would
   go, answered by the same rule the move obeys. An escalation that was
-  _closed_ is still on the board (完了) and is still a place.
+  _closed_ is still on the board (完了) and is still a place. An Agent resumed
+  or reopened under another id has not gone: its entries take the new id
+  (`AppModel.followAgents`), and lead to it where it is now.
 - **Only the newest 100 entries are kept.**
 
 ### Back restores the place as it was
@@ -1647,19 +1477,15 @@ entry**, as a browser keeps scroll and form state per entry
 
 - **the page and the view**: the Orchestrator pane is put back on the entry's
   board, tree, escalation or file, on its tab;
-- **the selection on it**: which escalation was open, or none;
 - **the board's scroll and its folded lanes** (`useEntryState` in
   `shell/agents/orchestratorHistory.ts`): written under the entry while it is
   on screen, put back when Back or Forward returns to it; a new entry starts
   from the board as it is;
 - **an escalation's thread and a file's scroll** are kept per escalation and
   per file (`orchestratorMemory.ts`), which is the same thing for them;
-- **a conversation's transcript and a terminal** keep their own: every
-  Agent's pane stays mounted while another is shown, so it is where it was
-  left; one whose Workspace's pages were discarded is put back where it was
-  from the document's kept views ([Pages of Workspaces not shown
-  recently](#pages-of-workspaces-not-shown-recently)). A terminal's
-  scrollback is the pty host's.
+- **a conversation's transcript and a terminal** keep their own, a discarded
+  page's too ([Pages of Workspaces not shown
+  recently](#pages-of-workspaces-not-shown-recently)).
 
 ### The Orchestrator pane and the model
 
@@ -1689,47 +1515,42 @@ name (`AppModel.leaveOrchestratorView`). A file's ‹ is the same, to the tree.
 - **The lightbox** (a picture, a page or a deck opened large) is over the
   place, not a place: Esc closes it, and Back or Forward leave the place it is
   over, taking it with them.
-- **A Workspace's tabs and panes** are its own arrangement inside one place;
-  they are not in DevHub's history.
-- **Settings, the Task Manager and the Token Manager** are windows, not pages of this one.
+- **The panes of one tab** are its arrangement: the keys moving between them is
+  no step, and updates the entry. Another tab of a Workspace's tree on screen
+  is a place.
 
 ### Keys, buttons, gestures and motion
 
-- `Cmd+Q ,`/`Cmd+Q .`, the chords, from anywhere — the only keys. A key of
-  DevHub's that is not the page's own is after the prefix, so `Cmd+[`/`Cmd+]`
-  and `Alt+Left`/`Alt+Right` are the page's: a terminal program's, the
-  Editor's, a browser tab's own Back (`docs/browser.md`), a shell's word
-  motion (`docs/keybindings.md`, "Only the prefix").
+- `Cmd+Q ,`/`Cmd+Q .` (the keys under `<` and `>`), the chords, from anywhere —
+  the only keys: `Cmd+[`/`Cmd+]` and `Alt+Left`/`Alt+Right` are the page's
+  (`docs/keybindings.md`, "Only the prefix").
 - The mouse's buttons 4 and 5 (`shell/historyButtons.ts`), the trackpad's three-finger swipe on macOS (`swipe`, when
   the system is set to it), and the title bar's arrows. Over the board they are
   the window's Back and Forward too, which walk the pane's places: the board has
   no history of its own.
 - All of them are one road in main (`KeyboardPlace.navigateHistory`): declined
   while a question is up, a lightbox closed instead, and the keyboard goes to
-  what the move lands on. Whose history a gesture means is said by one rule
-  (`historyOwner`): a browser pane's is its tab's own, and everywhere else it
-  is the window's. A side button is over a region (`walkHistory`); a swipe
-  does not say where it was, so it is the region with the keyboard
-  (`ShellWindow.focusedRegion`). With the title bar hidden there are no arrows,
-  and everything else still works.
+  what the move lands on. Whose history a gesture means, the window's or a web
+  tab's, is `docs/browser.md`'s ("Back and Forward: whose history"). A side
+  button is over a region (`walkHistory`); a swipe does not say where it was,
+  so it is the region with the keyboard (`ShellWindow.focusedRegion`). With the
+  title bar hidden there are no arrows, and everything else still works.
 
 **Motion**: on the Orchestrator pane the move is the stack's own slide
-(`orchestratorScreen.css`, [`motion.md`](motion.md)), run by direction: opening and
-Forward onto an escalation push it in from the trailing edge; Back and the ‹
-pop it off to the trailing edge; Back _onto_ an escalation (the board was
-reached from it) pushes it in from the leading edge, and Forward onto the
-board pops it off to the leading edge (`data-arrived`). Transform and opacity
-only, `--motion-slow` each way; under Reduce Motion the page that comes or
-goes fades in its place. A move between Agents and
-Workspaces is the document showing another region, which is not animated
-([`motion.md`](motion.md)).
+(`orchestratorScreen.css`, [`motion.md`](motion.md)), run by direction: opening
+and Forward onto an escalation push it in from the trailing edge; Back and the
+‹ pop it off to the trailing edge; Back _onto_ an escalation (the board was
+reached from it) pushes it in from the leading edge, and Forward onto the board
+pops it off to the leading edge (`data-arrived`). A move between Agents and Workspaces is the document
+showing another region, which is not animated ([`motion.md`](motion.md)).
 
 ## Attention is the Dock
 
-There is no ring drawn around the window: an unread Agent is announced by
-the _window_: a Dock
-badge (on Linux, the launcher's count where the desktop shows one), and only
-that. The Dock does not bounce and the window does not flash, in front or
+There is no ring drawn around the window: an unread Agent is announced by the
+_window_: a Dock badge (on Linux, the launcher's count where the desktop shows
+one), and only that. It stands while an Agent of the person's is unread, the
+selected one too: what finished behind another app is unread until they come
+back to it. The Dock does not bounce and the window does not flash, in front or
 not: the person found a bounce for every finished turn too noisy. See
 `main/shell/windowAttention.ts`.
 
@@ -1745,19 +1566,14 @@ region in either. Nothing else in the document declares one: a control inside a 
 rectangle is a control nobody can press, because the region takes the mouse
 first.
 
-Where a region is shown over the strip, the region opts out (`no-drag`) —
-by an empty element of its own at `inset: 0` (`.region-no-drag`,
-`window/Region.tsx`), never on the region itself. `-webkit-app-region` is
-inherited, and since Electron 44 a descendant's unclipped box counts where
-an `overflow` clips it ([electron/electron#55476](https://github.com/electron/electron/issues/55476)):
-a region that said `no-drag` had every row of its scrolled lists say it over
-the title bar above it, and the window could not be moved by the bar (seen
-after moving the window to another display, which lays the page
-out again). `test/titleBar/drag-band-under-electron.mjs` reads Electron's own
-hit-test region (`ELECTRON_DEBUG_DRAGGABLE_REGIONS`) with every region
-scrolled. To see the regions on a Mac, run DevHub from source with that
-variable set: Electron paints them over the window (red) and logs every
-change; a packaged app ignores it.
+Where a region is shown over the strip, the region opts out (`no-drag`) — by an
+empty element of its own at `inset: 0` (`.region-no-drag`), never on the region
+itself (`window/Region.tsx` says why).
+`test/titleBar/drag-band-under-electron.mjs` reads Electron's own hit-test
+region (`ELECTRON_DEBUG_DRAGGABLE_REGIONS`) with every region scrolled. To see
+the regions on a Mac, run DevHub from source with that variable set: Electron
+paints them over the window (red) and logs every change; a packaged app ignores
+it.
 
 ## A row's tooltip
 
@@ -1772,10 +1588,10 @@ _window_, not the Sidebar's column, so the sentence runs out over the editor the
 way a tooltip is supposed to — over a browser's page too, which is a still while
 the tooltip shows (`docs/browser.md`, "What is over a page").
 
-Where it then goes is `windowLayout.ts`'s `tooltipRect`: the side the row
-prefers, flipped to the other side of the anchor when that one has no room,
-and clamped to the window last. It flips rather than narrows — one rectangle
-with one width, because one narrowed to fit wraps its sentence into a ribbon.
+Where it then goes is `windowLayout.ts`'s `tooltipRect`: past the Sidebar's
+trailing edge, level with the row, and brought back by the window's edge alone.
+It is never narrowed beside its row: one rectangle with one width, because one
+narrowed to fit wraps its sentence into a ribbon.
 The box measures its border box on every
 change (a `ResizeObserver` on it, a `MutationObserver` on what is in it)
 into `tooltipState`, which `tooltipRect` places from. It wraps to the room
@@ -1792,8 +1608,7 @@ What has a hover is a whole row, and the usage limits — nothing smaller:
   GitHub); then **one** path line — the folder written with `~`, and for a
   worktree what it was cut from on the same line, subdued and with `~` too
   (「~/src/widget-tooltips（ワークツリー元: ~/src/widget）」) — each path with a quiet
-  copy button **inline right after it**, in the text like a character: sized
-  in `em`, it follows the path's last character (held to it with `nowrap`, so a
+  copy button **inline right after it**, in the text like a character: it follows the path's last character (held to it with `nowrap`, so a
   wrap never leaves it alone at the start of a line) and wraps with the words,
   the worktree's inside the bracket (`qualifierCopyAfter`). It copies the
   absolute path through main (`writeClipboard`) and shows a check for a
@@ -1846,9 +1661,8 @@ Two things follow from it, and neither is a number of its own:
   palette or not, and refuses a page it cannot write into — a page without
   them would draw a bar of no height.
 
-The band is the same in both chromes: with `shown` it is the bar, with `hidden`
-the Sidebar's region starts under it and `.window-drag-strip` fills it. Full
-screen changes nothing here; macOS hides the lights and the bar stays drawn.
+The band is as tall with the bar hidden ([Drag regions are the
+document's](#drag-regions-are-the-documents)). Full screen changes nothing here; macOS hides the lights and the bar stays drawn.
 
 On Linux a window also carries Electron's menu bar, which GTK paints in its
 own theme's colours whatever DevHub's appearance is (a white bar over a Dark
@@ -1860,11 +1674,9 @@ window, and nothing is set there.
 
 ## What it costs
 
-One main process, one renderer for the window's document, a GPU process and
-a network service; then one renderer per browser tab's site, the Settings, Task Manager and Token Manager windows only while they
-are open, one renderer for the diagrams frame once a conversation has drawn
-a Mermaid diagram, and the extension hosts. The terminal panes, the
-Agents, the Workspaces' trees, the Editors, the notices, the tooltip and the
-questions are regions of the one document, not a renderer each. At idle with one
-Workspace and its terminal, an isolated instance is 11 processes (one renderer,
-1.1 GB); with a GUI Agent on screen, 12.
+The processes are [process-model.md](process-model.md)'s to name, and the
+system's own (a GPU process, a network service). Everything drawn follows the
+platform's power saving (Chromium's background throttling and occlusion,
+macOS's App Nap), but a page an Agent works on ([browser.md](browser.md),
+"Operated pages"). At idle with one Workspace and its terminal, an isolated
+instance is 11 processes (one renderer, 1.1 GB); with a GUI Agent on screen, 12.

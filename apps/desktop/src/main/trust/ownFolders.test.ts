@@ -12,7 +12,7 @@ const LINKS: Readonly<Record<string, string>> = {
 	"/home/linked/.devhub": "/home/linked/dotfiles/live",
 };
 
-/** A machine that has `there`; `asked` is what it was asked of. */
+/** `asked`: what it was asked of. */
 function machine(there: readonly string[], id: MachineId = THIS_MACHINE) {
 	const asked: string[] = [];
 	return {

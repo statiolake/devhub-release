@@ -7,7 +7,7 @@ import { ELECTRON_WORLD, PageWorlds, WORLD_COMMANDS } from "./worlds.js";
 import type { GuestPage } from "./guestCommands.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { shippedSources } from "../../model/sourceImports.testKit.js";
-import { attachedPage } from "./debugger.testKit.js";
+import { debuggedPage } from "./debugger.testKit.js";
 
 /** A page's own, for a mux whose test sends nothing that goes to it. */
 const unusedPage = fakeOf<GuestPage>("GuestPage", {});
@@ -85,6 +85,32 @@ describe("the worlds an Agent may reach", () => {
 			).toMatch(/には使えない/u);
 		},
 	);
+
+	it("keeps an isolated world the Agent did not make, whatever its name, and never lends it the name", () => {
+		const worlds = heard();
+		const others = {
+			id: 9,
+			name: "somebody-else",
+			uniqueId: "u.other",
+			auxData: { frameId: FRAME, isDefault: false, type: "isolated" },
+		};
+		expect(
+			worlds.event("Runtime.executionContextCreated", { context: others }, ""),
+		).toBe("keep");
+		for (const [method, params] of [
+			["Runtime.evaluate", { expression: "1", contextId: 9 }],
+			["Runtime.evaluate", { expression: "1", uniqueContextId: "u.other" }],
+			[
+				"Page.createIsolatedWorld",
+				{ frameId: FRAME, worldName: "somebody-else" },
+			],
+			// Never heard of: not guessed at.
+			["Runtime.evaluate", { expression: "1", uniqueContextId: "u.unheard" }],
+		] as const)
+			expect(worlds.refuse(method, params, ""), method).toMatch(
+				/には使えない/u,
+			);
+	});
 
 	it("tells the page's main world and a worker's, and keeps Electron's isolated world", () => {
 		const worlds = new PageWorlds();
@@ -439,43 +465,17 @@ describe("the worlds an Agent may reach", () => {
 
 describe("the mux, held to the page's worlds", () => {
 	function target() {
-		let raise: (method: string, params: Record<string, unknown>) => void = () =>
-			undefined;
-		const sent: Array<[string, unknown]> = [];
-		const mux = new DebuggerMux(
-			attachedPage(
-				async (method: string, params?: unknown) => {
-					sent.push([method, params]);
-					if (method === "Runtime.enable") {
-						// Chromium tells the contexts before it answers.
-						raise("Runtime.executionContextCreated", { context: main });
-						raise("Runtime.executionContextCreated", {
-							context: electronWorld,
-						});
-					}
-					return {};
-				},
-				(event: string, listener: unknown) => {
-					if (event === "message") {
-						raise = (method, params) =>
-							(
-								listener as (
-									e: unknown,
-									m: string,
-									p: Record<string, unknown>,
-									s: string,
-								) => void
-							)(undefined, method, params, "");
-					}
-				},
-			),
-			unusedPage,
-		);
-		return {
-			mux,
-			sent,
-			raise: (m: string, p: Record<string, unknown>) => raise(m, p),
-		};
+		const sent: string[] = [];
+		const { page, says } = debuggedPage((method) => {
+			sent.push(method);
+			if (method === "Runtime.enable") {
+				// Chromium tells the contexts before it answers.
+				says("Runtime.executionContextCreated", { context: main });
+				says("Runtime.executionContextCreated", { context: electronWorld });
+			}
+			return {};
+		});
+		return { mux: new DebuggerMux(page, unusedPage), sent, says };
 	}
 
 	it("learns the contexts before judging a command that names one, and refuses Electron's", async () => {
@@ -489,25 +489,22 @@ describe("the mux, held to the page's worlds", () => {
 		await expect(
 			client.send("Runtime.evaluate", { expression: "1", contextId: 2 }),
 		).rejects.toBeInstanceOf(PolicyRefusal);
-		expect(sent.map(([method]) => method)).toEqual(["Runtime.enable"]);
+		expect(sent).toEqual(["Runtime.enable"]);
 		await client.send("Runtime.evaluate", { expression: "1", contextId: 1 });
-		expect(sent.map(([method]) => method)).toEqual([
-			"Runtime.enable",
-			"Runtime.evaluate",
-		]);
+		expect(sent).toEqual(["Runtime.enable", "Runtime.evaluate"]);
 		expect(heard).toEqual(["Runtime.executionContextCreated "]);
 	});
 
 	it("resumes a pause in Electron's world itself, and no client hears it", async () => {
-		const { mux, sent, raise } = target();
+		const { mux, sent, says } = target();
 		const heard: string[] = [];
 		const client = mux.open((method) => heard.push(method));
 		await client.send("Runtime.enable");
-		raise("Debugger.paused", {
+		says("Debugger.paused", {
 			callFrames: [{ callFrameId: "1.2.0", location: { scriptId: "9" } }],
 		});
-		raise("Debugger.resumed", {});
+		says("Debugger.resumed", {});
 		expect(heard).toEqual(["Runtime.executionContextCreated"]);
-		expect(sent.map(([method]) => method)).toContain("Debugger.resume");
+		expect(sent).toContain("Debugger.resume");
 	});
 });

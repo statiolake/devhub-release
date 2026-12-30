@@ -1,5 +1,3 @@
-/** When DevHub's own ssh may ask the person, and what a refusal leaves. */
-
 import { describe, expect, it, vi } from "vitest";
 import {
 	PASSPHRASE,
@@ -9,10 +7,9 @@ import {
 	TYPED,
 } from "./sshSecrets.testKit.js";
 import type { AskpassCaller } from "./sshSecrets.js";
-import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { writeKey } from "./sshKeys.testKit.js";
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
 tidyAfterEach();
 
@@ -72,7 +69,7 @@ describe("a question of DevHub's own ssh", () => {
 	});
 
 	it("runs the opening's ssh again once a key was opened for it", async () => {
-		const home = mkdtempSync(join(tmpdir(), "devhub-ssh-home-"));
+		const home = makeTempDir("devhub-ssh-home-");
 		const path = join(home, "id_ed25519");
 		writeKey(path, "laptop", PASSPHRASE);
 		const fake = setup({

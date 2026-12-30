@@ -1,10 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
+import { beforeEach, describe, expect, it } from "vitest";
 import { ThemeCatalog } from "../../model/themes/theme.js";
 import {
 	publishedThemeOf,
@@ -13,15 +9,12 @@ import {
 import { ThemePublication } from "./themePublication.js";
 import { themeEnvironmentArgs } from "../terminal/serverEnvironment.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 let root: string;
 beforeEach(() => {
-	root = makeScratchDir("theme-publication");
+	root = makeTempDir("theme-publication-");
 });
-afterEach(() => {
-	removeScratchDir(root);
-});
-
 function theme(name: string, type: "dark" | "light" = "dark"): PublishedTheme {
 	const base = new ThemeCatalog().find(
 		type === "dark" ? "DevHub Dark" : "DevHub Light",
@@ -60,7 +53,6 @@ describe("publishing the theme", () => {
 		expect(publication.environmentFor(machineOfHost("box"))).not.toHaveProperty(
 			"DEVHUB_THEME_FILE",
 		);
-		// The same value again is nothing to deliver.
 		expect(publication.publish(theme("B", "light"))).toBe(false);
 		await new Promise((resolve) => setTimeout(resolve, 30));
 		await publication.flush();
@@ -78,7 +70,6 @@ describe("publishing the theme", () => {
 		] as const) {
 			publication.publish(theme(name, kind));
 			await publication.flush();
-			// Always a complete object at the one path a program was told.
 			expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
 				version: 2,
 				name,

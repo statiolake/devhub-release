@@ -1,17 +1,12 @@
 /**
- * The picker's preview: a read-only Monaco
- * editor on the selected item's file, its line revealed in the middle and
- * highlighted (and a grep match on it). It never takes the focus or a key:
- * the query's input keeps them, and the pointer passes through it
+ * The picker's preview: a read-only Monaco editor on the selected item's file.
+ * It never takes the focus or a key, and the pointer passes through it
  * (`editor.css`).
  *
- * A file a buffer has loaded is shown from the buffer's model, unsaved
- * changes included, once that buffer has read it: one file is never read
- * twice at a time. Any other is read through main (`readFile`) into a model
- * of the preview's own, kept while the picker is open and disposed with it.
- * What is drawn is the selected row's: another file's text goes as the row
- * is selected, and until its own comes the pane says what is read
- * (`PreviewSaid`).
+ * A file a buffer has loaded is shown from the buffer's model, unsaved changes
+ * included, once that buffer has read it: one file is never read twice at a
+ * time. Any other is read into a model of the preview's own, kept while the
+ * picker is open.
  */
 
 import type { EditorFileAt } from "../../../model/editorFileAt";
@@ -26,16 +21,16 @@ import { layoutOnResize } from "../layoutOnResize";
 import { readingOptions, wrappingFor } from "../../monaco/options";
 import { languageForPath } from "../../monaco/languageConfig";
 
-/** What the preview shows: a file (absolute), and where in it. */
+/** A file by its absolute path, and where in it. */
 export interface ItemPreviewTarget extends Omit<EditorFileAt, "end"> {
-  /** Of the match at `line` and `column`, in UTF-16 columns; 0 for none. */
+  /** Of the match, in UTF-16 columns; 0 for none. */
   readonly length?: number;
 }
 
 export interface ItemPreviewPorts {
   /**
-   * What the buffer that has the file loaded shows, once it is read: its
-   * text, or why it was not opened. Nothing when no buffer has it.
+   * What the buffer that has the file loaded shows, once it is read. Nothing
+   * when no buffer has it.
    */
   loaded(
     path: string,
@@ -45,12 +40,11 @@ export interface ItemPreviewPorts {
   readonly font: MonospaceFont;
 }
 
-/** Files bigger than this are not previewed (a log, a bundle). */
+/** In bytes: a bigger file (a log, a bundle) is not previewed. */
 const MAX_PREVIEW = 2 * 1024 * 1024;
 
 /** What the pane says in the text's place. */
 export type PreviewSaid =
-  /** The file (its path) is being read. */
   | { readonly kind: "reading"; readonly path: string }
   /** There is no text to show, and nothing went wrong. */
   | { readonly kind: "note"; readonly text: string }
@@ -79,7 +73,6 @@ export class ItemPreview {
   constructor(
     host: HTMLElement,
     private readonly ports: ItemPreviewPorts,
-    /** What stands in the text's place: the pane's to draw. */
     private readonly say: (said: PreviewSaid | undefined) => void,
   ) {
     this.editor = monaco.editor.create(host, {
@@ -116,8 +109,7 @@ export class ItemPreview {
       }
       this.say(undefined);
       if (this.editor.getModel() !== read.model) {
-        // A loaded buffer's model may be large: measured by the DOM, its
-        // every line would be (`wrappingFor`).
+        // A loaded buffer's model may be large.
         this.editor.updateOptions({
           wrappingStrategy: wrappingFor(read.model),
         });
@@ -139,7 +131,7 @@ export class ItemPreview {
     this.own.clear();
   }
 
-  /** The file shown is read again: its pane waits for it as at first. */
+  /** Its pane waits for it as at first. */
   private readAgain(): void {
     this.shown = undefined;
     this.path = undefined;
@@ -193,7 +185,7 @@ export class ItemPreview {
     return read;
   }
 
-  /** `file`, whose button reads it for this pane too. */
+  /** Its button reads the file for this pane too. */
   private retried(file: UnopenedFile): UnopenedFile {
     const { again } = file;
     if (again === undefined) return file;

@@ -1,32 +1,22 @@
-import { EVERY_PROCESS_FUNCTION } from "../runtime/machineScript.js";
 /**
  * A process and everything it started, stopped as a whole.
  *
- * Stopping an Agent's CLI — a tmux `kill-session` (Stop), or the host's
- * SIGTERM to it (sleep, Restart Session, a rewind) — reaches the CLI and what
- * shares its process group. What it started in a group or a session of its
- * own does not get the hang-up: a background shell or a dev server a tool
- * started detached, an MCP server spawned with `detached`. Once the CLI is
- * gone those are re-parented to init and nothing names them as the Agent's
- * any more, so they kept running, and kept their memory, for as long as the
- * Mac stayed up.
- *
- * So the tree is read **before** anything is stopped (`TREE_FUNCTION`: the
- * roots and every process descended from them, by parent pid, zombies left
- * out, each with when it started, `PROCESS_START`), and what is still
- * running of it afterwards — the same processes, by pid and start, never a
- * process given one of those pids since — is stopped (`REAP_FUNCTION`):
- * SIGTERM, a grace of `REAP_GRACE_TENTHS`, then SIGKILL.
- * What survives even that is said, never let go: `REAP_EXIT.leftRunning`
- * with the pids on stderr.
- *
- * Plain POSIX `sh`, `ps` (`EVERY_PROCESS_FUNCTION`) and `awk`, as the host's
- * scripts are.
+ * Stopping an Agent's CLI, by a tmux `kill-session` (Stop) or the host's
+ * SIGTERM to it (sleep, Restart Session, a rewind), reaches the CLI and what
+ * shares its process group. What it started in a group or a session of its own
+ * does not get the hang-up: a background shell or a dev server a tool started
+ * detached, an MCP server spawned with `detached`. Once the CLI is gone those
+ * are re-parented to init, nothing names them as the Agent's any more, and they
+ * would keep running for as long as the Mac stays up. So the tree is read
+ * **before** anything is stopped, and what is still running of it afterwards is
+ * stopped.
  *
  * A process that left the tree before it was read (double-forked away and
- * re-parented to init while the CLI still ran) is out of reach: nothing on
- * the machine says whose it is.
+ * re-parented to init while the CLI still ran) is out of reach: nothing on the
+ * machine says whose it is.
  */
+
+import { EVERY_PROCESS_FUNCTION } from "../runtime/machineScript.js";
 
 /**
  * `started PID`: when the process at that pid started, as a word to compare,
@@ -74,7 +64,6 @@ alive() {
 /** How long a stopped tree has to end on SIGTERM before SIGKILL, in tenths of a second. */
 export const REAP_GRACE_TENTHS = 30;
 
-/** How a reap ends, as an exit status. */
 export const REAP_EXIT = { leftRunning: 5 } as const;
 
 /**
@@ -118,10 +107,9 @@ still() {
 
 /**
  * `descends PID ROOT…`: prints the root PID is, or is descended from (the
- * nearest), and succeeds; fails when there is none. By the parent pids of
- * one `procs` listing (so the chain is the one that held at that moment). A process re-parented away from a root
- * (double-forked to init) is not descended from it. Only the pid is looked
- * at: whoever asks says with `same` that PID is still the process meant.
+ * nearest), and succeeds; fails when there is none. It asks one `procs`
+ * listing, so the chain is the one that held at that moment. Only the pid is
+ * looked at: whoever asks says with `same` that PID is still the process meant.
  * Needs `TREE_FUNCTION`.
  */
 export const DESCENDS_FUNCTION = `descends() {
@@ -142,13 +130,20 @@ export const DESCENDS_FUNCTION = `descends() {
 }`;
 
 /**
+ * `tick`: waits a tenth of a second, or a whole one on a machine whose `sleep`
+ * takes no fraction, and adds the tenths waited to `waited`, which whoever
+ * counts them sets to 0 first.
+ */
+export const TICK_FUNCTION = `tick() { if sleep 0.1 2>/dev/null; then waited=$((\${waited:-0} + 1)); else sleep 1; waited=$((\${waited:-0} + 10)); fi; }`;
+
+/**
  * `reap LINES`: of the `pid start` lines `tree` printed, SIGTERM to each
  * process still the one read (`still`), and SIGKILL to those still running
- * after the grace — read again by pid and start first; returns non-zero, the
- * survivors said on stderr, when any is still running after that. Needs
- * `TREE_FUNCTION`.
+ * after the grace — read again by pid and start first; returns
+ * `REAP_EXIT.leftRunning`, the survivors said on stderr, when any is still
+ * running after that. Needs `TREE_FUNCTION`.
  */
-export const REAP_FUNCTION = `tick() { if sleep 0.1 2>/dev/null; then waited=$((waited + 1)); else sleep 1; waited=$((waited + 10)); fi; }
+export const REAP_FUNCTION = `${TICK_FUNCTION}
 reap() {
   left=$(still "$1")
   [ -n "$left" ] || return 0
@@ -173,27 +168,25 @@ reap() {
   return ${String(REAP_EXIT.leftRunning)}
 }`;
 
-/** Print the tree of the pids given as arguments (`tree`), `pid start` a line. */
 export const PROCESS_TREE_SCRIPT = `${PROCESS_START}
 ${TREE_FUNCTION}
 [ "$#" -gt 0 ] || exit 0
 tree "$@"
 `;
 
-/** Stop what is still running of a tree `PROCESS_TREE_SCRIPT` printed, given as `$1` (`reap`). */
+/** `$1` is what `PROCESS_TREE_SCRIPT` printed. */
 export const REAP_SCRIPT = `${PROCESS_START}
 ${TREE_FUNCTION}
 ${REAP_FUNCTION}
 reap "$1"
 `;
 
-/** One process of a tree: its pid, and when it started (`started`). */
 export interface TreeProcess {
 	readonly pid: number;
 	readonly start: string;
 }
 
-/** The processes a `PROCESS_TREE_SCRIPT` printed; one whose start was not read is gone. */
+/** One whose start was not read is gone. */
 export function treeProcesses(stdout: string): readonly TreeProcess[] {
 	return stdout.split("\n").flatMap((line) => {
 		const match = /^(\d+) (.+)$/u.exec(line.trim());
@@ -201,7 +194,7 @@ export function treeProcesses(stdout: string): readonly TreeProcess[] {
 	});
 }
 
-/** A tree as `REAP_SCRIPT` takes it back. */
+/** As `REAP_SCRIPT` takes it back. */
 export function treeLines(tree: readonly TreeProcess[]): string {
 	return tree.map((one) => `${one.pid} ${one.start}`).join("\n");
 }

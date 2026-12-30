@@ -1,8 +1,3 @@
-/**
- * Which session the CLI of an Agent an earlier DevHub ran in a terminal is in,
- * read from the processes of its pane.
- */
-
 import { isOneOf } from "../../../model/oneOf.js";
 import { splitLines } from "../../../model/lineDiff.js";
 import { type SessionNameKind } from "../../../model/agentProfile.js";
@@ -36,17 +31,16 @@ import {
 import { STDERR_KEPT } from "../../../model/programSaid.js";
 
 /**
- * The processes of the pane such a CLI runs in — the pane's own (`$1`) and every
+ * The processes of an Agent's terminal pane — the pane's own (`$1`) and every
  * one under it, outermost first — and what each holds of its CLI's session:
  *
  * - `claude`: the record Claude keeps of each running process,
- *   `$3/<pid>.json` (`$3` is `<config>/sessions`), which names the session
- *   the process is in and follows `/clear` and `/resume` inside it;
- * - `codex`: each Codex rollout (`rollout-*.jsonl`) the process holds open —
- *   the threads it is writing — with its modification time and first line
- *   (`session_meta`: the thread's id and what started it). Every process
- *   looked at is a `proc` record too (its command), and what could not be
- *   looked at a `note`, so that a pane with no thread says what was there;
+ *   `$3/<pid>.json` (`$3` is `<config>/sessions`);
+ * - `codex`: each Codex rollout (`rollout-*.jsonl`) the process holds open,
+ *   with its modification time and first line (`session_meta`: the thread's id
+ *   and what started it). Every process looked at is a `proc` record too (its
+ *   command), and what could not be looked at a `note`, so that a pane with no
+ *   thread says what was there;
  * - `opencode`: only the `proc` records, for `opencodePaneSession`.
  *
  * Each record is a header line — kind, pid, modification time, path (a
@@ -116,22 +110,19 @@ printf '%s\\n' "$open" | sort -u | while IFS='\t' read -r pid f; do
 done
 `;
 
-/** What a record of `PANE_PROCESSES_SCRIPT` is of. */
 const RECORD_KINDS = ["claude", "codex", "proc", "note"] as const;
 
-/** One record `PANE_PROCESSES_SCRIPT` printed. */
 export interface PaneRecord {
 	readonly kind: (typeof RECORD_KINDS)[number];
 	/** Absent for a `note` about no one process. */
 	readonly pid: number | undefined;
 	/** Seconds since the epoch; a Codex rollout's only. */
 	readonly mtimeSeconds: number | undefined;
-	/** The file; a `proc`'s command, a `note`'s text. */
+	/** A `proc`'s command, a `note`'s text. */
 	readonly path: string;
 	readonly line: string;
 }
 
-/** What `PANE_PROCESSES_SCRIPT` printed, as records. Exported for its tests. */
 export function parsePaneRecords(text: string): readonly PaneRecord[] {
 	const lines = splitLines(text);
 	if (lines.length % 2 !== 0) {
@@ -162,10 +153,8 @@ export function parsePaneRecords(text: string): readonly PaneRecord[] {
 	return records;
 }
 
-/** How a process's open files are read: as the machine offers, or by `lsof` always. */
 type OpenFilesBy = "auto" | "lsof";
 
-/** Ask the machine what the processes of pane `panePid` hold of `kind`'s sessions. */
 async function paneRecords(
 	runtime: Runtime,
 	kind: SessionNameKind,
@@ -203,35 +192,22 @@ async function paneRecords(
 }
 
 /**
- * The session the CLI of an Agent an earlier DevHub ran in a terminal is in,
- * for its conversation to go on with (`takeOver`, `terminalMoves.ts`), found
- * from the Agent's own processes — the pane's (`panePid`) and those
- * under it — so another terminal of the same CLI in the same directory is
- * never taken for it.
+ * The session the CLI of an Agent an earlier DevHub ran in a terminal is in
+ * (`terminalMoves.ts`), found from the Agent's own processes — the pane's
+ * (`panePid`) and those under it — so another terminal of the same CLI in the
+ * same directory is never taken for it.
  *
- * Claude: the record Claude keeps of its running process,
- * `<config>/sessions/<pid>.json`, whose `sessionId` follows the session the
- * TUI is in — `/clear`, `/resume`, and a session it goes on in after a
- * compaction; the outermost Claude under the pane is the Agent's (one it runs
- * is under it). It is the one source: Claude's own word, read where Claude
- * keeps it. A pane none of whose processes has one — no Claude running in it,
- * or a Claude too old to keep the record — is refused, saying where DevHub
- * looked.
+ * Claude: its record's `sessionId` follows the session the TUI is in —
+ * `/clear`, `/resume`, and a session it goes on in after a compaction; the
+ * outermost Claude under the pane is the Agent's (one it runs is under it). A
+ * Claude too old to keep the record is refused as a pane where none runs is.
  *
- * Codex: the thread whose rollout the Agent's Codex holds open (its file
- * descriptor: Codex's own word, not a guess from times or directories) —
- * `codexPaneThread` says which when it holds several. Refused, saying what
- * was in the pane, when it holds none: it writes a thread from its first turn.
+ * Codex: the thread whose rollout the Agent's Codex holds open: Codex's own
+ * word, not a guess from times or directories. It writes a thread from its
+ * first turn, so there may be none yet.
  *
  * Nothing of it is kept: each ask looks again, so a thread that was not open
  * yet a moment ago is found the next time.
- *
- * OpenCode: the session of the Agent's directory (`directory`) written last,
- * while an OpenCode runs in the pane (`opencodePaneSession`): OpenCode keeps
- * no record of which session a running TUI is in.
- *
- * `files` = `lsof` reads open files with `lsof` (as on macOS) where there is
- * `/proc` too; for its tests.
  */
 export async function terminalSession(
 	at: ProfileOnMachine,

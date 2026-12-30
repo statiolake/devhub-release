@@ -1,7 +1,7 @@
 /**
- * What the Orchestrator reads in an Agent's conversation, and does in one: its
- * members', and its own leader's. Each is one of the ports it is made with
- * (`OrchestratorServicePorts`, which says what each is for).
+ * What the Orchestrator reads and does in an Agent's conversation: its
+ * members', and its own leader's. `OrchestratorServicePorts` says what each is
+ * for.
  */
 
 import { personText } from "../../model/conversation.js";
@@ -30,9 +30,7 @@ import { RunningTools } from "./runningTools.js";
 
 export interface MemberConversationsPorts {
 	readonly services: Pick<LateServices, "agents" | "engine">;
-	/** The settings as they are when asked. */
 	readonly config: () => Config;
-	/** The Agents there are. */
 	readonly agentIds: () => ReadonlySet<AgentId>;
 }
 
@@ -62,7 +60,7 @@ export function memberConversations(
 		services.agents.conversations.of(agentId);
 	const transcriptOf = (agentId: AgentId): Promise<Transcript | undefined> =>
 		services.agents.conversations.transcript(agentId);
-	/** What the Agent's CLI asked as `request` answered as its card is; false: it is over, or takes no such answer. */
+	/** False: the request is over, or takes no such answer. */
 	const answerOpen = async (
 		agentId: AgentId,
 		request: RequestId,
@@ -82,8 +80,6 @@ export function memberConversations(
 		return true;
 	};
 	return {
-		// An orchestrated agent's question tool declined with the
-		// orchestrator's words.
 		declineQuestion: (agentId, request, words) =>
 			answerOpen(agentId, request, (open) => declineQuestions(open, words)),
 		answerPermission: (agentId, request, answer) =>
@@ -92,8 +88,6 @@ export function memberConversations(
 		membersAre: (ids) => {
 			services.engine.membersAre(ids);
 		},
-		// Settled when the agent's CLI took the words, with the write's
-		// receipt (or never will).
 		deliver: (agentId, message, noLonger) =>
 			new Promise<WordsOutcome>((settle, failed) => {
 				const { adapter } = services.agents;
@@ -109,16 +103,10 @@ export function memberConversations(
 					adapter.cancelInjection(agentId, held).catch(failed);
 				});
 			}),
-		// The person's instruction for a member at work: its turn
-		// interrupted through its CLI's own interrupt (the Agent SDK's
-		// `interrupt()`, Codex's `turn/interrupt`); the words follow once
-		// it has ended (`MemberWords.interruptFor`).
 		interruptTurn: async (agentId) => {
 			const its = await conversation(agentId);
 			await its.command({ kind: "interrupt" });
 		},
-		// What a leader's session runs, and one of it stopped: as the person's
-		// own Stop and a task's 「停止」 do.
 		runningWork: async (agentId) => {
 			const { transcript } = await (await conversation(agentId)).snapshot();
 			return runningWork(transcript.entries, transcript.backgroundTasks);
@@ -131,14 +119,12 @@ export function memberConversations(
 					: { kind: "stop-task", task: id },
 			);
 		},
-		// The main leader's last turn, read for words to the master.
 		leaderTurn: async (agentId) => {
 			const transcript = await transcriptOf(agentId);
 			return transcript === undefined
 				? undefined
 				: leaderTurnOf(transcript.entries);
 		},
-		// The person's last message, for an agent they hand over.
 		personMessage: async (agentId) => {
 			const transcript = await transcriptOf(agentId);
 			const last = transcript?.entries.findLast(
@@ -146,19 +132,15 @@ export function memberConversations(
 			);
 			return last && personText(last);
 		},
-		// A rule's escalation carries the transcript just before it.
 		transcript: async (agentId) => {
 			const transcript = await transcriptOf(agentId);
 			return transcriptExcerpt(transcript?.entries ?? []);
 		},
-		// A rung's agent's words back, for a report the ladder ran out on.
 		lastWords: async (agentId, told) => {
 			const transcript = await transcriptOf(agentId);
 			if (transcript === undefined) return "gone";
 			return wordsAfterTold(transcript.entries, told) ?? "not_found";
 		},
-		// What a working member is doing (tool lines and the CLI's
-		// background tasks), for the check of whether it waits.
 		activity: async (agentId) => {
 			const its = await conversation(agentId);
 			const { transcript } = await its.snapshot();

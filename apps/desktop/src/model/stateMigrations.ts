@@ -1,6 +1,7 @@
 /**
  * What earlier versions of `state.json` said differently, moved forward on the
- * raw document before it is read: what each version is, is
+ * raw document before it is read, so that one shape is declared and
+ * an old one in a file of this version does not read. What each version brought is
  * `STATE_SCHEMA_VERSION`'s to say (`stateRecord.ts`).
  */
 
@@ -16,13 +17,7 @@ import { devhubRef, isSecretName, DEFAULT_NAMESPACE } from "./secretRef.js";
 import { locationKey } from "./location.js";
 import { terminalZoomFromOffset } from "./terminalZoom.js";
 
-/**
- * Scratch as a context of its own, taken out of a version-9 document before it
- * is read.
- *
- * On the raw document, so that one shape — this one — is declared, and a
- * version-10 file naming `"global"` is refused as the corrupt file it is.
- */
+/** Scratch as a context of its own, taken out. */
 function migrateToVersion10(object: Record<string, unknown>): void {
   const navigation = object["navigation"];
   if (
@@ -35,11 +30,9 @@ function migrateToVersion10(object: Record<string, unknown>): void {
 }
 
 /**
- * What the person is told of a document's terminal Agents whose CLI DevHub
- * has a conversation view for (version 16): each comes back as one. Nothing
- * when there is none. Read off the raw document, whose decoder no longer
- * looks at the key: a record that does not read here is the decoder's to
- * refuse, never this note's.
+ * What the person is told of a document's terminal Agents whose CLI DevHub has
+ * a conversation view for: each comes back as one. A record that does not read
+ * here is the decoder's to refuse, never this note's.
  */
 function terminalAgentsNote(
   object: Record<string, unknown>,
@@ -63,19 +56,15 @@ function terminalAgentsNote(
 }
 
 /**
- * The dev container out of `location`, before the document is read.
- *
- * On the raw document for the reason `migrateToVersion10` is. It answers the
- * sentences a person has to be told, because two things happen here that
- * nobody asked for: Agents that ran in a container are removed, and a
- * Workspace that was open twice becomes one.
+ * The dev container out of `location`. It answers the sentences a person has to
+ * be told, because two things happen here that nobody asked for: Agents that
+ * ran in a container are removed, and a Workspace that was open twice becomes
+ * one.
  */
 function migrateToVersion12(object: Record<string, unknown>): string[] {
   const notes: string[] = [];
   const workspaces = object["workspaces"];
   const sessionMachines = object["session_machines"];
-  // A container was never a machine a Workspace is on any more, so a sweep
-  // must not be asked to visit one.
   if (Array.isArray(sessionMachines)) {
     object["session_machines"] = sessionMachines.filter(
       (machine) =>
@@ -95,8 +84,7 @@ function migrateToVersion12(object: Record<string, unknown>): string[] {
       ? locationKey({ kind: "ssh", host, path })
       : undefined;
   };
-  // The records that already are the host folder, by key, so a container
-  // record for the same folder can find the Workspace it now is.
+  // The records that already are the host folder, by key.
   const plain = new Map<string, Record<string, unknown>>();
   for (const record of workspaces) {
     if (!isRecord(record)) continue;
@@ -106,9 +94,9 @@ function migrateToVersion12(object: Record<string, unknown>): string[] {
     if (key !== undefined) plain.set(key, record);
   }
 
-  /** Which workspace a dropped one's references now point at. */
+  /** Which Workspace a dropped one's references now point at. */
   const survivorOf = new Map<string, string>();
-  /** Every Agent removed, and the workspace it belonged to. */
+  /** Every Agent removed, and the Workspace it belonged to. */
   const removedAgents = new Map<string, string>();
   const kept: unknown[] = [];
   for (const record of workspaces) {
@@ -140,14 +128,12 @@ function migrateToVersion12(object: Record<string, unknown>): string[] {
           `エージェントは今、ワークスペースのあるマシンで動きます。`,
       );
     }
-    const existing = plain.get(locationKey({ kind: "local", path: folder }));
+    const here = locationKey({ kind: "local", path: folder });
+    const existing = plain.get(here);
     if (
       existing !== undefined &&
       typeof existing["workspace_id"] === "string"
     ) {
-      // The same folder, open twice: once as itself and once in its
-      // container. They are one Workspace now, and the one that was the
-      // folder already is the one that stays.
       survivorOf.set(id, existing["workspace_id"]);
       notes.push(
         `${folder} はこのマシンと Dev Container の両方で開いていたため、1 つのワークスペースにまとめました。`,
@@ -158,7 +144,7 @@ function migrateToVersion12(object: Record<string, unknown>): string[] {
     record["location"] = { kind: "local" };
     record["agents"] = [];
     delete record["last_agent_id"];
-    plain.set(locationKey({ kind: "local", path: folder }), record);
+    plain.set(here, record);
     kept.push(record);
   }
   object["workspaces"] = kept;
@@ -193,10 +179,9 @@ function migrateToVersion12(object: Record<string, unknown>): string[] {
 }
 
 /**
- * What the person is told of the keys of `smart_buttons` nothing reads: the
- * place Smart Buttons had in a terminal is retired, and any other is not
- * known. The file opens all the same — it is the record of the Workspaces and
- * their Agents too — and the next save is without them, so this is said once.
+ * What the person is told of the keys of `smart_buttons` nothing reads. The
+ * file opens all the same (it is the record of the Workspaces and their Agents
+ * too), and the next save is without them, so this is said once.
  */
 function smartButtonsNote(object: Record<string, unknown>): string | undefined {
   const table = object["smart_buttons"];
@@ -218,11 +203,7 @@ function smartButtonsNote(object: Record<string, unknown>): string | undefined {
   return notes.length === 0 ? undefined : notes.join("");
 }
 
-/**
- * Version 13: the zoom's pixel offset (version 9) as the step nearest the size
- * it made (`terminalZoomFromOffset`). An offset that is not one — not a
- * number, or not whole — is left for the decoder to refuse as it always was.
- */
+/** The zoom's pixel offset as the step nearest the size it made. */
 function migrateToVersion13(object: Record<string, unknown>): void {
   const terminal = object["terminal"];
   if (!isRecord(terminal)) return;
@@ -235,10 +216,10 @@ function migrateToVersion13(object: Record<string, unknown>): void {
 }
 
 /**
- * Version 15: an Agent's `profile_secrets` (names in DevHub's store) as
- * `profile_secret_env`, each name as its reference in `devhub://local/`,
- * where `devhub --tell secrets migrate` moves the store's items. A value
- * that is not a name is left as it is, for the profile to refuse.
+ * An Agent's `profile_secrets` (names in DevHub's store) as references in
+ * `devhub://local/`, where `devhub --tell secrets migrate` moves the store's
+ * items. A value that is not a name is left as it is, for the profile to
+ * refuse.
  */
 function migrateToVersion15(object: Record<string, unknown>): void {
   for (const workspace of recordsIn(object["workspaces"])) {
@@ -318,17 +299,15 @@ function sayLaunchProfile(
 }
 
 /**
- * Version 23: what an older file left to be inferred, said, and the words this
- * build has no more, as what they mean now; and what the person has to be told
- * of it, if anything. What version 23 has no more is not read.
- *
+ * What an older file left to be inferred, said, and the words this build has no
+ * more, as what they mean now; and what the person has to be told of it, if
+ * anything.
  * - A Workspace with no `location` (version 4) was a folder on this machine.
- * - One with no `pinned` was the person's when it was not managed, and one
- *   that holds a managed Agent is managed.
+ * - One with no `pinned` was the person's when it was not managed, and one that
+ *   holds a managed Agent is managed.
  * - An Agent's `temporary_name` was its label too, whoever gave it, with
- *   `named` when a person had: one that is only DevHub's label (its
- *   profile's name, with its number or without) is nobody's name.
- * - The profile an Agent was launched with (`sayLaunchProfile`).
+ *   `named` when a person had: one that is only DevHub's label (its profile's
+ *   name, with its number or without) is nobody's name.
  * - An Agent's `unread` was yes or no: yes was a question it had waiting.
  * - A Workspace was written down in the middle of its close. That close was
  *   never finished and cannot be resumed: the Workspace is open.
@@ -378,9 +357,29 @@ function migrateToVersion23(
     : `${untold.join("、")}がどの CLI で動いていたかを、保存されていた状態からは確かめられませんでした。エージェントは起動していないものとして残しています。行から再試行するか、閉じてください。`;
 }
 
+/** What was closed is named by its `kind`; the panes' arrangement is not read. */
+function migrateToVersion24(
+  object: Record<string, unknown>,
+): string | undefined {
+  for (const entry of recordsIn(object["recently_closed"])) {
+    const page = entry["page"];
+    if (entry["kind"] !== "page" || !isRecord(page)) continue;
+    const { of, page: extension, ...rest } = page;
+    entry["page"] =
+      of === "page"
+        ? { ...rest, kind: "extension", extension }
+        : { ...rest, kind: of };
+  }
+  return recordsIn(object["workspaces"]).some(
+    (workspace) => workspace["terminal_layout"] !== undefined,
+  )
+    ? "ペーンの並びは、今回の更新で一度だけ既定に戻りました。動いているターミナルとエージェントは、それぞれ 1 つのタブに並んでいます。"
+    : undefined;
+}
+
 /**
- * An older file's document moved forward to this version, in place, before it
- * is read; and what of it the person has to be told, a sentence each.
+ * In place; what is answered is what the person has to be told, a sentence
+ * each.
  */
 export function moveForward(
   object: Record<string, unknown>,
@@ -399,5 +398,7 @@ export function moveForward(
   const untold =
     version < 23 ? migrateToVersion23(object, profiles) : undefined;
   if (untold !== undefined) migrationNotes.push(untold);
+  const rearranged = version < 24 ? migrateToVersion24(object) : undefined;
+  if (rearranged !== undefined) migrationNotes.push(rearranged);
   return migrationNotes;
 }

@@ -1,8 +1,6 @@
 /**
  * What a part's own side answers its host, whichever runs it: a process
- * (`runner.ts`) or a Worker (`extensionUiRunner/worker.ts`). `part/activate`
- * with the context (`context.ts`), another part's `part/call`, a
- * subscription's `part/event`.
+ * (`runner.ts`) or a Worker (`extensionUiRunner/worker.ts`).
  */
 
 import type { PartModule } from "../../../../../packages/extension-api/devhub.js";

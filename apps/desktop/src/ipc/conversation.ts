@@ -7,25 +7,21 @@
  * the engine used. Nothing else crosses: the page never learns a protocol,
  * and nobody learns what the page drew.
  *
- * The snapshot and the events come over a `MessagePort` to the engine that
- * main hands the page (`CONVERSATION_PORT_CHANNEL`), so they never pass main;
- * the rest of an attachment (the draft, the words held for the composer) and
- * every request are main's. A conversation run in main itself — the engine given up on —
- * sends its snapshot with the attachment and its events on `events`.
+ * The snapshot and the events come over a `MessagePort` to the engine that main
+ * hands the page (`CONVERSATION_PORT_CHANNEL`), so they never pass main; the
+ * rest of an attachment (the draft, the words held for the composer) and every
+ * request are main's.
  *
  * Every request resolves when it has been done and rejects when it has not,
  * with the failure in the app's own error shape (`shell/failure.ts` reads it
  * back), so the page hands a rejection to its root and has nothing to decide.
  *
- * What is asked about a conversation (`CONVERSATION_CALLS`) is asked by the
- * window's document and by a phone's page, which are answered alike and are
- * two families: which of it is the phone's is said by name
- * (`PHONE_CONVERSATION_CALLS`). How a conversation is followed is each one's
- * own: `CONVERSATION_STREAM_CALLS` and the port here, and the phone's stream
- * (`main/web/webConversations.ts`).
+ * How a conversation is followed is each page's own: by
+ * `CONVERSATION_STREAM_CALLS` and the port here, and by a phone's page over its
+ * stream (`main/web/webConversations.ts`).
  */
 
-import { MESSAGE_PICTURES } from "../model/pictures.js";
+import { MESSAGE_PICTURES, pictureNames } from "../model/pictures.js";
 import type { FilePlace } from "../model/editorFileAt.js";
 import type {
 	PastSession,
@@ -33,43 +29,10 @@ import type {
 	SessionScope,
 	PreviewLine,
 } from "../model/pastSession.js";
-import { session, agentProfile, pending } from "./takes.js";
-import type { SessionId, AgentId, AgentProfileId } from "../model/ids.js";
-import type { CliDefaults } from "../model/cliDefaults.js";
-import type { PersonsLoopRequest } from "../model/agentLoop.js";
-import type { GoalRequest } from "../model/goal.js";
-import type { AgentProfileChoice } from "../model/profileChoices.js";
 import {
-	attachedImages,
-	entryId,
-	pendingId,
-	requestId,
-	SETTING_NAMES,
-} from "../model/conversation.js";
-import type {
-	ConversationEvent,
-	EntryId,
-	HeldReceipt,
-	PendingId,
-	RequestAnswer,
-	RequestId,
-	RewindOutcome,
-	SentMessage,
-	SettingName,
-	Transcript,
-} from "../model/conversation.js";
-import type { DraftLeft, Unsent } from "../model/draft.js";
-import {
-	acts,
-	type Bridge,
-	type Call,
-	call,
-	family,
-	push,
-	reads,
-} from "./calls.js";
-import { embedCalls } from "./embeds.js";
-import {
+	session,
+	agentProfile,
+	pending,
 	absolutePath,
 	agent,
 	count,
@@ -93,6 +56,39 @@ import {
 	text,
 	whole,
 } from "./takes.js";
+import type { SessionId, AgentId, AgentProfileId } from "../model/ids.js";
+import type { CliDefaults } from "../model/cliDefaults.js";
+import type { PersonsLoopRequest } from "../model/agentLoop.js";
+import type { GoalRequest } from "../model/goal.js";
+import type { AgentProfileChoice } from "../model/profileChoices.js";
+import {
+	attachedImages,
+	entryId,
+	pendingId,
+	requestId,
+	SETTING_NAMES,
+	type ConversationEvent,
+	type EntryId,
+	type HeldReceipt,
+	type PendingId,
+	type RequestAnswer,
+	type RequestId,
+	type RewindOutcome,
+	type SentMessage,
+	type SettingName,
+	type Transcript,
+} from "../model/conversation.js";
+import type { DraftLeft, Unsent } from "../model/draft.js";
+import {
+	acts,
+	type Bridge,
+	type Call,
+	call,
+	family,
+	push,
+	reads,
+} from "./calls.js";
+import { embedCalls } from "./embeds.js";
 import { sessionElsewhere, sessionScope } from "./sessions.js";
 
 /**
@@ -110,9 +106,7 @@ export type ConversationEventBatch = readonly (readonly [
 
 /**
  * Where event `revision` stands to `last`, the last one a reader has: it has
- * it, it is the next, or events between them are missing. What each reader
- * keeps as its last is its own: the phone's page what it was sent, a pane what
- * it folded, main what a page that went away can go on from.
+ * it, it is the next, or events between them are missing.
  */
 export function eventPlace(
 	last: number,
@@ -122,10 +116,6 @@ export function eventPlace(
 	return revision === last + 1 ? "next" : "gap";
 }
 
-/**
- * Where in a file a link in the conversation points, beyond the file itself:
- * a line (and column), or a range of lines. One-based, as every editor counts.
- */
 const place = such(whole, (at) => at >= 1, "counted from 1");
 const location = { line: place, column: place };
 export const filePlace: Take<FilePlace> = such(
@@ -142,10 +132,9 @@ const mcpRequest = kinds("action", {
 });
 export type McpRequestWire = Taken<typeof mcpRequest>;
 
-/** A conversation up to `revision`: the events after it follow. */
 export interface ConversationSnapshot {
 	readonly transcript: Transcript;
-	/** The number of the last event folded into `transcript`; the next event is one more. */
+	/** Of the last event folded into `transcript`. */
 	readonly revision: number;
 }
 
@@ -156,17 +145,13 @@ export interface ConversationAttachment extends ConversationSnapshot {
 	 * page that reads it over a network (`web/conversations.ts`).
 	 */
 	readonly partial?: true;
-	/**
-	 * What the person was typing to this Agent and had not sent, as last
-	 * reported by `saveDraft` (`drafts.ts`) — before a restart of DevHub too. Empty when
-	 * there is none.
-	 */
+	/** Its draft as main has it (`DRAFT_CALLS.getDraft`). */
 	readonly draft: string;
 }
 
 /**
- * What main answers an attach with: all but the conversation, which the page
- * asks the engine of `port`'s generation for (`CONVERSATION_PORT_CHANNEL`).
+ * All but the conversation, which the page asks the engine of `port`'s
+ * generation for (`CONVERSATION_PORT_CHANNEL`).
  */
 export interface ConversationAttachReply
 	extends Omit<ConversationAttachment, keyof ConversationSnapshot | "partial"> {
@@ -178,7 +163,7 @@ export type ConversationEventListener = (
 	event: ConversationEvent,
 ) => void;
 
-/** What is asked about the one Agent whose conversation it is, whom every request names first. */
+/** Every request names the Agent first. */
 const about = <S extends (agentId: AgentId, ...rest: never[]) => unknown>(
 	...rest: NamedTakes<Rest<S>>
 ): Call<S, [AgentId, ...Rest<S>]> =>
@@ -198,10 +183,9 @@ type Rest<S> = S extends (
 const entry = made(entryId, "an entry's id");
 const setting = oneOf(...SETTING_NAMES);
 
-/** Pictures the person attached, of a kind an Agent can be sent. */
 export const images = readBy(
 	attachedImages,
-	`a list of images' own bytes, each one of ${MESSAGE_PICTURES.map(({ name }) => name).join(", ")}`,
+	`a list of images' own bytes, each one of ${pictureNames(MESSAGE_PICTURES)}`,
 );
 
 /** A person's message; what else it holds is dropped, for a page cannot claim to be an injection. */
@@ -227,10 +211,9 @@ const requestAnswer = kindsOf<RequestAnswer, "kind">("kind", {
 	},
 });
 
-/** What is wanted, in words: one at least. */
 const words = such(text, (said) => said.trim() !== "", "words");
 
-const goalRequest = kindsOf<GoalRequest, "action">("action", {
+const goalRequest = kindsOf<GoalRequest, "kind">("kind", {
 	set: { objective: words, tokenBudget: optional(count) },
 	pause: {},
 	resume: {},
@@ -238,30 +221,26 @@ const goalRequest = kindsOf<GoalRequest, "action">("action", {
 });
 
 /** The person's: an Agent's own `next` comes by `devhub --tell` alone. */
-const loopRequest = kindsOf<PersonsLoopRequest, "action">("action", {
+const loopRequest = kindsOf<PersonsLoopRequest, "kind">("kind", {
 	set: { instruction: text, every: optional(count), times: optional(count) },
 	pause: {},
 	resume: {},
 	stop: {},
 });
 
-/** What is asked about a conversation, whoever asks. */
 const ASKED = {
 	/**
 	 * Hand DevHub the person's message, its images each its own bytes
-	 * (`source.kind` "data"). It is held in the conversation, on disk, once
-	 * this resolves (`Transcript.pending`), whatever the Agent and its machine
-	 * are doing; one that rejects is not held anywhere. The same id asked for
-	 * again is the same message. `left` is what its field's draft is from then
-	 * on (`Drafts.sending`).
+	 * (`source.kind` "data"). It is held in the conversation, on disk, once this
+	 * resolves (`Transcript.pending`), whatever the Agent and its machine are
+	 * doing; one that rejects is not held anywhere.
 	 */
 	send: about<
 		(agentId: AgentId, message: SentMessage, left: DraftLeft) => HeldReceipt
 	>(["message", sentMessage], ["left", draftLeft]),
 	/**
-	 * Hold a waiting message while the person changes it: it is not written
-	 * until `editPending` or `stopEditingPending`, or until who asked detaches
-	 * or goes away, which gives every such edit of its own up.
+	 * Held back until `editPending` or `stopEditingPending`, or until who asked
+	 * detaches or goes away (`HeldState`).
 	 */
 	startEditingPending: about<(agentId: AgentId, pending: PendingId) => void>([
 		"pending",
@@ -285,72 +264,53 @@ const ASKED = {
 		"pending",
 		pending,
 	]),
-	/** The person's words to a subagent whose `spawns.takesMessages` is true. */
 	instruct: about<(agentId: AgentId, subagent: EntryId, text: string) => void>(
 		["subagent", entry],
 		["text", text],
 	),
 	interrupt: about<(agentId: AgentId) => void>(),
-	/** Stop one of the background tasks, by its `RunningTask.id`, whose `stoppable` is true. */
 	stopTask: about<(agentId: AgentId, task: string) => void>(["task", text]),
-	/**
-	 * Move what the turn waits on to the background
-	 * (`Transcript.foregroundTasks`): one call's work, or with no call, all of
-	 * it (Ctrl+B).
-	 */
+	/** Without `call`, all the turn waits on (`Transcript.foregroundTasks`). */
 	runInBackground: about<(agentId: AgentId, call: EntryId | undefined) => void>(
 		["call", optional(entry)],
 	),
 	answer: about<
 		(agentId: AgentId, request: RequestId, answer: RequestAnswer) => void
 	>(["request", made(requestId, "a question's id")], ["answer", requestAnswer]),
-	/**
-	 * Ask a question on the side (`/btw`, `model/aside.ts`): resolves once it
-	 * is among `Transcript.asides`, where what comes of it is said. Refused,
-	 * with the reason, when nothing could answer it.
-	 */
+	/** `/btw` (`AgentConversation.aside`). */
 	askAside: about<(agentId: AgentId, question: string) => void>([
 		"question",
 		words,
 	]),
-	/** Take every side question away, with its answer. */
 	clearAsides: about<(agentId: AgentId) => void>(),
-	/** Cancel what `Transcript.limitResume` says DevHub will do, or dismiss why it failed. */
+	/** Cancel it (`Transcript.limitResume`), or dismiss why it failed. */
 	cancelLimitResume: about<(agentId: AgentId) => void>(),
 	/**
-	 * Follow the conversation again after a failure stopped it
-	 * (`AgentFailureStateWire.retryable`, the pane's Retry). Resolves once the
+	 * The pane's Retry (`AgentFailureStateWire.retryable`). Resolves once the
 	 * failure is cleared; the next round follows the journal again.
 	 */
 	followAgain: about<(agentId: AgentId) => void>(),
 	/**
-	 * Take the conversation back to before `message`, one of `rewindTargets`.
-	 * Refused, with the reason, when it cannot be rewound to now.
+	 * `message` is one of `rewindTargets`. Refused, with the reason, when it
+	 * cannot be rewound to now.
 	 */
 	rewind: about<(agentId: AgentId, message: EntryId) => RewindOutcome>([
 		"message",
 		entry,
 	]),
 	/**
-	 * Answer Claude's 5-hour-limit question for every Agent stopped at that
-	 * limit: `api` (「API で続ける」) switches them to the API key and goes
-	 * on, `wait` (「待つ」) leaves them for the reset.
+	 * Answer Claude's 5-hour-limit question, for every Agent stopped at that
+	 * limit.
 	 */
 	answerApiAsk: about<(agentId: AgentId, choice: ApiAnswer) => void>([
 		"choice",
 		oneOf("api", "wait"),
 	]),
-	/**
-	 * Stop the GUI Agent's CLI and start it again on its session (`/restart`),
-	 * asking first on the confirmation sheet when the Agent is not idle, as
-	 * the Sidebar's Restart Session does.
-	 */
+	/** `/restart` (`restart_agent`, `model/intents.ts`). */
 	restartSession: about<(agentId: AgentId) => void>(),
-	/** The earlier sessions a GUI Agent's `/resume` offers: its Workspace's, or every directory's. */
 	listSessions: about<
 		(agentId: AgentId, scope: SessionScope) => readonly PastSession[]
 	>(["scope", sessionScope]),
-	/** The last exchanges of one of them, read on demand. */
 	previewSession: about<
 		(
 			agentId: AgentId,
@@ -383,33 +343,26 @@ const ASKED = {
 		["id", text],
 	),
 	/**
-	 * Ask the Agent's CLI about its MCP servers, or reconnect, enable or
-	 * disable one. Resolves once the request is written; what the CLI
-	 * answers is in `Transcript.mcp`.
+	 * Resolves once the request is written; what the CLI answers is in
+	 * `Transcript.mcp`.
 	 */
 	mcp: about<(agentId: AgentId, request: McpRequestWire) => void>([
 		"request",
 		mcpRequest,
 	]),
-	/**
-	 * Sign in to one of the Agent's MCP servers: its CLI's own `mcp login`,
-	 * run on the Agent's machine and shown in `Transcript.mcpSignIn`.
-	 * Resolves once it has started.
-	 */
+	/** Shown in `Transcript.mcpSignIn`. Resolves once it has started. */
 	signIn: about<(agentId: AgentId, server: string) => void>(["server", text]),
 	/** A line for the running sign-in's prompt (the redirect URL pasted back). */
 	signInInput: about<(agentId: AgentId, text: string) => void>(["text", text]),
 	cancelSignIn: about<(agentId: AgentId) => void>(),
-	/** Put away a sign-in that has ended. */
 	dismissSignIn: about<(agentId: AgentId) => void>(),
 	...embedCalls<[agentId: AgentId], [AgentId]>(["agentId", agent]),
 	/**
 	 * Open a file on the Agent's machine (an absolute path `resolvePaths`
-	 * answered) in the editor of the open Workspace that contains it, else
-	 * of the Agent's own Workspace, at `range`. Rejects, with the reason,
-	 * when the file is gone or there is no editor to open it in. `over`: in
-	 * an Editor window over the Agent's own pane (a glance, Alt+click), which
-	 * shows the conversation again when the window closes.
+	 * answered) at `range`, in the Workspace `routeAgentOpen` names. Rejects, with
+	 * the reason, when the file is gone or there is no editor to open it in.
+	 * `over`: a glance (Alt+click), in an Editor window over the Agent's own pane,
+	 * which shows the conversation again when the window closes.
 	 */
 	openFile: about<
 		(
@@ -424,23 +377,17 @@ const ASKED = {
 		["over", optional(flag)],
 	),
 	/**
-	 * The model and effort a new session of the Agent's profile starts on,
-	 * and who says each (`model/cliDefaults.ts`). `undefined` for a CLI
-	 * DevHub starts on no model of its own, and for a profile no longer in the
-	 * settings, which starts no session.
+	 * `undefined` for a CLI DevHub starts on no model of its own, and for a
+	 * profile no longer in the settings, which starts no session.
 	 */
 	cliDefaults: about<(agentId: AgentId) => CliDefaults | undefined>(),
 	/**
-	 * The profiles the Agent can be switched to: its CLI's, each with what it
-	 * is for and what its plan has left as last read (`profileChoices.ts`).
-	 * Read when the picker opens; nothing is asked of a CLI for it.
+	 * Read when the picker opens; nothing is asked of a CLI for it
+	 * (`profileChoices.ts`).
 	 */
 	profileChoices: about<(agentId: AgentId) => readonly AgentProfileChoice[]>(),
 	/**
-	 * Switch the Agent to another profile of its CLI: its CLI started again on
-	 * the same session from it, the Agent, its pane and its conversation kept
-	 * (Restart Session from the profile), asking first on the confirmation
-	 * sheet when the Agent is not idle. Refused, in the person's words, before
+	 * `restart_agent` (`model/intents.ts`). Refused, in the person's words, before
 	 * anything is touched.
 	 */
 	switchProfile: about<(agentId: AgentId, profileId: AgentProfileId) => void>([
@@ -461,28 +408,23 @@ const ASKED = {
 export type ApiAnswer = "api" | "wait";
 
 /**
- * What the window's document asks about a conversation: its alone, for a
- * second page able to `send` would be a second place a person's words come
- * from.
+ * The window's document's alone: a second page able to `send` would be a second
+ * place a person's words come from.
  */
 export const CONVERSATION_CALLS = family(
 	"conversation",
 	{
 		...ASKED,
 		/**
-		 * Ask the Agent's CLI to set, pause, resume or clear its goal, as
-		 * `SessionFacts.goals` allows. Resolves once the request is written,
-		 * whatever the turn is doing; the goal as the CLI then holds it is
-		 * `Transcript.goal`.
+		 * What the CLI can be asked is `SessionFacts.goals`. Resolves once the
+		 * request is written, whatever the turn is doing; the goal as the CLI then
+		 * holds it is `Transcript.goal`.
 		 */
 		goal: about<(agentId: AgentId, request: GoalRequest) => void>([
 			"request",
 			goalRequest,
 		]),
-		/**
-		 * Set, pause, resume or stop the Agent's loop (`Transcript.loop`), as
-		 * the person: kept once it resolves.
-		 */
+		/** Kept once it resolves. */
 		loop: about<(agentId: AgentId, request: PersonsLoopRequest) => void>([
 			"request",
 			loopRequest,
@@ -492,9 +434,9 @@ export const CONVERSATION_CALLS = family(
 );
 
 /**
- * What a phone's page asks about a conversation (`docs/web-ui.md`, "What a
- * phone may do"): what is named here and in `PHONE_EDIT_CALLS`, and nothing else. An Agent's goal and
- * its loop are the desktop's alone.
+ * With `PHONE_EDIT_CALLS`, all a phone's page asks about a conversation
+ * (`docs/web-ui.md`, "What a phone may do"). An Agent's goal and its loop are
+ * the desktop's alone.
  */
 export const PHONE_CONVERSATION_CALLS = family("phoneConversation", {
 	send: acts(ASKED.send),
@@ -534,8 +476,8 @@ export const PHONE_CONVERSATION_CALLS = family("phoneConversation", {
 });
 
 /**
- * What a phone's page asks that is held for its phone until it is given up
- * (`HeldEditor`): the answer is told whose it is.
+ * Held for its phone until it is given up (`HeldEditor`): the answer is told
+ * whose it is.
  */
 export const PHONE_EDIT_CALLS = family(
 	"phoneEdit",
@@ -552,10 +494,7 @@ export const CONVERSATION_STREAM_CALLS = family(
 	{
 		attach: about<(agentId: AgentId) => ConversationAttachReply>(),
 		detach: about<(agentId: AgentId) => void>(),
-		/**
-		 * The conversation engine was replaced (it ended and was started again,
-		 * or given up on): every attachment is attached again.
-		 */
+		/** Every attachment is attached again (`onRestarted`). */
 		restarted: push<undefined>(),
 	},
 	"window",
@@ -564,12 +503,10 @@ export const CONVERSATION_STREAM_CALLS = family(
 /**
  * main → page: `({ generation })` with one transferred `MessagePort` — the
  * page's port to the conversation engine of that generation
- * (`main/agentEngine/protocol.ts`, `PageToEngine` and `EngineToPage`). In no
- * family: a push does not hand on the port that crosses with it.
+ * (`main/agentEngine/protocol.ts`, `PageToEngine` and `EngineToPage`).
  */
 export const CONVERSATION_PORT_CHANNEL = "devhub:conversation:port";
 
-/** `window.devhub.conversation`: what it is asked, and how it is followed. */
 export interface ConversationApi extends Bridge<typeof CONVERSATION_CALLS> {
 	/**
 	 * The conversation so far, and every event after it to `onEvent`, until
@@ -579,11 +516,10 @@ export interface ConversationApi extends Bridge<typeof CONVERSATION_CALLS> {
 		agentId: AgentId,
 		onEvent: ConversationEventListener,
 		/**
-		 * This attachment is over, and the page attaches afresh: the engine
-		 * holding the conversation was replaced (the new one replayed the
-		 * journal, so the conversation is the same); or, on a phone, the
-		 * attachment was the end of a long conversation, and all of it is there
-		 * now (`src/web/conversations.ts`).
+		 * This attachment is over, and the page attaches afresh: the engine holding
+		 * the conversation was replaced (the new one replayed the journal, so the
+		 * conversation is the same); or, on a phone, the attachment was `partial`,
+		 * and all of it is there now.
 		 */
 		onRestarted: () => void,
 		/** The entry the pane opens on when that is not the end: a phone reads up to it first. */

@@ -32,30 +32,19 @@ Five rules hold everywhere:
 
 ## The attachment
 
-```ts
-interface ContainerAttachment {
-  readonly ref: ContainerRef;
-  readonly user?: string; // else the dev container's, else the image's
-  readonly startedId?: string; // the id DevHub started, for shutdownAction
-}
-type ContainerRef =
-  | { by: "name"; name: string } // docker's name
-  | { by: "compose"; project: string; service: string } // a Compose service's container
-  | { by: "devcontainer"; configFile: string }; // with the folder: the dev container labels
-```
-
-It is a field of the Workspace (`Workspace.container`, `model/workspace.ts`), made
-only by `containerAttachment`, which refuses a name, a label, a user or an id
-Docker would not take, and kept in the state file as
-`workspaces[].container`. The Workspace's key stays its folder's, so a folder and
-that folder with its container are one Workspace.
+`ContainerAttachment` (`model/container.ts`) is a `ref` that names the container
+(by Docker's name, by a Compose project and service, or by the definition a dev
+container was made from), a user, and the id DevHub started. It is a field of
+the Workspace (`Workspace.container`, `model/workspace.ts`), made only by
+`containerAttachment`, which refuses a name, a label, a user or an id Docker
+would not take, and kept in the state file as `workspaces[].container`. The
+Workspace's key stays its folder's, so a folder and that folder with its
+container are one Workspace.
 
 - **Finding it** is one `docker ps --all` on the machine, filtered by the ref: by
   `name=^/<name>$`, by Compose's `com.docker.compose.project` and `.service`
   labels, or by `devcontainer.local_folder` (the Workspace's folder) and
-  `devcontainer.config_file`. None is "gone"; two are refused, naming both. The
-  id found is held and asked for again after a wake and when a command says it is
-  gone or stopped.
+  `devcontainer.config_file`. None is "gone"; two are refused, naming both.
 - **`docker` is the person's program on the machine**, resolved like `git` and
   run in the machine's login environment, so the person's Docker context is
   honoured.
@@ -164,18 +153,20 @@ There is one toolchain per machine, folder, ref and user.
   chat, the board, the file tree) gives the Workspace's default: its folder on
   its machine. `--cwd` names a folder of the machine's.
 - **The container terminal** is `DevHub: Open Container Terminal`, the explicit
-  way, offered on a Workspace that has a container. It is a terminal like any
-  other, its PTY on the machine running `docker exec -it [-u <user>] -e
-DEVHUB_TERMINAL=<mark> -w <folder as the container names it> <id> /bin/sh -c <script>`, where the script runs the
-  shell `getent passwd` names for the user (`/bin/sh` for none, a missing one,
-  `nologin` or `false`), not `terminal.shell`, which names one of the machine's. So it needs no tmux in the container. It is given the
-  `DOCKER_*` variables of the machine's login environment, since a tmux window
-  starts from the tmux server's. It ends with its shell, or with the container.
-  The machine sees only `docker` in front of it, so what runs there is asked of
-  the container (one `docker exec`, its shell found by the `DEVHUB_TERMINAL` it
-  was started with): its idle shell is a prompt as the machine's is, and closes
-  as one. A container that does not say within 3 s leaves `docker` standing as
-  the program: what is not known is not thrown away.
+way, offered on a Workspace that has a container. It is a terminal like any
+other, its PTY on the machine running `docker exec -it [-u <user>] -e
+DEVHUB_TERMINAL=<mark> -w <folder as the container names it> <id> /bin/sh -c
+<script>`, where the script runs the shell `getent passwd` names for the user
+(`/bin/sh` for none, a missing one, `nologin` or `false`), not `terminal.shell`,
+which names one of the machine's. So it needs no tmux in the container. It is
+given the `DOCKER_*` variables of the machine's login environment, since a tmux
+window starts from the tmux server's. It ends with its shell, or with the
+container. The machine sees only `docker` in front of it, so what runs there is
+asked of the container (one `docker exec`, its shell found by the
+`DEVHUB_TERMINAL` it was started with): its idle shell is a prompt as the
+machine's is, and closes as one. A container that does not say within
+`CONTAINER_ANSWER_MS` leaves `docker` standing as the program: what is not known
+is not thrown away.
 - **`:!`, filters, `:r !` and `:w !`** run in the toolchain (`editor.md`, "Shell
   commands"), in the mapped folder, with `%` mapped. `:machine {cmd}` runs one on
   the machine instead.
@@ -189,11 +180,11 @@ DEVHUB_TERMINAL=<mark> -w <folder as the container names it> <id> /bin/sh -c <sc
 **Attach to a running container**: `DevHub: Attach Container…` (the row's menu,
 the command line) lists the machine's running containers in the quick pick. Those
 that bind-mount the Workspace's folder or an ancestor of it can be chosen; the
-others are listed with the reason (`mounts nothing of ~/src/app`), since their
-toolchain would see other files. The ref names this folder's dev container by its
-definition, else a Compose service, when it is the only container with those
-labels, else the container by name. Nothing in the container is changed.
-`DevHub: Detach Container` removes the attachment.
+others are listed with the reason, since their toolchain would see other files.
+The ref names this folder's dev container by its definition, else a Compose
+service, when it is the only container with those labels, else the container by
+name. Nothing in the container is changed. `DevHub: Detach Container` removes the
+attachment.
 
 `main/shell/containers.ts` holds the one path that makes an attachment
 (`verifiedAttachment`), for the quick pick and an extension's
@@ -241,9 +232,9 @@ labels, else the container by name. Nothing in the container is changed.
   a toolchain that runs git itself. What cannot be told or written leaves the
   mounts out and is said in the log; it never fails the build.
 - **`shutdownAction`** is read from the `devcontainer.metadata` label; unstated is
-  `stopCompose` for a Compose container, else `stopContainer`. At the end of a
-  Workspace's close the container is stopped only if DevHub started that very one,
-  it runs, and no other open Workspace's attachment on that machine finds it. A
+  `stopCompose` for a Compose container, else `stopContainer`. It is done at the
+  end of a Workspace's close, to the very container DevHub started and to no
+  other, unless another open Workspace's attachment on that machine finds it. A
   failure is said and does not fail the close.
 
 **An extension's row** can attach too: `workspace.attachContainer(ref)` needs the

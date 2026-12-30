@@ -1,7 +1,6 @@
 /* DevHub's carets and highlights (`monaco/view.ts`): in the Editor's windows
    and in a page's code and diff views, wherever they are drawn. */
 
-/* Outside insert mode the carets are DevHub's: Monaco's own is hidden. */
 .devhub-own-carets .cursors-layer {
   display: none;
 }
@@ -10,14 +9,9 @@
   background: var(--devhub-editor-caret);
 }
 
-/* The caret of a view without the keys (another window is current, the
-   other side of a comparison, or its pane does not have them: the file
-   tree, a picker, a command line, another pane, the window in the
-   background; `shell/window/paneKeys.ts`, the answer a terminal's cursor
-   reads too): the hollow block every page's cursor is without the keys, a
-   hairline in the cursor colour inside the same cell, the text on the plain
-   ground (`control.css`'s is the terminal's). The selections of such a view
-   are Monaco's inactive ones. */
+/* The caret of a view without the keys (`HAS_KEYS` in `monaco/view.ts`): the
+   hollow block every page's cursor is then, inside the same cell, the text on
+   the plain ground (`control.css`'s is the terminal's). */
 .devhub-own-carets:not(.devhub-has-keys) .devhub-caret {
   background: transparent;
   box-shadow: inset 0 0 0 var(--hairline) var(--devhub-editor-caret-line);
@@ -41,9 +35,7 @@
   background: var(--devhub-editor-yank);
 }
 
-/* Invisible and confusable characters (`monaco/invisibles.ts`). The width of
-   a space is kept; the marks are the warning colour, as faint as the kind
-   allows. */
+/* `docs/editor.md`, "Invisible characters". */
 .devhub-invisible-nbsp,
 .devhub-invisible-zerowidth,
 .devhub-invisible-control {
@@ -59,7 +51,6 @@
   box-shadow: inset 0 -1px 0 var(--severity-warning);
 }
 
-/* U+3000 is Japanese prose, not a mistake: a hairline box, only under 'list'. */
 .devhub-invisible-ideographic {
   box-shadow: inset 0 0 0 var(--hairline)
     color-mix(in srgb, var(--primary) 18%, transparent);

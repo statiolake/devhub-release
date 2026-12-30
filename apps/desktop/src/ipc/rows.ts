@@ -6,14 +6,9 @@ import { agent, takes, workspace } from "./takes.js";
 
 export const ROW_CALLS = family("rows", {
 	/**
-	 * Get rid of a workspace, whatever kind of workspace it is.
-	 *
-	 * **The one path.** The sidebar's close button, `Cmd+Q Shift+W` and
-	 * `Cmd+Q X` on a workspace row all come here, because "close this" has to
-	 * mean one thing: an ordinary workspace is closed, and a worktree is
-	 * deleted — without a question when there is nothing in it to lose, and with
-	 * the three-way one when there is. It answers nothing, because what happens
-	 * next may be a question; the projection says how it ended.
+	 * By the one path, whatever kind it is (`closeWorkspaceOrWorktree`). It
+	 * answers nothing, because what happens next may be a question; the projection
+	 * says how it ended.
 	 */
 	closeWorkspace: call<(workspaceId: WorkspaceId) => void>({
 		heard: takes(["workspaceId", workspace]),
@@ -29,9 +24,8 @@ export const ROW_CALLS = family("rows", {
 		phone: "acts",
 	}),
 	/**
-	 * Choose a container on the Workspace's machine and attach it as its
-	 * toolchain: the row menu's Attach Container…, which main answers with
-	 * the quick pick (`DevHub: Attach Container…`).
+	 * The row menu's Attach Container…, which main answers with the quick pick
+	 * (`DevHub: Attach Container…`).
 	 */
 	attachContainer: call<(workspaceId: WorkspaceId) => void>({
 		heard: takes(["workspaceId", workspace]),

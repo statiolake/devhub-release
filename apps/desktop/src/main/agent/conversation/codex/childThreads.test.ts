@@ -1,5 +1,3 @@
-/** Codex's subagents, each a thread of its own. */
-
 import { describe, expect, it } from "vitest";
 import {
 	CHILD,
@@ -10,10 +8,11 @@ import {
 	outline,
 	ready,
 	aCodexTurn,
+	replayOf,
+	askingForThread,
 } from "./adapter.testKit.js";
 import { RESTART_MARK } from "../journalMarks.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
-import { applyEvent } from "../../../../model/transcriptFold.js";
 import { entryId } from "../../../../model/conversation.js";
 import { aSend } from "../commands.testKit.js";
 
@@ -55,7 +54,6 @@ describe("subagents", () => {
 			"Explorer/succeeded",
 			"explorer/succeeded",
 		]);
-		// A subagent's turn does not end the conversation's turn.
 		expect(harness.entry(`${CHILD}/child-say`)).toMatchObject({
 			parent: `${MAIN}/item-spawn`,
 		});
@@ -147,7 +145,6 @@ describe("subagents", () => {
 	});
 
 	describe("stopped from the background tasks", () => {
-		const CHILD = "00000000-0000-7000-8000-00000000000b";
 		const SPAWN = `${MAIN}/item-spawn`;
 
 		function delegated(): { harness: Harness; lines: string[] } {
@@ -437,9 +434,8 @@ describe("subagents", () => {
 });
 
 /**
- * Multi-agent v2, which codex-cli 0.158.0 runs: a spawn call is reported as
- * a `subAgentActivity` `started` item named by the call's id, with no
- * `collabAgentToolCall`, and the subagent's thread may have begun before it.
+ * Multi-agent v2: the subagent's thread may have begun before its call is
+ * reported.
  */
 describe("multi-agent v2 subagents", () => {
 	const A = "00000000-0000-7000-8000-00000000000b";
@@ -624,24 +620,14 @@ describe("multi-agent v2 subagents", () => {
 
 	it("rebuilds the same transcript from the journals and writes nothing", () => {
 		const live = delegated();
-		const replayed = new Harness();
-		for (const line of live.written) {
-			for (const event of replayed.adapter.sent(line).events)
-				replayed.transcript = applyEvent(replayed.transcript, event);
-		}
-		for (const line of live.received) replayed.receive(line);
+		const replayed = replayOf(live);
 		expect(replayed.written).toEqual([]);
 		expect(replayed.transcript).toEqual(live.transcript);
 	});
 
 	it("draws a resumed thread's past subagents from its history: done when it says so, else unknown, never running", () => {
-		const harness = new Harness({ ...OPTIONS, resumeThreadId: MAIN });
-		harness.start();
-		const [initialize, account, start] = fixture(
-			"handshake.handwritten.ndjson",
-		);
-		harness.receive(initialize!);
-		harness.receive(account!);
+		const harness = askingForThread({ ...OPTIONS, resumeThreadId: MAIN });
+		const start = fixture("handshake.handwritten.ndjson")[2];
 		const opened = JSON.parse(start!) as {
 			result: { thread: { turns: unknown[] } };
 		};
@@ -714,12 +700,7 @@ describe("multi-agent v2 subagents", () => {
 
 		it("says the same when the journal is read back after the restart", () => {
 			const live = restarted();
-			const replayed = new Harness();
-			for (const line of live.written) {
-				for (const event of replayed.adapter.sent(line).events)
-					replayed.transcript = applyEvent(replayed.transcript, event);
-			}
-			for (const line of live.received) replayed.receive(line);
+			const replayed = replayOf(live);
 			expect(replayed.transcript.entries).toEqual(live.transcript.entries);
 			expect(replayed.entry(SPAWN_A)).toMatchObject({
 				spawns: { state: "unknown" },

@@ -1,44 +1,31 @@
-/** A link opened in DevHub's browser, and one that leaves DevHub: what is asked of the person, and what is handed to the system. */
-
 import { nextMoment } from "../../model/waiting.testKit.js";
-import {
-	aWorkspaceId,
-	anAgentId,
-	aBrowserTabId,
-} from "../../model/ids.testKit.js";
-import type { AgentId, WorkspaceId } from "../../model/ids.js";
+import { aWorkspaceId, anAgentId, aPageId } from "../../model/ids.testKit.js";
+import type { AgentId, WorkspaceId, PageId } from "../../model/ids.js";
 import {
 	FULL_SESSION,
 	type BrowserContainer,
 } from "../../model/browserContainer.js";
 import { EventEmitter } from "node:events";
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import type { BrowserPromptWire } from "../../ipc/pageHost.js";
-import { makeTempDir } from "../../model/temp.testKit.js";
 import { opensInTheBrowser } from "./addresses.js";
 import { BrowserHost } from "./browserHost.js";
 import { hostFor, holding } from "./browserHost.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import type { WorkspaceBrowserImpl, PlacedTab } from "./workspaceBrowser.js";
 import type { BrowserTab } from "./types.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
-/** The page in tab `tab` of the Workspace asks to open `url` outside. */
 const pageOpens = (
 	host: Pick<ReturnType<typeof hostFor>, "questions">,
 	url: string,
-	tab = 7,
-) =>
-	host.questions.askExternal(
-		aWorkspaceId("w1"),
-		url,
-		"page",
-		aBrowserTabId(tab),
-	);
+	tab = "tab7",
+) => host.questions.askExternal(aWorkspaceId("w1"), url, "page", aPageId(tab));
 
-/** What was handed to the system (`shell.openExternal`), in order. */
+/** In order. */
 const handedOut = vi.hoisted((): string[] => []);
 vi.mock("../electron.js", () => ({
 	electron: {
@@ -85,7 +72,7 @@ describe("a link clicked in DevHub", () => {
 });
 
 describe("a site's permission", () => {
-	const asking = (kept = false) => {
+	const asking = (kept = false, origin = "https://a.example.com") => {
 		const host = hostFor(makeTempDir("devhub-permission-"));
 		vi.spyOn(host, "publish").mockImplementation(() => undefined);
 		host["tabOf"] = () =>
@@ -106,18 +93,9 @@ describe("a site's permission", () => {
 			},
 			host,
 			ask: (permission: string, file?: string) =>
-				host.questions.askPermission(
-					page,
-					[permission],
-					"https://a.example.com",
-					file,
-				).allowed,
+				host.questions.askPermission(page, [permission], origin, file).allowed,
 			said: (permission: string) =>
-				host.questions.heldPermission(
-					page,
-					permission,
-					"https://a.example.com",
-				),
+				host.questions.heldPermission(page, permission, origin),
 		};
 	};
 
@@ -138,6 +116,26 @@ describe("a site's permission", () => {
 		expect([said("geolocation"), said("camera")]).toEqual([
 			undefined,
 			undefined,
+		]);
+	});
+
+	it("goes when the page is left unanswered, and is refused unasked of a page that is no tab's", async () => {
+		const { ask, contents, host, prompts } = asking();
+		const left = ask("geolocation");
+		contents.emit("did-navigate");
+		expect(prompts()).toEqual([]);
+		await expect(left).rejects.toThrow();
+		host["tabOf"] = () => undefined;
+		expect(await ask("geolocation")).toBe(false);
+		expect(prompts()).toEqual([]);
+	});
+
+	it("is offered for good only where there is a site to keep it for", () => {
+		const { ask, prompts } = asking(true, "");
+		void ask("camera");
+		expect(prompts()[0]?.rows.map((one) => one.label)).toEqual([
+			"今回だけ許可",
+			"拒否",
 		]);
 	});
 
@@ -180,7 +178,11 @@ describe("a site's permission", () => {
 	});
 
 	it("asks for each file of its own, and goes with its page", async () => {
-		const { ask, contents, prompts } = asking();
+		const { answer, ask, contents, prompts, said } = asking();
+		const first = ask("download", "first.txt");
+		answer("once");
+		expect(await first).toBe(true);
+		expect(said("download")).toBeUndefined();
 		const files = [ask("download", "a.txt"), ask("download", "b.txt")];
 		expect(prompts()).toHaveLength(2);
 		contents.emit("destroyed");
@@ -196,7 +198,7 @@ describe("a page's dialog, its last pane closed", () => {
 		const answered = vi.fn();
 		host.questions.askDialog(
 			aWorkspaceId("w1"),
-			fakeOf<BrowserTab>("BrowserTab", { id: 3 }),
+			fakeOf<BrowserTab>("BrowserTab", { id: aPageId("tab3") }),
 			{
 				id: 1,
 				type: "confirm",
@@ -226,7 +228,7 @@ describe("a page's dialog, its last pane closed", () => {
 });
 
 describe("a URL handed outside DevHub", () => {
-	/** What a Workspace's pane has to ask, in order. */
+	/** In order. */
 	const promptsOf = (host: BrowserHost, id: WorkspaceId) =>
 		host.questions.prompts(id);
 
@@ -235,14 +237,14 @@ describe("a URL handed outside DevHub", () => {
 		vi.spyOn(host, "publish").mockImplementation(() => undefined);
 		// A browser with no tab: the question is asked in a blank one it opens.
 		const opened: string[] = [];
-		let front: { id: number } | undefined;
+		let front: { id: PageId } | undefined;
 		holding(
 			host,
 			fakeOf<WorkspaceBrowserImpl>("WorkspaceBrowserImpl", {
 				activeTab: () => front,
 				openTab: async (url: string) => {
 					opened.push(url);
-					front = { id: 1 };
+					front = { id: aPageId("tab1") };
 					return front;
 				},
 			}),
@@ -286,7 +288,7 @@ describe("a URL handed outside DevHub", () => {
 			};
 			const opened: string[] = [];
 			for (const id of ["w1", "w2"]) {
-				let front: { id: number } | undefined;
+				let front: { id: PageId } | undefined;
 				holding(
 					host,
 					fakeOf<WorkspaceBrowserImpl>("WorkspaceBrowserImpl", {
@@ -294,7 +296,7 @@ describe("a URL handed outside DevHub", () => {
 						activeTab: () => front,
 						openTab: async (url: string) => {
 							opened.push(`${id} ${url}`);
-							front = { id: 1 };
+							front = { id: aPageId("tab1") };
 							return front;
 						},
 					}),
@@ -348,22 +350,21 @@ describe("a URL handed outside DevHub", () => {
 			const { host, waiting, answer } = asking();
 			await host.questions.askExternal(aWorkspaceId("w1"), ZOOM, "page");
 			await answer(aWorkspaceId("w1"), true);
-			// The launcher page tries again by itself: it is open already.
+			// The launcher page tries again by itself.
 			await host.questions.askExternal(aWorkspaceId("w1"), ZOOM, "page");
 			await host.questions.askExternal(aWorkspaceId("w2"), ZOOM, "page");
 			expect(waiting(aWorkspaceId("w1"))).toEqual([]);
 			expect(waiting(aWorkspaceId("w2"))).toEqual([]);
 			expect(handedOut).toEqual([ZOOM]);
-			// The person presses in the page: the link they follow is asked.
+			// The person presses in the page, and follows a link.
 			host.questions.personActed();
 			await host.questions.askExternal(aWorkspaceId("w1"), ZOOM, "page");
 			expect(waiting(aWorkspaceId("w1"))).toHaveLength(1);
 			await answer(aWorkspaceId("w1"), false);
-			// Declined, and the page tries again by itself: not asked either.
+			// Declined, and the page tries again by itself.
 			await host.questions.askExternal(aWorkspaceId("w1"), ZOOM, "page");
 			expect(waiting(aWorkspaceId("w1"))).toEqual([]);
-			// The same link clicked in DevHub is the person's: asked, never
-			// opened without the yes.
+			// The same link, clicked in DevHub.
 			await host.questions.askExternal(aWorkspaceId("w1"), ZOOM);
 			expect(waiting(aWorkspaceId("w1"))).toHaveLength(1);
 			expect(handedOut).toEqual([ZOOM]);
@@ -382,15 +383,15 @@ describe("a URL handed outside DevHub", () => {
 			await pageOpens(host, "slack://open?t=3");
 			expect(urlsOf(waiting(aWorkspaceId("w1")))).toEqual(["slack://open?t=1"]);
 			expect(focused).toEqual([false]);
-			// Another tab's page is a question of its own.
-			await pageOpens(host, "slack://other", 8);
+			// Another tab's page asks.
+			await pageOpens(host, "slack://other", "tab8");
 			expect(waiting(aWorkspaceId("w1"))).toHaveLength(2);
 			await answer(aWorkspaceId("w1"), false);
-			// Declined, and the page tries another link by itself: not asked.
+			// Declined, and the page tries another link by itself.
 			await pageOpens(host, "slack://open?t=4");
 			expect(urlsOf(waiting(aWorkspaceId("w1")))).toEqual(["slack://other"]);
 			expect(handedOut).toEqual([]);
-			// The person acts in a page: the tab's next link is asked.
+			// The person acts in a page, and the tab tries its next link.
 			host.questions.personActed();
 			await pageOpens(host, "slack://open?t=5");
 			expect(waiting(aWorkspaceId("w1"))).toHaveLength(2);
@@ -462,7 +463,7 @@ describe("a URL handed outside DevHub", () => {
 
 		it("hands over a web page, and a local folder's HTML file inside it as its real file", async () => {
 			handedOut.length = 0;
-			const root = realpathSync(makeTempDir("devhub-site-"));
+			const root = makeTempDir("devhub-site-");
 			mkdirSync(join(root, "pages"));
 			writeFileSync(join(root, "pages", "a.html"), "<p>a</p>");
 			symlinkSync(join(root, "pages"), join(root, "inner"));
@@ -482,7 +483,7 @@ describe("a URL handed outside DevHub", () => {
 
 		it("refuses a local file outside the folder, one not HTML, one in no local profile, and what is never handed out", async () => {
 			handedOut.length = 0;
-			const base = realpathSync(makeTempDir("devhub-site-"));
+			const base = makeTempDir("devhub-site-");
 			const root = join(base, "site");
 			mkdirSync(root);
 			writeFileSync(join(root, "run.command"), "#!/bin/sh");

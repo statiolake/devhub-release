@@ -1,18 +1,14 @@
 /**
- * Whether something that matches `selector` in `within` is in view now: at
- * least half of it, or a good part of a tall one. It follows what is drawn
- * and taken away while `watching`, and what the person scrolls to.
+ * Whether something that matches `selector` in `within` is in view now. It
+ * follows what is drawn and taken away while `watching`, and what the person
+ * scrolls to.
  *
- * The waiting line over the composer stands only while no request card is
- * in view: a line that points up at a card the person is looking at says
- * nothing (`docs/agent-gui.md`).
- *
- * What is measured is the card against the part of its scroller (`clip`)
- * the person would see were the line not there: the line (`own`) takes its
- * height from the scroller while it stands, and that must not be what keeps
- * the card out of view, or the line would hold itself up. And it is measured
- * where the layout has it: a card that just came glides up from below
- * (`followGlide.ts`), and the end of a glide is no event to measure again on.
+ * What is measured is the card against the part of its scroller (`clip`) the
+ * person would see were the line not there: the line (`own`) takes its height
+ * from the scroller while it stands, and that must not be what keeps the card
+ * out of view, or the line would hold itself up. And it is measured where the
+ * layout has it: a card that just came glides up from below (`followGlide.ts`),
+ * and the end of a glide is no event to measure again on.
  */
 
 import { oncePerFrame } from "../oncePerFrame";
@@ -25,7 +21,6 @@ import { translation } from "../glide";
 const ENOUGH = 80;
 
 export interface InViewOf {
-  /** What matches is looked for. */
   readonly selector: string;
   /** The scroller it is seen through: the closest one to each. */
   readonly clip: string;
@@ -33,7 +28,6 @@ export interface InViewOf {
   readonly own: string;
 }
 
-/** What of a box says whether it is seen. */
 type Span = Pick<DOMRect, "top" | "bottom" | "height">;
 
 /** Whether `card` is in view through its scroller, `spared` px taller than it is drawn. */

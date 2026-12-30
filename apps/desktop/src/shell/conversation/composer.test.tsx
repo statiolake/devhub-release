@@ -1,21 +1,8 @@
 // @vitest-environment jsdom
 
-/**
- * Talking to a GUI Agent: the composer, the header and the keys.
- *
- * ⌘Return sends and Return (with Shift or without) is a new line, in every
- * field where something is written to send; nothing is sent while an input
- * method is composing; a send empties the field in the frame of the key, however
- * long DevHub takes to answer, and its words come back only if DevHub could not
- * hold the message; `/` offers the Agent's own commands; ↑ and ↓ walk what the person said to this Agent; Esc
- * and Ctrl+C stop a running turn and nothing else; the pickers offer the
- * session's own choices and show only what the session says is current; and
- * every call that fails is handed to the page's root.
- */
-
-import { kindPage } from "../../model/pageKinds.js";
+import type { PageContent } from "../../model/page";
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
-import type { PageId } from "../../model/pageId";
+import { sessionId } from "../../model/ids";
 import { aUsage } from "../../model/usage.testKit";
 import { anAgentGoal } from "../../model/goal.testKit";
 import {
@@ -26,8 +13,13 @@ import {
   aPendingRequest,
   aPicture,
 } from "../../model/conversation.testKit";
-import { sessionId } from "../../model/ids";
-import { aWorkspaceId, aPageId } from "../../model/ids.testKit";
+import {
+  aWorkspaceId,
+  aPageId,
+  aPaneId,
+  aPtyId,
+  anAgentId,
+} from "../../model/ids.testKit";
 import type { ShownLoop } from "../../model/agentLoop";
 import { displayKeys, hostPlatform } from "../../model/keyNotation";
 import { submitKeys } from "../../editor/page/personKeymap";
@@ -103,16 +95,15 @@ import {
   foldedTranscript,
   user,
 } from "./transcripts.fixture";
-import { readSheet } from "../../../test/sheet";
+import { bodyFor, readSheet } from "../../../test/sheet";
 import { RUNNING } from "../../model/conversation.testKit.js";
 import { requestId } from "../../model/conversation.js";
 
-/** The bytes every PNG begins with: what a picture is told by. */
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 const PNG_SIGNATURE_BASE64 = "iVBORw0KGgo=";
 
 beforeAll(() => {
-  // Nor any layout to scroll.
+  // jsdom has no layout to scroll.
   Element.prototype.scrollIntoView = vi.fn();
 });
 
@@ -157,9 +148,8 @@ const SESSION: SessionFacts = {
   aside: undefined,
 };
 
-/** A message that waits for the Agent. */
 const waitingFor = (id: string, text: string): ConversationEvent => ({
-  type: "pending",
+  kind: "pending",
   pending: [
     aPendingMessage({ id: pendingId(id), text, state: { kind: "waiting" } }),
   ],
@@ -169,7 +159,7 @@ function withSession(
   events: readonly ConversationEvent[] = [],
   session: SessionFacts = SESSION,
 ) {
-  return foldedTranscript([{ type: "session", session }, ...events]);
+  return foldedTranscript([{ kind: "session", session }, ...events]);
 }
 
 function type(text: string) {
@@ -223,7 +213,7 @@ describe("sending", () => {
   const silent = () =>
     fakeActions({ send: vi.fn(() => new Promise<void>(() => undefined)) });
 
-  it("sends on ⌘Return and empties the field in the same frame, answered or not", () => {
+  it("sends on `field:submit` and empties the field in the same frame, answered or not", () => {
     const { actions } = draw(withSession(), silent());
     type("fix the build");
     press("Enter", COMMAND_HELD);
@@ -242,7 +232,6 @@ describe("sending", () => {
     press("Enter", COMMAND_HELD);
     type("second");
     press("Enter", COMMAND_HELD);
-    // The same words again are a new message.
     type("second");
     press("Enter", COMMAND_HELD);
     expect(vi.mocked(actions.send).mock.calls).toEqual([
@@ -570,7 +559,7 @@ describe("a loop", () => {
   it("says why it stands paused, and how to go on", () => {
     draw({ ...withSession(), loop: { ...loop, paused: "program" } });
     const row = screen.getByRole("status", { name: /一時停止中/ });
-    expect(row).toHaveTextContent("プログラムが止まったため");
+    expect(row).toHaveTextContent("プログラムが終了したため");
     expect(within(row).getByRole("button", { name: "再開" })).toBeVisible();
   });
 });
@@ -579,22 +568,22 @@ describe("when the conversation takes no input", () => {
   const cases: readonly [ConversationState, string][] = [
     [
       {
-        phase: "broken",
+        kind: "broken",
         failure: { code: "not_signed_in", detail: "" },
       },
       "エージェントの CLI に再サインインして再起動するまで、この会話は入力を受け付けません。",
     ],
     [
       {
-        phase: "broken",
+        kind: "broken",
         failure: { code: "protocol_mismatch", detail: "assistant.content" },
       },
       "この会話はこれ以上入力を受け付けません: エージェントの出力を読み込めませんでした。",
     ],
   ];
   for (const [state, reason] of cases) {
-    it(`says why: ${state.phase}${state.phase === "broken" ? ` (${state.failure.code})` : ""}`, () => {
-      draw(withSession([{ type: "state", state }]));
+    it(`says why: ${state.kind}${state.kind === "broken" ? ` (${state.failure.code})` : ""}`, () => {
+      draw(withSession([{ kind: "state", state }]));
       expect(composerField()).toBeDisabled();
       expect(composerField()).toHaveAttribute("placeholder", reason);
       expect(screen.getByRole("combobox", { name: "モデル" })).toBeDisabled();
@@ -611,13 +600,13 @@ describe("when the conversation takes no input", () => {
   });
 
   it("says of an Agent whose launch failed that it goes once the Agent is started again", () => {
-    expect(composerPlaceholder({ phase: "connecting" }, true)).toMatch(
+    expect(composerPlaceholder({ kind: "connecting" }, true)).toMatch(
       /再試行/u,
     );
   });
 
   it("says of a CLI started again no more than that it is being made ready: a restart rewinds nothing", () => {
-    expect(composerPlaceholder({ phase: "ready", turn: "rewinding" })).toBe(
+    expect(composerPlaceholder({ kind: "ready", turn: "rewinding" })).toBe(
       "エージェントの準備中… 完了したら送信",
     );
   });
@@ -626,8 +615,8 @@ describe("when the conversation takes no input", () => {
     vi.useFakeTimers();
     document.documentElement.style.setProperty("--wait-after", "320ms");
     try {
-      const state = { phase: "connecting" } as const;
-      draw(withSession([{ type: "state", state }]));
+      const state = { kind: "connecting" } as const;
+      draw(withSession([{ kind: "state", state }]));
       const said = () => composerField().getAttribute("placeholder");
       expect(said()).toBe(COMPOSER_PLACEHOLDER);
       act(() => {
@@ -646,11 +635,11 @@ describe("when the conversation takes no input", () => {
 
   it("takes input while the Agent cannot take it yet, saying it waits", async () => {
     for (const state of [
-      { phase: "connecting" },
-      { phase: "ready", turn: "rewinding" },
+      { kind: "connecting" },
+      { kind: "ready", turn: "rewinding" },
     ] as const) {
       cleanup();
-      const { actions } = draw(withSession([{ type: "state", state }]));
+      const { actions } = draw(withSession([{ kind: "state", state }]));
       expect(composerField()).toBeEnabled();
       await waitFor(() =>
         expect(composerField()).toHaveAttribute(
@@ -719,18 +708,10 @@ describe("slash commands", () => {
     const option = within(screen.getByRole("listbox")).getAllByRole(
       "option",
     )[0]!;
-    // Drawn as DevHub's other lists are.
     expect(option).toHaveClass("mac-list-row");
     // jsdom applies no stylesheet, so the rules are read where they are written.
-    // The bodies of every rule that names the part.
     const css = readSheet("src/shell/styles/macos.css");
-    const rule = (part: string) =>
-      [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)]
-        .filter(([, selector]) =>
-          selector!.split(",").some((one) => one.trim().endsWith(part)),
-        )
-        .map(([, , body]) => body)
-        .join("");
+    const rule = (part: string) => bodyFor(css, part);
     const name = rule(".mac-option-name");
     expect(name).toMatch(/flex:\s*none/);
     expect(name).toMatch(/white-space:\s*nowrap/);
@@ -765,7 +746,7 @@ describe("slash commands", () => {
     expect(composerField()).toHaveValue("/review ");
   });
 
-  it("picks with Return while the list is open, not while an input method is composing, and ⌘Return sends what is typed", () => {
+  it("picks with Return while the list is open, not while an input method is composing, and `field:submit` sends what is typed", () => {
     const { actions } = draw(withSession());
     type("/rev");
     press("Enter", { isComposing: true });
@@ -792,7 +773,6 @@ describe("slash commands", () => {
     press("Escape");
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(actions.interrupt).not.toHaveBeenCalled();
-    // A further Esc is the turn's.
     press("Escape");
     expect(actions.interrupt).toHaveBeenCalledOnce();
   });
@@ -847,7 +827,6 @@ describe("skills", () => {
         .getAllByRole("option")
         .map((option) => option.textContent?.slice(0, 1)),
     ).toEqual(["/", "/", "/", ...OWN_COMMANDS.map(() => "/")]);
-    // Not in the middle of a word, and not once the name is done.
     type("a$re");
     expect(screen.queryByRole("listbox")).toBeNull();
     type("use $release-notes now");
@@ -954,9 +933,12 @@ describe("stopping a turn", () => {
           .querySelector(".mac-button-glyph > :first-child > svg"),
       ).not.toBeNull();
     // jsdom applies no stylesheet: on a line of text the glyph sat 3px high.
-    expect(readSheet("src/shell/styles/macos.css")).toMatch(
-      /\.mac-button-glyph > :not\(\.mac-spinner\) \{\s*display: flex;\s*align-items: center;\s*\}/u,
-    );
+    expect(
+      bodyFor(
+        readSheet("src/shell/styles/macos.css"),
+        ".mac-button-glyph > :not(.mac-spinner)",
+      ),
+    ).toBe("display: flex; align-items: center;");
   });
 
   it("keeps Stop's place among the buttons while no turn runs, so none of them moves", () => {
@@ -973,9 +955,12 @@ describe("stopping a turn", () => {
     expect(screen.getByRole("button", { name: "停止" })).toBe(idle[0]);
     expect(idle[0]).not.toHaveAttribute("data-idle");
     // jsdom applies no stylesheet: unseen, and laid out.
-    expect(readSheet("src/shell/conversation/composer.css")).toMatch(
-      /\.conversation-composer-actions > \[data-idle\] \{\s*visibility: hidden;\s*\}/u,
-    );
+    expect(
+      bodyFor(
+        readSheet("src/shell/conversation/composer.css"),
+        ".conversation-composer-actions > [data-idle]",
+      ),
+    ).toBe("visibility: hidden;");
   });
 
   it("offers Stop in the header only while a turn runs, and reports a stop that failed", async () => {
@@ -995,21 +980,23 @@ describe("stopping a turn", () => {
 
 describe("focus", () => {
   it("puts the keyboard in the composer of a shown pane while it connects, since what is typed is held", () => {
-    draw(withSession([{ type: "state", state: { phase: "connecting" } }]));
+    draw(withSession([{ kind: "state", state: { kind: "connecting" } }]));
     expect(composerField()).toHaveFocus();
   });
 
   describe("beside another pane of the window", () => {
-    const pane = (page: PageId): ChildIdentity => ({
+    const pane = (id: string, content: PageContent): ChildIdentity => ({
       kind: "page",
       workspaceId: aWorkspaceId("w"),
-      ...kindPage(page === "1" ? "terminal" : "agent", page),
-      pane: page,
+      paneId: aPaneId(id),
+      page: { id: aPageId(id), content },
     });
+    const TERMINAL = pane("1", { kind: "terminal", ptyId: aPtyId("1") });
+    const CONVERSATION = pane("2", { kind: "agent", agentId: anAgentId("2") });
     const BROKEN: ConversationEvent = {
-      type: "state",
+      kind: "state",
       state: {
-        phase: "broken",
+        kind: "broken",
         failure: { code: "not_signed_in", detail: "" },
       },
     };
@@ -1021,8 +1008,8 @@ describe("focus", () => {
       const other = document.createElement("div");
       other.append(terminal);
       document.body.append(other);
-      registerRegion(pane(aPageId("1")), other);
-      registerRegion(pane(aPageId("2")), drawn.container);
+      registerRegion(TERMINAL, other);
+      registerRegion(CONVERSATION, drawn.container);
       return { ...drawn, terminal };
     };
     afterEach(() => {
@@ -1033,7 +1020,7 @@ describe("focus", () => {
     it("leaves the keyboard with someone typing there when the conversation becomes able to take input", () => {
       const { redraw, terminal } = beside(BROKEN);
       expect(composerField()).toBeDisabled();
-      place({ identity: pane(aPageId("1")), sequence: 1 });
+      place({ identity: TERMINAL, sequence: 1 });
       expect(terminal).toHaveFocus();
       redraw(withSession());
       expect(composerField()).toBeEnabled();
@@ -1042,7 +1029,7 @@ describe("focus", () => {
 
     it("takes the keyboard once it can when the person opened it before then", () => {
       const { redraw, container } = beside(BROKEN);
-      place({ identity: pane(aPageId("2")), sequence: 1 });
+      place({ identity: CONVERSATION, sequence: 1 });
       expect(container).toHaveFocus();
       redraw(withSession());
       expect(composerField()).toHaveFocus();
@@ -1098,7 +1085,6 @@ describe("the header", () => {
     fireEvent.click(openSetting("モデル")[1]!);
     expect(actions.setSetting).toHaveBeenCalledWith("model", "small");
     expect(screen.queryByRole("listbox")).toBeNull();
-    // Until the session reports the change, the picker says what is true.
     expect(settingValue("モデル")).toBe("Large");
     redraw(
       withSession([], {
@@ -1146,7 +1132,7 @@ describe("the header", () => {
     draw(
       withSession([
         {
-          type: "usage",
+          kind: "usage",
           usage: aUsage({
             inputTokens: 10,
             outputTokens: 930,
@@ -1174,7 +1160,6 @@ describe("the header", () => {
     expect(context.closest(".conversation-composer")?.contains(context)).toBe(
       true,
     );
-    // Money and the rate limits are not the conversation's to draw.
     expect(document.body).not.toHaveTextContent("$1.23");
     expect(document.body).not.toHaveTextContent("5-hour");
     expect(document.querySelector(".conversation-header")).toBeNull();
@@ -1457,7 +1442,7 @@ describe("rewinding", () => {
 
 describe("messages waiting to be sent", () => {
   const HELD: ConversationEvent = {
-    type: "pending",
+    kind: "pending",
     pending: [
       aPendingMessage({
         id: pendingId("held:1"),
@@ -1489,7 +1474,7 @@ describe("messages waiting to be sent", () => {
     expect(item("and the docs")).toHaveTextContent("未送信: the host is gone");
   });
 
-  it("sends the oldest now on ⌘Return in an empty composer, and leaves a typed message to be queued", async () => {
+  it("sends the oldest now on `field:submit` in an empty composer, and leaves a typed message to be queued", async () => {
     const { actions } = draw(withSession([RUNNING, HELD]));
     fireEvent.keyDown(composerField(), { key: "Enter", ...COMMAND_HELD });
     expect(actions.sendPendingNow).toHaveBeenCalledTimes(1);
@@ -1519,7 +1504,7 @@ describe("messages waiting to be sent", () => {
       withSession([
         RUNNING,
         {
-          type: "pending",
+          kind: "pending",
           pending: [
             aPendingMessage({
               id: pendingId("held:1"),
@@ -1536,9 +1521,12 @@ describe("messages waiting to be sent", () => {
     expect(cut).toHaveAttribute("data-find-fold");
     expect(cut).toHaveTextContent("line 79");
     const css = readSheet("src/shell/conversation/conversation.css");
-    expect(css).toMatch(
-      /\.conversation-pending-item \.conversation-clip-box:not\(\[data-open\]\) \{\s*max-height: 6lh;/,
-    );
+    expect(
+      bodyFor(
+        css,
+        ".conversation-pending-item .conversation-clip-box:not([data-open])",
+      ),
+    ).toContain("max-height: 6lh;");
   });
 
   it("is found by its words, not by what the page says about it", () => {
@@ -1562,7 +1550,7 @@ describe("messages waiting to be sent", () => {
     expect(actions.send).toHaveBeenCalledWith("one more", [], { words: "" });
   });
 
-  it("does nothing on ⌘Return in an empty composer with nothing waiting", () => {
+  it("does nothing on `field:submit` in an empty composer with nothing waiting", () => {
     const { actions } = draw(withSession([RUNNING]));
     fireEvent.keyDown(composerField(), { key: "Enter", ...COMMAND_HELD });
     expect(actions.sendPendingNow).not.toHaveBeenCalled();
@@ -1596,7 +1584,7 @@ describe("messages waiting to be sent", () => {
     const { actions } = draw(
       withSession([
         {
-          type: "pending",
+          kind: "pending",
           pending: [
             held("held:1", "first", "ホストは終わっています"),
             held("held:2", "second"),
@@ -1624,9 +1612,9 @@ describe("messages waiting to be sent", () => {
     const why = "上限に達しました。すぐに送るには、タスクを止めてください";
     draw(
       withSession([
-        { type: "withheld", withheld: why },
+        { kind: "withheld", withheld: why },
         {
-          type: "pending",
+          kind: "pending",
           pending: [
             aPendingMessage({
               id: pendingId("held:1"),
@@ -1654,7 +1642,7 @@ describe("messages waiting to be sent", () => {
       withSession([
         ...last,
         {
-          type: "pending",
+          kind: "pending",
           pending: [
             devhubs("held:1", "a report came", "orchestrator"),
             devhubs("held:2", "take this Issue", "injection", {
@@ -1686,7 +1674,7 @@ describe("messages waiting to be sent", () => {
     draw(
       events([
         {
-          type: "entry",
+          kind: "entry",
           entry: aTurnEndEntry({
             id: entryId("turn:failed"),
             outcome: "failed",
@@ -1714,7 +1702,7 @@ describe("messages waiting to be sent", () => {
     expect(actions.removePending).toHaveBeenCalledWith(pendingId("held:2"));
   });
 
-  it("is held in main while it is changed in place: ⌘Return saves, Esc gives up and stops no turn", async () => {
+  it("is held in main while it is changed in place: `field:submit` saves, Esc gives up and stops no turn", async () => {
     const { actions } = draw(withSession([RUNNING, HELD]));
     const edit = () =>
       fireEvent.click(
@@ -1835,14 +1823,12 @@ describe("messages waiting to be sent", () => {
     const field = await screen.findByLabelText("送信待ちのメッセージ");
     expect(field).toHaveAttribute("rows", "3");
     // jsdom applies no stylesheet, so the rule is read where it is written.
-    const css = readSheet("src/shell/conversation/conversation.css");
-    const rule = (selector: string) =>
-      new RegExp(`\\n${selector.replaceAll(".", "\\.")} \\{([^}]*)\\}`).exec(
-        css,
-      )?.[1] ?? "";
-    const pending = rule(".conversation-pending-input");
-    expect(pending).toMatch(/min-height:\s*calc\(3lh/);
-    // It grows as the composer's field does, to the same limit.
+    expect(
+      bodyFor(
+        readSheet("src/shell/conversation/conversation.css"),
+        ".conversation-pending-input",
+      ),
+    ).toMatch(/min-height:\s*calc\(3lh/);
     expect(field).toHaveClass("mac-field-grows");
     expect(screen.getByLabelText("エージェントへのメッセージ")).toHaveClass(
       "mac-field-grows",
@@ -1901,9 +1887,7 @@ describe("messages waiting to be sent", () => {
   });
 
   it("cannot be sent now while the Agent cannot take a message", () => {
-    draw(
-      withSession([{ type: "state", state: { phase: "connecting" } }, HELD]),
-    );
+    draw(withSession([{ kind: "state", state: { kind: "connecting" } }, HELD]));
     expect(
       within(item("look at the tests")).getByRole("button", {
         name: "今すぐ送信",
@@ -1956,7 +1940,7 @@ describe("a message to a subagent", () => {
     await waitFor(() => expect(field).toHaveValue(""));
   });
 
-  it("is written under the composer's keys: Return is a new line, ⌘Return sends", () => {
+  it("is written under the composer's keys: Return is a new line, `field:submit` sends", () => {
     const { actions } = draw(spawned(true));
     const field = screen.getByLabelText("Explorer へのメッセージ");
     fireEvent.change(field, { target: { value: "look in lib/ too" } });
@@ -2021,7 +2005,7 @@ describe("an answer typed into a request", () => {
     ),
   ]);
 
-  it("is written under the composer's keys in a choice that takes text: Return is a new line, ⌘Return answers", async () => {
+  it("is written under the composer's keys in a choice that takes text: Return is a new line, `field:submit` answers", async () => {
     const { actions } = draw(DENYING);
     fireEvent.click(screen.getByRole("button", { name: "Deny…" }));
     const field = screen.getByRole("textbox", { name: "Deny" });
@@ -2041,7 +2025,7 @@ describe("an answer typed into a request", () => {
     );
   });
 
-  it("is written under the composer's keys in a question's Other: Return is a new line, ⌘Return answers", async () => {
+  it("is written under the composer's keys in a question's Other: Return is a new line, `field:submit` answers", async () => {
     const { actions } = draw(ASKING);
     const field = screen.getByRole("textbox", { name: "Targets: その他" });
     expect(field.tagName).toBe("TEXTAREA");
@@ -2496,7 +2480,7 @@ describe("the unsent draft", () => {
 
   it("carries the words of a waiting message being changed, ahead of the field's", async () => {
     const HELD: ConversationEvent = {
-      type: "pending",
+      kind: "pending",
       pending: [
         aPendingMessage({
           id: pendingId("held:1"),
@@ -2526,7 +2510,7 @@ describe("the unsent draft", () => {
 
   it("is reported at once when the keyboard leaves a waiting message being changed", async () => {
     const HELD: ConversationEvent = {
-      type: "pending",
+      kind: "pending",
       pending: [
         aPendingMessage({
           id: pendingId("held:1"),

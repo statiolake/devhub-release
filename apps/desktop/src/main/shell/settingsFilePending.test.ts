@@ -1,16 +1,6 @@
-/**
- * A settings file changed outside DevHub (`settingsFilePending.ts`): asked
- * once, answered by its two buttons, over when nothing waits; and one that is
- * followed until DevHub quits.
- */
-
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
 import { tomlChanges } from "../../model/settingsDiff.js";
 import {
 	KEEP_LABEL,
@@ -25,8 +15,8 @@ import {
 	heldSettingsFile,
 	settingsFilePending,
 } from "./settingsFilePending.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
-/** What the test's DevHub was told runs. */
 const running = vi.hoisted(() => [] as RunningPart[]);
 vi.mock(import("./lifecycle.js"), async (original) => ({
 	...(await original()),
@@ -73,7 +63,7 @@ describe("a change that waits", () => {
 });
 
 describe("a file DevHub runs on beside settings.toml", () => {
-	const directory = makeScratchDir("settings-file");
+	const directory = makeTempDir("settings-file-");
 	const file = join(directory, "editor-settings.toml");
 	const key = `settings_pending:${file}`;
 	const quit = async () => {
@@ -82,7 +72,6 @@ describe("a file DevHub runs on beside settings.toml", () => {
 	};
 	afterEach(async () => {
 		await quit();
-		removeScratchDir(directory);
 	});
 
 	it("is followed: its change is asked about, until DevHub quits", async () => {

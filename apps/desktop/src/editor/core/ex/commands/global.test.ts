@@ -1,48 +1,6 @@
-/** `:g` and `:v`. */
-
 import { describe, expect, it } from "vitest";
-import { defineEx } from "../../registry";
-import { vim as makeVim } from "../../vim.testKit";
+import { vim } from "../../vim.testKit";
 import { parseGlobal } from "./global";
-
-/** Stand-in for `:d`. */
-const del = defineEx({
-  name: "delete",
-  title: "delete",
-  english: "test",
-  abbreviation: "d",
-  range: true,
-  args: "none",
-  run(ctx, command) {
-    const spans = command.spans ?? [
-      ...ctx.cursors.cursors.map((c) => ({
-        start: c.head.lineNumber,
-        end: c.head.lineNumber,
-      })),
-    ];
-    const last = ctx.buffer.getLineCount();
-    for (const { start, end } of spans) {
-      ctx.edit(
-        end < last
-          ? {
-              startLineNumber: start,
-              startColumn: 1,
-              endLineNumber: end + 1,
-              endColumn: 1,
-            }
-          : {
-              startLineNumber: Math.max(start - 1, 1),
-              startColumn:
-                start > 1 ? ctx.buffer.getLineMaxColumn(start - 1) : 1,
-              endLineNumber: end,
-              endColumn: ctx.buffer.getLineMaxColumn(end),
-            },
-        "",
-      );
-    }
-  },
-});
-const vim = (text: string) => makeVim(text, { entries: [del] });
 
 describe("parseGlobal", () => {
   it("the argument", () => {
@@ -58,11 +16,8 @@ describe("parseGlobal", () => {
 
 describe(":g :v", () => {
   it("a line joined to the one before is not visited after", () => {
-    const joins = (text: string) => makeVim(text);
-    joins("|a1\na2\na3\na4\nb").keys(":g/a/j<CR>").is("a1 a2\n|a3 a4\nb");
-    joins("|a1\na2\na3\na4\nb")
-      .keys(":g/a/normal J<CR>")
-      .is("a1 a2\na3| a4\nb");
+    vim("|a1\na2\na3\na4\nb").keys(":g/a/j<CR>").is("a1 a2\n|a3 a4\nb");
+    vim("|a1\na2\na3\na4\nb").keys(":g/a/normal J<CR>").is("a1 a2\na3| a4\nb");
   });
 
   it("u goes back to where it was typed", () => {
@@ -80,10 +35,10 @@ describe(":g :v", () => {
   });
 
   it("leaves the cursor where the last command did, and :s nothing to repeat", () => {
-    makeVim("|x\n  ab a").keys(":g/a/normal $x<CR>").is("x\n  ab| ");
-    const v = makeVim("|xa").keys(":g/a/y<CR>:&&<CR>").is("|xa");
+    vim("|x\n  ab a").keys(":g/a/normal $x<CR>").is("x\n  ab| ");
+    const v = vim("|xa").keys(":g/a/y<CR>:&&<CR>").is("|xa");
     expect(v.engine.lastFailed).toBe(true);
-    makeVim("|a1\n  b\na2\n  c").keys(":g/a/d<CR>").is("  b\n  |c");
+    vim("|a1\n  b\na2\n  c").keys(":g/a/d<CR>").is("  b\n  |c");
     vim("|x\n  a\t").keys(":g/a/s/a/b/<CR>").is("x\n  |b\t");
   });
 
@@ -113,9 +68,8 @@ describe(":g :v", () => {
     expect(v.engine.lastFailed).toBe(true);
     v.keys(":g/(/d<CR>");
     expect(v.engine.message?.code).toBe("E383");
-    v.keys(":g/a/s/q/z/<CR>");
-    expect(v.engine.message?.text).toBe("見つかりません: q");
-    v.keys("n").is("|a\nb\na");
+    v.keys(":g/a/nosuch<CR>").is("|a\nb\na");
+    expect(v.engine.message?.code).toBe("E492");
   });
 
   it("N cursors: collapses to one; :g in :g", () => {
@@ -123,5 +77,16 @@ describe(":g :v", () => {
     expect(vim("|a\nb").keys(":g/a/g/b/d<CR>").engine.message?.text).toBe(
       "見つかりません: b",
     );
+  });
+});
+
+describe(":g goes on", () => {
+  it("after a line where :s finds nothing, or a key only beeps", () => {
+    vim("|a\nab").keys(":g/a/s/b/c/<CR>").is("a\n|ac");
+    vim("|a\nabx").keys(":g/a/norm fxD<CR>").is("a\na|b");
+  });
+  it("to the lines after an empty one that was copied", () => {
+    const v = vim("|a\n\nb").keys(":g/^/t.<CR>");
+    expect(v.buffer.getValue()).toBe("a\na\n\n\nb\nb");
   });
 });

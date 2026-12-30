@@ -13,10 +13,9 @@ const HOME = "/home/tester";
 
 describe("the default profile", () => {
   /**
-   * The point of the whole module: somebody who never asks for a second
-   * DevHub must not have one thing move. These are the paths DevHub used
-   * before profiles existed, spelled out rather than derived, so a change to
-   * the derivation cannot quietly take the packaged app's data with it.
+   * The paths DevHub used before profiles existed, spelled out rather than
+   * derived, so a change to the derivation cannot quietly take the packaged
+   * app's data with it.
    */
   it("keeps every location it had before profiles existed", () => {
     const locations = profileLocations(DEFAULT_PROFILE, HOME, {});

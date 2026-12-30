@@ -1,8 +1,3 @@
-/**
- * `createEngine`: an `Engine` wired to a `Registry` and its services
- * (`docs/editor.md` "The registries").
- */
-
 import type { SettingValue } from "../../model/settingLayers";
 import type {
   HookContext,
@@ -32,7 +27,6 @@ import {
 } from "./services";
 import { execute } from "./execute";
 
-/** The contexts of a hook: reading, options and state. */
 function hookContext(
   core: EngineCore,
   services: ExecutorServices,
@@ -54,7 +48,6 @@ function hookContext(
   };
 }
 
-/** What an engine is made with: its own parts (`EngineOptions`) and its services (`ExecutorServices`), those left out made here. */
 export interface CreateEngine
   extends Pick<
       EngineOptions,
@@ -62,26 +55,20 @@ export interface CreateEngine
     >,
     Omit<ExecutorServices, keyof SharedServices | "window">,
     Partial<Pick<ExecutorServices, "window">> {
-  /**
-   * The keymap: the registry's with the person's bindings
-   * (`Registry.withBindings`, `PersonKeymap`); default: the registry's.
-   */
+  /** Default: the registry's. */
   readonly keymap?: Keymap;
   /** Main, whose the settings' global layers are, for a store of this engine's own (`shared` has its own): without it no value is set for the whole run. */
   readonly settings?: SettingsOwner;
   /** The system clipboard (`"+`, `"*`); without one those registers throw. */
   readonly clipboard?: ClipboardPort;
-  /** The buffer's file name (`"%`). */
   readonly fileName?: () => string | undefined;
   /**
-   * The stores the engines of one editor share (the page's windows: a yank
-   * in one is put in another, an option set in one holds in all). Without
-   * them, `clipboard` and `fileName` make this engine's own.
+   * The stores the engines of one editor share. Without them, `clipboard` and
+   * `fileName` make this engine's own.
    */
   readonly shared?: SharedServices;
 }
 
-/** What a command line reads: the histories and the registers of `services` (`cmdline.ts`). */
 export function cmdlineEnv(
   services: Pick<ExecutorServices, "registers" | "state" | "commandHistory">,
   buffer: TextLines,
@@ -99,13 +86,11 @@ export function cmdlineEnv(
   };
 }
 
-/** An engine, and what it runs its entries with. */
 export interface MadeEngine {
   readonly engine: Engine;
   readonly services: ExecutorServices;
 }
 
-/** An engine over `buffer` and `view` that runs `registry`'s entries. */
 export function createEngine(init: CreateEngine): MadeEngine {
   const wired: { core?: EngineCore } = {};
   const services: ExecutorServices = {
@@ -128,7 +113,7 @@ export function createEngine(init: CreateEngine): MadeEngine {
     gitLines: init.gitLines,
     lsp: init.lsp,
     elsewhere: init.elsewhere,
-    window: init.window ?? 0,
+    window: init.window,
     language: init.language,
     readOnly: init.readOnly,
     devhub: init.devhub,

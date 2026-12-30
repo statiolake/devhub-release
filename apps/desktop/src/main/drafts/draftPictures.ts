@@ -1,15 +1,7 @@
 /**
- * The bytes of the pictures attached to drafts (`drafts.ts`, `docs/drafts.md`):
- * a file each in `unsent-pictures/` beside `unsent.json`, readable by the
- * person alone. The draft names it, and is the only thing that does.
+ * The bytes of the pictures attached to drafts (`docs/drafts.md`, "Pictures").
  *
- * A file is named by what is in it, so a draft that goes from an Agent to its
- * closed conversation and back takes its pictures along by their names, and
- * one attached to two drafts is there once. One no draft names is removed
- * (`sweep`).
- *
- * Together they are at most `PICTURES_KEPT`. One past that is not kept, which
- * its composer says; none kept already is let go for it, since nobody would be
+ * None kept already is let go for one past `PICTURES_KEPT`: nobody would be
  * told.
  */
 
@@ -23,13 +15,13 @@ import { writeFileAtomic } from "../../model/atomicFile.js";
 import { isMissing } from "../../model/isMissing.js";
 import { failureText } from "../../model/failure.js";
 
-/** The most the pictures of all drafts take on disk together, in bytes. */
+/** Of all drafts together, on disk, in bytes. */
 export const PICTURES_KEPT = 200 * 1024 * 1024;
 
-/** A picture as its draft has it: everything of it but its bytes. */
+/** As its draft has it: everything of it but its bytes. */
 export interface KeptPicture {
 	readonly id: string;
-	/** Its file, by what is in it (`contentOf`). */
+	/** By what is in it (`contentOf`). */
 	readonly file: string;
 	readonly bytes: number;
 	readonly mediaType: string;
@@ -53,11 +45,9 @@ export function keptPicture(value: unknown): KeptPicture | undefined {
 	return { id, file, bytes, mediaType, label };
 }
 
-/** The bytes `image` carries. */
 export const imageBytes = (image: SentImage): Buffer =>
 	Buffer.from(image.source.base64, "base64");
 
-/** The name of the file `image` is in, if it is kept. */
 export const contentOf = (image: SentImage): string =>
 	sha256Hex(imageBytes(image));
 
@@ -74,7 +64,7 @@ export class DraftPictures {
 		this.#folder = folder;
 	}
 
-	/** Those not of `kept` moved out of the way of the drafts of this run, which name all the others. */
+	/** The drafts of this run name all the others. */
 	setAside(kept: readonly KeptPicture[]): void {
 		if (this.drafts === "unread")
 			unnamedAside(this.#folder, new Set(kept.map((one) => one.file)), (name) =>
@@ -83,8 +73,8 @@ export class DraftPictures {
 	}
 
 	/**
-	 * Keep `image` beside `others`, every picture kept now: as its draft is to
-	 * name it, on disk by then. A sentence where it is not kept: why.
+	 * `others`: every picture kept now. Answers the picture as its draft is to
+	 * name it, on disk by then, or a sentence saying why it is not kept.
 	 */
 	keep(
 		id: string,
@@ -110,13 +100,13 @@ export class DraftPictures {
 		};
 	}
 
-	/** The picture with its bytes; thrown when its file cannot be read. */
+	/** Throws when its file cannot be read. */
 	read({ file, mediaType, label }: KeptPicture): SentImage {
 		const base64 = readFileSync(join(this.#folder, file)).toString("base64");
 		return { mediaType, label, source: { kind: "data", base64 } };
 	}
 
-	/** Remove every picture but those of `kept`; a file DevHub did not name (`contentOf`) is not its own to remove. */
+	/** A file DevHub did not name (`contentOf`) is not its own to remove. */
 	sweep(kept: readonly KeptPicture[]): void {
 		if (this.drafts === "newer") return;
 		const named = new Set(kept.map((one) => one.file));

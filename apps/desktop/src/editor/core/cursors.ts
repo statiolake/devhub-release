@@ -1,22 +1,11 @@
-/**
- * The cursor set (`docs/editor.md` "Cursors", "Multiple cursors").
- *
- * - `normalise`: sorted by head, cursors that cover the same text merged,
- *   the primary kept.
- * - `clampSet`: the caret rule, after every command and every place the view
- *   reports.
- * - `mapPos` / `mapThroughEdits`: where a position, a cursor, a mark or a
- *   jump is after a batch of edits.
- * - `forEachCursor` / `moveCursors`: run something at every cursor; one that
- *   fails at a cursor leaves that cursor, and the result says whether it
- *   failed at all of them (only then does a command fail).
- */
+/** The cursor set (`docs/editor.md` "Cursors", "Multiple cursors"). */
 
 import { clamp } from "../../model/clamp";
 import { linesOf, lineWithin, type Lines } from "./buffer";
 import {
   type Covered,
   comparePos,
+  posEquals,
   strictlyBetween,
   order,
   isVisual,
@@ -29,22 +18,21 @@ import {
   type Range,
   type TextEdit,
   range,
+  type CursorPlace,
+  type CursorPlaces,
 } from "./types";
 import { graphemeStart, lastGraphemeStart } from "./text";
 
 // ---- normalise ---------------------------------------------------------------
 
-/** The first and last position a cursor covers (its anchor and head, in order). */
 function span(cursor: Cursor): Covered {
   const [start, end] = order(cursor.anchor, cursor.head);
   return { start, end };
 }
 
 /**
- * Whether `a`, which starts no later than `b`, covers text `b` covers too.
- * A cursor covers its grapheme (inclusive, as Vim's selections are), so two
- * cursors overlap when the second starts at or before the first's end; in
- * `visualLine` mode they cover whole lines.
+ * Whether `a`, which starts no later than `b`, covers text `b` covers too
+ * (`docs/editor.md` "Cursors").
  */
 function overlaps(
   a: Pick<Covered, "end">,
@@ -56,15 +44,6 @@ function overlaps(
     : comparePos(b.start, a.end) <= 0;
 }
 
-/**
- * The set sorted by head, with cursors that cover the same text merged: equal
- * heads outside visual mode, overlapping selections in it.
- *
- * A merged cursor covers what its cursors covered together. Its curswant and
- * its direction (the head at the start or at the end) are those of the
- * primary when the primary is one of them, otherwise of the first. The
- * primary is the cursor the primary was merged into.
- */
 export function normalise(set: CursorSet, mode: Mode): CursorSet {
   if (set.cursors.length === 0)
     throw new Error("normalise: a cursor set with no cursor");
@@ -113,13 +92,45 @@ export function normalise(set: CursorSet, mode: Mode): CursorSet {
   return { cursors, primary };
 }
 
+/**
+ * The columns of its line a key may take text from around cursor `index`: from
+ * the cursor before it to the one after it.
+ */
+export function roomAt(
+  lines: Lines,
+  { cursors }: CursorSet,
+  index: number,
+): { readonly start: number; readonly end: number } {
+  const { lineNumber } = cursors[index].head;
+  const beside = (at: number) => {
+    const head = cursors.at(at)?.head;
+    return head?.lineNumber === lineNumber ? head.column : undefined;
+  };
+  return {
+    start: (index > 0 ? beside(index - 1) : undefined) ?? 1,
+    end:
+      (index + 1 < cursors.length ? beside(index + 1) : undefined) ??
+      lines.getLineContent(lineNumber).length + 1,
+  };
+}
+
+/** Places in the order of their heads, those of one head one; the first of `all` is the primary. */
+export function placesInOrder(all: readonly CursorPlace[]): CursorPlaces {
+  const primary = all[0];
+  const cursors: CursorPlace[] = [];
+  for (const c of [...all].sort((a, b) => comparePos(a.head, b.head))) {
+    const last = cursors.at(-1);
+    if (last === undefined || !posEquals(last.head, c.head)) cursors.push(c);
+    else if (c === primary) cursors[cursors.length - 1] = c;
+  }
+  return { cursors, primary: cursors.indexOf(primary) };
+}
+
 // ---- clampSet: the caret rule -----------------------------------------------------
 
 /**
- * A position on `lines` by the caret rule of `mode`: on the start of a
- * grapheme; outside insert, replace and visual mode never past the line's
- * last grapheme (except on an empty line); in visual mode at most on the line
- * end (`v$`); in insert and replace mode anywhere up to the line end.
+ * A position on `lines` by the caret rule of `mode` (`docs/editor.md` "Text and
+ * positions").
  */
 export function clampPos(lines: Lines, p: Pos, mode: Mode): Pos {
   if (!Number.isInteger(p.lineNumber) || !Number.isInteger(p.column)) {
@@ -134,7 +145,6 @@ export function clampPos(lines: Lines, p: Pos, mode: Mode): Pos {
   return { lineNumber, column: graphemeStart(text, index) + 1 };
 }
 
-/** A cursor whose ends are both places of `mode`: outside visual mode the head is its anchor. */
 export function clampCursor(lines: Lines, cursor: Cursor, mode: Mode): Cursor {
   const head = clampPos(lines, cursor.head, mode);
   return {
@@ -144,10 +154,12 @@ export function clampCursor(lines: Lines, cursor: Cursor, mode: Mode): Cursor {
   };
 }
 
-/**
- * Every cursor by the caret rule (`clampPos`), with no selection outside
- * visual mode, and the set normalised.
- */
+export const movedTo = (
+  cursor: CursorPlace,
+  head: Pos,
+  mode: Mode,
+): CursorPlace => ({ head, anchor: isVisual(mode) ? cursor.anchor : head });
+
 export function clampSet(lines: Lines, set: CursorSet, mode: Mode): CursorSet {
   return normalise(
     {
@@ -192,12 +204,10 @@ export function sortEdits(
     );
 }
 
-/** The edits themselves in that order, as `rangesAfter` takes them. */
 export function inOrder(edits: readonly TextEdit[]): TextEdit[] {
   return sortEdits(edits).map(({ edit }) => edit);
 }
 
-/** Where `text` put at `start` ends. */
 export function endOfText(text: string, start: Pos): Pos {
   const lines = linesOf(text);
   const last = lines[lines.length - 1].length;
@@ -239,25 +249,14 @@ export function rangesAfter(sorted: readonly TextEdit[]): Range[] {
   return result;
 }
 
-/**
- * Which side of text inserted exactly at a position the position ends up
- * on: `"left"` stays before it, `"right"` moves after it (Neovim's extmark
- * gravity; the default).
- */
 export type Gravity = "left" | "right";
 
 export interface Mapped {
   readonly pos: Pos;
-  /** The position was inside text the batch replaced; it is now where the new text starts. */
   readonly deleted: boolean;
 }
 
-/**
- * Where `p` (before the batch) is after `edits` (a batch as
- * `TextBuffer.pushEditOperations` takes it). Edits after `p` leave it; edits
- * before it move it by what they inserted and removed; inside a replaced
- * range it goes to the start of the new text.
- */
+/** Where `p` (before the batch) is after `edits` (`docs/editor.md` "Cursors"). */
 export function mapPos(
   p: Pos,
   edits: readonly TextEdit[],
@@ -272,10 +271,10 @@ export function mapPos(
     if (strictlyBetween(p, start, end)) {
       return { pos: rangeStart(after[i]), deleted: true };
     }
-    const empty = comparePos(start, end) === 0;
+    const empty = posEquals(start, end);
     const before =
       comparePos(end, p) < 0 ||
-      (comparePos(end, p) === 0 && (!empty || gravity === "right"));
+      (posEquals(end, p) && (!empty || gravity === "right"));
     if (before) last = i;
   }
   if (last < 0) return { pos: p, deleted: false };
@@ -296,11 +295,6 @@ export function mapPos(
   };
 }
 
-/**
- * Every cursor's head and anchor through `edits`, curswant kept. The result
- * is not normalised: cursors the batch brought together are merged by
- * `normalise` (or `clampSet`) after.
- */
 export function mapThroughEdits(
   set: CursorSet,
   edits: readonly TextEdit[],
@@ -319,17 +313,10 @@ export function mapThroughEdits(
 // ---- the per-cursor runner ---------------------------------------------------
 
 export interface PerCursor<R> {
-  /** One entry per cursor, in cursor order: `undefined` where it failed. */
   readonly results: readonly (R | undefined)[];
-  /** It failed at every cursor: the command fails (a macro stops, no `.` record). */
   readonly failedEverywhere: boolean;
 }
 
-/**
- * Run `run` at every cursor, in cursor order. `undefined` is a failure at
- * that cursor (`fx` with no `x` on its line); a throw is a bug and goes on
- * up.
- */
 export function forEachCursor<R>(
   set: CursorSet,
   run: (cursor: Cursor, index: number) => R | undefined,
@@ -338,10 +325,7 @@ export function forEachCursor<R>(
   return { results, failedEverywhere: results.every((r) => r === undefined) };
 }
 
-/**
- * Move every cursor with `move`; a cursor where it fails stays where it is.
- * The set is not normalised (moved cursors may meet): `clampSet` it after.
- */
+/** The set is not normalised (moved cursors may meet): `clampSet` it after. */
 export function moveCursors(
   set: CursorSet,
   move: (cursor: Cursor, index: number) => Cursor | undefined,

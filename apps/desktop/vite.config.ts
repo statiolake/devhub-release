@@ -46,7 +46,7 @@ const WAITING = [
  *
  * A worker of its own per file is the expensive part of a run: a thread, the
  * modules it imports, and for a page a jsdom. So files share a worker, in
- * three groups, and what a fresh worker used to give a file is given back to
+ * groups, and what a fresh worker used to give a file is given back to
  * it between files instead:
  *
  * - `node`: Node files against real modules. They keep the modules they
@@ -290,6 +290,7 @@ export default defineConfig({
     // next to the developer's own, and tmux leaves a dead file there whenever
     // a server does not exit through `kill-server`. See the file.
     globalSetup: [
+      fileURLToPath(new URL("./test/testRun.ts", import.meta.url)),
       fileURLToPath(new URL("./test/tmuxSockets.ts", import.meta.url)),
     ],
     // One worker for all the files of a project, one project after another

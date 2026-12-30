@@ -20,7 +20,6 @@ import {
 import { LspTraceStore, type TraceHosts, type TraceStream } from "./store";
 import { jsonLines, transcript, versionsOf } from "./transcript";
 
-/** The rows with every kind shown and nothing searched for, but for what is `given`. */
 function rowsOf(
   trace: Parameters<typeof traceRows>[0],
   given: Partial<Parameters<typeof traceRows>[1]> = {},
@@ -432,7 +431,6 @@ describe("the page's copy", () => {
     store.setSetting(false);
     expect(store.on).toBe(false);
     expect(hosts.levels.at(-1)).toEqual({ on: false, full: [] });
-    // Off, the copy stays to be read again.
     expect(store.streams()[0]!.entries).toHaveLength(2);
     store.open();
     store.setFull(["textDocument/didOpen", "", "textDocument/didOpen"]);

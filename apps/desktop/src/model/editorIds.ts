@@ -1,5 +1,2 @@
-/** The numbers the Editor gives in one session: given once, never reused. */
-
+/** The number the Editor gives a buffer in one session (Vim's): given once, never reused. */
 export type BufferId = number;
-
-export type WindowId = number;

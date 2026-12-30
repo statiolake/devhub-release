@@ -1,8 +1,6 @@
 /**
- * A field of a collection's entry refuses exactly what a save would, over a
- * corpus of values: what it says is asked of the entry's declaration
- * (`configTables/`), so that a field whose rule went missing would let
- * through what `validateConfig` does not.
+ * A field of a collection's entry refuses exactly what a save would
+ * (`entryProblem`).
  */
 
 import { anAgentProfileId } from "../model/ids.testKit.js";
@@ -29,7 +27,7 @@ import {
   MATCH_CHOICES,
 } from "./rules";
 
-/** Everything a free-text field in this window plausibly receives. */
+/** What a free-text field in this window plausibly receives. */
 const CORPUS = [
   "",
   " ",
@@ -97,14 +95,12 @@ function base(): Config {
   };
 }
 
-/** Whether the loader would take this config at all. */
 function accepted(config: Config): boolean {
   try {
     validateConfig(config);
     return true;
   } catch {
-    // The verdict is the whole answer here; which code it refused with is
-    // `config.test.ts`'s subject, not this one's.
+    // Which code it refused with is `config.test.ts`'s subject.
     return false;
   }
 }
@@ -115,8 +111,8 @@ const profileProblem = (next: ConfiguredAgentProfile) =>
   entryProblem(AGENT_PROFILES, [PROFILE], 0, next, "プロファイル");
 
 /**
- * One field against the save, over the whole corpus. What is compared names
- * the value and both verdicts, so that the 19th string that fails can be read.
+ * What is compared names the value and both verdicts, so that the 19th string
+ * that fails can be read.
  */
 function sources(place: (value: string) => WorkspaceSource) {
   for (const value of CORPUS) {
@@ -199,15 +195,12 @@ describe("what a filesystem source can look for", () => {
         accepted({ ...base(), workspace_sources: [{ ...SOURCE, kinds }] }),
         choice,
       ).toBe(true);
-      // Round trip: what the popup shows for a config is the choice that
-      // produced it, so opening and closing the window changes nothing.
+      // So opening and closing the window changes nothing.
       expect(choiceOf(kinds)).toBe(choice);
     }
   });
 
   it("cannot express the combination the loader refuses", () => {
-    // Three independent checkboxes could: "Any folder" plus "Git repositories"
-    // is a config that saves and then comes back refused, naming `kinds`.
     const mixed: WorkspaceKind[] = ["directory", "git_repository"];
     expect(
       accepted({ ...base(), workspace_sources: [{ ...SOURCE, kinds: mixed }] }),

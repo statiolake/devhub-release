@@ -1,14 +1,10 @@
 /**
- * A line diff, pure: the merged model of two texts — unchanged, removed and
- * added lines in order, each with its number on the old side and on the
- * new — and the unified diff a conversation draws from it. The one line
- * diff DevHub has: an extension page's `diffView`
- * (`editor/page/extensionPage/diffModel.ts`) and an Agent's file change made
- * from a tool call's input (`main/agent/conversation`) both read it.
+ * A line diff, pure: the merged model of two texts and the unified diff a
+ * conversation draws from it. The one line diff DevHub has.
  *
- * The line diff is Myers' (the shortest edit script), the common head and
- * tail taken first; within a change the removed lines come before the added
- * ones, as `git diff` shows them.
+ * It is Myers' (the shortest edit script), the common head and tail taken
+ * first; within a change the removed lines come before the added ones, as `git
+ * diff` shows them.
  */
 
 export type MergedKind = "same" | "removed" | "added";
@@ -16,13 +12,13 @@ export type MergedKind = "same" | "removed" | "added";
 export interface MergedLine {
   readonly text: string;
   readonly kind: MergedKind;
-  /** The line's number on the old side (none for an added line). */
+  /** None for an added line. */
   readonly old?: number;
-  /** On the new side (none for a removed line). */
+  /** None for a removed line. */
   readonly new?: number;
 }
 
-/** A text's lines: `\n` or `\r\n` ends one, and a last line ending is not a line of its own. */
+/** `\n` or `\r\n` ends one, and a last line ending is not a line of its own. */
 export function splitLines(text: string): string[] {
   if (text === "") return [];
   const lines = text.split(/\r?\n/u);
@@ -30,7 +26,6 @@ export function splitLines(text: string): string[] {
   return lines;
 }
 
-/** The merged lines of a diff from `oldText` to `newText`. */
 export function mergeDiff(oldText: string, newText: string): MergedLine[] {
   const a = splitLines(oldText);
   const b = splitLines(newText);
@@ -83,7 +78,10 @@ export function mergeDiff(oldText: string, newText: string): MergedLine[] {
   return out;
 }
 
-/** How many lines (or other items; of a text, characters) two lists share at their head, and at their tail. */
+/**
+ * How many items (of a text, characters) two lists share at their head, and at
+ * their tail.
+ */
 export function sharedEnds<T>(
   a: ArrayLike<T>,
   b: ArrayLike<T>,
@@ -101,13 +99,11 @@ export function sharedEnds<T>(
   return { head, tail };
 }
 
-/** One stretch of lines that differs. */
 export interface LineChange {
   /** Its first line on the new side; with no line there, the line it is under (0: above the first). */
   readonly start: number;
-  /** How many lines it is on the new side; none: lines were only removed. */
+  /** On the new side; none: lines were only removed. */
   readonly count: number;
-  /** The old side's lines. */
   readonly was: readonly string[];
 }
 
@@ -118,8 +114,8 @@ const MOST_EDITS = 1_000;
 const MOST_EDITS_DRAWN = 3_000;
 
 /**
- * Where the lines `b` differ from the lines `a`, in order. Past `most` lines
- * added and removed, what is between their shared ends is one change.
+ * In order. Past `most` lines added and removed, what is between their shared
+ * ends is one change.
  */
 export function lineChanges(
   a: readonly string[],
@@ -166,9 +162,8 @@ type Op =
   | { readonly kind: "added"; readonly b: number };
 
 /**
- * Myers' O((N+M)D) shortest edit script from `a` to `b`, in order. One that
- * takes more than `most` lines added and removed is all of `a` removed and all
- * of `b` added, as it is where either has no lines.
+ * Myers' O((N+M)D) shortest edit script. One that takes more than `most` lines
+ * added and removed is all of `a` removed and all of `b` added.
  */
 function editScript(
   a: readonly string[],
@@ -236,21 +231,25 @@ function editScript(
   return ops.reverse();
 }
 
-/** How many unchanged lines stand around a change in a hunk, as `git diff`'s default. */
+/** As `git diff`'s default. */
 export const HUNK_CONTEXT = 3;
 
-/** One place two texts differ, as a unified diff says it. */
 export interface DiffHunk {
-  /** Where it is in both texts: `@@ -3,7 +3,8 @@`. */
+  /** `@@ -3,7 +3,8 @@`. */
   readonly header: string;
-  /** Its body: ` ` unchanged, `-` removed, `+` added. */
+  /** Each line behind its sign (`LINE_SIGNS`). */
   readonly lines: readonly string[];
 }
 
+export const LINE_SIGNS: Readonly<Record<MergedLine["kind"], string>> = {
+  same: " ",
+  removed: "-",
+  added: "+",
+};
+
 /**
- * The hunks of a diff from `oldText` to `newText`: every change with up to
- * `context` unchanged lines either side, two changes closer than twice that
- * in one hunk. Two equal texts have none.
+ * Every change with up to `context` unchanged lines either side, two changes
+ * closer than twice that in one hunk.
  */
 export function diffHunks(
   oldText: string,
@@ -275,10 +274,7 @@ export function diffHunks(
     const hunk = lines.slice(from, to);
     hunks.push({
       header: `@@ -${span(before, hunk, "added")} +${span(before, hunk, "removed")} @@`,
-      lines: hunk.map(
-        (line) =>
-          `${line.kind === "same" ? " " : line.kind === "removed" ? "-" : "+"}${line.text}`,
-      ),
+      lines: hunk.map((line) => `${LINE_SIGNS[line.kind]}${line.text}`),
     });
     at += 1;
   }

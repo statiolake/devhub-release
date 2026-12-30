@@ -1,14 +1,10 @@
 /**
  * Google Chrome's and Microsoft Edge's profiles on this computer, and the
- * cookie store and saved-password stores of one of them, read
- * (`docs/browser.md`, "Importing cookies and passwords from Chrome or
- * Edge"). macOS and Linux; the stable channel of each.
+ * cookie and password stores of one of them, read (`docs/browser.md`,
+ * "Importing cookies and passwords from Chrome or Edge").
  *
- * A store is read from a **copy**: the browser may hold the file while
- * it runs. The copy is made in a directory of its own only this user can
- * open, read once, and deleted before anything else is done with what was
- * read, whether the read worked or not. Values stay encrypted here; what
- * decrypts them is `cookieCrypto.ts`, for the sites the person chose.
+ * Values stay encrypted here; what decrypts them is `cookieCrypto.ts`, for the
+ * sites the person chose.
  */
 
 import { byCodeUnit } from "../../model/nameOrder.js";
@@ -25,11 +21,10 @@ export type ChromiumBrowserId = "chrome" | "edge";
 
 export interface ChromiumBrowser {
 	readonly id: ChromiumBrowserId;
-	/** Its name, as the person knows it. */
 	readonly label: string;
-	/** Where its profiles live under the home folder (macOS). */
+	/** Under the home folder. */
 	readonly macDirectory: string;
-	/** Where its profiles live under `$XDG_CONFIG_HOME` (Linux). */
+	/** Under `$XDG_CONFIG_HOME`. */
 	readonly linuxDirectory: string;
 	/**
 	 * The name its Safe Storage password is kept under: the Keychain's
@@ -60,16 +55,14 @@ export const CHROMIUM_BROWSERS: readonly ChromiumBrowser[] = [
 	},
 ];
 
-/** The platforms an import reads from, as the person knows them. */
 const IMPORT_PLATFORMS = { darwin: "macOS", linux: "Linux" } as const;
 
 export type ImportPlatform = keyof typeof IMPORT_PLATFORMS;
 
-/** Those platforms, in a sentence. */
 export const IMPORT_PLATFORM_NAMES =
 	Object.values(IMPORT_PLATFORMS).join(" と ");
 
-/** What the browser's key is kept as: the Keychain's service, the keyring's label. */
+/** The Keychain's service; the keyring's label. */
 export function safeStorageOf(
 	browser: ChromiumBrowser,
 	platform: ImportPlatform,
@@ -83,7 +76,6 @@ export function isImportPlatform(
 	return Object.hasOwn(IMPORT_PLATFORMS, platform);
 }
 
-/** One profile of one browser that has a cookie store or a password store. */
 export interface ChromiumProfile {
 	readonly browser: ChromiumBrowser;
 	/** Its folder's name: `Default`, `Profile 1`. */
@@ -92,16 +84,11 @@ export interface ChromiumProfile {
 	readonly name: string;
 	/** The account signed in to the browser, when one is. */
 	readonly account?: string;
-	/** Its cookie store, when it has one. */
 	readonly cookies?: string;
-	/**
-	 * Its saved-password stores that are there: `Login Data` (the profile's)
-	 * first, then `Login Data For Account` (the signed-in account's).
-	 */
+	/** Those there, in `LOGIN_STORES`' order. */
 	readonly logins: readonly string[];
 }
 
-/** What `chromiumProfiles` found, and the browsers whose profiles did not read. */
 export interface ProfilesFound {
 	readonly profiles: readonly ChromiumProfile[];
 	readonly unread: readonly {
@@ -110,7 +97,6 @@ export interface ProfilesFound {
 	}[];
 }
 
-/** A browser's profiles folder on this platform. */
 export function browserDirectory(
 	browser: ChromiumBrowser,
 	platform: ImportPlatform,
@@ -125,10 +111,9 @@ export function browserDirectory(
 }
 
 /**
- * Every profile of Chrome and Edge with a cookie store or a password
- * store, from each browser's `Local State`. A browser that is not here (no `Local State`)
- * has none; one whose `Local State` cannot be read as one is `unread`, and
- * keeps the other's from nobody.
+ * The profiles with a cookie store or a password store. A browser that is not
+ * here (no `Local State`) has none; one whose `Local State` cannot be read is
+ * `unread`, and keeps the other's from nobody.
  */
 export async function chromiumProfiles(
 	platform: ImportPlatform,
@@ -166,7 +151,6 @@ export async function chromiumProfiles(
 	return { profiles, unread };
 }
 
-/** `Local State`'s `profile.info_cache`: each profile's folder and names. */
 export function profilesOfLocalState(
 	text: string,
 	path: string,
@@ -221,7 +205,7 @@ async function cookieStoreOf(profile: string): Promise<string | undefined> {
 	return newest?.path;
 }
 
-/** The password stores Chromium keeps in a profile's folder, in this order. */
+/** The profile's, then its signed-in account's. */
 export const LOGIN_STORES = ["Login Data", "Login Data For Account"] as const;
 
 async function loginStoresOf(profile: string): Promise<readonly string[]> {
@@ -238,7 +222,7 @@ async function loginStoresOf(profile: string): Promise<readonly string[]> {
 	return found;
 }
 
-/** One row of the store, its value still as stored. */
+/** Its value is still as stored. */
 export interface StoredCookie {
 	readonly hostKey: string;
 	readonly name: string;
@@ -258,7 +242,7 @@ export interface StoredCookie {
 }
 
 export interface CookieStore {
-	/** `meta.version`: from 24 a value starts with its host's hash. */
+	/** `meta.version`: whether a value starts with its host's hash (`cookieCrypto.ts`). */
 	readonly metaVersion: number;
 	readonly cookies: readonly StoredCookie[];
 }
@@ -272,16 +256,17 @@ export type OpenDatabase = (path: string) => {
 	close(): void;
 };
 
-/** `node:sqlite`, loaded when an import first reads a store. */
+/** Loaded when an import first reads a store. */
 export const openSqlite: OpenDatabase = (path) => {
 	const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
 	return new DatabaseSync(path);
 };
 
 /**
- * Read a SQLite store of the browser's through a copy deleted at once. The
- * journal files beside it are copied too, so what the browser wrote last
- * is read.
+ * Read through a copy, since the browser may hold the file while it runs. The
+ * copy is in a folder only this user can open, and is deleted before anything
+ * is done with what was read, whether the read worked or not. The journal files
+ * beside it are copied too, so what the browser wrote last is read.
  */
 function readCopy<T>(
 	file: string,
@@ -307,7 +292,6 @@ function readCopy<T>(
 	});
 }
 
-/** Read a cookie store through a copy deleted at once. */
 export function readCookieStore(
 	file: string,
 	open: OpenDatabase = openSqlite,
@@ -315,7 +299,7 @@ export function readCookieStore(
 	return readCopy(file, open, readOpened);
 }
 
-/** A statement's rows, with integers as bigints. */
+/** With integers as bigints. */
 function queryOf(database: ReturnType<OpenDatabase>) {
 	return (sql: string) => {
 		const statement = database.prepare(sql);
@@ -324,7 +308,6 @@ function queryOf(database: ReturnType<OpenDatabase>) {
 	};
 }
 
-/** The columns `table` has. */
 const columnsOf = (
 	query: ReturnType<typeof queryOf>,
 	table: string,
@@ -393,9 +376,9 @@ function readOpened(database: ReturnType<OpenDatabase>): CookieStore {
 }
 
 /**
- * One saved password of a store (`logins`, as Chromium's
- * `login_database.cc` declares it), its value still as stored. "Never
- * save" entries (`blacklisted_by_user`) are not read.
+ * One of a store's `logins`, as Chromium's `login_database.cc` declares it, its
+ * value still as stored. "Never save" entries (`blacklisted_by_user`) are not
+ * read.
  */
 export interface StoredLogin {
 	/** What the password is for: `https://example.com/` for a form, other schemes for apps and federation. */
@@ -406,7 +389,6 @@ export interface StoredLogin {
 	readonly encrypted: Uint8Array;
 }
 
-/** Read a password store (`Login Data`, `Login Data For Account`) through a copy deleted at once. */
 export function readLoginStore(
 	file: string,
 	open: OpenDatabase = openSqlite,
@@ -414,7 +396,6 @@ export function readLoginStore(
 	return readCopy(file, open, readLogins);
 }
 
-/** The columns a saved password is read from. */
 const LOGIN_COLUMNS = [
 	"origin_url",
 	"signon_realm",

@@ -1,6 +1,6 @@
 /** Whether `animation` never ends (a spinner): it is no arrival or leaving. */
 export function isEndless(animation: Animation): boolean {
-  return animation.effect?.getComputedTiming().iterations === Infinity;
+  return animation.effect?.getComputedTiming().endTime === Infinity;
 }
 
 /**

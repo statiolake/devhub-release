@@ -1,5 +1,5 @@
 import { linesSelected } from "../../model/editorFileAt.js";
-import { wrong } from "../../model/fake.testKit.js";
+import { wrong, fakeOf } from "../../model/fake.testKit.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import type { AgentId } from "../../model/ids.js";
 import { SETTINGS_HEADINGS } from "../../model/settingsSections.js";
@@ -7,14 +7,14 @@ import { settingsPath } from "../../model/menuPath.js";
 import { CODE_MS, SESSION_MS } from "../../ipc/web.js";
 import {
 	mkdirSync,
-	mkdtempSync,
 	readFileSync,
 	rmSync,
 	statSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { request } from "node:http";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -32,12 +32,14 @@ import {
 	STREAM_ALIVE,
 	STREAM_FAILED,
 	STREAM_HAS,
+	STREAM_HEARTBEAT_MS,
+	versionsSaid,
 	wireParse,
 } from "../../ipc/webWire.js";
 import type { ShellPalette } from "../../model/palette.js";
 import type { Config } from "../../model/config.js";
 import type { WebConfig } from "../../model/configTables/web.js";
-import type { ConversationEvent } from "../../model/conversation.js";
+import { type ConversationEvent, entryId } from "../../model/conversation.js";
 import { AGENT_ACTION_CALLS } from "../../ipc/agentActions.js";
 import { ESCALATION_EMBED_CALLS } from "../../ipc/escalationEmbeds.js";
 import { LINK_CALLS } from "../../ipc/links.js";
@@ -80,10 +82,9 @@ import { shellPaletteOfTheme } from "../../model/themes/theme.js";
 import { Refusal } from "../../model/refusal.js";
 import { PAGE_CALLS } from "../../ipc/page.js";
 import { PHONE_CALLS } from "../../ipc/phone.js";
-import { fakeOf } from "../../model/fake.testKit.js";
 import type { ConversationHandle } from "../agent/conversation/handle.js";
 import { delta, aToolEntry } from "../../model/conversation.testKit.js";
-import { entryId } from "../../model/conversation.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 /** Main's port to the engine, answered as the engine does: each conversation is empty, at its seventh event. */
 const enginePort = vi.hoisted(() => ({
@@ -124,7 +125,6 @@ const { requestFailure } = await import("../pageIpc.js");
 type PhoneParts = import("./phoneParts.js").PhoneParts;
 type ChordHost = import("../shell/keyboard.js").ChordHost;
 
-/** A read of the phone's, as its page names it. */
 const READ = LINK_CALLS.resolveItemKinds.channel;
 const SNAPSHOT = PROJECTION_CALLS.onSnapshot.channel;
 const DISPATCH = PHONE_INTENT_CALLS.dispatch.channel;
@@ -135,7 +135,7 @@ let shellRoot: string;
 let sessions: WebSessions;
 /** Both halves of the sign-in, as the page sends them. */
 let signed: { cookie: string; [PAGE_SECRET]: string };
-/** What each window handler was asked, by channel. */
+/** By channel. */
 const asked: { channel: string; args: unknown[] }[] = [];
 /** Tell every phone of a failure, as main does. */
 let fail: (failure: AppError) => void;
@@ -160,11 +160,10 @@ const PAGE = `<!doctype html>
   <body><div id="root"></div></body>
 </html>
 `;
-/** What a page of the DevHub that runs says with all it asks. */
 const OF_THIS_BUILD = `${PAGE_BUILD}=${buildOf(PAGE)}`;
 
 beforeEach(() => {
-	dir = mkdtempSync(join(tmpdir(), "devhub-web-"));
+	dir = makeTempDir("devhub-web-");
 	shellRoot = join(dir, "shell");
 	mkdirSync(join(shellRoot, "assets"), { recursive: true });
 	writeFileSync(join(shellRoot, "web.html"), PAGE);
@@ -172,7 +171,6 @@ beforeEach(() => {
 	writeFileSync(join(dir, "secret.js"), "secret");
 	sessions = new WebSessions(webSessionsPath(dir));
 	asked.length = 0;
-	drafts.length = 0;
 	ran.length = 0;
 	palette = undefined;
 	defects.length = 0;
@@ -184,10 +182,8 @@ beforeEach(() => {
 afterEach(async () => {
 	await server?.close();
 	server = undefined;
-	rmSync(dir, { recursive: true, force: true });
 });
 
-/** Signs in the way the page does, with a code the window showed. */
 async function signIn(base: string): Promise<Response> {
 	const { code } = sessions.mintCode();
 	return fetch(`${base}/api/signin?${OF_THIS_BUILD}`, {
@@ -197,7 +193,6 @@ async function signIn(base: string): Promise<Response> {
 	});
 }
 
-/** What the answer to a sign-in gives the phone. */
 async function secretsIn(response: Response): Promise<typeof signed> {
 	const { secret } = (await response.json()) as SignedInWire;
 	const cookie = (response.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
@@ -210,17 +205,13 @@ let read: () => unknown = () => kinds;
 const snapshot = { revision: 3, workspaces: [] };
 /** How each state of main's stands; a function is asked. */
 const standing = new Map<string, unknown>();
-/** The escalations held for the person, each time they are told. */
-const drafts: number[][] = [];
 /** What the window's handlers refuse, by channel: as `pageIpc.ts` names it. */
 const refuses = new Map<string, Refusal>();
-/** The commands a phone's line ran. */
 const ran: string[] = [];
 
 async function start(
 	addresses: () => readonly string[] = () => ["127.0.0.1"],
 ): Promise<string> {
-	/** What only a phone asks, by channel, answered as DevHub answers it. */
 	const own = new Map<string, (event: never, ...args: unknown[]) => unknown>();
 	const { conversations } = answerPhone(
 		fakeOf<Parameters<typeof answerPhone>[0]>("PageIpc", {
@@ -305,7 +296,6 @@ async function start(
 	return base;
 }
 
-/** A body to `/api/call` as this sign-in sends it. */
 function ask(base: string, body: Record<string, unknown>) {
 	return fetch(`${base}/api/call?${OF_THIS_BUILD}`, {
 		method: "POST",
@@ -326,9 +316,9 @@ interface Said {
 	readonly version?: string;
 }
 
-/** The page's event stream, read message by message; `has`: the versions it says it has. */
+/** Read message by message; `has`: the versions the page says it has. */
 async function openStream(base: string, has: readonly string[] = []) {
-	const query = has.length === 0 ? "" : `&${STREAM_HAS}=${has.join(",")}`;
+	const query = has.length === 0 ? "" : `&${STREAM_HAS}=${versionsSaid(has)}`;
 	const response = await fetch(`${base}/api/events?${OF_THIS_BUILD}${query}`, {
 		headers: signed,
 	});
@@ -370,7 +360,6 @@ async function openStream(base: string, has: readonly string[] = []) {
 	};
 }
 
-/** One of the Agents a page names. */
 const A1 = anAgentId("550e8400-e29b-41d4-a716-4466554400a1");
 
 describe("the web server", () => {
@@ -390,9 +379,20 @@ describe("the web server", () => {
 			// From the root, whatever the depth of the address.
 			expect(html).toContain('src="/assets/web-abc.js"');
 			expect(html).toContain('id="devhub-chrome"');
-			const csp = page.headers.get("content-security-policy") ?? "";
-			expect(csp).toContain("script-src 'self';");
-			expect(csp).toContain("frame-ancestors 'none'");
+			const csp = (page.headers.get("content-security-policy") ?? "").split(
+				"; ",
+			);
+			expect(csp).toEqual(
+				expect.arrayContaining([
+					"default-src 'none'",
+					"script-src 'self'",
+					"connect-src 'self'",
+					"base-uri 'none'",
+					"form-action 'none'",
+					"frame-ancestors 'none'",
+				]),
+			);
+			expect(page.headers.get("x-frame-options")).toBe("DENY");
 		}
 		const file = await fetch(`${base}/assets/web-abc.js`);
 		expect(file.status).toBe(200);
@@ -453,8 +453,31 @@ describe("the web server", () => {
 		).toBe(ANOTHER_BUILD);
 	});
 
+	it("says with every answer that it is what it says it is, and tells its address to nobody", async () => {
+		const base = await start();
+		for (const [path, headers] of [
+			["/", {}],
+			["/assets/web-abc.js", {}],
+			[`/api/session?${OF_THIS_BUILD}`, {}],
+			[`/api/session?${OF_THIS_BUILD}`, signed],
+			[`/api/events?${OF_THIS_BUILD}`, signed],
+		] as const) {
+			const answer = await fetch(`${base}${path}`, { headers });
+			await answer.body?.cancel();
+			expect(answer.headers.get("x-content-type-options"), path).toBe(
+				"nosniff",
+			);
+			expect(answer.headers.get("referrer-policy"), path).toBe("no-referrer");
+		}
+	});
+
 	it("serves no file outside the build", async () => {
 		const base = await start();
+		symlinkSync(
+			join(dir, "secret.js"),
+			join(shellRoot, "assets", "leads-out.js"),
+		);
+		writeFileSync(join(shellRoot, "assets", "notes.txt"), "of no page");
 		for (const path of [
 			"/assets/../../secret.js",
 			"/assets/%2e%2e/%2e%2e/secret.js",
@@ -463,7 +486,12 @@ describe("the web server", () => {
 			const response = await fetch(`${base}${path}`);
 			expect(await response.text()).not.toBe("secret");
 		}
-		for (const path of ["/assets/missing.js", "/assets/web.html"]) {
+		for (const path of [
+			"/assets/missing.js",
+			"/assets/web.html",
+			"/assets/leads-out.js",
+			"/assets/notes.txt",
+		]) {
 			const response = await fetch(`${base}${path}`);
 			expect(response.status).toBe(404);
 		}
@@ -547,7 +575,6 @@ describe("the web server", () => {
 		const page = await fetch(base);
 		expect(await page.text()).not.toContain(secret);
 		expect(signed.cookie).not.toContain(secret);
-		expect(readFileSync(webSessionsPath(dir), "utf8")).not.toContain(secret);
 		expect(JSON.stringify(said.mock.calls)).not.toContain(secret);
 	});
 
@@ -590,6 +617,19 @@ describe("the web server", () => {
 		expect(session.warnAt).toBe(session.expiresAt - RENEW_WARNING_MS);
 	});
 
+	it("ends the sign-in a phone had as it signs in anew", async () => {
+		const base = await start();
+		const { code } = sessions.mintCode();
+		const anew = await fetch(`${base}/api/signin?${OF_THIS_BUILD}`, {
+			method: "POST",
+			headers: { "content-type": "application/json", ...signed },
+			body: JSON.stringify({ code }),
+		});
+		expect(anew.status).toBe(200);
+		expect((await call(base, READ, [])).status).toBe(401);
+		expect(sessions.list()).toHaveLength(1);
+	});
+
 	it("signs a phone out, and that cookie no longer works", async () => {
 		const base = await start();
 		const out = await fetch(`${base}/api/signout?${OF_THIS_BUILD}`, {
@@ -608,6 +648,22 @@ describe("the web server", () => {
 		// What it was told before, then that, then nothing.
 		for (;;) if ((await page.next()).channel === "signed-out") break;
 		await expect(page.next()).rejects.toThrow("the stream ended");
+	});
+
+	it("shows an open page nothing more once its sign-in ran out", async () => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		try {
+			let now = Date.now();
+			sessions = new WebSessions(webSessionsPath(dir), () => now);
+			const base = await start();
+			const page = await openStream(base);
+			now += SESSION_MS;
+			vi.advanceTimersByTime(STREAM_HEARTBEAT_MS);
+			expect((await page.next()).channel).toBe("signed-out");
+			await expect(page.next()).rejects.toThrow("the stream ended");
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("compresses what a call answers, and nothing that is a refusal or the sign-in's", async () => {
@@ -632,6 +688,9 @@ describe("the web server", () => {
 	it("refuses a foreign Host, another origin and a body not JSON", async () => {
 		const base = await start();
 		expect(hostAllowed("evil.example.com")).toBe(false);
+		expect(hostAllowed("evil.example.com:8787")).toBe(false);
+		expect(hostAllowed("127.0.0.1.example.com")).toBe(false);
+		expect(hostAllowed(undefined)).toBe(false);
 		expect(hostAllowed("devhub.tail1234.ts.net")).toBe(true);
 		expect(hostAllowed("127.0.0.1:8787")).toBe(true);
 		const foreign = await fetch(`${base}/api/call?${OF_THIS_BUILD}`, {
@@ -644,6 +703,21 @@ describe("the web server", () => {
 			body: JSON.stringify({ id: "a", call: READ, args: [] }),
 		});
 		expect(foreign.status).toBe(403);
+		const statusAs = (host: string) =>
+			new Promise((resolve, reject) => {
+				request(
+					`${base}/api/session?${OF_THIS_BUILD}`,
+					{ headers: { ...signed, host } },
+					(response) => {
+						response.resume();
+						resolve(response.statusCode);
+					},
+				)
+					.on("error", reject)
+					.end();
+			});
+		expect(await statusAs("devhub.tail1234.ts.net")).toBe(200);
+		expect(await statusAs("evil.example.com")).toBe(421);
 		const form = await fetch(`${base}/api/call?${OF_THIS_BUILD}`, {
 			method: "POST",
 			headers: { "content-type": "text/plain", ...signed },
@@ -764,56 +838,26 @@ describe("what a phone may call", () => {
 
 	it("runs on the desktop what only the desktop shows: never refused for coming from a phone", async () => {
 		const base = await start();
-		const runs: [string, string, unknown[]][] = [
+		const runs: [string, unknown[]][] = [
 			[
-				LINK_CALLS.openLinkedFile.channel,
 				LINK_CALLS.openLinkedFile.channel,
 				["W", "/w/a.ts", linesSelected(1, 2)],
 			],
+			[LINK_CALLS.openOrchestratorFile.channel, ["/w/b.ts"]],
 			[
-				LINK_CALLS.openOrchestratorFile.channel,
-				LINK_CALLS.openOrchestratorFile.channel,
-				["/w/b.ts"],
-			],
-			[
-				LINK_CALLS.openFileInBrowser.channel,
 				LINK_CALLS.openFileInBrowser.channel,
 				["/w/report.html", "builtin", { agentId: "A" }],
 			],
-			[
-				ROW_CALLS.attachContainer.channel,
-				ROW_CALLS.attachContainer.channel,
-				["W"],
-			],
-			[
-				ROW_CALLS.openCliInTerminal.channel,
-				ROW_CALLS.openCliInTerminal.channel,
-				[A1],
-			],
-			[
-				ROW_CALLS.closeWorkspace.channel,
-				ROW_CALLS.closeWorkspace.channel,
-				["W"],
-			],
-			[
-				ORCHESTRATOR_CALLS.restartOrchestrator.channel,
-				ORCHESTRATOR_CALLS.restartOrchestrator.channel,
-				[true],
-			],
-			[
-				ORCHESTRATOR_CALLS.setOrchestratorMode.channel,
-				ORCHESTRATOR_CALLS.setOrchestratorMode.channel,
-				["saving"],
-			],
-			[
-				PHONE_CONVERSATION_CALLS.openFile.channel,
-				PHONE_CONVERSATION_CALLS.openFile.channel,
-				[A1, "/w/a.ts"],
-			],
+			[ROW_CALLS.attachContainer.channel, ["W"]],
+			[ROW_CALLS.openCliInTerminal.channel, [A1]],
+			[ROW_CALLS.closeWorkspace.channel, ["W"]],
+			[ORCHESTRATOR_CALLS.restartOrchestrator.channel, [true]],
+			[ORCHESTRATOR_CALLS.setOrchestratorMode.channel, ["saving"]],
+			[PHONE_CONVERSATION_CALLS.openFile.channel, [A1, "/w/a.ts"]],
 		];
-		for (const [name, , args] of runs)
+		for (const [name, args] of runs)
 			expect((await call(base, name, args)).status).toBe(200);
-		expect(asked).toEqual(runs.map(([, channel, args]) => ({ channel, args })));
+		expect(asked).toEqual(runs.map(([channel, args]) => ({ channel, args })));
 	});
 
 	it("sends a message with pictures, MCP and a permission prompt's answer, as the window does", async () => {
@@ -1197,7 +1241,7 @@ describe("the page's stream", () => {
 			stream: stream.id,
 		});
 		conversationEvent(A1, 8, {
-			type: "entry",
+			kind: "entry",
 			entry: aToolEntry({
 				id: entryId("t"),
 				input: { bytes: wrong(Buffer.from([78, 71])) },
@@ -1232,7 +1276,6 @@ describe("the page's stream", () => {
 					/^\[devhub\] web stream .*: closed, .*never dropped$/u,
 				),
 			]);
-			// The socket is cut: the page sees it drop and opens another.
 			await expect(
 				(async () => {
 					for (;;) await stream.next();
@@ -1269,7 +1312,9 @@ describe("web sessions", () => {
 			expect(statSync(path).mode & 0o777).toBe(0o600);
 		}
 		const secrets = signedIn!.secrets;
-		// The file keeps their hashes, not the secrets.
+		const kept = readFileSync(path, "utf8");
+		expect(kept).not.toContain(secrets.cookie);
+		expect(kept).not.toContain(secrets.page);
 		const restarted = new WebSessions(path, () => now);
 		expect(restarted.check(secrets)?.expiresAt).toBe(now + SESSION_MS);
 		now += SESSION_MS - 1;
@@ -1299,6 +1344,30 @@ describe("web sessions", () => {
 		expect(store.check(a)).toBeUndefined();
 		expect(store.check(b)).toBeUndefined();
 		expect(store.redeem(waiting.code)).toBeUndefined();
+		expect(new WebSessions(webSessionsPath(dir)).check(a)).toBeUndefined();
+	});
+
+	it("lets go of what a sign-in held though its end cannot be kept", () => {
+		const store = new WebSessions(webSessionsPath(dir));
+		const { secrets } = store.redeem(store.mintCode().code)!;
+		const letGo = vi.fn();
+		store.onEnded(letGo);
+		rmSync(dir, { recursive: true });
+		writeFileSync(dir, "no folder any more");
+		expect(() => store.endAll()).toThrow();
+		expect(letGo).toHaveBeenCalledOnce();
+		expect(store.check(secrets)).toBeUndefined();
+	});
+
+	it("keeps so many sign-ins, the oldest going first", () => {
+		const store = new WebSessions(webSessionsPath(dir));
+		const phones = Array.from(
+			{ length: 21 },
+			() => store.redeem(store.mintCode().code)!.secrets,
+		);
+		expect(store.check(phones[0]!)).toBeUndefined();
+		expect(store.check(phones[1]!)).toBeDefined();
+		expect(store.list()).toHaveLength(20);
 	});
 
 	it("signs in nobody whose page was given nothing to keep", () => {

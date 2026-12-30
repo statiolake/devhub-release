@@ -1,70 +1,32 @@
 /**
- * Where the person talks to a GUI Agent.
+ * Where the person talks to a GUI Agent (`docs/agent-gui.md`, "Messages that
+ * wait, and sending one into a turn" and "Keys"; the draft: `docs/drafts.md`).
  *
- * Return is a new line and ⌘Return sends, as in every field of a GUI Agent
- * where something is written to send (`messageKeys.ts`, which also keeps a
- * key an input method is still composing away from all of them). Esc and
- * Ctrl+C stop a running turn; they are handled by the surface, so they work
- * from anywhere in the pane, and the composer only keeps Esc for itself while
- * it has a completion list open.
- *
- * A line that starts with `/` offers the Agent's own commands. While the list
- * is open Return (or Tab) takes the highlighted one, as it does in any list;
- * ⌘Return still sends what is typed. One the Agent takes as a message is
- * completed into the text; one DevHub handles itself opens the toolbar's
- * picker for the setting it changes.
- *
- * The box holds the field and, under it, a toolbar: the session's settings on
- * the left, Stop (while a turn runs) and Send on the right. Under the box, what
- * the Agent has working in the background (`BackgroundTasks.tsx`) and how
- * full the context is (`ContextUsage.tsx`).
+ * Esc and Ctrl+C are the surface's, but for the Esc that closes an open
+ * completion list.
  *
  * On an empty composer ↑ and ↓ walk what the person has already said to this
- * Agent, which is read off its transcript — so the history is per Agent and
- * is never stored anywhere but the conversation itself.
+ * Agent, which is read off its transcript: the history is stored nowhere else.
  *
- * Sending empties the field in the frame of the key, and the message is in the
- * conversation in that same frame (`ConversationActions.send`): nothing typed
- * or attached after it is touched by it, and what becomes of it is said there.
- * No words are lost on the way: until DevHub holds the message on disk, they
- * are part of the draft main keeps. Only when it could not be held do they
- * come back here, ahead of what has been typed since, with the reason at the
- * page's root. A goal is no message (`model/goal.ts`): its line leaves the
- * field the same way, stays in the draft until the CLI has it, and comes back
- * if the CLI could not be asked.
+ * A goal is no message (`model/goal.ts`): its line leaves the field as one
+ * does, stays in the draft until the CLI has it, and comes back if the CLI
+ * could not be asked.
  *
- * A message sent while the Agent is busy — a turn running, still connecting,
- * the conversation being taken back — is held by DevHub and drawn at the end
- * of the transcript (`QueuedMessages`), where it can be changed, removed or
- * sent now; the rest are sent one per turn, as each turn ends.
- *
- * Rewinding to before a message puts its words back here, ahead of whatever
- * was being typed, and its images back among the attached.
- *
- * What is typed and not sent is the Agent's draft, which main keeps across a
- * restart of DevHub (`main/drafts/drafts.ts`): the words in the
- * field, with the words of any waiting message being changed ahead of them.
- * It is reported a moment after typing pauses, at once when the composer
- * loses the keyboard, a send empties it, the pane goes away or the page is
- * unloaded, and it comes back here, ahead of anything already typed, when the
- * pane attaches, with the images attached (`draftPictures.ts`).
- *
- * Images are attached by pasting them or dropping them on the box: each is a
- * thumbnail over the field with its own Remove, and goes with the next
- * message (which may be images alone). A file that is not an image a model
- * takes is refused at the page's root, naming it; nothing is dropped quietly.
- *
- * The microphone beside Send (or ⌘⇧M in the field) dictates: what is said is
- * transcribed on this Mac and put in at the caret, to be read and sent like
- * anything typed. See `dictation.ts`.
+ * A file attached that is not an image a model takes is refused at the page's
+ * root, naming it.
  */
 
 import { IconButton } from "../components/IconButton";
 import { goOnAt } from "../fieldCaret";
 import { whileAsked } from "../useReading";
 import { busyMarks } from "../components/busyMarks";
-import { isAlone } from "../../model/keyPress";
+import { arrowBy, isAlone } from "../../model/keyPress";
 import { displayKeys } from "../../model/keyNotation";
+import {
+  recallLine,
+  type RecalledLine,
+  stillRecalled,
+} from "../../model/lineHistory";
 import {
   turnOf,
   isUp,
@@ -141,7 +103,10 @@ export interface CameBack {
  */
 export type ComposerSend = () => Promise<void> | undefined;
 
-/** What the page's fields hold: the waiting messages being changed, oldest first, the goals being asked for, then the field. */
+/**
+ * the waiting messages being changed, oldest first, the goals being asked for,
+ * then the field.
+ */
 function draftWords(
   pending: readonly PendingMessage[],
   edits: ReadonlyMap<PendingId, string>,
@@ -155,54 +120,33 @@ function draftWords(
   ]);
 }
 
-/** The composer's list of commands or skills (`OptionList`). */
 const COMPLETIONS = "conversation-completions";
 
-/** What the composer is given, and its parts with it. */
 export interface ComposerProps {
   readonly state: Transcript["state"];
-  /** Its Agent's launch failed (`NotStarted`). */
   readonly launchFailed?: boolean;
   readonly session: Transcript["session"];
   readonly pending: Transcript["pending"];
   readonly asked: Transcript["asked"];
-  /** What was asked of the session with a control here: one that could not be asked comes back as `notDone`. */
   readonly askSession: (asking: Promise<void>) => void;
-  /** Why the session was not asked what was asked last (`ConversationSurface`), in DevHub's words. */
+  /** Why the session was not asked what was asked last, in DevHub's words. */
   readonly notDone: string | undefined;
-  /** What works in the background, for the footer (`ComposerFooter`). */
   readonly background: readonly BackgroundRow[];
   readonly usage: Transcript["usage"];
-  /** What the person said before, newest first (`inputHistory`), read now. */
   readonly history: () => readonly string[];
   readonly inputRef: RefObject<HTMLTextAreaElement | null>;
   readonly pickers: Readonly<
     Record<SettingName, RefObject<SettingPickerHandle | null>>
   >;
-  /** Open the toolbar's picker for a setting a command changes. */
   readonly openSetting: (setting: SettingName) => void;
-  /**
-   * What comes back here once: the message a rewind took out of the
-   * conversation, or the words left unsent in the one gone on with.
-   */
   readonly restored: CameBack | undefined;
-  /** The draft main kept for this Agent, once it has said (`ConversationSurface`). */
   readonly savedDraft: string | undefined;
-  /** Open the call a background task was started by (`ComposerFooter`). */
   readonly openTask: (call: EntryId) => void;
-  /**
-   * The words of each waiting message open to be changed, at the end of the
-   * transcript (`QueuedMessages`): part of the draft.
-   */
   readonly edits: ReadonlyMap<PendingId, string>;
   /** Filled with what tells main the draft now, for the queued messages' editors. */
   readonly draftFlush: RefObject<() => void>;
   /** Filled with whether anything is being written here now, pictures and waiting messages open to be changed included. */
   readonly writing: RefObject<() => boolean>;
-  /**
-   * Filled with what sends the composed words now (`ComposerSend`): the
-   * end of direct talk sends them before the held instructions go.
-   */
   readonly composerSend?: RefObject<ComposerSend>;
   /** Filled with what sends a line of its own; what is in the field stays. */
   readonly composerSay: RefObject<(line: string) => void>;
@@ -210,21 +154,16 @@ export interface ComposerProps {
   readonly composerInsert: RefObject<(words: string) => void>;
   /** Ask a question on the side and show its pane; with none, only show it. */
   readonly aside: (question: string | undefined) => Promise<void>;
-  /**
-   * A message is being sent from here: the transcript goes back to its end
-   * to follow the reply (`followScroll.ts`), wherever it was scrolled to.
-   */
   readonly onSend?: () => void;
 }
 
 /**
- * The composer under the transcript. What it is given of the transcript is
- * only what it draws (`state`, `session`, `pending`, `asked`,
- * `background`, `usage`), each the same object while it says the same,
- * and the history it recalls is read when it is recalled: handed the whole
- * transcript, the composer, its pickers and its footer were drawn again for
- * every delta of an answer, and each time read the history out of every
- * entry.
+ * What it is given of the transcript is only what it draws (`state`, `session`,
+ * `pending`, `asked`, `background`, `usage`), each the same object while it
+ * says the same, and the history it recalls is read when it is recalled: handed
+ * the whole transcript, the composer, its pickers and its footer were drawn
+ * again for every delta of an answer, and each time read the history out of
+ * every entry.
  */
 export const Composer = memo(function Composer({
   state,
@@ -270,8 +209,7 @@ export const Composer = memo(function Composer({
   const [composing, setComposing] = useState(false);
   const attached = useDraftPictures(draftPictures, () => [], reportFailure);
   const attachments = attached.images;
-  /** Which of the history the composer is showing, while it is showing one. */
-  const [recalled, setRecalled] = useState<number | undefined>(undefined);
+  const [recalled, setRecalled] = useState<RecalledLine | undefined>(undefined);
   /** The lines of DevHub's own (`composerLineOf`) asked for and not taken yet. */
   const [linesGoing, setLinesGoing] = useState<readonly { line: string }[]>([]);
   const keptAt = useMemo(() => draftPlace(), [draftPlace]);
@@ -324,7 +262,7 @@ export const Composer = memo(function Composer({
     if (inputRef.current !== null) homeShown(inputRef.current);
   }, [takesInput, inputRef]);
   // The CLI is on its way: a wait, which no press began.
-  const connecting = state.phase === "connecting";
+  const connecting = state.kind === "connecting";
   const connectingSaid = useWaitSaid(connecting);
   const running = turnOf(state) === "running";
   const stopping = asked.some((each) => each.control === "stop");
@@ -365,9 +303,8 @@ export const Composer = memo(function Composer({
     inputRef.current?.setSelectionRange(...selectionAfter.current);
     selectionAfter.current = undefined;
   }, [inputRef, text]);
-  // Words that come back — a rewound message's, the draft main kept, a
-  // message that could not be held — come back ahead of what was being typed.
-  // The caret stays where it was in that; with nothing typed it is at their end.
+  // The caret stays where it was in what was being typed; with nothing typed it
+  // is at the words' end.
   const bringBack = (words: string, pictures: readonly DraftPicture[]) => {
     attached.bring(pictures);
     setRecalled(undefined);
@@ -381,8 +318,6 @@ export const Composer = memo(function Composer({
           ? [at(input.selectionStart), at(input.selectionEnd)]
           : [words.length, words.length];
     }
-    // Words coming back are no reason to take the keys from another
-    // region (`mayTakeFocus`).
     if (input && mayTakeFocus(input)) input.focus();
   };
   useLayoutEffect(() => {
@@ -402,10 +337,8 @@ export const Composer = memo(function Composer({
     if (restored === undefined) return;
     bringBack(restored.text, restored.pictures ?? []);
     attached.add(restored.images.filter(isSentImage), true);
-    // Only a new rewind fills the composer, not a new render of the same one.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new rewind fills the composer, not a new render of the same one
   }, [restoredId]);
-  // Its pictures, once: asked for as the field is drawn.
   useEffect(
     () =>
       whileAsked(
@@ -421,9 +354,8 @@ export const Composer = memo(function Composer({
   /** What the line asks of DevHub; undefined: words for the Agent. */
   const own = composerLineOf(text, session, attachments.length > 0);
   /**
-   * Send what is composed, as Send does: undefined when there is nothing to
-   * send (empty, a command typed out whole, or input refused). The field is
-   * the person's again at once, and only what could not be sent comes back.
+   * The field is the person's again at once, and only what could not be sent
+   * comes back.
    */
   const sendComposed = (): Promise<void> | undefined => {
     const line = text;
@@ -458,11 +390,10 @@ export const Composer = memo(function Composer({
         draft.left(draftWords(pending, edits, linesGoing, "")),
       );
     }
-    // Main is told what the field holds now, at once: it keeps the words of
-    // the message itself (`Drafts`), and this page may go away.
+    // At once: this page may go away.
     draft.flushNext();
     setText("");
-    // A message takes them along (`Drafts.sending`): main is told of none.
+    // A message takes them along: main is told of none.
     attached.change(() => []);
     setRecalled(undefined);
     const sent = asked
@@ -501,9 +432,8 @@ export const Composer = memo(function Composer({
     }
     // Pressed again on the field a send has just emptied: still that send.
     if (asking.current !== undefined) return;
-    // ⌘Return on an empty field, with messages of the person's waiting, is
-    // Send now for the oldest of them that is not on its way and not open for
-    // change.
+    // `docs/agent-gui.md`, "Messages that wait, and sending one into a turn":
+    // Send now for the oldest.
     const held = saysNothing(text, attachments)
       ? pending.find(
           (message) =>
@@ -547,29 +477,22 @@ export const Composer = memo(function Composer({
     else openSetting(command.route);
   };
 
-  const recall = (step: 1 | -1): boolean => {
+  // Words of the person's own have several lines for the arrows to go through:
+  // the history is gone through from an empty field alone.
+  const recall = (by: 1 | -1): boolean => {
     const history = readHistory();
-    const browsing =
-      text === "" || (recalled !== undefined && text === history[recalled]);
-    if (!browsing) return false;
-    const next = (recalled ?? -1) + step;
-    if (next < 0) {
-      setText("");
-      setRecalled(undefined);
-      return recalled !== undefined;
-    }
-    if (next >= history.length) return false;
-    setText(history[next]!);
-    setRecalled(next);
+    if (text !== "" && !stillRecalled(history, recalled, text)) return false;
+    const next = recallLine(history, recalled, text, by);
+    if (next === undefined) return false;
+    setText(next.text);
+    setRecalled(next.recalled);
     return true;
   };
 
   const ownKeys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (offersKey(event)) return;
-    const plain = isAlone(event);
-    if ((event.key === "ArrowUp" || event.key === "ArrowDown") && plain) {
-      if (recall(event.key === "ArrowUp" ? 1 : -1)) event.preventDefault();
-    }
+    const by = isAlone(event) ? arrowBy(event.key, "vertical") : undefined;
+    if (by !== undefined && recall(by)) event.preventDefault();
   };
 
   return (

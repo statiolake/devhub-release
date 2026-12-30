@@ -1,27 +1,14 @@
 /**
  * One of the person's own files DevHub runs on beside `settings.toml`
- * (`editor-settings.toml`, `commands.ts`), held as `settings.toml` is
- * (`runningSettings.ts`, `docs/decisions/settings-reload.md`): what reads
- * the file reads `text`, the text DevHub runs on, never the disk. A change
- * to the file made outside DevHub is not that text until the person says to
- * reload it; it waits (`pending`), with the diff from the text in use to
- * the file as it is now.
+ * (`editor-settings.toml`, `commands.ts`), held as that one is
+ * (`docs/secrets.md`, "What the settings permit", has what is asked and what is
+ * not): what reads the file reads `text`, never the disk.
  *
- * - At start the file is read as it is: nothing is asked.
- * - A change with nothing to show (the same settings, a comment) is taken
- *   as it is. So is a text that cannot be diffed (not TOML): what reads it
- *   says so, as it always did, and runs on what it last could use.
- * - The first text that can be diffed in a run that started on one that
- *   could not is taken as the file is at start: read, not asked.
- * - A write of DevHub's own (`write`) is the text in use at once. It is
- *   refused while the file is not the text in use: it would carry along a
- *   change the person has not been shown. So is one over a file with bytes
- *   that are no UTF-8, which the text in use does not have.
- * - An answer (`accept`) is for the bytes whose diff was shown: a file
- *   changed since is asked about again and nothing is applied.
- * - A file that cannot be read (other than not being there) is its
- *   reader's to say, as before: `text` throws the failure while it holds,
- *   and nothing of such a file waits.
+ * The first text that can be diffed, in a run that started on one that could
+ * not, is taken as the file is at start: read, not asked.
+ *
+ * A write of DevHub's own over a file with bytes that are no UTF-8 is refused
+ * too: the text in use does not have them.
  */
 
 import { sha256Hex } from "../../model/sha256.js";
@@ -50,7 +37,6 @@ export interface HeldFileOptions {
 	) => readonly string[] | undefined;
 	/** The text in use changed other than by `write`: what reads it reads again. */
 	readonly applied: () => unknown;
-	/** A change waits for the person (once per revision), or none does any more. */
 	readonly pending: (change: PendingChange | undefined) => void;
 }
 
@@ -60,18 +46,15 @@ function revisionOf(text: string | undefined): string {
 
 export class HeldFile {
 	readonly #options: HeldFileOptions;
-	/** The text DevHub runs on; `undefined`: no file. */
+	/** `undefined`: no file. */
 	#text: string | undefined;
 	/** The last text in use that could be diffed: what a diff is made from. */
 	#base: string | undefined;
-	/** Whether any text in use could be diffed yet. */
 	#based: boolean;
-	/** The change that waits, with the file's text as it was then. */
+	/** With the file's text as it was then. */
 	readonly #waiting: WaitingChange<string | undefined>;
-	/** Why the file cannot be read now, while it cannot. */
 	#failure: { readonly error: unknown } | undefined;
 
-	/** The file as it is now, read: what this run starts on. */
 	constructor(options: HeldFileOptions) {
 		this.#options = options;
 		this.#waiting = new WaitingChange(options.pending);
@@ -100,7 +83,6 @@ export class HeldFile {
 		return this.#text;
 	}
 
-	/** The change that waits for the person's answer, if one does. */
 	get pending(): PendingChange | undefined {
 		return this.#waiting.change;
 	}
@@ -114,7 +96,6 @@ export class HeldFile {
 		}
 	}
 
-	/** The file changed (its watch fired): read it, and take it or ask. */
 	async check(): Promise<void> {
 		const failed = this.#failure !== undefined;
 		let now: string | undefined;
@@ -144,14 +125,12 @@ export class HeldFile {
 			{ file: this.#options.file, revision: revisionOf(now), lines },
 			now,
 		);
-		// Readable again: its reader reads the text in use again.
 		if (failed) await this.#options.applied();
 	}
 
 	/**
-	 * The person said to reload the file as the diff of `revision` showed it.
-	 * `false`: the file is not those bytes now, and nothing was applied (it
-	 * is asked about again, with its own diff, or nothing waits).
+	 * `false`: the file is not the bytes of `revision` now, and nothing was
+	 * applied (it is asked about again, with its own diff, or nothing waits).
 	 */
 	async accept(revision: string): Promise<boolean> {
 		await this.check();
@@ -161,19 +140,13 @@ export class HeldFile {
 		return true;
 	}
 
-	/**
-	 * DevHub's own write of the file, the person's act in DevHub: `text` is
-	 * the text in use at once. Refused while the file is not the text in
-	 * use, saying what to do.
-	 */
+	/** DevHub's own write of the file, the person's act in DevHub. */
 	async write(text: string): Promise<void> {
 		const disk = await this.#disk();
 		if (disk?.toString("utf8") !== this.#text) {
 			await this.check();
 			throw new Refusal(changedOutsideWords(this.#options.file));
 		}
-		// What is written is made from the text in use, which has none of the
-		// bytes that are no text.
 		if (disk !== undefined && !isUtf8(disk)) throw notUtf8(this.#options.file);
 		await writePersonFile(this.#options.file, text);
 		this.#use(text, this.#options.diff(text, text) !== undefined);

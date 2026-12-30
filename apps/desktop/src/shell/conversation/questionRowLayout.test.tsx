@@ -1,8 +1,7 @@
 /*
  * An option's radio lies over its own row, laid out by DevHub's own Electron
- * from the real stylesheets. Laid against the conversation's scroller it
- * stood at the very top of it, and pressing an option (which focuses it)
- * scrolled a long conversation to its start.
+ * from the real stylesheets: pressing an option focuses its radio, and one laid
+ * anywhere else would scroll a long conversation there.
  */
 import { needs } from "../../model/needs.testKit";
 import { describe, expect, it } from "vitest";

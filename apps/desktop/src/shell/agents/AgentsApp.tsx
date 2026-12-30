@@ -1,15 +1,10 @@
 /**
  * The Orchestrator's row before a Workspace is open at its folder: its board,
- * and Start beside it.
+ * and Start beside it. Once that Workspace is open, the leader and the board
+ * are at their panes in its tree (`pane/PageApp.tsx`), as every Agent is.
  *
- * Every Agent is at its pane in its Workspace's tree, a terminal Agent and a
- * GUI Agent's conversation alike, the leader in the second pane of the row's
- * locked tab (`pane/PageApp.tsx`), and once that Workspace is open so is the
- * board. This region is what the row shows until then: mounted for the
- * window's life, over the whole content area (`model/windowLayout.ts`,
- * `surfaceRect`), and shown for that row alone.
- *
- * What goes wrong here is handed to main, which says it as a notice.
+ * This region is mounted for the window's life, over the whole content area
+ * (`model/windowLayout.ts`, `surfaceRect`), and shown for that row alone.
  */
 
 import { AgentsFrame } from "./AgentsFrame";

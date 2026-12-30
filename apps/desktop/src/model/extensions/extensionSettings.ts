@@ -16,7 +16,6 @@ import {
 import { settingsSection, type SettingsTree } from "../workspaceSettings.js";
 import type { ExtensionManifest } from "./manifest.js";
 
-/** What a part that names a setting its manifest does not declare is told. */
 export const settingNotDeclared = (
   name: unknown,
   extension: string,
@@ -25,8 +24,7 @@ export const settingNotDeclared = (
   `${JSON.stringify(name)} is not a setting of ${extension}: its manifest declares ${Object.keys(declared).join(", ") || "none"}`;
 
 /**
- * A setting's key in the settings tree: under the extension's name, as a
- * VS Code extension's settings are under its prefix (`docker.interval`,
+ * As a VS Code extension's settings are under its prefix (`docker.interval`,
  * `[docker] interval = 5000` in `editor-settings.toml`).
  */
 export function extensionSettingKey(
@@ -36,7 +34,7 @@ export function extensionSettingKey(
   return `${manifest.name}.${setting}`;
 }
 
-/** Of `settings`, by their keys in the tree, those of `manifest`'s extension, by their own names. */
+/** An extension's settings by their own names, out of `settings` by their keys in the tree. */
 export function settingsOfExtension<V>(
   manifest: Pick<ExtensionManifest, "name">,
   settings: Readonly<Record<string, V>>,
@@ -91,11 +89,10 @@ export function extensionPartSettings(
 }
 
 /**
- * The extensions' settings as declarations of the one kind DevHub's own
- * are (`model/settingCommands.ts`): keyed `<name>.<setting>`, so `:set`
- * and its kind, completion, the language scope and the Settings window
- * take them as they take DevHub's, and the settings tree's merge holds each
- * file's value to its type (`model/workspaceSettings.ts`, `TreeRules`).
+ * Of the one kind DevHub's own are (`model/settingCommands.ts`), so `:set` and
+ * its kind, completion, the language scope and the Settings window take them as
+ * they take DevHub's, and the settings tree's merge holds each file's value to
+ * its type (`model/workspaceSettings.ts`, `TreeRules`).
  */
 export function extensionSettingDeclarations(
   manifests: readonly Pick<ExtensionManifest, "name" | "settings">[],
@@ -108,12 +105,7 @@ export function extensionSettingDeclarations(
   );
 }
 
-/**
- * The file layer of the extensions' settings in a settings tree (merged,
- * its values checked against the types there): each declared setting's
- * value at its key, and at `language.<id>.<key>` for one that admits the
- * language scope.
- */
+/** Of a tree already merged, its values checked against the types there. */
 export function extensionSettingValues(
   manifests: readonly Pick<ExtensionManifest, "name" | "settings">[],
   tree: SettingsTree,

@@ -1,9 +1,6 @@
-/** In which Workspaces the orchestrator's work is over (`doneWork.ts`). */
-
 import { describe, expect, it } from "vitest";
 import type { AgentStatus } from "../../model/agentStatus.js";
-import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
-import { taskId } from "../../model/orchestrationIds.js";
+import { anAgentId, aTaskId, aWorkspaceId } from "../../model/ids.testKit.js";
 import type { AgentOfTask } from "../../model/taskPresence.js";
 import type { Task } from "../../model/tasks.js";
 import { DoneWork, type DoneWorkPorts } from "./doneWork.js";
@@ -14,7 +11,10 @@ import { made } from "../../model/tasks.testKit.js";
 const WS = aWorkspaceId("ws");
 const MEMBER = anAgentId("member");
 
-/** Workspace `ws`, with one managed agent in it that does `status`; `over`: what of the orchestrator is otherwise. */
+/**
+ * One managed agent in it that does `status`; `over`: what of the orchestrator
+ * is otherwise.
+ */
 function done(
 	over: Partial<DoneWorkPorts> = {},
 	status: AgentStatus | "none" = "idle",
@@ -64,7 +64,7 @@ describe("a Workspace of the orchestrator's", () => {
 
 	it("is not while a start is prepared there", () => {
 		expect(
-			done({ runs: { startsIn: () => new Map([[WS, taskId(1)]]) } }, "none"),
+			done({ runs: { startsIn: () => new Map([[WS, aTaskId(1)]]) } }, "none"),
 		).toBe(false);
 	});
 

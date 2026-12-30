@@ -1,19 +1,10 @@
 /**
- * The Task Manager window.
+ * The Task Manager window (`docs/task-manager.md`).
  *
- * A window of its own, made the way Settings and the Token Manager are
- * (`pageWindow.ts`).
- *
- * Main keeps no timer for it. The page asks for a snapshot while it is
- * visible (`document.visibilityState`, which a minimised or covered window
- * loses), one at a time, at the page's pace; a hidden window costs
- * nothing. What main keeps is its own last reading of the
- * processes, because an end (asked in the window itself, never in a native
- * box) is decided from it and from what the pid is at that moment
+ * Main keeps no timer for it: the page asks at its own pace while it is
+ * visible. What main keeps is its own last reading of the processes, because an
+ * end is decided from it and from what the pid is at that moment
  * (`endProcess`), never from what was drawn.
- *
- * Everything else a row can do is the host's: Stop is an Agent's stop with its question, and
- * Reveal is a selection like any other, with the main window brought forward.
  */
 
 import { electron } from "../electron.js";
@@ -32,13 +23,11 @@ import type { processAt } from "./taskManagerReading.js";
 
 export interface TaskManagerHost {
 	readonly preloadPath: string;
-	/** One reading: `ps`, Electron, tmux and the model, joined. */
 	read(): Promise<TaskReading>;
-	/** The process a pid is now; undefined when it is none's. */
 	readonly processAt: typeof processAt;
 	readonly stopAgent: TaskManagerFeed["stopAgent"];
 	readonly reveal: TaskManagerFeed["reveal"];
-	/** `process.kill`, injected so a test kills nothing. */
+	/** `process.kill`; a test kills nothing. */
 	signal(pid: number): void;
 }
 
@@ -49,11 +38,10 @@ export const taskManagerWindow = new PageWindow({
 	page: "task-manager",
 	title: WINDOW_TITLES.taskManager,
 	label: TASK_MANAGER,
-	// Wide enough for a name, a bar and three columns of numbers; tall
-	// enough for a few Workspaces open at once.
+	// A name, a bar and three columns of numbers; a few Workspaces open at once.
 	width: 760,
 	height: 600,
-	// Its toolbar whole: the title, the sorts and the copy.
+	// Its toolbar whole.
 	minWidth: 640,
 	minHeight: 320,
 	closed: () => {
@@ -73,19 +61,14 @@ function requireHost(): TaskManagerHost {
 	return host;
 }
 
-/** Open the Task Manager — or, when it is the window in front, close it. */
 export function openTaskManagerWindow(): void {
 	taskManagerWindow.toggle(requireHost().preloadPath);
 }
 
 /**
- * End the process the person confirmed in the window (its own dialog,
- * `TaskManagerApp`'s `KillQuestion`): SIGTERM, to that one process.
- *
- * The page says which process was confirmed, whole; the table may have been
- * read again since. It is ended only while its pid is still that process,
- * and only if main's last reading offered an end of that same process: it
- * was under DevHub then, and is not one of DevHub's own.
+ * SIGTERM, to the one process the person confirmed. The page says which, whole,
+ * since the table may have been read again: it is ended only while its pid is
+ * still that process, and only if main's last reading offered an end of it.
  */
 export async function endProcess(confirmed: RunningProcess): Promise<void> {
 	const pid = String(confirmed.pid);

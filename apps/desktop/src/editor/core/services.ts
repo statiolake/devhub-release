@@ -1,11 +1,7 @@
-/**
- * What an engine is given besides its text and its view (`ExecutorServices`): the
- * stores the engines of one editor share, and the ports of what is around
- * the Editor (the session, the shell, the language, DevHub's commands).
- */
+/** What an engine is given besides its text and its view. */
 
 import type { EditorFailure } from "../../model/vimErrors";
-import type { WindowId } from "../../model/editorIds";
+import type { PageId } from "../../model/ids";
 import type { GitLines } from "./gitLines";
 import type {
   ShellHost,
@@ -25,7 +21,6 @@ import type { Registry } from "./registry";
 import type { BufferId } from "./types";
 import type { SessionHost } from "../session/host";
 
-/** The state features keep (`defineState`): per engine, and per buffer. */
 export class StateStore {
   private readonly engine = new Map<StateRef<unknown>, unknown>();
   private readonly buffers = new Map<
@@ -60,16 +55,14 @@ export class StateStore {
 }
 
 /**
- * What the engines of one editor share besides the stores: the engine state
- * Vim has once (`EngineShared`: `.`, `".`, the macro being recorded) and the
- * buffer changes, which the hooks hear once per buffer (`bufferChange`),
- * however many windows show it: in the engine whose command made the
- * change, or, for a change no command made (an IME commit Monaco typed, a
- * reload), in the engine `fallback` names, else the first one told.
+ * What the engines of one editor share besides the stores: the engine state Vim
+ * has once (`EngineShared`), and the buffer changes, which the hooks hear once
+ * per buffer, however many windows show it (`docs/editor.md` "Buffers, windows,
+ * tab pages").
  */
 export class EditorHub {
   readonly engines = new EngineShared();
-  /** The engine a change no command made goes to (the page: the current window's, if it shows the buffer). */
+  /** The page's: the current window's engine, if it shows the buffer. */
   fallback: (buffer: BufferId) => EngineCore | undefined = () => undefined;
   private readonly heard = new WeakSet<ContentChange>();
   private readonly running: EngineCore[] = [];
@@ -77,7 +70,6 @@ export class EditorHub {
   private readonly carried = new Set<EngineCore>();
   private readonly hearers = new WeakMap<EngineCore, (e: HookEvent) => void>();
 
-  /** `core`'s hooks hear what is dispatched to it. */
   attach(core: EngineCore, hear: (event: HookEvent) => void): void {
     this.hearers.set(core, hear);
   }
@@ -89,7 +81,7 @@ export class EditorHub {
       return f();
     } finally {
       this.running.pop();
-      if (this.running.length === 0) this.showCarried();
+      this.showCarried();
     }
   }
 
@@ -111,16 +103,16 @@ export class EditorHub {
     if (maker === told) return;
     told.carryCursors(change.changes);
     this.carried.add(told);
-    if (this.running.length === 0) this.showCarried();
+    this.showCarried();
   }
 
   private showCarried(): void {
+    if (this.running.length > 0) return;
     const carried = [...this.carried];
     this.carried.clear();
-    for (const core of carried) core.showCarried();
+    for (const core of carried) core.showCursors();
   }
 
-  /** The engine a change on `told`'s buffer is of. */
   private makerOf(told: EngineCore): EngineCore {
     const id = told.buffer.id;
     let core: EngineCore | undefined;
@@ -142,7 +134,6 @@ export interface BoundCommands {
   run(command: string, args: readonly string[]): PendingAnswer<void>;
 }
 
-/** What the executor works with besides the engine's state. */
 export interface ExecutorServices {
   readonly registry: Registry;
   /** DevHub's commands, for the person's bindings; without them one fails. */
@@ -151,23 +142,13 @@ export interface ExecutorServices {
   readonly options: OptionStore;
   readonly state: StateStore;
   readonly hub: EditorHub;
-  /** The session's window this engine is (its window options); 0 without one. */
-  readonly window: WindowId;
-  /** The editor's session (`ChangeContext.session`); without one, reading it throws. */
+  /** The session's window this engine is (its window options), where it is one. */
+  readonly window: PageId | undefined;
   readonly session?: SessionHost;
-  /** The shell (`ExContext.shell`); without one, reading it throws. */
   readonly shell?: ShellHost;
-  /** What git says of the buffer's lines (`CommandContext.gitLines`); without it, that git does not follow the file. */
   readonly gitLines?: GitLines;
-  /** The Workspace's language servers (`ExContext.lsp`); without them, reading it throws. */
   readonly lsp?: LspHost;
-  /**
-   * After a command changed the current window, where the rest of fed keys
-   * and of an ex line go (the page: the new current window's engine,
-   * mounted for it); without it they stay in this engine.
-   */
   readonly elsewhere?: () => ServicesHandoff;
-  /** The buffer's language facts and servers, the window's ghost text and menu. */
   readonly language?: LanguagePorts;
   /**
    * The buffer is never changed, session or not: a page's `codeView` or
@@ -182,21 +163,19 @@ export interface ExecutorServices {
 }
 
 /**
- * Who runs a line an Editor is given (`docs/keybindings.md` "Who runs a
- * line"): a line whose head names DevHub's command is DevHub's, whichever
- * way it came — typed, `@:`, fed by a mapping or `:normal`.
+ * Who runs a line an Editor is given (`docs/keybindings.md` "Where it is
+ * typed").
  */
 export interface DevHubLines {
-  /** The line's head names DevHub's command (`whoRuns`). */
   owns(line: string): boolean;
   /** DevHub runs it; what it says back is the page's to show. */
   run(line: string): void;
 }
 
 /**
- * What an engine is given of its buffer's language (
- * `languageFeatures.ts`), as its commands are. Each has an empty default: no
- * servers, nothing shown, the edits refused, and a question an error.
+ * What an engine is given of its buffer's language (`languageFeatures.ts`).
+ * Each has an empty default: no servers, nothing shown, the edits refused, and
+ * a question an error.
  */
 export interface LanguagePorts
   extends Partial<
@@ -212,17 +191,14 @@ export interface LanguagePorts
       | "signature"
     >
   > {
-  /** The facts of a language by id (`CommandContext.language`); default: the id alone. */
   readonly languages?: Languages;
 }
 
-/** The new current window's engine and services, or why the rest cannot run (`Handoff`). */
 export type ServicesHandoff =
   | { readonly core: EngineCore; readonly services: ExecutorServices }
   | EditorFailure
   | undefined;
 
-/** What the engines of one editor share (`CreateEngine.shared`). */
 export type SharedServices = Pick<
   ExecutorServices,
   "registers" | "options" | "state" | "hub"

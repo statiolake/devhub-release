@@ -1,11 +1,10 @@
 /**
- * The extensions as the shell has them (`enabledExtensions.ts`): what is read
- * when they change, what follows it, and what is said of one that does not
- * run. `show_page` and the command line over it are
+ * `show_page` and the command line over the extensions are
  * `extensionNotRunning.test.ts`'s; which run at all,
  * `main/extensions/running.test.ts`'s.
  */
 
+import { anExtension } from "../../model/ids.testKit.js";
 import { hushed } from "../../model/console.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionHosts } from "../extensionHosts/hosts.js";
@@ -33,12 +32,11 @@ vi.mock("./settingsWindow.js", async (original) => ({
 
 const { EnabledExtensions } = await import("./enabledExtensions.js");
 
-const REVIEW = "acme/review";
-const CHARTS = "acme/charts";
+const REVIEW = anExtension("acme/review");
+const CHARTS = anExtension("acme/charts");
 const TASK = { id: "open", title: "Diff", key: "d" };
 const FILE = { id: "show", title: "Show" };
 
-/** An extension with a page and commands, and one with neither. */
 const EXTENSIONS = [
 	aBrokerExtension({
 		repository: REVIEW,
@@ -60,7 +58,6 @@ const EXTENSIONS = [
 	}),
 ];
 
-/** The extensions, `known` of them to the settings window, and what they did. */
 function world(known: Partial<ExtensionService> = {}) {
 	const did: string[] = [];
 	const notices = quietNotices();
@@ -94,7 +91,6 @@ function world(known: Partial<ExtensionService> = {}) {
 	};
 }
 
-/** What the settings window knows: `REVIEW` waits on its Allow. */
 function service(over: Partial<ExtensionService> = {}): ExtensionService {
 	return fakeOf<ExtensionService>("ExtensionService", {
 		awaiting: () => 1,
@@ -202,7 +198,6 @@ describe("one that does not run", () => {
 		expect(extensions.pointToSettings(REVIEW)).toBe(true);
 		const [toast] = notices.board.toasts();
 		expect(toast?.actions).toEqual([{ label: "拡張機能を開く" }]);
-		// Allowed: it runs, and what was said of it goes.
 		extensions.changed();
 		expect(toasts()).toEqual([]);
 		expect(extensions.pointToSettings(REVIEW)).toBe(false);
@@ -239,7 +234,7 @@ describe("one that does not run", () => {
 
 	it("names the person's commands as their file, with no button to the extensions", () => {
 		const { extensions, notices, toasts } = world();
-		extensions.sayNotRunning("_user/commands", "it does not read");
+		extensions.sayNotRunning(anExtension("_user/commands"), "it does not read");
 		expect(toasts()).toEqual([
 			"自分のコマンド（commands.ts）を実行できません。",
 		]);

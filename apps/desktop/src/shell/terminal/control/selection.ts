@@ -1,13 +1,8 @@
 /**
- * DevHub's own selection in a terminal (`docs/terminal-mode.md`, "The
- * mouse"): a drag, a double-click's word, a triple-click's line, on the
- * cells the page draws, never a DOM selection. Where the mouse goes
- * instead (the program, when it asked for it) is `routeMouse`.
- *
- * Pure: the surface's marks (`marks.ts`) hold the selection, in the
- * engine's rows, and draw its spans on the screen (`terminalView.ts`);
- * the pty host copies its text from every row it keeps
- * (`model/terminalSelection.ts`), the history the screen scrolled past too.
+ * DevHub's own selection in a terminal (`docs/terminal-mode.md`, "The mouse:
+ * selection and links") as its page has it: on the screen, beside the
+ * geometry every reader shares (`model/terminalSelection.ts`). Pure: the
+ * surface's marks (`marks.ts`) hold the selection.
  */
 
 import {
@@ -18,6 +13,7 @@ import {
   type Selection,
   rowsOfRange,
   type CellSpan,
+  cellBelow,
 } from "../../../model/terminalSelection";
 import type { Grid } from "../../grid/state";
 
@@ -40,8 +36,8 @@ export {
 export function onScreen(selection: Selection, top: number): Selection {
   return {
     ...selection,
-    anchor: { x: selection.anchor.x, y: selection.anchor.y - top },
-    head: { x: selection.head.x, y: selection.head.y - top },
+    anchor: cellBelow(selection.anchor, -top),
+    head: cellBelow(selection.head, -top),
   };
 }
 
@@ -54,10 +50,8 @@ export function selectionSpans(selection: Selection, rows: Rows): CellSpan[] {
   );
 }
 
-/** A shift-click: the selection's far end from the click stays, the click is its new end. */
 export function extendTo(selection: Selection, at: Cell): Selection {
-  // The anchor that stays is the end farther from the click, as Ghostty
-  // and iTerm extend.
+  // The end farther from the click stays, as Ghostty and iTerm extend.
   const { anchor, head: h } = selection;
   const [first, last] = before(h, anchor) ? [h, anchor] : [anchor, h];
   const keep = before(at, first) ? last : before(last, at) ? first : anchor;
@@ -77,12 +71,8 @@ export function gridRows(
   };
 }
 
-/** The mouse's left-button gestures. */
-export type MouseGesture = "down" | "drag" | "end" | "double" | "triple";
-
-/** What `routeMouse` decides by. */
 export interface MouseFacts {
-  /** Shift or Option held: DevHub's selection whatever else would take it. */
+  /** Shift or Option held. */
   readonly forced: boolean;
   /** The program asked for the mouse (SGR reports). */
   readonly reports: boolean;
@@ -90,11 +80,7 @@ export interface MouseFacts {
 
 export type MouseRoute = "program" | "devhub";
 
-/**
- * Who takes a left-button gesture: Shift or Option forces DevHub's
- * selection (as in iTerm and Ghostty); a program that asked for the mouse
- * (vim, `less --mouse`, htop) gets it; anything else is DevHub's selection.
- */
+/** Who takes a left-button gesture (`docs/terminal-mode.md`, "The mouse: selection and links"). */
 export function routeMouse(facts: MouseFacts): MouseRoute {
   if (facts.forced) return "devhub";
   return facts.reports ? "program" : "devhub";

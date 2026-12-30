@@ -1,18 +1,18 @@
 /**
- * Whether a path is in a folder: the one rule, for every process. Pure text,
- * by whole segments (`/a/bc` is not in `/a/b`), case and all.
+ * Whether a path is in a folder: the one rule, for every process. Pure text, by
+ * whole segments, case and all.
  *
  * Paths are as `realpath` or a listing gives them: no `.` or `..`, no slash at
  * the end. Nothing is settled here, because a `..` that crosses a symlink is
  * the file system's to say, and a boundary that guesses lets something in. A
  * folder that may have been written with a slash at its end is given through
  * `stripSlashes` (`pathNames.ts`); one that was not is found to hold nothing,
- * and so is `""`. `/` holds every absolute path.
+ * and so is `""`.
  */
 
-import { stripSlashes, goesUp } from "./pathNames.js";
+import { goesUp, joinPath, stripSlashes } from "./pathNames.js";
 
-/** What of `path` is below `folder`: `""` for the folder itself, `undefined` when it is not in it. */
+/** `""` for the folder itself, `undefined` when `path` is not in it. */
 export function pathBelow(path: string, folder: string): string | undefined {
   if (folder === "") return undefined;
   if (path === folder) return "";
@@ -20,17 +20,23 @@ export function pathBelow(path: string, folder: string): string | undefined {
   return path.startsWith(start) ? path.slice(start.length) : undefined;
 }
 
-/** `path` as it is written from `folder`: what is below it; `folder` itself, or a path elsewhere, whole. */
+/**
+ * As `path` is written from `folder`: `folder` itself, or a path elsewhere,
+ * whole.
+ */
 export function pathFrom(path: string, folder: string): string {
   return pathBelow(path, folder) || path;
 }
 
-/** Whether `path` is `folder` or in it. */
 export function isWithin(path: string, folder: string): boolean {
   return pathBelow(path, folder) !== undefined;
 }
 
-/** Whether `path` is in `folder` and not `folder` itself. */
+/** What is under both is under the one below. */
+export function overlap(a: string, b: string): boolean {
+  return isWithin(a, b) || isWithin(b, a);
+}
+
 export function isBelow(path: string, folder: string): boolean {
   return path !== folder && isWithin(path, folder);
 }
@@ -51,14 +57,14 @@ export function staysInside(path: string): boolean {
   );
 }
 
-/** Whether `relative`, normalised, leads out of the folder it is from. */
+/** `relative` is normalised. */
 export function leadsOut(relative: string): boolean {
   return (
     relative === ".." || relative.startsWith("../") || relative.startsWith("/")
   );
 }
 
-/** The `paths` none of the others holds, each once, in order. */
+/** Those none of the others holds, each once, in order. */
 export function outermost(paths: readonly string[]): string[] {
   const unique = [...new Set(paths)];
   return unique.filter(
@@ -69,7 +75,10 @@ export function outermost(paths: readonly string[]): string[] {
   );
 }
 
-/** Where `path` is once `from` was moved to `to`: `undefined` when it was neither `from` nor in it. */
+/**
+ * Where `path` is once `from` was moved to `to`; `undefined` when it was not in
+ * `from`.
+ */
 export function pathMoved(
   path: string,
   from: string,
@@ -77,12 +86,11 @@ export function pathMoved(
 ): string | undefined {
   const below = pathBelow(path, from);
   if (below === undefined) return undefined;
-  return below === "" ? to : `${to}/${below}`;
+  return below === "" ? to : joinPath(to, below);
 }
 
 /**
- * Of `folders`, the one that holds `path` nearest: the deepest, the first of
- * two as deep. `rootOf` is a folder's path, as `isWithin` takes one; which
+ * The deepest of `folders` that holds `path`, the first of two as deep. Which
  * folders may answer at all is the caller's.
  */
 export function nearestHolding<F>(

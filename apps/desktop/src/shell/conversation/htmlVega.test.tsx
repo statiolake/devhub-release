@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { cleanup, screen } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { pictureForCopy } from "./Diagram";
 import { COPY_THEME } from "./diagramTheme";
 import { HTML_CSP, HTML_SANDBOX, htmlDocument } from "./HtmlPreview";
@@ -34,7 +34,6 @@ describe("an html block", () => {
     expect(frame.getAttribute("csp")).toBe(HTML_CSP);
     expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
     expect(frame.getAttribute("srcdoc")).toBe(htmlDocument(PAGE));
-    // Nothing of the page is in this one.
     expect(container.querySelector("h1, script")).toBeNull();
     expect((window as { pwned?: number }).pwned).toBeUndefined();
   });
@@ -79,11 +78,10 @@ const SPEC = JSON.stringify({
 describe("a vega-lite block", () => {
   beforeAll(async () => {
     // Vega and Vega-Lite are chunks of their own, imported the first time a
-    // chart asks (`vegaLite.ts`), and importing them is most of a first
-    // chart's time: a quarter of a second here alone, more than the second a
-    // `findBy` waits under a whole suite's load. They are imported once, so
-    // they are imported here, by drawing a chart, and what a case below waits
-    // for is its own chart and not the libraries.
+    // chart asks, and importing them is most of a first chart's time: a quarter
+    // of a second here alone, more than the second a `findBy` waits under a
+    // whole suite's load. So they are imported here, by drawing a chart, and
+    // what a case below waits for is its own chart.
     expect(await renderVegaLite(SPEC, COPY_THEME)).toMatchObject({ ok: true });
   });
 
@@ -123,6 +121,26 @@ describe("a vega-lite block", () => {
         /外部からは何も読み込まない: データは `values` に入れる/,
       ),
     });
+  });
+
+  it("never compiles a spec's expression to a function", async () => {
+    const compiled = vi.fn(() => {
+      throw new Error("compiled");
+    });
+    vi.stubGlobal("Function", compiled);
+    try {
+      const result = await renderVegaLite(
+        JSON.stringify({
+          ...(JSON.parse(SPEC) as object),
+          transform: [{ calculate: "datum.b * 2", as: "b" }],
+        }),
+        COPY_THEME,
+      );
+      expect(compiled).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ ok: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("says what is wrong with a spec that is not one", async () => {

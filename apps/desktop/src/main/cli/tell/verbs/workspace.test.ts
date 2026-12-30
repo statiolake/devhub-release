@@ -1,7 +1,3 @@
-/**
- * `devhub --tell workspace …`.
- */
-
 import { aWorkspaceId, anAgentId } from "../../../../model/ids.testKit.js";
 import { machineOfHost } from "../../../../model/machineId.js";
 import { workspaceRoot } from "../../../../model/location.js";
@@ -24,11 +20,17 @@ describe("workspace list, open and manage", () => {
 		const { service } = setup();
 		const answer = await service.run({ verb: "workspace-list" }, undefined);
 		expect(answer.message).toContain(
-			"* w1  app  /src/app  (branch 12-fix, 1 agent)",
+			"* f0000000-0000-4000-8000-000000000001  app  /src/app  (branch 12-fix, 1 agent)",
 		);
 		expect(answer.message).toContain("Scratch");
 		expect(answer.data).toMatchObject({
-			workspaces: [{ id: "w1", agents: ["aaaa1111-0000"] }, { scratch: true }],
+			workspaces: [
+				{
+					id: "f0000000-0000-4000-8000-000000000001",
+					agents: ["aaaa1111-0000-4000-8000-000000000000"],
+				},
+				{ scratch: true },
+			],
 		});
 	});
 
@@ -37,43 +39,51 @@ describe("workspace list, open and manage", () => {
 		ports.spaces = [workspace({ machine: machineOfHost("box") })];
 		const listed = await service.run({ verb: "workspace-list" }, undefined);
 		expect(listed.message).toContain(
-			"* w1  app  /src/app  (on box, branch 12-fix, 1 agent)",
+			"* f0000000-0000-4000-8000-000000000001  app  /src/app  (on box, branch 12-fix, 1 agent)",
 		);
 		expect(listed.data).toMatchObject({ workspaces: [{ machine: "ssh:box" }] });
 		const shown = await service.run(
-			{ verb: "workspace-show", workspace: "w1" },
+			{
+				verb: "workspace-show",
+				workspace: "f0000000-0000-4000-8000-000000000001",
+			},
 			undefined,
 		);
-		expect(shown.message).toContain("app (w1)  /src/app on box  [selected]");
+		expect(shown.message).toContain(
+			"app (f0000000-0000-4000-8000-000000000001)  /src/app on box  [selected]",
+		);
 	});
 
 	it("opens a workspace on the caller's machine", async () => {
 		const { service, ports } = setup();
 		const answer = await service.run(
 			{ verb: "workspace-open", path: "/src/app", worktree: "12-fix" },
-			parsePaneOrigin("ssh:box\tw1\tnone"),
+			parsePaneOrigin("ssh:box\tf0000000-0000-4000-8000-000000000001\tnone"),
 		);
 		expect(ports.calls).toEqual(["open /src/app ssh:box 12-fix person's"]);
-		expect(answer.data).toEqual({ workspaceId: "w1", root: "/src/app" });
+		expect(answer.data).toEqual({
+			workspaceId: "f0000000-0000-4000-8000-000000000001",
+			root: "/src/app",
+		});
 	});
 
 	it("opens a workspace managed when the orchestrator's side asks, the person's otherwise (listed among their rows)", async () => {
 		const { service, ports } = setup();
-		const helper = "local\tscratch-id\tbbbb2222-0000";
+		const helper =
+			"local\tf0000000-0000-4000-8000-00000000005c\tbbbb2222-0000-4000-8000-000000000000";
 		await service.run(
 			{ verb: "workspace-open", path: "/src/a" },
 			parsePaneOrigin(helper),
 		);
-		await ports.manageAgent(anAgentId("bbbb2222-0000"));
+		await ports.manageAgent(anAgentId("bbbb2222-0000-4000-8000-000000000000"));
 		await service.run(
 			{ verb: "workspace-open", path: "/src/b" },
 			parsePaneOrigin(helper),
 		);
 		await service.run({ verb: "workspace-open", path: "/src/c" }, undefined);
 		expect(ports.calls).toEqual([
-			// An Agent of the person's own, and the person's shell: theirs.
 			"open /src/a local - person's",
-			"managed bbbb2222-0000 true",
+			"managed bbbb2222-0000-4000-8000-000000000000 true",
 			"open /src/b local - managed",
 			"open /src/c local - person's",
 		]);
@@ -82,22 +92,33 @@ describe("workspace list, open and manage", () => {
 	it("puts a workspace under the orchestrator's management, never Scratch", async () => {
 		const { service, ports } = setup();
 		const managed = await service.run(
-			{ verb: "workspace-manage", workspace: "w1" },
+			{
+				verb: "workspace-manage",
+				workspace: "f0000000-0000-4000-8000-000000000001",
+			},
 			undefined,
 		);
 		expect(managed.message).toBe(
-			"app (w1) を Orchestrator の管理下に置きました。",
+			"app (f0000000-0000-4000-8000-000000000001) を Orchestrator の管理下に置きました。",
 		);
-		expect(managed.data).toEqual({ workspaceId: "w1", managed: true });
+		expect(managed.data).toEqual({
+			workspaceId: "f0000000-0000-4000-8000-000000000001",
+			managed: true,
+		});
 		const listed = await service.run({ verb: "workspace-list" }, undefined);
 		expect(listed.message).toContain("managed");
 		await expect(
 			service.run(
-				{ verb: "workspace-manage", workspace: "scratch-id" },
+				{
+					verb: "workspace-manage",
+					workspace: "f0000000-0000-4000-8000-00000000005c",
+				},
 				undefined,
 			),
 		).rejects.toThrow("Scratch は独立した行で");
-		expect(ports.calls).toEqual(["workspace-managed w1 true"]);
+		expect(ports.calls).toEqual([
+			"workspace-managed f0000000-0000-4000-8000-000000000001 true",
+		]);
 	});
 });
 
@@ -132,24 +153,23 @@ describe("workspace close", () => {
 			coordinator,
 		);
 		expect(ports.calls).toEqual([
-			`close w1 ${JSON.stringify({ folder: "remove", ends: { agents: true, terminalProcesses: true, unsavedEditors: true } })}`,
+			`close f0000000-0000-4000-8000-000000000001 ${JSON.stringify({ folder: "remove", ends: { agents: true, terminalProcesses: true, unsavedEditors: true } })}`,
 		]);
 		expect(ports.closedBy).toMatchObject({ caller: coordinator });
 		expect(answer.message).toBe(
-			"app (w1) を閉じました: エージェント 1 体を止めました (Claude 1)、ターミナルの実行中のプロセス 2 個を終えました、main.ts の保存していない変更を捨てました、worktree /src/app を消しました。選択中だったので、手で閉じたときと同じく次の行を選びました: Scratch (scratch-id)。",
+			"app (f0000000-0000-4000-8000-000000000001) を閉じました: エージェント 1 体を止めました (Claude 1)、ターミナルの実行中のプロセス 2 個を終えました、main.ts の保存していない変更を捨てました、worktree /src/app を消しました。選択中だったので、手で閉じたときと同じく次の行を選びました: Scratch (f0000000-0000-4000-8000-00000000005c)。",
 		);
 		expect(answer.data).toEqual({
-			workspaceId: "w1",
+			workspaceId: "f0000000-0000-4000-8000-000000000001",
 			closed: true,
 			worktree: "removed",
-			stoppedAgents: ["aaaa1111-0000"],
+			stoppedAgents: ["aaaa1111-0000-4000-8000-000000000000"],
 			busyTerminalProcesses: 2,
 			discarded: ["main.ts"],
 			wasSelected: true,
-			selected: "scratch-id",
+			selected: "f0000000-0000-4000-8000-00000000005c",
 		});
-		// Focus, selection and the window are the close's own business: no
-		// focus call, nothing else.
+		// Focus, selection and the window are the close's own business.
 		expect(ports.calls.some((call) => call.startsWith("focus"))).toBe(false);
 	});
 
@@ -158,7 +178,7 @@ describe("workspace close", () => {
 		ports.spaces = [
 			...ports.spaces,
 			workspace({
-				id: aWorkspaceId("w2"),
+				id: aWorkspaceId("f0000000-0000-4000-8000-000000000002"),
 				name: "other",
 				root: workspaceRoot("/src/other"),
 				selected: false,
@@ -167,12 +187,18 @@ describe("workspace close", () => {
 		];
 		const answer = await viaSocket(
 			service,
-			["workspace", "close", "w2"],
+			["workspace", "close", "f0000000-0000-4000-8000-000000000002"],
 			coordinator,
 		);
-		expect(answer.message).toBe("other (w2) を閉じました。");
+		expect(answer.message).toBe(
+			"other (f0000000-0000-4000-8000-000000000002) を閉じました。",
+		);
 		expect(answer.data).toMatchObject({ wasSelected: false, selected: null });
-		expect(ports.spaces.find((one) => one.id === "w1")?.selected).toBe(true);
+		expect(
+			ports.spaces.find(
+				(one) => one.id === "f0000000-0000-4000-8000-000000000001",
+			)?.selected,
+		).toBe(true);
 	});
 
 	it("refuses with every open question and its values, having closed nothing", async () => {
@@ -191,10 +217,14 @@ describe("workspace close", () => {
 		};
 		const before = ports.spaces;
 		await expect(
-			viaSocket(service, ["workspace", "close", "w1"], coordinator),
+			viaSocket(
+				service,
+				["workspace", "close", "f0000000-0000-4000-8000-000000000001"],
+				coordinator,
+			),
 		).rejects.toThrow(
 			[
-				"app (w1) は閉じていません。ウインドウなら次を聞くので、答えをフラグで渡してください:",
+				"app (f0000000-0000-4000-8000-000000000001) は閉じていません。ウインドウなら次を聞くので、答えをフラグで渡してください:",
 				"  --worktree keep|remove  - ワークツリーなので、フォルダ /src/app (12-fix) を残すか消すかを決めてください。最後に見たときは、コミットしていない変更はありませんでした",
 				"  --agents stop  - 「Claude 1」: 進行中のターン (閉じると止まります)",
 				"  --terminals close  - ターミナル 1 件 (閉じると終わります)",
@@ -202,7 +232,9 @@ describe("workspace close", () => {
 			].join("\n"),
 		);
 		expect(ports.spaces).toBe(before);
-		expect(ports.calls).toEqual([`close w1 ${answered()}`]);
+		expect(ports.calls).toEqual([
+			`close f0000000-0000-4000-8000-000000000001 ${answered()}`,
+		]);
 	});
 
 	it("passes the window's refusal on in its words", async () => {
@@ -213,7 +245,13 @@ describe("workspace close", () => {
 		await expect(
 			viaSocket(
 				service,
-				["workspace", "close", "w1", "--worktree", "keep"],
+				[
+					"workspace",
+					"close",
+					"f0000000-0000-4000-8000-000000000001",
+					"--worktree",
+					"keep",
+				],
 				coordinator,
 			),
 		).rejects.toThrow(/stopped at its worktree step/);
@@ -222,20 +260,43 @@ describe("workspace close", () => {
 	it("takes only the values the window's answers have", () => {
 		for (const [argv, refusal] of [
 			[
-				["workspace", "close", "w1", "--worktree", "stash"],
+				[
+					"workspace",
+					"close",
+					"f0000000-0000-4000-8000-000000000001",
+					"--worktree",
+					"stash",
+				],
 				"--worktree には keep、remove のどれかを渡してください。",
 			],
 			[
-				["workspace", "close", "w1", "--agents", "keep"],
+				[
+					"workspace",
+					"close",
+					"f0000000-0000-4000-8000-000000000001",
+					"--agents",
+					"keep",
+				],
 				"--agents には stop のどれかを渡してください。",
 			],
 			[
-				["workspace", "close", "w1", "--terminals", "detach"],
+				[
+					"workspace",
+					"close",
+					"f0000000-0000-4000-8000-000000000001",
+					"--terminals",
+					"detach",
+				],
 				"--terminals には close のどれかを渡してください。",
 			],
 			[["workspace", "close"], "<w> を付けてください。"],
 			[
-				["workspace", "close", "w1", "--force"],
+				[
+					"workspace",
+					"close",
+					"f0000000-0000-4000-8000-000000000001",
+					"--force",
+				],
 				"--force はここでは使えないオプションです。",
 			],
 		] as const)
@@ -248,7 +309,7 @@ describe("workspace close", () => {
 
 describe("workspace PR and review facts", () => {
 	const repository = {
-		workspaceId: aWorkspaceId("w1"),
+		workspaceId: aWorkspaceId("f0000000-0000-4000-8000-000000000001"),
 		branch: "fix/12-login",
 		issueRepository: { owner: "o", repository: "r" },
 		issue: knownItem("https://github.com/o/r/issues/12", {
@@ -305,7 +366,7 @@ describe("workspace PR and review facts", () => {
 	function withFacts() {
 		const fresh = setup();
 		fresh.ports.spaces = fresh.ports.spaces.map((space) =>
-			space.id === "w1"
+			space.id === "f0000000-0000-4000-8000-000000000001"
 				? {
 						...space,
 						github: repository,
@@ -333,7 +394,7 @@ describe("workspace PR and review facts", () => {
 		expect(
 			tellReview({
 				repository: {
-					workspaceId: aWorkspaceId("w1"),
+					workspaceId: aWorkspaceId("f0000000-0000-4000-8000-000000000001"),
 					branch: "fix/12-login",
 					pending: { number: 12 },
 					pullRequestUnknown: true,
@@ -353,7 +414,7 @@ describe("workspace PR and review facts", () => {
 		expect(
 			tellReview({
 				repository: {
-					workspaceId: aWorkspaceId("w1"),
+					workspaceId: aWorkspaceId("f0000000-0000-4000-8000-000000000001"),
 					pullRequest: {
 						...repository.pullRequest,
 						state: "merged",
@@ -378,7 +439,7 @@ describe("workspace PR and review facts", () => {
 		expect(answer.data).toMatchObject({
 			workspaces: [
 				{
-					id: "w1",
+					id: "f0000000-0000-4000-8000-000000000001",
 					branch: "fix/12-login",
 					issue: "https://github.com/o/r/issues/12",
 					github,
@@ -387,13 +448,13 @@ describe("workspace PR and review facts", () => {
 			],
 		});
 		expect(answer.message).toContain(
-			"* w1  app  /src/app  (branch fix/12-login, Issue #12 open, PR #34 draft, 未解決の会話 3 件, CI failing (2 of 10), 1 agent)",
+			"* f0000000-0000-4000-8000-000000000001  app  /src/app  (branch fix/12-login, Issue #12 open, PR #34 draft, 未解決の会話 3 件, CI failing (2 of 10), 1 agent)",
 		);
 	});
 
 	it("are read again for workspace show: its answer is what they are now", async () => {
 		const { service, ports } = withFacts();
-		ports.found["w1"] = {
+		ports.found["f0000000-0000-4000-8000-000000000001"] = {
 			github: {
 				...repository,
 				pullRequest: { ...repository.pullRequest, state: "merged" },
@@ -413,9 +474,9 @@ describe("workspace PR and review facts", () => {
 
 	it("say that GitHub has not answered rather than that there is no pull request", async () => {
 		const { service, ports } = withFacts();
-		ports.found["w1"] = {
+		ports.found["f0000000-0000-4000-8000-000000000001"] = {
 			github: {
-				workspaceId: aWorkspaceId("w1"),
+				workspaceId: aWorkspaceId("f0000000-0000-4000-8000-000000000001"),
 				branch: "fix/12-login",
 				pullRequestUnknown: true,
 			},
@@ -440,7 +501,7 @@ describe("workspace PR and review facts", () => {
 		);
 		expect(answer.message).toBe(
 			[
-				"app (w1)  /src/app  [selected]",
+				"app (f0000000-0000-4000-8000-000000000001)  /src/app  [selected]",
 				"branch: fix/12-login",
 				"Issue #12 (open): Fix login  https://github.com/o/r/issues/12",
 				"lane: In Review (Team)",
@@ -452,8 +513,8 @@ describe("workspace PR and review facts", () => {
 			].join("\n"),
 		);
 		expect(answer.data).toMatchObject({
-			id: "w1",
-			agents: ["aaaa1111-0000"],
+			id: "f0000000-0000-4000-8000-000000000001",
+			agents: ["aaaa1111-0000-4000-8000-000000000000"],
 			github,
 		});
 		const list = await viaSocket(service, ["workspace", "list"], undefined);

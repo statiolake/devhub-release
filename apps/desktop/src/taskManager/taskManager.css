@@ -1,24 +1,20 @@
 /*
  * The Task Manager window.
  *
- * Dense and calm: one row rhythm, numbers right-aligned in tabular figures
- * with their unit, and colour only where it means something — the pressure
- * level and the accent on the rows that weigh the most.
- * Every colour is a token (`tokens.css`), so the window wears the theme the
- * rest of DevHub wears, dark or light.
+ * Colour only where it means something: the pressure level and the accent on
+ * the rows that weigh the most.
  */
 
-/* The type, the line height, the text spacing and the form controls'
-   inheritance are the root's (`tokens.css`, which this window loads); the
-   window says what it is drawn on and that it is dense (the details
-   panel's size, `--text-small`). */
+/*
+ * What the root (`tokens.css`) does not say: what the window is drawn on, and
+ * that it is dense.
+ */
 body {
   background: var(--chrome);
   font-size: var(--text-small);
 }
 
 .tm-window {
-  --tm-indent: 16px;
   --tm-columns: minmax(0, 1fr) 128px 68px 56px 64px;
   display: flex;
   flex-direction: column;
@@ -26,10 +22,10 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* ------------------------------------------------------------- toolbar */
-
-/* The window is `hiddenInset`: the strip clears the traffic lights and is
-   the drag region, as Settings' is. */
+/*
+ * The window is `hiddenInset`: the strip clears the traffic lights and is the
+ * drag region.
+ */
 .tm-toolbar {
   display: flex;
   flex: none;
@@ -55,8 +51,6 @@ body {
   gap: var(--space-2);
   -webkit-app-region: no-drag;
 }
-
-/* -------------------------------------------------------------- header */
 
 .tm-header {
   display: flex;
@@ -95,10 +89,10 @@ body {
   font-weight: var(--weight-regular);
 }
 
-/* The machine's memory as one bar: app, wired, compressed and cached files
-   laid end to end, what is free left as the track. The app's part is the
-   accent, the others the ink at three strengths: a status or a severity
-   would say something it does not mean. */
+/*
+ * The app's part is the accent, the others the ink at three strengths: a status
+ * or a severity would say something it does not mean.
+ */
 .tm-meter {
   display: flex;
   height: var(--space-2);
@@ -219,8 +213,6 @@ body {
   background: var(--tertiary);
 }
 
-/* --------------------------------------------------------------- table */
-
 .tm-loading {
   padding: var(--space-6);
   text-align: center;
@@ -288,10 +280,6 @@ body {
   color: var(--primary);
 }
 
-/* A row is a hit target: its hover and its selection are the shared ones
-   (`macos.css`, "States, once"). */
-
-/* A top-level row starts a group: a hairline above it, its name in weight. */
 .tm-row[data-depth="0"]:not(.tm-columns) {
   border-top: var(--hairline) solid var(--line-soft);
 }
@@ -302,25 +290,10 @@ body {
 
 .tm-name {
   gap: var(--space-1);
+  /* One twisty and one gap: a child's twisty stands under its parent's name. */
+  padding-left: calc(var(--depth, 0) * (var(--icon-size) + var(--space-1)));
   overflow: hidden;
   white-space: nowrap;
-}
-
-/* The indent is a run of guides, one per level: a hairline down the middle of each step. */
-.tm-guide {
-  position: relative;
-  flex: none;
-  align-self: stretch;
-  width: var(--tm-indent);
-}
-
-.tm-guide::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 7px;
-  border-left: var(--hairline) solid var(--line-soft);
 }
 
 .tm-label {
@@ -346,8 +319,6 @@ body {
   flex: none;
 }
 
-/* Quiet until reached: a row's actions show under the pointer or with the
-   row selected, at the trailing edge of its name. */
 .tm-actions {
   display: none;
   flex: none;
@@ -378,10 +349,6 @@ body {
   font-weight: var(--weight-regular);
 }
 
-/* The row's share of DevHub's footprint: a short track ahead of its figure.
-   The part in RAM is solid and the rest — compressed or swapped out — faint,
-   so a row whose pages went out keeps its length and loses its fill.
-   The heaviest rows' are in the accent. */
 .tm-bar {
   display: flex;
   flex: 1 1 auto;

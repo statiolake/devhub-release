@@ -31,9 +31,6 @@ describe("startsAnotherHost", () => {
 		expect(startsAnotherHost(started, { profile, account: "b" })).toBe(true);
 	});
 
-	// A host an earlier DevHub started runs in that DevHub's
-	// environment (its PATH), which a restart, `/resume` or wake in place
-	// would hand on to the CLI after DevHub was started again to fix it.
 	it("needs a host of its own for a host this DevHub did not start", () => {
 		expect(startsAnotherHost(undefined, { profile, account: "a" })).toBe(true);
 		expect(startsAnotherHost(undefined, { profile, account: undefined })).toBe(

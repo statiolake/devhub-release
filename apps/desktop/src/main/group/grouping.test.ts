@@ -1,8 +1,3 @@
-/**
- * Agents put together as a group (`grouping.ts`): all or nothing, told with
- * what takes it back, and the words before it are the words of it done.
- */
-
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { anAct } from "../questions/questions.testKit.js";
 import { describe, expect, it, vi } from "vitest";

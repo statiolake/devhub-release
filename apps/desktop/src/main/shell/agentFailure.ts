@@ -1,20 +1,10 @@
 /**
  * Who a refused operation is about, and what to call the refusal.
  *
- * Both halves of one rule — **a failure is shown at its subject** — kept
- * together and kept out of the controller, because both are decisions with
- * right and wrong answers that a test can pin, and neither needs an Electron
- * window to make.
- *
- * A failure about one Agent belongs in that Agent's own pane, where the thing
- * it is about is on screen. A failure about one workspace belongs in that
- * workspace's surface. Only a failure with nothing to stand on — the runtime
- * unreachable for everything, not for one pane — is the application speaking,
- * and only those are app-wide alerts. The controller used to publish
- * `agent_runtime_unavailable` for every refusal there was, so a missing
- * profile, a closed workspace and a wedged tmux all produced one banner across
- * the whole window, all three blaming a runtime and none of them naming what
- * they were about.
+ * **A failure is shown at its subject.** Only one with nothing to stand on, the
+ * runtime unreachable for everything, is the application speaking: one banner
+ * across the whole window for every refusal would blame a runtime for a missing
+ * profile, a closed workspace and a wedged tmux alike, and name none of them.
  */
 
 import { isOneOf } from "../../model/oneOf.js";
@@ -38,20 +28,8 @@ import {
 import type { PortRefusal } from "../../model/intents.js";
 
 /**
- * A refused operation, and the thing it is about.
- *
- * The subject is what decides where it is shown, and it is known at every
- * raising site — a start, an inject, a rename, a stop, an attach all name the
- * Agent they are for. Carrying it means the renderer never has to guess, and
- * the switch that routes it fails to compile when a fourth kind of subject
- * appears rather than quietly sending it to the app.
- *
- * Each subject carries its own vocabulary, because they are drawn by different
- * surfaces: an Agent's pane speaks `AgentFailureCode`, a workspace's speaks
- * the same `DiagnosticCode` its `unavailable` state already does, and only the
- * app-wide alert speaks `AppErrorCode`. The subject is the discriminant,
- * so a code that does not belong to the surface it is being sent to is a type
- * error rather than a sentence nobody can draw.
+ * The subject is known at every raising site, and each carries its own
+ * vocabulary, because they are drawn by different surfaces.
  */
 export type RefusedOperation =
 	| (Omit<PortRefusal, "secret"> & {
@@ -65,14 +43,12 @@ export type RefusedOperation =
 	  }
 	| (Omit<PortRefusal, "secret"> & {
 			/**
-			 * A machine that would not answer a round asked about all of its
-			 * Agents.
+			 * A machine that would not answer a round asked about all of its Agents.
 			 *
-			 * Its own subject, because it is the one refusal that is not an event:
-			 * the round that raised it runs again a cadence tick later and will
-			 * raise it again, so what is true is not "this failed" but "how its
-			 * Agents are cannot be read". Told as a condition, once while it
-			 * stands (`MachineReach.failed`).
+			 * Its own subject, because it is the one refusal that is not an event: the
+			 * round that raised it runs again a cadence tick later and will raise it
+			 * again, so what is true is not "this failed" but "how its Agents are cannot
+			 * be read".
 			 */
 			readonly subject: "machine";
 			readonly id: MachineId;
@@ -84,21 +60,11 @@ export type RefusedOperation =
 	  };
 
 /**
- * What the Agent port's refusal is called, kind for kind.
- *
- * Every one of these used to arrive as "the agent runtime is unavailable",
- * which sent the reader to look at a tmux that was working perfectly. They are
- * four different things to do next: the runtime cannot be reached at all, it
- * ran the command and refused it, it did not answer inside the bound, or the
- * session DevHub needs is not the session that is there.
- *
- * `reason` is what the failure says to each of its readers: the Agent's row
- * and page are drawn the person's, `devhub --tell` answers whoever asked's
- * (`Reason`). A failure whose program's words are all there is
+ * What the Agent port's refusal is called, kind for kind
+ * (`AGENT_FAILURE_CODES`). A failure whose program's words are all there is
  * (`PortFailure.technical`) is, to the person, what its code says.
  */
 export function portRefusal(error: unknown): PortRefusal {
-	// The secret a profile names could not be read: which, and what to do.
 	if (error instanceof SecretRefused) {
 		return {
 			code: "agent_profile_unavailable",
@@ -145,6 +111,14 @@ export function portRefusal(error: unknown): PortRefusal {
 	return { code, ...(reason === undefined ? {} : { reason }) };
 }
 
+/** `portRefusal` of a start that failed: its reason said always, for the Agent's pane shows it. */
+export function startFailed(
+	failure: unknown,
+): PortRefusal & { readonly reason: Reason } {
+	const refusal = portRefusal(failure);
+	return { ...refusal, reason: refusal.reason ?? reasonOf(failure) };
+}
+
 /**
  * A profile whose program is not on the machine its Agent starts on, in the
  * sentence that says where it was looked for (`executableMissing`).
@@ -154,15 +128,8 @@ export class ProfileUnavailable extends Refusal {
 }
 
 /**
- * Send a failure to the Agent it is about, to the machine when it is about all
- * of them, and to the app when there is not even a machine to name.
- *
- * A reconcile is asked either for one Agent or for every Agent on one machine,
- * and that is exactly the line between the surfaces: a round that could not run
- * is that machine being unreachable for everything, which has no single pane to
- * stand in — but it does have a machine, and the machine is what the person
- * needs told. Only a refusal with no machine either (there is no runtime at
- * all) is the application speaking.
+ * A round asked about every Agent on a machine has no single pane to stand in,
+ * but it does have a machine, and the machine is what the person needs told.
  */
 export function agentSubject(
 	agentId: AgentId | undefined,
@@ -190,12 +157,9 @@ export type OperationRefusal = Exclude<
 >;
 
 /**
- * The words a refused operation is answered in.
- *
- * The request that was waiting on it — a page, or `devhub` printing it — is
- * answered with the same code and sentence the failure was drawn with at its
- * subject, so there is one account of it wherever it is read. An Agent's or a
- * machine's refusal is the Agent port's, named as `agentRefusal` names it.
+ * What the request that was waiting on it (a page, or `devhub` printing it) is
+ * answered: the same code and sentence the failure was drawn with at its
+ * subject.
  */
 export function refusalWire(failure: OperationRefusal): AppError {
 	return failure.subject === "app"

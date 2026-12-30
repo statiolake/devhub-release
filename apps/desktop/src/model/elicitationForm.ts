@@ -1,17 +1,14 @@
 /**
  * The form of an MCP elicitation: what a server asks the person to fill in
- * before it goes on, as fields the card draws and the adapter reads back.
+ * before it goes on.
  *
  * MCP restricts an elicitation's `requestedSchema` to a flat object of
- * primitive properties — text, a number, a yes/no, a choice of one or of
- * several — so a field is one of those four. A schema with no properties is a
- * plain confirmation: a form of no fields, accepted with nothing in it.
- *
- * The card holds what is typed as the strings its controls give
- * (`FormValues`); `formContent` is the one reading of them, used by the card
- * to say what is wrong before it sends and by the adapter to build the reply.
+ * primitive properties, so a field is one of the four of `FormInput`. A schema
+ * with no properties is a plain confirmation: a form of no fields, accepted
+ * with nothing in it.
  */
 
+import { ok, refused, type Result } from "./result.js";
 import { textLength } from "./textLimits.js";
 import type { JsonValue, JsonObject } from "./jsonValue.js";
 
@@ -25,10 +22,12 @@ export interface FormField {
   readonly input: FormInput;
 }
 
+export const TEXT_FORMATS = ["email", "uri", "date", "date-time"] as const;
+
 export type FormInput =
   | {
       readonly kind: "text";
-      readonly format: "email" | "uri" | "date" | "date-time" | undefined;
+      readonly format: (typeof TEXT_FORMATS)[number] | undefined;
       readonly minLength: number | undefined;
       readonly maxLength: number | undefined;
       readonly default: string | undefined;
@@ -43,19 +42,15 @@ export type FormInput =
   | { readonly kind: "boolean"; readonly default: boolean | undefined }
   | {
       readonly kind: "choice";
-      /** Several may be chosen (an array property), else one. */
       readonly multiple: boolean;
       readonly options: readonly FormOption[];
       readonly minItems: number | undefined;
       readonly maxItems: number | undefined;
-      /** The values chosen to begin with. */
       readonly default: readonly string[];
     };
 
 export interface FormOption {
-  /** What is sent. */
   readonly value: string;
-  /** How it reads: its title, else the value. */
   readonly label: string;
 }
 
@@ -66,7 +61,6 @@ export interface FormOption {
  */
 export type FormValues = Readonly<Record<string, string | readonly string[]>>;
 
-/** The controls' values before the person touches them: the schema's defaults. */
 export function initialValues(fields: readonly FormField[]): FormValues {
   const values: Record<string, string | readonly string[]> = {};
   for (const { key, input } of fields) {
@@ -89,12 +83,13 @@ export function initialValues(fields: readonly FormField[]): FormValues {
 }
 
 /**
- * The reply's `content` from what is filled in, and what is wrong with it by
- * field key — empty when it can be sent. A field left empty is left out of
- * the content, and is a problem only when it is required.
+ * The one reading of the controls' values, for the card, which says what is
+ * wrong before it sends, and for the adapter, which builds the reply.
+ * `problems` is by field key, empty when it can be sent. A field left empty is
+ * left out of the content.
  *
- * A value no control of the field could hold (a word for a yes/no, a choice
- * not offered) is not the person's mistake but the caller's, and throws.
+ * A value no control of the field could hold (a word for a yes/no, a choice not
+ * offered) is not the person's mistake but the caller's, and throws.
  */
 export function formContent(
   fields: readonly FormField[],
@@ -107,19 +102,16 @@ export function formContent(
   const problems: Record<string, string> = {};
   for (const field of fields) {
     const read = readField(field, values[field.key]);
-    if (read.problem !== undefined) problems[field.key] = read.problem;
+    if (read.kind === "refused") problems[field.key] = read.refusal;
     else if (read.value !== undefined) content[field.key] = read.value;
   }
   return { content, problems };
 }
 
-type Read =
-  | { readonly value: JsonValue | undefined; readonly problem?: undefined }
-  | { readonly value?: undefined; readonly problem: string };
+type Read = Result<JsonValue | undefined>;
 
-/** What a field left empty reads as. */
 const nothingIn = (field: FormField): Read =>
-  field.required ? { problem: "必須" } : { value: undefined };
+  field.required ? refused("必須") : ok(undefined);
 
 function readField(
   field: FormField,
@@ -135,10 +127,10 @@ function readField(
     for (const value of chosen) offered(field, input.options, value);
     if (chosen.length === 0) return nothingIn(field);
     if (input.minItems !== undefined && chosen.length < input.minItems)
-      return { problem: `${input.minItems} 個以上選択` };
+      return refused(`${input.minItems} 個以上選択`);
     if (input.maxItems !== undefined && chosen.length > input.maxItems)
-      return { problem: `${input.maxItems} 個以下で選択` };
-    return { value: [...chosen] };
+      return refused(`${input.maxItems} 個以下で選択`);
+    return ok([...chosen]);
   }
   if (typeof raw !== "string")
     throw new Error(
@@ -149,31 +141,31 @@ function readField(
       throw new Error(
         `field ${field.key} is a yes/no, got ${JSON.stringify(raw)}`,
       );
-    return { value: raw === "true" };
+    return ok(raw === "true");
   }
   const text = input.kind === "text" ? raw : raw.trim();
   if (text === "") return nothingIn(field);
   switch (input.kind) {
     case "text":
       if (input.minLength !== undefined && textLength(text) < input.minLength)
-        return { problem: `${input.minLength} 文字以上` };
+        return refused(`${input.minLength} 文字以上`);
       if (input.maxLength !== undefined && textLength(text) > input.maxLength)
-        return { problem: `${input.maxLength} 文字以内` };
-      return { value: text };
+        return refused(`${input.maxLength} 文字以内`);
+      return ok(text);
     case "number": {
       const number = Number(text);
-      if (!Number.isFinite(number)) return { problem: "数値ではありません" };
+      if (!Number.isFinite(number)) return refused("数値ではありません");
       if (input.integer && !Number.isInteger(number))
-        return { problem: "整数を入力" };
+        return refused("整数を入力");
       if (input.minimum !== undefined && number < input.minimum)
-        return { problem: `${input.minimum} 以上` };
+        return refused(`${input.minimum} 以上`);
       if (input.maximum !== undefined && number > input.maximum)
-        return { problem: `${input.maximum} 以下` };
-      return { value: number };
+        return refused(`${input.maximum} 以下`);
+      return ok(number);
     }
     case "choice":
       offered(field, input.options, text);
-      return { value: text };
+      return ok(text);
   }
 }
 

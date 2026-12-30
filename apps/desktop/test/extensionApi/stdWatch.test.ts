@@ -1,15 +1,13 @@
 /**
- * `@devhub/api/std/watch`: its rule over ports that misbehave on cue (a
- * watch that gives nothing, one that cannot be armed, one that fails), and
- * the module on this machine's file system in a `machine` part's Node (this
- * process standing in for it). Under the real part flags and over the fake
- * ssh: `stdPlace.test.ts`.
+ * The rule over ports that misbehave on cue, and the module on this machine's
+ * file system, this process standing in for a `machine` part's Node. Under the
+ * real part flags and over the fake ssh: `stdPlace.test.ts`.
  */
 
+import { makeTempDir } from "../../src/model/temp.testKit.js";
 import { git } from "../../src/model/git.testKit.js";
 import { until } from "../../src/model/waiting.testKit.js";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -25,7 +23,7 @@ import { partContext } from "./context.testKit.js";
 
 const TIMING = { settleMs: 500, pollMs: 2000, checkMs: 60_000 };
 
-/** A place whose files are `state` and whose watch the test drives. */
+/** Its files are `state`, and the test drives its watch. */
 function fakePlace(options: { arm?: "throws" } = {}) {
   const place = {
     state: "a",
@@ -159,7 +157,6 @@ describe("std/watch's rule", () => {
     expect(place.closed).toBe(1);
     await vi.advanceTimersByTimeAsync(500);
     expect(calls).toBe(1);
-    // From now on the poll is what sees a change, settled the same way.
     place.state = "c";
     await vi.advanceTimersByTimeAsync(2000 + 500);
     expect(calls).toBe(2);
@@ -263,26 +260,17 @@ describe("std/watch's rule", () => {
   });
 });
 
-// ---- on this machine -------------------------------------------------------------------
-
 const machine = partContext("machine");
 
 describe("std/watch on this machine", () => {
   const open: Watch[] = [];
-  const dirs: string[] = [];
-  afterEach(async () => {
+  afterEach(() => {
     for (const watch of open.splice(0)) watch.close();
-    for (const dir of dirs.splice(0))
-      await rm(dir, { recursive: true, force: true });
   });
-  const scratch = async () => {
-    const dir = await mkdtemp(join(tmpdir(), "devhub-std-watch-"));
-    dirs.push(dir);
-    return dir;
-  };
+  const scratch = () => makeTempDir("devhub-std-watch-");
 
   it("settles a burst of writes under a folder into one call, .git and the ignored left out", async () => {
-    const dir = await scratch();
+    const dir = scratch();
     await mkdir(join(dir, "src"));
     await mkdir(join(dir, ".git"));
     await mkdir(join(dir, "gen"));
@@ -320,7 +308,7 @@ describe("std/watch on this machine", () => {
   }, 10_000);
 
   it("follows a commit and a branch, and not git's index", async () => {
-    const dir = await scratch();
+    const dir = scratch();
     git(dir, "init", "-q", "-b", "main");
     await writeFile(join(dir, "a"), "a");
     git(dir, "add", "a");
@@ -345,7 +333,7 @@ describe("std/watch on this machine", () => {
   });
 
   it("follows a linked worktree's branches in the common directory", async () => {
-    const dir = await scratch();
+    const dir = scratch();
     const main = join(dir, "main");
     await mkdir(main);
     git(main, "init", "-q", "-b", "main");
@@ -359,7 +347,6 @@ describe("std/watch on this machine", () => {
       calls++;
     });
     open.push(watch);
-    // The branch moves in the common directory, from the main worktree.
     git(main, "commit", "-q", "--allow-empty", "-m", "two");
     await new Promise((r) => setTimeout(r, 900));
     calls = 0;

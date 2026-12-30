@@ -5,8 +5,6 @@
 import { until } from "../../src/model/waiting.testKit";
 import { needs } from "../../src/model/needs.testKit";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -22,12 +20,12 @@ import {
   type OwnedGroup,
 } from "../../src/main/ownedProcess.testKit";
 import { lacksTmux, TMUX } from "../tmuxSockets";
+import { makeTempDir } from "../../src/model/temp.testKit";
 
 const KIT = fileURLToPath(
   new URL("../../src/main/ownedProcess.testKit.ts", import.meta.url),
 );
 
-/** The watcher of `group`, which `owner` started. */
 function watch(
   owner: ChildProcess,
   group: OwnedGroup,
@@ -48,7 +46,6 @@ function watch(
 }
 
 const started: OwnedGroup[] = [];
-const scratch: string[] = [];
 const servers: string[] = [];
 afterEach(() => {
   for (const socket of servers.splice(0)) {
@@ -61,11 +58,8 @@ afterEach(() => {
     }
   }
   for (const group of started.splice(0)) signalGroup(group, "SIGKILL");
-  for (const directory of scratch.splice(0))
-    rmSync(directory, { recursive: true, force: true });
 });
 
-/** `sh -c script` as a process group of its own, as a test's host or app is. */
 function group(script: string): { child: ChildProcess; group: OwnedGroup } {
   const child = spawn("/bin/sh", ["-c", script], {
     stdio: ["ignore", "pipe", "ignore"],
@@ -76,7 +70,6 @@ function group(script: string): { child: ChildProcess; group: OwnedGroup } {
   return { child, group: owned };
 }
 
-/** The first line `child` prints. */
 function firstLine(child: ChildProcess): Promise<string> {
   return new Promise((resolve) => {
     let text = "";
@@ -110,8 +103,7 @@ describe("the watcher of what a test started", () => {
     "ends the tmux server of the owner's scratch root, and the panes in it",
     { timeout: 15_000, ...needs(lacksTmux) },
     async () => {
-      const root = mkdtempSync(join(tmpdir(), "wg-"));
-      scratch.push(root);
+      const root = makeTempDir("wg-");
       const socket = join(root, "s");
       const tmux = TMUX as string;
       servers.push(socket);

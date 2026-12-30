@@ -1,19 +1,12 @@
 /**
  * Which session an argv goes on with, and how one is put there.
  *
- * A resumed Agent is an ordinary launch whose profile snapshot ends with what
- * the CLI's terminal mode is told — `--resume <id>` for Claude, `resume <id>`
- * for Codex. The same arguments go on with it in a terminal by hand
- * (`main/shell/agentCliTerminal.ts`). They are in the snapshot, so an Agent's
- * record says what it resumed, and a restart of DevHub reads the same answer
- * back from it.
+ * A resumed Agent is an ordinary launch whose profile snapshot ends with the
+ * terminal mode's own resume (`docs/agent-gui.md`), so an Agent's record says
+ * what it resumed, and a restart of DevHub reads the same answer back from it.
  *
- * Structured mode reads that spelling where it has to differ: Claude's
- * stream-json takes `--resume` as it is, and Codex's `app-server` has no such
- * argument — it resumes by `thread/resume` — so `resumedSession` is the one
- * inverse, and the Codex launch takes the pair off its argv and hands the id
- * to its adapter (`codex/sessionArgs.ts`). Each CLI's words are in its own
- * folder; here is what is done with whichever CLI's it is.
+ * Codex's `app-server` has no such argument: its launch takes the pair off its
+ * argv (`codex/sessionArgs.ts`).
  */
 
 import { type SessionNameKind } from "../../../model/agentProfile.js";
@@ -42,7 +35,6 @@ function wordsOf(kind: AgentProfile["kind"]): SessionWords {
 	return WORDS[kind];
 }
 
-/** How each CLI's terminal mode is told to go on with a session. */
 export function resumeArgs(
 	kind: AgentProfile["kind"],
 	session: SessionId,
@@ -50,18 +42,16 @@ export function resumeArgs(
 	return [wordsOf(kind).resume, session];
 }
 
-/** A CLI's arguments, of the kind that reads them. */
 export type CliArguments = Pick<AgentProfile, "kind" | "args">;
 
 /**
- * The CLI's argv for a session: `args` with every argument that picks a
- * session taken out, and `session` — the arguments that pick this one
- * (`resumeArgs`, a rewind's cut), or none for a new session — at the end.
+ * `args` with every argument that picks a session taken out, and `session` —
+ * the arguments that pick this one (`resumeArgs`, a rewind's cut), or none for
+ * a new session — at the end.
  *
- * The one place a session is put into an argv: a launch that resumes, a
- * `/resume` and a rewind all compose theirs here, so an argv
- * that already picked a session (a resumed launch's record, a profile's own
- * `--continue`) never carries two for the CLI to choose between.
+ * The one place a session is put into an argv, so one that already picked a
+ * session (a resumed launch's record, a profile's own `--continue`) never
+ * carries two for the CLI to choose between.
  */
 export function withSession(
 	cli: CliArguments,
@@ -70,16 +60,19 @@ export function withSession(
 	return [...sessionPicks(wordsOf(cli.kind), cli.args).rest, ...session];
 }
 
-/** What `args` end by resuming, as they say it: a profile's own may name no session's id. */
+/**
+ * What `args` end by resuming, as they say it: a profile's own may name no
+ * session's id.
+ */
 export function resumedWord(cli: CliArguments): string | undefined {
 	if (!listsSessions(cli.kind)) return undefined;
 	return endsWithAfter(cli.args, WORDS[cli.kind].resume);
 }
 
 /**
- * The session `resumeArgs` put at the end of `args`, if it put one there. A
- * GUI launch whose arguments name something that is no id is refused where it
- * starts (`AgentStarts`), so nothing here says it again.
+ * The session `args` end by resuming. A GUI launch whose arguments name
+ * something that is no id is refused where it starts (`AgentStarts`), so
+ * nothing here says it again.
  */
 export function resumedSession(cli: CliArguments): SessionId | undefined {
 	return asSessionId(resumedWord(cli));
@@ -87,8 +80,7 @@ export function resumedSession(cli: CliArguments): SessionId | undefined {
 
 /**
  * The session `args` go on with, wherever in them it is named: the one resumed
- * or forked, with a rewind's cut after it or not. `resumedSession` is of a
- * launch that ends by resuming.
+ * or forked, with a rewind's cut after it or not.
  */
 export function pickedSession(cli: CliArguments): SessionId | undefined {
 	return sessionNamed(wordsOf(cli.kind), cli.args);

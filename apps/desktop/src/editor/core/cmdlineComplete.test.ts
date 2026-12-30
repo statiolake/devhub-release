@@ -1,5 +1,3 @@
-/** The Editor's own completion of its commands' lines: where, and what. */
-
 import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "./builtins";
 import { defineEx } from "./registry";

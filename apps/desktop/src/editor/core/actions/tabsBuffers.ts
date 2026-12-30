@@ -1,18 +1,14 @@
 /**
- * Tab pages and buffers by key (`:help gt`, `:help ]b`, `:help CTRL-^`):
- * `gt` / `{N}gt` (tab N of the layout tree, `session/treeTabs.ts`) / `gT` / `{N}gT`, `]b` / `[b` (`:bn` / `:bp`, with
- * a count), `]B` / `[B` (`:blast` / `:bfirst`), and `CTRL-^` (the window's
- * alternate buffer, `{N}CTRL-^` buffer N). They are the session's
- * operations (`editor/session/`), run once for the window however many
- * cursors it has; a step that fails fails the command (a page that is not
- * there beeps, E23, E85, E86).
+ * Tab pages and buffers (`:help gt`, `:help ]b`, `:help CTRL-^`): the session's
+ * operations (`editor/session/`), run once for the window however many cursors
+ * it has.
  */
 
-import { vimError } from "../../../model/vimErrors";
 import { failed } from "../../session/model";
 import {
   alternateBuffer as alternateOf,
   editBuffer,
+  numberedBuffer,
   edgeBuffer,
   stepBuffer,
   type FoundBuffer,
@@ -21,7 +17,6 @@ import { nextTab, previousTab } from "../../session/treeTabs";
 import type { ChangeContext } from "../context";
 import { defineAction } from "../registry";
 
-/** Edit the buffer `found` names, or fail with its error. */
 export function editFound(
   ctx: Pick<ChangeContext, "buffer" | "markJump" | "session">,
   found: FoundBuffer,
@@ -37,7 +32,6 @@ export function editFound(
   );
 }
 
-/** Edit the first buffer of the list, or the last. */
 export function editEdge(
   ctx: Parameters<typeof editFound>[0],
   last: boolean,
@@ -124,13 +118,9 @@ export const alternateBuffer = defineAction({
   run(ctx) {
     const { state } = ctx.session;
     const buffer = ctx.count;
-    if (buffer === undefined) editFound(ctx, alternateOf(state));
-    else
-      editFound(
-        ctx,
-        state.buffers.has(buffer)
-          ? { buffer }
-          : { error: vimError.noBufferNumbered(buffer) },
-      );
+    editFound(
+      ctx,
+      buffer === undefined ? alternateOf(state) : numberedBuffer(state, buffer),
+    );
   },
 });

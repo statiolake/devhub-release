@@ -1,8 +1,7 @@
 /**
- * What the person puts under the orchestrator's management from the window,
- * and what it lets go of: an Agent row's Manage with Orchestrator, `Cmd+Q
- * Shift+M` on the selected Agent. `agent manage` is the orchestrator's own
- * word and is not said here.
+ * What the person puts under the orchestrator's management from the window, and
+ * what it lets go of. `agent manage` is the orchestrator's own word and is not
+ * said here.
  */
 
 import type { AppModel } from "../../model/appModel.js";
@@ -22,7 +21,6 @@ export interface HandOverPorts {
 	readonly services: Pick<LateServices, "orchestrator">;
 	readonly repositories: () => Pick<RepositoryStatusWatcher, "of">;
 	readonly dispatch: Operations["dispatch"];
-	/** An Agent as the person knows it. */
 	readonly agentCalled: AppModel["agentCalled"];
 	readonly notices: Pick<Notices, "sayFailure">;
 }
@@ -35,9 +33,8 @@ export class HandOver {
 	}
 
 	/**
-	 * An Agent row menu's (or chord's) Manage with Orchestrator: the person's
-	 * act, so the orchestrator is told. A refusal (the orchestrator's own
-	 * Agent, a terminal) is said on the toast: nothing else on screen moves.
+	 * Manage with Orchestrator, from an Agent's row or the chord. A refusal is
+	 * said on the toast: nothing else on screen moves.
 	 */
 	manageAgent(agentId: AgentId): void {
 		const { agentCalled, notices } = this.#ports;
@@ -48,11 +45,10 @@ export class HandOver {
 		);
 	}
 
-	/** The orchestrator lets go of a Workspace; a refusal is said, not dropped. */
 	releaseWorkspace(workspaceId: WorkspaceId): void {
 		void this.#ports
 			.dispatch({
-				type: "set_workspace_managed",
+				kind: "set_workspace_managed",
 				workspaceId,
 				managed: false,
 			})
@@ -64,11 +60,8 @@ export class HandOver {
 	}
 
 	/**
-	 * The person handing an Agent over to the orchestrator. The flag moves
-	 * (`set_agent_managed`: its Workspace goes under management with it), and
-	 * the orchestrator is told so it adopts the Agent
-	 * (`LeaderTurns.handedOver`). Never the orchestrator itself; a press that
-	 * changes nothing tells nothing.
+	 * The flag moves, and the orchestrator is told so it adopts the Agent. A press
+	 * that changes nothing tells nothing.
 	 */
 	async agent(agentId: AgentId): Promise<IntentOutcome> {
 		const { services, model, agentCalled, dispatch, notices } = this.#ports;
@@ -90,7 +83,7 @@ export class HandOver {
 			);
 		const taken = before !== undefined && before.managed !== true;
 		const settled = await dispatch({
-			type: "set_agent_managed",
+			kind: "set_agent_managed",
 			agentId,
 			managed: true,
 		});

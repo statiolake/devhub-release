@@ -1,10 +1,38 @@
+import { ok } from "./result.js";
+import { CLOSES_ITSELF } from "./troubles.js";
+import { RECOGNISED_HERE } from "./voiceInput.js";
+import { NAMED_BEFORE } from "./workspaceSettings.js";
 import { describe, expect, it } from "vitest";
 import { settingsPath } from "./menuPath.js";
 import {
+  FOLDER_TRUST_COVERS,
+  GIT_WITHOUT_PROGRAMS,
   packagesCondition,
   settingsCondition,
   untrustedCondition,
 } from "./settingsProblems.js";
+
+describe("a text said in both registers", () => {
+  it.each([
+    FOLDER_TRUST_COVERS,
+    GIT_WITHOUT_PROGRAMS,
+    NAMED_BEFORE,
+    RECOGNISED_HERE,
+    CLOSES_ITSELF,
+  ])("says the same in each: $note", ({ message, note }) => {
+    const plain = [
+      ["ありません。", "ない。"],
+      ["あります。", "ある。"],
+      ["動きます。", "動く。"],
+      ["閉じます。", "閉じる。"],
+      ["使います。", "使う。"],
+      ["なります。", "なる。"],
+      ["してください。", "する。"],
+      ["です。", "。"],
+    ].reduce((text, [polite, one]) => text.replaceAll(polite!, one!), message);
+    expect(plain).toBe(note);
+  });
+});
 
 describe("the settings tree's standing notice", () => {
   const program = {
@@ -28,7 +56,7 @@ describe("the settings tree's standing notice", () => {
       "app のエディタの設定のうち、[editor.language_servers.fake]、editor-settings.toml の一部を使っていません。",
     );
     expect(words.detail).toBe(
-      `信頼していないフォルダのプログラムは実行しません。使うなら ${settingsPath("Trust")} でそのフォルダを信頼してください。editor-settings.toml: x は使えません。読めなかった設定は、そのファイルを直すと使われます。どれのことかは「詳細をコピー」で確認できます。`,
+      `信頼していないフォルダのプログラムは実行しません。使うなら ${settingsPath("Trust")} でフォルダを信頼してください。editor-settings.toml: x は使えません。読めなかった設定は、そのファイルを直すと使われます。どれのことかは「詳細をコピー」で確認できます。`,
     );
     expect(`${words.summary}${words.detail}`).not.toMatch(/\/home|\n/u);
   });
@@ -92,7 +120,7 @@ describe("what a folder goes without for want of trust", () => {
     untrustedCondition(
       "/home/user/work/app",
       { servers, extensions, files },
-      { place },
+      ok(place),
     );
 
   it("is said in one line, whatever waits, with what trusting it does", () => {

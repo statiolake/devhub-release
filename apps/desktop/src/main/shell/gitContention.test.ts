@@ -1,24 +1,15 @@
 /**
  * Several gits writing one clone at once, with real git: DevHub's own
- * (`repositoryTurns.ts`), and somebody else's (`gitContention.ts`).
- *
- * `origin` moves before each race: git refuses the second of two fetches only
- * when there is something to update.
+ * (`repositoryTurns.ts`), and somebody else's (`gitContention.ts`). `origin`
+ * moves before each race: git refuses the second of two fetches only when there
+ * is something to update.
  */
 
 import { anExecResult } from "../runtime/runtime.testKit.js";
 import { spawn } from "node:child_process";
-import {
-	mkdir,
-	mkdtemp,
-	realpath,
-	rm,
-	stat,
-	writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { command } from "./gitRepository.testKit.js";
 import { NamedFailure } from "../../model/failure.js";
 import { localRuntime } from "../runtime/registry.js";
@@ -35,6 +26,7 @@ import {
 	pastOutsiders,
 	readHolders,
 } from "./gitContention.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const NEW_BRANCH = { kind: "branch", create: true } as const;
 
@@ -105,7 +97,7 @@ const refusal = (stderr: string): ExecResult =>
 	});
 
 beforeEach(async () => {
-	parent = await realpath(await mkdtemp(join(tmpdir(), "devhub-contention-")));
+	parent = makeTempDir("devhub-contention-");
 	origin = join(parent, "origin.git");
 	clone = join(parent, "widget");
 	seed = join(parent, "seed");
@@ -114,10 +106,6 @@ beforeEach(async () => {
 	await git(seed, "commit", "--allow-empty", "-m", "first");
 	await git(seed, "push", "origin", "HEAD:main");
 	await git(parent, "clone", origin, clone);
-});
-
-afterEach(async () => {
-	await rm(parent, { recursive: true, force: true });
 });
 
 describe("launches at once in one clone", () => {
@@ -203,14 +191,8 @@ describe("launches at once in one clone", () => {
 			NEW_BRANCH,
 			"there",
 		);
-		let open = (): void => undefined;
-		const opened = new Promise<void>((resolve) => {
-			open = resolve;
-		});
-		let fetching = (): void => undefined;
-		const begun = new Promise<void>((resolve) => {
-			fetching = resolve;
-		});
+		const { promise: opened, resolve: open } = Promise.withResolvers<void>();
+		const { promise: begun, resolve: fetching } = Promise.withResolvers<void>();
 		const { command: at } = watched((args) => {
 			if (args[0] !== "fetch") return undefined;
 			fetching();
@@ -324,7 +306,7 @@ describe("a git outside DevHub writing the same clone", () => {
 		expect(count(ran, "fetch")).toBe(2);
 	});
 
-	/** A fetch the lock refuses for good, waited for only a moment. */
+	/** A fetch the lock refuses for good, waited for a moment. */
 	const refusedBy = (checkouts: readonly string[]) =>
 		pastOutsiders(
 			() => runGit(command, ["fetch", "--quiet", "origin"], { cwd: clone }),

@@ -2,18 +2,14 @@
  * What of a repository's own configuration may start a program, and what git
  * is given in its place in a folder the person has not trusted.
  *
- * A repository's `.git/config` can name programs for git to run, and its
- * `hooks` folder holds some. In a folder that is trusted they are the
- * person's to have. In one that is not, DevHub's git runs as if the repository
- * had none: each such key has the value it would have without the
- * repository's configuration, which is the person's own (their
- * `~/.gitconfig`, the machine's), or else git's default.
+ * The rule is `docs/agent-gui.md`'s, "DevHub's own git in a folder not
+ * trusted".
  *
- * It is said as git's highest scope (`GIT_CONFIG_COUNT`, `git help config`),
+ * Each value is said as git's highest scope (`GIT_CONFIG_COUNT`, `git help config`),
  * which wins over the repository's, and over a worktree's and a file it
- * includes. That scope wins over the person's as well, so theirs is read
- * first and said again. The keys are from `git help --config` and
- * git-lfs-config(5); what each does is git-config(1)'s.
+ * includes. That scope wins over the person's as well, so theirs is read first
+ * and said again. The keys are from `git help --config` and git-lfs-config(5);
+ * git-config(1) says what each does.
  *
  * A key whose name the repository chooses (`filter.<name>.clean`) is found by
  * reading, just before. Who can write the folder at that moment can put one in
@@ -134,8 +130,8 @@ function withoutPrograms(allowed: string | undefined): string {
 }
 
 /**
- * Keys whose loss shows nowhere: DevHub's git neither pages nor edits, and
- * tidying up is left to the person's own git. The others are said.
+ * Keys whose loss shows nowhere, tidying up being left to the person's own git.
+ * The others are said.
  */
 const UNSEEN =
 	/^(?:pager\..+|filter\..*\.required|(?:core\.pager|core\.editor|sequence\.editor|gc\.auto|maintenance\.auto))$/su;

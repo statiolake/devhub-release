@@ -1,20 +1,9 @@
 /*
- * The Electron suites' hand-written stand-ins for the window's preload
- * expose exactly what the real one does, for the part of the window they
- * draw.
- *
- * A suite that loads a real part of the window's document alone (the
- * Editor, a page host) with a stand-in preload (`test/editor/preload.cjs`,
- * `test/extensionHost/page-host-preload.cjs`) answers on its own main. A member
- * the real bridge gained and the stand-in lacks makes the page throw where
- * it calls it — only under Electron, which the light gate does not run
- * (`onEditorOpenInBrowser`, 7afe1d72). So the real bridge is the one fact:
- * the window's preload is run here against a fake `electron`, the object it
- * exposes is read, and each stand-in, run the same way, must expose the
- * same names for its part (`editor(instance)`, `pageHost(instance)`: nested
- * objects such as `frames` by their own names too), and of the window's
- * own members only ones the real bridge has. A member a test does not
- * exercise is still spelled in its stand-in, as a stub that says so.
+ * The Electron suites' hand-written stand-ins for the window's preload spell
+ * the names the real one does. A member the real bridge gained and a stand-in
+ * lacks makes the page throw where it calls it, and only under Electron, which
+ * the light gate does not run. A member a test does not exercise is still
+ * spelled in its stand-in, as a stub that says so.
  */
 
 import { readFileSync } from "node:fs";
@@ -29,7 +18,6 @@ afterEach(() => {
 	vi.resetModules();
 });
 
-/** The window's preload, run: its bridge. */
 async function real(): Promise<unknown> {
 	exposed.clear();
 	await import("./shell.js");
@@ -38,8 +26,8 @@ async function real(): Promise<unknown> {
 }
 
 /**
- * A stand-in (a sandboxed CommonJS preload with only `electron` to
- * require), run with `sendSync` answering what its test's main answers.
+ * A stand-in is a sandboxed CommonJS preload with only `electron` to require;
+ * `sendSync` answers what its test's main answers.
  */
 function standIn(relative: string, sendSync: () => unknown): unknown {
 	exposed.clear();
@@ -62,7 +50,6 @@ function standIn(relative: string, sendSync: () => unknown): unknown {
 	return exposed.get("devhub");
 }
 
-/** Each Electron suite's stand-in, the part it draws, and what its main answers it as it starts. */
 const STAND_INS = [
 	{
 		suite: "the Editor under Electron",
@@ -91,7 +78,6 @@ describe("a suite's stand-in preload is the window's bridge, name for name", () 
 				missing: realPart.filter((name) => !standPart.includes(name)),
 				extra: standPart.filter((name) => !realPart.includes(name)),
 			}).toEqual({ missing: [], extra: [] });
-			// The window's own members it spells are the window's.
 			const realOwn = names(window_);
 			expect(names(stand).filter((name) => !realOwn.includes(name))).toEqual(
 				[],
@@ -100,9 +86,8 @@ describe("a suite's stand-in preload is the window's bridge, name for name", () 
 });
 
 /**
- * Stand-ins for the suites that draw only a few of the window's members
- * (the browsers' layer and overlay, the focus rules): every name they
- * spell, the window's own and their part's, is the real bridge's.
+ * The suites that draw only a few of the window's members (the browsers' layer
+ * and overlay, the focus rules).
  */
 const PARTIAL_STAND_INS = [
 	{

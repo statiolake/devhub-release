@@ -1,4 +1,4 @@
-import { taskId } from "./orchestrationIds.js";
+import { anAgentId, aTaskNumber } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   ACT_WORDS,
@@ -10,7 +10,7 @@ import {
 import { bothRead } from "./refusal.js";
 import {
   anEscalation,
-  aTask,
+  TALKED_WITH,
   taskMoment,
   type Said,
 } from "./taskMoment.testKit.js";
@@ -24,6 +24,7 @@ import {
   type CauseReading,
 } from "./waitReports.js";
 
+const LEADER = anAgentId("leader");
 const now = new Date(2026, 0, 5, 12, 0).getTime();
 
 /** `act` failed `tries` times in a row, tried again in five minutes. */
@@ -44,9 +45,9 @@ type OwnWait = Parameters<typeof ownReport>[1];
 const RETRIES = Object.keys(ACT_WORDS)
   .filter(isTaskAct)
   .map((act) => ({ kind: "retry", failed: failed(act, 7) }) as const);
-/** What a task's own report can be on: a shared cause has the one between its tasks. */
+/** A shared cause has the one between its tasks. */
 const OWN: readonly OwnWait[] = [...RETRIES, ...STEPS].filter(
-  (on) => causeOf(on, true) === undefined,
+  (on) => causeOf(on, LEADER) === undefined,
 );
 
 /** No name of the code's own is said to the person. */
@@ -84,7 +85,7 @@ describe("how the open report on a cause has a task after a pass", () => {
       );
       for (const facts of [
         { working: true },
-        { task: aTask({ agents: [{ ...aTask().agents[0]!, directTalk: 1 }] }) },
+        TALKED_WITH,
         { escalations: [anEscalation()] },
         { held: { kind: "gated" } },
       ] satisfies readonly Said[])
@@ -125,7 +126,7 @@ describe("how the open report on a cause has a task after a pass", () => {
 describe("a task's own report", () => {
   const report = (on: OwnWait) =>
     ownReport(
-      { id: taskId(12), title: "読み込みを速くする" },
+      { number: aTaskNumber(12), title: "読み込みを速くする" },
       on,
       {
         rungs: [
@@ -161,7 +162,7 @@ describe("a task's own report", () => {
     },
   );
 
-  it.each(RETRIES.filter((on) => causeOf(on, true) === undefined))(
+  it.each(RETRIES.filter((on) => causeOf(on, LEADER) === undefined))(
     "$failed.act keeps failing: what failed and how often, the machine's own words, and when it is tried next",
     (on) => {
       const { title, markdown } = report(on);
@@ -189,7 +190,7 @@ describe("a task's own report", () => {
 
   it("says so when nobody was told anything", () => {
     const { markdown } = ownReport(
-      { id: taskId(1), title: "a" },
+      { number: aTaskNumber(1), title: "a" },
       { kind: "pass" },
       { rungs: [] },
       { now },
@@ -221,8 +222,8 @@ describe("the one report on a cause", () => {
   const CARD = "https://github.com/example/app/issues/7";
   const read: CauseReading = {
     tasks: [
-      { id: taskId(3), title: "読み込みを速くする" },
-      { id: taskId(12), title: "検索を直す" },
+      { number: aTaskNumber(3), title: "読み込みを速くする" },
+      { number: aTaskNumber(12), title: "検索を直す" },
     ],
     failed: [],
     seen: false,

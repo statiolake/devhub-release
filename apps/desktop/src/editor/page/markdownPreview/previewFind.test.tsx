@@ -3,7 +3,7 @@
 /** The find bar over a Markdown preview, by the Editor's own search. */
 
 import { anEditorBinding } from "../../../model/keybindings.testKit";
-import { placeTables } from "../placeTables.testKit";
+import { personHas } from "../placeTables.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -15,7 +15,7 @@ import {
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { monacoUnderJsdom } from "../../monaco/jsdom.testKit";
 import { settled, TestEditor } from "../controller.testKit";
-import { forgetPersonBindings, setPersonBindings } from "../personKeymap";
+import { forgetPersonBindings } from "../personKeymap";
 import { PreviewWindowsModel } from "./preview";
 import { PreviewWindows, type PreviewWindowPorts } from "./PreviewWindows";
 import { highlightsInJsdom } from "../../../shell/highlight.testKit.js";
@@ -23,7 +23,6 @@ import { highlightsInJsdom } from "../../../shell/highlight.testKit.js";
 beforeAll(() => {
   monacoUnderJsdom();
   Range.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 10, 10);
-  // jsdom has no CSS Custom Highlight API.
   highlightsInJsdom();
 });
 
@@ -56,7 +55,7 @@ it("opens over the drawing with the Editor's search keys, and is closed with Esc
     />,
   );
   await act(async () => {
-    e.openUnread({ buffer: drawn.number, from });
+    e.openUnread({ buffer: drawn.number, fromId: from });
     await settled();
   });
   const typed = (...keys: string[]) => {
@@ -77,13 +76,9 @@ it("opens over the drawing with the Editor's search keys, and is closed with Esc
   fireEvent.keyDown(field, { key: "Escape" });
   expect(screen.queryByRole("search")).toBeNull();
   // Whatever keys the person has for them.
-  setPersonBindings({
-    bindings: [
-      anEditorBinding({ keys: ["g", "s"], source: ["keybindings", 0] }),
-    ],
-    taken: [],
-    places: placeTables(),
-  });
+  personHas([
+    anEditorBinding({ keys: ["g", "s"], source: ["keybindings", 0] }),
+  ]);
   typed("g", "s");
   expect(screen.getByRole("search")).toBeInTheDocument();
 });
@@ -96,7 +91,7 @@ it("scrolls by its own keys and gives every other key on, a `g` held before it t
   const drawn = [...e.controller.session.buffers.values()].find(
     (one) => one.kind === "preview",
   )!;
-  e.openUnread({ buffer: drawn.number, from });
+  e.openUnread({ buffer: drawn.number, fromId: from });
   expect(preview.current).toBe(true);
   const given = (...keys: string[]) => keys.map((key) => preview.key(key));
   expect(given("j", "<C-d>", "G")).toEqual([[], [], []]);

@@ -1,8 +1,4 @@
-/**
- * What DevHub does for the whole app. Voice input, the phone and the
- * Orchestrator are groups in files of their own.
- */
-
+import { ITS_OWN_WINS } from "../model/grants";
 import { SETTINGS_HEADINGS } from "../model/settingsSections";
 import type { KeyState } from "../model/apiKey";
 import { Fragment } from "react";
@@ -38,7 +34,10 @@ import { VoiceGroup } from "./VoiceGroup";
 import { Form, Group, ResetLink, Row, SwitchRow } from "./controls";
 import { SCRATCH_NAME } from "../model/windowTitles";
 
-/** The tables whose `agent_access` gives the grants, each with what its rows say it is of, where that is not the Agent. */
+/**
+ * The tables whose `agent_access` gives the grants, each with what its rows say
+ * it is of, where that is not the Agent.
+ */
 const GRANTED = [
   [TERMINAL, "（ターミナル）"],
   [BROWSER, "（ブラウザ）"],
@@ -47,11 +46,7 @@ const GRANTED = [
   [AGENTS, ""],
 ] as const;
 
-/**
- * Whether Claude's API key is registered, never the key; where it is not, the
- * button that registers it, and where it could not be read, the one that reads
- * it once more.
- */
+/** Whether Claude's API key is registered, never the key. */
 function ClaudeKey({
   status,
   first,
@@ -94,10 +89,6 @@ function ClaudeKey({
   );
 }
 
-/**
- * What the list of commands asked about does, and the profiles it does not
- * reach, each with why (`commandAskGap`).
- */
 function askBeforeHelp(profiles: Config["agent_profiles"]): string {
   const without = (gap: ReturnType<typeof commandAskGap>) =>
     profiles
@@ -127,12 +118,10 @@ export function GeneralSection({
 }: SettingsPartProps & {
   /** Go to シークレット at the row for a reference. */
   readonly onRegister: (ref: string) => void;
-  /** Read Claude's API key once more. */
   readonly onReadKeyAgain: () => void;
   readonly client: Pick<SettingsApi, "themes" | "voice" | "web">;
   /**
-   * Only for the environment status: the option above says what DevHub should
-   * do, and this says what happened when it did it. Reading one without the
+   * What happened when DevHub did what the options say: reading one without the
    * other is how a failed import looks like a missing tmux.
    */
   readonly runtime: SettingsRuntimeWire;
@@ -222,7 +211,7 @@ export function GeneralSection({
 
       <Group
         heading={SETTINGS_HEADINGS.grants}
-        note={`どのエージェントにもこの値が効き、ここでの変更は動いているエージェントにもすぐ届く。そのエージェントのステータスバーの${AGENT_GRANTS_ITEM}で変えた許可だけは、そのエージェントでの値が優先する（DevHub を終了するまで）。（ターミナル）の付いた項目は、ターミナルがエージェントに許可すること: 同じように、そのターミナルのステータスバーの${TERMINAL_GRANTS_ITEM}で、ターミナルごとに変えられる。`}
+        note={`どのエージェントにもこの値が効き、ここでの変更は動いているエージェントにもすぐ届く。そのエージェントのステータスバーの${AGENT_GRANTS_ITEM}で変えた許可${ITS_OWN_WINS}。（ターミナル）の付いた項目は、ターミナルがエージェントに許可すること: 同じように、そのターミナルのステータスバーの${TERMINAL_GRANTS_ITEM}で、ターミナルごとに変えられる。`}
       >
         {GRANT_LIST.map(({ grant, label, hint }) => {
           const [table, holder] = GRANTED.find(([one]) =>

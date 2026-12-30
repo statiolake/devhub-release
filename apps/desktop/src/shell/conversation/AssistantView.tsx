@@ -1,7 +1,3 @@
-/**
- * The Agent's answer in the transcript, and a plan's steps as a checklist.
- */
-
 import { THINKING } from "./activity";
 import type {
   AssistantBlock,
@@ -32,8 +28,8 @@ function isGrowing(entry: AssistantEntry, index: number): boolean {
 }
 
 /**
- * The finished Markdown drawn under `entry`, its subagents' answers
- * included: what is asked for ahead of a chunk's filling (`entryChunks.tsx`).
+ * The finished Markdown drawn under `entry`, its subagents' answers included
+ * (`entryChunks.tsx` asks for it ahead).
  */
 export function markdownUnder(
   entry: TranscriptEntry,
@@ -62,9 +58,8 @@ function BlockView({
     case "text":
       return <Markdown source={block.markdown} streaming={streaming} />;
     case "thinking":
-      // Claude withholds the thinking itself and sends the block with no
-      // text (only its signature): a fold with nothing inside would be drawn
-      // once per message, so there is nothing to draw.
+      // A thinking block with no text (`drawnMessages.ts` says when): there is
+      // nothing to draw.
       if (block.text === "") return null;
       return (
         <details className="conversation-thinking">
@@ -86,14 +81,12 @@ const STEP_LABELS: Readonly<Record<PlanStep["status"], string>> = {
   completed: "完了",
 };
 
-/** The status whose mark says how a step stands. */
 const STEP_MARKS: Readonly<Record<PlanStep["status"], Status>> = {
   pending: "idle",
   in_progress: "working",
   completed: "done",
 };
 
-/** A plan as a checklist: each step with the mark that says how it stands. */
 export function PlanChecklist({
   steps,
 }: {
@@ -136,9 +129,8 @@ function AnswerCopy({ id }: { readonly id: EntryId }) {
 }
 
 export function AssistantView({ entry }: { readonly entry: AssistantEntry }) {
-  // The actions are there from the answer's first block of text, empty as
-  // it may still be. They take no room (`messages.css`): they stand
-  // over the answer's trailing foot.
+  // Empty as the answer may still be, its actions are there from the first
+  // block of text; they take no room (`messages.css`).
   return (
     <div
       className="conversation-assistant"

@@ -1,21 +1,20 @@
 /**
- * What this process started for an answer ends when this process does,
- * however it does: quit, crashed, or killed outright.
+ * What this process started for an answer ends when this process does, however
+ * it does: quit, crashed, or killed outright.
  *
- * A program run for its answer has nobody to answer once whoever asked is
- * gone, and one that waits (a login shell whose profile asks something) would
- * wait for ever. A process that is killed can end nothing itself, so each
- * process that starts such programs has one watcher: an `sh` that is told what
- * to end over a pipe, and ends it at the pipe's end, which is the kernel's to
- * say. It is started before the first program, in a session of its own, so that
- * what kills its owner's group does not reach it. Each program is named to it
- * by itself, on that pipe, before it runs (`devhub-exec-clean --held`): it
- * holds the pipe open until it has, so an owner killed the moment it started
- * one leaves it as little as one killed later.
+ * A program that waits (a login shell whose profile asks something) would wait
+ * for ever once whoever asked is gone. A process that is killed can end nothing
+ * itself, so each process that starts such programs has one watcher: an `sh`
+ * that is told what to end over a pipe, and ends it at the pipe's end, which is
+ * the kernel's to say. It is started before the first program, in a session of
+ * its own, so that what kills its owner's group does not reach it. Each program
+ * is named to it by itself, on that pipe, before it runs (`devhub-exec-clean
+ * --held`): it holds the pipe open until it has, so an owner killed the moment
+ * it started one leaves it as little as one killed later.
  *
- * What is meant to outlive DevHub (the tmux server, an Agent's host) is
- * started into a session of its own by the program that starts it, and is in
- * no group named here.
+ * What is meant to outlive DevHub (the tmux server, an Agent's host) is started
+ * into a session of its own by the program that starts it, and is in no group
+ * named here.
  */
 
 import { endedAs } from "../../model/endedWords.js";
@@ -23,6 +22,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import type { Socket } from "node:net";
 import type { Readable, Writable } from "node:stream";
 
+import { SYSTEM_CLOCK } from "../../model/clock.js";
 import { failureText } from "../../model/failure.js";
 import { AGAIN_MS, killGroup, TIMES } from "./groupEnd.js";
 import {
@@ -35,9 +35,9 @@ import type { CommandSpec } from "./childRun.js";
 /**
  * `+ <target>` and `- <target>`, a line each: `kill`'s own, a group's negative.
  * The held are a set: a target is told by its program and again to a watcher
- * started anew, and one that never came to run is let go without being held.
- * A group is killed as `killGroup` does it, which nothing is left to run:
- * again until it is gone, for one signal can miss a process being started.
+ * started anew, and one that never came to run is let go without being held. A
+ * group is killed as
+ * `killGroup` would: whoever could call that is gone.
  */
 export const WATCH = `held=" "
 while read -r op id; do
@@ -57,7 +57,6 @@ for time in ${Array.from({ length: TIMES }, (_, time) => String(time + 1)).join(
   sleep ${String(AGAIN_MS / 1000)}
 done`;
 
-/** What the watcher is to end. */
 const held = new Set<string>();
 let watcher: Socket | undefined;
 
@@ -74,7 +73,8 @@ function startWatcher(): Socket {
 		stdio: ["pipe", "ignore", "ignore"],
 		detached: true,
 	});
-	// A pipe of a child's is a socket (Node's own), which alone can be let go of.
+	// A pipe of a child's is a socket (Node's own), which alone can be let go of
+	// (`unref`).
 	const pipe = child.stdin as Socket;
 	const gone = (why: string): void => {
 		if (watcher !== pipe) return;
@@ -97,13 +97,11 @@ function startWatcher(): Socket {
 	return pipe;
 }
 
-/** A program to run for its answer. */
 export interface HeldProgram
 	extends Pick<CommandSpec, "file" | "args" | "env"> {
 	readonly cwd?: string | undefined;
-	/** What ends with this process. */
 	readonly what: HeldExtent;
-	/** A descriptor of this process's that is the program's 3. */
+	/** Of this process's, given to the program as its descriptor 3. */
 	readonly third?: number;
 }
 
@@ -113,8 +111,8 @@ type Outputs = {
 };
 
 /**
- * Start `program`, its output on pipes, to end when this process ends unless
- * it is over by then. One that cannot be started says so as `spawn` does.
+ * To end when this process ends unless it is over by then. One that cannot be
+ * started says so as `spawn` does.
  */
 export function spawnWithOwner(
 	program: HeldProgram,
@@ -159,13 +157,12 @@ export function spawnWithOwner(
 	return child;
 }
 
-/** End `child`, which leads its own group (`detached`), and all of that, now (`killGroup`). */
+/** `child` leads its own group (`detached`). */
 export function endGroup(child: Pick<ChildProcess, "pid" | "kill">): void {
 	if (child.pid === undefined) return;
 	killGroup(child.pid, {
 		kill: (pid, signal) => process.kill(pid, signal),
-		// It does not keep this process running.
-		later: (act, ms) => setTimeout(act, ms).unref(),
+		later: (act, ms) => SYSTEM_CLOCK.after(ms, act),
 		refused: () => child.kill("SIGKILL"),
 	});
 }

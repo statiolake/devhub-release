@@ -4,12 +4,7 @@
  *
  * - **The place's login environment.** A `machine` or `toolchain` part's
  *   process is started by its host in that place's login environment (the
- *   Runtime's `environment()`), so a program runs in the part's own
- *   environment, with `env` laid over it.
- * - **`resolveProgram`'s search.** A name is looked up on that environment's
- *   `PATH`, a name with a `/` is its own location, and a program that is not
- *   there is a `ProgramUnavailable` whose message is DevHub's own sentence
- *   for a missing runtime (`missingProgram.ts`).
+ *   Runtime's `environment()`), so a program runs in the part's own.
  * - **Argv only**, never a shell string.
  * - **Without the part's Node flags.** Node puts a part's `--permission` and
  *   its grants into the `NODE_OPTIONS` of whatever the part starts, so a
@@ -18,12 +13,6 @@
  *   without them, Node or not (`started`). It takes no right the part has not: a
  *   part with `exec` can start any program, and only its own process is held
  *   to its flags.
- * - **Line streams** (`lines`), **cancellation** (`signal`: an
- *   `AbortSignal`, or anything with its three members), and **a non-zero
- *   exit as an error** (`ExecError`, with the program's stderr).
- *
- * As the Runtime does, a program runs in a process group of its own with no
- * stdin unless one is given, and cancelling it kills the group.
  *
  * In a `ui` part (a Worker, with no Node) `exec` runs over `host.exec`, on
  * this Mac: a declared program, argv only. What `host.exec` cannot honour,
@@ -366,7 +355,6 @@ function nodeProcess(): NonNullable<Globals["process"]> {
   return process;
 }
 
-/** The part's environment (the place's login environment) with `extra` laid over it. */
 function environment(
   extra: Readonly<Record<string, string | undefined>> | undefined,
 ): Readonly<Record<string, string>> {
@@ -489,10 +477,7 @@ function start(
       // Node's permission model refuses a part with no `exec` here
       // (ERR_ACCESS_DENIED), before there is a child.
       signal?.removeEventListener("abort", abort);
-      throw new Error(
-        `std/exec: ${file}${placeSaid(placeOf(ctx))} could not be started: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error },
-      );
+      throw couldNotStart(ctx, file, error);
     }
     child = spawned;
     let stdout = "";
@@ -543,10 +528,7 @@ function start(
       if (code === "ENOENT" || code === "EACCES") {
         throw await notStarted(ctx, argv, options.cwd, env, outcome.error);
       }
-      throw new Error(
-        `std/exec: ${file}${placeSaid(placeOf(ctx))} could not be started: ${outcome.error.message}`,
-        { cause: outcome.error },
-      );
+      throw couldNotStart(ctx, file, outcome.error);
     }
     const output = { stdout, stderr };
     if (outcome.code !== 0) {
@@ -600,17 +582,29 @@ async function notStarted(
     );
   }
   if (answer.kind === "found") {
-    return new Error(
-      error.code === "ENOENT"
-        ? `std/exec: ${answer.path}${placeSaid(placeOf(ctx))} could not be started: the interpreter its first line names is not there`
-        : `std/exec: ${answer.path}${placeSaid(placeOf(ctx))} could not be started: ${error.message}`,
-      { cause: error },
+    if (error.code !== "ENOENT") return couldNotStart(ctx, answer.path, error);
+    return couldNotStart(
+      ctx,
+      answer.path,
+      error,
+      "the interpreter its first line names is not there",
     );
   }
   return new ProgramUnavailable(unavailable(ctx, program, cwd, env));
 }
 
-/** `command -v` in the place, under `env`, from `cwd` (checked first). */
+function couldNotStart(
+  ctx: ExtensionContext,
+  program: string,
+  cause: unknown,
+  why = cause instanceof Error ? cause.message : String(cause),
+): Error {
+  return new Error(
+    `std/exec: ${program}${placeSaid(placeOf(ctx))} could not be started: ${why}`,
+    { cause },
+  );
+}
+
 async function probe(
   program: string,
   cwd: string | undefined,

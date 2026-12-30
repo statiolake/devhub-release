@@ -1,7 +1,3 @@
-/**
- * A TOML value: what it can be, whether two are the same, and how one is
- * spelled.
- */
 import { isRecord } from "./record.js";
 
 /** A document that could not be parsed, or a value with no TOML spelling. */
@@ -25,7 +21,6 @@ export type TomlValue =
 
 const BARE_KEY = /^[A-Za-z0-9_-]+$/;
 
-/** One step of a key's path: quoted when it is not a bare key. */
 export function renderKey(key: string): string {
   return BARE_KEY.test(key) ? key : renderString(key);
 }
@@ -76,14 +71,12 @@ export function renderValue(value: TomlValue): string {
     : `{ ${entries.map(([key, item]) => renderPair(key, item)).join(", ")} }`;
 }
 
-/** A TOML table. */
 export type TomlTable = Record<string, TomlValue>;
 
 export function isTable(value: unknown): value is TomlTable {
   return isRecord(value) && !(value instanceof Date);
 }
 
-/** Whether a value is a list of things, one table each, with at least one in it. */
 export function isTableList(
   value: unknown,
 ): value is readonly Record<string, TomlValue>[] {
@@ -108,6 +101,5 @@ export function valuesEqual(left: unknown, right: unknown): boolean {
   }
   if (left instanceof Date && right instanceof Date)
     return Object.is(left.getTime(), right.getTime());
-  // `nan` is the same as itself.
   return left === right || Object.is(left, right);
 }

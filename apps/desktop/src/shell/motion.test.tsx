@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * What stays for its leaving (`motion.tsx`): drawn, marked, for the exit's
- * time after it is no longer given, and then gone for good.
- */
-
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Lingers, motionMs, useLingering } from "./motion";

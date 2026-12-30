@@ -1,9 +1,6 @@
 /*
- * One scrollbar for every page DevHub draws.
- *
- * The thin thumb is written once, in `styles/tokens.css`, which every page
- * imports; no other stylesheet draws a scrollbar of its own, so a new panel
- * that scrolls gets the same one without asking.
+ * One scrollbar for every page DevHub draws (`docs/design-language.md`,
+ * "Scrolling").
  */
 
 import { readFileSync } from "node:fs";
@@ -16,7 +13,7 @@ const SRC = fileURLToPath(new URL("../../", import.meta.url));
 
 const read = (relative: string): string => readSheet(join(SRC, relative));
 
-/** Every page's entry: the window's one document, and each other window's. */
+/** The window's one document, and each other window's. */
 const PAGES = [
   "shell/start.ts",
   "settings/SettingsApp.tsx",
@@ -37,8 +34,6 @@ describe("scrollbars", () => {
       new RegExp(`\\n${selector.replaceAll(":", "\\:")} \\{([^}]*)\\}`).exec(
         tokens,
       )?.[1] ?? "";
-    // The bar's room is the inset: a list that keeps it is as far from its
-    // trailing edge as from its leading one.
     expect(rule("::-webkit-scrollbar")).toMatch(/width:\s*var\(--inset\)/);
     expect(rule("::-webkit-scrollbar-thumb")).toMatch(
       /border:\s*2px solid transparent/,
@@ -46,19 +41,12 @@ describe("scrollbars", () => {
     expect(rule("::-webkit-scrollbar-thumb:hover")).toMatch(
       /border-width:\s*1px/,
     );
-    // Monaco's slider is the same thumb, by the same two rules.
     expect(tokens).toMatch(/> \.slider,\n::-webkit-scrollbar-thumb \{/);
     expect(tokens).toMatch(
       /\.slider\.active\),\n::-webkit-scrollbar-thumb:hover \{/,
     );
   });
 
-  /*
-   * Compact mode's rail is one 26px entry in a 40px pane: a kept 10px gutter
-   * left its rows 16px, and the bar stood over the trailing half of every
-   * mark. The rail draws no bar (the pointer on it grows it into the floating
-   * Sidebar, which has one), and keeps no room for it.
-   */
   it("are not drawn in compact mode's rail, which has no room for one", () => {
     const tokens = read("shell/styles/tokens.css");
     const rail = '.sidebar[data-collapsed="true"] .sidebar-scroll-region';
@@ -68,11 +56,6 @@ describe("scrollbars", () => {
     );
   });
 
-  /*
-   * A drawn bar takes its 8px; a list that grew past its box narrowed by
-   * that much the moment it did, and what was right-aligned in it stepped
-   * left. Every list that can grow keeps the room (docs/motion.md).
-   */
   it("keep their room in every list that can grow", () => {
     const lists: readonly (readonly [string, string])[] = [
       ["shell/styles/shell.css", ".sidebar-scroll-region"],

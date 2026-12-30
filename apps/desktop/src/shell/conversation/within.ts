@@ -1,4 +1,3 @@
-/** `what` settled, or `ms` gone by. */
 export function settledWithin(
   what: Promise<unknown>,
   ms: number,

@@ -1,24 +1,6 @@
 /**
- * A side question of a Claude Agent's (`../aside.ts`), answered by a process
- * of its own: Claude Code as the Agent's own would be started again now, on
- * its backend, account, model, tools and system prompt, but forking its
- * session (`--resume <session> --fork-session`), so that its one request
- * reads what the Agent's have put in the prompt cache. It is given the
- * question on stdin and ends with its answer.
- *
- * - **Nothing is kept of it**: `--no-session-persistence`, so there is no
- *   session file, nothing in `/resume`, and the Agent's session is only read.
- * - **One turn**: `--max-turns 1`.
- * - **No tool runs**, though all are listed: taking them out of the list
- *   (`--tools ""`, `--disallowedTools`) changes the start of the request and
- *   the whole conversation is paid for again. A `PreToolUse` hook refuses
- *   every one instead (exit code 2 blocks the call), handed on in
- *   `--settings`; whatever still asks for permission has nobody to give it,
- *   for stdin has ended. A turn that called one ends at `--max-turns` with no
- *   answer, which is said (`ASIDE_NEEDS_TOOLS`).
- *
- * Claude Code has a request of its own for this, which the public Agent SDK
- * does not declare: DevHub does not use it.
+ * A side question of a Claude Agent's (`../aside.ts`), answered by a process of
+ * its own that forks its session: docs/agent-gui.md, "A question on the side".
  */
 
 import { textOf } from "./spoken.js";
@@ -51,8 +33,9 @@ import { OperationDeadline } from "../../../terminal/command.js";
 import { CancellationToken } from "../../../terminal/ports.js";
 import type { AsideRan } from "../../claudeBilling.js";
 import {
-	ASIDE_EMPTY,
+	asideAnswered,
 	ASIDE_NEEDS_TOOLS,
+	ASIDES_USE_NO_TOOLS,
 	type AsideFork,
 	type SessionForkPorts,
 	ASK_IN_THE_CONVERSATION,
@@ -78,7 +61,6 @@ const OUTPUT: ExecLimits = {
 	},
 };
 
-/** Forks the session, asks, and ends the fork (`AsidePorts.fork`). */
 export async function claudeAside(
 	{ session, message, ...runsOn }: AsideFork,
 	{ runtime, cwd, composed }: SessionForkPorts,
@@ -110,13 +92,15 @@ export async function claudeAside(
 	}
 }
 
-/** What the hook says to the model of a call it blocks, and with what it blocks it. */
-const REFUSE_TOOL = `echo 'DevHub: ${ASIDES_NAME}ではツールを使えません。会話から分かることだけで答えてください。' >&2; exit 2`;
+/**
+ * A `PreToolUse` hook's command: exit code 2 blocks the call, and stderr is
+ * told to the model.
+ */
+const REFUSE_TOOL = `echo 'DevHub: ${ASIDES_USE_NO_TOOLS}会話から分かることだけで答えてください。' >&2; exit 2`;
 
 /**
  * The Agent's arguments (its profile's, its session's not among them) as the
- * fork's. Refuses a profile that hands Claude a settings file: Claude reads
- * one `--settings`, and the hook that refuses tools has to be in it.
+ * fork's.
  */
 export function claudeAsideArgs(
 	args: readonly string[],
@@ -157,10 +141,12 @@ export function claudeAsideArgs(
 	];
 }
 
-/** Its stdin, whole: the one message. */
 export function claudeAsideInput(message: string): string {
 	return `${JSON.stringify(userMessage([{ type: "text", text: message }]))}\n`;
 }
+
+const assistantMessages = (messages: ReturnType<typeof messagesOf>) =>
+	messages.filter((message) => message["type"] === "assistant");
 
 /**
  * What its request used, read off its output; undefined: it does not say.
@@ -174,8 +160,7 @@ export function claudeAsideUse(
 	stdout: string,
 ): Omit<UsedTokens, "at"> | undefined {
 	const messages = messagesOf(stdout);
-	const answer = messages
-		.filter((message) => message["type"] === "assistant")
+	const answer = assistantMessages(messages)
 		.map((message) => asRecord(message["message"]))
 		.filter((message) => message?.["model"] !== SYNTHETIC_MODEL)
 		.at(-1);
@@ -198,9 +183,7 @@ export function claudeAsideUse(
 
 /** What its run came to, for what pays for it (`BesideAgent.ended`). */
 export function claudeAsideRan(stdout: string): AsideRan {
-	const last = messagesOf(stdout)
-		.filter((message) => message["type"] === "assistant")
-		.at(-1);
+	const last = assistantMessages(messagesOf(stdout)).at(-1);
 	const error = last?.["error"];
 	return {
 		used: claudeAsideUse(stdout),
@@ -233,7 +216,5 @@ export function claudeAsideOutcome(exit: ProgramRan): AsideOutcome {
 			reason: `Claude Code が答えずに終わりました${said === "" ? `。${ASK_IT_AGAIN}` : `（CLI: ${said}）。`}`,
 		};
 	}
-	return result.text === ""
-		? { kind: "failed", reason: ASIDE_EMPTY }
-		: { kind: "answered", answer: result.text };
+	return asideAnswered(result.text);
 }

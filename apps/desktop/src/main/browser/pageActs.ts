@@ -1,8 +1,7 @@
 /**
  * What a verb (`driver.ts`) and a script's call (`script.ts`) both do to a
- * page: go to an address, load it again, run the Agent's JavaScript, take a picture. Each
- * road adds only how it is asked and how the answer is given back: `asked`
- * is what the road calls it (`page.goto: `), before what went wrong.
+ * page: each road adds only how it is asked and how the answer is given back.
+ * `asked`: what the road calls it (`page.goto: `), before what went wrong.
  */
 
 import type { PageOperations } from "../../browserScript/protocol.js";
@@ -18,8 +17,8 @@ import { documentBox, objectOf } from "./pagePoint.js";
 import type { BrowserTab } from "./types.js";
 
 /**
- * Go to `url`, where the page's connection lets an Agent (`debuggerMux.ts`). Answers the document on its way, by its loader; none for a
- * move within the document (a #fragment), which is done.
+ * Answers the document on its way, by its loader; none for a move within the
+ * document (a #fragment), which is done.
  */
 export async function goTo(
 	client: MuxClient,
@@ -36,14 +35,13 @@ export async function goTo(
 	return loaderId;
 }
 
-/** Load the page again: the page's own reload (`guestCommands.ts`). */
 export async function reload(client: MuxClient): Promise<void> {
 	await client.send("Page.reload");
 }
 
 /**
- * Run the Agent's own JavaScript in the page and answer its value: an
- * expression, or a function of the element `ref` names.
+ * The Agent's own JavaScript: an expression, or a function of the element `ref`
+ * names. Answers its value.
  */
 export async function evaluate(
 	tab: BrowserTab,
@@ -80,14 +78,13 @@ export async function evaluate(
 	return result.value;
 }
 
-/** What a picture of a page is of, and how it is encoded. */
 export interface PagePicture
 	extends Pick<PageOperations["screenshot"]["takes"], "type" | "fullPage"> {
 	/** One element, all of it. */
 	readonly ref?: string;
 }
 
-/** A picture of the page, as base64: refused while a secret DevHub filled in is drawn as text. */
+/** As base64; refused while a secret DevHub filled in is in sight. */
 export async function capture(
 	tab: BrowserTab,
 	client: MuxClient,

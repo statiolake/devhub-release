@@ -1,12 +1,10 @@
 package main
 
-// The peer of a socket of DevHub's SSH agent: `devhub __peer`, started by
-// DevHub with the connection it accepted as file descriptor 3, prints the
-// pid of the process that connected (one line, the number) and exits 0. Node
-// has no call for the peer's credentials of a Unix socket; the kernel says
-// them to whoever holds the socket (`SO_PEERCRED` on Linux,
-// `LOCAL_PEERPID` on macOS), and the descriptor is shared with this
-// process for that one question
+// The peer of a socket of DevHub's (its SSH agent's, or the control socket, to
+// tell which Agent asks): `devhub __peer`, started by DevHub with the
+// connection it accepted as file descriptor 3, prints the pid of the process
+// that connected (one line, the number) and exits 0. Node has no call for the
+// peer's credentials of a Unix socket
 // (apps/desktop/src/main/secrets/ssh/sshPeer.ts, docs/decisions/secrets.md
 // record 11).
 //
@@ -20,11 +18,10 @@ import (
 	"strconv"
 )
 
-// PeerCommand is the hidden word that asks for a socket's peer (testdata/known.json).
+// PeerCommand: testdata/known.json holds the app to it.
 const PeerCommand = "__peer"
 
-// peerDescriptor is where DevHub puts the connection: the first descriptor
-// after stdio.
+// The first descriptor after stdio.
 const peerDescriptor = 3
 
 func peerMain(stdout io.Writer, stderr io.Writer) int {

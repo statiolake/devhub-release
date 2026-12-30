@@ -1,8 +1,4 @@
-/**
- * Ex lines run through the entries: ranges resolved, the spans with N
- * cursors and N selections, `|`, one undo step, the errors. The entries are
- * stand-ins that record what they were given.
- */
+/** The entries are stand-ins that record what they were given. */
 
 import { coded } from "../../../model/vimErrors";
 import { describe, expect, it } from "vitest";

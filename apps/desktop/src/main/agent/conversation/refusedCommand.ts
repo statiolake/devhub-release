@@ -1,9 +1,7 @@
 /**
- * What an Agent takes no command for, decided once and before anything is
- * written, by what its adapter says of it in the transcript: which subagents
- * take messages, which tasks can be stopped, what can go to the background,
- * which acts each MCP server has, what its goal can be asked. An adapter is
- * handed only what this lets through (`neverWritten`).
+ * What an Agent takes no command for, decided before anything is written, by
+ * what its adapter says of it in the transcript. An adapter is handed only what
+ * this lets through (`neverWritten`).
  */
 
 import { goalRefused } from "../../../model/goal.js";

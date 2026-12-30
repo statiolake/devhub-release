@@ -199,7 +199,7 @@ describe("the file tree's keys", () => {
       { type: "open", path: "/w/.env", way: "right" },
     ]);
     expect(keys(s, "o", "j", "<C-x>").effects).toEqual([
-      { type: "open", path: "/w/.env", way: "below" },
+      { type: "open", path: "/w/.env", way: "down" },
     ]);
     expect(keys(s, "<C-v>").state.expanded.has("/w/src")).toBe(false);
   });

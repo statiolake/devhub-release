@@ -27,19 +27,16 @@ import { emptyGroup, groupStep, type GroupState } from "../../model/group.js";
 import { GroupService } from "./groupService.js";
 import { groupsInMemory } from "./groupStore.js";
 
-/** Between two rounds. */
 const ROUND_MS = 1_000;
 
 /**
- * The agents a group reads, their conversations, and what is held for them,
- * run round by round: words go only to an agent at its prompt; written, they
- * become the turn the test says.
+ * The agents a group reads, their conversations, and what is held for them, run
+ * round by round: what is written to one becomes the turn the test says.
  */
 class World {
 	readonly #held = new Map<string, HeldRecord>();
 	readonly #disk = memoryRecords<readonly PendingMessage[]>();
 	readonly #said = new Map<string, AgentSaid>();
-	/** Those that are the orchestrator's. */
 	readonly orchestrators = new Set<string>();
 	readonly transcripts = new Map<string, TranscriptEntry[]>();
 	/** The Agents whose CLI refused the group's message, held again since. */
@@ -50,7 +47,10 @@ class World {
 		origin: string;
 	}[] = [];
 	readonly failures: Wording[] = [];
-	/** What each member answers to its next group message: words, a failure, or nothing yet. */
+	/**
+	 * What each member answers to its next group message: words, a failure, or
+	 * nothing yet.
+	 */
 	readonly replies = new Map<string, string | "interrupted" | "hold">();
 	readonly store = groupsInMemory();
 	readonly network = { away: false, backAt: undefined as number | undefined };
@@ -121,7 +121,7 @@ class World {
 	transcript(agentId: AgentId): Transcript {
 		return {
 			...EMPTY_TRANSCRIPT,
-			state: { phase: "ready", turn: "none" },
+			state: { kind: "ready", turn: "none" },
 			entries: this.transcripts.get(agentId) ?? [],
 			pending: this.heldAgain.has(agentId)
 				? [
@@ -137,9 +137,8 @@ class World {
 	}
 
 	/**
-	 * One reconcile round: each agent's due words written into its
-	 * conversation (and its turn run as `replies` says), then the group reads
-	 * the agents.
+	 * Each agent's due words are written into its conversation (and its turn run
+	 * as `replies` says), then the group reads the agents.
 	 */
 	async round(): Promise<void> {
 		for (const agent of this.agents.values()) {
@@ -190,7 +189,7 @@ class World {
 		await loopTurn();
 	}
 
-	/** Rounds until the floor is free (or `limit` rounds). */
+	/** Until the floor is free, or for `limit` rounds. */
 	async settle(limit = 40): Promise<void> {
 		for (let at = 0; at < limit; at += 1) {
 			this.now += ROUND_MS;
@@ -361,7 +360,7 @@ describe("the group service", () => {
 				.members.find((one) => one.handle === "a")?.cursor,
 		).toBe(1);
 		expect(world.writesTo(anAgentId("b"))).toHaveLength(1);
-		// Silent: written, never taken for SILENT_TURN_MS.
+		// Written, and never taken.
 		world.replies.set("a", "hold");
 		world.service.send(aWorkspaceId("w"), "@a again");
 		await world.settle(2);
@@ -385,7 +384,7 @@ describe("the group service", () => {
 });
 
 describe("after a restart of DevHub (12)", () => {
-	/** A group whose floor `a` holds at `stage`, kept as a store would keep it. */
+	/** The floor is `a`'s, at `stage`; the group is as a store would keep it. */
 	function kept(stage: "queued" | "written"): GroupState {
 		let state = emptyGroup(2);
 		const at = (input: Parameters<typeof groupStep>[1]) => {
@@ -532,7 +531,7 @@ describe("Agents put together", () => {
 		expect(takeOut()).toBe(true);
 		expect(world.service.state(aWorkspaceId("w")).members).toEqual([]);
 		expect(world.store.kept.has(aWorkspaceId("w"))).toBe(false);
-		// Into a group that is there: it is as it was, on disk too.
+		// Into a group that is there.
 		world.service.join(aWorkspaceId("w"), anAgentId("a"));
 		const before = world.service.state(aWorkspaceId("w"));
 		expect(
@@ -571,7 +570,6 @@ describe("Agents put together", () => {
 		second.onceMoved(() => said.push("second"));
 		second.takeOut();
 		expect(said).toEqual(["first", "second"]);
-		// Asked after it moved on: at once.
 		second.onceMoved(() => said.push("late"));
 		expect(said).toEqual(["first", "second", "late"]);
 	});

@@ -1,7 +1,5 @@
-/* A task's ended agent's conversation (`EndedConversation.tsx`): over the
-   whole board while it is read, the surface a live one is drawn on, with a
-   head saying whose it is and that it has ended. It comes in as a page
-   pushed over the board does. */
+/* A task's ended agent's conversation (`EndedConversation.tsx`), over the
+   whole board while it is read. */
 .ended-conversation {
   position: absolute;
   inset: 0;

@@ -10,7 +10,6 @@ export interface EventPort<Sent = unknown> {
 	close(): void;
 }
 
-/** One that is only listened to. */
 export type HeardPort = Omit<EventPort, "postMessage">;
 
 /**
@@ -34,7 +33,7 @@ export function parentPortOf<P>(): ParentPort<P> | undefined {
 		.parentPort;
 }
 
-/** A pair of entangled ports: Electron's `MessageChannelMain` in DevHub. */
+/** Entangled: Electron's `MessageChannelMain` in DevHub. */
 export interface PortPair {
 	readonly port1: EventPort;
 	readonly port2: EventPort;

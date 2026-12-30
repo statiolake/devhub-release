@@ -1,9 +1,4 @@
-/**
- * What a page draws the model from (`projection.ts`): every snapshot it is
- * handed has what main alone knows of an Agent, however it was asked for.
- */
-
-import { aWorkspaceId } from "../../model/ids.testKit.js";
+import { aWorkspaceId, anExtension } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { type AppSnapshotWire, PROJECTION_CALLS } from "../../ipc/appShell.js";
 import { AgentProfile } from "../../model/agentProfile.js";
@@ -22,7 +17,6 @@ const PLAIN = servicesWith({
 	},
 });
 
-/** The projection of a model with one Agent that has started, and what it told. */
 function world(given: Partial<ProjectionPorts> = {}, profile?: AgentProfile) {
 	const { coordinator, finish } = launching(profile);
 	finish();
@@ -131,16 +125,14 @@ describe("what main adds to the model", () => {
 		];
 		const { projection, coordinator } = world({
 			services: SWITCHED,
-			taskCommands: () => [{ repository: "me/review", entries }],
+			taskCommands: () => [{ repository: anExtension("me/review"), entries }],
 		});
 		const outcome = projection.outcomeOf({
 			kind: "noop",
 			snapshot: coordinator.snapshot(),
 		});
-		// A page draws the last snapshot it got: an outcome without these would
-		// take the task entries and the billing off it until the next push.
 		expect(outcome.snapshot.taskCommands).toEqual([
-			{ repository: "me/review", entries },
+			{ repository: anExtension("me/review"), entries },
 		]);
 		expect(agentsOf(outcome.snapshot)).toEqual([
 			expect.objectContaining({ billing: "api" }),
@@ -210,7 +202,7 @@ describe("the projection told", () => {
 		const reads = (promptCache: typeof cache | undefined) =>
 			coordinator.model.agent(AGENT)?.observe({
 				activity: undefined,
-				standing: { at: "unread" },
+				standing: { kind: "unread" },
 				injection: NO_INJECTION,
 				promptCache,
 			});

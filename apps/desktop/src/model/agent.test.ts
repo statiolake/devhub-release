@@ -1,3 +1,4 @@
+import { anAgentId, aWorkspaceId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { Agent, agentRestart, interruptsNothing } from "./agent.js";
 import { AGENT_NAME_MAX } from "./agentName.js";
@@ -8,7 +9,7 @@ import {
   type AgentProfileKind,
   presentationOf,
 } from "./agentProfile.js";
-import { agentProfileId, agentId, workspaceId, sessionId } from "./ids.js";
+import { agentProfileId, sessionId } from "./ids.js";
 import type { AgentFailureCode } from "./agentFailure.js";
 import { DomainErrorCode } from "./domainError.js";
 import { codeOf } from "./domainError.testKit.js";
@@ -27,8 +28,8 @@ describe("agent naming", () => {
 
   it("derives a name from the profile and ordinal, and takes an override", () => {
     const agent = Agent.create(
-      agentId(UUID_A),
-      workspaceId(UUID_B),
+      anAgentId(UUID_A),
+      aWorkspaceId(UUID_B),
       profile,
       2,
       "starting",
@@ -40,14 +41,10 @@ describe("agent naming", () => {
     expect(agent.name).toBe("Codex 2");
   });
 
-  /**
-   * Named is who chose the words. Only `rename` is a person's word, so only it
-   * names an Agent; `resetName` hands the name back to DevHub.
-   */
   it("is named by a rename and only by one, and unnamed by a reset", () => {
     const agent = Agent.create(
-      agentId(UUID_A),
-      workspaceId(UUID_B),
+      anAgentId(UUID_A),
+      aWorkspaceId(UUID_B),
       profile,
       2,
       "starting",
@@ -61,8 +58,8 @@ describe("agent naming", () => {
 
   it("is named when somebody types the label it has", () => {
     const agent = Agent.create(
-      agentId(UUID_A),
-      workspaceId(UUID_B),
+      anAgentId(UUID_A),
+      aWorkspaceId(UUID_B),
       profile,
       2,
       "starting",
@@ -75,8 +72,8 @@ describe("agent naming", () => {
 
   it("refuses a name longer than an Agent's may be, given or restored, and counts characters", () => {
     const agent = Agent.create(
-      agentId(UUID_A),
-      workspaceId(UUID_B),
+      anAgentId(UUID_A),
+      aWorkspaceId(UUID_B),
       profile,
       1,
       "starting",
@@ -93,8 +90,8 @@ describe("agent naming", () => {
 
   it("refuses a blank rename", () => {
     const agent = Agent.create(
-      agentId(UUID_A),
-      workspaceId(UUID_B),
+      anAgentId(UUID_A),
+      aWorkspaceId(UUID_B),
       profile,
       1,
       "starting",
@@ -114,8 +111,8 @@ describe("how an Agent is shown", () => {
       const shown = kind === "custom" ? "tui" : "gui";
       expect(presentationOf(kind)).toBe(shown);
       const agent = Agent.create(
-        agentId(UUID_A),
-        workspaceId(UUID_B),
+        anAgentId(UUID_A),
+        aWorkspaceId(UUID_B),
         profile(kind),
         1,
         "starting",
@@ -129,8 +126,8 @@ describe("how an Agent is shown", () => {
 describe("an Agent that has not started", () => {
   const launching = (ask?: AgentAsk) =>
     Agent.create(
-      agentId(UUID_A),
-      workspaceId(UUID_B),
+      anAgentId(UUID_A),
+      aWorkspaceId(UUID_B),
       AgentProfile.create(agentProfileId("codex"), "Codex", "codex", "codex"),
       1,
       "connecting",
@@ -155,7 +152,6 @@ describe("an Agent that has not started", () => {
       code: "tmux_command_failed",
       reason: { message: "no tmux", shown: "tmux がありません。" },
     });
-    // Tried again: what it failed with is over.
     expect(agent.launchAt("starting")).toBe(true);
     expect(agent.failure).toBeUndefined();
     agent.launched(agent.profile);

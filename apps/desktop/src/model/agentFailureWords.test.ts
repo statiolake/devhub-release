@@ -4,8 +4,6 @@ import { bothRead } from "./refusal.js";
 
 describe("what a refusal about one Agent reads as", () => {
   it("lets a tmux refusal say the command and the reason, and nothing twice", () => {
-    // The summary is the same sentence with the facts taken out, so the
-    // reason stands alone rather than following it.
     expect(
       agentFailureLabel({
         code: "tmux_command_failed",

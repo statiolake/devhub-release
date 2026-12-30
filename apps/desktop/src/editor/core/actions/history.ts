@@ -1,16 +1,8 @@
-/**
- * Undo, redo and `.` (`docs/editor.md` "Undo, change grouping and `.`"). A
- * command is one undo step across all its cursors; `u` puts back the cursors
- * the change started from, `CTRL-R` those it left. A count repeats them.
- * `Cmd+Z` / `Shift+Cmd+Z` on the Mac, `Ctrl+Z` / `Shift+Ctrl+Z` on Windows
- * and Linux (Control's `z` is no key of Vim's in a GUI), are `u` / `CTRL-R`
- * outside insert mode and Monaco's undo inside it.
- */
+/** Undo, redo and `.` (`docs/editor.md` "Undo, change grouping and `.`"). */
 
 import { offMac, onMac } from "../entryKeys";
 import { defineAction, defineInsertAction } from "../registry";
 
-/** The system's own keys of undo and redo, in insert mode as outside it. */
 const SYSTEM_UNDO = [onMac("<D-z>"), offMac("<C-z>")];
 const SYSTEM_REDO = [onMac("<D-S-z>"), offMac("<C-S-z>")];
 

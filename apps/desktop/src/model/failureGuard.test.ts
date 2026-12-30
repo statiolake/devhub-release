@@ -101,6 +101,19 @@ describe("every catch-all says what happened", () => {
     const named = new NamedFailure(errorWireAt("github_unavailable"));
     expect(namedFailure(named, "x")).toBe(named);
   });
+
+  it("carries no credential in any of a named failure's words", () => {
+    const words = ["summary", "detail", "technical", "atRow"] as const;
+    const said = Object.fromEntries(
+      words.map((one) => [one, `${one}: https://x:${GH}@github.com/a/b`]),
+    );
+    const named = new NamedFailure({
+      ...errorWireAt("github_unavailable"),
+      ...said,
+    });
+    for (const one of words) assertSays(named.wire[one] ?? undefined);
+    assertSays(named.message);
+  });
 });
 
 describe("the catch-all code is never raised bare", () => {

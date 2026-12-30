@@ -1,11 +1,7 @@
-/**
- * What stands in the way of a resume, and how it is said: the one check a
- * task's pill and the resume itself both read. A removed worktree whose
- * branch is gone is not one: it is made again (`sessionWorktree.ts`).
- */
-
 import { describe, expect, it } from "vitest";
-import { obstacleSaid } from "./resumeObstacle.js";
+import { anAgentId, anAgentProfileId, aSessionId } from "./ids.testKit.js";
+import { THIS_MACHINE } from "./machineId.js";
+import { obstacleSaid, recordedRun } from "./resumeObstacle.js";
 
 describe("a removed worktree", () => {
   it("is in the way only when no one clone would make it again", () => {
@@ -32,6 +28,25 @@ describe("a session its CLI no longer keeps", () => {
     ).toBe(
       "Claude にこのセッションの記録が残っていないため（/work/widget_topic）、会話を続けられません。新しいエージェントを始めてください。",
     );
+  });
+});
+
+describe("a record that keeps a folder and no machine", () => {
+  it("ran on this computer, as every other reader of its place has it", () => {
+    expect(
+      recordedRun({
+        agentId: anAgentId("a1"),
+        name: "修正",
+        kind: "claude",
+        profileId: anAgentProfileId("claude"),
+        folder: "/work/widget",
+        sessions: [aSessionId("s1")],
+        boundAt: 0,
+      }),
+    ).toMatchObject({
+      kind: "ok",
+      value: { folder: "/work/widget", machine: THIS_MACHINE },
+    });
   });
 });
 

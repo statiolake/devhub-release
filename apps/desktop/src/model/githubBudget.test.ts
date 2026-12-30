@@ -31,9 +31,6 @@ describe("what GitHub's rate limits leave", () => {
     );
   });
 
-  // The master's report: the card still showed budget while DevHub could
-  // no longer read GitHub. The reading was kept from the last success and
-  // nothing marked it otherwise when the requests after it failed.
   it("claims no budget once the requests after the reading failed for a rate limit", () => {
     const api: GitHubBudget = {
       lastAt: T + 60_000,
@@ -61,7 +58,7 @@ describe("what GitHub's rate limits leave", () => {
       /^none to claim: refused at 2026-12-01T10:01:00.000Z: GitHub answered 403: You have exceeded a secondary rate limit\. \(headers had said /u,
     );
     expect(apiFailing(api)).toBe(true);
-    // A success since: the reading is believed again.
+    // A success since.
     const after = {
       ...api,
       lastOkAt: T + 120_000,
@@ -88,7 +85,7 @@ describe("what GitHub's rate limits leave", () => {
       why: "failed",
       at: T + 5_000,
     });
-    // A refusal that carried headers read them at the same moment: not stale.
+    // A refusal that carried headers read them at the same moment.
     expect(
       rateVerdict(
         {

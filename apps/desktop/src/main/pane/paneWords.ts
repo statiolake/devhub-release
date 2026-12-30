@@ -1,39 +1,50 @@
 /**
- * A pane, its kind, its program's end and where it goes, in words: what the
- * answers and the questions of `pane` and `term` call them.
+ * A pane, its kind, its program's end and where it goes, in words, for `pane`
+ * and `term`.
  */
 
+import type { PtyId, TabId } from "../../model/ids.js";
 import type { ProgramEnded } from "../../model/endedWords.js";
 import { tabPlace } from "../../model/tabNames.js";
 import { cutTo } from "../../model/cutText.js";
 import { DIRECTION_WORDS } from "../../model/layoutPlaces.js";
 import type { MoveTo } from "../../model/layoutTree.js";
-import { type PageKind, pageKindWords } from "../../model/pageKinds.js";
+import { isPageOf, PAGE_KIND, type PageKind } from "../../model/page.js";
 import { Refusal } from "../../model/refusal.js";
 import type { Pane, PaneProgram } from "./ports.js";
 
-/** Each kind, as a row's English name says it (`pageKindWords` in Japanese). */
+/** `PAGE_KIND`'s `word`, in English. */
 export const KIND_ENGLISH: Readonly<Record<PageKind, string>> = {
 	terminal: "Terminal",
 	agent: "Agent",
 	editor: "Editor",
 	browser: "Browser",
-	page: "Page",
+	extension: "Page",
 	group: "Group",
 	board: "Board",
+	leader: "Orchestrator",
 };
 
-/** Where a pane is moved to, before 動かす. */
-export function moveText(to: MoveTo): string {
-	if (to === "new-tab") return "自分のタブに";
-	if (typeof to === "string") return `${DIRECTION_WORDS[to]}端に`;
-	if ("beside" in to) return ` ${to.beside} の${DIRECTION_WORDS[to.side]}に`;
-	return to.side === undefined
-		? `${tabPlace(to.tab)} に`
-		: `${tabPlace(to.tab)} の${DIRECTION_WORDS[to.side]}端に`;
+/** Before 動かす. `placeOf`: the tab's, from 0. */
+export function moveText(
+	to: MoveTo,
+	placeOf: (tabId: TabId) => number,
+): string {
+	switch (to.kind) {
+		case "new-tab":
+			return "自分のタブに";
+		case "edge":
+			return `${DIRECTION_WORDS[to.side]}端に`;
+		case "beside":
+			return ` ${to.paneId} の${DIRECTION_WORDS[to.side]}に`;
+		case "tab":
+			return `${tabPlace(placeOf(to.tabId))} に`;
+		case "tab-edge":
+			return `${tabPlace(placeOf(to.tabId))} の${DIRECTION_WORDS[to.side]}端に`;
+	}
 }
 
-/** What `pane list` shows of a pane whose program ended. */
+/** As `pane list` shows it. */
 export const ENDED = "終了";
 
 export function endText({ code, signal }: ProgramEnded): string {
@@ -41,26 +52,58 @@ export function endText({ code, signal }: ProgramEnded): string {
 	return code === null ? ENDED : `${ENDED} ${String(code)}`;
 }
 
-/** The same for a program that reads the answer: null, one that has not ended. */
+/** For a program that reads the answer; null: it has not ended. */
 export const endData = (ended: ProgramEnded | undefined) => ({
 	exitStatus: ended?.code ?? null,
 	exitSignal: ended?.signal ?? null,
 });
 
-/** What runs in a pane whose page is a program in a terminal; throws for another. */
+export const pageWord = ({ page }: Pick<Pane, "page">): string =>
+	PAGE_KIND[page.content.kind].word;
+
+/** The word for its kind on a command line; its own name for one no command asks for. */
+export const kindTyped = ({ page }: Pick<Pane, "page">): string =>
+	PAGE_KIND[page.content.kind].typed ?? page.content.kind;
+
+/** What is typed for the page after its kind's word (`editor:3`). */
+export function pageTyped({
+	page: { id, content },
+	number,
+}: Pick<Pane, "page" | "number">): string {
+	if (number !== undefined) return String(number);
+	switch (content.kind) {
+		case "agent":
+			return content.agentId;
+		case "extension":
+			return content.extension;
+		default:
+			return id;
+	}
+}
+
+const noTerminal = (pane: Pane) =>
+	new Refusal(
+		`${pane.id} は ${pageWord(pane)} で、ターミナルのプログラムではありません。term はターミナルのペーンに使ってください。`,
+	);
+
+/** Throws for a pane whose page is no program in a terminal. */
 export function paneProgram(pane: Pane): PaneProgram {
-	if (pane.program === undefined)
-		throw new Refusal(
-			`${pane.id} は ${pageKindWords(pane.of)} (${pane.of}) で、ターミナルのプログラムではありません。term はターミナルのペーンに使ってください。`,
-		);
+	if (pane.program === undefined) throw noTerminal(pane);
 	return pane.program;
 }
 
-/** What `pane list` says a pane shows: its program, or its kind and label. */
+/** Throws for a pane that shows no terminal. */
+export function terminalIn(pane: Pane): PtyId {
+	const { page } = pane;
+	if (!isPageOf(page, "terminal")) throw noTerminal(pane);
+	return page.content.ptyId;
+}
+
+/** As `pane list` says it. */
 export function paneLine(pane: Pane): string {
 	const program = pane.program;
 	if (program === undefined)
-		return `${pane.of}: ${pane.label}${pane.drawnAt === undefined ? "" : ` (${pane.drawnAt} に表示)`}`;
+		return `${kindTyped(pane)}: ${pane.label}${pane.drawnAt === undefined ? "" : ` (${pane.drawnAt} に表示)`}`;
 	return program.ended !== undefined
 		? `(${ENDED}: ${endText(program.ended)})`
 		: (program.argv ?? program.command);
@@ -70,15 +113,12 @@ export function visible(text: string): string {
 	return JSON.stringify(cutTo(text, 80));
 }
 
-/**
- * A pane as the person reads it in a question: what its tab calls it
- * (`model/pageLabel.ts`, the facts main publishes), never its id.
- */
+/** As the person reads it in a question, never its id. */
 export function paneName(pane: Pane): string {
 	return `「${paneLabel(pane)}」`;
 }
 
-/** What a pane's tab calls it, bare: its label, else its kind. */
+/** What its tab calls it, else its kind. */
 export function paneLabel(pane: Pane): string {
-	return pane.label === "" ? pageKindWords(pane.of) : pane.label;
+	return pane.label === "" ? pageWord(pane) : pane.label;
 }

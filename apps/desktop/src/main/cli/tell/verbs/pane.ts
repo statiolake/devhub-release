@@ -57,7 +57,6 @@ export function paneCaller(
 	};
 }
 
-/** Which command a line of `pane …` / `term …` is. */
 const PANE_WORDS: Readonly<Record<PaneLineCommand["verb"], PaneCommandName>> = {
 	pane: "pane",
 	"pane-read": "pane",
@@ -65,7 +64,6 @@ const PANE_WORDS: Readonly<Record<PaneLineCommand["verb"], PaneCommandName>> = {
 	"term-read": "term",
 };
 
-/** `pane …` / `term …`, for whoever asks: guarded for any caller but the person. */
 async function pane(
 	ports: Ports,
 	call: TellCall,

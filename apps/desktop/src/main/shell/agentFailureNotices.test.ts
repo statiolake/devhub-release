@@ -1,10 +1,3 @@
-/**
- * A message DevHub could not send to an Agent, as the toast that says it:
- * one per Agent while its readings say it, gone when the next reading does
- * not say it. The Agent's own failure is its page's notice
- * (`model/agentFailureNotice.test.ts`), never a toast.
- */
-
 import { describe, expect, it } from "vitest";
 import type { Agent } from "../../model/agent.js";
 import { type AgentInjection, NO_INJECTION } from "../../model/agentReading.js";

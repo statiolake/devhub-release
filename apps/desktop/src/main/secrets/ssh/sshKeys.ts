@@ -1,31 +1,13 @@
 /**
- * SSH private keys in main (`docs/secrets.md`, "SSH"): read from the text a
- * `[[ssh.keys]] key` reference resolves to, decrypted with its passphrase in
- * memory, and used only to sign (`HeldKey.sign`) — never written anywhere
- * and never handed out.
+ * SSH private keys: read, decrypted in memory and used only to sign, never
+ * written anywhere and never handed out (`docs/secrets.md`, "SSH").
  *
- * The formats read are those `docs/decisions/secrets.md` (record 2) names:
- *
- * - **OpenSSH's own** (`openssh-key-v1`, what `ssh-keygen` writes), plain or
- *   encrypted with `bcrypt` (`bcryptPbkdf.ts`) and AES (`aes{128,192,256}-ctr`,
- *   `-cbc`, `aes256-gcm@openssh.com`). Read here: Node reads no such file.
- * - **PEM**: PKCS#1 (`RSA`), SEC1 (`EC`) and PKCS#8, encrypted or not,
- *   read by Node's crypto.
- *
- * The key types are Ed25519, ECDSA (P-256, P-384, P-521) and RSA. A
- * hardware key (`sk-…`), a certificate and DSA are refused, saying so.
- *
- * Public key blobs (RFC 4253 §6.6, RFC 5656, RFC 8709) are read too, so the
- * agent can check a host's signature over its session id
- * (`session-bind@openssh.com`, `verifySignature`).
- *
- * The PEM armour lines are put together from their pieces (`armour`), so
- * that no source file here holds a key's header as text.
+ * OpenSSH's own form is read here, since Node reads no such file; PEM is Node's
+ * crypto's to read.
  */
 
 import { SETTINGS_FILE_NAME } from "../../../model/workspaceSettings.js";
 import {
-	createCipheriv,
 	createDecipheriv,
 	createHash,
 	createPrivateKey,
@@ -43,14 +25,12 @@ import { Refusal } from "../../../model/refusal.js";
 
 const CHECK_PASSPHRASE = `${SETTINGS_FILE_NAME} の [[ssh.keys]] の passphrase が指す値を確かめてください。`;
 
-/** A key's type as its blob names it. */
 export type SshKeyType = "ssh-ed25519" | "ssh-rsa" | EcdsaType;
 
 /** The agent protocol's sign request flags for RSA (`SSH_AGENT_RSA_SHA2_*`). */
 export const RSA_SHA2_256 = 2;
 export const RSA_SHA2_512 = 4;
 
-/** The hash each of an RSA key's signature algorithms signs. */
 const RSA_HASHES = {
 	"rsa-sha2-512": "sha512",
 	"rsa-sha2-256": "sha256",
@@ -61,20 +41,16 @@ type RsaAlgorithm = keyof typeof RSA_HASHES;
 const isRsaAlgorithm = (name: string): name is RsaAlgorithm =>
 	Object.hasOwn(RSA_HASHES, name);
 
-/** A key held in memory: its public blob, and a way to sign with it. */
 export interface HeldKey {
 	readonly type: SshKeyType;
-	/** The public key blob, as the agent lists it and a sign request names it. */
 	readonly blob: Buffer;
-	/** The comment the file carried ("" for PEM). */
+	/** `""` for PEM. */
 	readonly comment: string;
-	/** An SSH signature blob of `data` (algorithm name and signature). */
+	/** An SSH signature blob: the algorithm's name and the signature. */
 	sign(data: Buffer, flags: number): Buffer;
 }
 
-/** A key that could not be read: what is wrong, in a sentence. */
 export class SshKeyRefused extends Refusal {
-	/** The key is encrypted and no passphrase was given. */
 	readonly needsPassphrase: boolean;
 
 	constructor(message: string, needsPassphrase = false) {
@@ -84,23 +60,27 @@ export class SshKeyRefused extends Refusal {
 	}
 }
 
-/** An encrypted key, and no passphrase said for it. */
+const wrongPassphrase = (why: string): string =>
+	`鍵のパスフレーズが違います (${why})。${CHECK_PASSPHRASE}`;
+
+const notOpenssh = (why: string): string =>
+	`OpenSSH の秘密鍵として読めません (${why})。`;
+
 const passphraseNeeded = (): SshKeyRefused =>
 	new SshKeyRefused(
 		'この鍵はパスフレーズで暗号化されています。[[ssh.keys]] のこの鍵に passphrase = "<参照>" を書いて、パスフレーズを保存した参照を指してください。',
 		true,
 	);
 
-/** `-----BEGIN <label>-----` and its end, put together here. */
+/** Put together here, so that no source file holds a key's header as text. */
 export function armour(label: string, end = false): string {
 	const dashes = "-".repeat(5);
 	return `${dashes}${end ? "END" : "BEGIN"} ${label}${dashes}`;
 }
 
-const OPENSSH_LABEL = `OPENSSH ${"PRIVATE"} KEY`;
-const OPENSSH_MAGIC = Buffer.from("openssh-key-v1\0", "latin1");
+export const OPENSSH_LABEL = `OPENSSH ${"PRIVATE"} KEY`;
+export const OPENSSH_MAGIC = Buffer.from("openssh-key-v1\0", "latin1");
 
-/** The curve of an ECDSA key type: its JWK name, its hash, its field size. */
 const CURVES = {
 	"ecdsa-sha2-nistp256": {
 		identifier: "nistp256",
@@ -136,18 +116,16 @@ function fromBase64url(text: string | undefined): Buffer {
 	return Buffer.from(text ?? "", "base64url");
 }
 
-/** `bytes` left-padded with zeros to `size`. */
 function padded(bytes: Buffer, size: number): Buffer {
 	if (bytes.length >= size) return bytes.subarray(bytes.length - size);
 	return Buffer.concat([Buffer.alloc(size - bytes.length), bytes]);
 }
 
-/** `SHA256:<base64>`, as `ssh-keygen -l` and `ssh-add -l` print a key. */
+/** As `ssh-keygen -l` and `ssh-add -l` print it. */
 export function fingerprint(blob: Buffer): string {
 	return `SHA256:${createHash("sha256").update(blob).digest("base64").replace(/=+$/u, "")}`;
 }
 
-/** The key type a public blob names. */
 export function blobType(blob: Buffer): string {
 	try {
 		return new WireReader(blob).text();
@@ -156,11 +134,6 @@ export function blobType(blob: Buffer): string {
 	}
 }
 
-/**
- * Read a private key from its text, with `passphrase` if it is encrypted.
- * Throws `SshKeyRefused`, `needsPassphrase` set when it is encrypted and
- * none was given.
- */
 export function parsePrivateKey(
 	text: string,
 	passphrase: string | undefined,
@@ -175,9 +148,6 @@ export function parsePrivateKey(
 	);
 }
 
-// ---------------------------------------------------------------- OpenSSH
-
-/** The ciphers of `openssh-key-v1` this reads: key and IV lengths, Node's name. */
 const OPENSSH_CIPHERS: Readonly<
 	Record<
 		string,
@@ -216,9 +186,7 @@ function parseOpenssh(text: string, passphrase: string | undefined): HeldKey {
 		"base64",
 	);
 	if (!body.subarray(0, OPENSSH_MAGIC.length).equals(OPENSSH_MAGIC))
-		throw new SshKeyRefused(
-			"OpenSSH の秘密鍵として読めません (openssh-key-v1 ではありません)。",
-		);
+		throw new SshKeyRefused(notOpenssh("openssh-key-v1 ではありません"));
 	try {
 		const reader = new WireReader(body.subarray(OPENSSH_MAGIC.length));
 		const cipherName = reader.text();
@@ -269,9 +237,7 @@ function parseOpenssh(text: string, passphrase: string | undefined): HeldKey {
 			try {
 				section = Buffer.concat([decipher.update(sealed), decipher.final()]);
 			} catch {
-				throw new SshKeyRefused(
-					`鍵のパスフレーズが違います (復号できませんでした)。${CHECK_PASSPHRASE}`,
-				);
+				throw new SshKeyRefused(wrongPassphrase("復号できませんでした"));
 			}
 		}
 		const inner = new WireReader(section);
@@ -279,18 +245,17 @@ function parseOpenssh(text: string, passphrase: string | undefined): HeldKey {
 		const check = inner.uint32();
 		if (inner.uint32() !== check)
 			throw new SshKeyRefused(
-				`鍵のパスフレーズが違います (復号した中身の照合が合いません)。${CHECK_PASSPHRASE}`,
+				wrongPassphrase("復号した中身の照合が合いません"),
 			);
 		return opensshKey(inner);
 	} catch (failure: unknown) {
 		if (failure instanceof SshKeyRefused) throw failure;
 		throw new SshKeyRefused(
-			"OpenSSH の秘密鍵として読めません (中身が途中で切れているか、壊れています)。ファイルの中身をそのまま保存し直してください。",
+			`${notOpenssh("中身が途中で切れているか、壊れています")}ファイルの中身をそのまま保存し直してください。`,
 		);
 	}
 }
 
-/** One key of an `openssh-key-v1` private section. */
 function opensshKey(inner: WireReader): HeldKey {
 	const type = inner.text();
 	if (type === "ssh-ed25519") {
@@ -325,6 +290,9 @@ function opensshKey(inner: WireReader): HeldKey {
 			return Buffer.from(hex.length % 2 === 0 ? hex : `0${hex}`, "hex");
 		};
 		const dBig = big(d);
+		/** `d` for one prime alone, as the key's fast form has it. */
+		const exponent = (prime: Buffer) =>
+			base64url(bytes(dBig % (big(prime) - 1n)));
 		return heldKey(
 			"ssh-rsa",
 			createPrivateKey({
@@ -335,8 +303,8 @@ function opensshKey(inner: WireReader): HeldKey {
 					d: base64url(d),
 					p: base64url(p),
 					q: base64url(q),
-					dp: base64url(bytes(dBig % (big(p) - 1n))),
-					dq: base64url(bytes(dBig % (big(q) - 1n))),
+					dp: exponent(p),
+					dq: exponent(q),
 					qi: base64url(iqmp),
 				},
 				format: "jwk",
@@ -367,7 +335,7 @@ function unsupportedType(type: string): string {
 	return `鍵の種類 ${type} を DevHub は使えません (使えるのは Ed25519、ECDSA、RSA)。`;
 }
 
-/** The public half as a JWK; none when `point` is not an uncompressed point of the curve. */
+/** Undefined: `point` is not an uncompressed point of the curve. */
 function ecPublic(curve: (typeof CURVES)[EcdsaType], point: Buffer) {
 	if (point[0] !== 4 || point.length !== 1 + 2 * curve.size) return undefined;
 	return {
@@ -391,8 +359,6 @@ function ecPrivate(
 		format: "jwk",
 	});
 }
-
-// -------------------------------------------------------------------- PEM
 
 function parsePem(text: string, passphrase: string | undefined): HeldKey {
 	let key: KeyObject;
@@ -437,9 +403,6 @@ function parsePem(text: string, passphrase: string | undefined): HeldKey {
 	}
 }
 
-// -------------------------------------------------------- blobs, signing
-
-/** The public blob of a private key, from its JWK. */
 function publicBlob(type: SshKeyType, jwk: JsonWebKey): Buffer {
 	const writer = new WireWriter().string(type);
 	if (type === "ssh-ed25519")
@@ -508,7 +471,7 @@ function signWith(
 		.bytes();
 }
 
-/** A public key blob as a key Node can verify with; undefined: a type not read. */
+/** Undefined: a type not read. */
 export function publicKeyOf(blob: Buffer): KeyObject | undefined {
 	try {
 		const reader = new WireReader(blob);
@@ -539,10 +502,6 @@ export function publicKeyOf(blob: Buffer): KeyObject | undefined {
 	}
 }
 
-/**
- * Whether `signature` (an SSH signature blob) is the key `blob`'s over
- * `data`: how the agent checks a host's `session-bind@openssh.com`.
- */
 export function verifySignature(
 	blob: Buffer,
 	data: Buffer,
@@ -578,72 +537,4 @@ export function verifySignature(
 	} catch {
 		return false;
 	}
-}
-
-/**
- * An `openssh-key-v1` file of `key`, encrypted with `passphrase` when one is
- * given: for tests, which make their keys when they run rather than keep
- * one in the tree. Ed25519 only.
- */
-export function opensshKeyText(
-	key: KeyObject,
-	comment: string,
-	passphrase?: string,
-	rounds = 2,
-): string {
-	const jwk = key.export({ format: "jwk" });
-	if (jwk.crv !== "Ed25519")
-		throw new Error("opensshKeyText writes Ed25519 keys only");
-	const publicKey = fromBase64url(jwk.x);
-	const seed = fromBase64url(jwk.d);
-	const blob = new WireWriter().string("ssh-ed25519").string(publicKey).bytes();
-	const check = 0x01020304;
-	const section = new WireWriter()
-		.uint32(check)
-		.uint32(check)
-		.string("ssh-ed25519")
-		.string(publicKey)
-		.string(Buffer.concat([seed, publicKey]))
-		.string(comment);
-	let plain = section.bytes();
-	const block = passphrase === undefined ? 8 : 16;
-	const pad: number[] = [];
-	for (let index = 1; (plain.length + pad.length) % block !== 0; index += 1)
-		pad.push(index);
-	plain = Buffer.concat([plain, Buffer.from(pad)]);
-	let cipherName = "none";
-	let kdfName = "none";
-	let kdfOptions: Buffer = Buffer.alloc(0);
-	let sealed = plain;
-	if (passphrase !== undefined) {
-		cipherName = "aes256-ctr";
-		kdfName = "bcrypt";
-		const salt = Buffer.from("0123456789abcdef", "latin1");
-		kdfOptions = new WireWriter().string(salt).uint32(rounds).bytes();
-		const derived = bcryptPbkdf(Buffer.from(passphrase), salt, 48, rounds);
-		const cipher = createCipheriv(
-			"aes-256-ctr",
-			derived.subarray(0, 32),
-			derived.subarray(32),
-		);
-		sealed = Buffer.concat([cipher.update(plain), cipher.final()]);
-	}
-	const body = Buffer.concat([
-		OPENSSH_MAGIC,
-		new WireWriter()
-			.string(cipherName)
-			.string(kdfName)
-			.string(kdfOptions)
-			.uint32(1)
-			.string(blob)
-			.string(sealed)
-			.bytes(),
-	]);
-	const lines = body.toString("base64").match(/.{1,70}/gu) ?? [];
-	return [
-		armour(OPENSSH_LABEL),
-		...lines,
-		armour(OPENSSH_LABEL, true),
-		"",
-	].join("\n");
 }

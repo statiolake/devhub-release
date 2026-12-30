@@ -110,7 +110,7 @@ export async function keepClipboard(page: DevHubHand): Promise<void> {
 	});
 	// A value there already was not copied by this page.
 	if (await secretIn(before)) {
-		looking = undefined;
+		if (looking === mine) looking = undefined;
 		return;
 	}
 	void (async () => {

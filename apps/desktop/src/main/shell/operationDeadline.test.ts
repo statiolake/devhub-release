@@ -23,7 +23,6 @@ describe("an operation's deadline", () => {
 		let asking = true;
 		const expire = vi.fn();
 		operationDeadline(1000, () => asking, expire);
-		// The trust question stands for far longer than the bound.
 		vi.advanceTimersByTime(60_000);
 		expect(expire).not.toHaveBeenCalled();
 		asking = false;

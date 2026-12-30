@@ -13,7 +13,6 @@ const text = (words: string) => new TextEncoder().encode(words);
 const latin = (words: string) =>
   Uint8Array.from(words, (char) => char.charCodeAt(0));
 
-/** The first bytes of one of each, as its own format has them. */
 const SAMPLES: Readonly<Record<string, Uint8Array>> = {
   PNG: latin("\x89PNG\r\n\x1a\n"),
   JPEG: latin("\xff\xd8\xff\xe0"),

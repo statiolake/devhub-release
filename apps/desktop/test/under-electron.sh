@@ -3,30 +3,29 @@
 #
 #     compiled [tsconfig.json]     the suite's TypeScript
 #     built [build-page.mjs]       the page it opens
-#     scratch <name>               a directory of the run's own, $DEVHUB_TEST_SCRATCH
 #     in_electron <arg>...         Electron, on an Xvfb display of its own on Linux
 #                                  when there is none (scripts/with-xvfb.sh)
+#
+# The suite is a run of tests with a folder of its own (`harness/inTestRun.mjs`):
+# $DEVHUB_TEST_SCRATCH, its temporary place too. It is removed there, once
+# Electron and its processes have gone, its profile among what is in it: removed
+# from inside, just before the exit, it raced Chromium's own late writes to the
+# profile on a loaded machine (ENOTEMPTY), and the run hung on the rejection.
 #
 # TEST_DIR is the suite's directory, APP_DIR apps/desktop, ELECTRON npm's.
 set -euo pipefail
 
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[1]}")" && pwd)"
 APP_DIR="$(cd "$TEST_DIR/../.." && pwd)"
+[ -n "${DEVHUB_TEST_SCRATCH:-}" ] || exec node "$APP_DIR/test/harness/inTestRun.mjs" "$BASH" "${BASH_SOURCE[1]}" "$@"
+# Electron's own profile, where a suite names none; no two suites share one.
+export XDG_CONFIG_HOME="$DEVHUB_TEST_SCRATCH/config"
+mkdir -p "$XDG_CONFIG_HOME"
 ELECTRON="$("$APP_DIR/scripts/electron-path.sh")"
 
 compiled() { "$APP_DIR/node_modules/typescript-native/bin/tsc" -p "$TEST_DIR/${1:-tsconfig.json}"; }
 
 built() { (cd "$APP_DIR" && node "$TEST_DIR/${1:-build-page.mjs}"); }
-
-# Removed here once Electron and its processes have gone, its profile among
-# what is in it. Removed from inside, just before the exit, it raced
-# Chromium's own late writes to the profile on a loaded machine (ENOTEMPTY),
-# and the run hung on the rejection.
-scratch() {
-	DEVHUB_TEST_SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/devhub-$1-test-XXXXXX")"
-	export DEVHUB_TEST_SCRATCH
-	trap 'rm -rf "$DEVHUB_TEST_SCRATCH"' EXIT
-}
 
 # SCREEN is the Xvfb screen's size, where its own default is too small.
 in_electron() {

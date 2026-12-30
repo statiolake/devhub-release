@@ -1,12 +1,7 @@
 /**
- * This computer wakes with a machine connected (`SshRuntime.resumed`): the
- * machine is asked once whether it still answers, over the connection that
- * slept, and only a connection with no answer is dropped and opened again
- * (`docs/decisions/remote-ssh.md`).
- *
  * The connection is the fake ssh's (`fakeSsh.fixture.ts`, `DEVHUB_FAKE_LINK`):
- * it can go dead under its master without anybody being told, be slow, or
- * find no host when it is made anew.
+ * it can go dead under its master without anybody being told, be slow, or find
+ * no host when it is made anew.
  */
 
 import { until } from "../../model/waiting.testKit.js";
@@ -20,17 +15,17 @@ import {
 } from "./sshRuntime.testKit.js";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { makeSocketDir } from "../../model/scratch.testKit.js";
 import { failureText, NamedFailure } from "../../model/failure.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { onMachineSilenceChanged, onRuntimeConnected } from "./connectivity.js";
 import { standsOf } from "./machineStands.testKit.js";
 import { SshRuntime, type SshRuntimeOptions } from "./ssh.js";
 import { anExec } from "./runtime.testKit.js";
+import { makeSocketDir } from "../../model/temp.testKit.js";
 
 const CLI = fileURLToPath(new URL("../../../../../cli", import.meta.url));
 
@@ -39,7 +34,6 @@ const ANSWER_MS = 1_500;
 
 withFakeSsh();
 
-const made: string[] = [];
 const stops: (() => void)[] = [];
 const runtimes: SshRuntime[] = [];
 
@@ -48,19 +42,15 @@ afterEach(async () => {
 	// Its connection too, which it opens again by itself: an ssh still running
 	// writes in the directories below.
 	await Promise.all(runtimes.splice(0).map((each) => each.dispose()));
-	for (const each of made.splice(0))
-		await rm(each, { recursive: true, force: true });
 });
 
 interface Machine {
 	readonly runtime: SshRuntime;
 	readonly home: string;
-	/** Turn one of the connection's failings on, or off. */
 	readonly link: (
 		what: "dead" | "slow" | "unreachable" | "password",
 		on: boolean | string,
 	) => Promise<void>;
-	/** How often its ssh was asked with `words`. */
 	readonly asked: (words: RegExp) => Promise<number>;
 }
 
@@ -68,9 +58,8 @@ async function machine(
 	host = "build-box.example.com",
 	options: Partial<SshRuntimeOptions> = {},
 ): Promise<Machine> {
-	const home = await mkdtemp("/tmp/devhub-wake-");
-	const sockets = makeSocketDir("wake");
-	made.push(home, sockets);
+	const home = makeSocketDir();
+	const sockets = makeSocketDir();
 	const failing = join(home, "link");
 	await mkdir(failing);
 	const log = join(home, "ssh.log");
@@ -114,7 +103,6 @@ describe("waking with a machine connected", () => {
 		const one = await machine();
 		await run(one.runtime, ["true"]);
 		one.runtime.resumed();
-		// Asked before anything else goes over it.
 		expect(one.runtime.reading().connected).toBe(false);
 		await until("it answered", connected(one));
 		expect(await one.asked(EXIT)).toBe(0);
@@ -134,7 +122,6 @@ describe("waking with a machine connected", () => {
 		expect(one.runtime.silence()?.since).toBeTypeOf("number");
 		await until("it was connected again", connected(one));
 		expect(await one.asked(EXIT)).toBe(1);
-		// What waits for the machine (its terminals above all) is told.
 		expect(back).toEqual([one.runtime.id]);
 		expect(one.runtime.silence()).toBeUndefined();
 	});
@@ -143,7 +130,6 @@ describe("waking with a machine connected", () => {
 		const one = await machine();
 		const arrived = join(one.home, "arrived");
 		await run(one.runtime, ["true"]);
-		// A command the machine has begun, and whose answer is still to come.
 		const inFlight = run(one.runtime, [
 			"/bin/sh",
 			"-c",
@@ -157,8 +143,8 @@ describe("waking with a machine connected", () => {
 		expect(one.runtime.reading().muxSessionsHeld).toBeGreaterThan(0);
 		one.runtime.resumed();
 		const failure = await inFlight;
-		// The machine's failure, which a held message reads as "may have
-		// arrived" (`heldMessages.ts`), never an exit code of the command's.
+		// Never an exit code of the command's: a held message reads the machine's
+		// failure as "may have arrived" (`heldMessages.ts`).
 		expect(failure).toBeInstanceOf(NamedFailure);
 		expect((failure as NamedFailure).wire.code).toBe("machine_unavailable");
 		expect(failureText(failure)).toContain("接続が切れました");
@@ -189,13 +175,12 @@ describe("waking with a machine connected", () => {
 		network = true;
 		await run(one.runtime, ["true"]);
 		network = false;
-		// Nothing gets through while there is no network.
 		await one.link("dead", true);
 		one.runtime.resumed();
 		await until("it waits for the network", () => {
 			return one.runtime.silence()?.doing === "network";
 		});
-		// Longer than an answer may take: no answer could have come.
+		// Longer than an answer may take.
 		await new Promise((resolve) => setTimeout(resolve, ANSWER_MS + 500));
 		expect(await one.asked(EXIT)).toBe(0);
 		await one.link("dead", false);
@@ -276,7 +261,6 @@ describe("waking with a machine connected", () => {
 });
 
 describe("a terminal on the connection of a machine that slept", () => {
-	/** A terminal's stream over the connection, as the pty host starts one. */
 	function attach(one: Machine) {
 		const { launch, ended } = one.runtime.ptyPlan(
 			aPtyLaunch({
@@ -321,7 +305,6 @@ describe("a terminal on the connection of a machine that slept", () => {
 		expect(one.runtime.reading().muxSessionsHeld).toBe(1);
 		await one.link("dead", true);
 		one.runtime.resumed();
-		// The view ends with its connection, which is what its page hears.
 		expect(await terminal.exit).toBe(255);
 		await until("it was connected again", connected(one));
 		expect(one.runtime.reading().muxSessionsHeld).toBe(0);
@@ -406,15 +389,13 @@ describe("a machine that stops answering while this computer is awake", () => {
 });
 
 /**
- * What the askpass says of an opening, as `SshSecrets.opening` does:
- * `answer` is the person's, given once ssh has been refused for want of it
- * and before another ssh is run with it.
+ * What the askpass says of an opening. `answer` is the person's, given once ssh
+ * has been refused for want of it and before another ssh is run with it.
  */
 function secrets(asks: boolean[], answer: () => void) {
 	return {
 		connection: () => ({ askpass: true, environment: {} }),
 		opening: (_host: string, may: () => boolean) => {
-			// The fake is refused for want of a password: ssh asked for one.
 			const asked = may();
 			asks.push(asked);
 			let again = asked;
@@ -441,17 +422,16 @@ describe("a connection opened again needs a password", () => {
 				rmSync(join(one.home, "link", "password"));
 			}),
 		});
-		// The first opening is the person's: they opened the Workspace.
+		// They opened the Workspace.
 		await run(one.runtime, ["true"]);
 		expect(asks).toEqual([true]);
 		await one.link("dead", true);
 		await one.link("password", true);
 		one.runtime.resumed();
-		// A round joins the opening: it is not the person.
 		await expect(run(one.runtime, ["true"])).rejects.toThrow("接続する");
 		expect(asks.slice(1)).toEqual([false]);
 		expect(one.runtime.silence()?.doing).toBe("person");
-		// Nothing is tried again meanwhile: each try is a refused login.
+		// Each try is a refused login.
 		const tried = await one.asked(/exit 0/u);
 		await expect(run(one.runtime, ["true"])).rejects.toBeInstanceOf(
 			NamedFailure,
@@ -571,7 +551,6 @@ describe("waking with the hub on", needs(lacksGo()), () => {
 					}),
 			},
 		});
-		// The hub is made ready by the first command, behind it.
 		await until("the hub carries the commands", async () => {
 			await run(one.runtime, ["true"]);
 			return (await one.asked(/__hub/u)) > 0;
@@ -581,7 +560,6 @@ describe("waking with the hub on", needs(lacksGo()), () => {
 
 	it("asks through what the hub holds, and drops nothing when it answers", async () => {
 		const one = await withHub();
-		// Held for as long as the hub is routed through.
 		expect(one.runtime.reading().muxSessionsHeld).toBeGreaterThan(0);
 		one.runtime.resumed();
 		await until("it answered", connected(one));

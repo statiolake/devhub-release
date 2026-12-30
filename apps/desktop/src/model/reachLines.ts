@@ -1,10 +1,6 @@
-/**
- * What is used of a machine (`UsedOfMachine`), in lines.
- */
-
 import type { UsedOfMachine } from "./facts.js";
 
-/** `reach` in lines, for where words are all there is (a refusal). */
+/** What is used of a machine, for where words are all there is (a refusal). */
 export function reachLines({
   says,
   facts,

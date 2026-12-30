@@ -1,8 +1,3 @@
-/**
- * The one rule every usage meter colours by: quiet below 75%, the warning ink
- * from 75%, the danger ink from 90%.
- */
-
 import { describe, expect, it } from "vitest";
 import { usageLevel } from "./usageLevel";
 

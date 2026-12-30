@@ -37,7 +37,6 @@ export const OWN_COMMANDS: readonly SlashCommand[] = [
   LOOP_SLASH,
 ];
 
-/** What the composer offers in a session: the Agent's commands and DevHub's own. */
 export function composerCommands(
   commands: readonly SlashCommand[],
 ): readonly SlashCommand[] {
@@ -59,7 +58,6 @@ export type ComposerLine =
   | { readonly kind: "aside"; readonly question: string | undefined }
   /** Asked of the Agent's goal at once, never sent as words. */
   | { readonly kind: "goal"; readonly request: GoalRequest }
-  /** Asked of the Agent's loop at once: DevHub's own, whatever the Agent. */
   | { readonly kind: "loop"; readonly request: PersonsLoopRequest }
   /** DevHub's line, asking for nothing that can be done: why. The line stays, to be put right. */
   | { readonly kind: "refused"; readonly reason: string };
@@ -68,7 +66,6 @@ export type ComposerLine =
 export function composerLineOf(
   text: string,
   session: SessionFacts,
-  /** Images are attached to it. */
   withImages: boolean,
 ): ComposerLine | undefined {
   const command = session.commands.find(
@@ -90,18 +87,18 @@ export function composerLineOf(
     if (withImages)
       return { kind: "refused", reason: "目標には画像を付けられません。" };
     const read = goalRequestOf(goal, session.goals!);
-    return read.refused === undefined
-      ? { kind: "goal", request: read.request }
-      : { kind: "refused", reason: read.refused };
+    return read.kind === "ok"
+      ? { kind: "goal", request: read.value }
+      : { kind: "refused", reason: read.refusal };
   }
   const loop = loopArgsOf(text);
   if (loop !== undefined) {
     if (withImages)
       return { kind: "refused", reason: "繰り返しには画像を付けられません。" };
     const read = loopRequestOf(loop);
-    return read.refused === undefined
-      ? { kind: "loop", request: read.request }
-      : { kind: "refused", reason: read.refused };
+    return read.kind === "ok"
+      ? { kind: "loop", request: read.value }
+      : { kind: "refused", reason: read.refusal };
   }
   return undefined;
 }

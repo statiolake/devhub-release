@@ -2,8 +2,8 @@
  * A script's page for the tests that run in Node: the shipped Worker
  * (`src/browserScript/worker.ts`) in a worker thread, with a Worker's
  * `postMessage` and events in place of the page. What it cannot show is the
- * boundary (this thread has Node); that is shown in the real page, by
- * `test/browser`.
+ * boundary, since this thread has Node: `test/browser` shows it in the real
+ * page.
  */
 
 import { fileURLToPath } from "node:url";

@@ -1,22 +1,7 @@
 /**
- * The Editor's pickers, drawn as the one
- * picker (`shell/components/shell/Picker.tsx`): its field, its keys, its
- * rows, its ranking — the same control as every list in DevHub. What is
- * the Editor's here is only the edge:
- *
- * - **where it is mounted**: in the Editor's own region (`inPlace`), which
- *   keeps the keys; the panel is the one picker's, in its one place;
- * - **the rows**: a file glyph, the base name, and its folder dimmed after
- *   it (a symbol: its kind and containers; a grep match: the line's text
- *   in the editor font under it, the match marked as the editor marks a
- *   search's);
- * - **the aside**: a preview of the row the person is on, in the editor
- *   font: every Editor picker's declared column (`preview`), left out only
- *   by the stylesheet's narrow-window rule;
- * - **what choosing does**: `<CR>` opens in the current window, to the
- *   side (`picker:alternate`) in a split to the right, or (`picker:split`)
- *   in one below; `picker:send` sends a grep's query to
- *   a result list (`pickers.ts`).
+ * The Editor's pickers, drawn by the one picker
+ * (`shell/components/shell/Picker.tsx`); here are their words, their rows and
+ * the preview beside them.
  */
 
 import { LISTING_FILES, isGrown, nothingTyped } from "../../../model/picker";
@@ -42,7 +27,7 @@ import type { EditorController } from "../controller";
 import { Unopened } from "../Unopened";
 import { fileRow, cutShortNote } from "./fileRow";
 import { SymbolGlyph } from "../icons";
-import { rowExcerpt } from "./grep";
+import { grepQueryText, rowExcerpt } from "./grep";
 import { itemKey, type FoundItem, type PickerSource } from "./model";
 import { type OpenPicker, type PickerPorts, type Pickers } from "./pickers";
 import { ItemPreview, type PreviewSaid } from "./preview";
@@ -50,7 +35,6 @@ import { positionSuffix } from "../../../model/devhubLink";
 
 export const UNSAVED_LABEL = "変更あり";
 
-/** What each picker asks, as the one picker's title. */
 const TITLE: Record<PickerSource, string> = {
   files: "ファイルを開く",
   buffers: "バッファを開く",
@@ -60,10 +44,9 @@ const TITLE: Record<PickerSource, string> = {
 
 /** The shape of an answer, where it has one. */
 const PLACEHOLDER: Partial<Record<PickerSource, string>> = {
-  grep: "パターン -- -g glob",
+  grep: grepQueryText({ pattern: "パターン", glob: "glob" }),
 };
 
-/** What each picker's source is answering with, while it does. */
 const WAITING: Record<PickerSource, string> = {
   files: LISTING_FILES,
   buffers: "バッファの一覧を読み込み中…",
@@ -71,7 +54,7 @@ const WAITING: Record<PickerSource, string> = {
   symbols: "シンボルの一覧を読み込み中…",
 };
 
-/** What live grep looks in (`picker:scope`). */
+/** What `picker:scope` goes between. */
 const SCOPES = [
   { id: "tracked", label: ".gitignore の除外に従う" },
   { id: "ignored", label: "除外中のファイルも" },
@@ -90,7 +73,6 @@ const EMPTY: Record<
   symbols: { noMatch: "一致するシンボルがありません" },
 };
 
-/** A candidate as the one picker's row. */
 function rowOf(item: FoundItem): PickerItem {
   switch (item.kind) {
     case "file":
@@ -149,7 +131,7 @@ function rowOf(item: FoundItem): PickerItem {
   }
 }
 
-/** The rows of a list of candidates, each made once (a listing can be 100,000). */
+/** Each made once: a listing can be 100,000. */
 const rows = new WeakMap<FoundItem, PickerItem>();
 function rowsOf(items: readonly FoundItem[]): readonly PickerItem[] {
   return items.map((item) => {
@@ -162,7 +144,7 @@ function rowsOf(items: readonly FoundItem[]): readonly PickerItem[] {
   });
 }
 
-/** The rows of the last list, kept so a list that grew stays the list it grew from. */
+/** A list that grew stays the list it grew from, for the one picker's ranking. */
 function useRows(items: readonly FoundItem[]): readonly PickerItem[] {
   const kept = useRef<{
     items: readonly FoundItem[];
@@ -197,7 +179,7 @@ export function PickerLayer({ pickers, controller, ports }: PickerPartProps) {
   if (state === undefined) return null;
   return (
     <PickerPanel
-      // Each opening is the one picker anew, from what is here.
+      // Each opening is the one picker anew.
       key={state.serial}
       pickers={pickers}
       controller={controller}
@@ -305,9 +287,6 @@ function PickerPanel({
         }}
         inPlace
         lineEnv={lineEnv}
-        // Every Editor picker previews the row it is on, in the Editor: its
-        // declared column (a narrow window leaves it out by the stylesheet's
-        // one rule, `macos.css`).
         preview={{
           aside: (
             <PreviewPane
@@ -362,7 +341,6 @@ function PreviewPane({ pickers, controller, ports }: PickerPartProps) {
   );
 }
 
-/** What the preview says in the text's place. */
 function PreviewInstead({
   said,
   pickers,
@@ -380,7 +358,6 @@ function PreviewInstead({
         <Unopened
           file={said.file}
           then={() => {
-            // The query keeps the keys.
             pickers.focusQuery();
           }}
         />

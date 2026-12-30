@@ -1,12 +1,6 @@
-/**
- * The Workspaces as an extension has them (`docs/extensions.md`): which
- * it is told of, each one's facts, the machine and the toolchain its hosts and
- * its services run on, the Agent beside its pages, and a program run in its
- * terminal.
- */
+/** The Workspaces as an extension has them (`docs/extensions.md`). */
 
 import { machinePlace } from "../../model/machineId.js";
-import { type WorkspaceId } from "../../model/ids.js";
 import type { Workspace } from "../../model/workspace.js";
 import { isClosing } from "../../model/close.js";
 import { containerRunWindow } from "./containers.js";
@@ -19,20 +13,24 @@ import type {
 import type { PagesShown } from "./pagesShown.js";
 import type { MemberWords } from "../orchestrator/memberWords.js";
 import type { WorkspacePlaces } from "../extensionHosts/hosts.js";
-import type { AgentBeside } from "../extensions/services.js";
+import type { AgentInfo } from "../../../../../packages/extension-api/devhub.js";
+import { type WorkspaceId } from "../../model/ids.js";
+import type { Agent } from "../../model/agent.js";
 import { openWorkspace } from "./openNamed.js";
 import type { Projection } from "./projection.js";
 
 export interface ExtensionWorkspacesPorts {
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
-	/** The Workspaces by the names the window gives them. */
 	readonly labels: Projection["labels"];
 	readonly memberWords: () => Pick<MemberWords, "extensionRecipient">;
 	readonly pagesShown: Pick<PagesShown, "openTerminalTab">;
 }
 
-/** The Workspaces as an extension has them. */
+const infoOf = ({ id, name }: Pick<Agent, "id" | "name">): AgentInfo => ({
+	id,
+	name,
+});
+
 export class ExtensionWorkspaces {
 	readonly #ports: ExtensionWorkspacesPorts;
 
@@ -40,13 +38,6 @@ export class ExtensionWorkspaces {
 		this.#ports = ports;
 	}
 
-	/**
-	 * The open Workspaces as an extension has them (`workspaces.list`,
-	 * `workspaces.get`, a Workspace's storage): every one whose hosts run
-	 * (`followWorkspaces`), Scratch and the Orchestrator row's included,
-	 * since an extension's page opens in their trees and its `onOpen` is
-	 * told their Workspace: one it is told of is one it can ask about.
-	 */
 	open(): readonly OpenWorkspaceInfo[] {
 		return this.#ports
 			.model()
@@ -54,7 +45,6 @@ export class ExtensionWorkspaces {
 			.map((one) => this.info(one));
 	}
 
-	/** A Workspace's facts as an extension has them: the folder the machine's. */
 	info(workspace: Workspace): OpenWorkspaceInfo {
 		return {
 			id: workspace.id,
@@ -67,19 +57,14 @@ export class ExtensionWorkspaces {
 		};
 	}
 
-	/** Every Agent of `workspaceId`, in the Sidebar's order: `agents.list`. */
-	agentsOf(workspaceId: WorkspaceId): readonly AgentBeside[] {
+	agentsOf(workspaceId: WorkspaceId): readonly AgentInfo[] {
 		const model = this.#ports.model();
-		return (model.workspace(workspaceId)?.agents ?? []).map((agent) => ({
-			id: agent.id,
-			name: agent.name,
-		}));
+		return (model.workspace(workspaceId)?.agents ?? []).map(infoOf);
 	}
 
 	/**
-	 * What `agentsOf` and `agentBeside` rest on, as text to compare: read at
-	 * every change of the model, those of DevHub's start included, so the
-	 * model's alone.
+	 * What `agentsOf` and `agentBeside` rest on, as text to compare. Read at every
+	 * change of the model, those of DevHub's start included, so the model's alone.
 	 */
 	agentsReading(workspaceId: WorkspaceId): string {
 		return JSON.stringify([
@@ -88,24 +73,23 @@ export class ExtensionWorkspaces {
 		]);
 	}
 
-	/** The Agent beside `workspaceId`'s pages (`AppModel.agentBeside`): what `agents.beside` and the review's send go to. */
-	agentBeside(workspaceId: WorkspaceId): AgentBeside | undefined {
+	agentBeside(workspaceId: WorkspaceId): AgentInfo | undefined {
 		const model = this.#ports.model();
 		const id = model.agentBeside(workspaceId);
 		const agent = id === undefined ? undefined : model.agent(id);
 		if (agent === undefined) return undefined;
-		// A task's agent: what is sent to it goes to the task's member
-		// (`sendToAgent`), so the page names the member — its open agent
-		// when it runs here, else its name on this agent's handle.
+		// What is sent to a task's agent goes to the task's member (`sendToAgent`),
+		// so the page names the member: its open agent when it runs here, else its
+		// name on this agent's handle.
 		const recipient = this.#ports.memberWords().extensionRecipient(agent.id);
-		if (recipient === undefined) return { id: agent.id, name: agent.name };
+		if (recipient === undefined) return infoOf(agent);
 		const member =
 			recipient.id === undefined ? undefined : model.agent(recipient.id);
 		if (
 			member !== undefined &&
 			model.workspaceForAgent(member.id)?.id === workspaceId
 		)
-			return { id: member.id, name: member.name };
+			return infoOf(member);
 		return {
 			id: agent.id,
 			name: recipient.name ?? "リーダー（担当なし）",
@@ -113,10 +97,9 @@ export class ExtensionWorkspaces {
 	}
 
 	/**
-	 * `workspace.terminal.run`: a tab of the Workspace's terminal running
-	 * `argv` on its machine, or in its container, its `title` the tab's
-	 * until the program sets its own. `container` is that alone: with none
-	 * attached any more it is refused, never run on the machine.
+	 * `workspace.terminal.run`. `options.title` is the tab's until the program
+	 * sets its own. In `container` with none attached any more it is refused,
+	 * never run on the machine.
 	 */
 	async runTerminal(
 		workspaceId: WorkspaceId,
@@ -147,7 +130,6 @@ export class ExtensionWorkspaces {
 		await this.#ports.pagesShown.openTerminalTab(workspace.id, window);
 	}
 
-	/** What a Workspace's hosts and the services of its parts run on: refused when it is not open. */
 	async places(workspaceId: WorkspaceId): Promise<WorkspacePlaces> {
 		const workspace = openWorkspace(this.#ports.model(), workspaceId);
 		return {

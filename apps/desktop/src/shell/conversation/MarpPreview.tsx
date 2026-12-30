@@ -1,18 +1,7 @@
 /**
- * A Marp deck — a ```marp block, a ```markdown block or a Markdown file whose
- * front matter says `marp: true` — drawn as its slides, one at a time.
- *
- * The slide is a picture (`marp.ts`): an `<img>` of a standalone SVG, so
- * nothing of the deck is ever markup in this page. Under it, a quiet line:
- * the previous and next slide, and where in the deck it is (_3 / 12_);
- * ←/→ do the same while the deck has the focus. The header is the code
- * block's: the language, the toggle to the source, a save (a menu: the deck
- * as a PDF, every slide as a PNG, this slide as a PNG — `slideExport.ts` in
- * main does the asking and the writing) and a copy of this slide as a PNG. A
- * right-click offers the same, and the source.
- *
- * A slide keeps its own theme's colours whatever DevHub's is: a deck is a
- * document with a look of its own, and is copied and printed as it is shown.
+ * A Marp deck, drawn as its slides, one at a time (docs/agent-gui.md, "Slides
+ * (Marp)"). The slide is a picture (`marp.ts`), so nothing of the deck is ever
+ * markup in this page.
  */
 
 import { IconButton } from "../components/IconButton";
@@ -28,14 +17,13 @@ import { useDrawn, type Renderer } from "./kept";
 import { drawnMarp, renderMarp, type MarpDeck, type MarpResult } from "./marp";
 import type { PreviewProps } from "./Preview";
 import { COPY_SOURCE, headerLanguage, PreviewFigure } from "./PreviewFigure";
-import { openLinkMenu, type LinkMenuItem } from "./linkMenu";
+import { openLinkMenu, under, type LinkMenuItem } from "./linkMenu";
 import { frontMatter } from "./previewKinds";
 import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon } from "./icons";
 import { Lightbox, useEnlarged } from "./Lightbox";
 import { UndrawnPreview } from "./UndrawnPreview";
 import { UNNAMED_DECK } from "../../ipc/slides";
 
-/** The items of the deck's save button, in order. */
 export const SAVE_MENU = [
   { id: "save-pdf", label: "PDF として保存…" },
   { id: "save-images", label: "スライドを画像として保存…" },
@@ -47,7 +35,6 @@ const COPY_SLIDE = {
   label: "スライドの画像をコピー",
 } as const;
 
-/** The items a right-click on a slide offers, in order. */
 export const SLIDE_MENU = [COPY_SLIDE, COPY_SOURCE, ...SAVE_MENU] as const;
 
 type SlideMenuId = (typeof SLIDE_MENU)[number]["id"];
@@ -60,7 +47,7 @@ export function deckName(source: string): string {
   return title?.trim() || UNNAMED_DECK;
 }
 
-/** A deck has a theme of its own, whatever DevHub's is. */
+/** No theme goes in: a deck has a look of its own, whatever DevHub's is. */
 const MARP: Renderer<MarpResult, undefined> = {
   render: renderMarp,
   drawn: drawnMarp,
@@ -151,7 +138,6 @@ function SlideViewer({
   const go = (step: number) =>
     setAt(Math.max(0, Math.min(count - 1, at + step)));
   const onKeyDown = (event: KeyboardEvent) => {
-    // A deck has a first slide and a last, as its buttons say.
     if (!isAlone(event)) return;
     const step = { ArrowLeft: -1, ArrowRight: 1, Home: -count, End: count }[
       event.key
@@ -168,10 +154,9 @@ function SlideViewer({
       label="スライドを保存"
       aria-haspopup="menu"
       onPress={(event) => {
-        const box = event.currentTarget.getBoundingClientRect();
         openLinkMenu(
           SAVE_MENU.map(({ id, label }) => ({ id, label, run: run[id] })),
-          { x: box.left, y: box.bottom },
+          under(event.currentTarget),
           { showContextMenu, reportFailure },
         );
       }}
@@ -238,7 +223,6 @@ function SlideViewer({
   );
 }
 
-/** Previous, where in the deck, next. */
 function SlideBar({
   at,
   count,

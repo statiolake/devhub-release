@@ -1,17 +1,9 @@
 /**
  * The keys of Neovim's normal and visual mode that DevHub's Editor does not
- * have, and what a hand that knows them does here instead. Such a key is not
- * nothing, as an unknown one is: the first press of each kind says so at the
- * cursor (`Engine.processKey`), and the next ones do nothing.
+ * have, and what a hand that knows them does here instead (`docs/editor.md`
+ * "Feedback: what a modern editor says, and where").
  *
- * A key that takes an argument in Neovim takes it here too (`Takes`): what a
- * hand types after `zf` or `!` is no command of its own, which would write in
- * the text. It says what it says once the argument is whole or given up.
- *
- * The parser looks here only for keys the binding tables have nothing for
- * (`parser.ts`), so an entry never delays or hides a key that is bound,
- * DevHub's or the person's. That none of them is a key of DevHub's is
- * `absentKeys.test.ts`'s.
+ * That none of them is a key of DevHub's is `absentKeys.test.ts`'s.
  */
 
 import { USER_COMMANDS_FILE } from "../../model/keybindings";
@@ -37,8 +29,8 @@ const PANE_KEYS = [
 
 /**
  * What a key takes after it: a motion or a text object (in visual mode the
- * selection is it), a mark's name, or a motion and then a shell command to
- * its `<CR>`.
+ * selection is it), a mark's name, or a motion and then a shell command to its
+ * `<CR>`. What the key says is said once that is whole or given up.
  */
 export type Takes = "motion" | "mark" | "filter";
 
@@ -118,14 +110,12 @@ const ABSENT: readonly (readonly [keys: string, say: string, takes?: Takes])[] =
     ["<C-h> <C-j> <C-k>", "h、j、k を使います"],
   ];
 
-/** An entry's one key: what to say of it, and what it takes. */
 export interface AbsentKey {
   readonly keys: readonly Key[];
   readonly say: string;
   readonly takes?: Takes;
 }
 
-/** What the table has for some keys: nothing, the start of an entry, or the entry. */
 export type Absent =
   | { readonly kind: "none" }
   | { readonly kind: "prefix" }
@@ -144,14 +134,12 @@ for (const [keys, say, takes] of ABSENT)
     });
   }
 
-/** Every key of the table (the test's). */
 export function everyAbsentKey(): readonly AbsentKey[] {
   return [...table.values()].flatMap((one) =>
     one.kind === "absent" ? [one.key] : [],
   );
 }
 
-/** `keys`, which no binding has, in Neovim's own keys: its words as they are shown on this machine. */
 export function absentKeys(keys: readonly Key[]): Absent {
   const found = table.get(keys.join("\0")) ?? NONE;
   return found.kind === "absent"

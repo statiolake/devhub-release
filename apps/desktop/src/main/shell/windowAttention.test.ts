@@ -1,26 +1,15 @@
-/**
- * The window's own way of saying "over here".
- *
- * The affordance is unchanged and the rule behind it is unchanged; what moved
- * is where it is drawn. It used to be a breathing ring in the App Shell page's
- * DOM, hidden (while workbenches were views above it) whenever an editor was
- * on screen. It is the window that says it now — a badge, and only a badge —
- * and the rule retracts.
- */
-
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { owedLook, WindowAttention } from "./windowAttention.js";
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
-import { agentId, workspaceId } from "../../model/ids.js";
 import {
 	localWorkspace,
 	scratchModel,
 } from "../../model/workspaces.testKit.js";
 
-const REPO = workspaceId("550e8400-e29b-41d4-a716-4466554400d0");
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400e0");
+const REPO = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400d0");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400e0");
 
-/** The person's one Agent, selected, its turn over while the window was in front or not. */
 function finished(focused: boolean, managed = false) {
 	const model = scratchModel();
 	model.addWorkspace(localWorkspace("/src/repo", REPO));
@@ -81,11 +70,6 @@ describe("how the window says it", () => {
 		expect(calls).toEqual(["badge:●"]);
 	});
 
-	/**
-	 * The Dock bounced while DevHub was not in front, and the person found it
-	 * too noisy: the badge is the whole signal, and the fake Dock has no way to
-	 * bounce or flash at all.
-	 */
 	it("asks for nothing but the badge", () => {
 		const { dock: fake } = dock();
 		expect(Object.keys(fake)).toEqual(["setBadge"]);

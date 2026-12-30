@@ -1,7 +1,3 @@
-/**
- * What a request to run one of Claude's tools asks, in the model's words.
- */
-
 import { describe, expect, it } from "vitest";
 import { toolRequestSubject, toolTarget } from "./toolRequests.js";
 import type { JsonObject } from "../../../../model/jsonValue.js";

@@ -1,7 +1,3 @@
-/**
- * The one rule for a file DevHub reads a secret from (`secretFile.ts`).
- */
-
 import { needs } from "../../model/needs.testKit.js";
 import { spawnSync } from "node:child_process";
 import {
@@ -12,27 +8,20 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-	makeScratchDir,
-	removeScratchDir,
-	lacksPermissions,
-} from "../../model/scratch.testKit.js";
+import { beforeEach, describe, expect, it } from "vitest";
+import { lacksPermissions } from "../../model/scratch.testKit.js";
 import {
 	readSecretFile,
 	SECRET_FILE_BYTES,
 	secretFileRefusal,
 } from "./secretFile.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("a file DevHub reads a secret from", () => {
 	let directory: string;
 	beforeEach(() => {
-		directory = makeScratchDir("secret-file");
+		directory = makeTempDir("secret-file-");
 	});
-	afterEach(() => {
-		removeScratchDir(directory);
-	});
-
 	const refusal = (path: string) => secretFileRefusal(path, lstatSync(path));
 
 	it("is a 0600 or 0400 file of this login's own", () => {

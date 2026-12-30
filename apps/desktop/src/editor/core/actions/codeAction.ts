@@ -1,19 +1,6 @@
 /**
- * `codeAction`, in normal and visual mode: the code actions at the cursor or the
- * selection (`docs/language-servers.md` "Features, keys and how each is
- * drawn").
- *
- * Normal mode asks at the cursor; visual mode at the selection (every
- * character of it, a line mode whole lines) and returns to normal mode.
- * The actions are listed in DevHub's quick pick (the preferred ones first,
- * the kind beside each, a disabled one listed with its reason and not
- * choosable); none is the message 「コードアクションはありません」. A choice
- * with an edit gives it to the edit applier in the command's undo step; a
- * choice with a command runs it in the server that offered it
- * (`workspace/executeCommand`; an edit and a command run the edit first).
- * The command's own edits arrive as the server's `workspace/applyEdit`, on
- * the page's path, not in this command's undo step, and the buffer
- * changing during that wait does not fail the command (`ignoreChanges`).
+ * The code actions at the cursor or the selection (`docs/language-servers.md`
+ * "Features, keys and how each is drawn").
  */
 
 import { uncoded } from "../../../model/vimErrors";
@@ -28,9 +15,8 @@ import { asOneRange, primarySelection } from "../targets";
 import type { Range } from "../types";
 
 /**
- * The range to ask about: the cursor's position, or the selection. A server
- * is asked about one range, so a block is asked about from its first line's
- * part to its last one's.
+ * The cursor's position, or the selection. A server is asked about one range,
+ * so a block is asked about from its first line's part to its last one's.
  */
 function rangeOf(ctx: ChangeContext): Range {
   const selection = primarySelection(ctx);
@@ -49,7 +35,6 @@ function rowOf(action: CodeAction): PickRow {
   };
 }
 
-/** Carry out the chosen action: its edit, then its command. */
 function take(ctx: ExContext, action: CodeAction): void {
   if (action.edit !== undefined) {
     const error = ctx.edits.apply(action.edit, ctx);

@@ -3,21 +3,8 @@
 /**
  * Dictation into the composer (`dictation.ts`, `useDictation.ts`).
  *
- * The arithmetic first — 48 kHz down to Whisper's 16, floats to 16-bit, and
- * where the words land among what was typed — and then the composer: the
- * microphone is there only when the page can dictate, says why when the build
- * has no recogniser, records on a click or ⌘⇧M, streams 16 kHz audio to main
- * while it records, puts committed words in at the caret as they come (and
- * shows the tentative ones beside them) without sending, keeps what is typed
- * meanwhile, throws the rest away on Esc without stopping the turn, and hands
- * a refusal to the page's root. A press shows at once and captures at once —
- * what is heard before main has opened the session is kept and sent after —
- * a second press while the microphone opens gives up, a microphone that
- * never opens is given up on and said so, and so is a press where there is no
- * recogniser.
- *
- * jsdom has no microphone and no Web Audio, so both are stood in for: the
- * fake processor is fed chunks by the test, as the audio thread would.
+ * jsdom has no microphone and no Web Audio, so both are stood in for: the fake
+ * processor is fed chunks by the test, as the audio thread would.
  */
 
 import { privacyPath } from "../../model/privacyPanes";
@@ -153,8 +140,8 @@ describe("the shortcut and the language", () => {
 });
 
 const READY = foldedTranscript([
-  { type: "session", session: EMPTY_SESSION },
-  { type: "state", state: { phase: "ready", turn: "none" } },
+  { kind: "session", session: EMPTY_SESSION },
+  { kind: "state", state: { kind: "ready", turn: "none" } },
 ]);
 
 describe("dictating in the composer", () => {
@@ -173,7 +160,7 @@ describe("dictating in the composer", () => {
     const voice = fakeVoice({
       onStatus: (listener) => {
         listener({
-          available: false as const,
+          kind: "unavailable" as const,
           reason: "No recogniser.",
         });
         return () => undefined;
@@ -199,7 +186,7 @@ describe("dictating in the composer", () => {
     const voice = fakeVoice({
       onStatus: (listener) => {
         listener({
-          available: false as const,
+          kind: "unavailable" as const,
           reason: "音声入力はオフです。",
           step: { kind: "enable" as const },
         });
@@ -225,7 +212,7 @@ describe("dictating in the composer", () => {
       onStatus: (listener) => {
         push = listener;
         listener({
-          available: false as const,
+          kind: "unavailable" as const,
           reason: "音声入力はオフです。",
           step: { kind: "enable" as const },
         });
@@ -264,7 +251,7 @@ describe("dictating in the composer", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       "音声認識モデルをダウンロード中… 50%（233 MB / 466 MB）",
     );
-    act(() => push?.({ available: true }));
+    act(() => push?.({ kind: "ready" }));
     await waitFor(() => expect(button).toHaveAttribute("data-phase", "idle"));
     expect(screen.queryByRole("status")).toBeNull();
     fireEvent.click(button);
@@ -277,7 +264,7 @@ describe("dictating in the composer", () => {
       onStatus: (listener) => {
         push = listener;
         listener({
-          available: false as const,
+          kind: "unavailable" as const,
           reason: "モデルがまだありません。",
           step: { kind: "download" as const },
         });
@@ -291,7 +278,7 @@ describe("dictating in the composer", () => {
     await waitFor(() => expect(voice.setUp).toHaveBeenCalledTimes(1));
     act(() =>
       push?.({
-        available: false,
+        kind: "unavailable",
         reason: "ダウンロードできませんでした: 接続が切れました。",
         step: { kind: "retry" },
       }),
@@ -329,7 +316,6 @@ describe("dictating in the composer", () => {
     expect(vi.mocked(voice.audio).mock.calls[0]![0]).toBe(7);
     expect(vi.mocked(voice.audio).mock.calls[0]![1].byteLength).toBe(12000);
     fireEvent.click(screen.getByRole("button", { name: "音声入力を停止" }));
-    // Stopped: the waveform and the audio are let go of.
     expect(document.querySelector(".conversation-dictation-wave")).toBe(null);
     await waitFor(() => expect(composerField().value).toBe("直して"));
     expect(mic.contextsOpen).toBe(0);
@@ -362,7 +348,6 @@ describe("dictating in the composer", () => {
       null,
     );
     hear(12000);
-    // Live: the recording look, no spinner.
     await act(async () => warmed.resolve());
     expect(recording).not.toHaveAttribute("data-waiting");
     expect(recording).not.toHaveAttribute("aria-busy");
@@ -545,7 +530,7 @@ describe("dictating in the composer", () => {
     expect(screen.queryByText("parser")).toBeNull();
   });
 
-  it("starts and stops on ⌘⇧M", async () => {
+  it("starts and stops on `field:dictate`", async () => {
     const voice = fakeVoice({
       end: vi.fn(() => Promise.resolve("hello")),
     });
@@ -568,8 +553,8 @@ describe("dictating in the composer", () => {
     const actions = fakeActions({ voice });
     draw(
       foldedTranscript([
-        { type: "session", session: EMPTY_SESSION },
-        { type: "state", state: { phase: "ready", turn: "running" } },
+        { kind: "session", session: EMPTY_SESSION },
+        { kind: "state", state: { kind: "ready", turn: "running" } },
       ]),
       actions,
     );
@@ -625,8 +610,8 @@ describe("dictating in the composer", () => {
     expect(composerField().selectionStart).toBe(3);
     fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
     await screen.findByRole("button", { name: "音声入力を停止" });
-    // The waveform takes no pointer: a press there is on the box, which
-    // gives the field the keyboard and leaves the recording running.
+    // Where the waveform is drawn, a press is on the box, which gives the
+    // field the keyboard and leaves the recording running.
     const wave = document.querySelector(".conversation-dictation-wave")!;
     fireEvent.mouseDown(wave.parentElement!);
     expect(document.activeElement).toBe(composerField());

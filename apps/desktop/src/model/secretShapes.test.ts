@@ -18,7 +18,7 @@ import {
   shapedAsSecret,
 } from "./secretShapes.js";
 
-/** A run of `length` characters no scan of this file takes for a real token. */
+/** Characters no scan of this file takes for a real token. */
 const run = (length: number) => "a1".repeat(length).slice(0, length);
 
 describe("a credential in running text", () => {
@@ -70,7 +70,6 @@ describe("a credential in running text", () => {
 describe("what follows a key's name", () => {
   const value = run(12);
   const token = `ghp_${run(20)}`;
-  /** `inside` as a placeholder. */
   const placed = (inside: string) => `\${${inside}}`;
 
   it.each([

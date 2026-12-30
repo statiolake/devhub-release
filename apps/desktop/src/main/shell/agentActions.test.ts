@@ -1,16 +1,9 @@
-/**
- * What the person has DevHub say to an Agent (`agentActions.ts`): one of the
- * configured actions pressed, one that is due by itself, and the sheet it is
- * looked at on first.
- */
-
 import { hushed } from "../../model/console.testKit.js";
-import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
 import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import type { WorkspaceRepository } from "../../model/workspaceRepository.js";
 import { anAct } from "../questions/questions.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { agentId } from "../../model/ids.js";
 import { defaultConfig } from "../../model/config.js";
 import type { ConfiguredAgentAction } from "../../model/configTables/agentActions.js";
 import { failureText } from "../../model/failure.js";
@@ -31,7 +24,7 @@ beforeEach(() => {
 	hushed("log");
 });
 
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 
 const action = (
 	id: string,
@@ -186,7 +179,7 @@ describe("an action pressed", () => {
 	it.each([
 		[
 			"an Agent that has gone",
-			agentId("550e8400-e29b-41d4-a716-4466554400ff"),
+			anAgentId("550e8400-e29b-41d4-a716-4466554400ff"),
 			"tidy",
 			"動いていません",
 		],

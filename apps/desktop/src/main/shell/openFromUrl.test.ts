@@ -1,14 +1,13 @@
-/**
- * A `devhub:` link from outside DevHub: queued until DevHub is ready (a link
- * that launched it), followed at once after (a link to the running app), one
- * at a time, through the same navigation an in-app chip uses.
- */
-
 import type { PageIntent } from "../../ipc/appShell.js";
 import { aLinkPlaces } from "../../model/devhubLink.testKit.js";
 import { workspaceRoot } from "../../model/location.js";
-import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
-import { taskId } from "../../model/orchestrationIds.js";
+import {
+	anAgentId,
+	aTaskId,
+	aTaskNumber,
+	aWorkspaceId,
+	aNode,
+} from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { devhubUrlsIn, followForExtension } from "./openFromUrl.js";
 import { EarlyOpens } from "./earlyOpens.js";
@@ -31,19 +30,19 @@ const PLACES: LinkPlaces = aLinkPlaces({
 			agents: [{ id: AGENT, name: "API fix", drawn: { status: "idle" } }],
 		},
 	],
-	tasks: [{ id: taskId(3), title: "列追加" }],
+	tasks: [{ id: aTaskId(3), number: aTaskNumber(3), title: "列追加" }],
 	orchestrator: true,
 });
 
-/** `DevhubLinks.openDevhubUrl`'s routing, with the intents recorded. */
+/** The routing of `DevhubLinks.openDevhubUrl`, with the intents recorded. */
 function follower() {
 	const intents: PageIntent[] = [];
 	const open = async (url: string) => {
 		const parsed = parseExternalDevhubUrl(url);
-		if (!parsed.ok) throw new Error(parsed.problem);
-		const found = resolveDevhubLink(parsed.link, PLACES);
-		if (!found.found) throw new Error(found.reason);
-		await navigateLink(found.target, {
+		if (parsed.kind === "refused") throw new Error(parsed.refusal);
+		const found = resolveDevhubLink(parsed.value, PLACES);
+		if (found.kind === "refused") throw new Error(found.refusal);
+		await navigateLink(found.value, {
 			dispatch: (intent) => {
 				intents.push(intent);
 				return Promise.resolve(undefined);
@@ -67,14 +66,13 @@ describe("links from outside DevHub", () => {
 		expect(queue.queued).toBe(0);
 		expect(intents).toEqual([
 			{
-				type: "select_context",
+				kind: "select_context",
 				context: { kind: "agent", agentId: AGENT },
 				reason: "explicit",
 			},
 			{
-				type: "show_orchestrator_view",
-				// A task: its node's popover over the diagram.
-				view: { kind: "graph", popover: "t3" },
+				kind: "show_orchestrator_view",
+				view: { kind: "graph", popover: aNode("t3") },
 				reason: "explicit",
 			},
 		]);
@@ -91,7 +89,7 @@ describe("links from outside DevHub", () => {
 		expect(report).toHaveBeenCalledTimes(1);
 		expect(intents).toEqual([
 			{
-				type: "select_context",
+				kind: "select_context",
 				context: { kind: "workspace", workspaceId: "w1" },
 				reason: "explicit",
 			},
@@ -117,7 +115,7 @@ describe("a devhub: link an extension follows (links.open)", () => {
 		await followForExtension(`devhub:agent/${AGENT}`, open, report);
 		expect(intents).toEqual([
 			{
-				type: "select_context",
+				kind: "select_context",
 				context: { kind: "agent", agentId: AGENT },
 				reason: "explicit",
 			},

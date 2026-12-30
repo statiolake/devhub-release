@@ -55,20 +55,19 @@ window is open. The page asks for a report while it is visible (every
   the summary and the cell's tooltip name the models and say how many tokens
   that leaves out.
 
-Above the table: the range and where its start came from, a few figures
-(total, input, output, requests; or cost, weighted input, output, hit rate),
-and one bar of where the input went — uncached, cache read, cache write 5m and
-1h — with its legend giving each part's amount: raw tokens in 生の値; in
-キャッシュ考慮, each part's contribution to the weighted input (reads at each request's own
-read price, writes at 1.25× and 2×), so the bar adds up to the weighted
-figure. Each row has a sparkline of its tokens (its cost in キャッシュ考慮)
-over the range, in 24 buckets, its last
-bucket marked; its tooltip says when it peaked. Every column heading sorts
-(again for the other way); ↑ ↓ walk the rows, → opens one, ← closes it or goes
-to its parent, Return and Space do either, Home and End are the ends, and
-Escape closes the window: the Task Manager's table, drawn by the same component
-(`shell/components/TreeTable.tsx`). **表をコピー**
-puts the CLI's table, in the view shown, on the clipboard.
+Above the table: the range and where its start came from, a few figures (total,
+input, output, requests; or cost, weighted input, output, hit rate), and one
+bar of where the input went — uncached, cache read, cache write 5m and 1h —
+with its legend giving each part's amount: raw tokens in 生の値; in
+キャッシュ考慮, each part's contribution to the weighted input, so the bar adds
+up to the weighted figure. Each row has a sparkline of its tokens (its cost in
+キャッシュ考慮) over the range, in 24 buckets, its last bucket marked; its
+tooltip says when it peaked. Every column heading sorts (again for the other
+way); ↑ ↓ walk the rows, → opens one, ← closes it or goes to its parent, Return
+and Space do either, Home and End are the ends, and Escape closes the window:
+the Task Manager's table, drawn by the same component
+(`shell/components/TreeTable.tsx`). **表をコピー** puts the CLI's table, in the
+view shown, on the clipboard.
 
 ## Where the numbers come from
 
@@ -127,31 +126,27 @@ A row is told of twice, and a later saying only raises a count that was short:
   is the same key.
 
 **Who a session is.** Each reading writes down the session every Claude and
-Codex Agent runs now (asked of its conversation, at most every 30 s per
-Agent), with its name, profile, Workspace,
-machine and role, so its tokens stay its after it is closed and across
-restarts. A session no Agent was seen running is named by a task's binding
-that recorded it, or by the metadata DevHub kept for it
-(`session-meta.json`); none of those is outside DevHub (DevHub の外), shown by its
-folder (and, grouped by Workspace, in the open Workspace that folder is in).
-A task counts what its bound Agents used from `boundAt` to `stoppedAt`: a
-request of a session the binding recorded, or of the bound Agent. An Agent
-bound to two tasks at once counts toward both, and the window says the rows then
-add up to more than the total. The total is every request once, never the rows
-added up.
+Codex Agent runs now (asked of its conversation, at most every
+`SESSION_EVERY_MS` per Agent), with its name, profile, Workspace, machine and
+role, so its tokens stay its after it is closed and across restarts. A session
+no Agent was seen running is named by a task's binding that recorded it, or by
+the metadata DevHub kept for it (`session-meta.json`); none of those is outside
+DevHub (DevHub の外), shown by its folder (and, grouped by Workspace, in the open
+Workspace that folder is in). A task counts what its bound Agents used from
+`boundAt` to `stoppedAt`: a request of a session the binding recorded, or of the
+bound Agent. An Agent bound to two tasks at once counts toward both, and the
+window says the rows then add up to more than the total. The total is every
+request once, never the rows added up.
 
 ## Extra usage this month
 
 When Claude's usage endpoint says the plan has extra usage ("usage credits",
 [claude-billing.md](claude-billing.md)), the Token Manager adds a band,
 **今月の Extra usage**: what is used, the monthly limit (or that none is set)
-and what remains (the limit less what is used), with whether it is on and
-when it was read. The figures are Anthropic's, from `get_usage`'s
-`rate_limits.extra_usage` (`GET /api/oauth/usage`), in the account's
-currency: every use of the plan, in DevHub or not. The band says it is not
-the Console's API credits. In DevHub's order it comes after the API key
-while DevHub's tracked API spend is below the monthly limit
-(`api_before_extra_usage`), and before it once the credit is used up.
+and what remains (the limit less what is used), with whether it is on and when
+it was read. The figures are Anthropic's, in the account's currency
+([claude-billing.md](claude-billing.md#extra-usage)). The band says it is not
+the Console's API credits.
 
 ## API this month (DevHub)
 
@@ -159,39 +154,36 @@ With the API backend on or a monthly limit above 0 (`[claude]`,
 [claude-billing.md](claude-billing.md)) the Token Manager adds a band,
 **今月の API（DevHub）**, from the first of the month (UTC):
 
-- **今月の API 支出**: DevHub's own tracking (`main/agent/apiSpend.ts`)
-  — the requests of the accounting above that the API key paid for, side
-  questions among them, at list price. It counts only DevHub's use of the key; use elsewhere
-  is not counted, and **it is not a balance**. When the API refused a request
+- **今月の API 支出**: DevHub's tracked spend
+  ([claude-billing.md](claude-billing.md#the-hard-monthly-limit)), side
+  questions among it. **It is not a balance**: use of the key elsewhere is not
+  in it. When the API refused a request
   for want of credit, the band says so. When one of those requests ran on a
   model with no pinned price, the spend ends in `+`: it is without them.
 - **上限までの残り**: the hard limit `api_monthly_limit_usd` less that
-  spend, when the limit is above 0. A request with no price counts here at the
-  table's dearest rates, and the band says so with the model's name. At or
-  below 0 the API key is not used at all
-  ([claude-billing.md](claude-billing.md#the-hard-monthly-limit)).
+  spend, when the limit is above 0. A request with no price counts here
+  ([claude-billing.md](claude-billing.md#the-hard-monthly-limit) says at what
+  rate), and the band says so with the model's name.
 - **Not read whole**: while this Mac's transcripts are still being read, or one
-  cannot be, the band says that the spend is of what was read so far. The API is
-  not used until it is whole ([claude-billing.md](claude-billing.md)).
+  cannot be, the band says that the spend is of what was read so far.
 - **API での DevHub**: the tokens of those requests.
 
 ## Incremental, and cheap to restart
 
-Main keeps no timer. A reading lists each folder's transcripts written to in
-the last 35 days (one `find`) and reads each file only from the byte it was read
-up to, whole lines only, at most 4 MB of a file and 96 MB of a folder (16 MB on
-an SSH host) per reading, the most recently written first — so months of
-transcripts are caught up over a few readings, and the summary says so while
-they are. A file shorter than its offset was rewritten and is read again from
-the start. A line longer than a whole read is passed over. Parsing yields to
-the event loop between files.
+Main keeps no timer. A reading lists each folder's transcripts written to lately
+(`TRANSCRIPTS_BACK_MS`; one `find`) and reads each file only from the byte it
+was read up to, whole lines only, at most `CHUNK_BYTES` of a file and a budget
+of a folder (smaller on an SSH host) per reading, the most recently written
+first — so months of transcripts are caught up over a few readings, and the
+summary says so while they are. A file shorter than its offset was rewritten and
+is read again from the start. A line longer than a whole read is passed over.
+Parsing yields to the event loop between files.
 
 How far each file was read is kept in the same database, written with the
 requests read, so a restart reads only what was written since. A file not
-written to for 35 days is looked at no more (`TRANSCRIPTS_BACK_MS`); its
-requests stay, as do those of a transcript that is deleted or rewritten: Claude
-Code deletes its own after `cleanupPeriodDays`. A カスタム range reaches as far
-back as there are requests.
+written to for as long is looked at no more; its requests stay, as do those of a
+transcript that is deleted or rewritten: Claude Code deletes its own after
+`cleanupPeriodDays`. A カスタム range reaches as far back as there are requests.
 
 What an earlier DevHub kept (`token-usage.json`, and the side questions'
 `api-asides.json`) is taken in once at the first reading and moved aside as
@@ -209,31 +201,15 @@ again.
 
 ## Prices
 
-`model/tokenPrices.ts`, pinned in that one place (as of 2026-12-22, Anthropic's
-first-party API list prices, US dollars per million tokens, from
-platform.claude.com/docs/en/about-claude/pricing):
+`model/tokenPrices.ts`, pinned in that one place (`PRICE_TABLE`, as of
+`PRICES_AS_OF`): Anthropic's first-party API list prices, US dollars per
+million tokens, from platform.claude.com/docs/en/about-claude/pricing.
+`devhub --tell usage --by model --json` prints them with the report.
 
-| Model              | Input | Output | Cache read | Write 5m | Write 1h |
-| ------------------ | ----: | -----: | ---------: | -------: | -------: |
-| Fable 5.2          |  8.00 |  40.00 |       0.20 |    10.00 |    16.00 |
-| Mythos 5.2         |  8.00 |  40.00 |       0.20 |    10.00 |    16.00 |
-| Fable / Mythos 5.1 | 10.00 |  50.00 |       0.25 |    12.50 |    20.00 |
-| Fable / Mythos 5   | 10.00 |  50.00 |       1.00 |    12.50 |    20.00 |
-| Opus 5.6, 5.5      |  4.00 |  20.00 |       0.20 |     5.00 |     8.00 |
-| Opus 5, 4.8 to 4.5 |  5.00 |  25.00 |       0.50 |     6.25 |    10.00 |
-| Opus 4.1, 4        | 15.00 |  75.00 |       1.50 |    18.75 |    30.00 |
-| Sonnet 5.6, 5.5    |  2.00 |  10.00 |       0.10 |     2.50 |     4.00 |
-| Sonnet 5           |  2.00 |  10.00 |       0.20 |     2.50 |     4.00 |
-| Sonnet 4.6, 4.5, 4 |  3.00 |  15.00 |       0.30 |     3.75 |     6.00 |
-| Haiku 5.5          |  0.10 |   0.50 |       0.01 |    0.125 |     0.20 |
-| Haiku 4.5          |  1.00 |   5.00 |       0.10 |     1.25 |     2.00 |
-
-Cache reads are not one multiple of input across models — 0.1× on most,
-0.05× on Opus and Sonnet 5.5 and 5.6, 0.025× on Fable 5.1 and 5.2 — so each
-model has its own. Fast mode (`usage.speed: "fast"`) is priced at $8 / $40 on
-Opus 5.6 and 5.5, $10 / $50 on Opus 5, and $16 / $80 on Fable and Mythos 5.2,
-the cache's multiples on top; a fast request on any other model has no price.
-Haiku 5.5's prompts over 100K tokens are priced at $0.50 / $2.50.
+Cache reads are not one multiple of input across models, so each model has its
+own. Fast mode (`usage.speed: "fast"`) has prices of its own on the models that
+have it; a fast request on any other model has no price. Haiku 5.5's prompts
+over 100K tokens are dearer.
 
 A row is one model. An id is matched whole, once what only says where or how
 that model is served is taken off it: the snapshot's date, the `[1m]` suffix, a

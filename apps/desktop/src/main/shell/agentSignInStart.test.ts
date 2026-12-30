@@ -1,31 +1,23 @@
 /**
- * Opening an Agent on a machine Tailscale SSH holds for a sign-in, against
- * an ssh that is not one (`fakeSsh.fixture.ts`, `DEVHUB_FAKE_TAILSCALE`).
- *
- * The launch says at once that its machine waits for the person (`held`), so
- * nobody is kept waiting for it, and the Agent's pane says the sign-in with
- * its link. The launch goes on underneath and runs once when the sign-in
- * goes through. One that does not finish is the launch's failure, with its
- * reason; launched again, the Agent starts. Closed while it waits, it leaves
- * nothing.
+ * Opening an Agent on a machine Tailscale SSH holds for a sign-in, against an
+ * ssh that is not one (`fakeSsh.fixture.ts`, `DEVHUB_FAKE_TAILSCALE`).
  */
 
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { savesTexts } from "../runtime/textFile.testKit.js";
 import {
 	fakeRuntime,
 	withFakeSsh,
 	FAKE_ENVIRONMENT,
 } from "../runtime/sshRuntime.testKit.js";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AppModel } from "../../model/appModel.js";
 import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
+import { agentProfileId } from "../../model/ids.js";
 import { Workspace } from "../../model/workspace.js";
 import { workspaceLocation } from "../../model/location.js";
-import { makeSocketDir } from "../../model/scratch.testKit.js";
 import { SshRuntime } from "../runtime/ssh.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, PortFailure } from "../terminal/ports.js";
@@ -36,10 +28,11 @@ import { fakeOf } from "../../model/fake.testKit.js";
 import { until } from "../../model/waiting.testKit.js";
 import { aMachine, anExec } from "../runtime/runtime.testKit.js";
 import { wireAgentsWith, trusts } from "./agentWiring.testKit.js";
+import { makeSocketDir, makeTempDir } from "../../model/temp.testKit.js";
 
 const HOST = "tailnet-box";
-const WORKSPACE = workspaceId("00000000-0000-4000-8000-0000000000f1");
-const AGENT = agentId("00000000-0000-4000-8000-0000000000f2");
+const WORKSPACE = aWorkspaceId("00000000-0000-4000-8000-0000000000f1");
+const AGENT = anAgentId("00000000-0000-4000-8000-0000000000f2");
 
 withFakeSsh();
 
@@ -49,21 +42,20 @@ let control: string;
 const runtimes: SshRuntime[] = [];
 
 beforeEach(async () => {
-	scratch = await mkdtemp(join(tmpdir(), "devhub-signin-start-"));
+	scratch = makeTempDir("devhub-signin-start-");
 	tailscale = join(scratch, "ts");
 	await mkdir(tailscale);
-	control = join(makeSocketDir("tsst"), "c");
+	control = join(makeSocketDir(), "c");
 });
 
 afterEach(async () => {
 	for (const runtime of runtimes.splice(0)) await runtime.dispose();
-	await rm(scratch, { recursive: true, force: true });
 });
 
 /**
- * The wiring of one Workspace on a held machine. Its Agent's session is
- * made with a command on that machine, so the start waits where every
- * command there waits: on the sign-in, until it is given up (`cancel`).
+ * The Agent's session is made with a command on the held machine, so the start
+ * waits where every command there waits: on the sign-in, until it is given up
+ * (`cancel`).
  */
 function wired() {
 	const machine = fakeRuntime({
@@ -83,7 +75,6 @@ function wired() {
 		),
 	);
 	const sessionsMade: string[] = [];
-	/** Why each session that waited was not made. */
 	const givenUp: unknown[] = [];
 	const server: PtyServer = new FakePtyServer();
 	server.spawn = async (_spec, cancel = new CancellationToken()) => {
@@ -147,7 +138,6 @@ function wired() {
 		return result;
 	};
 	model.addAgent(WORKSPACE, AGENT, profile);
-	/** What the pane of the Agent says after a round of its machine. */
 	const pane = async () => {
 		const round = await adapter.reconcile(machine.id);
 		return round.observations.find((each) => each.agentId === AGENT)?.failure;

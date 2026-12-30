@@ -42,6 +42,7 @@ import { CancellationToken } from "../terminal/ports.js";
 import { failureReason } from "../failureReason.js";
 import { isWithin } from "../../model/pathWithin.js";
 import { machineCalled } from "../../model/machineName.js";
+import { succeeded } from "../../model/endedWords.js";
 
 /** What git said when it refused, and where it ran. */
 export interface GitSaid {
@@ -68,7 +69,6 @@ export class GitRefusal extends NamedFailure {
 
 /** How long a lock held from outside is waited for. */
 export const OUTSIDE_WAIT_MS = 15_000;
-/** How often the lock is looked at meanwhile. */
 const LOOK_EVERY_MS = 250;
 /** How long looking for a lock's holder gets. */
 const HOLDER_TIMEOUT_MS = 5_000;
@@ -82,7 +82,6 @@ export type Contention =
 const MOVED =
 	/^.*(?:is at [0-9a-f]{40,64} but expected [0-9a-f]{40,64}|reference is missing but expected|incorrect old value provided|reference already exists|bad object worktrees\/[^/\s]+\/HEAD).*$/mu;
 
-/** Which of the two git's refusal is, or neither. */
 export function contentionIn(
 	said: Pick<GitSaid, "stderr" | "cwd">,
 ): Contention | undefined {
@@ -113,9 +112,9 @@ export interface OutsideWait {
 }
 
 /**
- * Run `step`, again for as long as what refuses it is somebody outside
- * passing by (see the top of this file). `step` looks before it acts: a
- * refused git may have done part of its work.
+ * Run `step`, again for as long as what refuses it is somebody outside passing
+ * by. `step` looks before it acts: a refused git may have done part of its
+ * work.
  */
 export async function pastOutsiders<T>(
 	step: () => Promise<T>,
@@ -159,7 +158,6 @@ function refused(words: string, ran: string): NamedFailure {
 	return failureSaying("workspace_unavailable", words + ran);
 }
 
-/** Wait for the lock to go; `false` when it is still there at `until`. */
 async function released(
 	lock: string,
 	until: number,
@@ -175,12 +173,13 @@ async function released(
 
 function movedWords(line: string): string {
 	const said = `ほかの git（ターミナルやエージェントの git fetch など）が同時にこのリポジトリを書き換えていて拒否され、やり直しても同じでした: ${line}。その git が終わってから、もう一度実行してください。`;
+	const otherwise = `${said}ほかに git が動いていないのに続くときは、`;
 	// A `worktree add` that died before its HEAD named a commit stops every
 	// fetch until its record goes.
 	const worktree = /worktrees\/([^/\s]+)\/HEAD/u.exec(line)?.[1];
 	return worktree === undefined
-		? `${said}ほかに git が動いていないのに続くときは、大文字と小文字だけが違う名前のブランチがリモートにあり、このディスクでは両方を持てません。どちらかの名前を変えてください。`
-		: `${said}ほかに git が動いていないのに続くときは、途中で止まった git worktree add の記録が残っています。git worktree list でそのワークツリーを確かめ、git worktree remove --force --force ${worktree} で消してから、もう一度実行してください。`;
+		? `${otherwise}大文字と小文字だけが違う名前のブランチがリモートにあり、このディスクでは両方を持てません。どちらかの名前を変えてください。`
+		: `${otherwise}途中で止まった git worktree add の記録が残っています。git worktree list でそのワークツリーを確かめ、git worktree remove --force --force ${worktree} で消してから、もう一度実行してください。`;
 }
 
 async function heldWords(
@@ -212,7 +211,6 @@ interface LockHolder {
 	readonly pid: number;
 	/** How long it has been running. */
 	readonly seconds: number;
-	/** Where it runs. */
 	readonly folder: string;
 	/** `git fetch`: never its arguments, which may hold a URL with a token. */
 	readonly command: string;
@@ -251,7 +249,7 @@ async function lockHolders(
 		cancel: wait.cancel ?? new CancellationToken(),
 		limits: PROBE_LIMITS,
 	});
-	if (answer.code !== 0) throw new Error(whyFailed(answer));
+	if (!succeeded(answer)) throw new Error(whyFailed(answer));
 	return readHolders(answer.stdout.toString("utf8"), await wait.checkouts());
 }
 

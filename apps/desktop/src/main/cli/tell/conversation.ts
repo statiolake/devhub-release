@@ -1,19 +1,22 @@
 /**
- * A GUI Agent's conversation as `--tell` reads and writes it (`TellConversation`),
- * over the one the window draws.
+ * A GUI Agent's conversation as `--tell` reads and writes it, over the one the
+ * window draws.
  */
 
 import { turnReadable } from "../../../model/turns.js";
-import type { SubmitOutcome } from "../../agent/conversation/handle.js";
+import type {
+	SubmitOutcome,
+	ConversationHandle,
+} from "../../agent/conversation/handle.js";
 import type { Agent } from "../../../model/agent.js";
 import type { TellPorts } from "./ports.js";
-import { turnOf, brokenWords } from "../../../model/conversation.js";
-import type { ConversationHandle } from "../../agent/conversation/handle.js";
-import type {
-	PendingRequest,
-	RequestAnswer,
-	TranscriptEntry,
-	RequestId,
+import {
+	turnOf,
+	brokenWords,
+	type PendingRequest,
+	type RequestAnswer,
+	type TranscriptEntry,
+	type RequestId,
 } from "../../../model/conversation.js";
 import type { Usage } from "../../../model/usage.js";
 import type { AsideOutcome } from "../../../model/aside.js";
@@ -24,10 +27,7 @@ import type {
 	GoalRequest,
 } from "../../../model/goal.js";
 
-/**
- * `agent`'s conversation, for what goes without one: undefined for a
- * terminal's, and for one that cannot be read now.
- */
+/** Undefined for a terminal's, and for one that cannot be read now. */
 export async function readableConversation(
 	ports: Pick<TellPorts, "conversation">,
 	agent: Agent,
@@ -40,33 +40,23 @@ export async function readableConversation(
 	}
 }
 
-/** One GUI Agent's conversation, as far as a command line reaches into it. */
 export interface TellConversation {
 	entries(): readonly TranscriptEntry[];
 	requests(): readonly PendingRequest[];
 	/** `none`, `running`, `rewinding`, `connecting` or `broken`. */
 	turn(): string;
-	/** Why it is `broken`, in the failing side's words; else undefined. */
+	/** In the failing side's words; undefined unless `broken`. */
 	failure(): string | undefined;
 	usage(): Usage | undefined;
-	/**
-	 * The person's words, on the composer's own path: held while the Agent
-	 * cannot take them (a turn runs, it starts, something waits before them).
-	 */
 	submit(text: string): Promise<SubmitOutcome>;
 	interrupt(): Promise<void>;
 	answer(request: RequestId, answer: RequestAnswer): Promise<void>;
-	/** Ask on the side, as `by`: what came of it, once something has. */
+	/** `by`: who asks. */
 	aside(question: string, by: string): Promise<AsideOutcome>;
-	/** What its goal takes beyond set and clear; undefined: it can have none (`SessionFacts.goals`). */
 	goals(): GoalControls | undefined;
-	/** The goal as it stands (`Transcript.goal`). */
 	goalNow(): AgentGoal | undefined;
-	/** Set, pause, resume or clear its goal, at once (`model/goal.ts`). */
 	goal(request: GoalRequest): Promise<void>;
-	/** What DevHub sends it again and again, if anything (`model/agentLoop.ts`). */
 	loopNow(): ShownLoop | undefined;
-	/** Set, pause, resume, stop or put off its loop; refused with why. */
 	readonly loop: ConversationHandle["loop"];
 }
 
@@ -84,11 +74,11 @@ export async function tellConversation(
 		requests: () => transcript.requests,
 		turn: () => {
 			const { state } = transcript;
-			return turnOf(state) ?? state.phase;
+			return turnOf(state) ?? state.kind;
 		},
 		failure: () => {
 			const { state } = transcript;
-			return state.phase === "broken" ? brokenWords(state.failure) : undefined;
+			return state.kind === "broken" ? brokenWords(state.failure) : undefined;
 		},
 		usage: () => transcript.usage,
 		submit: async (text) => {

@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""What a script may remove at a path it was given.
-
-    python3 -m unittest discover -s scripts -p "*_test.py"
-"""
 
 from __future__ import annotations
 

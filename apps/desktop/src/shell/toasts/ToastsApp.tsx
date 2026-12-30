@@ -1,9 +1,6 @@
 /**
- * The notices: the toasts main's notice board holds
- * (`main/shell/noticeBoard.ts`), drawn at the window's corner over every
- * region (`styles/toast.css`), and what the person did with them, told back
- * (`ShellBridge.notices`). Every notice DevHub raises, whoever raised it, and
- * what each button does are main's; this draws the toasts it is told.
+ * The toasts main's notice board holds, and what the person did with them, told
+ * back (`docs/window-and-pages.md`).
  */
 
 import { useEffect, useState } from "react";

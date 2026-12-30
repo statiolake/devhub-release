@@ -1,19 +1,11 @@
 /**
  * What a language server is asked and what it answers, in DevHub's words
- * (`docs/language-servers.md`, "Into the core"): the features, each one's
- * question and answer (`Requests`), and what the answers are made of. One
- * declaration for all who hold them: the Editor's core, its page, the wire
- * to the extension hosts (`ipc/extensionHost.ts`, `lsp/request`) and the host
- * that asks the server.
+ * (`docs/language-servers.md`, "Into the core").
  *
- * Nothing of LSP is here: `extensionHost/lsp/convert.ts` makes LSP's
- * questions from these and these from LSP's answers. Three things cross as
- * they came, on purpose: an item's `source` and a command's `arguments`,
- * which only its server reads again, and the packing of the semantic tokens,
- * which Monaco takes as it is.
- *
- * Positions and ranges are DevHub's (`@devhub/api`'s `Pos`, `Range`): lines
- * from 1, columns from 1 in UTF-16 code units, a range's end exclusive.
+ * Nothing of LSP is here: `extensionHost/lsp/convert.ts` converts. Three things
+ * cross as they came, on purpose: an item's `source` and a command's
+ * `arguments`, which only its server reads again, and the packing of the
+ * semantic tokens, which Monaco takes as it is.
  */
 
 import type {
@@ -26,23 +18,19 @@ import type { FileRef } from "./workspaceFile.js";
 
 // ---- files -------------------------------------------------------------------------
 
-/** A place in a file. */
 export interface Location {
   readonly file: FileRef;
   readonly range: Range;
 }
 
 /**
- * A language server's edit (LSP's `WorkspaceEdit`), its steps in order: text
- * edits to a file (each edit's range in the file before any of that step's
- * edits) and file operations. The page's edit applier carries it out
- * (`page/workspaceEdit.ts`; a command through `ChangeContext.edits`).
+ * A language server's edit (LSP's `WorkspaceEdit`), its steps in order. A text
+ * edit's range is in the file before any of that step's edits.
  */
 export type WorkspaceEdit = readonly WorkspaceEditStep[];
 
 export type WorkspaceEditStep = FileTextEdit | FileOperation;
 
-/** Text edits to one file. */
 export interface FileTextEdit {
   readonly file: FileRef;
   /**
@@ -76,7 +64,6 @@ export type FileOperation =
       readonly ignoreIfNotExists?: boolean;
     };
 
-/** Whether `step` is a file operation rather than text edits. */
 export function isFileOperation(
   step: WorkspaceEditStep,
 ): step is FileOperation {
@@ -103,7 +90,6 @@ export type Severity = Diagnostic["severity"];
 
 export type DiagnosticTag = "unnecessary" | "deprecated";
 
-/** Each severity's rank, the worst first. */
 export const SEVERITY_RANK: Readonly<Record<Severity, number>> = {
   error: 0,
   warning: 1,
@@ -114,7 +100,6 @@ export const SEVERITY_RANK: Readonly<Record<Severity, number>> = {
 /** Each, the worst first. */
 export const SEVERITIES = Object.keys(SEVERITY_RANK) as readonly Severity[];
 
-/** Each severity in words (the float, the result list). */
 export const SEVERITY_WORDS: Readonly<Record<Severity, string>> = {
   error: "エラー",
   warning: "警告",
@@ -122,14 +107,13 @@ export const SEVERITY_WORDS: Readonly<Record<Severity, string>> = {
   hint: "ヒント",
 };
 
-/** Who said a diagnostic: its source and code (`rustc(E0308)`), or `""`. */
+/** Its source and code (`rustc(E0308)`), or `""`. */
 export function diagnosticWho(d: Diagnostic): string {
   return [d.source, d.code === undefined ? undefined : `(${d.code})`]
     .filter((one) => one !== undefined)
     .join("");
 }
 
-/** Orders what is somewhere in a file by where it starts. */
 export const byStart = (
   {
     range: a,
@@ -140,7 +124,6 @@ export const byStart = (
 ): number =>
   a.startLineNumber - b.startLineNumber || a.startColumn - b.startColumn;
 
-/** By where they start, then the worst first (every source's order: `]d`, the markers). */
 export function sortDiagnostics(list: readonly Diagnostic[]): Diagnostic[] {
   const worst = SEVERITY_RANK;
   return [...list].sort(
@@ -155,7 +138,10 @@ export interface Hover {
   readonly range?: Range;
 }
 
-/** Hover texts as one float's Markdown, a rule between them (`page/floatParts.ts` draws each apart). */
+/**
+ * Hover texts as one float's Markdown: `page/floatParts.ts` draws each apart,
+ * by the rule between them.
+ */
 export function hoverSections(texts: readonly string[]): string {
   return texts.join("\n\n---\n\n");
 }
@@ -175,7 +161,7 @@ export interface SignatureHelp {
   readonly activeParameter?: number;
 }
 
-/** Where a rename may happen and the name it starts from; `null` where none may. */
+/** `null`: no rename may happen there. */
 export type PrepareRename = {
   readonly range: Range;
   readonly placeholder: string;
@@ -239,14 +225,10 @@ export interface CompletionItem {
   readonly source: unknown;
   /**
    * The server that offered it, when that server resolves items
-   * (`completionResolve`; set by the page's hosts): it is asked.
+   * (`completionResolve`). Set by the page's hosts.
    */
   readonly resolveBy?: string;
-  /**
-   * Offered, but it cannot be taken now (a command that would do nothing
-   * here): drawn disabled, passed over by `move`, never selected for
-   * `hasSelection`, and accepting it types nothing.
-   */
+  /** Offered, but it would do nothing here now. */
   readonly disabled?: true;
 }
 
@@ -277,13 +259,11 @@ export interface InlineCompletions {
 
 // ---- the questions -----------------------------------------------------------------
 
-/** How a buffer is indented (`editor.indent_width`, `editor.insert_spaces`). */
 export interface Indentation {
   readonly indentSize: number;
   readonly insertSpaces: boolean;
 }
 
-/** The places the symbol at `pos` is said to be at. */
 interface PlacesRequest {
   at: { pos: Pos };
   answer: readonly Location[];
@@ -295,7 +275,6 @@ interface TriggeredAt {
   trigger?: string;
 }
 
-/** Where each request is made, and what it answers. */
 export interface Requests {
   definition: PlacesRequest;
   declaration: PlacesRequest;
@@ -310,7 +289,10 @@ export interface Requests {
   rename: { at: { pos: Pos; newName: string }; answer: WorkspaceEdit };
   prepareRename: { at: { pos: Pos }; answer: PrepareRename };
   codeAction: { at: { range: Range }; answer: readonly CodeAction[] };
-  /** Run `command` in `server` (the one that offered the action); its edits arrive as `workspace/applyEdit`. */
+  /**
+   * `server` is the one that offered the action; the edits arrive as
+   * `workspace/applyEdit`.
+   */
   executeCommand: {
     at: { server: string; command: ServerCommand };
     answer: null;
@@ -329,9 +311,9 @@ export interface Requests {
   };
   completion: { at: TriggeredAt; answer: Completion };
   /**
-   * An item's documentation, detail and additional edits, asked of the
-   * `server` that offered it when it is focused (`completionItem/resolve`):
-   * the item again, with them.
+   * Asked of the `server` that offered the item when it is focused
+   * (`completionItem/resolve`): the item again, with its documentation, detail
+   * and additional edits.
    */
   completionResolve: {
     at: { server: string; item: unknown };
@@ -346,15 +328,17 @@ export interface Requests {
     answer: InlineCompletions;
   };
   /**
-   * The whole document's tokens, in DevHub's legend (`SEMANTIC_TOKEN_TYPES`):
-   * LSP's relative encoding. Given the `resultId` the page holds, the answer
-   * may be the edits from it (`extensionHost/lsp/semanticTokens.ts`).
+   * In DevHub's legend (`SEMANTIC_TOKEN_TYPES`), LSP's relative encoding. Given
+   * the `resultId` the page holds, the answer may be the edits from it.
    */
   semanticTokens: {
     at: { previousResultId?: string };
     answer: SemanticTokensAnswer;
   };
-  /** The tokens of a range (the viewport, before the whole is there): in DevHub's legend. */
+  /**
+   * The tokens of a range: the viewport's, before the whole document's are
+   * there.
+   */
   semanticTokensRange: {
     at: { range: Range };
     answer: { readonly data: readonly number[] };
@@ -368,7 +352,6 @@ export interface SemanticTokensEdit {
   readonly data: readonly number[];
 }
 
-/** The whole document's tokens, or the edits from the `resultId` the page named. */
 export type SemanticTokensAnswer =
   | { readonly resultId: string; readonly data: readonly number[] }
   | {
@@ -388,7 +371,6 @@ export const TRIGGERED_FEATURES = [
 ] as const satisfies readonly RequestFeature[];
 export type TriggeredFeature = (typeof TRIGGERED_FEATURES)[number];
 
-/** One file's diagnostics (`LspHost.diagnostics`). */
 export interface FileDiagnostics {
   readonly file: FileRef;
   readonly diagnostics: readonly Diagnostic[];

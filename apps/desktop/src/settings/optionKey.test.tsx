@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * Choosing what Option is in DevHub's terminals (`[terminal]
- * mac_option_is_meta`): one popup on the Terminal screen, three values, two of
- * them booleans in the file.
- */
-
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";

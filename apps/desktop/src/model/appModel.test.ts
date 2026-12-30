@@ -1,8 +1,19 @@
-import type { NodeText } from "./plan.js";
+import type { NodeRef } from "./plan.js";
 import { codeOf } from "./domainError.testKit.js";
-import { taskId, type TaskId } from "./orchestrationIds.js";
-import type { PageId } from "./pageId.js";
-import { aPageId } from "./ids.testKit.js";
+import type { AgentId, PaneId, TaskId, WorkspaceId } from "./ids.js";
+import {
+  anAgentId,
+  aNode,
+  aPaneId,
+  aTaskId,
+  aWorkspaceId,
+} from "./ids.testKit.js";
+import {
+  aNewPane as t,
+  laidWith,
+  placeOnScreen,
+  tabIn,
+} from "./layout.testKit.js";
 import { describe, expect, it } from "vitest";
 import { codex, mine, addRunningAgent } from "./agents.testKit.js";
 import { AppModel, wantsAttention } from "./appModel.js";
@@ -10,10 +21,19 @@ import {
   focus as focusPane,
   putInNewTab,
   remove as removePlace,
+  selectTab,
   single,
   split,
 } from "./layoutTree.js";
-import { allPanes, paneShown } from "./layoutShape.js";
+import {
+  allPanes,
+  focusedPane,
+  paneHolding,
+  tabOnScreen,
+  tabWith,
+  type WorkspaceLayout,
+} from "./layoutShape.js";
+import { agentIn, NO_PAGES, pageOf, pageOfAgent } from "./workspacePages.js";
 import {
   drawn,
   localWorkspace,
@@ -21,7 +41,6 @@ import {
   scratchModel,
 } from "./workspaces.testKit.js";
 import type { AgentFailure } from "./agentFailure.js";
-import { agentId, workspaceId } from "./ids.js";
 import { containerAttachment } from "./container.js";
 import { DomainErrorCode } from "./domainError.js";
 import { NO_INJECTION } from "./agentReading.js";
@@ -31,18 +50,17 @@ import type { AgentStatus } from "./agentStatus.js";
 import type { NavigationContext } from "./navigationContext.js";
 import { bothRead } from "./refusal.js";
 
-const WS_A = workspaceId("550e8400-e29b-41d4-a716-446655440000");
-const WS_B = workspaceId("550e8400-e29b-41d4-a716-446655440001");
-const WS_C = workspaceId("550e8400-e29b-41d4-a716-4466554400c3");
-const AG_A = agentId("550e8400-e29b-41d4-a716-4466554400a0");
-const AG_B = agentId("550e8400-e29b-41d4-a716-4466554400a1");
+const WS_A = aWorkspaceId("550e8400-e29b-41d4-a716-446655440000");
+const WS_B = aWorkspaceId("550e8400-e29b-41d4-a716-446655440001");
+const WS_C = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400c3");
+const AG_A = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
+const AG_B = anAgentId("550e8400-e29b-41d4-a716-4466554400a1");
 
-/** Scratch, as a context: the model's own daily-folder Workspace. */
 function scratchOf(model: AppModel): NavigationContext {
   return { kind: "workspace", workspaceId: model.scratchWorkspaceId };
 }
 
-function modelWith(...roots: [ReturnType<typeof workspaceId>, string][]) {
+function modelWith(...roots: [WorkspaceId, string][]) {
   const model = scratchModel();
   for (const [id, path] of roots) {
     model.addWorkspace(
@@ -51,6 +69,33 @@ function modelWith(...roots: [ReturnType<typeof workspaceId>, string][]) {
   }
   return model;
 }
+
+/** `layout` as the Workspace has it; a page it did not have is a terminal's. */
+function arrange(
+  model: AppModel,
+  workspaceId: WorkspaceId,
+  layout: WorkspaceLayout,
+) {
+  const { pages } = model.pages(workspaceId);
+  model.setPages(
+    workspaceId,
+    laidWith(
+      layout,
+      Object.fromEntries(
+        Object.values(pages).map(({ id, content }) => [id, content]),
+      ),
+    ),
+  );
+}
+
+/** What each pane shows, tab by tab, an Agent by its id. */
+const shownIn = (model: AppModel, workspaceId: WorkspaceId) => {
+  const pages = model.pages(workspaceId);
+  return allPanes(pages.layout).map(({ pageId }) => {
+    const { content } = pageOf(pages, pageId);
+    return content.kind === "agent" ? content.agentId : content.kind;
+  });
+};
 
 function failureOf(model: AppModel) {
   return model
@@ -77,7 +122,6 @@ describe("startup", () => {
   });
 });
 
-/** The Workspace on screen for a plainly selected context — the unmodified gesture. */
 function shownFor(model: AppModel, context: NavigationContext) {
   model.selectContext(context);
   return model.showing;
@@ -105,8 +149,6 @@ describe("the Workspace on screen", () => {
     model.relocateWorkspace(WS_A, location);
     model.beginWorkspaceClose(WS_A);
     expect(model.showing).toBeUndefined();
-    // A close that failed leaves the Workspace open, and a workspace that is
-    // open shows its workbench. There is no third state to draw.
     model.markWorkspaceCloseFailed(WS_A, {
       step: "terminal",
       diagnostic: "close_terminal_unknown",
@@ -152,8 +194,6 @@ describe("the Workspace on screen", () => {
     model.closeWorkspace(WS_A, drawn(model));
     model.togglePlace("scratch");
     expect(model.snapshot().selection.context).toEqual(scratchOf(model));
-    // And nothing remembered at all — a fresh model, which is also what a
-    // restart is.
     const fresh = scratchModel();
     fresh.togglePlace("scratch");
     expect(fresh.snapshot().selection).toEqual({
@@ -166,8 +206,7 @@ describe("the Workspace on screen", () => {
     model.selectContext({ kind: "workspace", workspaceId: WS_A });
     model.togglePlace("scratch");
     // Wandering by ordinary selections and ending up back on Scratch does not
-    // move the way out: it is written by the jump and by nothing else, so the
-    // chord still comes back to where the jump started.
+    // move the way out.
     model.selectContext({ kind: "workspace", workspaceId: WS_B });
     model.selectContext(scratchOf(model));
     model.togglePlace("scratch");
@@ -255,24 +294,18 @@ describe("selection", () => {
   it("puts the screen and the keys on the Agent it falls to, whatever tab is beside the one that went", () => {
     const model = modelWith([WS_A, "/dev/a"]);
     addRunningAgent(model, WS_A, AG_A, codex);
-    model.setTerminalLayout(
+    arrange(
+      model,
       WS_A,
-      putInNewTab(
-        model.terminalLayout(WS_A),
-        { id: aPageId("rterm0001"), of: "terminal" },
-        false,
-      ),
+      putInNewTab(model.layout(WS_A), t("rterm0001"), false),
     );
     addRunningAgent(model, WS_A, AG_B, codex);
     model.selectContext({ kind: "agent", agentId: AG_A });
     model.markAgentUnread(AG_B);
     model.agentExited(AG_A);
-    const layout = model.terminalLayout(WS_A);
-    const tab = layout?.tabs[layout.active];
-    expect(paneShown(layout, tab?.focused)).toMatchObject({
-      of: "agent",
-      page: AG_B,
-    });
+    const pages = model.pages(WS_A);
+    const pane = focusedPane(pages.layout);
+    expect(pane && agentIn(pages, pane.id, undefined)).toBe(AG_B);
     expect(model.selection.context).toEqual({ kind: "agent", agentId: AG_B });
     // Being there is reading it, and coming back to the Workspace is to it.
     expect(model.agent(AG_B)?.unread).toBeUndefined();
@@ -280,9 +313,6 @@ describe("selection", () => {
   });
 
   it("refuses a drawn order that does not name the open workspaces", () => {
-    // A caller reading a list that no longer exists would land the selection
-    // on a row nobody sees; it fails where it is read instead, and nothing
-    // is removed.
     const model = modelWith([WS_A, "/dev/a"], [WS_B, "/dev/b"]);
     expect(() => {
       model.closeWorkspace(WS_B, [...drawn(model), WS_A]);
@@ -310,8 +340,7 @@ describe("ordinals", () => {
     addRunningAgent(model, WS_A, AG_B, codex);
     expect(names()).toEqual(["Codex", "Codex 2"]);
 
-    // A name a person typed is theirs and holds no number; given back
-    // DevHub's label, it gets one nobody has.
+    // A name a person typed holds no number.
     model.renameAgent(AG_A, "Investigator");
     expect(names()).toEqual(["Investigator", "Codex 2"]);
     model.resetAgentName(AG_A);
@@ -351,12 +380,8 @@ describe("ordinals", () => {
   it("calls an Agent's pane what the Agent is called now: renamed, named back, or with another beside it", () => {
     const model = modelWith([WS_A, "/dev/a"]);
     addRunningAgent(model, WS_A, AG_A, codex);
-    model.setTerminalLayout(
-      WS_A,
-      single({ id: aPageId("rterm0001"), of: "agent", page: AG_A }),
-    );
-    const label = () =>
-      model.snapshot().workspaces[1].terminalLabels[aPageId("rterm0001")];
+    const { id } = pageOfAgent(model.pages(WS_A), AG_A)!;
+    const label = () => model.snapshot().workspaces[1].faces[id]?.label;
     expect(label()).toBe("Codex");
     model.renameAgent(AG_A, "Investigator");
     expect(label()).toBe("Investigator");
@@ -374,7 +399,7 @@ describe("ordinals", () => {
     addRunningAgent(model, WS_A, AG_B, codex);
     expect(model.agentLabel(AG_A)).toBe("Codex");
     expect(model.agentLabel(AG_B)).toBe("Codex 2");
-    expect(model.agentLabelIfOpen(agentId(WS_B))).toBeUndefined();
+    expect(model.agentLabelIfOpen(anAgentId(WS_B))).toBeUndefined();
   });
 });
 
@@ -530,15 +555,15 @@ describe("closing", () => {
   it("puts a rolled-back close back where it was", () => {
     const model = modelWith([WS_A, "/dev/a"], [WS_B, "/dev/b"]);
     model.selectContext({ kind: "workspace", workspaceId: WS_A });
-    const layout = single({ id: aPageId("rterm0001"), of: "terminal" });
-    model.setTerminalLayout(WS_A, layout);
+    const layout = single(t("rterm0001"));
+    arrange(model, WS_A, layout);
     const before = model.snapshot().workspaces[1];
     const rollback = model.closeWorkspaceForPersistence(WS_A, drawn(model));
     expect(model.workspaces).toHaveLength(2);
-    expect(model.terminalLayout(WS_A)).toBeUndefined();
+    expect(model.layout(WS_A)).toBeUndefined();
     model.rollbackWorkspaceClose(rollback);
     // Its terminals too, where they were in its tabs.
-    expect(model.terminalLayout(WS_A)).toBe(layout);
+    expect(model.layout(WS_A)).toBe(layout);
     expect(model.snapshot().workspaces[1]).toEqual(before);
     expect(model.workspaces.map((workspace) => workspace.id)).toEqual([
       model.scratchWorkspaceId,
@@ -629,11 +654,6 @@ describe("duplicates", () => {
 });
 
 describe("wantsAttention", () => {
-  /**
-   * The whole rule, in a table: an Agent that was moving on its own coming to
-   * a stop where nothing moves until the person acts is the only thing that
-   * owes a look. Every other pair is something nobody was waiting for.
-   */
   const statuses: AgentStatus[] = [
     "working",
     "background",
@@ -662,7 +682,6 @@ describe("wantsAttention", () => {
     expect(wantsAttention("background", "waiting")).toBe(true);
     expect(wantsAttention("working", "background")).toBe(false);
     expect(wantsAttention("background", "working")).toBe(false);
-    // A screen that stopped being readable says nothing about whose turn it is.
     expect(wantsAttention("working", "unknown")).toBe(false);
   });
 
@@ -673,28 +692,22 @@ describe("wantsAttention", () => {
     for (const status of statuses) {
       expect(wantsAttention(status, status)).toBe(false);
     }
-    // The finish is the case this rule exists for.
     expect(wantsAttention("working", "idle")).toBe(true);
   });
 });
 
 describe("unread agents", () => {
   /**
-   * A launched Agent, with the person looking somewhere else.
-   *
-   * Launching one selects it — you asked for it, you are looking at it — so
-   * every case below has to navigate away first to be about an Agent nobody is
-   * watching, which is the only case unread is about.
+   * A launched Agent, with the person looking somewhere else: launching one
+   * selects it.
    */
   function withAgent() {
     const model = modelWith([WS_A, "/dev/a"]);
     addRunningAgent(model, WS_A, AG_A, codex);
-    // Away: another Workspace on screen, the Agent's place with it off screen.
     model.selectContext(scratchOf(model));
     return model;
   }
 
-  /** Take it through `working` first: that is what makes leaving it mean something. */
   function ranAndThen(model: AppModel, status: AgentStatus) {
     model.setAgentStatus(AG_A, "working");
     model.setAgentStatus(AG_A, status);
@@ -722,7 +735,10 @@ describe("unread agents", () => {
             activity: undefined,
             ...(maintenance
               ? {
-                  standing: { at: "turn" as const, turnFor: "upkeep" as const },
+                  standing: {
+                    kind: "turn" as const,
+                    turnFor: "upkeep" as const,
+                  },
                 }
               : {}),
             injection: {
@@ -801,12 +817,8 @@ describe("unread agents", () => {
     model.selectContext({ kind: "agent", agentId: AG_A });
     model.setAgentStatus(AG_A, "working");
     model.markAgentUnread(AG_A);
-    // By hand, the reason is whatever it is doing now: that is what you are
-    // asking to be reminded of.
     expect(model.agent(AG_A)?.unread).toBe("working");
     const before = model.snapshot().revision;
-    // Already selected: re-selecting still reads it, and still counts as a
-    // change, or the sidebar would keep drawing the dot.
     model.selectContext({ kind: "agent", agentId: AG_A });
     expect(model.agent(AG_A)?.unread).toBeUndefined();
     expect(model.snapshot().revision).toBeGreaterThan(before);
@@ -825,7 +837,6 @@ describe("looking at an Agent, and the window that is not in front", () => {
     const model = selectedAgent();
     model.setWindowFocused(false);
     expect(model.isAgentVisible(AG_A)).toBe(false);
-    // The case the whole rule is for: it finished while you were elsewhere.
     model.setAgentStatus(AG_A, "working");
     model.setAgentStatus(AG_A, "idle");
     expect(model.agent(AG_A)?.unread).toBe("idle");
@@ -865,15 +876,6 @@ describe("looking at an Agent, and the window that is not in front", () => {
   });
 });
 
-/**
- * A failure about one Agent, and how long it is shown for.
- *
- * The rule is the App Shell's one lifetime rule applied to a failure that has
- * a subject: it is retired by the event that makes it untrue, and by nothing
- * else. For an Agent that event is the next reconcile that actually read it.
- * There is no dismiss and no timer, because a failure a person could put away
- * while the condition held would be a failure they could hide from themselves.
- */
 describe("a refusal about one Agent", () => {
   function withFailingAgent() {
     const model = modelWith([WS_A, "/dev/a"]);
@@ -902,15 +904,10 @@ describe("a refusal about one Agent", () => {
   });
 
   it("stays until then, however many times it is raised again", () => {
-    // The hard case the App Shell's own lifetime test pins: a condition that
-    // keeps failing must not flicker, and must not stop being shown.
     const model = withFailingAgent();
     model.markAgentFailed(AG_A, { code: "agent_runtime_unavailable" });
     const before = model.snapshot().revision;
     model.markAgentFailed(AG_A, { code: "agent_runtime_unavailable" });
-    // The same refusal raised again is not news, so nothing is republished —
-    // which is what stops a condition failing every few seconds from
-    // redrawing the pane over and over.
     expect(model.snapshot().revision).toBe(before);
     expect(failureOf(model)).toEqual({ code: "agent_runtime_unavailable" });
   });
@@ -923,13 +920,6 @@ describe("a refusal about one Agent", () => {
   });
 });
 
-/**
- * A failure that is itself a reading: a GUI Agent's conversation that cannot
- * be followed, or that broke. It holds for as many rounds as the round keeps
- * finding it, so it is carried on the reading — and retired by the same rule
- * as a refusal, the next reading, because that is the reading that no longer
- * says it.
- */
 describe("a failure a reading carries", () => {
   const lost = {
     code: "conversation_host_lost",
@@ -1005,9 +995,6 @@ describe("arranging the rows", () => {
   }
 
   it("takes any order for the rows, because none of them can be wrong", () => {
-    // The order is read as a permutation request over the grouping
-    // (`orderWorkspaces`), so there is no list here that produces a sidebar
-    // that is wrong — and therefore nothing to refuse.
     const model = scratchModel();
     expect(model.workspaceOrder).toEqual([]);
     expect(model.setWorkspaceOrder([WS_B, WS_A])).toBe(true);
@@ -1032,8 +1019,6 @@ describe("arranging the rows", () => {
   });
 
   it("refuses an Agent order that is not the Agents it has", () => {
-    // A caller working from a list that no longer exists. Rearranging the half
-    // that still overlaps would put Agents somewhere nobody asked for.
     const model = withTwoAgents();
     expect(codeOf(() => model.setAgentOrder(WS_A, [AG_B]))).toBe(
       DomainErrorCode.UnknownAgent,
@@ -1075,22 +1060,22 @@ describe("Back and Forward over the Orchestrator pane", () => {
   it("records an escalation opened from the board as an entry of its own", () => {
     const model = orchestratorModel();
     model.selectContext(ORCH, "explicit");
-    model.showOrchestratorView(esc(taskId(1)), "explicit");
+    model.showOrchestratorView(esc(aTaskId(1)), "explicit");
     expect(model.navigateHistory("back")).toBe(true);
     expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
     expect(model.navigateHistory("back")).toBe(true);
     expect(on(model)).toEqual({ context: A, view: undefined });
     expect(model.navigateHistory("forward")).toBe(true);
     expect(model.navigateHistory("forward")).toBe(true);
-    expect(on(model)).toEqual({ context: ORCH, view: esc(taskId(1)) });
+    expect(on(model)).toEqual({ context: ORCH, view: esc(aTaskId(1)) });
   });
 
   it("makes a link to an escalation one move: selected and open, one entry", () => {
     const model = orchestratorModel();
-    model.showOrchestratorView(esc(taskId(4)), "explicit");
-    expect(on(model)).toEqual({ context: ORCH, view: esc(taskId(4)) });
+    model.showOrchestratorView(esc(aTaskId(4)), "explicit");
+    expect(on(model)).toEqual({ context: ORCH, view: esc(aTaskId(4)) });
     expect(model.snapshot().orchestratorView).toEqual({
-      view: esc(taskId(4)),
+      view: esc(aTaskId(4)),
       arrived: "open",
     });
     model.navigateHistory("back");
@@ -1100,7 +1085,7 @@ describe("Back and Forward over the Orchestrator pane", () => {
   it("says which way it came on Back and Forward", () => {
     const model = orchestratorModel();
     model.selectContext(ORCH, "explicit");
-    model.showOrchestratorView(esc(taskId(1)), "explicit");
+    model.showOrchestratorView(esc(aTaskId(1)), "explicit");
     model.navigateHistory("back");
     expect(model.snapshot().orchestratorView).toEqual({
       view: GRAPH,
@@ -1108,7 +1093,7 @@ describe("Back and Forward over the Orchestrator pane", () => {
     });
     model.navigateHistory("forward");
     expect(model.snapshot().orchestratorView).toEqual({
-      view: esc(taskId(1)),
+      view: esc(aTaskId(1)),
       arrived: "forward",
     });
   });
@@ -1116,9 +1101,9 @@ describe("Back and Forward over the Orchestrator pane", () => {
   it("cuts Forward off when another escalation is opened after Back", () => {
     const model = orchestratorModel();
     model.selectContext(ORCH, "explicit");
-    model.showOrchestratorView(esc(taskId(1)), "explicit");
+    model.showOrchestratorView(esc(aTaskId(1)), "explicit");
     model.navigateHistory("back");
-    model.showOrchestratorView(esc(taskId(2)), "explicit");
+    model.showOrchestratorView(esc(aTaskId(2)), "explicit");
     expect(model.snapshot().history.canGoForward).toBe(false);
     model.navigateHistory("back");
     expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
@@ -1127,8 +1112,8 @@ describe("Back and Forward over the Orchestrator pane", () => {
   it("does not record the escalation on screen twice", () => {
     const model = orchestratorModel();
     model.selectContext(ORCH, "explicit");
-    model.showOrchestratorView(esc(taskId(1)), "explicit");
-    model.showOrchestratorView(esc(taskId(1)), "explicit");
+    model.showOrchestratorView(esc(aTaskId(1)), "explicit");
+    model.showOrchestratorView(esc(aTaskId(1)), "explicit");
     model.noteInteraction();
     model.selectContext(ORCH, "explicit");
     model.navigateHistory("back");
@@ -1138,7 +1123,7 @@ describe("Back and Forward over the Orchestrator pane", () => {
   it("closes as Back when Back leads to the board it was opened from", () => {
     const model = orchestratorModel();
     model.selectContext(ORCH, "explicit");
-    model.showOrchestratorView(esc(taskId(1)), "explicit");
+    model.showOrchestratorView(esc(aTaskId(1)), "explicit");
     model.leaveOrchestratorView();
     expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
     // It was Back: Forward opens it again, and Back goes on to A.
@@ -1150,52 +1135,40 @@ describe("Back and Forward over the Orchestrator pane", () => {
   it("closes as a navigation to the board when the escalation came from elsewhere", () => {
     const model = orchestratorModel();
     // A link in A's conversation.
-    model.showOrchestratorView(esc(taskId(1)), "explicit");
+    model.showOrchestratorView(esc(aTaskId(1)), "explicit");
     model.leaveOrchestratorView();
     expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
     expect(model.snapshot().history.canGoForward).toBe(false);
     model.navigateHistory("back");
-    expect(on(model)).toEqual({ context: ORCH, view: esc(taskId(1)) });
+    expect(on(model)).toEqual({ context: ORCH, view: esc(aTaskId(1)) });
     model.navigateHistory("back");
     expect(on(model)).toEqual({ context: A, view: undefined });
   });
 
-  /**
-   * A node's popover is the state of its entry, not a place of its own
-   * (`placeView`). It was a place: a popover
-   * opened after Back was a new navigation that cut Forward off, and
-   * closing one was a Back. Then it was nothing in the history at all, so
-   * Back to the diagram from where a link in the popover led showed it
-   * without the popover. Now the entry keeps
-   * it as a browser keeps an entry's scroll: Back and Forward bring the
-   * entry back with the popover it was left with, and opening, moving or
-   * closing one writes the entry on screen — never a visit, so Forward
-   * stays.
-   */
-  const pop = (ref: NodeText) => ({ kind: "graph", popover: ref }) as const;
+  const pop = (ref: NodeRef) => ({ kind: "graph", popover: ref }) as const;
 
   it("brings the popover back with its entry after a link out of it, and keeps Forward", () => {
     const model = orchestratorModel();
     model.selectContext(ORCH, "explicit");
-    model.showOrchestratorView(pop("t2"), "explicit");
+    model.showOrchestratorView(pop(aNode("t2")), "explicit");
     // A link in the popover: an agent's pill, a Workspace, a file.
     model.selectContext(scratchOf(model), "explicit");
     expect(model.navigateHistory("back")).toBe(true);
-    expect(on(model)).toEqual({ context: ORCH, view: pop("t2") });
+    expect(on(model)).toEqual({ context: ORCH, view: pop(aNode("t2")) });
     // The pane is told, and draws it.
     expect(model.snapshot().orchestratorView).toMatchObject({
-      view: pop("t2"),
+      view: pop(aNode("t2")),
       arrived: "back",
     });
     expect(model.snapshot().history.canGoForward).toBe(true);
     // The pane drawing it, a press in it: written, never a visit.
-    model.showOrchestratorView(pop("t2"), "explicit");
+    model.showOrchestratorView(pop(aNode("t2")), "explicit");
     model.noteInteraction();
     expect(model.snapshot().history.canGoForward).toBe(true);
     model.navigateHistory("forward");
     expect(on(model)).toEqual({ context: scratchOf(model), view: undefined });
     model.navigateHistory("back");
-    expect(on(model)).toEqual({ context: ORCH, view: pop("t2") });
+    expect(on(model)).toEqual({ context: ORCH, view: pop(aNode("t2")) });
     expect(model.snapshot().history.canGoForward).toBe(true);
     // Back with it open closes it; Back again leaves the Orchestrator.
     model.navigateHistory("back");
@@ -1207,19 +1180,22 @@ describe("Back and Forward over the Orchestrator pane", () => {
   it("brings back the popover a task's page was opened from, a gate's as a task's", () => {
     const model = orchestratorModel();
     model.selectContext(ORCH, "explicit");
-    model.showOrchestratorView(pop("t2"), "explicit");
+    model.showOrchestratorView(pop(aNode("t2")), "explicit");
     // A gate's 前 / 後 link moved it.
-    model.showOrchestratorView(pop("g1"), "explicit");
+    model.showOrchestratorView(pop(aNode("g1")), "explicit");
     // A `devhub:task` link in it: the model moves the pane.
-    model.showOrchestratorView({ kind: "task", id: taskId(3) }, "explicit");
+    model.showOrchestratorView({ kind: "task", id: aTaskId(3) }, "explicit");
     model.navigateHistory("back");
-    expect(on(model)).toEqual({ context: ORCH, view: pop("g1") });
+    expect(on(model)).toEqual({ context: ORCH, view: pop(aNode("g1")) });
     expect(model.snapshot().history.canGoForward).toBe(true);
     model.navigateHistory("forward");
-    expect(on(model)).toEqual({ context: ORCH, view: { kind: "task", id: 3 } });
+    expect(on(model)).toEqual({
+      context: ORCH,
+      view: { kind: "task", id: aTaskId(3) },
+    });
     // The page's own ‹ is Back to it, popover and all.
     model.leaveOrchestratorView();
-    expect(on(model)).toEqual({ context: ORCH, view: pop("g1") });
+    expect(on(model)).toEqual({ context: ORCH, view: pop(aNode("g1")) });
     expect(model.snapshot().history.canGoForward).toBe(true);
   });
 
@@ -1227,7 +1203,7 @@ describe("Back and Forward over the Orchestrator pane", () => {
     const model = orchestratorModel();
     model.selectContext(ORCH, "explicit");
     const board = model.snapshot().historyEntry;
-    model.showOrchestratorView(pop("t2"), "explicit");
+    model.showOrchestratorView(pop(aNode("t2")), "explicit");
     expect(model.snapshot().historyEntry).toBe(board);
     model.selectContext(scratchOf(model), "explicit");
     model.navigateHistory("back");
@@ -1241,12 +1217,10 @@ describe("Back and Forward over the Orchestrator pane", () => {
     model.navigateHistory("back");
     expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
     // A node clicked, a link inside the popover followed, a press in it.
-    model.showOrchestratorView(pop("t2"), "explicit");
-    model.showOrchestratorView(pop("g1"), "explicit");
+    model.showOrchestratorView(pop(aNode("t2")), "explicit");
+    model.showOrchestratorView(pop(aNode("g1")), "explicit");
     model.noteInteraction();
     expect(model.snapshot().history.canGoForward).toBe(true);
-    // Closed (Esc, a click outside, the node again): written over, never a
-    // step of the history.
     model.leaveOrchestratorView();
     expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
     expect(model.snapshot().history.canGoForward).toBe(true);
@@ -1262,7 +1236,7 @@ describe("Back and Forward over the Orchestrator pane", () => {
     model.selectContext(ORCH, "explicit");
     model.selectContext(scratchOf(model), "explicit");
     model.navigateHistory("back");
-    model.showOrchestratorView(pop("t2"), "explicit");
+    model.showOrchestratorView(pop(aNode("t2")), "explicit");
     expect(model.snapshot().history.canGoBack).toBe(true);
     expect(model.navigateHistory("back")).toBe(true);
     expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
@@ -1270,7 +1244,7 @@ describe("Back and Forward over the Orchestrator pane", () => {
       view: GRAPH,
       arrived: "back",
     });
-    // Forward is still the Scratch it was; Back now leaves the Orchestrator.
+    // Forward is still the Scratch it was.
     expect(model.snapshot().history.canGoForward).toBe(true);
     model.navigateHistory("back");
     expect(on(model)).toEqual({ context: A, view: undefined });
@@ -1280,7 +1254,10 @@ describe("Back and Forward over the Orchestrator pane", () => {
 
   it("closes a popover it came to from elsewhere by writing the bare diagram over it", () => {
     const model = orchestratorModel();
-    model.showOrchestratorView({ kind: "graph", popover: "t2" }, "explicit");
+    model.showOrchestratorView(
+      { kind: "graph", popover: aNode("t2") },
+      "explicit",
+    );
     model.leaveOrchestratorView();
     expect(on(model)).toEqual({ context: ORCH, view: { kind: "graph" } });
     model.navigateHistory("back");
@@ -1289,18 +1266,18 @@ describe("Back and Forward over the Orchestrator pane", () => {
 
   it("skips a task that is no longer on the board, as it does a closed Agent", () => {
     const model = orchestratorModel();
-    const gone = new Set<number>();
+    const gone = new Set<TaskId>();
     model.setOrchestratorViewExists(
       (view) => view.kind !== "task" || !gone.has(view.id),
     );
     model.selectContext(ORCH, "explicit");
-    model.showOrchestratorView(esc(taskId(1)), "explicit");
+    model.showOrchestratorView(esc(aTaskId(1)), "explicit");
     model.selectContext(A, "explicit");
-    gone.add(1);
+    gone.add(aTaskId(1));
     model.navigateHistory("back");
     expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
     gone.clear();
-    gone.add(7);
+    gone.add(aTaskId(7));
     expect(model.snapshot().history.canGoForward).toBe(true);
   });
 
@@ -1310,7 +1287,7 @@ describe("Back and Forward over the Orchestrator pane", () => {
     model.selectContext(ORCH, "explicit");
     const board = model.snapshot().historyEntry;
     expect(board).not.toBe(first);
-    model.showOrchestratorView(esc(taskId(1)), "explicit");
+    model.showOrchestratorView(esc(aTaskId(1)), "explicit");
     model.navigateHistory("back");
     expect(model.snapshot().historyEntry).toBe(board);
     // A place only passed through has no entry.
@@ -1324,10 +1301,10 @@ describe("Back and Forward over the Orchestrator pane", () => {
   it("keeps the view while the row is not selected, and comes back to it", () => {
     const model = orchestratorModel();
     model.selectContext(ORCH, "explicit");
-    model.showOrchestratorView(esc(taskId(3)), "explicit");
+    model.showOrchestratorView(esc(aTaskId(3)), "explicit");
     model.selectContext(A, "explicit");
     model.selectContext(ORCH, "explicit");
-    expect(on(model)).toEqual({ context: ORCH, view: esc(taskId(3)) });
+    expect(on(model)).toEqual({ context: ORCH, view: esc(aTaskId(3)) });
     model.navigateHistory("back");
     expect(on(model)).toEqual({ context: A, view: undefined });
   });
@@ -1453,13 +1430,37 @@ describe("Back and Forward", () => {
     expect(model.selection.context).toEqual(A);
   });
 
+  it("leads to an Agent resumed under another id, where it is now", () => {
+    const model = modelWith([WS_A, "/dev/a"], [WS_B, "/dev/b"]);
+    addRunningAgent(model, WS_A, AG_A, codex);
+    visit(model, B);
+    model.agentExited(AG_A);
+    addRunningAgent(model, WS_A, AG_B, codex);
+    const steps = () => {
+      const seen = [];
+      while (model.navigateHistory("back")) seen.push(model.selection.context);
+      while (model.navigateHistory("forward"));
+      return seen;
+    };
+    const now = { kind: "agent", agentId: AG_B };
+    expect(steps()).toEqual([B, scratchOf(model)]);
+    expect(model.followAgents(() => undefined)).toBe(false);
+    const { revision } = model.snapshot();
+    expect(model.followAgents((id) => (id === AG_A ? AG_B : undefined))).toBe(
+      true,
+    );
+    expect(model.snapshot().revision).toBeGreaterThan(revision);
+    expect(steps()).toEqual([B, now, scratchOf(model)]);
+  });
+
   it("records a place gone to on purpose at once, and skips what was passed through", () => {
     const model = modelWith(
       [WS_A, "/dev/a"],
       [WS_B, "/dev/b"],
       [WS_C, "/dev/c"],
     );
-    // A click on A's row; B only passed through (`Cmd+Q N`); C chosen (`Cmd+Q F`).
+    // A click on A's row; B only passed through (`next_tab`); C chosen
+    // (`add_workspace`).
     model.selectContext(A, "explicit");
     model.selectContext(B);
     model.selectContext(C, "explicit");
@@ -1550,7 +1551,6 @@ describe("managed: one flag, for Agents and Workspaces", () => {
     expect(model.workspace(WS_A)?.managed).toBe(false);
     model.setAgentManaged(AG_A, true);
     expect(model.workspace(WS_A)?.managed).toBe(true);
-    // Taking the Agent out, or its going, leaves the Workspace as it is.
     model.setAgentManaged(AG_A, false);
     expect(model.workspace(WS_A)?.managed).toBe(true);
   });
@@ -1626,7 +1626,7 @@ describe("an Agent and its Workspace", () => {
     addRunningAgent(
       model,
       model.scratchWorkspaceId,
-      agentId("550e8400-e29b-41d4-a716-4466554400a2"),
+      anAgentId("550e8400-e29b-41d4-a716-4466554400a2"),
       codex,
     );
     for (const workspace of model.snapshot().workspaces) {
@@ -1644,26 +1644,21 @@ describe("an Agent and its Workspace", () => {
 
 describe("Back and Forward through the tabs of a Workspace's tree", () => {
   const TWO = split(
-    single({ id: aPageId("rterm0001"), of: "terminal" }),
-    aPageId("rterm0001"),
+    single(t("rterm0001")),
+    aPaneId("rterm0001"),
     "right",
-    { id: aPageId("rterm0002"), of: "terminal" },
+    t("rterm0002"),
     { focus: false },
   );
-  // A second tab of one pane, on screen with the keys.
-  const TABS = putInNewTab(
-    TWO,
-    { id: aPageId("rterm0003"), of: "terminal" },
-    true,
-  );
+  const TABS = putInNewTab(TWO, t("rterm0003"), true);
   const shown = (model: AppModel, workspaceId = WS_A) => {
-    const layout = model.terminalLayout(workspaceId)!;
-    return [layout.active, layout.tabs[layout.active]!.focused];
+    const layout = model.layout(workspaceId)!;
+    return [placeOnScreen(layout), tabOnScreen(layout)!.focusedId];
   };
   const inA = () => {
     const model = modelWith([WS_A, "/dev/a"], [WS_B, "/dev/b"]);
     model.selectContext({ kind: "workspace", workspaceId: WS_A }, "explicit");
-    model.setTerminalLayout(WS_A, TWO);
+    arrange(model, WS_A, TWO);
     return model;
   };
 
@@ -1673,10 +1668,6 @@ describe("Back and Forward through the tabs of a Workspace's tree", () => {
     const agent = { kind: "agent", agentId: AG_A } as const;
     const a = { kind: "workspace", workspaceId: WS_A } as const;
     const b = { kind: "workspace", workspaceId: WS_B } as const;
-    model.setTerminalLayout(
-      WS_A,
-      single({ id: aPageId("rterm0001"), of: "agent", page: AG_A }),
-    );
     model.selectContext(agent, "explicit");
     // The same tab, come to by its Workspace: its entry is written over.
     model.selectContext(a, "explicit");
@@ -1688,12 +1679,9 @@ describe("Back and Forward through the tabs of a Workspace's tree", () => {
 
   it("the keys moving between the panes of one tab make no entry", () => {
     const model = inA();
-    model.setTerminalLayout(WS_A, focusPane(TWO, aPageId("rterm0002")));
-    model.setTerminalLayout(WS_A, focusPane(TWO, aPageId("rterm0001")));
-    model.setTerminalLayout(WS_A, focusPane(TWO, aPageId("rterm0002")));
-    // Back does not step to the pane that had the keys before, nor to
-    // the Workspace as it was recorded before its tree had a pane (that
-    // is this tab): one press leaves the Workspace.
+    arrange(model, WS_A, focusPane(TWO, aPaneId("rterm0002")));
+    arrange(model, WS_A, focusPane(TWO, aPaneId("rterm0001")));
+    arrange(model, WS_A, focusPane(TWO, aPaneId("rterm0002")));
     expect(model.navigateHistory("back")).toBe(true);
     expect(model.selection.context).not.toEqual({
       kind: "workspace",
@@ -1707,8 +1695,8 @@ describe("Back and Forward through the tabs of a Workspace's tree", () => {
     const place = () => {
       const context = model.selection.context;
       const id = context.kind === "workspace" ? context.workspaceId : undefined;
-      const layout = id === undefined ? undefined : model.terminalLayout(id);
-      return JSON.stringify([context, layout?.active]);
+      const layout = id === undefined ? undefined : model.layout(id);
+      return JSON.stringify([context, layout?.activeId]);
     };
     const A = { kind: "workspace", workspaceId: WS_A } as const;
     const B = { kind: "workspace", workspaceId: WS_B } as const;
@@ -1716,20 +1704,14 @@ describe("Back and Forward through the tabs of a Workspace's tree", () => {
     // a second tab; B chosen and left before anything is laid out in it,
     // then given a pane while A is on screen; A's second tab closed.
     model.selectContext(A, "explicit");
-    model.setTerminalLayout(
-      WS_A,
-      single({ id: aPageId("rterm0001"), of: "terminal" }),
-    );
-    model.setTerminalLayout(WS_A, TWO);
-    model.setTerminalLayout(WS_A, focusPane(TWO, aPageId("rterm0002")));
-    model.setTerminalLayout(WS_A, TABS);
+    arrange(model, WS_A, single(t("rterm0001")));
+    arrange(model, WS_A, TWO);
+    arrange(model, WS_A, focusPane(TWO, aPaneId("rterm0002")));
+    arrange(model, WS_A, TABS);
     model.selectContext(B, "explicit");
     model.selectContext(A, "explicit");
-    model.setTerminalLayout(
-      WS_B,
-      single({ id: aPageId("rterm0009"), of: "terminal" }),
-    );
-    model.setTerminalLayout(WS_A, TWO);
+    arrange(model, WS_B, single(t("rterm0009")));
+    arrange(model, WS_A, TWO);
     const seen: string[] = [place()];
     for (const direction of ["back", "forward"] as const) {
       let presses = 0;
@@ -1757,14 +1739,11 @@ describe("Back and Forward through the tabs of a Workspace's tree", () => {
 
   it("another tab shown is one entry; Back and Forward bring each tab back with the pane that had the keys in it", () => {
     const model = inA();
-    model.setTerminalLayout(WS_A, focusPane(TWO, aPageId("rterm0002")));
-    model.setTerminalLayout(
+    arrange(model, WS_A, focusPane(TWO, aPaneId("rterm0002")));
+    arrange(
+      model,
       WS_A,
-      putInNewTab(
-        focusPane(TWO, aPageId("rterm0002")),
-        { id: aPageId("rterm0003"), of: "terminal" },
-        true,
-      ),
+      putInNewTab(focusPane(TWO, aPaneId("rterm0002")), t("rterm0003"), true),
     );
     expect(shown(model)).toEqual([1, "rterm0003"]);
     expect(model.navigateHistory("back")).toBe(true);
@@ -1775,7 +1754,7 @@ describe("Back and Forward through the tabs of a Workspace's tree", () => {
 
   it("another Workspace shown is one entry, and Back returns to the tab that was on screen in the one before", () => {
     const model = inA();
-    model.setTerminalLayout(WS_A, TABS);
+    arrange(model, WS_A, TABS);
     model.selectContext({ kind: "workspace", workspaceId: WS_B }, "explicit");
     expect(model.navigateHistory("back")).toBe(true);
     expect(model.selection.context).toEqual({
@@ -1798,24 +1777,24 @@ describe("Back and Forward through the tabs of a Workspace's tree", () => {
 
   it("a tab that has closed since is passed over, as a closed Agent is; one that lost the pane that had the keys is still there", () => {
     const model = inA();
-    model.setTerminalLayout(WS_A, focusPane(TWO, aPageId("rterm0002")));
+    arrange(model, WS_A, focusPane(TWO, aPaneId("rterm0002")));
     const tabs = putInNewTab(
-      focusPane(TWO, aPageId("rterm0002")),
-      { id: aPageId("rterm0003"), of: "terminal" },
+      focusPane(TWO, aPaneId("rterm0002")),
+      t("rterm0003"),
       true,
     );
-    model.setTerminalLayout(WS_A, tabs);
+    arrange(model, WS_A, tabs);
     // The pane that had the keys in the first tab closes: the tab stays.
-    const less = removePlace(tabs, aPageId("rterm0002"))!;
-    model.setTerminalLayout(WS_A, less);
+    const less = removePlace(tabs, aPaneId("rterm0002"))!;
+    arrange(model, WS_A, less);
     expect(model.navigateHistory("back")).toBe(true);
     expect(shown(model)).toEqual([0, "rterm0001"]);
     // The whole first tab closes: Back from the second passes over it.
     model.navigateHistory("forward");
-    model.setTerminalLayout(WS_A, removePlace(less, aPageId("rterm0001")));
+    arrange(model, WS_A, removePlace(less, aPaneId("rterm0001"))!);
     expect(shown(model)).toEqual([0, "rterm0003"]);
     model.navigateHistory("back");
-    expect(model.terminalLayout(WS_A)!.tabs).toHaveLength(1);
+    expect(model.layout(WS_A)!.tabs).toHaveLength(1);
     expect(shown(model)).toEqual([0, "rterm0003"]);
   });
 
@@ -1823,26 +1802,27 @@ describe("Back and Forward through the tabs of a Workspace's tree", () => {
     const model = modelWith([WS_A, "/dev/a"]);
     addRunningAgent(model, WS_A, AG_A, codex);
     const agentA = { kind: "agent", agentId: AG_A } as const;
-    const paneOfA = () =>
-      allPanes(model.terminalLayout(WS_A)!).find((one) => one.page === AG_A)!
-        .id;
+    const paneOfA = () => {
+      const pages = model.pages(WS_A);
+      return paneHolding(pages.layout, pageOfAgent(pages, AG_A)!.id)!.id;
+    };
+    const tabOfA = () => tabWith(model.layout(WS_A), paneOfA())!.id;
     const first = paneOfA();
+    const firstTab = tabOfA();
     model.setOrchestratorRoot("/dev/elsewhere");
-    model.setTerminalLayout(
+    arrange(
+      model,
       WS_A,
-      split(
-        model.terminalLayout(WS_A)!,
-        first,
-        "right",
-        { id: aPageId("rterm0001"), of: "terminal" },
-        { focus: false },
-      ),
+      split(model.layout(WS_A)!, first, "right", t("rterm0001"), {
+        focus: false,
+      }),
     );
     // The leader for a while, on the Orchestrator row; then an Agent of its
     // Workspace again, in a tab of its own. The tab it was in is still there.
     model.setOrchestratorAgent(AG_A);
     model.setOrchestratorAgent(undefined);
-    expect(paneOfA()).toBe(first);
+    expect(tabOfA()).not.toBe(firstTab);
+    expect(model.layout(WS_A)!.tabs[0]!.id).toBe(firstTab);
     model.selectContext(agentA, "explicit");
     expect(model.navigateHistory("back")).toBe(true);
     expect(model.selection.context).toEqual(scratchOf(model));
@@ -1855,61 +1835,44 @@ describe("Back and Forward through the tabs of a Workspace's tree", () => {
 });
 
 describe("an Agent's pane in its Workspace's tree", () => {
-  const panes = (model: AppModel) => {
-    const layout = model.terminalLayout(WS_A);
-    return layout === undefined
-      ? []
-      : layout.tabs.map((tab) => ({
-          focused: tab.focused,
-          root: tab.root,
-        }));
-  };
-  const agentPlace = (model: AppModel, agent: typeof AG_A) => {
-    const layout = model.terminalLayout(WS_A)!;
-    const index = layout.tabs.findIndex(
-      (tab) =>
-        tab.root.kind === "pane" &&
-        tab.root.of === "agent" &&
-        tab.root.page === agent,
+  /** The tab of its own the Agent's pane is, by its place; -1: it has none. */
+  const agentPlace = (model: AppModel, agent: AgentId) => {
+    const pages = model.pages(WS_A);
+    const index = pages.layout!.tabs.findIndex(
+      ({ root }) =>
+        root.kind === "pane" && agentIn(pages, root.id, undefined) === agent,
     );
-    return {
-      index,
-      id:
-        layout.tabs[index]?.root.kind === "pane"
-          ? layout.tabs[index].root.id
-          : undefined,
-    };
+    return { index, id: pages.layout!.tabs[index]?.root.id };
+  };
+  const paneOf = (model: AppModel, agent: AgentId): PaneId => {
+    const pages = model.pages(WS_A);
+    return paneHolding(pages.layout, pageOfAgent(pages, agent)!.id)!.id;
   };
 
   it("takes a new Agent in as a tab of its own, given the keys", () => {
     const model = modelWith([WS_A, "/dev/a"]);
     addRunningAgent(model, WS_A, AG_A, codex);
-    const layout = model.terminalLayout(WS_A)!;
-    expect(panes(model)).toHaveLength(1);
-    expect(layout.tabs[0]!.root).toMatchObject({
-      kind: "pane",
-      of: "agent",
-      page: AG_A,
-    });
+    expect(model.layout(WS_A)!.tabs).toHaveLength(1);
+    expect(agentPlace(model, AG_A).index).toBe(0);
     expect(model.selection.context).toEqual({ kind: "agent", agentId: AG_A });
   });
 
   it("puts one where whoever asked said, and refuses it where that is gone", () => {
     const model = modelWith([WS_A, "/dev/a"]);
     addRunningAgent(model, WS_A, AG_A, codex);
-    const beside = (pane: PageId) =>
+    const beside = (paneId: PaneId) =>
       ({
         kind: "beside",
-        pane,
+        paneId,
         direction: "right",
         area: { cols: 100, rows: 40 },
         focus: true,
       }) as const;
-    const pane = agentPlace(model, AG_A).id!;
+    const pane = paneOf(model, AG_A);
     addRunningAgent(model, WS_A, AG_B, codex, "none", undefined, beside(pane));
-    const layout = model.terminalLayout(WS_A)!;
+    const layout = model.layout(WS_A)!;
     expect(layout.tabs).toHaveLength(1);
-    expect(allPanes(layout).map((one) => one.page)).toEqual([AG_A, AG_B]);
+    expect(shownIn(model, WS_A)).toEqual([AG_A, AG_B]);
     // Its pane has the keys, on the Workspace on screen.
     expect(model.selection.context).toEqual({ kind: "agent", agentId: AG_B });
     model.agentExited(AG_B);
@@ -1921,30 +1884,30 @@ describe("an Agent's pane in its Workspace's tree", () => {
         codex,
         "none",
         undefined,
-        beside(aPageId("rgone0000")),
+        beside(aPaneId("rgone0000")),
       );
     }).toThrow("ペーン rgone0000 はありません");
     expect(model.agent(AG_B)).toBeUndefined();
   });
 
-  it("has its pane whatever arranges the layout, always the same one", () => {
+  it("has a pane whatever arranges the layout, the same one however often it is read", () => {
     const model = modelWith([WS_A, "/dev/a"]);
     addRunningAgent(model, WS_A, AG_A, codex);
-    const { id } = agentPlace(model, AG_A);
-    const layout = model.terminalLayout(WS_A)!;
-    expect(model.terminalLayout(WS_A)).toBe(layout);
-    model.setTerminalLayout(WS_A, undefined);
-    expect(agentPlace(model, AG_A)).toEqual({ index: 0, id });
-    expect(model.terminalEnded(WS_A)).toBeUndefined();
+    expect(model.layout(WS_A)).toBe(model.layout(WS_A));
+    model.setPages(WS_A, NO_PAGES);
+    const place = agentPlace(model, AG_A);
+    expect(place.index).toBe(0);
+    expect(agentPlace(model, AG_A)).toEqual(place);
+    expect(model.layoutEnded(WS_A)).toBeUndefined();
   });
 
   it("panes one started from the command line without moving the keys", () => {
     const model = modelWith([WS_A, "/dev/a"]);
     addRunningAgent(model, WS_A, AG_A, codex);
     addRunningAgent(model, WS_A, AG_B, codex, "none");
-    const layout = model.terminalLayout(WS_A)!;
+    const layout = model.layout(WS_A)!;
     expect(layout.tabs).toHaveLength(2);
-    expect(layout.active).toBe(agentPlace(model, AG_A).index);
+    expect(placeOnScreen(layout)).toBe(agentPlace(model, AG_A).index);
     expect(model.selection.context).toEqual({ kind: "agent", agentId: AG_A });
   });
 
@@ -1953,33 +1916,24 @@ describe("an Agent's pane in its Workspace's tree", () => {
     addRunningAgent(model, WS_A, AG_A, codex);
     addRunningAgent(model, WS_A, AG_B, codex);
     model.selectContext({ kind: "agent", agentId: AG_A });
-    const layout = model.terminalLayout(WS_A)!;
+    const layout = model.layout(WS_A)!;
     const { index, id } = agentPlace(model, AG_A);
-    expect(layout.active).toBe(index);
-    expect(layout.tabs[index]!.focused).toBe(id);
+    expect(placeOnScreen(layout)).toBe(index);
+    expect(layout.tabs[index]!.focusedId).toBe(id);
   });
 
   it("selects what the pane given the keys shows", () => {
     const model = modelWith([WS_A, "/dev/a"]);
     addRunningAgent(model, WS_A, AG_A, codex);
     addRunningAgent(model, WS_A, AG_B, codex);
-    const layout = model.terminalLayout(WS_A)!;
-    model.setTerminalLayout(WS_A, {
-      ...layout,
-      active: agentPlace(model, AG_A).index,
-    });
+    const layout = model.layout(WS_A)!;
+    arrange(
+      model,
+      WS_A,
+      selectTab(layout, tabIn(layout, agentPlace(model, AG_A).index)),
+    );
     expect(model.selection.context).toEqual({ kind: "agent", agentId: AG_A });
-    // A pane of another kind: the Workspace itself.
-    model.setTerminalLayout(WS_A, {
-      tabs: [
-        ...model.terminalLayout(WS_A)!.tabs,
-        {
-          root: { kind: "pane", id: aPageId("t1"), of: "terminal" },
-          focused: aPageId("t1"),
-        },
-      ],
-      active: 2,
-    });
+    arrange(model, WS_A, putInNewTab(model.layout(WS_A), t("t1"), true));
     expect(model.selection.context).toEqual({
       kind: "workspace",
       workspaceId: WS_A,
@@ -1991,18 +1945,21 @@ describe("an Agent's pane in its Workspace's tree", () => {
     addRunningAgent(model, WS_A, AG_A, codex);
     addRunningAgent(model, WS_A, AG_B, codex);
     model.agentExited(AG_B);
-    expect(agentPlace(model, AG_B).index).toBe(-1);
+    expect(shownIn(model, WS_A)).toEqual([AG_A]);
     model.setOrchestratorAgent(AG_A);
     // One tab, locked and first: the board, and the leader's pane.
-    const led = model.terminalLayout(WS_A)!;
+    const led = model.layout(WS_A)!;
     expect(led.tabs).toHaveLength(1);
     expect(led.tabs[0]).toMatchObject({ locked: true, name: "Orchestrator" });
-    expect(allPanes(led).map((one) => [one.of, one.page])).toEqual([
-      ["board", undefined],
-      ["agent", AG_A],
-    ]);
-    // No other Workspace has one.
-    expect(model.terminalLayout(WS_B)).toBeUndefined();
+    expect(shownIn(model, WS_A)).toEqual(["board", "leader"]);
+    expect(
+      agentIn(
+        model.pages(WS_A),
+        allPanes(led)[1]!.id,
+        model.orchestratorAgentId,
+      ),
+    ).toBe(AG_A);
+    expect(model.layout(WS_B)).toBeUndefined();
     // Selecting the row is that Workspace's tree on screen, that tab shown.
     model.selectContext({ kind: "orchestrator" }, "explicit");
     expect(model.snapshot().showing).toBe(WS_A);
@@ -2010,27 +1967,25 @@ describe("an Agent's pane in its Workspace's tree", () => {
     // The last helper closed lands on the row, that tab on screen again,
     // whatever stands beside the helper's.
     addRunningAgent(model, WS_A, AG_B, codex);
-    model.setTerminalLayout(
+    arrange(
+      model,
       WS_A,
-      putInNewTab(
-        model.terminalLayout(WS_A),
-        { id: aPageId("rterm0001"), of: "terminal" },
-        false,
-      ),
+      putInNewTab(model.layout(WS_A), t("rterm0001"), false),
     );
     model.selectContext({ kind: "agent", agentId: AG_B });
     model.agentExited(AG_B);
     expect(model.selection.context).toEqual({ kind: "orchestrator" });
-    expect(model.terminalLayout(WS_A)?.active).toBe(0);
-    model.setTerminalLayout(
+    expect(placeOnScreen(model.layout(WS_A)!)).toBe(0);
+    arrange(
+      model,
       WS_A,
-      removePlace(model.terminalLayout(WS_A)!, aPageId("rterm0001")),
+      removePlace(model.layout(WS_A)!, aPaneId("rterm0001"))!,
     );
     // No longer the orchestrator's: taken back in by its Workspace's tree,
     // which has no locked tab any more.
     model.setOrchestratorRoot("/dev/elsewhere");
     model.setOrchestratorAgent(undefined);
-    const after = model.terminalLayout(WS_A)!;
+    const after = model.layout(WS_A)!;
     expect(after.tabs.some((tab) => tab.locked === true)).toBe(false);
     expect(agentPlace(model, AG_A).index).toBe(0);
   });
@@ -2040,7 +1995,7 @@ describe("an Agent's pane in its Workspace's tree", () => {
     addRunningAgent(saved, WS_A, AG_A, codex);
     saved.setOrchestratorRoot("/dev/a");
     saved.setOrchestratorAgent(AG_A);
-    const layout = saved.terminalLayout(WS_A)!;
+    const layout = saved.layout(WS_A)!;
     const root = layout.tabs[0]!.root;
     if (root.kind !== "split") throw new Error("the locked tab is two panes");
     const dragged = {
@@ -2060,9 +2015,9 @@ describe("an Agent's pane in its Workspace's tree", () => {
     };
     const model = modelWith([WS_A, "/dev/a"]);
     addRunningAgent(model, WS_A, AG_A, codex);
-    model.setTerminalLayout(WS_A, dragged);
+    model.setPages(WS_A, { ...saved.pages(WS_A), layout: dragged });
     const widths = () => {
-      const [tab] = model.terminalLayout(WS_A)!.tabs;
+      const [tab] = model.layout(WS_A)!.tabs;
       return tab!.root.kind === "split"
         ? tab!.root.children.map((child) => child.weight)
         : [];
@@ -2078,28 +2033,25 @@ describe("an Agent's pane in its Workspace's tree", () => {
     const model = modelWith([WS_A, "/dev/a"]);
     addRunningAgent(model, WS_A, AG_A, codex);
     model.setOrchestratorRoot("/dev/a");
-    const layout = model.terminalLayout(WS_A)!;
+    const layout = model.layout(WS_A)!;
     expect(layout.tabs[0]!.locked).toBe(true);
     // The Agent that was there keeps its own tab, after it.
-    expect(allPanes(layout).map((one) => [one.of, one.page])).toEqual([
-      ["board", undefined],
-      ["agent", undefined],
-      ["agent", AG_A],
-    ]);
-    expect(layout.active).toBe(1);
-    // A leader assigned: a new pane in the leader's place shows it (a
-    // pane's page is never replaced), and its own tab goes.
+    expect(shownIn(model, WS_A)).toEqual(["board", "leader", AG_A]);
+    expect(placeOnScreen(layout)).toBe(1);
+    // A leader assigned: the same pane shows it, and its own tab goes.
     const pane = allPanes(layout)[1]!.id;
+    const leading = () =>
+      agentIn(model.pages(WS_A), pane, model.orchestratorAgentId);
+    expect(leading()).toBeUndefined();
     model.setOrchestratorAgent(AG_A);
-    const led = allPanes(model.terminalLayout(WS_A)!);
-    expect(led).toMatchObject([{ of: "board" }, { of: "agent", page: AG_A }]);
-    expect(led[1]!.id).not.toBe(pane);
+    expect(shownIn(model, WS_A)).toEqual(["board", "leader"]);
+    expect(leading()).toBe(AG_A);
     // The folder moved away: an ordinary Workspace again once no leader is its.
     model.setOrchestratorAgent(undefined);
     model.setOrchestratorRoot("/dev/elsewhere");
-    expect(
-      model.terminalLayout(WS_A)!.tabs.some((tab) => tab.locked === true),
-    ).toBe(false);
+    expect(model.layout(WS_A)!.tabs.some((tab) => tab.locked === true)).toBe(
+      false,
+    );
   });
 
   it("is looked at while its pane is on the tab on screen", () => {
@@ -2110,7 +2062,7 @@ describe("an Agent's pane in its Workspace's tree", () => {
     expect(model.isAgentVisible(AG_B)).toBe(true);
     expect(model.isAgentVisible(AG_A)).toBe(false);
     model.selectContext({ kind: "workspace", workspaceId: WS_A });
-    // The Workspace's tree on screen shows the tab it was left on.
+    // Its tab is the one left on screen.
     expect(model.isAgentVisible(AG_B)).toBe(true);
     model.selectContext(scratchOf(model));
     expect(model.isAgentVisible(AG_B)).toBe(false);
@@ -2154,8 +2106,7 @@ describe("the Agent beside a Workspace's pages (`agents.beside`)", () => {
     addRunningAgent(model, WS_A, AG_B, mine);
     model.selectContext({ kind: "agent", agentId: AG_B });
     expect(model.agentBeside(WS_A)).toBe(AG_A);
-    // It is still the one the person is with: what is about that Agent
-    // itself (its task's entries on the command line) follows it.
+    // It is still the one the person is with.
     expect(model.agentInView(WS_A)).toBe(AG_B);
   });
 

@@ -1,5 +1,3 @@
-/** The open Agent or Workspace of a name (`openNamed.ts`), and what is said when there is none. */
-
 import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { workspaceLocation } from "../../model/location.js";

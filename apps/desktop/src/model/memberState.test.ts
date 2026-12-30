@@ -15,7 +15,6 @@ import {
 type Said = Omit<AgentSaid, "id">;
 const idle: Said = {};
 const working: Said = { status: "working" };
-/** What stands of an Agent beside `status`, whose words the rules do not read. */
 const permission: PermissionAsk = {
   request: requestId("p"),
   what: "Bash",
@@ -27,7 +26,7 @@ const agent = (said: Said) => agentAs({ ...said, id: anAgentId("a") });
 type World = Partial<Parameters<typeof memberStateOf>[1]> & {
   readonly agents?: readonly Said[];
 };
-/** The member of a task whose Agents say `agents`, at rest unless said. */
+/** At rest unless said. */
 const stateOf = ({ agents = [idle], ...own }: World = {}) =>
   memberStateOf(agents.map(agent), {
     runs: false,
@@ -36,7 +35,7 @@ const stateOf = ({ agents = [idle], ...own }: World = {}) =>
     stands: false,
     ...own,
   });
-/** Why it works, else what it waits on. */
+/** Why it works, and what it waits on. */
 const readOf = (more: World) => {
   const { working, asks } = stateOf(more);
   return [
@@ -46,7 +45,6 @@ const readOf = (more: World) => {
   ].join(", ");
 };
 
-/** Its last turn, stopped at a usage limit it stands at. */
 const LIMITED = {
   outcome: "failed",
   stopped: {

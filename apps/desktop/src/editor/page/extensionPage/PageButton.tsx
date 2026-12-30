@@ -1,5 +1,3 @@
-/** A button of an extension's page: a toolbar's, a form's, a composer's or a thread's. */
-
 import type { ButtonHTMLAttributes, PointerEvent } from "react";
 import { displayKeys } from "../../../model/keyNotation";
 import type { PressButton } from "./formModel";
@@ -11,7 +9,10 @@ export const KEEPS_KEYS = {
   },
 };
 
-/** The face is the action's name; its key, and why it cannot be pressed now, are the tooltip's. */
+/**
+ * The face is the action's name; its key, and why it cannot be pressed now, are
+ * the tooltip's.
+ */
 export function PageButton({
   action: { label, key, disabled },
   ...button

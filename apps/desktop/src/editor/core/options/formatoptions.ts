@@ -1,11 +1,6 @@
 /**
  * Vim's 'formatoptions' (`:help fo-table`), one setting per behaviour
- * (`model/editorSettings.ts`, `docs/editor.md` "Formatting and joining"),
- * and `formatSettings`: every one of them, with `editor.text_width`,
- * `editor.join_spaces` and the language's comment leaders, as the rules
- * of `textFormat.ts` take them. Read by `J` `gJ` `:join`
- * (`actions/join.ts`, `ex/commands/lines.ts`), `gq` `gw`
- * (`operators/format.ts`), typing (`insert/wrap.ts`) and `o` `O`.
+ * (`docs/editor.md` "Formatting and joining").
  */
 
 import type { EditorSettingKey } from "../../../model/editorSettings";
@@ -44,7 +39,6 @@ export const joinSpaceAtMultibyte = defineOption({
   setting: "editor.join_space_at_multibyte",
 });
 
-/** The settings in effect in the command's buffer, for `textFormat.ts`. */
 export function formatSettings(
   ctx: Pick<CommandContext, "option" | "language">,
 ): FormatSettings {

@@ -1,10 +1,9 @@
 /**
- * A web frame's files are read by the surface whose frame it is, though
- * the document holds a surface per Workspace and main asks the document:
- * another Workspace's surface never
- * answers for it.
+ * A web frame's files are read by the surface whose frame it is, in a document
+ * that holds a surface per Workspace.
  */
 
+import { anExtension } from "../../../model/ids.testKit";
 import { describe, expect, it, vi } from "vitest";
 import {
   FRAME_GONE,
@@ -16,7 +15,7 @@ import { RPC_ERRORS, RpcError, type RpcPeer } from "../../../ipc/extensionHost";
 import { PageSurface } from "./surface";
 import { fakeOf } from "../../../model/fake.testKit";
 
-/** The document's one bridge to main: the reads main asks, the answers. */
+/** The document's one bridge to main, and surfaces that use it. */
 function fakeBridge() {
   const listeners: ((request: WebFrameReadWire) => void)[] = [];
   const answers: WebFrameAnswerWire[] = [];
@@ -31,10 +30,20 @@ function fakeBridge() {
       answers.push(answer);
     },
   };
-  const read = (request: WebFrameReadWire): void => {
+  /** Its one answer. */
+  const read = async (request: WebFrameReadWire) => {
     for (const listener of listeners) listener(request);
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(1);
+    });
+    return answers[0];
   };
-  return { bridge, listeners, answers, read };
+  const surface = () => {
+    const made = new PageSurface();
+    made.useFrames(bridge);
+    return made;
+  };
+  return { surface, listeners, read };
 }
 
 /** A UI host that reads every frame file as `text` and opens no page. */
@@ -52,61 +61,47 @@ function fakeHost(text: string): RpcPeer {
 
 describe("a page surface's web frames", () => {
   it("are read by their own surface, one answer per read, when another Workspace's surface shares the document", async () => {
-    const { bridge, listeners, answers, read } = fakeBridge();
-    const first = new PageSurface();
-    first.useFrames(bridge);
-    const second = new PageSurface();
-    second.useFrames(bridge);
+    const { surface, listeners, read } = fakeBridge();
+    const first = surface();
+    const second = surface();
     // One listener for the document, not one per surface.
     expect(listeners).toHaveLength(1);
     first.connect(fakeHost("first's"));
-    const page = second.open("review", "review");
+    const page = second.open("review", anExtension("review"));
     second.connect(fakeHost("<html>diff</html>"));
     const token = await second.openFrame(page, { page: "index.html" }, []);
 
-    read({ id: 1, token, path: "index.html" });
-    await vi.waitFor(() => {
-      expect(answers).toHaveLength(1);
-    });
-    expect(answers[0]).toEqual({
+    expect(await read({ id: 1, token, path: "index.html" })).toEqual({
       id: 1,
       bytes: new TextEncoder().encode("<html>diff</html>"),
     });
   });
 
   it("closed, says so in words that say what to do, never its token", async () => {
-    const { bridge, answers, read } = fakeBridge();
-    const surface = new PageSurface();
-    surface.useFrames(bridge);
-    const page = surface.open("review", "review");
-    surface.connect(fakeHost("x"));
-    const token = await surface.openFrame(page, { page: "index.html" }, []);
-    surface.closeFrame(token);
+    const { surface, read } = fakeBridge();
+    const closed = surface();
+    const page = closed.open("review", anExtension("review"));
+    closed.connect(fakeHost("x"));
+    const token = await closed.openFrame(page, { page: "index.html" }, []);
+    closed.closeFrame(token);
 
-    read({ id: 2, token, path: "index.html" });
-    await vi.waitFor(() => {
-      expect(answers).toHaveLength(1);
+    expect(await read({ id: 2, token, path: "index.html" })).toEqual({
+      id: 2,
+      error: FRAME_GONE,
     });
-    expect(answers[0]).toEqual({ id: 2, error: FRAME_GONE });
     expect(FRAME_GONE).not.toContain(token);
   });
 
   it("is closed only by the surface it is of", async () => {
-    const { bridge, answers, read } = fakeBridge();
-    const owner = new PageSurface();
-    owner.useFrames(bridge);
-    const other = new PageSurface();
-    other.useFrames(bridge);
-    const page = owner.open("review", "review");
+    const { surface, read } = fakeBridge();
+    const owner = surface();
+    const other = surface();
+    const page = owner.open("review", anExtension("review"));
     owner.connect(fakeHost("kept"));
     const token = await owner.openFrame(page, { page: "index.html" }, []);
     other.closeFrame(token);
 
-    read({ id: 3, token, path: "index.html" });
-    await vi.waitFor(() => {
-      expect(answers).toHaveLength(1);
-    });
-    expect(answers[0]).toEqual({
+    expect(await read({ id: 3, token, path: "index.html" })).toEqual({
       id: 3,
       bytes: new TextEncoder().encode("kept"),
     });
@@ -137,7 +132,7 @@ describe("a page that could not be opened", () => {
         },
       }),
     );
-    const page = surface.open("review", "review");
+    const page = surface.open("review", anExtension("review"));
     page.takeKeys = back;
     await vi.waitFor(() => {
       expect(page.status).toEqual({ kind: "failed", detail: "not approved" });
@@ -166,7 +161,7 @@ describe("a page that could not be opened", () => {
     const say = (method: string, params: unknown) =>
       heard.get(method)?.(params);
     const failed = { message: "the host is down", refused: true };
-    const page = surface.open("review", "review");
+    const page = surface.open("review", anExtension("review"));
     await Promise.resolve();
     say("page/failed", { surfacePage: page.id, ...failed });
     expect(page.status).toEqual({ kind: "failed", detail: "the host is down" });

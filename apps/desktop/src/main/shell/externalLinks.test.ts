@@ -44,9 +44,8 @@ describe("a frame inside one of DevHub's pages", () => {
 		expect(navigate("https://example.com/?leak", false)).toBe(true);
 		expect(navigate("data:text/html,<p>x", false)).toBe(true);
 		expect(navigate("devhub-app://agents.html", false)).toBe(true);
-		// The page itself is will-navigate's to judge.
 		expect(navigate("https://example.com", true)).toBe(false);
-		// Refused, not sent to the browser: nobody asked for it.
+		// Nobody asked for it.
 		expect(opened).toEqual([]);
 		expect(staysInItsFrame("about:blank")).toBe(true);
 	});
@@ -86,17 +85,14 @@ describe("the window's document", () => {
 			"https://example.com/w",
 		])
 			expect(windowOpen!({ url }).action, url).toBe("deny");
-		// Before the app's link opener is set, nothing goes to the system's
-		// handler: the links wait for it, then go its way (the person asked,
-		// or refused with why) — never past it, whatever the timing.
+		// The links wait for the app's opener: never past it to the system's handler,
+		// whatever the timing.
 		expect(opened).toEqual([]);
 		const handed: string[] = [];
 		setLinkOpener((url) => {
 			handed.push(url);
 			return Promise.resolve();
 		});
-		// Only the web left the page, to the link opener; a local file is
-		// never handed on.
 		expect(handed).toEqual(["https://example.com/", "https://example.com/w"]);
 		navigate("mailto:a@example.com");
 		expect(handed.at(-1)).toBe("mailto:a@example.com");

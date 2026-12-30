@@ -1,5 +1,3 @@
-/** Issues and pull requests for tests: a URL, and what the test says of it. */
-
 import {
   type GitHubItem,
   parseGitHubItemUrl,
@@ -8,15 +6,13 @@ import {
   type PullState,
 } from "./github.js";
 
-/** The item at `url` as read: open and on no Project unless `over` says. */
+/** Open and on no Project unless `over` says. */
 export function knownItem(
   url: string,
   over: Partial<KnownItem> = {},
 ): KnownItem {
-  const item = parseGitHubItemUrl(url);
-  if (item === undefined) throw new Error(`not an item's URL: ${url}`);
   return {
-    ...item,
+    ...itemAt(url),
     nodeId: `node:${url}`,
     title: "",
     state: "open",
@@ -25,7 +21,6 @@ export function knownItem(
   };
 }
 
-/** Checks by their verdict: one of it, of one. */
 export function checksOf(state: Checks["state"]): Checks {
   return {
     state,
@@ -35,7 +30,7 @@ export function checksOf(state: Checks["state"]): Checks {
   };
 }
 
-/** What was read of a pull request: nothing unresolved, no review, no checks unless said. */
+/** Nothing unresolved, no review, no checks unless said. */
 export function pullState({
   unresolved = 0,
   checks,
@@ -51,7 +46,6 @@ export function pullState({
   };
 }
 
-/** A whole `Checks`: a test names what its case is about. */
 export const aChecks = (over: Partial<Checks> = {}): Checks => ({
   state: "failing",
   total: 1,
@@ -60,7 +54,6 @@ export const aChecks = (over: Partial<Checks> = {}): Checks => ({
   ...over,
 });
 
-/** The Issue or pull request `url` is a page of, as a test names one. */
 export function itemAt(url: string): GitHubItem {
   const item = parseGitHubItemUrl(url);
   if (item === undefined) throw new Error(`not an item's URL: ${url}`);

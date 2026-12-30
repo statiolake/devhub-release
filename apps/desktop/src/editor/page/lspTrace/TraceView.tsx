@@ -1,25 +1,7 @@
 /**
- * The LSP trace drawn (`docs/language-servers.md` "The LSP trace"): each
- * window drawn (`Mounted`) that shows the `lspTrace` buffer has the
- * conversation over its Monaco, in the window's own element (a portal), as
- * the Markdown preview is (`PreviewWindows.tsx`).
- *
- * - **A chat.** DevHub's messages on the right, the server's on the left,
- *   each a bubble: method, id, time, the answer's elapsed time, a one-line
- *   summary; errors, cancellations, requests waiting or never answered and
- *   anomalies marked. What happened around it (the process, stderr) is a
- *   line in the middle. A click picks a message and lights its partner
- *   (request ↔ response); `{ }` shows its payload as JSON.
- * - **Live.** Open, it keeps the hosts recording (`LspTraceStore.open`) and
- *   follows the newest line; scrolled up it stays where it is and says how
- *   many came since.
- * - **Filters**: the servers, the kinds, text (method, summary, a line) and
- *   a document's URI.
- * - **Copies** (`transcript.ts`): the picked messages, the view, or its
- *   last N seconds as a transcript; the view as JSON Lines. A payload is in
- *   a copy when it is expanded. Nothing is written to disk.
- * - **Drawn in pieces**: only the rows in sight (and a margin) are in the
- *   DOM, each row's height measured once drawn.
+ * The LSP trace drawn over the Monaco of each window that shows the `lspTrace`
+ * buffer (`docs/language-servers.md` "The LSP trace"). Only the rows in sight,
+ * and a margin, are in the DOM.
  */
 
 import type { FloatPorts } from "../Float";
@@ -60,19 +42,17 @@ import { useFollowScroll } from "../../../shell/conversation/followScroll";
 import { jsonLines, transcript, versionsOf } from "./transcript";
 import { commandHeld } from "../../../model/keyPress";
 
-/** A row's height before it is drawn. */
+/** A row's height until it is drawn, in pixels. */
 const ESTIMATE = 46;
-/** Drawn beyond the edges of the view. */
 const MARGIN = 600;
 
-const KIND_LABELS: readonly [TraceKind, string][] = [
-  ["request", "リクエスト"],
-  ["response", "レスポンス"],
-  ["notification", "通知"],
-  ["system", "プロセス・stderr"],
-];
+const KIND_LABELS: Readonly<Record<TraceKind, string>> = {
+  request: "リクエスト",
+  response: "レスポンス",
+  notification: "通知",
+  system: "プロセス・stderr",
+};
 
-/** How a request stands, as a flag beside it (`.mac-flag`): its words and its tone. */
 function stateFlag(state: RequestState | undefined): {
   text: string;
   tone?: FlagTone;
@@ -253,7 +233,7 @@ export function TraceView({
     (listener) => store.subscribe(listener),
     () => store.streams(),
   );
-  // Open: the hosts record.
+  // The hosts record while the view is open.
   useEffect(() => store.open(), [store]);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [only, setOnly] = useState<string | undefined>(undefined);
@@ -269,7 +249,7 @@ export function TraceView({
   const [said, setSaid] = useState("");
   // A request's wait is counted as it goes.
   const now = useNow(1000);
-  // `:lsp trace {name}`: that server alone, each time it is asked.
+  // Asked again for the same server, it shows that one alone again.
   const asked = store.asked;
   useEffect(() => {
     setOnly(asked.server);
@@ -298,7 +278,6 @@ export function TraceView({
   const partner = lit === undefined ? undefined : pairs.partner.get(lit);
   const cancel = lit === undefined ? undefined : pairs.cancelledBy.get(lit);
 
-  // ---- the rows in sight ----------------------------------------------------------------
   const scroller = useRef<HTMLDivElement>(null);
   const heights = useRef(new Map<string, number>());
   const [scrollTop, setScrollTop] = useState(0);
@@ -357,7 +336,6 @@ export function TraceView({
   };
   const unseen = following ? 0 : Math.max(0, rows.length - seenCount);
 
-  // ---- picking and copying --------------------------------------------------------------
   const pick = (row: TraceRow, event: ReactMouseEvent) => {
     setLit(row.key);
     if (event.shiftKey && anchor !== undefined) {
@@ -397,7 +375,7 @@ export function TraceView({
       chosen.length,
     );
   };
-  // Of what is shown: one the filters hide is picked still, and not copied.
+  // One the filters hide is picked still, and not copied.
   const picked = useMemo(
     () => rows.filter((row) => selected.has(row.key)),
     [rows, selected],
@@ -441,8 +419,8 @@ export function TraceView({
                   if (event.target.checked) {
                     next.delete(stream.key);
                     if (only !== undefined && stream.server !== only) {
-                      // Leaving `:lsp trace {name}`'s one server: the rest
-                      // are hidden as they were shown.
+                      // Leaving `:lsp trace {name}`'s one server: the rest are
+                      // hidden as they were shown.
                       for (const one of streams)
                         if (one.server !== only && one.key !== stream.key)
                           next.add(one.key);
@@ -456,20 +434,17 @@ export function TraceView({
               <span className="lsp-trace-dim"> {stream.host}</span>
             </label>
           ))}
-          {KIND_LABELS.map(([kind, label]) => (
+          {[...ALL_KINDS].map((kind) => (
             <label key={kind} className="lsp-trace-chip">
               <input
                 type="checkbox"
                 className="mac-checkbox"
                 checked={kinds.has(kind)}
-                onChange={(event) => {
-                  const next = new Set(kinds);
-                  if (event.target.checked) next.add(kind);
-                  else next.delete(kind);
-                  setKinds(next);
+                onChange={() => {
+                  setKinds(toggled(kinds, kind));
                 }}
               />
-              {label}
+              {KIND_LABELS[kind]}
             </label>
           ))}
         </div>

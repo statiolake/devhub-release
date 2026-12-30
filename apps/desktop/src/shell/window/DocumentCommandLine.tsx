@@ -1,12 +1,8 @@
 /**
  * The command line where nothing that has the keys runs one
- * (`editor/page/lineLayer.ts` `setDocumentLine`): `<D-q>:` on the Sidebar,
- * an Agent, a terminal, a page host. The one component in the one place
- * (`CommandLine.tsx`), with no Editor to run in: DevHub's command goes to
- * main, an Editor's is refused with why under the line. What a line DevHub
- * ran says back is under the line, opened again with it: here there is no
- * buffer to show a command's usage in. Closed, the keys go back where they
- * were.
+ * (`setDocumentLine`): `CommandLine.tsx`, the one component in the one place,
+ * with no Editor to run in (`docs/keybindings.md`, "Where it is typed").
+ * Closed, the keys go back where they were.
  */
 
 import { keysBack } from "./focusAt";
@@ -80,8 +76,7 @@ export function DocumentCommandLine() {
     };
   }, []);
   useEffect(() => {
-    // The line made once ahead, out of sight, before this document can
-    // open one: no line pays Monaco's first editor (`prepareLine`).
+    // Before this document can open one (`prepareLine`).
     prepareLine(document);
     return setDocumentLine(() => {
       const back = keysBack();
@@ -146,7 +141,6 @@ export function DocumentCommandLine() {
               raise(shellBridge(), new Refusal(`:${typed}: ${answer.reason}`));
               return;
             }
-            // Said under the line, opened again with it: where it was typed.
             setOpen({
               serial: open.serial + 1,
               start: typed,

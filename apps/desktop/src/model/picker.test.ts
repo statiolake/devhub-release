@@ -101,7 +101,6 @@ describe("the one picker's candidates", () => {
     expect(rows(s)).toEqual(["new", "alpha", "beta"]);
     s = setQuery(s, "al");
     expect(rows(s)).toEqual(["alpha", "new", "typed"]);
-    // Blanks ask for nothing: the list stands as it was opened.
     expect(rows(setQuery(s, "  "))).toEqual(["new", "alpha", "beta"]);
   });
 
@@ -158,7 +157,6 @@ describe("the one picker's candidates", () => {
       row("x beta", { within: "beta-service" }),
     ]);
     expect(rows(setQuery(s, "be"))[0]).toBe("beta-service");
-    // Found otherwise than by how its name begins, it is ranked as any row.
     expect(rows(setQuery(s, "eta"))[0]).toBe("beta");
   });
 
@@ -172,7 +170,6 @@ describe("the one picker's candidates", () => {
       "devhub",
     );
     expect(rows(s)).toEqual(["/x/devhub", "/w/devhub", "/w/devhub-wt"]);
-    // An empty query keeps the order given.
     expect(rows(openPicker([row("zz/z"), row("y"), row("x")]))).toEqual([
       "zz/z",
       "y",

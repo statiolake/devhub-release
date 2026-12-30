@@ -23,7 +23,6 @@ export async function nextMoment(): Promise<void> {
   await sleep(0);
 }
 
-/** A value an `until` ends at. */
 type Something<T> = Exclude<T, false | 0 | "" | null | undefined>;
 
 /**
@@ -64,7 +63,7 @@ export async function until<T>(
   }
 }
 
-/** What `read` gives, once `ok` holds of it; the last it gave is told if it never does. */
+/** What `read` gives, once `ok` holds of it. */
 export async function untilIs<T>(
   what: string,
   read: () => T | Promise<T>,
@@ -85,7 +84,7 @@ export async function untilIs<T>(
   ).value;
 }
 
-/** A promise the test settles itself. */
+/** `Promise.withResolvers`, for a page's tests: the library they are checked against has none. */
 export function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;

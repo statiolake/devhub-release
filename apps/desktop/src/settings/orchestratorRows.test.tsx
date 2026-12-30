@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * General ▸ Orchestrator: the rows made from the table's declaration
- * (`model/configTables/orchestrator.ts`). A setting at its default is an
- * empty field that shows the default, and emptying the field sets it back.
- */
-
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -79,7 +73,7 @@ describe("the Orchestrator's rows", () => {
     const { saves } = await open();
     expect(type("Orchestrator の実行中のタスク", "21")).toBeInvalid();
     expect(type("Orchestrator の許可", "git push")).toBeInvalid();
-    expect(screen.getByText(/"git push" は取り消せないか/u)).toBeVisible();
+    expect(screen.getByText(/"git push" は取り消せない/u)).toBeVisible();
     expect(
       type("Orchestrator のイベント", "human.unmanage_agent"),
     ).toBeInvalid();

@@ -1,47 +1,36 @@
 /**
- * How a key is written on screen, in one notation everywhere: a Mac's.
- *
- * DevHub shows keys from many sources — a program's hint row
- * (`<C-v>`, `<CR>`), tmux's tables (`C-q`, `M-x`), DevHub's own hints
- * (`Ctrl-X`, `Return`, `Esc`) — and each wrote them its own way: `^v`
- * beside `⌥v` beside `Return` beside an `Enter` keycap. One person reads all
- * of them, so they are all written as the menus of the Mac they sit on
- * write them:
- *
+ * How a key is written on screen, in one notation everywhere, whatever it came
+ * in (a program's `<C-v>`, tmux's `C-q`, a hint's `Ctrl-X`): a Mac's.
  * - **Modifiers are symbols, in the Mac's order**: `⌃` Control, `⌥` Option
  *   (Alt, Meta), `⇧` Shift, `⌘` Command, then the key.
- * - **A modified letter is a capital**, as it is printed on the key:
- *   `⌃V`, `⌥V`, `⇧V`. A letter on its own is the character typed and keeps
- *   its case — `j` and `J` are two different keys in Neovim, so neither is
- *   spelled as the other.
- * - **Named keys are their symbols**: `↩` Return (Enter, `<CR>`), `⎋`
- *   Escape, `⇥` Tab, `⌫` Backspace, `⌦` Delete, the arrows `↑ ↓ ← →`,
- *   `⇞ ⇟` Page Up and Down, `↖ ↘` Home and End. Space stays a word: a Mac
- *   has no symbol for it that reads.
+ * - **A modified letter is a capital**, as it is printed on the key: `⌃V`. A
+ *   letter on its own is the character typed and keeps its case: `j` and `J`
+ *   are two different keys.
+ * - **Named keys are their symbols** (`NAMED`). Space stays a word: a Mac has
+ *   no symbol for it that reads.
  * - **A sequence is its keys apart by a space**: `<C-w>v` is `⌃W v`; a list
  *   already apart (`<C-j> <C-k>`, `j/k`) keeps its separators.
  *
- * That is the notation DevHub keeps keys in. What a person reads on a machine
- * that is not a Mac is `displayKeys`'s rewriting of it (`Super+Q`, `Ctrl+J`).
+ * That is the notation DevHub keeps keys in; what a person reads is
+ * `displayKeys`'s.
  *
- * Anything that is not a key in one of those notations is left as written,
- * so the function is safe on text already in this notation (`⌃V` is `⌃V`)
- * and on a hint that is a word (`:write`).
+ * Anything that is not a key in one of those notations is left as written, so
+ * text already in this notation and a hint that is a word (`:write`) pass
+ * through.
  */
 
-/** The last function key there is a code for: `F1` … `F24`. */
+import { isOneCharacter } from "./graphemes.js";
+
 const LAST_FUNCTION_KEY = 24;
 
 /** The function keys, as a sentence names them. */
 export const FUNCTION_KEYS = `F1…F${String(LAST_FUNCTION_KEY)}`;
 
-/** Whether a key's name is a function key's (`FUNCTION_KEYS`). */
 export function isFunctionKey(name: string): boolean {
   const n = /^F([1-9]\d?)$/u.exec(name)?.[1];
   return n !== undefined && Number(n) <= LAST_FUNCTION_KEY;
 }
 
-/** The modifiers in the order a Mac writes them. */
 const ORDER = ["⌃", "⌥", "⇧", "⌘"] as const;
 
 /** Each notation's name for a modifier, lower-cased. */
@@ -159,21 +148,19 @@ function baseKey(
   const named = NAMED[lower];
   if (named !== undefined && (bracketed || modified || BARE.has(lower)))
     return named;
-  if (named !== undefined && [...text].length === 1) return named;
+  if (named !== undefined && isOneCharacter(text)) return named;
   if (isFunctionKey(text.toUpperCase())) return text.toUpperCase();
-  if ([...text].length !== 1) return undefined;
+  if (!isOneCharacter(text)) return undefined;
   return modified ? text.toUpperCase() : text;
 }
 
-/** Modifier symbols plus a key, the modifiers in the Mac's order. */
 function written(mods: ReadonlySet<string>, key: string): string {
   return ORDER.filter((m) => mods.has(m)).join("") + key;
 }
 
 /**
- * One key with its modifiers, in any of the notations above (`<C-v>`,
- * `C-v`, `Ctrl-V`, `Ctrl+v`, `^v`, `⌃V`, `<CR>`, `Return`, `esc`), or
- * undefined when the text is not one.
+ * One key with its modifiers, in any notation; undefined when the text is not
+ * one.
  */
 export function keyCap(text: string): string | undefined {
   const bracket = /^<([^<>]+)>$/u.exec(text);
@@ -235,12 +222,7 @@ function vimSequence(text: string): string[] | undefined {
   return keys;
 }
 
-/**
- * Keys as a hint shows them (`formatKeys("<C-j> <C-k>")` is `⌃J ⌃K`,
- * `formatKeys("Ctrl-X")` is `⌃X`, `formatKeys("j/k")` is `j/k`): each
- * word that is a key in another notation, in this one; anything else as
- * it was.
- */
+/** Keys as a hint shows them: `<C-j> <C-k>` is `⌃J ⌃K`, `j/k` is `j/k`. */
 export function formatKeys(text: string): string {
   return text
     .split(/(\s+|\/)/u)
@@ -263,10 +245,9 @@ export type Platform = (typeof PLATFORMS)[number];
 export const OFF_MAC: readonly Platform[] = ["windows", "linux"];
 
 /**
- * The platform this code runs on: the renderer's user agent. Main has no
- * user agent worth reading (Node's own `navigator` says `Node.js`), so there
- * `process.platform` decides. The one place that tells the host's
- * platform; everything else derives from it.
+ * The platform this code runs on, told here alone: the renderer's user agent.
+ * Main has no user agent worth reading (Node's own `navigator` says `Node.js`),
+ * so there `process.platform` decides.
  */
 export function hostPlatform(): Platform {
   const host = (
@@ -287,14 +268,11 @@ export function hostPlatform(): Platform {
 }
 
 /**
- * Which keyboard a person is reading hints for. DevHub keeps every key in
- * the Mac's notation above, and `displayKeys` writes it for the machine it is
- * shown on: the Mac's signs, or the names a PC's keys carry (the same on
- * Windows and Linux).
+ * Which keyboard a person is reading hints for: the Mac's signs, or the names a
+ * PC's keys carry (the same on Windows and Linux).
  */
 export type KeyPlatform = "mac" | "other";
 
-/** The host's keyboard, as `displayKeys` writes for it (`hostPlatform`). */
 export function hostKeyPlatform(): KeyPlatform {
   return hostPlatform() === "mac" ? "mac" : "other";
 }
@@ -335,13 +313,9 @@ const KEY_WORDS: Readonly<Record<string, string>> = {
 export const NO_KEYS = "未割り当て";
 
 /**
- * Keys as the person reads them on the machine they are shown on: the one
- * place every key DevHub shows is written (a tooltip, a keycap, a hint, a
- * menu's key column). Keys in any notation above (`<C-d>`, `Cmd+Q`, `⌘↩`)
- * are first put in this one (`formatKeys`), then written for the machine:
- * unchanged on a Mac (`⌘Q ⇧N`, `⌃D`), and elsewhere as the names printed on
- * the keys, `Super+Enter`, `Super+Q Shift+N`, `Ctrl+J`. Text that is not keys
- * passes through; sentences may be given whole.
+ * Keys as the person reads them on the machine they are shown on: the one place
+ * every key DevHub shows is written (a tooltip, a keycap, a hint, a menu's key
+ * column). Text that is not keys passes through; sentences may be given whole.
  */
 export function displayKeys(
   text: string,
@@ -372,6 +346,6 @@ function inWords(keys: string, modifier: typeof PC_MODIFIER): string {
   );
 }
 
-/** A tooltip's words for something with keys: `名前（⌘P）`; the name alone with none. */
+/** A tooltip's words for something with keys: `名前（⌘P）`. */
 export const withKeys = (name: string, keys: string | undefined): string =>
   keys === undefined || keys === "" ? name : `${name}（${keys}）`;

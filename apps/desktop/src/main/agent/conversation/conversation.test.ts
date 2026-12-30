@@ -13,8 +13,8 @@ import { HandClock } from "../../../model/clock.testKit.js";
 import { aPendingMessage } from "../../../model/conversation.testKit.js";
 import type { Clock } from "../../../model/clock.js";
 import { SLEEP_OFF } from "./sleepPlan.js";
-import { conversationWith, claudeOn } from "./ports.testKit.js";
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { conversationWith } from "./ports.testKit.js";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
 	liveTurn,
 	settle,
@@ -26,6 +26,7 @@ import {
 	drawnAs,
 	answeringCli,
 	ids,
+	claudeUpOn,
 } from "./conversation.testKit.js";
 import { FakeHost } from "./fakeHost.testKit.js";
 import {
@@ -41,10 +42,6 @@ import { HostLinkFailure } from "./hostFailure.js";
 import { SendLedger } from "../../../model/sendLedger.js";
 import { NOTICE_WORDS } from "../../../model/noticeWords.js";
 import { noticeAccount } from "./noticeAccount.testKit.js";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../../model/scratch.testKit.js";
 import { join } from "node:path";
 import { CONFIG_SCHEMA_VERSION } from "../../../model/configTables/index.js";
 import { RunningSettings } from "../../shell/runningSettings.js";
@@ -55,14 +52,13 @@ import {
 } from "../../shell/agentConversations.js";
 import { spelled } from "../../../model/tomlPath.js";
 import { settingsIn } from "../../shell/runningSettings.testKit.js";
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
 describe("a conversation followed live", () => {
 	it("says another request and what was said last at rest in its facts, whatever its status", async () => {
 		const host = new FakeHost();
 		scriptedCli(host);
-		const asked = claudeOn(host);
-		asked.start();
-		await settle();
+		const asked = await claudeUpOn(host);
 		expect(asked.facts()).toMatchObject({ asking: [], lastAtRest: undefined });
 		await asked.submit("Run pwd with Bash", []);
 		await settle();
@@ -89,7 +85,7 @@ describe("a conversation followed live", () => {
 		const { host, conversation } = await liveTurn();
 		const { transcript, lost } = conversation.reading();
 		expect(lost).toBeUndefined();
-		expect(transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(transcript.state).toEqual({ kind: "ready", turn: "none" });
 		expect(transcript.requests).toEqual([]);
 		const sent = host.inLog
 			.map(({ line }) => JSON.parse(line))
@@ -101,7 +97,6 @@ describe("a conversation followed live", () => {
 			"assistant:msg_02:0",
 			"turn:1",
 		]);
-		// Each write names how far into the journal the conversation was.
 		const after = (text: string) =>
 			host.journal.find((each) => each.line.includes(text))!.offset;
 		expect(host.inLog.map((each) => each.afterOffset)).toEqual([
@@ -121,7 +116,6 @@ describe("a conversation followed live", () => {
 		);
 		const folded = events.reduce<Transcript>(
 			(transcript, { event }) => applyEvent(transcript, event),
-			// What it starts from: nothing of its past read yet.
 			UNREAD_TRANSCRIPT,
 		);
 		const { asOf, ...held } = conversation.snapshot().transcript;
@@ -140,9 +134,7 @@ describe("a conversation attached again after DevHub restarts", () => {
 		await conversation.stop();
 		const writes = host.inLog.length;
 
-		const again = claudeOn(host, "boot-b");
-		again.start();
-		await settle();
+		const again = await claudeUpOn(host, "boot-b");
 		expect(again.reading().transcript).toEqual(live);
 		expect(host.inLog).toHaveLength(writes);
 		await again.stop();
@@ -158,9 +150,7 @@ describe("a conversation attached again after DevHub restarts", () => {
 		});
 		const said = hushed("error");
 
-		const again = claudeOn(host, "boot-b");
-		again.start();
-		await settle();
+		const again = await claudeUpOn(host, "boot-b");
 		expect(again.reading().transcript).toEqual(live);
 		expect(said).toHaveBeenCalledWith(
 			expect.stringContaining("cannot be read, skipped"),
@@ -174,7 +164,6 @@ describe("a conversation attached again after DevHub restarts", () => {
 		const seen: {
 			status: string;
 			restoring: boolean;
-			/** What the page is told: its past is not all there yet. */
 			unread: boolean;
 		}[] = [];
 		const again: AgentConversation = conversationWith({
@@ -191,7 +180,6 @@ describe("a conversation attached again after DevHub restarts", () => {
 		});
 		again.start();
 		await settle();
-		// The past turn ran again: working, and every reading of it restoring.
 		expect(seen.some((one) => one.status === "working")).toBe(true);
 		expect(
 			seen
@@ -202,7 +190,6 @@ describe("a conversation attached again after DevHub restarts", () => {
 			observeConversation(again.reading()).standing?.rereading,
 		).toBeUndefined();
 		expect(again.reading().restoring).toBeUndefined();
-		// The page is told once the past is all read, and not before.
 		expect(seen.at(-1)?.unread).toBe(false);
 		expect(again.reading().transcript.restoring).toBe(false);
 		expect(again.facts().journalRead).toBe(true);
@@ -219,16 +206,12 @@ describe("a conversation attached again after DevHub restarts", () => {
 	it("replays a request as still open when DevHub had not answered it", async () => {
 		const host = new FakeHost();
 		scriptedCli(host);
-		const conversation = claudeOn(host);
-		conversation.start();
-		await settle();
+		const conversation = await claudeUpOn(host);
 		await conversation.submit("Run pwd with Bash", []);
 		await settle();
 		await conversation.stop();
 
-		const again = claudeOn(host, "boot-b");
-		again.start();
-		await settle();
+		const again = await claudeUpOn(host, "boot-b");
 		expect(again.reading().transcript.requests.map((each) => each.id)).toEqual([
 			"perm-1",
 		]);
@@ -240,9 +223,7 @@ describe("a command", () => {
 	it("that could not be written is refused and leaves no trace", async () => {
 		const host = new FakeHost();
 		scriptedCli(host);
-		const conversation = claudeOn(host);
-		conversation.start();
-		await settle();
+		const conversation = await claudeUpOn(host);
 		const before = conversation.snapshot();
 		host.refuseWrite = true;
 		await expect(
@@ -260,9 +241,7 @@ describe("a command", () => {
 	it("that was written answers with the facts' write count, which only rises", async () => {
 		const host = new FakeHost();
 		scriptedCli(host);
-		const conversation = claudeOn(host);
-		conversation.start();
-		await settle();
+		const conversation = await claudeUpOn(host);
 		const before = conversation.facts().written;
 		host.onWrite = () => undefined;
 		const first = await conversation.command({
@@ -282,9 +261,7 @@ describe("a command", () => {
 	it("counted before a restart is counted again by the replay, so a receipt is still reached", async () => {
 		const host = new FakeHost();
 		scriptedCli(host);
-		const conversation = claudeOn(host);
-		conversation.start();
-		await settle();
+		const conversation = await claudeUpOn(host);
 		host.onWrite = () => undefined;
 		const receipt = await conversation.command({
 			kind: "mcp",
@@ -292,9 +269,7 @@ describe("a command", () => {
 		});
 		await conversation.stop();
 
-		const again = claudeOn(host, "boot-b");
-		again.start();
-		await settle();
+		const again = await claudeUpOn(host, "boot-b");
 		expect(again.facts().written).toBe(receipt.written);
 		await again.stop();
 	});
@@ -330,9 +305,7 @@ describe("a message DevHub injects", () => {
 	it("is written under the adapter's id, and the facts the orchestrator reads say it is sending", async () => {
 		const host = new FakeHost();
 		scriptedCli(host);
-		const conversation = claudeOn(host);
-		conversation.start();
-		await settle();
+		const conversation = await claudeUpOn(host);
 		// The CLI takes it in silence: what matters is the line and the facts.
 		host.onWrite = () => undefined;
 		await conversation.given(
@@ -357,12 +330,8 @@ describe("a message DevHub injects", () => {
 describe("the account of what DevHub wrote, broken", () => {
 	it("is said by the one fold that keeps it, the adapter's: one notice for each log line, and the turn goes on", async () => {
 		const { conversation } = await turns([]);
-		const errors: string[] = [];
-		const warnings: string[] = [];
-		const error = console.error;
-		const warn = console.warn;
-		console.error = (line: string) => errors.push(line);
-		console.warn = (line: string) => warnings.push(line);
+		const errors = hushed("error");
+		const warnings = hushed("warn");
 		// The ledger loses count while the turn goes: no message it holds is an entry.
 		const lost = vi
 			.spyOn(SendLedger.prototype, "isEntered")
@@ -372,12 +341,10 @@ describe("the account of what DevHub wrote, broken", () => {
 			await settle();
 		} finally {
 			lost.mockRestore();
-			console.error = error;
-			console.warn = warn;
 		}
-		const logged = warnings.filter((line) =>
-			line.includes("the send ledger broke"),
-		);
+		const logged = warnings.mock.calls
+			.map((call) => String(call[0]))
+			.filter((line) => line.includes("the send ledger broke"));
 		// Both checks the ledger lost count on broke it: each is logged once.
 		expect(logged).toEqual([
 			expect.stringMatching(
@@ -387,8 +354,7 @@ describe("the account of what DevHub wrote, broken", () => {
 				/^\[devhub\] claude [^:]*: the send ledger broke: it refused \(turn turn:1 answers message sent:1, which is no entry\)/u,
 			),
 		]);
-		expect(errors).toEqual([]);
-		// And said once: a notice for each line logged, nothing more.
+		expect(errors).not.toHaveBeenCalled();
 		const { entries } = conversation.reading().transcript;
 		const said = entries.flatMap((entry) =>
 			entry.kind === "notice" &&
@@ -399,7 +365,6 @@ describe("the account of what DevHub wrote, broken", () => {
 		expect(said).toEqual(
 			logged.map((line) => line.replace(/^\[devhub\] /u, "")),
 		);
-		// The lines went through: the answer and the turn's end are there.
 		expect(entries.map((entry) => entry.kind)).toEqual(
 			expect.arrayContaining(["user", "assistant", "turn-end"]),
 		);
@@ -415,9 +380,7 @@ describe("the account of what DevHub wrote, broken", () => {
 describe("a setting chosen", () => {
 	it("writes the lines that set it and takes them back as sent, so the CLI's answer is expected", async () => {
 		const host = new FakeHost();
-		const conversation = claudeOn(host);
-		conversation.start();
-		await settle();
+		const conversation = await claudeUpOn(host);
 		await conversation.configure("model", "opus");
 		expect(JSON.parse(host.inLog.at(-1)!.line)).toEqual({
 			type: "control_request",
@@ -441,9 +404,7 @@ describe("a setting chosen", () => {
 describe("a line printed while DevHub's write is still in flight", () => {
 	it("is fed only after that write has been taken back as sent, so an answer never precedes its question", async () => {
 		const host = new FakeHost();
-		const conversation = claudeOn(host);
-		conversation.start();
-		await settle();
+		const conversation = await claudeUpOn(host);
 		// The CLI answers inside the write, before the write has returned: the
 		// journal has the answer before the caller could have called `sent`.
 		host.slowWrites = true;
@@ -459,7 +420,7 @@ describe("a line printed while DevHub's write is still in flight", () => {
 		await conversation.configure("mode", "plan");
 		await settle();
 		const { transcript } = conversation.reading();
-		expect(transcript.state.phase).not.toBe("broken");
+		expect(transcript.state.kind).not.toBe("broken");
 		expect(transcript.session.mode.current).toBe("plan");
 		await conversation.stop();
 	});
@@ -471,7 +432,7 @@ describe("a line the adapter cannot read", () => {
 		host.print(BRITTLE_LINE);
 		await settle();
 		const { transcript } = conversation.reading();
-		expect(transcript.state).toMatchObject({ phase: "ready" });
+		expect(transcript.state).toMatchObject({ kind: "ready" });
 		expect(transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",
 			level: "warning",
@@ -503,13 +464,13 @@ describe("a line the adapter cannot read", () => {
 		await settle();
 		const { state } = conversation.reading().transcript;
 		expect(state).toEqual({
-			phase: "broken",
+			kind: "broken",
 			failure: {
 				code: "protocol_mismatch",
 				detail: "assistant.message.content: expected an array",
 			},
 		});
-		expect(events.at(-1)?.event).toEqual({ type: "state", state });
+		expect(events.at(-1)?.event).toEqual({ kind: "state", state });
 		expect(
 			await drawnAs(conversation.command({ kind: "interrupt" })),
 		).toMatchObject({
@@ -523,46 +484,35 @@ describe("a line the adapter cannot read", () => {
 });
 
 describe("a reply the protocol demands", () => {
-	it("is not written again when the line that demanded it is replayed", async () => {
-		const host = new FakeHost();
-		const hook = JSON.stringify({
+	const hookCall = (request_id: string) =>
+		JSON.stringify({
 			type: "control_request",
-			request_id: "c1",
+			request_id,
 			request: { subtype: "hook_callback" },
 		});
-		const live = claudeOn(host);
-		live.start();
-		await settle();
+
+	it("is not written again when the line that demanded it is replayed", async () => {
+		const host = new FakeHost();
+		const hook = hookCall("c1");
+		const live = await claudeUpOn(host);
 		host.print(hook);
 		await settle();
 		await live.stop();
 		const written = host.inLog.length;
 
-		const again = claudeOn(host, "boot-b");
-		again.start();
-		await settle();
+		const again = await claudeUpOn(host, "boot-b");
 		expect(host.inLog).toHaveLength(written);
 		await again.stop();
 	});
 
 	it("is written when DevHub stopped before it answered", async () => {
 		const host = new FakeHost();
-		const live = claudeOn(host);
-		live.start();
-		await settle();
+		const live = await claudeUpOn(host);
 		await live.stop();
 		// Printed while no DevHub was following: nobody has answered it yet.
-		host.print(
-			JSON.stringify({
-				type: "control_request",
-				request_id: "c2",
-				request: { subtype: "hook_callback" },
-			}),
-		);
+		host.print(hookCall("c2"));
 
-		const again = claudeOn(host, "boot-b");
-		again.start();
-		await settle();
+		const again = await claudeUpOn(host, "boot-b");
 		expect(JSON.parse(host.inLog.at(-1)!.line)).toMatchObject({
 			response: { subtype: "error", request_id: "c2" },
 		});
@@ -571,16 +521,8 @@ describe("a reply the protocol demands", () => {
 
 	it("is written at once", async () => {
 		const host = new FakeHost();
-		const conversation = claudeOn(host);
-		conversation.start();
-		await settle();
-		host.print(
-			JSON.stringify({
-				type: "control_request",
-				request_id: "c1",
-				request: { subtype: "hook_callback" },
-			}),
-		);
+		const conversation = await claudeUpOn(host);
+		host.print(hookCall("c1"));
 		await settle();
 		expect(JSON.parse(host.inLog.at(-1)!.line)).toMatchObject({
 			type: "control_response",
@@ -591,21 +533,14 @@ describe("a reply the protocol demands", () => {
 });
 
 describe("a settings file DevHub cannot use", () => {
-	// The settings a GUI Agent's conversation asks on every change —
-	// `[agents]`' usage-limit and cache settings — come from the one object
-	// that owns the file, as `wireAgents` hands them over. A file DevHub
-	// cannot use used to make those questions throw, and the conversation
-	// took that for a failure it did not expect and stopped following.
+	// A conversation asks for its `[agents]` settings on every change, of the one
+	// object that owns the file, as `wireAgents` hands them over.
 	let directory: string;
 	let file: string;
 
 	beforeEach(() => {
-		directory = makeScratchDir("conversation-settings");
+		directory = makeTempDir("conversation-settings-");
 		file = join(directory, "settings.toml");
-	});
-
-	afterEach(() => {
-		removeScratchDir(directory);
 	});
 
 	const VERSION = `version = ${String(CONFIG_SCHEMA_VERSION)}`;

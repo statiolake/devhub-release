@@ -1,10 +1,6 @@
 /**
  * What git says of a repository: its branches, its worktrees, its remotes, and
  * where a folder stands among them. Nothing here changes anything.
- *
- * Each question is asked in one place, and every reader of its answer asks it
- * there. Whether "there is no repository" is an answer or a failure is each
- * question's own to say (`askGit`, `git.ts`).
  */
 
 import { OBJECT_ID } from "../../model/objectId.js";
@@ -20,6 +16,7 @@ import {
 	readTopAnswer,
 	type WorkTreePlace,
 	TOP_ARGUMENTS,
+	isWorkTreeTop,
 } from "./folderInGit.js";
 import {
 	issueFromBranch,
@@ -57,7 +54,6 @@ import { saidLines } from "../../model/cutText.js";
 
 const BRANCHES = "refs/heads/";
 const REMOTE_BRANCHES = "refs/remotes/";
-/** What `for-each-ref` lists every branch by, the clone's own and its remotes'. */
 const EVERY_BRANCH = [BRANCHES, REMOTE_BRANCHES];
 
 /** A local branch by its whole name: a tag of the same name is never taken for it. */
@@ -66,43 +62,24 @@ export const branchRef = (branch: string): string => `${BRANCHES}${branch}`;
 const remoteRef = (remote: string, branch: string): string =>
 	`${REMOTE_BRANCHES}${remote}/${branch}`;
 
-/** The local branch `ref` is; undefined for a ref of another kind. */
 const branchOfRef = (ref: string): string | undefined =>
 	ref.startsWith(BRANCHES) ? ref.slice(BRANCHES.length) : undefined;
 
-/** What DevHub knows about the repository a workspace sits in. */
 export interface RepositoryFacts {
 	/** Every checkout git lists, the main one first. */
 	readonly worktrees: readonly ListedWorktree[];
-	/** The main worktree, whichever worktree was asked. */
 	readonly mainWorktree: string;
 	/**
-	 * The root of the checkout the directory is *in*.
-	 *
-	 * The same as `mainWorktree` for the repository itself, and a different path
-	 * for one of its worktrees — so the two together are what says which of the
-	 * two a directory belongs to.
-	 *
-	 * Read separately from the asked-for directory, because that directory is
-	 * often neither: a workspace opened at `repo/packages/app` is a subdirectory,
-	 * and comparing *it* to `mainWorktree` says "not the main worktree", which is
-	 * true and is not the question. That comparison is what made a plain
-	 * subdirectory read as a worktree, and offered to remove it as one.
+	 * The root of the checkout the directory is *in*, which is often neither that
+	 * directory nor `mainWorktree` (`WorkspaceRepository.worktree`).
 	 */
 	readonly worktree: string;
-	/** The branch checked out here, or nothing when the head is detached. */
+	/** Nothing when the head is detached. */
 	readonly branch: string | undefined;
 	/**
-	 * The checkout has no commits yet.
-	 *
-	 * A clone of an empty repository is a real repository in a real state, and
-	 * not a failure: `git clone` prints a warning and exits zero, and the person
-	 * who has just made a repository on GitHub and cloned it is exactly the
-	 * person this happens to. It is a field rather than an absence because every
-	 * question that is answered differently here — what the row says, whether a
-	 * worktree can be cut from it, whether a status poll is worth running — is
-	 * answered by asking *this*, and a `branch` with no commit under it is
-	 * otherwise indistinguishable from a branch with one.
+	 * The checkout has no commits yet: a clone of an empty repository, which is a
+	 * real state and not a failure (`git clone` prints a warning and exits zero).
+	 * `branch` alone cannot tell it: it is named all the same.
 	 */
 	readonly unborn: boolean;
 	/**
@@ -129,11 +106,6 @@ export interface RepositoryFacts {
 	 * `main` — the trunk of somebody else's repository — for every branch in
 	 * every fork.
 	 *
-	 * The upstream is only taken when it is a branch of `origin` other than
-	 * `origin`'s default branch: a branch tracking the trunk it was started
-	 * from is not pushed there, and a branch of another remote is not the
-	 * owner's head. See `remoteBranchOf`.
-	 *
 	 * Absent when the branch has neither — nobody has pushed it and it tracks
 	 * nothing — and the caller falls back to the local name, which is what the
 	 * branch will be called the first time somebody pushes it.
@@ -152,14 +124,10 @@ export interface RepositoryFacts {
 	 */
 	readonly defaultBranch: string | undefined;
 	/**
-	 * `upstream`, when the clone has one — the repository this one was forked
-	 * from, by the name `gh repo fork` gives it.
-	 *
-	 * Read because Issues and pull requests do not live where the branch does in
-	 * a fork. `origin` is the person's own fork: its Issues are either turned off
-	 * or independently numbered, so `#128` in a branch name means an Issue in
-	 * `upstream` and asking `origin` about it answers about the wrong repository
-	 * or about nothing at all.
+	 * `upstream`, when the clone has one: the repository this one was forked from,
+	 * by the name `gh repo fork` gives it. A fork's own Issues are either turned
+	 * off or independently numbered, so `#128` in a branch name means an Issue in
+	 * `upstream`.
 	 */
 	readonly upstream: RemoteIdentity | undefined;
 }
@@ -204,16 +172,12 @@ const STATUS = [
 ] as const;
 
 /**
- * Is there work here that removing this folder would destroy?
+ * Is there work here that removing this folder would destroy? An untracked file
+ * is work too: a folder deleted out from under it is the one way to lose it
+ * with no reflog to go back to.
  *
- * `git status --porcelain` with untracked files included, because an untracked
- * file is work too: it is the thing somebody has written and not yet added, and
- * a folder deleted out from under it is the one way to lose it with no reflog
- * to go back to.
- *
- * `undefined` means DevHub could not tell — git would not answer — which is
- * deliberately different from "clean". Nothing destructive is offered on a
- * maybe.
+ * `undefined` means DevHub could not tell, git not answering, which is not
+ * "clean".
  */
 export async function readDirty(git: GitIn): Promise<boolean | undefined> {
 	return readChanges(git).then(
@@ -364,7 +328,6 @@ function stateOf(xy: string): GitFileState {
 /** git's stand-in for "no object": an unborn HEAD's commit, a blob that is not there. */
 const isNoObject = (id: string): boolean => /^0*$/u.test(id);
 
-/** The index's blob, where it has one. */
 function indexed(blob: string): { readonly index?: string } {
 	return isNoObject(blob) ? {} : { index: blob };
 }
@@ -420,25 +383,13 @@ export async function readCommit(
 }
 
 /**
- * How many commits are here that the branch's upstream does not have.
- *
- * `0` for a branch that is level with what it tracks, and `undefined` for a
- * branch with nothing to compare against — one nobody has pushed yet, or a
- * repository with no remotes. Those two are one answer here because they are
- * one answer to the question being asked: *is there anything to push?* is
- * unanswerable without an upstream, and a number invented for that case would
- * be a button offered for work that has nowhere to go.
- *
- * `@{u}` is git's own name for "whatever this branch tracks", so the comparison
- * follows a branch that was pushed somewhere other than `origin` and a fork
- * whose upstream is the fork. Reading it fails loudly for a repository git
- * cannot run in and quietly for a branch with no upstream, which is the same
- * split `askGit` makes everywhere else.
+ * `WorkspaceRepository.ahead`, against whatever git says the branch tracks: a
+ * branch pushed somewhere other than `origin`, and a fork whose upstream is the
+ * fork, are followed.
  */
 export async function readAhead(
 	command: GitCommand,
 	directory: string,
-	/** The branch checked out there (`RepositoryFacts.branch`). */
 	branch: string | undefined,
 ): Promise<number | undefined> {
 	// A detached HEAD tracks nothing.
@@ -501,19 +452,16 @@ export function branchCommand(root: string): string {
 	return `git -C ${readableShellWord(root)} branch <ブランチ名>`;
 }
 
-/** Why DevHub locks the worktrees it creates. */
 export const WORKTREE_LOCK_REASON =
 	"devhub: keeps git worktree prune in a dev container from forgetting it";
 
 /**
- * The same, of one made for the orchestrator's side. The lock is where who made
- * a worktree is written down: it is git's own record of it, there for as long
- * as the worktree, whatever Workspace opens on it. One without this was made by
- * the person, or by nobody known.
+ * `WORKTREE_LOCK_REASON`, of a worktree made for the orchestrator's side. The
+ * lock is git's own record of the worktree, there for as long as it is,
+ * whatever Workspace opens on it.
  */
 export const ORCHESTRATOR_LOCK_REASON = `${WORKTREE_LOCK_REASON}; made for the orchestrator`;
 
-/** Whether DevHub made worktree `worktree` for the orchestrator's side. */
 export async function madeForOrchestrator(
 	git: GitIn,
 	worktree: string,
@@ -531,7 +479,6 @@ export async function madeForOrchestrator(
 export async function readRepository(
 	command: GitCommand,
 	directory: string,
-	/** Abandons the reads below, and kills whichever git is in flight. */
 	cancel?: CancellationToken,
 ): Promise<RepositoryFacts | undefined> {
 	const git = gitIn(command, directory);
@@ -539,8 +486,7 @@ export async function readRepository(
 	if (records === undefined) return undefined;
 	const mainWorktree = records[0]?.path;
 	if (mainWorktree === undefined) return undefined;
-	// Where this checkout starts, which is not where DevHub was asked to look:
-	// the workspace may be any directory inside it.
+	// Where this checkout starts, which is not where DevHub was asked to look.
 	const where = await standing(git, IN_WORK_TREE, cancel);
 	if (where === undefined) return undefined;
 	const worktree = where.toplevel;
@@ -655,7 +601,7 @@ export function despiteOutsiders<T>(
 export type CheckoutAnswer =
 	/** The top of a clone's own checkout: not a linked worktree, not bare, with an `origin`. */
 	| { readonly kind: "main" }
-	/** git answered, and it is not one; `why` says which way. */
+	/** `why` says which way. */
 	| {
 			readonly kind: "not";
 			readonly why:
@@ -669,17 +615,12 @@ export type CheckoutAnswer =
 	| { readonly kind: "unknown"; readonly reason: string };
 
 /**
- * Is `git.folder` a clone's main checkout? The one question every caller that
- * decides by it asks (`agent new --branch`/`--worktree-name`), on the
- * folder's own machine and at the moment it matters — never read off the
- * Sidebar's last status round, whose failure (a loaded host's timeout) leaves
- * no repository facts and so read as "no repository".
+ * Is `git.folder` a clone's main checkout? Never read off the Sidebar's last
+ * status round (`docs/orchestrator.md`, "A clone's main checkout is git's
+ * answer, asked when it matters").
  *
  * Only git's own "not a git repository" is the answer "no repository"; every
- * other way git can fail (a timeout, a connection error, an exit with its
- * stderr) is `unknown`, with git's reason as `runGit` words it. The timeout is
- * `runGit`'s for a read of the local repository, as for every other such git
- * on any machine (`LOCAL_TIMEOUT_MS`).
+ * other way git can fail is `unknown`, with git's reason as `runGit` words it.
  */
 export async function readCheckout(
 	git: GitIn,
@@ -711,7 +652,7 @@ export async function readCheckout(
 			reason: failureText(notAsAsked(output, git.runtime, git.folder)),
 		};
 	if (place.bare) return { kind: "not", why: "bare" };
-	if (place.prefix !== "") return { kind: "not", why: "subfolder" };
+	if (!isWorkTreeTop(place)) return { kind: "not", why: "subfolder" };
 	if (isLinkedWorktree(place)) return { kind: "not", why: "worktree" };
 	let remotes: readonly string[];
 	try {
@@ -727,10 +668,7 @@ export async function readCheckout(
 
 /**
  * What a branch is called on the remote, or nothing when it has no remote at
- * all.
- *
- * Asks git for both destinations at once and takes the push destination when
- * there is one — see `pushBranch` for why that order and not the reverse.
+ * all (`RepositoryFacts.pushBranch`).
  *
  * The remote's own name comes back alongside the ref so the prefix can be taken
  * off as a string. A remote may be called `my/fork`, and then
@@ -741,7 +679,6 @@ export async function readCheckout(
 async function remoteBranchOf(
 	git: GitIn,
 	branch: string,
-	/** `origin`'s default branch, when the clone knows it. */
 	trunk: string | undefined,
 	cancel?: CancellationToken,
 ): Promise<string | undefined> {
@@ -759,39 +696,24 @@ async function remoteBranchOf(
 	const [pushRemote, push, upstreamRemote, upstream] = line.split("\t");
 	const pushed = trimRemote(pushRemote, push);
 	if (pushed !== undefined) return ownHead(branch, pushed, trunk);
-	// The upstream stands in for the push destination only where it can be
-	// the branch's own head: a branch of `origin` — the remote whose owner a
-	// pull request's head is matched against — that is not `origin`'s trunk.
-	// A branch started with `git worktree add -b feature/x … origin/main` (or
-	// `git switch -c feature/x origin/main`) tracks the trunk it came from,
-	// and `simple` then declines to answer `%(push)`; reading the upstream
-	// answered `main` for it, and the row showed whatever pull request had
-	// ever been opened from `main`. A branch tracking `upstream/main` in a
-	// fork is the same mistake with somebody else's trunk.
+	// The upstream stands in for the push destination only where it can be the
+	// branch's own head: a branch of `origin` — the remote whose owner a pull
+	// request's head is matched against — that is not `origin`'s trunk. A branch
+	// started with `git worktree add -b feature/x … origin/main` (or
+	// `git switch -c feature/x origin/main`) tracks the trunk it came from, and
+	// `simple` then declines to answer `%(push)`: its upstream would show
+	// whatever pull request was ever opened from `main`. A branch tracking
+	// `upstream/main` in a fork is the same with somebody else's trunk.
 	const tracked = trimRemote(upstreamRemote, upstream);
 	if (upstreamRemote !== "origin" || tracked === undefined) return undefined;
 	return ownHead(branch, tracked, trunk);
 }
 
 /**
- * A remote name, kept only when it can be this branch's own head.
- *
- * A pull request is this branch's only when its head *is* this branch, and the
- * remote name is what that head is matched against — so a remote name that
- * belongs to some other branch hands this row some other branch's pull
- * request. Two shapes do that, whichever of `%(push)` or `%(upstream)` said it
- * (`push.default=upstream` answers `%(push)` with the upstream):
- *
- * - **The trunk**, for a branch that is not the trunk: started from
- *   `origin/main` and tracking it.
- * - **A branch that names a different Issue**: `feature/130-…` started from
- *   `origin/feature/128-…` tracks it, sits at the same commit, and was shown
- *   #128's pull request — the "a PR with the same commit is mistaken for this
- *   branch's" report. A branch says which Issue it is about; a remote name
- *   that says another is not where it is going.
- *
- * Either way the local name stands in, which is what the branch will be
- * called the first time somebody pushes it.
+ * A remote name, kept only when it can be this branch's own head
+ * (`docs/agent-gui.md`, "Which Issue and pull request a Workspace has"). Both
+ * `%(push)` and `%(upstream)` can say another's: `push.default=upstream`
+ * answers `%(push)` with the upstream.
  */
 function ownHead(
 	branch: string,
@@ -806,7 +728,6 @@ function ownHead(
 	return remoteName;
 }
 
-/** Two branches name one Issue: the same number, in the same repository. */
 function sameBranchIssue(
 	left: BranchIssue,
 	right: BranchIssue | undefined,
@@ -835,17 +756,8 @@ function trimRemote(
 	return name.length > 0 ? name : undefined;
 }
 
-/**
- * One named remote, normalised, or nothing when the clone has no such remote.
- *
- * By name rather than by position, because the two names DevHub reads mean
- * different things: `origin` is where the branch is pushed and `upstream` is
- * where the work is discussed. A clone with neither is answered `undefined`
- * twice, which is what a repository with no remotes is.
- */
 async function remoteNamed(
 	git: GitIn,
-	/** The clone's remotes (`remoteNames`), read once by the caller. */
 	remotes: readonly string[],
 	name: string,
 	cancel?: CancellationToken,
@@ -869,13 +781,9 @@ async function remoteNamed(
 /** A worktree as git lists it: on no branch when its HEAD is detached. */
 export interface ListedWorktree extends WorktreeOnBranch {
 	/**
-	 * The branch is checked out but has no commit yet.
-	 *
-	 * A repository cloned from an empty one is in this state, and git says so
-	 * here for free: it lists the worktree with an all-zero `HEAD` and names the
-	 * branch anyway. Reading it from a command that is already run is what keeps
-	 * "there are no commits yet" from being discovered the expensive way — by
-	 * asking `rev-parse HEAD` and reading the fatal it answers with.
+	 * The branch is checked out but has no commit yet: git lists such a worktree
+	 * with an all-zero `HEAD` and names the branch anyway, so nothing has to ask
+	 * `rev-parse HEAD` and read the fatal it answers with.
 	 */
 	readonly unborn: boolean;
 	/**
@@ -889,10 +797,8 @@ export interface ListedWorktree extends WorktreeOnBranch {
 /** The lock of one a `git worktree add` is still making: git's own reason, until its files are there. */
 export const BEING_MADE = "initializing";
 
-/** What `parseWorktrees` reads. */
 const WORKTREE_LIST = ["worktree", "list", "--porcelain"];
 
-/** `git worktree list --porcelain`, as records. */
 export function parseWorktrees(output: string): readonly ListedWorktree[] {
 	const records: ListedWorktree[] = [];
 	let path: string | undefined;
@@ -929,7 +835,6 @@ export function parseWorktrees(output: string): readonly ListedWorktree[] {
 	return records;
 }
 
-/** The repository's checkouts, as git lists them now. */
 export async function listWorktrees(
 	git: GitIn,
 	cancel?: CancellationToken,
@@ -972,7 +877,7 @@ export async function listBranchCandidates(
 	return branchCandidates(refs, worktrees, remotes);
 }
 
-/** `listBranchCandidates`'s reading of git's answers. Exported for its tests. */
+/** Exported for its tests. */
 export function branchCandidates(
 	refs: string,
 	worktrees: readonly ListedWorktree[],
@@ -1034,27 +939,19 @@ export function branchCandidates(
  */
 export interface BranchWhereabouts {
 	readonly kind: "local" | "remote";
-	/** `refs/heads/x`, or `refs/remotes/fork/x`. */
 	readonly ref: string;
 }
 
 /**
  * Where this clone can see the branch, or nothing when it cannot see it at all.
  *
- * Every remote is looked at rather than `origin` alone. A pull request from a
+ * Every remote is looked at rather than `origin` alone: a pull request from a
  * fork has its branch on the fork, and a clone that has already added that fork
- * as a remote can check the branch out like any other — which is the whole of
- * the difference between "this pull request cannot be worked on here" and "it
- * can".
- *
- * The remote names come from git rather than from the ref path, because a
- * remote may be called `my/fork` and then a ref under it has one more component
- * than the pattern anybody would write.
+ * as a remote can check the branch out like any other.
  */
 export async function findBranch(
 	git: GitIn,
 	branch: string,
-	/** The clone's remotes, when the caller has read them. */
 	remotes?: readonly string[],
 ): Promise<BranchWhereabouts | undefined> {
 	const local = branchRef(branch);
@@ -1067,7 +964,6 @@ export async function findBranch(
 	return undefined;
 }
 
-/** Every branch ref of the clone, its own and its remotes'. */
 async function branchRefs(git: GitIn): Promise<ReadonlySet<string>> {
 	return new Set(
 		saidLines(
@@ -1091,11 +987,7 @@ export async function remoteNames(
 
 /**
  * The remote that is one owner's copy of the repository, if the clone has one.
- *
- * Asked about a pull request from a fork: the branch lives in `owner`'s copy,
- * and whether DevHub can offer to check it out is exactly the question of
- * whether this clone already talks to that copy. Nothing is added here — a flow
- * that assigns work is not the place to change somebody's remotes.
+ * Nothing is added here (`issueAssignments.ts` says why).
  */
 export async function remoteForRepository(
 	git: GitIn,
@@ -1112,11 +1004,8 @@ export async function remoteForRepository(
 }
 
 /**
- * Where a branch is already checked out, when it is.
- *
- * The repository root counts: a branch checked out there is a branch git will
- * refuse to give a second worktree, and the honest answer to "make a worktree
- * for it" is that the work already has a folder and this is which one.
+ * Where a branch is already checked out, when it is. The repository root
+ * counts: git refuses to give a branch checked out there a second worktree.
  */
 export async function worktreeForBranch(
 	git: GitIn,

@@ -20,13 +20,11 @@ type Act = (callback: () => unknown) => {
   then(resolve: Settle, reject: Settle): unknown;
 };
 
-/** An `act` that has begun and not ended. */
 interface Scope {
   /** Tells React that its callback is over: given when the `act` is awaited. */
   end?: Settle;
   /** Its callback is over: `end`, with what it came to. */
   over?: () => void;
-  /** Awaits it. */
   readonly ended: () => Promise<unknown>;
 }
 
@@ -35,7 +33,7 @@ interface OrderedAct extends Act {
   readonly open: Scope[];
 }
 
-/** Ends the last begun, and those before it that waited for it. */
+/** And those before it that waited for it. */
 function endLast(open: Scope[]): void {
   while (open.at(-1)?.over !== undefined) open.pop()!.over!();
 }

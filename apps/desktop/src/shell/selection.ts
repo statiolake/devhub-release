@@ -37,7 +37,6 @@ export const SELECTABLE: readonly string[] = [
   "[contenteditable]",
 ];
 
-/** True when a selection starting at `target` is one the shell allows. */
 export function isSelectable(target: EventTarget | null): boolean {
   const element =
     target instanceof Element
@@ -48,10 +47,6 @@ export function isSelectable(target: EventTarget | null): boolean {
   return element?.closest(SELECTABLE.join()) != null;
 }
 
-/**
- * Refuse selections outside the copyable regions. Returns a function that
- * removes the listener again.
- */
 export function installSelectionGuard(target: Document): () => void {
   const onSelectStart = (event: Event) => {
     if (isSelectable(event.target)) return;

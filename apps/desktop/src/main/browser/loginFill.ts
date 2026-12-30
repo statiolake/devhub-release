@@ -1,25 +1,15 @@
 /**
  * DevHub's fill of a login, or of a secret, into an Agent's page
- * (`docs/secrets.md`, "Logins in the browser"): `browser logins`,
- * `browser fill-login`, `browser fill-secret` and a script's
- * `page.fillLogin`, one implementation for every road.
+ * (`docs/secrets.md`, "Logins in the browser"), one implementation for every
+ * road.
  *
- * The Agent asks; DevHub finds the candidates (`Credentials.logins`), checks
- * the document is clean (`documentGuard.ts`), finds the fields, asks the
- * person (`Credentials.approve`), checks again that nothing changed while
- * they were asked, and fills the fields itself under its own identity
- * (`DebuggerMux.devhub`, which no Agent client hears): the value goes from
- * the store to the page in one `Input.insertText`, and the Agent learns only
- * that it was filled and how long the value was. Then the document is
- * locked until it goes.
+ * DevHub fills the fields itself under its own identity (`DebuggerMux.devhub`,
+ * which no Agent client hears): the value goes from the store to the page in
+ * one `Input.insertText`, and the Agent learns only that it was filled and how
+ * long it was.
  *
- * The fields are found as a password manager finds them — the page's first
- * visible `input[type=password]`, and the `autocomplete="username"`/`email`
- * field (else the last text field) before it — or named by ref when the
- * page is unusual. A password goes only into an `input[type=password]`,
- * whoever named the field, so it cannot be written into a field the page
- * shows or sends elsewhere. Only the top frame's document is filled: a
- * field in a frame is refused, said.
+ * A password goes only into an `input[type=password]`, whoever named the field.
+ * Only the top frame's document is filled: a field in a frame is refused, said.
  */
 
 import type { EvaluateResult } from "./pageThrown.js";
@@ -45,6 +35,7 @@ import {
 	viaWords,
 	type AskingAgent,
 	approvedBy,
+	personAsked,
 } from "../secrets/credentials.js";
 import { handedOut } from "../secrets/handedOut.js";
 import { checkStillGranted, handOut, WHILE } from "../secrets/handOut.js";
@@ -60,7 +51,7 @@ import {
 	type DocumentTouch,
 	type FillVerb,
 } from "./documentGuard.js";
-import { REFUSED_ON_FILLED } from "./policy.js";
+import { LOCKED_UNTIL } from "./policy.js";
 import { keepClipboard } from "./clipboardKept.js";
 import { devhubWorld, handOf } from "./devhubWorlds.js";
 import { framesOf, objectOf, letGo } from "./pagePoint.js";
@@ -70,41 +61,39 @@ import type { BrowserTab } from "./types.js";
 
 const OTP_FILL = "fill-login --otp";
 
-const NOW_LOCKED = `このページが変わるまで ${REFUSED_ON_FILLED}は使えない`;
-
-/** A page that shows what DevHub filled in: why it is not pictured, a clause. */
+/** Why a page that shows what DevHub filled in is not pictured: a clause. */
 export const SECRET_IN_SIGHT =
 	"DevHub が入力したシークレットの値がページに見えているため";
 
-/** Why a value in sight keeps a page from being pictured. */
 export const NOT_HIDDEN_IN_PICTURES = "画像の中の値は伏せられないため";
 
-/** Who asks for a fill, and how they may. */
 export interface FillContext extends AskingAgent {
 	readonly tab: BrowserTab;
-	/** `cli` (a verb) or `script` (`page.fillLogin`): the log's road. */
+	/** As the log has it: a verb, or `page.fillLogin`. */
 	readonly road: Exclude<AgentRoad, "cdp">;
 	readonly credentials: Credentials;
-	/** The Agent's grants now: read again after the person was asked. */
+	/** Read again after the person was asked. */
 	readonly grants: () => readonly AgentGrant[];
-	/** Clear what a site (or `EVERY_SITE`) keeps in the tab's profile, when the person chooses it. */
+	/**
+	 * What a site (or `EVERY_SITE`) keeps in the tab's profile, when the person
+	 * chooses it.
+	 */
 	readonly clearSite: (site: string) => Promise<void>;
 	readonly gone?: AbortSignal;
 }
 
-/** `fill-login`'s choices. */
 export interface LoginFillRequest {
 	readonly user?: string;
-	/** The fields, by backend node id, when the Agent names them. */
+	/** By backend node id, when the Agent names them. */
 	readonly usernameNode?: number;
 	readonly passwordNode?: number;
-	/** Fill the one-time code of the login approved last on this tab. */
+	/** The one-time code of the login approved last on this tab. */
 	readonly otp: boolean;
 }
 
 type LoginFieldRole = "user" | "password" | "otp" | "secret";
 
-/** The page's origin, or a refusal for a page that is not a site. */
+/** Refused for a page that is no site's. */
 function originOf(tab: BrowserTab): string {
 	const url = webAddress(tab.contents.getURL());
 	if (url === undefined)
@@ -114,7 +103,10 @@ function originOf(tab: BrowserTab): string {
 	return url.origin;
 }
 
-/** A `CredentialRefused` as the refusal the Agent is told (the log counts it refused). */
+/**
+ * A `CredentialRefused` becomes the refusal the Agent is told, which the log
+ * counts as refused.
+ */
 async function refusing<T>(run: () => Promise<T>): Promise<T> {
 	try {
 		return await run();
@@ -125,7 +117,7 @@ async function refusing<T>(run: () => Promise<T>): Promise<T> {
 	}
 }
 
-/** What an Agent that may not ask for a fill is told; none: it may. */
+/** None: the Agent may ask for a fill. */
 function noGrant(context: FillContext): string | undefined {
 	return context.grants().includes("fill_logins")
 		? undefined
@@ -139,9 +131,7 @@ function checkGrant(context: FillContext): Credentials {
 	return context.credentials;
 }
 
-// ------------------------------------------------------------------ logins
-
-/** `browser logins`: the page's candidates, never a value. */
+/** Never a value. */
 export async function listLogins(context: FillContext): Promise<DriverAnswer> {
 	const credentials = checkGrant(context);
 	const origin = originOf(context.tab);
@@ -172,18 +162,22 @@ export async function listLogins(context: FillContext): Promise<DriverAnswer> {
 	};
 }
 
-// ------------------------------------------------------------------ fields
-
-/** DevHub's world in the tab's top document, made afresh for each fill. */
+/** In the tab's top document now. */
 async function world(tab: BrowserTab): Promise<number> {
 	const send = handOf(tab.mux);
 	const [frameId] = await framesOf(send);
 	return devhubWorld(send, frameId, "fill");
 }
 
-/** Finds a login form's field, as a password manager does: the element, or null. */
+/**
+ * As a password manager finds a login's fields: the first
+ * `input[type=password]` in sight, and before it the `autocomplete="username"`
+ * or `email` field, else the last text field. A code's field is known by
+ * `codeFields` once `PREPARE_SOURCE` changed its `autocomplete`. Answers the
+ * element, or null.
+ */
 const FIND_LOGIN_FIELD_SOURCE = `function(role) {
-  const shown = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
+  const shown = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.visibility !== "collapse" && s.display !== "none"; };
   const inputs = [...document.querySelectorAll("input")].filter((el) => !el.disabled && !el.readOnly && shown(el));
   const password = inputs.find((el) => el.type === "password" && el.autocomplete !== "new-password") ?? inputs.find((el) => el.type === "password") ?? null;
   if (role === "password") return password;
@@ -216,7 +210,7 @@ const PREPARE_SOURCE = `function(role, focus) {
   return { ok: true, type: el.type };
 }`;
 
-/** The backend node of the field `role` finds on the page; undefined: none. */
+/** By backend node id; undefined: the page has none. */
 async function findField(
 	tab: BrowserTab,
 	context: number,
@@ -241,14 +235,14 @@ async function findField(
 	}
 }
 
-/** What the page's own script says of a field that cannot take a role. */
+/** `PREPARE_SOURCE`'s answer for a field that cannot take a role. */
 interface FieldProblem {
 	problem?: string;
 	type?: string;
 	tag?: string;
 }
 
-/** Why a field cannot take `role`, in the Agent's words; none: it can. */
+/** In the Agent's words; none: it can take `role`. */
 function fieldProblem(
 	problem: FieldProblem,
 	node: number,
@@ -271,11 +265,11 @@ function fieldProblem(
 	}
 }
 
-/** What `onField` answers of a node the page's own document does not have. */
+/** For a node the page's own document does not have. */
 const GONE = Symbol("not in the page's document");
 type Gone = typeof GONE;
 
-/** What `source` answers, called on a node in DevHub's world of the page's own document. */
+/** Called on `node` in DevHub's world of the page's own document. */
 async function onField(
 	tab: BrowserTab,
 	context: number,
@@ -303,8 +297,8 @@ async function onField(
 }
 
 /**
- * Checks `node` for `role` in DevHub's world, focusing and selecting it when
- * `focus`; throws the Agent's refusal for a field that may not take it.
+ * Focuses and selects `node` too when `focus`. Throws the Agent's refusal for a
+ * field that may not take `role`.
  */
 async function prepare(
 	tab: BrowserTab,
@@ -342,7 +336,7 @@ function checkStands(
 	checkStillGranted(() => noGrant(context), when);
 }
 
-/** Focus and select `node` of `of`, and insert `text` there: DevHub's own typing. */
+/** DevHub's own typing, over what the field held. */
 async function insert(
 	fill: FillContext,
 	of: PageDocument,
@@ -360,8 +354,8 @@ async function insert(
 }
 
 /**
- * What touched the tab's document now, by what comes of it: a fill is
- * refused, or the person is only asked first (`DocumentTouch.asks`).
+ * By what comes of it: a fill is refused, or the person is only asked first
+ * (`DocumentTouch.asks`).
  */
 function touchOf(tab: BrowserTab): {
 	readonly refuses?: DocumentTouch;
@@ -373,9 +367,8 @@ function touchOf(tab: BrowserTab): {
 }
 
 /**
- * Refused when an Agent has touched the document or one of its group's: what
- * it did, and what outlives a document taken off the tabs first, so that a reload is clean.
- * What only makes the person asked (`DocumentTouch.asks`) is not refused here.
+ * Refused for what an Agent did to the document or one of its group's. What
+ * outlives a document is taken off the tabs first, so that a reload is clean.
  */
 async function checkClean(tab: BrowserTab, verb: FillVerb): Promise<void> {
 	const { guard } = tab.mux;
@@ -386,7 +379,7 @@ async function checkClean(tab: BrowserTab, verb: FillVerb): Promise<void> {
 	throw new NotTheAgentsTurn(touchedRefusal(refuses, verb, removed, left));
 }
 
-/** The log's line of an approval: by what, and what the person was told with the question. */
+/** For the log: by what, and what the person was told with the question. */
 function approvedNote(
 	via: Parameters<typeof viaWords>[0],
 	asking: DocumentTouch | undefined,
@@ -394,17 +387,14 @@ function approvedNote(
 	return `${approvedBy(via)}${asking === undefined ? "" : `。${askedFor(asking)}と知らせた`}`;
 }
 
-/** What the Agent is told of a fill the person was asked about for `asking`. */
+/** To the Agent, of a fill the person was asked about for `asking`. */
 function askedWords(asking: DocumentTouch | undefined): string {
 	return asking === undefined
 		? ""
-		: `${askedFor(asking)}ため、マスターに確かめました。マスターは、自分で入力せず DevHub に入力させることを選びました。`;
+		: `${personAsked(askedFor(asking))}マスターは、自分で入力せず DevHub に入力させることを選びました。`;
 }
 
-/**
- * After the person was asked: the page is still the one they approved for,
- * and `asking` is what they were told of it.
- */
+/** After the person was asked. `asking`: what they were told of it. */
 function checkUnchanged(
 	context: FillContext,
 	of: PageDocument,
@@ -420,8 +410,6 @@ function checkUnchanged(
 			`${WHILE.asked}事情が変わったため、入力していません: ${askedFor(asks)}。マスターが承認したときには、そのことを知らせていません。もう一度 ${verb} してください。マスターに、そのことを知らせて確かめ直します。`,
 		);
 }
-
-// -------------------------------------------------------------------- fill
 
 /**
  * One value into `node`, once the person approved it for this page: read
@@ -473,7 +461,6 @@ function filling<Given>(
 	});
 }
 
-/** A fill's line in the credentials' log: what was filled, once it is known. */
 type FillLog = (
 	outcome: Exclude<SecretOutcome, "failed">,
 	target: string | undefined,
@@ -481,7 +468,7 @@ type FillLog = (
 	textLength?: number,
 ) => void;
 
-/** One fill asked for by an Agent, each refusal of it told to the Agent and logged. */
+/** Each refusal of it is told to the Agent and logged. */
 async function loggedFill(
 	context: FillContext,
 	action: FillVerb,
@@ -490,7 +477,7 @@ async function loggedFill(
 		origin: string,
 		log: FillLog,
 	) => Promise<DriverAnswer>,
-	/** What it was to fill, where that is known before. */
+	/** Where it is known before. */
 	asked?: string,
 ): Promise<DriverAnswer> {
 	const credentials = checkGrant(context);
@@ -499,7 +486,7 @@ async function loggedFill(
 		credentials.record({
 			by: { kind: "agent", agentId: context.agentId },
 			road: context.road,
-			tab: context.tab.id,
+			tab: context.tab.number,
 			url: origin,
 			action,
 			...(target === undefined ? {} : { target }),
@@ -517,11 +504,10 @@ async function loggedFill(
 	}
 }
 
-/** A login filled in, as the log names it. */
+/** As the log names it. */
 const loginTarget = (one: LoginCandidate): string =>
 	`${one.source} ${one.item} (${one.user})`;
 
-/** `browser fill-login` / `page.fillLogin`. */
 export function fillLogin(
 	context: FillContext,
 	request: LoginFillRequest,
@@ -625,7 +611,7 @@ async function fillPassword(
 				value.length,
 			);
 			return {
-				message: `ログイン情報を入力しました: user ${chosen.user}、パスワード ${maskOf(value.length)}${code}。${userNode === undefined ? "ユーザー ID の欄は見つからなかったので、ID は入れていません (要るなら type で入れる)。" : ""}送信はしていない: ログインボタンを click するか press-key Enter で送る。${NOW_LOCKED}。${askedWords(asking)}`,
+				message: `ログイン情報を入力しました: user ${chosen.user}、パスワード ${maskOf(value.length)}${code}。${userNode === undefined ? "ユーザー ID の欄は見つからなかったので、ID は入れていません (要るなら type で入れる)。" : ""}送信はしていない: ログインボタンを click するか press-key Enter で送る。${LOCKED_UNTIL}。${askedWords(asking)}`,
 				data: {
 					user: chosen.user,
 					filled: true,
@@ -659,8 +645,7 @@ async function fillCode(
 		throw new NotTheAgentsTurn(
 			`このページ (${origin}) にワンタイムパスワードの欄 (autocomplete="one-time-code") が見つからないため、コードを入力しませんでした。コードを求める画面に進んでから、${timeLength(LOGIN_CODE_MS)}以内に頼んでください。`,
 		);
-	// Clean still, and locked at once: nothing of the Agent's runs in
-	// between (`fillPassword`).
+	// Clean still, and locked at once: nothing of the Agent's runs in between.
 	await checkClean(tab, OTP_FILL);
 	const give = async (
 		how: string,
@@ -694,10 +679,7 @@ async function fillCode(
 	return give("ログインの承認に含まれる", of);
 }
 
-/**
- * The current code of an approved login, read from its source and put into
- * the page by `put`. Its length.
- */
+/** Read from its source as it is put into the page (`put`). Answers its length. */
 async function fillOtp(
 	chosen: LoginCandidate,
 	why: string,
@@ -719,7 +701,7 @@ async function fillOtp(
 	return code.length;
 }
 
-/** `browser fill-secret --ref eN <reference>`: a value of `[secrets] for_agents` into one field. */
+/** A value of `[secrets] for_agents`. */
 export function fillSecret(
 	context: FillContext,
 	node: number,
@@ -757,7 +739,7 @@ export function fillSecret(
 					);
 					log("ok", target, approvedNote(via, asking), value.length);
 					return {
-						message: `${chosen.item} を ${field} に入力しました: ${maskOf(value.length)}。送信はしていない。${NOW_LOCKED}${(await shownAsText(tab, node)) ? "。この欄は値を伏せずに表示するので、このページが変わるまでスクリーンショットも撮れない" : ""}。${askedWords(asking)}`,
+						message: `${chosen.item} を ${field} に入力しました: ${maskOf(value.length)}。送信はしていない。${LOCKED_UNTIL}${(await shownAsText(tab, node)) ? "。この欄は値を伏せずに表示するので、このページが変わるまでスクリーンショットも撮れない" : ""}。${askedWords(asking)}`,
 						data: {
 							ref: reference,
 							field: refOf(node),
@@ -773,9 +755,10 @@ export function fillSecret(
 	);
 }
 
-// -------------------------------------------------------------- screenshot
-
-/** Whether a field DevHub filled shows its value as text now (a "show password" toggle). */
+/**
+ * Whether a field DevHub filled is not `type=password` now (a "show password"
+ * toggle).
+ */
 async function shownAsText(tab: BrowserTab, node: number): Promise<boolean> {
 	try {
 		return (
@@ -793,9 +776,9 @@ async function shownAsText(tab: BrowserTab, node: number): Promise<boolean> {
 }
 
 /**
- * Whether the page draws a value DevHub handed out, anywhere: in another
- * field, or in the text of it or of an iframe. Asked only of a page a secret
- * was filled into.
+ * Whether a value DevHub handed out is in sight anywhere: in another field, or
+ * in the text of the page or of an iframe. Asked only of a page a secret was
+ * filled into.
  */
 async function secretDrawn(tab: BrowserTab): Promise<boolean> {
 	if (!tab.mux.guard.locked()) return false;
@@ -811,25 +794,24 @@ async function secretDrawn(tab: BrowserTab): Promise<boolean> {
 	return false;
 }
 
-/**
- * Why no picture of the tab may be taken now, whoever it is for (an image
- * cannot be masked): a field DevHub filled a secret into is not
- * `type=password`, or the page draws the value elsewhere. None: it may.
- */
+const NO_PICTURE = `スクリーンショットは撮りません (${NOT_HIDDEN_IN_PICTURES})。`;
+const ELSEWHERE = "別のページに移ってから撮ってください。";
+
+/** Whoever the picture is for: an image cannot be masked. None: it may be taken. */
 export async function screenshotRefusal(
 	tab: BrowserTab,
 ): Promise<string | undefined> {
 	const filled = tab.mux.guard.filled();
 	if (filled === undefined)
-		return "DevHub がシークレットを入力したページが、履歴から元のまま表示されています。どの欄に値があるかを確かめられないため、スクリーンショットは撮りません。ページを読み込み直すか、別のページに移ってから撮ってください。";
+		return `DevHub がシークレットを入力したページが、履歴から元のまま表示されています。どの欄に値があるかを確かめられないため、スクリーンショットは撮りません。ページを読み込み直すか、${ELSEWHERE}`;
 	for (const node of filled)
 		if (await shownAsText(tab, node))
-			return `このページでシークレットを入力した欄 (${refOf(node)}) が、いま値を伏せずに表示しているため、スクリーンショットは撮りません (${NOT_HIDDEN_IN_PICTURES})。欄を伏せた表示に戻すか (「パスワードを表示」を切る)、別のページに移ってから撮ってください。`;
+			return `このページでシークレットを入力した欄 (${refOf(node)}) が、いま値を伏せずに表示しているため、${NO_PICTURE}欄を伏せた表示に戻すか (「パスワードを表示」を切る)、${ELSEWHERE}`;
 	if (await secretDrawn(tab))
-		return `${SECRET_IN_SIGHT}、スクリーンショットは撮りません (${NOT_HIDDEN_IN_PICTURES})。値が見えない状態に戻すか、別のページに移ってから撮ってください。`;
+		return `${SECRET_IN_SIGHT}、${NO_PICTURE}値が見えない状態に戻すか、${ELSEWHERE}`;
 	return undefined;
 }
 
-/** What a one-time code is asked of the keeper for, as the person is told. */
+/** Of the keeper, as the person is told. */
 const otpFor = (agent: string, origin: string, user: string): string =>
 	`${agent} の ${origin} へのログイン (${user}) のワンタイムパスワード`;

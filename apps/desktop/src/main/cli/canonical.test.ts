@@ -1,13 +1,10 @@
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
+import { beforeAll, describe, expect, it } from "vitest";
 import { canonicalise, type CanonicalMachine } from "./canonical.js";
 import { localRuntime } from "../runtime/registry.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("canonicalising a path the CLI was given", () => {
 	let scratch: string;
@@ -15,7 +12,7 @@ describe("canonicalising a path the CLI was given", () => {
 	const here: CanonicalMachine = localRuntime();
 
 	beforeAll(() => {
-		scratch = makeScratchDir("cli-canonical");
+		scratch = makeTempDir("cli-canonical-");
 		// The scratch root itself can sit under a symlink (/var -> /private/var
 		// on macOS), so the expectations below are written against its realpath.
 		real = realpathSync(scratch);
@@ -31,7 +28,7 @@ describe("canonicalising a path the CLI was given", () => {
 		symlinkSync("../outside/new.txt", inside("relative"));
 		symlinkSync("dangling", inside("twice"));
 		symlinkSync(join(real, "outside", "none"), inside("folder"));
-		// A `..` after a link goes up from where the link leads.
+		// Up from where the link leads.
 		symlinkSync(join(real, "outside", "deep"), inside("deep"));
 		symlinkSync("deep/../new.txt", inside("up"));
 		for (const [name, there] of [
@@ -48,10 +45,6 @@ describe("canonicalising a path the CLI was given", () => {
 		symlinkSync("round", inside("about"));
 		symlinkSync("about", inside("round"));
 		await expect(canonicalise(here, inside("round"))).rejects.toThrow();
-	});
-
-	afterAll(() => {
-		removeScratchDir(scratch);
 	});
 
 	it("resolves a symlinked spelling to the one the model stores", async () => {
@@ -94,23 +87,13 @@ describe("canonicalising a path the CLI was given", () => {
 	});
 });
 
-/**
- * A host's path is resolved on the host.
- *
- * Doing it here would answer about this disk, and the two ways that goes wrong
- * are both silent: a refusal about a path that is perfectly fine over there,
- * or a *different* folder that happens to exist here under the same name. The
- * machine is a parameter precisely so this is a thing a test can watch.
- */
 describe("canonicalising a path on another machine", () => {
-	/** A filesystem that is not this one, and says so. */
 	function elsewhere(
 		tree: Readonly<Record<string, "file" | "directory">>,
 		links: Readonly<Record<string, string>> = {},
 	): CanonicalMachine & { readonly asked: string[] } {
 		const asked: string[] = [];
-		// `/` is a directory on every machine there is, and the walk up ends
-		// there; a fake without one would be testing a filesystem nobody has.
+		// Where the walk up ends, on every machine there is.
 		const all = { "/": "directory", ...tree } as const;
 		return {
 			asked,
@@ -141,10 +124,7 @@ describe("canonicalising a path on another machine", () => {
 		expect(host.asked).toContain("realpath /srv/link");
 	});
 
-	/**
-	 * The case that decides which disk answered: a path that exists here and
-	 * not there must come back as not existing.
-	 */
+	/** Which disk answered: this path is on this one. */
 	it("reports a path that exists here but not there as absent", async () => {
 		const host = elsewhere({ "/etc": "directory" });
 

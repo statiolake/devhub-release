@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""What packaging copies of the main process's dependencies.
-
-    python3 -m unittest discover -s scripts -p "*_test.py"
-"""
 
 from __future__ import annotations
 
@@ -15,7 +11,7 @@ SCRIPTS = Path(__file__).resolve().parent
 
 
 def _package_nightly():
-	"""The script, imported by path: its file name is not an identifier."""
+	"""Imported by path: the script's file name is not an identifier."""
 	spec = importlib.util.spec_from_file_location("package_nightly", SCRIPTS / "package-nightly.py")
 	assert spec is not None and spec.loader is not None
 	module = importlib.util.module_from_spec(spec)
@@ -56,7 +52,6 @@ class TestSupport(unittest.TestCase):
 
 
 class NightlyPlist(unittest.TestCase):
-	"""What only the packaged bundle's Info.plist says."""
 
 	def test_names_the_build_and_claims_devhub_links(self) -> None:
 		extra = package_nightly.nightly_plist("0.1.0", "20261113", "0123456789abcdef")
@@ -66,8 +61,6 @@ class NightlyPlist(unittest.TestCase):
 
 
 class FreshBuild(unittest.TestCase):
-	"""Packaging copies `out/` and `dist/` whole and scans every `.js` in `out/`,
-	so a file the current sources no longer emit must not survive a build."""
 
 	def test_the_build_starts_by_deleting_what_packaging_copies(self) -> None:
 		manifest = json.loads((package_nightly.DESKTOP_DIR / "package.json").read_text())

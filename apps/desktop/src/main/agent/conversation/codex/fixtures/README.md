@@ -1,16 +1,11 @@
 # Codex app-server fixtures
 
-**Every file here is hand-written, not captured.** Each is what `codex app-server`
-would print to stdout — one JSON-RPC message per line — written by hand from the
-vendored protocol types in `../protocol/` (openai/codex `rust-v0.156.1`, and
-`rust-v0.158.0` for the one file that says so). The
-Homebrew `codex` on the machine they were written on could not run, so none of
-this has been checked against a real app-server yet. The `.handwritten.ndjson`
-suffix says so wherever a file is referenced.
-
-Design §8 stage 0 captures the real thing. Captured files go next to these without
-the `.handwritten` part, scrubbed the same way these are written: paths under
-`/home/testuser`, accounts `alice@example.com`, dummy UUIDs.
+Each file is what `codex app-server` prints to stdout, one JSON-RPC message per
+line. Most are **hand-written, not captured** (`.handwritten.ndjson`): written from
+upstream's protocol types and sources at the tag each names, `rust-v0.156.1` where
+it names none, and not checked against a real app-server. The captures are at the
+end. Both are scrubbed the same way: paths under `/home/testuser`, accounts
+`alice@example.com`, dummy UUIDs.
 
 - `handshake.handwritten.ndjson` — the replies to `initialize`, `account/read`,
   `thread/start` (and its `thread/started`), `model/list` and `skills/list`, in
@@ -53,7 +48,7 @@ the `.handwritten` part, scrubbed the same way these are written: paths under
   `turn/completed` (`failed`), the command's result after the turn, and a
   delta for a message that never started.
 
-Two orderings in these files are assumptions stage 0 has to confirm: that a
+Two orderings in these files are assumptions no capture has confirmed: that a
 command's `item/started` comes before its approval request (upstream's
 `bespoke_event_handling.rs` does it that way at this tag), and that a subagent's
 `thread/started` and items arrive on the same connection after the `spawnAgent`
@@ -70,4 +65,4 @@ app-server printed, interleaved at the offsets DevHub's `in.log` recorded.
 - `codex-greeting.capture.ndjson` — a real signed-in app-server (scrubbed), one
   greeting turn (gpt-6-luna, effort low, read-only sandbox).
 
-Approvals, file changes and subagents are still only in the hand-written files.
+Approvals, file changes and subagents are only in the hand-written files.

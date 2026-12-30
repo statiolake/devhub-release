@@ -1,21 +1,10 @@
 /**
- * Main's side of running extensions (`docs/extensions.md`,
- * "Activation and processes"): what the broker may run, the approval, and
- * the extension unpacked in a part's place. Main carries none of the
- * parts' messages.
- *
- * - **What may run** (`config`): each configured extension that is
- *   `enabled` and stands as `installed` (`installedExtensions`: at its
- *   configured tag, allowed what that version asks for, and holding nothing
- *   another that runs has), with what the lock approved, its
- *   `hosts` grants and its settings over the manifest's defaults. One not
- *   installed or not allowed does not run and asks nothing: Settings ▸
- *   Extensions shows it with its Install or Allow (`service.ts`).
- * - **Delivery** (`deliver`): on this machine a part runs from the unpacked
- *   directory; elsewhere the locked asset is unpacked by digest
- *   (`deliverExtension`).
+ * Main's side of running extensions (`docs/extensions.md`, "Activation and
+ * processes"): what the broker may run, and an extension's files in a part's
+ * place.
  */
 
+import type { ExtensionKey } from "../../model/page.js";
 import type { ExtensionServiceOptions } from "./service.js";
 import type { MachineId } from "../../model/machineId.js";
 import { readFileSync } from "node:fs";
@@ -30,16 +19,14 @@ import { installedExtensions, keptAsset } from "./installed.js";
 
 export interface RunningExtensionsOptions
 	extends Pick<ExtensionServiceOptions, "root" | "lock" | "config"> {
-	/** This Mac's runtime id: a part there runs from the unpacked directory. */
 	readonly localId: MachineId;
 	readonly log: (line: string) => void;
 	/**
-	 * Why an enabled extension installed at its version does not run (its
-	 * directory gone, its manifest not this DevHub's, another holding what
-	 * it takes), or `undefined` once
-	 * it runs or is not configured: a standing notice of the repository.
+	 * Why an enabled extension installed at its version does not run, or
+	 * `undefined` once it runs or is not configured: a standing notice of the
+	 * repository.
 	 */
-	readonly said: (repository: string, why: string | undefined) => void;
+	readonly said: (repository: ExtensionKey, why: string | undefined) => void;
 	/**
 	 * The person's own commands (`userCommands.ts`), one more extension
 	 * that runs on this machine alone; `undefined` with none.
@@ -55,16 +42,15 @@ interface Runnable {
 
 export class RunningExtensions {
 	readonly #options: RunningExtensionsOptions;
-	/** What `said` last said of each repository that does not run. */
-	readonly #notRunning = new Map<string, string>();
+	readonly #notRunning = new Map<ExtensionKey, string>();
 
 	constructor(options: RunningExtensionsOptions) {
 		this.#options = options;
 	}
 
-	#runnable(): Map<string, Runnable> {
-		const found = new Map<string, Runnable>();
-		const notRunning = new Map<string, string>();
+	#runnable(): Map<ExtensionKey, Runnable> {
+		const found = new Map<ExtensionKey, Runnable>();
+		const notRunning = new Map<ExtensionKey, string>();
 		const config = this.#options.config();
 		for (const [repository, stands] of installedExtensions(
 			this.#options.root,
@@ -74,7 +60,6 @@ export class RunningExtensions {
 			const configured = config[repository]!;
 			if (!configured.enabled) continue;
 			if ("problem" in stands) notRunning.set(repository, stands.problem);
-			// Not installed or not allowed yet: Settings ▸ Extensions shows it.
 			if (stands.state !== "installed") continue;
 			const { entry, manifest, approved, directory } = stands;
 			found.set(repository, {
@@ -104,8 +89,7 @@ export class RunningExtensions {
 		return found;
 	}
 
-	/** Each change of what does not run, logged and said once. */
-	#sayNotRunning(now: ReadonlyMap<string, string>): void {
+	#sayNotRunning(now: ReadonlyMap<ExtensionKey, string>): void {
 		for (const [repository, why] of now) {
 			if (this.#notRunning.get(repository) === why) continue;
 			this.#notRunning.set(repository, why);
@@ -119,7 +103,6 @@ export class RunningExtensions {
 		}
 	}
 
-	/** What the broker may run now. */
 	config(): BrokerConfig {
 		return {
 			extensions: [...this.#runnable().values()].map(
@@ -128,8 +111,10 @@ export class RunningExtensions {
 		};
 	}
 
-	/** The extension's directory on `place`, unpacked there if need be. */
-	async deliver(repository: string, place: ToolchainRuntime): Promise<string> {
+	async deliver(
+		repository: ExtensionKey,
+		place: ToolchainRuntime,
+	): Promise<string> {
 		const runnable = this.#runnable().get(repository);
 		if (runnable === undefined) {
 			throw new Error(`${repository} is not installed and enabled`);

@@ -1,7 +1,6 @@
 /**
- * A script sent to another machine: how it is composed, how much of its
- * answer is read, and what its end means. Pure text on both ways; what
- * carries it is `RemoteShellRuntime.run`'s to say.
+ * How a script sent to another machine is composed, how much of its answer is
+ * read, and what its end means.
  */
 
 import {
@@ -24,16 +23,17 @@ import { errnoFromMessage } from "../../model/errnoSaid.js";
 export const NOTHING_TO_RUN = "a runtime exec needs a program to run";
 
 /**
- * The prefix every message composed into a remote script carries.
- *
- * A remote command may legitimately exit 127, and a remote command's own stderr
- * may legitimately say "not found". Neither can say this, because DevHub wrote
- * it, which is what makes "the program was not there" distinguishable from "the
- * program ran and was unhappy" over a transport that only returns a number.
+ * Before every message DevHub composes into a remote script. A remote command
+ * may well exit 127, and its own stderr may well say "not found"; neither can
+ * say this, which is what tells "the program was not there" from "the program
+ * ran and was unhappy" over a transport that only returns a number.
  */
 export const SCRIPT_MARKER = "devhub-exec:";
 
-/** The bounds of an answer that is read whole: one longer than `stdoutBytes` is refused, never read cut short. */
+/**
+ * For an answer that is read whole: a longer one is refused, never read cut
+ * short.
+ */
 export function wholeAnswer(stdoutBytes: number): ExecLimits {
 	return {
 		stdoutBytes,
@@ -51,34 +51,26 @@ export function wholeAnswer(stdoutBytes: number): ExecLimits {
 	};
 }
 
-/** Bounds for the small answers DevHub's own scripts give. */
 export const PROBE_LIMITS = wholeAnswer(1024 * 1024);
 
-/** How long a filesystem probe may go without an answer. */
 export const PROBE_TIMEOUT_MS = 20_000;
 
-/** Ends the script before the program, saying `why` as `exec` reads it back. */
 const stopsSaying = (why: string): string =>
 	`{ echo ${shellQuote(`${SCRIPT_MARKER} ${why}`)} >&2; exit 127; }`;
 
 /**
  * One remote command line, as one shell word.
  *
- * The shape is fixed so that every failure it can have is one DevHub wrote:
- * a working directory that is not there and a program that is not there both
+ * A working directory that is not there and a program that is not there both
  * end at `SCRIPT_MARKER` and exit 127, which is how `exec` gives the same
- * `unavailable` answer `spawn`'s `ENOENT` gives locally. Everything after that
- * is the caller's command, `exec`'d so that the shell is replaced and the exit
- * status is the command's own.
+ * `unavailable` that `spawn`'s `ENOENT` gives locally.
  *
- * `cd -P` and not `cd`: `chdir` is what `spawn` does locally, and it resolves
- * symlinks, so a `pwd` in the command sees the physical path on both machines.
- * A logical `cd` would leave `$PWD` naming a symlink and make the same command
- * answer two different things depending on which machine it ran on.
+ * `cd -P` and not `cd`: `chdir`, which is what `spawn` does locally, resolves
+ * symlinks, so `pwd` in the command is the physical path on both machines.
  *
- * The environment is *added* to the remote login shell's, not substituted for
- * it — `export K=V` and never `ssh -o SendEnv`, which needs the far end's
- * `AcceptEnv` and produces a variable that silently does not arrive.
+ * The environment goes by `export K=V` and never by `ssh -o SendEnv`, which
+ * needs the far end's `AcceptEnv` and produces a variable that silently does
+ * not arrive.
  */
 export function remoteScript(
 	request: Pick<ExecRequest, "argv" | "cwd" | "env">,
@@ -107,7 +99,6 @@ export function remoteScript(
 	return lines.join("\n");
 }
 
-/** A command's refusal about `path`, named as Node names this machine's own. */
 export function saidFileError(
 	path: string,
 	result: ExecResult,
@@ -116,13 +107,7 @@ export function saidFileError(
 	return new RuntimeFileError(path, errnoFromMessage(said) ?? said);
 }
 
-/**
- * A command whose program or folder was never there on the machine `names`
- * names, an exec's or a stream's.
- *
- * Only the marker counts, for the reason `SCRIPT_MARKER` exists: a program
- * that ran and exited 127 of its own accord is an answer, not a refusal.
- */
+/** Only `SCRIPT_MARKER` counts. */
 export function scriptRefusal(
 	end: Pick<StreamEnd, "code" | "stderr">,
 	names: MachineNames,

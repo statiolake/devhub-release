@@ -1,8 +1,8 @@
+import { anAgentId, aTaskId } from "./ids.testKit.js";
 import { DEVHUB_SUBJECT } from "./subject.js";
 import { conditionOn } from "./condition.js";
 import { linkId } from "./github.js";
 import { aFailedAct } from "./failedAct.testKit.js";
-import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
   ACT_WORDS,
@@ -28,6 +28,8 @@ import {
 } from "./wait.js";
 import { CAUSES, STEPS } from "./wait.testKit.js";
 
+const LEADER = anAgentId("leader");
+
 const failed = (act: TaskAct, card?: string): FailedAct =>
   aFailedAct({
     act,
@@ -45,7 +47,7 @@ const ACTS: readonly TaskAct[] = Object.keys(ACT_WORDS).filter(isTaskAct);
 describe("the marks of a wait", () => {
   it("tell every step, act and cause from another", () => {
     const all: readonly Wait[] = [
-      ...STEPS.filter((one) => causeOf(one, true) === undefined),
+      ...STEPS.filter((one) => causeOf(one, LEADER) === undefined),
       ...ACTS.map((act) => retry(act)),
       ...CAUSES,
     ];
@@ -57,7 +59,7 @@ describe("the marks of a wait", () => {
     (cause) => {
       const condition = causeCondition(cause);
       expect(causeReported(condition)).toEqual(cause);
-      expect(holdsNothing({ condition }, taskId(3))).toBe(true);
+      expect(holdsNothing({ condition }, aTaskId(3))).toBe(true);
       expect(
         causeReported(conditionOn(DEVHUB_SUBJECT, "task_stalled", cause)),
       ).toBeUndefined();
@@ -69,7 +71,7 @@ describe("the cause a wait shares", () => {
   it.each(ACTS)(
     "%s keeps failing: the cause it shares, else its own",
     (act) => {
-      for (const leader of [true, false]) {
+      for (const leader of [LEADER, undefined]) {
         const shared: Partial<Record<TaskAct, Cause>> = {
           words: { kind: "no_leader" },
           read: { kind: "github" },
@@ -81,7 +83,7 @@ describe("the cause a wait shares", () => {
   );
 
   it("is the card itself where GitHub answers that it is not there", () => {
-    expect(causeOf(retry("read", "example/app#7"), true)).toEqual({
+    expect(causeOf(retry("read", "example/app#7"), LEADER)).toEqual({
       kind: "card",
       key: "example/app#7",
     });
@@ -94,7 +96,7 @@ describe("the cause a wait shares", () => {
       rate_limit: "github",
     };
     for (const step of STEPS)
-      expect(causeOf(step, true)?.kind).toBe(shared[step.kind]);
+      expect(causeOf(step, LEADER)?.kind).toBe(shared[step.kind]);
   });
 });
 

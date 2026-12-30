@@ -1,16 +1,9 @@
 /** The extension host's program put on a place (`delivery.ts`), a real `sh` writing it. */
 
 import { spawnSync } from "node:child_process";
-import {
-	mkdtempSync,
-	readdirSync,
-	readFileSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { sha256Hex } from "../../model/sha256.js";
 import type { ExecRequest, ToolchainRuntime } from "../runtime/runtime.js";
 import {
@@ -19,6 +12,7 @@ import {
 	type HostScript,
 } from "./delivery.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const bytes = new TextEncoder().encode("run();\n".repeat(100));
 const sha256 = sha256Hex(bytes);
@@ -33,12 +27,8 @@ const HOSTS = ".devhub-server/extension-host";
 
 let home: string;
 beforeEach(() => {
-	home = mkdtempSync(join(tmpdir(), "devhub-host-script-"));
+	home = makeTempDir("devhub-host-script-");
 });
-afterEach(() => {
-	rmSync(home, { recursive: true, force: true });
-});
-
 /** A place that is a folder here; `carried` is what of a stdin its connection brings. */
 function place(carried = (stdin: Uint8Array) => stdin) {
 	const sent: number[] = [];

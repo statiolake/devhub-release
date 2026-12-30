@@ -118,23 +118,26 @@ describe("the stack of what was closed", () => {
 describe("what can come back", () => {
   it("is a Claude or Codex Agent with a session", () => {
     expect(closedSession(reviewer)).toEqual({
-      session: reviewer.session,
-      kind: reviewer.profile_kind,
+      kind: "ok",
+      value: { session: reviewer.session, kind: reviewer.profile_kind },
     });
   });
 
   it("is not an Agent whose CLI had not named a session", () => {
     const { session: _session, ...unnamed } = reviewer;
-    expect(closedSession(unnamed).obstacle).toEqual({
-      kind: "no_session",
-      agent: "Reviewer",
+    expect(closedSession(unnamed)).toEqual({
+      kind: "refused",
+      refusal: { kind: "no_session", agent: "Reviewer" },
     });
   });
 
   it("is not an Agent of a CLI with no sessions to resume", () => {
     expect(
-      closedSession({ ...reviewer, profile_kind: "cursor" }).obstacle?.kind,
-    ).toBe("cli_unresumable");
+      closedSession({ ...reviewer, profile_kind: "cursor" }),
+    ).toMatchObject({
+      kind: "refused",
+      refusal: { kind: "cli_unresumable" },
+    });
   });
 });
 
@@ -185,10 +188,10 @@ describe("how an entry is said", () => {
       closedEntryDetail(entry, 60_000, "/home/user"),
     ];
     expect(
-      said(page({ of: "editor", path: "/home/user/work/a.ts" }, "a.ts")),
+      said(page({ kind: "editor", path: "/home/user/work/a.ts" }, "a.ts")),
     ).toEqual(["エディタ「a.ts」", "~/work · 1 分前に閉じた"]);
     expect(
-      said(page({ of: "terminal", cwd: "/home/user/work/src" }, "zsh"))[0],
+      said(page({ kind: "terminal", cwd: "/home/user/work/src" }, "zsh"))[0],
     ).toBe("新しいターミナル「~/work/src」");
   });
 
@@ -233,9 +236,6 @@ describe("reading it from the file", () => {
 });
 
 describe("which closes are remembered", () => {
-  // Every way of closing a Workspace — the Sidebar row's button and menu, the
-  // File menu, Cmd+Q W, Vim's :qa, the terminal view's shell exiting, the
-  // confirmation sheet's Close — is one close with one of these dispositions.
   const worktreeOnBranch = { mainWorktree: "/src/app", branch: "feat" };
 
   it("remembers a folder its close leaves where it was, as itself", () => {
@@ -317,7 +317,6 @@ describe("a link to a closed Agent", () => {
     place: { kind: "local", path: "/a" },
     agent: linked,
   };
-  const none = () => false;
 
   it("remembers the id it had, and reads it back", () => {
     expect(
@@ -338,9 +337,7 @@ describe("a link to a closed Agent", () => {
   });
 
   it("reopens one that can be resumed, directly", () => {
-    expect(
-      closedAgentLink(ID, { aliases: [], stack: [own], isOpen: none }),
-    ).toEqual({
+    expect(closedAgentLink([ID], [own])).toEqual({
       kind: "reopen",
       entry: own,
       agent: linked,
@@ -358,12 +355,11 @@ describe("a link to a closed Agent", () => {
         agent_id: ID,
       },
     };
-    expect(
-      closedAgentLink(ID, { aliases: [], stack: [sessionless], isOpen: none }),
-    ).toMatchObject({ kind: "gone", reason: expect.stringContaining("Shell") });
-    expect(
-      closedAgentLink(ID, { aliases: [], stack: [], isOpen: none }),
-    ).toMatchObject({ kind: "gone" });
+    expect(closedAgentLink([ID], [sessionless])).toMatchObject({
+      kind: "gone",
+      reason: expect.stringContaining("Shell"),
+    });
+    expect(closedAgentLink([ID], [])).toMatchObject({ kind: "gone" });
   });
 
   it("follows an Agent reopened under a new id, through every id it had", () => {
@@ -380,21 +376,14 @@ describe("a link to a closed Agent", () => {
     expect(aliasedAgent(aliases, "aaaa1111")).toBe("cccc3333");
     expect(aliasedAgent(aliases, "bbbb")).toBe("cccc3333");
     expect(
-      closedAgentLink("aaaa1111", {
-        aliases,
-        stack: [],
-        isOpen: (id) => id === "cccc3333",
-      }),
-    ).toEqual({ kind: "successor", agentId: "cccc3333" });
-    expect(
       agentAliases("agent_aliases", [...aliases, { from: "x", to: 1 }]),
     ).toEqual(aliases);
   });
 
-  it("reopens the successor when it was closed again", () => {
-    const aliases = rememberAlias([], anAgentId("aaaa1111"), ID);
-    expect(
-      closedAgentLink("aaaa1111", { aliases, stack: [own], isOpen: none }),
-    ).toMatchObject({ kind: "reopen", entry: own });
+  it("reopens the one it became when that was closed again", () => {
+    expect(closedAgentLink(["aaaa1111", ID], [own])).toMatchObject({
+      kind: "reopen",
+      entry: own,
+    });
   });
 });

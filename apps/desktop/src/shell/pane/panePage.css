@@ -1,8 +1,6 @@
 /*
- * A Workspace's layout tree's own UI (`PaneApp.tsx`): its strip, the gaps
- * between its panes, the slots, each card's edge and each pane's handle,
- * each at the pixels `treePanes` gives (`model/windowLayout.ts`); every
- * page is a region of its own over it.
+ * A Workspace's layout tree's own UI (`PaneApp.tsx`), each part at the pixels
+ * `treePanes` gives (`model/windowLayout.ts`).
  *
  * Under its panes it paints nothing: the body is the chrome (the shell's
  * ground), each page's region is a card on it and paints its own ground,
@@ -49,9 +47,8 @@
   pointer-events: auto;
 }
 
-/* One page's region (`PageApp.tsx`): a card. What it draws fills it, on
-   its own ground, clipped to the card's corners (`window/document.css`
-   rounds the region); a browser's is its page, seen through it. */
+/* One page's region (`PageApp.tsx`): a card, whose corners the region has
+   (`window/document.css`). */
 .pane-page {
   --ground: var(--surface);
 
@@ -64,7 +61,6 @@
   background: var(--surface);
 }
 
-/* What the page draws has the whole pane. */
 .pane-page > * {
   flex: 1 1 0;
   min-height: 0;
@@ -82,9 +78,6 @@
   min-height: 0;
 }
 
-/* An empty slot (a second pane of one shared page in one tab): not a
-   card. An outline on the chrome, the empty state naming the page and the
-   pane it is live in; the whole slot is the press target. */
 .pane-placeholder {
   position: absolute;
   display: flex;
@@ -101,13 +94,9 @@
   text-align: center;
 }
 
-/* A card's own edge, drawn outside the card on the chrome (`PaneApp.tsx`
-   lays it at the card's rectangle): nothing at rest (`--level-edge`: the
-   card's edge under Increase Contrast), and `--focus-ring`, 1px, on the
-   pane with the keys while its tab shows more than one pane or it is
-   zoomed. Nothing else says focus: no glow, nothing inside the card. Both
-   cards turn in the same frame. Over the page's own region, never taking
-   a press. */
+/* A card's own edge (`docs/design-language.md`, "Panes, the gap, focus, the
+   handle"), drawn outside the card on the chrome. At rest `--level-edge` is
+   the card's edge under Increase Contrast. */
 .pane-edge {
   position: absolute;
   z-index: var(--z-chrome);
@@ -121,17 +110,13 @@
   box-shadow: 0 0 0 var(--hairline) var(--focus-ring);
 }
 
-/* A terminal that receives its tab's broadcast (`pane broadcast`): what is
-   typed in another terminal of the tab is typed here. The edge is the
-   warning's colour where the focus edge is drawn; the terminal with the
-   keys keeps its focus edge. It turns with the edge's own transition. */
+/* A terminal that receives its tab's broadcast (`pane broadcast`); the one
+   with the keys keeps its focus edge. */
 .pane-edge[data-broadcast]:not([data-focused]) {
   box-shadow: 0 0 0 var(--hairline) var(--severity-warning);
 }
 
-/* A key had nothing to do in the pane (no pane that way): its edge is lit
-   and nudges 2px left and right once, as a locked tab's lock answers
-   (`mac-refused-nudge`), then is gone. */
+/* A key had nothing to do in the pane. */
 .pane-edge[data-refused] {
   opacity: 0;
   box-shadow: 0 0 0 2px var(--focus-ring);
@@ -148,12 +133,8 @@
   }
 }
 
-/* An Agent acting on the pane's page: the edge in the Agent's colour
-   (`--touch`, one of the group colours, `PaneApp.tsx` `toucher`), 2px, and
-   its glow around it, from its first act until its turn ends; the focus
-   edge stays inside it. The glow is what says "an Agent acts here": a
-   group's colour is a flat line, never a light. It turns with the
-   edge's own transition. */
+/* An Agent acting on the pane's page (`docs/design-language.md`, "A pane an
+   Agent acts on"). `--touch` is set by `PaneApp.tsx`. */
 .pane-edge[data-touched] {
   --touch-glow: 0 0 var(--space-3) var(--touch);
   box-shadow:
@@ -168,9 +149,8 @@
     var(--touch-glow);
 }
 
-/* The card a dragged pane leaves behind: dimmed in its place (the Dragged
-   state) by the chrome's own ground over it, as strong as leaves the card
-   at `--dim-dragged`. */
+/* The card a dragged pane leaves behind: the chrome's own ground over it, as
+   strong as leaves the card at `--dim-dragged`. */
 .pane-dim {
   position: absolute;
   z-index: var(--z-chrome);
@@ -209,18 +189,13 @@ body.is-moving-pane {
     var(--touch-glow);
 }
 
-/* The gap between two panes (`PANE_SEAM`: the inset): the resize handle,
-   the whole of it (`.mac-sash`, which draws it). */
+/* The gap between two panes, which `.mac-sash` draws. */
 .pane-border {
   position: absolute;
   z-index: var(--z-raised);
 }
 
-/* Two bound panes (`unitOf`): a tie across the gap, centred on the edge
-   the two cards share. The gap's width across, so it touches both cards,
-   and `--space-6` along; square ends. The only thing drawn in a gap at
-   rest; the grip is drawn over it. `--bond` means this and nothing else. */
-/* It fades in when the two are bound and out when they no longer are. */
+/* The tie of two bound panes (`docs/design-language.md`, "Bound panes"). */
 .pane-border::before {
   content: "";
   position: absolute;
@@ -250,20 +225,10 @@ body.is-moving-pane {
 }
 
 /*
- * A pane's handle (`PaneHandle.tsx`): one element in two sizes, the
- * inset (`handleCorner`) in from the card's top right corner, 20 high,
- * taking no height. Its right edge never moves; it widens leftward.
- *
- * At rest it is a mark, and only when the pane has state: the ground at
- * 70%, no elevation, one 12 glyph per state in the primary ink (the zoom
- * in the accent), 20 wide for one state and 16 more for each further one.
- * It takes no press there: what is under it is the page's. Once the pointer
- * rests on the corner, under it, or with the keys on one of its
- * buttons (`data-open`, which `PaneHandle.tsx` says once), it is the handle:
- * opaque, with the float's elevation, every button 20 wide.
- * The change is the width, the ground's opacity and the elevation over
- * `--motion-fast` (the width is `motionRules.test.ts`'s listed exception:
- * the handle is absolutely placed over the card and moves nothing else).
+ * A pane's handle (`PaneHandle.tsx`); its measures are
+ * `docs/design-language.md`'s. That its width moves is
+ * `motionRules.test.ts`'s listed exception: the handle is absolutely placed
+ * over the card and moves nothing else.
  */
 .pane-handle {
   --ground: var(--raised);
@@ -311,9 +276,7 @@ body.is-moving-pane {
   cursor: grab;
 }
 
-/* Where the handle is asked for, in the card's corner, while the pointer is
-   in the pane: the handle's grip, in its box and its ink. A press goes to
-   the page under it. */
+/* The handle's grip (`HandleGrip`), in the handle's box and ink. */
 .pane-grip {
   position: absolute;
   z-index: var(--z-chrome);
@@ -337,8 +300,6 @@ body.is-moving-pane {
   height: var(--icon-size-small);
 }
 
-/* A stack's mark: the layers and, in the handle, the icon of the page
-   beneath beside them. */
 .pane-handle-beneath {
   display: inline-flex;
   width: 0;
@@ -350,8 +311,7 @@ body.is-moving-pane {
     opacity var(--motion-move);
 }
 
-/* At rest: only what says a state, each glyph 4 from the next. A press
-   goes to the page. */
+/* At rest: only what says a state, each glyph 4 from the next. */
 .pane-handle:not([data-open]) {
   pointer-events: none;
 }
@@ -379,7 +339,6 @@ body.is-moving-pane {
   color: var(--severity-warning);
 }
 
-/* The handle. */
 .pane-handle[data-open] {
   background: var(--raised);
   box-shadow: var(--elevation-float);

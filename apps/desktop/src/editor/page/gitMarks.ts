@@ -1,14 +1,8 @@
 /**
  * What git says of the Workspace, as the Editor shows it (`docs/editor.md`
- * "Git"): the marks beside a file's changed lines, which `]c` `[c` and `do`
- * go by (`core/gitLines.ts`), and how each file stands, for the file tree
- * and the status bar.
- *
- * Main reads it, once for everyone (`main/shell/checkoutChanges.ts`), and
- * only while a window drawn here shows a file or the tree (`follow`). A
- * file's lines are compared with git's index as they stand in the buffer,
- * saved or not; the index's text is asked for only of a file that differs
- * from it: one git lists, or one changed here.
+ * "Git"): the marks beside a file's changed lines, which `]c` `[c` and `do` go
+ * by (`core/gitLines.ts`), and how each file stands, for the file tree and the
+ * status bar.
  */
 
 import { SETTLED_MS } from "../../model/hand";
@@ -33,18 +27,14 @@ import type { Loaded } from "./loaded";
 import type { EditorController } from "./controller";
 import { FALLBACK_ENCODINGS, type Decoding } from "../../model/textEncoding";
 
-/** What this needs of the controller (`EditorController.gitTarget`). */
 export interface GitMarksTarget
   extends Pick<EditorController, "session" | "texts"> {
   readonly windows: Pick<EditorWindows, "mounted" | "drawn">;
   readonly ports: Pick<EditorPagePorts, "followGit" | "readGitBase">;
-  /** How a file's bytes are read as text (`BufferFiles.decoding`). */
   decoding(): Decoding;
-  /** What is drawn of it changed. */
   changed(): void;
 }
 
-/** One buffer's marks. */
 interface Marked {
   model: monaco.editor.ITextModel;
   /** Which text of the index `base` is, or was asked for. */
@@ -66,12 +56,11 @@ export class GitMarks {
   private reading: GitReading | undefined;
   private following = false;
   private readonly marked = new Map<BufferId, Marked>();
-  /** How each file and folder stands: a new one with each reading. */
+  /** A reading makes a new one, never changes this one. */
   states = new GitStates(undefined);
 
   constructor(private readonly editor: GitMarksTarget) {}
 
-  /** Main's reading. */
   heard(reading: GitReading): void {
     this.reading = reading;
     this.states = new GitStates(reading);
@@ -84,7 +73,6 @@ export class GitMarks {
     return this.reading?.kind === "unread" ? this.reading.reason : undefined;
   }
 
-  /** How buffer `buffer`'s file stands. */
   stateOf(buffer: BufferId): GitFileState | undefined {
     const path = this.pathOf(buffer);
     return path === undefined ? undefined : this.states.of(path);
@@ -94,7 +82,6 @@ export class GitMarks {
     return machinePath(this.editor.session.buffers.get(buffer));
   }
 
-  /** The windows, their buffers or a text changed: what is drawn follows. */
   sync(): void {
     const { windows, session, texts } = this.editor;
     const shown = new Set<BufferId>();
@@ -119,7 +106,6 @@ export class GitMarks {
     }
   }
 
-  /** One shown buffer: the index's text asked for if it is needed and not here, its lines compared if they changed. */
   private follow(loaded: Loaded): void {
     const { number: buffer, model } = loaded;
     let marked = this.marked.get(buffer);
@@ -157,7 +143,7 @@ export class GitMarks {
     }, SETTLED_MS);
   }
 
-  /** The file of the index the buffer's lines can be compared with, and how git has it; or why they can not. */
+  /** What the buffer's lines are compared with, or why they can not be. */
   private comparable({ number: buffer, model }: Loaded):
     | {
         readonly path: string;
@@ -184,7 +170,10 @@ export class GitMarks {
     return { path, head: reading.head, file };
   }
 
-  /** Which text of the index the buffer is compared with; none: it differs from none, or there is none. */
+  /**
+   * Which text of the index the buffer is compared with; none where it differs
+   * from none, or there is none.
+   */
   private keyOf(loaded: Loaded): string | undefined {
     const its = this.comparable(loaded);
     if ("reason" in its) return undefined;
@@ -230,7 +219,6 @@ export class GitMarks {
       });
   }
 
-  /** The buffer's lines as they are now, against the index's. */
   private compare(marked: Marked): void {
     const { model, base } = marked;
     if (base === undefined || model.isDisposed()) return;
@@ -274,7 +262,7 @@ export class GitMarks {
     );
   }
 
-  /** The changes of `buffer`, of the text as it is now (`GitLines.changes`). */
+  /** The changes are of the text as it is now. */
   changesOf(buffer: BufferId): GitLinesNow {
     const loaded = this.editor.texts.models.get(buffer);
     if (loaded === undefined) return NOT_OF_MACHINE;

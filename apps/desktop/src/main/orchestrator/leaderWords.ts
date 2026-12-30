@@ -1,26 +1,6 @@
 /**
- * The leader's words the master does not read
- * (`docs/orchestrator.md`, "The leader's words the master does not read").
- *
- * The master reads the board — escalations — and, when they talk to the
- * main leader, its replies to them; nothing else of a leader's
- * conversation. A remark or a question a leader turn ends with is read by
- * no one: a fork's last words go to the log and the forks' list
- * (`summaryLine`), and the main leader's turn on DevHub's own message
- * (an answer's copy, the memory, a delivery it carried) is in a pane the
- * master does not watch.
- *
- * So DevHub reads the last words of every leader turn the master does not
- * read — each fork's (`ForkPool`, before it is closed), and each of the
- * main leader's turns on a message DevHub wrote (`RouterWords`): one
- * `quick_text` step (`wordsPrompt`) says whether they hold anything for
- * the master. When they do, DevHub tells that same leader, once, that the
- * master did not see them and that what is for the master goes as an
- * escalation (`wordsNote`): the leader writes it, so it is on a task and
- * reads on its own, as any escalation must. Its reply to that note is not
- * read again. A check that fails (`WordsUnread`) is a trouble DevHub
- * raises (`unreadWordsReport`): words meant for the master may have gone
- * unread, so the master reads them there; the turn closes as it would have.
+ * The leader's words the master does not read (`docs/orchestrator.md`, "The
+ * leader's words the master does not read").
  */
 
 import { conditionOn } from "../../model/condition.js";
@@ -67,12 +47,10 @@ export const WORDS_READ_EVERY_MS = 5_000;
 /** What the step read in a leader's last words. */
 export type WordsVerdict = keyof typeof WORDS_REPLY;
 
-/** `text`, clipped to `WORDS_QUOTE_CHARS`. */
 function clipped(text: string): string {
 	return cutTo(text.trim(), WORDS_QUOTE_CHARS);
 }
 
-/** The `quick_text` question: whether `text` holds anything for the master. */
 export function wordsPrompt(text: string): string {
 	return injected("unseen_words_question", { WORDS: clipped(text) });
 }
@@ -145,7 +123,6 @@ export interface UnreadWords {
 	readonly failure: WordsUnread;
 	/** The leader turn, in Japanese: 「リーダーのフォーク (%12 の依頼の対応)」. */
 	readonly who: string;
-	/** Its last words. */
 	readonly text: string;
 	/** What the turn was on, in a line (undefined: not said). */
 	readonly on?: string;
@@ -157,13 +134,6 @@ const UNREAD_TITLES: Readonly<Record<WordsUnreadCause, string>> = {
 	not_taken: "リーダーへのメッセージが届かない",
 };
 
-/**
- * The trouble DevHub raises for `unread` (`docs/orchestrator.md`, "The
- * leader's words the master does not read"): its condition (one open per
- * cause: a cause that fails every turn, such as no profile, raises one,
- * and the turns after it while it is open are logged only), title and
- * body, which quote the words so the master reads them there.
- */
 export function unreadWordsReport(
 	unread: UnreadWords,
 	now: number,
@@ -187,7 +157,6 @@ export function unreadWordsReport(
 
 const MAIN_LEADER = "the main leader";
 
-/** The log's line for last words of `who` that nothing could read (`WordsUnread`). */
 export function wordsUncheckedLine(
 	who: string,
 	failure: WordsUnread,
@@ -196,12 +165,10 @@ export function wordsUncheckedLine(
 	return `[devhub] the last words of ${who} could not be checked for the master (${failure.message}): raised as a trouble (${oneLine(text)})`;
 }
 
-/** The log's line for `who` told to raise its last words. */
 export function wordsToldLine(who: string, text: string): string {
 	return `[devhub] ${who} ended a turn with words for the master, which the master does not read: told to raise them as an escalation (${oneLine(text)})`;
 }
 
-/** The note to the leader whose last words `text` hold something for the master. */
 export function wordsNote(text: string): string {
 	return injected("unseen_words", { WORDS: quoted(clipped(text)) });
 }
@@ -213,20 +180,15 @@ export const ROUTER_ORIGINS = [
 ] as const satisfies readonly InjectedOrigin[];
 
 /**
- * The origins of a main leader's message whose turn the master does not
- * read: DevHub's own (`event`), and the person's words DevHub's loop
- * carried from the board (`person-words`: they read the board, not the
- * pane). The person's own typed words (`person`) they read the reply to;
- * anything else is not the orchestrator's to read.
+ * The origins of a main leader's message whose turn the master does not read
+ * (docs/orchestrator.md, "The leader's words the master does not read").
  */
 const UNREAD_ORIGINS: ReadonlySet<UserOrigin> = new Set(ROUTER_ORIGINS);
 
 /** A main leader's last turn, as its conversation says it (`leaderTurnOf`). */
 export interface LeaderTurn extends Pick<TurnWords, "over" | "text"> {
-	/** The message it is a turn on: its entry's id. */
 	readonly asked: EntryId;
 	readonly origin: UserOrigin;
-	/** That message's text. */
 	readonly askedText: string;
 }
 
@@ -252,9 +214,7 @@ export function leaderTurnOf(
 }
 
 export interface RouterWordsPorts {
-	/** Its last turn (`leaderTurnOf`); undefined: none to read. */
 	readonly turn: OrchestratorServicePorts["leaderTurn"];
-	/** The step (`readWords`). */
 	readonly read: (text: string) => Promise<WordsVerdict>;
 	/** Write `text` to it as DevHub's own message. */
 	readonly tell: (
@@ -263,7 +223,6 @@ export interface RouterWordsPorts {
 	) => WordsOutcome | Promise<WordsOutcome>;
 	readonly now: () => number;
 	readonly log: (line: string) => void;
-	/** Its last words could not be checked: raised as a trouble (`unreadWordsReport`). */
 	readonly unread: (unread: UnreadWords) => void;
 }
 
@@ -374,7 +333,6 @@ export class RouterWords {
 	}
 }
 
-/** `text` on one line, clipped, for the log. */
 export function oneLine(text: string | undefined): string {
 	const flat = linesJoined(text ?? "");
 	return flat === "" ? NO_WORDS : cutTo(flat, 300);

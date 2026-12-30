@@ -1,11 +1,7 @@
 /*
- * DevHub's mark, and under it 「DevHub を起動中…」, on the ground of the
- * window's document from its first frame until there is a snapshot to draw,
- * when `AppShell` takes them away. They are in `index.html`, so they need
- * nothing of the page to be drawn. The mark comes at once and its core
- * breathes while DevHub starts; the words are held back for three times any
- * other wait, by the animation's delay as `.mac-wait` is: an ordinary start is
- * about that long, and would flash them.
+ * DevHub's start (`docs/design-language.md`, "The wait"), until `AppShell`
+ * takes it away. It is in `index.html`, so it needs nothing of the page to be
+ * drawn.
  */
 #starting {
   position: fixed;

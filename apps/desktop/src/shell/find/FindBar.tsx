@@ -1,31 +1,18 @@
 /**
- * The one find bar (`docs/keybindings.md`, "Find in a page"): a small bar at
- * the top right of what it searches, like VS Code's find widget. A
- * conversation, a terminal, a browser tab's page and a Markdown preview
- * mount it over the search of their own text (`FindEngine`), and nothing
- * else about it differs.
+ * The one find bar (`docs/keybindings.md`, "Find in a page"), mounted over the
+ * search of a page's own text (`FindEngine`); nothing else about it differs
+ * from page to page.
  *
- * It never hides the match it goes to: one that would be under it, which no
- * scrolling can always help (the top of a history, a full-screen program),
- * has the bar just beneath it instead (`clearOf`), until the next one is
- * somewhere else.
+ * No scrolling can always bring the match it goes to out from under it (the top
+ * of a history, a full-screen program), so the bar moves (`clearOf`).
  *
- * It opens with the words last searched for, selected (`lastSearch.ts`).
- * They are searched once the person asks for them (a step, a switch, the
- * field changed): until then the page stays where it is read.
- *
- * The count is what is found so far, and grows while the search runs on
- * (`…`). Keys, from the field: Return and Shift+Return go to the next and
- * the previous match, and Esc closes the bar and gives the keyboard back to
- * where it was, the page staying at the match (F3 is the field's too where
- * main leaves it: the Editor's keys). The keys that open it and
- * step from anywhere in the page are the table's (`find_in_page`,
- * `find_in_page_next`, `find_in_page_previous`), heard by `useFind`.
+ * F3 is the field's too where main leaves it: the Editor's keys.
  */
 
 import { edgesOverlap } from "../../model/geometry";
 import { IconButton } from "../components/IconButton";
 import { grouped } from "../../model/amounts";
+import { entersBy } from "../components/shell/entersBy";
 import { leavesBy } from "../components/shell/leavesBy";
 import { ownBox } from "../cssZoom";
 import {
@@ -47,6 +34,7 @@ import { isImeComposing } from "../../model/ime";
 import { ArrowDownIcon, ArrowUpIcon, CloseIcon } from "../conversation/icons";
 import { useKeysHere } from "../model/keysByLine";
 import type { FindEngine, StartFind } from "./engine";
+import { findStep } from "./finds";
 import { lastSearch, searchedFor } from "./lastSearch";
 import "./find.css";
 
@@ -56,9 +44,7 @@ const NEXT = "次の一致";
 const WHOLE_WORD = "単語単位で検索";
 
 export interface FindBarHandle {
-  /** Put the keyboard in the field, its words selected. */
   focus(): void;
-  /** Go to the next match (1) or the previous (-1), around the ends. */
   step(delta: 1 | -1): void;
 }
 
@@ -126,7 +112,7 @@ export const FindBar = forwardRef<
   const [engine, setEngine] = useState<FindEngine | undefined>();
   const [status, setStatus] = useState<FindStatus>(NOTHING_FOUND);
 
-  /** The next or the previous match; of words not searched yet, the first. */
+  /** Of words not searched yet, the first match. */
   const step = (delta: 1 | -1) => {
     if (asked) engine?.step(delta);
     else setAsked(true);
@@ -144,7 +130,6 @@ export const FindBar = forwardRef<
     searchedFor({ query, caseSensitive, word });
   }, [query, caseSensitive, word]);
 
-  // One search per thing searched: another scope is another search.
   useLayoutEffect(() => {
     const created = start({
       changed: () => {
@@ -168,18 +153,17 @@ export const FindBar = forwardRef<
     engine?.setQuery(searched, { caseSensitive, word });
   }, [engine, searched, caseSensitive, word]);
 
-  // What React drew since is taken in before the page paints it.
   useLayoutEffect(() => {
     engine?.refresh?.();
   }, [engine, revision]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (isImeComposing(event.nativeEvent)) return;
-    if (
-      event.key === "F3" ||
-      (event.key === "Enter" && event.target === field.current)
-    ) {
+    const by = findStep(event);
+    if (by !== undefined) {
       event.preventDefault();
+      step(by);
+    } else if (event.target === field.current && entersBy(event)) {
       step(event.shiftKey ? -1 : 1);
     } else if (leavesBy(event)) {
       onClose();

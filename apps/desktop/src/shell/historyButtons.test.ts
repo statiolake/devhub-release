@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The mouse's side buttons on DevHub's own pages: Back and Forward, and the
- * page's own navigation cancelled so the view never leaves its document.
- */
-
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installHistoryButtons } from "./historyButtons";
 

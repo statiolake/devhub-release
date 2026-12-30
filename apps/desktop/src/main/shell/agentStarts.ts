@@ -1,9 +1,6 @@
 /**
- * The Agents' launches (`AgentAdapter.launch`): a launch effect becomes the
- * command of a PTY on the Workspace's machine (`main/agent/sessions.ts`): the
- * profile's as `AgentHosts` puts it together; a GUI Agent's
- * host, or the person's own command. What takes the place of a program an
- * Agent's PTY runs already is started by the same steps (`startAgain`).
+ * The Agents' launches: a launch effect becomes the command of a PTY on the
+ * Workspace's machine (`main/agent/sessions.ts`).
  *
  * An Agent is in the model before its launch: until it has started, what is
  * said to it waits here (`untilStarted`), and closing it ends the launch and
@@ -18,7 +15,7 @@ import type { Workspace } from "../../model/workspace.js";
 import type { SessionId, AgentId, WorkspaceId } from "../../model/ids.js";
 import type { AgentProfile } from "../../model/agentProfile.js";
 import type { AgentLaunchResult } from "../../model/intents.js";
-import { failureText, reasonOf } from "../../model/failure.js";
+import { failureText } from "../../model/failure.js";
 import {
 	markHostOwner,
 	seedJournal,
@@ -37,11 +34,11 @@ import {
 	CancellationToken,
 } from "../terminal/ports.js";
 import type { AgentLaunchSays } from "./adapters.js";
-import { portRefusal } from "./agentFailure.js";
 import type { AgentHosts, AgentPlace } from "./agentHosts.js";
 import type { AgentWiringOptions } from "./agentWiring.js";
 import { WorkspaceNotOpen } from "../../model/notOpen.js";
 import { Refusal } from "../../model/refusal.js";
+import { startFailed } from "./agentFailure.js";
 
 export type AgentStartsOptions = Pick<
 	AgentWiringOptions,
@@ -54,7 +51,6 @@ export type AgentStartsOptions = Pick<
 	| "report"
 >;
 
-/** The parts of the wiring a launch is made with. */
 export interface AgentStartsParts {
 	readonly sessions: AgentSessions;
 	readonly registry: ConversationRegistry;
@@ -80,8 +76,8 @@ interface StartUnderWay {
 	/** A session was asked for there, and may be there. */
 	session: boolean;
 	/**
-	 * An earlier run of DevHub launched it (`AgentAsk.earlierRun`), and nobody
-	 * knows how far it got: a session and a state directory may be there.
+	 * Launched by an earlier run of DevHub, and nobody knows how far it got: a
+	 * session and a state directory may be there.
 	 */
 	left: boolean;
 }
@@ -92,9 +88,8 @@ export class AgentStarts {
 	readonly #registry: ConversationRegistry;
 	readonly #hosts: AgentHosts;
 	/**
-	 * The Agents in the model that have not started: their launch is under
-	 * way, or failed. Each is on screen from the ask, saying how far it is
-	 * (`Agent.launch`), and what is said to it meanwhile waits for `started`.
+	 * The Agents in the model that have not started: their launch is under way,
+	 * or failed.
 	 */
 	readonly #starts = new Map<AgentId, StartUnderWay>();
 
@@ -176,24 +171,10 @@ export class AgentStarts {
 					code: "machine_sign_in",
 					reason: signInReason(signIn),
 				};
-			// What it says is `portRefusal`'s answer, the same translation
-			// every other Agent operation's failure goes through. It used to
-			// be a flat "runtime_unavailable" plus a stringified message, so
-			// a session conflict, a timeout and a tmux that is genuinely not
-			// there all reached the person as "the agent runtime is
-			// unavailable" — which sent every one of them to look at a tmux
-			// that was answering.
-			const refusal = portRefusal(failure);
-			return {
-				kind: "failed",
-				code: refusal.code,
-				reason: refusal.reason ?? reasonOf(failure),
-				...(refusal.secret === undefined ? {} : { secret: refusal.secret }),
-			};
+			return { kind: "failed", ...startFailed(failure) };
 		}
 	}
 
-	/** Start `profile` in the place of the program the Agent's PTY runs. */
 	startAgain(
 		at: AgentTerminalTarget,
 		profile: AgentProfile,
@@ -202,9 +183,8 @@ export class AgentStarts {
 	}
 
 	/**
-	 * Resolves once `agentId` has started; at once for one that has. Refused
-	 * when it is closed first: its conversation, which waits here for a host,
-	 * is ended by the close, and the close waits for that end.
+	 * Refused when it is closed first: its conversation, which waits here for a
+	 * host, is ended by the close, and the close waits for that end.
 	 */
 	untilStarted(agentId: AgentId): Promise<void> {
 		return this.#notStarted(agentId)
@@ -277,7 +257,6 @@ export class AgentStarts {
 		return entry;
 	}
 
-	/** What a try left on its machine, gone: its session, then its files. */
 	async #undo(agentId: AgentId, entry: StartUnderWay): Promise<void> {
 		const { machine } = entry;
 		this.#hosts.forget(agentId);
@@ -339,10 +318,7 @@ export class AgentStarts {
 	async #startAgent(
 		at: AgentTerminalTarget,
 		configured: AgentProfile,
-		/**
-		 * Its launch; undefined: it takes the place of the program its PTY
-		 * runs (`startAgain`).
-		 */
+		/** Undefined: it takes the place of the program its PTY runs (`startAgain`). */
 		entry: StartUnderWay | undefined,
 	): Promise<AgentProfile> {
 		const { machine, agentId } = at;
@@ -351,10 +327,8 @@ export class AgentStarts {
 				? configured
 				: await this.#options.locateProfile(machine, configured);
 		entry?.closed.check();
-		// A CLI DevHub draws the conversation of runs under the host, in
-		// structured mode; the person's own command runs as it is. Everything
-		// else about the session — its markers, its tmux, its Stop — is the
-		// same session.
+		// A CLI DevHub draws the conversation of runs under the host, in structured
+		// mode; the person's own command runs as it is.
 		const gui = profile.presentation === "gui";
 		const directory = gui ? await this.#hosts.stateDirectory(at) : undefined;
 		const cli = await this.#hosts.launched(at, profile, {

@@ -1,26 +1,25 @@
 /**
- * Install, lock, delivery and the service the settings window asks (`docs/extensions.md`,
- * "Packaging, versions, updates"), against a fake `gh` and a fake host.
+ * Install, lock, delivery and the service the settings window asks, against a
+ * fake `gh` and a fake host.
  */
 
+import type { ExtensionKey } from "../../model/page.js";
+import { anExtension } from "../../model/ids.testKit.js";
 import { sha256Hex } from "../../model/sha256.js";
 import { machineId } from "../../model/machineId.js";
 import { anExecResult } from "../runtime/runtime.testKit.js";
 import { spawn } from "node:child_process";
 import {
 	mkdirSync,
-	mkdtempSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
 	existsSync,
 	readdirSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { EXTENSION_API_VERSION } from "../../model/extensions/apiMembers.js";
-import { parseManifest } from "../../model/extensions/manifestCheck.js";
 import { extensionMismatch } from "../../model/extensionStanding.js";
 import type { ExecRequest, ExecResult } from "../runtime/runtime.js";
 import {
@@ -30,6 +29,7 @@ import {
 } from "./checks.js";
 import { deliverExtension, type DeliveryPlace } from "./deliver.js";
 import {
+	EXTENSION_ASSET,
 	installExtension,
 	InstallRefused,
 	type RunGh,
@@ -37,23 +37,29 @@ import {
 } from "./install.js";
 import { versionDirectory } from "./installed.js";
 import { ExtensionLock } from "./lock.js";
+import { RunningExtensions } from "./running.js";
+import { checkExtensionsAtStart, ExtensionService } from "./service.js";
 import { readTgz } from "./tgz.js";
 import { extensionAsset, makeTgz } from "./tgz.fixture.js";
 import { checkUpdate, newestTag } from "./updates.js";
-import { manifestText } from "../../model/extensions/manifest.testKit.js";
+import { aManifest } from "../../model/extensions/manifest.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import type {
 	PartStateWire,
 	ExtensionInfoWire,
 } from "../../ipc/extensionBroker.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
+
+const SAMPLE = { repository: anExtension("me/sample.devhub"), tag: "v1.0.0" };
 
 let scratch: string;
 beforeEach(() => {
-	scratch = mkdtempSync(join(tmpdir(), "devhub-ext-"));
+	scratch = makeTempDir("devhub-ext-");
 });
-afterEach(() => {
-	rmSync(scratch, { recursive: true, force: true });
-});
+const answers = (stdout: string) =>
+	Promise.resolve({ code: 0, stdout, stderr: "" });
+const fails = (stderr: string) =>
+	Promise.resolve({ code: 1, stdout: "", stderr });
 
 interface FakeRelease {
 	/** GitHub's `immutable` on the release; true when not given. */
@@ -80,48 +86,38 @@ function fakeGh(
 	calls: string[][] = [],
 	releases: Record<string, FakeRelease> = {},
 ): RunGh {
-	const notFound = { code: 1, stdout: "", stderr: "release not found" };
+	const notFound = () => fails("release not found");
 	return (args) => {
 		calls.push([...args]);
 		if (args[0] === "api") {
 			const tag = /\/releases\/tags\/(.+)$/u.exec(args[1] ?? "")?.[1] ?? "";
 			if (assets[tag] === undefined) {
-				return Promise.resolve({
-					code: 1,
-					stdout: "",
-					stderr: "gh: Not Found (HTTP 404)",
-				});
+				return fails("gh: Not Found (HTTP 404)");
 			}
-			return Promise.resolve({
-				code: 0,
-				stdout: JSON.stringify({
+			return answers(
+				JSON.stringify({
 					tag_name: tag,
 					draft: false,
 					immutable: releases[tag]?.immutable ?? true,
 				}),
-				stderr: "",
-			});
+			);
 		}
 		if (args[0] === "release" && args[1] === "download") {
 			const tag = args[2] ?? "";
 			const dir = args[args.indexOf("--dir") + 1] ?? "";
 			const asset = assets[tag];
-			if (asset === undefined) return Promise.resolve(notFound);
-			writeFileSync(join(dir, "devhub-extension.tgz"), asset);
-			return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+			if (asset === undefined) return notFound();
+			writeFileSync(join(dir, EXTENSION_ASSET), asset);
+			return answers("");
 		}
 		if (args[0] === "release" && args[1] === "verify-asset") {
 			const tag = args[2] ?? "";
 			const file = args[3] ?? "";
 			const repository = args[args.indexOf("-R") + 1] ?? "";
 			const release = releases[tag];
-			if (assets[tag] === undefined) return Promise.resolve(notFound);
+			if (assets[tag] === undefined) return notFound();
 			if (release?.verifyFails !== undefined) {
-				return Promise.resolve({
-					code: 1,
-					stdout: "",
-					stderr: release.verifyFails,
-				});
+				return fails(release.verifyFails);
 			}
 			const attested = release?.attested ?? {};
 			const statement = {
@@ -132,7 +128,7 @@ function fakeGh(
 						digest: { sha1: "0".repeat(40) },
 					},
 					{
-						name: attested.name ?? "devhub-extension.tgz",
+						name: attested.name ?? EXTENSION_ASSET,
 						digest: {
 							sha256: attested.sha256 ?? sha256Hex(readFileSync(file)),
 						},
@@ -144,16 +140,14 @@ function fakeGh(
 					tag: attested.tag ?? tag,
 				},
 			};
-			return Promise.resolve({
-				code: 0,
-				stdout: JSON.stringify({
+			return answers(
+				JSON.stringify({
 					attestation: { bundle: {} },
 					verificationResult: { mediaType: "", statement },
 				}),
-				stderr: "",
-			});
+			);
 		}
-		return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+		return answers("");
 	};
 }
 
@@ -181,7 +175,7 @@ describe("the person's `gh`", () => {
 	});
 
 	it("that is not signed in says how to sign in, where an update is looked for", async () => {
-		const directory = mkdtempSync(join(tmpdir(), "devhub-gh-"));
+		const directory = makeTempDir("devhub-gh-");
 		try {
 			writeFileSync(
 				join(directory, "gh"),
@@ -191,7 +185,7 @@ describe("the person's `gh`", () => {
 			expect(
 				await checkUpdate(
 					runGhProgram(async () => ({ PATH: directory })),
-					"a/b",
+					anExtension("a/b"),
 					"v1",
 				),
 			).toEqual({
@@ -210,10 +204,7 @@ describe("install", () => {
 		const asset = extensionAsset();
 		const calls: string[][] = [];
 		const env = environment(fakeGh({ "v1.0.0": asset }, calls));
-		const installed = await installExtension(env, {
-			repository: "me/sample.devhub",
-			tag: "v1.0.0",
-		});
+		const installed = await installExtension(env, SAMPLE);
 		expect(calls.map((call) => call.slice(0, 2))).toEqual([
 			["api", "repos/me/sample.devhub/releases/tags/v1.0.0"],
 			["release", "download"],
@@ -225,7 +216,7 @@ describe("install", () => {
 				"-R",
 				"me/sample.devhub",
 				"-p",
-				"devhub-extension.tgz",
+				EXTENSION_ASSET,
 			]),
 		);
 		expect(calls[2]?.slice(2, 3)).toEqual(["v1.0.0"]);
@@ -234,18 +225,15 @@ describe("install", () => {
 		);
 		expect(installed.entry.sha256).toBe(sha256Hex(asset));
 		expect(installed.directory).toBe(
-			versionDirectory(
-				env.root,
-				{ repository: "me/sample.devhub", tag: "v1.0.0" },
-				sha256Hex(asset),
-			),
+			versionDirectory(env.root, SAMPLE, sha256Hex(asset)),
 		);
 		expect(
 			readFileSync(join(installed.directory, "dist/machine.js"), "utf8"),
 		).toBe("export {};\n");
 		expect(
-			new ExtensionLock(join(env.root, "lock.json")).get("me/sample.devhub")
-				?.tag,
+			new ExtensionLock(join(env.root, "lock.json")).get(
+				anExtension("me/sample.devhub"),
+			)?.tag,
 		).toBe("v1.0.0");
 		expect(
 			readdirSync(env.root).filter((n) => n.startsWith(".download")),
@@ -259,10 +247,7 @@ describe("install", () => {
 				"v1.0.0": { immutable: false },
 			}),
 		);
-		const refused = installExtension(env, {
-			repository: "me/sample.devhub",
-			tag: "v1.0.0",
-		});
+		const refused = installExtension(env, SAMPLE);
 		await expect(refused).rejects.toThrow(
 			/me\/sample\.devhub v1\.0\.0 はイミュータブルリリースではない/u,
 		);
@@ -270,20 +255,13 @@ describe("install", () => {
 		expect(calls.map((call) => call[1])).toEqual([
 			"repos/me/sample.devhub/releases/tags/v1.0.0",
 		]);
-		expect(env.lock.get("me/sample.devhub")).toBeUndefined();
+		expect(env.lock.get(anExtension("me/sample.devhub"))).toBeUndefined();
 		const absent: RunGh = (args) =>
 			args[0] === "api"
-				? Promise.resolve({
-						code: 0,
-						stdout: '{"tag_name":"v1.0.0"}',
-						stderr: "",
-					})
+				? answers('{"tag_name":"v1.0.0"}')
 				: fakeGh({ "v1.0.0": extensionAsset() })(args);
 		await expect(
-			installExtension(environment(absent), {
-				repository: "me/sample.devhub",
-				tag: "v1.0.0",
-			}),
+			installExtension(environment(absent), SAMPLE),
 		).rejects.toMatchObject({ kind: "mutable" });
 	});
 
@@ -293,11 +271,8 @@ describe("install", () => {
 			const env = environment(
 				fakeGh({ "v1.0.0": asset }, [], { "v1.0.0": release }),
 			);
-			return installExtension(env, {
-				repository: "me/sample.devhub",
-				tag: "v1.0.0",
-			}).finally(() => {
-				expect(env.lock.get("me/sample.devhub")).toBeUndefined();
+			return installExtension(env, SAMPLE).finally(() => {
+				expect(env.lock.get(anExtension("me/sample.devhub"))).toBeUndefined();
 				expect(existsSync(join(env.root, "me"))).toBe(false);
 			});
 		};
@@ -326,7 +301,7 @@ describe("install", () => {
 			/タグ v0\.9\.0 向けで、v1\.0\.0 向けではありません/u,
 		);
 		await expect(
-			run({ attested: { repository: "else/where" } }),
+			run({ attested: { repository: anExtension("else/where") } }),
 		).rejects.toThrow(
 			/else\/where 向けで、me\/sample\.devhub 向けではありません/u,
 		);
@@ -342,33 +317,20 @@ describe("install", () => {
 
 	it("refuses a tag whose bytes moved, until forgotten", async () => {
 		const env = environment(fakeGh({ "v1.0.0": extensionAsset() }));
-		await installExtension(env, {
-			repository: "me/sample.devhub",
-			tag: "v1.0.0",
-		});
+		await installExtension(env, SAMPLE);
 		const moved = extensionAsset({}, { "dist/extra.js": "x" });
 		const again = { ...env, gh: fakeGh({ "v1.0.0": moved }) };
-		await expect(
-			installExtension(again, {
-				repository: "me/sample.devhub",
-				tag: "v1.0.0",
-			}),
-		).rejects.toThrow(
+		await expect(installExtension(again, SAMPLE)).rejects.toThrow(
 			/タグが移動されました.*「me\/sample\.devhub の承認を取り消す」/su,
 		);
-		env.lock.forget("me/sample.devhub");
-		await expect(
-			installExtension(again, {
-				repository: "me/sample.devhub",
-				tag: "v1.0.0",
-			}),
-		).resolves.toBeDefined();
+		env.lock.forget(anExtension("me/sample.devhub"));
+		await expect(installExtension(again, SAMPLE)).resolves.toBeDefined();
 	});
 
 	it("refuses another API version, a missing part file, and a version that is not the tag", async () => {
 		const run = (asset: Buffer, tag = "v1.0.0") =>
 			installExtension(environment(fakeGh({ [tag]: asset })), {
-				repository: "me/sample.devhub",
+				repository: anExtension("me/sample.devhub"),
 				tag,
 			});
 		await expect(run(extensionAsset({ apiVersion: 2 }))).rejects.toThrow(
@@ -399,7 +361,7 @@ describe("install", () => {
 	it("refuses an archive that escapes, links, or has no manifest", async () => {
 		const run = (asset: Buffer) =>
 			installExtension(environment(fakeGh({ "v1.0.0": asset })), {
-				repository: "me/x",
+				repository: anExtension("me/x"),
 				tag: "v1.0.0",
 			});
 		await expect(
@@ -419,7 +381,7 @@ describe("install", () => {
 	it("says what gh said when it fails, and never takes a flag for a tag", async () => {
 		const env = environment(fakeGh({}));
 		await expect(
-			installExtension(env, { repository: "me/x", tag: "v9" }),
+			installExtension(env, { repository: anExtension("me/x"), tag: "v9" }),
 		).rejects.toThrow(
 			/me\/x v9: `gh api repos\/me\/x\/releases\/tags\/v9` が失敗しました: gh: Not Found \(HTTP 404\)/u,
 		);
@@ -428,12 +390,15 @@ describe("install", () => {
 				? fakeGh({ v9: extensionAsset() })(args)
 				: fakeGh({})(args);
 		await expect(
-			installExtension(environment(noAsset), { repository: "me/x", tag: "v9" }),
+			installExtension(environment(noAsset), {
+				repository: anExtension("me/x"),
+				tag: "v9",
+			}),
 		).rejects.toThrow(
 			/`gh release download v9 -R me\/x` が失敗しました: release not found/u,
 		);
 		await expect(
-			installExtension(env, { repository: "me/x", tag: "--help" }),
+			installExtension(env, { repository: anExtension("me/x"), tag: "--help" }),
 		).rejects.toBeInstanceOf(InstallRefused);
 	});
 
@@ -442,47 +407,38 @@ describe("install", () => {
 			parts: { ui: { main: "dist/ui.js", capabilities: ["links"] } },
 		};
 		const asset = extensionAsset(links, { "dist/ui.js": "" });
-		const review = parseManifest(
-			manifestText({
-				name: "review",
-				title: "R",
-				activation: ["startup"],
-				parts: { ui: { main: "dist/ui.js", capabilities: ["links"] } },
-			}),
-		);
-		if (!review.ok) throw new Error("fixture");
+		const review = aManifest({
+			name: "review",
+			title: "R",
+			activation: ["startup"],
+			parts: { ui: { main: "dist/ui.js", capabilities: ["links"] } },
+		});
 		const env = environment(fakeGh({ "v1.0.0": asset }), () => [
 			{
-				entry: { repository: "alice/review-relay" },
-				manifest: review.manifest,
+				entry: { repository: anExtension("alice/review-relay") },
+				manifest: review,
 			},
 		]);
-		await expect(
-			installExtension(env, { repository: "me/sample.devhub", tag: "v1.0.0" }),
-		).rejects.toThrow(/インストール済みの "review".*がすでに持っています/u);
+		await expect(installExtension(env, SAMPLE)).rejects.toThrow(
+			/インストール済みの "review".*がすでに持っています/u,
+		);
 	});
 });
 
 describe("checks against the manifest", () => {
-	const manifest = (() => {
-		const parsed = parseManifest(
-			manifestText({
-				name: "m",
-				title: "M",
-				apiVersion: EXTENSION_API_VERSION,
-				activation: ["startup"],
-				parts: {
-					machine: {
-						main: "a.js",
-						capabilities: ["ui.read"],
-						secrets: undefined,
-					},
-				},
-			}),
-		);
-		if (!parsed.ok) throw new Error(JSON.stringify(parsed.problems));
-		return parsed.manifest;
-	})();
+	const manifest = aManifest({
+		name: "m",
+		title: "M",
+		apiVersion: EXTENSION_API_VERSION,
+		activation: ["startup"],
+		parts: {
+			machine: {
+				main: "a.js",
+				capabilities: ["ui.read"],
+				secrets: undefined,
+			},
+		},
+	});
 	const config = (extra = {}) => ({
 		version: "v1",
 		enabled: true,
@@ -509,11 +465,15 @@ describe("checks against the manifest", () => {
 				ui: { main: "a.js", capabilities: ["links" as const], servers: [] },
 			},
 		};
-		const of = (repository: string) => [
+		const of = (repository: ExtensionKey) => [
 			{ entry: { repository }, manifest: links },
 		];
-		expect(extensionConflict("a/b", links, of("a/b"))).toBeUndefined();
-		expect(extensionConflict("a/b", links, of("a/c"))).toBeDefined();
+		expect(
+			extensionConflict(anExtension("a/b"), links, of(anExtension("a/b"))),
+		).toBeUndefined();
+		expect(
+			extensionConflict(anExtension("a/b"), links, of(anExtension("a/c"))),
+		).toBeDefined();
 	});
 
 	it("refuses a task key another enabled extension takes, naming both", () => {
@@ -526,17 +486,23 @@ describe("checks against the manifest", () => {
 				fileTree: [],
 			},
 		});
-		const holds = (repository: string, key: string) => [
+		const holds = (repository: ExtensionKey, key: string) => [
 			{ entry: { repository }, manifest: withTask(key) },
 		];
-		const review = holds("o/review", "d");
+		const review = holds(anExtension("o/review"), "d");
 		expect(
-			extensionConflict("o/review", withTask("d"), review),
+			extensionConflict(anExtension("o/review"), withTask("d"), review),
 		).toBeUndefined();
 		expect(
-			extensionConflict("o/review", withTask("d"), holds("o/x", "e")),
+			extensionConflict(
+				anExtension("o/review"),
+				withTask("d"),
+				holds(anExtension("o/x"), "e"),
+			),
 		).toBeUndefined();
-		expect(extensionConflict("o/other", withTask("d"), review)).toBe(
+		expect(
+			extensionConflict(anExtension("o/other"), withTask("d"), review),
+		).toBe(
 			`"${manifest.name}" のタスク項目 open はキー d を使いますが、インストール済みの "${manifest.name}"（o/review）がすでに open に使っています。1 つのキーで実行できるタスク項目は 1 つだけです。使うには、どちらかをオフにしてください`,
 		);
 	});
@@ -552,16 +518,12 @@ describe("the lock", () => {
 		expect(readFileSync(path, "utf8")).toBe("{nope");
 	});
 
-	/**
-	 * What `docs/decisions/settings-reload.md`, record 2, rests on: the
-	 * approvals DevHub runs on are the ones it read at start and the ones it
-	 * wrote itself, never ones that appear in the file while it runs.
-	 */
+	/** `docs/decisions/settings-reload.md`, record 2, rests on this. */
 	it("is read once: an approval written into the file while DevHub runs is not one", () => {
 		const path = join(scratch, "lock.json");
 		const lock = new ExtensionLock(path);
 		const entry = {
-			repository: "a/b",
+			repository: anExtension("a/b"),
 			tag: "v1",
 			sha256: "a".repeat(64),
 			installedAt: "t",
@@ -575,10 +537,10 @@ describe("the lock", () => {
 				extensions: [{ ...entry, approved: { machine: ["host.exec"] } }],
 			}),
 		);
-		expect(lock.get("a/b")?.approved).toBeUndefined();
+		expect(lock.get(anExtension("a/b"))?.approved).toBeUndefined();
 		expect(lock.list().map((one) => one.approved)).toEqual([undefined]);
 		// DevHub's next write is of what it holds: the file says so again.
-		lock.record({ ...entry, repository: "c/d" });
+		lock.record({ ...entry, repository: anExtension("c/d") });
 		expect(new ExtensionLock(path).list().map((one) => one.approved)).toEqual([
 			undefined,
 			undefined,
@@ -591,7 +553,7 @@ describe("the lock", () => {
 				extensions: [{ ...entry, approved: { machine: ["host.exec"] } }],
 			}),
 		);
-		expect(new ExtensionLock(path).get("a/b")?.approved).toEqual({
+		expect(new ExtensionLock(path).get(anExtension("a/b"))?.approved).toEqual({
 			machine: ["host.exec"],
 		});
 	});
@@ -605,7 +567,7 @@ describe("the lock", () => {
 					version: 1,
 					extensions: [
 						{
-							repository: "a/b",
+							repository: anExtension("a/b"),
 							tag: "v1",
 							sha256: "0".repeat(64),
 							installedAt: "2026-01-01T00:00:00.000Z",
@@ -614,7 +576,7 @@ describe("the lock", () => {
 					],
 				}),
 			);
-			return () => new ExtensionLock(path).get("a/b")?.approved;
+			return () => new ExtensionLock(path).get(anExtension("a/b"))?.approved;
 		};
 		expect(
 			written({ machine: ["host.exec", "host.moon"], moon: ["host.exec"] })(),
@@ -625,46 +587,57 @@ describe("the lock", () => {
 	it("keeps an approval for the same bytes and clears it for others", () => {
 		const lock = new ExtensionLock(join(scratch, "lock.json"));
 		const entry = {
-			repository: "a/b",
+			repository: anExtension("a/b"),
 			tag: "v1",
 			sha256: "a".repeat(64),
 			installedAt: "t",
 		};
 		lock.record(entry);
-		lock.recordApproval("a/b", { machine: ["ui.read"] });
+		lock.recordApproval(anExtension("a/b"), { machine: ["ui.read"] });
 		lock.record(entry);
-		expect(lock.get("a/b")?.approved).toEqual({ machine: ["ui.read"] });
-		lock.record({ ...entry, tag: "v2", sha256: "b".repeat(64) });
-		expect(lock.get("a/b")?.approved).toBeUndefined();
+		expect(lock.get(anExtension("a/b"))?.approved).toEqual({
+			machine: ["ui.read"],
+		});
+		for (const other of [
+			{ ...entry, sha256: "b".repeat(64) },
+			{ ...entry, tag: "v2" },
+		]) {
+			lock.record(entry);
+			lock.recordApproval(anExtension("a/b"), { machine: ["ui.read"] });
+			lock.record(other);
+			expect(lock.get(anExtension("a/b"))?.approved).toBeUndefined();
+		}
 	});
 });
 
 describe("updates", () => {
 	const releases = JSON.stringify([
-		{ tag_name: "v3", draft: true, assets: [{ name: "devhub-extension.tgz" }] },
+		{ tag_name: "v3", draft: true, assets: [{ name: EXTENSION_ASSET }] },
 		{
 			tag_name: "v2.1",
 			prerelease: true,
-			assets: [{ name: "devhub-extension.tgz" }],
+			assets: [{ name: EXTENSION_ASSET }],
 		},
 		{ tag_name: "v2", assets: [{ name: "other.zip" }] },
-		{ tag_name: "v1.3.0", assets: [{ name: "devhub-extension.tgz" }] },
-		{ tag_name: "v1.2.0", assets: [{ name: "devhub-extension.tgz" }] },
+		{ tag_name: "v1.3.0", assets: [{ name: EXTENSION_ASSET }] },
+		{ tag_name: "v1.2.0", assets: [{ name: EXTENSION_ASSET }] },
 	]);
 	it("names the newest published release with the asset", async () => {
 		expect(newestTag(releases)).toBe("v1.3.0");
-		const gh: RunGh = () =>
-			Promise.resolve({ code: 0, stdout: releases, stderr: "" });
-		expect(await checkUpdate(gh, "a/b", "v1.2.0")).toEqual({
+		const gh: RunGh = () => answers(releases);
+		expect(await checkUpdate(gh, anExtension("a/b"), "v1.2.0")).toEqual({
 			kind: "available",
 			tag: "v1.3.0",
 		});
-		expect(await checkUpdate(gh, "a/b", "v1.3.0")).toEqual({ kind: "current" });
+		expect(await checkUpdate(gh, anExtension("a/b"), "v1.3.0")).toEqual({
+			kind: "current",
+		});
 		// A prerelease the person chose is newer than the last release.
-		expect(await checkUpdate(gh, "a/b", "v2.1")).toEqual({ kind: "current" });
-		const failing: RunGh = () =>
-			Promise.resolve({ code: 1, stdout: "", stderr: "HTTP 404" });
-		expect(await checkUpdate(failing, "a/b", "v1")).toEqual({
+		expect(await checkUpdate(gh, anExtension("a/b"), "v2.1")).toEqual({
+			kind: "current",
+		});
+		const failing: RunGh = () => fails("HTTP 404");
+		expect(await checkUpdate(failing, anExtension("a/b"), "v1")).toEqual({
 			kind: "unknown",
 			reason: "HTTP 404",
 		});
@@ -689,13 +662,11 @@ function fakeHost(home: string): DeliveryPlace & { runs: number } {
 				child.stderr.on("data", (c: Buffer) => err.push(c));
 				child.on("close", (code) =>
 					resolve(
-						anExecResult(
-							anExecResult({
-								code,
-								stdout: Buffer.concat(out),
-								stderr: Buffer.concat(err),
-							}),
-						),
+						anExecResult({
+							code,
+							stdout: Buffer.concat(out),
+							stderr: Buffer.concat(err),
+						}),
 					),
 				);
 				// A child that stops reading early (a bad archive) is its exit code's to say.
@@ -783,6 +754,44 @@ describe("readTgz", () => {
 	});
 });
 
+/** The service and what runs, of `config` over one lock; `v1.0.0` of anything is `asset`. */
+function onThisMac(
+	config: ConstructorParameters<typeof ExtensionService>[0]["config"],
+	{
+		asset = extensionAsset(),
+		...over
+	}: Partial<ConstructorParameters<typeof ExtensionService>[0]> & {
+		readonly asset?: Buffer;
+	} = {},
+) {
+	const root = join(scratch, "extensions");
+	const kept = new ExtensionLock(join(root, "lock.json"));
+	const lock = () => kept;
+	const logged: string[] = [];
+	const said: [string, string | undefined][] = [];
+	return {
+		root,
+		lock: kept,
+		logged,
+		said,
+		service: new ExtensionService({
+			root,
+			lock,
+			gh: fakeGh({ "v1.0.0": asset }),
+			config,
+			...over,
+		}),
+		running: new RunningExtensions({
+			root,
+			lock,
+			config,
+			localId: machineId("local"),
+			log: (line) => logged.push(line),
+			said: (repository, why) => said.push([repository, why]),
+		}),
+	};
+}
+
 describe("the service the settings window asks", () => {
 	const declared = (version = "v1.0.0") => ({
 		"me/sample.devhub": {
@@ -794,65 +803,44 @@ describe("the service the settings window asks", () => {
 	});
 
 	it("installs nothing and asks nothing until a press: Install shows what it asks for, Allow lets it run", async () => {
-		const { ExtensionService } = await import("./service.js");
-		const { RunningExtensions } = await import("./running.js");
 		const asset = extensionAsset({});
-		const root = join(scratch, "extensions");
-		const lock = new ExtensionLock(join(root, "lock.json"));
 		const calls: string[][] = [];
 		const gh: RunGh = (args) => {
 			calls.push([...args]);
 			return args[0] === "api" && args[1]?.includes("/releases?") === true
-				? Promise.resolve({
-						code: 0,
-						stdout: JSON.stringify([
+				? answers(
+						JSON.stringify([
 							{
 								tag_name: "v1.1.0",
-								assets: [{ name: "devhub-extension.tgz" }],
+								assets: [{ name: EXTENSION_ASSET }],
 							},
 						]),
-						stderr: "",
-					})
+					)
 				: fakeGh({ "v1.0.0": asset })(args);
 		};
 		let changed = 0;
-		const service = new ExtensionService({
-			root,
-			lock: () => lock,
+		const { service, running, lock } = onThisMac(() => declared(), {
 			gh,
-			config: () => declared(),
 			changed: () => {
 				changed += 1;
 			},
 		});
-		const running = new RunningExtensions({
-			root,
-			lock: () => lock,
-			config: () => declared(),
-			localId: machineId("local"),
-			log: () => undefined,
-			said: () => undefined,
-		});
-		// DevHub's start: a declared extension not installed is a state, not a
-		// download, and nothing runs.
 		expect(running.config().extensions).toEqual([]);
 		expect(service.awaiting()).toBe(1);
-		expect(service.local("me/sample.devhub")?.state).toBe("not-installed");
+		expect(service.local(anExtension("me/sample.devhub"))?.state).toBe(
+			"not-installed",
+		);
 		expect(calls).toEqual([]);
 		const [before] = await service.status("now");
 		expect(before?.state).toBe("not-installed");
 		expect(before?.available).toBe("v1.1.0");
-		// Install: fetched, verified, locked; what it asks for comes back, and
-		// it does not run yet.
-		const installed = await service.install({
-			repository: "me/sample.devhub",
-			tag: "v1.0.0",
-		});
+		const installed = await service.install(SAMPLE);
 		expect(installed).toEqual({
 			title: "Sample",
 			asks: [
 				{
 					role: "machine",
+					runs: "ワークスペースのマシン（SSH ならそのホスト）で動く",
 					items: [
 						{
 							text: "アクティブなエディタ（ワークスペースのフォルダにあるファイルだけ）とワークスペースの情報、テーマ、エージェントの一覧を読む",
@@ -868,11 +856,10 @@ describe("the service the settings window asks", () => {
 		expect(waiting?.asks).toEqual(installed.asks);
 		expect(running.config().extensions).toEqual([]);
 		expect(service.awaiting()).toBe(1);
-		// Allow: written to the lock, and it may run.
-		await service.allow({ repository: "me/sample.devhub", tag: "v1.0.0" });
+		await service.allow(SAMPLE);
 		const [row] = await service.status("daily");
 		expect(row?.state).toBe("installed");
-		expect(lock.get("me/sample.devhub")?.approved).toEqual({
+		expect(lock.get(anExtension("me/sample.devhub"))?.approved).toEqual({
 			machine: ["ui.read"],
 		});
 		expect(running.config().extensions).toHaveLength(1);
@@ -884,9 +871,6 @@ describe("the service the settings window asks", () => {
 	});
 
 	it("names what the start opens the window for: not installed, another tag, not allowed; not one the settings do not name", async () => {
-		const { ExtensionService } = await import("./service.js");
-		const root = join(scratch, "extensions");
-		const lock = new ExtensionLock(join(root, "lock.json"));
 		let config: Record<
 			string,
 			ReturnType<typeof declared>["me/sample.devhub"]
@@ -898,24 +882,19 @@ describe("the service the settings window asks", () => {
 			},
 			"me/off.devhub": { ...declared()["me/sample.devhub"], enabled: false },
 		};
-		const service = new ExtensionService({
-			root,
-			lock: () => lock,
-			gh: fakeGh({ "v1.0.0": extensionAsset({}) }),
-			config: () => config,
-		});
+		const { service } = onThisMac(() => config);
 		expect(service.mismatched()).toEqual([
 			"me/sample.devhub",
 			"me/other.devhub",
 		]);
-		await service.install({ repository: "me/sample.devhub", tag: "v1.0.0" });
+		await service.install(SAMPLE);
 		expect(service.mismatched()).toEqual([
 			"me/sample.devhub",
 			"me/other.devhub",
 		]);
-		expect(extensionMismatch(service.local("me/sample.devhub")!)?.needs).toBe(
-			"allow",
-		);
+		expect(
+			extensionMismatch(service.local(anExtension("me/sample.devhub"))!)?.needs,
+		).toBe("allow");
 		// The command line names each that does not run, with why; one
 		// turned off is not the line's.
 		expect(service.notRunning().map((one) => one.repository)).toEqual([
@@ -928,7 +907,7 @@ describe("the service the settings window asks", () => {
 		expect(service.notRunning()[1]?.reason).toBe(
 			"me/other.devhub v2.0.0 はインストールされていません",
 		);
-		await service.allow({ repository: "me/sample.devhub", tag: "v1.0.0" });
+		await service.allow(SAMPLE);
 		expect(service.mismatched()).toEqual(["me/other.devhub"]);
 		expect(service.notRunning().map((one) => one.repository)).toEqual([
 			"me/other.devhub",
@@ -938,9 +917,9 @@ describe("the service the settings window asks", () => {
 			...config,
 			"me/sample.devhub": declared("v1.1.0")["me/sample.devhub"],
 		};
-		expect(extensionMismatch(service.local("me/sample.devhub")!)?.chip).toBe(
-			"版が異なる: v1.0.0 → v1.1.0",
-		);
+		expect(
+			extensionMismatch(service.local(anExtension("me/sample.devhub"))!)?.chip,
+		).toBe("版が異なる: v1.0.0 → v1.1.0");
 		// Taken out of the settings: listed as such, and no reason to open.
 		const { "me/sample.devhub": _gone, ...rest } = config;
 		config = rest;
@@ -955,44 +934,32 @@ describe("the service the settings window asks", () => {
 	});
 
 	it("refuses to allow a tag that is not the one installed", async () => {
-		const { ExtensionService } = await import("./service.js");
-		const root = join(scratch, "extensions");
-		const lock = new ExtensionLock(join(root, "lock.json"));
-		const service = new ExtensionService({
-			root,
-			lock: () => lock,
-			gh: fakeGh({ "v1.0.0": extensionAsset({}) }),
-			config: () => declared(),
-		});
+		const { service } = onThisMac(() => declared());
+		await expect(service.allow(SAMPLE)).rejects.toThrow(
+			/v1\.0\.0 is not installed: install it first/u,
+		);
+		await service.install(SAMPLE);
 		await expect(
-			service.allow({ repository: "me/sample.devhub", tag: "v1.0.0" }),
-		).rejects.toThrow(/v1\.0\.0 is not installed: install it first/u);
-		await service.install({ repository: "me/sample.devhub", tag: "v1.0.0" });
-		await expect(
-			service.allow({ repository: "me/sample.devhub", tag: "v2.0.0" }),
+			service.allow({
+				repository: anExtension("me/sample.devhub"),
+				tag: "v2.0.0",
+			}),
 		).rejects.toThrow(/v2\.0\.0 is not installed \(v1\.0\.0 is\)/u);
 	});
 
 	it("says a declared version other than the installed one, and what an allowed one's parts do", async () => {
-		const { ExtensionService } = await import("./service.js");
-		const root = join(scratch, "extensions");
-		const lock = new ExtensionLock(join(root, "lock.json"));
 		let version = "v1.0.0";
 		let info: ExtensionInfoWire | undefined;
 		const retried: string[] = [];
-		const service = new ExtensionService({
-			root,
-			lock: () => lock,
-			gh: fakeGh({ "v1.0.0": extensionAsset({}) }),
-			config: () => declared(version),
+		const { service } = onThisMac(() => declared(version), {
 			info: () => Promise.resolve(info),
 			retry: (repository) => {
 				retried.push(repository);
 				return Promise.resolve();
 			},
 		});
-		await service.install({ repository: "me/sample.devhub", tag: "v1.0.0" });
-		await service.allow({ repository: "me/sample.devhub", tag: "v1.0.0" });
+		await service.install(SAMPLE);
+		await service.allow(SAMPLE);
 		const part = (state: PartStateWire, message?: string) =>
 			fakeOf<ExtensionInfoWire>("ExtensionInfoWire", {
 				parts: [
@@ -1017,9 +984,8 @@ describe("the service the settings window asks", () => {
 			state: "failed",
 			message: "it exited 1",
 		});
-		await service.retry("me/sample.devhub");
+		await service.retry(anExtension("me/sample.devhub"));
 		expect(retried).toEqual(["me/sample.devhub"]);
-		// The settings now name another tag: an update to install.
 		version = "v1.1.0";
 		const [row] = await service.status("daily");
 		expect(row?.state).toBe("not-installed");
@@ -1030,11 +996,7 @@ describe("the service the settings window asks", () => {
 
 describe("an installed extension that does not run", () => {
 	it("is said once, in the log and as a notice, and as a release to wait for when its API is another", async () => {
-		const { ExtensionService } = await import("./service.js");
-		const { RunningExtensions } = await import("./running.js");
 		const asset = extensionAsset({});
-		const root = join(scratch, "extensions");
-		const lock = new ExtensionLock(join(root, "lock.json"));
 		const config = () => ({
 			"me/sample.devhub": {
 				version: "v1.0.0",
@@ -1043,18 +1005,11 @@ describe("an installed extension that does not run", () => {
 				hosts: {},
 			},
 		});
-		const service = new ExtensionService({
-			root,
-			lock: () => lock,
-			gh: fakeGh({ "v1.0.0": asset }),
-			config,
+		const { service, running, root, logged, said } = onThisMac(config, {
+			asset,
 		});
-		await service.install({ repository: "me/sample.devhub", tag: "v1.0.0" });
-		const directory = versionDirectory(
-			root,
-			{ repository: "me/sample.devhub", tag: "v1.0.0" },
-			sha256Hex(asset),
-		);
+		await service.install(SAMPLE);
+		const directory = versionDirectory(root, SAMPLE, sha256Hex(asset));
 		const path = join(directory, "manifest.json");
 		const written = readFileSync(path, "utf8");
 		// As one installed under a DevHub of the API before.
@@ -1067,29 +1022,18 @@ describe("an installed extension that does not run", () => {
 				activation: ["page", "command"],
 			}),
 		);
-		const logged: string[] = [];
-		const said: [string, string | undefined][] = [];
-		const running = new RunningExtensions({
-			root,
-			lock: () => lock,
-			config,
-			localId: machineId("local"),
-			log: (line) => logged.push(line),
-			said: (repository, why) => said.push([repository, why]),
-		});
 		expect(running.config().extensions).toEqual([]);
 		expect(running.config().extensions).toEqual([]);
 		const why =
 			"me/sample.devhub v1.0.0 は拡張 API 2 向けです。この DevHub は API 5 です。設定の「拡張機能」で API 5 向けの版に上げてください。その版がまだ出ていなければ、出るまでこの拡張機能は動きません。";
 		expect(said).toEqual([["me/sample.devhub", why]]);
 		expect(logged).toEqual([why]);
-		// Installing it again would not help: the row offers no Install.
 		const [row] = await service.status("daily");
 		expect(row?.state).toBe("older-api");
 		expect(row?.problems).toEqual([why]);
 		// Mended and allowed: the notice goes.
 		writeFileSync(path, written);
-		await service.allow({ repository: "me/sample.devhub", tag: "v1.0.0" });
+		await service.allow(SAMPLE);
 		expect(running.config().extensions).toHaveLength(1);
 		expect(said.at(-1)).toEqual(["me/sample.devhub", undefined]);
 	});
@@ -1097,8 +1041,6 @@ describe("an installed extension that does not run", () => {
 
 describe("an extension that takes what another has", () => {
 	it("does not run while the other, before it in the settings, does, and both the notice and the row say why", async () => {
-		const { ExtensionService } = await import("./service.js");
-		const { RunningExtensions } = await import("./running.js");
 		const asset = (name: string) =>
 			extensionAsset(
 				{
@@ -1107,8 +1049,6 @@ describe("an extension that takes what another has", () => {
 				},
 				{ "dist/ui.js": "" },
 			);
-		const root = join(scratch, "extensions");
-		const lock = new ExtensionLock(join(root, "lock.json"));
 		let firstEnabled = false;
 		const one = (enabled: boolean) => ({
 			version: "v1.0.0",
@@ -1121,38 +1061,25 @@ describe("an extension that takes what another has", () => {
 			"me/second.devhub": one(true),
 		});
 		const service = (name: string) =>
-			new ExtensionService({
-				root,
-				lock: () => lock,
-				gh: fakeGh({ "v1.0.0": asset(name) }),
-				config,
-			});
+			onThisMac(config, { asset: asset(name) }).service;
 		for (const name of ["first", "second"]) {
 			await service(name).install({
-				repository: `me/${name}.devhub`,
+				repository: anExtension(`me/${name}.devhub`),
 				tag: "v1.0.0",
 			});
 			await service(name).allow({
-				repository: `me/${name}.devhub`,
+				repository: anExtension(`me/${name}.devhub`),
 				tag: "v1.0.0",
 			});
 		}
-		const said: [string, string | undefined][] = [];
-		const running = new RunningExtensions({
-			root,
-			lock: () => lock,
-			config,
-			localId: machineId("local"),
-			log: () => undefined,
-			said: (repository, why) => said.push([repository, why]),
-		});
+		const { running, said } = onThisMac(config);
 		const runs = () =>
 			running.config().extensions.map((extension) => extension.repository);
 		expect(runs()).toEqual(["me/second.devhub"]);
 		expect(said).toEqual([]);
 		firstEnabled = true;
 		expect(runs()).toEqual(["me/first.devhub"]);
-		const row = service("second").local("me/second.devhub");
+		const row = service("second").local(anExtension("me/second.devhub"));
 		expect(row?.state).toBe("conflicting");
 		expect(row?.problems[0]).toMatch(
 			/^me\/second\.devhub v1\.0\.0: "second" は `links` 権限を.*（me\/first\.devhub）がすでに持っています/u,
@@ -1170,7 +1097,6 @@ describe("an extension that takes what another has", () => {
 
 describe("DevHub's start", () => {
 	it("opens Settings ▸ Extensions while the declared extensions differ from what is installed, and only then", async () => {
-		const { checkExtensionsAtStart } = await import("./service.js");
 		const run = (mismatched: () => readonly string[]) => {
 			let opened = 0;
 			const log: string[] = [];
@@ -1190,7 +1116,6 @@ describe("DevHub's start", () => {
 				"not as the settings declare: o/a, o/b; Settings ▸ Extensions is opened",
 			],
 		});
-		// A lock that cannot be read: opened, where it is said, and logged.
 		const broken = run(() => {
 			throw new Error("lock.json is not JSON");
 		});

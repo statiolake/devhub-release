@@ -12,7 +12,6 @@ import { wireAgents } from "./agentWiring.js";
 
 type Wiring = Parameters<typeof wireAgents>[0];
 
-/** The trust of a folder that starts no server and names no program. */
 export const trusts = (projectRoot = "/"): Wiring["folderTrust"] => ({
 	check: () =>
 		Promise.resolve({

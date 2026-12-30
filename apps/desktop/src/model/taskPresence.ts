@@ -9,13 +9,13 @@ import { turnReadable } from "./turns.js";
 import { FOLLOWED_KINDS, isFollowedKind } from "./agentProfile.js";
 import type { MachineFolder } from "./machineId.js";
 import { beingClosed } from "./close.js";
-import type { WorkspaceId, AgentId } from "./ids.js";
-import { type TaskId } from "./orchestrationIds.js";
+import type { AgentId, TaskId, WorkspaceId } from "./ids.js";
 import {
   type TaskAgent,
   lastSession,
   memberAgentOf,
   agentOfTask,
+  placeRan,
 } from "./taskAgents.js";
 import type { ResumeObstacle } from "./resumeObstacle.js";
 import type { Moment } from "./taskMoment.js";
@@ -25,12 +25,10 @@ import type { WorkRecord } from "./workAgents.js";
 import type { GoingOn } from "./stoppedAgent.js";
 
 /**
- * Whether the task's agent record `entry` takes `agent` now — the one rule
- * for who a record is, read by `TaskStore.observe`, the adoption of a GUI
- * agent (`workAgents.ts`) and the terminal that holds a task
- * (`terminalAgentOf`): `named`, the agent it names; `continues`, while the
- * agent it names is not open (`isOpen`), one going on with the session the
- * record resumes (its last) — never with one of its earlier sessions.
+ * Whether the task's agent record `entry` takes `agent` now, the one rule for
+ * who a record is: `named`, the agent it names; `continues`, while that one is
+ * not open (`isOpen`), one going on with the session the record resumes (its
+ * last), never with one of its earlier sessions.
  */
 export function recordTakes(
   entry: WorkRecord,
@@ -48,10 +46,8 @@ export function recordTakes(
 }
 
 /**
- * How the orchestrator follows an open agent: `followed`, a managed GUI
- * agent of a followed kind (not the orchestrator itself); `terminal`, any
- * terminal (`turnReadable`: nothing of its turns is read); `unfollowed`,
- * the rest — a GUI agent not managed, or of a kind not followed.
+ * How the orchestrator follows an open agent. Nothing of a terminal's turns is
+ * read (`turnReadable`).
  */
 export type Follow = "followed" | "terminal" | "unfollowed";
 
@@ -69,10 +65,7 @@ export function followOf(
 
 /**
  * Where a task's agent record stands now, read off the roster alone
- * (`recordTakes`): `closed`, no open agent is the record's; `open`, the
- * agent that is — the one it names, or one going on with the session it
- * resumes — and how it is followed. Derived every time, never kept: no
- * save, no observe, no restart changes it.
+ * (`recordTakes`).
  */
 export type Presence =
   | { readonly kind: "closed" }
@@ -100,7 +93,6 @@ export function presenceOf(
       };
 }
 
-/** Whether the open agent `agentId` is the one `record` is now (`presenceOf`). */
 function goesOnAs(
   record: Parameters<typeof presenceOf>[0],
   agentId: AgentId,
@@ -111,13 +103,9 @@ function goesOnAs(
 }
 
 /**
- * The open task whose agent record takes the agent `agentId` now — the one
- * answer to "which task is this agent's", read by every reader of a task's
- * agents (`OrchestratorService`, `TaskStore.taskOfAgent`): a record that
- * names it (open or not), else one whose presence (`presenceOf`, over
- * `roster`) is it — an agent going on with the session the record resumes,
- * the agent the record names not open. A name beats a continuation, in
- * whichever task either is.
+ * The open task whose agent record takes the agent `agentId` now, the one
+ * answer to "which task is this agent's". A name, of an agent open or not,
+ * beats a continuation, in whichever task either is.
  */
 export function taskTaking<
   T extends {
@@ -136,11 +124,19 @@ export function taskTaking<
   );
 }
 
+export function takesAgent<T extends WorkedTask>(
+  task: Pick<T, "id">,
+  tasks: readonly T[],
+  agentId: AgentId,
+  roster: readonly Agent[],
+): boolean {
+  return taskTaking(tasks, agentId, roster)?.id === task.id;
+}
+
 /**
- * The agent record of `task` that takes the agent `agentId` now
- * (`taskTaking`'s rule): the one naming it, else the one whose presence it
- * is. What a write keyed by the record (direct talk) goes to, before a
- * save's observe takes the record to the agent.
+ * The agent record of `task` that takes the agent `agentId` now, by
+ * `taskTaking`'s rule: what a write keyed by the record (direct talk) goes to,
+ * before a save's observe takes the record to the agent.
  */
 export function recordTaking<R extends WorkRecord>(
   task: { readonly agents: readonly R[] },
@@ -153,17 +149,12 @@ export function recordTaking<R extends WorkRecord>(
   );
 }
 
-/** What of a task says whose work it is. */
 interface WorkedTask {
   readonly id: TaskId;
   readonly agents: readonly WorkRecord[];
 }
 
-/**
- * Every open agent of `roster` by the open task that takes it
- * (`taskTaking`), read once for a whole moment: what `agentsTaken` is for
- * one task.
- */
+/** `agentsTaken` of every task, read once for a whole moment. */
 export function agentsByTask<T extends WorkedTask>(
   tasks: readonly T[],
   roster: readonly Agent[],
@@ -198,8 +189,7 @@ export function agentsTaken<T extends WorkedTask>(
   }
   if (held.size === 0) return [];
   return roster.filter(
-    (agent) =>
-      held.has(agent.id) && taskTaking(tasks, agent.id, roster)?.id === task.id,
+    (agent) => held.has(agent.id) && takesAgent(task, tasks, agent.id, roster),
   );
 }
 
@@ -233,7 +223,6 @@ export function openAgentOf(
     : undefined;
 }
 
-/** An Agent of a task as it stands: its record, the open Agent that is it now, and whether, closed, it can be gone on with. */
 export interface AgentOfTask extends GoingOn {
   readonly record: TaskAgent;
   /** Named as it is now, by the id of the open Agent that is it: one going on with its session has another until the record takes it. */
@@ -244,7 +233,6 @@ export interface AgentOfTask extends GoingOn {
   readonly workspaceId: WorkspaceId | undefined;
 }
 
-/** The Agents of `task` as they stand now, oldest bound first. */
 export function agentsOfTask(
   task: Pick<Task, "agents">,
   roster: readonly Agent[],
@@ -256,16 +244,14 @@ export function agentsOfTask(
     const open = openAgentOf(record, task, roster, taken);
     const goesOn = open === undefined && resumes(record);
     const obstacle = goesOn ? obstacles.get(record.agentId) : undefined;
+    const ran = placeRan(record);
     return {
       record,
       id: open?.id ?? record.agentId,
       name: open?.name ?? record.name,
       open,
       workspaceId:
-        open?.workspaceId ??
-        (record.machine === undefined || record.folder === undefined
-          ? undefined
-          : workspaceAt({ machine: record.machine, root: record.folder })),
+        open?.workspaceId ?? (ran === undefined ? undefined : workspaceAt(ran)),
       resumable: goesOn && obstacle === undefined,
       ...(obstacle === undefined ? {} : { obstacle }),
     };
@@ -273,18 +259,14 @@ export function agentsOfTask(
 }
 
 /**
- * Who holds a task now, by the presence of its records (`presenceOf`):
- * `terminal`, a terminal is one of its agents (any record, not only the
- * member: nothing of it is read, so nothing else is true of the task);
- * else its member's record (`memberAgentOf`) — `live`, open, followed and
- * not stopping; `unfollowed`, open and not followed; `resumable`, closed
- * with a session of a kind that resumes; `sessionsNotRead`, closed while the
- * roster's sessions are not read yet (a launch, before the first save
- * reads them: an agent going on with its session would not be seen);
- * `none`, the rest, one whose resume is known to be refused (`obstacles`)
- * included: the task has no member the loop can reach, and the leader is
- * told so with what is in the way (`start_member`). `record` is the member's record, its `agentId` the
- * open agent's when one goes on with its session.
+ * Who holds a task now, by the presence of its records (`docs/orchestrator.md`,
+ * "The task's member").
+ *
+ * `terminal`: any record's, not only the member's. `none`: one whose resume is
+ * known to be refused (`obstacles`) included.
+ *
+ * `record` is the member's record, its `agentId` the open agent's when one goes
+ * on with its session.
  */
 export type TaskHolder =
   | { readonly kind: "terminal"; readonly agent: Agent }
@@ -298,21 +280,15 @@ export type TaskHolder =
   | { readonly kind: "sessionsNotRead"; readonly record: TaskAgent }
   | { readonly kind: "none" };
 
-/** The record of the member that holds the task: none of a terminal's, nor of one nobody holds. */
 export function recordOf(holder: TaskHolder): TaskAgent | undefined {
   return "record" in holder ? holder.record : undefined;
 }
 
-/** Whether an open Agent holds the task, whatever may be sent to it. */
 export function holderOpen(holder: TaskHolder): boolean {
   return "agent" in holder;
 }
 
-/**
- * Who receives the master's words for a task `holder` holds: its member when
- * one is bound (whatever holds it but nobody), else the leader, who owns the
- * task.
- */
+/** `docs/orchestrator.md`, "The master's words go to whoever owns the task". */
 export function receivesWords(holder: TaskHolder): Addressee {
   return holder.kind === "none" ? "leader" : "member";
 }

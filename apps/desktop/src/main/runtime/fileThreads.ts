@@ -1,32 +1,28 @@
 /**
- * The reads and saves of this machine's files that DevHub does in its own
- * process, with a limit, and what keeps a disk that does not answer from
- * taking everything else with it.
+ * Reads and saves of this machine's files in DevHub's own process, so that a
+ * disk that does not answer takes nothing else with it.
  *
  * Node does every file call, and every look-up of a host's name, on four
- * threads. A call keeps its thread until the disk answers and nothing can
- * take it back: a read of a network drive whose server is gone can be let go
- * by whoever waits, and its thread is still gone. Four of them, which is one
- * file tried again three times, and no file of any disk is read or saved.
+ * threads. A call keeps its thread until the disk answers and nothing can take
+ * it back: a read of a network drive whose server is gone can be let go by
+ * whoever waits, and its thread is still gone. Four of them, which is one file
+ * tried again three times, and no file of any disk is read or saved.
  *
- * So they have at most `HERE_AT_ONCE` of the four, held until the disk
- * answers and not until the wait is over. While ones that last hold all of
- * those, a further one is done by the command every other machine's is
- * (`readFileBy`, `listBy`, `saveFileBy`), a process of its own. A disk that
- * answers is then read and written as before, a little slower, and trying
- * again at one that does not takes no thread at all.
+ * So they have at most `HERE_AT_ONCE` of the four, held until the disk answers
+ * and not until the wait is over. While ones that last hold all of those, a
+ * further one is done by the command every other machine's is
+ * (`filesByCommand.ts`), a process of its own.
  */
 
 import { OperationDeadline } from "../terminal/command.js";
 import { portFailure } from "../terminal/ports.js";
 
-/** Of Node's four file threads, how many reads and saves may have. */
+/** Of Node's four file threads. */
 export const HERE_AT_ONCE = 2;
 
 /** One out for so long is not worth waiting behind: most are over in a few milliseconds. */
 export const LASTS_AFTER_MS = 1_000;
 
-/** What a read or a save under way here is given. */
 export interface UnderWay {
 	/** What is to come is now known to need `milliseconds` from here. */
 	allow(milliseconds: number): void;
@@ -34,10 +30,7 @@ export interface UnderWay {
 	readonly letGo: AbortSignal;
 }
 
-/**
- * `answer`, or a `timed_out` failure once `deadline` has passed without it.
- * What it says after that is dropped.
- */
+/** What `answer` says after the deadline is dropped. */
 export function beforeDeadline<T>(
 	deadline: OperationDeadline,
 	answer: Promise<T>,
@@ -51,15 +44,13 @@ export function beforeDeadline<T>(
 }
 
 export class FileThreads {
-	/** Those whose thread is not free again, each with whether it lasts. */
+	/** Those whose thread is not free again. */
 	readonly #out = new Set<{ lasts: boolean }>();
-	/** Those that wait for a thread: begun on one, or by command. */
 	readonly #waiting: ((here: boolean) => void)[] = [];
 
 	/**
-	 * `here`'s answer, or `byCommand`'s when no thread is to be had. One that
-	 * `here` has not given within `limitMs` is a `timed_out` failure, and what
-	 * it says later is dropped. `byCommand` has its own limit.
+	 * `here`'s answer, `timed_out` after `limitMs`; or, when no thread is to be
+	 * had, `byCommand`'s, which has a limit of its own.
 	 */
 	run<T>(
 		limitMs: number,

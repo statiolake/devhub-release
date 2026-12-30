@@ -14,8 +14,6 @@ describe("the operation gate", () => {
 			() => (settled = true),
 		);
 		await new Promise((resolve) => setTimeout(resolve, 30));
-		// A socket transition must be able to inventory the old socket without
-		// an ordinary operation creating a session on it underneath.
 		expect(settled).toBe(false);
 
 		cancel.cancel();

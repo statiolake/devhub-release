@@ -1,16 +1,17 @@
 import { taskSubject } from "../../model/subject.js";
 import { HandClock } from "../../model/clock.testKit.js";
 import { gateCheck } from "./events.testKit.js";
-import { escalationId, taskId, gateId } from "../../model/orchestrationIds.js";
 import type { AgentId } from "../../model/ids.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import {
+	aGateId,
+	anAgentId,
+	anEscalationId,
+	aTaskId,
+	aTaskNumber,
+	anEscalationNumber,
+} from "../../model/ids.testKit.js";
 import { serviceWith } from "./servicePorts.testKit.js";
 import { dispatcherIn } from "./events.fixture.js";
-/**
- * The Orchestrator's three modes (`mode.ts`): the transitions, the automatic
- * switch on the usage readout, saving's coalescing in the dispatcher, the
- * delivery classes, and off at every launch.
- */
 
 import { describe, expect, it } from "vitest";
 import type { UsageLimitsWire } from "../../ipc/usageLimits.js";
@@ -274,7 +275,7 @@ function needsAction(n: number): OrchestratorEvent {
 	};
 }
 
-/** A dispatcher on a clock, `first` dispatched to it as it starts. */
+/** `first` dispatched to it as it starts. */
 function dispatcher(
 	mode: "full" | "saving" | "off",
 	first: readonly OrchestratorEvent[] = [needsAction(1)],
@@ -288,7 +289,7 @@ function dispatcher(
 		},
 		now: () => state.now,
 	});
-	/** Move the clock: the dispatcher arms nothing. */
+	/** The dispatcher arms nothing. */
 	const advance = (ms: number) => {
 		state.now += ms;
 	};
@@ -349,8 +350,9 @@ describe("saving: full's deliveries, each line on its own, at once", () => {
 		const saving = dispatcher("saving", []);
 		saving.events.dispatch({
 			type: "person.answered",
-			task: { id: taskId(9), title: "仕事" },
-			escalationId: escalationId(1),
+			task: { id: aTaskId(9), number: aTaskNumber(9), title: "仕事" },
+			escalationId: anEscalationId(1),
+			number: anEscalationNumber(1),
 			title: "t",
 			agents: [],
 			answers: [{ text: "はい" }],
@@ -430,7 +432,7 @@ function agentLine(id: string): OrchestratorEvent {
 	};
 }
 
-/** One event of every kind the dispatcher handles. */
+/** That the dispatcher handles. */
 const EVERY_KIND: Record<string, OrchestratorEvent> = {
 	"devhub.init": { type: "devhub.init" },
 	"timer.review_plan": {
@@ -440,30 +442,31 @@ const EVERY_KIND: Record<string, OrchestratorEvent> = {
 	},
 	"person.answered": {
 		type: "person.answered",
-		task: { id: taskId(1), title: "t" },
-		escalationId: escalationId(1),
+		task: { id: aTaskId(1), number: aTaskNumber(1), title: "t" },
+		escalationId: anEscalationId(1),
+		number: anEscalationNumber(1),
 		title: "q",
 		agents: [],
 		answers: [{ text: "はい" }],
 	},
 	"person.new_request": {
 		type: "person.new_request",
-		task: { id: taskId(2), title: "依頼" },
+		task: { id: aTaskId(2), number: aTaskNumber(2), title: "依頼" },
 		text: "調べて",
 	},
 	"person.instructed": {
 		type: "person.instructed",
 		at: 1,
-		task: { id: taskId(4), title: "誰もいない" },
+		task: { id: aTaskId(4), number: aTaskNumber(4), title: "誰もいない" },
 		text: "先にテストを",
 	},
 	"task.notice": {
 		type: "task.notice",
-		task: { id: taskId(4), title: "誰もいない" },
+		task: { id: aTaskId(4), number: aTaskNumber(4), title: "誰もいない" },
 		text: "メンバーを付けて進める",
 		conditions: [
 			{
-				subject: taskSubject(taskId(4)),
+				subject: taskSubject(aTaskId(4)),
 				kind: "start_member",
 				marks: null,
 				text: "メンバーを付けて進める",
@@ -472,7 +475,7 @@ const EVERY_KIND: Record<string, OrchestratorEvent> = {
 	},
 	"person.changed_priority": {
 		type: "person.changed_priority",
-		pairs: [[taskId(2), taskId(1)]],
+		pairs: [[aTaskNumber(2), aTaskNumber(1)]],
 	},
 	"person.manage_agent": {
 		type: "person.manage_agent",
@@ -481,7 +484,7 @@ const EVERY_KIND: Record<string, OrchestratorEvent> = {
 		status: "idle",
 	},
 	"agent.untasked": agentLine("a"),
-	"gate.check": gateCheck([{ id: gateId(9) }]),
+	"gate.check": gateCheck([{ id: aGateId(9) }]),
 	"timer.elapsed": {
 		type: "timer.elapsed",
 		name: "sweep",
@@ -491,7 +494,7 @@ const EVERY_KIND: Record<string, OrchestratorEvent> = {
 	"devhub.*": { type: "devhub.gate_removed", text: "ゲートを外した" },
 };
 
-/** What becomes of one event in `mode`, on a dispatcher of its own. */
+/** On a dispatcher of its own. */
 function fateIn(
 	mode: "full" | "saving" | "off",
 	event: OrchestratorEvent,
@@ -516,10 +519,9 @@ describe("every kind in every mode", () => {
 			"person.instructed": ["at_once", "at_once", "at_once"],
 			"person.manage_agent": ["at_once", "at_once", "at_once"],
 			"person.changed_priority": ["at_once", "at_once", "at_once"],
-			// Everything else at once in full and saving alike, and dropped
-			// while off — never kept for later (there is no queue). The
-			// loop's own lines ask first (`takes`) and are not dispatched
-			// while off: their rows stay due for the pass that turns it on.
+			// At once in full and saving alike, and dropped while off — never kept for
+			// later. The loop's own lines ask first (`takes`) and are not dispatched
+			// while off.
 			"devhub.init": ["at_once", "at_once", "dropped"],
 			"timer.review_plan": ["at_once", "at_once", "dropped"],
 			"task.notice": ["at_once", "at_once", "dropped"],
@@ -579,7 +581,7 @@ describe("off: the timers are off, the person's answers go", () => {
 	});
 
 	it("drops a state line dispatched while off: turning on sends nothing of it", () => {
-		const run = dispatcher("off", [gateCheck([{ id: gateId(1) }])]);
+		const run = dispatcher("off", [gateCheck([{ id: aGateId(1) }])]);
 		expect(run.sent).toEqual([]);
 		run.events.setMode("full");
 		expect(run.sent).toEqual([]);
@@ -589,15 +591,16 @@ describe("off: the timers are off, the person's answers go", () => {
 		const run = dispatcher("off", []);
 		run.events.dispatch({
 			type: "person.answered",
-			task: { id: taskId(9), title: "仕事" },
-			escalationId: escalationId(1),
+			task: { id: aTaskId(9), number: aTaskNumber(9), title: "仕事" },
+			escalationId: anEscalationId(1),
+			number: anEscalationNumber(1),
 			title: "t",
 			agents: [],
 			answers: [{ text: "はい" }],
 		});
 		run.events.dispatch({
 			type: "person.new_request",
-			task: { id: taskId(3), title: "依頼" },
+			task: { id: aTaskId(3), number: aTaskNumber(3), title: "依頼" },
 			text: "調べて",
 		});
 		run.events.dispatch({ type: "custom.x", text: "y" });
@@ -627,8 +630,9 @@ describe("off: the timers are off, the person's answers go", () => {
 		// `turn` once one runs (`orchestratorService.test.ts`).
 		const entry = events.dispatch({
 			type: "person.answered",
-			task: { id: taskId(9), title: "仕事" },
-			escalationId: escalationId(1),
+			task: { id: aTaskId(9), number: aTaskNumber(9), title: "仕事" },
+			escalationId: anEscalationId(1),
+			number: anEscalationNumber(1),
 			title: "t",
 			agents: [],
 			answers: [{ text: "はい" }],

@@ -1,15 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * DevHub's one monospace face is the terminal's.
- *
- * There is no second setting: `[appearance] terminal_font_family` is what
- * xterm draws with, and it is what every fixed-width line in DevHub's own
- * pages is set in — a GUI Agent's code blocks, diffs and command output
- * included. Every stylesheet reads `--font-mono`; the page sets it from the
- * appearance and keeps it current. What this pins is both halves: the variable
- * is fed from the setting, live, and no stylesheet names a monospace family of
- * its own that the setting would never reach.
+ * `applyMonoFont` and `applyMonoLeading`, and that no stylesheet goes round
+ * them.
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -21,11 +14,9 @@ import { applyMonoFont, applyMonoLeading, installMonoFont } from "./appearance";
 import { measureFont } from "./grid/painter";
 import { terminalFontStack } from "./terminal/theme";
 import { isTestSupport } from "../model/testSupport.testKit";
-import { readSheet } from "../../test/sheet";
+import { readSheet, rulesOf, uncommented } from "../../test/sheet";
 import { shellBridgeOf } from "./bridge.testKit.js";
 
-// Vitest runs from the package root, and the stylesheets are files, not
-// modules a test can import.
 const read = (path: string): string => readSheet(path);
 
 function sources(directory: string, extensions: readonly string[]): string[] {
@@ -98,12 +89,10 @@ describe("the monospace family", () => {
   });
 
   it("is installed on every page that draws monospace text from the appearance", () => {
-    // One document draws every part of the window that does.
     expect(read("src/shell/main.tsx")).toMatch(
       /^installMonoFont\(document\);$/m,
     );
-    // Settings is its own window with its own config: it applies the family
-    // DevHub is on from its snapshot (see `settings/fontField.test.tsx`).
+    // Settings is its own window, with its own config.
     expect(read("src/settings/SettingsApp.tsx")).toContain(
       "applyMonoFont(document.documentElement, monoFamily)",
     );
@@ -119,15 +108,12 @@ describe("the monospace family", () => {
 
   it("is the only monospace family any DevHub stylesheet names", () => {
     for (const path of sources("src", [".css"])) {
-      // Declarations, not the prose around them.
-      const css = readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      const css = uncommented(readFileSync(path, "utf8"));
       for (const [, value] of css.matchAll(/font-family:\s*([^;]+);/g)) {
         const family = value.replace(/\s+/g, " ").trim();
         expect(
           family === "var(--font-mono)" ||
-            // The grid's bundled icon font, whose `unicode-range` is
-            // the Nerd Font icons only: every other character is still the
-            // terminal's family.
+            // The grid's icon font, for icons alone (`ICON_FAMILY`).
             family === '"DevHub Nerd Symbols", var(--font-mono)' ||
             family === "inherit" ||
             !/mono|Menlo|Consolas|Courier/i.test(family),
@@ -186,21 +172,17 @@ describe("the monospace line height", () => {
   });
 
   it("is what every block of code in a conversation is set at", () => {
-    const css = read("src/shell/conversation/conversation.css").replace(
-      /\/\*[\s\S]*?\*\//g,
-      "",
-    );
+    const css = uncommented(read("src/shell/conversation/conversation.css"));
     // A `pre` has the face from `tokens.css` and says only its line.
     const blocks = new Set([
       ".conversation-code pre, .conversation-json, .conversation-output, .conversation-request-command",
       ".conversation-command-output",
       ".conversation-well",
     ]);
-    for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-      const name = selector!.replace(/\s+/g, " ").trim();
+    for (const { selector: name, body } of rulesOf(css)) {
       if (blocks.delete(name)) expect(body, name).toMatch(/line-height:/);
-      else if (!/font-family:\s*var\(--font-mono\)/.test(body!)) continue;
-      const height = /line-height:\s*([^;]+);/.exec(body!)?.[1];
+      else if (!/font-family:\s*var\(--font-mono\)/.test(body)) continue;
+      const height = /line-height:\s*([^;]+);/.exec(body)?.[1];
       if (height === undefined) continue;
       expect(height, name).toBe("var(--leading-code)");
     }

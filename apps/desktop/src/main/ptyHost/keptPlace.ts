@@ -1,25 +1,21 @@
 /**
  * Where a view scrolled back into its history stands, kept across a fresh
- * picture of its PTY (`PtyView`, `#resync`): a new size, or output that was
- * read faster than it could be sent. The rows are numbered anew then, a new
- * width having wrapped the lines otherwise, so the place is the text the
- * view shows first, looked for from where it should be, outwards.
+ * picture of its PTY (`docs/terminal-mode.md`, "The wheel"). The rows are
+ * numbered anew then, so the place is the text the view shows first.
  */
 
 import { withoutEscapes } from "../../model/terminalEscapes.js";
 import type { PtySnapshot } from "../pty/ptyServer.js";
 import type { VtPane } from "./vt/libghosttyVt.js";
 
-/** What of the engine is read: rows by number, history first. */
+/** Rows by number, history first. */
 type PlacedRows = Pick<
 	VtPane,
 	"cols" | "rows" | "screenRows" | "viewport" | "screenRow"
 >;
 
-/** What of the fresh picture is read (`PtySnapshot`). */
 type GridPicture = Pick<PtySnapshot, "vt" | "cols" | "rows" | "history">;
 
-/** A place in the history, by the text there. */
 export interface KeptPlace {
 	/** The view's first row, and how many rows there were, at `cols` wide. */
 	readonly top: number;
@@ -55,18 +51,21 @@ export function viewPlace(rows: PlacedRows): KeptPlace | undefined {
 	return { top, of: rows.screenRows, cols: rows.cols, blank, text };
 }
 
-/** What a captured line has beside its text, its colours and links aside: blanks, and the shifts between character sets. A place's text has none of it. */
+/**
+ * What a captured line has beside its text, its colours and links aside:
+ * blanks, and the shifts between character sets.
+ */
 // eslint-disable-next-line no-control-regex -- the characters it is about
 const UNSEEN = /[\s\u000e\u000f]+/gu;
 
 /**
- * The row of a fresh picture the view's first row is at: where the place's
- * text is, the nearest to where it should be. Text that is not there (it
- * left the history, or a program drew over it) answers where it should be.
+ * The row the view's first row is at: where the place's text is, the nearest to
+ * where it should be. Text that is not there (it left the history, or a program
+ * drew over it) answers where it should be.
  *
- * It is looked for in the picture itself, which has a line for each row: a
- * new width can move a place by thousands of rows, and ten thousand are read
- * there in the time the engine takes to read a thousand back.
+ * It is looked for in the picture itself, which has a line for each row: a new
+ * width can move a place by thousands of rows, and ten thousand are read there
+ * in the time the engine takes to read a thousand back.
  */
 export function keptRow(place: KeptPlace, picture: GridPicture): number {
 	const total = picture.history + picture.rows;

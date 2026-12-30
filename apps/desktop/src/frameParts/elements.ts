@@ -1,16 +1,12 @@
 /**
- * The parts that are elements (`docs/extensions.md`, "The UI parts"): a
- * state's mark, a wait, nothing to show, a failure, a splitter. Each is
- * light DOM, so the frame's sheet and the frame's own reach it, and each is
- * set by its attributes, so any framework or none may draw it.
- *
- * What an element says that cannot be is said where the frame's errors are
- * (an unknown state): thrown in its own task, so the page's notice has it.
+ * The parts that are elements (`docs/extensions.md`, "The UI parts"). Each is
+ * light DOM, so the frame's sheet and the frame's own reach it, and each is set
+ * by its attributes, so any framework or none may draw it.
  */
 
 import type { SplitAxis } from "../model/layoutShape";
 import { dividerLies, dividerStep } from "../shell/components/dividerKeys";
-import { followSash } from "../shell/window/pointerDrag";
+import { followSash, takesHold } from "../shell/window/pointerDrag";
 import { clamp } from "../model/clamp";
 import { MORE, WORDS, type Templates } from "./templatesData";
 
@@ -23,16 +19,14 @@ function made(html: string): HTMLElement {
   return template.content.firstElementChild as HTMLElement;
 }
 
-/** Said as an error of the frame's, without stopping what was being drawn. */
+/**
+ * Thrown in a task of its own, so that the page's notice has it and what was
+ * being drawn goes on.
+ */
 function wrong(message: string): void {
   reportError(new Error(message));
 }
 
-/**
- * `<dh-status status="working" word="…" why="…" worded>`: a state's mark.
- * The word is its name and its tooltip, and is drawn when `worded`. A state
- * that changes turns in the mark's box, as in DevHub (`StatusMark.tsx`).
- */
 class StatusElement extends HTMLElement {
   static readonly observedAttributes = ["status", "word", "why", "worded"];
   #shown: string | undefined;
@@ -82,10 +76,6 @@ class StatusElement extends HTMLElement {
   }
 }
 
-/**
- * `<dh-wait label="差分を読み込み中…">` (`line`: beside other words): the one
- * wait. It says nothing until it has lasted a moment.
- */
 class WaitElement extends HTMLElement {
   static readonly observedAttributes = ["label", "line"];
 
@@ -111,7 +101,7 @@ class WaitElement extends HTMLElement {
   }
 }
 
-/** Puts the words where the template has `mark`; none: takes that line out. */
+/** `mark` stands where the words go. No words: its line is taken out. */
 function fill(root: Element, mark: string, words: string | null): void {
   for (const one of root.querySelectorAll("*")) {
     if (one.childElementCount > 0 || one.textContent !== mark) continue;
@@ -123,12 +113,7 @@ function fill(root: Element, mark: string, words: string | null): void {
   }
 }
 
-/**
- * `<dh-empty heading="…" message="…">` and `<dh-failure …>`: what an area
- * says when it has nothing to show, or could not have it. What the frame
- * puts in it (a `dh-answers` with at most one primary button and one quiet)
- * stays under the words, the frame's own.
- */
+/** What the frame puts in it stays under the words, the frame's own. */
 class StateElement extends HTMLElement {
   static readonly observedAttributes = ["heading", "message"];
   #own: Element[] = [];
@@ -165,14 +150,7 @@ class FailureElement extends StateElement {
   }
 }
 
-/**
- * `<dh-splitter for="tree" min="180" max="480">`: what is dragged to
- * resize the area named by `for`, which stands before it (or after it, with
- * `end`). `axis="column"` lies between areas one over the other. The keys
- * are the arrows across it. The size is the area's `flex-basis` in pixels;
- * `dh-resize` (`detail.size`) says each size the person left it at, for the
- * extension to keep.
- */
+/** The size is the area's `flex-basis` in pixels. */
 class SplitterElement extends HTMLElement {
   static readonly observedAttributes = ["axis"];
   #giveUp: (() => void) | undefined;
@@ -216,20 +194,20 @@ class SplitterElement extends HTMLElement {
     return area ?? undefined;
   }
 
+  #along(box: DOMRect): number {
+    return this.#axis() === "row" ? box.width : box.height;
+  }
+
   #sizeOf(area: HTMLElement): number {
     const box = area.getBoundingClientRect();
-    return this.#axis() === "row" ? box.width : box.height;
+    return this.#along(box);
   }
 
   #resize(area: HTMLElement, wanted: number): void {
     // Whatever the attributes allow, the other side keeps some room.
     const room = this.parentElement?.getBoundingClientRect();
     const whole =
-      room === undefined
-        ? Number.POSITIVE_INFINITY
-        : this.#axis() === "row"
-          ? room.width
-          : room.height;
+      room === undefined ? Number.POSITIVE_INFINITY : this.#along(room);
     const min = Number(this.getAttribute("min") ?? 120);
     const max = Math.min(
       Number(this.getAttribute("max") ?? Number.POSITIVE_INFINITY),
@@ -250,7 +228,7 @@ class SplitterElement extends HTMLElement {
   }
 
   readonly #press = (event: PointerEvent): void => {
-    if (event.button !== 0 || this.#giveUp !== undefined) return;
+    if (!takesHold(event) || this.#giveUp !== undefined) return;
     const area = this.#area();
     if (area === undefined) return;
     // A press on it never moves the keys.

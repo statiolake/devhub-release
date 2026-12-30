@@ -13,11 +13,16 @@
  * after each dispatch and each completion (`Operations`).
  */
 
+import type {
+  ConfirmationId,
+  OperationId,
+  AgentId,
+  WorkspaceId,
+} from "./ids.js";
 import { sameList } from "./sameList.js";
 import { domainRefusal, agentRefusal } from "./requestRefusals.js";
-import type { RootUnreadable } from "./close.js";
+import { type RootUnreadable, isClosing } from "./close.js";
 import type { MachineId } from "./machineId.js";
-import type { AgentId, WorkspaceId } from "./ids.js";
 import {
   agentRestart,
   closingInterruptsNothing,
@@ -33,7 +38,6 @@ import {
 } from "./location.js";
 import { Workspace, isWorkspaceAvailable } from "./workspace.js";
 import type { AgentProfile } from "./agentProfile.js";
-import { isClosing } from "./close.js";
 import { obstacleSaid } from "./resumeObstacle.js";
 import {
   closeInspectionProjection,
@@ -62,11 +66,9 @@ import {
   requestedPath,
   type AgentCloseResult,
   type AppReadiness,
-  type ConfirmationId,
   type ConfirmationOutcomePurpose,
   type DetachReason,
   type IntentOutcome,
-  type OperationId,
   type OperationToken,
   type PortRefusal,
   type ProviderEvent,
@@ -88,20 +90,12 @@ import type { WorktreeWanted } from "./worktrees.js";
 import { bothRead } from "./refusal.js";
 import { isAbsolutePath } from "./pathNames.js";
 
-/** What the coordinator asks an adapter to do. It never does it itself. */
 export type Effect =
   | { readonly kind: "detach"; readonly reason: DetachReason }
   | {
       readonly kind: "resolve_workspace_path";
       readonly token: OperationToken;
-      /**
-       * The place as it was asked for, machine and all.
-       *
-       * It is resolved on that machine, so the root a Workspace has is
-       * canonical where the Workspace is.
-       */
       readonly location: RequestedWorkspaceLocation;
-      /** The worktree the place is, to be found or made first (`open_folder`). */
       readonly worktree?: WorktreeWanted;
     }
   /**
@@ -123,11 +117,6 @@ export type Effect =
       readonly from: WorkspaceLocation;
       readonly to: WorkspaceLocation;
     }
-  /**
-   * The profile's command for this Agent, with what its start has over it:
-   * its session is spelled the way the profile's CLI is told, after its
-   * arguments (`AgentProfiles.forLaunch`).
-   */
   | ({
       readonly kind: "resolve_agent_profile";
       readonly token: OperationToken;
@@ -139,7 +128,6 @@ export type Effect =
       readonly agentId: AgentId;
       readonly profile: AgentProfile;
     }
-  /** With what the close does with its folder: what goes with it is read too. */
   | ({
       readonly kind: "inspect_workspace";
       readonly token: OperationToken;
@@ -149,8 +137,9 @@ export type Effect =
       readonly kind: "close_agent";
       readonly token: OperationToken;
       readonly agentId: AgentId;
+      /** It ends as closed, whatever cannot be stopped. */
+      readonly force: boolean;
     }
-  /** Start an Agent's CLI again on its session, under its host (`restart_agent`). */
   | {
       readonly kind: "restart_agent";
       readonly token: OperationToken;
@@ -173,26 +162,21 @@ export type Effect =
       readonly token: OperationToken;
       readonly agentId: AgentId;
     }
-  /**
-   * With what whoever closes it was told: the commits no branch has that go
-   * with it, and what its Editor had unsaved.
-   */
   | ({
       readonly kind: "close_workspace";
       readonly token: OperationToken;
-      /** Write the Editor's unsaved files before anything is stopped. */
       readonly save: boolean;
+      /** It ends as closed, whatever cannot be cleaned up. */
+      readonly force: boolean;
     } & CloseRequest &
       Pick<CloseInspectionInputs, "looseCommits" | "unsavedEditors">)
   | { readonly kind: "persist_state"; readonly token: OperationToken };
 
-/** What a provider says of one kind. */
-type EventOf<Type extends ProviderEvent["type"]> = Extract<
+type EventOf<Kind extends ProviderEvent["kind"]> = Extract<
   ProviderEvent,
-  { type: Type }
+  { kind: Kind }
 >;
 
-/** The effect of one kind: what whoever carries it out is handed, whole. */
 export type EffectOf<Kind extends Effect["kind"]> = Extract<
   Effect,
   { kind: Kind }
@@ -204,31 +188,31 @@ export type CoordinatorEvent =
   | { readonly kind: "error"; readonly error: NamedFailure }
   | { readonly kind: "operation_completed"; readonly token: OperationToken };
 
-/**
- * What an Agent is asked about before it is done to it, because it stops the
- * Agent's CLI where it stands: closing it, and restarting it (which starts
- * it again on the same session). Both are asked about on the one rule,
- * `interruptsNothing`.
- */
 type AgentEffect =
-  | { readonly kind: "close" }
-  /** With `profile`: a switch of profile (`restart_agent`'s). */
+  | {
+      readonly kind: "close";
+      readonly unasked?: true;
+      /** The question is what to do about this failure. */
+      readonly failed?: string;
+    }
   | { readonly kind: "restart"; readonly profile?: AgentProfile };
 
-/** The question the sheet asks about `act` on `agentId`. */
 function confirmationOf(
   agentId: AgentId,
   act: AgentEffect,
 ): ConfirmationOutcomePurpose {
   switch (act.kind) {
     case "close":
-      return { kind: "agent_close", agentId };
+      return {
+        kind: "agent_close",
+        agentId,
+        ...(act.failed === undefined ? {} : { failed: act.failed }),
+      };
     case "restart":
       return { kind: "agent_restart", agentId };
   }
 }
 
-/** What is done once the person says yes (`AppCoordinator.ask`). */
 type ConfirmedAct =
   | {
       readonly kind: "agent";
@@ -238,15 +222,10 @@ type ConfirmedAct =
   | (Extract<ConfirmationOutcomePurpose, { kind: "workspace_close" }> &
       CloseRequest);
 
-/** A question the person has been asked and has not answered. */
 type OpenQuestion = ConfirmedAct & {
   readonly confirmationId: ConfirmationId;
 };
 
-/**
- * The one error a close that did not finish becomes: which step gave up and
- * why, in the words the Workspace's row and pane say it in.
- */
 function closeFailedError(
   failed: Extract<WorkspaceCloseResult, { kind: "failed" }>,
 ): NamedFailure {
@@ -257,9 +236,8 @@ function closeFailedError(
 }
 
 /**
- * What a request the coordinator refused is thrown as: the refusal itself, or
- * a `DomainError` its model threw in the words it is shown in. Anything else
- * is not a refusal and is thrown on untouched.
+ * Anything that is neither a refusal nor a `DomainError` is thrown on
+ * untouched.
  */
 function refusal(raw: unknown): NamedFailure | StaleCompletion {
   if (raw instanceof NamedFailure || raw instanceof StaleCompletion) return raw;
@@ -282,36 +260,24 @@ function closedUnopened(): NamedFailure {
 }
 
 /**
- * The Workspaces in the order the Sidebar draws them, Scratch first.
- *
- * Read by the model whenever a Workspace is removed, because where the
- * selection lands after a Workspace's close is the row that followed it on
- * screen (`AppModel.repairSelection`; an Agent's close lands inside its own
- * Workspace and needs no order). The order is git's grouping laid under the
- * person's arrangement, which the model does not know, so the projection
- * hands it in: `drawnWorkspaceOrder` in `drawnOrder.ts`, read with main's
- * repository status — the same order every page and every chord reads.
+ * The Workspaces in the order the Sidebar draws them, Scratch first, for where
+ * the selection lands after a Workspace's close (`docs/window-and-pages.md`, "A
+ * close asks once, then acts").
  */
 export type DrawnOrder = (snapshot: AppSnapshot) => readonly WorkspaceId[];
 
-/**
- * Where a new id comes from: a random one in main, a known one in a test.
- * Every call gives one nothing has had.
- */
+/** Random in main, known in a test. Every call gives one nothing has had. */
 export interface Mint {
   workspaceId(): WorkspaceId;
   agentId(): AgentId;
   confirmationId(): ConfirmationId;
 }
 
-/** What a change that went through comes to. */
 type ChangeOutcome = Extract<IntentOutcome, { kind: "noop" | "updated" }>;
 
-/** The rounds that read Agents again: one, or all of them. */
 export type AgentRoundKind = "reconcile_agent" | "reconcile_agents";
 
 export class AppCoordinator {
-  /** What was emitted since the last `take`, oldest first. */
   private emitted: CoordinatorEvent[] = [];
   private readonly operations = new OperationLedger();
   private confirmations: OpenQuestion[] = [];
@@ -331,7 +297,6 @@ export class AppCoordinator {
     this.emit({ kind: "snapshot", snapshot: model.snapshot() });
   }
 
-  /** The Workspaces as the Sidebar draws them now. See `DrawnOrder`. */
   private drawn(): readonly WorkspaceId[] {
     return this.drawnOrder(this.model.snapshot());
   }
@@ -349,9 +314,8 @@ export class AppCoordinator {
   }
 
   /**
-   * Everything emitted since the last call, oldest first. Taking empties it:
-   * there is one reader (`Operations`), and a page that needs where
-   * things stand reads the snapshot.
+   * Taking empties it: there is one reader (`Operations`), and a page that
+   * needs where things stand reads the snapshot.
    */
   take(): readonly CoordinatorEvent[] {
     const events = this.emitted;
@@ -359,9 +323,6 @@ export class AppCoordinator {
     return events;
   }
 
-  // ---------------------------------------------------------------- dispatch
-
-  /** Do `intent` as operation `id`, an identity of its own, or refuse it. */
   dispatchUser(intent: UserIntent, id: OperationId): IntentOutcome {
     if (this.detached !== undefined) {
       return { kind: "detached", snapshot: this.snapshot() };
@@ -377,12 +338,10 @@ export class AppCoordinator {
     }
   }
 
-  /** Take what an effect came to, against the operation it is for. */
   acceptProviderEvent(event: ProviderEvent): IntentOutcome {
     try {
       return this.applyProviderEvent(event);
     } catch (raw) {
-      // Thrown and not also emitted, as in `dispatchUser`.
       throw refusal(raw);
     }
   }
@@ -392,7 +351,7 @@ export class AppCoordinator {
     id: OperationId,
   ): IntentOutcome {
     const beforeRevision = this.model.snapshot().revision;
-    switch (intent.type) {
+    switch (intent.kind) {
       case "select_context":
         this.model.selectContext(intent.context, intent.reason);
         break;
@@ -539,8 +498,19 @@ export class AppCoordinator {
         break;
       case "request_close_agent":
         return intent.force === true
-          ? this.forceAgentAct(intent.agentId, { kind: "close" }, id)
-          : this.askAbout(intent.agentId, { kind: "close" }, id);
+          ? this.forceAgentAct(
+              intent.agentId,
+              { kind: "close", unasked: true },
+              id,
+            )
+          : this.askAbout(
+              intent.agentId,
+              {
+                kind: "close",
+                ...(intent.unasked === true ? { unasked: true } : {}),
+              },
+              id,
+            );
       case "confirm_close_agent":
         return this.confirmAgentAct(intent.confirmationId, "close", id);
       case "restart_agent":
@@ -602,40 +572,28 @@ export class AppCoordinator {
         return this.unsavedOutcome(beforeRevision);
       case "terminal_activity_observed": {
         this.model.observeTerminalActivity(intent.workspaces);
-        // Not persisted: the reading is live tmux state, rebuilt by the first
-        // round after a launch (`terminalActivity.ts`), so a change to it is
-        // a snapshot and never a save.
         return this.unsavedOutcome(beforeRevision);
       }
       case "page_touched":
       case "pages_handed_over": {
-        if (intent.type === "page_touched")
+        if (intent.kind === "page_touched")
           this.model.touchPage(
             intent.workspaceId,
-            intent.of,
-            intent.page,
+            intent.pageId,
             intent.agentId,
           );
-        else this.model.handOverPages(intent.workspaceId, intent.of);
-        // Not persisted: a touch lasts a turn.
+        else this.model.handOverPages(intent.workspaceId, intent.pageKind);
         return this.unsavedOutcome(beforeRevision);
       }
-      case "terminal_labels_set": {
-        this.model.setTerminalLabels(intent.workspaceId, intent);
-        // Not persisted: the facts are the PTY server's, read again after a
-        // launch, so a change is a snapshot and never a save.
+      case "page_faces_set": {
+        this.model.setFaces(intent.workspaceId, intent.faces);
         return this.unsavedOutcome(beforeRevision);
       }
-      case "terminal_layout_set":
-        this.model.setTerminalLayout(
-          intent.workspaceId,
-          intent.layout,
-          intent.ended,
-        );
+      case "pages_set":
+        this.model.setPages(intent.workspaceId, intent.pages, intent.ended);
         break;
       case "keep_awake": {
         this.model.setKeepAwake(intent.on);
-        // Not persisted (`AppModel.keepAwakeValue`): a snapshot, never a save.
         return this.unsavedOutcome(beforeRevision);
       }
       case "window_closed":
@@ -665,11 +623,9 @@ export class AppCoordinator {
     if (snapshot.revision === beforeRevision) {
       return { kind: "noop", snapshot };
     }
-    this.emit({ kind: "snapshot", snapshot });
+    this.tell(snapshot);
     return { kind: "updated", snapshot };
   }
-
-  // ------------------------------------------------------------- reconcile
 
   requestAgentReconcile(id: OperationId, agentId: AgentId): IntentOutcome {
     this.operations.refuseSecond(id);
@@ -718,7 +674,6 @@ export class AppCoordinator {
     }
   }
 
-  /** Every machine's round and every Agent's: the model under them has moved. */
   private supersedeRounds(ofAgent?: AgentId): void {
     this.supersede([
       ...this.operations.filter("reconcile_agents", () => true),
@@ -729,31 +684,19 @@ export class AppCoordinator {
     ]);
   }
 
-  // ------------------------------------------------------------- beginnings
-
   /**
-   * Open a place, whichever machine it is on.
-   *
-   * There is one door because there is one act, and one path through it.
-   * A place is resolved on the machine it is on: `realpath`ed and stat'ed
-   * there, so the root a Workspace carries is that machine's canonical name
-   * for the folder.
-   *
-   * That is so of an ssh place too: `$HOME` on a NAS is `/home/x` and
-   * canonically `/volume1/home/x`, and by the rule that a root which
-   * canonicalises elsewhere is a different directory, every session created
-   * there under the path as typed would be refused as a conflict.
+   * One path for every place, whichever machine it is on: it is resolved there,
+   * so the root a Workspace carries is that machine's canonical name for the
+   * folder (`docs/remote-ssh.md`).
    *
    * An ssh place asked for by its whole path has its row from here on
-   * (`openRow`): its machine may be long in answering. So has a worktree,
-   * which may be made first, under the path it is expected at. One that is
-   * open, or has its row already, is that one, but not for a worktree: which
-   * branch is in the folder is git's to say. For any other, everything after
-   * the place is known — duplicate detection, selection, persistence — is
-   * written once, in `openResolved`.
+   * (`openRow`): its machine may be long in answering. So has a worktree, which
+   * may be made first, under the path it is expected at. One that is open, or
+   * has its row already, is that one, but not for a worktree: which branch is
+   * in the folder is git's to say.
    */
   private openFolder(
-    intent: Extract<UserIntent, { type: "open_folder" }>,
+    intent: Extract<UserIntent, { kind: "open_folder" }>,
     beforeRevision: number,
     id: OperationId,
   ): IntentOutcome {
@@ -799,11 +742,9 @@ export class AppCoordinator {
     };
     if (there === undefined) {
       const added = new Workspace(workspaceId, place, ask);
-      // Only a Workspace this open adds is managed.
       added.setManaged(intent.managed === true);
       this.model.addWorkspace(added);
     } else there.askedAgain(ask);
-    // Opened by the person explicitly: listed among their rows until closed.
     if (intent.byPerson === true) this.model.pinWorkspace(workspaceId);
     if (intent.focus !== "none")
       this.model.selectContext(
@@ -815,11 +756,10 @@ export class AppCoordinator {
       : { ...this.transitionOutcome(beforeRevision, id), workspaceId };
   }
 
-  /** Open the Workspace that has its row, for the first time or again. */
   private openRow(workspaceId: WorkspaceId, id: OperationId): IntentOutcome {
     const { location, ask } = this.workspaceNamed(workspaceId);
     this.model.workspaceOpeningAt(workspaceId);
-    this.emit({ kind: "snapshot", snapshot: this.snapshot() });
+    this.tell();
     return this.resolveFolder(
       requestedLocation(location),
       ask?.worktree,
@@ -848,9 +788,8 @@ export class AppCoordinator {
   }
 
   /**
-   * Whether a Workspace at the place `key` (`locationKey`: two hosts'
-   * `/src/api` are two places) is closed and its save not answered yet: it
-   * may be put back there.
+   * `key`: a `locationKey`. A Workspace whose save is not answered yet may be
+   * put back there.
    */
   private isClosingAt(key: string): boolean {
     return (
@@ -862,13 +801,9 @@ export class AppCoordinator {
   }
 
   /**
-   * The folder is not there. The workspace becomes `unavailable`, which is
-   * the state the content area already draws with Retry, Locate… and Close.
-   *
-   * A workspace on its way out is left alone: `closing` is a state the model
-   * refuses operations in, and a close that has already failed keeps its own
-   * diagnostic — "the folder is missing" is not a better answer than "this
-   * step did not finish" to the question of what to do next.
+   * A workspace on its way out is left alone: a close that has already failed
+   * keeps its own diagnostic — "the folder is missing" is not a better answer
+   * than "this step did not finish" to the question of what to do next.
    */
   private markWorkspaceRootUnreadable(
     workspaceId: WorkspaceId,
@@ -941,8 +876,7 @@ export class AppCoordinator {
   }
 
   /**
-   * Launch again an Agent whose launch failed, in this run or before it. Its
-   * profile is read again: what the person changed in the settings since is
+   * The profile is read again: what the person changed in the settings since is
    * what they try.
    */
   private retryLaunch(agentId: AgentId, id: OperationId): IntentOutcome {
@@ -964,7 +898,7 @@ export class AppCoordinator {
       id,
     );
     this.model.agentLaunchAt(agentId);
-    this.emit({ kind: "snapshot", snapshot: this.snapshot() });
+    this.tell();
     return outcome;
   }
 
@@ -998,18 +932,9 @@ export class AppCoordinator {
   }
 
   /**
-   * Close an Agent, or restart it, asking first only if that would interrupt
-   * anything: both stop its CLI where it stands, and the turn it is in, the
-   * question it is holding and the subagents and background tasks it started
-   * stop with it.
-   *
-   * `interruptsNothing` is the whole of the rule and it lives in one place — the
-   * same one the workspace close reads, so "this Agent is busy" cannot mean
-   * two things. An Agent sitting at its prompt is closed, or restarted,
-   * where it stands: a question whose answer is always yes is what teaches
-   * people to dismiss the ones that matter. A close also ends its loop and its
-   * goal, a message not delivered and a draft with no session to go on with,
-   * which a restart leaves (`closingInterruptsNothing`).
+   * Asks first only if it would interrupt anything: closing and restarting both
+   * stop the CLI where it stands, and the turn it is in, the question it is
+   * holding and the subagents and background tasks it started stop with it.
    */
   private askAbout(
     agent: AgentId,
@@ -1025,8 +950,8 @@ export class AppCoordinator {
   }
 
   /**
-   * Ask the person before `question` is done. The intent that carries the
-   * id given here is the yes; no is never being answered.
+   * The intent that carries the id given here is the yes; no is never being
+   * answered.
    *
    * One open question per subject: a newer one about the same Agent or
    * Workspace replaces the one before it.
@@ -1053,11 +978,14 @@ export class AppCoordinator {
               kind: "workspace_close",
               inspection: question.inspection,
               worktree: question.worktree,
+              ...(question.failed === undefined
+                ? {}
+                : { failed: question.failed }),
             },
     };
   }
 
-  /** `act` done without `askAbout`'s question, which was asked elsewhere. */
+  /** Closes or restarts it without asking: the question was asked elsewhere. */
   private forceAgentAct(
     agent: AgentId,
     act: AgentEffect,
@@ -1067,7 +995,7 @@ export class AppCoordinator {
     return this.doAgentAct(agent, act, id);
   }
 
-  /** The question `confirmation` answers, which waits no more; refused when `isIt` says it is another's answer. */
+  /** Refused when `isIt` says it is another's answer. */
   private answered(
     confirmation: ConfirmationId,
     isIt: (pending: (typeof this.confirmations)[number]) => boolean,
@@ -1079,7 +1007,6 @@ export class AppCoordinator {
     return this.confirmations.splice(index, 1)[0];
   }
 
-  /** The answer to `askAbout`'s question: `act` is the one it asked about. */
   private confirmAgentAct(
     confirmation: ConfirmationId,
     act: AgentEffect["kind"],
@@ -1100,7 +1027,7 @@ export class AppCoordinator {
   ): IntentOutcome {
     switch (act.kind) {
       case "close":
-        return this.startAgentClose(agent, id);
+        return this.startAgentClose(agent, id, act);
       case "restart":
         // Asked again: it may have begun to close, or lost its host, while
         // the question was on screen.
@@ -1110,13 +1037,11 @@ export class AppCoordinator {
   }
 
   /**
-   * Agent `agentId`, when it can be restarted: it is there, and `agentRestart`
-   * says so — the one rule, which the pane and the Sidebar offer by too. A
-   * refusal says why.
+   * `agentRestart` is the one rule, which the pane and the Sidebar offer by
+   * too.
    */
   private restartable(agentId: AgentId, profile?: AgentProfile): void {
     const agent = this.agentNamed(agentId);
-    // A switch of profile stays on its CLI: the session is that CLI's.
     if (profile !== undefined && profile.kind !== agent.profile.kind) {
       throw domainRefusal(
         DomainErrorCode.InvalidAgentControlTransition,
@@ -1138,12 +1063,11 @@ export class AppCoordinator {
   }
 
   /**
-   * Actually restart it. The one second half, whether or not anything was
-   * asked. A switch of profile is the model's first, so the CLI started
-   * again is started from it (the host reads the Agent's profile at each
-   * start); it is written down with the restart's
-   * completion, and a restart that failed leaves it switched, its next
-   * Restart Session starting the new profile again.
+   * A switch of profile is the model's first, so the CLI started again is
+   * started from it (the host reads the Agent's profile at each start); it is
+   * written down with the restart's completion, and a restart that failed
+   * leaves it switched, its next Restart Session starting the new profile
+   * again.
    */
   private startAgentRestart(
     agent: AgentId,
@@ -1160,7 +1084,7 @@ export class AppCoordinator {
     );
     if (profile !== undefined) {
       this.model.switchAgentProfile(agent, profile);
-      this.emit({ kind: "snapshot", snapshot: this.snapshot() });
+      this.tell();
     }
     this.emitEffect({
       kind: "restart_agent",
@@ -1171,26 +1095,31 @@ export class AppCoordinator {
     return this.deferred(id);
   }
 
-  /**
-   * Actually close it. The one second half, whether or not anything was asked,
-   * and whether or not the close before it failed.
-   */
-  private startAgentClose(agentId: AgentId, id: OperationId): IntentOutcome {
+  private startAgentClose(
+    agentId: AgentId,
+    id: OperationId,
+    act: Extract<AgentEffect, { kind: "close" }>,
+  ): IntentOutcome {
     this.model.beginAgentClose(agentId);
-    this.closeAgent(agentId, id);
-    this.emit({ kind: "snapshot", snapshot: this.snapshot() });
+    this.closeAgent(agentId, id, {
+      asks: act.unasked !== true,
+      force: act.failed !== undefined,
+    });
+    this.tell();
     return this.deferred(id);
   }
 
-  /**
-   * Ask the Agent's host to end whatever there is of it: of one the model has,
-   * whose close is running, or of one it no longer has.
-   */
-  private closeAgent(agentId: AgentId, id: OperationId): void {
+  /** The Agent is one whose close is running, or one the model no longer has. */
+  private closeAgent(
+    agentId: AgentId,
+    id: OperationId,
+    { asks = false, force = false } = {},
+  ): void {
     this.emitEffect({
       kind: "close_agent",
-      token: this.operations.begin({ kind: "close_agent", agentId }, id),
+      token: this.operations.begin({ kind: "close_agent", agentId, asks }, id),
       agentId,
+      force,
     });
   }
 
@@ -1223,47 +1152,26 @@ export class AppCoordinator {
     if (state.kind !== "workspace_close")
       throw namedFailureAt("invalid_intent");
     return this.startClose(
-      { workspaceId: state.workspaceId, worktree: state.worktree },
+      {
+        workspaceId: state.workspaceId,
+        worktree: state.worktree,
+        ...(state.byPerson === undefined ? {} : { byPerson: state.byPerson }),
+      },
       state.inspection,
       id,
-      save,
+      { save, force: state.failed !== undefined },
     );
   }
 
   /**
-   * Close a Workspace. One function, one act, first attempt or fifth.
+   * Everything is asked before the first step, and every step treats "already
+   * gone" as success, so a close asked for again is the same close
+   * (`docs/window-and-pages.md`, "A close asks once, then acts").
    *
-   * **1. Ask everything first; do nothing until it is answered.** The busy-Agent
-   * confirmation, the dirty-worktree three-way (answered before the close is
-   * asked for at all, and carried here as `worktree`) and what becomes of the
-   * Editor's unsaved files are all resolved before the first destructive
-   * step. Cancel any of them and nothing has changed.
-   *
-   * **2. Then run a fixed sequence of idempotent steps**, each of which treats
-   * "already gone" as success: write the Editor's unsaved files where the
-   * person said so (not all written: nothing closes), stop the Workspace's Agent sessions, close its
-   * own tmux session, dispose its workbench view, remove the worktree if it is
-   * one and the answer was delete, forget the Workspace in the model, persist
-   * once. A `kill-session` on a session somebody killed from outside is done,
-   * not failed; so is a view whose renderer already died, and a worktree
-   * folder that is not there.
-   *
-   * **3. Nothing about a close is persisted while it runs.** There is no
-   * progress record, no resumable midpoint and no persisted `closing` state —
-   * resuming a close from a persisted midpoint was itself the source of the
-   * errors. A state file written by an older build that names a close comes
-   * back as an ordinary open Workspace: it was never closed.
-   *
-   * **4. Failure is visible and final for that attempt.** A step that fails —
-   * an unreachable tmux socket, a `git worktree remove` that errors, an unload
-   * ask that runs out of time — stops the close there. The row stays, and one
-   * failure names the step and the cause. The steps already done stay done;
-   * because they are idempotent, the next attempt repeats them and finds them
-   * done. There is no "resume" and no separate failed state: a Workspace is
-   * either open — possibly with a last-failure note on it — or gone.
-   *
-   * **5. One deadline per external call**, so a hung process cannot hang the
-   * close forever. A deadline that is hit is a step failure like any other.
+   * Nothing about a close is persisted while it runs: resuming one from a
+   * midpoint would be a source of errors. A step that fails, or runs past its
+   * deadline, stops the close there: the row stays, and one failure names the
+   * step and the cause.
    */
   private closeWorkspace(
     workspaceId: WorkspaceId,
@@ -1276,17 +1184,18 @@ export class AppCoordinator {
     if (refused !== undefined) {
       throw domainRefusal(refused);
     }
-    // Two references hold a Workspace open: the person's (`pinned`) and the
-    // orchestrator's (`managed`). The person closing it in the window lets
-    // go of theirs; it is closed for real only when nothing else holds it,
-    // and until then it stays under the Orchestrator row.
+    // The person lets go of theirs only (`docs/orchestrator.md`): it stays open
+    // under the Orchestrator row.
     if (byPerson && workspace.heldByBoth) {
       const beforeRevision = this.model.snapshot().revision;
       this.model.unpinWorkspace(workspaceId);
       return this.transitionOutcome(beforeRevision, id);
     }
     return workspace.opened
-      ? this.beginWorkspaceInspection({ workspaceId, worktree }, id)
+      ? this.beginWorkspaceInspection(
+          { workspaceId, worktree, ...(byPerson ? { byPerson } : {}) },
+          id,
+        )
       : this.leaveOpening(workspace, id);
   }
 
@@ -1312,15 +1221,13 @@ export class AppCoordinator {
     return this.transitionOutcome(beforeRevision, id);
   }
 
-  /** The row of a Workspace that is not open, and has no Agent, goes. */
   private forgetRow(workspaceId: WorkspaceId): void {
     this.model.closeWorkspace(workspaceId, this.drawn());
   }
 
   /**
-   * A Workspace that could not be opened goes where nobody is to look at it:
-   * a program asked for it, which was told why, nothing is in it, and it is
-   * not on screen.
+   * One nobody is to look at goes: a program asked for it
+   * (`WorkspaceAsk.stays`), nothing is in it, and it is not on screen.
    */
   private forgetUnopened(workspaceId: WorkspaceId): boolean {
     const workspace = this.model.workspace(workspaceId);
@@ -1335,10 +1242,8 @@ export class AppCoordinator {
     return true;
   }
 
-  // ------------------------------------------------------------ completions
-
   private applyProviderEvent(event: ProviderEvent): IntentOutcome {
-    switch (event.type) {
+    switch (event.kind) {
       case "workspace_path_resolved":
         return this.completeWorkspacePath(event);
       case "workspace_path_unresolved":
@@ -1391,7 +1296,6 @@ export class AppCoordinator {
     );
     const snapshot = this.snapshot();
     this.emit({ kind: "operation_completed", token });
-    // A switch of profile is written down once the CLI runs from it.
     if (switched) {
       this.queuePersist(token.operationId);
       return { kind: "updated", snapshot };
@@ -1428,10 +1332,6 @@ export class AppCoordinator {
     }
   }
 
-  /**
-   * The folder of a Workspace that has its row is known: it is open, or the
-   * one that has that folder already is what was asked for.
-   */
   private rowOpened(
     token: OperationToken,
     row: WorkspaceId,
@@ -1480,7 +1380,7 @@ export class AppCoordinator {
     const gone = this.forgetUnopened(workspaceId);
     // It is kept from here, as an Agent whose launch failed is.
     if (!gone) this.queuePersist(id);
-    this.emit({ kind: "snapshot", snapshot: this.snapshot() });
+    this.tell();
     if (gone) throw failure;
     const { summary } = errorWireAt("workspace_unavailable");
     throw new NamedFailure({
@@ -1489,7 +1389,6 @@ export class AppCoordinator {
     });
   }
 
-  /** The place is known: select the Workspace on it, or make one. */
   private openResolved(
     token: OperationToken,
     ask: OpenAsk,
@@ -1512,7 +1411,6 @@ export class AppCoordinator {
       // Only a Workspace this open adds is managed: one that was open already
       // stays as it was.
       added.setManaged(ask.managed);
-      // Opened by the person explicitly: listed among their rows until closed.
       added.setPinned(ask.byPerson);
       this.model.addWorkspace(added);
     } else if (!existing.opened) {
@@ -1528,12 +1426,7 @@ export class AppCoordinator {
     return { ...this.settled([token], beforeRevision), workspaceId };
   }
 
-  /**
-   * The profile is known, so the Agent is made: in the model, on its row and
-   * in its pane, and selected when the person asked for it. Its launch starts
-   * (`launch_agent`) and says there how far it is. A launch tried again has
-   * its Agent already.
-   */
+  /** A launch tried again has its Agent already. */
   private completeProfileResolved(
     token: OperationToken,
     workspaceId: WorkspaceId,
@@ -1577,7 +1470,7 @@ export class AppCoordinator {
         );
       }
     }
-    this.emit({ kind: "snapshot", snapshot: this.snapshot() });
+    this.tell();
     this.emitEffect({
       kind: "launch_agent",
       token: this.operations.begin({ kind: "launch_agent", agentId }, id),
@@ -1589,10 +1482,8 @@ export class AppCoordinator {
   }
 
   /**
-   * A launch whose profile is not to be had, refused as the Agent port's
-   * `agent_profile_unavailable` with its own sentence — and nothing else: the
-   * Workspace is as available as it was, and no Agent was made. One tried
-   * again keeps its Agent, saying this.
+   * The Workspace is as available as it was. An Agent whose launch was tried
+   * again stays, saying this.
    */
   private completeProfileUnresolved(
     token: OperationToken,
@@ -1607,7 +1498,6 @@ export class AppCoordinator {
     throw agentRefusal(refusal);
   }
 
-  /** The launch `token` asked for the profile of. */
   private takeResolution(
     token: OperationToken,
     workspaceId: WorkspaceId,
@@ -1619,24 +1509,27 @@ export class AppCoordinator {
     );
   }
 
+  private launchStays(agentId: AgentId): boolean {
+    return this.model.agent(agentId)?.ask?.stays === true;
+  }
+
   /**
-   * A launch that failed: its Agent says why where it is, so the refusal its
-   * asker is given is said there already; or it goes (`AgentAsk.stays`).
+   * Its Agent says why where it is, so the refusal its asker is given is said
+   * there already; or it goes (`AgentAsk.stays`).
    */
   private refuseLaunch(
     agentId: AgentId,
     refusal: PortRefusal,
     id: OperationId,
   ): never {
-    if (this.model.agent(agentId)?.ask?.stays === true) {
+    if (this.launchStays(agentId)) {
       // Not with `secret`: it is this Agent that goes on once that is
       // registered, never the request made again.
       const { code, reason } = refusal;
       const failure = { code, ...(reason === undefined ? {} : { reason }) };
       const error = agentRefusal(failure);
       this.model.agentLaunchFailed(agentId, failure);
-      this.emit({ kind: "snapshot", snapshot: this.snapshot() });
-      // It is kept from here, as an Agent that has started is.
+      this.tell();
       this.queuePersist(id);
       throw new NamedFailure({ ...error.wire, reported: true });
     }
@@ -1644,7 +1537,7 @@ export class AppCoordinator {
     this.model.agentExited(agentId);
     this.supersedeRounds(agentId);
     if (workspace !== undefined) this.forgetUnopened(workspace.id);
-    this.emit({ kind: "snapshot", snapshot: this.snapshot() });
+    this.tell();
     this.closeAgent(agentId, id);
     throw agentRefusal(refusal);
   }
@@ -1711,45 +1604,58 @@ export class AppCoordinator {
       return this.startClose(request, inspection, token.operationId);
     }
 
-    const outcome = this.ask({
-      kind: "workspace_close",
-      workspaceId,
-      worktree: request.worktree,
-      inspection: closeInspectionProjection(
-        workspaceId,
-        this.model.workspaceLabel(workspaceId),
-        inspection,
-      ),
-    });
+    const outcome = this.askAboutClose(request, inspection);
     this.emit({ kind: "operation_completed", token });
     return outcome;
   }
 
+  private askAboutClose(
+    request: CloseRequest,
+    inspection: CloseInspectionInputs,
+    failed?: string,
+  ): IntentOutcome {
+    return this.ask({
+      kind: "workspace_close",
+      ...request,
+      inspection: closeInspectionProjection(
+        request.workspaceId,
+        this.model.workspaceLabel(request.workspaceId),
+        inspection,
+      ),
+      ...(failed === undefined ? {} : { failed }),
+    });
+  }
+
   /**
-   * Every question is answered. Hand the whole close to the environment.
-   *
    * One effect, not one per step: the steps are fixed, ordered and idempotent,
    * so there is nothing for the model to decide between them and nothing worth
-   * writing down while they run. `told` is what the answer was given to.
+   * writing down while they run.
+   *
+   * `told` is what the answer was given to.
    */
   private startClose(
     request: CloseRequest,
     told: CloseInspectionInputs,
     id: OperationId,
-    save = false,
+    { save = false, force = false } = {},
   ): IntentOutcome {
     // Asked again: it may have become Scratch, or the Orchestrator's, while it
     // was inspected or the question was on screen.
     const refused = this.model.closeRefusal(request.workspaceId);
     if (refused !== undefined) throw domainRefusal(refused);
     const token = this.operations.begin(
-      { kind: "close_workspace", workspaceId: request.workspaceId },
+      {
+        kind: "close_workspace",
+        workspaceId: request.workspaceId,
+        request,
+        inspected: told,
+      },
       id,
     );
     this.model.beginWorkspaceClose(request.workspaceId);
     this.dropWorkspaceQuestions(request.workspaceId);
     this.supersedeRounds();
-    this.emit({ kind: "snapshot", snapshot: this.snapshot() });
+    this.tell();
     this.emitEffect({
       kind: "close_workspace",
       token,
@@ -1758,14 +1664,11 @@ export class AppCoordinator {
       looseCommits: told.looseCommits,
       unsavedEditors: told.unsavedEditors,
       save,
+      force,
     });
     return this.deferred(id);
   }
 
-  /**
-   * The close ended. Either the Agent goes, or its row says what stopped it
-   * and the request is refused with what the port said.
-   */
   private completeAgentClose({
     token,
     agentId,
@@ -1778,19 +1681,22 @@ export class AppCoordinator {
       }
       return this.nothingChanged(token);
     }
-    this.operations.take(
+    const { asks } = this.operations.take(
       token,
       "close_agent",
       (one) => one.agentId === agentId,
     );
     const outcome = this.agentCloseEnded(token, agentId, result);
-    if (result.kind === "failed") {
-      throw agentRefusal(result);
-    }
-    return outcome;
+    if (result.kind !== "failed") return outcome;
+    const close = this.model.agent(agentId)?.close;
+    if (!asks || close?.kind !== "failed") throw agentRefusal(result);
+    return this.ask({
+      kind: "agent",
+      agentId,
+      act: { kind: "close", failed: closeFailureLabel(close) },
+    });
   }
 
-  /** What the end of a close changes of the Agent; nothing of one already gone. */
   private agentCloseEnded(
     token: OperationToken,
     agentId: AgentId,
@@ -1813,20 +1719,17 @@ export class AppCoordinator {
   }
 
   /**
-   * The close ended. Either the Workspace goes, or one step is named.
-   *
-   * The last two steps are the model's own — forget the Workspace, persist
-   * once — and they are here rather than in the environment because only the
-   * model can do them. The Workspace is taken out with a rollback kept, so a
-   * save that fails puts it back and says so rather than losing a row that is
-   * still in the file.
+   * The last two steps — forget the Workspace, persist once — are here because
+   * only the model can do them. The Workspace is taken out with a rollback
+   * kept, so a save that fails puts it back and says so rather than losing a
+   * row that is still in the file.
    */
   private completeWorkspaceClose({
     token,
     workspaceId,
     result,
   }: EventOf<"workspace_close_completed">): IntentOutcome {
-    this.operations.take(
+    const { request, inspected } = this.operations.take(
       token,
       "close_workspace",
       (one) => one.workspaceId === workspaceId,
@@ -1836,11 +1739,14 @@ export class AppCoordinator {
       const { kind: _, ...why } = result;
       this.model.markWorkspaceCloseFailed(workspaceId, why);
       const snapshot = this.published(token);
-      this.emit({ kind: "error", error: closeFailedError(result) });
+      const asks = request.byPerson === true;
+      if (!asks) this.emit({ kind: "error", error: closeFailedError(result) });
       // Not close bookkeeping: the steps that did run changed the model — the
       // Agents they stopped are gone from it — and that is what is saved.
       this.queuePersist(token.operationId);
-      return { kind: "updated", snapshot };
+      return asks
+        ? this.askAboutClose(request, inspected, closeFailureLabel(result))
+        : { kind: "updated", snapshot };
     }
 
     const workspace = this.model.workspace(workspaceId);
@@ -1865,12 +1771,8 @@ export class AppCoordinator {
   }
 
   /**
-   * The save that was to make the close final did not happen.
-   *
-   * The Workspace comes back, and the close is a failure at its last step —
-   * the same shape every other step's failure has. Nothing is remembered about
-   * the steps that did run: they are idempotent, and the next attempt repeats
-   * them.
+   * The save that was to make the close final did not happen: the Workspace
+   * comes back, and the close failed at its last step, as it does at any other.
    */
   private completePersistFailed({
     token,
@@ -1886,7 +1788,7 @@ export class AppCoordinator {
       });
     }
     const error = new NamedFailure(stateNotSaved(reason));
-    this.emit({ kind: "snapshot", snapshot: this.snapshot() });
+    this.tell();
     this.emit({ kind: "error", error });
     this.emit({ kind: "operation_completed", token });
     return { kind: "persistence_degraded", snapshot: this.snapshot() };
@@ -1897,7 +1799,7 @@ export class AppCoordinator {
     agentId,
     status,
   }: EventOf<"agent_status_changed">): IntentOutcome {
-    this.takeRound(token, "reconcile_agent", (one) => one.agentId === agentId);
+    this.takeAgentRound(token, agentId);
     const beforeRevision = this.model.snapshot().revision;
     this.model.setAgentStatus(agentId, status);
     return this.settled([token], beforeRevision);
@@ -1907,7 +1809,7 @@ export class AppCoordinator {
     token,
     agentId,
   }: EventOf<"agent_exited">): IntentOutcome {
-    this.takeRound(token, "reconcile_agent", (one) => one.agentId === agentId);
+    this.takeAgentRound(token, agentId);
     const canceledCloses = this.cancelAgentCloseAfterExit(agentId);
     const removed = this.model.workspaceForAgent(agentId) !== undefined;
     if (removed) {
@@ -1915,7 +1817,7 @@ export class AppCoordinator {
     }
     const snapshot = this.snapshot();
     if (removed) {
-      this.emit({ kind: "snapshot", snapshot });
+      this.tell(snapshot);
     }
     for (const close of canceledCloses) {
       this.emit({ kind: "operation_completed", token: close });
@@ -1924,8 +1826,6 @@ export class AppCoordinator {
     this.queuePersist(token.operationId);
     return removed ? { kind: "updated", snapshot } : { kind: "noop", snapshot };
   }
-
-  // ------------------------------------------------------------- bookkeeping
 
   private cancelAgentCloseAfterExit(agentId: AgentId): OperationToken[] {
     const closes = this.operations.filter(
@@ -1956,6 +1856,10 @@ export class AppCoordinator {
     this.operations.take(token, kind, is);
   }
 
+  private takeAgentRound(token: OperationToken, agentId: AgentId): void {
+    this.takeRound(token, "reconcile_agent", (one) => one.agentId === agentId);
+  }
+
   private deferred(
     id: OperationId,
   ): Extract<IntentOutcome, { kind: "deferred" }> {
@@ -1967,15 +1871,13 @@ export class AppCoordinator {
     return { kind: "noop", snapshot: this.snapshot() };
   }
 
-  /** The state as it is now told, and that `token` made it. */
   private published(token: OperationToken) {
     const snapshot = this.snapshot();
-    this.emit({ kind: "snapshot", snapshot });
+    this.tell(snapshot);
     this.emit({ kind: "operation_completed", token });
     return snapshot;
   }
 
-  /** The end of `token`, which changed the model: said, and written down. */
   private changed(
     token: OperationToken,
   ): Extract<IntentOutcome, { kind: "updated" }> {
@@ -1984,17 +1886,14 @@ export class AppCoordinator {
     return { kind: "updated", snapshot };
   }
 
-  /**
-   * The end of `ended`, the last of them the one that was answered: said, and
-   * written down where the model has changed since `beforeRevision`.
-   */
+  /** The last of `ended` is the one that was answered. */
   private settled(
     ended: readonly OperationToken[],
     beforeRevision: number,
   ): ChangeOutcome {
     const snapshot = this.snapshot();
     const changed = snapshot.revision !== beforeRevision;
-    if (changed) this.emit({ kind: "snapshot", snapshot });
+    if (changed) this.tell(snapshot);
     for (const token of ended)
       this.emit({ kind: "operation_completed", token });
     if (changed) this.queuePersist(ended[ended.length - 1]!.operationId);
@@ -2013,12 +1912,10 @@ export class AppCoordinator {
     return agent;
   }
 
-  /** Whether an operation with this identity is still in flight. */
   hasPending(id: OperationId): boolean {
     return this.operations.get(id) !== undefined;
   }
 
-  /** Whether operation `id` is launching an Agent now (`launch_agent`). */
   isLaunching(id: OperationId): boolean {
     return this.operations.get(id)?.kind === "launch_agent";
   }
@@ -2046,14 +1943,12 @@ export class AppCoordinator {
     if (found?.kind === "resolve_agent_profile" && found.launch !== undefined)
       return found.launch.ask.stays;
     const agentId = this.agentOf(id);
-    if (agentId !== undefined)
-      return this.model.agent(agentId)?.ask?.stays === true;
+    if (agentId !== undefined) return this.launchStays(agentId);
     const row = this.rowOf(id);
     const ask = row === undefined ? undefined : this.model.workspace(row)?.ask;
     return ask?.stays === true || ask?.worktree !== undefined;
   }
 
-  /** The Agent operation `id` is making, from the moment it is asked for. */
   agentOf(id: OperationId): AgentId | undefined {
     const found = this.operations.get(id);
     return found?.kind === "resolve_agent_profile" ||
@@ -2062,10 +1957,6 @@ export class AppCoordinator {
       : undefined;
   }
 
-  /**
-   * The Workspace operation `id` is opening that has its row already, from
-   * the moment it is asked for.
-   */
   rowOf(id: OperationId): WorkspaceId | undefined {
     const found = this.operations.get(id);
     return found?.kind === "resolve_workspace_path" && found.of.kind === "row"
@@ -2092,7 +1983,6 @@ export class AppCoordinator {
     return this.model.workspace(workspaceId)?.canCreateAgent ?? false;
   }
 
-  /** The questions about a Workspace that is closing, or its Agents, are over. */
   private dropWorkspaceQuestions(workspaceId: WorkspaceId): void {
     this.confirmations = this.confirmations.filter((pending) =>
       pending.kind === "agent"
@@ -2118,6 +2008,10 @@ export class AppCoordinator {
 
   private emitEffect(effect: Effect): void {
     this.emit({ kind: "effect", effect });
+  }
+
+  private tell(snapshot = this.snapshot()): void {
+    this.emit({ kind: "snapshot", snapshot });
   }
 
   private emit(event: CoordinatorEvent): void {

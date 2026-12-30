@@ -16,6 +16,7 @@ import { isChord, pressesControl } from "../../model/keyPress";
 import {
   useCallback,
   useState,
+  type CSSProperties,
   type HTMLAttributes,
   type KeyboardEvent,
   type ReactNode,
@@ -27,15 +28,11 @@ interface TreeBranch<R> {
   readonly children: readonly R[];
 }
 
-/** A row as it is shown. */
 export interface ShownRow<R> extends ShownTreeRow {
   readonly row: R;
 }
 
-/**
- * The rows shown: every level in the order `sorted` gives it, a branch's
- * children under it while it is open.
- */
+/** The rows shown, every level in the order `sorted` gives it. */
 export function shownRows<R extends TreeBranch<R>>(
   rows: readonly R[],
   sorted: (level: readonly R[]) => readonly R[],
@@ -61,13 +58,10 @@ export function useToggled(): [ReadonlySet<string>, (id: string) => void] {
   return [ids, toggle];
 }
 
-/** What a window draws in a row. */
 export interface RowFace {
   /** Its name's cell, after the fold's mark. */
   readonly name: ReactNode;
-  /** The name's tooltip. */
   readonly title?: string | undefined;
-  /** The cells after the name's. */
   readonly cells: ReactNode;
   /** What the window's own styles tell its rows apart by. */
   readonly marks: Readonly<Record<`data-${string}`, string | undefined>>;
@@ -107,15 +101,14 @@ export function TreeTable<R extends TreeBranch<R>>({
     const at = rows.findIndex((one) => one.row.id === selected);
     // A button in a row, or a heading, is pressed by its own Return and Space.
     const turns =
-      pressesControl(event.key) &&
-      event.target === event.currentTarget &&
-      rows[at]?.open !== undefined;
-    const to = turns ? "toggle" : treeStep(event, at, rows);
+      event.target === event.currentTarget && rows[at]?.open !== undefined
+        ? pressesControl(event)
+        : undefined;
+    const to = turns === undefined ? treeStep(event, at, rows) : "toggle";
     if (to === undefined) return;
     event.preventDefault();
     if (to === "toggle") {
-      // Held down, Return and Space turn it once, as a button's do.
-      if (!(turns && event.repeat)) onToggle(rows[at]!.row.id);
+      if (turns !== "held") onToggle(rows[at]!.row.id);
       return;
     }
     const { id } = rows[to]!.row;
@@ -155,10 +148,12 @@ export function TreeTable<R extends TreeBranch<R>>({
               if (open !== undefined) onToggle(row.id);
             }}
           >
-            <div role="gridcell" className="tm-name" title={face.title}>
-              {Array.from({ length: depth }, (_, level) => (
-                <span key={level} className="tm-guide" aria-hidden="true" />
-              ))}
+            <div
+              role="gridcell"
+              className="tm-name"
+              title={face.title}
+              style={{ "--depth": depth } as CSSProperties}
+            >
               <button
                 type="button"
                 tabIndex={-1}
@@ -182,7 +177,6 @@ export function TreeTable<R extends TreeBranch<R>>({
   );
 }
 
-/** A column's header, which sorts the levels by it when pressed. */
 export function SortHeader({
   label,
   title,

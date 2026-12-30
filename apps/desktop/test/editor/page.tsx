@@ -1,25 +1,18 @@
 /**
- * The Editor alone in a document, for `editor-under-electron.mjs`: mounted
- * as the window's document mounts it in an Editor region (`mountEditor`,
- * hearing its Workspace's tree as every Editor does: `editorTreeOptions`),
- * on the test preload's stand-in for its half of the bridge, wearing the
- * palette the test sends as the window's document does (`installPalette`).
+ * The Editor alone in a document, for `editor-under-electron.mjs`, mounted as
+ * the window's document mounts it in an Editor region.
  *
- * The tree is the test main's (the app's own `TreeLayout` and
- * `PaneService`). In place of the tree's page, its places on screen are laid
- * here at their rectangles (`layOutPixels`), each holding the slot its
- * window is drawn in (`paneSlot`), as `PageApp` holds one.
+ * The tree is the test main's (the app's own `TreeLayout` and `PaneService`).
+ * In place of the tree's page, its places on screen are laid here at their
+ * rectangles, each holding the slot its window is drawn in (`paneSlot`), as
+ * `PageApp` holds one.
  *
- * The window's status bar is here too (`StatusBar`, showing the items of
- * the window that has the keys, under the key the window's document
- * gives: `statusKey`), in the document but not drawn: the Editor's area is
- * the whole page here, so the bar has no band of its own. It is as wide
- * as it needs, so no item leaves for want of room.
- *
- * The Editor pages' notices are connected to nowhere: the probe reads what
- * they say (`fileNotices`).
+ * The window's status bar is here too, in the document but not drawn: the
+ * Editor's area is the whole page here. It is as wide as it needs, so no item
+ * leaves for want of room.
  */
 
+import type { PageId, PaneId } from "../../src/model/ids";
 import { aWorkspaceId } from "../../src/model/ids.testKit";
 import { createRoot } from "react-dom/client";
 import type { ShellBridge } from "../../src/ipc/contract";
@@ -41,15 +34,17 @@ import { StatusBar } from "../../src/shell/statusBar/StatusBar";
 import { connectPageNotices } from "../../src/shell/pageNotices/registry";
 import { listenPageDrops } from "../../src/shell/pageDrops/router";
 import { dropPageProps } from "../../src/shell/pageDrops/registry";
-import { allPanes } from "../../src/model/layoutShape";
+import { panesOfTab, tabOnScreen } from "../../src/model/layoutShape";
 import { layOutPixels } from "../../src/model/layoutPlaces";
-import { pageHeld, pageKey, type PageName } from "../../src/model/pageKinds";
+import { ownPageKey } from "../../src/model/windowLayout";
+import { type PageOf, isPageOf } from "../../src/model/page";
+import { pageOf } from "../../src/model/workspacePages";
 import "../../src/shell/styles/tokens.css";
 // The window's document wears these too: the one picker's look.
 import "../../src/shell/styles/macos.css";
 
-/** The test's one Workspace (the test main's `WORKSPACE`). */
-const WORKSPACE = aWorkspaceId("w1");
+/** The test main's `WORKSPACE`. */
+const WORKSPACE = aWorkspaceId("00000000-0000-4000-8000-0000000000a1");
 
 const window_ =
   pageBridge<
@@ -65,21 +60,18 @@ const window_ =
       | "pathForFile"
     >
   >("window");
-// As the window's document's entry does (`shell/main.tsx`).
+// As the window's document's entry does (`shell/main.tsx`); what it hears
+// below, `ShellDocument` hears there.
 ignoreMonacoCancellations(window);
 installRootFailureHandler();
 installPalette(document);
 subscribeToUnhandled((error) => {
   if (error.reported !== true) window_.raiseFailure(error);
 });
-// The Editor's theme, worn by the document as the window's is (`ShellDocument`).
 window_.onEditorTheme((wire) => {
   wearEditorTheme(wire, document);
 });
-// The person's bindings, heard once by the document (`ShellDocument`).
 window_.onEditorKeybindings(setPersonBindings);
-// Every drag of paths, handed to the page under the pointer, as the
-// window's document does (`ShellDocument`).
 listenPageDrops({ pathForFile: (file) => window_.pathForFile(file) });
 const root = document.getElementById("root");
 if (root === null) throw new Error("the Editor's test page has no #root");
@@ -90,39 +82,36 @@ const layer = () => {
   root.append(element);
   return element;
 };
-// The tree's places under the Editor's region, as in the window.
+// Under the Editor's region, as in the window.
 const places = layer();
 const region = layer();
-// As the window's Editor region: the pointer through to the places, but
-// to what the page draws (`document.css`).
+// As the window's Editor region: the pointer goes through to the places, but to
+// what the page draws (`document.css`).
 region.style.pointerEvents = "none";
 
 /**
- * The tree's area: the Editor's page, which the probe sizes (`layout`) as a
- * test of a smaller area; the whole window until it is mounted.
+ * The Editor's page, which the probe sizes (`layout`) as a test of a smaller
+ * area; the whole window until it is mounted.
  */
 const area = () =>
   region.querySelector<HTMLElement>(".devhub-editor-root") ?? region;
-const statusKey = (window: PageName) => pageKey(WORKSPACE, "editor", window);
 const bar = document.createElement("div");
 bar.className = "editor-test-status";
 bar.style.cssText =
   "position: absolute; left: 0; bottom: 0; visibility: hidden; pointer-events: none;";
 root.append(bar);
 const barRoot = createRoot(bar);
-/** The bar on the items of the place that has the keys. */
-function drawBar(subject: PageName | undefined): void {
+function drawBar(subject: PageId | undefined): void {
   barRoot.render(
     <StatusBar
       rect={{ x: 0, y: 0, width: 4000, height: 24 }}
-      page={subject === undefined ? undefined : statusKey(subject)}
+      page={subject === undefined ? undefined : ownPageKey(subject)}
       back={() => {}}
     />,
   );
 }
 drawBar(undefined);
-// The Editor pages' notices are said nowhere here (the window's document
-// says them as DevHub's notices): the probe reads what they say
+// The Editor pages' notices are said nowhere here: the probe reads them
 // (`fileNotices`).
 connectPageNotices(
   {
@@ -132,62 +121,66 @@ connectPageNotices(
   () => undefined,
 );
 
-/** Each editor place's slot on screen, by its subject (the window's number). */
-const slots = new Map<PageName, HTMLElement>();
+const slots = new Map<
+  PageId,
+  { readonly page: PageOf<"editor">; readonly element: HTMLElement }
+>();
 let arrangement: WindowArrangementWire | undefined;
 function layPlaces(): void {
-  const layout = treeOf(arrangement, WORKSPACE);
-  const tab = layout?.tabs[layout.active];
+  const tree = treeOf(arrangement, WORKSPACE);
+  const tab = tabOnScreen(tree?.layout);
   const shown = new Map<
-    PageName,
+    PageId,
     {
+      page: PageOf<"editor">;
       x: number;
       y: number;
       width: number;
       height: number;
-      id: string;
+      id: PaneId;
       focused: boolean;
     }
   >();
-  if (layout !== undefined && tab !== undefined) {
+  if (tree !== undefined && tab !== undefined) {
     const box = area().getBoundingClientRect();
     const rects = layOutPixels(
       tab,
       { x: box.x, y: box.y, width: box.width, height: box.height },
       1,
     ).panes;
-    for (const place of allPanes({ tabs: [tab], active: 0 })) {
+    for (const place of panesOfTab(tab)) {
       const rect = rects.get(place.id);
-      if (place.of === "editor" && rect !== undefined)
-        shown.set(pageHeld(place), {
+      const page = pageOf(tree, place.pageId);
+      if (isPageOf(page, "editor") && rect !== undefined)
+        shown.set(page.id, {
+          page,
           ...rect,
           id: place.id,
-          focused: tab.focused === place.id,
+          focused: tab.focusedId === place.id,
         });
     }
   }
   drawBar([...shown].find(([, rect]) => rect.focused)?.[0]);
-  for (const [subject, element] of [...slots]) {
+  for (const [subject, { page, element }] of [...slots]) {
     if (shown.has(subject)) continue;
     slots.delete(subject);
-    paneSlot(WORKSPACE, "editor", subject, null);
+    paneSlot({ workspaceId: WORKSPACE, page }, null);
     element.remove();
   }
   for (const [subject, rect] of shown) {
-    let element = slots.get(subject);
+    let element = slots.get(subject)?.element;
     if (element === undefined) {
       element = document.createElement("div");
       element.className = "editor-test-place";
       // A page a drop lands on, as `PageApp`'s is (`pageDrops/router.ts`).
       for (const [name, value] of Object.entries(
-        dropPageProps(statusKey(subject)),
+        dropPageProps(ownPageKey(subject)),
       ))
         element.setAttribute(name, value);
       places.append(element);
-      slots.set(subject, element);
+      slots.set(subject, { page: rect.page, element });
     }
-    // A press on it focuses its place, as the window's region does
-    // (`PageApp`).
+    // As the window's region does (`PageApp`).
     const { id, focused } = rect;
     element.onmousedown = () => {
       if (!focused)
@@ -196,7 +189,7 @@ function layPlaces(): void {
         });
     };
     element.style.cssText = `position: absolute; left: ${String(rect.x)}px; top: ${String(rect.y)}px; width: ${String(rect.width)}px; height: ${String(rect.height)}px;`;
-    paneSlot(WORKSPACE, "editor", subject, element);
+    paneSlot({ workspaceId: WORKSPACE, page: rect.page }, element);
   }
 }
 const heard = (now: WindowArrangementWire) => {
@@ -204,9 +197,8 @@ const heard = (now: WindowArrangementWire) => {
   layPlaces();
 };
 window_.onWindowArrangement(heard);
-// The area at a new size (the window's, or the probe's): the places again.
-// In the next frame, as the window's React render does: laid in the
-// observer's callback, the slots it resizes would be a loop.
+// In the next frame, as the window's React render does: laid in the observer's
+// callback, the slots it resizes would be a loop.
 const sizes = new ResizeObserver(() => requestAnimationFrame(layPlaces));
 sizes.observe(region);
 new MutationObserver((_changes, self) => {
@@ -217,6 +209,7 @@ new MutationObserver((_changes, self) => {
 
 void mountEditor(region, window_.editor(1), {
   instance: 1,
-  statusKey,
+  statusKey: ownPageKey,
+  workspaceId: WORKSPACE,
   ...editorTreeOptions(window_, WORKSPACE),
 });

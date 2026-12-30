@@ -1,12 +1,9 @@
 /**
- * The size of the grid a control client was told, in cells, and when to tell
- * it again.
+ * The size of the grid a view was told, in cells, and when to tell it again.
  *
- * A size counts as told only once it was sent. The window strip appears with
- * the first layout, which can arrive before the attach's answer: the host
- * shrinks while there is no client to send to, and a size recorded then
- * would never be sent, leaving tmux's bottom rows under the strip.
- *
+ * A size counts as told only once it was sent: the host may change size before
+ * the attach's answer, while there is no view to send to, and a size recorded
+ * then would never be sent.
  */
 
 import { type GridSize, sameGrid } from "../../../model/geometry";
@@ -16,19 +13,19 @@ export class GridFit<Size extends GridSize> {
 
   constructor(
     readonly measure: () => Size,
-    /** Whether a resize can be taken: a client is attached and shown. */
+    /** Whether a resize can be taken: a view is attached and shown. */
     readonly ready: () => boolean,
     readonly resize: (size: GridSize) => void,
   ) {}
 
-  /** The size an attach is made at, which tells the client it. */
+  /** The size an attach is made at, which tells the view it. */
   attaching(): Size {
     const size = this.measure();
     this.#told = size;
     return size;
   }
 
-  /** Tell the client the size now, if it is another than the one it has. */
+  /** Tell the view the size now, if it is another than the one it has. */
   fit(): void {
     if (!this.ready()) return;
     const { cols, rows } = this.measure();

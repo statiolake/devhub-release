@@ -1,17 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The pointer selects a row by moving onto it or clicking it — never because
- * rows moved under a pointer that did not.
- *
- * A sheet opens where it opens, and a list re-filters and scrolls as it is
- * typed into; either can slide a row under a pointer resting on the list.
- * The browser reports that as the pointer entering the row, and Chromium even
- * sends a `mousemove` for it at the same screen position. Neither is the
- * person pointing at anything, so neither may take the selection away from
- * what the keyboard chose.
- */
-
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";

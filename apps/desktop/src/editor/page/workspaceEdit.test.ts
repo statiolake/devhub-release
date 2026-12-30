@@ -2,7 +2,6 @@
 
 import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
-import type { EditorListingWire } from "../../ipc/editorFiles";
 import { Refusal } from "../../model/refusal";
 import type { WorkspaceEdit } from "../../model/languageRequests";
 import { StringBuffer } from "../core/stringBuffer";
@@ -17,7 +16,8 @@ import {
 } from "../session/model";
 import { EditApplier, type EditTarget } from "./workspaceEdit";
 import { edit } from "../core/notation.testKit";
-import { at } from "./ranges.testKit";
+import { at } from "../core/ranges.testKit";
+import { listingOf } from "./listing.testKit";
 const machine = (path: string) => ({ on: "machine" as const, path });
 
 /** A fake page: `disk` the Workspace's files, `open` the loaded buffers' texts. */
@@ -43,18 +43,6 @@ function page(disk: Record<string, string>, loaded: readonly string[] = []) {
     const n = load(path);
     versions.set(n, 1);
   }
-  const listing = (dir: string): EditorListingWire => {
-    const names = new Map<string, boolean>();
-    for (const path of files.keys()) {
-      if (!path.startsWith(`${dir}/`)) continue;
-      const [name, ...rest] = path.slice(dir.length + 1).split("/");
-      names.set(name, rest.length > 0 || (names.get(name) ?? false));
-    }
-    return {
-      kind: "entries",
-      entries: [...names].map(([name, directory]) => ({ name, directory })),
-    };
-  };
   const target: EditTarget = {
     get session(): Session {
       return session;
@@ -84,7 +72,7 @@ function page(disk: Record<string, string>, loaded: readonly string[] = []) {
       log.push(`edit ${String(buffer)}`);
     },
     version: (buffer) => versions.get(buffer),
-    list: (path) => Promise.resolve(listing(path)),
+    list: (path) => Promise.resolve(listingOf(files.keys(), path)),
     create: (path) => {
       log.push(`create ${path}`);
       if (files.has(path))
@@ -134,11 +122,9 @@ function page(disk: Record<string, string>, loaded: readonly string[] = []) {
     log,
     textOf,
     bufferAt,
-    /** `path`'s buffer has unsaved text. */
     modify: (path: string) => {
       setModified(bufferAt(path) as BufferId);
     },
-    /** The person types `text` at the start of `path`'s buffer. */
     typed: (path: string, text: string) => {
       const n = bufferAt(path) as BufferId;
       target.edit(n, [[edit(at(1, 1), text)]]);
@@ -308,7 +294,6 @@ describe("the edit applier", () => {
       ]),
     ).toBe("編集のために /w/x.bin を開けません: not UTF-8");
     expect(p.textOf("/w/a.ts")).toBe("abc");
-    // Two inserts at one place keep their order.
     expect(
       await p.applier.apply(on([edit(at(1, 2), "1"), edit(at(1, 2), "2")])),
     ).toBeUndefined();

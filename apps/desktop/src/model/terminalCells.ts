@@ -5,8 +5,8 @@
 
 /**
  * East Asian Wide and Fullwidth (Unicode's EastAsianWidth W and F, with
- * ambiguous-width characters single, as terminals take them): the ranges that take two
- * cells, but for the emoji (`EMOJI`). Combining marks take none.
+ * ambiguous-width characters single, as terminals take them), but for the emoji
+ * (`EMOJI`).
  */
 const WIDE: readonly (readonly [number, number])[] = [
   [0x1100, 0x115f],

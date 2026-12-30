@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 
-/**
- * The one composer under what is asked and at a task's foot: the answer, its
- * options and pictures, and the instruction.
- */
-
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import { lessMotion } from "../motion.testKit";
-import { anAgentId } from "../../model/ids.testKit";
-import { taskId, troubleId } from "../../model/orchestrationIds";
+import {
+  anAgentId,
+  aTaskId,
+  aTroubleId,
+  anEscalationId,
+  aTroubleNumber,
+} from "../../model/ids.testKit";
 import {
   withQuestions,
   regrouped,
@@ -39,11 +39,10 @@ import {
   mount,
   openFull,
   sendOrchestratorInstruction,
-  toGraph,
   gateButton,
 } from "./orchestratorBoard.testKit";
 import { PLAN, richQuestion } from "./orchestratorPlan.testKit";
-import { readSheet } from "../../../test/sheet";
+import { bodyFor, readSheet } from "../../../test/sheet";
 import { openAt } from "../../ipc/appShell.testKit";
 
 describe("the Orchestrator board", () => {
@@ -52,13 +51,12 @@ describe("the Orchestrator board", () => {
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     const field = screen.getByRole("textbox", { name: /!1 への回答/u });
     fireEvent.change(field, { target: { value: "ただし staging で先に流す" } });
-    // Nothing says the words go along: they just do.
     const option = screen.getByRole("button", { name: /^保留/u });
     expect(option).toHaveTextContent(/^保留$/u);
     expect(document.body).not.toHaveTextContent("補足");
     fireEvent.click(option);
     expect(answerEscalation).toHaveBeenCalledWith(
-      1,
+      anEscalationId(1),
       "ただし staging で先に流す",
       "保留",
       [],
@@ -68,6 +66,28 @@ describe("the Orchestrator board", () => {
     });
   });
 });
+
+/** On the full page of a task whose completion is reported. */
+function openCompletion(): void {
+  mount(
+    withQuestions(BOARD, [
+      askingTask(aTaskId(1), {
+        title: "ログイン修正の完了の報告",
+        escalations: [
+          questionWire({
+            kind: "done",
+            question: {
+              markdown: "直した。証拠は PR に",
+              at: NOW,
+              options: ["完了", "直してほしい"],
+            },
+          }),
+        ],
+      }),
+    ]),
+  );
+  openFull(screen.getByRole("button", { name: /ログイン修正の完了の報告/u }));
+}
 
 describe("the answer composer", () => {
   function open() {
@@ -79,16 +99,11 @@ describe("the answer composer", () => {
     });
   }
 
-  /**
-   * A question with no options and no recommendation still has one quick
-   * reply, 「OK」: one press answers it, and
-   * the field still takes words.
-   */
   it("offers 「OK」 as the one quick reply of a question with no options", () => {
     lessMotion();
     mount(
       withQuestions(BOARD, [
-        askingTask(taskId(1), {
+        askingTask(aTaskId(1), {
           title: "本番マイグレーションの実行承認",
           escalations: [
             questionWire({ question: { markdown: "どうする?", at: NOW } }),
@@ -116,7 +131,7 @@ describe("the answer composer", () => {
     lessMotion();
     mount(
       withQuestions(BOARD, [
-        askingTask(taskId(1), {
+        askingTask(aTaskId(1), {
           title: "ログイン修正のレビュー公開",
           escalations: [
             questionWire({
@@ -140,14 +155,12 @@ describe("the answer composer", () => {
       screen.getByRole("button", { name: /ログイン修正のレビュー公開/u }),
     );
     const row = screen.getByLabelText("クイック返信");
-    // The recommended option is the default answer: last (`AnswerRow`).
     expect([...row.children].map((one) => one.textContent)).toEqual([
       "直してほしい",
       "すすめてよい",
     ]);
     expect(row).not.toHaveTextContent("はい（推奨どおり）");
-    // The recommendation is the primary fill and nothing drawn on it;
-    // its description says it to a screen reader.
+    // Said to a screen reader alone.
     const recommended = row.lastElementChild!;
     expect(recommended).toHaveAttribute("data-kind", "primary");
     expect(recommended.querySelector(".orchestrator-option-tag")).toBeNull();
@@ -159,7 +172,7 @@ describe("the answer composer", () => {
     lessMotion();
     mount(
       withQuestions(BOARD, [
-        askingTask(taskId(1), {
+        askingTask(aTaskId(1), {
           title: "本番に出してよいか",
           escalations: [
             questionWire({
@@ -168,7 +181,6 @@ describe("the answer composer", () => {
               question: {
                 markdown: "出してよいか",
                 at: NOW,
-                // Its kind's buttons, as a release gives them.
                 options: ["すすめてよい", "直してほしい"],
               },
             }),
@@ -182,18 +194,16 @@ describe("the answer composer", () => {
       [...screen.getByLabelText("クイック返信").children].map(
         (one) => one.textContent,
       );
-    // In its details over the diagram.
     fireEvent.click(node());
     expect(labels()).toEqual(["直してほしい", "すすめてよい"]);
     fireEvent.keyDown(openPopover()!, {
       key: "Escape",
     });
-    // And on its page.
     openFull(node());
     expect(labels()).toEqual(["直してほしい", "すすめてよい"]);
     fireEvent.click(screen.getByRole("button", { name: "すすめてよい" }));
     expect(answerEscalation).toHaveBeenCalledWith(
-      1,
+      anEscalationId(1),
       "すすめてよい",
       "すすめてよい",
       [],
@@ -213,7 +223,7 @@ describe("the answer composer", () => {
     for (const talking of [true, false]) {
       mount(
         withQuestions(BOARD, [
-          askingTask(taskId(1), {
+          askingTask(aTaskId(1), {
             title: "直接話している",
             agents: [agent(talking ? NOW : undefined)] as TaskWire["agents"],
           }),
@@ -227,12 +237,9 @@ describe("the answer composer", () => {
       if (!talking) {
         expect(end).toBeNull();
       } else {
-        // Among its places, never among the answers to the question.
         expect(end?.closest(".orchestrator-popover-places")).not.toBeNull();
         expect(end?.closest(".mac-answers")).toBeNull();
         fireEvent.click(end!);
-        // It ends the talk without sending the composer's words, which the
-        // board does not show: main keeps them and says so.
         expect(endDirectTalk).toHaveBeenCalledWith("agent-7");
       }
       cleanup();
@@ -241,26 +248,8 @@ describe("the answer composer", () => {
 
   it("reads a completion's buttons as 完了 and 直してほしい: never 承認 nor approve", () => {
     lessMotion();
-    mount(
-      withQuestions(BOARD, [
-        askingTask(taskId(1), {
-          title: "ログイン修正の完了の報告",
-          escalations: [
-            questionWire({
-              kind: "done",
-              question: {
-                markdown: "直した。証拠は PR に",
-                at: NOW,
-                options: ["完了", "直してほしい"],
-              },
-            }),
-          ],
-        }),
-      ]),
-    );
-    openFull(screen.getByRole("button", { name: /ログイン修正の完了の報告/u }));
+    openCompletion();
     const row = screen.getByLabelText("クイック返信");
-    // 「完了」 approves it: the answer that goes on, last (`AnswerRow`).
     expect([...row.children].map((one) => one.textContent)).toEqual([
       "直してほしい",
       "完了",
@@ -272,24 +261,7 @@ describe("the answer composer", () => {
 
   it("promises no pictures on 完了 or a DevHub rule's リトライ, and says why on a press, sending nothing", async () => {
     lessMotion();
-    mount(
-      withQuestions(BOARD, [
-        askingTask(taskId(1), {
-          title: "ログイン修正の完了の報告",
-          escalations: [
-            questionWire({
-              kind: "done",
-              question: {
-                markdown: "直した。証拠は PR に",
-                at: NOW,
-                options: ["完了", "直してほしい"],
-              },
-            }),
-          ],
-        }),
-      ]),
-    );
-    openFull(screen.getByRole("button", { name: /ログイン修正の完了の報告/u }));
+    openCompletion();
     const field = screen.getByRole("textbox", { name: /!1 への回答/u });
     fireEvent.paste(field, {
       clipboardData: {
@@ -304,7 +276,6 @@ describe("the answer composer", () => {
     });
     await screen.findByRole("button", { name: "shot.png を削除" });
     const row = screen.getByLabelText("クイック返信");
-    // 直してほしい goes back to work with them; 完了 only closes the task.
     expect([...row.children].map((one) => one.textContent)).toEqual([
       "直してほしい",
       "完了",
@@ -323,7 +294,7 @@ describe("the answer composer", () => {
     lessMotion();
     mount(
       withQuestions(BOARD, [
-        askingTask(taskId(1), {
+        askingTask(aTaskId(1), {
           title: "本番マイグレーションの実行承認",
           escalations: [
             questionWire({
@@ -398,9 +369,8 @@ describe("the answer composer", () => {
 });
 
 /**
- * The last thing a popover holds: its close button, drawn when it covers the
- * pane (as it always does here, where nothing has a size), stands at the
- * top corner whatever its place in the document.
+ * But its close button, which stands at the top corner whatever its place in
+ * the document. It is drawn here, where nothing has a size.
  */
 const lastOf = (popover: HTMLElement) =>
   [...popover.querySelectorAll("*")]
@@ -411,52 +381,31 @@ describe("the グラフ tab", () => {
   it("holds the answer — its options and its words together — at the popover's foot while the question scrolls above it", () => {
     lessMotion();
     mount(richQuestion(), [openAt("w-pay", "/w/payments", "a1")]);
-    toGraph();
     fireEvent.click(gateButton());
     const popover = screen.getByRole("dialog");
     const footer = popover.querySelector<HTMLElement>(
       ".orchestrator-popover-foot",
     )!;
-    // The options and the field, together in it; the way to the full view
-    // is not (it scrolls with the question).
     expect(
       within(footer).getByRole("textbox", { name: "!1 への回答" }),
     ).toBeVisible();
     expect(within(footer).getAllByRole("button").length).toBeGreaterThan(1);
     expect(within(footer).queryByRole("button", { name: /^Open/u })).toBeNull();
-    // Last in the popover (what scrolls), held at its foot on the sticky
-    // layer of the z-index scale, never a literal.
     const last = lastOf(popover);
     expect(footer.contains(last)).toBe(true);
-    const css = readSheet("src/shell/agents/orchestrator.css").replace(
-      /\/\*[\s\S]*?\*\//gu,
-      "",
-    );
-    const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].find(
-      ([, selector]) => selector?.trim() === ".orchestrator-popover-foot",
-    )![2]!;
+    const css = readSheet("src/shell/agents/orchestrator.css");
+    const rule = bodyFor(css, ".orchestrator-popover-foot");
     expect(rule).toMatch(/position:\s*sticky/u);
     expect(rule).toMatch(/bottom:/u);
     expect(rule).toMatch(/background:/u);
     expect(rule).toMatch(/z-index:\s*var\(--z-sticky\)/u);
-    // The composer keeps its own room above its answers there, as
-    // everywhere: the question scrolls under the foot, and the recommended
-    // answer must not touch it.
-    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)];
-    const own = rules.find(
-      ([, selector]) =>
-        selector?.trim() === ".orchestrator-composer.conversation-composer",
-    )![2]!;
-    expect(own).toMatch(/padding:\s*var\(--space-2\)/u);
-    const inFoot = rules.find(
-      ([, selector]) =>
-        selector?.trim() ===
-        ".orchestrator-popover-foot .orchestrator-composer.conversation-composer",
-    )![2]!;
+    // `taskPopover.css` says why.
+    const composer = ".orchestrator-composer.conversation-composer";
+    expect(bodyFor(css, composer)).toMatch(/padding:\s*var\(--space-2\)/u);
+    const inFoot = bodyFor(css, `.orchestrator-popover-foot ${composer}`);
     expect(inFoot).not.toMatch(/padding(?:-top)?:/u);
   });
 
-  /** A PNG as the clipboard or a drop hands it over. */
   const shot = () =>
     new File(
       [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7])],
@@ -464,7 +413,6 @@ describe("the グラフ tab", () => {
       { type: "image/png" },
     );
 
-  // The composer names whom the words go to, as main says.
   it.each([
     ["member", "%3 のメンバーに指示"],
     ["leader", "%3 のリーダーに指示"],
@@ -480,7 +428,6 @@ describe("the グラフ tab", () => {
           })),
         }),
       });
-      toGraph();
       fireEvent.click(screen.getByRole("button", { name: /%3 リリース/u }));
       const popover = screen.getByRole("dialog", { name: /%3 リリース/u });
       expect(
@@ -491,13 +438,11 @@ describe("the グラフ tab", () => {
 
   it("ends a task's popover with the instruction's composer: words and pictures, sent with ⌘Return, no Instruct button", async () => {
     mount(PLAN);
-    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /%3 リリース/u }));
     const popover = screen.getByRole("dialog", { name: /%3 リリース/u });
     expect(
       within(popover).queryByRole("button", { name: /Instruct/u }),
     ).toBeNull();
-    // No question: no modes, the instruction alone.
     expect(within(popover).queryByRole("radiogroup")).toBeNull();
     const foot = popover.querySelector<HTMLElement>(
       ".orchestrator-popover-foot",
@@ -507,15 +452,11 @@ describe("the グラフ tab", () => {
     const field = within(foot).getByRole("textbox", {
       name: "%3 についての指示",
     });
-    // A pasted picture: a thumbnail over the field, with its own Remove,
-    // and placed in the words by its name, where the person moves it.
     fireEvent.paste(field, { clipboardData: { files: [shot()] } });
     const remove = await within(foot).findByRole("button", {
       name: "shot.png を削除",
     });
     expect(field).toHaveValue("![shot](shot.png)\n");
-    // Removed from the keyboard: the keys go back to the field, and its
-    // place in the words goes with it.
     remove.focus();
     fireEvent.click(remove);
     expect(
@@ -532,7 +473,7 @@ describe("the グラフ tab", () => {
       await Promise.resolve();
     });
     expect(sendOrchestratorInstruction).toHaveBeenCalledWith(
-      3,
+      aTaskId(3),
       "この画面の崩れを先に\n\n![shot](shot.png)",
       [{ name: "shot.png", bytes: expect.any(Uint8Array) }],
     );
@@ -564,7 +505,6 @@ describe("the グラフ tab", () => {
       ),
     );
     mount(PLAN);
-    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /%3 リリース/u }));
     const foot = screen
       .getByRole("dialog", { name: /%3 リリース/u })
@@ -579,12 +519,11 @@ describe("the グラフ tab", () => {
     });
     const alert = await within(foot).findByRole("alert");
     expect(alert).toHaveTextContent(
-      // The one composer's line, an answer's and an instruction's alike.
       "送信できませんでした: %3 は終わっている。",
     );
     expect(alert.textContent).not.toMatch(/NamedFailure|\{/u);
     expect(field).toHaveValue("先にこれ");
-    expect(draftHere({ kind: "instruction", task: taskId(3) }).words).toBe(
+    expect(draftHere({ kind: "instruction", taskId: aTaskId(3) }).words).toBe(
       "先にこれ",
     );
   });
@@ -592,16 +531,17 @@ describe("the グラフ tab", () => {
   it("holds no instruction for unsent once it is on its way: one that ends its task is not said to be left", () => {
     sendOrchestratorInstruction.mockReturnValueOnce(new Promise(() => {}));
     mount(PLAN);
-    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /%3 リリース/u }));
     const field = screen.getByRole("textbox", { name: "%3 についての指示" });
     fireEvent.change(field, { target: { value: "もう閉じて" } });
-    expect(draftHere({ kind: "instruction", task: taskId(3) }).words).toBe(
+    expect(draftHere({ kind: "instruction", taskId: aTaskId(3) }).words).toBe(
       "もう閉じて",
     );
     fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     expect(sendOrchestratorInstruction).toHaveBeenCalledOnce();
-    expect(draftHere({ kind: "instruction", task: taskId(3) }).words).toBe("");
+    expect(draftHere({ kind: "instruction", taskId: aTaskId(3) }).words).toBe(
+      "",
+    );
   });
 
   it("ends no draft but the one it sent: what was begun in the field meanwhile stays", async () => {
@@ -612,7 +552,6 @@ describe("the グラフ tab", () => {
       }),
     );
     mount(PLAN);
-    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /%3 リリース/u }));
     const field = screen.getByRole("textbox", { name: "%3 についての指示" });
     fireEvent.change(field, { target: { value: "先にこれ" } });
@@ -623,7 +562,7 @@ describe("the グラフ tab", () => {
       await Promise.resolve();
     });
     expect(field).toHaveValue("次はこれ");
-    expect(draftHere({ kind: "instruction", task: taskId(3) }).words).toBe(
+    expect(draftHere({ kind: "instruction", taskId: aTaskId(3) }).words).toBe(
       "次はこれ",
     );
   });
@@ -636,30 +575,28 @@ describe("the グラフ tab", () => {
       }),
     );
     mount(PLAN);
-    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /%3 リリース/u }));
     const field = screen.getByRole("textbox", { name: "%3 についての指示" });
     fireEvent.paste(field, { clipboardData: { files: [shot()] } });
     await screen.findByRole("button", { name: "shot.png を削除" });
     expect(
-      draftHere({ kind: "instruction", task: taskId(3) }).pictures,
+      draftHere({ kind: "instruction", taskId: aTaskId(3) }).pictures,
     ).toHaveLength(1);
     fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     expect(
-      draftHere({ kind: "instruction", task: taskId(3) }).pictures,
+      draftHere({ kind: "instruction", taskId: aTaskId(3) }).pictures,
     ).toEqual([]);
     await act(async () => {
       refuse(new Error("disk full"));
       await Promise.resolve();
     });
     expect(
-      draftHere({ kind: "instruction", task: taskId(3) }).pictures,
+      draftHere({ kind: "instruction", taskId: aTaskId(3) }).pictures,
     ).toHaveLength(1);
   });
 
   it("refuses a file that is not a picture, saying so, attaching nothing", async () => {
     mount(PLAN);
-    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /%3 リリース/u }));
     const foot = document.querySelector<HTMLElement>(
       ".orchestrator-popover-foot",
@@ -682,7 +619,6 @@ describe("the グラフ tab", () => {
 
   it("with a question pending, ends the popover in its answer alone: no modes, no instruction", () => {
     mount(richQuestion());
-    toGraph();
     fireEvent.click(gateButton());
     const foot = screen
       .getByRole("dialog")
@@ -713,7 +649,6 @@ describe("the グラフ tab", () => {
         })),
       }),
     } as OrchestratorBoardWire);
-    toGraph();
     fireEvent.click(gateButton());
     const foot = document.querySelector<HTMLElement>(
       ".orchestrator-popover-foot",
@@ -744,7 +679,8 @@ describe("the グラフ tab", () => {
             ...task,
             escalations: [],
             troubles: troubles.map((id) => ({
-              id: troubleId(id),
+              id: aTroubleId(id),
+              number: aTroubleNumber(id),
               blocking: true,
               origin: "devhub" as const,
               ranOut: true as const,
@@ -757,9 +693,8 @@ describe("the グラフ tab", () => {
       } as OrchestratorBoardWire;
     };
     const said = (troubles: readonly number[]) => {
-      memory.instructed.set(taskId(1), new Set([troubleId(21)]));
+      memory.instructed.set(aTaskId(1), new Set([aTroubleId(21)]));
       mount(board(troubles));
-      toGraph();
       fireEvent.click(gateButton());
       const there = screen.queryByText("送信しました") !== null;
       cleanup();
@@ -772,7 +707,6 @@ describe("the グラフ tab", () => {
 
   it("sends an option pressed with only pictures attached: the option, the pictures placed as its supplement", async () => {
     mount(richQuestion());
-    toGraph();
     fireEvent.click(gateButton());
     const foot = document.querySelector<HTMLElement>(
       ".orchestrator-popover-foot",
@@ -787,8 +721,7 @@ describe("the グラフ tab", () => {
     ).getAllByRole("button")[0]!;
     fireEvent.click(option);
     const [call] = answerEscalation.mock.calls;
-    expect(call[0]).toBe(1);
-    // The words are the picture's place; the option goes as the answer.
+    expect(call[0]).toBe(anEscalationId(1));
     expect(call[1]).toBe("![shot](shot.png)\n");
     expect(call[2]).toEqual(expect.any(String));
     expect(call[3]).toEqual([

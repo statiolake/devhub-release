@@ -1,5 +1,3 @@
-/** Claude's plan limits, asked of `claude -p`. */
-
 import { programJson } from "../../../../model/programSaid.js";
 import { usageRefused } from "../usageSource.js";
 import type { UsageReading } from "../../../../model/usage.js";

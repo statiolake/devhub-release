@@ -1,11 +1,10 @@
 import { lacksGo, needs } from "../../model/needs.testKit.js";
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { identifyFromFile, signalProcess } from "../ownedProcess.testKit.js";
 
 import { runChildHere, type ChildRequest } from "./childRun.js";
@@ -18,6 +17,9 @@ import {
 } from "./hubChild.js";
 import { runStreamHere } from "./streamRun.js";
 import { testChannel } from "../../ipc/eventPort.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
+
+const NO_PROGRAM = { file: "unused", args: [], cwd: undefined, env: {} };
 
 const CLI = fileURLToPath(new URL("../../../../../cli", import.meta.url));
 
@@ -48,7 +50,7 @@ describe("children through a real hub", needs(lacksGo()), () => {
 	let routes = 0;
 
 	beforeAll(() => {
-		dir = mkdtempSync(join(tmpdir(), "devhub-hub-"));
+		dir = makeTempDir("devhub-hub-");
 		devhub = join(dir, "devhub");
 		execFileSync("go", ["build", "-o", devhub, "."], {
 			cwd: CLI,
@@ -56,11 +58,7 @@ describe("children through a real hub", needs(lacksGo()), () => {
 			stdio: "ignore",
 		});
 	}, 120_000);
-	afterAll(() => {
-		rmSync(dir, { recursive: true, force: true });
-	});
-
-	/** A hub of its own per test: the hub is what is under test. */
+	/** A hub of its own per test. */
 	const route = (script: string, launch?: HubRoute["launch"]): HubRoute => ({
 		key: `test ${String(++routes)}`,
 		launch: launch ?? { file: devhub, args: ["__hub"], env: process.env },
@@ -68,10 +66,7 @@ describe("children through a real hub", needs(lacksGo()), () => {
 	});
 
 	const request = (hub: HubRoute, stdin?: string): ChildRequest => ({
-		file: "unused",
-		args: [],
-		cwd: undefined,
-		env: {},
+		...NO_PROGRAM,
 		stdin: stdin === undefined ? undefined : Buffer.from(stdin),
 		stdoutBytes: 1 << 20,
 		stderrBytes: 1 << 20,
@@ -144,10 +139,7 @@ describe("children through a real hub", needs(lacksGo()), () => {
 	it("streams until killed, and the kill ends it over there", async () => {
 		const run = runStreamHere(
 			{
-				file: "unused",
-				args: [],
-				cwd: undefined,
-				env: {},
+				...NO_PROGRAM,
 				hub: route("while :; do echo tick; sleep 0.05; done"),
 			},
 			{},
@@ -169,10 +161,7 @@ describe("children through a real hub", needs(lacksGo()), () => {
 		const { near, far } = testChannel();
 		const run = runStreamHere(
 			{
-				file: "unused",
-				args: [],
-				cwd: undefined,
-				env: {},
+				...NO_PROGRAM,
 				hub: route("cat; echo eof"),
 			},
 			{ source: far },
@@ -219,7 +208,7 @@ describe("children through a real hub", needs(lacksGo()), () => {
 
 	it("fails the children it carried with HUB_LOST when the hub goes", async () => {
 		const marker = join(dir, "hub-pid");
-		// A hub that writes its pid, so the test can end it under its children.
+		// It writes its pid, so the test can end it under its children.
 		const hub = route("", {
 			file: "/bin/sh",
 			args: ["-c", `echo $$ > '${marker}'; exec '${devhub}' __hub`],
@@ -235,7 +224,7 @@ describe("children through a real hub", needs(lacksGo()), () => {
 		);
 		const orphan = identifyFromFile(child);
 		expect(signalProcess(identifyFromFile(marker), "SIGKILL")).toBe(true);
-		// The hub, killed, ends nothing it ran: the test does.
+		// The hub, killed, ends nothing it ran.
 		signalProcess(orphan, "SIGKILL");
 		const outcome = await running.outcome;
 		expect(outcome.kind).toBe("spawn-error");

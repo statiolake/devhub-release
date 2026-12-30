@@ -6,6 +6,7 @@ import {
   BUILT_IN_ACTIONS,
   isSmartButtonTrigger,
   type AgentActionTrigger,
+  ACTION_SENT,
 } from "../agentActions.js";
 import {
   setting,
@@ -16,14 +17,12 @@ import {
 import { idRefusal, profileNameRefusal } from "./names.js";
 import type { TomlPath } from "../tomlPath.js";
 
-/** An action asked for by an id no Issue action has. */
 export const noIssueAction = (id: string): string =>
   `'${id}' という Issue のアクションはありません。`;
 
 const isTrigger = (name: string): name is AgentActionTrigger =>
   isOneOf(ACTION_TRIGGERS, name);
 
-/** The action DevHub ships as `id`. */
 export const shippedAs = (id: string) =>
   BUILT_IN_ACTIONS.find((one) => one.id === id);
 
@@ -47,23 +46,24 @@ const UNSHIPPED = { confirm_before_send: true, button: true } as const;
  * and the skill notation.
  */
 export const AGENT_ACTIONS = {
+  kind: "named",
   name: "agent_actions",
   header: "[agent_actions.<trigger>.<id>]",
-  docs: "README.md#agent-actions-and-smart-buttons",
+  docs: "docs/agent-gui.md#agent-actions-and-smart-buttons",
   named: (trigger: string) =>
     isTrigger(trigger) ? undefined : { code: "unknown_key" },
   each: {
+    kind: "named",
     named: idRefusal,
     each: {
+      kind: "table",
       rule: (
         action: Partial<Pick<ConfiguredAgentAction, "display_name" | "button">>,
         path: TomlPath,
       ): ValueRefusal | undefined => {
         const [, trigger, id] = path as [string, AgentActionTrigger, string];
-        // The Issue flow is not a button, so an Issue action cannot say one.
         if (action.button !== undefined && !isSmartButtonTrigger(trigger))
           return { code: "unknown_key", at: ["button"] };
-        // A row of the flow with nothing written on it.
         return action.display_name === undefined && shippedAs(id) === undefined
           ? { ...profileNameRefusal("")!, at: ["display_name"] }
           : undefined;
@@ -129,9 +129,9 @@ export const AGENT_ACTIONS = {
           },
         ),
         /**
-         * Where it stands among those with its trigger. A number rather than
-         * the file's key order: a table's keys are a set, and the order of
-         * four buttons in a row is something a person arranges.
+         * A number rather than the file's key order: a table's keys are a set,
+         * and the order of four buttons in a row is something a person
+         * arranges.
          */
         order: setting(
           { type: "number" },
@@ -142,17 +142,14 @@ export const AGENT_ACTIONS = {
   },
 } as const satisfies ConfigPart;
 
-/** The key of an Issue's action, which a Smart Button's never had. */
 export const RETIRED_ACTION_KEYS = {
   "agent_actions.issue.*.start": {
-    removed:
-      "Issue アクションはいつもその文面を新しいエージェントの最初のメッセージとして送ります。送る前にウインドウで確認するかどうかは `confirm_before_send` で決めます。",
+    kind: "removed",
+    removed: `Issue アクションは、いつも${ACTION_SENT}。送る前にウインドウで確認するかどうかは \`confirm_before_send\` で決めます。`,
   },
 } as const;
 
-/** An action, DevHub's own or the person's. Those of a trigger are in the order they are offered. */
 export interface ConfiguredAgentAction {
-  /** What fires it: the Issue flow, or one of the workspace's own buttons. */
   readonly trigger: AgentActionTrigger;
   readonly id: string;
   readonly display_name: string;
@@ -160,21 +157,17 @@ export interface ConfiguredAgentAction {
   /**
    * Whether the wording is put in front of the person before it is sent.
    *
-   * Per action rather than per place it is fired from: a template is a
-   * sentence somebody wrote once and may be right every time ("commit what is
-   * here") or worth a look every time ("implement this Issue"), and that is a
-   * property of the wording, not of the button. The caller never chooses: this
-   * decides whether the words wait for the person's agreement
-   * (`main/agent/conversation/heldRecord.ts`).
+   * Per action rather than per place it is fired from: a template is a sentence
+   * somebody wrote once and may be right every time ("commit what is here") or
+   * worth a look every time ("implement this Issue"), and that is a property of
+   * the wording, not of the button.
    */
   readonly confirm_before_send: boolean;
   /**
    * Whether a Smart Button is drawn for it while its trigger's condition holds.
-   *
-   * Off, the action is still in the Agent actions sheet (`Cmd+Q A`),
-   * which lists every action whatever this says: it is about the pane
-   * offering it unasked, not about whether it exists. The Issue flow is not a
-   * button, and an Issue action's is always `false` and never written or read.
+   * Off, the action is still in the Agent actions sheet (`send_agent_action`):
+   * it is about the pane offering it unasked, not about whether it exists. An
+   * Issue action's is always `false` and never written or read.
    */
   readonly button: boolean;
   /**
@@ -184,10 +177,8 @@ export interface ConfiguredAgentAction {
   readonly enabled: boolean;
 }
 
-/** What the file says of each action, by trigger and id. */
 type ActionTables = ValuesOf<typeof AGENT_ACTIONS>;
 
-/** The action `id` of `trigger` as `said` in the file has it: over what DevHub ships as `id`, else over what one of the person's own is. */
 export function actionOf(
   trigger: AgentActionTrigger,
   id: string,
@@ -209,9 +200,9 @@ export function actionOf(
 }
 
 /**
- * The actions `tables` gives: DevHub's, with the file's word over them, and the
- * person's. An id DevHub ships is that action whichever trigger it is written
- * under: written under another, it is no longer under the one it ships with.
+ * The actions `tables` gives. An id DevHub ships is that action whichever
+ * trigger it is written under: written under another, it is no longer under the
+ * one it ships with.
  */
 export function actionsOf(
   tables: ActionTables,
@@ -232,8 +223,8 @@ export function actionsOf(
         const said = written[id];
         return {
           action: actionOf(trigger, id, said),
-          // One DevHub ships keeps its place, and the person's own go after:
-          // a new button is at the end of the row, not in the middle of it.
+          // The person's own go after DevHub's: a new button is at the end of
+          // the row, not in the middle of it.
           order: said?.order ?? (own ? BUILT_IN_ACTIONS.length : index),
         };
       })
@@ -243,9 +234,9 @@ export function actionsOf(
 }
 
 /**
- * `actions` as the file has them, DevHub's own too, each with its place. Each
- * trigger has its table, with no action in it too: a table that is not said is
- * one taken away, and what DevHub leaves out of it would go with it.
+ * `actions` as the file has them, each with its place. Each trigger has its
+ * table, with no action in it too: a table that is not said is one taken away,
+ * and what DevHub leaves out of it would go with it.
  */
 export function actionTables(
   actions: readonly ConfiguredAgentAction[],
@@ -265,7 +256,10 @@ export function actionTables(
   return tables;
 }
 
-/** An action whose id another has too, each as the file names it: the flow's answer names an action by its id. */
+/**
+ * An action whose id another has too: the flow's answer names an action by its
+ * id.
+ */
 export function actionTwice(
   actions: readonly ConfiguredAgentAction[],
 ): { readonly path: TomlPath; readonly other: TomlPath } | undefined {

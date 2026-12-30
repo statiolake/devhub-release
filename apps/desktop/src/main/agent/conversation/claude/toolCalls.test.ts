@@ -1,5 +1,3 @@
-/** Claude's tool calls and what each gave back. */
-
 import { PNG_START } from "../../../../model/conversation.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -217,7 +215,6 @@ describe("what a tool gave back", () => {
 				unifiedDiff: "@@ -3,1 +3,1 @@\n-const a = 1;\n+const a = 2;",
 			},
 		]);
-		// The result's words stay its output; the change is not repeated there.
 		expect(output(adapter)).toEqual([
 			{ kind: "text", text: "The file has been updated." },
 		]);

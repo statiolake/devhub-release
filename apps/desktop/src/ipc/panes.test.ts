@@ -1,13 +1,9 @@
-/*
- * What the terminal page asks of main is checked where it is declared: a
- * request that is not one is refused before anything is laid out.
- */
-
 import { describe, expect, it } from "vitest";
 import { PANE_CALLS } from "./panes.js";
 import { TERMINAL_SURFACE_CALLS } from "./terminalSurface.js";
 
 const W1 = "550e8400-e29b-41d4-a716-4466554400b0";
+const SPLIT = "550e8400-e29b-41d4-a716-4466554400c3";
 const SURFACE = "agent:550e8400-e29b-41d4-a716-4466554400a0";
 
 const area = {
@@ -27,10 +23,9 @@ describe("what the terminal page asks", () => {
 			W1,
 			["focus", "p1"],
 		]);
-		expect(PANE_CALLS.paneDivide.heard([W1, 0, [0, 1], [40, 60]])).toEqual([
+		expect(PANE_CALLS.paneDivide.heard([W1, SPLIT, [40, 60]])).toEqual([
 			W1,
-			0,
-			[0, 1],
+			SPLIT,
 			[40, 60],
 		]);
 	});
@@ -39,7 +34,7 @@ describe("what the terminal page asks", () => {
 		for (const heard of [
 			() => PANE_CALLS.paneShown.heard([undefined, area]),
 			() => PANE_CALLS.paneAct.heard([7, ["focus"]]),
-			() => PANE_CALLS.paneDivide.heard([null, 0, [], []]),
+			() => PANE_CALLS.paneDivide.heard([null, SPLIT, []]),
 		])
 			expect(heard).toThrow("workspaceId is not");
 	});
@@ -64,9 +59,10 @@ describe("what the terminal page asks", () => {
 				"nothing was done",
 			);
 		for (const wrong of [
-			["0", [], []],
-			[0, [0, "1"], []],
-			[0, [], undefined],
+			[0, []],
+			["s1", []],
+			[SPLIT, [40, "60"]],
+			[SPLIT, undefined],
 		])
 			expect(() => PANE_CALLS.paneDivide.heard([W1, ...wrong])).toThrow(
 				"nothing was done",

@@ -1,25 +1,17 @@
 /**
- * The Orchestrator's board: the plan drawn as a diagram (`planGraph.ts`),
- * and a task opened from a node pushed over it, a navigation stack
- * (`navStack.ts`).
+ * The Orchestrator's board (`docs/orchestrator.md`, "The screen: the board and
+ * the leader"): the plan drawn as a diagram (`planGraph.ts`), and a task opened
+ * from a node pushed over it (`navStack.ts`).
  *
- * It is a page in the first pane of the locked tab of the Orchestrator
- * row's Workspace; the leader's own pane, an ordinary Agent pane, is the
- * tab's other one (`docs/orchestrator.md`, `docs/decisions/layout.md`).
- *
- * The pages read `OrchestratorBoardWire` — the tasks and the plan — and
- * writes one thing: the person's answer to a task's open question
- * (`answerEscalation`), the only door an answer has. A question is drawn with
- * the conversation's own Markdown renderer — code, math, Mermaid, SVG — so
- * what the orchestrator wrote looks the way it would in a chat answer. See
- * `docs/orchestrator.md`.
+ * It writes one thing: the person's answer to a task's open question
+ * (`answerEscalation`), the only door an answer has.
  */
 
+import { RECHECK_DOES } from "../../model/ruleCards";
 import { GRAPH_VIEW } from "../../model/orchestratorView";
 import { useSameShape } from "../useSameShape";
 import { goTo } from "../../model/intents";
-import type { AgentId, WorkspaceId } from "../../model/ids";
-import type { TaskId } from "../../model/orchestrationIds";
+import type { AgentId, TaskId, WorkspaceId } from "../../model/ids";
 import {
   type RefObject,
   useCallback,
@@ -68,51 +60,41 @@ import { useGraphPopover } from "./useGraphPopover";
 import { TaskView } from "./TaskPage";
 
 /**
- * The board: its tools over the plan's diagram, a task's page pushed over
- * that. A page of the Orchestrator row's Workspace, in the first pane of
- * its locked tab (`PageApp`); before that Workspace is open, beside Start
- * (`AgentsApp`).
+ * A page of the Orchestrator row's Workspace, in the first pane of its locked
+ * tab (`PageApp`); before that Workspace is open, beside Start (`AgentsApp`).
  */
 export function OrchestratorBoard({
   snapshot,
   shown = true,
   mayRun,
 }: {
-  /** Whether a command may be run here; absent: every one (`isPhoneCommand` on the phone). */
   readonly mayRun?: MayRun;
   readonly snapshot: AppSnapshotWire;
   /** False while its pane is kept but not on screen. */
   readonly shown?: boolean;
 }) {
   const board = useAgentsPart("board");
-  // A drop on the board's page goes as on an Agent's: files from the OS
-  // asked about first, a copy made in the Workspace of the task whose
-  // composer takes it (`pageDrops/agentDrop.ts`, `DropInput.workspaceId`).
+  // As on an Agent's page; a copy is made in the Workspace of the task whose
+  // composer takes the files (`DropInput.workspaceId`).
   usePageDrop({
     files: agentFiles({
       workspaceId: undefined,
-      place: (workspace, paths, canAttach) =>
-        shellBridge().placeDroppedFiles(workspace, paths, canAttach),
+      bridge: shellBridge(),
     }),
   });
   // What a finished task left in the pane's memory goes as the board stops
-  // showing it:
-  // main tells the person what went unsent with it (`leftUnsent.ts`).
+  // showing it; main says what went unsent (`leftUnsent.ts`).
   const kept = useBoardDrafts();
   useEffect(() => {
     if (!kept) return;
     picturesOver(releaseOrchestratorMemory(board));
   }, [board, kept]);
   const section = useRef<HTMLElement>(null);
-  // A task's ended agent's conversation, over the board while it is read.
   const [ended, setEnded] = useState<EndedOver>();
   const closeEnded = useCallback(() => {
     setEnded(undefined);
     section.current?.focus();
   }, []);
-  // What the board says of the whole page is in the window's status bar:
-  // the run mode and GitHub on the right (the counts are the graph's), and
-  // the one command for coming back to work.
   const mode = useModeStatus(board, useAgentsPart("usageLimits"));
   const github = useAgentsPart("githubStatus");
   useStatusItems("orchestrator", [
@@ -123,8 +105,7 @@ export function OrchestratorBoard({
       side: "right",
       order: 2,
       text: commandTitle("orchestrator_recheck"),
-      tooltip:
-        "作業を再開するとき: エージェントが上げたエスカレーションをすべて取り下げて上げた者に状況を確かめ直させ、計画を見直させる。まだ必要なものは上げ直される。",
+      tooltip: `作業を再開するとき: ${RECHECK_DOES}。`,
       press: () => {
         runCommandLine("orchestrator_recheck");
       },
@@ -171,25 +152,19 @@ export function OrchestratorBoard({
   );
 }
 
-/**
- * The task whose page the pane is told to show, if it is still there to
- * show.
- */
-function restoredTask(
+/** If it is still there to show. */
+function taskShownBy(
   all: readonly TaskWire[],
-  told: OrchestratorViewStateWire | undefined,
+  view: OrchestratorViewStateWire["view"] | undefined,
 ): TaskWire | undefined {
-  if (told?.view.kind !== "task") return undefined;
-  const { id } = told.view;
-  return all.find((one) => one.id === id);
+  return view?.kind === "task"
+    ? all.find((one) => one.id === view.id)
+    : undefined;
 }
 
 /**
- * The plan's diagram with a task's full page pushed over it: 開く in a
- * node's popover (or a `devhub:` link) pushes the task's view (`TaskView`)
- * — its questions and composers, its agents to go to — as a place in Back
- * and Forward; its way back, Esc or an answer sent goes back up to the diagram
- * and the popover it was opened from.
+ * The plan's diagram with a task's full page pushed over it, a place in Back
+ * and Forward.
  */
 function StackPage({
   pane,
@@ -198,27 +173,24 @@ function StackPage({
   onOpenEnded,
   mayRun,
 }: {
-  /** Whether a command may be run here; absent: every one (`isPhoneCommand` on the phone). */
   readonly mayRun?: MayRun;
   readonly pane: RefObject<HTMLElement | null>;
   readonly snapshot: AppSnapshotWire;
-  /** False while the board is kept but not on screen. */
   readonly onScreen: boolean;
-  /** A task's ended agent was pressed, on the diagram or on a task's page. */
   readonly onOpenEnded: (ended: EndedOver) => void;
 }) {
   const board = useAgentsPart("board");
   const dispatch = useAgentsPart("dispatch");
   const workspaces = useSameShape(snapshot.workspaces);
   const taskCommands = useSameShape(snapshot.taskCommands ?? NO_TASK_COMMANDS);
-  // A board kept but hidden draws no age: its clock stands.
+  // Hidden, its clock stands.
   const now = useNow(30_000, onScreen);
   const under = useRef<HTMLDivElement>(null);
   const all = board.tasks;
   const told = usePaneView(snapshot);
   // Where the pane was left: that task, again — unless it has gone, and then
   // the page.
-  const [initial] = useState(() => restoredTask(all, told));
+  const [initial] = useState(() => taskShownBy(all, told?.view));
   const stack = useNavStack<TaskWire>(
     pane,
     (task) =>
@@ -232,7 +204,6 @@ function StackPage({
     initial,
   );
   const { nav, shown, restored, arrived } = stack;
-  // Opened, closed and followed as places in Back and Forward.
   const {
     open: openTask,
     close,
@@ -243,8 +214,7 @@ function StackPage({
     dispatch,
     viewOf: (task) => taskView(task.id),
     under: GRAPH_VIEW,
-    find: (view) =>
-      view.kind === "task" ? all.find((one) => one.id === view.id) : undefined,
+    find: (view) => taskShownBy(all, view),
   });
   // The model put the pane on a task that is not there to show: the page,
   // written over that entry.
@@ -252,13 +222,12 @@ function StackPage({
     const said = told?.view;
     if (said?.kind === "task" && initial === undefined)
       void dispatch({
-        type: "show_orchestrator_view",
+        kind: "show_orchestrator_view",
         view: GRAPH_VIEW,
       }).catch(() => undefined);
     // Once, on mount, against the view it mounted on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // The page's scroll, as each entry left it.
   useEntryState(snapshot.historyEntry, under);
   const popover = useGraphPopover(told, dispatch);
   // The task on the page over, as it was when it was opened; the board's
@@ -267,21 +236,18 @@ function StackPage({
   const live =
     shown === undefined ? undefined : all.find((one) => one.id === shown.id);
   const open = live ?? shown;
-  // A task that leaves the board while it is read closes; the entry it was
-  // is written over with the page.
+  // The entry a task leaving the board was is written over with the page.
   useEffect(() => {
     if (nav === "push" && shown !== undefined && live === undefined) drop();
   }, [nav, shown, live, drop]);
-  // Jumping to an agent is a deliberate move: a place in Back and Forward
-  // at once, so prefix+h comes back here (`NavigationReason`).
+  // A deliberate move: a place in Back and Forward at once
+  // (`NavigationReason`).
   const focusAgent = useCallback(
     (agentId: AgentId) => {
       void dispatch(goTo({ kind: "agent", agentId }));
     },
     [dispatch],
   );
-  // So is going to a Workspace's editor: prefix+h comes back here, to the
-  // task that was open.
   const focusWorkspace = useCallback(
     (workspaceId: WorkspaceId) => {
       void dispatch(goTo({ kind: "workspace", workspaceId }));
@@ -298,10 +264,10 @@ function StackPage({
   const back = useCallback(() => {
     close();
   }, [close]);
-  // Answered, and the task asks nothing more: back to the diagram, as Esc
-  // goes. A task with another open question stays, on that question.
-  // Read through a ref, so a board update does not make the open task
-  // page draw again for a new callback.
+  // A task with another open question stays, on that question.
+  //
+  // Read through a ref, so a board update does not make the open task page draw
+  // again for a new callback.
   const allNow = useRef(all);
   allNow.current = all;
   const answered = useCallback(

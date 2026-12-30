@@ -1,9 +1,8 @@
 import { UI_HOST_LABEL } from "../../ipc/extensionHost.js";
 
 /**
- * The helper processes DevHub starts as Electron utility processes: the name
- * each runs under, which Electron's metrics give back, and what the person
- * reads it as, in the Task Manager and in a sentence.
+ * The name each helper process runs under, which Electron's metrics give back,
+ * and what the person reads it as, in the Task Manager and in a sentence.
  */
 export const HELPERS = {
 	ptyHost: {

@@ -1,15 +1,16 @@
 /**
  * The folder of a Workspace that is asked for: made first where it is a
- * worktree's, and then read on the machine it is on, which is the only one
- * that can say anything true about it.
- *
- * The root a Workspace has is its machine's canonical name for the folder. On
- * a host whose `$HOME` is a symlink the path as typed is not, and the PTY
- * server's rule, that a root which canonicalises elsewhere is a different
- * directory (`checkPtyRoot`), would refuse everything started there.
+ * worktree's, and then read on its machine, whose canonical name for it is the
+ * Workspace's root (`docs/remote-ssh.md`, "A Workspace's root is canonical on
+ * its own machine").
  */
 
-import { DELETE_A_KEPT_WORKTREE } from "../../model/worktrees.js";
+import {
+	DELETE_A_KEPT_WORKTREE,
+	newWorktreeDirectory,
+	type OriginFetch,
+	type WorktreeWanted,
+} from "../../model/worktrees.js";
 import { machineIdOf } from "../../model/machineId.js";
 import type { AgentId } from "../../model/ids.js";
 import {
@@ -22,20 +23,15 @@ import type { EffectOf } from "../../model/coordinator.js";
 import {
 	requestedLocation,
 	whereRequested,
-	type OperationId,
 	type RequestedWorkspaceLocation,
 } from "../../model/intents.js";
+import type { OperationId } from "../../model/ids.js";
 import {
 	errorWireAt,
 	NamedFailure,
 	namedFailureAt,
 	notAFolder,
 } from "../../model/failure.js";
-import {
-	newWorktreeDirectory,
-	type OriginFetch,
-	type WorktreeWanted,
-} from "../../model/worktrees.js";
 import { holdMachine } from "../runtime/machineHolds.js";
 import { runtimeForRequested } from "../runtime/registry.js";
 import { RuntimeFileError } from "../runtime/runtime.js";
@@ -49,21 +45,20 @@ import type { Operations } from "./operations.js";
 import type { GitCommandOn } from "./git.js";
 
 export interface OpenedFoldersPorts {
-	/** The git of the machine a worktree is made on. */
+	/** Of the machine a worktree is made on. */
 	readonly gitCommand: GitCommandOn;
 	/** How far the worktree of operation `id` is; no step: it is there. */
 	readonly says: (id: OperationId, step: WorktreeStep | undefined) => void;
 	readonly accept: Operations["accept"];
 	/** An Agent of a Workspace that is not to be opened: its launch ends. */
 	readonly closeAgent: (id: AgentId) => void;
-	/** The main worktree of the clone `place` is a checkout of, when it is known. */
+	/** Of the clone `place` is a checkout of, when it is known. */
 	readonly mainWorktreeOf: (place: RequestedLocation) => string | undefined;
 	readonly report: (notice: BoardNotice) => void;
-	/** Open a folder as the person's, and go there. */
+	/** Open it as the person's own act, and go there. */
 	readonly open: (location: RequestedWorkspaceLocation) => unknown;
 }
 
-/** A worktree being made for a Workspace, until its folder is found. */
 interface Making {
 	readonly cancel: CancellationToken;
 	/** Where it is, once it is made: what is left if the Workspace is closed. */
@@ -72,11 +67,10 @@ interface Making {
 
 export class OpenedFolders {
 	readonly #ports: OpenedFoldersPorts;
-	/** The worktrees being made, by the operation each is for. */
 	readonly #making = new Map<OperationId, Making>();
 	/** The machine each folder being found is on, held: how to let go of it. */
 	readonly #held = new Map<OperationId, () => void>();
-	/** What the fetch each assignment's worktree began with came to. */
+	/** What the fetch each worktree began with came to, if it began with one. */
 	readonly #fetches = new WeakMap<WorktreeWanted, OriginFetch>();
 
 	constructor(ports: OpenedFoldersPorts) {
@@ -84,8 +78,8 @@ export class OpenedFolders {
 	}
 
 	/**
-	 * Where the worktree `wanted` is to be expected on `clone`'s machine, for
-	 * its row to stand under: git says where it is. `listed`: where a list just
+	 * Where the worktree `wanted` is to be expected on `clone`'s machine, for its
+	 * row to stand under until git says where it is. `listed`: where a list just
 	 * had it.
 	 */
 	expected(
@@ -103,12 +97,10 @@ export class OpenedFolders {
 		return requestedLocation({ ...clone, path });
 	}
 
-	/** What the fetch the opening of `wanted` began with came to, if it made one. */
 	fetchFor(wanted: WorktreeWanted): OriginFetch | undefined {
 		return this.#fetches.get(wanted);
 	}
 
-	/** Find the folder, and say where it is or why it is not. */
 	async find(effect: EffectOf<"resolve_workspace_path">): Promise<void> {
 		const { token, location, worktree } = effect;
 		const release = holdMachine(machineIdOf(location));
@@ -125,16 +117,14 @@ export class OpenedFolders {
 						);
 			const canonical = await canonicalFolder(requested);
 			this.#ports.accept({
-				type: "workspace_path_resolved",
+				kind: "workspace_path_resolved",
 				token,
-				// The machine is what `requested` said; only the path is another, from
-				// what somebody typed to what it is called there.
 				location: workspaceLocation(requestedAtPath(requested, canonical)),
 			});
 		} catch (error) {
 			const reason = failureReason(error, `${location.path} was not opened`);
 			this.#ports.accept({
-				type: "workspace_path_unresolved",
+				kind: "workspace_path_unresolved",
 				token,
 				failure: this.#failure(effect, error, reason).wire,
 				reason,
@@ -149,10 +139,8 @@ export class OpenedFolders {
 	}
 
 	/**
-	 * A Workspace was closed before it was open: the Agents it had are closed,
-	 * and, while its folder is being found, whoever waits for it is told now,
-	 * whatever its machine and the git under way do, the worktree that was
-	 * being made for it is taken away, and its machine is not held for it.
+	 * A Workspace was closed before it was open. Whoever waits for its folder is
+	 * told now, whatever its machine and the git under way do.
 	 */
 	leave({ agentIds, resolving: token }: EffectOf<"leave_opening">): void {
 		for (const agentId of agentIds) this.#ports.closeAgent(agentId);
@@ -162,7 +150,7 @@ export class OpenedFolders {
 		if (making?.made !== undefined) this.#sayMade(making.made);
 		const failure = errorWireAt("request_refused");
 		this.#ports.accept({
-			type: "workspace_path_unresolved",
+			kind: "workspace_path_unresolved",
 			token,
 			failure,
 			reason: failure.summary,
@@ -204,7 +192,6 @@ export class OpenedFolders {
 		return path;
 	}
 
-	/** The worktree at `place` was made by the time its Workspace was closed. */
 	#sayMade(place: RequestedLocation): void {
 		this.#sayStays(place, "閉じたときには作り終えていたため、残しています。");
 	}
@@ -224,7 +211,6 @@ export class OpenedFolders {
 		});
 	}
 
-	/** What whoever asked is refused with. */
 	#failure(
 		{ location, worktree }: EffectOf<"resolve_workspace_path">,
 		error: unknown,
@@ -242,29 +228,22 @@ export class OpenedFolders {
 	}
 }
 
-/** A file where a folder was asked for. */
 class NotAFolder extends Refusal {
 	constructor(path: string) {
 		super(`not a directory: ${path}`, `${notAFolder(path)}。`);
 	}
 }
 
-/**
- * `requested`'s folder as its machine names it. By machine and not by place:
- * until this has answered there is no `WorkspaceLocation`, the path being
- * whatever somebody typed.
- */
+/** `requested`'s folder as its machine names it. */
 async function canonicalFolder(
 	requested: RequestedWorkspaceLocation,
 ): Promise<string> {
 	const runtime = runtimeForRequested(requested);
 	const { path } = requested;
-	// `~` is that machine's home, and not this one's.
 	const expanded = isHomePath(path)
 		? expandHome(path, await runtime.home())
 		: path;
 	const canonical = await runtime.realpath(expanded);
-	// Picking a file where a folder was expected: this is the whole answer.
 	if ((await runtime.stat(canonical)) !== "directory")
 		throw new NotAFolder(canonical);
 	return canonical;

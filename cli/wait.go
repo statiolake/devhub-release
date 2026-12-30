@@ -14,11 +14,8 @@ import (
 // WaitPoll is how often --wait looks at its marker: a stat, here.
 const WaitPoll = 250 * time.Millisecond
 
-// WaitPingEvery is how many marker looks there are to one ping. A ping is a
-// connection to DevHub — on a host, a channel opened on the ssh connection
-// and a round trip — so it is asked every two seconds, not with every look:
-// a closed editor is still seen within WaitPoll, and a DevHub that went away
-// within two seconds plus a ping.
+// WaitPingEvery is how many marker looks there are to one ping, which on a host
+// is a channel opened on the ssh connection and a round trip.
 const WaitPingEvery = 8
 
 // WaitSilence is how long DevHub may leave the pings unanswered before the
@@ -40,9 +37,9 @@ func MarkerPath(temporaryDirectory, id string) string {
 	return filepath.Join(temporaryDirectory, "devhub-wait-"+id, "marker")
 }
 
-// CreateMarker makes the file a --wait holds the terminal open for: the
-// app deletes it once the editor is closed. It exists before the request
-// that names it, so "not there" can only mean "closed".
+// CreateMarker makes the file the app deletes once the editor is closed. It
+// exists before the request that names it, so "not there" can only mean
+// "closed".
 func CreateMarker(temporaryDirectory string) (string, error) {
 	marker := MarkerPath(temporaryDirectory, randomHex(6))
 	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
@@ -55,20 +52,16 @@ func CreateMarker(temporaryDirectory string) (string, error) {
 	return marker, file.Close()
 }
 
-// RemoveMarker removes the marker's directory, however the wait ended.
 func RemoveMarker(marker string) { _ = os.RemoveAll(filepath.Dir(marker)) }
 
-// WaitWorld is what WaitForClose looks at, so tests can drive it.
 type WaitWorld struct {
 	MarkerExists func() bool
-	// What a ping finds (Ping).
-	Devhub     func() Presence
-	SocketPath string
-	Pause      func(time.Duration)
-	Now        func() time.Time
+	Devhub       func() Presence
+	SocketPath   string
+	Pause        func(time.Duration)
+	Now          func() time.Time
 }
 
-// MarkerWorld is the real one.
 func MarkerWorld(marker, socketPath string) WaitWorld {
 	return WaitWorld{
 		// One that cannot be looked at is not one that is gone.

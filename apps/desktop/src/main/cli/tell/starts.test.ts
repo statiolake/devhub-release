@@ -1,10 +1,6 @@
-/**
- * A start for a task: the agent is the task's from the first reading of it.
- */
-
 import { itemAt } from "../../../model/github.testKit.js";
 import { anAgentId } from "../../../model/ids.testKit.js";
-import type { TaskId } from "../../../model/orchestrationIds.js";
+import type { Task } from "../../../model/tasks.js";
 import { bothRead } from "../../../model/refusal.js";
 import { parsePaneOrigin } from "../../../model/paneOrigin.js";
 import { INJECTED_TEXTS } from "../../../model/injectedTexts.js";
@@ -20,11 +16,25 @@ import {
 	FakePorts,
 } from "./service.testKit.js";
 
+const newOnTask = (task: Pick<Task, "number">, name = "login") => [
+	"agent",
+	"new",
+	"--workspace",
+	"f0000000-0000-4000-8000-000000000001",
+	"--profile",
+	"claude",
+	"--managed",
+	"--name",
+	name,
+	"--task",
+	String(task.number),
+];
+
 describe("a start with a task is never untasked, not for an instant", () => {
 	it("(the detector sees a managed agent with no task)", async () => {
 		const { ports } = liveWorld();
-		await ports.manageAgent(anAgentId("aaaa1111-0000"));
-		expect(ports.fired).toEqual(["agent aaaa1111-0000"]);
+		await ports.manageAgent(anAgentId("aaaa1111-0000-4000-8000-000000000000"));
+		expect(ports.fired).toEqual(["agent aaaa1111-0000-4000-8000-000000000000"]);
 	});
 
 	it("agent new --task, from the orchestrator's side, named and tagged", async () => {
@@ -32,21 +42,7 @@ describe("a start with a task is never untasked, not for an instant", () => {
 		await carriedOut(
 			ports,
 			service,
-			[
-				"agent",
-				"new",
-				"--workspace",
-				"w1",
-				"--profile",
-				"claude",
-				"--managed",
-				"--name",
-				"login",
-				"--meta",
-				"k=v",
-				"--task",
-				String(task.id),
-			],
+			[...newOnTask(task), "--meta", "k=v"],
 			coordinator,
 		);
 		expect(bound(ports, task.id)).toEqual(["new-agent"]);
@@ -71,14 +67,14 @@ describe("a start with a task is never untasked, not for an instant", () => {
 					"agent",
 					"new",
 					"--workspace",
-					"w1",
+					"f0000000-0000-4000-8000-000000000001",
 					"--profile",
 					kind,
 					"--managed",
 					"--name",
 					"check",
 					"--task",
-					String(task.id),
+					String(task.number),
 					"--prompt",
 					"ログを調べて",
 				],
@@ -92,41 +88,11 @@ describe("a start with a task is never untasked, not for an instant", () => {
 
 	it("agent new --task says what the agent is for, as it is made: its task (the sim's F5: members started together had none)", async () => {
 		const { ports, service, task } = liveWorld();
-		await carriedOut(
-			ports,
-			service,
-			[
-				"agent",
-				"new",
-				"--workspace",
-				"w1",
-				"--profile",
-				"claude",
-				"--managed",
-				"--name",
-				"login",
-				"--task",
-				String(task.id),
-			],
-			coordinator,
-		);
+		await carriedOut(ports, service, newOnTask(task), coordinator);
 		expect(ports.contexts).toEqual([{ role: "worker", task: task.id }]);
 	});
 
 	it("closes again the agent whose task was closed, or got its member, while it started", async () => {
-		const line = (id: TaskId) => [
-			"agent",
-			"new",
-			"--workspace",
-			"w1",
-			"--profile",
-			"claude",
-			"--managed",
-			"--name",
-			"login",
-			"--task",
-			String(id),
-		];
 		for (const meanwhile of ["closed", "taken"] as const) {
 			const { ports, service, task } = liveWorld();
 			const create = ports.createAgent.bind(ports);
@@ -134,15 +100,21 @@ describe("a start with a task is never untasked, not for an instant", () => {
 				const id = await create(...of);
 				if (meanwhile === "closed")
 					ports.store.close(task.id, { what: "外す" }, 0);
-				else ports.service.tasks.bindTask(task.id, anAgentId("aaaa1111-0000"));
+				else
+					ports.service.tasks.bindTask(
+						task.id,
+						anAgentId("aaaa1111-0000-4000-8000-000000000000"),
+					);
 				return id;
 			};
 			await expect(
-				carriedOut(ports, service, line(task.id), coordinator),
+				carriedOut(ports, service, newOnTask(task), coordinator),
 			).rejects.toThrow("始めたエージェントは閉じました");
 			expect(ports.calls).toContain("stop new-agent");
 			if (meanwhile === "taken")
-				expect(bound(ports, task.id)).toEqual(["aaaa1111-0000"]);
+				expect(bound(ports, task.id)).toEqual([
+					"aaaa1111-0000-4000-8000-000000000000",
+				]);
 			else expect(ports.store.task(task.id)).toBeUndefined();
 		}
 	});
@@ -150,24 +122,7 @@ describe("a start with a task is never untasked, not for an instant", () => {
 	it("never starts a second agent for a task, whatever its name (the sim's F2: two member-1 on one task)", async () => {
 		const { ports, service, task } = liveWorld();
 		const start = (name: string) =>
-			carriedOut(
-				ports,
-				service,
-				[
-					"agent",
-					"new",
-					"--workspace",
-					"w1",
-					"--profile",
-					"claude",
-					"--managed",
-					"--name",
-					name,
-					"--task",
-					String(task.id),
-				],
-				coordinator,
-			);
+			carriedOut(ports, service, newOnTask(task, name), coordinator);
 		await start("login");
 		for (const name of ["login", "review"])
 			await expect(start(name)).rejects.toThrow(
@@ -180,24 +135,7 @@ describe("a start with a task is never untasked, not for an instant", () => {
 	it("agent new --task, born under management", async () => {
 		const { ports, service, task } = liveWorld();
 		ports.bornManaged = true;
-		await carriedOut(
-			ports,
-			service,
-			[
-				"agent",
-				"new",
-				"--workspace",
-				"w1",
-				"--profile",
-				"claude",
-				"--managed",
-				"--name",
-				"login",
-				"--task",
-				String(task.id),
-			],
-			coordinator,
-		);
+		await carriedOut(ports, service, newOnTask(task), coordinator);
 		expect(bound(ports, task.id)).toEqual(["new-agent"]);
 		expect(ports.fired).toEqual([]);
 	});
@@ -209,11 +147,11 @@ describe("a start with a task is never untasked, not for an instant", () => {
 			service,
 			{
 				verb: "agent-new",
-				workspace: "w1",
+				workspace: "f0000000-0000-4000-8000-000000000001",
 				profile: "claude",
 				managed: true,
 				name: "login",
-				task: task.id,
+				task: task.number,
 			},
 			undefined,
 		);
@@ -243,7 +181,7 @@ describe("a start with a task is never untasked, not for an instant", () => {
 				action: "issue_assignment",
 				managed: true,
 				meta: [{ key: "k", value: "v" }],
-				task: task.id,
+				task: task.number,
 			},
 			coordinator,
 		);
@@ -256,11 +194,11 @@ describe("a start with a task is never untasked, not for an instant", () => {
 		await service.runStart({
 			command: {
 				verb: "agent-new",
-				workspace: "w1",
+				workspace: "f0000000-0000-4000-8000-000000000001",
 				profile: "claude",
 				managed: true,
 				name: "login",
-				task: task.id,
+				task: task.number,
 			},
 			caller: coordinator,
 			asker: "leader",
@@ -273,7 +211,6 @@ describe("a start with a task is never untasked, not for an instant", () => {
 describe("who asks for a start is settled as it is typed", () => {
 	const LIMITED = { reason: bothRead("primary 96%"), until: 3_600_000 };
 
-	/** A live world whose Codex profile is at its limit from `limit()` on. */
 	function world() {
 		const built = liveWorld();
 		const { ports } = built;
@@ -287,10 +224,10 @@ describe("who asks for a start is settled as it is typed", () => {
 		return { ...built, limit };
 	}
 
-	const onCodex = (task: TaskId) =>
+	const onCodex = ({ number: task }: Pick<Task, "number">) =>
 		({
 			verb: "agent-new",
-			workspace: "w1",
+			workspace: "f0000000-0000-4000-8000-000000000001",
 			profile: "codex",
 			managed: true,
 			name: "worker",
@@ -304,34 +241,44 @@ describe("who asks for a start is settled as it is typed", () => {
 		for (const caller of [undefined, self]) {
 			const { ports, service, task, limit } = world();
 			limit();
-			await service.run(onCodex(task.id), caller);
+			await service.run(onCodex(task), caller);
 			expect(ports.accepted[0]!.asker).toBe("person");
 			await carryOut(ports, service);
-			expect(ports.calls).toContain("create w1 codex gui name worker");
+			expect(ports.calls).toContain(
+				"create f0000000-0000-4000-8000-000000000001 codex gui name worker",
+			);
 			expect(ports.queued).toEqual([["new-agent", "始めて"]]);
 		}
 	});
 
 	it("a leader's turn over before its start is carried out: the start is the leader's still", async () => {
 		const { ports, service, task, limit } = world();
-		const fork = parsePaneOrigin("local\tscratch-id\tfork-0000");
-		ports.forks = { isFork: (id) => id === "fork-0000" };
-		await service.run(onCodex(task.id), fork);
+		const fork = parsePaneOrigin(
+			"local\tf0000000-0000-4000-8000-00000000005c\tfade0003-0000-4000-8000-000000000000",
+		);
+		ports.forks = {
+			isFork: (id) => id === "fade0003-0000-4000-8000-000000000000",
+		};
+		await service.run(onCodex(task), fork);
 		ports.forks = { isFork: () => false };
 		const [start] = ports.accepted;
 		expect(start!.asker).toBe("leader");
 		await carryOut(ports, service);
 		expect(ports.queued).toEqual([["new-agent", "リーダーより: 始めて"]]);
-		expect(ports.calls).toContain("meta new-agent parent bbbb2222-0000");
+		expect(ports.calls).toContain(
+			"meta new-agent parent bbbb2222-0000-4000-8000-000000000000",
+		);
 		limit();
 		await expect(service.runStart(start!)).rejects.toThrow(REFUSED);
 	});
 
 	it("a managed agent's is the Orchestrator's side's still, though it is managed no more", async () => {
 		const { ports, service, task, limit } = world();
-		withAgent(ports, "aaaa1111-0000", { managed: true });
-		await service.run(onCodex(task.id), self);
-		withAgent(ports, "aaaa1111-0000", { managed: false });
+		withAgent(ports, "aaaa1111-0000-4000-8000-000000000000", { managed: true });
+		await service.run(onCodex(task), self);
+		withAgent(ports, "aaaa1111-0000-4000-8000-000000000000", {
+			managed: false,
+		});
 		expect(ports.accepted[0]!.asker).toBe("managed");
 		limit();
 		await expect(carryOut(ports, service)).rejects.toThrow(REFUSED);
@@ -339,8 +286,8 @@ describe("who asks for a start is settled as it is typed", () => {
 
 	it("neither passes for the person's by what it writes: who asks is read off the caller's id", async () => {
 		const { ports, service, task, limit } = world();
-		withAgent(ports, "aaaa1111-0000", { managed: true });
-		const claiming = { ...onCodex(task.id), asker: "person" };
+		withAgent(ports, "aaaa1111-0000-4000-8000-000000000000", { managed: true });
+		const claiming = { ...onCodex(task), asker: "person" };
 		for (const [caller, asker] of [
 			[coordinator, "leader"],
 			[self, "managed"],

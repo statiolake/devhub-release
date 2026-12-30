@@ -11,9 +11,7 @@ import { CODEX_MODES } from "../../../../model/cliDefaults.js";
 
 /**
  * The permission profile DevHub gives a Codex it starts (`withProjectTrust`):
- * Codex's own `:workspace`, but for DevHub's own folders in the one it works
- * in, which stay read-only. A sandbox policy cannot leave out a folder of a
- * writable one.
+ * `docs/agent-gui.md` says when, and what is in it.
  */
 export const WORKSPACE_PROFILE = "devhub";
 
@@ -22,7 +20,6 @@ export type WorkspaceWrite = Readonly<
 	Omit<Extract<SandboxPolicy, { type: "workspaceWrite" }>, "type">
 >;
 
-/** What a configuration without any gives. */
 export const NOTHING_MORE: WorkspaceWrite = {
 	writableRoots: [],
 	networkAccess: false,
@@ -30,7 +27,7 @@ export const NOTHING_MORE: WorkspaceWrite = {
 	excludeTmpdirEnvVar: false,
 };
 
-/** `-c` defining it, with `keepOut` read-only and all `workspace` says. */
+/** `-c` defining `WORKSPACE_PROFILE`. */
 export function workspaceProfile(
 	keepOut: readonly string[],
 	workspace: WorkspaceWrite,
@@ -65,7 +62,6 @@ export function workspaceProfile(
 	];
 }
 
-/** A choice of the mode picker, and what `turn/start` is given for it. */
 type CodexMode = Pick<(typeof CODEX_MODES)[number], "id" | "label"> & {
 	readonly [K in
 		| "approvalPolicy"
@@ -73,7 +69,6 @@ type CodexMode = Pick<(typeof CODEX_MODES)[number], "id" | "label"> & {
 		| "sandboxPolicy"]: NonNullable<TurnStartParams[K]>;
 };
 
-/** `policy` with all `workspace` says, where it is the workspace-write one. */
 export function withWorkspace(
 	policy: SandboxPolicy,
 	workspace: WorkspaceWrite,
@@ -82,7 +77,6 @@ export function withWorkspace(
 	return { type: "workspaceWrite", ...workspace };
 }
 
-/** The sandbox policy of each of Codex's sandbox modes, as `turn/start` takes it. */
 const SANDBOX_POLICIES: Readonly<
 	Record<(typeof CODEX_MODES)[number]["sandbox"], SandboxPolicy>
 > = {
@@ -94,11 +88,10 @@ const SANDBOX_POLICIES: Readonly<
 	"danger-full-access": { type: "dangerFullAccess" },
 };
 
-/** Who answers the approvals of a turn in `mode`, where it is not the person: Auto's go to the reviewer. */
+/** Undefined: the person. */
 export const reviewerOf = (mode: string | undefined) =>
 	mode === "auto" ? ("auto_review" as const) : undefined;
 
-/** `CODEX_MODES`, as `turn/start` sets them. */
 export const MODE_TURNS: readonly CodexMode[] = CODEX_MODES.map((mode) => ({
 	id: mode.id,
 	label: mode.label,
@@ -107,7 +100,6 @@ export const MODE_TURNS: readonly CodexMode[] = CODEX_MODES.map((mode) => ({
 	sandboxPolicy: SANDBOX_POLICIES[mode.sandbox],
 }));
 
-/** What a thread opened on `sandbox` has of it: Codex's own word, where that is a workspace-write one. */
 export function workspaceOf(sandbox: JsonValue): WorkspaceWrite | undefined {
 	if (!isJsonObject(sandbox) || sandbox.type !== "workspaceWrite")
 		return undefined;

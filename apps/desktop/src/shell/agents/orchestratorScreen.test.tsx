@@ -1,14 +1,8 @@
 // @vitest-environment jsdom
 
-/**
- * The Orchestrator's board as a place: a task opened in place and left again,
- * an answer going out through the one door it has (`answerEscalation`), and
- * where the pane is when it is come back to.
- */
-
+import { anEscalationId, aTaskId, aNode } from "../../model/ids.testKit";
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
-import { lessMotion } from "../motion.testKit";
-import { taskId, escalationId } from "../../model/orchestrationIds";
+import { lessMotion, wearMotion } from "../motion.testKit";
 import {
   withQuestions,
   regrouped,
@@ -24,7 +18,6 @@ import { AgentsValueProvider } from "./AgentsContext";
 import { askingTask, questionWire, taskWire } from "./task.fixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { motionMs } from "../motion";
-import { wearMotion } from "../motion.testKit";
 import { agentsValue } from "./agents.fixture";
 import {
   BOARD,
@@ -37,12 +30,10 @@ import {
   movedBy,
   openFull,
   reportFailure,
-  toGraph,
 } from "./orchestratorBoard.testKit";
-import { readSheet } from "../../../test/sheet";
+import { readSheet, rulesOf } from "../../../test/sheet";
 import { bareSnapshot } from "../snapshot.fixture";
 
-/** What of the left pane could size it: its class, style and attributes. */
 function paneShape(element: HTMLElement): string {
   return [...element.attributes]
     .map((attribute) => `${attribute.name}=${attribute.value}`)
@@ -59,14 +50,16 @@ describe("the Orchestrator board", () => {
       ),
     ).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "保留" }));
-    expect(answerEscalation).toHaveBeenCalledWith(1, "保留", "保留", []);
+    expect(answerEscalation).toHaveBeenCalledWith(
+      anEscalationId(1),
+      "保留",
+      "保留",
+      [],
+    );
     await act(async () => {
       await Promise.resolve();
     });
-    // Answered: back on the board.
     expect(document.querySelector(".orchestrator-reading")).toBeNull();
-    // An answered question is past: there is nothing to answer again.
-    toGraph();
     openFull(screen.getByRole("button", { name: /リトライ方針/u }));
     expect(screen.queryByRole("textbox", { name: "!2 への回答" })).toBeNull();
   });
@@ -74,17 +67,13 @@ describe("the Orchestrator board", () => {
   it("shows only the open question: no past ones, no answers", () => {
     lessMotion();
     mount();
-    toGraph();
     openFull(screen.getByRole("button", { name: /リトライ方針/u }));
     const view = document.querySelector(".orchestrator-reading")!;
-    // The answered question is kept (the orchestrator reads it), not drawn.
     expect(view).not.toHaveTextContent("A or B?");
     expect(view).not.toHaveTextContent("A で");
     expect(view.querySelector("details")).toBeNull();
     expect(view.querySelectorAll(".orchestrator-question")).toHaveLength(0);
     fireEvent.keyDown(view, { key: "Escape" });
-    // Opened from the diagram: the task asking is a node there too, its
-    // question over the diagram, and in full a click on.
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     expect(
       document.querySelectorAll(".orchestrator-reading .orchestrator-question"),
@@ -95,12 +84,12 @@ describe("the Orchestrator board", () => {
 describe("after an answer", () => {
   const TWO: OrchestratorBoardWire = withQuestions(BOARD, [
     ...tasksIn(BOARD, "answer"),
-    askingTask(taskId(3), {
+    askingTask(aTaskId(3), {
       title: "ステージングの再作成",
       escalations: [
         questionWire({
-          id: escalationId(3),
-          taskId: taskId(3),
+          id: anEscalationId(3),
+          taskId: aTaskId(3),
           question: { markdown: "作り直してよい?", at: NOW },
         }),
       ],
@@ -124,7 +113,6 @@ describe("after an answer", () => {
     fireEvent.change(field, { target: { value: "実行して" } });
     fireEvent.keyDown(field, { key: "Enter", ...COMMAND_HELD });
     await sent();
-    // The same slide as Esc.
     expect(document.querySelector(".orchestrator-stage")).toHaveAttribute(
       "data-nav",
       "pop",
@@ -141,7 +129,6 @@ describe("after an answer", () => {
   it("moves on at the click, never waiting on the answer's round trip", () => {
     lessMotion(false);
     wearMotion("--motion-slow");
-    // Main has not come back on the answer yet.
     answerEscalation.mockImplementationOnce(
       () => new Promise<void>(() => undefined),
     );
@@ -184,7 +171,7 @@ describe("a start waiting on the person's trust answer", () => {
       ...BOARD,
       tasks: regrouped(BOARD, {
         moving: [
-          taskWire({ id: taskId(3), title: "掃除", trustWait: "/w/alpha" }),
+          taskWire({ id: aTaskId(3), title: "掃除", trustWait: "/w/alpha" }),
         ],
       }),
     });
@@ -198,8 +185,8 @@ describe("a start waiting on the person's trust answer", () => {
 describe("DevHub's escalation on its tracking task, answered", () => {
   it("sends the answer like any task's: nothing thrown, no error shown, back to the diagram", async () => {
     const alarm = questionWire({
-      id: escalationId(40),
-      taskId: taskId(40),
+      id: anEscalationId(40),
+      taskId: aTaskId(40),
       origin: "devhub",
       kind: "question",
       title: "タスクがリンクする 1 枚のカードを GitHub から読めていない",
@@ -209,14 +196,13 @@ describe("DevHub's escalation on its tracking task, answered", () => {
     wearMotion("--motion-slow");
     mount(
       withQuestions(BOARD, [
-        askingTask(taskId(40), {
+        askingTask(aTaskId(40), {
           title:
             "タスクがリンクする 1 枚のカードを GitHub から読めていない を追跡",
           escalations: [alarm],
         }),
       ]),
     );
-    // A node of the graph like any task: opened, its question answered.
     openFull(screen.getByRole("button", { name: /を追跡/u }));
     const field = screen.getByRole("textbox", { name: "!40 への回答" });
     fireEvent.change(field, { target: { value: "あとで見る" } });
@@ -226,14 +212,13 @@ describe("DevHub's escalation on its tracking task, answered", () => {
       await Promise.resolve();
     });
     expect(answerEscalation).toHaveBeenCalledWith(
-      40,
+      anEscalationId(40),
       "あとで見る",
       undefined,
       [],
     );
     expect(reportFailure).not.toHaveBeenCalled();
     expect(screen.queryByRole("alert")).toBeNull();
-    // Like any task's answer: back to the diagram.
     expect(document.querySelector(".orchestrator-stage")).toHaveAttribute(
       "data-nav",
       "pop",
@@ -258,7 +243,6 @@ describe("may be stale", () => {
         ],
       }),
     });
-    toGraph();
     openFull(screen.getByRole("button", { name: /リトライ方針/u }));
     expect(document.querySelector(".orchestrator-reading")).toHaveTextContent(
       "PR acme/pay#12 はマージ済み",
@@ -279,20 +263,12 @@ describe("opening an escalation and going back", () => {
   });
 
   it("sizes the pane in one rule, keyed on nothing it shows", () => {
-    const css = readSheet("src/shell/agents/orchestrator.css").replace(
-      /\/\*[\s\S]*?\*\//gu,
-      "",
-    );
-    const sizing = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)]
-      .filter(([, selector]) =>
-        /orchestrator-board(?![\w-])/u.test(selector ?? ""),
-      )
-      .filter(([, , body]) =>
-        /(?:^|[;\s])(?:min-|max-)?width\s*:/u.test(body ?? ""),
-      )
-      .map(([, selector]) => (selector ?? "").trim());
-    // Its own width, and the one it takes beside the Start screen where
-    // the Workspace is not there yet.
+    const sizing = rulesOf(readSheet("src/shell/agents/orchestrator.css"))
+      .filter(({ selector }) => /orchestrator-board(?![\w-])/u.test(selector))
+      .filter(({ body }) => /(?:^|[;\s])(?:min-|max-)?width\s*:/u.test(body))
+      .map(({ selector }) => selector);
+    // The second is beside the Start screen, where the Workspace is not there
+    // yet.
     expect(sizing).toEqual([
       ".orchestrator-board",
       ".orchestrator-board:not(:only-child)",
@@ -366,13 +342,11 @@ describe("opening an escalation and going back", () => {
     openFull(node);
     const field = screen.getByRole("textbox", { name: "!1 への回答" });
     expect(field).toHaveFocus();
-    // Esc in the empty composer goes back, to the diagram and its popover.
     fireEvent.keyDown(field, { key: "Escape" });
     act(() => {
       vi.advanceTimersByTime(motionMs("--motion-slow"));
     });
     expect(document.querySelector(".orchestrator-reading")).toBeNull();
-    // The keys are back where it was opened: the node, or its popover.
     const at = document.activeElement;
     expect(
       at === node || (screen.queryByRole("dialog")?.contains(at) ?? false),
@@ -382,7 +356,6 @@ describe("opening an escalation and going back", () => {
   it("focuses the view when nothing is asked, and keeps a draft on Esc", () => {
     lessMotion();
     mount();
-    toGraph();
     openFull(screen.getByRole("button", { name: /リトライ方針/u }));
     expect(document.querySelector(".orchestrator-thread")).toHaveFocus();
     fireEvent.click(screen.getByRole("button", { name: "グラフ に戻る" }));
@@ -399,8 +372,7 @@ describe("opening an escalation and going back", () => {
     document.body.append(outside);
     const model = mountWithModel();
     outside.focus();
-    // A link elsewhere opens the task's page.
-    model.move({ kind: "task", id: taskId(1) }, "open", 2);
+    model.move({ kind: "task", id: aTaskId(1) }, "open", 2);
     expect(document.querySelector(".orchestrator-reading")).not.toBeNull();
     expect(outside).toHaveFocus();
     outside.remove();
@@ -426,16 +398,14 @@ describe("the board in Back and Forward", () => {
     const model = mountWithModel();
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     expect(screen.getByRole("textbox", { name: "!1 への回答" })).toBeVisible();
-    // Its popover is opened (the model told, not a place of its own); its
-    // page is reached by a link, which the model moves the pane to (not
-    // the pane's word).
+    // The popover is no place of its own, and the page is moved to by the
+    // model, not by the pane's word.
     expect(model.said()).toEqual([
       {
         type: "show_orchestrator_view",
-        view: { kind: "graph", popover: "t1" },
+        view: { kind: "graph", popover: aNode("t1") },
         reason: "explicit",
       },
-      // The popover closed as the link opened the page.
       { type: "leave_orchestrator_view" },
     ]);
   });
@@ -444,7 +414,6 @@ describe("the board in Back and Forward", () => {
     lessMotion();
     const model = mountWithModel();
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
-    // Named for the tab it goes back to.
     expect(
       screen.getByRole("button", { name: "グラフ に戻る" }),
     ).toHaveTextContent(/^グラフ$/u);
@@ -462,22 +431,21 @@ describe("the board in Back and Forward", () => {
     try {
       const model = mountWithModel();
       openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
-      model.settle({ kind: "task", id: taskId(1) }, 2);
+      model.settle({ kind: "task", id: aTaskId(1) }, 2);
       const back = press(thread(), 3);
       expect(back.defaultPrevented).toBe(true);
       expect(app).toHaveBeenCalledWith("back", expect.any(Element));
-      // The pane does not go back by itself: the model says where Back led.
       expect(
         screen.getByRole("textbox", { name: "!1 への回答" }),
       ).toBeVisible();
       model.move({ kind: "graph" }, "back", 1);
       expect(document.querySelector(".orchestrator-reading")).toBeNull();
-      model.move({ kind: "task", id: taskId(1) }, "forward", 2);
+      model.move({ kind: "task", id: aTaskId(1) }, "forward", 2);
       expect(
         screen.getByRole("textbox", { name: "!1 への回答" }),
       ).toBeVisible();
-      // Following the model says nothing back to it: the popover and the
-      // page it opened are all it said.
+      // The popover and the page it opened are all it said: nothing for
+      // following the model.
       expect(model.said()).toHaveLength(2);
     } finally {
       uninstall();
@@ -488,18 +456,18 @@ describe("the board in Back and Forward", () => {
     lessMotion(false);
     wearMotion("--motion-slow");
     const model = mountWithModel();
-    model.move({ kind: "task", id: taskId(2) }, "open", 2);
+    model.move({ kind: "task", id: aTaskId(2) }, "open", 2);
     const stage = document.querySelector(".orchestrator-stage");
     expect(stage).toHaveAttribute("data-nav", "push");
     expect(stage).not.toHaveAttribute("data-arrived");
-    model.move({ kind: "task", id: taskId(1) }, "open", 3);
+    model.move({ kind: "task", id: aTaskId(1) }, "open", 3);
     expect(screen.getByRole("textbox", { name: "!1 への回答" })).toBeVisible();
-    model.move({ kind: "task", id: taskId(2) }, "back", 2);
+    model.move({ kind: "task", id: aTaskId(2) }, "back", 2);
     expect(stage).toHaveAttribute("data-arrived", "back");
     model.move({ kind: "graph" }, "back", 1);
     expect(stage).toHaveAttribute("data-nav", "pop");
     expect(stage).not.toHaveAttribute("data-arrived");
-    model.move({ kind: "task", id: taskId(2) }, "forward", 2);
+    model.move({ kind: "task", id: aTaskId(2) }, "forward", 2);
     expect(stage).toHaveAttribute("data-nav", "push");
     expect(model.said()).toEqual([]);
   });
@@ -575,9 +543,7 @@ function thread(): HTMLElement {
 }
 
 describe("leaving the Orchestrator screen and coming back", () => {
-  // Back (prefix+h), a click on the Sidebar's Orchestrator row and
-  // `devhub --tell focus orchestrator` all select the row, and the page
-  // draws the pane again: each lands on what was left.
+  // Each selects the row, and the page draws the pane again.
   it.each(["prefix+h", "a Sidebar click", "focus orchestrator"])(
     "via %s, is back on the open escalation, scrolled as it was, with the draft",
     (_path) => {
@@ -594,7 +560,6 @@ describe("leaving the Orchestrator screen and coming back", () => {
       expect(document.querySelector(".orchestrator-board")).toBeNull();
       screenNow.back();
       expect(document.querySelector(".orchestrator-reading")).not.toBeNull();
-      // Shown where it was, not slid in again.
       const stage = document.querySelector(".orchestrator-stage");
       expect(stage).toHaveAttribute("data-nav", "push");
       expect(stage).toHaveAttribute("data-restored", "true");
@@ -602,7 +567,6 @@ describe("leaving the Orchestrator screen and coming back", () => {
         "書きかけ",
       );
       expect(thread().scrollTop).toBe(120);
-      // And Esc still goes back to the board, as from any reading.
       fireEvent.keyDown(thread(), { key: "Escape" });
       expect(stage).toHaveAttribute("data-nav", "pop");
     },
@@ -621,7 +585,6 @@ describe("leaving the Orchestrator screen and coming back", () => {
   it("reads a question that came while it was away from the top", () => {
     lessMotion();
     const screenNow = mountScreen();
-    toGraph();
     openFull(screen.getByRole("button", { name: /リトライ方針/u }));
     thread().scrollTop = 7;
     fireEvent.scroll(thread());
@@ -638,8 +601,8 @@ describe("leaving the Orchestrator screen and coming back", () => {
             escalations: [
               ...tasksIn(BOARD, "moving")[0]!.escalations,
               questionWire({
-                id: escalationId(9),
-                taskId: taskId(2),
+                id: anEscalationId(9),
+                taskId: aTaskId(2),
                 question: { markdown: "B も試す?", at: NOW },
               }),
             ],
@@ -666,7 +629,6 @@ describe("leaving the Orchestrator screen and coming back", () => {
   it("falls back to the board when the task is gone", () => {
     lessMotion();
     const screenNow = mountScreen();
-    toGraph();
     openFull(screen.getByRole("button", { name: /リトライ方針/u }));
     screenNow.leave();
     screenNow.back({ ...BOARD, tasks: regrouped(BOARD, { moving: [] }) });

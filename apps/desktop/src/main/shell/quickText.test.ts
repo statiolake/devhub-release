@@ -1,25 +1,22 @@
-/**
- * One short text step of DevHub's own (`quickText.ts`): the profile that
- * answers it, as its CLI's one-shot mode or as a session of its own, and what
- * is kept of it.
- */
-
-import { purposePlace } from "../../model/orchestratorPurposes.js";
+import type { PassUsability } from "../../model/purposeUsability.js";
+import {
+	purposePlace,
+	pickPurposeProfile,
+	type OrchestratorPurposes,
+} from "../../model/orchestratorPurposes.js";
 import { hushed } from "../../model/console.testKit.js";
-import { anAgentProfileId } from "../../model/ids.testKit.js";
+import {
+	anAgentId,
+	anAgentProfileId,
+	aWorkspaceId,
+} from "../../model/ids.testKit.js";
 import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppModel } from "../../model/appModel.js";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
-import { agentId, workspaceId } from "../../model/ids.js";
 import type { IntentOutcome, UserIntent } from "../../model/intents.js";
-import {
-	pickPurposeProfile,
-	type OrchestratorPurposes,
-} from "../../model/orchestratorPurposes.js";
 import { bothRead, Refusal } from "../../model/refusal.js";
 import type { OneShotRun } from "../orchestrator/oneShot.js";
 import type { QuickSessionPorts } from "../orchestrator/quickAsk.js";
@@ -29,6 +26,7 @@ import { toDomainProfile } from "./domainProfile.js";
 import { servicesWith } from "./lateServices.testKit.js";
 import type { QuickTextPorts } from "./quickText.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const runOneShot = vi.fn();
 vi.mock("../orchestrator/oneShot.js", () => ({
@@ -54,18 +52,17 @@ vi.mock("../orchestrator/quickAsk.js", async (original) => ({
 
 const { QuickText } = await import("./quickText.js");
 
-/** What a step asked "is it done?" is sent: the one rule of every step, then the question. */
 const TOLD =
 	"ツールは使わないでください。下の文面だけで答えてください。\n\nis it done?";
 
 const LEADER = "550e8400-e29b-41d4-a716-4466554400a0";
-const STARTED = agentId("550e8400-e29b-41d4-a716-4466554400a1");
-const HOME = workspaceId("550e8400-e29b-41d4-a716-4466554400b0");
+const STARTED = anAgentId("550e8400-e29b-41d4-a716-4466554400a1");
+const HOME = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400b0");
 const SESSION = "550e8400-e29b-41d4-a716-4466554400c0";
 
 let userData: string;
 beforeEach(() => {
-	userData = mkdtempSync(join(tmpdir(), "devhub-quick-"));
+	userData = makeTempDir("devhub-quick-");
 	runOneShot.mockReset().mockResolvedValue({
 		code: 0,
 		signal: null,
@@ -81,7 +78,6 @@ beforeEach(() => {
 });
 afterEach(() => {
 	vi.restoreAllMocks();
-	rmSync(userData, { recursive: true, force: true });
 });
 
 const profile = (
@@ -95,7 +91,11 @@ const profile = (
 		...more,
 	});
 
-/** The pick itself, from `purposes`, each profile of them unusable as `unusable` says. */
+const OUT_OF_PLAN: PassUsability = {
+	kind: "unusable",
+	unusable: { provider: "claude", reason: bothRead("its plan is out") },
+};
+
 const picking = (
 	unusable?: Parameters<typeof pickPurposeProfile>[2],
 	purposes: OrchestratorPurposes = { quick_text: ["quick"] },
@@ -151,7 +151,7 @@ function world(
 			} satisfies AskedAgent;
 		},
 		dispatch: async (intent: UserIntent) => {
-			did.push(intent.type);
+			did.push(intent.kind);
 			return {} as IntentOutcome;
 		},
 		sessions: () => ({ remember }),
@@ -178,7 +178,6 @@ describe("a step on a bare profile", () => {
 		);
 		expect(existsSync(join(userData, "one-shot"))).toBe(true);
 		expect(did).toEqual([]);
-		// Its session is kept as the leader's own step.
 		expect(remember).toHaveBeenCalledExactlyOnceWith({
 			kind: "claude",
 			session: SESSION,
@@ -202,9 +201,7 @@ describe("a step on a bare profile", () => {
 		await expect(
 			world(profile({ bare: true }), {
 				usability: picking((_id, pass) =>
-					pass === "paid"
-						? { route: "api" }
-						: { provider: "claude", reason: bothRead("its plan is out") },
+					pass === "paid" ? { kind: "paid", route: "api" } : OUT_OF_PLAN,
 				),
 			}).quickText.ask("?"),
 		).rejects.toThrow(/only the API key is left/u);
@@ -267,13 +264,9 @@ describe("a step on any other profile", () => {
 
 it("no usable profile answers nothing", async () => {
 	const { quickText } = world(profile(), {
-		usability: picking(() => ({
-			provider: "claude",
-			reason: bothRead("its plan is out"),
-		})),
+		usability: picking(() => OUT_OF_PLAN),
 	});
 	expect(await quickText.ask("?")).toBeUndefined();
-	// Who cannot go on without one is told why.
 	await expect(quickText.reply("?")).rejects.toThrow(
 		/its plan is out|no profile/u,
 	);
@@ -312,8 +305,11 @@ describe("whether a step could be answered now", () => {
 	it("says each profile that cannot be used, and why", () => {
 		const { message, shown } = refused({
 			usability: picking(() => ({
-				provider: "claude",
-				reason: { message: "5-hour 93%", shown: "5 時間枠 93%" },
+				kind: "unusable",
+				unusable: {
+					provider: "claude",
+					reason: { message: "5-hour 93%", shown: "5 時間枠 93%" },
+				},
 			})),
 		});
 		expect(shown).toContain("quick: 5 時間枠 93%");

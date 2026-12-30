@@ -1,18 +1,14 @@
 /**
- * DevHub on a phone (`docs/web-ui.md`, "The panes"): the Sidebar, an
- * Agent's conversation and the Orchestrator — the window's own components,
- * one pane at a time below a width of 900 CSS pixels, the Sidebar beside the
- * other above it. Which pane is shown is the address (`router.ts`). The
- * window's page host has no pane here. The status bar is a sheet at the
- * pane's foot (`StatusSheet.tsx`): the items the pane registers, as the
- * window's bar draws them — the Workspace's switches for its Agents among
- * them.
+ * DevHub on a phone (`docs/web-ui.md`, "The panes"), of the window's own
+ * components. Which pane is shown is the address (`router.ts`).
  */
 
+import { boardPublished } from "../ipc/boardReading";
 import { IconButton } from "../shell/components/IconButton";
 import { AgentsFrame } from "../shell/agents/AgentsFrame";
 import { agentById, workspaceOfAgent } from "../ipc/snapshotReading";
 import { PhoneSheets } from "./PhoneSheets";
+import { drawnText } from "../model/notice";
 import type { AgentId } from "../model/ids";
 import { agentSurfaceKey } from "../ipc/terminal";
 import { Listeners } from "../model/listeners";
@@ -31,6 +27,7 @@ import { AgentPane } from "../shell/agents/AgentPane";
 import { StandingRequestsProvider } from "../shell/conversation/ConversationContext";
 import { AgentsDevhubLinks } from "../shell/agents/devhubLinks";
 import { OrchestratorBoard } from "../shell/agents/OrchestratorScreen";
+import { AgentNotHere } from "./AgentNotHere";
 import { Waiting } from "../shell/components/shell/SurfaceState";
 import { Sidebar } from "../shell/components/sidebar/Sidebar";
 import { SidebarProvider } from "../shell/sidebar/SidebarContext";
@@ -51,7 +48,6 @@ import { routeUp, type Route, type Router } from "./router";
 import "../shell/agents/orchestrator.css";
 import { ORCHESTRATOR_NAME } from "../model/windowTitles";
 
-/** At or above this width the Sidebar stays beside the pane. */
 export const WIDE_QUERY = "(min-width: 900px)";
 
 export function useRoute(router: Router): Route {
@@ -70,8 +66,8 @@ function useWide(): boolean {
 }
 
 /**
- * The Agent an address names, with its Workspace: one shown in another's
- * conversation has its place there, so its address opens that one.
+ * One shown in another's conversation has its place there, so its address opens
+ * that one.
  */
 function agentOf(
   snapshot: AppSnapshotWire,
@@ -111,7 +107,7 @@ export function WebApp({
   );
 }
 
-/** What is drawn over the panes; the page's own notices are of one stack with its pages'. */
+/** The page's own notices are of one stack with its pages'. */
 function Overlays({
   phoneUi,
   failures,
@@ -166,7 +162,6 @@ function Layout({
   );
 }
 
-/** The phone's own sign-in, in the Sidebar's sheet. */
 function OwnSignIn({ signOut }: { readonly signOut: () => void }) {
   useStatusItems("sign-in", [
     {
@@ -196,7 +191,6 @@ function SidebarColumn() {
   );
 }
 
-/** The bar over a pane: up to where it came from, its name, what it adds. */
 function Bar({
   router,
   route,
@@ -249,9 +243,9 @@ function Pane({
   const board = useAgentsPart("board");
   const { orchestratorAgentId } = snapshot;
   if (route.kind === "orchestrator" || route.kind === "task") {
-    // Not before there is a board: it opens the task its address names from
-    // the board, and a task it cannot find yet it replaces with the diagram.
-    if (board.revision === 0)
+    // Not before there is a board: it opens the task its address names from the
+    // board, and a task it cannot find yet it replaces with the diagram.
+    if (!boardPublished(board))
       return (
         <>
           <Bar router={router} route={route} title={ORCHESTRATOR_NAME} />
@@ -300,9 +294,11 @@ function Pane({
     return (
       <>
         <Bar router={router} route={route} title="エージェント" />
-        <p className="web-empty" role="status">
-          DevHub には現在エージェント {route.agentId} がいません。
-        </p>
+        <AgentNotHere
+          key={route.agentId}
+          agentId={route.agentId}
+          router={router}
+        />
       </>
     );
   const { agent, workspace } = found;
@@ -349,12 +345,6 @@ function Pane({
   );
 }
 
-/**
- * What the Agent may do, in its page's sheet: its own browser grants, set
- * on that Agent (`statusBar/agentAccess.tsx`) — as in the window, where its
- * page has them. A terminal's grants stand on the terminal's page, which
- * the phone does not have.
- */
 function AgentAccessStatus({ agentId }: { readonly agentId: AgentId }) {
   const browser = useAgentGrantsItems(agentId, 3, "agent");
   useStatusItems("agent-access", browser);
@@ -366,17 +356,21 @@ export class FailureStore {
   #failures: readonly PageNotice[] = [];
   readonly #listeners = new Listeners<() => void>();
 
+  #without(key: string): readonly PageNotice[] {
+    return this.#failures.filter((each) => each.key !== key);
+  }
+
   readonly raise = (failure: AppError): void => {
     const drawn = drawnFailure(failure);
     // The same words are the same notice, said once.
-    const key = `failure ${drawn.summary} ${drawn.detail ?? ""}`;
+    const key = `failure ${drawnText(drawn)}`;
     this.#failures = [
-      ...this.#failures.filter((each) => each.key !== key),
+      ...this.#without(key),
       {
         key,
         ...drawn,
         close: () => {
-          this.#failures = this.#failures.filter((each) => each.key !== key);
+          this.#failures = this.#without(key);
           this.#changed();
         },
       },

@@ -1,21 +1,22 @@
 /**
- * A browser pane's address: the page's own while nothing is typed, what is
- * typed until it is gone to, as browsers have it: the keyboard may leave and
- * come back, and Escape lets go of it. A page its tab goes to otherwise is let
- * have the field, unless the person is typing in it. What is no address is not let go of: it stays,
- * selected, with why under it. While one is typed, the pages DevHub already
- * holds that match are under it (`getKnownAddresses`), ranked as every list
- * is; none is highlighted until an arrow, so Return goes to what was typed.
+ * A browser pane's address (`docs/browser.md`, "The toolbar" and "What it
+ * offers"): the page's own while nothing is typed, else what is typed, until
+ * it is gone to. A page its tab goes to otherwise is let have the field,
+ * unless the person is typing in it.
  */
 
 import { entersBy } from "../components/shell/entersBy";
 import { whileAsked } from "../useReading";
 import { leavesBy } from "../components/shell/leavesBy";
-import type { BrowserTabId } from "../../model/browserTabId";
+import type { PageId } from "../../model/ids";
 import { FieldError } from "../components/FieldError";
-import type { ShownTab } from "../../model/browserStates";
+import { type ShownTab, pageName } from "../../model/browserStates";
 import { isImeComposing } from "../../model/ime";
-import { isBlankTab } from "../../model/browserAddress";
+import {
+  isBlankTab,
+  notAnAddress,
+  personUrl,
+} from "../../model/browserAddress";
 import {
   useCallback,
   useEffect,
@@ -28,7 +29,6 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { KnownAddressWire } from "../../ipc/pageHost";
-import { notAnAddress, personUrl } from "../../model/browserAddress";
 import { searchNames } from "../../model/fuzzy";
 import { nameWithKeys } from "../../model/keybindings";
 import { openPicker } from "../../model/picker";
@@ -38,7 +38,6 @@ import { useKeysByLine } from "../model/keysByLine";
 import { useFloatSlot } from "../window/floats";
 import { usePageHost } from "./pageHostBridge";
 import { commandLabel } from "../../model/commands";
-import { pageName } from "../../model/browserStates";
 import type { BrowserPaneProps } from "./BrowserPage";
 
 /** What is typed in one tab's address and not gone to. */
@@ -89,7 +88,7 @@ export function Address({
   readonly tab: ShownTab;
   readonly act: BrowserPaneProps["act"];
   readonly toPage: () => void;
-  /** Its tab is the browser's in front: `Cmd+L` is its. */
+  /** Its tab is the browser's in front: `browser_focus_address` is its. */
   readonly inFront: boolean;
   /** Its tab is blank and its pane has the keys: they go to the address. */
   readonly blankWithKeys: boolean;
@@ -101,14 +100,9 @@ export function Address({
   const keys = useKeysByLine();
   const noteId = useId();
   const listId = useId();
-  // The address typed and not yet gone, and the tab whose address was
-  // given until its page answers: each its tab's. The toolbar is its
-  // pane's and stays across a switch; what was typed for one tab is not
-  // another's.
-  const tab = shown.id;
-  const [kept, setKept] = useState<ReadonlyMap<number | undefined, Typed>>(
-    new Map(),
-  );
+  // By the tab: the toolbar is its pane's and stays across a switch.
+  const tab = shown.pageId;
+  const [kept, setKept] = useState<ReadonlyMap<PageId, Typed>>(new Map());
   const typed = kept.get(tab);
   const setTyped = useCallback(
     (next: Omit<Typed, "over"> | undefined) => {
@@ -149,7 +143,7 @@ export function Address({
   // A blank tab's keys are its address's, until an address is given: the
   // page is on its way, and the keys are its.
   const [askedFor, setAskedFor] = useState<
-    { readonly tab: BrowserTabId | undefined; readonly url: string } | undefined
+    { readonly tab: PageId | undefined; readonly url: string } | undefined
   >(undefined);
   const asked = askedFor !== undefined && askedFor.tab === tab;
   useEffect(() => {
@@ -175,7 +169,7 @@ export function Address({
   );
   // Asked for as typing starts: what is known then is what is offered.
   const [known, setKnown] = useState<{
-    readonly tab: BrowserTabId | undefined;
+    readonly tab: PageId | undefined;
     readonly pages: readonly KnownAddressWire[];
   }>();
   const typing = typed !== undefined && typed.dismissed !== true;
@@ -204,7 +198,6 @@ export function Address({
     <label
       ref={setBox}
       className="mac-field mac-field-box browser-address"
-      data-incognito={lead === null ? undefined : ""}
       // Its key is told here, as a button's is: never on its face.
       title={nameWithKeys(
         commandLabel("browser_focus_address"),
@@ -249,7 +242,6 @@ export function Address({
           });
         }}
         onKeyDown={(event) => {
-          // An input method's own keys.
           if (isImeComposing(event.nativeEvent)) return;
           const key = optionKey(event, highlighted, offered.length);
           if (key !== undefined && typed !== undefined) {
@@ -263,7 +255,6 @@ export function Address({
           }
           if (!leavesBy(event)) return;
           if (offered.length > 0 && typed) {
-            // The list closes; what was typed stays.
             setTyped({ text: typed.text, dismissed: true });
             return;
           }

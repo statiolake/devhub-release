@@ -1,17 +1,10 @@
-import {
-	mkdirSync,
-	mkdtempSync,
-	rmSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { FileKind } from "../runtime/runtime.js";
 import { notThereDetail } from "./fileGone.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
-/** This Mac's disk, as a runtime sees it. */
 const disk = {
 	names: { host: "this Mac" },
 	realpath: (path: string) => Promise.resolve(path),
@@ -30,13 +23,12 @@ const disk = {
 describe("why a linked file is not there", () => {
 	let root: string;
 	beforeEach(() => {
-		root = mkdtempSync(join(tmpdir(), "devhub-file-gone-"));
+		root = makeTempDir("devhub-file-gone-");
 		mkdirSync(join(root, "app", "src"), { recursive: true });
 		mkdirSync(join(root, "wt-other", "src"), { recursive: true });
 		writeFileSync(join(root, "app", "src", "a.ts"), "");
 		writeFileSync(join(root, "wt-other", "src", "a.ts"), "");
 	});
-	afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 	it("says a worktree removed since, and where the same file is", async () => {
 		const gone = join(root, "wt-gone");

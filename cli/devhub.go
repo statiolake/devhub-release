@@ -13,9 +13,7 @@ import (
 	"unsafe"
 )
 
-// ExpandPath is resolve.ts's expandPath (testdata/paths.jsonl): ~ and ~/
-// against home, a relative path against cwd, as strings (the path may be on
-// another machine's disk).
+// ExpandPath is resolve.ts's expandPath (testdata/paths.jsonl).
 func ExpandPath(raw, cwd, home string) string {
 	expanded := raw
 	if raw == "~" {
@@ -46,7 +44,6 @@ func folderUnread(raw, cwd, home string) string {
 	return ""
 }
 
-// joinPath is the path of name in folder, a slash at the folder's end aside.
 func joinPath(folder, name string) string {
 	return strings.TrimRight(folder, "/") + "/" + name
 }
@@ -74,14 +71,12 @@ const ThisMachine = "local"
 // Caller is what DevHub stated about the pane this runs in.
 type Caller struct {
 	Origin string // DEVHUB_ORIGIN
-	// Machine is DEVHUB_MACHINE: which way DevHub is reached from here, and so
-	// what to say when it is not. Never sent: DevHub knows a request's machine
-	// by the socket it came to.
+	// Machine is DEVHUB_MACHINE. Never sent (docs/devhub-cli.md, "What the command
+	// does").
 	Machine string
-	// Tty is this process's controlling terminal (`/dev/pts/3`): the app
-	// finds the pane whose terminal it is, which `pane …` and `term …` read
-	// `self` as; an open from a pane's terminal goes over that pane. Asked
-	// for --tell and for an open.
+	// Tty reads this process's controlling terminal (controllingTerminal), by
+	// which the app finds the pane this runs in. Asked for --tell and for an
+	// open.
 	Tty func() string
 }
 
@@ -92,13 +87,11 @@ func (caller Caller) tty() string {
 	return caller.Tty()
 }
 
-// RequestFor is the control request for a parsed command.
 func RequestFor(command Command, cwd, home, marker string, caller Caller) (Request, bool) {
 	switch command.Kind {
 	case KindActivate:
-		// Typed in one of DevHub's terminals, an empty Editor over it, as
-		// `devhub <file>` opens a file there: the terminal and its marker
-		// are the open's. Anywhere else the app only comes to the front.
+		// Typed in one of DevHub's terminals it is an open too, of an empty
+		// Editor.
 		return Request{
 			Kind: RequestActivate,
 			Tty:  caller.tty(), TerminalMarkerPath: marker,
@@ -136,7 +129,6 @@ func RequestFor(command Command, cwd, home, marker string, caller Caller) (Reque
 			Origin: caller.Origin,
 		}, true
 	case KindTell:
-		// The app parses the words: one parser, beside the code that runs them.
 		return Request{
 			Kind: RequestTell, Argv: command.Args, Cwd: cwd, Home: home,
 			Origin: caller.Origin,
@@ -155,7 +147,6 @@ func isTerminal(file *os.File) bool {
 	return errno == 0
 }
 
-// IO is where devhubMain reads and writes, so tests can drive it.
 type IO struct {
 	Stdin         io.Reader
 	StdinTerminal bool
@@ -164,8 +155,7 @@ type IO struct {
 	Cwd           string
 	Home          string
 	TempDir       string
-	// Tty reads the controlling terminal (controllingTerminal).
-	Tty func() string
+	Tty           func() string
 }
 
 func devhubMain(argv []string, env map[string]string, start time.Time) int {
@@ -182,7 +172,6 @@ func devhubMain(argv []string, env map[string]string, start time.Time) int {
 	return code
 }
 
-// Run is the whole `devhub` command.
 func Run(argv []string, env map[string]string, io_ IO, processEnv []string) int {
 	if isClipboardCommand(argv) {
 		return RunClipboard(argv[1:], env, io_)
@@ -236,11 +225,7 @@ func Run(argv []string, env map[string]string, io_ IO, processEnv []string) int 
 		return runToolchain(command, socketPath, launcher, caller, waiting, io_)
 	}
 	marker := ""
-	// A marker for --wait, and for any open typed in a terminal — a bare
-	// `devhub` too, which is an empty Editor there: DevHub opens what is
-	// asked for from one of its own terminals over that terminal, and this
-	// command waits there until it is closed, as an editor run in a
-	// terminal does (EDITOR=devhub).
+	// Without --wait too, from a terminal: Request.TerminalMarkerPath.
 	opens := command.Kind == KindOpen || command.Kind == KindActivate
 	if opens && (command.Wait || caller.tty() != "") {
 		made, err := CreateMarker(io_.TempDir)
@@ -259,8 +244,8 @@ func Run(argv []string, env map[string]string, io_ IO, processEnv []string) int 
 	return code
 }
 
-// sayWaiting says that the command waits for DevHub to start: once, whether
-// it is this command that starts it or DevHub that says so (Session.Held).
+// sayWaiting is said once, whether it is this command that starts DevHub or
+// DevHub that says it is starting (Session.Held).
 func sayWaiting(to io.Writer) func() {
 	return sync.OnceFunc(func() {
 		fmt.Fprintln(to, "devhub: DevHub の起動を待っています… (Ctrl-C で取りやめます)")
@@ -272,8 +257,6 @@ func send(command Command, socketPath string, launcher Launcher, caller Caller, 
 	if !ok {
 		return 2, nil
 	}
-	// One connection for the request and, if the answer asks for the piped
-	// text or files, for the request again (the app keeps it open for that).
 	var session *Session
 	defer func() {
 		if session != nil {
@@ -301,10 +284,8 @@ func send(command Command, socketPath string, launcher Launcher, caller Caller, 
 	if err != nil {
 		return 1, err
 	}
-	// The app read the words. A `-` in them is text, or they name files
-	// (`--attach`): what is piped in, and those files, are read now, here —
-	// on the host, for a command run on one — and only now, and the request
-	// goes again with them. Each is asked for at most once.
+	// What the app asks for is read here, only now, and sent with the request
+	// again; each is asked for at most once.
 	for asks := command.Kind == KindTell; asks && !response.OK; {
 		switch {
 		case response.Stdin && request.Stdin == nil:
@@ -361,9 +342,9 @@ func send(command Command, socketPath string, launcher Launcher, caller Caller, 
 	return 0, nil
 }
 
-// printTell prints a tell answer: with
-// --json, `{"ok": true, ...data}` indented by two (or `{"ok":false,
-// "error":…}` on stdout and the sentence on stderr); otherwise the sentence.
+// printTell prints a tell answer (docs/devhub-cli.md, "Protocol"). A refusal
+// with --json is `{"ok":false,"error":…}` on stdout, and its sentence on
+// stderr.
 func printTell(response Response, io_ IO) int {
 	if !response.OK {
 		if response.Usage {

@@ -1,8 +1,6 @@
 /**
- * Syntax colouring for a closed code block, as the drawing asks for it: the
- * grammar a fence names (`grammars.ts`), and the colouring, made in a render
- * worker (`render/colourCode.ts`, `render/renderService.ts`) and drawn once it
- * arrives (`render/useRendered.ts`, `useColouring`).
+ * Syntax colouring for a closed code block, as the drawing asks for it
+ * (`useColouring`, `render/useRendered.ts`).
  */
 
 export { grammarFor, type GrammarId } from "./grammars";

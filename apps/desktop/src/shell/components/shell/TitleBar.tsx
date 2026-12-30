@@ -1,65 +1,29 @@
 /**
- * The title bar DevHub draws for itself.
- *
- * macOS will draw a window a title bar, and it draws it in the system's
- * colour. DevHub's chrome is the Workbench's colour theme — the Sidebar is
- * `--chrome`, and so is everything around it — so a system bar is a band of
- * somebody else's grey sitting on top of a window that is not that grey, in
- * both appearances and under every theme. There is no setting that fixes
- * that; the colour is not DevHub's to choose.
- *
- * So the window is a `hiddenInset` one — a transparent native bar with the
- * traffic lights inset and no title text of its own — and this is the bar. It
- * is the same surface as the Sidebar and continues into it with no seam: one
- * chrome, from the top of the window down the leading edge, and a hairline
- * only where that chrome meets the content area. See `shellWindowOptions`,
- * which is where the argument for the window's shape is written.
+ * The title bar DevHub draws for itself (`docs/design-language.md`, "Title
+ * bar"): macOS draws one in the system's colour, a band of somebody else's grey
+ * on DevHub's chrome, and no setting changes that (`shellWindowOptions`).
  *
  * **Double-clicking it zooms the window, and there is no code here for that.**
  * A `-webkit-app-region: drag` area is not a CSS hit-test: Electron hands its
  * rectangles to macOS, which takes the mouse before the page sees it and
- * performs whatever "Double-click a window's title bar to" is set to — zoom,
- * by default. It is the same thing that makes double-clicking the Sidebar zoom
- * the window in the other chrome. A `maximize`/`unmaximize` over IPC would be
- * a second answer racing the first, and it would ignore the person's setting.
+ * performs whatever "Double-click a window's title bar to" is set to. A
+ * `maximize`/`unmaximize` over IPC would be a second answer racing the first,
+ * and it would ignore the person's setting.
  *
- * What it carries is what a macOS bar carries. The lights are the window's
- * own, still drawn by the system into the room this bar reserves for them;
- * the name is the one main composed (`shellTitle.ts`), read rather than
- * recomposed, so the bar and Mission Control cannot say different things
- * about the same window; and the whole band is the window's handle, with
- * everything that does something opting out of the drag region.
+ * The whole band is the window's handle, with everything that does something
+ * opting out of the drag region. The name is the one main composed
+ * (`shellTitle.ts`), so the bar and Mission Control cannot say different things
+ * about the same window.
  *
- * The one control is the Sidebar's, and it is here rather than in the Sidebar
- * for the reason Finder's is: it has to be reachable when the Sidebar is a
- * rail, and a rail that had to be wide enough for a button would be a rail
- * sized by its chrome again. It dispatches the same `toggle_sidebar` the chord
- * does, so there is one path from either.
+ * The Sidebar's control is here because it has to be reachable when the Sidebar
+ * is a rail, and a rail wide enough for a button would be sized by its chrome.
  *
- * Beside it are Back and Forward, for the same reason they are beside the
- * sidebar button in Finder: they are about the window — which place it is
- * showing — and not about anything inside one place. **They always walk the
- * app's history** (`model/navigationHistory.ts`), never an editor's. The bar
- * is the shell's chrome, above every surface at once, so an arrow here whose
- * meaning changed with which pane last had the keyboard would be a button you
- * could not predict by looking at it; the Editor's own is its jump list, on
- * its keys.
- * Each is disabled when there is nowhere it would go, which the model answers
- * with the same rule the move itself obeys, skipped places and all.
+ * Back and Forward are beside it, as in Finder, and always walk the app's
+ * history (`model/navigationHistory.ts`): an arrow whose meaning changed with
+ * which pane last had the keyboard could not be predicted by looking at it.
  *
- * At the trailing end is Keep awake: while pressed, the Mac does not idle into sleep,
- * so Agents left running keep running (`main/shell/keepAwake.ts`). It is about
- * the machine, not about any place in the window, so it is always enabled.
- * It starts off at every launch.
- *
- * Left of that is the bell: the notification history, the toasts this run
- * (`model/notificationHistory.ts`), put up by main as `Cmd+Q M` does. While
- * some hid before they were seen it is lit as Keep awake is when on,
- * with how many beside it — the count main keeps, read from the snapshot,
- * so the bell and the list cannot disagree. The history is a popover that
- * points at the bell whichever way it was opened: the questions are drawn in
- * the same document, which reads the bell's box where it is
- * (`picker/PickerApp.tsx`, `bellAnchor`).
+ * Keep awake (`main/shell/keepAwake.ts`) is about the machine, not about any
+ * place in the window, so it is always enabled.
  */
 
 import { IconButton } from "../IconButton";
@@ -75,25 +39,19 @@ import { hasNoArea, type LayoutRect, wholeRect } from "../../../model/geometry";
 import { Count, Lingers } from "../../motion";
 import { ChordKeys } from "../../ChordKeys";
 import { runCommandLine } from "../../window/runCommandLine";
-import { countedWords } from "../../../model/amounts";
+import { countedWords, countOnMark } from "../../../model/amounts";
+
+const AWAKE = { on: "Awake on", off: "Awake off" } as const;
 
 export interface TitleBarProps extends NavigationReach {
-  /** Whether the Sidebar is a rail right now — what the button reports. */
   readonly sidebarCollapsed: boolean;
-  /** Whether the Keep awake switch is on — what its button reports. */
   readonly keepAwake: boolean;
-  /** Notifications in the history not seen yet: the bell's count. */
   readonly unreadNotifications: number;
 }
 
 /**
- * The sidebar mark: a pane with a narrower one held off its leading edge.
- *
- * `sidebar-glyph` is the shared convention — a 16-unit box with the drawing in
- * the 12 units from 2 to 14, stroked in `currentcolor` at one weight — so the
- * bar's one mark is drawn on the same grid as every mark below it. The shape
- * is here rather than in `sidebar/icons.tsx` because it is not a Sidebar mark:
- * it belongs to the bar, and the bar is not the Sidebar.
+ * Drawn on the grid of the Sidebar's marks (`sidebar/icons.tsx`), as every mark
+ * of the bar.
  */
 function SidebarMark() {
   return (
@@ -109,10 +67,7 @@ function SidebarMark() {
   );
 }
 
-/**
- * Keep awake's mark: a cup, steaming — DevHub's caffeine, on the same grid as
- * the sidebar mark.
- */
+/** A cup, steaming: DevHub's caffeine. */
 function KeepAwakeMark() {
   return (
     <svg
@@ -128,7 +83,6 @@ function KeepAwakeMark() {
   );
 }
 
-/** The notification history's mark: a bell, on the same grid. */
 function BellMark() {
   return (
     <svg
@@ -144,9 +98,8 @@ function BellMark() {
 }
 
 /**
- * Where the title bar's bell is, for the history's popover to point at: the
- * document draws both, so its box is read where it is drawn. None while the
- * bar is not drawn: then the history is a sheet.
+ * Where the title bar's bell is, for a popover to point at. None while the bar
+ * is not drawn.
  */
 export function bellAnchor(): { anchor?: LayoutRect } {
   const bell = document.querySelector(".title-bar-notifications");
@@ -158,7 +111,6 @@ export function bellAnchor(): { anchor?: LayoutRect } {
   };
 }
 
-/** What the bell's tooltip and name say, with how many are unseen. */
 export function notificationsTitle(
   unread: number,
   keys: KeysByLine | undefined,
@@ -172,7 +124,6 @@ export function notificationsTitle(
   return `${head}: ${countedWords("未読", unread)}`;
 }
 
-/** Back and Forward: a chevron, on the same grid as the sidebar mark. */
 function ChevronMark({
   direction,
 }: {
@@ -191,15 +142,14 @@ function ChevronMark({
 }
 
 /**
- * The window's name, centred in the window whatever stands beside it. Cut with
- * an ellipsis when it does not fit; the whole of it is the window's own title (`setTitle`, the
- * same string: the window menu and Mission Control say it), and the text stays
- * whole in the page for a screen reader. Never a tooltip: the name is the drag
- * handle's, cut or not, and a tooltip would need the pointer.
+ * The window's name. The whole of it is the window's own title (`setTitle`, the
+ * same string: the window menu and Mission Control say it), and stays in the
+ * page for a screen reader. Never a tooltip: the name is the drag handle's, cut
+ * or not, and a tooltip would need the pointer.
  */
 function TitleName({ text }: { readonly text: string }) {
-  // What identifies the window — the Workspace and DevHub, the last two
-  // segments — is never the part that is cut; the element before it is.
+  // What identifies the window (the Workspace and DevHub, the last two
+  // segments) is never the part that is cut.
   const { head, tail } = splitTitle(text);
   return (
     <div className="title-bar-name">
@@ -218,9 +168,8 @@ export function TitleBar({
 }: TitleBarProps) {
   const windowTitle = useModel(["windowTitle"], (model) => model.windowTitle);
   const keys = useKeysByLine();
+  const unreadCount = countOnMark(unreadNotifications);
   return (
-    // A `header`, not a `div`: it is the window's banner, and it is the only
-    // thing in this page that is.
     <header className="title-bar">
       <div className="title-bar-leading">
         <IconButton
@@ -270,12 +219,6 @@ export function TitleBar({
         </IconButton>
         <ChordKeys />
       </div>
-      {/*
-        Centred in the window, cut with an ellipsis at the two ends: a long
-        title (an Agent's running command) never reaches a control or the
-        lights. Inert to the pointer, so the band under it stays a drag handle,
-        until it is cut and its full text is a tooltip.
-      */}
       <TitleName text={windowTitle} />
       <div className="title-bar-trailing">
         <IconButton
@@ -290,14 +233,12 @@ export function TitleBar({
         >
           <BellMark />
           <Lingers>
-            {unreadNotifications > 0 ? (
+            {unreadCount === undefined ? null : (
               <Count
                 className="title-bar-notifications-count"
-                text={
-                  unreadNotifications > 99 ? "99+" : String(unreadNotifications)
-                }
+                text={unreadCount}
               />
-            ) : null}
+            )}
           </Lingers>
         </IconButton>
         <IconButton
@@ -305,25 +246,21 @@ export function TitleBar({
           label={commandLabel("toggle_keep_awake")}
           tip={
             keepAwake
-              ? "Awake on: このマシンはアイドル時にスリープしない"
-              : "Awake off: このマシンはアイドル時にスリープすることがある"
+              ? `${AWAKE.on}: このマシンはアイドル時にスリープしない`
+              : `${AWAKE.off}: このマシンはアイドル時にスリープすることがある`
           }
           pressed={keepAwake}
           data-on={keepAwake ? "" : undefined}
-          // The command (`toggle_keep_awake`), as the command line runs it.
           onPress={() => {
             runCommandLine("toggle_keep_awake");
           }}
         >
           <KeepAwakeMark />
-          {/* Both wordings sit in one cell, the one not shown hidden, so
-              the label is as wide as the longer of them and no wider, and
-              toggling does not move the bar. */}
           <span className="title-bar-keep-awake-label">
             <span aria-hidden={keepAwake ? undefined : true} data-off="">
-              Awake off
+              {AWAKE.off}
             </span>
-            <span aria-hidden={keepAwake ? true : undefined}>Awake on</span>
+            <span aria-hidden={keepAwake ? true : undefined}>{AWAKE.on}</span>
           </span>
         </IconButton>
       </div>

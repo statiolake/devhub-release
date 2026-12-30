@@ -1,10 +1,12 @@
 import { drawsNothing, everyCanvas } from "../../shell/grid/canvas.testKit";
+import { monaco } from "./load";
+import { editorOptions } from "./options";
+
 /**
- * What jsdom lacks and a Monaco editor reads, made, for a test that runs
- * Monaco under jsdom (`buffer.test.ts`, `view.test.ts`): an editor draws on
- * a canvas, and measures where a line wraps by its characters' boxes. (What
- * Monaco's services read as `load.ts` makes them, on import — `CSS.escape`,
- * `matchMedia` — every jsdom file is given by `test/sharedPage.ts`.)
+ * What a Monaco editor reads and jsdom lacks: it draws on a canvas, and
+ * measures where a line wraps by its characters' boxes. (What Monaco's services
+ * read on import, `CSS.escape` and `matchMedia`, every jsdom file has from
+ * `test/sharedPage.ts`.)
  */
 export function monacoUnderJsdom(): void {
   // Monaco's overview ruler, its pixel ratio.
@@ -29,4 +31,33 @@ function charactersBefore(text: Node): number {
   for (; span != null; span = span.previousSibling)
     count += span.textContent?.length ?? 0;
   return count;
+}
+
+/** An editor on a model of its own, the lines of which do not wrap. */
+export function editorUnderJsdom(
+  text: string,
+  options: monaco.editor.IStandaloneEditorConstructionOptions = {},
+  language?: string,
+) {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const model = monaco.editor.createModel(text, language);
+  const editor = monaco.editor.create(host, {
+    ...editorOptions(model),
+    // jsdom measures no text: wrapped by Monaco's count.
+    wrappingStrategy: "simple",
+    wordWrap: "off",
+    dimension: { width: 400, height: 200 },
+    ...options,
+    model,
+  });
+  return {
+    editor,
+    model,
+    dispose() {
+      editor.dispose();
+      model.dispose();
+      host.remove();
+    },
+  };
 }

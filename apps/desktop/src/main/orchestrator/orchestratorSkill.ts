@@ -1,26 +1,7 @@
 /**
- * `/devhub-orchestrator`: the skill DevHub gives the orchestrator agent only —
- * how to interview the person and write *their* team's skill
- * (`/make-progress`, or whatever they call it) into the orchestrator's root.
- *
- * DevHub owns how the orchestrator works (its charter, `docs/orchestrator.md`);
- * the team's skill only adds what DevHub cannot know — how the lanes and
- * columns are handled, where things live, team conventions — and this guide
- * says so, and what not to put there. The skill it produces is the person's own file; this one is DevHub's and is
- * rewritten on every start, beside `/devhub` (`agent/devhubSkill.ts`):
- *
- * - Claude: a second `--add-dir=<root>` on the orchestrator agent's argv, and
- *   the charter as a file (`--append-system-prompt-file`, `writeCharter`).
- * - Codex (GUI): one more paragraph in the thread's `developerInstructions`.
- *
- * DevHub's own charter (`orchestratorCharter.ts`) goes with it, by the same
- * doors: what the orchestrator is for, the router rule, the invariant and
- * DevHub's conventions are stated there, not here.
- *
- * Ordinary agents get neither: the agent wiring asks the controller, per
- * agent, whether this is the orchestrator (`orchestratorSkill` in
- * `shell/agentWiring.ts`). `devhub --tell skill --orchestrator` prints it for
- * an orchestrator DevHub did not start (Claude Desktop).
+ * The skill DevHub gives the orchestrator agent only (docs/orchestrator.md,
+ * "`/devhub-orchestrator`: writing the team's skill"), its charter with it, by
+ * the same doors.
  */
 
 import { RELOAD_LABEL } from "../../model/pendingChange.js";
@@ -72,9 +53,8 @@ import { Refusal } from "../../model/refusal.js";
 import { isAbsolutePath } from "../../model/pathNames.js";
 
 export interface OrchestratorSkill extends MachineSkill {
-	/** Whose charter the session gets (`charterFor`). Absent: the `fork` role's. */
+	/** Absent: `fork`. */
 	readonly role?: CharterRole;
-	/** `[orchestrator] worker_guide`: the person's policy for choosing members. */
 	readonly workerGuide?: string;
 }
 
@@ -89,7 +69,7 @@ export function orchestratorSkillPaths(
 	};
 }
 
-/** Write the skill. Called on every start: the launcher path in it moves with the app. */
+/** Called on every start: the launcher path in it moves with the app. */
 export function writeOrchestratorSkill(skill: OrchestratorSkill): void {
 	mkdirSync(dirname(skill.skillFile), {
 		recursive: true,
@@ -100,10 +80,7 @@ export function writeOrchestratorSkill(skill: OrchestratorSkill): void {
 	});
 }
 
-/**
- * `devhub --tell skill --orchestrator`: the SKILL.md `writeOrchestratorSkill`
- * writes under `userDataPath`, the launcher it names, and where it is.
- */
+/** `devhub --tell skill --orchestrator`. */
 export function orchestratorSkillAnswer(userDataPath: string): SkillAnswer {
 	const skill = orchestratorSkillPaths(userDataPath);
 	return {
@@ -113,7 +90,6 @@ export function orchestratorSkillAnswer(userDataPath: string): SkillAnswer {
 	};
 }
 
-/** The skill as a launch takes it: with where its charter is written (`writeCharter`). */
 export type OrchestratorLaunchSkill = OrchestratorSkill & {
 	/** Where a Claude launch writes its charter (`charterDirectory`). */
 	readonly charterDirectory: string;
@@ -140,24 +116,14 @@ function ownPromptFile(args: readonly string[]): {
 }
 
 /**
- * The orchestrator's Claude argv: one more `--add-dir`, and DevHub's charter
- * appended to the system prompt from its file (`--append-system-prompt-file`,
- * `writeCharter`), written here, for a Claude launch only. Not the text
- * itself: it is over 55 KB, a `worker_guide` makes it longer still, and an
- * argument that long is past tmux's command line and, at 128 KiB, past what
- * `exec` takes for one argument; the file also keeps it out of the restart
- * file the GUI host writes the argv to.
+ * The orchestrator's Claude argv (docs/orchestrator.md, "The charter: what
+ * DevHub asks of the orchestrator"). The charter's file also keeps its text out
+ * of the restart file the GUI host writes the argv to.
  *
  * Claude adds the file's text to the profile's own `--append-system-prompt`
- * (measured: both reach the model), so that is left as it is. A profile's
- * own `--append-system-prompt-file` is not: Claude reads only the last one,
- * so its text goes first in the one file, then the charter — never dropped.
- * One that cannot be read refuses the launch, by its path.
+ * (measured: both reach the model), so that is left as it is.
  *
- * No `--allowedTools`: the devhub CLI has dangerous commands too (driving
- * the browser), so the orchestrator relies on auto mode's classifier, told
- * the person's grant in words (`orchestratorPermissions.ts`). Other kinds
- * are left alone; idempotent.
+ * Idempotent.
  */
 export function withOrchestratorSkill<
 	T extends Pick<AgentProfile, "kind" | "args">,
@@ -239,21 +205,19 @@ export function withOrchestratorSkill<
 	};
 }
 
-/** Where `writeCharter` keeps the charters: beside the skill, not under its `--add-dir`. */
+/** Not under the skill's `--add-dir`. */
 export function charterDirectory(userDataPath: string): string {
 	return join(ownDirectory(userDataPath), "orchestrator-charter");
 }
 
 /**
- * Write `text` (a charter, after a profile's own prompt file if it has one)
- * as a 0600 file named by its content, and say where. The same text is the
- * same file, so a leader and its forks read one byte-for-byte system prompt
- * (their prompt cache is shared), and a session's restart — the CLI started
- * again on the same argv, maybe by a later DevHub — finds the file it was
- * launched with. So a charter is not removed while a session may read it:
- * one per distinct text, tens of kilobytes each, until the next start of
- * DevHub sweeps those no running program names (`sweepCharters`). A file of
- * that name whose text is not this one is replaced.
+ * Write `text` (a charter, after a profile's own prompt file if it has one) as
+ * a file named by its content, and say where: a leader and its forks read one
+ * system prompt (their prompt cache is shared), and a session started again on
+ * the same argv finds its file. A charter is not removed while a session may
+ * read it: one per distinct text, tens of kilobytes each, until the next
+ * start's sweep (`sweepCharters`). A file of that name whose text is not this
+ * one is replaced.
  */
 export function writeCharter(directory: string, text: string): string {
 	const path = join(directory, `${sha256Hex(text, CHARTER_HASH)}.md`);
@@ -273,7 +237,7 @@ export function writeCharter(directory: string, text: string): string {
 	return path;
 }
 
-/** A charter's file name (`writeCharter`): this many hex digits of its text's sha256, `.md`. */
+/** In hex digits of its text's sha256. */
 const CHARTER_HASH = 32;
 const CHARTER = String.raw`[0-9a-f]{${String(CHARTER_HASH)}}\.md`;
 const CHARTER_NAME = new RegExp(`^${CHARTER}$`, "u");
@@ -284,13 +248,11 @@ const CHARTER_NAMES = new RegExp(
 
 /**
  * Remove the charters no running program was started with (`commandLines`:
- * every process's, from `ps`, read at `since`), at DevHub's start: a launch
- * writes its charter again if it is gone. One written or taken by a launch
- * since `ps` was read is newer than `since`, and stays. Only a charter's
- * own name (`CHARTER_NAME`) is looked at, in the directory and in the
- * command lines: a path is matched by its file's name, so no spelling of the
- * directory in `ps` (a symlink, a space `ps` shows differently) keeps one
- * by mistake or takes one away. What could not be removed is said, by path.
+ * every process's, from `ps`, read at `since`). One written or taken by a
+ * launch since then is newer, and stays. Only a charter's own name is looked
+ * at, in the directory and in the command lines, so no spelling of the
+ * directory in `ps` (a symlink, a space `ps` shows differently) keeps one by
+ * mistake or takes one away. What could not be removed is said, by path.
  */
 export function sweepCharters(
 	directory: string,
@@ -321,7 +283,6 @@ export function sweepCharters(
 	return { removed, failed };
 }
 
-/** The skill for a launch: where its role's charter is written. */
 export function orchestratorLaunchSkill(
 	skill: OrchestratorSkill,
 	userDataPath: string,
@@ -332,11 +293,7 @@ export function orchestratorLaunchSkill(
 export function codexOrchestratorInstructions(
 	skill: OrchestratorSkill,
 ): string {
-	return `${charterFor(skill.role ?? "fork", skill.cli, skill.workerGuide)}\n\n${[
-		`Orchestrator skill: you are DevHub's orchestrator. When the user's message starts with /${ORCHESTRATOR_SKILL_NAME} or $${ORCHESTRATOR_SKILL_NAME},`,
-		"or asks to set up, write or change the team's skill (make-progress: domain knowledge only),",
-		`read ${skill.skillFile} and follow it.`,
-	].join(" ")}`;
+	return `${charterFor(skill.role ?? "fork", skill.cli, skill.workerGuide)}\n\nOrchestrator skill: you are DevHub's orchestrator. When the user's message starts with /${ORCHESTRATOR_SKILL_NAME} or $${ORCHESTRATOR_SKILL_NAME}, or asks to set up, write or change the team's skill (make-progress: domain knowledge only), read ${skill.skillFile} and follow it.`;
 }
 
 export function orchestratorSkillText(cli: string): string {

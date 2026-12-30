@@ -1,11 +1,7 @@
 /**
  * The Agents an earlier DevHub ran in a terminal, each started again as a
- * conversation (`takeOver`).
- *
- * All of that move is in this file, for the day no such Agent is left: its
- * callers are the launch (`launched`), the stop (`end`), the round (`takeOver`,
- * `inRound`), whoever asks for the conversation first (`movedOver`,
- * `untilMoved`) and the page's Retry (`retry`).
+ * conversation. All of that move is in this file, for the day no such Agent is
+ * left.
  */
 
 import { turnReadable } from "../../model/turns.js";
@@ -45,19 +41,16 @@ export type TerminalMovesOptions = Pick<
 	| "startChanged"
 >;
 
-/** The parts of the wiring a move is made with. */
 export interface TerminalMovesParts {
 	readonly sessions: AgentSessions;
 	readonly hosts: AgentHosts;
 	readonly starts: AgentStarts;
 }
 
-/** One Agent being moved out of the terminal an earlier DevHub ran it in (`takeOver`). */
 interface AgentMove {
 	readonly machine: MachineId;
 	/** The try under way; undefined once it failed. */
 	running: Promise<void> | undefined;
-	/** Why the last try failed. */
 	failure: unknown;
 	/** Resolves once it is a conversation, or closed, however many tries that took. */
 	readonly moved: Promise<void>;
@@ -70,15 +63,11 @@ export class TerminalMoves {
 	readonly #hosts: AgentHosts;
 	readonly #starts: AgentStarts;
 	/**
-	 * The Agents an earlier DevHub ran in a terminal, while each is moved into
-	 * a conversation, or could not be (`takeOver`): it runs, as its CLI's own
-	 * screen, and has no conversation to follow yet.
+	 * While each is moved, or could not be: it runs as its CLI's own screen, and
+	 * has no conversation to follow yet.
 	 */
 	readonly #moves = new Map<AgentId, AgentMove>();
-	/**
-	 * The GUI Agents whose program is known to be a host, or being made one:
-	 * launched in this run, or in a listing `takeOver` has read.
-	 */
+	/** The GUI Agents whose program is known to be a host, or being made one. */
 	readonly #known = new Set<AgentId>();
 
 	constructor(options: TerminalMovesOptions, parts: TerminalMovesParts) {
@@ -88,17 +77,15 @@ export class TerminalMoves {
 		this.#starts = parts.starts;
 	}
 
-	/** This DevHub launches `agentId`: nothing of an earlier one's to move. */
 	launched(agentId: AgentId): void {
 		this.#known.add(agentId);
 	}
 
 	/**
-	 * What a listing says each GUI Agent of `machine` runs, read once per
-	 * Agent: one whose PTY was marked as its CLI's own screen was started by
-	 * an earlier DevHub in a terminal, and is started again as a conversation
-	 * now (`moves`). A failure stands on its page with Retry, its CLI running
-	 * on as it was. One that has not started is its launch's.
+	 * What a listing says each GUI Agent of `machine` runs, read once per Agent:
+	 * one whose PTY was marked as its CLI's own screen was started by an earlier
+	 * DevHub. A failure stands on its page with Retry, its CLI running on as it
+	 * was. One that has not started is its launch's.
 	 */
 	takeOver(machine: MachineId, live: readonly LiveAgentSession[]): void {
 		for (const workspace of this.#options.model().workspaces) {
@@ -119,13 +106,12 @@ export class TerminalMoves {
 	}
 
 	/**
-	 * What a round says of `agentId` while it is moved: the failure to put on
-	 * its page, or none while a try is under way. Undefined for one the round
-	 * reads as any other, which one whose CLI ended before it could be moved is.
+	 * What a round says of `agentId` while it is moved: the failure to put on its
+	 * page, or none while a try is under way. Undefined for one the round reads as
+	 * any other, which one whose CLI ended before it could be moved is.
 	 */
 	inRound(
 		agentId: AgentId,
-		/** Its PTY is in the round's listing. */
 		alive: boolean,
 	): { readonly failure: AgentFailure | undefined } | undefined {
 		const move = this.#moves.get(agentId);
@@ -134,8 +120,8 @@ export class TerminalMoves {
 			if (!this.#sessions.isLaunching(agentId)) this.end(agentId);
 			return undefined;
 		}
-		// Its PTY runs the CLI's own screen: there is nothing of a
-		// conversation to read, and its page says why not.
+		// Its PTY runs the CLI's own screen: there is nothing of a conversation to
+		// read.
 		return {
 			failure:
 				move.running === undefined
@@ -147,7 +133,10 @@ export class TerminalMoves {
 		};
 	}
 
-	/** It is over, or being stopped: whoever waits for its conversation finds it gone. */
+	/**
+	 * It is over, or being stopped: whoever waits for its conversation finds it
+	 * gone.
+	 */
 	end(agentId: AgentId): void {
 		const move = this.#moves.get(agentId);
 		if (move === undefined) return;
@@ -155,7 +144,6 @@ export class TerminalMoves {
 		move.markMoved();
 	}
 
-	/** Try a move that failed again; nothing for any other. */
 	retry(agentId: AgentId): void {
 		const entry = this.#moves.get(agentId);
 		if (entry === undefined || entry.running !== undefined) return;
@@ -163,7 +151,6 @@ export class TerminalMoves {
 		this.#options.startChanged?.({ agentId, machine: entry.machine });
 	}
 
-	/** Resolves once `agentId` has a conversation to follow; refused where its move failed. */
 	async movedOver(at: AgentOnMachine) {
 		await this.#lookAt(at);
 		const entry = this.#moves.get(at.agentId);
@@ -175,7 +162,6 @@ export class TerminalMoves {
 			);
 	}
 
-	/** Resolves once `agentId` is not being moved, however many tries that takes. */
 	async untilMoved(agentId: AgentId): Promise<void> {
 		const machine = this.#hosts.machineOfAgent(agentId);
 		if (machine !== undefined) await this.#lookAt({ machine, agentId });
@@ -183,10 +169,10 @@ export class TerminalMoves {
 	}
 
 	/**
-	 * `takeOver` before the first round has come to it, for whoever asks for
-	 * the Agent's conversation first: its host's files answer it with no
-	 * program started, and only without any is the machine's listing asked. A
-	 * machine that does not answer is left to the round, which says so.
+	 * `takeOver` for whoever asks for the Agent's conversation before the first
+	 * round has come to it: its host's files answer with no program started, and
+	 * only without any is the machine's listing asked. A machine that does not
+	 * answer is left to the round, which says so.
 	 */
 	async #lookAt(at: AgentOnMachine) {
 		if (
@@ -212,7 +198,7 @@ export class TerminalMoves {
 		}
 	}
 
-	/** A host has run for it, as its state directory tells: it is a conversation already. */
+	/** A host has run for it, as its state directory tells. */
 	async #hasHost(at: AgentOnMachine): Promise<boolean> {
 		const { runtime } = this.#hosts.placeOf(at.agentId);
 		const directory = await this.#hosts.stateDirectory(at);
@@ -220,10 +206,8 @@ export class TerminalMoves {
 	}
 
 	#move(at: AgentOnMachine): void {
-		let markMoved = () => {};
-		const moved = new Promise<void>((resolve) => {
-			markMoved = resolve;
-		});
+		const { promise: moved, resolve: markMoved } =
+			Promise.withResolvers<void>();
 		const entry: AgentMove = {
 			machine: at.machine,
 			running: undefined,
@@ -268,27 +252,23 @@ export class TerminalMoves {
 	}
 
 	/**
-	 * Start the CLI of an Agent an earlier DevHub ran in a terminal again, as
-	 * a conversation in the same PTY, on the session it is in: read from the
-	 * CLI's own processes while it runs, else the one DevHub has on record.
-	 * Neither: refused, saying what was in the PTY — never a new conversation
-	 * in the old one's place. The CLI is ended only by the host that takes its
-	 * PTY, so whatever fails before leaves it running.
+	 * In the same PTY, on the session it is in, never a new conversation in the
+	 * old one's place. The CLI is ended only by the host that takes its PTY, so
+	 * whatever fails before leaves it running.
 	 */
 	async #moveToConversation(at: AgentOnMachine): Promise<void> {
 		const { agent, workspace } = this.#hosts.placeOf(at.agentId);
 		const { profile } = agent;
-		// A host's PTY from before PTYs said what they run is marked as a
-		// CLI's: there is nothing to do.
+		// A host's PTY from before PTYs said what they run is marked as a CLI's.
 		if (await this.#hasHost(at)) return;
 		if (!isFollowedKind(profile.kind))
 			throw new Refusal(
 				`${profile.displayName} の CLI（${profile.kind}）には、ターミナルでしていた会話を引き継ぐ方法がありません。このエージェントを閉じると CLI は終わります。続きは新しいエージェントに頼んでください。`,
 			);
 		const session = await this.#sessionInTerminal(at.agentId);
-		// The Agent's own from here on, as one launched on that session has
-		// it: its adapter names the session to the CLI, at a later start too.
-		// Its command is looked up first, so what the model has is what runs.
+		// The Agent's own from here on: its adapter names the session to the CLI at a
+		// later start too. Its command is looked up first, so what the model has is
+		// what runs.
 		const resuming = profile.withArgs(
 			withSession(profile, resumeArgs(profile.kind, session)),
 		);
@@ -305,13 +285,9 @@ export class TerminalMoves {
 	}
 
 	/**
-	 * The session the CLI in `agentId`'s PTY is in, for the conversation that
-	 * takes its place (`takeOver`). Read from the PTY's own processes while
-	 * the CLI runs (it follows `/clear` and `/resume`), so another terminal of
-	 * the same CLI in the Workspace is never taken for it; once the CLI has
-	 * exited there is none to read, and the session DevHub has on record is
-	 * the one to go on with, as a task's resume does. Neither: refused, saying
-	 * what was in the PTY.
+	 * Read from the PTY's own processes while the CLI runs. Once it has exited
+	 * there is none to read, and the session DevHub has on record is the one to go
+	 * on with. Neither: refused, saying what was in the PTY.
 	 */
 	async #sessionInTerminal(agentId: AgentId): Promise<SessionId> {
 		const { agent, workspace, machine, runtime } = this.#hosts.placeOf(agentId);

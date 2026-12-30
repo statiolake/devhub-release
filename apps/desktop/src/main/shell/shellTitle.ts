@@ -219,9 +219,8 @@ function workspaceName(
 }
 
 /**
- * The Orchestrator screen's element: the task at work first in the plan —
- * after the Workspace it is about, so the time lands on that project. With
- * none at work, none.
+ * The Orchestrator screen's element: the task at work first in the plan, after
+ * the Workspace it is about. With none at work, none.
  */
 function orchestratorElement(facts: ShellTitleFacts): string | undefined {
 	const task = facts.orchestratorTasks?.find(

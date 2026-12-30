@@ -1,6 +1,6 @@
 /**
- * A TOML document read: what it says, and where in its text each key, block
- * and entry is, with the comments that are its own.
+ * A TOML document read: where in its text each key, block and entry is, with
+ * the comments that are its own.
  */
 
 import type { TextSpan } from "./textParts.js";
@@ -11,14 +11,13 @@ import { failureText } from "./failure.js";
 import { TomlSyntaxError } from "./tomlValue.js";
 import type { TomlPath } from "./tomlPath.js";
 
-/** A document read: its text, where everything in it is, and what it says. */
 export interface TomlDocument {
   readonly source: string;
   readonly ast: AST.TOMLProgram;
   readonly value: Record<string, unknown>;
 }
 
-/** Read a document. The only parser in this codebase. */
+/** The only parser in this codebase. */
 export function parseTomlDocument(source: string): TomlDocument {
   let ast: AST.TOMLProgram;
   try {
@@ -39,7 +38,6 @@ export function parseTomlDocument(source: string): TomlDocument {
   return { source, ast, value: value as Record<string, unknown> };
 }
 
-/** What a document says. */
 export function parseTomlValue(source: string): Record<string, unknown> {
   return parseTomlDocument(source).value;
 }
@@ -62,7 +60,6 @@ export function blockLists(
   );
 }
 
-/** The path of the `key = value` of the table at `path`. */
 export function pathOf(path: TomlPath, pair: AST.TOMLKeyValue): TomlPath {
   return [
     ...path,
@@ -84,9 +81,8 @@ function lineStart(source: string, at: number): number {
 }
 
 /**
- * The line a key-value pair occupies, including its newline and any comment
- * that sits after it on that line — deleting the pair must not leave the
- * comment behind explaining a key that is gone.
+ * The line a key-value pair occupies, its newline and the comment after it
+ * included.
  */
 export function lineSpan(source: string, node: AST.TOMLKeyValue): TextSpan {
   return {
@@ -104,14 +100,8 @@ function restOfLine(source: string, at: number): number {
 
 /**
  * A whole `[table]` or `[[table]]` block: the heading line, what is under it,
- * and the comment lines written immediately above it.
- *
- * The comment goes for the same reason a removed key's trailing comment goes —
- * a comment left explaining a heading that is gone is worse than no comment,
- * because it describes something the file no longer says. "Immediately above"
- * is the whole of the rule: a run of comment lines touching the heading is
- * about the heading, and a blank line between them is somebody saying it is
- * not.
+ * and the comment lines touching the heading from above (a blank line between
+ * is somebody saying they are not about it).
  */
 export function blockSpan(source: string, table: AST.TOMLTable): TextSpan {
   let start = lineStart(source, table.range[0]);
@@ -121,8 +111,8 @@ export function blockSpan(source: string, table: AST.TOMLTable): TextSpan {
     start = above;
   }
   let end = lineEnd(source, table.range[1]);
-  // Take the blank line that separated it from the next block, so removing a
-  // block does not leave a widening gap behind.
+  // The blank line that separated it from the next block goes too, so removing
+  // a block does not leave a widening gap behind.
   while (source[end] === "\n") end += 1;
   return { start, end };
 }
@@ -166,7 +156,8 @@ export function entriesIn(
       /^(?:[ \t\r\n]|#[^\n]*)*(?=,)/u.exec(source.slice(one.range[1])) ?? [];
     const comma = one.range[1] + gap.length;
     const hasComma = source[comma] === ",";
-    const end = restOfLine(source, hasComma ? comma + 1 : one.range[1]);
+    const past = hasComma ? comma + 1 : one.range[1];
+    const end = restOfLine(source, past);
     const [apart = ""] = /^[^]*\n[ \t\r]*\n|^[ \t\r]*\n/u.exec(lead) ?? [];
     const entry = {
       start: at + apart.length,
@@ -175,7 +166,7 @@ export function entriesIn(
       own: lead.slice(apart.length),
       value: source.slice(...one.range),
       gap: hasComma ? gap : "",
-      rest: source.slice(hasComma ? comma + 1 : one.range[1], end),
+      rest: source.slice(past, end),
       hasComma,
     };
     at = end;

@@ -1,16 +1,10 @@
 /**
- * The URLs of a Markdown document's prose, found by DevHub's rule
- * (`model/urlText.ts`) instead of remark-gfm's: GitHub's literal autolinks
- * run on through Japanese and full-width brackets
- * (`（https://…/pull/12）を参照` linked `…/pull/12）を参照`), and miss a URL
- * right after a Japanese word (`詳細はhttps://…`).
+ * The URLs of a Markdown document's prose, found by DevHub's rule instead of
+ * remark-gfm's (`docs/agent-gui.md`, "URLs in the text").
  *
- * Runs after remark-gfm. Each link remark-gfm made from bare text (an email
- * address excepted, which is left as it made it) is turned back into its
- * text, and every run of prose is then looked through with `findUrls`: a
- * `devhub:` link written bare is a link too, drawn as its chip. Markdown's
- * own links — `[text](url)`, `<url>`, a reference — and code, inline or
- * fenced, math and HTML are not looked into.
+ * Runs after remark-gfm: each link it made from bare text (an email address
+ * excepted, which is left as it made it) is turned back into its text, and
+ * every run of prose is then looked through.
  */
 
 import { textParts } from "../../model/textParts";
@@ -43,7 +37,6 @@ const OPAQUE = new Set([
   "inlineMath",
 ]);
 
-/** Whether `node` is a link remark-gfm made from a bare URL in the text. */
 function isLiteralUrl(node: MdNode): boolean {
   if (node.type !== "link" || node.children?.length !== 1) return false;
   const [only] = node.children;
@@ -76,7 +69,6 @@ function linked(text: string): MdNode[] {
 function visit(parent: MdNode): void {
   const children = parent.children;
   if (children === undefined) return;
-  // Bare URLs back to text, and adjacent text as one run.
   const runs: MdNode[] = [];
   for (const child of children) {
     const node = isLiteralUrl(child)
@@ -106,7 +98,6 @@ function visit(parent: MdNode): void {
   parent.children = out;
 }
 
-/** The remark plugin. */
 export function remarkUrls() {
   return (tree: MdNode) => visit(tree);
 }

@@ -1,9 +1,3 @@
-/**
- * What the page knows of which of GitHub's two numbered things a reference
- * is (`itemKinds.ts`): asked in batches, kept, and asked again only when it
- * was not known.
- */
-
 import { describe, expect, it, vi } from "vitest";
 import type { ItemKindWire } from "../../ipc/links";
 import type { IssueReference } from "../../model/github";

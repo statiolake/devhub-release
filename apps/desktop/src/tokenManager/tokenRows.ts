@@ -1,10 +1,3 @@
-/**
- * The Tokens table as it is drawn: its columns per view, sorted by the
- * chosen one, with what is folded left out.
- *
- * Pure, so the order and the folding are tested without a page.
- */
-
 import { heavierFirst } from "../model/tokenReport";
 import type { TokenTotals, TokenRow } from "../model/tokenUsage";
 import { tokenCount } from "../model/amounts";
@@ -20,16 +13,17 @@ import {
 export interface TokenColumn extends Omit<TokenFigure, "text"> {
   readonly text: (totals: TokenTotals) => string;
   readonly label: string;
-  /** What the heading's tooltip says the column is. */
   readonly title: string;
 }
 
-/** What the priced figures of `t` leave out, and why; undefined: nothing. */
+/** Undefined: they leave out nothing. */
 export function unpricedWords(t: TokenTotals): string | undefined {
   return t.unpricedTokens === 0
     ? undefined
     : `DevHub の価格表に価格がない ${t.unpricedModels.join("、")} の ${tokenCount(t.unpricedTokens)} トークンは、費用と重み付き入力に含まない`;
 }
+
+export const AN_ESTIMATE = "見積もり。Claude プランではこの額は請求されない";
 
 const COLUMN_WORDS: Readonly<
   Record<TokenFigureKey, Pick<TokenColumn, "label" | "title">>
@@ -58,8 +52,7 @@ const COLUMN_WORDS: Readonly<
   hitRate: { label: "ヒット率", title: "全入力のうちキャッシュ読み取りの割合" },
   cost: {
     label: "見積もり費用",
-    title:
-      "Anthropic の API 定価での見積もり。Claude プランではこの額は請求されない。",
+    title: `Anthropic の API 定価での${AN_ESTIMATE}。`,
   },
 };
 
@@ -101,7 +94,6 @@ export function sortTokenRows(
   );
 }
 
-/** The parts of the input, in the order the summary's bar lays them. */
 export const INPUT_PARTS = [
   { key: "input", label: "キャッシュなし" },
   { key: "cacheRead", label: COLUMN_WORDS.cacheRead.label },
@@ -114,17 +106,11 @@ export type InputPartKey = (typeof INPUT_PARTS)[number]["key"];
 export interface InputPart {
   readonly key: InputPartKey;
   readonly label: string;
-  /** Tokens without cache; tokens at base input price cache-aware. */
   readonly amount: number;
   /** Of the bar's whole, 0–1. */
   readonly share: number;
 }
 
-/**
- * The bar of where the input went, in the view: raw tokens of all the input
- * processed without cache; cache-aware, each part's contribution to the
- * weighted input (reads at each request's own read price, writes ×1.25, ×2).
- */
 export function inputParts(totals: TokenTotals, view: TokenView): InputPart[] {
   const of = view === "raw" ? totals : totals.weightedParts;
   const whole = INPUT_PARTS.reduce((sum, part) => sum + of[part.key], 0);

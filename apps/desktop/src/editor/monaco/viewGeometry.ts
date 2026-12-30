@@ -1,36 +1,6 @@
 /**
- * The `View` geometry of one Monaco editor (`core/view.ts`, `docs/editor.md`
- * "The view: Monaco"): view lines after wrapping and folding,
- * model↔view positions, and pixel x for curswant.
- *
- * The conversions are Monaco's ViewModel `coordinatesConverter`, which is
- * internal API (`editor._getViewModel()`). This file is the only one that
- * touches it (`ViewModelInternals` lists every member used), so a Monaco
- * upgrade breaks here and the Electron test (`test/editor/`) says so.
- *
- * **x is measured as drawn.** `xOf` is Monaco's own DOM measurement
- * (`getOffsetForColumn`), from the left edge of the row's text. Monaco
- * measures only rows it has rendered, and the engine asks about rows off
- * the screen as a matter of course (`j` on the last visible row, a cursor
- * set after an undo far away). For such a row the editor is scrolled to it,
- * rendered and measured, and scrolled back, all synchronously, so no frame
- * is ever drawn in between; only the editor's scroll events see it. A row
- * that cannot be measured even then (an editor with no size) throws: a
- * curswant of -1 would be a bug hidden.
- *
- * `positionAtX` measures the row's grapheme starts with the same call, so
- * `positionAtX(row, xOf(p))` is `p` for every grapheme start `p`.
- *
- * **The window is where a scroll lands, not where it is drawn.** An engine
- * scroll animates (Monaco's smooth scroll, `MonacoView`), and the engine
- * reads the window while it runs (a held `CTRL-D`, `H` right after `zt`).
- * `visibleViewLines` is the rows at Monaco's *future* scroll top, the
- * animation's target, so a command computes from where the last one put the
- * window and two quick `CTRL-D` land exactly two half windows down. Monaco's
- * own reveal reads the same future viewport. The measuring scroll above
- * would end a running animation (an `Immediate` scroll cancels it): it is
- * started again from where it was drawn to the same target, as Monaco itself
- * does when an animation is given a new target.
+ * The `View` geometry of one Monaco editor, by its ViewModel's internals, which
+ * no other file touches: `docs/editor.md` "The view: Monaco".
  */
 
 import { rangeStart, range } from "../core/types";
@@ -41,7 +11,6 @@ import { monaco } from "./load";
 
 const NO_MODEL = "ViewGeometry: the editor has no model";
 
-/** What this file uses of Monaco's ViewModel, and nothing more. */
 interface ViewModelInternals {
   readonly coordinatesConverter: {
     convertViewPositionToModelPosition(p: monaco.IPosition): monaco.Position;
@@ -53,7 +22,9 @@ interface ViewModelInternals {
   getCompletelyVisibleViewRangeAtScrollTop(scrollTop: number): monaco.Range;
   readonly viewLayout: {
     getVerticalOffsetForLineNumber(viewLine: number): number;
-    /** Where the running smooth scroll ends (the current position when none runs). */
+    /**
+     * Where the running smooth scroll ends (the position now when none runs).
+     */
     getFutureViewport(): { readonly top: number; readonly left: number };
   };
   /** The kind of the last edit typed: a stop of the undo is put where the next is of another. */
@@ -77,7 +48,7 @@ export class ViewGeometry implements View {
     return vm;
   }
 
-  /** `edit` as part of what was typed just before it: typing goes on in the same step of the undo. */
+  /** `edit` goes on in the undo step of what was typed just before it. */
   sameTyping(edit: () => void): void {
     const typed = this.vm.getPrevEditOperationType();
     edit();
@@ -120,7 +91,6 @@ export class ViewGeometry implements View {
     return range(start, end);
   }
 
-  /** Whether `viewLine` is the last row of its model line. */
   private lastRow(viewLine: number): boolean {
     const range = this.viewLineRange(viewLine);
     return range.endColumn === this.model.getLineMaxColumn(range.endLineNumber);
@@ -145,24 +115,24 @@ export class ViewGeometry implements View {
     };
   }
 
-  /** The scroll top a running animation ends at (`getScrollTop` while none runs). */
   targetScrollTop(): number {
     return this.vm.viewLayout.getFutureViewport().top;
   }
 
-  /** The rows fully visible once the window has scrolled where it is going (`targetScrollTop`). */
   visibleViewLines(): ViewLines {
     const vm = this.vm;
     const r = vm.getCompletelyVisibleViewRangeAtScrollTop(
-      vm.viewLayout.getFutureViewport().top,
+      this.targetScrollTop(),
     );
     return { first: r.startLineNumber, last: r.endLineNumber };
   }
 
+  private lineHeight(): number {
+    return this.editor.getOption(monaco.editor.EditorOption.lineHeight);
+  }
+
   windowRows(): number {
-    const lineHeight = this.editor.getOption(
-      monaco.editor.EditorOption.lineHeight,
-    );
+    const lineHeight = this.lineHeight();
     return Math.max(
       1,
       Math.floor(this.editor.getLayoutInfo().height / lineHeight),
@@ -178,13 +148,10 @@ export class ViewGeometry implements View {
       .typicalHalfwidthCharacterWidth;
   }
 
-  /** The scroll top that puts `viewLine` at the top, centre or bottom. */
   scrollTopFor(viewLine: number, at: ScrollPlace): number {
     this.checkViewLine(viewLine);
     const top = this.vm.viewLayout.getVerticalOffsetForLineNumber(viewLine);
-    const lineHeight = this.editor.getOption(
-      monaco.editor.EditorOption.lineHeight,
-    );
+    const lineHeight = this.lineHeight();
     // Whole rows only: a window whose height is not a multiple of the row
     // would otherwise be scrolled to a fraction of one, and its first line
     // drawn half-clipped under the title. The remainder is left blank below.
@@ -200,10 +167,6 @@ export class ViewGeometry implements View {
 
   // ---- x -----------------------------------------------------------------------
 
-  /**
-   * Monaco's offsets of model positions all on `viewLine`, rendering the row
-   * first when it is not on the screen.
-   */
   private offsets(viewLine: number, positions: readonly Pos[]): number[] {
     const measure = () =>
       positions.map((p) =>
@@ -223,7 +186,7 @@ export class ViewGeometry implements View {
     } finally {
       this.editor.setScrollTop(scrollTop, IMMEDIATE);
       this.editor.setScrollLeft(scrollLeft, IMMEDIATE);
-      // An animation was running: on to its target again.
+      // The scroll to measure ended a running animation: on to its target.
       if (target.top !== scrollTop || target.left !== scrollLeft) {
         this.editor.setScrollPosition(
           { scrollTop: target.top, scrollLeft: target.left },

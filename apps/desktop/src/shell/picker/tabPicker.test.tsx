@@ -1,13 +1,8 @@
 // @vitest-environment jsdom
 
-/**
- * Go to: the order it opens in, and where each row says it is.
- */
-
+import { aNewPane, laidWith } from "../../model/layout.testKit";
 import { aTaskAgentWire } from "../../ipc/orchestratorBoard.testKit";
-import { taskId } from "../../model/orchestrationIds";
-import { aPageId, anAgentId } from "../../model/ids.testKit";
-import type { PageId } from "../../model/pageId";
+import { anAgentId, aTaskId } from "../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -19,7 +14,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshotWire } from "../../ipc/appShell";
 import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
-import { single } from "../../model/layoutTree";
+import { single, newTab } from "../../model/layoutTree";
 import { taskWire } from "../agents/task.fixture";
 import { PickerProvider } from "./PickerContext";
 import { goToOrder, TabPicker } from "./TabPicker";
@@ -59,13 +54,13 @@ const snapshot: AppSnapshotWire = {
   visited: [{ kind: "agent", agentId: AGENT_ID }, to(5), to(4), to(1)],
 };
 
-const tab = (id: PageId) => single({ id, of: "terminal", page: id }).tabs[0]!;
+const layout = newTab(single(aNewPane("p1")), aNewPane("p2"), false);
 const arrangement = anArrangement({
   trees: [
     {
       editorKey: "e",
       workspaceId: WORKSPACE_ID,
-      layout: { tabs: [tab(aPageId("p1")), tab(aPageId("p2"))], active: 0 },
+      ...laidWith(layout),
     },
   ],
 });
@@ -132,9 +127,9 @@ describe("Go to", () => {
           heard({
             ...EMPTY_BOARD,
             tasks: [
-              taskWire({ id: taskId(7), title: "npm の更新" }),
+              taskWire({ id: aTaskId(7), title: "npm の更新" }),
               taskWire({
-                id: taskId(9),
+                id: aTaskId(9),
                 title: "担当のない調査",
                 agents: [
                   aTaskAgentWire({
@@ -146,7 +141,7 @@ describe("Go to", () => {
                 ],
               }),
               taskWire({
-                id: taskId(8),
+                id: aTaskId(8),
                 title: "lint の警告",
                 memberAgentId: anAgentId("gone"),
                 agents: [
@@ -205,7 +200,7 @@ describe("Go to", () => {
     type("npm");
     fireEvent.click(row(/npm の更新/u));
     expect(dispatch).toHaveBeenLastCalledWith({
-      type: "show_orchestrator_view",
+      kind: "show_orchestrator_view",
       view: { kind: "task", id: 7 },
       reason: "explicit",
     });

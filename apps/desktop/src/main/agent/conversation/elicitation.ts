@@ -2,20 +2,13 @@
  * An MCP elicitation, as both CLIs pass one on: a server asking the person
  * something through the Agent. Each adapter reads its CLI's request into an
  * `Elicitation` and writes an `ElicitationReply` back in its CLI's words;
- * everything between — the card's subject, which answers it offers, what
- * each answer means — is decided here, once, so a Claude elicitation and a
- * Codex one are the same card answered by the same rule.
+ * everything between is decided here, once, so a Claude elicitation and a Codex
+ * one are the same card answered by the same rule.
  *
- * The rule: an elicitation is accepted by submitting its form, whatever
- * fields it has (none makes it a plain confirmation, accepted with nothing
- * filled in; a page to visit is accepted with no content at all). When the
- * CLI offers to remember the acceptance — for this session, or always — each
- * offer is a further way to accept, after the form's own. Declining and
- * cancelling come last.
- *
- * The form's schema is MCP's `requestedSchema`, the same for both CLIs, so it
- * is read here too (`formFields`), failing through the adapter's own reader
- * so a mismatch names the CLI's version.
+ * It is accepted by submitting its form, whatever fields it has: none makes it
+ * a plain confirmation, accepted with nothing filled in, and a page to visit is
+ * accepted with no content at all. The form's schema is MCP's
+ * `requestedSchema`, the same for both CLIs.
  */
 
 import { Place } from "../../../model/place.js";
@@ -33,6 +26,7 @@ import {
 	type FormField,
 	type FormInput,
 	type FormOption,
+	TEXT_FORMATS,
 } from "../../../model/elicitationForm.js";
 
 /** How long an acceptance may be remembered, as MCP tool approvals name it, in the order it is offered. */
@@ -40,17 +34,10 @@ export const REMEMBERS = ["session", "always"] as const;
 export type Remember = (typeof REMEMBERS)[number];
 
 export interface Elicitation extends ElicitationAsked {
-	/**
-	 * How long the CLI offers to remember an acceptance, in the order offered.
-	 * Only a plain confirmation (a form of no fields) is offered any.
-	 */
+	/** Only a plain confirmation (a form of no fields) is offered any. */
 	readonly remember: readonly Remember[];
 }
 
-/**
- * An elicitation as its CLI asked it: a page to visit has no form to read, and
- * only a form of no fields may be remembered.
- */
 export function elicited(
 	asked: Omit<ElicitationAsked, "fields"> & {
 		readonly fields: () => readonly FormField[];
@@ -68,12 +55,10 @@ export function elicited(
 	};
 }
 
-/** What the person answered, before the adapter spells it in its CLI's words. */
 export interface ElicitationReply {
 	readonly action: "accept" | "decline" | "cancel";
 	/** What was filled in, for an accepted form; undefined for a page to visit, a decline, a cancel. */
 	readonly content: JsonObject | undefined;
-	/** How long the acceptance is to be remembered, when the person chose that. */
 	readonly remember: Remember | undefined;
 }
 
@@ -96,7 +81,6 @@ const DECLINE: RequestChoice = { id: "decline", ...DENY };
 
 const CANCELLED: RequestChoice = { id: "cancel", ...CANCEL };
 
-/** The card's subject; its fields are the form the card draws. */
 export function elicitationSubject(
 	elicitation: Elicitation,
 ): Extract<RequestSubject, { kind: "elicitation" }> {
@@ -109,10 +93,7 @@ export function elicitationSubject(
 	};
 }
 
-/**
- * The answers beside the form's own Accept, which the card puts first: each
- * way of remembering the acceptance the CLI offers, then Decline and Cancel.
- */
+/** The answers beside the form's own Accept, which the card puts first. */
 export function elicitationChoices(
 	elicitation: Elicitation,
 ): readonly RequestChoice[] {
@@ -174,18 +155,14 @@ export function elicitationReply(
 	}
 }
 
-// ---------------------------------------------------------------------------
-// The form's schema.
-
-/** What the schema is read through: the adapter's reader, whose failure names the CLI's version. */
+/**
+ * What a mismatch in the schema fails through: the adapter's own reader, which
+ * names the CLI's version.
+ */
 export interface SchemaReader {
 	fail(path: Place, expected: string): never;
 }
 
-/**
- * A form's fields from its schema (MCP's `requestedSchema`, a flat object of
- * primitive properties), in the schema's order.
- */
 export function formFields(
 	reader: SchemaReader,
 	value: unknown,
@@ -211,7 +188,6 @@ export function formFields(
 	});
 }
 
-/** One property of a form as the control that fills it in. */
 function formInput(r: Read, p: UnreadFields, at: Place): FormInput {
 	const type = r.oneOf(p, "type", at, [
 		"string",
@@ -244,7 +220,7 @@ function formInput(r: Read, p: UnreadFields, at: Place): FormInput {
 				format:
 					p.format === undefined || p.format === null
 						? undefined
-						: r.oneOf(p, "format", at, ["email", "uri", "date", "date-time"]),
+						: r.oneOf(p, "format", at, TEXT_FORMATS),
 				minLength: r.nullableNumber(p, "minLength", at) ?? undefined,
 				maxLength: r.nullableNumber(p, "maxLength", at) ?? undefined,
 				default: byDefault,
@@ -300,7 +276,6 @@ function choice(
 	};
 }
 
-/** Options given as `{ const, title }`. */
 function constOptions(
 	r: Read,
 	o: UnreadFields,
@@ -316,7 +291,6 @@ function constOptions(
 	});
 }
 
-/** A schema's fields, failing through the adapter's own reader. */
 class Read extends FieldReader {
 	constructor(private readonly reader: SchemaReader) {
 		super();

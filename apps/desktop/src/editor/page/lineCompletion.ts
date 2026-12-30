@@ -1,11 +1,6 @@
 /**
- * What the command line offers at the caret (`docs/keybindings.md` "The
- * command line"), the same wherever it is typed: the one table's answer
- * (`complete`), which knows every command by name, DevHub's and the
- * Editor's. Past the name of a command that reads its own line (the
- * Editor's ex commands), that command's own completion answers (files,
- * buffers, settings, an extension's words): the Editor's, so where there
- * is no Editor it offers nothing, as the command would be refused there.
+ * What the command line offers at the caret (`docs/keybindings.md` "The command
+ * line"), the same wherever it is typed.
  */
 
 import { FILES_NAME } from "../../model/editorSession";
@@ -27,22 +22,18 @@ import {
   actionRefusal,
   type Registry,
   takesActions,
+  isBareRange,
 } from "../core/registry";
 import type { LineCompleter } from "./lineFeatures";
 import { placeSequences } from "./personKeymap";
 
-/** Why a file tree command is refused on a line not opened over the tree. */
 export const NOT_OVER_THE_TREE = `${FILES_NAME}で開いたコマンドラインで使うコマンドです`;
 
 /**
- * The Editor's commands as the line names them: its registry's ex commands
- * (`exCommand`), its actions and aliases, each `action:<id>` / `alias:<id>`
- * (the name a binding gives it) with the keys its entry is bound to here,
- * and the file tree's (`files:<id>`, `model/fileTreeCommands.ts`) with
- * their keys in the `files` place. `at`: the mode the line was opened in,
- * in which an action of another mode is refused (`actionRefusal`), and
- * whether it was opened over the tree, on whose cursor row the tree's
- * run. None where there is no Editor.
+ * The Editor's commands as the line names them: its registry's ex commands,
+ * actions and aliases, and the file tree's, each with the keys it is bound to
+ * here. `at`: the mode the line was opened in, and whether over the tree. None
+ * where there is no Editor.
  */
 export function editorCommands(
   registry: Registry,
@@ -50,7 +41,7 @@ export function editorCommands(
 ): readonly CommandDeclaration[] {
   const commands = registry
     .exCommands()
-    .filter((entry) => entry.name !== "")
+    .filter((entry) => !isBareRange(entry))
     .map((entry) => exCommand(entry, at !== undefined));
   const keys = new Map<string, string[]>();
   for (const one of registry.bindings()) {
@@ -92,7 +83,10 @@ export function editorCommands(
   return commands;
 }
 
-/** The line's completion over `table`; `own` is the Editor's for its commands' own lines. */
+/**
+ * `own` is the Editor's completion of its commands' own lines; without it such
+ * a line has none, as the command would be refused there.
+ */
 export function lineCompleter(
   table: () => CommandTable,
   own: LineCompleter | undefined,

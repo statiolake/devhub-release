@@ -1,5 +1,6 @@
+import { kitMarks } from "./taskStore.testKit.js";
+import { aTaskId } from "../../model/ids.testKit.js";
 import { expect, it } from "vitest";
-import { taskId } from "../../model/orchestrationIds.js";
 import { loopTurn } from "../../model/waiting.testKit.js";
 import { CardHeads } from "./cardHeads.js";
 
@@ -16,6 +17,7 @@ it("goes by the read asked last, whichever ends first", async () => {
 		},
 		store: {
 			tasks: () => [],
+			taskMark: kitMarks.taskMark,
 			fillOwnHead: (_id, head) => {
 				filled.push(head);
 			},
@@ -23,7 +25,7 @@ it("goes by the read asked last, whichever ends first", async () => {
 		cards: { taskPull: () => undefined, cardState: () => undefined },
 		observe: () => undefined,
 	});
-	const id = taskId(1);
+	const id = aTaskId(1);
 	heads.readHead(id);
 	heads.readHead(id);
 	answers[0]!("before");

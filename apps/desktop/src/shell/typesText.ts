@@ -1,3 +1,6 @@
+import { isChord, typesCharacter } from "../model/keyPress";
+import type { KeyInput } from "../model/vimKeys";
+
 /**
  * Whether `element` is somewhere the person types text: the keys that are
  * characters are its, and no page's shortcut, answer or on-screen keyboard
@@ -8,6 +11,20 @@ export function typesText(element: EventTarget | null): boolean {
   if (element instanceof HTMLInputElement)
     return !["button", "checkbox", "radio", "range"].includes(element.type);
   return element instanceof HTMLElement && element.isContentEditable;
+}
+
+/**
+ * The character a key pressed on `target` is to a surface with keys of one
+ * character (an answer's digit, an entry's letter): undefined for a chord, for
+ * a key that is a name, and in a field, where it is typed.
+ */
+export function characterKey(
+  event: Pick<KeyInput, "key" | "metaKey" | "ctrlKey" | "altKey">,
+  target: EventTarget | null,
+): string | undefined {
+  return typesCharacter(event.key) && !isChord(event) && !typesText(target)
+    ? event.key
+    : undefined;
 }
 
 /** Whether `element` is a form's field with words typed in it, not only spaces. */

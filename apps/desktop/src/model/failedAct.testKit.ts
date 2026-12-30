@@ -1,9 +1,6 @@
-/** A whole one of what `model/failedAct.ts` declares, for the tests that make them. */
-
 import type { FailedAct } from "./failedAct.js";
 import type { FailureShown } from "./failedAct.js";
 
-/** A whole `FailureShown`: a test names what its case is about. */
 export const aFailureShown = (
   over: Partial<FailureShown> = {},
 ): FailureShown => ({
@@ -16,7 +13,6 @@ export const aFailureShown = (
   ...over,
 });
 
-/** A whole `FailedAct`: a test names what its case is about. */
 export const aFailedAct = (over: Partial<FailedAct> = {}): FailedAct => ({
   act: "cleanup",
   reason: { message: "HTTP 502", shown: "502" },

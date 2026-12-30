@@ -1,15 +1,12 @@
 /**
- * What the browsers' pages have the person asked, in their Workspace's pane:
- * a site's permission, a page's dialog, a link to another app
- * (`docs/browser.md`, "The questions of a browser pane"). They stand in
- * DevHub's one register of questions (`questions/questions.ts`); only the
- * pane answers them.
+ * What the browsers' pages have the person asked, in their Workspace's pane: a
+ * site's permission, a page's dialog, a link to another app (`docs/browser.md`,
+ * "The questions of a browser pane").
  */
 
 import type { BrowserHostPorts } from "./browserHost.js";
 import type { CredentialAnswer } from "../../ipc/secretQuestions.js";
-import type { BrowserTabId } from "../../model/browserTabId.js";
-import type { WorkspaceId } from "../../model/ids.js";
+import type { PageId, WorkspaceId } from "../../model/ids.js";
 import { answersOf } from "../../ipc/quickPick.js";
 import { keeps } from "../../model/browserContainer.js";
 import { failureText } from "../../model/failure.js";
@@ -47,21 +44,23 @@ export interface PageQuestionsPorts
 		Questions,
 		"put" | "standing" | "answer" | "withdraw"
 	>;
-	/** The tab whose page `contents` is, and the browser it is in; undefined: no tab's. */
+	/** `undefined`: it is no tab's page. */
 	tabOf(contents: Electron.WebContents): PlacedTab | undefined;
-	/** The person allowed `site` a permission for good, or refused it so. */
+	/** They said it for good. */
 	keepForGood(site: string, permission: string, allowed: boolean): void;
-	/** A question came or went: the Workspace's pane draws it. */
+	/** One came or went. */
 	readonly publish: BrowserAgentsPorts["publish"];
-	/** Show the tab in front, as `showTab` does. */
 	readonly showFront: BrowserAgentsPorts["showFront"];
-	/** Settles once the Workspace's browser has a tab: a blank one when it had none. */
+	/**
+	 * Settles once the Workspace's browser has a tab, a blank one when it had
+	 * none.
+	 */
 	ensureTab(workspaceId: WorkspaceId): Promise<void>;
 }
 
 type PermissionWord = "once" | "site" | "never" | "deny";
 
-/** The answers that are kept for the site, and what each is. */
+/** Those kept for the site. */
 const FOR_GOOD = { site: true, never: false } as const;
 
 /** 「いつも拒否」 is a second way on, kept for the site: the plain refusal is `deny`. */
@@ -72,25 +71,23 @@ const PERMISSION_ROWS: readonly QuestionRow<PermissionWord>[] = [
 	DENY_ROW,
 ];
 
-/** A permission a page asked for: the question it stands as, none when no one was asked. */
+/** `undefined`: no one was asked. */
 interface PermissionAsked {
 	readonly id?: string;
 	readonly allowed: Promise<boolean>;
 }
 
-/** What the answer on `permission` for `origin` is held by, among a page's. */
 const heldAs = (permission: string, origin: string): string =>
 	JSON.stringify([origin, permission]);
 
 export class PageQuestions {
-	/** Another app's links: which are being asked, which answered. */
 	private readonly outside = new OutsideQuestions();
 	/** What was answered of a page as it is: gone once the page is left. */
 	private readonly held = new WeakMap<
 		Electron.WebContents,
 		Map<string, boolean>
 	>();
-	/** The permissions being asked, by the page, the site and what it asks for. */
+	/** By the page, the site and what it asks for. */
 	private readonly permissions = new Map<
 		string,
 		ReturnType<PageQuestions["askPermission"]>
@@ -98,22 +95,22 @@ export class PageQuestions {
 
 	constructor(private readonly ports: PageQuestionsPorts) {}
 
-	/** The person did something in a page, or clicked a link in DevHub (`OutsideQuestions.personActed`). */
+	/** `OutsideQuestions.personActed`. */
 	personActed(): void {
 		this.outside.personActed();
 	}
 
-	/** A Workspace's browser closed: what its pages asked goes, answered by nobody. */
+	/** What its pages asked goes with it, answered by nobody. */
 	withdraw(workspaceId: WorkspaceId): void {
 		for (const prompt of this.prompts(workspaceId))
 			this.ports.questions.withdraw(prompt.id, "gone");
 	}
 
 	/**
-	 * The last pane that draws them was closed: closing it is the person's no
-	 * to the page. A dialog of theirs is answered so, since its page waits on
-	 * it; the rest are taken down, to be asked again when the page asks
-	 * again. A dialog of an Agent's page is the Agent's to answer too: it stands.
+	 * The last pane that draws them was closed, which is the person's no to the
+	 * page. A dialog of theirs is answered so, since its page waits on it; the
+	 * rest are taken down, to be asked again when the page asks again. A dialog of
+	 * an Agent's page stands: the Agent may answer it.
 	 */
 	paneClosed(workspaceId: WorkspaceId): void {
 		for (const { id, rows, subject } of this.prompts(workspaceId)) {
@@ -127,7 +124,7 @@ export class PageQuestions {
 		}
 	}
 
-	/** The person's answer in the pane: to a question this pane draws, and no other the register holds. */
+	/** Only of a question this pane draws, and no other the register holds. */
 	answer(
 		workspaceId: WorkspaceId,
 		id: string,
@@ -137,7 +134,7 @@ export class PageQuestions {
 			this.ports.questions.answer(id, answer);
 	}
 
-	/** What a Workspace's pane draws over its page, in the order asked: the first is on screen. */
+	/** In the order asked: the first is on screen. */
 	prompts(workspaceId: WorkspaceId): readonly BrowserPromptWire[] {
 		return this.ports.questions
 			.standing()
@@ -155,10 +152,8 @@ export class PageQuestions {
 	}
 
 	/**
-	 * Ask the person over a page, in its Workspace's pane, which is told
-	 * when the question comes and goes. `what` is read by any Agent (`pane
-	 * asks`), and the page may be a private one of the person's: it says
-	 * what is asked, never of which site.
+	 * `what` is read by any Agent (`pane asks`), and the page may be a private one
+	 * of the person's: it says what is asked, never of which site.
 	 */
 	private askInPane<W extends string>(
 		workspaceId: WorkspaceId,
@@ -186,17 +181,16 @@ export class PageQuestions {
 	}
 
 	/**
-	 * A site asks for permissions it has no answer to yet (or to download
-	 * `file`): the person answers, in the pane of the tab that asked. A page
-	 * that is no tab's is refused unasked. What the person says for good is
-	 * kept only for a site (`origin` not empty) of the kept profile, and only
-	 * there is it offered. `allowed` rejects, with why, when nobody answered.
+	 * A site asks for permissions it has no answer to yet, or to download `file`.
+	 * A page that is no tab's is refused unasked. An answer for good is kept, and
+	 * offered, only for a site (`origin` not empty) of the kept profile. `allowed`
+	 * rejects, with why, when nobody answered.
 	 *
-	 * A page asks for one thing several times (each of its calls is a request
-	 * of its own): while a question stands, the same page's same ask is that
+	 * A page asks for one thing several times (each of its calls is a request of
+	 * its own): while a question stands, the same page's same ask is that
 	 * question, and any other answer holds until the page is left
-	 * (`heldPermission`). Each file is a question of its own, and its answer
-	 * that file's alone. A question goes with its page.
+	 * (`heldPermission`). Each file is a question of its own, and its answer that
+	 * file's alone. A question goes with its page.
 	 */
 	askPermission(
 		contents: Electron.WebContents,
@@ -227,7 +221,7 @@ export class PageQuestions {
 		return asked;
 	}
 
-	/** What the person said of `permission` on the page `contents` shows, until it is left. */
+	/** Until the page is left. */
 	heldPermission(
 		contents: Electron.WebContents,
 		permission: string,
@@ -294,10 +288,8 @@ export class PageQuestions {
 	}
 
 	/**
-	 * A tab's page opened a dialog (`pageDialogs.ts`): asked in the pane's
-	 * question float, as a site's permission is, whosever page it is — the
-	 * person may answer it even while an Agent operates the page. What is
-	 * returned takes the question down (answered elsewhere, or gone).
+	 * Asked in the pane whosever page it is: the person may answer even while an
+	 * Agent operates it. What is returned takes the question down.
 	 */
 	askDialog(
 		workspaceId: WorkspaceId,
@@ -330,11 +322,10 @@ export class PageQuestions {
 	}
 
 	/**
-	 * A page the person follows asks to leave for another scheme: asked
-	 * (one an Agent follows is refused before it gets here,
-	 * `WorkspaceBrowserImpl.handOut`).
+	 * A page the person follows asks to leave for another scheme. One an Agent
+	 * follows is refused before it gets here (`WorkspaceBrowserImpl.handOut`).
 	 */
-	external(workspaceId: WorkspaceId, url: string, tab: BrowserTabId): void {
+	external(workspaceId: WorkspaceId, url: string, tab: PageId): void {
 		this.askExternal(workspaceId, url, "page", tab).catch((error: unknown) => {
 			// Said, not hidden: the page's link was not asked.
 			console.error(
@@ -344,34 +335,29 @@ export class PageQuestions {
 	}
 
 	/**
-	 * Ask the person, in `workspaceId`'s browser pane, whether to open `url`
-	 * in the app its scheme names: a page's link to one (`by` the page), or
-	 * a link clicked in DevHub (`model/outsideLinks.ts`). One that is never
-	 * opened outside (`file:`, `data:`, DevHub's own) is refused, not asked.
+	 * Ask the person, in `workspaceId`'s browser pane, whether to open `url` in
+	 * the app its scheme names: the app opens here only, and from the yes. One
+	 * that is never opened outside (`file:`, `data:`, DevHub's own) is refused,
+	 * not asked.
 	 *
-	 * The app opens here only, from the yes. Whether this is a new question
-	 * is `OutsideQuestions`' to say: one already waiting
-	 * is shown where it waits, a tab's page has one question at a time
-	 * (`tab`, the tab whose page asked), and a page asking by itself about
-	 * what the person already answered is not asked again.
+	 * `by`: a page's link (`tab`, the tab whose page asked), or one clicked in
+	 * DevHub. Whether it is a new question is `OutsideQuestions`' to say.
 	 *
-	 * A page's question is shown, never given the keys: a page asks by
-	 * itself, as it loads (a kept tab as it loads), and the person's
-	 * typing elsewhere is not an answer. A page asking again while its
-	 * question waits changes nothing on screen. The person's own click in
-	 * DevHub brings the question forward with the keys.
+	 * A page's question is shown, never given the keys, since a page asks by
+	 * itself; the person's own click in DevHub brings it forward with them
+	 * (`docs/browser.md`, "The browser").
 	 */
 	async askExternal(
 		workspaceId: WorkspaceId,
 		url: string,
 		by: OutsideAsker = "person",
-		tab?: BrowserTabId,
+		tab?: PageId,
 	): Promise<void> {
 		const link = outsideLink(url);
 		if (link.kind === "refused") throw new Refusal(link.reason);
 		const subject = {
 			url,
-			...(tab === undefined ? {} : { from: { workspaceId, tab } }),
+			...(tab === undefined ? {} : { from: { workspaceId, pageId: tab } }),
 		};
 		const verdict = this.outside.ask(subject, workspaceId, by);
 		if (verdict.kind === "answered") return;
@@ -381,9 +367,8 @@ export class PageQuestions {
 			this.ports.showFront(verdict.workspaceId, true);
 			return;
 		}
-		// Waiting from here on, so asking again while the pane is made is
-		// this question. Asked in the pane of the tab in front: a blank one
-		// when it has none.
+		// Waiting already, so asking again while the pane is made is this
+		// question.
 		try {
 			await this.ports.ensureTab(workspaceId);
 		} catch (error) {

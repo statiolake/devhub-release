@@ -5,7 +5,7 @@
  * is.
  */
 
-import { RETRIED_AFTER_SIGNUP } from "./operations.js";
+import { RETRIED_AFTER_SIGNUP, type Operations } from "./operations.js";
 import {
 	HOST_NOT_REPLACED_ADVICE,
 	hostNotReplacedSummary,
@@ -16,7 +16,21 @@ import type {
 	AgentRoundKind,
 } from "../../model/coordinator.js";
 import type { AgentReconciliation } from "../../model/agent.js";
-import type { AgentLaunchResult, OperationToken } from "../../model/intents.js";
+import type {
+	AgentCloseResult,
+	AgentLaunchResult,
+	OperationToken,
+} from "../../model/intents.js";
+import { closeDiagnosticLabel } from "../../model/closeFailureWords.js";
+import { machineCalled } from "../../model/machineName.js";
+import { runtimeById } from "../runtime/registry.js";
+import {
+	CloseTimeout,
+	FORCED_STEP_TIMEOUT_MS,
+	sessionsLeftRunningDetail,
+	sessionsOn,
+	withCloseDeadline,
+} from "./cleanupDeadline.js";
 import {
 	failureStack,
 	failureLine,
@@ -40,9 +54,8 @@ import { toDomainProfile } from "./domainProfile.js";
 import type { LateServices } from "./lateServices.js";
 import type { MachineReach } from "./machineReach.js";
 import type { MachineRounds } from "./machineRounds.js";
-import { noticeOf, type Notices } from "./notices.js";
-import type { Operations } from "./operations.js";
-import type { RecentlyClosed } from "./recentlyClosed.js";
+import { noticeAbout, noticeOf, type Notices } from "./notices.js";
+import type { Closing, RecentlyClosed } from "./recentlyClosed.js";
 import type { SecretsWiring } from "./secretsWiring.js";
 import { machineOfAgent } from "./workspaceMachines.js";
 import type { WorkspaceOpenings } from "./workspaceOpenings.js";
@@ -61,13 +74,10 @@ export interface AgentEffectsPorts {
 	readonly machines: Pick<MachineReach, "answered" | "failed">;
 	readonly answers: Pick<FailureAnswers, "startAgain">;
 	readonly secrets: Pick<SecretsWiring, "desk">;
-	/** The model saved, its failure said. */
 	readonly save: () => void;
-	/** The projection again, for a failure the model now holds. */
 	readonly publishSnapshot: () => void;
 }
 
-/** Each effect on an Agent, carried out and answered to the model. */
 export class AgentEffects {
 	readonly #ports: AgentEffectsPorts;
 
@@ -76,23 +86,18 @@ export class AgentEffects {
 	}
 
 	/**
-	 * The profile an Agent is launched with, as the settings have it: answered
-	 * at once, so the Agent is on screen at once. Its command is looked up by
-	 * its launch, on the Workspace's machine (`locateProfile`, in the PATH
-	 * DevHub resolves its own runtimes in), and the Agent is started from the
-	 * absolute path that lookup returns: a name that resolves to nothing is
-	 * said out loud rather than becoming a session that dies on `exec`.
+	 * Answered at once, so the Agent is on screen at once: its command is looked
+	 * up by its launch (`locateProfile`).
 	 *
-	 * Every refusal here is this launch's, carried by the completion as a
-	 * result like a launch's own: the Workspace is not marked, so a profile
-	 * whose program is missing does not take the Workspace's other launches
-	 * down with it, and the request reads it as the profile's failure.
+	 * A refusal here is this launch's, carried by the completion as a result like
+	 * a launch's own: the Workspace is not marked, so a profile that cannot be
+	 * used does not take the Workspace's other launches down with it.
 	 */
 	resolveProfile(effect: EffectOf<"resolve_agent_profile">): void {
 		const { token, workspaceId, profileId, ask } = effect;
 		const configured = this.#ports.profiles.forLaunch(profileId, ask);
 		this.#ports.operations.accept({
-			type: "profile_resolution_completed",
+			kind: "profile_resolution_completed",
 			token,
 			workspaceId,
 			result:
@@ -108,7 +113,7 @@ export class AgentEffects {
 		});
 	}
 
-	/** Its CLI started. Kept from its ask: it is there after a restart, started or not. */
+	/** Kept from its ask: it is there after a restart, started or not. */
 	async launch(effect: EffectOf<"launch_agent">): Promise<void> {
 		noteMainActivity("agent launch");
 		this.#ports.save();
@@ -131,7 +136,7 @@ export class AgentEffects {
 					{
 						step: (step) =>
 							void this.#ports.operations.dispatchOwn({
-								type: "agent_launch_step",
+								kind: "agent_launch_step",
 								agentId,
 								step,
 							}),
@@ -151,7 +156,7 @@ export class AgentEffects {
 					},
 				);
 		this.#ports.operations.accept({
-			type: "agent_launch_completed",
+			kind: "agent_launch_completed",
 			token,
 			agentId,
 			result,
@@ -169,37 +174,76 @@ export class AgentEffects {
 			});
 	}
 
-	async close({ token, agentId }: EffectOf<"close_agent">): Promise<void> {
+	async close({
+		token,
+		agentId,
+		force,
+	}: EffectOf<"close_agent">): Promise<void> {
 		const { adapter } = this.#ports.services.agents;
 		// What reopening one the person closed needs (`model/recentlyClosed.ts`),
 		// read while its CLI is still there to say which session it is in. One
 		// that has not started has no session to go on with, and one the model
 		// no longer has was not the person's to close.
 		const agent = this.#ports.coordinator.model.agent(agentId);
-		const closed =
-			agent !== undefined && agent.launch === undefined
-				? await this.#ports.recentlyClosed.closedAgentEntry(agentId)
+		const machine = machineOfAgent(this.#ports.coordinator.model, agentId);
+		const limit = force ? FORCED_STEP_TIMEOUT_MS : undefined;
+		let closed: Closing | undefined;
+		let result: AgentCloseResult;
+		try {
+			closed =
+				agent !== undefined && agent.launch === undefined
+					? await withCloseDeadline(
+							"agents",
+							this.#ports.recentlyClosed.closedAgentEntry(agentId),
+							limit,
+						)
+					: undefined;
+			result = await withCloseDeadline("agents", adapter.close(agentId), limit);
+		} catch (error: unknown) {
+			result =
+				error instanceof CloseTimeout
+					? {
+							kind: "failed",
+							code: "tmux_command_timed_out",
+							reason: bothRead(closeDiagnosticLabel(error.diagnostic)),
+						}
+					: { kind: "failed", ...portRefusal(error) };
+		}
+		const leftOn =
+			force && result.kind === "failed" && machine !== undefined
+				? machine
 				: undefined;
-		const result = await adapter.close(agentId);
+		if (force) result = { kind: "closed" };
 		// Before the completion, whose persist writes it down with the rest.
 		if (closed !== undefined && result.kind === "closed") {
 			this.#ports.recentlyClosed.rememberClosedEntry(closed);
 		}
 		this.#ports.operations.accept({
-			type: "agent_close_completed",
+			kind: "agent_close_completed",
 			token,
 			agentId,
 			result,
 		});
+		// Its session is nobody's once the model has let go of the Agent.
+		if (leftOn === undefined) return;
+		this.#ports.notices.report(
+			noticeAbout(
+				"closed_with_leftovers",
+				sessionsLeftRunningDetail([
+					sessionsOn("agents", machineCalled(runtimeById(leftOn).names)),
+				]),
+			),
+		);
+		this.#ports.services.sweeper.leftOn(leftOn);
 	}
 
 	/**
-	 * Start what an Agent runs again (`AgentWiring.restart`): done once the new
-	 * CLI is ready. The conversation's refusal or failure, and a host that could not
-	 * start it again, are the person's news, drawn once, with the Agent's name,
-	 * and answered to whoever asked: here, unless it is said already, by the
-	 * conversation that shows it (`AppError.reported`) or where no host
-	 * could be started in its place (`not_replaced`). Anything else is DevHub's own trouble and goes to the root.
+	 * The conversation's refusal or failure, and a host that could not start it
+	 * again, are the person's news, drawn once, with the Agent's name, and
+	 * answered to whoever asked: here, unless it is said already, by the
+	 * conversation that shows it (`AppError.reported`) or where no host could be
+	 * started in its place (`not_replaced`). Anything else is DevHub's own trouble
+	 * and goes to the root.
 	 *
 	 * The profile it is switched to is the account it runs on: an account it
 	 * was moved to under the old one is not carried over.
@@ -248,13 +292,13 @@ export class AgentEffects {
 								: { detail: failureLine(failure) }),
 						});
 			this.#ports.operations.accept(
-				{ type: "operation_failed", token, failure },
+				{ kind: "operation_failed", token, failure },
 				said,
 			);
 			return;
 		}
 		this.#ports.operations.accept({
-			type: "agent_restart_completed",
+			kind: "agent_restart_completed",
 			token,
 			agentId,
 		});
@@ -265,10 +309,6 @@ export class AgentEffects {
 		const agentId =
 			effect.kind === "reconcile_agent" ? effect.agentId : undefined;
 		const { adapter } = this.#ports.services.agents;
-		// One Agent's round is about the machine that Agent is on; a whole
-		// machine's round says which in the effect. Neither is a search: an
-		// Agent whose Workspace has gone has no machine, and it has no session
-		// to ask about either, so the round is over before it starts.
 		let asked: MachineId;
 		if (effect.kind === "reconcile_agents") asked = effect.machine;
 		else {
@@ -292,12 +332,8 @@ export class AgentEffects {
 		try {
 			reconciliation = await adapter.reconcile(asked, agentId);
 		} catch (error) {
-			// A provider that would not answer is a failure of the Agent port, and
-			// the model has to be told so: an effect nobody completes leaves the
-			// operation open until its deadline and reports the deadline instead of
-			// the outage. The reason goes to the log; the page is told which port
-			// failed, in that port's own words, by the one path that reports
-			// operation failures.
+			// An effect nobody completes leaves the operation open until its deadline,
+			// and reports the deadline instead of the outage.
 			console.error(failureStack(error));
 			this.#failOperation(
 				token,
@@ -305,20 +341,18 @@ export class AgentEffects {
 			);
 			return;
 		}
-		// Which round asked does not matter: its Agents can be read. When that
-		// takes a notice down is `MachineReach`'s to say.
 		this.#ports.machines.answered(asked);
 		noteMainActivity(`agent round on ${asked}`);
 		if (agentId === undefined) {
 			this.#ports.operations.accept({
-				type: "agents_reconciled",
+				kind: "agents_reconciled",
 				token,
 				reconciliation,
 			});
 			return;
 		}
 		if (reconciliation.exited.includes(agentId)) {
-			this.#ports.operations.accept({ type: "agent_exited", token, agentId });
+			this.#ports.operations.accept({ kind: "agent_exited", token, agentId });
 			return;
 		}
 		const observation = reconciliation.observations.find(
@@ -336,7 +370,7 @@ export class AgentEffects {
 			return;
 		}
 		this.#ports.operations.accept({
-			type: "agent_status_changed",
+			kind: "agent_status_changed",
 			token,
 			agentId,
 			status: observation.status,
@@ -344,37 +378,15 @@ export class AgentEffects {
 	}
 
 	/**
-	 * Refuse an operation, and say why *where its subject is*.
-	 *
-	 * `operation_failed` is the coordinator's whole vocabulary for "this did
-	 * not happen": it consumes the token so nothing is left pending, and it
-	 * carries no reason, because the reason is not the model's to know. Sent on
-	 * its own it produces a row that quietly never appears — which is how
-	 * "I picked Codex and nothing happened" became unanswerable.
-	 *
-	 * So the two go together, always, through this one call: the reason to a
-	 * surface, the token back to the coordinator. A caller that accepts
-	 * `operation_failed` directly is a caller that has decided the person does
-	 * not need to know, and none of them has.
-	 *
-	 * **Which surface is the subject's, and the subject is known here.** A
-	 * failure about one Agent — its session is gone, the runtime cannot be
-	 * reached for it — belongs in that Agent's own pane, where the thing it is
-	 * about is on screen; a failure about one workspace belongs in that
-	 * workspace's surface. Only a failure with no subject to stand on — the
-	 * tmux server unreachable for everything, the control socket, the settings
-	 * file — is the application speaking, and only those are app-wide alerts.
-	 *
-	 * This used to publish `agent_runtime_unavailable` for every refusal there
-	 * is, so a missing profile, a closed workspace and a tmux that would not
-	 * answer all produced one banner across the whole window, all three
-	 * blaming a runtime, none of them naming what they were about.
+	 * Refuse an operation, and say why where its subject is: always together,
+	 * through this one call. `operation_failed` on its own is a row that quietly
+	 * never appears, and "I picked Codex and nothing happened" cannot be answered.
 	 */
 	#failOperation(token: OperationToken, failure: OperationRefusal): void {
 		const said = this.#reportFailure(failure);
 		this.#ports.operations.accept(
 			{
-				type: "operation_failed",
+				kind: "operation_failed",
 				token,
 				failure: refusalWire(failure),
 			},
@@ -383,12 +395,9 @@ export class AgentEffects {
 	}
 
 	/**
-	 * Deliver a failure to its subject's surface. The one router; exhaustive.
-	 *
-	 * The renderer decides nothing. A page that had to work out whether a
-	 * failure was about an Agent would be a second copy of a rule main already
-	 * knows the answer to, and the two would disagree the first time a new
-	 * raising site forgot one of them.
+	 * Deliver a failure to its subject's surface (`agentFailure.ts`). No page
+	 * works out whose a failure is: it would disagree with main the first time a
+	 * raising site forgot one.
 	 *
 	 * Answers with the notice it was drawn as, when it was drawn as one.
 	 */

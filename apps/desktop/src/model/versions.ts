@@ -1,4 +1,4 @@
-/** Whether `version`, by its numbers, is `since` or later; a number it does not give is 0. */
+/** A number `version` does not give is 0. */
 export function numbersAtLeast(
   version: readonly number[],
   since: readonly number[],
@@ -10,7 +10,7 @@ export function numbersAtLeast(
   return true;
 }
 
-/** Whether the program's `version` is `since` or later. One that does not start as three numbers is not. */
+/** A `version` that does not start as three numbers is not. */
 export function atLeast(
   version: string | undefined,
   since: readonly [number, number, number],

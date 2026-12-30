@@ -1,10 +1,3 @@
-/**
- * Which key, button or swipe is Back or Forward, and on which surface.
- *
- * From the keyboard they are only after the prefix: every key without it is
- * the page's. The surface decides whose history the pointer's gestures walk.
- */
-
 import { region, readPressed } from "./chords.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -20,8 +13,8 @@ import { MainKeymap } from "../../model/keybindings.js";
 import type { NavigationDirection } from "../../model/navigationHistory.js";
 
 /**
- * What a keystroke on `surface` does to the app's history in DevHub's
- * default table, read as main's layer reads it (`keyboard.ts`).
+ * What a keystroke on `surface` does to the app's history in DevHub's default
+ * table.
  */
 function historyDirectionFor(
 	surface: KeySurface,
@@ -40,7 +33,6 @@ function historyDirectionFor(
 	return undefined;
 }
 
-/** A page of somebody else's: a browser tab's. */
 const PAGE: KeySurface = { url: "https://example.com/docs" };
 
 function stroke(key: string, overrides: Partial<KeyInput> = {}): KeyInput {

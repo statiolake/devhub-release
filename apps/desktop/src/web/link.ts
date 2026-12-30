@@ -2,24 +2,6 @@
  * The page's way to DevHub (`docs/web-ui.md`, "When the phone is out of
  * touch"): the one stream of pushes, opened again whenever it is lost, and
  * whether what is on screen is current.
- *
- * What the page draws is what the stream last said, so it is current only
- * while the stream is heard. DevHub says `alive` on it every
- * `STREAM_HEARTBEAT_MS`; a stream silent for longer is lost, whatever the
- * browser says of it, and until another one is open and everything it had to
- * say has come, the page is behind and says so.
- *
- * Silence is waited for only when nothing gives a reason to ask. A phone
- * unlocked, a network that came back, a call that got no answer: each is a
- * doubt, and the page asks at once (`streamAlive`). The answer comes on the
- * stream, which is what is in question, and names the question: what the
- * phone's network had in store from before it slept answers nothing.
- *
- * What the browser asks on after a phone slept may be as dead as the stream,
- * so the page asks on several connections (`reach.ts`), and one that is
- * answered tells of the stream too: DevHub says its word there before it
- * answers here. A stream that has not brought it by then, and a little, is
- * lost, and the next one is opened at once: that DevHub is there is known.
  */
 
 import { sameJson } from "../model/jsonValue";
@@ -38,7 +20,6 @@ import { listenedFor } from "./listenedFor";
 import type { StartStanding, StreamAsked } from "./pageStart";
 import type { Reached } from "./reach";
 
-/** How long an open stream may be silent before it is lost. */
 export const SILENCE_MS = STREAM_HEARTBEAT_MS + 10_000;
 /**
  * How long a stream being opened may take to say its first word, by how often
@@ -46,25 +27,18 @@ export const SILENCE_MS = STREAM_HEARTBEAT_MS + 10_000;
  * longest, for what the page is made of is on its way too.
  */
 export const OPEN_MS = [2_000, 5_000, 10_000] as const;
-/**
- * How long after DevHub says it has said its word on the stream the word may
- * still come: no less than this, and on a slow network as long as that answer
- * took.
- */
+/** The least a word may come after DevHub says it has said it. */
 export const WORD_MS = 250;
-/** How long the page waits before it tries again, by how often it has failed. */
 export const TRY_AGAIN_MS = [0, 1_000, 2_000, 4_000, 8_000, 15_000] as const;
-/** How long the page may be behind before why is a notice, not only a word in the bar. */
 export const SAID_WHY_AFTER_MS = 8_000;
 
 export type LinkState =
   | { readonly kind: "current" }
   | {
-      /** What is on screen may have changed since; the page is getting back. */
+      /** What is on screen may have changed since. */
       readonly kind: "behind";
-      /** When it was last known to be current. */
       readonly since: number;
-      /** Why the last try failed, once it has lasted long enough to say. */
+      /** Absent until it has lasted long enough to say. */
       readonly reason?: string;
     }
   | {
@@ -75,12 +49,10 @@ export type LinkState =
       readonly anotherBuild: boolean;
     };
 
-/** The page's one stream of pushes. */
 export interface PushStream {
   /** The open stream's id, once there is one: attaching names it. */
   id(): Promise<string>;
   on(channel: string, listener: (payload: unknown) => void): () => void;
-  /** Listen to a state (`ipc/calls.ts`): as it stands, once DevHub has said it, and each time it changes. */
   onState(channel: string, listener: (value: unknown) => void): () => void;
   /**
    * The stream is a new one (a drop, a phone waking up): what the old one
@@ -90,7 +62,6 @@ export interface PushStream {
   onReopened(listener: () => void | Promise<unknown>): () => void;
 }
 
-/** A stream being opened, or open (`eventStream.ts`). */
 export interface LinkStream {
   onmessage: ((message: { readonly data: string }) => void) | null;
   /** It could not be opened, or has ended; not called once it is closed. */
@@ -99,11 +70,14 @@ export interface LinkStream {
 }
 
 export interface LinkOptions {
-  /** Opens a stream; `has`: the versions of the states the page has, which are not said again. */
+  /** `has`: the versions of the states the page has, which are not said again. */
   readonly open: (has: readonly string[]) => LinkStream;
-  /** Whether DevHub answers, and whether this phone is signed in: within a few seconds, unless `signal` calls it off. */
+  /**
+   * Whether DevHub answers, and whether this phone is signed in. `signal` calls
+   * it off.
+   */
   readonly check: (signal: AbortSignal) => Promise<StartStanding>;
-  /** Asks DevHub to say `question` back on the stream `id`; likewise. */
+  /** Asks DevHub to say `question` back on the stream `id`. */
   readonly ask: (
     id: string,
     question: string,
@@ -148,14 +122,11 @@ export class Link implements PushStream {
   /** The run of DevHub the stream is of, and the one the page began with. */
   #run: string | undefined;
   #first: string | undefined;
-  /** DevHub is of another build than the page. */
   #anotherBuild = false;
   #callOff: () => void = () => undefined;
-  /** What DevHub is being asked, on every connection it is asked on. */
   #asking: AbortController | undefined;
   #again: ReturnType<typeof setTimeout> | undefined;
 
-  // What the page says of itself.
   #state: LinkState = { kind: "behind", since: Date.now() };
   #heard = Date.now();
   /** When what is on screen was last current; absent while it is. */
@@ -175,14 +146,14 @@ export class Link implements PushStream {
     return this.#watchers.add(listener);
   };
 
-  /** Opens the first stream: the page has just heard that it is signed in. */
+  /** The page has just heard that it is signed in. */
   begin(): void {
     this.#letGo();
     this.#countLong();
     this.#open(Math.max(...OPEN_MS));
   }
 
-  /** Tries now, because the person says so: what it said of the last try goes with it. */
+  /** The person says so: what was said of the last try goes with it. */
   readonly connect = (): void => {
     if (this.#phase === "ended") return;
     if (this.#since !== undefined) this.#countLong();
@@ -190,16 +161,18 @@ export class Link implements PushStream {
     void this.#connect();
   };
 
-  /** The sign-in ended: nothing more is opened or heard. */
   end(): void {
     this.#letGo();
     clearTimeout(this.#longTimer);
     this.#phase = "ended";
   }
 
-  /** The stream is open, and nothing doubts it. */
   #isHeard(): boolean {
     return this.#phase === "open" && this.#question === undefined;
+  }
+
+  #wakeWaiters(): void {
+    for (const resolve of this.#openWaiters.splice(0)) resolve();
   }
 
   /**
@@ -209,22 +182,25 @@ export class Link implements PushStream {
   readonly anotherBuild = (): void => {
     this.end();
     this.#anotherBuild = true;
-    for (const resolve of this.#openWaiters.splice(0)) resolve();
+    this.#wakeWaiters();
     this.#since ??= this.#heard;
     this.#say();
   };
 
-  /** Something gives reason to think the stream is gone: ask it now. One that is known to be is tried again in its time. */
+  /** One known to be gone is tried again in its time. */
   readonly doubt = (): void => {
     if (this.#isHeard()) void this.#ask();
   };
 
-  /** DevHub answered something the page asked it: it is there again, and nothing is to be waited for. */
+  /** DevHub answered something the page asked it: nothing is to be waited for. */
   readonly answered = (): void => {
     if (this.#phase === "waiting") void this.#connect();
   };
 
-  /** The page is on screen again, perhaps after hours, or the phone on a network: what was being asked was asked before that. */
+  /**
+   * What was being asked was asked before the phone slept, or was on another
+   * network.
+   */
   readonly shown = (): void => {
     if (this.#phase === "open") void this.#ask();
     else this.connect();
@@ -240,7 +216,6 @@ export class Link implements PushStream {
       : new Promise((resolve) => this.#openWaiters.push(resolve));
   }
 
-  /** The run of DevHub last heard from. */
   get run(): string | undefined {
     return this.#run;
   }
@@ -302,7 +277,7 @@ export class Link implements PushStream {
     else this.#outOfReach(standing);
   }
 
-  /** What calls off what DevHub is asked now: what it was asked before is. */
+  /** Calls off what DevHub was asked before. */
   #askAnew(): AbortSignal {
     this.#asking?.abort();
     this.#asking = new AbortController();
@@ -324,7 +299,6 @@ export class Link implements PushStream {
     this.#options.onSignedOut(standing.message);
   }
 
-  /** The stream is lost, and DevHub is there: another one. */
   #next(): void {
     this.#letGo();
     this.#open();
@@ -350,7 +324,6 @@ export class Link implements PushStream {
     const { channel, payload, version } = wireParse(data) as {
       channel: string;
       payload: unknown;
-      /** Of a state: which it is. */
       version?: string;
     };
     if (this.#question === undefined) this.#wasHeard();
@@ -387,7 +360,7 @@ export class Link implements PushStream {
     this.#why = undefined;
     this.#run = run;
     this.#first ??= run;
-    for (const resolve of this.#openWaiters.splice(0)) resolve();
+    this.#wakeWaiters();
     if (this.#since === undefined) return;
     const turn = this.#turn;
     void Promise.resolve(this.#owed).then(() => {
@@ -398,7 +371,6 @@ export class Link implements PushStream {
     });
   }
 
-  /** The stream, or the try at one, came to nothing: another, in a while. */
   #lost(why: string): void {
     this.#letGo();
     this.#phase = "waiting";
@@ -425,7 +397,6 @@ export class Link implements PushStream {
     this.#owed = undefined;
   }
 
-  /** Hear something within `ms`, or the stream is lost. */
   #within(ms: number, why: string): void {
     this.#callOff();
     this.#callOff = listenedFor(ms, () => this.#lost(why));
@@ -448,7 +419,6 @@ export class Link implements PushStream {
     }, SAID_WHY_AFTER_MS);
   }
 
-  /** Draws what is known now, if it is not what is drawn. */
   #say(): void {
     const since = this.#since;
     const next: LinkState =

@@ -1,15 +1,8 @@
 /**
- * The terminal surface's main-process service.
- *
- * It is the only place terminal IPC is registered. Attaches and detaches
- * arrive as `ipcMain.handle` calls and are answered with a result value; the
- * control client itself runs in the pty host (`main/ptyHost/`), and what it
- * and the page say to each other passes over the page's own port to it, not
+ * The terminal surfaces' IPC: attach, detach and restart. What a surface key
+ * means is the model's to say (`SurfaceResolver`). What the page and its view
+ * in the pty host say to each other passes over the page's own port to it, not
  * through here.
- *
- * What it does *not* do is decide what a surface means: the surface key names
- * a place in DevHub's model, and the model owns the answer. This service asks
- * for the terminal target and refuses the request when there is none.
  */
 
 import { documentsHeld } from "../pageDocument.js";
@@ -45,10 +38,8 @@ import {
 } from "./failedAttaches.js";
 
 /**
- * What a surface key means.
- *
- * `undefined` means the key names no terminal DevHub currently has — a
- * workspace that was removed, or a stale key from a page that has not caught up.
+ * `undefined`: the key names no terminal DevHub has now: a Workspace that was
+ * removed, or a stale key from a page that has not caught up.
  */
 export type SurfaceResolver = (
 	surfaceKey: string,
@@ -57,21 +48,13 @@ export type SurfaceResolver = (
 export interface TerminalServiceOptions
 	extends Pick<TerminalSurfacesOptions, "runtimeFor" | "made"> {
 	readonly resolveSurface: SurfaceResolver;
-	/** A client ended on its own (`AttachmentManagerOptions.onEndedByItself`). */
 	readonly onEndedByItself?: AttachmentManagerOptions["onEndedByItself"];
-	/** Where every client runs (`main/ptyHost/`). */
 	readonly ptyHost: PtyHostClient;
 }
 
 export interface TerminalService {
-	/** Detaches every client and unregisters the IPC handlers. */
 	dispose(): void;
-	/**
-	 * "Restart Terminals" (`restart_terminals`, and the action on a terminal
-	 * that could not attach): the pty host is started afresh
-	 * (`PtyHostClient.restart`) and every page is told, so each surface
-	 * attaches its control client again. tmux keeps the sessions.
-	 */
+	/** "Restart Terminals" (`docs/terminal-mode.md`, "Where the view runs"). */
 	restart(): void;
 	readonly attachmentCount: number;
 	readonly surfaces: TerminalSurfaces;
@@ -83,18 +66,16 @@ function ok<T>(value: T): TerminalResult<T> {
 
 /**
  * A refusal the contract has a code for becomes a value; anything else is a
- * defect in this process and is left to the root handler. Exported for its
- * test (`shell/appControllerQuit.test.ts`).
+ * defect in this process and is left to the root handler.
  */
 export function terminalRefused<T>(failure: unknown): TerminalResult<T> {
 	if (failure instanceof TerminalFailure) {
-		// The wire carries the code and summary only; why is said here. One
-		// that was cancelled is no fault.
+		// The wire has the code and summary only, so why is said here. One that was
+		// cancelled is no fault.
 		if (failure.cause !== undefined && !isCancellation(failure.cause)) {
 			const why = failureStack(failure.cause);
-			// A request in flight once the shutdown lets go of the runtimes ends
-			// on that (`shell/lifecycle.ts`), and there is no page left to
-			// answer. Before that, while it stops, a failure is a failure.
+			// A request in flight as the shutdown lets go of the runtimes ends on
+			// that, and there is no page left to answer.
 			if (!saidAsQuit(`a terminal request ended on: ${failure.code}: ${why}`))
 				console.error(`[devhub] terminal ${failure.code}:`, why);
 		}
@@ -122,17 +103,13 @@ export function registerTerminalService(
 	});
 
 	/**
-	 * The page a request came from, and only the page.
-	 *
-	 * Which surface it is about is the surface key, which every request already
-	 * carries: the two together are what the attachment ledger owns by. The
-	 * channel id is not part of it — it addresses the client's messages to one
-	 * mounted surface, and a surface that remounts gets a new one while
-	 * remaining the same surface of the same page.
+	 * The page a request came from, and only the page: with the surface key it is
+	 * what the attachment ledger owns by. The channel id is not part of it: a
+	 * surface that remounts gets a new one and is still the same surface of the
+	 * same page.
 	 */
 	const viewLabel = (page: WebContents) => String(page.id);
 
-	/** See `failedAttaches.ts`. */
 	const failed = new FailedAttaches<WebContents>();
 	const pages = {
 		gone: (page: WebContents) => page.isDestroyed(),
@@ -154,17 +131,10 @@ export function registerTerminalService(
 		return target;
 	};
 
-	/**
-	 * A page that goes away takes its clients with it. Without this the tmux
-	 * client of a closed window would keep running with nobody reading it — the
-	 * session is unaffected either way.
-	 */
 	const watch = documentsHeld((sender) => () => {
-		// One call: the page is the label, and every surface it held is
-		// released by it. Nothing here keeps a list of mounted surfaces to
-		// fall out of step with the ledger.
-		// The next document of the same web contents attaches afresh, on a new
-		// port to the pty host.
+		// Every surface the page held is released by its label: no list of mounted
+		// surfaces is kept here, to fall out of step with the ledger. The next
+		// document of the same web contents attaches afresh, on a new port.
 		failed.pageGone(sender);
 		surfaces.detachView(viewLabel(sender));
 		ptyHost.pageGone(sender);
@@ -225,10 +195,6 @@ export function registerTerminalService(
 			restart();
 		},
 	});
-
-	// Quit detaches every client (`dispose`, a step of the shutdown,
-	// `shell/lifecycle.ts`). The tmux sessions stay: that is the whole point of
-	// the runtime, and they are what the next launch attaches to.
 
 	return {
 		surfaces,

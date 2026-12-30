@@ -1,17 +1,8 @@
-// What the window's document may frame and be granted, in the real app:
-// DevHub from this checkout on the harness profile (`test/harness/app.mjs`).
-//
-// - A frame put in the document loads only DevHub's own frames: the
-//   diagrams frame (`devhub-app://diagrams`) loads; a web page does not (the
-//   shell's `will-frame-navigate`, `main/shell/externalLinks.ts`, and its
-//   policy's `frame-src`, `index.html`). The web page's server is never
-//   asked.
-// - No `<webview>` exists in the document or any frame of it: a browser
-//   tab's page is a view main lays over the window (`main/browser/tabViews.ts`).
-// - The default session grants a page nothing it asks for by itself
-//   (`main/shell/defaultPermissions.ts`).
-//
-//   scripts/with-xvfb.sh node test/app/shell-security.mjs   (after the build)
+// What the window's document may frame and be granted, in the real app: DevHub's
+// own frames alone (`main/shell/externalLinks.ts`, and `index.html`'s
+// `frame-src`), no `<webview>` anywhere (`docs/browser.md`), and of the default
+// session nothing a page asks for by itself
+// (`main/shell/defaultPermissions.ts`).
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -23,12 +14,12 @@ import {
   originOf,
   sendPage,
 } from "../harness/drive.mjs";
+import { DIAGRAMS_PAGE } from "../../src/model/origins.ts";
 
-const run = await newRun("dh-sec-");
+const run = await newRun();
 const { port } = run;
 const { check } = run;
 const { targets, drawn } = windowOf(port);
-// The web page a frame must not load: it says when it is asked.
 let asked = 0;
 const web = createServer((_req, res) => {
   asked += 1;
@@ -47,7 +38,7 @@ try {
     "a frame in the document loads the diagrams frame and never a web page",
     async () => {
       await doc.evaluate(`(() => {
-        for (const [id, src] of [["web", ${JSON.stringify(webUrl)}], ["diagrams", "devhub-app://diagrams/mermaid-frame.html"]]) {
+        for (const [id, src] of [["web", ${JSON.stringify(webUrl)}], ["diagrams", ${JSON.stringify(DIAGRAMS_PAGE)}]]) {
           const frame = document.createElement("iframe");
           frame.id = "probe-" + id;
           frame.src = src;
@@ -57,9 +48,7 @@ try {
       })()`);
       const diagrams = await until("the diagrams frame loaded", async () =>
         (await targets()).find(
-          (t) =>
-            t.type === "iframe" &&
-            t.url.startsWith("devhub-app://diagrams/mermaid-frame.html"),
+          (t) => t.type === "iframe" && t.url.startsWith(DIAGRAMS_PAGE),
         ),
       );
       await sleep(1500);
@@ -70,7 +59,6 @@ try {
         "no frame shows the web page",
       );
 
-      // S2: neither a frame of the document nor the document has a <webview>.
       const frame = await cdp(diagrams.webSocketDebuggerUrl);
       const kind = await frame.evaluate(
         `typeof document.createElement("webview").getWebContentsId`,

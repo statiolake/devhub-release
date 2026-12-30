@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""The parts of build_whisper.py that decide, without building anything.
-
-What is pinned, what a cache entry is filed under, and when a directory counts
-as a recogniser to bundle. The build itself runs only on a Mac; these run
-anywhere.
-
-    python3 -m unittest discover -s scripts -p "*_test.py"
-"""
 
 from __future__ import annotations
 
@@ -26,7 +18,6 @@ class Pins(unittest.TestCase):
 
 	def test_installs_no_model_unless_told_to(self) -> None:
 		self.assertEqual(bw.DEFAULT_MODEL, "ggml-small.bin")
-		# whisper.cpp's models/README.md at v1.9.4.
 		self.assertEqual(bw.MODELS["ggml-small.bin"].sha1, "55356645c2b361a969dfd0ef2c5a50d530afd8d5")
 		self.assertIsNone(bw.chosen_model({}))
 		self.assertEqual(

@@ -5,7 +5,7 @@
 
 import { hasWords } from "./hasWords.js";
 import { UNIT_MS } from "./interval.js";
-import { isRecord } from "./record.js";
+import { isRecord, asString } from "./record.js";
 import {
   programOf,
   type KnownCliKind,
@@ -13,9 +13,8 @@ import {
 } from "./agentProfile.js";
 
 /**
- * When a usage limit lifts, as a CLI's failure says it (`usageLimitSaid`):
- * an instant, a clock time (the next one after the failure was seen, in
- * the machine's local time), or a span from then.
+ * A `clock` time is the next one after the failure was seen, in the machine's
+ * local time; `in` counts from when it was seen.
  */
 export type LimitResetSaid =
   | { readonly kind: "at"; readonly at: number }
@@ -24,18 +23,14 @@ export type LimitResetSaid =
 
 /**
  * Whether a failed turn's words are its CLI's usage-limit message, and when
- * they say it lifts (`reset`, absent: they do not say). The one place a
- * usage limit is read from text, beside the structured readings
- * (`usedUpReset`, the adapters' signals, `TurnStopped`), which come first wherever
- * they exist:
- *
- * - Codex: "You've hit your usage limit. … try again at 5:18 AM." (or
- *   "try again in 2 hours 5 minutes");
- * - Claude Code: "Claude AI usage limit reached|1760000000" (the reset in
- *   epoch seconds), "5-hour limit reached ∙ resets 3pm", "You've hit your
- *   limit · resets 5:30am (Asia/Tokyo)".
- *
- * Undefined: not a usage-limit message — the failure stays what it is.
+ * they say it lifts (`reset`; absent: they do not say). The structured readings
+ * (`usedUpReset`, the adapters' signals, `TurnStopped`) come first wherever
+ * they exist.
+ * - Codex: "You've hit your usage limit. … try again at 5:18 AM." (or "try
+ *   again in 2 hours 5 minutes");
+ * - Claude Code: "Claude AI usage limit reached|1760000000" (the reset in epoch
+ *   seconds), "5-hour limit reached ∙ resets 3pm", "You've hit your limit ·
+ *   resets 5:30am (Asia/Tokyo)".
  */
 export function usageLimitSaid(
   text: string | undefined,
@@ -78,20 +73,17 @@ export function usageLimitSaid(
   return {};
 }
 
-/** A failure as it is shown, and the whole of it where that is more than its words. */
 export interface FailureSaid {
-  /** What it says, in words; undefined: nothing in it is. */
+  /** Undefined: nothing in it is words. */
   readonly words: string | undefined;
   /** The whole text, when `words` is only part of it. */
   readonly raw?: string;
 }
 
 /**
- * What a CLI's failure says in words. Several print the provider's reply as it
- * came ("API Error: 529 {"type":"error","error":{…,"message":"Overloaded"}}"):
- * the words before it and the message in it are what the person reads, and the
- * reply itself is kept whole beside them (`raw`). A text with no such reply is
- * its own words.
+ * Several CLIs print the provider's reply as it came ("API Error: 529
+ * {"type":"error","error":{…,"message":"Overloaded"}}"): its words are what
+ * stands before the reply and the message in it.
  */
 export function failureSaid(text: string): FailureSaid {
   const start = text.indexOf("{");
@@ -114,41 +106,31 @@ export function failureSaid(text: string): FailureSaid {
   };
 }
 
-/** The same where a sentence quotes it: its words, else the text itself. */
 export function inWords(text: string): string {
   return failureSaid(text).words ?? text;
 }
 
-/** The message of a provider's reply: `error.message`, `message` or `error`, itself a reply or its words. */
 function messageIn(reply: unknown): string | undefined {
   if (!isRecord(reply)) return undefined;
   const { error, message } = reply as {
     readonly error?: unknown;
     readonly message?: unknown;
   };
-  const said =
-    messageIn(error) ??
-    (typeof message === "string" ? message : undefined) ??
-    (typeof error === "string" ? error : undefined);
+  const said = messageIn(error) ?? asString(message) ?? asString(error);
   return hasWords(said) ? failureSaid(said.trim()).words : undefined;
 }
 
 /**
- * Whether a provider's refusal, in its own words, says the agent is not
- * signed in: its sign-in is missing, expired or revoked, and only the
- * person signing in again gets past it. The one place it is read from
- * text, beside the structured signals the adapters read first (Claude's
- * `authentication_failed`, Codex's `unauthorized` and `account/read`):
- * the writer every adapter draws by reads a refusal of the provider's
- * (never a tool's output) through it (`TranscriptWriter.signInRefused`), so a
- * sign-in stop is the same condition (`ConversationFailure` `not_signed_in`)
- * whichever CLI said it, and in whichever words:
- *
+ * Whether a provider's refusal, in its own words, says the agent is not signed
+ * in: its sign-in is missing, expired or revoked, and only the person signing
+ * in again gets past it. The adapters read the structured signals first
+ * (Claude's `authentication_failed`, Codex's `unauthorized` and
+ * `account/read`), and never give it a tool's output.
  * - Claude Code: "Invalid API key · Please run /login", "OAuth token has
- *   expired. Please obtain a new token or refresh your existing token.",
- *   "API Error: 401 … authentication_error";
- * - Codex: "Your access token could not be refreshed because your refresh
- *   token has expired. Please log out and sign in again.";
+ *   expired. Please obtain a new token or refresh your existing token.", "API
+ *   Error: 401 … authentication_error";
+ * - Codex: "Your access token could not be refreshed because your refresh token
+ *   has expired. Please log out and sign in again.";
  * - OpenCode, Cursor (ACP): "Authentication required", "Unauthorized".
  */
 export function signInSaid(text: string | undefined): boolean {
@@ -172,7 +154,7 @@ export function signInSaid(text: string | undefined): boolean {
   );
 }
 
-/** What each vendor's CLI is given to sign in, as documented: the arguments of its program (`programOf`). */
+/** As each vendor documents it: the arguments of its program (`programOf`). */
 const SIGN_IN: Readonly<Record<KnownCliKind, readonly string[]>> = {
   claude: ["auth", "login"],
   codex: ["login"],
@@ -181,11 +163,10 @@ const SIGN_IN: Readonly<Record<KnownCliKind, readonly string[]>> = {
 };
 
 /**
- * What the CLI of `kind` (a profile's kind) is given to sign in, in a
- * terminal on the agent's machine (`main/shell/agentCliTerminal.ts`).
- * Undefined where DevHub knows no command of its own for it: an `acp`
- * profile's command is the agent's protocol server, and the person's own
- * program has whatever sign-in it has.
+ * What the CLI of `kind` is given to sign in, in a terminal on the agent's
+ * machine. Undefined where DevHub knows no command for it: an `acp` profile's
+ * command is the agent's protocol server, and the person's own program has
+ * whatever sign-in it has.
  */
 export function signInArguments(
   kind: AgentProfileKind,
@@ -193,11 +174,7 @@ export function signInArguments(
   return (SIGN_IN as Readonly<Record<string, readonly string[]>>)[kind];
 }
 
-/**
- * The documented command that signs CLI `kind` in, as DevHub tells it to the
- * person when the provider says the agent is not signed in. DevHub never
- * signs in itself.
- */
+/** For the person: DevHub never signs in itself. */
 export function signInCommand(kind: AgentProfileKind): string {
   const program = programOf(kind);
   const given = signInArguments(kind);
@@ -208,7 +185,10 @@ export function signInCommand(kind: AgentProfileKind): string {
     : `${kind} のサインイン`;
 }
 
-/** What else signs a vendor's CLI in, or what its sign-in asks: after the command, and after signing in. */
+/**
+ * What else signs a vendor's CLI in, said after the command, or what its
+ * sign-in asks, said after signing in.
+ */
 const SIGN_IN_NOTES: ReadonlyMap<
   string,
   { readonly command?: string; readonly done?: string }
@@ -223,10 +203,6 @@ const SIGN_IN_NOTES: ReadonlyMap<
   ],
 ]);
 
-/**
- * What the person does about CLI `kind` not being signed in, after which
- * Retry gets past it (`TranscriptWriter.notSignedIn`).
- */
 export function signInHow(kind: AgentProfileKind): string {
   const note = SIGN_IN_NOTES.get(kind);
   const how =
@@ -238,10 +214,9 @@ export function signInHow(kind: AgentProfileKind): string {
 
 /**
  * Whether an API error is Anthropic's "no credit left": a 400
- * `invalid_request_error` (the CLI says `invalid_request`, or
- * `billing_error`) whose text says the credit balance is too low ("Your
- * credit balance is too low to access the Anthropic API…", Claude Code's
- * "Credit balance too low · Add funds: …").
+ * `invalid_request_error`, which the CLI calls `invalid_request` or
+ * `billing_error` ("Your credit balance is too low to access the Anthropic
+ * API…", Claude Code's "Credit balance too low · Add funds: …").
  */
 export function creditRefusal(error: string, text: string): boolean {
   return (

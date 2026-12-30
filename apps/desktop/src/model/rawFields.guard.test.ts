@@ -1,15 +1,14 @@
 /**
  * A question with an owner is asked of it, not of the raw fields it reads: a
- * second comparison of the same field is a second answer, which stays as it is
- * when the first one changes (what counts as the person's own terminal, as a
- * state read whole). Only what a comparison of its own could be mistaken for
- * the owner's is here; a type says the rest.
+ * second comparison of the same field stays as it is when the first one
+ * changes. Only what a comparison of its own could be mistaken for the owner's
+ * is here; a type says the rest.
  */
 
 import { describe, expect, it } from "vitest";
 import { shippedSources, withoutComments } from "./sourceImports.testKit.js";
 
-/** What is asked, the file whose function answers it, and the comparison only that file makes. */
+/** `raw` is the comparison only the file of `owner` makes. */
 const ASKED: readonly {
   readonly ask: string;
   readonly owner: string;
@@ -17,6 +16,21 @@ const ASKED: readonly {
   /** A file that cannot ask the owner. */
   readonly apart?: string;
 }[] = [
+  {
+    ask: "isItemRead",
+    owner: "model/github.ts",
+    raw: /\b(?:item|issue|pull)\??\.state [!=]== undefined/u,
+  },
+  {
+    ask: "isPullRead",
+    owner: "model/github.ts",
+    raw: /\bitem\??\.pull [!=]== undefined|\)\?\.pull [!=]== undefined/u,
+  },
+  {
+    ask: "cannotTake",
+    owner: "model/requestChoices.ts",
+    raw: /![\w.]*\bchoice\.takesText\b/u,
+  },
   {
     ask: "provesPerson",
     owner: "model/personGives.ts",
@@ -70,6 +84,18 @@ const ASKED: readonly {
     raw: /[!=]== "unexpected_failure"/u,
   },
   {
+    ask: "hasEnded",
+    owner: "main/pty/ptyServer.ts",
+    raw: /\b(?:pty|one|window)\.exited [!=]== undefined/u,
+    // It carries the ending itself.
+    apart: "main/pane/terminalPages.ts",
+  },
+  {
+    ask: "isPhones",
+    owner: "ipc/calls.ts",
+    raw: /\bphone [!=]== undefined/u,
+  },
+  {
     ask: "isCompose",
     owner: "main/runtime/worktreeMount.ts",
     raw: /"dockerComposeFile"\] [!=]==/u,
@@ -82,8 +108,8 @@ describe("a question with an owner", () => {
     code: withoutComments(text),
   }));
   it.each(ASKED)("$ask is asked of $owner alone", ({ raw, owner, apart }) => {
-    // The owner among them: a comparison written another way would leave the
-    // rule holding nothing.
+    // The owner is among them: written another way, its own comparison would
+    // leave the rule holding nothing.
     expect(
       sources
         .filter(({ code }) => raw.test(code))

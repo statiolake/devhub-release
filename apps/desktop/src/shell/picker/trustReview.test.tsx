@@ -1,12 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The one trust question: every pending repository, folder and MCP server as
- * a checkbox, none checked to begin with, answered with the keyboard alone,
- * a repository or folder trusted alone or as everything under a folder above
- * it, and joined by what arrives while it stands.
- */
-
 import { anNpxPackage } from "../../model/mcpIdentity.testKit";
 import { anAgentId } from "../../model/ids.testKit";
 import type { AgentId } from "../../model/ids";
@@ -22,7 +15,7 @@ import { loneFolder } from "../../model/trust.testKit";
 afterEach(cleanup);
 
 const agent = (name: AgentId) =>
-  ({ name, waits: "agent", agentId: name }) as const;
+  ({ name, kind: "agent", agentId: name }) as const;
 
 /** What the facts under `row` say, by label. */
 const facts = (row: HTMLElement) =>
@@ -176,7 +169,7 @@ describe("the trust question", () => {
             entries: [
               {
                 item: { ...item, because },
-                requesters: [{ name: "ビルド", waits: "build" }],
+                requesters: [{ name: "ビルド", kind: "build" }],
               },
             ],
           }}
@@ -279,7 +272,7 @@ describe("the trust question", () => {
         review={{
           sheetId: "b1",
           entries: [
-            { item: folder, requesters: [{ name: "x", waits: "build" }] },
+            { item: folder, requesters: [{ name: "x", kind: "build" }] },
           ],
         }}
         onAnswer={vi.fn()}
@@ -301,7 +294,7 @@ describe("the trust question", () => {
             {
               item: folder,
               requesters: [
-                { name: "x", waits: "editor" },
+                { name: "x", kind: "editor" },
                 agent(anAgentId("A")),
               ],
             },

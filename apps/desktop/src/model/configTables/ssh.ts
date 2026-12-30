@@ -1,3 +1,10 @@
+import {
+  PASSPHRASE_KEPT,
+  PASSWORD_IS_A_LOGIN,
+  NOTHING_WITHOUT_GRANT,
+  SIGNED_BY_DEVHUB,
+  AGENT_CHOSEN,
+} from "../sshWords.js";
 import { SECRET_REFERENCE } from "./secrets.js";
 import { ONE_PASSWORD_AGENT, SECRETS_PAGE } from "../secretRef.js";
 import { EACH_SSH, SSH_GRANTS, grantCommand, grantLabel } from "../grants.js";
@@ -13,12 +20,13 @@ import {
 
 const TEXT = { type: "string" } as const;
 
-/** `[[ssh.keys]]`: the keys DevHub's own agent holds (`model/sshKeys.ts`). */
 const SSH_KEYS = {
+  kind: "list",
   header: "[[ssh.keys]]",
   docs: "docs/secrets.md",
-  note: `SSH の鍵。値はどこにも書かない: key は秘密鍵の中身を保存した参照、passphrase はパスフレーズの参照。key の鍵は DevHub 自身の SSH エージェントが署名のたびに参照から読んでメモリの中で署名し（ディスクに書かず、渡さない）、passphrase のある file の鍵も DevHub のエージェントがファイルを読んで復号し、署名する（パスフレーズは ssh にも誰にも渡さない）。SSH のパスワードは [credentials] sources のログイン情報で、オリジンは ssh://<ホスト>。DevHub 自身の SSH ワークスペースの接続は、ここの鍵と合うパスワードを承認なしで使う。エージェントの ssh が使うには「${grantLabel("ssh")}」の許可（[ssh] agent_access）が要り、${EACH_SSH}（許可のないエージェントの ssh には署名せず、鍵のコメントでそう伝える）。\n\n\`\`\`toml\n[[ssh.keys]]\nkey = "devhub://ssh/deploy"\npassphrase = "devhub://ssh/deploy-pass"\nhosts = ["build.example.com"]\n\n[[ssh.keys]]\nfile = "~/.ssh/id_ed25519"\npassphrase = "op://Private/Laptop SSH/passphrase"\n\`\`\``,
+  note: `SSH の鍵。値はどこにも書かない: key は秘密鍵の中身を保存した参照、passphrase はパスフレーズの参照。key の鍵と、passphrase のある file の鍵は、DevHub 自身の SSH エージェントがメモリの中で開いて署名する。${PASSPHRASE_KEPT}。SSH の${PASSWORD_IS_A_LOGIN}。DevHub 自身の SSH ワークスペースの接続は、ここの鍵と合うパスワードを承認なしで使う。エージェントの ssh が使うには「${grantLabel("ssh")}」の許可（[ssh] agent_access）が要り、${EACH_SSH}。${NOTHING_WITHOUT_GRANT}（鍵のコメントでそう伝える）。\n\n\`\`\`toml\n[[ssh.keys]]\nkey = "devhub://ssh/deploy"\npassphrase = "devhub://ssh/deploy-pass"\nhosts = ["build.example.com"]\n\n[[ssh.keys]]\nfile = "~/.ssh/id_ed25519"\npassphrase = "op://Private/Laptop SSH/passphrase"\n\`\`\``,
   entry: {
+    kind: "table",
     rule: (entry: {
       readonly key?: string;
       readonly file?: string;
@@ -39,8 +47,7 @@ const SSH_KEYS = {
       }),
       file: setting(TEXT, {
         typeNote: "（パス。絶対か ~/。key とどちらか一方）",
-        means:
-          "このマシンの鍵のファイル（既定の名前か ~/.ssh/config の IdentityFile で ssh が使うもの）。ファイルはそのまま。passphrase があれば、DevHub のエージェントが署名のたびにファイルを読み、passphrase で復号してメモリの中で署名する。ssh はパスフレーズを聞かず、DevHub もパスフレーズを誰にも渡さない（askpass はパスフレーズの問いに答えない）。passphrase がなければ、ssh が自分でファイルを読む。",
+        means: `このマシンの鍵のファイル（既定の名前か ~/.ssh/config の IdentityFile で ssh が使うもの）。ファイルはそのまま。passphrase があれば、DevHub のエージェントが署名のたびにファイルを読み、passphrase で復号してメモリの中で署名する。${SIGNED_BY_DEVHUB}。${PASSPHRASE_KEPT}（askpass はパスフレーズの問いに答えない）。passphrase がなければ、ssh が自分でファイルを読む。`,
         example: "~/.ssh/id_ed25519",
         machine: true,
       }),
@@ -67,34 +74,24 @@ const SSH_KEYS = {
   },
 } as const satisfies Entries;
 
-/** One `[[ssh.keys]]` entry. */
 export type SshKeyEntry = ValuesOf<typeof SSH_KEYS.entry>;
 
-/**
- * `[ssh]`: what DevHub holds for ssh, beside what it needs no setting for
- * (a password is a login of origin `ssh://<host>`; a host reached through
- * Tailscale SSH authenticates on the server's side; the agent a host's
- * keys come from is ssh_config's `IdentityAgent`).
- */
 export const SSH = {
+  kind: "table",
   name: "ssh",
   docs: "docs/secrets.md",
-  note: "ssh が何で認証するか。入り方ごとに 1 か所: パスワードは [credentials] sources のログイン情報（オリジン ssh://<ホスト>。なければ、接続のときに DevHub が尋ね、その場で覚えさせられる）、DevHub が持つ鍵は [[ssh.keys]]、それ以外の鍵はマスター自身の ssh-agent で、どれを使うかは ssh の設定（~/.ssh/config のそのホストの IdentityAgent。なければ DevHub を起動したときの SSH_AUTH_SOCK）が決める。DevHub の設定にエージェントのソケットを書くキーはない。Tailscale SSH のホストには設定はいらない（認証はホストの側で、check のときのサインインは DevHub が知らせる）。ssh はホストが受け付ける方法を ~/.ssh/config のとおりに順に試す。",
+  note: `ssh が何で認証するか。入り方ごとに 1 か所。${PASSWORD_IS_A_LOGIN}で、なければ、接続のときに DevHub が尋ね、その場で覚えさせられる。DevHub が持つ鍵は [[ssh.keys]]、それ以外の鍵はマスター自身の ssh-agent のもの。${AGENT_CHOSEN}。DevHub の設定にエージェントのソケットを書くキーはない。Tailscale SSH のホストには設定はいらない（認証はホストの側で、check のときのサインインは DevHub が知らせる）。ssh はホストが受け付ける方法を ~/.ssh/config のとおりに順に試す。`,
   keys: {
-    /**
-     * The grant every Agent's ssh starts with, as `[browser] agent_access` is
-     * for the browser's: none by default (`docs/decisions/secrets.md`,
-     * record 14).
-     */
     agent_access: agentAccess(SSH_GRANTS, {
       default: [],
       of: "エージェントの ssh の許可の既定",
       commands: `コマンド ${grantCommand("ssh")}`,
-      besides: "なければ、エージェントの ssh には何も渡さず、そう伝える。",
+      besides: `${NOTHING_WITHOUT_GRANT}（断りの言葉でそう伝える）。`,
       example: ["ssh"],
     }),
     keys: SSH_KEYS,
     agent: {
+      kind: "moved",
       moved: `接続先ごとのエージェントのソケットは \`ssh\` の設定に書きます。\`~/.ssh/config\` のそのホスト（すべてなら \`Host *\`）に \`IdentityAgent <ソケットのパス>\` を書いてください（パスに空白があれば引用符で囲みます。例: \`IdentityAgent "${ONE_PASSWORD_AGENT}"\`）。\`SSH\` ワークスペースの接続はそれを読んで使います（\`docs/secrets.md\` の「\`SSH\`」）。`,
     },
   },

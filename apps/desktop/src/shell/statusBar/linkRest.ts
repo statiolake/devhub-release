@@ -1,14 +1,10 @@
 /**
- * A link the pointer rests on is likely the next click: once it has rested
- * there `REST_MS`, main is told (`linkRested`) and opens a connection to its
- * origin, so the page the click opens does not wait for the name lookup,
- * the connection and its TLS. Read from the status bar's hint
- * (`registry.ts`), the one fact of where the link under the pointer leads:
- * a link of the document (`linkHint.ts`), a terminal's, or one in a browser
- * tab's page (said with its source, whose tab's profile the click loads
- * it in). Sweeping across
- * links says nothing: each move restarts the wait, and only a pointer that
- * stays on one link reaches main. Nothing is fetched: no page, no prerender.
+ * A link the pointer rests on is likely the next click: main is told
+ * (`linkRested`), so the page the click opens does not wait for the name
+ * lookup, the connection and its TLS. Read from the status bar's hint
+ * (`registry.ts`), which has every link, whose source says whose tab's profile
+ * the click loads it in. Sweeping across links says nothing: each move restarts
+ * the wait.
  */
 
 import { isWebUrl } from "../../model/outsideLinks.js";
@@ -16,7 +12,6 @@ import { hintKey, type HintSource } from "./hintSource";
 import { watchHint } from "./registry";
 import { SETTLED_MS } from "../../model/hand";
 
-/** How long the pointer stays on a link before its origin is connected. */
 const REST_MS = SETTLED_MS;
 
 export function installLinkRest(

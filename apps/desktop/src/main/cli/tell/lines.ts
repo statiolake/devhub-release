@@ -1,10 +1,12 @@
 /**
- * What each `devhub --tell` line asks, made its command: the rules between
- * a verb's arguments, and what they make together. What the verb takes is
- * its card's (`model/verbCards.ts`), and a verb whose arguments, by name,
- * are its command is not here.
+ * What each `devhub --tell` line asks, made its command: the rules between a
+ * verb's arguments, and what they make together. A verb whose arguments, by
+ * name, are its command is not here.
  */
 
+import { LEADER_IS_CLAUDE } from "../../../model/retiredWords.js";
+import { JUST_APPROVED } from "../../../model/browserVerbCards.js";
+import { SSH_IS_SET_UP } from "../../../model/sshWords.js";
 import { isOneOf } from "../../../model/oneOf.js";
 import { moreThanOnce } from "../../../model/commandLine.js";
 import type { Mutable } from "../../../model/mutable.js";
@@ -15,17 +17,23 @@ import {
 	beforeChecked,
 	GATE_WAIT_NOTE,
 } from "../../../model/gateRules.js";
-import { readFilePosition } from "../../../model/devhubLink.js";
+import {
+	readFilePosition,
+	type DevhubLinkKind,
+} from "../../../model/devhubLink.js";
 import { PENDING_STATES } from "../../../model/escalations.js";
 import type { CommandOf } from "./call.js";
-import type { DevhubLinkKind } from "../../../model/devhubLink.js";
 import {
 	type ScreenJudgement,
 	SCREEN_VERDICTS,
 } from "../../../model/screening.js";
 import { escalationRef } from "../../../model/raised.js";
-import { taskMark, type TaskId } from "../../../model/orchestrationIds.js";
-import { PULLS_ARE_LINKED } from "../../../model/tasks.js";
+import type { TaskNumber } from "../../../model/orchestrationNumbers.js";
+import { taskMark } from "../../../model/orchestrationNumbers.js";
+import {
+	PULLS_ARE_LINKED,
+	PULLS_ARE_ITS_ISSUES,
+} from "../../../model/tasks.js";
 import { intervalRefused } from "../../../model/agentLoop.js";
 import { parseInterval } from "../../../model/interval.js";
 import {
@@ -36,8 +44,10 @@ import {
 	suppressRefusal,
 } from "../../../model/escalationKinds.js";
 import { metaKeyProblem, metaValueProblem } from "../../../model/agentMeta.js";
-import { NO_VISUAL_FLAG } from "../../../model/escalationVisuals.js";
-import type { PriorityPlace } from "../../../model/priority.js";
+import {
+	NO_VISUAL_FLAG,
+	PICTURE_SAMPLE,
+} from "../../../model/escalationVisuals.js";
 import {
 	readPaneArgs,
 	readsOnly,
@@ -45,23 +55,27 @@ import {
 } from "../../../model/paneCommands.js";
 import {
 	askHow,
-	RAISE_NEW,
 	PROXY_ANSWER,
 	PROXY_RELEASE,
 	MEMBER_WORDS,
 	AT_HAND,
-	UNCLEAR_IS_SENT_BACK,
 	doneReport,
+	LINE_REWRITTEN,
+	NOT_YOURS_ONLY,
+	REWORDED_IS_NEW,
+	READ_AS_IT_IS,
+	FOR_WHY,
 } from "../../../model/ruleCards.js";
 import {
 	typedAgentName,
 	count,
-	typedEscalationId,
-	nodeRefs,
+	typedEscalation,
+	missingWords,
+	typedNodes,
 	oneOf,
 	positional,
 	splitLink,
-	typedTaskId,
+	typedTask,
 } from "../../../model/tellArguments.js";
 import {
 	DEFAULT_AGENT_WAIT_SECONDS,
@@ -76,6 +90,10 @@ import {
 	EXEC_EXAMPLE,
 	type SpelledVerb,
 	flagTyped,
+	MEMBERS_OWN_TASK,
+	BACK_TO_SHOWN_NAME,
+	EVERY_OPEN_TASK,
+	BEFORE_ITS_ISSUE,
 } from "../../../model/verbCards.js";
 import {
 	isOrchestratorMode,
@@ -88,11 +106,15 @@ import {
 	isTokenView,
 } from "../../../model/tokenGroupings.js";
 import { END_OF_OPTIONS, splitList } from "../../../model/argumentWords.js";
-import type { TellCommand, MetaChange, AnswerPart } from "./command.js";
+import type {
+	TellCommand,
+	MetaChange,
+	AnswerPart,
+	TypedPlace,
+} from "./command.js";
 import {
 	optionNotHere,
 	leftOverWords,
-	missingWords,
 	TellLine,
 	type ByName,
 	type Flagged,
@@ -103,24 +125,24 @@ import { typedMoment } from "../../../model/clockTime.js";
 import { Refusal } from "../../../model/refusal.js";
 import { isEnvironmentName } from "../../../model/agentProfile.js";
 import { PERMISSION_ASKED } from "../../../model/requestChoices.js";
+import { GOAL_NEEDS_TEXT } from "../../../model/goal.js";
 
-/** Two options that say opposite things, both given. */
+const AFTER_DASHES = `-- のあとに書いてください: ${formOf("secrets-exec")}。`;
+
 const eitherOne = (a: string, b: string): string =>
 	`${a} と ${b} は一緒に使えません。どちらかにしてください。`;
 
-const TITLE_WANTED = "--title を付けてください。";
+const TITLE_WANTED = missingWords("--title");
 
-/** The refusal of `--all`, which `verb` took while closed tasks were kept. */
-const noAll = (verb: SpelledVerb): Refusal =>
-	new Refusal(
-		`${verb} の --all はなくなりました。DevHub は開いているタスクだけを持ちます (完了したものはすぐ外れます)。${verb} を使ってください。`,
-	);
+/** `verb` took it while closed tasks were kept. */
+function refuseAll(line: Pick<TellLine, "words">, verb: SpelledVerb): void {
+	if (line.words.includes("--all"))
+		throw new Refusal(
+			`${verb} の --all はなくなりました。DevHub は開いているタスクだけを持ちます (完了したものはすぐ外れます)。${verb} を使ってください。`,
+		);
+}
 
-/**
- * `--managed` / `--unmanaged`: true, false, or undefined when neither is
- * given. An agent on a task is the orchestrator's (nothing takes one out
- * again), so `--unmanaged --task` is refused at the entry.
- */
+/** An Agent on a task is the orchestrator's. */
 function managedOnTask(
 	line: Flagged<"managed" | "unmanaged" | "task">,
 ): boolean | undefined {
@@ -140,10 +162,6 @@ const META_OPS = [
 	"unset",
 ] as const satisfies readonly MetaChange["op"][];
 
-/**
- * `[set KEY VALUE... | unset KEY]`, as `agent meta` and `session meta` read
- * it: the value may be several words.
- */
 function metaChange(
 	op: (typeof META_OPS)[number],
 	key: string | undefined,
@@ -164,9 +182,8 @@ function metaChange(
 }
 
 /**
- * The leader's verdict on what an Agent reported, as `escalation screen` and
- * `trouble screen` take it. `spelled`: the verb with the number; `what`: what
- * is judged, in the refusals.
+ * As `escalation screen` and `trouble screen` take the leader's verdict.
+ * `spelled`: the verb with the number; `what`: what is judged, in the refusals.
  */
 function judged(
 	spelled: string,
@@ -189,26 +206,25 @@ function judged(
 		);
 	if (!hasWords(reason))
 		throw new Refusal(
-			`--reason "<理由>" を付けてください: ${what}の内容から、なぜこの判定かを書きます。`,
+			`${FOR_WHY} を付けてください: ${what}の内容から、なぜこの判定かを書きます。`,
 		);
 	if (verdict === "release") {
 		if (text !== undefined)
 			throw new Refusal(
 				"--text は answer にだけ付けます。release には --reason を付けてください。",
 			);
-		return { verdict, reason: reason.trim() };
+		return { kind: verdict, reason: reason.trim() };
 	}
 	if (!hasWords(text))
 		throw new Refusal(
 			`answer には ${MEMBER_WORDS} を付けてください: メンバーがすることで、あなたの指示として送ります。`,
 		);
-	return { verdict, reason: reason.trim(), text };
+	return { kind: verdict, reason: reason.trim(), text };
 }
 
-/** A priority, or a place just before or after a task: one at most. */
 function priorityPlace(
 	line: TellLine<Takes<"task-new">>,
-): PriorityPlace | undefined {
+): TypedPlace | undefined {
 	const names = ["priority", "priority-before", "priority-after"] as const;
 	if (names.filter((name) => line.has(name)).length > 1)
 		throw new Refusal(
@@ -218,20 +234,18 @@ function priorityPlace(
 	const before = line.value("priority-before");
 	const after = line.value("priority-after");
 	return value !== undefined
-		? { value }
+		? { kind: "value", value }
 		: before !== undefined
-			? { before }
+			? { kind: "before", number: before }
 			: after !== undefined
-				? { after }
+				? { kind: "after", number: after }
 				: undefined;
 }
 
-/** What `link` makes a link to. */
 const LINK_TARGET_KINDS = Object.keys(
 	LINK_TARGETS,
 ) as readonly DevhubLinkKind[];
 
-/** Which skill each of `skill`'s flags prints. */
 const SKILLS = {
 	orchestrator: { orchestrator: true },
 	config: { config: true },
@@ -241,7 +255,6 @@ const SKILLS = {
 } as const;
 const SKILL_FLAGS = Object.keys(SKILLS) as (keyof typeof SKILLS)[];
 
-/** What a verb's card says it takes. */
 type Takes<V extends DeclaredVerb> = DeclaredCard<V>["takes"];
 export type DeclaredVerb = {
 	[V in CardedVerb]: DeclaredCard<V> extends { readonly takes: unknown }
@@ -249,10 +262,7 @@ export type DeclaredVerb = {
 		: never;
 }[CardedVerb];
 
-/**
- * The verbs whose arguments, by name, are their command, each a field of
- * it: of their line nothing need be written but their card.
- */
+/** The verbs whose arguments, by name, are their command. */
 type Plain = {
 	[V in DeclaredVerb]: keyof ByName<Takes<V>> extends keyof CommandOf<V>
 		? { readonly verb: V } & ByName<Takes<V>> extends CommandOf<V>
@@ -261,19 +271,12 @@ type Plain = {
 		: never;
 }[DeclaredVerb];
 
-/** A verb's line, made its command. */
 type LineOf<V extends DeclaredVerb> = (line: TellLine<Takes<V>>) => TellCommand;
 
-/**
- * What the lines of the other verbs are: the rules between their arguments,
- * and what these make together. A verb that is not `Plain` has one, which
- * the compiler holds it to; a `Plain` one has one where its arguments bind
- * each other.
- */
+/** A `Plain` verb has a line too where its arguments bind each other. */
 export const LINES: {
 	readonly [V in Exclude<DeclaredVerb, Plain>]: LineOf<V>;
 } & { readonly [V in Plain]?: LineOf<V> } = {
-	// Whatever else is asked: help.
 	help: () => ({ verb: "help" }),
 	skill: (line) => {
 		const given = SKILL_FLAGS.filter((name) => line.has(name));
@@ -328,11 +331,11 @@ export const LINES: {
 			if (words.length > 0) throw new Refusal(leftOverWords(words[0]!));
 			return { verb: "agent-rename", agent };
 		}
-		// The words are the name; one shaped as an option goes after `--`.
+		// One shaped as an option goes after `--`.
 		const name = words.join(" ").trim();
 		if (name.length === 0)
 			throw new Refusal(
-				"<name> を付けてください (DevHub の表示名に戻すなら --clear)。",
+				`<name> を付けてください (${BACK_TO_SHOWN_NAME}なら --clear)。`,
 			);
 		return { verb: "agent-rename", agent, name: typedAgentName(name) };
 	},
@@ -382,8 +385,7 @@ export const LINES: {
 				);
 			return { verb: "agent-goal", agent, action };
 		}
-		if (text === undefined)
-			throw new Refusal(`--text に目標を付けてください: ${form}`);
+		if (text === undefined) throw new Refusal(`${GOAL_NEEDS_TEXT}: ${form}`);
 		return {
 			verb: "agent-goal",
 			agent,
@@ -411,7 +413,7 @@ export const LINES: {
 		const text = line.value("text");
 		const every = line.value("every");
 		if (typedAction === undefined) {
-			if (text === undefined)
+			if (!hasWords(text))
 				throw new Refusal(`--text に繰り返す指示を付けてください: ${form}`);
 			return {
 				verb: "agent-loop",
@@ -449,8 +451,7 @@ export const LINES: {
 			action,
 		};
 	},
-	// Its words are read in order: an --option or --text belongs to the --q
-	// before it.
+	// Read in order: an --option or --text belongs to the --q before it.
 	"agent-answer": (line) => {
 		const [agent, request, ...words] = line.words;
 		if (words.includes("--allow") || words.includes("--deny"))
@@ -461,7 +462,6 @@ export const LINES: {
 			throw new Refusal(
 				missingWords(...(agent === undefined ? ["<agent>"] : []), "<request>"),
 			);
-		// Read in order: an --option or --text belongs to the --q before it.
 		const loose: Mutable<Omit<AnswerPart, "question">> = { options: [] };
 		const parts: Mutable<AnswerPart>[] = [];
 		for (let index = 0; index < words.length; index += 1) {
@@ -555,8 +555,8 @@ export const LINES: {
 			);
 		return { verb: "session-list", ...line.byName() };
 	},
-	// The flags come before `set`/`unset`, after which every word is the key
-	// and the value, as `agent meta` reads them.
+	// The flags come before `set` or `unset`: every word after it is the key and
+	// the value.
 	"session-meta": (line) => {
 		const at = line.words.findIndex((word) => isOneOf(META_OPS, word));
 		const op = line.words[at];
@@ -604,9 +604,8 @@ export const LINES: {
 			}),
 		};
 	},
-	// Checked here against the declarations, so a line that names nothing
-	// sound is a usage error (exit 2), and carried as its words, which the
-	// app reads again where it runs them.
+	// Read here so that a line that names nothing sound is a usage error (exit 2);
+	// its words are read again where they run.
 	pane: (line) => paneLine("pane", line.words),
 	term: (line) => paneLine("term", line.words),
 	"browser-wait-for": (line) => {
@@ -644,7 +643,7 @@ export const LINES: {
 				given.passwordRef !== undefined)
 		)
 			throw new Refusal(
-				"--otp は直前に承認したログインのコードを入れるだけで、--user、--username-ref、--password-ref は取りません。",
+				`--otp は${JUST_APPROVED}のコードを入れるだけで、--user、--username-ref、--password-ref は取りません。`,
 			);
 		return { verb: "browser-fill-login", ...given };
 	},
@@ -709,20 +708,18 @@ export const LINES: {
 			? { verb: "agent-access-show", agent }
 			: { verb: "agent-access-take", agent, set };
 	},
-	// Everything after `--` is the program's, word for word; the references
-	// are checked against `[secrets] for_agents` by main, where the settings
-	// are.
+	// `[secrets] for_agents` is checked by main, where the settings are.
 	"secrets-exec": (line) => {
 		const end = line.words.indexOf(END_OF_OPTIONS);
 		if (end < 0)
 			throw new Refusal(
-				`secrets exec では、実行するプログラムを -- のあとに書いてください: ${formOf("secrets-exec")}。${EXEC_EXAMPLE}`,
+				`secrets exec では、実行するプログラムを ${AFTER_DASHES}${EXEC_EXAMPLE}`,
 			);
 		const given = line.of(line.words.slice(0, end));
 		const [early] = given.rest("argv");
 		if (early !== undefined)
 			throw new Refusal(
-				`${JSON.stringify(early)} は -- の前には書けません。プログラムとその引数は -- のあとに書いてください: ${formOf("secrets-exec")}。`,
+				`${JSON.stringify(early)} は -- の前には書けません。プログラムとその引数は ${AFTER_DASHES}`,
 			);
 		const argv = line.words.slice(end + 1);
 		if (argv.length === 0 || argv[0] === "")
@@ -752,8 +749,7 @@ export const LINES: {
 			);
 		return { verb: "secrets-exec", env, ...defined({ stdin }), argv };
 	},
-	// What ssh runs as its `SSH_ASKPASS` (through the program DevHub writes
-	// for it), the prompt as ssh gave it.
+	// `--` may be left out: ssh gives the prompt alone.
 	"secrets-askpass": (line) => {
 		const end = line.words.indexOf(END_OF_OPTIONS);
 		const given = line.of(end < 0 ? line.words : line.words.slice(0, end));
@@ -763,7 +759,7 @@ export const LINES: {
 		];
 		if (prompt === undefined || more.length > 0)
 			throw new Refusal(
-				"secrets askpass は ssh が SSH_ASKPASS として実行するもので、ssh の問いを 1 つ取ります: devhub --tell secrets askpass -- '<問い>'。エージェントの ssh には DevHub が設定済みなので、自分で実行する必要はありません。",
+				`secrets askpass は ssh が SSH_ASKPASS として実行するもので、ssh の問いを 1 つ取ります: devhub --tell secrets askpass -- '<問い>'。${SSH_IS_SET_UP}なので、自分で実行する必要はありません。`,
 			);
 		return { verb: "secrets-askpass", prompt };
 	},
@@ -777,7 +773,7 @@ export const LINES: {
 					: count(1, CPU_PROFILE_MAX_SECONDS)(seconds, "cpu-profile"),
 		};
 	},
-	// The first word says what the rest is: a target, named by its kind.
+	// The first word says what the rest is.
 	link: (line) => {
 		const [word, ...words] = line.words;
 		const kind = LINK_TARGET_KINDS.find((one) => one === word);
@@ -798,9 +794,9 @@ export const LINES: {
 			words,
 		).value("target")!;
 		if (kind === "escalation")
-			return { verb: "link", kind, target: String(typedEscalationId(target)) };
+			return { verb: "link", kind, target: String(typedEscalation(target)) };
 		if (kind === "task")
-			return { verb: "link", kind, target: String(typedTaskId(target)) };
+			return { verb: "link", kind, target: String(typedTask(target)) };
 		if (kind !== "file") return { verb: "link", kind, target };
 		const { path, ...at } = readFilePosition(target);
 		return { verb: "link", kind, target: path, ...at };
@@ -855,12 +851,10 @@ export const LINES: {
 	},
 	"escalation-new": (line) => {
 		if (line.has("to-master")) return { verb: "decoy", name: "to_master" };
-		// What an escalation asks is named by what it carries: the flags that
-		// classified it are refused by name.
 		const gone = line.unsaid("gone");
 		if (gone.length > 0)
 			throw new Refusal(
-				`${gone.join(", ")} は escalation new からなくなりました。エスカレーションは題、本文、ボタン (--option)、添付、リンクで、種類を名前で選びません: ${askHow()}${gone.includes("--branch") ? " (pull request の head は DevHub が自分で読みます)" : ""}。要ることは本文にマスターがそのまま読めるように書き、${gone.join(", ")} を外して上げ直してください。`,
+				`${gone.join(", ")} は escalation new からなくなりました。エスカレーションは題、本文、ボタン (--option)、添付、リンクで、種類を名前で選びません: ${askHow()}${gone.includes("--branch") ? " (pull request の head は DevHub が自分で読みます)" : ""}。要ることは本文に${READ_AS_IT_IS}書き、${gone.join(", ")} を外して上げ直してください。`,
 			);
 		const task = line.value("task");
 		const title = line.value("title");
@@ -868,21 +862,19 @@ export const LINES: {
 		const step = line.value("step");
 		const event = line.value("event");
 		const pr = line.value("pr");
-		// Every problem the command line shows, said at once, so one
-		// retry is enough. What needs the
-		// task (the buttons a kind takes, the contact) DevHub says
-		// together when it raises it (`Escalations.raise`).
+		// Every problem the command line shows, said at once, so that one retry is
+		// enough. What needs the task (the buttons a kind takes, the contact) DevHub
+		// says together when it raises it (`Escalations.raise`).
 		const problems: string[] = [];
 		if (title === undefined) problems.push(TITLE_WANTED);
 		if (task === undefined)
 			problems.push(
-				`--task を付けてください: エスカレーションはタスクについての問いです (メンバーなら自分のタスク)。DevHub が誤っているならエスカレーションではなく ${formOf("trouble-new")} で困りごとにしてください。`,
+				`--task を付けてください: エスカレーションはタスクについての問いです ${MEMBERS_OWN_TASK}。DevHub が誤っているならエスカレーションではなく ${formOf("trouble-new")} で困りごとにしてください。`,
 			);
 		if (pr !== undefined && event === undefined)
 			problems.push(
 				"--pr は --event で止める通知の pull request です。--event <その種類> も付けてください。",
 			);
-		// What it carries names it: --step an approval, --event a mute.
 		if (step !== undefined && event !== undefined) problems.push(STEP_OR_EVENT);
 		if (event !== undefined) {
 			const why = suppressRefusal(event);
@@ -941,7 +933,7 @@ export const LINES: {
 			(line.has("attach") || line.has("no-visual-appropriate"))
 		)
 			throw new Refusal(
-				`--attach と ${NO_VISUAL_FLAG} は新しい本文 (--body <text>|-) と一緒に付けます: 添付は本文に ![説明](shot.png) で置くので、本文をまるごと書き直してください。`,
+				`--attach と ${NO_VISUAL_FLAG} は新しい本文 (--body <text>|-) と一緒に付けます: 添付は本文に ${PICTURE_SAMPLE} で置くので、本文をまるごと書き直してください。`,
 			);
 		return {
 			verb: "escalation-edit",
@@ -955,12 +947,11 @@ export const LINES: {
 			}),
 		};
 	},
-	// `--title` and `--body` are taken only to say where changed words go.
 	"escalation-reraise": (line) => {
 		const id = line.value("id")!;
 		if ((line.value("title") ?? line.value("body")) !== undefined)
 			throw new Refusal(
-				`escalation reraise は文面を変えません: ${escalationRef(id)} を同じ文面のまま上げ直すだけです (--title、--body は付けない)。文面を変えるなら、上げ直さず ${RAISE_NEW} (前の文面は escalation show ${String(id)} で読めます)。`,
+				`escalation reraise は文面を変えません: ${escalationRef(id)} を同じ文面のまま上げ直すだけです (--title、--body は付けない)。${REWORDED_IS_NEW} (前の文面は escalation show ${String(id)} で読めます)。`,
 			);
 		return {
 			verb: "escalation-reraise",
@@ -1003,8 +994,6 @@ export const LINES: {
 			}),
 		};
 	},
-	// `release --incomplete` is a decoy; `send-back` is gone (the screener
-	// sends back), refused by name; the kind is never the leader's to choose.
 	"escalation-screen": (line) => {
 		const id = line.value("id")!;
 		const verdict = line.value("verdict")!;
@@ -1016,7 +1005,7 @@ export const LINES: {
 			};
 		if (verdict === "return" || verdict === "send-back")
 			throw new Refusal(
-				`escalation screen … ${verdict} はなくなりました。${UNCLEAR_IS_SENT_BACK}${AT_HAND} で escalation screen ID ${PROXY_ANSWER} と代理回答し、確かめてほしいことはその言葉でメンバーに頼んでください。回答してはいけない部類だけ escalation screen ID ${PROXY_RELEASE} で上げます。`,
+				`escalation screen … ${verdict} はなくなりました。文面だけで判断できないものはスクリーナーが差し戻しています。${AT_HAND} で escalation screen ID ${PROXY_ANSWER} と代理回答し、確かめてほしいことはその言葉でメンバーに頼んでください。${NOT_YOURS_ONLY} escalation screen ID ${PROXY_RELEASE} で上げます。`,
 			);
 		if (verdict === "leader")
 			throw new Refusal(
@@ -1057,12 +1046,10 @@ export const LINES: {
 			);
 		const task = line.value("task");
 		const none = line.has("no-task");
-		// Which task it came from is said, never filled from the caller's
-		// context (the CLI is strict): --task T, or --no-task for none.
 		if ((task === undefined) === !none)
 			throw new Refusal(
 				task === undefined
-					? `trouble new にはどのタスクで起きたかが要ります。--task <t> (メンバーなら自分のタスク) か、タスクに関係しないなら --no-task を付けてください: ${formOf("trouble-new")}`
+					? `trouble new にはどのタスクで起きたかが要ります。--task <t> ${MEMBERS_OWN_TASK} か、タスクに関係しないなら --no-task を付けてください: ${formOf("trouble-new")}`
 					: `--task と --no-task はどちらか一方だけにしてください: ${formOf("trouble-new")}`,
 			);
 		const blocking = line.has("blocking");
@@ -1102,15 +1089,14 @@ export const LINES: {
 		const { line: n, text } = line.byName();
 		if (!hasWords(text))
 			throw new Refusal(
-				`memory edit には --text "<書き直した 1 行>" が要ります: memory edit ${String(n)} --text "…" (消すなら memory forget ${String(n)})。`,
+				`memory edit には ${LINE_REWRITTEN} が要ります: memory edit ${String(n)} --text "…" (消すなら memory forget ${String(n)})。`,
 			);
 		return { verb: "memory-edit", line: n, text };
 	},
 	"task-new": (line) => {
-		// One controlling Issue (`docs/orchestrator.md`): links are its own.
 		if (line.has("link"))
 			throw new Refusal(
-				`task new --link はなくなりました。タスクは 1 つの Issue のために作るか (task new --title … --issue <Issue の URL>)、Issue なしで作ります (Issue より前の作業)。${PULLS_ARE_LINKED}。ほかはリンクしません (ほかの URL、ラベルなし)。何も作っていません。`,
+				`task new --link はなくなりました。タスクは 1 つの Issue のために作るか (task new --title … --issue <Issue の URL>)、Issue なしで作ります (${BEFORE_ITS_ISSUE})。${PULLS_ARE_LINKED}。ほかはリンクしません (ほかの URL、ラベルなし)。何も作っていません。`,
 			);
 		const title = line.value("title");
 		if (title === undefined) throw new Refusal(TITLE_WANTED);
@@ -1159,13 +1145,12 @@ export const LINES: {
 			...defined({ at }),
 		};
 	},
-	// Each word is one or more nodes.
 	"task-after": (line) => {
 		const { refs, ...given } = line.byName();
 		return {
 			verb: "task-after",
 			...given,
-			refs: nodeRefs(refs, "task after"),
+			refs: typedNodes(refs, "task after"),
 		};
 	},
 	"task-before": (line) => {
@@ -1173,24 +1158,24 @@ export const LINES: {
 		return {
 			verb: "task-before",
 			...given,
-			refs: nodeRefs(refs, "task before"),
+			refs: typedNodes(refs, "task before"),
 		};
 	},
 	"task-deps-set": (line) => {
-		const seen = new Set<TaskId>();
+		const seen = new Set<TaskNumber>();
 		const sets = line.rest("sets").map((word) => {
 			const at = word.indexOf("=");
 			if (at < 0)
 				throw new Refusal(
 					`task deps set には <task>=[<task>,...] を付けてください (${JSON.stringify(word)} ではなく)。`,
 				);
-			const id = typedTaskId(word.slice(0, at));
+			const id = typedTask(word.slice(0, at));
 			if (seen.has(id))
 				throw new Refusal(
 					`task deps set に ${taskMark(id)} が 2 回あります。その全体を 1 回で書いてください。`,
 				);
 			seen.add(id);
-			const after = splitList(word.slice(at + 1)).map(typedTaskId);
+			const after = splitList(word.slice(at + 1)).map(typedTask);
 			return { id, after: [...new Set(after)] };
 		});
 		return { verb: "task-deps-set", sets };
@@ -1199,16 +1184,16 @@ export const LINES: {
 		const [set, ...words] = line.words;
 		if (set !== "set" || words.length === 0)
 			throw new Refusal(
-				"task priority のあとには set <task> <task>... を付けてください: 開いているすべてのタスクを 1 回ずつ、優先度の高い順に。",
+				`task priority のあとには set <task> <task>... を付けてください: ${EVERY_OPEN_TASK}を 1 回ずつ、優先度の高い順に。`,
 			);
 		return { verb: "task-priority", order: line.of(words).rest("order") };
 	},
 	"task-plan": (line) => {
-		if (line.words.includes("--all")) throw noAll("task plan");
+		refuseAll(line, "task plan");
 		return { verb: "task-plan", ...line.byName() };
 	},
 	"task-list": (line) => {
-		if (line.words.includes("--all")) throw noAll("task list");
+		refuseAll(line, "task list");
 		return { verb: "task-list", ...line.byName() };
 	},
 	"task-gate-new": (line) => {
@@ -1253,7 +1238,7 @@ export const LINES: {
 	"task-link": (line) => {
 		if (line.has("under") || line.has("not-under"))
 			throw new Refusal(
-				`task link --under / --not-under はなくなりました。タスクの pull request はその 1 つの Issue のもので、置く場所はありません。別の Issue の下の pull request はその Issue のタスクのものです。${NOTHING_LINKED}`,
+				`task link --under / --not-under はなくなりました。${PULLS_ARE_ITS_ISSUES}で、置く場所はありません。別の Issue の下の pull request はその Issue のタスクのものです。${NOTHING_LINKED}`,
 			);
 		const [link, ...more] = line.rest("url");
 		if (link === undefined || more.length > 0)
@@ -1272,8 +1257,6 @@ export const LINES: {
 		};
 	},
 	"task-done": (line) => {
-		// Done leaves nothing behind: handing on the rest is a named
-		// wrong turn.
 		if (line.has("follow-up") || line.has("then") || line.has("next"))
 			return {
 				verb: "decoy",
@@ -1309,18 +1292,17 @@ export const LINES: {
 			);
 		return {
 			verb: "task-workflow-enter",
-			id: line.value("id") ?? typedTaskId(""),
+			id: line.value("id") ?? typedTask(""),
 			...defined({ state, project: line.value("project") }),
 		};
 	},
 	"orchestrator-start": (line) => {
 		if (line.has("profile"))
 			throw new Refusal(
-				"orchestrator start --profile はなくなりました。リーダーはいつも Claude Code で動きます。モデル、effort、環境は設定の [orchestrator] model、effort、env です。",
+				`orchestrator start --profile はなくなりました。${LEADER_IS_CLAUDE}モデル、effort、環境は設定の [orchestrator] model、effort、env です。`,
 			);
 		return { verb: "orchestrator-start", ...line.byName() };
 	},
-	// The first word is the mode, whatever it looks like.
 	"orchestrator-mode": (line) => {
 		const [mode, ...more] = line.words;
 		new TellLine({}, more).byName();
@@ -1368,9 +1350,12 @@ function paneLine(
 	words: readonly string[],
 ): TellCommand {
 	const asked = readPaneArgs(noun, words);
-	if ("error" in asked) throw new Refusal(asked.error);
+	if (asked.kind === "refused") throw new Refusal(asked.message);
 	return {
-		verb: asked.kind !== "help" && readsOnly(asked) ? `${noun}-read` : noun,
+		verb:
+			asked.kind === "request" && readsOnly(asked.request)
+				? `${noun}-read`
+				: noun,
 		words,
 	};
 }

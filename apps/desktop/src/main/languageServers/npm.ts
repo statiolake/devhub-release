@@ -1,19 +1,7 @@
 /**
- * A `pkg:npm` language server, installed on this machine for the place it
- * runs on, then delivered like any package: npm's own `npm install
- * --prefix`, for the place's `--os`, `--cpu` and `--libc` (so the optional
- * packages npm picks are the place's prebuilt ones), with
- * `--ignore-scripts`. npm is the one inside the Node DevHub delivers to
- * hosts (`out/host-tools`, `lib/node_modules/npm`), unpacked once under
- * `<root>/npm/`, run on this machine's DevHub Node (`Runtime.nodeProgram`:
- * Electron as Node). npm reads the person's own `.npmrc` (a registry, a
- * proxy) as it would for them.
- *
- * **Pure only.** A package that needs a native build (`binding.gyp`) is
- * refused, naming it: its build would be for this machine, not the place.
- * DevHub runs no package's script; one that has an install script is
- * installed without it, and each skipped script is said in main's log. What npm
- * installed is recorded in the lock by its `resolved` URL and `integrity`.
+ * A `pkg:npm` language server, installed on this machine for the place it runs
+ * on (`docs/language-servers.md`, "Sources"). npm reads the person's own
+ * `.npmrc` (a registry, a proxy) as it would for them.
  */
 
 import { leadsOut } from "../../model/pathWithin.js";
@@ -30,24 +18,25 @@ import { gunzipSync } from "node:zlib";
 import type { NodeProgram } from "../runtime/runtime.js";
 import { readTar, writeEntries, type ArchiveEntry } from "./archive.js";
 import { byUrl, type LockedArtifact } from "./lock.js";
-import { cannotInstall, runInstaller, installFailed } from "./registry.js";
+import {
+	cannotInstall,
+	runInstaller,
+	installFailed,
+	BUILDS_NOTHING,
+} from "./registry.js";
 import type { PlaceTarget } from "./target.js";
 import { replaceDirectory } from "../../model/atomicFile.js";
 import { Refusal } from "../../model/refusal.js";
 import { appLacks } from "../runtime/appPrograms.js";
 import { wholePath } from "../../model/pathNames.js";
+import { succeeded } from "../../model/endedWords.js";
 
-/** How npm is run here. */
 export interface NpmProgram {
 	readonly node: Extract<NodeProgram, { kind: "resolved" }>;
 	/** `npm-cli.js`. */
 	readonly cli: string;
 }
 
-/**
- * npm, out of a Node tarball (`<top>/lib/node_modules/npm/…`), unpacked
- * once into `<root>/npm/<key>/`.
- */
 export async function npmFromNodeTarball(
 	root: string,
 	key: string,
@@ -75,7 +64,6 @@ export async function npmFromNodeTarball(
 	return cli;
 }
 
-/** npm's names for a place: `--os`, `--cpu`, `--libc`. */
 export function npmPlatform(place: PlaceTarget): string[] {
 	const flags = [`--os=${place.os}`, `--cpu=${place.arch}`];
 	if (place.libc !== undefined)
@@ -83,7 +71,6 @@ export function npmPlatform(place: PlaceTarget): string[] {
 	return flags;
 }
 
-/** npm, run to its end. */
 const run = (program: NpmProgram, args: readonly string[], cwd: string) =>
 	runInstaller({
 		file: program.node.path,
@@ -93,15 +80,13 @@ const run = (program: NpmProgram, args: readonly string[], cwd: string) =>
 		env: program.node.environment,
 	});
 
-/** What the installed tree holds that DevHub did not run. */
 export interface Impurity {
-	/** The package that is built natively (binding.gyp) when installed: the install is refused. */
+	/** The first package that would be built natively (binding.gyp). */
 	readonly native: string | undefined;
-	/** Install scripts npm was told not to run (`--ignore-scripts`), said in the log. */
+	/** Each install script npm was told not to run, in words. */
 	readonly scripts: readonly string[];
 }
 
-/** The installed tree's native builds and install scripts. */
 export function impurity(directory: string): Impurity {
 	let native: string | undefined;
 	const scripts: string[] = [];
@@ -191,7 +176,7 @@ export function npmBin(directory: string, bin: string): string {
 	return relative;
 }
 
-/** `npm install` of `specs` into `directory`, for `place`. */
+/** The install scripts npm did not run. */
 export async function npmInstall(
 	program: NpmProgram,
 	directory: string,
@@ -218,12 +203,12 @@ export async function npmInstall(
 		],
 		directory,
 	);
-	if (code !== 0) throw installFailed("npm", specs, { code, output });
+	if (!succeeded({ code })) throw installFailed("npm", specs, { code, output });
 	const { native, scripts } = impurity(directory);
 	if (native !== undefined) {
 		throw cannotInstall(
 			`${native} is built natively (binding.gyp) when it is installed, and a native build here would be this machine's, not the place's`,
-			`${native} はインストールするときにそのマシン用にビルドするパッケージ（binding.gyp）で、DevHub はビルドしません。`,
+			`${native} はインストールするときにそのマシン用にビルドするパッケージ（binding.gyp）で、${BUILDS_NOTHING}`,
 		);
 	}
 	return scripts;

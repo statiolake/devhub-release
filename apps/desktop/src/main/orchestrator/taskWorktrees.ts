@@ -1,25 +1,17 @@
 /**
- * What a task's worktrees hold when its close or drop's cleanup reaches
- * them (docs/orchestrator.md, "Completion": the cleanup's hold), read
- * from git, now — never off a poll that may be a minute old, since what it
- * finds decides whether anything is discarded.
- *
- * - Uncommitted and untracked files: `git status --porcelain`, as git
- *   writes them (`?? notes.md`, ` M src/a.ts`), at most `LEFTOVER_LINES`
- *   a worktree and the rest counted.
- * - Commits not pushed: how far its branch is ahead of its upstream
- *   (`readAhead`, the poll's own reading); a branch that tracks nothing,
- *   or whose upstream is gone, has none to count. They are never lost by
- *   a removal: the branch is kept (`disposeWorktreeFolder`).
- * - Commits no branch has (HEAD detached, as in the middle of a rebase):
- *   the removal would lose them (`commitsOnNoBranch`).
- *
- * Work left refuses the cleanup (`LeftoverWork`) unless the leader said
- * to discard it (`task cleanup --discard`). Commits no branch has refuse
- * that too, until a branch has them, but for those the person was told of
- * when they deleted the task with its worktrees (`TaskWorktree.looseTold`).
+ * What a task's worktrees hold when its close or drop's cleanup reaches them
+ * (docs/orchestrator.md, "Completion": the cleanup's hold), read from git, now
+ * — never off a poll that may be a minute old, since what it finds decides
+ * whether anything is discarded.
+ * - Uncommitted and untracked files, as git writes them (`?? notes.md`, ` M
+ *   src/a.ts`).
+ * - Commits not pushed: a branch that tracks nothing, or whose upstream is
+ *   gone, has none to count.
+ * - Commits no branch has (HEAD detached, as in the middle of a rebase): the
+ *   removal would lose them (`commitsOnNoBranch`).
  */
 
+import { BRANCH_STAYS } from "../../model/verbCards.js";
 import { othersWords } from "../../model/cutText.js";
 import { branchCommand } from "../shell/gitReadings.js";
 import { LeftoverWork } from "./taskEndings.js";
@@ -31,12 +23,13 @@ import {
 } from "../shell/gitReadings.js";
 import { type GitCommand, gitIn } from "../shell/git.js";
 import type { Leftover } from "../../model/tasks.js";
+import { CLEAN } from "../../model/closeInspection.js";
 import {
-	CLEAN,
 	LOOSE_COMMITS,
+	LOST_WITH_WORKTREE,
 	UNCOMMITTED,
 	UNPUSHED,
-} from "../../model/closeInspection.js";
+} from "../../model/workAtRisk.js";
 import {
 	isRecorded,
 	readWorktreeFolder,
@@ -45,42 +38,45 @@ import {
 import { looseBeyondTold, type LooseTold } from "../../model/looseCommits.js";
 import { countedWords } from "../../model/amounts.js";
 
-/** How many `git status` lines of one worktree are listed; the rest are counted. */
 export const LEFTOVER_LINES = 30;
 
-/** One worktree as read now: whether files are left in it, and what is left. */
+/** As read now. */
 export interface WorktreeLeftovers {
 	readonly root: string;
-	/** Uncommitted or untracked files are in it: its removal must force. */
-	readonly dirty: boolean;
-	/** How many `git status` lines: files changed, added or untracked. */
+	/**
+	 * `git status` lines: files changed, added or untracked. Any, and its removal
+	 * must force.
+	 */
 	readonly changed: number;
-	/** How many commits its branch is ahead of its upstream (0: none, or none tracked). */
+	/** Commits its branch is ahead of its upstream (0: none, or none tracked). */
 	readonly ahead: number;
-	/** The branch it is on; none when detached. */
+	/** None when detached. */
 	readonly branch?: string;
-	/** How many commits no branch has are in it. */
+	/** Commits no branch has. */
 	readonly loose: number;
 	/**
-	 * What is left, one per thing; the commits no
-	 * branch has only when there are more than the person was told of
-	 * (`looseBeyondTold`). Empty: nothing holds it.
+	 * One per thing; the commits no branch has only when there are more than the
+	 * person was told of. Empty: nothing holds it.
 	 */
 	readonly left: readonly Leftover[];
 }
 
-/** A worktree to read. */
+/** Undefined: it was not read. */
+export const filesLeft = (
+	read: WorktreeLeftovers | undefined,
+): boolean | undefined => read && read.changed > 0;
+
 export interface WorktreeToRead {
 	readonly root: string;
 	readonly git: GitCommand;
-	/** The commits no branch has the person was told of; absent: of none. */
+	/** Absent: they were told of none. */
 	readonly told?: LooseTold;
 }
 
 /**
- * Worktree `root`, read now (`WorktreeLeftovers`). One git has no record of
- * any more (its removal took the record and left the folder) cannot be read
- * by git: that is what is left in it, never taken for nothing.
+ * One git has no record of any more (its removal took the record and left the
+ * folder) cannot be read by git: that is what is left in it, never taken for
+ * nothing.
  */
 export async function readLeftovers({
 	git,
@@ -91,7 +87,6 @@ export async function readLeftovers({
 	if (folder !== undefined && !(await isRecorded(git, folder)))
 		return {
 			root,
-			dirty: true,
 			// Not counted, so said as the one thing it is: never as nothing.
 			changed: 1,
 			ahead: 0,
@@ -112,13 +107,12 @@ export async function readLeftovers({
 	if (ahead)
 		left.push({
 			root,
-			reason: `${countedWords(UNPUSHED, ahead)}${branch === undefined ? "" : `（ブランチ ${branch}。worktree を消してもブランチとコミットは残る）`}`,
+			reason: `${countedWords(UNPUSHED, ahead)}${branch === undefined ? "" : `（ブランチ ${branch}。worktree を消しても、${BRANCH_STAYS}）`}`,
 		});
 	const loose = await commitsOnNoBranch(here);
 	left.push(...looseLeft(root, loose, told));
 	return {
 		root,
-		dirty: dirty.length > 0,
 		changed: dirty.length,
 		ahead: ahead ?? 0,
 		...(branch === undefined ? {} : { branch }),
@@ -127,7 +121,7 @@ export async function readLeftovers({
 	};
 }
 
-/** What is said of a worktree's commits no branch has: nothing of those told of. */
+/** Nothing of those told of. */
 function looseLeft(
 	root: string,
 	loose: number,
@@ -138,12 +132,12 @@ function looseLeft(
 		: [
 				{
 					root,
-					reason: `${countedWords(LOOSE_COMMITS, loose)}（worktree と一緒に失われるので、捨てる指定でも削除しない。「${branchCommand(root)}」でブランチに残す）`,
+					reason: `${countedWords(LOOSE_COMMITS, loose)}（${LOST_WITH_WORKTREE}ので、捨てる指定でも削除しない。「${branchCommand(root)}」でブランチに残す）`,
 				},
 			];
 }
 
-/** What each of the task's worktrees holds, by root. */
+/** By root. */
 export async function readTaskWorktrees(
 	worktrees: readonly WorktreeToRead[],
 ): Promise<ReadonlyMap<string, WorktreeLeftovers>> {
@@ -153,9 +147,9 @@ export async function readTaskWorktrees(
 }
 
 /**
- * The task's worktrees checked before anything of the cleanup is done:
- * what each holds, by root. Work left in any throws `LeftoverWork` listing
- * all of it; with `discard`, listing what is not discarded, when any is.
+ * Checked before anything of the cleanup is done: what each holds, by root.
+ * Work left in any throws `LeftoverWork` listing all of it; with `discard`,
+ * listing what is not discarded, when any is.
  */
 export async function checkTaskWorktrees(
 	worktrees: readonly WorktreeToRead[],

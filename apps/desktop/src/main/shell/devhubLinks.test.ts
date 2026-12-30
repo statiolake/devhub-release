@@ -1,7 +1,6 @@
 /**
- * The `devhub:` links in main (`devhubLinks.ts`): what is copied, where one
- * from outside a page leads, and what the pages' links are refused for. What
- * a link names is `model/devhubLink.test.ts`'s, what each does
+ * The `devhub:` links in main (`devhubLinks.ts`). What a link names is
+ * `model/devhubLink.test.ts`'s, what each does
  * `ipc/devhubLinkNavigation.test.ts`'s.
  */
 
@@ -10,8 +9,9 @@ import {
 	anAgentId,
 	anAgentProfileId,
 	aSessionId,
+	aTaskId,
+	aTaskNumber,
 } from "../../model/ids.testKit.js";
-import { taskId } from "../../model/orchestrationIds.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	EMPTY_BOARD,
@@ -20,12 +20,7 @@ import {
 import { LINK_CALLS } from "../../ipc/links.js";
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
 import type { Closed } from "../../model/archive.js";
-import {
-	agentId,
-	type AgentId,
-	sessionId,
-	type SessionId,
-} from "../../model/ids.js";
+import { type AgentId, sessionId, type SessionId } from "../../model/ids.js";
 import type { UserIntent } from "../../model/intents.js";
 import { COPIED_SHOWN_MS } from "../../model/noticeWords.js";
 import type { ClosedEntryRecord } from "../../model/recentlyClosed.js";
@@ -52,8 +47,8 @@ vi.mock("../electron.js", () => ({
 const { answerLinkCalls, DevhubLinks } = await import("./devhubLinks.js");
 
 const APP = "/home/user/app";
-const AGENT = agentId("3f2a9c1e-7b4d-4e2a-9c1e-7b4d4e2a9c1e");
-const NEXT = agentId("550e8400-e29b-41d4-a716-446655440001");
+const AGENT = anAgentId("3f2a9c1e-7b4d-4e2a-9c1e-7b4d4e2a9c1e");
+const NEXT = anAgentId("550e8400-e29b-41d4-a716-446655440001");
 const GONE = anAgentId("7c1d0000-0000-4000-8000-000000000001");
 
 const closedAgent: ClosedEntryRecord = {
@@ -92,13 +87,20 @@ function world(
 	const opened: unknown[] = [];
 	const reopened: (ClosedEntryRecord | undefined)[] = [];
 	const bringToFront = vi.fn();
+	/** Who the gates were told GONE is now, each time they were asked. */
+	const asked: (AgentId | undefined)[] = [];
 	const links = new DevhubLinks({
 		model: () => model,
 		snapshot: () => wireOf(model),
 		orchestrator: () => ({
 			board: { wire: () => given.board ?? EMPTY_BOARD },
 			tasks: { agentNow: () => given.now },
-			closed: () => given.closed,
+			closedCalled: () => given.closed,
+		}),
+		tasks: () => ({
+			followAgents: (now) => {
+				asked.push(now(GONE));
+			},
 		}),
 		notices,
 		state: () => state,
@@ -120,6 +122,8 @@ function world(
 	});
 	const toasts = () => notices.board.toasts().map((one) => one.summary);
 	return {
+		model,
+		asked,
 		workspace,
 		add,
 		state,
@@ -133,7 +137,7 @@ function world(
 }
 
 const selects = (id: string) => ({
-	type: "select_context",
+	kind: "select_context",
 	context: { kind: "agent", agentId: id },
 	reason: "explicit",
 });
@@ -183,7 +187,7 @@ describe("a link followed from outside a page", () => {
 	it("that leads nowhere says why, and selects nothing", async () => {
 		const { links, dispatched } = world();
 		expect(await why(links.openDevhubUrl("https://example.com"))).toContain(
-			"DevHub のリンクとして読めません",
+			"devhub: リンクとして読めません",
 		);
 		expect(await why(links.openDevhubUrl("devhub:task/9"))).toContain(
 			"このタスクはありません。",
@@ -198,7 +202,8 @@ describe("a link followed from outside a page", () => {
 		const { links } = world({
 			closed: {
 				kind: "task",
-				id: taskId(9),
+				id: aTaskId(9),
+				number: aTaskNumber(9),
 				title: "列の追加",
 				what: "完了",
 				at: 0,
@@ -223,6 +228,30 @@ describe("a link followed from outside a page", () => {
 		await links.openDevhubUrl(`devhub:agent/${GONE}`);
 		expect(dispatched).toMatchObject([selects(AGENT)]);
 		expect(reopened).toEqual([]);
+	});
+
+	it("follows an Agent through every id it had, a resume's and a reopen's, and knows none of one that is gone", async () => {
+		const { links, state } = world();
+		state.agent_aliases.push(
+			{ from: GONE, to: NEXT },
+			{ from: NEXT, to: AGENT },
+		);
+		expect(links.agentNow(GONE)).toBe(AGENT);
+		expect(links.agentNow("90090090")).toBeUndefined();
+	});
+
+	it("is what Back, Forward and the gates follow, asked once an Agent opened or was reopened", () => {
+		const { links, model, asked, add, state } = world();
+		add(GONE);
+		model.agentExited(GONE);
+		expect(links.followAgents()).toBe(false);
+		expect(links.followAgents()).toBe(false);
+		expect(asked).toEqual([undefined]);
+		state.agent_aliases = [{ from: GONE, to: AGENT }];
+		expect(links.followAgents()).toBe(true);
+		expect(asked).toEqual([undefined, AGENT]);
+		expect(links.followAgents()).toBe(false);
+		expect(asked).toHaveLength(2);
 	});
 
 	it("to a closed Agent reopens it and selects what came back", async () => {
@@ -279,7 +308,7 @@ describe("what a page's links ask", () => {
 					went.push(file);
 				},
 				openOrchestratorFile: async () => undefined,
-				orchestrator: () => ({ closed: () => undefined }),
+				orchestrator: () => ({ closedCalled: () => undefined }),
 				launchEnvironment: () => ({}),
 			},
 		);
@@ -307,6 +336,6 @@ describe("what a page's links ask", () => {
 
 	it("knows no closed task the Orchestrator does not", async () => {
 		const { ask } = calls();
-		expect(await ask("devhubClosed", "task", 3)).toBeNull();
+		expect(await ask("devhubClosed", { kind: "task", number: 3 })).toBeNull();
 	});
 });

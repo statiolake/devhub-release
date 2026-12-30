@@ -10,12 +10,11 @@
  * **Every member is a message.** Nothing here reaches into DevHub: each
  * member of `ExtensionContext` (and of the handles it gives out) is a
  * message from the part to DevHub's broker, or a subscription to messages
- * the broker sends back. A member whose capability is not granted rejects
- * (or, for a synchronous one, throws) a `PermissionError`. The messages and
- * the capability gating each are listed in DevHub's
- * `apps/desktop/src/model/extensions/apiMembers.ts` (`API_MEMBERS`); a part never
- * depends on how they travel, so a part kind that is not Node (a Web Worker
- * today, WASM later) gets the same API.
+ * the broker sends back. Its doc names the capability it needs; one that is
+ * not granted rejects (or, for a synchronous member, throws) with a
+ * `PermissionError`. A part never depends on how the messages travel, so a
+ * part kind that is not Node (a Web Worker today, WASM later) gets the same
+ * API.
  *
  * **Positions are DevHub's**, the Editor's: one-based lines, one-based
  * columns counting UTF-16 code units, a range's end exclusive (Monaco's
@@ -273,7 +272,7 @@ export interface ExtensionContext {
   readonly storage: Storage;
   /** The manifest's secret slots this part is named for (`secrets`). */
   readonly secrets: Secrets;
-  /** The commands of the manifest's `command.palette` (each id one palette entry). */
+  /** What runs the commands the manifest declares. */
   readonly commands: Commands;
   /** The panes of the Workspace on screen. */
   readonly layout: Layout;
@@ -290,7 +289,10 @@ export interface ExtensionContext {
   readonly host: Host;
   /** This part's own declared language servers (`languages`). */
   readonly languages: Languages;
-  /** Lines in the extension's log buffer (`:ext log {name}`); secrets DevHub handed out are redacted. */
+  /**
+   * Lines in the extension's log buffer (`extension_log:<owner/repo>` on the
+   * command line); secrets DevHub handed out are redacted.
+   */
   readonly log: Log;
 }
 
@@ -299,7 +301,7 @@ export interface Workspaces {
   list(): Promise<readonly WorkspaceInfo[]>;
   /** One Workspace by id. `workspaces`; rejects for an id that is not open. */
   get(id: string): Promise<Workspace>;
-  /** A Workspace opened. `workspaces`. */
+  /** A Workspace opened: told once for each, when its Editor page is first there. `workspaces`. */
   onDidOpen(fn: (workspace: WorkspaceInfo) => void): Disposable;
 }
 
@@ -350,22 +352,19 @@ export interface Storage {
 }
 
 export interface Secrets {
-  /** The value of a declared slot, or `undefined` when settings map it to no stored secret. */
+  /** The value of a declared slot, or `undefined` when settings map it to no stored secret. `secrets`. */
   get(slot: string): Promise<string | undefined>;
-  /** Writes the slot's mapped secret; refused under 4 characters, which DevHub cannot mask. */
+  /** Writes the slot's mapped secret; refused under 4 characters, which DevHub cannot mask. `secrets`. */
   set(slot: string, value: string): Promise<void>;
 }
 
 export interface Commands {
   /**
-   * A palette entry's command (`command.palette`): run with no
-   * arguments; if it needs input it asks (`ui.input`, `ui.pick`), and the
-   * Editor's current file and cursor are `ui.active()`. An Editor extension's
-   * `:{Ex} {id} args…` passes the words after the id, and `complete` answers
-   * them, given those typed so far. A `command.task` entry's command is run
-   * with no words and the task it was chosen on (`context.task`); a
-   * `command.fileTree` entry's with the file tree's paths it was chosen on
-   * (`context.fileTree`).
+   * A palette entry's command (`command.palette`): run with no arguments; if it
+   * needs input it asks (`ui.input`, `ui.pick`), and the Editor's current file
+   * and cursor are `ui.active()`. An Editor extension's `:{Ex} {id} args…`
+   * passes the words after the id. A `command.task` or `command.fileTree`
+   * entry's command is run with no words and what it was chosen on (`context`).
    */
   register(
     id: string,
@@ -419,9 +418,8 @@ export interface CommandOptions {
 }
 
 /**
- * What an entry of DevHub's UI runs its command with: a `command.task`
- * entry's task, or a `command.fileTree` entry's paths. Tell them by key
- * (`"task" in context`).
+ * What an entry of DevHub's UI was chosen on. Tell them by key (`"task" in
+ * context`).
  */
 export type CommandContext = TaskCommandContext | FileTreeCommandContext;
 
@@ -447,11 +445,12 @@ export interface FileTreeContext {
 }
 
 /**
- * A task of DevHub's (the Orchestrator's), by its ids only. What the entry
- * needs beyond them it asks with its capabilities.
+ * A task of DevHub's (the Orchestrator's). What more the entry needs it asks
+ * with its capabilities.
  */
 export interface TaskContext {
-  readonly id: number;
+  /** As the person and `devhub --tell` call it: `%12` is 12. */
+  readonly number: number;
   /** The Workspace of its first Agent with one open, if any (`when: { taskHas: "workspace" }`). */
   readonly workspace?: string;
   /** Its controlling Issue. */
@@ -469,8 +468,7 @@ export interface TaskItem {
 
 export interface Pages {
   /**
-   * The page was opened: in an Editor (`workspace` is that Editor's
-   * Workspace) or as a side tab (its Workspace). `page`. `fn` failing (a
+   * The page was opened, as a pane of `workspace`. `page`. `fn` failing (a
    * rejected promise too) before the page has rendered is said in the
    * page's place, with a button that opens it again.
    */
@@ -487,11 +485,13 @@ export interface Pages {
 export interface Frames {
   /**
    * Serves the files under `directory` (in this part's place) to web frames,
-   * and answers the source a `frame` node names. Bytes go over DevHub's
-   * ports, never main's file reads.
+   * and answers the source a `frame` node names.
    */
   serve(directory: string): Promise<FrameSource>;
 }
+
+/** An open Agent, as a page names it. */
+export type AgentInfo = { readonly id: string; readonly name: string };
 
 export interface Agents {
   /**
@@ -499,17 +499,13 @@ export interface Agents {
    * Workspace's, else the one of it last with them, else its only Agent; or
    * none. What a send goes to unless the person chose another. `ui.read`.
    */
-  beside(
-    workspace: string,
-  ): Promise<{ readonly id: string; readonly name: string } | undefined>;
+  beside(workspace: string): Promise<AgentInfo | undefined>;
   /**
    * Every Agent of a Workspace, in the Sidebar's order: what a page offers
    * the person to choose a send's Agent from (the one `beside` answers
    * chosen first). `ui.read`.
    */
-  list(
-    workspace: string,
-  ): Promise<readonly { readonly id: string; readonly name: string }[]>;
+  list(workspace: string): Promise<readonly AgentInfo[]>;
   /**
    * Queues `text` for the Agent as the person's words, confirmed: it wakes an
    * idle Agent and waits for a busy one's turn. `agents.send`.
@@ -596,7 +592,7 @@ export interface Browser {
    * Rejects with the reason where there is no web page in front, in a
    * secret container's tab, and for a Workspace the part does not serve.
    * The browser stays shown; an extension that wants its page seen again
-   * shows it (`pages.show`), and a side tab's frame is drawn anew then, so
+   * shows it (`pages.show`), drawn anew if it was closed meanwhile, so
    * the part keeps what was picked. `browser.pick`.
    */
   pickElement(workspace: string): Promise<PickedElement | undefined>;
@@ -707,27 +703,19 @@ export interface Languages {
     hooks: LanguageMiddleware,
   ): Disposable;
   /**
-   * What the server's item in the Editor's status bar says of it: its tone
-   * as the item's icon, `text` and `detail` in its tooltip (`Not signed
-   * in`); pressed, the item runs the server's `statusCommand`, opens the
-   * extension's page in a card over it (`statusPage`), or runs `:lsp
-   * info`. Until it is set again or the part ends;
-   * `undefined` clears it. `serving: false` withholds the server while the
-   * status holds: DevHub asks it for no feature, as if it provided none
-   * (a sign-in it lacks), rather than have each key fail. It is the
-   * server's whole state; per document, a manifest's `enabledBy` names the
-   * boolean setting that gates serving, and a document is served while
-   * both hold (`docs/language-servers.md` "Serving per document").
+   * What the server's item in the Editor's status bar says of it. Pressed, the
+   * item runs the server's `statusCommand`, opens the extension's page in a
+   * card over it (`statusPage`), or runs `:lsp info`. Until it is set again or
+   * the part ends; `undefined` clears it.
    */
   setStatus(server: string, status: ServerStatus | undefined): void;
   /**
-   * The server's notifications this part deliberately does not hear, each
-   * with why (`{ "statusNotification": "the legacy form of didChangeStatus" }`):
-   * DevHub takes them as heard, so they are no anomaly in the LSP trace,
-   * and `:lsp info` lists them with their reasons. The whole set, each
-   * call replacing the last, until the part ends; `{}` clears it. A
-   * notification neither heard nor declared here is an anomaly, as it was
-   * (`docs/language-servers.md`, "The LSP trace").
+   * The server's notifications this part deliberately does not hear, each with
+   * why (`{ "statusNotification": "the legacy form of didChangeStatus" }`):
+   * DevHub takes them as heard, where one neither heard nor declared here is an
+   * anomaly in the LSP trace (`docs/language-servers.md`, "The LSP trace"), and
+   * `:lsp info` lists them with their reasons. The whole set, each call
+   * replacing the last, until the part ends; `{}` clears it.
    */
   ignoreNotifications(
     server: string,
@@ -773,13 +761,23 @@ export interface ServerLaunchOverride {
 
 /** A part's word on its own server (`Languages.setStatus`). */
 export interface ServerStatus {
-  /** One short line: `Not signed in`. */
+  /** One short line, in the item's tooltip: `Not signed in`. */
   readonly text: string;
-  /** How it reads, in the theme's colour of that role (default `"info"`). */
+  /**
+   * How it reads: the item's icon, in the theme's colour of that role (default
+   * `"info"`).
+   */
   readonly tone?: "info" | "warning" | "error";
-  /** More, for the item's tooltip. */
+  /** More, for the tooltip. */
   readonly detail?: string;
-  /** `false`: ask the server for no feature while this holds (default `true`). */
+  /**
+   * `false` withholds the server while this holds: DevHub asks it for no
+   * feature, as if it provided none (a sign-in it lacks), rather than have each
+   * key fail (default `true`). It is the server's whole state; per document, a
+   * manifest's `enabledBy` names the boolean setting that gates serving, and a
+   * document is served while both hold (`docs/language-servers.md`, "Serving
+   * per document").
+   */
   readonly serving?: boolean;
 }
 
@@ -805,7 +803,6 @@ export interface Workspace {
   readonly editor: Editor;
   /** The extension's storage for this Workspace (its folder and machine), kept on this Mac. */
   readonly storage: Storage;
-  /** The Workspace's settings tree (`WorkspaceSettings`). */
   readonly settings: WorkspaceSettings;
   readonly terminal: Terminal;
   /** Attaches a container that has the Workspace's folder as its toolchain (`docs/container-workspaces.md`), once the person agrees; rejects when they do not. `workspaces.attach`. */
@@ -901,23 +898,30 @@ export interface Editor {
     at: { readonly version: number },
   ): Promise<void>;
   /** A buffer of the Workspace's files changed. `editor.read`. */
-  onDidChange(
-    fn: (change: {
-      readonly file: string;
-      readonly version: number;
-      readonly changes: readonly TextEdit[];
-    }) => void,
-  ): Disposable;
+  onDidChange(fn: (change: BufferChange) => void): Disposable;
   /** A namespace of this extension's decorations. */
   decorations(namespace: string): Decorations;
   /** A source of this extension's diagnostics, shown under `source`. */
   diagnostics(source: string): Diagnostics;
-  /** A read-only `list` buffer the extension appends to; with `follow`, a window on its last line stays there. `editor.write`. */
+  /** A read-only `list` buffer the extension appends to. `editor.write`. */
   listBuffer(
     title: string,
     text: string,
-    options?: { readonly language?: string; readonly follow?: boolean },
+    options?: ListBufferOptions,
   ): Promise<ListBuffer>;
+}
+
+/** What a buffer's text went through (`editor.onDidChange`): the edits, and the version it is at after them. */
+export interface BufferChange {
+  readonly file: string;
+  readonly version: number;
+  readonly changes: readonly TextEdit[];
+}
+
+/** How a list buffer is drawn: the language its text is coloured as, and whether a window on its last line stays there. */
+export interface ListBufferOptions {
+  readonly language?: string;
+  readonly follow?: boolean;
 }
 
 export interface Decoration {
@@ -965,18 +969,22 @@ export interface Page {
   onDidShow(fn: () => void): Disposable;
   /** The page left the screen. */
   onDidHide(fn: () => void): Disposable;
-  /** The `side` tab's badge (`undefined` clears it). */
+  /**
+   * A badge on the page's tab (`undefined` clears it): a number as a count
+   * (none under 1, `99+` over 99), or a short text, drawn as text on one line
+   * and cut to 8 characters, the last then `…`. It is gone when the page is
+   * closed or the `ui` part stops: set it again in `onOpen`.
+   */
   setBadge(badge: number | string | undefined): void;
   /**
-   * What is wrong with the page, or stands about it: its whole set of
-   * notices, replacing the last (`[]` resolves them), said by DevHub as its
-   * notices, naming the page, as every page's are (`docs/page-notices.md`).
-   * The same `key` is the same notice, updated in place. A button pressed,
-   * or the close, is `onAction(name, {})`. What is wrong with the
+   * What is wrong with the page, or stands about it: its whole set of notices,
+   * replacing the last (`[]` resolves them), said by DevHub as its notices,
+   * naming the page, as every page's are (`docs/page-notices.md`). The same
+   * `key` is the same notice, updated in place. What is wrong with the
    * extension rather than one page is `ui.notify`.
    */
   setNotices(notices: readonly PageNotice[]): void;
-  /** Shows the page, its tab or window, and moves the focus to `target` when given. */
+  /** Shows the page's pane, and moves the focus to `target` when given. */
   reveal(target?: RevealTarget): void;
   /** A `frame` node of this page, by its id. */
   frame(id: string): FrameHandle;
@@ -995,10 +1003,7 @@ export interface PageNotice {
   /** Why, and the one thing to do. */
   readonly detail?: string;
   /** Its buttons, in reading order, its own answer last: pressing one is `onAction(action, {})`. */
-  readonly actions?: readonly {
-    readonly label: string;
-    readonly action: string;
-  }[];
+  readonly actions?: readonly Pick<PageButton, "action" | "label">[];
   /** The person may put it away: the action its close is (`onAction(close, {})`). */
   readonly close?: string;
 }
@@ -1020,13 +1025,21 @@ export interface FrameHandle {
   onMessage(fn: (message: Json) => void): Disposable;
 }
 
-/** Which item an action was taken on. */
+/**
+ * Which item an action was taken on. A button of a `toolbar`, a `form` or an
+ * `empty` gives its `node` alone; a key, a menu entry or `activate` of a list
+ * or table, its `node` and the focused `row`.
+ */
 export interface ActionItem {
-  /** The id of the node the action came from. */
+  /** The id of the node the action came from, where that node has one. */
   readonly node?: string;
-  /** A list or table row's id. */
+  /** A list or table row's id; for a comment thread's action, the thread's. */
   readonly row?: string;
-  /** A form field's new value. */
+  /**
+   * What a form field, a toolbar's select or a composer now holds, by its id.
+   * A toolbar select's action has that id for its name too; a composer's `submit` and
+   * `cancel` carry its text.
+   */
   readonly field?: {
     readonly id: string;
     readonly value: string | number | boolean;
@@ -1035,7 +1048,10 @@ export interface ActionItem {
   readonly view?: ViewSelection;
 }
 
-/** A place in a code or diff view, in the view's own lines. */
+/**
+ * A place in a code or diff view, in the view's own lines: with a `codeView`'s
+ * `lines`, the first one shown is line 1, whatever number is drawn beside it.
+ */
 export interface ViewPos {
   /** The view's line (one-based) and UTF-16 column (one-based). */
   readonly line: number;
@@ -1059,16 +1075,27 @@ export interface Action {
   readonly name: string;
   readonly label: string;
   readonly key?: string;
-  /** In a code or diff view, the read-only Vim keys this action takes over (`g?` lists them). */
+  /** In a code or diff view, the read-only Vim keys this action takes over (`g?` lists them); a key the view does not bind refuses the action. */
   readonly overrides?: readonly string[];
 }
 
-/** A row menu's entry (`m`, `<S-F10>`); `disabled` says why it cannot be taken now. */
-export interface MenuItem {
+/** A button of a page; `disabled` says why it cannot be pressed now. */
+export interface PageButton {
+  /** Comes back as `onAction`'s `name`. */
   readonly action: string;
   readonly label: string;
+  readonly key?: string;
   readonly disabled?: string;
 }
+
+/** One of what a select offers: the value it comes to, and what is shown for it. */
+export interface SelectOption {
+  readonly value: string;
+  readonly label: string;
+}
+
+/** A row menu's entry (`m`, `<S-F10>`). */
+export type MenuItem = Omit<PageButton, "key">;
 
 /** A codicon name (`container`, `git-commit`), as VS Code's; `loading~spin` is the spinner. */
 export type Icon = string;
@@ -1096,23 +1123,13 @@ export interface ToolbarNode {
 }
 
 export type ToolbarItem =
-  | {
-      readonly kind: "button";
-      readonly action: string;
-      readonly label: string;
-      readonly key?: string;
-      readonly icon?: Icon;
-      readonly disabled?: string;
-    }
+  | (PageButton & { readonly kind: "button"; readonly icon?: Icon })
   | {
       readonly kind: "select";
       readonly id: string;
       readonly label: string;
       readonly value: string;
-      readonly options: readonly {
-        readonly value: string;
-        readonly label: string;
-      }[];
+      readonly options: readonly SelectOption[];
       readonly key?: string;
     }
   | { readonly kind: "text"; readonly text: string; readonly tone?: Role };
@@ -1171,11 +1188,7 @@ export interface EmptyNode {
   /** In a few words, what this is; `message` then says more under it. */
   readonly title?: string;
   readonly message: string;
-  readonly buttons?: readonly {
-    readonly action: string;
-    readonly label: string;
-    readonly key?: string;
-  }[];
+  readonly buttons?: readonly Omit<PageButton, "disabled">[];
 }
 
 export type FormField =
@@ -1202,10 +1215,7 @@ export type FormField =
       readonly id: string;
       readonly label: string;
       readonly value: string;
-      readonly options: readonly {
-        readonly value: string;
-        readonly label: string;
-      }[];
+      readonly options: readonly SelectOption[];
       readonly error?: string;
     }
   | {
@@ -1214,13 +1224,7 @@ export type FormField =
       readonly label: string;
       readonly value: boolean;
     }
-  | {
-      readonly kind: "button";
-      readonly action: string;
-      readonly label: string;
-      readonly key?: string;
-      readonly disabled?: string;
-    };
+  | (PageButton & { readonly kind: "button" });
 
 export interface FormNode {
   readonly type: "form";
@@ -1237,6 +1241,7 @@ export interface TableColumn {
   readonly sortable?: boolean;
 }
 
+/** A table. `<CR>`, `o` or a double-click on a row is the action `activate`, as a list's. */
 export interface TableNode {
   readonly type: "table";
   readonly id: string;
@@ -1317,19 +1322,22 @@ export interface CodeViewNode {
   readonly source: CodeSource;
   /** Monaco's language id; plain text when absent. */
   readonly language?: string;
-  /** The lines shown, when not all of them. */
+  /** The lines shown, when not all of them, one-based and both included. A mark's `line` is the source's. */
   readonly lines?: { readonly from: number; readonly to: number };
   readonly marks?: readonly ViewMark[];
   readonly actions?: readonly Action[];
 }
 
-/** A comment thread drawn under a line of a diff, in the UI font. */
-export interface Thread {
-  readonly id: string;
-  /** The last line it is about, and the first when it spans several. */
+/** The lines of a diff a comment is about: the last, and the first when it spans several. */
+export interface CommentLines {
   readonly line: number;
   readonly fromLine?: number;
   readonly side: "old" | "new";
+}
+
+/** A comment thread drawn under a line of a diff, in the UI font. */
+export interface Thread extends CommentLines {
+  readonly id: string;
   readonly comments: readonly {
     readonly author: string;
     readonly markdown: string;
@@ -1339,11 +1347,8 @@ export interface Thread {
 }
 
 /** The comment being written, under a line of a diff. */
-export interface Composer {
+export interface Composer extends CommentLines {
   readonly id: string;
-  readonly line: number;
-  readonly fromLine?: number;
-  readonly side: "old" | "new";
   readonly value: string;
   readonly placeholder?: string;
   /** Its text's change comes back as `onAction(change, { node, field })`. */

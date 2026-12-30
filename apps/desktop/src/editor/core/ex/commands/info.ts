@@ -1,9 +1,4 @@
-/**
- * Ex commands that list or set what the editor remembers (`:help :reg`,
- * `:help :marks`, `:help :=`, `:help :mark`, `:help :undo`, `:help :@`):
- * `:reg :di :marks :=`, `:ma :k`, `:undo :redo`, `:@`. A listing of more than
- * one line is its output buffer (`:reg`, `:marks`).
- */
+/** Ex commands that list or set what the editor remembers. */
 
 import { coded } from "../../../../model/vimErrors";
 import { lastOf } from "../../lineSpans";
@@ -152,6 +147,7 @@ export const redo = defineEx({
 
 // ---- :@ --------------------------------------------------------------------------
 
+/** `:@`: a register that is empty says so (Neovim runs nothing, and says nothing). */
 export const execute = defineEx({
   name: "@",
   title: "レジスタの中身をコマンドラインとして実行する",
@@ -163,7 +159,6 @@ export const execute = defineEx({
   run(ctx, command) {
     const found = registerToRun(ctx, command.register ?? "@");
     if (found === undefined) return;
-    // The cursor goes to the line of the range first.
     const spans = command.spans;
     if (spans) {
       ctx.placeCursors([{ lineNumber: lastOf(spans), column: 1 }], 0);

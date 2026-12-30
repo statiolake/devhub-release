@@ -15,8 +15,7 @@ const TERMINAL = terminalCellFont({
 describe("cell metrics", () => {
   it("is xterm.js' row: the line box on device pixels times the line height, floored", () => {
     const m = cellMetrics(TERMINAL, SCP_12, 2);
-    // 30 × 1.1 = 33 device pixels; a linespace of round(12 × 0.1) = 1 css
-    // pixel made it 32.
+    // 30 × 1.1 = 33 device pixels.
     expect(m.height).toBe(16.5);
     expect(m.width).toBe(7);
     expect(cellMetrics(TERMINAL, SCP_12, 1).height).toBe(16);

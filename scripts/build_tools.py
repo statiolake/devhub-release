@@ -1,86 +1,8 @@
 #!/usr/bin/env python3
 """Build DevHub's tools for the app being built: the binaries no upstream distributes.
 
-DevHub carries two kinds of binary (docs/bundled-binaries.md). ripgrep comes
-from its own upstream release, which publishes exactly what DevHub needs:
-static builds for every architecture, with checksums. tmux, bash and OpenSSH
-have no such release. A static, musl-linked tmux with its own terminfo
-database, a static bash with every upstream patch applied, and an OpenSSH
-client with LibreSSL and zlib linked in are things DevHub has to build. So
-every build of the app builds them. What each build is, is data: the `recipe`
-of `build_tmux.py`, `build_bash.py` and `build_openssh.py`, performed by
-`build_recipe.py`. This script decides which are needed, where each is
-built, and what is taken from the cache.
-
-Nothing is published or downloaded: the app build
-(`apps/desktop/scripts/fetch-binaries.mjs`) runs this script for every
-target the app carries and unpacks the tarballs into `out/`. There is no
-tools release, and no version of the tools apart from the tools' own.
-
-## The key, and the cache
-
-Each tool of each target is named by its key (`tool_key`): the digest of
-exactly what is run to build it, its recipe and the code that performs it
-(`build_recipe.py` says what is in it and why a step cannot be missing), and
-for Linux the container it is built in. It is kept in the tools cache,
-`$XDG_CACHE_HOME/devhub/tools` (`~/.cache/devhub/tools`):
-
-    <os>-<arch>-<tool>-<key>/
-        tool.json        {"tool", "target", "key", "version", "file", "sha256"}
-        devhub-<tool>-<os>-<arch>-<version>.tar.gz
-
-and a later build with the same key takes it from there and builds nothing,
-from any checkout or worktree: the key is what is run, not where. A change to
-a pin, a patch or an option builds that tool again, and only where it is run
-(an option for macOS builds nothing again for Linux). A comment, or how this
-script runs the builds, changes no key.
-
-CI keys its own cache on `--print-key TARGET` (`.github/workflows/tools.yml`):
-the keys of that target's tools, and the check they passed there
-(`check_baseline_cpu.py`).
-
-## What makes a build short
-
-- Every target that is not in the cache is built at once (this machine's
-  natively, each Linux one in a container of its own), and within a target
-  its tools are built at once: most of a tool's build is configure, which
-  runs one test program after another on one CPU. Each `make` is given its
-  share of the CPUs.
-- Each configure keeps its answers (autoconf's cache file) under the digest
-  of everything that decides them, and the next build that asks the same
-  questions takes them from there (`build_recipe.Configure`).
-- The sources are unpacked and built in `~/.cache/devhub/tools-work` (beside
-  the cache), the same for every checkout, and with a PATH that names no
-  checkout (`outside_the_checkout`), so those answers hold across
-  worktrees. One build of a target runs at a time (a lock beside them); a
-  second waits, then takes what the first built.
-- Each tool's build writes its own log, `tools-work/logs/<target>-<tool>.log`
-  (a container's under `tools-work/container-<target>/build/logs/`); the
-  console says which target and tool each line is about, what came from the
-  cache, and on a failure which tool failed, its log and the log's last lines.
-- Where the time goes is said, not guessed: each tool's build ends with what
-  each step of each package took (download, unpack, patch, configure, compile,
-  install, check, pack), on the console and in its log, and starts with what
-  starting a program costs here (`start_cost`). A configure starts existing
-  programs thousands of times, and a few it has just linked.
-
-## Where each target is built
-
-A target is built natively when it is this machine's, and otherwise in a
-container of its own architecture (`tools-build.Dockerfile`: Ubuntu 24.04
-with the musl toolchain), by this same script running there. So:
-
-- on a Mac, darwin-arm64 natively, linux-arm64 and linux-x64 in Docker
-  (`--platform linux/amd64` runs under Rosetta), without OpenSSH, which only
-  the machine the app runs on uses (`tools_for`);
-- on Linux, its own architecture natively, the other in Docker (emulated:
-  the machine must be able to run the other architecture's binaries, which
-  `docker run --privileged --rm tonistiigi/binfmt --install all` sets up);
-- on CI, each target on a runner of its own architecture, natively.
-
-darwin-arm64 is built on a Mac only. Each tool's build runs the binary it
-made, so there is no cross-compiler anywhere: an emulated container runs
-the other architecture's.
+What each build is, which targets are built where, what is taken from the cache and what makes a
+build short: `docs/bundled-binaries.md`, "Where they come from".
 
     scripts/build_tools.py [TARGET ...]          build (or take from the cache) each target, all at once; default: this machine's
     scripts/build_tools.py ... --tools tmux,bash these tools of each target; default: those the app here carries for it
@@ -124,18 +46,12 @@ from built_app import HOST_TOOLS  # noqa: E402
 from log_tail import log_tail  # noqa: E402
 from product_metadata import HOST_TARGETS, PRODUCT, REPO_ROOT, TARGETS, devhub_cache, host_target  # noqa: E402
 
-# Each tool's build script: its `recipe`, the files it downloads, its version.
 MODULES = {"tmux": build_tmux, "bash": build_bash, "openssh": build_openssh}
 
-# The tools and the version each one's build script pins. `product.json`
-# states the same versions (`tmuxVersion`, `bashVersion`, `opensshVersion`).
-# The app build checks each tool against them, and `build_tools_test.py`
-# checks the two statements agree.
 TOOLS = {tool: module.VERSION for tool, module in MODULES.items()}
 
 DOCKERFILE = REPO_ROOT / "scripts" / "tools-build.Dockerfile"
 
-# Docker's name for each Linux target's architecture.
 DOCKER_PLATFORMS = {
 	target: target.replace("linux-", "linux/").replace("x64", "amd64") for target in HOST_TARGETS
 }
@@ -153,18 +69,10 @@ def container() -> str:
 
 @lru_cache(maxsize=None)
 def tool_key(target: str, tool: str) -> str:
-	"""The name of one tool's build: the digest of what is run to make it, and of nothing else.
-
-	It is the same wherever it is asked: a Mac names by it the linux-x64 build
-	its container makes, and CI's the one a runner of that architecture made.
-	So every Linux target's has the container in it, a runner's too, which is
-	of the same Ubuntu; macOS's never has.
-	"""
 	return build_recipe.key(MODULES[tool].recipe(target), container() if target.startswith("linux-") else None)
 
 
 def tools_key(targets: Iterable[str]) -> str:
-	"""The name of what CI keeps of these targets: each tool's build, and the check it passed there."""
 	return build_recipe.digest(
 		[
 			{f"{target} {tool}": tool_key(target, tool) for target in targets for tool in TOOLS},
@@ -174,12 +82,6 @@ def tools_key(targets: Iterable[str]) -> str:
 
 
 def tools_for(target: str) -> list[str]:
-	"""The tools an app built on this machine carries for `target`: all of them for this
-	machine's own, and for another only those a host is sent.
-
-	CI builds each target on a machine of it, so OpenSSH is built and checked
-	there for every target.
-	"""
 	return [tool for tool in TOOLS if target == host_target() or tool in HOST_TOOLS]
 
 
@@ -191,12 +93,10 @@ def available_cpus() -> int:
 
 
 def cache_dir() -> Path:
-	"""The tools cache."""
 	return devhub_cache("tools")
 
 
 def default_work_dir(cache: Path) -> Path:
-	"""Where the sources are built: beside the cache (`tools-work`), the same for every checkout."""
 	return cache.parent / "tools-work"
 
 
@@ -220,12 +120,10 @@ def sha256_of(path: Path) -> str:
 	return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-# What a tool's directory in the cache says it holds, beside the tarball.
 MANIFEST = "tool.json"
 
 
 def part_path(cache: Path, target: str, tool: str) -> Path:
-	"""The directory of the cache one tool's build is kept in."""
 	return cache / f"{target}-{tool}-{tool_key(target, tool)}"
 
 
@@ -241,7 +139,6 @@ def manifest_of(target: str, tool: str, tarball: Path) -> dict[str, str]:
 
 
 def check_part(part: Path, target: str, tool: str) -> Path:
-	"""One tool's directory of the cache, read back: its tarball, or `BuildFailed` saying what is wrong."""
 	recipe = MODULES[tool].recipe(target)
 	tarball = part / recipe.tarball
 	try:
@@ -255,7 +152,6 @@ def check_part(part: Path, target: str, tool: str) -> Path:
 
 
 def cached_part(cache: Path, target: str, tool: str) -> Path | None:
-	"""One tool's tarball from the cache; None when it is not there or unreadable."""
 	part = part_path(cache, target, tool)
 	if not part.is_dir():
 		return None
@@ -276,20 +172,16 @@ class ToolFailed(Exception):
 COMPILERS = {
 	"musl-gcc": (
 		"install it with `sudo apt-get install -y musl-tools`. A glibc build is not a "
-		"substitute: see the top of scripts/build_tmux.py"
+		"substitute: docs/remote-ssh.md, \"Static, and why musl\""
 	),
 	"cc": "install Xcode's command line tools (`xcode-select --install`), or build-essential on Ubuntu",
 }
 
 
 def outside_the_checkout(path: str) -> str:
-	"""`path` (a PATH) without this checkout's directories, and without relative ones.
-
-	The app build runs this under pnpm, which puts the checkout's
-	`node_modules/.bin` first, once by its whole path and once relative. No
-	tool is built with anything in it, and a PATH that names the checkout is
-	another PATH in the next worktree: configure's kept answers are for the
-	PATH they were asked with.
+	"""The app build runs this under pnpm, which puts the checkout's
+	`node_modules/.bin` first, once by its whole path and once relative;
+	configure's kept answers are for the PATH they were asked with.
 	"""
 
 	def outside(entry: str) -> bool:
@@ -302,7 +194,6 @@ def outside_the_checkout(path: str) -> str:
 
 
 def step_times(spent: dict[tuple[str, str], float]) -> str:
-	"""What each step took, a line per package, in the order they first ran."""
 	packages: dict[str, list[str]] = {}
 	for (package, phase), seconds in spent.items():
 		packages.setdefault(package, []).append(f"{phase} {took(seconds)}")
@@ -316,7 +207,6 @@ def times_path(logs: Path, target: str, tool: str) -> Path:
 
 
 def machine_variables() -> dict[str, str]:
-	"""What a build is given of this process's environment: `INHERITED`, and nothing of the checkout."""
 	variables = {name: os.environ[name] for name in build_recipe.INHERITED if name in os.environ}
 	if "PATH" in variables:
 		variables["PATH"] = outside_the_checkout(variables["PATH"])
@@ -324,7 +214,6 @@ def machine_variables() -> dict[str, str]:
 
 
 def build_tool(target: str, tool: str, cache: Path, work: Path, jobs: int) -> Path:
-	"""One tool of this machine's target, built from its recipe, into the cache."""
 	recipe: Recipe = MODULES[tool].recipe(target)
 	logs = work / "logs"
 	logs.mkdir(parents=True, exist_ok=True)
@@ -414,7 +303,6 @@ def start_cost(runs: int = 3) -> tuple[float, float] | None:
 
 
 def start_cost_said(target: str, cost: tuple[float, float]) -> str:
-	"""What starting programs costs this build: the figure a slow configure is a multiple of."""
 	first, again = cost
 	return (
 		f"{target}: a program starts in {again * 1000:.1f} ms here, and one linked just now in "
@@ -424,7 +312,6 @@ def start_cost_said(target: str, cost: tuple[float, float]) -> str:
 
 
 def assessment_hint(cost: tuple[float, float]) -> str | None:
-	"""What to do when macOS assesses every new program before it runs, or None when it does not."""
 	first, again = cost
 	if first - again < 0.03 or first < 3 * again:
 		return None
@@ -440,16 +327,12 @@ def assessment_hint(cost: tuple[float, float]) -> str | None:
 
 
 def build_here(target: str, missing: list[str], cache: Path, work: Path, at_once: int) -> None:
-	"""`missing` tools of this machine's own target, built natively, at once, into the cache."""
 	cost = start_cost()
 	if cost is not None:
 		hint = assessment_hint(cost) if target.startswith("darwin-") else None
 		say("\n".join(filter(None, (start_cost_said(target, cost), hint))))
-	# Every tool of every target being built (`at_once` targets) shares
-	# the CPUs. configure runs on one CPU at a time and make on as many as
-	# it is given, and most of the time the builds are configuring: each
-	# make is given twice its share, so one that runs while the others
-	# configure is not left with one CPU.
+	# Twice its share of the CPUs for each make: the others are mostly in a
+	# configure, on one CPU (docs/bundled-binaries.md, "Everything at once").
 	chains = len(missing) * at_once
 	jobs = max(2, -(-2 * available_cpus() // chains))
 	say(
@@ -492,7 +375,6 @@ CA_VARIABLES = ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
 
 
 def build_in_container(target: str, missing: list[str], cache: Path, work: Path, at_once: int) -> None:
-	"""`missing` tools of a Linux target of another architecture: this script, run in a container of its own."""
 	docker = shutil.which("docker")
 	if docker is None:
 		raise docker_fails(target, "`docker` is not on the PATH")
@@ -512,7 +394,6 @@ def build_in_container(target: str, missing: list[str], cache: Path, work: Path,
 		f"{target}: building {', '.join(missing)} in a container ({docker_platform}, {image}); log: {log}, "
 		f"each tool's: {container_work / 'build' / 'logs'}"
 	)
-	# What each tool's build in there says it took is said here when it is done.
 	times = [times_path(container_work / "build" / "logs", target, tool) for tool in missing]
 	for path in times:
 		path.unlink(missing_ok=True)
@@ -554,9 +435,9 @@ def build_in_container(target: str, missing: list[str], cache: Path, work: Path,
 	if ca is not None and Path(ca).is_file():
 		mounts += ["--volume", f"{Path(ca).resolve()}:/etc/devhub-ca.pem:ro"]
 		variables += ["--env", "SSL_CERT_FILE=/etc/devhub-ca.pem"]
-	# As this machine's user, so what it writes to the cache is theirs. That
-	# user is given an entry in the container's passwd: ssh refuses to start
-	# (even for `-V`, which the OpenSSH build runs) as a uid with none.
+	# As this machine's user, so what it writes to the cache is theirs. That user is given an entry
+	# in the container's passwd: ssh refuses to start (even for `-V`, which the OpenSSH build runs)
+	# as a uid with none.
 	uid, gid = os.getuid(), os.getgid()
 	accounts = container_work / "accounts"
 	accounts.mkdir(parents=True, exist_ok=True)
@@ -575,7 +456,6 @@ def build_in_container(target: str, missing: list[str], cache: Path, work: Path,
 			"--workdir", "/work", image,
 			"python3", "/src/scripts/build_tools.py", target, "--tools", ",".join(missing),
 			"--cache-dir", "/cache", "--work-dir", "/work/build",
-			# This process holds the target's lock.
 			"--locked",
 			"--targets-at-once", str(at_once),
 		],
@@ -597,7 +477,6 @@ def build_in_container(target: str, missing: list[str], cache: Path, work: Path,
 
 @contextmanager
 def target_lock(work: Path, target: str) -> Iterator[None]:
-	"""One build of `target` at a time on this machine, whichever checkout runs it."""
 	locks = work / "locks"
 	locks.mkdir(parents=True, exist_ok=True)
 	with (locks / f"{target}.lock").open("w") as lock:
@@ -613,7 +492,6 @@ def target_lock(work: Path, target: str) -> Iterator[None]:
 
 
 def build(target: str, missing: list[str], cache: Path, work: Path, at_once: int) -> None:
-	"""`missing` tools of `target`, built (here or in a container) into the cache."""
 	if target == host_target():
 		build_here(target, missing, cache, work, at_once)
 	elif target.startswith("linux-"):
@@ -628,7 +506,6 @@ def build(target: str, missing: list[str], cache: Path, work: Path, at_once: int
 def ensure(
 	target: str, tools: list[str], cache: Path, work: Path, locked: bool, at_once: int, cached: bool = False
 ) -> dict[str, Path]:
-	"""Each of `tools`' tarball for `target`: from the cache, or (not when `cached`) built, under the target's lock."""
 
 	def look() -> dict[str, Path | None]:
 		return {tool: cached_part(cache, target, tool) for tool in tools}
@@ -691,7 +568,7 @@ def main() -> int:
 		type=Path,
 		help="write {target: {tool: {key, version, path, sha256}}}, each path in the cache, to this file",
 	)
-	parser.add_argument("--cache-dir", type=Path, default=None, help="the tools cache (default: ~/.cache/devhub/tools)")
+	parser.add_argument("--cache-dir", type=Path, default=None, help=f"the tools cache (default: {cache_dir()})")
 	parser.add_argument(
 		"--work-dir",
 		type=Path,
@@ -726,9 +603,6 @@ def main() -> int:
 	)
 	built: dict[str, dict[str, Path]] = {}
 	failures: list[str] = []
-	# Every target at once: this machine's natively, each Linux one in its
-	# own container. A failure is reported once the others are done, and what
-	# they built stays in the cache.
 	with ThreadPoolExecutor(max_workers=len(targets)) as pool:
 		running = {
 			target: pool.submit(ensure, target, tools, cache, work, args.locked, at_once, args.cached)

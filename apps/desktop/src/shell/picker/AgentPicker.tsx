@@ -1,14 +1,7 @@
 /**
- * "New Agent": a new session of one of the profiles, or an earlier session
- * that ran in this Workspace's folder, to go on with.
- *
- * The same picker as everything else, because it is the same question. The
- * list itself is `AgentProfilePicker`, shared with Assign Issue and with the
- * workspace picker's Command gesture. What is left here is the only part that
- * differs: the Workspace is already open, so its folder is where the earlier
- * sessions are read, and the answer is dispatched straight at it. Assign Issue
- * asks the same question the same way (`FolderAgentPicker`), about the Issue's
- * folder by its path, before that folder is opened as anything.
+ * New Agent: the question which agent (`AgentProfilePicker`), of a Workspace
+ * that is open. `FolderAgentPicker` is the same question of a folder by its
+ * path, before it is opened as anything (Assign Issue).
  */
 
 import type { ModalShows } from "../../ipc/modals";
@@ -40,7 +33,7 @@ export function AgentPicker({ workspaceId, onDismiss }: AgentPickerProps) {
       onResumedElsewhere={onDismiss}
       onChoose={(choice) => {
         void dispatch({
-          type: "create_agent",
+          kind: "create_agent",
           workspaceId,
           profileId: choice.profileId,
           ...(choice.resume === undefined ? {} : { resume: choice.resume }),
@@ -63,18 +56,13 @@ export interface FolderAgentPickerProps
     | "onChoose"
     | "onCancel"
   > {
-  /**
-   * The folder the agent will run in, on its machine, whose earlier sessions
-   * are offered: a Workspace's root, or a folder not yet opened as one. The
-   * sessions are read by path, so the two are the same question.
-   */
+  /** The folder the agent will run in: a Workspace's root, or one not yet opened as one. */
   readonly place: RequestedLocation | undefined;
 }
 
 /**
- * "Which agent, in this folder?" — New Agent's question, and Assign Issue's
- * once its folder is made. One question with one wording: an Issue changes
- * what the agent is told after it starts, not what starting one looks like.
+ * One question with one wording: an Issue changes what the agent is told after
+ * it starts, not what starting one looks like.
  */
 export function FolderAgentPicker({
   title,

@@ -17,10 +17,9 @@ import {
 import { NO_ACTION } from "../../../../model/agentActions.js";
 import type { IssueAction } from "../ports.js";
 
-/** What it does, as the lists of actions say it. */
 export const NO_ACTION_DOES = "エージェントを始めて何も伝えない";
 
-/** The Issue's repository is not the code repository (a tracker's Issue). */
+/** The Issue is a tracker's: in another repository than the code. */
 export function crossRepository(
 	tracker: GitHubItem,
 	codeRepositoryUrl: string | undefined,
@@ -29,7 +28,6 @@ export function crossRepository(
 	return code !== undefined && !sameRepositoryName(tracker, code);
 }
 
-/** What a member on a tracker's Issue is told: where the code and the PR go. */
 export function trackerNote(
 	issue: GitHubItem,
 	codeRepositoryUrl: string,
@@ -43,11 +41,8 @@ export function trackerNote(
 
 /**
  * A tracker's Issue started in another repository's clone (`issue assign
- * --repo`): its `--branch` must name it in full (`issueName`), because
- * the branch is how DevHub reads a worktree's Issue (`issueFromBranch`), and
- * a bare number there is the code repository's own Issue of that number.
- * A pull request is its head branch, whatever it is called, and an Issue in
- * the code repository itself needs no repository in its branch.
+ * --repo`): its `--branch` must name it in full (`docs/orchestrator.md` says
+ * why). A pull request is its head branch, whatever it is called.
  */
 export function trackerBranchProblem(
 	branch: string,
@@ -64,9 +59,8 @@ export function trackerBranchProblem(
 }
 
 /**
- * What `--action` takes, said in a refusal: each action's id, label and
- * the gist of its wording, then `none` — so the refusal alone is enough
- * to choose (`issue actions` lists the same).
+ * What `--action` takes, with the gist of each, so that a refusal alone is
+ * enough to choose.
  */
 export function issueActionChoices(actions: readonly IssueAction[]): string {
 	return [
@@ -78,7 +72,6 @@ export function issueActionChoices(actions: readonly IssueAction[]): string {
 	].join("; ");
 }
 
-/** A template's first line that says something, for a listing. */
 export function promptSummary(template: string): string {
 	return cutTo(firstSaid(template), 80);
 }

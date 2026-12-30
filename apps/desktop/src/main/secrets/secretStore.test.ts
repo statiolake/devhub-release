@@ -1,24 +1,15 @@
-/**
- * DevHub's secret store: 0600 files where there is no Keychain (Linux), and
- * the macOS Keychain through `security` (a stub here), the value never in an
- * argv and never in what a listing says.
- */
-
 import {
 	chmodSync,
 	lstatSync,
 	mkdirSync,
-	mkdtempSync,
 	readdirSync,
 	readFileSync,
-	rmSync,
 	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
 	FileSecretStore,
 	KeychainSecretStore,
@@ -29,24 +20,12 @@ import {
 import { SECRET_FILE_BYTES } from "./secretFile.js";
 import { Refusal } from "../../model/refusal.js";
 import { devhubRef, SECRETS_PAGE } from "../../model/secretRef.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const SECRET = "sk-ant-api03-not-a-real-key";
 
-/** The gitignored scratch root; never the OS temp directory. */
-const SCRATCH_ROOT = fileURLToPath(
-	new URL("../../../../../.spike/", import.meta.url),
-);
-const scratch: string[] = [];
-afterEach(() => {
-	for (const directory of scratch.splice(0))
-		rmSync(directory, { recursive: true, force: true });
-});
-
 function directory(): string {
-	mkdirSync(SCRATCH_ROOT, { recursive: true });
-	const made = mkdtempSync(join(SCRATCH_ROOT, "secrets-"));
-	scratch.push(made);
-	return join(made, "secrets");
+	return join(makeTempDir("secrets-"), "secrets");
 }
 
 const KEY = devhubRef("work", "anthropic-api-key");

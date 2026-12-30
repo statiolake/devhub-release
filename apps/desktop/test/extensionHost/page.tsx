@@ -1,12 +1,12 @@
 /**
  * One extension's page alone in a document, for
- * `extension-host-under-electron.mjs`: drawn as the window's document draws
- * a page page (`ExtensionPageFrame` on its Workspace's region instance, 1),
+ * `extension-host-under-electron.mjs`, drawn as the window's document draws it,
  * on the test preload's stand-in for the window's bridge
- * (`page-host-preload.cjs`), in the Editor's theme the window's document wears.
- * The page is the query's `page` (its repository) and `title`.
+ * (`page-host-preload.cjs`). The query names the page (its repository) and its
+ * `title`.
  */
 
+import type { ExtensionKey } from "../../src/model/page";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { wearEditorTheme } from "../../src/editor/monaco/theme";
@@ -28,15 +28,14 @@ import "../../src/shell/pane/panePage.css";
 const root = document.getElementById("root");
 if (root === null) throw new Error("the page's test document has no #root");
 const query = new URLSearchParams(location.search);
-const repository = query.get("page");
+const repository = query.get("page") as ExtensionKey | null;
 if (repository === null) throw new Error("the test document names no page");
 installRootFailureHandler();
 subscribeToUnhandled((error) => {
   if (error.reported !== true) shellBridge().raiseFailure(error);
 });
 installPalette(document);
-// The Editor's theme, worn by the document as the window's is
-// (`ShellDocument`): a side page's code and diff views wear it.
+// As the window's document does (`ShellDocument`).
 shellBridge().onEditorTheme((wire) => {
   wearEditorTheme(wire, document);
 });
@@ -45,8 +44,8 @@ createRoot(root).render(
   <StrictMode>
     <PageBoundary>
       <StatusPage.Provider value={`page:test:extension:${repository}`}>
-        {/* Its notices, drawn in this document for the run to read and
-            press, as the window's says them as DevHub's notices. */}
+        {/* Its notices drawn in this document, for the run to read and
+            press: the window's says them as DevHub's notices. */}
         <PageNoticesHere>
           <div className="pane-page">
             <PageHostProvider instance={1}>

@@ -17,7 +17,6 @@ import { EMPTY_TRANSCRIPT } from "../../model/conversation.js";
 
 const A1 = "A1" as AgentId;
 const event = (text: string) => delta("a0", 0, text);
-/** `count` entries, each of the text `markdown`. */
 const answers = (count: number, markdown = "ok") =>
 	Array.from({ length: count }, (_, index) =>
 		anAssistantEntry({
@@ -81,7 +80,6 @@ function fixture(entries: readonly TranscriptEntry[] = answers(2)) {
 		conversations,
 		gaveUp,
 		engine,
-		/** The conversation goes on by `texts`. */
 		goesOn: (...texts: string[]) => {
 			const batch = texts.map((text): ConversationEventBatch[number] => [
 				A1,
@@ -249,7 +247,6 @@ describe("a long conversation", () => {
 	const large = (count: number) =>
 		answers(END_ENTRIES + count, "x".repeat(60 * 1024));
 
-	/** Every part, in the order of the conversation. */
 	const partsOf = (
 		conversations: WebConversations,
 		{ earlier }: Pick<Anew, "earlier">,

@@ -1,6 +1,7 @@
-/** What a piece of work failed with. */
-
-/** `work`'s failure, which a test then reads; work that succeeds, or fails with something but a `kind`, fails the test. */
+/**
+ * What a test then reads; work that succeeds, or fails with something but a
+ * `kind`, fails the test.
+ */
 export async function failureOf<Kind = unknown>(
   work: Promise<unknown>,
   kind?: abstract new (...args: never[]) => Kind,
@@ -20,7 +21,6 @@ export async function failureOf<Kind = unknown>(
   );
 }
 
-/** The `kind` that `run` throws; undefined: it throws none. */
 export function thrownBy<Kind>(
   run: () => unknown,
   kind: abstract new (...args: never[]) => Kind,

@@ -134,9 +134,7 @@
 :is(.picker, .mac-dialog) :is(div, section, aside, ul, ol)[data-held="focus"] {
   outline: none;
 }
-.trust-review-row:is([data-held="hover"], [data-held="pressed"]) {
-  background: var(--wash);
-}
+.trust-review-row:is([data-held="hover"], [data-held="pressed"]),
 .trust-review-row[data-held="focus"] {
   background: var(--wash);
 }

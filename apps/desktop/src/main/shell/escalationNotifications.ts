@@ -1,37 +1,25 @@
 /**
- * "The orchestrator asks you" — tell the person each time an escalation
- * reaches them.
- *
- * The orchestrator's agents (its own turns, its forks, the agents it
- * manages) are not notified turn by turn (`agentNotifications.ts`): they
- * finish all the time, and watching them is the orchestrator's job. What
- * needs the person from that side is an escalation (`model/escalations.ts`:
- * a member's question, `task done`, DevHub's alarm or `devhub_bug`), so that
- * is the event: a notification and a sound, one per escalation.
- *
- * Rules, all here and all testable without Electron:
- * - Level-triggered from the tasks' records: an escalation reaches the
- *   person when it is `open` and is what stands on its task (`forMaster`). A draft or one
- *   waiting for the leader's screening is not there yet; it is notified when
- *   it is published (released). Answered or withdrawn ones never are.
- * - One per escalation: an id is notified at most once. A reraise is a new
- *   escalation (`reraiseRequest`, a new number), so it is notified again.
- * - Never for what is already there at first sight: what DevHub reads at
- *   start (a restart replaying its store) is taken as seen.
- * - Debounced like the Agents' (`NOTIFICATION_DEBOUNCE_MS`): it must still be open when
- *   the debounce runs out.
+ * Tells the person each time an escalation reaches them
+ * (`docs/orchestrator.md`, "The person is notified each time one reaches them";
+ * `agentNotifications.ts` says why the orchestrator's agents are not notified
+ * turn by turn).
+ * - An escalation reaches the person when it is `open` and `forMaster`.
+ * - One per escalation, and none for what is already there at first sight: what
+ *   DevHub reads at start (a restart replaying its store) is taken as seen.
+ * - Debounced like the Agents' (`NOTIFICATION_DEBOUNCE_MS`): it must still be
+ *   open when the debounce runs out.
  * - Not when the person is already looking at its task
  *   (`AppModel.isTaskVisible`).
  *
- * Every escalation is on a task (`Escalation.taskId`): DevHub's own and
- * an agent's on no task are on a tracking task made for it, whose title
- * says what it tracks.
+ * One on no task of the person's is on a tracking task made for it
+ * (`Escalation.taskId`), whose title says what it tracks.
  */
 
 import { onBoard } from "../../model/tasks.js";
 import type { TaskStore } from "../orchestrator/taskStore.js";
 import { escalationLabel } from "../../model/raised.js";
-import type { EscalationId } from "../../model/orchestrationIds.js";
+import type { EscalationId } from "../../model/ids.js";
+import type { EscalationNumber } from "../../model/orchestrationNumbers.js";
 import type { Clock } from "../../model/clock.js";
 import type { AppModel } from "../../model/appModel.js";
 import { type Escalation, isOpen } from "../../model/escalations.js";
@@ -44,9 +32,9 @@ import {
 
 export interface EscalationNotification extends NotificationWords {
 	readonly escalationId: EscalationId;
+	readonly number: EscalationNumber;
 }
 
-/** Of the tasks' store, what is read here. */
 export type EscalationRecords = Pick<
 	TaskStore,
 	"task" | "tasks" | "escalations" | "troubles"
@@ -54,9 +42,7 @@ export type EscalationRecords = Pick<
 
 export interface EscalationNotifierHost {
 	model(): Pick<AppModel, "isTaskVisible">;
-	/** The tasks, what is recorded on them and the open troubles. */
 	store(): EscalationRecords;
-	/** The person is told, where the settings have them told. */
 	notify(notification: EscalationNotification): void;
 	readonly clock: Pick<Clock, "after">;
 }
@@ -88,7 +74,6 @@ export class EscalationNotifier {
 		}
 	}
 
-	/** The escalations before the person now: open, and what stands on their task. */
 	private reached(): readonly Escalation[] {
 		const store = this.host.store();
 		const escalations = store.escalations();
@@ -103,12 +88,12 @@ export class EscalationNotifier {
 	private fire(id: EscalationId): void {
 		const escalation = this.reached().find((one) => one.id === id);
 		const task = escalation && this.host.store().task(escalation.taskId);
-		// Gone or closed within the debounce: it reached nobody.
 		if (task === undefined || escalation === undefined) return;
 		if (this.host.model().isTaskVisible(task.id)) return;
 		const question = snippet(escalation.question.markdown);
 		this.host.notify({
 			escalationId: id,
+			number: escalation.number,
 			title: escalationLabel(escalation),
 			body: question === "" ? task.title : `${task.title}: ${question}`,
 		});

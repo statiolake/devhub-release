@@ -8,7 +8,7 @@ import type { PlanReview } from "./planReview.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { LeaderTurns } from "./leaderTurns.js";
 
-/** DevHub's own failure, as the アプリ内通知 shows it (`OrchestratorPorts.condition`). */
+/** DevHub's own failure, as the アプリ内通知 shows it. */
 export interface OwnFailure extends Wording {
 	/** 「再試行」, when it has one: DevHub tries the operation again now. */
 	readonly retry?: () => void;
@@ -16,10 +16,10 @@ export interface OwnFailure extends Wording {
 
 /** What a failure's key is under among the アプリ内通知's sources. */
 const SOURCE = "orchestrator:";
+const sourceOf = (key: string) => `${SOURCE}${key}`;
 
 export interface OwnFailuresPorts
 	extends Pick<OrchestratorLoop, "now" | "observe"> {
-	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "log" | "report" | "resolve">;
 	readonly leaderTurns: Pick<LeaderTurns, "forks">;
 	readonly reviews: () => PlanReview;
@@ -34,13 +34,11 @@ export class OwnFailures {
 	constructor(private readonly ports: OwnFailuresPorts) {}
 
 	/**
-	 * DevHub's own failure `key` holding (`OrchestratorPorts.condition`):
-	 * up with `summary` and `detail`, and 「再試行」 when `retry` can try it
-	 * again now; said on every change, never twice the same, never
-	 * swallowed. `failureOver` takes it down.
+	 * Failure `key` holding: said again on every change of its words, never twice
+	 * the same, until `failureOver`.
 	 */
 	failure(key: string, said: Wording, retry?: () => void): void {
-		const source = `${SOURCE}${key}`;
+		const source = sourceOf(key);
 		const was = this.#failures.get(source);
 		this.#failures.set(source, {
 			...said,
@@ -72,23 +70,16 @@ export class OwnFailures {
 		});
 	}
 
-	/** DevHub's own failure `key` over: its notice taken down. */
 	failureOver(key: string): void {
-		const source = `${SOURCE}${key}`;
+		const source = sourceOf(key);
 		if (!this.#failures.delete(source)) return;
 		this.ports.host.log(`[devhub] ${key}: over`);
 		this.ports.host.resolve(source);
 	}
 
-	/** DevHub's own failures holding now, by source (`failure`). */
 	readonly #failures = new Map<string, OwnFailure>();
 
-	/**
-	 * 「再試行」 pressed on one of DevHub's own failures' notices: the
-	 * operation tried now — not at the next sweep. Succeeded, its source
-	 * resolves the notice; failed again, it stands as it was. One no longer
-	 * standing is nothing to try.
-	 */
+	/** Tried now, not at the next sweep. One no longer standing is nothing to try. */
 	#retryFailure(source: string): void {
 		const one = this.#failures.get(source);
 		if (one?.retry === undefined) return;
@@ -99,12 +90,8 @@ export class OwnFailures {
 	}
 
 	/**
-	 * A step about no task that DevHub failed to carry out
-	 * (docs/orchestrator.md, "DevHub's own failures"), a leader turn: no event
-	 * and no escalation, a standing condition on the アプリ内通知 with
-	 * 「再試行」 (`retry`); up until it is tried again and succeeds
-	 * (`failureOver` with the same `key`). A task's own is kept on the task
-	 * (`TaskActs.actFailed`).
+	 * A step about no task that DevHub failed to carry out; a task's own is kept
+	 * on the task (`TaskActs.actFailed`).
 	 */
 	stepFailed(made: {
 		readonly key: string;
@@ -124,13 +111,10 @@ export class OwnFailures {
 	}
 
 	/**
-	 * Every profile of a delivery's purpose, and of its fallbacks, unusable
-	 * (`PurposesExhausted`): the fork pool holds what waits (`ForkPool.held`).
-	 * `reported`: a task stands still on it, and the report of that cause says
-	 * it (`StalledTasks.sayCauses`). Else nothing a task waits for is held, and it is
-	 * DevHub's own failure (`no_profile`), on the アプリ内通知 — which providers
-	 * are exhausted and until when — with 「再試行」 starting the held
-	 * deliveries now; taken down once the hold lifts. Level: read each pass.
+	 * What waits because every profile of its purpose, fallbacks too, is unusable
+	 * (`ForkPool.held`). `reported`: a task stands still on it, and the report of
+	 * that cause says it (`StalledTasks.sayCauses`). 「再試行」 starts the held
+	 * deliveries. Level: read each pass.
 	 */
 	observeNoProfile(reported: boolean): void {
 		const failure = this.ports.leaderTurns.forks.held();

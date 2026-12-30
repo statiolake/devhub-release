@@ -1,15 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * "Other…" — the answer no source covers — as a row.
- *
- * It was a button in the picker's footer, and a footer button in this control
- * is `tabIndex={-1}` because focus stays in the field for as long as the sheet
- * stands. So the one answer for a folder DevHub does not know about was the
- * one answer only a mouse could give. Every other answer here is a row; the
- * arrows reach a row and Return takes it, and that is the whole fix.
- */
-
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -42,7 +32,6 @@ function mount(chosenFolder: string | null = "/elsewhere/thing") {
   return { chooseWorkspaceFolder, selectWorkspacePicker };
 }
 
-/** The rows, in the order the arrows and Return walk them. */
 function rows(): string[] {
   return screen
     .getAllByRole("option")
@@ -65,7 +54,6 @@ describe('the picker\'s "Other…"', () => {
     const { chooseWorkspaceFolder, selectWorkspacePicker } = mount();
     await screen.findByText("その他…");
     const field = screen.getByRole("textbox");
-    // Three presses from the first row to the last, then Return — no pointer.
     fireEvent.keyDown(field, { key: "ArrowDown" });
     fireEvent.keyDown(field, { key: "ArrowDown" });
     fireEvent.keyDown(field, { key: "ArrowDown" });

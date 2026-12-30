@@ -5,22 +5,24 @@
  * it is `orchestrator.ts`'s.
  */
 
-import type { AgentId, WorkspaceId } from "../model/ids.js";
+import type { TaskNumber } from "../model/orchestrationNumbers.js";
+import type { AgentId, TaskId, WorkspaceId } from "../model/ids.js";
 import type { GitHubStanding } from "../model/githubHealth.js";
 import { type UsageOver } from "../model/usageClis.js";
 import type { WaitJudged } from "../model/waitVerdict.js";
 import type { NamedItem } from "../model/github.js";
-import type { SuppressedEvent } from "../model/escalationKinds.js";
 import type { Agent } from "../model/agent.js";
 import type { Addressee, Row } from "../model/row.js";
 import type { GoingOn } from "../model/stoppedAgent.js";
-import type { GateId, TaskId } from "../model/orchestrationIds.js";
 import type { Escalation, EscalationState } from "../model/escalations.js";
 import type { Trouble, TroubleRevision } from "../model/troubles.js";
 import type { FailureShown } from "../model/failedAct.js";
 import type { Fork } from "../model/forkWait.js";
 import type { NeedsActionKind } from "../model/condition.js";
-import type { OrchestratorMode } from "../model/orchestratorModes.js";
+import {
+	type OrchestratorMode,
+	LAUNCH_MODE,
+} from "../model/orchestratorModes.js";
 import type { LessonFailure } from "../model/leaderMemory.js";
 import type { TaskState } from "../model/taskState.js";
 import type { CleanupHold, Leftover, Task, TaskWords } from "../model/tasks.js";
@@ -30,7 +32,6 @@ import type { UnreadWait } from "../model/wait.js";
 import type {
 	Gate,
 	GatePlanState,
-	NodeText,
 	PlanRisk,
 	LatestFinish,
 	NodeRef,
@@ -38,43 +39,33 @@ import type {
 import { family, state } from "./calls.js";
 import type { SentFields, Sent } from "../model/sent.js";
 import type { PurposeProfile } from "../model/orchestratorPurposes.js";
-import { LAUNCH_MODE } from "../model/orchestratorModes.js";
 
-/** One subject that needs the leader's action (`StateEvent`), as main says it to whoever asks (`BoardWire`). */
+/** A `StateEvent`, as main says it to whoever asks (`BoardWire`). */
 export interface NeedsActionWire {
-	/** What it needs it for. */
 	readonly kind: NeedsActionKind;
 	/** The dispatcher's subject: `agent <id>`, `plan gate checks`. */
 	readonly subject: string;
 	/** Its words, as its change line says them (without the `[type]`). */
 	readonly line: string;
-	/** Since when it has needed action (ms since the epoch). */
+	/** ms since the epoch. */
 	readonly since: number;
 }
 
-/** An agent's standing for its row: see `OrchestratorBoardWire.agentStates`. */
 export interface AgentOrchestrationWire {
-	/** The open task it is bound to: what is said of it is the task's own (`agentTask`). */
+	/** What is said of it is the task's own (`agentTask`). */
 	readonly taskId?: TaskId;
-	/** What of it needs the leader's action. */
 	readonly needsAction?: NeedsActionKind;
 	/** Why it, a task's work, could not be put under management. */
 	readonly notManaged?: string;
-	/**
-	 * Direct talk can hold for it (`DirectTalk.canDirectTalk`: it is on an open
-	 * task): its pane has the switch.
-	 */
+	/** Its pane has the switch (`DirectTalk.canDirectTalk`). */
 	readonly canDirectTalk?: true;
-	/**
-	 * Direct talk: the person talks with it themselves, and the
-	 * orchestrator may not cut in (`DirectTalk.setDirectTalk`).
-	 */
+	/** As `AgentWire.direct`. */
 	readonly direct?: true;
 }
 
-/** What of an escalation a page is sent. */
 export const ESCALATION_FIELDS = {
 	id: true,
+	number: true,
 	taskId: true,
 	title: true,
 	screener: { at: true, verdict: true, reason: { message: true, shown: true } },
@@ -100,7 +91,7 @@ export const ESCALATION_FIELDS = {
 	createdAt: true,
 } as const satisfies SentFields<Escalation>;
 
-/** One question to the person, and their answer (`Escalation`), as main made it (`escalationWire`). */
+/** As main made it (`escalationWire`). */
 export interface EscalationWire
 	extends Sent<Escalation, typeof ESCALATION_FIELDS> {
 	/** `escalationState`: neither a `draft` nor one in `screening` is on the board. */
@@ -121,33 +112,30 @@ export interface EscalationWire
 }
 
 /**
- * What of an escalation a command says: a page's, and whether the answer took
- * the recommendation, and how it was sent back before. An Agent carries out
- * what is left of an answer, so it is told; a page draws the answer's words
- * alone.
+ * And whether the answer took the recommendation: an Agent carries out what is
+ * left of an answer, so it is told; a page draws the answer's words alone.
  */
 export const ESCALATION_TOLD_FIELDS = {
 	...ESCALATION_FIELDS,
 	answer: { ...ESCALATION_FIELDS.answer, accepted: true },
 } as const satisfies SentFields<Escalation>;
 
-/** An escalation as a command says it (`escalationTold`). */
 export interface EscalationTold extends EscalationWire {
 	readonly answer?: Sent<Escalation, typeof ESCALATION_TOLD_FIELDS>["answer"];
-	/** How it was sent back before (`Escalation.returns`). */
 	readonly returns?: Escalation["returns"];
 }
 
-/** A predecessor of a task in the plan: a task or a gate. */
-export interface PlanNodeWire {
-	/** `t7`, `g3`. */
-	readonly ref: NodeText;
-	readonly kind: NodeRef["kind"];
+/** A node of the plan and what it is called: 「%12」, 「gate=3」. */
+export interface MarkedNode {
+	readonly ref: NodeRef;
+	readonly mark: string;
+}
+
+export interface PlanNodeWire extends MarkedNode {
 	/** A task done, a gate met. */
 	readonly satisfied: boolean;
 	/** On the card: 「%7 の後」「#123 が閉じたら」. */
 	readonly short: string;
-	/** As a line says it. */
 	readonly words: string;
 	readonly title?: string;
 	/** A gate's satisfier. */
@@ -156,7 +144,6 @@ export interface PlanNodeWire {
 	readonly urls?: readonly string[];
 }
 
-/** What the plan keeps on a task itself. */
 export const TASK_PLAN_FIELDS = {
 	priority: true,
 	estimate: true,
@@ -164,29 +151,27 @@ export const TASK_PLAN_FIELDS = {
 	deadline: { at: true, setAt: true, weight0: true },
 } as const satisfies SentFields<Task>;
 
-/** A task's place in the plan (`model/plan.ts`). */
 export interface TaskPlanWire extends Sent<Task, typeof TASK_PLAN_FIELDS> {
-	/** Its predecessors; what of them holds it is `pendingBefore`. */
+	/** What of them holds it is `pendingBefore`. */
 	readonly after: readonly PlanNodeWire[];
-	/** Its successors, by ref. */
-	readonly before: readonly NodeText[];
+	readonly before: readonly MarkedNode[];
 	/** The earliest of its own deadline and those derived from after it. */
-	readonly latestFinish?: LatestFinish;
+	readonly latestFinish?: Pick<LatestFinish, "at"> & {
+		/** The task whose deadline it comes from. */
+		readonly from: MarkedNode;
+	};
 	/** The worst of what the plan says of it now. */
 	readonly risk?: PlanRisk;
-	/** Gates before it that wait only on its own work, and so hold nothing. */
-	readonly voidGates?: readonly GateId[];
 }
 
-/** What of a gate leaves main as the plan keeps it. */
 export const GATE_FIELDS = {
 	id: true,
+	number: true,
 	note: true,
 } as const satisfies SentFields<Gate>;
 
-/** A gate of the plan (`Gate`), as `task plan` and the board carry it (`BoardWire.gateWire`). */
 export interface GateWire extends Sent<Gate, typeof GATE_FIELDS> {
-	readonly ref: NodeText;
+	readonly ref: NodeRef;
 	readonly state: GatePlanState;
 	readonly conditions: readonly {
 		readonly words: string;
@@ -204,14 +189,12 @@ export interface GateWire extends Sent<Gate, typeof GATE_FIELDS> {
 		 */
 		readonly item?: NamedItem;
 	}[];
-	/** Who satisfies it. */
 	readonly by: string;
-	/** Its satisfier is the person. */
 	readonly byPerson?: true;
-	/** When it is expected to be met, once armed. */
+	/** Once armed. */
 	readonly expectAt?: number;
-	readonly after: readonly NodeText[];
-	readonly before: readonly NodeText[];
+	readonly after: readonly MarkedNode[];
+	readonly before: readonly MarkedNode[];
 	/** Past its expected time, with work waiting on it. */
 	readonly stalled?: true;
 	/**
@@ -226,7 +209,6 @@ export interface GateWire extends Sent<Gate, typeof GATE_FIELDS> {
 	};
 }
 
-/** What of an agent's record on its task leaves main. */
 export const TASK_AGENT_FIELDS = {
 	agentId: true,
 	name: true,
@@ -240,10 +222,7 @@ export const TASK_AGENT_FIELDS = {
 	directTalk: true,
 } as const satisfies SentFields<TaskAgent>;
 
-/**
- * An agent bound to a task: its record (`TaskAgent`), named as it is called
- * now while it is open, and where it stands.
- */
+/** Named as it is called now while it is open. */
 export interface TaskAgentWire
 	extends Sent<TaskAgent, typeof TASK_AGENT_FIELDS>,
 		// `status`: its Sidebar status, while it is open. `workspaceId`: where
@@ -256,24 +235,21 @@ export interface TaskAgentWire
 		GoingOn {
 	/** Open in the window now (`openAgentOf`), one being closed too. */
 	readonly live: boolean;
-	/** Open, and being closed now. */
 	readonly closing?: true;
 	readonly workspaceLabel?: string;
 	/** The CLI session it last ran. */
 	readonly session?: TaskAgent["sessions"][number];
 }
 
-/** A task's pull request: what was last read of it, and what the task holds of it. */
 export type TaskPullWire = NamedItem & {
 	/**
 	 * Its `ci_failing` is muted (`Task.suppressed`) until read false once:
 	 * by the person's 「通知を止めてよい」 (`!N`), or a mute stored by a trouble
 	 * report's former 「既知: 通知しない」 (`trouble N`), named.
 	 */
-	readonly ciMuted?: Pick<SuppressedEvent, "by">;
+	readonly ciMuted?: { readonly by: string };
 };
 
-/** What of the window that made it saving leaves main (`OrchestratorBoardWire.autoSaving`). */
 export const AUTO_SAVING_FIELDS = {
 	cli: true,
 	window: true,
@@ -283,9 +259,9 @@ export const AUTO_SAVING_FIELDS = {
 	resetsAt: true,
 } as const satisfies SentFields<UsageOver>;
 
-/** What of a task leaves main as the store keeps it. */
 export const TASK_FIELDS = {
 	id: true,
+	number: true,
 	title: true,
 	rev: true,
 	ephemeral: true,
@@ -295,36 +271,28 @@ export const TASK_FIELDS = {
 	updatedAt: true,
 } as const satisfies SentFields<Task>;
 
-/** What of words waiting for a member leaves main. */
 export const TASK_WORDS_FIELDS = {
 	from: true,
 	text: true,
 	at: true,
 } as const satisfies SentFields<TaskWords>;
 
-/** What of an observation waiting for a task's member leaves main. */
 export const TASK_EVENT_FIELDS = {
 	text: true,
 	at: true,
 } as const satisfies SentFields<Row>;
 
-/** What of a close or drop held at work left leaves main. */
 export const CLEANUP_HOLD_FIELDS = {
 	what: true,
 	why: true,
 	at: true,
 } as const satisfies SentFields<CleanupHold>;
 
-/** What of a thing left in a worktree leaves main. */
 export const LEFTOVER_FIELDS = {
 	root: true,
 	reason: true,
 } as const satisfies SentFields<Leftover>;
 
-/**
- * A task as a page is sent it: what the store keeps of it, and what main
- * works out of it with all it knows (`BoardWire`). A command's is `TaskTold`.
- */
 export interface TaskWire extends Sent<Task, typeof TASK_FIELDS> {
 	/** The last verdict on how its member waits (`WaitChecks.verdictOf`). */
 	readonly waitVerdict?: WaitJudged;
@@ -338,61 +306,38 @@ export interface TaskWire extends Sent<Task, typeof TASK_FIELDS> {
 		readonly unread?: UnreadWait;
 	};
 	/**
-	 * Its state, by the one function (`taskStateOf`, `model/taskState.ts`),
-	 * with why it waits or what acts on it next: the one place it is on the
-	 * wire, which every view and the CLI say it from. Total: a task nothing
-	 * holds is 放置, a done one 完了. No state says a task waits for a slot
-	 * (`queued`).
+	 * `taskStateOf`, with why it waits or what acts on it next: the one place it
+	 * is on the wire.
 	 */
 	readonly state: TaskState;
-	/** Its place in the plan. */
 	readonly plan: TaskPlanWire;
 	/** Oldest bound first. */
 	readonly agents: readonly TaskAgentWire[];
-	/**
-	 * Its member (担当, `Task.member`): the one agent `%N` names
-	 * (`agent resume %N`, `agent send %N`) and its events go to. Absent:
-	 * none, and the leader is told to choose or start one.
-	 */
+	/** `Task.member`. */
 	readonly memberAgentId?: AgentId;
 	/**
 	 * Its instruction waits with nobody to send it to: the task's agent is a
 	 * terminal (待機, ターミナルのエージェント), which no instruction reaches.
 	 */
 	readonly instructionHeld?: true;
-	/**
-	 * Open: who receives the master's instruction about it now
-	 * (`MemberWords.wordsRecipient`, the one decision) — its member
-	 * when one is bound, else the leader, who owns the task. What the
-	 * popover's composer names as its recipient.
-	 */
+	/** Open: `MemberWords.wordsRecipient`. */
 	readonly instructTo?: Addressee;
 	/**
-	 * Its member's question waits queued: asked while the mode is off,
-	 * given to the leader once it is on (待機 (オフ ·
-	 * 保留中の質問あり), or beside 回答待ち for the person's own escalation).
+	 * Its member's question, asked while the mode is off, waits for it to be on.
 	 */
 	readonly questionQueued?: true;
 	/**
-	 * 処理中, and held for a member's run slot (`max_running`): a run of it
-	 * accepted and not started, nothing of it at work (`MemberRuns.queued`,
-	 * the same facts the limit counts). For the screen alone — 「Queued」
-	 * beside its state, wherever it is drawn: its state, its counting and
-	 * its notices are 処理中's. Absent: running, or not 処理中.
+	 * 処理中, and held for a member's run slot (`MemberRuns.queued`;
+	 * docs/orchestrator.md, "What the board shows"). Absent: running, or not 処理中.
 	 */
 	readonly queued?: true;
-	/** Words for its member waiting to be sent (`Task.instruction`), oldest first. */
+	/** `Task.instruction`, oldest first. */
 	readonly instruction?: readonly Sent<TaskWords, typeof TASK_WORDS_FIELDS>[];
 	/** DevHub's observations about it waiting for its member (its ledger rows to it). */
 	readonly events?: readonly Sent<Row, typeof TASK_EVENT_FIELDS>[];
-	/**
-	 * Its open troubles (`docs/orchestrator.md`, "困りごと"): the one that
-	 * stands before the person — a blocking one is its error state, a
-	 * separate one stands on its own task —, drawn glowing red; then those
-	 * the person said they know of (`TroubleWire.seen`). Absent: none.
-	 */
+	/** Its open troubles, as `openTroublesOn` orders them. Absent: none. */
 	readonly troubles?: readonly TroubleWire[];
-	/** Its reports that ended, oldest first: how, and when (`TROUBLE_ENDED`). Absent: none. */
+	/** Its reports that ended, oldest first: how, and when (`troubleEndWords`). Absent: none. */
 	readonly pastTroubles?: readonly PastTroubleWire[];
 	/**
 	 * Its close or drop held at work left in its worktrees (`cleanupHeld`);
@@ -402,9 +347,8 @@ export interface TaskWire extends Sent<Task, typeof TASK_FIELDS> {
 		readonly leftovers: readonly Sent<Leftover, typeof LEFTOVER_FIELDS>[];
 	};
 	/**
-	 * What DevHub failed to do for it and does again (`Task.failedActs`,
-	 * `shownFailure`): marked beside its state with the time of its next try,
-	 * or that it goes again once the mode is on (`held`), whatever the state.
+	 * What DevHub failed to do for it and does again (`shownFailure`), drawn
+	 * whatever the state.
 	 */
 	readonly retry?: FailureShown;
 	/**
@@ -418,18 +362,11 @@ export interface TaskWire extends Sent<Task, typeof TASK_FIELDS> {
 	/** Its escalations, oldest first: the open ones, then its past Q&A. */
 	readonly escalations: readonly EscalationWire[];
 	/**
-	 * Its controlling Issue (`docs/orchestrator.md`, "One controlling
-	 * Issue"), on a row of its own above its pull requests, with what DevHub
-	 * last read of it; absent: a task with no Issue (and no cards). A fact
-	 * not read is absent.
+	 * Its controlling Issue, as last read: a fact not read is absent, and so is
+	 * the whole of a task with no Issue (and no cards).
 	 */
 	readonly issue?: NamedItem;
-	/**
-	 * Its Issue's pull requests, each on a row of its own in the task's view
-	 * (a PR is what the person reviews most), with what DevHub last read of
-	 * them — the title, the state, CI, the diff's size. A fact not read yet
-	 * is absent.
-	 */
+	/** Its Issue's pull requests, as last read: a fact not read yet is absent. */
 	readonly pulls?: readonly TaskPullWire[];
 	/**
 	 * Why its cards hold it, in words: `ブロック中`, or the name of the
@@ -444,32 +381,35 @@ export interface TaskWire extends Sent<Task, typeof TASK_FIELDS> {
 	readonly trustWait?: string;
 }
 
-/** A task as a command says it: a page's, its escalations as a command says them. */
 export interface TaskTold extends TaskWire {
 	readonly escalations: readonly EscalationTold[];
 }
 
-/** What of a trouble leaves main, for a page and for a command alike. */
 export const TROUBLE_FIELDS = {
 	id: true,
+	taskIds: true,
 	blocking: true,
 	origin: true,
 	title: true,
 	markdown: true,
 	record: true,
 	reason: { message: true, shown: true },
-	about: true,
-	tasks: true,
+	number: true,
 	seen: { at: true },
 	at: true,
 } as const satisfies SentFields<Trouble>;
 
-/** A trouble that ended, as its task's history says it: which, and how it did (`Trouble.handled`). */
-export type PastTroubleWire = Sent<Trouble, { id: true; title: true }> &
+export type PastTroubleWire = Sent<
+	Trouble,
+	{ id: true; number: true; title: true }
+> &
 	NonNullable<Trouble["handled"]>;
 
-/** An open trouble (`Trouble`), as main made it (`troubleWire`). */
 export interface TroubleWire extends Sent<Trouble, typeof TROUBLE_FIELDS> {
+	/** The tasks one cause holds, where they are more than one (`heldTogether`). */
+	readonly together?: readonly TaskNumber[];
+	/** A separate one: the task it was found at. */
+	readonly about?: TaskNumber;
 	/** DevHub's, of a notice neither the member nor the leader settled (`ranOut`). */
 	readonly ranOut?: true;
 	/**
@@ -489,10 +429,6 @@ export interface CheckQueueWire {
 	readonly waiting: number;
 }
 
-/**
- * The Orchestrator screen's board: the tasks by status, the orchestrator,
- * and its mode. Pushed whenever any of it moves.
- */
 export interface OrchestratorBoardWire {
 	readonly revision: number;
 	/** Why there is no board in this run, for the person: it is empty then (`TaskStore.off`). */
@@ -505,24 +441,17 @@ export interface OrchestratorBoardWire {
 	readonly tidy?: Readonly<Record<WorkspaceId, string>>;
 	/**
 	 * Workspaces prepared for a start that has not come up yet
-	 * (`MemberRuns.startsIn`), by id: the task it is for. That start holds it
-	 * open, and while the task is `queued` its row says so.
+	 * (`MemberRuns.startsIn`), by id: the task it is for.
 	 */
 	readonly startsIn?: Readonly<Record<WorkspaceId, TaskId>>;
 	/**
 	 * Each purpose's active profile now (`[orchestrator.purposes]`, the first
-	 * usable, fallbacks included): `gate_checker` → `claude-haiku`, or that none is usable.
-	 * The Orchestrator row's tooltip shows one line per purpose.
+	 * usable, fallbacks included): `gate_checker` → `claude-haiku`, or that none
+	 * is usable.
 	 */
 	readonly purposes?: readonly PurposeProfile[];
-	/**
-	 * DevHub's forks of the orchestrator's session (`fork_deliveries`), in
-	 * the order their deliveries came: waiting, running, and those that
-	 * failed and wait on the person (routed or dropped, they go; done ones
-	 * go as they end, as a background task does).
-	 */
+	/** `fork_deliveries`: as `ForkPool.list` gives them. */
 	readonly forks: readonly Fork[];
-	/** The orchestrator agent, while one is assigned. */
 	readonly orchestratorAgentId?: AgentId;
 	/**
 	 * What the window starts one from: `[orchestrator]` as DevHub runs on it.
@@ -541,12 +470,12 @@ export interface OrchestratorBoardWire {
 	readonly memory: {
 		readonly text: string;
 		readonly digest: string;
-		readonly failure?: LessonFailure;
+		readonly failure?: Pick<LessonFailure, "at" | "reason"> & {
+			/** The mark of the escalation whose answer was being read. */
+			readonly from: string;
+		};
 	};
-	/**
-	 * Full, saving or off (`main/orchestrator/mode.ts`); off at every launch.
-	 * While it is off only the person's words go.
-	 */
+	/** While it is off only the person's words go. */
 	readonly mode: OrchestratorMode;
 	/**
 	 * Saving entered by the usage readout: the window at or over
@@ -583,8 +512,7 @@ export interface OrchestratorBoardWire {
 		readonly gates: readonly GateWire[];
 		/**
 		 * `run_background`'s counts (`docs/orchestrator.md`, "Concurrency:
-		 * `run_background`"): the internals, for the header alone — no task's
-		 * state says it waits for a slot.
+		 * `run_background`"), for the header alone.
 		 */
 		readonly run?: {
 			/** The tasks counted against the members' limit (an agent at work, a run started). */
@@ -594,8 +522,7 @@ export interface OrchestratorBoardWire {
 			/** The tasks with a member's run accepted and not started yet. */
 			readonly accepted?: readonly TaskId[];
 			/**
-			 * The check queue: the handlers running of their cap, and the
-			 * deliveries waiting. Absent with `fork_deliveries` off.
+			 * Absent with `fork_deliveries` off.
 			 */
 			readonly checks?: CheckQueueWire;
 			/**
@@ -619,12 +546,10 @@ export const EMPTY_BOARD: OrchestratorBoardWire = {
 	plan: { gates: [] },
 };
 
-/** The board and GitHub, kept current. The Sidebar's row and the Agents page. */
 export const ORCHESTRATOR_BOARD_CALLS = family("orchestratorBoard", {
 	onOrchestratorBoard: state<OrchestratorBoardWire>({
 		phone: "hears",
 		aside: "revision",
 	}),
-	/** The phone's board draws the GitHub card as the window's does. */
 	onGitHubStatus: state<GitHubStanding>({ phone: "hears" }),
 });

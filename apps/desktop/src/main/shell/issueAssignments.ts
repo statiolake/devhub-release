@@ -1,11 +1,8 @@
 /**
  * Assigning an Issue or a pull request: the branch it has, the folder it is
- * worked in, and the Agent started there and told about it.
- *
- * The window's sheet asks each of the three in turn (`shell/picker/`), and
- * `devhub --tell issue assign` names them all at once: the steps are these,
- * whichever asked. The questions put to git and GitHub are `git.ts`'s and
- * `github.ts`'s, which clone is meant is `issues.ts`'s.
+ * worked in, and the Agent started there and told about it. The window's sheet
+ * asks each of the three in turn (`shell/picker/`), and `devhub --tell issue
+ * assign` names them all at once: the steps are these, whichever asked.
  */
 
 import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
@@ -74,7 +71,12 @@ import {
 	worktreeForBranch,
 } from "./gitReadings.js";
 import { workspaceFailure } from "../../model/failure.js";
-import { gitIn, type GitIn, type GitCommandOn } from "./git.js";
+import {
+	gitIn,
+	type GitCommand,
+	type GitCommandOn,
+	type GitIn,
+} from "./git.js";
 import { tokenOf, readGitHubToken } from "./ghCli.js";
 import { readIssueLinkedBranch, readPullRequestHead } from "./github.js";
 import { cloneForAssignment, findClones } from "./issues.js";
@@ -91,88 +93,67 @@ import { Refusal } from "../../model/refusal.js";
 import type { Operations } from "./operations.js";
 import type { childEnvironment } from "./loginEnvironment.js";
 
-/** What `prepareIssue` settled: the folder the agent will work in. */
 export interface PreparedIssue {
 	readonly place: RequestedLocation;
 	readonly origin: OriginFetch | undefined;
-	/** The Workspace opened on it, when it is a worktree's. */
+	/** Only when it is a worktree's. */
 	readonly workspaceId?: WorkspaceId;
 }
 
-/** `issue assign`, as its line was read. */
 type IssueAssignCommand = Extract<
 	TellCommand,
 	{ readonly verb: "issue-assign" }
 >;
 
-/** The same with what its words name found: the repository, the Workspace, the terms. */
 export interface IssueAssignRequest
 	extends Pick<
 		IssueAssignCommand,
 		"worktreeName" | "place" | "editorOnly" | "name" | "model"
 	> {
-	/** The Issue or pull request to be worked on. */
 	readonly item: GitHubItem;
 	/**
-	 * The code repository: `--repo`, else the task's Workspace's, else the
-	 * Issue's own. Which clone of it is the app's one rule
-	 * (`shell/issues.ts` `cloneForAssignment`).
+	 * The code repository: `--repo`, else the task's Workspace's, else the Issue's
+	 * own.
 	 */
 	readonly repository: RepositoryReference;
-	/** `--workspace`, resolved: the open Workspace whose clone to use. */
 	readonly workspace: WorkspaceId | undefined;
 	readonly branch: string | undefined;
 	readonly profile: AgentProfileId | undefined;
 	readonly action: string | undefined;
 	/**
-	 * `--offline`: when the fetch `origin` gets first fails, go on from the
-	 * copy on disk rather than stop. Without it a failed fetch is the answer.
+	 * When the fetch `origin` gets first fails, go on from the copy on disk rather
+	 * than stop.
 	 */
 	readonly offline: boolean;
-	/**
-	 * The orchestrator's side asked (`TellCall.callerIsOrchestratorSide`):
-	 * a folder this opens is managed (`Workspace.managed`).
-	 */
+	/** The orchestrator's side asked (`TellCall.callerIsOrchestratorSide`). */
 	readonly managed?: true;
 }
 
 /**
  * How the Issue flow's first message goes out, where the caller decides it
- * rather than the action: `review` overrides its `confirm_before_send` (false
- * from `devhub --tell`, which draws no sheet).
+ * rather than the action.
  */
 interface IssuePromptHow {
 	readonly review?: boolean;
-	/** `"none"` from `devhub --tell`: nothing is selected, shown or focused. */
 	readonly focus?: IntentFocus;
-	/** The orchestrator's side asked: a folder it opens is managed. */
 	readonly managed?: true;
-	/** `issue assign --model`: the model over the profile's own (`agentModel.ts`). */
 	readonly model?: string;
-	/** What its session is for (`DEVHUB_CONTEXT`); absent: nothing in particular. */
 	readonly context?: SessionContext;
-	/** As `AskedAgents.ask`'s. */
 	readonly held?: AgentStart["held"];
 }
 
 export interface IssueAssignmentPorts {
 	readonly config: () => Config;
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	readonly launchEnvironment: typeof childEnvironment;
-	/** `git` on a machine. */
 	readonly gitCommand: GitCommandOn;
 	readonly dispatch: Operations["dispatch"];
 	readonly openFolder: FolderOpens["ask"];
-	/** The Issue or pull request, by the name GitHub gives it now. */
 	readonly itemNow: (item: GitHubItem) => GitHubItem;
-	/** Say how its opening ends, once the person is not at it (`WorkspaceOpenings.sayEnd`). */
 	readonly sayEnd: WorkspaceOpenings["sayEnd"];
-	/** What is known of that worktree, before it is made and after (`openedFolder.ts`). */
 	readonly worktrees: Pick<OpenedFolders, "expected" | "fetchFor">;
-	/** Ask for an Agent: answered once it is in the model, before it has started. */
 	readonly askForAgent: AskedAgents["ask"];
-	/** Compose an action for an Agent and queue it, behind the review sheet when `review`. */
+	/** Queued, behind the review sheet when `review`. */
 	readonly sayToAgent: (
 		agentId: AgentId,
 		kind: AgentProfileKind,
@@ -182,14 +163,22 @@ export interface IssueAssignmentPorts {
 	) => void;
 }
 
-/** Where an item was assigned. */
 interface AssignedTo {
 	readonly workspaceId: WorkspaceId;
 	/** Undefined: only the editor was asked for. */
 	readonly agentId: AgentId | undefined;
 }
 
-/** Assigning an Issue or a pull request, from the window's sheet and from the command line. */
+export const gitCommandAt = (
+	command: GitCommandOn,
+	place: RequestedLocation,
+): Promise<GitCommand> => command(runtimeFor(workspaceLocation(place)));
+
+export const gitAt = async (
+	command: GitCommandOn,
+	place: RequestedLocation,
+): Promise<GitIn> => gitIn(await gitCommandAt(command, place), place.path);
+
 export class IssueAssignments {
 	readonly #ports: IssueAssignmentPorts;
 
@@ -200,18 +189,10 @@ export class IssueAssignments {
 	/**
 	 * Tell the Agent that was just started what it is for.
 	 *
-	 * The wording is a setting — `agent_actions`, see `model/agentActions.ts` —
-	 * so this fills in the Issue and translates the skill notation for whichever
-	 * agent it is being said to, and queues the text: the Agent's program is
-	 * still starting, and it goes once the Agent is at its prompt
-	 * (`agent/conversation/heldRecord.ts`).
-	 *
-	 * A message that cannot be composed is not an error worth stopping for. The
-	 * workspace is open and the Agent is running, which is the whole of what the
-	 * flow was for; the person types the URL themselves and nothing is lost.
-	 *
-	 * Held, not sent: the Agent has no conversation yet. When it goes is the
-	 * conversation's to decide; this side only ever says what.
+	 * Queued, not sent: its program is still starting, and when it goes is the
+	 * conversation's to decide (`agent/conversation/heldRecord.ts`). A message
+	 * that cannot be composed is not an error worth stopping for: the Agent is
+	 * running, and the person types the URL themselves.
 	 */
 	#queuePrompt(
 		agentId: AgentId,
@@ -219,19 +200,15 @@ export class IssueAssignments {
 		actionId: string | undefined,
 		how: IssuePromptHow = {},
 	): void {
-		// Closed meanwhile.
 		const agent = this.#ports.model().agent(agentId);
 		if (agent === undefined) return;
-		// The action the person chose in the flow, and nothing else. No action
-		// means they have none configured, which is a decision — the agent starts
-		// and DevHub says nothing — rather than a gap to fill with a default.
+		// No action means the person has none configured, which is a decision rather
+		// than a gap to fill with a default.
 		const action = this.#action(actionId);
 		if (action === undefined) return;
-		// One pair of names for either kind. A person's actions are their own
-		// wording, written before pull requests were accepted at all, and a
-		// second pair meaning the same thing would make every template that
-		// wanted to work for both say everything twice. `{{ISSUE_URL}}` is
-		// the URL of the thing that was assigned, whichever it was.
+		// One pair of names for either kind: a second pair would make every template
+		// that wants to work for both say everything twice. `{{ISSUE_URL}}` is the
+		// URL of the thing that was assigned, whichever it was.
 		const values = {
 			ISSUE_URL: gitHubItemUrl(item),
 			ISSUE_NO: String(item.number),
@@ -245,7 +222,6 @@ export class IssueAssignments {
 		);
 	}
 
-	/** The Issue action the person has on by this id. */
 	#action(id: string | undefined): ConfiguredAgentAction | undefined {
 		return enabledActions(this.#ports.config(), "issue").find(
 			(one) => one.id === id,
@@ -269,34 +245,24 @@ export class IssueAssignments {
 	}
 
 	/**
-	 * `--tell issue assign`, its first half: everything that can be settled
-	 * before an agent is started — the repository (its clone the one rule's,
-	 * `cloneForAssignment`, on whichever machine it is), the fetch and the
-	 * branch's folder. It runs when the command is typed, whether or not a
-	 * slot is free; only the start of the agent (`assignFromCli`) waits
-	 * for one. Not `assign` in two halves, and so named for who asks: there
-	 * what the person leaves open is chosen from the settings.
+	 * `--tell issue assign`, its first half: everything that can be settled before
+	 * an agent is started. It runs when the command is typed, whether or not a
+	 * slot is free; only `assignFromCli` waits for one.
 	 */
 	async prepareFromCli(request: IssueAssignRequest): Promise<PreparedIssue> {
 		// Everything is named (`tell/verbs/issue.ts` refuses a call that leaves a
-		// choice open): no branch derived, no profile, mode or action taken
-		// from the settings or the first of a list, and the clone is the one
-		// rule's or a refusal. What the command line gets must not move when
-		// the settings do.
+		// choice open): nothing is taken from the settings or the first of a list.
 		const config = this.#ports.config();
 		this.#refuseUnfilled(request.action);
-		// The clone is the one rule's (`cloneForAssignment`), out of every
-		// clone the Assign Issue sheet would list — the open Workspaces with
-		// their machines, so one on an SSH host is seen — and it keeps its
-		// machine from here to the folder and the agent.
+		// Out of every clone the Assign Issue sheet would list, the open Workspaces'
+		// on an SSH host too.
 		const open = this.#ports.model().workspaces;
 		const clone = cloneForAssignment(
 			request.repository,
 			await deadlinedLookup(repositoryName(request.repository), (cancel) =>
 				findClones(
 					config,
-					(place) =>
-						this.#ports.gitCommand(runtimeFor(workspaceLocation(place))),
+					(place) => gitCommandAt(this.#ports.gitCommand, place),
 					request.repository,
 					open.map((workspace) => workspace.location),
 					cancel,
@@ -305,9 +271,6 @@ export class IssueAssignments {
 			open,
 			request.workspace,
 		);
-		// `origin` is fetched once, first, inside: a fetch that fails stops
-		// here with git's reason unless `--offline` said to go on from the copy
-		// on disk — the window's "Start from the copy on this machine".
 		return this.#folder(
 			{
 				item: request.item,
@@ -322,11 +285,6 @@ export class IssueAssignments {
 		);
 	}
 
-	/**
-	 * `--tell issue assign`, its second half: the Assign Issue sheet's steps
-	 * after the folder is decided, with the person's choices given as
-	 * arguments — open the folder, then the agent.
-	 */
 	async assignFromCli(
 		request: IssueAssignRequest,
 		prepared: PreparedIssue,
@@ -336,7 +294,6 @@ export class IssueAssignments {
 		const config = this.#ports.config();
 		const { place: folder, origin } = prepared;
 		if (request.editorOnly) {
-			// The folder in the Sidebar, as `workspace open` puts it there.
 			const asked = await this.#ports.openFolder({
 				location: requestedLocation(folder),
 				to: "nowhere",
@@ -378,30 +335,23 @@ export class IssueAssignments {
 	}
 
 	/**
-	 * The folder an Issue is worked in, made or found for the window's sheet,
-	 * which asks for the agent next: that question is about a folder, whose
-	 * earlier sessions, read by path on its machine, are what a person
-	 * assigning review comments wants.
+	 * For the window's sheet, which asks for the agent next: that question is
+	 * about a folder, whose earlier sessions, read by path on its machine, are
+	 * what a person assigning review comments wants.
 	 */
 	async prepareFolder(request: IssueFolderRequest): Promise<PreparedIssue> {
 		return this.#folder(request, { byPerson: true });
 	}
 
 	/**
-	 * The worktree, if one was asked for — or the one the branch is already in,
-	 * which `ensureWorktree` switches to rather than duplicating — or the clone
-	 * as it stands.
+	 * The worktree, if one was asked for, or the one the branch is already in,
+	 * which `ensureWorktree` switches to rather than duplicating; or the clone as
+	 * it stands, which asks nothing of the remote.
 	 *
-	 * A worktree is asked for as every one is, by opening its Workspace: its
-	 * row says how far it is, and stays whatever becomes of the agent question.
-	 * It takes nobody along, that question being asked still. A folder that
-	 * was there already becomes a Workspace in `assign`, once an agent is
-	 * chosen for it.
-	 *
-	 * `origin` is fetched once, first, before anything is decided about the
-	 * branch (`prepareIssueCheckout`) — unless the window's flow already did
-	 * and hands the result in, which is then all there is. The clone as it
-	 * stands asks nothing of the remote, so it fetches nothing.
+	 * A worktree is asked for as every one is, by opening its Workspace: its row
+	 * says how far it is, and stays whatever becomes of the agent question. It
+	 * takes nobody along, that question being asked still. A folder that was there
+	 * already becomes a Workspace in `assign`, once an agent is chosen for it.
 	 */
 	async #folder(
 		request: IssueFolderRequest,
@@ -410,10 +360,6 @@ export class IssueAssignments {
 	): Promise<PreparedIssue> {
 		const { item, place, branch } = request;
 		if (!branch) return { place, origin: request.origin };
-		// Which work this is — an Issue, or a pull request whose branch
-		// already exists — follows from the item rather than from a second
-		// field beside it, because two facts saying the same thing can
-		// disagree. It also names the folder (`newWorktreeDirectory`).
 		const work = { kind: item.kind, number: item.number };
 		const terms: WorktreeTerms = {
 			allowStaleBase: request.allowStaleBase,
@@ -423,10 +369,7 @@ export class IssueAssignments {
 		};
 		if (request.inRoot === true) {
 			const { path, origin } = await prepareIssueCheckout(
-				gitIn(
-					await this.#ports.gitCommand(runtimeFor(workspaceLocation(place))),
-					place.path,
-				),
+				await gitAt(this.#ports.gitCommand, place),
 				work,
 				branch,
 				{ ...terms, inRoot: true },
@@ -458,20 +401,7 @@ export class IssueAssignments {
 
 	/**
 	 * Open the Issue's folder, start the agent chosen for it there, and tell it
-	 * about the Issue — one act, because it is what choosing the agent means.
-	 *
-	 * Opening is going there, the same as opening any folder: the Workspace is
-	 * selected (made, or the one already open for that folder) and the keyboard
-	 * lands as `arrive` says. Which workspace it is comes from the selection
-	 * rather than from matching the path back, because opening a folder *is*
-	 * selecting it and the root is canonicalised on the way in.
-	 *
-	 * Nothing is written down about which Issue this workspace is for. The
-	 * branch the flow made carries the number (`feature/128-…`), and the branch
-	 * is the whole of the link — so a worktree made for the Issue shows it, and
-	 * "in this workspace" on a branch that says nothing about an Issue shows
-	 * nothing, which is the point: a record would have claimed the Issue while
-	 * `master` was checked out.
+	 * about the Issue: one act, because it is what choosing the agent means.
 	 */
 	async assign(
 		request: IssueAssignment,
@@ -480,8 +410,6 @@ export class IssueAssignments {
 		const { item } = request;
 		const opening = requestedLocation(request.place);
 		if (request.editorOnly === true) {
-			// "Just open the editor": the folder becomes the selected Workspace
-			// with its editor, and no agent is started or told anything.
 			const asked = await this.#ports.openFolder({
 				location: opening,
 				to: "workspace",
@@ -493,9 +421,9 @@ export class IssueAssignments {
 				agentId: undefined,
 			};
 		}
-		// One agent per Issue: the Sidebar, the window's sheet and `issue
-		// assign` all start here, so a second agent for work that already has
-		// one is refused here and nowhere else — before anything is started.
+		// One agent per Issue: the Sidebar, the window's sheet and `issue assign` all
+		// start here, so a second agent for work that already has one is refused here
+		// and nowhere else, before anything is started.
 		const alone = standing(() => {
 			const refusal = startRefusal(
 				this.#ports.model().agents,
@@ -503,8 +431,8 @@ export class IssueAssignments {
 			);
 			if (refusal !== undefined) throw workspaceFailure(refusal);
 		});
-		// What it is started to do is words of DevHub's, and one whose state is
-		// never known is told none.
+		// What it is started to do is words of DevHub's, and one whose state is never
+		// known is told none.
 		const profile = settingsProfile(this.#ports.config(), request.profileId);
 		if (
 			request.actionId !== undefined &&
@@ -519,23 +447,16 @@ export class IssueAssignments {
 		const asked = await this.#ports.openFolder({
 			location: opening,
 			to: quiet ? "nowhere" : "agent",
-			// The window's own Assign Issue (prefix `i`) is the person's open.
 			by: quiet ? openerOf(how.managed) : BY_PERSON,
 		});
 		const workspaceId = alone.after(await asked.opened);
-		// The name the person gave it, as Rename… gives one: kept with its
-		// session, shown wherever a given name is — the one its folder's trust
-		// question names it by, and the one the orchestrator hears it by.
 		const name = request.name?.trim();
-		// A past session is resumed and then told about the Issue, through the
-		// same queue a new Agent's first message goes through.
 		const agent = await this.#ports.askForAgent(
 			{
 				workspaceId,
 				profileId: request.profileId,
 				...(request.resume === undefined ? {} : { resume: request.resume }),
 				...(quiet ? { focus: "none" as const } : {}),
-				// `issue assign --model`: chosen.
 				...(how.model === undefined
 					? {}
 					: { model: { name: how.model, chosen: true } }),
@@ -545,23 +466,20 @@ export class IssueAssignments {
 			undefined,
 			how.held,
 		);
-		// Its work is put with it now, not once it has started: a launch the
-		// person tries again after it failed still has it.
+		// Put with it now, not once it has started: a launch the person tries again
+		// after it failed still has it.
 		//
-		// The item linkage, the one rule (`orchestrator/invariant.ts`): the
-		// agent an Issue or a pull request is assigned to is linked to it by
-		// its meta `issue=` (the item's URL, either kind), written here and
-		// nowhere else.
+		// The agent an Issue or a pull request is assigned to is linked to it by its
+		// meta `issue=` (the item's URL, either kind), written here and nowhere else.
 		await this.#ports.dispatch({
-			type: "set_agent_meta",
+			kind: "set_agent_meta",
 			agentId: agent.id,
 			key: ISSUE_LINK_KEY,
 			value: gitHubItemUrl(item),
 		});
 		this.#queuePrompt(agent.id, item, request.actionId, how);
-		// `issue assign` answers once the Agent runs. The window's sheet has what
-		// it asked for already: the Agent is on screen, and says itself how its
-		// launch goes.
+		// The window's sheet has what it asked for already: the Agent is on screen,
+		// and says itself how its launch goes.
 		if (quiet) await agent.started;
 		return {
 			workspaceId,
@@ -573,44 +491,29 @@ export class IssueAssignments {
 	 * The branch this Issue or pull request already has, and what this clone can
 	 * do with it.
 	 *
-	 * Two questions with one answer. GitHub is asked what the branch *is* — a
-	 * pull request's head, an Issue's linked branch — and git is asked whether
-	 * this checkout can have it: is there a remote it can be fetched from, is it
-	 * here already, and is it already checked out somewhere.
-	 *
 	 * `origin` is not fetched here: the flow fetched it once, first
-	 * (`fetchForAssignment`), and its refs are what this reads — a pull
-	 * request's head, an Issue's linked branch, a branch named for the Issue.
-	 * Only a fork's remote is fetched, best effort, for a pull request out of
-	 * one. What is *not* softened is GitHub refusing to talk at all — no token,
-	 * no such pull request — because then the flow is offering choices about
-	 * something it never read.
+	 * (`fetchForAssignment`), and its refs are what this reads. What is not
+	 * softened is GitHub refusing to talk at all (no token, no such pull request):
+	 * the flow would offer choices about something it never read.
 	 */
 	async branchFor(
 		item: GitHubItem,
 		place: RequestedLocation,
 		cancel?: CancellationToken,
 	): Promise<AssignmentBranchWire> {
-		// Every git question below runs where the repository is; only GitHub is
-		// asked from here, because the token and the network are here.
 		const token = tokenOf(
 			await readGitHubToken(this.#ports.launchEnvironment()),
 		);
-		const git = gitIn(
-			await this.#ports.gitCommand(runtimeFor(workspaceLocation(place))),
-			place.path,
-		);
+		const git = await gitAt(this.#ports.gitCommand, place);
 		if (item.kind === "pull") {
 			const head = await readPullRequestHead(item, token);
-			// A branch in somebody else's copy is reachable only through a remote
-			// that is already there. DevHub does not add one: a flow that assigns
-			// work is not the place to change the person's remotes, and the row it
-			// would enable is one they can decline for a reason it can state.
+			// A branch in somebody else's copy is reachable only through a remote that
+			// is already there. DevHub does not add one: a flow that assigns work is not
+			// the place to change the person's remotes.
 			const sameRepository = sameRepositoryName(head, item);
 			const remote = sameRepository
 				? "origin"
 				: await remoteForRepository(git, head.owner, head.repository);
-			// `origin` was fetched as the flow began; a fork's copy was not.
 			if (remote !== undefined && remote !== "origin")
 				await fetchBranchFrom(git, remote, head.branch, cancel);
 			const whereabouts = await this.#branchWhereabouts(
@@ -622,29 +525,21 @@ export class IssueAssignments {
 				? whereabouts
 				: { ...whereabouts, pullRequestState: head.state };
 		}
-		// GitHub's own record first — the branch its Create a branch button made
-		// — and only then the convention, which is a guess about a name and is
-		// consulted exactly because most Issues have no record to read.
+		// GitHub's own record first, and only then the convention, which is a guess
+		// about a name.
 		const linked = await readIssueLinkedBranch(item, token);
-		// Both answers are looked for in refs the flow's first fetch brought up
-		// to date, the linked one included: a branch GitHub's button made a
-		// minute ago is on `origin`, and now in this clone's refs too.
 		const branch = linked ?? (await this.#branchNamedFor(git, item, cancel));
 		if (branch === undefined) return { reachable: false };
-		// One this clone cannot reach is said as that: what the flow then offers
-		// is the sheet's to say (`IssueAssignmentPicker.tsx`).
+		// One this clone cannot reach is said as that: what the flow then offers is
+		// the sheet's to say (`IssueAssignmentPicker.tsx`).
 		return await this.#branchWhereabouts(git, branch, undefined);
 	}
 
 	/**
-	 * A branch on this machine or on a remote that names the Issue, the one
-	 * last committed to where several do.
-	 *
-	 * The fallback for an Issue GitHub has no linked branch for, and the same
-	 * rule the Sidebar reads a branch by — so a worktree somebody made by hand,
-	 * or on another machine, or in a DevHub session last week, is found by the
-	 * name it already has rather than being made a second time under
-	 * `feature/128-wip`.
+	 * A branch here or on a remote that names the Issue, the one last committed to
+	 * where several do: the rule the Sidebar reads a branch by. So a worktree
+	 * somebody made by hand, or on another machine, is found by the name it
+	 * already has rather than being made a second time.
 	 */
 	async #branchNamedFor(
 		git: GitIn,
@@ -652,14 +547,13 @@ export class IssueAssignments {
 		cancel?: CancellationToken,
 	): Promise<string | undefined> {
 		const branches = await listBranchCandidates(git, cancel);
-		// The flow works in a clone of the item's own repository, so a bare
-		// number is the item's, and a branch naming another repository's Issue
-		// of the same number (a tracker's) is not.
+		// The flow works in a clone of the item's own repository, so a bare number is
+		// the item's, and a branch naming another repository's Issue of the same
+		// number (a tracker's) is not.
 		return branches.find(({ name }) => branchNamesIssue(name, item, item))
 			?.name;
 	}
 
-	/** The same three git questions, whichever kind the branch came from. */
 	async #branchWhereabouts(
 		git: GitIn,
 		branch: string,
@@ -678,8 +572,7 @@ export class IssueAssignments {
 
 /**
  * Whether an Issue action's first message is shown for review before it is
- * sent: the action's `confirm_before_send`, unless the caller says there is to
- * be no sheet.
+ * sent.
  */
 export function issuePromptReview(
 	action: { readonly confirm_before_send: boolean },

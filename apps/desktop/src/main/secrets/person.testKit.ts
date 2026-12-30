@@ -8,7 +8,6 @@
 import type { CredentialQuestion, Credentials } from "./credentials.js";
 import type { Questions } from "../questions/questions.js";
 
-/** What the person does with a question: a row's word, or a whole answer. */
 export type PersonAnswer =
 	| string
 	| Parameters<Questions["answer"]>[1]

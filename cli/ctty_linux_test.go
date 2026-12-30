@@ -8,10 +8,8 @@ import (
 	"testing"
 )
 
-// The pane a `devhub` runs in is found by its controlling terminal: run under
-// a terminal of its own (python's pty.spawn makes one and makes it the
-// child's controlling terminal), with every stream of its own redirected
-// away from it, it still names that terminal.
+// Under a terminal of its own (python's pty.spawn makes one and makes it the
+// child's controlling terminal), with every stream redirected away from it.
 func TestControllingTerminalNamesThePty(t *testing.T) {
 	if os.Getenv("DEVHUB_CTTY_CHILD") == "1" {
 		tty, _ := os.Readlink("/proc/self/fd/0")
@@ -35,7 +33,6 @@ func TestControllingTerminalNamesThePty(t *testing.T) {
 			line = one
 		}
 	}
-	// stdin is /dev/null; the controlling terminal is the pty's slave.
 	if !strings.HasPrefix(line, "stdin=/dev/null ctty=/dev/pts/") {
 		t.Fatalf("got %q", line)
 	}

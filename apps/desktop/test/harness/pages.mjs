@@ -12,8 +12,8 @@ import * as vite from "vite";
 const APP = fileURLToPath(new URL("../..", import.meta.url));
 
 /**
- * `scripts` (`page.tsx` as `page.js`, `page.css`) bundled by esbuild, with
- * their own stylesheets, and the `documents` that load them copied beside.
+ * Bundled by esbuild, `page.tsx` as `page.js`, with the `documents` that load
+ * them copied beside.
  */
 export async function bundledPages({ scripts, documents, to }) {
   const out = join(APP, to);

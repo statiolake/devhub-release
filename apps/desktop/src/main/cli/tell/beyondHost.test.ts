@@ -1,10 +1,13 @@
+import { idsIn } from "../../orchestrator/taskStore.testKit.js";
 import { THIS_MACHINE, machineOfHost } from "../../../model/machineId.js";
 import {
-	gateId,
-	escalationId,
-	taskId,
-} from "../../../model/orchestrationIds.js";
-import { aWorkspaceId, anAgentId } from "../../../model/ids.testKit.js";
+	anAgentId,
+	aTaskId,
+	aWorkspaceId,
+	aTaskNumber,
+	aTroubleNumber,
+	anEscalationNumber,
+} from "../../../model/ids.testKit.js";
 import { workspaceRoot } from "../../../model/location.js";
 import { describe, expect, it } from "vitest";
 
@@ -31,17 +34,17 @@ import { CALLED_LINES, commandOf } from "./whoMayRun.testKit.js";
 import { taskRef } from "../../../model/plan.js";
 import { troubleOpen } from "../../../model/troubles.js";
 
-const HERE = anAgentId("aaaa1111-0000");
-const THERE = anAgentId("dddd4444-0000");
-const THERE_TOO = anAgentId("eeee5555-0000");
+const HERE = anAgentId("aaaa1111-0000-4000-8000-000000000000");
+const THERE = anAgentId("dddd4444-0000-4000-8000-000000000000");
+const THERE_TOO = anAgentId("eeee5555-0000-4000-8000-000000000000");
 
-/** This machine's Workspaces, and one with two Agents on the host `box`. */
+/** Beside this machine's Workspaces, one with two Agents on the host `box`. */
 function withHost() {
 	const made = setup();
 	made.ports.spaces = [
 		...made.ports.spaces,
 		workspace({
-			id: aWorkspaceId("w-box"),
+			id: aWorkspaceId("f0000000-0000-4000-8000-0000000000b0"),
 			name: "far",
 			root: workspaceRoot("/srv/far"),
 			machine: machineOfHost("box"),
@@ -50,12 +53,12 @@ function withHost() {
 				agent({
 					id: THERE,
 					name: "far-one",
-					workspaceId: aWorkspaceId("w-box"),
+					workspaceId: aWorkspaceId("f0000000-0000-4000-8000-0000000000b0"),
 				}),
 				agent({
 					id: THERE_TOO,
 					name: "far-two",
-					workspaceId: aWorkspaceId("w-box"),
+					workspaceId: aWorkspaceId("f0000000-0000-4000-8000-0000000000b0"),
 				}),
 			],
 		}),
@@ -63,13 +66,12 @@ function withHost() {
 	return made;
 }
 
-/** An Agent on the host, one of its terminals, and a program there. */
 const AGENT = tellCaller({
-	origin: `ssh:box\tw-box\t${THERE}`,
+	origin: `ssh:box\tf0000000-0000-4000-8000-0000000000b0\t${THERE}`,
 	machine: machineOfHost("box"),
 });
 const TERMINAL = tellCaller({
-	origin: machineOfHost("box\tw-box\tnone"),
+	origin: machineOfHost("box\tf0000000-0000-4000-8000-0000000000b0\tnone"),
 	machine: machineOfHost("box"),
 });
 const PROGRAM = tellCaller({
@@ -77,17 +79,16 @@ const PROGRAM = tellCaller({
 	machine: machineOfHost("box"),
 });
 
-/** A gate before `%1`, waiting on somebody outside. */
+/** Before `%1`, waiting on somebody outside. */
 function waitingGate(ports: ReturnType<typeof setup>["ports"]) {
 	return ports.service.gates.newGate({
 		conditions: [{ kind: "external", what: "the release" }],
 		by: { kind: "party", name: "upstream maintainer" },
 		expect: { kind: "within", ms: 5 * 3_600_000 },
-		before: [taskRef(taskId(1))],
+		before: [taskRef(idsIn(ports.store).task(1))],
 	});
 }
 
-/** What the person is asked when `caller` types `words`, answered no. */
 async function asked(
 	words: readonly string[],
 	caller: typeof AGENT,
@@ -96,7 +97,6 @@ async function asked(
 	ports.beyondHostWord = "no";
 	const before = ports.calls.length;
 	await viaSocket(service, words, caller).catch(() => undefined);
-	// Refused by the person: nothing was done.
 	if (ports.beyondHostAsked.length > 0)
 		expect(ports.calls.slice(before)).toEqual([]);
 	return ports.beyondHostAsked;
@@ -110,7 +110,13 @@ describe("what an ssh host asks past itself", () => {
 		["reads one's conversation", ["agent", "read", HERE], "agent read"],
 		[
 			"makes a worktree here",
-			["workspace", "open", "w1", "--worktree", "fix"],
+			[
+				"workspace",
+				"open",
+				"f0000000-0000-4000-8000-000000000001",
+				"--worktree",
+				"fix",
+			],
 			"workspace open",
 		],
 		[
@@ -121,7 +127,14 @@ describe("what an ssh host asks past itself", () => {
 		["presses a command of the window", ["run", "app.quit"], "run"],
 		[
 			"starts an Agent here",
-			["agent", "new", "--workspace", "w1", "--name", "x"],
+			[
+				"agent",
+				"new",
+				"--workspace",
+				"f0000000-0000-4000-8000-000000000001",
+				"--name",
+				"x",
+			],
 			"agent new",
 		],
 	])("%s: the person is asked", async (_what, words, spelled) => {
@@ -158,10 +171,18 @@ describe("what an ssh host asks past itself", () => {
 		const { ports, service } = withHost();
 		ports.beyondHostWord = "no";
 		const task = ports.service.tasks.newTask({ title: "t" });
-		ports.service.tasks.bindTask(task.id, anAgentId("dddd4444-0000"));
+		ports.service.tasks.bindTask(
+			task.id,
+			anAgentId("dddd4444-0000-4000-8000-000000000000"),
+		);
 		observeAll(
 			ports,
-			[agentAs({ id: anAgentId("dddd4444-0000"), name: "x" })],
+			[
+				agentAs({
+					id: anAgentId("dddd4444-0000-4000-8000-000000000000"),
+					name: "x",
+				}),
+			],
 			{
 				machine: THIS_MACHINE,
 				folder: "/src/app_1",
@@ -171,7 +192,7 @@ describe("what an ssh host asks past itself", () => {
 		for (const more of [[], ["--workspace", "/srv/far"]]) {
 			await viaSocket(
 				service,
-				["agent", "resume", `%${String(task.id)}`, ...more],
+				["agent", "resume", `%${String(task.number)}`, ...more],
 				TERMINAL,
 			).catch(() => undefined);
 			expect(ports.beyondHostAsked.splice(0)).toHaveLength(1);
@@ -180,7 +201,7 @@ describe("what an ssh host asks past itself", () => {
 
 	it("this machine's own callers are never asked", async () => {
 		const here = tellCaller({
-			origin: `local\tw1\t${HERE}`,
+			origin: `local\tf0000000-0000-4000-8000-000000000001\t${HERE}`,
 			machine: THIS_MACHINE,
 		});
 		expect(await asked(["agent", "stop", THERE], here)).toEqual([]);
@@ -193,10 +214,7 @@ describe("what an ssh host asks past itself", () => {
 		expect(ports.calls).toContain(`stop ${HERE}`);
 	});
 
-	/**
-	 * Every verb that acts and may go on unasked, by name: one added to this
-	 * list is a decision, and one that is on no card's word is held.
-	 */
+	/** By name: one added to this list is a decision. */
 	it("lets go on only what says something", () => {
 		const free = (Object.keys(VERB_CARDS) as CardedVerb[]).filter(
 			(verb) => "onlySays" in VERB_CARDS[verb],
@@ -237,7 +255,7 @@ describe("what an ssh host asks past itself", () => {
 			const command = commandOf(line);
 			if (cardOf(command.verb)?.onlySays !== true) continue;
 			const { ports, service } = withHost();
-			const { tasks, troubles, escalations } = ports.service;
+			const { tasks } = ports.service;
 			ports.service.leaderTurns.assign(ORCHESTRATOR);
 			const task = tasks.newTask({ title: "t" });
 			tasks.newTask({ title: "u" });
@@ -253,7 +271,7 @@ describe("what an ssh host asks past itself", () => {
 			);
 			const gate = waitingGate(ports);
 			const reporter = tellCaller({
-				origin: `local\tw1\t${HERE}`,
+				origin: `local\tf0000000-0000-4000-8000-000000000001\t${HERE}`,
 				machine: THIS_MACHINE,
 			});
 			await viaSocket(
@@ -272,12 +290,14 @@ describe("what an ssh host asks past itself", () => {
 				["trouble", "new", "--no-task", "--title", "t", "--body", "b"],
 				reporter,
 			);
-			// By the leader, whom no card refuses these: what the verb does.
+			// By the leader, whom no card refuses these.
 			await (async () => service.run(command, coordinator))().catch(
 				() => undefined,
 			);
-			const report = troubles.all().find((one) => one.id === 1)!;
-			const { answer, withdrawn } = escalations.byId(escalationId(1))!;
+			const report = ports.store.troubleCalled(aTroubleNumber(1));
+			const { answer, withdrawn } = ports.store.escalationCalled(
+				anEscalationNumber(1),
+			);
 			expect([answer, withdrawn, troubleOpen(report)], line).toEqual([
 				undefined,
 				undefined,
@@ -286,8 +306,8 @@ describe("what an ssh host asks past itself", () => {
 			// What was checked of a gate is a word on it: the rest stands.
 			const { checked: _checked, ...stands } = ports.store.gate(gate.id) ?? {};
 			expect(stands, line).toEqual(gate);
-			const { agents, member } = ports.store.task(task.id)!;
-			expect([agents.map((one) => one.agentId), member], line).toEqual([
+			const { agents, memberId } = ports.store.task(task.id)!;
+			expect([agents.map((one) => one.agentId), memberId], line).toEqual([
 				[THERE, HERE],
 				HERE,
 			]);
@@ -301,7 +321,7 @@ describe("what an ssh host asks past itself", () => {
 			const { tasks } = made.ports.service;
 			tasks.newTask({ title: "t" });
 			tasks.newTask({ title: "u" });
-			tasks.bindTask(taskId(1), HERE);
+			tasks.bindTask(idsIn(made.ports.store).task(1), HERE);
 			waitingGate(made.ports);
 			made.ports.beyondHostWord = "no";
 			const ask = async (
@@ -311,7 +331,10 @@ describe("what an ssh host asks past itself", () => {
 				await viaSocket(made.service, words, caller).catch(() => undefined);
 				return made.ports.beyondHostAsked
 					.splice(0)
-					.map(({ about, tasks: of }) => ({ about, tasks: of }));
+					.map(({ about, tasks: of }) => ({
+						about,
+						tasks: of.map((one) => one.number),
+					}));
 			};
 			return { ...made, ask };
 		}
@@ -344,7 +367,7 @@ describe("what an ssh host asks past itself", () => {
 			const { ports, ask } = planned();
 			const { tasks } = ports.service;
 			tasks.newTask({ title: "v" });
-			tasks.bindTask(taskId(2), THERE);
+			tasks.bindTask(idsIn(ports.store).task(2), THERE);
 			expect(await ask(["task", "after", "%2", "%1"])).toEqual([]);
 			expect(await ask(["task", "deps", "set", "2=1,3"])).toEqual([]);
 			const order = [{ about: "%1 のあとに %2", tasks: [2, 1] }];
@@ -365,15 +388,15 @@ describe("what an ssh host asks past itself", () => {
 			expect(
 				ports.service.board
 					.taskWires()
-					.find((one) => one.id === 2)
-					?.plan.after.map((one) => one.ref),
-			).toEqual(["t1", "t3"]);
+					.find((one) => one.number === 2)
+					?.plan.after.map((one) => one.mark),
+			).toEqual(["%1", "%3"]);
 		});
 
 		it("asks about what makes another's task wait, and not its own", async () => {
 			const { ports, ask } = planned();
 			ports.service.tasks.newTask({ title: "v" });
-			ports.service.tasks.bindTask(taskId(2), THERE);
+			ports.service.tasks.bindTask(idsIn(ports.store).task(2), THERE);
 			const until = ["--until", "external:the release", "--expect", "2h"];
 			const made = ["--title", "w"];
 			const by = ["--by", "upstream"];
@@ -395,7 +418,8 @@ describe("what an ssh host asks past itself", () => {
 				expect(one?.tasks).toContain(1);
 			}
 			expect(
-				ports.service.board.taskWires().find((one) => one.id === 1)?.plan.after,
+				ports.service.board.taskWires().find((one) => one.number === 1)?.plan
+					.after,
 			).toHaveLength(1);
 			for (const words of [
 				["task", "after", "%2", "%3"],
@@ -406,7 +430,8 @@ describe("what an ssh host asks past itself", () => {
 			])
 				expect(await ask(words), words.join(" ")).toEqual([]);
 			expect(
-				ports.service.board.taskWires().find((one) => one.id === 2)?.plan.after,
+				ports.service.board.taskWires().find((one) => one.number === 2)?.plan
+					.after,
 			).toHaveLength(4);
 			// One that waits already is not changed by saying so again.
 			expect(await ask(["task", "after", "%2", "%1"], TERMINAL)).toEqual([]);
@@ -423,22 +448,24 @@ describe("what an ssh host asks past itself", () => {
 
 		it("lets a host's Agent change the gates of its own task, and its own binding", async () => {
 			const { ports, ask } = planned();
-			ports.service.tasks.bindTask(taskId(2), THERE);
+			ports.service.tasks.bindTask(idsIn(ports.store).task(2), THERE);
 			expect(await ask(["task", "unbind", "%2", THERE])).toEqual([]);
 			expect(await ask(["task", "gate", "remove", "g1"])).toHaveLength(1);
-			ports.store.unbind(taskId(1), HERE, ports.clock.now());
-			ports.service.tasks.bindTask(taskId(1), THERE);
+			ports.store.unbind(idsIn(ports.store).task(1), HERE, ports.clock.now());
+			ports.service.tasks.bindTask(idsIn(ports.store).task(1), THERE);
 			// A terminal there is no Agent of the task.
 			expect(
 				await ask(["task", "gate", "remove", "g1"], TERMINAL),
 			).toHaveLength(1);
 			expect(await ask(["task", "gate", "remove", "g1"])).toEqual([]);
-			expect(ports.store.gate(gateId(1))).toBeUndefined();
+			expect(ports.store.gates()).toEqual([]);
 		});
 	});
 });
 
 describe("the question about a host", () => {
+	const FIRST = { id: aTaskId(1), number: aTaskNumber(1) };
+	const SECOND = { id: aTaskId(2), number: aTaskNumber(2) };
 	const about: BeyondHost = {
 		machine: machineOfHost("box"),
 		agent: "far-one",
@@ -474,7 +501,7 @@ describe("the question about a host", () => {
 			...about,
 			command: "task gate pass",
 			about: "gate=1 (%1)",
-			tasks: [taskId(1)],
+			tasks: [FIRST],
 		};
 		await consents.ask(gate);
 		await consents.ask({ ...gate, command: "task unbind" });
@@ -482,7 +509,7 @@ describe("the question about a host", () => {
 		expect(JSON.stringify(drawn[0])).toMatch(
 			/DevHub を終了するまで、[^"]*box からの %1 のゲート・順序・担当の変更/u,
 		);
-		await consents.ask({ ...gate, tasks: [taskId(1), taskId(2)] });
+		await consents.ask({ ...gate, tasks: [FIRST, SECOND] });
 		expect(drawn).toHaveLength(2);
 		await consents.ask({ ...gate, machine: machineOfHost("other") });
 		expect(drawn).toHaveLength(3);

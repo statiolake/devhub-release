@@ -1,19 +1,10 @@
 /**
  * Where the person registers, replaces and removes what DevHub remembers
- * (`docs/secrets.md`, "The Settings page"; `docs/decisions/secrets.md`,
- * record 15): the Settings window's シークレット page, and the one way to it
- * from everything that finds a secret missing.
+ * (`docs/secrets.md`, "The Settings page"): the Settings window's シークレット
+ * page, and the one way to it from everything that finds a secret missing.
  *
- * A secret nobody registered is said once, here (`missing`): one notice per
- * reference while it is missing, with what it is for and the button that
- * opens the page at its field. Whatever meets it, an Agent's start, Claude's
- * API key, a key of the ssh agent, reaches this through the one reader
- * (`resolver.ts`) or by the reference (`register`), so there is one wording
- * and one way out. What the person had asked for goes on once the value is
- * saved (`then`).
- *
- * A value passes through once, from the page to the store. No list, notice,
- * failure or log line of this has one, nor how long one is.
+ * No list, notice, failure or log line of this has a value, nor how long one
+ * is.
  */
 
 import { machineOfHost } from "../../model/machineId.js";
@@ -91,7 +82,6 @@ const SAVED_NOTHING = "何も保存していません。";
 const TO_REPLACE =
 	"何も変えていません。入れ替えるなら、一覧でそれを選んで入力してください。";
 
-/** One place that names a secret. */
 export interface NamedSecret {
 	readonly ref: SecretRef;
 	readonly use: SecretUse;
@@ -107,11 +97,8 @@ export interface SecretDeskPorts {
 	readonly used: Pick<SecretUsed, "last" | "forget" | "refused">;
 	/** Every place that names a secret now: the settings', the open Agents'. */
 	uses(): readonly NamedSecret[];
-	/** `[credentials] sources`. */
 	readonly sources: Credentials["sources"];
-	/** The namespace a login typed here is kept in. */
 	loginNamespace(): string;
-	/** `[claude] api_keys`. */
 	claudeKeys(): readonly string[];
 	/** Write `[claude] api_keys` where it names none; refused while the settings cannot be written. */
 	setClaudeKeys(refs: readonly string[]): Promise<void>;
@@ -119,7 +106,6 @@ export interface SecretDeskPorts {
 	checkSettingsWritable(): void;
 	readonly home: string;
 	readonly notices: Pick<NoticeBoard, "report" | "again" | "resolve">;
-	/** The Settings window. */
 	readonly page: {
 		isOpen(): boolean;
 		/** In front, at the シークレット page. */
@@ -131,11 +117,9 @@ export interface SecretDeskPorts {
 	changed(): void;
 }
 
-/** What the person was sent to the page for. */
 interface Asked {
 	/** Absent: a new secret. */
 	readonly ref?: DevhubRef;
-	/** What goes on once it is registered. */
 	readonly then?: (() => unknown) | undefined;
 	/** The window was opened for this, and closes with it. */
 	readonly opened?: boolean;
@@ -148,9 +132,11 @@ export class SecretDesk {
 	#asked: Asked | undefined;
 	/** Which sending to the page `#asked` is (`SecretsWire.asked`). */
 	#serial = 0;
-	/** The references said to be missing (`missing`), until one is registered. */
 	readonly #missing = new Map<string, DevhubRef>();
-	/** What the person last asked for and could not have for want of each, by its reference as written. */
+	/**
+	 * What the person last asked for and could not have for want of each, by its
+	 * reference.
+	 */
 	readonly #waiting = new Map<string, () => unknown>();
 	readonly #listeners = new Listeners<() => void>();
 
@@ -158,17 +144,14 @@ export class SecretDesk {
 		this.#ports = ports;
 	}
 
-	// ------------------------------------------------------------ missing
-
 	/**
-	 * A value was wanted at `ref` and none is registered. A remembered
-	 * passphrase is not said here: ssh's own question is how one is asked
-	 * for (`ssh/sshSecrets.ts`).
+	 * A remembered passphrase is not said here: ssh's own question is how one is
+	 * asked for (`ssh/sshSecrets.ts`).
 	 */
 	missing(ref: string): void {
 		const parsed = parseDevhubRef(ref);
-		if ("problem" in parsed || isPassphrase(parsed)) return;
-		this.#missing.set(ref, parsed);
+		if (parsed.kind === "refused" || isPassphrase(parsed.value)) return;
+		this.#missing.set(ref, parsed.value);
 		const { title, without } = this.#words(ref);
 		this.#ports.notices.report({
 			key: noticeKey(ref),
@@ -190,8 +173,8 @@ export class SecretDesk {
 	}
 
 	/**
-	 * What the person asked for was refused for want of `ref`: its notice is
-	 * on screen, and `run` is what goes on once it is registered from there.
+	 * What the person asked for was refused for want of `ref`: `run` goes on once
+	 * it is registered.
 	 */
 	then(ref: string, run: () => unknown): void {
 		if (!this.#missing.has(ref)) this.missing(ref);
@@ -199,10 +182,6 @@ export class SecretDesk {
 		this.#ports.notices.again(noticeKey(ref));
 	}
 
-	/**
-	 * Open the page at the field for `ref`. Saved there, `then` (or what
-	 * waited on it) goes on, and a window opened for it closes.
-	 */
 	register(ref: string, then?: () => unknown): void {
 		this.#ask({
 			ref: namedStoredRef(ref),
@@ -211,7 +190,6 @@ export class SecretDesk {
 		});
 	}
 
-	/** Open the page at its form for a new secret (`register_secret`). */
 	registerNew(): void {
 		this.#ask({});
 	}
@@ -223,7 +201,6 @@ export class SecretDesk {
 		this.#tell();
 	}
 
-	/** The person went another way: nothing is waited for on the page. */
 	dismiss(): void {
 		if (this.#asked === undefined) return;
 		this.#asked = undefined;
@@ -248,9 +225,6 @@ export class SecretDesk {
 		this.#ports.notices.resolve(noticeKey(ref));
 	}
 
-	// --------------------------------------------------------------- page
-
-	/** What the page draws changed: read `list` again. */
 	onChanged(listener: () => void): () => void {
 		return this.#listeners.add(listener);
 	}
@@ -265,13 +239,8 @@ export class SecretDesk {
 		const passphrases = this.#ports.passphrases.look();
 		const uses = this.#ports.uses();
 		const asked = this.#asked;
-		// Every reference of DevHub's own store that is one of: named by the
-		// settings or an Agent, a login's, asked for, wanted by Claude's API
-		// switch, or there.
 		const keys = byUri<SecretRef>([
-			...(this.#ports.claudeKeys().length === 0
-				? [secretRef(DEFAULT_API_KEY)]
-				: []),
+			...(this.#namesNoClaudeKey() ? [secretRef(DEFAULT_API_KEY)] : []),
 			...uses.map((one) => one.ref),
 			...(asked?.ref === undefined ? [] : [asked.ref]),
 			...stored.values(),
@@ -280,7 +249,7 @@ export class SecretDesk {
 		const rows: SecretRowWire[] = [];
 		for (const [uri, ref] of keys) {
 			if (loginRefs.has(uri)) continue;
-			if (ref.scheme === "op") rows.push(this.#onePassword(uri, uses));
+			if (ref.kind === "op") rows.push(this.#onePassword(uri, uses));
 			else if (!isPassphrase(ref))
 				rows.push(this.#key(uri, stored.has(uri), logins.unread));
 		}
@@ -317,7 +286,6 @@ export class SecretDesk {
 		};
 	}
 
-	/** Keep what the person typed, at the reference answered; refused in words when it cannot be. */
 	async save(request: SecretSaveWire): Promise<string> {
 		if (request.value.trim() === "")
 			throw new Refusal(`値が空です。${SAVED_NOTHING}`);
@@ -333,7 +301,6 @@ export class SecretDesk {
 		return ref;
 	}
 
-	/** Remove what is at `ref`; refused when nothing is. */
 	async remove(text: string): Promise<void> {
 		const ref = this.#devhub(text);
 		let gone: boolean;
@@ -344,12 +311,11 @@ export class SecretDesk {
 				throw new Refusal(
 					`${ref.uri} を削除していません。ログインのパスワードなのかを、今は確かめられないためです。${unread}`,
 				);
-			const { removed, deleted } = await removeLogin(
+			({ gone } = await removeLogin(
 				this.#ports.logins,
 				this.#ports.store,
 				ref,
-			);
-			gone = removed || deleted;
+			));
 		}
 		if (!gone)
 			throw new Refusal(
@@ -359,7 +325,6 @@ export class SecretDesk {
 		this.#ports.changed();
 	}
 
-	/** Open where the value of `ref` is made, in the browser. */
 	async openMakeAt(ref: string): Promise<void> {
 		const at = this.#makeAt(ref);
 		if (at === undefined)
@@ -367,9 +332,7 @@ export class SecretDesk {
 		await this.#ports.page.openUrl(at.url);
 	}
 
-	// --------------------------------------------------------------- keep
-
-	/** Where the value went. */
+	/** The reference it is kept at. */
 	async #keep(request: SecretSaveWire, value: SecretValue): Promise<string> {
 		switch (request.kind) {
 			case "login":
@@ -406,11 +369,9 @@ export class SecretDesk {
 	}
 
 	async #keepValue(ref: DevhubRef, value: SecretValue): Promise<string> {
-		// A Claude API key is used once `[claude] api_keys` names it: the first
-		// one registered is named there too. The settings file is asked first,
-		// so that no key is kept that then is not used.
-		const claude =
-			ref.uri === DEFAULT_API_KEY && this.#ports.claudeKeys().length === 0;
+		// The settings file is asked first, so that no key is kept that then is not
+		// used.
+		const claude = ref.uri === DEFAULT_API_KEY && this.#namesNoClaudeKey();
 		if (claude) this.#ports.checkSettingsWritable();
 		await storeSecret(this.#ports.store, this.#ports.logins, ref, value);
 		if (claude) await this.#ports.setClaudeKeys([ref.uri]);
@@ -455,7 +416,6 @@ export class SecretDesk {
 		return ref;
 	}
 
-	/** Only one that opens the key is kept. */
 	async #keepPassphrase(
 		file: string,
 		passphrase: SecretValue,
@@ -485,7 +445,9 @@ export class SecretDesk {
 		return passphraseRef(key.blob).uri;
 	}
 
-	// --------------------------------------------------------------- rows
+	#namesNoClaudeKey(): boolean {
+		return this.#ports.claudeKeys().length === 0;
+	}
 
 	#uses(ref: string): readonly SecretUse[] {
 		const uses = this.#ports
@@ -494,12 +456,11 @@ export class SecretDesk {
 			.map((one) => one.use);
 		return uses.length === 0 &&
 			ref === DEFAULT_API_KEY &&
-			this.#ports.claudeKeys().length === 0
+			this.#namesNoClaudeKey()
 			? [{ kind: "claude-key", index: 0 }]
 			: uses;
 	}
 
-	/** What `ref` is, and what does not work without it. */
 	#words(ref: string): Pick<SecretRowWire, "title" | "without"> {
 		// While the logins cannot be read it is said by its reference: that they
 		// cannot is a notice of its own.
@@ -668,23 +629,20 @@ export class SecretDesk {
 
 	#devhub(text: string): DevhubRef {
 		const ref = parseDevhubRef(text);
-		if ("problem" in ref)
-			throw new Refusal(`${ref.problem}何も変えていません。`);
-		return ref;
+		if (ref.kind === "refused")
+			throw new Refusal(`${ref.refusal}何も変えていません。`);
+		return ref.value;
 	}
 }
 
 const NO_KEY_RECORD = "どの鍵のパスフレーズかの記録がない";
 const REGISTER_AGAIN = "削除して、鍵のファイルを指定して再登録";
 
-/** A passphrase in the store that no record says the key of, as its row says it. */
 const ORPHAN = `${NO_KEY_RECORD}ので使われない。${REGISTER_AGAIN}する。`;
 
-/** The same, while the record is there and cannot be read. */
 const UNREAD_RECORD =
 	"どの鍵のパスフレーズかの記録を読めないので、今は使われない。記録を読めるようにすれば、また使われる。";
 
-/** `refs`, each once, by itself as it is written. */
 function byUri<R extends SecretRef>(
 	refs: readonly R[],
 ): ReadonlyMap<string, R> {
@@ -703,14 +661,12 @@ function isOpen(file: string): boolean {
 	}
 }
 
-/** Where the values are, for a person. */
 function storeWords(label: StoreLabel): string {
 	return label === "Keychain"
 		? "macOS のキーチェーン"
 		: "DevHub のデータのフォルダの、暗号化していないファイル（読めるのはあなたのユーザーだけ）";
 }
 
-/** What the secret at `ref`, named at `uses`, is called; and what tells it apart. */
 function namedWords(
 	ref: string,
 	uses: readonly SecretUse[],

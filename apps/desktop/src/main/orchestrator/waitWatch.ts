@@ -1,26 +1,8 @@
 /**
  * The watch on members' turns (`docs/orchestrator.md`, "Members: illegal
- * waiting"): a turn in progress for a whole `WAIT_CHECK_MS`, or an ended
- * one whose background work is still listed (`agentWatched`), and each
- * interval after, has a short excerpt of its transcript given to the
- * `quick_text` purpose's profile (`OrchestratorServicePorts.summarize`),
- * asking whether the member is making progress, waits for something its
- * work needs and that ends by itself (a training run, CI, a workflow:
- * NEEDED, left alone and looked at again), or waits as it must not — on
- * background work, or in a foreground call (a sleep, a poll): time let
- * pass, its own pull request's merge, a server that never ends. Never
- * an idle member with nothing running, nor a turn waiting on the person. On an
- * illegitimate wait DevHub acts, then tells (`WaitChecks.watchWaiting`): it
- * interrupts the member's turn when one runs — never its background work,
- * which goes on — then instructs it (`illegal_wait`, the task's
- * `instruction`): stop waiting and go on with other work or end the turn;
- * a wait that is the master's to decide is an escalation, one DevHub
- * misjudged a 困りごと (`trouble new`). One outstanding per member:
- * nothing more until it took a turn on it and its transcript changed.
- * Found waiting the same way again after that, it is not interrupted
- * twice: DevHub files a 困りごと itself (`waitAgainReport`) for the leader
- * and the master to check. The excerpt carries the tool lines
- * (`activityExcerpt`).
+ * waiting"): the question the `quick_text` purpose's profile judges a member's
+ * activity with, and the words of what is done on it. When a turn is looked at,
+ * and what DevHub does then, is `WaitChecks`'s.
  */
 
 import { openingOf, wordAmong } from "../../model/replyWord.js";
@@ -32,18 +14,17 @@ import {
 	type OnlyWaits,
 	type WaitVerdict,
 } from "../../model/waitVerdict.js";
-import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
-import { WAITABLE } from "../../model/injectedTexts.js";
+import { taskMark, type TaskNumber } from "../../model/orchestrationNumbers.js";
 
-/** The most of the transcript's end the question carries. */
+/** From the transcript's end. */
 export const WAIT_EXCERPT_CHARS = 4_000;
 
-/** The verdicts as the question asks for one: `BACKGROUND, … or UNCLEAR`. */
+/** `BACKGROUND, … or UNCLEAR`. */
 const VERDICT_WORDS = WAIT_VERDICTS.map((one) => one.toUpperCase())
 	.join(", ")
 	.replace(/, (\w+)$/u, " or $1");
 
-/** The question one member's activity is judged with (`activityExcerpt`). */
+/** `excerpt`: with the tool lines (`activityExcerpt`). */
 export function waitPrompt(excerpt: string): string {
 	return [
 		`You classify. Reply with one word: ${VERDICT_WORDS}.`,
@@ -59,7 +40,7 @@ export function waitPrompt(excerpt: string): string {
 	].join("\n");
 }
 
-/** The verdict a reply gives; undefined when it opens with none. */
+/** Undefined when the reply opens with none. */
 export function waitVerdict(reply: string): WaitVerdict | undefined {
 	return wordAmong(WAIT_VERDICTS, openingOf(reply)?.word);
 }
@@ -67,30 +48,25 @@ export function waitVerdict(reply: string): WaitVerdict | undefined {
 /** What makes a wait, or the work waited for, a wrong one. */
 const NEEDLESS = "終わる見込みのない、またはタスクに要らない";
 
-/**
- * What DevHub saw, as `illegal_wait` opens with it (`{WHY}`): the wait,
- * and whether it interrupted the turn (`interrupted`).
- */
+/** As `illegal_wait` opens with it (`{WHY}`). */
 export function waitWhy(verdict: OnlyWaits, interrupted: boolean): string {
-	if (verdict === "foreground")
-		return `${NEEDLESS}待ち (sleep やポーリング) だけ${interrupted ? "の呼び出しに見えたので、番を中断しました" : "になっているように見えます"}`;
-	return interrupted
-		? `${NEEDLESS}バックグラウンドの作業を待つだけの番に見えたので、番を中断しました`
+	const what =
+		verdict === "foreground"
+			? "待ち (sleep やポーリング) だけの呼び出し"
+			: "バックグラウンドの作業を待つだけの番";
+	if (interrupted) return `${NEEDLESS}${what}に見えたので、番を中断しました`;
+	return verdict === "foreground"
+		? `${NEEDLESS}待ち (sleep やポーリング) だけになっているように見えます`
 		: `番を終えたあと、${NEEDLESS}バックグラウンドの作業を待つだけになっているように見えます`;
 }
 
-/** How many characters of the transcript's end a repeated wait's report carries. */
+/** From the transcript's end. */
 const WAIT_REPORT_EXCERPT_CHARS = 1_500;
 
-/**
- * The 困りごと DevHub files for a member told not to wait that waits the
- * same way again (`WaitChecks.#waitAgain`): how it waits, why
- * DevHub thinks that wrong, and the evidence — for the leader and the
- * master to check, since the wait may be needed and DevHub wrong.
- */
+/** `wait_again`'s 困りごと: the wait may be needed, and DevHub wrong. */
 export function waitAgainReport(
 	name: string,
-	task: TaskId,
+	task: TaskNumber,
 	verdict: OnlyWaits,
 	excerpt: string,
 ): string {
@@ -101,7 +77,7 @@ export function waitAgainReport(
 	return [
 		`メンバー ${name} (${taskMark(task)}) は${how}が、終わる見込みがないか、タスクに要らない待ちに見えるので、間違った待ち方だと思います。待たないように一度伝えたあとも、同じ待ち方に戻りました。DevHub は二度目の中断はしていません。`,
 		"",
-		`${WAITABLE} を待っているなら、DevHub の判定の誤りです。リーダーとマスターで確かめてください。`,
+		"タスクに必要で、いま動いていて、ひとりでに終わるもの (機械学習の学習、長いビルドやテスト、CI、ワークフロー) を待っているなら、DevHub の判定の誤りです。リーダーとマスターで確かめてください。",
 		"",
 		`判定: ${verdict.toUpperCase()}`,
 		"",

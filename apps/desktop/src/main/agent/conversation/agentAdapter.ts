@@ -26,7 +26,10 @@ import type { SessionRuns } from "../../../model/conversation.js";
 export type AdapterSpec =
 	| {
 			readonly kind: "claude";
-			/** Names this boot of DevHub in the adapter's control requests. */
+			/**
+			 * Names this boot of DevHub in the ids of the adapter's control
+			 * requests: none repeats across restarts.
+			 */
 			readonly bootId: string;
 			/** The model and effort its command line names (`claudeStarted`). */
 			readonly started: SessionRuns;
@@ -117,10 +120,7 @@ export function adapterOf(
 	}
 }
 
-/**
- * Answers a side question of an Agent of `kind` by a process of its own
- * (`AsidePorts.fork`): only an Agent whose adapter answers so asks for one.
- */
+/** `AsidePorts.fork`: only an Agent whose adapter answers so asks for one. */
 export function forkedAside(
 	kind: GuiAgentKind,
 	request: AsideFork,

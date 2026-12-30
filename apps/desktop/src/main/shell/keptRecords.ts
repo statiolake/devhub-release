@@ -1,8 +1,8 @@
 /**
  * What is kept of an Agent or a Workspace beside `state.json`, each in a file
- * of its own: what the person typed and has not sent (`drafts/drafts.ts`),
- * and the messages held for it (`heldMessages.ts`). It is
- * kept for as long as the state has a record of whom it is for.
+ * of its own: what the person typed and has not sent (`drafts/drafts.ts`), the
+ * messages held for it (`heldMessages.ts`), and the pictures it took of pages
+ * (`browser/agentPictures.ts`).
  */
 
 import { openAgentIds, openWorkspaceIds } from "./openIds.js";
@@ -19,6 +19,7 @@ import {
 } from "../agent/conversation/agentRecords.js";
 import { HELD_RECORDS } from "../agent/conversation/heldMessages.js";
 import { resumedSession } from "../agent/conversation/sessionArgs.js";
+import { AgentPictures } from "../browser/agentPictures.js";
 import { Drafts } from "../drafts/drafts.js";
 import type { Notices } from "./notices.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
@@ -26,35 +27,30 @@ import type { CliSession } from "../../model/draft.js";
 import type { SessionMetaKeeper } from "./sessionMetaKeeper.js";
 
 export interface KeptRecordsPorts {
-	/** Where DevHub's state is: `state.json`'s folder. */
 	readonly stateFolder: string;
-	/** This run began from the last state saved (`LoadMetadata.setAside`). */
 	readonly stateWhole: boolean;
-	/** The Agents a start held (`heldSnapshot`), by id. */
+	/** Those a start held (`heldSnapshot`). */
 	readonly heldAgents: () => readonly AgentId[];
 	readonly model: () => AppModel;
-	/** The CLI session an Agent runs, or ran. */
 	readonly sessionOf: SessionMetaKeeper["cliSessionOf"];
-	/** Where a file that would not read is said. */
 	readonly notices: Pick<Notices, "fileSaid">;
 }
 
 export class KeptRecords {
 	/**
-	 * Every Agent the state has a record of: the model's, and those a start
-	 * held (`heldSnapshot`), which a later one brings back.
+	 * Every Agent the state has a record of: the model's, and those a start held,
+	 * which a later one brings back.
 	 */
 	readonly agentIds: () => KeptIds;
-	/** Every Workspace open, by id. */
 	readonly workspaceIds: () => KeptIds<WorkspaceId>;
 
 	readonly drafts: Drafts;
 	readonly heldMessages: AgentRecords<readonly PendingMessage[]>;
+	readonly agentPictures: AgentPictures;
 
 	/**
-	 * Loaded before any page exists, so a file that would not read is said
-	 * with the other startup failures. Pruned to the Agents and Workspaces
-	 * there is a record of: a draft goes when what it is for does.
+	 * Loaded before any page exists, so a file that would not read is said with
+	 * the other startup failures.
 	 */
 	constructor(ports: KeptRecordsPorts) {
 		const { stateFolder, stateWhole, heldAgents, model, notices } = ports;
@@ -63,6 +59,7 @@ export class KeptRecords {
 			stateWhole,
 		);
 		this.workspaceIds = keptIds(() => openWorkspaceIds(model()), stateWhole);
+		this.agentPictures = new AgentPictures(stateFolder, this.agentIds);
 		const load = <T>(file: string, kind: AgentRecordsKind<T>) => {
 			const { records, refused } = AgentRecords.load(
 				join(stateFolder, file),
@@ -95,18 +92,16 @@ export class KeptRecords {
 	}
 
 	/**
-	 * The Agents and Workspaces there are may have changed. A draft lives as
-	 * long as what it is for: an Agent that has just gone leaves its drafts to
-	 * its conversation, and one that goes on with a conversation has them. It
-	 * compares before it writes.
+	 * The Agents and Workspaces there are may have changed. It compares before it
+	 * writes.
 	 */
 	follow(): void {
 		this.drafts.follow();
 		this.heldMessages.prune();
+		this.agentPictures.prune();
 	}
 }
 
-/** The Agents whose launch goes on with a session of their CLI's. */
 function startedOnSessions(model: AppModel): ReadonlyMap<AgentId, CliSession> {
 	return new Map(
 		model.agents.flatMap((agent): [AgentId, CliSession][] => {

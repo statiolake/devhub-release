@@ -1,8 +1,5 @@
 /* An Issue or a pull request on a row (`ItemRow.tsx`), and a plain link. */
 
-/* A task's pull requests, a row each under its pills: what the person
-   reviews most, so the number, the title, the state, CI and the size are
-   read at a glance, not opened. */
 .orchestrator-pulls {
   display: flex;
   flex-direction: column;
@@ -12,10 +9,6 @@
   list-style: none;
 }
 
-/* A row on two lines, so a popover's width holds it: the kind's mark, the
-   ref and the title (one line, an ellipsis, the whole title its tooltip);
-   then, under them from where the ref starts, the facts on one
-   dot-separated line that wraps between facts, never inside one. */
 .orchestrator-pull {
   display: grid;
   width: 100%;
@@ -32,8 +25,6 @@
   text-align: left;
 }
 
-/* GitHub's mark for the kind and its state, in its colour (`stateInks.css`): an
-   inline mark before the ref, not a bar. Unread, it is the secondary ink. */
 .orchestrator-pull-icon {
   align-self: center;
   color: var(--secondary);
@@ -66,8 +57,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* A fact is whole: it moves to the next line, it does not break. One wider
-   than the row (a long lane) ends in an ellipsis instead. */
+/* A fact moves whole to the next line; one wider than the row (a long lane)
+   ends in an ellipsis. */
 .orchestrator-pull-meta > * {
   min-width: 0;
   max-width: 100%;
@@ -82,7 +73,6 @@
   content: "·";
 }
 
-/* The word in its mark's colour while it is news; closed, it recedes. */
 .orchestrator-pull-state {
   color: var(--state-ink, var(--tertiary));
 }
@@ -99,7 +89,6 @@
   color: var(--state-ink);
 }
 
-/* CI news held or muted for the member (suppress_event): seen, not silent. */
 .orchestrator-pull-ci-muted {
   color: var(--secondary);
 }
@@ -116,7 +105,6 @@
   margin-left: var(--space-4);
 }
 
-/* A plain URL that is not an Issue or a pull request: a link in the accent. */
 .orchestrator-link {
   font-size: var(--text-small);
   text-decoration: underline;

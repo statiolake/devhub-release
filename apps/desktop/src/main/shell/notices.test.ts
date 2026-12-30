@@ -1,8 +1,6 @@
 /**
- * What main says to the person (`notices.ts`): how a failure becomes a
- * notice, what reaches the page and when the bell's count is asked for
- * again. The board's own rules are `noticeBoard.test.ts`'s, and what is said
- * once the pages are closed is `appControllerQuit.test.ts`'s.
+ * The board's own rules are `noticeBoard.test.ts`'s, and what is said once the
+ * pages are closed is `appControllerQuit.test.ts`'s.
  */
 
 import { hushed } from "../../model/console.testKit.js";
@@ -28,7 +26,6 @@ import { NOTICE_CALLS } from "../../ipc/notices.js";
 
 vi.mock("./settingsWindow.js", () => ({ openSettingsWindow: vi.fn() }));
 
-/** `Notices`, and what it asked its ports for. */
 function heard() {
 	const unreadChanged = vi.fn<() => void>();
 	const comeForward = vi.fn<NoticesPorts["comeForward"]>();
@@ -41,7 +38,7 @@ function heard() {
 	return { notices, told, unreadChanged, comeForward };
 }
 
-/** The microtask what changed is sent in. */
+/** What changed is sent in a microtask. */
 const turn = () => Promise.resolve();
 
 afterEach(() => {
@@ -154,7 +151,7 @@ describe("a command of the person's that did not run", () => {
 		const drawn = failed(true);
 		notices.drew(drawn, notices.report(noticeOf(drawn.wire)));
 		notices.answerFailure(drawn, "コマンドの実行");
-		// In the words of the one that is up: that one, said again.
+		// In the words of the one that is up.
 		expect(toasts(notices)).toHaveLength(1);
 		const { id } = notices.board.history()[0]!;
 		notices.board.hide(id, "timeout");

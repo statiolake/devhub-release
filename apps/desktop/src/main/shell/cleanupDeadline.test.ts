@@ -22,9 +22,6 @@ describe("a step of a workspace close", () => {
 	});
 
 	it("ends by itself when nothing ever answers", async () => {
-		// The case the close used to get stuck in: a runtime that neither
-		// succeeds nor fails. It has to become a failure, because a close that
-		// never finishes is a workspace nobody can get out of.
 		const never = new Promise<void>(() => undefined);
 		const error: unknown = await withCloseDeadline("agents", never, 10).catch(
 			(raw: unknown) => raw,
@@ -35,10 +32,8 @@ describe("a step of a workspace close", () => {
 });
 
 describe("a close whose machine does not answer", () => {
-	// The exact failure a packaged run measured: sshd had run out of sessions
-	// on the ControlMaster, OpenSSH exited 255 with nothing on stdout, and
-	// `clientFailure` read that as the host being unreachable. The close
-	// stopped at `terminal` and the row was stuck for ever.
+	// sshd out of sessions on the ControlMaster: OpenSSH exits 255 with nothing on
+	// stdout, and `clientFailure` reads that as the host being unreachable.
 	const unreachable = unreachableFailure(
 		"build-box.example.com",
 		"mux_client_request_session: send fds failed\n",
@@ -60,9 +55,6 @@ describe("a close whose machine does not answer", () => {
 		]);
 		expect(said).toContain("build-box.example.com のエージェント");
 		expect(said).toContain("build-box.example.com のターミナル");
-		// And it says what happens to them next, because now something does:
-		// the machine stays in `session_machines`, so the sweep asks it again
-		// and closes exactly these (`sessionSweep.ts`).
 		// In the person's terms: no word of the system's.
 		expect(said).not.toContain("tmux");
 		expect(said).toMatch(
@@ -71,7 +63,6 @@ describe("a close whose machine does not answer", () => {
 	});
 
 	it("continues past a machine DevHub stopped connecting to until it is signed in again", () => {
-		// No session there is stopped by asking again while the sign-in stands.
 		expect(
 			sessionsLeftRunning(
 				"agents",
@@ -82,9 +73,6 @@ describe("a close whose machine does not answer", () => {
 	});
 
 	it("does not continue past a machine that answered and refused", () => {
-		// A tmux that said no is DevHub's own work failing, and trying again is
-		// how a person fixes it. Continuing would throw away a step that could
-		// have succeeded.
 		const refused = new NamedFailure(
 			withSummary(errorWireAt("tmux_command_failed"), "no such session"),
 		);
@@ -94,8 +82,6 @@ describe("a close whose machine does not answer", () => {
 	});
 
 	it("does not continue past a step that ran out of time", () => {
-		// The host was up; DevHub simply did not get an answer in twenty
-		// seconds. That is not "nothing can be stopped there".
 		expect(
 			sessionsLeftRunning(
 				"terminal",
@@ -106,8 +92,7 @@ describe("a close whose machine does not answer", () => {
 	});
 
 	it("applies to no other step", () => {
-		// `worktree` is the one that must still stop the close: forgetting a
-		// workspace whose folder is still on a disk DevHub cannot see is
+		// Forgetting a workspace whose folder is still on a disk DevHub cannot see is
 		// forgetting where the work is.
 		for (const step of ["editor", "worktree", "state"] as const) {
 			expect(

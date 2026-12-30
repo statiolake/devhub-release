@@ -1,23 +1,13 @@
-/*
- * The bar DevHub draws for itself, across the top of the window.
- *
- * It is the same surface as the Sidebar and continues into it: no border
- * between the two, no shade between them, and the Sidebar's top edge simply
- * runs on upwards. That is why the background is written exactly as the
- * Sidebar's is — transparent over the window's material, painted `--chrome`
- * when there is no material to show — and not as a colour of its own. Two
- * spellings of "the chrome's colour" is how a seam appears in one theme.
- *
- * The corners are the window's. macOS masks the window to its own radius, so
- * the bar is square and is clipped; giving it a radius of its own would put a
- * second curve inside the first, with the window's material showing in the
- * sliver between them.
- */
+/* The look: `docs/design-language.md`, "Title bar". The background is written
+   exactly as the Sidebar's is, not as a colour of its own: two spellings of
+   "the chrome's colour" is how a seam appears in one theme.
+
+   The bar is square: macOS masks the window to its own radius, and one of the
+   bar's own would put a second curve inside the first, with the window's
+   material showing in the sliver between them. */
 .title-bar {
-  /* What each end is given at least, the same on both sides so that the name
-     between them is centred in the window whatever stands beside it: the
-     leading end's whole width (the lights, the three buttons and their gaps),
-     which is the wider one. */
+  /* The leading end's whole width (the lights, the three buttons and their
+     gaps), given to both sides so that the name between them is centred. */
   --title-bar-end: calc(
     var(--traffic-light-span) + var(--space-2) + 3 * var(--control-height) + 2 *
       var(--space-1)
@@ -35,9 +25,8 @@
   -webkit-app-region: drag;
 }
 
-/* The keys of a sequence under way stand after Forward: both ends are given
-   their room while they do, so a long name is cut for them and not covered,
-   and is centred still. */
+/* Room for the keys of a sequence under way, at both ends: the name is cut
+   for them and not covered, and is centred still. */
 .title-bar:has(.chord-keys) {
   --title-bar-end: calc(
     var(--traffic-light-span) + var(--space-2) + 7 * var(--control-height) + 3 *
@@ -45,7 +34,6 @@
   );
 }
 
-/* Lit, as a control that is on is, and no control: nothing here is pressed. */
 .chord-keys {
   overflow: hidden;
   min-width: 0;
@@ -60,9 +48,9 @@
   white-space: nowrap;
 }
 
-/* Not drawn at all in the other chrome. The Sidebar keeps the lights' band
-   itself there, and a bar of zero height that still held a focusable control
-   would be a button nobody can see and everybody can tab to. */
+/* A bar of zero height that still held a focusable control would be a button
+   nobody can see and everybody can tab to. The Sidebar keeps the lights' band
+   itself there. */
 .app-shell[data-title-bar="hidden"] .title-bar {
   display: none;
 }
@@ -77,8 +65,6 @@
   background: var(--chrome);
 }
 
-/* The leading end: the room the window's own traffic lights are drawn into is
-   its padding, and this is what follows them. */
 .title-bar-leading,
 .app-shell[data-title-bar="hidden"] .window-drag-strip {
   padding-left: calc(var(--traffic-light-span) + var(--space-2));
@@ -90,9 +76,6 @@
   gap: var(--space-1);
 }
 
-/* The trailing end: the bell, then Keep awake, spaced as the leading end
-   is. What does not fit in it is a control's word
-   (`.title-bar-keep-awake`), and a glyph never. */
 .title-bar-trailing {
   display: flex;
   align-items: center;
@@ -109,22 +92,9 @@
   margin-left: var(--space-1);
 }
 
-/*
- * The window's name, centred in the window.
- *
- * It is the bar's middle column, as wide as its text, between two that are
- * always as wide as each other: nothing beside it (the bell's count) moves
- * it. A long title (an Agent's running command) is cut with an ellipsis once
- * it has taken what the ends do not need, and is never pushed off the
- * centre, nor under a control or the window's lights.
- *
- * Inert to the pointer, so the band under it stays a drag handle, cut or
- * not: the whole name is the window's own title, never a tooltip here.
- *
- * 13px/590 is the system's own title weight. `--primary` because it is the
- * most specific true thing the window says about itself, and the one piece of
- * text in this band.
- */
+/* As wide as its text, between two columns that are always as wide as each
+   other. Inert to the pointer, so the band under it stays a drag handle, cut
+   or not (`TitleName` says where the whole name is). */
 .title-bar-name {
   display: flex;
   min-width: 0;
@@ -139,11 +109,10 @@
   white-space: nowrap;
 }
 
-/* What gives way, with an ellipsis, is the name's head; the Workspace and
-   DevHub after it (`.title-bar-name-tail`) shrink only once the head is
-   gone: its shrink factor dwarfs theirs (a factor under 1 alone would not
-   shrink it at all). In a bar too narrow even for the tail, that is cut
-   rather than run under the controls. */
+/* The head gives way first; the Workspace and DevHub after it
+   (`.title-bar-name-tail`) shrink only once the head is gone, because its
+   shrink factor dwarfs theirs (a factor under 1 alone would not shrink it at
+   all). */
 .title-bar-name-head,
 .title-bar-name-tail {
   overflow: hidden;
@@ -160,31 +129,22 @@
   white-space: pre;
 }
 
-/* A chrome control: the icon button (`.mac-icon-button`), pressed where the
-   band is dragged. */
 .title-bar-button {
   -webkit-app-region: no-drag;
 }
 
-/* Pressed means the Sidebar is open — the state the button reports with
-   `aria-pressed`, said again in ink so the two cannot disagree. One that is
-   on (`data-on`) has the accent for its ink. */
+/* Said again in ink. One that is on (`data-on`) has the accent for its ink. */
 .mac-icon-button.title-bar-button[aria-pressed="true"]:not([data-on]) {
   color: var(--primary);
 }
 
-/* Keep awake is a switch, not a view: when on, the button itself is lit —
-   an accent wash and the cup filled — so on and off differ at a glance and
-   not only by a shade of ink. */
 .title-bar-keep-awake {
   width: auto;
   column-gap: var(--space-1);
   padding: 0 var(--space-2);
-  /* A control with a word loses the word, not the glyph, when the bar is
-     short of room (the design language, "Title bar"),
-     down to the icon button it is without its word. The word is whole or
-     not there: once it does not fit beside the glyph it wraps to a line
-     under the button's own height, which is cut. */
+  /* Short of room it is the icon button it is without its word. The word is
+     whole or not there: once it does not fit beside the glyph it wraps to a
+     line under the button's own height, which is cut. */
   flex: 0 1 auto;
   min-width: var(--control-height);
   flex-wrap: wrap;
@@ -205,8 +165,7 @@
   font-weight: var(--weight-semibold);
   line-height: var(--leading-tight);
   white-space: nowrap;
-  /* Both wordings share one cell: the label is as wide as the longer of
-     them, whichever is shown, so toggling must not move the bar. */
+  /* Both wordings share one cell, so toggling does not move the bar. */
   display: inline-grid;
   text-align: center;
 }
@@ -224,14 +183,11 @@
   visibility: hidden;
 }
 
-/* On, it is lit (`data-on`, `macos.css`) and its cup is filled. */
 .title-bar-keep-awake[aria-pressed="true"] svg path:first-child {
   fill: currentcolor;
   fill-opacity: 0.35;
 }
 
-/* The bell, lit as Keep awake is when on (`data-on`) while some
-   notification is unseen, with how many beside it. */
 .title-bar-notifications[data-unread] {
   width: auto;
   gap: var(--space-1);

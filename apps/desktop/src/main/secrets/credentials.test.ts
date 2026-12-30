@@ -1,21 +1,18 @@
-import {
-	anAgentId,
-	aWorkspaceId,
-	aBrowserTabId,
-} from "../../model/ids.testKit.js";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { anAgentId, aPageId, aWorkspaceId } from "../../model/ids.testKit.js";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { person } from "./person.testKit.js";
-import { type Questions } from "../questions/questions.js";
+import { ASKED_FOR, type Questions } from "../questions/questions.js";
 import { questionsFor } from "../questions/questions.testKit.js";
 import { handedOut } from "./handedOut.js";
-import { SECRETS_PAGE } from "../../model/secretRef.js";
+import { LOGIN_CODE_MS } from "../../model/browserVerbCards.js";
+import { PASSPHRASE_NAMESPACE, SECRETS_PAGE } from "../../model/secretRef.js";
 import { AuditLog } from "../browser/audit.js";
 import {
 	CredentialRefused,
 	Credentials,
+	type CredentialAsking,
 	type CredentialQuestion,
 	type FillRequest,
 	type ProgramRequest,
@@ -28,6 +25,7 @@ import {
 	NO_OP,
 	opAnswering,
 } from "./resolver.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 /** A test password: no secret. */
 const VALUE = "hunter2hunter2";
@@ -53,12 +51,6 @@ const OP_ITEMS = JSON.stringify([
 	},
 ]);
 
-const directories: string[] = [];
-afterEach(() => {
-	for (const directory of directories.splice(0))
-		rmSync(directory, { recursive: true, force: true });
-});
-
 interface Setup {
 	readonly register: Questions;
 	readonly credentials: Credentials;
@@ -77,10 +69,10 @@ function setup(
 		rememberUntilQuit?: readonly string[];
 		sources?: readonly string[];
 		op?: OpSource;
+		now?: () => number;
 	} = {},
 ): Setup {
-	const directory = mkdtempSync(join(tmpdir(), "devhub-credentials-"));
-	directories.push(directory);
+	const directory = makeTempDir("devhub-credentials-");
 	const book = new LoginBook(join(directory, "logins.json"));
 	book.add({
 		ref: "devhub://web/admin",
@@ -121,6 +113,7 @@ function setup(
 			},
 		},
 		audit: new AuditLog(undefined),
+		...(options.now === undefined ? {} : { now: options.now }),
 	});
 	person(register, credentials, questions, options.answer ?? (() => "1"));
 	return { register, credentials, questions, touchPrompts };
@@ -134,7 +127,7 @@ async function request(
 		agentId: anAgentId("agent-1"),
 		agentName: "Alice's Agent",
 		workspaceId: aWorkspaceId("w1"),
-		tab: aBrowserTabId(1),
+		tab: aPageId("tab1"),
 		origin: ORIGIN,
 		kind: "login",
 		candidates: (await credentials.logins(`${ORIGIN}/login`)).candidates,
@@ -302,7 +295,7 @@ describe("the logins of a 1Password vault", () => {
 			agentId: anAgentId("agent-1"),
 			agentName: "Alice's Agent",
 			workspaceId: aWorkspaceId("w1"),
-			tab: aBrowserTabId(1),
+			tab: aPageId("tab1"),
 			origin: ORIGIN,
 			kind: "login",
 			candidates: list.candidates,
@@ -339,7 +332,6 @@ describe("the person's approval of a fill", () => {
 		});
 		expect(questions).toHaveLength(1);
 		expect(questions[0]!.question).toContain("Touch ID より弱い承認");
-		// DevHub's own question, never an Agent's request or a pane's.
 		expect(questions[0]!.card.agentId).toBe("agent-1");
 		expect(questions[0]!.card.input).toBeUndefined();
 		expect(questions[0]!.rows.map((row) => row.word)).toEqual(["1", "deny"]);
@@ -391,7 +383,6 @@ describe("the person's approval of a fill", () => {
 			});
 			await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
 			expect(settled).toBe(0);
-			// A second question does not displace the first: both stand.
 			expect(credentials.questions().map((one) => one.id)).toEqual(
 				questions.map((one) => one.id),
 			);
@@ -403,7 +394,6 @@ describe("the person's approval of a fill", () => {
 			expect(credentials.questions().map((one) => one.id)).toEqual([
 				questions[0]!.id,
 			]);
-			// Answered once: the same answer again reaches nothing.
 			expect(register.answer(questions[1]!.id, { word: "1" })).toBe(false);
 			expect(register.answer(questions[0]!.id, { word: "deny" })).toBe(true);
 			await expect(asked[0]).rejects.toThrow(/承認しなかった/u);
@@ -443,7 +433,6 @@ describe("the person's approval of a fill", () => {
 			}),
 		);
 		gone.abort();
-		// Withdrawn is said as withdrawn: it is nobody's answer.
 		await expect(asked).rejects.toThrow(
 			/取り下げました \(マスターは答えていません\)/u,
 		);
@@ -548,8 +537,33 @@ describe("the person's approval of a fill", () => {
 		await expect(fill(warning)).rejects.toThrow(
 			/スクリプトを実行したことがある.*自分で入力することを選びました/u,
 		);
-		// What was remembered before is as it was where nothing warns.
 		await expect(fill()).resolves.toMatchObject({ via: "remembered" });
+	});
+
+	it("is not remembered when it was given with a warning", async () => {
+		const { credentials, questions } = setup({
+			rememberUntilQuit: ["devhub://web"],
+		});
+		const asked = await request(credentials, { user: "alice@example.com" });
+		await credentials.approve({
+			...asked,
+			warning: "このサイトでは、エージェントがスクリプトを実行したことがある",
+		});
+		await credentials.approve(asked);
+		expect(questions).toHaveLength(2);
+	});
+
+	it("is forgotten for good when its source is taken off the list", async () => {
+		const listed = ["devhub://web"];
+		const { credentials, questions } = setup({ rememberUntilQuit: listed });
+		const asked = await request(credentials, { user: "alice@example.com" });
+		await credentials.approve(asked);
+		listed.length = 0;
+		await credentials.approve(asked);
+		expect(questions).toHaveLength(2);
+		listed.push("devhub://web");
+		await credentials.approve(asked);
+		expect(questions).toHaveLength(3);
 	});
 
 	it("may have the site's data cleared instead: no Touch ID, nothing filled, and the Agent is told how it went", async () => {
@@ -600,6 +614,14 @@ describe("a secret an Agent may fill", () => {
 		).toThrow(/for_agents/u);
 	});
 
+	it("is never the passphrase of an SSH key, listed or not", () => {
+		const ref = `devhub://${PASSPHRASE_NAMESPACE}/${"0".repeat(64)}`;
+		const { credentials } = setup({ forAgents: [ref] });
+		expect(() => credentials.secretCandidate(ref, ORIGIN)).toThrow(
+			CredentialRefused,
+		);
+	});
+
 	it("is resolved through the resolver, so its value is masked from then on", async () => {
 		const { credentials } = setup();
 		const [candidate] = (await credentials.logins(`${ORIGIN}/login`))
@@ -617,7 +639,7 @@ describe("a one-time code", () => {
 		// DevHub's entries hold no code: nothing is opened.
 		const at = {
 			agentId: anAgentId("agent-1"),
-			tab: aBrowserTabId(1),
+			tab: aPageId("tab1"),
 			origin: ORIGIN,
 		};
 		credentials.openOtp({ ...at, chosen: candidate!, warned: false });
@@ -634,14 +656,116 @@ describe("a one-time code", () => {
 			chosen: withCode,
 			warned: true,
 		});
-		expect(() => credentials.otpFor({ ...at, tab: aBrowserTabId(2) })).toThrow(
+		expect(() => credentials.otpFor({ ...at, tab: aPageId("tab2") })).toThrow(
 			CredentialRefused,
 		);
 		expect(() =>
 			credentials.otpFor({ ...at, agentId: anAgentId("agent-2") }),
 		).toThrow(CredentialRefused);
+		expect(() =>
+			credentials.otpFor({ ...at, origin: "https://other.example.com" }),
+		).toThrow(CredentialRefused);
 		credentials.forget(anAgentId("agent-1"));
 		expect(() => credentials.otpFor(at)).toThrow(CredentialRefused);
+		credentials.openOtp({ ...at, chosen: withCode, warned: false });
+		credentials.forget();
+		expect(() => credentials.otpFor(at)).toThrow(CredentialRefused);
+	});
+
+	it("is fillable for a short time only", async () => {
+		let now = 1000;
+		const { credentials } = setup({ now: () => now });
+		const [candidate] = (await credentials.logins(`${ORIGIN}/login`))
+			.candidates;
+		const at = {
+			agentId: anAgentId("agent-1"),
+			tab: aPageId("tab1"),
+			origin: ORIGIN,
+		};
+		const otp = () => Promise.reject(new Error("not read in this test"));
+		credentials.openOtp({
+			...at,
+			chosen: { ...candidate!, otp },
+			warned: false,
+		});
+		now += LOGIN_CODE_MS - 1;
+		expect(credentials.otpFor(at)).toMatchObject({ warned: false });
+		now += 1;
+		expect(() => credentials.otpFor(at)).toThrow(CredentialRefused);
+	});
+});
+
+describe("an answer the person types", () => {
+	const asking = (over: Partial<CredentialAsking> = {}): CredentialAsking => ({
+		agentId: anAgentId("agent-1"),
+		agentName: "Alice's Agent",
+		workspaceId: aWorkspaceId("w1"),
+		about: ASKED_FOR.ssh,
+		title: "SSH のパスワード",
+		what: "answer ssh's password prompt",
+		body: "パスワードを求めています。",
+		rows: [{ label: "渡す", english: "Hand Over" }],
+		deny: { label: "渡さない", english: "Don't Hand Over" },
+		choices: ["typed"],
+		place: "build.example.com",
+		touchReason: () => "渡します",
+		denied: "渡していません。",
+		nothing: "渡していません",
+		purpose: "何のためか",
+		input: { row: 0, label: "パスワード" },
+		...over,
+	});
+
+	it("is taken in DevHub's window only, Touch ID or not", async () => {
+		const { credentials, register, questions } = setup({
+			touchId: true,
+			answer: () => undefined,
+		});
+		const asked = credentials.ask(asking());
+		await vi.waitFor(() => expect(questions).toHaveLength(1));
+		const { id, question } = questions[0]!;
+		expect(question).not.toContain("secrets approve");
+		expect(() => credentials.approveAtTerminal(id, undefined)).toThrow(
+			/ターミナルからは答えられません/u,
+		);
+		register.answer(id, { word: "1", text: VALUE });
+		const { typed, via } = await asked;
+		expect(typed!.value.reveal("ssh")).toBe(VALUE);
+		expect(via).toBe("dialog");
+	});
+
+	it("is refused when nothing was typed", async () => {
+		const { credentials, register, questions } = setup({
+			answer: () => undefined,
+		});
+		const asked = credentials.ask(asking());
+		await vi.waitFor(() => expect(questions).toHaveLength(1));
+		register.answer(questions[0]!.id, { word: "1", text: "" });
+		await expect(asked).rejects.toThrow(/何も入力しなかった/u);
+	});
+});
+
+describe("the person's approval of a signature", () => {
+	it("is remembered for an Agent when they choose so, never for a terminal that is none", async () => {
+		const { credentials, questions } = setup({
+			answer: (question) => (question.rows.length === 3 ? "2" : "1"),
+		});
+		const signature = {
+			agentName: "Alice's Agent",
+			workspaceId: undefined,
+			item: "id_ed25519",
+			host: "build.example.com",
+			remembers: { key: "SHA256:key", hostKey: "SHA256:host" },
+		};
+		const agentId = anAgentId("agent-1");
+		await credentials.approveSsh({ ...signature, agentId });
+		await expect(
+			credentials.approveSsh({ ...signature, agentId }),
+		).resolves.toBe("remembered");
+		expect(questions).toHaveLength(1);
+		await credentials.approveSsh({ ...signature, agentId: undefined });
+		await credentials.approveSsh({ ...signature, agentId: undefined });
+		expect(questions).toHaveLength(3);
 	});
 });
 

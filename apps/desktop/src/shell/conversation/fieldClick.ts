@@ -1,8 +1,7 @@
 /**
- * A press anywhere in a composer that is not on one of its controls is a
- * press on its field: the padding, the gaps between rows, the toolbar's empty
- * stretch. It is taken on `mousedown`, and the default prevented, so the
- * field never loses focus to the frame first; the caret goes to the end.
+ * A press anywhere in a composer that is not on one of its controls is a press
+ * on its field. It is taken on `mousedown`, and the default prevented, so the
+ * field never loses focus to the frame first.
  */
 
 import { caretToEnd } from "../fieldCaret";

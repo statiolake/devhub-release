@@ -1,14 +1,12 @@
 /**
- * The sessions on a machine that DevHub made: which they are, each as the
- * record a cleanup keeps, and ending exactly one. What the sweep of what no
- * longer belongs to anything (`shell/sessionSweep.ts`) and a change of the
- * socket (`shell/socketChange.ts`) work on.
+ * The sessions on a machine that DevHub made, for the sweep
+ * (`shell/sessionSweep.ts`) and a change of the socket
+ * (`shell/socketChange.ts`).
  *
- * Every destructive command looks at the server (`TmuxServer.look`)
- * immediately before it runs, and reads the result back afterwards.
+ * Every destructive command looks at the server (`TmuxServer.look`) immediately
+ * before it runs, and reads the result back afterwards.
  */
 
-import { isTerminal } from "../pty/ptyServer.js";
 import { isDeepStrictEqual } from "node:util";
 import {
 	currentWindowTarget,
@@ -42,13 +40,10 @@ export class OwnedSessions implements SessionKeeping {
 		private readonly o: {
 			readonly client: TmuxClient;
 			readonly server: TmuxServer;
-			/** This DevHub's owner id (`TmuxTerminalRuntimeOptions.owner`). */
 			readonly owner: string;
-			/** This person's home there: a session DevHub made names it. */
+			/** This person's home there. */
 			readonly home: string;
-			/** False on a machine with no usable tmux. */
 			readonly available: () => boolean;
-			/** The PTYs, which are windows and are ended as such. */
 			readonly ptys: OwnedPtys;
 		},
 	) {}
@@ -61,16 +56,11 @@ export class OwnedSessions implements SessionKeeping {
 		return this.o.owner;
 	}
 
-	/**
-	 * What a person types on this machine to run `args` on DevHub's tmux
-	 * server there. For what DevHub says it leaves to the person (a stray
-	 * session: look at it, end it).
-	 */
 	personCommand(args: readonly string[]): string {
 		return this.o.client.personCommand(this.o.server.socket(), args);
 	}
 
-	/** What a socket looks like: no server, not DevHub's, or how many sessions of its are there. Read only. */
+	/** Read only. */
 	async preflight(
 		requestedSocketName: SocketName,
 		cancel = new CancellationToken(),
@@ -101,10 +91,6 @@ export class OwnedSessions implements SessionKeeping {
 		);
 	}
 
-	/**
-	 * Every marked session on this machine's effective socket, with the
-	 * DevHub that made it (`OWNER_OPTION`): what the sweep decides on.
-	 */
 	async markedSessions(
 		cancel = new CancellationToken(),
 	): Promise<readonly MarkedSession[]> {
@@ -115,52 +101,40 @@ export class OwnedSessions implements SessionKeeping {
 					const record = markedRecord(session, this.o.home);
 					return record === undefined ? [] : [{ record, owner: session.owner }];
 				}),
-				// Each PTY is accounted for as a window: whose it is, and
-				// whether this DevHub's model names it, is the window's.
+				// A PTY is accounted for as its window.
 				...windows.map((window) => ({
 					record: {
 						kind: "pty" as const,
 						ptyId: window.id,
-						terminal: isTerminal(window),
+						runs: window.owner,
 						workspaceId: window.workspaceId,
 						sessionName: PTY_SESSION,
 					},
-					owner: window.owner,
+					owner: window.devhub,
 				})),
 			];
 		});
 	}
 
-	/**
-	 * Kill one marked session on this machine's effective socket, which must
-	 * be this DevHub's (`OWNER_OPTION`) when it is killed: one that is not —
-	 * another DevHub's, or one from before owners that this DevHub has not
-	 * adopted — is a conflict and stays.
-	 */
 	async closeMarkedSession(
 		record: OwnedSessionRecord,
 		cancel = new CancellationToken(),
 	): Promise<void> {
 		if (record.kind === "pty-session") throw portFailure("conflict");
 		if (record.kind === "pty") {
-			// The sweep's rule, read on the window itself: only this DevHub's.
 			const window = (await this.o.ptys.ptyWindowsAll(cancel)).find(
 				(one) => one.id === record.ptyId,
 			);
 			if (window === undefined) return;
-			refuseEnding(`PTY ${record.ptyId}`, window.owner, this.o.owner);
+			refuseEnding(`PTY ${record.ptyId}`, window.devhub, this.o.owner);
 			await this.o.ptys.ptyKill(record.ptyId, cancel);
 			return;
 		}
 		return this.o.server.holding(cancel, async (at) => {
-			await this.closeOwnedSession(at, record, this.o.owner);
+			await this.closeOwnedSession(at, record);
 		});
 	}
 
-	/**
-	 * Make a marked session from before owners this DevHub's: written only
-	 * on the exact session, and only when it has no owner yet.
-	 */
 	async adoptMarkedSession(
 		record: OwnedSessionRecord,
 		cancel = new CancellationToken(),
@@ -170,8 +144,7 @@ export class OwnedSessions implements SessionKeeping {
 			await this.o.ptys.ptyAdoptWindow(record.ptyId, cancel);
 			return;
 		}
-		// An Agent's session made this DevHub's is moved into `devhub-pty`
-		// by the next listing (`ptyList`), as every session of its own is.
+		// The next listing (`ptyList`) moves an Agent's into `devhub-pty`.
 		return this.o.server.operation(cancel, async (at) => {
 			const current = await this.findOwned(at, record);
 			if (!current) return;
@@ -193,16 +166,13 @@ export class OwnedSessions implements SessionKeeping {
 		});
 	}
 
-	/** Exclusive access for a socket change (`TmuxServer.beginTransition`). */
 	async beginTransition(cancel = new CancellationToken()): Promise<() => void> {
 		return this.o.server.beginTransition(cancel);
 	}
 
 	/**
-	 * End what is this DevHub's on `socket`, which a socket change leaves: its
-	 * PTYs, each with all it started, and its sessions from before them.
-	 * Another DevHub's there stays, in the session its PTYs share with these.
-	 * Run inside a held transition permit, so it does not take the gate again.
+	 * End its PTYs, each with all it started, and its sessions from before them.
+	 * Another DevHub's stays, in the session its PTYs share with these.
 	 */
 	async transitionEndOwn(
 		socket: SocketName,
@@ -213,71 +183,65 @@ export class OwnedSessions implements SessionKeeping {
 		await server.ensureVersion(at());
 		const { sessions, windows } = await server.look(at());
 		for (const window of windows)
-			if (window.owner === owner) await ptys.ptyEnd(at(), window.id);
+			if (window.devhub === owner) await ptys.ptyEnd(at(), window.id);
 		for (const session of sessions) {
 			const record = markedRecord(session, home);
 			if (record === undefined || record.kind === "pty-session") continue;
-			if (session.owner === owner)
-				await this.closeOwnedSession(at(), record, owner);
+			if (session.owner === owner) await this.closeOwnedSession(at(), record);
 		}
 	}
 
 	private async closeOwnedSession(
 		at: ServerCalls,
 		expected: OwnedSessionRecord,
-		/** Killed only when this DevHub made it. */
-		owner: string,
 	): Promise<void> {
 		await this.o.server.ensureVersion(at);
-		// Whose the server is and the session on it are one look, just before
-		// the kill, so a replaced session or a server that is not DevHub's
-		// cannot turn this exact record into a broad, name-based destructive
-		// operation.
+		// One look at the server and the session, just before the kill, so a
+		// replaced one of either cannot turn this record into a kill by name alone.
 		const current = await this.findOwned(at, expected);
 		if (!current) return;
-		refuseEnding(`tmux session ${expected.sessionName}`, current.owner, owner);
+		refuseEnding(
+			`tmux session ${expected.sessionName}`,
+			current.owner,
+			this.o.owner,
+		);
 
 		await at.must(["kill-session", "-t", sessionTarget(expected.sessionName)]);
-		// Confirm the destructive operation's result: completion stays
-		// idempotent across a crash, and a replacement is never mistaken for
-		// the session that was meant to be removed.
-		const { sessions: remaining } = await this.o.server.look(at);
-		const survivor = remaining.find(
-			(session) => session.name === expected.sessionName,
-		);
+		// Read back, so that a crash in between is done again safely and a
+		// replacement is never mistaken for the session that was to go.
+		const survivor = await this.named(at, expected);
 		if (!survivor) return;
 		throw portFailure(this.is(survivor, expected) ? "failed" : "conflict");
 	}
 
 	/**
-	 * The exact session for a record, or nothing when it is already gone.
-	 *
-	 * A same-named session that is not the record is a conflict: it must stay
-	 * intact.
+	 * The session of a record; none when it is already gone. A session of its
+	 * name that is not the record's is a conflict, and stays.
 	 */
 	private async findOwned(
 		at: ServerCalls,
 		expected: OwnedSessionRecord,
 	): Promise<SessionInfo | undefined> {
-		const { sessions } = await this.o.server.look(at);
-		const exact = sessions.find(
-			(session) =>
-				session.name === expected.sessionName && this.is(session, expected),
-		);
-		if (exact) return exact;
-		if (sessions.some((session) => session.name === expected.sessionName)) {
+		const there = await this.named(at, expected);
+		if (there !== undefined && !this.is(there, expected))
 			throw portFailure("conflict");
-		}
-		return undefined;
+		return there;
 	}
 
-	/** The session is the record's: what marks it now makes the same record. */
+	/** tmux has one of a name; it need not be the record's. */
+	private async named(
+		at: ServerCalls,
+		{ sessionName }: OwnedSessionRecord,
+	): Promise<SessionInfo | undefined> {
+		const { sessions } = await this.o.server.look(at);
+		return sessions.find((session) => session.name === sessionName);
+	}
+
 	private is(session: SessionInfo, expected: OwnedSessionRecord): boolean {
 		return isDeepStrictEqual(markedRecord(session, this.o.home), expected);
 	}
 }
 
-/** What of the PTYs a sweep asks for. */
 type OwnedPtys = Pick<
 	TmuxTerminalRuntime,
 	"ptyWindowsAll" | "ptyKill" | "ptyEnd" | "ptyAdoptWindow"

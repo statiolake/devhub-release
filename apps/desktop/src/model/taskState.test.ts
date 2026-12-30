@@ -1,13 +1,13 @@
+import { aTaskId } from "./ids.testKit.js";
 import { aFailedAct } from "./failedAct.testKit.js";
-import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import type { FailedAct } from "./failedAct.js";
 import { leftAlone } from "./taskMoment.js";
 import {
   anEscalation,
   aRow,
-  aTask,
   aTrouble,
+  TALKED_WITH,
   taskMoment,
   type Said,
 } from "./taskMoment.testKit.js";
@@ -25,7 +25,6 @@ import {
   type UnreadWait,
 } from "./wait.js";
 
-/** Its clean-up failed, tried again at 05:18. */
 const failed: FailedAct = aFailedAct({
   reason: { message: "Permission denied", shown: "権限がありません" },
   tries: 2,
@@ -35,19 +34,13 @@ const failed: FailedAct = aFailedAct({
 const AT_WORK: Said = {
   working: true,
 };
-const TALKED_WITH: Said = {
-  task: aTask({ agents: [{ ...aTask().agents[0]!, directTalk: 1 }] }),
-};
 const LEADER_ON_IT: Said = { leaderTurn: "going" };
 const ASKS_THE_PERSON: Said = { escalations: [anEscalation()] };
 const GATED: Said = { held: { kind: "gated" } };
 const TERMINAL: Said = { holder: "terminal" };
 
-/** The state of a task all of `facts` hold of. */
 const stateOf = (...facts: readonly Said[]) =>
-  taskStateOf(
-    taskMoment(facts.reduce<Said>((all, one) => ({ ...all, ...one }), {})),
-  );
+  taskStateOf(taskMoment(...facts));
 const kindOf = (...facts: readonly Said[]) => stateOf(...facts).kind;
 const wordsOf = (...facts: readonly Said[]) =>
   taskStateWords(stateOf(...facts));
@@ -90,7 +83,7 @@ describe("a task's state", () => {
     const known: Said = {
       troubles: [
         aTrouble(causeCondition({ kind: "no_leader" }), {
-          tasks: [taskId(1)],
+          taskIds: [aTaskId(1)],
           seen: { at: 0 },
         }),
       ],
@@ -156,7 +149,6 @@ describe("a task's state", () => {
       TERMINAL,
     ];
     expect(wordsOf(...all)).toBe("待機 (後片付け中)");
-    // Its report before the person.
     expect(kindOf(...all, ASKS_THE_PERSON)).toBe("answer");
   });
 
@@ -204,7 +196,6 @@ describe("a task whose cards are not read yet", () => {
   it("is 未読, never 待機: nothing known holds it", () => {
     const reading = unread({ kind: "github" });
     expect(wordsOf(reading)).toBe("未読 (カード未読: GitHub から読み込み中)");
-    // Below 回答待ち, above nothing else that waits.
     expect(kindOf(reading, ASKS_THE_PERSON)).toBe("answer");
     expect(kindOf(reading, LEADER_ON_IT)).toBe("checking");
   });
@@ -227,7 +218,6 @@ describe("a task whose cards are not read yet", () => {
     expect(shown({ kind: "github" })).toBe("読込中");
     expect(shown(retry)).toBe("読込失敗");
     expect(shown(limit)).toBe("読込待ち");
-    // Due again, or held by the limit: failed still, until a read succeeds.
     const { failed: last } = retry;
     expect(shown({ kind: "github", failed: last })).toBe("読込失敗");
     expect(shown({ ...limit, failed: last })).toBe("読込失敗");

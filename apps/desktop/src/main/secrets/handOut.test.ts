@@ -1,10 +1,3 @@
-/**
- * What an Agent is given of a secret, on every road that gives one: nothing
- * without the grant (and nobody is asked), nothing when the person says no,
- * nothing when the grant went while they were asked, and one question for
- * one use.
- */
-
 import { anExecResult } from "../runtime/runtime.testKit.js";
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { Buffer } from "node:buffer";
@@ -94,9 +87,7 @@ function fill(fake: Fake, typed: string[]): FillContext {
 interface Road {
 	readonly name: string;
 	readonly grant: AgentGrant;
-	/** What the store is read for when it is given. */
 	readonly reads: readonly string[];
-	/** The log's action. */
 	readonly action: string;
 	/** Whether what is refused for want of the grant is in this log too. */
 	readonly logsNoGrant: boolean;

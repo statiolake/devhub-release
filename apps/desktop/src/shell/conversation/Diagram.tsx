@@ -1,33 +1,10 @@
 /**
- * A ```mermaid, ```svg or ```vega-lite block of an answer, drawn as the
- * picture it is.
+ * A ```mermaid, ```svg or ```vega-lite block of an answer, drawn as the picture
+ * it is, and copied as the light one a document wants (docs/agent-gui.md,
+ * "Diagrams").
  *
- * Only a closed block is drawn (`settled`, see `markdownBlocks.ts`): one
- * still being written is its code, the way every open fence is, and becomes
- * a picture once its fence closes. A picture is an `<img>` of its SVG
- * (`diagramSvg.ts`), drawn in DevHub's colours (`diagramTheme.ts`) and drawn
- * again when the theme changes. While Mermaid is still loading or drawing,
- * and whenever the source will not draw, the block is its code — with a line
- * under it saying why, when it failed — so a bad diagram never costs the
- * transcript anything but a picture.
- *
- * How tall the picture is is known only once it is drawn, so no room can be
- * kept for it. What is being read holds still instead: the scroll is
- * anchored on the text around the diagram, never on its code
- * (`.conversation-diagram-place`; `docs/motion.md`, "Scroll anchoring").
- *
- * One of the previewable kinds (`previewKinds.ts`), drawn through
- * `Preview.tsx`, which owns the toggle to its source. The header is the code
- * block's, quiet and icon-only: the language, that toggle, and a copy — of the picture as
- * a PNG with a transparent ground, or of the source when the source is
- * shown. A right-click on the picture offers the rest, as a native menu
- * (`showContextMenu`): the picture on a transparent or a white ground, and
- * its source.
- *
- * A copy is pasted into a document or a slide, which is almost always light,
- * so it is not the picture on screen: it is drawn again in a fixed light
- * palette (`COPY_THEME`), whatever DevHub's theme is. A diagram copied from a
- * dark theme would otherwise be light-grey lines that vanish on white.
+ * No room can be kept for a picture whose height is not known yet: the page
+ * holds still around it by its place (`.conversation-diagram-place`).
  */
 
 import { COPY_IMAGE } from "./linkMenu";
@@ -53,14 +30,12 @@ import { COPY_SOURCE, headerLanguage, PreviewFigure } from "./PreviewFigure";
 import { Lightbox, LightboxPicture, useEnlarged } from "./Lightbox";
 import { Refusal } from "../../model/refusal";
 
-/** The items a right-click on a drawn diagram offers, in order. */
 export const DIAGRAM_MENU = [
   { id: "copy-image-transparent", label: `${COPY_IMAGE}（透過）` },
   { id: "copy-image-white", label: `${COPY_IMAGE}（白背景）` },
   COPY_SOURCE,
 ] as const;
 
-/** The picture drawn for pasting elsewhere: in `COPY_THEME`, not the screen's. */
 export async function pictureForCopy(
   kind: DiagramKind,
   code: string,

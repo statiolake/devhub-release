@@ -1,26 +1,17 @@
 /**
- * The questions voice input asks before it changes what is on the Mac,
- * drawn the way DevHub asks every question (`Picker`): a list of answers
- * with the one that changes nothing first, so Return and Escape take it.
- *
- * - `VoiceConsentPicker`: turning voice input on downloads its model. It
- *   says which model, how big, from which host, where it is kept, and that
- *   afterwards it runs on this Mac and no audio leaves it — and downloads
- *   only on ダウンロード. Asked by the main window's modal layer (the
- *   microphone's first press) and by Settings (the switch, or another
- *   model), with the same words.
- * - `VoiceDisablePicker`: turning it off, with the model's space to free.
- * - `VoiceDeletePicker`: deleting a downloaded model.
+ * The questions voice input asks before it changes what is on the Mac
+ * (`docs/agent-gui.md`). `VoiceConsentPicker` is asked by the main window's
+ * modal layer (the microphone's first press) and by Settings (the switch, or
+ * another model), with the same words.
  */
 
 import { Dialog } from "../components/shell/Dialog";
 import { Facts } from "../components/shell/Facts";
 import type { VoiceConsentWire } from "../../ipc/voice";
-import { VOICE_CONSENT_HEADING } from "../../model/voiceInput";
+import { VOICE_CONSENT_HEADING, RECOGNISED_HERE } from "../../model/voiceInput";
 
 export const DOWNLOAD = "voice:download";
 
-/** The facts the person agrees to, under the list. */
 function ConsentFacts({ consent }: { readonly consent: VoiceConsentWire }) {
   return (
     <>
@@ -33,7 +24,7 @@ function ConsentFacts({ consent }: { readonly consent: VoiceConsentWire }) {
         ]}
       />
       <p className="voice-consent-local">
-        ダウンロードは一度だけです。その後、音声認識はこのマシン上だけで動き、音声が外部に送られることはありません。
+        ダウンロードは一度だけです。その後、{RECOGNISED_HERE.message}
       </p>
     </>
   );
@@ -74,7 +65,7 @@ export function VoiceDisablePicker({
   onDisable,
   onCancel,
 }: {
-  /** The downloaded models, as `ggml-small.bin（466 MiB）`; none when nothing is on disk. */
+  /** As `ggml-small.bin（466 MiB）`; none when nothing is on disk. */
   readonly models: readonly string[];
   readonly onDisable: (deleteModels: boolean) => void;
   readonly onCancel: () => void;

@@ -1,7 +1,12 @@
+import { ok, refused } from "./result.js";
 import { sessionId } from "./ids.js";
 import { anEscalationRecord } from "./escalations.testKit.js";
-import { anAgentId } from "./ids.testKit.js";
-import { escalationId, taskId } from "./orchestrationIds.js";
+import {
+  anAgentId,
+  anEscalationId,
+  aTaskId,
+  aNumberedAgentId,
+} from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   LESSON_CHARS,
@@ -29,8 +34,8 @@ import type { Escalation } from "./escalations.js";
 
 const asked = (change: Partial<Escalation> = {}): Escalation =>
   anEscalationRecord({
-    id: escalationId(7),
-    taskId: taskId(3),
+    id: anEscalationId(7),
+    taskId: aTaskId(3),
     title: "本番DB の移行日",
     question: { markdown: "いつ移行しますか", at: 1 },
     createdAt: 1,
@@ -69,7 +74,7 @@ describe("which master's answers are read for a lesson", () => {
         }),
       ),
     ).toMatch(/routine yes/u);
-    // 完了 with words of the master's, or another answer to a completion, is read.
+    // A completion refused in the master's words.
     expect(
       lessonSkip(
         asked({
@@ -97,7 +102,7 @@ describe("the question and its reply", () => {
       }),
       [
         asked({
-          id: escalationId(5),
+          id: anEscalationId(5),
           title: "DB のバックアップ",
           answer: {
             markdown: "取らずに進める",
@@ -168,62 +173,59 @@ describe("the list changed", () => {
   it("adds, rewrites the line it was given, and refuses a duplicate, a full list, or a line gone meanwhile", () => {
     const list = [lesson("a"), lesson("b")];
     expect(
-      withLesson(list, list, { kind: "add", text: "c" }, escalationId(7), 9),
-    ).toEqual({
-      lessons: [...list, { text: "c", at: 9, from: 7 }],
-    });
+      withLesson(list, list, { kind: "add", text: "c" }, anEscalationId(7), 9),
+    ).toEqual(ok([...list, { text: "c", at: 9, fromId: anEscalationId(7) }]));
     expect(
       withLesson(
         list,
         list,
         { kind: "replace", line: 2, text: "b2" },
-        escalationId(7),
+        anEscalationId(7),
         9,
       ),
-    ).toEqual({ lessons: [lesson("a"), { text: "b2", at: 9, from: 7 }] });
+    ).toEqual(
+      ok([lesson("a"), { text: "b2", at: 9, fromId: anEscalationId(7) }]),
+    );
     expect(
-      withLesson(list, list, { kind: "add", text: "a" }, escalationId(7), 9),
-    ).toEqual({
-      refused: "the same line is kept already",
-    });
+      withLesson(list, list, { kind: "add", text: "a" }, anEscalationId(7), 9),
+    ).toEqual(refused("the same line is kept already"));
     const full = Array.from({ length: MEMORY_LINES }, (_, at) =>
       lesson(String(at)),
     );
     expect(
-      "refused" in
-        withLesson(full, full, { kind: "add", text: "x" }, escalationId(7), 9),
+      withLesson(full, full, { kind: "add", text: "x" }, anEscalationId(7), 9)
+        .kind === "refused",
     ).toBe(true);
     // The person removed line 2 meanwhile.
     expect(
-      "refused" in
-        withLesson(
-          [lesson("a")],
-          list,
-          { kind: "replace", line: 2, text: "x" },
-          escalationId(7),
-          9,
-        ),
+      withLesson(
+        [lesson("a")],
+        list,
+        { kind: "replace", line: 2, text: "x" },
+        anEscalationId(7),
+        9,
+      ).kind === "refused",
     ).toBe(true);
   });
 
   it("reads the person's text back: a line each, kept lines keeping their origin, too many or too long refused", () => {
-    const before = [{ text: "a", at: 1, from: 4 }];
+    const before = [{ text: "a", at: 1, fromId: anEscalationId(4) }];
     expect(lessonsAsText(before)).toBe("a");
-    expect(lessonsFromText("- a\n\nb\nb\n", before, 9)).toEqual({
-      lessons: [
-        { text: "a", at: 1, from: 4 },
+    expect(lessonsFromText("- a\n\nb\nb\n", before, 9)).toEqual(
+      ok([
+        { text: "a", at: 1, fromId: anEscalationId(4) },
         { text: "b", at: 9 },
-      ],
-    });
+      ]),
+    );
     const many = Array.from({ length: MEMORY_LINES + 1 }, (_, at) =>
       String(at),
     ).join("\n");
-    expect(lessonsFromText(many, [], 9)).toEqual({
-      refused: expect.stringMatching(/行までです/u),
-    });
-    expect(lessonsFromText("あ".repeat(LESSON_CHARS + 1), [], 9)).toEqual({
-      refused: expect.stringMatching(/1 行目が長すぎます/u),
-    });
+    expect(lessonsFromText(many, [], 9)).toEqual(
+      refused(expect.stringMatching(/行までです/u)),
+    );
+    expect(lessonsFromText("あ".repeat(LESSON_CHARS + 1), [], 9)).toEqual(
+      refused(expect.stringMatching(/1 行目が長すぎます/u)),
+    );
   });
 
   it("digests the lines, not their times", () => {
@@ -297,7 +299,7 @@ describe("what the main leader is given, and when", () => {
         [lesson("a"), lesson("b")],
       ),
     ).toMatchObject({ due: "changed", held: ["a"] });
-    // Given before the session was known: learnt, not due.
+    // Given before the session was known, which is learnt then.
     const early = memoryCheck(
       undefined,
       anAgentId("o"),
@@ -317,8 +319,6 @@ describe("what the main leader is given, and when", () => {
     });
   });
 
-  // A context that holds the copy given
-  // before is told only what changed; one that lacks it, the whole list.
   it("is only what changed where the context holds the earlier copy, the whole list where it does not", () => {
     expect(memoryChanges(["a", "b", "c"], ["a", "b", "c", "d"])).toEqual([
       { kind: "add", text: "d" },
@@ -338,8 +338,7 @@ describe("what the main leader is given, and when", () => {
     expect(changed).toContain("- 書き換え: 「b」→「B」");
     expect(changed).toContain("- 追加: d");
     expect(changed).not.toContain("- a");
-    // After a compaction, in a new context, or when the change is the
-    // whole list: the whole list.
+    // The last: every line is another.
     expect(memoryGiving(lessons, { due: "compaction" })).toBe(
       memoryText(lessons),
     );
@@ -349,12 +348,11 @@ describe("what the main leader is given, and when", () => {
     );
   });
 
+  const LEADER = aNumberedAgentId(1);
+
   it("reads back what it stored, and not the first version's records", () => {
-    expect(lessonFrom({ text: "a", at: 1, from: 3 })).toEqual({
-      text: "a",
-      at: 1,
-      from: 3,
-    });
+    const stored = { text: "a", at: 1, fromId: anEscalationId(3) };
+    expect(lessonFrom(stored)).toEqual(stored);
     expect(
       lessonFrom({
         escalation: 1,
@@ -366,15 +364,18 @@ describe("what the main leader is given, and when", () => {
       }),
     ).toBeUndefined();
     expect(
-      memoryGivenFrom({ agentId: "o", compactions: 0, lines: ["x"] }),
-    ).toEqual({ agentId: "o", compactions: 0, lines: ["x"] });
-    // A record with no lines (an earlier version's digest): given whole again.
+      memoryGivenFrom({ agentId: LEADER, compactions: 0, lines: ["x"] }),
+    ).toEqual({ agentId: LEADER, compactions: 0, lines: ["x"] });
+    // An earlier version's record, a digest and no lines.
     expect(
-      memoryGivenFrom({ agentId: "o", compactions: 0, digest: "x" }),
+      memoryGivenFrom({ agentId: LEADER, compactions: 0, digest: "x" }),
     ).toBeUndefined();
-    expect(
-      lessonFailureFrom({ at: 5, reason: "教訓が空でした", from: 2 }),
-    ).toEqual({ at: 5, reason: "教訓が空でした", from: 2 });
-    expect(lessonFailureFrom({ at: 5, reason: "", from: 2 })).toBeUndefined();
+    const failure = {
+      at: 5,
+      reason: "教訓が空でした",
+      fromId: anEscalationId(2),
+    };
+    expect(lessonFailureFrom(failure)).toEqual(failure);
+    expect(lessonFailureFrom({ ...failure, reason: "" })).toBeUndefined();
   });
 });

@@ -1,11 +1,8 @@
-/*
- * A select's chevron is a picture in its ground (`.mac-popup`, `macos.css`):
- * a rule that sets the ground by the shorthand puts back how the picture is
- * laid (tiled, from the corner), and the chevron covers the words.
- */
+/* `fields.css` says what the shorthand does to a select's chevron. */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { uncommented } from "../../../test/sheet";
 
 const SRC = join(__dirname, "..", "..");
 
@@ -16,8 +13,7 @@ const sheets = readdirSync(SRC, { recursive: true, encoding: "utf8" }).filter(
 describe("a select's ground", () => {
   it("is set by its colour alone, never by the shorthand", () => {
     const wrong = sheets.flatMap((file) =>
-      readFileSync(join(SRC, file), "utf8")
-        .replace(/\/\*[\s\S]*?\*\//g, "")
+      uncommented(readFileSync(join(SRC, file), "utf8"))
         .split("}")
         .map((rule) => rule.split("{").slice(-2))
         .filter(

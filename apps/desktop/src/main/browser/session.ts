@@ -1,21 +1,7 @@
 /**
- * DevHub's browser profile: one persistent partition, `persist:devhub-browser`,
- * configured once (`docs/browser.md`, "The profile").
- *
- * One profile for every Agent's browser and every tab: the person signs in
- * once and every Agent is signed in. It lives under the DevHub profile's user
- * data, so a second DevHub profile has its own.
- *
- * - **Permissions.** Camera, microphone, geolocation, MIDI, clipboard read,
- *   screen capture and the like are asked of the person in the pane, and
- *   what they answer for a site is kept. An Agent cannot answer one.
- *   Notifications are refused always (attention in DevHub is the Dock), and
- *   fullscreen (the pane is the page's frame).
- * - **Downloads** are saved without a native dialog, never over a file that
- *   is there: where the host says (`saveDownloads`), the same in every
- *   profile, once the person allowed the site's downloads (asked in the
- *   pane, as a permission is: `DOWNLOAD_PERMISSION`).
- * - **The user agent** is Chromium's own, without `Electron/…`.
+ * DevHub's browser profiles, configured (`docs/browser.md`, "The profile" and
+ * "Files: downloads and uploads"): what a page may be permitted, the user
+ * agent, and where its downloads go.
  */
 
 import { siteHost } from "../../model/browserAddress.js";
@@ -37,23 +23,15 @@ import { electron } from "../electron.js";
 import { refuseFiles } from "./localFiles.js";
 import type { PageQuestions } from "./pageQuestions.js";
 
-// Downloading is a site's permission (`DOWNLOAD_PERMISSION`): asked of the
-// person in the pane (`PageQuestions.askPermission`)
-// and, said for good, kept per site with the others (`browser.json`'s
-// `permissions`).
-
 /** What a download the person is still asked about is named, before a name of its own. */
 export const ASKED_PREFIX = ".devhub-asked-";
 
 export const BROWSER_PARTITION = "persist:devhub-browser";
 
 /**
- * Granted without asking, unless it is held back of the page as it is
- * (`said`): they give a page nothing of the person's.
- * `storage-access` and `top-level-storage-access` (the Storage Access API, a
- * sign-in or SSO frame asking for its own cookies) only let an embedded site
- * use its own cookies in the person's own profile — sign-in flows need it,
- * and asking each time added nothing (`docs/browser.md`, "Permissions").
+ * Granted without asking, unless held back of the page as it is (`said`): they
+ * give a page nothing of the person's (`docs/browser.md`, "The profile", says
+ * it of storage access).
  */
 const GRANTED = new Set([
 	COPY_PERMISSION,
@@ -65,7 +43,7 @@ const GRANTED = new Set([
 	"top-level-storage-access",
 ]);
 
-/** What a permission is answered without the person: granted, refused, or theirs to say. */
+/** Granted, refused, or the person's to say. */
 export function permissionWithoutAsking(
 	permission: string,
 ): boolean | undefined {
@@ -75,8 +53,8 @@ export function permissionWithoutAsking(
 }
 
 /**
- * The permissions Chromium's `permission` asks for: `media` is the camera,
- * the microphone or both, as its details say (both, where they do not).
+ * `media` is the camera, the microphone or both, as its details say (both,
+ * where they do not).
  */
 function permissionNames(
 	permission: string,
@@ -93,15 +71,13 @@ function permissionNames(
 }
 
 /**
- * A profile's permissions: the fixed answers above, then what the person
- * has said (`said`: for good, or of the page as it is), then the person
- * asked for what they have not. The kept profile and every incognito one are
- * set up the same way.
+ * The fixed answers above, then what the person has said (`said`: for good, or
+ * of the page as it is), then the person asked for what they have not.
  *
- * `openExternal` is Chromium launching another app by itself, for a
- * navigation to its scheme that no guard of the tab's stopped. It is never
- * Chromium's to do: refused, and the link handed to `outside`, the one road
- * on which the person is asked and the app opened from their yes only
+ * `openExternal` is Chromium launching another app by itself, for a navigation
+ * to its scheme that no guard of the tab's stopped. It is never Chromium's to
+ * do: refused, and the link handed to `outside`, the one road on which the
+ * person is asked and the app opened from their yes only
  * (`WorkspaceBrowserImpl.handOut`).
  */
 export function handlePermissions(
@@ -153,39 +129,27 @@ export function handlePermissions(
 		},
 	);
 }
-/** Refused without asking, with why in `docs/browser.md`. */
+/** Why is in `docs/browser.md`, "The profile". */
 const REFUSED = new Set(["notifications", "fullscreen", "openExternal"]);
 
-/** What the profile asks of whoever draws the panes. */
 export interface BrowserSessionHooks {
-	/**
-	 * Ask the person, in the pane of the tab that asked, whether `origin` may
-	 * use `permissions`. Answers `true` to allow.
-	 */
+	/** In the pane of the tab that asked. `true` allows. */
 	askPermission(
 		contents: Electron.WebContents,
 		permissions: readonly string[],
 		origin: string,
 	): Promise<boolean>;
-	/** What the person said for this site before, if they said it for good. */
+	/** For good. */
 	rememberedPermission(origin: string, permission: string): boolean | undefined;
-	/** What they said of the page `contents` shows, until it is left. */
 	readonly heldPermission: PageQuestions["heldPermission"];
-	/**
-	 * A page of `contents` goes to another app by a road Chromium would have
-	 * launched it on: asked of the person as every such link is
-	 * (`handlePermissions`).
-	 */
+	/** A page goes to another app by a road Chromium would have launched it on. */
 	outside(contents: Electron.WebContents, url: string): void;
-	/** Where downloads go and who follows them (`saveDownloads`). */
 	readonly downloads: DownloadHooks;
 }
 
 /**
- * The site a download is asked about: the page's, where it is on the web
- * — the file itself often comes from another host (a CDN, a `blob:` of the
- * page) that says nothing to the person — else the file's own; undefined
- * when neither is a site, and then nothing is kept for good.
+ * The page's site, where it is on the web, else the file's own; undefined when
+ * neither is a site, and then nothing is kept for good.
  */
 export function downloadSite(
 	pageUrl: string,
@@ -194,38 +158,32 @@ export function downloadSite(
 	return (webAddress(pageUrl) ?? webAddress(fileUrl))?.origin;
 }
 
-/** Why a download did not start because the person did not allow it. */
 export function downloadRefusal(site: string | undefined): string {
 	return site === undefined
 		? "マスターがこのダウンロードを許可しなかった"
 		: `マスターが ${siteHost(site)} からのダウンロードを許可しなかった`;
 }
 
-/** How a download that is saved is followed: told once the person answered. */
+/** Told once the person answered. */
 export type DownloadAnswered = (failure?: string) => void;
 
-/** What a profile's downloads need of the host. */
 export interface DownloadHooks {
 	/**
-	 * The folder this download of this page is saved in, made ready (its
-	 * Workspace's `.devhub/`, `prepareDevhubFolder`); throws, with why,
-	 * when it cannot be: the download is cancelled and said.
+	 * Made ready. Throws, with why, when it cannot be: the download is cancelled
+	 * and said.
 	 */
 	folder(contents: Electron.WebContents, item: Electron.DownloadItem): string;
 	/**
-	 * Whether the download may go on: the answer kept for its site, or the
-	 * person's, asked in the pane (`DOWNLOAD_PERMISSION`). Nobody else
-	 * answers it, an Agent least of all.
+	 * By the answer kept for its site, or the person's, asked in the pane. Nobody
+	 * else answers it, an Agent least of all.
 	 */
 	allow(
 		contents: Electron.WebContents,
 		item: Electron.DownloadItem,
 	): boolean | Promise<boolean>;
 	/**
-	 * A download started, saved at `path`; `failure` when it could not be
-	 * (its folder could not be made ready, or the person did not allow
-	 * it): it was cancelled, and why is said. `waiting` while the person is
-	 * asked: the answer is told through what this returns.
+	 * One that could not be saved is cancelled, and `failure` says why. `waiting`
+	 * while the person is asked: the answer is told through what this returns.
 	 */
 	started(
 		contents: Electron.WebContents,
@@ -237,19 +195,12 @@ export interface DownloadHooks {
 }
 
 /**
- * Every download of a profile saved without a native dialog: in the folder
- * the host says, made when it is not there, never over a file, once the
- * person allowed it (`DownloadHooks.allow`). The one handler of every
- * profile, kept, incognito, secret or a folder's: a profile without one
- * would show Chromium's save dialog, which nobody driving the page can
- * answer.
+ * Every download of a profile: one without this handler would show Chromium's
+ * save dialog, which nobody driving the page can answer.
  *
- * The path is set at once — Chromium shows its own dialog for a download
- * left without one — and a download waiting for the person's answer is
- * paused, under a name of DevHub's own (`ASKED_PREFIX`): bytes that came
- * already are not the file the page named until the person says yes. On a
- * yes it goes on and takes its name when it ends; on a no it is cancelled,
- * its file gone with it.
+ * So the path is set at once, and one waiting for the person's answer is paused
+ * under a name of DevHub's own (`ASKED_PREFIX`; `docs/browser.md`, "Files:
+ * downloads and uploads").
  */
 export function saveDownloads(
 	session: Electron.Session,
@@ -345,7 +296,6 @@ export function saveDownloads(
 	});
 }
 
-/** The profile's session, configured on first use. */
 let configured: Electron.Session | undefined;
 
 export function browserSession(hooks: BrowserSessionHooks): Electron.Session {
@@ -372,7 +322,7 @@ export function browserSession(hooks: BrowserSessionHooks): Electron.Session {
 	return session;
 }
 
-/** Chromium's user agent: Electron's, less the tokens that say Electron and the app. */
+/** Chromium's own: Electron's, less the tokens that say Electron and the app. */
 export function chromiumUserAgent(userAgent: string): string {
 	return onOneLine(
 		userAgent
@@ -390,14 +340,14 @@ export function originOf(url: string): string {
 }
 
 /**
- * The paths downloads under way are to have, of every profile: none of them
- * need be on disk yet, and two files of one name that come at once are two
- * files. By their name in one case, as a Mac's disk tells names apart.
+ * Those under way, of every profile: none of them need be on disk yet, and two
+ * files of one name that come at once are two files. Kept in one case, as a
+ * Mac's disk tells names apart.
  */
 const promised = new Set<string>();
 const promisedAs = (path: string): string => path.normalize().toLowerCase();
 
-/** `path` is a download's until the function this returns is called. */
+/** Until the function this returns is called. */
 function promise(path: string): () => void {
 	promised.add(promisedAs(path));
 	return () => {
@@ -411,7 +361,7 @@ function promise(path: string): () => void {
  */
 const NAME_BYTES = 240;
 
-/** `text`, its end off where it is over `most` bytes, no character cut in two. */
+/** Its end off where it is over `most` bytes, no character cut in two. */
 function cutBytes(text: string, most: number): string {
 	const chars = [...text];
 	let bytes = Buffer.byteLength(text);
@@ -419,7 +369,10 @@ function cutBytes(text: string, most: number): string {
 	return chars.join("");
 }
 
-/** A path in `directory` for `name` that nothing has yet and no download under way is to have: `name (2).ext`, … */
+/**
+ * One that nothing has yet and no download under way is to have: `name
+ * (2).ext`, …
+ */
 export function uniquePath(directory: string, name: string): string {
 	const safe =
 		[...basename(name)].filter((char) => !hasControlCharacter(char)).join("") ||
@@ -440,7 +393,7 @@ export function uniquePath(directory: string, name: string): string {
 	return candidate;
 }
 
-/** What a download is called: Chromium may know no name for it. */
+/** Chromium may know no name for it. */
 export function downloadName(item: Electron.DownloadItem): string {
 	return item.getFilename() || "download";
 }

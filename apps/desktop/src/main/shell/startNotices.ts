@@ -1,4 +1,4 @@
-/** What DevHub says of itself from its start on, as notices that stand while they are so. */
+/** What DevHub says of itself from its start on. */
 
 import { GENERAL } from "../../model/configTables/general.js";
 import { SETTINGS_HEADINGS } from "../../model/settingsSections.js";
@@ -14,11 +14,9 @@ import { openSettingsAction, type Notices } from "./notices.js";
 import { settingsPath } from "../../model/menuPath.js";
 
 /**
- * An import that did not happen is a PATH without the person's tools for
- * everything DevHub runs (`gh`, `git`, an Agent's commands, a language
- * server), so it is said where the person looks, with what DevHub fell back to
- * — not only in a Settings window nobody had a reason to open. A later run
- * that imports clears it.
+ * Without the person's PATH everything DevHub runs lacks their tools (`gh`,
+ * `git`, an Agent's commands, a language server), so it is said where they
+ * look, and not only in Settings, which nobody had a reason to open.
  */
 export function sayLoginEnvironment(
 	notices: Pick<Notices, "stands">,
@@ -37,8 +35,8 @@ export function sayLoginEnvironment(
 }
 
 /**
- * A file of DevHub's own that could not be written has no caller to fail: one
- * notice stands for as long as memory alone has what is missing.
+ * A file of DevHub's own that could not be written has no caller to fail. It
+ * stands for as long as memory alone has what is missing.
  */
 export function sayUnwrittenFiles(
 	notices: Pick<Notices, "report" | "resolve">,
@@ -49,7 +47,6 @@ export function sayUnwrittenFiles(
 			notices.resolve(key);
 			return;
 		}
-		// Each file's own cause, and what to do about it, each once.
 		const reasons = new Set<string>();
 		const advice = new Set<string>();
 		for (const [path, { reason: why }] of files) {

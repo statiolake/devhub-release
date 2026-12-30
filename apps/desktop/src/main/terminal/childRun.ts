@@ -1,20 +1,10 @@
 /**
  * One child process, run to its close: the half of `runBounded` that touches
- * `child_process`.
+ * `child_process`, and decides nothing about time.
  *
- * It is the same code in two places. In DevHub's main process it runs in the
- * process host (`main/processHost/`), a utility process whose only work is
- * this, because `spawn` is synchronous on the thread that calls it and on
- * Linux it forks: from main, with its hundreds of megabytes mapped, a spawn
- * held main's thread for about 8 ms, and main spawned tmux, git and the
- * Agents' host scripts several times a second (docs/process-model.md).
- * Anywhere else — the tests, the `devhub` CLI, the terminal bundle, main
- * before the host is up — it runs right here.
- *
- * What it does not do is decide anything about time: the deadline, the
- * cancellation and which failure wins are `runBounded`'s, which ends a run by
- * `kill`. That keeps the one rule set in one place, on main's side, whichever
- * process the child happens to be a child of.
+ * For DevHub's main process it runs in the process host (`main/processHost/`,
+ * whose `client.ts` says why). Anywhere else (the tests, main before the host
+ * is up) it runs right here.
  */
 
 import type { ProgramBytes } from "../../model/endedWords.js";
@@ -25,47 +15,40 @@ import type { ChildProcess } from "node:child_process";
 import type { ProgramStart } from "./cleanSpawn.js";
 import { endGroup, spawnWithOwner } from "./endsWithOwner.js";
 import { spawnThroughHub, type HubChild, type HubRoute } from "./hubChild.js";
+import { succeeded } from "../../model/endedWords.js";
 
-/** A program to run, as plain data: it crosses to the process host as it is. */
+/** Plain data: it crosses to the process host as it is. */
 export interface CommandSpec extends ProgramStart {
 	/**
-	 * Where to run it; `undefined`: `spawn`'s own default, wherever this
-	 * process is. tmux always names one — its client's working directory must
-	 * stay usable when a workspace's folder has been deleted.
+	 * `undefined`: `spawn`'s own default, wherever this process is. tmux always
+	 * names one (`tmuxClient.ts` says why).
 	 */
 	readonly cwd: string | undefined;
-	/**
-	 * Run on a host through its hub (`hubChild.ts`) instead of as `file`:
-	 * `file` and `args` are then not started.
-	 */
+	/** Set, `file` and `args` are not started. */
 	readonly hub?: HubRoute;
-	/**
-	 * Set when `file` is DevHub's own ssh: the host it goes to. Whoever starts
-	 * it says so (`ownSsh.ts`).
-	 */
+	/** Set when `file` is DevHub's own ssh: the host it goes to (`ownSsh.ts`). */
 	readonly ownSsh?: string;
 }
 
-/** A command run to its close, and what is kept of it. */
 export interface ChildRequest extends CommandSpec {
 	readonly stdin: Uint8Array | undefined;
-	/** Kept of each stream; what is past it is as `overflow` says. */
+	/** Kept of each stream. */
 	readonly stdoutBytes: number;
 	readonly stderrBytes: number;
-	/** `ExecOverflow`'s: the first byte of stdout past its cap ends the run with `overflow`, or is dropped. */
+	/**
+	 * `ExecOverflow`'s: the first byte of stdout past its cap ends the run, or is
+	 * dropped.
+	 */
 	readonly overflow: ExecOverflow["kind"];
-	/** Whether the caller wants each chunk as it arrives (`onOutput`). */
 	readonly streamOutput: boolean;
 }
 
-/** How a run ended. */
 export type ChildOutcome =
 	| (ProgramBytes & { readonly kind: "closed" })
-	/** It could not be started, or failed on its own (the `error` event). */
+	/** The `error` event: it could not be started, or failed on its own. */
 	| { readonly kind: "spawn-error"; readonly error: ChildError }
-	/** It stopped reading its input before all of it was written, and closed as a success. */
+	/** It closed as a success before all of its input was read. */
 	| { readonly kind: "stdin-error"; readonly error: ChildError }
-	/** Its stdout went past its cap under `overflow: "fail"`. */
 	| { readonly kind: "overflow" };
 
 /** An `ErrnoException`, as data. */
@@ -74,15 +57,13 @@ export interface ChildError {
 	readonly code: string | undefined;
 }
 
-/** Which of a child's streams a chunk came on. */
 export type OutputStream = "stdout" | "stderr";
 
-/** A chunk as it arrives, and the stream it came on. */
 export type OnOutput = (chunk: Uint8Array, stream: OutputStream) => void;
 
 export interface ChildRun {
 	readonly outcome: Promise<ChildOutcome>;
-	/** End it, its process group with it. Nothing once it has ended. */
+	/** Its process group ends with it. Nothing once it has ended. */
 	kill(): void;
 }
 
@@ -90,12 +71,10 @@ export interface ChildRunner {
 	run(request: ChildRequest, onOutput?: OnOutput): ChildRun;
 }
 
-/** A child's error, as plain data: what crosses to the asker. */
 export function childError(error: NodeJS.ErrnoException): ChildError {
 	return { message: error.message, code: error.code };
 }
 
-/** Run one child here, in this process, ended with it. */
 function spawnHere(request: ChildRequest): ChildProcess {
 	const child = spawnWithOwner(
 		{ ...request, what: "group" },
@@ -109,9 +88,6 @@ export function runChildHere(
 	request: ChildRequest,
 	onOutput?: OnOutput,
 ): ChildRun {
-	// Started with nothing of this process's open but its stdio
-	// (`cleanSpawn.ts`): what it starts in turn — the tmux server — lives far
-	// longer than this process's descriptors should.
 	const child: ChildProcess | HubChild =
 		request.hub === undefined
 			? spawnHere(request)
@@ -119,10 +95,9 @@ export function runChildHere(
 					request.hub,
 					request.stdin === undefined ? "none" : "pipe",
 				);
-	// Both are pipes by construction, three lines above. If they are not, the
-	// child is not the child this function was asked to run and there is
-	// nothing to read: say so rather than reading nothing for the whole budget
-	// and calling it a timeout.
+	// Both are pipes by construction. If they are not, there is nothing to read:
+	// say so rather than reading nothing for the whole budget and calling it a
+	// timeout.
 	const outPipe = child.stdout;
 	const errPipe = child.stderr;
 	if (outPipe === null || errPipe === null) {
@@ -144,21 +119,17 @@ export function runChildHere(
 		settle(ending);
 	};
 
-	// A program that stops reading before its input is all written has not
-	// been given what the caller handed it — and without a listener the EPIPE
-	// that says so is an uncaught exception. It is held until the child
-	// closes rather than answered at once: a program that refuses before it
-	// reads (a host script that finds its host gone, and exits with the
-	// status that says so) has answered for itself, and its status and stderr
-	// are that answer. Which of the two arrived first is only how quickly the
-	// child ran. Only a child that closes as a success with its input unread
-	// is the `stdin-error`. After the run has settled (it was killed at its
-	// deadline, say), `finish` ignores it: the settled answer already says why.
+	// A program that stops reading before its input is all written has not been
+	// given what the caller handed it, and without a listener the EPIPE that says
+	// so is an uncaught exception. It is held until the child closes rather than
+	// answered at once: a program that refuses before it reads (a host script that
+	// finds its host gone) has answered for itself with its status and stderr.
+	// Which of the two arrived first is only how quickly the child ran.
 	//
 	// Input of no bytes is nothing a program can leave unread, so the pipe is
 	// closed with no write: a write of no bytes to a reader already gone is
-	// refused like any other (EPIPE), and a script that takes no input and
-	// had ended first would be called a failure by how quickly it ran.
+	// refused like any other (EPIPE), and a script that takes no input and had
+	// ended first would be called a failure by how quickly it ran.
 	let unread: ChildError | undefined;
 	if (request.stdin !== undefined) {
 		child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
@@ -194,10 +165,8 @@ export function runChildHere(
 		chunks.push(chunk.subarray(0, cap - seen));
 		return total;
 	};
-	// Both streams, as they arrive, to a caller showing a long command's
-	// progress — whole, before any cap: the cap bounds what is held here, and
-	// what the caller keeps is the caller's business. Each says which it is,
-	// for a caller that reads only one (ssh's banner is on stderr).
+	// Whole, before any cap: the cap bounds what is held here, and what the caller
+	// keeps is the caller's business.
 	outPipe.on("data", (chunk: Buffer) => {
 		onOutput?.(chunk, "stdout");
 		stdoutBytes = capped(stdout, stdoutBytes, chunk, request.stdoutBytes);
@@ -208,16 +177,16 @@ export function runChildHere(
 			stderrBytes = capped(stderr, stderrBytes, chunk, request.stderrBytes);
 			return;
 		}
-		// It says why the run failed, and that is said last: its end is kept.
+		// It says why the run failed, and that is said last.
 		stderr.push(chunk);
 		stderrBytes += chunk.byteLength;
 		while (stderrBytes - stderr[0]!.byteLength >= request.stderrBytes)
 			stderrBytes -= stderr.shift()!.byteLength;
 	});
-	// `close` rather than `exit`: the drain is part of the same budget, so a
-	// descendant holding a pipe open cannot be mistaken for completion.
+	// `close` rather than `exit`: a descendant holding a pipe open cannot be
+	// mistaken for completion.
 	child.on("close", (code, signal) => {
-		if (unread !== undefined && code === 0 && signal === null) {
+		if (unread !== undefined && succeeded({ code })) {
 			finish({ kind: "stdin-error", error: unread });
 			return;
 		}
@@ -239,5 +208,4 @@ export function runChildHere(
 	};
 }
 
-/** The runner of this process: children are its own. */
 export const RUN_HERE: ChildRunner = { run: runChildHere };

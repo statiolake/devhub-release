@@ -1,7 +1,4 @@
-/**
- * What can be done with a picture that is shown, wherever it came from: it
- * opens large, and its menu opens it, copies it and saves it.
- */
+/** What can be done with a picture that is shown, wherever it came from. */
 
 import { cutExtension, baseName } from "../../model/pathNames";
 import { dataUrl } from "../../model/bytes";
@@ -23,7 +20,6 @@ import { holdsItsBytes, RemotePicture, usePictureShown } from "./RemotePicture";
 /** Whether what is drawn is a link's own words (a badge): a press and the menu there are the link's. */
 export const InLinkContext = createContext(false);
 
-/** The name of the control that opens a picture called `alt`. */
 export const openLabel = (alt: string) => `${alt || "画像"} を開く`;
 
 /** The file name a picture is saved under, without an ending: its own at its address, else `name`. */
@@ -42,7 +38,7 @@ async function pngAt(
   return pngOf(dataUrl(mediaType, toBase64(bytes)));
 }
 
-/** The menu of the shown picture at `src`, by a right-click and by the keyboard's; `open` opens it large, `name` is what it is called. */
+/** `open` opens it large, `name` is what it is called. */
 export function usePictureMenu(
   src: string,
   name: string,
@@ -64,7 +60,6 @@ export function usePictureMenu(
   );
 }
 
-/** Markdown's picture, in the box of a fixed shape (`Picture.tsx`). */
 export function OpenPicture({ src, alt }: PictureSource) {
   const inLink = useContext(InLinkContext);
   const { enlarged, enlarge, onClick, close } = useEnlarged();
@@ -90,10 +85,10 @@ export function OpenPicture({ src, alt }: PictureSource) {
                     onClick,
                     onContextMenu: menu.onContextMenu,
                     onKeyDown: (event) => {
-                      if (pressesControl(event.key)) {
-                        event.preventDefault();
-                        enlarge();
-                      } else menu.onKeyDown(event);
+                      const pressed = pressesControl(event);
+                      if (pressed === undefined) return menu.onKeyDown(event);
+                      event.preventDefault();
+                      if (pressed === "press") enlarge();
                     },
                   }
             }
@@ -107,11 +102,7 @@ export function OpenPicture({ src, alt }: PictureSource) {
   );
 }
 
-/**
- * Pictures opened large, one at a time: ←/→ step between them (the row
- * they are in), with where it is said (`2 / 3`). One from the web nobody has
- * asked for is its place there too: a step fetches nothing.
- */
+/** Pictures opened large, one at a time, ←/→ stepping between them. */
 export function ImageLightbox({
   images,
   start,

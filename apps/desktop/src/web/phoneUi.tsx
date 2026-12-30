@@ -1,11 +1,7 @@
 /**
  * What the phone draws where the window has main draw it (`docs/web-ui.md`,
- * "Menus, files and the desktop"): a row's menu (the window's is native),
- * the file a link would open on the desktop and the choice to open it
- * there, a word that something the phone asked is shown on the desktop,
- * and the phone's page notices (`docs/page-notices.md`): with no
- * notification history on the phone, they are said here, under its bar,
- * for as long as their page declares them (`PageNoticeItems`).
+ * "Menus, files and the desktop"), and the phone's page notices
+ * (`docs/page-notices.md`, "Where it is said").
  */
 
 import { READ_MS } from "../model/hand";
@@ -27,7 +23,6 @@ import {
 } from "../shell/pageNotices/PageNoticesHere";
 import type { Wording } from "../model/notice";
 
-/** A word about the desktop, on screen. */
 interface Said extends Wording {
   readonly id: number;
 }
@@ -43,7 +38,6 @@ interface PhoneUiState {
   readonly notices: readonly Said[];
 }
 
-/** The page's menus, questions and notices, for `bridge.ts` to ask and the page to draw. */
 export class PhoneUiStore implements PhoneUi {
   #state: PhoneUiState = { notices: [] };
   #next = 1;
@@ -107,10 +101,7 @@ export class PhoneUiStore implements PhoneUi {
   }
 }
 
-/**
- * The menus, questions and notices the store holds, drawn over the page,
- * with the notices of the pages it shows and the document's own (`notices`).
- */
+/** `notices` are the document's own. */
 export function PhoneUiLayer({
   store,
   notices = [],
@@ -183,7 +174,6 @@ function MenuSheet({ items, choose }: MenuProps) {
   );
 }
 
-/** A menu's items; a submenu's are listed under its name. */
 function MenuItems({ items, choose }: MenuProps) {
   return (
     <>

@@ -1,8 +1,6 @@
 /**
- * What a setting is without its key, how far its values go and which there
- * are is declared once (`configTables/`, `editorSettings.ts`). A document or a
- * comment that says one of them again says it as declared, and no code has a
- * value of its own for a key that is left out.
+ * What a setting is without its key, how far its values go and which there are
+ * is declared once (`configTables/`, `editorSettings.ts`).
  */
 
 import { describe, expect, it } from "vitest";
@@ -16,7 +14,7 @@ import { DEFAULT_VOICE_MODEL } from "./voiceInput.js";
 
 interface Declared {
   readonly schema: Schema;
-  /** Its default, as JSON writes it; undefined: it may be unset. */
+  /** As JSON writes it; undefined: it may be unset. */
   readonly byDefault: string | undefined;
 }
 
@@ -153,10 +151,35 @@ describe("a figure of a setting", () => {
         .map((path) => ({ path, text: textAt(path) })),
       ...shippedSources(),
     ];
+    expect(texts.map(({ path }) => path)).toEqual(
+      expect.arrayContaining(["README.md", "docs/terminal-mode.md"]),
+    );
     const figures = texts.flatMap(({ path, text }) => figuresIn(path, text));
     expect(figures.filter(({ right }) => !right)).toEqual([]);
-    // They are found at all.
-    expect(figures.length).toBeGreaterThan(20);
+  });
+
+  // The documents may come to say none, so that one is read is seen here.
+  it.each([
+    ["`terminal.history_lines` (", ")"],
+    ["`terminal.history_lines`: the default is ", "."],
+    ["`terminal.history_lines` keeps ", " by default."],
+    ["`terminal.history_lines` keeps ", " lines unless set."],
+    ["`terminal.history_lines` は既定 ", "。"],
+    ["history_lines = 5 # default ", ""],
+  ])("is read in %j…%j", (before, after) => {
+    const read = (figure: string) =>
+      figuresIn("a.md", `${before}${figure}${after}`).map(({ right }) => right);
+    expect(read("10000")).toEqual([true]);
+    expect(read("20000")).toEqual([false]);
+  });
+
+  it("is read in a range", () => {
+    const read = (range: string) =>
+      figuresIn("a.md", `\`terminal.history_lines\` (${range})`).map(
+        ({ right }) => right,
+      );
+    expect(read("0–50000")).toEqual([true]);
+    expect(read("0–60000")).toEqual([false]);
   });
 
   it("is not given again where a setting is read", () => {

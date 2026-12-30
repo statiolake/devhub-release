@@ -1,13 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * A message sent from a GUI Agent's pane, as the person sees it: in the
- * conversation in the frame of the key, whatever DevHub is doing, and once at
- * every step after it — held, written, echoed, the engine replaced — or back
- * in the field when it could not be held. And what is asked of the session
- * there: Busy on its control from the same frame, its value as it was.
- */
-
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import { HandFrames } from "../frames.testKit";
 import { aSendingMessage } from "../../model/conversation.testKit";
@@ -67,7 +59,7 @@ afterEach(() => {
 const pending = (
   ...messages: readonly (readonly [SentMessage, boolean])[]
 ): ConversationEvent => ({
-  type: "pending",
+  kind: "pending",
   pending: messages.map(([message, sending]) => ({
     ...message,
     state: sending
@@ -86,14 +78,14 @@ const frame = () =>
     frames.run();
   });
 
-/** What the page asked of main, in order. */
+/** Of main, in order. */
 let asked: string[];
 let sends: {
   readonly message: SentMessage;
   readonly hold: (receipt: HeldReceipt) => void;
   readonly refuse: (error: Error) => void;
 }[];
-/** What was asked of the session, each held silent until answered here. */
+/** Of the session: each held silent until answered here. */
 let controls: {
   readonly answer: () => void;
   readonly refuse: (error: Error) => void;
@@ -179,7 +171,7 @@ const type = (text: string) =>
   fireEvent.change(field(), { target: { value: text } });
 const press = () =>
   fireEvent.keyDown(field(), { key: "Enter", ...COMMAND_HELD });
-/** Every message of the person's drawn, in order, and whether it is one being sent. */
+/** Every message of the person's drawn, in order, and whether it is being sent. */
 const said = () =>
   [
     ...document.querySelectorAll<HTMLElement>(
@@ -198,13 +190,11 @@ describe("a message sent while DevHub does not answer", () => {
     expect(said()).toEqual([["fix the build", true]]);
     expect(field()).toHaveValue("");
     expect(field()).toBeEnabled();
-    // Main has the words before it hears that the field holds none.
     expect(asked.slice(0, 3)).toEqual([
       'draft "fix the build"',
       "send fix the build",
       'draft ""',
     ]);
-    // And the next goes behind it, in its order.
     type("then the docs");
     press();
     expect(said()).toEqual([
@@ -243,7 +233,7 @@ describe("a message sent, once at every step", () => {
     act(() => publish(2, pending([message, true])));
     frame();
     once(true);
-    // The very element: nothing is drawn anew when the conversation's own takes over.
+    // The very element.
     expect(document.querySelector("[data-sending]")).toBe(bubble);
     await act(async () => {
       hold({ revision: 2 });
@@ -251,7 +241,7 @@ describe("a message sent, once at every step", () => {
     once(true);
     act(() => {
       publish(3, {
-        type: "sending",
+        kind: "sending",
         sending: [
           aSendingMessage({ id: "u-1", text: message.text, origin: "person" }),
         ],
@@ -261,7 +251,6 @@ describe("a message sent, once at every step", () => {
     frame();
     once(true);
     act(() => {
-      // The CLI's echo says which message it is (`UserEntry.send`).
       publish(
         5,
         entryEvent({
@@ -269,11 +258,10 @@ describe("a message sent, once at every step", () => {
           send: "u-1",
         } as TranscriptEntry),
       );
-      publish(6, { type: "sending", sending: [] });
+      publish(6, { kind: "sending", sending: [] });
     });
     frame();
     once(false);
-    // It arrived when it was sent: its echo does not arrive again.
     expect(document.querySelector('[data-entry-id="u1"]')).not.toHaveAttribute(
       "data-fresh",
     );
@@ -303,7 +291,7 @@ describe("what is asked of the session while DevHub does not answer", () => {
   const stop = () => screen.getByRole("button", { name: "停止" });
   const model = () => screen.getByRole("combobox", { name: "モデル" });
   const SESSION = {
-    type: "session",
+    kind: "session",
     session: {
       ...EMPTY_SESSION,
       model: {
@@ -316,7 +304,7 @@ describe("what is asked of the session while DevHub does not answer", () => {
     },
   } satisfies ConversationEvent;
   const askedOf = (...what: readonly SessionControl[]): ConversationEvent => ({
-    type: "asked",
+    kind: "asked",
     asked: what.map((control) => ({ control })),
   });
 
@@ -334,7 +322,7 @@ describe("what is asked of the session while DevHub does not answer", () => {
     frame();
     expect(stop()).toHaveAttribute("data-busy");
     act(() =>
-      publish(3, { type: "state", state: { phase: "ready", turn: "none" } }),
+      publish(3, { kind: "state", state: { kind: "ready", turn: "none" } }),
     );
     act(() => publish(4, askedOf()));
     frame();
@@ -392,7 +380,7 @@ describe("what is asked of the session while DevHub does not answer", () => {
     );
     expect(reportFailure).not.toHaveBeenCalled();
     act(() =>
-      publish(2, { type: "state", state: { phase: "ready", turn: "none" } }),
+      publish(2, { kind: "state", state: { kind: "ready", turn: "none" } }),
     );
     frame();
     expect(screen.queryByRole("alert")).toBeNull();

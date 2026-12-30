@@ -70,7 +70,6 @@ describe("Theme: Preview…", () => {
 		expect(h.theme.temporaryTheme()).toEqual({ name: "Nord", kind: "session" });
 		h.preview.preview("DevHub Light");
 		expect(h.theme.wornName()).toBe("Nord");
-		// The settings still name what they named.
 		expect(h.theme.configuredName()).toBe("DevHub Dark");
 	});
 
@@ -82,7 +81,6 @@ describe("Theme: Preview…", () => {
 		h.theme.configure({ dark: "DevHub Dark", light: "DevHub Light" }, []);
 		expect(h.theme.temporaryTheme()).toBeUndefined();
 		expect(h.theme.wornName()).toBe("DevHub Dark");
-		// A restart is a new ShellTheme, which only ever reads the settings.
 		expect(harness().theme.wornName()).toBe("DevHub Dark");
 	});
 

@@ -1,17 +1,15 @@
 /**
- * The commands of Chromium's debugger an Agent may send a page, by name: all
- * of the protocol that acts inside the page it is sent to (or on the one
- * profile an Agent driving it is signed in to anyway), read for Chromium 152
- * (Electron 44). A command that is not here is refused, so one Chromium adds
- * is refused until it has been read and put here; what was read and left out
- * on purpose is in `WITHHELD` (`policy.ts`), with why.
+ * The commands of Chromium's debugger an Agent may send a page, by name: all of
+ * the protocol that acts inside the page it is sent to (or on the one profile
+ * an Agent driving it is signed in to anyway), read for Chromium 152 (Electron
+ * 44). A command that is not here is refused, so one Chromium adds is refused
+ * until it has been read and put here; what was read and left out on purpose is
+ * in `WITHHELD` (`policy.ts`), with why.
  *
- * What is read for: does it name a file of this Mac, a target that is not
- * the page's own, the browser, or something that is the person's to answer;
- * does it take the person's own hand off the page; and what does it do to the
- * document (`MethodEffect`).
- *
- * Pure.
+ * What is read for: does it name a file of this Mac, a target that is not the
+ * page's own, the browser, or something that is the person's to answer; does it
+ * take the person's own hand off the page; and what does it do to the document
+ * (`MethodEffect`).
  */
 
 /**
@@ -596,7 +594,7 @@ const EFFECTS: ReadonlyMap<string, MethodEffect> = new Map(
 	),
 );
 
-/** Playwright's own, which DevHub answers itself and no page is sent (`cdpEndpoint.ts`). */
+/** Playwright's own, which no page is sent: `cdpEndpoint.ts` answers it. */
 const ANSWERED: ReadonlySet<string> = new Set([
 	"Page.bringToFront",
 	"Page.setInterceptFileChooserDialog",

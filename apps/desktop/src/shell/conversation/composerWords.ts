@@ -1,17 +1,12 @@
-/**
- * What the empty composer says of its Agent, and why it takes no input.
- */
-
+import { CLI_REFUSED } from "../../model/agentFailureWords";
 import type { ConversationState } from "../../model/conversation";
 
 /**
- * Why the composer takes no input right now, or `undefined` when it does:
- * only a conversation that takes no more input refuses it. While the Agent
- * cannot take a message yet, what is sent is held. The sentence is shown
- * where the placeholder would be.
+ * Why the composer takes no input right now, or `undefined` when it does. While
+ * the Agent cannot take a message yet, what is sent is held.
  */
 export function composerRefusal(state: ConversationState): string | undefined {
-  return state.phase === "broken"
+  return state.kind === "broken"
     ? BROKEN_REFUSALS[state.failure.code]
     : undefined;
 }
@@ -19,10 +14,9 @@ export function composerRefusal(state: ConversationState): string | undefined {
 /** What the empty composer says: why the Agent would hold a message now, if it would. */
 export function composerPlaceholder(
   state: ConversationState,
-  /** Its Agent's launch failed: it starts, and is sent this, once tried again. */
   launchFailed = false,
 ): string {
-  switch (state.phase) {
+  switch (state.kind) {
     case "connecting":
       return launchFailed
         ? "起動していません。再試行して起動したら送信"
@@ -36,17 +30,17 @@ export function composerPlaceholder(
   }
 }
 
+const TAKES_NO_MORE = "この会話はこれ以上入力を受け付けません: ";
+
 /**
  * Said in the field, of the field: why it takes nothing. That the Agent failed
  * is said of the Agent, where it failed (`agentFailureSummary`).
  */
 const BROKEN_REFUSALS = {
-  protocol_mismatch:
-    "この会話はこれ以上入力を受け付けません: エージェントの出力を読み込めませんでした。",
+  protocol_mismatch: `${TAKES_NO_MORE}エージェントの出力を読み込めませんでした。`,
   not_signed_in:
     "エージェントの CLI に再サインインして再起動するまで、この会話は入力を受け付けません。",
-  refused:
-    "この会話はこれ以上入力を受け付けません: エージェントの CLI が起動を拒否しました。",
+  refused: `${TAKES_NO_MORE}${CLI_REFUSED}`,
 } as const;
 
 /**

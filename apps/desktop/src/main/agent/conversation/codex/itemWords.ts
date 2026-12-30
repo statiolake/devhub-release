@@ -34,9 +34,8 @@ export const COLLAB_TITLES: Readonly<Record<CollabTool, string>> = {
 };
 
 /**
- * A status as the page draws it. `null` is a status DevHub does not know
- * (said as drift where it was read): running while the item is, and once it
- * has ended, ended without saying it succeeded.
+ * `null` is running while the item is, and once it has ended, ended without
+ * saying it succeeded.
  */
 export function commandStatus(
 	status: Extract<Item, { type: "commandExecution" }>["status"],
@@ -72,7 +71,6 @@ export function collabStatus(
 		: commandStatus(status, streaming);
 }
 
-/** A subagent's state; `null` is a state DevHub does not know. */
 export function subagentState(
 	status: CollabAgentStatus | null,
 ): StartedWorkState {
@@ -95,9 +93,8 @@ export function subagentState(
 }
 
 /**
- * An image generation's status, as upstream words it (`generating`,
- * `completed`, `failed`; the set is open): a failure says it failed whatever
- * the word, and a word DevHub does not know is the item's phase.
+ * The set of words is open upstream: a failure says it failed whatever the
+ * word, and a word DevHub does not know is the item's phase.
  */
 export function imageGenerationStatus(
 	item: Extract<Item, { type: "imageGeneration" }>,
@@ -108,7 +105,6 @@ export function imageGenerationStatus(
 	return streaming ? "running" : "succeeded";
 }
 
-/** The image an image generation made: the file Codex saved, or the image it handed over. */
 export function imageGenerationOutput(
 	item: Extract<Item, { type: "imageGeneration" }>,
 ): ToolOutput | undefined {
@@ -134,7 +130,6 @@ export function imageGenerationOutput(
 		: [{ kind: "text", text: `Image ${item.fileId}` }];
 }
 
-/** A call's arguments, as a title reads them: an object, or nothing to read. */
 export function argumentsOf(value: JsonValue): JsonObject {
 	return isJsonObject(value) ? value : {};
 }

@@ -25,7 +25,7 @@ import type {
 import { checkPlaces, checkRange, LINE_BREAK, linesOf } from "./buffer";
 import { compareRangesUsingEnds, rangesAfter, overlapIn } from "./cursors";
 import type { BufferId, CursorPlaces, Pos, Range, TextEdit } from "./types";
-import { comparePos, rangeEnd, rangeStart, range } from "./types";
+import { posEquals, rangeEnd, rangeStart, range } from "./types";
 import { sharedEnds } from "../../model/lineDiff";
 import { isWhole } from "../../model/wholeNumber";
 
@@ -47,9 +47,7 @@ interface Step {
   readonly inverse: readonly TextEdit[];
 }
 
-/** A step as it was made. */
 interface Applied extends Step {
-  /** The event to fire, if the text changed. */
   readonly event: ContentChange | undefined;
 }
 
@@ -85,7 +83,7 @@ export class StringBuffer implements TextBuffer {
   private lines: string[];
   private readonly eol: Eol;
   private options: IndentOptions;
-  /** Monaco's `indentSize: "tabSize"`: the indent size follows the tab size until it is set. */
+  /** Monaco's `indentSize: "tabSize"`. */
   private indentSizeIsTabSize = true;
   private versionId = 1;
   private alternativeVersionId = 1;
@@ -175,7 +173,6 @@ export class StringBuffer implements TextBuffer {
     checkPlaces(this, before);
     const operations = this.prepare(edits);
     if (operations.every(changesNothing)) {
-      // Nothing changes: no version, no event and no undo group.
       const after = cursorsAfter(
         edits.map((each) => ({ range: each.range, text: "" })),
       );
@@ -210,6 +207,10 @@ export class StringBuffer implements TextBuffer {
 
   pushStackElement(): void {
     this.open = false;
+  }
+
+  joinTyping(): void {
+    // Typing makes no stops of its own here.
   }
 
   undo(): CursorPlaces | undefined {
@@ -248,7 +249,6 @@ export class StringBuffer implements TextBuffer {
 
   // ---- the batch ------------------------------------------------------------
 
-  /** Validate, normalise and sort a batch; throws (changing nothing) on a bad range or an overlap. */
   private prepare(edits: readonly TextEdit[]): Operation[] {
     const operations = edits.map((edit, sortIndex): Operation => {
       checkRange(this, edit.range);
@@ -273,14 +273,13 @@ export class StringBuffer implements TextBuffer {
     return operations;
   }
 
-  /** Apply a prepared batch: the version, the event, the inverse edits. */
   private apply(sorted: Operation[]): Applied {
     const touching = sorted.some(
       (op, i) =>
         i + 1 < sorted.length &&
-        comparePos(rangeStart(sorted[i + 1].range), rangeEnd(op.range)) === 0,
+        posEquals(rangeStart(sorted[i + 1].range), rangeEnd(op.range)),
     );
-    // Monaco's `_reduceOperations`: a thousand edits or more become one.
+    // Monaco's `_reduceOperations`.
     const operations = sorted.length < 1000 ? sorted : [this.single(sorted)];
     const inverseRanges = rangesAfter(operations);
     const inverse = operations.map((op, i) => ({
@@ -403,7 +402,6 @@ export class StringBuffer implements TextBuffer {
     };
   }
 
-  /** Take the new text; with changes, raise the version: the event to fire. */
   private commit(
     value: string,
     changes: readonly ContentRangeChange[],
@@ -438,7 +436,6 @@ export class StringBuffer implements TextBuffer {
     return offset + p.column - 1;
   }
 
-  /** The position of an offset of the current text. */
   private posAt(offset: number): Pos {
     let rest = offset;
     for (let line = 1; line <= this.lines.length; line++) {
@@ -450,7 +447,6 @@ export class StringBuffer implements TextBuffer {
   }
 }
 
-/** The offset of `p` in `value`, whose lines end with `eol`. */
 function offsetIn(value: string, eol: string, p: Pos): number {
   let offset = 0;
   for (let line = 1; line < p.lineNumber; line++) {

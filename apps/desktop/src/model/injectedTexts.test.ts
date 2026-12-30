@@ -17,8 +17,6 @@ describe("DevHub's injected texts", () => {
     expect(injected("sent_back", { ID: "3", TITLE: "t", WHY: "w" })).toMatch(
       /^!3「t」はまだマスターに上げていません: w\n/u,
     );
-    // Changed words are a new escalation: never `escalation edit`, which a
-    // withdrawn one refuses, nor a reraise, which rewords nothing.
     expect(injected("sent_back", { ID: "3", TITLE: "t", WHY: "w" })).toMatch(
       /escalation new で新しいエスカレーションとして[^]*--title/u,
     );
@@ -35,9 +33,9 @@ describe("DevHub's injected texts", () => {
     for (const [name, one] of Object.entries(INJECTED_TEXTS)) {
       if (!("inside" in one)) continue;
       expect(injected(name as InjectedTextName)).toMatch(
-        one.inside.name === "system_prefix"
+        one.inside.kind === "system_prefix"
           ? /^DevHub: [^]/u
-          : new RegExp(`^<${one.inside.kind}> [^]`, "u"),
+          : new RegExp(`^<${one.inside.notice}> [^]`, "u"),
       );
     }
     expect(injected("member_cut", { TASK: "3" })).toBe(

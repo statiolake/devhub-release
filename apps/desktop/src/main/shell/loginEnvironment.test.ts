@@ -22,7 +22,7 @@ import {
 import { makeTempDir } from "../../model/temp.testKit.js";
 import { bothRead } from "../../model/refusal.js";
 
-/** The environment of the login shell `SHELL` on a Mac, but for what is `given`. */
+/** From a Mac's login shell `SHELL`, but for what is `given`. */
 function resolved(
 	SHELL: string,
 	given: Partial<Parameters<typeof resolveLoginEnvironment>[0]> = {},
@@ -36,18 +36,14 @@ function resolved(
 }
 
 /**
- * The environment a Finder-launched macOS app inherits from launchd, and the
- * whole of the production defect: nothing a developer installed is on it.
+ * The environment a Finder-launched macOS app inherits from launchd: nothing a
+ * developer installed is on it.
  */
 const LAUNCHD_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 /**
- * A stand-in login shell.
- *
- * The real one is the user's, which is neither reproducible nor safe to run in
- * a test. What matters is only that DevHub honours the contract it asks for:
- * run this shell as a login shell with one command, and read the JSON it
- * prints. A script that does exactly that is a truthful shell for this purpose.
+ * A stand-in login shell: the real one is the user's, which is neither
+ * reproducible nor safe to run in a test.
  */
 function fakeShell(body: string): string {
 	const directory = makeTempDir("devhub-loginenv-");
@@ -77,10 +73,8 @@ describe("resolveLoginEnvironment", () => {
 	});
 
 	it("asks the shell from an environment with none of DevHub's own in it", async () => {
-		// The login shell is a *child of DevHub*. Asked from DevHub's own
-		// environment it inherits `VSCODE_DEV`, reacts to it — the reported
-		// `.zshrc` runs the real VS Code CLI on exactly this — and prints it
-		// straight back, which would undo the strip on the way through.
+		// As when DevHub was itself started from a development run: a `.zshrc` that
+		// reacts to `VSCODE_DEV` runs the real VS Code CLI on it.
 		const shell = fakeShell(`
 last=""
 for arg in "$@"; do last="$arg"; done
@@ -148,8 +142,6 @@ printf '%s{"SAW_VSCODE_DEV":"'"\${VSCODE_DEV:-no}"'","SAW_NODE_ENV":"'"\${NODE_E
 		expect(loginEnvironmentSaid(login).message).toContain("did not answer");
 	});
 
-	// An interactive shell ignores SIGTERM, and what its profile is running is
-	// not the shell: both are ended.
 	it.each([
 		["DevHub is quit", "was quit before it answered"],
 		["its time is over", "did not answer"],
@@ -196,9 +188,7 @@ printf '%s{"SAW_VSCODE_DEV":"'"\${VSCODE_DEV:-no}"'","SAW_NODE_ENV":"'"\${NODE_E
 
 /**
  * The environment a `dev.sh` run really has, plus what Electron and Chromium
- * add to it. Every one of these is a true statement about DevHub's own process
- * and a false one about the shell the user is about to type into — a `.zshrc`
- * that believes `VSCODE_DEV` goes looking for the real VS Code CLI.
+ * add to it.
  */
 const POISONED_PARENT = {
 	PATH: LAUNCHD_PATH,
@@ -221,9 +211,7 @@ describe("adoptLoginEnvironment", () => {
 	it("puts the login shell's values on the environment every child descends from", async () => {
 		const shell = fakeShell(PRINTS_ENVIRONMENT);
 		const login = await resolved(shell);
-		// The stand-in for `process.env`: the extension host, the pty host and
-		// the `git` an extension runs are children of it and of nothing DevHub
-		// hands out, so this is the only place an import reaches them.
+		// In place of `process.env`.
 		const environment: Record<string, string | undefined> = {
 			PATH: LAUNCHD_PATH,
 			XDG_CONFIG_HOME: "/config",
@@ -231,8 +219,7 @@ describe("adoptLoginEnvironment", () => {
 		adoptLoginEnvironment(environment, login);
 		expect(environment["PATH"]).toBe("/opt/tools/bin:/usr/bin");
 		expect(environment["EXTRA"]).toBe("yes");
-		// A variable only the launch context has survives: the shell never
-		// mentioned it, so there is nothing to override it with.
+		// Only the launch context has it.
 		expect(environment["XDG_CONFIG_HOME"]).toBe("/config");
 	});
 
@@ -253,9 +240,6 @@ describe("adoptLoginEnvironment", () => {
 	});
 
 	it("never writes over what describes DevHub's own process", () => {
-		// A profile that exports one of these is describing some other VS Code.
-		// Letting it win here would move the user-data directory or flip a
-		// source build into production halfway through startup.
 		const environment: Record<string, string | undefined> = {
 			...POISONED_PARENT,
 		};
@@ -279,12 +263,11 @@ describe("adoptLoginEnvironment", () => {
 describe("launchEnvironment", () => {
 	it("hands a child none of DevHub's own runtime variables", () => {
 		const environment = launchEnvironment(POISONED_PARENT);
-		// The families, not a list of the names that broke something once.
+		// The families, not a list of names.
 		for (const name of Object.keys(environment)) {
 			expect(name).not.toMatch(/^(?:VSCODE_|ELECTRON_|CHROME_|DEVHUB_)/u);
 		}
 		expect(environment["NODE_ENV"]).toBeUndefined();
-		// What is left is the user's session, untouched.
 		expect(environment).toEqual({
 			PATH: LAUNCHD_PATH,
 			HOME: "/home/testuser",
@@ -294,9 +277,6 @@ describe("launchEnvironment", () => {
 	});
 
 	it("reads the import from the process, so a terminal and the editor agree", async () => {
-		// One import, one answer. The terminal's environment is derived from
-		// the same `process.env` the extension host inherits, and the strip is
-		// the only difference between them.
 		const shell = fakeShell(PRINTS_ENVIRONMENT);
 		const login = await resolved(shell);
 		const environment: Record<string, string | undefined> = {
@@ -312,8 +292,6 @@ describe("launchEnvironment", () => {
 	});
 
 	it("strips the same variables whether or not the import ran", () => {
-		// The packaged app sets fewer of these than `dev.sh` does, and a
-		// packaged run has the import on. Neither is a separate case.
 		expect(Object.keys(launchEnvironment(POISONED_PARENT)).sort()).toEqual([
 			"HOME",
 			"LANG",
@@ -323,10 +301,7 @@ describe("launchEnvironment", () => {
 	});
 });
 
-/**
- * The program the cases below configure: a name launchd's PATH does not
- * reach, which no system directory has.
- */
+/** A name no system directory has. */
 const ABSENT_TOOL = "devhub-absent-tool";
 
 describe("runtime resolution in the imported environment", () => {
@@ -357,7 +332,7 @@ describe("runtime resolution in the imported environment", () => {
 			"/usr/sbin",
 			"/sbin",
 		]);
-		// A configured path searched nowhere: nothing to fold.
+		// A configured path is searched nowhere.
 		const pathed = await resolveRuntimes(
 			{ ...runtimes, git: "/opt/nothing/bin/git" },
 			"",
@@ -416,11 +391,9 @@ describe("why an executable could not be found", () => {
 	};
 
 	/**
-	 * The failure the user actually reported: an Agent that is "unavailable"
-	 * on a day the shell profile was slow. The tool is installed; the PATH
-	 * that was searched is the one launchd hands a Finder launch, because the
-	 * login shell did not answer in time. Saying only that the tool was not
-	 * found sends the person hunting for a tool that is already there.
+	 * An Agent "unavailable" on a day the shell profile was slow: the tool is
+	 * installed, and the PATH searched is launchd's, because the login shell did
+	 * not answer in time.
 	 */
 	it("names the failed import as the reason the PATH was short", async () => {
 		const resolved = await resolveRuntimes(runtimes, "", LAUNCHD_PATH);
@@ -438,17 +411,13 @@ describe("why an executable could not be found", () => {
 			resolved.git,
 			loginEnvironmentSaid(login),
 		);
-		// Both facts, in one sentence: what was not found, and why not.
 		expect(message).toContain(`could not find '${ABSENT_TOOL}' on PATH`);
 		expect(message).toContain("/bin/zsh");
 		expect(message).toContain("did not answer within 10 s");
-		// And to the person, in Japanese.
 		expect(shown).toContain(`PATH に ${ABSENT_TOOL} が見つかりません。`);
 		expect(shown).toContain("10 秒以内に応答しなかった。");
 	});
 
-	// A lookup on another machine names that machine, and this Mac's login
-	// import is not a reason for anything there.
 	it("names the machine a search ran on, and leaves this Mac's import out of it", () => {
 		expect(
 			runtimeUnavailable({

@@ -1,19 +1,21 @@
 /**
- * The pty host end to end, in one process: main's ledger
- * (`AttachmentManager`), main's side of the host (`PtyHostClient`) and the
- * host's work (`PtyHost`), wired by fake ports and a fake utility process,
- * on fake machine streams and the real engine. What a page sees is what
- * arrives on the port main handed it.
+ * The pty host end to end, in one process: main's ledger, main's side of the
+ * host and the host's work, wired by fake ports and a fake utility process, on
+ * fake machine streams and the real engine. What a page sees is what arrives on
+ * the port main handed it.
  */
 
-import type { PageId } from "../../model/pageId.js";
+import type { PtyId } from "../../model/ids.js";
 import type { GridSize } from "../../model/geometry.js";
-import { aPageId, aWorkspaceId } from "../../model/ids.testKit.js";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import {
+	aNumberedPageId,
+	aPtyId,
+	aWorkspaceId,
+} from "../../model/ids.testKit.js";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import {
+	pageSurfaceKey,
 	TERMINAL_CALLS,
 	TERMINAL_PORT_CHANNEL,
 	TERMINAL_PROTOCOL_VERSION,
@@ -33,19 +35,17 @@ import {
 } from "./client.js";
 import { PtyHost, type HostPort, type HostStream } from "./host.js";
 import type { FromPtyHost, PtyHostToPage, ToPtyHost } from "./protocol.js";
-import { LibGhosttyVt } from "./vt/libghosttyVt.js";
+import type { LibGhosttyVt } from "./vt/libghosttyVt.js";
+import { vendoredEngine } from "./vt/libghosttyVt.testKit.js";
+import { aPtySnapshot } from "../pty/ptyServer.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import { fakesOf } from "../../model/fake.testKit.js";
 
-const WASM = fileURLToPath(
-	new URL("../../../vendor/libghostty-vt/ghostty-vt.wasm", import.meta.url),
-);
 let engine: LibGhosttyVt;
 beforeAll(async () => {
-	engine = await LibGhosttyVt.load(readFileSync(WASM));
+	engine = await vendoredEngine();
 });
 
-/** A machine's stream, in memory: its launch, its watches, and its end. */
 class FakeStream implements HostStream {
 	readonly typed: { id: string; input: PtyInput }[] = [];
 	readonly sized: { id: string; size: GridSize }[] = [];
@@ -66,15 +66,7 @@ class FakeStream implements HostStream {
 		list.push(on);
 		this.#watches.set(id, list);
 		return Promise.resolve({
-			snapshot: {
-				cols: 80,
-				rows: 24,
-				vt: new TextEncoder().encode("$ "),
-				facts: { title: "", command: "sh", cwd: "/ws" },
-				alternate: false,
-				history: 0,
-				historyLimit: 2000,
-			},
+			snapshot: aPtySnapshot(),
 			dispose: () => {
 				this.#watches.set(
 					id,
@@ -97,19 +89,17 @@ class FakeStream implements HostStream {
 	stop(): void {
 		this.stopped = true;
 	}
-	/** A PTY's program wrote `text`. */
-	wrote(id: PageId, text: string): void {
+	wrote(id: PtyId, text: string): void {
 		for (const on of this.#watches.get(id) ?? [])
 			on({ kind: "output", id, bytes: new TextEncoder().encode(text) });
 	}
-	/** A PTY's program ended. */
-	exited(id: PageId): void {
+	exited(id: PtyId): void {
 		for (const on of this.#watches.get(id) ?? [])
 			on({ kind: "exited", id, exit: { code: null, signal: null } });
 	}
 }
 
-/** One end of an entangled pair; delivery is a task later, as a real port's is. */
+/** Delivery is a task later, as a real port's is. */
 class FakePort implements HostPort {
 	peer: FakePort | undefined;
 	closed = false;
@@ -155,7 +145,7 @@ function channel() {
 
 const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** A page as main and the test see it: what it was sent, and its port. */
+/** What it was sent, and its port. */
 class FakePage implements HostedPage {
 	destroyed = false;
 	readonly sent: [string, unknown][] = [];
@@ -200,11 +190,15 @@ class FakePage implements HostedPage {
 	}
 }
 
-const SURFACE = "page:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:r0000000a";
+const PAGE = aNumberedPageId(1);
+const SURFACE = pageSurfaceKey(PAGE);
 const TARGET = pageTarget(
 	THIS_MACHINE,
 	aWorkspaceId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
-	aPageId("r0000000a"),
+	{
+		id: PAGE,
+		content: { kind: "terminal", ptyId: aPtyId("r0000000a") },
+	},
 	"/ws",
 );
 
@@ -273,12 +267,12 @@ function world() {
 		hosted: client,
 	});
 	client.onEnded((id, reason) => manager.hostedEnded(id, reason));
-	/** A view of PTY `pty` on `page`; one pool key per PTY, as `surfaces.ts` makes. */
+	/** One pool key per PTY, as `surfaces.ts` makes. */
 	const attach = async (
 		page: FakePage,
 		channelId = "c1",
 		file = "/tmux",
-		pty = aPageId("r0000000a"),
+		pty = aPtyId("r0000000a"),
 	) => {
 		const permit = manager.beginAttach(
 			TARGET,
@@ -342,8 +336,7 @@ describe("a view of a PTY in the pty host", () => {
 		const receipt = await w.attach(page);
 		expect(w.manager.hostedGeneration(receipt.attachmentId)).toBe(1);
 		expect(receipt.schemaVersion).toBe(TERMINAL_PROTOCOL_VERSION);
-		// The port came before the answer, and the view is the host's, on
-		// the machine's one stream: a control client of the PTY session.
+		// The port came before the answer.
 		expect(page.ports.map((p) => p.generation)).toEqual([1]);
 		expect(w.streams).toHaveLength(1);
 		expect(w.streams[0]!.launch.args).toEqual([
@@ -367,8 +360,8 @@ describe("a view of a PTY in the pty host", () => {
 
 	it("shares its machine's stream with every other view on it", async () => {
 		const w = world();
-		await w.attach(new FakePage(3), "c1", "/tmux", aPageId("r0000000a"));
-		await w.attach(new FakePage(4), "c2", "/tmux", aPageId("r0000000b"));
+		await w.attach(new FakePage(3), "c1", "/tmux", aPtyId("r0000000a"));
+		await w.attach(new FakePage(4), "c2", "/tmux", aPtyId("r0000000b"));
 		await settle();
 		expect(w.streams).toHaveLength(1);
 		expect(w.streams[0]!.watched).toEqual(["r0000000a", "r0000000b"]);
@@ -389,7 +382,7 @@ describe("a view of a PTY in the pty host", () => {
 			error: { code: "wrong_attachment" },
 		});
 		const other = new FakePage(4);
-		await w.attach(other, "c9", "/tmux", aPageId("r0000000b"));
+		await w.attach(other, "c9", "/tmux", aPtyId("r0000000b"));
 		await settle();
 		// The other page's port, with the first page's handle.
 		const stolen = await other.control({
@@ -440,7 +433,7 @@ describe("a view of a PTY in the pty host", () => {
 		const page = new FakePage(3);
 		await w.attach(page);
 		await settle();
-		w.streams[0]!.exited(aPageId("r0000000a"));
+		w.streams[0]!.exited(aPtyId("r0000000a"));
 		await settle();
 		expect(w.manager.count).toBe(0);
 		expect(w.endedByItself).toEqual([SURFACE]);
@@ -509,12 +502,10 @@ describe("when the pty host ends", () => {
 			w.hosts.at(-1)!.crash();
 		}
 		expect(w.client.available).toBe(false);
-		// There is nowhere else for a client to run: the attach is refused.
 		await expect(w.attach(page)).rejects.toMatchObject({
 			code: "pty_unavailable",
 		});
 		expect(w.hosts).toHaveLength(3);
-		// "Restart Terminals": a new host is started for the next attach.
 		w.client.restart();
 		expect(w.client.available).toBe(true);
 		const receipt = await w.attach(page);
@@ -607,8 +598,6 @@ describe("the pool: one view per PTY, whatever is on screen", () => {
 	});
 
 	it("moves the view to a second page on the same surface, and tells the first", async () => {
-		// One attachment per surface (`replaceSurface`): the newer page has
-		// it, and the PTY is not watched twice.
 		const w = world();
 		const first = new FakePage(1);
 		await w.attach(first, "c1");
@@ -623,9 +612,9 @@ describe("the pool: one view per PTY, whatever is on screen", () => {
 });
 
 describe("broadcast: what the person types in one terminal goes to its set", () => {
-	const A = aPageId("r0000000a");
-	const B = aPageId("r0000000b");
-	const set = (...ids: PageId[]) => ({ stream: "local", ids });
+	const A = aPtyId("r0000000a");
+	const B = aPtyId("r0000000b");
+	const set = (...ids: PtyId[]) => ({ stream: "local", ids });
 	const key = (name: string) => ({ kind: "keys" as const, keys: [name] });
 
 	it("writes keys, text and pastes to every PTY of the set, and a mouse report to its own alone", async () => {
@@ -666,7 +655,6 @@ describe("broadcast: what the person types in one terminal goes to its set", () 
 			"r0000000b bytes",
 			"r0000000a paste",
 			"r0000000b paste",
-			// The pointer is in this view only.
 			"r0000000a bytes",
 		]);
 		expect(typed[2]!.input).toEqual(typed[3]!.input);
@@ -680,8 +668,7 @@ describe("broadcast: what the person types in one terminal goes to its set", () 
 		const w = world();
 		const page = new FakePage(3);
 		const receipt = await w.attach(page);
-		// Another tab's set: this view's PTY is not in it.
-		w.client.setBroadcast([set(B, aPageId("r0000000c"))]);
+		w.client.setBroadcast([set(B, aPtyId("r0000000c"))]);
 		await page.control({ ...identity(receipt), message: key("a") });
 		w.client.setBroadcast([set(A, B)]);
 		await page.control({ ...identity(receipt), message: key("b") });

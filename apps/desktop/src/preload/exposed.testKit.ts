@@ -1,13 +1,12 @@
 /**
- * What a preload gives its page: the preload run against a fake `electron`,
- * and the names of what it exposed. A bridge is read as it is made, never
- * by searching its source.
+ * What a preload gives its page, read as the preload makes it, never by
+ * searching its source.
  */
 
 import { isRecord } from "../model/record.js";
 import { expect } from "vitest";
 
-/** What a preload hands `contextBridge.exposeInMainWorld`, by world key. */
+/** By world key. */
 export const exposed = new Map<string, unknown>();
 
 /**
@@ -46,7 +45,6 @@ export function names(api: unknown, prefix = ""): string[] {
 		.sort();
 }
 
-/** What a bridge's `part` member (`editor`, `pageHost`) answers for an instance. */
 export function partOf(api: unknown, part: string): unknown {
 	const made = (api as Record<string, unknown>)[part];
 	expect(typeof made, `the bridge has no ${part}(instance)`).toBe("function");

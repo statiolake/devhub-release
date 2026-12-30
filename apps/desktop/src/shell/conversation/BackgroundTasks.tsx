@@ -1,26 +1,11 @@
 /**
- * The line under the composer's box: what the Agent has working in the
- * background, and beside it how full the context is.
+ * The line under the composer's box: what works for the Agent in the
+ * background, whoever started it, and beside it how full the context is
+ * (docs/agent-gui.md, "Background tasks").
  *
- * The CLI's own footer says it ("2 background tasks"), and so does this, in
- * the same place: a quiet line beside the context readout, drawn while there
- * is something to list. It says how many are at work and what they are, in
- * short; opened with none at work it says so (作業中のものはありません). Opened,
- * it lists each under that row, across the composer's whole width: its state
- * as the glyph a tool call's row has, its title, its kind (or what it is
- * doing), and how long it has run, ticking. A row that names a call opens it:
- * a subagent fills the pane (`SubagentPanes`), any other task's call is
- * brought into view in the conversation, opened — the same in a narrow pane
- * and a wide one. At its right end each has Stop, which asks once more; one
- * that cannot be stopped has it greyed, its tooltip saying why.
- *
- * What is listed is what works for this Agent, whoever started it: the CLI's
- * tasks (`Transcript.backgroundTasks`, `taskRow`), and the Agents shown in
- * this conversation with what waits to be one
- * (`shell/agents/childAgents.tsx`). One that ends leaves the list because
- * its owner's account of it says so. The side questions have a row too
- * (`asideRow`), which stays once they are answered: it is the way back to
- * them, and then counts for nothing at work.
+ * One that ends leaves the list because its owner's account of it says so. The
+ * side questions have a row too (`asideRow`), which stays once they are
+ * answered: it is the way back to them, and then counts for nothing at work.
  */
 
 import { IconButton } from "../components/IconButton";
@@ -55,7 +40,6 @@ import {
 } from "../components/StatusMark";
 import type { ComposerProps } from "./Composer";
 
-/** One line of the list. */
 export interface BackgroundRow {
   /** Unique in the list. */
   readonly id: string;
@@ -84,19 +68,16 @@ export interface BackgroundRow {
 
 export interface BackgroundStop {
   readonly stoppable: RunningTask["stoppable"];
-  /** What is asked once more before it stops (`TASK_KINDS`). */
   readonly question: string;
   readonly run: () => Promise<void>;
 }
 
-/** A button of a row that is not at work. */
 export interface BackgroundAct {
   readonly label: string;
   readonly tip: string;
   readonly run: () => Promise<void>;
 }
 
-/** A task of the CLI's, as its line. */
 export function taskRow(
   task: RunningTask,
   stopTask: (id: string) => Promise<void>,
@@ -125,16 +106,12 @@ export function taskRow(
  */
 export const ComposerFooterExtra = createContext<ReactNode>(null);
 
-/** A row's phase in a word, where it is not simply at work or done. */
 export const PHASE_WORDS = {
   queued: "キュー待ち",
   failed: WORK_STATE_WORDS.failed,
 } as const;
 
-/**
- * How many there are, and how many of them wait or failed; undefined when
- * all that is listed is done.
- */
+/** when all that is listed is done. Undefined */
 export function backgroundSentence(
   rows: readonly BackgroundRow[],
 ): string | undefined {
@@ -155,9 +132,7 @@ export function ComposerFooter({
   readout,
 }: {
   readonly rows: readonly BackgroundRow[];
-  /** Open the call a row names: its subagent, or the call itself. */
   readonly openTask: ComposerProps["openTask"];
-  /** What stands at the right of the row: the context readout. */
   readonly readout: ReactNode;
 }) {
   const extra = useContext(ComposerFooterExtra);
@@ -233,9 +208,8 @@ export function ComposerFooter({
 const STOP = "このバックグラウンドタスクを停止しますか？";
 
 /**
- * A kind of task (`RunningTask.kind`) to the person: its word, and what
- * pressing Stop asks before it stops, which is what stopping ends and what it
- * leaves.
+ * Each kind of task to the person: its word, and what pressing Stop asks before
+ * it stops, which is what stopping ends and what it leaves.
  */
 export const TASK_KINDS: Readonly<
   Record<RunningTaskKind, { readonly word: string; readonly stop: string }>

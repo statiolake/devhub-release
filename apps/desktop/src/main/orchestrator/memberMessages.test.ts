@@ -1,4 +1,4 @@
-import { taskId, escalationId } from "../../model/orchestrationIds.js";
+import { aTaskNumber, anEscalationNumber } from "../../model/ids.testKit.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -25,14 +25,14 @@ import { injected } from "../../model/injectedTexts.js";
 import { memberSkillKinds } from "../../model/ruleCards.js";
 import { isTestSupport } from "../../model/testSupport.testKit.js";
 
-/** Words someone said to a worker, and who it says speaks. */
+/** To a worker, and who it says speaks. */
 const SPOKEN: Record<string, readonly [string, string]> = {
 	decided: [
 		LEADER,
 		spokenBy(
 			LEADER,
 			decidedWords(
-				{ id: escalationId(3), title: "順番" },
+				{ number: anEscalationNumber(3), title: "順番" },
 				"先に API",
 				"前と同じ",
 			),
@@ -41,28 +41,31 @@ const SPOKEN: Record<string, readonly [string, string]> = {
 	agentSendByLeaderTurn: [LEADER, spokenBy(LEADER, "続けて")],
 };
 
-/** DevHub's own notices to a worker: 「システム: 」 first, the 困りごと line last. */
+/** To a worker: 「システム: 」 first, the 困りごと line last. */
 const NOTICES: Record<string, string> = {
 	returned: systemNotice(
-		returnedWords({ id: escalationId(5), title: "確認" }, "根拠がない"),
-		taskId(4),
+		returnedWords(
+			{ number: anEscalationNumber(5), title: "確認" },
+			"根拠がない",
+		),
+		aTaskNumber(4),
 	),
-	directEnter: directEnterMessage(taskId(4)),
-	directLeave: directLeaveMessage(taskId(4)),
+	directEnter: directEnterMessage(aTaskNumber(4)),
+	directLeave: directLeaveMessage(aTaskNumber(4)),
 	noProgress: eventMessage(
-		{ id: taskId(4), title: "完了確認" },
+		{ number: aTaskNumber(4), title: "完了確認" },
 		noProgressFact(
-			{ id: taskId(4), title: "完了確認" },
+			{ number: aTaskNumber(4), title: "完了確認" },
 			{ name: "Review", instruction: "PR を出す" },
 		),
 	),
 	events: eventMessage(
-		{ id: taskId(4), title: "完了確認" },
+		{ number: aTaskNumber(4), title: "完了確認" },
 		"CI が失敗しています",
 	),
 	limitReopen: systemNotice(
 		injected("limit_reopen", { TASK: "4", TITLE: "完了確認", FROM: "worker" }),
-		taskId(4),
+		aTaskNumber(4),
 	),
 };
 
@@ -95,12 +98,11 @@ describe("worker-bound texts", () => {
 		});
 
 	it("only the master's own words are said as the master's", () => {
-		// DevHub, the leader and a leader never speak in the person's name.
 		expect(LEADER).not.toBe(MASTER);
 		expect(
 			systemNotice(
-				returnedWords({ id: escalationId(1), title: "t" }, "w"),
-				taskId(1),
+				returnedWords({ number: anEscalationNumber(1), title: "t" }, "w"),
+				aTaskNumber(1),
 			).startsWith(`${MASTER}より`),
 		).toBe(false);
 	});
@@ -121,7 +123,7 @@ describe("worker-bound texts", () => {
 
 	it("an event that can be muted says how to ask, once", () => {
 		const text = eventMessage(
-			{ id: taskId(4), title: "完了確認" },
+			{ number: aTaskNumber(4), title: "完了確認" },
 			"CI が失敗しています",
 			undefined,
 			"ci_failing",
@@ -187,7 +189,7 @@ describe("model-facing prose calls everyone by role", () => {
 });
 
 describe('a member\'s notification is the fact and the one next step (docs/orchestrator.md, "Who is told first")', () => {
-	const task = { id: taskId(12), title: "ログイン画面の修正" };
+	const task = { number: aTaskNumber(12), title: "ログイン画面の修正" };
 	const ci = injected("event_ci_failing", {
 		PR: "https://github.com/o/app/pull/9 (head abc1234)",
 		URL: "https://github.com/o/app/pull/9",
@@ -204,7 +206,7 @@ describe('a member\'s notification is the fact and the one next step (docs/orche
 				TASK: "12",
 				WHY: "バックグラウンドの作業を待つだけの番になっていたので、番を中断しました",
 			}),
-			task.id,
+			task.number,
 		),
 	};
 
@@ -248,7 +250,7 @@ describe('a member\'s notification is the fact and the one next step (docs/orche
 describe("DevHub states what it knows as a fact, never as hearsay", () => {
 	const SRC = join(__dirname, "..", "..");
 	const CLI = join(SRC, "..", "..", "..", "cli");
-	/** DevHub's own sources: not tests, not what it vendors. */
+	/** Not tests, not what it vendors. */
 	const authored = (path: string) =>
 		/\.(ts|tsx|go)$/u.test(path) &&
 		!isTestSupport(relative(SRC, path)) &&

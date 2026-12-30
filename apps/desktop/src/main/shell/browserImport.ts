@@ -1,17 +1,10 @@
 /**
- * `import_from_browser`: the sheets of it, and who they are asked of.
- *
- * What is read of the other browser and what is kept is
- * `browser/cookieImport.ts`'s. Here it is given the person: the profile they
- * choose, and the sites they pick from the ones offered, which the sheet can
- * only answer with.
+ * `import_from_browser`: the sheets of it, and who they are asked of. What is
+ * read of the other browser and what is kept is `browser/cookieImport.ts`'s.
  */
 
-import {
-	IMPORT_HEADING,
-	type ImportChoice,
-	importOffer,
-} from "../../model/cookieSites.js";
+import { type ImportChoice, importOffer } from "../../model/cookieSites.js";
+import { IMPORT_HEADING } from "../../model/secretRef.js";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { shellWindow } from "./shellWindow.js";
@@ -38,13 +31,10 @@ export interface BrowserImportPorts {
 	readonly config: () => Pick<Config, "credentials">;
 	readonly questions: Pick<Questions, "act" | "pick">;
 	readonly notices: Pick<Notices, "answer">;
-	/** The login entries DevHub keeps, and the store their passwords are in. */
 	readonly secrets: Pick<SecretsWiring, "credentials" | "store" | "changed">;
-	/** The kept profile's cookies. */
 	readonly keptCookies: BrowserHost["keptCookies"];
 }
 
-/** Another browser's cookies and saved passwords, brought in for the sites the person picks. */
 export class BrowserImport {
 	readonly #ports: BrowserImportPorts;
 
@@ -53,8 +43,8 @@ export class BrowserImport {
 	}
 
 	/**
-	 * The import's sheet while it stands: what it offered, and the answer it
-	 * waits for (`answerCookieImport`).
+	 * While it stands: what it offered, and the answer it waits for
+	 * (`answerCookieImport`).
 	 */
 	#cookieSheet:
 		| {
@@ -66,12 +56,8 @@ export class BrowserImport {
 		| undefined;
 
 	/**
-	 * `import_from_browser`: the person's Chrome or Edge cookies into the
-	 * kept profile, and its saved passwords into DevHub's login entries
-	 * (`devhub://web`), each for the sites they pick it for
-	 * (`browser/cookieImport.ts`).
-	 * Decrypted values stay in this process, from the store to the profile
-	 * and to DevHub's secret store.
+	 * Decrypted values stay in this process, from the store to the profile and to
+	 * DevHub's secret store.
 	 */
 	async importFromBrowser(): Promise<void> {
 		const act = this.#ports.questions.act();
@@ -155,10 +141,6 @@ export class BrowserImport {
 		});
 	}
 
-	/**
-	 * The import sheet's answer: for each kind, the sites to import it of,
-	 * and the entries whose password to replace, each one the sheet offered.
-	 */
 	answerCookieImport(importId: string, choice: ImportChoice): void {
 		const open = this.#cookieSheet;
 		if (open === undefined || open.importId !== importId) {

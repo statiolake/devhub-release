@@ -7,7 +7,6 @@
 import { entryName } from "./tomlPath.js";
 import { isTable, valuesEqual } from "./tomlValue.js";
 
-/** Where an entry a list is to have comes from. */
 export interface PlacedEntry {
   /** Which of the entries there it is, changed or not; undefined: a new one. */
   readonly from: number | undefined;
@@ -15,14 +14,13 @@ export interface PlacedEntry {
   readonly stays: boolean;
 }
 
-/** How many values a table has, those of its tables among them. */
+/** Those of its tables among them. */
 function sizeOf(value: unknown): number {
   return isTable(value)
     ? Object.values(value).reduce((sum: number, one) => sum + sizeOf(one), 0)
     : 1;
 }
 
-/** How many of those are the same in both. */
 function inCommon(left: unknown, right: unknown): number {
   if (!isTable(left) || !isTable(right))
     return valuesEqual(left, right) ? 1 : 0;
@@ -83,12 +81,12 @@ export function align(
     claimed.add(at);
   };
 
-  /** Of the entries wanted, from `start` to `end`, the ones that came. */
+  /** From `start` to `end`. */
   const came = (start: number, end: number): number[] =>
     wanted.flatMap((_, index) =>
       index >= start && index < end && from[index] === undefined ? [index] : [],
     );
-  /** Of the entries there, from `start` to `end`, the ones that went. */
+  /** From `start` to `end`. */
   const went = (start: number, end: number): number[] =>
     before.flatMap((_, at) =>
       at >= start && at < end && !claimed.has(at) ? [at] : [],
@@ -129,7 +127,7 @@ export function align(
   return from.map((at, index) => ({ from: at, stays: staying.has(index) }));
 }
 
-/** The positions of the longest run of rising numbers in `numbers`, gaps allowed, in order. */
+/** Gaps allowed; the positions in order. */
 function longestRising(
   numbers: readonly (number | undefined)[],
 ): readonly number[] {

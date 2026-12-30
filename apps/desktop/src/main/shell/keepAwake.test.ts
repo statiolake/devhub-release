@@ -1,5 +1,3 @@
-/** The Keep awake switch follows the model onto the power save blocker. */
-
 import { describe, expect, it } from "vitest";
 import { KeepAwake, type PowerBlocker } from "./keepAwake.js";
 

@@ -1,17 +1,12 @@
 /**
- * An Agent's own CLI worked by hand, in a plain terminal: the person's
- * login shell in the Agent's folder on its machine, with the environment
- * the Agent's profile gives its CLI (which account, which configuration),
- * and a line for that CLI typed at the prompt. It is a terminal like any
- * other: no Agent, and nothing DevHub follows.
+ * An Agent's own CLI worked by hand, in a plain terminal: the person's login
+ * shell in the Agent's folder on its machine, with the environment the Agent's
+ * profile gives its CLI, and a line for that CLI typed at the prompt
+ * (`docs/agent-gui.md`, "The CLI itself, in a terminal").
  *
  * Signing in is the one such line DevHub runs itself: the press asked for
- * exactly that, and a shell under it leaves what the CLI said on screen,
- * and the prompt to try again at. Going on with the Agent's conversation is
- * the person's to run: the Agent's own CLI is on it too.
- *
- * The profile's secrets are not in the shell's environment, where every
- * other program run in it would have them.
+ * exactly that, and a shell under it leaves what the CLI said on screen, and
+ * the prompt to try again at.
  */
 
 import type { OpenAgent } from "../../model/appModel.js";
@@ -27,16 +22,13 @@ import { agentShellEnvironment } from "./agentEnvironment.js";
 import { Refusal } from "../../model/refusal.js";
 import type { Wording } from "../../model/notice.js";
 
-/** An Agent, where it runs, and what it runs on there. */
 export interface AgentCliPlace extends OpenAgent {
 	readonly runtime: Pick<Runtime, "claudeShell">;
 	/** What the account the Agent is on now adds (`ClaudeAccounts.currentEnv`). */
 	readonly account?: Readonly<Record<string, string>>;
-	/** It runs on the API key, its subscription's limit reached (`ClaudeBilling.onApi`). */
 	readonly onApiKey: boolean;
 }
 
-/** The terminals, as this needs them. */
 export interface CliTerminals {
 	/** A tab of its own with a login shell, shown with the keyboard: its pane's id. */
 	open(
@@ -47,7 +39,9 @@ export interface CliTerminals {
 	term(workspaceId: WorkspaceId, words: readonly string[]): Promise<void>;
 }
 
-/** A terminal that runs the sign-in of `place`'s CLI. */
+const noCommandTo = (what: string): string =>
+	`${what}コマンドを DevHub は知らないため、ターミナルを開きませんでした。`;
+
 export async function openSignInTerminal(
 	place: AgentCliPlace,
 	terminals: CliTerminals,
@@ -56,7 +50,7 @@ export async function openSignInTerminal(
 	const args = signInArguments(profile.kind);
 	if (args === undefined)
 		throw new Refusal(
-			`${profile.displayName} の CLI にサインインするコマンドを DevHub は知らないため、ターミナルを開きませんでした。その CLI のドキュメントにある手順でサインインしてから、再試行してください。`,
+			`${noCommandTo(`${profile.displayName} の CLI にサインインする`)}その CLI のドキュメントにある手順でサインインしてから、再試行してください。`,
 		);
 	const pane = await typedInTerminal(place, terminals, {
 		title: `${profile.displayName} のサインイン`,
@@ -66,10 +60,8 @@ export async function openSignInTerminal(
 }
 
 /**
- * A terminal with the CLI's own command for going on with `session` typed
- * and not run, for the day a version of the CLI breaks its conversation view:
- * what to know before running it, for the caller to say. `session` undefined:
- * none is known, and the command is the CLI alone.
+ * `session` undefined: none is known, and the command is the CLI alone. Answers
+ * with what to know before running it, for the caller to say.
  */
 export async function openCliTerminal(
 	place: AgentCliPlace,
@@ -80,7 +72,7 @@ export async function openCliTerminal(
 	const { kind } = profile;
 	if (!isFollowedKind(kind))
 		throw new Refusal(
-			`${profile.displayName} の CLI (${kind}) で会話を続けるコマンドを DevHub は知らないため、ターミナルを開きませんでした。ターミナルを自分で開いて、その CLI のドキュメントにある手順で続けてください。`,
+			`${noCommandTo(`${profile.displayName} の CLI (${kind}) で会話を続ける`)}ターミナルを自分で開いて、その CLI のドキュメントにある手順で続けてください。`,
 		);
 	await typedInTerminal(place, terminals, {
 		title: `${profile.displayName} の CLI`,
@@ -113,7 +105,6 @@ export async function openCliTerminal(
 	};
 }
 
-/** A terminal at `place` with the CLI's line for `args` typed: its pane's id. */
 async function typedInTerminal(
 	place: AgentCliPlace,
 	terminals: CliTerminals,

@@ -1,10 +1,3 @@
-/**
- * One server's messages through its parts (`languages`;
- * `docs/language-servers.md`, "A part talks to its own servers"): what goes
- * to it and what comes from it, in order, whether a part's hook has a
- * message or not, and the parts that hear and answer it.
- */
-
 import type {
   ServerLaunch,
   ServerLaunchOverride,
@@ -13,35 +6,30 @@ import { LSP_UNHOOKED, type HookWay } from "../../ipc/extensionBroker.js";
 import { failureText } from "../../model/failure.js";
 import type { CancellationToken, LspConnection } from "./connection.js";
 
-/** What the parts of a server's extension hear, answer and hook of it, by method. */
 export interface PartHookSet {
   readonly notifications: ReadonlySet<string>;
   readonly requests: ReadonlySet<string>;
   readonly send: ReadonlySet<string>;
   readonly receive: ReadonlySet<string>;
-  /** The notifications they deliberately do not hear, each with why: heard, no anomaly. */
   readonly ignored: ReadonlyMap<string, string>;
 }
 
-/** A part's server's way to its parts (`languages`), through the broker. */
 export interface PartLink {
-  /** The broker's set now; none when no part holds anything of it. */
+  /** None when no part holds anything of it. */
   hooks(): PartHookSet | undefined;
   notification(method: string, params: unknown): void;
   request(method: string, params: unknown): Promise<unknown>;
   hook(hook: HookWay, method: string, value: unknown): Promise<unknown>;
-  /** Its launch, asked of its part before each start (`resolveLaunch`): what to start instead, or `null`. */
   launch(launch: ServerLaunch): Promise<ServerLaunchOverride | null>;
 }
 
 export class PartHooks {
-  /** Its parts' hold on it; none for a server of the settings. */
+  /** None for a server of the settings. */
   readonly #link: PartLink | undefined;
   readonly #anomaly: (line: string) => void;
   /**
-   * What goes to it and comes from it waits in these, in order, while a
-   * part's hook has a message (`middleware`); with none it is sent and
-   * heard at once.
+   * What goes to it waits in the outbox, and what comes from it in the inbox,
+   * while a part's hook has a message; with none it passes at once.
    */
   #outbox: Promise<void> = Promise.resolve();
   #outboxDepth = 0;
@@ -53,7 +41,6 @@ export class PartHooks {
     this.#anomaly = anomaly;
   }
 
-  /** Whether a part hooks `method` going `way`. */
   #hooked(way: HookWay, method: string): boolean {
     return (
       !LSP_UNHOOKED.has(method) &&
@@ -61,7 +48,11 @@ export class PartHooks {
     );
   }
 
-  /** A notification of DevHub's (or, `hook` false, a part's own), in order. */
+  #atOnce(hooked: boolean): boolean {
+    return this.#outboxDepth === 0 && !hooked;
+  }
+
+  /** A notification of DevHub's, or (`hook` false) a part's own. */
   notify(
     connection: LspConnection,
     method: string,
@@ -69,7 +60,7 @@ export class PartHooks {
     hook: boolean,
   ): void {
     const hooked = hook && this.#hooked("send", method);
-    if (this.#outboxDepth === 0 && !hooked) {
+    if (this.#atOnce(hooked)) {
       void connection.notify(method, params);
       return;
     }
@@ -93,7 +84,6 @@ export class PartHooks {
     });
   }
 
-  /** A request, in order with the notifications; a part's hooks on it when `hook`. */
   async ask(
     connection: LspConnection,
     method: string,
@@ -103,7 +93,7 @@ export class PartHooks {
   ): Promise<unknown> {
     const hooked = hook && this.#hooked("send", method);
     let answer: Promise<unknown>;
-    if (this.#outboxDepth === 0 && !hooked) {
+    if (this.#atOnce(hooked)) {
       answer = connection.request(method, params, token);
     } else {
       this.#outboxDepth++;
@@ -140,9 +130,8 @@ export class PartHooks {
   }
 
   /**
-   * DevHub's own news of it to its parts (`LSP_INLINE_EVENTS`): heard
-   * by the parts of its extension that listen for `method`, never sent to
-   * the server. Whether anyone heard it.
+   * DevHub's own news of it (`LSP_INLINE_EVENTS`), to its parts. Whether anyone
+   * heard it.
    */
   tellParts(method: string, params: unknown): boolean {
     const link = this.#link;
@@ -152,8 +141,8 @@ export class PartHooks {
   }
 
   /**
-   * A notification from it: to DevHub's `listener` and the parts that hear
-   * it, through their `receive` hooks, in order. Whether anyone heard it.
+   * A notification from it, to DevHub's `listener` and the parts that hear it.
+   * Whether anyone heard it.
    */
   heard(
     method: string,

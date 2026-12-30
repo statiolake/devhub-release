@@ -8,27 +8,16 @@ import {
   OP_SOURCE_FORM,
 } from "../secretRef.js";
 
-/**
- * The namespace of DevHub's own login entries (`devhub://web/<site>-<n>`),
- * listed by default: where one registered or imported goes.
- */
+/** The namespace of DevHub's own login entries, listed by default. */
 export const LOGINS_NAMESPACE = "web";
 
-/**
- * `[credentials]` (`docs/secrets.md`, "Logins in the browser"): where the
- * logins an Agent may ask to have filled come from. Nothing is declared per
- * site: a login is any entry of a listed source whose origin matches the
- * page.
- */
 export const CREDENTIALS = {
+  kind: "table",
   name: "credentials",
   docs: "docs/secrets.md",
   note: `ブラウザのログイン情報の出どころ。サイトごとには何も書かない: ページのオリジンに合う項目が、ここに並べた出どころから見つかる。DevHub の項目は、${SECRETS_PAGE}で登録する（サイト・ID・メモ・パスワード。パスワードは DevHub の保存先にだけ置く）。エージェントが入力を頼めるのは、ブラウザの許可「${grantLabel("fill_logins")}」があるときだけで、${EACH_FILL}。`,
   keys: {
-    /**
-     * In the order their logins are offered. `devhub://web` holds the entries
-     * registered there, on the Settings page or by `secrets logins add`.
-     */
+    /** In the order their logins are offered. */
     sources: setting(
       { type: "list", of: { type: "string" } },
       {

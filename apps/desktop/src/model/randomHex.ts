@@ -1,4 +1,4 @@
-/** 128 random bits in hex: a name no other thing has. */
+/** 128 random bits: a name no other thing has. */
 import { hexText } from "./hexText.js";
 
 export function randomHex(): string {

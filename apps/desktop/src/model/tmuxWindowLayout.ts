@@ -1,7 +1,7 @@
 /**
  * A tmux window's layout (`#{window_layout}`): its grammar, and the layout
  * tree node (`layoutTree.ts`) it stands for — how a Workspace's terminal from
- * a build before step 3 (`docs/decisions/layout.md`), a `ws-` session whose
+ * an earlier build (`docs/terminal-mode.md`), a `ws-` session whose
  * windows tmux laid out, keeps its tabs and splits when its panes move into
  * `devhub-pty`.
  *
@@ -9,30 +9,31 @@
  * by `,N` (a pane, its id without the `%`), `{…}` (cells left to right) or
  * `[…]` (cells top to bottom), the children separated by commas; the whole
  * is preceded by a four-digit checksum and a comma.
- *
- * Pure.
  */
 
+import { mintId } from "./ids.js";
 import type { LayoutRect } from "./geometry.js";
-import type { PageId } from "./pageId.js";
-import type { LayoutChild, LayoutNode, SplitAxis } from "./layoutShape.js";
+import type {
+  LayoutChild,
+  LayoutNode,
+  NewPane,
+  SplitAxis,
+} from "./layoutShape.js";
 
-/** A pane, window or session id as tmux writes it, without its sigil. */
 export type TmuxId = number;
 
 /** One node of a window's layout, where it is in the window in cells: a pane, or a row or column of nodes. */
-export type TmuxLayoutNode = LayoutRect &
+type TmuxLayoutNode = LayoutRect &
   (
     | { readonly kind: "pane"; readonly pane: TmuxId }
     | {
-        /** `{…}`: side by side. `[…]`: one above the other. */
         readonly kind: SplitAxis;
         readonly children: readonly TmuxLayoutNode[];
       }
   );
 
 /** `text`, a layout as `window_layout` writes it, taken apart; throws where it is not one. */
-export function parseLayout(text: string): TmuxLayoutNode {
+function parseLayout(text: string): TmuxLayoutNode {
   const comma = text.indexOf(",");
   if (comma < 0) throw new Error(`not a layout: ${text}`);
   let i = comma + 1;
@@ -93,14 +94,14 @@ export function parseLayout(text: string): TmuxLayoutNode {
  */
 export function readTmuxLayout(
   layout: string,
-  idOf: (pane: TmuxId) => PageId | undefined,
+  paneOf: (pane: TmuxId) => NewPane | undefined,
 ): LayoutNode | undefined {
   const node = (of: TmuxLayoutNode): LayoutNode | undefined => {
     if (of.kind === "pane") {
-      const id = idOf(of.pane);
-      return id === undefined
+      const pane = paneOf(of.pane);
+      return pane === undefined
         ? undefined
-        : { kind: "pane", id, of: "terminal" };
+        : { kind: "pane", ...pane, coveredIds: [] };
     }
     const children: LayoutChild[] = [];
     for (const each of of.children) {
@@ -111,7 +112,7 @@ export function readTmuxLayout(
     }
     return children.length === 1
       ? children[0]!.node
-      : { kind: "split", axis: of.kind, children };
+      : { kind: "split", id: mintId(), axis: of.kind, children };
   };
   let read: TmuxLayoutNode;
   try {

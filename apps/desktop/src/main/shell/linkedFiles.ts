@@ -2,12 +2,11 @@
  * A file somebody else named, opened: by a link of an Agent's conversation, a
  * `devhub:file` link, an extension's `editor.open`.
  *
- * Each names a path on a machine, and it is looked at there first: a link to
- * a file that has gone is refused, never opened as a new, empty Editor
- * (`fileGone.ts`). Which Workspace it is opened in is the rule of
- * `cli/route.ts`, and the opening itself `cliOpens.ts`'s. What a path is
- * looked at against, the open Workspaces' folders and an Agent's, is asked
- * here by the others who look one up.
+ * Each names a path on a machine, and it is looked at there first: a link to a
+ * file that has gone is refused, never opened as a new, empty Editor
+ * (`fileGone.ts`), which would say it still is there. Which Workspace it is
+ * opened in is the rule of `cli/route.ts`, and the opening itself
+ * `cliOpens.ts`'s.
  */
 
 import type { FilePlace } from "../../model/editorFileAt.js";
@@ -32,27 +31,21 @@ import type { CliOpens } from "./cliOpens.js";
 import type { LeaderTurns } from "../orchestrator/leaderTurns.js";
 import { AgentNotOpen, WorkspaceNotOpen } from "../../model/notOpen.js";
 import { machineCalled } from "../../model/machineName.js";
-import type { SourceLocation } from "../../model/configError.js";
+import type { SourceLocation } from "../../model/amounts.js";
 import type { ExtensionHosts } from "../extensionHosts/hosts.js";
 import type { AgentHosts } from "./agentHosts.js";
 import type { OrchestratorHome } from "./orchestratorHome.js";
 
 export interface LinkedFilesPorts {
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
-	/** Every Workspace's tree of panes. */
 	readonly layout: () => Pick<TreeLayout, "holder" | "push">;
-	/** Where a file goes once it is known which: the one way it is put in an Editor. */
 	readonly cliOpens: Pick<CliOpens, "openRouted" | "handToEditor">;
-	/** The machine an open Agent runs on. */
 	readonly machineOfAgent: AgentHosts["machineOfAgent"];
 	readonly isOrchestratorAgent: OrchestratorHome["isOrchestratorAgent"];
 	readonly orchestrator: () => {
 		readonly leaderTurns: Pick<LeaderTurns, "leads">;
 	};
-	/** A file offered to the extension that holds file links: whether it took it. */
 	readonly offerFile: ExtensionHosts["offerFile"];
-	/** Show a Workspace's Editor, at its pane, for the person. */
 	readonly showWorkspacePage: (
 		workspaceId: WorkspaceId,
 		page: "editor",
@@ -60,7 +53,6 @@ export interface LinkedFilesPorts {
 	) => Promise<void>;
 }
 
-/** A file a link names, looked at on its machine and opened where it belongs. */
 export class LinkedFiles {
 	readonly #ports: LinkedFilesPorts;
 
@@ -69,14 +61,9 @@ export class LinkedFiles {
 	}
 
 	/**
-	 * A file link in a GUI Agent's conversation, clicked: the file, on the
-	 * Agent's machine, opened where `routeAgentOpen` says — the Workspace
-	 * that contains it, else beside the Agent in its own — at `selection`.
-	 *
-	 * A file that has gone since the link was drawn is refused rather than
-	 * opened as a new, empty editor the way `devhub <new file>` is: the person
-	 * followed a link to something that was there, and an empty editor would
-	 * say it still is.
+	 * A file link in a GUI Agent's conversation, clicked. `over`: a glance
+	 * (Alt+click), an Editor window over the Agent's own pane. An Agent with no
+	 * pane of the tree's opens the ordinary way.
 	 */
 	async openFromConversation(
 		agentId: AgentId,
@@ -88,9 +75,6 @@ export class LinkedFiles {
 		const workspace = this.#ports.model().workspaceForAgent(agentId);
 		if (!workspace) throw new AgentNotOpen(agentId);
 		const target = await this.#linked(machine, path, workspace.root);
-		// A glance (Alt+click): an Editor window over the Agent's own pane,
-		// which shows the conversation again when the window closes. An
-		// Agent with no pane of the tree's opens the ordinary way.
 		if (over && workspace.machine === machine) {
 			const pane = await paneOfAgent(
 				this.#ports.layout(),
@@ -100,24 +84,17 @@ export class LinkedFiles {
 			if (pane !== undefined) {
 				await this.#ports.layout().push(workspace.id, pane, {
 					kind: "new",
-					of: "editor",
-					editor: {
-						file: {
-							path: target.path,
-							...selection,
-						},
+					start: {
+						kind: "editor",
+						editor: { file: { path: target.path, ...selection } },
 					},
 				});
 				return;
 			}
 		}
-		// A file of the Agent's own Workspace goes first to the extension
-		// that holds file links (the Review extension, `docs/review.md`),
-		// which takes it or passes it on to the Editor.
 		if (
-			!this.#ports.isOrchestratorAgent(agentId) &&
 			workspaceRootFor(target.path, [workspace.root]) !== undefined &&
-			(await this.#ports.offerFile(workspace.id, target.path, selection?.line))
+			(await this.#offered(agentId, workspace.id, target.path, selection?.line))
 		)
 			return;
 		const destination = routeAgentOpen(
@@ -135,7 +112,21 @@ export class LinkedFiles {
 		);
 	}
 
-	/** The open Workspace `workspaceId`, and the file `path` names in it. */
+	/**
+	 * Whether the extension that holds file links took the file: beside an Agent,
+	 * a file of its own Workspace goes to that one first (the Review extension,
+	 * `docs/review.md`). The Orchestrator's are not its.
+	 */
+	async #offered(
+		agentId: AgentId,
+		...file: Parameters<LinkedFilesPorts["offerFile"]>
+	): Promise<boolean> {
+		return (
+			!this.#ports.isOrchestratorAgent(agentId) &&
+			(await this.#ports.offerFile(...file))
+		);
+	}
+
 	async #linkedIn(workspaceId: WorkspaceId, path: string) {
 		const workspace = this.#ports.model().workspace(workspaceId);
 		if (workspace === undefined)
@@ -145,10 +136,8 @@ export class LinkedFiles {
 	}
 
 	/**
-	 * `editor.open` for an extension: the file, checked like a link's,
-	 * handed to the Workspace's Editor at `at`; the エディタ page is shown
-	 * (`showWorkspacePage`) only when `reveal`. The person did not ask, so it is no navigation
-	 * move.
+	 * `editor.open` for an extension. The person did not ask, so it is no
+	 * navigation move.
 	 */
 	async openForExtension(
 		workspaceId: WorkspaceId,
@@ -168,11 +157,8 @@ export class LinkedFiles {
 	}
 
 	/**
-	 * A `devhub:file` link, clicked (`model/devhubLink.ts`): the file, on the
-	 * machine of the Workspace the page found holding it, opened in that
-	 * Workspace's Editor the way `devhub <file>` opens one — an explicit
-	 * move, so the Workspace is a place in Back and Forward at once. The
-	 * Workspace must hold it: a link cannot open a file anywhere else.
+	 * A `devhub:file` link, clicked. The Workspace must hold the file: a link
+	 * cannot open one anywhere else.
 	 */
 	async openLinkedFile(
 		workspaceId: WorkspaceId,
@@ -188,16 +174,17 @@ export class LinkedFiles {
 				`${target.path} is not in ${workspace.root}`,
 				`${target.path} はワークスペースのフォルダ ${workspace.root} の中にありません。`,
 			);
-		// Beside one of the Workspace's Agents, the extension that holds
-		// file links is asked first; it takes the link or passes it on to the
-		// Editor.
 		const context = this.#ports.model().selection.context;
 		if (
 			context.kind === "agent" &&
-			!this.#ports.isOrchestratorAgent(context.agentId) &&
 			this.#ports.model().workspaceForAgent(context.agentId)?.id ===
 				workspace.id &&
-			(await this.#ports.offerFile(workspace.id, target.path, range?.line))
+			(await this.#offered(
+				context.agentId,
+				workspace.id,
+				target.path,
+				range?.line,
+			))
 		)
 			return;
 		await this.#ports.cliOpens.openRouted(
@@ -211,11 +198,10 @@ export class LinkedFiles {
 	}
 
 	/**
-	 * Where a relative path in Agent `agentId`'s conversation is looked for
-	 * after its directory, in order: its Workspace's folder; and for the
-	 * orchestrator and its forks — whose words are about the members' files —
-	 * each managed agent's folder on the same machine. The first that names
-	 * a file is the one linked.
+	 * Where a relative path in Agent `agentId`'s conversation is looked for after
+	 * its directory, in order: its Workspace's folder; and for the orchestrator
+	 * and its forks, whose words are about the members' files, each managed
+	 * agent's folder on the same machine.
 	 */
 	conversationFolders(agentId: AgentId): readonly string[] {
 		const model = this.#ports.model();
@@ -238,18 +224,12 @@ export class LinkedFiles {
 		return folders;
 	}
 
-	/** The machine an Agent runs on, which is its Workspace's. */
 	agentMachine(agentId: AgentId): MachineId {
 		const machine = this.#ports.machineOfAgent(agentId);
 		if (machine === undefined) throw new AgentNotOpen(agentId);
 		return machine;
 	}
 
-	/**
-	 * A linked file, looked at on `machine`: there or not — or, when the
-	 * machine, its connection or the probe failed, said as that
-	 * (`fileUncheckable`), never as "not found".
-	 */
 	async checkLinked(machine: MachineId, path: string): Promise<ResolvedPath> {
 		const names = namesOfMachine(machine);
 		return checkLinkedFile(
@@ -261,7 +241,10 @@ export class LinkedFiles {
 		);
 	}
 
-	/** A linked file that is there, or the refusal saying why it is not (a folder is none); `base`: the folder it was named from. */
+	/**
+	 * The refusal says why it is not there (a folder is none). `base`: the folder
+	 * it was named from.
+	 */
 	async #linked(
 		machine: MachineId,
 		path: string,

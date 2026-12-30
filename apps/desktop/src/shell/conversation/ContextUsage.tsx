@@ -1,13 +1,11 @@
 /**
  * How full the Agent's context window is, under the composer.
  *
- * The one usage number that changes what the person does next — a context
- * near its end is a reason to compact or start afresh before the next
- * message — so it sits where the next message is written, small and quiet: a
- * thin meter and the numbers. Nothing else a session has used is drawn in the
- * conversation. Money and per-turn tokens are not drawn at all, and the
- * rate-limit windows, which belong to the CLI's account rather than to this
- * session, are the Sidebar's readout (`sidebar/UsageLimits.tsx`).
+ * The one usage number that changes what the person does next — a context near
+ * its end is a reason to compact or start afresh before the next message — so
+ * it sits where the next message is written. Money and per-turn tokens are not
+ * drawn at all, and the rate-limit windows, which belong to the CLI's account
+ * rather than to this session, are the Sidebar's (`sidebar/UsageLimits.tsx`).
  *
  * Nothing is drawn until the CLI has said how many tokens the context holds.
  */

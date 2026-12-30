@@ -1,38 +1,23 @@
 /**
- * macOS's filesystem is case-insensitive (and case-preserving); Linux's is
- * not. CI is off, so a path that only works on one of them shows up on the
- * Mac, late. This repo scan fails on Linux for the three ways that breaks:
- *
- *  1. two tracked paths that differ only in case (Linux keeps both, macOS can
- *     hold one — a checkout silently drops a file);
- *  2. a relative import/export/require/`import()`/`new URL()`/`?worker`,
- *     CSS `@import`/`url()` or HTML `src`/`href` whose spelling differs in
- *     case from the file on disk (resolves on macOS, not on Linux);
- *  3. (a consequence of 1) a case-only rename done as a plain edit.
- *
- * Fix a collision by deleting or renaming one of the files. Fix a case-only
- * rename with a two-step move, since `git mv A a` is a no-op on macOS:
- *   git mv -f Foo.ts foo.tmp && git mv -f foo.tmp foo.ts
- * Fix a specifier by spelling it exactly as the file is named.
+ * Fails on Linux for a path that resolves on macOS alone, or on Linux alone
+ * (`CONTRIBUTING.md`, "Case-insensitive filesystems").
  */
 
 import { trackedFiles } from "./model/documents.testKit";
 import {
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { makeTempDir } from "./model/temp.testKit.js";
 
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
 
-/** Tracked paths that collide when case is ignored, grouped. */
 export function caseCollisions(paths: readonly string[]): string[][] {
   const groups = new Map<string, Set<string>>();
   const add = (key: string, path: string) => {
@@ -57,10 +42,8 @@ export function caseCollisions(paths: readonly string[]): string[][] {
 const MODULE_EXT = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/;
 
 /**
- * Module files whose names differ only in case once the extension is dropped
- * (`Float.tsx` next to `float.ts`). Both are legal on Linux, but on macOS
- * `import "./Float"` probes `Float.ts` first, finds `float.ts`, and imports
- * the wrong module.
+ * Extensions count apart: `import "./Float"` probes `Float.ts` first on macOS,
+ * finds `float.ts`, and imports the wrong module though `Float.tsx` is there.
  */
 export function stemCollisions(paths: readonly string[]): string[][] {
   const groups = new Map<string, string[]>();
@@ -105,14 +88,8 @@ function candidates(base: string): string[] {
   return out;
 }
 
-/**
- * Walk `path` (absolute) segment by segment. Returns "exact" if it exists
- * with this spelling, "case" with the real spelling if it exists only under
- * different case, or null if it does not exist at all.
- */
 type DirCache = Map<string, string[] | null>;
 
-/** What a specifier's path is on disk: another spelling, or nothing to say. */
 type SpecifierCache = Map<string, string | undefined>;
 
 function lookup(
@@ -190,7 +167,6 @@ function misspelt(
   return wrong;
 }
 
-/** Every relative specifier in `file` (repo-relative) whose case is wrong. */
 export function checkFile(
   root: string,
   file: string,
@@ -282,7 +258,7 @@ describe("case-insensitive filesystems (macOS)", () => {
         ["a/Float.tsx", "a/float.ts"],
       ]);
       expect(caseCollisions(["A/x.ts", "a/y.ts"])).toEqual([["A", "a"]]);
-      const dir = mkdtempSync(join(tmpdir(), "case-"));
+      const dir = makeTempDir("case-");
       try {
         mkdirSync(join(dir, "src/Sub"), { recursive: true });
         writeFileSync(join(dir, "src/Sub/Thing.ts"), "export {};\n");

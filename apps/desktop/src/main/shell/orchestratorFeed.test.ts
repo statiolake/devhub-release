@@ -1,12 +1,14 @@
 /**
- * What the orchestrator's service is given of the rest of DevHub
- * (`orchestratorFeed.ts`), over a real model: which Agents are its tasks'
- * work — a terminal never is the orchestrator's (`model/turns.ts`,
- * `turnReadable`) — and when it is told again. How the service reads them is
+ * Over a real model. How the service reads the Agents is
  * `orchestrator/orchestratorService.test.ts`'s, and what is asked of GitHub
  * `orchestrator/githubItems.test.ts`'s.
  */
 
+import {
+	anOperationId,
+	aWorkspaceId,
+	anAgentId,
+} from "../../model/ids.testKit.js";
 import { anOutcome } from "./operations.testKit.js";
 import { nextMoment, loopTurn } from "../../model/waiting.testKit.js";
 import { heardOf } from "../pageStates.testKit.js";
@@ -17,14 +19,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ORCHESTRATOR_BOARD_CALLS } from "../../ipc/orchestratorBoard.js";
 import { claude, mine, addRunningAgent } from "../../model/agents.testKit.js";
 import { type AgentPresentation } from "../../model/agentProfile.js";
-import {
-	agentId,
-	type AgentId,
-	workspaceId,
-	type SessionId,
-	sessionId,
-} from "../../model/ids.js";
-import { operationId, type UserIntent } from "../../model/intents.js";
+import { type AgentId, type SessionId, sessionId } from "../../model/ids.js";
+import { type UserIntent } from "../../model/intents.js";
 import { bothRead } from "../../model/refusal.js";
 import {
 	coordinatorFor,
@@ -42,26 +38,25 @@ import {
 import { PollCadence } from "./pollCadence.js";
 import { defaultConfig } from "../../model/config.js";
 
-/** The person's own command: a terminal. */
 const profileOf = (presentation: AgentPresentation) =>
 	presentation === "gui" ? claude : mine;
 const id = (n: number) =>
-	agentId(
+	anAgentId(
 		`550e8400-e29b-41d4-a716-4466554400${n.toString(16).padStart(2, "0")}`,
 	);
 
-/** The Orchestrator before anyone started it. */
+/** Before anyone started it. */
 const NO_ORCHESTRATOR = {
 	orchestrator: { orchestratorAgentId: undefined, observe: () => undefined },
 };
 
-/** The Workspace every Agent here runs in. */
-const PROJECT = workspaceId("550e8400-e29b-41d4-a716-4466554400ff");
+/** Every Agent here runs in it. */
+const PROJECT = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400ff");
 
 /**
- * A model with one Workspace and an Agent per `agents` entry. One managed
- * terminal is as a record kept from before reads it: the model refuses to
- * make one (`Agent.setManaged`).
+ * A model with one Workspace and an Agent per `agents` entry. A managed
+ * terminal is written past the model, which refuses to make one: a record kept
+ * from before has it.
  */
 function world(
 	agents: readonly {
@@ -70,9 +65,9 @@ function world(
 		readonly managed?: boolean;
 	}[],
 	options: {
-		/** The session each agent runs; absent, one of its own. */
+		/** By Agent; absent, one of its own. */
 		readonly sessions?: Map<string, SessionId>;
-		/** The services asked; absent, an Orchestrator that has not been started. */
+		/** Absent, an Orchestrator that has not been started. */
 		readonly services?: Parameters<typeof servicesWith>[0];
 		readonly dispatch?: OrchestratorFeedPorts["dispatch"];
 		readonly ports?: Partial<OrchestratorFeedPorts>;
@@ -102,13 +97,13 @@ function world(
 		config: defaultConfig,
 		apply: (intent) => {
 			applied.push(intent);
-			coordinator.dispatchUser(intent, operationId(randomUUID()));
+			coordinator.dispatchUser(intent, anOperationId(randomUUID()));
 		},
 		dispatch:
 			options.dispatch ??
 			((intent) => {
 				dispatched.push(intent);
-				if (intent.type === "set_agent_managed")
+				if (intent.kind === "set_agent_managed")
 					model.setAgentManaged(intent.agentId, intent.managed);
 				return Promise.resolve(anOutcome);
 			}),
@@ -132,7 +127,7 @@ function world(
 	};
 }
 
-/** The Orchestrator, told what became of an adoption: nothing of it is looked at. */
+/** What it is told of an adoption is not looked at. */
 const ORCHESTRATOR = {
 	orchestratorAgentId: undefined,
 	board: {
@@ -166,7 +161,7 @@ describe("which open Agents are its tasks' work", () => {
 		feed.releaseTerminalAgents(storeBinding(bound));
 		await Promise.resolve();
 		expect(dispatched).toEqual([
-			{ type: "set_agent_managed", agentId: free, managed: false },
+			{ kind: "set_agent_managed", agentId: free, managed: false },
 		]);
 		expect(model.agent(free)?.managed).toBe(false);
 		expect(model.agent(bound)?.managed).toBe(true);
@@ -182,8 +177,8 @@ describe("which open Agents are its tasks' work", () => {
 		done();
 	});
 
-	// Its task waits on the board meanwhile, level (ターミナルのエージェント):
-	// orchestratorService.test.ts, "bound from before, holds its task 待機".
+	// What its task shows on the board meanwhile: orchestratorService.test.ts,
+	// "bound from before, holds its task 待機".
 	it("does not adopt a terminal bound to an open task, however many saves", async () => {
 		const terminal = id(1);
 		const gui = id(2);
@@ -200,7 +195,7 @@ describe("which open Agents are its tasks' work", () => {
 		feed.adoptTaskAgents(store);
 		await Promise.resolve();
 		expect(dispatched).toEqual([
-			{ type: "set_agent_managed", agentId: gui, managed: true },
+			{ kind: "set_agent_managed", agentId: gui, managed: true },
 		]);
 		done();
 	});
@@ -242,7 +237,7 @@ describe("which open Agents are its tasks' work", () => {
 			addRunningAgent(model, PROJECT, agent, claude);
 			model.setAgentSession(agent, session);
 		};
-		/** A save: adoption, then the store's reading of who works (`TaskStore.observe`). */
+		/** Adoption, then the store's reading of who works. */
 		const save = async () => {
 			feed.adoptTaskAgents(store);
 			await Promise.resolve();
@@ -262,24 +257,21 @@ describe("which open Agents are its tasks' work", () => {
 				);
 		await save();
 		expect(store.tasks()[0]!.agents[0]!.sessions).toEqual(["S"]);
-		// Another agent on S while the one named is open: not taken.
+		// Another agent on S while the one named is open.
 		open(back, sessionId("S"));
 		await save();
 		await save();
 		expect(dispatched).toEqual([]);
 		expect(named()).toEqual([first]);
-		// The one named closes: the other on S is the orchestrator's, and the
-		// record takes it.
+		// The one named closes.
 		model.agentExited(first);
 		await save();
 		await save();
 		expect(dispatched).toEqual([
-			{ type: "set_agent_managed", agentId: back, managed: true },
+			{ kind: "set_agent_managed", agentId: back, managed: true },
 		]);
 		expect(named()).toEqual([back]);
-		// It goes on to a new session; taken out of management (by DevHub's
-		// own release), a record naming it puts it back on the next save: a
-		// task's member is the orchestrator's.
+		// It goes on to a new session, and is then taken out of management.
 		model.setAgentSession(back, sessionId("S2"));
 		await save();
 		expect(store.tasks()[0]!.agents[0]!.sessions).toEqual(["S", "S2"]);
@@ -287,14 +279,14 @@ describe("which open Agents are its tasks' work", () => {
 		dispatched.length = 0;
 		await save();
 		expect(dispatched).toEqual([
-			{ type: "set_agent_managed", agentId: back, managed: true },
+			{ kind: "set_agent_managed", agentId: back, managed: true },
 		]);
 		model.setAgentManaged(back, true);
 		dispatched.length = 0;
 		await save();
 		expect(dispatched).toEqual([]);
-		// Gone, an agent on the record's past session is not taken; one
-		// on the session it resumes is.
+		// It closes. First an agent on the record's past session, then one on the
+		// session it resumes.
 		model.agentExited(back);
 		open(past, sessionId("S"));
 		await save();
@@ -303,7 +295,7 @@ describe("which open Agents are its tasks' work", () => {
 		open(later, sessionId("S2"));
 		await save();
 		expect(dispatched).toEqual([
-			{ type: "set_agent_managed", agentId: later, managed: true },
+			{ kind: "set_agent_managed", agentId: later, managed: true },
 		]);
 		done();
 	});
@@ -354,10 +346,8 @@ describe("which open Agents are its tasks' work", () => {
 			/could not be put under the orchestrator's management: refused/u;
 		expect(warnings).toEqual([expect.stringMatching(said)]);
 		expect(notes).toEqual(["agent_adopt_failed"]);
-		// It stands for its row while it fails, and while the agent is still
-		// unmanaged work.
 		expect([...failing]).toEqual([[gui, "refused"]]);
-		// Done once: the failure goes; a new one is said again.
+		// It succeeds once, and fails anew.
 		refuse = false;
 		await saves(1);
 		expect(failing.size).toBe(0);
@@ -447,7 +437,7 @@ describe("when it is told again", () => {
 		feed.sync();
 		expect(model.orchestratorAgentId).toBeUndefined();
 		await Promise.resolve();
-		expect(applied).toEqual([{ type: "orchestrator_assigned", agentId: gui }]);
+		expect(applied).toEqual([{ kind: "orchestrator_assigned", agentId: gui }]);
 		expect(model.orchestratorAgentId).toBe(gui);
 		expect(seen.observed).toBe(2);
 		orchestrator.orchestratorAgentId = undefined;
@@ -492,7 +482,6 @@ describe("when it is told again", () => {
 		feed.followGitHub();
 		expect(states()).toEqual(["idle", "active"]);
 		expect(seen.published).toBe(1);
-		// No longer followed: its first poll never comes.
 		feed.stop();
 		expect(states()).toEqual(["idle", "active", "idle"]);
 		expect(seen.published).toBe(2);

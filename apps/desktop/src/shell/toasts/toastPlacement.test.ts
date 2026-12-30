@@ -1,10 +1,6 @@
 /**
- * Where the notice stack is drawn, asserted against the stylesheet itself.
- *
- * jsdom computes no layout, so what is pinned here is the decision rather than
- * the result: the stack is **out of the flow and sized by its content**, at
- * the top right of the window's body, the gutter in, over every region (`--z-toast`) and under a dialog; and it is anchored
- * to nothing else — no rule here mentions the Sidebar.
+ * jsdom computes no layout, so what is pinned here is the stylesheet's decision
+ * rather than the result.
  */
 
 import { bodyFor } from "../../../test/sheet";
@@ -68,7 +64,6 @@ describe("a notice's layout", () => {
   const toast = read("../styles/toast.css");
 
   it("gives the summary the whole width, the detail under it, and the actions a row at the foot", () => {
-    // The parts' grid is the notice's, on screen and in the history alike.
     const notice = bodyFor(toast, ".notice");
     expect(notice).toContain("display: grid");
     expect(notice).toContain('"mark summary end"');

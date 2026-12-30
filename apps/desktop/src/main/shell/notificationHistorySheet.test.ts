@@ -1,5 +1,3 @@
-/** The notification history opened (`notificationHistorySheet.ts`): its buttons are the notice's own. */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { historyPress } from "../../model/notificationHistory.js";
 import { quietNotices } from "./notices.testKit.js";

@@ -1,46 +1,12 @@
 /**
- * The leader's memory: the few lessons the
- * main leader is to keep from the master's decisions, kept by DevHub, so
- * that they outlive the leader's conversation — a new main leader (the
- * window's Start, a clean restart), the person's `/clear`, a compaction.
- *
- * Modelled on Claude Code's auto memory: kept only when it will be useful
- * in future, a short plain list put into the session's context when it
- * starts and again after a compaction, the person free to read and edit
- * it (Claude Code's `/memory`). Here:
- *
- * - **What is kept** (`MemoryLesson`, in the tasks file:
- *   `TasksFile.lessons`): one line each, a lesson generalised from a case
- *   where the leader's stance and the master's answer parted — never a
- *   transcript, never an agreement or a routine answer, never a leader's
- *   own proxy answer. Small on purpose: at most `MEMORY_LINES` lines of at
- *   most `LESSON_CHARS` characters (about 30 × 150 characters: a page the
- *   leader reads whole, nothing ranked or left out).
- * - **Who writes it**: a `quick_text` step after the master answers an
- *   escalation (`lessonSkip` decides which answers are not read at all,
- *   `lessonPrompt` asks, `lessonReplyOf` reads its one-line reply:
- *   nothing, a line to add, or one to rewrite so lines do not repeat; when
- *   the list is full, nothing or a rewrite only), and
- *   the person, editing the list as text (`lessonsFromText`), and the
- *   leader (the main leader, a fork), rewriting or forgetting a line by
- *   its number (`devhub --tell memory edit|forget`, through the person's
- *   same save). No agent adds a line.
- * - **When the leader is given it** (`memoryCheck`): in each context the
- *   main leader has — a new session (with DevHub's first message to it),
- *   after each compaction, and after the list changed (each as a message of
- *   its own: `memoryNotice`) — told apart by `modelContext` and the lines it
- *   was last given (`MemoryGiven.lines`). **What it is given**
- *   (`memoryGiving`): the whole list where
- *   its context lacks it (a new session, a compaction); where the context
- *   holds the copy given before (the same session, not compacted since),
- *   only what changed against that copy (`memoryChanges`).
- * - **A reading that failed** (`LessonFailure`, `TasksFile.lessonFailure`):
- *   the last one, when and why in the person's words, shown in their view
- *   of the list until a later reading succeeds. Never a notification.
+ * The leader's memory: the few lessons the main leader is to keep from the
+ * master's decisions, kept by DevHub so that they outlive the leader's
+ * conversation (`docs/orchestrator.md`, "The leader's memory").
  *
  * Pure.
  */
 
+import { ok, refused, type Result } from "./result.js";
 import { textLength } from "./textLimits.js";
 import { openingOf, wordAmong } from "./replyWord.js";
 import {
@@ -48,78 +14,63 @@ import {
   screenerJudged,
   pressedOf,
   answeredByLeader,
+  type Escalation,
+  type EscalationAnswer,
 } from "./escalations.js";
 import { lineChanges } from "./lineDiff.js";
 import type { ModelContext } from "./modelContext.js";
 import { cutTo, linesJoined, saidLines } from "./cutText.js";
-import { type AgentId } from "./ids.js";
-import type { EscalationId } from "./orchestrationIds.js";
+import type { AgentId, EscalationId } from "./ids.js";
 import { approveAnswer } from "./escalationKinds.js";
-import type { Escalation, EscalationAnswer } from "./escalations.js";
 import { injected } from "./injectedTexts.js";
 import { scrubSecrets } from "./secretShapes.js";
 import { fnv1a } from "./fnv1a.js";
 
-/** One lesson the main leader keeps. */
 export interface MemoryLesson {
-  /** The lesson, one line. */
   readonly text: string;
-  /** When it was written (or last rewritten). */
+  /** When it was written, or last rewritten. */
   readonly at: number;
-  /** The escalation it was drawn from (`!N`); absent: the person wrote it. */
-  readonly from?: number;
+  /** The escalation it was drawn from; absent: the person wrote it. */
+  readonly fromId?: EscalationId;
 }
 
 /**
- * The last lesson reading that failed (`TasksFile.lessonFailure`): its
- * reply did not read (an `ADD` to a full list among them), it failed, it
- * did not come in time, or no profile could run it. Cleared by the next
- * reading that succeeds; shown in the person's view of the list.
+ * The last lesson reading that failed. Cleared by the next reading that
+ * succeeds; shown in the person's view of the list.
  */
 export interface LessonFailure {
-  /** When it failed. */
   readonly at: number;
-  /** Why, in the person's words (Japanese). */
   readonly reason: string;
-  /** The escalation it read (`!N`). */
-  readonly from: EscalationId;
+  readonly fromId: EscalationId;
 }
 
 /**
- * The main leader's context the memory was last given in: its agent, its
- * session (absent while DevHub did not know it yet), how many times that
- * session had been compacted (`modelContext`), and the lines given — the copy
- * that context holds, which a change is told against (`memoryChanges`).
+ * The main leader's context the memory was last given in (its session absent
+ * while DevHub did not know it yet), and the lines given: the copy that context
+ * holds, which a change is told against (`memoryChanges`).
  */
 export interface MemoryGiven extends ModelContext {
   readonly agentId: AgentId;
   readonly lines: readonly string[];
 }
 
-/**
- * The most lines kept, and the most characters of each: what the leader
- * reads whole at each context's start, and what the light step weighs a
- * new lesson against. At it the step is offered only `NONE` and `REPLACE`
- * (`memory_lesson_full`), and an `ADD` does not read.
- */
+/** What the leader reads whole at each context's start. */
 export const MEMORY_LINES = 30;
 export const LESSON_CHARS = 150;
 
-/** The most of each text of a case the question carries. */
+/** The most characters of each text of a case the question carries. */
 const CASE_CHARS = 600;
-/** The most of the leader's earlier proxy answers on the task the question carries. */
 const LEADER_ANSWERS = 3;
 
 function clip(text: string, most: number): string {
   return cutTo(text.trim(), most);
 }
 
-/** The master's answer in words: the option picked, and what they wrote with it. */
 export function masterWords(answer: EscalationAnswer): string {
   return pickedAnswer(answer.option?.trim(), answer.markdown.trim());
 }
 
-/** An answer quoted: the option picked, and `text` where it says other than that. */
+/** The option picked, and `text` where it says other than that. */
 export function pickedAnswer(option: string | undefined, text: string): string {
   if (option === undefined || option === "" || option === text.trim())
     return `「${text}」`;
@@ -129,14 +80,10 @@ export function pickedAnswer(option: string | undefined, text: string): string {
 }
 
 /**
- * Why the master's answer to `escalation` is not read for a lesson at all
- * (no step is started); undefined: it is read. Not read: no answer, a
- * leader turn's proxy answer (never the master's judgment), a DevHub rule's
- * own question (a usage limit, a browser handover, a CLI permission: no
- * leader stood behind it), and the approving button alone with no words of
- * the master's — 「完了」 on a completion, 「すすめてよい」 on an approval:
- * the routine yes. Any other answer to those (a 「完了」 refused, words
- * added) is read.
+ * Why the master's answer to `escalation` is not read for a lesson at all;
+ * undefined: it is read. No leader stood behind a question DevHub raised by
+ * rule, and the approving button alone is the routine yes; any other answer to
+ * those (a 「完了」 refused, words added) is read.
  */
 export function lessonSkip(escalation: Escalation): string | undefined {
   const answer = escalation.answer;
@@ -154,7 +101,6 @@ export function lessonSkip(escalation: Escalation): string | undefined {
   return undefined;
 }
 
-/** The case as the question gives it: what was asked, the stances, the answer. */
 function caseText(
   escalation: Escalation,
   leaderAnswers: readonly Escalation[],
@@ -202,7 +148,6 @@ function caseText(
   return lines.join("\n");
 }
 
-/** The list as the question numbers it. */
 function numbered(lessons: readonly MemoryLesson[]): string {
   return lessons.length === 0
     ? "(まだありません)"
@@ -211,12 +156,6 @@ function numbered(lessons: readonly MemoryLesson[]): string {
         .join("\n");
 }
 
-/**
- * The question a master's answer is read with (`memory_lesson`): the case
- * (`caseText`: what was asked, the leader's stance — its release reason,
- * its own question, its proxy answers on the same task — and the master's
- * answer) and the list as it is, numbered.
- */
 export function lessonPrompt(
   escalation: Escalation,
   leaderAnswers: readonly Escalation[],
@@ -234,7 +173,6 @@ export function lessonPrompt(
   });
 }
 
-/** What the light step's reply asks of the list. */
 export type LessonChange =
   | { readonly kind: "none" }
   | { readonly kind: "add"; readonly text: string }
@@ -245,7 +183,6 @@ export type LessonChange =
       readonly text: string;
     };
 
-/** The words a reply opens with, and the form of each as a sentence names it. */
 const LESSON_FORMS = { NONE: "NONE", ADD: "ADD:", REPLACE: "REPLACE n:" };
 const LESSON_WORDS = [
   "NONE",
@@ -255,12 +192,8 @@ const LESSON_WORDS = [
 const LESSON_LINE = LESSON_WORDS.map((word) => LESSON_FORMS[word]).join("・");
 
 /**
- * The reply read: exactly one line of the grammar — `NONE`, `ADD: <lesson>`
- * or `REPLACE <n>: <lesson>`, `n` a line of the list it was given; `ADD`
- * only while the list given had room (`MEMORY_LINES`) — else why it does
- * not read, in the person's words (the caller logs it and records it as
- * the failure: `LessonFailure`). The lesson is cut to `LESSON_CHARS`, any
- * secret replaced.
+ * Exactly one line of the grammar, `n` a line of the list it was given
+ * (`given`: how many it had), else why it does not read, in the person's words.
  */
 export function lessonReplyOf(
   reply: string,
@@ -313,90 +246,80 @@ export function lessonReplyOf(
   return { kind: "replace", line: at, text };
 }
 
-/** The list once a change to it is made, or why it is left as it is. */
-export type LessonsMade =
-  | { readonly lessons: readonly MemoryLesson[] }
-  | { readonly refused: string };
+export type LessonsMade = Result<readonly MemoryLesson[]>;
 
 /**
- * The list with `change` made, by the light step reading escalation `from`
- * at `now`, against the list it was given (`asked`, which the person may
- * have edited since): the new list, or why it is left as it is (for the
- * log). A line to add when the list became full meanwhile (the person
- * filled it), or one to rewrite that is no longer there as it was given,
- * is not made.
+ * The list with `change` made by the light step reading escalation `fromId`,
+ * against the list it was given (`asked`, which the person may have edited
+ * since), or why it is left as it is, for the log.
  */
 export function withLesson(
   lessons: readonly MemoryLesson[],
   asked: readonly MemoryLesson[],
   change: Exclude<LessonChange, { readonly kind: "none" }>,
-  from: EscalationId,
+  fromId: EscalationId,
   now: number,
 ): LessonsMade {
-  const made: MemoryLesson = { text: change.text, at: now, from };
+  const made: MemoryLesson = { text: change.text, at: now, fromId };
   if (lessons.some((one) => one.text === change.text))
-    return { refused: "the same line is kept already" };
+    return refused("the same line is kept already");
   if (change.kind === "add") {
     if (lessons.length >= MEMORY_LINES)
-      return {
-        refused: `the list became full (${String(MEMORY_LINES)} lines) meanwhile`,
-      };
-    return { lessons: [...lessons, made] };
+      return refused(
+        `the list became full (${String(MEMORY_LINES)} lines) meanwhile`,
+      );
+    return ok([...lessons, made]);
   }
   const was = asked[change.line - 1];
   const at =
     was === undefined ? -1 : lessons.findIndex((one) => one.text === was.text);
   if (at < 0)
-    return {
-      refused: `line ${String(change.line)} it rewrites was changed or removed meanwhile`,
-    };
-  return { lessons: lessons.map((one, index) => (index === at ? made : one)) };
+    return refused(
+      `line ${String(change.line)} it rewrites was changed or removed meanwhile`,
+    );
+  return ok(lessons.map((one, index) => (index === at ? made : one)));
 }
 
-/** The list as the person edits it: one lesson a line. */
 export function lessonsAsText(lessons: readonly MemoryLesson[]): string {
   return lessons.map((one) => one.text).join("\n");
 }
 
-/** The lines of the list as text (`lessonsAsText`), as `memory show` numbers them. */
 export function memoryLines(text: string): readonly string[] {
   return text.split("\n").filter((line) => line.trim() !== "");
 }
 
 /**
- * The list as text with its line `at` (from 1, as `memory show` numbers it)
- * put as `text`, or gone with none; `was`: the line before. Refused: no such
- * line, or a text that is more than one.
+ * The list as text with its line `at` (from 1, as `memory show` numbers it) put
+ * as `text`, or gone with none; `was`: the line before.
  */
 export function withLine(
   lessons: readonly MemoryLesson[],
   at: number,
   text: string | undefined,
-):
-  | { readonly text: string; readonly was: string; readonly count: number }
-  | { readonly refused: string } {
+): Result<{
+  readonly text: string;
+  readonly was: string;
+  readonly count: number;
+}> {
   const lines = memoryLines(lessonsAsText(lessons));
   const was = lines[at - 1];
   if (was === undefined)
-    return {
-      refused: `リーダーの記憶に ${String(at)} 行目はありません (いま ${String(lines.length)} 行)。memory show で番号を確かめてください。`,
-    };
+    return refused(
+      `リーダーの記憶に ${String(at)} 行目はありません (いま ${String(lines.length)} 行)。memory show で番号を確かめてください。`,
+    );
   if (text !== undefined && /[\r\n]/u.test(text))
-    return {
-      refused:
-        "記憶は 1 行 1 件です。--text は 1 行で書いてください (分けるなら別の行を書き直してください)。",
-    };
+    return refused(
+      "記憶は 1 行 1 件です。--text は 1 行で書いてください (分けるなら別の行を書き直してください)。",
+    );
   const next = lines.flatMap((line, index) =>
     index !== at - 1 ? [line] : text === undefined ? [] : [text],
   );
-  return { text: next.join("\n"), was, count: next.length };
+  return ok({ text: next.join("\n"), was, count: next.length });
 }
 
 /**
- * The person's edit of the list (`lessonsAsText`) read back at `now`: a
- * line each, blank lines dropped, a line kept as it was keeping when and
- * where it came from — or why it is refused (in Japanese, for the person:
- * too many lines, a line too long).
+ * The person's edit of the list read back: a line kept as it was keeps when and
+ * where it came from.
  */
 export function lessonsFromText(
   text: string,
@@ -408,14 +331,14 @@ export function lessonsFromText(
     .map((line) => line.trim().replace(/^[-*・]\s+/u, ""))
     .filter((line) => line !== "");
   if (lines.length > MEMORY_LINES)
-    return {
-      refused: `記憶は ${String(MEMORY_LINES)} 行までです (いま ${String(lines.length)} 行)。まとめるか消してください。`,
-    };
+    return refused(
+      `記憶は ${String(MEMORY_LINES)} 行までです (いま ${String(lines.length)} 行)。まとめるか消してください。`,
+    );
   const long = lines.findIndex((line) => textLength(line) > LESSON_CHARS);
   if (long >= 0)
-    return {
-      refused: `${String(long + 1)} 行目が長すぎます。1 行は ${String(LESSON_CHARS)} 字までです。`,
-    };
+    return refused(
+      `${String(long + 1)} 行目が長すぎます。1 行は ${String(LESSON_CHARS)} 字までです。`,
+    );
   const seen = new Set<string>();
   const lessons: MemoryLesson[] = [];
   for (const line of lines) {
@@ -425,19 +348,17 @@ export function lessonsFromText(
       before.find((one) => one.text === line) ?? { text: line, at: now },
     );
   }
-  return { lessons };
+  return ok(lessons);
 }
 
 /**
- * The list's digest: changes exactly when a line does (FNV-1a over the
- * lines), so a list given is told from one changed since (`memoryCheck`)
- * and an edit made on a list that changed meanwhile is refused.
+ * Changes exactly when a line does (FNV-1a over the lines), so that an edit
+ * made on a list that changed meanwhile is refused.
  */
 export function memoryDigest(lessons: readonly MemoryLesson[]): string {
   return `${String(lessons.length)}-${fnv1a(lessonsAsText(lessons))}`;
 }
 
-/** What the main leader is given of the list: `memory_head` and a line each. */
 export function memoryText(lessons: readonly MemoryLesson[]): string {
   return [
     injected("memory_head", { COUNT: String(lessons.length) }),
@@ -447,14 +368,8 @@ export function memoryText(lessons: readonly MemoryLesson[]): string {
   ].join("\n");
 }
 
-/** Why the memory is due in the main leader's context (`memoryCheck`). */
 export type MemoryDue = "context" | "compaction" | "changed";
 
-/**
- * The memory as a message of its own (`memory_notice`): after a compaction
- * the whole list, after the list changed what changed (`memoryGiving`),
- * with why it comes.
- */
 export function memoryNotice(
   memory: string,
   due: Exclude<MemoryDue, "context">,
@@ -468,20 +383,16 @@ export function memoryNotice(
   });
 }
 
-/** One change of the list against the copy the leader holds. */
 export type MemoryChange =
   | { readonly kind: "add"; readonly text: string }
   | { readonly kind: "remove"; readonly text: string }
   | { readonly kind: "replace"; readonly was: string; readonly text: string };
 
 /**
- * What changed from `held` (the lines the leader's context holds) to
- * `lines` (the list now), line by line: the lines kept in order (their
- * longest common run) stand; each stretch between them is its lines
- * rewritten (a removed line and an added one at the same place, paired in
- * order), the rest removed or added. Whatever made it — the light step's
- * ADD or REPLACE, the person's edit (deleting, reordering, rewriting), or
- * several at once while the leader was off — the same reading.
+ * What changed from `held` (the lines the leader's context holds) to `lines`
+ * (the list now): the lines of their longest common run stand; each stretch
+ * between them is its lines rewritten (a removed line and an added one at the
+ * same place, paired in order), the rest removed or added.
  */
 export function memoryChanges(
   held: readonly string[],
@@ -503,7 +414,6 @@ export function memoryChanges(
   });
 }
 
-/** The changes as the leader reads them (`memory_changes`): a line each. */
 function changesText(changes: readonly MemoryChange[], count: number): string {
   return injected("memory_changes", {
     COUNT: String(count),
@@ -519,24 +429,19 @@ function changesText(changes: readonly MemoryChange[], count: number): string {
   });
 }
 
-/** Whether the memory is due in a context, and why (`memoryCheck`). */
 export interface MemoryCheck {
   /** Undefined: it holds the memory as it is. */
   readonly due: MemoryDue | undefined;
-  /** What to record once it has it; when not due, what was recorded, its session learnt once known. */
+  /**
+   * To record once it has it; when not due, what was recorded, its session
+   * learnt once known.
+   */
   readonly next: MemoryGiven;
-  /** The copy the context holds, where the list `changed` since. */
+  /** The copy the context holds, where the list changed since. */
   readonly held?: readonly string[];
 }
 
-/**
- * What of the memory goes to the main leader, as `check` found it due:
- * where its context lacks the memory (a new
- * context, a compaction) the whole list (`memoryText`); where it holds the
- * copy given before (`changed`) only what changed against that copy
- * (`memoryChanges`) — the whole list when telling the changes would take
- * as many lines as the list itself.
- */
+/** `docs/orchestrator.md`, "The leader's memory": what is given. */
 export function memoryGiving(
   lessons: readonly MemoryLesson[],
   check: Pick<MemoryCheck, "held"> & { readonly due: MemoryDue },
@@ -553,17 +458,11 @@ export function memoryGiving(
 }
 
 /**
- * Whether the memory (its lines now `lessons`) is due in the main leader
- * `agentId`'s context, now `now` (`modelContext`; undefined: DevHub cannot
- * tell) — and why: `context`, it has not had it in this conversation
- * (another agent, another session); `compaction`, the conversation was
- * compacted since; `changed`, the list changed since, the context holding
- * the copy given before (`held`) — with what to record once it has it
- * (`next`; when not due, what was recorded, its session learnt once known).
- * Whether the context holds the memory is this one fact, derived: the
- * session and its compactions DevHub observes (`modelContext`) against those
- * it was given in. A list with nothing on it is due only as a change: a
- * context that never had the memory lacks nothing of it.
+ * Whether the memory is due in the main leader `agentId`'s context `now`
+ * (undefined: DevHub cannot tell), and why: the session and its compactions
+ * DevHub observes against those it was given in. A list with nothing on it is
+ * due only as a change: a context that never had the memory lacks nothing of
+ * it.
  */
 export function memoryCheck(
   given: MemoryGiven | undefined,
@@ -577,7 +476,7 @@ export function memoryCheck(
     : found;
 }
 
-/** `memoryCheck`, whatever is on the list. */
+/** Whatever is on the list. */
 function memoryLacked(
   given: MemoryGiven | undefined,
   agentId: AgentId,
@@ -613,6 +512,6 @@ function memoryLacked(
     given.lines.some((line, index) => line !== lines[index])
   )
     return { due: "changed", next: kept, held: given.lines };
-  // The same context: the session DevHub did not know when it gave it, learnt.
+  // The session DevHub did not know when it gave it, learnt.
   return { due: undefined, next: kept };
 }

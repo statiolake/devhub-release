@@ -1,14 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * What a stopped Agent's page says about why it stopped.
- *
- * The failure is the trouble of that Agent's page: one page notice
- * (`docs/page-notices.md`), with the failure's words and what can be done
- * about it (`model/agentFailureNotice.ts`, its remedies tested there), each
- * button carried out in main (`answerAgentFailure`). No sheet.
- */
-
 import { aWorkspaceId } from "../../../model/ids.testKit";
 import { agentRow } from "../../../ipc/appShell.testKit";
 import "@testing-library/jest-dom/vitest";
@@ -32,8 +23,7 @@ import { anAgentProfileId } from "../../../model/ids.testKit.js";
 import { workspaceRow } from "../../../ipc/appShell.testKit.js";
 
 // The pane mounts a live terminal surface per running Agent, which wants a
-// channel to main. The failure is drawn beside that, not by it, so the surface
-// stands in as an empty box and what is under test stays what is under test.
+// channel to main.
 vi.mock("../../terminal/TerminalSurface", () => ({
   TerminalSurface: () => <div data-testid="terminal" />,
 }));
@@ -43,7 +33,6 @@ vi.mock("../../agents/SmartButtons", () => ({
 vi.mock("../../agents/ConversationPane", () => ({
   ConversationPane: () => <div data-testid="conversation" />,
 }));
-// Hoisted with the mock below, which reads them.
 const { dispatch, reportFailure, answerAgentFailure } = vi.hoisted(() => ({
   dispatch: vi.fn(() => Promise.resolve(undefined)),
   reportFailure: vi.fn(),
@@ -109,12 +98,10 @@ function renderPane(
 
 const PAGE = "page:workspace-1:agent:agent-1";
 
-/** The Agent's page. */
 function InPage({ children }: { readonly children: ReactNode }) {
   return <StatusPage.Provider value={PAGE}>{children}</StatusPage.Provider>;
 }
 
-/** The page's one notice, and its button labelled `label` pressed. */
 function notice() {
   const all = pageNotices(PAGE);
   expect(all).toHaveLength(1);
@@ -165,7 +152,7 @@ describe("a stopped Agent's pane", () => {
     expect(page.queryByRole("alert")).toBeNull();
     page.getByRole("button", { name: "再試行" }).click();
     expect(answer).toHaveBeenCalledWith("start_again");
-    // Nor is one an earlier run left: this one has tried nothing.
+    // An earlier run left this one: it has tried nothing.
     page.rerender(stopped({ code: "not_started" }));
     expect(page.getByRole("status")).toHaveTextContent("前回 DevHub を終了");
     page.rerender(stopped({ code: "tmux_command_failed" }));

@@ -1,38 +1,10 @@
 /**
- * The broker's pages (`docs/extensions.md`, "The page"): an
- * extension's page drawn on a surface — the Editor page of a Workspace (a
- * `page` buffer) or a Workspace's page host (a `side` tab) — from the
- * trees its `ui` part renders.
- *
- * - **Open.** A surface asks `page/open` with its own page id. The broker
- *   keys the page by the surface's port and that id, gives the part an id
- *   of its own (`p<n>`), starts the part (the approval may wait on the
- *   person) and sends `pages.open` to its `pages.onOpen`.
- * - **Told once per registration.** Each open page is sent to every
- *   `pages.onOpen` registration of its extension once. A part that starts
- *   again (a crash, a new version) registers again and is told every page
- *   still open: a page drawn before a restart is drawn again.
- * - **Failed before it drew.** An `onOpen` that fails while its page has
- *   nothing drawn is told to the surface (`page/failed`), which says why in
- *   the page's place.
- * - **Its members.** `page.render`, `page.setBadge`, `page.setNotices`
- *   (checked whole here) go to the page's surface; `page.reveal` has main
- *   show the page as `pages.show` does, then the surface focus its target;
- *   a part may touch only its own extension's pages.
- *   `page.onAction`, `onDidShow`, `onDidHide`, `onDidClose` are
- *   subscriptions of one page: the surface's `page/event` is sent to them
- *   alone. A page on screen when `onDidShow` is subscribed is said shown
- *   at once.
- * - **Its frames**. `frame.post` goes to the page's surface
- *   (`frame/post`); the surface's `frame/message` goes to the page's
- *   `frame.onMessage` subscriptions of that frame alone. A surface's
- *   `frame/read` is a file of its page's frame: from the extension's
- *   `page/` directory, read here, or from a directory one of its parts
- *   served for the surface's Workspace (`frames.ts`).
- * - **Close.** A surface's `page/event` `close`, or its port closing,
- *   closes its pages: `page.close` to the part, and the page is forgotten.
+ * The extensions' pages, between the `ui` part that renders each and the
+ * surface it is drawn on (`docs/extensions.md`, "Drawing a page, and its
+ * surfaces").
  */
 
+import type { ExtensionKey } from "../../model/page.js";
 import type { CommandsBroker } from "./commands.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { isRecord } from "../../model/record.js";
@@ -53,20 +25,16 @@ import { frameBase64, readConfined } from "../frames.js";
 import type { Caller } from "../../ipc/extensionAccess.js";
 import type { MemberServices } from "./subscriptions.js";
 import { isNoticeLevel } from "../../model/notice.js";
+import { badgeText } from "../../model/pageBadge.js";
 import type { SubscriptionView } from "./subscriptions.js";
 import type { BrokerFrames } from "./frames.js";
 
-/** What the pages need of the broker. */
 export interface PagesBroker
   extends Pick<MemberServices, "serve" | "publish">,
     Pick<CommandsBroker, "extension" | "workspace"> {
-  /** `text` without the secrets handed out: a part's own words can hold one. */
   masked(text: string): string;
-  /** Its `ui` part running for `workspace`'s page (started, approved, if need be). */
-  openUi(repository: string, workspace: WorkspaceId): Promise<void>;
-  /** The page of the caller's extension that is open in `workspace` shown there, with the keys, by main. */
+  openUi(repository: ExtensionKey, workspace: WorkspaceId): Promise<void>;
   showPage(caller: Caller, workspace: WorkspaceId): Promise<void>;
-  /** A file of a served directory (`BrokerFrames.read`), base64. */
   readonly readServed: BrokerFrames["read"];
 }
 
@@ -81,19 +49,20 @@ interface OpenPage {
   /** The surface's id for it. */
   readonly surfaceId: string;
   readonly surface: Surface;
-  readonly repository: string;
-  /** Its Workspace's facts, once main has said them: its part is told of it from then. */
+  readonly repository: ExtensionKey;
+  /**
+   * Its Workspace's facts, once main has said them: its part is told of it only
+   * then.
+   */
   info: OpenWorkspaceInfo | undefined;
   shown: boolean;
-  /** The `pages.onOpen` registrations told of it. */
+  /** The `pages.onOpen` registrations told of it, by the part's id. */
   readonly told: Set<string>;
-  /** Its part has drawn it. */
   drawn: boolean;
-  /** Its surface holds notices a part set (`page.setNotices`). */
-  noticed: boolean;
+  /** Its surface shows notices or a badge its part set. */
+  said: boolean;
 }
 
-/** Whether `one` is of the part that draws `page`: its extension's `ui` part. */
 function isItsPart(
   one: Pick<SubscriptionView, "repository" | "role">,
   page: OpenPage,
@@ -101,7 +70,6 @@ function isItsPart(
   return one.repository === page.repository && one.role === "ui";
 }
 
-/** The words `page.setNotices` refuses a set with. */
 const NOTICES_SHAPE =
   "page.setNotices takes a list of notices: each a unique key, a level of error or info, a summary, and optionally a detail, actions of a label and an action, and a close action";
 
@@ -109,7 +77,6 @@ function isText(value: unknown): value is string {
   return typeof value === "string" && value !== "";
 }
 
-/** `page.setNotices`'s set, checked whole: the surface draws only what passed. */
 export function checkedPageNotices(value: unknown): readonly PageNotice[] {
   if (!Array.isArray(value)) throw refused(NOTICES_SHAPE);
   const keys = new Set<string>();
@@ -151,19 +118,16 @@ const PAGE_EVENTS = {
   close: "page.onDidClose",
 } as const satisfies Record<PageEventParams["event"], ApiMemberName>;
 
-/** A page's subscriptions, its id their first argument. */
 const PAGE_SUBSCRIPTIONS: readonly ApiMemberName[] = [
   ...Object.values(PAGE_EVENTS),
   "frame.onMessage",
 ];
 
-/** One subscription of a `ui` part: its id is the part's own. */
-const subscriptionKey = (repository: string, id: string): string =>
+const subscriptionKey = (repository: ExtensionKey, id: string): string =>
   `${repository}\u0000${id}`;
 
 export class BrokerPages {
-  /** The Workspaces `repository` has a page open in. */
-  workspacesOf(repository: string): readonly WorkspaceId[] {
+  workspacesOf(repository: ExtensionKey): readonly WorkspaceId[] {
     return [
       ...new Set(
         [...this.#pages.values()]
@@ -175,7 +139,7 @@ export class BrokerPages {
 
   readonly #broker: PagesBroker;
   readonly #pages = new Map<string, OpenPage>();
-  /** `repository\0subscription` → the part's page id. */
+  /** The part's page id, by `subscriptionKey`. */
   readonly #subscriptions = new Map<string, string>();
   #next = 1;
 
@@ -237,16 +201,17 @@ export class BrokerPages {
       ) {
         throw refused("page.setBadge takes a number, a string or nothing");
       }
+      page.said = true;
       page.surface.rpc.notify("page/badge", {
         surfacePage: page.surfaceId,
-        badge,
+        badge: badge === null ? null : (badgeText(badge) ?? null),
       });
       return null;
     });
     broker.serve("page.setNotices", (caller, args) => {
       const page = this.#own(caller, args[0]);
       const notices = checkedPageNotices(args[1]);
-      page.noticed = notices.length > 0;
+      page.said = true;
       page.surface.rpc.notify("page/notices", {
         surfacePage: page.surfaceId,
         notices,
@@ -268,8 +233,8 @@ export class BrokerPages {
     });
     broker.serve("page.reveal", async (caller, args) => {
       const page = this.#own(caller, args[0]);
-      // Its pane's page is the repository's own; any other is drawn over
-      // the window while it is open (a status item's card): on screen.
+      // A pane's page has the repository as its id; any other is over the
+      // window while it is open (a status item's card), so on screen.
       if (page.surfaceId === page.repository)
         await this.#broker.showPage(caller, page.surface.workspace);
       page.surface.rpc.notify("page/reveal", {
@@ -280,7 +245,6 @@ export class BrokerPages {
     });
   }
 
-  /** A Workspace's port for its pages. */
   attach(rpc: RpcPeer, workspace: WorkspaceId): void {
     const surface: Surface = { rpc, workspace };
     rpc.handle("page/open", (params) => this.#open(surface, params));
@@ -296,6 +260,10 @@ export class BrokerPages {
         if (page.surface === surface) this.#close(page);
       }
     });
+  }
+
+  #isOpen(page: OpenPage): boolean {
+    return this.#pages.get(page.id) === page;
   }
 
   async #open(surface: Surface, params: PageOpenParams): Promise<null> {
@@ -316,20 +284,19 @@ export class BrokerPages {
       shown: false,
       told: new Set(),
       drawn: false,
-      noticed: false,
+      said: false,
     };
     // Held before anything is waited for, so a close meanwhile finds it.
     this.#pages.set(page.id, page);
     try {
       page.info = await this.#broker.workspace(surface.workspace);
-      if (this.#pages.get(page.id) !== page) return null;
+      if (!this.#isOpen(page)) return null;
       await this.#broker.openUi(extension.repository, surface.workspace);
     } catch (failure: unknown) {
       this.#pages.delete(page.id);
       throw failure;
     }
-    // Closed while it started: nothing to tell.
-    if (this.#pages.get(page.id) === page) this.#tell(page);
+    if (this.#isOpen(page)) this.#tell(page);
     return null;
   }
 
@@ -350,11 +317,10 @@ export class BrokerPages {
   }
 
   /**
-   * What `repository`'s pages of `workspace` asked in vain can be answered
-   * now: each on screen is said shown again, which is when a page asks for
-   * what it shows.
+   * Something the pages asked in vain can be answered now: each on screen is
+   * said shown again, which is when a page asks for what it shows.
    */
-  askAgain(repository: string, workspace: WorkspaceId): void {
+  askAgain(repository: ExtensionKey, workspace: WorkspaceId): void {
     for (const page of this.#pages.values())
       if (
         page.shown &&
@@ -364,7 +330,6 @@ export class BrokerPages {
         this.#publish(page, PAGE_EVENTS.show, []);
   }
 
-  /** A file of a page's frame: the extension's `page/`, or a served directory. */
   async #readFrame(
     surface: Surface,
     params: FrameReadParams,
@@ -415,11 +380,9 @@ export class BrokerPages {
     }
   }
 
-  /** `pages.open` to each registration of its extension not told of it yet. */
   #tell(page: OpenPage): void {
     const { info } = page;
     if (info === undefined) return;
-    const told = { any: false };
     this.#broker.publish(
       "pages.onOpen",
       [page.id, { ...info }],
@@ -427,12 +390,11 @@ export class BrokerPages {
         if (!isItsPart(s, page)) return false;
         if (page.told.has(s.id)) return false;
         page.told.add(s.id);
-        told.any = true;
         return true;
       },
       (failure) => {
         // Drawn, it is the part's to say; closed, nobody's.
-        if (page.drawn || this.#pages.get(page.id) !== page) return;
+        if (page.drawn || !this.#isOpen(page)) return;
         page.surface.rpc.notify("page/failed", {
           surfacePage: page.surfaceId,
           message: this.#broker.masked(failureText(failure)),
@@ -440,17 +402,25 @@ export class BrokerPages {
         });
       },
     );
-    // A part started again says its notices again: the last run's go.
-    if (told.any && page.noticed) {
-      page.noticed = false;
-      page.surface.rpc.notify("page/notices", {
-        surfacePage: page.surfaceId,
-        notices: [],
-      });
+  }
+
+  /**
+   * The `ui` part's run is over: its notices and badges go with it, and the
+   * next run, whose registrations have the same ids, is told every page.
+   */
+  ended(repository: ExtensionKey): void {
+    for (const page of this.#pages.values()) {
+      if (page.repository !== repository) continue;
+      page.told.clear();
+      if (!page.said) continue;
+      page.said = false;
+      const { rpc } = page.surface;
+      const surfacePage = page.surfaceId;
+      rpc.notify("page/notices", { surfacePage, notices: [] });
+      rpc.notify("page/badge", { surfacePage, badge: null });
     }
   }
 
-  /** Whether `s` is what `page` itself subscribed. */
   #hears(s: SubscriptionView, page: OpenPage): boolean {
     return (
       isItsPart(s, page) &&
@@ -475,7 +445,6 @@ export class BrokerPages {
     return undefined;
   }
 
-  /** The caller's own page, by the part's id. */
   #own(caller: Caller, id: JsonValue | undefined): OpenPage {
     const page = typeof id === "string" ? this.#pages.get(id) : undefined;
     if (

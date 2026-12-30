@@ -1,24 +1,7 @@
 /**
- * A float (`docs/language-servers.md` "Floats"), drawn as VS Code draws a
- * hover (`docs/decisions/editor.md`): the UI font, a widget with a border
- * and a shadow, prose as the conversation view's Markdown, code coloured by
- * Monaco's tokenizers in the editor's font. It is anchored at a text cell
- * of a window and sits above it, or below where there is no room.
- *
- * It opens unfocused: the editor keeps the keys. Focused (`K` again) it has
- * them (it carries `FLOAT_INPUT`, which the page's listeners let through):
- * `j k <C-d> <C-u> <C-f> <C-b> gg G` scroll, `y` copies, `<Esc>` `q` close
- * (`floatParts.ts` `floatKey`), and any other key is the text's: the float
- * goes and the key is typed there. Closing on an edit or a move, and
- * following its text, are `pageFloat.ts`'s.
- *
- * `Markdown` is the conversation view's, so it asks for what a conversation
- * can do (`ConversationActions`); the Editor can do two of them, copy and
- * report a failure. A link or a context menu is not one: the link's open
- * is a failure the person sees, and a menu is dismissed. A word spelled as
- * a path (`lsp/info`, `src/main.rs`) is asked about as the conversation
- * asks (`PathLinks`), and a float's answer is always "no file": it stays
- * text.
+ * A float (`docs/language-servers.md` "Floats"), drawn as VS Code draws a hover
+ * (`docs/decisions/editor.md`). Closing it on an edit or a move, and following
+ * its text, are `pageFloat.ts`'s.
  */
 
 import { whileAsked } from "../../shell/useReading";
@@ -65,18 +48,17 @@ import type { Size } from "../../model/geometry";
 import { markdownActions } from "./markdownActions";
 import { barsOf } from "../../shell/scrollRoom";
 import type { PageClipboard } from "./pageClipboard";
+import { PLAIN_TEXT } from "../../model/editorSettings";
 
-/** The class the focused float carries: the page's listeners let its events through. */
+/** The float's class: the page's listeners let its events through. */
 export const FLOAT_INPUT = "devhub-editor-float-input";
 
-/** What a float, or what is drawn in one, asks of the page. */
 export interface FloatPorts {
   readonly writeClipboard: PageClipboard["put"];
   /** A failure the person should see (the page's root handler). */
   readonly reportFailure: (error: unknown) => void;
 }
 
-/** Code, coloured by Monaco's tokenizers for `language` (a name or alias). */
 function Code({
   part: { language, text },
   ports,
@@ -87,14 +69,13 @@ function Code({
   const [html, setHtml] = useState<string | undefined>(undefined);
   const { reportFailure } = ports;
   useEffect(() => {
-    const id = resolveLanguage(language) ?? "plaintext";
+    const id = resolveLanguage(language) ?? PLAIN_TEXT;
     return whileAsked(
       monaco.editor.colorize(text, id, { tabSize: 4 }),
       setHtml,
       { say: reportFailure },
     );
   }, [language, text, reportFailure]);
-  // Until it is coloured the text is there, plain.
   return html === undefined ? (
     <pre className="mac-float-code devhub-editor-float-code" data-plain="">
       {text}
@@ -124,7 +105,6 @@ export function Float({
   readonly ports: FloatPorts;
   readonly onFocus: () => void;
   readonly onClose: () => void;
-  /** Keys that are the text's (`PageFloat.pass`). */
   readonly onPass: (keys: readonly Key[]) => void;
 }) {
   const el = useRef<HTMLDivElement>(null);
@@ -139,7 +119,7 @@ export function Float({
   const keys = useRef<FloatKeyState>(FLOAT_KEYS_START);
   const layout = useMemo(() => new BaseKeys(), []);
   const actions = useMemo(() => markdownActions(ports, "フロート"), [ports]);
-  // A path in a float links nothing (see the top).
+  // A float opens nothing, so a path in it links nothing.
   const links = useMemo(
     () => new PathLinks(NAMES_NO_FILE, ports.reportFailure),
     [ports],
@@ -238,7 +218,6 @@ export function Float({
           : placedAt(rect)
       }
       onKeyDown={onKeyDown}
-      // The pointer takes the keys to it, as a click in a hover does in VS Code.
       onMouseDown={onFocus}
     >
       <div

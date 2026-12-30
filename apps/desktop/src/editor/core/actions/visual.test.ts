@@ -1,8 +1,3 @@
-/**
- * `v V o gv {count}v`, `X D C R Y` and `:` in visual mode, with N cursors
- * too. Visual mode is entered with the keys, through the real entries.
- */
-
 import { describe, expect, it } from "vitest";
 import { vim } from "../vim.testKit";
 import { lastVisual } from "./visual";
@@ -50,7 +45,7 @@ describe("{count}v", () => {
     vim("|ab cd ef gh ij").keys("vlyw2vd").is("ab |f gh ij");
     vim("|a\nb\nc\nd\ne").keys("Vjyjj1Vd").is("a\nb\n|e");
     vim("|a\nb\nc\nd\ne\nf").keys("Vjyjj2Vd").is("a\n|b");
-    vim("ab|c\nde\nfg\nhi").keys("vjygg1vd").is("a|b\nfg\nhi");
+    vim("ab|c\nde\nfg\nhi").keys("vjygg1vd").is("ab|fg\nhi");
   });
 
   it("takes the amount from the last selection an operator acted on, not one left with <Esc>", () => {

@@ -1,8 +1,3 @@
-/**
- * The question of trust: one in the register for each Agent that waits, all on
- * one sheet, and what each way the sheet goes tells them.
- */
-
 import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import type { CheckedTrust, TrustItem } from "../../model/trust.js";
@@ -41,13 +36,12 @@ function server(name: string, required: boolean): TrustItem {
 	};
 }
 
-/** An Agent that needs `items` trusted, and closes with `gone`. */
 const asks = (
 	name: string,
 	items: readonly TrustItem[],
 	gone?: CancellationToken,
 ): TrustRequest => ({
-	asker: { waits: "agent", agentId: anAgentId(`id-${name}`), name },
+	asker: { kind: "agent", agentId: anAgentId(`id-${name}`), name },
 	items,
 	...(gone === undefined ? {} : { gone }),
 });
@@ -55,7 +49,6 @@ const asks = (
 const NO = { trusted: false };
 const YES = { trusted: true };
 
-/** The register, the window's modals and the sheet, as the app has them. */
 function world() {
 	const modals = new Modals({
 		modalsChanged: () => undefined,
@@ -85,7 +78,7 @@ function world() {
 		up,
 		changes: () => changes,
 		ask: (request: TrustRequest) => askTrust(questions, request),
-		/** The person answers the sheet as it was drawn: as it is now, unless given. */
+		/** The sheet as it was drawn: as it is now, unless given. */
 		answer: (checked: readonly CheckedTrust[], drawn = up()!.review) => {
 			sheet.answer(
 				drawn.sheetId,
@@ -111,8 +104,8 @@ describe("the question of trust", () => {
 			"/c",
 		]);
 		expect(entries?.[1]?.requesters).toEqual([
-			{ waits: "agent", agentId: "id-Reviewer", name: "Reviewer" },
-			{ waits: "agent", agentId: "id-Writer", name: "Writer" },
+			{ kind: "agent", agentId: "id-Reviewer", name: "Reviewer" },
+			{ kind: "agent", agentId: "id-Writer", name: "Writer" },
 		]);
 		answer([
 			{ key: "folder\0local\0/b" },
@@ -129,11 +122,11 @@ describe("the question of trust", () => {
 	it("asks for a folder's settings as for an Agent's start, with no Agent waiting on it", async () => {
 		const { ask, up, answer, questions } = world();
 		const reply = ask({
-			asker: { name: "the Editor", waits: "editor" },
+			asker: { name: "the Editor", kind: "editor" },
 			items: [folder("/a")],
 		});
 		expect(up()?.review.entries[0]?.requesters).toEqual([
-			{ name: "the Editor", waits: "editor" },
+			{ name: "the Editor", kind: "editor" },
 		]);
 		expect(questions.standing()[0]).toMatchObject({
 			cliRefusal: expect.stringContaining("pane answer") as string,
@@ -153,16 +146,16 @@ describe("the question of trust", () => {
 		void ask(asks("Reviewer", [folder("/a")]));
 		const build = { ...folder("/a"), because: [building("privileged")] };
 		const other = { ...folder("/a"), because: [building("a mount")] };
-		const asker = { name: "a build", waits: "build" } as const;
+		const asker = { name: "a build", kind: "build" } as const;
 		void ask({ asker, items: [build] });
-		// The same thing done, said again: once.
+		// The same thing done.
 		void ask({ asker, items: [structuredClone(build)] });
 		void ask({ asker, items: [other] });
 		expect(up()?.review.entries).toEqual([
 			{
 				item: { ...build, because: [...build.because, ...other.because] },
 				requesters: [
-					{ waits: "agent", agentId: "id-Reviewer", name: "Reviewer" },
+					{ kind: "agent", agentId: "id-Reviewer", name: "Reviewer" },
 					asker,
 				],
 			},
@@ -204,7 +197,7 @@ describe("the question of trust", () => {
 		expect(await Promise.all(waiting)).toEqual([no, no]);
 		void ask(asks("Reviewer", [folder("/a")]));
 		expect(up()?.id).not.toBe(cancelled.id);
-		// Cancelled a second time, it answers nothing of the one that is up.
+		// The person's press on the first sheet, again.
 		expect(() => {
 			answer([], cancelled.review);
 		}).toThrow(/not the one up/);
@@ -229,7 +222,6 @@ describe("the question of trust", () => {
 				answers: [first, undefined],
 			});
 			expect(trustAwaited(questions, anAgentId("id-Writer"))).toBeDefined();
-			// A sheet of its own: nothing done on the other is on it.
 			expect(up()?.id).not.toBe(drawn.id);
 			expect(up()?.review.entries.map(({ item }) => item.folder)).toEqual([
 				"/b",
@@ -267,6 +259,21 @@ describe("the question of trust", () => {
 		expect(() => {
 			answer([{ key: "folder\0local\0/a", parent: "/etc" }]);
 		}).toThrow(/not a folder the row/);
+		expect(up()).toBeDefined();
+	});
+
+	it("trusts no row that joined after the sheet the person answered was drawn", () => {
+		const { ask, sheet, up } = world();
+		void ask(asks("Reviewer", [folder("/a")]));
+		const { sheetId, entries } = up()!.review;
+		void ask(asks("Writer", [folder("/b")]));
+		expect(() => {
+			sheet.answer(
+				sheetId,
+				entries.map(({ item }) => item.key),
+				[{ key: "folder\0local\0/b" }],
+			);
+		}).toThrow(/no row/);
 		expect(up()).toBeDefined();
 	});
 

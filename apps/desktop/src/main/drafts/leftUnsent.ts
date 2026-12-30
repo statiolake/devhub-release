@@ -1,8 +1,7 @@
 /**
- * What the person had written to a task that has ended, said to them: an
- * answer or an instruction nobody can be given any more (`docs/drafts.md`).
- * Its words are in the notice, and its pictures, which are nowhere else when
- * they were pasted, in files for `UNSENT_KEPT_DAYS`.
+ * What the person had written to a task that has ended, said to them
+ * (`docs/drafts.md`). Its words are in the notice, and its pictures, which are
+ * nowhere else when they were pasted, in files for `UNSENT_KEPT_DAYS`.
  */
 
 import { imageBytes } from "./draftPictures.js";
@@ -15,52 +14,57 @@ import {
 	withDetail,
 	withSummary,
 } from "../../model/failure.js";
-import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
+import type { TaskId } from "../../model/ids.js";
+import { type TaskNumber, taskMark } from "../../model/orchestrationNumbers.js";
 import type { Task } from "../../model/tasks.js";
-import { escalationRef } from "../../model/raised.js";
 import { UNSENT_KEPT_DAYS } from "../orchestrator/personPictures.js";
 import type { Drafts } from "./drafts.js";
 
 export interface LeftUnsentPorts {
 	readonly drafts: Pick<Drafts, "endOf">;
-	/** The tasks on the board; undefined: it has not been told yet, and says nothing of what ended. */
+	/** Undefined: the board has not been told yet, and says nothing of what ended. */
 	readonly tasks: () => readonly Pick<Task, "id">[] | undefined;
-	/** Keep a task's pictures in files, and answer where each is. */
+	/** Of a task that ended; undefined: no record of it was kept. */
+	readonly numberOf: (task: TaskId) => TaskNumber | undefined;
+	/** Answers where each is. */
 	readonly keepPictures: (
-		task: TaskId,
+		task: TaskNumber | undefined,
 		pictures: readonly PictureUpload[],
 	) => readonly string[];
-	/** Tell the person, on every page there is; `key`: in place of what was said of the same draft. */
+	/** On every page there is; `key`: in place of what was said of the same draft. */
 	readonly say: (said: AppError, key: string) => void;
 }
 
-/** The board's tasks, or a draft of one, may have moved: what is left for a task that ended is said. */
+/** The board's tasks, or a draft of one, may have moved. */
 export function sayLeftUnsent(ports: LeftUnsentPorts): void {
 	const tasks = ports.tasks();
 	if (tasks === undefined) return;
 	const open = new Set(tasks.map((one) => one.id));
 	for (const left of ports.drafts.endOf(
-		(of) => "task" in of && !open.has(of.task),
+		(of) =>
+			(of.kind === "escalation" || of.kind === "instruction") &&
+			!open.has(of.taskId),
 	))
 		if (!saysNothing(left.words, left.pictures)) say(ports, left);
 }
 
 function say(ports: LeftUnsentPorts, { of, words, pictures }: BoardDraft) {
-	if (!("task" in of)) return;
-	const answers = of.kind === "escalation" ? of.escalation : undefined;
+	if (of.kind !== "escalation" && of.kind !== "instruction") return;
+	const answers = of.kind === "escalation";
+	const number = ports.numberOf(of.taskId);
 	ports.say(
 		{
 			...withDetail(
 				withSummary(
 					errorWireAt("operation_failed"),
-					`書きかけの${answers === undefined ? "指示" : "回答"}は送られていません。`,
+					`書きかけの${answers ? "回答" : "指示"}は送られていません。`,
 				),
 				[
-					`${taskMark(of.task)} が終わったため、${answers === undefined ? "送る相手がいません" : `${escalationRef(answers)} には回答できません`}。`,
+					`${number === undefined ? "タスク" : `${taskMark(number)} `}が終わったため、${answers ? "この質問には回答できません" : "送る相手がいません"}。`,
 					...(words === "" ? [] : [`書いてあった内容: ${words}`]),
 					...(pictures.length === 0
 						? []
-						: [picturesLeft(ports, of.task, pictures)]),
+						: [picturesLeft(ports, number, pictures)]),
 				].join("\n"),
 			),
 			actions: [],
@@ -71,7 +75,7 @@ function say(ports: LeftUnsentPorts, { of, words, pictures }: BoardDraft) {
 
 function picturesLeft(
 	{ keepPictures }: Pick<LeftUnsentPorts, "keepPictures">,
-	task: TaskId,
+	task: TaskNumber | undefined,
 	pictures: BoardDraft["pictures"],
 ): string {
 	const many = `添付していた画像 ${String(pictures.length)} 枚`;

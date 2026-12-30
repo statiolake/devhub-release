@@ -1,5 +1,3 @@
-/** What is kept of what was drawn (`kept.ts`): how much, and what is made anew. */
-
 import { describe, expect, it, vi } from "vitest";
 import { KeptDrawings } from "./kept";
 

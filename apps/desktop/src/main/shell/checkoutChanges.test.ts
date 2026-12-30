@@ -1,5 +1,3 @@
-/** The one reader of a checkout's changes, on a real repository. */
-
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { until } from "../../model/waiting.testKit.js";

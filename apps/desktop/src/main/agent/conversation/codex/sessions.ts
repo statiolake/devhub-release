@@ -1,11 +1,4 @@
-/**
- * Codex's sessions (its threads), as DevHub lists, previews and finds them.
- *
- * Codex answers `thread/list` on `app-server`, filtered to the Workspace's
- * directory. A short-lived app-server is started for the one question.
- */
-
-import { PROBE_LIMITS } from "../../../runtime/remoteScript.js";
+import { briefly } from "../../../runtime/briefly.js";
 import { newestFirst } from "../../../../model/pastSession.js";
 import { asRecord } from "../../../../model/record.js";
 import type { PastSession } from "../../../../model/pastSession.js";
@@ -21,12 +14,11 @@ import {
 	clippedLine,
 	mustAnswer,
 	type ProfileOnMachine,
+	repositoryAsked,
 } from "../sessionReading.js";
 import type { Runtime } from "../../../runtime/runtime.js";
 import type { ThreadSourceKind } from "./protocol/v2/ThreadSourceKind.js";
 import type { ThreadListParams } from "./protocol/v2/ThreadListParams.js";
-import { OperationDeadline } from "../../../terminal/command.js";
-import { CancellationToken } from "../../../terminal/ports.js";
 import { isWithin } from "../../../../model/pathWithin.js";
 import { stripSlashes } from "../../../../model/pathNames.js";
 import { Reader } from "./reader.js";
@@ -35,7 +27,6 @@ import { threadListResponse } from "./decode.js";
 import { SessionsUnreadable } from "../failures.js";
 import { worktreeNamedBy } from "../../../../model/worktrees.js";
 
-/** Where Codex keeps its state: `CODEX_HOME`, the profile's before the machine's. */
 export async function codexHome(
 	runtime: Runtime,
 	profile: SessionProfile,
@@ -48,10 +39,9 @@ export async function codexHome(
 }
 
 /**
- * The rollout Codex keeps of thread `$2` under its home `$1`: a file named
- * for it in one of the folders after them (`codexThreadFolders`), live or
- * archived. Each is one folder's listing, never a walk of the tree. Exit 0
- * with its path from there, 1 when there is none.
+ * `$1`: Codex's home; `$2`: the thread; the rest: the folders to look in
+ * (`codexThreadFolders`), each one folder's listing, never a walk of the tree.
+ * Exit 0 with its path from there, 1 when there is none.
  */
 const CODEX_ROLLOUT_SCRIPT = `cd "$1" 2>/dev/null || exit 1
 id=$2
@@ -64,7 +54,6 @@ done
 exit 1
 `;
 
-/** The rollout Codex keeps of thread `session`, live or archived; undefined when there is none. */
 export async function codexRollout(
 	at: ProfileOnMachine,
 	session: SessionId,
@@ -81,9 +70,7 @@ export async function codexRollout(
 			session,
 			...codexThreadFolders(session),
 		]),
-		deadline: OperationDeadline.in(15_000),
-		cancel: new CancellationToken(),
-		limits: PROBE_LIMITS,
+		...briefly(15_000),
 	});
 	if (answer.code === 1) return undefined;
 	mustAnswer(runtime, what, answer);
@@ -93,7 +80,6 @@ export async function codexRollout(
 /** How many threads the listing of a repository's removed worktrees looks through. */
 const LISTED_ACROSS = 200;
 
-/** The file Codex records the sessions it imported from another agent in. */
 const CODEX_IMPORT_LEDGER = "external_agent_session_imports.json";
 
 /**
@@ -108,10 +94,6 @@ const CODEX_IMPORT_LEDGER = "external_agent_session_imports.json";
  * `external-agent-migration/src/sessions/ledger.rs`). Those are not
  * sessions anybody ran in Codex, and the same conversation is already in the
  * list as the Claude session it came from, so the listings leave them out.
- *
- * A ledger that is not there is none imported; one that cannot be read or
- * parsed is treated the same, because it is a filter on a list, not a reason
- * to refuse the list.
  */
 export async function codexImportedThreads(
 	at: ProfileOnMachine,
@@ -124,12 +106,11 @@ export async function codexImportedThreads(
 		);
 		return text === undefined ? new Set() : importedThreadIds(text);
 	} catch {
-		// Not a swallow: absent or unreadable both mean nothing to leave out.
+		// Not a swallow: this is a filter on a list, not a reason to refuse the list.
 		return new Set();
 	}
 }
 
-/** The thread ids an import ledger's text names. Exported for its tests. */
 export function importedThreadIds(text: string): ReadonlySet<string> {
 	const ids = new Set<string>();
 	const records = asRecord(JSON.parse(text))?.["records"];
@@ -142,8 +123,8 @@ export function importedThreadIds(text: string): ReadonlySet<string> {
 }
 
 /**
- * The newest threads of those asked for. A repository's removed worktrees are
- * looked for among the newest threads of every directory.
+ * A repository's removed worktrees are looked for among the newest threads of
+ * every directory.
  */
 export async function listCodexSessions(
 	at: ProfileOnMachine,
@@ -160,15 +141,16 @@ export async function listCodexSessions(
 		imported.size > 0 && imported.size <= 100
 			? { excludedThreadIds: [...imported] }
 			: {};
-	const across = asked.scope === "here" && asked.repository !== undefined;
-	const cwds = across
-		? [
-				...new Set([
-					asked.cwd,
-					...asked.repository!.worktrees.map((worktree) => worktree.path),
-				]),
-			]
-		: asked.cwd;
+	const across = repositoryAsked(asked);
+	const cwds =
+		across !== undefined
+			? [
+					...new Set([
+						asked.cwd,
+						...across.worktrees.map((worktree) => worktree.path),
+					]),
+				]
+			: asked.cwd;
 	const list = (params: ThreadListParams) => ({
 		method: "thread/list",
 		params: {
@@ -224,7 +206,6 @@ function mergeListings(
 		.slice(0, SESSIONS_READ);
 }
 
-/** The threads a `thread/list` was answered with, as sessions. */
 const listedThreads = (answer: AppServerAnswer): readonly PastSession[] =>
 	threadListResponse(new Reader(undefined), granted(answer)).map((thread) => ({
 		id: thread.id,

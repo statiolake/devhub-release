@@ -1,26 +1,11 @@
 /**
- * `devhub:` links: a place inside DevHub, written the way a URL is.
- *
- * The orchestrator (and any agent) links to an agent, a workspace, a file, a
- * task, an escalation, the Orchestrator screen or a session the same way it links to
- * a web page — in an escalation's `--link`, in a Markdown body, in a chat
- * answer — and DevHub draws it as a chip that goes there. This module is the
- * one place the syntax is read and written; the CLI checks a link against
- * what is open (`main/cli/tell/verbs/link.ts`), and the pages resolve one
- * against the snapshot they draw (`resolveDevhubLink`).
- *
- * The syntax is `DEVHUB_LINK_FORMS`, every segment percent-encoded as a URI
- * component (`/` in a file path excepted).
- *
- * A file's path is written without its leading `/` (the one after `file` is
- * it): `/Users/me/app/src/a b.ts` at line 12 is
- * `devhub:file/Users/me/app/src/a%20b.ts:12`. A `:` in the path is `%3A`,
- * so a trailing `:12` or `:12:3` is always the position. `?` and `#` are not
- * part of any link and must be encoded too.
- *
- * Pure: no DOM, no Node. See `docs/orchestrator.md` (devhub: links).
+ * `devhub:` links: a place inside DevHub, written the way a URL is
+ * (`docs/orchestrator.md`, "Links: `devhub:`"). This module is the one place
+ * the syntax is read and written.
  */
 
+import { ok, refused, type Result } from "./result.js";
+import type { Task } from "./tasks.js";
 import type { BoardRef } from "./archive.js";
 import { onOneLine } from "./cutText.js";
 import { hasControlCharacter } from "./controlCharacters.js";
@@ -31,7 +16,7 @@ import type { Sent } from "./sent.js";
 import type { AgentSnapshot, WorkspaceSnapshot } from "./appModel.js";
 import type { DrawnAgent } from "./drawnAgent.js";
 import type { EscalationState, Escalation } from "./escalations.js";
-import { type TitledTask, parseTaskId, taskLabel } from "./orchestrationIds.js";
+import { parseTaskNumber, taskLabel } from "./orchestrationNumbers.js";
 import { Refusal } from "./refusal.js";
 import { nearestHolding } from "./pathWithin.js";
 import { baseName, stripSlashes, isPartName } from "./pathNames.js";
@@ -51,17 +36,16 @@ export type DevhubLink =
 
 export type DevhubLinkKind = DevhubLink["kind"];
 
-/** Whether what `link` names is of the board, and is in the archive once it is closed. */
+/** What is on the board, and in the archive once it is closed. */
 export const isArchived = (link: DevhubLink): link is BoardRef =>
   link.kind === "task" || link.kind === "escalation";
 
-export type DevhubLinkParse =
-  | { readonly ok: true; readonly link: DevhubLink }
-  | { readonly ok: false; readonly problem: string };
+export type DevhubLinkParse = Result<DevhubLink>;
 
-/** How each kind is written. */
+const AN_AGENT_ID = `エージェントの id か、${String(ID_PREFIX_MIN)} 文字以上の一意な先頭`;
+
 const FORMS: Readonly<Record<DevhubLinkKind, string>> = {
-  agent: `devhub:agent/<エージェントの id か、${String(ID_PREFIX_MIN)} 文字以上の一意な先頭>`,
+  agent: `devhub:agent/<${AN_AGENT_ID}>`,
   workspace: "devhub:workspace/<ワークスペースの id か名前>",
   file: "devhub:file/<先頭の / を除いた絶対パス>[:行[:列]]",
   task: "devhub:task/<id>",
@@ -70,7 +54,6 @@ const FORMS: Readonly<Record<DevhubLinkKind, string>> = {
   session: "devhub:session/<セッション id>",
 };
 
-/** What is valid, one form a line: for a refusal to list. */
 export const DEVHUB_LINK_FORMS: readonly string[] = Object.values(FORMS);
 
 const DEVHUB_LINK_KINDS = Object.keys(FORMS) as readonly DevhubLinkKind[];
@@ -78,10 +61,7 @@ const DEVHUB_LINK_KINDS = Object.keys(FORMS) as readonly DevhubLinkKind[];
 /** The longest link followed: a file's path, percent-encoded, with room. */
 export const MAX_LINK_LENGTH = 8192;
 
-/**
- * The `devhub:` links a Markdown body makes: `[text](devhub:…)`,
- * `[text](<devhub:…>)` and `<devhub:…>`.
- */
+/** `[text](devhub:…)`, `[text](<devhub:…>)` and `<devhub:…>`. */
 export function devhubLinksIn(markdown: string): readonly string[] {
   const found: string[] = [];
   for (const match of markdown.matchAll(
@@ -91,7 +71,7 @@ export function devhubLinksIn(markdown: string): readonly string[] {
   return found;
 }
 
-/** Whether `text` is written as a `devhub:` link at all (valid or not). */
+/** Whether it is one, valid or not. */
 export function isDevhubLink(text: string): boolean {
   return text.slice(0, DEVHUB_SCHEME.length).toLowerCase() === DEVHUB_SCHEME;
 }
@@ -109,7 +89,7 @@ class LinkProblem extends Refusal {}
 const noSuchKind = (kind: string): LinkProblem =>
   new LinkProblem(`devhub:${kind} という種類の devhub: リンクはありません。`);
 
-/** A file as it is typed with the place in it, `path[:line[:column]]`; refused with a line or a column 0. */
+/** A file as it is typed with the place in it: `path[:line[:column]]`. */
 export function readFilePosition(typed: string): Omit<EditorFileAt, "end"> {
   const at = /^(.*?):(\d{1,7})(?::(\d{1,7}))?$/su.exec(typed);
   if (at === null) return { path: typed };
@@ -143,6 +123,9 @@ function parseFile(rest: string): DevhubLink {
     ...at,
   };
 }
+
+const idWanted = (kind: string, noun: string): string =>
+  `devhub:${kind}/ には${noun}の id (12) を付けてください。`;
 
 function parseOrThrow(text: string): DevhubLink {
   if (!isDevhubLink(text))
@@ -180,7 +163,7 @@ function parseOrThrow(text: string): DevhubLink {
       const agent = decode(rest, "エージェント");
       if (!isIdOrPrefix(agent))
         throw new LinkProblem(
-          `devhub:agent/ にはエージェントの id か、その ${String(ID_PREFIX_MIN)} 文字以上を付けてください。`,
+          `devhub:agent/ には${AN_AGENT_ID}を付けてください。`,
         );
       return { kind: "agent", agent: agent.toLowerCase() };
     }
@@ -197,20 +180,16 @@ function parseOrThrow(text: string): DevhubLink {
     case "file":
       return parseFile(rest);
     case "task": {
-      const id = parseTaskId(sharp(rest).replace(/^%25/u, "%"));
-      if (id === undefined)
-        throw new LinkProblem(
-          "devhub:task/ にはタスクの id (12) を付けてください。",
-        );
-      return { kind: "task", id };
+      const number = parseTaskNumber(sharp(rest).replace(/^%25/u, "%"));
+      if (number === undefined)
+        throw new LinkProblem(idWanted("task", "タスク"));
+      return { kind: "task", number };
     }
     case "escalation": {
       const named = readRaised(sharp(rest), "escalation");
       if (named === undefined)
-        throw new LinkProblem(
-          "devhub:escalation/ にはエスカレーションの id (12) を付けてください。",
-        );
-      return { kind: "escalation", id: named.id };
+        throw new LinkProblem(idWanted("escalation", "エスカレーション"));
+      return { kind: "escalation", number: named.number };
     }
     case "session": {
       const session = decode(rest, "セッション");
@@ -225,43 +204,36 @@ function parseOrThrow(text: string): DevhubLink {
   }
 }
 
-/** Read a `devhub:` link, or say what is wrong with it. */
 export function parseDevhubLink(text: string): DevhubLinkParse {
   try {
-    return { ok: true, link: parseOrThrow(text.trim()) };
+    return ok(parseOrThrow(text.trim()));
   } catch (error: unknown) {
-    if (error instanceof LinkProblem)
-      return { ok: false, problem: error.message };
+    if (error instanceof LinkProblem) return refused(error.message);
     throw error;
   }
 }
 
-/** The link `parsed` read of `text`; refused where it is none. */
 export function linkRead(text: string, parsed: DevhubLinkParse): DevhubLink {
-  if (!parsed.ok) throw notALink(text, parsed.problem);
-  return parsed.link;
+  if (parsed.kind === "refused") throw notALink(text, parsed.refusal);
+  return parsed.value;
 }
 
-/** That `text` is no `devhub:` link, for `problem` (`DevhubLinkParse`). */
+export const NOT_A_LINK = "は devhub: リンクとして読めません";
+
 export function notALink(text: string, problem: string): Refusal {
-  return new Refusal(
-    `${text} は devhub: リンクとして読めません: ${problem}`,
-    `${text} は devhub: リンクとして読めません。`,
-  );
+  const said = `${text} ${NOT_A_LINK}`;
+  return new Refusal(`${said}: ${problem}`, `${said}。`);
 }
 
 /**
- * A link as the system hands it to DevHub from outside — a click in Slack,
- * Notes or a browser (`main/shell/openFromUrl.ts`) — read as the link it is.
+ * A link as the system hands it to DevHub from outside: a click in Slack, Notes
+ * or a browser.
  *
- * The canonical spelling has no `//` (`devhub:agent/<id>`), and that is the
- * only spelling `parseDevhubLink` reads: inside DevHub a link is written by
- * DevHub or by `devhub --tell link`. Outside it, a person may have typed
- * `devhub://agent/<id>` — the shape a URL "usually" has, and the one some
- * apps only make clickable — and an app may add a slash at the end. Both are
- * the same place, so here, and only here, the slashes after the scheme and
- * the trailing ones are let go of before it is read; what is not a link
- * after that is refused the way any other is.
+ * There a person may have typed `devhub://agent/<id>` — the shape a URL
+ * "usually" has, and the one some apps only make clickable — and an app may add
+ * a slash at the end. Both are the same place, so here, and only here, the
+ * slashes after the scheme and the trailing ones are let go of before it is
+ * read.
  */
 export function parseExternalDevhubUrl(url: string): DevhubLinkParse {
   const text = url.trim();
@@ -274,11 +246,8 @@ export function parseExternalDevhubUrl(url: string): DevhubLinkParse {
 }
 
 /**
- * The link as Markdown, `[name](devhub:…)`: what Copy Markdown Link
- * puts on the clipboard, for a task's body, a note, a chat. The name is the
- * place's own (an agent's display name), with Markdown's brackets and
- * backslash escaped and its whitespace one space, so a name cannot end the
- * link early; an empty one is the link itself.
+ * The name is escaped and on one line, so it cannot end the link early; an
+ * empty one is the link itself.
  */
 export function markdownDevhubLink(name: string, link: DevhubLink): string {
   const href = formatDevhubLink(link);
@@ -286,12 +255,11 @@ export function markdownDevhubLink(name: string, link: DevhubLink): string {
   return `[${text === "" ? href : text}](${href})`;
 }
 
-/** A path segment: a URI component, with `:` (the position's mark) encoded too. */
+/** `:`, the position's mark, is encoded too. */
 function encodeSegment(segment: string): string {
   return encodeURIComponent(segment).replace(/:/gu, "%3A");
 }
 
-/** The canonical spelling of a link: what `parseDevhubLink` reads back as `link`. */
 export function formatDevhubLink(link: DevhubLink): string {
   switch (link.kind) {
     case "agent":
@@ -307,9 +275,9 @@ export function formatDevhubLink(link: DevhubLink): string {
       return `${DEVHUB_SCHEME}file/${path}${positionSuffix(link.line, link.column)}`;
     }
     case "task":
-      return `${DEVHUB_SCHEME}task/${String(link.id)}`;
+      return `${DEVHUB_SCHEME}task/${String(link.number)}`;
     case "escalation":
-      return `${DEVHUB_SCHEME}escalation/${String(link.id)}`;
+      return `${DEVHUB_SCHEME}escalation/${String(link.number)}`;
     case "orchestrator":
       return `${DEVHUB_SCHEME}orchestrator`;
     case "session":
@@ -323,9 +291,6 @@ export function positionSuffix(line?: number, column?: number): string {
   return `:${String(line)}${column === undefined ? "" : `:${String(column)}`}`;
 }
 
-// --- resolving against what is open -------------------------------------------
-
-/** What a link is resolved against, of a row as a page has it. */
 export interface LinkableAgent
   extends Sent<AgentSnapshot, Record<"id" | "name", true>> {
   readonly drawn: Pick<DrawnAgent, "status">;
@@ -341,17 +306,17 @@ export interface LinkableWorkspace
   readonly agents: readonly LinkableAgent[];
 }
 
+export type LinkableTask = Pick<Task, "id" | "number" | "title">;
+
 export interface LinkableEscalation
-  extends Pick<Escalation, "id" | "taskId" | "title"> {
-  /** As the board says it (`EscalationWire.state`). */
+  extends Pick<Escalation, "number" | "taskId" | "title"> {
   readonly state: EscalationState;
 }
 
 export interface LinkPlaces {
   readonly workspaces: readonly LinkableWorkspace[];
-  readonly tasks: readonly TitledTask[];
+  readonly tasks: readonly LinkableTask[];
   readonly escalations: readonly LinkableEscalation[];
-  /** Whether there is an Orchestrator row to go to. */
   readonly orchestrator: boolean;
 }
 
@@ -365,20 +330,18 @@ export type ResolvedLink =
   | (Extract<DevhubLink, { kind: "file" }> & {
       readonly workspace: LinkableWorkspace;
     })
-  | { readonly kind: "task"; readonly task: TitledTask }
+  | { readonly kind: "task"; readonly task: LinkableTask }
   | {
       readonly kind: "escalation";
       readonly escalation: LinkableEscalation;
       /** Its task: where it is read. */
-      readonly task: TitledTask;
+      readonly task: LinkableTask;
     }
   /** A session's is resolved later, by asking main which agent runs it. */
   | Extract<DevhubLink, { kind: "orchestrator" | "session" }>;
 
-export type LinkResolution =
-  | { readonly found: true; readonly target: ResolvedLink }
-  /** `reason`: a whole sentence. */
-  | { readonly found: false; readonly reason: string };
+/** Refused in a whole sentence. */
+export type LinkResolution = Result<ResolvedLink>;
 
 /**
  * The open Workspace a file belongs to: the one whose root is its nearest
@@ -396,7 +359,6 @@ export function owningWorkspace<W extends { readonly root: string }>(
   );
 }
 
-/** Where a link leads in what is open now, or why it leads nowhere. */
 export function resolveDevhubLink(
   link: DevhubLink,
   places: LinkPlaces,
@@ -409,15 +371,12 @@ export function resolveDevhubLink(
       );
       const one = onlyNamed(all, link.agent, (each) => each.id);
       return one === undefined
-        ? { found: false, reason: "このエージェントは開いていません。" }
-        : {
-            found: true,
-            target: {
-              kind: "agent",
-              agent: one.agent,
-              workspace: one.workspace,
-            },
-          };
+        ? refused("このエージェントは開いていません。")
+        : ok({
+            kind: "agent",
+            agent: one.agent,
+            workspace: one.workspace,
+          });
     }
     case "workspace": {
       const workspace = onlyNamed(
@@ -427,8 +386,8 @@ export function resolveDevhubLink(
         (one) => one.label === link.workspace,
       );
       return workspace === undefined
-        ? { found: false, reason: "このワークスペースは開いていません。" }
-        : { found: true, target: { kind: "workspace", workspace } };
+        ? refused("このワークスペースは開いていません。")
+        : ok({ kind: "workspace", workspace });
     }
     case "file": {
       const workspace = owningWorkspace(
@@ -437,41 +396,39 @@ export function resolveDevhubLink(
         onThisMac,
       );
       return workspace === undefined
-        ? {
-            found: false,
-            reason: "このファイルを含むワークスペースが開いていません。",
-          }
-        : { found: true, target: { ...link, workspace } };
+        ? refused("このファイルを含むワークスペースが開いていません。")
+        : ok({ ...link, workspace });
     }
     case "task": {
-      const task = places.tasks.find((one) => one.id === link.id);
+      const task = places.tasks.find((one) => one.number === link.number);
       return task === undefined
-        ? { found: false, reason: "このタスクはありません。" }
-        : { found: true, target: { kind: "task", task } };
+        ? refused("このタスクはありません。")
+        : ok({ kind: "task", task });
     }
     case "escalation": {
-      const escalation = places.escalations.find((one) => one.id === link.id);
+      const escalation = places.escalations.find(
+        (one) => one.number === link.number,
+      );
       const task =
         escalation === undefined
           ? undefined
           : places.tasks.find((one) => one.id === escalation.taskId);
       return escalation === undefined || task === undefined
-        ? { found: false, reason: "このエスカレーションはありません。" }
-        : { found: true, target: { kind: "escalation", escalation, task } };
+        ? refused("このエスカレーションはありません。")
+        : ok({ kind: "escalation", escalation, task });
     }
     case "orchestrator":
       return places.orchestrator
-        ? { found: true, target: { kind: "orchestrator" } }
-        : { found: false, reason: "Orchestrator がありません。" };
+        ? ok({ kind: "orchestrator" })
+        : refused("Orchestrator がありません。");
     case "session":
-      return { found: true, target: link };
+      return ok(link);
   }
 }
 
 /**
- * The canonical link to a place that was found — by its id, whatever the
- * link that found it said (a prefix, a workspace's name): what Copy Link
- * copies, so a copied link goes on naming the same thing.
+ * By its id, whatever the link that found it said (a prefix, a workspace's
+ * name), so a copied link goes on naming the same thing.
  */
 export function linkToTarget(target: ResolvedLink): DevhubLink {
   switch (target.kind) {
@@ -487,9 +444,9 @@ export function linkToTarget(target: ResolvedLink): DevhubLink {
         ...(target.column === undefined ? {} : { column: target.column }),
       };
     case "task":
-      return { kind: "task", id: target.task.id };
+      return { kind: "task", number: target.task.number };
     case "escalation":
-      return { kind: "escalation", id: target.escalation.id };
+      return { kind: "escalation", number: target.escalation.number };
     case "orchestrator":
       return { kind: "orchestrator" };
     case "session":
@@ -497,7 +454,6 @@ export function linkToTarget(target: ResolvedLink): DevhubLink {
   }
 }
 
-/** What a place is called, as its chip names it: a Markdown link's text. */
 export function linkTargetName(target: ResolvedLink): string {
   switch (target.kind) {
     case "agent":

@@ -1,6 +1,6 @@
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { isItemOpen } from "../../model/github.js";
-import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
+import type { TaskId } from "../../model/ids.js";
 import type { ShownHeads } from "../../model/escalations.js";
 import { failureText } from "../../model/failure.js";
 import type { Task } from "../../model/tasks.js";
@@ -9,9 +9,8 @@ import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { TaskCards } from "./taskCards.js";
 
 export interface CardHeadsPorts extends Pick<OrchestratorLoop, "observe"> {
-	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "branchHeads" | "log">;
-	readonly store: Pick<TaskStore, "fillOwnHead" | "tasks">;
+	readonly store: Pick<TaskStore, "taskMark" | "fillOwnHead" | "tasks">;
 	readonly cards: Pick<TaskCards, "taskPull" | "cardState">;
 }
 
@@ -20,12 +19,9 @@ export class CardHeads {
 	constructor(private readonly ports: CardHeadsPorts) {}
 
 	/**
-	 * Each open task's member worktree HEAD, read by git when a turn of one
-	 * of its agents ends (`branchHeads`, "HEAD"): part of the nag's
-	 * fingerprint, so a commit the member made counts as the task moving.
-	 * Not kept: read once before the task is first judged (`readHeads`),
-	 * since a head not read is not a head that moved (`notReadKinds`).
-	 * Null: git has none, or could not say.
+	 * Each open task's member worktree HEAD (`branchHeads`, "HEAD"): part of the
+	 * nag's fingerprint. In memory alone (`readHeads`). Null: git has none, or
+	 * could not say.
 	 */
 	readonly #localHeads = new Map<TaskId, string | null>();
 
@@ -63,9 +59,9 @@ export class CardHeads {
 				},
 				(error: unknown) => {
 					this.ports.host.log(
-						`[loop] ${taskMark(id)}: its worktree's HEAD could not be read: ${failureText(error)}`,
+						`[loop] ${this.ports.store.taskMark(id)}: its worktree's HEAD could not be read: ${failureText(error)}`,
 					);
-					// The one read before stands: not read is not moving.
+					// The one read before stands.
 					if (last() && !this.#localHeads.has(id))
 						this.#localHeads.set(id, null);
 				},
@@ -79,11 +75,10 @@ export class CardHeads {
 
 	/**
 	 * Where `task`'s pull request is as a question about it is shown
-	 * (`Escalation.shownHeads`), off what is read already; undefined: it
-	 * links none, one merged or closed already (no question is about it any
-	 * more: `Escalations.withdrawSettled`), or its head is not read yet. The question never waits for
-	 * the member's `HEAD`: being read (`readHead`), it is filled in when git
-	 * answers.
+	 * (`Escalation.shownHeads`), off what is read already; undefined: it links
+	 * none, one merged or closed already (no question is about it any more:
+	 * `Escalations.withdrawSettled`), or its head is not read yet. The member's
+	 * `HEAD` being read (`readHead`), it is filled in when git answers.
 	 */
 	shownHeads(task: Task): ShownHeads | undefined {
 		const pull = this.ports.cards.taskPull(task);
@@ -107,18 +102,15 @@ export class CardHeads {
 		return this.#localHeads.get(id) ?? null;
 	}
 
-	/** Whether task `id`'s head is being read. */
 	reading(id: TaskId): boolean {
 		return this.#headReads.has(id);
 	}
 
-	/** Only what an open task holds is kept. */
 	keep(open: (id: TaskId) => boolean): void {
 		for (const id of [...this.#localHeads.keys()])
 			if (!open(id)) this.#localHeads.delete(id);
 	}
 
-	/** What it holds by task (`OrchestratorService.retainedCounts`). */
 	retained(): Readonly<Record<string, number>> {
 		return {
 			localHeads: this.#localHeads.size,

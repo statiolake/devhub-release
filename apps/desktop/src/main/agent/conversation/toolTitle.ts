@@ -1,10 +1,8 @@
 /**
- * A tool call's title, `Tool: what it does`, for any CLI: the tool's name, and
- * the one argument that says what this call does — the first of `TELLING` it
- * has, else its first argument in words — so a transcript of calls to tools
- * DevHub has never heard of still reads as what they did, not as a wall of
- * their names. A CLI whose tools DevHub knows says which argument that is
- * (`claude/tools.ts`).
+ * A tool call's title, `Tool: what it does`, for any CLI, so a transcript of
+ * calls to tools DevHub has never heard of still reads as what they did, not as
+ * a wall of their names. A CLI whose tools DevHub knows says which argument
+ * that is (`claude/tools.ts`).
  */
 
 import { firstSaid } from "../../../model/cutText.js";
@@ -43,7 +41,6 @@ export function toolTitle(name: string, input: JsonObject): CallTitle {
 	);
 }
 
-/** An MCP server's tool is named by both. */
 export function mcpToolTitle(
 	server: string,
 	tool: string,
@@ -56,10 +53,8 @@ export function titled(name: string, what: string | undefined): CallTitle {
 	return what === undefined ? { target: name } : { verb: name, target: what };
 }
 
-/** The arguments by which a tool is given its file or folder. */
 const PATHS = ["file_path", "notebook_path", "path"] as const;
 
-/** The command a call runs, else the file or folder it is given, whichever CLI made it. */
 export function callTarget(input: JsonValue): CallTarget | undefined {
 	if (!isJsonObject(input)) return undefined;
 	const given = input;
@@ -72,7 +67,7 @@ export function callTarget(input: JsonValue): CallTarget | undefined {
 	return undefined;
 }
 
-/** A value's first line, when it is words. */
+/** Undefined: it is not words. */
 export function firstLine(value: JsonValue | undefined): string | undefined {
 	if (typeof value !== "string") return undefined;
 	return firstSaid(value) || undefined;

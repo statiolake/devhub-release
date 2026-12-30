@@ -39,31 +39,17 @@ type Source<T extends SourceType> = { readonly type: T } & TableValues<{
 export type FilesystemSource = Source<"filesystem">;
 export type CommandSource = Source<"command">;
 
-/**
- * One folder, named by today's date: `~/workspace/daily/YYYY/MMDD`.
- *
- * The tokens and their meanings are in `model/dateTemplate.ts`. There is no
- * depth and no walk, because there is nothing to search: the template names
- * exactly one folder, and that folder is today's.
- *
- * `create_if_missing` is what makes it useful on the day it matters. A daily
- * folder does not exist until something makes it, and the moment a person
- * wants it is the moment before it exists — so the row is offered anyway, and
- * choosing it makes the folder. Turned off, the source is simply silent on any
- * day the folder is not there yet.
- */
+/** One folder, named by today's date (`model/dateTemplate.ts`). */
 export type DateSource = Source<"date">;
 
 export type WorkspaceSource = FilesystemSource | CommandSource | DateSource;
 
 export type WorkspaceKind = FilesystemSource["kinds"][number];
 
-/** The deepest level a filesystem source looks at: its shallowest, where it says none. */
 export function deepestOf(source: FilesystemSource): number {
   return source.max_depth ?? source.min_depth;
 }
 
-/** Why the values each key of `source` takes are refused together. */
 function sourceRefusal(source: WorkspaceSource): ValueRefusal | undefined {
   if (source.type === "filesystem") {
     return deepestOf(source) < source.min_depth
@@ -71,13 +57,8 @@ function sourceRefusal(source: WorkspaceSource): ValueRefusal | undefined {
       : undefined;
   }
   if (source.type !== "date") return undefined;
-  // What can be wrong of a template without knowing what day it is. Taking
-  // the rest of the path literally instead would offer a folder nobody named.
   if (!dateTemplateBracketsBalance(source.path))
     return { code: "invalid_date_template", at: ["path"] };
-  // A segment that is a word with a token hiding in it expands into something
-  // else entirely, and all the picker can say afterwards is that a folder is
-  // not there.
   const ambiguity = dateTemplateAmbiguity(source.path);
   return ambiguity === undefined
     ? undefined
@@ -88,9 +69,9 @@ function sourceRefusal(source: WorkspaceSource): ValueRefusal | undefined {
       };
 }
 
-/** A source of `type`, as a table of its own keys. */
 function tableOf(type: SourceType): TableKeys {
   return {
+    kind: "table",
     keys: {
       type: SOURCE_KEYS.type,
       ...Object.fromEntries(TAKES[type].map((key) => [key, SOURCE_KEYS[key]])),
@@ -99,9 +80,10 @@ function tableOf(type: SourceType): TableKeys {
   };
 }
 
-/** A source: its `type` says which keys it has. */
 const SOURCE: OwnValue<WorkspaceSource> = {
+  kind: "own",
   keysSaid: {
+    kind: "table",
     keys: Object.fromEntries(
       Object.entries(SOURCE_KEYS).map(([key, one]) => {
         const types = Object.entries(TAKES)
@@ -143,9 +125,10 @@ const SOURCE: OwnValue<WorkspaceSource> = {
  * have been added yet.
  */
 export const WORKSPACE_SOURCES = {
+  kind: "list",
   name: "workspace_sources",
   header: "[[workspace_sources]]",
-  docs: "README.md",
+  docs: "docs/window-and-pages.md#what-the-open-workspace-picker-offers",
   entry: SOURCE,
   rule: idsDiffer,
 } as const satisfies ConfigPart;

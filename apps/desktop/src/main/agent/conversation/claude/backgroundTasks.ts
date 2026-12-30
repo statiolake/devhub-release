@@ -1,13 +1,17 @@
 /**
  * What a Claude Code CLI has working beside the turn, and what the turn waits
- * on that could go there: background commands, subagents, teammates and
- * workflows, each tied to the call that started it. The CLI tells of them on
- * lines of several kinds, in no fixed order; `report` and `reportForeground`
- * make the transcript's lists of them after each line
- * (`Transcript.backgroundTasks`, `Transcript.foregroundTasks`), and each
- * task's news stands on its call.
+ * on that could go there. The CLI tells of them on lines of several kinds, in
+ * no fixed order.
  */
 
+import {
+	isRunning,
+	type EntryId,
+	type ForegroundTask,
+	type RunningTask,
+	type RunningTaskKind,
+	type StartedWorkState,
+} from "../../../../model/conversation.js";
 import { sameList } from "../../../../model/sameList.js";
 import { foldWorkflow } from "./workflow.js";
 import {
@@ -19,13 +23,6 @@ import { toolEntryId } from "./toolCalls.js";
 import type { ClaudeLine, UserBlock } from "./decode.js";
 import type { TranscriptWriter } from "../transcriptWriter.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
-import type {
-	EntryId,
-	ForegroundTask,
-	RunningTask,
-	RunningTaskKind,
-	StartedWorkState,
-} from "../../../../model/conversation.js";
 
 type ListedTask = Extract<
 	ClaudeLine,
@@ -64,10 +61,7 @@ export class BackgroundTasks {
 
 	/**
 	 * The work the turn waits on that the CLI registered as a task of its own
-	 * (`task_started` with `is_backgrounded: false`: a foreground Bash command
-	 * once it has run 2 s, a foreground subagent), by task id, with its call.
-	 * It leaves when the CLI says it moved to the background or ended;
-	 * `reportForeground` makes the rest the transcript's.
+	 * (docs/agent-gui.md, "Run in Background"), by task id, with its call.
 	 */
 	private readonly foreground = new Map<string, EntryId>();
 
@@ -76,8 +70,7 @@ export class BackgroundTasks {
 
 	/**
 	 * The tasks the CLI last said it has working in the background
-	 * (`background_tasks_changed`), which `report` makes the
-	 * transcript's.
+	 * (`background_tasks_changed`).
 	 */
 	private background: readonly ListedTask[] = [];
 
@@ -91,23 +84,17 @@ export class BackgroundTasks {
 
 	constructor(private readonly writer: TranscriptWriter) {}
 
-	/** The call spawned teammate `name`. */
 	spawnedTeammate(name: string, call: EntryId): void {
 		this.teammates.set(name, call);
 	}
 
 	/**
-	 * What works in the background, as the transcript has it, after each line:
-	 * each task the CLI lists, with the call that started it once a task event
-	 * or the call's result has named it, and each teammate at work that the
-	 * list does not already name. A subagent that sits idle waiting to be told
-	 * something is not working, whatever the list says. Re-read after every
-	 * line, because the list, the call a task belongs to and a subagent's state
-	 * each arrive on lines of their own, in no fixed order.
+	 * `Transcript.backgroundTasks` after each line: each task the CLI lists, and
+	 * each teammate at work that the list does not already name. A subagent that
+	 * sits idle is not working, whatever the list says.
 	 *
-	 * With no turn running (`atRest`), what ended and the Agent has not been
-	 * told of is there too (`untold`): the CLI is about to start a turn on it,
-	 * and says nothing of a turn until the model answers.
+	 * With no turn running (`atRest`), what ended and the Agent has not been told
+	 * of is there too (`untold`): the CLI is about to start a turn on it.
 	 */
 	report(atRest = !this.writer.running): void {
 		const tasks: Omit<RunningTask, "startedAt">[] = [];
@@ -124,7 +111,6 @@ export class BackgroundTasks {
 				kind: TASK_KINDS.get(task.taskType) ?? "other",
 				title: task.description,
 				call: tool?.id,
-				// The SDK's `stop_task` stops any task the CLI lists.
 				stoppable: ended ? { reason: TASK_ENDED } : true,
 				...(ended ? { ended } : {}),
 			});
@@ -160,9 +146,12 @@ export class BackgroundTasks {
 		);
 	}
 
-	/** The CLI's whole list of what works in the background, as it now is. */
+	private listedNow(): ReadonlySet<string> {
+		return new Set(this.background.map((each) => each.claudeTask));
+	}
+
 	listed(tasks: readonly ListedTask[]): void {
-		const before = new Set(this.background.map((each) => each.claudeTask));
+		const before = this.listedNow();
 		for (const task of tasks) {
 			const known = before.has(task.claudeTask)
 				? this.runs.get(task.claudeTask)
@@ -197,7 +186,7 @@ export class BackgroundTasks {
 	 *   all at once there (`session_state`).
 	 */
 	settle(): void {
-		const listed = new Set(this.background.map((each) => each.claudeTask));
+		const listed = this.listedNow();
 		for (const [id, { task, end }] of this.runs) {
 			if (listed.has(id)) continue;
 			if (
@@ -210,27 +199,24 @@ export class BackgroundTasks {
 		}
 	}
 
-	/** The CLI said whether it has nothing left to do. */
 	rested(idle: boolean): void {
 		this.saysRest = true;
 		if (!idle) return;
-		const listed = new Set(this.background.map((each) => each.claudeTask));
+		const listed = this.listedNow();
 		for (const id of [...this.runs.keys()])
 			if (!listed.has(id)) this.runs.delete(id);
 	}
 
 	/**
-	 * What the turn waits on that the CLI can move to the background, after
-	 * each line: each foreground task whose call is still running, in a turn
-	 * that runs, and which the CLI does not already list in the background.
-	 * A call's result can come before the task's own end, so the call is read
-	 * each time rather than trusted to have said.
+	 * `Transcript.foregroundTasks` after each line. A call's result can come
+	 * before the task's own end, so the call is read each time rather than trusted
+	 * to have said.
 	 */
 	reportForeground(): void {
 		const tasks: ForegroundTask[] = [];
 		if (this.writer.running) {
 			for (const [id, call] of this.foreground) {
-				if (this.writer.tool(call)?.status !== "running") continue;
+				if (!isRunning(this.writer.tool(call))) continue;
 				if (this.background.some((each) => each.claudeTask === id)) continue;
 				tasks.push({ id, call });
 			}
@@ -244,15 +230,9 @@ export class BackgroundTasks {
 			)
 		)
 			return;
-		this.writer.emit({ type: "foreground-tasks", tasks });
+		this.writer.emit({ kind: "foreground-tasks", tasks });
 	}
 
-	/**
-	 * Whether a task event says the turn waits on its task, or that it no
-	 * longer does: `task_started` names whether it was registered in the
-	 * background, `task_updated` a move there (`patch.is_backgrounded`), and a
-	 * notification its end.
-	 */
 	private noteForeground(line: TaskEvent, call: EntryId): void {
 		if (line.claudeTask === undefined) return;
 		switch (line.subtype) {
@@ -274,11 +254,6 @@ export class BackgroundTasks {
 		}
 	}
 
-	/**
-	 * A teammate's message. The team protocol's messages say how it stands —
-	 * idle between tasks, failed, or shut down — and are not drawn; its words
-	 * are a quiet line from it, never the person's.
-	 */
 	teammateSaid(block: Extract<UserBlock, { kind: "teammate_message" }>): void {
 		if (block.signal === undefined) {
 			return this.writer.notice(
@@ -313,21 +288,14 @@ export class BackgroundTasks {
 			: null;
 	}
 
-	/**
-	 * Ties a task to the call that started it — once. A subagent's task keeps
-	 * its id when SendMessage wakes it again, and the CLI then names the
-	 * SendMessage call on its task events; the task is still the subagent the
-	 * Agent call started, whose state the news is about.
-	 */
+	/** Once: the SendMessage that wakes a subagent again has its task id. */
 	bind(task: string, call: EntryId): void {
 		if (!this.tasks.has(task)) this.tasks.set(task, call);
 	}
 
 	/**
-	 * A background task's news, from the CLI's `task_*` events or from a
-	 * notification in the conversation (all a session file keeps). It is
-	 * matched to the call its task was first tied to (`bind`), or else to
-	 * the call it names.
+	 * From the CLI's `task_*` events or from a notification in the conversation
+	 * (all a session file keeps).
 	 */
 	news(line: TaskEvent): void {
 		const bound =
@@ -356,8 +324,6 @@ export class BackgroundTasks {
 		}
 		if (line.claudeTask !== undefined) this.bind(line.claudeTask, tool.id);
 		this.noteForeground(line, tool.id);
-		// A workflow's phases and agents, as each event leaves them, beside
-		// the background state below.
 		const workflow =
 			tool.workflow !== undefined || line.isWorkflow
 				? foldWorkflow(tool.workflow, line, this.writer.lineAt)
@@ -368,29 +334,26 @@ export class BackgroundTasks {
 					? { state, summary: undefined }
 					: { state, summary: told };
 			return this.writer.emit({
-				type: "entry",
+				kind: "entry",
 				entry: { ...tool, workflow, background },
 			});
 		}
 		if (tool.spawns !== undefined) {
 			if (state === tool.spawns.state) return;
 			return this.writer.emit({
-				type: "entry",
+				kind: "entry",
 				entry: { ...tool, spawns: { ...tool.spawns, state } },
 			});
 		}
-		// Any other task a call started (a command run in the background)
-		// stands on that call, quietly.
 		const summary = state === "running" ? undefined : told;
 		if (tool.background?.state === state && tool.background.summary === summary)
 			return;
 		this.writer.emit({
-			type: "entry",
+			kind: "entry",
 			entry: { ...tool, background: { state, summary } },
 		});
 	}
 
-	/** The CLI that ran them is gone: the writer says so of the transcript's. */
 	gone(): void {
 		this.background = [];
 		this.foreground.clear();

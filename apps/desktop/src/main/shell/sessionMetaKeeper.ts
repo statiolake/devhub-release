@@ -1,25 +1,12 @@
 /**
- * Keeps `session-meta.json` (`model/sessionMeta.ts`) in step with the
- * Agents, so an Agent's name and metadata outlive it under the CLI session it
- * ran.
+ * Keeps `session-meta.json` in step with the Agents, so an Agent's name and
+ * metadata outlive it under the CLI session it ran.
  *
- * - **On every save** (`sweep`): an Agent whose pairs or name changed since
- *   the sweep last saw it has them written down under its session — the one
- *   its CLI named (`sessionNamed`), else the one its record resumed
- *   (`resumedSession`). One whose CLI has named none yet is not asked: its
- *   CLI says so when it does (`sessionNamed`), which writes them down then.
- *   So they are there once it is stopped, and once it is closed (`closed`
- *   writes them again then).
- * - **An Agent started since DevHub did on a session something is kept of** —
- *   New Agent's earlier sessions, `/resume` in another worktree, `agent
- *   resume`, Reopen Closed — is given it back (`giveBack`; what, is
- *   `givenBack`'s to say); so is one that `/resume` went on with another in
- *   (`resumedIn`). An Agent of the state file DevHub started with was seen
- *   before (`seed`), by whoever renamed it or took its pairs, so it is not.
- * - **Listings** (`known`) read the index with the live Agents' own over it,
- *   and say which Agent runs a session now.
- * - **A stopped session's pairs** are set by `set`, checked as an Agent's
- *   are; a session an Agent runs now is refused, its pairs being the Agent's.
+ * An Agent whose CLI has named no session yet is not asked for one: the CLI
+ * says so when it does (`sessionNamed`), and they are written down then. An
+ * Agent started since DevHub did on a session something is kept of is given it
+ * back; one of the state file DevHub started with is not: it was seen before
+ * (`seed`), by whoever renamed it or took its pairs.
  */
 
 import type { KnownSession } from "../../model/pastSession.js";
@@ -45,21 +32,13 @@ import type { OpenSessions } from "./openSessions.js";
 import type { AppModel } from "../../model/appModel.js";
 
 export interface SessionMetaKeeperPorts {
-	/** Every Agent open now. */
 	agents(): readonly Agent[];
-	/** Agent `agentId` runs `session` (`Agent.session`). */
 	readonly runs: AppModel["setAgentSession"];
-	/**
-	 * The CLI session an Agent runs, as its CLI names it; undefined: not yet.
-	 * Asked by `set` alone; everything else goes by `sessionNamed`.
-	 */
+	/** Asked by `set` alone. */
 	readonly sessionOf: OpenSessions["now"];
-	/** Give an Agent what its session was known by (after the save that found it). */
+	/** After the save that found it. */
 	giveBack(agentId: AgentId, given: GivenBack): void;
-	/**
-	 * The configured profile's own arguments, to tell the model an Agent was
-	 * given over them (`modelOverride`); undefined: no such profile now.
-	 */
+	/** Undefined: no such profile now. */
 	profileArgs?(profileId: AgentProfileId): readonly string[] | undefined;
 }
 
@@ -80,7 +59,6 @@ export class SessionMetaKeeper {
 			if (!this.#swept.has(agentId)) this.#swept.set(agentId, undefined);
 	}
 
-	/** The model `agent` was given over its profile's own, if it was given one. */
 	modelOf(agent: Agent): string | undefined {
 		if (agent.profile.kind !== "claude") return undefined;
 		return modelOverride(
@@ -95,7 +73,6 @@ export class SessionMetaKeeper {
 			const kind = cliKind(agent.profile.kind);
 			if (kind === undefined) continue;
 			const resumed = resumedSession({ kind, args: agent.profile.args });
-			// What its CLI named (`sessionNamed`) over what it was started on.
 			if (resumed !== undefined && agent.session === undefined)
 				this.#runs(agent, resumed);
 			const seen = this.#swept.has(agent.id);
@@ -106,10 +83,7 @@ export class SessionMetaKeeper {
 			)
 				continue;
 			const now = signature(agent, this.modelOf(agent));
-			if (seen && this.#swept.get(agent.id) === now) continue;
-			this.#swept.set(agent.id, now);
-			// None known: its CLI says so when it names one (`sessionNamed`),
-			// which writes these down then.
+			if (!this.#changed(agent, now)) continue;
 			if (agent.session !== undefined) this.#write(agent, kind, agent.session);
 		}
 		const open = new Set<AgentId>(agents.map((agent) => agent.id));
@@ -119,11 +93,10 @@ export class SessionMetaKeeper {
 	}
 
 	/**
-	 * Agent `agent`'s CLI named `session`, its first or another: known from
-	 * now on, and its pairs and name written down under it. Another may be one
-	 * something is kept of (`/resume`, which `resumedIn` tells of only once it
-	 * is over): the Agent is given that back, and nothing is written over it.
-	 * False when it was known already.
+	 * `agent`'s CLI named `session`, its first or another. Another may be one
+	 * something is kept of (`/resume`, which `resumedIn` tells of only once it is
+	 * over): the Agent is given that back, and nothing is written over it. False
+	 * when it was known already.
 	 */
 	sessionNamed(agent: Agent, session: SessionId): boolean {
 		const kind = cliKind(agent.profile.kind);
@@ -136,14 +109,13 @@ export class SessionMetaKeeper {
 		return true;
 	}
 
-	/** An Agent is being closed on `session`: its pairs and name, written down. */
 	closed(agent: Agent, session: SessionId | undefined): void {
 		const kind = cliKind(agent.profile.kind);
 		if (kind === undefined || session === undefined) return;
 		this.#write(agent, kind, session);
 	}
 
-	/** `/resume` in a GUI Agent went on with `session`: it is given back what is kept of it. */
+	/** `/resume` in a GUI Agent went on with `session`. */
 	resumedIn(agent: Agent, session: SessionId): void {
 		const kind = cliKind(agent.profile.kind);
 		if (kind === undefined) return;
@@ -151,10 +123,15 @@ export class SessionMetaKeeper {
 		this.#givesBack(agent, kind, session);
 	}
 
+	#changed(agent: Agent, now: string): boolean {
+		if (this.#swept.get(agent.id) === now) return false;
+		this.#swept.set(agent.id, now);
+		return true;
+	}
+
 	/**
-	 * Give `agent` back what is kept of `session`; false: there is nothing for
-	 * it. A name a person gave the Agent stays its own, and is the session's
-	 * from now on.
+	 * False: there is nothing for it. A name a person gave the Agent stays its
+	 * own, and is the session's from now on.
 	 */
 	#givesBack(agent: Agent, kind: SessionNameKind, session: SessionId): boolean {
 		const given = givenBack(this.index.of({ cli: kind, session }), agent);
@@ -162,13 +139,11 @@ export class SessionMetaKeeper {
 		if (agent.named) this.#write(agent, kind, session, given);
 		// Seen as it will be: having it again is no change of the Agent's own.
 		const then = signature(agent, this.modelOf(agent), given);
-		if (this.#swept.get(agent.id) === then) return true;
-		this.#swept.set(agent.id, then);
-		this.ports.giveBack(agent.id, given);
+		if (this.#changed(agent, then)) this.ports.giveBack(agent.id, given);
 		return true;
 	}
 
-	/** The session Agent `agentId` runs, with the CLI it is of: until the save after the Agent is gone. */
+	/** Until the save after the Agent is gone. */
 	cliSessionOf(agentId: AgentId): CliSession | undefined {
 		const agent = this.#running.get(agentId);
 		return agent?.session === undefined
@@ -176,7 +151,6 @@ export class SessionMetaKeeper {
 			: { cli: agent.profile.kind, session: agent.session };
 	}
 
-	/** The sessions of `kind` something is kept of, or an Agent runs. */
 	known(kind: SessionNameKind): Map<SessionId, KnownSession> {
 		const known = new Map<SessionId, KnownSession>();
 		for (const record of this.index.records)
@@ -203,10 +177,7 @@ export class SessionMetaKeeper {
 		return known;
 	}
 
-	/**
-	 * Set (or, with undefined, remove) one pair of a session no Agent runs
-	 * now; answers its pairs.
-	 */
+	/** One pair of a session no Agent runs now, set or, with undefined, removed. */
 	async set(
 		kind: AgentProfileKind,
 		session: SessionId,
@@ -219,8 +190,8 @@ export class SessionMetaKeeper {
 				`a ${kind} session has no metadata.`,
 				`${kind} のセッションには情報を付けられません。`,
 			);
-		// Every Agent of the CLI asked which session it runs, so a live one is
-		// never edited behind its back (its own pairs win on the next sweep).
+		// Asked first: one that runs `session` and has not said so would be edited
+		// behind its back, and its next save would write its own pairs over it.
 		await Promise.all(
 			this.ports
 				.agents()
@@ -250,7 +221,7 @@ export class SessionMetaKeeper {
 		this.ports.runs(agent.id, session);
 	}
 
-	/** `agent`'s pairs and name, written down under `session`; `carries`: what it is being given back. */
+	/** `carries`: what it is being given back. */
 	#write(
 		agent: Agent,
 		kind: SessionNameKind,
@@ -275,8 +246,8 @@ function cliKind(kind: AgentProfileKind): SessionNameKind | undefined {
 }
 
 /**
- * What the sweep compares to tell an Agent's pairs or name changed; `given`:
- * what it is being given back.
+ * What tells that an Agent's pairs or name changed; `given`: what it is being
+ * given back.
  */
 function signature(
 	agent: Agent,

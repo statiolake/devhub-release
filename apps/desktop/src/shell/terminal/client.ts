@@ -34,7 +34,7 @@ export interface TerminalClient {
   detach(request: TerminalAttachReceipt): Promise<void>;
   /** A request to the control client (`control/`). */
   control(request: ViewRequest): Promise<void>;
-  /** "Restart Terminals": the pty host started afresh, every terminal attached again. */
+  /** "Restart Terminals": every terminal attached again. */
   restart(): Promise<void>;
   /**
    * Attach again if without a client: the terminals were restarted (no key),
@@ -45,8 +45,8 @@ export interface TerminalClient {
 }
 
 /**
- * The bridge the preload installed. Its absence means the page was loaded
- * without its preload, which is not a state a terminal can work around.
+ * The bridge the preload installed (`shell/bridge.ts` says what its absence
+ * means).
  */
 export function devhubTerminal(): DevhubTerminalApi {
   return surfaceBridge().terminal;
@@ -104,14 +104,7 @@ export function retriesAttach(error: unknown, attempts: number): boolean {
 
 export const STALE_RETRIES = 3;
 
-/**
- * The sentence a caught terminal failure is drawn as.
- *
- * A `TerminalFailure` already carries the words the main process chose — the
- * contract's stock summary for its code, or the named one it composed for a
- * missing executable. Rendering its code instead produced "Terminal
- * unavailable (runtime unavailable)", which says the same nothing twice.
- */
+/** The sentence a caught terminal failure is drawn as. */
 export function terminalErrorSummary(error: unknown): string {
   if (error instanceof TerminalFailure) return error.summary;
   return "ターミナルに接続できません。";

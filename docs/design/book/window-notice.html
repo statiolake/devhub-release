@@ -12,15 +12,7 @@
   <body data-full>
     <main>
       <h1>A notice and a question</h1>
-      <p class="lead">A notice floats at the body’s top-right corner and never moves the layout: the foot of a pane is where the person types. Its severity is its mark; nothing else about it is coloured.</p>
-      <ul class="notes">
-        <li><b>A notice is a float</b>: <code>--raised</code>, the ring and shadow of <code>--elevation-float</code>, 10px corners, 16px from the body’s edges, 8px from the next.</li>
-        <li><b>Severity is the mark only.</b> No coloured border, no tinted ground: one error is one red, said once.</li>
-        <li><b>Actions are on a row of their own</b>, ending at the right, the notice’s own answer last. They are default buttons: a notice never has the keys, so it has no primary. The one accent fill in the window is the answer Return gives, in the question.</li>
-        <li><b>A question inside a conversation is in the flow</b>: a card with a ring and no shadow, because it is not over anything.</li>
-        <li><b>The composer is a field</b>: the control edge, and the accent edge while it has the caret.</li>
-        <li><b>The conversation’s column</b> is 720px at most; tool rows are the one row, hanging 8px into the gutter so their ink stays on the column’s line.</li>
-      </ul>
+      <p class="lead">An error and, in a conversation, a question. The rules: <code>docs/design-language.md</code>, “Notice and notice history” and “Agent conversation”.</p>
       <div class="window-scroll"><div class="window-frame" id="window"></div></div>
     </main>
     <script>

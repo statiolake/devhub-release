@@ -1,10 +1,9 @@
 /**
- * A menu in a frame (`<div popover role="menu">`): the platform opens it,
- * places it and puts it away (a press outside, Escape). This gives it the
- * keys as it opens, and puts it away as something in it is chosen, before
- * the page hears of the choice: the keys are then back where the menu was
- * opened from, and what the choice opens (a dialog) gives them back there.
- * A checked row stays, as in every menu of DevHub's.
+ * The keys of a menu in a frame (`<div popover role="menu">`), which the
+ * platform opens, places and puts away. It is put away before the page hears of
+ * a choice: the keys are then back where the menu was opened from, and what the
+ * choice opens (a dialog) gives them back there. A checked row stays, as in
+ * every menu of DevHub's.
  */
 
 import { MEMBERS } from "../shell/accessibility/roleKeys";

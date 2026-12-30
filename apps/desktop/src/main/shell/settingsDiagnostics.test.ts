@@ -1,8 +1,3 @@
-/**
- * What "Copy Diagnostics" copies (`diagnosticsText`): which kind of program
- * each is, and nothing that can name the person, who pastes it into issues.
- */
-
 import { expect, it, vi } from "vitest";
 
 vi.mock("../electron.js", async () => import("./pageWindow.testKit.js"));

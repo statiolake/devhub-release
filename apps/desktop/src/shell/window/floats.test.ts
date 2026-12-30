@@ -1,32 +1,28 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { stylesheets } from "../../../test/sheet";
+import { stylesheets, rulesOf } from "../../../test/sheet";
 import { isTestSupport } from "../../model/testSupport.testKit";
 
 /*
- * While anything is shown in the float layer, every browser page is a
- * still (`floats.ts`), so a float drawn anywhere else hides behind a live
- * page. What makes a thing a float is its tier: every rule of the
- * document's stylesheets that sets a popup's tier (`--z-pane-popover` and
- * up, but `--z-status-bar`, the bar's own) is written for the layer
- * (`:where(#floats) …`), so a float mounted outside it is not drawn at its
- * tier at all. The exceptions say where they are instead.
+ * What makes a thing a float is its tier: every rule of the document's
+ * stylesheets that sets a popup's tier (`--z-pane-popover` and up, but
+ * `--z-status-bar`, the bar's own) is written for the float layer
+ * (`:where(#floats) …`), so a float mounted outside it, which a live browser
+ * page would hide, is not drawn at its tier at all.
  */
 
-const FLOAT_TIER =
-  /z-index:\s*var\(--z-(pane-popover|pane-menu|status-bar-popover|sidebar|sheet|toast|tooltip)\)/u;
+const TIER =
+  /var\(--z-(pane-popover|pane-menu|status-bar-popover|sidebar|sheet|toast|tooltip)\)/u;
+const FLOAT_TIER = new RegExp(`z-index:\\s*${TIER.source}`, "u");
 
 /** How a rule written for the layer starts. */
 const IN_LAYER = ":where(#floats) ";
 
 /**
  * Not in the layer, and why:
- * - the notices stand beside the live pages, so a page the person works
- *   in is never a still for one (`toasts/besidePages.ts`); where no room is
- *   left, the stack itself is moved into the layer (`ToastStack.tsx`);
- * - the Sidebar is a region, never moved: the pages are stills while it
- *   is lifted over them (`ShellDocument.tsx`, `lifted`);
+ * - the notices and the floating Sidebar (`docs/browser.md`, "Floats and the
+ *   pages: one rule");
  * - the handles offered over a group's field are in the group's own pane,
  *   whose region clips them (`.region`, `document.css`), as a conversation's
  *   are in theirs.
@@ -62,14 +58,13 @@ function floatRules(): Rule[] {
     ...stylesheets("src/shell"),
     ...stylesheets("src/editor/page"),
   ]) {
-    const css = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//gu, "");
-    for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
-      if (!FLOAT_TIER.test(body!)) continue;
-      for (const selector of selectors!.split(","))
+    for (const rule of rulesOf(readFileSync(file, "utf8"))) {
+      if (!FLOAT_TIER.test(rule.body)) continue;
+      for (const selector of rule.selector.split(","))
         found.push({
           file,
           selector: selector.split(/\s+/u).filter(Boolean).join(" "),
-          body: body!,
+          body: rule.body,
         });
     }
   }
@@ -106,22 +101,20 @@ describe("a float of the window's", () => {
         if (statSync(path).isDirectory()) return scripts(path);
         return /\.tsx?$/u.test(name) && !isTestSupport(name) ? [path] : [];
       });
-    const tier =
-      /var\(--z-(pane-popover|pane-menu|status-bar-popover|sidebar|sheet|toast|tooltip)\)/u;
     const setting = [
       ...scripts("src/shell"),
       ...scripts("src/editor/page"),
-    ].filter((path) => tier.test(readFileSync(path, "utf8")));
+    ].filter((path) => TIER.test(readFileSync(path, "utf8")));
     expect(setting.length).toBeGreaterThan(0);
     for (const path of setting)
       expect(readFileSync(path, "utf8"), path).toContain("floatLayer(");
   });
 
   it("is Monaco's too: its layout service, which its context views (a menu, a hover) are shown in, is a box of the layer", () => {
-    // Monaco draws a context view in the focused editor's box, or the
-    // body, by default: clipped to a frame, or under a browser page.
-    // `monaco/load.ts`, the one place Monaco is configured, gives it the
-    // layer before any of its services is made, and says it if one was.
+    // Monaco draws a context view elsewhere by default (`monaco/load.ts` says
+    // where, and what hides it there). `monaco/load.ts`, the one place Monaco
+    // is configured, gives it the layer before any of its services is made, and
+    // says it if one was.
     const load = readFileSync("src/editor/monaco/load.ts", "utf8");
     const services = /StandaloneServices\.initialize\(\{([^}]*)\}\);/u.exec(
       load,

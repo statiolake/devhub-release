@@ -1,13 +1,9 @@
 /**
- * OpenCode's sessions, as DevHub lists, previews and finds them — through
- * the CLI's own documented commands, never its storage:
+ * OpenCode's sessions, read through the CLI's own documented commands, never
+ * its storage.
  *
- * - `opencode session list --format json`: the sessions of the project the
- *   directory it runs in belongs to, each with its `directory`, newest first;
- * - `opencode export <session>`: one session's messages as JSON.
- *
- * Both were read from opencode 1.19.6 run without an account
- * (`fixtures/README.md`).
+ * `opencode session list --format json` and `opencode export <session>` were
+ * read from opencode 1.19.6 run without an account (`fixtures/README.md`).
  */
 
 import {
@@ -37,7 +33,6 @@ import { OperationDeadline } from "../../../terminal/command.js";
 import { CancellationToken } from "../../../terminal/ports.js";
 import { STDERR_KEPT } from "../../../../model/programSaid.js";
 
-/** One session of `opencode session list --format json`. */
 interface OpencodeListedSession {
 	readonly id: SessionId;
 	readonly title: string;
@@ -45,10 +40,7 @@ interface OpencodeListedSession {
 	readonly directory: string | undefined;
 }
 
-/**
- * What `opencode session list --format json` printed, as sessions. The CLI
- * prints nothing at all for a project with none. Exported for its tests.
- */
+/** The CLI prints nothing at all for a project with no session. */
 export function parseOpencodeListing(
 	stdout: string,
 ): readonly OpencodeListedSession[] {
@@ -76,10 +68,9 @@ export function parseOpencodeListing(
 }
 
 /**
- * The listed sessions that ran in `cwd`, or in any of `roots` (a
- * repository's checkouts), newest first. OpenCode goes on with a session in
- * any directory it is started in, so every one is resumable here; which
- * checkout it ran in is said by `placeSessions`.
+ * The listed sessions that ran in `cwd`, or in any of `roots` (a repository's
+ * checkouts), newest first. OpenCode goes on with a session in any directory it
+ * is started in, so every one is resumable here.
  */
 export function opencodePastSessions(
 	listed: readonly OpencodeListedSession[],
@@ -107,10 +98,7 @@ export function opencodePastSessions(
 		.slice(0, limit);
 }
 
-/**
- * The text of an exported message's parts: its `text` parts, not the
- * synthetic ones OpenCode adds itself, nor reasoning or tools.
- */
+/** Not the synthetic parts OpenCode adds itself, nor reasoning or tools. */
 function partsText(parts: unknown): string {
 	if (!Array.isArray(parts)) return "";
 	return parts
@@ -125,7 +113,6 @@ function partsText(parts: unknown): string {
 		.join("\n");
 }
 
-/** `opencode export`'s JSON, as its last `count` messages. Exported for its tests. */
 export function opencodePreview(stdout: string): readonly PreviewLine[] {
 	const value: unknown = JSON.parse(stdout);
 	const messages =
@@ -145,12 +132,10 @@ export function opencodePreview(stdout: string): readonly PreviewLine[] {
 }
 
 /**
- * The session a terminal OpenCode is in. OpenCode keeps no record of which
- * session a running TUI shows, so it is the session of the pane's directory
- * that was written last, taken only while an OpenCode runs in the pane
- * (`commands`: the pane's processes). Two OpenCode terminals in one
- * directory are told apart by nothing better: the one written to last is
- * taken. Exported for its tests.
+ * OpenCode keeps no record of which session a running TUI shows, so it is the
+ * session of the pane's directory that was written last, taken only while an
+ * OpenCode runs in the pane (`commands`: the pane's processes). Two OpenCode
+ * terminals in one directory are told apart by nothing better.
  */
 export function opencodePaneSession(
 	commands: readonly string[],
@@ -172,10 +157,6 @@ export function opencodePaneSession(
 	return newest.id;
 }
 
-/**
- * `opencode <args>` run in `cwd` with the profile's environment, as its
- * stdout: OpenCode's documented commands are how its sessions are read.
- */
 export async function opencodeCommand(
 	at: ProfileOnMachine,
 	cwd: string,
@@ -206,7 +187,7 @@ export async function opencodeCommand(
 	return answer.stdout.toString("utf8");
 }
 
-/** The sessions of the project `cwd` is in (`opencode session list`). */
+/** The sessions of the project `cwd` is in. */
 export async function listOpencode(
 	at: ProfileOnMachine,
 	cwd: string,

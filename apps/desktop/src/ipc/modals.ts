@@ -5,8 +5,7 @@
  */
 
 import type { PendingId } from "../model/conversation.js";
-import type { ConfirmationId } from "../model/intents.js";
-import type { AgentId, WorkspaceId } from "../model/ids.js";
+import type { AgentId, ConfirmationId, WorkspaceId } from "../model/ids.js";
 import type { ClosingFolder } from "../model/worktrees.js";
 import type { ChordHelpRow } from "../model/chordHelp.js";
 import type { CookieSiteRow, PasswordsKeptOut } from "../model/cookieSites.js";
@@ -46,41 +45,13 @@ export type ModalRequest =
 	| { readonly kind: "agent-picker"; readonly workspaceId: WorkspaceId }
 	| { readonly kind: "issue-assignment" }
 	| { readonly kind: "agent-rename"; readonly agentId: AgentId }
-	/**
-	 * Which of an Agent's configured actions to send it.
-	 *
-	 * `Cmd+Q A`'s chooser: every enabled action under every trigger. What happens after
-	 * the choice is not this sheet's business: it runs the same
-	 * `runAgentAction`, so the wording still goes through the review the action
-	 * asks for.
-	 */
+	/** `send_agent_action`'s chooser. */
 	| { readonly kind: "agent-actions"; readonly agentId: AgentId }
-	/**
-	 * Every workspace and Agent, as a list to choose from.
-	 *
-	 * `Cmd+Q G`. Stepping (`Cmd+N`, `{`, `Shift+N`) is for the neighbour; this
-	 * is for the one you can name. It is the ordinary picker, so `Return`
-	 * activates and `Command-Shift-Return` mounts an Agent beside its workbench — the
-	 * same two gestures, meaning the same two things, as in the workspace
-	 * picker.
-	 */
+	/** `open_tab_picker`'s. */
 	| { readonly kind: "tab-picker" }
-	/**
-	 * Closing a worktree that has something in it to lose.
-	 *
-	 * Three answers, because there really are three, and a two-button dialog
-	 * would have had to pick two of them: keep the folder and just close the
-	 * workspace, delete it anyway, or do nothing. Cancel is the default, which
-	 * is the rule for every question whose other answers destroy something.
-	 *
-	 * A *clean* worktree never gets here — it is removed without asking — so the
-	 * question is only ever put in front of somebody when the answer is not
-	 * obvious.
-	 */
 	| ({
 			readonly kind: "worktree-close";
 			readonly workspaceId: WorkspaceId;
-			/** What the row calls it, so the question names what it is about. */
 			readonly label: string;
 	  } & Pick<ClosingFolder, "root"> &
 			Partial<ClosingFolder>)
@@ -92,14 +63,13 @@ export type ModalRequest =
 	 */
 	| ({ readonly kind: "quick-pick" } & QuickPickRequestWire)
 	/**
-	 * Turning voice input on from the microphone, where that downloads its
-	 * model: what is downloaded, from where, to where, and that it runs on
-	 * the Mac afterwards. Closes with 0 for ダウンロード; anything else,
+	 * Turning voice input on from the microphone, where that downloads its model
+	 * (`VoiceConsentPicker`). Closes with 0 for ダウンロード; anything else,
 	 * Escape included, is キャンセル and leaves voice input off.
 	 */
 	| { readonly kind: "voice-consent"; readonly consent: VoiceConsentWire }
 	/**
-	 * What `Cmd+Q Cmd+Shift+T` would reopen, newest first, as a list to choose
+	 * What `reopen_closed` would reopen, newest first, as a list to choose
 	 * from. Closes with the chosen row's index; main
 	 * reopens that entry (`model/recentlyClosed.ts`).
 	 */
@@ -108,14 +78,8 @@ export type ModalRequest =
 			readonly rows: readonly DetailedRow[];
 	  }
 	/**
-	 * The notification history: the toasts this run, newest first. Closes
-	 * with the chosen row's index; the `toasts` page does what that toast
-	 * offered, if it still can.
-	 *
-	 * `atBell`: the history is a popover pointing at the title bar's bell,
-	 * whether the bell or the chord opened it, and the layer is not dimmed
-	 * under it. Without it — the window was made with no title bar, so there
-	 * is no bell — it is a sheet like every other list.
+	 * The notification history (`model/notificationHistory.ts`). Closes with the
+	 * button pressed (`historyPress`), which main carries out.
 	 */
 	| {
 			readonly kind: "notification-history";
@@ -132,38 +96,26 @@ export type ModalRequest =
 			readonly confirmed?: HistoryPress;
 	  }
 	/**
-	 * Theme: Preview… — every theme that can be worn. The row under the
-	 * cursor is worn while it is there (`previewColorTheme`); choosing one
-	 * keeps it for the session, closing with its index; Escape puts back what
-	 * was worn before. Nothing is written to the settings.
+	 * Theme: Preview… (`previewColorTheme`): every theme that can be worn. Closes
+	 * with the index of the one chosen, kept for the session; Escape puts back
+	 * what was worn before.
 	 */
 	| {
 			readonly kind: "theme-preview";
-			/** Each by its theme's name (`Dark+`, `ダーク · 組み込み`). */
 			readonly rows: readonly DetailedRow[];
 			/** The row of the theme worn when it opened. */
 			readonly current: number;
 	  }
 	| {
-			/**
-			 * The wording DevHub is about to say, before it says it.
-			 *
-			 * The agent is already starting behind this sheet — that is the point
-			 * of it being a modal and not a step in the flow's picker chain: the
-			 * two waits run at once, and whichever finishes second is the one that
-			 * decides when the text goes.
-			 */
 			readonly kind: "injection-review";
 			readonly agentId: AgentId;
-			/** The words this sheet is reviewing, in `main/agent/conversation/heldRecord.ts`. */
 			readonly injectionId: PendingId;
-			/** What the action's name is, so the sheet says what is being sent. */
 			readonly actionName: string;
 			/** The template, rendered. The starting contents of the field. */
 			readonly text: string;
 	  }
 	/**
-	 * Everything waiting for the person's trust, on one sheet of checkboxes
+	 * Everything waiting for the person's trust, on one sheet
 	 * (`main/shell/trustSheet.ts`). Main redraws it as more joins; the page
 	 * answers with `answerTrust`, Cancel too.
 	 */
@@ -190,29 +142,21 @@ export type ModalRequest =
 			readonly kind: "close-confirmation";
 			readonly confirmationId: ConfirmationId;
 			/**
-			 * What is being asked, subject included.
-			 *
-			 * The purpose says what it is about: a confirmation main raised on
-			 * its own has no request of the page's to tell that by. See
-			 * `ConfirmationPurposeWire`.
+			 * A confirmation main raised on its own has no request of the page's to tell
+			 * what it is about by.
 			 */
 			readonly purpose: ConfirmationPurposeWire;
 	  };
 
-/** What a modal of one kind is asked to show. */
 export type ModalShows<K extends ModalRequest["kind"]> = Omit<
 	Extract<ModalRequest, { readonly kind: K }>,
 	"kind"
 >;
 
 /**
- * A modal DevHub is showing.
- *
- * Every one of them is drawn in the window's document, over every region
- * and every browser's page (`--z-sheet`, `tokens.css`).
- *
- * The set lives in main (`main/shell/modals.ts`) because the pages and main
- * itself open modals, and the answer has to come back to whichever asked.
+ * Drawn in the window's document, over every region and every browser's page
+ * (`--z-sheet`, `tokens.css`). The set that is open lives in main
+ * (`main/shell/modals.ts` says why).
  */
 export interface OpenModal {
 	readonly id: string;
@@ -228,8 +172,7 @@ export interface OpenModal {
 	readonly waits?: "stay" | "dropped";
 	/**
 	 * How many times it answered where it stands: asked again, or a key of
-	 * DevHub's was pressed that does nothing behind it. As it grows it moves
-	 * once (`motion.tsx`, `nudge`), as a notice does (`NoticeWire.again`).
+	 * DevHub's was pressed that does nothing behind it (`motion.tsx`, `useNudge`).
 	 */
 	readonly again?: number;
 }
@@ -281,9 +224,9 @@ export type PageModal = Extract<
 >;
 
 /**
- * The questions a phone answers for itself (`docs/web-ui.md`, "Sheets"): what
- * a close, a restart or a reviewed message it asked for has to ask. Trust, an
- * import of cookies and voice input's download are asked at the desktop only.
+ * The questions a phone answers for itself (`docs/web-ui.md`, "Sheets";
+ * `main/shell/phoneAsks.ts`). Trust, an import of cookies and voice input's
+ * download are asked at the desktop only.
  */
 export type PhoneAsk = Extract<
 	ModalRequest,
@@ -334,21 +277,16 @@ const pageModal = kindsOf<PageModal, "kind">("kind", {
 					idle: record({ agents: whole, terminals: whole }),
 				}),
 				worktree: oneOf("keep", "remove", "remove-anyway"),
+				failed: optional(text),
 			},
-			agent_close: { agentId: agent },
+			agent_close: { agentId: agent, failed: optional(text) },
 			agent_restart: { agentId: agent },
 		}),
 	},
 });
 
 export const MODAL_CALLS = family("modals", {
-	/**
-	 * Put a modal on screen. Resolves to the id that closes it again.
-	 *
-	 * A page never draws a modal itself: main owns the set that is open, and
-	 * the `picker` view draws it. That is what makes stacking a fact about the
-	 * window rather than something each page has to reconstruct.
-	 */
+	/** Resolves to the id that closes it again. */
 	openModal: call<(request: PageModal) => string>({
 		heard: takes(["request", pageModal]),
 	}),

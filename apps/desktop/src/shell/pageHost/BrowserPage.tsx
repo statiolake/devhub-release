@@ -1,45 +1,15 @@
 /**
  * A tab of a Workspace's browser at its pane in the layout tree
- * (`main/pane/browserPages.ts`, `docs/browser.md`): the pane's own
- * chrome round the tab's view, which main lays to this pane's page slot
- * (`PageSlot`, `browserPlaces.ts`). Several tabs may be on screen at once,
- * each in a pane of its own; the browser's tab in front is the one the
+ * (`docs/browser.md`): the pane's own chrome round the tab's view, which main
+ * lays to this pane's page slot (`PageSlot`). Several tabs may be on screen at
+ * once, each in a pane of its own; the browser's tab in front is the one the
  * person last acted in (a press, a key in its pane selects it), and what is
  * the browser's whole — an Agent asking, a site asking, a download, the
  * comments — is drawn in that tab's pane.
- *
- * - **The toolbar**: Back, Forward, Reload (Stop while loading), the address
- *   (`Cmd+L`), the pick button, システムブラウザで開く, who drives, new tab
- *   ([+], and a chevron whose menu has New Full Session Tab and New
- *   Incognito Tab: `NewTabSplit`). A tab is closed from its cross in the
- *   tabs or by `Cmd+W`, not from the toolbar. While an
- *   Agent drives, the toolbar takes the accent and names it, with Take over (`Cmd+Q Cmd+T`); while it waits
- *   for the person, the waiting colour, with Hand back and what it asked
- *   under it. No border is drawn round the page.
- * - **A page that shows nothing**: its navigation failed or its renderer
- *   went. Its view is not shown, and the pane says what happened in its
- *   pane, with Reload (`PageProblem`). A tab kept from the last run (or asleep) and
- *   not loaded yet (`unloaded`) says so instead, as it is shown: showing it
- *   is what loads it.
- * - **Comments on the page** (`Comments`): the pick button (`Cmd+Shift+C`)
- *   picks elements of the page in front; each pick is a comment in the
- *   drawer under the toolbar, numbered as its pin over the page, and Send
- *   delivers them all to the Workspace's Agent. Esc stops picking.
- * - **The find bar** (`Cmd+F`) is a row of the chrome, over the page: what
- *   DevHub draws over a page would make it a still.
- * - **A blank tab** (a new one) puts the keys in its address.
- * - **What an Agent may do with the browser** is that Agent's own grants,
- *   on its page's status bar, not this page's (`statusBar/agentAccess.tsx`).
- *   It is about the Agents only: the person opens any container whatever
- *   they say.
- *
- * Closing the pane leaves the tab open (the picker shows it again);
- * closing the tab closes every pane of it.
  */
 
 import { leavesBy } from "../components/shell/leavesBy";
-import type { BrowserTabId } from "../../model/browserTabId";
-import type { PageId } from "../../model/pageId";
+import type { PageId, PaneId } from "../../model/ids";
 import { CANNOT_DO_LABEL } from "../../model/noticeWords";
 import { isBlankTab } from "../../model/browserAddress";
 import type { FindHears } from "../find/engine";
@@ -88,7 +58,7 @@ import { downloadPercent } from "../../model/voiceInput";
 
 /**
  * A browser pane: its chrome round the tab it shows. Its region is the
- * pane's (`regionPage`): showing another tab changes `tab`, and the strip
+ * pane's (`regionKey`): showing another tab changes `tab`, and the strip
  * and the toolbar stay.
  */
 export function BrowserPage({
@@ -97,12 +67,11 @@ export function BrowserPage({
   slot,
   pane,
 }: {
-  readonly tab: BrowserTabId;
+  readonly tab: PageId;
   /** The pane this view is in: what its strip switches (`pane switch`). */
-  readonly pane: PageId;
+  readonly pane: PaneId;
   /** Its pane has the keys in the tree on screen. */
   readonly focused: boolean;
-  /** Where its page is seen: the slot its view is laid to (`slots.ts`). */
   readonly slot: BrowserPaneProps["slot"];
 }) {
   const { bridge } = usePageHost();
@@ -127,11 +96,11 @@ export function BrowserPage({
     },
     [bridge],
   );
-  const front = side?.browser.activeTab;
+  const front = side?.browser.frontId;
   // What is done in this pane is done to its tab: it is the browser's tab
   // in front first.
   const comeForward = useCallback(() => {
-    if (front !== tab) send({ kind: "select-tab", id: tab });
+    if (front !== tab) send({ kind: "select-tab", pageId: tab });
   }, [send, front, tab]);
   const act = useCallback(
     (action: PageHostAction) => {
@@ -140,8 +109,6 @@ export function BrowserPage({
     },
     [send, comeForward],
   );
-  // A browser pane's command (`BrowserCommandId`), as its key runs it: on
-  // the tab in front, which this pane's is made first. A refusal is said.
   const run = useCallback(
     (command: PaneCommand) => {
       comeForward();
@@ -149,26 +116,27 @@ export function BrowserPage({
     },
     [comeForward],
   );
-  // The keys coming to its pane: its tab in front. Said as the keys come,
-  // never kept so: a tab brought to the front elsewhere (a link opened in a
-  // new tab, an Agent's) is in front before its pane has the keys, and a
-  // pane that put its own back then undid it (`docs/browser.md`).
+  // The keys coming to its pane: its tab in front. Said as the keys come, never
+  // kept so: a tab brought to the front elsewhere (a link opened in a new tab,
+  // an Agent's) is in front before its pane has the keys, and a pane that put
+  // its own back then undid it.
   const known = side !== undefined && shownTab(side.browser, tab) !== undefined;
   const frontNow = useRef(front);
   frontNow.current = front;
   useEffect(() => {
     if (focused && known && frontNow.current !== tab)
-      send({ kind: "select-tab", id: tab });
+      send({ kind: "select-tab", pageId: tab });
   }, [focused, known, tab, send]);
   const workspace = side?.workspaceId;
   const show = useCallback(
-    (to: number) => {
-      if (workspace === undefined) return;
+    (to: PageId) => {
+      const chosen = side && shownTab(side.browser, to);
+      if (workspace === undefined || chosen === undefined) return;
       void shellBridge()
-        .paneAct(workspace, ["switch", pane, String(to)])
+        .paneAct(workspace, ["switch", pane, String(chosen.number)])
         .catch(documentModel().raise);
     },
-    [workspace, pane],
+    [side, workspace, pane],
   );
   if (side === undefined) return null;
   return (
@@ -188,15 +156,14 @@ export function BrowserPage({
 
 /** What the pane of one browser tab is handed, and its parts with it. */
 export interface BrowserPaneProps extends PageHostWire {
-  readonly tab: BrowserTabId;
+  readonly tab: PageId;
   readonly focused: boolean;
   readonly act: (action: PageHostAction) => void;
   /** What names its tab itself: the tab in front stays. */
   readonly send: BrowserPaneProps["act"];
-  /** Run a browser pane's command on this pane's tab (`BrowserCommandId`). */
   readonly run: (command: PaneCommand) => void;
   /** Show another of the browser's tabs in this view. */
-  readonly show: (tab: BrowserTabId) => void;
+  readonly show: (tab: PageId) => void;
   /** Where its page is seen (`slots.ts`). */
   readonly slot: (element: HTMLElement | null) => void;
 }
@@ -239,10 +206,9 @@ function BrowserPane({
   // Shown, a tab not loaded yet is loaded: said only if that takes long.
   const unloadedSaid = useWaitSaid(own?.unloaded === true);
   if (own === undefined)
-    // Its tab is opening again (kept from the last run), or closing.
     return <div className="browser-pane" data-state="off" />;
   const state = browserState(browser, own);
-  const inFront = browser.activeTab === tab;
+  const inFront = browser.frontId === tab;
   // Only while there is what it answers: handed back by the keys, or the
   // ask gone, the field goes too.
   const writes =
@@ -281,7 +247,7 @@ function BrowserPane({
           <FindBar
             ref={find.bar}
             start={startFind}
-            scope={{ key: String(tab), name: "ページを検索中" }}
+            scope={{ key: tab, name: "ページを検索中" }}
             noWord="単語単位では検索できません: ページの検索は Chromium の検索で、単語の区切りを扱いません。"
             onClose={find.close}
           />
@@ -302,9 +268,6 @@ function BrowserPane({
           <Comments comments={browser.comments} act={act} run={run} />
         ) : null}
       </div>
-      {/* What DevHub draws over a page an Agent operates — the guard, its
-          cursor, the pins — is the page's overlay, a view of DevHub's own
-          main lays over the page (`pageOverlay/`). */}
       <PageSlot
         slot={slot}
         awaited={pageToCome(own)}
@@ -348,13 +311,9 @@ function PageSlot({
   children,
 }: {
   readonly slot: BrowserPaneProps["slot"];
-  /** Its page has not come yet: no keys go to it until it has (`browserPlaces.ts`). */
+  /** Its page has not come yet (`browserPlaces.ts`, rule c). */
   readonly awaited: boolean;
-  /**
-   * What is drawn over the page (a site's question): a float, drawn in
-   * the float layer over the slot (`window/floats.ts`), so the page is a
-   * still while it is up.
-   */
+  /** What is drawn over the page (a site's question), in the float layer (`window/floats.ts`). */
   readonly over: ReactNode;
   readonly children: ReactNode;
 }) {
@@ -380,12 +339,7 @@ function PageSlot({
   );
 }
 
-/**
- * What the browser says about the tab in front, as its page notices
- * (`usePageNotices`): an Agent asking the person for something while the page
- * is the person's, and the download under way. What the ask is answered with
- * in words (`WordsForm`) is written under the toolbar.
- */
+/** What the browser says about the tab in front, as its page notices. */
 function Notes({
   browser,
   write,
@@ -443,7 +397,7 @@ function Notes({
   return null;
 }
 
-/** What the person answers with words of their own: the browser handed back, or the ask declined. */
+/** What the person answers with words of their own. */
 type WordsAnswer = Extract<PageHostAction["kind"], "hand-back" | "decline">;
 
 const WORDS_FIELD: Readonly<Record<WordsAnswer, string>> = {
@@ -510,10 +464,8 @@ const LOAD_ERROR_WORDS: Readonly<Record<string, string>> = {
 };
 
 /**
- * The tab in front shows nothing — its navigation failed, or its renderer
- * went — and says so in the page's pane, with the one way back. Electron
- * draws neither case (no error page of Chromium's, no sad tab): left to
- * it, the area was white, or empty, with nothing to say why.
+ * The tab in front shows nothing, and says so in the page's pane, with the one
+ * way back (`docs/browser.md`, "A page that shows nothing says why").
  */
 function PageProblem({
   problem,
@@ -522,8 +474,6 @@ function PageProblem({
   readonly problem: PageProblem;
   readonly run: (command: BrowserCommandId) => void;
 }) {
-  // The surface's own failure (`SurfaceState`), in the page's place; its
-  // one way back is its primary, under Return.
   const reload = {
     label: commandLabel("browser_reload"),
     run: () => run("browser_reload"),

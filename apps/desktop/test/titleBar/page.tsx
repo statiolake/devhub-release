@@ -1,9 +1,7 @@
 /**
- * The title bar as the layout test draws it: the real `TitleBar` and the real
- * stylesheets, with the window's title taken from the query (`?title=…`) and
- * the bar's controls all enabled and the Keep awake switch on (off with
- * `?awake=0`), so every
- * control the bar can hold is there.
+ * The title bar for `title-bar-under-electron.mjs`: the real `TitleBar` and
+ * stylesheets, every control it can hold enabled. The query says the window's
+ * title (`?title=…`) and the Keep awake switch off (`?awake=0`).
  */
 
 import { readyWhen } from "./ready";
@@ -19,7 +17,6 @@ import { titleBarBridge } from "./bridge";
 
 const query = new URLSearchParams(location.search);
 const title = query.get("title") ?? "";
-// `?awake=0` draws the Keep awake switch off; it is on by default.
 const awake = query.get("awake") !== "0";
 // `?keys=⌘Q` is a sequence that waits for its next key.
 const typed = query.get("keys");

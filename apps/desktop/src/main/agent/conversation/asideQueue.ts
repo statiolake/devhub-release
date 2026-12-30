@@ -1,8 +1,6 @@
 /**
- * The side questions of a conversation being answered (`model/aside.ts`): one
- * after another, each to an outcome, and told to who waits for it. The
- * questions themselves are the transcript's (`Transcript.asides`); what the
- * one that answers is told is `aside.ts`'s.
+ * The side questions of a conversation being answered: one after another, each
+ * to an outcome (`docs/agent-gui.md`, "A question on the side").
  */
 
 import type { KeeperPorts } from "./keeper.js";
@@ -38,26 +36,24 @@ export class AsideQueue {
 	/** Settles once every question asked so far has been answered. */
 	#answered: Promise<void> = Promise.resolve();
 	#answering: string | undefined;
-	/** Told of each event, by who waits for an outcome. */
+	/** Who waits for an outcome, to look again at each event. */
 	readonly #waits = new Set<() => void>();
 
 	constructor(ports: AsideQueuePorts) {
 		this.#ports = ports;
 	}
 
-	/** A question is being answered now, which keeps the CLI up. */
+	/** It keeps the CLI up. */
 	get busy(): boolean {
 		return this.#answering !== undefined;
 	}
 
-	/** Have `id`, one of the transcript's, answered after those before it. */
 	add(id: string): void {
 		this.#answered = this.#answered
 			.then(() => this.#answer(id))
 			.catch((error: unknown) => this.#ports.failed(error));
 	}
 
-	/** What became of a question, once something has. */
 	outcome(id: string): Promise<AsideOutcome> {
 		return new Promise((resolve) => {
 			const look = () => {
@@ -77,7 +73,6 @@ export class AsideQueue {
 		});
 	}
 
-	/** Who waits for an outcome looks again: one may be there, or never come. */
 	look(): void {
 		for (const look of [...this.#waits]) look();
 	}
@@ -86,12 +81,7 @@ export class AsideQueue {
 		return this.#ports.transcript().asides.find((each) => each.id === id);
 	}
 
-	/**
-	 * Have `id` answered, the one place that knows there are two ways: the
-	 * session's own CLI, whose answer is an event of its adapter's, or a fork
-	 * of DevHub's, whose answer is kept as the question was. Always comes to an
-	 * outcome, within `ASIDE_TIMEOUT_MS`.
-	 */
+	/** The one place that knows there are two ways (`AsideWay`). */
 	async #answer(id: string): Promise<void> {
 		const { asides, session } = this.#ports.transcript();
 		const aside = this.#find(id);

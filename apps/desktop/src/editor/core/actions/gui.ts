@@ -1,42 +1,11 @@
 /**
- * The GUI keys (`docs/editor.md` "GUI keys the editor owns"): paste, select
- * all, write, search, copy and cut, and `<C-n>` `<C-p>` as `j` `k`.
- *
- * **Keys by platform.** On the Mac each is Command's (`<D-v>` `<D-a>`
- * `<D-s>` `<D-f>` `<D-c>` `<D-x>`; normal mode's `<D-s>` and `<D-f>` are
- * the pickers', `actions/pickers.ts`). On Windows and Linux it is Control's
- * where the mode has no Vim key on it, as an editor with Vim's keys there
- * has them: `<C-s>` write in every mode (insert mode's signature help
- * keeps `<M-i>`), insert and replace mode's `<C-v>` paste and `<C-f>`
- * search. Elsewhere Control's keys stay Vim's (`<C-v>` visual block,
- * `<C-a>` `<C-x>` increment and decrement, `<C-f>` page down,
- * insert mode's `<C-a>` and `<C-x>` the start of `<C-x><C-o>`,
- * and `<C-c>` cancels everywhere), and the act is
- * done by its own key (`ACT_KEYS`), which every mode binds on every
- * platform: the clipboard's events and the edit menu type it.
- *
- * - Paste puts the system clipboard in every mode, as one undo step. In
- *   normal and visual mode it is `"+P`: before the cursor (a linewise text
- *   above the line), over the selection in visual mode, which leaves every
- *   register alone (the GUI keys do not change `""`), spread over N cursors as
- *   any put (`Clipboard` remembers the split of text DevHub wrote). In insert
- *   and replace mode the text is put in at every cursor, literally, as
- *   `CTRL-R +`, between two undo breaks.
- * - Select all selects the whole buffer in visual line mode, at one cursor.
- * - Write is `:w` (the ex command `write`), from normal and
- *   visual mode; visual mode stays.
- * - Search starts a `/` search (normal and visual mode).
- * - `<C-n>` `<C-p>` are `j` `k` (`:help CTRL-N`, `:help CTRL-P`).
- *
- * - Copy copies to the system clipboard alone (`Registers.toClipboard`:
- *   `""` and `"0` stay): in normal mode each cursor's line, linewise; in
- *   visual mode each selection, and visual mode stays. N cursors give one
- *   value each, so a paste (and `"+p`) spreads them again.
- * - Cut copies so, then deletes into `"_`: the lines (`"_dd`) in normal
- *   mode, the selections (`"_d`) in visual mode.
- * - In insert and replace mode write, search, select all, copy and cut are
- *   `CTRL-O` and the act's key: one normal-mode command (`:w`; a search;
- *   the selection, until its command), then back to the insert.
+ * The GUI keys (`docs/editor.md` "GUI keys the editor owns" and "GUI clipboard
+ * keys").
+ * - Paste is `"+P` in normal and visual mode: over the selection it leaves
+ *   every register alone, as the GUI keys do not change `""`. In insert and
+ *   replace mode the text is put in at every cursor, literally, as `CTRL-R +`,
+ *   between two undo breaks.
+ * - Copy and write leave visual mode as it is.
  */
 
 import { CLIPBOARD_WORDS } from "../../../model/clipboardWords";
@@ -94,8 +63,7 @@ export const guiWrite = defineAction({
   id: "guiWrite",
   title: "ファイルを保存",
   english: "Save File",
-  // The Mac's `<D-s>` in normal mode is the last picker again
-  // (`pickers.ts`); insert mode's runs this by `<Save>`.
+  // Insert mode's `<D-s>` runs this by `<Save>`.
   keys: [
     { keys: "<D-s>", in: ["visual"], on: ["mac"] },
     offMac("<C-s>"),
@@ -111,8 +79,7 @@ export const guiSearch = defineAlias({
   id: "guiSearch",
   title: "検索",
   english: "Search",
-  // The Mac's `<D-f>` in normal mode is live grep (`pickers.ts`); insert
-  // mode's runs this by `<Find>`.
+  // Insert mode's `<D-f>` runs this by `<Find>`.
   keys: [{ keys: "<D-f>", in: ["visual"], on: ["mac"] }, ACT_KEYS.find],
   modes: ["normal", "visual"],
   to: "/",
@@ -120,7 +87,10 @@ export const guiSearch = defineAlias({
 
 // ---- copy, cut -------------------------------------------------------------------
 
-/** Each cursor's line (normal mode, as `yy` takes them) or selection (visual mode), as one value each. */
+/**
+ * One value each: each cursor's line in normal mode (as `yy` takes them), its
+ * selection in visual mode.
+ */
 function copied(ctx: ChangeContext): RegisterValue {
   const { mode } = ctx;
   if (!isVisual(mode)) {
@@ -172,9 +142,12 @@ export const guiCut = defineAction({
   },
 });
 
-// ---- insert mode: CTRL-O and the act's key ----------------------------------------
+// ---- insert mode ------------------------------------------------------------------
 
-/** Insert mode's `act`: its keys there, and `CTRL-O` with the act's own key (bound in normal mode on every platform). */
+/**
+ * Its keys there type `CTRL-O` and the act's own key, which normal mode binds
+ * on every platform.
+ */
 const viaOneCommand = (
   id: string,
   act: (typeof ACT_KEYS)[keyof typeof ACT_KEYS],

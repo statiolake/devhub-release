@@ -1,9 +1,3 @@
-/**
- * A file's bytes as the Editor's text and back (`textEncoding.ts`): which
- * encoding a file is found in, Shift_JIS as Windows writes it byte for
- * byte, and a write refused for a character the encoding does not have.
- */
-
 import type { Decoding } from "../../model/textEncoding.js";
 import { Buffer } from "node:buffer";
 import { describe, expect, it } from "vitest";

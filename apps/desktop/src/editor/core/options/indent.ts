@@ -1,8 +1,6 @@
 /**
- * The buffer's indentation (`:set editor.tab_width / editor.indent_width / editor.insert_spaces`): the model's own indent options
- * (`TextBuffer.getOptions`), not values of the engine's. `editor.indent_width`
- * follows `editor.tab_width` until it is set, as Monaco's `indentSize: "tabSize"`
- * (Vim's `sw=0`).
+ * The model's own indent options (`TextBuffer.getOptions`), not values of the
+ * engine's. `editor.indent_width` follows `editor.tab_width` until it is set.
  */
 
 import type { CommandContext } from "../context";

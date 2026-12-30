@@ -1,20 +1,15 @@
 /**
- * A `browser run` script's Worker (`docs/browser.md`, "How Agents drive it: a
- * script"): the API the script sees, and the script.
+ * A `browser run` script's Worker: the API the script sees, and the script.
  *
- * The script is one with this Worker: it can reach whatever is here. So here
- * is nothing worth reaching. The Worker is in a sandboxed renderer
- * (`main/sandboxedPage.ts`) with no Node, no network and no permission, and
- * the one thing it can do is say to DevHub what the API says, which DevHub
- * reads as the script's word and answers by the Agent's own rights
- * (`main/browser/script.ts`). Before the script runs, the Worker's global is
- * brought to the language's own (`LANGUAGE_GLOBALS`): no timers, no `fetch`, nothing
- * that is not in the API.
+ * The script can reach whatever is here, so nothing worth reaching may be put
+ * here (`docs/browser.md`, "How Agents drive it: a script").
  */
 
-import type { BrowserTabId } from "../model/browserTabId.js";
+import type { PageId } from "../model/ids.js";
 import { NOT_IN_DEVHUBS_BROWSER } from "../model/browserAnswerWords.js";
+import { clamp } from "../model/clamp.js";
 import { escapeRegExp } from "../model/regExp.js";
+import { SCRIPT_MAX_TIMEOUT_MS } from "../model/scriptLimits.js";
 import {
   type LocatorStep,
   type Answer,
@@ -97,9 +92,8 @@ interface Waiting {
 }
 const pending = new Map<number, Waiting>();
 let nextId = 0;
-const pages = new Map<number, Page>();
-let order: BrowserTabId[] = [];
-/** Ask DevHub for `op`; its answer comes back as a `reply`. */
+const pages = new Map<PageId, Page>();
+let order: PageId[] = [];
 function call<Op extends RunOperation>(
   op: Op,
   args: RunTakes<Op>,
@@ -181,10 +175,8 @@ function optionsText(options: Options): string {
   return parts.length === 0 ? "" : ", { " + parts.join(", ") + " }";
 }
 
-/** Whatever a script passes as options: read a member at a time. */
 type Options = Readonly<Record<string, unknown>>;
 
-/** What `getByRole` takes beside the role. */
 const ROLE_OPTIONS = [
   "name",
   "exact",
@@ -194,8 +186,23 @@ const ROLE_OPTIONS = [
   "includeHidden",
 ];
 
-const timeoutOf = (options: Options): number =>
-  options.timeout === undefined ? WAIT_MS : Number(options.timeout);
+function timeoutOf(options: Options): number {
+  if (options.timeout === undefined) return WAIT_MS;
+  const ms = Number(options.timeout);
+  if (Number.isNaN(ms))
+    throw new Refusal(
+      `timeout に渡された ${shown(options.timeout)} は数ではないので、何もしていない。待つ長さをミリ秒の数で渡す (例: { timeout: 5000 })。`,
+    );
+  return clamp(ms, 0, SCRIPT_MAX_TIMEOUT_MS);
+}
+
+const waitUntilOf = (options: Options): unknown =>
+  options.waitUntil === undefined ? "load" : options.waitUntil;
+
+const cssStep = (selector: unknown): [LocatorStep, string] => [
+  { kind: "css", selector: String(selector) },
+  "locator(" + quote(selector) + ")",
+];
 
 class Locator {
   constructor(
@@ -214,10 +221,7 @@ class Locator {
     );
   }
   locator(selector: unknown) {
-    return this._then(
-      { kind: "css", selector: String(selector) },
-      "locator(" + quote(selector) + ")",
-    );
+    return this._then(...cssStep(selector));
   }
   getByRole(role: unknown, options: Options = {}) {
     for (const key of Object.keys(options))
@@ -364,7 +368,6 @@ class Locator {
 
 type Listener = (value: Page) => unknown;
 
-/** The events of a page a script may listen to. */
 const PAGE_EVENTS: readonly string[] = ["popup", "close"];
 
 function refuseUnknownEvent(call: string, event: string): void {
@@ -391,7 +394,7 @@ class Page {
     readonly resolve: (value: Page) => void;
   }[] = [];
   constructor(
-    private readonly _id: BrowserTabId,
+    private readonly _id: PageId,
     public _url: string,
     readonly _incognito: boolean,
   ) {}
@@ -407,6 +410,10 @@ class Page {
   private _root(step: LocatorStep, text: string) {
     return guard(new Locator(this, [step], text), "locator");
   }
+  /** The page itself as a locator: no step taken yet. */
+  private _whole() {
+    return guard(new Locator(this, [], ""), "locator");
+  }
   url() {
     return this._url;
   }
@@ -417,33 +424,27 @@ class Page {
     return scriptContext;
   }
   locator(selector: unknown) {
-    return this._root(
-      { kind: "css", selector: String(selector) },
-      "locator(" + quote(selector) + ")",
-    );
+    return this._root(...cssStep(selector));
   }
   getByRole(role: unknown, options: Options = {}) {
-    return guard(new Locator(this, [], ""), "locator").getByRole(role, options);
+    return this._whole().getByRole(role, options);
   }
   getByText(text: unknown, options: Options = {}) {
-    return guard(new Locator(this, [], ""), "locator").getByText(text, options);
+    return this._whole().getByText(text, options);
   }
   getByLabel(text: unknown, options: Options = {}) {
-    return guard(new Locator(this, [], ""), "locator").getByLabel(
-      text,
-      options,
-    );
+    return this._whole().getByLabel(text, options);
   }
   goto(url: unknown, options: Options = {}) {
     return this._call("goto", {
       url: String(url),
-      waitUntil: options.waitUntil === undefined ? "load" : options.waitUntil,
+      waitUntil: waitUntilOf(options),
       timeout: timeoutOf(options),
     }).then(() => null);
   }
   reload(options: Options = {}) {
     return this._call("reload", {
-      waitUntil: options.waitUntil === undefined ? "load" : options.waitUntil,
+      waitUntil: waitUntilOf(options),
       timeout: timeoutOf(options),
     }).then(() => null);
   }
@@ -609,9 +610,8 @@ function pageFor(tab: ScriptTab): Page {
   } else page._url = tab.url;
   return page;
 }
-/** The tabs as they are now: new ones get a page, gone ones close theirs. */
 function sync(tabs: readonly ScriptTab[]): void {
-  const open = new Set<number>();
+  const open = new Set<PageId>();
   for (const tab of tabs) {
     pageFor(tab);
     open.add(tab.id);
@@ -663,7 +663,6 @@ const scriptBrowser = guard(
   "browser",
 );
 
-/** What the script fails with: its message, and its stack with the file's name. */
 function failed(error: unknown, filename: string): FromScript {
   const stack =
     error instanceof Error && typeof error.stack === "string"

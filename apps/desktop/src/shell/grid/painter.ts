@@ -2,14 +2,11 @@
  * The terminal's cells on screen: one 2D canvas, repainted a dirty row at a
  * time, and what its display shows of it while it scrolls.
  *
- * Thin on purpose — everything about *what* is on the grid is its owner's
- * (`terminal/control/terminalView.ts`). A row is painted as runs of one style:
- * the background filled, the text drawn (characters as wide as a cell as
- * one string, any other in its own cells, so that no glyph a fallback font
- * draws moves what comes after it), then the underline family
- * and strikethrough in the special colour. Ligatures are off
- * (`font-variant-ligatures: none`): a cell grid cannot place a glyph that
- * spans cells it did not ask for.
+ * What is on the grid is its owner's (`terminal/control/terminalView.ts`).
+ * Characters as wide as a cell are drawn as one string and any other in its
+ * own cells, so that no glyph a fallback font draws moves what comes after it.
+ * Ligatures are off (`font-variant-ligatures: none`): a cell grid cannot
+ * place a glyph that spans cells it did not ask for.
  *
  * The grid is an opaque canvas (`alpha: false`): every cell's ground is
  * painted, and Chromium sets text with subpixel antialiasing — on macOS,
@@ -52,16 +49,9 @@ import {
   clampTo,
 } from "./scrollGlide";
 
-/** The font a grid is drawn in: its family a CSS stack that ends in a generic (`terminalFontStack`), its row worked out on device pixels as xterm.js does (`cellMetrics`). */
+/** The font a grid is drawn in: its family a CSS stack that ends in a generic (`terminalFontStack`). */
 export interface FontSpec extends MonospaceFont {
-  /**
-   * Glyphs drawn bolder (`[appearance] terminal_font_thicken`, Ghostty's
-   * `font-thicken`): each run of text is stroked in its own colour over its
-   * fill, `thickenWidth` wide. Ink only — the cell, the baseline, the cursor,
-   * the underlines and the box-drawing, block and Powerline shapes
-   * (`glyphShapes`, geometry on device pixels, as Ghostty's sprites are not
-   * thickened either) are the same either way.
-   */
+  /** Glyphs drawn bolder, their ink alone (docs/terminal-mode.md, "The font, once"). */
   readonly thicken?: boolean;
 }
 /**
@@ -92,19 +82,18 @@ export interface Metrics extends Size {
 }
 
 /**
- * The Symbols Nerd Font Mono DevHub bundles (`fonts/`, declared in
- * `grid.css` with a `unicode-range` of the Nerd Font icon code points
- * only). It comes first in every font stack of the grid: it answers for
- * nothing but icons, so the terminal font keeps every other character, and
- * a prompt's or a TUI's icons draw whether a Nerd Font is installed or not.
+ * The Symbols Nerd Font Mono DevHub bundles (`fonts/`, declared in `grid.css`
+ * for the code points of `NERD_ICONS` alone). It comes first in every font
+ * stack of the grid: it answers for nothing but icons, so the terminal font
+ * keeps every other character, and a prompt's or a TUI's icons draw whether a
+ * Nerd Font is installed or not.
  */
 export const ICON_FAMILY = `"DevHub Nerd Symbols"`;
 
 /**
  * An icon's design box for `placeIcon`: Symbols Nerd Font Mono draws every
- * icon in its em square (advance 1 em, ascent 0.8 em, descent 0.2 em), so an
- * icon whose advance is the em is in it and gets that square; any other
- * font's icon gets its own ink.
+ * icon in its em square, so an icon whose advance is the em gets that square;
+ * any other font's icon gets its own ink.
  */
 export function iconBox(
   m: Pick<
@@ -142,7 +131,6 @@ export function rgbOfCss(value: string): number | undefined {
 export const rgbNumber = (r: number, g: number, b: number): number =>
   (r << 16) | (g << 8) | b;
 
-/** A cell's colour is one 24-bit number, as a program's SGR gives it. */
 function numberOf({ r, g, b }: Rgb): number {
   const part = (channel: number) => Math.round(channel * 255);
   return rgbNumber(part(r), part(g), part(b));
@@ -168,7 +156,6 @@ export function fadedInto(rgb: number, under: number, percent: number): number {
   return numberOf(over({ ...channelsOf(rgb), a }, channelsOf(under)));
 }
 
-/** A style's colours on the default ones, `reverse` applied. */
 export function resolveColors(
   attr: HlAttr | undefined,
   defaults: GridState["defaults"],
@@ -192,20 +179,17 @@ function textFontOf(spec: FontSpec): string {
  * The cell, on whole device pixels, from the font's line box (`ascent` and
  * `descent`, as the canvas reports them) and `advance`. A cell that starts
  * between two device pixels is a cell whose text the compositor resamples,
- * which is blur on a Retina screen. `advance` is the font's own, which the
- * painter spreads to the cell's width with `letterSpacing`.
+ * which is blur on a Retina screen.
  *
- * The row is xterm.js' (`WebglRenderer`): the line box on whole device
- * pixels, times `lineHeight`, floored — Source Code Pro 12 at 1.1 and
- * `devicePixelRatio` 2 is 30 × 1.1 = 33 device pixels, 16.5 px. (Rounding the
- * extra to whole css pixels first, as a `linespace` of `round(12 × 0.1)` = 1
- * did, made the same row 32 — every line half a pixel closer than the
- * terminal it replaced.) The leading is shared above and below the line box,
- * its top rounded to a device pixel, so the text is centred in the row as
- * xterm.js centres it. xterm.js then draws on the `ideographic` baseline at
- * the box's bottom, which for Source Code Pro is 2 px under where the font
- * puts its own (`alphabetic`) baseline: that, not the leading, is why text
- * in the old terminal sat low, and here sits where the font says.
+ * The row is xterm.js' (`WebglRenderer`): the line box on whole device pixels,
+ * times `lineHeight`, floored — Source Code Pro 12 at 1.1 and
+ * `devicePixelRatio` 2 is 30 × 1.1 = 33 device pixels, 16.5 px (32, if the
+ * extra were rounded to whole CSS pixels first). The leading is shared above
+ * and below the line box, its top rounded to a device pixel, so the text is
+ * centred in the row as xterm.js centres it. xterm.js then draws on the
+ * `ideographic` baseline at the box's bottom, which for Source Code Pro is 2 px
+ * under the font's own (`alphabetic`) one: text there sits low, and here where
+ * the font says.
  */
 export function cellMetrics(
   spec: FontSpec,
@@ -241,6 +225,10 @@ export function measureFont(spec: FontSpec, dpr = 1): Metrics {
   );
 }
 
+/** Where `canvas` is drawn, over no alpha: a canvas has one kind of context, its first. */
+const opaque = (canvas: HTMLCanvasElement) =>
+  canvas.getContext("2d", { alpha: false });
+
 /**
  * `canvas` made `w` by `h` CSS pixels on a screen of `dpr`: whether that
  * changed it. One that did is empty, and has lost its context's state.
@@ -270,9 +258,8 @@ function sized(
 }
 
 /**
- * A small canvas over the grid, `w` by `h` CSS pixels, on a ground of `bg`.
- * The ground is painted whole, so the canvas is opaque and its text is set as
- * the grid's is (subpixel, font smoothing; see the top).
+ * A small canvas over the grid, `w` by `h` CSS pixels. Its ground is painted
+ * whole in `bg`, so its text can be set as the grid's is (see the top).
  */
 function grounded(
   canvas: HTMLCanvasElement,
@@ -282,7 +269,7 @@ function grounded(
   bg: number,
 ): CanvasRenderingContext2D | undefined {
   sized(canvas, w, h, dpr);
-  const ctx = canvas.getContext("2d", { alpha: false });
+  const ctx = opaque(canvas);
   if (!ctx) return undefined;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = cssColor(bg);
@@ -290,7 +277,6 @@ function grounded(
   return ctx;
 }
 
-/** How long the display takes to its new place: none with reduced motion. */
 const glideMs = () => (reducedMotion() ? 0 : GLIDE_MS);
 
 interface GridCanvas {
@@ -379,8 +365,7 @@ export class GridPainter {
   /**
    * The window moved to a screen of another density, or the region the grid
    * is in was zoomed (the Agent panes' zoom, CSS `zoom`): the cell is
-   * measured again, for the canvas to be redrawn at it. Answers whether it had
-   * changed.
+   * measured again, for the canvas to be redrawn at it.
    */
   syncDevicePixelRatio(): boolean {
     const dpr = devicePixels(this.root);
@@ -394,7 +379,6 @@ export class GridPainter {
     return this.metrics;
   }
 
-  /** The window's pixels one of the grid's own is (`cssZoom`). */
   zoom(): number {
     return cssZoom(this.root);
   }
@@ -424,7 +408,6 @@ export class GridPainter {
     return this.font;
   }
 
-  /** Bring the canvas in line with the view; repaint what changed. */
   paint(changes: GridChanges): void {
     const { grid } = this.view.state;
     if (!grid) return;
@@ -455,7 +438,7 @@ export class GridPainter {
     const canvas = document.createElement("canvas");
     canvas.className = "grid-canvas";
     canvas.style.zIndex = String(PORT_Z.canvas);
-    const ctx = canvas.getContext("2d", { alpha: false });
+    const ctx = opaque(canvas);
     // Without one the grid is never drawn: said, not left blank.
     if (!ctx)
       throw new Error(
@@ -465,11 +448,11 @@ export class GridPainter {
     return { canvas, ctx };
   }
 
-  /**
-   * The view moved by `rows`: before the canvas takes the new rows, what is
-   * on screen now becomes the ghost (the canvas and the old ghost, as
-   * displayed), and the display is measured from the new view.
-   */
+  private ownScroll() {
+    return (this.scroll ??= { view: newScrollView() });
+  }
+
+  /** Called before the canvas takes the new rows: what is on screen now becomes the ghost. */
   private scrolledBy({ canvas }: GridCanvas, rows: number): void {
     // With reduced motion nothing glides: the display is at its rest at
     // once (a wheel's place in the history is still kept).
@@ -477,11 +460,9 @@ export class GridPainter {
       this.dropScroll();
       return;
     }
-    const scroll = (this.scroll ??= { view: newScrollView() });
+    const scroll = this.ownScroll();
     const { height: ch } = this.metrics;
     this.takeGhost(scroll, canvas);
-    // Seen from the frame it lands in (the whole glide is drawn); one coming
-    // while the last glides takes it on at its speed or faster (`glideOn`).
     shiftView(
       scroll.view,
       rows,
@@ -492,7 +473,6 @@ export class GridPainter {
     );
   }
 
-  /** What the display shows now, drawn into the ghost (`scrolledBy`). */
   private takeGhost(scroll: Scroll, canvas: HTMLCanvasElement): void {
     const make = () => {
       const c = document.createElement("canvas");
@@ -538,7 +518,6 @@ export class GridPainter {
     this.cells.canvas.height = 0;
   }
 
-  /** Forget the scrolling: the canvas shows the grid as it is. */
   private dropScroll(): void {
     const { scroll, cells } = this;
     this.scroll = undefined;
@@ -550,11 +529,6 @@ export class GridPainter {
     scroll.port.remove();
   }
 
-  /**
-   * The grid is taller than the screen (`GridView.below`): it is cut there
-   * while the display is on it. Only a moved display, in its port, shows the
-   * rows under it.
-   */
   private clipToScreen(canvas: HTMLCanvasElement): void {
     const { state, rows } = this.view;
     const extra =
@@ -563,10 +537,6 @@ export class GridPainter {
     if (canvas.style.clipPath !== clip) canvas.style.clipPath = clip;
   }
 
-  /**
-   * The canvas and the ghost where the display is: moved by `off`, clipped
-   * to the screen.
-   */
   private placeScroll({ canvas }: GridCanvas, scroll: Scroll): void {
     const { view, ghost } = scroll;
     if (!isActive(view)) {
@@ -602,40 +572,31 @@ export class GridPainter {
     ghost.style.transform = `translateY(${String(snap(view.ghost) - off)}px)`;
   }
 
-  /** Whether the display is moving on its own (a glide). */
   get scrolling(): boolean {
     return this.scroll !== undefined && isGliding(this.scroll.view);
   }
 
-  /** Where the display goes to rest, in pixels from the grid as it is. */
   get scrollRest(): number {
     return this.scroll?.view.rest ?? 0;
   }
 
-  /** How far the display is from the grid, in pixels. */
   get scrollOffset(): number {
     return this.scroll?.view.off ?? 0;
   }
 
-  /**
-   * The display to rest `rest` pixels from the grid as it is: a place in the
-   * history, kept as the view moves (`scrollGlide.ts`'s `aim`). `follow`:
-   * there at once (a trackpad); else it glides there (a notch), at once with
-   * reduced motion. Drawn by the next `scrollFrame`.
-   */
+  /** The display's new rest (`aim`), drawn by the next `scrollFrame`. */
   aimScroll(rest: number, follow: boolean): void {
     if (!this.scroll && rest === 0) return;
-    const { view } = (this.scroll ??= { view: newScrollView() });
+    const { view } = this.ownScroll();
     aim(view, rest, follow, performance.now(), glideMs());
   }
 
-  /** The display to rest on the grid's first row, wherever its view goes (a key's scroll). */
   scrollToRow(): void {
     if (!this.scroll) return;
     toRow(this.scroll.view, performance.now(), glideMs());
   }
 
-  /** One frame of the scrolling: the display moved. Answers whether it is still moving. */
+  /** One frame of the scrolling. Answers whether the display is still moving. */
   scrollFrame(): boolean {
     const { scroll, cells } = this;
     if (!scroll || !cells) return false;
@@ -650,13 +611,9 @@ export class GridPainter {
   }
 
   /**
-   * The cursor's ink (`cursorInk.ts`): `span`'s cells drawn as
-   * their rows draw them (`paintRun`: each cell's face, the grid's
-   * baseline and cell, box drawing and icons as shapes) in the cursor's
-   * colours — `fg` for the text on a ground of `bg` — so each character
-   * sits on exactly the pixels it has in the grid. The owner places the
-   * canvas on those cells and cuts it by the cursor's shape; nothing of the
-   * text is drawn in the cursor itself.
+   * The cursor's ink (`cursorInk.ts`): `span`'s cells in `fg` on `bg`, each
+   * character on exactly the pixels it has in the grid. The owner places the
+   * canvas and cuts it.
    */
   paintCursorInk(
     canvas: HTMLCanvasElement,
@@ -673,12 +630,7 @@ export class GridPainter {
     this.paintText(ctx, grid, this.runsOf(grid, span), 0, fg);
   }
 
-  /**
-   * An IME's preedit, drawn as the grid draws text: the grid's font, its
-   * baseline and cell, each character on its cells (`preeditLayout`), so the
-   * composition sits where the committed text will; underlined across its
-   * cells as the grid underlines, a bar after it for the caret.
-   */
+  /** An IME's preedit, drawn as the grid draws text; a bar after it for the caret. */
   paintPreedit(
     canvas: HTMLCanvasElement,
     layout: PreeditLayout,
@@ -733,7 +685,6 @@ export class GridPainter {
     ctx.restore();
   }
 
-  /** `span`'s cells in runs of one style. */
   private runsOf(grid: Grid, { row, col0, col1 }: CellSpan): Run[] {
     const base = row * grid.width;
     const runs: Run[] = [];
@@ -770,7 +721,6 @@ export class GridPainter {
     this.icons.length = 0;
   }
 
-  /** Rectangles and paths from `glyphShapes`, in the foreground. */
   private paintShapes(
     ctx: CanvasRenderingContext2D,
     shapes: readonly GlyphShape[],
@@ -806,11 +756,6 @@ export class GridPainter {
     ctx.restore();
   }
 
-  /**
-   * A Nerd Font icon in the bundled symbols font first, put in its cells —
-   * two when it is wide or a blank follows it — as Ghostty puts it
-   * (`placeIcon`).
-   */
   private paintIcon(
     ctx: CanvasRenderingContext2D,
     c: string,
@@ -847,11 +792,10 @@ export class GridPainter {
   }
 
   /**
-   * Text in the grid's face, in the current fill: filled, and with
-   * `thicken` stroked over in the same colour (`thickenWidth`; `scale` is
-   * the transform's, which the stroke's width would otherwise take too).
-   * The stroke's join is round: a miter would spike at a glyph's corners.
-   * `most`: condensed to that width.
+   * Text in the grid's face, in the current fill. `scale` is the transform's,
+   * which the thickening stroke's width would otherwise take too; that stroke's
+   * join is round: a miter would spike at a glyph's corners. `most`: condensed
+   * to that width.
    */
   private ink(
     ctx: CanvasRenderingContext2D,
@@ -871,7 +815,6 @@ export class GridPainter {
     ctx.lineJoin = "miter";
   }
 
-  /** `capHeight`, measured the first time an icon asks. */
   private capHeightOf(ctx: CanvasRenderingContext2D): number {
     if (this.capHeight === undefined) {
       ctx.font = this.faceOf(undefined).font;
@@ -880,7 +823,6 @@ export class GridPainter {
     return this.capHeight;
   }
 
-  /** A run's background. */
   private paintGround(
     ctx: CanvasRenderingContext2D,
     run: Run,
@@ -915,7 +857,6 @@ export class GridPainter {
     ctx.lineCap = "butt";
   }
 
-  /** The face a style's text is in. */
   private faceOf(attr: HlAttr | undefined): Face {
     const key = (attr?.italic === true ? 1 : 0) + (attr?.bold === true ? 2 : 0);
     let face = this.faces.get(key);
@@ -927,10 +868,6 @@ export class GridPainter {
     return face;
   }
 
-  /**
-   * How wide `text` is in `face`, the context's font, by whichever font has
-   * the character.
-   */
   private advanceOf(
     ctx: CanvasRenderingContext2D,
     face: Face,
@@ -966,7 +903,6 @@ export class GridPainter {
     this.ink(ctx, text, x, baseline, 1, advance > most ? most : undefined);
   }
 
-  /** A run's text, glyphs and lines, over the grounds. */
   private paintRun(
     ctx: CanvasRenderingContext2D,
     grid: Grid,

@@ -1,22 +1,10 @@
 /**
- * `editor/core/` and `editor/session/` are pure (`docs/editor.md` "The
- * code"): no DOM, no Monaco, no React, no Electron, no Node. They import
- * only each other, `src/model/` and the published API's types (`@devhub/api`,
- * whose positions, ranges and edits are the core's), so every feature runs in vitest against
- * the fakes, and the engine can never reach past `TextBuffer` and
- * `WindowView` into the page.
+ * `editor/core/` and `editor/session/` are pure, as `docs/editor.md` "The
+ * code" says: every import specifier is checked, and every global, the files
+ * being type-checked with the ES library alone, so `document` is a name that
+ * does not exist. A local named `window` (a Vim window) is fine.
  *
- * Two checks, as `styles/siblingRules.test.ts` reads stylesheets:
- *
- * - every import specifier: no `monaco-editor`, `react`, `electron`,
- *   `node:` or Node built-in, and relative imports only into the pure
- *   folders (test support may import `vitest`);
- * - every global: the files are type-checked with the ES library alone, no
- *   DOM, so a use of `document` or `window` (or any other browser global)
- *   is a name that does not exist. A local named `window` (a Vim window) is
- *   no global, and is fine.
- *
- * This file itself reads the disk, so it is the one file not checked.
+ * This file reads the disk, so it is the one file not checked.
  */
 
 import { readdirSync, readFileSync } from "node:fs";

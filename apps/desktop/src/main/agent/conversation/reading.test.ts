@@ -1,8 +1,3 @@
-/**
- * A GUI Agent's conversation, read as the round reads a screen: a status, what
- * it says it is doing, and whether anything is wrong with it.
- */
-
 import {
 	aToolEntry,
 	aTurnEndEntry,
@@ -26,7 +21,6 @@ import { errorFromWire, errorToWire } from "../../agentEngine/protocol.js";
 import { bothRead } from "../../../model/refusal.js";
 import { ownFailure } from "./conversation.testKit.js";
 
-/** What is read of a conversation neither lost nor crashed, unless `given` says so. */
 function observed(
 	given: Partial<Parameters<typeof observeConversation>[0]> &
 		Pick<Parameters<typeof observeConversation>[0], "transcript">,
@@ -35,9 +29,9 @@ function observed(
 }
 
 const running: ConversationEvent[] = [
-	{ type: "state", state: { phase: "ready", turn: "running" } },
+	{ kind: "state", state: { kind: "ready", turn: "running" } },
 	{
-		type: "entry",
+		kind: "entry",
 		entry: aToolEntry({
 			id: entryId("tool:1"),
 			tool: "Bash",
@@ -53,7 +47,7 @@ describe("reading a conversation", () => {
 			observed({ transcript: applyEvents(EMPTY_TRANSCRIPT, running) }),
 		).toEqual({
 			status: "working",
-			standing: { at: "turn" },
+			standing: { kind: "turn" },
 			activity: "Bash: npm test",
 			modelContext: { compactions: 0 },
 			failure: undefined,
@@ -65,7 +59,7 @@ describe("reading a conversation", () => {
 			observed({
 				transcript: {
 					...EMPTY_TRANSCRIPT,
-					state: { phase: "ready", turn: "none" },
+					state: { kind: "ready", turn: "none" },
 				},
 				saying,
 			}).status;
@@ -102,7 +96,7 @@ describe("reading a conversation", () => {
 	it("is unknown while connecting, as a screen nobody has read", () => {
 		expect(observed({ transcript: EMPTY_TRANSCRIPT })).toEqual({
 			status: "unknown",
-			standing: { at: "unread" },
+			standing: { kind: "unread" },
 			activity: undefined,
 			modelContext: { compactions: 0 },
 			failure: undefined,
@@ -117,8 +111,8 @@ describe("reading a conversation", () => {
 		};
 		expect(
 			observeConversation({ ...reading, restoring: true }).standing,
-		).toEqual({ at: "turn", rereading: true });
-		expect(observeConversation(reading).standing).toEqual({ at: "turn" });
+		).toEqual({ kind: "turn", rereading: true });
+		expect(observeConversation(reading).standing).toEqual({ kind: "turn" });
 	});
 
 	it("is unknown, and says the host is lost, while the journal cannot be followed", () => {
@@ -127,7 +121,7 @@ describe("reading a conversation", () => {
 			observed({ transcript: applyEvents(EMPTY_TRANSCRIPT, running), lost }),
 		).toEqual({
 			status: "unknown",
-			standing: { at: "unread" },
+			standing: { kind: "unread" },
 			activity: undefined,
 			failure: {
 				code: "conversation_host_lost",
@@ -139,7 +133,6 @@ describe("reading a conversation", () => {
 				},
 			},
 		});
-		// Host files gone are not tried again, and it does not say they are.
 		const gone = new HostLinkFailure("state_missing", "gone for good", 0);
 		expect(
 			observed({ transcript: EMPTY_TRANSCRIPT, lost: gone }).failure,
@@ -160,7 +153,7 @@ describe("reading a conversation", () => {
 			status: "error",
 			// DevHub's own failure, not the provider's: a bug report.
 			standing: {
-				at: "unread",
+				kind: "unread",
 				stop: { kind: "devhub", reason: ownFailure("home() did not answer") },
 			},
 			activity: undefined,
@@ -175,9 +168,9 @@ describe("reading a conversation", () => {
 		const transcript = applyEvents(EMPTY_TRANSCRIPT, [
 			...running,
 			{
-				type: "state",
+				kind: "state",
 				state: {
-					phase: "broken",
+					kind: "broken",
 					failure: {
 						code: "protocol_mismatch",
 						detail: "assistant.message.content: expected an array",
@@ -188,7 +181,7 @@ describe("reading a conversation", () => {
 		expect(observed({ transcript })).toEqual({
 			status: "error",
 			standing: {
-				at: "broken",
+				kind: "broken",
 				stop: {
 					kind: "devhub",
 					reason: bothRead("assistant.message.content: expected an array"),
@@ -204,9 +197,8 @@ describe("reading a conversation", () => {
 	});
 
 	it("says what stopped it in that failure's own words, never as the wire it travels in", () => {
-		// The dialog this reaches draws the detail as it is. A named failure's
-		// message is its wire serialised for the IPC boundary, and the dialog
-		// once showed `{"code":"settings_refused",…}` for one.
+		// The dialog this reaches draws the detail as it is, and a named failure's
+		// message is its wire serialised for the IPC boundary.
 		const wire = withDetail(
 			errorWireAt("settings_refused"),
 			"/Users/someone/.config/devhub/settings.toml: general.default_view は拒否されました: invalid_default_view. ファイルが直るまで、DevHub はデフォルトで動作します。",
@@ -229,15 +221,15 @@ describe("a conversation stopped by a failure, waiting on someone (agentStop)", 
 	const broken = (code: "not_signed_in" | "refused" | "protocol_mismatch") =>
 		applyEvents(EMPTY_TRANSCRIPT, [
 			{
-				type: "state",
-				state: { phase: "broken", failure: { code, detail: `${code} said` } },
+				kind: "state",
+				state: { kind: "broken", failure: { code, detail: `${code} said` } },
 			},
 		]);
 	const ended = (outcome: "failed" | "completed", detail?: string) =>
 		applyEvents(EMPTY_TRANSCRIPT, [
-			{ type: "state", state: { phase: "ready", turn: "none" } },
+			{ kind: "state", state: { kind: "ready", turn: "none" } },
 			{
-				type: "entry",
+				kind: "entry",
 				entry: aTurnEndEntry({ id: entryId("end:1"), outcome, detail }),
 			},
 		]);
@@ -265,7 +257,7 @@ describe("a conversation stopped by a failure, waiting on someone (agentStop)", 
 		).toMatchObject({
 			status: "error",
 			standing: {
-				at: "rest",
+				kind: "rest",
 				stop: {
 					kind: "failed",
 					reason: bothRead("API Error: 500 Overloaded"),
@@ -295,10 +287,6 @@ describe("a conversation stopped by a failure, waiting on someone (agentStop)", 
 	});
 });
 
-/**
- * Whether Retry is offered for what stopped DevHub following a conversation:
- * the machine failing it, read the same wherever the conversation runs.
- */
 describe("following again", () => {
 	it("is offered when the machine did not answer, could not be reached or could not run the command", () => {
 		for (const code of ["timed_out", "unavailable", "failed"] as const) {

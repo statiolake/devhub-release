@@ -1,8 +1,3 @@
-/**
- * The window's questions queue: one asked while another stands takes
- * nobody's place, and a sheet main takes down is nobody's answer.
- */
-
 import {
 	anAgentId,
 	aWorkspaceId,
@@ -20,11 +15,10 @@ import { heardOf } from "../pageStates.testKit.js";
 function modals(): {
 	readonly modals: Modals;
 	sent(): readonly OpenModal[];
-	/** What had been put up each time the window came forward for it. */
+	/** The last question put up each time the window came forward. */
 	readonly forward: string[];
-	/** What is told of each to a person who is in another app. */
+	/** The words given each time for a person in another app. */
 	readonly away: (string | undefined)[];
-	/** The window as it is when asked: what has the keys, and whether it is in front. */
 	readonly window: { pageHasKeys: boolean; inFront: boolean };
 } {
 	const window = { pageHasKeys: false, inFront: true };
@@ -67,13 +61,11 @@ describe("the window's questions", () => {
 		const first = made.ask(question("first"), anAct());
 		const second = made.ask(question("second"), anAct());
 
-		// The first is neither closed nor answered by the second's arrival.
 		expect(await settledNow(first.answer)).toBe("waiting");
 		expect(made.openModals().map((one) => one.id)).toEqual([
 			first.id,
 			second.id,
 		]);
-		// One question on screen: the oldest.
 		expect(sent().map((one) => one.id)).toEqual([first.id]);
 
 		made.closeModal(first.id, 1);
@@ -112,7 +104,6 @@ describe("the window's questions", () => {
 		made.openModal({ kind: "chord-help", rows: [] });
 		made.openModal({ kind: "chord-help", rows: [] });
 		expect(made.openModals()).toHaveLength(1);
-		// And it is drawn beside a question, not queued behind it.
 		const asked = made.ask(question("q"), anAct());
 		expect(sent().map((one) => one.request.kind)).toEqual([
 			"chord-help",
@@ -232,7 +223,7 @@ describe("the window, as something is put up in it", () => {
 			"答えを待っています: 名前は？ あとで変えられます。",
 			"答えを待っています: 「alpha」を閉じますか？",
 			"答えを待っています: このエージェントを閉じますか？",
-			"答えを待っています: ブラウザの Cookie とパスワードを取り込む",
+			"答えを待っています: Chrome / Edge から Cookie とパスワードを取り込む",
 			undefined,
 		]);
 	});
@@ -271,7 +262,7 @@ describe("a question that comes up by itself", () => {
 		const { modals: made, sent } = modals();
 		made.openWatched(TRUST, undefined, () => undefined);
 		expect(sent()).toMatchObject([{ request: TRUST, waits: "stay" }]);
-		// "hello there" and Return, as it came up: none of it is its.
+		// "hello there" and Return, as it came up.
 		for (const _ of "hello there\n") {
 			vi.advanceTimersByTime(TYPING_QUIET_MS - 1);
 			expect(made.isAsking()).toBe(false);
@@ -346,9 +337,8 @@ describe("a question that comes up by itself", () => {
 		const { modals: made, window, sent } = modals();
 		window.pageHasKeys = true;
 		made.openWatched(TRUST, undefined, () => undefined);
-		// The document takes the focus for it: the page is not to have it again.
 		expect(sent()).toMatchObject([{ waits: "dropped" }]);
-		// Placed off the page at once, and nobody's until it is quiet.
+		// The page has let the keys go.
 		window.pageHasKeys = false;
 		expect(made.isAsking()).toBe(true);
 		expect(made.dropsKeys()).toBe(true);

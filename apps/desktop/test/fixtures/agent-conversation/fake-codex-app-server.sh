@@ -1,27 +1,20 @@
 #!/bin/sh
 # A stand-in for `codex app-server` on stdio that keeps Codex's one rule about
-# who may write a thread: one process at a time.
+# who may write a thread: one process at a time (docs/agent-gui.md, "One Codex
+# process writes a thread").
 #
-# Never a model. It answers the handshake DevHub's Codex adapter makes
-# (initialize, account/read, thread/start or thread/resume, model/list,
-# skills/list) from the hand-written handshake fixture, $FAKE_CODEX_HANDSHAKE,
-# with the thread's id put in, and refuses every other request.
+# Never a model. It answers the handshake DevHub's Codex adapter makes from the
+# hand-written fixture, $FAKE_CODEX_HANDSHAKE, with the thread's id put in, and
+# refuses every other request. A thread/start opens $FAKE_CODEX_NEW_THREAD.
 #
-# The writer lock, as Codex 0.166 keeps it (codex-rs/rollout/src/writer_lock.rs):
-# a process that opens a thread holds it until the process exits — opening
-# another thread does not let go of the first — and a thread some other live
-# process holds is refused with "thread <id> already has an active writer".
-# Codex holds an OS file lock, which the kernel lets go of when the process
-# dies; here the holder's pid is written in $FAKE_CODEX_LOCKS/<id>, and a pid
-# that is gone (or a zombie nobody has reaped yet: it has exited) holds
-# nothing, as a lock file nobody has locked holds nothing.
+# Codex holds an OS file lock. Here the holder's pid is written in
+# $FAKE_CODEX_LOCKS/<id>, and a pid that is gone (or a zombie nobody has reaped
+# yet: it has exited) holds nothing.
 #
-# A thread/start opens $FAKE_CODEX_NEW_THREAD.
-#
-# Its argv is read as Codex reads it: the first word that is neither an
-# option nor the value of one taking a value is the subcommand, and anything
-# but `app-server` (`resume <thread>`, a prompt) is Codex's terminal UI, which
-# on a stdin that is not a terminal says so and exits 1, as Codex 0.166 does.
+# Its argv is read as Codex reads it: the first word that is neither an option
+# nor the value of one taking a value is the subcommand, and anything but
+# `app-server` is Codex's terminal UI, which on a stdin that is not a terminal
+# says so and exits 1, as Codex 0.166 does.
 set -u
 while [ $# -gt 0 ]; do
   case $1 in

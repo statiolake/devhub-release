@@ -1,19 +1,13 @@
 /**
  * The two questions an SSH Workspace needs: which machine, and which folder.
  *
- * Both are pickers, for the reason the project sheets are: a question with
- * nothing to list is still a question, and a person should not have to notice
- * which sort of sheet they are looking at to know what Return and Escape do.
- *
  * Neither sheet connects to anything. DevHub does not resolve the alias, does
- * not check the machine is reachable and does not list the remote folder —
- * every one of those needs the connection that opening the Workspace is *for*,
- * and doing them here would mean asking the person to wait for a connection
- * before they have said where they are going. Connecting and failing are said
- * on the Workspace's own row and pane, which are there from the moment it is
- * asked for (`docs/decisions/window.md`, "A Workspace is on screen from the
- * ask"): a person must be able to move on from one that is asking for a
- * passphrase.
+ * not check the machine is reachable and does not list the remote folder: each
+ * needs the connection that opening the Workspace is *for*, and the person
+ * would wait for it before they have said where they are going. Connecting and
+ * failing are said on the Workspace's own row and pane
+ * (`docs/window-and-pages.md`, "A Workspace being opened"): a
+ * person must be able to move on from one that is asking for a passphrase.
  */
 
 import { sshHostWords } from "../../../model/location";
@@ -25,23 +19,18 @@ import { searchNames } from "../../../model/fuzzy";
 import { useReading, type PageReading } from "../../useReading";
 import { isAbsolutePath } from "../../../model/pathNames";
 
-/** The row that means "the destination typed above". */
 const CONNECT_TYPED = "devhub:ssh-connect-typed";
-/** The row that means "the folder typed above". */
 const OPEN_TYPED = "devhub:ssh-open-typed";
 
-/** A machine named, and the folder on it where that was named too. */
 export interface SshDestination {
   readonly host: string;
   readonly path?: string;
 }
 
-/** A row for one machine out of `~/.ssh/config`. */
 export interface SshHostRow extends PickerItem {
   readonly alias: string;
 }
 
-/** Another machine's mark, wherever a sheet offers one. */
 export function HostGlyph() {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -53,18 +42,14 @@ export function HostGlyph() {
 }
 
 /**
- * What one machine's row says under its name.
- *
- * The alias is what `ssh` is given, so the alias is the label. The hostname and
- * user behind it are the second line, because six aliases in a list are six
- * words that mean nothing without them — and they are shown, never sent.
+ * The hostname and user behind the alias: six aliases in a list are six words
+ * that mean nothing without them. They are shown, never sent.
  */
 function hostDetail(host: SshConfigHost): string | undefined {
   const behind = [host.user, host.hostName].filter(Boolean).join("@");
   return behind.length > 0 ? behind : undefined;
 }
 
-/** The rows for the machines `~/.ssh/config` names. */
 export function sshHostItems(
   hosts: readonly SshConfigHost[],
 ): readonly SshHostRow[] {
@@ -78,16 +63,10 @@ export function sshHostItems(
   }));
 }
 
-/**
- * The machines `~/.ssh/config` names, read once when a sheet opens.
- *
- * Read at that moment rather than pushed with the snapshot, so a host added
- * five minutes ago is in the list. A machine with no config answers with an
- * empty list, which is no rows — not a failure.
- */
+/** A machine with no config answers with an empty list, which is no failure. */
 export function useSshHosts(): Pick<PageReading, "failure"> & {
   readonly hosts: readonly SshConfigHost[];
-  /** The config has been read. Before that, "no machines" is not yet true. */
+  /** Before that, "no machines" is not yet true. */
   readonly read: boolean;
 } {
   const { listSshHosts } = usePicker();
@@ -101,22 +80,17 @@ export function useSshHosts(): Pick<PageReading, "failure"> & {
 }
 
 /**
- * A typed destination, split the way `scp` writes one: `user@host:/path`.
- *
- * The path half is optional, and when it is there the folder question has
- * already been answered — somebody who typed the whole thing has said where
- * they are going, and asking again would be asking twice.
+ * A typed destination, split the way `scp` writes one: `user@host:/path`. With
+ * the path half the folder question has already been answered.
  *
  * The colon that separates them is the *last* one, because `host:2222` is a
- * port and `[::1]` is an address: both put colons in the half before the path,
- * and a path is the only half that can contain a `/`.
+ * port and `[::1]` is an address: both put colons in the half before the path.
  */
 export function splitDestination(typed: string): SshDestination {
   const trimmed = typed.trim();
   const colon = trimmed.lastIndexOf(":");
   if (colon < 0) return { host: trimmed };
   const after = trimmed.slice(colon + 1);
-  // `host:2222` is a port, and a port is part of the destination.
   if (after.length > 0 && /^[0-9]+$/.test(after)) return { host: trimmed };
   if (!isAbsolutePath(after)) return { host: trimmed };
   return { host: trimmed.slice(0, colon), path: after };
@@ -126,11 +100,9 @@ export function splitDestination(typed: string): SshDestination {
  * Where the folder field starts.
  *
  * `~` is not it, however much it looks like the right default: a Workspace's
- * folder is an absolute path (`splitDestination`), which nothing expands.
- * The remote home is a fact only the machine knows, and DevHub has not
- * connected to it yet — so the field starts at the best guess it can make
- * honestly, which is a home directory under the user the destination names,
- * and `/` when it names none.
+ * folder is an absolute path, which nothing expands. The remote home is a fact
+ * only the machine knows, and DevHub has not connected to it yet, so this is
+ * the best guess it can make honestly.
  */
 export function defaultRemoteFolder(host: SshConfigHost | undefined): string {
   const user = host?.user;
@@ -143,10 +115,6 @@ export interface SshDestinationSheetProps {
   readonly onCancel: () => void;
 }
 
-/**
- * Which machine — for somebody whose machine is not in `~/.ssh/config`, or who
- * would rather type it.
- */
 export function SshDestinationSheet({
   step,
   onChoose,
@@ -161,9 +129,7 @@ export function SshDestinationSheet({
       placeholder="user@host"
       step={step}
       items={sshHostItems(hosts)}
-      // Until the config has been read there is nothing true to say about what
-      // it names, and the empty state below says something quite definite. The
-      // typed destination is available throughout either way.
+      // Nothing true can be said yet about what the config names.
       waiting={read ? undefined : "SSH の設定を読み込み中…"}
       problem={failure}
       pinned={[
@@ -191,7 +157,6 @@ export function SshDestinationSheet({
 
 export interface SshFolderSheetProps {
   readonly host: string;
-  /** What `~/.ssh/config` says about it, when it is a machine from there. */
   readonly configured?: SshConfigHost;
   readonly step?: number;
   readonly onChoose: (path: string) => void;
@@ -199,13 +164,8 @@ export interface SshFolderSheetProps {
 }
 
 /**
- * Which folder on that machine.
- *
- * Typed, not browsed. Listing the remote's directories needs the connection
- * this is on the way to making, and a picker that spent ten seconds connecting
- * before it could show a row would be a worse question than a field. Once the
- * Workspace is open its own workbench browses the machine properly, with the
- * remote explorer and File ▸ Open Folder, which is where that belongs.
+ * Typed, not browsed: listing the remote's directories needs the connection
+ * this is on the way to making.
  */
 export function SshFolderSheet({
   host,

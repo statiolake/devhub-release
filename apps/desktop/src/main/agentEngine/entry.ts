@@ -1,7 +1,6 @@
 /**
- * The conversation engine as an Electron utility process: `engine.ts` on the
- * port to main, with this machine's runtime for the hosts of the Agents on
- * it. Main starts it (`client.ts`) and starts it again if it ends.
+ * The conversation engine as an Electron utility process, started by
+ * `client.ts`.
  */
 
 import type { ToEngine } from "./protocol.js";

@@ -1,18 +1,13 @@
 // @vitest-environment jsdom
 
 /**
- * A region of the window's document: laid at the layout's rectangle, and
- * the Agent panes' zoom applied inside it (`ShellDocument.tsx`, `Region`).
- *
- * The zoom is CSS `zoom`, which scales an element's own lengths too, so it is
- * on an element inside the region, never on the region: the region stays at
- * the layout's rectangle. And it is there at 100 % as well, so a zoom changing
- * restyles what the region holds rather than making it again — a terminal or
- * a conversation made again is one attached again, its scroll lost.
+ * A zoom changing restyles what the region holds rather than making it again:
+ * a terminal or a conversation made again is one attached again, its scroll
+ * lost.
  */
 
-import type { BrowserTabId } from "../../model/browserTabId.js";
-import { aWorkspaceId, aPageId, aBrowserTabId } from "../../model/ids.testKit";
+import type { PageId } from "../../model/ids";
+import { aPageId, aPaneId, aWorkspaceId } from "../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
 import { cleanup, render } from "@testing-library/react";
@@ -53,39 +48,38 @@ function regionOf(container: HTMLElement): HTMLElement {
 
 describe("a region", () => {
   it("of a browser's pane takes the document's focus for whichever tab's page the pane shows", () => {
-    const pane = (page: BrowserTabId): PlacedChild => ({
+    const pane = (id: PageId): PlacedChild => ({
       ...AGENTS,
       identity: {
         kind: "page",
         workspaceId: aWorkspaceId("w1"),
-        of: "browser",
-        page,
-        pane: aPageId("p1"),
+        paneId: aPaneId("p1"),
+        page: { id, content: { kind: "browser" } },
       },
     });
-    setBrowserPages(({ workspaceId, tab }) => ({
-      key: `${workspaceId}/${String(tab)}`,
+    setBrowserPages(({ workspaceId, pageId }) => ({
+      key: `${workspaceId}/${pageId}`,
       shown: () => true,
       focus: () => undefined,
     }));
-    const drawn = (page: BrowserTabId) => (
+    const drawn = (id: PageId) => (
       <>
         <input />
-        <Region child={pane(page)}>
+        <Region child={pane(id)}>
           <Held />
         </Region>
       </>
     );
     try {
-      const { rerender, container } = render(drawn(aBrowserTabId(1)));
+      const { rerender, container } = render(drawn(aPageId("tab1")));
       // The pane goes to another of its tabs: the region stays.
-      rerender(drawn(aBrowserTabId(2)));
+      rerender(drawn(aPageId("tab2")));
       container.querySelector("input")!.focus();
       // The person presses the page: the element they were in has the focus
       // no more, so the next press that moves no keys leaves them the page's.
       browserPageFocused({
         workspaceId: aWorkspaceId("w1"),
-        tab: aBrowserTabId(2),
+        pageId: aPageId("tab2"),
       });
       expect(document.activeElement).toBe(regionOf(container));
     } finally {

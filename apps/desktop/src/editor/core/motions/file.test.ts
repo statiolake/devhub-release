@@ -25,9 +25,6 @@ describe("G gg {N}G", () => {
     vim("ab|cd\n  efgh", { options: { "editor.start_of_line": true } })
       .keys("G")
       .is("abcd\n  |efgh");
-    vim("ab|cd\n  efgh", { options: { "editor.start_of_line": true } })
-      .keys("G")
-      .is("abcd\n  |efgh");
     vim("  ab\n|x", { options: { "editor.start_of_line": true } })
       .keys("gg")
       .is("  |ab\nx");
@@ -103,6 +100,6 @@ describe("+ - _ <CR>", () => {
   it("move the cursors that can when another cannot", () => {
     const x = vim("|a\n|b").keys("+");
     x.is("a\n|b");
-    expect(x.engine.lastFailed).toBe(false); // the cursor that can move does
+    expect(x.engine.lastFailed).toBe(false);
   });
 });

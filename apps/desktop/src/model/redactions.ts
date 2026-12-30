@@ -1,47 +1,31 @@
 /**
- * The masking of secret values in text (`docs/secrets.md`, "Masking"): every
- * value DevHub resolved or handed out, replaced wherever it appears by the
- * mask, which says only its length.
- *
- * One class, for both processes that hand values out: main (its one set,
- * `main/secrets/handedOut.ts`) and the extension host's broker
- * (`extensionHost/broker/broker.ts`, which logs what an extension's calls
- * carried). Each process holds its own set, of the values it saw: a value
- * cannot cross from one to the other to be masked, and must not.
- *
- * Each value is matched as it is and in the forms a program or a page most
- * often passes it on in: URL-encoded (a component's way, a whole address's and
- * a form's, which encodes `!'()~` too), as a JSON string's inside, base64 (an
- * address's alphabet too) and hex. Longest first, so a value that
- * contains another goes whole. A value under `MIN_MASKED` characters is not
- * kept: masking every `"1"` would mask the page.
- *
- * What it cannot find: a value transformed in any other way (a part of it, a
- * hash, another encoding, a value spread over several writes with other text
- * between). Masking stops accidents; it is not what stops a program that
- * means to pass a value on.
- *
- * Pure: no import.
+ * The masking of secret values in text (`docs/secrets.md`, "Masking"): one
+ * class for the two processes that hand values out, main
+ * (`main/secrets/handedOut.ts`) and the extension host's broker
+ * (`extensionHost/broker/broker.ts`). Each holds its own set, of the values it
+ * saw: a value cannot cross from one to the other to be masked, and must not.
  */
 
 import { escapeRegExp } from "./regExp.js";
 import { toBase64 } from "./base64.js";
 import { hexText } from "./hexText.js";
 
-/** The shortest value that is masked. */
+/** The shortest value that is masked: masking every `"1"` would mask the page. */
 export const MIN_MASKED = 4;
 
 const maskFor = (length: string): string => `●●●● (${length} 文字)`;
 
-/** What a value of `length` characters is shown as. */
 export function maskOf(length: number): string {
   return maskFor(String(length));
 }
 
-/** The same as a sentence describes it, of any length. */
+/** The mask as a sentence describes it, of any length. */
 export const MASK_FORM = maskFor("n");
 
-/** The forms of `value` that are matched, each with what replaces it. */
+/**
+ * The forms of `value` that are matched. A form's encoding differs from a
+ * component's: it encodes `!'()~` too.
+ */
 function formsOf(value: string): string[] {
   const forms = new Set<string>([value]);
   const form = new URLSearchParams([["", value]]).toString().slice(1);
@@ -67,13 +51,12 @@ function formsOf(value: string): string[] {
   return [...forms].filter((form) => form.length >= MIN_MASKED);
 }
 
-/** What a text is searched with, made once for the forms there are. */
 interface Search {
   /** Longest first. */
   readonly forms: readonly (readonly [form: string, mask: string])[];
   /**
-   * What each form begins with: a text with none of them has no form. Most
-   * have none, and an import of saved passwords adds thousands of forms.
+   * What each form begins with: a text with none of them has no form. Most have
+   * none, and an import of saved passwords adds thousands of forms.
    */
   readonly heads: RegExp;
 }
@@ -81,13 +64,10 @@ interface Search {
 export class Redactions {
   /** Each form matched, with the mask of the value it is a form of. */
   readonly #forms = new Map<string, string>();
-  /** `#forms` as a text is searched for them; none: a value was added since. */
+  /** None: a value was added since. */
   #search: Search | undefined;
 
-  /**
-   * A value handed out (a secret): never in a line from now on. Whether it
-   * is kept: one shorter than `MIN_MASKED` is not.
-   */
+  /** Whether it is kept: one shorter than `MIN_MASKED` is not. */
   add(value: string): boolean {
     if (value.length < MIN_MASKED) return false;
     const mask = maskOf(value.length);
@@ -97,7 +77,7 @@ export class Redactions {
     return true;
   }
 
-  /** Keep none: a test file's values are not the next one's (`test/sharedProcess.ts`). */
+  /** A test file's values are not the next one's (`test/sharedProcess.ts`). */
   forgetForTests(): void {
     this.#forms.clear();
     this.#search = undefined;
@@ -113,15 +93,14 @@ export class Redactions {
   }
 
   /**
-   * `value` as a reader may have it, whatever it is: the one way anything
-   * leaves (an answer, a failure, a line of a log, a notice).
+   * `value` as a reader may have it, whatever it is.
    *
    * Text has every form masked. A list or an object has each member masked,
    * keys included, never across its numbers or JSON's own syntax, and comes
-   * back a copy where anything was. An error is masked whole and in place, so
-   * it is still the error it was: every field it has, whatever its name, its
-   * message, its stack and its cause among them. What holds no text of its
-   * own (a number, a function, a promise, bytes) comes back as it is.
+   * back a copy where anything was. An error is masked in place, so it is still
+   * the error it was: every field it has, its message, its stack and its cause
+   * among them. What holds no text of its own (a number, a function, a promise,
+   * bytes) comes back as it is.
    */
   masked<T>(value: T): T {
     return this.#forms.size === 0 ? value : (this.#masked(value, []) as T);

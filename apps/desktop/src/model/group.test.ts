@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { anAgentId } from "./ids.testKit.js";
 import {
   catchUp,
+  drawnOrder,
   emptyGroup,
   groupStep,
   GroupRefused,
@@ -18,7 +19,6 @@ import {
 } from "./group.js";
 import { seeded } from "./random.testKit.js";
 
-/** A group driven step by step, every hand-out and its message recorded. */
 class Drive {
   state: GroupState;
   /** Each turn handed out, in order, with the message it starts with. */
@@ -52,8 +52,7 @@ class Drive {
     this.state = step.state;
     this.logged.push(...step.logged);
     if (step.deliver !== undefined) {
-      // At most one turn in flight, ever: one is handed out only once the
-      // last is over.
+      // At most one turn in flight.
       expect(this.flying).toBeUndefined();
       this.flying = step.deliver.agentId;
       this.turns.push({
@@ -88,16 +87,6 @@ class Drive {
   order(): string[] {
     return this.turns.map((turn) => turn.floor.agentId);
   }
-}
-
-/** The service's draw (Fisher–Yates), on a seeded source. */
-function draw(ids: readonly string[], random: () => number): string[] {
-  const order = [...ids];
-  for (let index = order.length - 1; index > 0; index -= 1) {
-    const other = Math.floor(random() * (index + 1));
-    [order[index], order[other]] = [order[other]!, order[index]!];
-  }
-  return order;
 }
 
 describe("a group chat's rounds", () => {
@@ -277,7 +266,7 @@ describe("a group chat's rounds", () => {
     const members = ["a", "b", "c", "d"];
     const firsts = new Set<string>();
     for (let seed = 1; seed <= 40; seed += 1) {
-      const order = draw(members, seeded(seed));
+      const order = drawnOrder(members, seeded(seed));
       expect([...order].sort()).toEqual(members);
       firsts.add(order[0]!);
       const g = new Drive(members);
@@ -484,7 +473,8 @@ describe("a new round", () => {
     expect(g.step({ kind: "ask", by: anAgentId("b"), handles: ["a"] })).toMatch(
       /^保留: あなたの番が始まったあとに、マスターが/u,
     );
-    g.step({ kind: "answered", agentId: anAgentId("b"), words: "b1" });
+    // Named again in what it says: held once.
+    g.step({ kind: "answered", agentId: anAgentId("b"), words: "b1 @a" });
     expect(g.state.held.map((one) => one.agentId).sort()).toEqual(["a", "c"]);
     expect(g.state.floor?.agentId).toBe("c");
     expect(g.state.floor?.why.kind).toBe("person");

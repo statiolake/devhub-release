@@ -1,13 +1,9 @@
 // @vitest-environment jsdom
 
-/**
- * Settings ▸ Extensions: every declared extension with its state; Install
- * shows what the version asks for and Allow lets it run; Update does the
- * same for a newer release. A press asks main for one thing, and what is
- * drawn is what main tells of it: that it works, then its result or its
- * refusal with Retry. What main does of it is `main/extensions/presses.test.ts`'s.
- */
+/** What main does of a press is `main/extensions/presses.test.ts`'s. */
 
+import { anExtension } from "../model/ids.testKit.js";
+import { ok } from "../model/result.js";
 import { anExtensionStatus } from "../model/extensions/status.testKit";
 import type { ExtensionAsk, ExtensionStatus } from "../model/extensions/status";
 import "@testing-library/jest-dom/vitest";
@@ -49,6 +45,7 @@ const config = testConfig({
 const ASKS: readonly ExtensionAsk[] = [
   {
     role: "machine",
+    runs: "ワークスペースのマシンで動く",
     items: [
       {
         text: "ワークスペースのマシンでコマンドを実行",
@@ -59,16 +56,14 @@ const ASKS: readonly ExtensionAsk[] = [
   },
 ];
 
-/** An extension's own card. */
 const card = (name = "Docker") => screen.findByRole("region", { name });
 
-/** The Allow of one version, with what it asks for. */
 const allowGroup = (tag: string, title = "Docker") =>
   screen.findByRole("group", { name: `${title} ${tag} の許可` });
 
 const row = (patch: Partial<ExtensionStatus>): ExtensionStatus =>
   anExtensionStatus({
-    repository: "me/docker.devhub",
+    repository: anExtension("me/docker.devhub"),
     state: "installed",
     title: "Docker",
     version: "v1.2.0",
@@ -92,7 +87,7 @@ function mainWith(
     onExtensions: (listener) => {
       listeners.add(listener);
       queueMicrotask(() => {
-        listener({ value: wire });
+        listener(ok(wire));
       });
       return () => {
         listeners.delete(listener);
@@ -108,13 +103,12 @@ function mainWith(
     tell: (next: Partial<typeof wire>) => {
       wire = { ...wire, ...next };
       act(() => {
-        for (const listener of listeners) listener({ value: wire });
+        for (const listener of listeners) listener(ok(wire));
       });
     },
   };
 }
 
-/** The one extension's row, with what `rows` says of it: drawn, over `mainWith`. */
 function open(patch: Partial<ExtensionStatus>, pressed?: ExtensionPressedWire) {
   const main = mainWith(
     [row(patch)],
@@ -220,7 +214,6 @@ describe("Settings ▸ Extensions", () => {
     expect(press.mock.calls).toEqual([
       [[{ repository: DOCKER, press: install }]],
     ]);
-    // Working, and the button cannot be pressed twice.
     tell({
       pressed: {
         [DOCKER]: { press: install, stands: "working", step: "install" },
@@ -271,6 +264,7 @@ describe("Settings ▸ Extensions", () => {
     const { press } = open({ state: "not-allowed", asks: ASKS });
     const asks = await allowGroup("v1.2.0");
     expect(asks).toHaveTextContent("docker を実行");
+    expect(asks).toHaveTextContent("ワークスペースのマシンで動く");
     expect(
       screen.queryByRole("button", { name: "今はしない" }),
     ).not.toBeInTheDocument();
@@ -283,6 +277,26 @@ describe("Settings ▸ Extensions", () => {
         press: { kind: "allow", tag: "v1.2.0", newer: false },
       },
     ]);
+  });
+
+  it("draws every thing declared under what is asked, however many", async () => {
+    const details = Array.from(
+      { length: 300 },
+      (_, at) => `~/f${String(at)} を読む`,
+    );
+    open({
+      state: "not-allowed",
+      asks: [
+        {
+          role: "ui",
+          runs: "このマシンで動く",
+          items: [{ text: "ファイルを扱う", capability: "host.fs", details }],
+        },
+      ],
+    });
+    const asks = await allowGroup("v1.2.0");
+    for (const detail of details)
+      expect(within(asks).getByText(detail)).toBeInTheDocument();
   });
 
   it("updates to a newer release: what is pressed says it is newer, installed and allowed", async () => {
@@ -421,29 +435,33 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
     },
   });
   const rows = (): ExtensionStatus[] => [
-    row({ repository: "me/fine.devhub", title: "Fine", version: "v1.0.0" }),
     row({
-      repository: "me/new.devhub",
+      repository: anExtension("me/fine.devhub"),
+      title: "Fine",
+      version: "v1.0.0",
+    }),
+    row({
+      repository: anExtension("me/new.devhub"),
       title: "New",
       version: "v0.9.0",
       state: "not-installed",
     }),
     row({
-      repository: "me/old.devhub",
+      repository: anExtension("me/old.devhub"),
       title: "Old",
       version: "v0.9.0",
       state: "not-installed",
       installedTag: "v0.7.0",
     }),
     row({
-      repository: "me/waits.devhub",
+      repository: anExtension("me/waits.devhub"),
       title: "Waits",
       version: "v2.0.0",
       state: "not-allowed",
       asks: ASKS,
     }),
     row({
-      repository: "me/stray.devhub",
+      repository: anExtension("me/stray.devhub"),
       title: undefined,
       version: "v3.0.0",
       state: "not-in-settings",
@@ -469,7 +487,7 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
         api={
           mainWith([
             row({
-              repository: "me/bare.devhub",
+              repository: anExtension("me/bare.devhub"),
               title: undefined,
               version: "v1.0.0",
               state: "not-installed",
@@ -479,8 +497,7 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
       />,
     );
     await card("me/bare.devhub");
-    // Whole in the block and in its card (owner muted, repo stressed), and
-    // not a third time under either.
+    // In the block and in its card, and not a third time under either.
     expect(document.querySelectorAll('[title="me/bare.devhub"]')).toHaveLength(
       2,
     );
@@ -489,7 +506,6 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
     );
   });
 
-  /** `rows`, with `name` installed and allowed. */
   const installedIn = (of: readonly ExtensionStatus[], name: string) =>
     of.map((one) =>
       one.repository === name
@@ -528,7 +544,7 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
     )!;
     expect(waits.querySelector("details")).not.toHaveAttribute("open");
     expect(waits).toHaveTextContent("権限（machine 2）");
-    // The cards below: the mismatched first, the one not in settings last.
+    // The mismatched first, the one not in settings last.
     expect(
       [...container.querySelectorAll("[data-extension]")].map((one) =>
         one.getAttribute("data-extension"),
@@ -542,7 +558,6 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
     expect(
       container.querySelector('[data-not-in-settings="me/stray.devhub"]'),
     ).toHaveTextContent("v3.0.0: 設定になし");
-    // Nothing is installed or allowed before the press, and it can be pressed.
     expect(main.press).not.toHaveBeenCalled();
     expect(all()).not.toHaveAttribute("aria-busy");
     fireEvent.click(all());
@@ -577,7 +592,6 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
     expect(
       container.querySelector('[data-sync-item="me/waits.devhub"]'),
     ).toHaveTextContent("待機中: v2.0.0 を許可");
-    // Not pressable while it runs, and it says so beside it.
     expect(all()).toHaveAttribute("aria-busy", "true");
     expect(all()).toHaveAccessibleDescription(/処理中/u);
     expect(block).toHaveTextContent("（1 / 3 件目）");
@@ -618,8 +632,8 @@ describe("Settings ▸ Extensions, what does not match the settings", () => {
     await waitFor(() => {
       expect(all()).not.toHaveAttribute("aria-busy");
     });
-    // Level-triggered: what matches now is gone from the block; what failed
-    // stays, as it is now, with its sentence.
+    // What matches now is gone from the block; what failed stays, as it is now,
+    // with its sentence.
     await waitFor(() => {
       expect(
         [...container.querySelectorAll("[data-sync-item]")].map((one) =>

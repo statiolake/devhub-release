@@ -1,16 +1,13 @@
 /**
  * What the Agent goes on with by itself, over the composer: its goal
- * (`model/goal.ts`) and its loop (`model/agentLoop.ts`), a quiet panel each.
- * A panel says how it stands, its facts and its words, and has the requests
- * it takes now as buttons, each the same request its line in the composer
- * makes (`/goal pause`, `/loop stop`); a page that may ask for none of them
- * (`useStandingRequests`) draws none. It arrives and leaves as content does.
+ * (`Transcript.goal`) and its loop (`Transcript.loop`), a quiet panel each
+ * (docs/agent-gui.md, "A goal" and "A loop"). A panel's buttons are the
+ * requests it takes now, each the same request its line in the composer makes
+ * (`/goal pause`, `/loop stop`); a page that may ask for none of them
+ * (`useStandingRequests`) draws none.
  *
- * The goal is what its keeper last said (`Transcript.goal`): the CLI, or
- * DevHub for a CLI that has none, and then its panel says that the checks are
- * DevHub's. The loop is DevHub's for every Agent (`Transcript.loop`). Neither
- * is kept here. Spending is drawn for the goal alone: it is how far the Agent
- * has got on its own, which decides whether the person steps in.
+ * Spending is drawn for the goal alone: it is how far the Agent has got on its
+ * own, which decides whether the person steps in.
  */
 
 import { AskButton } from "../components/AskButton";
@@ -30,8 +27,8 @@ import {
 } from "../../model/agentLoop";
 import { RETRY_LABEL } from "../../model/noticeWords";
 import type { Transcript } from "../../model/conversation";
-import type { AgentGoal } from "../../model/goal";
 import {
+  type AgentGoal,
   goalActions,
   goalAtWork,
   goalFacts,
@@ -161,7 +158,7 @@ function LoopRow({
       )}
       buttons={loopActions(loop).map((action) => ({
         label: ACTION_WORDS[loop.ended === undefined ? action : "dismiss"],
-        press: () => ask({ action }),
+        press: () => ask({ kind: action }),
       }))}
     />
   );
@@ -204,7 +201,7 @@ export function StandingBar({
                         ? "retry"
                         : action
                     ],
-                  press: () => ask({ action }, "pressed"),
+                  press: () => ask({ kind: action }, "pressed"),
                 }))}
               />,
             ]),

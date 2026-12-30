@@ -1,20 +1,7 @@
 /**
- * A ```html block, or an .html file an answer embeds, drawn as the page it
- * is — inside a frame that can do nothing but be looked at.
- *
- * The page was written by an Agent, so it is shown the one way a browser
- * shows a stranger's page without trusting it: an `<iframe>` of its source
- * (`srcdoc`) with `sandbox` and no permission at all — no script, no form, no
- * popup, no same origin, so it cannot reach this page, its storage or its
- * bridge — under a Content Security Policy (`HTML_CSP`) that lets it load
- * nothing but what it carries in itself (`data:` images, fonts and styles).
- * The policy is the first thing in its document and is also asked of the
- * frame (`csp`), and a navigation of the frame away from its own document is
- * refused by main (`externalLinks.ts`), so a link or a `<meta refresh>` goes
- * nowhere either.
- *
- * With no script the frame cannot say how tall its page is, so it is a fixed
- * height that the person can drag taller (`resize`), and scrolls inside.
+ * A `` html block, or an .html file an answer embeds, drawn as the page it is,
+ * inside a frame that can do nothing but be looked at (docs/agent-gui.md,
+ * "HTML pages", says what it may not do and why its height is fixed).
  */
 
 import { kilobytes } from "../../model/amounts";
@@ -45,7 +32,6 @@ export const HTML_CSP = [
 /** The frame's permissions: none. */
 export const HTML_SANDBOX = "";
 
-/** A page past this many characters is drawn as its source, with why. */
 export const MAX_HTML_SOURCE = 2 * 1024 * 1024;
 
 /**
@@ -65,7 +51,6 @@ export function htmlDocument(html: string): string {
   );
 }
 
-/** The frame itself, at whatever size its box gives it. */
 export function HtmlFrame({
   code,
   title,

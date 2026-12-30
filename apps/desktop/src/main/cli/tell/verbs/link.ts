@@ -5,23 +5,21 @@
 
 import { isSessionId } from "../../../../model/ids.js";
 import { isThisMachine } from "../../../../model/machineId.js";
-import {
-	typedTaskId,
-	typedEscalationId,
-} from "../../../../model/tellArguments.js";
+import { typedTask, typedEscalation } from "../../../../model/tellArguments.js";
 import {
 	DEVHUB_LINK_FORMS,
 	formatDevhubLink,
 	isDevhubLink,
+	notALink,
 	owningWorkspace,
 	parseDevhubLink,
 	type DevhubLink,
+	devhubLinksIn,
 } from "../../../../model/devhubLink.js";
 import { failureText } from "../../../../model/failure.js";
 import type { TellCommand } from "../command.js";
 import type { TellCall, VerbTable } from "../call.js";
 import type { TellAnswer, TellPorts } from "../ports.js";
-import { devhubLinksIn } from "../../../../model/devhubLink.js";
 import { Refusal } from "../../../../model/refusal.js";
 
 type Ports = Pick<TellPorts, "sessionAgent" | "pathKind" | "workspaces">;
@@ -33,13 +31,11 @@ export function linkVerbs(ports: Ports): VerbTable<"link"> {
 }
 
 /**
- * An escalation's `--link`s, each `devhub:` one checked against what is
- * open and written canonically (an http(s) one is the model's to check),
- * and the `devhub:` links its Markdown body makes, checked the same way.
- * A link that is not a `devhub:` link's shape is refused (how it is
- * written); one that leads nowhere now is never a refusal of the whole
- * report: a `--link` is left out, a link in the body left as written,
- * and each is said (`dropped`, in words) to the caller and the screener.
+ * An escalation's `--link`s, each `devhub:` one checked against what is open
+ * and written canonically (an http(s) one is the model's to check), and the
+ * `devhub:` links its Markdown body makes. One that leads nowhere now is in
+ * `dropped`, with why, and refuses nothing (`docs/orchestrator.md`, "Links:
+ * `devhub:`").
  */
 export async function checkedLinks(
 	ports: Ports,
@@ -74,10 +70,7 @@ export async function checkedLinks(
 	return { links: checked, dropped };
 }
 
-/**
- * A `devhub:` link to something open, canonically; refused when it is
- * not a link's shape, and said (`ok: false`) when it leads nowhere now.
- */
+/** Refused when it is not a link's shape; `ok: false` when it leads nowhere now. */
 async function checkedLink(
 	ports: Ports,
 	call: TellCall,
@@ -87,14 +80,15 @@ async function checkedLink(
 	| { readonly ok: false; readonly reason: string }
 > {
 	const parsed = parseDevhubLink(text);
-	if (!parsed.ok)
-		throw new Refusal(
-			`${JSON.stringify(text)} は正しい devhub: リンクではありません: ${parsed.problem} devhub: リンクは次のどれかです:\n${DEVHUB_LINK_FORMS.map((form) => `  ${form}`).join("\n")}\ndevhub --tell link … で作れます。`,
+	if (parsed.kind === "refused")
+		throw notALink(
+			JSON.stringify(text),
+			`${parsed.refusal} devhub: リンクは次のどれかです:\n${DEVHUB_LINK_FORMS.map((form) => `  ${form}`).join("\n")}\ndevhub --tell link … で作れます。`,
 		);
 	try {
 		return {
 			ok: true,
-			link: formatDevhubLink(await linkTarget(ports, call, parsed.link)),
+			link: formatDevhubLink(await linkTarget(ports, call, parsed.value)),
 		};
 	} catch (error: unknown) {
 		return {
@@ -104,7 +98,6 @@ async function checkedLink(
 	}
 }
 
-/** The link, naming what is open by its id; refused when nothing is. */
 async function linkTarget(
 	ports: Ports,
 	call: TellCall,
@@ -119,9 +112,12 @@ async function linkTarget(
 				workspace: call.workspace(link.workspace).id,
 			};
 		case "task":
-			return { kind: "task", id: call.task(link.id).id };
+			return { kind: "task", number: call.task(link.number).number };
 		case "escalation":
-			return { kind: "escalation", id: call.escalation(link.id).id };
+			return {
+				kind: "escalation",
+				number: call.escalation(link.number).number,
+			};
 		case "orchestrator":
 			return link;
 		case "session": {
@@ -176,9 +172,9 @@ async function makeLink(
 			case "workspace":
 				return { kind: "workspace", workspace: target };
 			case "task":
-				return { kind: "task", id: typedTaskId(target) };
+				return { kind: "task", number: typedTask(target) };
 			case "escalation":
-				return { kind: "escalation", id: typedEscalationId(target) };
+				return { kind: "escalation", number: typedEscalation(target) };
 			case "orchestrator":
 				return { kind: "orchestrator" };
 			case "session":

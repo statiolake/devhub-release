@@ -21,12 +21,12 @@ import { firstNonBlankOf } from "../targets";
 import { lineEnd as endOf } from "../buffer";
 import { clampPos } from "../cursors";
 
-/** The line's last character, or its end in visual mode (`v$` takes the line break). */
+/** Its end in visual mode: `v$` takes the line break. */
 function endOfLine(ctx: MotionContext, lineNumber: number): Pos {
   return clampPos(ctx.buffer, endOf(ctx.buffer, lineNumber), ctx.mode);
 }
 
-/** The line moved down by `count - 1` (`$`, `g_`); `undefined` when there is no such line. */
+/** `undefined` when there is no such line. */
 function lineOfCount(
   ctx: MotionContext,
   cursor: Cursor,
@@ -36,7 +36,7 @@ function lineOfCount(
   return lineDelta(ctx, cursor, count - 1)?.lineNumber;
 }
 
-/** The grapheme at screen column `vcol` (0-based) of the line; the last one when past the end. */
+/** `vcol` is 0-based; past the end it is the last grapheme. */
 function atVcol(ctx: MotionContext, lineNumber: number, vcol: number): Pos {
   const text = ctx.buffer.getLineContent(lineNumber);
   const { col } = colOfVcol(text, vcol, ctx.option(tabstop));
@@ -62,22 +62,6 @@ export const firstNonBlank = defineMotion({
   },
 });
 
-/**
- * An inclusive motion that ends where it began, on an empty line, covers no
- * character (`d$` there does nothing), which `inclusive` alone would read as
- * the line break.
- */
-function inclusiveEnd(
-  ctx: MotionContext,
-  cursor: Cursor,
-  pos: Pos,
-): Pos | MotionResult {
-  const empty = ctx.buffer.getLineContent(pos.lineNumber) === "";
-  return empty && pos.lineNumber === cursor.head.lineNumber
-    ? { pos, type: "exclusive" }
-    : pos;
-}
-
 export const lineEnd = defineMotion({
   id: "lineEnd",
   keys: ["$", "<End>"],
@@ -85,9 +69,7 @@ export const lineEnd = defineMotion({
   wantX: "eol",
   run(ctx, cursor, count) {
     const lineNumber = lineOfCount(ctx, cursor, count);
-    return lineNumber === undefined
-      ? undefined
-      : inclusiveEnd(ctx, cursor, endOfLine(ctx, lineNumber));
+    return lineNumber === undefined ? undefined : endOfLine(ctx, lineNumber);
   },
 });
 
@@ -101,10 +83,10 @@ export const lastNonBlank = defineMotion({
     const text = ctx.buffer.getLineContent(lineNumber);
     const end = withoutTrailingBlanks(text).length;
     // A line of blanks: its first character.
-    return inclusiveEnd(ctx, cursor, {
+    return {
       lineNumber,
       column: graphemeStart(text, Math.max(end - 1, 0)) + 1,
-    });
+    };
   },
 });
 

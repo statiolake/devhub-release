@@ -1,9 +1,7 @@
 /**
  * Insert mode's own keys (`:help ins-special-keys`), each through Monaco's
- * command at every cursor (`WindowView.insert`), so auto-indent and
- * multi-cursor typing are Monaco's. The CTRL keys are in `insert/keys.ts`,
- * replace mode's typing and `<BS>` in `insert/replace.ts` (the entries
- * here are insert mode's alone where replace mode differs).
+ * command at every cursor (`WindowView.insert`). The CTRL keys are in
+ * `insert/keys.ts`, replace mode's typing and `<BS>` in `insert/replace.ts`.
  */
 
 import { atBufferStart } from "./keys";
@@ -14,10 +12,7 @@ import { formatSettings } from "../options/formatoptions";
 import { autoWrap, newlineWithLeaders } from "./wrap";
 import { CHAR_KEY } from "../keys";
 
-/**
- * A plain character, typed (`<Char>` gets every one no other entry claims),
- * and the line wrapped when it went past `editor.text_width` (`insert/wrap.ts`).
- */
+/** `<Char>` gets every plain character no other entry claims. */
 export const typeChar = defineInsertAction({
   id: "typeChar",
   keys: [CHAR_KEY],
@@ -29,12 +24,8 @@ export const typeChar = defineInsertAction({
 });
 
 /**
- * `<CR>` breaks the line; in a line comment with
- * `editor.comment_leader_on_enter`, the new line starts with its leader.
- * With an item of the completion menu selected it accepts that item
- * instead, as Vim's (`:help popupmenu-keys`). With none selected
- * (`editor.completion.preselect` off, nothing chosen) it is a line break:
- * an item nobody chose is never typed.
+ * With an item of the completion menu selected it accepts that item instead, as
+ * Vim's (`:help popupmenu-keys`).
  */
 export const newline = defineInsertAction({
   id: "newline",
@@ -66,10 +57,6 @@ export const deleteRight = defineInsertAction({
   },
 });
 
-/**
- * `<Tab>` accepts the ghost text when it is shown (`InsertContext.inline`),
- * logged as the text it typed, else types a tab.
- */
 export const tab = defineInsertAction({
   id: "tab",
   keys: ["<Tab>"],

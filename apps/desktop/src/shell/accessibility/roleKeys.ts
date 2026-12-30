@@ -16,27 +16,27 @@
  * | a button with `aria-haspopup="menu"` | ↓ opens it, and goes into the one it names (`aria-controls`) when that left it the focus |
  * | a field with `role="combobox"` and `aria-controls` | ↑ ↓ (Ctrl+N, Ctrl+P) move the list's highlight, Return takes it; the caret stays |
  *
- * Home and End are the ends of each, and each goes round: past the last is
- * the first (`stepTo`). A row of tabs or controls that says
- * `aria-orientation="vertical"` is walked with ↑ ↓. A radio group in a
- * toolbar is its controls: the arrows pass over it, and a press chooses.
+ * A row of tabs or controls that says `aria-orientation="vertical"` is walked
+ * with ↑ ↓. A radio group in a toolbar is its controls: the arrows pass over
+ * it, and a press chooses.
  *
  * **Tab stops once.** From outside it lands on the member that is chosen
  * (else the first), and from inside it leaves the set, whatever the
  * members' own `tabindex`. A set that keeps one stop itself (every other
  * member's `tabindex` is -1) is entered there.
  *
- * It holds no state of what it finds: members come and go, and are read when
- * a key is pressed. A set that has keys of its own handles them first
+ * It holds no state of what it finds: members come and go, and are read when a
+ * key is pressed. A set that has keys of its own handles them first
  * (`preventDefault`), and this keeps out; so it does of one that holds the
  * focus itself (`aria-activedescendant`), whose component asks `stepTo`,
- * `treeStep` what a key does. What the person types in a
- * field inside a member is the field's.
+ * `treeStep` what a key does.
  */
 
 import { mayHaveKeys, staysIn } from "../window/focusAt";
 import { typesText } from "../typesText";
 import {
+  arrowBy,
+  type Axis,
   chordKey,
   isAlone,
   isChord,
@@ -45,16 +45,6 @@ import {
 import { isImeComposing } from "../../model/ime";
 
 import { movedTo } from "../../model/picker";
-
-/** Which arrows walk a row: ↑ ↓, ← →, or either. */
-type Axis = "vertical" | "horizontal" | "both";
-
-const ARROWS: Readonly<Record<string, readonly [Axis, 1 | -1]>> = {
-  ArrowDown: ["vertical", 1],
-  ArrowUp: ["vertical", -1],
-  ArrowRight: ["horizontal", 1],
-  ArrowLeft: ["horizontal", -1],
-};
 
 /** What of a pressed key its reader reads: a page's event, or React's. */
 export type Pressed = Pick<
@@ -77,9 +67,8 @@ export function stepTo(
   const { key } = event;
   if (key === "Home") return 0;
   if (key === "End") return count - 1;
-  const [along, by] = ARROWS[key] ?? [];
-  if (by === undefined || (axis !== "both" && axis !== along)) return undefined;
-  return movedTo(at, count, by);
+  const by = arrowBy(key, axis);
+  return by === undefined ? undefined : movedTo(at, count, by);
 }
 
 /** The letters that walk a list with Control, as a shell's line does. */
@@ -103,10 +92,8 @@ function fieldStep(
 ): number | undefined {
   if (event.metaKey || event.altKey || event.shiftKey) return undefined;
   const key = event.ctrlKey ? LETTERS[chordKey(event)] : event.key;
-  const [along, by] = ARROWS[key ?? ""] ?? [];
-  return along === "vertical" && by !== undefined && count > 0
-    ? movedTo(at, count, by)
-    : undefined;
+  const by = arrowBy(key ?? "", "vertical");
+  return by !== undefined && count > 0 ? movedTo(at, count, by) : undefined;
 }
 
 /** A row of a tree as it is shown, for `treeStep`. */
@@ -116,10 +103,7 @@ export interface ShownTreeRow {
   readonly open: boolean | undefined;
 }
 
-/**
- * What a key does in a tree whose shown rows are `rows`, at row `at`: leads
- * to a row, or opens or closes the one it is at. Nothing: not its key.
- */
+/** Leads to a row, or opens or closes the one at `at`. Nothing: not its key. */
 export function treeStep(
   event: Pressed,
   at: number,
@@ -143,7 +127,6 @@ export function treeStep(
   return undefined;
 }
 
-/** Each set's role, and what its members are. */
 export const MEMBERS = {
   radiogroup: '[role="radio"]',
   tablist: '[role="tab"]',
@@ -165,7 +148,6 @@ const CHOSEN =
 /** What stands between an element and the set round it: a dialog opened from a set is none of it. */
 const EDGES = `${SETS}, [role="dialog"], [role="alertdialog"]`;
 
-/** The set an element is a member of, or is in one of. */
 function setOf(element: Element): Element | null {
   const edge = element.closest(EDGES);
   if (edge === null || !edge.matches(SETS)) return null;
@@ -180,7 +162,6 @@ function roleOf(set: Element): SetRole {
   return set.getAttribute("role") as SetRole;
 }
 
-/** The set's own members that can be reached now, in the document's order. */
 function membersOf(set: Element): HTMLElement[] {
   return [...set.querySelectorAll<HTMLElement>(MEMBERS[roleOf(set)])].filter(
     (one) =>
@@ -248,7 +229,6 @@ function axisOf(set: Element, role: SetRole): Axis {
     : "horizontal";
 }
 
-/** A tree's shown members as `treeStep` reads them. */
 function treeRows(
   tree: Element,
   members: readonly HTMLElement[],
@@ -268,7 +248,7 @@ function treeRows(
   });
 }
 
-/** Moves in `set` from `member` by the key pressed; false: not one of its keys. */
+/** False: not one of the set's keys. */
 function moved(
   set: Element,
   member: HTMLElement | null,
@@ -293,7 +273,7 @@ function moved(
   return true;
 }
 
-/** The list of a combobox highlights the option `next`; the caret stays in the field. */
+/** The caret stays in the field. */
 function highlight(
   field: HTMLElement,
   members: readonly HTMLElement[],
@@ -318,13 +298,11 @@ const keepsItsKeys = (target: Element): boolean =>
 
 const tools = (set: Element): boolean => roleOf(set) === "toolbar";
 
-/** What an element says it opens or fills (`aria-controls`). */
 function namedBy(element: Element): Element | null {
   const id = element.getAttribute("aria-controls");
   return id === null ? null : element.ownerDocument.getElementById(id);
 }
 
-/** The list a field names, when the field is a combobox. */
 function listOf(field: Element): Element | null {
   return field.getAttribute("role") === "combobox" ? namedBy(field) : null;
 }
@@ -357,8 +335,7 @@ export function installRoleKeys(document: Document): () => void {
     }
 
     const closest = setOf(target);
-    // One that holds the focus itself and names the current member
-    // (`aria-activedescendant`) moves in it by its own keys.
+    // It holds the focus itself.
     const set = closest === target ? null : closest;
     if (event.key === "Tab" && plain) {
       tabbing = true;
@@ -370,12 +347,10 @@ export function installRoleKeys(document: Document): () => void {
     }
     if (!isAlone(event)) return;
     if (set !== null) {
-      // Typing in a field inside a member (a rename) is the field's, and a
-      // slider's arrows are the slider's; a toolbar's popup gives up ← and →,
-      // as its buttons do.
+      // A toolbar's popup gives up ← and →, as its buttons do.
       if (keepsItsKeys(target) || (target.matches("select") && !tools(set)))
         return;
-      // So are the keys of a control beside the members (a tab's ×).
+      // A control beside the members (a tab's ×) keeps its keys.
       const member = memberAt(set, target);
       if (member !== null && moved(set, member, event)) {
         event.preventDefault();
@@ -395,14 +370,15 @@ export function installRoleKeys(document: Document): () => void {
     if (set === null) return;
     const member = memberAt(set, target);
     // A member that is no control of its own is pressed as one is.
+    const pressed = pressesControl(event);
     if (
-      pressesControl(event.key) &&
+      pressed !== undefined &&
       member !== null &&
       target === member &&
       !target.matches("button, a[href], summary")
     ) {
       event.preventDefault();
-      if (!event.repeat) press(member);
+      if (pressed === "press") press(member);
     }
   };
 
@@ -425,7 +401,6 @@ export function installRoleKeys(document: Document): () => void {
     }, 0);
   };
 
-  /** Tab into a set lands on the member that is chosen. */
   const onFocusIn = (event: FocusEvent): void => {
     if (!tabbing || !(event.target instanceof Element)) return;
     const set = setOf(event.target);

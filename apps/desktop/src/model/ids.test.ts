@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentProfileId, workspaceId, sessionId } from "./ids.js";
+import { agentProfileId, readId, sessionId } from "./ids.js";
 import { DomainErrorCode } from "./domainError.js";
 import { codeOf } from "./domainError.testKit.js";
 
@@ -7,16 +7,14 @@ const UUID_A = "550e8400-e29b-41d4-a716-446655440000";
 
 describe("identities", () => {
   it("accepts only canonical lowercase UUIDs", () => {
-    expect(workspaceId(UUID_A)).toBe(UUID_A);
-    expect(codeOf(() => workspaceId("workspace-a"))).toBe(
-      DomainErrorCode.InvalidId,
-    );
-    expect(codeOf(() => workspaceId(UUID_A.toUpperCase()))).toBe(
-      DomainErrorCode.InvalidId,
-    );
-    expect(codeOf(() => workspaceId(UUID_A.replaceAll("-", "")))).toBe(
-      DomainErrorCode.InvalidId,
-    );
+    expect(readId(UUID_A)).toBe(UUID_A);
+    for (const wrong of [
+      "workspace-a",
+      UUID_A.toUpperCase(),
+      UUID_A.replaceAll("-", ""),
+      7,
+    ])
+      expect(readId(wrong)).toBeUndefined();
   });
 
   it("takes no session id that leads out of a folder or reads as an option", () => {

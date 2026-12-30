@@ -1,6 +1,3 @@
-/* Messages: the person's bubble, the Agent's answer and its thinking, and
-   what came from someone else. */
-
 .conversation-user {
   display: flex;
   flex-direction: column;
@@ -16,7 +13,6 @@
   white-space: pre-wrap;
 }
 
-/* Who said it, over what they said. */
 .conversation-user-origin,
 .conversation-other-label,
 .group-said {
@@ -26,11 +22,9 @@
   line-height: var(--leading-tight);
 }
 
-/* A message's actions: unseen at rest, and brought up while the message is
-   pointed at, they have the keys, or one has just copied (an item's actions
-   are shown under the pointer). A finger has no hover: there they are drawn,
-   quiet. Under a person's message they keep their row, so nothing moves when
-   they come; an answer's are placed over its foot instead (below). */
+/* A message's actions come up under the pointer; a finger has no hover, so
+   on a touch device they are drawn, quiet. Under a person's message they keep
+   their row, so nothing moves when they come. */
 .conversation-message-actions {
   display: flex;
   min-height: var(--control-height-small);
@@ -81,13 +75,10 @@
   background: var(--surface);
 }
 
-/* Icons only (`mac-icon-button`, small): what each does is its tooltip and
-   its accessible name. */
 .conversation-copy[data-copied] {
   color: var(--status-idle);
 }
 
-/* The check springs in where the copy icon was. */
 .conversation-copy[data-copied] svg {
   animation: mac-pop-in var(--motion-slower) var(--ease-pop);
 }
@@ -141,8 +132,6 @@
   margin-top: var(--space-2);
 }
 
-/* A plan is a checklist: a card of steps, each with the mark that says how
-   it stands (`StatusMark`: a ring, the spinner, a check). */
 .conversation-checklist {
   padding: var(--space-2) var(--space-3);
   margin: var(--space-2) 0;
@@ -172,8 +161,6 @@
   color: var(--secondary);
 }
 
-/* A message the Agent was given that the person did not send: on the left,
-   muted, in a card that says so — never the person's bubble. */
 .conversation-other {
   max-width: var(--bubble-width);
   padding: var(--space-2) var(--space-3);
@@ -185,8 +172,6 @@
   white-space: pre-wrap;
 }
 
-/* The person's answer to the Agent's questions, in their bubble: each
-   question quietly over what was chosen or written. */
 .conversation-answer + .conversation-answer {
   margin-top: var(--space-2);
 }
@@ -215,8 +200,8 @@
   font-size: var(--text-small);
 }
 
-/* The person's message on its way to the CLI: the same bubble, quieter,
-   until the CLI's echo puts the message itself in its place. */
+/* On its way to the CLI, until the CLI's echo puts the message itself in its
+   place. */
 .conversation-entry[data-sending] .conversation-user {
   opacity: var(--dim);
 }
@@ -225,7 +210,6 @@
   visibility: hidden;
 }
 
-/* The message a rewind would go back to before, while Rewind asks. */
 .conversation-user[data-confirming] .conversation-user-text {
   opacity: var(--dim);
 }

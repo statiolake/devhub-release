@@ -1,8 +1,6 @@
 /**
- * A GUI Agent's conversation, read: what is its status, what does it say it is
- * doing, is anything wrong with it. This reading is where an Agent's status
- * comes from, and it reaches the model each time it changes
- * (`AgentRounds.changed`).
+ * A GUI Agent's conversation, read: where an Agent's status comes from. It
+ * reaches the model each time it changes (`AgentRounds.changed`).
  */
 
 import { standingOf } from "../../../model/conversationStanding.js";
@@ -50,29 +48,17 @@ import {
 	type Reason,
 } from "../../../model/refusal.js";
 
-/** What one conversation says of its Agent's round (`AgentObservation`). */
 export type ConversationObservation = Omit<
 	AgentObservation,
 	"agentId" | "injection"
 >;
 
 /**
- * Whether, and how, a conversation stands stopped by a failure
- * (`AgentStop`): the one reading of "neither at work nor at its prompt,
- * waiting on someone", for every CLI. Where the line between the person's
- * and DevHub's is drawn:
+ * Whether, and how, a conversation stands stopped by a failure (`AgentStop`):
+ * the one reading of it, for every CLI.
  *
- * - the provider or the CLI's process — a sign-in refused (`sign_in`), a
- *   turn that failed, a CLI that refused to start, a machine that failed
- *   DevHub (followed again on Retry) — is the person's to try again
- *   (`failed`);
- * - DevHub failing on what it read — a line it could not read
- *   (`protocol_mismatch`), its own code throwing — is DevHub's (`devhub`):
- *   a bug report, never asked of the person as theirs.
- *
- * Not a stop: a usage limit (`limitStop`, its own reading and reset), a
- * lost link DevHub follows again by itself, an idle CLI it could not put
- * to sleep (the conversation goes on).
+ * A lost link DevHub follows again by itself is no stop, and neither is an idle
+ * CLI it could not put to sleep (the conversation goes on).
  */
 export function agentStop(reading: ConversationReading): AgentStop | undefined {
 	const { transcript, lost, crashed } = reading;
@@ -86,7 +72,7 @@ export function agentStop(reading: ConversationReading): AgentStop | undefined {
 	if (stopped !== undefined)
 		return { kind: stopped.kind, reason: bothRead(stopped.detail) };
 	const { state } = transcript;
-	if (state.phase !== "broken") return undefined;
+	if (state.kind !== "broken") return undefined;
 	return {
 		kind: state.failure.code === "refused" ? "failed" : "devhub",
 		reason: bothRead(state.failure.detail),
@@ -122,7 +108,6 @@ function promptCacheOf(
 	return merged;
 }
 
-/** The step `AgentRoundReading.context` is counted in, in tokens. */
 const CONTEXT_STEP = 10_000;
 
 function contextOf(
@@ -141,38 +126,30 @@ function contextOf(
 
 /**
  * Whether following the journal again can get past what stopped it
- * (`AgentConversation.followAgain`), which the reading offers Retry by and
- * the conversation refuses by.
+ * (`AgentConversation.followAgain`), which the reading offers Retry by and the
+ * conversation refuses by.
  *
- * It can when the machine failed DevHub (`machineFailed`, the one rule of
- * that), or when the round gave up following a lost link again
- * (`HostGaveUp`). A machine's failure of a command the host's link ran is
- * not here at first: the link takes it as its own (`linkFailure`), and the
- * conversation is `lost`, which the round follows again by itself until it
- * gives up. One that reached the conversation by another way stopped it,
- * and Retry is the way on.
+ * A machine's failure of a command the host's link ran is not here at first:
+ * the link takes it as its own (`linkFailure`), and the conversation is `lost`.
+ * One that reached the conversation by another way stopped it, and Retry is the
+ * way on.
  *
- * Anything else is DevHub's own failure — a bug, met while it took a line in
- * — which can have stopped the adapter halfway through that line, and which
+ * Anything else is DevHub's own failure — a bug, met while it took a line in —
+ * which can have stopped the adapter halfway through that line, and which
  * following again would meet again.
  */
 export function followsAgain(crashed: Error): boolean {
 	return machineFailed(crashed) || crashed instanceof HostGaveUp;
 }
 
-/**
- * Whether the round follows a lost link again by itself (`reattach`): every
- * loss but host files gone, which nothing makes again for a running host.
- */
+/** Every loss but host files gone, which nothing makes again for a running host. */
 export function followedAgainByItself(lost: HostLinkFailure): boolean {
 	return lost.code !== "state_missing";
 }
 
 /**
- * A lost link the round gave up following again: the same kind of failure
- * too many times running, or for too long (`LinkLoss`).
- * It stops the conversation, and Retry (`followsAgain`) starts the count
- * again.
+ * A lost link the round gave up following again (`LinkLoss`). It stops the
+ * conversation, and Retry (`followsAgain`) starts the count again.
  */
 export class HostGaveUp extends Refusal {
 	constructor(
@@ -188,7 +165,6 @@ export class HostGaveUp extends Refusal {
 	}
 }
 
-/** How the conversation stands, with what only one that stands so has. */
 function standingRead(reading: ConversationReading): AgentStanding {
 	const { transcript } = reading;
 	const rereading =
@@ -204,14 +180,14 @@ function standingRead(reading: ConversationReading): AgentStanding {
 		case "unread":
 		case "changing":
 		case "held":
-			return { at, ...rereading };
+			return { kind: at, ...rereading };
 		case "broken":
-			return { at, stop: stop!, ...rereading };
+			return { kind: at, stop: stop!, ...rereading };
 		case "asked": {
 			const permission = permissionAsk(transcript);
 			const question = questionAsk(transcript);
 			return {
-				at,
+				kind: at,
 				...(permission === undefined ? {} : { permission }),
 				...(question === undefined ? {} : { question }),
 				...turnFor,
@@ -220,11 +196,15 @@ function standingRead(reading: ConversationReading): AgentStanding {
 		}
 		case "turn":
 		case "going":
-			return { at, ...turnFor, ...rereading };
+			return { kind: at, ...turnFor, ...rereading };
 		case "written":
 		case "background":
 		case "rest":
-			return { at, ...(stop === undefined ? {} : { stop }), ...rereading };
+			return {
+				kind: at,
+				...(stop === undefined ? {} : { stop }),
+				...rereading,
+			};
 	}
 }
 
@@ -240,11 +220,10 @@ function goesOn(
 	return status === "idle" && reading.saying === true ? "working" : status;
 }
 
-/** A conversation nobody follows, and why: it is not read at all, whatever the last thing it said was. */
 export function unfollowed(reason: Reason): ConversationObservation {
 	return {
 		status: "unknown",
-		standing: { at: "unread" },
+		standing: { kind: "unread" },
 		activity: undefined,
 		failure: { code: "conversation_host_lost", reason },
 	};
@@ -257,7 +236,7 @@ export function observeConversation(
 	if (crashed !== undefined) {
 		return {
 			status: "error",
-			standing: { at: "unread", stop: agentStop(reading)! },
+			standing: { kind: "unread", stop: agentStop(reading)! },
 			activity: undefined,
 			failure: {
 				code: "conversation_failed",
@@ -320,7 +299,7 @@ export function observeConversation(
 			reading.autoCompactAt,
 		),
 		failure:
-			state.phase === "broken"
+			state.kind === "broken"
 				? {
 						code: FAILURE_CODES[state.failure.code],
 						reason: bothRead(state.failure.detail),
@@ -335,11 +314,10 @@ export function observeConversation(
 }
 
 /**
- * What the rest of DevHub reads of a conversation between its events: the
- * round's observation (`observeConversation`), the session its CLI named, and
- * its MCP servers (what a sign-in is offered for). Small, plain data, the same
- * while the conversation says the same: it crosses from the conversation
- * engine to main when it changes, where the transcript does not.
+ * What the rest of DevHub reads of a conversation between its events. Small,
+ * plain data, the same while the conversation says the same: it crosses from
+ * the conversation engine to main when it changes, where the transcript does
+ * not.
  */
 export interface ConversationFacts {
 	readonly observation: ConversationObservation;
@@ -354,17 +332,12 @@ export interface ConversationFacts {
 	 */
 	readonly silentSince: number | undefined;
 	/**
-	 * How many lines DevHub has written to the conversation's host: the
-	 * length of what it wrote (`in.log`), read back with the journal after
-	 * a restart of the engine, so it grows only and is the same for the same
-	 * line. A write's receipt (`WriteReceipt`) is this number after it: facts
-	 * at or past it have folded the write.
+	 * How many lines DevHub has written to the conversation's host (`in.log`),
+	 * read back with the journal after a restart of the engine: it grows only, and
+	 * is the same for the same line. Facts at or past a write's receipt
+	 * (`WriteReceipt`) have folded the write.
 	 */
 	readonly written: number;
-	/**
-	 * Whether a message DevHub wrote is not taken yet (`Transcript.sending`):
-	 * written and folded, its turn not opened.
-	 */
 	readonly sending: boolean;
 	/**
 	 * The last entry while no turn runs, undefined while one does: another
@@ -372,14 +345,9 @@ export interface ConversationFacts {
 	 * notice), though the Agent reads the same.
 	 */
 	readonly lastAtRest: EntryId | undefined;
-	/** The requests open now, by id: another asked while one is open changes no status. */
+	/** Another asked while one is open changes no status. */
 	readonly asking: readonly RequestId[];
-	/**
-	 * The Agent's program ended, and the person has not said a word to it
-	 * since (see "Asleep"): what waited for it then is not sent by itself.
-	 */
 	readonly unasked: boolean;
-	/** When the Agent's loop comes next by itself (`LoopKeeper.comesAt`); undefined while none does. */
 	readonly loopAt: number | undefined;
 	/**
 	 * The journal has been read as far as it was on attaching: the rest of
@@ -399,13 +367,11 @@ export interface ConversationFacts {
 	readonly goalGoesOnReopened: boolean;
 }
 
-/** What the engine keeps of a conversation besides its reading. */
 type EngineKeeps = Pick<
 	ConversationFacts,
 	"silentSince" | "written" | "loopAt" | "journalRead" | "carries"
 >;
 
-/** What main reads of a conversation: `reading` as it stands, and what its engine `keeps`. */
 export function conversationFacts(
 	reading: ConversationReading,
 	keeps: EngineKeeps,
@@ -420,7 +386,7 @@ export function conversationFacts(
 		sending: transcript.sending.length > 0,
 		lastAtRest:
 			reading.restoring === true ||
-			state.phase === "connecting" ||
+			state.kind === "connecting" ||
 			(turnOf(state) ?? "none") !== "none"
 				? undefined
 				: entries.at(-1)?.id,
@@ -433,7 +399,6 @@ export function conversationFacts(
 	};
 }
 
-/** What a conversation nobody has opened yet reads as. */
 export const FIRST_FACTS: ConversationFacts = conversationFacts(
 	{ transcript: EMPTY_TRANSCRIPT, lost: undefined, crashed: undefined },
 	{
@@ -446,26 +411,20 @@ export const FIRST_FACTS: ConversationFacts = conversationFacts(
 );
 
 /**
- * What a command wrote (`AgentConversation.command`): the conversation's
- * `written` after its lines — the revision a reader waits for the facts to
- * reach before it reads the turn off them.
+ * What a command wrote: the conversation's `written` after its lines — the
+ * revision a reader waits for the facts to reach before it reads the turn off
+ * them.
  */
 export type WriteReceipt = Pick<ConversationFacts, "written">;
 
 export interface ConversationReading {
 	readonly transcript: Transcript;
-	/** Why the journal is not being followed now, if it is not. */
 	readonly lost: HostLinkFailure | undefined;
-	/**
-	 * What stopped the conversation, if something DevHub did not expect did:
-	 * until Retry, if it can be retried (`followsAgain`), else for good.
-	 */
+	/** What stopped the conversation, if something DevHub did not expect did. */
 	readonly crashed: Error | undefined;
 	/** DevHub has something to say to the Agent by itself, now: anything but a compaction, which is no work. */
 	readonly saying?: boolean;
-	/** When DevHub will compact the idle conversation to beat its cache's expiry, if it will. */
 	readonly autoCompactAt?: number | undefined;
-	/** The usage limit it stands stopped at, by the one that knows when it is over (`LimitResumer.limit`). */
 	readonly limit?: LimitResumer["limit"];
 	/**
 	 * The journal an earlier DevHub read is being read again (attaching after a
@@ -474,12 +433,8 @@ export interface ConversationReading {
 	readonly restoring?: boolean;
 	/**
 	 * Why the idle CLI could not be put to sleep, or not everything it started
-	 * stopped: what is still running that should not be (see "Asleep").
+	 * stopped: what is still running that should not be.
 	 */
 	readonly releaseFailure?: Reason;
-	/**
-	 * No CLI is running, stopped as idle or its program ended (see "Asleep"):
-	 * whatever needs it next starts it again.
-	 */
 	readonly asleep?: true;
 }

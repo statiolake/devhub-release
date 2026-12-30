@@ -1,19 +1,18 @@
 import { itemAt } from "../../model/github.testKit.js";
-import { taskId } from "../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import { TaskStore } from "./taskStore.js";
 import { TASKS_FILE } from "../../model/tasksFile.js";
-import { gateRef, taskRef, parseNodeRef } from "../../model/plan.js";
+import { gateRef, type NodeRef, taskRef } from "../../model/plan.js";
 import { planOf } from "../../model/tasksPlan.js";
 import { folder, reloaded } from "./taskStore.testKit.js";
 
 describe("an empty gate, deleted the moment it holds nothing", () => {
-	const wait = (store: TaskStore, before: readonly string[], what = "Bob") =>
+	const wait = (store: TaskStore, before: readonly NodeRef[], what = "Bob") =>
 		store.createGate(
 			{
 				conditions: [{ kind: "external", what }],
 				by: { kind: "party", name: "human: Bob" },
-				before: before.map((one) => parseNodeRef(one)!),
+				before,
 			},
 			2,
 		);
@@ -21,13 +20,13 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 	it("goes when the task it held is done, its record on the file", () => {
 		const store = TaskStore.inMemory();
 		const task = store.createTask({ title: "A" }, 1);
-		const gate = wait(store, [`t${String(task.id)}`]);
+		const gate = wait(store, [taskRef(task.id)]);
 		store.close(task.id, { what: "完了" }, 3);
 		expect(store.gates()).toEqual([]);
 		expect(store.file.edges).toEqual([]);
 		expect(store.task(task.id)).toBeUndefined();
 		expect(store.file.emptiedGates).toEqual([
-			{ gate: gate.id, words: "「Bob」", at: 3 },
+			{ gateId: gate.id, number: gate.number, words: "「Bob」", at: 3 },
 		]);
 		expect(() => store.requireGate(gate.id)).toThrow(
 			/gate=1 「「Bob」」 は空になったので消しました。何も止めていませんでした/u,
@@ -38,7 +37,7 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 		const store = TaskStore.inMemory();
 		const a = store.createTask({ title: "A" }, 1);
 		const b = store.createTask({ title: "B" }, 1);
-		wait(store, [`t${String(a.id)}`, `t${String(b.id)}`]);
+		wait(store, [taskRef(a.id), taskRef(b.id)]);
 		store.close(a.id, { what: "完了" }, 3);
 		expect(store.gates()).toHaveLength(1);
 		store.close(b.id, { what: "完了" }, 4);
@@ -48,18 +47,18 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 	it("goes when its edge out is removed, recorded on the file", () => {
 		const store = TaskStore.inMemory();
 		const task = store.createTask({ title: "A" }, 1);
-		const gate = wait(store, [`t${String(task.id)}`]);
+		const gate = wait(store, [taskRef(task.id)]);
 		store.removeEdges([{ from: gateRef(gate.id), to: taskRef(task.id) }], 3);
 		expect(store.gates()).toEqual([]);
 		expect(store.file.emptiedGates).toEqual([
-			{ gate: gate.id, words: "「Bob」", at: 3 },
+			{ gateId: gate.id, number: gate.number, words: "「Bob」", at: 3 },
 		]);
 	});
 
 	it("goes in turn when the only gate after it goes", () => {
 		const store = TaskStore.inMemory();
 		const task = store.createTask({ title: "A" }, 1);
-		const second = wait(store, [`t${String(task.id)}`], "後");
+		const second = wait(store, [taskRef(task.id)], "後");
 		const first = store.createGate(
 			{
 				conditions: [{ kind: "external", what: "前" }],
@@ -71,7 +70,7 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 		expect(store.gates()).toHaveLength(2);
 		store.close(task.id, { what: "完了" }, 3);
 		expect(store.gates()).toEqual([]);
-		expect(store.file.emptiedGates.map((one) => one.gate).sort()).toEqual(
+		expect(store.file.emptiedGates.map((one) => one.gateId).sort()).toEqual(
 			[first.id, second.id].sort(),
 		);
 	});
@@ -109,8 +108,8 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 		const { store, refused } = TaskStore.load(dir);
 		expect(refused).toBeUndefined();
 		expect(store.gates()).toEqual([]);
-		expect(store.task(taskId(1))).toBeUndefined();
-		expect(store.file.emptiedGates).toMatchObject([{ gate: 1, at: 2 }]);
+		expect(store.tasks()).toEqual([]);
+		expect(store.file.emptiedGates).toMatchObject([{ number: 1, at: 2 }]);
 	});
 });
 

@@ -1,13 +1,9 @@
 /**
- * A test file's local time zone, pinned for the dates it formats.
- *
- * Setting `process.env.TZ` moves the zone only in a process's main thread:
- * in a worker thread (vitest runs on them: `vite.config.ts`, `pool`) the
- * assignment changes that thread's copy of the environment and nothing else,
- * so the dates are still read in the zone the run started in. Here the zone is
- * given to each of `Date`'s locale formatters instead, and to the readers of
- * its local parts, which every pool honours: a caller that names a zone of
- * its own keeps it.
+ * A test file's local time zone, pinned for the dates it formats. Setting
+ * `process.env.TZ` moves the zone only in a process's main thread: in a worker
+ * thread, which vitest runs on, it changes that thread's copy of the
+ * environment and nothing else. So the zone is given to `Date`'s locale
+ * formatters and local readers instead.
  */
 
 import { afterAll, beforeAll, vi } from "vitest";
@@ -18,7 +14,6 @@ const FORMATTERS = [
   "toLocaleTimeString",
 ] as const;
 
-/** The readers of a date's local parts, each by what the formatter calls it. */
 const PARTS = [
   ["getFullYear", "year"],
   ["getMonth", "month"],

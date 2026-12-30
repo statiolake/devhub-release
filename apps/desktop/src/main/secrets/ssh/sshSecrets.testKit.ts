@@ -22,9 +22,8 @@ import type { PeerAnswer, PeerRoots } from "./sshPeer.js";
 import { LoginBook } from "../logins.js";
 import { PassphraseBook } from "./passphrases.js";
 import { person, type PersonAnswer } from "../person.testKit.js";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { type HeldKey, parsePrivateKey } from "./sshKeys.js";
 import type { DevhubRef } from "../../../model/secretRef.js";
 import {
@@ -36,6 +35,8 @@ import {
 import { afterEach, expect } from "vitest";
 import {
 	EXTENSION,
+	frame,
+	Frames,
 	IDENTITIES_ANSWER,
 	REQUEST_IDENTITIES,
 	SESSION_BIND,
@@ -45,6 +46,7 @@ import {
 import { WireReader, WireWriter } from "./sshWire.js";
 import { hostKey, newKeyText } from "./sshKeys.testKit.js";
 import { resolverWith } from "../resolver.testKit.js";
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
 /** Test values: no secret. */
 export const VALUE = "value-for-tests-only";
@@ -74,7 +76,6 @@ export interface Fake {
 	agentSocket: string | undefined;
 	/** DevHub's launch environment, for an `IdentityAgent $NAME`. */
 	variables: Record<string, string>;
-	/** `credentials-audit.jsonl`, in memory. */
 	readonly audit: AuditLog;
 	/** Where a socket owner's processes start (`SshSecretsPorts.root`). */
 	root: PeerRoots;
@@ -93,9 +94,7 @@ export interface Fake {
 	}[];
 	readonly book: LoginBook;
 	readonly credentials: Credentials;
-	/** The passphrases DevHub remembers, in `store`. */
 	readonly passphrases: PassphraseBook;
-	/** DevHub's store: each reference and its value. */
 	readonly store: Record<string, string>;
 }
 
@@ -105,18 +104,14 @@ export function setup(
 	options: {
 		answer?: PersonAnswer | ((question: CredentialQuestion) => PersonAnswer);
 		rememberUntilQuit?: string[];
-		/** `[secrets] for_agents`. */
 		forAgents?: string[];
 		home?: string;
-		/** The known_hosts file's text. */
 		knownHosts?: string;
-		/** Whether a passphrase can be remembered (`passphrases.ts`). */
 		remembers?: boolean;
-		/** Why no socket can be made (`SshSecretsPorts.noSockets`). */
 		noSockets?: Refusal;
 	} = {},
 ): Fake {
-	const directory = mkdtempSync(join(tmpdir(), "devhub-ssh-secrets-"));
+	const directory = makeTempDir("devhub-ssh-secrets-");
 	const knownHosts = join(directory, "known_hosts");
 	writeFileSync(knownHosts, options.knownHosts ?? "");
 	const resolved: string[] = [];
@@ -263,7 +258,7 @@ export const AGENT: AskpassCaller = {
 
 /** A key file with a passphrase, and what ssh asks for it; the person types `typed`. */
 export function locked(options: { remember: boolean; typed?: string }) {
-	const home = mkdtempSync(join(tmpdir(), "devhub-ssh-home-"));
+	const home = makeTempDir("devhub-ssh-home-");
 	const path = join(home, "id_ed25519");
 	const text = newKeyText("laptop", PASSPHRASE);
 	writeFileSync(path, text, { mode: 0o600 });
@@ -284,80 +279,41 @@ export function locked(options: { remember: boolean; typed?: string }) {
 	};
 }
 
-/** One message of the agent protocol as its other side sends it: its length, then it. */
-export function framed(message: Buffer): Buffer {
-	const head = Buffer.alloc(4);
-	head.writeUInt32BE(message.length, 0);
-	return Buffer.concat([head, message]);
-}
-
-/** Each whole message that arrives on `socket`. */
 export function onMessages(
 	socket: Socket,
 	heard: (message: Buffer) => void,
 ): void {
-	let buffered = Buffer.alloc(0);
+	const frames = new Frames();
 	socket.on("data", (chunk: Buffer) => {
-		buffered = Buffer.concat([buffered, chunk]);
-		while (
-			buffered.length >= 4 &&
-			buffered.length >= 4 + buffered.readUInt32BE(0)
-		) {
-			const end = 4 + buffered.readUInt32BE(0);
-			const message = buffered.subarray(4, end);
-			buffered = buffered.subarray(end);
-			heard(message);
-		}
+		for (const message of frames.push(chunk)) heard(message);
 	});
 }
 
 /** The comments of the keys an agent socket lists, asked once. */
-export const listing = (path: string) =>
-	until(
-		`the agent at ${path} answers`,
-		() =>
-			new Promise<string[]>((resolve, reject) => {
-				const socket = createConnection(path);
-				socket.once("error", reject);
-				onMessages(socket, (answer) => {
-					socket.destroy();
-					expect(answer[0]).toBe(IDENTITIES_ANSWER);
-					const reader = new WireReader(answer.subarray(1));
-					const count = reader.uint32();
-					resolve(
-						Array.from({ length: count }, () => {
-							reader.string();
-							return reader.text();
-						}),
-					);
-				});
-				socket.once("connect", () => {
-					socket.write(framed(Buffer.from([REQUEST_IDENTITIES])));
-				});
-			}),
-	);
+export async function listing(path: string): Promise<string[]> {
+	const one = await session(path);
+	try {
+		return (await one.list()).map(({ comment }) => comment);
+	} finally {
+		one.close();
+	}
+}
 
-/** A known_hosts line for `name` with `host`'s key. */
 export function knownLine(name: string, host: HeldKey): string {
 	return `${name} ssh-ed25519 ${host.blob.toString("base64")}\n`;
 }
 
 /** A client of an agent socket: one request, one answer, in order. */
 export async function session(path: string) {
-	let socket: ReturnType<typeof createConnection> | undefined;
-	for (let tries = 0; socket === undefined; tries += 1) {
-		try {
-			socket = await new Promise((resolve, reject) => {
+	const connected = await until(
+		`something listens at ${path}`,
+		() =>
+			new Promise<Socket>((resolve, reject) => {
 				const one = createConnection(path);
 				one.once("connect", () => resolve(one));
 				one.once("error", reject);
-			});
-		} catch (failure: unknown) {
-			if (tries > 50) throw failure;
-			await new Promise((resolve) => setTimeout(resolve, 10));
-		}
-	}
-	const connected = socket;
+			}),
+	);
 	const waiting: ((answer: Buffer) => void)[] = [];
 	onMessages(connected, (message) => {
 		waiting.shift()?.(message);
@@ -365,7 +321,7 @@ export async function session(path: string) {
 	const ask = (payload: Buffer): Promise<Buffer> =>
 		new Promise((resolve) => {
 			waiting.push(resolve);
-			connected.write(framed(payload));
+			connected.write(frame(payload));
 		});
 	const signed = (blob: Buffer, data: Buffer): Promise<Buffer> =>
 		ask(
@@ -389,7 +345,6 @@ export async function session(path: string) {
 					.boolean(forwarding)
 					.bytes(),
 			),
-		/** The listed keys' blobs and comments. */
 		async list(): Promise<{ blob: Buffer; comment: string }[]> {
 			const answer = await ask(Buffer.from([REQUEST_IDENTITIES]));
 			expect(answer[0]).toBe(IDENTITIES_ANSWER);
@@ -470,7 +425,7 @@ export function personAgent(path: string, comment: string) {
 								.string(Buffer.from("signature"))
 								.bytes()
 						: Buffer.from([6]);
-			socket.write(framed(answer));
+			socket.write(frame(answer));
 		});
 	});
 	server.listen(path);
@@ -490,6 +445,5 @@ export function tidyAfterEach(): void {
 	});
 }
 
-/** The socket the ssh of Agent `id` is given. */
 export const socketOf = (fake: Pick<Fake, "ssh">, id = "agent-1"): string =>
 	fake.ssh.agentEnvironment(anAgentId(id))["SSH_AUTH_SOCK"]!;

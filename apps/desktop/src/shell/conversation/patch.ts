@@ -1,12 +1,12 @@
 /**
  * A ```diff / ```patch block, or a .diff / .patch file, read as the change it
- * describes: which files, and each file's lines on the side they belong to.
+ * describes.
  *
  * Three shapes are read: what `git diff` writes (`diff --git`, `index`,
  * `new file mode`, `rename from/to`, `---`/`+++`, hunks), what `diff -u`
  * writes (`---`/`+++`, hunks), and bare hunks with no file named. Anything
- * before the first file — a mail's words, `git format-patch`'s header — is
- * not a change and is left out of the drawing (it stays in the source).
+ * before the first file (a mail's words, `git format-patch`'s header) is left
+ * out.
  */
 
 import type { MergedKind } from "../../model/lineDiff";
@@ -16,7 +16,6 @@ export type PatchStatus = "modified" | "added" | "deleted" | "renamed";
 export interface PatchFile {
   /** The file's path after the change; before it, for a deleted file. */
   readonly path: string;
-  /** Its path before, when the change renamed it. */
   readonly from: string | undefined;
   readonly status: PatchStatus;
   /** The hunks, as unified diff lines (`@@`, ` `, `-`, `+`). */
@@ -25,7 +24,6 @@ export interface PatchFile {
   readonly binary: boolean;
 }
 
-/** A hunk's first line: the line it begins at before the change, and after it. */
 const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/mu;
 
 /** Whether `text` has a change in it to draw: a file it names, or a hunk. */
@@ -93,7 +91,6 @@ function gitNames(names: string): (string | undefined)[] {
   return same === null ? names.split(" ", 2).map(pathOf) : [same[2], same[2]];
 }
 
-/** The files a patch changes, in order. */
 export function parsePatch(text: string): PatchFile[] {
   const files: PatchFile[] = [];
   let draft: Draft | undefined;
@@ -170,7 +167,6 @@ export function parsePatch(text: string): PatchFile[] {
   }));
 }
 
-/** A line of the two sides merged, or a hunk's header. */
 type LineKind = MergedKind | "hunk";
 
 /** `---` and `+++` name the files before the first hunk; in one they are lines like any (`-- a comment` taken out). */
@@ -187,16 +183,13 @@ export interface DiffRow {
   readonly text: string;
   /** Whether it is a line of the file at all: a hunk's header and diff's own words (`\ No newline at end of file`) are not. */
   readonly inFile: boolean;
-  /** The line's number in the file before and after, where the hunk says. */
   readonly old: number | undefined;
   readonly new: number | undefined;
 }
 
 /**
- * A unified diff as rows, each numbered as its hunk header says: a context
- * line in both files, a removed one in the old, an added one in the new. A
- * hunk without numbers (`@@` alone, a diff made from a call's input) numbers
- * nothing.
+ * A unified diff as rows, each numbered as its hunk header says. A hunk without
+ * numbers (`@@` alone, a diff made from a call's input) numbers nothing.
  */
 export function diffRows(unifiedDiff: string): readonly DiffRow[] {
   let old: number | undefined;
@@ -204,15 +197,21 @@ export function diffRows(unifiedDiff: string): readonly DiffRow[] {
   let inHunk = false;
   return unifiedDiff.split("\n").map((text): DiffRow => {
     const kind = lineKind(text, inHunk);
+    const outside: DiffRow = {
+      kind,
+      text,
+      inFile: false,
+      old: undefined,
+      new: undefined,
+    };
     if (kind === "hunk") {
       inHunk = true;
       const numbers = HUNK.exec(text);
       old = numbers === null ? undefined : Number(numbers[1]);
       next = numbers === null ? undefined : Number(numbers[2]);
-      return { kind, text, inFile: false, old: undefined, new: undefined };
+      return outside;
     }
-    if (text.startsWith("\\"))
-      return { kind, text, inFile: false, old: undefined, new: undefined };
+    if (text.startsWith("\\")) return outside;
     const row: DiffRow = {
       kind,
       text,
@@ -226,7 +225,6 @@ export function diffRows(unifiedDiff: string): readonly DiffRow[] {
   });
 }
 
-/** One line of a file's change, with where it is in the side text it was coloured in. */
 export interface PatchRow extends DiffRow {
   /** Its line in the old side's text (context and removed lines). */
   readonly oldAt: number | undefined;
@@ -235,10 +233,9 @@ export interface PatchRow extends DiffRow {
 }
 
 /**
- * A file's rows, and the two texts its lines make on each side — the file
- * before and after, in the stretches the hunks show — so that each side can
- * be coloured as code of the file's language and its rows take their colours
- * from it.
+ * A file's rows, and the two texts its lines make on each side — in the
+ * stretches the hunks show — so that each side can be coloured as code of the
+ * file's language and its rows take their colours from it.
  */
 export function patchSides(hunks: string): {
   readonly rows: readonly PatchRow[];
@@ -264,7 +261,6 @@ export function patchSides(hunks: string): {
   return { rows, oldText: oldLines.join("\n"), newText: newLines.join("\n") };
 }
 
-/** One row of the side-by-side view: the old line on the left, the new on the right. */
 export interface SplitRow {
   readonly hunk?: string;
   readonly left?: PatchRow;
@@ -272,9 +268,8 @@ export interface SplitRow {
 }
 
 /**
- * Rows side by side: context on both sides, and each run of removed lines
- * beside the run of added lines that follows it, line for line, the longer
- * run's rest against nothing.
+ * Rows side by side: each run of removed lines beside the run of added lines
+ * that follows it, the longer run's rest against nothing.
  */
 export function splitRows(rows: readonly PatchRow[]): SplitRow[] {
   const out: SplitRow[] = [];

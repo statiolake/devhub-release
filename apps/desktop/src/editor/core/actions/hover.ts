@@ -1,11 +1,8 @@
 /**
- * `K`: the hover at the primary cursor in the page's float
- * (`docs/language-servers.md` "Features, keys and how each is drawn"). `K`
- * again, while a float is open, gives it the keys. Without a server for the
- * buffer it says so; a server's error is the command's error; a server with
- * nothing to say is 「情報はありません」. The diagnostics the cursor
- * stands on come first, over the hover, as in VS Code's: they are there at
- * once, whatever the server answers, or with none that gives hovers.
+ * `K` (`docs/language-servers.md` "Features, keys and how each is drawn"). The
+ * diagnostics the cursor stands on come first, over the hover, as in VS Code's:
+ * they are there at once, whatever the server answers, or with none that gives
+ * hovers.
  */
 
 import { uncoded } from "../../../model/vimErrors";

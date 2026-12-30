@@ -10,12 +10,11 @@ import { configDocument, defaultConfig, type Config } from "./config.js";
 import { isTable, isTableList } from "./tomlValue.js";
 import { entryName, tableHeading } from "./tomlPath.js";
 
-/** What was made in the settings and a reset deletes, each by its header in the file and what it is called. */
 export function goneByReset(config: Config): readonly ChangedEntry[] {
   return madeIn(configDocument(config), configDocument(defaultConfig()), []);
 }
 
-/** The tables of `own` that `shipped` has not got, each at its outermost. */
+/** Each at its outermost. */
 function madeIn(
   own: Readonly<Record<string, unknown>>,
   shipped: Readonly<Record<string, unknown>>,
@@ -51,7 +50,6 @@ function called(header: string, name: string): string {
   return name === "" ? header : `${header} ${name}`;
 }
 
-/** What the person knows an entry by: the first of its words. */
 function calledBy(entry: Readonly<Record<string, unknown>>): string {
   const word = ["display_name", "name", "id", "path"].find(
     (key) => typeof entry[key] === "string",

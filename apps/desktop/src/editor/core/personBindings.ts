@@ -3,7 +3,7 @@
  * put in the tables of its mode, or left out and said why.
  */
 
-import { sequenceId } from "../../model/keySequence";
+import { sequenceId, beginningsOf } from "../../model/keySequence";
 import { failureText } from "../../model/failure";
 import { entryName, type NamedEntryKind } from "./entryKeys";
 import {
@@ -49,7 +49,6 @@ const CLEAR_IT_FIRST = `先に、そちらを ${UNBIND_IT}`;
 /** What is read of a binding whose keys main's layer takes before the Editor. */
 export type BoundKeys = Pick<EditorBinding, "keys" | "command" | "source">;
 
-/** What a person's binding resolves to: a binding to add, or a removal. */
 type Resolved =
   | {
       readonly kind: "add";
@@ -57,13 +56,10 @@ type Resolved =
     }
   | { readonly kind: "remove" };
 
-/** An entry by its kind and id, if there is one. */
 type FindEntry = (kind: string, id: string) => Entry | undefined;
 
-/** What has keys of its own in normal mode. */
 export type KeyedKind = NamedEntryKind | "motion" | "operator";
 
-/** The keymap with the person's bindings, what is left out of it, and an action's keys in it. */
 export interface PersonKeymap {
   readonly keymap: Keymap;
   readonly problems: readonly string[];
@@ -74,7 +70,6 @@ export interface PersonKeymap {
 /** The acts' own keys: a menu types them, no keyboard does. */
 const NEVER_PRESSED: ReadonlySet<string> = new Set(Object.values(ACT_KEYS));
 
-/** The keymap `base` with the person's bindings (`Registry.withBindings`); `find`: an entry by its kind and id. */
 export function withPersonBindings(
   base: Tables,
   find: FindEntry,
@@ -140,7 +135,6 @@ export function withPersonBindings(
   };
 }
 
-/** Put one of the person's bindings in `modes` / `extras`; what is wrong with it, if anything. */
 function bindPerson(
   b: EditorBinding,
   find: FindEntry,
@@ -172,16 +166,17 @@ function bindPerson(
     mode === "normal" &&
     !(resolved.kind === "add" && resolved.binding.kind === "motion");
   if (continues) {
-    for (let i = 1; i < keys.length && after === undefined; i++) {
+    for (const beginning of beginningsOf(keys)) {
       const op = normal.bindings
-        .get(sequenceId(keys.slice(0, i)))
+        .get(sequenceId(beginning))
         ?.list.find((c) => c.binding.kind === "operator");
       if (op && op.binding.kind === "operator") {
         after = op.binding.id;
-        rest = keys.slice(i);
+        rest = keys.slice(beginning.length);
         const t = extras.get(after) ?? new KeymapTable();
         extras.set(after, t);
         table = t;
+        break;
       }
     }
   }
@@ -204,12 +199,11 @@ function bindPerson(
   // insert mode's: neither may be a prefix of the other (the same keys
   // may be in both).
   if (mode === "completion" || mode === "insert") {
-    const other = modes.get(
-      mode === "completion" ? "insert" : "completion",
-    ) as KeymapTable;
-    const clash = other.shorter(rest) ?? other.prefixes.get(id);
+    const beside = mode === "completion" ? "insert" : "completion";
+    const other = modes.get(beside) as KeymapTable;
+    const clash = other.clash(rest);
     if (clash !== undefined)
-      return `${mode === "completion" ? "insert" : "completion"} モードの ${clash} とは、${ONE_BEGINS_OTHER}です。${b.place} モードと一緒に引くので、両方は割り当てられません`;
+      return `${beside} モードの ${clash} とは、${ONE_BEGINS_OTHER}です。${b.place} モードと一緒に引くので、両方は割り当てられません`;
   }
   // While an operator waits, what follows it is looked up before the
   // motions: neither may be a prefix of the other.
@@ -219,7 +213,7 @@ function bindPerson(
         ? [modes.get("operator") as KeymapTable]
         : [...extras.values()];
     for (const other of others) {
-      const clash = other.shorter(rest) ?? other.prefixes.get(id);
+      const clash = other.clash(rest);
       if (clash !== undefined)
         return `オペレータの続きを待つ間の ${clash} とは、${ONE_BEGINS_OTHER}なので、両方は割り当てられません`;
     }
@@ -232,7 +226,6 @@ function bindPerson(
   return undefined;
 }
 
-/** What one of the person's bindings binds, or what is wrong with it. */
 function resolvePerson(
   b: EditorBinding,
   find: FindEntry,

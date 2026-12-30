@@ -1,4 +1,4 @@
-import { aPageId } from "../../model/ids.testKit";
+import { aPaneId } from "../../model/ids.testKit";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { asksForHandle, HANDLE_HEIGHT, keepsHandle } from "./handleZone";
@@ -8,9 +8,9 @@ const LEFT = { x: 8, y: 36, width: 400, height: 600 };
 const RIGHT = { x: 416, y: 36, width: 400, height: 296 };
 const UNDER = { x: 416, y: 340, width: 400, height: 296 };
 const PANES = new Map([
-  [aPageId("left"), LEFT],
-  [aPageId("right"), RIGHT],
-  [aPageId("under"), UNDER],
+  [aPaneId("left"), LEFT],
+  [aPaneId("right"), RIGHT],
+  [aPaneId("under"), UNDER],
 ]);
 
 describe("the handle is asked for from the gap and the grip, never from the rest of the page", () => {

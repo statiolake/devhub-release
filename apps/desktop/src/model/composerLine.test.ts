@@ -36,7 +36,7 @@ describe("composerLineOf", () => {
   it("reads a goal, where the session has one", () => {
     expect(composerLineOf("/goal ship it", GOALS, false)).toEqual({
       kind: "goal",
-      request: { action: "set", objective: "ship it", tokenBudget: undefined },
+      request: { kind: "set", objective: "ship it", tokenBudget: undefined },
     });
     expect(composerLineOf("/goal ship it", EMPTY_SESSION, false)).toBe(
       undefined,
@@ -81,7 +81,7 @@ describe("composerLineOf", () => {
     expect(composerLineOf("/loop 5m ship it", EMPTY_SESSION, false)).toEqual({
       kind: "loop",
       request: {
-        action: "set",
+        kind: "set",
         instruction: "ship it",
         every: 300_000,
         times: undefined,
@@ -89,7 +89,7 @@ describe("composerLineOf", () => {
     });
     expect(composerLineOf("/loop stop", GOALS, false)).toEqual({
       kind: "loop",
-      request: { action: "stop" },
+      request: { kind: "stop" },
     });
     expect(composerLineOf("/loop", EMPTY_SESSION, false)?.kind).toBe("refused");
     expect(composerLineOf("/loop 5m x", EMPTY_SESSION, true)).toEqual({

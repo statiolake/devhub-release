@@ -1,15 +1,11 @@
 /**
- * A diagram, as a PNG for the clipboard.
+ * A picture, as a PNG for the clipboard: loaded as an image — where nothing in
+ * it runs or fetches — and painted on a canvas, at twice its size or the
+ * screen's pixel ratio if that is more, so a paste into a document is sharp on
+ * a Retina display. A side past `MAX_CANVAS_SIDE` lowers the scale instead.
  *
- * The picture is an SVG drawn for pasting (`pictureForCopy`, in
- * `COPY_THEME`); it is loaded as an image — where nothing in it runs or
- * fetches — and painted on a canvas, transparent or filled with a ground, at
- * twice its size or the screen's pixel ratio if that is more, so a paste into
- * a document is sharp on a Retina display, with a margin around it. A side past
- * `MAX_CANVAS_SIDE` lowers the scale instead.
- *
- * The bytes go to main (`writeClipboardImage`), which writes the image: the
- * page's own clipboard is gated on the view having the focus.
+ * The bytes go to main (`writeClipboardImage`), which writes the image
+ * (`main/shell/clipboardImage.ts` says why).
  */
 
 import { dataUrlOf } from "../../model/bytes";
@@ -24,7 +20,6 @@ export const MAX_CANVAS_SIDE = 8192;
 /** Room around the picture, in CSS pixels, so a paste does not crop it to its ink. */
 export const PNG_MARGIN = 16;
 
-/** The scale a picture of `size` is rasterised at. */
 export function rasterScale(
   size: Size,
   pixelRatio: number,
@@ -57,9 +52,7 @@ export async function svgToPng(
   });
 }
 
-/** How a picture is painted, in the canvas's pixels. */
 interface Painted extends Size {
-  /** Room around it. */
   readonly room: number;
   /** What is under it (none: transparent). */
   readonly background: string | undefined;

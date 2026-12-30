@@ -1,7 +1,6 @@
 /**
  * Files between the browsers' pages and this machine, as the person allows
- * (`docs/browser.md`, "Files: downloads and uploads"): where a page's
- * download goes and whether it may, and which files a page is sent.
+ * (`docs/browser.md`, "Files: downloads and uploads").
  */
 
 import { siteHost } from "../../model/browserAddress.js";
@@ -14,7 +13,7 @@ import { basename } from "node:path";
 import { DOWNLOAD_PERMISSION } from "../../model/sitePermissions.js";
 import { AGENT_DOWNLOADS } from "../../model/browserFiles.js";
 import { isWithin } from "../../model/pathWithin.js";
-import { grantLabel } from "../../model/grants.js";
+import { grantLabel, FILES_OF_THE_FOLDER } from "../../model/grants.js";
 import { Refusal } from "../../model/refusal.js";
 import { electron } from "../electron.js";
 import {
@@ -44,21 +43,19 @@ export interface PageFilesPorts
 		>,
 		Pick<PageQuestionsPorts, "tabOf" | "showFront"> {
 	readonly questions: Pick<Questions, "put">;
-	/** What an Agent may do, as the person said (`BrowserAgents.grants`). */
 	readonly grants: BrowserAgents["grants"];
 	readonly askPermission: PageQuestions["askPermission"];
-	/** What the person said for good of a site of the kept profile. */
+	/** Of the kept profile. */
 	readonly permission: BrowserFile["permission"];
-	/** The window a dialog of DevHub's opens over. */
+	/** For a dialog of DevHub's to open over. */
 	window(): Electron.BrowserWindow | undefined;
 }
 
 export class PageFiles {
 	/**
-	 * Whose each download is (`downloads`), until it is followed: the
-	 * Agent whose act began it, by id, or nobody (the person's); whether it
-	 * goes to that Agent's Workspace's folder; and whether it was saved
-	 * without asking, by the Agent's grant 「ファイルを確かめずに受け取る」.
+	 * Until the download is followed. `agentId`: whose act began it, none for the
+	 * person's; `inFolder`: it goes to that Agent's Workspace's folder; `unasked`:
+	 * saved by the Agent's grant 「ファイルを確かめずに受け取る」.
 	 */
 	private readonly agentDownloads = new WeakMap<
 		Electron.DownloadItem,
@@ -71,13 +68,7 @@ export class PageFiles {
 
 	constructor(private readonly ports: PageFilesPorts) {}
 
-	/**
-	 * Where every profile's downloads go (`saveDownloads`): one of an
-	 * Agent's act (`WorkspaceBrowserImpl.agentOf`) in its Workspace's
-	 * folder, `.devhub/downloads` — where the Agent works, and never the
-	 * person's own Downloads; anything else, and one of a Workspace on a
-	 * host, in the Downloads folder.
-	 */
+	/** For every profile (`saveDownloads`). */
 	downloads(): DownloadHooks {
 		return {
 			folder: (contents, item) => {
@@ -104,12 +95,13 @@ export class PageFiles {
 				const agentId = whose?.agentId;
 				const agent = agentId !== undefined;
 				const unasked = whose?.unasked === true;
+				const unaskedBy = unasked ? agentId : undefined;
 				const found = this.ports.tabOf(contents);
-				if (unasked && agentId !== undefined && found !== undefined)
+				if (unaskedBy !== undefined && found !== undefined)
 					found.browser.audit.record({
-						by: { kind: "agent", agentId },
+						by: { kind: "agent", agentId: unaskedBy },
 						road: "page",
-						tab: found.tab.id,
+						tab: found.tab.number,
 						kept: keeps(found.tab.container),
 						url: contents.getURL(),
 						action: "download",
@@ -117,10 +109,9 @@ export class PageFiles {
 						outcome: "ok",
 						detail: `${grantLabel("receive_files")}: マスターに聞かずに ${path} に保存`,
 					});
-				// The person's own that ends is said, once it was allowed:
-				// one still asked about may end before the answer. An Agent's
-				// saved without asking is said too: the person was not asked,
-				// so they are told.
+				// The person's own that ends is said once it was allowed: one still asked
+				// about may end before the answer. An Agent's saved without asking is said
+				// too, since the person was not asked.
 				let allowed = failure === undefined && waiting !== true;
 				let ended: DownloadEnd | undefined;
 				const announce = (): void => {
@@ -130,9 +121,9 @@ export class PageFiles {
 							{
 								path,
 								state: ended,
-								...(unasked && agentId !== undefined
-									? { by: this.ports.agentName(agentId) }
-									: {}),
+								...(unaskedBy === undefined
+									? {}
+									: { by: this.ports.agentName(unaskedBy) }),
 							},
 							{
 								open: async (file) => {
@@ -172,10 +163,8 @@ export class PageFiles {
 	}
 
 	/**
-	 * Whether a page's download may go on (`DownloadHooks.allow`): what
-	 * the person said for good for its site in the kept profile, else
-	 * asked in the pane of the tab, as a permission is — the person's own
-	 * click and an Agent's act alike, and only the person answers.
+	 * As the person said for good of its site in the kept profile, else as they
+	 * answer in the pane of the tab.
 	 */
 	private allowDownload(
 		contents: Electron.WebContents,
@@ -195,10 +184,9 @@ export class PageFiles {
 			const said = this.ports.permission(site, DOWNLOAD_PERMISSION);
 			if (said !== undefined) return said;
 		}
-		// An Agent's own, into its Workspace's folder, with its grant
-		// 「ファイルを確かめずに受け取る」: saved unasked, and said once it
-		// ends (`started`). Anywhere else (a Workspace on a host: the
-		// person's Downloads) the person is asked as ever.
+		// An Agent's own, into its Workspace's folder, with its grant: saved unasked,
+		// and said once it ends (`started`). Anywhere else (a Workspace on a host:
+		// the person's Downloads) the person is asked as ever.
 		const whose = this.agentDownloads.get(item);
 		if (
 			whose?.agentId !== undefined &&
@@ -244,13 +232,9 @@ export class PageFiles {
 	}
 
 	/**
-	 * The files Agent `agent` may send to a page of the Workspace's
-	 * (`BrowserFilePorts.approve`). Each must be a file on this machine, and is
-	 * from here on the file at its real path (`pageFile.ts`), whoever allows
-	 * it. With the Agent's grant 「ファイルを確かめずに送る」 each is sent that
-	 * is inside the Workspace's folder; without it the person is asked, shown
-	 * where each really is (and the name given, when that is another), and
-	 * sends them, chooses others, or sends none.
+	 * `BrowserFilePorts.approve`. Each is from here on the file at its real path
+	 * (`pageFile.ts`), whoever allows it: what is held to the Workspace's folder,
+	 * and what the person is shown.
 	 */
 	async approve(
 		workspaceId: WorkspaceId,
@@ -267,7 +251,7 @@ export class PageFiles {
 			const folder = this.ports.workspaceFolder(workspaceId);
 			if (folder === undefined)
 				throw new NotTheAgentsTurn(
-					`「${grantLabel("send_files")}」で送れるのはワークスペースのフォルダの中のファイルだけで、このワークスペースのフォルダはこのマシンではなくホストにある。${SENT_NOTHING}マスターに頼む。`,
+					`「${grantLabel("send_files")}」で送れるのは${FILES_OF_THE_FOLDER}で、このワークスペースのフォルダはこのマシンではなくホストにある。${SENT_NOTHING}マスターに頼む。`,
 				);
 			const root = await realpath(folder);
 			for (const file of files)
@@ -327,7 +311,7 @@ export class PageFiles {
 		);
 	}
 
-	/** The person's open dialog over the window, at the Workspace's folder: the files chosen, none when cancelled. */
+	/** At the Workspace's folder; none when cancelled. */
 	private async chooseFiles(
 		workspaceId: WorkspaceId,
 		multiple: boolean,
@@ -339,10 +323,7 @@ export class PageFiles {
 		});
 	}
 
-	/**
-	 * The person's own click opened a page's file chooser while an Agent had
-	 * the page: DevHub's open dialog, and the files chosen set in the input.
-	 */
+	/** `BrowserFilePorts.personChooses`. */
 	personChooses(
 		workspaceId: WorkspaceId,
 		tab: BrowserTab,
@@ -363,7 +344,10 @@ export class PageFiles {
 	}
 }
 
-/** A file as it is written to whoever decides: where it really is, and the name it was asked for by when that is another. */
+/**
+ * For whoever decides: where it really is, and the name it was asked for by
+ * when that is another.
+ */
 function withName({ path, named }: PageFile): string {
 	return path === named ? path : `${path} (指定された名前: ${named})`;
 }

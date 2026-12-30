@@ -1,6 +1,6 @@
 /**
- * The first number in `[low, high)` that `holds`, or `high` when none does:
- * a binary search, so once it holds of one it must of every later one.
+ * A binary search, so once it `holds` of one number it must of every later one.
+ * `high` when it holds of none.
  */
 export function firstHolding(
   low: number,

@@ -1,33 +1,19 @@
 /**
- * A question to DevHub, asked on several connections at once.
- *
- * A browser keeps the connections it has used, and asks the next thing on one
- * of them. After a phone has slept or changed networks they still look open
- * and carry nothing: what is asked on one is never answered, and nothing says
- * so until a limit has run out, once for every such connection the browser
- * picks. So the page asks on as many as a browser opens to one address: those
- * from before are all taken by it, and there is a new one among them unless
- * every one it may open is from before. The first answer is the answer. The
- * others are given up, which closes what they were asked on: what the page
- * asks next goes on none from before.
- *
- * What nobody answers within a round's limit is given up as well, and asked
- * again on new connections with longer to answer: the limit that finds a dead
- * connection soon would never let a slow network answer.
+ * A question to DevHub, asked on several connections at once (`docs/web-ui.md`,
+ * "When the phone is out of touch"). There is a new one among them unless every
+ * one the browser may open is from before the phone slept.
  */
 
 import type { StartStanding, StartOptions, StreamAsked } from "./pageStart";
 
-/** What a browser opens to one address at most, over HTTP/1.1. Over HTTP/2 they all go on the one it has. */
+/** What a browser opens to one address at most, over HTTP/1.1. */
 export const CONNECTIONS = 6;
-/** How long each round may take to be answered. */
 export const ROUNDS_MS = [1_000, 2_000, 5_000] as const;
 
 type Answer = StartStanding | StreamAsked;
 
 export interface Reached<T extends Answer> {
   readonly answer: T;
-  /** How long after it was asked it came. */
   readonly tookMs: number;
 }
 
@@ -35,7 +21,10 @@ export interface Reached<T extends Answer> {
 const isSilence = (answer: Answer): boolean =>
   answer.kind === "unreachable" && answer.silent === true;
 
-/** What `ask` is answered with first; why it was not, when every round failed. `signal` calls it off. */
+/**
+ * The first answer; why there is none, when every round failed. `signal` calls
+ * it off.
+ */
 export async function reach<T extends Answer>(
   ask: (options: StartOptions) => Promise<T>,
   signal: AbortSignal,

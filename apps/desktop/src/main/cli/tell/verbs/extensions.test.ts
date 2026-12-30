@@ -1,8 +1,4 @@
-/**
- * `devhub --tell extensions …`.
- */
-
-import { anAgentId } from "../../../../model/ids.testKit.js";
+import { anAgentId, anExtension } from "../../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { tellFromWords } from "../request.js";
 import { setup } from "../service.testKit.js";
@@ -72,10 +68,10 @@ describe("devhub --tell extensions", () => {
 		const { service } = withExtensions();
 		await expect(
 			service.run(
-				{ verb: "extensions-forget", repository: "o/app" },
+				{ verb: "extensions-forget", repository: anExtension("o/app") },
 				{
 					machine: THIS_MACHINE,
-					agentId: anAgentId("aaaa1111-0000"),
+					agentId: anAgentId("aaaa1111-0000-4000-8000-000000000000"),
 					workspaceId: undefined,
 				},
 			),

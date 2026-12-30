@@ -1,10 +1,6 @@
 /**
- * A picture file an answer embeds — a PNG a script wrote, a photo — drawn as
- * the image it is, from its own bytes (a `data:` URL), at its own size or
- * smaller, in a box of a fixed shape that is there while the file is still
- * being read (`code` empty) and that the picture's arrival only deepens
- * (`Picture.tsx`): nothing under it moves when the bytes arrive or decode. The copy puts it on the clipboard as a PNG
- * (as it is, or redrawn as one); a right-click offers the same.
+ * While the file is still being read `code` is empty, and its box is there
+ * (`Picture.tsx`).
  */
 
 import { COPY_IMAGE } from "./linkMenu";

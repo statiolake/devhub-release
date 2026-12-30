@@ -2,8 +2,7 @@ import { hushed } from "../../model/console.testKit.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import type { Workspace } from "../../model/workspace.js";
 import { aWorkspaceId } from "../../model/ids.testKit.js";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { EDITOR_CALLS } from "../../ipc/editor.js";
@@ -16,10 +15,10 @@ import { fakeOf } from "../../model/fake.testKit.js";
 import { EDITOR_FILE_CALLS } from "../../ipc/editorFiles.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 import { heardIpc } from "../pageIpc.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 vi.mock("../electron.js", () => ({ electron: {} }));
 
-/** An Editor of the window's document, and what main sends it. */
 function editorPage(id: number) {
 	const sent: [string, unknown][] = [];
 	const page = new RegionInstance(id, "editor", aWorkspaceId("w1"), () => ({
@@ -39,11 +38,11 @@ function host(...pages: RegionInstance[]) {
 	const resolved: string[] = [];
 	let unsavedTold = 0;
 	const machine = new LocalRuntime();
-	const root = mkdtempSync(join(tmpdir(), "devhub-editor-root-"));
+	const root = makeTempDir("devhub-editor-root-");
 	const ports = fakeOf<EditorHostPorts>("EditorHostPorts", {
 		runtime: () => machine,
 		toolchain: () => Promise.resolve(machine),
-		userData: mkdtempSync(join(tmpdir(), "devhub-editor-host-")),
+		userData: makeTempDir("devhub-editor-host-"),
 		workspace: () =>
 			fakeOf<Workspace>("Workspace", {
 				root,
@@ -77,7 +76,6 @@ function host(...pages: RegionInstance[]) {
 	const heard = heardIpc();
 	const editors = new EditorHost(ports);
 	editors.install(heard.ipc, () => undefined);
-	// The window's document says it, naming the Editor it is about.
 	const say = (page: RegionInstance, channel: string, value: unknown) => {
 		heard.tell({}, { channel }, page.id, value);
 	};
@@ -106,7 +104,8 @@ describe("the Editor page's shell in main", () => {
 				},
 			]),
 		).toEqual({
-			results: [{ output: "[$(exit 3) a.ts][/w/b.ts]", code: 0, signal: null }],
+			kind: "ok",
+			value: [{ output: "[$(exit 3) a.ts][/w/b.ts]", code: 0, signal: null }],
 		});
 	});
 });
@@ -116,7 +115,7 @@ describe("a command that waits for a file", () => {
 		const { page } = editorPage(1);
 		const { editors, say } = host(page);
 		const directory = join(
-			mkdtempSync(join(tmpdir(), "devhub-editor-wait-")),
+			makeTempDir("devhub-editor-wait-"),
 			"devhub-wait-abc",
 		);
 		mkdirSync(directory);
@@ -182,7 +181,7 @@ describe("a file an Editor saves", () => {
 		const { editors, ask, touched } = host(page);
 		const heard: string[][] = [];
 		editors.onFileChanged((...said) => heard.push(said));
-		const path = join(mkdtempSync(join(tmpdir(), "devhub-saved-")), "a.toml");
+		const path = join(makeTempDir("devhub-saved-"), "a.toml");
 		const write = (hash: string | null, text: string) =>
 			ask(page, EDITOR_FILE_CALLS.writeEditorFile.channel, {
 				file: { on: "machine", path },
@@ -194,7 +193,6 @@ describe("a file an Editor saves", () => {
 			});
 		expect(await write(null, "a = 1\n")).toMatchObject({ kind: "written" });
 		expect(heard).toEqual([[page.workspaceId, path]]);
-		// What git says of the checkout may be another now.
 		expect(touched).toEqual([page.workspaceId]);
 		// Refused: the file is there, and is not what was read.
 		expect(await write("0".repeat(64), "a = 2\n")).toEqual({ kind: "changed" });
@@ -238,12 +236,10 @@ describe("the Editor page's notices in main", () => {
 			"editor:keybindings",
 			"editor:keybindings",
 		]);
-		// One page lets go: the other still says it.
 		say(one, EDITOR_CALLS.resolveEditorNotice.channel, "keybindings");
 		say(one, EDITOR_CALLS.resolveEditorNotice.channel, "keybindings");
 		expect(resolved).toEqual([]);
 		expect(reported.at(-1)?.key).toBe("editor:keybindings");
-		// The last that says it goes: it no longer holds.
 		two.end();
 		expect(resolved).toEqual(["editor:keybindings"]);
 	});

@@ -1,19 +1,18 @@
 /**
- * The files of DevHub's own that memory is ahead of, in one place, whatever
- * way each is written (`CoalescedFile`, `AppendedFile`): what is not on disk
- * yet, what could not be written and why, and the last write before the
- * process ends.
- *
- * A file that could not be written is told to `onUnwrittenFiles` for as long
- * as it is so, and is tried again every `REWRITE_MS`: a disk with space again,
- * or a folder that may be written to again, needs nobody to change anything
- * for what was waiting to be on it.
+ * The files of DevHub's own that memory is ahead of, in one place, whatever way
+ * each is written (`CoalescedFile`, `AppendedFile`): what is not on disk yet,
+ * what could not be written and why, and the last write before the process
+ * ends.
  */
 
 import { whyUnwritten } from "../../model/atomicFile.js";
 import { failureText } from "../../model/failure.js";
 
-/** How long a file that could not be written waits to be tried again. */
+/**
+ * How long a file that could not be written waits to be tried again: a disk
+ * with space again, or a folder that may be written to again, needs nobody to
+ * change anything for what was waiting to be on it.
+ */
 export const REWRITE_MS = 30_000;
 
 /** A file that can have more in memory than on disk. */
@@ -61,18 +60,17 @@ export function onUnwrittenFiles(listener: UnwrittenListener): void {
 	if (unwritten.size > 0) tell(unwritten);
 }
 
-/** Memory is ahead of `file`. */
 export function isBehind(file: FileBehind): void {
 	behind.add(file);
 }
 
-/** `file` was written; `whole`: it has all that memory does. */
+/** `whole`: the file has all that memory does. */
 export function isWritten(file: FileBehind, whole: boolean): void {
 	if (whole) behind.delete(file);
 	if (unwritten.delete(file.path)) tell(unwritten);
 }
 
-/** `file` could not be written. Said once for as long as the reason is the same. */
+/** Said once for as long as the reason is the same. */
 export function couldNotWrite(
 	file: FileBehind,
 	error: unknown,

@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * `useGlide`: what changes place starts where it was and ends where the
- * layout put it, and what is new rises in — measured, not assumed: the
- * layout here is the document's, each keyed element 20px under the one
- * before it, so what is measured before a commit is where things were.
+ * `useGlide`, with a layout of the document's own: each keyed element 20px
+ * under the one before it.
  */
 
 import { cleanup, render } from "@testing-library/react";
@@ -19,7 +17,6 @@ import {
   anAnimation,
 } from "./motion.testKit";
 
-/** How often the layout was read: a commit that moves nothing reads none. */
 let reads = 0;
 const animations: {
   key: string;
@@ -127,8 +124,7 @@ describe("useGlide", () => {
 
   it("lets what arrives in only once the rows making room for it have moved", () => {
     const view = render(<Board items={["a", "b"]} />);
-    // c arrives above b, which glides down out of its slot: c is not drawn
-    // (opacity 0, held through the delay) until b has gone.
+    // c arrives above b, which glides down out of its slot.
     view.rerender(<Board items={["a", "c", "b"]} />);
     const c = animations.find((each) => each.key === "c")!;
     expect(c.frames[0]).toMatchObject({ opacity: 0 });
@@ -136,7 +132,7 @@ describe("useGlide", () => {
       delay: motionMs("--motion-slow"),
       fill: "backwards",
     });
-    // Arriving where nothing moves, it rises in at once.
+    // d arrives where nothing moves.
     animations.length = 0;
     view.rerender(<Board items={["a", "c", "b", "d"]} />);
     expect(animations.map((each) => each.key)).toEqual(["d"]);

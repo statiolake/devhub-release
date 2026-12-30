@@ -7,14 +7,6 @@
  * speed (the ease-out cubic, `glideOn`), the fastest that never passes its
  * target, so it is fastest in its first frame: a curve that sets off slower
  * than it goes later is an ease-in-out, which is felt as sticking.
- *
- * A target that changes mid-way (`reglide`) starts a new curve from where
- * the old one is and at its velocity, or faster: position is continuous,
- * and velocity never drops at a retarget, however often it changes.
- *
- * Pure and framework-free: a tmux pane's copy-mode glide
- * (`grid/scrollGlide.ts`) lands on a row with it; anything that scrolls to
- * an exact place after a gesture can.
  */
 
 /** A frame, at 60 Hz (ms). */
@@ -31,17 +23,10 @@ export interface Landing {
 }
 
 /**
- * A wheel's glide (a tick's line, a tmux pane's scroll, a key's ease) from
- * `from`, moving at `velocity` (px/ms, signed), onto `to` in `ms`: the
- * ease-out cubic `1 - (1 - t)³`, which leaves at three times its mean speed
- * — over `GLIDE_MS` its first 16 ms frame covers 36% of the way,
- * half in 25 ms, 90% in 65 — and only slows from there. A glide taken on
- * mid-way (a notch while the last one glides, the next rows coming)
- * starts from where it is and at least as fast as it goes: faster than its
- * ease-out would leave, it is shortened so it leaves at its own speed
- * (`3·d / v`), never longer than `ms`. Velocity never drops at a retarget,
- * so notches in quick succession are one motion that speeds up with each,
- * never a stop and a new start.
+ * A glide from `from`, moving at `velocity` (px/ms, signed), onto `to` in `ms`:
+ * the ease-out cubic `1 - (1 - t)³` (`docs/motion.md`, "Scrolling"). One going
+ * faster than its ease-out would leave is shortened so it leaves at its own
+ * speed (`3·d / v`): velocity never drops at a retarget.
  */
 export function glideOn(
   from: number,
@@ -74,7 +59,7 @@ export interface Going {
   readonly vel: number;
 }
 
-/** Where a landing is at `now`, how fast it goes there (px/ms), and whether it is over. */
+/** Where a landing is at `now`, and whether it is over. */
 export function landingAt(
   l: Landing,
   now: number,

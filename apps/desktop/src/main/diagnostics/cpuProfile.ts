@@ -1,14 +1,6 @@
 /**
- * A CPU profile of main, on request: `devhub --tell debug cpu-profile
- * [seconds]`.
- *
- * Main's thread is DevHub's bottleneck (docs/process-model.md): when it is
- * saturated everything answers late, and only a profile says on what. This
- * records one with Node's own inspector (`inspector.Session`, in process: no
- * port is opened, nothing is sent anywhere) for a bounded time, writes it as
- * a `.cpuprofile` (Chrome DevTools' Performance panel, or speedscope, opens
- * it) into the log folder, and says where. Off until asked; one at a time;
- * the session is closed when the profile is written or fails.
+ * A CPU profile of main, on request (`docs/process-model.md`, "Capturing main's
+ * CPU profile").
  */
 
 import { PRIVATE_FILE } from "../../model/atomicFile.js";
@@ -20,7 +12,7 @@ import { Session } from "node:inspector";
 import { join } from "node:path";
 import { CPU_PROFILE_MAX_SECONDS } from "../../model/verbCards.js";
 
-/** Sampling interval, in microseconds: fine enough to see a handler, light enough to leave main its time. */
+/** Fine enough to see a handler, light enough to leave main its time. */
 const SAMPLING_INTERVAL_US = 500;
 
 export interface CpuProfileResult {
@@ -29,7 +21,6 @@ export interface CpuProfileResult {
 	readonly samples: number;
 }
 
-/** A capture is under way: a second one waits for nothing, it is refused. */
 export class CpuProfileBusy extends Error {}
 
 let running = false;
@@ -47,15 +38,11 @@ function post(
 	});
 }
 
-/** The file name of a capture started at `now`: sortable, no colons. */
 export function cpuProfileName(now: Date): string {
 	return `devhub-main-${fileTime(now)}.cpuprofile`;
 }
 
-/**
- * Profile main for `seconds` (clamped to 1..`CPU_PROFILE_MAX_SECONDS`) and
- * write the profile into `directory`.
- */
+/** `seconds` is brought within 1 to `CPU_PROFILE_MAX_SECONDS`. */
 export async function captureCpuProfile(
 	directory: string,
 	seconds: number,

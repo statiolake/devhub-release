@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The window's pixels and a zoomed region's own (`cssZoom.ts`): what is
- * measured in the one and set in the other is converted.
- */
-
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { scrollMatchIntoView } from "./conversation/findInTranscript";
@@ -72,3 +67,8 @@ it.each([
     expect(css.match(/height:[^;]*\dvh/gu)).toBeNull();
   },
 );
+
+it("is told the window's height in every window, by the tokens each of them has", () => {
+  const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
+  expect(tokens).toMatch(/--window-height: 100vh;/u);
+});

@@ -1,12 +1,7 @@
 /**
- * `agent_access`: the grants a holder starts with (`model/grants.ts`; read
- * as `GrantStore`'s `defaults` and by `defaultGrants`), one key for every
- * table that has one: a list of the grants' names, kept in their order, each
- * once.
- *
- * Each is a permission, closed to no grants: the default is for a file
- * without the key (`docs/decisions/layout.md`, record 2, "A default that
- * cannot be read gives nothing").
+ * `agent_access`: the grants a holder starts with (`model/grants.ts`), one key
+ * for every table that has one. Each is closed to no grants (`docs/secrets.md`,
+ * "What the settings permit").
  */
 
 import {
@@ -22,13 +17,12 @@ import {
   type ValueRefusal,
   type SettingFields,
   BACK_TO_DEFAULT,
+  closedWhileUnread,
 } from "./declare.js";
 
-/** An `agent_access`, whose names are `names`. */
 export function agentAccess<const G extends Grant>(
   names: readonly G[],
   fields: Required<Pick<SettingFields<readonly G[]>, "default" | "example">> & {
-    /** What the key is the default of. */
     readonly of: string;
     /** The commands that check and uncheck them for one holder. */
     readonly commands: string;
@@ -50,16 +44,17 @@ export function agentAccess<const G extends Grant>(
     : ["エージェント", AGENT_GRANTS_ITEM];
   const says = {
     default: fields.default,
-    means: `${fields.of}。${whose}ごとに、マスターがその${whose}のステータスバーの${item}（または${fields.commands}）でチェックを付け外しした許可はその${whose}だけのもので（DevHub を終えるまで続き、保存されない）、ほかの許可はいつもこの値に従う（この値の変更は、動いている${whose}にもすぐ届く）: ${letsWords}。${fields.besides ?? ""}決めるのはマスター: エージェントは頼まれずにこのキーを書かない。`,
+    means: `${fields.of}。${whose}ごとに、マスターがその${whose}のステータスバーの${item}（または${fields.commands}）でチェックを付け外しした許可はその${whose}だけのもので（DevHub を終えるまで続き、保存されない）、ほかの許可はいつもこの値に従う（この値の変更は、動いている${whose}にもすぐ届く）: ${letsWords}。${fields.besides ?? ""}マスター自身は、どれがなくてもいつでもできる。決めるのはマスター: エージェントは頼まれずにこのキーを書かない。`,
     example: fields.example,
     refused: () => refusal,
     kept: (grants: readonly G[]) => grantsOf(grants),
     permission: {
       closed: (): readonly G[] => [],
-      said: "読み取れないあいだは、既定として何も許可しません（DevHub の既定も使いません）。",
+      said: closedWhileUnread("何も許可しません"),
     },
   } satisfies SettingFields<readonly G[]>;
   return {
+    kind: "setting" as const,
     schema: { type: "list", of: { type: "enum", values: names } } as const,
     ...says,
   };

@@ -1,11 +1,10 @@
 /*
- * The one wait (`Waiting`, `components/shell/SurfaceState.tsx`;
- * `docs/design-language.md`, "The wait"). `Waiting` brings this sheet, so
- * every document that draws a wait holds it back alike.
+ * The one wait (`docs/design-language.md`, "The wait"). `Waiting`
+ * (`components/shell/SurfaceState.tsx`) brings this sheet, so every document
+ * that draws a wait holds it back alike.
  *
- * It says nothing until it has lasted `--wait-after`, then fades in. The
- * delay is the animation's, so a wait that ends sooner is never drawn, and
- * Reduce Motion, which cuts durations, leaves it as it is. `--wait-lasted`
+ * The hold is the animation's delay, so a wait that ends sooner is never drawn,
+ * and Reduce Motion, which cuts durations, leaves it as it is. `--wait-lasted`
  * is what a wait drawn in another place now had lasted there (`since`).
  */
 .mac-wait {
@@ -13,12 +12,10 @@
   animation-delay: calc(var(--wait-after) - var(--wait-lasted, 0ms));
 }
 
-/* The document has nothing else to show (`atOnce`). */
 .mac-wait[data-at-once] {
   animation: none;
 }
 
-/* What a wait beside it takes the place of: it stays until that is said. */
 .mac-wait-instead {
   animation: mac-wait-instead both;
   animation-delay: var(--wait-after);
@@ -30,8 +27,7 @@
   }
 }
 
-/* Beside other words, or in a row: the spinner and the words on one line,
-   which is where the words beside it stand. */
+/* Beside other words, or in a row: on the line of the words beside it. */
 .mac-wait-line {
   display: inline-flex;
   align-items: center;

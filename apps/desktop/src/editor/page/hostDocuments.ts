@@ -1,8 +1,6 @@
 /**
  * What the extension hosts and the broker know of this Editor
- * (`docs/language-servers.md`): the buffers the hosts may have
- * (`PageHosts.documents`), the languages open here (`language:<id>`), and
- * the buffer the person is in (`ui.active`).
+ * (`docs/extensions.md`, "Hosts and the one RPC").
  */
 
 import type { ShownBuffer } from "./editorWindows";
@@ -13,7 +11,7 @@ import type { RpcPeer } from "../../ipc/extensionHost";
 import { settingSourceLabel, sourceWords } from "../../model/settingCommands";
 import type { LspInfoView } from "../core/context";
 import type { OptionStore } from "../core/optionStore";
-import { asOneRange, selectionTarget } from "../core/targets";
+import { asOneRange } from "../core/targets";
 import { type BufferId, isVisual, primaryFirst, range } from "../core/types";
 import { MonacoBuffer } from "../monaco/buffer";
 import type { monaco } from "../monaco/load";
@@ -21,10 +19,14 @@ import { bufferName, bufferOf, machinePath } from "../session/model";
 import { asFileText, type HostDocSource, type HostDocument } from "./hosts";
 import type { LanguageActivation } from "./languageActivation";
 import type { EditorController } from "./controller";
+import { selectedIn } from "./editorWindows";
+import { PLAIN_TEXT } from "../../model/editorSettings";
 
-/** What this needs of the controller (`EditorController.documentsTarget`). */
 export interface HostDocumentsTarget
-  extends Pick<EditorController, "session" | "texts" | "windows" | "hosts"> {
+  extends Pick<
+    EditorController,
+    "session" | "texts" | "windows" | "hosts" | "line"
+  > {
   readonly options: OptionStore;
   readonly activation: LanguageActivation;
 }
@@ -37,28 +39,21 @@ export class HostDocuments {
   >();
   private syncing = false;
   private broker: RpcPeer | undefined;
-  /** What the broker was last told of the current window (`ui.active`). */
   private toldActive: string | undefined;
 
   constructor(private readonly editor: HostDocumentsTarget) {}
 
-  /** A new port to the broker: what it is told from now on goes there, the current window anew. */
   connect(broker: RpcPeer): void {
     this.broker = broker;
     this.toldActive = undefined;
   }
 
-  /** The new port is heard by everyone it is for: the languages open here, and the current window. */
   connected(broker: RpcPeer): void {
     this.editor.activation.connect(broker);
     this.tellActive();
   }
 
-  /**
-   * Why buffer `number` is not given to the hosts (`sync`), in words
-   * `:lsp info` and the status item say beside each server of its
-   * language; `undefined`: it is given.
-   */
+  /** Why the buffer is not given to the hosts; `undefined`: it is given. */
   unsent(number: BufferId): string | undefined {
     const entry = this.editor.session.buffers.get(number);
     if (entry?.file === undefined)
@@ -71,7 +66,6 @@ export class HostDocuments {
     return undefined;
   }
 
-  /** `:lsp info` for `buffer` (`LspHost.info`). */
   info(buffer: BufferId): LspInfoView {
     const s = this.editor.session;
     return {
@@ -79,17 +73,13 @@ export class HostDocuments {
       ...this.editor.hosts.standing.view(
         buffer,
         this.editor.texts.models.get(buffer)?.model.getLanguageId() ??
-          "plaintext",
+          PLAIN_TEXT,
         this.unsent(buffer),
       ),
     };
   }
 
-  /**
-   * Tell the hosts which buffers they may have: a file's, read, not in
-   * Monaco's large-file mode. Never a `list` or `page` buffer, nor an
-   * untitled one, which no server can name.
-   */
+  /** No server can name a `list`, a `page` or an untitled buffer. */
   sync(): void {
     if (this.syncing) return;
     this.syncing = true;
@@ -123,9 +113,8 @@ export class HostDocuments {
   }
 
   /**
-   * A server's gate (`enabledBy`) in buffer `buffer`: `undefined` while it
-   * is `true` (or not declared yet: no extension's settings have come),
-   * else where it is set `false`, in the words `:set` shows the person.
+   * Where a server's gate (`enabledBy`) is set `false`; `undefined` while it is
+   * `true` (or not declared yet: no extension's settings have come).
    */
   private gateOff(key: string, buffer: BufferId): string | undefined {
     const { options } = this.editor;
@@ -136,9 +125,8 @@ export class HostDocuments {
   }
 
   /**
-   * The current window's file, language, version, cursors and mode, to the
-   * broker whenever they differ from what it was last told; `null` when the
-   * window shows no file (a list, a page, an untitled buffer).
+   * Tells the broker whenever it differs from what it was last told; `null`
+   * when the window shows no file.
    */
   tellActive(): void {
     const rpc = this.broker;
@@ -148,7 +136,6 @@ export class HostDocuments {
       m === undefined ? undefined : this.editor.session.buffers.get(m.buffer);
     let active: ActiveEditorWire | null = null;
     const path = machinePath(entry);
-    // An extension's `ui.active` is a machine file: a container file is none.
     if (m !== undefined && entry?.kind === "file" && path !== undefined) {
       const mode = m.engine.mode;
       active = {
@@ -159,13 +146,10 @@ export class HostDocuments {
         version: this.editor.hosts.version(m.buffer) ?? 0,
         selections: primaryFirst(m.engine.cursors).map((c) =>
           isVisual(mode)
-            ? asOneRange(
-                m.model,
-                selectionTarget(m.model, c, mode, m.model.getOptions().tabSize),
-              )
+            ? asOneRange(m.model, selectedIn(m, c, mode))
             : range(c.head, c.head),
         ),
-        mode: m.engine.awaitedLine !== undefined ? "cmdline" : keymapMode(mode),
+        mode: this.editor.line.openOver(m) ? "cmdline" : keymapMode(mode),
         settings: this.extensionSettingsIn(m),
       };
     }
@@ -176,10 +160,9 @@ export class HostDocuments {
   }
 
   /**
-   * Every extension's setting in effect in buffer `buffer` (shown in
-   * `window`), with where it comes from in the API's English words
-   * (`sourceWords`, not the person's `settingSourceLabel`): each extension reads
-   * its own (`ui.active`).
+   * Every extension's setting in effect in the buffer, with where it comes from
+   * in the API's English words (not the person's `settingSourceLabel`): each
+   * extension reads its own.
    */
   private extensionSettingsIn(
     shown: ShownBuffer,

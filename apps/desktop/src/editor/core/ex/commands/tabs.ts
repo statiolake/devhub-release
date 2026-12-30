@@ -1,22 +1,13 @@
 /**
- * Tab pages (`:help tabpage`): `:tabnew :tabe :tabc :tabn :tabp :tabN
- * :tabfir :tabr :tabl :tabm :tabs`. A tab page is a tab of the Workspace's
- * layout tree, with whatever panes are in it (`session/treeTabs.ts`), so
- * each is a pane command, run once however many cursors there are and
- * waiting for the tree: `pane tab new --kind editor` (a window on the file
- * named, else on a new empty buffer), `pane tab N`, `pane tab move N`, and
- * `pane close … --scope tab` (all or none, `!` forces). A tab
- * that is not there is E474 (`tabIndex`).
+ * Tab pages (`:help tabpage`): the tabs of the Workspace's layout tree, so each
+ * command is a pane command (`docs/editor.md` "Window commands are pane
+ * commands"), run once however many cursors there are.
  *
- * A file argument has `%`, `#` and `~` expanded (`core/fileNames.ts`). A
- * new tab goes where the tree puts one (after the last); a number before
- * `:tabnew` is not taken.
- *
- * Not here: a count or range before the other names (`:2tabclose`; the
- * argument form `:tabclose 2` works), `:tab {cmd}` and `+cmd`.
+ * Not here: a count or range before the names (`:2tabclose`; the argument form
+ * `:tabclose 2` works), `:tab {cmd}` and `+cmd`.
  */
 
-import { countArgument } from "../dispatch";
+import { numberArgument } from "../dispatch";
 import { openPath } from "../../../session/open";
 import { tabWindow } from "../../../session/windows";
 import {
@@ -31,7 +22,6 @@ import type { ExCommand, ExContext } from "../../context";
 import { defineEx, defineExAs } from "../../registry";
 import { fileArgument } from "./files";
 
-/** `:tabnew [file]` `:tabe [file]`: a new tab with a window on it. */
 function newTab(ctx: ExContext, command: ExCommand): void {
   const { state } = ctx.session;
   const arg = command.args;
@@ -87,14 +77,14 @@ export const tabnext = defineEx({
   bar: true,
   args: "raw",
   run(ctx, command) {
-    const count = countArgument(ctx, command.args);
+    const count = numberArgument(ctx, command.args);
     if (count === "refused") return;
     ctx.session.apply(nextTab(ctx.session.state, ctx.session.tabs(), count));
   },
 });
 
 function previous(ctx: ExContext, arg: string): void {
-  const count = countArgument(ctx, arg);
+  const count = numberArgument(ctx, arg);
   if (count === "refused") return;
   ctx.session.apply(previousTab(ctx.session.state, ctx.session.tabs(), count));
 }

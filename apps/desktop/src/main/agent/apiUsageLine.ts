@@ -1,10 +1,6 @@
 /**
- * The API part of the Usage popup's Claude section (`ApiUsageLineWire`):
- * DevHub's tracked API spend this month against the hard limit
- * (`[claude] api_monthly_limit_usd`), or why the API is not used, with what to
- * do about a key that cannot be had. Only while `[claude] api_switch` is on.
- * Never a key: fixed words, the spend, the limit, and why a key could not be
- * read.
+ * The API part of the Usage popup's Claude section, off the API's ladder
+ * (`apiBar.ts`; `docs/claude-billing.md`, "API spend in the Usage popup").
  */
 
 import type { ApiCredit } from "../../model/tokenUsage.js";
@@ -34,7 +30,7 @@ export function apiUsageLine(
 		case "no-key":
 		case "key-missing":
 		case "key-unread":
-			return { kind: "no-api-key", ...bar.remedy };
+			return { kind: "no-api-key", remedy: bar.remedy };
 		case "limit":
 			if (bar.limit === "limit-zero") return { kind: "limit-zero" };
 			if (bar.limit === "credit" && credit.exhausted !== undefined)

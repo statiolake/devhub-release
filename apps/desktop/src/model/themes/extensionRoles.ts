@@ -1,8 +1,7 @@
 /**
- * `ui.theme()`'s roles (`docs/extensions.md`, "The API"): the colour
- * of each `Role` of `@devhub/api` in the theme being worn, from the Editor's
- * own roles (`editorRoles.ts`) so an extension's decoration reads as the
- * Editor's diagnostics and syntax do.
+ * `ui.theme()`'s roles (`docs/extensions.md`, "The API"), from the Editor's own
+ * (`editorRoles.ts`) so an extension's decoration reads as the Editor's
+ * diagnostics and syntax do.
  */
 
 import type { Role } from "../../../../../packages/extension-api/devhub.js";

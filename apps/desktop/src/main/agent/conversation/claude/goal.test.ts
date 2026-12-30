@@ -1,8 +1,3 @@
-/**
- * Claude Code's goal (`/goal <condition>`), as its stream reports it
- * (`active_goal`, the Agent SDK's `SDKActiveGoalMessage`).
- */
-
 import { describe, expect, it } from "vitest";
 import { decodeReceived } from "./decode.js";
 

@@ -1,18 +1,15 @@
 // @vitest-environment jsdom
 
-/**
- * A task's troubles, in the popover and on its page: an escalation's own
- * format, with the master's buttons as its quick replies.
- */
-
-import { lessMotion } from "../motion.testKit";
 import {
-  taskId,
-  troubleId,
-  escalationId,
-  type TaskId,
-  type TroubleId,
-} from "../../model/orchestrationIds";
+  anEscalationId,
+  aTaskId,
+  aTaskNumber,
+  aTroubleId,
+  aTroubleNumber,
+  numberOf,
+} from "../../model/ids.testKit";
+import { lessMotion } from "../motion.testKit";
+import type { TaskId, TroubleId } from "../../model/ids";
 import { withQuestions, regrouped } from "../../ipc/orchestratorBoard.testKit";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, within } from "@testing-library/react";
@@ -28,9 +25,22 @@ import {
   barItem,
   mount,
   moveTo,
-  toGraph,
+  openPopover,
 } from "./orchestratorBoard.testKit";
-import { openPopover } from "./orchestratorBoard.testKit";
+
+const trouble = (
+  id: TroubleId,
+  over: Partial<NonNullable<TaskWire["troubles"]>[number]>,
+) => ({
+  id,
+  blocking: true,
+  origin: "member" as const,
+  number: numberOf(id),
+  title: `不具合 ${String(numberOf(id))}`,
+  markdown: "本文",
+  at: NOW - 60_000,
+  ...over,
+});
 
 describe("the Orchestrator board", () => {
   it("shows a task's open troubles in its graph popover, with the master's buttons — alone, never beside an escalation on its task", () => {
@@ -44,57 +54,54 @@ describe("the Orchestrator board", () => {
     };
     mount(
       withQuestions(BOARD, [
-        askingTask(taskId(1), {
+        askingTask(aTaskId(1), {
           troubles: [
             {
               ...report,
-              id: troubleId(1),
+              id: aTroubleId(1),
+              number: aTroubleNumber(1),
               title: "誰も解消できなかった: ci_failing",
             },
           ],
         }),
         taskWire({
-          id: taskId(7),
+          id: aTaskId(7),
           state: "answer",
           troubles: [
             {
               ...report,
-              id: troubleId(2),
+              id: aTroubleId(2),
+              number: aTroubleNumber(2),
               title: "誰も解消できなかった: no_progress",
             },
           ],
         }),
       ]),
     );
-    // The bar counts the tasks stopped on a report, apart from the states.
     expect(barItem("orchestrator.trouble-stopped")).toMatchObject({
       count: 2,
       tone: "error",
       side: "left",
     });
-    toGraph();
     for (const [task, id, title] of [
       [1, 1, "ci_failing"],
       [7, 2, "no_progress"],
     ] as const) {
       fireEvent.click(
         document.querySelector<HTMLElement>(
-          `[data-task-id="${String(task)}"]`,
+          `[data-task-id="${aTaskId(task)}"]`,
         )!,
       );
       const popover = openPopover()!;
       const trouble = popover.querySelector<HTMLElement>(
-        `.orchestrator-trouble[data-trouble-id="${String(id)}"]`,
+        `.orchestrator-trouble[data-trouble-id="${aTroubleId(id)}"]`,
       );
       expect(trouble).toHaveTextContent(title);
-      // Its buttons are its composer's quick replies, at the popover's foot.
       expect(
         within(
           popover.querySelector<HTMLElement>(".orchestrator-popover-foot")!,
         ).getByRole("button", { name: "再試行" }),
       ).toBeVisible();
-      // Task 1's wire carries an escalation too (never sent so): the
-      // report stands alone.
       expect(
         popover.querySelector('.orchestrator-report[data-kind="escalation"]'),
       ).toBeNull();
@@ -115,13 +122,14 @@ describe("the Orchestrator board", () => {
     mount(
       withQuestions(BOARD, [
         taskWire({
-          id: taskId(7),
+          id: aTaskId(7),
           title: "止まる",
           state: "answer",
           troubles: [
             {
               ...base,
-              id: troubleId(2),
+              id: aTroubleId(2),
+              number: aTroubleNumber(2),
               origin: "devhub",
               ranOut: true,
               title: "誰も解消できなかった: no_progress",
@@ -129,7 +137,8 @@ describe("the Orchestrator board", () => {
             },
             {
               ...base,
-              id: troubleId(3),
+              id: aTroubleId(3),
+              number: aTroubleNumber(3),
               origin: "member",
               title: "devhub が読めない",
               revised: [{ at: NOW - 30_000, by: "leader" }],
@@ -138,7 +147,6 @@ describe("the Orchestrator board", () => {
         }),
       ]),
     );
-    toGraph();
     const options = (root: Element) =>
       [
         ...root.querySelectorAll<HTMLElement>(
@@ -149,18 +157,16 @@ describe("the Orchestrator board", () => {
       [...root.querySelectorAll<HTMLElement>("textarea")].map((one) =>
         one.getAttribute("aria-label"),
       );
-    fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="7"]')!);
+    fireEvent.click(
+      document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(7)}"]`)!,
+    );
     const popover = openPopover()!;
-    // The popover is about its first report, as it is about a task's first
-    // question: its actions are the foot's quick replies, its field the
-    // task's bar, the one place for the master's words.
     expect(
       popover.querySelector(".orchestrator-task-head .orchestrator-node-id"),
     ).toHaveTextContent(/^%7$/u);
     expect(
       popover.querySelector(".orchestrator-report .orchestrator-report-kind"),
     ).toHaveTextContent(/^困りごと 2$/u);
-    // What it rests on is folded: what the person can do comes first.
     const record = popover.querySelector(".orchestrator-report details")!;
     expect(record).not.toHaveAttribute("open");
     expect(record).toHaveTextContent("リーダーに伝えたこと");
@@ -171,25 +177,22 @@ describe("the Orchestrator board", () => {
     fireEvent.click(
       within(foot as HTMLElement).getByRole("button", { name: "再試行" }),
     );
-    expect(handleTrouble).toHaveBeenCalledWith(2, "retry");
+    expect(handleTrouble).toHaveBeenCalledWith(aTroubleId(2), "retry");
     await act(async () => {
       await Promise.resolve();
     });
     fireEvent.keyDown(popover, { key: "Escape" });
-    // The task page: each report with its composer under it, as each
-    // question is, its quick replies its own actions.
     act(() => {
-      moveTo(taskId(7));
+      moveTo(aTaskId(7));
     });
     const card = (id: number) =>
       document.querySelector<HTMLElement>(
-        `.orchestrator-reading .orchestrator-trouble[data-trouble-id="${String(id)}"]`,
+        `.orchestrator-reading .orchestrator-trouble[data-trouble-id="${aTroubleId(id)}"]`,
       )!;
     expect({ rule: options(card(2)), agent: options(card(3)) }).toEqual({
       rule: ["再試行", "閉じる"],
       agent: ["再試行", "閉じる"],
     });
-    // A revised report says who revised it, and when.
     expect(card(3)).toHaveTextContent("改訂 リーダー");
     expect(card(2)).not.toHaveTextContent("改訂");
     expect([...bars(card(2)), ...bars(card(3))]).toEqual([
@@ -198,19 +201,19 @@ describe("the Orchestrator board", () => {
     ]);
     const page = document.querySelector<HTMLElement>(".orchestrator-reading")!;
     expect(page).not.toHaveTextContent("リーダーへの言葉");
-    // Not said to be in progress while a report holds it.
     expect(page).not.toHaveTextContent("このタスクは進行中です");
   });
 
   it("still draws a trouble the person knows of (「知らせを止める」) on the task it stops, with 「再試行」 alone; an escalation of the task comes before it", () => {
     lessMotion();
     const seen = {
-      id: troubleId(2),
+      id: aTroubleId(2),
+      number: aTroubleNumber(2),
       blocking: true,
       origin: "devhub" as const,
       title: "GitHub を読めないので、タスクが止まっている",
       markdown: "本文",
-      tasks: [taskId(7), taskId(8)],
+      together: [aTaskNumber(7), aTaskNumber(8)],
       seen: { at: NOW - 30_000 },
       at: NOW - 60_000,
     };
@@ -219,9 +222,10 @@ describe("the Orchestrator board", () => {
       tasks: regrouped(BOARD, {
         waiting: [],
         answer: [
-          askingTask(taskId(8), { troubles: [seen] }),
+          askingTask(aTaskId(8), { troubles: [seen] }),
           taskWire({
-            id: taskId(7),
+            id: aTaskId(7),
+            number: aTaskNumber(7),
             state: {
               kind: "waiting",
               on: { kind: "github" },
@@ -232,20 +236,20 @@ describe("the Orchestrator board", () => {
         ],
       }),
     });
-    // Stopped on nothing the person has to see to.
     expect(statusItems(BAR_PAGE).map((one) => one.id)).not.toContain(
       "orchestrator.trouble-stopped",
     );
-    toGraph();
     const open = (id: number) => {
       fireEvent.click(
-        document.querySelector<HTMLElement>(`[data-task-id="${String(id)}"]`)!,
+        document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(id)}"]`)!,
       );
       return openPopover()!;
     };
     const popover = open(7);
     expect(
-      popover.querySelector('.orchestrator-trouble[data-trouble-id="2"]'),
+      popover.querySelector(
+        `.orchestrator-trouble[data-trouble-id="${aTroubleId(2)}"]`,
+      ),
     ).toHaveTextContent("知らせは止めてあります");
     const foot = within(
       popover.querySelector<HTMLElement>(".orchestrator-popover-foot")!,
@@ -266,26 +270,25 @@ describe("the Orchestrator board", () => {
       handleTrouble;
     mount(
       withQuestions(BOARD, [
-        askingTask(taskId(1), {
-          // Raised by DevHub: its line of where it came from, as a report's.
+        askingTask(aTaskId(1), {
           escalations: [
             questionWire({
-              id: escalationId(1),
-              taskId: taskId(1),
+              id: anEscalationId(1),
+              taskId: aTaskId(1),
               origin: "devhub",
               subject: "",
             }),
           ],
         }),
-        askingTask(taskId(41), {
-          // A wire carrying both (never sent so): what stands is the
-          // report alone (`whatStands`).
+        askingTask(aTaskId(41), {
+          // Never sent so.
           escalations: [
-            questionWire({ id: escalationId(2), taskId: taskId(41) }),
+            questionWire({ id: anEscalationId(2), taskId: aTaskId(41) }),
           ],
           troubles: [
             {
-              id: troubleId(4),
+              id: aTroubleId(4),
+              number: aTroubleNumber(4),
               blocking: true,
               origin: "member",
               title: "devhub が読めない",
@@ -296,9 +299,8 @@ describe("the Orchestrator board", () => {
         }),
       ]),
     );
-    toGraph();
-    // The shape of a raised thing, as both kinds draw it: what sits where
-    // (its number aside: an escalation's !N chip, a trouble's in its label).
+    // What sits where, but the number: an escalation's is a chip, a trouble's
+    // in its label.
     const shape = (one: Element) =>
       [...one.querySelectorAll("*")]
         .filter(
@@ -317,16 +319,16 @@ describe("the Orchestrator board", () => {
       [...root.querySelectorAll<HTMLElement>(".orchestrator-report")].map(
         (one) => ({ kind: one.dataset["kind"], tag: one.tagName }),
       );
-    // The escalation's shape, on task 1's popover.
-    fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="1"]')!);
+    fireEvent.click(
+      document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(1)}"]`)!,
+    );
     const asked = openPopover()!;
     expect(reports(asked)).toEqual([{ kind: "escalation", tag: "SECTION" }]);
     const escalationShape = shape(
       asked.querySelector('.orchestrator-report[data-kind="escalation"]')!,
     );
-    // Another node's click moves the popover there.
     fireEvent.click(
-      document.querySelector<HTMLElement>('[data-task-id="41"]')!,
+      document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(41)}"]`)!,
     );
     const popover = openPopover()!;
     expect(reports(popover)).toEqual([{ kind: "trouble", tag: "SECTION" }]);
@@ -334,28 +336,25 @@ describe("the Orchestrator board", () => {
       '.orchestrator-report[data-kind="trouble"]',
     )!;
     expect(shape(trouble)).toEqual(escalationShape);
-    // Its body is Markdown, drawn as an escalation's is.
     expect(
       trouble.querySelector(".orchestrator-entry-body strong"),
     ).toHaveTextContent("太字");
-    // What marks it: its label with its own number, in the danger's colour.
     expect(
       trouble.querySelector(".orchestrator-report-kind"),
     ).toHaveTextContent(/^困りごと 4$/u);
     expect(trouble.querySelector(".orchestrator-card-id")).toBeNull();
-    // 「閉じる」: one click, the report's special action, nothing typed.
     fireEvent.click(
       within(
         popover.querySelector<HTMLElement>(".orchestrator-popover-foot")!,
       ).getByRole("button", { name: "閉じる" }),
     );
-    expect(handleTrouble).toHaveBeenCalledWith(4, "close");
+    expect(handleTrouble).toHaveBeenCalledWith(aTroubleId(4), "close");
     await act(async () => {
       await Promise.resolve();
     });
     fireEvent.keyDown(popover, { key: "Escape" });
     act(() => {
-      moveTo(taskId(41));
+      moveTo(aTaskId(41));
     });
     const page = document.querySelector<HTMLElement>(".orchestrator-reading")!;
     expect(reports(page)).toEqual([{ kind: "trouble", tag: "ARTICLE" }]);
@@ -363,7 +362,7 @@ describe("the Orchestrator board", () => {
       page.querySelector('.orchestrator-report[data-kind="trouble"]')!,
     );
     act(() => {
-      moveTo(taskId(1));
+      moveTo(aTaskId(1));
     });
     const other = document.querySelector<HTMLElement>(".orchestrator-reading")!;
     expect(reports(other)).toEqual([{ kind: "escalation", tag: "ARTICLE" }]);
@@ -374,37 +373,18 @@ describe("the Orchestrator board", () => {
     ).toEqual(troublePage);
   });
 
-  // 「完了、直してほしいとかと同じスタイルで
-  // 来てくれる想定」. A trouble is laid out as an escalation is, wherever
-  // either is drawn: the popover's head names it beside the task, its facts
-  // say what it is, who raised it and when; its card holds no buttons; its
-  // buttons are the quick replies over the composer at the popover's foot,
-  // and on the task page the composer under its card — differing only in
-  // the words (kind label, number, which buttons).
   it("lays a trouble out exactly as a 完了 or 直してほしい escalation: head, facts, card, quick replies over the composer — the popover and the task page alike", () => {
     lessMotion();
     (window.devhub as { handleTrouble?: unknown }).handleTrouble = vi.fn(() =>
       Promise.resolve(),
     );
-    const trouble = (
-      id: TroubleId,
-      over: Partial<NonNullable<TaskWire["troubles"]>[number]>,
-    ) => ({
-      id,
-      blocking: true,
-      origin: "member" as const,
-      title: `不具合 ${String(id)}`,
-      markdown: "本文",
-      at: NOW - 60_000,
-      ...over,
-    });
     mount(
       withQuestions(BOARD, [
-        askingTask(taskId(11), {
+        askingTask(aTaskId(11), {
           escalations: [
             questionWire({
-              id: escalationId(11),
-              taskId: taskId(11),
+              id: anEscalationId(11),
+              taskId: aTaskId(11),
               kind: "done",
               origin: "leader",
               title: "完了の報告",
@@ -417,11 +397,11 @@ describe("the Orchestrator board", () => {
             }),
           ],
         }),
-        askingTask(taskId(12), {
+        askingTask(aTaskId(12), {
           escalations: [
             questionWire({
-              id: escalationId(12),
-              taskId: taskId(12),
+              id: anEscalationId(12),
+              taskId: aTaskId(12),
               kind: "question",
               origin: "leader",
               title: "マージしてよいか",
@@ -435,27 +415,27 @@ describe("the Orchestrator board", () => {
           ],
         }),
         taskWire({
-          id: taskId(13),
+          id: aTaskId(13),
           state: "answer",
-          troubles: [trouble(troubleId(3), {})],
+          troubles: [trouble(aTroubleId(3), {})],
         }),
         taskWire({
-          id: taskId(14),
-          state: "answer",
-          troubles: [trouble(troubleId(4), { origin: "devhub", ranOut: true })],
-        }),
-        taskWire({
-          id: taskId(15),
+          id: aTaskId(14),
           state: "answer",
           troubles: [
-            trouble(troubleId(5), { blocking: false, about: taskId(3) }),
+            trouble(aTroubleId(4), { origin: "devhub", ranOut: true }),
+          ],
+        }),
+        taskWire({
+          id: aTaskId(15),
+          state: "answer",
+          troubles: [
+            trouble(aTroubleId(5), { blocking: false, about: aTaskNumber(3) }),
           ],
         }),
       ]),
     );
-    toGraph();
-    // What sits where, with the words left out: each region in order, the
-    // head's number as its pattern, the facts' first term as what it is.
+    // What sits where, with the words left out.
     const skeleton = (root: Element) => {
       const head = root.querySelector(
         ".orchestrator-task-head .orchestrator-node-id",
@@ -475,16 +455,13 @@ describe("the Orchestrator board", () => {
               : one.textContent,
           ),
         card: card.tagName,
-        // No button of its own but its composer's: its actions are its
-        // quick replies.
         cardButtons: [...card.querySelectorAll("button")].filter(
           (one) =>
             one.closest(".orchestrator-composer") === null &&
             one.closest(".orchestrator-entry-body") === null,
         ).length,
         composerPlace: composer.parentElement!.className,
-        // Each quick reply's look (as a set: which buttons, and how many,
-        // are the words that differ).
+        // As a set: which buttons, and how many, are the words that differ.
         replies: [
           ...new Set(
             [
@@ -501,23 +478,20 @@ describe("the Orchestrator board", () => {
     };
     const popover = (task: TaskId) => {
       fireEvent.click(
-        document.querySelector<HTMLElement>(
-          `[data-task-id="${String(task)}"]`,
-        )!,
+        document.querySelector<HTMLElement>(`[data-task-id="${task}"]`)!,
       );
       const shown = openPopover()!;
       const drawn = skeleton(shown);
       fireEvent.keyDown(shown, { key: "Escape" });
       return drawn;
     };
-    const done = popover(taskId(11));
+    const done = popover(aTaskId(11));
     expect(done.replies).toEqual(["mac-button orchestrator-option"]);
     expect(done.head).toBe("%N");
     for (const task of [12, 13, 14, 15]) {
-      const drawn = popover(taskId(task));
+      const drawn = popover(aTaskId(task));
       expect(drawn).toEqual(done);
     }
-    // The task page: the card, and the composer under it, alike.
     const page = (task: TaskId) => {
       act(() => {
         moveTo(task);
@@ -544,7 +518,7 @@ describe("the Orchestrator board", () => {
         ).length,
       };
     };
-    const donePage = page(taskId(11));
+    const donePage = page(aTaskId(11));
     expect(donePage).toEqual({
       card: "ARTICLE",
       composer: false,
@@ -552,45 +526,33 @@ describe("the Orchestrator board", () => {
       cardButtons: 0,
     });
     for (const task of [12, 13, 14, 15])
-      expect(page(taskId(task))).toEqual(donePage);
+      expect(page(aTaskId(task))).toEqual(donePage);
   });
 });
 
 describe("a task stopped on a trouble", () => {
   it("says so on its node, by the failed mark and its own words; a question, or a report apart from it, does not", () => {
-    const trouble = (
-      id: TroubleId,
-      over: Partial<NonNullable<TaskWire["troubles"]>[number]>,
-    ) => ({
-      id,
-      blocking: true,
-      origin: "member" as const,
-      title: `不具合 ${String(id)}`,
-      markdown: "本文",
-      at: NOW - 60_000,
-      ...over,
-    });
     mount(
       withQuestions(BOARD, [
         taskWire({
-          id: taskId(13),
+          id: aTaskId(13),
           state: "answer",
-          troubles: [trouble(troubleId(3), {})],
+          troubles: [trouble(aTroubleId(3), {})],
         }),
         taskWire({
-          id: taskId(15),
+          id: aTaskId(15),
           state: "answer",
           troubles: [
-            trouble(troubleId(5), { blocking: false, about: taskId(3) }),
+            trouble(aTroubleId(5), { blocking: false, about: aTaskNumber(3) }),
           ],
         }),
-        askingTask(taskId(9), {}),
+        askingTask(aTaskId(9), {}),
       ]),
       [],
     );
     const stateOf = (id: number) =>
       document.querySelector<HTMLElement>(
-        `[data-task-id="${String(id)}"] .orchestrator-node-head .mac-status`,
+        `[data-task-id="${aTaskId(id)}"] .orchestrator-node-head .mac-status`,
       )!;
     expect(stateOf(13)).toHaveAttribute("data-status", "failed");
     expect(stateOf(13)).toHaveTextContent("困りごとで停止中");
@@ -598,7 +560,7 @@ describe("a task stopped on a trouble", () => {
       expect(stateOf(id)).toHaveAttribute("data-status", "asking");
       expect(stateOf(id)).not.toHaveTextContent("困りごと");
     }
-    expect(troubleStopped(taskWire({ id: taskId(1), state: "answer" }))).toBe(
+    expect(troubleStopped(taskWire({ id: aTaskId(1), state: "answer" }))).toBe(
       false,
     );
   });

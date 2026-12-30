@@ -1,15 +1,12 @@
 /**
  * Context menus, drawn by macOS.
  *
- * A page that offers a right-click menu says *what* is in it — an id and a
- * label per item — and main puts a native `Menu` up over the window. The page
- * then runs the item that was chosen, exactly the way its own buttons run it,
- * so the menu holds no act of its own and cannot drift from the row's.
+ * The page runs the item that was chosen, the way its own buttons run it, so
+ * the menu holds no act of its own.
  *
  * Native rather than a DOM menu: it is at the platform's own size and look,
  * above a browser tab's page as well, and it already answers the keyboard
- * (arrows, type-to-select, Return, Escape) the way every other Mac menu does.
- * One kind of context menu in the window.
+ * (arrows, type-to-select, Return, Escape).
  */
 
 import { electron } from "../electron.js";
@@ -20,13 +17,11 @@ import {
 } from "../../ipc/contextMenu.js";
 import type { Point } from "../../model/geometry.js";
 
-/**
- * The template for a request: one item per entry, in order, each choosing
- * its own id.
- *
- * Pure, so what a page asked for and what macOS is handed can be compared
- * without a menu on screen.
- */
+const shown = ({ label, enabled }: ContextMenuItem) => ({
+	label,
+	...(enabled === false ? { enabled } : {}),
+});
+
 export function contextMenuTemplate(
 	items: readonly ContextMenuItem[],
 	choose: (id: string) => void,
@@ -36,14 +31,12 @@ export function contextMenuTemplate(
 		...(ruledOff(item, index) ? [{ type: "separator" as const }] : []),
 		item.submenu !== undefined
 			? {
-					label: item.label,
-					...(item.enabled === false ? { enabled: false } : {}),
+					...shown(item),
 					submenu: contextMenuTemplate(item.submenu, choose),
 				}
 			: {
 					id: item.id,
-					label: item.label,
-					...(item.enabled === false ? { enabled: false } : {}),
+					...shown(item),
 					...(item.accelerator !== undefined
 						? { accelerator: item.accelerator, registerAccelerator: false }
 						: {}),
@@ -54,21 +47,15 @@ export function contextMenuTemplate(
 	]);
 }
 
-/**
- * Where the menu goes: the point the page asked at, in the window's
- * coordinates — the document is the whole window — in whole pixels.
- */
+/** The document is the whole window, so the point is the window's. */
 export function contextMenuPoint(at: ContextMenu["at"]): Point {
 	return { x: Math.round(at.x), y: Math.round(at.y) };
 }
 
 /**
- * Put the menu up and answer with the id that was chosen, or nothing when it
- * was dismissed.
- *
  * `callback` is the menu closing, which is not ordered against the chosen
- * item's `click` on every path; so a close settles one turn later, and a
- * click that arrives by then is the answer.
+ * item's `click` on every path; so a close settles one turn later, and a click
+ * that arrives by then is the answer.
  */
 export function popupContextMenu(
 	window: Electron.BaseWindow,

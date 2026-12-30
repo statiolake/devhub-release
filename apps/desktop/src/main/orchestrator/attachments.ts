@@ -1,23 +1,6 @@
 /**
- * Screenshots handed to an escalation, from wherever they were taken.
- *
- * `--attach PATH[=CAPTION]` (`escalation new`) names files on the machine
- * the `devhub` command runs on — an SSH host as often as this Mac. The
- * command reads them there and sends their bytes with the request (`cli/attach.go`, the `files`
- * round trip of `docs/devhub-cli.md`), so nothing here reads another
- * machine's disk.
- *
- * Each is copied into the escalation's own folder,
- * `<userData>/devhub/escalations/<id>/`, beside the pictures its body names
- * (`escalationFiles.ts`), when the escalation is raised or asked again, and
- * the entry's Markdown points at the copies where the body names each by its
- * file name (`![alt](shot.png)`), so the board draws them in place with the
- * thread's own renderer (and its lightbox), and `escalation show` shows
- * them. One the body does not place is refused (`model/escalationVisuals.ts`):
- * nothing is listed under the body.
- *
- * Pictures only (`model/pictures.ts`), told by their bytes, at most
- * `MAX_FILE` each and `MAX_TOTAL` for one command.
+ * Screenshots handed to an escalation (`--attach PATH[=CAPTION]`), from the
+ * machine the `devhub` command runs on (docs/orchestrator.md, "Pictures").
  */
 
 import { megabytes } from "../../model/amounts.js";
@@ -26,7 +9,7 @@ import { basename, join } from "node:path";
 import {
 	pointReferences,
 	sharedNames,
-	uniquePictureName,
+	pictureNamesBeside,
 	unreferencedAttachments,
 } from "../../model/escalationVisuals.js";
 import { unreferencedRefusal } from "./escalationRefusals.js";
@@ -89,12 +72,8 @@ export function checkAttachments(files: readonly AttachmentFile[]): void {
 }
 
 /**
- * Copy `files` into the escalation's folder and place them in `markdown`:
- * each picture the body names where it belongs — `![alt](shot.png)`, the
- * file's own name — is drawn there, the reference pointed at the copy
- * (an empty alt takes the file's caption). Code spans and fences are left alone. A file the body does not name is
- * refused (`unreferencedRefusal`), and so is a name two attachments share
- * (it cannot be named inline); both before anything is written.
+ * Both refusals (a file the body does not name, a name two share) come before
+ * anything is written.
  */
 export function placeEscalationAttachments(
 	markdown: string,
@@ -104,43 +83,31 @@ export function placeEscalationAttachments(
 	if (files.length === 0) return markdown;
 	checkAttachments(files);
 	for (const file of files) checkCaption(file.caption);
-	const unplaced = unreferencedAttachments(markdown, [
-		...new Set(files.map((file) => basename(file.name))),
-	]);
+	/** What the body calls each by. */
+	const names = files.map((file) => basename(file.name));
+	const unplaced = unreferencedAttachments(markdown, [...new Set(names)]);
 	if (unplaced.length > 0)
 		throw new AttachmentError(unreferencedRefusal(unplaced));
-	const shared = sharedNames(files.map((file) => basename(file.name)));
+	const shared = sharedNames(names);
 	if (shared.length > 0)
 		throw new AttachmentError(
 			`${shared.join("、")} は複数の添付の名前です。本文に置くには別々の名前にしてください。`,
 		);
-	const taken = new Set(safeReaddir(folder));
+	mkdirSync(folder, { recursive: true });
+	const nameFor = pictureNamesBeside(readdirSync(folder));
 	const copies = files.map((file, index) => {
-		const safe = pictureFileName(
-			basename(file.name),
-			pictureKindOf(file.bytes)!,
-		);
-		const to = uniquePictureName(`a${String(index + 1)}-${safe}`, taken);
-		taken.add(to);
+		const name = names[index]!;
+		const safe = pictureFileName(name, pictureKindOf(file.bytes)!);
+		const to = nameFor(`a${String(index + 1)}-${safe}`);
 		const caption = checkCaption(file.caption);
 		return {
 			file,
-			name: basename(file.name),
+			name,
 			path: join(folder, to),
 			...(caption === undefined ? {} : { alt: caption }),
 		};
 	});
-	// An empty alt takes the caption `--attach FILE=CAPTION` gave.
 	const body = pointReferences(markdown, copies);
-	mkdirSync(folder, { recursive: true });
 	for (const one of copies) writeFileSync(one.path, one.file.bytes);
 	return body;
-}
-
-function safeReaddir(folder: string): string[] {
-	try {
-		return readdirSync(folder);
-	} catch {
-		return [];
-	}
 }

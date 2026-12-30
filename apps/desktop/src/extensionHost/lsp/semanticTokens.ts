@@ -1,31 +1,3 @@
-/**
- * Semantic tokens between a server and the page, compactly
- * (`docs/language-servers.md`, "Semantic tokens").
- *
- * A server's tokens are re-encoded into DevHub's legend (`semanticTokensOf`,
- * dropping types the legend lacks and rewriting the next token's deltas), so
- * the indices of a server's `full/delta` edits are not the indices of what
- * the page holds. The store keeps, per document, what the server last gave
- * (its `resultId` and its data, in its legend) and what the page was last
- * sent (DevHub's `resultId` and the re-encoded data):
- *
- * - **Server → host.** A server whose provider says `full: { delta: true }`
- *   is asked `textDocument/semanticTokens/full/delta` with its last
- *   `resultId`, and its edits are applied to its last data; one that
- *   answers in full, or offers no delta, gives its data whole. A delta the
- *   server refuses is asked again in full, once, and logged.
- * - **Host → page.** The page names the `resultId` it holds (Monaco's
- *   `lastResultId`). When it is the one the store last sent for that
- *   document, the answer is the difference (`diffTokens`: one edit, the
- *   common prefix and suffix kept) — after a keystroke, a few integers
- *   where the whole file's tokens used to cross; else it is the data whole.
- *
- * Result ids are unique across every server of this process, so a page
- * that names another server's id (routing moved, a server restarted, the
- * page reloaded) is answered in full, never with a wrong difference.
- */
-
-import { isOffered } from "./features.js";
 import { sharedEnds } from "../../model/lineDiff.js";
 import { isRecord } from "../../model/record.js";
 import {
@@ -45,34 +17,23 @@ import {
   type SemanticLegend,
 } from "./convert.js";
 
-/** What a server's semantic tokens provider offers, from its options. */
 export interface SemanticProvider {
   readonly legend: SemanticLegend;
-  /** `full` is asked: `full: true` or `full: {…}`. */
-  readonly full: boolean;
-  /** `full: { delta: true }`: `full/delta` is asked with the last id. */
   readonly delta: boolean;
-  /** `range`: the viewport is asked while the whole is not there yet. */
-  readonly range: boolean;
 }
 
-/** A provider from a capability's or a registration's options; none without a legend. */
 export function semanticProviderOf(
   options: unknown,
 ): SemanticProvider | undefined {
   const legend = legendOf(options);
   if (legend === undefined || !isRecord(options)) return undefined;
   const full = options["full"];
-  const range = options["range"];
   return {
     legend,
-    full: isOffered(full),
     delta: isRecord(full) && full["delta"] === true,
-    range: isOffered(range),
   };
 }
 
-/** `next` as edits of `previous`: none when equal, else one, between their common prefix and suffix. */
 export function diffTokens(
   previous: readonly number[],
   next: readonly number[],
@@ -88,7 +49,6 @@ export function diffTokens(
   ];
 }
 
-/** A server's `SemanticTokensEdit[]` applied to its last data. */
 export function applyServerEdits(
   data: readonly number[],
   edits: unknown,
@@ -126,7 +86,11 @@ export function applyServerEdits(
   return out;
 }
 
-/** Ids unique across every store of this process. */
+/**
+ * Ids are unique across every server of this process, so a page that names
+ * another server's (routing moved, a server restarted, the page reloaded) is
+ * answered in full, never with a wrong difference.
+ */
 let nextId = 0;
 
 interface Held {
@@ -134,22 +98,22 @@ interface Held {
   readonly serverId: string | undefined;
   /** What the server gave, in its legend. */
   readonly raw: readonly number[];
-  /** DevHub's id for `encoded`, which the page names back. */
+  /**
+   * DevHub's id for `encoded`, which the page names back (Monaco's
+   * `lastResultId`).
+   */
   readonly id: string;
   /** What the page was sent, in DevHub's legend. */
   readonly encoded: readonly number[];
 }
 
-/** One server's ask: the method, its params, the answer (cancellable by the caller). */
 export type AskServer = (method: string, params: unknown) => Promise<unknown>;
 
-/** One server's documents' last tokens. */
 export class SemanticTokenStore {
   readonly #held = new Map<string, Held>();
 
   constructor(private readonly log: (line: string) => void) {}
 
-  /** A document closed: what was held for it goes. */
   forget(uri: string): void {
     this.#held.delete(uri);
   }
@@ -164,10 +128,6 @@ export class SemanticTokenStore {
     return this.#held.size;
   }
 
-  /**
-   * The document's tokens for the page, which holds `previousResultId`
-   * (Monaco's `lastResultId`), if any.
-   */
   async full(
     uri: string,
     previousResultId: string | undefined,
@@ -178,6 +138,7 @@ export class SemanticTokenStore {
   ): Promise<SemanticTokensAnswer> {
     const held = this.#held.get(uri);
     const textDocument = { uri };
+    const whole = () => ask(SemanticTokensRequest.method, { textDocument });
     let raw: readonly number[];
     let serverId: string | undefined;
     let result: unknown;
@@ -195,12 +156,10 @@ export class SemanticTokenStore {
           `semantic tokens: the delta from ${held.serverId} was refused (${failureText(error)}); asked in full`,
         );
         this.#held.delete(uri);
-        result = await ask(SemanticTokensRequest.method, {
-          textDocument,
-        });
+        result = await whole();
       }
     } else {
-      result = await ask(SemanticTokensRequest.method, { textDocument });
+      result = await whole();
     }
     if (result === null) {
       raw = [];

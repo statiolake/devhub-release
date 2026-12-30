@@ -1,14 +1,12 @@
 /**
- * Why the link to an Agent's host could not do what it was asked: each kind
- * of failure, its words for the person, and the one rule of which failures
- * are the machine's.
+ * Why the link to an Agent's host could not do what it was asked, in words for
+ * the person, and the one rule of which failures are the machine's.
  */
 
 import { Refusal } from "../../../model/refusal.js";
 import { failureWithoutLinks } from "../../../model/withoutLinks.js";
 import { failureLine, NamedFailure } from "../../../model/failure.js";
 
-/** Why the link to a host could not do what it was asked. */
 export type HostLinkFailureCode =
 	/** The host never wrote its `pid`, or ended before it did. */
 	| "host_not_started"
@@ -52,19 +50,17 @@ export type HostLinkFailureCode =
 	 */
 	| "left_running"
 	/**
-	 * The host cannot start its CLI again itself: an earlier DevHub's, whose
-	 * records do not say which process its CLI is, or which does not take a
-	 * restart's argv (`RESTART_SCRIPT`, `WRITE_EXIT.notInPlace`). Nothing was
+	 * The host cannot start its CLI again itself: an earlier DevHub's
+	 * (`RESTART_SCRIPT` says which, `WRITE_EXIT.notInPlace`). Nothing was
 	 * signalled; a host started in its place is the remedy (`hostOn`).
 	 */
 	| "not_in_place"
 	/**
-	 * No host could be started in the place of one that cannot start its CLI
-	 * again (`AgentConversations`, `#replaceHost`). Whoever started none has said so
-	 * to the person, with the program's own words as the notice's detail to
-	 * copy; this failure's message is that sentence, in the person's words,
-	 * so a caller that shows a failure's message shows nothing else, and one
-	 * that raises a notice of its own for a failure raises none for this.
+	 * No host could be started in the place of one that cannot start its CLI again
+	 * (`AgentConversations`, `#replaceHost`). Whoever started none has said so to
+	 * the person; this failure's message is that sentence, in the person's words,
+	 * so a caller that raises a notice of its own for a failure raises none for
+	 * this.
 	 */
 	| "not_replaced"
 	/**
@@ -103,7 +99,6 @@ const SAID: Readonly<Record<HostLinkFailureCode, string | undefined>> = {
 	start_refused: undefined,
 };
 
-/** Whether `error` says the CLI's host has ended: nobody is left to hear or to answer. */
 export function hostHasGone(error: unknown): error is HostLinkFailure {
 	return error instanceof HostLinkFailure && error.code === "host_gone";
 }
@@ -154,17 +149,14 @@ export function machineFailure(
 	}
 }
 
-/** Whether a failure is the machine's (`machineFailure`). */
 export function machineFailed(failure: unknown): failure is NamedFailure {
 	return machineFailure(failure) !== undefined;
 }
 
-/** What the person is shown of a send that failed: a link's failure in its own words for them. */
 export function sendFailureShown(failure: Error): string {
 	return failure instanceof HostLinkFailure ? failure.shown : failure.message;
 }
 
-/** What of a link's commands a machine failed: a read, a write, or the answer to one. */
 export type LinkCommandFailure = Extract<
 	HostLinkFailureCode,
 	"read_failed" | "write_failed" | "write_unanswered"
@@ -173,11 +165,10 @@ export type LinkCommandFailure = Extract<
 /**
  * A command DevHub ran for a host that failed, as the link's failure when the
  * machine failed it (`machineFailure`): `code`, or `sign_in_failed` for a
- * sign-in that stands, with `said` and the machine's own words. It is the
- * same for a read as for a write: the host is out of reach for now, not over,
- * and following it again recovers (`AgentConversation.reattach`). Anything
- * else is handed on as it is: a `HostLinkFailure` already (a read too large
- * to take), or DevHub's own failure, which no attempt gets past.
+ * sign-in that stands. Following it again recovers
+ * (`AgentConversation.reattach`). Anything else is handed on as it is: a
+ * `HostLinkFailure` already (a read too large to take), or DevHub's own
+ * failure, which no attempt gets past.
  */
 export function linkFailure(
 	failure: unknown,

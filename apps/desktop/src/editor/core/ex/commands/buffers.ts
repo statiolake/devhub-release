@@ -1,20 +1,18 @@
 /**
- * Buffers (`:help buffer-list`): `:b :bn :bN :bp :bf :br :bl :ls :files
- * :buffers :bd :bw`. They are the session's operations
- * (`editor/session/buffers.ts`), run once however many cursors there are. A
- * buffer that is not found is Vim's E86 / E93 / E94, none listed E85. A
- * modified buffer does not stop `:b` (Neovim's 'hidden').
+ * Buffers (`:help buffer-list`): the session's operations, as the keys' are
+ * (`actions/tabsBuffers.ts`). A modified buffer does not stop `:b` (Neovim's
+ * 'hidden').
  *
- * A number before the name names buffers too: `:3b` is `:b 3`, `:2bd` is
- * `:bd 2`, `:2,4bd` the buffers 2 to 4 that there are (listed ones for
- * `:bd`), `:%bd` all of them; none there is E516 (E517 for `:bw`). The
- * arguments are buffer names (`%`, `#` are the window's buffers:
+ * A number before the name names buffers too: `:3b` is `:b 3`, `:2,4bd` the
+ * buffers 2 to 4 that there are (listed ones for `:bd`), `:%bd` all of them.
+ * The arguments are buffer names (`%`, `#` are the window's buffers:
  * `findBuffer`), not file names.
  *
  * Not here: `:sb` and `:ball`, and `:bunload`.
  */
 
-import { countArgument } from "../dispatch";
+import { spanHas } from "../../lineSpans";
+import { numberArgument, numberBefore } from "../dispatch";
 import { vimError } from "../../../../model/vimErrors";
 import {
   buffersInOrder,
@@ -22,6 +20,7 @@ import {
   findBuffer,
   formatBufferLine,
   listBuffers,
+  numberedBuffer,
   stepBuffer,
 } from "../../../session/buffers";
 import { andThen, failed, ok, type SessionStep } from "../../../session/model";
@@ -44,7 +43,7 @@ export const buffer = defineEx({
   run(ctx, command) {
     const arg = command.args;
     const { state } = ctx.session;
-    const n = command.spans?.[0].end;
+    const n = numberBefore(command);
     if (n !== undefined) {
       if (arg !== "") {
         ctx.error(vimError.trailing(arg));
@@ -52,7 +51,7 @@ export const buffer = defineEx({
       }
       // `:$b`: the last buffer
       const last = Math.max(...state.buffers.keys());
-      editFound(ctx, findBuffer(state, String(n === Infinity ? last : n)));
+      editFound(ctx, numberedBuffer(state, n === Infinity ? last : n));
       return;
     }
     // `:b` alone stays on the buffer the window shows
@@ -62,7 +61,7 @@ export const buffer = defineEx({
 });
 
 function step(ctx: ExContext, sign: 1 | -1, arg: string): void {
-  const count = countArgument(ctx, arg) ?? 1;
+  const count = numberArgument(ctx, arg) ?? 1;
   if (count === "refused") return;
   if (count === 0) {
     ctx.error(vimError.count);
@@ -123,7 +122,6 @@ export const blast = defineEx({
   run: (ctx) => editEdge(ctx, true),
 });
 
-/** `:ls[!] [flags]` and its names: the buffer list as its output (one line: the message line). */
 function list(ctx: ExContext): void {
   const { state } = ctx.session;
   const entries = listBuffers(state, {
@@ -152,8 +150,7 @@ export const files = defineExAs(ls, "files");
 export const buffers = defineExAs(ls, "buffers");
 
 /**
- * `:bd[!] [N|name …]` (`wipe`: `:bw`), the current buffer without an
- * argument; one after another, as the session does, so the ones before a
+ * `wipe`: `:bw`. One after another, as the session does, so the ones before a
  * failure stay deleted.
  */
 function remove(ctx: ExContext, wipe: boolean): void {
@@ -167,10 +164,7 @@ function remove(ctx: ExContext, wipe: boolean): void {
   let targets = names.length > 0 ? names : ["%"];
   if (span !== undefined) {
     targets = buffersInOrder(state)
-      .filter(
-        (b) =>
-          b.number >= span.start && b.number <= span.end && (wipe || b.listed),
-      )
+      .filter((b) => spanHas(span, b.number) && (wipe || b.listed))
       .map((b) => String(b.number));
     if (targets.length === 0) {
       ctx.error(vimError.noBufferToClose(wipe));

@@ -1,5 +1,3 @@
-/** The command line's reducer: what each key does to the line. */
-
 import { describe, expect, it } from "vitest";
 import {
   cmdlineKey,

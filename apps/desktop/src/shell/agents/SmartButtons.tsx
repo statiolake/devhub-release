@@ -1,55 +1,11 @@
 /**
- * Smart Buttons: what an idle GUI Agent's pane offers to say next.
+ * Smart Buttons: what an idle GUI Agent's pane offers to say next, and where
+ * the row of them stands (`docs/agent-gui.md`, "Smart Buttons" and "Automatic
+ * actions").
  *
- * Commit, push, open a pull request, get a draft ready, answer review
- * comments, fix CI — the moves that come up over and over while work is under
- * way, each a sentence the person would otherwise type. A button is only ever
- * *the same act the Agent actions sheet performs*: it fills in a template the
- * person owns and queues it for the Agent (`runAgentAction`). There is no git
- * run here and no GitHub call; what the Agent does with the sentence is its
- * own business, which is the whole reason this is a message and not a
- * command. Until it goes it is among the conversation's waiting messages
- * (`QueuedMessages`), and then in the transcript — nothing here says "sent".
- *
- * **When.** Only while the Agent is idle, and only the actions whose
- * trigger's condition holds for the Workspace's repository right now — the
- * rule is `smartButtonTriggers` in `model/agentActions.ts`, read from the
- * repository status main already publishes. So a button disappears on its
- * own the moment its condition stops holding or the Agent starts working.
- * Every action under a trigger that holds is offered, unless its `button` is
- * off in Settings; the Agent actions sheet lists every action regardless.
- *
- * **Shape.** One row: the grip it is dragged by, the automatic actions' bolt, then a pill per button,
- * flush right, wrapping only when the pane is too narrow for it. No box round
- * it: what to say next is the composer's accessory, so it stands on the
- * composer's edge rather than floating over the transcript as a card.
- *
- * **Where.** On the composer's top edge, or on the panels that stand on it
- * (the Agent's goal, its loop). The box can be dragged anywhere in
- * the pane by any part of it, a button included: a press that moves past
- * the threshold (`followDrag`) is a drag and presses nothing, one that does
- * not is a click. From the keyboard, ⌥ and an arrow move it while anything in
- * it has focus. Within `SMART_BUTTONS_SNAP` pixels of the composer's top or
- * right edge it snaps to it and stays anchored there as that grows and moves;
- * anywhere else it is free. Main remembers where, for every GUI Agent
- * (`model/smartButtons.ts`); a double-click on the box's own ground, or
- * ⌥Home, puts it back. What is drawn is always clamped to the pane as it is
- * now, so a smaller window never hides it.
- *
- * **How it looks.** At full strength whenever it is there: outlined pills on
- * the conversation's own ground (`smartButtons.css`): one drawn faintly over a
- * scrolled transcript reads as UI half gone.
- *
- * **Automatic.** The bolt in the header opens a switch for every action that
- * may be automatic (`AUTOMATIC_TRIGGERS`), each with what makes it fire: switched
- * on, the action is sent on its own the moment its condition holds — main
- * decides when (`model/automaticActions.ts`) — for this Agent only, off until
- * switched on. A button whose action is switched on is edged in the accent
- * (the header's bolt stays the only switch); one whose condition does not hold
- * is still drawn, in its place, but not pressable (`aria-disabled`). The box is there whenever the
- * Agent has such an action, not only while a button is offered; with no
- * button offered and nothing switched on it shows only while the pane is
- * pointed at.
+ * There is no git run here and no GitHub call: a button is a sentence the
+ * person would otherwise type, and what the Agent does with it is its own
+ * business.
  */
 
 import { AskButton } from "../components/AskButton";
@@ -85,11 +41,11 @@ import {
 } from "./smartButtonLines";
 import { useMetrics, useRoom } from "./smartButtonsMetrics";
 import { AutomaticMenu, firesWhen } from "./AutomaticMenu";
-import { followDrag, useGiveUp } from "../window/pointerDrag";
+import { followDrag, useGiveUp, takesHold } from "../window/pointerDrag";
 
 /**
  * How the row meets the composer it stands on: inset from its right edge past
- * its rounded corner, and 8px (`--space-2`) clear of its top.
+ * its rounded corner, and `--space-2` clear of its top.
  */
 export const SPACING = { inset: 16, gap: 8 } as const;
 
@@ -98,7 +54,6 @@ const KEY_STEP = 8;
 
 export interface SmartButtonsProps {
   readonly agent: AgentWire;
-  /** Where main remembers the box was put, if anywhere. */
   readonly stored: SmartButtonsSpot | undefined;
 }
 
@@ -132,7 +87,6 @@ function SmartButtonsBox({
   automatic,
 }: SmartButtonsProps & {
   readonly lines: readonly SmartButtonLine[];
-  /** The actions that may be automatic: the menu's. */
   readonly automatic: readonly AgentActionWire[];
 }) {
   const runAgentAction = useAgentsPart("runAgentAction");
@@ -152,15 +106,10 @@ function SmartButtonsBox({
     undefined,
   );
   useEffect(() => () => clearTimeout(settleTimer.current), []);
-  // What gives up the press under way (`window/pointerDrag.ts`). Only that
-  // press moves the box: a pointer that is only hovering never does. Once
-  // dropped, the box stays where it was dropped until main answers, whatever
-  // the pointer does meanwhile.
+  // Gives up the press under way (`window/pointerDrag.ts`).
   const giveUp = useGiveUp();
   /** Where a drag has the box, from its first move until main has it there. */
   const [dragTo, setDragTo] = useState<SmartButtonsSpot>();
-  // Mid-drag the box is exactly under the pointer; only going onto the
-  // composer's edge and coming off it are animated (`snapGlide.ts`).
   useSnapGlide(own);
 
   const fallback = defaultSpot(SPACING);
@@ -188,7 +137,6 @@ function SmartButtonsBox({
   );
   const shownSpot = dragTo ?? rest;
   const drawn = offsetOf(shownSpot);
-  /** The spot a box at this offset belongs at, snapped if near the anchor. */
   const snapped = (offset: SmartButtonsOffset): SmartButtonsSpot =>
     metrics === undefined ? offset : snapSpot(offset, metrics, SPACING);
   const place = (spot: SmartButtonsSpot | undefined) => {
@@ -200,8 +148,7 @@ function SmartButtonsBox({
       motionMs("--motion-slow"),
     );
     return dispatch({
-      type: "place_smart_buttons",
-      // Dropped on the default spot is the default spot: forgotten.
+      kind: "place_smart_buttons",
       ...(spot === undefined || sameSpot(spot, fallback) ? {} : { spot }),
     });
   };
@@ -210,7 +157,7 @@ function SmartButtonsBox({
   const anchored = isAnchoredSpot(shownSpot) ? shownSpot.anchored : undefined;
   const setAutomatic = (actionId: string, on: boolean) =>
     dispatch({
-      type: "set_automatic_action",
+      kind: "set_automatic_action",
       agentId: agent.id,
       actionId,
       automatic: on,
@@ -240,7 +187,7 @@ function SmartButtonsBox({
         ...(waiting ? { visibility: "hidden" as const } : {}),
       }}
       onPointerDown={(event) => {
-        if (event.button !== 0 || event.isPrimary === false) return;
+        if (!takesHold(event)) return;
         // The Auto panel's switches are its own; nothing in it moves the box.
         if ((event.target as Element).closest(".smart-buttons-menu")) return;
         const row = event.currentTarget;
@@ -327,7 +274,6 @@ function SmartButtonsBox({
       {present.map(({ line: { action, active }, exiting, entering }) => {
         const on = ticked.includes(action.id);
         const when = firesWhen(action.trigger);
-        // Lines arriving together pop in one after another, top first.
         const order = entering ? arriving++ : 0;
         return (
           <div

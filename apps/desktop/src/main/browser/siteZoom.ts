@@ -1,7 +1,7 @@
 /**
- * How large each site's pages are drawn (`zoom.ts`): one factor per site, a
- * Workspace's in the full session, a secret container's own in it. The full
- * session's are kept (`browserFile.ts`); a secret container's go with it.
+ * How large each site's pages are drawn (`docs/browser.md`, "Zoom"): the full
+ * session's factors are kept (`browserFile.ts`), a secret container's are this
+ * run's only and go with it.
  */
 
 import type { WorkspaceId } from "../../model/ids.js";
@@ -14,9 +14,8 @@ import type { ZoomStep } from "../../model/terminalZoom.js";
 
 export class SiteZoom {
 	/**
-	 * The zoomed sites of each container that is not kept, this run only: a
-	 * number that comes back is another container, so its zoom goes with it,
-	 * and nothing of it is written (`docs/browser.md`).
+	 * By container, not by its number: a number that comes back is another
+	 * container.
 	 */
 	private readonly unkept = new WeakMap<
 		BrowserContainer,
@@ -25,7 +24,6 @@ export class SiteZoom {
 
 	constructor(private readonly file: Pick<BrowserFile, "zoom" | "keepZoom">) {}
 
-	/** The factor a page at `url` in `container` is drawn at: its Workspace's (or secret container's) for the site. */
 	factor(
 		workspaceId: WorkspaceId,
 		container: BrowserContainer,
@@ -40,13 +38,7 @@ export class SiteZoom {
 		);
 	}
 
-	/**
-	 * The person zoomed a tab's page: the site's factor for its Workspace (or
-	 * its secret container) moves one step, and every tab of that Workspace
-	 * on the site, in the same container, is drawn at it. No other
-	 * Workspace's tab changes. A page with no site (`about:blank`) stays at
-	 * 100 %.
-	 */
+	/** A page with no site (`about:blank`) stays at 100 %. */
 	step(browser: WorkspaceBrowserImpl, tab: BrowserTab, step: ZoomStep): void {
 		if (tab.contents.isDestroyed()) return;
 		const { workspaceId } = browser;

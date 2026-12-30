@@ -1,9 +1,5 @@
-/** A Workspace's browser as one of its Agents sees it: the one way in for its roads. */
-
-import type { BrowserTabId } from "../../model/browserTabId.js";
-import type { AgentId, WorkspaceId } from "../../model/ids.js";
-import { type AgentRoad } from "./audit.js";
-import type { AuditLog } from "./audit.js";
+import type { PageId, AgentId, WorkspaceId } from "../../model/ids.js";
+import type { AgentRoad, AuditLog } from "./audit.js";
 import { type AgentControl, NotTheAgentsTurn } from "./control.js";
 import {
 	usesBrowser,
@@ -37,20 +33,9 @@ import { Refusal } from "../../model/refusal.js";
 const notYours = () => new NotAllowed("そのタブはあなたのものではない。");
 
 /**
- * A Workspace's browser as one of its Agents sees it: its own containers'
- * tabs, and no other Agent's nor the person's secret ones. An Agent makes,
- * lists and drives containers in its own namespace only (`<agent>:<name>`:
- * several, for signing in as several accounts); a tab it opens goes in one
- * of them. A folder's local files' container is the Workspace's Agents' as
- * the folder is. Each container is in reach as the Agent's grants say
- * (`model/grants.ts`): the full-session container (the kept
- * profile, the person's real sign-ins) with Full Session, its own secret
- * containers with プライベート, a folder's local files with either. A
- * container out of reach: its tabs are not listed, in front, opened or
- * closed, and (the full session's) its cookies are neither read nor written:
- * what names one is refused, with the grant to ask for.
- * The person's own roads (the pane, the keys) use the browser itself and
- * are never held back.
+ * A Workspace's browser as one of its Agents sees it: the one way in for its
+ * roads, where its grants are held (`docs/browser.md`, "What an Agent may do").
+ * The person's own roads use the browser itself.
  */
 export class AgentBrowser implements WorkspaceBrowser {
 	readonly control: AgentControl;
@@ -58,9 +43,8 @@ export class AgentBrowser implements WorkspaceBrowser {
 	constructor(
 		private readonly browser: WorkspaceBrowserImpl,
 		private readonly grants: () => readonly AgentGrant[],
-		/** The Agent: its id, and how the Sidebar names it. */
 		private readonly agent: FileApproval["agent"],
-		/** Why it may not act, for want of `needed` (any container grant when undefined). */
+		/** Why it may not act; `needed` undefined: it has no container grant. */
 		private readonly refusal: (needed?: BrowserGrant) => string = (needed) =>
 			`not granted: ${needed ?? "full_session or private"}`,
 	) {
@@ -93,7 +77,7 @@ export class AgentBrowser implements WorkspaceBrowser {
 		return this.browser.tabs().filter((tab) => this.visible(tab));
 	}
 
-	tab(id: BrowserTabId): BrowserTab | undefined {
+	tab(id: PageId): BrowserTab | undefined {
 		return this.tabs().find((one) => one.id === id);
 	}
 
@@ -114,10 +98,8 @@ export class AgentBrowser implements WorkspaceBrowser {
 	}
 
 	/**
-	 * The container a name of the Agent's says: `full` the full session
-	 * (Full Session only), else its own of that name (プライベート only),
-	 * made when it has none. A name with an owner (`<owner>:<name>`) must be
-	 * its own.
+	 * `full`, else its own of that name, made when it has none. A name with an
+	 * owner (`<owner>:<name>`) must be its own.
 	 */
 	private containerOf(named: string): BrowserContainer {
 		if (named === FULL_SESSION_NAME) {
@@ -137,7 +119,6 @@ export class AgentBrowser implements WorkspaceBrowser {
 		return this.browser.containers.named(this.agent.id, name);
 	}
 
-	/** Open a tab for the Agent, at an address it may go to (`navigationRefusal`). */
 	async openTab(
 		url: string,
 		options: OpenTabOptions = {},
@@ -158,11 +139,8 @@ export class AgentBrowser implements WorkspaceBrowser {
 	}
 
 	/**
-	 * The container a new tab of the Agent's goes in: the one named; a fresh
-	 * one of its own for `incognito`; else where its tab in front is; else the
-	 * full session with Full Session, and its own first container without.
-	 * Whether it is one that is kept is known before it is made, or refused,
-	 * by `container`.
+	 * The container of a new tab. Whether it is kept is known before `container`
+	 * makes it, or refuses.
 	 */
 	private placeFor({
 		named,
@@ -191,37 +169,38 @@ export class AgentBrowser implements WorkspaceBrowser {
 			: own(() => this.privateFirst());
 	}
 
-	/** Its own first container, with プライベート; refused without it. */
 	private privateFirst(): BrowserContainer {
 		if (!this.has("private")) throw new NotTheAgentsTurn(this.refusal());
 		return this.browser.containers.named(this.agent.id, "1");
 	}
 
-	activate(id: BrowserTabId): void {
+	activate(id: PageId): void {
 		if (this.owns(id)) this.browser.activate(id);
 	}
 
-	closeTab(id: BrowserTabId): void {
+	closeTab(id: PageId): void {
 		if (this.owns(id)) this.browser.closeTab(id);
 	}
 
-	private owns(id: BrowserTabId): boolean {
+	private owns(id: PageId): boolean {
 		return this.tab(id) !== undefined;
 	}
 
 	onTabAdded(listener: (tab: BrowserTab) => void): () => void {
-		return this.browser.onTabAdded((tab) => {
-			if (this.visible(tab)) listener(tab);
-		});
+		return this.browser.onTabAdded(this.ofVisible(listener));
 	}
 
 	onTabClosed(listener: (tab: BrowserTab) => void): () => void {
-		return this.browser.onTabClosed((tab) => {
-			if (this.visible(tab)) listener(tab);
-		});
+		return this.browser.onTabClosed(this.ofVisible(listener));
 	}
 
-	/** The downloads of this Agent's acts: another's, and the person's own, are none of its business. */
+	private ofVisible(listener: (tab: BrowserTab) => void) {
+		return (tab: BrowserTab): void => {
+			if (this.visible(tab)) listener(tab);
+		};
+	}
+
+	/** Another Agent's, and the person's own, are none of its business. */
 	downloads(): readonly BrowserDownload[] {
 		return this.browser.downloads
 			.all()
@@ -243,8 +222,8 @@ export class AgentBrowser implements WorkspaceBrowser {
 		road: AgentRoad,
 	): PageDialog {
 		if (!this.visible(tab)) throw notYours();
-		// A dialog of a page the person drives is theirs alone to answer:
-		// an Agent with the full session sees it, and waits.
+		// A dialog of a page the person drives is theirs alone to answer
+		// (`docs/browser.md`).
 		const open = this.browser.dialogs.of(tab);
 		if (open !== undefined && open.agentId !== this.agent.id)
 			throw new NotTheAgentsTurn(
@@ -297,14 +276,12 @@ export class AgentBrowser implements WorkspaceBrowser {
 		return this.ofFullSession(() => this.browser.clearCookies());
 	}
 
-	/** What is the full session's own: refused without Full Session. */
 	private async ofFullSession<T>(run: () => Promise<T>): Promise<T> {
 		if (!this.has("full_session"))
 			throw new NotTheAgentsTurn(this.refusal("full_session"));
 		return run();
 	}
 
-	/** This Agent acts on `tab`: it operates the page until its turn ends. */
 	touch(tab: BrowserTab, agentId: AgentId): void {
 		this.browser.touch(tab, agentId);
 	}

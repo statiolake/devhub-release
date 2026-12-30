@@ -1,29 +1,13 @@
 /**
  * Where on a machine (or in a container) the programs a Workspace's settings
- * name are, for `FolderTrust.programsCovered`: what is looked at there, in
- * one shell run, before main decides by the grants.
+ * name are, for `FolderTrust.programsCovered`: what is looked at there, in one
+ * shell run, before main decides by the grants (`docs/language-servers.md`, "A
+ * program in a folder").
  *
- * For each target three directories are looked at, since each can make a
- * repository's program run:
- *
- * - the deepest directory of the path as written that exists;
- * - that of its real path (links of its last element followed, then
- *   `cd -P`): what runs;
- * - the real path of its parent: a virtual environment's `bin/python` is a
- *   link out to the Python it was made from, but runs with the environment
- *   it is in.
- *
- * Each comes with whether it is in the Workspace's folder, by `[ a -ef b ]`
- * (the same file: no spelling, case or Unicode form of a path counts). **A
- * path is in the folder when its text is, when its real place is, or when any
- * link it passes stands there**: where such a link leads is the folder's to
- * say, and may be elsewhere tomorrow. The first of the three says it of the
- * text and the links. What an extension's part is granted is asked by the
- * same rule (`grantedPlaces`).
- *
- * Every field is NUL-terminated and the run ends with `end`: an answer of
- * another shape, cut short or not ending so is no answer, and the caller
- * counts every target as in an untrusted folder.
+ * **A path is in the folder when its text is, when its real place is, or when
+ * any link it passes stands there**: where such a link leads is the folder's to
+ * say, and may be elsewhere tomorrow. The first of a target's three directories
+ * says it of the text and the links.
  */
 
 import { MAX_LINKS } from "../cli/canonical.js";
@@ -37,30 +21,34 @@ import type { Runtime } from "../runtime/runtime.js";
 import { Refusal } from "../../model/refusal.js";
 import type { GrantedPlace } from "../../model/extensions/manifest.js";
 import { STDERR_KEPT } from "../../model/programSaid.js";
+import { succeeded } from "../../model/endedWords.js";
 
-/** The most the shell run may answer. */
 const MAX_ANSWER_BYTES = 4 << 20;
 
-/** One directory looked at, or why it could not be. */
 export type PlacedDirectory =
 	| {
 			readonly directory: string;
-			/** It is in the Workspace's folder (the rule above). */
 			readonly inFolder: boolean;
 	  }
 	| { readonly failed: string };
 
-/** A target's three directories (above), in that order. */
+/**
+ * Of the path as written, of its real path, and of its parent's real path, each
+ * the deepest that exists (`docs/language-servers.md`, "A program in a folder").
+ */
 export type ProgramPlaces = readonly [
 	PlacedDirectory,
 	PlacedDirectory,
 	PlacedDirectory,
 ];
 
-/** The script's exit where `folder` is not a directory there. */
+/** `folder` is not a directory there. */
 const NOT_A_FOLDER = 3;
 
-/** The script: `folder` ("" for none), then each target (absolute). */
+/**
+ * `folder` ("" for none), then each target. Every field ends with a NUL, and
+ * the run with `end`.
+ */
 export const PROGRAM_PLACES_SCRIPT = `
 folder=$1; shift
 [ -z "$folder" ] || [ -d "$folder" ] || exit ${String(NOT_A_FOLDER)}
@@ -141,10 +129,8 @@ printf 'end\\0'
 `;
 
 /**
- * Where `targets` (absolute paths) are on `machine`, as seen from `folder`
- * there ("" for none). Throws when the run fails or answers anything but
- * the shape asked for: the caller counts every target as in an untrusted
- * folder then.
+ * `folder`: "" for none. Throws for an answer of another shape, cut short or
+ * not ending so: the caller counts every target as in an untrusted folder then.
  */
 export async function programPlaces(
 	machine: Pick<Runtime, "exec">,
@@ -173,7 +159,7 @@ export async function programPlaces(
 	});
 	if (result.code === NOT_A_FOLDER)
 		throw new Refusal(`${notAFolder(folder)}。`);
-	if (result.code !== 0)
+	if (!succeeded(result))
 		throw new Error(
 			`where the programs are could not be read: ${whyFailed(result)}`,
 		);
@@ -181,8 +167,8 @@ export async function programPlaces(
 }
 
 /**
- * Where each of `paths`, granted to an extension's part on `machine`, is, for
- * `runsFolderCode`: by the same rule and run. Throws where any cannot be told.
+ * Where each of `paths`, granted to an extension's part on `machine`, is, by
+ * the rule a program is judged by. Throws where any cannot be told.
  */
 export async function grantedPlaces(
 	machine: Pick<Runtime, "exec">,
@@ -202,7 +188,7 @@ export async function grantedPlaces(
 	});
 }
 
-/** The script's answer for `count` targets, read strictly. Exported for its tests. */
+/** Exported for its tests. */
 export function programPlacesFrom(
 	output: string,
 	count: number,

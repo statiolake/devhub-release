@@ -1,8 +1,3 @@
-/**
- * Claude Code's MCP servers, and the control requests about them, in the MCP
- * panel's vocabulary.
- */
-
 import { MCP_LIST, MCP_RECONNECT } from "../../../../model/conversation.js";
 import type { ClaudeControl, McpControl } from "./control.js";
 import type { McpServerState } from "./decode.js";
@@ -13,7 +8,6 @@ import type {
 	McpState,
 } from "../../../../model/conversation.js";
 
-/** Claude's word for an MCP server's status, in the conversation's vocabulary. */
 function mcpStatus(said: string): McpServerStatus {
 	switch (said) {
 		case "connected":
@@ -79,7 +73,6 @@ function mcpSource(scope: string | undefined): string | undefined {
 	}
 }
 
-/** A server as the panel draws it. */
 export function mcpServer(server: McpServerState): McpServer {
 	const status = mcpStatus(server.status);
 	return {
@@ -92,7 +85,6 @@ export function mcpServer(server: McpServerState): McpServer {
 	};
 }
 
-/** The person's MCP request a control request of DevHub's is, if it is one. */
 export function mcpWorking(request: ClaudeControl): McpState["working"] {
 	if (request.subtype === "mcp_reconnect")
 		return [{ server: request.serverName, action: "reconnect" }];
@@ -106,7 +98,6 @@ export function mcpWorking(request: ClaudeControl): McpState["working"] {
 	return [];
 }
 
-/** How a refused MCP request reads in the panel. */
 export const MCP_ACTION_NAMES: Readonly<Record<McpControl["subtype"], string>> =
 	{
 		mcp_status: MCP_LIST,

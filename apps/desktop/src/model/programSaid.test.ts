@@ -5,7 +5,7 @@ import { failureText } from "./failure.js";
 import { programSaid, programWhy } from "./programSaid.js";
 import { REDACTED } from "./secretShapes.js";
 
-/** No value a scan of this file takes for a real one. */
+/** Not shaped as a real secret: a scan of this file would stop at one. */
 const value = "a1".repeat(12);
 
 describe("another's words, put into a sentence of DevHub's", () => {

@@ -1,6 +1,7 @@
 /**
- * A modified buffer as hot exit keeps it (`main/editorHost/hotExit.ts`): as
- * an Editor sends it, as main writes it and as an Editor starts from it.
+ * A modified buffer as hot exit keeps it (`docs/editor.md` "Hot exit"): as an
+ * Editor sends it, as main writes it (`main/editorHost/hotExit.ts`) and as an
+ * Editor starts from it.
  */
 
 import type { Pos } from "../../../../packages/extension-api/devhub.js";
@@ -21,27 +22,21 @@ import {
 	text,
 } from "./takes.js";
 
-/**
- * A modified buffer as hot exit keeps it (`docs/editor.md` "Hot exit"):
- * its text, which buffer it was (its number, a file's path or untitled),
- * the hash of the disk version it was read at and its cursors.
- */
 export interface EditorHotExitBufferWire
 	extends Omit<DecodedText, "ambiguous"> {
 	readonly number: number;
 	readonly kind: WrittenKind;
 	/** A `file`'s, and no untitled one's. */
 	readonly file?: FileRef;
-	/** The hash the buffer was read or last written at; `null`: not on disk then. */
+	/** `FileState.base` as it was then. */
 	readonly base: string | null;
 	/** The primary cursor's place, a fallback for a buffer the session does not show. */
 	readonly cursor: Pos;
 }
 
 /**
- * A modified buffer the page sends to be kept (`main/editorHost/hotExit.ts`):
- * what `EditorHotExitBufferWire` says of it, and its text as the chunks of
- * its model's snapshot (`ITextModel.createSnapshot`), not one string.
+ * As the page sends it: its text as the chunks of its model's snapshot
+ * (`ITextModel.createSnapshot`).
  */
 export type EditorBackupWire = Omit<EditorHotExitBufferWire, "text"> & {
 	readonly chunks: readonly string[];
@@ -69,7 +64,7 @@ const buffer = <const S extends Readonly<Record<string, Take<unknown>>>>(
 		},
 	});
 
-/** What a page sends to be kept: refused with none of its text. */
+/** Refused with none of its text. */
 export const hotExitBackup: Take<EditorBackupWire> = buffer({
 	chunks: listOf(text),
 });

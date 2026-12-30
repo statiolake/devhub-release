@@ -1,10 +1,6 @@
 import type { Clock } from "../../model/clock.js";
 
-/**
- * A part of the service that something is due in by time alone. It holds no
- * timer of its own for that: it says the moments, and the service's one timer
- * brings the pass at the earliest to come (`OrchestratorService.#schedule`).
- */
+/** A part something is due in by time alone: it holds no timer for that (`OrchestratorService.#schedule`). */
 export interface DuePart {
 	/** The moments it knows of; one past or undefined is none. */
 	moments(now: number): readonly (number | undefined)[];
@@ -12,9 +8,9 @@ export interface DuePart {
 
 /**
  * Every timer the Orchestrator's service hands its parts, held in one place:
- * they set them through `after`, and `dispose` cancels those that still run, so no part has
- * to know its own when the service ends. After it none is set: a write of
- * the store's or a run that ends late arms nothing anew.
+ * `dispose` cancels those that still run, so no part has to know its own when
+ * the service ends. After it none is set: a write of the store's or a run that
+ * ends late arms nothing anew.
  */
 export class HeldTimers implements Pick<Clock, "after"> {
 	readonly #running = new Set<() => void>();

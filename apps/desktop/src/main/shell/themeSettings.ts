@@ -1,8 +1,4 @@
-/**
- * Appearance's colour themes, behind the Settings window: every theme
- * `[appearance] theme` can name (Theme: Preview… to try them on is the
- * command `preview_color_theme`, which Settings' button runs).
- */
+/** Every theme `[appearance] theme` can name, for the Settings window. */
 
 import type { SettingsThemesWire } from "../../ipc/settings.js";
 import type { SettingsThemesHost } from "./settingsWindow.js";

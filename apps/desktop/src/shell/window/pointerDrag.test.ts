@@ -7,7 +7,7 @@
 
 import { fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { followDrag } from "./pointerDrag";
+import { followDrag, takesHold } from "./pointerDrag";
 
 const pressed = vi.fn();
 const moved = vi.fn();
@@ -96,4 +96,11 @@ it("a drag given up whose release is never heard takes no click of the next pres
   up();
   fireEvent.click(button, { detail: 1 });
   expect(pressed).toHaveBeenCalledTimes(1);
+});
+
+it("a press takes hold with the main button of the pointer that leads", () => {
+  const press = { button: 0, isPrimary: true, ctrlKey: false };
+  expect(takesHold(press)).toBe(true);
+  expect(takesHold({ ...press, button: 2 })).toBe(false);
+  expect(takesHold({ ...press, isPrimary: false })).toBe(false);
 });

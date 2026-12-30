@@ -1,10 +1,3 @@
-/**
- * Curswant is measured by the command that needs it, never where cursors
- * are put (`Engine.placesToSet`, as Vim's `w_set_curswant`): a window can
- * start in a page that is not laid out (a hidden Editor made again), where
- * nothing can be measured (`ViewGeometry` throws), and it is no anomaly.
- */
-
 import { afterEach, describe, it, vi } from "vitest";
 import { FakeView } from "./fakeView.testKit";
 import { vim } from "./vim.testKit";

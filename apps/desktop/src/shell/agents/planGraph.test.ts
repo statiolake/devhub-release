@@ -1,12 +1,18 @@
-import { aGateWire, aTaskAgentWire } from "../../ipc/orchestratorBoard.testKit";
-import { gateRef, type NodeText, nodeText } from "../../model/plan";
-import { anAgentId } from "../../model/ids.testKit";
 import {
-  taskId,
-  type TaskId,
-  type GateId,
-  gateId,
-} from "../../model/orchestrationIds";
+  aGateWire,
+  aTaskAgentWire,
+  aPlanNodeWire,
+} from "../../ipc/orchestratorBoard.testKit";
+import { gateRef, nodeKey } from "../../model/plan";
+import {
+  aGateId,
+  anAgentId,
+  aTaskId,
+  numberOf,
+  aNode,
+  aMarkedNode,
+} from "../../model/ids.testKit";
+import type { TaskId, GateId } from "../../model/ids";
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_BOARD,
@@ -16,31 +22,38 @@ import {
 import {
   NODE_HEIGHT,
   NODE_WIDTH,
+  type GraphNode,
   planGraph,
   type PlanGraph,
 } from "./planGraph";
 import { askingTask, taskWire, type TaskOverrides } from "./task.fixture";
 
-const after = (ref: NodeText, satisfied = false) => ({
-  ref,
-  kind: ref.startsWith("t") ? ("task" as const) : ("gate" as const),
-  satisfied,
-  short: ref,
-  words: ref,
-});
+/** A node as the tests name it: `t1`, `g2`. */
+type Name = `${"t" | "g"}${number}`;
+
+const nameOf = ({ ref }: Pick<GraphNode, "ref">): Name =>
+  ref.kind === "task" ? `t${numberOf(ref.id)}` : `g${numberOf(ref.id)}`;
+
+const keyOf = (name: Name) => nodeKey(aNode(name));
+
+const nodeIn = (drawn: PlanGraph, name: Name) =>
+  drawn.nodes.find((one) => one.key === keyOf(name))!;
+
+const after = (name: Name) =>
+  aPlanNodeWire({ ref: aNode(name), short: name, words: name });
 
 function task(
   id: TaskId,
-  preds: NodeText[] = [],
+  preds: Name[] = [],
   patch: TaskOverrides = {},
 ): TaskWire {
   return taskWire({
     id,
-    title: `T${String(id)}`,
+    title: `T${String(numberOf(id))}`,
     ...(preds.length === 0 ? {} : { state: "waiting" as const }),
     ...patch,
     plan: {
-      after: preds.map((one) => after(one)),
+      after: preds.map(after),
       before: [],
       ...patch.plan,
     },
@@ -49,12 +62,12 @@ function task(
 
 function gate(
   id: GateId,
-  preds: NodeText[] = [],
+  preds: Name[] = [],
   patch: Partial<GateWire> = {},
 ): GateWire {
   return aGateWire({
     id,
-    ref: nodeText(gateRef(id)),
+    ref: gateRef(id),
     state: preds.length === 0 ? "open" : "waiting",
     conditions: [
       {
@@ -64,7 +77,7 @@ function gate(
       },
     ],
     by: "upstream maintainer",
-    after: preds,
+    after: preds.map(aMarkedNode),
     ...patch,
   });
 }
@@ -82,7 +95,7 @@ function graph(
     ],
     plan: {
       gates,
-      run: { running: [], limit: 5, order: order.map(taskId) },
+      run: { running: [], limit: 5, order: order.map(aTaskId) },
     },
   });
 }
@@ -91,11 +104,11 @@ it("draws a node a quarter wider than the 208 it was", () => {
   expect(NODE_WIDTH).toBeGreaterThanOrEqual(256);
 });
 
-/** How many pairs of lines cross between two adjacent layers. */
+/** Of two adjacent layers. */
 function crossings(graph: PlanGraph): number {
-  const byRef = new Map(graph.nodes.map((one) => [one.ref, one]));
+  const byKey = new Map(graph.nodes.map((one) => [one.key, one]));
   const spans = graph.edges
-    .map((edge) => ({ from: byRef.get(edge.from)!, to: byRef.get(edge.to)! }))
+    .map((edge) => ({ from: byKey.get(edge.from)!, to: byKey.get(edge.to)! }))
     .filter((one) => one.to.layer === one.from.layer + 1);
   let count = 0;
   for (let i = 0; i < spans.length; i += 1)
@@ -112,28 +125,26 @@ function crossings(graph: PlanGraph): number {
 describe("the plan's diagram", () => {
   it("puts the roots in the first column and each node at its longest path from a root, a join right of the deeper of what it waits on", () => {
     const drawn = graph([
-      task(taskId(1)),
-      task(taskId(2), ["t1"]),
-      task(taskId(3), ["t2"]),
-      task(taskId(4), ["t1", "t3"]),
+      task(aTaskId(1)),
+      task(aTaskId(2), ["t1"]),
+      task(aTaskId(3), ["t2"]),
+      task(aTaskId(4), ["t1", "t3"]),
     ]);
     const layer = Object.fromEntries(
-      drawn.nodes.map((one) => [one.ref, one.layer]),
+      drawn.nodes.map((one) => [nameOf(one), one.layer]),
     );
     expect(layer).toEqual({ t1: 0, t2: 1, t3: 2, t4: 3 });
-    expect(drawn.edges.map((one) => `${one.from}>${one.to}`).sort()).toEqual([
-      "t1>t2",
-      "t1>t4",
-      "t2>t3",
-      "t3>t4",
-    ]);
-    // Layers go across the page, left to right, each column top-aligned.
-    const at = (ref: string) => drawn.nodes.find((one) => one.ref === ref)!;
+    const names = new Map(drawn.nodes.map((one) => [one.key, nameOf(one)]));
+    expect(
+      drawn.edges
+        .map((one) => `${names.get(one.from)!}>${names.get(one.to)!}`)
+        .sort(),
+    ).toEqual(["t1>t2", "t1>t4", "t2>t3", "t3>t4"]);
+    const at = (name: Name) => nodeIn(drawn, name);
     expect(at("t2").x - at("t1").x).toBeGreaterThan(NODE_WIDTH);
     expect(at("t2").y).toBe(at("t1").y);
-    // Lines leave the right side and enter the left side.
     const line = drawn.edges.find(
-      (one) => one.from === "t1" && one.to === "t2",
+      (one) => one.from === keyOf("t1") && one.to === keyOf("t2"),
     )!;
     const [start, end] = [sample(line.path)[0]!, sample(line.path).at(-1)!];
     expect(start[0]).toBe(at("t1").x + NODE_WIDTH);
@@ -144,34 +155,34 @@ describe("the plan's diagram", () => {
   it("stacks the roots top to bottom: the tasks in the plan order, then the gates", () => {
     const drawn = graph(
       [
-        task(taskId(1)),
-        task(taskId(2)),
-        task(taskId(3)),
-        task(taskId(4)),
-        task(taskId(5), ["g7"]),
-        task(taskId(6), ["t2"]),
+        task(aTaskId(1)),
+        task(aTaskId(2)),
+        task(aTaskId(3)),
+        task(aTaskId(4)),
+        task(aTaskId(5), ["g7"]),
+        task(aTaskId(6), ["t2"]),
       ],
-      [gate(gateId(7))],
+      [gate(aGateId(7))],
       [3, 5, 1, 2, 6, 4],
     );
     const roots = drawn.nodes
       .filter((one) => one.layer === 0)
       .sort((a, b) => a.y - b.y)
-      .map((one) => one.ref);
-    // The tasks first, in the plan order; the gates below.
+      .map(nameOf);
     expect(roots).toEqual(["t3", "t1", "t2", "t4", "g7"]);
-    // The roots keep the order through the sweeps: re-ordering moves them.
     const again = graph(
-      [task(taskId(1)), task(taskId(2)), task(taskId(3))],
+      [task(aTaskId(1)), task(aTaskId(2)), task(aTaskId(3))],
       [],
       [2, 3, 1],
-    ).nodes.map((one) => one.ref);
+    ).nodes.map(nameOf);
     expect(again).toEqual(["t2", "t3", "t1"]);
   });
 
   it("leaves done tasks out (a met gate is deleted from the plan), and what waited only on them is a root", () => {
-    const drawn = graph([task(taskId(2), ["t1", "g1"])], []);
-    expect(drawn.nodes.map((one) => [one.ref, one.layer])).toEqual([["t2", 0]]);
+    const drawn = graph([task(aTaskId(2), ["t1", "g1"])], []);
+    expect(drawn.nodes.map((one) => [nameOf(one), one.layer])).toEqual([
+      ["t2", 0],
+    ]);
     expect(drawn.edges).toEqual([]);
   });
 
@@ -179,8 +190,8 @@ describe("the plan's diagram", () => {
     const drawn = planGraph({
       ...EMPTY_BOARD,
       tasks: [
-        askingTask(taskId(5)),
-        task(taskId(6), [], {
+        askingTask(aTaskId(5)),
+        task(aTaskId(6), [], {
           agents: [
             aTaskAgentWire({
               agentId: anAgentId("a"),
@@ -190,60 +201,47 @@ describe("the plan's diagram", () => {
             }),
           ],
         }),
-        task(taskId(7), [], {
+        task(aTaskId(7), [], {
           plan: { after: [], before: [] },
         }),
-        task(taskId(8), [], {
+        task(aTaskId(8), [], {
           plan: { after: [], before: [] },
         }),
-        task(taskId(9), ["g2"], {
-          plan: {
-            after: [after("g2")],
-            before: [],
-            risk: "late",
-          },
+        task(aTaskId(9), ["g2"], {
+          plan: { after: [after("g2")], before: [] },
         }),
       ],
-      plan: { gates: [gate(gateId(2), [], { stalled: true })] },
+      plan: { gates: [gate(aGateId(2), [])] },
     });
-    const node = (ref: string) => drawn.nodes.find((one) => one.ref === ref)!;
+    const node = (name: Name) => nodeIn(drawn, name);
     expect(node("t5").state).toBe("answer");
     expect(node("t6").state).toBe("processing");
-    expect(node("t7")).toMatchObject({ state: "checking", stalled: false });
-    expect(node("t9")).toMatchObject({
-      state: "waiting",
-      risk: "late",
-      layer: 1,
-    });
+    expect(node("t7").state).toBe("checking");
+    expect(node("t9")).toMatchObject({ state: "waiting", layer: 1 });
     expect(node("g2")).toMatchObject({
       state: "gate",
       by: "upstream maintainer",
-      stalled: true,
       layer: 0,
     });
-    // A task with no deadline is a root like any other, with no risk; the
-    // gates below the tasks.
-    expect(node("t8")).toMatchObject({ layer: 0 });
-    expect(node("t8").risk).toBeUndefined();
+    expect(node("t8").layer).toBe(0);
     const roots = drawn.nodes
       .filter((one) => one.layer === 0)
       .sort((a, b) => a.y - b.y)
-      .map((one) => one.ref);
+      .map(nameOf);
     expect(roots.slice(-2)).toEqual(["t8", "g2"]);
   });
 
   it("orders each layer by the barycenter of what it hangs from, so lines do not cross needlessly", () => {
-    // Children listed against their parents' order: 13 under 1, 12 under 2.
+    // Listed against their parents' order: 13 is under 1, 12 under 2.
     const drawn = graph([
-      task(taskId(1)),
-      task(taskId(2)),
-      task(taskId(12), ["t2"]),
-      task(taskId(13), ["t1"]),
-      task(taskId(20), ["t12", "t13"]),
+      task(aTaskId(1)),
+      task(aTaskId(2)),
+      task(aTaskId(12), ["t2"]),
+      task(aTaskId(13), ["t1"]),
+      task(aTaskId(20), ["t12", "t13"]),
     ]);
     expect(crossings(drawn)).toBe(0);
-    const order = (ref: string) =>
-      drawn.nodes.find((one) => one.ref === ref)!.order;
+    const order = (name: Name) => nodeIn(drawn, name).order;
     expect(order("t13")).toBeLessThan(order("t12"));
   });
 
@@ -253,16 +251,16 @@ describe("the plan's diagram", () => {
 
   it("brings each line into a join at a point of its own, in the order of where they come from", () => {
     const drawn = graph([
-      task(taskId(1)),
-      task(taskId(2)),
-      task(taskId(3)),
-      task(taskId(4), ["t1", "t2", "t3"]),
+      task(aTaskId(1)),
+      task(aTaskId(2)),
+      task(aTaskId(3)),
+      task(aTaskId(4), ["t1", "t2", "t3"]),
     ]);
-    const end = (from: string) => {
-      const path = drawn.edges.find((one) => one.from === from)!.path;
+    const end = (from: Name) => {
+      const path = drawn.edges.find((one) => one.from === keyOf(from))!.path;
       return Number(/(\S+)$/u.exec(path)![1]);
     };
-    const ys = ["t1", "t2", "t3"].map(end);
+    const ys = (["t1", "t2", "t3"] as const).map(end);
     expect(new Set(ys).size).toBe(3);
     expect([...ys].sort((a, b) => a - b)).toEqual(ys);
   });
@@ -271,29 +269,27 @@ describe("the plan's diagram", () => {
     // 18 → 21 passes 23's layer, 17 → 20 and the gates' lines too.
     const drawn = graph(
       [
-        task(taskId(15)),
-        task(taskId(16)),
-        task(taskId(17)),
-        task(taskId(24)),
-        task(taskId(18), ["t15", "g4"]),
-        task(taskId(19), ["t16", "g5"]),
-        task(taskId(20), ["t17"]),
-        task(taskId(23), ["t18", "t24"]),
-        task(taskId(21), ["t18", "t19", "t23"]),
-        task(taskId(25), ["t15", "t21"]),
+        task(aTaskId(15)),
+        task(aTaskId(16)),
+        task(aTaskId(17)),
+        task(aTaskId(24)),
+        task(aTaskId(18), ["t15", "g4"]),
+        task(aTaskId(19), ["t16", "g5"]),
+        task(aTaskId(20), ["t17"]),
+        task(aTaskId(23), ["t18", "t24"]),
+        task(aTaskId(21), ["t18", "t19", "t23"]),
+        task(aTaskId(25), ["t15", "t21"]),
       ],
-      [gate(gateId(4), ["t15"]), gate(gateId(5))],
+      [gate(aGateId(4), ["t15"]), gate(aGateId(5))],
     );
     const boxes = drawn.nodes;
-    // The roots: the tasks, then the gates. The other columns are free.
     expect(
       boxes
         .filter((one) => one.layer === 0)
         .sort((a, b) => a.y - b.y)
-        .map((one) => one.ref[0])
+        .map((one) => nameOf(one)[0])
         .join(""),
     ).toMatch(/^t+g+$/u);
-    // No two nodes of a column overlap, with the gap between them.
     for (const layer of new Set(boxes.map((one) => one.layer))) {
       const ys = boxes
         .filter((one) => one.layer === layer)
@@ -305,7 +301,7 @@ describe("the plan's diagram", () => {
     for (const edge of drawn.edges)
       for (const [x, y] of sample(edge.path))
         for (const box of boxes) {
-          if (box.ref === edge.from || box.ref === edge.to) continue;
+          if (box.key === edge.from || box.key === edge.to) continue;
           const inside =
             x > box.x + 0.5 &&
             x < box.x + NODE_WIDTH - 0.5 &&
@@ -313,7 +309,7 @@ describe("the plan's diagram", () => {
             y < box.y + NODE_HEIGHT - 0.5;
           expect({
             edge: `${edge.from}>${edge.to}`,
-            through: inside ? box.ref : null,
+            through: inside ? box.key : null,
           }).toEqual({
             edge: `${edge.from}>${edge.to}`,
             through: null,
@@ -323,14 +319,14 @@ describe("the plan's diagram", () => {
 });
 
 describe("the diagram's coordinates", () => {
-  const y = (drawn: ReturnType<typeof graph>, ref: string) =>
-    drawn.nodes.find((one) => one.ref === ref)!.y;
+  const y = (drawn: ReturnType<typeof graph>, name: Name) =>
+    nodeIn(drawn, name).y;
 
   it("lays a chain out at one height: its lines straight across", () => {
     const drawn = graph([
-      task(taskId(1)),
-      task(taskId(2), ["t1"]),
-      task(taskId(3), ["t2"]),
+      task(aTaskId(1)),
+      task(aTaskId(2), ["t1"]),
+      task(aTaskId(3), ["t2"]),
     ]);
     expect(y(drawn, "t2")).toBe(y(drawn, "t1"));
     expect(y(drawn, "t3")).toBe(y(drawn, "t1"));
@@ -342,11 +338,11 @@ describe("the diagram's coordinates", () => {
 
   it("puts a root's two children around its height, apart, rather than packed at the top", () => {
     const drawn = graph([
-      task(taskId(1)),
-      task(taskId(2)),
-      task(taskId(3)),
-      task(taskId(4), ["t2"]),
-      task(taskId(5), ["t2"]),
+      task(aTaskId(1)),
+      task(aTaskId(2)),
+      task(aTaskId(3)),
+      task(aTaskId(4), ["t2"]),
+      task(aTaskId(5), ["t2"]),
     ]);
     const root = y(drawn, "t2") + NODE_HEIGHT / 2;
     const [a, b] = [y(drawn, "t4"), y(drawn, "t5")].sort((p, q) => p - q);
@@ -358,8 +354,8 @@ describe("the diagram's coordinates", () => {
     const drawn = planGraph({
       ...EMPTY_BOARD,
       tasks: [
-        askingTask(taskId(3), { plan: { after: [], before: [] } }),
-        task(taskId(1), [], {
+        askingTask(aTaskId(3), { plan: { after: [], before: [] } }),
+        task(aTaskId(1), [], {
           agents: [
             aTaskAgentWire({
               agentId: anAgentId("a"),
@@ -369,34 +365,34 @@ describe("the diagram's coordinates", () => {
             }),
           ],
         }),
-        task(taskId(2), [], {
+        task(aTaskId(2), [], {
           plan: {
             after: [],
             before: [],
           },
         }),
-        task(taskId(4), ["g8"]),
-        task(taskId(5), ["g9"]),
+        task(aTaskId(4), ["g8"]),
+        task(aTaskId(5), ["g9"]),
       ],
       plan: {
-        gates: [gate(gateId(8)), gate(gateId(9))],
+        gates: [gate(aGateId(8)), gate(aGateId(9))],
         run: {
-          running: [taskId(1)],
+          running: [aTaskId(1)],
           limit: 5,
-          order: [2, 5, 3, 1, 4].map(taskId),
+          order: [2, 5, 3, 1, 4].map(aTaskId),
         },
       },
     });
     const roots = drawn.nodes
       .filter((one) => one.layer === 0)
       .sort((a, b) => a.y - b.y)
-      .map((one) => one.ref);
-    // Tasks by their place in the order; g9 holds #5 (2nd), g8 holds #4 (5th).
+      .map(nameOf);
+    // g9 holds #5 (2nd), g8 holds #4 (5th).
     expect(roots).toEqual(["t2", "t3", "t1", "g9", "g8"]);
   });
 });
 
-/** Points along an SVG path of M, L and C commands. */
+/** Of M, L and C commands. */
 function sample(path: string): [number, number][] {
   const tokens = path.split(/[\s,]+/u).filter((one) => one !== "");
   const points: [number, number][] = [];

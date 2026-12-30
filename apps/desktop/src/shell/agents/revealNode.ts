@@ -1,25 +1,10 @@
 /**
- * Going to a node of the diagram from a control that names it — a count in
- * the header, an "↓ N more needs answer" mark at an edge — so the person sees
- * where they were taken and which card it is (`docs/orchestrator.md`, "The
- * screen"; `docs/motion.md`):
+ * Going to a node of the diagram from a control that names it
+ * (`docs/orchestrator.md`, "Going to a node").
  *
- * 1. **The keys go on it**, at once: input never waits for a motion.
- * 2. **The diagram's scroll box glides to it** when it is not wholly shown
- *    under the counts bar: its middle is brought to the middle of what the
- *    pane shows there, as near as the scroll range allows, over
- *    `revealMs(distance)` on `--ease-standard` (a thing moving from one
- *    place to another). It is the real `scrollTop`/`scrollLeft`, set every
- *    frame and landing on the target exactly, so everything that reads the
- *    scroll (the off-screen marks) follows it. A wheel, a press or a key in
- *    the pane lets go of it where it is: the person's own scroll wins.
- * 3. **On arrival it beats once**: `data-beat` on the node, which
- *    `planGraph.css` draws as one pulse, well past the answer's ripple,
- *    and a brief accent edge and glow; the attribute goes when that ends,
- *    so the next arrival beats again.
- *
- * Under Reduce Motion the scroll lands at once and the beat is the edge and
- * the glow alone, with no scale — the same attribute, the same ending.
+ * What glides is the real `scrollTop`/`scrollLeft`, set every frame and landing
+ * on the target exactly, so everything that reads the scroll (the off-screen
+ * marks) follows it.
  *
  * One glide per pane at a time: a second jump takes over from wherever the
  * first has the scroll.
@@ -33,13 +18,10 @@ import { motionCurve, motionMs, STILL_PX } from "../motion";
 import { reducedMotion } from "../reducedMotion";
 import { PERSON_ACTS } from "../personActs";
 
-/** The longest glide; the shortest is `--motion-slow`. */
+/** The shortest is `--motion-slow`. */
 const REVEAL_MAX_MS = 480;
 
-/**
- * How long the glide over `distance` px takes: a hop is quick, a long pan
- * a little longer, never long enough to wait on.
- */
+/** Never long enough to wait on. */
 export function revealMs(distance: number): number {
   return Math.min(REVEAL_MAX_MS, motionMs("--motion-slow") + distance / 8);
 }
@@ -47,7 +29,6 @@ export function revealMs(distance: number): number {
 /** The animation whose end ends the beat, in both motions (planGraph.css). */
 export const ARRIVE_ANIMATION = "orchestrator-node-arrive-light";
 
-/** What the pane shows, in its own pixels: the counts bar lies over it and takes no band from it (`GraphSummary`). */
 export function shownBox(pane: HTMLElement): Edges {
   const { left, top } = ownBox(pane);
   return {
@@ -63,7 +44,7 @@ interface Scroll {
   readonly top: number;
 }
 
-/** Where the scroll box puts `node` in the middle of what it shows. */
+/** Undefined: it is wholly shown. */
 function targetOf(pane: HTMLElement, node: HTMLElement): Scroll | undefined {
   const shown = shownBox(pane);
   const rect = ownBox(node);
@@ -86,10 +67,9 @@ function targetOf(pane: HTMLElement, node: HTMLElement): Scroll | undefined {
   };
 }
 
-/** The glide running in each pane, to let go of. */
+/** What lets go of the glide running in each pane. */
 const running = new WeakMap<HTMLElement, () => void>();
 
-/** The node beats once: set anew, so a beat running starts over. */
 function beat(node: HTMLElement) {
   node.removeAttribute("data-beat");
   // Read the layout so the removal is seen and the animation starts again.
@@ -104,7 +84,6 @@ function beat(node: HTMLElement) {
   node.addEventListener("animationend", end);
 }
 
-/** Puts the keys on `node`, brings it into view in `pane`, and beats it. */
 export function revealNode(pane: HTMLElement, node: HTMLElement): void {
   running.get(pane)?.();
   node.focus({ preventScroll: true });

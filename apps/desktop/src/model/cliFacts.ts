@@ -2,7 +2,7 @@
  * What a profile's CLI says of its own work, by its kind: for whoever has to
  * know it of an Agent whose conversation has no session yet, or of a member
  * known by its kind alone. What a session itself says of its CLI is in
- * `SessionFacts`. A kind that is added says all of it here.
+ * `SessionFacts`.
  */
 
 import type { AgentProfileKind } from "./agentProfile.js";

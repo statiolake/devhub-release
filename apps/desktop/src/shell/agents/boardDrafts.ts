@@ -75,9 +75,8 @@ export function useBoardDrafts(): boolean {
 }
 
 /**
- * The field of the draft holds `words`: told to main (`useDraftReport`). The
- * words it is first drawn with are the book's, which main has. `take`: it
- * holds these now (`Elsewhere`).
+ * Tells main what the field of the draft holds (`useDraftReport`). The words it
+ * is first drawn with are the book's, which main has.
  */
 export function useBoardDraft(
   of: BoardDraftFor,

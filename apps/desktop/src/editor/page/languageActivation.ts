@@ -1,10 +1,8 @@
 /**
- * An extension's `language:<id>` activation (`docs/extensions.md`,
- * "Activation and processes"): the Editor page tells the broker each
- * language it has a file buffer of, once per port to the UI host
- * (`ext/activate`), and the broker starts the parts that event activates.
- * A new port (the UI host started again) is told the languages of the
- * buffers open then. A part that does not start is said.
+ * An extension's `language:<id>` activation (`docs/extensions.md`, "Activation
+ * and processes"): each language is told once per port to the UI host, and a
+ * new port (the UI host started again) is told the languages of the buffers
+ * open then.
  */
 
 import { isOpen, type RpcPeer } from "../../ipc/extensionHost";
@@ -14,9 +12,7 @@ import { LANGUAGE_ID } from "../../model/settingLayers";
 export class LanguageActivation {
   readonly #failed: (text: string) => void;
   #rpc: RpcPeer | undefined;
-  /** The languages of the buffers open now. */
   #open: readonly string[] = [];
-  /** The languages told on `#rpc`. */
   readonly #told = new Set<string>();
 
   /** `failed`: a part the event activates did not start, in a sentence. */
@@ -24,14 +20,12 @@ export class LanguageActivation {
     this.#failed = failed;
   }
 
-  /** A new port to the UI host (its broker). */
   connect(rpc: RpcPeer): void {
     this.#rpc = rpc;
     this.#told.clear();
     this.#tell();
   }
 
-  /** The languages of the file buffers the Editor has now. */
   languages(ids: Iterable<string>): void {
     this.#open = [...new Set(ids)].filter((id) => LANGUAGE_ID.test(id));
     this.#tell();

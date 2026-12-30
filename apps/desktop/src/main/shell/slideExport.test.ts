@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
+import { ownTemporaryPlace } from "../temporaryFolder.js";
 
 vi.mock("../electron.js", () => ({ electron: {} }));
 
@@ -29,7 +31,6 @@ const DECK = {
 
 type Listener = (...args: unknown[]) => void;
 
-/** A window that records what it was told, and prints `PDF`. */
 function fakeWindow() {
 	const listeners = new Map<string, Listener>();
 	let beforeRequest: Listener | undefined;
@@ -169,6 +170,8 @@ describe("the window a deck is printed in", () => {
 
 describe("saving a deck as a PDF", () => {
 	it("asks where, prints the slides at their size, writes and cleans up", async () => {
+		// A Mac's own folder has a space in its path.
+		ownTemporaryPlace(makeTempDir("devhub Application Support "));
 		const { host: h, state, files, dialogs } = host("/Users/me/Atlas pitch");
 		const path = await saveSlidesPdf(h, DECK);
 		expect(path).toBe("/Users/me/Atlas pitch.pdf");
@@ -225,7 +228,7 @@ describe("saving slides as images", () => {
 		expect(yes.asked).toEqual([
 			"「deck-01.png」など 2 個のファイルがすでにあります。置き換えますか？",
 		]);
-		// Refused, the dialog comes again; given up, nothing is written.
+		// The dialog comes again after a refusal, and is given up.
 		const no = host("/tmp/out/deck.png", { there, answers: [1, -1] });
 		expect(await saveSlideImages(no.host, slides)).toEqual([]);
 		expect(no.dialogs).toHaveLength(2);

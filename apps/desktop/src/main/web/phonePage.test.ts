@@ -1,17 +1,8 @@
-/**
- * The page for a phone follows the settings while DevHub runs: turned on, off
- * and to another port by them, with nothing of the last one left listening.
- */
-
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { WebConfig } from "../../model/configTables/web.js";
 import { defaultConfig } from "../../model/config.js";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
 import type { SettingsListener } from "../shell/runningSettings.js";
 import { PhonePage, type PhonePageOptions } from "./phonePage.js";
 import { buildOf } from "./pageBuild.js";
@@ -19,8 +10,8 @@ import { WebSessions, webSessionsPath } from "./webSessions.js";
 import { Refusal } from "../../model/refusal.js";
 import { ANOTHER_BUILD, PAGE_BUILD } from "../../ipc/webWire.js";
 import type { TomlPath } from "../../model/tomlPath.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
-/** The settings DevHub runs on, changed by a test as the person changes them. */
 class Settings {
 	config = {
 		...defaultConfig(),
@@ -67,7 +58,6 @@ function phonePage(more: Partial<PhonePageOptions> = {}): PhonePage {
 	});
 }
 
-/** The address it answers on now. */
 async function served(): Promise<string> {
 	const { listening } = await page.state();
 	expect(listening?.addresses).toEqual(["127.0.0.1"]);
@@ -75,7 +65,7 @@ async function served(): Promise<string> {
 }
 
 beforeEach(() => {
-	directory = makeScratchDir("phone-page");
+	directory = makeTempDir("phone-page-");
 	mkdirSync(join(directory, "shell"));
 	writeFileSync(join(directory, "shell", "web.html"), PAGE);
 	settings = new Settings();
@@ -85,7 +75,6 @@ beforeEach(() => {
 
 afterEach(async () => {
 	await page.close();
-	removeScratchDir(directory);
 });
 
 describe("the page for a phone", () => {

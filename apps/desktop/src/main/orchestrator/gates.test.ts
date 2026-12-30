@@ -1,17 +1,15 @@
-import { aNode } from "../../model/ids.testKit.js";
+import { nodeIn } from "./taskStore.testKit.js";
+import { reread } from "../../model/tasksStorage/stored.testKit.js";
 import { itemAt, pullState, knownItem } from "../../model/github.testKit.js";
 import type { KnownItem } from "../../model/github.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
+import type { TaskId } from "../../model/ids.js";
 import { readTasksFile } from "../../model/tasksStorage/read.js";
 import { tasksIn } from "../../ipc/orchestratorBoard.testKit.js";
 import { describe, expect, it } from "vitest";
 import { TaskStore } from "./taskStore.js";
 import { taskRef } from "../../model/plan.js";
 import type { GateTerm } from "../../model/gateTerms.js";
-import {
-	tasksFromJson,
-	tasksJson,
-} from "../../model/tasksStorage/current/file.js";
+import { storedFile } from "../../model/tasksStorage/stored.testKit.js";
 import {
 	filed,
 	ISSUE_URL,
@@ -26,13 +24,23 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 	it("makes a task after another wait until it is done, then says what freed it as task.idle's onset", async () => {
 		const run = world();
 		const api = run.service.tasks.newTask({ title: "API" });
-		const ui = run.service.tasks.newTask({ title: "UI", after: [aNode("t1")] });
+		const ui = run.service.tasks.newTask({
+			title: "UI",
+			after: [taskRef(api.id)],
+		});
 		expect(filed(run.service, ui.id)).toBe("waiting");
 		expect(
 			tasksIn(run.service.board.wire(), "waiting").map((one) => one.id),
 		).toEqual([ui.id]);
 		expect(run.service.board.taskWire(ui).plan).toMatchObject({
-			after: [{ ref: "t1", kind: "task", satisfied: false, short: "%1 の後" }],
+			after: [
+				{
+					ref: taskRef(api.id),
+					mark: "%1",
+					satisfied: false,
+					short: "%1 の後",
+				},
+			],
 		});
 		closeInStore(run, api.id, "済み");
 		expect(filed(run.service, ui.id)).toBe("in_progress");
@@ -41,16 +49,18 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 		run.later(61_000);
 		// Freed with nobody on it: the loop asked the leader for a member.
 		expect(run.service.states.all().get(ui.id)?.kind).toBe("checking");
-		expect(run.sent.join("\n")).toContain(`[task.notice] %${String(ui.id)}`);
+		expect(run.sent.join("\n")).toContain(
+			`[task.notice] %${String(ui.number)}`,
+		);
 	});
 
 	it("refuses a cycle when the edge is registered", async () => {
 		const run = world();
 		run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.newTask({ title: "B", after: [aNode("t1")] });
+		run.service.tasks.newTask({ title: "B", after: [nodeIn(run.store)("t1")] });
 		expect(() => {
 			run.store.addEdges(
-				[{ from: aNode("t2"), to: aNode("t1") }],
+				[{ from: nodeIn(run.store)("t2"), to: nodeIn(run.store)("t1") }],
 				run.clock.now(),
 			);
 		}).toThrow(/%2 の後に %1 を置くと循環になります: %1 → %2 → %1/u);
@@ -67,7 +77,7 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 			run.service.gates.newGate({
 				conditions: [condition],
 				by: undefined,
-				before: [aNode("t1")],
+				before: [nodeIn(run.store)("t1")],
 			}),
 		).toThrow(/ゲートには満たす者を付けてください/u);
 		expect(() =>
@@ -81,7 +91,7 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 		const timed = run.service.gates.newGate({
 			conditions: [{ kind: "time", at: run.clock.now() + H }],
 			by: undefined,
-			before: [aNode("t1")],
+			before: [nodeIn(run.store)("t1")],
 		});
 		expect(timed.by).toEqual({ kind: "clock" });
 	});
@@ -104,12 +114,14 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 		run.service.observe();
 		// Gone from the plan: its task has nothing before it.
 		expect(run.service.gates.all().map((one) => one.id)).not.toContain(gate.id);
-		expect(run.service.tasks.plan().preds(taskRef(task.id))).toEqual([]);
+		expect(
+			run.service.tasks.plan().preds(taskRef(run.store.tasks()[0]!.id)),
+		).toEqual([]);
 		expect(filed(run.service, task.id)).toBe("in_progress");
 		// Its record, on the file.
 		expect(run.store.file.emptiedGates).toMatchObject([
 			{
-				gate: gate.id,
+				gateId: gate.id,
 				how: "changed acme/app#123 https://github.com/acme/app/issues/123: Issue #123: 状態 open→closed",
 			},
 		]);
@@ -134,10 +146,11 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 		});
 		run.service.gates.passGate(one.id, "OK が来た");
 		expect(filed(run.service, task.id)).toBe("waiting");
-		expect(run.service.gates.all().map((gate) => gate.id)).toEqual([2]);
+		expect(run.service.gates.all().map((gate) => gate.number)).toEqual([2]);
 		expect(run.store.file.emptiedGates).toMatchObject([
 			{
-				gate: 1,
+				gateId: one.id,
+				number: 1,
 				words: "「Bob の承認」",
 				how: "リーダーが通した: OK が来た",
 			},
@@ -238,7 +251,7 @@ describe("a changed: gate: any change to an Issue or pull request meets it", () 
 			expect(run.service.gates.all()).toEqual([]);
 			expect(run.store.file.emptiedGates).toMatchObject([
 				{
-					gate: gate.id,
+					gateId: gate.id,
 					how: `changed acme/app#9 https://github.com/acme/app/pull/9: ${words}`,
 				},
 			]);
@@ -309,7 +322,7 @@ describe("a gate never watches a closed item", () => {
 			expect(run.service.gates.all()).toEqual([]);
 			expect(run.store.file.emptiedGates).toMatchObject([
 				{
-					gate: gate.id,
+					gateId: gate.id,
 					how: expect.stringMatching(
 						/は既にクローズ済み \((closed|merged)\) のためゲートを即座に解除/u,
 					),
@@ -330,22 +343,30 @@ describe("a gate never watches a closed item", () => {
 	});
 
 	it("of a kind that is gone, kept in a file from before: off the plan as it is read, with the reason", () => {
-		const before = world({ items: [pull("open")] });
-		const task = before.service.tasks.newTask({ title: "後続" });
-		gateOn(before, task.id, { kind: "changed", item: itemAt(PULL) });
-		const file = JSON.stringify(tasksJson(before.store.file)).replace(
-			'"kind":"changed"',
-			'"kind":"checks-passed"',
+		const read = readTasksFile(
+			storedFile(11, {
+				nextGate: 2,
+				gates: [
+					{
+						id: 1,
+						conditions: [{ kind: "checks-passed", item: PULL }],
+						by: { kind: "party", name: "human" },
+						createdAt: 1,
+					},
+				],
+				edges: [{ from: "g1", to: "t1" }],
+			}),
+			9,
 		);
-		expect(file).toContain('"kind":"checks-passed"');
-		const read = readTasksFile(JSON.parse(file), 9);
 		expect(read.said.join("\n")).toContain("は廃止された種類のゲート");
 		const run = world({
 			items: [pull("open")],
 			store: TaskStore.inMemory(read.file),
 		});
 		expect(run.service.gates.all()).toEqual([]);
-		expect(run.service.tasks.plan().preds(taskRef(task.id))).toEqual([]);
+		expect(
+			run.service.tasks.plan().preds(taskRef(run.store.tasks()[0]!.id)),
+		).toEqual([]);
 	});
 
 	it("waiting behind something else, or kept from before: met by the first read that finds it closed", () => {
@@ -370,9 +391,7 @@ describe("a gate never watches a closed item", () => {
 		gateOn(kept, later.id, { kind: "changed", item: itemAt(PULL) });
 		const again = world({
 			items: [pull("merged")],
-			store: TaskStore.inMemory(
-				tasksFromJson(JSON.parse(JSON.stringify(tasksJson(kept.store.file)))),
-			),
+			store: TaskStore.inMemory(reread(kept.store.file)),
 		});
 		again.service.observe();
 		expect(again.service.gates.all()).toEqual([]);

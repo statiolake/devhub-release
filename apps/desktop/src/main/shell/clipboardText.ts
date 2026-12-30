@@ -8,7 +8,6 @@ import { electron } from "../electron.js";
 import { MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_SAID } from "../cli/protocol.js";
 import { Refusal } from "../../model/refusal.js";
 
-/** The text there, never more than the socket carries (`MAX_CLIPBOARD_BYTES`). */
 export async function clipboardText(): Promise<string> {
 	const text = await electron.clipboard.readText();
 	if (Buffer.byteLength(text, "utf8") > MAX_CLIPBOARD_BYTES) {
@@ -20,10 +19,10 @@ export async function clipboardText(): Promise<string> {
 }
 
 /**
- * Put text a program copied there. Text that is there already is left as it
- * is, with whatever else the clipboard holds beside it (its HTML, a
- * picture): a paste that went round through a tmux buffer
- * (`refresh-client -l`, `docs/clipboard.md`) comes back as the same text.
+ * Text that is there already is left as it is, with whatever else the clipboard
+ * holds beside it (its HTML, a picture): a paste that went round through a tmux
+ * buffer (`refresh-client -l`, `docs/clipboard.md`) comes back as the same
+ * text.
  */
 export async function putClipboardText(text: string): Promise<void> {
 	if ((await electron.clipboard.readText()) === text) return;

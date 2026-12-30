@@ -2,17 +2,14 @@
  * The find bar's matches, painted: the CSS Custom Highlight API, which marks
  * ranges of text without touching the document React draws.
  *
- * A highlight is named in the stylesheet (`::highlight(find-match)`),
- * and a page holds one registry of them — while the Agents page may hold
- * several GUI conversations, each with its own find bar. So every bar owns
- * its own ranges here, and the two named highlights are the union of what
- * every bar has: its matches on view, and its current one.
+ * A page holds one registry of named highlights — while the Agents page may
+ * hold several GUI conversations, each with its own find bar. So every bar owns
+ * its own ranges here, and the two highlights are the union of what every bar
+ * has.
  */
 import { sameList } from "../../model/sameList";
 
-/** The matches on view of every open find bar. */
 export const MATCH_HIGHLIGHT = "find-match";
-/** Each open find bar's current match. */
 export const CURRENT_HIGHLIGHT = "find-match-current";
 
 interface Painted {
@@ -32,9 +29,8 @@ function registry(): HighlightRegistry {
 }
 
 /**
- * The two highlights, rebuilt from every bar's ranges, added one by one: a
- * list of any length is never spread into a call's arguments, whose number
- * the stack bounds.
+ * Added one by one: a list of any length is never spread into a call's
+ * arguments, whose number the stack bounds.
  */
 function repaint(): void {
   const highlights = registry();
@@ -48,7 +44,6 @@ function repaint(): void {
   highlights.set(CURRENT_HIGHLIGHT, current);
 }
 
-/** Whether two ranges cover the same text. */
 function same(one: Range | undefined, other: Range | undefined): boolean {
   if (one === undefined || other === undefined) return one === other;
   return (
@@ -81,7 +76,6 @@ export function paintMatches(
   repaint();
 }
 
-/** `owner`'s find bar closed, or went away: none of its matches are shown. */
 export function clearMatches(owner: object): void {
   if (!painted.delete(owner)) return;
   repaint();

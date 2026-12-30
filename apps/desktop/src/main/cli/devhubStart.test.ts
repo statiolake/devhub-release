@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DevhubStart, START_LIMIT_MS } from "./devhubStart.js";
 import { startedWith } from "./devhubStart.testKit.js";
 
-/** Somebody who waits: what they were told, and their leaving. */
 function waiter() {
 	const leaves = new AbortController();
 	const held = vi.fn<() => void>();

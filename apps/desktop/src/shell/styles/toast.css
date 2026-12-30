@@ -1,25 +1,7 @@
 /*
- * The notices: the app-wide stack, a window's own stack of its pages'
+ * The notices (`docs/design-language.md`, "Notice and notice history"): the
+ * app-wide stack (`toasts/ToastStack.tsx`), a window's own stack of its pages'
  * notices, and the notification history.
- *
- * A separate sheet because it is a separate surface: one notice, one set of
- * rules, nothing else in DevHub draws with them. Everything here is the
- * shell's own vocabulary — the raised material, the hairline, the 4px grid,
- * the 13/11 pair the rows use — because a notice is part of the workbench and
- * not a visitor to it.
- *
- * # Where it is
- *
- * Over every region of the window's document (`--z-toast`) and under a
- * dialog or a picker, whose answers it never covers (its time waits while
- * one stands, `autoHide.ts`), beside the browsers' live pages
- * (`toasts/besidePages.ts`; in the float layer, over a page that is then
- * its still, only where the window leaves no room), at the top right
- * of the window's body, the gutter in from the tab strip and the window's
- * edge: fixed to the window, so a notice arriving or leaving moves nothing
- * else. A notice is the float, 360 wide (`docs/design-language.md`).
- *
- * See `toasts/ToastStack.tsx`.
  */
 
 .toast-stack {
@@ -34,13 +16,10 @@
   align-items: stretch;
   gap: var(--space-2);
 }
-/* A window of its own says its pages' notices itself
-   (`pageNotices/PageNoticesHere.tsx`): in a row of their own under the page,
-   the inset in from the window's edges as the page's own card is. They stand
-   until what they say is mended, so they cover nothing: the page gives the
-   row its height from its foot, and what is above stays where it is. The
-   first notice is the lowest and the next ones come over it, so that none
-   moves the buttons of one that stands. */
+/*
+ * A window of its own says its pages' notices itself (`docs/page-notices.md`,
+ * "A document the person looks at instead of the window says its own").
+ */
 .page-with-notices {
   display: flex;
   height: 100%;
@@ -71,23 +50,20 @@
   gap: var(--space-2);
 }
 
-/* In the row it floats over nothing. */
 .page-notices-here > .toast {
   flex: none;
   animation: mac-arrive var(--motion-base) var(--ease-enter);
   box-shadow: 0 0 0 var(--hairline) var(--level-edge);
 }
 
-/* One notice. */
-/* A notice arrives as everything that arrives does (docs/motion.md): in its
-   final place, by the one arrival (`macos.css`), so nothing laid out around
-   it moves. */
 .toast-stack > .toast {
   animation: mac-arrive var(--motion-base) var(--ease-enter);
 }
 
-/* One there is no room for (`ToastStack.tsx`): laid out as wide as the stack,
-   so its height is known, and not seen. */
+/*
+ * One there is no room for: laid out as wide as the stack, so its height is
+ * known, and not seen.
+ */
 .toast-stack > [data-waiting] {
   position: absolute;
   top: 0;
@@ -101,7 +77,6 @@
   left: auto;
 }
 
-/* How many those are, under the ones that are seen. */
 .toast-counted {
   padding: var(--space-1) var(--space-3);
   align-self: flex-end;
@@ -109,11 +84,7 @@
   font-size: var(--text-small);
 }
 
-/* A notice's parts (`toasts/NoticeParts.tsx`), on screen and in the
-   notification history alike: the mark, the summary and what ends its line
-   (the close, or the time) on the first row; the detail under the summary;
-   the actions on a row of their own at the foot, ending at the right, so
-   the summary has the whole width and the buttons never squeeze it. */
+/* A notice's parts (`toasts/NoticeParts.tsx`). */
 .notice {
   display: grid;
   align-items: start;
@@ -131,18 +102,10 @@
      notice that has neither. The parts that are there space themselves. */
 }
 
-/* A notice takes its severity's colour in its mark only: no motion and no
-   edge differs by severity. */
-
-/* One that is leaving (its time ran out, or it was closed: the same) takes
-   nothing from the pointer or the keyboard while it fades
-   (`ToastStack.tsx`). */
 .toast[data-leaving] {
   pointer-events: none;
 }
 
-/* The notice's kind: its severity's codicon on the severity's wash, a
-   small rounded square. */
 .toast-mark {
   display: flex;
   width: var(--space-5);
@@ -154,9 +117,6 @@
   background: var(--severity-wash);
 }
 
-/* An info with nothing but its summary is one line: as narrow as its text,
-   the icon with no wash box, the summary at regular weight, the close under
-   the pointer. */
 .notice[data-quiet] {
   padding: var(--space-2) var(--space-3);
   column-gap: var(--space-2);
@@ -195,8 +155,6 @@
   text-wrap: pretty;
 }
 
-/* Why, and what to do, under the summary: secondary in weight because it
-   is secondary in what the reader needs. */
 .toast-detail {
   grid-area: detail;
   min-width: 0;
@@ -211,8 +169,6 @@
   text-wrap: pretty;
 }
 
-/* On screen a notice is a glance: its words end after so many lines, and the
-   notification history has them whole. So none is taller than the window. */
 .toast-stack > .toast > :is(.toast-summary, .toast-detail) {
   display: -webkit-box;
   overflow: hidden;
@@ -224,7 +180,7 @@
   -webkit-line-clamp: 6;
 }
 
-/* What copies the detail: quiet, its words on the detail's edge. */
+/* Its words stand on the detail's edge. */
 .toast-more {
   grid-area: more;
   display: flex;
@@ -234,35 +190,22 @@
   gap: var(--space-1);
 }
 
-/* What the person types beside the answers (`.masked-input`, fields.css). */
 .notice > .masked-input {
   grid-area: input;
   min-width: 0;
 }
 
-/* The actions are the one button (`.mac-button`), default ones: a notice
-   never has the keys, so it has no primary. The notice's own answer is the
-   last, at the right end. */
 .toast-actions {
   grid-area: actions;
   margin-top: var(--space-3);
 }
 
-/* The close button is the one icon button, on the summary's line. */
 .toast-close {
   grid-area: end;
   color: var(--tertiary);
 }
 
-/* The keyboard reaches every notice; where it is, is the one focus ring
-   (`tokens.css`, `:focus-visible`). */
-
-/*
- * The notification history (`picker/NotificationHistory.tsx`): the
- * bell's float, 360 wide as a notice is. A heading row with "clear all",
- * then every notice raised, parted by soft dividers, each the notice's own
- * parts with its time where the close was.
- */
+/* The notification history (`picker/NotificationHistory.tsx`). */
 .picker-layer > .picker.notice-history {
   width: var(--notice-width);
   max-width: calc(100vw - 2 * var(--space-2));
@@ -298,7 +241,6 @@
   border-top: var(--hairline) solid var(--line-soft);
 }
 
-/* Seen, its summary is regular; an unseen one keeps the notice's medium. */
 .notice-history-entry:not([data-unread]) > .toast-summary {
   font-weight: var(--weight-regular);
 }

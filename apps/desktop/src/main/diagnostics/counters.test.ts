@@ -1,19 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { HandClock } from "../../model/clock.testKit.js";
 import { ActivityCounters, COUNTER } from "./counters.js";
-
-/** A clock the test moves by hand, so a rate is an exact number. */
-function clockFrom(start: number): {
-	now: () => number;
-	advance: (ms: number) => void;
-} {
-	let value = start;
-	return {
-		now: () => value,
-		advance: (ms) => {
-			value += ms;
-		},
-	};
-}
 
 describe("ActivityCounters", () => {
 	it("reports nothing before anything has happened", () => {
@@ -22,7 +9,7 @@ describe("ActivityCounters", () => {
 	});
 
 	it("counts each name separately and reports a per-minute rate", () => {
-		const clock = clockFrom(1_000);
+		const clock = new HandClock(1_000);
 		const counters = new ActivityCounters(clock.now);
 		for (let i = 0; i < 60; i += 1) counters.record(COUNTER.process("tmux"));
 		counters.record(COUNTER.agentReconcileRound);
@@ -49,7 +36,7 @@ describe("ActivityCounters", () => {
 	});
 
 	it("does not reset itself, so two readers see the same totals", () => {
-		const clock = clockFrom(0);
+		const clock = new HandClock(0);
 		const counters = new ActivityCounters(clock.now);
 		counters.record(COUNTER.repositoryBranchRound);
 		clock.advance(60_000);

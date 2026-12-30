@@ -1,35 +1,31 @@
-/**
- * `devhub --tell secrets …`.
- */
-
 import { aLoginEntry } from "../../../secrets/logins.testKit.js";
 import { anAgentId } from "../../../../model/ids.testKit.js";
 import { Refusal } from "../../../../model/refusal.js";
-import { mkdtempSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { secretRef, type DevhubRef } from "../../../../model/secretRef.js";
 import { tellFromWords } from "../request.js";
 import { LoginBook } from "../../../secrets/logins.js";
 import { FileSecretStore } from "../../../secrets/secretStore.js";
 import { handedOut } from "../../../secrets/handedOut.js";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setup } from "../service.testKit.js";
 import { THIS_MACHINE } from "../../../../model/machineId.js";
+import { makeTempDir } from "../../../../model/temp.testKit.js";
 
 describe("devhub --tell secrets", () => {
 	const SECRET = "sk-ant-api03-not-a-real-key";
 
 	const KEY = "devhub://local/anthropic-api-key";
 
+	const loginBook = (dir = makeTempDir("dh-logins-")) =>
+		new LoginBook(join(dir, "logins.json"));
+
 	function withStore() {
 		const kept = new Map<string, string>();
 		const h = setup();
 		Object.assign(h.ports.secrets, {
 			credentials: {
-				book: new LoginBook(
-					join(mkdtempSync(join(tmpdir(), "dh-logins-")), "logins.json"),
-				),
+				book: loginBook(),
 			},
 			store: {
 				label: "file",
@@ -122,9 +118,7 @@ describe("devhub --tell secrets", () => {
 			service.run({ verb: "secrets-set", ref: KEY, value: "abc\n" }, undefined),
 		).rejects.toThrow("伏せ字にできません");
 		expect(kept.size).toBe(0);
-		const book = new LoginBook(
-			join(mkdtempSync(join(tmpdir(), "dh-logins-")), "logins.json"),
-		);
+		const book = loginBook();
 		Object.assign(ports.secrets, {
 			credentials: { book, sources: () => ["devhub://web"] },
 		});
@@ -142,8 +136,8 @@ describe("devhub --tell secrets", () => {
 
 	it("adds, edits, lists and removes a login: the password goes to the store, and is never said", async () => {
 		const { service, ports, kept } = withStore();
-		const dir = mkdtempSync(join(tmpdir(), "dh-logins-"));
-		const book = new LoginBook(join(dir, "logins.json"));
+		const dir = makeTempDir("dh-logins-");
+		const book = loginBook(dir);
 		Object.assign(ports.secrets, {
 			credentials: {
 				book,
@@ -176,7 +170,7 @@ describe("devhub --tell secrets", () => {
 		expect(kept.get(ADMIN)).toBe(PASSWORD);
 		expect(added.message).toContain("alice@example.com");
 		expect(added.message).toContain("https://console.example.com");
-		// Not in [credentials] sources: said, and how to add it.
+		// Not in [credentials] sources.
 		const elsewhere = await service.run(
 			{
 				verb: "secrets-logins-add",
@@ -223,7 +217,7 @@ describe("devhub --tell secrets", () => {
 		expect(book.find(ADMIN)).toBeUndefined();
 		for (const answer of [added, edited, listed, removed])
 			expect(JSON.stringify(answer)).not.toMatch(/hunter2|another-test-pw/u);
-		// No password piped: nothing is added.
+		// No password piped.
 		await expect(
 			service.run(
 				{
@@ -262,8 +256,8 @@ describe("devhub --tell secrets", () => {
 
 	it("changes a login whole or not at all: a password the store does not take leaves its record too", async () => {
 		const { service, ports } = withStore();
-		const dir = mkdtempSync(join(tmpdir(), "dh-logins-"));
-		const book = new LoginBook(join(dir, "logins.json"));
+		const dir = makeTempDir("dh-logins-");
+		const book = loginBook(dir);
 		const store = new FileSecretStore(join(dir, "secrets"));
 		Object.assign(ports.secrets, {
 			store,
@@ -465,7 +459,7 @@ describe("devhub --tell secrets", () => {
 				{ verb: "secrets-list" },
 				{
 					machine: THIS_MACHINE,
-					agentId: anAgentId("aaaa1111-0000"),
+					agentId: anAgentId("aaaa1111-0000-4000-8000-000000000000"),
 					workspaceId: undefined,
 				},
 			),

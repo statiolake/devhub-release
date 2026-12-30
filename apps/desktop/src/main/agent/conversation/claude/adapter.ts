@@ -1,7 +1,5 @@
 /**
- * Claude's stream-json conversation, as a `ProtocolAdapter` (design §3.3),
- * its transcript written through the one `TranscriptWriter`
- * (`../transcriptWriter.ts`).
+ * Claude's stream-json conversation, as a `ProtocolAdapter`.
  *
  * # Entry ids
  *
@@ -34,24 +32,20 @@
  * A user message is written with the origin DevHub gave it (`devhub_origin`),
  * and it enters the transcript when the CLI echoes it back
  * (`--replay-user-messages`): that is when the CLI took it, which puts it in
- * its true place among the CLI's own lines, and it is when the turn starts.
- * An echo carries the UUID DevHub supplied on its input line.
- * The CLI also marks as echoes (`isReplay`) messages of its own, under its
- * own UUIDs; those are read by what they are (`readsAsTyped`).
- * The words written before it that the CLI has not taken are passed over
- * (`ClaudeSentMessages.passOver`). A turn's end answers what it took in. A
- * user message DevHub did not send (`[Request interrupted by user]`, the text
- * of a command's output) is shown as a notice — it is the CLI speaking, not
- * the person.
+ * its true place among the CLI's own lines, and it is when the turn starts. An
+ * echo carries the UUID DevHub supplied on its input line. The CLI also marks
+ * as echoes (`isReplay`) messages of its own, under its own UUIDs; those are
+ * read by what they are (`readsAsTyped`). A user message DevHub did not send
+ * (`[Request interrupted by user]`, the text of a command's output) is shown as
+ * a notice — it is the CLI speaking, not the person.
  */
 
 import { isOneOf } from "../../../../model/oneOf.js";
 import { Place } from "../../../../model/place.js";
-import { sameJson } from "../../../../model/jsonValue.js";
+import { sameJson, type JsonObject } from "../../../../model/jsonValue.js";
 import { timeLength } from "../../../../model/amounts.js";
 import { resumeArgs } from "../sessionArgs.js";
 import { cutArgs } from "./sessionArgs.js";
-import type { JsonObject } from "../../../../model/jsonValue.js";
 import { atLeast } from "../../../../model/versions.js";
 import { userLine, uuidOrigin } from "./userMessage.js";
 import {
@@ -104,10 +98,15 @@ import {
 	type UserBlock,
 	fallbackLine,
 	textsOf,
+	USER_CONTENT,
 } from "./decode.js";
 import { BackgroundTasks } from "./backgroundTasks.js";
 import { TranscriptWriter, type ReadWhen } from "../transcriptWriter.js";
-import type { TranscriptFold } from "../../../../model/transcriptFold.js";
+import {
+	type TranscriptFold,
+	TranscriptInvariantError,
+	withWorkEnded,
+} from "../../../../model/transcriptFold.js";
 import {
 	AGENT_TOOL,
 	ASK_USER_QUESTION,
@@ -178,11 +177,10 @@ import { AGENT_KIND_NAMES } from "../../../../model/agentProfile.js";
 import type { SessionId } from "../../../../model/ids.js";
 import { sameModel } from "../../../../model/tokenPrices.js";
 import { SYNTHETIC_MODEL } from "../../../../model/tokenTranscripts.js";
-import {
-	TranscriptInvariantError,
-	withWorkEnded,
-} from "../../../../model/transcriptFold.js";
 import { CLAUDE_MODES } from "../../../../model/cliDefaults.js";
+
+/** A user message's entry, by its uuid; one without by its number. */
+const userEntry = (which: string) => entryId(`user:${which}`);
 
 /**
  * The commands DevHub answers whether or not the CLI lists them: `/resume`,
@@ -244,7 +242,6 @@ const personsLine = (text: string): MessageWords => ({
 	origin: "person",
 });
 
-/** The mode the CLI is in, of those `--permission-mode` takes. */
 const modeOf = (current: string | undefined): AgentSetting => ({
 	current,
 	choices: CLAUDE_MODES,
@@ -256,7 +253,6 @@ const UNKNOWN_CALL = "DevHub が始まりを見ていない呼び出し";
 /** A subagent whose starting call this transcript never drew (`parentOf`), in the words its card has. */
 const EARLIER_SUBAGENT = "このセッションで以前に始めたサブエージェント";
 
-/** The `error` of an assistant message whose request the API refused as unauthenticated. */
 const SIGNED_OUT = "authentication_failed";
 /** The API error of an answer a usage or rate limit refused (`SDKAssistantMessageError`). */
 const RATE_LIMITED = "rate_limit";
@@ -270,7 +266,6 @@ const RATE_LIMITED = "rate_limit";
  */
 const RESUMES_AT_A_MESSAGE = [2, 1, 223] as const;
 
-/** The agent, as the transcript's sentences name it. */
 const AGENT = AGENT_KIND_NAMES.claude;
 
 /**
@@ -302,7 +297,7 @@ function readsAsTyped(line: Extract<ClaudeLine, { type: "user" }>): boolean {
 interface CliScope {
 	/** Control requests DevHub wrote that the CLI has not answered, by id. */
 	readonly ours: Map<string, ClaudeControl>;
-	/** What it asked the person and DevHub has not answered, with the call it is about. */
+	/** The call each is about. */
 	readonly open: OpenRequests<EntryId | undefined>;
 	/**
 	 * The CLI's requests DevHub has answered. The CLI prints each answer back
@@ -363,10 +358,6 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	private readonly usage = new SessionUsage(this.writer);
 	private readonly requests = new RequestsHeard();
 	private nextRequest = 1;
-	/**
-	 * What DevHub knows of the CLI process running now. A rewind, a resume
-	 * and a restart start a new one, and replace this whole (`newCliScope`).
-	 */
 	private cli = newCliScope(this.writer);
 	/**
 	 * Which start of a CLI this is in the conversation: 1 for the first, one
@@ -375,7 +366,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	 * CLI (`notice:turns-unsaid`).
 	 */
 	private launch = 1;
-	/** The reset of the limit the last turn stopped at, which the CLI may say only after the turn. */
+	/** The commands the handshake described. */
 	private described: InitializeFacts["commands"] = [];
 	/** The models the handshake listed; none known until it answers. */
 	private models: InitializeFacts["models"] | undefined;
@@ -408,9 +399,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	private readonly toolUses = new Map<EntryId, string>();
 
 	constructor(
-		/** Names this boot of DevHub in the ids of its control requests, so none repeats across restarts. */
 		private readonly bootId: string,
-		/** What the command line starts the CLI on (`claudeStarted`). */
 		private readonly started: SessionRuns = {},
 	) {}
 
@@ -475,8 +464,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	 * command does).
 	 */
 	private goalLine(request: GoalRequest): string {
-		if (isOneOf(GOAL_PAUSES, request.action))
-			throw new Error(`Claude Code's /goal takes no ${request.action}`);
+		if (isOneOf(GOAL_PAUSES, request.kind))
+			throw new Error(`Claude Code's /goal takes no ${request.kind}`);
 		return userLine(personsLine(goalLine(request)), this.writer.running);
 	}
 
@@ -603,13 +592,9 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		return this.writer.step(at, () => {
 			const ending = overOf(line);
 			if (ending !== undefined) return this.takeEnded(ending);
-			// A line the CLI printed never stops the conversation. A protocol
-			// oddity — a shape DevHub does not read, events in an order it did
-			// not expect, an id it never saw — is the CLI being newer, or busier
-			// (many subagents and background tasks at once), than DevHub's
-			// reading of it; what the line carried is skipped, said once per
-			// kind, and the next line is read as usual. Only the CLI going away,
-			// or the link to it, ends a turn (`AgentConversation`).
+			// A line the CLI printed never stops the conversation (why:
+			// `../protocolAdapter.ts`). Only the CLI going away, or the link to it, ends
+			// a turn (`AgentConversation`).
 			let decoded: ClaudeLine | JournalMark | undefined;
 			try {
 				decoded =
@@ -637,11 +622,6 @@ export class ClaudeAdapter implements ProtocolAdapter {
 
 	// -------------------------------------------------------------------------
 
-	/**
-	 * The MCP servers as they stand (`TranscriptWriterOptions.mcp`): what the
-	 * CLI last reported, the person's requests it has not answered
-	 * (the MCP control requests of `ours`), and the last it refused.
-	 */
 	private mcpState(): McpState {
 		return this.mcp.state(
 			() => [...this.cli.ours.values()].flatMap(mcpWorking),
@@ -650,11 +630,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	}
 
 	/**
-	 * What the CLI was asked and has not done (`Transcript.asked`): the turn
-	 * stopped, until its end; a model or a mode, until the request for it is
-	 * answered; an effort, until the end of the `/effort` that sets it, which
-	 * waits for the turn running, as any command does: it is behind that turn
-	 * until it is the next in line (`ClaudeSentMessages.effortAsked`).
+	 * An `/effort` waits for the turn running, as any command does: it is behind
+	 * that turn until it is the next in line (`ClaudeSentMessages.effortAsked`).
 	 */
 	private asked(): readonly SessionAsk[] {
 		const requested = new Set(
@@ -675,11 +652,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		return asked;
 	}
 
-	/**
-	 * Takes back what the CLI retracted (`DrawnMessages.retract`), out of the
-	 * conversation's size too. Returns the entries, for the notice that says
-	 * why to keep folded.
-	 */
+	/** `DrawnMessages.retract`, out of the conversation's size too. */
 	private retract(uuids: readonly string[]): readonly TranscriptEntry[] {
 		const { gone, messages } = this.drawn.retract(uuids);
 		this.usage.takenBack(messages);
@@ -704,9 +677,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	}
 
 	/**
-	 * A call for a result whose call DevHub never saw made, drawn as a call of
-	 * an unknown tool so that the result has somewhere to go. Running until
-	 * the result, which follows at once, says how it ended.
+	 * A call of an unknown tool, so that the result has somewhere to go. Running
+	 * until the result, which follows at once, says how it ended.
 	 */
 	private orphanCall(id: EntryId, toolUseId: string, path: Place): ToolEntry {
 		this.odd.skipped(
@@ -721,29 +693,23 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			input: {},
 			status: "running",
 		});
-		this.writer.emit({ type: "entry", entry });
+		this.writer.emit({ kind: "entry", entry });
 		return entry;
 	}
 
 	/**
-	 * The call a message's `parent_tool_use_id` names: the one that started
-	 * the subagent the message is from.
+	 * The call a message's `parent_tool_use_id` names: the one that started the
+	 * subagent the message is from.
 	 *
-	 * A subagent outlives what DevHub drew of its session. Its transcript is
-	 * kept apart from the conversation, through a compaction and across a
-	 * restart, and `SendMessage` wakes it again with its messages still naming
-	 * the call that first started it. So that call can be one this transcript
-	 * never drew: made before the history DevHub read back begins, or cut by a
-	 * rewind. Such a call is drawn where its subagent is first heard of, as a
-	 * subagent from earlier in the session whose state nothing here says, and
-	 * the subagent's messages go under it as under any other call.
+	 * A subagent woken again can name a call this transcript never drew: how, and
+	 * where it is drawn then, is in `docs/agent-gui.md`.
 	 */
 	private parentOf(parent: string | null): EntryId | null {
 		if (parent === null) return null;
 		const id = toolEntryId(parent);
 		if (this.writer.tool(id) === undefined) {
 			this.writer.emit({
-				type: "entry",
+				kind: "entry",
 				entry: toolEntry({
 					id,
 					parent: null,
@@ -768,7 +734,6 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.writer.session({ ...this.writer.current.session, ...patch });
 	}
 
-	/** What the CLI running can do, with the mode it says it is in, if it says. */
 	private abilities(
 		mode: string | undefined,
 	): Pick<SessionFacts, "mode" | "commands" | "goals" | "aside"> {
@@ -780,17 +745,12 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		};
 	}
 
-	/**
-	 * The goal this Claude Code has, if it lists its `/goal`: a condition set
-	 * and cleared, with no pause and no budget of the person's.
-	 */
 	private goalControls(): GoalControls | undefined {
 		return this.listed().some((command) => command.name === GOAL_COMMAND)
 			? { by: "cli", pause: false, budget: false }
 			: undefined;
 	}
 
-	/** The commands the CLI lists: those its handshake described, and those it only named since. */
 	private listed(): readonly SlashCommand[] {
 		const described = new Set(this.described.map((command) => command.name));
 		return [
@@ -819,30 +779,13 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	}
 
 	/**
-	 * The model a session reports, as one of the choices the handshake listed,
-	 * and the effort that model takes. Every way a session names its model —
-	 * `system/init` on a fresh start, a resume, a rewind; a `set_model` the CLI
-	 * agreed to — comes here, so they all read the same.
+	 * Every way a session names its model — `system/init` on a fresh start, a
+	 * resume, a rewind; a `set_model` the CLI agreed to — comes here, so they all
+	 * read the same (docs/agent-gui.md, "The model the session reports").
 	 *
-	 * A session names its model in full (`claude-haiku-4-5-…`) and the choices
-	 * are aliases (`haiku`), so the choice is found by what it resolves to
-	 * (`listedAs`). A resumed session keeps the model its transcript was saved
-	 * with, whatever the current setting (model-config, "Model on resume"), so
-	 * it can report a model the list does not resolve to — typically the 1M
-	 * context variant (`claude-opus-5-5[1m]`) of a model the list offers only
-	 * as `opus`. That name is itself a value `/model` takes (a full model name,
-	 * with or without the documented `[1m]` suffix), so it is a choice of its
-	 * own, under its own name. Its effort levels are the model's: the `[1m]`
-	 * suffix picks the context window, not the model, and the CLI lists
-	 * effort levels per model, so they are those of the choice the name
-	 * without the suffix resolves to. A model the list names in neither form
-	 * has no effort levels DevHub could offer, and the effort says so.
-	 *
-	 * The effort is the one the session last said it runs at (`system/init`'s
-	 * `effort`, on a CLI that publishes it) or was set to here with `/effort`;
-	 * else the `--effort` its process was started with, which DevHub always
-	 * names (`model/cliDefaults.ts`) and which a process started again
-	 * resolves afresh to.
+	 * The effort is the one last said or set (`named`), else the `--effort` its
+	 * process was started with, which DevHub always names
+	 * (`model/cliDefaults.ts`).
 	 */
 	private settingsOf(
 		reported: string | undefined,
@@ -883,9 +826,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	}
 
 	/**
-	 * Show `model` as the session's, unless it is the model shown already:
-	 * the same model named another way (an alias, its `[1m]` context window,
-	 * a dated id) keeps the choice it reads as.
+	 * Unless it is the model shown already: the same model named another way (an
+	 * alias, its `[1m]` context window, a dated id) keeps the choice it reads as.
 	 */
 	private showModel(model: string): void {
 		const { current, choices } = this.writer.current.session.model;
@@ -897,18 +839,15 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		);
 	}
 
-	/** The CLI is up: a conversation that was connecting, or waiting for a CLI started again, is ready. */
 	private becomeReady(): void {
 		const { state } = this.writer.current;
-		if (state.phase === "connecting" || turnOf(state) === "rewinding")
+		if (state.kind === "connecting" || turnOf(state) === "rewinding")
 			this.turn(false);
 	}
 
 	/**
-	 * The host started the CLI again without the turns from `message` on.
-	 * What DevHub kept about the CLI that is gone goes with it, and the new
-	 * one is greeted as the first was: a reply, so a replay does not greet it
-	 * twice.
+	 * The new CLI is greeted as the first was: a reply, so a replay does not greet
+	 * it twice.
 	 */
 	private takeRewind(message: EntryId): void {
 		this.writer.programReplaced("rewind", () => this.newCli());
@@ -922,7 +861,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				`${message}, which is not a message the person sent here`,
 			);
 		} else {
-			this.writer.emit({ type: "rewound", from: message });
+			this.writer.emit({ kind: "rewound", from: message });
 		}
 		const cut = this.cutBefore.get(message);
 		this.lastUuid = cut ?? undefined;
@@ -933,7 +872,6 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.initializeAgain();
 	}
 
-	/** The CLI is gone, and another comes: what DevHub knew of it goes whole. */
 	private newCli(): void {
 		this.background.gone();
 		this.cli = newCliScope(this.writer);
@@ -943,10 +881,9 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	}
 
 	/**
-	 * A CLI started again on this session (a rewind, Restart session) keeps
-	 * its model — the transcript's (model-config, "Model on resume") — but
-	 * not an effort set with `/effort`, which `-p` applies to that process
-	 * only: it starts on its `--effort` again.
+	 * A CLI started again on this session (a rewind, Restart session) keeps its
+	 * model, the transcript's, but not an effort set with `/effort`, which `-p`
+	 * applies to that process only.
 	 */
 	private forgetEffort(): void {
 		this.setSession(
@@ -954,11 +891,6 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		);
 	}
 
-	/**
-	 * The host started the CLI again on another session. Everything DevHub
-	 * kept about the one it left goes; that session's past follows as history
-	 * lines, and the new CLI is greeted as a rewound one is.
-	 */
 	private takeResume(session: SessionId): void {
 		this.writer.programReplaced("resume", () => this.newCli());
 		this.writer.sessionSwitched(session);
@@ -967,18 +899,12 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		// and resolves its effort afresh: neither is the session it left.
 		this.setSession(this.settingsOf(undefined, undefined));
 		this.lastUuid = undefined;
-		// The session left: its entries' marks go too.
 		this.cutBefore.clear();
 		this.drawn.forget();
 		this.background.forget();
 		this.writer.write(this.controlRequest({ subtype: "initialize" }));
 	}
 
-	/**
-	 * The host stopped the CLI and started it again on the same session
-	 * (`TranscriptWriter.programReplaced`). What DevHub kept about that CLI
-	 * goes with it, and the new one is greeted as a rewound one is.
-	 */
 	private initializeAgain(): void {
 		this.forgetEffort();
 		this.writer.write(this.controlRequest({ subtype: "initialize" }));
@@ -989,7 +915,6 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.initializeAgain();
 	}
 
-	/** The CLI's program ended (`TranscriptWriter.programEnded`): the next one is greeted once it is started. */
 	private takeEnded(ending: HostEnding): void {
 		this.writer.programEnded(ending, () => this.newCli());
 		this.forgetEffort();
@@ -1011,10 +936,9 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.writer.turnOpen(true);
 	}
 
-	/** Whether the CLI runs a turn, with what goes with one that starts or ends. */
 	private turn(runs: boolean): void {
 		const { state } = this.writer.current;
-		if (state.phase === "broken") return;
+		if (state.kind === "broken") return;
 		const turn = this.writer.underWay(runs);
 		if (turnOf(state) !== turn) {
 			if (turn === "running") {
@@ -1028,13 +952,11 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.writer.turnNow(runs);
 	}
 
-	/** Nothing the API refused stands on the turn under way. */
 	private unrefused(): void {
 		this.cli.refusedFor = undefined;
 		this.cli.rejected = undefined;
 	}
 
-	/** Whether the CLI is compacting the conversation now: a turn is under way while it does. */
 	private setCompacting(compacting: boolean): void {
 		if (compacting) this.liveTurn();
 		this.writer.compacting(compacting);
@@ -1090,7 +1012,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					this.writer.current.session.sessionId !== undefined &&
 					line.sessionId !== this.writer.current.session.sessionId
 				)
-					this.writer.emit({ type: "asides", asides: [] });
+					this.writer.emit({ kind: "asides", asides: [] });
 				this.setSession({
 					agentVersion: line.version,
 					canRewind: atLeast(line.version, RESUMES_AT_A_MESSAGE),
@@ -1181,7 +1103,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				this.compactions += 1;
 				this.usage.compacted();
 				return this.writer.emit({
-					type: "entry",
+					kind: "entry",
 					entry: {
 						kind: "compaction",
 						id: entryId(`compaction:${this.compactions}`),
@@ -1234,7 +1156,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				return this.takeRateLimit(line);
 			case "goal":
 				if (!sameJson(line.goal, this.writer.current.goal))
-					this.writer.emit({ type: "goal", goal: line.goal });
+					this.writer.emit({ kind: "goal", goal: line.goal });
 				return;
 			case "unused":
 				return;
@@ -1249,10 +1171,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		line: Extract<ClaudeLine, { type: "control_response" }>,
 	): void {
 		const request = this.cli.ours.get(line.controlId);
-		// DevHub's own answer to one of the CLI's requests, printed back.
 		if (request === undefined && this.cli.answered.has(line.controlId)) return;
-		// An answer to nothing DevHub asked (a second answer to one already
-		// answered, or one to a request of an earlier CLI): nothing waits on it.
+		// Nothing waits on it.
 		if (request === undefined) {
 			return this.odd.skipped(
 				"control_response for an unknown request",
@@ -1317,7 +1237,6 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				);
 			case "mcp_reconnect":
 			case "mcp_toggle":
-				// Done: how the servers stand now is asked again.
 				return this.askMcpStatus();
 			case "set_model":
 				this.modelPicked = true;
@@ -1398,7 +1317,6 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					this.writer.lineAt,
 				),
 			);
-		// A message the CLI took back draws nothing more.
 		if (this.drawn.isMessageRetracted(line.messageId)) return;
 		const parent = this.parentOf(line.parent);
 		this.placed(line.uuid, parent);
@@ -1416,9 +1334,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			if (model !== undefined && !this.modelPicked) this.showModel(model);
 		}
 		if (parent === null && when === "history" && model !== undefined) {
-			// A resumed session keeps the model it was saved with (model-config,
-			// "Model on resume"): its last top-level message's, until the CLI
-			// names it on its first turn.
+			// Until the CLI names it on its first turn, a resumed session's model is its
+			// last top-level message's.
 			this.setSession(
 				this.settingsOf(line.model, this.writer.current.session.effort.current),
 			);
@@ -1437,10 +1354,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		const refusal =
 			line.error === undefined
 				? ""
-				: line.content
-						.flatMap((block) =>
-							block.kind === "text" ? [block.text.trim()] : [],
-						)
+				: textsOf(line.content)
+						.map((text) => text.trim())
 						.filter((text) => text.length > 0)
 						.join(" ");
 		if (
@@ -1452,16 +1367,17 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			// stands in the transcript above.
 			if (ofTurn) this.cli.refusedFor = "sign-in";
 		} else if (line.error !== undefined) {
-			const said = textsOf(line.content).join(" ");
-			const credit = creditRefusal(line.error, said);
+			const credit = creditRefusal(line.error, refusal);
 			if (ofTurn) {
 				if (credit) this.cli.refusedFor = "credit";
 				else if (line.error === RATE_LIMITED) this.cli.refusedFor ??= "limit";
 			}
 			this.writer.notice(
 				"error",
-				credit ? NOTICE_WORDS.creditExhausted() : NOTICE_WORDS.apiRefused(said),
-				`the API refused the request: ${line.error}: ${said}`,
+				credit
+					? NOTICE_WORDS.creditExhausted()
+					: NOTICE_WORDS.apiRefused(refusal),
+				`the API refused the request: ${line.error}: ${refusal}`,
 			);
 		}
 	}
@@ -1473,12 +1389,11 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		const parent = this.parentOf(line.parent);
 		// The same message printed again live (one uuid twice): it is in the
 		// conversation already, and takes nothing more — refused before any
-		// bookkeeping moves, so the line is skipped whole (`oddity`), said,
-		// and the next is read as usual.
+		// bookkeeping moves, so the line is skipped whole (`oddity`).
 		if (
 			when === "live" &&
 			line.uuid !== undefined &&
-			this.writer.entry(entryId(`user:${line.uuid}`)) !== undefined
+			this.writer.entry(userEntry(line.uuid)) !== undefined
 		)
 			throw new TranscriptInvariantError(
 				`message user:${line.uuid} was printed again, live: it is in the conversation already`,
@@ -1488,10 +1403,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		let taken: UnansweredMessage | undefined;
 		if (ofLiveTurn(parent, when)) {
 			taken = this.sends.echoed(line);
-			// An echo of nothing DevHub wrote that still reads as a person's
-			// own words: nobody typed them here, so they are not drawn as
-			// anybody's, and it is said (never the line itself: that is in
-			// the log).
+			// Nobody typed them here, so they are not drawn as anybody's; the line
+			// itself is in the log alone.
 			if (line.replay && taken === undefined && readsAsTyped(line)) {
 				this.writer.notice(
 					"warning",
@@ -1536,7 +1449,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					return this.takeToolResult(
 						block,
 						line.toolResult,
-						Place.of("user.message.content").item(position),
+						USER_CONTENT.item(position),
 						when,
 					);
 				case "unused":
@@ -1563,10 +1476,10 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		);
 		const send = taken?.message.id;
 		this.users += 1;
-		const id = entryId(`user:${line.uuid ?? `#${this.users}`}`);
+		const id = userEntry(line.uuid ?? `#${this.users}`);
 		if (line.uuid !== undefined) this.cutBefore.set(id, before ?? null);
 		this.writer.emit({
-			type: "entry",
+			kind: "entry",
 			entry: {
 				kind: "user",
 				id,
@@ -1579,10 +1492,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				...(send === undefined ? {} : { send }),
 			},
 		});
-		// The message is in the conversation now, no longer sending: in the
-		// same step, so it is never drawn twice or not at all. One DevHub did
-		// not send was never sending, and the model's answer to it starts
-		// whatever turn it starts.
+		// A message DevHub did not send was never sending, and the model's answer to
+		// it starts whatever turn it starts.
 		if (taken !== undefined) {
 			this.sends.passOver(taken);
 			this.sends.took(taken);
@@ -1590,17 +1501,20 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		}
 	}
 
+	/** The next command's entry: named by its message, or by its place among the commands. */
+	private commandEntry(uuid: string | undefined): EntryId {
+		this.commandCount += 1;
+		return entryId(`command:${uuid ?? `#${this.commandCount}`}`);
+	}
+
 	/**
-	 * A command the CLI ran itself. One DevHub sent (a slash command typed in
-	 * the composer, a template's, a prompt of the person's own) comes back
-	 * in this form when the model runs it (measured: `<command-message>`
-	 * and `<command-name>`, on 2.1.336) and is taken as sent then: the
-	 * oldest message waiting that invokes the command it names (`/hello`,
-	 * `!` for the shell), never another by its place — the CLI names the
-	 * command as it was written. The arguments do not have to match: the
-	 * CLI reads them its own way (spaces and newlines around them are
-	 * gone). A command named that nothing waiting invokes, while commands
-	 * do wait, is said and taken as none of them.
+	 * A command the CLI ran itself. One DevHub sent (a slash command typed in the
+	 * composer, a template's, a prompt of the person's own) comes back in this
+	 * form when the model runs it (measured: `<command-message>` and
+	 * `<command-name>`, on 2.1.336) and is taken as sent then: the oldest message
+	 * waiting that invokes the command it names (`/hello`, `!` for the shell). A
+	 * command named that nothing waiting invokes, while commands do wait, is said
+	 * and taken as none of them.
 	 */
 	private takeCommand(
 		uuid: string | undefined,
@@ -1613,9 +1527,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		if (parent !== null) return;
 		let took: UnansweredMessage | undefined;
 		let mismatch: string | undefined;
-		// A local command's own account names what it ran, not what was
-		// written (`/usage` for `/cost`): drawn, and taken by none until its
-		// result names it as written (`ClaudeSentMessages.ran`).
+		// Drawn, and taken by none until its result names it as written
+		// (`ClaudeSentMessages.ran`).
 		if (when === "live" && !ran) {
 			const found =
 				identified === undefined
@@ -1624,10 +1537,9 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			took = found.taken;
 			mismatch = found.mismatch;
 		}
-		this.commandCount += 1;
-		const id = entryId(`command:${uuid ?? `#${this.commandCount}`}`);
+		const id = this.commandEntry(uuid);
 		this.writer.emit({
-			type: "entry",
+			kind: "entry",
 			entry: {
 				kind: "command",
 				id,
@@ -1639,8 +1551,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			},
 		});
 		if (ran && when === "live") this.sends.ran(id);
-		// The command is in the conversation now, no longer sending: in the
-		// same step, once its entry says which message it was.
+		// Once the entry says which message it was.
 		if (took !== undefined) {
 			this.sends.took(took);
 			this.liveTurn();
@@ -1661,16 +1572,15 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		const last = this.writer.current.entries.at(-1);
 		if (last?.kind === "command" && last.output === undefined) {
 			return this.writer.emit({
-				type: "entry",
+				kind: "entry",
 				entry: { ...last, output: block.output, failed: block.failed },
 			});
 		}
-		this.commandCount += 1;
 		this.writer.emit({
-			type: "entry",
+			kind: "entry",
 			entry: {
 				kind: "command",
-				id: entryId(`command:${uuid ?? `#${this.commandCount}`}`),
+				id: this.commandEntry(uuid),
 				parent: null,
 				line: undefined,
 				output: block.output,
@@ -1691,12 +1601,9 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		when: ReadWhen,
 	): void {
 		const id = toolEntryId(block.toolUseId);
-		// The CLI took the call back: its result is not the conversation's.
 		if (this.drawn.isRetracted(id)) return;
-		// A result for a call DevHub never saw made — the call was in a
-		// stream it did not follow (a subagent's, a background task's), or
-		// the session lost it: drawn on a call of its own, so the result is
-		// not lost and the next line is read as usual.
+		// The call was in a stream DevHub did not follow (a subagent's, a
+		// background task's), or the session lost it.
 		const tool =
 			this.writer.tool(id) ?? this.orphanCall(id, block.toolUseId, path);
 		for (const part of block.parts) {
@@ -1714,8 +1621,6 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			this.background.bind(result.backgroundTask, id);
 		if (tool.spawns !== undefined && result.teammate !== undefined)
 			this.background.spawnedTeammate(result.teammate, id);
-		// A call that only started its subagent — in the background, or as
-		// a teammate — does not end it.
 		const started = launchedTask !== undefined || result.teammate !== undefined;
 		const asksQuestions =
 			tool.tool === ASK_USER_QUESTION && status === "succeeded";
@@ -1757,13 +1662,13 @@ export class ClaudeAdapter implements ProtocolAdapter {
 						},
 		};
 		this.writer.emit({
-			type: "entry",
+			kind: "entry",
 			entry: when === "history" ? withWorkEnded(entry) : entry,
 		});
 		// The person's answer is their message, as well as the call's record.
 		if (asked !== undefined) {
 			this.writer.emit({
-				type: "entry",
+				kind: "entry",
 				entry: {
 					kind: "answer",
 					id: entryId(`answer:${block.toolUseId}`),
@@ -1790,9 +1695,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	}
 
 	/**
-	 * The CLI ran `said`: an `/effort` is what the session runs at from now
-	 * on. The CLI says so in words only, so the command's end is the word
-	 * taken for it.
+	 * The CLI says that an `/effort` took only in words, so the command's end is
+	 * the word taken for it.
 	 */
 	private takeEffort(said: string): void {
 		const effort = effortOf(said);
@@ -1896,8 +1800,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					? `${this.writer.program} ended a turn without saying num_turns: DevHub cannot tell a local command's end from the model's, and answers no command by it`
 					: `${this.writer.program} ended a turn without saying num_turns: it names the local command /${line.localCommand}, answered by that name alone`;
 			console.warn(`[devhub] ${said}`);
-			// Said once a CLI, under an id of its own: whether it was said is
-			// the transcript's to say.
+			// Whether it was said is the transcript's to say.
 			const id = entryId(`notice:turns-unsaid:${String(this.launch)}`);
 			if (this.writer.entry(id) === undefined)
 				this.writer.notice(
@@ -1926,12 +1829,6 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		this.writer.write(this.controlRequest({ subtype: "mcp_status" }));
 	}
 
-	/**
-	 * A call the CLI's own permission check refused. It is told on the call,
-	 * wherever that call is drawn; a call not drawn is told in the subagent it
-	 * was made in (`agent_id`), and only one that names neither is told in
-	 * the conversation itself.
-	 */
 	private takeDenial(
 		line: Extract<ClaudeLine, { type: "permission_denied" }>,
 	): void {

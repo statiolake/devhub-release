@@ -269,15 +269,12 @@ export function snapshotWire(
 			? {}
 			: { container: sent(workspace.container, CONTAINER_FIELDS) }),
 		...(workspace.pinned ? { pinned: true as const } : {}),
-		...(workspace.terminalEnded === undefined
+		...(workspace.layoutEnded === undefined
 			? {}
-			: { terminalEnded: workspace.terminalEnded }),
-		...(Object.keys(workspace.terminalLabels).length === 0
+			: { layoutEnded: workspace.layoutEnded }),
+		...(Object.keys(workspace.faces).length === 0
 			? {}
-			: { terminalLabels: workspace.terminalLabels }),
-		...(Object.keys(workspace.pageLooks).length === 0
-			? {}
-			: { pageLooks: workspace.pageLooks }),
+			: { faces: workspace.faces }),
 		...(Object.keys(workspace.touches).length === 0
 			? {}
 			: { touches: workspace.touches }),

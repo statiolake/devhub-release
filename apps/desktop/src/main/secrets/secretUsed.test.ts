@@ -1,27 +1,15 @@
-/** When each secret was last used: a reference and a time, across a quit. */
-
-import {
-	mkdtempSync,
-	readFileSync,
-	rmSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { SecretUsed } from "./secretUsed.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const KEY = "devhub://work/openai-api-key";
 
 let state = "";
 beforeEach(() => {
-	state = mkdtempSync(join(tmpdir(), "devhub-secret-used-"));
+	state = makeTempDir("devhub-secret-used-");
 });
-afterEach(() => {
-	rmSync(state, { recursive: true, force: true });
-});
-
 describe("when a secret was last used", () => {
 	it("is on disk as it is said, by reference, and gone with the secret", () => {
 		const path = join(state, "secret-uses.json");

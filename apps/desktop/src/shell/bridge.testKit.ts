@@ -1,7 +1,6 @@
 import type { ShellBridge } from "../ipc/contract";
 import { type Answers, fakeOf } from "../model/fake.testKit";
 
-/** The main window's bridge as a test answers it: a call the test does not name is refused. */
 export const shellBridgeOf = (own: Answers<ShellBridge>): ShellBridge =>
   fakeOf<ShellBridge>("ShellBridge", own);
 

@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 
-/** The keys named where nothing is yet. */
-
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { KeyHints } from "./KeyHints";

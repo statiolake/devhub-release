@@ -1,16 +1,13 @@
 /**
- * What is still ahead of an Agent between its turns: its loop (`agentLoop.ts`)
- * and its goal (`goal.ts`), which it goes on with by itself, the messages not
- * delivered to it yet, and what is written to it and not sent, where that ends
- * with it. The Agent may be idle: closing it asks first and names them, here in
- * the one wording.
+ * What is still ahead of an Agent between its turns: its loop and its goal,
+ * which it goes on with by itself, the messages not delivered to it yet, and
+ * what is written to it and not sent, where that ends with it. Closing it asks
+ * first and names them, here in the one wording.
  *
- * An Agent opened again on its session has the first two back, stopped: DevHub's own in its journal
- * (`ConversationFacts.carries`), Codex's goal paused before the close, and
- * Claude's in its session, which goes on with the next message. The messages
- * are the Agent's alone (`held-messages.json`) and are gone with it. A draft
- * is back in its field, but for one whose Agent has no session known
- * (`Agent.draftEnds`).
+ * An Agent opened again on its session has the first two back, stopped:
+ * DevHub's own in its journal (`ConversationFacts.carries`), Codex's goal
+ * paused before the close, and Claude's in its session, which goes on with the
+ * next message. The messages are the Agent's alone and are gone with it.
  */
 
 import { RECENTLY_CLOSED_LABEL } from "./recentlyClosed.js";
@@ -22,20 +19,18 @@ import { goalGoesOn } from "./goal.js";
 import { loopGoesOn } from "./agentLoop.js";
 import { countedWords } from "./amounts.js";
 
-/** What stands over an Agent's box and goes on by itself, as it is called. */
 export const STANDING_NAMES = { loop: "繰り返し", goal: "目標" } as const;
 
-/** Stops a goal or loop for a while, and lets it go on (`StandingBar.tsx`). */
 export const PAUSE_LABEL = "一時停止";
 export const RESUME_LABEL = "再開";
 
-/** Each by its first words; absent while there is none that goes on. */
 export interface OngoingWork {
+  /** Each by its first words; absent while there is none that goes on. */
   readonly loop?: string | undefined;
   readonly goal?: string | undefined;
-  /** How many messages (`AgentRoundReading.undelivered`). */
+  /** How many messages wait to be delivered to it and end with it; absent: none. */
   readonly undelivered?: number | undefined;
-  /** See `Agent.draftEnds`. */
+  /** `Agent.draftEnds`. */
   readonly draftEnds?: true | undefined;
 }
 
@@ -58,13 +53,13 @@ export function ongoingWork(
   };
 }
 
-/** What ends with an Agent, to an Agent (`said`) and to the person (`shown`). */
+/** To an Agent (`said`) and to the person (`shown`). */
 export interface LossWords {
   readonly said: string;
   readonly shown: string;
 }
 
-/** What ends with it, said to each reader (`EndLoss`); undefined: nothing goes on. */
+/** Undefined: nothing goes on. */
 export function ongoingLoss(of: OngoingWork): LossWords | undefined {
   const { loop, goal, undelivered, draftEnds } = of;
   const each = (
@@ -96,12 +91,11 @@ export function ongoingLoss(of: OngoingWork): LossWords | undefined {
   };
 }
 
-/** An Agent that closes, with what goes on in it. */
 export type ClosingAgent = OngoingWork & {
   readonly profile: Pick<AgentProfile, "kind">;
 };
 
-/** What goes on in `agent`, by these fields alone: it is said to a page too. */
+/** By these fields alone: it is said to a page too. */
 export function closingAgent({
   reading,
   profile,
@@ -117,11 +111,9 @@ export function closingAgent({
   };
 }
 
-/** Whether its conversation is known to be one that can be opened again. */
 const comesBack = (one: ClosingAgent): boolean =>
   isFollowedKind(one.profile.kind) && one.draftEnds === undefined;
 
-/** What stays of the Agents that close, and how to have it back. */
 export function agentsComeBack(agents: readonly ClosingAgent[]): string {
   const back = agents.filter(comesBack);
   const stays =
@@ -133,8 +125,7 @@ export function agentsComeBack(agents: readonly ClosingAgent[]): string {
 
 /**
  * How they are once their Agents are opened again; those of an Agent that
- * leaves no session to go on with (`closedSession`) end here, as do the
- * messages not delivered, whoever's.
+ * leaves no session to go on with end here.
  */
 export function ongoingReturns(agents: readonly ClosingAgent[]): string {
   const each = (of: typeof agents) => [

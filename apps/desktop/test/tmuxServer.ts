@@ -9,12 +9,9 @@ import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 /**
- * The directory tmux actually puts the sockets in, under `TMUX_TMPDIR`.
- *
- * An unset variable is not a case to work around. It means this process would
- * quietly write into the shared directory instead, which is the whole of what
- * `tmuxSockets.ts` exists to prevent, so it stops here rather than at the next
- * cleanup nobody runs.
+ * The directory tmux puts the sockets in, under `TMUX_TMPDIR`. Unset, this
+ * process would quietly write into the shared directory `tmuxSockets.ts` exists
+ * to keep it out of, so it stops here.
  */
 export function tmuxSocketDirectory(): string {
   const root = process.env.TMUX_TMPDIR;
@@ -27,21 +24,16 @@ export function tmuxSocketDirectory(): string {
 }
 
 /**
- * Stop the server on one of this run's sockets, by the tmux at `tmux`, and
- * take the socket with it.
- *
- * The unlink is not belt and braces: tmux leaves the file whatever way the
- * server ends, so this is the only thing that removes it. Doing it here rather
- * than in each caller is what makes "the directory is empty" a statement about
- * servers instead of a statement about which cleanup path a test happened to
- * take — and it is safe only because the directory belongs to this run.
+ * Stop the server on one of this run's sockets, by the tmux at `tmux`, and take
+ * its socket file, which tmux leaves (`tmuxSockets.ts`). Safe only because the
+ * directory belongs to this run.
  */
 export function endTmuxServer(tmux: string | undefined, socket: string): void {
   if (tmux !== undefined) {
     try {
       execFileSync(tmux, ["-L", socket, "kill-server"], { stdio: "ignore" });
     } catch {
-      // Not a swallow: no server on that socket is the state this wants.
+      // No server on that socket is the state this wants.
     }
   }
   rmSync(join(tmuxSocketDirectory(), socket), { force: true });

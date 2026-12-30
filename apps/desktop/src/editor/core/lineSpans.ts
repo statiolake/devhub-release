@@ -1,7 +1,5 @@
-/** Runs of a buffer's lines. */
-
 import type { Lines } from "./buffer";
-import type { Cursor, Range } from "./types";
+import type { Cursor, CursorSet, Range } from "./types";
 
 /** From `start` to `end`, 1-based, both in it. */
 export interface LineSpan {
@@ -9,7 +7,6 @@ export interface LineSpan {
   readonly end: number;
 }
 
-/** Every line of `lines`. */
 export const allLines = (lines: Pick<Lines, "getLineCount">): LineSpan => ({
   start: 1,
   end: lines.getLineCount(),
@@ -40,16 +37,18 @@ function merged(spans: readonly LineSpan[], gap: 0 | 1): LineSpan[] {
   return out;
 }
 
-/** `count` lines from each span's last, as an ex command's count takes them; none past line `last`. */
+/** `count` lines from each span's last, as an ex command's count takes them (`mergeSharing`); none past line `last`. */
 export function fromEnds(
   spans: readonly LineSpan[],
   count: number,
   last: number,
 ): LineSpan[] {
-  return spans.map(({ end }) => {
-    const start = Math.max(end, 1);
-    return { start, end: Math.min(start + count - 1, last) };
-  });
+  return mergeSharing(
+    spans.map(({ end }) => {
+      const start = Math.max(end, 1);
+      return { start, end: Math.min(start + count - 1, last) };
+    }),
+  );
 }
 
 /** The part of a buffer of `lines` lines a range is, or `undefined` for all of it: no range, or one from its first line to its last. */
@@ -67,16 +66,24 @@ export function spansOfLines(lines: readonly number[]): LineSpan[] {
   return mergeTouching(lines.map((line) => ({ start: line, end: line })));
 }
 
-/** The lines a selection is on, whichever way it goes. */
+export const spanBetween = (a: number, b: number): LineSpan => ({
+  start: Math.min(a, b),
+  end: Math.max(a, b),
+});
+
 export const linesSelected = ({
   anchor,
   head,
-}: Pick<Cursor, "anchor" | "head">): LineSpan => ({
-  start: Math.min(anchor.lineNumber, head.lineNumber),
-  end: Math.max(anchor.lineNumber, head.lineNumber),
-});
+}: Pick<Cursor, "anchor" | "head">): LineSpan =>
+  spanBetween(anchor.lineNumber, head.lineNumber);
 
-/** Every line of `spans`, each in its order. */
+export const cursorLines = ({
+  cursors,
+}: Pick<CursorSet, "cursors">): LineSpan[] =>
+  mergeSharing(
+    cursors.map(({ head }) => spanBetween(head.lineNumber, head.lineNumber)),
+  );
+
 export function linesIn(spans: readonly LineSpan[]): number[] {
   return spans.flatMap(({ start, end }) =>
     Array.from({ length: Math.max(0, end - start + 1) }, (_, i) => start + i),
@@ -100,6 +107,16 @@ export function wholeLines(
   };
 }
 
-/** Whether `line` is one of `span`'s. */
+/** The lines a range from one line's start to a later one's takes, their ends too; `undefined` for any other range. */
+export const linesTaken = (range: Range): LineSpan | undefined =>
+  range.startColumn === 1 &&
+  range.endColumn === 1 &&
+  range.endLineNumber > range.startLineNumber
+    ? { start: range.startLineNumber, end: range.endLineNumber - 1 }
+    : undefined;
+
 export const spanHas = (span: LineSpan, line: number): boolean =>
   span.start <= line && line <= span.end;
+
+export const sharesLine = (a: LineSpan, b: LineSpan): boolean =>
+  a.start <= b.end && b.start <= a.end;

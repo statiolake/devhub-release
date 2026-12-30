@@ -23,7 +23,7 @@ const OWN_FOLDER_ONLY =
 	"DevHub は自分のファイルを、このログイン自身のフォルダにだけ置きます。";
 const MOVE_IT_AWAY = "これをほかへ移せば、DevHub がフォルダを作ります。";
 
-/** Why what is at `path` is not taken; `seen`: what stands there. */
+/** `seen`: what stands there. */
 const notAFolder = (path: string, seen: string) =>
 	`${OWN_FOLDER_ONLY}${path} にあるのはファイルか、フォルダに届かないリンクです（${seen}）。${MOVE_IT_AWAY}`;
 const notOwn = (path: string, login: string, seen: string) =>
@@ -32,19 +32,18 @@ const notOwn = (path: string, login: string, seen: string) =>
 const notShut = (path: string, login: string, why: string, seen: string) =>
 	`${OWN_FOLDER_ONLY}${path} を、このログイン（${login}）だけが使えるフォルダ (mode ${PRIVATE_FOLDER_MODE}) にできませんでした（${why}、${seen}）。${MOVE_IT_AWAY}`;
 
-const NOT_THROUGH_A_LINK =
-	"シークレットを扱うフォルダなので、リンクの先は使いません。";
+const HOLDS_SECRETS = "シークレットを扱うフォルダなので";
+const NOT_THROUGH_A_LINK = `${HOLDS_SECRETS}、リンクの先は使いません。`;
 
 /**
  * What a folder is for. One `secrets` are written into or read from is taken
  * only as DevHub makes it, this login's own, 0700 and no link: one found
  * otherwise may hold what others put there, which shutting it now would not
  * undo. Any `other` is taken if this login can shut it to the others: its
- * owner, or root. Root may use a home that is another uid's (a container,
- * `sudo` keeping HOME, a mounted home): whoever owns the home could change
- * what is in it anyway, so refusing would gain nothing. One DevHub has just
- * made there is taken whatever owner the file system shows, and a link to a
- * folder (on a larger disk) is that folder.
+ * owner, or root. Root may use a home that is another uid's
+ * (`docs/remote-ssh.md`). One DevHub has just made there is taken whatever
+ * owner the file system shows, and a link to a folder (on a larger disk) is
+ * that folder.
  */
 export type FolderFor = "secrets" | "other";
 
@@ -82,7 +81,7 @@ export function privateDirectoryLines(
 					// The name in the commands quoted as one shell word, a quote in it too.
 					`  devhub_quoted=$(printf '%s' "$devhub_dir" | sed "s/'/'\\\\\\\\''/g")`,
 					`  ${refuse(
-						`\${devhub_dir} は、このログインだけが読み書きできるフォルダ (mode ${PRIVATE_FOLDER_MODE}) ではありません（${seen}）。シークレットを扱うフォルダなので、ほかの人が何かを置いたかもしれないまま使うことはしません。ls -lA '\${devhub_quoted}' で中身を確かめてください。覚えのないファイルがなければ、chmod 700 '\${devhub_quoted}' で権限を直してから、もう一度試してください。あれば、フォルダごとほかへ移してください。DevHub が作り直します。`,
+						`\${devhub_dir} は、このログインだけが読み書きできるフォルダ (mode ${PRIVATE_FOLDER_MODE}) ではありません（${seen}）。${HOLDS_SECRETS}、ほかの人が何かを置いたかもしれないまま使うことはしません。ls -lA '\${devhub_quoted}' で中身を確かめてください。覚えのないファイルがなければ、chmod 700 '\${devhub_quoted}' で権限を直してから、もう一度試してください。あれば、フォルダごとほかへ移してください。DevHub が作り直します。`,
 					)}`,
 					`fi`,
 				]

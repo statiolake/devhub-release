@@ -50,11 +50,10 @@ import type { GitHubSourcePorts } from "../orchestrator/githubItems.js";
 export interface ReadingTrust {
 	/** How long ago the branch may have been looked at. */
 	readonly lookedMs: number;
-	/** How old what only GraphQL says may be while REST sees nothing move. */
 	readonly saidMs: number;
 	/**
-	 * A person or an Agent is asking about these branches now: where nothing is
-	 * known, an earlier failure is not repeated to them while it is asked again.
+	 * Where nothing is known, an earlier failure is not repeated to them while it
+	 * is asked again.
 	 */
 	readonly asked: boolean;
 }
@@ -73,17 +72,16 @@ export const LOOKED: ReadingTrust = {
 	asked: true,
 };
 
-/** Somebody asked for a refresh. */
 export const NEWEST: ReadingTrust = { lookedMs: 0, saidMs: 0, asked: true };
 
 /** A branch nobody is on is kept this long, for whoever switches back to it. */
 const KEPT_MS = HOUR_MS;
 
-/** What is known of one branch. */
+/** When it was last looked at; one that never was, longest ago of all. */
+const lookedAt = ({ looked }: HeadReading): number => looked?.at ?? 0;
+
 export interface BranchKnown {
-	/** The last answer, which a failed look leaves standing. */
 	readonly status?: BranchStatus;
-	/** Why the last look was incomplete; gone when one succeeds. */
 	readonly failure?: GitHubUnavailable;
 	/** Somebody asked and it is being read: `failure` is about to be replaced. */
 	readonly asking: boolean;
@@ -97,7 +95,7 @@ interface HeadReading extends Mutable<Pick<BranchKnown, "failure" | "asking">> {
 	about?: DatedPart<BranchAbout>;
 	/** The last look that ended: when it began (ms since the epoch), and which it was. */
 	looked?: { readonly at: number; readonly look: number };
-	/** The look under way; settles when it ends, and never rejects. */
+	/** Settles when it ends, and never rejects. */
 	underWay?: Promise<void>;
 }
 
@@ -109,9 +107,7 @@ interface Asked {
 
 export interface BranchReadingsPorts {
 	readonly token: GitHubSourcePorts["token"];
-	/** Where what is known of an item is kept. */
 	readonly items: GitHubItemKeeper;
-	/** What is known of some branch changed. */
 	readonly changed: () => void;
 }
 
@@ -137,7 +133,6 @@ export class BranchReadings {
 	readonly #ports: BranchReadingsPorts;
 	readonly #items: ItemAsker;
 	readonly #branches = new Map<string, HeadReading>();
-	/** How many looks have begun. */
 	#looks = 0;
 
 	constructor(ports: BranchReadingsPorts) {
@@ -152,7 +147,6 @@ export class BranchReadings {
 		});
 	}
 
-	/** What is known of it now; nothing is asked. */
 	of(reference: BranchReference): BranchKnown {
 		const branch = this.#branches.get(branchKey(reference));
 		return {
@@ -172,8 +166,8 @@ export class BranchReadings {
 	}
 
 	/**
-	 * Have `references` read, those whose answer is older than `trust` allows,
-	 * and wait until they are. `changed` is called as the answers come.
+	 * Have `references` read, those whose answer is older than `trust` allows, and
+	 * wait until they are.
 	 */
 	async read(
 		references: readonly BranchReference[],
@@ -197,8 +191,7 @@ export class BranchReadings {
 		for (const [key, branch] of this.#branches) {
 			if (live.has(key)) continue;
 			branch.failure = undefined;
-			if (Date.now() - (branch.looked?.at ?? 0) >= KEPT_MS)
-				this.#branches.delete(key);
+			if (Date.now() - lookedAt(branch) >= KEPT_MS) this.#branches.delete(key);
 		}
 	}
 
@@ -211,7 +204,6 @@ export class BranchReadings {
 		return branch;
 	}
 
-	/** `read`, for somebody who asked then. */
 	async #readFor(
 		branches: readonly HeadReading[],
 		trust: ReadingTrust,
@@ -251,9 +243,7 @@ export class BranchReadings {
 		if (branches.length === 0) return;
 		this.#looks += 1;
 		const looked = { at: Date.now(), look: this.#looks };
-		const ordered = [...branches].sort(
-			(a, b) => (a.looked?.at ?? 0) - (b.looked?.at ?? 0),
-		);
+		const ordered = [...branches].sort((a, b) => lookedAt(a) - lookedAt(b));
 		const look = this.#ask(ordered, trust).finally(() => {
 			for (const branch of ordered) {
 				branch.looked = looked;
@@ -308,7 +298,6 @@ export class BranchReadings {
 		this.#ports.changed();
 	}
 
-	/** Whether what is known of `branch` is too old for somebody who asked then. */
 	#isDue(branch: HeadReading, trust: ReadingTrust, asked: Asked): boolean {
 		const { looked } = branch;
 		if (looked === undefined) return true;

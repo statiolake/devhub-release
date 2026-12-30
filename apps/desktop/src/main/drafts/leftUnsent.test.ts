@@ -1,25 +1,17 @@
-/** What was written to a task that has ended is told to the person, once. */
-
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { anEscalationId, aTaskId, numberOf } from "../../model/ids.testKit.js";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppError } from "../../model/appError.js";
 import type { SentImage } from "../../model/conversation.js";
-import { escalationId, taskId } from "../../model/orchestrationIds.js";
 import { Refusal } from "../../model/refusal.js";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
+import { draftOwners } from "./draftOwners.testKit.js";
 import { Drafts } from "./drafts.js";
 import { sayLeftUnsent, type LeftUnsentPorts } from "./leftUnsent.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 let directory: string;
 beforeEach(() => {
-	directory = makeScratchDir("left-unsent");
+	directory = makeTempDir("left-unsent-");
 });
-afterEach(() => {
-	removeScratchDir(directory);
-});
-
 const none = { has: () => false };
 const image: SentImage = {
 	mediaType: "image/png",
@@ -28,14 +20,10 @@ const image: SentImage = {
 };
 
 function world() {
-	const { drafts } = Drafts.load(directory, {
-		agents: () => none,
-		workspaces: () => none,
-		sessionOf: () => undefined,
-		startedOn: () => new Map(),
-		holds: () => false,
-		places: () => new Map(),
-	});
+	const { drafts } = Drafts.load(
+		directory,
+		draftOwners({ agents: () => none, workspaces: () => none }),
+	);
 	const said: Pick<AppError, "summary" | "detail">[] = [];
 	const keepPictures = vi.fn<LeftUnsentPorts["keepPictures"]>(() => [
 		"/data/devhub/unsent/task-9-1.png",
@@ -44,11 +32,12 @@ function world() {
 		drafts,
 		said,
 		keepPictures,
-		/** The board is told, with these tasks on it. */
+		/** `tasks`: those on it. */
 		board: (tasks: readonly number[] | undefined) => {
 			sayLeftUnsent({
 				drafts,
-				tasks: () => tasks?.map((id) => ({ id: taskId(id) })),
+				tasks: () => tasks?.map((id) => ({ id: aTaskId(id) })),
+				numberOf,
 				keepPictures,
 				say: ({ summary, detail }) => {
 					said.push({ summary, detail });
@@ -62,11 +51,15 @@ describe("what was written to a task", () => {
 	it("is told with its words once the task is not on the board, and is no draft from then", () => {
 		const { drafts, said, board } = world();
 		drafts.set(
-			{ kind: "escalation", escalation: escalationId(4), task: taskId(9) },
+			{
+				kind: "escalation",
+				escalationId: anEscalationId(4),
+				taskId: aTaskId(9),
+			},
 			"書きかけの答え",
 		);
-		drafts.set({ kind: "instruction", task: taskId(9) }, "先にこれ");
-		drafts.set({ kind: "instruction", task: taskId(3) }, "まだある");
+		drafts.set({ kind: "instruction", taskId: aTaskId(9) }, "先にこれ");
+		drafts.set({ kind: "instruction", taskId: aTaskId(3) }, "まだある");
 		drafts.set({ kind: "newRequest" }, "新しい依頼");
 		board(undefined);
 		board([3, 9]);
@@ -77,7 +70,7 @@ describe("what was written to a task", () => {
 			{
 				summary: "書きかけの回答は送られていません。",
 				detail:
-					"%9 が終わったため、!4 には回答できません。\n書いてあった内容: 書きかけの答え",
+					"%9 が終わったため、この質問には回答できません。\n書いてあった内容: 書きかけの答え",
 			},
 			{
 				summary: "書きかけの指示は送られていません。",
@@ -94,11 +87,11 @@ describe("what was written to a task", () => {
 	it("is told with where its pictures are kept and for how long, or why they are not", () => {
 		const { drafts, said, keepPictures, board } = world();
 		drafts.addPicture(
-			{ kind: "instruction", task: taskId(9) },
+			{ kind: "instruction", taskId: aTaskId(9) },
 			{ id: "p-1", image },
 		);
 		drafts.addPicture(
-			{ kind: "instruction", task: taskId(3) },
+			{ kind: "instruction", taskId: aTaskId(3) },
 			{ id: "p-2", image },
 		);
 		board([3]);

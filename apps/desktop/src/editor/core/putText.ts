@@ -16,7 +16,6 @@ export function putAtCursors(
   });
 }
 
-/** What each cursor gets of a register's `value`, spread over them as a put spreads it. */
 export function eachText(
   ctx: InsertContext,
   value: RegisterValue,

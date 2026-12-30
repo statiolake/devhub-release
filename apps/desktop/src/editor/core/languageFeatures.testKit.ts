@@ -1,10 +1,8 @@
 import type { PickRow } from "../../model/pickRow";
-import { vim } from "./vim.testKit";
+import { vim, type VimOptions } from "./vim.testKit";
 /**
- * Fakes of the language ports (`languageFeatures.ts`), for `vim(…, {
- * language })`: a table of language facts, a `LanguageFeatures` whose
- * requests the test settles, and the ghost text and the menu, shown or
- * hidden by the test, recording what was done to them.
+ * Fakes of the language ports (`languageFeatures.ts`), for `vim(…, { language
+ * })`.
  */
 
 import type {
@@ -35,6 +33,7 @@ import type {
   WorkspaceEdits,
 } from "./languageFeatures";
 import { isFileOperation } from "../../model/languageRequests";
+import { at } from "./ranges.testKit";
 import type { Pos } from "./types";
 
 /**
@@ -52,12 +51,10 @@ const COMMENTS: Readonly<Record<string, Omit<Language, "id">>> = {
   css: { blockComment: ["/*", "*/"] },
 };
 
-/** The facts of `COMMENTS`; any other id has none (plain text, or one not loaded yet). */
 export const fakeLanguages: Languages = {
   facts: (id) => ({ id, ...COMMENTS[id] }),
 };
 
-/** One request the fake was asked, for the test to settle. */
 export interface FakeRequest<F extends RequestFeature = RequestFeature> {
   readonly feature: F;
   readonly at: RequestAt<F>;
@@ -66,7 +63,6 @@ export interface FakeRequest<F extends RequestFeature = RequestFeature> {
   reject(error: Error): void;
 }
 
-/** A `LanguageFeatures` that provides what the test says and answers when the test settles. */
 export class FakeLanguageFeatures implements LanguageFeatures {
   readonly requests: FakeRequest[] = [];
   diagnosticList: readonly Diagnostic[] = [];
@@ -80,10 +76,8 @@ export class FakeLanguageFeatures implements LanguageFeatures {
     return this.provided.has(feature);
   }
 
-  /** Whether the language has a server at all, as the test sets it. */
   anyServer = true;
 
-  /** Those of them that do not run, as the test sets them. */
   away: ServersAway = { coming: [], down: [], untrusted: [] };
 
   servers(): ServersAway | undefined {
@@ -94,7 +88,6 @@ export class FakeLanguageFeatures implements LanguageFeatures {
     return this.diagnosticList;
   }
 
-  /** The servers' trigger characters, by feature, as the test sets them. */
   triggers: Partial<Record<TriggeredFeature, readonly string[]>> = {};
 
   triggerCharacters(feature: TriggeredFeature): readonly string[] {
@@ -133,13 +126,11 @@ export class FakeLanguageFeatures implements LanguageFeatures {
   }
 }
 
-/** Ghost text the test shows (`text`) or hides (`undefined`); `done` lists what was done to it. */
 export class FakeInline implements InlineSuggestions {
   readonly done: string[] = [];
   /**
-   * What accepting types, as Monaco's does: through `typing` when the test
-   * gives it (the view's insert primitives). Accepting all of it hides it;
-   * a word or a line leaves the rest shown.
+   * What accepting types, as Monaco's does. Accepting all of it hides it; a
+   * word or a line leaves the rest shown.
    */
   item: AcceptedItem | undefined;
   typing: { type(text: string): void } | undefined;
@@ -168,21 +159,17 @@ export class FakeInline implements InlineSuggestions {
 }
 
 /**
- * A completion menu the test shows or hides; `done` lists what was done to
- * it. Accepting answers `item` and, as Monaco's widget does, types it at
- * the cursors through `typing` when the test gives it (the view's insert
- * primitives): `before`'s characters deleted, then the text typed.
+ * As Monaco's widget does, `accept` types `item` at the cursors, through
+ * `typing` when the test gives it (the view's insert primitives).
  */
 export class FakeMenu implements CompletionMenu {
   readonly done: string[] = [];
-  /** What accepting types. */
   item: AcceptedItem = { text: "", before: "", after: "" };
   typing:
     | { deleteLeft(): void; deleteRight(): void; type(text: string): void }
     | undefined;
   constructor(
     public shown = false,
-    /** What `accept` answers while it is shown (an item selected). */
     public selected = true,
   ) {}
   visible(): boolean {
@@ -230,9 +217,7 @@ export class FakeMenu implements CompletionMenu {
   }
 }
 
-/** A float the test reads: what is open, and whether it has the keys. */
 export class FakeFloats implements Floats {
-  /** Every request, the last one the open float. */
   readonly opened: {
     readonly at: Pos;
     readonly markdown: string;
@@ -262,10 +247,9 @@ export class FakeFloats implements Floats {
 }
 
 /**
- * The edit applier for a test (`ChangeContext.edits`): the text
- * steps naming `here` (by path) are made through the command's context, as
- * the page's applier makes them; every edit is kept in `applied`, and
- * `refuse` makes the next one fail with that error.
+ * The text steps naming `here` (by path) are made through the command's
+ * context, as the page's applier makes them; `refuse` makes the next edit fail
+ * with that error.
  */
 export class FakeWorkspaceEdits implements WorkspaceEdits {
   readonly applied: WorkspaceEdit[] = [];
@@ -285,7 +269,6 @@ export class FakeWorkspaceEdits implements WorkspaceEdits {
   }
 }
 
-/** The pickers the test reads: every symbol list they were given, every picker opened. */
 export class FakePickers implements PickerPort {
   readonly opened: (readonly DocumentSymbol[])[] = [];
   readonly kinds: PickerKind[] = [];
@@ -298,10 +281,7 @@ export class FakePickers implements PickerPort {
   }
 }
 
-/**
- * The quick pick the test answers: every question is kept in `asked`, its
- * answer given by `answer` (`undefined`: the person cancelled).
- */
+/** `answer(undefined)`: the person cancelled. */
 export class FakePrompts implements Prompts {
   readonly asked: (
     | {
@@ -344,7 +324,6 @@ export class FakePrompts implements Prompts {
   }
 }
 
-/** The signature help port for a test: what was asked and closed, in order. */
 export class FakeSignature implements SignaturePopup {
   readonly done: string[] = [];
   constructor(public shown = false) {}
@@ -365,16 +344,37 @@ export class FakeSignature implements SignaturePopup {
   }
 }
 
+/** `vim`, in a Rust buffer with a server that provides `provided`. */
+export function rustVim(
+  notation: string,
+  provided: readonly Feature[],
+  { language, options, ...rest }: VimOptions = {},
+) {
+  const features = new FakeLanguageFeatures(new Set(provided), "fake-ls");
+  const v = vim(notation, {
+    ...rest,
+    language: { languages: fakeLanguages, features, ...language },
+    options: { "editor.language": "rust", ...options },
+  });
+  return { v, features };
+}
+
+const RUST_FILE = "/w/a.rs";
+
+/** `text` for the first three characters of `/w/a.rs`. */
+export const firstWordEdit = (text: string): WorkspaceEdit => [
+  {
+    file: { on: "machine", path: RUST_FILE },
+    edits: [{ range: at(1, 1, 4), text }],
+  },
+];
+
 export function withEdits(
   notation: string,
   provided: Feature[] = ["codeAction", "executeCommand"],
 ) {
-  const features = new FakeLanguageFeatures(new Set(provided), "fake-ls");
   const prompts = new FakePrompts();
-  const edits = new FakeWorkspaceEdits("/w/a.rs");
-  const v = vim(notation, {
-    language: { languages: fakeLanguages, features, prompts, edits },
-    options: { "editor.language": "rust" },
-  });
-  return { v, features, prompts, edits };
+  const edits = new FakeWorkspaceEdits(RUST_FILE);
+  const made = rustVim(notation, provided, { language: { prompts, edits } });
+  return { ...made, prompts, edits };
 }

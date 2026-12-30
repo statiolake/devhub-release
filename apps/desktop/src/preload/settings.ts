@@ -1,17 +1,9 @@
 /**
- * The Settings window's bridge — `settings.html`.
- *
- * Two globals, because Settings does two unrelated things. Everything it is
- * *for* is `window.devhubSettings`, families no other page may ask
- * (`ipc/settings.ts`): read the config, ask for a change of it, reload, re-resolve the runtimes, reach the two diagnostics
- * affordances. `window.devhub` carries only what every DevHub page has — the
- * palette this window wears, a crash of the page told to main
- * (`PageBoundary`), a failure's 「詳細をコピー」 (`writeClipboard`), and a
- * press's command (`runCommandLine`: Theme:
+ * The Settings window's bridge. `window.devhubSettings` is everything it is
+ * for, families no other page may ask (`ipc/settings.ts`). `window.devhub` has
+ * besides what every page has a press's command (`runCommandLine`: Theme:
  * Preview… is `preview_color_theme`, a browser's passwords brought in
- * `import_from_browser`). It reaches nothing else: this window
- * has no snapshot, no workspaces and no modal layer, and nothing about it
- * can spell them.
+ * `import_from_browser`).
  */
 
 import { contextBridge } from "electron";

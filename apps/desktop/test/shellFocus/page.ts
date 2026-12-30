@@ -1,8 +1,8 @@
 /**
- * The stand-in document for `shell-focus-under-electron.mjs`: a Sidebar
- * with a row and empty space under it, and an Agent with a composer, each a
- * region of the window's real keyboard rules (`shell/window/keyboard.ts`).
- * Beside them a button that is also dragged by (`shell/window/pointerDrag.ts`).
+ * A Sidebar with a row and empty space under it, and an Agent with a composer,
+ * each a region of the window's real keyboard rules
+ * (`shell/window/keyboard.ts`). Beside them a button that is also dragged by
+ * (`shell/window/pointerDrag.ts`).
  */
 
 import {
@@ -16,7 +16,7 @@ import type {
   KeyboardPlacementWire,
 } from "../../src/ipc/window";
 
-/** The stand-in bridge's members (`preload.cjs`). */
+/** `preload.cjs`. */
 interface StandInBridge {
   onPlaceKeyboard(
     listener: (placement: KeyboardPlacementWire) => void,
@@ -47,7 +47,7 @@ installPageKeyboard({
   documentTookKeys: () => undefined,
 });
 
-/** What became of each press on the pill: `click`, and a drag's end. */
+/** `click`, and a drag's end. */
 const heard: string[] = [];
 Object.assign(window, { heard });
 const pill = document.createElement("button");

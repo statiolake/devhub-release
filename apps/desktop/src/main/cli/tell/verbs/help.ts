@@ -1,7 +1,3 @@
-/**
- * `help` and `skill`: what `devhub --tell` is, said to whoever asks.
- */
-
 import { tellHelp } from "../command.js";
 import type { VerbTable } from "../call.js";
 import type { TellPorts } from "../ports.js";

@@ -1,14 +1,15 @@
+import type { BoardRef } from "../../model/archive.js";
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { firstSaid } from "../../model/cutText.js";
 import { timeLength, limitLength } from "../../model/amounts.js";
 import type { InjectionRequest } from "../shell/adapters.js";
 import { shortId } from "../../model/idNames.js";
-import { type AgentId } from "../../model/ids.js";
+import type { AgentId, TaskId } from "../../model/ids.js";
 import { judge, type MemberVia } from "../../model/loop.js";
 import type { Ledger } from "./ledger.js";
 import { memberCondition } from "../../model/condition.js";
 import type { Agent } from "../../model/agent.js";
-import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
+import { taskMark, type TaskNumber } from "../../model/orchestrationNumbers.js";
 import {
 	pointReferences,
 	sharedNames,
@@ -45,7 +46,7 @@ import type { WriteAt } from "./handover.js";
 import type { TaskStore } from "./taskStore.js";
 import { EventDispatcher } from "./eventDispatcher.js";
 import type { OrchestratorEvent } from "./events.js";
-import { PictureError, type PictureSubject } from "./personPictures.js";
+import { PictureError } from "./personPictures.js";
 import { type AgentMessage, ForkPool } from "./forks.js";
 import { bothRead, Refusal } from "../../model/refusal.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
@@ -54,14 +55,14 @@ import type { Members } from "./members.js";
 import type { MemberStops } from "./memberStops.js";
 import { beingClosed } from "../../model/close.js";
 import { agentTurnRuns } from "../../model/memberState.js";
+import { saysNothing } from "../../model/draft.js";
 
 /** Why the master's words for a task wait on it (`giveWords`). */
 const NOBODY_TAKES_WORDS = bothRead("メンバーもリーダーもいない");
 
 /**
- * How long the person's instruction waits for the member's turn it
- * interrupted to end (`interruptFor`): past it, the words go as the
- * leader's do (at the member's next input point), said in the log.
+ * How long the person's instruction waits for the member's turn it interrupted
+ * to end (`interruptFor`).
  */
 export const INTERRUPT_GRACE_MS = 30_000;
 
@@ -85,7 +86,6 @@ export type MemberResume = Pick<
 export interface MemberWordsPorts
 	extends Pick<OrchestratorLoop, "now" | "observe" | "publish"> {
 	readonly ledger: () => Ledger;
-	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
 		| "agents"
@@ -100,11 +100,10 @@ export interface MemberWordsPorts
 	>;
 	readonly store: Pick<
 		TaskStore,
-		"giveWords" | "requireTask" | "setFailures" | "task" | "tasks"
+		"taskMark" | "giveWords" | "requireTask" | "setFailures" | "task" | "tasks"
 	>;
 	readonly members: Members;
 	readonly stops: MemberStops;
-	/** `run_background` for members' runs (`runBackground.ts`). */
 	readonly runs: MemberRuns;
 	readonly events: EventDispatcher;
 	readonly forks: ForkPool;
@@ -119,8 +118,8 @@ export interface MemberWordsPorts
  * Words for a task's member: who receives them now (the member, or the
  * leader when the task has none), how they go — into its conversation, or
  * its session resumed or a new Agent started with them — and whether the
- * turn under way is interrupted for them. They wait on the task until they
- * are taken; kept here is only which turns were interrupted, and when.
+ * turn under way is interrupted for them. Kept here is only which turns were
+ * interrupted, and when.
  */
 export class MemberWords {
 	constructor(private readonly ports: MemberWordsPorts) {}
@@ -140,7 +139,9 @@ export class MemberWords {
 			this.ports.host.agents(),
 		);
 		if (terminal !== undefined)
-			throw new EscalationError(unreachableRefusal(task.id, terminal, what));
+			throw new EscalationError(
+				unreachableRefusal(task.number, terminal, what),
+			);
 	}
 
 	/**
@@ -150,19 +151,9 @@ export class MemberWords {
 	readonly #interrupted = new Map<AgentId, number>();
 
 	/**
-	 * Whether the instruction `words` for task `task`'s member `agentId`
-	 * waits for the turn it interrupts (docs/orchestrator.md, "The person's
-	 * instruction interrupts"). The one rule, by who spoke: words with the
-	 * person's among them, for a member whose turn is at work (`working`,
-	 * not a maintenance turn, not waiting on the person), interrupt that
-	 * turn through its CLI (`interruptTurn`), once: the words stay on the
-	 * task, and every word given meanwhile joins them, until the member is
-	 * not at work — then they go in one message, in order, as its next
-	 * turn. The leader's words alone, a member not at work (idle, at its
-	 * prompt with background work, waiting on a permission prompt or its
-	 * question, compacting): not interrupted, sent as before. A turn that has not ended
-	 * `INTERRUPT_GRACE_MS` after the interrupt, or an interrupt that failed:
-	 * the words go at its next input point, logged.
+	 * Whether the instruction `words` for task `task`'s member `agentId` waits for
+	 * the turn it interrupts (docs/orchestrator.md, "The person's instruction
+	 * interrupts").
 	 */
 	interruptFor(
 		task: Task,
@@ -173,7 +164,7 @@ export class MemberWords {
 		const agent = live.get(agentId);
 		if (!this.#stillInTurn(agentId, agent)) return false;
 		if (!hasPersonWords(words)) return false;
-		const who = `${taskMark(task.id)}: the person's instruction to ${shortId(agentId)}`;
+		const who = `${taskMark(task.number)}: the person's instruction to ${shortId(agentId)}`;
 		const asked = this.#interrupted.get(agentId);
 		const now = this.ports.now();
 		if (asked === undefined) {
@@ -199,7 +190,7 @@ export class MemberWords {
 						origin: "devhub",
 						condition: memberCondition("interrupt_failed", task.id, agentId),
 						reason: why,
-						title: `${taskMark(task.id)} のメンバーのターンを人の指示のために止められなかった`,
+						title: `${taskMark(task.number)} のメンバーのターンを人の指示のために止められなかった`,
 						markdown: [
 							`DevHub は人の指示のためにメンバー ${shortId(agentId)} のターンを止めようとして失敗した: ${why.shown}`,
 							"指示はメンバーの次の入力点で届く。",
@@ -236,26 +227,25 @@ export class MemberWords {
 
 	/**
 	 * Words for task `task`'s member, `agentId`, by `via`: sent into its open
-	 * conversation — an instruction at once, even while it works; events and
-	 * a nag as a member's run (`run_background`) — or its stopped session
-	 * resumed with them as its first message (a member's run). `delivered`
-	 * runs once its CLI took them; a send that fails leaves the field, is
-	 * kept on the task (`TaskActs.actFailed`, `send`), and is made again at its time —
-	 * or as a resume, when the agent has ended. Events and a nag are judged again when
+	 * conversation — an instruction at once, even while it works; events and a nag
+	 * as a member's run (`run_background`) — or its stopped session resumed with
+	 * them as its first message (a member's run). `delivered` runs once its CLI
+	 * took them; a send that fails leaves the field, is kept on the task
+	 * (`TaskActs.actFailed`, `send`), and is made again at its time — or as a
+	 * resume, when the agent has ended. Events and a nag are judged again when
 	 * they go, not only when they were decided (`judge`, the run itself set
-	 * aside): a run that waited behind `max_running` while someone came to
-	 * work on the task, or an escalation opened, is not sent, and the next
-	 * pass decides again. Handed over, they are judged at each pass until the
-	 * member's conversation has written them (`takeBackStale`). A resume at a usage limit's reset is the
-	 * `usage_limit` escalation's own end (its member running withdraws it):
-	 * an escalation open does not hold it, someone at work does.
+	 * aside): a run that waited behind `max_running` while someone came to work on
+	 * the task, or an escalation opened, is not sent, and the next pass decides
+	 * again. A resume at a usage limit's reset is the `usage_limit` escalation's
+	 * own end (its member running withdraws it): an escalation open does not hold
+	 * it, someone at work does.
 	 */
 	toMember(
 		task: Task,
 		agentId: AgentId,
 		via: MemberVia,
 		field: MemberRunField,
-		/** Of origin `person-words` (the person's are among them): it goes even in direct talk. */
+		/** Of origin `person-words`: the person's are among them. */
 		message: AgentMessage,
 		delivered: () => void,
 		/**
@@ -265,18 +255,14 @@ export class MemberWords {
 		still?: () => boolean,
 	): void {
 		const id = task.id;
-		// An event waits its turn behind `max_running`: judged again when it
-		// goes, not only when it was decided — someone at work on the task
-		// now, or an escalation opened, and it is dropped; the next pass
-		// decides again. A resume at a usage limit's reset is that
-		// `usage_limit` escalation's own end: the escalation does not hold it.
+		// What was decided no longer stands as it goes (above).
 		const stale = (): boolean => {
 			if (field === "instruction") return false;
 			const now = this.ports.store.task(id);
 			if (now === undefined) return false;
 			if (still !== undefined && !still()) {
 				this.ports.host.log(
-					`[loop] ${taskMark(id)}: ${field} to ${shortId(agentId)} dropped: its event is no longer the one in flight`,
+					`[loop] ${this.ports.store.taskMark(id)}: ${field} to ${shortId(agentId)} dropped: its event is no longer the one in flight`,
 				);
 				return true;
 			}
@@ -292,7 +278,7 @@ export class MemberWords {
 						: undefined;
 			if (why === undefined) return false;
 			this.ports.host.log(
-				`[loop] ${taskMark(id)}: ${field} to ${shortId(agentId)} dropped: ${why}`,
+				`[loop] ${this.ports.store.taskMark(id)}: ${field} to ${shortId(agentId)} dropped: ${why}`,
 			);
 			return true;
 		};
@@ -316,12 +302,10 @@ export class MemberWords {
 				)?.id === agentId
 			) {
 				this.ports.host.log(
-					`[loop] ${taskMark(id)}: ${field} to ${shortId(agentId)} held: the member stands stopped`,
+					`[loop] ${this.ports.store.taskMark(id)}: ${field} to ${shortId(agentId)} held: the member stands stopped`,
 				);
 				return Promise.resolve(false);
 			}
-			// The master's words among them: shown in the member's pane as the
-			// master's, not as DevHub's own.
 			const noLonger = new AbortController();
 			const outcome = this.ports.host.deliver(
 				agentId,
@@ -339,7 +323,7 @@ export class MemberWords {
 							bothRead("相手のエージェントが受け取る前に終わった"),
 						);
 						this.ports.host.log(
-							`[loop] ${taskMark(id)}: ${field} to ${shortId(agentId)} not taken (the agent ended first)`,
+							`[loop] ${this.ports.store.taskMark(id)}: ${field} to ${shortId(agentId)} not taken (the agent ended first)`,
 						);
 						this.ports.publish();
 						return false;
@@ -351,7 +335,7 @@ export class MemberWords {
 						// The person took them out of the member's conversation: said
 						// again, they would only be taken out again.
 						this.ports.host.log(
-							`[loop] ${taskMark(id)}: ${field} to ${shortId(agentId)} taken back by the person before it was sent: not said again`,
+							`[loop] ${this.ports.store.taskMark(id)}: ${field} to ${shortId(agentId)} taken back by the person before it was sent: not said again`,
 						);
 						delivered();
 						this.ports.publish();
@@ -371,9 +355,8 @@ export class MemberWords {
 		};
 		if (via === "send") {
 			const label = `${field} to ${shortId(agentId)}`;
-			// An instruction goes even while the member works: a run that
-			// starts past the limit, counted once handed over, so no pass nags
-			// the member before its turn on it is seen.
+			// An instruction goes even while the member works, so no pass nags the
+			// member before its turn on it is seen.
 			this.ports.runs.accept(id, label, send, "send", {
 				field,
 				pastLimit: field === "instruction",
@@ -393,7 +376,7 @@ export class MemberWords {
 			if (holder?.kind === "resumable" && holder.record.agentId === agentId)
 				return false;
 			this.ports.host.log(
-				`[loop] ${taskMark(id)}: ${label} dropped: that member is no longer the one to resume (${holder?.kind ?? "no task"})`,
+				`[loop] ${this.ports.store.taskMark(id)}: ${label} dropped: that member is no longer the one to resume (${holder?.kind ?? "no task"})`,
 			);
 			return true;
 		};
@@ -422,15 +405,13 @@ export class MemberWords {
 		// flight is: one refused here is a DevHub bug, said, never dropped.
 		if (!accepted)
 			this.ports.host.log(
-				`[devhub] DevHub bug: ${taskMark(id)}: the loop asked to ${label} while ${this.ports.runs.inFlightStart(id) ?? "a start"} is in flight`,
+				`[devhub] DevHub bug: ${this.ports.store.taskMark(id)}: the loop asked to ${label} while ${this.ports.runs.inFlightStart(id) ?? "a start"} is in flight`,
 			);
 	}
 
 	/**
-	 * `run_background` for a start the leader typed (`agent new --task`,
-	 * `issue assign --task`, `agent resume` with a prompt): accepted at once,
-	 * carried out through its command's own path when the members' limit
-	 * allows. The task is 処理中 from now on either way.
+	 * `run_background` for a start the leader typed (`StartCommand`): the task is
+	 * 処理中 from now on, whether a slot is free or not.
 	 */
 	runBackground(task: TaskId, start: StartCommand): void {
 		this.ports.endings().taking(task);
@@ -462,7 +443,7 @@ export class MemberWords {
 		const other = this.ports.runs.inFlightStart(task);
 		return other === undefined
 			? undefined
-			: `${taskMark(task)} にはもう始めているもの (${other}) があり、起動したらエージェントを付けます (task show ${String(task)})。別のものを始める前に、待つか止めてください。`;
+			: `${this.ports.store.taskMark(task)} にはもう始めているもの (${other}) があり、起動したらエージェントを付けます (task show ${String(this.ports.store.requireTask(task).number)})。別のものを始める前に、待つか止めてください。`;
 	}
 
 	/**
@@ -477,13 +458,13 @@ export class MemberWords {
 		try {
 			const reply = await start();
 			this.ports.host.log(
-				`[run.start] ${taskMark(id)}: ${what}: ${firstSaid(reply)}`,
+				`[run.start] ${this.ports.store.taskMark(id)}: ${what}: ${firstSaid(reply)}`,
 			);
 			return true;
 		} catch (error: unknown) {
 			const reason = reasonOf(error);
 			this.ports.host.log(
-				`[run.start] ${taskMark(id)}: ${what} failed: ${reason.message}`,
+				`[run.start] ${this.ports.store.taskMark(id)}: ${what} failed: ${reason.message}`,
 			);
 			// Closed while it started: there is no task to say it on.
 			if (this.ports.store.task(id) !== undefined)
@@ -494,14 +475,8 @@ export class MemberWords {
 	}
 
 	/**
-	 * The person's words about task `id` from its popover's composer, to
-	 * whoever receives the master's words for it (`wordsRecipient`): its
-	 * member — the task's `instruction`, sent by the loop even while it
-	 * works, and in off — or, with no member, the
-	 * leader at once (`giveWords`). Their pictures are kept in the
-	 * task's folder first (`personPictures.ts`) and go with the words as
-	 * image blocks. A task that is not open,
-	 * or neither words nor a picture, is refused.
+	 * The person's words about task `id` from its popover's composer, to whoever
+	 * receives the master's words for it (`wordsRecipient`).
 	 */
 	instruct(
 		id: TaskId,
@@ -509,14 +484,14 @@ export class MemberWords {
 		pictures: readonly PictureUpload[] = [],
 	): void {
 		const trimmed = text.trim();
-		if (trimmed === "" && pictures.length === 0)
+		if (saysNothing(trimmed, pictures))
 			throw new Refusal("指示には言葉か画像を付けてください");
 		checkPlacedPictures(trimmed, pictures);
 		const task = this.ports.store.task(id);
 		if (task === undefined) {
 			const next = "指示は開いているタスクに出してください";
 			throw new Refusal(
-				`${taskMark(id)} は開いているタスクではありません。${next}`,
+				`${this.ports.store.taskMark(id)} は開いているタスクではありません。${next}`,
 				`このタスクはもう開いていません。${next}。`,
 			);
 		}
@@ -526,7 +501,7 @@ export class MemberWords {
 			by: "person",
 		});
 		const kept = this.keepPictures(
-			{ kind: "task", id: task.id },
+			{ kind: "task", number: task.number },
 			`instruction-${String(this.ports.now())}`,
 			pictures,
 		);
@@ -565,12 +540,10 @@ export class MemberWords {
 	}
 
 	/**
-	 * An extension's message to agent `agentId`, an agent of an open task:
-	 * the master's words for the task (`instruct`) — to its member,
-	 * sent by the loop even while it works and resumed when it is stopped,
-	 * or to the leader when the task has none. Never to an
-	 * earlier agent of it the person happened to have selected. False: not a task's
-	 * agent (the caller sends to it as it is).
+	 * An extension's message to agent `agentId`, an agent of an open task: the
+	 * master's words for the task (`instruct`), so never to an earlier agent of it
+	 * the person happened to have selected. False: not a task's agent (the caller
+	 * sends to it as it is).
 	 */
 	sendFromExtension(agentId: AgentId, text: string): boolean {
 		const recipient = this.extensionRecipient(agentId);
@@ -608,13 +581,10 @@ export class MemberWords {
 	}
 
 	/**
-	 * The master's words waiting on task `id`, which has no member, to the
-	 * leader, in order: each a leader turn of its own (`person.instructed`),
-	 * not an event — the task is active until that turn is over. They stay on
-	 * the task until then (`LeaderTurns.#turnOver`), so what cuts the turn off (DevHub
-	 * gone, its orchestrator gone, a turn that failed) leaves them to be
-	 * given again. No leader to take them: said on the task at once (`words`:
-	 * only the person can start one).
+	 * The master's words waiting on task `id`, which has no member, to the leader,
+	 * in order, each a leader turn of its own (docs/orchestrator.md, "The master's
+	 * words go to whoever owns the task"). No leader to take them: said on the
+	 * task at once (`words`: only the person can start one).
 	 */
 	giveWords(id: TaskId): void {
 		const task = this.ports.store.requireTask(id);
@@ -622,7 +592,7 @@ export class MemberWords {
 			if (one.from !== "person") continue;
 			const took = this.ports.events.turn({
 				type: "person.instructed",
-				task: { id, title: task.title },
+				task: { id, number: task.number, title: task.title },
 				text: one.text,
 				at: one.at,
 				...(one.pictures === undefined ? {} : { pictures: one.pictures }),
@@ -653,10 +623,8 @@ export class MemberWords {
 	}
 
 	/**
-	 * Task `task`'s words no leader turn carries, oldest first: what waits
-	 * for whoever receives them. Those a turn carries are consumed when it is
-	 * over (`LeaderTurns.#turnOver`), as an answer is (`Answers.answersDue`): a member bound
-	 * meanwhile is not told them again.
+	 * Task `task`'s words no leader turn carries, oldest first: what waits for
+	 * whoever receives them.
 	 */
 	wordsWaiting(task: Pick<Task, "id" | "instruction">): readonly TaskWords[] {
 		return (task.instruction ?? []).filter(
@@ -683,17 +651,18 @@ export class MemberWords {
 			: { task: held.task, reach: this.instructMember(held.task, text) };
 	}
 
-	/** Whether agent `agentId` is open task `id`'s member, one words reach. */
-	holds(id: TaskId, agentId: AgentId): boolean {
+	/** Whether agent `agentId` is open task `id`'s member, one words reach: never where none is named. */
+	holds(id: TaskId, agentId: AgentId | undefined): boolean {
+		if (agentId === undefined) return false;
 		const held = this.ports.members.taskHeldBy(agentId);
 		return held?.task === id && held.as === "member";
 	}
 
 	/**
-	 * The leader's words for task `id`'s member (`agent send` to it): the
-	 * task's `instruction`, sent by the loop, even while it works. Returns
-	 * who holds the task (`Members.holderOf`), as it is: the words are
-	 * kept on the task whatever it is, and wait while it is not live.
+	 * The leader's words for task `id`'s member (`agent send` to it): the task's
+	 * `instruction`. Returns who holds the task (`Members.holderOf`), as it is:
+	 * the words are kept on the task whatever it is, and wait while it is not
+	 * live.
 	 */
 	instructMember(id: TaskId, text: string): TaskHolder["kind"] {
 		this.#refuseUnreachable(id, {
@@ -725,12 +694,8 @@ export class MemberWords {
 		});
 	}
 
-	/**
-	 * The person's pictures kept in `subject`'s folder (`ports.keepPictures`):
-	 * their copies' paths, the one record of them. None given: none kept.
-	 */
 	keepPictures(
-		subject: PictureSubject,
+		subject: BoardRef,
 		prefix: string,
 		pictures: readonly PictureUpload[],
 	): readonly string[] {
@@ -738,7 +703,7 @@ export class MemberWords {
 		return this.ports.host.keepPictures(subject, prefix, pictures);
 	}
 
-	/** What DevHub could not do to a member's turn (`Conditions`): raised where it failed (`#interruptFor`). */
+	/** What DevHub could not do to a member's turn (`Conditions`): raised where it failed (`interruptFor`). */
 	readonly kinds: KindReadings<"interrupt_failed"> = {
 		interrupt_failed: {
 			sessions: true,
@@ -767,7 +732,6 @@ export class MemberWords {
 		}
 	}
 
-	/** Whether the member is at work now; an interruption of one that is not is over. */
 	#stillInTurn(id: AgentId, agent: Agent | undefined): boolean {
 		const runs = agent !== undefined && agentTurnRuns(agent);
 		if (!runs) this.#interrupted.delete(id);
@@ -791,8 +755,6 @@ export class MemberWords {
 			).some((one) => !beingClosed(one))
 		)
 			return;
-		// What its resume carried never reached a working member: the
-		// member's rung it recorded is taken off, told again later.
 		const since = this.ports.now() - waitedMs;
 		this.ports.ledger().notReached(id, since);
 		this.ports
@@ -821,16 +783,16 @@ export function saysWords(
 	);
 }
 
-/** Why `what` for task `id` is refused: its agent `terminal` is a terminal. */
 export function unreachableRefusal(
-	id: TaskId,
+	task: TaskNumber,
 	terminal: { readonly name: string },
 	what: UntoldWords,
 ): string {
-	const task = taskMark(id);
-	return what.by === "person"
-		? `${task} の${what.what}は届けられません: このタスクの agent (${terminal.name}) はターミナル (TUI) で動いています。伝えることは、そのターミナルに直接入力してください (タスクの指示にはなりません)。DevHub に任せるなら GUI のあるプロファイルで起動し直してください (agent new、task bind)。何も変えていません。`
-		: `${task} の${what.what}は届けられません: このタスクは人がターミナル (TUI) で進めています。リーダーからは何も送らず、人が GUI で起動し直すのを待ってください。何も変えていません。`;
+	const why =
+		what.by === "person"
+			? `このタスクの agent (${terminal.name}) はターミナル (TUI) で動いています。伝えることは、そのターミナルに直接入力してください (タスクの指示にはなりません)。DevHub に任せるなら GUI のあるプロファイルで起動し直してください (agent new、task bind)。`
+			: "このタスクは人がターミナル (TUI) で進めています。リーダーからは何も送らず、人が GUI で起動し直すのを待ってください。";
+	return `${taskMark(task)} の${what.what}は届けられません: ${why}何も変えていません。`;
 }
 
 /**
@@ -852,7 +814,6 @@ export function checkPlacedPictures(
 		throw new PictureError(unplacedPicturesRefusal(unplaced));
 }
 
-/** `words` with each picture's reference pointed at its kept copy (`kept`, in order). */
 export function placedPictures(
 	words: string,
 	pictures: readonly PictureUpload[],

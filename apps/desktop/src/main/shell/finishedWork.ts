@@ -1,37 +1,29 @@
 /**
  * What is stopped, closed and removed once work is over
- * (`docs/orchestrator.md`, "Completion" and "Deleting a task"): a task's
- * Agents and worktrees at its close, its drop and its deletion by the person,
- * and the Workspaces left behind — the orchestrator's done ones
- * (`autoClose.ts`) and those nothing holds open (`unheldWorkspaces.ts`).
+ * (`docs/orchestrator.md`, "Completion", "Deleting a task" and "Done is not a
+ * lane").
  *
- * Which task ends, and when, is the orchestrator's
- * (`OrchestratorService`); how a Workspace closes is the controller's, the
- * same as from the window.
+ * Which task ends, and when, is the orchestrator's (`OrchestratorService`); how
+ * a Workspace closes is the controller's, the same as from the window.
  */
 
 import { agentOfTask } from "../../model/taskAgents.js";
-import type { PageId } from "../../model/pageId.js";
+import type { AgentId, PtyId, TaskId, WorkspaceId } from "../../model/ids.js";
 import { onceSoon } from "./onceSoon.js";
 import {
 	type WorkspaceRepositories,
 	repositoryOf,
 } from "../../model/workspaceRepository.js";
-import {
-	taskMark,
-	taskTag,
-	type TaskId,
-} from "../../model/orchestrationIds.js";
+import { taskMark, taskTag } from "../../model/orchestrationNumbers.js";
 import { SYSTEM_CLOCK } from "../../model/clock.js";
 import { workspaceAt } from "../../model/location.js";
 import { leftOpen, type AnsweredCloses } from "./answeredCloses.js";
 import type { Notices } from "./notices.js";
-import { type WorkspaceId, type AgentId } from "../../model/ids.js";
 import type { Agent } from "../../model/agent.js";
 import type { Workspace } from "../../model/workspace.js";
 import { agentAtTurn } from "../../model/agentStatus.js";
 import { beingClosed, isClosing } from "../../model/close.js";
-import { LOOSE_COMMITS } from "../../model/closeInspection.js";
+import { LOOSE_COMMITS } from "../../model/workAtRisk.js";
 import {
 	closingDeletesWorktree,
 	DELETE_A_KEPT_WORKTREE,
@@ -51,6 +43,7 @@ import { failureText, asError } from "../../model/failure.js";
 import type { Questions } from "../questions/questions.js";
 import {
 	checkTaskWorktrees,
+	filesLeft,
 	readLeftovers,
 	readTaskWorktrees,
 	type WorktreeLeftovers,
@@ -76,7 +69,7 @@ import {
 import { runtimeById, runtimeFor } from "../runtime/registry.js";
 import { madeForOrchestrator, readChanges } from "./gitReadings.js";
 import { folderIsDirectory } from "./folderThere.js";
-import { gitIn, type GitCommandOn } from "./git.js";
+import { gitIn, type GitCommandOn, type GitIn } from "./git.js";
 import { disposeWorktreeFolder, readWorktreeFolder } from "./worktreeFolder.js";
 import { looseTold } from "../../model/looseCommits.js";
 import {
@@ -92,10 +85,13 @@ import { countedWords } from "../../model/amounts.js";
 const stayedWords = (root: string, reason: string): string =>
 	`ワークスペース ${root} は残した（${reason}）`;
 
-/** The sweep's closes of one moment are one notice: how long it waits for the rest. */
+/**
+ * The done sweep's closes of one moment are one notice: how long it waits for
+ * the rest.
+ */
 const KEPT_SAID_AFTER_MS = 2_000;
 
-/** What a close DevHub makes by itself may end: never an Agent, nor what the person has unsaved, whoever made the folder. */
+/** What a close DevHub makes by itself may end, whoever made the folder. */
 const PROGRAMS_ONLY = {
 	agents: false,
 	terminalProcesses: true,
@@ -103,47 +99,42 @@ const PROGRAMS_ONLY = {
 } as const;
 
 export interface FinishedWorkPorts {
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
-	/** The repositories as the last poll read them. */
+	/** As the last poll read them. */
 	readonly repositories: () => WorkspaceRepositories;
 	readonly orchestrator: () => OrchestratorService | undefined;
-	/** The same, refused in words while it is not running yet. */
+	/** Refuses, in words, while it is not running yet. */
 	readonly requireOrchestrator: () => OrchestratorService;
-	/** The tasks as they are recorded; refused in words with it. */
+	/** Refused in words with it. */
 	readonly tasks: () => Pick<
 		TaskStore,
 		"task" | "requireTask" | "tasks" | "agentRanIn"
 	>;
-	/** A Workspace's files changed in its Editor and not saved, by name. */
 	readonly unsaved: EditorHost["unsaved"];
-	/** The Agent that opened terminal `pane`, if one did: none is the person's. */
-	readonly openedBy: (pane: PageId) => string | undefined;
-	/** The `git` of a machine. */
+	/** None: the terminal is the person's. */
+	readonly openedBy: (ptyId: PtyId) => string | undefined;
 	readonly gitCommand: GitCommandOn;
-	/** The closes of an Agent and of a Workspace, with every question they would ask answered. */
 	readonly acts: Pick<AnsweredCloses, "closeAgent" | "closeWorkspace">;
-	/** Off the orchestrator's side. */
 	readonly releaseWorkspace: HandOver["releaseWorkspace"];
-	/** The model as it is now, in the state file; refuses when it could not be written. */
+	/** Refuses when it could not be written. */
 	readonly saveModel: () => Promise<void>;
 	/** The tasks file did not read in this run: the board began empty. */
 	readonly tasksLost: () => boolean;
 	readonly questions: Questions;
 	readonly notices: Notices;
-	/** A worktree git has forgotten now, to be kept in the state. */
 	readonly worktreeRemoved: WorkspaceClosingPorts["worktreeRemoved"];
 }
 
 const stopped = (agentId: AgentId) => `エージェント ${agentId} を止めた`;
 
+/** `workspace`: open on its folder. */
+type PlacedWorktree = TaskWorktree & {
+	readonly workspace: Workspace | undefined;
+};
+
 export class FinishedWork {
 	readonly #ports: FinishedWorkPorts;
 
-	/**
-	 * The orchestrator's done Workspaces closed when safe, else marked 要整理
-	 * (`autoClose.ts`): there is no 完了 lane.
-	 */
 	private readonly autoCloser = new AutoCloser({
 		done: () => this.doneWorkspaces(),
 		close: async (workspace) => {
@@ -155,21 +146,15 @@ export class FinishedWork {
 				isWorktree &&
 				repository?.mainWorktree !== undefined &&
 				(await this.madeForTask(model, repository.mainWorktree));
-			// What goes with the worktree, said in the log: the agents'
-			// leftovers, uncommitted and untracked. One that is there and
-			// cannot be read is not closed: what would go is not known.
+			// What goes with the worktree, said in the log. One that is there and cannot
+			// be read is not closed: what would go is not known.
 			const discarded =
 				worktree &&
 				model !== undefined &&
 				(await folderIsDirectory(runtimeFor(model.location), model.root))
-					? (
-							await readChanges(
-								gitIn(
-									await this.#ports.gitCommand(runtimeFor(model.location)),
-									model.root,
-								),
-							)
-						).map(({ path }) => path)
+					? (await readChanges(await this.gitFor(model, model.root))).map(
+							({ path }) => path,
+						)
 					: [];
 			const closed = await this.#ports.acts.closeWorkspace(workspace.id, {
 				folder: worktree ? "remove" : "keep",
@@ -196,18 +181,15 @@ export class FinishedWork {
 	});
 
 	/**
-	 * The Workspaces nothing holds open, closed (`unheldWorkspaces.ts`): no
-	 * agent left in them and not among the person's rows. A done one of the
-	 * orchestrator's is the done sweep's (`autoCloser`), closed its way: one
-	 * closer for each Workspace. What of the person's stands in it is waited
-	 * for (`personsStands`), as the done sweep does. One prepared for a start that waits is held
-	 * by that start, and is no done one either (`DoneWork`).
+	 * A done one of the orchestrator's is the done sweep's (`autoCloser`): one
+	 * closer for each Workspace (`docs/window-and-pages.md`). One prepared for a
+	 * start that waits is held by that start, and is no done one either
+	 * (`DoneWork`).
 	 */
 	private readonly unheldCloser = new UnheldCloser({
 		unheld: () => {
 			const done = new Set(this.doneWorkspaces().map((one) => one.id));
 			const model = this.#ports.model();
-			// One on its way, here or away, is not one left behind.
 			const busy = new Set<WorkspaceId>(
 				model.rows
 					.filter((one) => isClosing(one) || one.state.kind === "under_way")
@@ -225,7 +207,7 @@ export class FinishedWork {
 				.map(({ id }) => ({ id, label: model.workspaceLabel(id) }));
 		},
 		close: async (workspace) => {
-			// Its folder stays: nobody asked for a worktree to go.
+			// Nobody asked for a worktree to go.
 			const closed = await this.#ports.acts.closeWorkspace(workspace.id, {
 				folder: "keep",
 				ends: PROGRAMS_ONLY,
@@ -247,12 +229,14 @@ export class FinishedWork {
 		after: SYSTEM_CLOCK.after,
 	});
 
-	/**
-	 * Whether worktree `workspace` was made for a task that had an agent in it:
-	 * DevHub made it for the orchestrator's side (`madeForOrchestrator`), and an
-	 * agent of a task ran there. One that cannot be read throws: it is not known
-	 * whose it is.
-	 */
+	private async gitFor(workspace: Workspace, folder: string): Promise<GitIn> {
+		return gitIn(
+			await this.#ports.gitCommand(runtimeFor(workspace.location)),
+			folder,
+		);
+	}
+
+	/** One that cannot be read throws: it is not known whose it is. */
 	private async madeForTask(
 		workspace: Workspace,
 		mainWorktree: string,
@@ -260,24 +244,21 @@ export class FinishedWork {
 		return (
 			this.#ports.tasks().agentRanIn(workspace) &&
 			(await madeForOrchestrator(
-				gitIn(
-					await this.#ports.gitCommand(runtimeFor(workspace.location)),
-					mainWorktree,
-				),
+				await this.gitFor(workspace, mainWorktree),
 				workspace.root,
 			))
 		);
 	}
 
-	/** The folders kept by the done sweep and not said yet. */
+	/** By the done sweep, not said yet. */
 	private readonly keptFolders: {
 		readonly path: string;
 		readonly worktree: boolean;
 	}[] = [];
 
 	/**
-	 * Done Workspace `workspace` is closed and its folder is still there: nothing
-	 * else on screen says so. Those closed together are said together.
+	 * Nothing else on screen says that the folder of a Workspace closed as done is
+	 * still there.
 	 */
 	private sayKept({ location, root }: Workspace, worktree: boolean): void {
 		this.keptFolders.push({
@@ -307,7 +288,6 @@ export class FinishedWork {
 		this.#ports = ports;
 	}
 
-	/** A board was published: what is done may have moved. */
 	boardPublished(): void {
 		this.autoCloser.observe();
 	}
@@ -321,23 +301,6 @@ export class FinishedWork {
 		this.autoCloser.observe();
 	});
 
-	/**
-	 * A close or a drop's cleanup (docs/orchestrator.md "Completion"): the
-	 * task's worktrees (`worktrees`, as its decision holds them:
-	 * `cleanupWorktrees`) checked first: one with uncommitted or untracked
-	 * files or unpushed commits refuses it all (`LeftoverWork`, saying which
-	 * and what) unless `discard`, when what is left is discarded with them
-	 * (said in the steps; branches and their commits stay, and commits no
-	 * branch has refuse it all the same, but for those the person was told of
-	 * and chose to lose: `TaskWorktree.looseTold`). Then the task's other
-	 * agents stopped, then those Workspaces closed with their worktrees
-	 * removed (their agents stopped with them). The steps done, in words; a
-	 * step that fails throws.
-	 *
-	 * Run again after one that failed half way, it does what is left: an
-	 * agent stopped, a Workspace closed and a folder gone are done, and a
-	 * worktree whose Workspace has closed since is removed by itself.
-	 */
 	async finishTaskWork(
 		work: Omit<
 			Parameters<OrchestratorServicePorts["finishTaskWork"]>[0],
@@ -352,19 +315,18 @@ export class FinishedWork {
 		} = await this.taskWorktrees(task, {
 			closed: false,
 		});
-		// The person's 「タスクを削除」: every agent of it stopped, its
-		// worktrees neither read nor removed. Their Workspaces leave the
-		// orchestrator's side, and so close by themselves as ones nothing
-		// holds, the folder kept: on that side with no task they would be done
-		// ones, whose worktree may go (`madeForTask`). Written down before the
-		// task leaves its file, so that no crash leaves one there without it.
-		// One that could not be read may be a worktree too, and leaves as well.
+		const steps: string[] = [];
+		const stop = async (agentId: AgentId): Promise<void> => {
+			await this.#ports.acts.closeAgent(agentId);
+			steps.push(stopped(agentId));
+		};
+		// 「タスクを削除」: the worktrees' Workspaces leave the orchestrator's side: on
+		// it with no task they would be done ones, whose worktree may go
+		// (`madeForTask`). Written down before the task leaves its file, so
+		// that no crash leaves one there without it. One that could not be read
+		// may be a worktree too, and leaves as well.
 		if (work.keepWorktrees === true) {
-			const steps: string[] = [];
-			for (const { agent } of live) {
-				await this.#ports.acts.closeAgent(agent.id);
-				steps.push(stopped(agent.id));
-			}
+			for (const { agent } of live) await stop(agent.id);
 			const staying = [
 				...open.map(({ workspace, root }) => ({
 					workspace,
@@ -389,9 +351,8 @@ export class FinishedWork {
 			return steps;
 		}
 		const { going, held } = this.worktreesGoing(task, work.worktrees);
-		// 1. Nothing is stopped while a worktree holds work, unless it is
-		// discarded: each read from git now (`checkTaskWorktrees`), and the
-		// close removes it by that reading.
+		// Nothing is stopped while a worktree holds work, and the close removes
+		// it by this reading.
 		const read = await checkTaskWorktrees(
 			await this.worktreesToRead(going),
 			work.discard === true,
@@ -403,17 +364,14 @@ export class FinishedWork {
 				? [{ root, reason: countedWords(LOOSE_COMMITS, one.loose) }]
 				: []),
 		]);
-		const steps: string[] = [];
 		if (leftovers.length > 0)
 			steps.push(`残っていた作業を捨てる: ${leftoversText(leftovers)}`);
-		// 2. Its agents elsewhere stopped (those in its worktrees go with them).
+		// The agents in its worktrees go with them.
 		const inside = new Set(going.map((one) => one.workspace?.id));
 		for (const { agent, workspace } of live) {
 			if (inside.has(workspace.id)) continue;
-			await this.#ports.acts.closeAgent(agent.id);
-			steps.push(stopped(agent.id));
+			await stop(agent.id);
 		}
-		// 3. Its worktrees removed, their Workspaces closed.
 		for (const one of going) {
 			const { workspace, root } = one;
 			// Its agents as they are before the close stops them.
@@ -439,7 +397,7 @@ export class FinishedWork {
 						},
 						by: "devhub",
 					},
-					{ dirty: read.get(root)?.dirty, told: looseTold(one) },
+					{ dirty: filesLeft(read.get(root)), told: looseTold(one) },
 				);
 				if (closed.kind !== "closed")
 					throw new Refusal(
@@ -456,7 +414,7 @@ export class FinishedWork {
 						: `worktree ${root} はもう無い`,
 			);
 		}
-		// 4. What it left: said, never passed over.
+		// What it left is said, never passed over.
 		const gone = new Set(going.map((one) => one.root));
 		const stayed = new Map(
 			[...kept, ...held].map(({ root, reason }) => [root, reason]),
@@ -466,17 +424,14 @@ export class FinishedWork {
 		return steps;
 	}
 
-	/** Task `id`, as the orchestrator records it, with the agents it has had. */
 	private taskAgents(id: TaskId): Pick<Task, "id" | "agents"> {
 		return this.#ports.tasks().task(id) ?? { id, agents: [] };
 	}
 
-	/** Workspace `id`'s repository, as the last poll read it. */
 	private polledRepository(id: WorkspaceId) {
 		return repositoryOf(this.#ports.repositories(), id);
 	}
 
-	/** What says whose a folder is (`worktreesOfTask.ts`), as it is now. */
 	private placesNow(): PlacesNow {
 		const model = this.#ports.model();
 		return {
@@ -487,18 +442,15 @@ export class FinishedWork {
 	}
 
 	/**
-	 * Of the worktrees task `task`'s cleanup is to remove, those it removes
-	 * now, each with the Workspace open on it (none: it closed since), and
-	 * those that came to be another's since it was decided, with whose.
+	 * Those it removes now, and those that came to be another's since it was
+	 * decided, with whose.
 	 */
 	private worktreesGoing(
 		task: Pick<Task, "id" | "agents">,
 		worktrees: readonly TaskWorktree[],
 	) {
 		const now = this.placesNow();
-		const going: (TaskWorktree & {
-			readonly workspace: Workspace | undefined;
-		})[] = [];
+		const going: PlacedWorktree[] = [];
 		const held: KeptWorktree[] = [];
 		for (const one of worktrees) {
 			const { workspace, stays } = placeOfTask(task, one, now);
@@ -508,11 +460,7 @@ export class FinishedWork {
 		return { going, held };
 	}
 
-	/**
-	 * Worktree `one`'s folder removed with `git worktree remove`
-	 * (`disposeWorktreeFolder`), what is left in it (`left`, as read before)
-	 * with it. False: the folder was gone already.
-	 */
+	/** False: the folder was gone already. */
 	private async removeTaskWorktree(
 		one: TaskWorktree,
 		left: WorktreeLeftovers | undefined,
@@ -523,7 +471,7 @@ export class FinishedWork {
 		await disposeWorktreeFolder(
 			gitIn(await this.#ports.gitCommand(runtime), one.mainWorktree),
 			one.root,
-			left?.dirty === true,
+			filesLeft(left) === true,
 			looseTold(one),
 		);
 		this.#ports.worktreeRemoved({
@@ -535,7 +483,7 @@ export class FinishedWork {
 		return true;
 	}
 
-	/** Those of worktrees `worktrees` that are there, each with the git that reads it. */
+	/** Those that are there. */
 	private async worktreesToRead(
 		worktrees: readonly TaskWorktree[],
 	): Promise<WorktreeToRead[]> {
@@ -553,11 +501,6 @@ export class FinishedWork {
 		return checked;
 	}
 
-	/**
-	 * What is left in the worktrees a task's cleanup would remove
-	 * (`finishTaskWork`'s), read from git now, nothing done: how a cleanup
-	 * held at leftovers is read again (the orchestrator's `readLeftovers`).
-	 */
 	async readTaskLeftovers(
 		work: Omit<TaskWork, "agentIds">,
 	): Promise<readonly Leftover[]> {
@@ -570,10 +513,8 @@ export class FinishedWork {
 	}
 
 	/**
-	 * The worktrees task `id`'s cleanup removes, as they stand open now
-	 * (`taskWorktrees`): what its decision keeps before anything is stopped
-	 * (the orchestrator's `taskWorktrees`). One that could not be read fails
-	 * it: a worktree is never left behind for not having been looked at.
+	 * One that could not be read fails it: a worktree is never left behind for
+	 * not having been looked at.
 	 */
 	async cleanupWorktrees(id: TaskId): Promise<readonly TaskWorktree[]> {
 		const { worktrees, kept } = await this.taskWorktrees(this.taskAgents(id), {
@@ -589,10 +530,9 @@ export class FinishedWork {
 
 	/**
 	 * A task's agents as open now, and the folders they are or were in: its
-	 * worktrees, which are its to remove (`placesOfTask`), and those `kept`,
-	 * with why; `failure`: for not having been read. Those no Workspace is
-	 * open on are looked at only with `closed` (`taskDeletionWorktrees`), and
-	 * a folder that has gone is none of them.
+	 * worktrees, which are its to remove, and those `kept`, with why (`failure`:
+	 * it was not read). Those no Workspace is open on are looked at only with
+	 * `closed`.
 	 */
 	private async taskWorktrees(
 		task: Pick<Task, "id" | "agents">,
@@ -602,9 +542,7 @@ export class FinishedWork {
 		const live = task.agents.flatMap(
 			({ agentId }) => model.agentPlace(agentId) ?? [],
 		);
-		const worktrees: (TaskWorktree & {
-			readonly workspace: Workspace | undefined;
-		})[] = [];
+		const worktrees: PlacedWorktree[] = [];
 		const kept: (KeptWorktree & {
 			readonly workspace: Workspace | undefined;
 			readonly failure?: Error;
@@ -646,9 +584,9 @@ export class FinishedWork {
 	}
 
 	/**
-	 * The clone Workspace `workspace`'s folder is a linked worktree of: as
-	 * the last poll read it, else (not polled yet, as at a launch) as the
-	 * folder says itself. Undefined: it is no worktree.
+	 * The clone Workspace `workspace`'s folder is a linked worktree of: as the
+	 * last poll read it, else (not polled yet, as at a launch) as the folder says
+	 * itself.
 	 */
 	private async cloneOfWorktree(
 		workspace: Workspace,
@@ -664,39 +602,20 @@ export class FinishedWork {
 				)?.mainWorktree;
 	}
 
-	/**
-	 * A task's worktrees, as its deletion reads them (`taskDeletion.ts`):
-	 * those its cleanup removes, and the folders its agents ran in whose
-	 * Workspace has closed since (a stopped member's, closed by the unheld
-	 * sweep with the folder kept), each only when the folder says itself it is
-	 * a linked worktree (`readWorktreeFolder`). Nothing is read from git here.
-	 */
+	/** Nothing is read from git here. */
 	private async taskDeletionWorktrees(taskId: TaskId) {
 		const task = this.#ports.tasks().requireTask(taskId);
 		return { task, ...(await this.taskWorktrees(task, { closed: true })) };
 	}
 
-	/**
-	 * The worktrees the board's right-click offers to delete with the task
-	 * (「タスクとワークツリーを削除」 is offered only when there is one):
-	 * their roots, open or closed (`taskDeletionWorktrees`).
-	 */
 	async taskWorktreeRoots(taskId: TaskId): Promise<readonly string[]> {
 		const { worktrees } = await this.taskDeletionWorktrees(taskId);
 		return worktrees.map((one) => one.root);
 	}
 
 	/**
-	 * The person's 「タスクを削除」 / 「タスクとワークツリーを削除」
-	 * (docs/orchestrator.md, "Deleting a task"): what goes asked first, in
-	 * words (`deletionConfirm`), each worktree read from git now; work left
-	 * in one to be removed, commits no branch has among it, refuses the plain
-	 * deletion, and only the forced choice discards it. Then the task dropped
-	 * through the orchestrator's one cleanup (`deleteTaskByPerson`: its agents
-	 * stopped, its worktrees, open or closed, removed or kept; each read again
-	 * first, and kept with more such commits than were said here).
-	 * Branches are never deleted. A failure throws, in words; the task stays
-	 * with what is left to do, which the orchestrator goes on with.
+	 * `docs/orchestrator.md`, "Deleting a task". A failure throws, in words; the
+	 * task stays with what is left to do, which the orchestrator goes on with.
 	 */
 	async deleteTask(taskId: TaskId, removeWorktrees: boolean): Promise<void> {
 		const act = this.#ports.questions.act();
@@ -708,7 +627,6 @@ export class FinishedWork {
 				`${taskTag(task)}には削除できるワークツリーがありません。`,
 				`「${task.title}」には削除できるワークツリーがありません。`,
 			);
-		/** Each of `worktrees`, in its place, where they go too. */
 		const read: WorktreeLeftovers[] = [];
 		if (removeWorktrees)
 			for (const { machine, root } of worktrees)
@@ -719,7 +637,7 @@ export class FinishedWork {
 					}),
 				);
 		const confirm = deletionConfirm({
-			task: { id: task.id, title: task.title },
+			task,
 			agents: live.map(
 				({ agent }) => agentOfTask(task, agent.id)?.name ?? String(agent.id),
 			),
@@ -753,14 +671,13 @@ export class FinishedWork {
 				: {}),
 		});
 		console.log(
-			`[devhub] task ${taskMark(task.id)} deleted by the person: ${steps.join("; ")}`,
+			`[devhub] task ${taskMark(task.number)} deleted by the person: ${steps.join("; ")}`,
 		);
 	}
 
 	/**
-	 * Whether a close would end something of the person's in a Workspace: text
-	 * not saved in its Editor, or a program in a terminal they opened. No
-	 * closer of DevHub's own does (`tidyReason` says which of them it is).
+	 * Whether something of the person's stands in a Workspace, which no closer of
+	 * DevHub's own ends (`tidyReason` says which of them it is).
 	 */
 	private personsStands(workspaceId: WorkspaceId): boolean {
 		return (
@@ -769,27 +686,25 @@ export class FinishedWork {
 		);
 	}
 
-	/** The programs running in the terminals the person opened in a Workspace. */
+	/** In the terminals the person opened. */
 	private personsPrograms(workspaceId: WorkspaceId): readonly string[] {
 		const running =
 			this.#ports.model().workspace(workspaceId)?.terminals.programs ?? [];
 		return running
-			.filter((one) => this.#ports.openedBy(one.id) === undefined)
+			.filter((one) => this.#ports.openedBy(one.ptyId) === undefined)
 			.map((one) => one.program);
 	}
 
-	/** Every Workspace on screen, with those that are rows of their own. */
 	private places() {
 		const { rows, scratchWorkspaceId, orchestratorWorkspaceId } =
 			this.#ports.model();
 		return { workspaces: rows, scratchWorkspaceId, orchestratorWorkspaceId };
 	}
 
-	/** The managed Workspaces the orchestrator's work is over in (`DoneWork`). */
 	private doneWorkspaces(): readonly DoneWorkspace[] {
 		const orchestrator = this.#ports.orchestrator();
-		// With the tasks lost, one that nothing about is open is not known to
-		// be done: it closes as one nothing holds, its folder kept.
+		// With the tasks lost, one that nothing about is open is not known to be
+		// done: it closes as one nothing holds, its folder kept.
 		if (orchestrator === undefined || this.#ports.tasksLost()) return [];
 		const model = this.#ports.model();
 		const statusOf = (agent: Agent) =>

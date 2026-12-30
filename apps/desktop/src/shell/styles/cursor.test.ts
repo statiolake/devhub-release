@@ -1,15 +1,4 @@
-/*
- * The pointer on every page DevHub draws, as on the Mac: the pointing hand
- * over a link, the I-beam over text that can be selected, and the arrow over
- * the rest — a button, a fold, a tab, a menu, a toggle and a row of a list
- * (a sidebar's) included.
- *
- * It is written once, in `styles/tokens.css`, which every page imports, by
- * what an element is — its element or its role — and nowhere else, so a new
- * control has it without asking. Text that can be selected sets `auto` where
- * it starts and lets it be inherited, so a link inside a GUI Agent's
- * transcript keeps the hand for its words, and a control there the arrow.
- */
+/* `docs/design-language.md`, "The pointer". */
 
 import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -27,7 +16,7 @@ function cursorOf(body: string): string | undefined {
 
 const TOKENS = "shell/styles/tokens.css";
 
-/** The controls the arrow rule names, as it names them. */
+/** As the arrow rule names them. */
 const CONTROLS = [
   "button",
   "summary",
@@ -89,8 +78,6 @@ describe("the pointer", () => {
     const roots = auto[0]!.selector.split(", ");
     expect(roots).toContain(".conversation-selectable");
     expect(roots).not.toContain(".conversation-selectable *");
-    // Every element inherits the pointer it is not given (`*`), and the
-    // root of the page is the arrow.
     expect(
       rulesOf(css).find((rule) => rule.selector === "*, *::before, *::after")
         ?.body,
@@ -104,18 +91,10 @@ describe("the pointer", () => {
   });
 });
 
-/*
- * The Editor page (`editor/page/editor.css`, `docs/editor.md` "DevHub's UI
- * rules"): Monaco's stylesheets bring the hand over what they draw as
- * controls. The page wears tokens.css like every page, and editor.css gives
- * every one of Monaco's hands back what it inherits — the arrow — with a
- * selector that outranks Monaco's own.
- */
 describe("the pointer on the Editor page", () => {
   const MONACO = join(SRC, "../node_modules/monaco-editor/esm");
   const EDITOR_CSS = "editor/page/editor.css";
 
-  /** Every selector of Monaco's that sets the hand (nested CSS, a widget the page never loads, aside). */
   function monacoHands(): string[] {
     const hands = new Set<string>();
     for (const path of stylesheets(MONACO)) {
@@ -148,7 +127,6 @@ describe("the pointer on the Editor page", () => {
     }
   });
 
-  /** The Editor is drawn in the window's document, which wears tokens.css. */
   it("wears tokens.css, and sets no hand or arrow of its own", () => {
     expect(read("shell/start.ts")).toContain('import "./styles/tokens.css";');
     const own = rulesOf(read(EDITOR_CSS)).filter((rule) => {

@@ -1,8 +1,7 @@
 /**
- * What git says of an Editor's Workspace, while something in the Editor
- * shows it: the file tree's colours, a tab's, the marks beside a file's
- * lines. Main's half is `main/shell/checkoutChanges.ts`, the one reader of a
- * checkout's changes.
+ * What git says of an Editor's Workspace, while something in the Editor shows
+ * it: the file tree's colours, a tab's, the marks beside a file's lines. Main's
+ * half is `main/shell/checkoutChanges.ts`.
  */
 
 import type { GitReading } from "../model/gitChanges.js";
@@ -28,7 +27,6 @@ export const EDITOR_GIT_CALLS = family(
 		followEditorGit: send<(follow: boolean) => void>({
 			heard: takes(["follow", flag]),
 		}),
-		/** What the checkout's changes are now. */
 		onEditorGit: push<GitReading>(),
 		readEditorGitBase: call<(path: string, decoding: Decoding) => GitBaseWire>({
 			heard: takes(["path", text], ["decoding", decoding]),

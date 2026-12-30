@@ -3,12 +3,12 @@
  * every command that gives it. An error only one place gives is worded there.
  */
 
-/** Vim's number of an error, or `interrupted`, which Vim gives none. */
+/** `interrupted`: Vim gives it no number. */
 export type ErrorCode = `E${number}` | "interrupted";
 
 /**
- * An error an Editor command says. The code is what it is, for whoever asks
- * (`isNothingDone`); the words are all the person is shown.
+ * The code is what it is, for whoever asks (`isNothingDone`); the words are all
+ * the person is shown.
  */
 export interface EditorError {
   /** None: DevHub's own error, which Vim does not have. */
@@ -16,7 +16,6 @@ export interface EditorError {
   readonly words: string;
 }
 
-/** What comes in the place of an answer that could not be had: why. */
 export interface EditorFailure {
   readonly error: EditorError;
 }
@@ -26,7 +25,6 @@ export const coded = (code: ErrorCode, words: string): EditorError => ({
   words,
 });
 
-/** An error Vim has no number for. */
 export const uncoded = (words: string): EditorError => ({ words });
 
 const nothingDone = new Set<ErrorCode>();
@@ -38,7 +36,6 @@ function nothing(code: ErrorCode, words: string): EditorError {
   nothingDone.add(code);
   return coded(code, words);
 }
-/** `nothing`, its words made from what it is about. */
 function nothingOf<A>(code: ErrorCode, words: (about: A) => string) {
   nothingDone.add(code);
   return (about: A): EditorError => coded(code, words(about));
@@ -140,12 +137,11 @@ export const vimError = {
   ),
   /** A line that names no command; `words` say which (`noSuchCommand`, `commandNameRefusal`). */
   notACommand: (words: string) => coded("E492", `${words}`),
-  /** The person stopped a command that waited: they know. Vim gives it no number. */
+  /** The person stopped a command that waited: they know. */
   interrupted: coded("interrupted", "割込まれました"),
   count: coded("E939", "回数には正の数を指定してください"),
 } as const;
 
-/** Whether the error `code` is none to the person (`nothing`). */
 export function isNothingDone(code: ErrorCode | undefined): boolean {
   return code !== undefined && nothingDone.has(code);
 }

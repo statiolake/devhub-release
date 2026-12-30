@@ -1,13 +1,6 @@
-/**
- * One command is one change, undo and redo, insert sessions and `.`
- * (`docs/editor.md` "Undo, change grouping and `.`"), with N cursors too.
- */
-
 import { describe, expect, it } from "vitest";
 import { defineAction, defineInsertAction, defineState } from "./registry";
-import { vim as harness } from "./vim.testKit";
-
-const vim = (text: string) => harness(text);
+import { vim } from "./vim.testKit";
 
 describe("u and CTRL-R, a count repeats them", () => {
   it("undo and redo by steps, counts", () => {
@@ -119,7 +112,7 @@ describe("c and insert, dot repeat, undo", () => {
 
   it(". after a visual operator acts on the same amount of text, from each cursor", () => {
     vim("[|ab]cdefg").keys("d.").is("|efg");
-    harness("[|a\nb]\nc\nd\ne", { mode: "visualLine" }).keys("d.").is("|e");
+    vim("[|a\nb]\nc\nd\ne", { mode: "visualLine" }).keys("d.").is("|e");
     vim("[|ab\ncd]e\nfg\nhi\njk")
       .keys("d")
       .is("|e\nfg\nhi\njk")
@@ -135,12 +128,12 @@ describe("c and insert, dot repeat, undo", () => {
   it(". from one cursor applies at three", () => {
     const v = vim("|ab\ncd\nef").keys("x");
     v.is("|b\ncd\nef");
-    const three = harness("|b\n|cd\n‖ef", {});
+    const three = vim("|b\n|cd\n‖ef", {});
     three.keys("x.").is("|\n|\n‖");
     // a change with an insert, made at one cursor, repeated at three
     const w = vim("|foo bar").keys("cwX<Esc>");
     w.is("|X bar");
-    const many = harness("|a b\n|c d\n‖e f", {});
+    const many = vim("|a b\n|c d\n‖e f", {});
     many.keys("cwX<Esc>").keys("w.").is("X |X\nX |X\nX ‖X");
   });
 
@@ -154,7 +147,7 @@ describe("c and insert, dot repeat, undo", () => {
         throw new Error("boom");
       },
     });
-    const v = harness("|ab", { entries: [boom] });
+    const v = vim("|ab", { entries: [boom] });
     v.keys("ix");
     expect(() => v.keys("<Esc><F4>")).toThrow("boom");
     v.keys("ay<Esc>").is("x|yab");
@@ -217,7 +210,7 @@ describe("what an insert does as it begins, and i_CTRL-O", () => {
     },
   });
   const v = (text: string) =>
-    harness(text, { entries: [openBelow, oneCommand, markEach] });
+    vim(text, { entries: [openBelow, oneCommand, markEach] });
 
   it("beforeEach runs as the insert begins, before each repetition and each ., unlogged", () => {
     v("  |a\nb").keys("<F9>x<Esc>").is("  a\n  |x\nb");
@@ -275,7 +268,7 @@ describe("keys as if typed, and macros", () => {
   const entries = [record, play];
 
   it("records the keys typed, without the keys that stop it, and feeds them back", () => {
-    const v = harness("|a b c d e f", { entries });
+    const v = vim("|a b c d e f", { entries });
     v.keys("<F2>dw<F2>");
     expect(v.engine.recording).toBeUndefined();
     v.keys("<F3>").is("|c d e f");
@@ -283,28 +276,25 @@ describe("keys as if typed, and macros", () => {
   });
 
   it("records the command line typed, and a commit", () => {
-    const v = harness("|a\nb\nc", { entries });
+    const v = vim("|a\nb\nc", { entries });
     v.keys("<F2>:3<CR><F2>").is("a\nb\n|c");
     v.keys(":1<CR><F3>").is("a\nb\n|c");
-    const w = harness("|a,b,c", { entries })
-      .keys("<F2>f")
-      .commit(",")
-      .keys("<F2>");
+    const w = vim("|a,b,c", { entries }).keys("<F2>f").commit(",").keys("<F2>");
     w.is("a|,b,c");
     w.keys("<F3>").is("a,b|,c");
   });
 
   it("fed insert keys that edit (i_CTRL-W) leave the view's cursors where the next types", () => {
-    const v = harness("|ab cd\nab cd\nab cd", { entries });
+    const v = vim("|ab cd\nab cd\nab cd", { entries });
     v.keys("<F2>A<C-w>X<Esc>j<F2>").is("ab X\nab |cd\nab cd");
     v.keys("<F3>").is("ab X\nab X\nab |cd");
-    harness("ab c|d\nab c|d\nab cd\nab cd\nab cd", { entries })
+    vim("ab c|d\nab c|d\nab cd\nab cd\nab cd", { entries })
       .keys("<F2>A<C-w>X<Esc>jj<F2><F3>")
       .is("ab X\nab X\nab X\nab X\nab |cd");
   });
 
   it("fed keys stop at the first command that fails", () => {
-    const v = harness("|ab", { entries });
+    const v = vim("|ab", { entries });
     v.keys("<F2>xxxx<F2>4u");
     v.is("|ab");
     v.keys("<F3>");

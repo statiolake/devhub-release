@@ -34,7 +34,7 @@ import {
 	type AttachedView,
 } from "./terminal.js";
 
-/** A cell's look, apart from its text. Colours are 24-bit RGB; absent is the default. */
+/** Colours are 24-bit RGB; absent is the default. */
 export interface VtStyle {
 	readonly fg?: number;
 	readonly bg?: number;
@@ -50,10 +50,9 @@ export interface VtStyle {
 	readonly underline?: number;
 }
 
-/** One row as the painter takes it. */
 export interface VtRow {
 	readonly y: number;
-	/** Each cell's text: `""` for the right half of a wide character. */
+	/** As `TermCell.text` (`model/terminalSelection.ts`). */
 	readonly cells: readonly string[];
 	/** Each cell's style id (`VtFrame.styles`); 0 is the default look. */
 	readonly styles: Uint32Array;
@@ -86,7 +85,6 @@ export interface VtCursor extends Cell {
  */
 export const BELOW_ROWS = 2;
 
-/** What changed since the last read. */
 export interface VtFrame extends GridSize {
 	/** Every row is in `rows`: the screen was cleared, resized or switched. */
 	readonly full: boolean;
@@ -95,24 +93,17 @@ export interface VtFrame extends GridSize {
 	/** Styles first used in this frame, by id (every style, with `all`). */
 	readonly styles: readonly (readonly [number, VtStyle])[];
 	/**
-	 * The URI of every link id the frame's rows use, by id: ids are the
-	 * engine's own, and a pane's rows come from its engine or its copy
-	 * mode's, so a frame names each link it carries.
+	 * The URI of every link id the frame's rows use, by id: ids are the engine's
+	 * own, so a frame names each link it carries.
 	 */
 	readonly links?: readonly (readonly [number, string])[];
 	/**
 	 * Rows the view moved through the history since the last frame (down
-	 * positive): the wheel, or a key bringing it back to the bottom. The
-	 * page glides the new picture in from where the old one was
-	 * (`scrollGlide.ts`); output moving the screen is not a scroll.
+	 * positive): the wheel, or a key bringing it back to the bottom. Output moving
+	 * the screen is not a scroll.
 	 */
 	readonly scrolled?: number;
-	/**
-	 * The screen's first row among every row the engine keeps, history first
-	 * (`VtPane.viewport`): what a selection's rows count from, so that it
-	 * stays on its text as the view scrolls and the output moves it, and is
-	 * copied whole however far it went past the screen (`copy`).
-	 */
+	/** `VtPane.viewport`'s: what a selection's rows count from. */
 	readonly top?: number;
 	/**
 	 * How many rows of the history are under the screen (`VtPane.viewport`):
@@ -137,7 +128,6 @@ export interface VtFrame extends GridSize {
 	readonly wheels?: number;
 }
 
-/** What the page has to know of a program to give it the mouse. */
 export interface PaneModes {
 	/** It asked for the mouse: a click and the wheel are its own. */
 	readonly mouse: boolean;
@@ -146,17 +136,14 @@ export interface PaneModes {
 }
 
 /**
- * The mouse over a program's cells, as what the person did: at which cell
- * (from 0), with which button (0 left, 1 middle, 2 right; a move with none
- * held has none) and keys held. The view writes it as the program asked to
- * be told it (`main/ptyHost/mouseReport.ts`).
+ * At which cell (from 0), with which button (0 left, 1 middle, 2 right; a move
+ * with none held has none) and keys held.
  */
 export type MouseInput = Cell & {
 	readonly shift: boolean;
 	readonly alt: boolean;
 	readonly ctrl: boolean;
 } & MouseDeed;
-/** What the person did with the mouse, whatever the place and the keys held. */
 export type MouseDeed =
 	| {
 			readonly action: ButtonAct;
@@ -170,11 +157,11 @@ export type ButtonAct = "press" | "release";
 export type WheelAct = "wheel-up" | "wheel-down";
 
 export type ControlToPage =
-	/** What the find bar's query found so far, and which match is current, in the engine's rows. */
+	/** What the find bar's query found so far; `current` in the engine's rows. */
 	| ({
 			readonly kind: "found";
 			readonly current?: CellRange & {
-				/** Which of them it is, from 0, from the top. */
+				/** From 0, from the top. */
 				readonly index: number;
 			};
 	  } & Pick<FindStatus, "total" | "complete">)
@@ -208,7 +195,7 @@ export type ControlToPage =
  */
 export type ViewEnd = "exited" | "detached" | "stream_ended" | "host_restarted";
 
-/** The colours a terminal's engine answers with, as numbers (`0xrrggbb`). */
+/** As numbers (`0xrrggbb`). */
 export interface EngineColors {
 	readonly foreground: number;
 	readonly background: number;
@@ -216,7 +203,7 @@ export interface EngineColors {
 }
 
 export type PageToControl =
-	/** Keys pressed, in DevHub's one notation, each sent as the terminal sends it. */
+	/** In DevHub's one notation, each sent as the terminal sends it. */
 	| { readonly kind: "keys"; readonly keys: readonly Key[] }
 	/**
 	 * Text the person typed that no key carried (an IME's commit, a dead
@@ -242,7 +229,7 @@ export type PageToControl =
 	 * (`main/ptyHost/ptyFind.ts`); empty: nothing is searched any more.
 	 */
 	| ({ readonly kind: "find" } & Search)
-	/** To the next match (1) or the previous (-1), around the ends. */
+	/** `FindBarHandle.step`. */
 	| { readonly kind: "find-step"; readonly delta: 1 | -1 }
 	| { readonly kind: "visible"; readonly visible: boolean }
 	/** Its pane gained or lost the keys (`shell/window/paneKeys.ts`). */
@@ -259,37 +246,31 @@ export type PageToControl =
 			readonly kind: "colors";
 	  });
 
-/** A page's request about its view, checked like every other request. */
 export interface ViewRequest extends AttachedView {
 	readonly message: PageToControl;
 }
 
 const MAX_KEYS = 256;
 const MAX_KEY_LENGTH = 64;
-/** What the person typed did not reach its program, for a reason of DevHub's. */
 export const INPUT_UNREACHED = `入力がターミナルのプログラムに届きませんでした。もう一度入力してください。続くときは「${commandTitle("restart_terminals")}」を実行してください（動いているプログラムは終わりません）。`;
 
 const MAX_TEXT = 1 << 20;
-/** The longest query of the find bar. */
 const MAX_QUERY = 10_000;
-/** The most steps one wheel event has: more rows than any screen. */
+/** More rows than any screen. */
 const MAX_WHEEL = 1000;
-/** The longest paste, in UTF-16 code units: 16 MiB of text. */
+/** In UTF-16 code units. */
 const MAX_PASTE = 16 << 20;
 
-/** A whole number from 0 to `max`. */
 const upToNumber = (max: number) => between(0, max);
-/** A whole number no further from 0 than `max`. */
 const within = (max: number) =>
 	such(
 		whole,
 		(given) => Math.abs(given) <= max,
 		`a whole number within ${String(max)} of 0`,
 	);
-/** A place on the screen, in cells. */
 const at = upToNumber(10_000);
 const rgb = upToNumber(0xffffff);
-/** A cell of a selection, in the engine's rows (`VtFrame.top`). */
+/** In the engine's rows (`VtFrame.top`). */
 const cell = recordOf<Cell>({ x: within(1e9), y: within(1e9) });
 
 const mouse = {
@@ -371,7 +352,6 @@ const controlRequest = exactly({
 	message: pageToControl,
 });
 
-/** A page's control request, whole: its identity and a message of a known shape. */
 export function validateControlRequest(value: unknown): ViewRequest {
 	try {
 		return controlRequest(value, "request");

@@ -21,7 +21,6 @@ describe("the preedit, cell by cell", () => {
       ],
       cells: 5,
     });
-    // A combining mark joins the character before it.
     expect(preeditLayout("がき").chars).toEqual([
       { ch: "が", col: 0, cells: 2 },
       { ch: "き", col: 2, cells: 2 },

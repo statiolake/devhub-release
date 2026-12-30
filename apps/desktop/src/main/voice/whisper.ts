@@ -1,25 +1,13 @@
 /**
- * The bundled speech recogniser: whisper.cpp's `whisper-cli`, as
- * `devhub-whisper` (`scripts/build_whisper.py`), reading the model voice
- * input downloaded when it was turned on (`voiceSetup.ts`).
+ * The recogniser run once per recording: whisper.cpp's `whisper-cli`, for a
+ * recogniser directory without the server (`whisperServer.ts`).
  *
- * This is the fallback. Dictation streams through `devhub-whisper-server`
- * (`whisperServer.ts`), which keeps the model loaded; a recogniser directory
- * built before the server was has only the CLI, and with it dictation still
- * works, transcribed once when the recording ends.
+ * A program per recording rather than one kept running: the model is mmapped,
+ * so after the first recording loading it is the page cache and a fraction of a
+ * second, and a recogniser that faults (a Metal driver, memory on a long
+ * recording) fails that one recording instead of the next hundred.
  *
- * One program per recording. The recording is written to a WAV file in a
- * directory of its own, the program is told to write its transcript as text
- * beside it, and the directory is removed whatever happens. A program per
- * recording rather than one kept running: the model is mmapped, so after the
- * first recording loading it is the page cache and a fraction of a second,
- * and a recogniser that faults (a Metal driver, memory on a long recording)
- * fails that one recording instead of the next hundred. It is also what makes
- * "no network" a property of the build and not of a server's configuration:
- * the program has no socket to open (`-DWHISPER_CURL=OFF`) and nothing here
- * listens on one.
- *
- * Recordings are transcribed one at a time. The GPU is one GPU, two composers
+ * Recordings are transcribed one at a time: the GPU is one GPU, two composers
  * dictating at once is two people at one Mac, and the second waiting a second
  * is better than both waiting for a GPU they share badly.
  */
@@ -30,14 +18,18 @@ import { endTo } from "../../model/cutText.js";
 import { oneAtATime } from "../../model/inTurn.js";
 import { SETTINGS_HEADINGS } from "../../model/settingsSections.js";
 import { settingsPath } from "../../model/menuPath.js";
-import { endedAs, type ProgramEnded } from "../../model/endedWords.js";
+import {
+	endedAs,
+	type ProgramEnded,
+	succeeded,
+} from "../../model/endedWords.js";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { basename, join } from "node:path";
 
 import { programSaid } from "../../model/programSaid.js";
-import { VOICE_SAMPLE_RATE } from "../../ipc/voice.js";
+import { VOICE_SAMPLE_BYTES, VOICE_SAMPLE_RATE } from "../../ipc/voice.js";
 import {
 	ACCURATE_VOICE_MODEL,
 	DEFAULT_VOICE_MODEL,
@@ -53,11 +45,9 @@ import { inTemporaryFolder } from "../temporaryFolder.js";
 import { limitLength } from "../../model/amounts.js";
 
 /**
- * Where the recogniser's programs may be, most specific first: what the
- * environment names (`DEVHUB_WHISPER_DIR`, for trying another build), the
- * packaged app's `Contents/Resources/whisper` (the app root is
- * `Resources/app`), and in a source run the `dist/whisper` that
- * `scripts/build_whisper.py` writes by default (the app root is
+ * Most specific first: what the environment names (for trying another build),
+ * the packaged app's (the app root is `Resources/app`), and in a source run
+ * what `scripts/build_whisper.py` writes by default (the app root is
  * `apps/desktop`).
  */
 export function whisperCandidates(
@@ -68,21 +58,16 @@ export function whisperCandidates(
 	return [...(named ? [named] : []), ...speechDirectories(appRoot)];
 }
 
-/** The recogniser's programs: what the app carries. The model is not one. */
 export interface WhisperPrograms {
-	/** The directory they were found in. */
 	readonly directory: string;
 	readonly binary: string;
-	/** `devhub-whisper-server`, when the directory has it. */
 	readonly server?: string;
 }
 
-/** The programs and the model one dictation runs with. */
 export interface WhisperInstall extends Omit<WhisperPrograms, "directory"> {
 	readonly model: string;
 }
 
-/** The first candidate that holds the program. */
 export function locateWhisper(
 	candidates: readonly string[],
 	exists: (path: string) => boolean = existsSync,
@@ -100,10 +85,8 @@ export function locateWhisper(
 
 /**
  * The development override for a model: `file` beside the programs, as
- * `scripts/build_whisper.py --model` puts it in `dist/whisper` (or in the
- * directory `DEVHUB_WHISPER_DIR` names). The packaged app carries no model
- * (`scripts/package-nightly.py` leaves it out), so there this finds nothing
- * and the model is the one downloaded.
+ * `scripts/build_whisper.py --model` puts it. The packaged app carries none
+ * (`scripts/package-nightly.py` leaves it out).
  */
 export function overrideModel(
 	programs: WhisperPrograms | undefined,
@@ -137,9 +120,9 @@ export function wavFile(
 	view.setUint16(20, 1, true); // PCM
 	view.setUint16(22, 1, true); // mono
 	view.setUint32(24, sampleRate, true);
-	view.setUint32(28, sampleRate * 2, true); // byte rate
-	view.setUint16(32, 2, true); // block align
-	view.setUint16(34, 16, true); // bits per sample
+	view.setUint32(28, sampleRate * VOICE_SAMPLE_BYTES, true); // byte rate
+	view.setUint16(32, VOICE_SAMPLE_BYTES, true); // block align
+	view.setUint16(34, VOICE_SAMPLE_BYTES * 8, true); // bits per sample
 	ascii(36, "data");
 	view.setUint32(40, pcm.byteLength, true);
 	const file = new Uint8Array(44 + pcm.byteLength);
@@ -148,9 +131,8 @@ export function wavFile(
 	return file;
 }
 
-/** How long a recording is: 16-bit samples, one channel. */
 export function pcmSeconds(pcm: Uint8Array): number {
-	return pcm.byteLength / 2 / VOICE_SAMPLE_RATE;
+	return pcm.byteLength / VOICE_SAMPLE_BYTES / VOICE_SAMPLE_RATE;
 }
 
 /**
@@ -206,7 +188,6 @@ const HALLUCINATIONS: readonly RegExp[] = [
 	/^(thank you|thanks) (so much )?for watching[.!]*$/iu,
 ];
 
-/** Whether one segment of a transcript is not words the person said. */
 export function isNonSpeech(segment: string): boolean {
 	const trimmed = segment.trim();
 	return (
@@ -217,12 +198,10 @@ export function isNonSpeech(segment: string): boolean {
 }
 
 /**
- * The words a transcript file holds, as one paragraph.
- *
- * Whisper writes a segment per line, cut wherever it paused, which is not
- * where the speaker's sentences end; the composer wants the words, so the
- * lines are joined — with a space between Latin text, and with nothing where
- * either side is Japanese, which has no spaces to put back.
+ * Whisper writes a segment per line, cut wherever it paused, which is not where
+ * the speaker's sentences end, so the lines are joined — with a space between
+ * Latin text, and with nothing where either side is Japanese, which has no
+ * spaces to put back.
  */
 export function cleanTranscript(raw: string): string {
 	return raw
@@ -232,7 +211,6 @@ export function cleanTranscript(raw: string): string {
 		.reduce(joinSpoken, "");
 }
 
-/** The program's last words, for a failure: its stderr's tail, shortened. */
 function tail(text: string): string {
 	return endTo(programSaid(text), 400);
 }
@@ -241,7 +219,6 @@ const VOICE_SETTINGS = settingsPath("General", SETTINGS_HEADINGS.voice);
 
 const SMALLER_MODEL = `${VOICE_SETTINGS} のモデルが ${ACCURATE_VOICE_MODEL} なら、${DEFAULT_VOICE_MODEL} に変えてください。`;
 
-/** The recogniser, a program of the app's own, did not start. */
 export function recogniserNotStarted(
 	binary: string,
 	error: NodeJS.ErrnoException,
@@ -253,7 +230,6 @@ export function recogniserNotStarted(
 	);
 }
 
-/** The recogniser did not answer in the time a recording is given. */
 export function recogniserTooSlow(
 	deadlineMs: number,
 	cause?: unknown,
@@ -265,7 +241,6 @@ export function recogniserTooSlow(
 	);
 }
 
-/** The recogniser was not ready to take audio in the time it is given. */
 export function recogniserNotReady(startupMs: number, said: string): Refusal {
 	return new Refusal(
 		`The recogniser did not start within ${limitLength(startupMs, "en")}${after(said)}`,
@@ -291,7 +266,6 @@ export function recogniserStopped(ended: ProgramEnded, said: string): Error {
 		: new Error(message);
 }
 
-/** The recogniser's own words at the end of a sentence, when it said any. */
 function after(said: string): string {
 	return said.trim() === "" ? "." : `: ${tail(said)}`;
 }
@@ -314,7 +288,6 @@ export class Whisper implements Transcriber {
 
 	constructor(private readonly install: WhisperInstall) {}
 
-	/** The words in `pcm` (see `ipc/voice.ts`), after any recording before it. */
 	transcribe(
 		pcm: Uint8Array,
 		{ language }: Pick<TranscribeOptions, "language">,
@@ -358,7 +331,7 @@ export class Whisper implements Transcriber {
 						failure.cause instanceof Error ? failure.cause : failure,
 					);
 		});
-		if (ended.code !== 0)
+		if (!succeeded(ended))
 			throw recogniserStopped(ended, ended.stderr.toString("utf8"));
 	}
 }

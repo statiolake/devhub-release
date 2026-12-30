@@ -1,23 +1,15 @@
-/**
- * Whether a profile can start a session now (`profileUsability.ts`): the facts
- * put together from the profile, the plan's windows and the Agents that stand
- * stopped, the pick of a purpose, and the notice of a profile the settings
- * make unusable. The rules themselves are `model/purposeUsability.test.ts`'s
- * and `model/orchestratorSettings.test.ts`'s.
- */
-
 import { hushed } from "../../model/console.testKit.js";
 import type { AgentProfileKind } from "../../model/agentProfile.js";
 import { limitOverAt } from "../../model/conversationReadings.js";
 import { entryId } from "../../model/conversation.js";
-import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
 import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import { codex } from "../../model/agents.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CliLimits } from "../../model/usageClis.js";
 import { defaultConfig, type Config } from "../../model/config.js";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
-import { agentId, type AgentProfileId } from "../../model/ids.js";
+import { type AgentProfileId } from "../../model/ids.js";
 import type { OrchestratorPurposes } from "../../model/orchestratorPurposes.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
 import { quietNotices } from "./notices.testKit.js";
@@ -27,7 +19,7 @@ import {
 } from "./profileUsability.js";
 import { bothRead } from "../../model/refusal.js";
 
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a1");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a1");
 
 const profile = (
 	id: AgentProfileId,
@@ -42,7 +34,6 @@ const profile = (
 		...more,
 	});
 
-/** Settings with these profiles and purposes, over the defaults. */
 function settings(
 	profiles: readonly ConfiguredAgentProfile[],
 	purposes: OrchestratorPurposes = {},
@@ -96,16 +87,25 @@ describe("a profile", () => {
 			},
 		);
 		expect(usability.profileUnusable("gone", "paid")).toEqual({
-			provider: undefined,
-			reason: { message: "no profile gone", shown: "プロファイル gone がない" },
+			kind: "unusable",
+			unusable: {
+				provider: undefined,
+				reason: {
+					message: "no profile gone",
+					shown: "プロファイル gone がない",
+				},
+			},
 		});
 		expect(usability.profileUnusable("codex", "paid")).toBeUndefined();
 		await usability.refreshProfileUsability();
 		expect(usability.profileUnusable("codex", "paid")).toEqual({
-			provider: "codex",
-			reason: {
-				message: "not usable: codex がありません",
-				shown: "codex がありません",
+			kind: "unusable",
+			unusable: {
+				provider: "codex",
+				reason: {
+					message: "not usable: codex がありません",
+					shown: "codex がありません",
+				},
 			},
 		});
 		found.add("codex");
@@ -124,7 +124,7 @@ describe("a profile", () => {
 		);
 		await usability.refreshProfileUsability();
 		expect(usability.profileUnusable("codex", "paid")).toMatchObject({
-			reason: { message: "not usable: the lookup ended" },
+			unusable: { reason: { message: "not usable: the lookup ended" } },
 		});
 	});
 
@@ -157,14 +157,12 @@ describe("a profile", () => {
 			},
 		});
 		expect(usability.profileUnusable("codex", "paid")).toMatchObject({
-			provider: "codex",
-			until: limitOverAt(until),
+			unusable: { provider: "codex", until: limitOverAt(until) },
 		});
 		expect(usability.profileUnusable("claude", "paid")).toBeUndefined();
 		waits.push({ cli: "claude", until });
 		expect(usability.profileUnusable("claude", "paid")).toMatchObject({
-			provider: "claude",
-			until: limitOverAt(until),
+			unusable: { provider: "claude", until: limitOverAt(until) },
 		});
 	});
 

@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * Issue references in a thread's text (`RichText`): resolved against the
- * task's repository and the clones DevHub knows, each number read by the
- * whole of its document (`model/issueReferences.ts`).
- */
-
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -15,7 +9,7 @@ import { RichText } from "./orchestratorRichText";
 import { agentsValue } from "./agents.fixture";
 
 beforeEach(() => {
-  // The thread's actions are made over the page's bridge; none is called.
+  // The thread's actions are made over it, and none is called.
   window.devhub = {};
 });
 afterEach(() => {

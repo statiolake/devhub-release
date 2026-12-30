@@ -1,16 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * `Cmd+Q F` is "a Sidebar entry, or a new one", Sidebar first.
- *
- * It used to offer folders only: what the sources found on this Mac, plus the
- * local folders already open. A folder open on an SSH host was not in the
- * list at all, so typing its name found the local folder of that name, and
- * choosing it opened that folder again on this Mac beside the one already on
- * the Sidebar. Now every Sidebar entry is a row, wherever it is; choosing one
- * selects it and opens nothing; and the entries lead the list.
- */
-
 import { aWorkspaceId } from "../../../model/ids.testKit";
 import type { WorkspaceId } from "../../../model/ids";
 import "@testing-library/jest-dom/vitest";
@@ -51,7 +40,7 @@ function workspace(
   };
 }
 
-/** Scratch, a Workspace on a NAS, and a local project, as the Sidebar has them. */
+/** Scratch, a Workspace on a NAS, and a local project. */
 const SNAPSHOT = {
   scratchWorkspaceId: "ws-scratch",
   workspaces: [
@@ -84,8 +73,8 @@ function mount() {
   const value = aPickerValue({
     state: { status: "ready", snapshot: SNAPSHOT },
     dispatch,
-    // What the sources found on this Mac: a folder of the same name as the
-    // NAS's, the local project that is already open, and one that is not.
+    // A folder of the same name as the NAS's, the local project that is already
+    // open, and one that is not.
     workspaceSearch: aWorkspaceSearch({
       candidates: [
         candidate("/work/src/devhub", 1),
@@ -104,7 +93,7 @@ function mount() {
   return { dispatch, selectWorkspacePicker, openSshWorkspace };
 }
 
-/** Each row as `title | detail`, in the order the arrows and Return walk them. */
+/** Each row as `title | detail`. */
 function rows(): string[] {
   return screen.getAllByRole("option").map((row) => {
     const title = row.querySelector(".mac-list-title")?.textContent ?? "";
@@ -119,7 +108,7 @@ function type(query: string) {
 
 function selected(workspaceId: WorkspaceId) {
   return {
-    type: "select_context",
+    kind: "select_context",
     context: { kind: "workspace", workspaceId },
     reason: "explicit",
   };
@@ -130,12 +119,10 @@ describe("the workspace picker: a Sidebar entry, or a new one", () => {
     mount();
     await screen.findByText("other");
     expect(rows()).toEqual([
-      // The Sidebar, each by its name there and where it is.
       `Scratch | ${TODAY}`,
       "devhub | SSH: nas · /srv/devhub",
       "app | /work/app",
-      // What can be done, then what the sources found — less /work/app,
-      // which is the Sidebar entry above and is not listed twice.
+      // Less /work/app, which is open already.
       "新しいプロジェクト… | フォルダを作成して開く",
       "プロジェクトをクローン… | Git リポジトリをクローンして開く",
       "SSH: 接続… | 別のマシンのフォルダを開く",
@@ -149,7 +136,6 @@ describe("the workspace picker: a Sidebar entry, or a new one", () => {
     const { dispatch, selectWorkspacePicker, openSshWorkspace } = mount();
     await screen.findByText("other");
     type("devhub");
-    // The NAS's entry leads the local folder of the same name.
     await waitFor(() => {
       expect(rows()).toEqual([
         "devhub | SSH: nas · /srv/devhub",

@@ -1,8 +1,7 @@
 /**
- * `agent`, of one that is there: the list, how one stands, its name, its metadata,
- * and its stop and restart. The rest of the noun is by what is asked:
- * `agentStart.ts`, `agentTalk.ts` and `agentWait.ts`, and a stopped one's resume
- * in `agentResume.ts`.
+ * `agent`, of one that is there. The rest of the noun is by what is asked:
+ * `agentStart.ts`, `agentTalk.ts` and `agentWait.ts`, and a stopped one's
+ * resume in `agentResume.ts`.
  */
 
 import { metaShown } from "../words/meta.js";
@@ -42,7 +41,7 @@ import { callerKey } from "../caller.js";
 import { agentResume, type AgentResumePorts } from "./agentResume.js";
 import { permitOverAgent } from "../othersAgents.js";
 import { agentClosing } from "../../../pane/paneRights.js";
-import { unreadOutput } from "../words/conversation.js";
+import { unreadSpan } from "../words/conversation.js";
 import { Refusal } from "../../../../model/refusal.js";
 import { turnReadable, terminalAgentRefusal } from "../../../../model/turns.js";
 import type { AgentMetaPair } from "../../../../model/agentMeta.js";
@@ -88,13 +87,10 @@ export function agentVerbs(
 			rename(ports, call, command.agent, command.name),
 		"agent-meta-show": (command, call) => metaOf(call, command.agent),
 		"agent-meta": async (command, call) => {
-			if (command.op === "set") checkGivenMeta(command.key, command.value);
+			const value = command.op === "set" ? command.value : undefined;
 			const { id } = call.agent(command.agent);
-			await ports.setAgentMeta(
-				id,
-				command.key,
-				command.op === "set" ? command.value : undefined,
-			);
+			checkGivenMeta(command.key, value, shortId(id));
+			await ports.setAgentMeta(id, command.key, value);
 			return metaOf(call, id);
 		},
 		"agent-manage": (command, call) => manage(ports, call, command.agent),
@@ -180,7 +176,6 @@ async function rename(
 	};
 }
 
-/** An agent's own key/value pairs, as they are now. */
 function metaOf(call: TellCall, name: string): TellAnswer {
 	const agent = call.agent(name);
 	return {
@@ -189,7 +184,6 @@ function metaOf(call: TellCall, name: string): TellAnswer {
 	};
 }
 
-/** `agent manage`. Never the orchestrator itself. */
 async function manage(
 	ports: Ports,
 	call: TellCall,
@@ -218,7 +212,6 @@ async function manage(
 	};
 }
 
-/** One Agent, as `agent show` and `agent list --json` give it. */
 async function statusOf(
 	ports: Ports,
 	clock: TellClock,
@@ -281,14 +274,7 @@ async function statusOf(
 							text,
 						})),
 					},
-		unread:
-			entries === undefined
-				? null
-				: {
-						entries: unreadOutput(entries, seen?.cursor).length,
-						since: seen?.cursor ?? null,
-						cursor: entries.at(-1)?.id ?? null,
-					},
+		unread: entries === undefined ? null : unreadSpan(entries, seen?.cursor),
 		context:
 			usage === undefined || tokens === undefined
 				? null
@@ -373,14 +359,6 @@ async function restartAgent(
 	};
 }
 
-/**
- * `agent restart <a> --profile <p>`: the switch of profile, Restart
- * Session from another profile of its CLI (`ports.switchProfile`), the
- * window's question taken as answered — a busy agent's turn stops with
- * it, as `agent stop`'s does. A task's agent that is not open is resumed
- * under the profile (`agent resume --profile`): the same one table
- * refuses what cannot be.
- */
 async function switchProfile(
 	ports: Ports,
 	call: TellCall,
@@ -424,7 +402,6 @@ async function switchProfile(
 	};
 }
 
-/** The Agent `name` names, which `call` may restart, and its status before that. */
 async function toRestart(ports: Ports, call: TellCall, name: string) {
 	const agent = call.agent(name);
 	call.notSelf(agent, notItself("restart"));

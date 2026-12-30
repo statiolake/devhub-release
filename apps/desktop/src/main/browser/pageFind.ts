@@ -1,12 +1,10 @@
 /**
- * The find bar over a browser tab's page (`docs/browser.md`, "Find"):
- * Chromium's own find, asked again as the page is another or has loaded
- * more, and what it found, for the pane to say.
+ * The find bar over a browser tab's page (`docs/browser.md`, "Find in a page"):
+ * Chromium's own find, and what it found, for the pane to say.
  */
 
 import type { FindStatus } from "../../model/find.js";
 
-/** What of a page's contents the find asks. */
 export type FoundContents = Pick<
 	Electron.WebContents,
 	"findInPage" | "stopFindInPage" | "isDestroyed" | "on" | "off"
@@ -22,7 +20,6 @@ interface Finding {
 	 */
 	first: number;
 	found: FindStatus;
-	/** The page is heard no more. */
 	readonly end: () => void;
 }
 
@@ -36,12 +33,12 @@ export class PageFinds<C extends FoundContents = Electron.WebContents> {
 	readonly #finds = new WeakMap<C, Finding>();
 	readonly #changed: (contents: C) => void;
 
-	/** `changed`: what was found on the page `contents` is another. */
+	/** What was found on the page `contents` is another. */
 	constructor(changed: (contents: C) => void) {
 		this.#changed = changed;
 	}
 
-	/** Find `query` on the page; empty: nothing is searched any more. */
+	/** Empty: nothing is searched any more. */
 	find(
 		{ contents }: { readonly contents: C },
 		query: string,
@@ -96,7 +93,6 @@ export class PageFinds<C extends FoundContents = Electron.WebContents> {
 		this.#changed(contents);
 	}
 
-	/** To the next match (1) or the previous (-1), around the ends. */
 	step({ contents }: { readonly contents: C }, delta: 1 | -1): void {
 		const finding = this.#finds.get(contents);
 		if (finding === undefined || contents.isDestroyed()) return;
@@ -107,7 +103,6 @@ export class PageFinds<C extends FoundContents = Electron.WebContents> {
 		});
 	}
 
-	/** What was found on the page, while its bar searches it. */
 	foundOn({ contents }: { readonly contents: C }): FindStatus | undefined {
 		return this.#finds.get(contents)?.found;
 	}

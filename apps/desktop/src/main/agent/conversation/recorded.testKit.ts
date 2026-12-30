@@ -2,7 +2,6 @@
 
 import { OldJournal } from "./oldJournal.js";
 
-/** A line between DevHub and a CLI: what DevHub sent, or what the CLI printed. */
 export interface RecordedLine {
 	readonly side: "sent" | "received";
 	readonly line: string;
@@ -36,12 +35,20 @@ export function claudeLines(fixture: string): readonly RecordedLine[] {
 	}));
 }
 
-/** A fixture of a CLI's own lines only. */
+/** Every line taken by `adapter` as it went. */
+export function follow<
+	A extends { sent(line: string): unknown; received(line: string): unknown },
+>(adapter: A, lines: readonly RecordedLine[]): A {
+	for (const { side, line } of lines)
+		if (side === "sent") adapter.sent(line);
+		else adapter.received(line);
+	return adapter;
+}
+
 export function printedLines(fixture: string): string[] {
 	return fixture.split("\n").filter((line) => line.trim() !== "");
 }
 
-/** Up to, and without, the first prompt DevHub sends over ACP. */
 export function beforePrompt(
 	lines: readonly RecordedLine[],
 ): readonly RecordedLine[] {

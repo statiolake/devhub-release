@@ -1,9 +1,6 @@
 /*
- * An Editor's or a page host's end of the extension hosts' mesh, as main
- * posts it (`RegionInstance.postPort`: the instance and the end as one
- * message, the port transferred with it), reaches the document's own world
- * marked with that instance — which is how each region takes its own port
- * and leaves every other region's (`PageHostPages.tsx`, `editor/page/hosts.ts`).
+ * Marked with its instance, an end of the mesh is taken by its own region and
+ * left by every other (`PageHostPages.tsx`, `editor/page/hosts.ts`).
  */
 
 import { aWorkspaceId } from "../model/ids.testKit.js";
@@ -12,29 +9,24 @@ import { EXTENSION_HOST_PORT_MESSAGE } from "../ipc/extensionHost.js";
 import { EXTENSION_HOST_PORT_CHANNEL } from "../ipc/extensionHostPages.js";
 import { RegionInstance } from "../main/shell/regionInstances.js";
 import { fakeOf } from "../model/fake.testKit.js";
+import { fakeElectron } from "./exposed.testKit.js";
 import type { RegionDocument } from "../main/shell/regionInstances.js";
 
-const listeners = vi.hoisted(
-	() => new Map<string, (event: unknown, ...args: unknown[]) => void>(),
-);
+type Listener = (event: unknown, ...args: unknown[]) => void;
+const listeners = vi.hoisted(() => new Map<string, Listener>());
 
-vi.mock("electron", () => ({
-	contextBridge: { exposeInMainWorld: () => undefined },
-	ipcRenderer: {
-		on: (
-			channel: string,
-			listener: (event: unknown, ...args: unknown[]) => void,
-		) => {
-			listeners.set(channel, listener);
+vi.mock("electron", () => {
+	const electron = fakeElectron();
+	return {
+		...electron,
+		ipcRenderer: {
+			...electron.ipcRenderer,
+			on: (channel: string, listener: Listener) => {
+				listeners.set(channel, listener);
+			},
 		},
-		removeListener: () => undefined,
-		send: () => undefined,
-		invoke: () => new Promise(() => undefined),
-		sendSync: () => undefined,
-	},
-	webFrame: { getZoomFactor: () => 1, setZoomFactor: () => undefined },
-	webUtils: { getPathForFile: () => "" },
-}));
+	};
+});
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -47,7 +39,6 @@ describe("an instance's port to the extension hosts", () => {
 			postMessage: (...args: unknown[]) => posted.push(args),
 		});
 		await import("./shell.js");
-		// What main posts, exactly as `RegionInstance.postPort` posts it.
 		const sent: { channel: string; message: unknown; ports: unknown[] }[] = [];
 		const contents = fakeOf<RegionDocument>("RegionDocument", {
 			isDestroyed: () => false,

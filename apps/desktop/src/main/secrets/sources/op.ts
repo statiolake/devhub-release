@@ -1,52 +1,19 @@
 /**
  * 1Password, through the person's own `op` CLI (`docs/secrets.md`,
- * "1Password"; `docs/decisions/secrets.md`, record 2: "1Password through the
- * `op` CLI first"). The one place DevHub runs `op`, behind the resolver
- * (`resolver.ts`: values) and the login list (`credentials.ts`: logins and
- * their one-time codes). The SDK can replace it behind the same three
- * methods later.
- *
- * - `read(ref)`: `op read --no-newline <reference>`, the value on `op`'s
- *   stdout, read into a `SecretValue`.
- * - `logins(vault)`: `op item list --categories Login --vault=<vault>
- *   --format json`: each item's id, title, websites, username and tags,
- *   never its password.
- * - `otp(vault, id)`: `op item get <id> --vault=<vault> --otp`, the item's
- *   current one-time code on stdout.
- *
- * **Never a value in an argv.** What `op` is given is a reference, a vault's
- * name or an item's id, none of them secret; the values come back on its
- * stdout only. Its stdin is closed, so a question `op` would ask on a
- * terminal fails instead of waiting.
- *
- * **`op` is the person's program**, as their git is: not bundled, found by
- * `[runtimes] op` (default `op`, looked up on the login shell's PATH, as
- * `[runtimes] git` is). Missing, it is a refusal naming what to install and
- * where the path is set.
- *
- * **Which account.** `op`'s own rule: `OP_ACCOUNT` in DevHub's environment
- * (the login shell's, imported at start), else the account `op` uses by
- * default. When `op` says it cannot choose, the refusal says to set
- * `OP_ACCOUNT`.
- *
- * **One call at a time.** Each call may make 1Password ask the person
- * (Touch ID); two at once would be two prompts the person cannot tell
- * apart, so calls wait for each other. A call that gets no answer within
- * `PROMPT_WAIT_MS` (a 1Password prompt nobody answered) is stopped and
- * refused.
- *
- * Every refusal is an `OpRefused`, complete on its own in Japanese. What
- * `op` printed on stderr is classified by its words (which are 1Password's
- * and not checked against a real `op` here: `docs/secrets.md`, "What to
- * verify on a Mac") and quoted, so a form not recognized still says what
- * `op` said.
+ * "1Password"): the one place DevHub runs it. What it is given is a reference,
+ * a vault's name or an item's id, none of them secret; a value comes back on
+ * its stdout only.
  */
 
 import { PROMPT_WAIT_MS } from "../promptWait.js";
 import type { Login } from "../../../model/login.js";
 import { limitLength } from "../../../model/amounts.js";
-import { stringsIn } from "../../../model/record.js";
-import { exitCodeWords, type ProgramRan } from "../../../model/endedWords.js";
+import { filledStringsIn } from "../../../model/record.js";
+import {
+	exitCodeWords,
+	type ProgramRan,
+	succeeded,
+} from "../../../model/endedWords.js";
 import type { ConfiguredProgram } from "../../../model/configuredProgram.js";
 import { cutTo, withoutStop } from "../../../model/cutText.js";
 import { programSaid } from "../../../model/programSaid.js";
@@ -67,10 +34,10 @@ import {
 	Refusal,
 	RETRY_CHANGES_NOTHING,
 	ASK_WHY_FIRST,
+	personDoes,
 } from "../../../model/refusal.js";
 import { oneAtATime } from "../../../model/inTurn.js";
 
-/** What one run of `op` gave. */
 export type OpRunResult =
 	| ({ readonly kind: "output" } & Pick<ProgramRan, "stdout">)
 	| ({ readonly kind: "failed" } & Pick<ProgramRan, "stderr" | "code">)
@@ -78,7 +45,6 @@ export type OpRunResult =
 	/** It could not be started at all (`ENOENT`, `EACCES`). */
 	| { readonly kind: "unstartable"; readonly reason: string };
 
-/** Run `program` with `args`, stdin closed, for at most `timeoutMs`. */
 export type OpRun = (
 	program: string,
 	args: readonly string[],
@@ -86,17 +52,14 @@ export type OpRun = (
 ) => Promise<OpRunResult>;
 
 /**
- * A 1Password Login item, as `op item list` gives it. Nothing in it is
- * secret. `origins`: its websites, one without a scheme taken as `https`;
- * `user`: its username (`additional_information`), `""` where it has none;
- * `hints`: its tags.
+ * A 1Password Login item: `user` is its username, `""` where it has none;
+ * `hints` its tags.
  */
 export interface OpLogin extends Login {
 	readonly id: string;
 	readonly title: string;
 }
 
-/** A refusal of 1Password: the message says what happened, why, and what to do. */
 export class OpRefused extends Refusal {
 	constructor({ message, shown }: Reason) {
 		super(message, shown);
@@ -110,7 +73,6 @@ export interface OpSourceOptions {
 	 * no default PATH (`shell/runtimes.ts`), and no test runs the real `op`.
 	 */
 	readonly program: () => Promise<ConfiguredProgram>;
-	/** Overridden by tests: how `op` is run. */
 	readonly run?: OpRun;
 	readonly timeoutMs?: number;
 }
@@ -130,7 +92,6 @@ export function opSaid(stderr: string): string {
 	return cutTo(said, 400);
 }
 
-/** Why `op` failed, by its words. */
 export type OpFailure =
 	| "accounts"
 	| "denied"
@@ -140,9 +101,8 @@ export type OpFailure =
 	| "other";
 
 /**
- * `op`'s stderr, classified. The words are 1Password's, matched loosely;
- * unverified against a real `op` (`docs/secrets.md`, "What to verify on a
- * Mac").
+ * The words are 1Password's, matched loosely and unverified against a real `op`
+ * (`docs/secrets.md`, "What to verify on a Mac").
  */
 export function classifyOp(stderr: string, otp = false): OpFailure {
 	const said = stderr.toLowerCase();
@@ -171,20 +131,50 @@ export function classifyOp(stderr: string, otp = false): OpFailure {
 	return "other";
 }
 
-/** Where the 1Password app keeps whether its CLI may ask it (`CLI_SETTING`), and its SSH agent. */
+/** Where the 1Password app keeps `CLI_SETTING`, and its SSH agent. */
 export const DEVELOPER_SETTINGS = menuPath("設定", "開発者");
 
 const CLI_SETTING = "1Password CLI と連携";
 
-/** Where the Settings window keeps `[runtimes] op`. */
 const OP_SETTING = settingsPath("Advanced", SETTINGS_HEADINGS.programs);
 
-const INSTALL: Reason = {
-	message: `マスターに、1Password CLI を入れて (macOS なら \`brew install 1password-cli\`。手順は https://developer.1password.com/docs/cli/get-started/)、1Password アプリの${DEVELOPER_SETTINGS}で「${CLI_SETTING}」をオンにしてもらってから、もう一度試してください。入っているのに見つからないなら、設定の [runtimes] op (${OP_SETTING}) に op の絶対パスを書いてもらってください (名前だけなら、DevHub が起動時に読み込むログインシェルの PATH から探します)。`,
-	shown: `1Password CLI を入れて（macOS なら \`brew install 1password-cli\`）、1Password アプリの${DEVELOPER_SETTINGS}で「${CLI_SETTING}」をオンにしてから、もう一度試してください。入っているのに見つからないなら、${OP_SETTING}（[runtimes] op）に op の絶対パスを書いてください。`,
-};
+function both(reason: Reason, then: string): Reason {
+	return {
+		message: `${reason.message}${then}`,
+		shown: `${reason.shown}${then}`,
+	};
+}
 
-/** The refusal of `op` missing. */
+const refused = (why: string, then: Reason): Reason => ({
+	message: `${why}${then.message}`,
+	shown: `${why}${then.shown}`,
+});
+
+const OP_NAMED = personDoes(
+	`設定の [runtimes] op (${OP_SETTING}) に op の絶対パスを書いて`,
+);
+
+const inOrder = (first: Reason, second: Reason): Reason => ({
+	message: `${first.message}${second.message}`,
+	shown: `${first.shown}${second.shown}`,
+});
+
+const INSTALL: Reason = inOrder(
+	both(
+		personDoes(
+			`1Password CLI を入れて (macOS なら \`brew install 1password-cli\`。手順は https://developer.1password.com/docs/cli/get-started/)、1Password アプリの${DEVELOPER_SETTINGS}で「${CLI_SETTING}」をオンにして`,
+		),
+		"そのあと、もう一度試してください。入っているのに見つからないなら、",
+	),
+	both(
+		OP_NAMED,
+		"名前だけなら、DevHub が起動時に読み込むログインシェルの PATH から探します。",
+	),
+);
+
+const UNKNOWN_ANSWER =
+	"この版の DevHub が知らない形を 1Password の op が返したのかもしれません。";
+
 export function opMissing(what: string, why: Reason): Reason {
 	return reasonIn(
 		why,
@@ -197,7 +187,6 @@ function notFoundOp(what: string, why: string): string {
 	return `1Password の CLI (op) が見つからないため (${why})、${what} を読めませんでした。`;
 }
 
-/** The refusal of one failed run of `op`, by what it said. */
 export function opRefusal(
 	what: string,
 	failure: OpFailure,
@@ -206,17 +195,14 @@ export function opRefusal(
 ): Reason {
 	const said = opSaid(stderr);
 	const quoted = said === "" ? "" : ` (op: ${said})`;
-	/** What went wrong, for both, then what each of them does. */
-	const refused = (why: string, message: string, shown: string): Reason => ({
-		message: `${why}${message}`,
-		shown: `${why}${shown}`,
-	});
+
 	switch (failure) {
 		case "accounts":
 			return refused(
 				`1Password のアカウントが複数あり、op がどれを使うか決められなかったため、${what} を読めませんでした${quoted}。`,
-				"マスターに、ログインシェルの設定 (~/.zprofile など) で OP_ACCOUNT に使うアカウント (サインインのアドレス。例: my.1password.com) を export して、DevHub を再起動してもらってください。",
-				"ログインシェルの設定（~/.zprofile など）で OP_ACCOUNT に使うアカウント（サインインのアドレス。例: my.1password.com）を export して、DevHub を再起動してください。",
+				personDoes(
+					"ログインシェルの設定 (~/.zprofile など) で OP_ACCOUNT に使うアカウント (サインインのアドレス。例: my.1password.com) を export して、DevHub を再起動して",
+				),
 			);
 		case "denied":
 			return {
@@ -226,31 +212,45 @@ export function opRefusal(
 		case "noOtp":
 			return refused(
 				`1Password の項目 ${what} にはワンタイムパスワードがないため、コードを読めませんでした${quoted}。`,
-				"コードが要るなら browser ask でマスターに頼んでください。",
-				"コードが要るなら、1Password の項目にワンタイムパスワードを追加してください。",
+				{
+					message: "コードが要るなら browser ask でマスターに頼んでください。",
+					shown:
+						"コードが要るなら、1Password の項目にワンタイムパスワードを追加してください。",
+				},
 			);
 		case "notFound":
 			return refused(
 				`1Password に ${what} が見つからなかったため、読めませんでした${quoted}。`,
-				`保管庫・項目・フィールドの名前が 1Password のものと合っているか、マスターに確かめてもらってください (設定の参照を直すか、1Password に項目を作る)。直るまでは${RETRY_CHANGES_NOTHING}。`,
-				"保管庫・項目・フィールドの名前を 1Password のものと見比べて、設定の参照を直すか、1Password に項目を作ってください。",
+				((asked) => ({
+					message: `${asked.message}直るまでは${RETRY_CHANGES_NOTHING}。`,
+					shown: asked.shown,
+				}))(
+					personDoes(
+						"保管庫・項目・フィールドの名前を 1Password のものと見比べて、設定の参照を直すか、1Password に項目を作って",
+					),
+				),
 			);
 		case "signedOut":
 			return refused(
 				`1Password の CLI (op) が 1Password にサインインしていないため (1Password アプリが起動していないかロックされているか、アプリの${DEVELOPER_SETTINGS}の「${CLI_SETTING}」がオフ)、${what} を読めませんでした${quoted}。`,
-				"マスターに、1Password アプリを開いてロックを解除し、その連携をオンにしてもらってから、もう一度試してください。",
-				"1Password アプリを開いてロックを解除し、その連携をオンにしてから、もう一度試してください。",
+				both(
+					personDoes(
+						"1Password アプリを開いてロックを解除し、その連携をオンにして",
+					),
+					"そのあと、もう一度試してください。",
+				),
 			);
 		case "other":
 			return refused(
 				`1Password の CLI (op) が ${what} を読めませんでした (${exitCodeWords(code)}${said === "" ? "" : `、op: ${said}`})。`,
-				"マスターにこの文を伝えて、1Password アプリが開いていて CLI との連携がオンか確かめてもらってください。",
-				"1Password アプリが開いていて、CLI との連携がオンか確かめてください。",
+				personDoes(
+					"1Password アプリが開いていて、CLI との連携がオンか確かめて",
+					"この文を伝えて",
+				),
 			);
 	}
 }
 
-/** The refusal of `op` that did not answer in time. */
 export function opTimedOut(what: string, timeoutMs: number): Reason {
 	const why = `1Password の CLI (op) が ${limitLength(timeoutMs)}以内に答えなかったため (1Password の承認に誰も答えなかったのかもしれません)、${what} を読めませんでした。`;
 	return {
@@ -259,7 +259,6 @@ export function opTimedOut(what: string, timeoutMs: number): Reason {
 	};
 }
 
-/** `op`'s JSON item list as Login items, or why it is not one. */
 export function parseItemList(stdout: string): readonly OpLogin[] {
 	let parsed: unknown;
 	try {
@@ -293,19 +292,18 @@ export function parseItemList(stdout: string): readonly OpLogin[] {
 				title: typeof title === "string" ? title : "",
 				user: typeof user === "string" ? user : "",
 				origins: [...new Set(origins)],
-				hints: stringsIn(tags).filter((one) => one !== ""),
+				hints: filledStringsIn(tags),
 			},
 		];
 	});
 }
 
 /**
- * Run `op` by its path: stdout kept, stderr kept for the refusal, stdin
- * closed. Started here, in main and in main's own session, not by the process
- * host, which gives each program a session of its own: 1Password's approval is
- * for the session `op` is run in, and whether a new one each time would ask
- * the person at every value is not known (`docs/secrets.md`, "What to verify
- * on a Mac").
+ * Started here, in main and in main's own session, not by the process host,
+ * which gives each program a session of its own: 1Password's approval is for
+ * the session `op` is run in, and whether a new one each time would ask the
+ * person at every value is not known (`docs/secrets.md`, "What to verify on a
+ * Mac").
  */
 export const spawnOp: OpRun = (program, args, timeoutMs) =>
 	new Promise<OpRunResult>((resolve) => {
@@ -343,7 +341,7 @@ export const spawnOp: OpRun = (program, args, timeoutMs) =>
 			const stdout = Buffer.concat(out).toString("utf8");
 			out.length = 0;
 			resolve(
-				code === 0
+				succeeded({ code })
 					? { kind: "output", stdout }
 					: { kind: "failed", stderr: err, code },
 			);
@@ -362,7 +360,6 @@ export class OpSource {
 		this.#timeoutMs = options.timeoutMs ?? PROMPT_WAIT_MS;
 	}
 
-	/** The value `ref` names, from `op read`. */
 	async read(ref: OpRef): Promise<SecretValue> {
 		const what = ref.uri;
 		const stdout = await this.#call(
@@ -372,15 +369,16 @@ export class OpSource {
 		);
 		if (stdout === "") {
 			const why = `1Password の ${ref.uri} は空のため、使いませんでした。`;
-			throw new OpRefused({
-				message: `${why}マスターに、その項目のフィールドに値を入れてもらうか、設定の参照を直してもらってください。`,
-				shown: `${why}その項目のフィールドに値を入れるか、設定の参照を直してください。`,
-			});
+			throw new OpRefused(
+				refused(
+					why,
+					personDoes("その項目のフィールドに値を入れるか、設定の参照を直して"),
+				),
+			);
 		}
 		return new SecretValue(stdout);
 	}
 
-	/** The Login items of `vault`, without their passwords. */
 	async logins(vault: string): Promise<readonly OpLogin[]> {
 		const what = `1Password の保管庫 ${vault} のログイン項目の一覧`;
 		const stdout = await this.#call(
@@ -400,13 +398,12 @@ export class OpSource {
 			return parseItemList(stdout);
 		} catch (failure: unknown) {
 			throw new OpRefused({
-				message: `${what} を読めませんでした (${failureText(failure)})。この版の DevHub が知らない形を op が返したのかもしれません。マスターに伝えてください。`,
-				shown: `${what} を読めませんでした。この版の DevHub が知らない形を 1Password の op が返したのかもしれません。`,
+				message: `${what} を読めませんでした (${failureText(failure)})。${UNKNOWN_ANSWER}マスターに伝えてください。`,
+				shown: `${what} を読めませんでした。${UNKNOWN_ANSWER}`,
 			});
 		}
 	}
 
-	/** The current one-time code of item `id` of `vault`. */
 	async otp(vault: string, id: string): Promise<SecretValue> {
 		const what = `op://${vault} の ${id}`;
 		const stdout = await this.#call(
@@ -419,7 +416,10 @@ export class OpSource {
 		return new SecretValue(code);
 	}
 
-	/** One run of `op`, after the one before it: its stdout, or an `OpRefused`. */
+	/**
+	 * After the one before it: two at once would be two prompts the person cannot
+	 * tell apart.
+	 */
 	#call(args: readonly string[], what: string, otp: boolean): Promise<string> {
 		return this.#inTurn(() => this.#once(args, what, otp));
 	}

@@ -54,7 +54,6 @@ export class TerminalFind implements FindEngine {
   }
 
   #ask(): void {
-    // By rows from here: the display on the screen's first.
     this.#scroll.toRow();
     this.#port.send({ kind: "find", ...this.#search });
   }

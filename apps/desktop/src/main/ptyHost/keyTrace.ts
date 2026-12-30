@@ -1,6 +1,6 @@
 /**
- * The pty host's ring of the last keys (`model/keyTrace.ts`): what each view
- * did with a key or a wheel its page sent. Asked for by main (`key-trace`).
+ * The pty host's ring of the last keys (`docs/terminal-mode.md`, "When keys
+ * stop reaching a terminal").
  */
 
 import { KeyTrace } from "../../model/keyTrace.js";

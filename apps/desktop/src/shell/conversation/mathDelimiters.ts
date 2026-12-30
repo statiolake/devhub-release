@@ -9,12 +9,10 @@ import {
  *
  * `remark-math` reads `$…$` as math wherever a second `$` follows, so "$5 and
  * $10" would become a formula. This rewrites the source first, outside code,
- * with pandoc's rules: an opening `$` is followed by a non-space, a closing
- * one is preceded by a non-space and not followed by a digit. A `$` that
- * opens nothing is escaped (`\$`), and `\(…\)` / `\[…\]` become `$…$` /
- * `$$…$$`, which are the delimiters `remark-math` knows. Fenced blocks, inline
- * code and existing `$$…$$` spans are copied as they are. A delimiter still
- * waiting for its partner (a streaming answer) is left as text.
+ * with pandoc's rules: an opening `$` is followed by a non-space, a closing one
+ * is preceded by a non-space and not followed by a digit. A `$` that opens
+ * nothing is escaped; a delimiter still waiting for its partner (a streaming
+ * answer) is left as text.
  */
 
 function isSpace(ch: string | undefined): boolean {

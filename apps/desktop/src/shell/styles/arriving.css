@@ -1,8 +1,3 @@
-/* What comes, goes or changes in its place: the keyframes and the boxes
-   `motion.tsx` draws. */
-
-/* What points at why a key did nothing (a tab's lock, a pane's edge): 2px left
-   and right, once. */
 @keyframes mac-refused-nudge {
   0%,
   25%,
@@ -36,10 +31,11 @@
   }
 }
 
-/* What stays for its leaving (`motion.tsx`, `Lingers`): a box that lays
-   nothing out around a component; while it leaves, what it holds takes no
-   pointer. Its fade is the script's (`useLeave`), so that it can turn round;
-   one gone from a list (`LingeringList`) fades by the rule here. */
+/*
+ * What stays for its leaving (`motion.tsx`, `Lingers`). Its fade is the
+ * script's (`useLeave`), so that it can turn round; one gone from a list
+ * (`LingeringList`) fades by the rule here.
+ */
 .mac-lingers {
   display: contents;
 }
@@ -59,7 +55,6 @@
   }
 }
 
-/* What arrives in its place (a flag): the one arrival. */
 @keyframes mac-arrive {
   from {
     opacity: 0;
@@ -68,8 +63,7 @@
   }
 }
 
-/* A count that changes (`motion.tsx`, `Count`): the old number fades out
-   over the new one fading in, in the one box. Tabular figures. */
+/* A count that changes (`motion.tsx`, `Count`). */
 .mac-count {
   position: relative;
   display: inline-block;

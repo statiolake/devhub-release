@@ -1,10 +1,7 @@
-/**
- * What a PTY's program started and what runs in front of its terminal, by
- * the machine's own `ps` and `kill`: tmux knows only the pane's process.
- */
+/** By the machine's own `ps` and `kill`: tmux knows only the pane's process. */
 
 import { TASK_MANAGER } from "../../model/windowTitles.js";
-import { endedAs } from "../../model/endedWords.js";
+import { endedAs, succeeded } from "../../model/endedWords.js";
 import { machineScript, whyFailed } from "../runtime/machineScript.js";
 import { programWhy } from "../../model/programSaid.js";
 import { OperationDeadline } from "./command.js";
@@ -24,10 +21,10 @@ import {
 	containerJobsArgv,
 } from "./containerTerminal.js";
 
-/** How long a listing waits for a container to say what runs in it. */
+/** `docker` stands for what runs in a container that does not say within it. */
 const CONTAINER_ANSWER_MS = 3_000;
 
-/** What a terminal runs, as command lines: in front of it, and stopped behind its prompt. */
+/** As command lines: in front of a terminal, and stopped behind its prompt. */
 export type TerminalJobs = Required<Pick<PtyFront, "argv">> &
 	Pick<PtyFront, "stopped">;
 
@@ -37,7 +34,7 @@ export class MachineProcesses {
 		private readonly timeoutMs: number,
 	) {}
 
-	/** Every process under `roots`, read before they are ended. */
+	/** Every process under `roots`, to be read before they are ended. */
 	async tree(
 		roots: readonly number[],
 		what: string,
@@ -49,9 +46,9 @@ export class MachineProcesses {
 			OperationDeadline.in(this.timeoutMs),
 		);
 		const tree = treeProcesses(answer.stdout.toString("utf8"));
-		// A `ps` that could not be read lists nothing, which would read as a
-		// tree of nothing: its roots' own processes are there.
-		if (answer.code !== 0 || tree.length === 0) {
+		// A `ps` that could not be read lists nothing, which would read as a tree of
+		// nothing: its roots' own processes are there.
+		if (!succeeded(answer) || tree.length === 0) {
 			throw portFailure("failed", {
 				technical: `DevHub could not read which processes ${what} started: ${programWhy(answer.stderr) || `ps listed none of them (${endedAs(answer)})`}`,
 			});
@@ -60,10 +57,8 @@ export class MachineProcesses {
 	}
 
 	/**
-	 * Stop what is still running of `tree` — each process by its pid and its
-	 * start, so never one given a pid of it since (`REAP_SCRIPT`) — with a deadline of
-	 * its own: the grace before SIGKILL is longer than a tmux command's. What
-	 * survives is a failure that names it, never let go.
+	 * With a deadline of its own: the grace before SIGKILL is longer than a tmux
+	 * command's. What survives is a failure that names it.
 	 */
 	async reap(
 		tree: readonly TreeProcess[],
@@ -75,7 +70,7 @@ export class MachineProcesses {
 			cancel,
 			OperationDeadline.in(REAP_GRACE_TENTHS * 100 + 5_000),
 		);
-		if (answer.code === 0) return;
+		if (succeeded(answer)) return;
 		const left = whyFailed(answer);
 		throw portFailure("failed", {
 			reason: {
@@ -86,12 +81,11 @@ export class MachineProcesses {
 	}
 
 	/**
-	 * What each pane's terminal runs, by the pane's pid. In front: the leader
-	 * of its foreground process group (`ssh prod`, not the shell under it), or,
-	 * its leader gone (`curl … | bash`, the download done), the one of the
-	 * group that started last (what that `bash` runs). Stopped: the leader of a
-	 * job on the same terminal that Ctrl-Z stopped.
-	 * Best effort: a `ps` that does not answer says nothing.
+	 * By the pane's pid. In front: the leader of its foreground process group
+	 * (`ssh prod`, not the shell under it), or, its leader gone (`curl … | bash`,
+	 * the download done), the one of the group that started last (what that `bash`
+	 * runs). Stopped: the leader of a job on the same terminal that Ctrl-Z
+	 * stopped. Best effort: a `ps` that does not answer says nothing.
 	 */
 	async jobs(
 		pids: readonly number[],
@@ -153,16 +147,12 @@ export class MachineProcesses {
 					});
 			}
 		} catch {
-			// Best effort, as above.
+			// Best effort.
 		}
 		return found;
 	}
 
-	/**
-	 * What a container's terminal runs, in the container
-	 * (`containerJobsArgv`). Undefined: the container did not say; the
-	 * launcher stands for it then.
-	 */
+	/** Undefined: the container did not say. */
 	async containerJobs(
 		terminal: ContainerTerminal,
 		cancel: CancellationToken,
@@ -177,18 +167,17 @@ export class MachineProcesses {
 				.toString("utf8")
 				.split("\n")
 				.map((one) => one.trim());
-			if (answer.code !== 0 || front === "") return undefined;
+			if (!succeeded(answer) || front === "") return undefined;
 			return { argv: front, ...(stopped === "" ? {} : { stopped }) };
 		} catch {
-			// As `jobs`: one that does not answer says nothing.
+			// Best effort.
 			return undefined;
 		}
 	}
 
 	/**
-	 * Send `signal` (`INT`, `TERM`, …) to the process group in front of a
-	 * pane's terminal: the leader `ps` names for the pane's own process
-	 * (`tpgid`), never the shell's group when something else is in front.
+	 * `signal` is `INT`, `TERM`, …. The group is the one `ps` names for the pane's
+	 * own process (`tpgid`), never the shell's when something else is in front.
 	 */
 	async signalForeground(
 		panePid: number,
@@ -202,12 +191,12 @@ export class MachineProcesses {
 			this.client.exec(argv, cancel, deadline);
 		const ps = await run(["ps", "-o", "tpgid=", "-p", String(panePid)]);
 		const group = Number(ps.stdout.toString("utf8").trim());
-		if (ps.code !== 0 || !(group > 0))
+		if (!succeeded(ps) || !(group > 0))
 			throw new Error(
 				`the pane's process ${String(panePid)} has no terminal group in front`,
 			);
 		const kill = await run(["kill", "-s", signal, "--", `-${String(group)}`]);
-		if (kill.code !== 0)
+		if (!succeeded(kill))
 			throw new Error(
 				`kill -s ${signal} -${String(group)}: ${programWhy(kill.stderr)}`,
 			);

@@ -1,16 +1,5 @@
-// The window's document crashes, and nothing the person had is lost: DevHub
-// from this checkout on the harness profile (`test/harness/app.mjs`), three
-// Workspaces — one with an Editor holding an unsaved change, one with a GUI
-// Agent that has answered, one with its terminal — and the document's
-// renderer killed (`Page.crash`), and a browser tab open in the first. Main reloads the document
-// (`pageRecovery.ts`); main keeps the Editor's buffers, the conversations'
-// transcripts and the terminals' sessions, so the reloaded document shows
-// the Agent's answer, the Editor's unsaved change (still not on disk), and a
-// terminal that keys typed as a person types them (X input through
-// `xdotool`) reach, and the browser's tab in its strip with its page loaded
-// again (`docs/window-and-pages.md`, "When the document's renderer goes").
-//
-//   scripts/with-xvfb.sh node test/app/shell-crash.mjs   (after the build)
+// The window's document crashes, and nothing the person had is lost (`docs/window-and-pages.md`,
+// "When the document's renderer goes").
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -35,19 +24,17 @@ import {
   COMPOSER_FIELD,
 } from "../harness/onScreen.mjs";
 
-const run = await newRun("dh-crash-", { seen: whereNow });
+const run = await newRun({ seen: whereNow });
 const { root, paths, port } = run;
 const { check } = run;
-const { targets, inDocument, workspaceNamed, openLink } = windowOf(port);
-// The page the browser's tab shows, served here.
+const { targets, inDocument, browser, workspaceNamed, openLink } =
+  windowOf(port);
 const web = createServer((_req, res) => {
   sendPage(res, "<!doctype html><title>Kept page</title><h1>kept</h1>");
 });
 const PAGE_URL = `${await originOf(web)}/kept`;
 const app = await run.start({
   size: [1200, 800],
-  // Everything under the run's root trusted, as Settings ▸ Trust would
-  // have it: the Agent starts without asking (as `cli-open-focus.mjs` does).
   seed: (userData) => {
     trustUnder(userData, root);
   },
@@ -56,7 +43,6 @@ const { paneIn, screenOf } = terminalsOf(app);
 
 const COMPOSER = `.region[data-of='agent'] ${COMPOSER_FIELD}`;
 
-/** Where the document stands, for what fails. */
 async function whereNow() {
   const seen = await inDocument(`JSON.stringify({
     focused: (() => {
@@ -70,7 +56,7 @@ async function whereNow() {
   return seen === undefined ? "the document cannot say" : seen;
 }
 
-/** Waits for a terminal's grid; one that does not come is said with why main could not open it. */
+/** One that does not come is said with why main could not open it. */
 const terminalDrawn = (what) =>
   until(what, () => inDocument(TERMINAL_DRAWN)).catch((error) => {
     const why = readFileSync(join(root, "app.log"), "utf8")
@@ -81,12 +67,9 @@ const terminalDrawn = (what) =>
       : new Error(`${what}: ${why}`, { cause: error });
   });
 
-/** The renderer process that draws the document, by Chromium's own account. */
+/** By Chromium's own account. */
 async function documentProcess() {
-  const browser = await (
-    await fetch(`http://127.0.0.1:${String(port)}/json/version`)
-  ).json();
-  const session = await cdp(browser.webSocketDebuggerUrl);
+  const session = await browser();
   const target = (await targets()).find(isShellDocument);
   const { processInfo } = await session.send("SystemInfo.getProcessInfo");
   const { targetInfos } = await session.send("Target.getTargets");
@@ -99,7 +82,6 @@ async function documentProcess() {
   };
 }
 
-/** Whether a tab's view shows the kept page, loaded. */
 async function pageLoaded() {
   return (await targets()).some(
     (t) => t.type === "page" && t.url === PAGE_URL && t.title === "Kept page",
@@ -110,7 +92,6 @@ const ANSWER_END = "Nothing else needs doing.";
 const EDITOR_TEXT = `[...document.querySelectorAll(".region[data-of='editor'] .view-lines")].map((el) => el.textContent).join("\\n")`;
 
 try {
-  // Before: an Editor with an unsaved change in Workspace A.
   const fileA = join(paths.workspaceA, "src/core/core0.ts");
   const onDiskBefore = readFileSync(fileA, "utf8");
   app.cli([paths.workspaceA], paths.workspaceA);
@@ -127,11 +108,9 @@ try {
   );
   assert.equal(readFileSync(fileA, "utf8"), onDiskBefore, "nothing written");
 
-  // A browser tab in Workspace A, opened as a link clicked in its page.
   await openLink(PAGE_URL, await workspaceNamed(basename(paths.workspaceA)));
   await until("the tab's page loaded", () => pageLoaded());
 
-  // A third Workspace with its terminal alone, for after.
   const gamma = join(paths.home, "work", "gamma");
   mkdirSync(join(gamma, "src"), { recursive: true });
   app.cli([gamma], gamma);
@@ -141,7 +120,6 @@ try {
   // for a terminal that never drew.
   await terminalDrawn("the terminal drawn, before anything crashed");
 
-  // Workspace B: a GUI Agent that has answered, on screen.
   app.cli([paths.workspaceB], paths.workspaceB);
   app.newTab(paths.workspaceB);
   await paneIn(paths.workspaceB);
@@ -154,7 +132,7 @@ try {
     `document.querySelector(${JSON.stringify(COMPOSER)}).focus()`,
   );
   type("ZZHELLO");
-  key("ctrl+Return"); // Ctrl+Enter (`field:submit` off the Mac) sends; Enter is a new line.
+  key("ctrl+Return"); // Enter alone is a new line.
   await until(
     "the Agent's answer",
     async () =>
@@ -167,7 +145,6 @@ try {
   );
   const before = await documentProcess();
 
-  // The document's renderer goes.
   {
     const target = (await targets()).find(isShellDocument);
     const session = await cdp(target.webSocketDebuggerUrl);
@@ -188,9 +165,8 @@ try {
           )) === true,
         60_000,
       );
-      // The browser's tab is made again in a renderer of its own, and the
-      // one its page had before ends as Chromium gets to it: the count is
-      // read once the renderers have settled, and must then be as before.
+      // The page the browser's tab had before ends as Chromium gets to it: the
+      // count is read once the renderers have settled.
       let after = await documentProcess();
       const settle = Date.now() + 20_000;
       while (
@@ -262,8 +238,6 @@ try {
     "the browser's tab has its place again, its page loaded",
     async () => {
       await until("the tab's page loaded again", () => pageLoaded());
-      // The tab is a page of the Workspace's tree (its own tab row is
-      // gone): its place's region is in the document again.
       await until("the tab's place", () =>
         inDocument(`!!document.querySelector(".region[data-of='browser']")`),
       );

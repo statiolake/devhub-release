@@ -1,17 +1,10 @@
 /**
- * `McpProbe` on a machine: what resolving an MCP server's identity
- * (`mcpIdentity.ts`) asks of the machine the server would run on, through
- * its `Runtime`, and of PyPI.
- *
- * Nothing here runs a server or installs a package: a file is hashed
- * (`sha256sum`, or `shasum -a 256` on a Mac), npm is asked what a spec
- * resolves to (`npm view`, which reads the registry and the machine's
- * `.npmrc`, and runs no package script), PyPI's JSON API is read, and an
- * image is inspected (`docker image inspect`). Registry answers are kept
- * for a while (`CACHE_MS`), so Agents starting together do not each ask.
+ * `McpProbe` on a machine, through its `Runtime`, and of PyPI. Nothing here
+ * runs a server or installs a package: `npm view` reads the registry and the
+ * machine's `.npmrc`, and runs no package script.
  */
 
-import { PROBE_LIMITS } from "../runtime/remoteScript.js";
+import { briefly } from "../runtime/briefly.js";
 import { sha256Sums } from "../../model/sha256Sums.js";
 import { stringsIn } from "../../model/record.js";
 import { sha256Hex } from "../../model/sha256.js";
@@ -19,17 +12,16 @@ import { SHA256 } from "../runtime/wholeFileScripts.js";
 import { machineScript } from "../runtime/machineScript.js";
 import { readText } from "../runtime/wholeText.js";
 import { ranAsText, type Runtime } from "../runtime/runtime.js";
-import { OperationDeadline } from "../terminal/command.js";
-import { CancellationToken } from "../terminal/ports.js";
 import { programWhy } from "../../model/programSaid.js";
 import type { McpProbe } from "./mcpIdentity.js";
+import { succeeded } from "../../model/endedWords.js";
 
 const DEADLINE_MS = 20_000;
 /**
- * How long a registry's answer is kept: as long as npm's registry says its own
- * is good for (`max-age=300`; PyPI says 900), so a version published since is
- * seen as soon as `npx` itself can see it. An `npm view` took 1.1 s, at every
- * start of an Agent, for every server of its.
+ * As long as npm's registry says its own answer is good for (`max-age=300`;
+ * PyPI says 900), so a version published since is seen as soon as `npx` itself
+ * can see it. An `npm view` took 1.1 s, at every start of an Agent, for every
+ * server of its.
  */
 const CACHE_MS = 5 * 60 * 1000;
 
@@ -49,13 +41,13 @@ function cached<T>(key: string, compute: () => Promise<T>): Promise<T> {
 	return answer;
 }
 
-/** A JSON document over HTTPS, or a throw saying why not. */
+/** Throws, saying why not. */
 export type FetchJson = (url: string, signal: AbortSignal) => Promise<unknown>;
 
 export function machineProbe(
 	runtime: Runtime,
 	options: {
-		/** The PATH a bare command is looked up on, here (`resolveProgram`). */
+		/** Where a bare command is looked up here (`resolveProgram`). */
 		readonly searchPath: string;
 		readonly fetchJson: FetchJson;
 	},
@@ -64,9 +56,7 @@ export function machineProbe(
 		const answer = await runtime.exec({
 			argv,
 			...(cwd === undefined ? {} : { cwd }),
-			deadline: OperationDeadline.in(DEADLINE_MS),
-			cancel: new CancellationToken(),
-			limits: PROBE_LIMITS,
+			...briefly(DEADLINE_MS),
 		});
 		return ranAsText(answer);
 	};
@@ -94,7 +84,7 @@ export function machineProbe(
 				machineScript(FILE_SHA256, [path], "devhub-sha256"),
 			);
 			const digest = sha256Sums(answer.stdout).get("-");
-			if (answer.code !== 0 || digest === undefined) {
+			if (!succeeded(answer) || digest === undefined) {
 				const why = programWhy(answer.stderr);
 				throw new Error(
 					`its sha256 could not be read${why === "" ? "" : `: ${why}`}`,
@@ -112,7 +102,7 @@ export function machineProbe(
 					[npm, "view", spec, "name", "version", "dist.integrity", "--json"],
 					cwd,
 				);
-				if (answer.code !== 0)
+				if (!succeeded(answer))
 					throw new Error(
 						`npm view ${spec} failed: ${programWhy(answer.stderr).replace(/^npm (error|ERR!) /u, "")}`,
 					);
@@ -163,7 +153,7 @@ export function machineProbe(
 				"{{.Id}}",
 				image,
 			]);
-			if (answer.code === 0) return answer.stdout.trim();
+			if (succeeded(answer)) return answer.stdout.trim();
 			if (/no such (image|object)/iu.test(answer.stderr)) return undefined;
 			throw new Error(
 				`docker image inspect failed: ${programWhy(answer.stderr)}`,

@@ -94,11 +94,11 @@ readable by you alone. Each is named by what is in it, so a draft that moves
 between an Agent and its closed conversation moves no file; the draft says which
 are its own, and a file no draft names is removed at once.
 
-All of them together take at most 200 MB. A picture past that is not kept, and
-the composer says so under it, by name: it can still be sent, and is lost when
-the field closes. One that is kept already is never let go for a new one. The
-words are kept either way. A picture whose file can no longer be read is taken
-off its draft, and a notice names it.
+All of them together take at most `PICTURES_KEPT` (`draftPictures.ts`). A
+picture past that is not kept, and the composer says so under it, by name: it
+can still be sent, and is lost when the field closes. One that is kept already
+is never let go for a new one. The words are kept either way. A picture whose
+file can no longer be read is taken off its draft, and a notice names it.
 
 ## Where they are
 

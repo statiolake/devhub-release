@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { encodeLinkFrame, LinkFrameReader } from "../../ipc/frames.js";
 import { StreamLink } from "./streamLink.js";
 
-/** A link port whose far end is this test: what was posted, and its close. */
+/** A link port whose far end is this test. */
 function fakePort() {
 	const posted: unknown[] = [];
 	let onMessage: (event: { data: unknown }) => void = () => undefined;
@@ -29,7 +29,6 @@ function fakePort() {
 		port,
 		posted,
 		closed: () => closed,
-		/** The far end sends `data` on it. */
 		send: (data: unknown) => onMessage({ data }),
 	};
 }
@@ -86,7 +85,7 @@ describe("a stream's link", () => {
 		ports.get(1)?.port.close();
 		expect(stdin.frames).toEqual([{ port: 1, end: true }]);
 		expect(stdin.ended()).toBe(false);
-		// The program's end of port 2 closes it here, and nothing is sent back.
+		// The program's end of port 2.
 		link.received(encodeLinkFrame({ port: 2, end: true }));
 		expect(ports.get(2)?.closed()).toBe(true);
 		expect(stdin.frames).toEqual([{ port: 1, end: true }]);

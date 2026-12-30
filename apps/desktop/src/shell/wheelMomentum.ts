@@ -1,24 +1,15 @@
 /**
- * A wheel gesture's motion as its events tell it, shared by every surface
- * that scrolls by lines (`docs/motion.md`, "Scrolling"): a tmux pane's
- * copy mode (`grid/wheelLines.ts`), which sends copy-mode scroll commands.
+ * A wheel gesture's motion as its events tell it, for every surface that
+ * scrolls by lines (`docs/motion.md`, "Scrolling").
  *
- * - *Velocity*: the gesture's speed over the last `RATE_MS` (px/ms).
- * - *Momentum*: whether its events are a trackpad's momentum — come after
- *   a lift (a gap of a frame and a half at speed) or dying away (a third
- *   of its peak, from 0.9 px/ms).
- * - *Stop*: where the momentum will stop, from how it decays. A Mac's
- *   momentum decays exponentially (each frame's pixels about ×0.93–0.95 of
- *   the last) until it is under a fraction of a pixel a frame, where the
- *   events stop: its time constant is fitted (least squares on the log of
- *   its speed) and what is still to come is `(v − v_end) · τ`.
- * - *Landing*: the line boundary nearest that stop, never behind the
- *   motion (`landingLine`).
- * - *Tail bias*: each momentum event's pixels are scaled (`tailBias`,
- *   bounded) so that the predicted stop is that boundary. Taken again at
- *   every event, as the fit gets better: the motion decelerates onto the
- *   line as the momentum dies, with no snap onto it after, no overshoot
- *   and no settle of its own.
+ * A Mac's momentum decays exponentially (each frame's pixels about ×0.93–0.95
+ * of the last), so its time constant is fitted (least squares on the log of its
+ * speed) and what is still to come is `(v − v_end) · τ`.
+ *
+ * Each momentum event's pixels are scaled so that the predicted stop is a line
+ * boundary. Taken again at every event, as the fit gets better: the motion
+ * decelerates onto the line as the momentum dies, with no snap onto it after,
+ * no overshoot and no settle of its own.
  */
 
 import { clamp } from "../model/clamp";
@@ -68,7 +59,7 @@ export function landingLine(
   dir: number,
   step: number,
 ): number {
-  const to = Math.round((from + travel) / step) * step;
+  const to = aheadOf(from + travel, step, 0);
   if (dir === 0 || dir * (to - from) > -1e-6) return to;
   return aheadOf(from, step, dir);
 }
@@ -95,7 +86,7 @@ export function tailBias(
   const travel = dy + dir * Math.max(0, tail);
   if (dir === 0 || dir * travel <= 0) return 1;
   if (quantized) {
-    const near = Math.round((from + travel) / step) * step;
+    const near = aheadOf(from + travel, step, 0);
     if (dir * (near - from) <= 1e-6) return 0;
   }
   const to = landingLine(from, travel, dir, step);
@@ -111,14 +102,13 @@ export class WheelMomentum {
   private rates: { at: number; rate: number }[] = [];
   private peak = 0;
   private at = -Infinity;
-  /** The speed over the last `RATE_MS` (px/ms, unsigned). */
+  /** Over the last `RATE_MS` (px/ms, unsigned). */
   rate = 0;
-  /** The way it goes (down positive). */
+  /** Down positive. */
   dir = 0;
-  /** The events are a momentum's (after a lift, or dying away). */
+  /** After a lift, or dying away. */
   momentum = false;
 
-  /** Forget the gesture. */
   reset(): void {
     this.recent = [];
     this.rates = [];
@@ -136,11 +126,8 @@ export class WheelMomentum {
       this.reset();
     const lift = now - this.at >= LIFT_GAP_MS;
     if (lift && this.rate > 0.3 && !this.momentum) {
-      // After the lift: the momentum's own speed and decay from here. Its
-      // first event's pixels are over the whole gap since the finger's last
-      // event, not a frame: that event (its pixels not counted) starts the
-      // window, so the speed is not taken as the gap over a frame — twice
-      // the momentum's at a 33 ms lift, a lead of lines taken back after.
+      // The finger's last event (its pixels not counted) starts the window
+      // (`docs/motion.md`, "Scrolling").
       this.momentum = true;
       this.recent = [{ at: this.at, px: 0 }];
       this.rates = [];
@@ -163,7 +150,7 @@ export class WheelMomentum {
     this.at = now;
   }
 
-  /** The momentum's time constant (ms), fitted to how its speed has decayed. */
+  /** In ms. */
   tau(): number {
     const pts = this.rates.filter((r) => r.rate > 0);
     if (pts.length < 3 || pts.at(-1)!.at - pts[0]!.at < RATE_MS)
@@ -213,10 +200,8 @@ export class WheelMomentum {
   }
 
   /**
-   * A momentum event's pixels `px`, `from` where the motion is: scaled so
-   * the predicted stop is a multiple of `step` (`tailBias`, `quantized`
-   * for a surface of whole lines). As they are
-   * when it is not a momentum.
+   * A momentum event's pixels `px`, `from` where the motion is, scaled by
+   * `tailBias`; as they are when it is not a momentum.
    */
   bias(from: number, px: number, step: number, quantized = false): number {
     if (!this.momentum || px === 0) return px;
@@ -225,7 +210,7 @@ export class WheelMomentum {
     );
   }
 
-  /** Where the motion at `from` is predicted to stop, on a line (`landingLine`). */
+  /** Where the motion at `from` is predicted to stop, on a line. */
   landing(from: number, step: number): number {
     if (!this.momentum) return aheadOf(from, step, this.dir);
     return landingLine(from, this.dir * this.remaining(), this.dir, step);

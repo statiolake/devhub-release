@@ -46,8 +46,9 @@ a Claude profile, or the same id twice.
 
 - **Its usage reading is at the limit.** DevHub reads each listed account's
   windows on its own (the same reader as the Sidebar, with that profile's
-  environment), and takes what an Agent on it reports. The 5-hour window at 100%, or the weekly at
-  `api_switch_weekly_percent`, is out until its reset.
+  environment), and takes what an Agent on it reports. A window at its switch
+  point ([claude-billing.md](claude-billing.md#what-is-detectable)) is out until
+  its reset.
 - **An Agent on it was stopped at the usage limit.** Out until the reset the
   CLI named.
 
@@ -61,11 +62,10 @@ again.
   once ("Going on after a usage limit" in [agent-gui.md](agent-gui.md)).
 - **A running turn is never moved.** It is moved when the turn ends.
 - **A new Agent** starts on the first account with room.
-- **Every account out:** the order of [claude-billing.md](claude-billing.md)
-  takes over: the API key (`api_switch`), extra usage, then waiting for the
-  reset.
+- **Every account out:** the order of
+  [claude-billing.md](claude-billing.md#the-order) takes over.
 - **No moving back early.** An Agent stays on its new account until that one
-  is out too.
+  is out too: going back would only throw away the prompt cache.
 
 A move is a restart of the Agent's host between turns, the same restart the
 API switch uses. Before the CLI starts, DevHub copies the session file
@@ -82,9 +82,6 @@ list of past sessions looks through every account's folder and shows each
 session once, from the account that holds it. A start copies that same copy, in
 each project folder that has it. A profile that is not listed, and any profile
 on another machine, keeps its sessions in its own folder.
-
-A sign-in to an MCP server from an Agent's pane runs with the account the Agent
-is on now, so what it saves is where that Agent's CLI reads it.
 
 ### What you see
 
@@ -111,41 +108,28 @@ is on now, so what it saves is where that Agent's CLI reads it.
 
 ```toml
 [claude]
-api_switch = true
-api_monthly_limit_usd = 50
 api_keys = [                          # used in this order
   "devhub://work/anthropic-api-key",
   "devhub://personal/anthropic-api-key",
 ]
 ```
 
-Each entry is a secret reference ([secrets.md](secrets.md)): a key in
-DevHub's store, named as you like. On macOS each is a Keychain item whose
-service is the reference itself (account `devhub`); elsewhere a 0600 file
-`secrets/<namespace>/<name>` under DevHub's user data. The list is also in
+`api_switch` and a monthly limit, one for all the keys, are what lets an Agent
+use them at all ([claude-billing.md](claude-billing.md#three-settings)). Each entry is a secret
+reference, registered on Settings ▸ シークレット
+([secrets.md](secrets.md#references)). The list is also in
 Settings ▸ 一般, **API キーを使う順**: add a reference, move one up, remove it.
-Once the list names
-them, each stands under 未登録 in Settings ▸ シークレット until you type it
-there ([secrets.md](secrets.md#the-settings-page)); from a terminal,
-`devhub --tell secrets set <reference>` reads it from stdin.
-
-An `op://` reference is read from 1Password through your `op` CLI at each
-start of the API backend, or once per DevHub run when its vault is in
-`[secrets] remember_until_quit` (`docs/secrets.md`, "1Password").
 
 ### What happens
 
 - An Agent's API backend starts with the first key that can be read and has
   not been refused.
-- When the API refuses that key with "credit balance is too low", the key is
-  out for 6 hours (time to add credit in the Console), and the Agent is
-  restarted on the next key and told to go on. One notice, and
-  `[api-keys] …` in the log. A restart that failed says so, and puts no other
-  key out.
-- With every key out, the API is out as before: Agents go back to the
-  subscription once no turn of theirs runs, with one notice.
-- `api_monthly_limit_usd` stays one limit on DevHub's tracked API spend,
-  across all keys.
+- When the API refuses that key for want of credit, the key is out for
+  `CREDIT_RECHECK_MS` (time to add credit in the Console), and the Agent is
+  restarted on the next key and told to go on. One notice, and `[api-keys] …`
+  in the log. A restart that failed says so, and puts no other key out.
+- With every key out, the API is out
+  ([claude-billing.md](claude-billing.md#no-credit-left)).
 
 ## What has been checked, and what has not
 

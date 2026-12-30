@@ -45,7 +45,6 @@ declare module "monaco-editor/editor/contrib/suggest/browser/suggestWidget.js" {
 }
 declare module "monaco-editor/base/common/codicons.js" {}
 declare module "monaco-editor/base/common/codiconsUtil.js" {
-  /** Every codicon's character, by its name. */
   export function getCodiconFontCharacters(): Readonly<
     Record<string, number | undefined>
   >;

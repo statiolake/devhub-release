@@ -1,23 +1,10 @@
 // @vitest-environment jsdom
 
 /**
- * What every page does with the answer a dispatch comes back with.
- *
- * An intent has an outcome, and two of the three kinds are not optional: a
- * `confirmation_required` is a question nobody has been asked yet, and a
- * rejection is a failure nobody has been told about. Dropping either is
- * silent, which is the worst way for it to be wrong — the row's Stop button
- * did exactly that for a busy Agent, and the tmux session simply stayed up.
- *
- * So the rule is stated here for every part of the window's document that
- * can dispatch, in one file rather than four near-copies: **a question is
- * put where it can be seen, and a failure is handed to main.** Three parts
- * draw no modals, so their confirmation goes to main, which opens it in the
- * document's modal layer; the questions' own context is the one place a
- * question can be both seen and answered, so it holds its own.
- *
- * A part that is added and forgets this is a part whose buttons quietly do
- * nothing. The list below is the list of parts that can dispatch.
+ * Every part of the window's document that can dispatch, and what it does with
+ * the answer (`DocumentModel.dispatch`). Dropping one is silent: the row's Stop
+ * button did that for a busy Agent, and the tmux session stayed up. A new part
+ * that dispatches is a line in `PAGES`.
  */
 
 import { nextMoment } from "../../model/waiting.testKit";
@@ -51,7 +38,6 @@ const CONFIRMATION_REQUIRED = confirmationRequired(
   SNAPSHOT,
 );
 
-/** Everything a page's model client subscribes to, answering with nothing. */
 function bridge(dispatch: () => Promise<AppOutcomeWire>) {
   return {
     onSnapshot: standing(SNAPSHOT),
@@ -85,15 +71,8 @@ function bridge(dispatch: () => Promise<AppOutcomeWire>) {
   };
 }
 
-/**
- * Raise one intent through the page's own context and draw nothing.
- *
- * The button that raises it is not the subject — which function the page hands
- * its controls is. Every page is asked through its own `dispatch`, because
- * that is the member every control in it reaches for.
- */
 function Raise({ dispatch }: { dispatch: (intent: PageIntent) => unknown }) {
-  void dispatch({ type: "request_close_agent", agentId: AGENT_ID });
+  void dispatch({ kind: "request_close_agent", agentId: AGENT_ID });
   return null;
 }
 
@@ -101,7 +80,7 @@ interface Page {
   readonly name: string;
   readonly Provider: (props: { children: ReactNode }) => ReactNode;
   readonly Raise: () => ReactNode;
-  /** Where this page's confirmation is supposed to end up. */
+  /** It draws the question itself: the modal layer. */
   readonly holdsItsOwn: boolean;
 }
 
@@ -160,8 +139,6 @@ describe("a question a dispatch came back with", () => {
       );
 
       if (page.holdsItsOwn) {
-        // The sheet is drawn here, so the question stays here. Handing it to
-        // main would be this page asking main to ask this page.
         await waitFor(() => {
           expect(
             screen.getByText(`held ${CONFIRMATION_ID}`),
@@ -170,8 +147,6 @@ describe("a question a dispatch came back with", () => {
         expect(openModal).not.toHaveBeenCalled();
         return;
       }
-      // This page draws no modals, so the question goes to main, which puts it
-      // on the `picker` view — the one page that can both show and answer it.
       await waitFor(() => {
         expect(openModal).toHaveBeenCalledWith({
           kind: "close-confirmation",
@@ -199,8 +174,6 @@ describe("a dispatch that failed", () => {
         </Provider>,
       );
 
-      // Where it is *drawn* is main's decision (`main/shell/notices.ts`). What a
-      // page owes is that the failure leaves it at all.
       await waitFor(() => {
         expect(raiseFailure).toHaveBeenCalled();
       });
@@ -240,8 +213,6 @@ describe("a dispatch refused with a failure main already drew", () => {
         </Provider>,
       );
 
-      // It was drawn where its subject is when it happened; a second raise
-      // is a second notice for one failure.
       await waitFor(() => {
         expect(dispatch).toHaveBeenCalled();
       });
@@ -266,9 +237,8 @@ describe("an unawaited request refused with a failure main already drew", () => 
     );
 
   /**
-   * The document listens once (`shell/main.tsx`), however many of its parts
-   * can dispatch: one failure nobody awaited is one notice, and one main
-   * already drew is none.
+   * The document listens once (`shell/main.tsx`), however many of its parts can
+   * dispatch.
    */
   it("is raised once by the document, and not again when main drew it", () => {
     const raiseFailure = vi.fn();
@@ -281,7 +251,6 @@ describe("an unawaited request refused with a failure main already drew", () => 
       raise(shellBridge(), error);
     });
     try {
-      // Every part that can dispatch, drawn as the document draws them.
       render(
         <>
           {PAGES.map(({ name, Provider }) => (

@@ -1,8 +1,7 @@
 /**
- * A button whose press asks something of the app that takes a moment: Busy
- * from the press until it is answered (`docs/design-language.md`, "A control
- * that was pressed"), and not asked again meanwhile. It is not disabled then,
- * which would drop the keyboard from it. What fails is `failed`'s to say.
+ * A button whose press asks something of the app that takes a moment
+ * (`docs/design-language.md`, "A control that was pressed"). It is not disabled
+ * meanwhile, which would drop the keyboard from it.
  */
 
 import { useRef, useState, type ComponentProps, type MouseEvent } from "react";

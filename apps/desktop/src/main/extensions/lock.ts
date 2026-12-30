@@ -1,14 +1,9 @@
 /**
  * `<userData>/extensions/lock.json`: what each install pinned
  * (`docs/extensions.md`, "Packaging, versions, updates").
- *
- * One entry per repository: the tag, the sha256 of the asset, the
- * capabilities the person approved for that version, and when. An asset
- * whose bytes differ for a tag already locked is refused (the tag was
- * moved); `forget` lets the person accept it again
- * (`devhub --tell extensions forget <repo>`).
  */
 
+import type { ExtensionKey } from "../../model/page.js";
 import { forgetApprovalTitle } from "../../model/commands.js";
 import { isSha256Hex } from "../../model/sha256.js";
 import { isRecord } from "../../model/record.js";
@@ -24,14 +19,9 @@ import {
 	type ExtensionRelease,
 } from "../../model/extensions/manifest.js";
 
-/** One version of an extension: its repository's release of a tag. */
 export interface LockEntry extends ExtensionRelease {
 	readonly sha256: string;
-	/**
-	 * The capabilities approved for this version, by part role. Absent until
-	 * the approval question is answered (`approval.ts`, calls
-	 * `recordApproval`).
-	 */
+	/** Absent until the person allows this version. */
 	readonly approved?: ApprovedCapabilities;
 	/** ISO time of the install. */
 	readonly installedAt: string;
@@ -69,14 +59,11 @@ export class ExtensionLock {
 		return this.#file.entries();
 	}
 
-	get(repository: string): LockEntry | undefined {
+	get(repository: ExtensionKey): LockEntry | undefined {
 		return this.#file.get(repository);
 	}
 
-	/**
-	 * Whether `sha256` is what `repository` at `tag` was locked to. A
-	 * different tag of the same repository is a new version, not a move.
-	 */
+	/** Another tag of the same repository is a new version, not a move. */
 	check(release: ExtensionRelease, sha256: string): LockCheck {
 		const { repository } = release;
 		const entry = this.get(repository);
@@ -92,13 +79,12 @@ export class ExtensionLock {
 		};
 	}
 
-	/** A new install: the entry replaces the repository's, its approval cleared. */
 	record(entry: Omit<LockEntry, "approved">): LockEntry {
 		if (!isSha256Hex(entry.sha256)) {
 			throw new Error(`"${entry.sha256}" is not a sha256`);
 		}
 		const previous = this.get(entry.repository);
-		// The same bytes again keep their approval.
+		// The same bytes again keep their approval; others clear it.
 		const kept =
 			previous?.tag === entry.tag && previous.sha256 === entry.sha256
 				? previous
@@ -111,8 +97,10 @@ export class ExtensionLock {
 		return next;
 	}
 
-	/** The person's answer to the approval question for the locked version. */
-	recordApproval(repository: string, approved: ApprovedCapabilities): void {
+	recordApproval(
+		repository: ExtensionKey,
+		approved: ApprovedCapabilities,
+	): void {
 		const entry = this.get(repository);
 		if (entry === undefined) {
 			throw new Refusal(
@@ -123,8 +111,7 @@ export class ExtensionLock {
 		this.#file.put({ ...entry, approved });
 	}
 
-	/** `devhub --tell extensions forget`: the lock lets go; false when none. */
-	forget(repository: string): boolean {
+	forget(repository: ExtensionKey): boolean {
 		return this.#file.forget(repository);
 	}
 }

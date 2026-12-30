@@ -1,9 +1,9 @@
 /**
- * What the workspace picker and the sheets that make a folder ask of main: the
- * folders found, one opened, made or cloned, a branch's or an Issue's.
+ * What the workspace picker and the sheets that make a folder ask of main
+ * (`WORKSPACE_OPENING_CALLS`).
  */
 
-import { localRuntime, runtimeFor } from "../runtime/registry.js";
+import { localRuntime } from "../runtime/registry.js";
 import { gitHubItemUrl, repositoryName } from "../../model/github.js";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
@@ -21,9 +21,13 @@ import { type HomeOf } from "./snapshotWire.js";
 import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import type { FolderOpens } from "./folderOpens.js";
 import { fetchOriginFirst } from "./gitCheckouts.js";
-import { gitIn, type GitCommandOn } from "./git.js";
+import { type GitCommandOn } from "./git.js";
 import { readGitHubLogin } from "./ghCli.js";
-import type { IssueAssignments } from "./issueAssignments.js";
+import {
+	gitAt,
+	gitCommandAt,
+	type IssueAssignments,
+} from "./issueAssignments.js";
 import { findClones } from "./issues.js";
 import type { Notices } from "./notices.js";
 import type { Operations } from "./operations.js";
@@ -36,7 +40,7 @@ import {
 	defaultProjectDirectory,
 	ensureWorkspaceFolder,
 } from "./projects.js";
-import { type SheetActs, cloneWords } from "./sheetActs.js";
+import { type SheetAct, type SheetActs, cloneWords } from "./sheetActs.js";
 import { shellWindow } from "./shellWindow.js";
 import { readSshHosts } from "./sshHosts.js";
 import type { WorkspaceOpenings } from "./workspaceOpenings.js";
@@ -54,23 +58,18 @@ export interface WorkspaceOpeningParts {
 	readonly projection: Pick<Projection, "done">;
 	readonly issues: IssueAssignments;
 	readonly operations: Pick<Operations, "askedAgain">;
-	/** What a question of the picker waits for. */
 	readonly lookups: PickerLookups;
 	readonly sheetActs: SheetActs;
 	readonly openings: Pick<WorkspaceOpenings, "show">;
 	readonly notices: Notices;
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	readonly config: () => Config;
 	readonly launchEnvironment: typeof childEnvironment;
-	/** `git` on a machine. */
 	readonly gitCommand: GitCommandOn;
 	readonly homeOf: HomeOf;
-	/** To every page that draws from the model. */
 	readonly tell: Pushes["tell"];
 }
 
-/** The system's own dialog for a folder. */
 export async function pickFolder(): Promise<string | undefined> {
 	const [picked] = await chosenInDialog(shellWindow().window, {
 		properties: ["openDirectory", "createDirectory"],
@@ -78,7 +77,6 @@ export async function pickFolder(): Promise<string | undefined> {
 	return picked;
 }
 
-/** What the picker and the Issue sheet ask, answered. */
 export function answerWorkspaceOpenings(
 	ipc: PageAnswers,
 	parts: WorkspaceOpeningParts,
@@ -96,12 +94,23 @@ export function answerWorkspaceOpenings(
 			command: await parts.gitCommand(localRuntime()),
 		});
 
-	/** A folder opened for the page: what it draws from once that is done. */
 	const opened = async (opening: Promise<unknown>): Promise<AppOutcomeWire> => {
 		await opening;
 		return parts.projection.done();
 	};
 
+	const openMade = (
+		act: SheetAct,
+		made: string,
+		how: string,
+		withAgent: Parameters<FolderOpens["fromSheet"]>[3],
+	) =>
+		parts.folders.fromSheet(
+			act,
+			`${abbreviateHome(made, homedir())} ${how}し、ワークスペースとして開きました。`,
+			made,
+			withAgent,
+		);
 	answerCalls(ipc, WORKSPACE_OPENING_CALLS, {
 		chooseWorkspaceFolder: () => pickFolder(),
 		startWorkspacePicker: (query) => {
@@ -119,14 +128,8 @@ export function answerWorkspaceOpenings(
 			return searchId;
 		},
 		cancelWorkspacePicker: stopPicker,
-		// Picking a candidate is the same act as opening a folder, so it takes the
-		// same path through the model: one way to add a Workspace, not two.
 		selectWorkspacePicker: async (path, create, withAgent) => {
 			stopPicker();
-			// A date source offers today's folder before anything has made it —
-			// see `ensureWorkspaceFolder`, which is the making, and is separate
-			// from `createProject` because the two want opposite answers to "it
-			// is already there".
 			return await opened(
 				parts.operations.askedAgain(async () =>
 					parts.folders.open(
@@ -153,11 +156,6 @@ export function answerWorkspaceOpenings(
 				),
 			);
 		},
-		// Creating and cloning end where picking does — `FolderOpens.open` — because
-		// they differ only in how the directory came to exist.
-		// A refusal travels the way every other one does — as the structured
-		// error inside the message — so the sheet that asked shows the sentence
-		// and not the catch-all.
 		createProject: async (path, withAgent) => {
 			stopPicker();
 			return opened(
@@ -165,12 +163,7 @@ export function answerWorkspaceOpenings(
 					{ failed: `${path} にプロジェクトを作成できませんでした。` },
 					async (act) => {
 						const made = await createProject(path);
-						return parts.folders.fromSheet(
-							act,
-							`${abbreviateHome(made, homedir())} を作成し、ワークスペースとして開きました。`,
-							made,
-							withAgent,
-						);
+						return openMade(act, made, "を作成", withAgent);
 					},
 				),
 			);
@@ -180,24 +173,15 @@ export function answerWorkspaceOpenings(
 			return opened(
 				parts.sheetActs.run(cloneWords(url), async (act) => {
 					const made = await clone(url, parentDirectory);
-					return parts.folders.fromSheet(
-						act,
-						`${abbreviateHome(made, homedir())} にクローンし、ワークスペースとして開きました。`,
-						made,
-						withAgent,
-					);
+					return openMade(act, made, "にクローン", withAgent);
 				}),
 			);
 		},
 		projectDefaultDirectory: () =>
 			abbreviateHome(defaultProjectDirectory(parts.config()), homedir()),
-		// The folders a clone can go into: see `cloneParentChoices`.
 		cloneParentDirectories: async () => {
 			const config = parts.config();
-			// The same walk the workspace picker runs, so the same way of going
-			// wrong: a source that is a command can hang, and the person is
-			// looking at "Searching…" while it does. It is a lookup like the
-			// others and is bounded like the others.
+			// A source that is a command can hang.
 			const found = await parts.lookups.bounded(
 				"クローン先の候補フォルダ",
 				(cancel) => collectParentDirectories(config, cancel),
@@ -223,9 +207,6 @@ export function answerWorkspaceOpenings(
 		leaveSheetAct: () => {
 			parts.sheetActs.goneBack();
 		},
-		// The two SSH doors. Listing is read fresh at the moment the picker opens,
-		// so a host added five minutes ago is there; opening goes through
-		// `FolderOpens.open`, which is where every way of opening a Workspace meets.
 		listSshHosts: async () => {
 			return await readSshHosts();
 		},
@@ -243,40 +224,24 @@ export function answerWorkspaceOpenings(
 				),
 			);
 		},
-		// Assigning an Issue is four calls because it is four questions, and a
-		// failure has to be answerable by re-asking the one that led to it.
 		findIssueRepositories: async (item) => {
 			const config = parts.config();
-			// Either kind: which clones a repository has is a question about the
-			// repository, and an Issue and a pull request name theirs the same way.
 			return parts.lookups.bounded(repositoryName(item), (cancel) =>
 				findClones(
 					config,
-					(place) => parts.gitCommand(runtimeFor(workspaceLocation(place))),
+					(place) => gitCommandAt(parts.gitCommand, place),
 					item,
-					// Every open Workspace, with the machine it is on. A remote
-					// one used to arrive as a bare path and be read by this Mac's
-					// git, which answered about a directory of the same name here
-					// or about nothing at all.
+					// With the machine each is on, whose git answers for it.
 					parts.model().workspaces.map((workspace) => workspace.location),
 					cancel,
 				),
 			);
 		},
-		// Who `gh` says this person is, asked when a sheet needs it rather than
-		// kept: a login that was switched or logged out of should stop being
-		// DevHub's answer the moment it stops being true.
 		githubLogin: () => readGitHubLogin(parts.launchEnvironment()),
-		// The branch this Issue or pull request already has, in this clone's
-		// terms. A refusal travels as the structured error inside the message, so
-		// the step that asked shows GitHub's own sentence and not the catch-all.
 		assignmentBranch: (item, place) =>
-			// The longest wait in the flow before this was bounded: a `gh`
-			// call, two GraphQL queries and up to two `git fetch`es, each of
-			// which may take the network timeout — ten minutes — while a
-			// person looks at a spinner. Bounded like every other lookup, and
-			// for the same reason: the parts' own timeouts say nothing about
-			// the sum, which is the number actually being waited out.
+			// A `gh` call, two GraphQL queries and up to two `git fetch`es, each of
+			// which may take the whole network timeout: only the sum is what the person
+			// waits out.
 			parts.lookups.bounded(
 				`${gitHubItemUrl(item)} のブランチ`,
 				async (cancel) => ({
@@ -284,19 +249,13 @@ export function answerWorkspaceOpenings(
 					home: parts.homeOf(workspaceLocation(place)),
 				}),
 			),
-		// The fetch an assignment begins with: once, before the branch is asked
-		// about, and not under the lookup deadline — it is the one network step
-		// that has to finish, and it gets git's own timeout. Escape still stops
-		// it (`cancelPickerLookup`). A failure is `git_fetch_failed` with git's
-		// reason, which the sheet turns into "use the copy on this machine".
+		// Not under the lookup deadline: it is the one network step that has to
+		// finish, and it gets git's own timeout. Escape still stops it.
 		fetchForAssignment: async (place) => {
 			return await parts.lookups.run(async (cancel) => {
 				try {
 					return await fetchOriginFirst(
-						gitIn(
-							await parts.gitCommand(runtimeFor(workspaceLocation(place))),
-							place.path,
-						),
+						await gitAt(parts.gitCommand, place),
 						{},
 						cancel,
 					);
@@ -315,7 +274,6 @@ export function answerWorkspaceOpenings(
 				async (act) => {
 					const { place, workspaceId } =
 						await parts.issues.prepareFolder(request);
-					// The clone as it stands is nothing that was made.
 					if (act.left && request.branch)
 						parts.notices.report({
 							level: "info",

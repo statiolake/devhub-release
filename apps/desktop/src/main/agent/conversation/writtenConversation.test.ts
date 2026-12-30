@@ -1,41 +1,32 @@
 /**
  * Conversations as earlier DevHubs kept them (`test/fixtures/written`): their
- * own hosts' journals and what they wrote to the CLI, read by today's
- * conversation. Each is shown as the DevHub that wrote it showed it
- * (`….shown.json`): every message, in its order, once, from whom it was.
+ * own hosts' journals and what they wrote to the CLI, each beside what the
+ * DevHub that wrote it showed (`….shown.json`).
  */
 
 import { readdirSync, readFileSync, copyFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type {
 	ImageRef,
 	TranscriptEntry,
 	Transcript,
 } from "../../../model/conversation.js";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../../model/scratch.testKit.js";
 import { LocalRuntime } from "../../runtime/local.js";
 import { WRITTEN } from "../../storage/written.testKit.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import { CodexAdapter } from "./codex/adapter.js";
+import { OPTIONS } from "./codex/adapter.testKit.js";
 import { FakeHost } from "./fakeHost.testKit.js";
 import { HostLink } from "./hostLink.js";
 import { conversationWith } from "./ports.testKit.js";
 import { acpAdapter } from "./acp/adapter.testKit.js";
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
 const cwd = "/home/user/project";
 const ADAPTERS = {
 	claude: () => new ClaudeAdapter("boot-b"),
-	codex: () =>
-		new CodexAdapter({
-			clientVersion: "0.1.0",
-			cwd,
-			resumeThreadId: undefined,
-			developerInstructions: () => undefined,
-		}),
+	codex: () => new CodexAdapter({ ...OPTIONS, cwd }),
 	opencode: () => acpAdapter("opencode", { cwd }),
 	acp: () => acpAdapter("acp", { cwd }),
 };
@@ -50,7 +41,7 @@ const KEPT = readdirSync(WRITTEN, { recursive: true, encoding: "utf8" })
 const OTHERWISE: Readonly<
 	Record<string, readonly (readonly [was: string, is: string])[]>
 > = {
-	// A command the CLI asks about is asked about as a command, whichever CLI's.
+	// A command the CLI asks about is asked about as a command.
 	"conversation-claude-resumed": [
 		['"requests":["tool"]', '"requests":["command"]'],
 	],
@@ -59,8 +50,8 @@ const OTHERWISE: Readonly<
 	"conversation-opencode-resumed": [
 		["other: Left behind", "person: Left behind"],
 	],
-	// Work beside a turn ends as a call does, in the same words; work that was
-	// stopped did not fail.
+	// Work beside a turn ends in a call's words; work that was stopped did not
+	// fail.
 	"conversation-claude-tasks": [
 		["Explore completed", "Explore succeeded"],
 		["general-purpose completed", "general-purpose succeeded"],
@@ -69,21 +60,20 @@ const OTHERWISE: Readonly<
 			"background interrupted It was stopped",
 		],
 	],
-	// And a picture written into its own address is read out of it.
+	// Also: a picture written into its own address is read out of it.
 	"conversation-codex-tasks": [
 		["explorer completed", "explorer succeeded"],
 		["/root/reader completed", "/root/reader succeeded"],
 		["Explorer failed", "Explorer interrupted"],
 		["image/png url 118", "image/png data 96"],
 	],
-	// OpenCode's again; and a message's pictures are its own there too.
+	// As in the resumed one; and a message's pictures are its own.
 	"conversation-opencode-tasks": [
 		["other: Seen before", "person: Seen before [image image/png data 96]"],
 		["other: Said before", "person: Said before"],
 	],
 };
 
-/** `kept` as today's DevHub is to show it. */
 function toShow(kept: string, text: string): unknown {
 	let show = JSON.stringify(JSON.parse(text));
 	for (const [was, is] of OTHERWISE[kept.split("/").at(-1) ?? ""] ?? []) {
@@ -93,15 +83,10 @@ function toShow(kept: string, text: string): unknown {
 	return JSON.parse(show);
 }
 
-const made: string[] = [];
-afterEach(() => {
-	for (const directory of made.splice(0)) removeScratchDir(directory);
-});
-
 const pictureShown = ({ label, mediaType, source }: ImageRef) =>
 	` [${label} ${mediaType} ${source.kind} ${String((source.kind === "data" ? source.base64 : source.kind === "url" ? source.url : source.path).length)}]`;
 
-/** One under another's call is set in. */
+/** An entry under another's call is set in. */
 const entryShown = (entry: TranscriptEntry) =>
 	`${"parent" in entry && entry.parent !== null ? "  " : ""}${wordsShown(entry)}`;
 
@@ -132,7 +117,7 @@ function wordsShown(entry: TranscriptEntry): string {
 	}
 }
 
-/** What the person is shown of it, as the `.shown.json` beside a journal says it. */
+/** What the person is shown of the conversation, as a `.shown.json` says it. */
 function shown({
 	entries,
 	requests,
@@ -169,8 +154,7 @@ function shown({
 describe("a conversation an earlier DevHub kept", () => {
 	it.each(KEPT)("%s is shown whole, as it was", async (kept) => {
 		const file = (what: string) => join(WRITTEN, `${kept}.${what}`);
-		const directory = makeScratchDir("written-conversation");
-		made.push(directory);
+		const directory = makeTempDir("written-conversation-");
 		copyFileSync(file("in.txt"), join(directory, "in.log"));
 		const host = new FakeHost();
 		host.inLog.push(

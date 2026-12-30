@@ -3,8 +3,7 @@
 import { IconButton } from "../components/IconButton";
 import { sameMap } from "../../model/sameMap";
 import { onResize } from "../onResize";
-import type { BrowserTabId } from "../../model/browserTabId";
-import type { WorkspaceId } from "../../model/ids";
+import type { PageId, WorkspaceId } from "../../model/ids";
 import type { ShownTab } from "../../model/browserStates";
 import {
   containerLabel,
@@ -58,9 +57,9 @@ function InnerRun({
   ) => ReactNode;
   readonly settle: () => void;
 }) {
-  const drawn = useLingering(tabs, (one) => String(one.id));
+  const drawn = useLingering(tabs, (one) => one.pageId);
   const keys = drawn
-    .map((one) => `${String(one.item.id)}${one.leaving ? "-" : ""}`)
+    .map((one) => `${one.item.pageId}${one.leaving ? "-" : ""}`)
     .join();
   useLayoutEffect(() => {
     settle();
@@ -69,13 +68,9 @@ function InnerRun({
 }
 
 /**
- * The view's tabs (`docs/design-language.md`, "tabs inside a page"): every
- * web tab of the Workspace's browser, the one this view shows marked. A
- * press shows that tab here; its cross closes the tab itself, wherever it
- * is shown. The kept session's tabs stand first; every other container is a
- * group: a chip in the group's colour that folds it, and its tabs over a
- * line of that colour. When the row runs out, groups fold and then tabs
- * leave into a count (`model/innerTabs.ts`).
+ * Every web tab of the Workspace's browser, whichever pane shows it, the one
+ * this view shows marked (`docs/design-language.md`, "Browser page, and tabs
+ * inside a page").
  */
 export function BrowserTabs({
   workspaceId,
@@ -86,7 +81,7 @@ export function BrowserTabs({
 }: {
   readonly workspaceId: WorkspaceId;
   readonly tabs: BrowserChromeWire["tabs"];
-  readonly shown: BrowserTabId;
+  readonly shown: PageId;
   readonly show: BrowserPaneProps["show"];
   readonly act: BrowserPaneProps["act"];
 }) {
@@ -108,7 +103,7 @@ export function BrowserTabs({
     runs.map((run) => ({
       ...(run.key === undefined ? {} : { key: run.key }),
       chip: run.key === undefined ? 0 : (chips.get(run.key) ?? 0),
-      tabs: run.tabs.map((one) => one.id),
+      tabs: run.tabs.map((one) => one.pageId),
     })),
     shown,
     foldedByPerson,
@@ -149,10 +144,15 @@ export function BrowserTabs({
     `${String(settled)}:${String(room)}:${fit.hidden.join()}`,
     { arrival: "scale" },
   );
+  /** No pane shows a popup's window: it comes forward itself. */
+  const press = (one: BrowserChromeWire["tabs"][number]) => {
+    if (one.ownWindow === true) act({ kind: "select-tab", pageId: one.pageId });
+    else show(one.pageId);
+  };
   // Closed by its cross or a middle click: the keys, which the press took
   // into the strip, go to the page the pane shows next.
-  const close = (id: BrowserTabId) => {
-    act({ kind: "close-tab", id });
+  const close = (id: PageId) => {
+    act({ kind: "close-tab", pageId: id });
     act({ kind: "focus-page" });
   };
   const drawTab = (
@@ -160,20 +160,19 @@ export function BrowserTabs({
     leaving: boolean,
   ) => {
     const name = one.title;
-    const current = one.id === shown && !leaving;
+    const current = one.pageId === shown && !leaving;
     return (
       <span
-        key={one.id}
+        key={one.pageId}
         className="mac-inner-tab"
-        data-tab={String(one.id)}
+        data-tab={one.pageId}
         data-current={current ? "" : undefined}
         data-leaving={leaving ? "" : undefined}
         inert={leaving}
-        // A middle click anywhere on the tab is its cross.
         onAuxClick={(event) => {
           if (event.button !== 1) return;
           event.preventDefault();
-          close(one.id);
+          close(one.pageId);
         }}
       >
         <button
@@ -188,11 +187,9 @@ export function BrowserTabs({
               : `${name}（${containerLabel(one.container, one.owner).full}）`
           }
           onClick={() => {
-            if (one.id !== shown) show(one.id);
+            if (one.pageId !== shown) press(one);
           }}
         >
-          {/* Loading (main's `loading`, from did-start-loading to
-          did-stop-loading, a failure too): the spinner before its title. */}
           {one.loading ? (
             <span className="mac-spinner" aria-hidden="true" />
           ) : null}
@@ -202,7 +199,7 @@ export function BrowserTabs({
           small
           className="mac-inner-tab-close"
           label={`${name} を閉じる`}
-          onPress={() => close(one.id)}
+          onPress={() => close(one.pageId)}
         >
           <Cross />
         </IconButton>
@@ -213,11 +210,11 @@ export function BrowserTabs({
     <div className="mac-inner-tabs" role="tablist" ref={row}>
       {runs.map((run) => {
         const first = run.tabs[0];
-        const there = run.tabs.filter((one) => !hidden.has(one.id));
+        const there = run.tabs.filter((one) => !hidden.has(one.pageId));
         if (run.key === undefined || first === undefined)
           return (
             <InnerRun
-              key={`run:${String(first?.id)}`}
+              key={`run:${String(first?.pageId)}`}
               tabs={there}
               draw={drawTab}
               settle={settle}
@@ -245,7 +242,7 @@ export function BrowserTabs({
                   );
                 // Folded for want of room: its first tab is shown, and the
                 // current tab's group is never folded for room.
-                else if (folded) show(first.id);
+                else if (folded) press(first);
                 else setFoldedByPerson(new Set([...foldedByPerson, key]));
               }}
             >
@@ -267,8 +264,8 @@ export function BrowserTabs({
           label={`隠れているタブ ${String(fit.hidden.length)} 件: 次を表示`}
           tip={countedWords("隠れているタブ", fit.hidden.length)}
           onPress={() => {
-            const next = fit.hidden[0];
-            if (next !== undefined) show(next);
+            const next = tabs.find((one) => one.pageId === fit.hidden[0]);
+            if (next !== undefined) press(next);
           }}
         >
           +{fit.hidden.length}

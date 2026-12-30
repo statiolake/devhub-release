@@ -1,26 +1,13 @@
 /**
- * The conversations the page's panes show, followed over a network that is
- * slow and breaks (`main/web/webConversations.ts`, `docs/web-ui.md`): a
- * conversation comes once, and after that only what is new of it.
+ * The conversations the page's panes show, followed over a network that is slow
+ * and breaks (`docs/web-ui.md`, "A conversation is sent once").
  *
- * - A pane that opens is given the end of a long conversation first, which
- *   says that it is no more than that (`ConversationAttachment.partial`), and
- *   stands still.
- *   The rest is read behind it, part by part, and then the pane attaches once
- *   more, to all of it: that attachment is made from what is here (`next`).
- * - When the page's stream was lost, or DevHub's engine replaced, DevHub is
- *   told up to which event the page has the conversation (`has`), and answers
- *   with what came since. If it cannot go on from there it answers with the
- *   conversation anew: all of it is read before the pane, which shows what it
- *   had until then, attaches again.
- * - The two do not wait for each other. A line that breaks while the parts
- *   are read costs the parts on their way: those that are here stay, the others
- *   are asked for on the new line, and what came since joins what waits for
- *   them.
+ * A pane attaches to the end of a long one first
+ * (`ConversationAttachment.partial`), and once the parts before it are read,
+ * once more, to all of it (`next`).
  *
- * What comes on the stream while DevHub is asked waits for its answer
- * (`early`); what comes while the parts are read waits for the pane
- * (`waiting`). Each is given after what it follows.
+ * What comes on the stream meanwhile is held (`early`, `waiting`), and given
+ * after what it follows.
  */
 
 import type { AgentId } from "../model/ids";
@@ -46,20 +33,25 @@ import { inTurn } from "../model/inTurn";
 import type { PushStream } from "./link";
 import type { PhoneUi } from "./bridge";
 
-/** All of a conversation, read for a pane; or why it was not. */
 type Read =
   | { readonly attachment: ConversationAttachment }
   | { readonly failure: unknown };
 
 interface Followed {
-  /** Nothing between a pane's letting go and its attaching again in the same breath. */
+  /**
+   * Nothing between a pane's letting go and its attaching again in the same
+   * breath.
+   */
   pane:
     | {
         readonly onEvent: ConversationEventListener;
         readonly onRestarted: () => void;
       }
     | undefined;
-  /** Up to which event the page has it, whether the pane was given that or not: nothing when it cannot say. */
+  /**
+   * Up to which event the page has it, given to the pane or not: nothing when
+   * it cannot say.
+   */
   has: ConversationHeldWire | undefined;
   /** What came on the stream since DevHub was asked what the page lacks; nothing when it is not being asked. */
   early: ConversationEventBatch[number][] | undefined;
@@ -92,20 +84,16 @@ const PARTS_AT_ONCE = 2;
 export function followConversations(options: {
   readonly transport: Transport;
   readonly stream: PushStream;
-  /** The draft of an Agent's field, of what DevHub has for it. */
   readonly draft: {
     /** Settles once what was typed here is what DevHub has. */
     readonly told: (agentId: AgentId) => Promise<unknown> | undefined;
     readonly given: (agentId: AgentId, draft: string) => string;
-    /** No pane shows the Agent any more. */
     readonly left: (agentId: AgentId) => void;
   };
-  /** Says `message` to the person, until `during` is over. */
   readonly say: PhoneUi["say"];
 }): Pick<ConversationApi, "attach" | "detach"> {
   const { transport, stream, draft, say } = options;
   const followed = new Map<AgentId, Followed>();
-  /** The last attach or detach asked of the stream about each Agent. */
   let turns = new Map<string, Promise<unknown>>();
 
   /** Nobody waits for it any more: it is current, or why not is said, or no pane shows it. */
@@ -134,7 +122,6 @@ export function followConversations(options: {
     }
   };
 
-  /** What waited for the pane, which has all that is before it now. */
   const giveWaiting = (each: Followed) => {
     const waited = each.waiting ?? [];
     each.waiting = undefined;
@@ -143,7 +130,6 @@ export function followConversations(options: {
     if (!isOnItsWay(each)) waitedFor(each);
   };
 
-  /** Asked of the page's stream, unless it is not `wanted` by then. */
   const ask = async <T>(
     wanted: () => boolean,
     asked: (to: CallTo) => Promise<T>,
@@ -166,7 +152,7 @@ export function followConversations(options: {
     return new Promise<T>(() => undefined);
   };
 
-  /** What the page lacks, asked of the stream there is now: what was asked before is of no use. */
+  /** What was asked of an earlier stream is of no use. */
   const askFor = async (
     agentId: AgentId,
     each: Followed,
@@ -198,11 +184,7 @@ export function followConversations(options: {
     return answer;
   };
 
-  /**
-   * All of what `answer` is the end of, or nothing when DevHub does not have
-   * the parts before it any more. Each part stays, however often the line
-   * breaks before the next.
-   */
+  /** Nothing when DevHub does not have the parts any more. */
   const whole = async (
     { revision, transcript, draft, earlier }: Anew,
     wanted: () => boolean,
@@ -243,7 +225,6 @@ export function followConversations(options: {
     };
   };
 
-  /** Reads all of what `answer` is the end of, and has the pane attach again, to that or to why not. */
   const readForPane = async (
     agentId: AgentId,
     each: Followed,
@@ -266,7 +247,6 @@ export function followConversations(options: {
     each.pane?.onRestarted();
   };
 
-  /** Asks what the page `lacks` of it, for the pane there is. */
   const goOnWith = async (
     agentId: AgentId,
     each: Followed,
@@ -281,7 +261,6 @@ export function followConversations(options: {
     }
   };
 
-  /** DevHub follows nothing for the page any more: every conversation is gone on with. */
   const goOn = (): Promise<unknown> =>
     Promise.all(
       [...followed].map(
@@ -297,7 +276,6 @@ export function followConversations(options: {
       ),
     );
 
-  /** The stream was lost once more: of what is still on its way, the page says why it takes long. */
   const countBreak = () => {
     for (const each of followed.values()) {
       if (!isOnItsWay(each)) continue;

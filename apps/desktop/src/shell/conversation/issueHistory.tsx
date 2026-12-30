@@ -3,11 +3,9 @@
  * entry: the evidence a bare `#12` in the entry is read by
  * (`model/issueReferences.ts`).
  *
- * Folded over the entries in the transcript's order, every string of an
- * entry in the order the entry holds them. An entry that did not change is
- * not read again, and the evidence before it stays the same object while
- * the entries before it are the same, so a new delta draws no link again
- * but the last entry's own.
+ * An entry that did not change is not read again, and the evidence before it
+ * stays the same object while the entries before it are the same, so a new
+ * delta draws no link again but the last entry's own.
  */
 
 import { isRecord } from "../../model/record";
@@ -30,7 +28,6 @@ import {
 } from "../../model/issueReferences";
 import { IssueEvidenceProvider } from "./issueLinks";
 
-/** Every string an entry holds, in its own order. */
 function stringsOf(value: unknown, into: string[]): void {
   if (typeof value === "string") into.push(value);
   else if (Array.isArray(value)) for (const one of value) stringsOf(one, into);
@@ -65,7 +62,6 @@ interface Step {
   readonly after: IssueEvidence;
 }
 
-/** The evidence before each entry, kept as the transcript grows. */
 export class IssueHistory {
   #context: IssueContext | undefined;
   #steps: Step[] = [];
@@ -73,7 +69,6 @@ export class IssueHistory {
   #published = new Map<EntryId, IssueEvidence>();
   readonly #listeners = new KeyedListeners<EntryId, () => void>();
 
-  /** Read `entries` against `context`, reusing what did not change. */
   set(entries: readonly TranscriptEntry[], context: IssueContext): void {
     const steps: Step[] = [];
     let same = this.#context === context;
@@ -118,7 +113,6 @@ const IssueHistoryContext = createContext<IssueHistory | undefined>(undefined);
 
 export const IssueHistoryProvider = IssueHistoryContext.Provider;
 
-/** The conversation's history, read again with each transcript. */
 export function useIssueHistory(
   entries: readonly TranscriptEntry[],
   context: IssueContext,
@@ -136,7 +130,6 @@ export function useIssueHistory(
   return history;
 }
 
-/** An entry's drawing, given what the entries before it said. */
 export function EntryIssueEvidence({
   id,
   children,

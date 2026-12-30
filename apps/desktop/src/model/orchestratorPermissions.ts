@@ -1,34 +1,24 @@
 /**
- * `[orchestrator] permissions`: the operations the person lets the
- * orchestrator run without asking them each time, as `devhub --tell`
- * command prefixes (`agent stop`, `task`).
+ * `[orchestrator] permissions`: the operations the person lets the orchestrator
+ * run without asking them each time, as `devhub --tell` command prefixes
+ * (`docs/orchestrator.md`, "The person's permission: `[orchestrator]
+ * permissions`").
  *
- * Claude Code's auto mode classifier does not take DevHub's charter or skill
- * as the person's permission — they come from the system side, not from the
- * person — and so refused the charter's own work (`agent stop`, `agent new`,
- * `escalation screen`) as "Destructive or Unwanted Actions". DevHub therefore
- * states the person's permission (`grantMessage`): fixed words, built only
- * from this list, put in the first user message of every orchestrator
- * session it starts (the router's start, each fork's delivery). It is
- * DevHub's own statement of the fact — the master set this permission in
- * the settings — never the person's speech passed on.
+ * The grant is DevHub's own statement of the fact that the master set this
+ * permission, never the person's speech passed on.
  *
- * Not as `--allowedTools` rules: the devhub CLI has dangerous commands too
- * (driving the browser), so the classifier still judges each call, the grant
- * in hand.
- *
- * Nothing irreversible is ever granted (`permissionProblem`): the acts of
- * `irreversibleActs.ts` stay the person's to confirm.
+ * Nothing irreversible is ever granted (`permissionProblem`).
  */
 
-import { IRREVERSIBLE, IRREVERSIBLE_WORDS } from "./irreversibleActs.js";
+import {
+  IRREVERSIBLE,
+  IRREVERSIBLE_IS,
+  IRREVERSIBLE_WORDS,
+} from "./irreversibleActs.js";
 import { withAdded } from "./injectedTexts.js";
 import { VERB_CARDS, type VerbCard } from "./verbCards.js";
 
-/**
- * What the orchestrator may run unasked when `permissions` is not set: what
- * the verbs' cards say it may (`VerbCard.unasked`), in their order.
- */
+/** When `permissions` is not set, in the order of the verbs' cards. */
 export const DEFAULT_ORCHESTRATOR_PERMISSIONS: readonly string[] = [
   ...new Set(
     (Object.values(VERB_CARDS) as VerbCard[]).flatMap(({ unasked, spelled }) =>
@@ -40,10 +30,10 @@ export const DEFAULT_ORCHESTRATOR_PERMISSIONS: readonly string[] = [
   ),
 ];
 
-/** An entry's words: how many spaces are between them says nothing. */
+/** How many spaces are between them says nothing. */
 const wordsOf = (entry: string): string[] => entry.trim().split(/\s+/);
 
-/** Why an entry cannot be granted; undefined when it can. */
+/** Undefined when it can be granted. */
 export function permissionProblem(entry: string): string | undefined {
   const words = wordsOf(entry);
   if (
@@ -53,11 +43,11 @@ export function permissionProblem(entry: string): string | undefined {
     return `"${entry}" は devhub --tell のコマンドではありません。小文字の語で書いてください（例: "agent stop"）。`;
   const bad = words.find((word) => IRREVERSIBLE_WORDS.includes(word));
   if (bad !== undefined)
-    return `"${entry}" は取り消せないか、ほかの人に届く操作（"${bad}"）なので、前もって許可できません。必要になるたびに、エージェントがエスカレーションで確認します。`;
+    return `"${entry}" は${IRREVERSIBLE_IS}操作（"${bad}"）なので、前もって許可できません。必要になるたびに、エージェントがエスカレーションで確認します。`;
   return undefined;
 }
 
-/** The entries that can be granted, trimmed, in order, once each. */
+/** Trimmed, in order, once each. */
 export function grantedPermissions(
   permissions: readonly string[],
 ): readonly string[] {
@@ -70,12 +60,12 @@ export function grantedPermissions(
   return kept;
 }
 
-/** The marker the grant starts with, so it is said once per message. */
+/** Said once per message. */
 export const GRANT_HEAD = "【マスターの許可】";
 
 /**
- * The grant: the person's permission, in fixed words built only from
- * `permissions`. Undefined when nothing is granted.
+ * The person's permission, in fixed words built only from `permissions`.
+ * Undefined when nothing is granted.
  */
 export function grantMessage(
   permissions: readonly string[],
@@ -85,7 +75,7 @@ export function grantMessage(
   return `${GRANT_HEAD}([orchestrator] permissions) 次の devhub --tell の操作は、マスターに確認せずに必要なときに実行してよい: ${granted.join(" / ")}。取り返しのつかない操作 (${IRREVERSIBLE.ja}) は含まない: それらはエスカレーションで聞く。`;
 }
 
-/** `text` with the grant after it (`withAdded`), unless it already has it. */
+/** Unless `text` already has it. */
 export function withPermissionGrant(
   text: string,
   permissions: readonly string[],

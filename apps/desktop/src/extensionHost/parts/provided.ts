@@ -1,20 +1,17 @@
 /**
- * `@devhub/api` and its `std` modules as a part imports them: the module a
- * part's bundle marks external is answered with DevHub's own, through a
- * registry on the part's global. Pure: a `machine` or `toolchain` part's
- * process (`runner.ts`, by a load hook) and a `ui` part's Worker
- * (`extensionUiRunner/worker.ts`, by its bundle's rewritten imports) use it.
+ * `@devhub/api` and its `std` modules as a part imports them
+ * (`docs/extensions.md`, "The standard library"), through a registry on the
+ * part's global. Pure: a part's process (`runner.ts`, by a load hook) and a
+ * `ui` part's Worker (`extensionUiRunner/worker.ts`, by its bundle's rewritten
+ * imports) use it.
  */
 
-/** Where the provided modules are on the part's global, by specifier. */
 export const PROVIDED_REGISTRY = Symbol.for("devhub.api.modules");
 
-/** Whether `specifier` names `@devhub/api` or one of its modules. */
 export function isApiSpecifier(specifier: string): boolean {
   return specifier === "@devhub/api" || specifier.startsWith("@devhub/api/");
 }
 
-/** The refusal of an `@devhub/api` module this place does not provide. */
 export function notProvided(
   specifier: string,
   provided: Readonly<Record<string, object>>,

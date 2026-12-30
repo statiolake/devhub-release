@@ -1,28 +1,7 @@
 // @vitest-environment jsdom
 
-/**
- * An answer being written to an escalation survives every update of the
- * board: its question held behind something
- * stronger, withdrawn, answered elsewhere, a trouble arriving — the same
- * field stays, with its words and the keys, and says what became of the
- * question. Only the person moves the composer off it. A task that ends
- * with an answer unsent says so, its words with it.
- */
-
-// @vitest-environment jsdom
-
-/**
- * An answer being written to an escalation survives every update of the
- * board: its question held behind something
- * stronger, withdrawn, answered elsewhere, a trouble arriving — the same
- * field stays, with its words and the keys, and says what became of the
- * question. Only the person moves the composer off it. A task that ends
- * with an answer unsent says so, its words with it.
- */
-
 import { anAgentId } from "../../model/ids.testKit";
 import { aTroubleWire } from "../../ipc/orchestratorBoard.testKit";
-import { taskId, escalationId, troubleId } from "../../model/orchestrationIds";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
@@ -42,7 +21,12 @@ import { seedModel } from "../model/model.fixture";
 import { boardBridge } from "./quietBridge.testKit.js";
 import { openPopover } from "./orchestratorBoard.testKit";
 import { bareSnapshot } from "../snapshot.fixture.js";
-import { aWorkspaceId } from "../../model/ids.testKit.js";
+import {
+  anEscalationId,
+  aTaskId,
+  aTroubleId,
+  aWorkspaceId,
+} from "../../model/ids.testKit.js";
 import { workspaceRow, agentRow } from "../../ipc/appShell.testKit.js";
 
 const answerEscalation = vi.fn(() => Promise.resolve());
@@ -82,7 +66,7 @@ function view(next: OrchestratorBoardWire, page = false): ReactElement {
           ...(page
             ? {
                 orchestratorView: {
-                  view: { kind: "task", id: taskId(9) },
+                  view: { kind: "task", id: aTaskId(9) },
                   arrived: "open" as const,
                 },
               }
@@ -93,12 +77,13 @@ function view(next: OrchestratorBoardWire, page = false): ReactElement {
   );
 }
 
-/** Task 9's popover opened and half an answer typed in it. */
 function typing(
-  first: OrchestratorBoardWire = board(1, [askingTask(taskId(9))]),
+  first: OrchestratorBoardWire = board(1, [askingTask(aTaskId(9))]),
 ) {
   const { rerender } = render(view(first));
-  fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
+  fireEvent.click(
+    document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(9)}"]`)!,
+  );
   const field = document.querySelector<HTMLTextAreaElement>(
     ".orchestrator-graph-popover textarea",
   )!;
@@ -107,7 +92,6 @@ function typing(
   return { rerender, field };
 }
 
-/** The field still the one typed in, its words and the keys on it. */
 function untouched(field: HTMLTextAreaElement): void {
   expect(document.querySelector(".orchestrator-graph-popover textarea")).toBe(
     field,
@@ -118,8 +102,8 @@ function untouched(field: HTMLTextAreaElement): void {
 }
 
 const liveRequest = questionWire({
-  id: escalationId(12),
-  taskId: taskId(9),
+  id: anEscalationId(12),
+  taskId: aTaskId(9),
   title: "権限の確認",
 });
 
@@ -128,11 +112,11 @@ describe("a question about a secret", () => {
     render(
       view(
         board(1, [
-          askingTask(taskId(9), {
+          askingTask(aTaskId(9), {
             escalations: [
               questionWire({
-                id: escalationId(12),
-                taskId: taskId(9),
+                id: anEscalationId(12),
+                taskId: aTaskId(9),
                 kind: "credential_question",
                 question: {
                   markdown: "シークレットの確認",
@@ -145,12 +129,19 @@ describe("a question about a secret", () => {
         ]),
       ),
     );
-    fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
+    fireEvent.click(
+      document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(9)}"]`)!,
+    );
     const popover = openPopover()!;
     expect(popover.querySelector("textarea")).toBeNull();
     expect(popover).toHaveTextContent("ここには文章を書けません");
     fireEvent.click(screen.getByRole("button", { name: "断る" }));
-    expect(answerEscalation).toHaveBeenCalledWith(12, "断る", "断る", []);
+    expect(answerEscalation).toHaveBeenCalledWith(
+      anEscalationId(12),
+      "断る",
+      "断る",
+      [],
+    );
   });
 });
 
@@ -186,11 +177,11 @@ describe("a question about a secret that stands", () => {
     render(
       view(
         board(1, [
-          askingTask(taskId(9), {
+          askingTask(aTaskId(9), {
             escalations: [
               questionWire({
-                id: escalationId(12),
-                taskId: taskId(9),
+                id: anEscalationId(12),
+                taskId: aTaskId(9),
                 kind: "credential_question",
                 agentId: anAgentId("worker"),
                 credentialQuestion: "q7",
@@ -200,11 +191,13 @@ describe("a question about a secret that stands", () => {
         ]),
       ),
     );
-    fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
+    fireEvent.click(
+      document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(9)}"]`)!,
+    );
     fireEvent.change(screen.getByLabelText("パスワード"), {
       target: { value: "typed-for-tests-only" },
     });
-    // What is typed is kept nowhere: Escape does not take it away.
+    // What is typed is not taken away by Escape.
     fireEvent.keyDown(screen.getByLabelText("パスワード"), { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: "渡す" }));
     expect(answerCredentialQuestion).toHaveBeenCalledWith("q7", {
@@ -219,17 +212,15 @@ describe("a question about a secret that stands", () => {
 describe("an answer being written while the board updates", () => {
   it("stays when its question is held behind a stronger one, and says so; put aside, it waits for the question's return", () => {
     const { rerender, field } = typing();
-    // A member's live request outranks it: the board shows !12, and !9 is
-    // held (not on the board at all).
+    // A member's live request outranks it: !9 is held, not on the board at all.
     rerender(
-      view(board(2, [askingTask(taskId(9), { escalations: [liveRequest] })])),
+      view(board(2, [askingTask(aTaskId(9), { escalations: [liveRequest] })])),
     );
     untouched(field);
     expect(screen.getByRole("status")).toHaveTextContent("!9 はいま保留中です");
     expect(
       screen.getByRole("button", { name: "!9 に回答を送信" }),
     ).toBeDisabled();
-    // Put aside: the popover answers what stands now; the words are kept.
     fireEvent.click(screen.getByRole("button", { name: "あとで続ける" }));
     expect(screen.getByRole("textbox", { name: "!12 への回答" })).toHaveValue(
       "",
@@ -237,12 +228,12 @@ describe("an answer being written while the board updates", () => {
     expect(
       draftHere({
         kind: "escalation",
-        escalation: escalationId(9),
-        task: taskId(9),
+        escalationId: anEscalationId(9),
+        taskId: aTaskId(9),
       }).words,
     ).toBe("書きかけの答え");
-    // !12 answered; !9 stands again, with the words written to it.
-    rerender(view(board(3, [askingTask(taskId(9))])));
+    // !12 answered, !9 stands again.
+    rerender(view(board(3, [askingTask(aTaskId(9))])));
     expect(screen.getByRole("textbox", { name: "!9 への回答" })).toHaveValue(
       "書きかけの答え",
     );
@@ -253,11 +244,11 @@ describe("an answer being written while the board updates", () => {
     rerender(
       view(
         board(2, [
-          askingTask(taskId(9), {
+          askingTask(aTaskId(9), {
             escalations: [],
             troubles: [
               aTroubleWire({
-                id: troubleId(3),
+                id: aTroubleId(3),
                 blocking: true,
                 origin: "member",
                 markdown: "本文",
@@ -277,12 +268,12 @@ describe("an answer being written while the board updates", () => {
       view(
         board(2, [
           taskWire({
-            id: taskId(9),
+            id: aTaskId(9),
             state: "processing",
             escalations: [
               questionWire({
-                id: escalationId(9),
-                taskId: taskId(9),
+                id: anEscalationId(9),
+                taskId: aTaskId(9),
                 state: "withdrawn",
               }),
             ],
@@ -300,8 +291,8 @@ describe("an answer being written while the board updates", () => {
     expect(
       draftHere({
         kind: "escalation",
-        escalation: escalationId(9),
-        task: taskId(9),
+        escalationId: anEscalationId(9),
+        taskId: aTaskId(9),
       }).words,
     ).toBe("");
     expect(
@@ -315,11 +306,11 @@ describe("an answer being written while the board updates", () => {
       view(
         board(2, [
           taskWire({
-            id: taskId(9),
+            id: aTaskId(9),
             escalations: [
               questionWire({
-                id: escalationId(9),
-                taskId: taskId(9),
+                id: anEscalationId(9),
+                taskId: aTaskId(9),
                 state: "answered",
               }),
             ],
@@ -340,8 +331,8 @@ describe("an answer being written while the board updates", () => {
     expect(
       draftHere({
         kind: "escalation",
-        escalation: escalationId(9),
-        task: taskId(9),
+        escalationId: anEscalationId(9),
+        taskId: aTaskId(9),
       }).words,
     ).toBe("");
     expect(field.isConnected).toBe(false);
@@ -350,16 +341,16 @@ describe("an answer being written while the board updates", () => {
 
   it("goes from the page with its task, which main tells the person of", () => {
     const { rerender } = typing(
-      board(1, [askingTask(taskId(9)), askingTask(taskId(3))]),
+      board(1, [askingTask(aTaskId(9)), askingTask(aTaskId(3))]),
     );
-    wordsWritten({ kind: "instruction", task: taskId(9) }, "先にこれ");
-    rerender(view(board(2, [askingTask(taskId(3))])));
+    wordsWritten({ kind: "instruction", taskId: aTaskId(9) }, "先にこれ");
+    rerender(view(board(2, [askingTask(aTaskId(3))])));
     expect(draftsHere()).toEqual([]);
     expect(reportFailure).not.toHaveBeenCalled();
   });
 
   it("stays on the task's page too", () => {
-    const { rerender } = render(view(board(1, [askingTask(taskId(9))]), true));
+    const { rerender } = render(view(board(1, [askingTask(aTaskId(9))]), true));
     const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
       name: "!9 への回答",
     });
@@ -367,7 +358,7 @@ describe("an answer being written while the board updates", () => {
     fireEvent.change(field, { target: { value: "書きかけの答え" } });
     rerender(
       view(
-        board(2, [askingTask(taskId(9), { escalations: [liveRequest] })]),
+        board(2, [askingTask(aTaskId(9), { escalations: [liveRequest] })]),
         true,
       ),
     );

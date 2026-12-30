@@ -1,21 +1,6 @@
 /**
  * Which earlier session of an Agent's CLI to go on with: what `/resume` asks
- * inside a GUI Agent.
- *
- * The Workspace's sessions lead; "All projects" lists every directory's, as the CLIs' own pickers do,
- * and a session Claude cannot resume in this Workspace (it ran elsewhere) is
- * listed with that reason rather than hidden. The sessions of the
- * repository's other worktrees are listed with the Workspace's, each saying
- * which branch and worktree it ran in, and one of them is gone on with there
- * (`onChooseElsewhere`). The one the Agent is in is listed as that, and
- * cannot be chosen. A session whose Agent a person named leads with
- * that name. The row the person is on is
- * previewed beside the list — its last few messages, read on demand and kept
- * for as long as the sheet stands — so a session can be told apart from its
- * neighbours by more than a title.
- *
- * What fails says so where the question is: a listing that could not be read
- * in the note, a preview that could not be read in the preview's place.
+ * inside a GUI Agent (`docs/agent-gui.md`, "Resuming an earlier session").
  */
 
 import type { PickerProps } from "./Picker";
@@ -35,9 +20,8 @@ import {
   useSessionPreview,
   useActiveItem,
 } from "./sessionRows";
-import { useReading } from "../../useReading";
+import { stillRead, useReading } from "../../useReading";
 
-/** Where the sheet reads what it lists, bound to the Workspace or the Agent it asks for. */
 export interface SessionSource {
   readonly list: (scope: SessionScope) => Promise<readonly PastSession[]>;
   readonly preview: (
@@ -48,10 +32,9 @@ export interface SessionSource {
 
 export interface SessionPickerProps
   extends Pick<PickerProps, "title" | "question" | "onCancel"> {
-  /** The CLI's name, for what the sheet says about its sessions ("Claude"). */
   readonly cli: string;
   readonly source: SessionSource;
-  /** The session the Agent is in now, when it has one: listed, not offered. */
+  /** Listed, not offered. */
   readonly current?: SessionId | undefined;
   readonly onChoose: (session: SessionId) => void;
   /** A session of another worktree of the repository, gone on with there. */
@@ -115,7 +98,6 @@ export function SessionPicker({
     [sessions, scope, cli, current, onChooseElsewhere],
   );
 
-  // The preview of the row the person is on.
   const { active, onActiveChange } = useActiveItem(byId);
   const preview = useSessionPreview(
     active === undefined
@@ -136,7 +118,7 @@ export function SessionPicker({
       question={question}
       items={items}
       waiting={
-        read === undefined && failure === undefined
+        stillRead(read, { failure })
           ? "セッションの一覧を読み込み中…"
           : undefined
       }

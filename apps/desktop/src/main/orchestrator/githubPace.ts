@@ -1,8 +1,4 @@
-/**
- * How much of GitHub one pass reads, and how fast the passes follow each
- * other: the fair pick under a cap, the batches a healthy rate limit allows, and
- * the wait to the next request.
- */
+/** How much of GitHub one pass reads, and how fast the passes follow each other. */
 
 import { GITHUB_MAX_BACKOFF_MS } from "../shell/githubRest.js";
 import {
@@ -12,21 +8,19 @@ import {
 	slowdown,
 } from "../../model/githubBudget.js";
 
-/** How many linked items outside the search are read by URL in a request. */
 export const MAX_LINKED_ITEMS = 20;
 
 /**
- * How many batches of `MAX_LINKED_ITEMS` one pass may read at most, while
- * the rate limit is healthy (`linkedBatches`). A batch costs about one
- * point (GitHub's cost: one request per connection asked per parent —
- * assignees, closing references, timeline, projectItems: 4 an item, 80 a
- * batch, /100), so five batches cost a pass about 4 points more.
+ * A pass's, while the rate limit is healthy (`linkedBatches`). A batch costs
+ * about one point (GitHub's cost: one request per connection asked per parent —
+ * assignees, closing references, timeline, projectItems: 4 an item, 80 a batch,
+ * /100), so five batches cost a pass about 4 points more.
  */
 export const MAX_LINKED_BATCHES = 5;
 
 /**
- * `n` of `candidates`, fairly: the ones never read first, then the least
- * recently read (oldest `readAt`); ties broken by `random`.
+ * The ones never read first, then the least recently read; ties broken by
+ * `random`.
  */
 export function fairPick<Id extends string>(
 	candidates: readonly Id[],
@@ -49,12 +43,6 @@ export function fairPick<Id extends string>(
 		.map(({ one }) => one);
 }
 
-/**
- * How many `MAX_LINKED_ITEMS` batches a pass reads for `uncovered` items:
- * one, and more (up to `MAX_LINKED_BATCHES`) only while the rate limit is
- * known and at least half left — the same share `nextDelay` reads the
- * rest of a pass at once by.
- */
 export function linkedBatches(
 	uncovered: number,
 	rate: GitHubRate | undefined,
@@ -65,14 +53,7 @@ export function linkedBatches(
 	return Math.min(MAX_LINKED_BATCHES, wanted);
 }
 
-// --- the interval ----------------------------------------------------------------
-
-/**
- * How long until the next tick: the base, slower as the rate limit runs
- * down, paused until it resets when it is low; never faster than the base —
- * except mid-pass (`midPass`), when the rest of the pass is asked at once
- * while the rate limit is healthy (at least half left) and nothing failed.
- */
+/** How long until the next tick; at once mid-pass while the rate limit is healthy and nothing failed. */
 export function nextDelay(
 	baseMs: number,
 	rate: GitHubRate | undefined,

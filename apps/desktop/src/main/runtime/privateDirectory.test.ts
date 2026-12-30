@@ -1,5 +1,3 @@
-/** A directory that is DevHub's alone on this machine, made or found. */
-
 import { spawnSync } from "node:child_process";
 import {
 	chmodSync,
@@ -209,7 +207,6 @@ describe("the same rule in sh, by what the folder is for", () => {
 		expect(ran.status).toBe(1);
 		expect(ran.stderr).toMatch(refusal);
 		expect(ran.stderr).toContain(path);
-		// Left as it was.
 		if (before !== undefined) expect(statSync(path).mode).toBe(before);
 		else if (!there.endsWith("just made")) expect(existsSync(path)).toBe(false);
 	});

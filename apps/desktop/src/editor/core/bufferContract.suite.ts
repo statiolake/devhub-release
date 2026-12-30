@@ -6,9 +6,10 @@
  * a failure.
  */
 
+import { span } from "./ranges.testKit";
 import type { Eol } from "../../model/eol";
 import type { ContentChange, TextBuffer } from "./buffer";
-import type { CursorPlaces, Range, TextEdit } from "./types";
+import type { CursorPlaces, TextEdit } from "./types";
 import { caret } from "./types";
 import { edit, p } from "./notation.testKit";
 
@@ -20,8 +21,6 @@ export interface ContractCase {
   readonly name: string;
   readonly run: () => void;
 }
-
-// ---- assertions -------------------------------------------------------------
 
 /** JSON with the keys sorted, so two equal shapes print the same. */
 function canonical(value: unknown): string {
@@ -49,15 +48,6 @@ function throws(run: () => unknown, what: string): void {
     return;
   }
   throw new Error(`${what}: expected it to throw`);
-}
-
-function r(sl: number, sc: number, el: number, ec: number): Range {
-  return {
-    startLineNumber: sl,
-    startColumn: sc,
-    endLineNumber: el,
-    endColumn: ec,
-  };
 }
 
 /** One cursor, no selection. */
@@ -107,7 +97,10 @@ function lines(buffer: TextBuffer): string[] {
   );
 }
 
-// ---- the cases --------------------------------------------------------------
+const versions = (b: TextBuffer) => [
+  b.getVersionId(),
+  b.getAlternativeVersionId(),
+];
 
 export function bufferContract(make: BufferMaker): ContractCase[] {
   const cases: ContractCase[] = [];
@@ -118,9 +111,9 @@ export function bufferContract(make: BufferMaker): ContractCase[] {
     eq(lines(b), ["ab", "😀c", ""], "lines");
     eq(b.getLineMaxColumn(2), 4, "max column (UTF-16)");
     eq(b.getLineMaxColumn(3), 1, "an empty last line");
-    eq(b.getValueInRange(r(1, 2, 2, 3)), "b\n😀", "a range across lines");
+    eq(b.getValueInRange(span(1, 2, 2, 3)), "b\n😀", "a range across lines");
     eq(b.getValue(), "ab\n😀c\n", "the value");
-    throws(() => b.getValueInRange(r(1, 1, 4, 1)), "a range past the end");
+    throws(() => b.getValueInRange(span(1, 1, 4, 1)), "a range past the end");
   });
 
   it("line ends: CRLF when most breaks are, LF otherwise, the default with none", () => {
@@ -137,15 +130,15 @@ export function bufferContract(make: BufferMaker): ContractCase[] {
     const mixed = make("a\r\nb\nc\r\n");
     eq(lines(mixed), ["a", "b", "c", ""], "every break is a line end");
     eq(mixed.getValue(), "a\r\nb\r\nc\r\n", "in the buffer's EOL");
-    eq(mixed.getValueInRange(r(1, 1, 2, 2)), "a\r\nb", "a range reads CRLF");
+    eq(mixed.getValueInRange(span(1, 1, 2, 2)), "a\r\nb", "a range reads CRLF");
   });
 
   it("an inserted line end is the buffer's", () => {
     const lf = make("ab");
-    push(lf, [edit(r(1, 2, 1, 2), "x\r\ny\rz")]);
+    push(lf, [edit(span(1, 2, 1, 2), "x\r\ny\rz")]);
     eq(lines(lf), ["ax", "y", "zb"], "LF buffer");
     const crlf = make("a\r\nb");
-    push(crlf, [edit(r(1, 2, 1, 2), "\n")]);
+    push(crlf, [edit(span(1, 2, 1, 2), "\n")]);
     eq(crlf.getValue(), "a\r\n\r\nb", "CRLF buffer");
   });
 
@@ -174,47 +167,35 @@ export function bufferContract(make: BufferMaker): ContractCase[] {
   it("a batch: every range in the coordinates before it, inserts at one place in order", () => {
     const b = make("abcd\nefgh");
     push(b, [
-      edit(r(2, 2, 2, 4), "X"),
-      edit(r(1, 1, 1, 1), "1"),
-      edit(r(1, 1, 1, 1), "2"),
-      edit(r(1, 3, 2, 1), ""),
+      edit(span(2, 2, 2, 4), "X"),
+      edit(span(1, 1, 1, 1), "1"),
+      edit(span(1, 1, 1, 1), "2"),
+      edit(span(1, 3, 2, 1), ""),
     ]);
     eq(b.getValue(), "12abeXh", "the text after");
   });
 
   it("versions: a change raises both by one, an empty insert neither", () => {
     const b = make("abc");
-    eq([b.getVersionId(), b.getAlternativeVersionId()], [1, 1], "at first");
-    push(b, [edit(r(1, 1, 1, 2), "a")]);
-    eq(
-      [b.getVersionId(), b.getAlternativeVersionId()],
-      [2, 2],
-      "a replace with the same text is a change",
-    );
-    push(b, [edit(r(1, 2, 1, 2), "")]);
-    eq(
-      [b.getVersionId(), b.getAlternativeVersionId()],
-      [2, 2],
-      "an empty insert is none",
-    );
-    push(b, [edit(r(1, 2, 1, 2), "x"), edit(r(1, 3, 1, 3), "y")]);
-    eq(
-      [b.getVersionId(), b.getAlternativeVersionId()],
-      [3, 3],
-      "one batch is one version",
-    );
+    eq(versions(b), [1, 1], "at first");
+    push(b, [edit(span(1, 1, 1, 2), "a")]);
+    eq(versions(b), [2, 2], "a replace with the same text is a change");
+    push(b, [edit(span(1, 2, 1, 2), "")]);
+    eq(versions(b), [2, 2], "an empty insert is none");
+    push(b, [edit(span(1, 2, 1, 2), "x"), edit(span(1, 3, 1, 3), "y")]);
+    eq(versions(b), [3, 3], "one batch is one version");
   });
 
   it("the inverse edits: after-coordinates, in the order given when no ranges touch", () => {
     const b = make("hello world");
     const inverse = push(b, [
-      edit(r(1, 7, 1, 12), "there"),
-      edit(r(1, 1, 1, 1), ">> "),
+      edit(span(1, 7, 1, 12), "there"),
+      edit(span(1, 1, 1, 1), ">> "),
     ]);
     eq(b.getValue(), ">> hello there", "the text");
     eq(
       inverse,
-      [edit(r(1, 10, 1, 15), "world"), edit(r(1, 1, 1, 4), "")],
+      [edit(span(1, 10, 1, 15), "world"), edit(span(1, 1, 1, 4), "")],
       "the inverse edits",
     );
   });
@@ -222,13 +203,13 @@ export function bufferContract(make: BufferMaker): ContractCase[] {
   it("the inverse edits: in buffer order when two ranges touch", () => {
     const b = make("abc");
     const inverse = push(b, [
-      edit(r(1, 3, 1, 3), "Z"),
-      edit(r(1, 2, 1, 3), ""),
+      edit(span(1, 3, 1, 3), "Z"),
+      edit(span(1, 2, 1, 3), ""),
     ]);
     eq(b.getValue(), "aZc", "the text");
     eq(
       inverse,
-      [edit(r(1, 2, 1, 2), "b"), edit(r(1, 2, 1, 3), "")],
+      [edit(span(1, 2, 1, 2), "b"), edit(span(1, 2, 1, 3), "")],
       "the inverse edits",
     );
   });
@@ -236,13 +217,13 @@ export function bufferContract(make: BufferMaker): ContractCase[] {
   it("the inverse edits across lines", () => {
     const b = make("ab\ncd");
     const inverse = push(b, [
-      edit(r(1, 2, 1, 2), "x\ny"),
-      edit(r(2, 1, 2, 2), ""),
+      edit(span(1, 2, 1, 2), "x\ny"),
+      edit(span(2, 1, 2, 2), ""),
     ]);
     eq(b.getValue(), "ax\nyb\nd", "the text");
     eq(
       inverse,
-      [edit(r(1, 2, 2, 2), ""), edit(r(3, 1, 3, 1), "c")],
+      [edit(span(1, 2, 2, 2), ""), edit(span(3, 1, 3, 1), "c")],
       "the inverse edits",
     );
   });
@@ -251,16 +232,16 @@ export function bufferContract(make: BufferMaker): ContractCase[] {
     const b = make("ab😀\ncd");
     const seen = events(b);
     const bad: TextEdit[][] = [
-      [edit(r(0, 1, 1, 1), "x")],
-      [edit(r(3, 1, 3, 1), "x")],
-      [edit(r(1, 1, 1, 6), "x")],
-      [edit(r(1, 0, 1, 1), "x")],
-      [edit(r(1, 2, 1, 1), "x")],
-      [edit(r(2, 1, 1, 2), "x")],
-      [edit(r(1, 4, 1, 4), "x")],
-      [edit(r(1, 1, 1.5, 1), "x")],
-      [edit(r(1, 1, 1, 3), "x"), edit(r(1, 2, 2, 1), "y")],
-      [edit(r(1, 1, 2, 3), ""), edit(r(2, 1, 2, 1), "y")],
+      [edit(span(0, 1, 1, 1), "x")],
+      [edit(span(3, 1, 3, 1), "x")],
+      [edit(span(1, 1, 1, 6), "x")],
+      [edit(span(1, 0, 1, 1), "x")],
+      [edit(span(1, 2, 1, 1), "x")],
+      [edit(span(2, 1, 1, 2), "x")],
+      [edit(span(1, 4, 1, 4), "x")],
+      [edit(span(1, 1, 1.5, 1), "x")],
+      [edit(span(1, 1, 1, 3), "x"), edit(span(1, 2, 2, 1), "y")],
+      [edit(span(1, 1, 2, 3), ""), edit(span(2, 1, 2, 1), "y")],
     ];
     for (const edits of bad) {
       throws(() => push(b, edits), `edits ${JSON.stringify(edits)}`);
@@ -283,14 +264,19 @@ export function bufferContract(make: BufferMaker): ContractCase[] {
     ];
     for (const before of bad) {
       throws(
-        () => push(b, [edit(r(1, 1, 1, 1), "x")], before, at(1, 1)),
+        () => push(b, [edit(span(1, 1, 1, 1), "x")], before, at(1, 1)),
         `before ${JSON.stringify(before)}`,
       );
     }
     eq(b.getValue(), "abc\ndef", "the text");
     throws(
       () =>
-        push(b, [edit(r(1, 1, 1, 1), "x")], at(1, 1), places([2, 1], [1, 1])),
+        push(
+          b,
+          [edit(span(1, 1, 1, 1), "x")],
+          at(1, 1),
+          places([2, 1], [1, 1]),
+        ),
       "cursors after, not in normal form",
     );
   });
@@ -303,9 +289,9 @@ export function bufferContract(make: BufferMaker): ContractCase[] {
     b.pushEditOperations(
       at(1, 1),
       [
-        edit(r(1, 1, 1, 2), "X"),
-        edit(r(2, 2, 2, 3), "Y\nZ"),
-        edit(r(1, 3, 1, 3), ""),
+        edit(span(1, 1, 1, 2), "X"),
+        edit(span(2, 2, 2, 3), "Y\nZ"),
+        edit(span(1, 3, 1, 3), ""),
       ],
       () => {
         order.push("cursors");
@@ -323,18 +309,23 @@ export function bufferContract(make: BufferMaker): ContractCase[] {
           isRedoing: false,
           changes: [
             {
-              range: r(2, 2, 2, 3),
+              range: span(2, 2, 2, 3),
               rangeOffset: 6,
               rangeLength: 1,
               text: "Y\r\nZ",
             },
-            { range: r(1, 1, 1, 2), rangeOffset: 0, rangeLength: 1, text: "X" },
+            {
+              range: span(1, 1, 1, 2),
+              rangeOffset: 0,
+              rangeLength: 1,
+              text: "X",
+            },
           ],
         },
       ],
       "the event",
     );
-    push(b, [edit(r(1, 1, 1, 1), "")]);
+    push(b, [edit(span(1, 1, 1, 1), "")]);
     eq(seen.length, 1, "an empty insert has no event");
   });
 
@@ -342,18 +333,18 @@ export function bufferContract(make: BufferMaker): ContractCase[] {
     const b = make("a");
     const seen: number[] = [];
     const listening = b.onDidChangeContent((c) => seen.push(c.versionId));
-    push(b, [edit(r(1, 1, 1, 1), "x")]);
+    push(b, [edit(span(1, 1, 1, 1), "x")]);
     listening.dispose();
-    push(b, [edit(r(1, 1, 1, 1), "y")]);
+    push(b, [edit(span(1, 1, 1, 1), "y")]);
     eq(seen, [2], "versions heard");
   });
 
   it("undo and redo: one group per stack element, its first cursors before and last cursors after", () => {
     const b = make("abc");
-    push(b, [edit(r(1, 4, 1, 4), "1")], at(1, 2), at(1, 4));
-    push(b, [edit(r(1, 5, 1, 5), "2")], at(1, 4), at(1, 5));
+    push(b, [edit(span(1, 4, 1, 4), "1")], at(1, 2), at(1, 4));
+    push(b, [edit(span(1, 5, 1, 5), "2")], at(1, 4), at(1, 5));
     b.pushStackElement();
-    push(b, [edit(r(1, 1, 1, 1), "0")], at(1, 1), at(1, 2));
+    push(b, [edit(span(1, 1, 1, 1), "0")], at(1, 1), at(1, 2));
     b.pushStackElement();
     eq(b.getValue(), "0abc12", "after three batches");
     eq(b.undo(), at(1, 1), "the second group's cursors before");
@@ -371,10 +362,10 @@ export function bufferContract(make: BufferMaker): ContractCase[] {
 
   it("undo and redo go over a group whose changes cancel out", () => {
     const b = make("abc");
-    push(b, [edit(r(1, 4, 1, 4), "1")], at(1, 2), at(1, 4));
+    push(b, [edit(span(1, 4, 1, 4), "1")], at(1, 2), at(1, 4));
     b.pushStackElement();
-    push(b, [edit(r(1, 1, 1, 2), "x")], at(1, 1), at(1, 2));
-    push(b, [edit(r(1, 1, 1, 2), "a")], at(1, 2), at(1, 1));
+    push(b, [edit(span(1, 1, 1, 2), "x")], at(1, 1), at(1, 2));
+    push(b, [edit(span(1, 1, 1, 2), "a")], at(1, 2), at(1, 1));
     b.pushStackElement();
     eq(b.undo(), at(1, 2), "the cursors before the group that did change");
     eq(b.getValue(), "abc", "undone");
@@ -386,14 +377,14 @@ export function bufferContract(make: BufferMaker): ContractCase[] {
 
   it("undo closes the open group; a batch after an undo drops the redo stack", () => {
     const b = make("abc");
-    push(b, [edit(r(1, 1, 1, 1), "x")], at(1, 1), at(1, 2));
+    push(b, [edit(span(1, 1, 1, 1), "x")], at(1, 1), at(1, 2));
     eq(b.undo(), at(1, 1), "the open group undone");
     eq(b.redo(), at(1, 2), "and redone");
-    push(b, [edit(r(1, 1, 1, 1), "y")], at(1, 1), at(1, 2));
+    push(b, [edit(span(1, 1, 1, 1), "y")], at(1, 1), at(1, 2));
     eq(b.getValue(), "yxabc", "a new batch");
     eq(b.undo(), at(1, 1), "undoes only the new batch");
     eq(b.getValue(), "xabc", "the redone batch stays");
-    push(b, [edit(r(1, 1, 1, 1), "z")]);
+    push(b, [edit(span(1, 1, 1, 1), "z")]);
     eq(b.redo(), undefined, "the redo stack is gone");
   });
 
@@ -402,13 +393,13 @@ export function bufferContract(make: BufferMaker): ContractCase[] {
     const seen = events(b);
     const inverse = push(
       b,
-      [edit(r(1, 3, 1, 3), ""), edit(r(1, 2, 1, 2), "")],
+      [edit(span(1, 3, 1, 3), ""), edit(span(1, 2, 1, 2), "")],
       at(1, 2),
       at(1, 3),
     );
     eq(
       inverse,
-      [edit(r(1, 3, 1, 3), ""), edit(r(1, 2, 1, 2), "")],
+      [edit(span(1, 3, 1, 3), ""), edit(span(1, 2, 1, 2), "")],
       "the inverse edits",
     );
     eq([b.getVersionId(), seen.length], [1, 0], "no version, no event");
@@ -418,21 +409,17 @@ export function bufferContract(make: BufferMaker): ContractCase[] {
   it("versions through undo and redo: the alternative id comes back", () => {
     const b = make("abc");
     const seen = events(b);
-    push(b, [edit(r(1, 1, 1, 2), "X")]);
+    push(b, [edit(span(1, 1, 1, 2), "X")]);
     b.pushStackElement();
-    push(b, [edit(r(1, 3, 1, 4), "Y")]);
+    push(b, [edit(span(1, 3, 1, 4), "Y")]);
     b.pushStackElement();
-    eq([b.getVersionId(), b.getAlternativeVersionId()], [3, 3], "two batches");
+    eq(versions(b), [3, 3], "two batches");
     b.undo();
-    eq([b.getVersionId(), b.getAlternativeVersionId()], [4, 2], "undone once");
+    eq(versions(b), [4, 2], "undone once");
     b.undo();
-    eq(
-      [b.getVersionId(), b.getAlternativeVersionId()],
-      [5, 1],
-      "undone to the start",
-    );
+    eq(versions(b), [5, 1], "undone to the start");
     b.redo();
-    eq([b.getVersionId(), b.getAlternativeVersionId()], [6, 2], "redone once");
+    eq(versions(b), [6, 2], "redone once");
     eq(
       seen.map((c) => [c.versionId, c.isUndoing, c.isRedoing]),
       [
@@ -450,8 +437,8 @@ export function bufferContract(make: BufferMaker): ContractCase[] {
     const b = make("one\ntwo\nthree");
     const seen = events(b);
     let text = b.getValue();
-    push(b, [edit(r(1, 1, 1, 4), "1"), edit(r(3, 1, 3, 1), "3:")]);
-    push(b, [edit(r(2, 1, 3, 1), "")]);
+    push(b, [edit(span(1, 1, 1, 4), "1"), edit(span(3, 1, 3, 1), "3:")]);
+    push(b, [edit(span(2, 1, 3, 1), "")]);
     b.pushStackElement();
     const states = [b.getValue()];
     b.undo();
@@ -468,7 +455,9 @@ export function bufferContract(make: BufferMaker): ContractCase[] {
     const seen = events(b);
     const inverse = push(
       b,
-      Array.from({ length: 1000 }, (_, i) => edit(r(i + 1, 1, i + 1, 1), "x")),
+      Array.from({ length: 1000 }, (_, i) =>
+        edit(span(i + 1, 1, i + 1, 1), "x"),
+      ),
     );
     eq(b.getLineContent(1000), "xa", "the text");
     eq(seen[0]?.changes.length, 1, "one change");
@@ -494,9 +483,9 @@ export function bufferContract(make: BufferMaker): ContractCase[] {
     push(
       b,
       [
-        edit(r(1, 2, 1, 2), "x"),
-        edit(r(2, 2, 2, 2), "x"),
-        edit(r(3, 1, 3, 3), "x"),
+        edit(span(1, 2, 1, 2), "x"),
+        edit(span(2, 2, 2, 2), "x"),
+        edit(span(3, 1, 3, 3), "x"),
       ],
       before,
       after,

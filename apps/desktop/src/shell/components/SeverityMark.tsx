@@ -4,7 +4,7 @@ import type { Severity } from "../../model/languageRequests";
 export const severityClass = (level: Severity): string =>
   `mac-severity mac-severity-${level}`;
 
-/** How grave something is, as its mark: the codicon in its colour (`styles/surfaces.css`), never a letter. */
+/** How grave something is, as its mark, never a letter. */
 export function SeverityMark({
   level,
   className,

@@ -1,5 +1,3 @@
-/** Every step and every cause there is (`wait.ts`), for the tests that hold of each. */
-
 import { linkId } from "./github.js";
 import type { Cause, NextStep } from "./wait.js";
 

@@ -158,7 +158,6 @@ func TestKnownFixture(t *testing.T) {
 	}
 }
 
-// The command's stdin, as the app is sent it.
 func TestInputFixture(t *testing.T) {
 	var lines [][]byte
 	for _, input := range []toolchainInput{
@@ -174,8 +173,7 @@ func TestInputFixture(t *testing.T) {
 	written(t, "input.jsonl", lines)
 }
 
-// A path typed to the command is the one the app makes of the same words
-// (resolve.ts), which expands those after --tell.
+// The words after --tell are expanded by the app (resolve.ts).
 func TestPathFixture(t *testing.T) {
 	type expansion struct {
 		Raw  string `json:"raw"`
@@ -211,7 +209,6 @@ func TestTraceFixture(t *testing.T) {
 	}))})
 }
 
-// Every shape of every request this command sends, exactly as it sends it.
 func TestRequestFixture(t *testing.T) {
 	position := &Position{Line: 3, Column: 7}
 	piped := "text\n"

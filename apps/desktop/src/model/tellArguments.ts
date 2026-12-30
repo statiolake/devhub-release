@@ -1,15 +1,18 @@
 /**
- * What a `devhub --tell` verb takes, as its card declares it
- * (`verbCards.ts`): a signature of the command line's reader
- * (`commandLine.ts`), each of whose arguments also says what its text is.
+ * What a `devhub --tell` verb takes, as its card declares it (`verbCards.ts`):
+ * a signature of the command line's reader (`commandLine.ts`), each of whose
+ * arguments also says what its text is.
  *
- * Every argument is one text to the reader. What the text is — a count, a
- * task, a `KEY=VALUE` — its declared type says: it reads the text, or
- * refuses it in the words an Agent is given, naming the argument
- * (`Refusal`). Pure.
+ * Every argument is one text to the reader; its declared type reads it, or
+ * refuses it in the words an Agent is given, naming the argument (`Refusal`).
  */
 
-import { moreThanOnce } from "./commandLine.js";
+import {
+  moreThanOnce,
+  type FlagParameter,
+  type Parameter,
+  type Signature,
+} from "./commandLine.js";
 import { isWhole } from "./wholeNumber.js";
 import { isOneOf } from "./oneOf.js";
 import { numberTyped } from "./numberTyped.js";
@@ -17,20 +20,19 @@ import { splitList } from "./argumentWords.js";
 import { parseInterval } from "./interval.js";
 import { typedMoment } from "./clockTime.js";
 import {
-  type GateId,
-  type TaskId,
-  type EscalationId,
-  type TroubleId,
-  parseGateId,
-  parseTaskId,
-} from "./orchestrationIds.js";
+  parseGateNumber,
+  parseTaskNumber,
+  type EscalationNumber,
+  type GateNumber,
+  type TaskNumber,
+  type TroubleNumber,
+} from "./orchestrationNumbers.js";
 import { parseMetaPair, type AgentMetaPair } from "./agentMeta.js";
 import { modelProblem } from "./agentModel.js";
 import { AGENT_NAME_PROBLEMS, agentNameProblem } from "./agentName.js";
-import type { FlagParameter, Parameter, Signature } from "./commandLine.js";
 import { readRaised } from "./raised.js";
 import { GateTermError, parseGateTerm, type GateTerm } from "./gateTerms.js";
-import { type ExpectationFields, parseNodeRef, type NodeRef } from "./plan.js";
+import type { ExpectationFields } from "./plan.js";
 import type { Schema } from "./schema.js";
 import { Refusal } from "./refusal.js";
 import type { LabelledLinks } from "./escalationChecks.js";
@@ -53,11 +55,14 @@ interface TellReads {
   readonly values?: readonly string[];
   /** What its text is; none: the text, as it is written. */
   readonly reads?: ReadsText<unknown>;
-  /** The field's value where it is not given; none: no field. */
   readonly absent?: unknown;
 }
 
-/** A verb's positional. */
+/** What a line is told that lacks arguments, `shown` being how `--help` names them. */
+export function missingWords(...shown: readonly string[]): string {
+  return `${shown.join(" ")} を付けてください。`;
+}
+
 export interface TellPositional extends Parameter, TellReads {
   /** How a form of the verb shows it, where that is shorter; none: as a refusal names it. */
   readonly brief?: string;
@@ -72,7 +77,6 @@ export interface TellPositional extends Parameter, TellReads {
  */
 export type Unsaid = "gone" | "wrong turn" | "DevHub's ssh gives it";
 
-/** A verb's flag. */
 export interface TellFlag extends FlagParameter, TellReads {
   /** The command's field it fills; none: its name in camel case. */
   readonly key?: string;
@@ -82,21 +86,15 @@ export interface TellFlag extends FlagParameter, TellReads {
   readonly stdin?: true;
   /** The line is refused with this where the flag is not given. */
   readonly required?: Said;
-  /** Why `--help` does not say it of this verb; none: it says it. */
   readonly unsaid?: Unsaid;
 }
 
 /** What a refusal says; a function: made with how the verb is typed (`synopsisOf`, `verbForms.ts`). */
 export type Said = string | ((synopsis: string) => string);
 
-/** What a verb takes. */
 export interface TellSignature extends Signature {
   readonly positionals?: readonly TellPositional[];
   readonly flags?: readonly TellFlag[];
-  /**
-   * Set on a verb that takes text: a word left over is refused as text given
-   * in a positional place, with how the verb is typed (`TEXT_RULE`).
-   */
   readonly text?: true;
   /** Said where the positionals are not as declared, in place of which one. */
   readonly wants?: Said;
@@ -105,13 +103,8 @@ export interface TellSignature extends Signature {
 }
 
 /**
- * How every verb takes text, said once —
- * in `--help` and in each refusal of text given another way: always as a
- * named flag's value, never as positional words; a flag of a text that
- * may be long (`TellFlag.stdin`) reads it from stdin with `-`. The
- * words someone is told are `--text` wherever they go (`agent send`,
- * `agent answer`, `escalation screen … answer`, `notify`, `browser ask`,
- * `orchestrator emit`).
+ * Said in `--help` and in each refusal of text given another way
+ * (`docs/devhub-cli.md`).
  */
 export const TEXT_RULE =
   "文はどのコマンドでもフラグの値で渡す (位置引数では渡さない)。相手に伝える言葉は --text、題は --title、本文は --body、始めのメッセージは --prompt、理由は --reason、記録は --note。空白を含むならクォートし、長い文は - で標準入力から読む (1 コマンドに 1 つ)";
@@ -128,7 +121,6 @@ type Text<N extends string, O = unknown> = {
 
 const TEXT: Schema = { type: "string" };
 
-/** A positional. */
 export function positional<const N extends string>(name: N): Text<N>;
 export function positional<
   const N extends string,
@@ -175,10 +167,8 @@ export function oneOf<const T extends string>(
   return Object.assign(reads, { allowed });
 }
 
-/** Every text, in order. */
 export const list: GathersTexts<readonly string[]> = (texts) => texts;
 
-/** A whole number from `min` to `max`. */
 export function count(min: number, max: number): ReadsText<number> {
   return (text, named) => {
     if (!/^\d+$/.test(text))
@@ -192,37 +182,33 @@ export function count(min: number, max: number): ReadsText<number> {
   };
 }
 
-/** A task: `#12`, `12`, `T12` or `%12`. */
-export function typedTaskId(text: string): TaskId {
-  const id = parseTaskId(text);
-  if (id === undefined)
+export function typedTask(text: string): TaskNumber {
+  const number = parseTaskNumber(text);
+  if (number === undefined)
     throw new Refusal(
       `${JSON.stringify(text)} はタスクの id ではありません (12、#12、%12 のように)。`,
     );
-  return id;
+  return number;
 }
 
-/** An escalation: `#12`, `12`, `E12` or `!12`. */
-export function typedEscalationId(text: string): EscalationId {
-  const id = readRaised(text, "escalation")?.id;
-  if (id === undefined)
+export function typedEscalation(text: string): EscalationNumber {
+  const number = readRaised(text, "escalation")?.number;
+  if (number === undefined)
     throw new Refusal(
       `${JSON.stringify(text)} はエスカレーションの id ではありません (12 や #12 のように)。`,
     );
-  return id;
+  return number;
 }
 
-/** A gate: `g3`, `gate=3`, `3`. */
-export function gateId(text: string): GateId {
-  const id = parseGateId(text);
-  if (id === undefined)
+export function typedGate(text: string): GateNumber {
+  const number = parseGateNumber(text);
+  if (number === undefined)
     throw new Refusal(
       `${JSON.stringify(text)} はゲートではありません (g3、gate=3 のように)。`,
     );
-  return id;
+  return number;
 }
 
-/** An argument of `spelled` that names `what` and does not read: `said`, and `list` says them all. */
 const wantsNumber = (
   spelled: string,
   what: string,
@@ -234,12 +220,12 @@ const wantsNumber = (
   );
 
 /** A trouble's number, as `trouble <verb>` takes it. */
-export function typedTroubleId(verb: string): ReadsText<TroubleId> {
+export function typedTrouble(verb: string): ReadsText<TroubleNumber> {
   return (text) => {
-    const id = readRaised(text, "trouble")?.id;
-    if (id === undefined)
+    const number = readRaised(text, "trouble")?.number;
+    if (number === undefined)
       throw wantsNumber(`trouble ${verb}`, "困りごと", text, "trouble list");
-    return id;
+    return number;
   };
 }
 
@@ -253,7 +239,6 @@ export function memoryLine(verb: string): ReadsText<number> {
   };
 }
 
-/** An ISO date and time (`typedMoment`), as ms. */
 export const isoTime: ReadsText<number> = (text, named) => {
   const ms = typedMoment(text);
   if (ms === undefined)
@@ -263,26 +248,31 @@ export const isoTime: ReadsText<number> = (text, named) => {
   return ms;
 };
 
-/** A node of the plan: `12`/`t12` a task, `g3` a gate. */
-export const nodeRef: ReadsText<NodeRef> = (text, named) => {
-  const ref = parseNodeRef(text);
-  if (ref === undefined)
+/** A node of the plan as it is typed: `12`/`t12` a task, `g3` a gate. */
+export type TypedNode =
+  | { readonly kind: "task"; readonly number: TaskNumber }
+  | { readonly kind: "gate"; readonly number: GateNumber };
+
+export const typedNode: ReadsText<TypedNode> = (text, named) => {
+  const task = parseTaskNumber(text);
+  if (task !== undefined) return { kind: "task", number: task };
+  const gate = parseGateNumber(text);
+  if (gate === undefined)
     throw new Refusal(
       `${named} には計画のノードを渡してください: タスク (12、%12) かゲート (g3、gate=3) (${JSON.stringify(text)} ではなく)。`,
     );
-  return ref;
+  return { kind: "gate", number: gate };
 };
 
 /** The plan's nodes, `A,B` and again; a text that names none is refused. */
-export const nodeRefs: GathersTexts<readonly NodeRef[]> = (texts, named) =>
+export const typedNodes: GathersTexts<readonly TypedNode[]> = (texts, named) =>
   texts.flatMap((text) => {
     const refs = splitList(text);
     return (refs.length === 0 ? [text] : refs).map((one) =>
-      nodeRef(one, named),
+      typedNode(one, named),
     );
   });
 
-/** A priority: a finite number. */
 export function priorityValue(text: string): number {
   const value = numberTyped(text);
   if (!Number.isFinite(value))
@@ -310,7 +300,7 @@ export function expectation(text: string): ExpectationFields {
   }
 }
 
-/** The conditions of a gate (any of them); refused with the kinds it takes. */
+/** The conditions of a gate (any of them). */
 export const gateTerms: GathersTexts<readonly GateTerm[]> = (texts) =>
   texts.map((text) => {
     try {
@@ -335,8 +325,6 @@ export function splitLink(value: string): {
   const space = trimmed.search(/\s/u);
   const query = trimmed.indexOf("?");
   const equals = trimmed.indexOf("=");
-  // The URL ends at the first space, or at an `=` before that with no `?`
-  // before it, whichever comes first: a label may have spaces of its own.
   const url = space < 0 ? trimmed : trimmed.slice(0, space);
   const at =
     equals > 0 &&
@@ -354,7 +342,6 @@ export function splitLink(value: string): {
     : { url: trimmed.slice(0, at), label };
 }
 
-/** An escalation's links, and the labels of those that have one. */
 export const links: GathersTexts<LabelledLinks> = (texts) => {
   const split = texts.map(splitLink);
   const labels = split.flatMap(({ url, label }) =>
@@ -366,7 +353,6 @@ export const links: GathersTexts<LabelledLinks> = (texts) => {
   };
 };
 
-/** A file to attach, named where the command is typed. */
 export interface AttachedPath {
   readonly kind: "path";
   readonly path: string;
@@ -390,7 +376,6 @@ export const attachments: GathersTexts<readonly AttachedPath[]> = (texts) =>
     return { kind: "path", path, ...(caption === "" ? {} : { caption }) };
   });
 
-/** A model's name (`agentModel.ts`). */
 export function typedModelName(text: string): string {
   const name = text.trim();
   const problem = modelProblem(name);
@@ -398,7 +383,6 @@ export function typedModelName(text: string): string {
   return name;
 }
 
-/** What an Agent is to be called (`agentNameProblem`). */
 export function typedAgentName(text: string): string {
   const name = text.trim();
   const problem = agentNameProblem(name);
@@ -406,7 +390,7 @@ export function typedAgentName(text: string): string {
   return name;
 }
 
-/** `KEY=VALUE`s, checked (`agentMeta.ts`); a key given twice is refused. */
+/** `KEY=VALUE`s, checked; a key given twice is refused. */
 export const metaPairs: GathersTexts<readonly AgentMetaPair[]> = (texts) => {
   const pairs: AgentMetaPair[] = [];
   for (const text of texts) {

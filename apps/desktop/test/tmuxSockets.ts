@@ -1,53 +1,39 @@
 /**
  * Where a test run's tmux sockets live, and the proof that none survive it.
  *
- * tmux never unlinks a socket file. Not when the server is killed, and — this
- * is the part that is easy to get wrong — not when it exits through
- * `kill-server` either: the file is still there afterwards, and only the next
- * server on the same name reuses it. `tmux -L <name>` puts that file in the
- * shared `/tmp/tmux-<uid>/`, so every suite here that started a real server
- * added one dead file to the directory holding the developer's own live
- * `devhub` and `default` sockets, where nothing could safely sweep them up.
- * They reached sixteen thousand.
+ * tmux never unlinks a socket file, not even on `kill-server`; and
+ * `tmux -L <name>` puts it in the shared `/tmp/tmux-<uid>/`, beside the
+ * developer's own live `devhub` and `default` sockets, where nothing could
+ * safely sweep up a dead one. So a run owns its socket directory
+ * (`TMUX_TMPDIR`, in `process.env`, which every child inherits), and killing a
+ * server deletes its file, which is safe only because of that.
  *
- * Two things follow, and both live here so that no test has to remember
- * either. A run owns its socket *directory*: `TMUX_TMPDIR` moves every socket
- * any test can create — the ones its runtime creates, and the ones it creates
- * from outside with a bare `tmux -L` — under one directory this file makes,
- * and it travels in `process.env`, so every child inherits it. And killing a
- * server means deleting its file, because tmux will not; that is only safe
- * because of the first point, and it is why the two are not separable.
- *
- * Deleting the directory would hide a leak as effectively as it cleans one up,
- * so teardown reads it before it removes it and fails the run over anything
- * still there. A test that leaks a socket now says so.
+ * The directory goes with the run, which would hide a leak: teardown reads it
+ * before that, and fails the run over anything still there.
  */
 
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import {
   bundledTmuxMissing,
   bundledTmuxPath,
 } from "../src/main/terminal/bundledTmux";
 import type { Lack } from "../src/model/needs.testKit";
-import { makeSocketDir } from "../src/model/scratch.testKit";
 import { endTmuxServer, tmuxSocketDirectory } from "./tmuxServer";
+import { makeSocketDir } from "../src/model/temp.testKit";
 
 export { tmuxSocketDirectory };
 
-// The tmux DevHub runs, inside the app (`src/main/terminal/bundledTmux.ts`,
-// `out/tmux`, fetched by `build:binaries`, which `test` runs first): never the
+// The tmux DevHub runs (`src/main/terminal/bundledTmux.ts`), never the
 // machine's own, which is a version DevHub does not run.
 const BUNDLED_TMUX = bundledTmuxPath();
 
 /**
  * The bundled tmux, or nothing in a checkout that has not built it, where the
- * tests that need one skip. Except on CI (`CI` set, as `scripts/test-local.sh`
- * sets it too), where that fails: a runner without it skipped every
- * real-tmux test and was green.
+ * tests that need one skip. With `CI` set (`scripts/test-local.sh` sets it too)
+ * that fails: a runner without it skipped every real-tmux test and was green.
  */
 export const TMUX = existsSync(BUNDLED_TMUX) ? BUNDLED_TMUX : undefined;
 
-/** Why a test cannot run it. */
 export const lacksTmux: Lack =
   TMUX === undefined ? bundledTmuxMissing().message : undefined;
 
@@ -59,30 +45,24 @@ function checkTmuxForCi(): void {
   }
 }
 
-/** The socket files that exist in this run's socket directory right now. */
 export function tmuxSocketFiles(): readonly string[] {
   const directory = tmuxSocketDirectory();
   return existsSync(directory) ? [...readdirSync(directory)].sort() : [];
 }
 
-/** `endTmuxServer`, by the bundled tmux. */
 export const killTmuxServer = (socket: string): void =>
   endTmuxServer(TMUX, socket);
 
-/** Vitest's global setup: give this run its own socket directory. */
 export function setup(): void {
   checkTmuxForCi();
   // A socket directory, because tmux puts `tmux-<uid>/<name>` underneath it
   // and the whole path has to fit in a socket address.
-  process.env.TMUX_TMPDIR = makeSocketDir("tmux");
+  process.env.TMUX_TMPDIR = makeSocketDir();
 }
 
-/** Vitest's global teardown: take it away, and report anything left in it. */
 export function teardown(): void {
-  const root = process.env.TMUX_TMPDIR as string;
   const leaked = tmuxSocketFiles();
   for (const socket of leaked) killTmuxServer(socket);
-  rmSync(root, { recursive: true, force: true });
   if (leaked.length > 0) {
     throw new Error(
       `the tmux tests left ${leaked.length} socket(s) behind: ${leaked.join(", ")}. Every test that starts a tmux server has to end it through killTmuxServer, which is the only thing that removes the file tmux leaves.`,

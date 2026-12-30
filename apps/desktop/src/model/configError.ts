@@ -1,8 +1,6 @@
 /**
- * What is wrong with `settings.toml`, and the refusal that says it: thrown by
- * whoever reads a value of it (`configTables/fileValues.ts`) or holds the
- * settings to a rule (`config.ts`), and said to whoever reads it by its code
- * (`diagnosticReason.ts`). Pure: a page may load it.
+ * What is wrong with `settings.toml`, and the refusal that says it. Pure: a
+ * page may load it.
  */
 
 import {
@@ -10,6 +8,7 @@ import {
   diagnosticText,
   placedByKey,
 } from "./diagnosticReason.js";
+import type { SourceLocation } from "./amounts.js";
 import { Refusal } from "./refusal.js";
 import { samePath, type TomlPath } from "./tomlPath.js";
 
@@ -70,16 +69,11 @@ export type ValidationCode =
   | "gone"
   | "serialization";
 
-export interface SourceLocation {
-  readonly line: number;
-  readonly column: number;
-}
-
 export interface ConfigDiagnostic {
   readonly code: ValidationCode;
-  /** Where in the file: the key it is about, though the file may not have it. */
+  /** Where in the file, though the file may not have the key. */
   readonly path?: TomlPath;
-  /** What the checker says of this value: whole sentences, said alone, or a bare reason, said after the rule (`diagnosticReason`). */
+  /** What the checker says of this value, beside or in place of the code's rule (`diagnosticReason`). */
   readonly hint?: string;
   readonly location?: SourceLocation;
   /**
@@ -90,10 +84,9 @@ export interface ConfigDiagnostic {
   readonly entry?: TomlPath;
   /**
    * The keys that go when the person has DevHub take what it is about out of
-   * the file (`ConfigStore.deleteLeftOut`): the ones DevHub does not know, or
-   * the one whose value it cannot read, which without its key is the default.
-   * None for a thing with something wrong in it (a profile, an extension):
-   * that is put right in the file.
+   * the file: the ones DevHub does not know, or the one whose value it cannot
+   * read, which without its key is the default. None for a thing with something
+   * wrong in it (a profile, an extension): that is put right in the file.
    */
   readonly deletes?: readonly TomlPath[];
   /** What of `deletes` is more than one value, in lines: what the person wrote and loses with it. */
@@ -104,7 +97,6 @@ export interface ConfigDiagnostic {
   readonly now?: string;
 }
 
-/** Whether `problem` is about the key at `path` itself. */
 export function isProblemAt(
   problem: Pick<ConfigDiagnostic, "path">,
   path: TomlPath,

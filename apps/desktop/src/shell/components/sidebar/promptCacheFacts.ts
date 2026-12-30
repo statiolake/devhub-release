@@ -5,22 +5,14 @@ import { timeLength, tokenCount } from "../../../model/amounts";
 import { promptCacheLeft } from "../../../model/usage";
 import type { RowFact } from "./rowDescription";
 
-/** Below this share of its TTL left, the cache line is drawn in the waiting colour. */
 const LOW_FRACTION = 0.2;
 
-/** Time left as a countdown says it: never less than there is, in minutes until the last one. */
+/** Never less than there is, in minutes until the last one. */
 export function timeLeft(ms: number): string {
   const unit = ms <= MINUTE_MS ? 1_000 : MINUTE_MS;
   return timeLength(Math.ceil(ms / unit) * unit);
 }
 
-/**
- * An Agent's prompt cache, as the line its tooltip draws, at `now`.
- *
- * Warm: how long until it goes cold, against its TTL, and how well it has
- * been used. Cold: what the next message will cost to cache again. Nothing at
- * all for an Agent with no cache to speak of.
- */
 export function promptCacheFacts(
   cache: PromptCacheWire | undefined,
   now: number,

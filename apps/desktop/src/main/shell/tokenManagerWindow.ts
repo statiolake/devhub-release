@@ -1,13 +1,4 @@
-/**
- * The Token Manager window.
- *
- * Who used how many tokens, in a window of its own, made the way
- * Settings and the Task Manager are (`pageWindow.ts`).
- *
- * Main keeps no timer for it: the page asks for a report while it is
- * visible, and each ask reads only what the transcripts gained since the
- * last (`main/tokenUsage/`).
- */
+/** The Token Manager window: who used how many tokens (`docs/token-manager.md`). */
 
 import { electron } from "../electron.js";
 import { answerCalls, pageIpc } from "../pageIpc.js";
@@ -19,7 +10,6 @@ import type { TellPorts } from "../cli/tell/ports.js";
 
 export interface TokenManagerHost {
 	readonly preloadPath: string;
-	/** A token report (`main/tokenUsage/`), after a reading. */
 	readonly tokens: TellPorts["tokens"];
 }
 
@@ -47,7 +37,6 @@ function requireHost(): TokenManagerHost {
 	return host;
 }
 
-/** Open the Token Manager — or, when it is the window in front, close it. */
 export function openTokenManagerWindow(): void {
 	tokenManagerWindow.toggle(requireHost().preloadPath);
 }

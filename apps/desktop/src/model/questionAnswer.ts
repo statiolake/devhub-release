@@ -1,13 +1,13 @@
 /**
  * What answers a request that asks questions: made here of what was picked and
- * written, by the card (the window's and the phone's) and by
- * `devhub --tell agent answer` alike, and read here by every adapter.
+ * written, by the window's card, the phone's and `devhub --tell agent answer`,
+ * and read here by every adapter.
  *
- * A question may be left unanswered. It then has no entry in
- * `RequestAnswer.values`, never an empty text: each adapter says to its CLI
- * that the question was not answered.
+ * A question left unanswered has no entry in `RequestAnswer.values`, never an
+ * empty text: each adapter says to its CLI that it was not answered.
  */
 
+import { ok, refused, type Result } from "./result.js";
 import type {
   Question,
   QuestionAnswer,
@@ -16,11 +16,14 @@ import type {
 
 export type QuestionAnswers = Extract<RequestAnswer, { kind: "answers" }>;
 
-/** Why what is given is no answer: words where only options are taken, or more than one answer where one is. */
+/**
+ * `words`: words where only options are taken; `several`: more than one answer
+ * where one is.
+ */
 export type PickProblem = "words" | "several";
 
 /**
- * The answer `picks` (what is chosen and written, by question id) make, or what is wrong with the first
+ * The answer `picks` (by question id) make, or what is wrong with the first
  * pick that makes none. `note` is kept with each question answered.
  */
 export function questionsAnswer(
@@ -29,12 +32,13 @@ export function questionsAnswer(
     Record<string, Pick<QuestionAnswer, "chosen" | "written"> | undefined>
   >,
   note?: string,
-):
-  | {
-      readonly answer: QuestionAnswers;
-      readonly unanswered: readonly Question[];
-    }
-  | { readonly question: Question; readonly problem: PickProblem } {
+): Result<
+  {
+    readonly answer: QuestionAnswers;
+    readonly unanswered: readonly Question[];
+  },
+  { readonly question: Question; readonly problem: PickProblem }
+> {
   const values: Record<string, string | readonly string[]> = {};
   const notes: Record<string, string> = {};
   const unanswered: Question[] = [];
@@ -42,7 +46,7 @@ export function questionsAnswer(
     const pick = picks[question.id];
     const words = pick?.written?.trim() ?? "";
     if (words !== "" && !question.allowsOther)
-      return { question, problem: "words" };
+      return refused({ question: question, problem: "words" });
     const given = [
       ...new Set(pick?.chosen ?? []),
       ...(words === "" ? [] : [words]),
@@ -52,21 +56,20 @@ export function questionsAnswer(
       continue;
     }
     if (!question.multiSelect && given.length > 1)
-      return { question, problem: "several" };
+      return refused({ question: question, problem: "several" });
     values[question.id] = question.multiSelect ? given : given[0]!;
     if (note !== undefined) notes[question.id] = note;
   }
-  return {
+  return ok({
     answer: {
       kind: "answers",
       values,
       ...(note === undefined ? {} : { notes }),
     },
     unanswered,
-  };
+  });
 }
 
-/** What `values` answers question `id` with; nothing for one left unanswered. */
 export function givenTo(
   id: string,
   values: QuestionAnswers["values"],

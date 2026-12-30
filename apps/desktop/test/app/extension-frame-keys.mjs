@@ -1,41 +1,24 @@
-// The keys and an extension page's web frame (`docs/extensions.md`, "Web
-// frames"): DevHub from this checkout on the harness profile
-// (`test/harness/app.mjs`), with an extension of this file's own whose page is
-// one frame, installed before the start as Settings installs one.
+// The keys and an extension page's web frame (`docs/extensions.md`, "Web frames"),
+// with an extension of this file's own whose page is one frame.
 //
-// The frame is a document of its own, in a process of its own: a key typed
-// in it goes to its widget, and a press in it is not the window's document's
-// to hear. So what is judged here is the way there, and every key and press
-// is X's, as a person's keyboard and mouse give them (`xdotool`). One given
-// by CDP says nothing: `Input.dispatchKeyEvent` passes main's
-// `before-input-event` by, where DevHub's chords are read. CDP only reads:
-// the window's document, and the frame, whose script keeps what it is given.
-//
-// - The page opened by its command has the keys in its frame, and a letter
-//   typed is the frame's.
-// - DevHub's chords work from there and none of their keys reaches the
-//   frame: to the pane beside it and back, the command line (what is typed
-//   right after `<D-q>:` is the line's too), the pane closed.
-// - `<Esc><Esc>` gives the keys back to the page, `<CR>` goes in again.
-// - `page.reveal` brings the page back from another tab, with the keys in its
-//   frame, the same document as before: it was off screen, never closed. While
-//   it was, its document said so (`document.hidden`) and it could not take the
-//   keys.
-// - A press in the frame makes its pane the focused one; so does a press in
-//   an HTML preview, a frame that runs no script, in the Editor's Markdown
-//   preview.
-//
-//   scripts/with-xvfb.sh node test/app/extension-frame-keys.mjs   (after the build)
+// The frame is a document of its own, in a process of its own: a key typed in it
+// goes to its widget, and a press in it is not the window's document's to hear. So
+// what is judged here is the way there, and every key and press is X's, as a
+// person's keyboard and mouse give them (`xdotool`). One given by CDP says nothing:
+// `Input.dispatchKeyEvent` passes main's `before-input-event` by, where DevHub's
+// chords are read. CDP only reads: the window's document, and the frame, whose
+// script keeps what it is given.
 import {
   COMMAND_LINE,
   COMMAND_LINE_FIELD,
+  LINE_TYPED,
   PLAIN_SPACES,
 } from "../harness/onScreen.mjs";
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { appendFileSync, cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { asked } from "../../out/main/extensions/approval.js";
+import { capabilitiesAsked } from "../../out/model/extensions/capabilities.js";
 import {
   EXTENSION_ASSET,
   installExtension,
@@ -52,18 +35,17 @@ import {
   windowOf,
   xdotool,
 } from "../harness/drive.mjs";
+import { built } from "../harness/profile.mjs";
 
-const run = await newRun("dh-frame-", { firstEnds: true });
+const run = await newRun({ firstEnds: true });
 const { root, paths, port } = run;
 const { check } = run;
 const { inDocument, inTarget } = windowOf(port);
+const { FRAME_SCHEME } = built("ipc/webFrames");
+const { EXTENSION_API_VERSION } = built("model/extensions/apiMembers");
 const REPOSITORY = "example/frames";
 const TAG = "v1.0.0";
 
-/**
- * The extension: a page that is one frame, and a command that reveals it.
- * The frame keeps the letters typed in it, its `<Esc>`s and its presses.
- */
 const ASSET = makeTgz([
   {
     name: "manifest.json",
@@ -71,7 +53,7 @@ const ASSET = makeTgz([
       name: "frames",
       title: "Frames",
       version: TAG.slice(1),
-      apiVersion: 5,
+      apiVersion: EXTENSION_API_VERSION,
       activation: [],
       command: { palette: [{ id: "reveal", title: "Frames: Reveal" }] },
       page: { title: "Frames" },
@@ -114,10 +96,9 @@ export function activate(ctx) {
 ]);
 
 /**
- * `ASSET` installed under `root` and allowed, by what Settings ▸ Extensions
- * runs (`main/extensions/install.ts`), from a `gh` that answers for the
- * release: DevHub loads an extension installed and allowed already without
- * asking GitHub.
+ * By what Settings ▸ Extensions runs (`main/extensions/install.ts`), from a
+ * `gh` that answers for the release: DevHub loads an extension installed and
+ * allowed already without asking GitHub.
  */
 async function installed(root) {
   const said = (value) =>
@@ -157,7 +138,7 @@ async function installed(root) {
     { root, lock, gh, others: () => [] },
     { repository: REPOSITORY, tag: TAG },
   );
-  lock.recordApproval(REPOSITORY, asked(manifest));
+  lock.recordApproval(REPOSITORY, capabilitiesAsked(manifest));
 }
 
 const extensions = join(root, "extensions");
@@ -179,18 +160,11 @@ const app = await run.start({
 const FRAME = ".page-host-page iframe";
 const PREVIEW = ".devhub-editor-preview iframe";
 
-/** Where the window's document has the keys, and what is on screen. */
 const STATE = `(() => {
   const at = document.activeElement;
   const shown = [...document.querySelectorAll(".region[data-region='page']:not([data-hidden]) .pane-page")];
   const line = document.querySelector(${JSON.stringify(COMMAND_LINE)});
   const field = line?.querySelector(${JSON.stringify(COMMAND_LINE_FIELD)});
-  // The line typed in: the one the field shows (those above are history).
-  const box = field?.getBoundingClientRect();
-  const typed = [...(field?.querySelectorAll(".view-line") ?? [])].find((one) => {
-    const at = one.getBoundingClientRect();
-    return at.top >= box.top - 1 && at.bottom <= box.bottom + 1;
-  });
   const preview = document.querySelector(${JSON.stringify(PREVIEW)});
   return {
     // What has the document's focus, and the kind of page it is in.
@@ -204,15 +178,14 @@ const STATE = `(() => {
     preview: preview === null || preview.getBoundingClientRect().width === 0 ? null : preview.closest(".pane-page")?.dataset.pane,
     line: line === null ? null : {
       keys: field.contains(at),
-      text: (typed?.textContent ?? "")${PLAIN_SPACES},
+      text: (${LINE_TYPED}(field)?.textContent ?? "")${PLAIN_SPACES},
     },
   };
 })()`;
 
-/** What the page's frame was given, and whether the keys are in it. */
 const inFrame = (expression) =>
   inTarget(
-    (t) => t.type === "iframe" && t.url.startsWith("devhub-frame://"),
+    (t) => t.type === "iframe" && t.url.startsWith(`${FRAME_SCHEME}://`),
     expression,
   );
 const frame = () =>
@@ -220,7 +193,6 @@ const frame = () =>
     "({ ...window.got, keys: document.hasFocus(), hidden: document.hidden })",
   );
 
-/** The document and the frame once `is` holds of them; one that never comes says both. */
 const sees = (what, is, timeout = 15_000) => {
   let now;
   return until(
@@ -234,14 +206,12 @@ const sees = (what, is, timeout = 15_000) => {
   );
 };
 
-/** The one focused pane on screen is a page of the kind `of`. */
 const chosen = (now, of) => now.chosen.length === 1 && now.chosen[0].of === of;
 const inTheFrame = (now) =>
   now.frame && now.inFrame?.keys === true && chosen(now, "page");
 const inATerminal = (now) =>
   now.within === "terminal" && chosen(now, "terminal");
 
-/** A letter typed now is the frame's, and the last it was given. */
 async function typedInTheFrame(letter) {
   const { letters } = (await sees("the keys in the frame", inTheFrame)).inFrame;
   type(letter);
@@ -251,7 +221,6 @@ async function typedInTheFrame(letter) {
   );
 }
 
-/** `<D-q>:`, `line` typed in it, and `<CR>`. */
 async function typedLine(line) {
   key("super+q", "colon");
   await sees("the command line, with the keys", (now) => now.line?.keys);
@@ -261,7 +230,6 @@ async function typedLine(line) {
   await sees("the line closed", (now) => now.line === null);
 }
 
-/** A press in the middle of what is on screen of the element `selector` names. */
 async function press(selector) {
   const at = await inDocument(`(() => {
     const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
@@ -359,8 +327,7 @@ try {
         (now) =>
           inATerminal(now) && now.shown.length === 1 && now.inFrame.hidden,
       );
-      // Off screen it hears nothing and takes nothing, asked by its own
-      // script too.
+      // Off screen it takes no key, asked by its own script too.
       await inFrame("window.focus()");
       await sleep(300);
       type("z");

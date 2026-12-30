@@ -1,34 +1,29 @@
-// A press on the built-in browser's page reaches the page, through the
-// window's own hit-testing, in every state a person reaches it in: DevHub
-// from this checkout on the harness profile (`test/harness/app.mjs`).
+// A press on the built-in browser's page reaches the page, through the window's
+// own hit-testing, in every state a person reaches it in.
 //
-// The input is X's, as a person's mouse gives it (`xdotool`), at the
-// window's point: the window system routes it to whatever is there, the
-// tab's view over the document (`main/browser/tabViews.ts`) or the
-// document's own controls, never into the page itself, which would go round
-// whatever sits over it. The page records each press it gets.
-//
-//   scripts/with-xvfb.sh node test/app/browser-clicks.mjs   (after the build)
+// The input is X's (`xdotool`), at the window's point: the window system routes
+// it to whatever is there, never into the page itself, which would go round
+// whatever sits over it.
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import {
+  atRest,
   cdp,
   newRun,
   pointAt,
   until,
   windowOf,
-  windowPlace,
   xdotool,
   originOf,
 } from "../harness/drive.mjs";
 import { presented } from "../harness/onScreen.mjs";
+import { DIAGRAMS_PAGE } from "../../src/model/origins.ts";
 
-const run = await newRun("dh-click-");
+const run = await newRun();
 const { paths, port } = run;
 const { check } = run;
 const { targets, drawn, workspaceNamed, paneAct, openLink } = windowOf(port);
-// A page that keeps every press it gets, and says so in its title.
 const web = createServer((req, res) => {
   res.writeHead(200, { "content-type": "text/html" });
   if (req.url.startsWith("/opener"))
@@ -50,10 +45,9 @@ try {
   const doc = await drawn();
 
   /**
-   * The page at `url` shown in the window now: the box of the page slot its
-   * view is laid to. A browser tab is a place of the Workspace's tree, so
-   * several pages can be on screen at once, each at its place: the slot is
-   * the one shown whose size is the page's (its view is laid to it).
+   * The box of the page slot its view is laid to. Several pages can be on
+   * screen at once, each at its place: the slot is the one shown whose size is
+   * the page's.
    */
   const shownBox = async (url) => {
     const target = (await targets()).find((t) => t.url === url);
@@ -74,7 +68,6 @@ try {
       return { x: r.x, y: r.y, width: r.width, height: r.height };
     })()`);
   };
-  /** What the document draws at a point, for the failure's message. */
   const topAt = (x, y) =>
     doc.evaluate(`(() => {
       const e = document.elementFromPoint(${x}, ${y});
@@ -83,16 +76,14 @@ try {
       return e.tagName.toLowerCase() + (e.id ? "#" + e.id : "") + "." + [...e.classList].join(".") + " in " + region;
     })()`);
   /**
-   * A press and release at the window's (x, y), as the mouse gives it: the
-   * pointer comes there first, and the press waits for what that move drew
-   * to be on the screen, as a person presses what they see.
+   * The pointer comes to the point first, and the press waits for what that
+   * move drew to be on the screen, as a person presses what they see.
    */
   const press = async (x, y) => {
     pointAt(x, y);
     await doc.evaluate(presented());
     xdotool("click", "1");
   };
-  /** The presses the page at `url` got. */
   const pressesOf = async (url) => {
     const target = (await targets()).find((t) => t.url === url);
     if (target === undefined) return undefined;
@@ -101,7 +92,6 @@ try {
     session.close();
     return presses;
   };
-  /** What `presses` does reaches the page at `url`. */
   const reaches = async (url, what, presses) => {
     const before = (await pressesOf(url))?.length ?? 0;
     await presses();
@@ -111,12 +101,10 @@ try {
       4_000,
     );
   };
-  /** The page at `url` is shown, and a press in its middle reaches it. */
   const pressReaches = async (url, what) => {
     const box = await until(`${what}: the page shown`, () =>
       shownBox(url),
     ).catch(async (error) => {
-      // What the document has of every page and every browser place.
       throw new Error(
         `${error.message}; slots ${await doc.evaluate("JSON.stringify(window.__shownSlots ?? null)")}; places ${await doc.evaluate(`JSON.stringify([...document.querySelectorAll(".region[data-of='browser']")].map((one) => [one.hasAttribute("data-hidden"), Math.round(one.getBoundingClientRect().width)]))`)}; pages ${await doc.evaluate(`JSON.stringify([...document.querySelectorAll(".region[data-region='page']")].map((one) => [one.dataset.of, one.hasAttribute("data-hidden"), one.style.width]))`)}`,
       );
@@ -133,7 +121,6 @@ try {
     assert.ok(got);
   };
   let workspace;
-  /** A pane command, as the Workspace's tree runs it. */
   const act = (words) => paneAct(workspace, words);
   const open = async (url) => {
     await openLink(url, workspace);
@@ -192,7 +179,6 @@ try {
     "a divider dragged while the page has the keys: it follows the mouse, stays where it is let go, and the page has them again",
     async () => {
       const url = `${site}/a2`;
-      /** Where the middle of the first divider `selector` draws is. */
       const middle = (selector) =>
         doc.evaluate(`(() => {
         const d = [...document.querySelectorAll(${JSON.stringify(selector)})]
@@ -201,8 +187,6 @@ try {
           .find((r) => r.width > 0 && r.height > 0);
         return d === undefined ? undefined : { x: d.x + d.width / 2, y: d.y + d.height / 2 };
       })()`);
-      // What the document heard of each drag, for a failure's message: its
-      // pointer events and focus.
       await doc.evaluate(`(() => {
         const heard = (window.__dragHeard = []);
         const name = (e) => e instanceof Element ? e.tagName.toLowerCase() + "." + [...e.classList].join(".") : String(e?.constructor?.name);
@@ -246,14 +230,7 @@ try {
           );
           const presses = (await pressesOf(url)).length;
           const from = await middle(selector);
-          const at = windowPlace();
-          const to = (x) =>
-            xdotool(
-              "mousemove",
-              "--sync",
-              String(Math.round(at.x + x)),
-              String(Math.round(at.y + from.y)),
-            );
+          const to = (x) => pointAt(x, from.y);
           to(from.x);
           await doc.evaluate(presented());
           const heardBefore = await doc.evaluate("window.__dragHeard.length");
@@ -312,7 +289,7 @@ try {
   await check("after a frame loaded in the document", async () => {
     await doc.evaluate(`(() => {
       const f = document.createElement("iframe");
-      f.src = "devhub-app://diagrams/mermaid-frame.html";
+      f.src = ${JSON.stringify(DIAGRAMS_PAGE)};
       f.style.display = "none";
       document.body.append(f);
       return true;
@@ -321,7 +298,6 @@ try {
     await pressReaches(`${site}/a2`, "after a frame load");
   });
 
-  /** The middle of the first element `selector` matches (and `text` reads). */
   const middleOf = (selector, text, over) =>
     doc.evaluate(`(() => {
       const over = ${JSON.stringify(over ?? null)};
@@ -367,26 +343,18 @@ try {
     },
   );
   /**
-   * A real press on what `selector` (and `text`) names, once it has come to
-   * rest: it is where it was a moment ago. A person presses what they see,
-   * and a notice over a page is seen once the page is its still.
+   * Once it has come to rest: it is where it was a moment ago. A person presses
+   * what they see, and a notice over a page is seen once the page is its still.
    */
   const pressOn = async (what, selector, text, over) => {
-    let was;
-    const at = await until(what, async () => {
-      const now = await middleOf(selector, text, over);
-      const rests = now !== undefined && now.x === was?.x && now.y === was.y;
-      was = now;
-      return rests ? now : undefined;
-    });
+    const at = await atRest(what, () => middleOf(selector, text, over));
     await press(at.x, at.y);
   };
-  /** Something `selector` names is drawn (the document keeps some hidden). */
+  /** The document keeps some hidden. */
   const shownIn = (selector) =>
     doc.evaluate(
       `[...document.querySelectorAll(${JSON.stringify(selector)})].some((e) => e.closest("[data-hidden]") === null && e.getBoundingClientRect().width > 0)`,
     );
-  /** Esc, as the person presses it: to whatever has the keys. */
   const escape = () => xdotool("key", "Escape");
 
   await check("a toast over the page, then closed", async () => {
@@ -395,10 +363,8 @@ try {
       "void Promise.reject(new Error('a toast over the page')), true",
     );
     await until("the toast", () => shownIn(".toast"));
-    // Where the window leaves it no room beside the page, it stands over
-    // it, in the float layer, and the page is its still
-    // (`toasts/besidePages.ts`, `window/floats.ts`): the toast is drawn and
-    // pressed, and the page takes presses once it is gone.
+    // Where the window leaves the toast no room beside the page, it stands over
+    // it in the float layer, and the page is its still.
     await pressOn("the toast's close", ".toast-close");
     await until("the toast gone", async () => !(await shownIn(".toast")));
     await pressReaches(`${site}/a2`, "after the toast closed");
@@ -449,8 +415,8 @@ try {
         shownBox(`${site}/a2`),
       );
       await press(Math.round(picked.x + 40), Math.round(picked.y + 20));
-      // Its pin is the page's overlay's, drawn only over a page an Agent
-      // operates (`pageOverlay/`): what the person picked is in the drawer.
+      // The pin is drawn only over a page an Agent operates: what the person
+      // picked is in the drawer.
       await until("a comment in the drawer", () =>
         shownIn(".browser-comments li, .browser-comment"),
       ).catch(async (error) => {
@@ -468,7 +434,7 @@ try {
     },
   );
 
-  // The right area's own tabs are gone: a tab of the Workspace's tree
+  // A tab of the Workspace's tree
   // with something else in front of the page, then back.
   await check("another tab of the tree was in front first", async () => {
     await act(["tab", "new", "--focus"]);

@@ -1,12 +1,6 @@
 /**
- * A page's `table`, pure: the focused row, the column the sort keys
- * work on and the sort. The sort is the person's and local — the table has
- * no action for it: `s` on a sortable column sorts ascending, again
- * descending, again as the part gave the rows; a click on its heading is
- * the same. The part's own `sort` is where the table starts and what it
- * becomes whenever the part changes it. Keys: `j k gg G <C-d> <C-u>` and
- * counts on the rows, `h`/`l` the column, `<CR>`/`o` the `activate` action
- * on the focused row (as a list's); a row's `actions` bind their keys.
+ * A page's `table`, pure: the focused row, the column the sort keys work on and
+ * the sort (`docs/extensions.md`, "Splits, forms and tables").
  */
 
 import type { TableRow } from "../../../../../../packages/extension-api/std/pages/table";
@@ -22,10 +16,13 @@ type Sort = NonNullable<TableNode["sort"]>;
 
 export interface TableState {
   readonly focus: string | undefined;
-  /** The column `s` sorts and `h`/`l` move (an index into `columns`). */
+  /** The column `s` sorts and `h`/`l` move, an index into `columns`. */
   readonly column: number;
   readonly sort: Sort | undefined;
-  /** The part's `sort` as last rendered, written out: a change of it is the part's word. */
+  /**
+   * As the part last rendered it, written out: a change of it is the part's
+   * word.
+   */
   readonly partSort: string;
 }
 
@@ -36,7 +33,7 @@ export const EMPTY_TABLE: TableState = {
   partSort: "",
 };
 
-/** Where the row that has the table's focus is among its `rows` in the order shown; -1: none of them. */
+/** Among `rows` in the order shown; -1: none of them. */
 export const focusedRowAt = (
   rows: readonly TableRow[],
   table: TableState,
@@ -56,7 +53,7 @@ const beep = (table: TableState): TableStep => ({
   beep: true,
 });
 
-/** The rows in the order shown: sorted by the sort, ties as the part gave them. */
+/** Ties stand as the part gave them. */
 export function sortedRows(
   node: TableNode,
   table: TableState,
@@ -65,7 +62,6 @@ export function sortedRows(
   return sort === undefined ? node.rows : inTableOrder(node.rows, sort);
 }
 
-/** A new tree: the person's sort and focus kept, the part's word on `sort` taken when it changes. */
 export function diffTable(
   node: TableNode,
   before: TableState | undefined,
@@ -97,7 +93,6 @@ export function diffTable(
   };
 }
 
-/** Sort by a column: ascending, then descending, then as the part gave the rows. */
 export function sortBy(
   node: TableNode,
   table: TableState,

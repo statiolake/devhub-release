@@ -1,24 +1,8 @@
 /**
- * What the page is asked: every row of the Settings window against the row
- * the design language states (`docs/design-language.md`, Settings: "a
- * setting is a line: its name, a sentence under it at `--text-small` where
- * it adds something, its control at the line's end; lines parted by soft
- * dividers", and `settings.css`: a control never takes more than two thirds
- * of the line; what is said there, not a control, has its first line on the
- * name's; a field of many lines, and a row with no name, take the line
- * whole). Measured from the boxes on screen, not computed from the CSS.
- *
- * The answer is `{ lines, whole, nameless, facts }`: how many rows of each
- * kind were seen, and one fact per rule per row, `{ row, rule, off }`, `off`
- * being how far in CSS pixels the row is from the rule (0 when it keeps it).
- *
- * - A text's baseline is where a zero-size inline-block put before it, on
- *   its line, sits (its bottom is the baseline of the line it is on).
- * - A single-line field's or popup's baseline is that of its text, which
- *   Chromium centres in the control's content box: from the font's own
- *   ascent and descent (`measureText`).
- * - Text beside smaller text in one control (a checkbox's label and its
- *   flag, a field and its unit, a badge) is measured the same way.
+ * Every row of the Settings window against the row the design language states
+ * (`docs/design-language.md`, Settings, and `settings.css`), measured from the
+ * boxes on screen, not computed from the CSS. Each fact's `off` is how far in
+ * CSS pixels the row is from the rule.
  */
 export const MEASURE_ROWS = `(() => {
   const probe = () => {

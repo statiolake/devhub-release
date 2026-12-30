@@ -1,22 +1,18 @@
-/**
- * A `list` drawn: Explorer's structure in the one row (`.mac-list-row`) with
- * its twisty, the description dimmed and a badge. A section is a
- * sticky heading (its title, a badge, a chevron) over its rows; `m` or
- * `<S-F10>` opens the focused row's menu in the quick pick (`model.ts`).
- */
-
 import { entersBy } from "../../../shell/components/shell/entersBy";
 import { leavesBy } from "../../../shell/components/shell/leavesBy";
 import { useEffect, useRef } from "react";
 import type { ListNode } from "../../../../../../packages/extension-api/devhub";
-import { focusedAt, visibleRows, type ListState } from "./model";
+import { focusedAt, visibleRows, type ListState, partId } from "./model";
 import { toneStyle } from "./tone";
 import { useRows } from "./useRows";
 import { PageIcon } from "./PageIcon";
 import type { NodeViewProps } from "./surface";
 import { LINE_EDITOR } from "../lineEditor";
 
-/** The class of a page's text input (the filter, a form field), whose keys the surface's listener leaves to it. */
+/**
+ * A page's text input (the filter, a form field), whose keys the surface's
+ * listener leaves to it.
+ */
 export const PAGE_INPUT = "devhub-extension-page-input";
 
 export function ListRegion({
@@ -45,8 +41,7 @@ export function ListRegion({
   }, [filtering]);
 
   const detail = rows[focused]?.row.detail;
-  const id = (index: number) =>
-    `devhub-page-${page.id}-${region}-${String(index)}`;
+  const id = (index: number) => partId(page, region, index);
   return (
     <>
       {filtering || filter !== "" ? (
@@ -110,11 +105,7 @@ export function ListRegion({
               <span
                 className="mac-twisty"
                 aria-hidden="true"
-                {...(one.parent
-                  ? one.open
-                    ? { "data-open": "" }
-                    : {}
-                  : { "data-leaf": "" })}
+                data-leaf={one.parent ? undefined : ""}
               />
               {one.row.icon === undefined ? null : (
                 <span className="mac-list-glyph">
@@ -146,7 +137,7 @@ export function ListRegion({
   );
 }
 
-/** Whether the keys at `target` are its own: a page's field, or a `:` `/` `?` line in one. */
+/** A page's field, or a `:` `/` `?` line in one. */
 export const keysAreItsOwn = (target: EventTarget | null): boolean =>
   target instanceof Element &&
   (target.classList.contains(PAGE_INPUT) ||

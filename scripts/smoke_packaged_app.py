@@ -77,6 +77,7 @@ from built_app import (  # noqa: E402
 	OWN_TOOLS,
 	built_outputs,
 	bundled_app,
+	bundled_resources,
 	cli_binary,
 	cli_directory,
 	host_tools_directory,
@@ -89,7 +90,7 @@ from built_app import (  # noqa: E402
 )
 from log_tail import log_tail  # noqa: E402
 from owned_process import Session  # noqa: E402
-from product_metadata import HOST_TARGETS, PRODUCT, TARGETS, host_target, npm_electron  # noqa: E402
+from product_metadata import DESKTOP_DIR, HOST_TARGETS, PRODUCT, REPO_ROOT, TARGETS, host_target, npm_electron  # noqa: E402
 import third_party  # noqa: E402
 
 
@@ -127,7 +128,6 @@ def probe(socket_path: Path, deadline: float) -> dict:
 
 
 def outlives(app: Session, settle: float) -> str | None:
-	"""None once the app has kept running `settle` seconds; otherwise why not."""
 	until = time.monotonic() + settle
 	while time.monotonic() < until:
 		code = app.exit_status(0)
@@ -141,13 +141,10 @@ def outlives(app: Session, settle: float) -> str | None:
 # its built-in themes.
 SMOKE_THEME_LIGHT = "DevHub Light"
 SMOKE_THEME_DARK = "DevHub Dark"
-# The question a settings file changed outside the app is, as its log names it
-# (`settingsFilePending`, `apps/desktop/src/main/shell/settingsFilePending.ts`).
 SETTINGS_ASKED = "settings_pending"
 
 
 def config_schema_version(app_dir: Path) -> int:
-	"""The `version` a settings file must carry for this build to read it."""
 	config = app_dir / "out" / "model" / "configTables" / "index.js"
 	match = re.search(r"CONFIG_SCHEMA_VERSION = (\d+)", config.read_text())
 	if match is None:
@@ -163,9 +160,8 @@ def node() -> str:
 
 
 def places(app_dir: Path, environment: dict[str, str], user_data: Path | None = None) -> dict[str, Path]:
-	"""Where an app started under `environment` keeps what it has, by the names
-	`out/main/profilePaths.js` prints them by; `user_data` where it is started
-	with a `--user-data-dir` of its own."""
+	"""By the names `out/main/profilePaths.js` prints them by; `user_data` where
+	the app is started with a `--user-data-dir` of its own."""
 	output = subprocess.run(
 		[node(), str(app_dir / "out" / "main" / "profilePaths.js"), *([] if user_data is None else [str(user_data)])],
 		env=environment,
@@ -177,7 +173,6 @@ def places(app_dir: Path, environment: dict[str, str], user_data: Path | None = 
 
 
 def write_appearance(path: Path, schema: int, mode: str) -> None:
-	"""Settings that name a different theme for each appearance, in `mode`."""
 	path.parent.mkdir(parents=True, exist_ok=True)
 	# Written whole and renamed, so the app's watcher never reads half a file.
 	partial = path.with_suffix(".partial")
@@ -198,7 +193,6 @@ def published_theme_name(path: Path) -> str | None:
 
 
 def wait_for_theme(path: Path, name: str, deadline: float) -> str | None:
-	"""None once the app publishes `name`; otherwise what it published."""
 	while True:
 		published = published_theme_name(path)
 		if published == name:
@@ -209,8 +203,6 @@ def wait_for_theme(path: Path, name: str, deadline: float) -> str | None:
 
 
 def check_appearance(at: dict[str, Path], schema: int, log_path: Path, timeout: float = 20.0) -> str | None:
-	"""Dark at startup, as the settings say; and once the file is changed to
-	light from outside, the question whether to reload it, and dark still."""
 	theme = at["DEVHUB_THEME_FILE"]
 	problem = wait_for_theme(theme, SMOKE_THEME_DARK, time.monotonic() + timeout)
 	if problem is not None:
@@ -228,11 +220,7 @@ def check_appearance(at: dict[str, Path], schema: int, log_path: Path, timeout: 
 
 
 def check_app_layout(app_dir: Path, platform_name: str) -> list[str]:
-	"""Faults in `Resources/app` that a running app would not report.
-
-	`platform_name` is node-pty's prebuild directory: `darwin-arm64`,
-	`linux-x64`.
-	"""
+	"""`platform_name` is node-pty's prebuild directory: `darwin-arm64`, `linux-x64`."""
 	faults = []
 	manifest = app_dir / "package.json"
 	if not manifest.is_file():
@@ -274,9 +262,8 @@ def check_app_layout(app_dir: Path, platform_name: str) -> list[str]:
 
 
 def cli_faults(app_dir: Path) -> list[str]:
-	"""Every target's `devhub` command (cli/, Go, docs/devhub-cli.md) there,
-	executable, and matching SHA256SUMS: this machine's, and the ones a host is
-	given from the app (BundledToolDelivery)."""
+	"""Every target's, not this machine's alone: a host is given its own from the
+	app (`docs/devhub-cli.md`)."""
 	builds = cli_directory(app_dir)
 	sums_file = builds / "SHA256SUMS"
 	if not sums_file.is_file():
@@ -295,17 +282,14 @@ def cli_faults(app_dir: Path) -> list[str]:
 	return faults
 
 
-# Node is carried per build, each keyed by Node's own name for it: a host
-# is given the one its C library runs (`runtime/nodeBuild.ts`).
+# Each keyed by Node's own name for the build: `docs/bundled-binaries.md`,
+# "Node, from upstream, for the hosts only".
 NODE_BUILDS = tuple(PRODUCT["nodeDownloadUrls"])
 
 
 def host_tools_faults(app_dir: Path) -> list[str]:
-	"""Every host tool for every Linux architecture, matching the manifest.
-
-	What an SSH host is given from inside the app (`fetch-binaries.mjs`,
-	`runtime/toolDelivery.ts`): nothing is downloaded at runtime, so a tool
-	missing here is a host that cannot have it."""
+	"""Nothing is downloaded at runtime, so a tool missing here is a host that
+	cannot have it."""
 	root = host_tools_directory(app_dir)
 	place = root.relative_to(app_dir)
 	manifest_file = root / "manifest.json"
@@ -328,7 +312,7 @@ def host_tools_faults(app_dir: Path) -> list[str]:
 
 
 def run_cli(cli: Path, socket_path: Path, args: list[str], cwd: Path, timeout: float) -> subprocess.CompletedProcess:
-	"""The packed `devhub`, the way the installed launcher runs it."""
+	"""As the installed launcher runs it."""
 	return subprocess.run(
 		[str(cli), *args],
 		env={
@@ -344,9 +328,9 @@ def run_cli(cli: Path, socket_path: Path, args: list[str], cwd: Path, timeout: f
 	)
 
 
-# What `check_app_layout` cannot see: whether the packed node-pty loads and
-# drives a PTY, and whether the packed wasm instantiates — asked of the app's
-# own Electron, run as Node, against the packed tree and nothing else.
+# What a look at the files cannot tell: that the packed node-pty runs a PTY and
+# the packed libghostty-vt instantiates. The app's own Electron runs this, as
+# Node, against the packed tree and nothing else.
 EXERCISE = """
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
@@ -371,12 +355,10 @@ console.log("node-pty from " + where.slice(root.length + 1) + " ran a PTY; libgh
 
 
 def exercise_tools(app_dir: Path) -> str | None:
-	"""Each tool the app runs on this machine, run from inside the app; None, or what was wrong."""
 	return next(filter(None, (version_problem(app_dir, tool) for tool in OWN_TOOLS)), None)
 
 
 def server_executable(pid: int) -> Path | None:
-	"""The program a process runs, as the kernel says (Linux) or `ps` (macOS)."""
 	if sys.platform == "linux":
 		try:
 			return Path(os.readlink(f"/proc/{pid}/exe"))
@@ -387,9 +369,7 @@ def server_executable(pid: int) -> Path | None:
 
 
 def pane_path_problem(path: str) -> str | None:
-	"""None when the PATH DevHub gives a pane puts no `tmux` of DevHub's first.
-
-	The tmux server is DevHub's hidden PTY server (docs/decisions/layout.md):
+	"""The tmux server is DevHub's hidden PTY server (docs/decisions/layout.md):
 	a pane is not in tmux, and the `tmux` it runs is the person's own. The
 	directory DevHub puts in front holds the pane tools (the clipboard tools),
 	never a `tmux`; one there is a shim an older DevHub wrote and did not
@@ -405,18 +385,11 @@ def pane_path_problem(path: str) -> str | None:
 
 
 def check_tmux_server(tmux: Path, socket_name: str, environment: dict[str, str], deadline: float) -> str | None:
-	"""The app's tmux server is the bundled tmux, and its panes' `tmux` is not DevHub's.
-
-	Asked of the server on the smoke profile's socket: its version, the
-	program its process runs, and the PATH it gives a pane, which puts no
-	`tmux` of DevHub's first (`pane_path_problem`).
-
-	The server starts when the Workspace's terminal attaches, which the
-	window does after `devhub smoke` has answered: so it is asked once its
-	socket is there (by `deadline`, the smoke test's own). The profile's
-	socket directory is new and tmux never removes a socket, so a socket
-	not there is a server that has not started, and one there that does
-	not answer is a server that ended.
+	"""The server starts when the Workspace's terminal attaches, which the window does
+	after `devhub smoke` has answered: so it is asked once its socket is there (by
+	`deadline`, the smoke test's own). The profile's socket directory is new and tmux
+	never removes a socket, so a socket not there is a server that has not started,
+	and one there that does not answer is a server that ended.
 	"""
 	socket_file = Path(environment["TMUX_TMPDIR"]) / f"tmux-{os.getuid()}" / socket_name
 	opened = time.monotonic()
@@ -453,7 +426,6 @@ def check_tmux_server(tmux: Path, socket_name: str, environment: dict[str, str],
 
 
 def exercise_app(electron: Path, app_dir: Path) -> str | None:
-	"""Run `EXERCISE` in `electron` as Node; None, or what failed."""
 	with tempfile.TemporaryDirectory(prefix="devhub-exercise-") as scratch:
 		script = Path(scratch) / "exercise.mjs"
 		script.write_text(EXERCISE)
@@ -470,13 +442,12 @@ def exercise_app(electron: Path, app_dir: Path) -> str | None:
 	return None
 
 
-# The profile this test runs the app under. Anything but the default: see the
-# module docstring for what the default profile does to a live DevHub.
+# Anything but the default: the module docstring says what that one does to a
+# live DevHub.
 SMOKE_PROFILE = "smoke"
 
 
 def user_data_directory(state: Path) -> Path:
-	"""Where the app is told to keep its editor state, and so its control socket."""
 	return state / "editor"
 
 
@@ -492,13 +463,10 @@ def throwaway_state() -> Path:
 	return Path(tempfile.mkdtemp(prefix="devhub-smoke-", dir="/tmp"))
 
 
-# The harness's answer to what an isolated DevHub is given of this machine.
-ISOLATED = Path(__file__).resolve().parent.parent / "apps" / "desktop" / "test" / "harness" / "isolated.mjs"
+ISOLATED = DESKTOP_DIR / "test" / "harness" / "isolated.mjs"
 
 
 def isolated_environment(state: Path, base_environment: dict[str, str] | None = None) -> dict[str, str]:
-	"""An allowlist of this environment, never a copy, with every place DevHub
-	owns moved under `state` and the profile `smoke`."""
 	return json.loads(
 		subprocess.run(
 			[node(), str(ISOLATED), SMOKE_PROFILE, str(state)],
@@ -510,7 +478,6 @@ def isolated_environment(state: Path, base_environment: dict[str, str] | None = 
 	)
 
 
-# What starts a DevHub: its words, and all of its environment.
 LaunchCommand = tuple[list[str], dict[str, str]]
 
 
@@ -519,13 +486,6 @@ def launch_command(
 	state: Path,
 	base_environment: dict[str, str] | None = None,
 ) -> LaunchCommand:
-	"""How to start the app so that it owns nothing a live DevHub owns.
-
-	Its user-data directory (and the control socket inside it) is named on the
-	command line; all else moves by `isolated_environment`. Returned rather
-	than passed straight to Popen so a test can assert them all without
-	starting Electron.
-	"""
 	argv = [
 		str(executable),
 		"--user-data-dir",
@@ -539,9 +499,8 @@ def bundle_launch_command(
 	state: Path,
 	base_environment: dict[str, str] | None = None,
 ) -> LaunchCommand:
-	"""`launch_command` for a Mac's bundle, which keeps HOME: macOS finds the
-	login keychain by it (`model/profile.ts`). What DevHub keeps is not there
-	all the same: each place it has is moved by name."""
+	"""Keeps HOME: macOS finds the login keychain by it (`model/profile.ts`). What
+	DevHub keeps is not there all the same: each place it has is moved by name."""
 	argv, environment = launch_command(executable, state, base_environment)
 	environment["HOME"] = (os.environ if base_environment is None else base_environment)["HOME"]
 	return argv, environment
@@ -553,10 +512,8 @@ def source_launch_command(
 	electron_args: list[str] | None = None,
 	base_environment: dict[str, str] | None = None,
 ) -> LaunchCommand:
-	"""How to start a source run so that it owns nothing a live DevHub owns.
-
-	`dev.sh` derives the user-data directory from the profile and HOME, both of
-	`isolated_environment`, rather than taking it on the command line.
+	"""`dev.sh` derives the user-data directory from the profile and HOME, rather
+	than taking it on the command line.
 	"""
 	argv = [str(repo / "apps" / "desktop" / "scripts" / "dev.sh"), *(electron_args or [])]
 	return argv, isolated_environment(state, base_environment)
@@ -584,15 +541,13 @@ def smoke_source(repo: Path, timeout: float, settle: float, electron_args: list[
 
 
 def smoke(app: Path, timeout: float, settle: float = 5.0) -> int:
-	executable = app / "Contents" / "MacOS" / "DevHub"
+	executable = app / "Contents" / "MacOS" / PRODUCT["nameShort"]
 	if not executable.is_file():
 		print(f"not a DevHub bundle: {executable} does not exist", file=sys.stderr)
 		return 1
 	app_dir = bundled_app(app)
 	faults = check_app_layout(app_dir, host_target())
-	# What it redistributes without a notice entry or a licence text
-	# (scripts/third_party.py), read from the bundle itself.
-	faults += third_party.bundle_faults(app / "Contents" / "Resources")
+	faults += third_party.bundle_faults(bundled_resources(app))
 	if faults:
 		raise SmokeFailed("\n    ".join(faults))
 	print(
@@ -608,8 +563,6 @@ def smoke(app: Path, timeout: float, settle: float = 5.0) -> int:
 
 
 def smoke_layout(repo: Path, app_dir: Path, timeout: float, settle: float, electron_args: list[str]) -> int:
-	"""A `Resources/app` laid out by `package-nightly.py --layout-only`, run by
-	npm's Electron: the packaged app's tree, on any platform."""
 	faults = check_app_layout(app_dir, host_target())
 	if faults:
 		raise SmokeFailed("\n    ".join(faults))
@@ -636,9 +589,6 @@ def run_and_probe(
 	tmux: Path,
 	app_dir: Path,
 ) -> int:
-	"""Start the app, require a reply on its control socket, the appearance its
-	settings name, an opened folder it outlives and a tmux server that is its
-	own, and take it and its state down again whatever happened."""
 	for directory in ("HOME", "XDG_CONFIG_HOME", "TMUX_TMPDIR"):
 		Path(environment[directory]).mkdir(parents=True, exist_ok=True)
 	socket_name = at["DEVHUB_TMUX_SOCKET_NAME"].name
@@ -690,15 +640,11 @@ def run_and_probe(
 		if opened.returncode != 0:
 			raise SmokeFailed(f"devhub smoke failed ({opened.returncode}): {opened.stderr.strip()}")
 		print(f"    devhub smoke opened it: {opened.stdout.strip()}")
-		# A file of that Workspace, which has no Agent: its Editor is one of
-		# the Workspace's panes — never refused for want of an Agent. The
-		# CLI says where it opened (`cliOpens.ts`, 「…のワークスペースのエディタで開きました」).
+		# A Workspace with no Agent: its Editor is never refused for want of one.
 		edited = cli_says("smoke/smoke.txt")
 		if edited.returncode != 0 or "のワークスペースのエディタで開きました" not in edited.stdout:
 			raise SmokeFailed(f"devhub smoke/smoke.txt ({edited.returncode}): {edited.stdout.strip()} {edited.stderr.strip()}")
 		print(f"    devhub smoke/smoke.txt opened it: {edited.stdout.strip()}")
-		# A Workspace starts with nothing: its terminal, as the person starts
-		# one, whose tmux server is the one asked about next.
 		started_terminal = cli_says("--tell", "pane", "tab", "new", "--workspace", str(state / "smoke"))
 		if started_terminal.returncode != 0:
 			raise SmokeFailed(f"devhub --tell pane tab new ({started_terminal.returncode}): {started_terminal.stdout.strip()} {started_terminal.stderr.strip()}")
@@ -706,7 +652,6 @@ def run_and_probe(
 		refuse(outlives(app, settle))
 		print(f"    and the app was still running {settle:.0f}s later")
 		return 0
-	# A command the app never answers is an app that hangs, with its log to read.
 	except (SmokeFailed, subprocess.TimeoutExpired) as failed:
 		raise SmokeFailed(f"{failed}\n{log_tail(log_path)}") from None
 	finally:
@@ -714,9 +659,7 @@ def run_and_probe(
 		# event loop that is gone — so there is nothing gentler than SIGKILL to
 		# end it with, and the whole session goes so no child outlives the test.
 		app.end(timeout=30)
-		# tmux daemonizes out of the session, so a server the app started is
-		# ended by name, with the app's own tmux, on the socket directory the
-		# run was given.
+		# tmux daemonizes out of the session.
 		if os.access(tmux, os.X_OK):
 			subprocess.run(
 				[str(tmux), "-L", socket_name, "kill-server"],
@@ -758,13 +701,12 @@ def main() -> int:
 		help="how long the app must keep running after the file has opened",
 	)
 	args = parser.parse_args()
-	repo = Path(__file__).resolve().parent.parent
 	if args.layout is not None:
-		return smoke_layout(repo, args.layout.resolve(), args.timeout, args.settle, args.electron_arg)
+		return smoke_layout(REPO_ROOT, args.layout.resolve(), args.timeout, args.settle, args.electron_arg)
 	if args.source:
 		if args.app is not None:
 			parser.error("--source starts this checkout; it takes no bundle")
-		return smoke_source(repo, args.timeout, args.settle, args.electron_arg)
+		return smoke_source(REPO_ROOT, args.timeout, args.settle, args.electron_arg)
 	if args.app is None:
 		parser.error("name a DevHub.app bundle, or pass --source")
 	if args.electron_arg:

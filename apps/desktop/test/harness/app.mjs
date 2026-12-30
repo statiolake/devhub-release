@@ -1,13 +1,7 @@
-// Start DevHub from this checkout on the harness profile, with a CDP port,
-// and end it — and the tmux server it started — whatever happened.
-//
-// Like scripts/smoke_packaged_app.py's source run, every location a live
-// DevHub owns moves: HOME, XDG_CONFIG_HOME, XDG_STATE_HOME and TMUX_TMPDIR into
-// the run's directory, and the profile names the tmux socket
-// (`devhub-harness`) and the data directories. The environment is an
-// allowlist (`isolated.mjs`): host secrets never reach the app.
+// Start DevHub from this checkout on the harness profile, with a CDP port, and
+// end it — and the tmux server it started — whatever happened.
 import { setTimeout as sleep } from "node:timers/promises";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -34,8 +28,6 @@ const electron = () =>
     .toString()
     .trim();
 const tmux = () => built("main/terminal/bundledTmux").bundledTmuxPath();
-// Kills a process group if the process that started it ends first
-// (`ownedProcess.testKit.ts watch`).
 const ownedKit = join(
   dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -78,9 +70,9 @@ export function installDevhub(bin, userData) {
 }
 
 /**
- * Everything under each of `folders` trusted, as Settings ▸ Trust would have
- * it, before the DevHub of `userData` first starts: an Agent there starts
- * without asking. What a DevHub has remembered since is left as it is.
+ * Everything under each of `folders` trusted, before the DevHub of `userData`
+ * first starts: an Agent there starts without asking. What a DevHub has
+ * remembered since is left as it is.
  */
 export function trustUnder(userData, ...folders) {
   const { readFolderTrust, writeFolderTrust } = built(
@@ -108,14 +100,12 @@ export function trustUnder(userData, ...folders) {
   });
 }
 
-/** Where the DevHub of `userData` remembers what is trusted. */
-export const folderTrustPath = (userData) =>
-  join(
-    built("model/profile").ownDirectory(userData),
-    built("main/storage/recordFiles").STATE_FILES.folderTrust,
-  );
+export const keptFile = (userData, name) =>
+  join(built("model/profile").ownDirectory(userData), name);
 
-/** Whether something on this machine answers on `port`. */
+export const folderTrustPath = (userData) =>
+  keptFile(userData, built("main/storage/recordFiles").STATE_FILES.folderTrust);
+
 export const portInUse = (port) =>
   new Promise((resolve) => {
     const socket = net.connect({ host: "127.0.0.1", port });
@@ -126,19 +116,17 @@ export const portInUse = (port) =>
     socket.once("error", () => resolve(false));
   });
 
-/** Whether a CDP target is the Settings window. */
 export const isSettingsWindow = (target) =>
   target.type === "page" && target.url.includes("settings");
 
 /**
- * Whether a debugging target is the window's own document. The runner of the
- * extensions' `ui` parts is a page with an `index.html` too.
+ * The runner of the extensions' `ui` parts is a page with an `index.html` too.
  */
 export const isShellDocument = (target) =>
   target.type === "page" &&
   target.url.startsWith(`${built("model/origins").SHELL_ORIGIN}/index.html`);
 
-/** An isolated run's environment (`isolated.mjs`), the same on every machine. */
+/** The same on every machine. */
 export function environment(paths, source = process.env) {
   return {
     ...isolatedEnvironment(paths, PROFILE, source),
@@ -183,11 +171,10 @@ function ask(socket, request, timeoutMs = 20_000) {
 }
 
 /**
- * Options beyond the port and the log: `scale`, the device scale factor; `env`,
- * variables added to the app's environment; `wrap`, ([file, args]) =>
- * [file, args], what actually runs; `seed`, (userData) => void, writes into
- * the user-data directory before the app starts; `starting`, to be handed the
- * app as soon as its process is there, not once it has started.
+ * `wrap`, ([file, args]) => [file, args], is what actually runs; `seed`,
+ * (userData) => void, writes into the user-data directory before the app
+ * starts; `starting` hands the app over as soon as its process is there, not
+ * once it has started.
  */
 export async function startApp(
   paths,
@@ -229,7 +216,6 @@ export async function startApp(
   const group = ownGroup(child);
   const main = identify(child.pid);
   const socket = built("main/cli/protocol").controlSocketPath(userData);
-  /** What the app's own tmux answers, on the profile's server. */
   const ownTmux = (...args) =>
     execFileSync(tmux(), ["-L", tmuxSocketName, ...args], {
       env,
@@ -327,18 +313,15 @@ export async function startApp(
   };
   return {
     child,
-    /** The app's process group, named so that a pid given out since is not it. */
     group,
-    /** The app's main process, named the same way (`ownedProcess.testKit.ts`). */
     main,
     env,
     socket,
-    /** The app's user-data directory: its logs are in `logs/`. */
+    /** Its logs are in `logs/`. */
     userData,
     port,
     cliPath: cliBinary(),
     cliEnv,
-    /** `devhub <args>` from `cwd`, as a person types it. */
     cli(args, cwd) {
       return execFileSync(cliBinary(), args, {
         cwd,
@@ -346,14 +329,24 @@ export async function startApp(
         timeout: 30_000,
       }).toString();
     },
-    /** A Workspace starts with nothing: a tab of it with a terminal, as the person makes one. */
+    /** `cli`, not waited for: how it ended, however that is (-1: with no code). */
+    cliEnded: (args, cwd, { env: more = {}, timeout = 30_000 } = {}) =>
+      new Promise((resolve) => {
+        const options = { cwd, env: { ...cliEnv, ...more }, timeout };
+        execFile(cliBinary(), args, options, (error, out, err) => {
+          if (error === null) resolve({ code: 0, out, err });
+          else if (typeof error.code === "number")
+            resolve({ code: error.code, out, err });
+          else resolve({ code: -1, out, err: `${err}${String(error)}` });
+        });
+      }),
+    /** A Workspace starts with nothing. */
     newTab(folder) {
       return this.cli(
         ["--tell", "pane", "tab", "new", "--workspace", folder],
         folder,
       );
     },
-    /** The app's own tmux, on the profile's server. */
     tmux: ownTmux,
     stop,
   };

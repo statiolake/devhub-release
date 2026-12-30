@@ -10,16 +10,18 @@ import {
 	type AgentProfileKind,
 } from "../../model/agentProfile.js";
 import {
-	agentId,
 	agentProfileId,
-	workspaceId,
 	type AgentId,
 	type WorkspaceId,
 } from "../../model/ids.js";
 import { Workspace } from "../../model/workspace.js";
-import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
+import {
+	anAgentId,
+	aNode,
+	aTaskId,
+	aWorkspaceId,
+} from "../../model/ids.testKit.js";
 import { browserWith } from "../../model/browserChrome.testKit.js";
-import { taskId } from "../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
 	addRunningAgent,
@@ -60,7 +62,6 @@ interface WorkspaceSaid {
 	readonly silent?: true;
 }
 
-/** What a test says of the window: the Workspaces from the top, and what is selected. */
 interface Said
 	extends Partial<
 		Pick<CommandGround, "browser" | "keysInPanes" | "recentlyClosed">
@@ -76,11 +77,8 @@ interface Said
 }
 
 /**
- * `"a1"` for an Agent that has been read, `"a1!"` for one that is unread.
- *
- * The mark is in the name so that a test's expectation reads as the ring it is
- * walking — `["a1!", "b1", "b2!"]` is the whole fixture — rather than as a
- * second list of ids somewhere else that has to be kept in step with it.
+ * `"a1"` for an Agent that has been read, `"a1!"` for one that is unread, so
+ * that a test's expectation reads as the ring it walks.
  */
 function workspace(
 	id: WorkspaceId,
@@ -108,7 +106,6 @@ function made({ id, state }: WorkspaceSaid): Workspace {
 	);
 }
 
-/** The model a test says, with what main's other parts know of it. */
 function groundSaid({
 	scratch,
 	workspaces,
@@ -175,14 +172,12 @@ function groundSaid({
 	});
 }
 
-/** Scratch: today's daily-folder Workspace, entry 0 of every sidebar. */
 const SCRATCH_ID = aWorkspaceId("0f6b1c52-7a3d-4e18-9c40-5d2e8f7a6b31");
 const SCRATCH: NavigationContext = {
 	kind: "workspace",
 	workspaceId: SCRATCH_ID,
 };
 
-/** A window with Scratch in it, first, with no Agents unless `scratch` is given. */
 function snapshotOf({
 	workspaces = [],
 	scratch = workspace(SCRATCH_ID, []),
@@ -208,12 +203,10 @@ function selects(context: NavigationContext) {
 	return { kind: "select-context", context };
 }
 
-/** `Cmd+Q 0`–`9`: a jump to the place the digit names, a place in history. */
 function jumps(context: NavigationContext) {
 	return { kind: "select-context", context, reason: "explicit" };
 }
 
-/** `Cmd+Q N/P`: a selection like any other — it wakes nothing. */
 function passes(context: NavigationContext) {
 	return selects(context);
 }
@@ -271,8 +264,6 @@ describe("the Agent cycle", () => {
 	const snapshot = snapshotOf({ workspaces: [one, two] });
 
 	it("crosses workspaces, because an Agent is the unit of work", () => {
-		// The bug this replaces: `}` stopped dead at a workspace boundary that
-		// means nothing to the person pressing it.
 		expect(
 			run(
 				"next_agent",
@@ -320,15 +311,6 @@ describe("the Agent cycle", () => {
 		).toBeUndefined();
 	});
 
-	/**
-	 * An editor steps from its own row, as every tab does.
-	 *
-	 * The row is where the editor is in the one tab order `N`/`P` walk and a
-	 * close lands by, so `]` from it is the Workspace's first Agent and `[` is
-	 * the last Agent above it. It used to step from its `Cmd+Q Cmd+J` partner
-	 * — the Agent last selected there — which made `]` from alpha's editor skip
-	 * alpha's own first Agent when the partner was further down.
-	 */
 	it("steps from an editor's own row, not from the Agent it toggles with", () => {
 		const ring = {
 			scratch: workspace(SCRATCH_ID, [anAgentId("s1")]),
@@ -363,13 +345,6 @@ describe("the Agent cycle", () => {
 	});
 });
 
-/**
- * `}` is `]` with the list narrowed, and that is the whole of it.
- *
- * The same ring in the same order from the same place — so these expectations
- * are written against the ring the all-Agents cycle walks, and only the stops
- * differ.
- */
 describe("the unread Agent cycle", () => {
 	// The ring, in order: a1, a2 (unread), b1 (unread), b2.
 	const mixedOne = workspace(aWorkspaceId("one"), [
@@ -418,8 +393,6 @@ describe("the unread Agent cycle", () => {
 		expect(run("previous_unread_agent", snapshot)).toEqual(
 			selects({ kind: "agent", agentId: anAgentId("b1") }),
 		);
-		// An editor steps from its own row: the first unread Agent under
-		// two's row is two's own b1.
 		expect(
 			run(
 				"next_unread_agent",
@@ -594,8 +567,6 @@ describe("the two halves of a workspace", () => {
 
 describe("the layout toggles", () => {
 	it("asks the model for the jump to Scratch, from either end of it", () => {
-		// The chord layer has no memory and needs none: which selection to come
-		// back to is the model's, so both directions are the same one effect.
 		expect(
 			run(
 				"toggle_scratch",
@@ -612,8 +583,6 @@ describe("the layout toggles", () => {
 	});
 
 	it("asks the model for the jump to the Orchestrator, from either end of it", () => {
-		// Ungated, like the jump to Scratch: the screen is there with or
-		// without an orchestrator assigned, and the way back is the model's.
 		const expected = {
 			kind: "toggle-place",
 			place: "orchestrator",
@@ -637,7 +606,6 @@ describe("the layout toggles", () => {
 	});
 
 	it("shows the Editor tab in front, where the Workspace's pages go, from an Agent, its Workspace or Scratch", () => {
-		// The Workspace's Editor at its pane, from wherever the keys are.
 		const editorOf = (workspaceId: WorkspaceId) => ({
 			kind: "show-workspace-page",
 			workspaceId,
@@ -703,7 +671,6 @@ describe("the commands that act on what is selected", () => {
 	});
 
 	it("adds an Agent on Scratch like anywhere, but not where one cannot start", () => {
-		// Scratch is a Workspace — today's daily folder — so it takes Agents.
 		expect(run("add_agent", snapshotOf())).toEqual({
 			kind: "open-agent-picker",
 			workspaceId: SCRATCH_ID,
@@ -730,12 +697,9 @@ describe("the commands that act on what is selected", () => {
 	});
 
 	it("marks the selected Agent unread, and nothing on a row", () => {
-		// The row menu's own item, under a key. It is the same intent, so a
-		// workspace row — which has no Agent to owe a look to — is a no-op like
-		// every other chord with nothing to act on.
 		expect(run("mark_agent_unread", onAgent)).toEqual({
 			kind: "intent",
-			intent: { type: "mark_agent_unread", agentId: "b2" },
+			intent: { kind: "mark_agent_unread", agentId: "b2" },
 		});
 		expect(run("mark_agent_unread", inTwo)).toBeUndefined();
 	});
@@ -757,9 +721,8 @@ describe("the commands that act on what is selected", () => {
 			kind: "close-workspace",
 			workspaceId: "two",
 		});
-		// Today's Scratch does not close (it stops being Scratch at midnight
-		// instead), so standing on it there is nothing to close. Its Agents
-		// close like anybody's.
+		// On today's Scratch there is nothing to close. Its Agents close like
+		// anybody's.
 		expect(run("close_selection", snapshotOf())).toBeUndefined();
 		expect(
 			run(
@@ -819,7 +782,7 @@ describe("Attach Container and Detach Container, from the command line", () => {
 		});
 		expect(run("detach_container", attached)).toEqual({
 			kind: "intent",
-			intent: { type: "set_workspace_container", workspaceId: "two" },
+			intent: { kind: "set_workspace_container", workspaceId: "two" },
 		});
 	});
 
@@ -923,7 +886,7 @@ describe("Manage with Orchestrator, by the keyboard and the command line", () =>
 		expect(run("toggle_workspace_managed", onTwo)).toEqual({
 			kind: "intent",
 			intent: {
-				type: "set_workspace_managed",
+				kind: "set_workspace_managed",
 				workspaceId: "two",
 				managed: true,
 			},
@@ -994,11 +957,9 @@ describe("the commands that need nothing at all", () => {
 			kind: "restart_terminals",
 		});
 		expect(run("focus_sidebar", nothing)).toEqual({ kind: "focus_sidebar" });
-		// Both directions, unconditionally: the model holds which way round it
-		// is, so there is nothing here to decide and nothing to gate on.
 		expect(run("toggle_sidebar", nothing)).toEqual({
 			kind: "intent",
-			intent: { type: "toggle_sidebar" },
+			intent: { kind: "toggle_sidebar" },
 		});
 		expect(run("show_chord_help", nothing)).toEqual({
 			kind: "show_chord_help",
@@ -1006,8 +967,6 @@ describe("the commands that need nothing at all", () => {
 		expect(run("open_command_line", nothing)).toEqual({
 			kind: "open_command_line",
 		});
-		// Back and Forward are offered only where the history has somewhere
-		// to go — which is what hides them from the command line otherwise.
 		const history = snapshotOf({ context: { kind: "orchestrator" } });
 		expect(run("navigate_back", history)).toEqual({
 			kind: "navigate-history",
@@ -1017,17 +976,12 @@ describe("the commands that need nothing at all", () => {
 	});
 
 	it("asks for the alert to go whether or not one is showing", () => {
-		// Whether anything is on screen is a fact about a page. This layer says
-		// "put it away" unconditionally and the page answers with nothing when
-		// it has nothing to put away, which is what keeps one chord right in
-		// every state rather than a gate here that cannot see the screen.
 		expect(run("dismiss_alert", snapshotOf())).toEqual({
 			kind: "dismiss_alert",
 		});
 	});
 
 	it("opens the notification history whether or not anything was said", () => {
-		// An empty history is still the history: it says so.
 		expect(run("open_notification_history", snapshotOf())).toEqual({
 			kind: "open_notification_history",
 		});
@@ -1070,7 +1024,6 @@ describe("the default table", () => {
 		expect(press("v", "KeyV", { metaKey: true })).toBeUndefined();
 		expect(press("t", "KeyT", { metaKey: true })).toBe("browser_take_over");
 		expect(press("S", "KeyS", { shiftKey: true })).toBe("pane");
-		// The bare arrows resize the pane; Alt+arrows move rows.
 		expect(press("ArrowLeft", "ArrowLeft")).toBe("pane");
 		expect(press("ArrowUp", "ArrowUp")).toBe("pane");
 		expect(press("ArrowUp", "ArrowUp", { altKey: true })).toBe("move_entry_up");
@@ -1108,7 +1061,6 @@ describe("the default table", () => {
 		expect(bound("<Left>")).toBe("pane resize focused --width -5");
 		expect(bound("z")).toBe("pane zoom");
 		expect(bound("w")).toBe("pane focus --choose");
-		// No family is left under the prefix: every pane key is one stroke.
 		expect(
 			keymap.bindings
 				.filter((binding) => binding.command === "pane")
@@ -1130,8 +1082,6 @@ describe("the default table", () => {
 		expect(press("a", "KeyA")).toBe("send_agent_action");
 		expect(press("e", "KeyE")).toBe("focus_editor");
 		expect(press("W", "KeyW", { shiftKey: true })).toBe("close_workspace");
-		// Unshifted `w` chooses a pane: closing a workspace is not a key you
-		// can hit by missing Shift.
 		expect(press("w", "KeyW")).toBe("pane");
 	});
 
@@ -1174,7 +1124,6 @@ describe("the default table", () => {
 	it("puts Back and Forward on the comma and the full stop", () => {
 		expect(press(",", "Comma")).toBe("navigate_back");
 		expect(press(".", "Period")).toBe("navigate_forward");
-		// Vim's h and l go to the pane that way.
 		expect(press("h", "KeyH")).toBe("pane");
 		expect(press("l", "KeyL")).toBe("pane");
 	});
@@ -1200,24 +1149,17 @@ describe("the default table", () => {
 });
 
 /**
- * The list on screen and the list the chords walk are the same list.
- *
- * The bug this covers: the sidebar grouped worktrees under their repository
- * and sorted the groups by name, while every cycle walked the order folders
- * happened to be opened in. Three presses of `Cmd+Q Cmd+N` landed nowhere near
- * the third row. The order lives in the projection now, so this builds a real
- * model, projects it the way main does, and checks that stepping the ring
- * visits exactly the rows the sidebar draws, in that order.
+ * The rows a real model draws, projected the way main does it, against the rows
+ * the chords walk.
  */
 describe("the order every cycle walks", () => {
 	const id = (last: string) =>
-		workspaceId(`550e8400-e29b-41d4-a716-446655${last}`);
+		aWorkspaceId(`550e8400-e29b-41d4-a716-446655${last}`);
 	const agentOf = (last: string) =>
-		agentId(`550e8400-e29b-41d4-a716-446655${last}`);
+		anAgentId(`550e8400-e29b-41d4-a716-446655${last}`);
 
-	// Opened in an order nobody would choose to read them in: a worktree before
-	// its repository, an unrelated repository in between, and a workspace with
-	// no Agents in it at all.
+	// Opened in no order a sidebar draws: a worktree before its repository, an
+	// unrelated repository in between, and a workspace with no Agents.
 	const ZEBRA_WT = id("4000a1");
 	const ALPHA = id("4000a2");
 	const ZEBRA = id("4000a3");
@@ -1246,7 +1188,6 @@ describe("the order every cycle walks", () => {
 		addRunningAgent(model, ZEBRA, agentOf("4000b1"), codexProfile);
 		addRunningAgent(model, ZEBRA_WT, agentOf("4000b2"), codexProfile);
 		addRunningAgent(model, ALPHA, agentOf("4000b3"), codexProfile);
-		// MIDDLE deliberately has none: a workspace with no Agents is still a row.
 		return model;
 	}
 
@@ -1269,7 +1210,6 @@ describe("the order every cycle walks", () => {
 		});
 	}
 
-	/** The rows the sidebar draws, top to bottom: it renders this array. */
 	function sidebarRows(
 		snapshot: AppSnapshotWire,
 	): readonly NavigationContext[] {
@@ -1316,7 +1256,6 @@ describe("the order every cycle walks", () => {
 		expect(resolveChord("select_entry_1", ground)).toEqual(
 			jumps({ kind: "workspace", workspaceId: ALPHA }),
 		);
-		// The workspace with no Agents is still an entry, and still visited.
 		expect(resolveChord("select_entry_2", ground)).toEqual(
 			jumps({ kind: "workspace", workspaceId: MIDDLE }),
 		);
@@ -1353,7 +1292,7 @@ describe("moving the row that is selected", () => {
 		).toEqual({
 			kind: "intent",
 			intent: {
-				type: "reorder_workspaces",
+				kind: "reorder_workspaces",
 				order: ["alpha", "zebra", "widget", "widget_a", "widget_b"],
 			},
 		});
@@ -1365,7 +1304,7 @@ describe("moving the row that is selected", () => {
 		).toEqual({
 			kind: "intent",
 			intent: {
-				type: "reorder_workspaces",
+				kind: "reorder_workspaces",
 				order: ["alpha", "widget", "widget_b", "widget_a", "zebra"],
 			},
 		});
@@ -1395,7 +1334,7 @@ describe("moving the row that is selected", () => {
 		).toEqual({
 			kind: "intent",
 			intent: {
-				type: "reorder_agents",
+				kind: "reorder_agents",
 				workspaceId: "alpha",
 				order: ["a2", "a1"],
 			},
@@ -1411,9 +1350,8 @@ describe("moving the row that is selected", () => {
 	});
 
 	it("is reached by Option and an arrow, on any keyboard", () => {
-		// An arrow key carries a name rather than a character, so there is no
-		// layout for the two to differ under: a US and a JIS keyboard both report
-		// `ArrowUp`.
+		// An arrow key carries a name rather than a character: a US and a JIS
+		// keyboard both report `ArrowUp`.
 		const press = (key: string) =>
 			afterPrefix(aKeyInput({ key, code: key, altKey: true }));
 		expect(press("ArrowUp")).toBe("move_entry_up");
@@ -1443,8 +1381,6 @@ describe("a Workspace's pages and panes", () => {
 		for (const page of ["terminal", "browser", "editor", "group"] as const) {
 			const command = `show_${page}` as const;
 			for (const [workspace, context] of contexts) {
-				// Where it is shown is main's one rule (the tree's place for the
-				// subject): the chord names the Workspace, never an Agent.
 				expect(
 					run(command, snapshotOf({ workspaces: [workspace], context })),
 				).toEqual({
@@ -1462,12 +1398,10 @@ describe("a Workspace's pages and panes", () => {
 			workspaceId: SCRATCH_ID,
 			page: "editor",
 		});
-		// The Editor's Markdown preview: the Workspace in view's Editor.
 		expect(run("toggle_markdown_preview", snapshotOf())).toEqual({
 			kind: "toggle-markdown-preview",
 			workspaceId: SCRATCH_ID,
 		});
-		// The Editor's HTML file in a browser: the Workspace in view's Editor.
 		expect(run("open_in_builtin_browser", snapshotOf())).toEqual({
 			kind: "open-editor-file-in-browser",
 			workspaceId: SCRATCH_ID,
@@ -1534,7 +1468,6 @@ describe("a Workspace's pages and panes", () => {
 				}),
 			),
 		).toEqual({ kind: "browser-take-over", workspaceId: "one" });
-		// A browser grant is the selected Agent's own.
 		expect(
 			run(
 				"browser_access_private",
@@ -1638,7 +1571,7 @@ describe("the Orchestrator row's Workspace", () => {
 		);
 	});
 
-	it("is the Workspace in view on the row: its board's Terminal and Editor take a Workspace's chords", () => {
+	it("is the Workspace in view on the Orchestrator's row: it takes a Workspace's chords", () => {
 		const row = withOrchestrator({ kind: "orchestrator" });
 		expect(run("show_editor", row)).toEqual({
 			kind: "show-workspace-page",
@@ -1713,12 +1646,6 @@ describe("the Orchestrator row's Workspace", () => {
 	});
 });
 
-/**
- * Whether each command would do something now is asked of all of them
- * whenever a command line runs, and the title bar's buttons are command
- * lines: one that could not be resolved from where the window is failed Back,
- * and every other button with it.
- */
 describe("a place on screen that is no row of the list walked", () => {
 	// In the tree's order: helper, held, m1, Scratch, one, a1. The digits' and
 	// the Workspace cycle's list: Scratch, one.
@@ -1849,7 +1776,7 @@ describe("Cmd+Q Y: a link to what is selected", () => {
 		expect(
 			run("copy_link", {
 				...orchestrator,
-				view: { kind: "task", id: taskId(12) },
+				view: { kind: "task", id: aTaskId(12) },
 			}),
 		).toMatchObject({ link: "devhub:task/12" });
 	});
@@ -1862,20 +1789,20 @@ describe("deleting the task open over the board", () => {
 		expect(
 			run("delete_task", {
 				...orchestrator,
-				view: { kind: "task", id: taskId(12) },
+				view: { kind: "task", id: aTaskId(12) },
 			}),
-		).toEqual({ kind: "delete-task", taskId: 12, worktree: false });
+		).toEqual({ kind: "delete-task", taskId: aTaskId(12), worktree: false });
 		expect(
 			run("delete_task_and_worktree", {
 				...orchestrator,
-				view: { kind: "graph", popover: "t7" },
+				view: { kind: "graph", popover: aNode("t7") },
 			}),
-		).toEqual({ kind: "delete-task", taskId: 7, worktree: true });
+		).toEqual({ kind: "delete-task", taskId: aTaskId(7), worktree: true });
 		// A gate's popover is no task.
 		expect(
 			run("delete_task", {
 				...orchestrator,
-				view: { kind: "graph", popover: "g3" },
+				view: { kind: "graph", popover: aNode("g3") },
 			}),
 		).toBeUndefined();
 		// Off the Orchestrator row, nothing is in view.
@@ -1931,7 +1858,6 @@ describe("what a button or a menu did without a command, now one", () => {
 			kind: "group-agent",
 			agentId: "a1",
 		});
-		// With no Agent selected there is nobody to put together.
 		expect(
 			run(
 				"group_agent",
@@ -2008,11 +1934,11 @@ describe("what a button or a menu did without a command, now one", () => {
 	it("flips Keep awake from what the snapshot says", () => {
 		expect(run("toggle_keep_awake", snapshotOf())).toEqual({
 			kind: "intent",
-			intent: { type: "keep_awake", on: true },
+			intent: { kind: "keep_awake", on: true },
 		});
 		expect(
 			run("toggle_keep_awake", { ...snapshotOf(), keepAwake: true }),
-		).toEqual({ kind: "intent", intent: { type: "keep_awake", on: false } });
+		).toEqual({ kind: "intent", intent: { kind: "keep_awake", on: false } });
 	});
 
 	it("runs the menu bar's items and the board's recheck", () => {

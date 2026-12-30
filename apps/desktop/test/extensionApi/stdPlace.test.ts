@@ -1,15 +1,11 @@
 /**
- * `std/exec` and `std/watch` where a `machine` part runs them: bundled with
- * a part (`stdProbe.ts`) and run by DevHub's Electron as Node, Node 24, under
- * the flags a part with `exec` and `fs.read` gets (`--permission
- * --allow-child-process --allow-fs-read=…`), on this machine and over the
- * runtime contract's fake ssh (`runtime/fakeSsh.fixture.ts`: an `ssh` that
- * runs the command here, in the login environment it reads there).
+ * `std/exec` and `std/watch` where a `machine` part runs them: bundled with a
+ * part (`stdProbe.ts`) and run by DevHub's Electron as Node, under the flags a
+ * part with `exec` and `fs.read` gets, on this machine and over the runtime
+ * contract's fake ssh (`runtime/fakeSsh.fixture.ts`).
  *
- * What it holds: a missing program's sentence, the place's environment,
- * cancellation, a settled burst, and a path the part may not read refused
- * by name rather than polled into nothing. (A poll where the watch gives
- * nothing is `stdWatch.test.ts`'s: no file system here misbehaves on cue.)
+ * A poll where the watch gives nothing is `stdWatch.test.ts`'s: no file system
+ * here misbehaves on cue.
  */
 
 import {
@@ -19,25 +15,17 @@ import {
 } from "../../src/main/runtime/sshRuntime.testKit.js";
 import { git } from "../../src/model/git.testKit";
 import { execFileSync } from "node:child_process";
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  realpath,
-  rm,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { runtimeUnavailable } from "../../src/model/runtimeMissing";
 import type { MachineNames } from "../../src/model/machineName";
-import { makeSocketDir } from "../../src/model/scratch.testKit";
 import { FAKE_SSH } from "../../src/main/runtime/fakeSsh.fixture";
 import { APP_ROOT } from "../../src/main/shell/appRoot";
 import { OperationDeadline } from "../../src/main/terminal/command";
 import { CancellationToken } from "../../src/main/terminal/ports";
+import { makeSocketDir, makeTempDir } from "../../src/model/temp.testKit.js";
 
 const HOST = "build-box.example.com";
 
@@ -47,9 +35,8 @@ let electron: string;
 let sockets: string;
 
 beforeAll(async () => {
-  // Canonical: on a Mac tmpdir() is under /var, a symlink to /private/var.
-  scratch = await realpath(await mkdtemp(join(tmpdir(), "devhub-std-place-")));
-  sockets = makeSocketDir("stdp");
+  scratch = makeTempDir("devhub-std-place-");
+  sockets = makeSocketDir();
   await mkdir(join(scratch, "bin"));
   await writeFile(join(scratch, "bin", "ssh"), FAKE_SSH);
   await chmod(join(scratch, "bin", "ssh"), 0o700);
@@ -68,12 +55,7 @@ beforeAll(async () => {
   }).trim();
 }, 120_000);
 
-afterAll(async () => {
-  await rm(scratch, { recursive: true, force: true });
-  await rm(sockets, { recursive: true, force: true });
-});
-
-/** A folder the part may read, a linked worktree whose git directory is outside it, and a file there. */
+/** The linked worktree's git directory is outside the folder the part may read. */
 async function place(
   name: string,
 ): Promise<{ work: string; linked: string; secret: string }> {
@@ -94,7 +76,6 @@ async function place(
   return { work, linked, secret };
 }
 
-/** A machine part's Node: Electron's, with the flags `exec` and `fs.read: [work]` give. */
 function partArgv(work: string, config: object): string[] {
   return [
     electron,
@@ -139,7 +120,6 @@ function expectPart(said: Said, linked: string, machine: MachineNames): void {
     }).message,
   });
   expect(said.environment).toBe("the place's");
-  // A program written in Node is not held to the part's flags; the part is.
   expect(said.nodeProgram).toEqual(["none", "--no-warnings"]);
   expect(said.part).toBe("ERR_ACCESS_DENIED");
   expect(said.equals).toBe("one");

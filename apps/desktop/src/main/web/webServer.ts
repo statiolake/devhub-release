@@ -1,20 +1,9 @@
 /**
- * DevHub for a phone (`docs/web-ui.md`): a small HTTP server on this
- * machine's loopback and Tailscale addresses (`webAddresses.ts`), a listener
- * on each, serving DevHub's own renderer as one page (`web.html`, built
- * with the window's pages) and carrying the bridge calls that page makes —
- * `POST /api/call`, those a phone may make (`webCalls.ts`) — and the states
- * a phone hears of what the window's pages do, on one server-sent-events
- * stream per open page (`GET /api/events`).
+ * DevHub for a phone (`docs/web-ui.md`): the HTTP server of its page, its calls
+ * and its stream.
  *
- * Who may ask: a phone signed in (`webSessions.ts`) — it read a one-time
- * code from a QR code DevHub's own window showed, and holds the two secrets it
- * got for it, one in the `devhub_web` cookie and one in the page, which says it
- * in a header (`PAGE_SECRET`). The page's files carry no data and
- * are served to anyone, so that it can say how to sign in. A request whose
- * `Host` is a name that is not a Tailscale name, `localhost` or an address is
- * refused (a page on the web must not reach this one by pointing its own
- * name at it), and so is a POST from another origin.
+ * Who may ask: a phone signed in (`webSessions.ts`). The page's files carry no
+ * data and are served to anyone, so that it can say how to sign in.
  */
 
 import { isRecord } from "../../model/record.js";
@@ -58,6 +47,7 @@ import {
 	wireParse,
 	wireStringify,
 	streamFrame,
+	versionsHeard,
 	PAGE_OF_ANOTHER_BUILD,
 	SCAN_ANOTHER_CODE,
 } from "../../ipc/webWire.js";
@@ -96,12 +86,11 @@ import { servedPath } from "../servedPath.js";
 import { isAddress, isTailscaleName } from "../../model/webHost.js";
 import type { stateNow, onPhoneState } from "../pageStates.js";
 
-/** Where the server answers now. */
 export interface WebListening {
 	readonly port: number;
-	/** The addresses it listens on, in the order they were asked for. */
+	/** In the order they were asked for. */
 	readonly addresses: readonly string[];
-	/** Those it should listen on and could not, and why; each is tried again. */
+	/** Those it could not listen on, and why; each is tried again. */
 	readonly failures: readonly {
 		readonly address: string;
 		readonly reason: string;
@@ -116,34 +105,23 @@ export interface WebServer {
 const COOKIE = "devhub_web";
 /** A sign-in's body: a code, before anyone is known. */
 const SIGNIN_BODY_BYTES = 4 * 1024;
-/**
- * A call's body, from a phone signed in: room for the pictures a message
- * carries (a phone's photo is megabytes, and base64 a third more) and a
- * deck's slides saved on the desktop.
- */
+/** From a phone signed in. Its photo is megabytes, and base64 a third more. */
 const CALL_BODY_BYTES = 48 * 1024 * 1024;
 /** How long a sign-in, or a sign-out, may take to say what it asks. */
 const SHORT_BODY_MS = 30_000;
-/**
- * How often the machine's addresses are read again: Tailscale comes up, goes
- * down and changes its address while DevHub runs, and Node tells of none.
- */
+/** How often the machine's addresses are read again: Node tells of no change. */
 export const RECHECK_MS = 5_000;
 /** The characters of a state's version: enough of its hash to be of no other. */
 const VERSION_LENGTH = 16;
-/** What a stream's socket may hold before pushes wait (`sseWriter.ts`). */
 const STREAM_CAP_BYTES = 1024 * 1024;
-/** How long a stream may stay congested with no drain before it is closed. */
 const STREAM_STUCK_MS = 60_000;
-/** TCP keepalive on a stream's socket: a vanished phone is found. */
+/** A phone that vanished is found by TCP, its stream not left open for minutes. */
 const KEEPALIVE_MS = 30_000;
 
 /**
- * What the page may load: its own scripts and workers, its own fonts,
- * pictures of its own or from https (a message's picture by its address,
- * as the window draws it), connections to itself only. Inline styles are allowed: the
- * palette is written into the page, and the conversation's renderers
- * (diagrams, highlighting) insert styles of their own.
+ * What the page may load. A picture may come by https: a message's, by its
+ * address, as the window draws it. `docs/web-ui.md`, "Authentication and
+ * exposure", says why inline styles are allowed.
  */
 const CSP =
 	"default-src 'none'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -165,8 +143,9 @@ const PAGE_FILES: ReadonlySet<string> = new Set([
 
 /**
  * A name a request may carry in `Host`: `localhost`, an address (v4 or v6
- * literal), or a MagicDNS name (`*.ts.net`) — not any other name, which is
- * how a page elsewhere would reach this one through DNS rebinding.
+ * literal), or a name Tailscale gives a machine (`isTailscaleName`) — not any
+ * other name, which is how a page elsewhere would reach this one through DNS
+ * rebinding.
  */
 export function hostAllowed(hostHeader: string | undefined): boolean {
 	if (hostHeader === undefined || hostHeader === "") return false;
@@ -249,7 +228,7 @@ const headersOf = (type: string) => ({
 	"content-security-policy": CSP,
 });
 
-/** What a call is answered: its value compressed as the browser takes it, a refusal as it is. */
+/** Only a call's value is compressed: a refusal goes as it is. */
 async function sendReply(
 	request: IncomingMessage,
 	response: ServerResponse,
@@ -323,9 +302,8 @@ function record(value: unknown): Record<string, unknown> {
 	return value;
 }
 
-/** One open page's stream: where its pushes go, and what it attached. */
 interface Stream extends PhoneStream {
-	/** `key`: what a newer one supersedes (`SseWriter`); absent, it must arrive. */
+	/** Without `key`, it must arrive (`SseWriter`). */
 	send(channel: string, payloadJson: string, key?: string): void;
 	/** Say how a state stands, unless the page has it so. */
 	state(said: StateSaid): void;
@@ -352,10 +330,9 @@ interface Context
 }
 
 /**
- * The page, for any address that is not the API's or a file's: every pane
- * has an address of its own (`src/web/router.ts`), and each is the same
- * document. Written as the window's pages are served, wearing the palette;
- * its files are asked for from the root, whatever the address's depth.
+ * For any address that is not the API's or a file's: every pane has one of its
+ * own (`src/web/router.ts`), and each is the same document. Its files are asked
+ * for from the root, whatever the address's depth.
  */
 async function sendPage(
 	request: IncomingMessage,
@@ -376,7 +353,6 @@ async function sendPage(
 	);
 }
 
-/** The page or one of its files, compressed and as the browser may keep it (`webFiles.ts`). */
 async function sendKept(
 	request: IncomingMessage,
 	response: ServerResponse,
@@ -398,7 +374,7 @@ async function sendKept(
 	response.end(answer.body);
 }
 
-/** One of the page's built files, from the build's own directory only. */
+/** From the build's own directory only. */
 async function sendFile(
 	request: IncomingMessage,
 	response: ServerResponse,
@@ -456,6 +432,7 @@ async function route(
 			`${PAGE_OF_ANOTHER_BUILD}ここからの操作は受け付けられず、表示も更新されません。ページを再読み込みして、行った操作の結果を確かめてください。`,
 		);
 
+	// No form or script of another site sends a call with the phone's cookie.
 	if (method === "POST") {
 		const origin = request.headers.origin;
 		if (origin !== undefined) {
@@ -476,7 +453,6 @@ async function route(
 		}
 	}
 
-	// The code a QR code in DevHub's window carried: once, for a session.
 	if (method === "POST" && path === SIGN_IN_AT) {
 		const body = record(
 			await readJson(request, SIGNIN_BODY_BYTES, SHORT_BODY_MS),
@@ -531,7 +507,7 @@ async function route(
 		return;
 	}
 	if (method === "GET" && path === EVENTS_AT) {
-		const has = url.searchParams.get(STREAM_HAS)?.split(",") ?? [];
+		const has = versionsHeard(url.searchParams.get(STREAM_HAS));
 		context.openStream(request, response, session.id, new Set(has));
 		return;
 	}
@@ -566,7 +542,6 @@ async function route(
 	throw notFound();
 }
 
-/** One call, run: its value, or why it was refused or failed, as it is answered. */
 async function runCall(
 	context: Context,
 	session: WebSessionId,
@@ -584,7 +559,6 @@ async function runCall(
 				return stream;
 			}),
 		);
-		// The page is answered what a window is: nothing is not `null`.
 		const answer: CallAnswerWire = {
 			...(value === undefined ? { state: "nothing" as const } : { value }),
 			...(asks.length === 0 ? {} : { asks }),
@@ -595,7 +569,6 @@ async function runCall(
 	}
 }
 
-/** Why an address could not be listened on, in words for Settings → Phone. */
 function listenFailure(error: NodeJS.ErrnoException): string {
 	switch (error.code) {
 		case "EADDRINUSE":
@@ -609,7 +582,6 @@ function listenFailure(error: NodeJS.ErrnoException): string {
 	}
 }
 
-/** A state as the stream says it: already JSON, and which it is. */
 interface StateSaid {
 	readonly channel: string;
 	readonly json: string;
@@ -617,8 +589,8 @@ interface StateSaid {
 }
 
 /**
- * A state as the streams say it. Its version is of what it says and nothing
- * else: the page that has it needs it no more, whoever told it and when.
+ * The version is made of what the state says and nothing else, whoever told it
+ * and when.
  */
 function stateSaid(channel: string, value: unknown): StateSaid {
 	const json = wireStringify(value);
@@ -630,24 +602,18 @@ function stateSaid(channel: string, value: unknown): StateSaid {
 }
 
 export interface WebServerOptions {
-	/** The addresses to listen on now; asked again every `recheckMs`. */
+	/** Asked again every `recheckMs`. */
 	readonly addresses: () => readonly string[];
 	readonly recheckMs?: number;
 	readonly port: number;
 	readonly sessions: WebSessions;
-	/** Where the built pages are: `web.html` and its `assets/`. */
+	/** `web.html` and its `assets/`. */
 	readonly shellRoot: string;
-	/** The build of the page this DevHub is of (`pageBuild.ts`). */
 	readonly build: string;
-	/** The palette the page is served wearing, as the window's pages are. */
 	readonly palette: () => ShellPalette | undefined;
-	/** What answers a phone's calls (`phoneParts.ts`). */
 	readonly handler: PhoneHandler;
-	/** The conversations a page follows. */
 	readonly conversations: WebConversations;
-	/** How a state a phone hears stands now (`stateNow`, `main/pageStates.ts`). */
 	readonly stateNow: typeof stateNow;
-	/** Each state a phone hears, as it changed: it goes to every stream. */
 	readonly onPhoneState: typeof onPhoneState;
 	/** What failed that no page asked about: said by every page there is. */
 	readonly onPhoneFailure: (
@@ -658,19 +624,16 @@ export interface WebServerOptions {
 }
 
 /**
- * Starts the server, once its first round of listening is over. An address
- * that cannot be listened on does not stop the others: it is among
- * `listening().failures`, and is tried again.
+ * Resolves once its first round of listening is over. An address that cannot be
+ * listened on is among `listening().failures`.
  */
 export async function startWebServer(
 	options: WebServerOptions,
 ): Promise<WebServer> {
 	const streams = new Map<string, Stream>();
-	/** This run: a page of another holds what this one never said. */
 	const run = randomUUID();
 	const stopPushes = options.onPhoneState((channel, payload) => {
 		if (streams.size === 0) return;
-		// Made JSON once for every stream.
 		const said = stateSaid(channel, payload);
 		for (const stream of streams.values()) stream.state(said);
 	});
@@ -698,7 +661,6 @@ export async function startWebServer(
 			...GUARDED,
 			"x-accel-buffering": "no",
 		});
-		// A phone gone quiet is found by TCP, not left ESTABLISHED for minutes.
 		request.socket.setKeepAlive(true, KEEPALIVE_MS);
 		const id = randomUUID();
 		const writer = new SseWriter(response, {
@@ -715,7 +677,6 @@ export async function startWebServer(
 		let lastAsked: string | undefined;
 		/** Which of each state the page has: what it came with, then what it was told. */
 		const told = new Map<string, string>();
-		/** What lets go of what the page held by it. */
 		const closed: (() => void)[] = [];
 		const stream: Stream = {
 			id,
@@ -753,8 +714,6 @@ export async function startWebServer(
 		streams.set(stream.id, stream);
 		stream.onClosed(options.conversations.add(stream));
 		stream.send(STREAM_OPENED, JSON.stringify(stream.id));
-		// The page begins to listen to every state at once: each as it stands,
-		// but for those it has already (a stream lost, a phone waking).
 		for (const channel of PHONE_STATES)
 			try {
 				const stands = options.stateNow(channel);
@@ -865,7 +824,6 @@ export async function startWebServer(
 		});
 	};
 
-	/** Listens on what is new among the addresses, and stops on what is gone. */
 	const follow = async () => {
 		const wanted = options.addresses();
 		for (const address of failures.keys())

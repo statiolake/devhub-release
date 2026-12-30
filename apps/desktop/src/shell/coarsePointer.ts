@@ -1,4 +1,4 @@
-/** Whether the pointer is a finger's: a touch screen, as `@media (pointer: coarse)` in a stylesheet. */
+/** Whether the pointer is a finger's. */
 export function coarsePointer(): boolean {
   return (
     typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches

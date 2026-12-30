@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The usage-limits readout at the foot of the Sidebar: nothing until a CLI has
- * reported, a slim bar per CLI that has, and the detail — a meter per window,
- * and the CLI that has not reported — in the row tooltip's lines.
- */
-
 import { tooltipLinesOf } from "../../tooltip/lines.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -25,7 +19,6 @@ const NOW = Date.UTC(2026, 8, 25, 9, 0);
 const HOUR = 60 * 60 * 1000;
 const MINUTE = 60_000;
 
-/** The readout, drawn at NOW, of these CLIs. */
 const drawLimits = (clis: UsageLimitsWire["clis"]) =>
   render(<UsageLimits limits={{ clis }} now={NOW} />);
 
@@ -62,13 +55,10 @@ describe("the usage-limits readout", () => {
     );
     expect(readout).not.toHaveTextContent("Codex");
     const claude = readout.querySelector(".sidebar-usage-cli")!;
-    // The five-hour window is the shorter: its number, its reset.
     expect(claude).toHaveTextContent("Claude12%週間枠 98%（上限にほぼ到達）");
     expect(
       (claude.querySelector(".mac-progress-bar") as HTMLElement).style.width,
     ).toBe("12%");
-    // The seven-day window is at its limit: the row wears its colour, and the
-    // caption under the bar says which window that is.
     expect(claude).toHaveAttribute("data-level", "at");
     expect(claude.querySelector(".sidebar-usage-caption")).toHaveTextContent(
       "週間枠 98%（上限にほぼ到達）",
@@ -117,8 +107,6 @@ describe("the usage-limits readout", () => {
       },
     ]);
     const readout = screen.getByRole("status");
-    // The account's week, the first of the equally long, is the row's number;
-    // the per-model one nearer its limit colours it and names itself.
     expect(readout).toHaveAccessibleName(
       "使用上限: Claude 30% 9/27 まで、週間枠（Opus） 80%（上限に接近）",
     );
@@ -258,7 +246,6 @@ describe("the usage-limits readout", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toHaveTextContent("Claude使用上限なし");
     expect(rows[0]).toHaveAttribute("data-planless", "true");
-    // No bar, and no colour: there is no limit to approach.
     expect(rows[0]!.querySelector(".sidebar-usage-track")).toBeNull();
     expect(rows[0]).not.toHaveAttribute("data-level");
     expect(tooltipLinesOf(readout)).toEqual([
@@ -332,16 +319,13 @@ describe("the usage-limits readout", () => {
     const [claude, codex] = [
       ...screen.getByRole("status").querySelectorAll(".sidebar-usage-cli"),
     ];
-    // The five-hour window has started again: empty, and faded.
     expect(claude).toHaveTextContent("Claude0%週間枠 80%（上限に接近）");
     expect(claude).toHaveAttribute("data-stale", "true");
     expect(
       (claude.querySelector(".mac-progress-bar") as HTMLElement).style.width,
     ).toBe("0%");
-    // The seven-day window still colours the row, and the caption says so.
     expect(claude).toHaveAttribute("data-level", "near");
     expect(codex).toHaveTextContent(/^Codex0%$/u);
-    // A reset window is not a warning.
     expect(codex).toHaveAttribute("data-level", "calm");
     expect(screen.getByRole("status")).toHaveAccessibleName(
       "使用上限: Claude 0% リセット済み、週間枠 80%（上限に接近）、Codex 0% リセット済み",
@@ -377,7 +361,6 @@ describe("the usage-limits readout", () => {
         .getByRole("status")
         .querySelector(".sidebar-usage-cli")!;
       const level = row.getAttribute("data-level");
-      // Its own window is the reason: nothing to caption.
       expect(row.querySelector(".sidebar-usage-caption")).toBeNull();
       cleanup();
       return level;
@@ -387,8 +370,7 @@ describe("the usage-limits readout", () => {
 
   it("gives every row's bar the same box, however long the words beside it", () => {
     // jsdom lays nothing out, so the stylesheet is applied and each bar's
-    // placement read back: one grid for the readout, every row a subgrid of
-    // it, every bar in the same column of it, the words in their own.
+    // placement read back.
     const style = document.createElement("style");
     style.textContent = readSheet("src/shell/styles/shell.css");
     document.head.append(style);
@@ -453,7 +435,6 @@ describe("the usage-limits readout", () => {
         );
       expect(columns(".sidebar-usage-name")).toEqual(["1", "1"]);
       expect(columns(".sidebar-usage-value")).toEqual(["3", "3"]);
-      // The caption is under the bar, from its left edge to the row's end.
       expect(columns(".sidebar-usage-caption")).toEqual(["2 / -1"]);
     } finally {
       style.remove();

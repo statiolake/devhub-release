@@ -34,8 +34,8 @@ it("says which files were set aside, what is kept, and what the next start ends"
 	expect(said?.summary).toContain("空の状態で起動しました");
 	for (const path of [...aside, `${STATE} に置いて`])
 		expect(said?.detail).toContain(path);
-	// A task's agent is known by its earlier id, and its left session is
-	// ended first; one of no task is not, and would run twice.
+	// A task's agent is known by its earlier id, and its left session is ended
+	// first; one of no task would run twice.
 	expect(said?.detail).toContain(
 		"タスクのエージェントは、会話を再開すると、残っているセッションを先に終了します",
 	);
@@ -106,10 +106,10 @@ it("says what of a file did not read, once each, and where the file is kept", ()
 	expect(entries?.detail).toContain(
 		"除いたもの: エージェント「Codex」（2 か所）。",
 	);
-	// Said of Agents alone: a history's entry or a pair of metadata left out
-	// ends nothing.
+	// Of Agents alone: a history's entry or a pair of metadata left out ends
+	// nothing.
 	expect(entries?.detail).toContain("除いたエージェント（");
 	expect(entries?.detail).toContain("次に起動すると、それらは終了し");
-	// It is one notice: the file did read.
+	// The file did read.
 	expect(stateUnread(loaded, STATE)).toBeUndefined();
 });

@@ -1,5 +1,3 @@
-/** `:[range]diffget`: the git changes the lines touch, put back (`actions/change.ts`). */
-
 import { putBackIn } from "../../actions/change";
 import { defineEx } from "../../registry";
 import { exSpans } from "../dispatch";

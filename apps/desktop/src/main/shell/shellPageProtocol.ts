@@ -1,13 +1,10 @@
 /**
- * DevHub's own pages have a scheme of their own: `devhub-app:`, registered as
- * privileged in the bootstrap and answered here out of one directory and
- * nowhere else, so a page of DevHub's is never a `file:` page that could
+ * DevHub's own pages have a scheme of their own, answered out of one directory
+ * and nowhere else, so a page of DevHub's is never a `file:` page that could
  * reach the rest of the disk.
  *
- * The host is an origin, not a directory: `devhub-app://shell` is DevHub's
- * documents, and `devhub-app://diagrams` the conversations' diagrams frame
- * (`shell/conversation/mermaid.ts`), served from the same directory as
- * another site, so Chromium draws it in a process of its own.
+ * The host is an origin, not a directory (`model/origins.ts`): all are served
+ * from the same one.
  */
 
 import { contentTypeOf } from "../contentTypes.js";
@@ -26,17 +23,6 @@ import { servedPath } from "../servedPath.js";
 
 export { SHELL_ORIGIN } from "../../model/origins.js";
 
-/**
- * Serve the page, already wearing the current theme.
- *
- * The palette is written into the HTML rather than fetched by the page once it
- * runs, because the point of persisting it is that the window never shows a
- * colour it is about to change: a page that asks for its palette has already
- * painted by the time the answer arrives. Every page this scheme serves gets
- * it — the window's document, the Settings, Task Manager and Token Manager
- * windows and the diagrams frame are one bundle with an entry apiece, and
- * every one of them is DevHub chrome.
- */
 export function registerShellPageProtocol(
 	root: string,
 	palette: () => ShellPalette | undefined,
@@ -45,8 +31,8 @@ export function registerShellPageProtocol(
 		const url = new URL(request.url);
 		const path = servedPath(root, url.pathname);
 		if (path === undefined) {
-			// Not a mistake to route around: something asked this scheme for a
-			// file outside the page's own directory.
+			// Something asked for a file outside the page's own directory: not a mistake
+			// to route around.
 			throw new Error(
 				`${PAGE_SCHEME}: refused ${request.url} — outside the App Shell page directory`,
 			);
@@ -70,23 +56,15 @@ export function registerShellPageProtocol(
 }
 
 /**
- * The page with the window's chrome geometry in it, and the palette when there
- * is one.
+ * The page with the window's chrome geometry in it (`chromeVariables`), and the
+ * palette when there is one, so that the window never shows a colour it is
+ * about to change. Without a palette the page keeps the tokens' own light and
+ * dark defaults.
  *
- * The geometry is always written. It is how tall the title bar is and how far
- * the traffic lights reach — numbers main owns (`windowLayout.ts`) because the
- * window is placed from them, and that the page's stylesheets read and never
- * declare. A page served without them would lay its bar out at no height at
- * all, so a page this cannot write into is an error, not a page left alone.
- *
- * With no palette, the page keeps the tokens' own light/dark defaults.
- *
- * `data-window-material` is the switch `tokens.css` and `shell.css` already
- * carry: the shell's Sidebar and titlebar are transparent so the window's
- * NSVisualEffectView shows through them, and a material follows the *system*
- * appearance, which a themed shell must not. So a themed window has no
- * material and the same chrome is painted from `--chrome` instead — which is
- * what those rules were written for.
+ * `data-window-material`: the Sidebar and the title bar are transparent for the
+ * window's NSVisualEffectView, whose material follows the *system* appearance.
+ * A themed shell must not, so it has no material, and `tokens.css` and
+ * `shell.css` paint the same chrome from `--chrome`.
  */
 export function served(
 	html: string,
@@ -95,10 +73,9 @@ export function served(
 	const root = "<html ";
 	const head = "</head>";
 	if (!html.includes(root) || !html.includes(head)) {
-		// The page is built by Vite from one `index.html` in this repo. If it
-		// no longer has a root element or a head, the build changed and this
-		// injection is silently doing nothing — which would show up as a window
-		// with no title bar and the wrong colour, and nowhere else.
+		// The page is built from one `index.html`. Without a root element or a head
+		// the geometry goes nowhere, and all that shows is a window with no title bar
+		// and the wrong colour.
 		throw new Error(
 			`${PAGE_SCHEME}: the App Shell page has no <html> or </head> to write into`,
 		);
@@ -115,7 +92,6 @@ export function served(
 		);
 }
 
-/** `chromeVariables` as the root rule a page's `<head>` carries. */
 export function chromeStyleSheet(): string {
 	return rootRule(chromeVariables());
 }

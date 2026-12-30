@@ -8,8 +8,7 @@
  * LSP's `textDocument` client capabilities, synchronisation and diagnostics
  * aside. A switched-off one is left out of the capabilities the server is
  * told, and DevHub never asks it of that server; several DevHub asks of no
- * server yet (`inlayHint`, `codeLens`, `documentHighlight`, …), which are
- * off already and stay off when DevHub has them.
+ * server yet (`docs/language-servers.md`), which are off already.
  */
 export const LSP_CLIENT_FEATURES = [
   "callHierarchy",
@@ -46,10 +45,13 @@ export type LspClientFeature = (typeof LSP_CLIENT_FEATURES)[number];
 
 /**
  * Whether `text` is a glob of LSP's (`extensionHost/lsp/glob.ts`), not a name
- * as it is: it holds one of the characters that begin a pattern, `*?[{`. A
- * `root_markers` entry that is one (`*.csproj`) is one name, matched against
- * a directory's entries.
+ * as it is.
  */
 export function isGlob(text: string): boolean {
   return /[*?[{]/u.test(text);
 }
+
+export const packageSaid = (
+  name: string,
+  version: string | undefined,
+): string => (version === undefined ? name : `${name} ${version}`);

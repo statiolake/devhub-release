@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { findUrls, isUrlChar } from "./urlText.js";
 
-/** The text, and the URLs found in it as written (and opened, when not). */
+/** The URLs as written, and as opened where that is something else. */
 const CORPUS: readonly (readonly [
   string,
   readonly (string | [string, string])[],

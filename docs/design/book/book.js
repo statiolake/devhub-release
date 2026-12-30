@@ -39,44 +39,45 @@
   }
 
   /* ---------------------------------------------------------- contents */
+  /** Every page by its group: its file, its name, and what the index says of it. */
   const PAGES = [
     ["Start", [["index.html", "Contents"]]],
     [
       "Foundations",
       [
-        ["surfaces.html", "Surfaces and separation"],
-        ["space.html", "Space, grid and heights"],
-        ["type-colour.html", "Type, colour and states"],
-        ["content.html", "Content"],
+        ["surfaces.html", "Surfaces and separation", "The grounds, and what parts two things."],
+        ["space.html", "Space and shape", "The two alignment lines, and the corners."],
+        ["type-colour.html", "Type, colour and states", "The type sizes, the colours, every state on every component."],
+        ["content.html", "Content", "What a surface says: necessary and sufficient."],
       ],
     ],
     [
       "Components",
       [
-        ["tabs.html", "Tab strip and tab"],
-        ["sidebar.html", "Sidebar and rows"],
-        ["panes.html", "Panes, gaps, handle"],
-        ["bars.html", "Title bar"],
-        ["statusbar.html", "Status bar"],
-        ["pickers.html", "Picker, command line, completion"],
-        ["notices.html", "Notices and dialogs"],
-        ["controls.html", "Controls, menus, tooltips"],
-        ["residents.html", "Terminal, Editor, Agent, browser"],
-        ["settings.html", "Settings and the phone"],
+        ["tabs.html", "Tab strip and tab", "A switcher on the chrome."],
+        ["sidebar.html", "Sidebar and rows", "The one row; sections, marks, badges."],
+        ["panes.html", "Panes, gaps, handle", "Cards, the gap, the handle, stacks, shared pages, zoom."],
+        ["bars.html", "Title bar", "The frame’s top edge."],
+        ["statusbar.html", "Status bar", "One bar for the window: the items of the page that has the keys."],
+        ["pickers.html", "Picker, command line, completion", "With a preview, a question, a history, completions."],
+        ["notices.html", "Notices and dialogs", "Said once, out of the way."],
+        ["controls.html", "Controls, menus, tooltips", "Buttons, fields, menus, empty states."],
+        ["residents.html", "Terminal, Editor, Agent, browser", "What a pane shows."],
+        ["settings.html", "Settings", "A window of its own."],
       ],
     ],
     [
       "Compositions",
       [
-        ["window-tabs.html", "One pane"],
-        ["window-splits.html", "Splits, three deep"],
-        ["window-zoomed.html", "A zoomed pane"],
-        ["motion.html", "Motion, played"],
-        ["window-browser.html", "A browser page"],
-        ["window-picker.html", "A picker over the window"],
-        ["window-notice.html", "A notice and a question"],
-        ["window-narrow.html", "A narrow window"],
-        ["window-locked.html", "A locked tab"],
+        ["window-tabs.html", "One pane", "A terminal alone."],
+        ["window-splits.html", "Splits, three deep", "Five panes, a stack and a shared page."],
+        ["window-zoomed.html", "A zoomed pane", "One pane with the whole body."],
+        ["motion.html", "Motion, played", "The main changes, to be watched."],
+        ["window-browser.html", "A browser page", "Web tabs inside the pane."],
+        ["window-picker.html", "A picker over the window", "The palette."],
+        ["window-notice.html", "A notice and a question", ""],
+        ["window-narrow.html", "A narrow window", "The Sidebar folded to the rail."],
+        ["window-locked.html", "A locked tab", "The Orchestrator’s first tab."],
       ],
     ],
   ];
@@ -108,6 +109,16 @@
         )
         .join("") +
       `</div>`;
+    for (const list of document.querySelectorAll("[data-contents]"))
+      list.innerHTML = PAGES.filter(([group]) =>
+        list.dataset.contents.split(" ").includes(group),
+      )
+        .flatMap(([, pages]) => pages)
+        .map(
+          ([file, name, about]) =>
+            `<a href="${file}"><b>${name}</b><span>${about}</span></a>`,
+        )
+        .join("");
     document.body.prepend(nav);
     for (const button of nav.querySelectorAll("[data-set-theme]"))
       button.addEventListener("click", () => setTheme(button.dataset.setTheme));

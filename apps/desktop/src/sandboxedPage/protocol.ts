@@ -1,6 +1,6 @@
 /**
- * The one channel into a sandboxed page (`main/sandboxedPage.ts`): what main
- * posts there, with its ports, the page hears as a `message` of its window.
+ * The one channel into a sandboxed page: what main posts there, with its ports,
+ * the page hears as a `message` of its window.
  *
  * Pure.
  */

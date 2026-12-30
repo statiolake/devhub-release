@@ -1,27 +1,6 @@
 /**
- * The row of answers under a question (`docs/design-language.md`, "The
- * order of answers"): the one place that orders them. A surface that asks
- * hands each answer by its role and never by its place, so the order is the
- * same wherever DevHub asks.
- *
- * In a row the answers end at the trailing edge: the answer that goes on
- * (`default`) last, Cancel directly before it, a second answer
- * (`alternative`) before Cancel, and an answer that destroys before them
- * all, apart from where Return lands. Where there is no `default` (another
- * answer destroys) Cancel is last, and is what Return takes. A surface with
- * several other ways on (an escalation's options beside the recommended
- * one) hands them as `alternative` together; they keep their own order.
- *
- * What an extension contributes to the surface (`contribution`: a task's
- * entries, review-relay's 差分を開く) is not an answer to the question: in a
- * row it stands at the leading edge and the answers at the trailing edge, one
- * row with the space between, so the two read apart; in a column it comes
- * last.
- *
- * A row never leaves its surface. When the answers do not fit on one line
- * they stand in a column at the surface's width, the default on top and
- * Cancel last; only then, and only when a label is still wider than the
- * surface, is it cut with an ellipsis.
+ * The row of answers under a question (`docs/design-language.md`, "The order of
+ * answers").
  */
 
 import { onResize } from "../../onResize";
@@ -38,9 +17,8 @@ import {
 export type AnswerRole = (typeof ANSWER_ROW)[number];
 
 /**
- * The role of a question's row at `index`, the first being the asker's own
- * way on: one that refuses is Cancel (`refuses`; an Agent's own choice says
- * the same as its tone, `deny`), and any other a second way on.
+ * The role of a question's row at `index`, the first being the asker's own way
+ * on. An Agent's own choice says `refuses` as its tone, `deny`.
  */
 export function answerRole(
   refuses: boolean,
@@ -50,17 +28,15 @@ export function answerRole(
   return index === 0 ? "default" : "alternative";
 }
 
-/** How an answer's button is drawn, by its role: the one that goes on is the primary. */
 export function answerKind(role: AnswerRole): "primary" | undefined {
   return role === "default" ? "primary" : undefined;
 }
 
-/** The digit that gives the answer, or picks the option, at `index` of its question; past the ninth there is none. */
+/** Past the ninth there is none. */
 export function answerDigit(index: number): number | undefined {
   return index < 9 ? index + 1 : undefined;
 }
 
-/** Whether `key` is one of those digits. */
 export function isAnswerDigit(key: string): boolean {
   return /^[1-9]$/u.test(key);
 }
@@ -107,14 +83,13 @@ function overflows(row: HTMLElement): boolean {
   );
 }
 
-/** One role's button, or the alternatives' buttons in their own order. */
 export type AnswerButtons =
   | ReactElement
   | readonly ReactElement[]
   | null
   | undefined;
 
-/** The leading group of a row: its own box, so the answers can stand apart from it. */
+/** Its own box, so the answers can stand apart from it. */
 function ContributionGroup({
   children,
 }: {
@@ -131,7 +106,6 @@ export function AnswerRow({
   ...rest
 }: {
   readonly className?: string;
-  /** Each answer's button, by its role. */
   readonly by: Partial<Record<AnswerRole, AnswerButtons>>;
 } & Omit<HTMLAttributes<HTMLDivElement>, "className" | "children">): ReactNode {
   const row = useRef<HTMLDivElement>(null);
@@ -172,11 +146,7 @@ export function AnswerRow({
   );
 }
 
-/**
- * A question's rows drawn, each under its role (`answerRole`): `draw` is
- * handed the row, the role it has and its place among the rows. `first` is
- * the place of the first of them, when others stand before them.
- */
+/** `first` is the place of the first of `rows`, when others stand before them. */
 export function answersByRole<Row>(
   rows: readonly Row[],
   refuses: (row: Row) => boolean,

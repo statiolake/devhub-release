@@ -1,8 +1,3 @@
-/**
- * A failure about one Agent, as its page's notice says it: its words, and
- * the remedies it offers, which main carries out (`answerAgentFailure`).
- */
-
 import { aWorkspaceId, anAgentId, anAgentProfileId } from "./ids.testKit.js";
 import { agentRow } from "../ipc/appShell.testKit.js";
 import { agentProfileId } from "./ids.js";

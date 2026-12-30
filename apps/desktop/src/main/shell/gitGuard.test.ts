@@ -1,6 +1,6 @@
 /**
- * In a folder nobody trusted, no program its repository names is started by
- * DevHub's git. Every one named here only leaves a file behind.
+ * A folder nobody trusted, and what its repository names to be run. Every
+ * program here only leaves a file behind.
  */
 
 import { access, mkdir, readdir, rm, writeFile } from "node:fs/promises";
@@ -333,11 +333,7 @@ describe("what is the person's own", () => {
 });
 
 describe("the keys git has", () => {
-	/**
-	 * Git's own list of what is configured, held against ours: a key that
-	 * sounds as if it named a program is switched off, or is here with why it
-	 * need not be.
-	 */
+	/** Git's own list of what is configured, held against ours. */
 	it("each that names a program is switched off, or known not to matter", async () => {
 		const NOT_OURS =
 			/^(?:advice|color|column|browser|man|instaweb|help|difftool|mergetool|guitool|sendemail|gitcvs|receive|fsck|notes|rebase|clean|commit|completion|uploadpackfilter|uploadarchive|pack|clone|http)\.|^diff\.(?:guitool|tool)|^merge\.(?:guitool|tool)|\.(?:wordRegex|xfuncname|binary|cachetextconv|name|recursive|proxy|proxyAuthMethod|useHttpPath)$/u;

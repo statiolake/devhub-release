@@ -48,7 +48,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import minimist from "minimist";
 import { terminalOrigin } from "../harness/app.mjs";
-import { askTarget, cdp, originOf, windowOf } from "../harness/drive.mjs";
+import { askTarget, originOf, windowOf } from "../harness/drive.mjs";
 import { median } from "../../src/model/median.ts";
 
 const argv = minimist(process.argv.slice(2), {
@@ -59,7 +59,7 @@ const argv = minimist(process.argv.slice(2), {
 const root = resolve(String(argv._[0] ?? ""));
 const state = JSON.parse(readFileSync(join(root, "state.json"), "utf8"));
 const work = join(state.paths.home, "work");
-const { targets, drawn } = windowOf(state.port);
+const { targets, drawn, browser } = windowOf(state.port);
 const now = () => performance.timeOrigin + performance.now();
 
 // The app's display, read from its own environment: never the person's.
@@ -79,8 +79,8 @@ const devhub = (args, cwd = state.paths.home) =>
     timeout: 60_000,
   }).toString();
 
-// A local site for the browser: five pages of a few hundred rows, linking
-// to each other in the same tab and in a new one.
+// Five pages of a few hundred rows, linking to each other in the same tab and
+// in a new one.
 const site = createServer((req, res) => {
   const n = Number(/page(\d)/u.exec(req.url ?? "")?.[1] ?? 0);
   const rows = Array.from(
@@ -131,8 +131,8 @@ const sampler = (frames) => `(() => {
   return true;
 })()`;
 
-// --renders: a DevTools hook that counts, per commit, the components that
-// rendered (a fiber with PerformedWork), by name.
+// A DevTools hook that counts, per commit, the components that rendered (a
+// fiber with PerformedWork), by name.
 const RENDER_HOOK = `(() => {
   const counts = (window.__renders = { commits: 0, byName: {}, props: {} });
   const name = (f) => { const t = f.type; return typeof t === "function" ? (t.displayName || t.name || "?") : typeof t === "object" && t !== null ? (t.displayName || (t.type && (t.type.displayName || t.type.name)) || (t.render && (t.render.displayName || t.render.name)) || "?") : null; };
@@ -164,7 +164,7 @@ if (argv.renders) {
 const BUSY =
   "exec 9< <(sleep infinity); i=0; while :; do i=$((i+1)); printf '%(%T)T [info] request %d GET /api/items?page=%d 200 %dms\\n' -1 $i $((i%50)) $((i%300)); [ $((i%5)) = 0 ] && printf '\\033[33mwarn\\033[0m slow query took %dms\\n' $((i%900)); read -t 0.1 -u 9; done";
 
-/** The Workspaces this run uses, made once; beta's browser on this run's site. */
+/** Made once; beta's browser is on this run's site. */
 async function setUp() {
   const listed = devhub(["--tell", "workspace", "list"]);
   if (listed.includes(join(work, "delta"))) {
@@ -211,7 +211,6 @@ async function setUp() {
     execFileSync("mkdir", ["-p", join(work, name)]);
     devhub([join(work, name)], join(work, name));
     await sleep(600);
-    // --busy: its terminal prints a log as a dev server or a build does.
     devhub(
       [
         "--tell",
@@ -236,13 +235,12 @@ async function setUp() {
   await sleep(1000);
   devhub(["src/ui/ui0.ts"], join(work, "alpha"));
   await sleep(1500);
-  // beta's browser on the local site: its address typed as a person would.
   devhub([join(work, "beta")], join(work, "beta"));
   await sleep(1500);
   await browseTo(`${siteUrl}/page0.html`);
 }
 
-/** The blank browser on screen goes to `url`, its address typed as a person would. */
+/** Its address is typed as a person would. */
 async function browseTo(url) {
   click(await centre(".browser-address input"));
   await sleep(200);
@@ -261,11 +259,6 @@ await page.evaluate(sampler(!argv.cost));
 await sleep(1000);
 
 const settledWithin = 1500;
-/**
- * Runs `act` (the input) and reads the frames after it: first change,
- * last change within `settledWithin`, the worst frame gap until then, and
- * the document's Event Timing of it.
- */
 async function measure(act) {
   await sleep(150);
   const before = await metrics();
@@ -273,8 +266,7 @@ async function measure(act) {
   await act();
   await sleep(settledWithin + 300);
   const after = await metrics();
-  // The document's thread over the move and the settling after it: its
-  // tasks, scripts, style and layout (CDP's counters, no tracing's cost).
+  // CDP's counters: no tracing's cost.
   const thread = {};
   for (const [k, name] of [
     ["TaskDuration", "task"],
@@ -309,7 +301,6 @@ async function metrics() {
   );
 }
 
-/** The centre of the first element on screen that `selector` and `filter` find. */
 async function centre(selector, filter = "true") {
   const at = await page.evaluate(
     `(() => { const e = ${laidOut(selector)}.find((el) => ${filter}); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)]; })()`,
@@ -325,17 +316,16 @@ const workspaceRow = (name) =>
     ".sidebar-context-button",
     `el.textContent.trim() === ${JSON.stringify(name)}`,
   );
-/** `Cmd+Q` then `key`: timed from `key`, as the prefix is only a prefix. */
+/** Timed from `key`, as the prefix is only a prefix. */
 const chord = async (key) => {
   x("key", "super+q");
   await sleep(100);
   return measure(() => x("key", "--delay", "0", key));
 };
 
-/** A guest's link, in the window's coordinates. */
+/** In the window's coordinates. */
 async function guestLink(id) {
-  // The page shown is the site's page that is visible (a tab's view, laid
-  // to the shown slot); the slot is where it is in the window.
+  // The slot is where the page is in the window.
   const guest = await shownGuest();
   const slot = await page.evaluate(
     `(() => { const w = [...document.querySelectorAll(".browser-page-slot")].find((v) => v.closest("[data-hidden]") === null); if (!w) return null; const b = w.getBoundingClientRect(); return [b.left, b.top]; })()`,
@@ -349,9 +339,8 @@ async function guestLink(id) {
   return [Math.round(slot[0] + at[0]), Math.round(slot[1] + at[1])];
 }
 
-// In each of the site's pages: the frames it draws (only while it is shown:
-// a page not shown draws none), so a page coming on screen is timed by its
-// own first frame, not by the document's.
+// A page draws frames only while it is shown, so one coming on screen is timed
+// by its own first frame, not by the document's.
 const GUEST_FRAMES = `(() => { if (window.__frames) return true; const f = (window.__frames = []); const loop = () => requestAnimationFrame((t) => { f.push(performance.timeOrigin + t); if (f.length > 600) f.splice(0, 300); loop(); }); loop(); return true; })()`;
 const siteGuests = async () =>
   (await targets()).filter(
@@ -361,7 +350,7 @@ async function watchGuests() {
   for (const guest of await siteGuests())
     await askTarget(guest, GUEST_FRAMES).catch(() => undefined);
 }
-/** The site's page shown now: the one its own document says is visible. */
+/** The one its own document says is visible. */
 async function shownGuest() {
   for (const guest of await siteGuests())
     if (
@@ -372,9 +361,8 @@ async function shownGuest() {
       return guest;
   return undefined;
 }
-/** The shown browser page's address. */
 const shownUrl = async () => (await shownGuest())?.url ?? null;
-/** The first frame the page at `url` drew after `down`, in ms after it. */
+/** In ms after `down`. */
 async function guestFrame(url, down) {
   const guest = (await siteGuests()).find((t) => t.url === url);
   if (guest === undefined) return null;
@@ -384,11 +372,7 @@ async function guestFrame(url, down) {
   );
   return at === null ? null : at - down;
 }
-/**
- * A page loaded in place after `down`: when its request went, its answer
- * came and it first painted, in ms after `down` (Navigation and Paint
- * Timing of the guest).
- */
+/** In ms after `down` (Navigation and Paint Timing of the guest). */
 async function guestLoad(url, down) {
   const guest = (await siteGuests()).find((t) => t.url === url);
   if (guest === undefined) return null;
@@ -397,7 +381,7 @@ async function guestLoad(url, down) {
     `(() => { const n = performance.getEntriesByType("navigation")[0]; const p = performance.getEntriesByName("first-paint")[0]; const at = (v) => v === undefined ? null : performance.timeOrigin + v - ${String(down)}; return { start: at(0), fetch: at(n?.fetchStart), response: at(n?.responseEnd), paint: at(p?.startTime) }; })()`,
   );
 }
-/** Runs a move that brings the page at `url` (or the one shown after it) on screen. */
+/** `url` is the page brought on screen, where it is known before. */
 async function reveal(act, url) {
   await watchGuests();
   let down;
@@ -419,10 +403,7 @@ const record = (what, value) => {
 
 let tracing;
 if (argv.trace) {
-  const version = await (
-    await fetch(`http://127.0.0.1:${String(state.port)}/json/version`)
-  ).json();
-  tracing = await cdp(version.webSocketDebuggerUrl);
+  tracing = await browser();
   await tracing.send("Tracing.start", {
     transferMode: "ReturnAsStream",
     traceConfig: {
@@ -461,50 +442,41 @@ if (argv["main-profile"]) {
   });
 }
 
-const renders = async (what, act) => {
-  if (!argv.renders) return act();
-  await page.evaluate(
+const forgetRenders = () =>
+  page.evaluate(
     "(() => { window.__renders.commits = 0; window.__renders.byName = {}; window.__renders.props = {}; })()",
   );
+const most = (counts, many) =>
+  Object.entries(counts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, many);
+const renders = async (what, act) => {
+  if (!argv.renders) return act();
+  await forgetRenders();
   const r = await act();
   const counts = await page.evaluate("window.__renders");
   const total = Object.values(counts.byName).reduce((a, b) => a + b, 0);
-  const top = Object.entries(counts.byName)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 12);
-  const props = Object.entries(counts.props)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 8);
+  const top = most(counts.byName, 12);
+  const props = most(counts.props, 8);
   record(`${what} renders`, { commits: counts.commits, total, top, props });
   return r;
 };
 
-// The window at rest on alpha (two quiet terminals): what the document's
-// thread does when the person does nothing, over 10 s (CDP's own counters).
+// What the document's thread does when the person does nothing, over 10 s:
+// alpha's two terminals are quiet.
 click(await workspaceRow("alpha"));
 await sleep(2000);
-const metric = metrics;
-if (argv.renders)
-  await page.evaluate(
-    "(() => { window.__renders.commits = 0; window.__renders.byName = {}; window.__renders.props = {}; })()",
-  );
-const before = await metric();
+if (argv.renders) await forgetRenders();
+const before = await metrics();
 await sleep(10_000);
-const after = await metric();
+const after = await metrics();
 if (argv.renders) {
   const counts = await page.evaluate("window.__renders");
-  const top = Object.entries(counts.byName)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 12);
   console.log(
-    `at rest, 10 s: ${String(counts.commits)} commits, ${JSON.stringify(top)}`,
+    `at rest, 10 s: ${String(counts.commits)} commits, ${JSON.stringify(most(counts.byName, 12))}`,
   );
   console.log(
-    `  props that changed: ${JSON.stringify(
-      Object.entries(counts.props)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 12),
-    )}`,
+    `  props that changed: ${JSON.stringify(most(counts.props, 12))}`,
   );
 }
 const rest = {};
@@ -518,9 +490,8 @@ for (const k of [
 rest.Nodes = after.Nodes;
 rest.JSHeapUsedMB = Math.round(after.JSHeapUsedSize / 1e6);
 console.log(`at rest, document thread: ${JSON.stringify(rest)}`);
-// Where the document's elements are: by region kind, the regions shown and
-// those kept hidden apart (what is kept for Workspaces off screen,
-// `docs/window-and-pages.md`, "Pages of Workspaces not shown recently").
+// What is kept for Workspaces off screen is counted apart
+// (`docs/window-and-pages.md`, "Pages of Workspaces not shown recently").
 console.log(
   `at rest, elements by region: ${JSON.stringify(
     await page.evaluate(`(() => {
@@ -538,7 +509,6 @@ console.log(
 
 const order = ["alpha", "beta", "gamma", "delta", "alpha"];
 for (let round = 0; round < Number(argv.rounds); round += 1) {
-  // Workspaces from the Sidebar.
   for (let i = 1; i < order.length; i += 1) {
     const to = order[i];
     const row = await workspaceRow(to);
@@ -547,7 +517,7 @@ for (let round = 0; round < Number(argv.rounds); round += 1) {
       await renders(`workspace →${to}`, () => reveal(() => click(row))),
     );
   }
-  // The pane keys in delta (its one terminal has the keys).
+  // delta's one terminal has the keys.
   click(await workspaceRow("delta"));
   await sleep(600);
   record("split (Cmd+Q V)", await renders("split", () => chord("shift+v")));
@@ -560,7 +530,6 @@ for (let round = 0; round < Number(argv.rounds); round += 1) {
   record("picker Esc", await measure(() => x("key", "Escape")));
   record("command line (Cmd+Q :)", await chord("colon"));
   record("command line Esc", await measure(() => x("key", "Escape")));
-  // The browser in beta.
   click(await workspaceRow("beta"));
   await sleep(800);
   const newTab = await guestLink("newtab");
@@ -569,7 +538,6 @@ for (let round = 0; round < Number(argv.rounds); round += 1) {
     await renders("browser new tab", () => measure(() => click(newTab))),
   );
   await sleep(800);
-  // The web tabs of the pane: the first (the page the link was on) and back.
   const webTab = (title) =>
     centre(
       ".region[data-of='browser'] [data-tab]",
@@ -611,9 +579,9 @@ for (let round = 0; round < Number(argv.rounds); round += 1) {
   await sleep(500);
 }
 
-// With --extra: to a Workspace not shown recently, whose pages were
-// discarded and are made again (`main/shell/livePages.ts`), from alpha,
-// each extra once (the laps above keep alpha … delta live).
+// To a Workspace not shown recently, whose pages were discarded and are made
+// again (`main/shell/livePages.ts`), each extra once: the laps above keep alpha
+// … delta live.
 for (let i = 0; i < Math.min(Number(argv.extra), 4); i += 1) {
   click(await workspaceRow("alpha"));
   await sleep(800);
@@ -648,7 +616,6 @@ if (tracing !== undefined) {
 }
 if (profiler !== undefined) console.log(`main profile: ${await profiler}`);
 
-/** The middle of what was measured; null when nothing was. */
 const middle = (values) =>
   median(values.filter((v) => v !== null && v !== undefined)) ?? null;
 const r = (v) => (v === null ? "-" : String(Math.round(v)));

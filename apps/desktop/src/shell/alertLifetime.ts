@@ -10,33 +10,21 @@
  * same failure is not news, and an alert that returns as fast as it is closed
  * is one the person cannot get out of the way of.
  *
- * Every page that shows a failure goes by it, the App Shell and the Settings
- * window alike. A page supplies only the identity of a failure, because "the
- * same failure" is the one part that depends on what a failure *is* on that
- * page.
+ * A page supplies only the identity of a failure, because "the same failure" is
+ * the one part that depends on what a failure *is* on that page.
  */
 
 import { useCallback, useRef, useState } from "react";
 
 export interface AlertLifetime<E> {
-  /** The failure on screen, or `null`. */
   readonly alert: E | null;
-  /** Something failed. */
   readonly raise: (error: E) => void;
   /**
-   * The person started another action.
-   *
-   * The alert goes, and so does the memory of what was dismissed: a failure
-   * that is still happening is worth showing again once the person has asked
-   * for something new.
+   * The person started another action. What was dismissed is forgotten too: a
+   * failure that is still happening is worth showing again once the person has
+   * asked for something new.
    */
   readonly clear: () => void;
-  /**
-   * The person put the alert away.
-   *
-   * Records *which* failure was put away, so the source that keeps raising it
-   * cannot put it straight back.
-   */
   readonly dismiss: () => void;
 }
 

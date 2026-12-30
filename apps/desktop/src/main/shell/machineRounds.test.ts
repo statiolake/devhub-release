@@ -1,9 +1,3 @@
-/**
- * The rounds over Agents and terminals (`machineRounds.ts`): which machines
- * have one, and what a round over terminals that failed says while DevHub
- * runs and while it quits.
- */
-
 import { anOutcome } from "./operations.testKit.js";
 import { hushed } from "../../model/console.testKit.js";
 import { loopTurn } from "../../model/waiting.testKit.js";
@@ -12,7 +6,8 @@ import type { UserIntent } from "../../model/intents.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
 import { portFailure } from "../terminal/ports.js";
 import type { AgentWiring } from "./agentWiring.js";
-import { resetLifecycleForTests, shutdown } from "./lifecycle.js";
+import { resetLifecycleForTests } from "./lifecycle.js";
+import { holdShutdownIn } from "./lifecycle.testKit.js";
 import { MachineRounds } from "./machineRounds.js";
 import { PollCadence } from "./pollCadence.js";
 import type { TerminalWiring } from "./terminalWiring.js";
@@ -24,7 +19,10 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-/** Rounds over a model whose one Workspace is Scratch, on a machine whose tmux does not answer. */
+/**
+ * Over a model whose one Workspace is Scratch, on a machine whose tmux does not
+ * answer.
+ */
 function world() {
 	const asked = vi.fn(() => Promise.reject(portFailure("failed")));
 	const dispatched: UserIntent[] = [];
@@ -60,7 +58,7 @@ describe("the rounds", () => {
 		await loopTurn();
 		rounds.stop();
 		expect(asked).toHaveBeenCalledTimes(1);
-		// No Agent is on it; and a machine that did not answer changes no row.
+		// No Agent is on it.
 		expect(dispatched).toEqual([]);
 		expect(applied).toEqual([]);
 	});
@@ -69,7 +67,7 @@ describe("the rounds", () => {
 		const { rounds, dispatched } = world();
 		await rounds.reconcile(machineOfHost("example.com"));
 		expect(dispatched).toEqual([
-			{ type: "reconcile_agents", machine: machineOfHost("example.com") },
+			{ kind: "reconcile_agents", machine: machineOfHost("example.com") },
 		]);
 	});
 });
@@ -124,22 +122,7 @@ describe("a round over terminals that failed", () => {
 	it("is said and not counted against it once the quit lets go of the runtimes", async () => {
 		const said = hushed("log");
 		const errors = hushed("error");
-		let release: () => void = () => undefined;
-		const done = shutdown(
-			{
-				stopping: [],
-				stopped: [
-					{
-						name: "held",
-						run: () =>
-							new Promise<void>((resolve) => {
-								release = resolve;
-							}),
-					},
-				],
-			},
-			{ log: () => undefined, warn: () => undefined, deadlineMs: 60_000 },
-		);
+		const release = holdShutdownIn("stopped");
 		const { rounds, start } = world();
 		start();
 		await loopTurn();
@@ -148,7 +131,6 @@ describe("a round over terminals that failed", () => {
 		expect(String(said.mock.calls.at(-1)?.[0])).toContain(
 			"quit: a terminal activity round on local ended on:",
 		);
-		release();
-		await done;
+		await release();
 	});
 });

@@ -2,8 +2,12 @@
 import { linesSelected } from "../model/editorFileAt";
 import { nextMoment } from "../model/waiting.testKit";
 import { agentProfileId, type AgentId } from "../model/ids";
-import { anAgentId, aWorkspaceId } from "../model/ids.testKit";
-import { taskId, escalationId } from "../model/orchestrationIds";
+import {
+  anAgentId,
+  anEscalationId,
+  aTaskId,
+  aWorkspaceId,
+} from "../model/ids.testKit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AGENT_ACTION_CALLS } from "../ipc/agentActions";
 import { LINK_CALLS } from "../ipc/links";
@@ -27,14 +31,17 @@ import { pendingId } from "../model/conversation";
 import { waitAfterMs } from "../shell/motion";
 import { createWebBridge, type PhoneUi } from "./bridge";
 import type { Transport } from "./calls";
-import type { PushStream } from "./link";
+import { fakeStream } from "./link.testKit";
 import { createRouter } from "./router";
 import { forgetDrafts, wordsWritten } from "../shell/draftBook";
 import { holdsUnsentWords, keptDrafts } from "./unsent";
 import { bareSnapshot } from "../shell/snapshot.fixture";
 import { unasked } from "../model/fake.testKit";
 
-/** What is written to the Agent. */
+const A1 = anAgentId("00000000-0000-4000-8000-0000000000a1");
+const A2 = anAgentId("00000000-0000-4000-8000-0000000000a2");
+const A9 = anAgentId("00000000-0000-4000-8000-0000000000a9");
+
 const to = (agentId: AgentId): DraftFor => ({ kind: "agent", agentId });
 
 afterEach(() => {
@@ -52,7 +59,6 @@ const desktopSnapshot = bareSnapshot({
   workspaces: [],
 });
 
-/** What DevHub answers a pane that opens a short conversation. */
 const attached = {
   kind: "anew",
   run: "R1",
@@ -66,21 +72,21 @@ function fixture(
     readonly openOnDesktop?: boolean;
     /** The Agent DevHub selects as it carries out an intent. */
     readonly started?: string;
-    /** What the server does with a message to an Agent; answered with nothing unless given. */
+    /**
+     * These answer in place of the server, each for its own calls; without one,
+     * a call is answered at once.
+     */
     readonly send?: () => Promise<unknown>;
-    /** What it does with a draft; answered at once unless given. */
     readonly saveDraft?: (args: readonly unknown[]) => Promise<unknown>;
     readonly beginDraft?: (args: readonly unknown[]) => Promise<unknown>;
-    /** What it does with a question asked on the desktop; answered at once unless given. */
+    /** For what asks a question on the desktop. */
     readonly question?: () => Promise<unknown>;
-    /** What it does with an attach; answered at once unless given. */
     readonly attach?: () => Promise<unknown>;
   } = {},
 ) {
   window.history.replaceState(null, "", "/agents");
   const router = createRouter(window);
   const calls: { name: string; args: readonly unknown[]; to?: unknown }[] = [];
-  /** What DevHub does with each. */
   const answered = (
     name: string,
     args: readonly unknown[],
@@ -137,22 +143,7 @@ function fixture(
       return answered(name, args) as Promise<never>;
     },
   };
-  const listeners = new Map<string, (payload: unknown) => void>();
-  const reopened: (() => unknown)[] = [];
-  let streams = 1;
-  const hear: PushStream["on"] = (channel, listener) => {
-    listeners.set(channel, listener);
-    return () => listeners.delete(channel);
-  };
-  const stream: PushStream = {
-    id: () => Promise.resolve(`S${String(streams)}`),
-    on: hear,
-    onState: hear,
-    onReopened: (listener) => {
-      reopened.push(listener);
-      return () => undefined;
-    },
-  };
+  const { stream, push, reopen } = fakeStream();
   const desktop: string[] = [];
   const asked: { title: string; detail: string }[] = [];
   const menus: unknown[] = [];
@@ -187,18 +178,11 @@ function fixture(
     questions,
     asked,
     menus,
-    /** The stream says it. */
-    say: (channel: string, payload: unknown) =>
-      listeners.get(channel)?.(payload),
-    /** The stream is a new one; resolves once what it followed is read again. */
-    reopen: () => {
-      streams += 1;
-      return Promise.all(reopened.map((each) => each()));
-    },
+    say: push,
+    reopen,
   };
 }
 
-/** A pane's listener nothing is asked of. */
 const unheard = () => undefined;
 
 describe("the phone's bridge", () => {
@@ -206,13 +190,12 @@ describe("the phone's bridge", () => {
     const { bridge, router, calls, say } = fixture();
     say(PROJECTION_CALLS.onSnapshot.channel, desktopSnapshot);
     const outcome = await bridge.dispatch({
-      type: "select_context",
-      context: { kind: "agent", agentId: anAgentId("A1") },
+      kind: "select_context",
+      context: { kind: "agent", agentId: A1 },
       reason: "explicit",
     });
-    expect(router.current()).toEqual({ kind: "agent", agentId: "A1" });
+    expect(router.current()).toEqual({ kind: "agent", agentId: A1 });
     expect(calls).toEqual([]);
-    // DevHub's snapshot is handed on as it said it.
     expect(outcome.snapshot).toBe(desktopSnapshot);
   });
 
@@ -230,48 +213,48 @@ describe("the phone's bridge", () => {
         ...desktopSnapshot,
         revision,
         workspaces: [
-          { id: "W1", agents: [{ id: "A1" }] },
-          { id: "W2", agents: [{ id: "A2" }] },
+          { id: "W1", agents: [{ id: A1 }] },
+          { id: "W2", agents: [{ id: A2 }] },
         ],
       });
-    router.navigate({ kind: "agent", agentId: anAgentId("A1") });
+    router.navigate({ kind: "agent", agentId: A1 });
     expect(looks()).toEqual([]);
     arrives(5);
     arrives(6);
     expect(looks()).toEqual(["W1"]);
-    router.navigate({ kind: "agent", agentId: anAgentId("A2") });
+    router.navigate({ kind: "agent", agentId: A2 });
     expect(looks()).toEqual(["W1", "W2"]);
     router.navigate({ kind: "agents" });
-    router.navigate({ kind: "agent", agentId: anAgentId("A2") });
+    router.navigate({ kind: "agent", agentId: A2 });
     expect(looks()).toEqual(["W1", "W2", "W2"]);
   });
 
   it("sends every other intent to DevHub, as the window does", async () => {
     const { bridge, calls } = fixture();
     const intents: Parameters<typeof bridge.dispatch>[0][] = [
-      { type: "mark_agent_unread", agentId: anAgentId("A1") },
-      { type: "request_close_agent", agentId: anAgentId("A1") },
-      { type: "rename_agent", agentId: anAgentId("A1"), name: "x" },
+      { kind: "mark_agent_unread", agentId: A1 },
+      { kind: "request_close_agent", agentId: A1 },
+      { kind: "rename_agent", agentId: A1, name: "x" },
     ];
     for (const intent of intents) await bridge.dispatch(intent);
     expect(
-      calls.map((each) => (each.args[0] as { type: string }).type),
+      calls.map((each) => (each.args[0] as { kind: string }).kind),
     ).toEqual(["mark_agent_unread", "request_close_agent", "rename_agent"]);
   });
 
   it("asks a family's calls by their channel, and hears its states on the stream", async () => {
     const { bridge, calls, router, say } = fixture();
-    router.navigate({ kind: "agent", agentId: anAgentId("A1") });
-    await bridge.answerAgentFailure(anAgentId("A1"), "start_again");
-    await bridge.runAgentAction(anAgentId("A1"), "commit");
+    router.navigate({ kind: "agent", agentId: A1 });
+    await bridge.answerAgentFailure(A1, "start_again");
+    await bridge.runAgentAction(A1, "commit");
     expect(calls).toEqual([
       {
         name: AGENT_ACTION_CALLS.answerAgentFailure.channel,
-        args: ["A1", "start_again"],
+        args: [A1, "start_again"],
       },
       {
         name: AGENT_ACTION_CALLS.runAgentAction.channel,
-        args: ["A1", "commit"],
+        args: [A1, "commit"],
       },
     ]);
     const heard = vi.fn();
@@ -286,7 +269,7 @@ describe("the phone's bridge", () => {
     bridge.onModals((now) => (open = now));
     const id = await bridge.openModal({
       kind: "agent-rename",
-      agentId: anAgentId("A1"),
+      agentId: A1,
     });
     await bridge.runCommandLine("open_issue_picker");
     expect(open.map((one) => one.request.kind)).toEqual([
@@ -300,21 +283,21 @@ describe("the phone's bridge", () => {
   });
 
   it("goes to the Agent it started", async () => {
-    const { bridge, router } = fixture({ started: "A9" });
+    const { bridge, router } = fixture({ started: A9 });
     await bridge.dispatch({
-      type: "create_agent",
+      kind: "create_agent",
       workspaceId: aWorkspaceId("W"),
       profileId: agentProfileId("claude"),
     });
-    expect(router.current()).toEqual({ kind: "agent", agentId: "A9" });
+    expect(router.current()).toEqual({ kind: "agent", agentId: A9 });
   });
 
   it("runs on the desktop what the desktop shows, and says so on the phone", async () => {
     const { bridge, calls, desktop } = fixture();
-    await bridge.openCliInTerminal(anAgentId("A1"));
+    await bridge.openCliInTerminal(A1);
     await bridge.attachContainer(aWorkspaceId("W"));
     expect(calls.map((each) => [each.name, ...each.args])).toEqual([
-      [ROW_CALLS.openCliInTerminal.channel, "A1"],
+      [ROW_CALLS.openCliInTerminal.channel, A1],
       [ROW_CALLS.attachContainer.channel, "W"],
     ]);
     expect(desktop).toEqual([
@@ -331,7 +314,7 @@ describe("the phone's bridge", () => {
     [
       "タスクを削除する前に、デスクトップで確認します。",
       (bridge: ReturnType<typeof createWebBridge>) =>
-        bridge.deleteOrchestratorTask(taskId(1), false),
+        bridge.deleteOrchestratorTask(aTaskId(1), false),
     ],
     [
       "入力内容を破棄する前に、デスクトップで確認します。",
@@ -378,11 +361,7 @@ describe("the phone's bridge", () => {
 
   it("shows the file a link opens, and opens it on the desktop only when asked to", async () => {
     const yes = fixture();
-    await yes.bridge.conversation.openFile(
-      anAgentId("A1"),
-      "/w/a.ts",
-      linesSelected(3, 9),
-    );
+    await yes.bridge.conversation.openFile(A1, "/w/a.ts", linesSelected(3, 9));
     await yes.bridge.openLinkedFile(aWorkspaceId("W"), "/w/b.ts", undefined);
     expect(yes.asked.map((each) => each.detail)).toEqual([
       "/w/a.ts:3-9",
@@ -396,10 +375,10 @@ describe("the phone's bridge", () => {
       "/w/a.ts:3-9 をデスクトップのエディタで開きました。",
       "/w/b.ts をデスクトップのエディタで開きました。",
     ]);
-    // A place in it is said as the desktop's link says it.
+    // As the desktop's link says it.
     const placed = fixture();
     for (const column of [1, 5])
-      await placed.bridge.conversation.openFile(anAgentId("A1"), "/w/a.ts", {
+      await placed.bridge.conversation.openFile(A1, "/w/a.ts", {
         line: 12,
         column,
       });
@@ -415,11 +394,11 @@ describe("the phone's bridge", () => {
 
   it("reads an answer's pictures and files as the window does", async () => {
     const { bridge, calls } = fixture();
-    await bridge.conversation.resolvePaths(anAgentId("A1"), "/w", ["a.png"]);
-    await bridge.conversation.readEmbedFile(anAgentId("A1"), "/w/a.png");
-    await bridge.conversation.embedSignature(anAgentId("A1"), "/w/a.png");
+    await bridge.conversation.resolvePaths(A1, "/w", ["a.png"]);
+    await bridge.conversation.readEmbedFile(A1, "/w/a.png");
+    await bridge.conversation.embedSignature(A1, "/w/a.png");
     await bridge.conversation.send(
-      anAgentId("A1"),
+      A1,
       {
         id: pendingId("held:1"),
         text: "look",
@@ -434,12 +413,12 @@ describe("the phone's bridge", () => {
       { words: "" },
     );
     expect(calls.map((each) => [each.name, ...each.args])).toEqual([
-      [PHONE_CONVERSATION_CALLS.resolvePaths.channel, "A1", "/w", ["a.png"]],
-      [PHONE_CONVERSATION_CALLS.readEmbedFile.channel, "A1", "/w/a.png"],
-      [PHONE_CONVERSATION_CALLS.embedSignature.channel, "A1", "/w/a.png"],
+      [PHONE_CONVERSATION_CALLS.resolvePaths.channel, A1, "/w", ["a.png"]],
+      [PHONE_CONVERSATION_CALLS.readEmbedFile.channel, A1, "/w/a.png"],
+      [PHONE_CONVERSATION_CALLS.embedSignature.channel, A1, "/w/a.png"],
       [
         PHONE_CONVERSATION_CALLS.send.channel,
-        "A1",
+        A1,
         {
           id: "held:1",
           text: "look",
@@ -459,7 +438,7 @@ describe("the phone's bridge", () => {
   it("refuses an Agent's goal, saying to set it on the desktop, and asks DevHub nothing", async () => {
     const { bridge, calls } = fixture();
     await expect(
-      bridge.conversation.goal(anAgentId("A1"), { action: "clear" }),
+      bridge.conversation.goal(A1, { kind: "clear" }),
     ).rejects.toThrow(/デスクトップの DevHub で/);
     expect(calls).toEqual([]);
   });
@@ -467,7 +446,7 @@ describe("the phone's bridge", () => {
   it("refuses an Agent's loop the same way", async () => {
     const { bridge, calls } = fixture();
     await expect(
-      bridge.conversation.loop(anAgentId("A1"), { action: "stop" }),
+      bridge.conversation.loop(A1, { kind: "stop" }),
     ).rejects.toThrow(/デスクトップの DevHub で/);
     expect(calls).toEqual([]);
   });
@@ -484,22 +463,14 @@ describe("the phone's bridge", () => {
       const { bridge, calls } = fixture({
         send: () => new Promise((resolve) => answers.push(resolve)),
       });
-      const first = bridge.conversation.send(
-        anAgentId("A1"),
-        message("held:1"),
-        {
-          words: "",
-        },
-      );
-      const second = bridge.conversation.send(
-        anAgentId("A1"),
-        message("held:2"),
-        {
-          words: "",
-        },
-      );
+      const first = bridge.conversation.send(A1, message("held:1"), {
+        words: "",
+      });
+      const second = bridge.conversation.send(A1, message("held:2"), {
+        words: "",
+      });
       // Another Agent's waits for neither.
-      void bridge.conversation.send(anAgentId("A2"), message("held:3"), {
+      void bridge.conversation.send(A2, message("held:3"), {
         words: "",
       });
       await nextMoment();
@@ -516,11 +487,11 @@ describe("the phone's bridge", () => {
 
     it("may be asked for as often as it takes: DevHub knows it by its id", async () => {
       const { bridge, calls } = fixture();
-      await bridge.conversation.send(anAgentId("A1"), message("held:1"), {
+      await bridge.conversation.send(A1, message("held:1"), {
         words: "",
       });
       expect(calls.at(-1)?.to).toEqual({ repeatable: true });
-      await bridge.conversation.interrupt(anAgentId("A1"));
+      await bridge.conversation.interrupt(A1);
       expect(calls.at(-1)?.to).toBeUndefined();
     });
 
@@ -530,20 +501,12 @@ describe("the phone's bridge", () => {
         () => Promise.resolve({ revision: 9 }),
       ];
       const { bridge } = fixture({ send: () => outcomes.shift()!() });
-      const first = bridge.conversation.send(
-        anAgentId("A1"),
-        message("held:1"),
-        {
-          words: "",
-        },
-      );
-      const second = bridge.conversation.send(
-        anAgentId("A1"),
-        message("held:2"),
-        {
-          words: "",
-        },
-      );
+      const first = bridge.conversation.send(A1, message("held:1"), {
+        words: "",
+      });
+      const second = bridge.conversation.send(A1, message("held:2"), {
+        words: "",
+      });
       await expect(first).rejects.toThrow("disk full");
       expect(await second).toEqual({ revision: 9 });
     });
@@ -560,23 +523,21 @@ describe("the phone's bridge", () => {
         calls
           .filter((each) => each.name === DRAFT_CALLS.saveDraft.channel)
           .map((each) => each.args);
-      const first = bridge.saveDraft(to(anAgentId("A1")), "a");
+      const first = bridge.saveDraft(to(A1), "a");
       await nextMoment();
-      const rest = ["ab", "abc"].map((text) =>
-        bridge.saveDraft(to(anAgentId("A1")), text),
-      );
-      void bridge.saveDraft(to(anAgentId("A2")), "z");
+      const rest = ["ab", "abc"].map((text) => bridge.saveDraft(to(A1), text));
+      void bridge.saveDraft(to(A2), "z");
       await nextMoment();
       expect(told()).toEqual([
-        [to(anAgentId("A1")), "a", ""],
-        [to(anAgentId("A2")), "z", ""],
+        [to(A1), "a", ""],
+        [to(A2), "z", ""],
       ]);
       expect(calls.at(-1)?.to).toEqual({ repeatable: true });
       answers[0]?.();
       await first;
       await nextMoment();
       // With the draft it began from: the one DevHub took last.
-      expect(told().at(-1)).toEqual([to(anAgentId("A1")), "abc", "a"]);
+      expect(told().at(-1)).toEqual([to(A1), "abc", "a"]);
       answers[2]?.();
       await Promise.all(rest);
       expect(told()).toHaveLength(3);
@@ -607,12 +568,11 @@ describe("the phone's bridge", () => {
       it("leaves the desktop's, keeps its own words in the field, and says so until they are sent", async () => {
         const { main, bridge, desktop, questions } = devhub("fix");
         const { conversation } = bridge;
-        const attach = () =>
-          conversation.attach(anAgentId("A1"), unheard, unheard);
+        const attach = () => conversation.attach(A1, unheard, unheard);
         const type = (words: string) => {
           // As its field does (`useDraftReport`).
-          wordsWritten(to(anAgentId("A1")), words);
-          return bridge.saveDraft(to(anAgentId("A1")), words);
+          wordsWritten(to(A1), words);
+          return bridge.saveDraft(to(A1), words);
         };
         await attach();
         await type("fix the");
@@ -625,12 +585,12 @@ describe("the phone's bridge", () => {
         expect(desktop[0]).toContain("デスクトップ");
         expect(holdsUnsentWords(document)).toBe(true);
         // The stream was opened again: the field is what it was.
-        void conversation.detach(anAgentId("A1"));
+        void conversation.detach(A1);
         await attach();
         await type("fix it");
         expect(main.held).toBe("on the desktop");
         // Another pane, and back: the field is given the phone's own words.
-        await conversation.detach(anAgentId("A1"));
+        await conversation.detach(A1);
         expect(await attach()).toMatchObject({
           draft: "fix it",
         });
@@ -639,7 +599,7 @@ describe("the phone's bridge", () => {
         expect(main.held).toBe("on the desktop");
         expect(holdsUnsentWords(document)).toBe(false);
         // The next field begins from the desktop's.
-        await conversation.detach(anAgentId("A1"));
+        await conversation.detach(A1);
         expect(await attach()).toMatchObject({
           draft: "on the desktop",
         });
@@ -650,27 +610,22 @@ describe("the phone's bridge", () => {
 
       it("takes what was typed before the draft came, and goes on from both", async () => {
         const { main, bridge, calls } = devhub("fix");
-        void bridge.conversation.attach(anAgentId("A1"), unheard, unheard);
-        expect(
-          await bridge.beginDraft(to(anAgentId("A1")), "f1", "the build"),
-        ).toBe("fix");
+        void bridge.conversation.attach(A1, unheard, unheard);
+        expect(await bridge.beginDraft(to(A1), "f1", "the build")).toBe("fix");
         expect(
           calls.filter(({ name }) => name === DRAFT_CALLS.beginDraft.channel),
-        ).toMatchObject([
-          { args: [to(anAgentId("A1")), "f1", "the build", true] },
-        ]);
-        await bridge.saveDraft(to(anAgentId("A1")), "fix\n\nthe build now");
+        ).toMatchObject([{ args: [to(A1), "f1", "the build", true] }]);
+        await bridge.saveDraft(to(A1), "fix\n\nthe build now");
         expect(main.held).toBe("fix\n\nthe build now");
       });
 
       it("is told before the field is given a draft again", async () => {
         const { main, bridge } = devhub("");
         const { conversation } = bridge;
-        const attach = () =>
-          conversation.attach(anAgentId("A1"), unheard, unheard);
+        const attach = () => conversation.attach(A1, unheard, unheard);
         await attach();
-        void bridge.saveDraft(to(anAgentId("A1")), "typed and left");
-        await conversation.detach(anAgentId("A1"));
+        void bridge.saveDraft(to(A1), "typed and left");
+        await conversation.detach(A1);
         await nextMoment();
         expect(await attach()).toMatchObject({
           draft: "typed and left",
@@ -685,10 +640,10 @@ describe("the phone's bridge", () => {
           source: { kind: "data", base64: "iVBORw==" },
           label: "image.png",
         } as const;
-        void bridge.addDraftPicture(to(anAgentId("A1")), { id: "p-1", image });
-        void bridge.dropDraftPicture(to(anAgentId("A1")), "p-0");
+        void bridge.addDraftPicture(to(A1), { id: "p-1", image });
+        void bridge.dropDraftPicture(to(A1), "p-0");
         await bridge.conversation.send(
-          anAgentId("A1"),
+          A1,
           {
             id: pendingId("held:1"),
             text: "look",
@@ -708,11 +663,11 @@ describe("the phone's bridge", () => {
           saveDraft: () => Promise.resolve(true),
           send: () => Promise.reject(new Error("disk full")),
         });
-        await bridge.conversation.attach(anAgentId("A1"), unheard, unheard);
-        await bridge.saveDraft(to(anAgentId("A1")), "and then");
+        await bridge.conversation.attach(A1, unheard, unheard);
+        await bridge.saveDraft(to(A1), "and then");
         await expect(
           bridge.conversation.send(
-            anAgentId("A1"),
+            A1,
             {
               id: pendingId("held:1"),
               text: "fix it",
@@ -721,9 +676,9 @@ describe("the phone's bridge", () => {
             { words: "and then" },
           ),
         ).rejects.toThrow("disk full");
-        await bridge.saveDraft(to(anAgentId("A1")), "fix it\n\nand then that");
+        await bridge.saveDraft(to(A1), "fix it\n\nand then that");
         expect(calls.at(-1)?.args).toEqual([
-          to(anAgentId("A1")),
+          to(A1),
           "fix it\n\nand then that",
           "fix it\n\nand then",
         ]);
@@ -757,7 +712,7 @@ describe("the phone's bridge", () => {
     const { bridge } = fixture();
     await expect(
       bridge.terminal.attach(
-        "A1",
+        A1,
         unasked("TerminalAttachRequest"),
         () => undefined,
       ),
@@ -783,10 +738,10 @@ describe("the person's pictures from the phone", () => {
   it("go with an answer and an instruction as their bytes, in the call's arguments", async () => {
     const { bridge, calls } = fixture();
     const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
-    await bridge.answerEscalation(escalationId(3), "B 案", "B 案", [
+    await bridge.answerEscalation(anEscalationId(3), "B 案", "B 案", [
       { name: "photo.jpg", bytes },
     ]);
-    await bridge.sendOrchestratorInstruction(taskId(7), "見て", [
+    await bridge.sendOrchestratorInstruction(aTaskId(7), "見て", [
       { name: "shot.png", bytes },
     ]);
     const [answer, instruction] = calls.slice(-2);
@@ -798,7 +753,7 @@ describe("the person's pictures from the phone", () => {
       name: ORCHESTRATOR_CALLS.sendOrchestratorInstruction.channel,
       args: [7, "見て", [{ name: "shot.png", bytes }]],
     });
-    // On the wire as the phone posts it, and bytes again on the desktop.
+    // As the phone posts it.
     const back = wireParse(
       wireStringify({ call: instruction!.name, args: instruction!.args }),
     ) as { args: [number, string, { name: string; bytes: Uint8Array }[]] };

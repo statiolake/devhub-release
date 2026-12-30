@@ -16,7 +16,6 @@ export class PageParts<T> {
     private readonly idOf: (one: T) => string,
   ) {}
 
-  /** `items` are what `part` of `page` declares now. */
   declare(page: string, part: string, items: readonly T[]): void {
     const own = this.#parts.get(page) ?? new Map<string, readonly T[]>();
     if (items.length === 0) own.delete(part);
@@ -33,19 +32,17 @@ export class PageParts<T> {
     this.#pages.set(page, all);
   }
 
-  /** What `part` of `page` declared last. */
   declared(page: string, part: string): readonly T[] {
     return this.#parts.get(page)?.get(part) ?? this.#none;
   }
 
-  /** Every part's of `page`: the same array until one declares again. */
+  /** The same array until one of its parts declares again. */
   of(page: string | undefined): readonly T[] {
     return page === undefined
       ? this.#none
       : (this.#pages.get(page) ?? this.#none);
   }
 
-  /** Every page that has any, and its. */
   get pages(): ReadonlyMap<string, readonly T[]> {
     return this.#pages;
   }

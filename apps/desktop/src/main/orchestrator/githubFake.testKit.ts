@@ -1,8 +1,6 @@
 /**
  * A GitHub that answers the orchestrator's GitHub source's GraphQL requests
- * (`githubItems.ts`) from what it holds — the search, items by URL, pull
- * requests' details, Projects — for the source's tests and the service's
- * tests that drive the source itself. The query is run against the schema
+ * (`githubItems.ts`) from what it holds. The query is run against the schema
  * the simulated runs' GitHub has (`test/fakeGitHub`), so an answer holds the
  * fields that were asked for and no other.
  */
@@ -17,7 +15,7 @@ export const ME = "me";
 export const REPO = { nameWithOwner: "acme/app" };
 export const START = Date.parse("2026-11-05T00:00:00Z");
 
-/** The commit every pull request ends on. */
+/** Of every pull request. */
 export const HEAD = "c0ffee0".padEnd(40, "0");
 
 export function url(number: number, kind: "issues" | "pull") {
@@ -32,24 +30,23 @@ export interface Node {
 	title?: string;
 	state?: string;
 	assignees?: string[];
-	/** The Projects it is on (`owner/number`), each with its lane. */
+	/** `owner/number`. */
 	boards?: { ref: string; lane?: string | null }[];
 	linked?: { id: string; number: number; state?: string }[];
-	/** For a pull request: the Issues it closes (`Fixes #n`), by number. */
+	/** For a pull request (`Fixes #n`), by number. */
 	closes?: number[];
 	/** Development links: the other side's URL. */
 	connected?: string[];
-	/** Development links taken off later (a DisconnectedEvent after the connect). */
+	/** Taken off later (a DisconnectedEvent after the connect). */
 	disconnected?: string[];
 	/** GitHub gave no link fields (a partial answer). */
 	noLinks?: true;
-	/** Its repository's `owner/name` (else acme/app): a tracker's, say. */
+	/** `owner/name` (else acme/app): a tracker's, say. */
 	repo?: string;
-	/** Its conversation comments: how many, and the last one's author and words. */
 	comments?: { count: number; last?: { author: string; body: string } };
 }
 
-/** What GitHub knows, as its schema says it: a query's answer is read out of these. */
+/** As its schema says it: a query's answer is read out of these. */
 export const schema = buildSchema(
 	readFileSync(
 		join(__dirname, "../../../test/fakeGitHub/schema.graphql"),
@@ -59,7 +56,6 @@ export const schema = buildSchema(
 
 const WHOLE = { hasNextPage: false, hasPreviousPage: false, endCursor: null };
 
-/** Of a connection's `all`, those the query takes. */
 function taken<T>(all: readonly T[], { first, last }: Taking): readonly T[] {
 	if (first !== undefined) return all.slice(0, first);
 	return last === undefined ? all : all.slice(-last);
@@ -76,13 +72,12 @@ function itemUrl(one: Node): string {
 		: `https://github.com/${one.repo}/${kind}/${String(one.number)}`;
 }
 
-/** The Issue or pull request at `link`, as far as a link to it is asked. */
+/** As far as a link to it is asked. */
 const linkedTo = (link: string) => ({
 	__typename: link.includes("/pull/") ? "PullRequest" : "Issue",
 	url: link,
 });
 
-/** What GitHub holds of `one`. */
 function itemHeld(
 	one: Node,
 	details: Details = {},
@@ -250,7 +245,7 @@ const asPull = (pull: NonNullable<Node["linked"]>[number]): Node => ({
 	...pull,
 });
 
-/** `one` as an answer to the source's own question of an item gives it. */
+/** As an answer to the source's own question of an item gives it. */
 export function node(one: Node) {
 	const at = itemUrl(one);
 	const { data } = answerFrom(
@@ -261,7 +256,7 @@ export function node(one: Node) {
 }
 
 export interface Details {
-	/** Its state as the live node says it (else OPEN). */
+	/** As the live node says it (else OPEN). */
 	state?: string;
 	decision?: string;
 	unresolved?: number;
@@ -277,14 +272,13 @@ export interface Details {
 	moreThreads?: true;
 }
 
-/** What GitHub holds; the fake answers each request from it. */
+/** What it holds; the fake answers each request from it. */
 export interface GitHub {
-	/** The search's result, in order: paged by what is asked, or by `pageSize`. */
+	/** In order: paged by what is asked, or by `pageSize`. */
 	assigned: Node[];
 	pageSize?: number;
 	/** How many the search says there are, when it gives fewer (its first 1,000). */
 	counted?: number;
-	/** Items read by URL. */
 	byUrl?: Record<string, Node>;
 	details?: Record<string, Details>;
 	/** Projects GitHub has; any other is answered as nothing. */
@@ -294,15 +288,15 @@ export interface GitHub {
 	/** Throw instead of answering; a string is the error's words. */
 	failing?: boolean | string;
 	/**
-	 * Throw on every other request for a page after the first, with these
-	 * words: each page reads on its retry, and the pass never ends error-free.
+	 * On every other request for a page after the first, with these words: each
+	 * page reads on its retry, and the pass never ends error-free.
 	 */
 	flakyLater?: string;
-	/** Requests for a later page so far (`flakyLater`'s count). */
+	/** `flakyLater`'s count. */
 	laterAsked?: number;
 }
 
-/** What GitHub answers to `body`: what its query asks for, and nothing else. */
+/** What its query asks for, and nothing else. */
 export function answerFrom(
 	github: GitHub,
 	body: { query: string; variables: Record<string, unknown> },

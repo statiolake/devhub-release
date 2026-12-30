@@ -1,22 +1,12 @@
 /**
- * An Agent, as a kind of page (`ports.ts`, `PageKindPort`): its page
- * is one of the Workspace's Agents (the app model's), owned by its pane —
- * closing the pane stops it, and it is never shown twice. Which Agents have
- * a pane, and the pane of one that was given none, are the model's
- * (`model/agentSeats.ts`); the orchestrator agent, shown on its own row, and
- * one shown in its parent's conversation (`AppModel.parentOf`) are no page of
- * a tree.
+ * An Agent, as a kind of page: owned by its pane, so closing the pane stops it.
+ * The orchestrator agent, shown on its own row, and one shown in its parent's
+ * conversation (`AppModel.parentOf`) are no page of a tree. Which Agents have a
+ * pane is the model's (`seated`, `model/workspacePages.ts`).
  *
- * A new one is asked for like any page: a row of the picker for each
- * profile the menu shows (`variants`), made at once with the defaults, or
- * on the line with `agent new`'s flags (`pane split --kind agent --profile
- * <id>`, `--name`, `--model`). The model is told where its pane goes, and lays it
- * out with the Agent (`create_agent`'s `place`).
- *
- * An Agent may stop at once while stopping it interrupts nothing
- * (`interruptsNothing`, the one rule its own row's Stop asks by); otherwise
- * the close is refused with what it would interrupt, and `--force` stops it
- * anyway. The person's own close of it alone is its row's question.
+ * One may stop at once while stopping it interrupts nothing
+ * (`interruptsNothing`, the rule its own row's Stop asks by); the person's own
+ * close of it alone is its row's question.
  */
 
 import type { AgentProfileChoice } from "../../model/profileChoices.js";
@@ -25,98 +15,94 @@ import { GO_TO_OPEN_AGENT } from "../../model/noticeWords.js";
 import { newAgentRow } from "../../model/agentProfile.js";
 import { closingAgent } from "../../model/ongoingWork.js";
 import type { Agent } from "../../model/agent.js";
-import {
-	agentIdWritten,
-	type SessionId,
-	type AgentId,
-	type WorkspaceId,
-	type AgentProfileId,
+import type {
+	AgentId,
+	AgentProfileId,
+	SessionId,
+	WorkspaceId,
 } from "../../model/ids.js";
 import { agentStops } from "../../model/closing.js";
 import type { PanePlace } from "../../model/layoutTree.js";
-import type { AgentStart } from "../../model/paneCommands.js";
-import type { PageKindPort, PageEntry } from "./ports.js";
+import type { AgentStartOn } from "../../model/paneCommands.js";
+import type { PageOf } from "../../model/page.js";
+import {
+	pageOfAgent,
+	type WorkspacePages,
+} from "../../model/workspacePages.js";
+import type { PageKindPort } from "./ports.js";
 import type { SessionRowWire } from "../../ipc/sessions.js";
 import { Refusal } from "../../model/refusal.js";
 
-/** An earlier session of a profile's CLI, as the picker's row says it. */
+/** As the picker's row says it. */
 export interface AgentSession {
 	readonly profile: AgentProfileId;
 	readonly title: string;
-	/** What the CLI calls it where `title` is an Agent's name, the profile's name and the branch it was last on. */
+	/**
+	 * What the CLI calls it where `title` is an Agent's name, the profile's name
+	 * and the branch it was last on.
+	 */
 	readonly detail: string;
 	readonly row: SessionRowWire;
-	/** An open Agent is on it. */
+	/** An Agent that is open is on it. */
 	readonly open: boolean;
 }
 
-/** `UnreadProfile`, as the picker says it. */
+/** As the picker says it. */
 export interface UnreadSessions extends UnreadProfile {
 	/** The profile's name. */
 	readonly cli: string;
 }
 
-/** A profile a new Agent may start on, with what is wrong with it. */
+/** `problem`: what keeps a new Agent from starting on it. */
 export interface OfferedProfile
 	extends Pick<AgentProfileChoice, "id" | "label"> {
 	readonly problem?: string;
 }
 
-/** A Workspace's past sessions, and those that could not be read. */
 export interface WorkspaceSessions {
 	readonly sessions: readonly AgentSession[];
 	readonly unread: readonly UnreadSessions[];
 }
 
-/** What the Agent kind needs of the app. */
 export interface AgentPagesHost {
-	/**
-	 * The Workspace's Agents, but the orchestrator agent and those shown in
-	 * their parent's conversation.
-	 */
-	agents(workspaceId: WorkspaceId): readonly Agent[];
-	/** Close the Agent without asking: its pane's close asked. */
+	agent(agentId: AgentId): Agent | undefined;
+	pages(workspaceId: WorkspaceId): WorkspacePages;
+	/** Without asking: its pane's close asked. */
 	stop(agentId: AgentId): void;
-	/** Close it as its row does, asking first (`CloseQuestions.closeAgent`). */
+	/** As its row does (`CloseQuestions.closeAgent`). */
 	askStop(agentId: AgentId): void;
-	/**
-	 * The profiles a new Agent may start from in the Workspace, as the
-	 * new-Agent question lists them, and what keeps one from starting there.
-	 */
+	/** Those the new-Agent question lists. */
 	profiles(workspaceId: WorkspaceId): Promise<readonly OfferedProfile[]>;
 	/**
-	 * The earlier sessions of the profiles' CLIs that ran in the Workspace's
-	 * folder and can be gone on with there, newest first; and the profiles
-	 * whose sessions could not be read, each with why (one profile's
-	 * failure hides no other's sessions).
+	 * Those that ran in the Workspace's folder and can be gone on with there,
+	 * newest first; one profile's failure hides no other's sessions.
 	 */
 	sessions(workspaceId: WorkspaceId): Promise<WorkspaceSessions>;
-	/** The open Agent on this session, gone to; false: no open Agent is on it. */
+	/** The open Agent on this session, gone to; false: none is on it. */
 	goTo(session: SessionId): boolean;
-	/** Start a new Agent in the Workspace, its pane at `place`: its id. */
+	/** Its pane at `place`. */
 	start(
 		workspaceId: WorkspaceId,
-		start: AgentStart & { readonly profile: string },
+		start: AgentStartOn,
 		place: PanePlace,
 	): Promise<AgentId>;
 }
 
 export function agentPages(host: AgentPagesHost): PageKindPort<"agent"> {
-	const find = (workspaceId: WorkspaceId, page: string) =>
-		host.agents(workspaceId).find((one) => one.id === page);
+	const shown = ({ content }: PageOf<"agent">) => host.agent(content.agentId);
 	return {
-		of: "agent",
-		modelLays: true,
-		pages(workspaceId) {
-			return Promise.resolve(
-				host
-					.agents(workspaceId)
-					.map((one): PageEntry<"agent"> => ({ id: one.id, label: one.name })),
-			);
-		},
-		nameOf: (workspaceId, page) => find(workspaceId, page)?.name,
-		refusal(workspaceId, page) {
-			const agent = find(workspaceId, page.id);
+		kind: "agent",
+		// Every page of the kind is the model's, and so are its panes.
+		pages: (_workspaceId, known) =>
+			Promise.resolve(
+				known.flatMap((page) => {
+					const agent = shown(page);
+					return agent === undefined ? [] : [{ page, label: agent.name }];
+				}),
+			),
+		nameOf: (page) => shown(page)?.name,
+		refusal(_workspaceId, { page }) {
+			const agent = shown(page);
 			if (agent === undefined) return undefined;
 			const ongoing = closingAgent(agent);
 			const stops = agentStops(agent, ongoing);
@@ -124,29 +110,27 @@ export function agentPages(host: AgentPagesHost): PageKindPort<"agent"> {
 			return { ...stops, agent: ongoing };
 		},
 		// A new Agent of the same profile; the rest of its start, the defaults.
-		same(workspaceId, page) {
-			const agent = find(workspaceId, page.id);
+		same(_workspaceId, { page }) {
+			const agent = shown(page);
 			if (agent === undefined)
 				throw new Refusal(
-					`このワークスペースにエージェント ${page.id} はありません。`,
+					`このワークスペースにエージェント ${page.content.agentId} はありません。`,
 				);
-			return { kind: "new", of: "agent", agent: { profile: agent.profile.id } };
+			return {
+				kind: "new",
+				start: { kind: "agent", agent: { profile: agent.profile.id } },
+			};
 		},
 		// One per profile the person's menu shows; the rest of its start, the
 		// defaults (a GUI wherever the kind has one, the profile's model).
 		async variants(workspaceId) {
 			return (await host.profiles(workspaceId)).map((profile) => ({
-				of: "agent" as const,
-				id: profile.id,
+				word: profile.id,
 				...newAgentRow(profile.label),
 				...(profile.problem === undefined
 					? {}
 					: { unavailable: profile.problem }),
-				what: {
-					kind: "new" as const,
-					of: "agent" as const,
-					agent: { profile: profile.id },
-				},
+				start: { kind: "agent" as const, agent: { profile: profile.id } },
 			}));
 		},
 		// An earlier session of any profile, gone on with in a new Agent; one an
@@ -163,8 +147,7 @@ export function agentPages(host: AgentPagesHost): PageKindPort<"agent"> {
 			);
 			return [
 				...sessions.map((one) => ({
-					of: "agent" as const,
-					id: `resume:${one.profile}:${one.row.session}`,
+					word: `resume:${one.profile}:${one.row.session}`,
 					// The name leads, as in the other lists of sessions
 					// (`sessionDetail`): what choosing it does is said after it.
 					label: one.title,
@@ -176,9 +159,8 @@ export function agentPages(host: AgentPagesHost): PageKindPort<"agent"> {
 						one.detail,
 					].join(" · "),
 					session: one.row,
-					what: {
-						kind: "new" as const,
-						of: "agent" as const,
+					start: {
+						kind: "agent" as const,
 						agent: { profile: one.profile, resume: one.row.session },
 					},
 					goes: () => host.goTo(one.row.session),
@@ -189,40 +171,38 @@ export function agentPages(host: AgentPagesHost): PageKindPort<"agent"> {
 				...unread
 					.filter(({ profile }) => !marked.has(profile))
 					.map((one) => ({
-						of: "agent" as const,
-						id: `resume:${one.profile}:unread`,
+						word: `resume:${one.profile}:unread`,
 						label: `以前のセッション: ${one.cli}`,
 						english: `Earlier Sessions: ${one.cli}`,
 						unavailable: one.reason,
-						what: {
-							kind: "new" as const,
-							of: "agent" as const,
-							agent: { profile: one.profile },
-						},
+						start: { kind: "agent" as const, agent: { profile: one.profile } },
 					})),
 			];
 		},
-		make(workspaceId, request) {
-			const profile = request.agent?.profile;
-			if (profile === undefined)
-				return Promise.reject(
-					new Refusal(
+		making: {
+			kind: "by-model",
+			async make(workspaceId, { agent: start }, place) {
+				const { profile } = start;
+				if (profile === undefined)
+					throw new Refusal(
 						"新しいエージェントにはプロファイルが必要です: --profile <id> か、選択肢の行 (--choose) で指定してください。",
-					),
+					);
+				const agentId = await host.start(
+					workspaceId,
+					{ ...start, profile },
+					place,
 				);
-			return host.start(
-				workspaceId,
-				{ ...request.agent, profile },
-				request.place,
-			);
+				const page = pageOfAgent(host.pages(workspaceId), agentId);
+				if (page === undefined)
+					throw new Refusal("エージェントは始まりましたが、もう閉じています。");
+				return page.id;
+			},
 		},
-		askEnd: (page) => {
-			const agentId = agentIdWritten(page);
-			if (agentId !== undefined) host.askStop(agentId);
+		askEnd: ({ content }) => {
+			host.askStop(content.agentId);
 		},
-		end(workspaceId, page) {
-			const agent = find(workspaceId, page);
-			if (agent !== undefined) host.stop(agent.id);
+		end(_workspaceId, page) {
+			if (shown(page) !== undefined) host.stop(page.content.agentId);
 			return Promise.resolve();
 		},
 	};

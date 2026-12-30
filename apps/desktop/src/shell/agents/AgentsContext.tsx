@@ -1,19 +1,8 @@
 /**
  * What the Agents' panes read besides the snapshot, and the calls they make.
  *
- * The appearance its terminals are drawn at, and what the Smart Buttons
- * read: the repository status their conditions are decided from and the
- * configured actions they say; the Orchestrator's board, with what its status
- * items say of GitHub and of the plan's limits. All of it is the document's
- * Model's (`model/documentModel.ts`); what of the snapshot a pane draws it
- * selects from the Model itself (`AgentPane.tsx`). Nothing else — no agent
- * profiles, no workspace picker, no window title, no notices. Its bridge
- * cannot spell those either; see `AgentsBridge` in `ipc/contract.ts` and
- * `preload/shell.ts`.
- *
- * The terminal transport is not here and does not need to be: frames arrive
- * per surface, `channelId` is the routing key, and `terminal/client.ts` reads
- * the same bridge directly from wherever a pane is mounted.
+ * All of it is the document's Model's (`model/documentModel.ts`); what of the
+ * snapshot a pane draws it selects from the Model itself (`AgentPane.tsx`).
  */
 
 import type { AgentId } from "../../model/ids";
@@ -36,9 +25,8 @@ import {
 import { ItemKinds, ItemKindsProvider } from "../conversation/itemKinds";
 
 /**
- * The parts of the Model it holds: the Smart Buttons' conditions are read
- * from the repositories, and a row of buttons stands for as long as its pane
- * does, so the configured actions are read as they are now.
+ * A row of Smart Buttons stands for as long as its pane does, so the configured
+ * actions are read as they are now.
  */
 const PARTS = [
   "appearance",
@@ -55,13 +43,12 @@ export interface AgentsValue
     Pick<AgentsBridge, "runAgentAction" | "answerAgentFailure"> {}
 
 /**
- * The value read from the document's Model, or from what a test put under
- * `AgentsValueProvider`. A reader takes one part of it and is drawn again
- * only when that part changes (`useAgentsPart`).
+ * Read from the document's Model, or from what a test put under
+ * `AgentsValueProvider`.
  */
 const Agents = createPublishedContext<AgentsValue>();
 
-/** The value, from the document's Model: a new object only when a part moved. */
+/** A new object only when a part moved. */
 const modelSource = onePerDocument((bridge): PublishedSource<AgentsValue> => {
   const model = documentModel(bridge);
   const calls = {
@@ -100,11 +87,7 @@ const modelSource = onePerDocument((bridge): PublishedSource<AgentsValue> => {
   return source;
 });
 
-/**
- * The document's one reader of what GitHub references are
- * (`conversation/itemKinds.ts`): a number is a pull request or an Issue for
- * good, so every surface of the document shares what was read.
- */
+/** One for the document, so that every surface of it shares what was read. */
 const documentItemKinds = onePerDocument(
   (bridge) =>
     new ItemKinds(
@@ -113,7 +96,6 @@ const documentItemKinds = onePerDocument(
     ),
 );
 
-/** The Agents' value for everything under it, read from the document's Model. */
 export function AgentsProvider({ children }: { children: ReactNode }) {
   return (
     <Agents.Context.Provider value={modelSource()}>
@@ -124,7 +106,7 @@ export function AgentsProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** A value of its own for what is under it: a test's. */
+/** For a test. */
 export const AgentsValueProvider = Agents.Provider;
 
 export function useAgents(): AgentsValue {

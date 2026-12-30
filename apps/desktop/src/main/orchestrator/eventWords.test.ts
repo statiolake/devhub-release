@@ -1,6 +1,19 @@
-import { aWorkspaceId } from "../../model/ids.testKit.js";
-import { gateCheck } from "./events.testKit.js";
-import { escalationId, taskId, gateId } from "../../model/orchestrationIds.js";
+import {
+	aGateId,
+	anEscalationId,
+	anEscalationNumber,
+	aTaskId,
+	aTaskNumber,
+	aWorkspaceId,
+	aGateNumber,
+} from "../../model/ids.testKit.js";
+import {
+	gateCheck,
+	needsActionIssue,
+	needsActionTask,
+	AGENT,
+	TASK,
+} from "./events.testKit.js";
 import { describe, expect, it } from "vitest";
 import { charterFor } from "./orchestratorCharter.js";
 import { INJECTED_TEXTS } from "../../model/injectedTexts.js";
@@ -15,12 +28,6 @@ import {
 	workspaceToken,
 } from "./eventWords.js";
 import { STATE_KINDS, type OrchestratorEvent } from "./events.js";
-import {
-	needsActionIssue,
-	needsActionTask,
-	AGENT,
-	TASK,
-} from "./events.testKit.js";
 
 describe("an event's line", () => {
 	it("names a task, an item and the clause it fails, no state", () => {
@@ -66,21 +73,22 @@ describe("an event's line", () => {
 		const [answer] = personMessages({
 			type: "person.answered",
 			task: TASK,
-			escalationId: escalationId(12),
+			escalationId: anEscalationId(12),
+			number: anEscalationNumber(12),
 			title: "q",
 			agents: [],
 			answers: [{ text: "はい" }],
 		});
 		// The rule to apply it across is the charter's (6), not the message's.
 		expect(answer).toBe(
-			`!12 「はい」\n${answerAbout(TASK, escalationId(12), "q")}`,
+			`!12 「はい」\n${answerAbout(TASK, anEscalationNumber(12), "q")}`,
 		);
 		expect(charterFor("fork", "devhub")).toContain(
 			"その答えで決まるものも片付ける",
 		);
 		const [request] = personMessages({
 			type: "person.new_request",
-			task: { id: taskId(3), title: "依頼" },
+			task: { id: aTaskId(3), number: aTaskNumber(3), title: "依頼" },
 			text: "調べて",
 		});
 		// Folding it into a task is the charter's (6): task drop, never done.
@@ -97,7 +105,7 @@ describe("an event's line", () => {
 			changed: ["%7 完了"],
 			gates: [
 				{
-					id: gateId(3),
+					number: aGateNumber(3),
 					age: "2日",
 					words: "#9 が変わったら, by carol, %7 の前",
 				},
@@ -160,8 +168,8 @@ describe("an event's line", () => {
 		const lines = eventLine(
 			gateCheck(
 				[
-					{ id: gateId(5), line: "gate=5 「Bob の承認」 by human: Bob — …" },
-					{ id: gateId(6), line: "gate=6 「法務の OK」 by human: legal — …" },
+					{ id: aGateId(5), line: "gate=5 「Bob の承認」 by human: Bob — …" },
+					{ id: aGateId(6), line: "gate=6 「法務の OK」 by human: legal — …" },
 				],
 				"外のことを待つゲート 2 件は満たされていますか？ …",
 			),
@@ -223,17 +231,17 @@ describe("the message", () => {
 
 describe("an answered escalation, for the main leader", () => {
 	it("quotes the master's words exactly as written, an option with other words named first", () => {
-		expect(answerQuote(escalationId(12), { text: "B 案にして" })).toBe(
+		expect(answerQuote(anEscalationNumber(12), { text: "B 案にして" })).toBe(
 			"!12 「B 案にして」",
 		);
 		expect(
-			answerQuote(escalationId(12), {
+			answerQuote(anEscalationNumber(12), {
 				text: "すすめてよい",
 				option: "すすめてよい",
 			}),
 		).toBe("!12 「すすめてよい」");
 		expect(
-			answerQuote(escalationId(12), {
+			answerQuote(anEscalationNumber(12), {
 				text: "ただし金曜に",
 				option: "すすめてよい",
 			}),
@@ -242,7 +250,7 @@ describe("an answered escalation, for the main leader", () => {
 
 	it("is one message: the escalation's part, then the master's words verbatim under their own heading, then what the main leader does with them", () => {
 		const text = leaderCopyText(
-			escalationId(12),
+			anEscalationNumber(12),
 			"!12 (%3) にマスターが答えました。要約",
 			[
 				{ text: "B 案にして\n金曜までに" },
@@ -250,12 +258,12 @@ describe("an answered escalation, for the main leader", () => {
 			],
 		);
 		expect(text).toBe(
-			`!12 (%3) にマスターが答えました。要約\n\n${INJECTED_TEXTS.answered_words.text}\n!12 「B 案にして\n金曜までに」\n!12 選択肢「すすめてよい」 補足「ただし金曜に」\n\n${answeredNext(escalationId(12))}`,
+			`!12 (%3) にマスターが答えました。要約\n\n${INJECTED_TEXTS.answered_words.text}\n!12 「B 案にして\n金曜までに」\n!12 選択肢「すすめてよい」 補足「ただし金曜に」\n\n${answeredNext(anEscalationNumber(12))}`,
 		);
 	});
 
 	it("asks the main leader to apply the answer to the other open escalations, with the verbs, and nothing to record: the lesson is the light step's", () => {
-		const next = answeredNext(escalationId(12));
+		const next = answeredNext(anEscalationNumber(12));
 		expect(next).toContain("devhub --tell escalation list");
 		expect(next).toContain("devhub --tell escalation screen N answer");
 		expect(next).toContain("devhub --tell escalation withdraw N");

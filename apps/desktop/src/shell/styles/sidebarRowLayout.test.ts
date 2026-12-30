@@ -1,15 +1,10 @@
-/*
- * The Workspace row's line: the Issue is its icon alone, right after the name,
- * and a narrow row drops whole marks instead of clipping the folder.
- */
-
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { readSheet } from "../../../test/sheet";
+import { readSheet, uncommented } from "../../../test/sheet";
 
-const css = readSheet(
-  fileURLToPath(new URL("./shell.css", import.meta.url)),
-).replace(/\/\*[\s\S]*?\*\//g, "");
+const css = uncommented(
+  readSheet(fileURLToPath(new URL("./shell.css", import.meta.url))),
+);
 
 describe("Workspace row layout", () => {
   it("does not pull the Issue title under the trailing marks", () => {

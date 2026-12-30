@@ -1,13 +1,11 @@
 /**
  * Where DevHub's words for the person are written, and how a parenthesis in
- * them is read (`docs/ui-glossary.md`, "括弧"). The tests that hold a rule
- * over those words read the same files through this.
+ * them is read (`docs/ui-glossary.md`, "括弧").
  *
- * There is no one catalogue of those sentences: they are written where
- * they are raised. What is read is every string and every text of a
- * component in the code that draws the UI or raises a notice. What is
- * written for an Agent or for the CLI (the charter, the skill, a member's
- * messages, `devhub --tell`'s usage) is another reader's and is not read.
+ * There is no one catalogue of those sentences: they are written where they are
+ * raised. What is written for an Agent or for the CLI (the charter, the skill,
+ * a member's messages, `devhub --tell`'s usage) is another reader's and is not
+ * read.
  */
 
 import { treeOf } from "../model/sourceImports.testKit";
@@ -17,7 +15,6 @@ import { join } from "node:path";
 import ts from "typescript";
 import { isTestSupport } from "../model/testSupport.testKit";
 
-/** Where a sentence the person reads is written. */
 const SAID = [
   "shell",
   "settings",
@@ -75,7 +72,6 @@ export interface SaidFile {
   readonly whole?: string;
 }
 
-/** Every file under `src` (the source's root) that holds words for the person. */
 export function saidFiles(src: string): SaidFile[] {
   const files: SaidFile[] = [];
   for (const dir of SAID)
@@ -100,11 +96,7 @@ export function saidFiles(src: string): SaidFile[] {
   return files;
 }
 
-/**
- * Where every sentence is held to the parentheses rule: the code that draws
- * the UI, the rows of the settings window, the commands' descriptions and
- * the grants' words.
- */
+/** Where every sentence is held to the parentheses rule. */
 const DRAWN = [
   "shell/",
   "settings/",
@@ -137,10 +129,8 @@ const DRAWN_FAILURE =
   /^(?:Conversation(?:Failure|Refused|Stopped)|SessionNotResumable)$/u;
 
 /**
- * Whether the text at `node` is made where the person reads it: a
- * notice's `summary` or `detail`, a failure's `shown`, a question's
- * `title`, `question` and its rows' names, a conversation's failure.
- * A sentence made elsewhere and handed to one of these is not told.
+ * Whether the text at `node` is made where the person reads it. A sentence made
+ * elsewhere and handed to such a place is not told.
  */
 function forThePerson(node: ts.Node): boolean {
   for (let at: ts.Node | undefined = node; at; at = at.parent) {
@@ -172,9 +162,8 @@ function forThePerson(node: ts.Node): boolean {
 }
 
 /**
- * Whether `source` could make something for the person (`forThePerson`):
- * it sets one of the properties such a text is under, beside the one that
- * tells it, or makes a conversation's failure.
+ * Whether `source` could make something for the person (`forThePerson`), asked
+ * before it is parsed.
  */
 export function mayBeForThePerson(source: string): boolean {
   return (
@@ -203,7 +192,6 @@ function masked(
   file: string,
 ): { readonly source: string; readonly tree: ts.SourceFile } {
   const tree = treeOf({ path: file, text: source });
-  /** Where a parenthesis is taken out of sight. */
   const blank: number[] = [];
   const holds = holdsParenthesis(source);
   const visit = (node: ts.Node): void => {
@@ -218,7 +206,6 @@ function masked(
       const here: number[] = [];
       for (let i = node.getStart(tree); i < node.getEnd(); i++)
         if ("()（）".includes(source.charAt(i))) here.push(i);
-      // Who it is for is asked only of a text that has one.
       if (here.length > 0 && !forThePerson(node)) blank.push(...here);
     }
     ts.forEachChild(node, visit);
@@ -263,10 +250,7 @@ export function mayMisplace(source: string, file: string): boolean {
   );
 }
 
-/**
- * The files whose parentheses are held to the rule, those that could break
- * it: of what the pages draw, every text of theirs the person's.
- */
+/** The files whose parentheses are held to the rule, those that could break it. */
 export function drawnSentenceFiles(src: string): SaidFile[] {
   const reports = REPORTS.map((file) => ({
     file,
@@ -326,7 +310,7 @@ function holdsParenthesis(source: string): (node: ts.Node) => boolean {
   };
 }
 
-/** One character to change: `length` characters at `at` become `to`. */
+/** `length` characters at `at` become `to`. */
 export interface Misplaced {
   readonly at: number;
   readonly length: number;
@@ -361,15 +345,9 @@ const BARE = /^[\s\uFFFC()（）]*\uFFFC[\s\uFFFC()（）]*$/u;
 const CALLED = /[A-Za-z0-9_.$\]]/u;
 
 /**
- * The parentheses of one sentence that are not as the glossary has them.
- *
- * A sentence is one that holds Japanese and no word of `ENGLISH`, or one
- * that is `BARE`. In it a parenthesis is full-width,
- * with no space outside it, unless it is code: an opening one directly
- * after a half-width letter, digit, `_`, `.`, `$` or `]` (a call, `fn(x)`;
- * a Markdown link, `[x](y)`), or
- * one between a pair of backquotes written in the sentence; and the closing
- * one of a pair is what its opening one is.
+ * The parentheses of one sentence that are not as the glossary has them. A
+ * sentence is one that holds Japanese and no word of `ENGLISH`, or one that is
+ * `BARE`.
  */
 function misplacedIn(pieces: readonly Piece[]): Misplaced[] {
   const whole = pieces.map((piece) => piece.text).join(VALUE);

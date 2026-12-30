@@ -1,14 +1,7 @@
 package main
 
-// The host hub: one long-lived `ssh <host> devhub __hub` that runs every
-// command and stream DevHub has for this host, so that one SSH session
-// carries all of them instead of one session each.
-//
-// An Agent needs a stream for as long as it runs (the `tail -f` of its
-// journal), and one more for every write to it. An SSH connection allows few
-// sessions at once (sshd's MaxSessions is 10 by default): with a session for
-// each, ten Agents would be the most a host could carry, and the ones held
-// open would crowd out the short ones well before that.
+// The host hub: `devhub __hub` (docs/remote-ssh.md, "One session for every
+// command: the hub").
 //
 // The protocol is frames both ways on the hub's stdin and stdout, in
 // `apps/desktop/src/main/terminal/hubChild.ts`'s words:
@@ -19,11 +12,7 @@ package main
 // (a signal name). From the hub: hello (once, id 0), stdout and stderr bytes,
 // taken (how many bytes of its stdin the child has taken), exit (a JSON
 // {code, signal}, after every byte of output), failed (it could not be
-// started). A child that does not read its stdin holds up nobody but itself:
-// what comes for it waits in the hub, DevHub sends no more of it than a
-// window until it is taken, and the hub goes on reading for the others. Each
-// child is `/bin/sh -c script` in a process group of
-// its own; the script is the same one an ssh command line would have carried
+// started). The script is the same one an ssh command line would have carried
 // (`remoteScript`), so its environment and its refusals are the same too.
 //
 // When DevHub goes — its end of the connection closes, so the hub's stdin
@@ -46,7 +35,6 @@ import (
 // frames) is the app's to say (main/terminal/hubChild.ts), and testdata/known.json
 // holds these to it.
 
-// HubCommand is the hidden word that starts the hub.
 const HubCommand = "__hub"
 
 // HubProtocol is what the hello says: a DevHub that speaks another refuses
@@ -91,8 +79,7 @@ type hubExit struct {
 type hubChild struct {
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
-	// Guards what follows: the reader adds to it and the child's feed takes
-	// from it.
+	// Guards what follows, between the reader and the child's feed.
 	mu sync.Mutex
 	// What came for its stdin and it has not taken yet, in order.
 	input [][]byte
@@ -112,7 +99,6 @@ type hub struct {
 	closed bool
 }
 
-// hubMain runs the hub on stdin and stdout until stdin ends.
 func hubMain(stdin io.Reader, stdout io.Writer) int {
 	h := &hub{
 		out:   bufio.NewWriterSize(stdout, 64<<10),
@@ -258,7 +244,6 @@ func (h *hub) start(id uint32, payload []byte) {
 	}()
 }
 
-// pump copies one of a child's pipes into frames until it closes.
 func (h *hub) pump(done *sync.WaitGroup, kind byte, id uint32, from io.Reader) {
 	defer done.Done()
 	buffer := make([]byte, 32<<10)
@@ -311,7 +296,6 @@ func (h *hub) feed(id uint32, c *hubChild, over <-chan struct{}) {
 	}
 }
 
-// give has bytes wait for the child's stdin.
 func (c *hubChild) give(bytes []byte) {
 	c.mu.Lock()
 	if !c.inputEnded && c.stdin != nil {
@@ -321,7 +305,6 @@ func (c *hubChild) give(bytes []byte) {
 	c.woken()
 }
 
-// endInput has the child's stdin closed once it has taken what there is.
 func (c *hubChild) endInput() {
 	c.mu.Lock()
 	c.inputEnded = true
@@ -347,8 +330,7 @@ func (c *hubChild) signal(sig syscall.Signal) {
 	}
 }
 
-// endAll ends every child, as the end of an ssh session would have: their
-// stdin closes, and their groups are told to stop.
+// endAll ends every child, as the end of an ssh session would have.
 func (h *hub) endAll() {
 	h.mu.Lock()
 	h.closed = true
@@ -365,8 +347,7 @@ func (h *hub) endAll() {
 }
 
 // signalNames are the signals that end a program where a hub runs, by the
-// names the app knows them by (known.json's signals): what it is asked for,
-// and what it says an end was by.
+// names the app knows them by (known.json's signals).
 var signalNames = map[syscall.Signal]string{
 	syscall.SIGHUP:    "SIGHUP",
 	syscall.SIGINT:    "SIGINT",
@@ -391,7 +372,6 @@ var signalNames = map[syscall.Signal]string{
 	syscall.SIGSYS:    "SIGSYS",
 }
 
-// signalNamed is the signal of a name; a name not among them is SIGTERM.
 func signalNamed(name string) syscall.Signal {
 	for signal, its := range signalNames {
 		if its == name {

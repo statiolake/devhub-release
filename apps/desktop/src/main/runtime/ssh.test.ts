@@ -1,18 +1,7 @@
 /**
- * The remote runtime, run against an ssh that is not one.
- *
- * The contract suite is the point of this file: `describeRuntimeContract` is
- * the definition of `Runtime`, and running it against `SshRuntime` is the only
- * way the seam's promise — *a feature that works on one machine works on the
- * other* — is checked rather than asserted. The ssh it runs against is a
- * shell script that interprets `ssh [-o …] host -- <command>` by
- * running the command here, so the whole contract runs on a laptop with no
- * sshd, no key and no network, and it exercises the part that is actually
- * DevHub's: the composition of the remote command line. What it deliberately
- * does not exercise is OpenSSH's own behaviour, which is why the option set
- * and the control-path arithmetic (`sshOptions.test.ts`) and the failure
- * sentences below are asserted directly. The parts a runtime is made of have
- * tests of their own beside them.
+ * The fake ssh (`fakeSsh.fixture.ts`) runs the command here. What it does not
+ * exercise is OpenSSH's own behaviour, which is why the failure sentences below
+ * are asserted directly.
  */
 
 import { freePort } from "../loopback.js";
@@ -30,7 +19,7 @@ import {
 	withFakeSsh,
 } from "./sshRuntime.testKit.js";
 import { describeHostLink } from "../agent/conversation/hostLink.suite.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { failureText, NamedFailure } from "../../model/failure.js";
 import {
 	configRejectedFailure,
@@ -39,21 +28,20 @@ import {
 	unauthenticatedFailure,
 	unreachableFailure,
 } from "./sshFailures.js";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FAKE_SSH_VERSION_LINE } from "./fakeSsh.fixture.js";
 import { SshRuntime } from "./ssh.js";
 import type { Pty, PtyLaunch } from "../terminal/pty.js";
-import { tmpdir } from "node:os";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 withFakeSsh();
 
 describeRuntimeContract("ssh", fakeRuntime);
 
-// A GUI Agent's host, followed and written to through the same fake ssh: the
-// host process and its files are on this machine either way, so what this
-// adds over the local suite is exactly the transport — `ssh -T`, the stdin
-// that tells the far side DevHub let go, and the composed remote script.
+// The host process and its files are on this machine either way: what this adds
+// over the local suite is the transport, `ssh -T`, the stdin that tells the far
+// side DevHub let go, and the composed script.
 describeHostLink("ssh", fakeRuntime);
 
 describe("a host DevHub cannot log into", () => {
@@ -116,9 +104,6 @@ describe("a host DevHub cannot log into", () => {
 	});
 
 	it("on a Mac, names the Keychain first, which ssh-copy-id would not fix", () => {
-		// DevHub's ssh cannot read a passphrase from the Keychain, so a key
-		// that is on the host but only in the Keychain is refused: the fix is
-		// the agent, not another copy of the key.
 		const mac = unauthenticatedFailure("build-box.example.com", "darwin").wire
 			.summary;
 		expect(mac).toContain("/usr/bin/ssh-add --apple-use-keychain ~/.ssh/<鍵>");
@@ -132,8 +117,6 @@ describe("a host DevHub cannot log into", () => {
 	});
 
 	it("tells a config DevHub's ssh refuses apart from a host it cannot reach", async () => {
-		// Apple's `UseKeychain` with no `IgnoreUnknown` in front of it: exactly
-		// what to add, never "cannot reach".
 		const runtime = await refusing(
 			"/Users/dev/.ssh/config: line 4: Bad configuration option: usekeychain\n" +
 				"/Users/dev/.ssh/config: terminating, 1 bad configuration options",
@@ -192,7 +175,6 @@ exit 255
 				"/home/dev/.ssh/config: terminating, 2 bad configuration options",
 			)?.wire.summary,
 		).toContain("terminating, 2 bad configuration options");
-		// A remote command's own 255, or a refusal that is not the config's.
 		expect(
 			configRejectedFailure("build-box.example.com", 255, "Permission denied"),
 		).toBeUndefined();
@@ -235,12 +217,8 @@ describe("the connection", () => {
 	it("keeps a reconcile cadence between its floor and its ceiling", () => {
 		const runtime = fakeRuntime();
 		const { reconcileIntervalMs, headWatchPollMs } = runtime.cadence;
-		// The bound is the property worth having, not the number: a duty cycle
-		// of one eighth, whatever the link does.
 		expect(reconcileIntervalMs).toBeGreaterThanOrEqual(500);
 		expect(reconcileIntervalMs).toBeLessThanOrEqual(3000);
-		// Not `undefined`: there is no inotify across a network, and pretending
-		// otherwise is the one thing `watchGitDirectory` exists to refuse.
 		expect(headWatchPollMs).toBeGreaterThan(0);
 	});
 });
@@ -251,16 +229,10 @@ describe("a pseudo-terminal on the other machine", () => {
 		const runtime = fakeRuntime({
 			ptyFactory: (launch) => {
 				launched = launch;
-				// `onExit` is no longer optional decoration: a pty holds one of
-				// the master's sessions for its whole life and gives it back
-				// here. See `MuxSessions`.
 				return fakeOf<Pty>("Pty", { onExit: () => {} });
 			},
 		});
-		// The machine is reached before a pane is opened on it, always: the
-		// adapter that opens one is built out of its `$HOME` and its resolved
-		// programs. Saying so here rather than letting `spawnPty` invent an
-		// environment is the same rule as the throw it would otherwise hit.
+		// The machine is reached before a pane is opened on it.
 		await runtime.home();
 		runtime.spawnPty(
 			aPtyLaunch({
@@ -273,8 +245,6 @@ describe("a pseudo-terminal on the other machine", () => {
 			}),
 		);
 		expect(launched?.file).toBe(join(bin, "ssh"));
-		// Without `-tt` a non-interactive remote command gets no pty and tmux
-		// refuses to attach.
 		expect(launched?.args).toContain("-tt");
 		const script = launched?.args.at(-1) ?? "";
 		expect(script).toContain(`exec '/usr/bin/tmux' '-L' 'devhub' 'attach'`);
@@ -311,23 +281,14 @@ describe("a pseudo-terminal on the other machine", () => {
 	});
 });
 
-/**
- * An MCP sign-in's callback port (`Runtime.forwardLoopbackPort`): the
- * browser on this Mac follows the redirect to `localhost:<port>`, and the
- * command waiting for it is on the host.
- */
 describe("a sign-in's callback port, forwarded to the host", () => {
 	let remoteHome: string;
 	let log: string;
 
 	beforeEach(async () => {
-		remoteHome = await mkdtemp(join(tmpdir(), "devhub-forward-"));
+		remoteHome = makeTempDir("devhub-forward-");
 		log = join(remoteHome, "ssh.log");
 	});
-	afterEach(async () => {
-		await rm(remoteHome, { recursive: true, force: true });
-	});
-
 	function runtimeWith(forward: "bind" | "refuse" = "bind"): SshRuntime {
 		return fakeRuntime({
 			localEnvironment: {
@@ -351,8 +312,7 @@ describe("a sign-in's callback port, forwarded to the host", () => {
 		const forwarded = await muxLines("forward");
 		expect(forwarded).toHaveLength(1);
 		expect(forwarded[0]).toContain(`-L ${pair} build-box.example.com`);
-		// Cancelled first, by the same name, in case a master that outlived an
-		// earlier DevHub still holds it.
+		// In case a master that outlived an earlier DevHub still holds it.
 		expect((await muxLines("cancel"))[0]).toContain(`-L ${pair}`);
 
 		await forward.close();

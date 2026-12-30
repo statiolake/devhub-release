@@ -1,5 +1,3 @@
-/** `gq` and `gw` with 'textwidth', with no formatter. */
-
 import { describe, expect, it } from "vitest";
 import { vimWithVimKeys as vim } from "../vimKeys.testKit";
 

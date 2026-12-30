@@ -1,12 +1,6 @@
 /**
- * The keys that page a conversation, pressed in a field of it.
- *
- * The keyboard of a conversation is nearly always in a field, so a key the
- * field has no use for is its page's: Page Up and Page Down turn a page of what
- * is read, Ctrl+Home and Ctrl+End (Command's on the Mac) go to its two ends.
- * What has a use for one keeps it: a draft taller than its field scrolls under
- * its caret until the caret is at that end, and Ctrl+Home and Ctrl+End take the
- * caret to the end of the draft first.
+ * The keys that page a conversation, pressed in a field of it
+ * (docs/agent-gui.md, "Keys").
  *
  * Asked by every field a message is written in (`messageKeys.ts`), after the
  * field's own keys.
@@ -45,7 +39,6 @@ function turnOf(event: Pressed): Turn | undefined {
   }
 }
 
-/** Whether the field's caret still has somewhere to go that way. */
 export function caretKeeps(
   field: Pick<
     HTMLTextAreaElement,
@@ -83,7 +76,7 @@ export function scrollLine(at: Element, up: boolean): void {
   read.scrollTop += up ? -LINE : LINE;
 }
 
-/** Turn the page `event` asks for, pressed in `field`: whether it was that. */
+/** Whether `event`, pressed in `field`, asked for a page, which is then turned. */
 export function turnPage(event: Pressed, field: HTMLElement): boolean {
   const turn = turnOf(event);
   if (turn === undefined) return false;

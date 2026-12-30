@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * An MCP server's elicitation, on the request card: accepted by submitting
- * its form — a plain confirmation when it has no fields — or declined or
- * cancelled with the adapter's choices.
- */
-
 import { aFormField } from "../../model/elicitationForm.testKit";
 import {
   aRequestChoice,
@@ -192,7 +186,6 @@ describe("an elicitation with fields", () => {
     expect(actions.answer).not.toHaveBeenCalled();
 
     fireEvent.change(title, { target: { value: "Groceries" } });
-    // Put right, it is no longer said to be wrong.
     expect(screen.queryByText("必須")).toBeNull();
     expect(title).not.toHaveAttribute("aria-invalid");
     fireEvent.change(screen.getByRole("textbox", { name: "Count" }), {

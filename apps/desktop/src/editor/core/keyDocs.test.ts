@@ -11,7 +11,6 @@ import { ACT_KEYS } from "../../model/vimKeys";
 import { builtinRegistry } from "./builtins";
 import { parseKeys, printKeys } from "./keys";
 
-/** The rows: the keys each gives, and the commands it gives them for. */
 const said = table(
   "docs/keybindings.md",
   "### The Editor's own keys",

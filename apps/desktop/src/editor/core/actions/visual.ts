@@ -1,56 +1,43 @@
 /**
- * Visual mode's own commands (`docs/editor.md` "Modes", "Multiple cursors"):
- * `v` `V` (enter, switch, leave), `{count}v` `{count}V`, `o`, `gv`, the
- * linewise operator keys `X D C R Y` (visual `S` is vim-surround's,
- * `operators/surround.ts`). `:` with `'<,'>` is the command line's, and
- * `lastVisual` is what `'<` `'>` read. The operators themselves act on the
- * selections in the engine, as do the text objects and the motions.
+ * Visual mode's own commands (`docs/editor.md` "Modes", "Multiple cursors");
+ * visual `S` is vim-surround's (`operators/surround.ts`).
  *
- * - `v` `V` start charwise or linewise visual mode in normal mode (every
- *   cursor starts a selection, so N cursors are N selections); the same key
- *   leaves it, the other one switches.
- * - `{count}v` `{count}V` select the same amount of text as the last
- *   selection an operator acted on (its mode, lines and columns, times the
- *   count; `lastOperated`, as Vim's `resel_VIsual_mode`) from each cursor,
- *   or, with none, count characters (`v`) or lines (`V`). A selection left
- *   with `<Esc>` does not count (the mode hook says which operator, if
- *   any, ended visual mode).
- * - `o` swaps the two ends of every selection.
- * - `gv` reselects the last selection, all its cursors; in visual mode it
- *   swaps the current selection with it. The last selection is
- *   `lastVisual`, recorded when a visual mode ends (for any reason). Its
- *   positions are not followed through edits (the marks do that), only
- *   clamped when used. After `X D C R Y`, which go linewise for their
- *   operator, it keeps the mode they began in (`vX` then `gv` is charwise,
- *   Vim's `VIsual_mode_orig`).
- * - `X D C R Y` act on whole lines in charwise visual mode (as `Vd`,
- *   `Vc`, `Vy`), and `R` in block mode too; in block mode `X Y` are `d y`
- *   of the block and `D C` go to the end of every line (`$`).
+ * `{count}v` `{count}V` select, from each cursor, the amount of the last
+ * selection an operator acted on (`amount.ts`, times the count;
+ * `lastOperated`). A selection left with `<Esc>` does not count.
+ *
+ * The last selection, `gv`'s, is `lastVisual`, recorded when a visual mode
+ * ends, for any reason. Its positions are not followed through edits, as the
+ * marks' are, but clamped when used; only lines moved whole take it with them
+ * (`carryMarks`). After `X D C R Y`, which go linewise for their operator, it
+ * keeps the mode they began in (`vX` then `gv` is charwise, Vim's
+ * `VIsual_mode_orig`).
  */
 
-import { graphemeAtColumn } from "../text";
-import { clamp } from "../../../model/clamp";
-import { graphemes } from "../../../model/graphemes";
+import { nextGrapheme } from "../text";
+
 import { lineWithin } from "../buffer";
 import {
   isVisual,
-  order,
   type VisualMode,
+  type Amount,
   type CursorSet,
   type CursorPlace,
   type CursorPlaces,
-  primaryOf,
+  turned,
 } from "../types";
-import type { ChangeContext, Pos, AfterChange } from "../context";
+import type { ChangeContext, Pos } from "../context";
 import { clampPos } from "../cursors";
 import { defineAction, defineHook, defineState } from "../registry";
+import { headOfAmount } from "../amount";
+import { tabstop } from "../options/indent";
 
 interface VisualSelection extends CursorPlace {
   /** The selection went to the line ends (`$` in a block). */
   readonly eol: boolean;
 }
 
-/** The last visual selection, as `gv` and the marks `'<` `'>` read it. */
+/** As `gv` and the marks `'<` `'>` read it. */
 export interface SavedVisual extends CursorPlaces {
   readonly mode: VisualMode;
   readonly cursors: readonly VisualSelection[];
@@ -62,8 +49,8 @@ export const lastVisual = defineState<SavedVisual | undefined>({
   init: () => undefined,
 });
 
-/** The last selection an operator acted on, as `{count}v` reads it. */
-export const lastOperated = defineState<SavedVisual | undefined>({
+/** As `{count}v` reads it. */
+export const lastOperated = defineState<Amount | undefined>({
   id: "lastOperated",
   scope: "buffer",
   init: () => undefined,
@@ -88,7 +75,6 @@ function savedOf(mode: VisualMode, cursors: CursorSet): SavedVisual {
   };
 }
 
-/** A visual mode ending, for any reason, is the last selection; by an operator, the last operated one too. */
 export const recordVisual = defineHook({
   id: "recordVisual",
   on: "mode",
@@ -100,94 +86,32 @@ export const recordVisual = defineHook({
       lastVisual,
       original !== undefined ? { ...saved, mode: original } : saved,
     );
-    if (event.operator !== undefined) ctx.set(lastOperated, saved);
+    if (event.operated !== undefined) ctx.set(lastOperated, event.operated);
   },
 });
 
-// ---- positions -------------------------------------------------------------------
-
-/** The index of the grapheme at `column` of `text` (its length at the line end). */
-function indexAt(text: string, column: number): number {
-  return graphemeAtColumn(graphemes(text), column);
-}
-
-/** The column of grapheme `index` of `text`, the last one at most (1 on an empty line). */
-function columnOf(text: string, index: number): number {
-  const units = graphemes(text);
-  if (units.length === 0) return 1;
-  return units[clamp(index, 0, units.length - 1)].index + 1;
-}
-
 // ---- v V -------------------------------------------------------------------------
 
-/** What `{count}v` selects from `from`, by the amount of the last selection. */
 function counted(
   ctx: ChangeContext,
   from: Pos,
   count: number,
   key: VisualMode,
-  last: SavedVisual | undefined,
-): { mode: VisualMode; head: Pos } {
-  const lineText = (line: number) => ctx.buffer.getLineContent(line);
-  const along = (width: number): Pos => ({
-    lineNumber: from.lineNumber,
-    column: columnOf(
-      lineText(from.lineNumber),
-      indexAt(lineText(from.lineNumber), from.column) + width - 1,
-    ),
-  });
-  if (last === undefined) {
-    // with none: count characters, or count lines
-    return key === "visualLine"
-      ? {
-          mode: key,
-          head: {
-            lineNumber: lineWithin(ctx.buffer, from.lineNumber + count - 1),
-            column: from.column,
-          },
-        }
-      : { mode: key, head: along(count) };
-  }
-  const sel = primaryOf(last);
-  const [start, end] = order(sel.anchor, sel.head);
-  const lines = end.lineNumber - start.lineNumber + 1;
-  const lineAfter = lineWithin(ctx.buffer, from.lineNumber + lines * count - 1);
-  const first = indexAt(lineText(start.lineNumber), start.column);
-  const final = indexAt(lineText(end.lineNumber), end.column);
-  switch (last.mode) {
-    case "visualLine":
-      return {
-        mode: last.mode,
-        head: { lineNumber: lineAfter, column: from.column },
-      };
-    case "visualBlock": {
-      const width =
-        Math.abs(
-          indexAt(lineText(sel.head.lineNumber), sel.head.column) -
-            indexAt(lineText(sel.anchor.lineNumber), sel.anchor.column),
-        ) + 1;
-      return {
-        mode: last.mode,
-        head: {
-          lineNumber: lineAfter,
-          column: columnOf(
-            lineText(lineAfter),
-            indexAt(lineText(from.lineNumber), from.column) + width * count - 1,
-          ),
-        },
-      };
-    }
-    case "visual":
-      return lines === 1
-        ? { mode: last.mode, head: along((final - first + 1) * count) }
-        : {
-            mode: last.mode,
-            head: {
-              lineNumber: lineAfter,
-              column: columnOf(lineText(lineAfter), final),
-            },
-          };
-  }
+  last: Amount | undefined,
+): Pos {
+  if (last !== undefined)
+    return headOfAmount(ctx.buffer, from, last, ctx.option(tabstop), count);
+  // with none: count characters, or count lines
+  if (key === "visualLine")
+    return {
+      lineNumber: lineWithin(ctx.buffer, from.lineNumber + count - 1),
+      column: from.column,
+    };
+  const text = ctx.buffer.getLineContent(from.lineNumber);
+  let index = from.column - 1;
+  for (let left = count - 1; left > 0 && index < text.length; left--)
+    index = nextGrapheme(text, index);
+  return { lineNumber: from.lineNumber, column: index + 1 };
 }
 
 function enter(
@@ -208,15 +132,16 @@ function enter(
     return;
   }
   const last = ctx.get(lastOperated);
-  const places: AfterChange[] = [];
-  let mode: VisualMode = key;
-  for (const cursor of ctx.cursors.cursors) {
-    const made = counted(ctx, cursor.head, ctx.count, key, last);
-    mode = made.mode;
-    places.push({ anchor: cursor.head, head: made.head });
-  }
-  ctx.placeCursors(places, ctx.cursors.primary);
-  ctx.enterMode(mode);
+  const { count } = ctx;
+  ctx.placeCursors(
+    ctx.cursors.cursors.map(({ head }) => ({
+      anchor: head,
+      head: counted(ctx, head, count, key, last),
+      ...(last?.toEol === true ? { wantX: "eol" as const } : {}),
+    })),
+    ctx.cursors.primary,
+  );
+  ctx.enterMode(last?.mode ?? key);
 }
 
 export const visualChar = defineAction({
@@ -250,10 +175,7 @@ export const visualOtherEnd = defineAction({
   keys: ["o"],
   modes: ["visual"],
   run(ctx) {
-    ctx.placeCursors(
-      ctx.cursors.cursors.map((c) => ({ head: c.anchor, anchor: c.head })),
-      ctx.cursors.primary,
-    );
+    ctx.placeCursors(ctx.cursors.cursors.map(turned), ctx.cursors.primary);
   },
 });
 

@@ -1,9 +1,8 @@
 import { itemAt } from "../../model/github.testKit.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { escalationsShown } from "./boardWire.testKit.js";
-import { type AgentId } from "../../model/ids.js";
-import { anAgentId } from "../../model/ids.testKit.js";
-import type { EscalationId } from "../../model/orchestrationIds.js";
+import type { AgentId, EscalationId } from "../../model/ids.js";
+import { aNumberedAgentId, anAgentId } from "../../model/ids.testKit.js";
 import { tasksIn } from "../../ipc/orchestratorBoard.testKit.js";
 import { FAILED_HOLD_MS, FORK_TURN_WAIT_MS } from "./forks.js";
 import { boardEscalations } from "../../ipc/boardReading.js";
@@ -60,7 +59,7 @@ describe("screening: the leader's turn, its verdicts and the named wrong turns",
 		const plain = report(run, BODY);
 		expect(
 			run.service.escalations.screen(plain.id, {
-				by: anAgentId("s"),
+				by: aNumberedAgentId(1),
 				reason: "ログインはマスターだけ",
 			}),
 		).toMatchObject({
@@ -81,7 +80,7 @@ describe("screening: the leader's turn, its verdicts and the named wrong turns",
 		run.service.observe();
 		await nextMoment();
 		const message = run.sent.find((text) =>
-			text.includes(`!${String(one.id)}`),
+			text.includes(`!${String(one.number)}`),
 		);
 		expect(message).toContain(
 			"事前確認で以下の点がきになりました。他と合わせてこちらも確認してください。",
@@ -91,7 +90,7 @@ describe("screening: the leader's turn, its verdicts and the named wrong turns",
 		);
 		expect(
 			run.service.escalations.screen(one.id, {
-				by: anAgentId("s"),
+				by: aNumberedAgentId(1),
 				reason: "r",
 			}),
 		).toMatchObject({ question: { markdown: "前回の件、どうしますか" } });
@@ -135,9 +134,9 @@ describe("screening: the leader's turn, its verdicts and the named wrong turns",
 		const run = world();
 		const one = report(run);
 		const answer = run.service.decoys.chosen("screen_incomplete", "leader", {
-			ID: String(one.id),
+			ID: String(one.number),
 		});
-		expect(answer).toContain(`escalation screen ${String(one.id)} answer`);
+		expect(answer).toContain(`escalation screen ${String(one.number)} answer`);
 		expect(answer).toContain("情報不足で上げることはしません");
 		expect(run.service.escalations.byId(one.id)?.screening).toBeDefined();
 		run.service.decoys.chosen("screen_incomplete", "leader", {});
@@ -183,7 +182,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			}),
 		);
 	};
-	/** The screening leader turn releases `id` to the person's board. */
+	/** To the person's board, by the screening leader turn. */
 	const releaseQuestion = (run: ReturnType<typeof world>, id: EscalationId) =>
 		run.service.escalations.screen(id, {
 			by: ORCH,
@@ -300,7 +299,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		expect(
 			run.to.filter((each) => each.text.includes("[devhub.screening]")).at(-1)!
 				.text,
-		).toContain(`!${String(one.id)}`);
+		).toContain(`!${String(one.number)}`);
 	});
 
 	it("a verdict clears it: a report released is never screened again (it is on the board)", async () => {
@@ -376,7 +375,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			await nextMoment();
 		}
 		expect(screenings(run)).toBe(1);
-		expect(run.to.at(-1)!.text).toContain(`!${String(one.id)}`);
+		expect(run.to.at(-1)!.text).toContain(`!${String(one.number)}`);
 		expect(run.service.states.all().get(one.taskId!)?.kind).toBe("checking");
 		// One line per rung: no verdict climbs to the master, never a resend.
 		noVerdict(run);
@@ -399,8 +398,6 @@ describe("a worker's escalation: the router judges it before the person sees it"
 					started.push(id);
 					run.agents.push(
 						aWorldAgent(id, {
-							// Its first response is in at once: the forks after it
-							// need not wait for it (`ForkPool`, one first).
 							cacheWrittenAt: run.clock.now(),
 						}),
 					);
@@ -521,7 +518,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		const screening = () =>
 			run.to.filter((sent) => sent.text.includes("[devhub.screening]"));
 		expect(screening()).toHaveLength(1);
-		expect(screening()[0]!.text).toContain(`!${String(one.id)}`);
+		expect(screening()[0]!.text).toContain(`!${String(one.number)}`);
 		// Once: a leader turn on it is outstanding now.
 		run.service.observe();
 		await nextMoment();
@@ -546,7 +543,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		expect(lines()).toBe(1);
 		expect(
 			run.to.find((one) => one.text.includes("[devhub.screening]"))!.text,
-		).toContain(`!${String(held.id)}`);
+		).toContain(`!${String(held.number)}`);
 	});
 
 	// Off pauses what DevHub does, not what it reads: GitHub is read in
@@ -576,7 +573,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		expect(lines()).toBe(1);
 		expect(
 			run.to.find((one) => one.text.includes("[devhub.screening]"))!.text,
-		).toContain(`!${String(held.id)}`);
+		).toContain(`!${String(held.number)}`);
 	});
 
 	it("is held off the person's board, and the task is not 回答待ち", () => {
@@ -618,7 +615,6 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		const run = world();
 		const one = raised(run);
 		releaseQuestion(run, one.id);
-		// The screening turn that released it over.
 		run.routerDone();
 		await nextMoment();
 		const before = run.to.length;
@@ -663,12 +659,11 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			});
 			const one = raised(run);
 			releaseQuestion(run, one.id);
-			// The screening turn that released it over.
 			run.routerDone();
 			await nextMoment();
 			lose = true;
-			// The delivery the router acts on; the copy beside it (origin
-			// event, `leaderCopyText`) is the record, sent once.
+			// What the router acts on; the copy beside it (origin event,
+			// `leaderCopyText`) is the record, sent once.
 			const answered = () =>
 				run.to.filter(
 					(each) =>
@@ -691,7 +686,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			).toEqual([]);
 			// Not consumed: the answer is still the task's, due.
 			expect(run.store.task(one.taskId!)?.escalationAnswers).toMatchObject([
-				{ escalation: one.id },
+				{ escalationId: one.id },
 			]);
 			// Still failing: sent again at each try's time, never before it.
 			if (how === "lost")
@@ -705,7 +700,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 					await nextMoment();
 					expect(answered()).toHaveLength(before + 1);
 					expect(run.store.task(one.taskId!)?.escalationAnswers).toMatchObject([
-						{ escalation: one.id },
+						{ escalationId: one.id },
 					]);
 				}
 			// The router back at work: the answer goes again, and the turn
@@ -821,9 +816,6 @@ describe("a worker's escalation: the router judges it before the person sees it"
 	});
 });
 
-// The screener's reason travels with what it routes, one fact in one place
-// (`Escalation.screener.reason`): to the leader in its screening message,
-// to the master on the escalation, never written again on the release.
 describe("the screener's reason, with every routed escalation", () => {
 	const screened = async (reply: string) => {
 		const run = world({ screener: () => Promise.resolve(reply) });
@@ -840,11 +832,11 @@ describe("the screener's reason, with every routed escalation", () => {
 			run.service.observe();
 			await nextMoment();
 		}
-		return { run, id: one.id };
+		return { run, id: one.id, number: one.number };
 	};
 
 	it("to the master: kept on the screener's verdict alone, the release naming whose it was", async () => {
-		const { run, id } = await screened(
+		const { run, id, number } = await screened(
 			"master\n本番への作用で取り消せない\n要約:\n本番の移行を実行してよいか",
 		);
 		const wire = boardEscalations(run.service.board.wire()).find(
@@ -862,14 +854,14 @@ describe("the screener's reason, with every routed escalation", () => {
 		expect(
 			run.logs.some(
 				(line) =>
-					line.includes(`[screener] !${String(id)}`) &&
+					line.includes(`[screener] !${String(number)}`) &&
 					line.includes("本番への作用で取り消せない"),
 			),
 		).toBe(true);
 	});
 
 	it("sent back by the screener: withdrawn, its raiser told by DevHub what is missing and how to raise it again", async () => {
-		const { run, id } = await screened(
+		const { run, id, number } = await screened(
 			"return\n実行結果がない\n要約:\n本番の移行を実行してよいか",
 		);
 		expect(escalationState(run.service.escalations.byId(id)!)).toBe(
@@ -887,8 +879,8 @@ describe("the screener's reason, with every routed escalation", () => {
 		expect(told).toContain("実行結果がない");
 		// The reason is answered: the words as they were, or new ones.
 		expect(told).toContain("escalation new で新しいエスカレーションとして");
-		expect(told).toContain(`escalation reraise ${String(id)} --reply`);
-		expect(told).toContain(`--returned ${String(id)} --reply`);
+		expect(told).toContain(`escalation reraise ${String(number)} --reply`);
+		expect(told).toContain(`--returned ${String(number)} --reply`);
 	});
 
 	it("sent back, answered and raised again as it was: the screener reads its reason and the reply, not the earlier escalation, and may take it back", async () => {
@@ -923,7 +915,7 @@ describe("the screener's reason, with every routed escalation", () => {
 		expect(asked).toHaveLength(2);
 		expect(asked[1]).toContain("- スクリーナー: 自分で決められる");
 		expect(asked[1]).toContain("- メンバー: 必ず確認する決まりです");
-		expect(asked[1]).not.toContain(`!${String(one.id)}`);
+		expect(asked[1]).not.toContain(`!${String(one.number)}`);
 		expect(run.service.escalations.byId(again.id)?.screener).toMatchObject({
 			verdict: "master",
 		});
@@ -974,20 +966,20 @@ describe("the screener's reason, with every routed escalation", () => {
 			run.service.observe();
 			await nextMoment();
 		}
-		const facts = cardFactsLine(task.id, { issue: undefined, pulls: [] });
+		const facts = cardFactsLine(task);
 		expect(asked[0]).toContain(facts);
 		expect(asked[0]).not.toContain("事前確認で以下の点");
 		expect(run.sent.some((text) => text.includes(facts))).toBe(true);
 	});
 
 	it("to the leader: its reason in the screening turn's message, so the leader knows why it was handed this", async () => {
-		const { run, id } = await screened(
+		const { run, number } = await screened(
 			"leader\n実装の選び方でリーダーが決められる\n要約:\n本番の移行の実装の選び方",
 		);
 		expect(
 			run.sent.some(
 				(text) =>
-					text.includes(`!${String(id)}`) &&
+					text.includes(`!${String(number)}`) &&
 					text.includes(
 						"スクリーナー: リーダーへ: 実装の選び方でリーダーが決められる",
 					),

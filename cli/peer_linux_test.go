@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// The peer of one end of a socket pair this process made is this process.
+// Both ends of the pair are this process's.
 func TestPeerPidIsTheProcessThatConnected(t *testing.T) {
 	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
 	if err != nil {
@@ -23,7 +23,6 @@ func TestPeerPidIsTheProcessThatConnected(t *testing.T) {
 	}
 }
 
-// A descriptor that is no socket is said, not taken for a peer.
 func TestPeerPidRefusesWhatIsNoSocket(t *testing.T) {
 	file, err := os.CreateTemp(t.TempDir(), "peer")
 	if err != nil {

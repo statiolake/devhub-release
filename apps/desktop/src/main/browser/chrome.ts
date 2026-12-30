@@ -1,4 +1,4 @@
-/** What a browser pane draws around its page: the toolbar, the strip, the address (`BrowserChromeWire`). */
+/** What a browser pane draws around its page (`BrowserChromeWire`). */
 
 import type { FindStatus } from "../../model/find.js";
 import { ownerOf } from "../../model/browserContainer.js";
@@ -9,12 +9,11 @@ import type {
 	BrowserChromeWire,
 	BrowserPromptWire,
 } from "../../ipc/pageHost.js";
-import type { BrowserTab } from "./types.js";
+import { inAPane, type BrowserTab } from "./types.js";
 import type { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
 import type { PageEntry } from "../pane/ports.js";
 import type { BrowserHostPorts } from "./browserHost.js";
 
-/** What a pane showing a tab is called: the page it shows (`pageName`, `shownPage`). */
 export function tabLabel(
 	browser: WorkspaceBrowserImpl,
 	tab: BrowserTab,
@@ -25,7 +24,6 @@ export function tabLabel(
 	return name === page.url && isBlankTab(name) ? "新しいタブ" : name;
 }
 
-/** `tabLabel`, and the address where the title is the label (`PageEntry.detail`). */
 export function browserTabPlace(
 	browser: WorkspaceBrowserImpl,
 	tab: BrowserTab,
@@ -35,15 +33,13 @@ export function browserTabPlace(
 	return isBlankTab(url) || url === label ? { label } : { label, detail: url };
 }
 
-/** A Workspace's browser as its toolbar draws it; one not made yet has no tab. */
+/** One not made yet has no tab. */
 export function chromeOf(
 	browser: WorkspaceBrowserImpl | undefined,
 	around: {
 		readonly comments: BrowserChromeWire["comments"];
-		/** What the pane asks the person, in the order asked: the first is on screen. */
 		readonly prompts: readonly BrowserPromptWire[];
 		readonly agentName: BrowserHostPorts["agentName"];
-		/** What the find bar found on a tab's page, while it searches it. */
 		foundOn(tab: BrowserTab): FindStatus | undefined;
 	},
 ): BrowserChromeWire {
@@ -79,7 +75,8 @@ export function chromeOf(
 				}),
 		connections: state.connections,
 		tabs: browser.tabs().map((tab) => ({
-			id: tab.id,
+			pageId: tab.id,
+			number: tab.number,
 			url: browser.shownPage(tab).url,
 			title: tabLabel(browser, tab),
 			loading: !tab.contents.isDestroyed() && tab.contents.isLoading(),
@@ -96,13 +93,14 @@ export function chromeOf(
 			),
 			...(tab.problem === undefined ? {} : { problem: tab.problem }),
 			...(tab.unloaded === undefined ? {} : { unloaded: true }),
+			...(inAPane(tab) ? {} : { ownWindow: true as const }),
 			...(browser.handedOut(tab) ? {} : { awaited: true as const }),
 			...((name) => (name === undefined ? {} : { actor: name }))(nameOf(tab)),
 			...((found) => (found === undefined ? {} : { found }))(
 				around.foundOn(tab),
 			),
 		})),
-		...(active === undefined ? {} : { activeTab: active.id }),
+		...(active === undefined ? {} : { frontId: active.id }),
 		...(prompt === undefined ? {} : { prompt }),
 		downloads: browser.downloads.all().map((one) => ({
 			id: one.id,

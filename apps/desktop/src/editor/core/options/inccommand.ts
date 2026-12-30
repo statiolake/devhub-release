@@ -1,8 +1,6 @@
 /**
- * `editor.incremental_command` (`:help 'inccommand'`): whether `:s` shows what it would do
- * while it is typed (`ex/commands/substitute.ts`). `""` shows nothing;
- * `"nosplit"` (Neovim's default) and `"split"` both draw the matches (there
- * is no preview window: the buffer is not changed while typing).
+ * `"split"` draws what `"nosplit"` does (`:help 'inccommand'`): there is no
+ * preview window, as the buffer is not changed while typing.
  */
 
 import { defineOption } from "../registry";

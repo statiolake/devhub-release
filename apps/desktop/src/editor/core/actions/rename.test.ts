@@ -1,28 +1,6 @@
-/**
- * `gR` through the fake ports.
- */
-
 import { nextMoment } from "../../../model/waiting.testKit";
 import { describe, expect, it } from "vitest";
-import type { WorkspaceEdit } from "../../../model/languageRequests";
-import { withEdits } from "../languageFeatures.testKit";
-
-const rename = (to: string): WorkspaceEdit => [
-  {
-    file: { on: "machine", path: "/w/a.rs" },
-    edits: [
-      {
-        range: {
-          startLineNumber: 1,
-          startColumn: 1,
-          endLineNumber: 1,
-          endColumn: 4,
-        },
-        text: to,
-      },
-    ],
-  },
-];
+import { firstWordEdit, withEdits } from "../languageFeatures.testKit";
 
 describe("gR", () => {
   it("prepares, asks the name, renames at the cursor, applies in the command's undo step", async () => {
@@ -50,7 +28,7 @@ describe("gR", () => {
       feature: "rename",
       at: { pos: { lineNumber: 1, column: 3 }, newName: "baz" },
     });
-    features.requests[1].resolve(rename("baz"));
+    features.requests[1].resolve(firstWordEdit("baz"));
     await nextMoment();
     expect(edits.applied).toHaveLength(1);
     v.is("|baz bar");
@@ -95,7 +73,7 @@ describe("gR", () => {
     if (prompts.asked[0].kind === "input") prompts.asked[0].answer("bar");
     await nextMoment();
     edits.refuse = "version moved";
-    features.requests[0].resolve(rename("bar"));
+    features.requests[0].resolve(firstWordEdit("bar"));
     await nextMoment();
     expect(v.engine.message?.text).toBe("version moved");
     v.is("fo|o");

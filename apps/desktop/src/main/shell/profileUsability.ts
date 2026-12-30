@@ -1,13 +1,7 @@
 /**
- * Whether a profile can start a session now, from what DevHub already knows
- * of its CLI, and which profile a purpose of the orchestrator starts on
- * (`[orchestrator.purposes]`).
- *
- * The rules are `model/purposeUsability.ts`'s (what makes a profile unusable)
- * and `model/orchestratorPurposes.ts`'s (the order a purpose is tried in).
- * Here the facts are put together: the CLI found or not, the plan's windows,
- * the Agents stopped at a limit or for want of a sign-in; and a profile the
- * settings themselves make unusable is said for as long as they do.
+ * Whether a profile can start a session now, and which profile a purpose of the
+ * orchestrator starts on: the facts put together for the rules of
+ * `model/purposeUsability.ts` and `model/orchestratorPurposes.ts`.
  */
 
 import type { AgentProfileResolution } from "../../model/intents.js";
@@ -50,13 +44,9 @@ import type { MemberStops } from "../orchestrator/memberStops.js";
 import type { UsageLimits } from "./usageLimits.js";
 
 export interface ProfileUsabilityPorts {
-	/** The settings as they are when asked. */
 	readonly config: () => Config;
-	/** The file's profile under the orchestrator's own id, which DevHub runs without. */
 	readonly setAside: () => SetAsideProfile | undefined;
-	/** A profile by id, as a launch reads it: the orchestrator's own among them. */
 	readonly configuredProfile: AgentProfiles["configured"];
-	/** The profile resolved on this machine: its CLI found, or why it cannot start. */
 	readonly resolveHere: (
 		profileId: AgentProfileId,
 	) => Promise<
@@ -66,22 +56,15 @@ export interface ProfileUsabilityPorts {
 				"kind" | "reason"
 		  >
 	>;
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	readonly notices: Notices;
-	/** What each CLI's plan has left, as last read. */
 	readonly usage: UsageLimits["clis"];
-	/**
-	 * The orchestrator's members stopped at a limit, by CLI and reset: one
-	 * closed since, or whose reset nobody said, among them. None while it
-	 * does not run.
-	 */
+	/** None while the orchestrator does not run. */
 	readonly usageWaits: MemberStops["usageWaits"];
 	/** Whether Claude may go on with the API key where its subscription is out. */
 	readonly apiUsable: () => boolean;
 }
 
-/** Whether a profile can start a session now, and which one a purpose starts on. */
 export class ProfileUsability {
 	readonly #ports: ProfileUsabilityPorts;
 
@@ -89,13 +72,6 @@ export class ProfileUsability {
 		this.#ports = ports;
 	}
 
-	/**
-	 * A notice for each profile the settings give a key as plain text, which
-	 * DevHub will not start (`plaintextSecretsProblem`) — the orchestrator's
-	 * own (`[orchestrator] env`) among them — standing for as long
-	 * as the settings say so: the file loads, the other profiles and settings
-	 * work, and this one says why it does not.
-	 */
 	publishUnusableProfiles(config: Config): void {
 		const unusable: FactNotice[] = [];
 		for (const profile of [
@@ -117,8 +93,6 @@ export class ProfileUsability {
 				actions: [openSettingsAction],
 			});
 		}
-		// The file's profile under the orchestrator's own id, which DevHub
-		// runs without (`withoutReservedProfile`).
 		const setAside = this.#ports.setAside();
 		if (setAside !== undefined)
 			unusable.push({
@@ -131,37 +105,33 @@ export class ProfileUsability {
 		this.#ports.notices.standing("profiles-unusable", unusable);
 	}
 
-	/**
-	 * Why `profileId` cannot start a session now, by what DevHub already
-	 * knows of its provider (its kind): its CLI not found or the profile not
-	 * resolvable (`profileUsability`, refreshed at each handler start); a
-	 * usage window at or over `[orchestrator] usage_limit_percent` (the
-	 * Task Manager's readings: the background reader and the agents'
-	 * `rate_limit_event` / `account/rateLimits/updated`), until its reset;
-	 * an agent of it stopped at a usage limit, until the resume is due.
-	 * In the `paid` pass, Claude's paid route past its plan (`purposeUsability`).
-	 */
+	#usageOf(kind: AgentProfileKind) {
+		return this.#ports.usage().find((one) => one.cli === kind);
+	}
+
 	profileUnusable(named: string, pass: PurposePass): PassUsability | undefined {
 		const profile = this.#ports.configuredProfile(named);
 		if (profile === undefined)
 			return {
-				provider: undefined,
-				reason: {
-					message: `no profile ${named}`,
-					shown: `プロファイル ${named} がない`,
+				kind: "unusable",
+				unusable: {
+					provider: undefined,
+					reason: {
+						message: `no profile ${named}`,
+						shown: `プロファイル ${named} がない`,
+					},
 				},
 			};
 		const provider = profile.kind;
 		const now = Date.now();
 		const problem = this.#profileUsability.get(profile.id);
-		// An open agent of it stopped for want of a sign-in (`signedOut`).
 		const signedOut = this.#ports
 			.model()
 			.agents.find(
 				(agent) =>
 					agent.profile.kind === provider && agent.stop?.kind === "sign_in",
 			);
-		const cli = this.#ports.usage().find((one) => one.cli === provider);
+		const cli = this.#usageOf(provider);
 		const limitStops: number[] = [];
 		for (const workspace of this.#ports.model().workspaces)
 			for (const agent of workspace.agents) {
@@ -182,13 +152,8 @@ export class ProfileUsability {
 				...(signedOut === undefined ? {} : { signedOut: signedOut.name }),
 				threshold: this.#ports.config().orchestrator.usage_limit_percent,
 				now,
-				// Claude Code goes on past a full window on extra usage, by itself.
 				extraUsageRemains:
 					provider === "claude" && extraUsageRemains(cli?.extraUsage),
-				// Claude goes on with the API key where its subscription is out,
-				// by billing's own test (`apiUsable`): `api_switch`, a key
-				// readable and the monthly limit allowing it (a limit above $0,
-				// DevHub's tracked spend below it, credit not exhausted).
 				viaApi: provider === "claude" && this.#ports.apiUsable(),
 				apiBeforeExtraUsage: this.#ports.config().claude.api_before_extra_usage,
 			},
@@ -196,16 +161,8 @@ export class ProfileUsability {
 		);
 	}
 
-	/**
-	 * What `profileId`'s CLI has left of its plan, from the usage readout
-	 * as last read (`usageLimits`: the same windows `profileUnusable`
-	 * reads, the account's own alone), and why it cannot start a
-	 * session now, as the purposes' pick says it: for `profile list`, so
-	 * whoever chooses a profile reads both its strengths (`description`)
-	 * and what it has left.
-	 */
 	profileLeft(profileId: AgentProfileId, kind: AgentProfileKind): ProfileLeft {
-		const cli = this.#ports.usage().find((one) => one.cli === kind);
+		const cli = this.#usageOf(kind);
 		const read =
 			cli === undefined || cli.note === "cli_not_found"
 				? undefined
@@ -214,19 +171,19 @@ export class ProfileUsability {
 			read?.kind === "windows"
 				? { kind: read.kind, windows: accountWindows(read.windows) }
 				: read;
-		const unusable = this.profileUnusable(profileId, "paid");
+		const usability = this.profileUnusable(profileId, "paid");
 		return {
 			...(left === undefined ? {} : { left }),
-			...(unusable === undefined || "route" in unusable
-				? {}
-				: {
+			...(usability?.kind === "unusable"
+				? {
 						limited: {
-							reason: unusable.reason,
-							...(unusable.until === undefined
+							reason: usability.unusable.reason,
+							...(usability.unusable.until === undefined
 								? {}
-								: { until: unusable.until }),
+								: { until: usability.unusable.until }),
 						},
-					}),
+					}
+				: {}),
 		};
 	}
 
@@ -237,9 +194,8 @@ export class ProfileUsability {
 	readonly #purposePicks = new Map<Purpose, string>();
 
 	/**
-	 * Check every profile can be resolved here (its CLI found): a purpose's,
-	 * and every one the leader may choose for a member (`profile list`'s
-	 * `not usable now`, which a member's start refuses).
+	 * Every profile, not a purpose's alone: the leader may choose any for a
+	 * member.
 	 */
 	async refreshProfileUsability(): Promise<void> {
 		const ids = new Set([
@@ -271,10 +227,7 @@ export class ProfileUsability {
 		}
 	}
 
-	/**
-	 * `purpose`'s first usable profile now, from its list as it is picked from
-	 * (`workingPurposes`): the one pick of it, for a start and for the board.
-	 */
+	/** The one pick of a purpose, for a start and for the board. */
 	#pick(purpose: Purpose): PurposePick {
 		return pickPurposeProfile(
 			workingPurposes(
@@ -286,7 +239,6 @@ export class ProfileUsability {
 		);
 	}
 
-	/** The profile a new session of `purpose` starts on; each switch is logged. */
 	pickPurpose(purpose: Purpose): PurposePick {
 		const pick = this.#pick(purpose);
 		const now =
@@ -301,11 +253,6 @@ export class ProfileUsability {
 		return pick;
 	}
 
-	/**
-	 * Each purpose's active profile now, for the board's Orchestrator row:
-	 * every purpose with a profile to pick from, with the one a new session
-	 * would start on, or that none is usable.
-	 */
 	purposesActive(): readonly PurposeProfile[] {
 		return PURPOSES.flatMap((purpose) => {
 			const pick = this.#pick(purpose);

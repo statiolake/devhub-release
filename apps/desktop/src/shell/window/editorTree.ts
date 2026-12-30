@@ -1,6 +1,6 @@
 /**
  * What an Editor page hears of its Workspace's layout tree
- * (`docs/decisions/layout.md`, step 4): its tabs and the pane with the
+ * (`docs/panes.md`): its tabs and the pane with the
  * keyboard, from the window's arrangement, where a tree is said
  * (`treeOf`), with what its panes are called, from the app's snapshot
  * (`treeTabsOf`); and where each of its windows is drawn, from the slots
@@ -32,7 +32,7 @@ export function editorTreeOptions(
         listener(
           treeTabsOf(
             treeOf(arrangement, workspaceId),
-            workspaceById(snapshot, workspaceId)?.terminalLabels,
+            workspaceById(snapshot, workspaceId)?.faces ?? {},
           ),
         );
       };
@@ -50,8 +50,8 @@ export function editorTreeOptions(
       };
     },
     slots: (listener) =>
-      watchSlots("editor", (workspace, page, slot) => {
-        if (workspace === workspaceId) listener(page, slot);
+      watchSlots("editor", ({ workspaceId: of, page }, slot) => {
+        if (of === workspaceId) listener(page.id, slot);
       }),
   };
 }

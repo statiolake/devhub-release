@@ -1,13 +1,3 @@
-/**
- * What "which clone?" means once worktrees are in the picture.
- *
- * A worktree is the same repository checked out somewhere else, so the flow's
- * first question is about *repositories* and the second is about places within
- * one. These pin the fold: directories the search reached are grouped by the
- * identity git gives them, and each repository's places come from
- * `git worktree list` rather than from whatever the search happened to see.
- */
-
 import { command as GIT } from "./gitRepository.testKit.js";
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import type { WorkspaceId } from "../../model/ids.js";
@@ -17,16 +7,13 @@ import type { Workspace } from "../../model/workspace.js";
 import type { RequestedLocation } from "../../model/location.js";
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { defaultConfig, type Config } from "../../model/config.js";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
 import { runGit } from "./git.js";
 import { cloneForAssignment, findClones } from "./issues.js";
 import type { IssueRepository } from "../../ipc/workspaceOpening.js";
 import { CancellationToken } from "../terminal/ports.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const ISSUE = { owner: "example", repository: "widget", number: 128 };
 
@@ -68,11 +55,7 @@ function configWith(): Config {
 }
 
 beforeEach(() => {
-	root = makeScratchDir("issues");
-});
-
-afterEach(() => {
-	removeScratchDir(root);
+	root = makeTempDir("issues-");
 });
 
 describe("finding the clones of an Issue's repository", () => {
@@ -88,49 +71,40 @@ describe("finding the clones of an Issue's repository", () => {
 			[],
 		);
 
-		// One repository, not two directories.
 		expect(found).toHaveLength(1);
 		expect(found[0]?.place.path).toBe(main);
-		// The repository itself leads.
 		expect(found[0]?.worktrees.map((w) => w.path)).toEqual([main, worktree]);
 	});
 
 	it("lists a worktree no source can see", async () => {
-		// git knows every worktree there is; the search only knows the ones a
-		// source reaches and whose name follows the convention.
 		const main = await repository("widget");
-		const hidden = makeScratchDir("elsewhere");
-		try {
-			await git(
-				main,
-				"worktree",
-				"add",
-				"-q",
-				"-b",
-				"feature/9-hidden",
-				join(hidden, "somewhere"),
-			);
+		const hidden = makeTempDir("elsewhere-");
+		await git(
+			main,
+			"worktree",
+			"add",
+			"-q",
+			"-b",
+			"feature/9-hidden",
+			join(hidden, "somewhere"),
+		);
 
-			const { repositories: found } = await findClones(
-				configWith(),
-				() => Promise.resolve(GIT),
-				ISSUE,
-				[],
-			);
+		const { repositories: found } = await findClones(
+			configWith(),
+			() => Promise.resolve(GIT),
+			ISSUE,
+			[],
+		);
 
-			expect(found[0]?.worktrees.map((w) => w.path)).toContain(
-				realpathSync(join(hidden, "somewhere")),
-			);
-		} finally {
-			removeScratchDir(hidden);
-		}
+		expect(found[0]?.worktrees.map((w) => w.path)).toContain(
+			realpathSync(join(hidden, "somewhere")),
+		);
 	});
 
 	it("keeps two independent clones apart", async () => {
 		const first = await repository("widget");
 		const second = await repository("widget_two");
-		// Named so the search reaches it; what makes them separate is that git
-		// gives each its own main worktree.
+		// Named so the search reaches it.
 		const { repositories: found } = await findClones(
 			configWith(),
 			() => Promise.resolve(GIT),
@@ -235,20 +209,7 @@ describe("finding the clones of an Issue's repository", () => {
 	});
 });
 
-/**
- * A clone that is not on this machine.
- *
- * The search walks this Mac's disk, so everything it finds is here. What can
- * be anywhere is a Workspace that is already open, and it arrives with the
- * machine it is on — because a path is not an identity: two hosts can both
- * have `/srv/app`, and a candidate read with the wrong machine's git is
- * answered "not a repository" and silently dropped.
- *
- * These use a real directory under two host labels, because what is being
- * pinned is which place each git was resolved from and which place ends up on
- * the answer. Whether a host is reachable is `SshRuntime`'s to say, and it
- * says it in its own tests.
- */
+/** A real directory under two host labels. */
 describe("a clone on another machine", () => {
 	it("is inspected with the git of the machine it names", async () => {
 		const here = await repository("widget");
@@ -264,11 +225,7 @@ describe("a clone on another machine", () => {
 			ISSUE,
 			[{ kind: "ssh", host: "build.example.com", path: here }],
 		);
-		// The candidate was resolved from its own place, not from a path with
-		// the machine dropped off it.
 		expect(asked).toContain(`build.example.com:${here}`);
-		// And the place travels onto the answer, so the worktree the flow makes
-		// next lands on the machine the repository is on.
 		expect(found.map((entry) => entry.place)).toContainEqual({
 			kind: "ssh",
 			host: "build.example.com",
@@ -294,9 +251,6 @@ describe("a clone on another machine", () => {
 	});
 
 	it("keeps two hosts with the same path apart", async () => {
-		// The whole reason a place and not a path. Folded by path alone these
-		// would be one repository, and choosing it would open a folder on
-		// whichever of the two machines happened to be inspected first.
 		const here = await repository("widget");
 		const { repositories: found } = await findClones(
 			configWith(),
@@ -321,9 +275,7 @@ describe("a lookup that is abandoned", () => {
 	it("stops at the next candidate rather than working through them all", async () => {
 		await repository("widget");
 		const cancel = new CancellationToken();
-		// The person pressed Escape before the first git was asked for. What must
-		// not happen is the lookup finishing anyway and answering as though the
-		// question were still on screen.
+		// The person pressed Escape before the first git was asked for.
 		cancel.cancel();
 
 		await expect(
@@ -332,8 +284,6 @@ describe("a lookup that is abandoned", () => {
 	});
 
 	it("still answers normally when nothing cancels it", async () => {
-		// The other half, so the test above is known to be about cancellation
-		// and not about the fixture.
 		const main = await repository("widget");
 		const { repositories: found } = await findClones(
 			configWith(),
@@ -354,7 +304,7 @@ describe("the clone issue assign works in", () => {
 	): IssueRepository => ({ place, worktrees });
 	const open = (id: string, location: RequestedLocation) =>
 		fakeOf<Workspace>("Workspace", { id, location });
-	/** The one rule, over what a search of every source found. */
+	/** `cloneForAssignment` over what a search of every source found. */
 	const cloneAmong = (
 		repositories: readonly IssueRepository[],
 		open: readonly Workspace[],

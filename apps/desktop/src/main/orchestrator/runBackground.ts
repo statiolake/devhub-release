@@ -1,48 +1,32 @@
 /**
- * `run_background` for members' runs (`docs/orchestrator.md`,
- * "Concurrency: `run_background`"): the one limiter of members' turns — a
- * start, a resume, an event told. It accepts a run at once and starts it
- * when its limit allows; a leader turn goes through the fork pool's cap
- * (`forks.ts`), the other half of the same function.
- *
- * - **Nothing outside can observe it.** A run accepted and not started is
- *   `working(task)` exactly as a started one is, so a task reads and behaves
- *   the same whether its run waited for a slot or not — but for the
- *   screen's Queued mark beside its state (`queued`), on the Workspace its
- *   start was prepared in too (`startsIn`). Nothing here is kept:
- *   a restart forgets the accepted runs, and the loop's next pass does again
- *   what is missing.
- * - **The limit counts tasks**: those with an agent at work (`busy`), plus
- *   those with a run started and not finished — never one that waits on
- *   someone: a usage limit's reset, a member stopped by a failure
- *   (`waits`). A task already counted starts its next run at once; a pinned
- *   task starts past the limit, and counts.
+ * `run_background` for members' runs (`docs/orchestrator.md`, "Concurrency:
+ * `run_background`"): the one limiter of members' turns — a start, a resume, an
+ * event told. A leader turn goes through the fork pool's cap (`forks.ts`), the
+ * other half of the same function.
  * - **In the plan order**: the waiting runs start by their task's place
- *   (`order`), then by when they were accepted. A run of a task done or
- *   gone meanwhile never starts.
- * - **Handed over is not over.** A run whose words the agent took is held
- *   until the agent's facts read them (`handover.ts`), and counts here as
- *   it did started.
- * - **Past the limit, counted once handed.** A run that starts past the
- *   limit (an instruction: it goes even while the member works) starts at
- *   once, and counts only once its words were taken.
- * - **Which words are on their way** (`fields`): a run says what it
- *   carries, so the loop never sends the same words twice meanwhile.
- * - **At most one start or resume of a task in flight**, from anyone:
- *   accepted, started, or handed over and not seen yet. A second is refused
- *   here (`accept` returns false), the one place that holds it.
+ *   (`order`), then by when they were accepted.
+ * - **Past the limit, counted once handed.** A run that starts past the limit
+ *   (an instruction: it goes even while the member works) starts at once, and
+ *   counts only once its words were taken.
+ * - **Which words are on their way** (`fields`): a run says what it carries, so
+ *   the loop never sends the same words twice meanwhile.
+ * - **At most one start or resume of a task in flight**, from anyone: accepted,
+ *   started, or handed over and not seen yet. `accept` is the one place that
+ *   holds it.
  */
 
-import { type WorkspaceId } from "../../model/ids.js";
+import type { TaskId, WorkspaceId } from "../../model/ids.js";
 import type { MemberRunField } from "../../model/taskMoment.js";
-import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
-import { Handovers, type HandoverPorts, type WriteAt } from "./handover.js";
+import {
+	Handovers,
+	startOf,
+	type HandoverPorts,
+	type WriteAt,
+} from "./handover.js";
 import type { TaskPlan } from "./taskPlan.js";
 
 /** A start or resume of the task's agent, or words sent into its open one. */
 export type MemberRunKind = "start" | "send";
-
-/** The task's words a run carries to its member (`resume`: after a usage limit reset). */
 
 export interface MemberRunPorts extends HandoverPorts {
 	/** The limit now (`runningCap`). */
@@ -51,13 +35,9 @@ export interface MemberRunPorts extends HandoverPorts {
 	readonly busy: () => ReadonlySet<TaskId>;
 	/**
 	 * Whether a task waits on someone, as the agents are when a count begins
-	 * — a usage limit's reset
-	 * (`usage_limit`), or a member stopped by a failure
-	 * (docs/orchestrator.md, "Stopped members"): it holds no slot, whatever
-	 * of it is busy, started or handed over.
+	 * (`Members.waitsOnPerson`).
 	 */
 	readonly waits: () => (task: TaskId) => boolean;
-	/** Whether a task is pinned: its runs start past the limit. */
 	readonly pinned: TaskPlan["pinned"];
 	/** The task's place in the plan order (lower: first). */
 	readonly order: (task: TaskId) => number;
@@ -72,13 +52,12 @@ export interface Run {
 	readonly kind: MemberRunKind;
 	/** The words it carries; absent: none of the task's fields (a start). */
 	readonly field?: MemberRunField;
-	/** It starts past the limit, and counts only once handed over. */
 	readonly pastLimit: boolean;
 	/** The Workspace prepared for it, by id (a start). */
 	readonly workspace?: WorkspaceId;
 	/**
-	 * Resolves once the agent took the words — where they were written, or
-	 * true (a start came up) — or false: nothing went.
+	 * Resolves once the agent took the words — where they were written, or true (a
+	 * start came up) — or false: nothing went. Rejects when it failed.
 	 */
 	readonly start: () => Promise<boolean | WriteAt>;
 	started: boolean;
@@ -86,7 +65,6 @@ export interface Run {
 
 export class MemberRuns {
 	readonly #runs: Run[] = [];
-	/** The runs whose words the agent took, until it is seen at work. */
 	readonly #handed: Handovers;
 	#seq = 0;
 
@@ -95,12 +73,9 @@ export class MemberRuns {
 	}
 
 	/**
-	 * Accept a run for `task`: it starts now when the limit allows, else
-	 * when it does. `start` resolves when the run has been handed over —
-	 * where the agent's conversation took the words (`WriteAt`), or true
-	 * (the start came up) — false when nothing went, and rejects when it
-	 * failed. False, and nothing accepted: a start while another start or
-	 * resume of the task is in flight.
+	 * Accept a run for `task`: it starts now when the limit allows, else when it
+	 * does. False, and nothing accepted: a start while another start or resume of
+	 * the task is in flight.
 	 */
 	accept(
 		task: TaskId,
@@ -113,7 +88,7 @@ export class MemberRuns {
 			const other = this.inFlightStart(task);
 			if (other !== undefined) {
 				this.ports.log(
-					`[run.start] ${taskMark(task)}: ${label} refused: ${other} is in flight`,
+					`[run.start] ${this.ports.markOf(task)}: ${label} refused: ${other} is in flight`,
 				);
 				return false;
 			}
@@ -149,19 +124,13 @@ export class MemberRuns {
 		return this.#handed.tasks().includes(task);
 	}
 
-	/** The start or resume of `task` in flight, by its label; undefined: none. */
 	inFlightStart(task: TaskId): string | undefined {
-		return (
-			this.#runs.find((one) => one.task === task && one.kind === "start")
-				?.label ?? this.#handed.startOf(task)
-		);
+		return startOf(this.#runs, task) ?? this.#handed.startOf(task);
 	}
 
 	/**
-	 * The Workspaces prepared for a start that has not come up yet, waiting or
-	 * running, each with the task it is for. The start holds its Workspace
-	 * open: no sweep closes it meanwhile. A task done or being closed starts
-	 * nothing, and holds none.
+	 * The Workspaces prepared for a start that has not come up yet, each with the
+	 * task it is for.
 	 */
 	startsIn(): ReadonlyMap<WorkspaceId, TaskId> {
 		return new Map(
@@ -192,13 +161,7 @@ export class MemberRuns {
 		return this.#runs.some((one) => one.task === task) || this.handedOver(task);
 	}
 
-	/**
-	 * Whether `task` is held for a slot now: a run of it accepted and not
-	 * started, and nothing of it running — no agent of it at work, no run
-	 * started, no words handed over. Read off the same facts as the count
-	 * (`#counted`), for the screen alone (`TaskWire.queued`): the task is
-	 * 処理中 all the same, and is handled as one.
-	 */
+	/** Whether `task` is held for a slot now (`TaskWire.queued`). */
 	queued(task: TaskId): boolean {
 		if (!this.#runs.some((one) => one.task === task && !one.started))
 			return false;
@@ -207,12 +170,6 @@ export class MemberRuns {
 		return !this.handedOver(task) && !this.ports.busy().has(task);
 	}
 
-	/**
-	 * The tasks counted against the limit now. A task that waits on someone
-	 * (`waits`: a usage limit's reset, a member stopped by a failure) is
-	 * never one: its member stopped and holds no slot (the one rule,
-	 * docs/orchestrator.md "Usage limits", "Stopped members").
-	 */
 	#counted(): Set<TaskId> {
 		const counted = new Set(this.ports.busy());
 		for (const one of this.#runs)
@@ -256,7 +213,6 @@ export class MemberRuns {
 			);
 	}
 
-	/** Release the runs handed over that are over (`Handovers.settle`). Whether any went. */
 	settle(): boolean {
 		return this.#handed.settle();
 	}
@@ -268,7 +224,7 @@ export class MemberRuns {
 			if (!this.ports.open(run.task)) {
 				this.#runs.splice(this.#runs.indexOf(run), 1);
 				this.ports.log(
-					`[run.start] ${taskMark(run.task)}: ${run.label} dropped: the task is done or being closed`,
+					`[run.start] ${this.ports.markOf(run.task)}: ${run.label} dropped: the task is done or being closed`,
 				);
 				continue;
 			}
@@ -286,11 +242,10 @@ export class MemberRuns {
 
 	#start(run: Run): void {
 		run.started = true;
-		this.ports.log(`[run.start] ${taskMark(run.task)}: ${run.label}`);
+		this.ports.log(`[run.start] ${this.ports.markOf(run.task)}: ${run.label}`);
 		const finish = (handed: boolean | WriteAt): void => {
 			const at = this.#runs.indexOf(run);
 			if (at >= 0) this.#runs.splice(at, 1);
-			// Taken: held until its agent's facts read it (`handover.ts`).
 			if (handed !== false)
 				this.#handed.hold(run, handed === true ? undefined : handed);
 			this.pump();

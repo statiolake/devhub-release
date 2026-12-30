@@ -1,7 +1,6 @@
 /**
  * The REST client against a fake GitHub: a real HTTP server on a local port
- * that answers as GitHub does — ETags and 304s, `Link` pages, the rate-limit
- * headers, `X-Poll-Interval`, and both kinds of secondary limit refusal.
+ * that answers as GitHub does.
  */
 
 import { listenOnLoopback } from "../loopback.js";
@@ -367,8 +366,6 @@ describe("limits", () => {
 		await expect(rest.get("/x", "t")).rejects.toThrow(/retry after 30 s/u);
 		expect(seen).toHaveLength(1);
 		expect(gitHubBudgets().rest.hold?.until).toBe(30_000);
-		// Refused unsent, and said as a rate limit's failure all the same:
-		// the board never shows the last good reading as budget meanwhile.
 		expect(gitHubBudgets().rest.lastFailure).toMatchObject({
 			at: 10_000,
 			rateLimited: true,

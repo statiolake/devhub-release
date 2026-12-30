@@ -1,14 +1,8 @@
-/**
- * The Orchestrator row's Workspace (`AppModel.orchestratorWorkspaceId`): the
- * orchestrator's folder, drawn as the Orchestrator row the way Scratch's
- * Workspace is drawn as Scratch. See `docs/orchestrator.md`.
- */
-
+import { anAgentId, aWorkspaceId } from "./ids.testKit.js";
 import { codeOf } from "./domainError.testKit.js";
 import { describe, expect, it } from "vitest";
 import { claude, addRunningAgent } from "./agents.testKit.js";
 import { sidebarWorkspaces } from "./sidebarOrder.js";
-import { agentId, workspaceId } from "./ids.js";
 import { DomainErrorCode } from "./domainError.js";
 import {
   drawn,
@@ -18,13 +12,13 @@ import {
 } from "./workspaces.testKit.js";
 
 const ROOT = "/Users/me/orchestrator";
-const WS_ROOT = workspaceId("550e8400-e29b-41d4-a716-4466554400d0");
-const WS_APP = workspaceId("550e8400-e29b-41d4-a716-4466554400d1");
-const ORCH = agentId("550e8400-e29b-41d4-a716-4466554400e0");
-const HELPER = agentId("550e8400-e29b-41d4-a716-4466554400e1");
-const OTHER = agentId("550e8400-e29b-41d4-a716-4466554400e2");
+const WS_ROOT = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400d0");
+const WS_APP = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400d1");
+const ORCH = anAgentId("550e8400-e29b-41d4-a716-4466554400e0");
+const HELPER = anAgentId("550e8400-e29b-41d4-a716-4466554400e1");
+const OTHER = anAgentId("550e8400-e29b-41d4-a716-4466554400e2");
 
-/** A model with the root open as an ordinary Workspace, and one more. */
+/** The root open as an ordinary Workspace, and one more. */
 function withRootOpen() {
   const model = scratchModel();
   model.addWorkspace(localWorkspace(ROOT, WS_ROOT));
@@ -34,7 +28,6 @@ function withRootOpen() {
 
 describe("the Orchestrator row's Workspace", () => {
   it("adopts a Workspace already open at the root, as soon as main names the root", () => {
-    // Persisted by the earlier design as an ordinary row.
     const model = withRootOpen();
     expect(model.orchestratorWorkspaceId).toBeUndefined();
     expect(
@@ -45,12 +38,10 @@ describe("the Orchestrator row's Workspace", () => {
     const snapshot = model.snapshot();
     expect(snapshot.orchestratorWorkspaceId).toBe(WS_ROOT);
     const { orchestrator, scratch, rows } = sidebarWorkspaces(snapshot);
-    // Not an ordinary row any more, and never a duplicate one.
     expect(orchestrator?.id).toBe(WS_ROOT);
     expect(scratch.id).toBe(model.scratchWorkspaceId);
     expect(rows.map((one) => one.id)).toEqual([WS_APP]);
     expect(orchestrator?.label).toBe("Orchestrator");
-    // Drawn first, above Scratch, in the order a close lands by.
     expect(drawn(model)).toEqual([WS_ROOT, model.scratchWorkspaceId, WS_APP]);
   });
 
@@ -61,8 +52,7 @@ describe("the Orchestrator row's Workspace", () => {
     addRunningAgent(model, WS_ROOT, ORCH, claude);
     model.setOrchestratorAgent(ORCH);
     expect(model.orchestratorWorkspaceId).toBe(WS_ROOT);
-    // It stopped: the Workspace at a root that is not the configured one is
-    // an ordinary row again.
+    // It stopped.
     model.agentExited(ORCH);
     expect(model.orchestratorWorkspaceId).toBeUndefined();
     expect(
@@ -92,8 +82,7 @@ describe("the Orchestrator row's Workspace", () => {
     addRunningAgent(model, WS_ROOT, HELPER, claude);
     model.setOrchestratorAgent(ORCH);
 
-    // A helper is a place in the Workspace's tree: selecting it shows the
-    // tree, with the helper on screen.
+    // A helper is a place in the Workspace's tree.
     model.selectContext({ kind: "agent", agentId: HELPER });
     expect(model.snapshot().showing).toBe(WS_ROOT);
     model.setWindowFocused(true);

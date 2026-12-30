@@ -1,6 +1,6 @@
 /**
- * What a tool call's row and its fold say. The call itself, with the entries
- * under it, is `ToolView` (`EntryView.tsx`).
+ * What a tool call's row and its fold say. The call itself is `ToolView`
+ * (`EntryView.tsx`).
  */
 
 import { AskButton } from "../components/AskButton";
@@ -67,10 +67,8 @@ export const ToolBody = memo(function ToolBody({
 });
 
 /**
- * A title in the Agent's own form, `Verb: target` (`toolCallWords`), so the
- * verb reads as the row's word and the target as its detail; without the
- * colon it is drawn whole. The colon stays in the text, so a copy reads as
- * the Agent wrote it. A path gives way at its head: the file's name stays.
+ * The colon stays in the text, so a copy reads as the Agent wrote it. A path
+ * gives way at its head: the file's name stays.
  */
 function ToolTitle({ entry }: { readonly entry: ToolEntry }) {
   const cwd = useAgentCwd();
@@ -97,11 +95,9 @@ function ToolTitle({ entry }: { readonly entry: ToolEntry }) {
 }
 
 /**
- * Moves the work a running call holds the turn on to the background, as
- * Ctrl+B does in the CLI's own terminal (the pane leaves Ctrl+B to the
- * composer): the call returns at once and the turn goes on. A plain button,
- * so Tab reaches it and Return or Space presses it. Inside the row's
- * `<summary>`, so its press is kept from folding the call open or shut.
+ * Moves the work a running call holds the turn on to the background
+ * (docs/agent-gui.md, "Run in Background"). Inside the row's `<summary>`, so
+ * its press is kept from folding the call open or shut.
  */
 function RunInBackground({ call }: { readonly call: EntryId }) {
   const { runInBackground, reportFailure } = useConversationActions();
@@ -151,11 +147,9 @@ export function ToolSummary({
 }
 
 /**
- * A call's readable view: what it did, drawn for reading rather than as its
- * raw input and output, under its row and outside its fold — the change it
- * makes to files, the plan it set (the latest one; earlier ones stay in
- * their calls), the plan it put before the person, the images it gave back. One slot for every tool, cut to a
- * height by the one `Clip`. A call with none of these has no readable view.
+ * A call's readable view (docs/agent-gui.md, "What you can do in the GUI, and
+ * what you can't"). Of a plan set in steps only the latest is drawn; earlier
+ * ones stay in their calls.
  */
 export function ReadableView({
   entry,
@@ -194,8 +188,7 @@ export function ReadableView({
 }
 
 /**
- * Why a call was refused, said on the call in one quiet line — who refused
- * it and why, or the person's own words — with the whole account folded
+ * Why a call was refused, in one quiet line, with the whole account folded
  * under it.
  */
 export function DenialLine({

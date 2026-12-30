@@ -1,23 +1,20 @@
 /**
- * The control protocol, over a real unix socket.
- *
- * Not a mock: the socket is what the `devhub` command actually talks to, and
- * the things worth testing about it — the framing, the permissions, a stale
- * socket file, a handler that throws — are all properties of the real one.
+ * Over a real unix socket, because the framing, the permissions, a stale socket
+ * file and a handler that throws are properties of the real one.
  */
 
 import { hushed } from "../../model/console.testKit.js";
-import type { MachineId } from "../../model/machineId.js";
+import {
+	type MachineId,
+	THIS_MACHINE,
+	machineOfHost,
+} from "../../model/machineId.js";
 import { withTroubleLine } from "../../model/injectedTexts.js";
-import { parseMarkedTaskId } from "../../model/orchestrationIds.js";
+import { parseMarkedTaskNumber } from "../../model/orchestrationNumbers.js";
 import { connect, Socket } from "node:net";
-import { statSync, writeFileSync } from "node:fs";
+import { lstatSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-	makeSocketDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
 import {
 	errorWireAt,
 	NamedFailure,
@@ -37,9 +34,8 @@ import { MAX_CLIPBOARD_BYTES, type ControlResponse } from "./protocol.js";
 import { TasksOff } from "../orchestrator/taskStore.js";
 import { bothRead, Refusal } from "../../model/refusal.js";
 import { APP_ERROR_SUMMARY } from "../../model/failureCatalogue.js";
-import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
+import { makeSocketDir } from "../../model/temp.testKit.js";
 
-/** A server for the tests that are about the socket rather than the handlers. */
 function everythingSaysOk(): ControlHandlers {
 	return {
 		activate: () => Promise.resolve({ message: "ok" }),
@@ -56,7 +52,6 @@ function everythingSaysOk(): ControlHandlers {
 	};
 }
 
-/** The socket of a DevHub that has started, with these behind it. */
 function serverOf(
 	socketPath: string,
 	handlers: ControlHandlers,
@@ -66,8 +61,8 @@ function serverOf(
 }
 
 /**
- * A client of the socket that says `first` once it is connected: the lines
- * that come back, each heard as it comes, until the server closes.
+ * Says `first` once it is connected: the lines that come back, each heard as it
+ * comes, until the server closes.
  */
 function client(
 	socketPath: string,
@@ -76,14 +71,18 @@ function client(
 ) {
 	const socket = connect(socketPath);
 	const lines: object[] = [];
-	let buffer = "";
+	// The line being heard, in the pieces it came in, joined once it is whole:
+	// joined at each piece, one of 16 MB takes seconds where a socket hands out
+	// 8 KB at a time (macOS).
+	let pieces: string[] = [];
 	socket.setEncoding("utf8");
 	socket.on("connect", () => socket.write(first));
 	socket.on("data", (chunk: string) => {
-		const whole = (buffer + chunk).split("\n");
-		buffer = whole.pop() ?? "";
-		for (const text of whole) {
-			const line = JSON.parse(text) as object;
+		const [end = "", ...begun] = chunk.split("\n");
+		pieces.push(end);
+		for (const next of begun) {
+			const line = JSON.parse(pieces.join("")) as object;
+			pieces = [next];
 			lines.push(line);
 			heard(line);
 		}
@@ -102,7 +101,6 @@ function client(
 	};
 }
 
-/** The first line answered to `line`, once the server has closed. */
 async function ask(socketPath: string, line: string): Promise<ControlResponse> {
 	const [answer] = await client(socketPath, line).closed;
 	if (answer === undefined) throw new Error("closed without an answer");
@@ -110,8 +108,8 @@ async function ask(socketPath: string, line: string): Promise<ControlResponse> {
 }
 
 /**
- * Lines sent one after another on one connection, each once the one before
- * it is answered: the answers, and whether the server closed after the last.
+ * Lines sent one after another on one connection, each once the one before it
+ * is answered; `closed`: the server closed after the last.
  */
 async function converse(
 	socketPath: string,
@@ -142,10 +140,11 @@ describe("the DevHub control socket", () => {
 	let calls: string[];
 
 	beforeEach(async () => {
-		scratch = makeSocketDir("cli-control");
+		scratch = makeSocketDir();
 		socketPath = join(scratch, "c.sock");
 		calls = [];
 		server = await serverOf(socketPath, {
+			...everythingSaysOk(),
 			activate: ({ tty, terminalMarkerPath }) => {
 				calls.push(
 					tty === undefined
@@ -199,25 +198,6 @@ describe("the DevHub control socket", () => {
 				return Promise.resolve(`agent ${profileId} started`);
 			},
 			version: () => Promise.resolve("DevHub 0.1.0\nabc123"),
-			taskOf: () => Promise.resolve(undefined),
-			toolchain: (request, connection) => {
-				calls.push(`toolchain ${request.argv.join(" ")} ${request.cwd}`);
-				return new Promise((resolve) => {
-					connection.onClose(() => calls.push("toolchain closed"));
-					connection.onInput((bytes) => {
-						if (bytes === null) {
-							connection.send({ stderr: Buffer.from("e").toString("base64") });
-							resolve(5);
-							return;
-						}
-						connection.send({
-							stdout: Buffer.from(
-								`got ${Buffer.from(bytes).toString()}`,
-							).toString("base64"),
-						});
-					});
-				});
-			},
 			tell: (command, { origin }) => {
 				calls.push(`tell ${command.verb}${origin ? ` from=${origin}` : ""}`);
 				if (command.verb === "agent-answer")
@@ -248,20 +228,13 @@ describe("the DevHub control socket", () => {
 
 	afterEach(async () => {
 		await server?.close();
-		removeScratchDir(scratch);
 	});
 
 	it("is readable by its owner and nobody else", () => {
 		expect(statSync(socketPath).mode & 0o777).toBe(0o600);
 	});
 
-	/**
-	 * `devhub clipboard copy|paste` from a host's pane: the text goes to the
-	 * Mac and comes back as the paste's data, 16 MB of it at most, and a
-	 * refused paste says why. A large request is read in time linear in its
-	 * size (the chunks joined once), so it costs main no more than its copy.
-	 */
-	it("carries the clipboard both ways, 16 MB at most", async () => {
+	it("carries the clipboard both ways, up to its limit", async () => {
 		const big = "x".repeat(MAX_CLIPBOARD_BYTES);
 		expect(
 			await ask(
@@ -294,7 +267,6 @@ describe("the DevHub control socket", () => {
 		]);
 	});
 
-	/** `devhub` on its own, away from DevHub's terminals: nothing with it. */
 	it("answers a bare activate request", async () => {
 		const answer = await ask(
 			socketPath,
@@ -304,7 +276,6 @@ describe("the DevHub control socket", () => {
 		expect(calls).toEqual(["activate"]);
 	});
 
-	/** `devhub` on its own in a terminal: its terminal and marker, as an open's. */
 	it("hands an activate its terminal and marker, and says the command waits", async () => {
 		const answer = await ask(
 			socketPath,
@@ -350,11 +321,6 @@ describe("the DevHub control socket", () => {
 		);
 	});
 
-	/**
-	 * Which machine a request is from is the socket it came to: it is what
-	 * keeps `/srv/app` on two hosts from being one root, and what keeps a
-	 * host's request from being this machine's.
-	 */
 	it("hands each request the machine of its socket, whatever the request says", async () => {
 		const heard: string[] = [];
 		const told = (what: string, machine: MachineId) => {
@@ -409,7 +375,6 @@ describe("the DevHub control socket", () => {
 		]);
 	});
 
-	/** `--wait` reaches the app as part of the open it belongs to. */
 	it("carries a wait marker through to the handler", async () => {
 		const answer = await ask(
 			socketPath,
@@ -426,7 +391,6 @@ describe("the DevHub control socket", () => {
 		]);
 	});
 
-	/** The end of a wait is its own request, sent by the CLI that watched it. */
 	it("carries the end of a wait through to the handler", async () => {
 		const answer = await ask(
 			socketPath,
@@ -449,7 +413,6 @@ describe("the DevHub control socket", () => {
 		expect(calls).toEqual([]);
 	});
 
-	/** A marker that is not an absolute path is not a marker this app made. */
 	it("refuses a wait marker that is not an absolute path", async () => {
 		const answer = await ask(
 			socketPath,
@@ -465,7 +428,7 @@ describe("the DevHub control socket", () => {
 		expect(calls).toEqual([]);
 	});
 
-	/** DevHub removes a marker as the wait ends: nothing else is named as one. */
+	/** Each would have had DevHub remove what it names. */
 	it.each([
 		{ kind: "open", path: "/a", cwd: "/", waitMarkerPath: "/home/user/work" },
 		{ kind: "open", path: "/a", cwd: "/", terminalMarkerPath: "/home/user" },
@@ -500,11 +463,13 @@ describe("the DevHub control socket", () => {
 				profileId: "claude",
 				args: [],
 				cwd: "/work/a",
-				origin: "local\tw1\ta1",
+				origin: "local\tf0000000-0000-4000-8000-000000000001\ta1",
 			})}\n`,
 		);
 		expect(answer.ok).toBe(true);
-		expect(calls).toEqual(["agent claude [] /work/a from local\tw1\ta1"]);
+		expect(calls).toEqual([
+			"agent claude [] /work/a from local\tf0000000-0000-4000-8000-000000000001\ta1",
+		]);
 	});
 
 	it("reports a handler's refusal instead of pretending it worked", async () => {
@@ -579,7 +544,9 @@ describe("the DevHub control socket", () => {
 		expect(
 			await ask(
 				socketPath,
-				tell(["agent", "list"], { origin: "local\tw1\tA1" }),
+				tell(["agent", "list"], {
+					origin: "local\tf0000000-0000-4000-8000-000000000001\tA1",
+				}),
 			),
 		).toEqual({
 			ok: true,
@@ -587,7 +554,9 @@ describe("the DevHub control socket", () => {
 			data: { agents: ["a", "b"] },
 			json: false,
 		});
-		expect(calls).toEqual(["tell agent-list from=local\tw1\tA1"]);
+		expect(calls).toEqual([
+			"tell agent-list from=local\tf0000000-0000-4000-8000-000000000001\tA1",
+		]);
 	});
 
 	it("says when --json was asked for, on success and on failure", async () => {
@@ -610,7 +579,7 @@ describe("the DevHub control socket", () => {
 	});
 
 	it("names the asking member's own task in a refusal, of its words too, and none before DevHub has started", async () => {
-		const task = parseMarkedTaskId("%12")!;
+		const task = parseMarkedTaskNumber("%12")!;
 		const member = startedWith<ControlHandlers>({
 			...everythingSaysOk(),
 			tell: () => Promise.reject(new Refusal("not yours")),
@@ -697,6 +666,44 @@ describe("the DevHub control socket", () => {
 		expect(closed).toBe(true);
 	});
 
+	it("asks three times at most on one connection", async () => {
+		const again = tell(["agent", "send", "a", "--text", "-"]);
+		const { answers, closed } = await converse(socketPath, [
+			again,
+			again,
+			again,
+			again,
+		]);
+		expect(answers).toHaveLength(3);
+		expect(closed).toBe(true);
+		expect(calls).toEqual([]);
+	});
+
+	it("carries out nothing sent ahead of an answer, and closes", async () => {
+		await server?.close();
+		const tells = vi.fn(() => new Promise<never>(() => undefined));
+		server = await serverOf(socketPath, {
+			...everythingSaysOk(),
+			tell: tells,
+		});
+		const one = client(socketPath, tell(["pane", "list"]));
+		await vi.waitFor(() => {
+			expect(tells).toHaveBeenCalledOnce();
+		});
+		one.say(tell(["agent", "list"]));
+		expect(await one.closed).toEqual([]);
+		expect(tells).toHaveBeenCalledOnce();
+	});
+
+	it("refuses a line longer than any request before it ends", async () => {
+		expect(await ask(socketPath, "x".repeat(37 * 1024 * 1024))).toMatchObject({
+			ok: false,
+			message: expect.stringMatching(
+				/^渡された内容が大きすぎるため \(36 MB まで\)/u,
+			),
+		});
+	});
+
 	it("closes after an answer that asks for nothing", async () => {
 		const { answers, closed } = await converse(socketPath, [
 			`${JSON.stringify({ kind: "version" })}\n`,
@@ -714,7 +721,6 @@ describe("the DevHub control socket", () => {
 		);
 		expect(answer).toMatchObject({ ok: true });
 		expect(calls).toEqual(["tell agent-send"]);
-		// Searched from the start on every chunk, 20 MB took tens of seconds.
 		expect(performance.now() - started).toBeLessThan(5_000);
 	});
 
@@ -776,22 +782,9 @@ describe("the DevHub control socket", () => {
 	});
 
 	it("waits for a whole line before answering", async () => {
-		const answer = await new Promise<ControlResponse>((resolve, reject) => {
-			const socket = connect(socketPath);
-			let buffer = "";
-			socket.setEncoding("utf8");
-			socket.on("connect", () => {
-				socket.write('{"kind":"ver');
-				setTimeout(() => socket.write('sion"}\n'), 20);
-			});
-			socket.on("data", (chunk: string) => {
-				buffer += chunk;
-			});
-			socket.on("error", reject);
-			socket.on("close", () => {
-				resolve(JSON.parse(buffer.split("\n")[0] ?? "") as ControlResponse);
-			});
-		});
+		const one = client(socketPath, '{"kind":"ver');
+		setTimeout(() => one.say('sion"}\n'), 20);
+		const [answer] = await one.closed;
 		expect(answer).toEqual({
 			ok: true,
 			message: "DevHub 0.1.0\nabc123",
@@ -807,29 +800,7 @@ describe("the DevHub control socket", () => {
 				return { message: "done", data: {} };
 			},
 		});
-		const lines = await new Promise<string>((resolve, reject) => {
-			const socket = connect(socketPath);
-			let buffer = "";
-			socket.setEncoding("utf8");
-			socket.on("connect", () => {
-				socket.write(
-					`${JSON.stringify({ kind: "tell", argv: ["pane", "list"], cwd: "/work", home: "/home/d" })}\n`,
-				);
-			});
-			socket.on("data", (chunk: string) => {
-				buffer += chunk;
-			});
-			socket.on("error", reject);
-			socket.on("close", () => {
-				resolve(buffer);
-			});
-		});
-		expect(
-			lines
-				.trim()
-				.split("\n")
-				.map((line) => JSON.parse(line) as unknown),
-		).toEqual([
+		expect(await client(socketPath, tell(["pane", "list"])).closed).toEqual([
 			{ held: true, message: "答えを待っています。" },
 			expect.objectContaining({ ok: true, message: "done" }),
 		]);
@@ -850,15 +821,12 @@ describe("the DevHub control socket", () => {
 				},
 			}).then((started) => {
 				server = started;
-				const socket = connect(socketPath);
-				socket.on("connect", () => {
-					socket.write(
-						`${JSON.stringify({ kind: "tell", argv: ["browser", "ask", "--text", "Sign in"], cwd: "/work", home: "/home/d" })}\n`,
-					);
-					// The command interrupted while it waits.
-					setTimeout(() => socket.destroy(), 50);
-				});
-				socket.on("error", () => undefined);
+				const one = client(
+					socketPath,
+					tell(["browser", "ask", "--text", "Sign in"]),
+				);
+				// The command interrupted while it waits.
+				setTimeout(one.leave, 50);
 			});
 		});
 		await aborted;
@@ -875,10 +843,7 @@ describe("the DevHub control socket", () => {
 				return Promise.resolve({ message: "ok", data: {} });
 			},
 		});
-		await ask(
-			socketPath,
-			`${JSON.stringify({ kind: "tell", argv: ["agent", "list"], cwd: "/work", home: "/home/user" })}\n`,
-		);
+		await ask(socketPath, tell(["agent", "list"]));
 		expect(seen).toBeInstanceOf(Socket);
 	});
 
@@ -892,6 +857,15 @@ describe("the DevHub control socket", () => {
 			`${JSON.stringify({ kind: "version" })}\n`,
 		);
 		expect(answer.ok).toBe(true);
+	});
+
+	it("does not take over a socket it cannot tell is nobody's", async () => {
+		const loop = join(scratch, "loop.sock");
+		symlinkSync(loop, loop);
+		await expect(serverOf(loop, everythingSaysOk())).rejects.toThrow(
+			/別の DevHub がすでに動いています/u,
+		);
+		expect(lstatSync(loop).isSymbolicLink()).toBe(true);
 	});
 
 	it("refuses to take a socket another DevHub is answering on", async () => {
@@ -908,7 +882,7 @@ describe("a request while DevHub starts", () => {
 	let start: DevhubStart<ControlHandlers>;
 
 	beforeEach(async () => {
-		scratch = makeSocketDir("cli-start");
+		scratch = makeSocketDir();
 		socketPath = join(scratch, "c.sock");
 		start = new DevhubStart();
 		server = await startControlServer(socketPath, start, THIS_MACHINE);
@@ -917,7 +891,6 @@ describe("a request while DevHub starts", () => {
 	afterEach(async () => {
 		start.failed(new Error("the test is over"));
 		await server.close();
-		removeScratchDir(scratch);
 	});
 
 	const tell = (...argv: string[]) => ({
@@ -927,7 +900,6 @@ describe("a request while DevHub starts", () => {
 		home: "/home/user",
 	});
 
-	/** The lines that come back for one request, each as it comes. */
 	const asked = (request: object) =>
 		client(socketPath, `${JSON.stringify(request)}\n`);
 
@@ -1023,11 +995,6 @@ describe("a request while DevHub starts", () => {
 	});
 });
 
-/**
- * What `devhub` prints when DevHub refuses: the words the refusal is drawn
- * with on a page — its title and its detail — and never the failure's
- * message, which is its wire on its way across IPC.
- */
 describe("a refusal the devhub command prints", () => {
 	function refusingOpen(failure: unknown): ControlHandlers {
 		return { ...everythingSaysOk(), open: () => Promise.reject(failure) };
@@ -1080,7 +1047,6 @@ describe("a refusal the devhub command prints", () => {
 	});
 
 	it("prints a failure nobody worded as its own message", async () => {
-		// What nobody worded says whose failure it is, and what it was.
 		expect(await printed(new Error("boom"))).toBe(
 			`${APP_ERROR_SUMMARY.unexpected_failure}boom`,
 		);
@@ -1091,19 +1057,19 @@ describe("a toolchain request on the socket", () => {
 	let scratch: string;
 	let socketPath: string;
 	let server: ControlServer | undefined;
-	let closedCount = 0;
+	let closed: () => void;
 
 	beforeEach(async () => {
-		scratch = makeSocketDir("cli-toolchain");
+		scratch = makeSocketDir();
 		socketPath = join(scratch, "c.sock");
-		closedCount = 0;
+		// This server's own: one before may hear of its last close later.
+		const heard = vi.fn();
+		closed = heard;
 		server = await serverOf(socketPath, {
 			...everythingSaysOk(),
 			toolchain: (_request, connection) =>
 				new Promise((resolve) => {
-					connection.onClose(() => {
-						closedCount += 1;
-					});
+					connection.onClose(heard);
 					connection.onInput((bytes) => {
 						if (bytes === null) {
 							connection.send({ stderr: Buffer.from("e").toString("base64") });
@@ -1122,7 +1088,6 @@ describe("a toolchain request on the socket", () => {
 
 	afterEach(async () => {
 		await server?.close();
-		removeScratchDir(scratch);
 	});
 
 	const request = `${JSON.stringify({ kind: "toolchain", argv: ["ls", "-l"], cwd: "/w" })}\n`;
@@ -1130,8 +1095,8 @@ describe("a toolchain request on the socket", () => {
 	const b64 = (text: string) => Buffer.from(text).toString("base64");
 
 	/**
-	 * A command with `input` to send, as `devhub toolchain` is: it says nothing
-	 * until its stdin is asked for. The frames it was sent, once it is over.
+	 * A command with `input` to send: it says nothing until its stdin is asked
+	 * for.
 	 */
 	function command(input: readonly string[], seen?: (frame: object) => void) {
 		const one = client(socketPath, request, (frame) => {
@@ -1202,24 +1167,8 @@ describe("a toolchain request on the socket", () => {
 			THIS_MACHINE,
 		);
 		const logged = hushed("error");
-		const said = await new Promise<string>((resolve, reject) => {
-			const socket = connect(socketPath);
-			let buffer = "";
-			socket.on("connect", () => {
-				socket.write(`${request}{"stdinEnd":true}\n`);
-			});
-			socket.on("data", (chunk) => {
-				buffer += String(chunk);
-			});
-			socket.on("error", reject);
-			socket.on("close", () => {
-				resolve(buffer);
-			});
-		});
-		const frames = said
-			.trimEnd()
-			.split("\n")
-			.map((line) => JSON.parse(line) as Record<string, unknown>);
+		const frames = await client(socketPath, `${request}{"stdinEnd":true}\n`)
+			.closed;
 		expect(frames.at(-1)).toEqual({
 			ok: false,
 			message: expect.stringContaining("もう一度実行してください") as string,
@@ -1245,7 +1194,7 @@ describe("a toolchain request on the socket", () => {
 		});
 		expect(said).toContain('"ok":false');
 		await vi.waitFor(() => {
-			expect(closedCount).toBe(1);
+			expect(closed).toHaveBeenCalledOnce();
 		});
 	});
 
@@ -1260,18 +1209,9 @@ describe("a toolchain request on the socket", () => {
 	});
 
 	it("tells the handler when the command goes away mid-run", async () => {
-		await new Promise<void>((resolve) => {
-			const socket = connect(socketPath);
-			socket.on("connect", () => {
-				socket.write(request);
-				setTimeout(() => {
-					socket.destroy();
-					resolve();
-				}, 20);
-			});
-		});
+		setTimeout(client(socketPath, request).leave, 20);
 		await vi.waitFor(() => {
-			expect(closedCount).toBe(1);
+			expect(closed).toHaveBeenCalledOnce();
 		});
 	});
 

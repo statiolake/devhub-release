@@ -37,14 +37,7 @@ import { VOICE } from "./voice.js";
 import { WEB } from "./web.js";
 import { WORKSPACE_SOURCES } from "./workspaceSources.js";
 
-/**
- * The shape this build writes.
- *
- * A file of any readable version is read as this shape: what it says is what
- * it means. Nothing is re-read the way an older build would have read it.
- */
 export const CONFIG_SCHEMA_VERSION = 4;
-/** The first version whose words this build still knows. */
 const OLDEST_READABLE_VERSION = 1;
 
 const VERSION = setting(
@@ -56,7 +49,6 @@ const VERSION = setting(
   },
   {
     default: CONFIG_SCHEMA_VERSION,
-    // Refused, not half-understood: a version this build does not know.
     refused: () => ({ code: "unsupported_version" }),
     // What the file says it is is not what it is read as.
     kept: () => CONFIG_SCHEMA_VERSION,
@@ -69,8 +61,8 @@ const VERSION = setting(
   },
 );
 
-/** The file: what is declared of each key of its top level, under the key. */
 export const SETTINGS_FILE = {
+  kind: "table",
   keys: {
     version: VERSION,
     general: GENERAL,
@@ -98,6 +90,7 @@ export const SETTINGS_FILE = {
     agent_profiles: AGENT_PROFILES,
   },
 } as const satisfies {
+  readonly kind: "table";
   readonly keys: { readonly version: ConfigSetting } & Readonly<
     Record<string, ConfigSetting | ConfigPart>
   >;
@@ -108,16 +101,19 @@ export function settingsFileHas(path: readonly string[]): boolean {
   let at: DeclaredKey | RefusedKey | undefined = SETTINGS_FILE;
   for (const key of path) {
     if (at === undefined) return false;
-    if ("keys" in at)
+    if (at.kind === "table")
       at = Object.hasOwn(at.keys, key) ? at.keys[key] : undefined;
-    else if ("each" in at) at = at.each;
+    else if (at.kind === "named") at = at.each;
     // Whatever is in a value, or in what is refused, is its own.
     else return true;
   }
   return at !== undefined;
 }
 
-/** What a file says, by its own tables and lists. The keys of the Editor's two are made of its settings, so their type is said (`EditorTables`). */
+/**
+ * The keys of the Editor's two are made of its settings, so their type is said
+ * (`EditorTables`).
+ */
 export type FileValues = Omit<
   ValuesOf<typeof SETTINGS_FILE>,
   keyof EditorTables

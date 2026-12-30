@@ -13,7 +13,7 @@ import type { McpIdentity } from "../../model/mcpIdentity.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 
-/** `mcpIdentity` of a server the CLI starts. */
+/** Of a server the CLI starts. */
 const programIdentity = async (...given: Parameters<typeof mcpIdentity>) => {
 	const { identity, key } = await mcpIdentity(...given);
 	if (identity.transport !== "stdio") throw new Error("it is an address");
@@ -302,4 +302,59 @@ describe("a package installed in the project", () => {
 			expect((await identified(`${manifest} `)).key).not.toBe(key);
 		},
 	);
+});
+
+describe("what is trusted of a server", () => {
+	const identified = (
+		server: Partial<McpProgramConfig>,
+		probe: Partial<McpProbe>,
+	) =>
+		programIdentity(
+			THIS_MACHINE,
+			aMcpServerConfig(server),
+			"/w",
+			fakeOf<McpProbe>("McpProbe", {
+				which: () => Promise.resolve(undefined),
+				realFile: (path) => Promise.resolve(path),
+				...probe,
+			}),
+			"salt".repeat(8),
+		);
+
+	it("is the scripts its arguments name too, as they are now", async () => {
+		const [before, after] = await Promise.all(
+			["a", "b"].map((sha) =>
+				identified(
+					{ command: "node", args: ["./server.js"] },
+					{ sha256: () => Promise.resolve(sha.repeat(64)) },
+				),
+			),
+		);
+		expect(after!.key).not.toBe(before!.key);
+	});
+
+	it("is not told of an image that is not on the machine", async () => {
+		const { identity } = await identified(
+			{ command: "docker", args: ["run", "srv:1"] },
+			{ dockerImage: () => Promise.resolve(undefined) },
+		);
+		expect(identity.package).toMatchObject({
+			pinned: false,
+			resolved: { kind: "unresolved" },
+		});
+	});
+
+	it("is pinned for PyPI by an exact version alone", async () => {
+		for (const [spec, pinned] of [
+			["srv", false],
+			["srv>=1", false],
+			["srv==1.0.0", true],
+		] as const) {
+			const { identity } = await identified(
+				{ command: "uvx", args: [spec] },
+				{ pypi: () => Promise.resolve({ version: "1.0.0", digest: "d" }) },
+			);
+			expect(identity.package, spec).toMatchObject({ pinned });
+		}
+	});
 });

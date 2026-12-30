@@ -4,7 +4,7 @@
  */
 
 import { Place } from "../../../../model/place.js";
-import { recordsIn } from "../../../../model/record.js";
+import { recordsIn, asString } from "../../../../model/record.js";
 import { imageOfBytes, type ImageRef } from "../../../../model/conversation.js";
 import { programSaid } from "../../../../model/programSaid.js";
 import {
@@ -14,6 +14,13 @@ import {
 	finiteNumber,
 } from "../../../../model/jsonValue.js";
 import { ProtocolMismatch } from "../protocolAdapter.js";
+
+/** What every line to an ACP agent begins with. */
+export const RPC = { jsonrpc: "2.0" } as const;
+
+/** `message` as the line DevHub writes. */
+export const rpcLine = (message: Readonly<Record<string, unknown>>): string =>
+	JSON.stringify({ ...RPC, ...message });
 
 export function field(object: JsonObject, key: string): JsonValue | undefined {
 	return Object.hasOwn(object, key) ? object[key] : undefined;
@@ -31,8 +38,7 @@ export function stringField(
 	object: JsonObject,
 	key: string,
 ): string | undefined {
-	const value = field(object, key);
-	return typeof value === "string" ? value : undefined;
+	return asString(field(object, key));
 }
 
 export function needText(

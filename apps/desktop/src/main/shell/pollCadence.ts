@@ -1,49 +1,29 @@
 /**
- * How much slower DevHub's blind polls run while nobody is looking.
+ * How much slower DevHub's blind polls run while nobody is looking
+ * (`docs/process-model.md`, "What keeps the idle cost down"): the loops whose
+ * news can only be learned by asking. tmux pushes nothing when an Agent's
+ * session ends or a pane goes quiet, git nothing when GitHub's view of a branch
+ * changes, GitHub nothing a token may read.
  *
- * Some of what DevHub shows can only be learned by asking: tmux pushes
- * nothing when an Agent's session ends (`agentReconciler.ts`) or a pane goes
- * quiet (`terminalActivityLoop.ts`), git nothing when GitHub's view of a
- * branch changes (`repositoryStatus.ts`), GitHub nothing a token may read
- * without asking (`orchestrator/githubFreshness.ts`, `githubItems.ts`'s
- * passes). Those loops ask on a clock, and the clock is a cost that buys
- * nothing while the window is behind another app, hidden, or the machine
- * has nobody at it.
+ * What a person is looking at is never made slower, on battery either.
  *
- * **The rule** (`stretchFactor`), one place for every such loop: in front
- * of a person ×1; DevHub not focused ×3; every window hidden or minimised,
- * or the machine idle (`IDLE_SECONDS`, or its screen locked) ×10; and twice
- * that on battery while not in front (in front is ×1 on battery too — what
- * a person is looking at is never made slower).
- *
- * **What it never stretches.** A wait that is not a blind poll: a reaction
- * to something known to have changed — an fs event, what a GUI Agent's
- * conversation says (`AgentRounds.changed`), a machine that came back
- * (`AgentReconciler.wake`), REST seeing GitHub move (`GitHubItemSource`'s
- * wake), a deadline, a rate limit's wait. Those keep their own timers;
- * only the loops' "ask again in N" goes through `after`.
- *
- * **Snapping back.** A wait is a base and the moment it was armed; when it
- * is due is decided again whenever the factor moves. So focusing DevHub or
- * coming back to the machine runs at once every poll whose *base* interval
- * has passed since it was armed, and moves the rest to where their base
- * says — never sooner than the base, so a loop is never run faster than
- * its own interval (a rate limit's wait included), and alt-tabbing back
- * and forth is not a round each time.
+ * A wait is a base and the moment it was armed; when it is due is decided again
+ * whenever the factor moves. So coming back runs at once every poll whose
+ * *base* interval has passed, and moves the rest to where their base says —
+ * never sooner than the base, so a loop is never run faster than its own
+ * interval (a rate limit's wait included), and alt-tabbing back and forth is
+ * not a round each time.
  */
 
 import { Listeners } from "../../model/listeners.js";
 import { SYSTEM_CLOCK, type Clock } from "../../model/clock.js";
 
-/** What the person is doing with DevHub and the machine, as last seen. */
 export interface PersonPresence {
-	/** One of DevHub's windows has the focus. */
 	readonly focused: boolean;
 	/** At least one of DevHub's windows is on screen (shown, not minimised). */
 	readonly visible: boolean;
 	/** Nobody has touched the machine for `IDLE_SECONDS`, or it is locked. */
 	readonly idle: boolean;
-	/** The machine runs on its battery. */
 	readonly onBattery: boolean;
 }
 
@@ -55,41 +35,28 @@ export const PRESENT: PersonPresence = {
 	onBattery: false,
 };
 
-/** How long without input before the machine is idle. */
 export const IDLE_SECONDS = 5 * 60;
 
-/** Nobody can be looking at DevHub: no window on screen, or nobody at the machine. */
 export function nobodyLooking(presence: PersonPresence): boolean {
 	return !presence.visible || presence.idle;
 }
 
-/** The multiplier on every blind poll's interval for `presence`. */
 export function stretchFactor(presence: PersonPresence): number {
 	if (presence.focused && !presence.idle) return 1;
 	const away = nobodyLooking(presence) ? 10 : 3;
 	return presence.onBattery ? away * 2 : away;
 }
 
-/**
- * What a polling loop waits on: `run` once, `baseMs` from now times the
- * factor as it stands — and as it will stand: a factor that moves re-decides
- * when this is due. `SYSTEM_CLOCK` is one that is never stretched: the loops'
- * own intervals.
- */
+/** What a polling loop waits on. `SYSTEM_CLOCK` is one that is never stretched. */
 export type PollPace = Pick<Clock, "after">;
 
 interface Armed {
 	readonly baseMs: number;
 	readonly armedAt: number;
 	readonly run: () => void;
-	/** Calls its timer off, while one runs. */
 	off: (() => void) | undefined;
 }
 
-/**
- * The one pace every blind poll in main waits on, told the person's
- * presence by `presence.ts`.
- */
 export class PollCadence implements PollPace {
 	#presence: PersonPresence = PRESENT;
 	#factor = 1;
@@ -106,7 +73,6 @@ export class PollCadence implements PollPace {
 		return this.#factor;
 	}
 
-	/** The person's presence moved: every armed wait is due again by the new factor. */
 	set(presence: Partial<PersonPresence>): void {
 		const next = { ...this.#presence, ...presence };
 		this.#presence = next;
@@ -117,7 +83,6 @@ export class PollCadence implements PollPace {
 		this.#listeners.tell(factor);
 	}
 
-	/** Be told when the factor moves (`devhub --metrics`, tests). */
 	onChange(listener: (factor: number) => void): () => void {
 		return this.#listeners.add(listener);
 	}
@@ -156,9 +121,8 @@ export class PollCadence implements PollPace {
 }
 
 /**
- * `run` every `baseMs()` on `pace`, until cancelled: a clock that is
- * stretched with the rest. The interval is read at each arming (a remote
- * runtime's moves with its round trips).
+ * The interval is read at each arming (a remote runtime's moves with its round
+ * trips).
  */
 export function paceEvery(
 	pace: PollPace,

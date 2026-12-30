@@ -33,10 +33,8 @@ export function LineSign({
   );
 }
 
-/** A folder, closed. */
 export const FOLDER_SIGN = <path d="M1.5 3.5h4L7 5h7.5v7.5h-13z" />;
 
-/** A file: a page with a folded corner. */
 export const FILE_SIGN = (
   <>
     <path d="M3.5 1.5h6l3 3v10h-9z" />
@@ -44,10 +42,7 @@ export const FILE_SIGN = (
   </>
 );
 
-/**
- * The Orchestrator: one node with three spokes to the agents it coordinates. A
- * hub, not a person: it is a role an agent has.
- */
+/** The Orchestrator: a hub, not a person: it is a role an agent has. */
 export const ORCHESTRATOR_SIGN = (
   <>
     <circle cx="8" cy="8.4" r="1.9" />
@@ -58,13 +53,10 @@ export const ORCHESTRATOR_SIGN = (
   </>
 );
 
-/** Something is added. */
 export const PLUS_SIGN = <path d="M8 3.5v9M3.5 8h9" />;
 
-/** This is closed, or taken away. */
 export const CLOSE_SIGN = <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" />;
 
-/** This is copied: two sheets, one over the other. */
 export const COPY_SIGN = (
   <>
     <path d="M6.7 5.6h5.6c.6 0 1.1.5 1.1 1.1v5.6c0 .6-.5 1.1-1.1 1.1H6.7c-.6 0-1.1-.5-1.1-1.1V6.7c0-.6.5-1.1 1.1-1.1Z" />
@@ -72,10 +64,10 @@ export const COPY_SIGN = (
   </>
 );
 
-/** Done, passed or picked: a check. */
+/** Done, passed or picked. */
 export const CHECK_SIGN = <path d="M3.4 8.35 6.35 11.3 12.6 4.85" />;
 
-/** What is written is written again: a pencil. */
+/** What is written is written again. */
 export const PENCIL_SIGN = (
   <path d="M10.5 3.5 12.5 5.5M3.5 12.5l.5-2.5 6.5-6.5 2 2L6 12z" />
 );

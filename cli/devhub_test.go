@@ -36,9 +36,8 @@ func serve(t *testing.T, socketPath string, answer func(net.Conn)) {
 	}()
 }
 
-// fakeDevhub answers the control socket the way the app does: one JSON line
-// in, one out, then close — or, after an answer that asks for stdin or files,
-// the next line on the same connection. answer sees every request but pings.
+// fakeDevhub answers the control socket the way the app does. answer sees every
+// request but pings.
 func fakeDevhub(t *testing.T, socketPath string, answer func(map[string]any) map[string]any) (requests func() []map[string]any) {
 	t.Helper()
 	seen := make(chan map[string]any, 64)
@@ -59,8 +58,8 @@ func fakeDevhub(t *testing.T, socketPath string, answer func(map[string]any) map
 			replied := answer(request)
 			reply, _ := json.Marshal(replied)
 			connection.Write(append(reply, '\n'))
-			// As the app does: open for the request again only when
-			// the answer asks for the piped text or the files.
+			// Open for the request again only when the answer asks for the
+			// piped text or the files.
 			if replied["stdin"] != true && replied["files"] == nil {
 				return
 			}
@@ -101,7 +100,7 @@ func run(t *testing.T, argv []string, env map[string]string, stdin string, termi
 }
 
 func localEnv(socket string) map[string]string {
-	return map[string]string{"DEVHUB_CONTROL_SOCKET": socket, LaunchCommandVariable: `["/bin/false"]`}
+	return map[string]string{ControlSocketVariable: socket, LaunchCommandVariable: `["/bin/false"]`}
 }
 
 func TestOpenCarriesThePane(t *testing.T) {
@@ -110,7 +109,7 @@ func TestOpenCarriesThePane(t *testing.T) {
 		return map[string]any{"ok": true, "message": "Opened a.txt."}
 	})
 	env := localEnv(socket)
-	env["DEVHUB_ORIGIN"] = "local\tws1\tnone"
+	env[OriginVariable] = "local\tws1\tnone"
 	code, stdout, _ := run(t, []string{"-g", "a.txt:3"}, env, "", true)
 	if code != 0 || stdout != "Opened a.txt.\n" {
 		t.Fatalf("code %d stdout %q", code, stdout)
@@ -185,7 +184,7 @@ func TestTellSendsTheWordsAndPrintsJSON(t *testing.T) {
 		return map[string]any{"ok": true, "message": "Sent.", "json": true, "data": map[string]any{"agent": "a1"}}
 	})
 	env := localEnv(socket)
-	env["DEVHUB_MACHINE"] = "ssh:box"
+	env[MachineVariable] = "ssh:box"
 	code, stdout, _ := run(t, []string{"--tell", "--json", "agent", "send", "a1", "--text", "-"}, env, "long text\n", false)
 	if code != 0 || stdout != "{\n  \"ok\": true,\n  \"agent\": \"a1\"\n}\n" {
 		t.Fatalf("code %d stdout %q", code, stdout)
@@ -199,8 +198,7 @@ func TestTellSendsTheWordsAndPrintsJSON(t *testing.T) {
 	}
 }
 
-// The pipe is read only when the app says a `-` is text: a `devhub --tell`
-// whose stdin is a terminal (or a pipe nobody closes) never waits on it.
+// Its stdin is a pipe nobody closes.
 func TestTellReadsNoStdinUnlessAsked(t *testing.T) {
 	socket := shortSocket(t)
 	requests := fakeDevhub(t, socket, func(map[string]any) map[string]any {
@@ -333,15 +331,14 @@ func TestAStartingDevhubIsThereButHoldsNoFileOpen(t *testing.T) {
 
 func TestAHostCannotStartDevhub(t *testing.T) {
 	socket := shortSocket(t)
-	env := map[string]string{"DEVHUB_CONTROL_SOCKET": socket, "DEVHUB_MACHINE": "ssh:box"}
-	code, _, stderr := run(t, []string{"."}, env, "", true)
+	code, _, stderr := run(t, []string{"."}, hostEnv(socket), "", true)
 	if code != 1 || !strings.Contains(stderr, "ここからは起動できません") {
 		t.Errorf("code %d stderr %q", code, stderr)
 	}
 }
 
 func TestALauncherWithoutALaunchCommand(t *testing.T) {
-	code, _, stderr := run(t, []string{"."}, map[string]string{"DEVHUB_CONTROL_SOCKET": "/nowhere"}, "", true)
+	code, _, stderr := run(t, []string{"."}, map[string]string{ControlSocketVariable: "/nowhere"}, "", true)
 	if code != 1 || !strings.Contains(stderr, LaunchCommandVariable+" が設定されていない") {
 		t.Errorf("code %d stderr %q", code, stderr)
 	}
@@ -354,7 +351,7 @@ func TestARunningDevhubNeedsNoLaunchCommand(t *testing.T) {
 	fakeDevhub(t, socket, func(map[string]any) map[string]any {
 		return map[string]any{"ok": true, "message": "the answer"}
 	})
-	code, stdout, stderr := run(t, []string{"--tell", "secrets", "askpass", "--", "password: "}, map[string]string{"DEVHUB_CONTROL_SOCKET": socket}, "", true)
+	code, stdout, stderr := run(t, []string{"--tell", "secrets", "askpass", "--", "password: "}, map[string]string{ControlSocketVariable: socket}, "", true)
 	if code != 0 || stdout != "the answer\n" {
 		t.Errorf("code %d stdout %q stderr %q", code, stdout, stderr)
 	}
@@ -377,8 +374,6 @@ func TestDevNullIsNotATerminal(t *testing.T) {
 	}
 }
 
-// `--attach`: the app names the files, the command reads them where it runs
-// (on the host, for a command run on one) and asks again with their bytes.
 func TestTellSendsTheFilesItIsAskedFor(t *testing.T) {
 	socket := shortSocket(t)
 	shot := filepath.Join(t.TempDir(), "shot.png")
@@ -395,7 +390,7 @@ func TestTellSendsTheFilesItIsAskedFor(t *testing.T) {
 		return map[string]any{"ok": true, "message": "Raised #1."}
 	})
 	env := localEnv(socket)
-	env["DEVHUB_MACHINE"] = "ssh:box"
+	env[MachineVariable] = "ssh:box"
 	words := []string{"--tell", "escalation", "new", "--task", "1", "--title", "t", "--body", "-", "--attach", shot}
 	code, stdout, stderr := run(t, words, env, "body\n", false)
 	if code != 0 || stdout != "Raised #1.\n" {
@@ -437,8 +432,64 @@ func TestTellRefusesFilesItCannotSend(t *testing.T) {
 	}
 }
 
-// An open typed in a terminal offers a marker; the command waits on it only
-// when the app answers that the file opened over that terminal.
+func TestFilesPastTheTotalAreNotSent(t *testing.T) {
+	directory := t.TempDir()
+	var paths []string
+	for _, name := range []string{"a", "b", "c"} {
+		path := filepath.Join(directory, name)
+		if err := os.WriteFile(path, make([]byte, MaxAttachment), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, path)
+	}
+	if _, err := ReadAttachments(paths[:2]); err != nil {
+		t.Error(err)
+	}
+	if _, err := ReadAttachments(paths); err == nil || !strings.Contains(err.Error(), "合計が 25 MB を超えています") {
+		t.Errorf("all three: %v", err)
+	}
+}
+
+// The app may have acted on what it read before the connection was lost.
+func TestALostConnectionIsNotAskedOnAnew(t *testing.T) {
+	socket := shortSocket(t)
+	asked := make(chan struct{}, 8)
+	serve(t, socket, func(connection net.Conn) {
+		if _, err := bufio.NewReader(connection).ReadBytes('\n'); err == nil {
+			asked <- struct{}{}
+			connection.Write([]byte("{\"ok\":false,\"stdin\":true,\"message\":\"send stdin\"}\n"))
+		}
+	})
+	code, _, stderr := run(t, []string{"--tell", "agent", "send", "a", "--text", "-"}, localEnv(socket), "hi", false)
+	if code != 1 || stderr == "" {
+		t.Errorf("code %d stderr %q", code, stderr)
+	}
+	if len(asked) != 1 {
+		t.Errorf("asked %d times", len(asked))
+	}
+}
+
+func TestWhatIsMadeForAnOpenIsThePersonsAlone(t *testing.T) {
+	directory := t.TempDir()
+	marker, err := CreateMarker(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spooled, err := SpoolStdin(strings.NewReader("draft"), directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Dir(marker), marker, spooled} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if others := info.Mode().Perm() & 0o077; others != 0 {
+			t.Errorf("%s: %v", path, info.Mode())
+		}
+	}
+}
+
 func TestOpenFromATerminalWaitsWhenTheAppSaysSo(t *testing.T) {
 	for _, waiting := range []bool{true, false} {
 		socket := shortSocket(t)

@@ -16,3 +16,6 @@ export interface SocketPreflight {
   readonly ownedSessionCount: number;
   readonly unknownSessionCount: number;
 }
+
+/** Said where the new socket holds none of DevHub's sessions. */
+export const SOCKET_MOVES_SESSIONS = "現在のセッションは閉じてそこに作り直す";

@@ -1,8 +1,8 @@
 /**
- * Every channel between main and a page is a member's of a declared family
- * (`calls.ts`, `docs/window-and-pages.md`): nobody spells one. What is in no
- * family is named here, each with why. A phone's page and what answers it,
- * which no `ipc` joins, spell none by a name of its own either.
+ * Nobody spells a channel between main and a page: each is a member's of a
+ * declared family (`calls.ts`). What is in no family is named here, each with
+ * why. A phone's page and what answers it, which no `ipc` joins, spell none by
+ * a name of its own either.
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -16,7 +16,6 @@ import { PHONE_CALLS } from "./phone.js";
 const PORT =
 	"it carries a port, which crosses beside its message and which a push does not hand on";
 
-/** The constants that spell a channel's words, and are no family's. */
 const IN_NO_FAMILY: Readonly<Record<string, string>> = {
 	CONVERSATION_PORT_CHANNEL: PORT,
 	EXTENSION_HOST_PORT_CHANNEL: PORT,
@@ -45,7 +44,6 @@ const IPC = /ipc(?:Main|Renderer)?(?:\(\))?$/iu;
 /** Where a phone's page is, and what answers it. */
 const PHONES = /^(?:web|main[\\/]web)[\\/]/u;
 
-/** What a phone may ask, each by its member's name alone. */
 const ASKED: ReadonlySet<string> = new Set(
 	[...PHONE_CALLS.keys()].map((channel) => channel.split(":").at(-1)!),
 );
@@ -71,7 +69,6 @@ function asks(node: ts.StringLiteralLike): boolean {
 const MAY_SPELL =
 	/["'`]devhub:|ipc(?:Main|Renderer)?(?:\(\))?\s*[!?]?\.\s*\w+\s*[<(]|(?:contents|overlay|page|sender)\s*[!?]?\.\s*(?:postMessage|send)/iu;
 
-/** The channels a file spells out, by their line. */
 function spelled(path: string, text: string): string[] {
 	if (!PHONES.test(path) && !MAY_SPELL.test(text)) return [];
 	const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);

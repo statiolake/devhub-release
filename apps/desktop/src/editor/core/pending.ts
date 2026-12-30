@@ -1,10 +1,4 @@
-/**
- * An answer that comes later (`docs/language-servers.md` "Async results"):
- * what a command waits for with `ChangeContext.awaitResult`, and what a
- * deferred motion (`MotionResult.defer`) jumps to. The engine is what
- * waits on it. `languageFeatures.ts` answers its requests with it, and
- * the harness has a fake one it settles (`pending.testKit.ts`).
- */
+/** An answer that comes later (`docs/language-servers.md` "Async results"). */
 
 import type { Clock } from "../../model/clock";
 import type { FileRef } from "../../model/workspaceFile";
@@ -21,7 +15,6 @@ export interface PendingAnswer<T> extends WaitedFor {
   cancel(): void;
 }
 
-/** What a command waits for. */
 export interface WaitedFor {
   /** Who answers it, for the messages: `rust-analyzer`. */
   readonly server: string;
@@ -31,12 +24,11 @@ export interface WaitedFor {
   readonly pane?: true;
 }
 
-/** What `one` is, without its answer. */
 export function waitedFor({ server, what, pane }: WaitedFor): WaitedFor {
   return { server, what, ...(pane === true ? { pane } : {}) };
 }
 
-/** DevHub's own answer to `what`, asked for once somebody waits for it. */
+/** Nothing is asked until somebody waits for the answer. */
 export function askLater<T>(
   what: string,
   ask: () => Promise<T>,
@@ -53,7 +45,6 @@ export function askLater<T>(
   };
 }
 
-/** How long a wait may last (`awaitResult`'s `deadlineMs`), by the design's rule. */
 export const DEADLINE_MS = {
   /** A jump, `K`, a rename's prepare. */
   short: 10_000,
@@ -77,7 +68,6 @@ export function allPending<T>(
     ...waitedFor(pendings[0]),
     settled: Promise.all(pendings.map((p) => p.settled)).catch(
       (error: unknown) => {
-        // The first error is the wait's: the others are not waited for.
         cancel();
         throw error;
       },
@@ -86,21 +76,13 @@ export function allPending<T>(
   };
 }
 
-/**
- * Where a deferred motion goes (`MotionResult.defer`): `pos` in `file`, in
- * the buffer `buffer`, or, with neither, in the buffer the motion ran in.
- * A language server's `Location` is mapped to it by the motion (its range's start).
- */
+/** With neither `file` nor `buffer`, `pos` is in the buffer the motion ran in. */
 export interface JumpLocation {
   readonly pos: Pos;
   readonly file?: FileRef;
   readonly buffer?: BufferId;
 }
 
-/**
- * The engine's clock (`CreateEngine.clock`): the core has no timers of its
- * own.
- */
 export interface EngineClock extends Pick<Clock, "after"> {
   /**
    * How long a command waits before the status bar shows it
@@ -110,7 +92,7 @@ export interface EngineClock extends Pick<Clock, "after"> {
   readonly waitAfterMs: number;
 }
 
-/** A clock that never fires: no deadline, no busy status (an engine without one). */
+/** Never fires: no deadline, no busy status. */
 export const NO_CLOCK: EngineClock = {
   after: () => () => undefined,
   waitAfterMs: 0,

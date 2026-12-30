@@ -1,3 +1,5 @@
+import type { TaskId } from "../../model/ids.js";
+import { taskMark } from "../../model/orchestrationNumbers.js";
 import { marksText } from "../../model/condition.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { itemAt, knownItem } from "../../model/github.testKit.js";
@@ -74,9 +76,9 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		const tasks = run.service.board.taskWires();
 		const after = tasks
 			.find((one) => one.id === a.id)!
-			.plan.after.map((one) => one.ref)
+			.plan.after.map((one) => one.mark)
 			.sort();
-		expect(after).toEqual([`t${String(b.id)}`, `t${String(made.id)}`].sort());
+		expect(after).toEqual([taskMark(b.number), taskMark(made.number)].sort());
 		expect(gh.writes).toEqual([]);
 		expect(
 			run.to.some(
@@ -84,7 +86,6 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 					one.agent === ORCH && one.text.includes("[devhub.dependency_sync]"),
 			),
 		).toBe(true);
-		// Read again: nothing more to do.
 		run.service.githubPolled();
 		await loopTurn();
 		expect(run.service.board.taskWires()).toHaveLength(tasks.length);
@@ -116,7 +117,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 				.taskWires()
 				.find((one) => one.id === a.id)!
 				.plan.after.map((one) => one.ref);
-		expect(after()).toEqual([`t${String(b.id)}`]);
+		expect(after()).toEqual([taskRef(b.id)]);
 		expect(gh.writes).toHaveLength(1);
 		// GitHub has it now: agreed.
 		run.invariant.items = [read(A, 1, [knownItem(B)]), read(B, 2, [])];
@@ -154,12 +155,12 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		for (let poll = 0; poll < 3; poll++) run.service.githubPolled();
 		await loopTurn();
 		expect(gh.writes).toEqual([]);
-		const after = (id: number) =>
+		const after = (id: TaskId) =>
 			run.service.board
 				.taskWires()
 				.find((one) => one.id === id)!
 				.plan.after.map((one) => one.ref);
-		expect(after(c.id)).toEqual([`t${String(b.id)}`]);
+		expect(after(c.id)).toEqual([taskRef(b.id)]);
 		// A pinned task goes as in full: its pair is written while off.
 		run.service.tasks.setPinned(a.id, true);
 		run.service.githubPolled();

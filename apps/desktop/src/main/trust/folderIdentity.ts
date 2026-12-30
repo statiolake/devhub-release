@@ -1,23 +1,7 @@
 /**
- * Which repository a folder belongs to, for trust (`folderTrust.ts`).
- *
- * One `git rev-parse` in the folder, with absolute paths, answers it:
- *
- * - `--show-prefix`: where the folder is inside its worktree; empty at the
- *   worktree's top.
- * - `--git-dir` and `--git-common-dir`: the same in the main worktree, and
- *   `<common>/worktrees/<name>` beside it in a linked one. The common
- *   directory is what every worktree of a repository shares, so it is what
- *   the repository's trust is keyed by.
- * - `--show-toplevel`: the worktree's top.
- *
- * And for a folder below a worktree's top, whether `HEAD` has it
- * (`git cat-file -t HEAD:./`, a tree): a folder nobody committed to the
- * repository (an untracked checkout of something else, inside a dotfiles
- * repository at the home directory, say) is not vouched for by trusting
- * the repository, so it is asked about as itself.
- *
- * An older git's answer is refused with that said, rather than read wrongly
+ * Which repository a folder belongs to, for trust (`docs/agent-gui.md`, "Folder
+ * trust"): by its common git directory, which every worktree of it shares. An
+ * older git's answer is refused with that said, rather than read wrongly
  * (`shell/folderInGit.ts`).
  */
 
@@ -38,16 +22,17 @@ import {
 	readWorkTreeAnswer,
 	type WorkTreePlace,
 	WORK_TREE_ARGUMENTS,
+	isWorkTreeTop,
 } from "../shell/folderInGit.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
+import { succeeded } from "../../model/endedWords.js";
 
-/** A repository's checkout: what git answers of its place. */
 interface RepositoryTree extends Pick<WorkTreePlace, "commonDir" | "toplevel"> {
 	readonly kind: "repository";
 }
 
-/** The folder is in no repository, or git could not be asked. */
+/** Or git could not be asked. */
 type NoRepository = {
 	readonly kind: "none";
 	readonly reason: Exclude<TrustFolderReason, "untracked">;
@@ -56,7 +41,7 @@ type NoRepository = {
 export type FolderIdentity =
 	| (RepositoryTree &
 			Pick<WorkTreePlace, "gitDir"> & {
-				/** The folder is a worktree's top (`--show-prefix` is empty). */
+				/** `--show-prefix` is empty. */
 				readonly top: boolean;
 				/** `HEAD` has the folder: always true at the top. */
 				readonly tracked: boolean;
@@ -64,9 +49,9 @@ export type FolderIdentity =
 	| NoRepository;
 
 /**
- * Git as trust asks it about `folder`: messages in `C` (matched by `searchedToRoot`), and a search that
- * crosses file systems, so a folder on a mount under a repository is in it,
- * as its git sees it when a person runs it there.
+ * Messages in `C`, which `searchedToRoot` reads, and a search that crosses file
+ * systems, so that a folder on a mount under a repository is in it, as its git
+ * sees it when a person runs it there.
  */
 function trustGit(command: GitCommand, folder: string): GitIn {
 	return {
@@ -81,22 +66,12 @@ function trustGit(command: GitCommand, folder: string): GitIn {
 }
 
 /**
- * That `gitDir` is `toplevel`'s own (S2): a `.git` file can name any git
- * directory, a trusted repository's included, so what git found is held to
- * point back. The main work tree's is its `.git` directory, or one whose
- * `core.worktree` names it (a submodule's, which git sets; a
- * `--separate-git-dir` repository's only once a person sets it, since git
- * does not: without it, which repository the folder is in cannot be told,
- * and the refusal says `git config core.worktree <work tree>` would let it
- * be); a linked work tree's is `<common>/worktrees/<name>`, whose `gitdir`
- * file names a `.git` in it (relative to it, as git 2.48 may write it),
- * compared as a folder. A `.git`
- * that is a symbolic link is none of these: the checks would follow it to
- * the work tree it names, and lend a folder that one's identity. And the
- * folder asked about is in that work tree: a `.git` file naming a
- * submodule's git directory would otherwise give a folder anywhere that
- * submodule's identity. One that does not throws: which repository it is
- * in cannot be told.
+ * That `gitDir` is `toplevel`'s own, and `asked` in that work tree: a `.git`
+ * file can name any git directory, a trusted repository's included, or a
+ * submodule's, whose identity a folder anywhere would then have
+ * (`docs/language-servers.md`, "A program in a folder", says what points back).
+ * A linked work tree's `gitdir` file may name its `.git` relative to itself, as
+ * git 2.48 writes it. Throws: which repository it is in cannot be told.
  */
 async function pointsBack(
 	command: GitCommand,
@@ -139,16 +114,13 @@ async function pointsBack(
 		limits: GIT_LIMITS,
 	});
 	const said = answer.stdout.toString("utf8").trim();
-	if (answer.code === 0 && said === "ok") return;
+	if (succeeded(answer) && said === "ok") return;
 	throw new Error(
 		`${toplevel} names the git directory ${gitDir}, which is not its own (${said === "" ? `the check failed: ${whyFailed(answer)}` : said}), so which repository it is in cannot be told`,
 	);
 }
 
-/**
- * Where `folder` is in git, once its git directory points back at it;
- * undefined: in no repository. Every other failure throws.
- */
+/** Undefined: in no repository. Every other failure throws. */
 async function locate(git: GitIn): Promise<WorkTreePlace | undefined> {
 	let output: string;
 	try {
@@ -168,7 +140,7 @@ async function locate(git: GitIn): Promise<WorkTreePlace | undefined> {
 	return place;
 }
 
-/** git's answer, or the refusal to read another shape. Exported for its tests. */
+/** The refusal to read another shape. Exported for its tests. */
 export function placeFrom(
 	output: string,
 	machine: GitCommand["runtime"],
@@ -179,10 +151,7 @@ export function placeFrom(
 	return place;
 }
 
-/**
- * What git says about `folder`. `command` undefined: the machine has no git
- * DevHub can run. Every failure but "not a repository" throws.
- */
+/** `command` undefined: the machine has no git DevHub can run. */
 export async function readFolderIdentity(
 	command: GitCommand | undefined,
 	folder: string,
@@ -192,7 +161,7 @@ export async function readFolderIdentity(
 	const place = await locate(git);
 	if (place === undefined) return { kind: "none", reason: "not-a-repository" };
 	const { commonDir, gitDir, toplevel } = place;
-	const top = place.prefix === "";
+	const top = isWorkTreeTop(place);
 	return {
 		kind: "repository",
 		commonDir,
@@ -203,7 +172,6 @@ export async function readFolderIdentity(
 	};
 }
 
-/** Whether `HEAD` has `folder`. */
 async function trackedInHead(git: GitIn): Promise<boolean> {
 	try {
 		const kind = await runGit(git, ["cat-file", "-t", "HEAD:./"], {
@@ -224,13 +192,11 @@ async function trackedInHead(git: GitIn): Promise<boolean> {
 	}
 }
 
-/** The work tree a directory is in, for a program's place (`FolderTrust.programsCovered`). */
 export type WorkTree = RepositoryTree | NoRepository;
 
 /**
- * The work tree `directory` is in: no `HEAD` asked, since a program's place
- * is judged by the work tree it is in, tracked or not. Every failure but
- * "not a repository" throws.
+ * `HEAD` is not asked: a program's place is judged by the work tree it is in,
+ * tracked or not.
  */
 export async function readWorkTree(
 	command: GitCommand | undefined,

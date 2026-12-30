@@ -1,46 +1,36 @@
 /**
- * Vim key notation (`docs/editor.md` "Keys and the pending-key parser";
- * `docs/keybindings.md`): DevHub's one way to write a key — the Editor's
- * engine takes these `Key` strings, and every binding of the key-binding
- * table (`model/keybindings.ts`) is written in them, in the Editor or not.
+ * Vim key notation (`docs/keybindings.md`): DevHub's one way to write a key, in
+ * the Editor and in the key-binding table.
  *
- * **The canonical form.** Every `Key` the engine sees, and every key a
- * registry entry names, is in this form (`define*` throws on any other, so
- * two spellings never name one key twice):
- *
- * - A plain character is itself, one grapheme: `j`, `A`, `" "` (not
- *   `<Space>`), `"<"` (not `<lt>`), `"|"` (not `<Bar>`), `"\\"` (not
- *   `<Bslash>`), `あ`.
- * - A named key, or a key with a modifier, is `<…>`: the modifiers in the
- *   order `D-` (Cmd), `C-` (Ctrl), `M-` (Option as Meta; `A-` is read as
- *   `M-`), `S-` (Shift), then the key: `<Esc>`, `<CR>`, `<C-w>`, `<D-s>`,
- *   `<D-S-z>`, `<D-M-Down>`, `<S-Tab>`, `<C-Space>`, `<C-lt>`.
+ * **The canonical form.** Every `Key` the engine sees, and every key a registry
+ * entry names, is in this form (`define*` throws on any other, so two spellings
+ * never name one key twice):
+ * - A plain character is itself, one grapheme: `j`, `A`, `" "` (not `<Space>`),
+ *   `"<"` (not `<lt>`), `"|"` (not `<Bar>`), `"\\"` (not `<Bslash>`), `あ`.
+ * - A named key, or a key with a modifier, is `<…>`: the modifiers in the order
+ *   `D-` (Cmd), `C-` (Ctrl), `M-` (Option as Meta; `A-` is read as `M-`), `S-`
+ *   (Shift), then the key: `<Esc>`, `<CR>`, `<C-w>`, `<D-s>`, `<D-S-z>`,
+ *   `<D-M-Down>`, `<S-Tab>`, `<C-Space>`, `<C-lt>`.
  * - A letter under a modifier is lower case. Shift is said with `S-`, so
  *   `<D-Z>` is read as `<D-S-z>`; under `C-` alone case means nothing, as in
  *   Vim (`<C-A>` is `<C-a>`; `<C-S-a>` says the Shift).
  * - Shift on a character that is not a letter is in the character already:
  *   `<S-!>` is `!`, `<S-a>` is `A`.
- * - Named keys are Vim's names; `parseKeys` reads the usual aliases
- *   (`<Return>`, `<Enter>`, `<Escape>`, `<BackSpace>`, `<Delete>`,
- *   `<Space>`, `<lt>`, `<Bar>`, `<Bslash>`) and case (`<esc>`, `<c-w>`).
- *
- * The names of `KeyboardEvent.key` values are `KEY_NAMES`.
- * `readKey` (below) turns a key event into a `Key`: the Editor's capture
- * listener and main's key layer (`main/shell/keyboard.ts`) both read with it.
+ * - Named keys are Vim's names; `parseKeys` reads the usual aliases and case
+ *   (`<Return>`, `<esc>`, `<c-w>`).
  */
 
-import { graphemes } from "./graphemes.js";
+import { graphemes, isOneCharacter } from "./graphemes.js";
 import { isImeComposing } from "./ime.js";
 import { chordKey, typesCharacter } from "./keyPress.js";
 import { Refusal } from "./refusal.js";
 
-/** A key in the canonical notation below. */
+/** In the canonical form. */
 export type Key = string;
 
-/** The keys that cancel: `<Esc>` to the Editor's engine in every mode, and to its command line. */
+/** To the Editor's engine in every mode, and to its command line. */
 export const ESCAPE_KEYS: readonly Key[] = ["<Esc>", "<C-[>", "<C-c>"];
 
-/** `KeyboardEvent.key` values that have a name in Vim's notation. */
 export const KEY_NAMES: Readonly<Record<string, string>> = {
   Escape: "Esc",
   Enter: "CR",
@@ -71,12 +61,11 @@ export const KEY_NAMES: Readonly<Record<string, string>> = {
   F12: "F12",
 };
 
-/** The `KeyboardEvent.key` of the key named `name` in Vim's notation. */
 export function keyOfName(name: string | undefined): string | undefined {
   return Object.keys(KEY_NAMES).find((one) => KEY_NAMES[one] === name);
 }
 
-/** Characters that are spelled by name inside `<…>` (with a modifier). */
+/** Inside `<…>` (with a modifier). */
 export const CHAR_NAMES: Readonly<Record<string, string>> = {
   "<": "lt",
   "\\": "Bslash",
@@ -91,7 +80,7 @@ const ARIA_MODIFIERS: Readonly<Record<KeyModifier, string>> = {
   S: "Shift",
 };
 
-/** A key as `aria-keyshortcuts` writes it: `<D-CR>` is `Meta+Enter`, `<M-Up>` `Alt+ArrowUp`. */
+/** As `aria-keyshortcuts` writes it: `<D-CR>` is `Meta+Enter`. */
 export function ariaKey(key: Key): string {
   const { modifiers, name, char } = keyParts(key);
   return [
@@ -116,20 +105,13 @@ export const CHAR_KEY: Key = "<Char>";
  */
 export const COMMIT_KEY: Key = "<Commit>";
 
-/** Whether `key` only names an entry (`CHAR_KEY`, `COMMIT_KEY`): it is never pressed. */
 export function isEntryMark(key: Key): boolean {
   return key === CHAR_KEY || key === COMMIT_KEY;
 }
 
 /**
- * The Editor's edit acts as keys of their own, on every platform: what the
- * clipboard's `cut` `copy` `paste` events (`editor/monaco/input.ts`) and the
- * edit menu (`editor/page/editMenu.ts`) type, and what insert mode's GUI
- * keys feed its one normal-mode command (`CTRL-O`). Each is a key of the
- * act's entry beside the platform's own chords (`<D-c>` on the Mac), so an
- * act that has no chord on a platform (Control's keys there are Vim's) is
- * still done by the event and the menu. Never pressed: no key event reads
- * as one.
+ * The Editor's edit acts as keys of their own, which no key event reads as
+ * (`docs/editor.md`, "Paste and the mouse").
  */
 export const ACT_KEYS = {
   cut: "<Cut>",
@@ -147,7 +129,7 @@ const NAMES = new Set([
   ...Object.values(ACT_KEYS).map((key) => key.slice(1, -1)),
 ]);
 
-/** Names `parseKeys` reads, lower-cased, and what they are. */
+/** By the lower-cased name `parseKeys` reads. */
 type Alias = Pick<KeyParts, "name" | "char">;
 const ALIASES: ReadonlyMap<string, Alias> = new Map<string, Alias>([
   ...[...NAMES].map((n): [string, Alias] => [n.toLowerCase(), { name: n }]),
@@ -165,7 +147,7 @@ const ALIASES: ReadonlyMap<string, Alias> = new Map<string, Alias>([
 const MODIFIER_ORDER = ["D", "C", "M", "S"] as const;
 type KeyModifier = (typeof MODIFIER_ORDER)[number];
 
-/** A key taken apart: its modifiers and either a name or a character. */
+/** Either `name` or `char` is there. */
 export interface KeyParts {
   readonly modifiers: ReadonlySet<KeyModifier>;
   readonly name?: string;
@@ -189,21 +171,21 @@ function build(mods: Set<KeyModifier>, name?: string, char?: string): Key {
       if (upper) mods.add("S");
       c = c.toLowerCase();
     } else if (mods.has("C")) {
-      c = c.toLowerCase(); // <C-A> is <C-a>; <C-S-a> keeps its S-
+      c = c.toLowerCase();
     } else if (mods.has("S") || upper) {
       mods.delete("S");
-      c = c.toUpperCase(); // <S-a> is A
+      c = c.toUpperCase();
     }
   } else if (c !== " ") {
-    mods.delete("S"); // Shift is in the character already
+    mods.delete("S");
   }
   if (mods.size === 0) return c;
   return spell(mods, c);
 }
 
 /**
- * Read one `<…>` spelling (without the brackets), or `undefined` when it
- * is not a key's: `parseKeys` then reads the `<` as a character, as Vim does.
+ * Without the brackets; `undefined` when it is no key's spelling: `parseKeys`
+ * then reads the `<` as a character, as Vim does.
  */
 function readBracketed(inner: string): Key | undefined {
   const mods = new Set<KeyModifier>();
@@ -218,22 +200,21 @@ function readBracketed(inner: string): Key | undefined {
   const alias = ALIASES.get(rest.toLowerCase());
   if (alias?.name !== undefined) return build(mods, alias.name);
   if (alias?.char !== undefined) return build(mods, undefined, alias.char);
-  if (mods.size > 0 && graphemes(rest).length === 1) {
+  if (mods.size > 0 && isOneCharacter(rest)) {
     return build(mods, undefined, rest);
   }
   return undefined;
 }
 
-/** The keys that type `text`. */
 export function typedText(text: string): Key[] {
   return graphemes(text).map((g) => g.text);
 }
 
 /**
- * Split Vim notation into keys, each in the canonical form: `"d2w<Esc>"` is
- * `d 2 w <Esc>`, `"<lt>"` is `<`. A `<` that does not start a key's spelling
- * is the character `<` (Vim's reading), but a spelling that looks like a
- * named key and is none (`<Ecs>`, `<C-Foo>`) throws: it is a typo, not text.
+ * Split Vim notation into keys: `"d2w<Esc>"` is `d 2 w <Esc>`. A `<` that does
+ * not start a key's spelling is the character `<` (Vim's reading), but a
+ * spelling that looks like a named key and is none (`<Ecs>`, `<C-Foo>`) throws:
+ * it is a typo, not text.
  */
 export function parseKeys(text: string): Key[] {
   const out: Key[] = [];
@@ -264,7 +245,7 @@ export function parseKeys(text: string): Key[] {
   return out;
 }
 
-/** `key` in the canonical form; throws when it is not one key. */
+/** Throws when `key` is not one key. */
 export function canonicalKey(key: Key): Key {
   const keys = parseKeys(key);
   if (keys.length !== 1) {
@@ -273,7 +254,6 @@ export function canonicalKey(key: Key): Key {
   return keys[0];
 }
 
-/** Whether `key` is one key, spelled canonically. */
 export function isCanonicalKey(key: Key): boolean {
   try {
     return canonicalKey(key) === key;
@@ -282,7 +262,6 @@ export function isCanonicalKey(key: Key): boolean {
   }
 }
 
-/** A canonical key taken apart. */
 export function keyParts(key: Key): KeyParts {
   if (isPlainChar(key)) {
     return { modifiers: new Set(), char: key };
@@ -302,9 +281,8 @@ export function keyParts(key: Key): KeyParts {
 }
 
 /**
- * The character a key stands for as a character argument (`f` `t` `r` `m`
- * `"` `@` `q` …): a plain character is itself, `<Tab>` is a tab and `<CR>`
- * a carriage return (`r<CR>`); any other key is none.
+ * The character a key stands for as a character argument (`f` `t` `r` `m` `"`
+ * `@` `q` …).
  */
 export function keyChar(key: Key): string | undefined {
   if (key === "<Tab>") return "\t";
@@ -315,11 +293,10 @@ export function keyChar(key: Key): string | undefined {
 /** The keys that begin a count: `0` is a key of its own until one is begun. */
 export const COUNT_STARTS: readonly Key[] = [..."123456789"];
 
-/** Whether `key` is a digit of a count, one being typed already (`begun`) or not. */
+/** `begun`: a count is being typed already. */
 export const isCountKey = (key: Key, begun: boolean): boolean =>
   COUNT_STARTS.includes(key) || (begun && key === "0");
 
-/** Whether `key` types a character by itself: one grapheme, no modifier. */
 export function isPlainChar(key: Key): boolean {
   return key.length > 0 && !(key.startsWith("<") && key.length > 1);
 }
@@ -334,38 +311,20 @@ export function printKeys(keys: readonly Key[]): string {
 }
 
 /*
- * ---- reading a key event ----
- *
- * A `keydown` as a `Key` (`docs/editor.md` "Keys: what
- * reaches Monaco"): one `Key` in the canonical Vim notation of
- * `core/keys.ts`, the key names a binding is written in.
- *
- * Pure: it is handed what a `keydown` says, whether Option is Meta for this
- * key (`[terminal] mac_option_is_meta`, as for DevHub's terminals) and what each physical key types without Option
- * (`surfaces/baseKeys.ts`), and answers:
- *
- * - `{ kind: "key", key }`: give `key` to the engine;
- * - `{ kind: "compose" }`: the key belongs to an IME composition or a dead
- *   key (`isComposing`, `Process`, `Dead`, keyCode 229). The capture
- *   listener lets it through to Monaco's textarea, which is writable only in
- *   insert and replace mode;
- * - `{ kind: "none" }`: a lone modifier. The listener swallows it like every
- *   other key, and the engine never hears of it.
- *
- * A printable key is a key here (`j`, `A`, `" "`):
- * nothing arrives as text through the textarea outside a composition, and in
- * insert mode the engine types it through Monaco's own `type` command.
+ * What a `keydown` is (`docs/editor.md`, "Keys: what reaches Monaco"):
+ * - `key`: give it to the engine, a printable one too;
+ * - `compose`: it belongs to an IME composition or a dead key;
+ * - `none`: a lone modifier, or a key with no character.
  */
 
 /**
- * What a physical key types without Option, for an Option chord that is
- * Meta (`shell/surfaces/baseKeys.ts`): `undefined` when it is not known.
+ * What a physical key types without Option (`shell/surfaces/baseKeys.ts`);
+ * `undefined`: not known.
  */
 export interface KeyLayout {
   base(code: string, shift: boolean): string | undefined;
 }
 
-/** What is read of a keydown. */
 export interface KeyInput {
   readonly key: string;
   readonly code: string;
@@ -382,7 +341,10 @@ export type KeyRead =
   | { readonly kind: "compose" }
   | { readonly kind: "none" };
 
-/** Keys that are only held for another, by `KeyboardEvent.key`: read by `isModifierEvent`, and by the script of a frame, which can call nothing here. */
+/**
+ * By `KeyboardEvent.key`. Read by the script of a frame too, which can call
+ * nothing here.
+ */
 export const MODIFIER_KEYS: ReadonlySet<string> = new Set([
   "Shift",
   "Control",
@@ -428,7 +390,6 @@ const NAVIGATION = new Set([
   "PageDown",
 ]);
 
-/** `NAVIGATION`, as a sentence names them. */
 export const NAVIGATION_SAID = [
   ...new Set(
     [...NAVIGATION].map((one) => (one.startsWith("Arrow") ? "矢印" : one)),
@@ -442,12 +403,11 @@ function key(spelled: string): KeyRead {
   return { kind: "key", key: canonicalKey(spelled) };
 }
 
-/** `<…>` with these modifiers (any order: `canonicalKey` puts them in Vim's). */
+/** The modifiers in any order: `canonicalKey` puts them in Vim's. */
 function chord(mods: string, name: string): string {
   return `<${mods}${CHAR_NAMES[name] ?? name}>`;
 }
 
-/** `key` pressed without `modifier`. */
 export function withoutModifier(key: Key, modifier: KeyModifier): Key {
   const { modifiers, name, char = "" } = keyParts(key);
   const left = [...modifiers].filter((one) => one !== modifier);
@@ -456,7 +416,7 @@ export function withoutModifier(key: Key, modifier: KeyModifier): Key {
     : canonicalKey(chord(left.map((one) => `${one}-`).join(""), name ?? char));
 }
 
-/** Whether the event is a modifier going down on its own (Shift, ⌘, an input source key): no key. */
+/** No key: Shift, ⌘, an input source key. */
 export function isModifierEvent(
   event: Pick<KeyInput, "key" | "code">,
 ): boolean {
@@ -471,7 +431,7 @@ export function readKey(
   if (isModifierEvent(event)) return NONE;
   const meta = event.altKey && optionIsMeta;
   // A Meta chord is the physical key's, even when Chromium handed it to the
-  // input method (a dead key's "Dead", keyCode 229's "Process").
+  // input method (a dead key's "Dead", `IME_KEY_CODE`'s "Process").
   if (
     !meta &&
     (isImeComposing(event) || event.key === "Process" || event.key === "Dead")
@@ -509,8 +469,8 @@ export function readKey(
   // `AudioVolumeUp`) is none of the engine's.
   if (!typesCharacter(ch)) return NONE;
   if (mods === "") return key(ch === "<" ? chord("", ch) : ch);
-  // Under a modifier a letter is lower case and Shift is said (`<D-S-z>`:
-  // Chrome on a Mac reports Cmd+Shift+Z as "z", with shiftKey).
+  // A letter under a modifier, as the module says it: Chrome on a Mac
+  // reports Cmd+Shift+Z as "z", with shiftKey.
   if (/^[a-z]$/iu.test(ch)) {
     const shift = event.shiftKey || ch !== ch.toLowerCase();
     return key(chord(mods + (shift ? "S-" : ""), ch.toLowerCase()));

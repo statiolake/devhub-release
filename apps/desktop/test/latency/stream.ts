@@ -1,10 +1,6 @@
 /**
- * A heavy GUI Agent's stream, folded by the real fold: per turn the person's
- * message, an answer streamed as text deltas (prose with inline and display
- * math, code in three languages, a table, a list, a link, and every third
- * answer a Mermaid diagram), a tool call with its output, and a turn end.
- * From the spike that measured the window's one document
- * (`docs/decisions/window.md`).
+ * A heavy GUI Agent's stream, from the spike that measured the window's one
+ * document (`docs/decisions/window.md`).
  */
 
 import type { ConversationEvent } from "../../src/model/conversation";
@@ -61,9 +57,8 @@ flowchart LR
 \`\`\``;
 
 /**
- * What `load=big` adds to each answer: a long code block and a long table,
- * as an Agent writes a whole file or a results table into its answer. One
- * such block costs its parse and colouring at once when it settles.
+ * What an Agent writes when a whole file or a results table is in its answer.
+ * One such block costs its parse and colouring at once when it settles.
  */
 function big(turn: number): string[] {
   const n = String(turn);
@@ -103,7 +98,6 @@ function answer(turn: number, load: Load): string {
   return parts.join("\n\n");
 }
 
-/** `spike`: the spike's answer; `big`: with a long code block and table. */
 export type Load = "spike" | "big";
 
 export class Stream {
@@ -118,12 +112,12 @@ export class Stream {
     private readonly load: Load = "spike",
   ) {}
 
-  /** The answers streamed to their end. */
+  /** Streamed to their end. */
   get answered(): number {
     return this.id === "" ? this.turn : this.turn - 1;
   }
 
-  /** The events of one tick: the next delta, or a turn's boundary. */
+  /** Of one tick. */
   next(): ConversationEvent[] {
     if (this.id === "") {
       this.turn += 1;

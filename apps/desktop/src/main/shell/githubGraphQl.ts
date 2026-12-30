@@ -1,7 +1,6 @@
 /**
- * The client of GitHub's GraphQL, as `githubRest.ts` is of its REST: one
- * request, its timeout, its limits and how it is refused. What is asked is its
- * callers'.
+ * The client of GitHub's GraphQL, as `githubRest.ts` is of its REST. What is
+ * asked is its callers'.
  */
 
 import { momentIn } from "../../model/clockTime.js";
@@ -41,20 +40,15 @@ export interface GraphQlAnswer<Data> {
 	readonly errors?: readonly GraphQlError[] | null;
 }
 
-/** A GraphQL request: the query, and its variables' values. */
 export interface GraphQlBody {
 	readonly query: string;
 	readonly variables: Readonly<Record<string, unknown>>;
 }
 
 /**
- * One GraphQL request with `token`: the one way to GraphQL, whoever shapes the
- * query (the reads of `github.ts`, the orchestrator's items). `Data` is what
- * the query asked for, as its caller reads it; the token is never in what is
- * thrown.
- *
- * So it is the one place that holds back while GraphQL's limit does
- * (`refuseWhileHeld`).
+ * The one way to GraphQL, whoever shapes the query, and so the one place that
+ * holds back while GraphQL's limit does (`refuseWhileHeld`). The token is never
+ * in what is thrown.
  */
 export async function postGraphQl<Data = unknown>(
 	body: GraphQlBody,
@@ -65,12 +59,9 @@ export async function postGraphQl<Data = unknown>(
 	const timer = setTimeout(() => {
 		controller.abort();
 	}, GITHUB_TIMEOUT_MS);
-	// Every way this ends is said to the call log (`noteGitHubCall`): the
-	// GitHub card judges GraphQL's budget by it, so a failure is
-	// never left looking like the last success.
-	// One moment for everything an answer says, its headers and how it ended,
-	// as the REST client does: two clocks read a millisecond apart would make
-	// a refusal look newer than the rates it carried.
+	// One moment for everything an answer says, its headers and how it ended: two
+	// clocks read a millisecond apart would make a refusal look newer than the
+	// rates it carried.
 	let answeredAt: number | undefined;
 	const failed = (
 		failure: GitHubUnavailable,
@@ -132,7 +123,6 @@ export async function postGraphQl<Data = unknown>(
 	}
 }
 
-/** Whether one of a 200's errors is a rate limit's. */
 export function saysRateLimit(error: GraphQlError): boolean {
 	return (
 		error.type === "RATE_LIMITED" || /rate limit/iu.test(error.message ?? "")
@@ -141,7 +131,6 @@ export function saysRateLimit(error: GraphQlError): boolean {
 
 const SCOPE_MISSING = new RegExp(`${PROJECT_SCOPE}|required scopes`, "iu");
 
-/** Whether one of a 200's errors is that the token may not read Projects. */
 export function saysScopeMissing(error: GraphQlError): boolean {
 	return (
 		error.type === "INSUFFICIENT_SCOPES" ||
@@ -173,7 +162,7 @@ export const RATE_LIMIT = "rateLimit{ cost remaining limit resetAt }";
 
 /**
  * GraphQL's budget as an answer's body says it, when the query asked
- * (`RATE_LIMIT`): the headers' reading of that moment, and what the query cost.
+ * (`RATE_LIMIT`).
  */
 export function bodyRate(data: unknown, at: number): GitHubRate | undefined {
 	const said = (

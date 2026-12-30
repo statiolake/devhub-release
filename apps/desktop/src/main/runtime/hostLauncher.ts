@@ -25,6 +25,7 @@ import type {
 } from "./runtime.js";
 import { EVERY_PROCESS_FUNCTION } from "./machineScript.js";
 import type { ToolMachine } from "./deliveredTools.js";
+import { succeeded } from "../../model/endedWords.js";
 
 /** The folder at `path` made or taken (`privateDirectory.ts`), or `fail code`. */
 const ownFolder = (path: string, code: number): readonly string[] => [
@@ -63,16 +64,12 @@ const WRITE_SCRIPT = [
 const LEFT_OVER_DAYS = 30;
 
 /**
- * Removes, from `$1`, the version directories of builds nothing on the
- * host uses, and prints each one's name.
- *
- * What uses one: a launcher (`$2`'s `bin-<tag>/devhub`, one per DevHub
- * that reaches this host) that names it, which is all a pane has of it; or a
- * process that runs it (a DevHub's hub). Both are asked, and a host that
- * cannot answer loses nothing. The days are for what neither shows: a DevHub
- * between asking for its command and naming it (`DeliveredTools` marks the
- * directory when it asks), or one whose launcher another DevHub at the same
- * socket path has written over.
+ * Removes, from `$1`, the version directories of builds nothing on the host
+ * uses (`docs/remote-ssh.md`), and prints each one's name. The days are for
+ * what neither a launcher (in `$2`) nor a process shows: a DevHub between
+ * asking for its command and naming it (`DeliveredTools` marks the directory
+ * when it asks), or one whose launcher another DevHub at the same socket path
+ * has written over.
  */
 const REMOVE_LEFT_OVER = [
 	'cd -- "$1" || exit 1',
@@ -91,10 +88,9 @@ const REMOVE_LEFT_OVER = [
 	"exit 0",
 ].join("\n");
 
-/** What the launcher asks of the host it is written on. */
 export interface LauncherHost extends Pick<Runtime, "id" | "home"> {
 	readonly sh: ToolMachine["sh"];
-	/** The `devhub` command's path there, installed; throws why it is not. */
+	/** Installed; throws why it is not. */
 	devhub(): Promise<string>;
 	/**
 	 * This host's socket of DevHub's here, made answerable at `remote` there:
@@ -113,27 +109,7 @@ export class HostLauncher {
 		this.#host = host;
 	}
 
-	/**
-	 * DevHub's own programs on that machine — the `devhub` command and the
-	 * `/devhub` skill naming it — installed, with the socket the command
-	 * talks to made answerable over there by `publish`. So there
-	 * is one protocol and one answering side.
-	 *
-	 * The command is this app's own static Go binary for that platform
-	 * (`ToolDelivery` `devhub`, from `out/cli`, under
-	 * `~/.devhub-server/devhub/<version>`), so nothing over there
-	 * needs a Node, glibc or anything else to run it (`docs/devhub-cli.md`).
-	 * What goes on a pane's PATH is a shim beside it that names the socket
-	 * and the machine and `exec`s it: two facts the binary cannot discover,
-	 * written into a file rather than exported, because `DEVHUB_*` is a
-	 * family a terminal is not supposed to inherit.
-	 *
-	 * Each call installs: that it is once a machine, and again after a
-	 * failure, is `DevhubCommands`'.
-	 */
 	async install(spec: TerminalLauncherSpec): Promise<TerminalLauncher> {
-		// The same install as the pane tools' clipboard scripts run
-		// (`devhubProgram`): one, whichever asks first.
 		const program = await this.#host.devhub();
 		const paths = remoteTerminalPaths({
 			home: await this.#host.home(),
@@ -175,7 +151,6 @@ export class HostLauncher {
 		};
 	}
 
-	/** Take away the commands of older builds that nothing there uses. */
 	async #removeLeftOver(
 		paths: RemoteTerminalPaths,
 		program: string,
@@ -185,7 +160,7 @@ export class HostLauncher {
 		const result = await this.#host.sh(REMOVE_LEFT_OVER, {
 			args: [commands, paths.directory],
 		});
-		if (result.code !== 0) throw saidFileError(commands, result);
+		if (!succeeded(result)) throw saidFileError(commands, result);
 		const removed = result.stdout.toString("utf8").split("\n").filter(Boolean);
 		if (removed.length > 0)
 			console.log(
@@ -193,7 +168,6 @@ export class HostLauncher {
 			);
 	}
 
-	/** Write the shim and skills on the host. */
 	async #write(
 		paths: RemoteTerminalPaths,
 		spec: TerminalLauncherSpec,

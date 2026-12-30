@@ -1,32 +1,16 @@
 /**
- * Today's daily folder, on disk, and the moments that can change which it is.
+ * Today's daily folder, on disk, and the moments that can change which it is
+ * (`model/scratchDay.ts` says what it is called).
  *
- * `model/scratchDay.ts` says what the folder is called; this makes it and
- * resolves it, so the model can be handed a Workspace for it. It is made here,
- * when it is first needed, rather than when somebody first looks at it,
- * because Scratch is a Workspace and a Workspace is a folder that is there.
- *
- * Scratch is always the folder today's date gives under the `[scratch] daily`
- * DevHub is running on — the one in the last settings it accepted. Three
- * things change the answer, and `ScratchFollower` is the one place that hears
- * all three: a new day, a wake (a timer cannot see a midnight slept through),
- * and settings accepted with a different `daily`, whether they came from the
- * Settings window or from an edit to the file.
- *
- * A folder that cannot be made is not a reason for DevHub not to start, and not
- * a thing to hide: the Workspace comes back with the path as the setting spells
- * it and `failure` says why, and the caller marks it unavailable and reports
- * the sentence — so the row says what is wrong in the place it is wrong.
- *
- * A refused settings file is handled here as it is for every other setting:
- * at launch DevHub runs on the defaults, so `daily` is the default
- * (`~/junk/YYYYMMDD`), and a refusal later leaves the last accepted settings,
- * and so Scratch, as they were.
+ * It is made when it is first needed, not when somebody first looks at it:
+ * Scratch is a Workspace, and a Workspace is a folder that is there. One that
+ * cannot be made neither stops the start nor is hidden: the Workspace comes
+ * back with the path as the setting spells it, for the caller to mark
+ * unavailable with `failure`.
  */
 
-import { randomUUID } from "node:crypto";
 import { mkdir, realpath, stat } from "node:fs/promises";
-import { workspaceId as parseWorkspaceId } from "../../model/ids.js";
+import { mintId, type WorkspaceId } from "../../model/ids.js";
 import { Workspace } from "../../model/workspace.js";
 import { workspaceLocation } from "../../model/location.js";
 import { expandHome } from "../../model/homePath.js";
@@ -35,9 +19,7 @@ import { failureReason } from "../failureReason.js";
 import { privacyRefusals } from "./privacyRefusals.js";
 
 export interface ScratchDay {
-	/** A Workspace for today's folder, with an id nobody has used. */
 	readonly workspace: Workspace;
-	/** Why the folder is not there, when it could not be made. */
 	readonly failure: string | undefined;
 }
 
@@ -46,7 +28,7 @@ export async function scratchDay(
 	now: Date,
 	home: string,
 ): Promise<ScratchDay> {
-	const id = parseWorkspaceId(randomUUID());
+	const id = mintId<WorkspaceId>();
 	const at = (path: string): Workspace =>
 		new Workspace(id, workspaceLocation({ kind: "local", path }));
 	const path = expandHome(scratchDailyPath(daily, now), home);
@@ -58,10 +40,7 @@ export async function scratchDay(
 			throw new Error(`${canonical} is not a folder`);
 		}
 	} catch (error) {
-		// Recovered into a state, not swallowed: the Workspace is still made,
-		// at the path the setting names, and the caller marks it unavailable
-		// with this sentence. One macOS refuses is said besides
-		// (`privacyRefusals.ts`).
+		// One macOS refuses is said besides (`privacyRefusals.ts`).
 		privacyRefusals.saw("scratch", error, path);
 		return {
 			workspace: at(path),
@@ -72,14 +51,11 @@ export async function scratchDay(
 }
 
 /**
- * Keeps Scratch on today's folder under the `daily` DevHub is running on.
- *
- * Launch is not here: the model is built with today's Scratch already in it
- * (`startingState`), from the same `scratchDay`. From then on, every
- * moment that can change the answer works it out again from the clock and
- * the current `daily` and hands it to `adopt`; adopting the same folder twice
- * is a no-op, so asking too often costs nothing and asking too rarely is the
- * only way to be wrong.
+ * Keeps Scratch on today's folder under the `daily` DevHub is running on, from
+ * the launch's on (`startingState`). Each moment that can change the answer
+ * works it out again and hands it to `adopt`: adopting the same folder twice is
+ * a no-op, so asking too often costs nothing, and asking too rarely is the only
+ * way to be wrong.
  */
 export class ScratchFollower {
 	#daily: string;
@@ -89,7 +65,6 @@ export class ScratchFollower {
 		daily: string,
 		private readonly options: {
 			readonly home: string;
-			/** Make `day` Scratch. A rejection is the caller's to raise. */
 			readonly adopt: (day: ScratchDay) => Promise<void>;
 			readonly clock?: () => Date;
 		},
@@ -97,23 +72,20 @@ export class ScratchFollower {
 		this.#daily = daily;
 	}
 
-	/** Aim at the next midnight. Launch already made today's Scratch. */
 	start(): void {
 		this.arm();
 	}
 
-	/**
-	 * Settings were accepted — from the Settings window or from the file.
-	 * A different `daily` names a different folder for today, and that folder
-	 * is Scratch from now on; the old one stays as an ordinary row.
-	 */
 	settingsAccepted(daily: string): Promise<void> {
 		if (daily === this.#daily) return Promise.resolve();
 		this.#daily = daily;
 		return this.catchUp();
 	}
 
-	/** A Mac asleep across midnight wakes to a timer aimed at a moment that has passed. */
+	/**
+	 * A Mac asleep across midnight wakes to a timer aimed at a moment that has
+	 * passed, or at one in a timezone it has left.
+	 */
 	resumed(): Promise<void> {
 		return this.catchUp();
 	}
@@ -123,7 +95,7 @@ export class ScratchFollower {
 		this.#timer = undefined;
 	}
 
-	/** Work today out again now, and aim at the next midnight from the clock as it is. */
+	/** Aims at the next midnight from the clock as it is. */
 	private catchUp(): Promise<void> {
 		this.arm();
 		return this.followToday();
@@ -136,13 +108,13 @@ export class ScratchFollower {
 		this.#timer = setTimeout(() => {
 			this.#timer = undefined;
 			this.arm();
-			// Not caught here: a failure nothing can recover from goes to the
-			// main process's root (`mainFailureRoot.ts`) like any other.
+			// Not caught: a failure nothing can recover from goes to the main process's
+			// root (`mainFailureRoot.ts`).
 			void this.followToday();
 		}, delay);
 	}
 
-	/** The newest look at today: an older one still making its folder is let go. */
+	/** Counts the looks: an older one still making its folder is let go. */
 	#look = 0;
 
 	private async followToday(): Promise<void> {

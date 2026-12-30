@@ -1,7 +1,6 @@
 /**
- * The usage-limits readout, fed by the adapters themselves: real captured
- * lines go through the Claude and Codex adapters, and the events they emit go
- * through the listener main registers on the conversation registry.
+ * Real captured lines through the Claude and Codex adapters, and the events
+ * they emit through the listener main registers on the conversation registry.
  */
 
 import { anAgentId } from "../../model/ids.testKit.js";
@@ -21,7 +20,6 @@ import {
 	usageReadingListener,
 } from "./usageLimits.js";
 
-/** The events an adapter emits for a capture, in order. */
 function eventsOf(
 	adapter: ProtocolAdapter,
 	capture: URL,
@@ -93,8 +91,6 @@ describe("the usage-limits readout", () => {
 		const wire = limits.wire();
 		const claude = wire.clis.find((one) => one.cli === "claude");
 		const codex = wire.clis.find((one) => one.cli === "codex");
-		// The capture's last `rate_limit_event`: 98% of the five-hour window
-		// and 80% of the seven-day one, resets in epoch seconds on the wire.
 		expect(claude?.windows).toEqual([
 			{
 				window: "5-hour",
@@ -123,14 +119,10 @@ describe("the usage-limits readout", () => {
 				resetsAt: 1_790_593_906_000,
 			},
 		]);
-		// Published when it changed, and only then.
 		expect(published.at(-1)).toEqual(wire);
 	});
 
 	it("keeps the newer reading whichever Agent's arrives last", () => {
-		// Journals replay at startup in no particular order across Agents, so
-		// a later window, or more used of the same one, is what makes a
-		// reading newer.
 		const limits = new UsageLimits();
 		// Windows of one limit are a window apart.
 		const W = 5 * 60 * 60_000;
@@ -139,7 +131,6 @@ describe("the usage-limits readout", () => {
 		expect(limits.observe("claude", w(30, 2 * W))).toBe(false);
 		expect(limits.observe("claude", w(55, 2 * W))).toBe(true);
 		expect(limits.observe("claude", w(5, 3 * W))).toBe(true);
-		// Another window is its own reading, and does not displace this one.
 		expect(
 			limits.observe("claude", {
 				window: "7-day",
@@ -177,7 +168,7 @@ describe("the usage-limits readout", () => {
 		);
 		const report = (usedPercent: number) =>
 			listen("a" as AgentId, 1, {
-				type: "usage",
+				kind: "usage",
 				usage: aUsage({
 					rateLimits: [
 						{
@@ -192,7 +183,7 @@ describe("the usage-limits readout", () => {
 		report(40);
 		expect(limits.wire().clis[0]!.read).toEqual({ at: 1_000, by: "agent" });
 		expect(limits.agentReadAt("claude")).toBe(1_000);
-		// The same limits again (a token count's usage event, a replay): not now.
+		// A token count's usage event, or a replay.
 		clock = 5_000;
 		report(40);
 		report(30);
@@ -200,7 +191,6 @@ describe("the usage-limits readout", () => {
 		clock = 9_000;
 		report(41);
 		expect(limits.agentReadAt("claude")).toBe(9_000);
-		// The reader's read is the latest read, and leaves the Agents' time.
 		clock = 10_000;
 		limits.read("claude", "reader");
 		expect(limits.wire().clis[0]!.read).toEqual({ at: 10_000, by: "reader" });
@@ -210,16 +200,13 @@ describe("the usage-limits readout", () => {
 	it("takes resets a moment apart as one window, so a reset said with another fraction or in whole seconds never holds it", () => {
 		const limits = new UsageLimits();
 		const reset = Date.parse("2026-09-28T15:00:00Z");
-		// The stream's whole second, then the endpoint's fractions: more used
-		// is newer whichever says the reset later.
+		// The stream's whole second, then the endpoint's fractions.
 		expect(limits.observe("claude", w(40, reset))).toBe(true);
 		expect(limits.observe("claude", w(45, reset - 441))).toBe(true);
 		expect(limits.observe("claude", w(50, reset - 897))).toBe(true);
 		expect(limits.observe("claude", w(48, reset))).toBe(false);
-		// The same reading again with another fraction changes nothing.
 		expect(limits.observe("claude", w(50, reset - 12))).toBe(false);
 		expect(limits.wire().clis[0]!.windows).toEqual([w(50, reset - 897)]);
-		// The next window is hours later, and newer whatever it has used.
 		expect(limits.observe("claude", w(1, reset + 5 * 60 * 60_000))).toBe(true);
 	});
 
@@ -228,7 +215,7 @@ describe("the usage-limits readout", () => {
 		expect(() =>
 			feed(anAgentId("c"), [
 				{
-					type: "usage",
+					kind: "usage",
 					usage: aUsage({
 						rateLimits: [
 							{
@@ -257,7 +244,6 @@ describe("the usage report", () => {
 		});
 		limits.observe("claude", window(10));
 		now = 5000;
-		// The same reading again confirms it; an older one does not.
 		limits.observe("claude", window(10));
 		now = 9000;
 		limits.observe("claude", window(5));
@@ -293,7 +279,6 @@ describe("the windows shown", () => {
 		);
 		listener.deliver("claude", { kind: "windows", windows: [fiveHour, week] });
 		expect(shown(limits)).toEqual(["5-hour", "7-day"]);
-		// The plan changed: the five-hour limit is gone.
 		listener.deliver("claude", { kind: "windows", windows: [week] });
 		expect(shown(limits)).toEqual(["7-day"]);
 		expect(limits.report().clis[0]!.windows?.map((one) => one.window)).toEqual([
@@ -340,7 +325,7 @@ describe("the windows shown", () => {
 			() => undefined,
 		);
 		listen("agent" as AgentId, 1, {
-			type: "usage",
+			kind: "usage",
 			usage: aUsage({ rateLimits: [{ ...week, usedPercent: 25 }] }),
 		});
 		expect(shown(limits)).toEqual(["5-hour", "7-day"]);

@@ -1,19 +1,13 @@
 /**
- * A whole file read or saved on another machine, in one command there
- * (`wholeFile.ts` has what is asked and answered), and the versions of many
- * at once: the scripts, and how their answers are read.
+ * `readHere` and `saveHere` (`wholeFile.ts`) on another machine, in one command
+ * there, and the versions of many files at once. `runtime.contract.suite.ts`
+ * holds both to one behaviour.
  *
- * They are constant text. A path, a size and a version are arguments, and the
- * bytes are stdin and stdout, so nothing of a file is ever read by the shell.
- * They keep to what POSIX `sh` has and to tools that behave alike on GNU of
- * any age, BusyBox and macOS: no `truncate`, `mv -T` or `readlink -f`, and
- * `stat`, whose options differ, only where `look` does without its answer.
- * Messages are asked for in English (`LC_ALL=C`), which is what
- * `errnoFromMessage` reads.
- *
- * What they ask, in which order, and what they answer is `readHere`'s and
- * `saveHere`'s (`wholeFile.ts`), and `runtime.contract.suite.ts` holds both to
- * it.
+ * The scripts are constant text: nothing of a file is ever read by the shell
+ * (`docs/editor.md`, "Files on the Workspace's machine"). No `truncate`, `mv
+ * -T` or `readlink -f`, and `stat`, whose options differ, only where `look`
+ * does without its answer. Messages are asked for in English (`LC_ALL=C`),
+ * which is what `errnoFromMessage` reads.
  *
  * An answer is a line of words (`say`) and exit 0. Anything else is a failure
  * of the machine's, with the machine's words on stderr.
@@ -29,7 +23,7 @@ const FILE_AS_IT_WAS = "ファイルは元のままです。";
 
 /**
  * What `ls` says of a path, as a `case` pattern, when nothing is there: no
- * complaint (a link to nothing), or that there is no such file, which is
+ * complaint (it came to be since), or that there is no such file, which is
  * `meansAbsent`'s two. Any other word is a machine that could not look (not
  * allowed to, a disk that fails, a network drive that has gone), where there
  * may well be something. The end of the message: a name with "no such file" in
@@ -38,9 +32,8 @@ const FILE_AS_IT_WAS = "ファイルは元のままです。";
 export const NOTHING_THERE = `""|*"o such file or directory"|*"ot a directory"`;
 
 /**
- * The shell's `real <path>`: where a path that exists really is. A directory
- * is asked of itself; a file has its folder asked, and is followed first
- * while it is a link (a loop of links is not there, so it never comes here).
+ * The shell's `real <path>`, of a path that exists: a loop of links never comes
+ * here.
  */
 export const REAL = [
 	`real() {`,
@@ -55,7 +48,33 @@ export const REAL = [
 	`}`,
 ].join("\n");
 
-/** The shell's `sha256`: of what comes on stdin, first in its line. 127 where the machine has no program for it. */
+/**
+ * The shell's `absent <path>`, for one `test -e` did not find: nothing is
+ * there (a link to nothing included), or it could not be looked at, which
+ * ends the script in 1 with why on stderr. `/.` has the system follow a link
+ * itself: the `ls -L` of macOS lists a link it could not follow, for whatever
+ * reason, as the link, and says nothing.
+ */
+export const ABSENT = `LC_ALL=C; export LC_ALL
+absent() {
+	why=$(ls -ld -- "$1/." 2>&1 >/dev/null) || :
+	case $why in ${NOTHING_THERE}) ;; *) printf '%s\\n' "$why" >&2; exit 1;; esac
+}`;
+
+/**
+ * The shell's `listed <folder>`: a line for each entry, a folder's with a `/`
+ * after it. BusyBox writes a `?` for each byte that is not ASCII unless the
+ * locale it is given names UTF-8; the order is that of the bytes there too, and
+ * where a machine has no such locale. Only a real folder gets the `/`, so a
+ * link to one reads as a file, as Node's `Dirent` has it. A name with a newline
+ * in it is torn in two; no format `ls` has avoids that.
+ */
+export const LISTED = `listed() { env LC_ALL=C.UTF-8 ls -A1p -- "$1/"; }`;
+
+/**
+ * The shell's `sha256`: of what comes on stdin, first in its line. 127 where
+ * the machine has no program for it.
+ */
 export const SHA256 = `sha256() {
 	if command -v sha256sum >/dev/null 2>&1; then sha256sum
 	elif command -v shasum >/dev/null 2>&1; then shasum -a 256
@@ -63,7 +82,8 @@ export const SHA256 = `sha256() {
 	fi
 }`;
 
-const COMMON = `LC_ALL=C; export LC_ALL
+const COMMON = `${ABSENT}
+${LISTED}
 ${SHA256}
 say() { printf '%s\\n' "$*"; exit 0; }
 # $now: the version (sha256) of what comes on stdin.
@@ -82,14 +102,8 @@ look() {
 	at=$(stat -Lc %y -- "$1" 2>/dev/null) || at=$(stat -Lf %Fm -- "$1" 2>/dev/null) || at=
 	printf '%s\\n' "$at"
 }
-# Nothing is at $1: or it could not be looked at, which is a failure.
-absent() {
-	why=$(ls -ldL -- "$1" 2>&1 >/dev/null) || :
-	case $why in ${NOTHING_THERE}) ;; *) printf '%s\\n' "$why" >&2; exit 1;; esac
-}
 `;
 
-/** What is at `path` (`Runtime.stat`). */
 export const KIND_AT = `${COMMON}
 if [ -d "$1" ]; then say directory; fi
 if [ -e "$1" ]; then say file; fi
@@ -98,14 +112,14 @@ say absent
 `;
 
 /**
- * What `READ_FILE` ends in when what it sent is what is there; a space and
- * the file's own path (`REAL`) follow where that is another.
+ * The end of what `READ_FILE` sent when that is what is there; a space and the
+ * file's own path (`REAL`) follow where that is another.
  */
 const KEPT = "\nkept";
 
 /**
- * Read a file: `path at-most unless`. Its bytes follow the line that says
- * their number, and `KEPT` follows them unless it was written meanwhile.
+ * `path at-most unless`. The bytes follow the line that says their number, and
+ * `KEPT` follows them unless the file was written meanwhile.
  */
 export const READ_FILE = `${COMMON}
 ${REAL}
@@ -131,19 +145,17 @@ exit 0
 `;
 
 /**
- * The versions of what is at many paths: `most`, then each path after the
- * word for what it is followed as (`file`, `folder`). A line for each, in
- * their order: its version, `absent`, or a word that is neither where it
- * cannot be told so (no file, one of more than `most` bytes, not allowed).
- * A folder's version is that of its listing as `ls -A1p` has it
- * (`listingVersion`).
+ * `most`, then each path after the word for what it is followed as (`file`,
+ * `folder`). A line for each, in their order: its version, `absent`, or a word
+ * that is neither where it cannot be told so (no file, one of more than `most`
+ * bytes, not allowed).
  */
 export const VERSIONS = `${COMMON}
 most=$1
 shift
 one() (
 	if [ "$1" = folder ]; then
-		all=$(ls -A1p -- "$2/" 2>/dev/null) || exit 1
+		all=$(listed "$2" 2>/dev/null) || exit 1
 		printf '%s\\n' "$all" | { digest; say "$now"; }
 	elif [ -f "$2" ]; then
 		size=$(wc -c < "$2") && [ "$(($size))" -le "$most" ] || exit 1
@@ -159,7 +171,7 @@ while [ $# -gt 1 ]; do
 done
 `;
 
-/** The version of a folder whose entries are `entries`, as `VERSIONS` says it. */
+/** As `VERSIONS` says a folder's: of its listing as `LISTED` has it. */
 export function listingVersion(entries: readonly DirectoryEntry[]): string {
 	const names = entries.map(({ name, directory }) => ({
 		bytes: Buffer.from(name),
@@ -175,17 +187,16 @@ export function listingVersion(entries: readonly DirectoryEntry[]): string {
 	);
 }
 
-/** How `SAVE_FILE` is told that nothing was at the path. */
+/** To `SAVE_FILE`: nothing was at the path. */
 const NOTHING = "-";
 
 /**
- * Save a file: `path size over version nonce mode`, the bytes on stdin.
+ * `path size over version nonce mode`, the bytes on stdin.
  *
  * A connection cut in the middle ends stdin as its end does, so the bytes are
  * put aside first and counted, and the file is touched only once all of them
- * are on its machine. From there on the save needs no connection, and what
- * ends the commands of a lost one (`cli/hub.go`, `endAll`) does not stop it.
- * The look at the file and the write into it are next to each other.
+ * are on its machine. From there on what ends the commands of a lost connection
+ * (`cli/hub.go`, `endAll`) does not stop it.
  */
 export const SAVE_FILE = `${COMMON}
 file=$1 size=$2 over=$3 saved=$4 aside=\${TMPDIR:-/tmp}/devhub-save.$5 mode=$6
@@ -237,12 +248,11 @@ if cat "$aside" > "$file"; then say written $created; fi
 exit 1
 `;
 
-/** `READ_FILE`'s arguments. */
 export function readArguments(path: string, ask: FileAsk): readonly string[] {
 	return [path, String(ask.atMost), ask.unless ?? ""];
 }
 
-/** `SAVE_FILE`'s arguments; the fifth names the file its bytes are put aside in. */
+/** The fifth names the file the bytes are put aside in. */
 export function saveArguments(
 	path: string,
 	size: number,
@@ -263,15 +273,15 @@ export function saveArguments(
 /** The longest line an answer begins with. */
 export const ANSWER_LINE_BYTES = 128;
 
-/** The longest path a machine has (`PATH_MAX`, Linux's). */
+/** `PATH_MAX`, Linux's. */
 const PATH_BYTES = 4096;
 
-/** The most `READ_FILE` sends of a file of at most `atMost` bytes. */
+/** Of a file of at most `atMost` bytes. */
 export function answerBytes(atMost: number): number {
 	return ANSWER_LINE_BYTES + atMost + 1 + KEPT.length + 1 + PATH_BYTES;
 }
 
-/** The bytes `READ_FILE` is about to send, once the line that says so has come. */
+/** Known once the line that says so has come. */
 export function bytesComing(output: string): number | undefined {
 	const size = /(?:^|\n)bytes (\d+)\n/u.exec(output)?.[1];
 	return size === undefined ? undefined : Number(size);
@@ -297,7 +307,6 @@ function unexpected(what: string): Error {
 	return new Error(`the machine answered "${what}" about a file`);
 }
 
-/** No tool there can tell one version of a file from another. */
 const UNVERSIONED = {
 	kind: "refused",
 	unversioned: true,

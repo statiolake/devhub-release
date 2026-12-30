@@ -1,9 +1,10 @@
 # Pane motion
 
 How DevHub's panes move when their layout changes. The layout is DevHub's own
-(`docs/decisions/layout.md`): a tree of panes per Workspace, each pane's page
+(`docs/panes.md`): a tree of panes per Workspace, each pane's page
 drawn in a region of the window's one document. Read this with
-`docs/motion.md`, the rules for the whole app, of which this is the panes' part.
+`docs/motion.md`, the rules for the whole app: here is what they come to for
+panes.
 
 The scene is the tree as laid out (`shell/window/paneScene.ts`), the planner says
 what moves from where to where (`shell/window/paneMotion.ts`), and
@@ -18,30 +19,27 @@ what moves from where to where (`shell/window/paneMotion.ts`), and
 2. **Endpoints are exact.** A transition starts from what is on screen and ends
    on the layout to the device pixel: once a track's time is up it answers its
    resting place itself, never a value of the curve.
-3. **Input is never held for a motion.** A key typed during a transition is the
-   new layout's.
-4. **Content never stretches or reflows mid-motion.** A page is laid out at its
+3. **Content never stretches or reflows mid-motion.** A page is laid out at its
    final size from the first frame and shown through a moving clip.
-5. **Nothing warps.** A new layout during a transition starts a new transition
-   from where each pane is drawn.
-6. **Short and decisive.** 83 to 250 ms on one curve that brakes hard and does
-   not overshoot. Under Reduce Motion nothing moves.
+4. **Short and decisive**, on one curve that brakes hard and does not
+   overshoot ("Why these values").
 
 ## What each change does
 
-| Change                                                                                                  | What moves                                                                                                                            | Time   |
-| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| Split                                                                                                   | Every edge of the row (or column) travels to its even place, and those that were over the new pane uncover it in place                | 167 ms |
-| Close                                                                                                   | The panes of the row (or column) grow to their even places, over the gone pane's ground                                               | 167 ms |
-| Equalize, swap, move, a pane dropped                                                                    | Every edge that moved, on one clock; a dropped pane travels from where its drag was                                                   | 167 ms |
-| A resize step by key (an edge moved by one press's cells)                                               | The edges that moved                                                                                                                  | 83 ms  |
-| Zoom                                                                                                    | The zoomed pane grows over the others from its own rectangle; they move away from it, 30% of its edge's travel, and fade out under it | 250 ms |
-| Unzoom                                                                                                  | The zoomed pane shrinks to its rectangle; the others come back from 30% away, fading in, under it                                     | 250 ms |
-| Resize steps less than 250 ms apart (a held key), however many a late frame draws as one; a resize drag | Nothing: placed at once                                                                                                               | 0      |
-| Another tab, the window or the Sidebar resized, a first view, Reduce Motion                             | Nothing: placed at once                                                                                                               | 0      |
+| Change                                                                                                            | What moves                                                                                                                            | Time         |
+| ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| Split                                                                                                             | Every edge of the row (or column) travels to its even place, and those that were over the new pane uncover it in place                | `structural` |
+| Close                                                                                                             | The panes of the row (or column) grow to their even places, over the gone pane's ground                                               | `structural` |
+| Equalize, swap, move, a pane dropped                                                                              | Every edge that moved, on one clock; a dropped pane travels from where its drag was                                                   | `structural` |
+| A resize step by key (an edge moved by one press's cells)                                                         | The edges that moved                                                                                                                  | `step`       |
+| Zoom                                                                                                              | The zoomed pane grows over the others from its own rectangle; they move away from it, 30% of its edge's travel, and fade out under it | `zoom`       |
+| Unzoom                                                                                                            | The zoomed pane shrinks to its rectangle; the others come back from 30% away, fading in, under it                                     | `zoom`       |
+| Resize steps less than `STEP_REPEAT_MS` apart (a held key), however many a late frame draws as one; a resize drag | Nothing: placed at once                                                                                                               | 0            |
+| Another tab, the window or the Sidebar resized, a first view, Reduce Motion                                       | Nothing: placed at once                                                                                                               | 0            |
 
-A glance (a page opened over a pane's page) arrives inside the card, which does
-not move.
+The times are `PANE_MS`'s (`shell/window/paneMotion.ts`; "Why these values"). A
+glance (a page opened over a pane's page) moves inside the card, which stands
+(`docs/design-language.md`, "Every change").
 
 ## The model
 
@@ -64,11 +62,8 @@ rest no pane overlaps another, so the order matters in motion only.
 What is interpolated is each pane's four edges, not its place and size, all on
 the same eased progress and each snapped to device pixels every frame. Two panes
 that share an edge in both layouts share it in every frame: no seam, no overlap.
-That holds however late a frame is, because nothing of a transition runs by
-itself: its animations are paused, and once a frame one progress is worked out
-and every animation and every clip is put there (`paneGlide.ts`, `runTogether`).
-A late frame moves nothing; the next one moves it all. It starts at the first
-frame drawn after the commit.
+That holds however late a frame is, because one clock puts every animation and
+every clip where it is (`paneGlide.ts`, `runTogether`).
 
 A layout committed during a transition starts a new one from each pane's drawn
 place, with the roles worked out again: a pane gone and back within the motion is
@@ -130,27 +125,9 @@ backend, so the frame after the key shows it and the motion starts there
     says the region, the placement's number and how many. A region slow
     to be drawn (a Workspace opening) lands late with no key waiting, and
     nothing is said.
-  - **The bare region holds nothing** (`shell/window/keyboard.ts`,
-    `reached`). A region takes the focus itself only while nothing of it
-    can (a pane laid out before its page is drawn); a key there reaches
-    nothing. So a region registered or shown, and a home drawn in it (a
-    terminal's input mounted or shown, `homeShown`), complete the
-    placement whenever the focus is on the bare region, on what of it is
-    hidden, or nowhere. A surface never decides by itself that it takes
-    the keys (a pane focused in the tree is not where the keyboard is
-    placed): it says its input is drawn, and the placement decides.
-    A button that goes while it has the focus (a row withdrawn) leaves
-    the focus nowhere: the placement lands again on its region.
-  - **A landed placement is checked** (`shell/window/keyboard.ts`,
-    `FOCUS_SETTLE_MS`): once the focus has settled, it must still be on the
-    placed region's input (a terminal's, a composer) in a document that
-    has the focus. One that is not (a new pane drawn as placed, its
-    cursor hollow, the keys going elsewhere) is not placed again behind
-    the person's back: main's log says the region, the placement's
-    number, where the focus was and when, and the notice
-    「キーがペーンに届いていません。」 with 「もう一度」 stands until a
-    check holds. A pointer pressed since is the person's move, and ends
-    the check; an unfocused window defers it to when it has the focus.
+  - **The bare region holds nothing**, and **a landed placement is checked**:
+    `shell/window/keyboard.ts` says both. Of one that does not hold, the notice
+    「キーがペーンに届いていません。」 with 「もう一度」 stands until a check holds.
   - **A move made with the pointer is a move like a key's**: a tab
     pressed, a pane pressed (`paneAct`) begin the same wait as a pane
     command by key (`keyCommandBegan`), so what is typed after the press
@@ -187,10 +164,8 @@ tmux alone takes from `split-window` to the new pane's first byte.
 
 ## What is not transform and opacity
 
-The window's panes are regions of one document, and their motion is made
-from script (`shell/window/paneGlide.ts`, the Web Animations API). Three
-things in it are outside the rule that only transform and opacity move
-(`docs/motion.md`, rule 4). Each is stated here and nowhere hidden:
+Three things in the panes' motion are outside the rule that only transform and opacity move (`docs/motion.md`,
+rule 4):
 
 - **A region's clip.** A pane that grows or shrinks shows its final
   layout, clipped to the rectangle it has at that instant: the clip
@@ -212,27 +187,22 @@ things in it are outside the rule that only transform and opacity move
   the window's own layer (a picker, a dialog, a notice) are outside every
   region and are not affected.
 
-A browser pane's page is a native view laid by its slot, not an element:
-it takes its final rectangle at once in every pane motion, and it is gone
-at once when a glance leaves. There is no still of it to move.
+A browser pane's page is a native view laid by its slot, not an element: it
+takes its final rectangle at once in every pane motion. There is no still of it
+to move.
 
-A page of any other kind that a glance took away keeps its region, inert,
-over the page that was under it, for `--motion-exit`, and then goes
-(`ShellDocument.tsx`, `paneScene.ts` `glanceLeft`).
-
-An Editor's page is the second exception: the Editor draws every window on
-its one surface and stops drawing a window the moment it closes, so the
-file's text is gone at once although the page's region lingers for the
-exit. There is nothing of it left to fade.
+A page that a glance took away keeps its region, inert, over the page that was
+under it, for `--motion-exit`, and then goes (`ShellDocument.tsx`,
+`paneScene.ts` `glanceLeft`). A browser's and an Editor's are gone at once
+(`docs/design-language.md`, "Every change", says why).
 
 ## Why these values
 
 The curve is WinUI's point to point, `cubic-bezier(0.55, 0.55, 0, 1)`, and the
 durations WinUI's `ControlFast` (167 ms), `ControlNormal` (250 ms) and
-`ControlFaster` (83 ms); Microsoft Learn, "Motion in Windows 11" and "Timing and
-easing". The curve leaves at moderate speed, travels, then brakes to rest: at
-167 ms it is half way at 47 ms, 90% at 77 ms and 99% at 129 ms. Nothing crawls at
-the end and nothing bounces.
+`ControlFaster` (83 ms); Microsoft Learn, "Motion in Windows 11" and "Timing
+and easing". The curve leaves at moderate speed, travels, then brakes to rest:
+at 167 ms it is half way at 47 ms, 90% at 77 ms and 99% at 129 ms.
 
 - **167 ms for a structural change**: 90% of the way is done at 77 ms, so the new
   layout is there essentially at once for someone typing, while the eye can still

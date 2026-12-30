@@ -1,4 +1,3 @@
-/** The rows under a `:` line: the lines run before and the commands typed towards, in one ranking. */
 import { describe, expect, it } from "vitest";
 import {
   complete,

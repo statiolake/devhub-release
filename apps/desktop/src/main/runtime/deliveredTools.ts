@@ -1,8 +1,6 @@
 /**
- * DevHub's own programs on a machine it shells into: tmux, bash, the `devhub`
- * command, ripgrep and Node, each put there once and asked again only after a
- * failure. The state is which are there; what a tool's answer looks like is
- * its asker's (`TmuxProgram`, `ToolProgram`, ...).
+ * DevHub's own programs on a machine it shells into (`docs/remote-ssh.md`), and
+ * which of them are there.
  */
 
 import { whyFailed } from "./machineScript.js";
@@ -31,20 +29,21 @@ import {
 	toolVersionArgument,
 	type HostTool,
 	type ToolDelivery,
+	type ToolTarball,
 } from "./toolDelivery.js";
+import { succeeded } from "../../model/endedWords.js";
 
 /**
- * How long putting a program there may take: tens of
- * megabytes on the stdin of a `tar`, which over an SSH connection to a far
- * machine is minutes, not the seconds a probe gets. Ten of them is a link of
- * under 200 kB/s — slower than that, the person has a bigger problem than
- * this install, and an install that never ends is not a better answer.
+ * Node's archive is ~58 MB on the stdin of a `tar`, which over an SSH
+ * connection to a far machine is minutes, not the seconds a probe gets. Ten of
+ * them is a link of under 100 kB/s: slower than that, the person has a bigger
+ * problem than this install, and an install that never ends is not a better
+ * answer.
  */
 export const TOOL_INSTALL_TIMEOUT_MS = 10 * 60_000;
 
-/** `uname -s` as the download URL spells it. */
-function platformName(uname: string): string {
-	return uname.toLowerCase();
+function platformOf(uname: string, architecture: string): string {
+	return `${uname.toLowerCase()}-${architecture}`;
 }
 
 /** What a machine is called: in a log, and to the person. */
@@ -53,11 +52,13 @@ export interface CalledMachine {
 	readonly shown: string;
 }
 
-/** The machine the programs are put on, as its runtime reaches it. */
 export interface ToolMachine {
-	/** What it is called: in a log, and to the person. */
 	name(): CalledMachine;
-	/** Where a tool comes from; throws for one the runtime was built without. */
+	/**
+	 * Throws for a tool the runtime was built without, which is DevHub's bug: a
+	 * sentence about the machine would send whoever reads it to look at the
+	 * machine.
+	 */
 	delivery(tool: HostTool): ToolDelivery;
 	describe(): Promise<RemoteMachine>;
 	sh(script: string, extra?: ScriptExtra): Promise<ExecResult>;
@@ -71,28 +72,10 @@ export class DeliveredTools {
 		this.#machine = machine;
 	}
 
-	/**
-	 * The tmux DevHub put on this machine, put there now if it is not already.
-	 *
-	 * The far machine's own tmux is never used, as this machine's PATH's is
-	 * not here (`bundledTmux.ts`). That is a decision and not an oversight: tmux's control output — the
-	 * `list-sessions` format, `capture-pane -e`, `display-message -p` — differs
-	 * between versions in ways that surface as an Agent whose output is subtly
-	 * wrong rather than as an error, and this adapter is written against one
-	 * version. One version, published by DevHub, is the version the tests are
-	 * about.
-	 */
 	async tmux(): Promise<TmuxProgram> {
 		return this.#answer("tmux");
 	}
 
-	/**
-	 * The environment a Claude Agent on this machine adds to its own: DevHub's
-	 * own bash — delivered like tmux, under `~/.devhub-server/bash/<version>`
-	 * — as `CLAUDE_CODE_SHELL`, for that Agent's process only,
-	 * whatever shells the host has (`agentShell.ts`). When that bash cannot
-	 * be had, a throw whose sentence names the machine and the reason.
-	 */
 	async claudeShell(): Promise<Readonly<Record<string, string>>> {
 		const bash = await this.program("bash");
 		return deliveredClaudeShell(
@@ -110,24 +93,14 @@ export class DeliveredTools {
 			: answer;
 	}
 
-	/**
-	 * Node, in the build this host's C library runs (`nodeBuild.ts`): asked of
-	 * the host first, then `~/.devhub-server/node/<version><suffix>`, binary
-	 * `bin/node`. A glibc build needs nothing added to its environment; a musl
-	 * one is given `LD_LIBRARY_PATH`, its own `lib/`, which holds the C++
-	 * runtime a bare Alpine lacks.
-	 */
 	async node(): Promise<NodeProgram> {
 		return this.#answer("node");
 	}
 
 	/**
-	 * The program, installed: one install whichever asks first, and a failure
-	 * is the asker's, tried again by the next — a machine that had no route
-	 * when the first window opened may have one by the second.
-	 *
-	 * A missing delivery throws every time, as DevHub's bug: a sentence about
-	 * the machine would send whoever reads it to look at the machine.
+	 * One install whichever asks first. A failure is tried again by the next that
+	 * asks: a machine that had no route when the first window opened may have one
+	 * by the second.
 	 */
 	installed(tool: HostTool): Promise<RunnableProgram> {
 		const delivery = this.#machine.delivery(tool);
@@ -172,7 +145,7 @@ export class DeliveredTools {
 		const { home, platform, architecture } = await this.#machine.describe();
 		let build: NodeBuild = {
 			kind: "build",
-			platform: `${platformName(platform)}-${architecture}`,
+			platform: platformOf(platform, architecture),
 			suffix: "",
 			libraryDirectory: undefined,
 		};
@@ -210,18 +183,10 @@ export class DeliveredTools {
 	}
 
 	/**
-	 * One of DevHub's tools on this machine — `<home>/<directory>/<version>`,
-	 * with the binary at `bin/<tool>` — put there now if it is not already.
-	 *
-	 * Four steps, and every one of them names the machine when it fails: ask
-	 * the version already there, fetch the tarball *here*, unpack it *there*
-	 * from a stream on stdin, and ask the version again. The last step is the
-	 * one that makes the first meaningful — an unpack that wrote something that
-	 * will not run is caught on the way in rather than at first use.
-	 *
-	 * Idempotent by the same question it starts with: a version directory whose
-	 * binary answers is an install that has happened, whether this DevHub did
-	 * it, an older one did, or somebody unpacked the tarball by hand.
+	 * The tool at `<home>/<directory>/<version>`, put there unless a binary there
+	 * answers already, whoever installed it (this DevHub, an older one, a person
+	 * by hand). The new one is asked too: one that will not run on that machine is
+	 * caught here rather than at first use.
 	 */
 	async #installTool(
 		delivery: ToolDelivery,
@@ -230,20 +195,19 @@ export class DeliveredTools {
 			readonly target: string;
 			/** The version directory's name, when not the delivery's version. */
 			readonly version: string;
-			/** What the binary is run with, as its users will run it. */
 			readonly environment: Readonly<Record<string, string>>;
 		},
 	): Promise<{ readonly directory: string; readonly program: string }> {
 		const { tool } = delivery;
 		const version = build?.version ?? delivery.version;
 		const { home, platform, architecture } = await this.#machine.describe();
-		const target = build?.target ?? `${platformName(platform)}-${architecture}`;
+		const target = build?.target ?? platformOf(platform, architecture);
 		const directory = posix.join(home, delivery.directory, version);
 		const program = posix.join(directory, toolBinaryPath(tool));
 		const environment = Object.entries(build?.environment ?? {}).map(
 			([name, value]) => `${name}=${value}`,
 		);
-		/** Why the binary does not answer, in its words, or undefined when it does. */
+		/** Why the binary does not answer, or undefined when it does. */
 		const silence = async (): Promise<string | undefined> => {
 			const run = await this.#machine.sh(
 				[
@@ -257,7 +221,7 @@ export class DeliveredTools {
 					args: [directory, program, toolVersionArgument(tool), ...environment],
 				},
 			);
-			return run.code === 0 ? undefined : whyFailed(run);
+			return succeeded(run) ? undefined : whyFailed(run);
 		};
 		if ((await silence()) === undefined) return { directory, program };
 		let tarball;
@@ -274,64 +238,26 @@ export class DeliveredTools {
 		}
 		if (tarball.format === "binary") {
 			await this.#installBinary(tool, version, tarball.bytes, directory);
-			const written = await silence();
-			if (written !== undefined) {
-				throw new Refusal(
-					`DevHub wrote ${program} on ${this.#machine.name().name}, but ` +
-						`${program} ${toolVersionArgument(tool)} did not answer — ` +
-						`the binary cannot run on that machine (${target}): ${written}`,
-					this.#cannotRun(tool, program, target, written),
-				);
-			}
-			return { directory, program };
-		}
-		// `tar` reading a stream from stdin, into a directory of its own, and a
-		// rename at the end. Not `--strip-components`, which is GNU's and
-		// bsdtar's and not POSIX's, and not an unpack straight onto the version
-		// directory, which would leave half an install behind a name that means
-		// "installed" if the connection dropped in the middle.
-		const unpack = await this.#machine.sh(
-			[
-				"directory=$1; top=$2",
-				STAGED_FOLDER,
-				'tar xzf - -C "$staging" || give_up',
-				'[ -d "$staging/$top" ] || give_up "no $top in the tarball"',
-				'placed "$staging/$top"',
-			].join("\n"),
-			// Node's tarball is ~58 MB: more than a probe's time over a slow link.
-			{
-				args: [directory, tarball.topLevelDirectory],
-				stdin: tarball.bytes,
-				timeoutMs: TOOL_INSTALL_TIMEOUT_MS,
-			},
-		);
-		if (unpack.code !== 0) {
-			throw this.#couldNotPut("unpack", tool, version, directory, unpack);
-		}
-		const afterUnpack = await silence();
-		if (afterUnpack !== undefined) {
-			throw new Refusal(
-				`DevHub unpacked ${tool} ${version} into ${directory} on ` +
-					`${this.#machine.name().name}, but ${program} ${toolVersionArgument(tool)} ` +
-					`did not answer — the binary that came out cannot run on that ` +
-					`machine (${target}): ${afterUnpack}`,
-				this.#cannotRun(tool, program, target, afterUnpack),
-			);
-		}
+		} else await this.#unpack(tool, version, tarball, directory);
+		const said = await silence();
+		if (said !== undefined) throw this.#cannotRun(tool, program, target, said);
 		return { directory, program };
 	}
 
-	/** To the person: DevHub's `tool` is on this machine and does not run. */
 	#cannotRun(
 		tool: HostTool,
 		program: string,
 		target: string,
 		said: string,
-	): string {
-		return `${this.#machine.name().shown}（${target}）に入れた DevHub の ${tool} が動きません（${said}）。${program} をマシンで実行できるか確かめてください（noexec でマウントされたホームフォルダでは動きません）。`;
+	): Refusal {
+		return new Refusal(
+			`DevHub put ${tool} on ${this.#machine.name().name}, but ` +
+				`${program} ${toolVersionArgument(tool)} did not answer — ` +
+				`the binary cannot run on that machine (${target}): ${said}`,
+			`${this.#machine.name().shown}（${target}）に入れた DevHub の ${tool} が動きません（${said}）。${program} をマシンで実行できるか確かめてください（noexec でマウントされたホームフォルダでは動きません）。`,
+		);
 	}
 
-	/** `tool` could not be put on this machine: what the machine said as DevHub tried to `act`. */
 	#couldNotPut(
 		act: "unpack" | "write",
 		tool: HostTool,
@@ -347,12 +273,31 @@ export class DeliveredTools {
 		);
 	}
 
-	/**
-	 * A tool that is one static file (the app's own `devhub`): written to
-	 * `bin/<tool>` from a stream on stdin, through the same staging directory
-	 * and rename as an unpack (`stagedFolder.ts`), so a dropped connection
-	 * never leaves half a binary behind the name that means "installed".
-	 */
+	async #unpack(
+		tool: HostTool,
+		version: string,
+		tarball: ToolTarball,
+		directory: string,
+	): Promise<void> {
+		const unpack = await this.#machine.sh(
+			[
+				"directory=$1; top=$2",
+				STAGED_FOLDER,
+				'tar xzf - -C "$staging" || give_up',
+				'[ -d "$staging/$top" ] || give_up "no $top in the tarball"',
+				'placed "$staging/$top"',
+			].join("\n"),
+			{
+				args: [directory, tarball.topLevelDirectory],
+				stdin: tarball.bytes,
+				timeoutMs: TOOL_INSTALL_TIMEOUT_MS,
+			},
+		);
+		if (!succeeded(unpack)) {
+			throw this.#couldNotPut("unpack", tool, version, directory, unpack);
+		}
+	}
+
 	async #installBinary(
 		tool: HostTool,
 		version: string,
@@ -374,7 +319,7 @@ export class DeliveredTools {
 				timeoutMs: TOOL_INSTALL_TIMEOUT_MS,
 			},
 		);
-		if (written.code !== 0) {
+		if (!succeeded(written)) {
 			throw this.#couldNotPut("write", tool, version, directory, written);
 		}
 	}

@@ -12,9 +12,7 @@
   margin: 0 auto;
 }
 
-/* The box is the field at a panel's size (`docs/design-language.md`,
-   "Composer"): the well and its quiet edge, and with the keyboard the
-   field's focus edge. It does not move or glow. */
+/* The box is `docs/design-language.md`'s "Composer". It does not move or glow. */
 .conversation-composer-box {
   --ground: var(--field);
 
@@ -33,7 +31,6 @@
   background: var(--field-disabled);
 }
 
-/* The field grows (`.mac-field-grows`) from one line. */
 .conversation-composer-input {
   min-height: var(--leading);
   line-height: var(--leading);
@@ -83,8 +80,6 @@
   color: transparent;
 }
 
-/* Where a setting's value and the buttons do not fit on one row, the buttons
-   take the next: no value is cut for them. */
 .conversation-composer-toolbar {
   position: relative;
   display: flex;
@@ -104,7 +99,6 @@
   gap: var(--space-1);
 }
 
-/* One with nothing to do keeps its room (`MessageBox`'s `firstAction`). */
 .conversation-composer-actions > [data-idle] {
   visibility: hidden;
 }
@@ -114,8 +108,6 @@
   display: none;
 }
 
-/* Send is the one button with a glyph for its word: the primary one only
-   while there is something to send (`MessageBox.tsx`). */
 .conversation-send {
   width: var(--control-height);
   padding: 0;
@@ -125,12 +117,8 @@
   animation: mac-pop-in var(--motion-slower) var(--ease-pop);
 }
 
-/* Dictation (`dictation.ts`): the microphone, an icon button as quiet as
-   the rest of the bar until it records. Recording is the one state that
-   must be impossible to miss, since the microphone is open: the button is
-   in the error's colour on its wash, and what it hears is drawn behind the
-   words (`DictationWaveform.tsx`). Pressed and not live yet, it is on and
-   holds the spinner; waiting on the transcript is a slow pulse. */
+/* Recording is the one state of dictation that must be impossible to miss,
+   since the microphone is open. */
 .conversation-dictation[data-phase="recording"] {
   background: var(--severity-error-wash);
   color: var(--severity-error);
@@ -146,9 +134,7 @@
   color: var(--tertiary);
 }
 
-/* What the microphone hears, behind the words (`DictationWaveform.tsx`):
-   the box's own background, under its text and controls, in the accent at
-   low contrast. The box is its stacking context, so the canvas sits over the
+/* The box is the waveform's stacking context, so the canvas sits over the
    box's fill and under everything in it. */
 .conversation-composer-box[data-dictating] {
   isolation: isolate;
@@ -172,8 +158,7 @@
   }
 }
 
-/* The words being spoken, before the pause that commits them into the field
-   above: in the quieter ink, as text that may still change. */
+/* In the quieter ink, as text that may still change. */
 .conversation-dictation-tentative {
   padding: 0 var(--space-1);
   color: var(--secondary);
@@ -181,8 +166,6 @@
   animation: mac-fade-in var(--motion-fast) var(--ease-enter);
 }
 
-/* After a press turned voice input on: how the model's download is going,
-   and a retry when it failed. */
 .conversation-dictation-setup {
   display: flex;
   align-items: center;
@@ -196,9 +179,8 @@
   color: var(--severity-error);
 }
 
-/* The commands or skills being completed (`OptionList`): the float over the
-   field, as wide as it. Its box is the composer's, a gutter wider and, at the
-   top, a little taller than the field. */
+/* The float over the field, as wide as it: its box is the composer's, a gutter
+   wider and, at the top, a little taller than the field. */
 .conversation-completions {
   right: var(--gutter);
   bottom: calc(100% - var(--space-1));
@@ -206,9 +188,7 @@
   transform-origin: 50% 100%;
 }
 
-/* Where the composer stands, for an Agent that has ended
-   (`EndedConversation.tsx`): the composer's box, saying it has ended and
-   that sending needs it resumed, with 「再開」 at its end. */
+/* Where the composer stands, for an Agent that has ended (`ended.tsx`). */
 .conversation-ended {
   display: flex;
   align-items: center;

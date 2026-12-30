@@ -1,11 +1,13 @@
-/**
- * Boards whose plan has something to show, for the tests of the diagram and of
- * the popovers over it.
- */
+/** Boards whose plan has something to show. */
 
-import { anAgentId } from "../../model/ids.testKit";
+import {
+  aGateId,
+  aMarkedNode,
+  anAgentId,
+  aNode,
+  aTaskId,
+} from "../../model/ids.testKit";
 import { knownItem } from "../../model/github.testKit";
-import { taskId, gateId } from "../../model/orchestrationIds";
 import {
   regrouped,
   tasksIn,
@@ -24,20 +26,18 @@ export const PLAN: OrchestratorBoardWire = {
   tasks: regrouped(BOARD, {
     waiting: [
       taskWire({
-        id: taskId(3),
+        id: aTaskId(3),
         title: "リリース",
         state: "waiting",
         plan: {
           after: [
             aPlanNodeWire({
-              ref: "t2",
-              kind: "task",
+              ref: aNode("t2"),
               short: "%2 の後",
               words: "%2",
             }),
             aPlanNodeWire({
-              ref: "g1",
-              kind: "gate",
+              ref: aNode("g1"),
               short: "#9",
               words: "gate=1",
             }),
@@ -51,8 +51,7 @@ export const PLAN: OrchestratorBoardWire = {
   plan: {
     gates: [
       aGateWire({
-        id: gateId(1),
-        ref: "g1",
+        id: aGateId(1),
         state: "open",
         conditions: [
           {
@@ -63,14 +62,14 @@ export const PLAN: OrchestratorBoardWire = {
           },
         ],
         by: "upstream maintainer",
-        before: ["t3"],
+        before: [aMarkedNode("t3")],
         stalled: true,
       }),
     ],
   },
 };
 
-/** PLAN with question #1's contact agent `a1`, its task's member, in the state given, and a link. */
+/** PLAN with its question asked by `a1`, the task's member, in the state given. */
 export function contactPlan(
   agent: Partial<TaskAgentWire>,
 ): OrchestratorBoardWire {
@@ -96,7 +95,7 @@ export function contactPlan(
   };
 }
 
-/** A question of a realistic length on a task with an Issue and PRs. */
+/** Of a realistic length, on a task with an Issue and pull requests. */
 export function richQuestion(): OrchestratorBoardWire {
   const board = contactPlan({ live: true });
   const asking = tasksIn(board, "answer")[0]!;

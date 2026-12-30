@@ -1,29 +1,12 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ConversationActionsProvider } from "./ConversationContext";
-import { Markdown } from "./Markdown";
 import { TABLE_MENU } from "./Table";
 import { toCsv, toTsv } from "./tableCopy";
-import { fakeActions, type FakeActions } from "./surface.testKit";
+import { drawMarkdown, fakeActions } from "./surface.testKit";
 
 afterEach(cleanup);
-
-function draw(source: string, actions: FakeActions = fakeActions()) {
-  render(
-    <ConversationActionsProvider value={actions}>
-      <Markdown source={source} streaming={false} />
-    </ConversationActionsProvider>,
-  );
-  return actions;
-}
 
 const TABLE = [
   "| Name | Note |",
@@ -35,7 +18,7 @@ const TABLE = [
 
 describe("a table in an answer", () => {
   it("copies as CSV, read off the drawn cells", async () => {
-    const actions = draw(TABLE);
+    const { actions } = drawMarkdown(TABLE);
     fireEvent.click(screen.getByRole("button", { name: "CSV としてコピー" }));
     await waitFor(() => expect(actions.writeClipboard).toHaveBeenCalled());
     expect(actions.writeClipboard).toHaveBeenCalledWith(
@@ -44,7 +27,7 @@ describe("a table in an answer", () => {
   });
 
   it("offers CSV and TSV on a right-click", async () => {
-    const actions = draw(
+    const { actions } = drawMarkdown(
       TABLE,
       fakeActions({ showContextMenu: vi.fn().mockResolvedValue("copy-tsv") }),
     );

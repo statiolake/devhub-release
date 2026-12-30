@@ -16,7 +16,7 @@ describe("orchestrator permissions", () => {
     const grant = grantMessage(DEFAULT_ORCHESTRATOR_PERMISSIONS)!;
     for (const op of ["agent stop", "agent new", "escalation screen"])
       expect(grant).toContain(op);
-    // One line: the list is not said once per command.
+    // The list is not said once per command.
     expect(grant.split("\n")).toHaveLength(1);
     expect(grant.startsWith(GRANT_HEAD)).toBe(true);
     expect(grant).toContain("[orchestrator] permissions");

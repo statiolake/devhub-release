@@ -1,21 +1,16 @@
 /**
- * Whose a socket of DevHub's SSH agent is to use
- * (`docs/decisions/secrets.md`, records 11 and 26): the processes a peer must
- * be one of, or descend from (`sshPeer.ts`). DevHub's own is for the ssh
- * processes it runs to that host; an Agent's, for what started in its PTY.
+ * The processes a socket of DevHub's SSH agent is for: a peer must be one of
+ * them, or descend from one (`docs/decisions/secrets.md`, records 11 and 26).
  */
 
 import type { AgentOwner } from "./sshAgent.js";
 import type { PeerRoots } from "./sshPeer.js";
 import type { OwnSsh } from "../../terminal/ownSsh.js";
-import { type PtyInfo } from "../../pty/ptyServer.js";
+import { agentOfPty, type PtyInfo } from "../../pty/ptyServer.js";
 
-/** What runs now, of what the answer is read from. */
 export interface RunningNow {
-	/** DevHub's own ssh processes (`terminal/ownSsh.ts`). */
 	readonly ssh?: readonly OwnSsh[];
-	/** The PTYs on this machine, each by its Agent's id where it is one's. */
-	readonly ptys?: readonly Pick<PtyInfo, "id" | "pid">[];
+	readonly ptys?: readonly Pick<PtyInfo, "owner" | "pid">[];
 }
 
 export function socketRoots(
@@ -33,7 +28,7 @@ export function socketRoots(
 					reason: "DevHub が始めた、そのホストへの ssh が動いていない",
 				};
 	}
-	const pty = ptys.find((one) => one.id === owner.agentId);
+	const pty = ptys.find((one) => agentOfPty(one) === owner.agentId);
 	if (pty === undefined)
 		return { kind: "none", reason: "そのエージェントの PTY が動いていない" };
 	const { pid } = pty;

@@ -1,7 +1,4 @@
-/**
- * The Smart Buttons' automatic actions: the bolt, its panel, and when each
- * fires.
- */
+/** The Smart Buttons' automatic actions: the bolt and its panel. */
 
 import type { Corner } from "../../model/geometry";
 import { ownBox } from "../cssZoom";
@@ -18,7 +15,6 @@ import { leavesBy } from "../components/shell/leavesBy";
 import { useOutsidePress } from "../window/outsidePress";
 import { CheckMenuIntro, CheckRows } from "../components/CheckMenu";
 
-/** When an automatic action fires, in a line, by its trigger. */
 const FIRES_WHEN: Readonly<Record<AutomaticTrigger, string>> = {
   commit: "未コミットの変更が残ったターンの後",
   push: "ブランチに未プッシュのコミットがあるとき",
@@ -26,15 +22,14 @@ const FIRES_WHEN: Readonly<Record<AutomaticTrigger, string>> = {
   ci_failing: "CI が失敗し始めたとき",
 };
 
-/** `FIRES_WHEN` of `trigger`; undefined: no action of it is automatic. */
+/** Undefined: no action of it is automatic. */
 export function firesWhen(trigger: AgentActionTrigger): string | undefined {
   return isAutomaticTrigger(trigger) ? FIRES_WHEN[trigger] : undefined;
 }
 
 /**
- * The header's bolt and its panel: every action that may be automatic for
- * this Agent, each switch with what makes it fire — including the ones whose
- * button is not on screen now.
+ * Every action that may be automatic for this Agent, each switch with what
+ * makes it fire — including the ones whose button is not on screen now.
  */
 export function AutomaticMenu({
   agent,

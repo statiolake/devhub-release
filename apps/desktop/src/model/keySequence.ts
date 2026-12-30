@@ -7,14 +7,13 @@ import type { Key } from "./vimKeys.js";
 
 const BETWEEN = "\u0000";
 
-/** `keys` as one word: no two sequences have the same. */
+/** No two sequences have the same. */
 export const sequenceId = (keys: readonly Key[]): string => keys.join(BETWEEN);
 
 /** The sequences that begin `keys` and are not all of it, the shortest first. */
 export const beginningsOf = (keys: readonly Key[]): (readonly Key[])[] =>
   keys.slice(1).map((_, i) => keys.slice(0, i + 1));
 
-/** Whether `typed` is all of `bound` or begins it. */
 export function typedOf(
   bound: readonly Key[],
   typed: readonly Key[],

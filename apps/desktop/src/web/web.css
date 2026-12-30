@@ -1,11 +1,6 @@
 /*
- * The phone's page (`docs/web-ui.md`, "The panes"): one pane filling
- * the screen below 900 CSS pixels, the Sidebar beside the pane above it.
- * Everything inside a pane is the window's own stylesheets.
- *
- * Set on the design language's tokens like every page, with the touch
- * screen's own three (`--text-touch`, `--text-touch-title`,
- * `--touch-target`): what a finger presses or types into, and the titles.
+ * The phone's page (`docs/web-ui.md`, "The panes"). What is inside a pane is
+ * the window's own stylesheets.
  */
 
 :root {
@@ -29,8 +24,10 @@ body {
 }
 
 .web-shell {
-  /* A long press is the row's menu (`longPress.ts`), not the browser's
-     callout over a link or a picture. */
+  /*
+   * A long press is the row's menu (`longPress.ts`), not the browser's callout
+   * over a link or a picture.
+   */
   -webkit-touch-callout: none;
   display: flex;
   height: 100dvh;
@@ -103,8 +100,10 @@ body {
   text-overflow: ellipsis;
 }
 
-/* What the pane is of, and the wait over it while the page is out of touch:
-   in one place, the one going as the other comes (`styles/wait.css`). */
+/*
+ * What the pane is of, and the wait over it, in one place: the one goes as the
+ * other comes (`styles/wait.css`).
+ */
 .web-bar-line {
   display: grid;
 }
@@ -132,10 +131,7 @@ body {
   }
 }
 
-/* The primitives at a finger's sizes, in what is the phone's own: its bar,
-   its sheets, its notices, the pages before it is signed in and what it says
-   in a pane's place. Their look is `macos.css`'s; what is inside a pane is
-   the window's. */
+/* The primitives at a finger's sizes, in what is the phone's own. */
 :is(
     .web-bar,
     .web-sheet,
@@ -199,9 +195,10 @@ body {
   text-align: center;
 }
 
-/* The page's last catch (`PageBoundary`): the window lays `.surface` at a
-   rectangle main measured; the phone has none, so it fills the screen, and
-   what it says is centred in it rather than squeezed into a corner. */
+/*
+ * The page's last catch (`PageBoundary`): the window lays `.surface` at a
+ * rectangle main measured; the phone has none.
+ */
 #root > .surface {
   inset: 0;
   justify-content: center;
@@ -214,13 +211,11 @@ body {
   padding: var(--space-8) var(--space-6);
 }
 
-/* The Orchestrator board fills the pane on the phone: there is no
-   conversation laid beside it (it opens at its own address). */
+/* No conversation is laid beside the board on the phone. */
 .web-body .orchestrator-board {
   width: 100%;
 }
 
-/* Menus and questions (`phoneUi.tsx`): a sheet from the bottom edge. */
 .web-sheet-backdrop {
   position: fixed;
   inset: 0;
@@ -231,9 +226,6 @@ body {
   background: var(--scrim);
 }
 
-/* The sheet: the desktop's menu at the phone's bottom edge — a float with
-   rows of `--touch-target`, a row's radius inside the card's, the text a
-   finger presses at `--text-touch`. */
 .web-sheet {
   display: grid;
   gap: var(--row-gap);
@@ -248,13 +240,11 @@ body {
   box-shadow: var(--elevation-modal);
 }
 
-/* What puts the sheet away, its last row. */
 .web-sheet-close {
   width: 100%;
   margin-top: var(--space-2);
 }
 
-/* A submenu's items, listed under its name a step in from it. */
 .web-menu-group {
   width: 100%;
   max-width: none;
@@ -297,8 +287,7 @@ body {
   gap: var(--space-2);
 }
 
-/* What the phone asked that is shown on the desktop: under the bar, clear
-   of the failures at the bottom edge and of the composer. */
+/* Clear of the failures at the bottom edge and of the composer. */
 .web-notices {
   position: fixed;
   right: var(--space-2);
@@ -321,13 +310,12 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* The composer's picture button: a phone has no paste or drop of pictures. */
 .web-shell .conversation-attach-picture {
   display: inline-flex;
 }
 
-/* What is inside a pane, under a finger: every row is a finger tall (the one
-   row's height, which every list derives from), and so is a button of words. */
+/* What is inside a pane, under a finger (`docs/design-language.md`, "The
+   phone's page"). */
 @media (pointer: coarse) {
   /* Over the tokens' own `:root`, whichever sheet the page loads last. */
   html:root {
@@ -340,9 +328,6 @@ body {
     min-height: var(--touch-target);
   }
 
-  /* An icon keeps its drawn size, and so do the composer's controls and the
-     Smart Buttons floating over the transcript: what takes the finger is a
-     target tall around it. */
   .web-shell .conversation-composer-toolbar .mac-button {
     min-height: var(--control-height);
   }
@@ -415,7 +400,6 @@ body {
   }
 }
 
-/* A field under 16px makes a phone's browser zoom in as it is focused. */
 @media (pointer: coarse) {
   textarea,
   input,
@@ -424,8 +408,7 @@ body {
   }
 }
 
-/* A touch device has no keys to hint at: the key labels beside actions, and
-   the keys drawn on a card's answers (`requests.css`), go. */
+/* A touch device has no keys to hint at. */
 @media (pointer: coarse) {
   .modal-layer kbd,
   .web-body kbd,
@@ -435,9 +418,7 @@ body {
   }
 }
 
-/* The status sheet (`StatusSheet.tsx`): the window's status bar on the
-   phone. Its handle is a strip at the pane's foot, under the composer, a
-   grip in the middle; the sheet is the phone's one sheet, rising in. */
+/* The status sheet (`docs/web-ui.md`). */
 .web-status-handle {
   display: flex;
   flex: none;
@@ -468,8 +449,6 @@ body {
   animation: mac-fade-in var(--motion-base) var(--ease-enter);
 }
 
-/* An item is as wide as the sheet, whatever it holds: its words, what it
-   is (the tooltip's sentence) and its card wrap or scroll inside that. */
 .web-status-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

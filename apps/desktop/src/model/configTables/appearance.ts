@@ -11,22 +11,18 @@ import {
 } from "../themes/selection.js";
 import { setting, type ConfigTable, type TableValues } from "./declare.js";
 
-/** What the two kinds of theme are called. */
 export const LIGHT_DARK = { light: "ライト", dark: "ダーク" } as const;
 
 const THEME_MOVED = `DevHub のテーマは VS Code のものではなく DevHub 自身のものになりました。\`appearance.theme = "${THEME_PAIR_FORM}"\` で、それぞれの外観に組み込みテーマか \`[themes.<name>]\` テーブルを指定します。`;
 
-/** `[appearance]`. */
 export const APPEARANCE = {
+  kind: "table",
   name: "appearance",
   docs: "docs/themes.md",
   keys: {
     /**
-     * Which appearance DevHub runs in. Not a palette: it is the answer
-     * DevHub gives the OS, which decides what Electron reports the system
-     * appearance to be, for every native surface and every page in the
-     * process, and so which half of `theme` DevHub wears
-     * (`main/shell/appearanceMode.ts`).
+     * Not a palette: it is the answer DevHub gives the OS, and so which half of
+     * `theme` DevHub wears (`main/shell/appearanceMode.ts`).
      */
     mode: setting(
       { type: "enum", values: ["auto", "light", "dark"] },
@@ -43,11 +39,8 @@ export const APPEARANCE = {
       },
     ),
     /**
-     * The colour theme DevHub wears: one name, or `light:<name>,dark:<name>`
-     * as Ghostty spells it. A built-in theme or a `[themes.<name>]` of the
-     * file's own (`model/themes/theme.ts`). DevHub's window, its terminals
-     * and the Editor are all derived from it. Kept as written;
-     * `themeSelectionOf` reads it.
+     * The colour theme DevHub wears (`main/shell/shellTheme.ts`). Kept as
+     * written; `themeSelectionOf` reads it.
      */
     theme: setting(
       { type: "string" },
@@ -55,7 +48,7 @@ export const APPEARANCE = {
         default: DEFAULT_THEME_SELECTION,
         kept: (written) => written.trim(),
         rule: (selection) =>
-          "problem" in parseThemeSelection(selection)
+          parseThemeSelection(selection).kind === "refused"
             ? { code: "invalid_theme" }
             : undefined,
         means:
@@ -67,7 +60,7 @@ export const APPEARANCE = {
           help: `${THEME_PAIR_FORM} で外観ごとに指定できる。`,
           refused: (typed) => {
             const parsed = parseThemeSelection(typed);
-            return `テーマ名または ${THEME_PAIR_FORM} を指定してください: ${"problem" in parsed ? parsed.problem : ""}。`;
+            return `テーマ名または ${THEME_PAIR_FORM} を指定してください: ${parsed.kind === "refused" ? parsed.refusal : ""}。`;
           },
         },
       },
@@ -106,7 +99,6 @@ export const APPEARANCE = {
         },
       },
     ),
-    /** A CSS `font-family` value (`model/fontFamily.ts`). */
     terminal_font_family: setting(
       { type: "string" },
       {
@@ -183,16 +175,10 @@ export const APPEARANCE = {
       },
     ),
     /**
-     * Draw the grid's glyphs bolder, as Ghostty's `font-thicken` does on
-     * macOS.
-     *
-     * Ghostty asks CoreText for font smoothing (stem darkening), which
-     * widens every stroke by a fraction of a device pixel. Chromium's canvas
-     * does not expose that, so the painter strokes each run of text in its
-     * own colour over the fill (`THICKEN_DEVICE_PX`); the DOM text that is
+     * `docs/terminal-mode.md`, "The font, once". A stroke, since Chromium's
+     * canvas does not expose CoreText's font smoothing; the DOM text that is
      * set in the grid's face beside it takes a `-webkit-text-stroke` of the
-     * same width. It never changes a cell's metrics: only the ink inside the
-     * cell.
+     * same width.
      */
     terminal_font_thicken: setting(
       { type: "boolean" },
@@ -204,16 +190,10 @@ export const APPEARANCE = {
       },
     ),
     /**
-     * How far one notch of the wheel, or one flick of the trackpad, scrolls
-     * an Agent pane.
-     *
      * A multiplier on what the mouse reports, in lines. One report per wheel
-     * event is what a terminal gives on its own, so at 1 a trackpad flick
-     * moves a single line whether tmux is reading the mouse or DevHub is
-     * showing its own scrollback — far heavier than every other terminal on
-     * the machine. Zero or less would be a pane that does not scroll at all,
-     * which is a setting nobody wants and a bug report DevHub would have to
-     * answer for.
+     * event is what a terminal gives on its own, so at 1 a trackpad flick moves
+     * a single line — far heavier than every other terminal on the machine.
+     * Zero or less would be a pane that does not scroll at all.
      */
     terminal_scroll_sensitivity: setting(
       { type: "number", minimum: 0.1, maximum: 20 },
@@ -229,7 +209,6 @@ export const APPEARANCE = {
         },
       },
     ),
-    /** The space round a terminal's text; its default is the card's inset (`--inset`). */
     terminal_margin: setting(
       { type: "number", minimum: 0, maximum: 64 },
       {
@@ -241,23 +220,29 @@ export const APPEARANCE = {
       },
     ),
     editor_fast_scroll_speed: {
+      kind: "removed",
       removed: `Neovim エディタのホイールの速さでしたが、DevHub に Neovim エディタはもうありません。${FILES_IN_TABS}`,
     },
     sidebar_density: {
+      kind: "removed",
       removed:
         "サイドバーの行の高さはほかのリストと同じ一つだけで、密度は選べません。",
     },
     color_scheme: {
+      kind: "removed",
       removed:
         "DevHub の色は `appearance.theme` が指定するテーマです。DevHub 自体のライトとダークは `appearance.mode` で選びます。",
     },
     theme_dark: {
+      kind: "moved",
       moved: THEME_MOVED,
     },
     theme_light: {
+      kind: "moved",
       moved: THEME_MOVED,
     },
     terminal_theme: {
+      kind: "moved",
       moved:
         "ターミナルは `appearance.theme` が指定するテーマの色を使います。独自の色は `[themes.<name>]` テーブルに書き、そこで指定します。",
     },
@@ -266,5 +251,4 @@ export const APPEARANCE = {
 
 export type AppearanceConfig = TableValues<typeof APPEARANCE>;
 
-/** Whether DevHub's window has a title bar: `[appearance] title_bar`. */
 export type TitleBarMode = AppearanceConfig["title_bar"];

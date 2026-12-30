@@ -5,13 +5,19 @@
 import { jsonIn } from "./jsonValue.js";
 import { AGENT_PROFILE_KINDS, type AgentProfileKind } from "./agentProfile.js";
 import { isOneOf } from "./oneOf.js";
-import { agentIdWritten, workspaceIdWritten } from "./ids.js";
+import {
+  isId,
+  readId,
+  type AgentId,
+  type EscalationId,
+  type SessionId,
+  type TaskId,
+  type WorkspaceId,
+} from "./ids.js";
 import { isRecord } from "./record.js";
 import { everyOf } from "./everyOf.js";
 import { randomHex } from "./randomHex.js";
 import type { AskOf } from "./condition.js";
-import type { SessionId, AgentId, WorkspaceId } from "./ids.js";
-import type { TaskId, EscalationId } from "./orchestrationIds.js";
 import type { SentImage, EntryId } from "./conversation.js";
 
 /** A conversation as its CLI keeps it: what another Agent can go on with. */
@@ -27,9 +33,7 @@ export interface CliSession {
  * sent, when the person empties it, and when what it is for is gone.
  */
 type AgentDraftFor =
-  /** The Agent's composer. */
   | { readonly kind: "agent"; readonly agentId: AgentId }
-  /** The field of an Agent's `/btw` pane. */
   | { readonly kind: "aside"; readonly agentId: AgentId }
   /** A subagent of the Agent's, by the call that spawned it. */
   | {
@@ -37,39 +41,35 @@ type AgentDraftFor =
       readonly agentId: AgentId;
       readonly call: EntryId;
     }
-  /** The person's own words for a question of the Agent's request (`Question.id`). */
+  /** `question`: a `Question.id`. */
   | (AskOf & { readonly kind: "answer"; readonly question: string })
-  /** The words that go with the choice of a request that takes some (`RequestChoice.takesText`). */
+  /** The choice takes words (`RequestChoice.takesText`). */
   | (AskOf & { readonly kind: "reason" });
 
 export type DraftFor =
   | AgentDraftFor
   /**
-   * What was written in a conversation whose Agent was closed: the CLI's
-   * session, which another Agent can go on with, and the field. It is that
-   * Agent's then.
+   * Of a conversation whose Agent was closed: another Agent can go on with the
+   * CLI's session. It is that Agent's then.
    */
   | (CliSession & { readonly kind: "closed"; readonly part: DraftPart })
-  /** What was written in the group chat of a Workspace that was closed: its folder's (`locationKey`). */
+  /** Of a Workspace that was closed, by its folder (`locationKey`). */
   | { readonly kind: "closedGroup"; readonly place: string }
-  /** The Workspace's group chat. */
   | { readonly kind: "group"; readonly workspaceId: WorkspaceId }
   | BoardDraftFor;
 
-/** What is written on the Orchestrator's board. */
 export type BoardDraftFor =
-  /** The answer to an escalation, and the task it stands on. */
   | {
       readonly kind: "escalation";
-      readonly escalation: EscalationId;
-      readonly task: TaskId;
+      readonly escalationId: EscalationId;
+      readonly taskId: TaskId;
     }
-  | { readonly kind: "instruction"; readonly task: TaskId }
+  | { readonly kind: "instruction"; readonly taskId: TaskId }
   | { readonly kind: "newRequest" }
-  /** The leader's memory rewritten, from the one whose digest is `digest`. */
+  /** `digest`: of the memory it is rewritten from. */
   | { readonly kind: "leaderMemory"; readonly digest: string };
 
-/** A picture attached to a draft, under the name its page gave it (`newDraftPictureId`). */
+/** `id`: the name its page gave it (`newDraftPictureId`). */
 export interface DraftPicture {
   readonly id: string;
   readonly image: SentImage;
@@ -92,32 +92,27 @@ export function newDraftPictureId(): string {
   return randomHex();
 }
 
-/** A draft as a field is given it. */
 export interface Unsent {
   readonly words: string;
   readonly pictures: readonly DraftPicture[];
 }
 
-/** A draft of the board's, as main has it. */
 export interface BoardDraft extends Unsent {
   readonly of: BoardDraftFor;
 }
 
-/** What an Agent's conversation has a field for, the Agent left out. */
 export type DraftPart = AgentDraftFor extends infer Of
   ? Of extends AgentDraftFor
     ? Omit<Of, "agentId">
     : never
   : never;
 
-/** Which field of its Agent's conversation `of` is; undefined: it is no Agent's. */
 export function draftPartOf(of: DraftFor): DraftPart | undefined {
   if (!("agentId" in of)) return undefined;
   const { agentId: _, ...part } = of;
   return part;
 }
 
-/** The draft of `part` of the Agent's conversation. */
 export function draftIn(
   agentId: AgentId,
   part: DraftPart = { kind: "agent" },
@@ -126,14 +121,13 @@ export function draftIn(
 }
 
 const isText = (value: unknown) => typeof value === "string";
-const isNumber = (value: unknown) => typeof value === "number";
-const isAgent = (value: unknown) => agentIdWritten(value) !== undefined;
+const isAgent = (value: unknown) => readId<AgentId>(value) !== undefined;
 const isProfileKind = (value: unknown) => isOneOf(AGENT_PROFILE_KINDS, value);
-const isWorkspace = (value: unknown) => workspaceIdWritten(value) !== undefined;
+const isWorkspace = (value: unknown) =>
+  readId<WorkspaceId>(value) !== undefined;
 
 const isPart = (value: unknown) => partOf(value) !== undefined;
 
-/** What each kind names what it is for by, and what that is. */
 const NAMED_BY: {
   readonly [K in DraftFor["kind"]]: Readonly<
     Record<
@@ -150,18 +144,20 @@ const NAMED_BY: {
   closed: { cli: isProfileKind, session: isText, part: isPart },
   closedGroup: { place: isText },
   group: { workspaceId: isWorkspace },
-  escalation: { escalation: isNumber, task: isNumber },
-  instruction: { task: isNumber },
+  escalation: {
+    escalationId: isId<EscalationId>,
+    taskId: isId<TaskId>,
+  },
+  instruction: { taskId: isId<TaskId> },
   newRequest: {},
   leaderMemory: { digest: isText },
 };
 
-/** `value` as what a draft is for; undefined: it is none. What else it holds is dropped. */
+/** What else it holds is dropped. */
 export function draftFor(value: unknown): DraftFor | undefined {
   return named(value, () => true) as DraftFor | undefined;
 }
 
-/** `value` as a field of an Agent's conversation; undefined: it is none. */
 function partOf(value: unknown): DraftPart | undefined {
   const part = named(value, (name) => name !== "agentId");
   return part !== undefined && "agentId" in NAMED_BY[part.kind]
@@ -169,7 +165,6 @@ function partOf(value: unknown): DraftPart | undefined {
     : undefined;
 }
 
-/** `value`'s kind and what names it, of the names that `asked` for; undefined: they are not there. */
 function named(
   value: unknown,
   asked: (name: string) => boolean,
@@ -191,8 +186,7 @@ function named(
 
 /**
  * The one text for `of`, however it was put together: two are the same draft
- * when theirs are. The drafts' file names each by it (`keyedDraft` reads it),
- * the field of a closed Agent's as text of its own in it.
+ * when theirs are. A closed Agent's field is text of its own in it.
  */
 export function draftKey(of: DraftFor): string {
   const its = draftFor(of);
@@ -203,7 +197,6 @@ export function draftKey(of: DraftFor): string {
   );
 }
 
-/** What the draft the file names `key` (`draftKey`) is for; undefined: it is no draft's. */
 export function keyedDraft(key: string): DraftFor | undefined {
   const its = jsonIn(key);
   return draftFor(
@@ -233,16 +226,15 @@ export function draftOf(parts: readonly string[]): string {
   return parts.filter((words) => words.trim() !== "").join("\n\n");
 }
 
-/** A draft's text, and where the caret is in it. */
 export interface CaretText {
   readonly text: string;
   readonly caret: number;
 }
 
 /**
- * A field once `words` have come back to it: a message that could not be sent,
- * a rewound one's, a draft kept. They go ahead of what was typed since, and
- * the caret (`caret`, a place in `typed`) stays where it was in that.
+ * A message that could not be sent, a rewound one's, a draft kept: `words` go
+ * ahead of what was typed since, and the caret (`caret`, a place in `typed`)
+ * stays where it was in that.
  */
 export function cameBack(
   words: string,
@@ -253,19 +245,17 @@ export function cameBack(
   return { text, caret: text.length - typed.length + caret };
 }
 
-/** The words of a field what was `kept` of it is brought to: ahead of what it holds, or `instead` of it. */
 export const brought =
   (kept: string, instead: boolean) =>
   (now: string): string =>
     draftOf([kept, instead ? "" : now]);
 
-/** The words of a field `sent` from it has got through: none, unless others were written since. */
+/** What was written since stays. */
 export const unlessSent =
   (sent: string) =>
   (now: string): string =>
     now === sent ? "" : now;
 
-/** Whether a message of `words` and `pictures` says nothing: there is none to send, nor to keep. */
 export const saysNothing = (
   words: string,
   pictures: readonly unknown[],

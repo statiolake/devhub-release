@@ -1,21 +1,6 @@
 /**
- * The command line (`docs/keybindings.md` "The command line"): the one
- * component every line is typed in, the Editor's `:` `/` `?` and DevHub's
- * `<D-q>:` alike. One line of the Editor's own component (`lineEditor.ts`),
- * its completion the one table's (`lineCompletion.ts`) in the Editor's
- * completion menu, drawn in the one place (`lineLayer.ts`): the top of the
- * window, whatever opened it.
- *
- * Only one thing comes from where it is opened (`LineContext`): what it
- * runs in (`LineTarget`): the Editor that had the keys, a code view's
- * engine (`extensionPage/viewKeys.ts`), or none. Which key opened it is
- * not known here. A line in an Editor is the Editor's to run: it hands a
- * line naming DevHub's command to main (`DevHubLines`, `whoRuns`). With no
- * Editor, DevHub's command goes to main and any other is refused here, with
- * why under the line. A `/` `?` line is a pattern, always the Editor's: it
- * is drawn with the matches it finds at its end (`editor.incremental_search`)
- * and offers nothing to complete. Every `:` line typed goes into the one
- * history (`commandHistory.ts`).
+ * The command line (`docs/keybindings.md` "Where it is typed"): the one
+ * component every line is typed in.
  */
 
 import { onResize } from "../../shell/onResize";
@@ -43,6 +28,7 @@ import {
   type LineRunner,
   noCompletions,
 } from "../../model/commandLine";
+import { recallLine, type RecalledLine } from "../../model/lineHistory";
 import { commandLineTable } from "../../model/commandLineEntries";
 import type { CmdlineKind } from "../core/cmdline";
 import type { Key } from "../core/types";
@@ -57,16 +43,18 @@ import { failureWords } from "../../shell/failure";
 import { useKeysOffPanes } from "../../shell/window/keysOffPanes";
 
 /**
- * What a line typed here runs in: an Editor's current window, or a code
- * view's engine (`ViewKeys`). It reads the line, says what a search finds
- * as it is typed, and takes the keys back.
+ * What a line typed here runs in: an Editor's current window, or a code view's
+ * engine (`extensionPage/viewKeys.ts`).
  */
 export interface LineTarget {
   handleLine(text: string): void;
   cancelLine(): void;
   /** Whether its engine still waits for this line: one it left by itself (a click in its text) is no line to cancel. */
   lineOpen(): boolean;
-  /** Whether the keys going to `element` leave the line open: a click in the Editor's own windows, which give the line its keys back at the next key. */
+  /**
+   * Whether the keys going to `element` leave the line open: a click in the
+   * Editor's own windows.
+   */
   keepsLineAt(element: Element): boolean;
   /**
    * The line opened: where the view was, for `<Esc>` after an incsearch
@@ -86,13 +74,15 @@ export interface LineTarget {
 
 /** A line open, as what it runs in reaches it. */
 export interface OpenLine {
-  /** A key for the line, typed in it as its own. */
   take(key: Key): void;
-  /** What is typed in it: the cursor's line. */
+  /** The cursor's line, not the ones typed before above it. */
   readonly text: string;
 }
 
-/** What the line's field says under it: why the line typed failed, or what a search line finds. */
+/**
+ * Why the line typed failed, under the field; or what a search line finds, at
+ * its end.
+ */
 export interface LineNote {
   readonly text: string;
   readonly error: boolean;
@@ -102,11 +92,10 @@ export interface LineNote {
 export interface LineContext
   extends Pick<LineEditorOptions, "history" | "commands">,
     Required<Pick<LineEditorOptions, "shared">> {
-  /** What it runs in, decided by what had the keys; none: the Editor's commands are refused, with why. */
+  /** None: there is no Editor or code view to run it in. */
   readonly target: LineTarget | undefined;
-  /** DevHub's commands, those that would do nothing now disabled (main's `commandLineEntries`). */
+  /** DevHub's commands (main's `commandLineEntries`). */
   readonly entries: () => Promise<readonly CommandDeclaration[]>;
-  /** The Editor's commands (`editorCommands`), named even where there is no Editor. */
   readonly editorCommands: readonly CommandDeclaration[];
   /**
    * With no target, the line typed, and who runs it once DevHub's commands
@@ -119,12 +108,11 @@ export interface LineContext
 }
 
 /**
- * DevHub's commands as main last named them: what a line opened reads by
- * until main names them now, so its rows are there at once.
+ * DevHub's commands as main last named them, so that a line's rows are there at
+ * once.
  */
 let lastEntries: readonly CommandDeclaration[] = [];
 
-/** The commands a line opened in `context` can name, `entries` DevHub's. */
 function tableIn(
   context: LineContext,
   entries: readonly CommandDeclaration[],
@@ -140,7 +128,6 @@ export function CommandLine({
 }: {
   readonly kind: CmdlineKind;
   readonly start: string;
-  /** Why the line before failed (under it), or what a search finds (at its end). */
   readonly note: LineNote | undefined;
   readonly context: LineContext;
 }) {
@@ -148,22 +135,16 @@ export function CommandLine({
   const field = useRef<HTMLDivElement>(null);
   useKeysOffPanes();
   useMenuBelowField(field, root);
-  /** Close the line without running it (`leave`): when the keys go elsewhere. */
+  /** Closes the line without running it. */
   const leaving = useRef<((refocus: boolean) => void) | undefined>(undefined);
   const theme = useSyncExternalStore(subscribeEditorTheme, wornEditorTheme);
-  /** A completion's failure. */
   const [failure, setFailure] = useState<string | undefined>();
-  /** The line was edited since it opened: why the line before failed is about another text. */
   const [edited, setEdited] = useState(false);
   const worn = theme !== undefined;
-  // The `:` line is the picker over the lines run before and the commands
-  // (`lineRows`): its rows, none chosen, so `<CR>` runs what is typed.
   const [typed, setTyped] = useState(start);
   /** The chosen row's line: the row stays chosen when the rows change around it. */
   const [chosen, setChosen] = useState<string | undefined>();
-  // DevHub's commands are main's last until it has said them now.
   const [table, setTable] = useState(() => tableIn(context, lastEntries));
-  /** The lines typed before that run here: what is offered is what runs. */
   const runnable = useMemo(
     () =>
       kind === ":"
@@ -187,20 +168,17 @@ export function CommandLine({
   list.current = { rows, selected };
   const drawn = useRef<HTMLUListElement>(null);
   useCurrentInSight(drawn, selected, rows);
-  /** Run a row pressed with the pointer, as `<CR>` on it does. */
   const run = useRef<((text: string) => void) | undefined>(undefined);
   // The context is fixed for the line's life: whoever draws the line again
   // (a notice, another modal) hands the same one.
   const made = useRef(context);
 
-  // Made as the line is committed, before the browser paints or hands out
-  // the next key: the keys typed after the one that opened it are the
+  // In a layout effect: the keys typed after the one that opened it are the
   // line's, however soon they come.
   useLayoutEffect(() => {
     const element = root.current;
-    // Made at once, the theme worn or not: the keys typed after the one
-    // that opened it are its own (`LineEditor` wears the theme when it
-    // comes; until then the field shows nothing, `data-unworn`).
+    // The theme may not be worn yet: `LineEditor` wears it when it comes, and
+    // until then the field shows nothing (`data-unworn`).
     if (!element) return;
     const ctx = made.current;
     const editor = ctx.target;
@@ -214,7 +192,6 @@ export function CommandLine({
     come.catch((failed: unknown) => {
       if (open) setFailure(failureWords(failed));
     });
-    /** Closed without running: the keys back where they were, unless they went elsewhere. */
     const leave = (refocus: boolean) => {
       if (!open) return;
       open = false;
@@ -228,24 +205,12 @@ export function CommandLine({
       list.current = { ...list.current, selected: to };
       setChosen(list.current.rows[to]?.line);
     };
-    /** The line typed before that `<Up>` put in the field, and what was typed there first. */
-    let recalled: { readonly at: number; readonly draft: string } | undefined;
-    /**
-     * The line typed before the one in the field (`by` -1), or after it:
-     * every line typed, one refused too, to be mended and run.
-     */
+    let recalled: RecalledLine | undefined;
     const recall = (by: 1 | -1): string | undefined => {
-      const { history } = ctx;
-      const now = line.text;
-      const from = recalled !== undefined && history[recalled.at] === now;
-      if (!from && by > 0) return undefined;
-      let at = (from && recalled ? recalled.at : history.length) + by;
-      // A line that failed is in the field already, and the newest typed.
-      if (!from && history[at] === now) at += by;
-      if (at < 0) return undefined;
-      const draft = from && recalled ? recalled.draft : now;
-      recalled = at < history.length ? { at, draft } : undefined;
-      return history[at] ?? draft;
+      const next = recallLine(ctx.history, recalled, line.text, by);
+      if (next === undefined) return undefined;
+      recalled = next.recalled;
+      return next.text;
     };
     const submit = (text: string) => {
       // Run, not left: the keys going back to where it was opened are no
@@ -253,7 +218,6 @@ export function CommandLine({
       open = false;
       if (kind === ":") commandTyped(text);
       if (editor !== undefined) {
-        // The Editor runs it, and hands DevHub's to main (`DevHubLines`).
         editor.handleLine(text);
         editor.focus();
         return;
@@ -262,8 +226,6 @@ export function CommandLine({
         throw new Error(`a ${kind} line was typed with no Editor`);
       if (ctx.runDevHub === undefined)
         throw new Error("a line with no Editor has no DevHub to run it");
-      // Judged by the commands there are, however soon it was typed: never
-      // by a table that has not come.
       ctx.runDevHub(
         text,
         come.then(() => whoRuns(table, text, false)),
@@ -349,9 +311,6 @@ export function CommandLine({
       data-kind={search ? "search" : "command"}
       data-unworn={worn ? undefined : ""}
       onBlur={(event) => {
-        // The keys went elsewhere (a click outside it, another region, a
-        // sheet): closed, running nothing, as a quick input closes. A click
-        // in the Editor it runs in keeps it (`keepsLineAt`).
         const to = event.relatedTarget;
         if (
           to instanceof Element &&
@@ -401,7 +360,6 @@ export function CommandLine({
                   current={at === selected}
                   disabled={row.disabled === true}
                   className="devhub-editor-cmdline-row"
-                  // A press runs the row; the keys stay in the line.
                   onTake={() => {
                     if (row.disabled !== true) run.current?.(row.line);
                   }}
@@ -429,10 +387,9 @@ export function CommandLine({
 }
 
 /**
- * The completion menu below the field, `--space-1` clear of it (the
- * language's Shape: rounded shapes never touch). Monaco hangs the menu
- * under the cursor's line, and the field is taller than that line: how far
- * the field's bottom is below the line's is measured, whatever the font,
+ * The completion menu, below the field (`commandLine.css`). Monaco hangs the
+ * menu under the cursor's line, and the field is taller than that line: how
+ * far the field's bottom is below the line's is measured, whatever the font,
  * and `editor.css` drops the menu by it (`--cmdline-menu-drop`).
  */
 function useMenuBelowField(

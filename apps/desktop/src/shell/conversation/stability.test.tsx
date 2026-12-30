@@ -1,11 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * What keeps a sent message from moving once it has landed
- * (docs/motion.md, "Reserved space for late content"). jsdom lays nothing
- * out, so these hold the structure that decides the heights: whatever
- * replaces something has the same parts, and whatever comes and goes keeps
- * its room. The heights themselves were measured in the running app.
+ * jsdom lays nothing out, so these hold the structure that decides the heights
+ * (`docs/motion.md`, "Reserved space for late content"). The heights themselves
+ * were measured in the running app.
  */
 
 import { aSendingMessage } from "../../model/conversation.testKit";
@@ -25,11 +23,11 @@ import { RUNNING } from "../../model/conversation.testKit.js";
 afterEach(cleanup);
 
 const sending = (text: string): ConversationEvent => ({
-  type: "sending",
+  kind: "sending",
   sending: [aSendingMessage({ id: "s1", text })],
 });
 
-/** An element's shape: its classes, and its children's, depth first. */
+/** Its classes, and its children's, depth first. */
 function shape(element: Element): string {
   return `${element.className}(${[...element.children].map(shape).join(",")})`;
 }

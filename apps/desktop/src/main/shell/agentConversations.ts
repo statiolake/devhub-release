@@ -3,9 +3,7 @@
  * (`GuiConversations`), with its messages, its past sessions and its MCP
  * servers' sign-ins; followed until its Agent is over, and ended with it.
  *
- * A conversation runs in DevHub's engine (`agentEngine/`). Its CLI is started
- * again here, in a host of its own where the running one cannot
- * (`#replaceHost`).
+ * A conversation runs in DevHub's engine (`agentEngine/`).
  */
 
 import { turnReadable, hasConversation } from "../../model/turns.js";
@@ -74,70 +72,47 @@ import { machineWhere } from "../../model/machineName.js";
 import { AgentNotOpen } from "../../model/notOpen.js";
 import { openAgent } from "./openNamed.js";
 
-/** What the rest of main asks of the GUI Agents' conversations. */
 export interface GuiConversations {
 	/**
-	 * The conversation of a running GUI Agent, attached on first ask — by the
-	 * round that finds its session, or by the page that draws it, whichever is
-	 * first. The same conversation either way.
+	 * Attached on first ask, by the round that finds its session or by the page
+	 * that draws it: the same conversation either way.
 	 */
 	of(agentId: AgentId): Promise<ConversationHandle>;
-	/** The same, or none for an Agent that has none: it is gone, or runs in a terminal. */
 	find(agentId: AgentId): Promise<ConversationHandle | undefined>;
-	/** What that conversation holds now. */
 	transcript(agentId: AgentId): Promise<Transcript | undefined>;
 	/**
-	 * The same for a page that draws it, which waits however long an Agent
-	 * takes to be moved out of its terminal (`takeOver`): `of` refuses one
-	 * whose move failed, and a page has its notice and its Retry meanwhile.
+	 * For a page that draws it, which waits however long an Agent takes to be
+	 * moved out of its terminal (`takeOver`): `of` refuses one whose move failed,
+	 * and a page has its notice and its Retry meanwhile.
 	 */
 	forPage(agentId: AgentId): Promise<ConversationHandle>;
 	/**
-	 * The session a GUI Agent's CLI named. None while the CLI has not named
-	 * one, which it does with its first turn: there is nothing to resume yet.
+	 * None while the CLI has not named one, which it does with its first turn:
+	 * there is nothing to resume yet.
 	 */
 	session(agentId: AgentId): Promise<SessionId | undefined>;
 	/**
-	 * What main reads of the conversation once its journal has been read
-	 * back: just after a start of DevHub it is still being read. Rejects when
-	 * it is not read within `timeoutMs`.
+	 * What main reads of the conversation once its journal has been read back:
+	 * just after a start of DevHub it is still being read.
 	 */
 	readBack(agentId: AgentId, timeoutMs: number): Promise<ConversationFacts>;
-	/** The earlier sessions of a GUI Agent's CLI, as its `/resume` offers them: its Workspace's, or every directory's. */
 	pastSessions(
 		agentId: AgentId,
 		scope: SessionScope,
 	): Promise<readonly PastSession[]>;
-	/** The last exchanges of one of them (`cwd` is where the listing said it ran). */
 	previewSession(
 		agentId: AgentId,
 		session: SessionId,
 		cwd: string,
 	): Promise<readonly PreviewLine[]>;
-	/**
-	 * Have a GUI Agent go on with another session of its CLI (`/resume`):
-	 * Claude's past is read from its file first, and a session that cannot be
-	 * read back is refused before the running CLI is touched.
-	 */
 	resume(agentId: AgentId, session: SessionId): Promise<void>;
-	/**
-	 * Sign in to one of a GUI Agent's MCP servers (`mcpSignIn.ts`): the CLI's
-	 * own `mcp login` run on the Agent's machine, shown in
-	 * `Transcript.mcpSignIn` as it goes. Resolves once it has started; once
-	 * it has succeeded the server is reconnected. Refused while another runs,
-	 * or for a server the panel does not offer a sign-in for.
-	 */
 	signIn(agentId: AgentId, server: string): Promise<void>;
-	/** A line the person typed for the running sign-in's prompt. */
 	signInInput(agentId: AgentId, text: string): Promise<void>;
-	/** Stop the running sign-in. */
 	cancelSignIn(agentId: AgentId): Promise<void>;
-	/** Put away a sign-in that has ended. */
 	dismissSignIn(agentId: AgentId): Promise<void>;
 	readonly registry: ConversationRegistry;
 }
 
-/** An Agent's transcript as its conversation has it now. */
 export async function transcriptOf(
 	conversations: Pick<GuiConversations, "of">,
 	agentId: AgentId,
@@ -157,7 +132,6 @@ export type AgentConversationsOptions = Pick<
 	| "settings"
 >;
 
-/** The parts of the wiring the conversations are made with. */
 export interface AgentConversationsParts {
 	readonly sessions: AgentSessions;
 	readonly registry: ConversationRegistry<EngineConversation>;
@@ -166,7 +140,6 @@ export interface AgentConversationsParts {
 	readonly moves: TerminalMoves;
 }
 
-/** How long a close waits for the CLI to have paused its goal. */
 const GOAL_PAUSE_TIMEOUT_MS = 3_000;
 
 const signInGoesOn = (server: string) =>
@@ -198,32 +171,23 @@ export class AgentConversations implements GuiConversations {
 	 */
 	readonly #stopping = new HoldCounts<AgentId>();
 	/**
-	 * Each GUI Agent's ending under way, whoever saw it first: a stop, or a
-	 * round that found its session gone. There is one ending per Agent, and
-	 * whoever comes second waits for it rather than ending the Agent again.
-	 * Two endings of one Agent raced: the round's, which had taken the
-	 * conversation and was waiting for it to stop following, outlived the
-	 * stop's, which found nothing left to stop, removed the host files and
-	 * stopped counting the Agent as stopping. The round then read the ending
-	 * of files that were gone and said so app-wide: "DevHub could not read how
-	 * “…” ended: there is no host state at …" over the Agent the person had
-	 * just closed.
+	 * Each GUI Agent's ending under way, whoever saw it first: a stop, or a round
+	 * that found its session gone. Whoever comes second waits for it rather than
+	 * ending the Agent again: two would race, the second reading host files the
+	 * first has removed and saying so app-wide over the Agent the person has just
+	 * closed.
 	 */
 	readonly #endings = new Map<AgentId, Promise<void>>();
 	/**
-	 * The GUI Agents whose ending is over: followed no more, and their host
-	 * files removed by DevHub. Their ending was their one, so a later round
-	 * that still finds the row — a Workspace close that has stopped its Agents
-	 * and is still at its terminals or its worktree (or failed there), or a
-	 * round that comes between a Stop's return and its row going — ends
-	 * nothing again. It used to: outside `#endings`' window, and with the Stop
-	 * no longer counted, it read the ending of the files DevHub had just
-	 * removed and said "there is no host state at …" app-wide. Kept for the
-	 * life of this DevHub: an Agent id is never minted twice, and a row the
+	 * The GUI Agents whose ending is over: followed no more, and their host files
+	 * removed by DevHub. Their ending was their one, so a later round that still
+	 * finds the row — a Workspace close that has stopped its Agents and is still
+	 * at its terminals or its worktree (or failed there), or a round that comes
+	 * between a Stop's return and its row going — ends nothing again. Kept for
+	 * the life of this DevHub: an Agent id is never minted twice, and a row the
 	 * model puts back (a close's rollback) is the same ended Agent.
 	 */
 	readonly #ended = new Set<AgentId>();
-	/** Each GUI Agent's MCP sign-in, running or run last. */
 	readonly #signIns = new Map<AgentId, McpSignInRun>();
 
 	constructor(
@@ -242,10 +206,9 @@ export class AgentConversations implements GuiConversations {
 	}
 
 	/**
-	 * The Agent's conversation, made on first ask. Nothing here can fail but
-	 * DevHub's own invariants: opening the host is the conversation's first
-	 * act, so a machine that cannot be asked is that Agent's failure, read on
-	 * its pane, rather than a failure of whoever asked.
+	 * Nothing here can fail but DevHub's own invariants: opening the host is the
+	 * conversation's first act, so its failure is the conversation's
+	 * (`openedLater`).
 	 */
 	on(
 		at: AgentPlace,
@@ -259,13 +222,8 @@ export class AgentConversations implements GuiConversations {
 		 * holds by then. Another profile is always of the same CLI, so what
 		 * was made for the kind at the start (the adapter) stays right.
 		 */
-		const profileNow = (): AgentProfile =>
-			this.#options.model().agent(agentId)?.profile ?? opened;
+		const profileNow = (): AgentProfile => this.#profileNow(agentId, opened);
 		let hosted = false;
-		/**
-		 * Where its host is, for its conversation to be read: once it has
-		 * started, whatever keeps its CLI from being started again.
-		 */
 		const hostDirectory = async () => {
 			await this.#starts.untilStarted(agentId);
 			// On another machine the skill is a file DevHub writes there, which
@@ -281,7 +239,6 @@ export class AgentConversations implements GuiConversations {
 			opened.kind === "codex"
 				? this.#hosts.codexNow(at, profileNow())
 				: undefined;
-		/** The CLI its host starts now, on the session `session` picks. */
 		const cli = async (session: readonly string[]) => {
 			const started = await this.#hosts.again(at, profileNow(), session);
 			// Its adapter greets it by what it was composed with.
@@ -305,7 +262,6 @@ export class AgentConversations implements GuiConversations {
 				});
 			},
 		};
-		/** The host as main opens it: of an Agent on another machine. */
 		const mainsHost = () =>
 			openedLater(async () =>
 				hostOn(
@@ -401,7 +357,6 @@ export class AgentConversations implements GuiConversations {
 	readonly signIn: GuiConversations["signIn"] = async (agentId, server) => {
 		const conversation = await this.of(agentId);
 		const { agent, workspace, machine, runtime } = this.#hosts.placeOf(agentId);
-		// Its Agent open, and no other sign-in of it under way.
 		const free = standing(() => {
 			this.#refuseIfEnded(agentId, agent.name);
 			const running = this.#signIns.get(agentId);
@@ -433,8 +388,6 @@ export class AgentConversations implements GuiConversations {
 				if (run === undefined || this.#signIns.get(agentId) === run)
 					void conversation.showSignIn(signIn);
 			},
-			// Signed in: the server is connected again with the new
-			// credentials, and asked about afresh once it is.
 			signedIn: async () => {
 				await conversation.command({
 					kind: "mcp",
@@ -515,14 +468,17 @@ export class AgentConversations implements GuiConversations {
 		const at = { agentId, machine, root: workspace.root };
 		await this.#moves.movedOver(at);
 		// Read again: a move puts the session it goes on with in its profile.
-		const now = this.#options.model().agent(agentId)?.profile ?? agent.profile;
-		return this.on(at, now);
+		return this.on(at, this.#profileNow(agentId, agent.profile));
 	};
 
+	#profileNow(agentId: AgentId, known: AgentProfile): AgentProfile {
+		return this.#options.model().agent(agentId)?.profile ?? known;
+	}
+
 	/**
-	 * Its conversation went with its ending, and its host files with it: a
-	 * new one would follow files that are gone, and nothing would end it
-	 * again; nor would anything end what is started beside it.
+	 * Its host files went with its ending: a new conversation would follow files
+	 * that are gone, and nothing would end it again, nor what is started beside
+	 * it.
 	 */
 	#refuseIfEnded(agentId: AgentId, name: string): void {
 		if (this.#ended.has(agentId) || this.#endings.has(agentId))
@@ -546,10 +502,6 @@ export class AgentConversations implements GuiConversations {
 		return this.of(agentId);
 	};
 
-	/**
-	 * DevHub is ending this GUI Agent, or has: the one way it leaves. A round
-	 * that finds its PTY gone reads any other as asleep.
-	 */
 	leaving(agentId: AgentId): boolean {
 		return (
 			this.#stopping.has(agentId) ||
@@ -559,13 +511,8 @@ export class AgentConversations implements GuiConversations {
 	}
 
 	/**
-	 * A GUI Agent leaves (the person closed it, or the Orchestrator cleaned it
-	 * up): stop following it, and take its host files away. A failure to
-	 * remove them is said app-wide and does not hold the exit up: a row kept
-	 * for a directory would be a row for nothing.
-	 *
-	 * Once per Agent: a second asker waits for the ending under way
-	 * (`#endings`), and one after it is over finds it over (`#ended`).
+	 * A failure to remove its host files is said app-wide and does not hold the
+	 * exit up: a row kept for a directory would be a row for nothing.
 	 */
 	end(at: AgentOnMachine): Promise<void> {
 		if (this.#ended.has(at.agentId)) return Promise.resolve();
@@ -584,7 +531,6 @@ export class AgentConversations implements GuiConversations {
 		return ending;
 	}
 
-	/** The one ending of a GUI Agent (`end`, which makes sure it is one). */
 	async #endOnce(at: AgentOnMachine): Promise<void> {
 		const name = this.#hosts.agentName(at.agentId);
 		await this.registry.close(at.agentId);
@@ -604,16 +550,9 @@ export class AgentConversations implements GuiConversations {
 	}
 
 	/**
-	 * Start a host in the place of a GUI Agent's, which cannot start its CLI
-	 * again itself, or is over (`ReplaceHost`; "Replacing a host" in
-	 * `hostScript.ts`): in the same pane if it is still there
-	 * (`AgentSessions.startAgain`), state directory and journal, as the
-	 * launch's own session command (`AgentHosts.hosted`), running `cli`. tmux
-	 * closes the old pane's terminal as it starts the new host, so the old host and its CLI
-	 * are stopped by the handle DevHub has on the pane; a pid is signalled
-	 * only where the system names the process as that host's (`identified`).
-	 * Said in the log, with what was found and done: the person asked for a
-	 * CLI started again and gets one, so there is nothing for them to do.
+	 * See "Replacing a host" in `hostScript.ts`. Said in the log, with what was
+	 * found and done: the person asked for a CLI started again and gets one, so
+	 * there is nothing for them to do.
 	 */
 	async #replaceHost(
 		at: AgentPlace,
@@ -629,8 +568,8 @@ export class AgentConversations implements GuiConversations {
 		const command = this.#hosts.hosted(at, directory, cli);
 		const link = new HostLink(runtime, directory);
 		/**
-		 * No host in its place: said to the person here, once, for whoever
-		 * needed the CLI started, and thrown on as that sentence.
+		 * Said to the person here, once, for whoever needed the CLI started, and
+		 * thrown on as that sentence.
 		 */
 		const notReplaced = (failure: unknown): HostLinkFailure => {
 			const summary = hostNotReplacedSummary(this.#hosts.agentName(agentId));
@@ -707,7 +646,7 @@ export class AgentConversations implements GuiConversations {
 			);
 			const asked = conversation.command({
 				kind: "goal",
-				request: { action: "pause" },
+				request: { kind: "pause" },
 			});
 			// Refused, it is not waited for; taken, the pause is.
 			await Promise.race([paused, asked.then(() => paused)]);
@@ -718,7 +657,6 @@ export class AgentConversations implements GuiConversations {
 		}
 	}
 
-	/** Stop an Agent's session; a GUI Agent's conversation and host files go with it. */
 	async stop(at: AgentOnMachine): Promise<void> {
 		// Not moved out of its terminal yet: its PTY is ended as any other,
 		// and whoever waited for its conversation finds the Agent gone.
@@ -735,7 +673,6 @@ export class AgentConversations implements GuiConversations {
 	}
 }
 
-/** `[agents] resume_after_limit` and its message. */
 export function limitResumeSettingsOf(config: Config): LimitResumeSettings {
 	return {
 		enabled: config.agents.resume_after_limit,
@@ -743,12 +680,10 @@ export function limitResumeSettingsOf(config: Config): LimitResumeSettings {
 	};
 }
 
-/** `[agents] goal_max_checks`. */
 export function goalSettingsOf(config: Config): GoalSettings {
 	return { maxChecks: config.agents.goal_max_checks };
 }
 
-/** `[agents] auto_compact_*` and `sleep_idle_after_seconds`. */
 export function sleepSettingsOf(config: Config): SleepSettings {
 	return {
 		autoCompact: config.agents.auto_compact_before_cache_expiry,
@@ -758,7 +693,6 @@ export function sleepSettingsOf(config: Config): SleepSettings {
 	};
 }
 
-/** `[agents] loop_max_runs` and `loop_max_days`. */
 export function loopCapsOf(config: Config): LoopCaps {
 	return {
 		maxRuns: config.agents.loop_max_runs,

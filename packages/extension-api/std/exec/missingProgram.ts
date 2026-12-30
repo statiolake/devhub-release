@@ -8,19 +8,17 @@
 /** How many searched directories one message names before it summarises. */
 const MAX_SEARCHED_DIRECTORIES = 12;
 
-/** How a program was looked for. */
 export type ProgramLookup =
   | { readonly kind: "path"; readonly directories: readonly string[] }
   | { readonly kind: "explicit"; readonly path: string };
 
-/** A program looked for and not there. */
 export interface NotFoundProgram {
-  /** The configured value, verbatim: a command name or a path. */
+  /** Verbatim: a command name or a path. */
   readonly configured: string;
   readonly lookup: ProgramLookup;
 }
 
-/** The directories searched that a message names, and how many more there were. */
+/** `more`: how many it does not name. */
 export function searchedDirectories(directories: readonly string[]): {
   readonly shown: readonly string[];
   readonly more: number;

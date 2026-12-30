@@ -1,20 +1,25 @@
 /**
- * What the window is told of the arrangement, and what follows it
- * (`pagePublication.ts`): nothing without a window, each thing once per
- * change of it, and the pages of the Workspaces shown most recently only.
- * Which those are is `livePages.test.ts`'s; where a page is drawn,
+ * Which Workspaces' pages live is `livePages.test.ts`'s; where a page is drawn,
  * `model/windowLayout.test.ts`'s.
  */
 
-import { aPageId, anAgentId, aBrowserTabId } from "../../model/ids.testKit.js";
+import { newPage, openPage, pagesById } from "../../model/workspacePages.js";
+import { aNewPane, laidWith, pageOfPane } from "../../model/layout.testKit.js";
+import {
+	anAgentId,
+	aPageId,
+	aPaneId,
+	aWorkspaceId,
+	aTabId,
+	aSplitId,
+} from "../../model/ids.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshotWire } from "../../ipc/appShell.js";
 import { defaultConfig } from "../../model/config.js";
 import { Workspace } from "../../model/workspace.js";
-import { workspaceId } from "../../model/ids.js";
 import { workspaceLocation } from "../../model/location.js";
-import { putInNewTab } from "../../model/layoutTree.js";
-import type { WorkspaceLayout } from "../../model/layoutShape.js";
+import { single } from "../../model/layoutTree.js";
+import type { LayoutTab } from "../../model/layoutShape.js";
 import type { LayoutState, WorkspaceTree } from "../../model/windowLayout.js";
 import {
 	drawn,
@@ -32,19 +37,22 @@ import { EDITOR_AHEAD_MS, PagePublication } from "./pagePublication.js";
 import type { ShellWindow } from "./shellWindow.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
-/** A publication over a model with `count` Workspaces, each with an Editor in its tree. */
+/** Over a model with `count` Workspaces, each with an Editor in its tree. */
 function world(count = 1) {
 	const model = scratchModel();
 	const workspaces = Array.from({ length: count }, (_, index) => {
 		const workspace = localWorkspace(`/home/user/app-${String(index + 1)}`);
 		model.addWorkspace(workspace);
-		model.setTerminalLayout(
+		const pane = `editor${String(index + 1)}`;
+		model.setPages(
 			workspace.id,
-			putInNewTab(undefined, { id: aPageId("p1"), of: "editor" }, true),
+			laidWith(single(aNewPane(pane)), {
+				[pageOfPane(pane)]: { kind: "editor" },
+			}),
 		);
 		return workspace;
 	});
-	/** What the window holds, as it was last told. */
+	/** What the window was last told. */
 	const held = {
 		state: undefined as LayoutState | undefined,
 		trees: [] as readonly WorkspaceTree[],
@@ -65,7 +73,7 @@ function world(count = 1) {
 		syncPageHosts: (ids: readonly string[]) => {
 			held.hosts = ids;
 		},
-		browserInView: vi.fn(() => false),
+		pageInView: vi.fn(() => false),
 	};
 	const browsers = {
 		publish: vi.fn(),
@@ -157,13 +165,12 @@ describe("the arrangement", () => {
 		const [workspace] = workspaces;
 		show(workspace!);
 		expect(pages.editorSeen(workspace!.id)).toBe(true);
-		model.setTerminalLayout(
+		model.setPages(
 			workspace!.id,
-			putInNewTab(
-				model.terminalLayout(workspace!.id),
-				{ id: aPageId("p2"), of: "group" },
-				true,
-			),
+			openPage(model.pages(workspace!.id), newPage({ kind: "group" }), {
+				kind: "tab",
+				focus: true,
+			}).now,
 		);
 		pages.publishLayoutState();
 		expect(pages.editorSeen(workspace!.id)).toBe(false);
@@ -196,7 +203,7 @@ describe("the tabs that broadcast", () => {
 	it("are each told to the pty host as one set on one machine, its Workspace's", () => {
 		const { model, workspaces, pages, ptyHost } = world();
 		const remote = new Workspace(
-			workspaceId("00000000-0000-4000-8000-000000000001"),
+			aWorkspaceId("00000000-0000-4000-8000-000000000001"),
 			workspaceLocation({
 				kind: "ssh",
 				host: "build.example.com",
@@ -204,61 +211,71 @@ describe("the tabs that broadcast", () => {
 			}),
 		);
 		model.addWorkspace(remote);
-		const pane = (id: string) =>
-			({ kind: "pane", id: aPageId(id), of: "terminal" }) as const;
-		const tab = (broadcast: boolean, ...named: string[]) => ({
+		const tab = (
+			broadcast: boolean,
+			first: string,
+			...rest: string[]
+		): LayoutTab => ({
+			id: aTabId(`tab-${first}`),
 			root: {
-				kind: "split" as const,
-				axis: "row" as const,
-				children: named.map((id) => ({ node: pane(id), weight: 1 })),
+				kind: "split",
+				id: aSplitId(`split-${first}`),
+				axis: "row",
+				children: [first, ...rest].map((name) => ({
+					node: { kind: "pane", ...aNewPane(name), coveredIds: [] },
+					weight: 1,
+				})),
 			},
-			focused: aPageId(named[0]!),
-			...(broadcast ? { broadcast: true as const } : {}),
+			focusedId: aPaneId(first),
+			...(broadcast ? { broadcast: true } : {}),
 		});
-		const layout = (...tabs: WorkspaceLayout["tabs"]): WorkspaceLayout => ({
-			tabs,
-			active: 0,
-		});
-		model.setTerminalLayout(workspaces[0]!.id, layout(tab(true, "t1", "t2")));
-		model.setTerminalLayout(
+		const laid = (...tabs: readonly [LayoutTab, ...LayoutTab[]]) =>
+			laidWith({ tabs, activeId: tabs[0].id });
+		model.setPages(workspaces[0]!.id, laid(tab(true, "t1", "t2")));
+		model.setPages(
 			remote.id,
-			layout(tab(true, "t3", "t4"), tab(false, "t5", "t6"), tab(true, "t7")),
+			laid(tab(true, "t3", "t4"), tab(false, "t5", "t6"), tab(true, "t7")),
 		);
 		pages.publishLayoutState();
 		const machine = (workspace: Workspace) =>
 			machineStreamKey(workspace.machine);
 		expect(machine(remote)).not.toBe(machine(workspaces[0]!));
 		expect(ptyHost.setBroadcast).toHaveBeenLastCalledWith([
-			{ stream: machine(workspaces[0]!), ids: ["t1", "t2"] },
-			{ stream: machine(remote), ids: ["t3", "t4"] },
-			{ stream: machine(remote), ids: ["t7"] },
+			{ stream: machine(workspaces[0]!), ids: ["pty-t1", "pty-t2"] },
+			{ stream: machine(remote), ids: ["pty-t3", "pty-t4"] },
+			{ stream: machine(remote), ids: ["pty-t7"] },
 		]);
 	});
 });
 
 describe("the pages Agents operate", () => {
-	/** The snapshot with an Agent at work on the first Workspace's tab `tab`. */
+	/** An Agent at work on the first Workspace's tab `tab`. */
 	const operated = (snapshot: AppSnapshotWire, id: string, tab: number) => ({
 		...snapshot,
 		workspaces: snapshot.workspaces.map((one) =>
 			one.id === id
 				? {
 						...one,
-						touches: [
-							{
-								of: "browser" as const,
-								page: aBrowserTabId(tab),
-								agentId: anAgentId("agent-1"),
-							},
-						],
+						touches: { [aPageId(`tab${String(tab)}`)]: anAgentId("agent-1") },
 					}
 				: one,
 		),
 	});
 
 	it("are followed when which they are has moved, not at every push", () => {
-		const { workspaces, snapshot, browsers, pages } = world();
+		const { model, workspaces, snapshot, browsers, pages } = world();
 		const id = workspaces[0]!.id;
+		const { pages: held, layout } = model.pages(id);
+		model.setPages(id, {
+			layout,
+			pages: pagesById([
+				...Object.values(held),
+				...["tab1", "tab2"].map((one) => ({
+					id: aPageId(one),
+					content: { kind: "browser" as const },
+				})),
+			]),
+		});
 		pages.publishLayoutState();
 		const before = browsers.operationsChanged.mock.calls.length;
 		pages.publishLayoutState();
@@ -277,7 +294,7 @@ describe("the pages Agents operate", () => {
 			world();
 		const id = workspaces[0]!.id;
 		browsers.operatedTabs.mockReturnValue([
-			{ workspaceId: id, tabs: [aBrowserTabId(3)] },
+			{ workspaceId: id, tabs: [aPageId("tab3")] },
 		]);
 		pages.publishLayoutState();
 		const [toast] = notices.board.toasts();
@@ -285,8 +302,8 @@ describe("the pages Agents operate", () => {
 			"app-1 のブラウザをエージェントが操作しています。",
 		);
 		notices.board.act(toast!.id, 0);
-		expect(showBrowserTab).toHaveBeenCalledWith(id, 3);
-		window.browserInView.mockReturnValue(true);
+		expect(showBrowserTab).toHaveBeenCalledWith(id, "tab3");
+		window.pageInView.mockReturnValue(true);
 		pages.publishLayoutState();
 		expect(notices.board.toasts()).toEqual([]);
 	});
@@ -298,20 +315,15 @@ describe("the pages of Workspaces not shown recently", () => {
 			LIVE_WORKSPACES + 1,
 		);
 		const first = workspaces[0]!.id;
-		let flushed: (all: boolean) => void = () => undefined;
-		editors.retire.mockImplementation(
-			() =>
-				new Promise((resolve) => {
-					flushed = resolve;
-				}),
-		);
+		const flush = Promise.withResolvers<boolean>();
+		editors.retire.mockReturnValue(flush.promise);
 		for (const workspace of workspaces) show(workspace);
 		expect(editors.retire.mock.calls).toEqual([[first]]);
-		// Not yet: it is being flushed.
+		// It is still being flushed.
 		expect(held.editors).toContain(first);
 		expect(held.hosts).toContain(first);
 		expect(discarded()).not.toContain(first);
-		flushed(true);
+		flush.resolve(true);
 		await vi.waitFor(() => {
 			expect(discarded()).toContain(first);
 		});
@@ -336,18 +348,13 @@ describe("the pages of Workspaces not shown recently", () => {
 	it("stay when their Workspace was shown again while they were flushed", async () => {
 		const { workspaces, held, editors, show } = world(LIVE_WORKSPACES + 1);
 		const first = workspaces[0]!;
-		let flushed: (all: boolean) => void = () => undefined;
-		editors.retire.mockImplementationOnce(
-			() =>
-				new Promise((resolve) => {
-					flushed = resolve;
-				}),
-		);
-		// The one retired as `first` comes back cannot send everything.
+		const flush = Promise.withResolvers<boolean>();
+		editors.retire.mockReturnValueOnce(flush.promise);
+		// The one retired as `first` comes back.
 		editors.retire.mockResolvedValue(false);
 		for (const workspace of workspaces) show(workspace);
 		show(first);
-		flushed(true);
+		flush.resolve(true);
 		await editors.retire.mock.results[0]!.value;
 		expect(editors.discarding).not.toHaveBeenCalled();
 		expect(held.editors).toContain(first.id);
@@ -388,10 +395,10 @@ describe("the Editor page made ahead", () => {
 	/** `count` Workspaces whose trees have a terminal and no Editor. */
 	const terminals = (count = 1) => {
 		const made = world(count);
-		for (const workspace of made.workspaces)
-			made.model.setTerminalLayout(
+		for (const [index, workspace] of made.workspaces.entries())
+			made.model.setPages(
 				workspace.id,
-				putInNewTab(undefined, { id: aPageId("t1"), of: "terminal" }, true),
+				laidWith(single(aNewPane(`terminal${String(index + 1)}`))),
 			);
 		return made;
 	};
@@ -400,7 +407,7 @@ describe("the Editor page made ahead", () => {
 		const { workspaces, held, pages, show } = terminals(2);
 		show(workspaces[0]!);
 		vi.advanceTimersByTime(EDITOR_AHEAD_MS - 1);
-		// Moved: it rests from here.
+		// The arrangement moves.
 		pages.publishLayoutState();
 		vi.advanceTimersByTime(EDITOR_AHEAD_MS - 1);
 		expect(held.editors).toEqual([]);

@@ -1,8 +1,7 @@
 /**
- * The core's `LanguageFeatures` port over the extension hosts: one per
- * engine, for the buffer its window shows, answered by `PageHosts`, which
- * merges the servers of every host (`hosts.ts`). An extension's decorations'
- * hovers join the servers' in `K`.
+ * The core's `LanguageFeatures` port over the extension hosts: one per engine,
+ * for the buffer its window shows. An extension's decorations' hovers join the
+ * servers' in `K`.
  */
 
 import type { BufferId } from "../../model/editorIds";
@@ -18,9 +17,7 @@ import type { PendingAnswer } from "../core/pending";
 import type { Pos } from "../core/types";
 import type { PageHosts } from "./hosts";
 
-/** The hovers of an extension's decorations in the buffer (`ExtensionEditor`). */
 export interface DecorationHovers {
-  /** Whether any decoration of the buffer has a hover. */
   any(): boolean;
   at(pos: Pos): readonly string[];
 }
@@ -28,7 +25,7 @@ export interface DecorationHovers {
 export function hostLanguageFeatures(
   hosts: PageHosts,
   buffer: BufferId,
-  /** The buffer's diagnostics: the servers' joined with the extensions' (`ExtensionDiagnostics`). */
+  /** The servers' and the extensions' together. */
   diagnostics: () => readonly Diagnostic[],
   hovers?: DecorationHovers,
 ): LanguageFeatures {

@@ -1,67 +1,23 @@
 /**
- * The Codex protocol adapter: `codex app-server`'s JSON-RPC lines in,
- * `ConversationEvent`s out; DevHub's commands in, JSON-RPC lines out.
- *
- * Pure: no I/O, no process, no clock. The conversation that holds it moves
- * the lines.
- *
- * It implements the `ProtocolAdapter` seam every adapter shares
- * (`../protocolAdapter.ts`) and writes the transcript through the one
- * `TranscriptWriter` (`../transcriptWriter.ts`); what follows is what Codex
- * adds to them.
- *
- * # One path for live and replay
- *
- * The adapter learns what DevHub said only from `sent(line)`, and what the
- * server said only from `received(line)`. Replies to a request are matched to
- * it by id, so after a restart a replay can feed all of `in.log` to `sent` and
- * then all of `out` to `received`, with the same code that runs live.
+ * The Codex protocol adapter (`../protocolAdapter.ts`): `codex app-server`'s
+ * JSON-RPC lines in, `ConversationEvent`s out.
  *
  * The handshake is a chain: `initialize`, then (once it is answered)
- * `initialized` and `account/read`, then `thread/start` or `thread/resume`,
- * then `model/list` and `skills/list`. `opening()` returns only the first link; each later one
- * is a `reply` to the answer before it, and is returned only while nothing fed
- * to `sent` says it was already made. So a replay does not repeat a step, and
- * a DevHub that died between two steps finishes the handshake when it comes
- * back.
+ * `initialized` and `account/read`, then the thread is opened (`openThread`),
+ * then `model/list` and `skills/list`. `opening()` returns only the first link;
+ * each later one is a reply to the answer before it, returned only while
+ * nothing fed to `sent` says it was already made. So a replay does not repeat a
+ * step, and a DevHub that died between two steps finishes the handshake when it
+ * comes back.
  *
- * # Failure
+ * Codex is read past, never stopped at: docs/agent-gui.md ("Both CLIs") says
+ * why, and how each thing DevHub cannot read is said. What contradicts what
+ * Codex said before (a delta for a message that already ended, output for a
+ * command that is over) is said once and ignored too: Codex finishing an item
+ * after its turn ended is a race, not a different protocol.
  *
- * Codex is read past, never stopped at. The journal is replayed through the
- * same code on every restart, so a line the adapter refused would refuse the
- * conversation for good: it could never be resumed. So:
- *
- * - A notification DevHub does not know is an information `notice` (once per
- *   method). A known one it cannot read is a warning (once per method), with
- *   the line, and is otherwise ignored.
- * - An item DevHub does not know, or cannot read, is a warning with the item:
- *   part of the conversation not drawn.
- * - A word a newer Codex adds to a set DevHub reads (a status, a kind) reads
- *   as a stated fallback, said once per place as information (`drift`).
- * - A request DevHub does not know, or cannot read, is answered with a
- *   JSON-RPC error, because leaving it unanswered would stall the turn with
- *   nothing on screen saying why.
- * - A word that contradicts what the adapter was told before (a delta for a
- *   message that never started or already ended, output for a command that
- *   is over, a reply to a request DevHub never made) is said once and
- *   ignored: Codex finishing an item after its turn ended is a race, not a
- *   different protocol.
- * - An answer DevHub cannot read is that request failing, as if Codex had
- *   answered with an error: for `thread/start` and `thread/resume`, the
- *   conversation is broken until it is restarted.
- *
- * A turn that fails ends where Codex says it failed: an `error` that will not
- * be retried (a usage limit, a refused request) ends the turn there, with
- * every call still running interrupted and every request it asked closed;
- * the `turn/completed` that follows says the same again, with its usage.
- *
- * A signed-out account or a refused handshake is not a mismatch: it is
- * `state: broken` with its own code, and the adapter reads nothing further
- * after it.
- *
- * A command DevHub's own page should never have sent (answering a request
- * that is not open, sending while broken) throws a plain `Error`: that is
- * DevHub's bug, not Codex's, and the caller's root reports it.
+ * A command DevHub's own page should never have sent (answering a request that
+ * is not open) throws a plain `Error`: that is DevHub's bug, not Codex's.
  */
 
 import { dataUrl } from "../../../../model/bytes.js";
@@ -162,6 +118,7 @@ import type { TranscriptFold } from "../../../../model/transcriptFold.js";
 import { markOf, RESTART_MARK, resumeMark } from "../journalMarks.js";
 import {
 	ProtocolMismatch,
+	readPast,
 	neverWritten,
 	type AdapterStep,
 	type ConversationCommand,
@@ -198,39 +155,27 @@ import type { SessionId } from "../../../../model/ids.js";
 import { NO_USAGE, type Usage } from "../../../../model/usage.js";
 import { signInHow } from "../../../../model/providerWords.js";
 
-/** The agent, as the transcript's sentences name it. */
 const AGENT = AGENT_KIND_NAMES.codex;
 
 export interface CodexAdapterOptions {
-	/** DevHub's own version, sent as `clientInfo.version`. */
 	readonly clientVersion: string;
-	/** The Workspace folder the thread works in. */
 	readonly cwd: string;
-	/** Continue this thread (`thread/resume`) instead of starting one. */
 	readonly resumeThreadId: string | undefined;
 	/**
-	 * Start as a fork of this thread (`thread/fork`): a new thread with the
-	 * other's history, which is left as it was — Codex's equivalent of
-	 * Claude's `--resume <session> --fork-session`. Once open, the fork is
-	 * this conversation's own thread: a restart resumes it, never forks
-	 * again. Ignored with `resumeThreadId`.
+	 * Start as a fork of this thread. Once open, the fork is this conversation's
+	 * own thread: a restart resumes it, never forks again. Ignored with
+	 * `resumeThreadId`.
 	 */
 	readonly forkThreadId?: string | undefined;
 	/**
-	 * DevHub's own instructions for the thread (the `/devhub` skill's pointer,
-	 * `agent/devhubSkill.ts`), sent with `thread/start` and `thread/resume`.
-	 * A function is asked each time: on a host the skill's path is known only
-	 * once DevHub has written it there, which is after this adapter is made.
+	 * A function is asked each time: on a host the `/devhub` skill's path is known
+	 * only once DevHub has written it there, which is after this adapter is made.
 	 */
 	readonly developerInstructions?:
 		| string
 		| (() => string | undefined)
 		| undefined;
-	/**
-	 * A bare profile's thread (`bare.ts`, `codexBareThread`): its base
-	 * instructions, sandbox, approval policy and config, and no developer
-	 * instructions of DevHub's.
-	 */
+	/** Opened with `codexBareThread`, and no developer instructions of DevHub's. */
 	readonly bare?: boolean;
 	/**
 	 * Whether the server started now has `WORKSPACE_PROFILE`. Asked as it is
@@ -241,11 +186,6 @@ export interface CodexAdapterOptions {
 	readonly workspace?: () => WorkspaceWrite | undefined;
 }
 
-// ---------------------------------------------------------------------------
-// Methods: every one the vendored protocol names is placed here, so a method a
-// new Codex adds is a compile error until someone decides what it means.
-
-/** A method DevHub reads nothing from, and why. */
 interface Unused {
 	readonly unused: string;
 }
@@ -279,7 +219,6 @@ interface OpenRequest {
 	readonly rpcId: RpcId;
 	/** The thread whose turn asked: the request ends with that turn. */
 	readonly thread: string;
-	/** For questions: the person's answer, as the reply DevHub wrote says it. */
 	readonly answered: CodexRequestCard["answered"];
 }
 
@@ -294,15 +233,9 @@ function rpcKey(id: RpcId): string {
 }
 
 /**
- * What to do about app-server refusing a thread another Codex process has
- * open, said after its refusal; nothing for any other refusal.
- *
- * Codex keeps one writer per thread, across processes: the one that opened it
- * holds an OS lock on `$CODEX_HOME/thread-writer-locks/<thread>.lock` until it
- * unloads the thread or exits, and every other is refused with "thread …
- * already has an active writer" (`codex-rs/rollout/src/writer_lock.rs`).
- * The lock goes with the process, so nothing on disk is to be removed: the
- * process that has the thread open is to be closed.
+ * What to do about app-server refusing a thread another Codex process has open
+ * (`docs/agent-gui.md`, "One Codex process writes a thread"), said after its
+ * refusal; nothing for any other refusal.
  */
 export function openElsewhere(message: string): string {
 	return message.includes("already has an active writer")
@@ -311,9 +244,7 @@ export function openElsewhere(message: string): string {
 }
 
 /**
- * What DevHub knows of one app-server process: the calls it made of it and
- * the requests it has open, what its threads are running, what it listed.
- * All of it goes with the process (Restart session, `/resume`); the
+ * What goes with one app-server process (Restart session, `/resume`); the
  * conversation's stays.
  */
 interface ServerScope {
@@ -321,11 +252,11 @@ interface ServerScope {
 	readonly open: OpenRequests<OpenRequest>;
 	readonly responded: Set<string>;
 	readonly calls: Map<string, ClientMethod>;
-	/** The `config/mcpServer/reload` calls Codex has not answered, by id. */
+	/** Of `config/mcpServer/reload`: ids not answered yet. */
 	readonly reloads: Set<string>;
 	/**
-	 * The MCP servers being listed, one list at a time (`askMcpServers`): the
-	 * pages of it so far, and whether they were asked for again meanwhile.
+	 * The pages of the list on its way, and whether it was asked for again
+	 * meanwhile (`askMcpServers`).
 	 */
 	mcpListing:
 		| { readonly pages: readonly CodexMcpServer[]; again: boolean }
@@ -342,12 +273,10 @@ interface ServerScope {
 	runningTurn: string | undefined;
 	/**
 	 * The automatic approval reviews under way, by thread: started, not yet
-	 * completed. Codex sends a review's own `guardianWarning` between the two,
-	 * so a warning on a thread with a review under way is that review's, which
-	 * its completion draws.
+	 * completed.
 	 */
 	readonly reviewing: Map<string, Set<string>>;
-	/** Its account is a ChatGPT plan's (`AccountReading.onPlan`), or it has not said. */
+	/** `AccountReading.onPlan`; true until it has said. */
 	onPlan: boolean;
 }
 
@@ -373,7 +302,7 @@ export class CodexAdapter implements ProtocolAdapter {
 	private readonly asides = new AsideThreads({
 		write: (line) => this.writer.write(line),
 		answered: (id, outcome) =>
-			this.writer.emit({ type: "aside-answer", id, outcome }),
+			this.writer.emit({ kind: "aside-answer", id, outcome }),
 		reader: () => this.reader,
 	});
 	private readonly writer = new TranscriptWriter({
@@ -389,17 +318,15 @@ export class CodexAdapter implements ProtocolAdapter {
 	});
 	private version: string | undefined;
 	/**
-	 * How many times app-server was started again (Restart session). A new
-	 * server numbers its requests afresh, so what DevHub names after one of
-	 * them is named in the server's start too (`serverKey`).
+	 * How many times app-server was started again. A new server numbers its
+	 * requests afresh (`serverKey`).
 	 */
 	private starts = 0;
-	/**
-	 * What DevHub knows of the app-server running now; a new one replaces
-	 * this whole (`takeRestart`).
-	 */
 	private server = newServerScope(this.writer);
-	/** app-server was started again and its thread is not open yet: the thread DevHub draws is resumed, not drawn again. */
+	/**
+	 * app-server was started again and the thread it opens next is the one drawn
+	 * already.
+	 */
 	private reopening = false;
 	/**
 	 * app-server was started again to go on with another thread (`/resume`)
@@ -412,7 +339,6 @@ export class CodexAdapter implements ProtocolAdapter {
 
 	// What DevHub said (from `sent`), and the counters `encode` draws ids from.
 	private nextRpcId = 0;
-	// What the server said (from `received`).
 	private mainThread: SessionId | undefined;
 	/**
 	 * Whether Codex keeps the main thread, so a server started again can go
@@ -424,7 +350,6 @@ export class CodexAdapter implements ProtocolAdapter {
 	 * (`resumable`).
 	 */
 	private mainThreadKept = false;
-	/** Only a paginated thread can be reverted (`thread/revert`). */
 	private historyMode: ThreadFacts["historyMode"] | undefined;
 	/** The main thread's turns, each by the first message the person sent in it. */
 	private readonly turnMessages = new Map<string, EntryId>();
@@ -447,7 +372,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		(key, text) => this.readPast(key, text, undefined),
 	);
 	private noticeCount = 0;
-	/** What the thread had used when the turn running began. */
 	private usedAtTurnStart: Usage | undefined;
 
 	constructor(private readonly options: CodexAdapterOptions) {}
@@ -467,7 +391,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		return this.writer.lines(() => this.initialize());
 	}
 
-	/** The handshake's first link, for the first server and each one started again. */
 	private initialize(): void {
 		this.call(
 			"initialize",
@@ -487,10 +410,8 @@ export class CodexAdapter implements ProtocolAdapter {
 				case "stop-task":
 					return this.stopSubagent(command.task);
 				case "background":
-					// app-server has no request that detaches a running command:
-					// one runs at most `yield_time_ms` (30 s at most) before its
-					// call returns and it goes on as a background terminal by
-					// itself. Nothing is offered (`foregroundTasks` stays empty).
+					// Never offered: `foregroundTasks` stays empty (`docs/agent-gui.md`, "Run
+					// in Background").
 					return neverWritten(command);
 				case "answer":
 					return this.answer(command.request, command.answer);
@@ -504,7 +425,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		});
 	}
 
-	/** Ask a side question on a fork of the main thread (`AsideThreads`). */
 	private askAside({
 		id,
 		message,
@@ -526,50 +446,40 @@ export class CodexAdapter implements ProtocolAdapter {
 	}
 
 	/**
-	 * The call that carries a goal request (`model/goal.ts`) for the main
-	 * thread: `thread/goal/set` with the objective or the status, or
-	 * `thread/goal/clear`. A new objective over a goal there is replaces it
-	 * whole, as Codex's own terminal UI does: cleared first, since a set over
-	 * it would keep its spending and a status the budget ended
-	 * (`update_thread_goal` in `codex-rs/state`). app-server takes a thread's
-	 * requests in order.
-	 * The person's, as app-server records a goal the user set
-	 * (`origin: "user"`). What Codex makes of it arrives as
-	 * `thread/goal/updated` or `thread/goal/cleared`; the answer only
-	 * confirms it.
+	 * A new objective over a goal there is replaces it whole: cleared first
+	 * (`docs/agent-gui.md` says why). app-server takes a thread's requests in
+	 * order.
 	 */
 	private goalRequest(request: GoalRequest): void {
 		if (this.mainThread === undefined)
 			throw new Error("Codex has no thread open to set a goal on");
 		const threadId = this.mainThread;
 		if (
-			request.action === "clear" ||
-			(request.action === "set" && this.writer.current.goal !== undefined)
+			request.kind === "clear" ||
+			(request.kind === "set" && this.writer.current.goal !== undefined)
 		) {
 			this.call("thread/goal/clear", {
 				threadId,
 				origin: "user",
 			} satisfies ThreadGoalClearParams);
-			if (request.action === "clear") return;
+			if (request.kind === "clear") return;
 		}
 		this.call("thread/goal/set", {
 			threadId,
 			origin: "user",
-			...(request.action === "set"
+			...(request.kind === "set"
 				? {
 						objective: request.objective,
 						status: "active",
 						tokenBudget: request.tokenBudget ?? null,
 					}
-				: { status: request.action === "pause" ? "paused" : "active" }),
+				: { status: request.kind === "pause" ? "paused" : "active" }),
 		} satisfies ThreadGoalSetParams);
 	}
 
 	/**
-	 * The call that carries an MCP request: `mcpServerStatus/list` for the
-	 * thread, or `config/mcpServer/reload`, which reconnects every server
-	 * with the configuration as it is now — Codex has no request that
-	 * reconnects one.
+	 * Codex has no request that reconnects one server: `config/mcpServer/reload`
+	 * reconnects every one, with the configuration as it is now.
 	 */
 	private mcpRequest(request: McpRequest): void {
 		if (request.action === "refresh") return this.askMcpServers();
@@ -588,7 +498,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		this.server.mcpListing.again = true;
 	}
 
-	/** The list on its way is over: asked again if it was asked for meanwhile. */
 	private endMcpListing(): void {
 		const again = this.server.mcpListing?.again === true;
 		this.server.mcpListing = undefined;
@@ -642,18 +551,9 @@ export class CodexAdapter implements ProtocolAdapter {
 
 	/**
 	 * `/resume`: app-server started again, its handshake opening `session`
-	 * (`openThread`), with `resumeMark` between the two servers.
-	 *
-	 * Not `thread/resume` on the server already running, as it once was. A
-	 * thread app-server has open stays open there after the server goes on
-	 * with another one: the connection is still subscribed to it, so it is
-	 * never unloaded, and app-server keeps holding its writer lock
-	 * (`$CODEX_HOME/thread-writer-locks/<thread>.lock`, an OS file lock) for
-	 * as long as the process lives. Every other Codex process — another
-	 * Agent reopening the thread left, `codex resume` in a terminal — was then
-	 * refused it ("thread … already has an active writer"), or shown it
-	 * read-only, until this Agent was stopped. A server started again holds
-	 * only the thread it opens.
+	 * (`openThread`). Not `thread/resume` on the server already running, which
+	 * would keep the writer lock of the thread left: docs/agent-gui.md, "Resuming
+	 * an earlier session".
 	 */
 	resumeSession(session: SessionId, history: readonly string[]): RewindPlan {
 		if (history.length > 0) {
@@ -701,10 +601,9 @@ export class CodexAdapter implements ProtocolAdapter {
 	// Call plumbing.
 
 	/**
-	 * A request of the main thread, or of a side question's, was answered:
-	 * keyed as the thread's rollout has it (`codexUsage`). Codex says no time,
-	 * so one read back is left to the rollout; so is a child thread's, whose
-	 * model Codex does not say here.
+	 * Keyed as the thread's rollout has it (`codexUsage`). Codex says no time, so
+	 * one read back is left to the rollout; so is a child thread's, whose model
+	 * Codex does not say here.
 	 */
 	private requestUsed({ threadId, total, last }: CodexTokenUsage): void {
 		const { model } = this.writer.current.session;
@@ -722,9 +621,8 @@ export class CodexAdapter implements ProtocolAdapter {
 	}
 
 	/**
-	 * The MCP servers as they stand (`TranscriptWriterOptions.mcp`).
-	 * A reload DevHub asked for and Codex has not answered is working on
-	 * every server, since it reconnects them all.
+	 * A reload DevHub asked for and Codex has not answered is working on every
+	 * server, since it reconnects them all.
 	 */
 	private mcpState(): McpState {
 		const reloading = this.server.reloads.size > 0;
@@ -740,26 +638,18 @@ export class CodexAdapter implements ProtocolAdapter {
 		);
 	}
 
-	/**
-	 * The reader for one line, knowing the CLI's version for the failure it
-	 * may raise, and saying what it reads past.
-	 */
 	private get reader(): Reader {
 		return new Reader(this.version, (path, detail) =>
 			this.writer.noticeOnce(
 				`drift/${path.kind()}`,
 				"info",
 				NOTICE_WORDS.unread(AGENT),
-				`${this.codexName} sent something DevHub does not know at \`${path}\` (expected ${detail}); DevHub read past it.`,
+				readPast(this.codexName, path, detail),
 				undefined,
 			),
 		);
 	}
 
-	/**
-	 * Something Codex said that contradicts what it said before, or that
-	 * DevHub cannot read: said once per `key`, as a warning, and read past.
-	 */
 	private readPast(
 		key: string,
 		text: string,
@@ -774,12 +664,10 @@ export class CodexAdapter implements ProtocolAdapter {
 		);
 	}
 
-	/** The turn on the conversation's thread: one app-server started, or none. */
 	private turnNow(): void {
 		this.writer.turnNow(this.server.runningTurn !== undefined);
 	}
 
-	/** The turn state again, after a write or a refusal, while the conversation is ready and not being taken back. */
 	private publishTurn(): void {
 		if (isUp(this.writer.current.state)) this.turnNow();
 	}
@@ -794,8 +682,6 @@ export class CodexAdapter implements ProtocolAdapter {
 	private call(method: ClientMethod, params: unknown): void {
 		const id = this.nextRpcId;
 		this.nextRpcId += 1;
-		// A request that takes no params (`config/mcpServer/reload`) is sent
-		// without them.
 		this.writer.write(
 			JSON.stringify(
 				params === undefined ? { id, method } : { id, method, params },
@@ -803,7 +689,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		);
 	}
 
-	/** A handshake step: made only if no line DevHub has sent already made it. */
 	private callOnce(method: ClientMethod, params: unknown): void {
 		if (!this.server.sentMethods.has(method)) this.call(method, params);
 	}
@@ -831,7 +716,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			);
 			if (asked?.held.answered !== undefined)
 				this.writer.emit({
-					type: "entry",
+					kind: "entry",
 					entry: asked.held.answered(
 						(message as { readonly result?: JsonValue }).result ?? null,
 					),
@@ -845,7 +730,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		// refused the one a `/resume` started it for.
 		if (message.method === "thread/resume" && threadOpen && !this.reopening) {
 			this.server.switches.add(rpcKey(message.id));
-			this.writer.setState({ phase: "ready", turn: "rewinding" });
+			this.writer.setState({ kind: "ready", turn: "rewinding" });
 		}
 		const method = CLIENT_METHODS.find((known) => known === message.method);
 		if (method === undefined)
@@ -882,7 +767,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		if (method === "thread/revert") {
 			const params = message.params as ThreadRevertParams;
 			this.server.reverts.set(rpcKey(message.id), params.beforeTurnId);
-			this.writer.setState({ phase: "ready", turn: "rewinding" });
+			this.writer.setState({ kind: "ready", turn: "rewinding" });
 		}
 		if (method === "initialize")
 			this.session.greeted(
@@ -915,7 +800,6 @@ export class CodexAdapter implements ProtocolAdapter {
 					return this.onResponse(method, message.id, message.result);
 				} catch (error) {
 					if (!(error instanceof ProtocolMismatch)) throw error;
-					// An answer DevHub cannot read is the request failing.
 					return this.onErrorResponse(
 						method,
 						message.id,
@@ -943,8 +827,7 @@ export class CodexAdapter implements ProtocolAdapter {
 					? this.notifications[message.method as NotificationMethod]
 					: undefined;
 				// A notification is Codex's word about the conversation, whose
-				// content arrives as items; one DevHub does not know is said quietly,
-				// once per method, so a new one Codex sends often is not a flood.
+				// content arrives as items.
 				try {
 					if (this.asides.notified(message.method, message.params)) {
 						if (message.method === "thread/tokenUsage/updated")
@@ -992,15 +875,9 @@ export class CodexAdapter implements ProtocolAdapter {
 	}
 
 	/**
-	 * The host stopped app-server and started it again
-	 * (`TranscriptWriter.programReplaced`). What DevHub kept about that server
-	 * goes with it — its requests, the calls DevHub made of it, the handshake —
-	 * and the new one is greeted afresh, as a reply, so a replay does not greet
-	 * it twice.
-	 *
-	 * The handshake then resumes the thread already drawn (Restart session),
-	 * or — `thread`, a `/resume` — the other thread, which is drawn in place
-	 * of this one once the new server hands it back.
+	 * The new server's handshake resumes the thread already drawn, or — `thread`,
+	 * a `/resume` — the other one, drawn in place of this once the new server
+	 * hands it back.
 	 */
 	private takeRestart(thread: SessionId | undefined): void {
 		this.writer.programReplaced(
@@ -1015,7 +892,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		this.initialize();
 	}
 
-	/** What DevHub knew of the app-server that went goes whole. */
 	private newServer(): void {
 		this.server = newServerScope(this.writer);
 		this.sends.forget();
@@ -1024,7 +900,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		this.items.serverReplaced();
 	}
 
-	/** app-server ended (`TranscriptWriter.programEnded`): the next one is greeted once it is started. */
 	private takeEnded(ending: HostEnding): void {
 		this.writer.programEnded(ending, () => this.newServer());
 		this.asides.ended();
@@ -1035,14 +910,13 @@ export class CodexAdapter implements ProtocolAdapter {
 		return `${this.starts}/${rpcKey(rpcId)}`;
 	}
 
-	/** What the person is shown a request of the server's as. */
 	private requestOf(rpcId: RpcId): RequestId {
 		return requestId(`codex/${this.serverKey(rpcId)}`);
 	}
 
 	/**
-	 * The request of DevHub's a reply answers. A reply to none DevHub made (an
-	 * error about a line Codex could not read, with no id) is said and read past.
+	 * Undefined for a reply to none DevHub made, such as an error about a line
+	 * Codex could not read, with no id.
 	 */
 	private replyTo(id: RpcId | null, line: string): ClientMethod | undefined {
 		const method = id === null ? undefined : this.server.calls.get(rpcKey(id));
@@ -1071,7 +945,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			case "account/read": {
 				const account = accountResponse(this.reader, result);
 				this.server.onPlan = account.onPlan;
-				if (account.account === null && account.requiresOpenaiAuth) {
+				if (account.needsSignIn) {
 					return this.writer.notSignedIn(undefined);
 				}
 				return this.openThread();
@@ -1122,7 +996,6 @@ export class CodexAdapter implements ProtocolAdapter {
 				return this.endMcpListing();
 			}
 			case "config/mcpServer/reload":
-				// Done: how the servers stand now is asked again.
 				anyObjectResponse(this.reader, result);
 				this.server.reloads.delete(rpcKey(id));
 				return this.askMcpServers();
@@ -1132,7 +1005,6 @@ export class CodexAdapter implements ProtocolAdapter {
 			case "turn/interrupt":
 				this.server.interrupts.delete(rpcKey(id));
 				return anyObjectResponse(this.reader, result);
-			// The goal as it is now arrives as `thread/goal/updated`.
 			case "thread/goal/set":
 				return anyObjectResponse(this.reader, result);
 			case "thread/goal/clear":
@@ -1185,14 +1057,11 @@ export class CodexAdapter implements ProtocolAdapter {
 			return this.turnNow();
 		}
 		if (method === "thread/resume" && this.resuming !== undefined) {
-			// The server started for the other thread refused it: it goes on
-			// with the thread already drawn, as a restart's would.
+			// As a restart's would, it goes on with the thread already drawn.
 			const from = this.resumable(this.resuming.from);
 			this.resuming = undefined;
 			this.threadNotContinued(message, raw);
 			this.reopening = true;
-			// The thread drawn had no turn (`resumable`): one of the server's
-			// own takes its place, as a restart's would.
 			if (from === undefined) return this.startThread();
 			return this.resumeThread(from);
 		}
@@ -1287,11 +1156,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		}
 	}
 
-	/**
-	 * What the thread is told as it opens: a bare one's own settings
-	 * (`codexBareThread`), else `developerInstructions` as of now — a host's
-	 * skill is known only once the host is.
-	 */
 	private instructions(): { developerInstructions?: string } | CodexBareThread {
 		if (this.options.bare === true) return codexBareThread();
 		const given = this.options.developerInstructions;
@@ -1299,7 +1163,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		return text === undefined ? {} : { developerInstructions: text };
 	}
 
-	/** What every way of opening a thread says. */
 	private openedWith() {
 		return { cwd: this.options.cwd, ...this.instructions() };
 	}
@@ -1315,7 +1178,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		} satisfies ThreadResumeParams);
 	}
 
-	/** Whether this server was asked for the thread: started, resumed or forked. */
 	private get threadAsked(): boolean {
 		return (
 			this.server.sentMethods.has("thread/start") ||
@@ -1325,8 +1187,6 @@ export class CodexAdapter implements ProtocolAdapter {
 	}
 
 	private openThread(): void {
-		// A server started again goes on with the thread already open, or
-		// the one a `/resume` started it for.
 		const resumeThreadId =
 			this.resuming?.to ??
 			(this.mainThread === undefined
@@ -1335,8 +1195,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		if (this.threadAsked) return;
 		const forkThreadId = this.options.forkThreadId;
 		if (resumeThreadId === undefined && forkThreadId !== undefined) {
-			// The parent's history comes back in the response, drawn as this
-			// thread's own; the parent is not touched.
 			this.call("thread/fork", {
 				threadId: forkThreadId,
 				...this.openedWith(),
@@ -1348,12 +1206,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		}
 	}
 
-	/**
-	 * `thread` when a server started again can go on with it, else
-	 * `undefined`: it is the main thread and Codex keeps nothing of it yet
-	 * (`mainThreadKept`), so the server starts a thread of its own, and
-	 * nothing said in this one is lost — nothing was.
-	 */
+	/** `thread` when a server started again can go on with it (`mainThreadKept`). */
 	private resumable(thread: string | undefined): string | undefined {
 		if (thread === undefined) return undefined;
 		if (thread !== this.mainThread || this.mainThreadKept) return thread;
@@ -1379,10 +1232,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			workspace: workspaceOf(opened.sandbox),
 		});
 		this.publishSession();
-		// A thread opened has no goal until Codex says (a resumed one's comes
-		// right after, as `thread/goal/updated`).
 		this.writer.goalGone();
-		// The thread a restarted server resumes is the one drawn already.
 		if (!this.reopening)
 			for (const turn of thread.turns) this.replayTurn(thread.id, turn);
 		this.reopening = false;
@@ -1396,12 +1246,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		} satisfies SkillsListParams);
 	}
 
-	/**
-	 * The thread `/resume` left: everything DevHub kept about it goes, before
-	 * the other one is drawn. The server keeps the old thread loaded; it is
-	 * idle (a resume is refused while a turn runs), so nothing more of it is
-	 * expected.
-	 */
 	private leaveThread(opened: ThreadOpened): void {
 		this.writer.sessionSwitched(opened.thread.id);
 		this.sends.forget();
@@ -1412,7 +1256,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		this.usedAtTurnStart = undefined;
 	}
 
-	/** A turn `thread/resume` hands back whole: its items as completed, then its end. */
 	private replayTurn(threadId: string, turn: TurnFacts): void {
 		for (const item of turn.items)
 			this.onItem(threadId, turn.id, item, "completed", true);
@@ -1443,9 +1286,8 @@ export class CodexAdapter implements ProtocolAdapter {
 	// Threads, turns, items.
 
 	/**
-	 * An automatic approval review's outcome, once: approved is a step of the
-	 * turn; denied or timed out means the action did not run, which the
-	 * person may need to act on; aborted decided nothing.
+	 * Denied or timed out means the action did not run, which the person may need
+	 * to act on; aborted decided nothing.
 	 */
 	private onReviewCompleted(params: unknown): void {
 		const review = reviewCompleted(this.reader, params);
@@ -1470,11 +1312,10 @@ export class CodexAdapter implements ProtocolAdapter {
 		);
 	}
 
-	/** The main thread's goal as Codex holds it now; a subagent's thread's is not drawn. */
 	private onGoalUpdated(params: unknown): void {
 		const { threadId, goal } = goalUpdated(this.reader, params);
 		if (threadId !== this.mainThread) return;
-		this.writer.emit({ type: "goal", goal });
+		this.writer.emit({ kind: "goal", goal });
 	}
 
 	private onGoalCleared(params: unknown): void {
@@ -1506,7 +1347,6 @@ export class CodexAdapter implements ProtocolAdapter {
 	private onTurnCompleted(params: unknown): void {
 		const { threadId, turn } = turnNotification(this.reader, params);
 		if (turn.status === "inProgress") {
-			// A turn that completed is over, whatever its status says.
 			this.readPast(
 				"turn/completed/inProgress",
 				`${this.codexName} said a turn completed with the status inProgress; DevHub ends it as failed.`,
@@ -1522,12 +1362,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		this.finishTurn(threadId, turn);
 	}
 
-	/**
-	 * An `error` Codex will not retry ends its turn: a usage limit, a refused
-	 * or failed request. The turn's own `turn/completed` follows and ends it
-	 * again with what it used; until then nothing of it waits on a result
-	 * that is not coming — no call is left running and no request open.
-	 */
 	private onTurnError(error: TurnErrorNotice): void {
 		const running =
 			error.threadId === this.mainThread
@@ -1549,11 +1383,9 @@ export class CodexAdapter implements ProtocolAdapter {
 	}
 
 	/**
-	 * A turn is over: whatever of it was still running is not any more, and for
-	 * the main thread the turn ends in the transcript. A subagent's turn ends
-	 * only in its `spawns.state`, which its thread's turn ending sets — app-server
-	 * does not always follow it with a `subAgentActivity` item: a turn-end entry
-	 * has no parent to hang under.
+	 * A subagent's turn ends only in its `spawns.state`: a turn-end entry has no
+	 * parent to hang under, and app-server does not always follow it with a
+	 * `subAgentActivity` item.
 	 */
 	private endTurn(
 		threadId: string,
@@ -1661,8 +1493,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				images: item.content.flatMap((input) =>
 					input.type === "image" ? [input.image] : [],
 				),
-				// DevHub's own id says whom it sent the message for. Without
-				// one, a subagent's message is its parent Agent's.
+				// Without DevHub's own id, a subagent's message is its parent Agent's.
 				origin: userOrigin(
 					readMessageId(name)?.origin,
 					past && threadId === this.mainThread,
@@ -1673,7 +1504,6 @@ export class CodexAdapter implements ProtocolAdapter {
 			},
 			threadId,
 		);
-		// In the same step as its entry.
 		this.sends.handedBack(name, fresh ? turnId : undefined);
 	}
 
@@ -1707,7 +1537,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		this.onItem(threadId, turnId, item, phase);
 	}
 
-	/** The thread was reverted to before a turn: that turn's first message and all after it go. */
 	private onReverted(id: RpcId): void {
 		const turn = this.server.reverts.get(rpcKey(id));
 		const from = turn === undefined ? undefined : this.turnMessages.get(turn);
@@ -1723,7 +1552,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		// A subagent started in what goes is no longer the conversation's to show.
 		this.children.report((entry) => !gone.includes(entry));
 		this.writer.turnOpen(false);
-		this.writer.emit({ type: "rewound", from });
+		this.writer.emit({ kind: "rewound", from });
 		for (const [turnId, message] of [...this.turnMessages]) {
 			if (gone.some((entry) => entry.id === message))
 				this.turnMessages.delete(turnId);
@@ -1734,7 +1563,6 @@ export class CodexAdapter implements ProtocolAdapter {
 	// -------------------------------------------------------------------------
 	// Requests from the server.
 
-	/** Asks the person what app-server asked (`requests.ts`): about item `itemId`'s call, when it names one that is drawn. */
 	private ask(
 		rpcId: RpcId,
 		threadId: string,
@@ -1757,7 +1585,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		);
 	}
 
-	/** A request DevHub will not handle is answered with an error, never left to stall the turn. */
 	private decline(
 		rpcId: RpcId,
 		method: string,
@@ -1787,11 +1614,6 @@ export class CodexAdapter implements ProtocolAdapter {
 	// -------------------------------------------------------------------------
 	// Commands.
 
-	/**
-	 * A message as app-server takes it: its words, each skill they mention
-	 * (`$name`) as the protocol's `skill` input, the way a client hands Codex
-	 * a skill, and its images.
-	 */
 	private inputOf(text: string, images: readonly SentImage[]): UserInput[] {
 		// Images as data URLs, which app-server takes as it takes any image
 		// URL: the file is on the page's machine, not necessarily the Agent's.
@@ -1809,17 +1631,16 @@ export class CodexAdapter implements ProtocolAdapter {
 
 	private send(words: MessageWords): void {
 		const { state } = this.writer.current;
-		if (state.phase !== "ready" || this.mainThread === undefined) {
+		if (state.kind !== "ready" || this.mainThread === undefined) {
 			throw new Error(
-				`cannot send to a Codex conversation that is ${state.phase}`,
+				`cannot send to a Codex conversation that is ${state.kind}`,
 			);
 		}
 		this.say(this.mainThread, this.server.runningTurn, words);
 	}
 
 	/**
-	 * A message to `thread`: added to the turn it is `running`, as typing during
-	 * one does in Codex's own TUI, or starting one. The conversation's own
+	 * Steered into the turn `running`, or starting one. The conversation's own
 	 * thread is started on the settings chosen for it; a subagent's keeps its.
 	 */
 	private say(
@@ -1844,11 +1665,6 @@ export class CodexAdapter implements ProtocolAdapter {
 			} satisfies TurnStart);
 	}
 
-	/**
-	 * The person's words to a subagent's thread: steered into the turn it is
-	 * running, or starting one. Its thread is the first the spawn call names,
-	 * the one its entry is drawn for.
-	 */
 	private instruct(subagent: EntryId, text: string): void {
 		const thread = this.children.startedBy(subagent);
 		if (thread === undefined)
@@ -1861,9 +1677,8 @@ export class CodexAdapter implements ProtocolAdapter {
 	}
 
 	/**
-	 * What app-server was asked and has not done (`Transcript.asked`): the
-	 * turn running to stop. A setting asks nothing of it: the next turn
-	 * carries it (`configure`), so it is chosen as it is asked for.
+	 * Only the turn running to stop. A setting asks nothing of it
+	 * (`docs/agent-gui.md`), so it is chosen as it is asked for.
 	 */
 	private asked(): readonly SessionAsk[] {
 		const { stopping, runningTurn } = this.server;
@@ -1882,10 +1697,6 @@ export class CodexAdapter implements ProtocolAdapter {
 		} satisfies TurnInterruptParams);
 	}
 
-	/**
-	 * A subagent stopped, by the call that started it: the turn each of its threads is running is
-	 * interrupted, as the main thread's is. Its row goes when those turns end.
-	 */
 	private stopSubagent(task: string): void {
 		for (const [thread, turnId] of this.children.runningThreadsOf(
 			entryId(task),
@@ -2094,9 +1905,9 @@ export class CodexAdapter implements ProtocolAdapter {
 				this.children.under(note.threadId),
 			);
 		},
-		// A review's own verdict comes while it is under way and its
-		// completion draws it. With none under way, the reviewer stopped the
-		// turn after denying too many actions in it.
+		// A review's own verdict comes while it is under way, and its completion
+		// draws it. With none under way, the reviewer stopped the turn after
+		// denying too many actions in it.
 		guardianWarning: (params) => {
 			const note = warning(this.reader, params);
 			if (note.threadId !== null && this.server.reviewing.has(note.threadId))
@@ -2217,11 +2028,9 @@ export class CodexAdapter implements ProtocolAdapter {
 }
 
 /**
- * Codex's version, from the user agent `initialize` answers with.
- *
- * The agent is `<client name>/<codex version> (<platform>) …` — the name at
- * its head is the one DevHub sent as `clientInfo.name`, so the whole string
- * reads as DevHub's, not Codex's. The version after the slash is Codex's own.
+ * The user agent is `<client name>/<codex version> (<platform>) …`: the name at
+ * its head is the one DevHub sent as `clientInfo.name`, the version after the
+ * slash is Codex's own.
  */
 function versionOf(userAgent: string): string | undefined {
 	return /^[^/\s]+\/(\S+)/u.exec(userAgent)?.[1];

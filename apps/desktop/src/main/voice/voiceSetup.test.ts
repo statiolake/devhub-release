@@ -1,28 +1,19 @@
-/**
- * Voice input's setup as a state machine: off until the person agrees,
- * the download it starts, its progress, failure and retry, and turning it
- * off again — with a fake download and a fake settings file.
- */
-
 import { describe, expect, it, vi } from "vitest";
 
 import type { VoiceConsentWire } from "../../ipc/voice.js";
 import { ModelDownloadError, type DownloadOptions } from "./modelDownload.js";
 import type { VoiceModelPin } from "./voiceModels.js";
-import { VoiceSetup, type VoiceSettings } from "./voiceSetup.js";
+import type { VoiceSettings, VoiceSetup } from "./voiceSetup.js";
+import { SMALL, voiceSetupOf } from "./voiceSetup.testKit.js";
 import { NO_RECOGNISER } from "../../model/voiceInput.js";
 
-const pin = (id: "small" | "large-v3-turbo", file: string): VoiceModelPin => ({
-	id,
-	label: id === "small" ? "Whisper small" : "Whisper large-v3-turbo (q5_0)",
-	file,
-	url: `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${file}`,
-	sha1: "a".repeat(40),
-	size: id === "small" ? "466 MiB" : "547 MiB",
-	minBytes: 1,
-});
-const SMALL = pin("small", "ggml-small.bin");
-const TURBO = pin("large-v3-turbo", "ggml-large-v3-turbo-q5_0.bin");
+const TURBO: VoiceModelPin = {
+	...SMALL,
+	id: "large-v3-turbo",
+	label: "Whisper large-v3-turbo (q5_0)",
+	file: "ggml-large-v3-turbo-q5_0.bin",
+	size: "547 MiB",
+};
 
 /** A download the test finishes, fails or watches being aborted. */
 interface Pending {
@@ -41,36 +32,19 @@ function harness(
 		recogniser?: boolean;
 	} = {},
 ) {
-	let voice: VoiceSettings = {
-		enabled: options.enabled ?? false,
-		model: options.model ?? "small",
-	};
-	const writes: VoiceSettings[] = [];
+	const model = options.model ?? "small";
 	const asked: VoiceConsentWire[] = [];
 	const downloads: Pending[] = [];
 	const removed: string[] = [];
-	const setup = new VoiceSetup({
+	const voice: VoiceSettings = { enabled: options.enabled ?? false, model };
+	const { setup, writes, edit } = voiceSetupOf(voice, {
 		pins: [SMALL, TURBO],
-		directory: "/data/devhub/whisper",
-		displayDirectory: "~/data/devhub/whisper",
 		recogniser: options.recogniser ?? true,
-		override: (each) =>
-			options.override !== undefined && each.id === voice.model
-				? options.override
-				: undefined,
-		settings: {
-			read: () => voice,
-			write: (next) => {
-				voice = { ...voice, ...next };
-				writes.push(voice);
-				return Promise.resolve();
-			},
-		},
+		override: (each) => (each.id === model ? options.override : undefined),
 		ask: (consent) => {
 			asked.push(consent);
 			return Promise.resolve(options.answer ?? true);
 		},
-		fetch: () => Promise.reject(new Error("unused")),
 		isReady: (_directory, each) => (options.ready ?? []).includes(each.id),
 		download: (download) =>
 			new Promise<string>((resolve, reject) => {
@@ -97,10 +71,7 @@ function harness(
 		downloads,
 		removed,
 		changes,
-		edit: (next: VoiceSettings) => {
-			voice = next;
-			setup.settingsChanged();
-		},
+		edit,
 	};
 }
 
@@ -111,7 +82,7 @@ describe("voice input, off by default", () => {
 	it("is off and offers to turn on; dictation has no model to read", () => {
 		const { setup } = harness();
 		expect(setup.status()).toMatchObject({
-			available: false,
+			kind: "unavailable",
 			step: { kind: "enable" },
 		});
 		expect(setup.modelPath()).toBeUndefined();
@@ -152,7 +123,7 @@ describe("voice input, off by default", () => {
 		await setup.setUp();
 		expect(asked).toEqual([]);
 		expect(downloads).toEqual([]);
-		expect(setup.status()).toEqual({ available: true });
+		expect(setup.status()).toEqual({ kind: "ready" });
 		expect(setup.modelPath()).toBe("/data/devhub/whisper/ggml-small.bin");
 	});
 
@@ -209,7 +180,7 @@ describe("the download", () => {
 		download.resolve();
 		await setup.settled();
 		expect(state(setup)).toEqual({ kind: "ready" });
-		expect(setup.status()).toEqual({ available: true });
+		expect(setup.status()).toEqual({ kind: "ready" });
 		expect(setup.modelPath()).toBe("/data/devhub/whisper/ggml-small.bin");
 	});
 
@@ -223,17 +194,16 @@ describe("the download", () => {
 			reason: "接続が切れました。",
 		});
 		expect(setup.status()).toMatchObject({
-			available: false,
+			kind: "unavailable",
 			step: { kind: "retry" },
 			reason: expect.stringContaining("接続が切れました。") as unknown,
 		});
-		// A press of the microphone is the retry.
 		await expect(setup.setUp()).resolves.toBe(true);
 		expect(asked).toEqual([]);
 		expect(downloads).toHaveLength(2);
 		downloads[1]!.resolve();
 		await setup.settled();
-		expect(setup.status()).toEqual({ available: true });
+		expect(setup.status()).toEqual({ kind: "ready" });
 	});
 
 	it("is not started twice by a second press while it runs", async () => {

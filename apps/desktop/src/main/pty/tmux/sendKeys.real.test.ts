@@ -1,17 +1,14 @@
 /**
- * Every key a terminal can be sent, as the machine's PTY stream sends it
- * (`input.ts`, `sendsFor`), to a real tmux in control mode: none may be
- * refused. A refused line is a key that cannot be typed (`$` unquoted was
- * one: the line was a parse error, `%error`, and the key never reached the
- * pane). DevHub's own tmux (`bundledTmux.ts`).
+ * Every key a terminal can be sent, as the machine's PTY stream sends it, to
+ * DevHub's own tmux in control mode. A refused line is a key that cannot be
+ * typed.
  */
 
 import { needs } from "../../../model/needs.testKit.js";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { makeSocketDir } from "../../../model/scratch.testKit.js";
 import { bundledTmux, bundledTmuxMissing } from "../../terminal/bundledTmux.js";
 import {
 	CHAR_NAMES,
@@ -19,8 +16,14 @@ import {
 	canonicalKey,
 	type Key,
 } from "../../../model/vimKeys.js";
-import { PTY_TARGET, sendsFor } from "./input.js";
-import { tmuxCommandLine, quoteData } from "./tmuxControl.js";
+import { filledIn, sendsFor } from "./input.js";
+import {
+	ControlParser,
+	tmuxCommandLine,
+	quoteData,
+	type ControlEvent,
+} from "./tmuxControl.js";
+import { makeSocketDir } from "../../../model/temp.testKit.js";
 
 const TMUX = bundledTmux();
 
@@ -48,7 +51,6 @@ const WIDE = [
 	"😀",
 	" ",
 ];
-/** Every key there is a name for, and every character, with every modifier. */
 const KEYS: readonly Key[] = [
 	...ASCII,
 	...WIDE,
@@ -64,43 +66,17 @@ const KEYS: readonly Key[] = [
 	];
 });
 
-interface Reply {
-	readonly ok: boolean;
-	readonly lines: string[];
-}
+type Reply = Extract<ControlEvent, { readonly type: "reply" }>;
 
 class Control {
-	private buffer = "";
 	private readonly waiting: ((reply: Reply) => void)[] = [];
-	private block: { ok?: boolean; lines: string[] } | undefined;
 	constructor(private readonly child: ChildProcess) {
-		child.stdout!.setEncoding("utf8");
-		child.stdout!.on("data", (chunk: string) => {
-			this.buffer += chunk;
-			let at: number;
-			while ((at = this.buffer.indexOf("\n")) >= 0) {
-				const line = this.buffer.slice(0, at).replace(/\r$/, "");
-				this.buffer = this.buffer.slice(at + 1);
-				this.line(line);
-			}
-		});
-	}
-	private line(line: string): void {
-		if (line.startsWith("%begin ")) {
-			this.block = { lines: [] };
-			return;
-		}
-		if (
-			this.block &&
-			(line.startsWith("%end ") || line.startsWith("%error "))
-		) {
-			const reply = { ok: line.startsWith("%end "), lines: this.block.lines };
-			this.block = undefined;
-			// The first block is the attach's own, answered to no command.
-			this.waiting.shift()?.(reply);
-			return;
-		}
-		if (this.block) this.block.lines.push(line);
+		const parser = new ControlParser();
+		child.stdout!.on("data", (chunk: Buffer) =>
+			parser.feed(chunk, (event) => {
+				if (event.type === "reply") this.waiting.shift()?.(event);
+			}),
+		);
 	}
 	send(line: string): Promise<Reply> {
 		return new Promise((resolve) => {
@@ -125,7 +101,7 @@ describe(
 		let name = "";
 
 		beforeAll(async () => {
-			dir = makeSocketDir("tmux-keys");
+			dir = makeSocketDir();
 			socket = join(dir, "s");
 			const made = spawnSync(TMUX as string, [
 				"-S",
@@ -162,15 +138,13 @@ describe(
 		afterAll(() => {
 			client?.kill("SIGKILL");
 			spawnSync(TMUX as string, ["-S", socket, "kill-server"]);
-			rmSync(dir, { recursive: true, force: true });
 		});
 
 		it("takes every key, to the pane", async () => {
 			const refused: string[] = [];
 			for (const key of new Set(KEYS)) {
-				// As the PTY stream sends it.
 				for (const sent of sendsFor({ kind: "keys", keys: [key] }, "line")) {
-					const words = sent.map((word) => (word === PTY_TARGET ? "t" : word));
+					const words = filledIn(sent, "t");
 					const reply = await control.send(tmuxCommandLine(words));
 					if (!reply.ok)
 						refused.push(
@@ -194,7 +168,7 @@ describe(
 			);
 			expect(set.ok).toBe(true);
 			const more = await control.send(
-				`${tmuxCommandLine(["set-buffer", "-a", "-b", "devhub-paste-t", "--"])} ${quoteData("\r\nend")}`,
+				`${tmuxCommandLine(["set-buffer", "-a", "-b", "devhub-paste-t", "--"])} ${quoteData("~/\r\nend")}`,
 			);
 			expect(more.ok).toBe(true);
 			const file = join(dir, "buffer");
@@ -202,7 +176,7 @@ describe(
 				tmuxCommandLine(["save-buffer", "-b", "devhub-paste-t", file]),
 			);
 			expect(saved.ok).toBe(true);
-			expect(readFileSync(file, "utf8")).toBe(`${text}\r\nend`);
+			expect(readFileSync(file, "utf8")).toBe(`${text}~/\r\nend`);
 			await control.send(
 				tmuxCommandLine(["delete-buffer", "-b", "devhub-paste-t"]),
 			);
@@ -214,7 +188,7 @@ describe(
 			const after = await control.send(
 				tmuxCommandLine(["display-message", "-p", "after"]),
 			);
-			expect(after).toEqual({ ok: true, lines: ["after"] });
+			expect(after).toMatchObject({ ok: true, lines: ["after"] });
 		});
 	},
 );

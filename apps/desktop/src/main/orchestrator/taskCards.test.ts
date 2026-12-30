@@ -1,8 +1,9 @@
+import { storedFile } from "../../model/tasksStorage/stored.testKit.js";
 import { marksText } from "../../model/condition.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import { aNumberedAgentId } from "../../model/ids.testKit.js";
+import { idsIn } from "./taskStore.testKit.js";
 import { escalationsShown, taskWireOf } from "./boardWire.testKit.js";
-import { tasksJson } from "../../model/tasksStorage/current/file.js";
 import {
 	itemAt,
 	knownItem,
@@ -14,11 +15,7 @@ import {
 	gitHubItemUrl,
 	parseGitHubItemUrl,
 } from "../../model/github.js";
-import {
-	taskId,
-	type TaskId,
-	type EscalationId,
-} from "../../model/orchestrationIds.js";
+import type { TaskId, EscalationId } from "../../model/ids.js";
 import { readTasksFile } from "../../model/tasksStorage/read.js";
 import { sourceWith } from "./githubSource.testKit.js";
 import type { Escalations } from "./escalations.js";
@@ -58,7 +55,7 @@ import {
 	issueTask,
 } from "./orchestratorWorld.testKit.js";
 
-/** What the member is given as the person's answer to escalation `id`. */
+/** As its member is given it. */
 const answersTo = (run: ReturnType<typeof world>, id: number) =>
 	[
 		...toldTo(run, WORKER).map((sent) => sent.text),
@@ -145,7 +142,7 @@ describe("observed Project workflows", () => {
 		});
 		const wire = () => taskWireOf(run, task.id);
 		run.service.observe();
-		// No pull request linked: pull.review is none, so a step is read.
+		// No pull request: pull.review is none, so a step is read.
 		expect(wire().workflow).toMatchObject({
 			reading: {
 				kind: "matched",
@@ -154,7 +151,7 @@ describe("observed Project workflows", () => {
 				},
 			},
 		});
-		// Linked, its details not read: a card not read — 未読, being read.
+		// Linked, its details not read: 未読.
 		withPulls(run, run.store.task(task.id)!, [url]);
 		expect(wire().workflow).toMatchObject({
 			reading: { kind: "notRead" },
@@ -225,7 +222,6 @@ describe("observed Project workflows", () => {
 		const ask = (step = "deliverable") => run.raiseInTurn(asking(step));
 		const asking = (step?: string): Parameters<Escalations["raise"]>[0] => ({
 			origin: "member",
-			// Naming a step makes it the step's approval; none, a question.
 			kind: step === undefined ? ("question" as const) : ("approval" as const),
 			...(step === undefined ? {} : { step }),
 			taskId: task.id,
@@ -233,10 +229,9 @@ describe("observed Project workflows", () => {
 			markdown: REVIEW_BODY,
 			agentId: WORKER,
 		});
-		// The leader's screening turn ends on its verdict.
 		const release = (id: EscalationId) => {
 			const released = run.service.escalations.screen(id, {
-				by: anAgentId("leader-1"),
+				by: aNumberedAgentId(1),
 				reason: "成果物の公開",
 			});
 			run.routerDone();
@@ -256,14 +251,12 @@ describe("observed Project workflows", () => {
 		await expect(
 			run.service.moves.enterWorkflow(task.id, "publish"),
 		).rejects.toThrow(/工程 "deliverable" のマスターの許しが要ります/u);
-		// Its step is a state's approval, never a state's name: one that is
-		// not is refused, naming the steps it has (once,
-		// asked as a plain question, the screener sent it back for --step
-		// again, round in a circle).
+		// Its step is a state's approval, never a state's name: one that is not is
+		// refused, naming the steps it has.
 		expect(() => run.raiseDraft(asking("prepare"))).toThrow(
 			/--step prepare は %1 のワークフローの工程 \(deliverable\) ではありません/u,
 		);
-		// Straight to the board, unscreened (`screenedKind`).
+		// Straight to the board, unscreened.
 		const report = await ask();
 		const released = run.service.escalations.byId(report.id)!;
 		expect(released).not.toHaveProperty("screening");
@@ -279,22 +272,23 @@ describe("observed Project workflows", () => {
 			default: "すすめてよい",
 			alternatives: ["直してほしい"],
 		});
-		// On the board: only the person answers it.
 		await expect(
 			run.service.answers.answerFor(report.id, "すすめてよい", {
 				agentId: ORCH,
 				reason: "x",
 			}),
-		).rejects.toThrow(/はマスターのボードにあり、答えるのはマスターだけです/u);
+		).rejects.toThrow(
+			/はマスターのボードにあります。ボードに出たものに答えるのはマスターだけです/u,
+		);
 		await run.service.answers.give(report.id, "すすめてよい", "すすめてよい");
 		expect(run.store.task(task.id)?.approvals).toMatchObject({
-			deliverable: { escalation: report.id },
+			deliverable: { escalationId: report.id },
 		});
-		// Nothing of a plain yes is a leader's to read: the member goes on.
+		// A plain yes: only the member hears it.
 		expect(
-			run.sent.some((text) => text.startsWith(`!${String(report.id)} `)),
+			run.sent.some((text) => text.startsWith(`!${String(report.number)} `)),
 		).toBe(false);
-		expect(answersTo(run, report.id)).toHaveLength(1);
+		expect(answersTo(run, report.number)).toHaveLength(1);
 		await expect(
 			run.service.moves.enterWorkflow(task.id, "publish"),
 		).resolves.toBe("publish");
@@ -326,11 +320,11 @@ describe("observed Project workflows", () => {
 			"すすめてよい",
 		);
 		expect(run.store.task(task.id)?.approvals).toMatchObject({
-			deliverable: { escalation: report.id },
+			deliverable: { escalationId: report.id },
 		});
 		await nextMoment();
 		const line = run.sent.find((text) =>
-			text.startsWith(`!${String(report.id)} `),
+			text.startsWith(`!${String(report.number)} `),
 		)!;
 		expect(line).toContain("選択肢「すすめてよい」");
 		expect(line).toContain("補足「ただし公開は午後にする」");
@@ -364,18 +358,17 @@ describe("observed Project workflows", () => {
 		// Before anything is awaited: recorded, and shown answered.
 		expect(asked).toBe(before);
 		expect(run.store.task(task.id)?.approvals).toMatchObject({
-			deliverable: { escalation: report.id },
+			deliverable: { escalationId: report.id },
 		});
 		expect(shown()).toEqual({ state: "processing", escalation: "answered" });
 		await answering;
-		// A second press is refused, and changes nothing.
 		await expect(
 			run.service.answers.give(report.id, "直してほしい", "直してほしい"),
 		).rejects.toThrow(/答えられるのは開いているエスカレーションだけです/u);
 		expect(run.service.escalations.byId(report.id)!.answer?.option).toBe(
 			"すすめてよい",
 		);
-		expect(answersTo(run, report.id)).toHaveLength(1);
+		expect(answersTo(run, report.number)).toHaveLength(1);
 	});
 
 	it("すすめてよい is given to what stands now: new commits and another title since it was asked take nothing from it", async () => {
@@ -385,9 +378,9 @@ describe("observed Project workflows", () => {
 		run.store.edit(task.id, { title: "Work, reworded" }, run.clock.now());
 		await run.service.answers.give(report.id, "すすめてよい", "すすめてよい");
 		expect(run.store.task(task.id)?.approvals).toMatchObject({
-			deliverable: { escalation: report.id },
+			deliverable: { escalationId: report.id },
 		});
-		expect(answersTo(run, report.id)).toHaveLength(1);
+		expect(answersTo(run, report.number)).toHaveLength(1);
 	});
 
 	it("an approval waiting for the person says its pull request was updated since it was shown, by somebody else's push alone, and is answered all the same", async () => {
@@ -411,7 +404,7 @@ describe("observed Project workflows", () => {
 		expect(moved()).toBe(url);
 		await run.service.answers.give(made.id, "すすめてよい", "すすめてよい");
 		expect(run.store.task(task.id)?.approvals).toMatchObject({
-			deliverable: { escalation: made.id },
+			deliverable: { escalationId: made.id },
 		});
 		expect(moved()).toBeUndefined();
 	});
@@ -427,7 +420,7 @@ describe("observed Project workflows", () => {
 								answer = resolve;
 							}),
 			});
-			// `ask` throws on a question still a draft once its raiser stopped.
+			// Throws on a question still a draft once its raiser stopped.
 			const made = await ask();
 			const moved = () =>
 				taskWireOf(run, task.id).escalations.find((one) => one.id === made.id)
@@ -486,8 +479,6 @@ describe("observed Project workflows", () => {
 		expect(report).not.toHaveProperty("workflowState");
 		moveHead("abc1234", "Blocked");
 		const still = run.service.escalations.byId(report.id)!;
-		// A step's approval is on the board as it is raised (`screenedKind`):
-		// still there.
 		expect(escalationState(still)).toBe("open");
 		expect(still.withdrawn).toBeUndefined();
 	});
@@ -501,7 +492,7 @@ describe("observed Project workflows", () => {
 			const { run, ask } = approvalWorld();
 			const report = await ask();
 			const told = () =>
-				toldTo(run, WORKER, `!${String(report.id)}「公開に進んでよいか」`);
+				toldTo(run, WORKER, `!${String(report.number)}「公開に進んでよいか」`);
 			run.later(61_000);
 			expect(stateOf(run, report)).toBe("open");
 			run.invariant.items = run.invariant.items!.map((one) =>
@@ -639,7 +630,7 @@ describe("observed Project workflows", () => {
 			}).toEqual({ answer, approvals: undefined });
 			await nextMoment();
 			const given = run.sent.find((text) =>
-				text.startsWith(`!${String(report.id)} `),
+				text.startsWith(`!${String(report.number)} `),
 			);
 			expect({ answer, given: given !== undefined }).toEqual({
 				answer,
@@ -657,14 +648,12 @@ describe("observed Project workflows", () => {
 			origin: "member",
 			kind: "approval",
 			step: "deliverable",
-			taskId: taskId(1),
+			taskId: idsIn(run.store).task(1),
 			title: "公開に進んでよいか",
 			markdown: BODY,
 			agentId: WORKER,
 		});
-		// A step's approval is the master's alone:
-		// no screener, no leader's screening; a body with no evidence
-		// refuses nothing.
+		// No screener, no leader's screening, and no evidence asked of its body.
 		expect(run.service.escalations.byId(bare.id)).not.toHaveProperty(
 			"screening",
 		);
@@ -689,7 +678,6 @@ describe("observed Project workflows", () => {
 			issue: itemAt(ISSUE_URL),
 		});
 		plain.service.observe();
-		// A task with no steps refuses --step.
 		expect(() =>
 			plain.service.escalations.raise(
 				aMemberRaise(other.id, {
@@ -753,7 +741,7 @@ describe("observed Project workflows", () => {
 	});
 
 	it("projects a closure observed outside DevHub without requiring the earlier stages: the same evaluator and cleanup", async () => {
-		const put: number[] = [];
+		const put: TaskId[] = [];
 		const run = world({
 			workflows,
 			items: [working],
@@ -879,15 +867,15 @@ describe("observed Project workflows", () => {
 		);
 		expect(said).toHaveLength(2);
 		expect(said.join("\n")).toContain(
-			`%${String(a.id)}「A」: 入口の工程「work」に入れました`,
+			`%${String(a.number)}「A」: 入口の工程「work」に入れました`,
 		);
 		expect(said.join("\n")).toMatch(
 			new RegExp(
-				`%${String(b.id)}「B」: 入口の工程「work」に入れられませんでした。工程を直すか task workflow enter で入れてください \\(.*assigned to someone else`,
+				`%${String(b.number)}「B」: 入口の工程「work」に入れられませんでした。工程を直すか task workflow enter で入れてください \\(.*assigned to someone else`,
 				"u",
 			),
 		);
-		expect(said.join("\n")).not.toContain(`%${String(done.id)}「C」`);
+		expect(said.join("\n")).not.toContain(`%${String(done.number)}「C」`);
 		// And the main leader is told the list.
 		run.later(1_000);
 		expect(run.sent.join("\n")).toMatch(
@@ -923,7 +911,7 @@ describe("observed Project workflows", () => {
 			...working,
 			boards: [{ ref: "acme/7", lane: "Other" }],
 		};
-		// The member moved it in its turn; a poll read it.
+		// By the member, in its turn.
 		run.invariant.items = [remote];
 		run.service.githubPolled();
 		run.status(WORKER, "idle");
@@ -1114,7 +1102,6 @@ describe("a task's Issues, on rows of their own", () => {
 			issue: itemAt("https://github.com/acme/app/issues/77"),
 		});
 		expect(taskWireOf(run, other.id).issue).toEqual(
-			// Not read yet: what its URL says.
 			parseGitHubItemUrl("https://github.com/acme/app/issues/77"),
 		);
 		expect(taskWireOf(run, task.id).issue).toEqual(run.invariant.items?.[0]);
@@ -1191,7 +1178,6 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 			: { expect: { kind: "within" as const, ms: expectMs } }),
 	});
 	// What the task needs the leader for: its rule kinds, raised to it.
-	/** Task `id`'s notices to the leader, as lines. */
 	const lines = (run: ReturnType<typeof world>, id: TaskId) =>
 		noticesOf(run, id)
 			.map((one) => `${one.kind}: ${one.text}`)
@@ -1204,9 +1190,9 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 			issue: itemAt(ISSUE_URL),
 		});
 		run.service.observe();
-		expect(run.service.gates.newGate(external(blocked.id)).id).toBe(1);
+		expect(run.service.gates.newGate(external(blocked.id)).number).toBe(1);
 		const plain = run.service.tasks.newTask({ title: "plain" });
-		expect(run.service.gates.newGate(external(plain.id)).id).toBe(2);
+		expect(run.service.gates.newGate(external(plain.id)).number).toBe(2);
 		run.invariant.items = [card(ISSUE_URL), card(ISSUE_OTHER)];
 		const workable = run.service.tasks.newTask({
 			title: "W",
@@ -1234,11 +1220,11 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 			...external(task.id),
 			conditions: [{ kind: "changed" as const, item: itemAt(url) }],
 		});
-		expect(run.service.gates.newGate(changed(PR5)).id).toBe(1);
-		expect(run.service.gates.newGate(changed(FOREIGN)).id).toBe(2);
+		expect(run.service.gates.newGate(changed(PR5)).number).toBe(1);
+		expect(run.service.gates.newGate(changed(FOREIGN)).number).toBe(2);
 		// And both stand through the passes that keep gates consistent.
 		run.later(1_000);
-		expect(run.service.gates.all().map((one) => one.id)).toEqual([1, 2]);
+		expect(run.service.gates.all().map((one) => one.number)).toEqual([1, 2]);
 	});
 
 	it("refuses a satisfier whose own waits lead back to the task it holds, and keeps task edges free", () => {
@@ -1248,12 +1234,12 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		// other waits on a gate only held can satisfy.
 		run.service.gates.newGate({
 			...external(other.id),
-			by: { kind: "task", task: held.id },
+			by: { kind: "task", taskId: held.id },
 		});
 		expect(() =>
 			run.service.gates.newGate({
 				...external(held.id),
-				by: { kind: "task", task: other.id },
+				by: { kind: "task", taskId: other.id },
 			}),
 		).toThrow(/自身が、ゲートが止める %1 を待っています/u);
 		// An edge is free whatever the lanes.
@@ -1303,18 +1289,13 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		run.later(1_000);
 		await nextMoment();
 		expect(run.service.states.all().get(task.id)?.kind).not.toBe("waiting");
-		// Said once, not again.
 		expect(told(COMMENT)).toHaveLength(1);
-		// Each delivery handed over holds the task 処理中 until its member is
-		// seen at it, or HANDOVER_MS passes; once nothing runs for it, the
-		// leader is told.
 		for (let step = 0; step < 6; step += 1) {
 			if (lines(run, task.id).includes("wait_unrecorded")) break;
 			run.later(HANDOVER_MS);
 			await nextMoment();
 		}
 		expect(lines(run, task.id)).toContain("wait_unrecorded");
-		// The leader's words go too.
 		run.service.memberWords.instructMember(task.id, "Issue を進行中に移して");
 		await nextMoment();
 		expect(told("Issue を進行中に移して")).toHaveLength(1);
@@ -1363,14 +1344,19 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 			);
 
 	it("removes a stored checks- gate as the file is read, and tells the orchestrator", () => {
-		// Stored before the rule: written with no rule to refuse it.
-		const older = TaskStore.inMemory();
-		const task = older.createTask({ title: "B" }, 1);
-		older.createGate(external(task.id), 1);
-		const stored = JSON.parse(JSON.stringify(tasksJson(older.file))) as {
-			gates: Record<string, unknown>[];
-		};
-		stored.gates[0]!["conditions"] = [{ kind: "checks-passed", item: PR5 }];
+		// Stored before the rule.
+		const stored = storedFile(11, {
+			nextGate: 2,
+			gates: [
+				{
+					id: 1,
+					conditions: [{ kind: "checks-passed", item: PR5 }],
+					by: { kind: "party", name: "human" },
+					createdAt: 1,
+				},
+			],
+			edges: [{ from: "g1", to: "t1" }],
+		});
 		const store = TaskStore.inMemory(readTasksFile(stored, 2).file);
 		const { run } = cards([], { store });
 		run.service.observe();
@@ -1433,8 +1419,6 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		expect(removals(run)).toContainEqual(
 			expect.stringMatching(/カードがもうブロックされていない/u),
 		);
-		// Said once, and gone from the ledger once the router's turn on it
-		// is over.
 		run.later(1_000);
 		run.routerDone();
 		expect(removals(run)).toHaveLength(1);
@@ -1503,8 +1487,6 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		run.later(61_000);
 		expect(lines(run, task.id)).not.toContain("wait_unrecorded");
 		run.service.gates.passGate(gate.id, "来た");
-		// The handed delivery holds the task 処理中 until its member is seen
-		// at it, or HANDOVER_MS passes; then the leader is told.
 		run.later(HANDOVER_MS + 61_000);
 		expect(lines(run, task.id)).toContain("wait_unrecorded");
 	});
@@ -1700,7 +1682,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		});
 		const issue = card(ISSUE_URL, { related: [itemAt(PR5)] });
 		const withDetails = card(PR5, { boards: [], pull: read });
-		// Known, its details not read yet (a restart's first complete pass).
+		// As in a restart's first complete pass.
 		const notRead = card(PR5, { boards: [] });
 		const { run } = cards([issue, withDetails]);
 		const task = run.service.tasks.newTask({
@@ -1787,11 +1769,10 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 	it("with its cards not read yet, says nothing of its own to the member: news waits, the member's report stays; read, the news still waits for the report, and goes once it is answered", async () => {
 		const issue = card(ISSUE_URL);
 		const { run } = cards([issue]);
-		// A restart: GitHub's first pass not in yet.
+		// A restart: the first pass not in yet.
 		run.invariant.items = undefined;
 		const task = taskWithMember(run, { title: "N", issue: itemAt(ISSUE_URL) });
 		run.status(WORKER, "working");
-		// Raised in the member's turn: the task's draft, shown once it stops.
 		const report = run.raiseDraft(aRaise(task.id, { title: "進めてよいか" }));
 		run.status(WORKER, "idle");
 		run.later(61_000);
@@ -1858,8 +1839,8 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 			run.sent.some((one) => one.startsWith(`[task.notice] %${String(id)}`));
 		run.later(61_000);
 		await nextMoment();
-		expect(asked(parked.id)).toBe(false);
-		expect(asked(theirs.id)).toBe(false);
+		expect(asked(parked.number)).toBe(false);
+		expect(asked(theirs.number)).toBe(false);
 		expect(taskWireOf(run, parked.id).cardsHold).toBe("寝かせ中");
 		expect(taskWireOf(run, theirs.id).cardsHold).toBe("担当が他の人");
 		run.invariant.items = [
@@ -1868,7 +1849,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		];
 		run.later(61_000);
 		await nextMoment();
-		expect(asked(parked.id)).toBe(true);
+		expect(asked(parked.number)).toBe(true);
 	});
 
 	it("still records ci_failing of a task its workflow holds as someone else's, and every card closed raises no rule kind: only the loop's asks are suppressed", () => {
@@ -1983,7 +1964,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 			run.sent.filter(
 				(one) =>
 					one.includes("[devhub.gate_overdue]") &&
-					one.includes(`止めているタスク: %${String(task.id)}`),
+					one.includes(`止めているタスク: %${String(task.number)}`),
 			),
 		).toHaveLength(1);
 	});
@@ -2015,7 +1996,7 @@ describe("before GitHub's first complete pass", () => {
 			by: { kind: "party", name: "Bob" },
 			before: [taskRef(task.id)],
 		});
-		expect(gate.id).toBe(1);
+		expect(gate.number).toBe(1);
 		// A workable card read on demand, an Issue nobody covers: nothing yet.
 		const workable = run.service.tasks.newTask({
 			title: "W",
@@ -2031,7 +2012,7 @@ describe("before GitHub's first complete pass", () => {
 		expect(wire.state.kind).toBe("unread");
 		expect(wire.cardsHold).toBe("カード未読");
 		expect(run.sent.join("\n")).not.toMatch(/start_member|wait_unrecorded/u);
-		expect(run.service.gates.all().map((one) => one.id)).toEqual([1]);
+		expect(run.service.gates.all().map((one) => one.number)).toEqual([1]);
 		const before = run.store.tasks().length;
 		// The pass lands, with an Issue of the person's no task covers.
 		run.invariant.items = [
@@ -2050,7 +2031,7 @@ describe("before GitHub's first complete pass", () => {
 		await nextMoment();
 		run.service.observe();
 		expect(run.sent.join("\n")).toContain(
-			`[task.notice] %${String(workable.id)}`,
+			`[task.notice] %${String(workable.number)}`,
 		);
 	});
 
@@ -2068,7 +2049,7 @@ describe("explicit Issue links", () => {
 		run.service.tasks.newTask({ title: "A", issue: itemAt(ISSUE_URL) });
 		expect(() =>
 			run.service.tasks.newTask({ title: "B", issue: itemAt(ISSUE_URL) }),
-		).toThrow(/はもう %1 「A」 のものです。開いたタスクは Issue に 1 つです/u);
+		).toThrow(/はもう %1「A」 のものです。開いたタスクは Issue に 1 つです/u);
 	});
 });
 

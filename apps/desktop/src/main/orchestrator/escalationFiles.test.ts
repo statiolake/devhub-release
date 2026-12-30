@@ -1,10 +1,4 @@
-import {
-	mkdirSync,
-	readFileSync,
-	realpathSync,
-	symlinkSync,
-	writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -16,7 +10,7 @@ import { makeTempDir } from "../../model/temp.testKit.js";
 const PNG = "\x89PNG\r\n\x1a\n";
 
 function world() {
-	const base = realpathSync(makeTempDir("devhub-esc-files-"));
+	const base = makeTempDir("devhub-esc-files-");
 	const worktree = join(base, "worktrees/web");
 	const orchestrator = join(base, "orchestrator");
 	const elsewhere = join(base, "elsewhere");

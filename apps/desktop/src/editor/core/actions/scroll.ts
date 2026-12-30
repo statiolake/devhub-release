@@ -1,30 +1,21 @@
 /**
- * Scrolling (`:help scroll.txt`), all through the view: `CTRL-E`, `CTRL-Y`,
- * `CTRL-D`, `CTRL-U`, `CTRL-F` (`<PageDown>`), `CTRL-B` (`<PageUp>`) and
- * `zt zz zb z<CR> z. z-`. Rows are view lines (wrapping and folding count),
- * as `View` has them.
+ * Scrolling (`:help scroll.txt`), all through the view: rows are view lines
+ * (wrapping and folding count), as `View` has them.
  *
- * The window scrolls with the primary cursor; the primary is kept inside the
- * window, `editor.scroll_off` rows from its edges (`cursorRows`). `CTRL-D` and `CTRL-U` move every cursor by the amount (curswant
- * kept, or the first non-blank with `editor.start_of_line`); the other keys move only
- * the primary, when the scroll would leave it outside. A count before `zt`
- * `zz` `zb` `z<CR>` `z.` `z-` is a line number: the cursors collapse to that
- * line of the primary, as `G` does.
+ * `CTRL-D` and `CTRL-U` move every cursor by the amount; the other keys move
+ * only the primary, when the scroll would leave it outside the window
+ * (`cursorRows`). A count before `zt` `zz` `zb` `z<CR>` `z.` `z-` is a line
+ * number: the cursors collapse to that line of the primary, as `G` does.
  *
- * `CTRL-D` and `CTRL-U` scroll half a window, or the last count given
- * (Vim's 'scroll'); they fail on the last or first line. `CTRL-E` and
- * `CTRL-Y` scroll `count` rows, as far as there are, and never fail.
- * `CTRL-F` and `CTRL-B` scroll a window less two rows, `count` times, and
- * fail when the last row is already at the top (the first row already at the
- * top). Half a window is half `View.windowRows`, the window's height also
- * with the end of the file on screen (Vim's 'scroll'); a page is
- * `View.windowRows` too.
+ * `CTRL-E` and `CTRL-Y` scroll as far as there are rows, and never fail.
+ * `CTRL-F` and `CTRL-B` scroll a window less two rows, and fail when the last
+ * row is already at the top (the first row already at the top).
  */
 
 import { clamp } from "../../../model/clamp";
 import { halfPage } from "../../../model/halfPage";
 import { lineEnd, lineWithin } from "../buffer";
-import { clampPos } from "../cursors";
+import { clampPos, movedTo } from "../cursors";
 import type {
   ChangeContext,
   CommandContext,
@@ -50,7 +41,7 @@ function window(ctx: CommandContext): ViewLines & { readonly total: number } {
   return { ...ctx.view.visibleViewLines(), total: ctx.view.viewLineCount() };
 }
 
-/** Where `cursor` goes on view line `viewLine`: curswant kept, or the first non-blank; the anchor stays in visual mode. */
+/** Where `cursor` goes on view line `viewLine`; the anchor stays in visual mode. */
 function onRow(
   ctx: ChangeContext,
   cursor: Cursor,
@@ -64,11 +55,9 @@ function onRow(
   } else {
     pos = ctx.view.positionAtX(viewLine, wantedX(x));
   }
-  const visual = isVisual(ctx.mode);
-  if (!visual) pos = clampPos(ctx.buffer, pos, "normal");
+  if (!isVisual(ctx.mode)) pos = clampPos(ctx.buffer, pos, "normal");
   return {
-    head: pos,
-    anchor: visual ? cursor.anchor : pos,
+    ...movedTo(cursor, pos, ctx.mode),
     ...(x === "nonBlank" ? {} : { wantX: x }),
   };
 }
@@ -90,8 +79,8 @@ export function scrollTo(ctx: CommandContext, top: number): number | undefined {
 }
 
 /**
- * Scroll `pages` pages (negative: up), as `scrollTo` does; `false` where the
- * window is at the file's end or start already.
+ * Scroll `pages` pages, as `scrollTo` does; `false` where the window is at the
+ * file's end or start already.
  */
 export function scrollPages(
   ctx: CommandContext,
@@ -103,7 +92,6 @@ export function scrollPages(
   return scrollTo(ctx, first + pages * step);
 }
 
-/** The primary cursor to `row`, where a scroll says it goes. */
 function movePrimary(ctx: ChangeContext, row: number | undefined): void {
   if (row === undefined) return;
   const index = ctx.cursors.primary;
@@ -138,15 +126,13 @@ export const scrollUp = defineAction({
   },
 });
 
-/** The amount `CTRL-D` and `CTRL-U` move: a count sets it for the next ones too. */
+/** A count sets it for the next ones too. */
 function scrolledBy(ctx: ChangeContext): number {
   if (ctx.count !== undefined) ctx.set(scrollAmount, ctx.count);
   const set = ctx.get(scrollAmount);
-  // half the window's height, also with the end of the file on screen
   return set > 0 ? set : halfPage(ctx.view.windowRows());
 }
 
-/** Every cursor `rows` view lines down (negative: up), within the file. */
 function moveAll(ctx: ChangeContext, rows: number, total: number): void {
   ctx.cursors.cursors.forEach((cursor, index) => {
     const to = clamp(rowOf(ctx.view, cursor) + rows, 1, total);
@@ -215,9 +201,8 @@ export const scrollPageUp = defineAction({
 // ---- zt zz zb ------------------------------------------------------------------
 
 /**
- * Put the primary's line (or line `count`) at `at` in the window. With a
- * count the cursors collapse to that line; `firstNonBlank` (`z<CR>`, `z.`,
- * `z-`) moves every cursor to the first non-blank of its line.
+ * Put the primary's line (or line `count`) at `at` in the window.
+ * `firstNonBlank`: `z<CR>`, `z.`, `z-`.
  */
 function scrollLine(
   ctx: ChangeContext,
@@ -258,14 +243,13 @@ function placeOnLine(
   lineNumber: number,
   x: LineX,
 ): Placement {
-  const visual = isVisual(ctx.mode);
   if (x !== "nonBlank") {
-    if (!visual) return { lineNumber, x };
+    if (!isVisual(ctx.mode)) return { lineNumber, x };
     const head = positionAtWantX(ctx.view, lineNumber, x);
     return { head, anchor: cursor.anchor, wantX: x };
   }
   const head = firstNonBlankOf(ctx.buffer, lineNumber);
-  return { head, anchor: visual ? cursor.anchor : head };
+  return movedTo(cursor, head, ctx.mode);
 }
 
 export const scrollTop = defineAction({

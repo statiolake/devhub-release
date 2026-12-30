@@ -1,10 +1,9 @@
 /**
- * A fork of the orchestrator's session as DevHub starts, reads and forgets it
- * (`orchestratorForks.ts`), against session files in a folder of its own.
- * When a delivery is forked, and what its end does, is the pool's
- * (`orchestrator/forks.test.ts`).
+ * Against session files in a folder of its own. When a delivery is forked, and
+ * what its end does, is the pool's (`orchestrator/forks.test.ts`).
  */
 
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { anOutcome } from "./operations.testKit.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,12 +11,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { addRunningAgent } from "../../model/agents.testKit.js";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import { AgentProfile } from "../../model/agentProfile.js";
-import {
-	agentId,
-	agentProfileId,
-	workspaceId,
-	type AgentId,
-} from "../../model/ids.js";
+import { agentProfileId, type AgentId } from "../../model/ids.js";
 import type { UserIntent } from "../../model/intents.js";
 import type { PurposePick, Purpose } from "../../model/orchestratorPurposes.js";
 import { ownSessionMeta } from "../../model/ownSessions.js";
@@ -36,12 +30,12 @@ import {
 import { fakeOf } from "../../model/fake.testKit.js";
 import { configWith } from "../../model/config.testKit.js";
 
-const HOME = workspaceId("550e8400-e29b-41d4-a716-4466554400d1");
-const LEADER = agentId("550e8400-e29b-41d4-a716-4466554400e1");
-const FORK = agentId("550e8400-e29b-41d4-a716-4466554400e2");
+const HOME = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400d1");
+const LEADER = anAgentId("550e8400-e29b-41d4-a716-4466554400e1");
+const FORK = anAgentId("550e8400-e29b-41d4-a716-4466554400e2");
 const SESSION = "leader-session";
 
-/** The orchestrator's folder, and where its Claude keeps sessions. */
+/** The orchestrator's folder, and its `CLAUDE_CONFIG_DIR`. */
 let root = "";
 let claude = "";
 beforeEach(() => {
@@ -49,7 +43,7 @@ beforeEach(() => {
 	claude = makeTempDir("devhub-forks-claude-");
 });
 
-/** The leader's session is on disk, as Claude keeps it. */
+/** The leader's session is on disk. */
 function sessionKept(): void {
 	const folder = join(claude, "projects", claudeProjectName(root));
 	mkdirSync(folder, { recursive: true });
@@ -59,11 +53,11 @@ function sessionKept(): void {
 function world(
 	options: {
 		readonly kind?: "claude" | "codex";
-		/** The session each Agent's conversation says it runs. */
+		/** What each Agent's conversation says it runs. */
 		readonly sessions?: ReadonlyMap<AgentId, string>;
 		readonly entries?: readonly unknown[];
 		readonly pick?: PurposePick;
-		/** What dispatching the fork's name throws. */
+		/** Thrown as the fork's name is dispatched. */
 		readonly renameFails?: Error;
 	} = {},
 ) {
@@ -188,14 +182,13 @@ describe("a delivery's fork", () => {
 				model: { name: "opus", chosen: false },
 			},
 		]);
-		// Its launch gives it the orchestrator's skill for being one.
 		expect(knownAtLaunch).toEqual([true]);
 		expect(forks.freshRole(FORK)).toBeUndefined();
 		expect(held).toEqual([FORK]);
 		expect(dispatched).toEqual([
-			{ type: "rename_agent", agentId: FORK, name: "タスク 12" },
+			{ kind: "rename_agent", agentId: FORK, name: "タスク 12" },
 		]);
-		// The person's grant goes with it, after the delivery.
+		// The delivery, then the person's grant.
 		expect(queued).toHaveLength(1);
 		expect(queued[0]!.agentId).toBe(FORK);
 		expect(queued[0]!.text).toMatch(/^%12 が終わった\n\n---\n\n./);

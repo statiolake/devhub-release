@@ -1,11 +1,12 @@
 /**
- * Where an Agent's input lands (`pagePoint.ts`, `pagePress.ts`), by the
- * verbs themselves, on a page stood in for as Chromium's debugger speaks of
- * one (measured on Chromium 158): `DOM.getNodeForLocation` and a
- * screenshot's clip count from the document's corner, everything else from
- * the corner of what is seen.
+ * Where an Agent's input lands, by the verbs themselves, on a page stood in for
+ * as Chromium's debugger speaks of one (measured on Chromium 158):
+ * `DOM.getNodeForLocation` and a screenshot's clip count from the document's
+ * corner, everything else from the corner of what is seen.
  */
 import { anAgentId } from "../../model/ids.testKit.js";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 vi.mock("../electron.js", () => ({ electron: {} }));
 
@@ -15,10 +16,11 @@ import { BrowserDriver } from "./driver.js";
 import type { GuestPage } from "./guestCommands.js";
 import { callOn, framePoint, placesOf, type BoxModel } from "./pagePoint.js";
 import type { BrowserTab, WorkspaceBrowser } from "./types.js";
-import { noCredentials } from "./browserHost.testKit.js";
+import { fromHere, noCredentials } from "./browserHost.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 import { FULL_SESSION } from "../../model/browserContainer.js";
 import { fakeOf } from "../../model/fake.testKit.js";
-import { attachedPage } from "./debugger.testKit.js";
+import { debuggedPage } from "./debugger.testKit.js";
 
 interface Box {
 	readonly id: number;
@@ -53,6 +55,8 @@ function pageOf(
 		readonly scroll?: { readonly x: number; readonly y: number };
 		/** The document's left edge: below 0 on a right-to-left page. */
 		readonly left?: number;
+		/** Every node goes before it is reached. */
+		readonly going?: boolean;
 		/** How far a pinched page is seen from its layout viewport's corner. */
 		readonly offset?: { readonly x: number; readonly y: number };
 		/** Called as the pointer moves with no button held. */
@@ -83,8 +87,6 @@ function pageOf(
 	/** An object's id names its context (`worlds.ts`): the page's own, 1. */
 	const objectId = (id: unknown) => `1.1.${String(id)}`;
 	const idOf = (object: unknown) => Number(String(object).split(".").at(-1));
-	let tell: (method: string, params: Record<string, unknown>) => void = () =>
-		undefined;
 	/** What each press, release and held move reached, at which client point. */
 	const heard: string[] = [];
 	const shots: Record<string, unknown>[] = [];
@@ -163,9 +165,10 @@ function pageOf(
 								: {},
 				};
 			case "DOM.resolveNode":
+				if (start.going === true) throw new Error("the node is gone");
 				return { object: { objectId: objectId(id) } };
 			case "Runtime.enable":
-				tell("Runtime.executionContextCreated", {
+				debugged.says("Runtime.executionContextCreated", {
 					context: { id: 1, name: "", auxData: { isDefault: true } },
 				});
 				return {};
@@ -204,19 +207,8 @@ function pageOf(
 				return {};
 		}
 	};
-	const mux = new DebuggerMux(
-		attachedPage(
-			async (method: string, params?: unknown) =>
-				answer(method, (params ?? {}) as Record<string, unknown>),
-			(event: string, listener: unknown) => {
-				if (event === "message")
-					tell = (method, params) =>
-						(listener as (...told: unknown[]) => void)({}, method, params, "");
-				return undefined;
-			},
-		),
-		{} as GuestPage,
-	);
+	const debugged = debuggedPage(answer);
+	const mux = new DebuggerMux(debugged.page, {} as GuestPage);
 	const tab = fakeOf<BrowserTab>("BrowserTab", {
 		unloaded: undefined,
 		problem: undefined,
@@ -254,15 +246,45 @@ function pageOf(
 		driver.run(browserCommand(words), {
 			agentId: anAgentId("a1"),
 			agentName: "Agent",
+			...fromHere,
 			// A picture's bytes are answered, not written.
 			local: false,
 			cwd: "/home/user",
 			folder: undefined,
 		});
-	return { page, heard, shots, mux, run };
+	return { page, heard, shots, mux, run, driver };
 }
 
 const button = { id: 7, x: 1500, y: 1200, width: 100, height: 40 };
+
+describe("a picture written on this Mac", () => {
+	it("is kept with its Agent when it names no file, and at its own path when it does", async () => {
+		const { driver } = pageOf([]);
+		const cwd = makeTempDir("devhub-picture-");
+		const kept: string[] = [];
+		const take = (...words: string[]) =>
+			driver.run(browserCommand(["take-screenshot", ...words]), {
+				...fromHere,
+				agentId: anAgentId("a1"),
+				agentName: "Agent",
+				cwd,
+				folder: cwd,
+				keepPicture: (name) => {
+					kept.push(name);
+					return `/kept/${name}`;
+				},
+			});
+		const answer = await take();
+		expect(kept).toEqual([expect.stringMatching(/^page-.*\.png$/u)]);
+		expect(answer.data).toMatchObject({ path: `/kept/${kept[0]!}` });
+		expect(answer.message).toContain("閉じられるとこのファイルも消える");
+		const named = await take("--filename", "shot.png");
+		expect(kept).toHaveLength(1);
+		expect(named.data).toMatchObject({ path: join(cwd, "shot.png") });
+		expect(named.message).not.toContain("消える");
+		expect(existsSync(join(cwd, "shot.png"))).toBe(true);
+	});
+});
 
 describe("where an Agent's press lands", () => {
 	it.each([
@@ -432,6 +454,19 @@ describe("a press that would not reach its element", () => {
 			client.send("Input.dispatchMouseEvent", { type, x: 1500, y: 20 });
 		await expect(mouse("mousePressed")).rejects.toThrow(
 			/^\(1500, 20\) はページの見える範囲の外/u,
+		);
+		await expect(mouse("mouseReleased")).resolves.toEqual({});
+		expect(heard).toEqual([]);
+		client.close();
+	});
+
+	it("fails when what is at its place could not be looked up; the release after it does not", async () => {
+		const { heard, mux } = pageOf([button], { going: true });
+		const client = mux.open(() => undefined);
+		const mouse = (type: string) =>
+			client.send("Input.dispatchMouseEvent", { type, x: 900, y: 600 });
+		await expect(mouse("mousePressed")).rejects.toThrow(
+			/^\(900, 600\) に何があるかを調べられなかったので、押していない: .*the node is gone/u,
 		);
 		await expect(mouse("mouseReleased")).resolves.toEqual({});
 		expect(heard).toEqual([]);

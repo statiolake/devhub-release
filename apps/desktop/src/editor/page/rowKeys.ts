@@ -1,15 +1,7 @@
 /**
- * The keys of rows with a cursor, one table for every list DevHub draws in
- * the Editor: the file tree, and an extension page's list, table and form.
- * What a row's opening, closing and `<CR>` do is each one's own.
- *
- * - `j k`, the arrows, `gg G`, `<C-d> <C-u>` move, each with a count (`3j`,
- *   `2G`; the rows of a half page). Past an end they stop at it, and beep
- *   where there is nowhere to go, as in a buffer.
- * - `l` `<Right>` opens a row, then goes to its first; on a row with none
- *   under it, it goes into the row. `h` `<Left>` closes it, else goes up to
- *   the row it is under. `za` opens or closes it, and so do `<CR>` `o`,
- *   which activate a row with none under it.
+ * The keys of rows with a cursor, one table for every list DevHub draws in the
+ * Editor: the file tree, and an extension page's list, table and form. What a
+ * row's opening, closing and `<CR>` do is each one's own.
  */
 
 import { clamp } from "../../model/clamp";
@@ -17,7 +9,6 @@ import { sameList } from "../../model/sameList";
 import { isCountKey, parseKeys } from "../core/keys";
 import type { Key } from "../core/types";
 
-/** The keys that do one thing, and what the help calls it. */
 export interface KeyRow<Act extends string = string> {
   readonly act: Act;
   /** Each as it is typed (`gg`, `<C-d>`). */
@@ -25,7 +16,6 @@ export interface KeyRow<Act extends string = string> {
   readonly label: string;
 }
 
-/** What `typed` does by `rows`, or `undefined`: it is none of their keys. */
 export function actOf<Act extends string>(
   rows: readonly KeyRow<Act>[],
   typed: readonly Key[],
@@ -37,7 +27,7 @@ export function actOf<Act extends string>(
   )?.act;
 }
 
-/** Whether what is typed so far begins a longer key of `rows` (`gg`). */
+/** `g` begins `gg`. */
 export function begins(rows: readonly KeyRow[], typed: readonly Key[]) {
   return rows.some((row) =>
     row.keys.some((keys) => {
@@ -50,7 +40,6 @@ export function begins(rows: readonly KeyRow[], typed: readonly Key[]) {
   );
 }
 
-/** Rows of one label are one line of the help (`helpOf`). */
 const MOVE = "移動";
 const OPEN_OR_RUN = "行を開閉・実行";
 
@@ -70,15 +59,14 @@ export const FOLD_KEYS = [
   { act: "close", keys: ["h", "<Left>"], label: OPEN_OR_RUN },
 ] as const satisfies readonly KeyRow[];
 
-/** What was typed toward a longer key: a count, and the keys after it. */
 export interface TypedKeys {
   readonly count: string;
   readonly pending: readonly Key[];
 }
 
 /**
- * What `key` makes of the count typed so far, or `undefined`: it is no digit
- * of one, or belongs to the longer key begun after it.
+ * Undefined where `key` is no digit of a count, or belongs to the longer key
+ * begun after it.
  */
 export function countTyped(
   { count, pending }: TypedKeys,
@@ -93,12 +81,11 @@ export function countOf(count: string): number | undefined {
   return count === "" ? undefined : Number.parseInt(count, 10);
 }
 
-/** Whether what is typed so far begins a longer one of these keys (`gg`, `za`). */
 export function beginsRowKey(typed: readonly Key[]): boolean {
   return typed.length > 0 && begins([...MOVE_KEYS, ...FOLD_KEYS], typed);
 }
 
-/** The rows, the cursor's among them (-1: none has it), and what half a page of them is. */
+/** `at` is the cursor's row, -1 when none has it. */
 export interface RowsAt {
   readonly length: number;
   readonly at: number;
@@ -106,13 +93,16 @@ export interface RowsAt {
 }
 
 export type RowMove =
-  /** The cursor to row `to`; `by`: a half page, which the view scrolls by too. */
+  /** `by`: a half page, which the view scrolls by too. */
   | { readonly kind: "to"; readonly to: number; readonly by?: number }
   | { readonly kind: "beep" };
 
 const BEEP = { kind: "beep" } as const;
 
-/** Where `keys` move the cursor, or `undefined`: they move none. */
+/**
+ * Undefined: the keys move nothing. Past an end the cursor stops at it, and it
+ * beeps where there is nowhere to go, as in a buffer.
+ */
 export function rowMove(
   keys: readonly Key[],
   count: number | undefined,
@@ -143,10 +133,8 @@ export function rowMove(
   return undefined;
 }
 
-/** A row that may have others under it. */
 export interface FoldingRow {
   readonly depth: number;
-  /** It opens, onto the rows under it. */
   readonly parent: boolean;
   readonly open: boolean;
   /** It heads the rows after it, which stand at its own depth. */
@@ -155,18 +143,21 @@ export interface FoldingRow {
 
 export type RowStep =
   | RowMove
-  /** The cursor's row opened or closed. */
   | { readonly kind: "open" | "close" }
-  /** Up to the row it is under. */
   | { readonly kind: "up"; readonly to: number }
-  /** Into a row with none under it: `l`, or `<CR>` `o`. */
   | { readonly kind: "into" | "activate" };
 
 const under = (above: FoldingRow, row: FoldingRow): boolean =>
   above.depth < row.depth ||
   (above.heading === true && row.heading !== true && above.depth === row.depth);
 
-/** What `keys` do in rows that open, or `undefined`: they are none of these keys. */
+/** One that opens is opened or closed, whatever key acts on it. */
+export const activated = (row: FoldingRow) =>
+  ({
+    kind: !row.parent ? "activate" : row.open ? "close" : "open",
+  }) as const;
+
+/** Undefined: they are none of these keys. */
 export function rowStep(
   keys: readonly Key[],
   count: number | undefined,
@@ -177,7 +168,6 @@ export function rowStep(
   const move = rowMove(keys, count, { length: rows.length, at, halfPage });
   if (move !== undefined) return move;
   const row = rows[at];
-  const toggled = { kind: row?.open === true ? "close" : "open" } as const;
   switch (actOf<(typeof FOLD_KEYS)[number]["act"]>(FOLD_KEYS, keys)) {
     case "open": {
       if (row === undefined) return BEEP;
@@ -196,17 +186,17 @@ export function rowStep(
       return to < 0 ? BEEP : { kind: "up", to };
     }
     case "toggle":
-      return row?.parent === true ? toggled : BEEP;
+      return row?.parent === true ? activated(row) : BEEP;
     case "activate":
       if (row === undefined) return BEEP;
-      return row.parent ? toggled : { kind: "activate" };
+      return activated(row);
   }
   return undefined;
 }
 
 /**
- * The row focused once the rows changed from `before` to `now`, by id: the
- * same one; where it is gone the one now in its place, else the first.
+ * By id. Where the row is gone, the one now in its place has the focus, else
+ * the first.
  */
 export function focusKept(
   focus: string | undefined,

@@ -1,7 +1,3 @@
-/**
- * `:lsp`: the hosts are a fake the test answers.
- */
-
 import type { FileDiagnostics } from "../../../../model/languageRequests";
 import { loopTurn } from "../../../../model/waiting.testKit";
 import { describe, expect, it } from "vitest";

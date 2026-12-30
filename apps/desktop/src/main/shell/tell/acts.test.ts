@@ -1,15 +1,12 @@
-/** What a command line does to an open Agent or Workspace (`tell/acts.ts`). */
-
 import { anAgentId } from "../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { defaultConfig } from "../../../model/config.js";
-import { agentId } from "../../../model/ids.js";
 import type { UserIntent } from "../../../model/intents.js";
 import { toDomainProfile } from "../domainProfile.js";
 import { tellActs } from "./acts.js";
 import { modelWithAgent } from "../../../model/state.testKit.js";
 
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a1");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a1");
 
 function world() {
 	const model = modelWithAgent(
@@ -43,13 +40,13 @@ describe("a command line's acts", () => {
 		await acts.focusOrchestrator();
 		expect(did).toEqual([
 			expect.objectContaining({
-				type: "select_context",
+				kind: "select_context",
 				context: { kind: "agent", agentId: AGENT },
 				reason: "explicit",
 			}),
 			"front",
 			expect.objectContaining({
-				type: "select_context",
+				kind: "select_context",
 				context: { kind: "orchestrator" },
 				reason: "explicit",
 			}),
@@ -62,8 +59,8 @@ describe("a command line's acts", () => {
 		await acts.setAgentMeta(AGENT, "role", "review");
 		await acts.setAgentMeta(AGENT, "role", undefined);
 		expect(did).toEqual([
-			{ type: "set_agent_meta", agentId: AGENT, key: "role", value: "review" },
-			{ type: "set_agent_meta", agentId: AGENT, key: "role" },
+			{ kind: "set_agent_meta", agentId: AGENT, key: "role", value: "review" },
+			{ kind: "set_agent_meta", agentId: AGENT, key: "role" },
 		]);
 	});
 

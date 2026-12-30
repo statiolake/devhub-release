@@ -1,24 +1,15 @@
 /**
- * One `ps` snapshot of every process on this machine, as rows.
- *
- * The Task Manager reads the table once per refresh and nothing else per
- * process. It is two `ps` runs, joined by pid (`parseProcessTables`): one for
- * the numbers with the executable last, one for which process it is: when it
- * started and its command line (`RunningProcess`). Each text
- * column is then the last of its line, which is the only place `ps` prints
- * one whole — macOS truncates a `comm` that is not last to a few characters
- * (".lo", "De", "Ce") — and no split has to guess where the executable ends
- * and the command line starts. A process that retitles itself (its `args`
- * no longer begin with its executable) is named by its executable all the
- * same.
+ * One `ps` snapshot of every process on this machine, as rows: two runs joined
+ * by pid (`docs/task-manager.md`, "What is attributed to what").
  */
 
-import { commandName } from "../terminal/paneActivity.js";
+import { commandName, commandNameOfLine } from "../terminal/paneActivity.js";
 import { procBytes } from "./procKib.js";
 import {
 	endedAs,
 	type ProgramRan,
 	programEnded,
+	succeeded,
 } from "../../model/endedWords.js";
 import { programSaid } from "../../model/programSaid.js";
 import type { RunningProcess } from "../../ipc/taskManager.js";
@@ -30,9 +21,8 @@ import { Refusal } from "../../model/refusal.js";
 export const PS = "/bin/ps";
 
 /**
- * The two runs `parseProcessTables` joins: the numbers with the executable
- * last, and which process it is. `-A` is every process and `state` begins
- * with `Z` for a zombie, on macOS and Linux.
+ * `-A` is every process and `state` begins with `Z` for a zombie, on macOS and
+ * Linux.
  */
 export const PS_STAT_ARGUMENTS: readonly string[] = [
 	"-A",
@@ -50,7 +40,7 @@ export const PS_RUNNING_ARGUMENTS: readonly string[] = [
 	"-o",
 	RUNNING_COLUMNS,
 ];
-/** The same of one pid, for `parseRunning`. */
+/** The same of one pid. */
 export const runningArguments = (pid: number): readonly string[] => [
 	"-ww",
 	"-o",
@@ -78,7 +68,6 @@ export function psEnvironment(
 
 export interface ProcessRow extends RunningProcess {
 	readonly ppid: number;
-	/** Resident set size, in KiB, as `ps` reports it. */
 	readonly rssKb: number;
 	readonly cpuPercent: number;
 	/** The executable, as `ps` names it: a path on macOS, a name on Linux. */
@@ -177,10 +166,10 @@ export function processRead(
 	if (ps.code === 1 && ps.stdout.trim() === "" && ps.stderr.trim() === "")
 		return undefined;
 	const read = parseRunning(ps.stdout).get(pid);
-	if (ps.code === 0 && read?.started !== undefined && read.args !== "")
+	if (succeeded(ps) && read?.started !== undefined && read.args !== "")
 		return read;
 	const [why, reason] =
-		ps.code !== 0 || ps.stderr.trim() !== ""
+		!succeeded(ps) || ps.stderr.trim() !== ""
 			? psFailed(ps)
 			: [
 					"what ps printed is not a pid, a start time and a command line",
@@ -203,9 +192,9 @@ function psFailed(ps: ProgramRan): readonly [string, string] {
 }
 
 /**
- * Every row of the two runs (`PS_STAT_ARGUMENTS`, `PS_RUNNING_ARGUMENTS`),
- * joined by pid. A process the second run did not see — it started or ended
- * in between — has its executable as its command line, and no start.
+ * Every row of the two runs, joined by pid. A process the second run did not
+ * see, since it started or ended in between, has its executable as its command
+ * line, and no start.
  */
 export function parseProcessTables(
 	statOutput: string,
@@ -235,7 +224,6 @@ export function parseProcessTables(
 	return rows;
 }
 
-/** Interpreters whose script is the better name for what they run. */
 const INTERPRETERS = /^(node|nodejs|bun|deno|python[\d.]*|ruby|perl|java)$/u;
 
 /** A script name that says nothing of what it is: its package says more. */
@@ -268,10 +256,9 @@ function packageOf(path: string): string | undefined {
 	return undefined;
 }
 
-/** The executable's name: `comm`'s baseName, or argv[0]'s where Linux cut it. */
 function executableName(row: Pick<ProcessRow, "comm" | "args">): string {
 	const name = commandName(row.comm) || row.comm;
-	const first = commandName(row.args.split(" ")[0] ?? "");
+	const first = commandNameOfLine(row.args);
 	// An executable named for its version (the Claude CLI installs itself as
 	// `versions/2.1.0`) is better called what it calls itself.
 	if (/^v?\d+(\.\d+)+$/u.test(name) && first !== "") return first;
@@ -281,12 +268,8 @@ function executableName(row: Pick<ProcessRow, "comm" | "args">): string {
 }
 
 /**
- * What a process is called in the Task Manager: its executable's name — or,
- * for an interpreter or an Electron helper run as Node, what it runs: the
- * script (`tsserver.js`), the package of a script whose own name says
- * nothing (`index.js` under `node_modules/@x/mcp-server` is
- * `@x/mcp-server`), or what a package runner was asked for (`npx -y
- * mcp-server-github`).
+ * What a process is called in the Task Manager; `docs/task-manager.md` has the
+ * cases.
  */
 export function processName(row: Pick<ProcessRow, "comm" | "args">): string {
 	const executable = executableName(row);
@@ -319,21 +302,16 @@ export function processName(row: Pick<ProcessRow, "comm" | "args">): string {
 	return word.startsWith("@") ? word : baseName(word);
 }
 
-/**
- * A process's memory, two ways: its **footprint**, everything it costs
- * wherever it lives (in RAM, compressed, swapped out), and what of it is
- * **in RAM** now.
- */
+/** `docs/task-manager.md` says what the two are. */
 export interface ProcessMemory {
 	readonly footprintBytes: number;
 	readonly residentBytes: number;
 }
 
 /**
- * `<pid> <footprint> <resident>` lines, as `devhub-footprint` prints them.
- * In RAM is the resident set, but never more than the footprint: the
- * resident set also counts the frameworks a process shares with others,
- * which its footprint does not.
+ * `<pid> <footprint> <resident>` lines, as `devhub-footprint` prints them. The
+ * resident set also counts the frameworks a process shares with others, which
+ * its footprint does not, so it is brought down to the footprint.
  */
 export function parseFootprints(stdout: string): Map<number, ProcessMemory> {
 	const memory = new Map<number, ProcessMemory>();
@@ -350,9 +328,8 @@ export function parseFootprints(stdout: string): Map<number, ProcessMemory> {
 }
 
 /**
- * Linux's `/proc/<pid>/status`: in RAM is `VmRSS`, the footprint `VmRSS +
- * VmSwap` (Linux keeps no per-process figure for what zswap holds). A kernel
- * thread, which has neither line, is nothing.
+ * Linux's `/proc/<pid>/status`. A kernel thread, which has neither line, is
+ * nothing.
  */
 export function parseProcStatus(text: string): ProcessMemory | undefined {
 	const resident = procBytes(text, "VmRSS");

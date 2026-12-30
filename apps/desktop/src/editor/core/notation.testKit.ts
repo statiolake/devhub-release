@@ -27,7 +27,6 @@ import { comparePos } from "./types";
 export interface Parsed {
   readonly text: string;
   readonly cursors: CursorPlaces;
-  /** Whether any cursor was written as a selection. */
   readonly visual: boolean;
 }
 
@@ -70,7 +69,6 @@ interface Written {
   readonly selection: boolean;
 }
 
-/** Read a notation: the text, and its cursors in normal form. */
 export function parse(notation: string): Parsed {
   let text = "";
   const carets: Marker[] = [];

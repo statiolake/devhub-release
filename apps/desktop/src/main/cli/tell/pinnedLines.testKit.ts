@@ -1,24 +1,22 @@
 /**
  * Command lines of every `devhub --tell` verb, and how what the app makes of
- * each is written down (`pinnedLines.test.ts`, `pins/lines.txt`): the
- * command, what it wants piped in or read, or the refusal word for word.
- * An Agent reads these words, so a change of one is seen as a change.
+ * each is written down (`pinnedLines.test.ts`, `pins/lines.txt`): the command,
+ * what it wants piped in or read, or the refusal word for word.
  *
  * A line is typed as in a shell: words apart by blanks, `'…'` one word.
  */
 
-import type { TaskId, GateId } from "../../../model/orchestrationIds.js";
-import {
-	type NodeRef,
-	taskRef,
-	gateRef,
-	nodeText,
-} from "../../../model/plan.js";
+import type { TypedNode } from "../../../model/tellArguments.js";
 import { type GitHubItem, gitHubItemUrl } from "../../../model/github.js";
 import { isRecord, keysInOrder } from "../../../model/record.js";
+import type { TellCommand, TypedPlace } from "./command.js";
 import { tellFromWords } from "./request.js";
 
-/** A line of every verb of `browser`. */
+type Screening = Extract<
+	TellCommand,
+	{ readonly verb: "escalation-screen" | "trouble-screen" }
+>;
+
 export const BROWSER_LINES = `browser navigate http://localhost:5173/
 browser navigate-back
 browser navigate-forward
@@ -792,26 +790,43 @@ export function shellWords(line: string): string[] {
 const isItem = (value: unknown): value is GitHubItem =>
 	isRecord(value) && "owner" in value && "repository" in value;
 
-const isNode = (value: unknown): value is NodeRef =>
+const isNode = (value: unknown): value is TypedNode =>
 	isRecord(value) &&
-	[taskRef(value["id"] as TaskId), gateRef(value["id"] as GateId)].some(
-		(one: unknown) => one === value,
-	);
+	(value["kind"] === "task" || value["kind"] === "gate") &&
+	typeof value["number"] === "number" &&
+	Object.keys(value).length === 2;
 
-/** An Issue or a pull request in a command is pinned by its page, a node of the plan by its text. */
-const asPinned = (key: string, value: unknown): unknown =>
-	isItem(value)
-		? gitHubItemUrl(value)
-		: isNode(value)
-			? nodeText(value)
-			: keysInOrder(key, value);
+const isPlace = (key: string, value: unknown): value is TypedPlace =>
+	key === "priority" && isRecord(value);
 
-/** Every pinned line, as typed. */
+const isScreening = (value: unknown): value is Screening =>
+	isRecord(value) &&
+	(value["verb"] === "escalation-screen" || value["verb"] === "trouble-screen");
+
+/**
+ * An Issue or a pull request in a command is pinned by its page, a node of the
+ * plan and a place among the priorities as they are typed, a screening by its
+ * verdict.
+ */
+function asPinned(key: string, value: unknown): unknown {
+	if (isItem(value)) return gitHubItemUrl(value);
+	if (isNode(value))
+		return `${value.kind === "task" ? "t" : "g"}${String(value.number)}`;
+	if (isPlace(key, value))
+		return {
+			[value.kind]: value.kind === "value" ? value.value : value.number,
+		};
+	if (isScreening(value)) {
+		const { kind: verdict, ...rest } = value;
+		return keysInOrder(key, { ...rest, verdict });
+	}
+	return keysInOrder(key, value);
+}
+
 export const PINNED_LINES: readonly string[] = LINES.split("\n").filter(
 	(line) => line !== "",
 );
 
-/** What the app makes of a line, as `pins/lines.txt` writes it. */
 export function pinned(line: string): string {
 	const argv = shellWords(line);
 	const said = [`$ ${line}`];

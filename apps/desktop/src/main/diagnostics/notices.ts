@@ -1,37 +1,15 @@
 /**
- * Every time an app-scoped notice goes up or comes down, written down once.
+ * Every time an app-scoped notice goes up or comes down, written down once, at
+ * the one place a notice is published. A sentence that appears and vanishes ten
+ * times a second is gone before the person has read it, so a report can only
+ * say "it flickers".
  *
- * A notice that flickers is the one kind of bug a report cannot carry. The
- * person sees a sentence appear and vanish ten times a second; by the time
- * they have read it, it is gone, and the only record DevHub kept was the
- * telemetry line's `event` and `code` — which says a notice happened, not that
- * it happened two hundred times in twenty seconds, and never says who raised
- * it. So a report from another machine said "it flickers" and there was
- * nothing to answer it with.
- *
- * This is the answer: one line per transition, at the one place a notice is
- * published, naming the four things that identify a flicker — which notice
- * (`code`), what it is about (`subject`), what raised it (`source`), and what
- * makes two of them the same notice (`id`). A stack of those lines *is* the
- * diagnosis: the same `id` raised over and over is a source that will not stop
- * talking, and two `id`s alternating is an identity that is not stable across
- * an episode, which is the remove-and-add the eye reads as a blink.
- *
- * # The fingerprint
- *
- * Lines alone still need somebody to count them. The one thing a reader
- * actually wants — "this identity went up more than three times in a second" —
- * is worked out here and logged with the *stack of the caller*, which is the
- * only record of which raising site is doing it. Once a second at most, so the
- * log of a flicker is not itself a flicker.
- *
- * # One entry, one raise and one retract
- *
- * Every notice is raised once and retracted once at main's notice board
- * (`main/shell/noticeBoard.ts`): a fact that stands is one entry while it
- * stands, its words updated in place, so a raise here is news and the same
- * `id` raised again is a source resolving and reporting it over and over, or
- * an event said again while it was on screen (a key pressed again).
+ * The lines are the diagnosis. The same `id` raised over and over is a source
+ * resolving and reporting a fact again and again, or an event said again while
+ * it was on screen (a key pressed again): a fact that stands is one entry while
+ * it stands (`main/shell/noticeBoard.ts`). Two `id`s alternating is an identity
+ * that is not stable across an episode, which is the remove-and-add the eye
+ * reads as a blink.
  */
 
 import type { Mutable } from "../../model/mutable.js";
@@ -40,19 +18,15 @@ import { RollingTally } from "./rollingTally.js";
 
 const A_SECOND = 1_000;
 
-/** How many raises of one identity inside a second counts as flickering. */
+/** Raises of one identity inside a second. */
 const FLICKER_THRESHOLD = 3;
 
-/** What happened to a notice. */
 export type NoticeTransition = "raise" | "retract";
 
 /**
- * One notice going up or coming down.
- *
- * `subject` is what it is about — the application itself, or one machine — and
- * `source` is what said so. They are two different questions and a log that
- * conflated them could not tell "the reconciler keeps raising this" from "this
- * host keeps failing".
+ * `subject` is what the notice is about (the application itself, or one
+ * machine) and `source` what said so: "the reconciler keeps raising this" and
+ * "this host keeps failing" are two different things.
  */
 export interface NoticeEvent {
 	/** What kind of notice: `BoardNotice.kind`, else its key, or `event`. */
@@ -61,7 +35,6 @@ export interface NoticeEvent {
 	readonly source: string;
 	/** What makes two notices the same notice: its key, or its entry. */
 	readonly identity: string;
-	/** Why this happened, in DevHub's own words. */
 	readonly reason: string;
 }
 
@@ -71,34 +44,29 @@ export interface NoticeCount {
 }
 
 export interface NoticesReading {
-	/** Raises and retractions in the last minute, by notice code. */
+	/** By notice code. */
 	readonly lastMinute: Readonly<Record<string, NoticeCount>>;
-	/** Identities that went up faster than a person can read, recently. */
+	/** Identities that flickered in the last minute. */
 	readonly flickering: readonly string[];
 }
 
 export interface NoticeJournalOptions {
 	readonly clock?: () => number;
-	/** Where a line goes. The main log, unless a test is reading it. */
 	readonly write?: (line: string) => void;
-	/** Where the flicker fingerprint comes from. */
+	/**
+	 * Says who raised a notice that flickers: the only record of which site is
+	 * doing it.
+	 */
 	readonly stack?: () => string;
 }
 
 export class NoticeJournal {
-	/**
-	 * The four counts a reading is made of, each in fixed memory and none of
-	 * them pruned on read — see `rollingTally.ts` for why that matters more
-	 * than it sounds. Keyed by notice code, except the flicker pair, which is
-	 * keyed by identity because a flicker is a property of an identity.
-	 */
+	/** By notice code; the rest are by identity. */
 	readonly #raises: RollingTally;
 	readonly #retractions: RollingTally;
-	/** Raises of one identity, at the resolution a flicker is judged at. */
 	readonly #raisedRecently: RollingTally;
-	/** Identities reported as flickering, which is what a reading lists. */
 	readonly #reportedFlickering: RollingTally;
-	/** The same, over a second, which is what rate-limits the report. */
+	/** The same over a second, which rate-limits the report. */
 	readonly #reportedJustNow: RollingTally;
 	readonly #clock: () => number;
 	readonly #write: (line: string) => void;
@@ -123,13 +91,12 @@ export class NoticeJournal {
 			options.stack ?? (() => new Error("notice raised").stack ?? "");
 	}
 
-	/** A notice went up. */
 	raised(event: NoticeEvent): void {
 		this.#note("raise", event);
 		this.#fingerprint(event);
 	}
 
-	/** A notice came down: resolved, put away, or acted on. */
+	/** Resolved, put away, or acted on. */
 	retracted(event: NoticeEvent): void {
 		this.#note("retract", event);
 	}
@@ -162,9 +129,8 @@ export class NoticeJournal {
 		this.#raisedRecently.record(event.identity);
 		const raised = this.#raisedRecently.count(event.identity);
 		if (raised <= FLICKER_THRESHOLD) return;
-		// Once a second at most: a flicker logged at the flicker's own rate is
-		// a second flicker, and it buries the stack that says where the first
-		// one comes from.
+		// Once a second at most: a flicker logged at its own rate buries the stack
+		// that says where it comes from.
 		if (this.#reportedJustNow.count(event.identity) > 0) return;
 		this.#reportedJustNow.record(event.identity);
 		this.#reportedFlickering.record(event.identity);

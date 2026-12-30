@@ -1,18 +1,15 @@
 /**
- * An answer's Markdown, parsed: the syntax tree (`hast`) the conversation
- * draws (`Markdown.tsx`). Pure, and free of React and the DOM, so it runs in
- * the render workers (`renderWorker.ts`) and nowhere on the window's thread
- * but where no worker can (`renderService.ts`).
+ * An answer's Markdown, parsed: the syntax tree (`hast`) the conversation draws
+ * (`Markdown.tsx`). Pure, and free of React and the DOM, so it runs in the
+ * render workers (`renderWorker.ts`).
  *
- * GitHub's extensions (tables, strikethrough, task lists, autolinks), DevHub's
- * URLs (`remarkUrls.ts`) and math typeset by KaTeX. Raw HTML in the source is
- * its own text (`htmlAsText`): the text came out of a model, and the page will
- * not become whatever markup it chose to write, nor lose the words that only
- * look like markup (`--profile <id>`). That, and the rule a link's or a
- * picture's address is held to (`urlTransform`), is what makes an Agent's
- * Markdown safe to draw: no element comes from the source but the ones
- * Markdown itself makes, no attribute but theirs, and no address with a
- * scheme but the safe ones (`markdownHast.test.ts` holds it to that).
+ * Raw HTML in the source is its own text (`htmlAsText`): the text came out of a
+ * model, and the page will not become whatever markup it chose to write, nor
+ * lose the words that only look like markup (`--profile <id>`). That, and the
+ * rule a link's or a picture's address is held to (`urlTransform`), is what
+ * makes an Agent's Markdown safe to draw: no element comes from the source but
+ * the ones Markdown itself makes, no attribute but theirs, and no address with
+ * a scheme but the safe ones.
  */
 
 import type { Element, ElementContent, Root, RootContent } from "hast";
@@ -30,11 +27,10 @@ import { remarkUrls } from "../remarkUrls";
 import { linkSpans } from "../textLinks";
 
 /**
- * How a document is parsed: `settled` (its blocks are final: the links in
- * its prose are found), `unsettled` (a streaming answer's tail: none are
- * looked for yet, a path still being written would be asked about one
- * keystroke at a time), `lines` (the person's own file, each block tagged
- * with the source line it starts at, and its math taken as written).
+ * How a document is parsed: `settled` (its blocks are final: the links in its
+ * prose are found), `unsettled` (a streaming answer's tail: none are looked for
+ * yet), `lines` (the person's own file, each block tagged with the source line
+ * it starts at).
  */
 export type MarkdownMode = "settled" | "unsettled" | "lines";
 
@@ -42,7 +38,9 @@ export type MarkdownMode = "settled" | "unsettled" | "lines";
 export const LINKS = "dataConversationLinks";
 /** Set beside `LINKS` on prose outside inline code: `%12` and `!12` are links there. */
 export const SIGILS = "dataConversationSigils";
-/** The property a tagged block carries: `data-source-line` on the element. */
+/** The attribute a tagged block's element carries: the source line it starts at. */
+export const SOURCE_LINE_ATTRIBUTE = "data-source-line";
+/** The same as a property of the tree's node. */
 export const SOURCE_LINE = "dataSourceLine";
 
 function isOpaque(el: Element): boolean {
@@ -80,7 +78,6 @@ function rehypeLinks() {
   return (tree: Root) => visit(tree as { children: ElementContent[] }, false);
 }
 
-/** The blocks `rehypeSourceLines` tags with the source line they start at. */
 const SOURCE_BLOCKS = new Set([
   "p",
   "h1",
@@ -100,7 +97,6 @@ const SOURCE_BLOCKS = new Set([
   "div",
 ]);
 
-/** Tag every block with the source line it starts at (`data-source-line`). */
 function rehypeSourceLines() {
   const visit = (parent: { children: ElementContent[] }) => {
     for (const child of parent.children) {
@@ -211,7 +207,6 @@ function processorFor(mode: MarkdownMode) {
   return mode === "unsettled" ? drawn : drawn.use(rehypeLinks);
 }
 
-/** `source`, parsed as `mode` says. */
 export function markdownToHast(source: string, mode: MarkdownMode): Root {
   let processor = processors.get(mode);
   if (processor === undefined) {

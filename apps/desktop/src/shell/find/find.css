@@ -1,5 +1,4 @@
-/* The one find bar (`FindBar.tsx`): a float (`mac-float`) at the top right of
-   what it searches, under the pane's handle's line, holding a field and its small icon buttons. */
+/* The one find bar (`FindBar.tsx`), under the pane's handle's line. */
 .find-bar {
   position: absolute;
   z-index: var(--z-chrome);
@@ -57,9 +56,10 @@
   white-space: nowrap;
 }
 
-/* Every match, and the current one more strongly in a drawn document
-   (`conversation/findHighlights.ts`): the theme's own colours for a match,
-   the Editor's too (a plain mark until a theme has been resolved). */
+/*
+ * The theme's own colours for a match; a plain mark until a theme has been
+ * resolved.
+ */
 ::highlight(find-match) {
   background-color: var(--code-match, var(--wash-strong));
 }

@@ -1,5 +1,3 @@
-/** A count of tokens, a size and a length of time, as the person reads them everywhere. */
-
 import { describe, expect, it } from "vitest";
 import { megabytes, timeLength, tokenCount } from "./amounts.js";
 

@@ -1,5 +1,3 @@
-/** `>` `<` and `=`. */
-
 import { describe, expect, it } from "vitest";
 import { vim as harness } from "../vim.testKit";
 import type { Mode } from "../types";
@@ -101,5 +99,12 @@ describe("=", () => {
 describe("a selection that ends in a line end", () => {
   it("does not shift the line after it", () => {
     vim("a\n|\nb").keys("v>").is("a\n|\nb");
+  });
+});
+
+describe("blocks side by side", () => {
+  it("each line is shifted at each block once", () => {
+    const v = vim("|a|b\ncd").keys("<C-v>j>");
+    expect(v.buffer.getValue()).toMatch(/^\s+ab\n\s+cd$/u);
   });
 });

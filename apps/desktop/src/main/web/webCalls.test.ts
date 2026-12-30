@@ -1,8 +1,3 @@
-/**
- * All a phone may reach, by name: what is added to it, wherever it is
- * declared, is added here too, and seen.
- */
-
 import { aWebSessionId } from "../../model/ids.testKit.js";
 import { expect, it } from "vitest";
 import { PHONE_CONVERSATION_CALLS } from "../../ipc/conversation.js";
@@ -32,6 +27,7 @@ it("hears what a phone left out as left out, though its JSON says `null`", async
 	).toEqual([agent, "/w/a.ts", undefined, undefined]);
 });
 
+// Each by name, not told by the families: nothing joins them unseen.
 it("lets a phone ask this, and tells it this, and nothing else", () => {
 	expect({
 		calls: [...PHONE_CALLS.keys()].sort(),
@@ -50,6 +46,7 @@ it("lets a phone ask this, and tells it this, and nothing else", () => {
 			"devhub:escalationEmbeds:escalationEmbedSignature",
 			"devhub:escalationEmbeds:readEscalationEmbed",
 			"devhub:escalationEmbeds:resolveEscalationPaths",
+			"devhub:links:devhubAgentNow",
 			"devhub:links:devhubClosed",
 			"devhub:links:devhubSessionAgent",
 			"devhub:links:openFileInBrowser",
@@ -157,8 +154,6 @@ it("lets a phone ask this, and tells it this, and nothing else", () => {
 			"devhub:agentActions:onAgentActions",
 			"devhub:agentProfiles:onAgentProfiles",
 			"devhub:appearance:onAppearance",
-			// What a phone heard inside the board: how GitHub stands is a state
-			// apart, since its times and counts move with every request.
 			"devhub:orchestratorBoard:onGitHubStatus",
 			"devhub:orchestratorBoard:onOrchestratorBoard",
 			"devhub:page:onTheme",
@@ -184,6 +179,7 @@ it("takes only these of them as reads", () => {
 		"devhub:escalationEmbeds:escalationEmbedSignature",
 		"devhub:escalationEmbeds:readEscalationEmbed",
 		"devhub:escalationEmbeds:resolveEscalationPaths",
+		"devhub:links:devhubAgentNow",
 		"devhub:links:devhubClosed",
 		"devhub:links:devhubSessionAgent",
 		"devhub:links:resolveItemKinds",

@@ -1,9 +1,3 @@
-/**
- * The Token Manager: who used how many tokens. A window of its own beside the
- * Task Manager's, which shares its table and nothing at run time: showing one
- * costs the other nothing.
- */
-
 import { useCallback } from "react";
 import type { TokenManagerApi } from "../ipc/tokenManager";
 import { OwnWindow } from "../shell/pageNotices/OwnWindow";

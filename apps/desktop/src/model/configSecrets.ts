@@ -20,12 +20,12 @@ import {
 } from "./profileSecrets.js";
 import type { SecretUse } from "./secretUse.js";
 import { spelled, type TomlPath } from "./tomlPath.js";
+import { asString } from "./record.js";
 
 /**
- * Every place the settings name a secret, in the order of the file's
- * sections: the reference, the settings path (`claude.api_keys[0]`) and what
- * the value is for there (`secretUse.ts`), as the key's declaration says it
- * (`SettingFields.secret`). It resolves nothing.
+ * Every place the settings name a secret, in the order of the file's sections,
+ * and what the value is for there, as the key's declaration says it
+ * (`SettingFields.secret`).
  */
 export function secretUsesOf(config: Config): {
   readonly ref: string;
@@ -39,7 +39,7 @@ export function secretUsesOf(config: Config): {
         path,
         said: (key) => {
           const text = entry?.[key];
-          return typeof text === "string" ? text : undefined;
+          return asString(text);
         },
       });
       return use === undefined ? [] : [{ ref, path: spelled(path), use }];
@@ -47,10 +47,7 @@ export function secretUsesOf(config: Config): {
   );
 }
 
-/**
- * Every secret reference the settings name, each with the settings paths
- * that name it: the list of `devhub --tell secrets refs`.
- */
+/** The list of `devhub --tell secrets refs`. */
 export function secretReferencesOf(
   config: Config,
 ): { readonly ref: string; readonly paths: readonly string[] }[] {
@@ -60,13 +57,15 @@ export function secretReferencesOf(
   return [...found].map(([ref, paths]) => ({ ref, paths }));
 }
 
-/** A program's words, as the rules of a key in plain text read them. */
 export interface ProgramWords {
   readonly env: Readonly<Record<string, string>>;
   readonly args: readonly string[];
 }
 
-/** A place that may hold a key in plain text (`SettingFields.mayHoldKey`), as `ProgramWords`, and `ProgramWords` as its value. */
+/**
+ * A place that may hold a key in plain text (`SettingFields.mayHoldKey`), as
+ * `ProgramWords`, and `ProgramWords` as its value.
+ */
 interface KeyHolder {
   readonly place: ValuePlace;
   readonly words: ProgramWords;
@@ -102,7 +101,6 @@ function heldIn(config: Config | undefined): ReadonlyMap<string, ProgramWords> {
   );
 }
 
-/** `config` with `of` made of each place that may hold a key. */
 function withHolders(
   config: Config,
   of: (holder: KeyHolder) => ProgramWords,
@@ -121,12 +119,11 @@ interface PlaintextAdded {
 
 /**
  * What a save of `config` would add of a key in plain text to what the file
- * says now (`written`): the path of the first such variable or list of
- * arguments, or none. A variable is kept when the file has it with the same
- * value; a key argument when the file has the same flag with the same value.
- * A mark the Settings window was sent in place of a key (`PLAINTEXT_KEPT`)
- * that is still there was not given back to a key of the file
- * (`unmaskConfig`), so it is refused under any name.
+ * says now (`written`): the first such variable or list of arguments. A
+ * variable is kept when the file has it with the same value; a key argument
+ * when the file has the same flag with the same value. A mark
+ * (`PLAINTEXT_KEPT`) that is still there was not given back to a key of the
+ * file (`unmaskConfig`), so it is refused under any name.
  */
 export function plaintextAdded(
   config: Config,
@@ -141,7 +138,11 @@ export function plaintextAdded(
   return undefined;
 }
 
-/** `plaintextAdded` of one place, the path in it. */
+const secretAt = (...variable: string[]): PlaintextAdded => ({
+  code: "plaintext_secret",
+  path: variable,
+});
+
 function addedAt(
   { env, args }: ProgramWords,
   before: ProgramWords = { env: {}, args: [] },
@@ -155,31 +156,27 @@ function addedAt(
   }
   if (before.args.some(isMark))
     return { code: "plaintext_mark_in_file", path: [] };
-  // A mark still here had no key of the file to come back to.
   for (const [name, value] of Object.entries(env)) {
-    if (value === PLAINTEXT_KEPT)
-      return { code: "plaintext_secret", path: [name] };
+    if (value === PLAINTEXT_KEPT) return secretAt(name);
   }
-  if (args.some(isMark)) return { code: "plaintext_secret", path: [] };
+  if (args.some(isMark)) return secretAt();
   const now = plaintextSecrets({ env, args });
   const had = plaintextSecrets(before);
   const variable = now.variables.find(
     (name) => !had.variables.includes(name) || before.env[name] !== env[name],
   );
-  if (variable !== undefined)
-    return { code: "plaintext_secret", path: [variable] };
+  if (variable !== undefined) return secretAt(variable);
   const keyed = (each: (typeof had.arguments)[number]) =>
     `${each.flag}\0${each.value ?? ""}`;
   const kept = had.arguments.map(keyed);
   for (const each of now.arguments) {
     const at = kept.indexOf(keyed(each));
-    if (at === -1) return { code: "plaintext_secret", path: [] };
+    if (at === -1) return secretAt();
     kept.splice(at, 1);
   }
   return undefined;
 }
 
-/** An argument that is the mark, alone or as a key flag's joined value. */
 function isMark(argument: string): boolean {
   return (
     argument === PLAINTEXT_KEPT ||
@@ -190,10 +187,9 @@ function isMark(argument: string): boolean {
 }
 
 /**
- * Every place the Settings window was sent `PLAINTEXT_KEPT` for a key of the
- * file (`maskConfig`), given its value back from what the file says now
- * (`written`). What has nothing to come back to stays the mark, which the
- * save refuses (`plaintextAdded`).
+ * Every place masked for the Settings window (`maskConfig`) given its value
+ * back from what the file says now (`written`). What has nothing to come back
+ * to stays the mark, which the save refuses (`plaintextAdded`).
  */
 export function unmaskConfig(config: Config, written: Config): Config {
   const before = heldIn(written);
@@ -202,7 +198,7 @@ export function unmaskConfig(config: Config, written: Config): Config {
   );
 }
 
-/** `config` as the Settings window is sent it: no key of the file in plain text (`maskPlaintext`). */
+/** `config` as the Settings window is sent it: no key of the file in plain text. */
 export function maskConfig(config: Config): Config {
   return withHolders(config, ({ words }) => maskPlaintext(words));
 }

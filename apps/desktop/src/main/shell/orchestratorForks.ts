@@ -1,11 +1,9 @@
 /**
- * The forks of the orchestrator's session (`orchestrator/forks.ts`): how one
- * is started for a delivery, its turn read and its row closed, and which
- * Agents are one. When to fork, and what becomes of a turn, is the pool's
- * (`ForkPool`), which is given `forService`.
- *
- * A fork is one of DevHub's own sessions (`orchestrator/ownSessions.ts`), as
- * its one-shot steps are; closing those is the controller's.
+ * The forks of the orchestrator's session: how one is started for a delivery,
+ * its turn read and its row closed, and which Agents are one. When to fork, and
+ * what becomes of a turn, is the pool's (`ForkPool`), which is given
+ * `forService`. A fork is one of DevHub's own sessions
+ * (`orchestrator/ownSessions.ts`).
  */
 
 import { transcriptOf } from "./agentConversations.js";
@@ -43,10 +41,8 @@ import type { OwnSessions } from "./ownSessions.js";
 import type { SessionMetaKeeper } from "./sessionMetaKeeper.js";
 
 export interface OrchestratorForksPorts {
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	readonly config: () => Config;
-	/** The Agents' conversations and what is queued for them; refused in words while DevHub starts. */
 	readonly agents: () => Pick<AgentWiring, "conversations" | "adapter">;
 	readonly askForAgent: AskedAgents["ask"];
 	readonly dispatch: Operations["dispatch"];
@@ -55,11 +51,9 @@ export interface OrchestratorForksPorts {
 		ProfileUsability,
 		"refreshProfileUsability" | "pickPurpose"
 	>;
-	/** The model an Agent's session runs on, when its launch says one. */
 	readonly modelOf: SessionMetaKeeper["modelOf"];
-	/** A call holds this session of DevHub's own: it is not reaped. */
 	readonly hold: OwnSessions["hold"];
-	/** Close a session of DevHub's own; its end is `OrchestratorForks.forget`. */
+	/** Its end is `OrchestratorForks.forget`. */
 	readonly close: OwnSessions["close"];
 }
 
@@ -68,29 +62,31 @@ export class OrchestratorForks {
 	/** The fork agents DevHub made, while their rows are open. */
 	readonly #ids = new Set<AgentId>();
 	/**
-	 * The fresh sessions DevHub started (the gate checkers):
-	 * their charter is their role's, not the `fork` one.
+	 * The gate checkers, which are sessions of their own: their charter is their
+	 * role's, not the `fork` one.
 	 */
 	readonly #fresh = new Map<AgentId, "gate">();
 
-	/** Each fork's source: the orchestrator's session it was made from. */
+	/** The orchestrator's session each fork was made from. */
 	readonly #sources = new Map<AgentId, SessionId>();
 
 	constructor(ports: OrchestratorForksPorts) {
 		this.#ports = ports;
 	}
 
-	/** Whether `agentId` is (or is being started as) a fork of the orchestrator. */
+	/** One being started as a fork counts already. */
 	isFork(agentId: AgentId): boolean {
 		return this.#ids.has(agentId);
 	}
 
-	/** The charter role of `agentId` when it is (or is being started as) a fresh session. */
+	/**
+	 * The charter role of `agentId` when it is (or is being started as) a fresh
+	 * session.
+	 */
 	freshRole(agentId: AgentId): "gate" | undefined {
 		return this.#fresh.get(agentId);
 	}
 
-	/** The session the orchestrator agent runs now, as its conversation says it. */
 	async #session(agentId: AgentId): Promise<SessionId> {
 		const agent = openAgent(this.#ports.model(), agentId);
 		const transcript = await transcriptOf(
@@ -104,7 +100,6 @@ export class OrchestratorForks {
 		return session;
 	}
 
-	/** How the service forks the orchestrator's session for a delivery. */
 	forService(): NonNullable<
 		ConstructorParameters<typeof OrchestratorService>[0]["forks"]
 	> {
@@ -123,8 +118,6 @@ export class OrchestratorForks {
 				return undefined;
 			},
 			start: (request) => {
-				// A fork's first message carries the person's
-				// grant (`orchestratorPermissions.ts`).
 				return this.#start({
 					...request,
 					text: withPermissionGrant(
@@ -147,8 +140,6 @@ export class OrchestratorForks {
 					);
 				return forkTurnOf(transcript.entries);
 			},
-			// The fork's own turn, as its row says it: the call it runs, else its
-			// last line.
 			activity: async (forkId) => {
 				return forkActivity((await this.#transcriptOf(forkId)).entries);
 			},
@@ -165,15 +156,12 @@ export class OrchestratorForks {
 
 	/**
 	 * A GUI agent in the orchestrator's Workspace, on its profile and model,
-	 * forking its session (`forkArgs`): labelled, with `text` queued as its
-	 * first message. Its id.
+	 * forking its session, with the delivery queued as its first message. Its id.
 	 */
 	async #start(request: ForkStart): Promise<AgentId> {
 		const orchestrator = openAgent(this.#ports.model(), request.orchestratorId);
 		const workspace = this.#ports.model().workspaceForAgent(orchestrator.id);
 		if (workspace === undefined) throw new Refusal(LEADER_WORKSPACE_CLOSED);
-		// A purpose's profile brings its own kind, model, effort and env; the
-		// orchestrator's own launch, `[orchestrator] model` / `effort`.
 		// Picked now, at this start: a running handler is never moved.
 		let picked: ConfiguredAgentProfile | undefined;
 		if (request.purpose !== undefined) {
@@ -189,15 +177,14 @@ export class OrchestratorForks {
 			if (pick.kind === "profile")
 				picked = this.#ports.configuredProfile(pick.profile);
 		}
-		// A gate check is a fresh, short session on its own profile (any
-		// kind); every other delivery forks the router on its own model.
+		// A gate check is a session of its own on its own profile (any kind); every
+		// other delivery forks the router.
 		const fresh = isGateCheck(request.purpose) ? ("gate" as const) : undefined;
 		const gate = fresh !== undefined;
 		const profileId =
 			picked === undefined ? orchestrator.profile.id : picked.id;
 		if (profileId === undefined)
 			throw new Refusal("リーダーはプロファイルから始めていません");
-		// A fork resumes the router's session.
 		const session = gate ? undefined : await this.#session(orchestrator.id);
 		if (
 			session !== undefined &&
@@ -210,9 +197,8 @@ export class OrchestratorForks {
 			throw new NoRouterSession(
 				`リーダーのセッション ${session} のファイルが Claude にありません`,
 			);
-		// A purpose's profile: its own arguments say its model and effort.
-		// Else `[orchestrator] model` / `effort` (the router's own), else the
-		// model the router runs on.
+		// A purpose's profile says its model and effort in its own arguments. Else
+		// `[orchestrator] model` / `effort`, else the model the router runs on.
 		const model =
 			picked !== undefined
 				? undefined
@@ -275,7 +261,6 @@ export class OrchestratorForks {
 		);
 	}
 
-	/** `agentId` has gone: nothing is kept about it as a fork. */
 	forget(agentId: AgentId): void {
 		this.#ids.delete(agentId);
 		this.#sources.delete(agentId);

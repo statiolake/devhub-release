@@ -1,19 +1,10 @@
-/**
- * Closing a Workspace (`workspaceClosing.ts`): the steps in their order, one
- * completion however they end, and a machine that does not answer.
- */
-
+import { anOperationId, aWorkspaceId } from "../../model/ids.testKit.js";
 import type { EffectOf } from "../../model/coordinator.js";
 import { describe, expect, it, vi } from "vitest";
 import { CLEAN } from "../../model/closeInspection.js";
 import { Workspace } from "../../model/workspace.js";
-import { workspaceId } from "../../model/ids.js";
 import { workspaceLocation } from "../../model/location.js";
-import {
-	operationId,
-	operationToken,
-	type ProviderEvent,
-} from "../../model/intents.js";
+import { operationToken, type ProviderEvent } from "../../model/intents.js";
 import { Refusal } from "../../model/refusal.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
 import { unreachableFailure } from "../runtime/sshFailures.js";
@@ -23,9 +14,9 @@ import { noticesInto } from "./notices.testKit.js";
 import type { RecentlyClosed } from "./recentlyClosed.js";
 import { WorkspaceClosing } from "./workspaceClosing.js";
 import type { Containers } from "./workspaceContainers.js";
+import { FORCED_STEP_TIMEOUT_MS } from "./cleanupDeadline.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
-/** The host as main knows it, its connection apart. */
 vi.mock("../runtime/registry.js", async (original) => ({
 	...(await original<typeof import("../runtime/registry.js")>()),
 	runtimeById: () => ({
@@ -35,13 +26,13 @@ vi.mock("../runtime/registry.js", async (original) => ({
 	runtimeFor: () => ({ id: "ssh:example.com", names: { host: "example.com" } }),
 }));
 
-const WS = workspaceId("550e8400-e29b-41d4-a716-4466554400c0");
+const WS = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400c0");
 const TOKEN = operationToken(
-	operationId("550e8400-e29b-41d4-a716-000000000001"),
+	anOperationId("550e8400-e29b-41d4-a716-000000000001"),
 	1,
 );
 
-/** A Workspace on a host, whose two session steps end as `agents` and `terminals` do. */
+/** On a host, whose two session steps end as `agents` and `terminals` do. */
 function setup({
 	agents = async () => undefined,
 	terminals = async () => undefined,
@@ -84,6 +75,7 @@ function setup({
 					},
 				},
 			},
+			sweeper: { leftOn: (machine: string) => did.push(`sweep ${machine}`) },
 		}),
 		recentlyClosed: fakeOf<RecentlyClosed>("RecentlyClosed", {
 			closedWorkspaceEntry: async () => {
@@ -113,6 +105,7 @@ function setup({
 const closes = (
 	worktree: EffectOf<"close_workspace">["worktree"],
 	save: boolean,
+	force = false,
 ): EffectOf<"close_workspace"> => ({
 	kind: "close_workspace",
 	token: TOKEN,
@@ -121,6 +114,7 @@ const closes = (
 	looseCommits: CLEAN,
 	unsavedEditors: CLEAN,
 	save,
+	force,
 });
 
 describe("closing a Workspace", () => {
@@ -128,7 +122,6 @@ describe("closing a Workspace", () => {
 		const { closing, did, accepted, gitCommand } = setup();
 		expect((await closing.inspection(WS, "keep")).looseCommits).toEqual(CLEAN);
 		expect(gitCommand).not.toHaveBeenCalled();
-		// Not known is said as that, for the question.
 		expect((await closing.inspection(WS, "remove")).looseCommits).toMatchObject(
 			{ kind: "unknown", diagnostic: "close_commits_unknown" },
 		);
@@ -152,14 +145,13 @@ describe("closing a Workspace", () => {
 		]);
 		expect(accepted).toEqual([
 			{
-				type: "workspace_close_completed",
+				kind: "workspace_close_completed",
 				token: TOKEN,
 				workspaceId: WS,
 				result: { kind: "closed" },
 			},
 		]);
 		expect(noted).toEqual([]);
-		// The folder was to be kept.
 		expect(gitCommand).not.toHaveBeenCalled();
 	});
 
@@ -176,6 +168,40 @@ describe("closing a Workspace", () => {
 		expect(noted).toHaveLength(1);
 		expect(noted[0]?.detail).toContain("example.com のエージェント");
 		expect(noted[0]?.detail).toContain("example.com のターミナル");
+	});
+
+	it("by force ends as closed whatever failed, keeps the folder, and says what is left", async () => {
+		const refuses = async () => {
+			throw new Error("tmux refused");
+		};
+		const { closing, did, accepted, noted } = setup({
+			agents: refuses,
+			terminals: refuses,
+			unsaved: () => ["a.md"],
+		});
+		await closing.close(closes("remove-anyway", false, true));
+		expect(accepted).toMatchObject([{ result: { kind: "closed" } }]);
+		expect(did).not.toContain("worktree written down");
+		expect(did.at(-1)).toBe("sweep ssh:example.com");
+		expect(noted).toHaveLength(1);
+		expect(noted[0]?.detail).toContain("example.com のエージェント");
+		expect(noted[0]?.detail).toContain("/srv/api は削除していません");
+	});
+
+	it("by force waits a moment only for what does not answer", async () => {
+		vi.useFakeTimers();
+		try {
+			const { closing, accepted } = setup({
+				agents: () => new Promise(() => undefined),
+				terminals: () => new Promise(() => undefined),
+			});
+			const closed = closing.close(closes("keep", false, true));
+			await vi.advanceTimersByTimeAsync(2 * FORCED_STEP_TIMEOUT_MS);
+			await closed;
+			expect(accepted).toMatchObject([{ result: { kind: "closed" } }]);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("writes the unsaved files first, and closes nothing when one was not written", async () => {
@@ -228,14 +254,14 @@ describe("closing a Workspace", () => {
 		await closing.close(closes("keep", false));
 		expect(accepted).toEqual([
 			{
-				type: "workspace_close_completed",
+				kind: "workspace_close_completed",
 				token: TOKEN,
 				workspaceId: WS,
 				result: {
 					kind: "failed",
 					step: "terminal",
 					diagnostic: "cleanup_failed",
-					// What the terminals said is DevHub's own, and on the log.
+					// What the terminals said is on the log.
 					detail: "DevHub の中で問題が起きたため、処理を完了できませんでした。",
 				},
 			},

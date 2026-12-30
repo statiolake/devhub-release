@@ -1,13 +1,8 @@
-/**
- * The commands that act on an Agent in the person's place each ask first
- * where it is not the caller's (`permitOver`), and do nothing on a no.
- */
-
 import { describe, expect, it } from "vitest";
 import { anAgentId } from "../../../model/ids.testKit.js";
 import { coordinator, setup, viaSocket } from "./service.testKit.js";
 
-const TARGET = "aaaa1111-0000";
+const TARGET = "aaaa1111-0000-4000-8000-000000000000";
 
 describe("a command on another's Agent", () => {
 	it.each([
@@ -15,7 +10,7 @@ describe("a command on another's Agent", () => {
 		["agent", "restart", "aaaa"],
 		["agent", "restart", "aaaa", "--profile", "claude"],
 		["agent", "manage", "aaaa"],
-		["workspace", "close", "w1"],
+		["workspace", "close", "f0000000-0000-4000-8000-000000000001"],
 		["task", "bind", "%1", "aaaa"],
 		["agent", "interrupt", "aaaa"],
 		["agent", "goal", "aaaa", "--text", "finish"],
@@ -29,7 +24,9 @@ describe("a command on another's Agent", () => {
 			"マスターは許しませんでした",
 		);
 		expect(ports.overAsked).toMatchObject([
-			{ by: { kind: "agent", agentId: "bbbb2222-0000" } },
+			{
+				by: { kind: "agent", agentId: "bbbb2222-0000-4000-8000-000000000000" },
+			},
 		]);
 		expect(ports.overAsked[0]!.agents).toContain(TARGET);
 		expect(ports.calls.filter((one) => !one.startsWith("close "))).toEqual([]);
@@ -40,7 +37,6 @@ describe("a command on another's Agent", () => {
 		expect(conversation.answered).toEqual([]);
 	});
 
-	/** What `then` does comes about while the person is asked. */
 	const whileAsked = (
 		ports: ReturnType<typeof setup>["ports"],
 		then: () => void,
@@ -73,7 +69,7 @@ describe("a command on another's Agent", () => {
 		const { service, ports } = setup();
 		whileAsked(ports, () => {
 			ports.spaces = ports.spaces.map((space) =>
-				space.id === "w1"
+				space.id === "f0000000-0000-4000-8000-000000000001"
 					? {
 							...space,
 							agents: [
@@ -87,7 +83,13 @@ describe("a command on another's Agent", () => {
 		await expect(
 			viaSocket(
 				service,
-				["workspace", "close", "w1", "--agents", "stop"],
+				[
+					"workspace",
+					"close",
+					"f0000000-0000-4000-8000-000000000001",
+					"--agents",
+					"stop",
+				],
 				coordinator,
 			),
 		).rejects.toThrow("エージェント「New」(cccc) が始まりました");
@@ -96,21 +98,17 @@ describe("a command on another's Agent", () => {
 
 	it("does nothing on a yes that came after the Agent was closed", async () => {
 		const { service, ports } = setup();
-		const { id } = ports.service.tasks.newTask({ title: "Fix" });
-		const asked = ports.panes.permitOverAgents;
-		Object.assign(ports.panes, {
-			permitOverAgents: async (...of: Parameters<typeof asked>) => {
-				await asked(...of);
-				ports.spaces = ports.spaces.map((space) => ({
-					...space,
-					agents: space.agents.filter((one) => one.id !== TARGET),
-				}));
-			},
+		const { id, number } = ports.service.tasks.newTask({ title: "Fix" });
+		whileAsked(ports, () => {
+			ports.spaces = ports.spaces.map((space) => ({
+				...space,
+				agents: space.agents.filter((one) => one.id !== TARGET),
+			}));
 		});
 		await expect(
 			viaSocket(
 				service,
-				["task", "bind", `%${String(id)}`, "aaaa"],
+				["task", "bind", `%${String(number)}`, "aaaa"],
 				coordinator,
 			),
 		).rejects.toThrow("確認を待つあいだに閉じられました");

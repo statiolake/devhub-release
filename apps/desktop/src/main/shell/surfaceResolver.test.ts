@@ -1,14 +1,17 @@
 /**
- * What a surface key resolves to, and when it resolves to a refusal.
- *
- * The interesting case is a Workspace that is closing. A terminal of its
- * layout still has a key, still has a PTY and still has a folder — right up
- * until it does not — so "does this surface exist" is the wrong question to
- * answer with. The resolver refuses it by name instead, which is what stops a close
- * from being reported as a broken tmux.
+ * A terminal of a closing Workspace's layout still has a key, a PTY and a
+ * folder, right up until it does not. Refusing it by name keeps a close from
+ * being reported as a broken tmux.
  */
 
-import { aWorkspaceId } from "../../model/ids.testKit.js";
+import { openPage } from "../../model/workspacePages.js";
+import {
+	anAgentId,
+	aWorkspaceId,
+	aNumberedPageId,
+	aPageId,
+	aPtyId,
+} from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { mine, addRunningAgent } from "../../model/agents.testKit.js";
 import type { AppModel } from "../../model/appModel.js";
@@ -16,24 +19,40 @@ import {
 	scratchModel,
 	localWorkspace,
 } from "../../model/workspaces.testKit.js";
-import { agentId, workspaceId, type WorkspaceId } from "../../model/ids.js";
+import { type WorkspaceId, type PageId } from "../../model/ids.js";
 import { Workspace } from "../../model/workspace.js";
 import { workspaceLocation } from "../../model/location.js";
 import { pageSurfaceKey, TerminalFailure } from "../../ipc/terminal.js";
 import { createSurfaceResolver } from "./terminalWiring.js";
 import { machineOfHost } from "../../model/machineId.js";
 
-const WS = workspaceId("550e8400-e29b-41d4-a716-446655440000");
-const AG = agentId("550e8400-e29b-41d4-a716-4466554400a0");
+const WS = aWorkspaceId("550e8400-e29b-41d4-a716-446655440000");
+const AG = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 const ROOT = "/projects/widget";
-const PANE = "rpane0001";
-/** A terminal of `workspace`'s layout, by its surface key. */
-const terminalOf = (workspace: WorkspaceId) => pageSurfaceKey(workspace, PANE);
+const PAGE = aNumberedPageId(1);
+const TERMINAL = pageSurfaceKey(PAGE);
+
+/** `page` is a terminal of the Workspace. */
+function layTerminal(
+	model: AppModel,
+	workspaceId: WorkspaceId,
+	page: PageId,
+): void {
+	model.setPages(
+		workspaceId,
+		openPage(
+			model.pages(workspaceId),
+			{ id: page, content: { kind: "terminal", ptyId: aPtyId("pty1") } },
+			{ kind: "tab", focus: true },
+		).now,
+	);
+}
 
 function modelWithWorkspace(): AppModel {
 	const model = scratchModel();
 	model.addWorkspace(localWorkspace(ROOT, WS));
 	addRunningAgent(model, WS, AG, mine);
+	layTerminal(model, WS, PAGE);
 	return model;
 }
 
@@ -41,7 +60,7 @@ function resolverFor(model: AppModel) {
 	return createSurfaceResolver(() => model);
 }
 
-/** The refusal code a call produced, or nothing if it did not refuse. */
+/** The refusal's code; `undefined`: it did not refuse. */
 function refusalOf(run: () => unknown): string | undefined {
 	try {
 		run();
@@ -54,10 +73,10 @@ function refusalOf(run: () => unknown): string | undefined {
 describe("an open workspace", () => {
 	it("resolves its terminal", () => {
 		const resolve = resolverFor(modelWithWorkspace());
-		expect(resolve(terminalOf(WS))).toMatchObject({
+		expect(resolve(TERMINAL)).toMatchObject({
 			kind: "page",
 			workspaceId: WS,
-			pageId: PANE,
+			page: { id: PAGE },
 		});
 	});
 
@@ -74,7 +93,7 @@ describe("a workspace that is closing", () => {
 	it("refuses its terminal by name, rather than reporting no such surface", () => {
 		const model = modelWithWorkspace();
 		model.beginWorkspaceClose(WS);
-		expect(refusalOf(() => resolverFor(model)(terminalOf(WS)))).toBe(
+		expect(refusalOf(() => resolverFor(model)(TERMINAL))).toBe(
 			"workspace_closing",
 		);
 	});
@@ -91,25 +110,22 @@ describe("a workspace that is closing", () => {
 describe("keys that name nothing", () => {
 	it("has no surface for a workspace that is gone", () => {
 		const resolve = resolverFor(scratchModel());
-		expect(resolve(terminalOf(WS))).toBeUndefined();
+		expect(resolve(TERMINAL)).toBeUndefined();
 	});
 
 	it("has no surface for a key that is not an identity", () => {
 		const resolve = resolverFor(modelWithWorkspace());
-		expect(resolve(terminalOf(aWorkspaceId("not-a-uuid")))).toBeUndefined();
-		expect(resolve(pageSurfaceKey(WS, "not-a-page"))).toBeUndefined();
+		expect(resolve(pageSurfaceKey(aPageId("not-a-uuid")))).toBeUndefined();
+		expect(resolve(pageSurfaceKey(aNumberedPageId(9)))).toBeUndefined();
 	});
 
 	it("has no Global terminal, nor a Workspace's one terminal: a terminal is a page of a layout", () => {
-		// Scratch is today's daily-folder Workspace, so its terminals are
-		// pages of its layout like any other's; the old folderless key and
-		// the one-terminal-per-Workspace key name nothing.
 		const model = modelWithWorkspace();
+		const inScratch = aNumberedPageId(2);
+		layTerminal(model, model.scratchWorkspaceId, inScratch);
 		expect(resolverFor(model)("global-terminal")).toBeUndefined();
 		expect(resolverFor(model)(`workspace-terminal:${WS}`)).toBeUndefined();
-		expect(
-			resolverFor(model)(terminalOf(model.scratchWorkspaceId)),
-		).toMatchObject({
+		expect(resolverFor(model)(pageSurfaceKey(inScratch))).toMatchObject({
 			kind: "page",
 			workspaceId: model.scratchWorkspaceId,
 		});
@@ -130,15 +146,13 @@ describe("a workspace whose folder is on another machine", () => {
 			),
 		);
 		addRunningAgent(model, WS, AG, mine);
+		layTerminal(model, WS, PAGE);
 		return model;
 	}
 
 	it("names that machine on its terminal target", () => {
-		// The whole of what "the terminal runs where the folder is" now means:
-		// the target says which machine, and the adapter that answers it is
-		// that machine's PTY server. Two hosts' `/srv/api` are two machines,
-		// and a target without the machine could not tell them apart.
-		expect(resolverFor(remoteModel())(terminalOf(WS))).toMatchObject({
+		// Two hosts' `/srv/api` are two machines.
+		expect(resolverFor(remoteModel())(TERMINAL)).toMatchObject({
 			kind: "page",
 			machine: machineOfHost("build.example.com"),
 			root: "/srv/api",
@@ -156,7 +170,7 @@ describe("a workspace whose folder is on another machine", () => {
 	it("still refuses one that is closing, in the same words as a local one", () => {
 		const model = remoteModel();
 		model.beginWorkspaceClose(WS);
-		expect(refusalOf(() => resolverFor(model)(terminalOf(WS)))).toBe(
+		expect(refusalOf(() => resolverFor(model)(TERMINAL))).toBe(
 			"workspace_closing",
 		);
 	});

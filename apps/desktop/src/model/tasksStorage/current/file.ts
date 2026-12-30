@@ -8,30 +8,29 @@ import { linkId } from "../../github.js";
 import { isWhole } from "../../wholeNumber.js";
 import { finiteNumber } from "../../jsonValue.js";
 import { refuse } from "../../escalationChecks.js";
-import { isRecord } from "../../record.js";
-import { TASKS_FILE } from "../../tasksFile.js";
+import { asRecord, isRecord } from "../../record.js";
+import type { Task } from "../../tasks.js";
 import {
+  TASKS_FILE,
+  EMPTIED_GATES_MAX,
+  type EmptiedGate,
+  type TasksFile,
+  type UnreadRecord,
+} from "../../tasksFile.js";
+import { readId, type AgentId, type GateId } from "../../ids.js";
+import {
+  type GateNumber,
   isNumbered,
-  gateId,
   taskMark,
-  type TaskId,
-} from "../../orchestrationIds.js";
-import { agentIdWritten } from "../../ids.js";
+} from "../../orchestrationNumbers.js";
 import type { IssuePair } from "../../issueDependencies.js";
 import {
   isTaskRef,
   type NodeRef,
   type PlanEdge,
   sameEdge,
-  edgeJson,
 } from "../../plan.js";
 import { rowsStanding } from "../../row.js";
-import {
-  EMPTIED_GATES_MAX,
-  type EmptiedGate,
-  type TasksFile,
-  type UnreadRecord,
-} from "../../tasksFile.js";
 import { escalationFrom } from "./escalation.js";
 import { raisedOnJson } from "./condition.js";
 import { readRows, rowJson } from "./ledger.js";
@@ -41,10 +40,8 @@ import { edgeFrom, gateFrom, gateJson } from "./plan.js";
 import { taskFrom, taskJson } from "./task.js";
 import { troubleFrom } from "./trouble.js";
 
-/** The version of the stored form this DevHub writes; every older one is `../old/`'s to turn into it. */
-export const TASKS_FILE_VERSION = 11;
+export const TASKS_FILE_VERSION = 12;
 
-/** `file` as it is written: its version first, the ledger under `standings`, a list with nothing in it left out. */
 export function tasksJson(file: TasksFile): Record<string, unknown> {
   const {
     tasks,
@@ -72,7 +69,7 @@ export function tasksJson(file: TasksFile): Record<string, unknown> {
     ...rest,
     tasks: tasks.map(taskJson),
     gates: gates.map(gateJson),
-    edges: edges.map(edgeJson),
+    edges,
     escalations: escalations.map(raisedOnJson),
     ...Object.fromEntries(
       Object.entries(lists).filter(([, list]) => list.length > 0),
@@ -80,7 +77,6 @@ export function tasksJson(file: TasksFile): Record<string, unknown> {
   };
 }
 
-/** The ids of a list of the file; refused when one is there twice. */
 function idsOnce<Id>(
   what: string,
   list: readonly { readonly id: Id }[],
@@ -91,7 +87,6 @@ function idsOnce<Id>(
   return ids;
 }
 
-/** A file read back: refused whole, as the corrupt file it is, or accepted whole. */
 export function tasksFromJson(value: unknown): TasksFile {
   if (!isRecord(value)) refuse("the tasks file is not a JSON object.");
   if (value["version"] !== TASKS_FILE_VERSION)
@@ -101,21 +96,21 @@ export function tasksFromJson(value: unknown): TasksFile {
   if (!Array.isArray(value["tasks"]) || !Array.isArray(value["escalations"]))
     refuse("the tasks file has no list of tasks and escalations.");
   const tasks = value["tasks"].map(taskFrom);
-  const seen = new Map<number, TaskId>();
+  const seen = new Map<number, Task>();
   for (const one of tasks) {
     if (one.priority === undefined) continue;
     const other = seen.get(one.priority);
     if (other !== undefined)
       refuse(
-        `tasks ${taskMark(other)} and ${taskMark(one.id)} are open with one priority, ${String(one.priority)}.`,
+        `tasks ${taskMark(other.number)} and ${taskMark(one.number)} are open with one priority, ${String(one.priority)}.`,
       );
-    seen.set(one.priority, one.id);
+    seen.set(one.priority, one);
   }
   const escalations = value["escalations"].map((one: unknown, at: number) =>
     escalationFrom(one, `escalation ${String(at + 1)}`),
   );
   const taskIds = idsOnce("tasks", tasks);
-  const escalationIds = idsOnce("escalations", escalations);
+  idsOnce("escalations", escalations);
   // A trouble that does not read refuses the file: one left out would
   // let a task its blocking report holds go.
   const troubles = (() => {
@@ -132,27 +127,8 @@ export function tasksFromJson(value: unknown): TasksFile {
       return read;
     });
   })();
-  const troubleIds = idsOnce("troubles", troubles);
-  // Every escalation is on a task (`escalationFrom` refuses one on none:
-  // version 7's are converted, `migrateTasksV7`); a closed one may name a
-  // task no longer held. What the board held apart before version 7 is
-  // not here (`migrateTasksV6`).
-  if (value["pastAlarms"] !== undefined)
-    refuse(
-      "the tasks file has `pastAlarms`, which version 7 keeps as escalations: a file of an older DevHub is converted when it is read.",
-    );
-  if (Array.isArray(value["standings"]))
-    for (const row of value["standings"])
-      if (
-        isRecord(row) &&
-        (row["board"] !== undefined ||
-          row["answered"] !== undefined ||
-          row["note"] !== undefined)
-      )
-        refuse(
-          `a row of the ledger is on the person's board (${JSON.stringify(row)}), which version 7 keeps as an escalation: a file of an older DevHub is converted when it is read.`,
-        );
-  const orchestrator = agentIdWritten(value["orchestratorAgentId"]);
+  idsOnce("troubles", troubles);
+  const orchestrator = readId<AgentId>(value["orchestratorAgentId"]);
   if (value["orchestratorAgentId"] !== undefined && orchestrator === undefined)
     refuse("the tasks file's orchestrator is not an agent id.");
   const reviewedAt = finiteNumber(value["reviewedAt"]);
@@ -185,12 +161,14 @@ export function tasksFromJson(value: unknown): TasksFile {
       );
     if (!edges.some((kept) => sameEdge(kept, edge))) edges.push(edge);
   }
+  const next = asRecord(value["nextNumbers"]);
   return {
-    nextTask: nextNumber(value["nextTask"], Math.max(0, ...taskIds)),
-    nextEscalation: nextNumber(
-      value["nextEscalation"],
-      Math.max(0, ...escalationIds),
-    ),
+    nextNumbers: {
+      task: nextNumber(next?.["task"], tasks.map(numberOf)),
+      escalation: nextNumber(next?.["escalation"], escalations.map(numberOf)),
+      trouble: nextNumber(next?.["trouble"], troubles.map(numberOf)),
+      gate: nextNumber(next?.["gate"], gates.map(numberOf)),
+    },
     ...(orchestrator === undefined
       ? {}
       : { orchestratorAgentId: orchestrator }),
@@ -201,9 +179,7 @@ export function tasksFromJson(value: unknown): TasksFile {
     tasks,
     escalations,
     troubles,
-    nextTrouble: nextNumber(value["nextTrouble"], Math.max(0, ...troubleIds)),
     gates,
-    nextGate: nextNumber(value["nextGate"], Math.max(0, ...gateIds)),
     edges,
     emptiedGates: emptiedFrom(value["emptiedGates"]),
     issueDependencies: (() => {
@@ -237,11 +213,14 @@ export function tasksFromJson(value: unknown): TasksFile {
   };
 }
 
+const numberOf = (one: { readonly number: number }): number => one.number;
+
 /**
- * The counter of a row of numbers: `value`, or the first free one where what
- * is written is no number past the `highest` in use.
+ * The number the next of a kind takes: `value`, or the first free one where
+ * what is written is no number past every one `held`.
  */
-export function nextNumber(value: unknown, highest: number): number {
+export function nextNumber(value: unknown, held: readonly number[]): number {
+  const highest = Math.max(0, ...held);
   return isWhole(value, highest + 1) ? value : highest + 1;
 }
 
@@ -269,21 +248,26 @@ function unreadFrom(value: unknown): UnreadRecord[] {
   );
 }
 
-/** `emptiedGates`, read back; an entry that does not read is left out. */
 function emptiedFrom(value: unknown): EmptiedGate[] {
   if (!Array.isArray(value)) return [];
   return (value as unknown[])
-    .flatMap((one): EmptiedGate[] =>
-      isRecord(one) && isNumbered(one["gate"]) && typeof one["at"] === "number"
+    .flatMap((one): EmptiedGate[] => {
+      if (!isRecord(one)) return [];
+      const gateId = readId<GateId>(one["gateId"]);
+      const { number } = one;
+      return gateId !== undefined &&
+        isNumbered(number) &&
+        typeof one["at"] === "number"
         ? [
             {
-              gate: gateId(one["gate"]),
+              gateId,
+              number: number as GateNumber,
               words: typeof one["words"] === "string" ? one["words"] : "",
               at: one["at"],
               ...(typeof one["how"] === "string" ? { how: one["how"] } : {}),
             },
           ]
-        : [],
-    )
+        : [];
+    })
     .slice(-EMPTIED_GATES_MAX);
 }

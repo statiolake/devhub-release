@@ -1,16 +1,7 @@
 #!/usr/bin/env python3
-"""What DevHub says about itself, and which build this is.
-
-`apps/desktop/product.json` holds what DevHub is called, its bundle
-identifier, the oldest macOS it runs on, and the version, URL and
-sha256 of every binary the app build bundles (`fetch-binaries.mjs`). The app
-reads it from `APP_ROOT/product.json` (`src/main/product.ts`): in a checkout that is this file as it is; the
-packaged app gets it with the one field only a build can state, written by
-`scripts/package-nightly.py` through `packaged_product()`:
-
-    commit    the DevHub commit the bundle was built from
-
-A source run states no commit, and `devhub --version` says so.
+"""What DevHub says about itself, and which build this is. The packaged app's `product.json` has one
+field that only a build can state, `commit`: a source run states none, and `devhub --version`
+says so.
 
     scripts/product_metadata.py            print the packaged product.json
 """
@@ -30,19 +21,18 @@ DESKTOP_DIR = REPO_ROOT / "apps" / "desktop"
 PRODUCT_FILE = DESKTOP_DIR / "product.json"
 PRODUCT = json.loads(PRODUCT_FILE.read_text())
 
-# The oldest macOS every program DevHub builds runs on: Electron's own minimum
-# (`apps/desktop/scripts/build-native.mjs` reads the same).
+# What every program DevHub builds is built for: the `LSMinimumSystemVersion` of
+# the pinned Electron. Not what DevHub is offered for: that is a later one, the
+# macOS it is built and tested on (`distribution/INSTALL.md`).
 DARWIN_MINIMUM_VERSION = PRODUCT["darwinMinimumVersion"]
 
-# Every `<os>-<arch>` DevHub is built for, and those of them it reaches over
-# SSH: rg is bundled for each, so its pins are the list
+# rg is bundled for every target DevHub is built for, so its pins are the list
 # (`apps/desktop/scripts/targets.mjs` reads the same).
 TARGETS = tuple(PRODUCT["rgDownloadUrls"])
 HOST_TARGETS = tuple(target for target in TARGETS if target.startswith("linux-"))
 
 
 def host_target() -> str:
-	"""The target this machine is, `<os>-<arch>` as `TARGETS` names them."""
 	os_name = {"darwin": "darwin", "linux": "linux"}.get(platform.system().lower())
 	arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64"}.get(platform.machine())
 	if os_name is None or arch is None:
@@ -51,8 +41,7 @@ def host_target() -> str:
 
 
 def npm_electron(desktop: Path) -> Path:
-	"""npm's Electron for the `apps/desktop` at `desktop`: the program `scripts/electron-path.sh`
-	there names, which downloads it the first time."""
+	"""Asking for it downloads npm's Electron the first time."""
 	return Path(
 		subprocess.run(
 			[str(desktop / "scripts" / "electron-path.sh")],
@@ -64,14 +53,12 @@ def npm_electron(desktop: Path) -> Path:
 
 
 def devhub_cache(name: str) -> Path:
-	"""What DevHub's builds keep of `name` on this machine: `$XDG_CACHE_HOME/devhub/<name>`,
-	else `~/.cache/devhub/<name>`."""
 	base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
 	return Path(base) / "devhub" / name
 
 
 def pinned_clone(repository: str, tag: str, commit: str, into: Path) -> Path:
-	"""`repository` at `tag`, which upstream may move: refused unless it is still `commit`."""
+	"""Upstream may move a tag."""
 	subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--branch", tag, repository, str(into)], check=True)
 	head = head_of(into)
 	if head != commit:
@@ -89,22 +76,17 @@ def head_of(tree: Path) -> str:
 
 
 def devhub_commit() -> str:
-	"""The DevHub commit this build is being made from.
-
-	A checkout with no commits at all is the only way this fails, and it fails
-	loudly: a build that cannot say which source it came from is not one worth
-	shipping.
+	"""Fails only in a checkout with no commits at all: a build that cannot say
+	which source it came from is not one worth shipping.
 	"""
 	return head_of(REPO_ROOT)
 
 
 def devhub_version() -> str:
-	"""Which DevHub this is, as `apps/desktop/package.json` states it, once."""
 	return json.loads((DESKTOP_DIR / "package.json").read_text())["version"]
 
 
 def packaged_product() -> dict[str, object]:
-	"""The packaged app's product.json: the static file and the commit."""
 	return {**PRODUCT, "commit": devhub_commit()}
 
 

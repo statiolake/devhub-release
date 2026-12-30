@@ -23,7 +23,6 @@ import {
   type ReactNode,
 } from "react";
 
-/** Where a published value is read, and how its changes are heard. */
 export interface PublishedSource<T> {
   readonly get: () => T;
   readonly subscribe: (heard: () => void) => () => void;
@@ -39,12 +38,10 @@ export class ValueStore<T> implements PublishedSource<T> {
 
   readonly get = (): T => this.#value;
 
-  /** The value being drawn: read by what draws after it in the same pass. */
   set(value: T): void {
     this.#value = value;
   }
 
-  /** The value is committed: every reader compares what it reads. */
   publish(): void {
     this.#listeners.tell();
   }
@@ -65,7 +62,7 @@ export function usePublishedStore<T>(value: T): ValueStore<T> {
 const NO_SUBSCRIPTION = () => () => undefined;
 
 export interface PublishedContext<T> {
-  /** What it is read from: a provider's own store, or a source made elsewhere. */
+  /** What `useValue` reads: a provider's own store, or a source made elsewhere. */
   readonly Context: Context<PublishedSource<T> | undefined>;
   readonly Provider: (props: {
     readonly value: T;

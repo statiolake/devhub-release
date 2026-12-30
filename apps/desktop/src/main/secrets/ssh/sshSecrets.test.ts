@@ -2,6 +2,7 @@ import { anAgentId, aWorkspaceId } from "../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
 	AGENT,
+	type Fake,
 	KEY_FILE,
 	knownLine,
 	listing,
@@ -19,9 +20,8 @@ import {
 	socketOf,
 } from "./sshSecrets.testKit.js";
 import { chooseAgentDirectory } from "./sshSecrets.js";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { type HeldKey } from "./sshKeys.js";
 import { WireWriter } from "./sshWire.js";
 import type { CredentialQuestion } from "../credentials.js";
@@ -31,8 +31,20 @@ import { PASSPHRASE_NAMESPACE } from "../../../model/secretRef.js";
 import { AGENT_FAILURE, SIGN_REQUEST, SIGN_RESPONSE } from "./sshAgent.js";
 import { sha256Hex } from "../../../model/sha256.js";
 import { hostKey, writeKey } from "./sshKeys.testKit.js";
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
 tidyAfterEach();
+
+/** `then` happens while `ref` is read from the store. */
+function whenRead(fake: Fake, ref: string, then: () => void): void {
+	const value = fake.store[ref];
+	Object.defineProperty(fake.store, ref, {
+		get: () => {
+			then();
+			return value;
+		},
+	});
+}
 
 describe("the askpass", () => {
 	it("answers DevHub's own ssh with the matched password, asking nobody", async () => {
@@ -106,8 +118,7 @@ describe("the askpass", () => {
 		// One row, the typed one, and the refusal; who asks and which host.
 		expect(question!.rows.map((row) => row.word)).toEqual(["1", "deny"]);
 		expect(question!.card.input?.remember).toContain("ssh://build.example.com");
-		// Not offered where a login already matches: a second one would
-		// leave DevHub's own ssh with two to choose from.
+		// Not offered where a login already matches (`docs/secrets.md`).
 		await fake.ssh.askpass("alice@build.example.com's password: ", AGENT);
 		expect(fake.questions.at(-1)!.card.input?.remember).toBeUndefined();
 		expect(question!.question).toContain("「build.example.com」");
@@ -226,7 +237,7 @@ describe("the askpass", () => {
 	});
 
 	it("opens a key with the passphrase the person types, holds it, and still answers ssh nothing", async () => {
-		const home = mkdtempSync(join(tmpdir(), "devhub-ssh-home-"));
+		const home = makeTempDir("devhub-ssh-home-");
 		const path = join(home, "id_ed25519");
 		writeKey(path, "laptop", PASSPHRASE);
 		let typed = "wrong-for-tests";
@@ -354,6 +365,28 @@ describe("the askpass", () => {
 		}
 		expect(fake.questions).toEqual([]);
 		expect(fake.resolved).toEqual([]);
+	});
+
+	it("hands out no password when the grant went while it was read", async () => {
+		const fake = setup();
+		whenRead(fake, "devhub://web/build", () => (fake.grants = []));
+		const said = await refusal(
+			fake.ssh.askpass("alice@build.example.com's password: ", AGENT),
+		);
+		expect(fake.resolved).toEqual(["devhub://web/build"]);
+		expect(said).not.toContain(VALUE);
+	});
+
+	it("does not ask for the passphrase of a key whose path ssh may have cut", async () => {
+		const fake = setup({ remembers: true });
+		const said = await refusal(
+			fake.ssh.askpass(
+				`Enter passphrase for key '/${"k".repeat(99)}': `,
+				AGENT,
+			),
+		);
+		expect(said).toContain("途中で切れている");
+		expect(fake.questions).toEqual([]);
 	});
 
 	it("never remembers a password's approval, whatever remember_until_quit says", async () => {
@@ -576,6 +609,23 @@ describe("an Agent's remembered signature", () => {
 	});
 });
 
+describe("a signature", () => {
+	it.each([
+		["the grant", (fake: Fake) => (fake.grants = [])],
+		["the key's entry", (fake: Fake) => (fake.keys = [])],
+	])("is not made when %s went while the key was read", async (_what, go) => {
+		const fake = setup();
+		fake.keys = [{ key: "devhub://ssh/deploy" }];
+		const one = await session(socketOf(fake));
+		const [listed] = await one.list();
+		whenRead(fake, "devhub://ssh/deploy", () => go(fake));
+		expect(await one.sign(listed!.blob, Buffer.from("x"))).toBe(AGENT_FAILURE);
+		one.close();
+		expect(fake.questions).toHaveLength(1);
+		expect(fake.resolved).toHaveLength(2);
+	});
+});
+
 describe("the person's own agent behind an Agent's socket (record 14)", () => {
 	function withAgent(options: Parameters<typeof setup>[0] = {}) {
 		const host = hostKey();
@@ -734,7 +784,8 @@ describe("who connected (record 11)", () => {
 	it("asks every time, and says so, when who connected cannot be told", async () => {
 		const host = hostKey();
 		const fake = setup({
-			rememberUntilQuit: ["devhub://ssh"],
+			answer: (question) =>
+				question.rows.some((row) => row.word === "2") ? "2" : "1",
 			knownHosts: knownLine("build.example.com", host),
 		});
 		fake.keys = [{ key: "devhub://ssh/deploy" }];
@@ -826,7 +877,7 @@ describe("DevHub's agent and the grant", () => {
 	});
 
 	it("holds a key file that has a passphrase, for DevHub's own ssh too", async () => {
-		const home = mkdtempSync(join(tmpdir(), "devhub-ssh-home-"));
+		const home = makeTempDir("devhub-ssh-home-");
 		const fake = setup({ home });
 		writeKey(join(home, "id_ed25519"), "laptop");
 		fake.keys = [{ file: "~/id_ed25519", passphrase: "devhub://ssh/key-pass" }];

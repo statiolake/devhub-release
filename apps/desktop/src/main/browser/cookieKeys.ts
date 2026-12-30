@@ -1,19 +1,10 @@
 /**
- * The keys Chrome and Edge encrypt cookies and saved passwords with, from where each keeps it
- * (`docs/browser.md`, "Importing cookies and passwords from Chrome or
- * Edge"):
+ * The keys Chrome and Edge encrypt cookies and saved passwords with, from where
+ * each keeps them (`docs/browser.md`, "Importing cookies and passwords from
+ * Chrome or Edge").
  *
- * - **macOS**: the Keychain's `<name> Safe Storage` password (account
- *   `<name>`), read with `/usr/bin/security`. macOS asks the person
- *   whether DevHub may read it; a refusal is said as one.
- * - **Linux**: `v10` is the fixed `peanuts` (Chromium's basic store).
- *   `v11` is the keyring's `<name> Safe Storage`: the Secret Service
- *   (GNOME Keyring, KeePassXC …) through `secret-tool`, else KWallet
- *   through `kwallet-query`, in the wallet KWallet names for network
- *   passwords. What neither gave is said, by which tool and why.
- *
- * A password comes back on the tool's standard output and nowhere else:
- * never in an argument, a file or a log.
+ * A password comes back on the tool's standard output and nowhere else: never
+ * in an argument, a file or a log.
  */
 
 import { PROMPT_WAIT_MS } from "../secrets/promptWait.js";
@@ -33,10 +24,10 @@ import {
 } from "./cookieCrypto.js";
 import { Refusal } from "../../model/refusal.js";
 import { SECURITY } from "../secrets/secretStore.js";
+import { succeeded } from "../../model/endedWords.js";
 
-/** A tool's answer: its exit (`code` null: it was stopped, by the timeout), and what it wrote. */
+/** `code` null: it was stopped, by the timeout. */
 export interface ToolResult extends Pick<ExecResult, "code" | "stdout"> {
-	/** The tool is not installed. */
 	readonly missing: boolean;
 }
 
@@ -63,14 +54,13 @@ export const runTool: RunTool = async (file, args) => {
 	}
 };
 
-/** The keys, and what the person is told about a key that could not be had. */
 export interface ObtainedKeys {
 	readonly keys: CookieKeys;
 	/** Why `v11` has only the empty password's key (Linux), in the person's words. */
 	readonly keyringProblem?: string;
 }
 
-/** A key the import cannot go on without: said, in the person's words. */
+/** The import cannot go on without it. */
 export class KeyUnavailable extends Refusal {}
 
 export async function cookieKeys(
@@ -88,7 +78,7 @@ export async function cookieKeys(
 			"-s",
 			service,
 		]);
-		if (answer.code !== 0 || answer.stdout.length === 0) {
+		if (!succeeded(answer) || answer.stdout.length === 0) {
 			throw new KeyUnavailable(
 				answer.code === ITEM_NOT_FOUND
 					? `キーチェーンに「${service}」がありません。${browser.label} を一度起動してから、もう一度実行してください。`
@@ -104,6 +94,8 @@ export async function cookieKeys(
 			},
 		};
 	}
+	// Chromium once encrypted with an empty password, when KWallet answered
+	// nothing: tried after the others.
 	const empty = chromiumKey("", LINUX_ITERATIONS);
 	const v10 = [chromiumKey("peanuts", LINUX_ITERATIONS), empty];
 	const found = await linuxKeyringPassword(browser, run);
@@ -115,7 +107,6 @@ export async function cookieKeys(
 	};
 }
 
-/** The keyring's password, or why there is none. */
 async function linuxKeyringPassword(
 	browser: ChromiumBrowser,
 	run: RunTool,
@@ -155,7 +146,7 @@ async function linuxKeyringPassword(
 	if (!answer.missing) {
 		const text = withoutNewline(answer.stdout);
 		if (
-			answer.code === 0 &&
+			succeeded(answer) &&
 			text.length > 0 &&
 			!text.toString("utf8").toLowerCase().startsWith("failed to read")
 		) {
@@ -178,14 +169,14 @@ async function networkWallet(run: RunTool): Promise<string> {
 			"org.kde.KWallet.networkWallet",
 		]);
 		const name = answer.stdout.toString("utf8").trim();
-		if (answer.code === 0 && name !== "") return name;
+		if (succeeded(answer) && name !== "") return name;
 	}
 	return "kdewallet";
 }
 
 /**
- * The secret of the item labelled `label` in `secret-tool search`'s
- * output: blocks of `key = value` lines, each item's under its path.
+ * From `secret-tool search`'s output: blocks of `key = value` lines, each
+ * item's under its path.
  */
 export function secretOfLabel(
 	output: Buffer,

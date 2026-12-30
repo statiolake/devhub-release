@@ -1,5 +1,3 @@
-/** The hours the Orchestrator goes off in (`[orchestrator.auto_off]`). */
-
 import type { OrchestratorConfig } from "./configTables/orchestrator.js";
 
 /** `HH:MM`'s minute of the day; undefined when it is not one. */
@@ -14,23 +12,19 @@ interface OffHours {
   readonly until: number;
 }
 
-/** Whether the local minute of the day `minute` is in the hours. */
 function inWindow(minute: number, { from, until }: OffHours): boolean {
   return from <= until
     ? minute >= from && minute < until
     : minute >= from || minute < until;
 }
 
-/** Whether the hour `at` is in begins in the window. */
 const hourInWindow = (at: Date, hours: OffHours): boolean =>
   inWindow(at.getHours() * 60, hours);
 
 /**
- * The switch due by `now`: the hour on the hour it is in, when that hour
- * and `now` are both in the window — the switch to make now if it was not
- * made (on time, late, or at a wake inside the window after a missed hour).
- * Undefined outside the window, before its first hour (20:30 with from =
- * 20:30), disabled or malformed.
+ * The switch due by `now`: the hour on the hour it is in, when that hour and
+ * `now` are both in the window (`docs/orchestrator.md`, "Off by itself at
+ * night"). 20:30 with from = 20:30 has none yet.
  */
 export function autoOffDue(
   config: OrchestratorConfig["auto_off"],
@@ -46,7 +40,6 @@ export function autoOffDue(
   return date.getTime();
 }
 
-/** The next hour on the hour after `now` that is in the window. */
 export function nextAutoOffAt(
   config: OrchestratorConfig["auto_off"],
   now: number,
@@ -63,7 +56,6 @@ export function nextAutoOffAt(
   return undefined;
 }
 
-/** The hours it is off in; none when it is not on, or a time does not read. */
 function hoursOf(config: OrchestratorConfig["auto_off"]): OffHours | undefined {
   const from = clockMinutes(config.from);
   const until = clockMinutes(config.until);

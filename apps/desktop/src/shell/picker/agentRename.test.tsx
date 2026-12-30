@@ -1,17 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * Renaming an Agent: a picker, like every other question.
- *
- * What is checked here is the keyboard, which is what the picker is for: the
- * field starts with the name the Agent has, Return takes the row that means
- * "what I typed", Escape cancels, and an empty field offers no row at all,
- * which is how an empty name is refused.
- *
- * The picker page's projection arrives after the first render, always, so the
- * transport here answers late the way the real one does.
- */
-
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -27,17 +15,10 @@ import { PickerProvider } from "./PickerContext";
 import { AgentRename } from "./AgentRename";
 import {
   AGENT_ID,
-  agentWire,
   installBridge,
-  snapshotOf,
+  snapshotWith,
   updated,
 } from "./sheet.fixture";
-
-function snapshotWith(control: "idle" | "running" | "gone") {
-  return snapshotOf(
-    control === "gone" ? [] : [agentWire({ close: { kind: control } })],
-  );
-}
 
 function mount(
   snapshot: AppSnapshotWire,
@@ -53,7 +34,7 @@ function mount(
   return dispatch;
 }
 
-/** The picker's one field, once the projection has put the sheet on screen. */
+/** The dialog's field, once the projection has put it on screen. */
 async function field(): Promise<HTMLElement> {
   return await waitFor(() =>
     screen.getByRole("textbox", { name: "エージェント名" }),
@@ -68,7 +49,7 @@ describe("renaming an Agent", () => {
     expect(await field()).toHaveValue("claude 1");
   });
 
-  it("renames on Return, the way every other picker chooses a row", async () => {
+  it("renames on Return", async () => {
     const onDismiss = vi.fn();
     const dispatch = mount(snapshotWith("idle"), onDismiss);
     const input = await field();
@@ -78,7 +59,7 @@ describe("renaming an Agent", () => {
 
     await waitFor(() => {
       expect(dispatch).toHaveBeenCalledWith({
-        type: "rename_agent",
+        kind: "rename_agent",
         agentId: AGENT_ID,
         name: "reviewer",
       });
@@ -98,18 +79,12 @@ describe("renaming an Agent", () => {
     expect(dispatch).not.toHaveBeenCalled();
   });
 
-  /**
-   * An empty field is not a name, and the picker says so by having no row to
-   * take — which is the same refusal the disabled button was, in the vocabulary
-   * this control already has.
-   */
-  it("offers nothing to take while the field is empty", async () => {
+  it("renames nothing while the field is empty", async () => {
     const onDismiss = vi.fn();
     const dispatch = mount(snapshotWith("idle"), onDismiss);
     const input = await field();
 
     fireEvent.change(input, { target: { value: "" } });
-    expect(screen.queryByRole("option")).not.toBeInTheDocument();
 
     fireEvent.keyDown(input, { key: "Enter" });
     expect(dispatch).not.toHaveBeenCalled();
@@ -135,8 +110,6 @@ describe("renaming an Agent", () => {
       ).toBeInTheDocument();
     });
     expect(onDismiss).not.toHaveBeenCalled();
-    // Re-asked, not left locked on the row it took: the field is answering
-    // again and still holds what was typed.
     expect(await field()).toHaveValue("reviewer");
   });
 
@@ -174,11 +147,6 @@ describe("renaming an Agent", () => {
     });
   });
 
-  /**
-   * The projection is in flight when the sheet mounts. "I have not been told"
-   * is not "the Agent is gone", and reading them as one thing would close the
-   * sheet on the frame it opens.
-   */
   it("does not dismiss before the projection has arrived", () => {
     const onDismiss = vi.fn();
     mount(snapshotWith("gone"), onDismiss);

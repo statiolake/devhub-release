@@ -22,8 +22,6 @@ Host build
   });
 
   it("gives every alias on one Host line the block's settings", () => {
-    // OpenSSH's own rule, and the reason this is two rows rather than one row
-    // called "build staging".
     const contents = parseSshConfig(`
 Host build staging
   HostName shared.example.com
@@ -35,8 +33,6 @@ Host build staging
   });
 
   it("leaves out patterns, which are settings rather than machines", () => {
-    // `Host *` is settings for everything and `!build` is a subtraction from a
-    // pattern. Neither is somewhere a person can connect to.
     expect(
       aliases(
         parseSshConfig(`
@@ -101,8 +97,6 @@ Host staging
   });
 
   it("collects Include patterns without looking for them", () => {
-    // Resolving them is the caller's, which is what keeps this a rule about a
-    // string rather than a rule about a disk.
     const contents = parseSshConfig(`
 Include ~/.ssh/config.d/*.conf work/hosts
 Include "~/.ssh/my configs/*"
@@ -116,8 +110,6 @@ Host build
   });
 
   it("ignores every keyword it does not need", () => {
-    // Half-understanding `Match` would mean quietly offering the wrong
-    // machine, which is worse than offering a name that turns out not to work.
     const contents = parseSshConfig(`
 Match host build exec "true"
   User root
@@ -134,8 +126,6 @@ Host api
 
 describe("hosts across a config and everything it includes", () => {
   it("reads in order, and the first mention of an alias wins", () => {
-    // OpenSSH's precedence, and the reason an `Include` at the top of a config
-    // beats what follows it — which is where people put it.
     const included = parseSshConfig(`
 Host build
   HostName included.example.com

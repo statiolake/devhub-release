@@ -1,66 +1,61 @@
 /**
- * A folder DevHub follows: what every watch of one is made of (a checkout's
- * git directory, the folders of the Editor's files and of the file tree, the
- * person's settings files; in the extension host, the tree a language server
- * is told of, `extensionHost/lsp/rootWatcher.ts`, which is why this imports
- * nothing but Node's own).
+ * A folder DevHub follows. The extension host does so with this too
+ * (`extensionHost/lsp/rootWatcher.ts`), which is why this imports nothing of
+ * main's.
  *
  * `Following` is the rule, whatever the watch is made of (`fs.watch` here, a
  * poll on another machine):
- *
  * - One that ends is begun again by itself, after a pause that grows from
  *   `FIRST_PAUSE_MS` to `LAST_PAUSE_MS`, for as long as it is wanted.
- * - What happened while nothing followed it was missed, so everything is
- *   read anew (`anew`): when it ends, and when it is followed again. While
- *   it cannot be, it is read anew at each try, about once a minute.
+ * - What happened while nothing followed it was missed, so everything is read
+ *   anew (`anew`): when it ends, at each try while it cannot be followed, and
+ *   when it is followed again.
  * - One that still cannot be followed after `SAID_AFTER` tries is said
- *   (`trouble`), until it is followed again. A folder that is not there is
- *   not: whoever reads it finds it gone and says so in its own words.
+ *   (`trouble`), until it is followed again. A folder that is not there is not:
+ *   whoever reads it finds it gone and says so in its own words.
  *
- * `followFolder` is a folder on this machine. Node says very little of a
- * watch that no longer sees anything: a folder removed or replaced ends in
- * a `rename` naming the folder itself, one whose parent was replaced in
- * nothing at all, and neither is an `error`. So which folder is watched is
- * remembered, and compared with the one at its path: when it names itself,
- * and every `LOOK_MS`.
+ * Node says very little of a watch that no longer sees anything: a folder
+ * removed or replaced ends in a `rename` naming the folder itself, one whose
+ * parent was replaced in nothing at all, and neither is an `error`. So
+ * `followFolder` remembers which folder is watched, and compares it with the
+ * one at its path: when it names itself, and every `LOOK_MS`.
  */
 
 import { meansAbsent } from "../../model/meansAbsent.js";
+import { isDenied } from "../../model/isMissing.js";
 import {
 	statSync,
 	watch,
 	type BigIntStats,
 	type FSWatcher,
+	type Stats,
 	type WatchEventType,
 } from "node:fs";
-import { stat } from "node:fs/promises";
-import { basename } from "node:path";
+import { lstat, readdir, stat } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { failureStack, failureText } from "../../model/failure.js";
+import { Listeners } from "../../model/listeners.js";
 import { REREAD_EVERY_MS } from "../../model/unfollowedWords.js";
 
 export const FIRST_PAUSE_MS = 250;
 export const LAST_PAUSE_MS = REREAD_EVERY_MS;
-/** Tries that failed in a row before it is said: about two seconds. */
 export const SAID_AFTER = 4;
-/** How often each followed folder is compared with the one at its path. */
 export const LOOK_MS = 10_000;
-/** How long a disk may take to say what is at a path. */
 const ANSWER_MS = 5_000;
 
 /** Why a folder is not followed; `undefined`: it is again, or no longer has to be. */
 export type FollowFailed = (failure: unknown) => void;
 
-/** A watch at work, however a machine follows the folder. */
 export interface FolderWatch {
 	close(): void;
 }
 
 export interface FollowingPorts {
-	/** What is followed, for the log. */
+	/** For the log. */
 	readonly what: string;
 	/** Follow it (again); the watch it answers with says its own end with `lost`. */
 	begin(): Promise<FolderWatch>;
-	/** What happened was missed: read everything. */
+	/** What happened was missed. */
 	anew(): void;
 	trouble: FollowFailed;
 	/** Whether why it cannot be followed is said already (a machine that does not answer). */
@@ -77,7 +72,7 @@ export class Following {
 	/** Asked for `again` while a try was under way: that try may be too early. */
 	#onceMore = false;
 	#closed = false;
-	/** The failure `trouble` was last told, in words. */
+	/** In words. */
 	#said: string | undefined;
 
 	constructor(ports: FollowingPorts) {
@@ -103,7 +98,6 @@ export class Following {
 		this.#ports.anew();
 	}
 
-	/** It could not be followed. */
 	failed(failure: unknown): void {
 		if (this.#closed) return;
 		this.#wait(failure);
@@ -185,7 +179,6 @@ export function goneFailure(folder: string, message = "does not exist"): Error {
 	return Object.assign(new Error(`${folder} ${message}`), { code: "ENOENT" });
 }
 
-/** Whether `failure` says that the folder is not there, or no longer the one that was watched. */
 export function isGone(failure: unknown): boolean {
 	return meansAbsent(failure);
 }
@@ -196,27 +189,33 @@ export interface FollowFolder {
 	readonly recursive?: boolean;
 	/** Where the folder is now, asked before each new beginning; `folder` without it. */
 	where?(): Promise<string>;
-	/** Something in it changed: the entry's name, when the platform says it. */
+	/** The entry's name, when the platform says it. */
 	changed(name: string | null): void;
 	anew(): void;
 	trouble: FollowFailed;
 }
 
 /**
- * Follow `asked.folder`, on this machine, from now on: what changes after
- * this returns is told. The first look asks the disk on main's own thread,
- * so a folder of a disk that may not answer is read before it is followed;
- * each later one is asked for on another thread first.
+ * What changes after this returns is told, or read anew (`interrupted`). The
+ * first look asks the disk on main's own thread, so a folder of a disk that may
+ * not answer is read before it is followed; each later one is asked for on
+ * another thread first.
  */
 export function followFolder(asked: FollowFolder): FolderWatch {
 	let folder = asked.folder;
 	let disk = folder;
+	let closed = false;
 	const watched = (): FolderWatch => {
 		const held = watchFolder({
 			folder,
 			recursive: asked.recursive ?? false,
 			looked: true,
 			changed: asked.changed,
+			missed: (since) => {
+				void anyChange(folder, since, asked.recursive ?? false).then((any) => {
+					if (any && !closed) asked.anew();
+				});
+			},
 			ended: (failure) => {
 				following.lost(failure);
 			},
@@ -240,7 +239,12 @@ export function followFolder(asked: FollowFolder): FolderWatch {
 	} catch (failure: unknown) {
 		following.failed(failure);
 	}
-	return following;
+	return {
+		close: () => {
+			closed = true;
+			following.close();
+		},
+	};
 }
 
 export interface WatchFolder {
@@ -251,13 +255,15 @@ export interface WatchFolder {
 	 * one whose parent is watched too: that says when it is replaced.
 	 */
 	readonly looked: boolean;
-	/** Something in it changed: the entry's name, when the platform says it, and whether it came or went. */
+	/** The entry's name, when the platform says it, and whether it came or went. */
 	changed(name: string | null, event: WatchEventType): void;
+	/** What another watch's coming or going may have lost of it from `since` on (epoch milliseconds, `interrupted`): look for it. */
+	missed(since: number): void;
 	/** It sees nothing any more: said once, and the watch is still to be closed. */
 	ended(failure: unknown): void;
 }
 
-/** One watch of a folder on this machine, which says when it no longer sees anything. Throws when there is none to have. */
+/** Throws when there is no such folder to watch. */
 export function watchFolder(
 	asked: WatchFolder,
 ): FolderWatch & { readonly disk: string } {
@@ -289,9 +295,15 @@ export function watchFolder(
 	);
 	watcher.on("error", one.ended);
 	if (asked.looked) follow(one);
+	const begun = interrupted();
+	const noLongerAtWork = atWork.add((since) => {
+		asked.missed(Math.max(since, begun));
+	});
 	return {
 		disk: one.disk,
 		close: () => {
+			noLongerAtWork();
+			interrupted();
 			over = true;
 			unfollow(one);
 			watcher.close();
@@ -299,7 +311,94 @@ export function watchFolder(
 	};
 }
 
-/** A folder that is watched, and which one it was when its watch began. */
+const atWork = new Listeners<(since: number) => void>();
+/**
+ * How long after the last watch began or ended each looks for what it was not
+ * told.
+ */
+export const INTERRUPTED_MS = 1_000;
+/** How long the system holds an event before it tells it (libuv's `latency`), rounded up. */
+const HELD_MS = 100;
+/** Since when changes may not have been told, while that is so. */
+let untoldSince: number | undefined;
+let lookAgain: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * A watch began or ends now, the time it answers. On macOS that interrupts
+ * every other: libuv keeps one FSEvents stream for all of a thread's, and for
+ * each that comes or goes it throws that stream away, with the events it
+ * holds, and makes another that tells what happens from then on, on a thread
+ * of its own and after `fs.watch` has returned (`uv__fsevents_reschedule`).
+ * So once it has had the time to, each looks for what it was not told of.
+ */
+function interrupted(): number {
+	const now = Date.now();
+	if (process.platform !== "darwin") return now;
+	untoldSince ??= now - HELD_MS;
+	if (lookAgain !== undefined) clearTimeout(lookAgain);
+	lookAgain = setTimeout(() => {
+		const since = untoldSince ?? now;
+		untoldSince = undefined;
+		lookAgain = undefined;
+		atWork.tell(since);
+	}, INTERRUPTED_MS);
+	lookAgain.unref();
+	return now;
+}
+
+interface ChangedEntry {
+	readonly path: string;
+	readonly stats: Stats;
+}
+
+/**
+ * `folder` and what is in it, under each folder there that `enters` too, as
+ * far as it changed since `since`: a file written, put there or given
+ * another mode, a folder an entry came to or went from (one not entered: one
+ * made). What went is not known, only the folder it was in. One that is gone meanwhile, or that this
+ * user may not read, is passed over; it throws for any other failure.
+ */
+export async function* changedSince(
+	folder: string,
+	since: number,
+	enters: (name: string) => boolean,
+): AsyncGenerator<ChangedEntry> {
+	try {
+		const stats = await lstat(folder);
+		if (stats.mtimeMs >= since) yield { path: folder, stats };
+		for (const entry of await readdir(folder, { withFileTypes: true })) {
+			const path = join(folder, entry.name);
+			if (entry.isDirectory() && enters(entry.name)) {
+				yield* changedSince(path, since, enters);
+				continue;
+			}
+			const at = await lstat(path).catch((failure: unknown) => {
+				if (isGone(failure)) return undefined;
+				throw failure;
+			});
+			if (at === undefined) continue;
+			const time = at.isDirectory() ? at.birthtimeMs : at.ctimeMs;
+			if (time >= since) yield { path, stats: at };
+		}
+	} catch (failure: unknown) {
+		if (!isGone(failure) && !isDenied(failure)) throw failure;
+	}
+}
+
+/** Where that cannot be told, yes: whoever reads the folder says why. */
+async function anyChange(
+	folder: string,
+	since: number,
+	recursive: boolean,
+): Promise<boolean> {
+	try {
+		const { done } = await changedSince(folder, since, () => recursive).next();
+		return done !== true;
+	} catch {
+		return true;
+	}
+}
+
 interface Watched extends Pick<WatchFolder, "folder" | "ended"> {
 	readonly disk: string;
 	readonly identity: string;
@@ -322,14 +421,12 @@ function unfollow(one: Watched): void {
 	looks = undefined;
 }
 
-/** The disks that have not answered what they were asked, and are asked nothing more until they do. */
+/** The disks that have not answered are asked nothing more until they do. */
 const silent = new Set<string>();
 
 /**
- * What is at `folder`, or a failure once its disk has not answered for
- * `ANSWER_MS`. Until it does, whatever else is asked of that disk fails at
- * once: each question holds one of Node's four file threads until it is
- * answered (`fileThreads.ts`).
+ * Fails once the disk has not answered for `ANSWER_MS`. Until it does, whatever
+ * else is asked of that disk fails at once (`fileThreads.ts` says why).
  */
 async function askDisk(folder: string, disk: string): Promise<BigIntStats> {
 	if (silent.has(disk)) throw unanswered(folder);
@@ -351,7 +448,6 @@ function unanswered(folder: string): Error {
 	return new Error(`ETIMEDOUT: the disk of ${folder} does not answer`);
 }
 
-/** Compare every followed folder with the one at its path, one after the other. */
 export async function lookAtFollowed(): Promise<void> {
 	if (looking) return;
 	looking = true;

@@ -15,8 +15,8 @@ import {
 import { Sidebar } from "./Sidebar";
 
 /**
- * The main window's bridge as the Sidebar uses it, main telling it nothing,
- * but for `own`'s members.
+ * The main window's bridge as the Sidebar uses it, main telling it nothing, but
+ * for `own`'s members.
  */
 export const sidebarBridge = (own: Answers<ShellBridge> = {}): ShellBridge =>
   shellBridgeOf({
@@ -44,7 +44,6 @@ export const sidebarValue = (own: Answers<SidebarValue> = {}): SidebarValue =>
     ...own,
   });
 
-/** The Sidebar of `snapshot`, its rows reading `value`. */
 export const SidebarOf = ({
   value,
   ...sidebar
@@ -54,7 +53,16 @@ export const SidebarOf = ({
   </SidebarContext.Provider>
 );
 
-/** Draws the Sidebar of `snapshot`, with the Orchestrator's board where it runs; what comes back hears what it dispatches. */
+/** What can be pressed in `part`, top to bottom, by the first words of its name. */
+export const controlsIn = (part: ParentNode | null): readonly string[] =>
+  [...(part?.querySelectorAll("button, a, [role=button]") ?? [])].map(
+    (one) =>
+      (one.getAttribute("aria-label") ?? one.textContent).split(
+        /\n|、|, /u,
+      )[0]!,
+  );
+
+/** Draws the Sidebar; what comes back hears what it dispatches. */
 export function mount(
   snapshot: AppSnapshotWire,
   board?: OrchestratorBoardWire,

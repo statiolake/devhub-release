@@ -13,7 +13,7 @@ import type { EmbedFileWire } from "../../ipc/embeds";
 import { ConversationActionsProvider } from "./ConversationContext";
 import { EMBED_POLL_MS, isLocalSource } from "./FileEmbed";
 import { Markdown } from "./Markdown";
-import { fakeActions, type FakeActions } from "./surface.testKit";
+import { drawMarkdown, fakeActions, type FakeActions } from "./surface.testKit";
 import { fakeOf } from "../../model/fake.testKit";
 
 const SVG = (word: string) =>
@@ -65,14 +65,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function draw(source: string, actions: FakeActions) {
-  return render(
-    <ConversationActionsProvider value={actions}>
-      <Markdown source={source} streaming={false} />
-    </ConversationActionsProvider>,
-  );
-}
-
 function filesAt(files: Record<string, EmbedFileWire>) {
   return fakeActions({
     resolvePaths: vi.fn((_cwd: string | undefined, paths: readonly string[]) =>
@@ -103,7 +95,7 @@ describe("a file an answer embeds", () => {
   it("draws a picture from its bytes", async () => {
     const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47]);
     const actions = filesAt({ "/w/out/plot.png": file(png) });
-    draw("![the plot](out/plot.png)\n", actions);
+    drawMarkdown("![the plot](out/plot.png)\n", actions);
     const image = await screen.findByRole("img", { name: "the plot" });
     expect(image.getAttribute("src")).toBe("data:image/png;base64,iVBORw==");
     expect(actions.readEmbedFile).toHaveBeenCalledWith("/w/out/plot.png");
@@ -112,7 +104,6 @@ describe("a file an answer embeds", () => {
       "title",
       "out/plot.png をエディタで開く",
     );
-    // A picture has no source to toggle to.
     expect(screen.queryByRole("button", { name: "ソースを表示" })).toBeNull();
   });
 
@@ -122,7 +113,7 @@ describe("a file an answer embeds", () => {
       "/w/arch.svg": file(SVG("A")),
       "/w/notes.md": file("# Notes\n\nSee ![](arch.svg)\n"),
     });
-    draw("![](deck.md)\n\n![](arch.svg)\n\n![](notes.md)\n", actions);
+    drawMarkdown("![](deck.md)\n\n![](arch.svg)\n\n![](notes.md)\n", actions);
     expect(
       await screen.findByRole("img", { name: "スライド 1 / 1" }),
     ).toBeInTheDocument();
@@ -134,7 +125,6 @@ describe("a file an answer embeds", () => {
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "arch.svg" }));
     expect(actions.openFile).toHaveBeenCalledWith("/w/arch.svg", undefined);
-    // The source of an embedded file is a toggle away, as a fence's is.
     expect(screen.getAllByRole("button", { name: "ソースを表示" }).length).toBe(
       3,
     );
@@ -142,14 +132,13 @@ describe("a file an answer embeds", () => {
 
   it("says, quietly, when it is not there or not a kind DevHub draws", async () => {
     const actions = filesAt({});
-    draw("![](out/gone.png)\n\n![](data.csv)\n", actions);
+    drawMarkdown("![](out/gone.png)\n\n![](data.csv)\n", actions);
     expect(await screen.findByText(/がありません/)).toHaveTextContent(
       "埋め込みなし: ファイル out/gone.png がありません。",
     );
     expect(
       screen.getByText(/描画できる種類のファイルではありません/),
     ).toHaveTextContent("data.csv");
-    // A kind it does not draw is not even asked for.
     expect(actions.readEmbedFile).not.toHaveBeenCalledWith(
       expect.stringContaining("data.csv"),
     );
@@ -158,7 +147,7 @@ describe("a file an answer embeds", () => {
   it("is drawn once it is there: named before it was written, or written anew", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const files: Record<string, EmbedFileWire> = {};
-    draw("![](arch.svg)\n", filesAt(files));
+    drawMarkdown("![](arch.svg)\n", filesAt(files));
     const look = () =>
       act(async () => {
         await vi.advanceTimersByTimeAsync(EMBED_POLL_MS + 10);
@@ -179,7 +168,7 @@ describe("a file an answer embeds", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const files = { "/w/arch.svg": file(SVG("before"), "1") };
     const actions = filesAt(files);
-    draw("![](arch.svg)\n", actions);
+    drawMarkdown("![](arch.svg)\n", actions);
     const first = await screen.findByRole("img", { name: "SVG 画像" });
     expect(decodeURIComponent(first.getAttribute("src")!)).toContain("before");
     files["/w/arch.svg"] = file(SVG("after"), "2");
@@ -232,21 +221,20 @@ describe("a file an answer embeds", () => {
   });
 
   it("is a link to the file inside a line of text when there is no picture to draw", async () => {
-    draw("See ![the plot](out/plot.png) here.\n", filesAt({}));
+    drawMarkdown("See ![the plot](out/plot.png) here.\n", filesAt({}));
     expect(
       await screen.findByRole("link", { name: "the plot" }),
     ).toBeInTheDocument();
-    draw("See ![notes](out/notes.md) here.\n", filesAt({}));
+    drawMarkdown("See ![notes](out/notes.md) here.\n", filesAt({}));
     expect(screen.getByRole("link", { name: "notes" })).toBeInTheDocument();
   });
 
   it("draws a picture inside a line of text in place", async () => {
-    draw(
+    drawMarkdown(
       "See ![the plot](out/plot.png) here.\n",
       filesAt({ "/w/out/plot.png": file(new Uint8Array([137, 80, 78, 71])) }),
     );
     const image = await screen.findByRole("img", { name: "the plot" });
-    // In its box, which was there while the file was read.
     expect(image.parentElement).toHaveClass(
       "conversation-inline-image",
       "conversation-picture-box",
@@ -255,7 +243,7 @@ describe("a file an answer embeds", () => {
   });
 
   it("draws screenshots and SVGs inside a table's cells, and opens one large", async () => {
-    draw(
+    drawMarkdown(
       [
         "| 画面 | 図 |",
         "|---|---|",

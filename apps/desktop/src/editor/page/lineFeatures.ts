@@ -1,9 +1,6 @@
 /**
- * The command line's completion as its buffer's language features
- * (`docs/keybindings.md` "The command line"): the one provider the line's
- * Monaco asks (`registerCompletion`) answers with what `complete` says the
- * line's table and its sets offer at the caret, so the line's menu is the
- * Editor's own (`windowMenu`, `<C-x><C-o>`, `editor.completion.auto`).
+ * The command line's completion as its buffer's language features, so the
+ * line's menu is the Editor's own (`docs/keybindings.md` "The command line").
  */
 
 import { rangeInLine } from "../../model/rangeInLine";
@@ -15,13 +12,12 @@ import {
 } from "../core/languageFeatures";
 import type { PendingAnswer } from "../core/pending";
 
-/** What the line offers at a caret on its text (`complete`, or an ex command's own). */
 export type LineCompleter = (
   text: string,
   caret: number,
 ) => Completions | Promise<Completions>;
 
-/** The characters whose typing asks again: a word begun, a flag, an object's key. */
+/** Typing one asks again: a word begun, a flag, an object's key. */
 const TRIGGERS = [" ", "-", "{", ",", ":", "/"];
 
 export function lineFeatures(
@@ -48,14 +44,10 @@ export function lineFeatures(
             completions.from + 1,
             completions.to + 1,
           );
-          // What matches and in what order is the line's answer, asked again
-          // at each key: Monaco is told every item matches all that is
-          // typed, so it neither drops one (`src/` for the row `lib/`) nor
-          // ranks them its own way.
+          // Monaco is told every item matches all that is typed, so it neither
+          // drops one (`src/` for the row `lib/`) nor ranks them its own way.
           const typed = text.slice(completions.from, completions.to);
           const items: CompletionItem[] = completions.items.map((item, i) => ({
-            // A row is an Editor completion's: what it inserts, then the
-            // short detail small and dim at the right.
             label: item.label,
             insertText: item.insert,
             filterText: typed,
@@ -63,12 +55,8 @@ export function lineFeatures(
             range,
             source: undefined,
             ...(item.kind === undefined ? {} : { kind: item.kind }),
-            // The short detail is the row's right column alone; the
-            // signature heads the details panel, as an LSP item's detail.
             labelDescription: item.detail ?? "",
             ...(item.signature === undefined ? {} : { detail: item.signature }),
-            // The long text is the details panel's, as an LSP item's
-            // documentation is: one rule for every source.
             ...(item.description === undefined
               ? {}
               : { documentation: item.description }),

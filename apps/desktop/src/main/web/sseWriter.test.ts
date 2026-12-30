@@ -1,10 +1,3 @@
-/**
- * A phone's stream under backpressure, over a fake socket whose buffer the
- * test fills and drains: superseded pushes keep only the latest, a
- * conversation's steps are never dropped (the stream closes instead), a stuck
- * stream closes, and heartbeats wait.
- */
-
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { type SseSink, SseWriter } from "./sseWriter.js";
@@ -32,7 +25,6 @@ class FakeSocket implements SseSink {
 		this.destroyed = true;
 	}
 
-	/** The phone read everything. */
 	drain(): void {
 		this.stalled = false;
 		this.writableLength = 0;
@@ -93,7 +85,9 @@ describe("a phone's stream", () => {
 		expect(socket.destroyed).toBe(true);
 		expect(closes).toEqual([expect.stringContaining("never dropped")]);
 		expect(stream.closed).toBe(true);
-		// Superseded pushes alone never close it: only the latest is held.
+	});
+
+	it("is not closed for pushes that supersede each other, however many", () => {
 		const quiet = new FakeSocket();
 		quiet.stalled = true;
 		const snapshots = writer(quiet);

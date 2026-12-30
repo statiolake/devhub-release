@@ -1,7 +1,6 @@
 /**
- * The usage readout as a whole (`usageReadout.ts`): Claude's API part, who
- * follows a change, and the background readers it starts and stops. What is
- * left of a plan is `usageLimits.test.ts`'s, a reader `usageReaders.test.ts`'s.
+ * What is left of a plan is `usageLimits.test.ts`'s, a reader
+ * `usageReaders.test.ts`'s.
  */
 
 import { anAgentProfileId } from "../../model/ids.testKit.js";
@@ -15,7 +14,7 @@ import type { UsageReadersDeps } from "./usageReaders.js";
 import type { UsageReadoutPorts } from "./usageReadout.js";
 import { heardOf } from "../pageStates.testKit.js";
 
-/** The readers started, each with what became of it. */
+/** Each with what became of it. */
 const started: { deps: UsageReadersDeps; did: string[] }[] = [];
 vi.mock("./usageReaders.js", async (original) => ({
 	...(await original<typeof import("./usageReaders.js")>()),
@@ -164,11 +163,9 @@ describe("the background readers", () => {
 			searchPath: "/usr/bin",
 			clientVersion: "1.2.3",
 		});
-		// An account's reading is the accounts' to weigh, not the readout's.
 		started[2]?.deps.deliver("claude", { kind: "windows", windows: [] });
 		expect(reading).toHaveBeenCalledWith("home", []);
 
-		// Nobody looks, then somebody does.
 		presence.set({ visible: false, focused: false });
 		presence.set({ visible: true });
 		usage.stop();

@@ -1,25 +1,10 @@
 /**
- * Where an error a command said goes (`docs/editor.md` "Feedback"): the
- * Editor is a modern editor with Vim's keys, not Vim, so it says what VS
- * Code would say, where VS Code would say it. An error of the engine's has
- * Vim's number (`EditorError.code`), which says what it is and is never
- * shown.
+ * Where an error a command said goes (`docs/editor.md` "Feedback"): nothing or
+ * where it happened. Which errors are nothing is declared with them
+ * (`model/vimErrors.ts`, `nothing`).
  *
- * 1. **Nothing** — not an error at all: the key just does nothing (`n` with
- *    no match, a mark that is not set, the end of the change list):
- *    the error is declared so (`model/vimErrors.ts`, `nothing`).
- * 2. **Where it happened** — a command line that failed opens again with
- *    what was typed and why under it, as a quick input's validation
- *    message (`line`); a key in a window that cannot do what it asks says
- *    so at the cursor, as VS Code's "No definition found" (`cursor`).
- * 3. **A notice** — a failure or a state the person must know, not tied to
- *    a widget (`notices.ts`): the file facts (`files.ts`), the servers'.
- * 4. **A question** — a close with unsaved changes asks over the buffer's
- *    text (`BufferFiles.askUnsaved`), its buttons the answers (保存して閉じる / 破棄して閉じる): the error names
- *    its buffer (`Message.unsaved`), and `lineOwner.ts` asks.
- *
- * The words shown are the error's first line that says something: a server's
- * or a shell's error can be of more than a line has room for.
+ * The words shown are the error's first line that says something: a server's or
+ * a shell's error can be of more than a line has room for.
  */
 
 import { firstSaid } from "../../model/cutText";
@@ -34,7 +19,6 @@ export type Feedback =
   | { readonly kind: "line"; readonly text: string }
   | { readonly kind: "cursor"; readonly text: string };
 
-/** Where `error`, which a command said, goes (classes 1 to 3 above). */
 export function feedbackOf(
   { code, words }: EditorError,
   origin: RanFrom,
@@ -46,3 +30,6 @@ export function feedbackOf(
   if (isSearchLine(origin)) return { kind: "line", text: plain };
   return { kind: "cursor", text: plain };
 }
+
+export const isUnsaid = (error: EditorError): boolean =>
+  feedbackOf(error, "keys").kind === "none";

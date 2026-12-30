@@ -3,7 +3,7 @@
  * dimmed placeholder.
  */
 
-import type { PageId } from "./pageId.js";
+import { type PageId, type PaneId } from "./ids.js";
 import { withReplaced } from "./layoutShares.js";
 import {
   type LayoutNode,
@@ -14,12 +14,6 @@ import {
   tabOnScreen,
   isPane,
 } from "./layoutShape.js";
-import {
-  pageOfRef,
-  holdsPage,
-  type PageKind,
-  type PageName,
-} from "./pageKinds.js";
 
 export function highestGiven(layout: WorkspaceLayout): number {
   return allPanes(layout).reduce(
@@ -29,57 +23,54 @@ export function highestGiven(layout: WorkspaceLayout): number {
 }
 
 /**
- * The panes that do not draw their page, each with the pane that does. A
- * page has one live rendering, and only the panes on screen compete for
- * it: of the panes showing it in the tab on screen, the one given it last
- * (`given`) draws it and the others are placeholders for it, dimmed, saying
- * where it is. A pane in another tab is no placeholder: it draws the page
- * when its tab comes on screen, by this same rule, and until then names the
- * pane that draws it now. A page no pane of the tab on screen shows is
- * drawn by the pane given it last, wherever that is. A pane that closes
- * leaves the tree, so the rendering returns to the one given it before; a
- * placeholder taken back (`takeRendering`) is given it last.
+ * The panes that do not draw their page, each with the pane that does. A page
+ * has one live rendering, and only the panes on screen compete for it: of the
+ * panes showing it in the tab on screen, the one given it last (`given`) draws
+ * it and the others are placeholders for it, dimmed, saying where it is. A pane
+ * in another tab is no placeholder: it draws the page when its tab comes on
+ * screen, by this same rule, and until then names the pane that draws it now. A
+ * page no pane of the tab on screen shows is drawn by the pane given it last,
+ * wherever that is. A pane that closes leaves the tree, so the rendering
+ * returns to the one given it before.
  */
 export function drawnElsewhere(
   layout: WorkspaceLayout,
-): ReadonlyMap<PageId, PageId> {
+): ReadonlyMap<PaneId, PaneId> {
   const all = allPanes(layout);
   const shown = tabOnScreen(layout);
   const onScreen = new Set(shown === undefined ? [] : paneIdsOf(shown.root));
-  const live = new Map<string, PaneNode>();
+  const live = new Map<PageId, PaneNode>();
   for (const one of all) {
-    const held = live.get(pageOfRef(one));
+    const held = live.get(one.pageId);
     const better =
       held === undefined ||
       (onScreen.has(one.id) && !onScreen.has(held.id)) ||
       (onScreen.has(one.id) === onScreen.has(held.id) &&
         (one.given ?? 0) > (held.given ?? 0));
-    if (better) live.set(pageOfRef(one), one);
+    if (better) live.set(one.pageId, one);
   }
   return new Map(
     all.flatMap((one) => {
-      const at = live.get(pageOfRef(one))!.id;
+      const at = live.get(one.pageId)!.id;
       return at === one.id ? [] : [[one.id, at] as const];
     }),
   );
 }
 
-/** The pane that draws a page; none where no pane shows it. */
+/** Undefined: no pane shows the page. */
 export function paneDrawing(
   layout: WorkspaceLayout,
-  of: PageKind,
-  page: PageName,
+  pageId: PageId,
 ): PaneNode | undefined {
   const elsewhere = drawnElsewhere(layout);
   return allPanes(layout).find(
-    (one) => holdsPage(one, of, page) && !elsewhere.has(one.id),
+    (one) => one.pageId === pageId && !elsewhere.has(one.id),
   );
 }
 
-/** A placeholder takes its page's rendering back: it is given it last. */
 export function takeRendering(
   layout: WorkspaceLayout,
-  id: PageId,
+  id: PaneId,
 ): WorkspaceLayout {
   const last = highestGiven(layout);
   const given = (root: LayoutNode): LayoutNode =>

@@ -1,7 +1,7 @@
 /**
- * What the conversation's thread runs with, as the session header shows it:
- * the model, effort and mode chosen here over the thread's own, the choices
- * app-server listed, and what the next turn is started with.
+ * What the conversation's thread runs with: the model, effort and mode chosen
+ * here over the thread's own, the choices app-server listed, and what the next
+ * turn is started with.
  */
 
 import type { UserInput } from "./protocol/v2/UserInput.js";
@@ -37,14 +37,11 @@ type Chosen = Record<SettingName, string | undefined>;
 interface ThreadDefaults extends Readonly<Chosen> {
 	readonly model: string;
 	readonly cwd: string;
-	/** What its workspace-write sandbox gives, where it opened on one. */
+	/** Undefined unless it opened on a workspace-write one. */
 	readonly workspace: WorkspaceWrite | undefined;
 }
 
-/**
- * The skill names words mention: each `$name` that starts a word, without
- * the punctuation a sentence puts after it.
- */
+/** Without the punctuation a sentence puts after one. */
 function mentions(text: string): ReadonlySet<string> {
 	return new Set(
 		[...text.matchAll(/(?:^|\s)\$([\w:-]+(?:\.[\w:-]+)*)/gu)].map(
@@ -62,7 +59,6 @@ type Listing =
 
 const NOTHING_LISTED: Listing = { state: "listing", models: [] };
 
-/** Said on Auto where a turn put on it goes without the person's settings. */
 const WORKSPACE_UNREAD =
 	"Codex の [sandbox_workspace_write] (書き込める追加のフォルダ、ネットワークなど) を読めていないため、自動に切り替えても使われません。セッションを再起動すると読み直します。";
 
@@ -77,62 +73,53 @@ export class CodexSession {
 	};
 
 	/**
-	 * The model the main thread's running turn was rerouted to
-	 * (`model/rerouted`), shown as the session's model in place of the one it
-	 * was asked for. It belongs to that turn: the next `turn/start` and a model
-	 * chosen here both drop it, and the turn that is rerouted again says so again.
+	 * The model the main thread's running turn was rerouted to. It belongs to that
+	 * turn: the next `turn/start` and a model chosen here both drop it, and the
+	 * turn that is rerouted again says so again.
 	 */
 	private rerouted: string | undefined;
 
 	private defaults: ThreadDefaults | undefined;
 
-	/** The server was started with `WORKSPACE_PROFILE`, and greeted so that a turn can name it. */
+	/** The server was greeted so that a turn can name `WORKSPACE_PROFILE`. */
 	private profiles = false;
 
-	/** The skills `skills/list` named for the thread's directory; none until it answers. */
 	private skills: readonly SkillChoice[] = [];
 
 	/**
-	 * What `model/list` said: the pages so far while it is still listing,
-	 * every model once the last page is in, or why it could not list them.
-	 * Hidden models are listed too, since a thread may be on one (a resumed
-	 * thread keeps the model it was on); the picker offers them only then.
+	 * Hidden models are listed too, since a thread may be on one (a resumed thread
+	 * keeps the model it was on); the picker offers them only then.
 	 */
 	private listing: Listing = NOTHING_LISTED;
 
 	constructor(
 		private readonly writer: TranscriptWriter,
-		/** What was read as Codex was started (`CodexNow.workspace`). */
+		/** `CodexNow.workspace`. */
 		private readonly readAtStart: () => WorkspaceWrite | undefined,
 	) {}
 
-	/** app-server was replaced: the new one is asked for its models again. */
 	serverReplaced(): void {
 		this.listing = NOTHING_LISTED;
 	}
 
-	/** The server was greeted, with or without permission profiles. */
 	greeted(profiles: boolean): void {
 		this.profiles = profiles;
 	}
 
 	/**
-	 * The person's `[sandbox_workspace_write]`, which a turn put on Auto keeps:
-	 * its policy takes the place of the configured one whole. The thread says
-	 * it where it opened on that sandbox, else what was read as Codex was
-	 * started; undefined: not read, and Auto says so (`facts`).
+	 * The thread says it where it opened on that sandbox, else what was read as
+	 * Codex was started; undefined: not read, and Auto says so (`facts`).
+	 * `docs/agent-gui.md` says why a turn on Auto needs it.
 	 */
 	private workspace(): WorkspaceWrite | undefined {
 		return this.defaults?.workspace ?? this.readAtStart();
 	}
 
-	/** A thread was opened, on these settings of its own. */
 	opened(defaults: ThreadDefaults): void {
 		this.rerouted = undefined;
 		this.defaults = defaults;
 	}
 
-	/** A page of `model/list`; whether another follows. */
 	modelsListed(page: readonly ModelChoice[], more: boolean): void {
 		this.listing = {
 			state: more ? "listing" : "listed",
@@ -151,7 +138,6 @@ export class CodexSession {
 		this.skills = skills;
 	}
 
-	/** The running turn was moved to another model. */
 	reroutedTo(model: string): void {
 		this.rerouted = model;
 	}
@@ -170,7 +156,6 @@ export class CodexSession {
 		if (mode !== undefined) this.chosen.mode = mode;
 	}
 
-	/** The skills `text` mentions (`$name`), as the protocol's input. */
 	skillsIn(text: string): readonly UserInput[] {
 		const named = mentions(text);
 		return this.skills
@@ -178,7 +163,6 @@ export class CodexSession {
 			.map((skill) => ({ type: "skill", name: skill.name, path: skill.path }));
 	}
 
-	/** What the next `turn/start` carries of it. */
 	forTurn(): Pick<
 		TurnStart,
 		| "approvalsReviewer"
@@ -231,7 +215,6 @@ export class CodexSession {
 		}
 	}
 
-	/** The session as DevHub knows it now, the choices not yet sent included. */
 	facts(
 		thread: Pick<SessionFacts, "agentVersion" | "sessionId" | "canRewind">,
 	): SessionFacts {
@@ -262,8 +245,6 @@ export class CodexSession {
 									id: candidate.model,
 									label: candidate.model,
 									detail: candidate.displayName,
-									// What a thread starts on when config.toml names no
-									// model: the Make default picker's built-in mark.
 									...(candidate.isDefault
 										? { builtInDefault: true as const }
 										: {}),
@@ -284,8 +265,6 @@ export class CodexSession {
 				choices: listed?.efforts.map((effort) => ({
 					id: effort,
 					label: effort,
-					// What a thread on this model runs at when config.toml names
-					// no effort.
 					...(effort === listed.defaultEffort
 						? { builtInDefault: true as const }
 						: {}),

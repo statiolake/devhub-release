@@ -1,7 +1,5 @@
 /**
- * `editor.start_of_line` (`:help 'startofline'`): where a command that goes
- * to a line leaves the cursor there. On: the line's first non-blank. Off
- * (the default): the column kept (curswant). Asked, here alone, by every
+ * `editor.start_of_line` (`:help 'startofline'`) is asked, here alone, by every
  * command Neovim asks it for: `G` `gg` `{N}%` `H` `M` `L`, `CTRL-D` and the
  * other scrolls, the linewise `d` `>` `<` `=` (and `gc`, which leaves the
  * cursor as `>` does), `:{n}`, `:m` and `:t`.
@@ -31,7 +29,6 @@ export function startOfLine(
   return ctx.option(startofline) ? "nonBlank" : cursor.wantX;
 }
 
-/** Line `lineNumber`, where a command that goes to it leaves the `index`th cursor. */
 export function onLine(
   ctx: Pick<ChangeContext, "option" | "cursors">,
   index: number,
@@ -40,7 +37,6 @@ export function onLine(
   return { lineNumber, x: startOfLine(ctx, ctx.cursors.cursors[index]) };
 }
 
-/** A motion to line `lineNumber`. */
 export function toLine(
   ctx: MotionContext,
   cursor: Cursor,

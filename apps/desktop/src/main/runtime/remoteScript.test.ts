@@ -1,5 +1,3 @@
-/** How a script sent to a machine is composed, and what its complaint means. */
-
 import { describe, expect, it } from "vitest";
 import { remoteScript } from "./remoteScript.js";
 import { fakeRuntime, withFakeSsh } from "./sshRuntime.testKit.js";
@@ -23,8 +21,6 @@ describe("the command line ssh delivers", () => {
 	});
 
 	it("exports the environment rather than trusting SendEnv", () => {
-		// `SendEnv` needs the far end's `AcceptEnv`, and a variable that
-		// silently does not arrive is worse than one that cannot.
 		const script = remoteScript({ argv: ["env"], env: { GIT_DIR: "/a b" } });
 		expect(script).toContain(`export GIT_DIR='/a b'`);
 		expect(script).not.toContain("SendEnv");
@@ -43,8 +39,6 @@ describe("the command line ssh delivers", () => {
 	});
 
 	it("never puts what came in on stdin into the command line", async () => {
-		// The whole reason `ExecRequest` has a `stdin`: argv is world-readable
-		// in `ps` on the remote as much as on this Mac.
 		const runtime = fakeRuntime();
 		const result = await runtime.exec(
 			anExec(["/bin/cat"], {
@@ -62,9 +56,8 @@ describe("the command line ssh delivers", () => {
 });
 
 describe("what a tool's complaint meant", () => {
-	// GNU says `stat: cannot stat 'p': No such file or directory` and BSD says
-	// `stat: p: No such file or directory`. The half that differs is the half
-	// this does not read, which is why there is one table and not two.
+	// What GNU says and what BSD says. The half that differs is the half this does
+	// not read, which is why there is one table and not two.
 	it.each([
 		["stat: cannot stat '/a': No such file or directory", "ENOENT"],
 		["stat: /a: No such file or directory", "ENOENT"],

@@ -1,12 +1,11 @@
-/** What a verb's answer says. */
-
-import { anAgentId } from "../../model/ids.testKit.js";
+import type { PageId } from "../../model/ids.js";
+import { anAgentId, aPageId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { FULL_SESSION } from "../../model/browserContainer.js";
 import { browserCommand } from "./browserCommand.testKit.js";
 import { BrowserDriver, navigatedWords } from "./driver.js";
 import type { BrowserTab, WorkspaceBrowser } from "./types.js";
-import { noCredentials } from "./browserHost.testKit.js";
+import { fromHere, noCredentials } from "./browserHost.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
 vi.mock("../electron.js", () => ({ electron: {} }));
@@ -45,7 +44,7 @@ describe("what navigate says", () => {
 		expect(navigatedWords({ ...there, loading: true })).toMatch(
 			/に移動した。.*別の URL に移ることもある: 'wait-for --load'/u,
 		);
-		// The page of before is still the tab's: nothing is said of where it went.
+		// The page of before is still the tab's.
 		const under = navigatedWords({
 			...there,
 			url: "https://other.example.com/",
@@ -59,14 +58,14 @@ describe("what navigate says", () => {
 
 describe("what closing a tab says", () => {
 	it("is the number the list had it under, not how many are left", async () => {
-		const tabs = [1, 2, 3].map((id) =>
+		const tabs = [1, 2, 3].map((number) =>
 			fakeOf<BrowserTab>("BrowserTab", {
-				id,
+				id: aPageId(`tab${String(number)}`),
 				unloaded: undefined,
 				container: FULL_SESSION,
 				contents: {
-					getURL: () => `https://${String(id)}.example.com/`,
-					getTitle: () => `Page ${String(id)}`,
+					getURL: () => `https://${String(number)}.example.com/`,
+					getTitle: () => `Page ${String(number)}`,
 					isDestroyed: () => false,
 				},
 			}),
@@ -81,7 +80,7 @@ describe("what closing a tab says", () => {
 			audit: { record: () => undefined },
 			tabs: () => [...tabs],
 			isOnScreen: () => false,
-			closeTab: (id: number) => {
+			closeTab: (id: PageId) => {
 				const [tab] = tabs.splice(
 					tabs.findIndex((one) => one.id === id),
 					1,
@@ -100,6 +99,7 @@ describe("what closing a tab says", () => {
 		const answer = await driver.run(browserCommand(["tabs", "close", "1"]), {
 			agentId: anAgentId("a1"),
 			agentName: "Agent",
+			...fromHere,
 			local: false,
 			cwd: "/home/user",
 			folder: undefined,

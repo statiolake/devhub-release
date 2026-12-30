@@ -1,45 +1,26 @@
 /**
  * DevHub's `quick_text` steps: one short natural-language question to the
- * `quick_text` purpose's profile. Its uses: picking which of many open
- * escalations a person's worded answer touches (`relatedPrompt`), the
- * workflow state a task is in, and the wait audit's judgment of a member's
- * long turn (`waitPrompt`, `waitWatch.ts`), and the reading of a report
- * DevHub raised by itself before the person is alerted
- * (`model/troubleReading.ts`, `Troubles.#readThenAlert`), and
- * the duplicate check of an agent's report before it is filed
- * (`model/troubleSame.ts`, `Troubles.raiseTrouble`), and
- * whether the goal DevHub keeps for an Agent is met (`goalPrompt`,
- * `agent/conversation/goalKeeper.ts`), where a check that fails stops the
- * goal and says so. The
- * first two are optimisations, skipped without a usable profile; the audit
- * makes no check without one, and a check that fails is a trouble; a
- * reading that fails is logged and the report alerted as raised (never a
- * report of its own); a duplicate check that gives no verdict files the
- * report unchecked and is a trouble of its own, one per cause.
+ * `quick_text` purpose's profile (`docs/orchestrator.md`, "quick_text steps",
+ * which lists them and what each does when its question fails).
  *
  * On a bare profile (`[[agent_profiles]] bare`) a question is its CLI's
- * one-shot mode (`oneShot.ts`). On any other
- * it is a GUI session of its own, run as every Agent is — the same
- * adapters, host, accounting and visibility (`docs/orchestrator.md`,
- * "quick_text steps"): DevHub starts a fresh session on the profile with the
- * question as its first message (`QuickSessionPorts.start`), reads the
- * answer off its conversation once that turn is over and nothing it started
- * works on in the background (`quickReplyOf`), and closes it. A fresh
- * session per question: no question carries an earlier one's context.
+ * one-shot mode (`oneShot.ts`). On any other it is a GUI session of its own,
+ * run as every Agent is — the same adapters, host, accounting and visibility: a
+ * fresh one per question, so none carries an earlier one's context.
  */
 
 import { openingOf, wordAmong } from "../../model/replyWord.js";
 import { limitLength } from "../../model/amounts.js";
 import { withinDeadline } from "../withDeadline.js";
 import { tailOf, lineTo } from "../../model/cutText.js";
-import { type AgentId } from "../../model/ids.js";
-import { escalationRef } from "../../model/raised.js";
-import { taskMark, type EscalationId } from "../../model/orchestrationIds.js";
+import type { AgentId, EscalationId } from "../../model/ids.js";
+import { escalationTag } from "../../model/raised.js";
+import { taskMark } from "../../model/orchestrationNumbers.js";
 import type { AgentMovesPort } from "../agent/agentMoves.js";
 import { type Transcript, isTold } from "../../model/conversation.js";
 import { standingOf } from "../../model/conversationStanding.js";
 import { noAnswer, turnWordsAfter } from "../../model/turns.js";
-import type { OtherEscalation } from "../../model/escalations.js";
+import type { Escalation, OtherEscalation } from "../../model/escalations.js";
 import { type Reason, Refusal } from "../../model/refusal.js";
 
 /**
@@ -77,12 +58,7 @@ export function withinStep<T>(step: () => Promise<T>): Promise<T> {
 
 /** How DevHub runs one question's session. */
 export interface QuickSessionPorts {
-	/**
-	 * Start a fresh GUI session on the step's profile, `prompt` queued as
-	 * its first message: its agent id.
-	 */
 	readonly start: (prompt: string) => Promise<AgentId>;
-	/** Its conversation as it stands. */
 	readonly transcript: (agentId: AgentId) => Promise<Transcript>;
 	/** Close it: its row goes, its session stays. Reports its own failure. */
 	readonly close: (agentId: AgentId) => void;
@@ -168,9 +144,7 @@ export async function quickAsk(
 }
 
 /** An escalation the person answered, and their words. */
-export interface AnswerForRelated {
-	readonly id: EscalationId;
-	readonly title: string;
+export interface AnswerForRelated extends Pick<Escalation, "number" | "title"> {
 	readonly text: string;
 }
 
@@ -180,13 +154,12 @@ export function relatedPrompt(
 	candidates: readonly OtherEscalation[],
 ): string {
 	return [
-		"You classify. Reply with escalation ids only, comma-separated, or NONE.",
-		`A person answered escalation ${escalationRef(answer.id)} 「${answer.title}」 with:`,
+		"You classify. Reply with escalation numbers only, comma-separated, or NONE.",
+		`A person answered escalation ${escalationTag(answer)} with:`,
 		answer.text,
 		"Which of these other open escalations might this answer settle or change?",
 		...candidates.map(
-			(one) =>
-				`${escalationRef(one.id)}: ${taskMark(one.taskId)} 「${one.title}」`,
+			(one) => `${escalationTag(one)} (${taskMark(one.taskNumber)})`,
 		),
 	].join("\n");
 }
@@ -200,7 +173,7 @@ export function relatedIds(
 	candidates: readonly OtherEscalation[],
 ): readonly EscalationId[] | undefined {
 	const known = new Map<number, EscalationId>(
-		candidates.map((one) => [one.id, one.id]),
+		candidates.map((one) => [one.number, one.id]),
 	);
 	const ids = [...reply.matchAll(/\d+/gu)].flatMap(
 		(match) => known.get(Number(match[0])) ?? [],
@@ -216,7 +189,6 @@ const GOAL_WORDS_CHARS = 3_000;
 /** The most of a verdict's reason that is kept. */
 export const GOAL_REASON_CHARS = 400;
 
-/** The words a goal's check answers with. */
 const GOAL_VERDICTS = ["MET", "NOT_YET", "IMPOSSIBLE"] as const;
 type GoalWord = (typeof GOAL_VERDICTS)[number];
 

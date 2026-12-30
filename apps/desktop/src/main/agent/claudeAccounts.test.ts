@@ -125,7 +125,6 @@ describe("ClaudeAccounts", () => {
 		const t = setup({ accounts: ["a", "b", "c"] });
 		// Moved off its own account a to b earlier.
 		t.records.set("agent-1", { account: "b", since: t.now() });
-		// Switched to profile c: the restart starts it on c.
 		t.accounts.forget(anAgentId("agent-1"));
 		expect(
 			t.accounts.launchEnv(
@@ -257,7 +256,6 @@ describe("ClaudeAccounts", () => {
 			];
 			const resetsAt = t.now() + 24 * HOUR;
 			for (const id of ["a", "b"]) t.accounts.reading(id, week(100, resetsAt));
-			// An Agent's report brings no account back (`reported`).
 			for (const id of ["a", "b"])
 				t.accounts.reported(id, week(10, resetsAt + 7 * 24 * HOUR));
 			return { t, resetsAt };

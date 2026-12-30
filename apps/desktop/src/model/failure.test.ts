@@ -1,5 +1,3 @@
-/** What DevHub says of a failure (`failure.ts`). */
-
 import { describe, expect, it } from "vitest";
 import {
   drawnFailure,
@@ -22,10 +20,9 @@ import { bothRead, Refusal } from "./refusal.js";
 import { REDACTED } from "./secretShapes.js";
 
 /**
- * A failure DevHub knows by name: one class, whose state is the wire it is
- * drawn as, and whose message is that wire serialised — Electron carries
- * only a message across IPC — so it reaches the page as itself however many
- * times main hands it on.
+ * One class, whose state is the wire it is drawn as, and whose message is that
+ * wire serialised, so it reaches the page as itself however many times main
+ * hands it on.
  */
 describe("a named failure", () => {
   const wire = withDetail(
@@ -185,15 +182,11 @@ describe("a file that is not there to open", () => {
       detail: "It is no longer there.",
       actions: [],
     });
-    // Converted again on its way across IPC, it is still itself.
     expect(errorWire(namedFailure(failure)).code).toBe("file_not_found");
   });
 });
 
-/**
- * A failure that is kept rather than thrown — an Agent's failed start, a
- * task's step — has two readers, so it is written down as both.
- */
+/** An Agent's failed start, a task's step. */
 describe("a failure that is kept (reasonOf)", () => {
   it("is a refusal's two sentences, each to its reader", () => {
     expect(

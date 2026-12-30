@@ -1,8 +1,13 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { agentIdWritten } from "../../model/ids.js";
-import { anAgentId, aPageId, aWorkspaceId } from "../../model/ids.testKit.js";
+import { type AgentId, readId } from "../../model/ids.js";
+import {
+	anAgentId,
+	aPtyId,
+	aNumberedWorkspaceId,
+	aNumberedPageId,
+} from "../../model/ids.testKit.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import { ACCOUNT_RECORDS } from "../agent/claudeAccounts.js";
 import {
@@ -25,9 +30,16 @@ import type { FileSaid } from "./fileSaid.js";
 import { STATE_FILES, USER_DATA_FILES } from "./recordFiles.js";
 import { flushUnwrittenFiles } from "./unwrittenFiles.js";
 
+const A1 = anAgentId("00000000-0000-4000-8000-0000000000a1");
+const A2 = anAgentId("00000000-0000-4000-8000-0000000000a2");
+const W1 = aNumberedWorkspaceId(1);
+const W2 = aNumberedWorkspaceId(2);
+const PAGE1 = aNumberedPageId(1);
+const PAGE2 = aNumberedPageId(2);
+const PTY = aPtyId("00000000-0000-4000-8000-0000000000c1");
+
 interface Read {
 	readonly refused: FileSaid | undefined;
-	/** What is left of the good record. */
 	readonly good: unknown;
 }
 
@@ -37,9 +49,9 @@ const agents =
 		const { records, refused } = AgentRecords.load(
 			path,
 			kind,
-			() => new Set([anAgentId("a1"), anAgentId("a2")]),
+			() => new Set([A1, A2]),
 		);
-		return { refused, good: records.get(anAgentId("a1")) };
+		return { refused, good: records.get(A1) };
 	};
 
 const HELD = { id: "held:1", text: "do it", images: [] };
@@ -59,37 +71,40 @@ const FILES: Readonly<
 	>
 > = {
 	"terminal places": {
-		holds: { r1: { cwd: "/work" }, "r 2": { cwd: "/other" } },
+		holds: { [PTY]: { cwd: "/work" }, "r 2": { cwd: "/other" } },
 		read: (path) => {
 			const places = new TerminalPlaces(path);
-			return { refused: places.refused, good: places.of(aPageId("r1")) };
+			return { refused: places.refused, good: places.of(PTY) };
 		},
 		good: { cwd: "/work" },
 		said: "ターミナル r 2 の場所",
 	},
 	"pane owners": {
 		holds: {
-			version: 1,
-			panes: { r1: { workspaceId: "w1" }, r2: { owner: "agent:a1" } },
+			version: 3,
+			panes: {
+				[PAGE1]: { workspaceId: W1 },
+				[PAGE2]: { owner: `agent:${A1}` },
+			},
 		},
 		read: (path) => {
 			const file = paneOwnersFile(path);
-			return { refused: file.refused, good: file.value.get(aPageId("r1")) };
+			return { refused: file.refused, good: file.value.get(PAGE1) };
 		},
-		good: { workspaceId: "w1" },
-		said: "ペーン r2 の記録",
+		good: { workspaceId: W1 },
+		said: `ペーン ${PAGE2} の記録`,
 	},
 	"held messages, one Agent's": {
-		holds: { version: 1, held: { a1: [HELD], a2: "words" } },
+		holds: { version: 1, held: { [A1]: [HELD], [A2]: "words" } },
 		read: (path) => {
 			const read = agents(HELD_RECORDS)(path);
 			return { ...read, good: (read.good as unknown[]).length };
 		},
 		good: 1,
-		said: "エージェントに送るために預かっていたメッセージ（a2）",
+		said: `エージェントに送るために預かっていたメッセージ（${A2}）`,
 	},
 	"held messages, one of an Agent's": {
-		holds: { version: 1, held: { a1: [{ id: 3 }, HELD] } },
+		holds: { version: 1, held: { [A1]: [{ id: 3 }, HELD] } },
 		read: (path) => {
 			const read = agents(HELD_RECORDS)(path);
 			return {
@@ -98,10 +113,10 @@ const FILES: Readonly<
 			};
 		},
 		good: ["do it"],
-		said: "エージェント a1 に送るために預かっていた 1 件目のメッセージ",
+		said: `エージェント ${A1} に送るために預かっていた 1 件目のメッセージ`,
 	},
 	"Agents on the API": {
-		holds: { version: 1, api: { a1: { since: 1 }, "a 2": { since: 1 } } },
+		holds: { version: 1, api: { [A1]: { since: 1 }, "a 2": { since: 1 } } },
 		read: agents(API_BILLING_RECORDS),
 		good: { since: 1 },
 		said: "API に切り替えたエージェントの記録（a 2）",
@@ -109,14 +124,14 @@ const FILES: Readonly<
 	"Agents' accounts": {
 		holds: {
 			version: 1,
-			account: { a1: { account: "work", since: 1 }, a2: { account: 2 } },
+			account: { [A1]: { account: "work", since: 1 }, [A2]: { account: 2 } },
 		},
 		read: (path) => {
 			const read = agents(ACCOUNT_RECORDS)(path);
 			return { ...read, good: (read.good as { account: string }).account };
 		},
 		good: "work",
-		said: "エージェントのアカウントの記録（a2）",
+		said: `エージェントのアカウントの記録（${A2}）`,
 	},
 	"notices said": {
 		name: USER_DATA_FILES.saidNotices,
@@ -217,19 +232,19 @@ const FILES: Readonly<
 		name: STATE_FILES.browser,
 		holds: {
 			tabs: {
-				w1: { urls: ["https://a.example/"], ids: [4], front: 0 },
-				w2: { urls: "none" },
+				[W1]: { tabs: [{ id: PAGE1, number: 4, url: "https://a.example/" }] },
+				[W2]: { tabs: "none" },
 			},
 		},
 		read: (_path, folder) => {
 			const file = new BrowserFile(folder);
 			return {
 				refused: file.refused,
-				good: file.tabs(aWorkspaceId("w1"))?.ids,
+				good: file.tabs(W1)?.tabs.map((one) => one.number),
 			};
 		},
 		good: [4],
-		said: "ワークスペース w2 の残したタブ",
+		said: `ワークスペース ${W2} の残したタブ`,
 	},
 };
 
@@ -258,6 +273,6 @@ describe("one record of a file that does not read", () => {
 	);
 
 	it("is no Agent's to be a record of, whatever its value", () => {
-		expect(agentIdWritten("a 2")).toBeUndefined();
+		expect(readId<AgentId>("a 2")).toBeUndefined();
 	});
 });

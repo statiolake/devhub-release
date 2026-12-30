@@ -1,14 +1,11 @@
 /**
- * An agent declared `kind = "acp"`, end to end on this machine: the real
- * host, the real ACP adapter and conversation, and a fake agent written on
- * the official ACP SDK (`fake-acp-agent.mjs`), so every line DevHub writes is
- * read by the SDK's own validation and every line it reads is one the SDK
- * wrote. The profile is a declaration and nothing else — a command and its
- * arguments — as Antigravity's (`agy acp`) is.
+ * An agent declared `kind = "acp"`, end to end on this machine: the real host,
+ * the real ACP adapter and conversation, and a fake agent written on the
+ * official ACP SDK (`fake-acp-agent.mjs`), so every line DevHub writes is read
+ * by the SDK's own validation and every line it reads is one the SDK wrote.
  */
 
-import { until } from "../conversation.testKit.js";
-import { anAgentId } from "../../../../model/ids.testKit.js";
+import { until, idle } from "../conversation.testKit.js";
 import { conversationWith } from "../ports.testKit.js";
 import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
@@ -23,7 +20,7 @@ import type {
 import { LocalRuntime } from "../../../runtime/local.js";
 import type { AgentConversation } from "../conversation.js";
 import { hostOn } from "../conversationHost.js";
-import { agentStateDirectory, guiAgentCli } from "../hostCommand.js";
+import { guiAgentCli } from "../hostCommand.js";
 import {
 	reapHostGroups,
 	spawnHostGroup,
@@ -33,13 +30,8 @@ import type { GoalJudge } from "../goalKeeper.js";
 import { HostLink } from "../hostLink.js";
 import { noticeAccount } from "../noticeAccount.testKit.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
-import { idle } from "../conversation.testKit.js";
 import { acpAdapter } from "./adapter.testKit.js";
-import {
-	scratchHome,
-	removeScratch,
-	hostedCli,
-} from "../hostedAgent.testKit.js";
+import { scratchAgent, hostedCli } from "../hostedAgent.testKit.js";
 
 const FAKE_ACP_AGENT = fileURLToPath(
 	new URL(
@@ -53,10 +45,8 @@ const conversations: AgentConversation[] = [];
 afterEach(async () => {
 	for (const conversation of conversations.splice(0)) await conversation.stop();
 	reapHostGroups();
-	removeScratch();
 });
 
-/** An `acp` profile, as `[[agent_profiles]]` declares one: a command and its arguments. */
 const profile = {
 	kind: "acp",
 	command: process.execPath,
@@ -68,9 +58,7 @@ interface Started {
 	readonly conversation: AgentConversation;
 	readonly host: ChildProcess;
 	readonly directory: string;
-	/** The Agent's Workspace: its working directory. */
 	readonly workspace: string;
-	/** A folder beside the Workspace, outside it. */
 	readonly outside: string;
 }
 
@@ -79,17 +67,11 @@ function start(
 	env: Readonly<Record<string, string>> = {},
 	judge?: GoalJudge,
 ): Started {
-	const home = scratchHome("devhub-acp-");
+	const { home, directory } = scratchAgent("devhub-acp-");
 	const workspace = join(home, "workspace");
 	const outside = join(home, "outside");
 	mkdirSync(workspace);
 	mkdirSync(outside);
-	const directory = agentStateDirectory(
-		home,
-		"0123456789ab",
-		anAgentId("00000000-0000-4000-8000-0000000000a1"),
-	);
-	mkdirSync(directory, { recursive: true });
 	const command = hostedCli(directory, profile);
 	const host = spawnHostGroup(command.file, command.args, {
 		cwd: workspace,
@@ -109,7 +91,6 @@ function start(
 	return { conversation, host, directory, workspace, outside };
 }
 
-/** The number of turns ended so far. */
 const turnsEnded = (transcript: Transcript) =>
 	transcript.entries.filter((entry) => entry.kind === "turn-end").length;
 
@@ -151,11 +132,8 @@ describe("an agent declared by its ACP command alone", () => {
 	it("is greeted, opens a session, and streams a turn's words", async () => {
 		const { conversation } = start();
 		const ready = await until(conversation, idle);
-		// It is known by what it said of itself in `initialize`.
 		expect(ready.session.agentVersion).toBe("0.0.1");
 		expect(ready.session.sessionId).toBe("sess-1");
-		// ACP has no request to take turns back, and DevHub lists no past
-		// sessions of an agent it knows nothing of.
 		expect(ready.session.canRewind).toBe(false);
 		expect(ready.session.commands.map((command) => command.name)).toEqual([
 			"restart",
@@ -183,8 +161,6 @@ describe("an agent declared by its ACP command alone", () => {
 				(transcript) => transcript.requests.length > 0,
 			);
 			const [request] = asking.requests;
-			// The permission is DevHub's own request, with the agent's choices:
-			// what the page and `devhub --tell agent answer` both answer.
 			expect(request).toMatchObject({
 				entry: "tool/call-1",
 				choices: [
@@ -227,7 +203,6 @@ describe("an agent declared by its ACP command alone", () => {
 			// The agent was told no, with JSON-RPC's "method not found".
 			expect(said(after).at(-1)).toMatch(/^refused: -32601 /u);
 		}
-		// Nothing was written for it, in the Workspace or beside it.
 		expect(existsSync(inside)).toBe(false);
 		expect(existsSync(beside)).toBe(false);
 		// Each kind of request is said once, as a warning.
@@ -306,14 +281,13 @@ describe("an agent declared by its ACP command alone", () => {
 		);
 		await conversation.command({
 			kind: "goal",
-			request: { action: "set", objective: "work", tokenBudget: undefined },
+			request: { kind: "set", objective: "work", tokenBudget: undefined },
 		});
 		const transcript = await until(
 			conversation,
 			({ goal }) => goal?.status === "complete",
 		);
 		expect(transcript.goal).toMatchObject({ checks: 1, tokensUsed: 2000 });
-		// Its words are DevHub's, and read back as DevHub's: the protocol's `_meta`.
 		expect(
 			transcript.entries.flatMap((entry) =>
 				entry.kind === "user" ? [entry.origin] : [],
@@ -328,7 +302,7 @@ describe("an agent declared by its ACP command alone", () => {
 		await expect(
 			conversation.command({
 				kind: "goal",
-				request: { action: "set", objective: "work", tokenBudget: undefined },
+				request: { kind: "set", objective: "work", tokenBudget: undefined },
 			}),
 		).rejects.toThrow(/the goal was not started/u);
 		expect(conversation.reading().transcript.goal).toBeUndefined();
@@ -338,14 +312,14 @@ describe("an agent declared by its ACP command alone", () => {
 		const { conversation } = start({ FAKE_ACP_AUTH: "required" });
 		const broken = await until(
 			conversation,
-			(transcript) => transcript.state.phase === "broken",
+			(transcript) => transcript.state.kind === "broken",
 		);
 		expect(broken.state).toMatchObject({
-			phase: "broken",
+			kind: "broken",
 			failure: { code: "not_signed_in" },
 		});
 		const detail =
-			broken.state.phase === "broken" ? broken.state.failure.detail : "";
+			broken.state.kind === "broken" ? broken.state.failure.detail : "";
 		expect(detail).toContain("Fake ACP Agent 0.0.1 の応答: “");
 		expect(detail).toContain(
 			"`fake-login` (Fake login: Run `fake-acp-agent --login` in a terminal)",
@@ -363,7 +337,6 @@ describe("an agent declared by its ACP command alone", () => {
 			if (ending === undefined)
 				await new Promise((resolve) => setTimeout(resolve, 25));
 		}
-		// What the conversation says of it is made of (`hostOver.ts`).
 		expect(ending).toMatchObject({ kind: "exited", code: 3 });
 		expect(ending?.kind === "exited" ? ending.stderrTail : "").toContain(
 			"fake agent crashed on purpose",

@@ -8,7 +8,6 @@ import type { PendingChange } from "../../model/pendingChange.js";
 import { spelled } from "../../model/tomlPath.js";
 import { RunningSettings } from "./runningSettings.js";
 
-/** The settings DevHub runs on, of the `settings.toml` in `directory`. */
 export function settingsIn(directory: string): Promise<RunningSettings> {
 	return RunningSettings.load(
 		new ConfigStore({ file: join(directory, "settings.toml") }),
@@ -16,13 +15,11 @@ export function settingsIn(directory: string): Promise<RunningSettings> {
 	);
 }
 
-/** What a subscriber is told, in order. */
 export function heard(settings: RunningSettings): {
 	readonly accepted: Config[];
 	readonly refused: AppError[];
-	/** The paths of the entries said to be left out, each time they are said. */
+	/** The paths of the entries, each time some are said to be left out. */
 	readonly leftOut: (string | undefined)[][];
-	/** Those entries themselves. */
 	readonly leftOutEntries: (readonly ConfigDiagnostic[])[];
 	readonly pending: (PendingChange | undefined)[];
 } {

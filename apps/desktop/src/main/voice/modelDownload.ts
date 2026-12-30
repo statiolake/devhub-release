@@ -1,18 +1,12 @@
 /**
- * One model, downloaded and checked (`voiceModels.ts` for what is pinned).
+ * One model, downloaded and checked (`docs/bundled-binaries.md`, "The first
+ * exception").
  *
- * The download goes to `<file>.part` beside where the model will be, and
- * resumes: a `.part` left by a download that failed — the network went, the
- * Mac slept — is continued with a `Range` request, and a server that answers
- * the whole file instead (200) starts it again from nothing. When it is all
- * there it is hashed, and only a file that hashes to every hash the pin
- * states is renamed into place, with the record that says it was checked. A
- * file that does not is deleted: what arrived was not the model, and a retry
- * starts clean.
+ * A server that answers a `Range` request with the whole file (200) starts the
+ * part again from nothing.
  *
- * The fetcher is injected: main gives it Electron's `net.fetch`, which goes
- * through the Mac's own proxy settings and certificates, and the tests a
- * fake. Nothing else here touches the network.
+ * Main's `fetch` is Electron's `net.fetch`, which goes through the Mac's own
+ * proxy settings and certificates.
  */
 
 import type { VoiceModelState } from "../../model/voiceInput.js";
@@ -28,13 +22,14 @@ import {
 	verifiedRecord,
 	verifiedRecordPath,
 	type VoiceModelPin,
+	isPinned,
+	type ModelHashes,
 } from "./voiceModels.js";
 import { Refusal } from "../../model/refusal.js";
 
 const RETRY_RESTARTS = "もう一度試すと最初からダウンロードします。";
 const RETRY_RESUMES = "再試行すると続きから再開します。";
 
-/** The part of `fetch` a download uses. */
 export type ModelFetcher = (
 	url: string,
 	init: {
@@ -54,15 +49,13 @@ export interface DownloadOptions {
 	readonly fetch: ModelFetcher;
 	readonly signal: AbortSignal;
 	readonly onProgress?: (progress: DownloadProgress) => void;
-	/** Everything has arrived; the hash is being checked. */
 	readonly onVerifying?: () => void;
 }
 
-/** A download that failed, with the sentence the person is shown. */
 export class ModelDownloadError extends Refusal {
 	constructor(
 		message: string,
-		/** Whether what arrived was thrown away (a bad hash), not kept to resume. */
+		/** What arrived was thrown away (a bad hash), not kept to resume. */
 		readonly discarded = false,
 		options?: ErrorOptions,
 	) {
@@ -96,11 +89,7 @@ async function sizeOf(path: string): Promise<number> {
 	}
 }
 
-/** Every hash `pin` states, of the file at `path`. */
-async function hashes(
-	path: string,
-	pin: VoiceModelPin,
-): Promise<Pick<VoiceModelPin, "sha1" | "sha256">> {
+async function hashes(path: string, pin: VoiceModelPin): Promise<ModelHashes> {
 	const sha1 = pin.sha1 === undefined ? undefined : createHash("sha1");
 	const sha256 = pin.sha256 === undefined ? undefined : createHash("sha256");
 	for await (const chunk of createReadStream(path, {
@@ -115,7 +104,6 @@ async function hashes(
 	};
 }
 
-/** Whether `error` is the download being cancelled. */
 export function isAbort(error: unknown): boolean {
 	return (
 		error instanceof Error &&
@@ -124,9 +112,8 @@ export function isAbort(error: unknown): boolean {
 }
 
 /**
- * Download `pin` into `directory`, resuming a `.part` there, and check it.
- * Resolves with the model's path once it is in place and checked; rejects
- * with a `ModelDownloadError` (or the abort, when `signal` fired).
+ * Resolves with the model's path; rejects with a `ModelDownloadError`, or the
+ * abort when `signal` fired.
  */
 export async function downloadModel(options: DownloadOptions): Promise<string> {
 	const { pin, directory, signal } = options;
@@ -152,11 +139,14 @@ export async function downloadModel(options: DownloadOptions): Promise<string> {
 		);
 	}
 
+	const unread = () => response.body?.cancel().catch(() => undefined);
 	let total: number | undefined;
 	let append: boolean;
 	if (response.status === 206 && have > 0) {
-		if (contentRangeStart(response.headers.get("content-range")) !== have) {
-			await response.body?.cancel().catch(() => undefined);
+		const range = response.headers.get("content-range");
+		const rest = contentLength(response);
+		if (contentRangeStart(range) !== have) {
+			await unread();
 			await rm(partial, { force: true });
 			throw new ModelDownloadError(
 				`サーバーが途中からの続きを正しく返しませんでした。${RETRY_RESTARTS}`,
@@ -164,13 +154,11 @@ export async function downloadModel(options: DownloadOptions): Promise<string> {
 		}
 		append = true;
 		total =
-			contentRangeTotal(response.headers.get("content-range")) ??
-			(contentLength(response) === undefined
-				? undefined
-				: have + contentLength(response)!);
+			contentRangeTotal(range) ??
+			(rest === undefined ? undefined : have + rest);
 	} else if (response.status === 416 && have > 0) {
 		// Nothing left to send: the part may be the whole file. The check says.
-		await response.body?.cancel().catch(() => undefined);
+		await unread();
 		append = true;
 		total = have;
 	} else if (response.status === 200) {
@@ -178,7 +166,7 @@ export async function downloadModel(options: DownloadOptions): Promise<string> {
 		have = 0;
 		total = contentLength(response);
 	} else {
-		await response.body?.cancel().catch(() => undefined);
+		await unread();
 		throw new ModelDownloadError(
 			`${new URL(pin.url).host} が HTTP ${String(response.status)} を返しました。`,
 		);
@@ -239,7 +227,7 @@ export async function downloadModel(options: DownloadOptions): Promise<string> {
 	options.onVerifying?.();
 	const got = await hashes(partial, pin);
 	if (signal.aborted) throw signal.reason ?? new DOMException("", "AbortError");
-	if (got.sha1 !== pin.sha1 || got.sha256 !== pin.sha256) {
+	if (!isPinned(got, pin)) {
 		await rm(partial, { force: true });
 		throw new ModelDownloadError(
 			`届いたファイルのハッシュが ${pin.file} の固定値と一致しません。使わずに削除しました。${RETRY_RESTARTS}`,
@@ -254,7 +242,6 @@ export async function downloadModel(options: DownloadOptions): Promise<string> {
 	return target;
 }
 
-/** Delete `pin`'s model and anything of a download of it. */
 export async function removeModel(
 	directory: string,
 	pin: VoiceModelPin,

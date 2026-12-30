@@ -1,5 +1,3 @@
-/** A machine of nobody's, for the tests that ask which one was asked. */
-
 import type { FolderWatch } from "./followedFolder.js";
 import { LOCAL_CADENCE } from "./local.js";
 import type { MachineNames } from "../../model/machineName.js";
@@ -20,15 +18,12 @@ import type {
 } from "./runtime.js";
 
 /**
- * A runtime that answers nothing and remembers everything.
- *
- * It runs no process and touches no disk, so a site that has *not* been routed
- * cannot accidentally pass by doing the real thing on this machine.
+ * It answers nothing and remembers everything, and runs no process and touches
+ * no disk, so a site that has *not* been routed cannot pass by doing the real
+ * thing on this machine.
  */
 export class RecordingRuntime implements Runtime {
-	resumed(): void {
-		// Nothing to re-establish in a double.
-	}
+	resumed(): void {}
 	silence(): undefined {
 		return undefined;
 	}
@@ -52,7 +47,6 @@ export class RecordingRuntime implements Runtime {
 		readonly id: MachineId = THIS_MACHINE,
 		readonly names: MachineNames = { host: "the fake" },
 		protected readonly homeDirectory = "/home/fake",
-		/** What a shell on *this* machine has, which is nobody else's business. */
 		private readonly loginEnvironment: Readonly<Record<string, string>> = {
 			PATH: "/fake/bin",
 		},

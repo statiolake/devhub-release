@@ -1,8 +1,14 @@
-import { gateJson } from "./tasksStorage/current/plan.js";
-import { gateId } from "./orchestrationIds.js";
+import type { TaskId } from "./ids.js";
+import { taskRef } from "./plan.js";
+import { aGateId, aGateNumber, aTaskId, markOf } from "./ids.testKit.js";
+import {
+  gateJson,
+  gateFrom,
+  gateTermFrom,
+  satisfierFrom,
+} from "./tasksStorage/current/plan.js";
 import { itemAt } from "./github.testKit.js";
 import { parseGitHubItemUrl } from "./github.js";
-import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
   changeWords,
@@ -19,11 +25,6 @@ import {
   satisfierLabel,
   satisfierWords,
 } from "./gateTerms.js";
-import {
-  gateFrom,
-  gateTermFrom,
-  satisfierFrom,
-} from "./tasksStorage/current/plan.js";
 
 const time = (text: string) => Date.parse(text);
 const condition = (text: string): GateTerm => parseGateTerm(text, time);
@@ -31,7 +32,8 @@ const read = condition;
 
 describe("when a gate is expected, in the tasks file", () => {
   const stored = {
-    id: 1,
+    id: aGateId(1),
+    number: aGateNumber(1),
     conditions: [{ kind: "external", what: "Bob の返事" }],
     by: { kind: "party", name: "upstream maintainer" },
     createdAt: 5,
@@ -119,7 +121,7 @@ describe("a gate's conditions (task gate new --until)", () => {
       "pr-approved",
     ]) {
       expect(() => condition(`${kind}:acme/web#7`)).toThrow(
-        new RegExp(`${kind}: はなくなりました。Issue や PR の変化`, "u"),
+        new RegExp(`${kind}: はなくなりました。Issue や PR が変わる`, "u"),
       );
       expect(
         gateTermFrom({ kind, item: "https://github.com/acme/web/pull/7" }),
@@ -166,7 +168,6 @@ describe("a gate's conditions (task gate new --until)", () => {
     expect(changeWords(itemAt(pr), before, unread)).toBeUndefined();
     const kept = { kind: "changed" as const, item: pr, since: before };
     expect(gateTermFrom(kept)).toEqual({ ...kept, item: itemAt(pr) });
-    // A word no reading writes is not read: compared with nothing.
     expect(
       gateTermFrom({ ...kept, since: { ...before, checks: "odd" } }),
     ).toEqual({
@@ -245,7 +246,8 @@ describe("a gate's conditions (task gate new --until)", () => {
       condition("external:'Bob'"),
     ];
     const stored = gateJson({
-      id: gateId(1),
+      id: aGateId(1),
+      number: aGateNumber(1),
       conditions: kept,
       by: { kind: "clock" },
       createdAt: 0,
@@ -259,9 +261,9 @@ describe("a gate's conditions (task gate new --until)", () => {
   });
 
   it("names who satisfies a gate: a task, an agent, a party, the clock", () => {
-    expect(parseSatisfier("%7")).toEqual({ kind: "task", task: 7 });
-    expect(parseSatisfier("#7")).toEqual({ kind: "task", task: 7 });
-    expect(parseSatisfier("T7")).toEqual({ kind: "task", task: 7 });
+    expect(parseSatisfier("%7")).toEqual({ kind: "task", number: 7 });
+    expect(parseSatisfier("#7")).toEqual({ kind: "task", number: 7 });
+    expect(parseSatisfier("T7")).toEqual({ kind: "task", number: 7 });
     expect(parseSatisfier("agent=1a2b3c4d")).toEqual({
       kind: "agent",
       named: "1a2b3c4d",
@@ -271,8 +273,6 @@ describe("a gate's conditions (task gate new --until)", () => {
     expect(parseSatisfier("upstream maintainer")).toEqual(party);
     expect(isPerson(party)).toBe(false);
     expect(isPerson({ kind: "party", name: "human: review" })).toBe(true);
-    // Nobody waits on their own work, and a gate is not on the person's
-    // board: work only they can do is an escalation.
     for (const person of [
       "human",
       "human: cursor-agent login",
@@ -285,13 +285,20 @@ describe("a gate's conditions (task gate new --until)", () => {
         /ゲートでマスターを待つことはできません/u,
       );
     expect(() => parseSatisfier("  ")).toThrow(
-      /--by にはゲートを満たす者を付けてください/u,
+      /ゲートには満たす者を付けてください/u,
     );
-    expect(satisfierWords({ kind: "task", task: taskId(7) })).toBe("%7");
+    const markOfTask = (id: TaskId) => markOf(taskRef(id));
+    expect(
+      satisfierWords({ kind: "task", taskId: aTaskId(7) }, markOfTask),
+    ).toBe("%7");
     // The board says it in the person's words.
-    expect(satisfierLabel({ kind: "task", task: taskId(7) })).toBe("%7");
-    expect(satisfierLabel({ kind: "clock" })).toBe("DevHub");
-    expect(satisfierLabel(party)).toBe(satisfierWords(party));
+    expect(
+      satisfierLabel({ kind: "task", taskId: aTaskId(7) }, markOfTask),
+    ).toBe("%7");
+    expect(satisfierLabel({ kind: "clock" }, markOfTask)).toBe("DevHub");
+    expect(satisfierLabel(party, markOfTask)).toBe(
+      satisfierWords(party, markOfTask),
+    );
     expect(satisfierFrom(JSON.parse(JSON.stringify(party)))).toEqual(party);
     expect(satisfierFrom({ kind: "party", name: "" })).toBeUndefined();
   });

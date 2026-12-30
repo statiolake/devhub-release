@@ -31,7 +31,7 @@ import {
   type SaidStatus,
 } from "../components/StatusMark";
 import { workNote } from "./workNote";
-import { SubagentMessage } from "./SubagentMessage";
+import { SubagentMessage, SubagentPrompt } from "./SubagentMessage";
 import { STOPPED_WORD } from "../../model/stoppedAgent";
 import {
   type Subagent,
@@ -61,13 +61,10 @@ function progressOf(entry: Subagent): {
 }
 
 /**
- * A subagent's own transcript, in a pane of its own: the column's, or the
- * whole view's when maximized. Every pane has this one header: ← back to the
- * conversation on its left when it fills the pane; a fold on its left and
- * Maximize on its right when it is in the column. Folded, a column's pane is
- * only its header, and pressing the header unfolds it. Its message box goes
- * where its work is drawn, so it is here, under the transcript, and not in
- * the card.
+ * A subagent's own transcript, in a pane of its own: the column's, or the whole
+ * view's when maximized (docs/agent-gui.md, "An Agent's children" says what
+ * each button does). Its message box goes where its work is drawn, so it is
+ * here, under the transcript, and not in the card.
  */
 export function SubagentPane({
   entry,
@@ -78,7 +75,6 @@ export function SubagentPane({
 }: {
   readonly entry: Subagent;
   readonly place: "beside" | "maximized";
-  /** The conversation is not on view. */
   readonly hidden: boolean;
   readonly tree: EntryTree;
   readonly style?: CSSProperties;
@@ -186,10 +182,7 @@ export function SubagentPane({
   );
 }
 
-/**
- * What a vendor's subagent was asked and did: its entries of this
- * transcript. It follows new output as the conversation does.
- */
+/** What a vendor's subagent was asked and did: its entries of this transcript. */
 function SubagentEntries({
   entry,
   tree,
@@ -199,14 +192,12 @@ function SubagentEntries({
   readonly entry: SubagentEntry;
   readonly tree: EntryTree;
   readonly folded: boolean;
-  /** The conversation is not on view. */
   readonly hidden: boolean;
 }) {
   const end = useRef<TranscriptEnd>(null);
   const children: readonly TranscriptEntry[] =
     tree.children.get(entry.id) ?? NO_ENTRIES;
   const unseen = hidden || folded;
-  const { prompt } = entry.spawns;
   return (
     <>
       <FollowedTranscript
@@ -215,9 +206,7 @@ function SubagentEntries({
         hidden={unseen}
         folded={folded}
       >
-        {prompt ? (
-          <div className="conversation-subagent-prompt">{prompt}</div>
-        ) : null}
+        <SubagentPrompt prompt={entry.spawns.prompt} />
         <ChunkedEntries entries={children} hidden={unseen} openAt={undefined} />
       </FollowedTranscript>
       {folded ? null : (
@@ -257,16 +246,11 @@ function Sash({
   );
 }
 
-/**
- * The column beside the conversation: one pane per listed subagent, stacked,
- * with a sash on its edge and one between each two open panes.
- */
 export function SubagentColumn({
   tree,
   hidden,
 }: {
   readonly tree: EntryTree;
-  /** The conversation is not on view. */
   readonly hidden: boolean;
 }) {
   const { beside, column, changeColumn } = useSubagentPlacement();

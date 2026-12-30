@@ -1,17 +1,7 @@
 /**
- * The one way a `spawnStream` becomes a process, on every machine.
- *
- * Each runtime says *what* to run — this Mac runs the argv itself, a host runs
- * an `ssh -T` whose remote command is the argv, a container a `docker exec -i`
- * — and this file does the rest once: the stream runner that starts it, the
- * session it holds released, the cancellation, and the rule that decides
- * whether an ending is an answer or a refusal. Three copies of that would be
- * three streams that end in three slightly different ways.
- *
- * The child itself — pipes, the held stdin, the process group, the bounded
- * stderr — is `terminal/streamRun.ts`'s, run by whichever runner is
- * installed: in main the process host (`setStreamRunner`), so that neither
- * the spawn nor the bytes are on main's thread; anywhere else, here.
+ * The one way a `spawnStream` becomes a process, on every machine: a runtime
+ * says what to run (`StreamLaunch`), and the release, the cancellation and what
+ * an ending means are here for all of them.
  */
 
 import { bufferOf } from "../../model/bytes.js";
@@ -34,13 +24,12 @@ import {
 } from "../terminal/ports.js";
 import type { ByteStream, StreamEnd } from "./runtime.js";
 
-/** What one runtime says a stream is, once it knows. */
 export interface StreamLaunch extends CommandSpec {
-	/** Run once, when the process is gone (or never started). */
+	/** Called once, when the process is gone or never started. */
 	readonly release?: () => void;
 	/**
-	 * Whether this ending is the transport refusing rather than the program
-	 * answering. `undefined` for an answer.
+	 * For an ending that is the transport refusing rather than the program
+	 * answering.
 	 */
 	readonly refusal?: (end: StreamEnd) => Error | undefined;
 	/**
@@ -50,29 +39,17 @@ export interface StreamLaunch extends CommandSpec {
 	readonly letGo?: CancellationToken;
 }
 
-/**
- * Where streams start their children: here, unless the process host has been
- * installed, which main does once Electron is ready.
- */
 let streamRunner: StreamRunner = RUN_STREAM_HERE;
 
 /**
- * Start every stream through `runner` from now on — the process host, in
- * main (`main/processHost/client.ts`). `undefined` goes back to starting them
- * in this process.
+ * Start every stream through `runner` from now on: the process host
+ * (`main/processHost/client.ts`), which keeps the spawn and the bytes off
+ * main's thread. `undefined` starts them in this process again.
  */
 export function setStreamRunner(runner: StreamRunner | undefined): void {
 	streamRunner = runner ?? RUN_STREAM_HERE;
 }
 
-/**
- * A stream whose launch may have to wait for the machine first.
- *
- * `prepare` is where a far machine's login environment or container is waited
- * for; its failure is the stream's failure and arrives through `ended`.
- * `ends` is where the bytes go past `stdout` (the request is one): with
- * a sink or a link, `stdout` yields none.
- */
 export function openByteStream(
 	prepare: () => Promise<StreamLaunch>,
 	cancel: CancellationToken,
@@ -81,10 +58,6 @@ export function openByteStream(
 	let run: StreamRun | undefined;
 	let stopped = false;
 	let unheld: (() => void) | undefined;
-	/**
-	 * Ends nobody was handed are let go of here, so that the process at their
-	 * other end is not left waiting.
-	 */
 	const dropEnds = (): void => dropStreamEnds(ends);
 	const kill = (): void => {
 		stopped = true;
@@ -155,16 +128,13 @@ export function openByteStream(
 		if (fault?.kind === "broken") throw faultFailure();
 		const refused = launch.refusal?.(end);
 		if (refused !== undefined) throw refused;
-		// Cut off mid-frame, by nothing the transport or the caller did.
 		if (fault?.kind === "cut-off" && !stopped) throw faultFailure();
 		return end;
 	});
 
-	// The contract is "read stdout, then await `ended`", so a program that
-	// failed to start rejects `ended` while its caller is still, correctly,
-	// reading an empty stdout. That rejection is not unhandled — the caller
-	// reads it a moment later from this same promise — and without this Node
-	// would report it as if nobody ever would.
+	// A program that failed to start rejects `ended` while its caller still reads
+	// the empty stdout, as it should: without this, Node would report the
+	// rejection as unhandled.
 	ended.then(
 		() => undefined,
 		() => undefined,
@@ -172,9 +142,6 @@ export function openByteStream(
 	cancel.onCancelled(kill);
 
 	async function* read(): AsyncGenerator<Buffer> {
-		// A stream that never started has no bytes; why it did not start is
-		// `ended`'s to say, and saying it here as well would be two failures
-		// for one fact.
 		const running = await started.then(
 			({ run: opened }) => opened,
 			() => undefined,

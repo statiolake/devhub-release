@@ -1,16 +1,12 @@
 /**
  * The window's document as far as a browser draws in it, for
- * `browser-under-electron.mjs`: where the browsers' pages are laid and their
- * stills (`shell/pageHost/browserPlaces.ts`, as the window's document holds
- * it) and, for each Workspace with a pane on screen, the page slot of the
- * tab that pane shows, with what a page's overlay draws over an operated
- * page (`PageOverlayApp`, drawn here in the slot rather than in a view of
- * its own). Where each slot is and which tab it shows, the test's main says
- * (`window.testSlot`, `window.testFront`).
+ * `browser-under-electron.mjs`: the browsers' places and, for each Workspace
+ * with a pane on screen, its page slot. What a page's overlay draws is drawn
+ * here in the slot rather than in a view of its own. Where each slot is and
+ * which tab it shows, the test's main says.
  */
 
-import type { BrowserTabId } from "../../src/model/browserTabId";
-import type { WorkspaceId } from "../../src/model/ids";
+import type { PageId, WorkspaceId } from "../../src/model/ids";
 import { useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { PixelSeam } from "../../src/model/layoutPlaces";
@@ -32,10 +28,8 @@ import "../../src/shell/styles/shell.css";
 
 interface Slot {
   readonly workspaceId: WorkspaceId;
-  /** Who operates the tab it shows: its pane lies a guard over the page. */
   readonly actor: string | undefined;
-  /** The tab its pane shows: the browser's tab in front, as main says. */
-  readonly tab: BrowserTabId | undefined;
+  readonly pageId: PageId | undefined;
   readonly rect: {
     readonly x: number;
     readonly y: number;
@@ -50,18 +44,16 @@ declare global {
       workspaceId: WorkspaceId,
       slot: Pick<Slot, "rect"> | null,
     ) => void;
-    /** The tab a Workspace's pane shows, or none. */
-    testFront?: (workspaceId: WorkspaceId, tab: BrowserTabId | null) => void;
-    /** Who operates the tab a Workspace's pane shows, by name, or nobody. */
+    testFront?: (workspaceId: WorkspaceId, pageId: PageId | null) => void;
+    /** By name, or nobody. */
     testOperator?: (workspaceId: WorkspaceId, actor: string | null) => void;
     /**
-     * A tree's seam (`PaneSeam`) at `seam`, with a conversation's stand-in
-     * left of it, or neither (`null`). The first share of what it previews
-     * and commits is kept in `seamMoves`.
+     * A tree's seam with a conversation's stand-in left of it, or neither. The
+     * first share of what it previews and commits is kept in `seamMoves`.
      */
     testSeam?: (seam: PixelSeam | null) => void;
     seamMoves?: { previews: number[]; commits: number[] };
-    /** What the standalone browsers' overlay draws and says (`preload.cjs`). */
+    /** `preload.cjs`. */
     devhubPageOverlayTest?: {
       onOverlay(
         listener: (
@@ -82,7 +74,6 @@ declare global {
   }
 }
 
-/** What main said last of each Workspace's overlay, and who hears it. */
 const overlays = new Map<string, Pick<PageOverlayWire, "cursor" | "pins">>();
 const overlayListeners = new Set<() => void>();
 window.devhubPageOverlayTest?.onOverlay((part) => {
@@ -104,9 +95,9 @@ window.devhubPageOverlayTest?.onOverlay((part) => {
 });
 
 /**
- * A page overlay's bridge for one Workspace's slot: operated by `actor`,
- * the guard; operated by nobody, the pins' marks, drawn where each mark's
- * box would cut them (`over.at` the slot's corner: every mark at its place).
+ * A page overlay's bridge for one Workspace's slot. Operated by nobody, it
+ * draws the pins' marks with `over.at` the slot's corner: every mark at its
+ * place.
  */
 function overlayClient(
   workspaceId: WorkspaceId,
@@ -143,31 +134,30 @@ if (layerElement === null || root === null)
     "the browser's test document has no #browser-stills or #root",
   );
 
-// This document has no snapshot of main's (the keys a tooltip names are
-// the defaults): its Model asks main for none.
+// The keys a tooltip names are the defaults: this document has no snapshot of
+// main's.
 documentModel().seed({ snapshot: undefined });
 
 const slots = new Map<WorkspaceId, Pick<Slot, "rect">>();
-const fronts = new Map<WorkspaceId, BrowserTabId>();
+const fronts = new Map<WorkspaceId, PageId>();
 const operators = new Map<WorkspaceId, string>();
 const layer = new BrowserPlaces(layerElement, {
   bridge: shellBridge(),
 });
-// The window's size is the layout's: every page is placed again.
 window.addEventListener("resize", () => {
   layer.place();
 });
 
 function SlotView({ slot }: { readonly slot: Slot }) {
   const element = useRef<HTMLDivElement>(null);
-  const { workspaceId, tab } = slot;
+  const { workspaceId, pageId } = slot;
   useLayoutEffect(() => {
-    if (tab === undefined) return undefined;
-    layer.slot({ workspaceId, tab }, element.current ?? undefined);
+    if (pageId === undefined) return undefined;
+    layer.slot({ workspaceId, pageId }, element.current ?? undefined);
     return () => {
-      layer.slot({ workspaceId, tab }, undefined);
+      layer.slot({ workspaceId, pageId }, undefined);
     };
-  }, [workspaceId, tab]);
+  }, [workspaceId, pageId]);
   useLayoutEffect(() => {
     layer.place();
   });
@@ -179,8 +169,8 @@ function SlotView({ slot }: { readonly slot: Slot }) {
       data-workspace={slot.workspaceId}
       style={{
         position: "absolute",
-        // As the right area's region (`document.css`): the pointer goes
-        // through the slot to the page under it.
+        // As the right area's region: the pointer goes through the slot to the
+        // page under it.
         pointerEvents: "none",
         left: rect.x,
         top: rect.y,
@@ -188,8 +178,6 @@ function SlotView({ slot }: { readonly slot: Slot }) {
         height: rect.height,
       }}
     >
-      {/* As the page's overlay draws it: over a page an Agent operates
-          the whole place, over any other its pins' marks. */}
       <div
         style={{
           position: "absolute",
@@ -212,7 +200,7 @@ function Slots() {
     const drawn = () =>
       [...slots].map(([workspaceId, slot]) => ({
         workspaceId,
-        tab: fronts.get(workspaceId),
+        pageId: fronts.get(workspaceId),
         actor: operators.get(workspaceId),
         ...slot,
       }));
@@ -221,9 +209,9 @@ function Slots() {
       else slots.set(workspaceId, slot);
       setShown(drawn());
     };
-    window.testFront = (workspaceId, tab) => {
-      if (tab === null) fronts.delete(workspaceId);
-      else fronts.set(workspaceId, tab);
+    window.testFront = (workspaceId, pageId) => {
+      if (pageId === null) fronts.delete(workspaceId);
+      else fronts.set(workspaceId, pageId);
       setShown(drawn());
     };
     window.testOperator = (workspaceId, actor) => {
@@ -241,11 +229,7 @@ function Slots() {
   );
 }
 
-/**
- * A tree's seam between a conversation and a page beside it, laid where a
- * drag asks for it, as the tree lays it: the conversation's stand-in is
- * selectable text, as a transcript is.
- */
+/** The conversation's stand-in is selectable text, as a transcript is. */
 function Seam() {
   const [seam, setSeam] = useState<PixelSeam | null>(null);
   useLayoutEffect(() => {
@@ -274,7 +258,6 @@ function Seam() {
           <p key={i}>A line of the conversation, number {i}.</p>
         ))}
       </div>
-      {/* As the tree's region holds its seams: over the regions. */}
       <div style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
         <div style={{ pointerEvents: "auto" }}>
           <PaneSeam

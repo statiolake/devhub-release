@@ -1,11 +1,3 @@
-/**
- * The name at the end of a repository URL.
- *
- * The sheet shows where a clone will land and main clones into exactly that
- * directory, both from this function — so what it answers is what the person
- * was promised, and the cases below are the ones a URL actually comes in as.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   cloneDirectoryName,
@@ -45,21 +37,11 @@ describe("the name a clone lands under", () => {
   });
 
   it("leaves a name that is already a path alone", () => {
-    // Somebody who typed a whole path has said where they want it, and
-    // `/a/b//tmp/thing` names nowhere.
     expect(typedIn("/a/b", "/tmp/thing")).toBe("/tmp/thing");
     expect(typedIn("/a/b", "~/thing")).toBe("~/thing");
   });
 });
 
-/**
- * Reading what somebody typed, the way `gh repo clone` reads it.
- *
- * Three forms, and the person is told which one was understood before anything
- * is cloned — so the interesting cases are the ones where the answer is *not*
- * a clone: a bare name with nobody signed in, and a string that is neither a
- * name nor a URL.
- */
 describe("what a typed repository means", () => {
   const SIGNED_IN: CloneLogin = { kind: "login", login: "octocat" };
 
@@ -77,7 +59,6 @@ describe("what a typed repository means", () => {
       url: "https://github.com/example/widget.git",
       name: "widget",
     });
-    // git's own suffix is not part of the name either way it is written.
     expect(cloneTarget("example/widget.git", SIGNED_IN)).toEqual({
       kind: "clone",
       url: "https://github.com/example/widget.git",
@@ -86,9 +67,6 @@ describe("what a typed repository means", () => {
   });
 
   it("clones a URL exactly as it was given", () => {
-    // Not rewritten, not normalised: a person who pasted an ssh remote, a
-    // host that is not GitHub, or a URL their git config rewrites has said
-    // what they want and DevHub is not the one to second-guess it.
     for (const [url, name] of [
       ["https://gitlab.example/group/thing.git", "thing"],
       ["ssh://git@example.com:2222/owner/thing", "thing"],
@@ -107,7 +85,7 @@ describe("what a typed repository means", () => {
     expect(target.kind === "unreadable" && target.reason).toContain(
       "DevHub の PATH に `gh` がありません",
     );
-    // And it says what to type instead, which works with no `gh` at all.
+    // What works with no `gh` at all.
     expect(target.kind === "unreadable" && target.reason).toContain(
       "owner/devhub",
     );

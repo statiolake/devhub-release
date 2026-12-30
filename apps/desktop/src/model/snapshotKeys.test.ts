@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { addRunningAgent } from "./agents.testKit.js";
 import { SECRETS_PAGE, type DevhubRef } from "./secretRef.js";
 import { AppModel } from "./appModel.js";
@@ -26,7 +26,6 @@ import {
   type SnapshotKeyStore,
 } from "./snapshotKeys.js";
 import { JsonStateStore } from "../main/storage/stateStore.js";
-import { makeScratchDir, removeScratchDir } from "./scratch.testKit.js";
 import {
   today,
   WS_A,
@@ -38,6 +37,7 @@ import {
 } from "./state.testKit.js";
 import { THIS_MACHINE } from "./machineId.js";
 import { localWorkspace } from "./workspaces.testKit.js";
+import { makeTempDir } from "./temp.testKit.js";
 
 describe("an Agent whose launch snapshot gives a key as plain text", () => {
   const KEY = "sk-test-start";
@@ -45,15 +45,10 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
   let path: string;
 
   beforeEach(() => {
-    directory = makeScratchDir("state-start");
+    directory = makeTempDir("state-start-");
     path = join(directory, "state.json");
   });
 
-  afterEach(() => {
-    removeScratchDir(directory);
-  });
-
-  /** A secret store in memory, which counts its writes and can refuse them. */
   class FakeKeys implements SnapshotKeyStore {
     readonly label = "file";
     readonly values = new Map<string, string>();
@@ -66,10 +61,8 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
     }
   }
 
-  /** The run's acceptance of the file, where only the keys are under test. */
   const accept = () => undefined;
 
-  /** A store of the state file that counts its saves. */
   function counted(store: JsonStateStore) {
     const counter = {
       saves: 0,
@@ -300,8 +293,7 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
         "api-key",
       ],
     ] as const) {
-      removeScratchDir(directory);
-      directory = makeScratchDir("state-start");
+      directory = makeTempDir("state-start-");
       path = join(directory, "state.json");
       const store = await keyedFiles(env, [...args], kind);
       const keys = new FakeKeys();
@@ -314,7 +306,7 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
       expect(record.profile_args).toEqual([]);
       expect(record.profile_secret_env).toBeUndefined();
       expect(movedKeysNotice(report.moved, "file")).toContain(
-        `${name} を読むものはないので、このエージェントを再起動すると、そのキーなしで始まります`,
+        `${name} を読むものはないので、このエージェントのセッションを再起動すると、そのキーなしで始まります`,
       );
       expect(await filesHoldingTheKey()).toEqual([]);
     }

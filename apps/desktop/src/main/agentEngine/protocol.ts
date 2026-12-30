@@ -1,21 +1,7 @@
 /**
  * What main, the conversation engine (`engine.ts`) and the Agents page say to
- * each other. Plain data all three ways (structured clone).
- *
- * - **main → engine**: the settings the conversations run on; open a
- *   conversation, call one of its methods, hand it words of DevHub's, close it; answers to what the
- *   engine asked; for an Agent on another machine, the port a stream main
- *   started for it sends its bytes on, and how the stream ended; a page's
- *   port.
- * - **engine → main**: each conversation's facts when they change (the
- *   round's reading of it, its session, its MCP servers), its usage, the
- *   results of calls, and what it asks main for: where the host is and what
- *   it runs, a usage-limit record to keep, the held messages to keep (and
- *   to have kept before it goes on), a host on another machine to use,
- *   a stream or a command on that machine.
- * - **page ↔ engine**, over a `MessagePort` main handed out: attach, detach,
- *   and the events of what the page attached, batched per turn of the
- *   engine's loop. A transcript never passes main.
+ * each other, as plain data (structured clone). The page and the engine speak
+ * over a `MessagePort` main handed out: a transcript never passes main.
  */
 
 import type { ExecRequest, StreamRequest } from "../runtime/runtime.js";
@@ -52,30 +38,18 @@ import type { AgentSessionCommand } from "../terminal/ports.js";
 
 export type { ConversationEventBatch };
 
-/** What a conversation is made of, as main knows it when it opens one. */
 export type EngineSpec = AdapterSpec & {
-	/**
-	 * The engine opens the host itself (an Agent on this machine): it asks
-	 * main where (`prepare-host`), then follows the journal and writes on its
-	 * own. Otherwise it follows the journal over main's runtime of that
-	 * machine (`brokeredRuntime.ts`), and every other host call is main's
-	 * (`host`).
-	 */
+	/** An Agent on this machine: the engine opens its host itself. */
 	readonly hostHere: boolean;
 };
 
-/** The same, with what main keeps of it as it is opened. */
+/** With what main keeps of it as it is opened. */
 export type ConversationOpenSpec = EngineSpec & {
-	/** The Agent's held messages, as main keeps them (`heldMessages.ts`). */
 	readonly held: readonly PendingMessage[];
-	/** What Codex's adapter asks for, as of now (`codex` follows). */
+	/** As of now: a `codex` message follows each change. */
 	readonly codex: CodexNow | undefined;
 };
 
-/**
- * Where a host on this machine is: main's answer to `prepare-host`. What
- * it runs is asked at each start (`cli`).
- */
 export interface PreparedHost {
 	readonly directory: string;
 	readonly codex: CodexNow | undefined;
@@ -87,17 +61,17 @@ export type CallMethod = Exclude<
 	"facts" | "held" | "opened" | "say"
 >;
 
-/** Where the journal of an Agent on another machine is: main's answer to `journal`. */
+/** Main's answer to `journal`. */
 export interface JournalPlace {
 	readonly directory: string;
-	/** The runtime's `names`, for the link's sentences. */
+	/** For the link's sentences. */
 	readonly machine: MachineNames;
 }
 
-/** How a command main ran for the engine ended: main's answer to `exec`. */
+/** Main's answer to `exec`. */
 export type ExecAnswer =
 	| (ProgramBytes & { readonly kind: "result" })
-	/** It went past a cap under `overflow: "fail"`: the engine says it in its own words. */
+	/** Past a cap under `overflow: "fail"`: the engine says it in its own words. */
 	| { readonly kind: "overflow" };
 
 /** A failure crossing a process: its class is part of what it means. */
@@ -111,7 +85,6 @@ export type ErrorWire =
 	| ({ readonly kind: "refusal" } & Pick<Refusal, "name" | "message" | "shown">)
 	| ({ readonly kind: "error" } & Pick<Error, "name" | "message">);
 
-/** What came of the call or the question numbered `id`. */
 type Settled = { readonly id: number } & (
 	| { readonly ok: true; readonly value: unknown }
 	| { readonly ok: false; readonly error: ErrorWire }
@@ -119,7 +92,7 @@ type Settled = { readonly id: number } & (
 
 export type ToEngine =
 	| { readonly type: "settings"; readonly settings: ConversationSettings }
-	/** Every Agent the Orchestrator sends on after a usage limit (`EngineClient.membersAre`). */
+	/** `EngineClient.membersAre`. */
 	| { readonly type: "members"; readonly ids: readonly AgentId[] }
 	| {
 			readonly type: "open";
@@ -133,7 +106,7 @@ export type ToEngine =
 			readonly method: CallMethod;
 			readonly args: readonly unknown[];
 	  }
-	/** Words of DevHub's, which main holds already (`HeldRecord.say`). */
+	/** Main holds them already (`HeldRecord.say`). */
 	| {
 			readonly type: "say";
 			readonly agentId: AgentId;
@@ -145,7 +118,7 @@ export type ToEngine =
 			readonly now: CodexNow | undefined;
 	  }
 	| ({ readonly type: "answer" } & Settled)
-	/** Carries the port the stream's bytes come on as its one transferred port. */
+	/** Its one transferred port is the one the stream's bytes come on. */
 	| { readonly type: "stream-port"; readonly stream: number }
 	/** `end` when the program ended, `error` when there was no answer. */
 	| {
@@ -154,25 +127,22 @@ export type ToEngine =
 			readonly end: Omit<ProgramBytes, "stdout"> | undefined;
 			readonly error: ErrorWire | undefined;
 	  }
-	/** Carries the page's port as its one transferred port. */
+	/** Its one transferred port is the page's. */
 	| { readonly type: "page"; readonly page: number }
 	| { readonly type: "page-gone"; readonly page: number };
 
 export type EngineQuestion =
 	| { readonly kind: "prepare-host" }
 	/**
-	 * The CLI the Agent's host starts now, whole (`RestartedCli`), on the
-	 * session these arguments pick: a switch of profile, account or backend
-	 * is a restart. Asked at each start, never at attaching to a host that
-	 * is running.
+	 * Asked at each start of the Agent's CLI, never at attaching to a host that is
+	 * running. `session`: the arguments that pick it.
 	 */
 	| { readonly kind: "cli"; readonly session: readonly string[] }
-	/** Its host started that CLI in place of the one it ran, which is stopped. */
+	/** The CLI it ran before is stopped. */
 	| { readonly kind: "cli-started" }
 	/**
-	 * Start a host in the place of this Agent's, which cannot start its CLI
-	 * again itself (`ReplaceHost`): the pane is main's. Answered once the
-	 * new host is started.
+	 * The Agent's pane is main's. Answered once the new host is started
+	 * (`ReplaceHost`).
 	 */
 	| {
 			readonly kind: "replace-host";
@@ -181,26 +151,23 @@ export type EngineQuestion =
 			readonly why: string;
 	  }
 	| { readonly kind: "journal" }
-	/** Whether a goal's check could be answered now (`GoalJudge.ready`): refused with what to set. */
+	/** `GoalJudge.ready`. */
 	| { readonly kind: "goal-ready" }
-	/** A goal's check (`GoalJudge.ask`): the reply. */
+	/** `GoalJudge.ask`. */
 	| { readonly kind: "goal-check"; readonly prompt: string }
-	/** Whether what its CLI runs on may be asked for more (`MayWrite`): why not, or null. */
+	/** `MayWrite`: why not, or null. */
 	| { readonly kind: "may-write"; readonly runs: Runs }
 	/**
-	 * Keep these as the Agent's held messages: answered once they are on
-	 * disk, which a write of one to the CLI waits for (`heldMessages.ts`).
+	 * Answered once they are on disk, which a write of one to the CLI waits for
+	 * (`heldMessages.ts`).
 	 */
 	| {
 			readonly kind: "keep-held";
 			readonly records: readonly PendingMessage[];
-			/** What was let go of them since they were last kept. */
+			/** Since they were last kept. */
 			readonly gone: readonly LetGoMessage[];
 	  }
-	/**
-	 * Answer a side question from a fork of the Agent's session
-	 * (`AsidePorts.fork`), which main starts and ends: what came of it.
-	 */
+	/** `AsidePorts.fork`: main starts the fork and ends it. */
 	| { readonly kind: "aside-fork"; readonly request: AsideFork }
 	| (Pick<ExecRequest, "argv" | "cwd" | "env" | "stdin"> &
 			Pick<ChildRequest, "stdoutBytes" | "stderrBytes" | "overflow"> & {
@@ -220,7 +187,7 @@ export type FromEngine =
 			readonly facts: ConversationFacts;
 	  }
 	| { readonly type: "usage"; readonly agentId: AgentId; readonly usage: Usage }
-	/** Its CLI's requests to a model that were answered (`ConversationPorts.used`). */
+	/** `ConversationPorts.used`. */
 	| {
 			readonly type: "used";
 			readonly agentId: AgentId;
@@ -233,7 +200,6 @@ export type FromEngine =
 			readonly agentId: AgentId;
 			readonly question: EngineQuestion;
 	  }
-	/** A stream on `agentId`'s machine, for its `HostLink` here (`StreamRequest` as data). */
 	| ({
 			readonly type: "stream-open";
 			readonly stream: number;
@@ -243,7 +209,6 @@ export type FromEngine =
 
 export type PageToEngine =
 	| { readonly type: "attach"; readonly agentId: AgentId; readonly rid: number }
-	/** Whether the conversation it attached is the one still followed. */
 	| {
 			readonly type: "still-followed";
 			readonly agentId: AgentId;
@@ -292,7 +257,6 @@ export function errorToWire(error: unknown): ErrorWire {
 	return { kind: "error", name: "Error", message: String(error) };
 }
 
-/** The failure `errorToWire` was made from, as near as this side can make it: the same class, words and code. */
 export function errorFromWire(wire: ErrorWire): Error {
 	switch (wire.kind) {
 		case "host-link":
@@ -321,6 +285,16 @@ export function errorFromWire(wire: ErrorWire): Error {
 			return failure;
 		}
 	}
+}
+
+export interface WaitingCall {
+	readonly resolve: (value: unknown) => void;
+	readonly reject: (error: Error) => void;
+}
+
+export function settle(call: WaitingCall, settled: Settled): void {
+	if (settled.ok) call.resolve(settled.value);
+	else call.reject(errorFromWire(settled.error));
 }
 
 export type { SentRecord };

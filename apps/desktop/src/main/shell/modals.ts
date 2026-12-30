@@ -1,17 +1,12 @@
 /**
- * Every DevHub modal: the set that is open, and the answers waited on.
+ * Every DevHub modal: the set that is open, and the answers waited on. Main
+ * owns the set, because the pages and main itself open modals, and each answer
+ * has to find its way back to whichever asked; the window's document draws it
+ * (`shell/picker`).
  *
- * Main owns the set, because the pages and main itself open modals, and each
- * answer has to find its way back to whichever asked. The window's document
- * draws it (`shell/picker`), over every region of the window by its own
- * stacking order (`--z-sheet`), and dims the window behind a question with a
- * scrim of its own; the bell's popover (`atBell`) has none.
- *
- * The keyboard is the modals' (`isAsking`, `keyboardChild`) while one that the
- * person opened by their own act is up, from the moment it is. One that came
- * up by itself takes nothing they were doing: it is drawn, and the keyboard is
- * its once they have pressed no key for a while (`model/quiet.ts`). The window
- * places the keyboard as that changes (`ModalsHost.modalsChanged`).
+ * Which has the keyboard, and when, is `docs/window-and-pages.md`, "The
+ * keyboard": one of the person's own act at once, one that came up by itself
+ * once they have pressed no key for a while.
  */
 
 import { sameJson } from "../../model/jsonValue.js";
@@ -31,7 +26,7 @@ import {
 } from "../../ipc/quickPick.js";
 import { PICKER_CALLS } from "../../ipc/picker.js";
 import { VOICE_CONSENT_HEADING } from "../../model/voiceInput.js";
-import { IMPORT_HEADING } from "../../model/cookieSites.js";
+import { IMPORT_HEADING } from "../../model/secretRef.js";
 import { Quiet } from "../../model/quiet.js";
 import type { PersonsAct } from "../questions/personsAct.js";
 import { snippet } from "./agentNotifications.js";
@@ -41,11 +36,7 @@ import type { ShellWindow } from "./shellWindow.js";
 import type { Mutable } from "../../model/mutable.js";
 
 export interface ModalsHost {
-	/**
-	 * The set that is open has changed, or which of it has the keyboard: the
-	 * window places the keyboard again, since whether a modal has it is part
-	 * of where it goes.
-	 */
+	/** The set that is open has changed, or which of it has the keyboard. */
 	modalsChanged(): void;
 	/**
 	 * Whether what has the keys keeps them under a modal. A browser's page
@@ -55,41 +46,32 @@ export interface ModalsHost {
 	keysStay(): boolean;
 	/** Whether the window is the one the person is in. */
 	inFront(): boolean;
-	/**
-	 * What was just put up is the person's own act's: it is in front of them,
-	 * whichever of DevHub's windows they did it in (`ShellWindow.comeForward`).
-	 * `away`: what it asks, for a person who is in another app by now.
-	 */
 	readonly comeForward: ShellWindow["comeForward"];
 }
 
 type SheetRequest = Exclude<ModalRequest, { readonly kind: "quick-pick" }>;
 type SheetKind = SheetRequest["kind"];
 
-/** The Agent or the Workspace a sheet is about: gone, the sheet goes too. */
+/** What a sheet is about: gone, the sheet goes too. */
 type SheetSubject =
 	| { readonly agent: AgentId }
 	| { readonly workspace: WorkspaceId };
 
-/** What main knows of a kind of sheet: every kind says all of it. */
 interface SheetRule<Request> {
 	/**
-	 * How it comes up. A list or a field is only what a press `opens`, there
-	 * and then: it brings the window forward and has the keyboard at once. Any
-	 * other asks something, maybe after a wait or by nobody's act, so whoever
-	 * puts it up says which act of the person's it is of (`PersonsAct`), and
-	 * one that is not theirs any more comes up by itself: it waits in the
-	 * window, and for the keyboard (`Drawn`). A question (`quick-pick`) says it
-	 * too (`ask`).
-	 *
-	 * One that asks is given with what it asks: its heading, which tells the
-	 * person of it where they are in another app by then. `itself`: it is not
-	 * told so.
+	 * How it comes up. A list or a field is only what a press `opens`, there and
+	 * then. Any other asks something, maybe after a wait or by nobody's act, so
+	 * whoever puts it up says which act of the person's it is of (`PersonsAct`),
+	 * and gives what it asks: its heading, which tells the person of it where they
+	 * are in another app by then. `itself`: it is not told so.
 	 */
 	readonly comesUp: "itself" | "opens" | ((request: Request) => string);
-	/** What it is about; `window`: neither an Agent nor a Workspace. */
+	/** `window`: neither an Agent nor a Workspace. */
 	readonly about: "window" | ((request: Request) => SheetSubject);
-	/** It is waited on for the row chosen on it (`choose`), or answers by calls of its own. */
+	/**
+	 * `choice`: it is waited on for the row chosen on it (`choose`); `calls`: it
+	 * answers by calls of its own.
+	 */
 	readonly answers: "choice" | "calls";
 }
 
@@ -185,7 +167,7 @@ const SHEETS = {
 	>;
 };
 
-/** The sheets whose rule has `value` as its `field`. */
+/** The sheets whose rule has `Value` as its `Field`. */
 type SheetsWith<Field extends keyof SheetRule<never>, Value> = Extract<
 	ModalRequest,
 	{
@@ -194,17 +176,14 @@ type SheetsWith<Field extends keyof SheetRule<never>, Value> = Extract<
 		}[SheetKind];
 	}
 >;
-/** The sheets a press opens there and then. */
 type Opened = SheetsWith<"comesUp", "opens">;
-/** The sheets that answer with a choice. */
 type Chosen = SheetsWith<"answers", "choice">;
 
-/** The rule of a sheet's own kind, which takes that sheet. */
 function ruleOf(request: SheetRequest): SheetRule<SheetRequest> {
 	return SHEETS[request.kind] as SheetRule<SheetRequest>;
 }
 
-/** What a sheet of the person's own act asks; undefined for one that asks nothing. */
+/** Undefined for one that asks nothing. */
 function asks(request: ModalRequest): string | undefined {
 	if (request.kind === "quick-pick") return quickPickAsks(request);
 	const { comesUp } = ruleOf(request);
@@ -212,9 +191,8 @@ function asks(request: ModalRequest): string | undefined {
 }
 
 /**
- * A sheet that answers with a choice, waiting for the person's. `undefined`:
- * it went without the person (main took it down, `withdraw`), which is no
- * answer of theirs.
+ * `undefined`: it went without the person (`withdraw`), which is no answer of
+ * theirs.
  */
 type Settle = (response: number | string | undefined) => void;
 
@@ -224,7 +202,6 @@ function subjectOf(request: ModalRequest): SheetSubject | undefined {
 	return about === "window" ? undefined : about(request);
 }
 
-/** Whether the two ask the same thing of the same subject. */
 function asksTheSame(one: ModalRequest, other: ModalRequest): boolean {
 	const act = (request: ModalRequest) =>
 		request.kind === "close-confirmation" ? request.purpose.kind : request.kind;
@@ -236,36 +213,39 @@ function asksTheSame(one: ModalRequest, other: ModalRequest): boolean {
 	);
 }
 
-/** Whether it asks something of the whole window, and is no list or field a press opened. */
 function isQuestion({ kind }: ModalRequest): boolean {
 	return kind === "quick-pick" || SHEETS[kind].comesUp !== "opens";
 }
 
 /**
- * How a modal on screen stands with the keyboard. Drawn by the person's own
- * act it is `its` at once. Come up by itself, it is not until `quiet` passed,
- * and until then the keys
- *
+ * How a modal on screen stands with the keyboard. Come up by itself, it is not
+ * `its` until `quiet` passed, and until then the keys
  * - `stay` with what had them, or
- * - are `dropped`: nothing keeps them under the modal
- *   (`ModalsHost.keysStay`), or was the question answered just now, whose
- *   Return may still be held down.
+ * - are `dropped`: nothing keeps them under the modal (`ModalsHost.keysStay`),
+ *   or was the question answered just now, whose Return may still be held down.
  */
 interface Drawn {
 	keys: "its" | "stay" | "dropped";
 	readonly quiet: Quiet | undefined;
 }
 
+const drawnByTheirAct = (): Drawn => ({ keys: "its", quiet: undefined });
+
 interface Standing
 	extends Pick<OpenModal, "id">,
 		Mutable<Required<Pick<OpenModal, "request" | "again">>> {
-	/** The person's act it was put up of (`PersonsAct`). */
+	/** The person's act it was put up of. */
 	act: PersonsAct | undefined;
 	/** Undefined until it is on screen (`shown`). */
 	drawn: Drawn | undefined;
 }
 
-/** On screen, with the keyboard: its own, or dropped for it. */
+/** Undefined: nothing of it waits. */
+function waitsFor(drawn: Drawn | undefined): OpenModal["waits"] {
+	return drawn === undefined || drawn.keys === "its" ? undefined : drawn.keys;
+}
+
+/** Whether the keys are its own, or are dropped while it is up. */
 function hasKeys({ drawn }: Standing): boolean {
 	return drawn !== undefined && drawn.keys !== "stay";
 }
@@ -273,9 +253,8 @@ function hasKeys({ drawn }: Standing): boolean {
 export class Modals {
 	private readonly open: Standing[] = [];
 	private readonly pending = new Map<string, Settle>();
-	/** How many keys went down, whatever they were for (`keyPressed`). */
+	/** How many keys went down, whatever they were for. */
 	private keys = 0;
-	/** An input method's composition is under way in the document. */
 	private composing = false;
 
 	constructor(private readonly host: ModalsHost) {}
@@ -286,10 +265,9 @@ export class Modals {
 	}
 
 	/**
-	 * Put a modal on screen; the id is what closes it again. One that asks
-	 * what an open one asks already is that one, brought up to date, with the
-	 * focus and what was typed as they are. `act`: the
-	 * person's act it is of (`SheetRule.comesUp`); none: it comes up by itself.
+	 * Put a modal on screen; the id is what closes it again. One that asks what an
+	 * open one asks already is that one, brought up to date, with the focus and
+	 * what was typed as they are. No `act`: it comes up by itself.
 	 */
 	openModal(request: Opened): string;
 	openModal(request: ModalRequest, act: PersonsAct | undefined): string;
@@ -335,17 +313,19 @@ export class Modals {
 		);
 	}
 
-	/** Asked again (`Questions.put`): the question that stands, put before the person. */
+	private modal(id: string) {
+		return this.open.find((one) => one.id === id);
+	}
+
 	again(id: string, act: PersonsAct | undefined): void {
-		const modal = this.open.find((one) => one.id === id);
+		const modal = this.modal(id);
 		if (modal !== undefined)
 			this.answerInPlace(modal, act, act?.theirs() ?? false);
 	}
 
 	/**
-	 * It moves once where it stands. `own`, asked by the person's own act: the
-	 * window comes forward with it, and the keyboard is its. One that waits
-	 * its turn behind another keeps its turn.
+	 * `own`: asked by the person's own act. One that waits its turn behind another
+	 * keeps its turn.
 	 */
 	private answerInPlace(
 		modal: Standing,
@@ -356,7 +336,7 @@ export class Modals {
 		modal.again += 1;
 		if (own && modal.drawn !== undefined) {
 			modal.drawn.quiet?.stop();
-			modal.drawn = { keys: "its", quiet: undefined };
+			modal.drawn = drawnByTheirAct();
 		}
 		this.changed();
 		if (own) this.comeForward(modal.request);
@@ -379,7 +359,6 @@ export class Modals {
 		return true;
 	}
 
-	/** Sheets about an Agent or a Workspace that is not there any more go with it. */
 	subjectsAre(there: {
 		readonly agent: (id: AgentId) => boolean;
 		readonly workspace: (id: WorkspaceId) => boolean;
@@ -397,22 +376,20 @@ export class Modals {
 	}
 
 	/**
-	 * The person took one modal off screen (the document's `closeModal`).
-	 *
-	 * `response` is the choice a sheet that waits for one was answered with. A
-	 * modal that asked nothing carries nothing, and one the person closed
-	 * without a response is told -1, which is "nothing was chosen".
+	 * The person took one modal off screen. `response`: the choice a sheet that
+	 * waits for one was answered with; closed without one, whoever waits is told
+	 * -1, "nothing was chosen".
 	 */
 	closeModal(id: string, response?: number | string): void {
-		this.open.find((modal) => modal.id === id)?.act?.answered();
+		this.modal(id)?.act?.answered();
 		this.take(id, response ?? -1);
 	}
 
 	/**
 	 * Main takes one modal off screen: its subject is gone, its question was
-	 * answered somewhere else, or the same sheet is opened again. The person
-	 * chose nothing and refused nothing, and whoever waits is told so
-	 * (`undefined`), never -1.
+	 * answered somewhere else, or the same sheet is opened again. The person chose
+	 * nothing and refused nothing, and whoever waits is told so (`undefined`),
+	 * never -1.
 	 */
 	withdraw(id: string): void {
 		this.take(id, undefined);
@@ -432,11 +409,9 @@ export class Modals {
 	}
 
 	/**
-	 * Put up a sheet that answers with a choice, and wait for it.
-	 *
-	 * The sheet closes with the index it chose as its response; closed any
-	 * other way — Escape, or replaced by the same sheet opened again — it
-	 * answers -1 (these sheets ask nothing whose refusal is told to anyone).
+	 * Put up a sheet that answers with a choice, and wait for the index of it.
+	 * Closed any other way, by Escape or by the same sheet opened again, it
+	 * answers -1: these sheets ask nothing whose refusal is told to anyone.
 	 */
 	choose(request: Chosen & Opened): Promise<number>;
 	choose(request: Exclude<Chosen, Opened>, act: PersonsAct): Promise<number>;
@@ -451,16 +426,7 @@ export class Modals {
 		});
 	}
 
-	/**
-	 * Draw a question in the quick pick (`QuestionWindow`, for `Questions`,
-	 * the one asker). `answer`: the row's index for a select, the text for an
-	 * input, -1 when the person closed it (Escape, a click outside), and
-	 * `undefined` when main took it down (`withdraw`, with the `id`): not the
-	 * person's, who chose nothing and refused nothing. One asked while
-	 * another stands waits behind it (`shown`), and takes nobody's place.
-	 * `act`: the person's act it is asked of; none: it comes up by itself (an
-	 * Agent's, an extension's, a server's).
-	 */
+	/** `QuestionWindow.ask`, for `Questions`, the one asker. */
 	ask(
 		request: QuickPickRequestWire,
 		act: PersonsAct | undefined,
@@ -473,9 +439,9 @@ export class Modals {
 	}
 
 	/**
-	 * Put up a sheet main redraws while it stands, and be told when it goes,
-	 * however it goes. `onClosed` is called once, after the sheet is off. What
-	 * the person answers on it is its own call's to say.
+	 * Put up a sheet main redraws while it stands. `onClosed` is called once,
+	 * after the sheet is off, however it goes; what the person answers on it is
+	 * its own call's to say.
 	 */
 	openWatched(
 		request: ModalRequest,
@@ -490,23 +456,17 @@ export class Modals {
 	}
 
 	/**
-	 * Redraw a standing sheet with a new request, the same sheet: the page
-	 * keeps it mounted, so what the person did on it (a checkbox, the row
-	 * under the arrows) stays. A sheet no longer open throws.
+	 * The page keeps the sheet mounted, so what the person did on it (a checkbox,
+	 * the row under the arrows) stays. A sheet no longer open throws.
 	 */
 	updateModal(id: string, request: ModalRequest): void {
-		const modal = this.open.find((one) => one.id === id);
+		const modal = this.modal(id);
 		if (modal === undefined)
 			throw new Error(`there is no open modal ${id} to update`);
 		modal.request = request;
 		this.changed();
 	}
 
-	//#endregion
-
-	//#region presentation
-
-	/** Whether the keyboard is the modals'. */
 	isAsking(): boolean {
 		return this.open.some(hasKeys);
 	}
@@ -519,15 +479,15 @@ export class Modals {
 	}
 
 	/**
-	 * What is on screen now stands with the keyboard as it came: `own`, the
-	 * one the person's act just put up; `after`, on the answer of one that had
-	 * the keyboard.
+	 * What is on screen now stands with the keyboard as it came. `own`: the one
+	 * the person's act just put up. `after`: it comes on the answer of one that
+	 * had the keyboard.
 	 */
 	private changed(own?: string, after = false): void {
 		for (const modal of this.onScreen()) {
 			if (modal.drawn !== undefined) continue;
 			if (modal.id === own) {
-				modal.drawn = { keys: "its", quiet: undefined };
+				modal.drawn = drawnByTheirAct();
 				continue;
 			}
 			const nowhere =
@@ -547,7 +507,7 @@ export class Modals {
 		this.host.modalsChanged();
 	}
 
-	/** The keyboard is what waited for it. */
+	/** What waited for the keyboard has it. */
 	private settle(): void {
 		const waiting = this.waiting();
 		if (waiting.length === 0) return;
@@ -560,7 +520,7 @@ export class Modals {
 
 	private waiting(): readonly { readonly drawn: Drawn }[] {
 		return this.open.flatMap(({ drawn }) =>
-			drawn === undefined || drawn.keys === "its" ? [] : [{ drawn }],
+			drawn !== undefined && waitsFor(drawn) !== undefined ? [{ drawn }] : [],
 		);
 	}
 
@@ -569,18 +529,17 @@ export class Modals {
 		for (const { drawn } of this.waiting()) drawn.quiet?.key();
 	}
 
-	/** A key went down, wherever it goes and whatever it is for. */
+	/** Any key the person pressed, wherever it goes and whatever it is for. */
 	keyPressed(): void {
 		this.keys += 1;
 		this.waitAgain();
 	}
 
 	/**
-	 * An input method's composition began or ended in the document. Its keys
-	 * may be far apart (a candidate looked for), and taking the focus from it
-	 * would end it: nothing takes the keyboard before it is over. One in a
-	 * browser's page or an extension's frame is not heard of here; its keys
-	 * are (`keyPressed`).
+	 * An input method's composition began or ended in the document. Its keys may
+	 * be far apart (a candidate looked for), and taking the focus from it would
+	 * end it. One in a browser's page or an extension's frame is not heard of
+	 * here; its keys are (`keyPressed`).
 	 */
 	compositionChanged(composing: boolean): void {
 		this.composing = composing;
@@ -593,16 +552,11 @@ export class Modals {
 		this.waitAgain();
 	}
 
-	/** The person put the keyboard in what is drawn here (a press on it). */
+	/** A press on what is drawn here. */
 	pressed(): void {
 		this.settle();
 	}
 
-	/**
-	 * The person's act, now: whether what comes of it later is still theirs.
-	 * It is while they have pressed no key since; one who went on to
-	 * something else has it come up by itself.
-	 */
 	act(): PersonsAct {
 		let { keys } = this;
 		return {
@@ -615,20 +569,19 @@ export class Modals {
 
 	/**
 	 * What the document draws: every modal that is open, but one question
-	 * (`quick-pick`) at a time, the oldest. The ones asked while it stands
-	 * are open and wait their turn, in the order they were asked: each is
-	 * drawn when those before it are answered, so none is answered by
-	 * another's arrival.
+	 * (`quick-pick`) at a time, the oldest, so that none is answered by another's
+	 * arrival.
 	 */
 	shown(): readonly OpenModal[] {
-		return this.onScreen().map(({ id, request, drawn, again }) => ({
-			id,
-			request,
-			...(again === 0 ? {} : { again }),
-			...(drawn === undefined || drawn.keys === "its"
-				? {}
-				: { waits: drawn.keys }),
-		}));
+		return this.onScreen().map(({ id, request, drawn, again }) => {
+			const waits = waitsFor(drawn);
+			return {
+				id,
+				request,
+				...(again === 0 ? {} : { again }),
+				...(waits === undefined ? {} : { waits }),
+			};
+		});
 	}
 
 	private onScreen(): readonly Standing[] {
@@ -641,12 +594,7 @@ export class Modals {
 		});
 	}
 
-	/**
-	 * The modals that are open, for a test to assert against.
-	 *
-	 * Exposed so a test can state the invariant — one modal per question — and
-	 * not the calls that happen to produce it today.
-	 */
+	/** For a test. */
 	openModals(): readonly Pick<OpenModal, "id" | "request">[] {
 		return this.open;
 	}

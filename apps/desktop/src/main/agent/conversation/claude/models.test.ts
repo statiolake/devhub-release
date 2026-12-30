@@ -1,5 +1,3 @@
-/** The model a Claude session runs, against those the CLI offers. */
-
 import { sessionId } from "../../../../model/ids.js";
 import { describe, expect, it } from "vitest";
 import { configure, init, controlAnswer } from "./adapter.testKit.js";

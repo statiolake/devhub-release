@@ -1,7 +1,7 @@
 /**
  * The keys an earlier DevHub kept in `state.json` as plain text, in the launch
- * snapshot of an Agent: moved into the secret store at a start, and an Agent
- * whose key could not be, held.
+ * snapshot of an Agent: moved into the secret store at a start
+ * (`moveSnapshotKeys`).
  */
 
 import { SETTINGS_FILE_NAME } from "./workspaceSettings.js";
@@ -21,6 +21,7 @@ import {
   plaintextNames,
 } from "./profileSecrets.js";
 import { Refusal } from "./refusal.js";
+import { RESTART_SESSION_LABEL } from "./noticeWords.js";
 import {
   devhubRef,
   isSecretName,
@@ -37,11 +38,7 @@ import {
 } from "./stateRecord.js";
 import { machineCalled } from "./machineName.js";
 
-/**
- * What of an Agent's launch snapshot (`profile_env`, `profile_args`) gives a
- * key as plain text, by the rule a profile is refused by (`plaintextSecrets`:
- * an empty value takes an inherited key away, and is no key).
- */
+/** By the rule a profile is refused by (`plaintextSecrets`). */
 function snapshotPlaintext(
   record: AgentStateRecord,
 ): ReturnType<typeof plaintextSecrets> {
@@ -52,29 +49,25 @@ function snapshotPlaintext(
 }
 
 /**
- * Whether a record still gives a key as plain text: one whose key could not
- * be moved into the secret store at this start (`startState`). It is held:
- * not brought back, its session and host files left as they are, and the
- * record kept in the file as it was, key and all, until a later start moves
- * the key.
+ * Whether a record still gives a key as plain text: one whose key could not be
+ * moved at this start. It is held: not brought back, its session and host files
+ * left as they are, and the record kept in the file as it was, key and all,
+ * until a later start moves the key.
  */
 export function heldSnapshot(record: AgentStateRecord): boolean {
   const found = snapshotPlaintext(record);
   return found.variables.length > 0 || found.arguments.length > 0;
 }
 
-/** The ids of the Agents `state` holds (`heldSnapshot`). */
 export function heldAgentIds(state: PersistedAppState): AgentId[] {
   return state.workspaces.flatMap((workspace) =>
     workspace.agents.filter(heldSnapshot).map((agent) => agent.agent_id),
   );
 }
 
-/** What of keys the Agents' snapshots say, as the state has them. */
 export interface SnapshotKeysKept {
   /** The references their programs are given (`profile_secret_env`). */
   readonly named: readonly string[];
-  /** The Agents held (`heldSnapshot`), by id. */
   readonly held: readonly AgentId[];
 }
 
@@ -89,24 +82,22 @@ export function snapshotKeysOf(state: PersistedAppState): SnapshotKeysKept {
   };
 }
 
-/** As much of DevHub's secret store as moving a snapshot's key takes. */
 export interface SnapshotKeyStore {
   /** `Keychain` or `file`, for the notice. */
   readonly label: string;
   set(ref: DevhubRef, value: string): Promise<void>;
 }
 
-/** How the name of every secret of an Agent's snapshot begins. */
 const OF_AGENT = "agent";
 const secretOf = (agentId: AgentId): string =>
   `${OF_AGENT}-${agentId.toLowerCase()}`;
 
 /**
- * The reference in the secret store a snapshot's key is moved to, in
- * `devhub://local/`: the Agent's own, so it never takes the place of a
- * secret the person keeps under a name of theirs, and the same at every
- * start, so a move that stopped half way is made again in place. `what` is
- * the variable; one too long for a secret's name is shortened to a digest.
+ * The reference a snapshot's key is moved to: the Agent's own, so it never
+ * takes the place of a secret the person keeps under a name of theirs, and the
+ * same at every start, so a move that stopped half way is made again in place.
+ * `what`: the variable; one too long for a secret's name is shortened to a
+ * digest.
  */
 export function snapshotSecretName(agentId: AgentId, what: string): string {
   const base = secretOf(agentId);
@@ -117,9 +108,8 @@ export function snapshotSecretName(agentId: AgentId, what: string): string {
 }
 
 /**
- * Where a key given as an argument no variable takes is kept
- * (`SECRET_ARGUMENT_VARIABLES`): `arg-` and the flag, so it is never the
- * name of a variable's (`TOKEN` and `--token`).
+ * Where a key given as an argument no variable takes is kept: `arg-` and the
+ * flag, so it is never the name of a variable's (`TOKEN` and `--token`).
  */
 export function snapshotArgumentSecretName(
   agentId: AgentId,
@@ -137,10 +127,9 @@ const SNAPSHOT_SECRET = new RegExp(
   "u",
 );
 
-/** One Agent whose snapshot gave a key as plain text, in words for a notice. */
 export interface SnapshotKeyAgent extends AgentOnMachine {
   readonly name: string;
-  /** What gave it: `env OPENAI_API_KEY`, `引数 --api-key`. */
+  /** What gave the key: `env OPENAI_API_KEY`, `引数 --api-key`. */
   readonly given: readonly string[];
 }
 
@@ -153,39 +142,25 @@ interface HeldSnapshotKeys extends SnapshotKeyAgent {
   readonly reason: string;
 }
 
-/** What `startState` did with the keys the snapshots gave. */
 export interface SnapshotKeyReport {
   /**
-   * Moved into the store, each with the names it is kept under there, and
-   * of those the ones nothing reads (`unread`: an argument no variable
-   * takes, `snapshotArgumentSecretName`).
+   * Each with the names its keys are kept under in the store, and of those the
+   * ones nothing reads (`unread`).
    */
   readonly moved: readonly MovedSnapshotKeys[];
-  /** Not moved (`heldSnapshot`), with why: never the value. */
+  /** With why: never the value. */
   readonly held: readonly HeldSnapshotKeys[];
 }
 
 /**
- * Move every key an Agent's snapshot gives as plain text into the secret
- * store, and the snapshot over to name it there.
+ * Each key is written to the store under the Agent's own name first; only once
+ * every one of an Agent's keys is there is its record changed. What becomes of
+ * a variable and of an argument: `docs/secrets.md`, "Moving to references".
  *
- * A DevHub from before secrets wrote a profile's key into `state.json` with
- * the rest of its env. Each such key is written to the store under the
- * Agent's own name first; only once every one of an Agent's keys is there is
- * its record changed:
- *
- * - a variable leaves `profile_env` for `profile_secret_env`, which its
- *   launches read it from as a profile's `secret_env`;
- * - an argument that gave one is taken out of `profile_args`; where its CLI
- *   documents a variable for it (`SECRET_ARGUMENT_VARIABLES`) that the
- *   snapshot does not set already, the key goes to `profile_secret_env` under
- *   that variable, and a restart has it; else it is kept in the store all the
- *   same (it may be the only copy), and nothing reads it (`unread`).
- *
- * One the store would not take leaves its record as it was (`heldSnapshot`);
- * a key of it already written is written again, under the same name, by the
- * next start's try. Nothing else in a state file holds a profile's env (a
- * closed Agent's record names only its profile).
+ * One the store would not take leaves its record as it was (`heldSnapshot`); a
+ * key of it already written is written again, under the same name, by the next
+ * start's try. Nothing else in a state file holds a profile's env (a closed
+ * Agent's record names only its profile).
  */
 async function moveSnapshotKeys(
   state: PersistedAppState,
@@ -283,27 +258,24 @@ async function moveSnapshotKeys(
   return { moved, held };
 }
 
-/** What `startState` came to: the keys it moved, and the state accepted. */
 export interface StateStarted<T> {
   readonly report: SnapshotKeyReport;
   readonly projected: T;
 }
 
 /**
- * A run's first write of its state, `markStarting` included, with every key
- * an Agent's snapshot gives as plain text moved into the secret store first
- * (`moveSnapshotKeys`). The file is written twice when one is moved: the
- * store keeps the file it replaces as `.bak`, so the second write is what
- * leaves no copy holding the key. A file with none is written once, as
- * before, and a second start of a moved file finds none.
+ * A run's first write of its state, `markStarting` included, with the
+ * snapshots' keys moved first (`moveSnapshotKeys`). The file is written twice
+ * when one is moved: the store keeps the file it replaces as `.bak`, so the
+ * second write is what leaves no copy holding the key.
  *
- * `project` is the run's acceptance of the file (`hydrateModel`), and it
- * comes before the first write: an Agent the domain will not take is left out
- * there, the file kept beside first, and a file DevHub refuses throws out of here with the
- * file and its `.bak` exactly as they were. Starting anyway on an empty model
- * would make the next save write that model over the file, and the one after
- * over its `.bak`: every Workspace gone within seconds. The start ends with
- * the refusal instead (`startingState`).
+ * `project` is the run's acceptance of the file (`hydrateModel`), and it comes
+ * before the first write: an Agent the domain will not take is left out there,
+ * the file kept beside first, and a file DevHub refuses throws out of here with
+ * the file and its `.bak` exactly as they were. Starting anyway on an empty
+ * model would make the next save write that model over the file, and the one
+ * after over its `.bak`: every Workspace gone within seconds. The start ends
+ * with the refusal instead (`startingState`).
  */
 export async function startState<T>(
   store: { saveState(state: PersistedAppState): Promise<void> },
@@ -319,10 +291,7 @@ export async function startState<T>(
   return { report, projected };
 }
 
-/**
- * What the person (and the log) is told of the keys `startState` moved, in
- * one sentence each, for the one notice a start's migration has.
- */
+/** One sentence for each Agent, for the one notice a start's migration has. */
 export function movedKeysNotice(
   moved: SnapshotKeyReport["moved"],
   label: string,
@@ -330,12 +299,11 @@ export function movedKeysNotice(
   if (moved.length === 0) return undefined;
   const each = moved.map(
     (agent) =>
-      `エージェント ${agent.name} はキーを平文で渡されて起動していたため（${agent.given.join("、")}）、DevHub がそのキーをシークレットの保存先に移しました（${label}: ${agent.names.join("、")}）。${agent.unread.length === 0 ? "" : `キーを渡していた引数は引数から除きました。${agent.unread.join("、")} を読むものはないので、このエージェントを再起動すると、そのキーなしで始まります。`}`,
+      `エージェント ${agent.name} はキーを平文で渡されて起動していたため（${agent.given.join("、")}）、DevHub がそのキーをシークレットの保存先に移しました（${label}: ${agent.names.join("、")}）。${agent.unread.length === 0 ? "" : `キーを渡していた引数は引数から除きました。${agent.unread.join("、")} を読むものはないので、このエージェントの${RESTART_SESSION_LABEL}すると、そのキーなしで始まります。`}`,
   );
   return `${each.join("")}キーは DevHub の状態ファイルとそのバックアップから取り除きました。${secretRuleSentence()}`;
 }
 
-/** The standing notice of an Agent `startState` held (`heldSnapshot`). */
 export function heldKeyNotice(
   agent: SnapshotKeyReport["held"][number],
   /** Its PTY's name (`ptyName`). */
@@ -344,15 +312,11 @@ export function heldKeyNotice(
   return `エージェント ${agent.name} が平文で渡されていたキー（${agent.given.join("、")}）を、シークレットの保存先に移せませんでした: ${withoutStop(agent.reason)}。このためエージェントは戻さず、キーは DevHub の状態ファイルに残っています。DevHub は起動のたびにもう一度試します。動いているプログラム（${machineCalled(namesOfMachine(agent.machine), "の")} ${pty}）を DevHub の掃除が終わらせることはありませんが、ターミナルのソケットを変えると終わります。ワークスペースを閉じると、このエージェントとキーの記録は破棄されます。`;
 }
 
-/** What is said when a held Agent's record goes with its Workspace. */
 export function droppedHeldNotice(agentIds: readonly AgentId[]): string {
   return `キーをシークレットの保存先に移せずに DevHub が止めていたエージェント ${agentIds.join("、")} は、ワークスペースとともになくなりました。DevHub はこのエージェントもキーの記録も、もう持っていません。`;
 }
 
-/**
- * The held Agents (`heldSnapshot`) of `before` that `after` no longer has:
- * a save that left them out (their Workspace is gone).
- */
+/** The held Agents of `before` that a save left out: their Workspace is gone. */
 export function droppedHeldAgents(
   before: PersistedAppState,
   after: PersistedAppState,
@@ -363,12 +327,13 @@ export function droppedHeldAgents(
 
 /**
  * What of the store's references `snapshotSecretName` gave is no longer wanted:
- * - `remove`: a variable's, no snapshot (`kept.named`) or
- *   profile (`referenced`) names any more: its Agent is gone, or was held
- *   when it was written (the next try writes it again);
- * - `unread`: an argument's no variable takes (`snapshotArgumentSecretName`),
- *   named by nothing, of an Agent not held: kept, as it may be the only copy
- *   of the key, until the person names it in a profile or deletes it.
+ * - `remove`: a variable's, no snapshot (`kept.named`) or profile
+ *   (`referenced`) names any more: its Agent is gone, or was held when it was
+ *   written (the next try writes it again);
+ * - `unread`: an argument's (`snapshotArgumentSecretName`), named by nothing,
+ *   of an Agent not held: kept, as it may be the only copy of the key, until
+ *   the person names it in a profile or deletes it.
+ *
  * "Named by nothing" is the test, not whether its Agent is there.
  */
 export function snapshotSecretsToSweep(
@@ -389,7 +354,6 @@ export function snapshotSecretsToSweep(
   return { remove, unread };
 }
 
-/** The standing notice of a key `snapshotSecretsToSweep` finds `unread`. */
 export function unreadKeyNotice(name: string): string {
-  return `シークレットの保存先に ${name} が残っています。以前の DevHub がエージェントに引数で渡していたキーで、CLI がこれを読む変数が分からないため、読むものがなく、そのエージェントを再起動するとキーなしで始まります。使うなら ${SETTINGS_FILE_NAME} のプロファイルの secret_env に書いてください（secret_env = { <変数名> = "${name}" }）。使わないなら、${SECRETS_PAGE}で削除してください。`;
+  return `シークレットの保存先に ${name} が残っています。以前の DevHub がエージェントに引数で渡していたキーで、CLI がこれを読む変数が分からないため、読むものがなく、そのエージェントの${RESTART_SESSION_LABEL}するとキーなしで始まります。使うなら ${SETTINGS_FILE_NAME} のプロファイルの secret_env に書いてください（secret_env = { <変数名> = "${name}" }）。使わないなら、${SECRETS_PAGE}で削除してください。`;
 }

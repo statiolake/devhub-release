@@ -1,8 +1,7 @@
 // The build's scripts and the runs of the app are plain Node, which loads a
 // source of the app's only while everything it imports is there under the name
 // it says: a `./other.js` is not, only `./other.ts` is. Vitest and tsc resolve
-// both, so nothing else here says so before a build is made. Nor does tsc read
-// what a script takes of the modules it loads built.
+// both, so nothing else here says so before a build is made.
 import { execFileSync } from "node:child_process";
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { dirname, join, posix, relative, resolve } from "node:path";
@@ -40,9 +39,8 @@ test.for([...loaded].map((file) => relative(DESKTOP, file)))(
 	},
 );
 
-/** Where a script says a built module from: `src`, or the browser's folder of it. */
 const SAID_FROM = ["", "main/browser/"];
-/** What a script writes before a built module's path. */
+/** What stands before a built module's path in a script. */
 const BUILT_UNDER = /^(?:(?:\.\.\/)+out\/(?:test-[a-z]+\/)?)?(?:main-out\/)?/u;
 
 /** The source of a built module as a script names it. */
@@ -53,7 +51,6 @@ function sourceOf(named: string): string | undefined {
 	).find((one) => existsSync(join(SRC, one)));
 }
 
-/** What the source at `path` exports, by name. */
 function exportsOf(path: string): ReadonlySet<string> {
 	const tree = treeOf({ path, text: readFileSync(join(SRC, path), "utf8") });
 	const names = new Set<string>();
@@ -84,7 +81,10 @@ function exportsOf(path: string): ReadonlySet<string> {
 	return names;
 }
 
-/** The names a script takes of the modules it loads built: `[module, name]`. */
+/**
+ * The names a script takes of the modules it loads built, `[module, name]`: tsc
+ * does not read them.
+ */
 function takenBuilt(script: string): (readonly [string, string])[] {
 	const tree = treeOf({
 		path: script,

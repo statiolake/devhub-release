@@ -1,46 +1,15 @@
 /**
- * Signing in to one of a GUI Agent's MCP servers: the CLI's own documented
- * `<cli> mcp login <server>`, run by DevHub on the Agent's machine and shown
- * in the MCP panel as it goes.
+ * Signing in to one of a GUI Agent's MCP servers: the CLI's own `<cli> mcp
+ * login <server>`, run by DevHub on the Agent's machine and shown in the MCP
+ * panel as it goes (`docs/agent-gui.md`, "MCP servers (`/mcp`)"). Neither CLI
+ * has a way to run the flow from inside a structured session.
  *
- * Both CLIs have the command (Claude Code's CLI reference, "claude mcp
- * login"; Codex's `codex mcp login`) and neither has a way to run the flow
- * from inside a structured session, so the command is the one way for both,
- * run the same way: the Agent's profile's program with the profile's
- * environment, in the Agent's Workspace folder, on the machine the Agent runs
- * on — the same CLI configuration the Agent reads, so the credentials land
- * where the Agent looks for them.
- *
- * # A terminal, not pipes
- *
- * `claude mcp login` needs an interactive terminal: where it cannot open a
- * browser (over SSH) it prints the authorization URL and asks for the
- * redirect URL to be pasted back at a prompt. So it runs on a pseudo-terminal
- * (`Runtime.spawnPty`), what it prints is shown as text with the terminal's
- * escapes taken out, and a line the person types in the panel is written to
- * it as a line typed at that prompt. `TERM=dumb`: what reads the output is
- * not a terminal emulator, and saying so keeps a CLI from drawing for one.
- * The terminal is as wide as a URL can be long, so no URL is broken in two.
- *
- * # The browser's way back
- *
- * The authorization URL's `redirect_uri` is `http://localhost:<port>/…` on
- * the machine the command runs on, where it listens for the browser. The
- * browser is this Mac's, so for an Agent on a host DevHub forwards that port
- * there for as long as the command runs (`Runtime.forwardLoopbackPort`: `ssh
- * -O forward -L` over the host's master; nothing on this Mac, where the port
- * is already the same port). It is taken away when the command ends, however
- * it ends. A forward that cannot be made is said in the panel and the
- * sign-in goes on: pasting the redirect URL at the prompt still finishes it.
- *
- * An Agent of a Workspace whose editor is attached to a dev container runs
- * where the Workspace's folder is, not in the container
- * (`runtime/container.ts`), so its sign-in is forwarded the same way as any
- * Agent on that machine: the container is never in the way.
+ * It runs on a pseudo-terminal, with `TERM=dumb`: what reads the output is not
+ * a terminal emulator, and saying so keeps a CLI from drawing for one.
  */
 
 import { withoutEscapes } from "../../../model/terminalEscapes.js";
-import { programEnded } from "../../../model/endedWords.js";
+import { programEnded, succeeded } from "../../../model/endedWords.js";
 import {
 	withSecretReader,
 	type ProfileProcess,
@@ -53,7 +22,6 @@ import type { Pty } from "../../terminal/pty.js";
 import { failureReason } from "../../failureReason.js";
 import { isLoopbackHost } from "../../../model/webHost.js";
 
-/** What a sign-in needs of the Agent's machine. */
 export type SignInMachine = Pick<
 	Runtime,
 	"environment" | "spawnPty" | "forwardLoopbackPort"
@@ -61,17 +29,15 @@ export type SignInMachine = Pick<
 
 export interface SignInPlan extends Readonly<ProfileProcess> {
 	readonly machine: SignInMachine;
-	/** The Agent's profile's program (`claude`, `codex`): never its arguments. */
+	/** Never its arguments. */
 	readonly program: string;
-	/** The Agent's Workspace folder, on that machine. */
 	readonly cwd: string;
 	readonly server: string;
 	/** Told every change of how the sign-in stands, the last one included. */
 	readonly show: (signIn: McpSignIn) => void;
 	/**
-	 * What to do once the command has signed in: have the Agent's CLI
-	 * reconnect the server with the new credentials. A failure of it is the
-	 * sign-in's to say.
+	 * Have the Agent's CLI reconnect the server with the new credentials. A
+	 * failure of it is the sign-in's to say.
 	 */
 	readonly signedIn: () => Promise<void>;
 }
@@ -95,7 +61,6 @@ export function terminalText(printed: string): string {
 		.replace(/\r\n/gu, "\n")
 		.split("\n")
 		.map((line) => {
-			// A progress line redrawn in place: what is left is the last drawing.
 			const parts = line.split("\r").filter((part) => part.length > 0);
 			return (parts.at(-1) ?? "").replace(CONTROLS, "");
 		})
@@ -103,14 +68,11 @@ export function terminalText(printed: string): string {
 }
 
 /**
- * The port an authorization URL in `text` has the browser come back to: the
- * port of its `redirect_uri`, when that is a loopback address. The first
- * such URL decides.
+ * The port an authorization URL in `text` has the browser come back to. The
+ * first such URL decides.
  */
 export function callbackPort(text: string): number | undefined {
 	for (const { text: found } of findUrls(text)) {
-		// Text that only looked like a URL, or a `redirect_uri` that is not
-		// one, names no port to forward.
 		if (!URL.canParse(found)) continue;
 		const uri = new URL(found).searchParams.get("redirect_uri");
 		if (uri === null || !URL.canParse(uri)) continue;
@@ -122,9 +84,8 @@ export function callbackPort(text: string): number | undefined {
 }
 
 /**
- * One run of `<program> mcp login <server>`. It starts as it is made; how
- * it stands is told to `plan.show`, and `finished` settles with how it ended
- * — it never rejects: whatever stopped it is its `failure`, in the panel.
+ * One run of the command, started as it is made. `finished` never rejects:
+ * whatever stopped the run is its `failure`, in the panel.
  */
 export class McpSignInRun {
 	readonly server: string;
@@ -155,7 +116,6 @@ export class McpSignInRun {
 		return this.#state;
 	}
 
-	/** A line the person typed in the panel, written as if typed at the command's prompt. */
 	input(text: string): void {
 		const pty = this.#pty;
 		if (pty === undefined || this.#state.phase !== "running") {
@@ -166,7 +126,6 @@ export class McpSignInRun {
 		pty.write(Buffer.from(`${text}\r`, "utf8"));
 	}
 
-	/** Stop the command; the sign-in ends as cancelled. */
 	cancel(): void {
 		if (this.#state.phase !== "running") return;
 		this.#cancelled = true;
@@ -178,12 +137,6 @@ export class McpSignInRun {
 		this.#plan.show(this.#state);
 	}
 
-	/**
-	 * The whole run, and its one root: anything that stopped it — the
-	 * machine's environment unreadable, the command not starting, a forward
-	 * that could not be taken away — is the sign-in's failure, shown where the
-	 * sign-in is.
-	 */
 	async #run(): Promise<McpSignIn> {
 		const plan = this.#plan;
 		const failures: string[] = [];
@@ -195,7 +148,6 @@ export class McpSignInRun {
 				failureReason(failure, "an MCP server's sign-in did not run"),
 			);
 		}
-		// However the command ended, the forward goes with it.
 		try {
 			await this.#closeForward();
 		} catch (failure: unknown) {
@@ -203,11 +155,12 @@ export class McpSignInRun {
 				failureReason(failure, "an MCP sign-in's forward was not closed"),
 			);
 		}
-		if (failures.length === 0 && exitCode !== 0) {
+		const ended = { code: exitCode ?? null, signal: null };
+		if (failures.length === 0 && !succeeded(ended)) {
 			failures.push(
 				this.#cancelled
 					? "サインインは取り消されました。"
-					: `${programEnded(`\`${plan.program} mcp login ${plan.server}\``, { code: exitCode ?? null, signal: null })}。`,
+					: `${programEnded(`\`${plan.program} mcp login ${plan.server}\``, ended)}。`,
 			);
 		}
 		if (failures.length > 0) {
@@ -227,7 +180,6 @@ export class McpSignInRun {
 		return this.#state;
 	}
 
-	/** Run the command to its end: its exit code. */
 	async #command(): Promise<number | undefined> {
 		const plan = this.#plan;
 		const env = {
@@ -265,7 +217,6 @@ export class McpSignInRun {
 		return exited;
 	}
 
-	/** Forward the callback port, once the command has printed a URL naming one. */
 	#forwardOnce(): void {
 		if (this.#forward !== undefined) return;
 		const port = callbackPort(this.#state.output);
@@ -280,8 +231,8 @@ export class McpSignInRun {
 				return forward;
 			},
 			(failure: unknown) => {
-				// The sign-in goes on without it: the redirect URL can still be
-				// pasted at the command's prompt, and the panel says so.
+				// The redirect URL can still be pasted at the command's prompt, and the
+				// panel says so.
 				this.#show({
 					callback: {
 						kind: "unforwarded",

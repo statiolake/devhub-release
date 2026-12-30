@@ -1,12 +1,8 @@
 /**
  * The settings tree's layers are said in one place: `SETTINGS_LAYERS`
- * (`model/workspaceSettings.ts`). Their order was written out by hand in
- * some ten places (comments, the config reference, the agents' skill, the
- * extension API's types), and each was one more to forget when a layer
- * came in under the others. This fails on a source file that names more
- * than one layer's file — that is an order, or a claim about which is
- * written, stated a second time — and on the API's types saying an order
- * that is not the table's.
+ * (`model/workspaceSettings.ts`). A source file that names more than one
+ * layer's file states an order, or a claim about which is written, a second
+ * time.
  */
 
 import { readFileSync } from "node:fs";

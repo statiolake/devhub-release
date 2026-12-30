@@ -1,12 +1,19 @@
 /** A stored reference to an escalation or a trouble (`model/raised.ts`) read back. */
 
 import { isRecord } from "../../record.js";
-import { isNumbered } from "../../orchestrationIds.js";
-import { isRaisedKind, raised, type Raised } from "../../raised.js";
+import { type EscalationId, readId, type TroubleId } from "../../ids.js";
+import type { Raised } from "../../raised.js";
 
-/** A stored reference; undefined when it does not read. */
 export function raisedFrom(value: unknown): Raised | undefined {
   if (!isRecord(value)) return undefined;
-  const { kind, id } = value;
-  return isRaisedKind(kind) && isNumbered(id) ? raised(kind, id) : undefined;
+  const { kind } = value;
+  if (kind === "escalation") {
+    const id = readId<EscalationId>(value["id"]);
+    return id === undefined ? undefined : { kind, id };
+  }
+  if (kind === "trouble") {
+    const id = readId<TroubleId>(value["id"]);
+    return id === undefined ? undefined : { kind, id };
+  }
+  return undefined;
 }

@@ -9,10 +9,11 @@
  * under way. An answer to an identity never begun is a bug of this process.
  */
 
+import type { OperationId, AgentId, WorkspaceId } from "./ids.js";
+import type { CloseInspectionInputs } from "./closeInspection.js";
 import type { MachineId } from "./machineId.js";
 import type { WorkspaceCloseRollback } from "./appModel.js";
 import type { AgentAsk } from "./agentLaunch.js";
-import type { AgentId, WorkspaceId } from "./ids.js";
 import { namedFailureAt } from "./failure.js";
 import {
   type UserIntent,
@@ -20,33 +21,32 @@ import {
   sameToken,
   StaleCompletion,
   type NavigationReason,
-  type OperationId,
   type OperationToken,
 } from "./intents.js";
 import { InvariantViolation } from "./invariant.js";
 import { setCapped } from "./setCapped.js";
 
-/** How many operations that are over are remembered as such. */
+/** How many that are over are remembered as such. */
 const REMEMBERED = 1024;
 
-/** What an open that has no row yet does once its folder is known. */
+/** An open that has no row yet. */
 export interface OpenAsk {
   /** Its Workspace is selected, and why; or it is not (`IntentFocus`). */
   readonly select: "no" | { readonly reason: NavigationReason | undefined };
-  /** The orchestrator's side asked (`open_folder`'s `managed`). */
+  /** `open_folder`'s `managed`. */
   readonly managed: boolean;
-  /** The person made it explicitly (`open_folder`'s `byPerson`). */
+  /** `open_folder`'s `byPerson`. */
   readonly byPerson: boolean;
 }
 
-/** What an Agent that is not made yet is made with (`create_agent`). */
+/** `create_agent`, for an Agent that is not made yet. */
 export interface Launch
   extends Pick<
-    Extract<UserIntent, { type: "create_agent" }>,
+    Extract<UserIntent, { kind: "create_agent" }>,
     "workspaceId" | "profileId" | "name" | "meta" | "place" | "at"
   > {
   readonly ask: AgentAsk;
-  /** Asked for with `focus: "none"`: it is not selected. */
+  /** Asked for with `focus: "none"`. */
   readonly unfocused: boolean;
 }
 
@@ -55,16 +55,15 @@ export interface Launch
  * question was given before the close was asked for.
  */
 export type CloseRequest = Pick<
-  Extract<UserIntent, { type: "request_close_workspace" }>,
-  "workspaceId" | "worktree"
+  Extract<UserIntent, { kind: "request_close_workspace" }>,
+  "workspaceId" | "worktree" | "byPerson"
 >;
 
-/** An operation of `Kind` that is about one Agent and needs nothing else. */
 type OfAgent<Kind> = Kind extends string
   ? { readonly kind: Kind; readonly agentId: AgentId }
   : never;
 
-/** What is under way, each with what its end needs. */
+/** Each with what its end needs. */
 export type Operation =
   | {
       readonly kind: "resolve_workspace_path";
@@ -83,7 +82,6 @@ export type Operation =
   | {
       readonly kind: "resolve_agent_profile";
       readonly workspaceId: WorkspaceId;
-      /** The Agent the launch makes, or made. */
       readonly agentId: AgentId;
       /**
        * What it is made with, once its profile is known; absent where it is
@@ -92,7 +90,13 @@ export type Operation =
        */
       readonly launch?: Launch;
     }
-  | OfAgent<"launch_agent" | "close_agent" | "reconcile_agent">
+  | OfAgent<"launch_agent" | "reconcile_agent">
+  | {
+      readonly kind: "close_agent";
+      readonly agentId: AgentId;
+      /** A failure is asked about (`agent_close`'s `failed`), not thrown. */
+      readonly asks: boolean;
+    }
   | {
       readonly kind: "restart_agent";
       readonly agentId: AgentId;
@@ -102,7 +106,12 @@ export type Operation =
   /** One round, one machine: two machines' rounds overlap by design. */
   | { readonly kind: "reconcile_agents"; readonly machine: MachineId }
   | { readonly kind: "inspect_workspace"; readonly request: CloseRequest }
-  | { readonly kind: "close_workspace"; readonly workspaceId: WorkspaceId }
+  | {
+      readonly kind: "close_workspace";
+      readonly workspaceId: WorkspaceId;
+      readonly request: CloseRequest;
+      readonly inspected: CloseInspectionInputs;
+    }
   | {
       readonly kind: "persist_state";
       /**
@@ -123,7 +132,6 @@ interface UnderWay {
   readonly operation: Operation;
 }
 
-/** A map of the last `REMEMBERED` things set in it. */
 export class Remembered<K, V> {
   private readonly entries = new Map<K, V>();
 
@@ -141,7 +149,6 @@ export class OperationLedger {
   private readonly over = new Remembered<OperationId, true>();
   private generation = 0;
 
-  /** Refused while one is under way as `id` (`begin`). */
   refuseSecond(id: OperationId): void {
     if (this.underWay.has(id)) throw namedFailureAt("operation_pending");
   }
@@ -154,12 +161,11 @@ export class OperationLedger {
     return token;
   }
 
-  /** What is under way as `id`. */
   get(id: OperationId): Operation | undefined {
     return this.underWay.get(id)?.operation;
   }
 
-  /** Every operation of `kind` that `is` holds of, oldest first. */
+  /** Oldest first. */
   filter<K extends Operation["kind"]>(
     kind: K,
     is: (operation: OfKind<K>) => boolean,
@@ -172,7 +178,7 @@ export class OperationLedger {
       .map(({ token }) => token);
   }
 
-  /** Whether `token` is of the step under way, not of one that is over. */
+  /** Not of one that is over. */
   holds(token: OperationToken): boolean {
     const found = this.underWay.get(token.operationId);
     return found !== undefined && sameToken(found.token, token);
@@ -195,7 +201,7 @@ export class OperationLedger {
     return found.operation;
   }
 
-  /** `end`, of an operation that has to be `kind`, and what `is` says. */
+  /** Stale where the operation is another than `kind` and `is` say. */
   take<K extends Operation["kind"]>(
     token: OperationToken,
     kind: K,

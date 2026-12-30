@@ -1,11 +1,10 @@
-/**
- * An Agent's mark in the Sidebar: its own status, or, from the same fact
- * the Orchestrator's node reads (`troubleStopped`), its task's stop on a trouble
- * report.
- */
-
-import { anAgentId, aWorkspaceId } from "../../../model/ids.testKit";
-import { taskId, troubleId } from "../../../model/orchestrationIds";
+import {
+  anAgentId,
+  aTaskId,
+  aTroubleId,
+  aWorkspaceId,
+  aTroubleNumber,
+} from "../../../model/ids.testKit";
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_BOARD,
@@ -21,7 +20,8 @@ import { agentMark } from "./status";
 import { agentRow } from "../../../ipc/appShell.testKit";
 
 const report = (blocking: boolean) => ({
-  id: troubleId(1),
+  id: aTroubleId(1),
+  number: aTroubleNumber(1),
   blocking,
   origin: "member" as const,
   title: "wrong",
@@ -37,13 +37,13 @@ function board(
     ...EMPTY_BOARD,
     tasks: [
       taskWire({
-        id: taskId(7),
+        id: aTaskId(7),
         state,
         ...(blocking === undefined ? {} : { troubles: [report(blocking)] }),
       }),
     ],
     agentStates: {
-      [anAgentId("a")]: { taskId: taskId(7) },
+      [anAgentId("a")]: { taskId: aTaskId(7) },
       [anAgentId("b")]: {},
     },
   };
@@ -72,11 +72,11 @@ describe("an Agent's mark in the Sidebar", () => {
   });
 
   it("is its own status once the person knows of the trouble (「知らせを止める」)", () => {
-    const seen = { ...report(true), tasks: [taskId(7)], seen: { at: 2 } };
+    const seen = { ...report(true), tasks: [aTaskId(7)], seen: { at: 2 } };
     expect(
       agentMark(agent(anAgentId("a")), {
         ...board(undefined),
-        tasks: [taskWire({ id: taskId(7), troubles: [seen] })],
+        tasks: [taskWire({ id: aTaskId(7), troubles: [seen] })],
       }),
     ).toEqual({ status: "working", word: "処理中" });
   });

@@ -1,11 +1,10 @@
 /**
- * What a GUI Agent's CLI is started as, on every road that starts one: its
- * launch, a start again in the host it has (a restart, a wake, another
- * session), a host in that one's place, and the fork that answers a side
- * question. Each road's program, environment, secrets and the order of what
- * is asked on the way are said here side by side, for each vendor.
+ * What a GUI Agent's CLI is started as, on every road that starts one, side by
+ * side for each vendor: its program, environment, secrets and the order of what
+ * is asked on the way.
  */
 
+import { anAgentId, aWorkspaceId, aPtyId } from "../../model/ids.testKit.js";
 import { SCHEDULE_TOOLS } from "../agent/conversation/claude/tools.js";
 import { hushed } from "../../model/console.testKit.js";
 import { savesTexts } from "../runtime/textFile.testKit.js";
@@ -20,12 +19,7 @@ import {
 	type AgentProfileKind,
 } from "../../model/agentProfile.js";
 import { Workspace } from "../../model/workspace.js";
-import {
-	agentId,
-	agentProfileId,
-	workspaceId,
-	sessionId,
-} from "../../model/ids.js";
+import { agentProfileId, sessionId } from "../../model/ids.js";
 import { workspaceLocation } from "../../model/location.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import {
@@ -57,8 +51,8 @@ import { SecretValue } from "../secrets/secretValue.js";
 import type { TrustOutcome } from "../trust/folderTrust.js";
 import { wireAgentsWith } from "./agentWiring.testKit.js";
 
-const WORKSPACE = workspaceId("00000000-0000-4000-8000-0000000000d1");
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400d0");
+const WORKSPACE = aWorkspaceId("00000000-0000-4000-8000-0000000000d1");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400d0");
 const HOME = "/home/user";
 const ROOT = "/srv/api";
 const DIRECTORY = `${HOME}/.devhub/agents-0123456789ab/${AGENT}`;
@@ -91,7 +85,6 @@ const NAMED: readonly (readonly [string, string])[] = [
 const named = (text: string) =>
 	NAMED.reduce((said, [long, name]) => said.replaceAll(long, name), text);
 
-/** An argv as one line, and an environment as one. */
 const line = (argv: readonly string[]) => named(argv.join(" "));
 const vars = (env: Readonly<Record<string, string>> | undefined) =>
 	named(
@@ -146,17 +139,12 @@ function profile(
 
 interface With {
 	readonly kind: AgentProfileKind;
-	/** The profile is a bare one, and names a shell itself. */
 	readonly bare?: boolean;
 	readonly shell?: string;
 	readonly machine?: MachineId;
-	/** The profile gives a key as plain text. */
 	readonly plainKey?: boolean;
-	/** The `sandbox_mode` a Codex's arguments name. */
 	readonly sandbox?: string;
-	/** A server the person left out of the project's. */
 	readonly leftOut?: boolean;
-	/** The Claude account it is moved to, and that it is on an API key. */
 	readonly account?: string;
 	readonly api?: boolean;
 	/** Its folder holds DevHub's own; whether its Codex has permission profiles. */
@@ -166,7 +154,6 @@ interface With {
 /** An Agent over the real wiring; what is asked and started is in `did`. */
 function agent(on: With) {
 	const { machine = THIS_MACHINE, leftOut, api } = on;
-	/** The account it is on, and the one its next start moves it to. */
 	let account = on.account;
 	let next: string | undefined;
 	const did: string[] = [];
@@ -194,7 +181,7 @@ function agent(on: With) {
 		new FakePtyServer().spawn.call(
 			server,
 			aPtySpec({
-				id: AGENT,
+				id: aPtyId("pty-agent"),
 				owner: { kind: "agent-host", agentId: AGENT },
 				workspaceId: WORKSPACE,
 				root: ROOT,
@@ -332,7 +319,7 @@ function agent(on: With) {
 		claudeBeside: async () => {
 			did.push("beside what it is on");
 			return {
-				// The accounts are this Mac's (`AgentBilling.claudeBeside`).
+				// The accounts are this Mac's.
 				env: local ? accountEnv() : undefined,
 				apiKey: apiKey("aside"),
 				ended: async () => {
@@ -375,7 +362,6 @@ function agent(on: With) {
 		expect(result).toMatchObject({ kind: "started" });
 		await runs();
 	};
-	/** It runs: the model and its machine have it. */
 	const runs = async () => {
 		model.agentLaunched(AGENT, first);
 		await standing();
@@ -413,24 +399,20 @@ function agent(on: With) {
 			await wiring.conversations.of(AGENT);
 			return services!.asides;
 		},
-		/** What its adapter is told of a Codex as it opens. */
 		codex: async () => {
 			await wiring.conversations.of(AGENT);
 			return (await services!.prepareHost()).codex;
 		},
-		/** What was done since the last look. */
 		did: () => did.splice(0),
 	};
 }
 
-/** A session picked as each vendor's restart picks it. */
 const ON_SESSION: Partial<Record<AgentProfileKind, readonly string[]>> = {
 	claude: ["--resume", SESSION],
 	codex: ["resume", SESSION],
 	opencode: ["--session", SESSION],
 };
 
-/** Every road from a launch on, and what it started. */
 async function roads(on: With) {
 	const one = agent(on);
 	const table: Record<string, readonly string[]> = {};

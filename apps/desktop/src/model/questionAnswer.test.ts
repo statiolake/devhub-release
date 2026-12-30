@@ -1,5 +1,4 @@
-/** What answers an Agent's questions: one rule, for the card and the command line. */
-
+import { ok, refused } from "./result.js";
 import { aQuestion } from "./conversation.testKit.js";
 import { describe, expect, it } from "vitest";
 import type { Question } from "./conversation.js";
@@ -30,14 +29,16 @@ describe("the answer to questions", () => {
       },
       "by Coordinator",
     );
-    expect(made).toEqual({
-      answer: {
-        kind: "answers",
-        values: { ci: "SQLite" },
-        notes: { ci: "by Coordinator" },
-      },
-      unanswered: [one, many],
-    });
+    expect(made).toEqual(
+      ok({
+        answer: {
+          kind: "answers",
+          values: { ci: "SQLite" },
+          notes: { ci: "by Coordinator" },
+        },
+        unanswered: [one, many],
+      }),
+    );
   });
 
   it("puts the options first and the words after them where several are taken", () => {
@@ -45,18 +46,18 @@ describe("the answer to questions", () => {
       questionsAnswer([many], {
         features: { chosen: ["Postgres", "SQLite", "Postgres"], written: "x " },
       }),
-    ).toMatchObject({
-      answer: { values: { features: ["Postgres", "SQLite", "x"] } },
-    });
+    ).toMatchObject(
+      ok({ answer: { values: { features: ["Postgres", "SQLite", "x"] } } }),
+    );
   });
 
   it("says which pick is no answer, and why", () => {
     expect(
       questionsAnswer([one], { db: { chosen: ["SQLite"], written: "x" } }),
-    ).toEqual({ question: one, problem: "several" });
+    ).toEqual(refused({ question: one, problem: "several" }));
     expect(
       questionsAnswer([closed], { ci: { chosen: [], written: "x" } }),
-    ).toEqual({ question: closed, problem: "words" });
+    ).toEqual(refused({ question: closed, problem: "words" }));
   });
 
   it("is read back as a list, empty for one unanswered", () => {

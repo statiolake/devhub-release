@@ -1,33 +1,28 @@
 /**
- * A terminal whose shell runs in a container: the command its PTY runs, and
- * the question of what runs in front of it in there. The machine sees only
- * `docker` in front, idle shell or build alike, so the container is asked.
+ * A terminal whose shell runs in a container, and what runs in front of it in
+ * there (`docs/container-workspaces.md`, "Both shells").
  */
 
 import { asRecord } from "../../model/record.js";
 import { machineScript } from "../runtime/machineScript.js";
 
-/**
- * A container terminal as it was made: all that is needed to ask the
- * container about it. The PTY keeps it (`PtySpec.context`), so nothing reads
- * it back from a command line.
- */
+/** All that is needed to ask the container about a terminal, as it was made. */
 export interface ContainerTerminal {
-	/** `docker`, as the machine resolved it. */
+	/** As the machine resolved it. */
 	readonly docker: string;
 	readonly containerId: string;
-	/** Who it runs as; absent, the container's own default. */
+	/** Absent, the container's own default. */
 	readonly user?: string;
 	/** A word no other terminal has: what its shell is found by in the container. */
 	readonly mark: string;
 }
 
-/** `terminal` as its window's option keeps it, across DevHubs (`readContainerTerminal`). */
+/** As the window's option keeps it, across DevHubs. */
 export function containerTerminalText(terminal: ContainerTerminal): string {
 	return JSON.stringify(terminal);
 }
 
-/** `containerTerminalText`'s text, read; undefined when it does not say what one is. */
+/** Undefined when `text` does not say what one is. */
 export function readContainerTerminal(
 	text: string,
 ): ContainerTerminal | undefined {
@@ -50,11 +45,9 @@ export function readContainerTerminal(
 const MARK = "DEVHUB_TERMINAL";
 
 /**
- * The script the container terminal's `docker exec` runs: the shell of the
- * user it runs as (`getent passwd`, by uid), else `/bin/sh`. A user whose
- * shell is `nologin` or `false` (a service account) gets `/bin/sh` too, since
- * a person who asked for a terminal wants one. One argv word, with no part of
- * it from anywhere but here.
+ * The shell of the user it runs as, else `/bin/sh`: for a user whose shell is
+ * `nologin` or `false` (a service account) too, since a person who asked for a
+ * terminal wants one.
  */
 export const CONTAINER_SHELL_SCRIPT =
 	's=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f7); ' +
@@ -62,12 +55,8 @@ export const CONTAINER_SHELL_SCRIPT =
 	'[ -x "$s" ] || s=/bin/sh; exec "$s"';
 
 /**
- * The command of a container terminal's tmux window: `docker exec -it [-u
- * <user>] -e DEVHUB_TERMINAL=<mark> -w <folder> <id> /bin/sh -c <script>`, with `docker` as the
- * machine resolved it. tmux runs it on the machine (this Mac, or the host
- * over ssh), so nothing is needed of the container: no tmux, no DevHub.
- * `folder` is the Workspace's folder as the container names it
- * (`PathMap.toToolchain`).
+ * Nothing is needed of the container: no tmux, no DevHub. `folder` is the
+ * Workspace's as the container names it (`PathMap.toToolchain`).
  */
 export function containerTerminalArgv(
 	terminal: ContainerTerminal,
@@ -87,7 +76,7 @@ export function containerTerminalArgv(
 	];
 }
 
-/** `docker exec`'s words for who it runs as; `user` undefined: the container's own. */
+/** `docker exec`'s words for who it runs as. */
 export const asUser = ({
 	user,
 }: {
@@ -96,12 +85,14 @@ export const asUser = ({
 
 /**
  * Prints the command line of what runs in front of the terminal marked `$1`,
- * then on a second line that of a job Ctrl-Z stopped there, when there is one
- * (`TerminalJobs`); nothing when it finds no such terminal. The terminal's shell leads a session with a
- * terminal (`stat`: session, `tty_nr`); of those with the mark it is the one
- * that started first (`starttime`), since what it starts has the mark too, a
- * tmux's panes included. `/proc` and POSIX `sh`, `tr` and `grep`: a container
- * need not have `ps`.
+ * then on a second line that of a job Ctrl-Z stopped there, when there is one;
+ * nothing when it finds no such terminal.
+ *
+ * The terminal's shell leads a session with a terminal (`stat`: session,
+ * `tty_nr`); of those with the mark it is the one that started first
+ * (`starttime`), since what it starts has the mark too, a tmux's panes
+ * included. `/proc` and POSIX `sh`, `tr` and `grep`: a container need not have
+ * `ps`.
  */
 const CONTAINER_JOBS_SCRIPT = `first=; front=; tty=; stopped=
 for d in /proc/[0-9]*; do
@@ -124,7 +115,6 @@ for pid in $front $stopped; do
   tr '\\0\\n' '  ' < "/proc/$pid/cmdline" && echo
 done`;
 
-/** The command that asks the container what `terminal` runs in it. */
 export function containerJobsArgv(
 	terminal: ContainerTerminal,
 ): readonly string[] {

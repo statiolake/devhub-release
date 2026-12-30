@@ -1,7 +1,5 @@
 /**
- * The LSP trace's view, as data (`docs/language-servers.md` "The LSP
- * trace"): the servers' records as one conversation, filtered; each
- * request with its response or its cancellation; a request's state.
+ * The LSP trace's view as data (`docs/language-servers.md` "The LSP trace").
  * Pure: `TraceView.tsx` draws it, `transcript.ts` copies it.
  */
 
@@ -9,18 +7,16 @@ import type { LspTraceEntry } from "../../../ipc/extensionHost";
 import { hasTypedWords } from "../../../model/listFilter";
 import type { TraceStream } from "./store";
 
-/** A request with no answer this long is said to have none. */
+/** A request unanswered this long is said to have no answer. */
 export const TRACE_ANSWER_MS = 60_000;
 
-/** One line of the view. */
 export interface TraceRow {
-  /** The stream's key and the line's `seq`: one line of one server. */
+  /** One line of one server: the stream's key and the line's `seq`. */
   readonly key: string;
   readonly stream: TraceStream;
   readonly entry: LspTraceEntry;
 }
 
-/** The view's kinds, as its toggles name them. */
 export type TraceKind = (typeof KINDS)[number];
 
 const KINDS = ["request", "response", "notification", "system"] as const;
@@ -34,7 +30,7 @@ export function kindOf(entry: LspTraceEntry): TraceKind {
       return "response";
     case "notification":
       return "notification";
-    // A malformed message is a message gone wrong: shown with the system's.
+    // A message gone wrong is shown with the system's lines.
     case "malformed":
     case "system":
       return "system";
@@ -42,23 +38,19 @@ export function kindOf(entry: LspTraceEntry): TraceKind {
 }
 
 export interface TraceFilter {
-  /** The streams shown, by key; `undefined`: every one. */
+  /** By key; `undefined`: every one. */
   readonly streams?: ReadonlySet<string>;
   readonly kinds: ReadonlySet<TraceKind>;
-  /** In the method, the summary or a system line, ignoring case. */
   readonly text: string;
-  /** In the document's URI, ignoring case. */
   readonly doc: string;
 }
 
 export const ALL_KINDS: ReadonlySet<TraceKind> = new Set(KINDS);
 
-/** The key of `stream`'s line `seq`. */
 export function rowKey(stream: TraceStream, seq: number): string {
   return `${stream.key}#${String(seq)}`;
 }
 
-/** Every line of `streams`, by its key. */
 export function rowsByKey(
   streams: readonly TraceStream[],
 ): ReadonlyMap<string, TraceRow> {
@@ -72,7 +64,6 @@ export function rowsByKey(
   );
 }
 
-/** Every line that passes `filter`, oldest first (by time, then by place). */
 export function traceRows(
   streams: readonly TraceStream[],
   filter: TraceFilter,
@@ -108,13 +99,12 @@ export function traceRows(
   );
 }
 
-/** Which lines belong together: a request and its response, a request and its cancellation. */
 export interface TracePairs {
-  /** A request's response, a response's request, by row key. */
+  /** A request's response and a response's request, by row key. */
   readonly partner: ReadonlyMap<string, string>;
   /** A request's `$/cancelRequest`, by the request's key. */
   readonly cancelledBy: ReadonlyMap<string, string>;
-  /** Each request's key: when its server started again after it (`LspTraceEntry.started`), the start's time. */
+  /** By a request's key: when its server started again after it. */
   readonly endedAt: ReadonlyMap<string, number>;
 }
 
@@ -134,7 +124,7 @@ export function tracePairs(streams: readonly TraceStream[]): TracePairs {
       }
       if (entry.cancels !== undefined)
         cancelledBy.set(rowKey(stream, entry.cancels), key);
-      // The process started again: what it was asked before is never answered.
+      // What the process before was asked is never answered.
       if (entry.started === true) {
         for (const one of open)
           if (!partner.has(one) && !endedAt.has(one))
@@ -146,7 +136,6 @@ export function tracePairs(streams: readonly TraceStream[]): TracePairs {
   return { partner, cancelledBy, endedAt };
 }
 
-/** What became of a request. */
 export type RequestState =
   | {
       readonly kind: "answered";
@@ -157,7 +146,7 @@ export type RequestState =
   | { readonly kind: "pending"; readonly waitedMs: number }
   | {
       readonly kind: "unanswered";
-      /** `restarted`: its server started again; `silent`: nothing in `TRACE_ANSWER_MS`. */
+      /** `silent`: nothing in `TRACE_ANSWER_MS`. */
       readonly why: "restarted" | "silent";
     };
 
@@ -172,17 +161,15 @@ export function requestState(
   const answer = pairs.partner.get(row.key);
   const answered = answer === undefined ? undefined : rows.get(answer);
   if (answered !== undefined) {
-    const error = answered.entry.payload as { code?: unknown } | undefined;
-    if (answered.entry.kind === "error" && error?.code === CANCELLED)
-      return { kind: "cancelled", elapsedMs: answered.entry.elapsedMs ?? 0 };
-    return {
-      kind: "answered",
-      elapsedMs: answered.entry.elapsedMs ?? 0,
-      failed: answered.entry.kind === "error",
-    };
+    const { kind, payload, elapsedMs = 0 } = answered.entry;
+    const failed = kind === "error";
+    const error = payload as { code?: unknown } | undefined;
+    if (failed && error?.code === CANCELLED)
+      return { kind: "cancelled", elapsedMs };
+    return { kind: "answered", elapsedMs, failed };
   }
   if (answer !== undefined)
-    // Answered, the answer filtered out of view.
+    // The answer is known, and its line is gone.
     return { kind: "answered", elapsedMs: NaN, failed: false };
   if (pairs.cancelledBy.has(row.key)) return { kind: "cancelled" };
   if (pairs.endedAt.has(row.key))

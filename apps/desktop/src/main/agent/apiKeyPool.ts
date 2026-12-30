@@ -1,21 +1,6 @@
 /**
- * Several API keys for the API backend, used one after another
- * (`[claude] api_keys`, `docs/multi-account.md`).
- *
- * Independent of the Claude accounts (`claudeAccounts.ts`): an API key's
- * credit belongs to its Console organization, not to a subscription, so a
- * key runs out on its own — the API refusing a request with "credit balance
- * is too low" — and the next key goes on, whatever account the Agent's
- * subscription is.
- *
- * Each key is a secret reference of `[claude] api_keys`
- * (`devhub://work/anthropic-api-key`), and the reference is what the log
- * lines and notices name it by. One key is a list of one: no pool, and a
- * refusal for credit is the API's being out (`ApiSpend.creditExhausted`).
- *
- * A refused key is out for `CREDIT_RECHECK_MS` (credit can be added in the
- * Console meanwhile), or until DevHub restarts. With every key out, the API
- * is out as before (`ApiSpend.creditExhausted`).
+ * Several API keys for the API backend, used one after another (`[claude]
+ * api_keys`; `docs/multi-account.md`, "API keys").
  */
 
 import { type AgentId } from "../../model/ids.js";
@@ -27,7 +12,7 @@ import type { KeyProbe } from "./apiKeySource.js";
 
 export interface ApiKeyPoolOptions {
 	readonly claude: () => Pick<ClaudeConfig, "api_keys">;
-	/** Whether a key can be read from the source now (`KeyProbe`); absent: it can. */
+	/** Absent: it can. */
 	readonly readable?: KeyProbe["readable"];
 	readonly now: () => number;
 	readonly log: (line: string) => void;
@@ -38,7 +23,10 @@ export type KeyLeft = "next" | "none";
 
 export class ApiKeyPool {
 	readonly #options: ApiKeyPoolOptions;
-	/** References refused for credit, with when. */
+	/**
+	 * References refused for credit, with when; in memory only, so a restart of
+	 * DevHub tries them again.
+	 */
 	readonly #refused = new Map<string, number>();
 
 	constructor(options: ApiKeyPoolOptions) {
@@ -88,11 +76,9 @@ export class ApiKeyPool {
 	}
 
 	/**
-	 * The API refused a request of an Agent's for want of credit, made on the
-	 * key `label` names (undefined: not known which). With a pool, that key is
-	 * out and the answer is whether another key is left: `next` (an Agent
-	 * whose turn it stopped should be restarted on it), else `none`. Without a
-	 * pool: `none`.
+	 * The API refused a request of an Agent's for want of credit, made on the key
+	 * `label` names (undefined: not known which). With one key there is no pool to
+	 * put it out of, and the API itself is out (`ApiSpend.creditExhausted`).
 	 */
 	refused(agentId: AgentId, label: string | undefined): KeyLeft {
 		if (!this.pooled) return "none";

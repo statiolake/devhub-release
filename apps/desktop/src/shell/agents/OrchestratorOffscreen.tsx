@@ -9,9 +9,8 @@ import { offscreen, type Offscreen } from "./offscreen";
 import { revealNode, shownBox } from "./revealNode";
 
 /**
- * The questions awaiting an answer that the diagram does not show: at each
- * edge, how many lie past it. Pressed, it goes to the nearest of them
- * (`revealNode`: the keys on it, the diagram glides to it, it beats once).
+ * The questions awaiting an answer that the diagram does not show
+ * (`docs/orchestrator.md`, "Off-screen questions").
  */
 
 const SIDES: readonly { readonly side: keyof Edges; readonly arrow: string }[] =
@@ -42,7 +41,6 @@ export function OffscreenAnswers({
   graph,
   hidden,
 }: {
-  /** The diagram's scroll box. */
   readonly graph: RefObject<HTMLElement | null>;
   /** Another view lies over the diagram. */
   readonly hidden: boolean;

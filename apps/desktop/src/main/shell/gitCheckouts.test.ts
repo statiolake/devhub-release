@@ -1,11 +1,6 @@
 /**
- * The git DevHub runs, against a real repository.
- *
- * Worktree creation is the one operation here that cannot be judged by reading
- * it: the rules are `git`'s, the failure modes are the filesystem's, and a mock
- * of either would only prove that this file agrees with itself. So each test
- * makes a repository in a temporary directory and asks for the same things the
- * Issue flow asks for.
+ * The git DevHub runs, against a real repository: the rules are `git`'s and the
+ * failures the filesystem's.
  */
 
 import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -36,13 +31,12 @@ import {
 	repository,
 	TRUSTING,
 	eachWithARepository,
+	ISSUE_128,
 	originWith,
 } from "./gitRepository.testKit.js";
 
 eachWithARepository();
 
-/** The work most of these make a worktree for: Issue #128. */
-const ISSUE_128 = { kind: "issue", number: 128 } as const;
 /** A pull request whose branch names no Issue: named by its own number. */
 const PULL_REQUEST = { kind: "pull", number: 130 } as const;
 
@@ -129,9 +123,7 @@ describe("the worktree for a branch", () => {
 	});
 
 	it("links to its repository by a relative path when this git can", async () => {
-		// A relative link is what lets a dev container that mounts the worktree
-		// and the repository side by side read it (`worktreeMount.ts`); an
-		// older git gets the plain command, and the absolute link it always had.
+		// A git without relative links gets the plain command.
 		const path = await ensureWorktree(
 			gitIn(command, repository),
 			ISSUE_128,
@@ -155,10 +147,7 @@ describe("the worktree for a branch", () => {
 	});
 
 	it("is found where git says the branch is, whatever the folder is called", async () => {
-		// A worktree an earlier DevHub named after its branch. The folder the
-		// Issue's number would give is not where this work is, and making it
-		// would be a second checkout of the same Issue; git's record of which
-		// worktree holds which branch is the answer, and takes precedence.
+		// Named after its branch, as an earlier DevHub did.
 		const earlier = join(parent, "widget_feature_128-wip");
 		await runGit(
 			command,
@@ -177,10 +166,6 @@ describe("the worktree for a branch", () => {
 	});
 
 	it("refuses the Issue's folder when it holds a different branch", async () => {
-		// The Issue's worktree is still on `feature/128-wip`, and the branch
-		// asked for is another. Opening that folder would put the agent on the
-		// wrong branch while claiming the right one; which to keep is the
-		// person's call, so the refusal names the branch the folder holds.
 		await ensureWorktree(
 			gitIn(command, repository),
 			ISSUE_128,
@@ -195,7 +180,6 @@ describe("the worktree for a branch", () => {
 		).rejects.toThrow(
 			/widget_128 はすでに feature\/128-short-name ではなく feature\/128-wip のワークツリーです/u,
 		);
-		// And nothing was made on the way.
 		expect(
 			await worktreeForBranch(
 				gitIn(command, repository),
@@ -253,9 +237,6 @@ describe("the worktree for a branch", () => {
 	});
 
 	it("finds the same place when asked from inside another worktree", async () => {
-		// The parent is the *main* worktree's parent, always. Measuring from the
-		// current one would nest, and where a branch lives would depend on where
-		// the person happened to be standing.
 		const first = await ensureWorktree(
 			gitIn(command, repository),
 			ISSUE_128,
@@ -270,9 +251,6 @@ describe("the worktree for a branch", () => {
 	});
 
 	it("starts a new branch from the remote's default branch, not from HEAD", async () => {
-		// Work on an Issue starts where everyone else starts. A worktree made while
-		// standing on somebody's half-finished branch would inherit it silently,
-		// which is the kind of mistake only review finds.
 		const origin = join(parent, "origin.git");
 		await runGit(command, ["init", "--bare", "-b", "main", origin]);
 		await runGit(command, ["remote", "add", "origin", origin], {
@@ -313,9 +291,6 @@ describe("the worktree for a branch", () => {
 	});
 
 	it("stops rather than branch from a stale copy when the fetch fails", async () => {
-		// Every new branch fetches first, and a fetch that fails is not worked
-		// around quietly: `origin` on disk may be days old, and starting there is a
-		// decision with consequences that belongs to the person.
 		await runGit(
 			command,
 			["remote", "add", "origin", join(parent, "gone.git")],
@@ -413,9 +388,7 @@ describe("a branch for work with no Issue yet", () => {
 
 describe("a branch that already exists somewhere", () => {
 	it("is checked out into a worktree rather than started again", async () => {
-		// The pull request case: the branch is somebody's work, on origin and not
-		// here. A new branch of the same name would be an empty worktree under a
-		// name promising that work.
+		// On origin, as somebody's pull request, and not here.
 		await originWith("alice/fix-the-crash");
 		const wanted = await runGit(command, ["rev-parse", "main"], {
 			cwd: repository,
@@ -437,13 +410,10 @@ describe("a branch that already exists somewhere", () => {
 		expect(
 			(await runGit(command, ["rev-parse", "HEAD"], { cwd: path })).trim(),
 		).toBe(wanted.trim());
-		// A branch that names no Issue: the pull request's own number.
 		expect(path).toBe(join(parent, "widget_130"));
 	});
 
 	it("goes in the folder of the Issue its branch is for", async () => {
-		// Pull request #130 from `feature/128-short-name` is the work on Issue
-		// #128, and reviewing it goes where that Issue's worktree goes.
 		await originWith("feature/128-short-name");
 
 		const path = await ensureWorktree(
@@ -456,8 +426,7 @@ describe("a branch that already exists somewhere", () => {
 	});
 
 	it("is found on the remote it is actually on, whatever that remote is called", async () => {
-		// A pull request from a fork, in a clone that has already added the fork.
-		// `origin` does not have the branch and the answer is not "nowhere".
+		// A clone that has already added the fork a pull request is from.
 		const fork = join(parent, "fork.git");
 		await runGit(command, ["init", "--bare", "-b", "main", fork]);
 		await runGit(command, ["remote", "add", "alice", fork], {
@@ -513,9 +482,7 @@ describe("a branch that already exists somewhere", () => {
 	});
 
 	it("is nowhere at all when it is on a fork this clone has no remote for", async () => {
-		// What a fork's pull request looks like from a clone that only has
-		// `origin`: the branch exists on GitHub and not here, and DevHub says so
-		// rather than inventing an empty branch under the same name.
+		// A fork's pull request, in a clone that only has `origin`.
 		await originWith("release");
 		expect(
 			await findBranch(gitIn(command, repository), "patch-1"),
@@ -526,8 +493,6 @@ describe("a branch that already exists somewhere", () => {
 	});
 
 	it("says which worktree already has it, so no second one is asked for", async () => {
-		// git gives one branch one worktree and refuses a second. The person is
-		// offered the folder the work is already in, which is this answer.
 		const path = await ensureWorktree(
 			gitIn(command, repository),
 			ISSUE_128,
@@ -536,7 +501,6 @@ describe("a branch that already exists somewhere", () => {
 		expect(
 			await worktreeForBranch(gitIn(command, repository), "feature/128-tidy"),
 		).toBe(path);
-		// The repository root counts as a checkout like any other.
 		expect(await worktreeForBranch(gitIn(command, repository), "main")).toBe(
 			repository,
 		);
@@ -561,14 +525,9 @@ describe("a branch that already exists somewhere", () => {
 });
 
 /**
- * A repository somebody made on GitHub a minute ago and has not pushed to.
- *
- * `git clone` of one exits zero with a warning, so DevHub has a real checkout
- * on disk with a branch checked out and no commit under it. Every question the
- * open path asks about it is asked here against a real empty clone, because the
- * failure this covers was a command answering a *fatal* where the code expected
- * a value — and a mock of git would have answered whatever the mock's author
- * expected, which is precisely the thing that was wrong.
+ * A repository somebody made on GitHub a minute ago and has not pushed to: `git
+ * clone` of one exits zero with a warning. git answers some questions of it
+ * with a *fatal* where a value is expected.
  */
 describe("a clone of an empty repository", () => {
 	let empty: string;
@@ -597,18 +556,11 @@ describe("a clone of an empty repository", () => {
 		expect(facts).toBeDefined();
 		expect(facts?.mainWorktree).toBe(empty);
 		expect(facts?.unborn).toBe(true);
-		// The branch is checked out; it simply has nothing on it. Reporting no
-		// branch would be as wrong as refusing to read the repository at all.
 		expect(facts?.branch).toBeDefined();
-		// Nobody has told this clone what origin's HEAD is, because origin has
-		// no HEAD to tell it about. Not knowing is the honest answer.
 		expect(facts?.defaultBranch).toBeUndefined();
 	});
 
 	it("refuses a worktree, because there is no commit to check one out at", async () => {
-		// git's own refusal here names the ref DevHub built rather than the
-		// thing the person asked for, so the sentence is written where the
-		// reason is known — and it says what would fix it.
 		await expect(
 			ensureWorktree(gitIn(command, empty), ISSUE_128, "feature/1-start"),
 		).rejects.toThrow(/まだコミットが(ない|ありません)/u);
@@ -621,10 +573,7 @@ describe("a clone of an empty repository", () => {
 	});
 });
 
-/**
- * A clone whose only branch is its default, `master`: the Issue's
- * `feature/3-wip` exists nowhere yet.
- */
+/** A clone whose only branch is its default, `master`. */
 async function masterOrigin(): Promise<void> {
 	await runGit(command, ["branch", "-m", "main", "master"], {
 		cwd: repository,
@@ -641,6 +590,41 @@ async function masterOrigin(): Promise<void> {
 		cwd: repository,
 	});
 }
+
+describe("what a new worktree's branch follows on the remote", () => {
+	const upstream = (cwd: string) =>
+		runGit(
+			command,
+			["for-each-ref", "--format=%(HEAD)%(upstream:short)", "refs/heads"],
+			{ cwd },
+		).then((lines) => /^\*(.*)$/mu.exec(lines)?.[1]);
+
+	it("is not the trunk it was started from, whatever branch.autoSetupMerge says", async () => {
+		await originWith();
+		await runGit(command, ["config", "branch.autoSetupMerge", "always"], {
+			cwd: repository,
+		});
+		const made = await ensureWorktree(
+			gitIn(command, repository),
+			ISSUE_128,
+			"feature/128-tidy",
+		);
+		expect(await upstream(made)).toBe("");
+	});
+
+	it("is the remote branch that was picked, whatever branch.autoSetupMerge says", async () => {
+		await originWith("alice/fix-the-crash");
+		await runGit(command, ["config", "branch.autoSetupMerge", "false"], {
+			cwd: repository,
+		});
+		const picked = await ensureWorktree(
+			gitIn(command, repository),
+			{ kind: "branch" },
+			"alice/fix-the-crash",
+		);
+		expect(await upstream(picked)).toBe("origin/alice/fix-the-crash");
+	});
+});
 
 describe("an Issue's branch that exists nowhere", () => {
 	it("is made in a worktree from a `master` default branch", async () => {
@@ -801,9 +785,8 @@ describe("a branch in the root checkout", () => {
 
 describe("an assignment's fetch: once, first", () => {
 	/**
-	 * A git that writes down every command it is given, in order, and then
-	 * runs the real one — or, told to, fails `fetch` the way an unreachable
-	 * remote does, without running it.
+	 * A git that writes down every command it is given, in order, and then runs
+	 * the real one; told to, it fails `fetch` as an unreachable remote does.
 	 */
 	async function recordingGit(failFetch = false): Promise<{
 		readonly command: GitCommand;
@@ -844,7 +827,6 @@ describe("an assignment's fetch: once, first", () => {
 
 	const fetches = (log: readonly string[]) =>
 		log.filter((line) => line.startsWith("fetch"));
-	/** The first time the branch's existence is read (`findBranch`). */
 	const firstBranchCheck = (log: readonly string[]) =>
 		log.findIndex((line) => line.startsWith("for-each-ref"));
 
@@ -861,8 +843,6 @@ describe("an assignment's fetch: once, first", () => {
 		expect(fetches(log)).toEqual(["fetch --quiet -- origin"]);
 		const fetched = log.indexOf("fetch --quiet -- origin");
 		expect(firstBranchCheck(log)).toBeGreaterThan(fetched);
-		// Which branch to start from is asked after it too, of the remote that
-		// was just fetched.
 		expect(log.indexOf("remote show origin")).toBeGreaterThan(fetched);
 		expect(
 			log.findIndex((line) => line.startsWith("worktree add")),

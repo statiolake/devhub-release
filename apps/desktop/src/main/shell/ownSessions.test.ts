@@ -1,14 +1,8 @@
-/**
- * DevHub's own sessions as the Agents they are (`ownSessions.ts`): one is its
- * call's while that holds it, and closed once no call does.
- */
-
 import { hushed } from "../../model/console.testKit.js";
 import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addRunningAgent } from "../../model/agents.testKit.js";
-import { agentId } from "../../model/ids.js";
 import { ownSessionMeta } from "../../model/ownSessions.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
 import { OWN_SESSION_REAP_MS } from "../orchestrator/ownSessions.js";
@@ -17,8 +11,8 @@ import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
 import { OwnSessions } from "./ownSessions.js";
 
-const OWN = agentId("550e8400-e29b-41d4-a716-4466554400a0");
-const THEIRS = agentId("550e8400-e29b-41d4-a716-4466554400a1");
+const OWN = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
+const THEIRS = anAgentId("550e8400-e29b-41d4-a716-4466554400a1");
 const profile = toDomainProfile(
 	aConfiguredAgentProfile({
 		id: anAgentProfileId("claude"),

@@ -40,12 +40,12 @@ import {
 } from "./conversation.testKit.js";
 import { NOTICE_WORDS } from "./noticeWords.js";
 
-const NONE = { phase: "ready", turn: "none" } as const;
-const RUNNING = { phase: "ready", turn: "running" } as const;
-const CHANGING = { phase: "ready", turn: "rewinding" } as const;
-const CONNECTING = { phase: "connecting" } as const;
+const NONE = { kind: "ready", turn: "none" } as const;
+const RUNNING = { kind: "ready", turn: "running" } as const;
+const CHANGING = { kind: "ready", turn: "rewinding" } as const;
+const CONNECTING = { kind: "connecting" } as const;
 const broken = (code: "not_signed_in" | "refused" | "protocol_mismatch") =>
-  ({ phase: "broken", failure: { code, detail: "why" } }) as const;
+  ({ kind: "broken", failure: { code, detail: "why" } }) as const;
 
 const said = (
   id: string,
@@ -273,7 +273,7 @@ function read(more: Partial<Transcript>): string {
     ...yes("credit", stoppedAt(t)?.kind === "credit"),
     ...yes("続ける", goesOnFrom(t)),
     ...yes(
-      `loop:${String(loopHeldBy(t, undefined))}`,
+      `loop:${String(loopHeldBy(t, undefined)?.kind)}`,
       loopHeldBy(t, undefined),
     ),
     ...yes("upkeep", isMaintenanceTurn(t)),

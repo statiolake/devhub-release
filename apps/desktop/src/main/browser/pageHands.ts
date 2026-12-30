@@ -20,6 +20,9 @@ import type { EvaluateResult } from "./pageThrown.js";
 import { Refusal } from "../../model/refusal.js";
 import { failureText } from "../../model/failure.js";
 
+/** Each is asked of the page by itself. */
+const LINKS_READ = 200;
+
 /**
  * The page's aria snapshot, Playwright MCP's format (also the script's
  * `page.ariaSnapshot`); of a page DevHub filled a secret into, with no
@@ -40,7 +43,7 @@ export async function pageSnapshot(
 				node.role?.value === "link" && node.backendDOMNodeId !== undefined,
 		)
 		.map((node) => node.backendDOMNodeId!);
-	for (const id of linkIds.slice(0, 200)) {
+	for (const id of linkIds.slice(0, LINKS_READ)) {
 		const href = await callOn(
 			client.send,
 			id,
@@ -48,10 +51,13 @@ export async function pageSnapshot(
 		).catch(() => undefined);
 		if (typeof href === "string") links.set(id, href);
 	}
-	return formatSnapshot(
+	const snapshot = formatSnapshot(
 		guard.filledSince(fills) ? withoutValues(nodes) : nodes,
 		links,
 	);
+	return linkIds.length <= LINKS_READ
+		? snapshot
+		: `${snapshot}\n# DevHub: このページのリンクは ${String(linkIds.length)} 個。行き先 (/url) は初めの ${String(LINKS_READ)} 個にだけ書いた。残りの行き先は 'devhub --tell browser run -' に渡すスクリプトで locator.getAttribute('href') を使って読む。`;
 }
 
 /** A ref's node, still in the page: in the document the tab shows now. */

@@ -29,7 +29,7 @@ describe("the network away (docs/orchestrator.md, 「The network away」)", () =
 			await nextMoment();
 		}
 	};
-	/** A world whose network the test turns off and on; its reads fail without one. */
+	/** Turned off and on; the reads fail without one. */
 	const networked = (ports: Partial<OrchestratorServicePorts> = {}) => {
 		const net = { online: true };
 		const alerts: number[] = [];
@@ -44,7 +44,7 @@ describe("the network away (docs/orchestrator.md, 「The network away」)", () =
 			},
 			ports: {
 				online: () => net.online,
-				troubleRaised: (report) => alerts.push(report.id),
+				troubleRaised: (report) => alerts.push(report.number),
 				...ports,
 			},
 		});
@@ -74,7 +74,7 @@ describe("the network away (docs/orchestrator.md, 「The network away」)", () =
 		await sweeps(run, 1);
 		expect(
 			run.sent.filter((one) =>
-				one.startsWith(`[task.notice] %${String(task.id)}`),
+				one.startsWith(`[task.notice] %${String(task.number)}`),
 			),
 		).toHaveLength(1);
 		expect(alerts).toEqual([]);

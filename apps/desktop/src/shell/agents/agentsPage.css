@@ -1,15 +1,11 @@
-/*
- * The Agents' own frame: the region's whole box. The region *is* the rectangle
- * the owner decided (`model/windowLayout.ts`) — the whole content area, or the
- * trailing share of a split — so the pane simply fills it.
- */
+/* The region is the rectangle the owner decided (`AgentPane.tsx`): the pane
+   fills it. */
 
 .agents-page {
   width: 100%;
   height: 100%;
 }
 
-/* A row: the Orchestrator screen's board, when it is there, then the pane. */
 .app-shell.agents-page {
   display: flex;
   flex-direction: row;
@@ -20,11 +16,10 @@
   min-width: 0;
   height: 100%;
   flex: 1 1 auto;
-  /* The terminal's own ground. The shell region is behind this one and
-     is the chrome's colour, which is not the editor's, and a pane that let it
-     through would be a terminal with the wrong surface behind its cells for
-     as long as the emulator took to paint. On the pane rather than the page,
-     so that the board beside it is the one thing under the board. */
+  /* The terminal's own ground: the region behind is the chrome's colour, which
+     would show behind the cells for as long as the emulator took to paint. On
+     the pane rather than the page, so that the board beside it is the one
+     thing under the board. */
   background: var(--surface);
 }
 

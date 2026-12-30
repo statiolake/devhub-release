@@ -1,25 +1,5 @@
-/* `SmartButtons`: what an idle Agent's pane offers to say next.
-
-   Placed by the component, which writes `right` and `bottom`: on the
-   composer, anchored to it, or wherever the person dragged it.
-
-   Not a box. What to say next belongs to the composer, not to the
-   transcript, so it is one row standing on the composer's top edge — the
-   automatic actions' bolt, then a chip per button — and nothing else: no
-   card round it, no ground of its own between the chips. And it is at full
-   strength whenever it is there: a suggestion seen is seen plainly, and one
-   not wanted is not offered.
-
-   Each chip and the bolt are the button a size down (`.mac-button`,
-   `data-size="small"`), and each stands on an opaque ground of its own, the
-   conversation's, so a line of the transcript the row was dragged over is
-   covered where a chip is, not read through its tonal fill.
-
-   Motion is the shared tokens' (`tokens.css`), with the playful end of them:
-   a line pops into being on the pop spring, scaled up from small, and pills
-   arriving together pop one after another; a pill lifts a pixel under the
-   pointer and gives under the press, springing back; one that leaves shrinks
-   away quickly where it stands. Only transform and opacity move. */
+/* `SmartButtons` (`docs/agent-gui.md`, "Smart Buttons"). The component writes
+   `right` and `bottom`. Only transform and opacity move. */
 .smart-buttons {
   position: absolute;
   z-index: var(--z-chrome);
@@ -38,39 +18,32 @@
   cursor: grabbing;
 }
 
-/* Carried: every chip lifted together, the row is one thing in the hand.
-   The elevation is the float's, its ring part of it. */
+/* Every chip lifted together: the row is one thing in the hand. */
 .smart-buttons[data-dragging]
   :is(.smart-button-line, .smart-buttons-automatic) {
   box-shadow: var(--elevation-float);
 }
 
-/* Snapped to the input box mid-drag: the edges say so before the drop. */
+/* Snapped to the composer mid-drag: the edges say so before the drop. */
 .smart-buttons[data-dragging][data-anchored]
   :is(.smart-button, .smart-buttons-auto) {
   box-shadow: var(--drop-edge);
 }
 
-/* Position glides only just after a snap, dock or undock (set by the
-   component for a moment), never on mount, page switch or resize. */
+/* `settling` in `SmartButtons.tsx`. */
 .smart-buttons[data-settling]:not([data-dragging]) {
   transition:
     right calc(var(--motion-slow) * var(--motion-travel)) var(--ease-spring),
     bottom calc(var(--motion-slow) * var(--motion-travel)) var(--ease-spring);
 }
 
-/* Mid-drag, going onto the composer's edge (`data-snapping="in"`) and
-   coming off it (`"out"`) are animated by the component on the box's
-   transform alone (`snapGlide.ts`): its place is never eased. */
+/* Mid-drag the box's place is never eased: `snapGlide.ts` animates its
+   transform alone. */
 
-/* A line coming and going. It takes its room at once — the box is laid out
-   at its final size in the first frame, so what is measured off it (its
-   place on the composer) is final too — and pops
-   in there (`mac-pop-in`): up from small, overshooting a little and
-   settling; lines arriving together follow one another (`--smart-order`,
-   set by the component). It goes quickly, shrinking and fading in its place;
-   an exiting line stays mounted, keeping its room, until done. Only
-   transform and opacity move (docs/motion.md). */
+/* A line takes its room at once, laid out at its final size in the first
+   frame, so what is measured off it (its place on the composer) is final too.
+   An exiting one stays mounted, keeping its room, until done. `--smart-order`
+   is set by the component. */
 @keyframes smart-button-exit {
   to {
     opacity: 0;
@@ -92,8 +65,8 @@
   pointer-events: none;
 }
 
-/* What the row is dragged by, leading it: any part of it drags too, but the
-   chips leave little else to take hold of. */
+/* Any part of the row drags it too, but the chips leave little else to take
+   hold of. */
 .smart-buttons-grip {
   display: flex;
   flex: none;
@@ -111,7 +84,6 @@
   height: var(--icon-size-small);
 }
 
-/* The automatic actions' bolt. */
 .smart-buttons-header {
   display: flex;
   align-items: center;
@@ -121,8 +93,7 @@
   fill: currentcolor;
 }
 
-/* One line: the chip, on the opaque ground that covers what scrolls
-   under it. The bolt's box is the same. */
+/* Opaque: it covers the line of the transcript the row was dragged over. */
 .smart-button-line,
 .smart-buttons-automatic {
   display: flex;
@@ -131,18 +102,13 @@
   background: var(--surface);
 }
 
-/* A button is a chip, a suggestion beside the composer. Under the pointer
-   it lifts a pixel towards the hand; pressed, its fill answers as every
-   button's does and nothing scales (`docs/design-language.md`, "States,
-   once"). The pointer over
-   it stays the arrow — it is a button first — and becomes the closed hand
-   once a press has turned into a drag. */
+/* The pointer over it stays the arrow, as it is a button first, and becomes
+   the closed hand once a press has turned into a drag. */
 .smart-button {
   min-width: 0;
   max-width: 24em;
 }
 
-/* Its words, cut at their end. */
 .smart-button > .mac-button-glyph {
   grid-template-columns: minmax(0, auto);
   min-width: 0;
@@ -171,15 +137,10 @@
   transform: translateY(calc(-1px * var(--motion-travel)));
 }
 
-/* Carried, nothing in the row answers the pointer: it is all one thing. */
 .smart-buttons[data-dragging] :is(.smart-button, .smart-buttons-auto) {
   transform: none;
 }
 
-/* Automatic: the chip edged in the accent, so an Agent that will act on its
-   own is never a surprise. One whose condition does not hold is drawn but
-   cannot be pressed — its words in the tertiary ink, the ink of what is not
-   to hand — and fires by itself when the condition arises. */
 .smart-button-line[data-automatic] .smart-button {
   box-shadow: inset 0 0 0 var(--hairline) var(--accent);
 }
@@ -188,9 +149,9 @@
   color: var(--tertiary);
 }
 
-/* With no button offered and nothing switched on, the row is only its bolt,
-   and it is there to be found, not to be looked at: shown while the pane is
-   pointed at or the bolt holds focus. */
+/* With no button offered and nothing switched on the row is only its bolt,
+   there to be found, not to be looked at: shown while the pane is pointed at
+   or the bolt holds focus. */
 .agent-pane:not(:hover) > .smart-buttons[data-quiet]:not(:focus-within) {
   visibility: hidden;
 }
@@ -199,9 +160,6 @@
   position: relative;
 }
 
-/* The bolt: a chip like the others — it is the row's switch, not one of
-   the things to say. Armed, it takes the accent edge the automatic chips
-   wear. */
 .smart-buttons-auto[data-armed] {
   box-shadow: inset 0 0 0 var(--hairline) var(--accent);
   color: var(--accent);

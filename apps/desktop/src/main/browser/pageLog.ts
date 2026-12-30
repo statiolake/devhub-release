@@ -1,7 +1,6 @@
 /**
- * What one tab's page logged and fetched since its document came, for the
- * Agent whose driver follows it (`browser console-messages`,
- * `network-requests`), and the client that driver's verbs go through.
+ * What one tab's page logged and fetched since its document came, for the Agent
+ * whose driver follows it (`browser console-messages`, `network-requests`).
  */
 
 import type { MuxClient } from "./debuggerMux.js";
@@ -9,7 +8,7 @@ import { thrownWords, type ExceptionDetails } from "./pageThrown.js";
 import type { BrowserTab } from "./types.js";
 import { setCapped } from "../../model/setCapped.js";
 
-/** The frame of a `Page.frameNavigated`, as Chromium tells of it: the main one has no `parentId`. */
+/** The frame of a `Page.frameNavigated`. The main one has no `parentId`. */
 export interface NavigatedFrame {
 	readonly parentId?: string;
 	readonly loaderId?: string;
@@ -17,7 +16,6 @@ export interface NavigatedFrame {
 	readonly securityOrigin?: string;
 }
 
-/** Whether a frame is its page's own document, not one in it. */
 export function isMainFrame(frame: NavigatedFrame | undefined): boolean {
 	return frame?.parentId === undefined;
 }
@@ -37,7 +35,7 @@ export class PageLog {
 	readonly client: MuxClient;
 	private following: Promise<unknown> | undefined;
 
-	/** `gate` says why the Agent may not act, or nothing (`DebuggerMux.open`). */
+	/** `gate`: as `DebuggerMux.open` takes it. */
 	constructor(tab: BrowserTab, gate: () => string | undefined) {
 		this.client = tab.mux.open(
 			(method, params, sessionId) => {
@@ -53,9 +51,6 @@ export class PageLog {
 			this.client.send("Runtime.enable"),
 			this.client.send("Network.enable"),
 			this.client.send("Page.enable"),
-			// A page that asks whether it has the focus is told it has: a
-			// driven tab is rarely the window's focused one.
-			this.client.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
 		]));
 	}
 

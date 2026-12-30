@@ -1,6 +1,6 @@
-import { aPageId } from "../../model/ids.testKit.js";
+import { aPaneId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
-import { agent, pane, person, setup } from "./paneService.testKit.js";
+import { agent, LEFT, pane, person, setup } from "./paneService.testKit.js";
 import { parsedKeys } from "./terminalCommands.js";
 
 describe("a pane that is no running terminal, a key that is none", () => {
@@ -8,7 +8,7 @@ describe("a pane that is no running terminal, a key that is none", () => {
 		const { service, panes } = setup();
 		panes.panes = [
 			pane(
-				aPageId("rdead0001"),
+				aPaneId("rdead0001"),
 				"%1",
 				{ left: 0, top: 0, width: 80, height: 40 },
 				{},
@@ -33,9 +33,7 @@ describe("a pane that is no running terminal, a key that is none", () => {
 		const id = (opened.data as { pane: string }).pane;
 		await expect(
 			service.runWords("term", ["type", id, "x"], person),
-		).rejects.toThrow(
-			/は ブラウザ \(browser\) で、ターミナルのプログラムではありません/,
-		);
+		).rejects.toThrow(/は ブラウザ で、ターミナルのプログラムではありません/);
 	});
 
 	it("a Cmd key, which a terminal has not", () => {
@@ -64,8 +62,18 @@ describe("term wait and term run", () => {
 				agent,
 			),
 		).rejects.toThrow(
-			/2 秒待ちましたが、rperson01 はまだ \/ready\/ を表示していません/,
+			`2 秒待ちましたが、${LEFT} はまだ /ready/ を表示していません`,
 		);
+	});
+
+	it("wait ends with the command that asked", async () => {
+		const { service } = setup();
+		await expect(
+			service.runWords("term", ["wait", "left", "--text", "never"], {
+				...agent,
+				asker: { gone: AbortSignal.abort(), held: () => undefined },
+			}),
+		).rejects.toThrow("頼んだコマンドがなくなりました。");
 	});
 
 	it("run answers the exit status once the pane's program ends, and closes it", async () => {

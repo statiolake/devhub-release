@@ -1,13 +1,8 @@
-/** Text files as a fake machine reads and saves them (`wholeText.ts`). */
-
 import { Buffer } from "node:buffer";
 import { RuntimeFileError, type Runtime } from "./runtime.js";
 import { versionOf } from "./wholeFile.js";
 
-/**
- * `Runtime.readFile` of files whose text is `text`'s to say; `undefined` or
- * an `ENOENT` of it: nothing is there.
- */
+/** `undefined`, or an `ENOENT` of it: nothing is there. */
 export function readsTexts(
 	text: (path: string) => string | undefined | Promise<string | undefined>,
 ): Runtime["readFile"] {
@@ -27,7 +22,6 @@ export function readsTexts(
 	};
 }
 
-/** `Runtime.saveFile` that hands each text to `save`. */
 export function savesTexts(
 	save: (path: string, text: string) => unknown,
 ): Runtime["saveFile"] {

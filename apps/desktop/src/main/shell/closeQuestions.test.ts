@@ -1,8 +1,3 @@
-/**
- * What a close asks first (`closeQuestions.ts`): the folder where it would
- * lose something, then what the model has to ask, each on its one sheet.
- */
-
 import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
 import type { WorkspaceRepository } from "../../model/workspaceRepository.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,7 +17,6 @@ import { confirmationRequired } from "../../ipc/appShell.testKit.js";
 
 const modals = vi.hoisted(() => ({
 	openModal: vi.fn(),
-	/** The person's act, taken as each begins. */
 	act: vi.fn(() => ({ theirs: () => true, answered: () => undefined })),
 }));
 vi.mock("./shellWindow.js", () => ({ shellWindow: () => ({ modals }) }));
@@ -87,7 +81,7 @@ describe("closing a Workspace", () => {
 		await questions.closeWorkspaceOrWorktree(workspace.id);
 		expect(dispatched).toEqual([
 			{
-				type: "request_close_workspace",
+				kind: "request_close_workspace",
 				workspaceId: workspace.id,
 				worktree: said,
 				byPerson: true,
@@ -154,7 +148,7 @@ describe("switching an Agent's profile", () => {
 		const agent = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 		await questions.switchProfile(agent, anAgentProfileId("claude-b"));
 		expect(dispatched).toEqual([
-			{ type: "restart_agent", agentId: agent, profile: { id: "claude-b" } },
+			{ kind: "restart_agent", agentId: agent, profile: { id: "claude-b" } },
 		]);
 		expect(modals.openModal).toHaveBeenCalledWith(
 			expect.objectContaining({ kind: "close-confirmation", agentId: agent }),

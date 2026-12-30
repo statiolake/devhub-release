@@ -1,12 +1,10 @@
-/** Marks of every kind of condition, for tests. */
-
 import type { MarksOf } from "./condition.js";
 import { entryId, requestId } from "./conversation.js";
 import { linkId } from "./github.js";
-import { anAgentId } from "./ids.testKit.js";
-import { escalationId, taskId } from "./orchestrationIds.js";
+import { anEscalationId, aTaskId, aNumberedAgentId } from "./ids.testKit.js";
 
-const AGENT = anAgentId("a1");
+/** Its form is an id's: it is read back from a file. */
+const AGENT = aNumberedAgentId(1);
 const PULL = linkId("https://github.com/acme/app/pull/9");
 const ISSUE = linkId("https://github.com/acme/app/issues/2");
 
@@ -27,11 +25,11 @@ export const SOME_MARKS: MarksOf = {
   direct_talk: 1_700_000_000_001,
   report_withdrawn: 1_700_000_000_002,
   card_held: 1_700_000_000_003,
-  screening: escalationId(12),
+  screening: anEscalationId(12),
   question: { agentId: AGENT, request: requestId("q1") },
   untracked_issue: null,
-  shared_issue: { issue: ISSUE, tasks: [taskId(1), taskId(3)] },
-  dependency_sync: { kind: "untracked", blocker: ISSUE, before: taskId(1) },
+  shared_issue: { issue: ISSUE, taskIds: [aTaskId(1), aTaskId(3)] },
+  dependency_sync: { kind: "untracked", blocker: ISSUE, beforeId: aTaskId(1) },
   illegal_wait: "77de",
   usage_limit: { agentId: AGENT, cli: "claude", entry: entryId("e 1") },
   agent_untasked: null,

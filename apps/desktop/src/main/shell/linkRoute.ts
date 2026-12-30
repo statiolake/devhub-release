@@ -1,8 +1,7 @@
 /**
- * Where a web page clicked in DevHub opens (`PagesShown.openLink`,
- * `docs/browser.md`): which Workspace's browser — its tab shown at its pane
- * in that Workspace's tree. Pure, over the model's and the repository
- * poll's answers, so the routing is tested without a window.
+ * Which Workspace's browser a web page clicked in DevHub opens in
+ * (`docs/browser.md`, "Links in DevHub open here"). Pure, over the model's and
+ * the repository poll's answers, so the routing is tested without a window.
  */
 
 import { isOfRepository } from "../../model/workspaceRepository.js";
@@ -18,29 +17,14 @@ import {
 	type IssueReference,
 	itemId,
 } from "../../model/github.js";
-/** The model's answers a link's route is read from. */
 export type LinkRouteModel = Pick<
 	AppModel,
 	"agent" | "orchestratorAgentId" | "workspace" | "scratchWorkspaceId"
 >;
 
 /**
- * The one answer to which Workspace a link belongs to, first that is open:
- *
- * 1. the Workspace it is about (`workspaceId`: a task's, a row's);
- * 2. the Workspace whose page it was clicked in (`page`);
- * 3. the Workspace of the Agent it came from (`agentId`) — but the
- *    Orchestrator's, whose links are about the tasks it runs, comes after 4
- *    and 5;
- * 4. for a GitHub Issue or pull request, the one Workspace whose checkout
- *    is it: the branch names it (`branchNamesIssue`, `owner/repo#N` too), or
- *    it is the Issue or pull request the poll read for the branch;
- * 5. for any page of a GitHub repository, the one Workspace that is a
- *    checkout of that repository (several — worktrees — are none of them);
- * 6. Scratch.
- *
- * Never the selected or last selected Workspace: what was on screen says
- * nothing about what a link is.
+ * The one answer to which Workspace a link belongs to. Never the selected or
+ * last selected one: what was on screen says nothing about what a link is.
  */
 export function linkWorkspace(
 	model: LinkRouteModel,
@@ -65,7 +49,7 @@ export function linkWorkspace(
 	);
 }
 
-/** Steps 4 and 5 of `linkWorkspace`: the one open checkout a GitHub page is of. */
+/** The one open checkout a GitHub page is of; several are none of them. */
 function checkoutOf(
 	url: string,
 	repositories: readonly WorkspaceRepository[],

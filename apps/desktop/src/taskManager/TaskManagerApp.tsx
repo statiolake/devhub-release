@@ -1,21 +1,4 @@
-/**
- * The Task Manager: what each Workspace and Agent costs, now.
- *
- * One header and one table. The header is the machine — memory used of
- * total, broken down as Activity Monitor does (app, wired, compressed, cached
- * files, free), the pressure the kernel reports, swap — and DevHub's own
- * total. The table is DevHub's processes in the shape a person thinks in
- * (`diagnostics/taskTree.ts`): Workspaces with their terminal and Agents, then DevHub itself, the PTY server, and Other. Each row has two memory
- * figures: its footprint (what it costs wherever its pages are) and what of
- * that is in RAM. Every number is right-aligned in tabular figures, and a
- * short bar ahead of the footprint says the row's share of DevHub's total,
- * its in-RAM part solid and the rest (compressed, swapped) faint — so a
- * row whose pages went out keeps its length and loses its fill.
- *
- * It refreshes every `REFRESH_MS` while the window is visible and not at
- * all otherwise, one request at a time (`usePolled`). The keyboard walks the
- * rows as any tree is walked (`TreeTable`), and Escape closes the window.
- */
+/** The Task Manager's page (`docs/task-manager.md`). */
 
 import { Legend } from "./Legend";
 import { formatRate } from "../model/tokenFigures";
@@ -28,6 +11,7 @@ import type {
   TaskRowWire,
   TaskSnapshotWire,
 } from "../ipc/taskManager";
+import { detailBeside } from "../ipc/taskManager";
 import { formatBytes } from "../model/amounts";
 import { usePolled } from "../shell/components/polled";
 import {
@@ -51,16 +35,14 @@ import { failureNotice } from "../shell/failure";
 import { retryActions } from "../shell/pageNotices/copyDetail";
 import { AskButton } from "../shell/components/AskButton";
 import { Dialog } from "../shell/components/shell/Dialog";
-import { useCopied } from "../shell/components/shell/copying";
+import { useCopySaying } from "../shell/components/shell/copying";
 import { Failure, Waiting } from "../shell/components/shell/SurfaceState";
-import { COPIED_LABEL, COPY_FAILED } from "../model/noticeWords";
+import { COPIED_LABEL } from "../model/noticeWords";
 
 const UNREAD = "プロセスを読み込めませんでした";
 
-/** How often a visible window asks again. */
 export const REFRESH_MS = 2_000;
 
-/** A row this much of DevHub's total is drawn as one of the heavy ones. */
 const HEAVY_SHARE = 0.15;
 
 const PRESSURE_LABEL = {
@@ -70,7 +52,6 @@ const PRESSURE_LABEL = {
   unknown: "不明",
 } as const;
 
-/** The parts of the machine's memory, in the order the meter lays them. */
 const PARTS = [
   { key: "appBytes", label: "アプリ" },
   { key: "wiredBytes", label: "固定" },
@@ -188,12 +169,10 @@ const ACTION_TITLE = {
   kill: "このプロセスを終了",
 } as const;
 
-/** A process's row: the one kind 終了 is on. */
 type ProcessTaskRow = TaskRowWire & { readonly process: RunningProcess };
 const isProcess = (row: TaskRowWire): row is ProcessTaskRow =>
   row.process !== undefined;
 
-/** A row as the table draws it, of DevHub's `total` footprint. */
 function face(
   row: TaskRowWire,
   total: number,
@@ -205,6 +184,7 @@ function face(
   const share = total > 0 ? row.memoryBytes / total : 0;
   const inRam =
     row.memoryBytes > 0 ? Math.min(1, row.residentBytes / row.memoryBytes) : 0;
+  const beside = detailBeside(row);
   return {
     marks: {
       "data-kind": row.kind,
@@ -216,8 +196,8 @@ function face(
         {row.process === undefined ? null : (
           <span className="tm-pid">{row.process.pid}</span>
         )}
-        {row.detail === undefined || row.kind === "process" ? null : (
-          <span className="tm-detail">{row.detail}</span>
+        {beside === undefined ? null : (
+          <span className="tm-detail">{beside}</span>
         )}
         <span className="tm-actions">
           {row.actions.map((action) => (
@@ -293,10 +273,21 @@ function TaskManagerPage({
     useCallback(() => client.snapshot(), [client]),
     { everyMs: REFRESH_MS, unread: UNREAD, onError: say },
   );
+  const followed = useCallback(
+    (done: Promise<unknown>) =>
+      done.then(
+        () => {
+          refresh();
+        },
+        (error: unknown) => {
+          say(failureNotice(error));
+        },
+      ),
+    [refresh, say],
+  );
   const [sort, setSort] = useState<SortKey>("memory");
   const [toggled, toggle] = useToggled();
-  const [copied, sayCopied] = useCopied<true>();
-  // The row whose 終了… was pressed: asked in this window, never a native box.
+  const [copied, sayCopied] = useCopySaying(say);
   const [killing, setKilling] = useState<ProcessTaskRow>();
 
   const rows = useMemo(
@@ -326,43 +317,18 @@ function TaskManagerPage({
             return undefined;
         }
       })();
-      return Promise.resolve(done).then(
-        () => {
-          refresh();
-        },
-        (error: unknown) => {
-          say(failureNotice(error));
-        },
-      );
+      return followed(Promise.resolve(done));
     },
-    [client, refresh, say],
+    [client, followed, say],
   );
 
   const kill = useCallback(
     (process: RunningProcess) => {
       setKilling(undefined);
-      void client.kill(process).then(
-        () => {
-          refresh();
-        },
-        (error: unknown) => {
-          say(failureNotice(error));
-        },
-      );
+      void followed(client.kill(process));
     },
-    [client, refresh, say],
+    [client, followed],
   );
-
-  const copy = useCallback(() => {
-    void client.copy().then(
-      () => {
-        sayCopied(true);
-      },
-      (error: unknown) => {
-        say(failureNotice(error, COPY_FAILED));
-      },
-    );
-  }, [client, say, sayCopied]);
 
   return (
     <>
@@ -380,12 +346,12 @@ function TaskManagerPage({
           type="button"
           className="mac-button tm-copy"
           disabled={snapshot === undefined}
-          onClick={copy}
+          onClick={() => sayCopied(client.copy())}
         >
           {copied ? COPIED_LABEL : "スナップショットをコピー"}
         </button>
       </OwnWindowBar>
-      {snapshot === undefined && failure !== undefined ? (
+      {failure !== undefined ? (
         <Failure {...failure} actions={retryActions(failure, refresh)} />
       ) : snapshot === undefined ? (
         <Waiting label="プロセスを読み込み中…" />
@@ -441,11 +407,6 @@ function TaskManagerPage({
   );
 }
 
-/**
- * Ending a process, asked in this window the way DevHub asks
- * (`Dialog`): the consequence once, the answer that destroys never what
- * Return takes.
- */
 function KillQuestion({
   row,
   onKill,

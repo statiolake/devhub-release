@@ -1,29 +1,20 @@
 /**
- * The files a GUI conversation embeds, read from the Agent's machine.
- *
- * An answer may show a file instead of repeating it: `![chart](out/sales.png)`
- * is the picture, `![](deck.md)` the deck (`shell/conversation/FileEmbed.tsx`).
- * The page finds the file the way it finds a link's (`resolvePathCandidates`)
- * and asks here for its bytes, and then, while the embed is on screen, for a
- * signature that changes when the file does — so an Agent that writes the
- * file again redraws it in place.
+ * The files a GUI conversation embeds, read from the Agent's machine
+ * (`docs/agent-gui.md`, "Embedding a file").
  *
  * What may be read is narrow, because the page that asks draws words an Agent
- * wrote: a regular file, named by an absolute path, of one of the types an
- * embed draws (`EMBED_TYPES`: pictures and the text formats of the preview
- * kinds), and no larger than `MAX_EMBED_BYTES`. The bytes are drawn the way
- * the same format in a fence is — as an image, or in a frame that loads
- * nothing — so a file shown cannot reach anything either.
- *
- * Both questions are one `/bin/sh` on the Agent's machine (this Mac, or the
- * host over its ssh master), like the path links' check.
+ * wrote: a regular file, named by an absolute path, of one of `EMBED_TYPES`,
+ * and no larger than `MAX_EMBED_BYTES`.
  */
 
 import { wholeAnswer } from "../../runtime/remoteScript.js";
-import { endedWords } from "../../../model/endedWords.js";
+import { succeeded } from "../../../model/endedWords.js";
 import { megabytes } from "../../../model/amounts.js";
-import { machineScript, statOf } from "../../runtime/machineScript.js";
-import { programWhy } from "../../../model/programSaid.js";
+import {
+	commandRefusal,
+	machineScript,
+	statOf,
+} from "../../runtime/machineScript.js";
 import type { EmbedFileWire } from "../../../ipc/embeds.js";
 import { posix } from "node:path";
 import { OperationDeadline } from "../../terminal/command.js";
@@ -34,6 +25,7 @@ import {
 	FIGURE_KINDS,
 	hasExtension,
 	TEXT_FILES,
+	NOT_DRAWN,
 } from "../../../model/figures.js";
 import { PICTURE_TYPES } from "../../../model/pictures.js";
 import { Refusal } from "../../../model/refusal.js";
@@ -62,7 +54,6 @@ export const EMBED_TYPES: readonly (readonly [string, string])[] = [
 	),
 ];
 
-/** The type `path` is embedded as, or `undefined` when it may not be. */
 export function embedType(path: string): string | undefined {
 	return EMBED_TYPES.find(([ending]) => hasExtension(path, [ending]))?.[1];
 }
@@ -73,9 +64,7 @@ export function embedPath(path: unknown): string {
 		throw new Error(`${JSON.stringify(path)} is not a file to embed`);
 	}
 	if (embedType(path) === undefined) {
-		throw new Refusal(
-			`${posix.basename(path)} は DevHub が埋め込める種類のファイルではありません`,
-		);
+		throw new Refusal(`${posix.basename(path)} ${NOT_DRAWN}`);
 	}
 	return posix.normalize(path);
 }
@@ -122,16 +111,13 @@ async function ask(
 			`${posix.basename(path)} は大きすぎて埋め込めません (${megabytes(size)}。上限は ${megabytes(MAX_EMBED_BYTES)})。`,
 		);
 	}
-	if (result.code !== 0 || newline < 0) {
-		throw new Refusal(
-			`DevHub は ${machinePrefix(machine.names)}${path} を読めませんでした (${endedWords(result)}): ${programWhy(result.stderr)}`,
-			`DevHub は ${machinePrefix(machine.names)}${path} を読めませんでした。`,
-		);
+	if (!succeeded(result) || newline < 0) {
+		const unread = `DevHub は ${machinePrefix(machine.names)}${path} を読めませんでした`;
+		throw commandRefusal(unread, result);
 	}
 	return { signature, bytes: result.stdout.subarray(newline + 1) };
 }
 
-/** The file at `path`, or `null` when there is no such file. */
 export async function readEmbedFile(
 	machine: PathMachine,
 	path: unknown,
@@ -146,7 +132,6 @@ export async function readEmbedFile(
 	};
 }
 
-/** What changes when the file at `path` does, or `null` when it is gone. */
 export async function embedSignature(
 	machine: PathMachine,
 	path: unknown,

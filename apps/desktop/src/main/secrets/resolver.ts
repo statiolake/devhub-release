@@ -1,30 +1,8 @@
 /**
- * The one resolver (`docs/secrets.md`): a secret reference to its value, in
- * main, at the moment of use — an Agent's start (each of its profile's
- * `secret_env`), a Claude CLI's start on the API key, an extension's
- * `secrets.get`. Nothing else reads a value for use (`secrets migrate`
- * reads the old store's items only to move them, `migrate.ts`; an import of
- * logins reads the ones it would replace only to compare them,
- * `loginImport.ts`).
- *
- * Each scheme is a source behind it:
- *
- * - `devhub://` is DevHub's own store (`secretStore.ts`). Resolving it asks
- *   the person nothing.
- * - `op://` is 1Password, read through the person's `op` CLI
- *   (`sources/op.ts`), which may make 1Password ask the person (Touch ID).
- *   It cannot be asked whether a reference is readable without reading it,
- *   so an `op://` reference counts as readable until a resolution of it
- *   fails in this run (`readable`); the failure is its `problem` until it
- *   is read, or until `forget`.
- *
- * Every value it returns is a `SecretValue`, masked from when it is made.
- *
- * `[secrets] remember_until_quit` lists sources (`devhub://<namespace>`,
- * `op://<vault>`): a value of a source listed there is kept in main, as a
- * `SecretValue`, until DevHub quits (or the store is changed: `forget`);
- * any other is read again at each use. For `op://`, that is what brings
- * 1Password's prompts down to one per reference per run.
+ * The one resolver (`docs/secrets.md`, "Where a value goes"): a secret
+ * reference to its value, in main, at the moment of use. Nothing else reads a
+ * value for use: `migrate.ts` reads the old store's items only to move them,
+ * `loginImport.ts` the ones it would replace only to compare them.
  */
 
 import { hasWords } from "../../model/hasWords.js";
@@ -40,7 +18,6 @@ import type { OpSource } from "./sources/op.js";
 import { type Reason, reasonIn, Refusal } from "../../model/refusal.js";
 import { unreadReason } from "../failureReason.js";
 
-/** A reference that could not be resolved: the message is complete on its own. */
 export class SecretRefused extends Refusal {
 	constructor(message: string, shown?: string, options?: ErrorOptions) {
 		super(message, shown, options);
@@ -63,11 +40,6 @@ export class SecretMissing extends SecretRefused {
 	}
 }
 
-/**
- * Why a `devhub://` reference has no value, and whom to ask for one: what
- * every program and Agent that needed it reads, and the person. The person is
- * told by a notice too, with the button that opens the page (`SecretDesk.missing`).
- */
 export function notStored(ref: SecretRef, label: StoreLabel): Reason {
 	const why = `${ref.uri} の値が DevHub の保存先 (${label}) に登録されていないため、使えませんでした。`;
 	return {
@@ -78,11 +50,8 @@ export function notStored(ref: SecretRef, label: StoreLabel): Reason {
 
 export interface SecretResolverOptions {
 	readonly store: Pick<SecretStore, "get" | "has" | "label" | "whyAbsent">;
-	/** `[secrets] remember_until_quit`: the sources whose values are kept. */
 	readonly rememberUntilQuit: () => readonly string[];
-	/** 1Password (`sources/op.ts`), the person's `op` as `[runtimes] op` finds it. */
 	readonly op: OpSource;
-	/** A value was handed out for use, now: when each was last used (`secretUsed.ts`). */
 	readonly used?: (ref: SecretRef) => void;
 	/** A value was needed and none is registered: the person is told (`secretDesk.ts`). */
 	readonly missing?: (ref: string) => void;
@@ -97,7 +66,6 @@ export class SecretResolver {
 	#kept = new Map<string, SecretValue>();
 	/** `op://` references whose resolution failed in this run, and with what. */
 	#failed = new Map<string, unknown>();
-	/** 1Password, the one adapter over `op`: the login list reads it too (`credentials.ts`). */
 	readonly op: OpSource;
 
 	constructor(options: SecretResolverOptions) {
@@ -113,15 +81,13 @@ export class SecretResolver {
 		return this.#options.rememberUntilQuit().includes(source);
 	}
 
-	/** The store's label, for messages. */
 	get label(): StoreLabel {
 		return this.#options.store.label;
 	}
 
 	/**
-	 * The value `ref` names, for the use `why` says (`プロファイル Codex の
-	 * OPENAI_API_KEY`). Refused (`SecretRefused`) with a sentence that says
-	 * why, starting with `why`, and what to do.
+	 * `why`: the use, which a refusal begins with (`プロファイル Codex の
+	 * OPENAI_API_KEY`).
 	 */
 	async resolve(ref: SecretRef, why: string): Promise<SecretValue> {
 		const held = this.#kept;
@@ -131,7 +97,7 @@ export class SecretResolver {
 			this.#options.used?.(ref);
 			return kept;
 		}
-		if (ref.scheme === "op") {
+		if (ref.kind === "op") {
 			let value: SecretValue;
 			try {
 				value = await this.op.read(ref);
@@ -171,7 +137,6 @@ export class SecretResolver {
 		return this.#keep(ref, new SecretValue(text.trim()), held);
 	}
 
-	/** A value read for use: kept when its source is listed. */
 	#keep(
 		ref: SecretRef,
 		value: SecretValue,
@@ -192,7 +157,7 @@ export class SecretResolver {
 	 */
 	async readable(ref: SecretRef): Promise<boolean> {
 		if (this.#kept.has(ref.uri)) return true;
-		if (ref.scheme === "op") {
+		if (ref.kind === "op") {
 			if (this.#failed.has(ref.uri)) throw this.#failed.get(ref.uri);
 			return true;
 		}
@@ -205,9 +170,10 @@ export class SecretResolver {
 	 * value that may be there.
 	 */
 	#unread(ref: SecretRef, why: string, failure: unknown): SecretRefused {
+		const unread = `${why}: ${ref.uri} を DevHub の保存先 (${this.label}) から読めませんでした`;
 		return new SecretRefused(
-			`${why}: ${ref.uri} を DevHub の保存先 (${this.label}) から読めませんでした (${failureText(failure)})。直すのはマスターです。エージェントは、この理由をそのまま伝えて頼んでください。`,
-			`${why}: ${ref.uri} を DevHub の保存先 (${this.label}) から読めませんでした: ${unreadReason(failure, ref.uri)}`,
+			`${unread} (${failureText(failure)})。直すのはマスターです。エージェントは、この理由をそのまま伝えて頼んでください。`,
+			`${unread}: ${unreadReason(failure, ref.uri)}`,
 			{ cause: failure },
 		);
 	}

@@ -14,11 +14,11 @@ import { SLEEP_MARK, type ConversationHost } from "./conversationHost.js";
 import type { JournalLine } from "./hostLink.js";
 import { overOf } from "./hostOver.js";
 import { failureOf, readAll } from "./hostGroups.testKit.js";
+import { readUntil } from "./journalLines.testKit.js";
 
 /** A host that runs, with a CLI that says nothing of itself and reads what it is written. */
 export interface PlayedHost {
 	readonly host: ConversationHost;
-	/** The CLI prints `line`. */
 	readonly print: (line: string) => void;
 	/** The host is killed, and nothing was written down; resolves once it is over. */
 	readonly end: () => Promise<void>;
@@ -33,20 +33,10 @@ const follow = (
 	following?: () => void,
 ) => host.lines(from, cancel, following)[Symbol.asyncIterator]();
 
-/** Lines until there are `count`, the stream left open. */
-async function next(
+const next = (
 	lines: AsyncIterator<JournalLine>,
 	count: number,
-): Promise<JournalLine[]> {
-	const seen: JournalLine[] = [];
-	while (seen.length < count) {
-		const { done, value } = await lines.next();
-		if (done === true)
-			throw new Error(`the journal ended after ${JSON.stringify(seen)}`);
-		seen.push(value);
-	}
-	return seen;
-}
+): Promise<JournalLine[]> => readUntil(lines, (seen) => seen.length >= count);
 
 const texts = (lines: readonly JournalLine[]) => lines.map(({ line }) => line);
 const past = (...lines: readonly string[]) =>
@@ -72,7 +62,7 @@ export function describeConversationHost(
 					offset: past('{"say":"あ"}', "", '{"say":"b"}'),
 				},
 			]);
-			expect(await host.journalSize!()).toBe(second!.offset);
+			expect(await host.journalSize()).toBe(second!.offset);
 			expect(await next(follow(host, first!.offset, cancel), 1)).toEqual([
 				second,
 			]);
@@ -151,7 +141,7 @@ export function describeConversationHost(
 			expect(await host.sentLog()).toEqual([
 				{ afterOffset: 0, at: 2, line: '{"own":"line"}' },
 			]);
-			expect(await host.journalSize!()).toBe(0);
+			expect(await host.journalSize()).toBe(0);
 		}, 20_000);
 
 		it("says in the journal that it is over, once: not after a sleep, and again for a start that came to nothing", async () => {
@@ -190,7 +180,7 @@ export function describeConversationHost(
 				'{"mark":2}',
 			]);
 			cancel.cancel();
-			const from = await host.journalSize!();
+			const from = await host.journalSize();
 			await end();
 			await host.restart([], ['{"mark":3}']);
 			const again = new CancellationToken();

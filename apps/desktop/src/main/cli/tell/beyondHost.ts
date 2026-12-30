@@ -1,37 +1,30 @@
 /**
- * What a command from an ssh host may do past that host.
+ * What a command from an ssh host may do past that host (`docs/remote-ssh.md`,
+ * "What a host asks past itself is asked of the person").
  *
- * One rule for every verb. Which machine asks is the socket the request came
- * by (`cli/hostRoads.ts`); what it says of itself beyond that is the host's
- * word. So a caller there does on its own machine what it always could, reads
- * DevHub's boards and says things to whom it likes, and where a command acts
- * on another machine, or on DevHub itself, the person is asked once
- * (`HostConsents`). A verb is held unless its card says it only says
- * something (`VerbCard.onlySays`), so a new one is held until somebody
- * decides otherwise. A gate is its tasks': an Agent there whose task is the only
- * one changes what is its own. An order of two tasks is both's where it is taken
- * away, which can start another's work, and the later one's where it is put
- * in: what makes another's task wait changes that task.
+ * Which machine asks is the socket the request came by (`cli/hostRoads.ts`);
+ * what it says of itself beyond that is the host's word. A verb is held unless
+ * its card says otherwise (`VerbCard.onlySays`).
  *
- * Two kinds decide for themselves and are not asked of here: what an Agent's
- * grants decide, and `pane` and `term`, whose service asks by the pane
- * (`PaneService.run`): `VerbCard.held`.
+ * A gate is its tasks'. An order of two tasks is both's where it is taken away,
+ * which can start another's work, and the later one's where it is put in.
+ *
+ * What an Agent's grants decide, and `pane` and `term`, whose service asks by
+ * the pane, is not asked of here (`VerbCard.held`).
  */
 
+import type { TypedNode } from "../../../model/tellArguments.js";
+import type { Task } from "../../../model/tasks.js";
 import { machineRanOn } from "../../../model/taskAgents.js";
 import { workspaceHolding } from "../../../model/workspaceHolding.js";
-import {
-	gateMark,
-	taskMark,
-	type TaskId,
-} from "../../../model/orchestrationIds.js";
+import type { AgentId, GateId, TaskId } from "../../../model/ids.js";
+import { gateMark, taskMark } from "../../../model/orchestrationNumbers.js";
 import { openAgent } from "./agents.js";
 import {
 	type MachineId,
 	isThisMachine,
 	namesOfMachine,
 } from "../../../model/machineId.js";
-import type { AgentId } from "../../../model/ids.js";
 import { machineCalled, machineName } from "../../../model/machineName.js";
 import { Refusal } from "../../../model/refusal.js";
 import { ALLOW_ONCE } from "../../../model/requestChoices.js";
@@ -39,6 +32,7 @@ import {
 	cardOf,
 	type VerbCard,
 	readsConversation,
+	isUpkeep,
 } from "../../../model/verbCards.js";
 import {
 	ASK_TIMEOUT_MS,
@@ -51,44 +45,40 @@ import {
 import {
 	gateRef,
 	isTaskRef,
+	isGateRef,
 	type NodeRef,
 	type PlanEdge,
-	refWords,
 	taskRef,
-	edgeWords,
+	nodeKey,
 } from "../../../model/plan.js";
 import type { TellCall } from "./call.js";
 import type { TellCommand } from "./command.js";
 import type { TellPorts } from "./ports.js";
-import { edgesChange } from "./edges.js";
-import { commandSubjects } from "./subjects.js";
+import { edgesChange, setsEdges } from "./edges.js";
+import { subjectsOf, typedSubjects } from "./subjects.js";
 import { boundAgentId } from "./taskAgents.js";
 
-/** What the person is asked: a host's command, and what it reaches. */
 export interface BeyondHost {
-	/** The machine it came from. */
 	readonly machine: MachineId;
-	/** The Agent there it names itself as; undefined: none. */
+	/** The Agent there it names itself as. */
 	readonly agent: string | undefined;
-	/** The command, as it is typed without its texts. */
+	/** As it is typed, without its texts. */
 	readonly command: string;
-	/** What it is about, in words. */
 	readonly about: string;
 	/**
-	 * The tasks whose plan it changes (their gates, their order, their
-	 * Agents, an Agent's question put to the person): the person may let the
-	 * host do that for them. Empty: it is not of that kind.
+	 * The tasks whose plan it changes (their gates, their order, their Agents, an
+	 * Agent's question put to the person): the person may let the host do that for
+	 * them. Empty: it is not of that kind.
 	 */
-	readonly tasks: readonly TaskId[];
+	readonly tasks: readonly Pick<Task, "id" | "number">[];
 	readonly gone: AbortSignal | undefined;
 }
 
-/** Ask; returns when the person lets it, throws the refusal when not. */
 export type AskBeyondHost = (asked: BeyondHost) => Promise<void>;
 
 type Ports = Pick<TellPorts, "workspaces" | "orchestrator" | "taskStore">;
 
-/** What of `command` lies past the ssh host it came from; undefined: nothing. */
+/** What of `command` lies past the ssh host it came from. */
 export function beyondHost(
 	ports: Ports,
 	call: TellCall,
@@ -97,15 +87,15 @@ export function beyondHost(
 	const { caller } = call;
 	if (caller === undefined || isThisMachine(caller.machine)) return undefined;
 	const card = cardOf(command.verb);
-	// A named wrong turn (`decoy`) has no card, and answers with guidance. A
-	// read of DevHub's boards is anyone's; one that is the person's own is
-	// asked of them.
+	// A named wrong turn (`decoy`) has no card, and answers with guidance. A read
+	// of DevHub's boards is anyone's; one that is the person's own is asked of
+	// them.
 	if (
 		card === undefined ||
 		(card.class === "read" && card.by.includes("agent"))
 	)
 		return undefined;
-	const plan = planChanged(ports, card, command);
+	const plan = planChanged(ports, call, card, command);
 	if (card.onlySays === true && plan === undefined) return undefined;
 	const about = subject(ports, call, command, plan);
 	if (about === undefined) return undefined;
@@ -114,46 +104,46 @@ export function beyondHost(
 		agent: openAgent(ports, caller.agentId)?.name,
 		command: card.spelled,
 		about,
-		tasks: tasksPlanned(ports, call, card, command, plan),
+		tasks: tasksPlanned(ports, call, card, command, plan).flatMap(
+			(id) => ports.taskStore.task(id) ?? [],
+		),
 		gone: caller.asker?.gone,
 	};
 }
 
 const EVERYTHING = "DevHub 全体";
 
-/** What of the plan is ended or changed, with the tasks it is about. */
+/** With the tasks it is about. */
 interface PlanChange {
 	readonly words: string;
 	readonly tasks: readonly TaskId[];
 }
 
 /**
- * What `command` ends or changes of the plan as it stands: the gates it
- * names, what it takes from before or after a task (`--remove`, `task deps
- * set`), and what it makes wait. Undefined: nothing.
+ * What `command` ends or changes of the plan as it stands: the gates it names,
+ * what it takes from before or after a task, and what it makes wait.
  */
 function planChanged(
 	ports: Ports,
+	call: TellCall,
 	card: VerbCard,
 	command: TellCommand,
 ): readonly PlanChange[] | undefined {
 	const now = ports.orchestrator.tasks.plan();
-	const after = (id: TaskId) => now.preds(taskRef(id));
-	const { add, remove } =
-		command.verb === "task-after" ||
-		command.verb === "task-before" ||
-		command.verb === "task-deps-set"
-			? edgesChange(command, after)
-			: { add: [], remove: [] };
+	const node = (typed: TypedNode) => call.node(typed);
+	const after = (ref: NodeRef) => now.preds(ref);
+	const { add, remove } = setsEdges(command)
+		? edgesChange(command, { node, after })
+		: { add: [], remove: [] };
 	const stands = ({ from, to }: PlanEdge) =>
-		isTaskRef(to) && after(to.id).includes(from);
+		isTaskRef(to) && after(to).some((one) => nodeKey(one) === nodeKey(from));
 	const taken = remove.filter((edge) => !isTaskRef(edge.to) || stands(edge));
 	const waits: readonly { readonly on: string; readonly to: NodeRef }[] = [
 		...add
 			.filter((edge) => !stands(edge))
-			.map(({ from, to }) => ({ on: `${refWords(from)} の`, to })),
+			.map(({ from, to }) => ({ on: `${now.mark(from)} の`, to })),
 		...(command.verb === "task-new" || command.verb === "task-gate-new"
-			? (command.before ?? []).map((to) => ({
+			? (command.before ?? []).map(node).map((to) => ({
 					on: command.verb === "task-new" ? "新しいタスクの" : "新しいゲートの",
 					to,
 				}))
@@ -164,7 +154,7 @@ function planChanged(
 			isTaskRef(from) && isTaskRef(to)
 				? [
 						{
-							words: edgeWords({ from, to }),
+							words: now.edgeWords({ from, to }),
 							tasks: [from.id, to.id],
 						},
 					]
@@ -174,20 +164,25 @@ function planChanged(
 		// verb's own to refuse.
 		...waits.flatMap(({ on: ahead, to }) =>
 			isTaskRef(to) && ports.taskStore.task(to.id) !== undefined
-				? [{ words: `${ahead}あとに ${refWords(to)}`, tasks: [to.id] }]
+				? [{ words: `${ahead}あとに ${now.mark(to)}`, tasks: [to.id] }]
 				: [],
 		),
 	];
-	const gates: readonly number[] =
+	const gates: readonly GateId[] =
 		card.onlySays === true
 			? [
 					...taken.flatMap(({ from, to }) => [from, to]),
 					...waits.map(({ to }) => to),
 				]
-					.filter((ref) => !isTaskRef(ref))
+					.filter(isGateRef)
 					.map((ref) => ref.id)
-			: commandSubjects(command).gates;
-	if (orders.length === 0 && gates.length === 0) return undefined;
+			: subjectsOf(ports, command).gates;
+	if (
+		orders.length === 0 &&
+		gates.length === 0 &&
+		typedSubjects(command).gates.length === 0
+	)
+		return undefined;
 	return [
 		...ports.orchestrator.gates
 			.all()
@@ -198,7 +193,7 @@ function planChanged(
 					.filter(isTaskRef)
 					.map((one) => one.id);
 				return {
-					words: `${gateMark(gate.id)} (${tasks.map(taskMark).join("、")})`,
+					words: `${gateMark(gate.number)} (${tasks.map((id) => now.mark(taskRef(id))).join("、")})`,
 					tasks,
 				};
 			}),
@@ -206,7 +201,6 @@ function planChanged(
 	];
 }
 
-/** The open task `agentId` works on. */
 function taskOf(
 	ports: Ports,
 	agentId: AgentId | undefined,
@@ -216,7 +210,6 @@ function taskOf(
 		: ports.orchestrator.members.taskOf(agentId)?.id;
 }
 
-/** `BeyondHost.tasks`: those it names, those of what it changes of the plan, and those of the Agents it names. */
 function tasksPlanned(
 	ports: Ports,
 	call: TellCall,
@@ -224,11 +217,10 @@ function tasksPlanned(
 	command: TellCommand,
 	plan: readonly PlanChange[] | undefined,
 ): readonly TaskId[] {
-	if (plan === undefined && card.class !== "upkeep" && card.class !== "gate")
-		return [];
+	if (plan === undefined && !isUpkeep(card)) return [];
 	return [
 		...new Set([
-			...commandSubjects(command).tasks,
+			...subjectsOf(ports, command).tasks,
 			...(plan ?? []).flatMap((one) => one.tasks),
 			...agentsNamed(command).flatMap(
 				(name) => taskOf(ports, agentCalled(ports, call, command, name)) ?? [],
@@ -246,8 +238,8 @@ function agentsNamed(command: TellCommand): readonly string[] {
 }
 
 /**
- * The Agent `name` is, as the verb reads it: one that names a task and one
- * Agent takes it from the task's record, where it may have stopped.
+ * As the verb reads `name`: one that names a task and one Agent takes it from
+ * the task's record, where it may have stopped.
  */
 function agentCalled(
 	ports: Ports,
@@ -255,7 +247,9 @@ function agentCalled(
 	command: TellCommand,
 	name: string,
 ): AgentId | undefined {
-	const [task] = commandSubjects(command).tasks;
+	const [task] = subjectsOf(ports, command).tasks.map((id) =>
+		ports.taskStore.task(id),
+	);
 	if (task === undefined || !("agent" in command)) return call.agentIdOf(name);
 	try {
 		return boundAgentId(ports, call, task, name);
@@ -264,7 +258,6 @@ function agentCalled(
 	}
 }
 
-/** What `command` is about past the caller's machine, in words. */
 function subject(
 	ports: Ports,
 	call: TellCall,
@@ -291,8 +284,8 @@ function subject(
 		const id = agentCalled(ports, call, command, name);
 		const home = workspaceHolding(ports.workspaces(), id);
 		if (home === undefined) {
-			// Stopped, and still on its task's record; one that names nobody is
-			// the verb's own to refuse.
+			// Stopped, and still on its task's record; one that names nobody is the
+			// verb's own to refuse.
 			const kept = keptAgent(ports, command, id);
 			if (kept === undefined || kept.machine === machine) continue;
 			return `${on(kept.machine)}エージェント ${kept.name}`;
@@ -323,13 +316,12 @@ function subject(
 	return cardOf(command.verb)?.here === true ? undefined : EVERYTHING;
 }
 
-/** An Agent that has stopped, as the record of the task `command` names has it. */
 function keptAgent(
 	ports: Ports,
 	command: TellCommand,
 	id: AgentId | undefined,
 ): { readonly name: string; readonly machine: MachineId } | undefined {
-	const { tasks } = commandSubjects(command);
+	const { tasks } = subjectsOf(ports, command);
 	const kept = ports.taskStore
 		.tasks()
 		.filter((task) => tasks.includes(task.id))
@@ -343,7 +335,7 @@ function keptAgent(
 	);
 }
 
-/** Whether both work on one open task: its members read each other. */
+/** A task's members read each other. */
 function sameTask(
 	ports: Ports,
 	one: AgentId | undefined,
@@ -366,10 +358,8 @@ function on(machine: MachineId): string {
 }
 
 /**
- * The person's answers, by the host: once; for the plan of the tasks asked
- * about; or for everything from it. The last two hold until DevHub quits.
- * Nothing is kept past that: a host is let in again by the
- * person, not by a file.
+ * The person's answers, by the host. Nothing is kept past DevHub's quitting: a
+ * host is let in again by the person, not by a file.
  */
 export class HostConsents {
 	readonly #let = new Set<string>();
@@ -377,9 +367,7 @@ export class HostConsents {
 	constructor(private readonly questions: Pick<Questions, "put">) {}
 
 	readonly ask: AskBeyondHost = async (asked) => {
-		const plans = asked.tasks.map(
-			(task) => `${asked.machine}\t${taskMark(task)}`,
-		);
+		const plans = asked.tasks.map((task) => `${asked.machine}\t${task.id}`);
 		if (
 			this.#let.has(asked.machine) ||
 			(plans.length > 0 && plans.every((plan) => this.#let.has(plan)))
@@ -403,7 +391,7 @@ export class HostConsents {
 					: [
 							{
 								word: "tasks",
-								label: `DevHub を終了するまで、${host} からの ${asked.tasks.map(taskMark).join("、")} のゲート・順序・担当の変更、メンバーの質問をマスターに上げることを許可`,
+								label: `DevHub を終了するまで、${host} からの ${asked.tasks.map((task) => taskMark(task.number)).join("、")} のゲート・順序・担当の変更、メンバーの質問をマスターに上げることを許可`,
 							},
 						]),
 				{

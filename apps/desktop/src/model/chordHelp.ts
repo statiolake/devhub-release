@@ -3,13 +3,13 @@
  * has a key, by the keys in effect, under headings of what one does.
  */
 
+import { englishBeside } from "./commandLine.js";
 import {
   CATEGORY_LABELS,
   COMMANDS,
   isCommandId,
   type CommandNeeds,
   NEEDS_PHRASE,
-  englishBeside,
 } from "./commands.js";
 import { keyLineName } from "./keyLineName.js";
 import {
@@ -36,19 +36,13 @@ function groupOfLine(command: string, args: readonly string[]): string {
 }
 
 /**
- * Every key there is, for the key help.
- *
- * Built from the registry and from the table actually in effect, so a person
- * who rebound a key reads their own keyboard rather than DevHub's shipped
- * one, and a command added later appears here without anybody remembering
- * to add it. `selected`: what there is now, so a row says what it waits for
- * only where that is missing.
+ * `selected`: what there is now, so a row says what it waits for only where
+ * that is missing.
  */
 export function chordHelpRows(
   bindings: readonly Binding[],
   selected: Readonly<Record<Exclude<CommandNeeds, "nothing">, boolean>>,
 ): readonly ChordHelpRow[] {
-  // The pane keys and the person's own lines.
   const lines = boundLines(bindings, isCommandId).map(
     ({ command, args, keys }): ChordHelpRow => {
       const { name, line } = keyLineName(command, args);
@@ -79,14 +73,12 @@ export function chordHelpRows(
   return GROUPS.flatMap((group) => rows.filter((row) => row.group === group));
 }
 
-/** One line of the key help: what the keys run, and what it does. */
 export interface ChordHelpRow extends Line {
   readonly label: string;
   /** Its English name, or the line it runs as `:` takes it where the label is a name for one. */
   readonly also?: string;
   /** The heading it stands under; rows of one heading come together. */
   readonly group: string;
-  /** Every chord that reaches it, its keys in the order pressed. */
   readonly chords: readonly (readonly Key[])[];
   /** What it waits for, where what it needs is not selected now. */
   readonly needs?: string;

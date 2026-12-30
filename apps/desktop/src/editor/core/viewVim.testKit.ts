@@ -1,8 +1,6 @@
 /**
- * The view harness: `vim(…)` over the engine's read-only view mode
- * (`core/view/mode.ts`), with a page's `actions` bound, reading as
- * `viewVim("a|b", { actions }).keys("x")` and recording what the view
- * handed the page (`taken`, `helps`).
+ * `vim(…)` over the engine's read-only view mode (`core/view/mode.ts`), with a
+ * page's `actions` bound, recording what the view handed the page.
  */
 
 import { builtinRegistry } from "./builtins";
@@ -20,11 +18,10 @@ export interface ViewVimOptions
 }
 
 export class ViewVim extends Vim {
-  /** Each action taken, with what it was given. */
   readonly taken: { name: string; selection: BufferSelection }[] = [];
-  /** How many times `g?` asked for the list of keys. */
+  /** How many times `g?` was pressed. */
   helps = 0;
-  /** How many times the Editor's copy asked for the view's selection. */
+  /** How many times the Editor's copy was pressed. */
   copies = 0;
 
   constructor(notation: string, options: ViewVimOptions = {}) {

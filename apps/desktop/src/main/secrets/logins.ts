@@ -1,26 +1,10 @@
 /**
- * DevHub's own login entries, and the one matcher of a login to a page
- * (`docs/secrets.md`, "Logins in the browser").
- *
- * An entry is the password in DevHub's store, under its reference
- * (`devhub://<namespace>/<name>`, `model/secretRef.ts`), and a record in
- * `<state>/logins.json` (0600): that reference, the origins it is for, the
- * **user id**, and free **hints** (`"admin test user"`). The record holds
- * nothing secret: an Agent reads the user id and the hints to choose among
- * the test ids of one site (`browser logins`), and never the password.
- * The Settings page (`secretDesk.ts`) and `devhub --tell secrets logins
- * add|edit|remove|list` are the person's.
- *
- * **Matching** is by the page's top frame's origin. Exact origin first, then
- * the registrable domain (eTLD+1, by the Public Suffix List with its private
- * part, as a password manager matches: `app.example.com` and
- * `example.com` match, `alice.github.io` and `bob.github.io` do not). A login
- * is never filled on an origin no item names that way. An `http:` page never
- * gets an `https:` item: it is said (`insecure`), never filled. An SSH
- * login's origin is `ssh://<host>` (`model/sshLogin.ts`), matched by the exact host
- * only.
+ * DevHub's own login entries, and the one matcher of a login to a page or an
+ * ssh host (`docs/secrets.md`, "Logins in the browser"). A record holds nothing
+ * secret: an Agent reads it to choose by.
  */
 
+import { SSH_ORIGIN } from "../../model/sshWords.js";
 import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
 import { sha256Hex } from "../../model/sha256.js";
 import type { Login } from "../../model/login.js";
@@ -45,24 +29,23 @@ import { Refusal } from "../../model/refusal.js";
 import { oneAtATime } from "../../model/inTurn.js";
 import { listed } from "../../model/cutText.js";
 
-/** One entry of DevHub's own: nothing in it is secret. */
 export interface LoginRecord extends Login {
-	/** Where its password is: `devhub://<namespace>/<name>`. */
+	/** Where its password is. */
 	readonly ref: DevhubRef;
 }
 
-/** Whether `login` is the one of `user` on exactly `origin`. */
-export function isLoginOf(
-	login: Login,
-	{ user, origin }: { readonly user: string; readonly origin: string },
-): boolean {
+export interface LoginName {
+	readonly origin: string;
+	readonly user: string;
+}
+
+export function isLoginOf(login: Login, { user, origin }: LoginName): boolean {
 	return login.user === user && login.origins.includes(origin);
 }
 
 /** An entry as it is given to be kept, its reference still text (`checkRecord`). */
 export type LoginEntry = Login & { readonly ref: string };
 
-/** An origin as written, or why it is not one. */
 export function parseLoginOrigin(
 	text: string,
 ): { readonly origin: string } | { readonly problem: string } {
@@ -84,7 +67,7 @@ export function parseLoginOrigin(
 	}
 	if (!isWebAddress(url))
 		return {
-			problem: `${JSON.stringify(text)} は http(s) のオリジンでも ssh://<ホスト> でもありません。ログイン情報を使うのは http と https のページと、SSH のパスワードだけです。`,
+			problem: `${JSON.stringify(text)} は http(s) のオリジンでも ${SSH_ORIGIN} でもありません。ログイン情報を使うのは http と https のページと、SSH のパスワードだけです。`,
 		};
 	if (url.username !== "" || url.password !== "")
 		return {
@@ -93,16 +76,13 @@ export function parseLoginOrigin(
 	return { origin: url.origin };
 }
 
-/** How an item's origin meets a page's URL. */
 export type OriginMatch =
-	/** The page's origin is the item's. */
 	| "exact"
 	/** Another origin of the same registrable domain, on a scheme the item allows. */
 	| "domain"
 	/** The same site, but an `http:` page for an `https:` item: never filled. */
 	| "insecure";
 
-/** Whether, and how, the item for `itemOrigin` is a login of the page at `pageUrl`. */
 export function matchOrigin(
 	itemOrigin: string,
 	pageUrl: string,
@@ -134,18 +114,12 @@ export function matchOrigin(
 	return "domain";
 }
 
-/** A login of a page's site, by which of its origins, and whether that is the page's own. */
 export interface LoginMatch<T> {
 	readonly item: T;
 	readonly origin: string;
 	readonly exact: boolean;
 }
 
-/**
- * The records that are logins of the page at `pageUrl`: exact origins
- * first, then the registrable domain's, in the book's order; and those of
- * the same site refused for an `http:` page.
- */
 export function matchLogins<T extends { readonly origins: readonly string[] }>(
 	items: readonly T[],
 	pageUrl: string,
@@ -174,10 +148,11 @@ export function matchLogins<T extends { readonly origins: readonly string[] }>(
 	return { matches: [...exact, ...domain], insecure };
 }
 
-/** A change of one entry (`secrets logins edit`): what is given replaces what was. */
 export type LoginChange = Partial<Login>;
 
-/** `<state>/logins.json`: DevHub's login records (`secretRecords.ts`). */
+export const noLoginBy = (uri: string): string =>
+	`${uri} のログイン情報はありません。`;
+
 export class LoginBook extends SecretRecords<LoginRecord> {
 	/**
 	 * An entry is two writes, its record and its password, so what changes one
@@ -205,12 +180,10 @@ export class LoginBook extends SecretRecords<LoginRecord> {
 		);
 	}
 
-	/** The record whose password is at `uri`. */
 	find(uri: string): LoginRecord | undefined {
 		return this.list().find((one) => one.ref.uri === uri);
 	}
 
-	/** Add a record; refused when its reference already has one. The record as written. */
 	add(entry: LoginEntry): LoginRecord {
 		const checked = checkRecord(entry);
 		this.change((all) => {
@@ -223,12 +196,11 @@ export class LoginBook extends SecretRecords<LoginRecord> {
 		return checked;
 	}
 
-	/** Change a record; refused when there is none. The record as it is now. */
 	edit(uri: string, change: LoginChange): LoginRecord {
 		const there = this.find(uri);
 		if (there === undefined)
 			throw new Refusal(
-				`${uri} のログイン情報はありません。\`devhub --tell secrets logins list\` で一覧を見てください。`,
+				`${noLoginBy(uri)}\`devhub --tell secrets logins list\` で一覧を見てください。`,
 			);
 		const changed = checkRecord({ ...there, ...change, ref: uri });
 		this.change((all) =>
@@ -237,7 +209,6 @@ export class LoginBook extends SecretRecords<LoginRecord> {
 		return changed;
 	}
 
-	/** Remove a record: whether there was one. */
 	remove(uri: string): boolean {
 		if (this.find(uri) === undefined) return false;
 		this.change((all) => all.filter((one) => one.ref.uri !== uri));
@@ -245,7 +216,6 @@ export class LoginBook extends SecretRecords<LoginRecord> {
 	}
 }
 
-/** A record's reference, origins and user id checked; its origins normalized. */
 export function checkRecord(record: LoginEntry): LoginRecord {
 	const ref = namedStoredRef(record.ref);
 	if (record.origins.length === 0)
@@ -270,11 +240,8 @@ export function checkRecord(record: LoginEntry): LoginRecord {
 }
 
 /**
- * A new entry: its record, then its password in the store at its
- * reference; the record is taken back when the password could not be
- * stored, so there is never a record whose password is not there. The one
- * way an entry is added (`secrets logins add`, the import from Chrome or
- * Edge).
+ * The record first, and taken back when the password could not be stored: there
+ * is never a record whose password is not there.
  */
 export function addLogin(
 	book: LoginBook,
@@ -303,9 +270,8 @@ async function added(
 }
 
 /**
- * An entry changed: what is given of its record, and its password when one is
- * (`secrets logins edit`). The record is put back as it was when the password
- * could not be stored: an entry is changed whole or not at all.
+ * The record is put back as it was when the password could not be stored: an
+ * entry is changed whole or not at all.
  */
 export function editLogin(
 	book: LoginBook,
@@ -328,29 +294,30 @@ export function editLogin(
 	});
 }
 
-/**
- * Take an entry away: its password, then its record, which stays when the
- * password could not be taken away. Whether there was either.
- */
+export interface LoginRemoved {
+	readonly removed: boolean;
+	readonly deleted: boolean;
+	readonly gone: boolean;
+}
+
 export function removeLogin(
 	book: LoginBook,
 	store: Pick<SecretStore, "delete">,
 	ref: DevhubRef,
-): Promise<{ readonly removed: boolean; readonly deleted: boolean }> {
+): Promise<LoginRemoved> {
 	return book.inTurn(async () => {
 		// Read first: nothing is taken away while the record cannot be written.
 		book.list();
 		const deleted = await store.delete(ref);
-		return { removed: book.remove(ref.uri), deleted };
+		const removed = book.remove(ref.uri);
+		return { removed, deleted, gone: removed || deleted };
 	});
 }
 
 /**
- * Keep a password the person typed for `user` at `origin` (an ssh
- * password prompt's, `ssh/sshSecrets.ts`) as an entry of `namespace`. One
- * entry per origin and user, named by them: typing again replaces its
- * password, so a mistyped one is not left beside the right one. The
- * entry's reference.
+ * Keep a password the person typed. One entry per origin and user, named by
+ * them: typing again replaces its password, so a mistyped one is not left
+ * beside the right one.
  */
 export function keepTypedLogin(
 	book: LoginBook,
@@ -371,9 +338,8 @@ export function keepTypedLogin(
 }
 
 /**
- * The namespace of DevHub's store a login typed in DevHub is kept in: the
- * first `devhub://` source of `[credentials] sources`, where it is looked
- * for next. Undefined: DevHub's own logins are looked for nowhere.
+ * Where a login typed in DevHub is kept: where it is looked for next.
+ * Undefined: DevHub's own logins are looked for nowhere.
  */
 export function keptLoginNamespace(
 	sources: readonly string[],
@@ -382,9 +348,8 @@ export function keptLoginNamespace(
 }
 
 /**
- * The name of the entry a typed password is kept under: the origin and
- * the user as far as a name can say them, and a digest of both, so two
- * that read alike are two entries.
+ * The origin and the user as far as a name can say them, and a digest of both,
+ * so two that read alike are two entries.
  */
 export function typedLoginName(origin: string, user: string): string {
 	const said = nameWords(`${origin.replace(/^[a-z]+:\/\//u, "")}-${user}`, 40);
@@ -392,11 +357,6 @@ export function typedLoginName(origin: string, user: string): string {
 	return `typed-${said}-${digest}`;
 }
 
-/**
- * What is said after an entry is written in a namespace `[credentials]
- * sources` does not list: that no Agent will find it, and the exact line to
- * add. Empty when it is listed.
- */
 export function unlistedSourceWords(
 	source: string,
 	sources: readonly string[],

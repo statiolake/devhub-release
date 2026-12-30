@@ -1,40 +1,22 @@
 /**
  * How often something happened lately, in memory that does not grow.
+ * `devhub --metrics` is the only reader and most sessions never ask, so nothing
+ * may wait for a reading to be pruned: a list of timestamps kept that way was
+ * found holding twenty-seven million entries, and the first reading, a filter
+ * over all of them, froze DevHub.
  *
- * Four places in main asked this question and all four answered it the same
- * way: push a timestamp on every event, and drop the old ones when somebody
- * reads. Nobody reads. `devhub --metrics` is the only reader of any of them,
- * and a DevHub that is never asked for a reading is the normal case — so the
- * arrays were not journals of the last minute, they were journals of the whole
- * session. One of them was found holding twenty-seven million entries, and the
- * reading that would finally have pruned it was a filter over all of them,
- * which is why taking a reading is what people noticed as the freeze.
+ * So events are counted in a fixed ring of buckets over the window. The oldest
+ * bucket is included whole: a minute in sixty buckets is a minute give or take
+ * a second, which nobody told a rate can tell.
  *
- * Counting in buckets removes both halves of that. A fixed ring of buckets
- * covers the window; each event finds its bucket by arithmetic and adds one;
- * a bucket that has been overtaken by the ring is cleared as it is reused. The
- * memory is the ring, whatever the rate, and a reading adds up as many numbers
- * as there are buckets rather than as many as there were events. Nothing is
- * pruned on read, so nothing depends on being read.
- *
- * The cost is the edge: the oldest bucket is included whole, so a window of a
- * minute in sixty buckets answers for the last minute give or take a second.
- * That is the right trade for every caller here — they are all reporting a
- * rate to a person, and none of them can tell a minute from a minute and a
- * second. What they could all tell, and used to say, was a number that had
- * been climbing since launch.
- *
- * Keys are what an event was about — a machine, a notice code, an identity.
- * They are per bucket, so a key nothing has said lately stops costing anything
- * the moment its buckets are reused: there is no separate sweep to forget, and
- * no map that outlives what it was counting.
+ * Keys are what an event was about: a machine, a notice code, an identity.
  */
 import { ringPlace } from "../../model/ringPlace.js";
 import { isWhole } from "../../model/wholeNumber.js";
 
 const DEFAULT_BUCKETS = 60;
 
-/** The one key of a tally that counts a single undifferentiated event. */
+/** The key of a tally that counts one kind of event. */
 const UNKEYED = "";
 
 export class RollingTally {
@@ -44,9 +26,8 @@ export class RollingTally {
 	readonly #clock: () => number;
 
 	/**
-	 * @param windowMs How far back a reading looks.
-	 * @param buckets How finely the window is divided — the resolution of the
-	 * window's edge, and the whole of the memory this costs.
+	 * @param buckets How finely the window is divided: the resolution of its
+	 * edge, and the memory this costs.
 	 */
 	constructor(
 		windowMs: number,
@@ -65,13 +46,11 @@ export class RollingTally {
 		this.#clock = clock;
 	}
 
-	/** Count one event. O(1), and it allocates nothing after the first of its key. */
 	record(key: string = UNKEYED): void {
 		const bucket = this.#bucket(this.#epoch());
 		bucket.set(key, (bucket.get(key) ?? 0) + 1);
 	}
 
-	/** How many of this key were counted inside the window. */
 	count(key: string = UNKEYED): number {
 		let total = 0;
 		for (const bucket of this.#live()) {
@@ -80,7 +59,7 @@ export class RollingTally {
 		return total;
 	}
 
-	/** Every key with something in the window, and how much. */
+	/** Every key with something in the window. */
 	totals(): Map<string, number> {
 		const totals = new Map<string, number>();
 		for (const bucket of this.#live()) {
@@ -92,12 +71,8 @@ export class RollingTally {
 	}
 
 	/**
-	 * How many counters this tally is holding right now.
-	 *
-	 * The bound, said out loud. It is at most one per key per bucket, and a
-	 * bucket is emptied as the ring reaches it again, so this is what stops the
-	 * thing being what it replaced. Nothing in DevHub reads it; the test that
-	 * pins the bound does.
+	 * How many counters it holds now, at most one per key per bucket: for the
+	 * test of the bound.
 	 */
 	retained(): number {
 		let held = 0;
@@ -105,7 +80,6 @@ export class RollingTally {
 		return held;
 	}
 
-	/** How many buckets the ring has. Fixed at construction. */
 	get buckets(): number {
 		return this.#epochs.length;
 	}
@@ -116,8 +90,7 @@ export class RollingTally {
 
 	/**
 	 * The bucket this epoch belongs in, emptied first if the ring has come all
-	 * the way round to it. This is the only place anything is forgotten, and it
-	 * happens on the write rather than on a read nobody performs.
+	 * the way round to it: the only place anything is forgotten.
 	 */
 	#bucket(epoch: number): Map<string, number> {
 		const index = ringPlace(epoch, this.#epochs.length);

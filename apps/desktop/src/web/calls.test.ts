@@ -23,7 +23,6 @@ type Answer = (
   init: RequestInit,
 ) => Promise<Response> | Response;
 
-/** What DevHub answers a refused call with: the refusal's wire. */
 const refusal = (words: string) => errorWire(new Refusal(words));
 
 const reply = (status: number, body: unknown) =>
@@ -39,7 +38,6 @@ const silent: Answer = (_ask, init) =>
     );
   });
 
-/** An act. */
 const DISPATCH = PHONE_INTENT_CALLS.dispatch;
 
 /** `asked`, with whatever it is given: what a call says is its declaration's. */

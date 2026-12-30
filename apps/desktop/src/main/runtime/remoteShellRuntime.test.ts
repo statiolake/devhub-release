@@ -1,5 +1,3 @@
-/** What every machine DevHub shells into is asked: its environment and its scratch directory. */
-
 import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { writeNewText } from "./wholeText.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -8,9 +6,7 @@ import {
 	chmod,
 	chown,
 	mkdir,
-	mkdtemp,
 	readFile,
-	rm,
 	stat,
 	symlink,
 	utimes,
@@ -38,24 +34,17 @@ import { SecretValue } from "../secrets/secretValue.js";
 import { spawnSync } from "node:child_process";
 import { anExec } from "./runtime.testKit.js";
 import { shellProgram } from "../../model/scratch.testKit.js";
+import { makeSocketDir } from "../../model/temp.testKit.js";
 
 withFakeSsh();
 
 /**
- * The environment a command on the host actually runs in.
- *
- * `ssh host -- cmd` gets a *non-login, non-interactive* shell: `~/.profile`
- * has not run and `PATH` is sshd's default, which has nothing a person added
- * to theirs. Every "it works when I type it, not when DevHub runs it" report
- * about a remote host is that one fact, so the login shell is asked once and
- * every command is given the answer. The far machine here is this one, so the
- * login shell is a five-line script the test writes and can therefore make
- * answer — or refuse — exactly the way a real one on a real host does.
+ * The far machine here is this one, so the login shell is a script the test
+ * writes, which answers or refuses as a real one does.
  */
 describe("the login environment on the host", () => {
 	let shells: string;
 
-	/** A `$SHELL` that answers `-lc` with a fixed listing, or refuses to. */
 	function loginShell(name: string, body: string): string {
 		return shellProgram(join(shells, name), body);
 	}
@@ -70,12 +59,8 @@ describe("the login environment on the host", () => {
 	}
 
 	beforeEach(async () => {
-		shells = await mkdtemp("/tmp/devhub-login-shell-");
+		shells = makeSocketDir();
 	});
-	afterEach(async () => {
-		await rm(shells, { recursive: true, force: true });
-	});
-
 	const ANSWERS = [
 		`case "$2" in`,
 		`  'env -0') printf 'PATH=/opt/devhub/bin:/usr/bin\\0LANG=en_US.UTF-8\\0SSH_TTY=/dev/pts/9\\0TERM=vt100\\0'; exit 0;;`,
@@ -95,8 +80,6 @@ describe("the login environment on the host", () => {
 		);
 	});
 
-	// They describe the login that was read, not the command about to run, and
-	// each of them is set correctly by whatever opens the next channel.
 	it("leaves behind the variables that belonged to the login, not the host", async () => {
 		const runtime = runtimeWithShell(loginShell("answers", ANSWERS));
 		const result = await run(runtime, [
@@ -122,9 +105,6 @@ describe("the login environment on the host", () => {
 		expect(result.stdout.toString("utf8")).toBe("/only/this|none");
 	});
 
-	// A reading is pasted into issues, and a login environment is where a
-	// person's tokens are — but "which variables is DevHub putting on every
-	// command" is the question a wrong PATH raises, and names answer it.
 	it("says which variables it carries and never what is in them", async () => {
 		const runtime = runtimeWithShell(loginShell("answers", ANSWERS));
 		await run(runtime, ["/bin/sh", "-c", ":"]);
@@ -133,9 +113,7 @@ describe("the login environment on the host", () => {
 		expect(JSON.stringify(reading)).not.toContain("/opt/devhub/bin");
 	});
 
-	// A `$SHELL` whose `env` has no `-0` is a real host — busybox on an
-	// appliance — and the answer has to come from somewhere else rather than
-	// from nowhere.
+	// A real host: busybox on an appliance.
 	it("falls back to /bin/sh when the person's own shell cannot answer", async () => {
 		const refuses = loginShell(
 			"refuses",
@@ -149,8 +127,6 @@ describe("the login environment on the host", () => {
 		expect(result.stdout.toString("utf8").length).toBeGreaterThan(0);
 	});
 
-	// Not a swallow and not a guess: a machine whose login environment DevHub
-	// could not read is a machine it cannot say where the programs are on.
 	it("refuses the machine by name when no shell will say what its PATH is", async () => {
 		const runtime = runtimeWithShell(loginShell("answers", ANSWERS), {
 			DEVHUB_FAKE_NO_ENV: "yes",
@@ -183,8 +159,7 @@ describe("the login environment on the host", () => {
 		});
 	});
 
-	// An Agent profile goes through the same lookup: the host's login PATH
-	// decides, and the launch PATH handed in from this Mac names nothing there.
+	// The PATH handed in is this Mac's, and names nothing there.
 	it("resolves an Agent profile's command under the host's PATH, not this Mac's", async () => {
 		const agent = join(shells, "host-agent");
 		shellProgram(agent, "exit 0");
@@ -206,8 +181,6 @@ describe("the login environment on the host", () => {
 		});
 	});
 
-	// The directories are the *host's*, in the host's own order, which is the
-	// fact a person is missing when the answer on their Mac looked fine.
 	it("names the host's own search path when the program is not there", async () => {
 		const runtime = runtimeWithShell(loginShell("answers", ANSWERS));
 		expect(await runtime.resolveProgram("widget", "")).toEqual({
@@ -227,10 +200,6 @@ describe("reading an env listing", () => {
 		});
 	});
 
-	// The one guess in the file, confined to the one listing that forces it:
-	// a newline-separated `env` cannot say whether a line is a new variable or
-	// the rest of the last one's value, and the rest of a value is the only
-	// thing it can be.
 	it("puts a stray line back on the value it fell off", () => {
 		expect(parseLoginEnvironment("A=one\ntwo\nB=three\n", "\n")).toEqual({
 			A: "one\ntwo",
@@ -245,20 +214,16 @@ describe("reading an env listing", () => {
 	});
 });
 
-/**
- * `~/.devhub/tmp` on a host: where a launch script — an Agent's whole argv —
- * is written. The fake ssh runs here, so the host is a scratch `$HOME`.
- */
+/** The fake ssh runs here, so the host is a scratch `$HOME`. */
 describe("the scratch directory on a host", () => {
 	let remoteHome: string;
 	const runtimes: SshRuntime[] = [];
 
 	beforeEach(async () => {
-		remoteHome = await mkdtemp("/tmp/devhub-remote-home-");
+		remoteHome = makeSocketDir();
 	});
 	afterEach(async () => {
 		for (const runtime of runtimes.splice(0)) await runtime.dispose();
-		await rm(remoteHome, { recursive: true, force: true });
 	});
 
 	function runtimeHere(

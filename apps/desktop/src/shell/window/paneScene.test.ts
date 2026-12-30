@@ -1,4 +1,4 @@
-import { aPageId } from "../../model/ids.testKit";
+import { aPaneId, aTabId } from "../../model/ids.testKit";
 import { describe, expect, it } from "vitest";
 import { PANE_MS } from "./paneMotion";
 import { RESIZE_STEP_CELLS } from "../../model/paneCommands";
@@ -20,11 +20,11 @@ const scene = (
   more: Partial<PaneScene> = {},
 ): PaneScene => ({
   body,
-  tab: 0,
+  tab: aTabId("0"),
   tabs: 1,
   zoomed: undefined,
   cell: { width: 8, height: 16 },
-  panes: new Map(Object.entries(panes).map(([id, box]) => [aPageId(id), box])),
+  panes: new Map(Object.entries(panes).map(([id, box]) => [aPaneId(id), box])),
   ...more,
 });
 const whole = { x: 8, y: 36, width: 792, height: 592 };
@@ -37,9 +37,9 @@ describe("how one picture of a tree turns into the next", () => {
   it("is at once with nothing before, in another tab, or in another rectangle", () => {
     const one = scene({ a: whole });
     expect(changeBetween(undefined, one)).toBe("at once");
-    expect(changeBetween(one, scene({ b: whole }, { tab: 1, tabs: 2 }))).toBe(
-      "at once",
-    );
+    expect(
+      changeBetween(one, scene({ b: whole }, { tab: aTabId("1"), tabs: 2 })),
+    ).toBe("at once");
     expect(
       changeBetween(
         one,
@@ -54,13 +54,13 @@ describe("how one picture of a tree turns into the next", () => {
     expect(changeBetween(one, two)).toEqual({ kind: "structural" });
     expect(changeBetween(two, one)).toEqual({ kind: "structural" });
     expect(
-      changeBetween(two, scene({ a: whole }, { zoomed: aPageId("a") })),
+      changeBetween(two, scene({ a: whole }, { zoomed: aPaneId("a") })),
     ).toEqual({
       kind: "zoom",
       zoomIn: true,
     });
     expect(
-      changeBetween(scene({ a: whole }, { zoomed: aPageId("a") }), two),
+      changeBetween(scene({ a: whole }, { zoomed: aPaneId("a") }), two),
     ).toEqual({
       kind: "zoom",
       zoomIn: false,
@@ -110,7 +110,7 @@ describe("a held key's steps", () => {
   it("end with a pause, and are not a split, a zoom or nothing", () => {
     expect(goesOn(by(RESIZE_STEP_CELLS * 8), 250)).toBe(false);
     expect(goesOn(scene({ a: left, c: right }), 30)).toBe(false);
-    expect(goesOn(scene({ a: whole }, { zoomed: aPageId("a") }), 30)).toBe(
+    expect(goesOn(scene({ a: whole }, { zoomed: aPaneId("a") }), 30)).toBe(
       false,
     );
     expect(goesOn(two, 30)).toBe(false);
@@ -136,19 +136,19 @@ describe("a split's tracks", () => {
 
   it("start at what was seen and end at the layout", () => {
     const first = transition.at(0, 1);
-    expect(first.get(aPageId("a"))?.rect).toEqual(edgesOf(whole));
+    expect(first.get(aPaneId("a"))?.rect).toEqual(edgesOf(whole));
     const last = transition.at(PANE_MS.structural, 1);
-    expect(last.get(aPageId("a"))).toEqual(restingPlace(left));
-    expect(last.get(aPageId("b"))).toEqual(restingPlace(right));
+    expect(last.get(aPaneId("a"))).toEqual(restingPlace(left));
+    expect(last.get(aPaneId("b"))).toEqual(restingPlace(right));
     const middle = transition
       .at(PANE_MS.structural / 2, 1)
-      .get(aPageId("a"))!.rect;
+      .get(aPaneId("a"))!.rect;
     expect(middle.right).toBeLessThan(edgesOf(whole).right);
     expect(middle.right).toBeGreaterThan(edgesOf(left).right);
   });
 
   it("uncover the new pane from the side the split pane's edge leaves last", () => {
-    const cover = transition.tracks.get(aPageId("a"))!;
+    const cover = transition.tracks.get(aPaneId("a"))!;
     expect(
       uncoveredBy(
         edgesOf(right),
@@ -193,7 +193,7 @@ describe("a split's tracks", () => {
 
 describe("a zoom's tracks", () => {
   const before = scene({ a: left, b: right });
-  const after = scene({ a: whole }, { zoomed: aPageId("a") });
+  const after = scene({ a: whole }, { zoomed: aPaneId("a") });
   it("grow the zoomed pane from its rectangle and send the other away, fading", () => {
     const transition = sceneTransition({
       change: { kind: "zoom", zoomIn: true },
@@ -202,13 +202,13 @@ describe("a zoom's tracks", () => {
       after,
     });
     expect(transition.ms).toBe(PANE_MS.zoom);
-    expect(transition.tracks.get(aPageId("a"))?.from.rect).toEqual(
+    expect(transition.tracks.get(aPaneId("a"))?.from.rect).toEqual(
       edgesOf(left),
     );
-    expect(transition.tracks.get(aPageId("a"))?.to).toEqual(
+    expect(transition.tracks.get(aPaneId("a"))?.to).toEqual(
       restingPlace(whole),
     );
-    const other = transition.tracks.get(aPageId("b"))!;
+    const other = transition.tracks.get(aPaneId("b"))!;
     expect(other.role).toBe("gone");
     expect(other.to.opacity).toBe(0);
     expect(other.to.rect.left).toBeGreaterThan(other.from.rect.left);
@@ -216,56 +216,30 @@ describe("a zoom's tracks", () => {
 });
 
 describe("a glance", () => {
-  const tops = (entries: [string, string[]][]) =>
-    new Map(entries.map(([id, under]) => [aPageId(id), under.map(aPageId)]));
+  const depths = (panes: Readonly<Record<string, number>>) =>
+    new Map(
+      Object.entries(panes).map(([id, depth]) => [aPaneId(id), depth] as const),
+    );
 
-  it("arrives as a pane that covers one that was shown", () => {
-    const before = tops([
-      ["term", []],
-      ["other", []],
-    ]);
-    const after = tops([
-      ["file", ["term"]],
-      ["other", []],
-    ]);
-    expect(glancesArrived(before, after)).toEqual(["file"]);
+  it("arrives in the pane whose page it covers", () => {
+    const before = depths({ term: 0, other: 0 });
+    const after = depths({ term: 1, other: 0 });
+    expect(glancesArrived(before, after)).toEqual(["term"]);
     expect(glanceLeft(before, after)).toBe(false);
   });
 
-  it("leaves when a pane that was covered is shown again", () => {
-    const before = tops([["file", ["term"]]]);
-    const after = tops([["term", []]]);
+  it("leaves when a page that was covered is shown again", () => {
+    const before = depths({ term: 1 });
+    const after = depths({ term: 0 });
     expect(glanceLeft(before, after)).toBe(true);
     expect(glancesArrived(before, after)).toEqual([]);
   });
 
   it("is not a split, a close or a pane that only changed", () => {
-    expect(
-      glanceLeft(
-        tops([["a", []]]),
-        tops([
-          ["a", []],
-          ["b", []],
-        ]),
-      ),
-    ).toBe(false);
-    expect(
-      glancesArrived(
-        tops([["a", []]]),
-        tops([
-          ["a", []],
-          ["b", []],
-        ]),
-      ),
-    ).toEqual([]);
-    expect(
-      glanceLeft(
-        tops([
-          ["a", []],
-          ["b", []],
-        ]),
-        tops([["a", []]]),
-      ),
-    ).toBe(false);
+    const one = depths({ a: 0 });
+    const two = depths({ a: 0, b: 0 });
+    expect(glanceLeft(one, two)).toBe(false);
+    expect(glancesArrived(one, two)).toEqual([]);
+    expect(glanceLeft(two, one)).toBe(false);
   });
 });

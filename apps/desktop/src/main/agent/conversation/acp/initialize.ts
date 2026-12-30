@@ -4,7 +4,6 @@ import { isJsonObject, type JsonValue } from "../../../../model/jsonValue.js";
 import { devhubClient } from "../clientInfo.js";
 import { field, stringField } from "./wire.js";
 
-/** The protocol version DevHub speaks. */
 export const ACP_PROTOCOL_VERSION = 1;
 
 /** What an ACP agent says it is in its answer to `initialize`. */
@@ -29,9 +28,8 @@ export function agentInfoOf(answer: JsonValue | undefined): AcpAgentInfo {
 }
 
 /**
- * `initialize`'s parameters. DevHub neither reads nor writes files for the
- * agent, nor runs its terminals: the agent does both itself, in the Workspace
- * it was started in (the adapter refuses any such request).
+ * `initialize`'s parameters. Why DevHub offers neither files nor terminals:
+ * `docs/agent-gui.md`, "What is not supported".
  */
 export const acpInitialize = (clientVersion: string) => ({
 	protocolVersion: ACP_PROTOCOL_VERSION,

@@ -1,5 +1,3 @@
-/** `%` across lines and with quotes, `{N}%`, `[( [{ ]) ]}`. */
-
 import { describe, expect, it } from "vitest";
 import { vim } from "../vim.testKit";
 

@@ -1,4 +1,7 @@
-/** FNV-1a, 32 bits, of the UTF-16 code units: a text's fingerprint, to tell it from another, never to hide it. */
+/**
+ * 32 bits, of the UTF-16 code units: a text's fingerprint, to tell it from
+ * another, never to hide it.
+ */
 export function fnv1a(text: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {

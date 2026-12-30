@@ -1,34 +1,29 @@
 /**
- * Which transcript entries just arrived, so only those animate in.
+ * Which transcript entries just arrived, so only those animate in
+ * (`docs/motion.md`, "Following new entries").
  *
- * An entry is fresh when it appears after the transcript was first drawn and
- * it is one of a few that arrived together. The transcript as it loads — or
- * reloads, after being emptied, or a history arriving in one go — is drawn as
- * it is, with nothing rising into place. A sent message whose echo replaces
- * its "sending" bubble is the same message, so it does not animate twice.
+ * The transcript as it loads — or reloads, after being emptied, or a history
+ * arriving in one go — is drawn as it is. A sent message whose echo replaces
+ * its "sending" bubble is the same message, so it does not animate twice. A
+ * chunk of a long transcript filled after the first draw (`entryChunks.tsx`) is
+ * the transcript loading, whatever arrives in the same draw: its entries are
+ * counted, and never fresh.
  *
  * Once the first draw is in, the transcript itself is marked `data-settled`:
  * what appears inside an entry after that (a permission card, a notice) eases
  * in through a `@starting-style` transition, which applies only to elements
  * created after the mark, never to those already there.
  *
- * The mark is a `data-fresh` attribute put on the entry's element once, after
- * it is laid out. React never writes that attribute, so a re-render (every
- * streamed token) leaves it and the animation alone; the animation runs once,
- * when the attribute first applies.
+ * React never writes the `data-fresh` put on an entry's element, so a re-render
+ * (every streamed token) leaves it and the animation alone.
  *
- * A chunk of a long transcript filled after the first draw
- * (`entryChunks.tsx`) is the transcript loading, whatever arrives in the same
- * draw: its entries are counted, and never fresh.
- *
- * It answers how many draws have marked an entry fresh, so following the
- * end can glide to what arrived rather than jump (`followGlide.ts`); call it
- * before `useFollowScroll`, so the count is read after it was taken.
+ * It answers how many draws have marked an entry fresh. Call it before
+ * `useFollowScroll`, so the count is read after it was taken.
  */
 
 import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
 import { isChunk, UNFILLED } from "./chunkElements";
-import { finiteNumber } from "../../model/jsonValue";
+import { isEndless } from "../heldStill";
 
 /** More new entries than this at once is a load, not output arriving. */
 export const FRESH_LIMIT = 4;
@@ -104,7 +99,6 @@ export function useFreshEntries(
       for (const id of removed.keys()) if (!added.has(id)) delta -= 1;
       const before = state.count;
       const count = (before ?? 0) + delta;
-      // Nothing drawn yet, or emptied: whatever comes next is a load.
       state.count = count <= 0 ? undefined : count;
       if (state.count === undefined) {
         delete element.dataset.settled;
@@ -168,15 +162,11 @@ function settle(element: HTMLElement): void {
  * A parked pane is `hidden` — `display: none` — and an element that leaves
  * `display: none` starts its CSS animations over and takes its
  * `@starting-style` again: every entry marked fresh rose in once more, and the
- * activity line, a queued message, a request card, each time somebody
- * switched back to the Agent (or back from a maximized subagent). What
- * arrived was seen arriving, or arrived while nobody was looking; neither is
- * news when the pane is shown.
+ * activity line, a queued message, a request card, each time somebody switched
+ * back to the Agent (or back from a maximized subagent). So they are at their
+ * end before the frame that shows the pane is painted.
  *
- * So on being shown, before the frame is painted, every finite animation and
- * transition in the pane is run to its end. The ones that repeat (the
- * activity dots, a spinner) are what the pane is doing now, and are left to
- * run. `view` is what else, while shown, hides one part of the pane and shows
+ * `view` is what else, while shown, hides one part of the pane and shows
  * another (the subagent maximized), so that changing does the same.
  */
 export function useNoReplayOnShow(
@@ -197,14 +187,16 @@ export function useNoReplayOnShow(
   }, [root, hidden, view]);
 }
 
-/** Every finite animation and transition under `root`, at its end. */
+/**
+ * Every finite animation and transition under `root`, at its end. The ones that
+ * repeat (the activity dots, a spinner) are what is being done now, and are
+ * left to run.
+ */
 export function settleAnimations(root: Element): void {
   // Not in jsdom; and asking computes styles, which is what starts the
   // animations an element leaving `display: none` gets.
   if (typeof root.getAnimations !== "function") return;
   for (const animation of root.getAnimations({ subtree: true })) {
-    const end = finiteNumber(animation.effect?.getComputedTiming().endTime);
-    if (end === undefined) continue;
-    animation.finish();
+    if (!isEndless(animation)) animation.finish();
   }
 }

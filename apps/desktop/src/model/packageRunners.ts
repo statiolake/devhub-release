@@ -7,23 +7,20 @@
 
 import { baseName } from "./pathNames.js";
 
-/** The registries a package runner fetches from. */
 export type PackageEcosystem = "npm" | "pypi" | "docker";
 
-/** How a runner that fetches a package is read. */
 export interface PackageRunner {
-  /** What it is called, however it was written (`npm x` is `npm exec`). */
+  /** However it was written (`npm x` is `npm exec`). */
   readonly name: string;
   readonly ecosystem: PackageEcosystem;
-  /** The flags that name the package, before the first word does. */
+  /** They name the package, before the first word does. */
   readonly packageFlags: readonly string[];
-  /** Its other flags that take a value (`takesValue`). */
   readonly otherValueFlags: readonly string[];
   /** It runs the copy in the project's `node_modules`, where there is one, before any from the registry. */
   readonly installedFirst?: true;
-  /** The flags that say where it takes the package from. */
+  /** They say where it takes the package from. */
   readonly sourceFlags: readonly string[];
-  /** The variables that say so, by name. */
+  /** The names of the variables that say so too. */
   readonly sourceVariables: RegExp;
 }
 
@@ -154,7 +151,10 @@ const DOCKER_RUN: PackageRunner = {
   ],
 };
 
-/** A program and its words before what it runs. `project`: that is the project's own, a script or an installed program, and no package is fetched. */
+/**
+ * `project`: what it runs is the project's own, a script or an installed
+ * program, and no package is fetched.
+ */
 const COMMANDS: readonly (readonly [
   command: string,
   runs: PackageRunner | "project",
@@ -184,20 +184,22 @@ const COMMANDS: readonly (readonly [
   ["podman run", DOCKER_RUN],
 ];
 
-/** Whether the word after `flag` is its value, so not what `runner` runs: what names the package or where it is taken from always has one. */
+/** Whether the word after `flag` is its value, so not what `runner` runs. */
 export function takesValue(runner: PackageRunner, flag: string): boolean {
   return [runner.packageFlags, runner.sourceFlags, runner.otherValueFlags].some(
     (flags) => flags.includes(flag),
   );
 }
 
-/** The runner a command line is of, and the words after it. */
 interface RunnerCalled {
   readonly runs: PackageRunner | "project";
   readonly rest: readonly string[];
 }
 
-/** Which runner `words` (a program, then its arguments) are of, and the words after it, any flag it was given before its verb among them. */
+/**
+ * `words`: a program, then its arguments. Any flag it was given before its verb
+ * is among `rest`.
+ */
 export function runnerOf(words: readonly string[]): RunnerCalled | undefined {
   const [program, ...args] = words;
   if (program === undefined) return undefined;

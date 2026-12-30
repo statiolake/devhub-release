@@ -21,14 +21,10 @@ import type { PortRefusal } from "./intents.js";
 import { spelled } from "./tomlPath.js";
 
 /**
- * The Agent port's word for a refusal, as the app-wide alert says it.
- *
- * Total, so a new `AgentFailureCode` is a compile error here rather than a
- * failure that quietly reads as "the agent runtime is unavailable" again.
- * `agent_profile_unavailable` has a sentence of its own because a launch can
- * be refused for it before there is any row to draw it on — a profile asking
- * for a presentation it cannot have yet — and "the agent runtime is
- * unavailable" would send the reader to a runtime that was fine.
+ * `agent_profile_unavailable` has a sentence of its own because a launch can be
+ * refused for it before there is any row to draw it on (a profile asking for a
+ * presentation it cannot have yet), and "the agent runtime is unavailable"
+ * would send the reader to a runtime that was fine.
  */
 function agentRefusalCode(failure: AgentFailureCode): AppErrorCode {
   switch (failure) {
@@ -66,15 +62,13 @@ function agentRefusalCode(failure: AgentFailureCode): AppErrorCode {
 }
 
 /**
- * `settings.toml` could not be used, said as itself: which file, which key
- * and why — the one thing a person can go and fix, where the failures that
- * follow from it (anything that needs settings) would only say that something
- * is unavailable.
+ * `settings.toml` could not be used: which file, which key and why, the one
+ * thing a person can go and fix. The failures that follow from it would only
+ * say that something is unavailable.
  *
- * `instead` is what DevHub is doing instead, in a sentence of whoever runs
- * on it (`RunningSettings`), because the same refusal means two different
- * things: at launch there is no file's settings to run on, and later the
- * last settings accepted stay in effect.
+ * `instead` is what DevHub is doing instead, in a sentence of whoever runs on
+ * it (`RunningSettings`): at launch there is no file's settings to run on, and
+ * later the last settings accepted stay in effect.
  */
 export function settingsRefused(
   file: string,
@@ -92,13 +86,10 @@ export function settingsRefused(
 }
 
 /**
- * The model's refusal of a request, as the person is told it.
- *
  * `DomainError` is the model's own vocabulary, which parsers branch on (a
  * record that is not valid, a remote that is not a repository). Where one
- * refuses a request, this is the one place it becomes words: the coordinator
- * raises its domain refusals through here, and converts the ones its model
- * threw here too, so the same refusal reads the same way whichever raised it.
+ * refuses a request, this is the one place it becomes words, so the same
+ * refusal reads the same way whichever raised it.
  */
 export function domainRefusal(
   code: DomainErrorCode,
@@ -110,10 +101,7 @@ export function domainRefusal(
   );
 }
 
-/**
- * The words of a domain refusal whose code alone would leave the person
- * guessing; undefined where the code says it.
- */
+/** Undefined where the code says it. */
 function domainRefusalWords(code: DomainErrorCode): string | undefined {
   switch (code) {
     case DomainErrorCode.TerminalAgentUnmanageable:
@@ -147,7 +135,7 @@ function domainRefusalCode(code: DomainErrorCode): AppErrorCode {
     case DomainErrorCode.OrchestratorCannotClose:
       return "request_refused";
     // The one domain refusal about a profile is a launch asking for what the
-    // profile cannot be, and it reads as the launch-time one does.
+    // profile cannot be.
     case DomainErrorCode.InvalidProfile:
       return "agent_profile_unavailable";
     default:
@@ -156,12 +144,8 @@ function domainRefusalCode(code: DomainErrorCode): AppErrorCode {
 }
 
 /**
- * The Agent port's refusal, in its own name.
- *
- * Which refusal it was is the whole difference between a sentence a person
- * can act on and a catch-all: a session conflict and a tmux that is not there
- * are two different things to go and do, and both used to arrive as "the
- * agent runtime is unavailable".
+ * The Agent port's refusal, in its own name: a session conflict and a tmux that
+ * is not there are two different things to go and do.
  */
 export function agentRefusal({
   code,
@@ -171,15 +155,14 @@ export function agentRefusal({
   return new NamedFailure({
     ...withReason(errorWireAt(agentRefusalCode(code)), reason),
     ...(secret === undefined ? {} : { secret }),
-    // They know (`Declined`): whoever asked is told, and it is no notice.
     ...(code === "declined" ? { reported: true } : {}),
   });
 }
 
 /**
- * A file a link named that DevHub could not *look at* — the machine, its
- * connection or a probe failed — said as that and never as "not found": it
- * may well be there. `channel` names what failed.
+ * A file a link named that DevHub could not *look at* is never said to be "not
+ * found": it may well be there. `channel` names what failed: the machine, its
+ * connection or a probe.
  */
 export function fileUncheckable(
   path: string,

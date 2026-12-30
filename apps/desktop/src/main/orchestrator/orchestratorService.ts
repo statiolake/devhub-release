@@ -1,43 +1,30 @@
 /**
- * The Orchestrator row's main-process half: the tasks, their escalations,
- * the board, and the events the orchestrator agent is told.
+ * The Orchestrator row's main-process half (`docs/orchestrator.md`): the tasks,
+ * their escalations, the board, and the events the orchestrator agent is told,
+ * each with a part of its own, made and handed to one another here.
  *
- * It owns no window and no agent. The controller hands it what it reads —
- * the agents as the Sidebar has them, the settings — and what it may do —
- * queue a message for an agent — and pushes the board to the pages whenever
- * it moves (`OrchestratorBoardWire`). The person's answer arrives from the
- * Agents page's bridge (`answer`), and that is the only door it has; the
- * `--tell` commands reach the tasks and `raise` / `withdraw`, never
- * `answer`.
- *
- * Everything the orchestrator is told is about a **task** (`model/tasks.ts`):
- * the invariant (`invariant.ts`) is read here on every projection, and
- * every delivery carries the subjects that need action then (`standing`).
- * **The plan** (`model/plan.ts`) is read here too: a task's 待機 is derived
- * from it, a gate is met when DevHub sees its condition hold (an item's
- * state, a command's exit, a time) and a task it frees goes on, or its
- * leader is asked for a member (`start_member`); its nudges — behind, a scope conflict, the deepest
- * stalled gate — are changes (`plan.*`, `gate_overdue`), and one timer is
- * armed for the next moment any of it can change by time alone (a
- * deadline's crossing, a stall, a time gate). A deadline that passes is an
- * escalation to the person. When the person writes from an agent's
- * own composer (`personSent`) to an agent the orchestrator is responsible
- * for — a managed one, or one bound to an open task — it is the person's
- * direct talk (the member's `directTalk`, `direct_talk` to the leader at
- * its end; a burst of their words gathered into one): it is the person's
- * decision, and the orchestrator tidies its bookkeeping around it; a
- * question it settles is closed with their words (`resolve`). Nothing ever
- * proceeds by a deadline: an open question waits for the person.
+ * It owns no window and no agent. The controller hands it what it reads and
+ * what it may do, and pushes the board to the pages whenever it moves. The
+ * person's answer arrives from the Agents page's bridge (`answer`), and that is
+ * the only door it has; the `--tell` commands reach the tasks and `raise` /
+ * `withdraw`, never `answer`.
  *
  * A maintenance turn (`isMaintenanceTurn`: a `/compact`) is not work: every
  * reading here goes by the status the agent had before it (`workStatus`).
  */
 
+import type { TaskNumber } from "../../model/orchestrationNumbers.js";
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
-import type { CleanupHold } from "../../model/tasks.js";
+import {
+	type CleanupHold,
+	hasPersonWords,
+	type Leftover,
+	type Task,
+	type TaskWords,
+	type TaskWorktree,
+} from "../../model/tasks.js";
 import type { StartAwaitingTrust } from "../shell/askedAgent.js";
 import type { ItemNames } from "../../model/itemRenames.js";
-import { hasPersonWords } from "../../model/tasks.js";
 import type { Clock } from "../../model/clock.js";
 import type { AnswerForRelated } from "./quickAsk.js";
 import { type UsageOver } from "../../model/usageClis.js";
@@ -52,27 +39,33 @@ import {
 import { type OrchestratorMode } from "../../model/orchestratorModes.js";
 import type { Workspace } from "../../model/workspace.js";
 import type { Agent } from "../../model/agent.js";
-import type { WorkspaceId, AgentId } from "../../model/ids.js";
-import { type Numbered } from "../../model/archive.js";
-import type { OtherEscalation } from "../../model/escalations.js";
+import type {
+	AgentId,
+	EscalationId,
+	TaskId,
+	WorkspaceId,
+} from "../../model/ids.js";
+import type {
+	BoardRef,
+	Closed,
+	KeptLabel,
+	KeptRef,
+} from "../../model/archive.js";
+import { type OtherEscalation, isPending } from "../../model/escalations.js";
 import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
 import type { StartCommand } from "../cli/tell/call.js";
 import { isAmong } from "../../model/condition.js";
 import type { Credentials } from "../secrets/credentials.js";
 import type { BrowserAgents } from "../browser/browserAgents.js";
-import type { TaskId, EscalationId } from "../../model/orchestrationIds.js";
 import type { RequestAnswer, RequestId } from "../../model/conversation.js";
 import { SWEEP_INTERVAL_MS } from "../../model/passTimes.js";
 import { type DuePart, HeldTimers } from "./heldTimers.js";
 import type { TurnWords } from "../../model/turns.js";
 import { spokenBy, leaderTo, MASTER, systemNotice } from "./memberMessages.js";
-import { type Closed } from "../../model/archive.js";
 import { timed } from "./perfProbe.js";
 import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard.js";
-import { isPending } from "../../model/escalations.js";
-import type { Leftover, TaskWords, TaskWorktree } from "../../model/tasks.js";
 import { holderOpen, recordOf, holderOf } from "../../model/taskPresence.js";
-import type { OpenTasks } from "./taskStates.js";
+import { type OpenTasks, TaskStates } from "./taskStates.js";
 import {
 	memberWorks,
 	type TaskMoment,
@@ -86,17 +79,17 @@ import {
 	loopStep,
 	tellsSomeone,
 	type LoopAction,
+	leadersAnswer,
 } from "../../model/loop.js";
 import { MemberRuns } from "./runBackground.js";
 import type { LinkedDue, GitHubItemSource } from "./githubItems.js";
 import { NetworkWatch } from "./networkWatch.js";
 import { type Trouble } from "../../model/troubles.js";
 import type { OrchestratorConfig } from "../../model/configTables/orchestrator.js";
-import type { TaskStore } from "./taskStore.js";
+import type { Marks, TaskStore } from "./taskStore.js";
 import { answeredEvent, type DevHubVersionChange } from "./events.js";
 import { EventDispatcher } from "./eventDispatcher.js";
 import { picturesWords } from "./eventWords.js";
-import type { PictureSubject } from "./personPictures.js";
 import { InvariantWatch } from "./invariantWatch.js";
 import { ISSUE_LINK_KEY, readInvariant } from "./invariant.js";
 import { OrchestratorTimers } from "./timers.js";
@@ -122,7 +115,6 @@ import { CardRereads } from "./cardRereads.js";
 import { WorkflowMoves } from "./workflowMoves.js";
 import { ModeSwitch } from "./modeSwitch.js";
 import { DependencySync } from "./dependencySync.js";
-import { TaskStates } from "./taskStates.js";
 import { StalledTasks } from "./stalledTasks.js";
 import { LeaderNotices } from "./leaderNotices.js";
 import { LeaderMemory } from "./leaderMemoryKeeper.js";
@@ -155,14 +147,16 @@ import type { AppModel } from "../../model/appModel.js";
 import type { EngineClient } from "../agentEngine/client.js";
 import type { CloseQuestions } from "../shell/closeQuestions.js";
 
-/** A task's work, as it is put away or looked at: its agents and the worktrees its decision holds. */
 export interface TaskWork {
 	readonly id: TaskId;
 	readonly agentIds: readonly AgentId[];
 	readonly worktrees: readonly TaskWorktree[];
 }
 
-/** What an agent said back to words it was written; "not_found": no message carries them; "gone": it has no conversation to read (closed). */
+/**
+ * "not_found": no message carries them; "gone": it has no conversation to read
+ * (closed).
+ */
 export type LastWords = TurnWords | "not_found" | "gone";
 
 /**
@@ -172,193 +166,117 @@ export type LastWords = TurnWords | "not_found" | "gone";
  */
 export interface OrchestratorServicePorts {
 	readonly store: TaskStore;
-	/**
-	 * A one-shot `quick_text` step: its reply to `prompt` (the workflow
-	 * state a task is in, a member's wait judged). Rejected: the caller goes
-	 * without it.
-	 */
+	/** A one-shot `quick_text` step. Rejected: the caller goes without it. */
 	readonly summarize: (prompt: string) => Promise<string>;
 	/**
-	 * The `quick_text` step that reads a report DevHub raised by itself
-	 * before the person is alerted (`Troubles.#readThenAlert`):
-	 * its reply to `prompt`; undefined, no
-	 * usable profile. Rejected: the reason.
+	 * The `quick_text` step before the person is alerted
+	 * (`Troubles.#readThenAlert`): its reply; undefined, no usable profile.
+	 * Rejected: the reason.
 	 */
 	readonly troubleReading: (prompt: string) => Promise<string | undefined>;
-	/**
-	 * The `quick_text` step that reads the master's answer for a lesson for
-	 * the leader's memory (`LeaderMemory.learnFrom`, `model/leaderMemory.ts`): its reply
-	 * to `prompt`; undefined, no usable profile. Rejected: the reason.
-	 */
+	/** As `troubleReading`, for `LeaderMemory.learnFrom`. */
 	readonly memoryReading: (prompt: string) => Promise<string | undefined>;
-	/**
-	 * The `quick_text` step that reads a leader turn's last words, which
-	 * the master does not read, for anything meant for them
-	 * (`leaderWords.ts`): its reply to
-	 * `prompt`; undefined, no usable profile. Rejected: the reason.
-	 */
+	/** As `troubleReading`, for `leaderWords.ts`. */
 	readonly wordsReading: (prompt: string) => Promise<string | undefined>;
-	/**
-	 * The `quick_text` step that checks an agent's report against the
-	 * reports open now before it is filed (`raiseTrouble`, `model/troubleSame.ts`):
-	 * its reply to `prompt`; undefined, no
-	 * usable profile. Rejected: the reason.
-	 */
+	/** As `troubleReading`, for `raiseTrouble`. */
 	readonly troubleSame: (prompt: string) => Promise<string | undefined>;
-	/**
-	 * The main leader's last turn, as its conversation says it
-	 * (`leaderTurnOf`); undefined: none to read.
-	 */
+	/** The main leader's; undefined: none to read. */
 	readonly leaderTurn: (agentId: AgentId) => Promise<LeaderTurn | undefined>;
 	readonly changeWorkflowPlacement: GitHubItemSource["changeWorkflowPlacement"];
 	/**
-	 * The escalations the person has an unsent answer for (`Drafts.answering`).
-	 * Written out: `--tell` reads this service's types, and nothing it reaches
-	 * may name the keeper of what is not sent (`drafts/drafts.guard.test.ts`).
+	 * `Drafts.answering`, written out: `--tell` reads this service's types, and
+	 * nothing it reaches may name the keeper of what is not sent
+	 * (`drafts/drafts.guard.test.ts`).
 	 */
 	readonly answering: () => ReadonlySet<EscalationId>;
 	readonly agents: () => readonly Agent[];
-	/** The open agent `id`; undefined: it is not open. One is asked for here: the whole roster is made at each `agents()`. */
+	/**
+	 * Undefined: it is not open. One is asked for here: the whole roster is made
+	 * at each `agents()`.
+	 */
 	readonly agent: AppModel["agent"];
-	/** What the Workspace `id` is called (`WorkspaceSnapshot.label`). */
 	readonly workspaceLabel: AppModel["workspaceLabel"];
-	/** The Workspace `id` as `ws=` names it (`workspaceToken`; Scratch: `scratch`). */
 	readonly workspaceToken: OrchestratorFeed["workspaceToken"];
-	/** The Workspace `id`'s pull request, as the Sidebar has it. */
 	readonly workspacePull: OrchestratorFeed["workspacePull"];
-	/**
-	 * What agent `agentId` asks of the person in DevHub's browser
-	 * (`devhub --tell browser ask`) and waits for. A task's member's is raised
-	 * as a `browser_handover` (docs/orchestrator.md, "Handing the browser to
-	 * the person").
-	 */
 	readonly browserAsk: BrowserAgents["askOf"];
-	/**
-	 * DevHub's questions about a secret that stand for agent `agentId`, each a
-	 * card in its conversation. A task's member's are raised as
-	 * `credential_question`s (docs/orchestrator.md, "A question about a
-	 * secret").
-	 */
 	readonly credentialQuestions: CredentialCards["asks"];
 	/**
-	 * Whether the open agents' sessions (`Agent.session`) are read:
-	 * false at a launch until the first save reads them, while a closed
-	 * record is not judged (`holderOf`: `sessionsNotRead`).
+	 * False at a launch until the first save reads them, while a closed record is
+	 * not judged (`holderOf`: `sessionsNotRead`).
 	 */
 	readonly sessionsRead: () => boolean;
-	/** Whether this computer has a network now (`networkWatch.ts`). */
 	readonly online: () => boolean;
-	/**
-	 * The agents whose launch waits on the person's trust answer now: the
-	 * task each is started for (its `DEVHUB_CONTEXT`), and its Workspace.
-	 */
+	/** The task each is started for (its `DEVHUB_CONTEXT`), and its Workspace. */
 	readonly startsAwaitingTrust: () => readonly (Pick<
 		StartAwaitingTrust,
 		"task"
 	> & { readonly workspace: Pick<Workspace, "root"> })[];
 	readonly settings: () => OrchestratorConfig;
 	/**
-	 * Read one card from GitHub now (`GitHubItemSource.readNow`): for an
-	 * operation that needs its facts and finds it unread. Settles once the
-	 * card is kept (what `invariant().items` gives has it); throws GitHub's
-	 * reason when it cannot be read.
+	 * For an operation that needs its facts and finds it unread
+	 * (`GitHubItemSource.readNow`). Settles once the card is kept (what
+	 * `invariant().items` gives has it); throws GitHub's reason when it cannot be
+	 * read.
 	 */
 	readonly readCard: (item: GitHubItem) => Promise<unknown>;
-	/**
-	 * Write GitHub's "blocked by" relations (`GitHubItemSource.writeBlockedBy`):
-	 * the changes GitHub refused, by index; throws when none could be sent.
-	 */
 	readonly writeBlockedBy: GitHubItemSource["writeBlockedBy"];
-	/** Why Issues are read without their blockers (`GitHubItemSource.blockedByProblem`). */
 	readonly blockedByProblem: () => string | undefined;
-	/**
-	 * Words into an agent's conversation (held there until its next input
-	 * point), and what became of them: at once where nothing holds them.
-	 */
+	/** Words into an agent's conversation, held there until its next input point. */
 	readonly deliver: (
 		agentId: AgentId,
 		message: AgentMessage,
 		/** Aborted: the words are not to be said any more; those not written yet are taken back. */
 		noLonger?: AbortSignal,
 	) => WordsOutcome | Promise<WordsOutcome>;
-	/**
-	 * Keep the person's pictures in the folder of what they are about
-	 * (`personPictures.ts`): their copies' paths.
-	 */
 	readonly keepPictures: MemberWords["keepPictures"];
-	/**
-	 * Let go of the subjects' folders that hold nothing any more
-	 * (`personPictures.releaseFolders`): `held` says which are not known
-	 * to be over.
-	 */
-	readonly releaseFolders: (held: (subject: PictureSubject) => boolean) => void;
-	/** The board moved: push it. */
+	/** `personPictures.releaseFolders`: `held` says which are not known to be over. */
+	readonly releaseFolders: (held: (subject: BoardRef) => boolean) => void;
 	readonly publish: (board: OrchestratorBoardWire) => void;
 	/**
-	 * What the invariant is read off (`invariant.ts`): the registered
-	 * Projects' items and the ones tasks link (undefined while not known in
-	 * full), and every agent.
+	 * Read off by `invariant.ts`: the registered Projects' items and the ones
+	 * tasks link (undefined while not known in full), and every agent.
 	 */
 	readonly invariant: () => {
 		readonly items: readonly KnownItem[] | undefined;
-		/**
-		 * Linked items the passes have not read, and the ones due a read on
-		 * demand now (`GitHubItemSource.due`): the loop reads them (`readCards`).
-		 */
+		/** Read by the loop (`readCards`). */
 		readonly due?: LinkedDue;
-		/** The cards read on demand (`GitHubItemSource.onDemandItems`), before the first pass too. */
+		/** `GitHubItemSource.onDemandItems`, before the first pass too. */
 		readonly cards?: readonly KnownItem[];
-		/** The names GitHub answered with another (`GitHubItemSource.renamed`). */
 		readonly renamed?: ItemNames;
 	};
-	/**
-	 * When GitHub last gave a card (`itemId`), by whatever read;
-	 * undefined: not since DevHub started.
-	 */
 	readonly cardReadAt: GitHubItemSource["readAt"];
-	/** The person's last message to `agentId`, read off its conversation; undefined: none. */
+	/** Read off its conversation; undefined: none. */
 	readonly personMessage: (agentId: AgentId) => Promise<string | undefined>;
-	/** Which build of DevHub this is, its version and commit; undefined: not known (a source run). */
+	/** Its version and commit; undefined: not known (a source run). */
 	readonly devhubVersion: () => string | undefined;
-	/** What a member is doing now (`activityExcerpt`), for `WaitChecks.watchWaiting`. */
+	/** `activityExcerpt`, for `WaitChecks.watchWaiting`. */
 	readonly activity: (
 		agentId: AgentId,
 	) => Promise<string | undefined> | string | undefined;
 	readonly transcript: (
 		agentId: AgentId,
 	) => Promise<string | undefined> | string | undefined;
-	/**
-	 * What agent `agentId` said back to words `told` it was written: the
-	 * turn that took them (`wordsAfterTold`); "not_found": no message of its
-	 * conversation carries them; "gone": it has no conversation to read
-	 * (closed).
-	 */
+	/** The turn that took words `told` (`wordsAfterTold`). */
 	readonly lastWords: (
 		agentId: AgentId,
 		told: string,
 	) => Promise<LastWords> | LastWords;
-	/** The mode it starts in (`mode.ts`): at a launch, `LAUNCH_MODE`. */
+	/** At a launch, `LAUNCH_MODE`. */
 	readonly mode: OrchestratorMode;
-	/** The mode moved: by the person, or by the usage readout. */
+	/** By the person, or by the usage readout. */
 	readonly modeChanged: (
 		change: ModeChange,
 		auto: UsageOver | undefined,
 	) => void;
-	/** The open Workspace at a folder, for a stopped agent's chip. */
+	/** For a stopped agent's chip. */
 	readonly workspaceAt: (place: MachineFolder) => WorkspaceId | undefined;
-	/**
-	 * How DevHub forks the orchestrator's session for each delivery
-	 * (`forks.ts`, `[orchestrator] fork_deliveries`): start, read and close
-	 * a fork's agent.
-	 */
 	readonly forks: Pick<
 		ForkPorts,
 		"problem" | "start" | "finished" | "close" | "activity"
 	>;
 	/**
-	 * The heads of `branches` (`HEAD`: `CardHeads.readHead`), by name, read by git in
-	 * the folder of task `taskId`'s agent; one that cannot be read is left
-	 * out.
+	 * Of `branches` (`HEAD`: `CardHeads.readHead`), by name, read by git in the
+	 * folder of the task's agent; one that cannot be read is left out.
 	 */
 	readonly branchHeads: (
 		taskId: TaskId,
@@ -368,141 +286,99 @@ export interface OrchestratorServicePorts {
 	readonly after: Clock["after"];
 	readonly log: (line: string) => void;
 	/**
-	 * DevHub's own failure on the アプリ内通知 (docs/orchestrator.md,
-	 * "DevHub's own failures"), level-triggered: reported under its key
-	 * (`orchestrator:<what>:<subject>`) with its words and, when it can be
-	 * tried again, 「再試行」 (`OwnFailure.retry`), on every change;
-	 * resolved once the operation succeeded or its subject is gone. The
-	 * app's notice board (`report` / `resolve`).
+	 * DevHub's own failure (docs/orchestrator.md, "DevHub's own failures"), level:
+	 * reported under its key (`orchestrator:<what>:<subject>`) on every change;
+	 * resolved once the operation succeeded or its subject is gone.
 	 */
 	readonly report: (key: string, failure: OwnFailure) => void;
 	readonly resolve: (key: string) => void;
-	/** A trouble raised: on the desktop, as an escalation shown is. */
 	readonly troubleRaised: (report: Trouble) => void;
 	/**
-	 * Carry out a start `run_background` accepted for task `task`
-	 * (`runBackground`) through its command's own path (`TellService.runStart`):
-	 * the reply's words, or a rejection with why.
+	 * A start `run_background` accepted, through its command's own path
+	 * (`TellService.runStart`): the reply's words, or a rejection with why.
 	 */
 	readonly runStart: (task: TaskId, start: StartCommand) => Promise<string>;
-	/**
-	 * Go on with a member that stopped, to tell it something
-	 * (`TellService.resumeMember`): the Agent it is now, or a rejection with why.
-	 */
 	readonly resumeMember: CliTell["resumeMember"];
 	/**
-	 * The `quick_text` step after a worded answer has gone, when many
-	 * escalations are open: which of `candidates` the person's words touch,
-	 * by id; undefined when it could not tell (then every one goes).
+	 * The `quick_text` step after a worded answer has gone, when many escalations
+	 * are open: which of `candidates` the words touch; undefined when it could not
+	 * tell (then every one goes).
 	 */
 	readonly relatedEscalations: (
 		answer: AnswerForRelated,
 		candidates: readonly OtherEscalation[],
 	) => Promise<readonly EscalationId[] | undefined>;
-	/** Each purpose's profile as last picked (`[orchestrator.purposes]`): for the board. */
+	/** As last picked: for the board. */
 	readonly purposesActive: () => readonly PurposeProfile[];
 	/**
-	 * The person's instruction for a member at work (`MemberWords.interruptFor`):
-	 * interrupt `agentId`'s running turn through its CLI's own interrupt
-	 * (Claude: the Agent SDK's `interrupt()`; Codex: app-server's
-	 * `turn/interrupt`). Settles once the interrupt is written; the turn
-	 * ends at the CLI's next checkpoint.
+	 * Settles once the interrupt is written; the turn ends at the CLI's next
+	 * checkpoint.
 	 */
 	readonly interruptTurn: (agentId: AgentId) => Promise<void>;
-	/** What `agentId`'s own session runs now, for `LeaderWaits`. */
+	/** For `LeaderWaits`. */
 	readonly runningWork: (agentId: AgentId) => Promise<readonly RunningWork[]>;
 	/**
-	 * One of those stopped through its CLI: the turn interrupted, or the
-	 * background task stopped. Rejects when the CLI has no way to stop it.
+	 * Through its CLI: the turn interrupted, or the background task stopped.
+	 * Rejects when the CLI has no way to stop it.
 	 */
 	readonly stopWork: (agentId: AgentId, work: RunningWork) => Promise<void>;
-	/** How many files escalation `id`'s folder holds (`--attach`): evidence too. */
+	/** Evidence too (`--attach`). */
 	readonly attachmentCount: EscalationFolders["fileCount"];
 	/**
-	 * The screener (`model/screener.ts`): `prompt` asked in a fresh
-	 * session on `[orchestrator.purposes] screener`'s profile (unset:
-	 * `quick_text`'s), as that profile is, its reply;
-	 * undefined when no profile is usable; a rejection says why.
+	 * Asked in a fresh session (`model/screener.ts`): its reply; undefined when no
+	 * profile is usable; a rejection says why.
 	 */
 	readonly screener: (prompt: string) => Promise<string | undefined>;
 	/**
-	 * A close or a drop's cleanup (`TaskEndings.#cleanup`): the task's work put away —
-	 * refused, before anything is stopped, while one of its worktrees holds
-	 * uncommitted or untracked files or commits not pushed, by throwing
-	 * `LeftoverWork` with what is left; with `discard`, what is left is
-	 * discarded (said in the steps; the branches and their commits stay),
-	 * and only commits no branch has refuse it, but for those the person was
-	 * told of (`TaskWorktree.looseTold`).
-	 * Then its agents stopped and its worktrees removed: `worktrees`, as
-	 * the decision holds them (`taskWorktrees`). Settles with the steps
-	 * done, in words; throws the step that failed. Safe to run again after
-	 * one that failed half way: what is gone already is done.
+	 * A close or a drop's cleanup (`TaskEndings.#cleanup`): refused, before
+	 * anything is stopped, by throwing `LeftoverWork` while one of its worktrees
+	 * holds uncommitted or untracked files or commits not pushed; with `discard`,
+	 * what is left is discarded (said in the steps; the branches and their commits
+	 * stay), and only commits no branch has refuse it, but for those the person
+	 * was told of (`TaskWorktree.looseTold`). Then its agents stopped and its
+	 * worktrees removed: `worktrees`, as the decision holds them
+	 * (`taskWorktrees`). Settles with the steps done, in words; throws the step
+	 * that failed. Safe to run again after one that failed half way: what is gone
+	 * already is done.
 	 */
 	readonly finishTaskWork: (
 		task: TaskWork &
 			Pick<CleanupHold, "keepWorktrees"> & { readonly discard?: true },
 	) => Promise<readonly string[]>;
-	/**
-	 * The worktrees task `id`'s cleanup removes, as its agents and their
-	 * Workspaces show them now: read before the cleanup stops any of them,
-	 * and kept on the decision (`CleanupHold.worktrees`).
-	 */
 	readonly taskWorktrees: FinishedWork["cleanupWorktrees"];
 	/**
-	 * What is left in the task's worktrees now, read from git and nothing
-	 * done (what `finishTaskWork`'s `LeftoverWork` would carry): how a
-	 * cleanup held at leftovers is read again (`TaskEndings.#readHeld`), so the hold
-	 * stands while they are there and goes once they are not.
+	 * Read from git and nothing done: what `finishTaskWork`'s `LeftoverWork` would
+	 * carry.
 	 */
 	readonly readLeftovers: (task: TaskWork) => Promise<readonly Leftover[]>;
 	/**
-	 * The open tasks' members, each pass: one stopped at a usage limit is the
-	 * orchestrator's to resume (docs/orchestrator.md, "Usage limits"), through
-	 * `max_running`, and its conversation leaves it to it for as long as it is
-	 * among them (in place of the clock, `[agents] resume_after_limit`).
+	 * The open tasks' members, each pass (docs/orchestrator.md, "Usage limits"):
+	 * the orchestrator resumes one stopped at a limit, so its conversation leaves
+	 * that to it for as long as it is among them.
 	 */
 	readonly membersAre: EngineClient["membersAre"];
-	/** What an Agent is gone on with by once its usage limit is over (`[agents] resume_after_limit_message`). */
+	/** Once its usage limit is over (`[agents] resume_after_limit_message`). */
 	readonly limitResumeWords: () => string;
 	/** The item an Agent was started on (`ISSUE_LINK_KEY`) is at `url` now. */
 	readonly agentItemRenamed: (agentId: AgentId, url: string) => void;
-	/** 「閉じて開き直す」: the agent stopped as its row's Stop does. */
 	readonly closeAgent: CloseQuestions["closeAgent"];
-	/**
-	 * A stopped member's 「再試行」: what the agent's own failure notice's
-	 * does (`agentRetry`). Rejects with why it could not.
-	 */
 	readonly retryAgent: FailureAnswers["retryStopped"];
-	/**
-	 * The person's 「断る」 on a `credential_question`: that question of
-	 * DevHub's about a secret answered with their no, and only that one.
-	 * Answers whether it still stood.
-	 */
 	readonly declineCredentialQuestion: Credentials["refuse"];
-	/**
-	 * The person's answer to a `browser_handover`: agent `agentId`'s
-	 * `browser ask` made at `since` declined with their words, so the agent
-	 * goes on at once. Answers whether that ask was still waiting.
-	 */
 	readonly declineBrowserAsk: BrowserAgents["declineAsk"];
 	/**
-	 * Agent `agentId`'s question `request` (its CLI's question tool)
-	 * declined with `words` (`declineQuestions`, `model/conversationReadings.ts`).
-	 * Resolves whether that question was still open; rejects with why it
-	 * could not be declined.
+	 * `declineQuestions` (`model/conversationReadings.ts`). Resolves whether that
+	 * question was still open; rejects with why it could not be declined.
 	 */
 	readonly declineQuestion: (
 		agentId: AgentId,
 		request: RequestId,
 		words: string,
 	) => Promise<boolean>;
-	/** Agent `agentId`'s question `request` is being declined; undefined: no longer (`Agent.declining`). */
 	readonly declining: AppModel["declineAgentQuestion"];
 	/**
-	 * Agent `agentId`'s permission prompt `request` answered with the
-	 * person's choice, as the card in its conversation answers it.
-	 * Resolves whether that prompt was still open; rejects with why it
-	 * could not be answered.
+	 * With the person's choice, as the card in its conversation answers it.
+	 * Resolves whether that prompt was still open; rejects with why it could not
+	 * be answered.
 	 */
 	readonly answerPermission: (
 		agentId: AgentId,
@@ -516,132 +392,90 @@ export class OrchestratorService {
 	/** `[[orchestrator.timers]]`, and `orchestrator timer` for this session. */
 	readonly timers: OrchestratorTimers;
 	#timer: (() => void) | undefined;
-	/** The invariant's subjects and their time. */
 	readonly #invariant: InvariantWatch;
-	/** The agents the invariant was last read with. */
+	/** As the invariant was last read with them. */
 	#invariantAgents: readonly Agent[] = [];
-	/** Full, saving or off, and why saving when it was automatic. */
 	readonly #mode: OrchestratorModeControl;
-	/** Which agent is a task's, and what it does now (`members.ts`). */
 	readonly members: Members;
 
-	/** A member stopped, and when it goes on (`memberStops.ts`). */
 	readonly stops: MemberStops;
 
-	/** Words for a task's member (`memberWords.ts`). */
 	readonly memberWords: MemberWords;
 
-	/** A working member that waits where it should not (`waitChecks.ts`). */
 	readonly waitChecks: WaitChecks;
 
-	/** The leader's own sessions running something long (`leaderWaits.ts`). */
 	readonly leaderWaits: LeaderWaits;
-	/** The person's worded answers, judged for who reads them (`answerSifting.ts`). */
 	readonly sifting: AnswerSifting;
 
-	/** The leader's turns (`leaderTurns.ts`). */
 	readonly leaderTurns: LeaderTurns;
 
-	/** What is said about a task, and on which rung (`taskTelling.ts`). */
 	readonly telling: TaskTelling;
 
-	/** What is said to the leader about no task (`leaderLines.ts`). */
 	readonly lines: LeaderLines;
 
-	/** What a task's cards say, off the last reading of GitHub. */
 	readonly cards: TaskCards;
 
-	/** The members' own heads, read by git. */
 	readonly heads: CardHeads;
 
-	/** DevHub's own failures that stand now, on the アプリ内通知. */
 	readonly ownFailures: OwnFailures;
 
-	/** The rows of what was noticed, told, and is due. */
 	readonly ledger: Ledger;
 
-	/** Whether an act for a task may be tried now, and what a failed one leaves. */
 	readonly acts: TaskActs;
 
-	/** The cards read on demand, and those that cannot be read. */
 	readonly cardReads: CardReads;
 
-	/** The cards read again before a line that rests on them goes. */
 	readonly rereads: CardRereads;
 
-	/** A task's Issue entered into a workflow state, and its moves judged. */
 	readonly moves: WorkflowMoves;
 
-	/** The mode: full, saving or off, and what switches it. */
 	readonly modes: ModeSwitch;
 
-	/** The plan's dependencies and GitHub's "blocked by", one graph. */
 	readonly dependencies: DependencySync;
 
-	/** The state each task is in, and what holds it. */
 	readonly states: TaskStates;
 
-	/** The tasks nothing moves, since when, and for which cause. */
 	readonly stalls: StalledTasks;
 
-	/** The notices to the leader that hold for a task now. */
 	readonly notices: LeaderNotices;
 
-	/** What the leader remembers, and what is delivered to an agent with it (`leaderMemoryKeeper.ts`). */
 	readonly memory: LeaderMemory;
 	readonly #leaderRoom: LeaderRoom;
 
-	/** Whether the person talks to an agent themself (`directTalk.ts`). */
 	readonly directTalk: DirectTalk;
 
-	/** What the agents' CLIs wait on (`cliAsks.ts`). */
 	readonly cliAsks: CliAsks;
 
-	/** The named wrong turns chosen (`decoys.ts`). */
 	readonly decoys: Decoys;
 
-	/** The main leader's copy of the person's answers (`answerCopies.ts`). */
 	readonly answerCopies: AnswerCopies;
 
-	/** What is done to an escalation until it is answered (`escalations.ts`). */
 	readonly escalations: Escalations;
 
-	/** What is true now of what stands for it, and what of it is raised (`conditions.ts`). */
 	readonly conditions: Conditions;
 
-	/** Which escalation stands before the person now (`shownEscalations.ts`). */
 	readonly shownEscalations: ShownEscalations;
 
-	/** What reads an escalation before the leader or the person does (`screening.ts`). */
 	readonly screening: ScreeningRounds;
 
-	/** The answers to escalations (`answers.ts`). */
 	readonly answers: Answers;
 
-	/** The tasks as the plan has them. */
 	readonly tasks: TaskPlan;
 
-	/** The plan's review, and what stands late in the plan. */
 	readonly reviews: PlanReview;
 
-	/** The plan's gates: what each waits on, read and run. */
 	readonly gates: Gates;
 
-	/** The end of a task: its close or drop, and the cleanup that follows. */
 	readonly endings: TaskEndings;
 
-	/** The reports that something is wrong (困りごと). */
 	readonly troubles: Troubles;
 
-	/** The board as the pages get it. */
 	readonly board: BoardWire;
 
-	/** In which of its Workspaces the work is over. */
 	readonly doneWork: DoneWork;
 
-	/** What the service was handed, its timers held (`#held`). */
+	/** As handed, its timers held (`#held`). */
 	private readonly ports: OrchestratorServicePorts;
-	/** Every timer of the service's and its parts', for `dispose`. */
 	readonly #held: HeldTimers;
 
 	constructor(handed: OrchestratorServicePorts) {
@@ -703,6 +537,7 @@ export class OrchestratorService {
 				return at < 0 ? Number.MAX_SAFE_INTEGER : at;
 			},
 			log: ports.log,
+			markOf: (id) => this.#store().taskMark(id),
 			now: loop.now,
 			// A send's words are read back once the agent's facts reach where
 			// they were written: its status says the rest.
@@ -716,9 +551,9 @@ export class OrchestratorService {
 			lapsed: (id, label, waited) => {
 				this.memberWords.startLapsed(id, label, waited);
 			},
-			// A run started or ended: the board says it. The loop looks again
-			// on the change it made (an agent at work, a field cleared) — never
-			// at once on a run that failed, which would only fail again.
+			// The board says it. The loop looks again on the change it made (an agent at
+			// work, a field cleared) — never at once on a run that failed, which would
+			// only fail again.
 			changed: loop.publish,
 		});
 		this.members = new Members({
@@ -922,7 +757,7 @@ export class OrchestratorService {
 			acts: this.acts,
 			cardReads: this.cardReads,
 			overdueBlocks: (gate) =>
-				this.reviews.overdue.find((one) => one.id === gate)?.blocks,
+				this.reviews.overdue.find((one) => one.id === gate)?.blockedIds,
 			githubPolled: () => {
 				this.githubPolled();
 			},
@@ -1234,7 +1069,7 @@ export class OrchestratorService {
 		// writes.
 		ports.store.onChange(() => {
 			if (!this.#observing) this.#watchInvariant();
-			// The graph moved: the plan's next moment is armed again.
+			// The plan's next moment is armed again.
 			this.#schedule(this.#now());
 			this.board.publish();
 		});
@@ -1248,13 +1083,8 @@ export class OrchestratorService {
 		return this.ports.now();
 	}
 
-	/** Whether this computer's network is there: what fails without it is not counted, nor tried. */
 	readonly network: NetworkWatch;
 
-	/**
-	 * DevHub's version against the one the leader last started on. Init
-	 * asks for a review if that record is missing or the version changed.
-	 */
 	#upgraded(): DevHubVersionChange | undefined {
 		const to = this.ports.devhubVersion();
 		const from = this.#store().devhubVersion;
@@ -1270,10 +1100,8 @@ export class OrchestratorService {
 
 	/**
 	 * The network is back, or the machine woke with one (docs/orchestrator.md,
-	 * "The network away"): the time it was gone counts for nothing, and what
-	 * waited for it is tried now — every act of a task's that failed
-	 * (`TaskActs.#ableSince`), a leader turn that broke off, a member it stopped
-	 * (`MemberStops.kinds`), a card not read — by the observation that finds it back.
+	 * "The network away"): what waited for it is tried by the observation that
+	 * finds it back.
 	 */
 	#networkBack(now: number): void {
 		this.acts.networkBack(now);
@@ -1313,22 +1141,33 @@ export class OrchestratorService {
 		}
 	}
 
-	/** Whether task `id` was one, done or dropped and gone now. */
+	/** Done or dropped, and gone now. */
 	taskFinished(id: TaskId): boolean {
-		return this.#store().wasClosed({ kind: "task", id });
+		return this.#store().task(id) === undefined;
 	}
 
-	/** The closed one `ref` names (`TaskStore.closed`). */
-	closed(ref: Numbered): Closed | undefined {
-		return this.#store().closed(ref);
+	closed<K extends Closed["kind"]>(
+		ref: Extract<KeptRef, { kind: K }>,
+	): Extract<Closed, { kind: K }> | undefined {
+		return this.#store().closed<K>(ref);
+	}
+
+	get marks(): Marks {
+		return this.#store();
+	}
+
+	task(id: TaskId): Task | undefined {
+		return this.#store().task(id);
+	}
+
+	/** By its number. */
+	closedCalled(label: KeptLabel): Closed | undefined {
+		return this.#store().closedCalled(label);
 	}
 
 	/**
-	 * How many entries each of the service's keyed structures holds (by
-	 * task, agent, escalation, card or condition): a closed task, a gone
-	 * agent, an escalation the store no longer keeps hold nothing
-	 * (`#release`), so these stay bounded by the open work however much is
-	 * finished. Read by the growth test.
+	 * Of each of the service's keyed structures: bounded by the open work however
+	 * much is finished (`#release`). Read by the growth test.
 	 */
 	retainedCounts(): Readonly<Record<string, number>> {
 		return {
@@ -1349,25 +1188,22 @@ export class OrchestratorService {
 		};
 	}
 
-	// --- live state ------------------------------------------------------------
-
-	/** From now on it observes, and acts on what it sees: a step of the start. */
+	/** A step of the start: from now on it observes, and acts on what it sees. */
 	begin(): void {
 		this.#begun = true;
 	}
 	#begun = false;
 
 	/**
-	 * `agentId` leads from here, told it has started (`prompt` with it).
-	 * Starting a leader is asking it to work: off (as at launch) turns on, as
-	 * full; a mode already on is kept.
+	 * Told it has started (`prompt` with it). Starting a leader is asking it to
+	 * work: off (as at launch) turns on, as full; a mode already on is kept.
 	 */
 	startLeading(agentId: AgentId, prompt: string | undefined): void {
 		if (this.modes.mode === "off") this.modes.setMode("full");
 		this.leaderTurns.assign(agentId, prompt);
 	}
 
-	/** A new projection, once it has begun: called on every snapshot; cheap, and idempotent. */
+	/** Called on every snapshot; cheap, and idempotent. */
 	observe(): void {
 		if (!this.#begun) return;
 		// One pass at a time: none runs inside another (nothing calls it
@@ -1378,9 +1214,9 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * `act`, done at the head of a projection: the board says it only with
-	 * what the projection makes of it. Within one already: a part of it. With
-	 * none to run (not begun, or DevHub quitting): the act alone.
+	 * `act`, done at the head of a projection: the board says it only with what
+	 * the projection makes of it. Within one already: a part of it. With none to
+	 * run (not begun, or DevHub quitting): the act alone.
 	 */
 	#inPass<T>(act: () => T): T {
 		if (this.#observing || !this.#begun) return act();
@@ -1399,7 +1235,7 @@ export class OrchestratorService {
 		return done;
 	}
 
-	/** A projection running (`observe`): what it publishes waits for its end. */
+	/** What it publishes meanwhile waits for its end. */
 	#observing = false;
 
 	#observe(): void {
@@ -1430,12 +1266,10 @@ export class OrchestratorService {
 		// held is shown: never shown while false.
 		this.shownEscalations.closeGone(agents, now);
 		this.shownEscalations.promoteDrafts(agents, now);
-		// What an agent raised is read by the screener on its way up.
 		this.screening.runScreeners();
 		this.sifting.run();
 		// An orchestrator restored with DevHub picks up the requests kept.
 		this.leaderTurns.releaseRequests();
-		// And the answers' copies the main leader is still owed.
 		this.answerCopies.sendOwedCopies();
 		this.#watchInvariant();
 		this.cards.resolveAmbiguousWorkflows();
@@ -1463,21 +1297,13 @@ export class OrchestratorService {
 		this.lines.sayOneOffs();
 	}
 
-	// --- the loop (`docs/orchestrator.md`, "The loop") ----------------------
-
-	/** `run_background` for members' runs (`runBackground.ts`). */
 	readonly #memberRuns: MemberRuns;
 
 	/**
-	 * One pass of the loop (`docs/orchestrator.md`, "The loop"): what the
-	 * members' CLIs ask and where they stopped is taken in, each task's
-	 * workflow reading applied, what fell to the leader given back to it, and
-	 * what holds of each task now recorded (`#record`). Then every open task, in
-	 * the plan order, is decided on as it stands at the one moment read after
-	 * that (`TaskStates.moment`): what is done on one is what the next pass
-	 * reads of another.
-	 * Idempotent: everything it starts makes the task `is_working()`, or
-	 * clears the field it acted on.
+	 * One pass of the loop (`docs/orchestrator.md`, "The loop"). Every open task,
+	 * in the plan order, is decided on as it stands at the one moment read after
+	 * what the members did, the readings and what holds are recorded: what is done
+	 * on one is what the next pass reads of another. Idempotent.
 	 */
 	#pass(roster: readonly Agent[]): void {
 		const agents = this.#observeMembers(roster);
@@ -1497,16 +1323,15 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * One task in the pass, as `now` has it: what waits too long put before the
-	 * person, then what the loop decides on it (`loopStep`) carried out — what
-	 * is about to be told only once GitHub was read again for it.
+	 * What waits too long is put before the person, then what the loop decides
+	 * (`loopStep`) carried out — what is about to be told only once GitHub was
+	 * read again for it.
 	 */
 	#passTask(moment: TaskMoment, now: OpenTasks): void {
 		const { id } = moment.task;
 		const told = this.stalls.step(moment);
-		// Ended — its close or drop decided and not held at leftovers: nothing
-		// moves it, nothing goes to its member. A tracking task holds its
-		// escalation and nothing else, and closes with it
+		// Ended and not held at leftovers: nothing moves it, nothing goes to its
+		// member. A tracking task closes with its escalation
 		// (`TaskEndings.closeTracking`). Without a network nothing is told nor
 		// raised: what stands is told once that is back.
 		if (told || isEnding(moment) || moment.task.tracking === true || now.away)
@@ -1527,9 +1352,8 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * What holds of each open task now, recorded before the pass decides on any
-	 * of them: its notices, the mutes that ended with their condition, the
-	 * failures of acts it needs no more.
+	 * Before the pass decides on any of them: its notices, the mutes that ended
+	 * with their condition, the failures of acts it needs no more.
 	 */
 	#record(agents: readonly Agent[]): void {
 		const found = this.states.moment(agents);
@@ -1558,14 +1382,12 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * What the members' CLIs ask and where they stopped, taken in: the agents
-	 * as the pass reads them. What they wait on raised first, so the pass sees its task
-	 * 回答待ち; a member resumed at its reset is at work for it, never nagged as
-	 * nobody moving.
+	 * What they wait on is raised first, so the pass sees its task 回答待ち; a
+	 * member resumed at its reset is at work for it, never nagged as nobody
+	 * moving.
 	 */
 	#observeMembers(agents: readonly Agent[]): readonly Agent[] {
-		// An orchestrated agent's question declined first: the pass tells
-		// nobody of it.
+		// Declined first: the pass tells nobody of it.
 		this.cliAsks.declineQuestions(agents);
 		this.#release(agents);
 		const leader = this.#store().orchestratorAgentId;
@@ -1578,9 +1400,8 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * Each task's workflow reading applied (an approval used or consumed; no
-	 * escalation is withdrawn by it) before the pass's moment is read, which
-	 * shows it.
+	 * Before the pass's moment is read, which shows it; no escalation is withdrawn
+	 * by it.
 	 */
 	#applyReadings(): void {
 		const store = this.#store();
@@ -1594,9 +1415,8 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * What falls to the leader again: what a failed turn of it carried, due on
-	 * that rung once more (the mode holding the task, on the turn-on), and the
-	 * person's words nobody else takes.
+	 * What a failed turn of it carried, due on that rung once more (the mode
+	 * holding the task, on the turn-on), and the person's words nobody else takes.
 	 */
 	#giveLeaderAgain(agents: readonly Agent[]): void {
 		for (const task of this.#store().tasks()) {
@@ -1607,58 +1427,49 @@ export class OrchestratorService {
 		}
 	}
 
-	/** DevHub's observations recorded, and what became of the words on their way to members. */
 	#observeWords(agents: readonly Agent[]): void {
 		this.ledger.recordEvents();
 		this.memberWords.interruptsOver(agents);
 		this.memberWords.takeBackStale();
 	}
 
-	/** What is kept of a task from pass to pass goes with it. */
 	#keepOpenTasks(): void {
-		const store = this.#store();
-		const open = (id: TaskId) => store.task(id) !== undefined;
-		this.rereads.keepTasks(open);
-		this.stalls.keep(open);
+		this.rereads.keepTasks(this.#isOpen);
+		this.stalls.keep(this.#isOpen);
 	}
 
+	readonly #isOpen = (id: TaskId): boolean =>
+		this.#store().task(id) !== undefined;
+
 	/**
-	 * What finished work held, let go (docs/orchestrator.md, "Completion":
-	 * a done task holds nothing): every keyed structure keeps only what is
-	 * still there — a task still open, an agent still listed, an escalation
-	 * the store still keeps, a card a link check still waits on, a refusal
-	 * not yet over. Level: read each pass, whatever closed it (done, dropped,
-	 * closed on GitHub). The structures rebuilt on every reading (`PlanReview.#stale`,
-	 * `PlanReview.#behind`, the workflow choices) and those that end with their own
-	 * work (a start, a run, a cleanup) need nothing here.
+	 * What finished work held, let go (docs/orchestrator.md, "Completion": a done
+	 * task holds nothing): every keyed structure keeps only what is still there.
+	 * Level: read each pass, whatever closed it. The structures rebuilt on every
+	 * reading (`PlanReview.#stale`, `PlanReview.#behind`, the workflow choices)
+	 * and those that end with their own work (a start, a run, a cleanup) need
+	 * nothing here.
 	 */
 	#release(agents: readonly Agent[]): void {
 		const store = this.#store();
-		const open = (id: TaskId) => store.task(id) !== undefined;
 		const listed = new Set(agents.map((one) => one.id));
-		this.heads.keep(open);
+		this.heads.keep(this.#isOpen);
 		this.stops.release(listed);
-		this.leaderTurns.keep(open);
-		// A pull request read on demand is remembered while an open task
-		// holds it (`CardReads.#readUnreadPulls`).
+		this.leaderTurns.keep(this.#isOpen);
 		const holding = new Set(store.tasks().flatMap((task) => pullKeysOf(task)));
 		this.cardReads.keepPulls(holding);
 		const now = this.#now();
 		this.dependencies.forgetRefused(now);
-		// On disk, the same: the folders of what is still there. Read again
-		// only when what is there changed (a task closed, an escalation let
-		// go), and once at the first pass, which lets go of what an earlier
-		// run left.
+		// On disk, the same. Read again only when what is there changed, and once at
+		// the first pass, which lets go of what an earlier run left.
 		const held = store.foldersHeld();
 		if (held.key === this.#foldersHeld) return;
 		this.#foldersHeld = held.key;
 		this.ports.releaseFolders(held.holds);
 	}
 
-	/** What the folders were last released against (`#release`). */
+	/** What the folders were last released against. */
 	#foldersHeld: string | undefined;
 
-	/** One of the loop's actions for `moment`'s task, carried out. */
 	#act(
 		action: LoopAction,
 		moment: TaskMoment,
@@ -1688,7 +1499,7 @@ export class OrchestratorService {
 					action.via,
 					"instruction",
 					{
-						text: instructionMessage(words, task.id, {
+						text: instructionMessage(words, task.number, {
 							ephemeral: task.ephemeral === true,
 							kind: live.get(member.agentId)?.profile.kind,
 						}),
@@ -1713,12 +1524,9 @@ export class OrchestratorService {
 				this.cliAsks.askQuestion(task);
 				return;
 			case "answer": {
-				// The oldest first; the next goes once the leader took it.
-				// The oldest no leader turn carries: consumed when that turn
-				// is over (`LeaderTurns.#turnOver`), never here.
-				const answer = this.answers
-					.answersDue(task)
-					.find((one) => one.sifting !== true);
+				// The oldest no leader turn carries: consumed when that turn is over
+				// (`LeaderTurns.#turnOver`), never here.
+				const answer = leadersAnswer(this.answers.answersDue(task));
 				if (answer === undefined) return;
 				this.events.turn(
 					answeredEvent(task, answer, this.members.agentNames()),
@@ -1728,12 +1536,9 @@ export class OrchestratorService {
 		}
 	}
 
-	// --- the invariant -----------------------------------------------------------
-
 	/**
-	 * Read the invariant now, and say what has come of it. One reading at a
-	 * time: what it writes does not read it again inside itself (the
-	 * store's listener); the next pass reads that (`#schedule`).
+	 * One reading at a time: what it writes does not read it again inside itself
+	 * (the store's listener); the next pass reads that (`#schedule`).
 	 */
 	#watchInvariant(): void {
 		if (this.#readingInvariant) return;
@@ -1745,7 +1550,6 @@ export class OrchestratorService {
 		}
 	}
 
-	/** A reading of the invariant running (`#watchInvariant`). */
 	#readingInvariant = false;
 
 	#readInvariant(): void {
@@ -1755,7 +1559,7 @@ export class OrchestratorService {
 		// yet, it is not read until the start ends.
 		const agents = this.ports.agents();
 		const starting = this.members.startingAgents(agents);
-		// The contacts of the open escalations: `agent.untasked` is exempt.
+		// `agent.untasked` is exempt.
 		const contacts = new Set(
 			this.#store()
 				.escalations()
@@ -1772,10 +1576,9 @@ export class OrchestratorService {
 		this.endings.closeTracking();
 		this.endings.dropByWorkflow();
 		const now = this.#now();
-		// The gates first, by this same reading: what the plan needs is read
-		// off what they are now, so one just met or taken off is not said as
-		// due, nor the task behind it as waiting. Before GitHub's first
-		// complete pass (`TaskCards.ready`) their time and commands are watched, no card.
+		// The gates first, by this same reading: one just met or taken off is not
+		// said as due, nor the task behind it as waiting. Before the cards are ready
+		// their time and commands are watched, no card.
 		this.gates.keepGatesConsistent(this.cards.ready());
 		this.gates.watchGates(now);
 		const plan = this.tasks.plan();
@@ -1793,18 +1596,14 @@ export class OrchestratorService {
 			plan,
 			planNeeds,
 			starting,
-			// An agent of it at work, or a member's run on it (`is_working()`).
 			working: (id) => busy.has(id) || this.#memberRuns.working(id),
 			entering: (id) => this.moves.entering(id),
 		});
 		this.#invariant.observe(reading);
-		// Linked cards the passes have not read are read now, on demand, as
-		// an operation reads them; only a read that failed is raised
-		// (`githubItems` `due`).
+		// Read now, as an operation reads them; only a read that failed is raised.
 		if (source.due !== undefined) this.cardReads.readDue(source.due);
 		this.cardReads.observeUnreadable(source.due);
 		this.lines.noticeSharedIssues();
-		// Nothing from cards before GitHub's first complete pass (`TaskCards.ready`).
 		if (!this.cards.ready()) {
 			this.reviews.noneStale();
 			return;
@@ -1815,10 +1614,8 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * A GitHub poll was read (`GitHubSourcePorts.polled`): the invariant read
-	 * again, then the plan's dependencies and GitHub's blocked-by brought
-	 * together (`DependencySync.sync`) — on a reading, never on a store change,
-	 * so what the sync writes does not set it off again.
+	 * The invariant read again, then the plan's dependencies synced
+	 * (`DependencySync.sync`).
 	 */
 	githubPolled(): void {
 		// First, so the reading below finds every card under the name it has.
@@ -1838,11 +1635,10 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * The one timer of the passes: armed for the earliest moment any part
-	 * says it is next due at (`DuePart`), or the periodic sweep, whichever
-	 * comes first — so for never longer than a sweep, however far a part's
-	 * moment is. Armed again on every projection and every change of the
-	 * store, so none has to be told of. A moment already past is this pass's.
+	 * The one timer of the passes: armed for the earliest moment any part says
+	 * (`DuePart`), or the periodic sweep, whichever comes first — so for never
+	 * longer than a sweep, however far a part's moment is. A moment already past
+	 * is this pass's.
 	 */
 	#schedule(now: number): void {
 		this.#timer?.();
@@ -1865,7 +1661,7 @@ export class OrchestratorService {
 		});
 	}
 
-	/** The tasks' change still waiting to be written, written now: the person's act, DevHub quitting. */
+	/** At once: the person's act, DevHub quitting. */
 	flushStore(): void {
 		this.#store().writeNow();
 	}
@@ -1886,13 +1682,12 @@ export class OrchestratorService {
 }
 
 /**
- * The words for a member, in one message: the person's after their
- * prefix, the leader's as the leader's (`leaderTo`), DevHub's as its notice
- * (`systemNotice`: after 「システム: 」).
+ * In one message: the person's after their prefix, the leader's as the
+ * leader's, DevHub's as its notice.
  */
 function instructionMessage(
 	words: readonly Pick<TaskWords, "from" | "text" | "pictures">[],
-	task: TaskId,
+	task: TaskNumber,
 	member: Parameters<typeof leaderTo>[0],
 ): string {
 	return words

@@ -1,6 +1,6 @@
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { sameJson } from "../../model/jsonValue.js";
-import type { AgentId } from "../../model/ids.js";
+import type { AgentId, TaskId } from "../../model/ids.js";
 import {
 	limitRows,
 	movedQuietly,
@@ -10,21 +10,6 @@ import {
 	lastRungFailed,
 	mutedStands,
 	rowsOfKind,
-} from "../../model/row.js";
-import type { Reason } from "../../model/refusal.js";
-import { raisedRef } from "../../model/raised.js";
-import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
-import {
-	type Condition,
-	agentCondition,
-	taskCondition,
-	type RowKind,
-	sameCondition,
-	isAmong,
-	type MarksOf,
-} from "../../model/condition.js";
-import type { Task } from "../../model/tasks.js";
-import {
 	ROW_RULES,
 	told,
 	type Addressee,
@@ -42,6 +27,18 @@ import {
 	startFailedText,
 	lastLimit,
 } from "../../model/row.js";
+import type { Reason } from "../../model/refusal.js";
+import { taskMark } from "../../model/orchestrationNumbers.js";
+import {
+	type Condition,
+	agentCondition,
+	taskCondition,
+	type RowKind,
+	sameCondition,
+	isAmong,
+	type MarksOf,
+} from "../../model/condition.js";
+import type { Task } from "../../model/tasks.js";
 import {
 	taskSubject,
 	sameSubject,
@@ -54,19 +51,24 @@ import { InvariantWatch } from "./invariantWatch.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { TaskTelling } from "./taskTelling.js";
 
-/** What a task's leader is told once, the time it happened its marks. */
+/** Its marks are the time it happened. */
 type TaskOneOff = "direct_talk" | "report_withdrawn" | "card_held";
 
 export interface LedgerPorts extends Pick<OrchestratorLoop, "now" | "observe"> {
-	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "log">;
 	readonly store: Pick<
 		TaskStore,
-		"escalations" | "rows" | "setRows" | "tasks" | "troubles" | "unmute"
+		| "taskMark"
+		| "raisedMark"
+		| "escalations"
+		| "rows"
+		| "setRows"
+		| "tasks"
+		| "troubles"
+		| "unmute"
 	>;
 	readonly invariant: InvariantWatch;
 	readonly telling: Pick<TaskTelling, "leaderDue">;
-	/** Whether an open Agent holds the open task (`holderOpen`). */
 	readonly held: (id: TaskId) => boolean;
 }
 
@@ -77,40 +79,34 @@ export interface LedgerPorts extends Pick<OrchestratorLoop, "now" | "observe"> {
 export class Ledger {
 	constructor(private readonly ports: LedgerPorts) {}
 
-	/**
-	 * A one-off notice on task `id` (`direct_talk`): given to
-	 * the leader once, at the loop's next pass.
-	 */
+	/** Given to the leader once, at the loop's next pass. */
 	noticeOnce(id: TaskId, kind: TaskOneOff, text: string): void {
 		this.recordOnce(id, kind, text);
 		this.ports.observe();
 	}
 
-	/** `noticeOnce`'s row, written: from within a pass, which says it. */
+	/** From within a pass, which says it. */
 	recordOnce(id: TaskId, kind: TaskOneOff, text: string): void {
 		const at = this.ports.now();
 		this.#setTaskRows(id, undefined, (rows) => [
 			...rows.filter((one) => !(one.kind === kind && !told(one))),
 			{ ...taskCondition(kind, id, at), text, at },
 		]);
-		this.ports.host.log(`[notice] ${taskMark(id)}: ${kind} recorded`);
+		this.ports.host.log(
+			`[notice] ${this.ports.store.taskMark(id)}: ${kind} recorded`,
+		);
 	}
 
-	/**
-	 * Task `task`'s notices after this pass (`noticesNow`), written when they
-	 * changed: each condition holding now, with its count when its marks are
-	 * the same.
-	 */
+	/** Task `task`'s notices after this pass, written when they changed. */
 	recordNotices(
 		task: Task,
 		holding: readonly Finding[],
-		/** The kinds whose rule cannot read now (`notReadKinds`): their rows kept. */
 		notRead: ReadonlySet<RowKind>,
 	): readonly Row[] {
 		const before = this.taskRows(task.id);
-		// A row is cleared only when its rule read the condition false: one
-		// it cannot read now (a question at a launch, before the sessions are
-		// read) keeps its number and count (as a prompt keeps standing: `CliAsks.kinds`), and what it found of that kind is not taken: a reading it
+		// A row is cleared only when its rule read the condition false: one it cannot
+		// read now (a question at a launch, before the sessions are read) keeps its
+		// number and count, and what it found of that kind is not taken: a reading it
 		// cannot trust is neither a new condition nor the old one gone.
 		const next = rowsNow(
 			before,
@@ -123,15 +119,14 @@ export class Ledger {
 		return next;
 	}
 
-	/** Task `id`'s events for its member not told yet: they wait for a member. */
+	/** Not told yet. */
 	forMember(id: TaskId): readonly Row[] {
 		return rowsOf(this.ports.store.rows(), id).filter(waitsForMember);
 	}
 
 	/**
-	 * Task `id`'s rows of the ledger that `writer` writes (`KindRule.writer`);
-	 * absent: the service's own reading of the task (`recordNotices`, and the
-	 * one-offs and duties its rules record).
+	 * Those `writer` writes (`KindRule.writer`); absent: the service's own reading
+	 * of the task.
 	 */
 	taskRows(id: TaskId, writer?: KindRule["writer"]): readonly Row[] {
 		return rowsOf(this.ports.store.rows(), id).filter(
@@ -140,11 +135,10 @@ export class Ledger {
 	}
 
 	/**
-	 * A start of task `id` failed (`verb`): its `start_failed` row, counting how
-	 * many in a row, its rungs kept. An agent bound takes it off
-	 * (`TaskStore.bind`), and, where nobody held the task as it failed, an
-	 * Agent that holds it since (`startAnswered`): beside a member, it was
-	 * another's start.
+	 * Counts how many in a row, its rungs kept. An agent bound takes it off
+	 * (`TaskStore.bind`), and, where nobody held the task as it failed, an Agent
+	 * that holds it since (`startAnswered`): beside a member, it was another's
+	 * start.
 	 */
 	startFailed(id: TaskId, verb: string, reason: Reason): void {
 		this.#setRow(taskSubject(id), "start_failed", (was) => ({
@@ -159,7 +153,7 @@ export class Ledger {
 		}));
 	}
 
-	/** An open Agent holds task `id`: a start that failed with nobody there is over. */
+	/** A start that failed with nobody there is over. */
 	startAnswered(id: TaskId): void {
 		this.#setRow(taskSubject(id), "start_failed", (was) =>
 			was?.marks === "beside a member" ? was : undefined,
@@ -167,26 +161,21 @@ export class Ledger {
 	}
 
 	/**
-	 * The work that held task `id`'s cleanup was read gone: its
-	 * `cleanup_leftovers` is over. The task is ended by that, and an ended
-	 * task's pass writes no notices, so it is taken off here: work left there
-	 * again before the cleanup has run is told from the first rung.
+	 * An ended task's pass writes no notices, so it is taken off here: work left
+	 * there again before the cleanup has run is told from the first rung.
 	 */
 	leftoversGone(id: TaskId): void {
 		this.#setRow(taskSubject(id), "cleanup_leftovers", () => undefined);
 	}
 
-	/** The stops of task `id`'s members at a usage limit (`usage_limit`), one row each: since `at`, until `until`. */
 	limits(id: TaskId): readonly LimitRow[] {
 		return limitRows(rowsOf(this.ports.store.rows(), id));
 	}
 
-	/** Of task `id`'s `limits`, the one that ends last: what the task waits on. One with no reset known ends after any that has one. */
 	limitOf(id: TaskId): LimitRow | undefined {
 		return lastLimit(this.limits(id));
 	}
 
-	/** Task `id`'s `limits`, as `change` makes them. */
 	setLimits(
 		id: TaskId,
 		change: (rows: readonly LimitRow[]) => readonly Row[],
@@ -197,7 +186,7 @@ export class Ledger {
 		);
 	}
 
-	/** The one row of `kind` about `subject`, as `change` makes it; undefined: gone. */
+	/** Undefined: gone. */
 	#setRow(
 		subject: Subject,
 		kind: RowKind,
@@ -212,7 +201,6 @@ export class Ledger {
 		);
 	}
 
-	/** Task `id`'s rows that `writer` writes, replaced by what `change` makes of them. */
 	#setTaskRows(
 		id: TaskId,
 		writer: KindRule["writer"],
@@ -224,16 +212,15 @@ export class Ledger {
 		);
 	}
 
-	/** The ledger's rows of `kind`, about whatever subject. */
+	/** About whatever subject. */
 	rows<K extends RowKind>(kind: K): readonly Row<K>[] {
 		return rowsOfKind(this.ports.store.rows(), kind);
 	}
 
 	/**
-	 * Rule `kind`'s rows once it found `holding` and could not read
-	 * `notRead` (`rowsNow`: those stand as they are); those due now of
-	 * what it read are returned, for the caller to say (`LeaderLines.say`): under
-	 * their limit. Nothing waits to go anywhere else.
+	 * Rule `kind`'s rows once it found `holding` and could not read `notRead`.
+	 * Those due now of what it read are returned, for the caller to say: nothing
+	 * waits to go anywhere else.
 	 */
 	reconcile<K extends RowKind>(
 		kind: K,
@@ -256,7 +243,6 @@ export class Ledger {
 		);
 	}
 
-	/** The ledger's rows of `kind`, replaced by what `change` makes of them. */
 	setRows(
 		kind: RowKind,
 		change: (rows: readonly Row[]) => readonly Row[],
@@ -265,13 +251,11 @@ export class Ledger {
 	}
 
 	/**
-	 * Task `task`'s mutes (`Task.suppressed`) whose condition is read false:
-	 * no row of the ledger stands under it any more — over, so the event,
-	 * holding again, is told again (docs/orchestrator.md, "Muting an
-	 * event"). A `suppress_event` still waiting whose event stands no more
-	 * is withdrawn: there is nothing left to mute. A row kept while its
-	 * source was not read still stands, so an unread source ends nothing.
-	 * Logged.
+	 * Task `task`'s mutes whose condition is read false are over
+	 * (docs/orchestrator.md, "Muting an event"). A `suppress_event` still waiting
+	 * whose event stands no more is withdrawn: there is nothing left to mute. A
+	 * row kept while its source was not read still stands, so an unread source
+	 * ends nothing.
 	 */
 	endMutes(task: Task): void {
 		const store = this.ports.store;
@@ -282,11 +266,14 @@ export class Ledger {
 		store.unmute(task.id, (one) => ended.includes(one));
 		for (const one of ended)
 			this.ports.host.log(
-				`[suppress] ${taskMark(task.id)}: the mute of ${one.event}${one.subject === "" ? "" : ` on ${one.subject}`} is over: its condition was read false (muted by ${raisedRef(one.by)})`,
+				`[suppress] ${taskMark(task.number)}: the mute of ${one.event}${one.subject === "" ? "" : ` on ${one.subject}`} is over: its condition was read false (muted by ${store.raisedMark(one.by)})`,
 			);
 	}
 
-	/** The row of each of `given` told on rung `to` now, saying its text, to `by`; by a turn that `failed`, told to nobody. */
+	/**
+	 * Told on rung `to` now, saying its text, to `by`; by a turn that `failed`,
+	 * told to nobody.
+	 */
 	markTold(
 		given: readonly Finding[],
 		to: Addressee,
@@ -304,8 +291,8 @@ export class Ledger {
 	}
 
 	/**
-	 * What task `id`'s member was told since `since` never reached it (its
-	 * start was let go): that rung taken off, told again later.
+	 * What task `id`'s member was told since `since` never reached it (its start
+	 * was let go): told again later.
 	 */
 	notReached(id: TaskId, since: number): void {
 		this.ports.store.setRows(
@@ -320,9 +307,8 @@ export class Ledger {
 	}
 
 	/**
-	 * The ladder of event `condition` started again: read again at
-	 * quiescence and, still holding, told from its first responder, as a new
-	 * event; gone, nothing.
+	 * Read again at quiescence and, still holding, told from its first responder,
+	 * as a new event.
 	 */
 	ladderAgain(condition: Condition): void {
 		this.ports.store.setRows(
@@ -331,7 +317,7 @@ export class Ledger {
 		);
 	}
 
-	/** The wait it must not make that agent `agentId` was told of (`waitFound`), until it is over. */
+	/** Until it is over. */
 	waitTold(agentId: AgentId): Row<"illegal_wait"> | undefined {
 		return this.rows("illegal_wait").find(
 			({ subject }) => subject.kind === "agent" && subject.id === agentId,
@@ -339,12 +325,10 @@ export class Ledger {
 	}
 
 	/**
-	 * Member `agentId` found waiting as it must not:
-	 * told so once (`tell`), and each time it is found so again DevHub's
-	 * 困りごと says how (`report`; one open at a time). Its work is never
-	 * stopped for it. How a wait is seen, and when it is looked at again, is
-	 * the watch's (`WaitChecks`); that it was told is
-	 * the `illegal_wait` row here, so a restart tells nobody twice. The row's
+	 * Told so once (`tell`), and each time it is found so again DevHub's 困りごと
+	 * says how (`report`; one open at a time). Its work is never stopped for it.
+	 * How a wait is seen, and when it is looked at again, is `WaitChecks`'s; that
+	 * it was told is the row here, so a restart tells nobody twice. The row's
 	 * `count` is how often it was found.
 	 */
 	waitFound(
@@ -353,7 +337,6 @@ export class Ledger {
 			/** The digest of the agent's last words and calls. */
 			readonly marks: string;
 			readonly text: string;
-			/** Since when it waits. */
 			readonly since: number;
 		},
 		act: { readonly tell: () => void; readonly report: () => void },
@@ -374,7 +357,7 @@ export class Ledger {
 		else act.report();
 	}
 
-	/** Agent `agentId` no longer waits as it must not: found so again, it is told afresh. */
+	/** Found so again, it is told afresh. */
 	waitOver(agentId: AgentId): void {
 		this.#setRow(
 			{ kind: "agent", id: agentId },
@@ -383,7 +366,7 @@ export class Ledger {
 		);
 	}
 
-	/** A one-off for the main leader about no task (`withOneOffs`): a row, until it is said. */
+	/** Kept until it is said. */
 	addOneOff<K extends OneOffKind>(kind: K, each: readonly MarksOf[K][]): void {
 		this.setRows(kind, (rows) =>
 			withOneOffs(rows, kind, each, this.ports.now()),
@@ -391,21 +374,20 @@ export class Ledger {
 	}
 
 	/**
-	 * Whether an escalation stands for `condition` now: raised already, and
-	 * not raised twice (`TaskStore.raiseByDevhub` refuses a second). Not a
-	 * hold: what else is told about its subject is the judgment's (`judge`).
+	 * Raised already, and not raised twice. Not a hold: what else is told about
+	 * its subject is the judgment's (`judge`).
 	 */
 	raisedAlready(condition: Condition): boolean {
 		const { store } = this.ports;
 		return raisedFor(condition, store.escalations(), store.troubles());
 	}
 
-	/** Task `id`'s rows whose last rung is a leader turn that failed: told by nobody since. */
+	/** Told by nobody since. */
 	failedRungs(id: TaskId): readonly Row[] {
 		return rowsOf(this.ports.store.rows(), id).filter(lastRungFailed);
 	}
 
-	/** The rungs a failed leader turn left on the rows of `conditions` taken off: told on that rung again. */
+	/** Told on that rung again. */
 	tellAgain(conditions: readonly Condition[]): void {
 		this.ports.store.setRows(
 			(one) => isAmong(conditions, one),
@@ -414,18 +396,10 @@ export class Ledger {
 	}
 
 	/**
-	 * DevHub's observations about each open task
-	 * (`InvariantReading.observations`), recorded as its rows to its member
-	 * (`rowsNow`): one not there yet, or a count past the highest
-	 * recorded (more unresolved threads), waits for the member; one whose
-	 * condition is gone is dropped, delivered or not. One that is quiet
-	 * (DevHub's side or the person — the viewer — wrote it), or a card's comments first read (a
-	 * baseline, not news), is recorded as said. One it could not read now
-	 * (`TaskObservations.notRead`: a card not read — none before GitHub's
-	 * first complete reading —, a pull request's details or REST's signals
-	 * not read yet) stands as it is. Recorded in every mode: off, and a
-	 * terminal bound, stop only the telling (`judge`), never the observing,
-	 * so the turn-on finds them standing.
+	 * DevHub's observations about each open task, recorded as its rows to its
+	 * member: one whose condition is gone is dropped, delivered or not; a quiet
+	 * one is recorded as said (`movedQuietly`); one it could not read now stands
+	 * as it is. In every mode (`docs/orchestrator.md`, "The ledger").
 	 */
 	recordEvents(): void {
 		const observations = this.ports.invariant.reading.observations;

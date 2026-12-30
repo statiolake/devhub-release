@@ -5,13 +5,9 @@
 import type { ExtensionState, ExtensionStatus } from "./extensions/status.js";
 import { languageOf } from "./extensions/manifest.js";
 
-/** A press that mends how an extension stands. */
 export type ExtensionNeed = "install" | "allow";
 
-/**
- * What an extension in this state needs before it can run as the settings
- * have it, which is a press of the person's; undefined: no press here helps.
- */
+/** Undefined: no press here helps. */
 export function extensionNeeds(
   state: ExtensionState,
 ): ExtensionNeed | undefined {
@@ -35,7 +31,6 @@ const NOT_INSTALLED = "未インストール";
 
 const DAMAGED = "破損";
 
-/** What installing `version` over what `row` says is there does to it. */
 export function extensionInstallWords(
   version: string,
   row: Pick<ExtensionStatus, "state" | "installedTag"> | undefined,
@@ -46,16 +41,13 @@ export function extensionInstallWords(
     : `${version} に更新`;
 }
 
-/** The button that allows a version what it asks. */
 export const allowWords = (version: string): string => `${version} を許可`;
 
 /**
- * How a declared, enabled extension does not match what is installed, or
- * `undefined` when it matches: not installed, installed at another tag,
- * damaged, or installed and not allowed. `chip` says what is wrong, `action`
- * what the press that mends it (`needs`) does. What DevHub's start checks
- * (`ExtensionService.mismatched`), what Settings ▸ Extensions lists first,
- * and what its Install / update all mends, one press for them all.
+ * `undefined` when it matches. `chip` says what is wrong, `action` what the
+ * press that mends it (`needs`) does. What DevHub's start checks
+ * (`ExtensionService.mismatched`), what Settings ▸ Extensions lists first, and
+ * what its Install / update all mends, one press for them all.
  */
 export function extensionMismatch(row: ExtensionStatus):
   | {
@@ -81,7 +73,7 @@ export function extensionMismatch(row: ExtensionStatus):
   };
 }
 
-/** When an installed, allowed extension starts: its manifest's `activation`. */
+/** An installed, allowed one: its manifest's `activation`. */
 function startWords(activation: readonly string[] = []): string {
   if (activation.includes("startup")) return "DevHub の起動時に起動";
   const languages = activation.flatMap((event) => languageOf(event) ?? []);
@@ -90,7 +82,6 @@ function startWords(activation: readonly string[] = []): string {
     : `${languages.join("、")} のファイルを開いたときに起動`;
 }
 
-/** What a row's state says, in a few words: its line in Settings ▸ Extensions. */
 export function extensionStateWords(row: ExtensionStatus): string {
   switch (row.state) {
     case "not-installed":
@@ -123,10 +114,9 @@ export function extensionStateWords(row: ExtensionStatus): string {
 }
 
 /**
- * Why a configured, enabled extension does not run, as one sentence (no
- * full stop), or `undefined` when it runs (`installed`) or is not enabled:
- * what `show_page` of it says and what the command line's entry of it
- * reads (`commandLineEntries`), so it is never silently missing there.
+ * As one sentence (no full stop); `undefined` when it runs or is not enabled.
+ * What `show_page` of it says and what the command line's entry of it reads
+ * (`commandLineEntries`), so it is never silently missing there.
  */
 export function extensionNotRunning(
   row: Pick<

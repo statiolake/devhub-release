@@ -1,16 +1,8 @@
 import { aLoginEntry } from "./logins.testKit.js";
 import { drawnLine } from "../../model/notice.js";
-import {
-	mkdtempSync,
-	readdirSync,
-	readFileSync,
-	rmSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { Refusal } from "../../model/refusal.js";
 import {
 	type DevhubRef,
@@ -26,6 +18,7 @@ import {
 	parseLoginOrigin,
 	removeLogin,
 } from "./logins.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("an origin", () => {
 	it("is a scheme, a host and a port, nothing else", () => {
@@ -139,14 +132,8 @@ describe("whether a login is the page's", () => {
 });
 
 describe("DevHub's own login entries", () => {
-	const directories: string[] = [];
-	afterEach(() => {
-		for (const directory of directories.splice(0))
-			rmSync(directory, { recursive: true, force: true });
-	});
 	const book = (): LoginBook => {
-		const directory = mkdtempSync(join(tmpdir(), "devhub-logins-"));
-		directories.push(directory);
+		const directory = makeTempDir("devhub-logins-");
 		return new LoginBook(join(directory, "logins.json"));
 	};
 
@@ -194,8 +181,7 @@ describe("DevHub's own login entries", () => {
 	});
 
 	it("leaves a file it cannot read as it is, and refuses every use and change of it until it reads", () => {
-		const directory = mkdtempSync(join(tmpdir(), "devhub-logins-"));
-		directories.push(directory);
+		const directory = makeTempDir("devhub-logins-");
 		const path = join(directory, "logins.json");
 		const told: string[] = [];
 		let first: string | undefined;

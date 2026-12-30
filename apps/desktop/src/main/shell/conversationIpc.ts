@@ -45,82 +45,57 @@ import type { DirectTalk } from "../orchestrator/directTalk.js";
 
 export interface ConversationIpcOptions {
 	readonly pageIpc: PageAnswers;
-	/** Where the phone's half is answered (`phoneIpc`). */
 	readonly phoneIpc: PageAnswers;
 	readonly conversations: GuiConversations;
-	/** Each GUI Agent's unsent draft, handed out with the attachment and kept as the page reports it. */
 	readonly drafts: Drafts;
 	/** Where the person is told what they can take back (a message removed). */
 	readonly notices: Pick<NoticeBoard, "report">;
-	/** The kind of CLI the Agent runs. */
 	readonly cliOf: (agentId: AgentId) => AgentProfileKind;
 	/**
 	 * The window's document, the one page that draws conversations, once it
 	 * exists: what attaches, and is sent their events and words.
 	 */
 	readonly page: () => WebContents | undefined;
-	/** Ask the model to restart an Agent's session: the one way the Sidebar and the chord go too. */
 	readonly restart: CloseQuestions["restartAgent"];
-	/** The profiles the Agent can be switched to (`ConversationApi.profileChoices`). */
 	readonly profileChoices: AgentProfiles["choicesFor"];
-	/** The same restart, from another profile of its CLI (`ConversationApi.switchProfile`). */
 	readonly switchProfile: CloseQuestions["switchProfile"];
-	/**
-	 * `/resume` on a session of another worktree of the Agent's repository:
-	 * gone on with there, in a new Agent, and this one left as it is.
-	 */
 	readonly resumeElsewhere: WorktreeResume["resumeAgentSessionElsewhere"];
-	/** The answer to Claude's 5-hour-limit question (`claudeBilling.ts`). */
 	readonly answerApiAsk: (agentId: AgentId, choice: ApiAnswer) => void;
-	/** Which of a conversation's path candidates are files on the Agent's machine (`resolvePathCandidates`). */
 	readonly resolvePaths: (
 		agentId: AgentId,
 		cwd: string | undefined,
 		paths: readonly string[],
 	) => Promise<readonly (string | null)[]>;
-	/** A file a conversation embeds, read from the Agent's machine (`readEmbedFile`). */
 	readonly readEmbedFile: (
 		agentId: AgentId,
 		path: string,
 	) => Promise<EmbedFileWire | null>;
-	/** What changes when that file does (`embedSignature`). */
 	readonly embedSignature: (
 		agentId: AgentId,
 		path: string,
 	) => Promise<string | null>;
-	/** Open a file a conversation links to, in the editor `routeAgentOpen` says. */
 	readonly openFile: LinkedFiles["openFromConversation"];
-	/** The defaults of the Agent's CLI's new sessions (`ConversationApi.cliDefaults`). */
 	readonly cliDefaults: (agentId: AgentId) => CliDefaults | undefined;
-	/** Change one in DevHub's settings (`ConversationApi.setCliDefault`). */
 	readonly setCliDefault: (
 		agentId: AgentId,
 		which: SettingName,
 		value: string,
 	) => Promise<void>;
-	/**
-	 * The person sent an Agent a message from its composer: the one door that
-	 * is theirs alone (`agent send` and the injections submit elsewhere). The
-	 * orchestrator watches it (`DirectTalk.personSent`). What it
-	 * returns goes before their words, in the same message (direct talk's
-	 * notice).
-	 */
 	readonly personSent?: DirectTalk["personSent"];
-	/** The pages' ports to the conversation engine (`agentEngine/pagePorts.ts`). */
 	readonly pagePorts: PagePorts;
 }
 
 /** Each page's port to the conversation engine, handed out as `attach` needs one. */
 export interface PagePorts {
-	/** The engine generation `page` has a port to, handed out now if it has none to this one. */
+	/**
+	 * The number of the port `page` has to the engine as it runs now, handed out
+	 * if it has none.
+	 */
 	portFor(page: WebContents): number;
-	/** The page went away: its port is let go of. */
 	gone(page: WebContents): void;
-	/** The engine was replaced: pages attach again. */
 	onReplaced(listener: () => void): void;
 }
 
-/** What the window's document and a phone's page are answered alike. */
 type AskedByBoth = Omit<
 	FamilyAnswers<typeof CONVERSATION_CALLS>,
 	"goal" | "loop" | "startEditingPending" | "stopEditingPending"
@@ -129,7 +104,6 @@ type AskedByBoth = Omit<
 /** How much of a message a notice says of it: enough to know it by. */
 const WORDS_SHOWN = 80;
 
-/** A message as a notice about it quotes it: its first words, or how many pictures it was. */
 function wordsOf({ text, images }: SentMessage): string {
 	const words = lineTo(text, WORDS_SHOWN);
 	return words === "" ? `画像 ${String(images.length)} 枚` : `「${words}」`;
@@ -139,16 +113,12 @@ export function answerConversations(options: ConversationIpcOptions): void {
 	const attached = new Set<AgentId>();
 
 	/**
-	 * The window no longer has the Agent's held messages open: none of them is
-	 * being changed by it any more (`AgentConversation.stopEditingAll`), so they
-	 * are written in their turn rather than waiting for an edit nobody can
-	 * finish. A phone's are the phone's to give up (`web/webConversations.ts`).
+	 * Written in their turn rather than waiting for an edit nobody can finish. A
+	 * phone's are the phone's to give up (`web/webConversations.ts`).
 	 */
 	const letGoOfEdits = (agentId: AgentId) =>
 		options.conversations.registry.get(agentId)?.stopEditingAll("window");
-	/** How many documents of the window's have ended. */
 	let documents = 0;
-	/** A page that goes away, crashes or loads afresh is detached from everything. */
 	const watch = documentsHeld((page) => () => {
 		documents += 1;
 		for (const agentId of attached) letGoOfEdits(agentId);
@@ -156,7 +126,6 @@ export function answerConversations(options: ConversationIpcOptions): void {
 		options.pagePorts.gone(page);
 	});
 
-	// A new engine replayed every conversation: the page attaches afresh.
 	options.pagePorts.onReplaced(() => {
 		const page = options.page();
 		if (page === undefined || page.isDestroyed()) return;
@@ -192,11 +161,14 @@ export function answerConversations(options: ConversationIpcOptions): void {
 		},
 	};
 
-	/** What was to go before the words of a message that was not held (`personSent`): the next one's. */
+	/**
+	 * What `personSent` had said before the words of a message that was not held:
+	 * the next one's.
+	 */
 	const unsaid = new Map<AgentId, string>();
 	/**
-	 * The person's message to its conversation, which answers once it holds
-	 * it: until then its words are the draft's (`Drafts`).
+	 * The person's message to its conversation: until that holds it, its words are
+	 * the draft's (`Drafts`).
 	 */
 	const send = async (
 		agentId: AgentId,
@@ -223,7 +195,6 @@ export function answerConversations(options: ConversationIpcOptions): void {
 		}
 	};
 
-	/** Ask the Agent's conversation, once it is there: over when it has `done` it. */
 	const ask = async (
 		agentId: AgentId,
 		done: (conversation: ConversationHandle) => Promise<unknown>,

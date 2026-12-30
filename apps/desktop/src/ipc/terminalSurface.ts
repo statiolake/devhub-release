@@ -11,7 +11,6 @@ import { filePlace } from "./conversation.js";
 import { flag, kinds, optional, type Taken, takes, text } from "./takes.js";
 import { terminalSurface } from "./terminal.js";
 
-/** A link of a terminal's output: a file its text names, or a web page. */
 const link = kinds("kind", {
 	file: { path: text, range: optional(filePlace) },
 	url: { url: text },
@@ -41,10 +40,9 @@ export const TERMINAL_SURFACE_CALLS = family("terminalSurface", {
 		heard: takes(["surfaceKey", terminalSurface]),
 	}),
 	/**
-	 * A link in the surface's output followed. A file opens by the ordinary
-	 * rule; `over`, the glance (Alt added to the click that opens): an
-	 * Editor window for a file, a browser view for a web page, over the
-	 * surface's own pane, which shows the terminal again when it closes.
+	 * A link in the surface's output followed. A file opens by the ordinary rule;
+	 * `over`: as a glance over the surface's own pane (`docs/terminal-mode.md`,
+	 * "The mouse: selection and links").
 	 */
 	openTerminalLink: call<
 		(surfaceKey: string, link: TerminalLinkWire, over: boolean) => void

@@ -1,22 +1,16 @@
 /**
- * What a GUI Agent's page says about itself (`docs/page-notices.md`):
- * the conversation's own troubles and standing conditions, each a page
- * notice derived from the facts (`docs/page-notices.md`).
- *
- * - The session billed to an API key (`AgentWire.billingVia`): there for as
- *   long as it is, whatever its turns are doing, and saying why.
- * - Claude's 5-hour limit stopped it and DevHub asks whether to go on with
- *   the API key (`AgentWire.apiAsk`).
- * - What DevHub will do about the usage limit the conversation stopped at
- *   (`Transcript.limitResume`), with the one thing that can be done about it.
+ * What a GUI Agent's page says about itself: its conversation's own troubles
+ * and standing conditions, as page notices (`docs/page-notices.md`).
  */
 
 import { planWindowName } from "../../model/usage";
 import {
+  BILLED_BECAUSE,
   NO_KEY_REGISTERED,
   WAIT_FOR_RESET_LABEL,
   GO_ON_BY_API_LABEL,
   CLAUDE_KEY_VARIABLES,
+  UNTIL_THE_RESET,
 } from "../../model/apiKey";
 import type { ApiAsk } from "../../model/apiKey";
 import type { AgentWire } from "../../ipc/appShell";
@@ -28,7 +22,6 @@ import type { PageNotice } from "../pageNotices/registry";
 import type { NoticeLevel } from "../../model/notice";
 import type { ApiAnswer } from "../../ipc/conversation";
 
-/** The session billed to an API key, and why. */
 export function apiBillingNotice(
   via: NonNullable<AgentWire["billingVia"]>,
 ): PageNotice {
@@ -36,27 +29,21 @@ export function apiBillingNotice(
     ? {
         key: "api-billing",
         level: "info",
-        summary:
-          "Claude のサブスクリプションがリセットされるまで API キーで実行中",
-        detail:
-          "Claude のサブスクリプションの枠が埋まっています: リセットされるまで、このエージェントは同じセッションのまま API キーで動きます。",
+        summary: `${UNTIL_THE_RESET}実行中`,
+        detail: `${BILLED_BECAUSE.api_switch}ため、リセットされるまで、このエージェントは同じセッションのまま API キーで動きます。`,
       }
     : {
         key: "api-billing",
         level: "info",
         summary: "プロファイルが渡す API キーで実行中",
-        detail: `このエージェントのプロファイルは CLI に API キーを渡しています（環境変数 ${CLAUDE_KEY_VARIABLES.join(" か ")}）: このセッションのすべてのターンは Claude のサブスクリプションではなくそのキーに課金されます。`,
+        detail: `このエージェントの${BILLED_BECAUSE.profile}（環境変数 ${CLAUDE_KEY_VARIABLES.join(" か ")}）ため、このセッションのすべてのターンは Claude のサブスクリプションではなくそのキーに課金されます。`,
       };
 }
 
 /**
- * Claude's 5-hour limit stopped this Agent (`[claude] api_switch_five_hour =
- * "ask"`): go on with the API key now, or wait for the reset. One answer
- * covers every Agent stopped at that limit; unanswered, it goes at the
- * reset. Waiting is its own answer, the last. With no key registered, the
- * answer that goes on is registering one: the Agents go on once it is. With
- * one that could not be read, it is reading it once more (`readAgain`), after
- * which the question offers the key.
+ * The question of `docs/claude-billing.md`. With a key that could not be read,
+ * the answer that goes on reads it once more (`readAgain`), after which the
+ * question offers the key.
  */
 export function apiAskNotice(
   ask: ApiAsk,
@@ -70,12 +57,13 @@ export function apiAskNotice(
       : clockTime(ask.resetsAt, Date.now());
   const others = ask.agents.length - 1;
   const wait = { label: WAIT_FOR_RESET_LABEL, run: () => answer("wait") };
-  const missing = ask.noKey?.register;
+  const missing = ask.noKey?.kind === "register" ? ask.noKey.at : undefined;
   const noKey =
     ask.noKey === undefined
       ? undefined
-      : (ask.noKey.hint ??
-        `${NO_KEY_REGISTERED}。登録すると API キーで続け、登録しなければリセットを待ちます。`);
+      : ask.noKey.kind === "hint"
+        ? ask.noKey.words
+        : `${NO_KEY_REGISTERED}。登録すると API キーで続け、登録しなければリセットを待ちます。`;
   return {
     key: "api-ask",
     level: "info",
@@ -97,7 +85,6 @@ export function apiAskNotice(
   };
 }
 
-/** The line's words, its level, and what its button says. */
 export function limitResumeLine(
   resume: LimitResume,
   now: number,
@@ -131,8 +118,8 @@ export function limitResumeLine(
 }
 
 /**
- * What DevHub will do about the usage limit: Cancel the message that is to
- * go on, or Dismiss the notice that says why none will — the same call.
+ * `cancel` cancels the message that is to go on, and dismisses the notice that
+ * says why none will: the same call.
  */
 export function limitResumeNotice(
   resume: LimitResume,

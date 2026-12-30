@@ -43,9 +43,10 @@ host, an ssh channel of its own, which ssh interleaves with the others), and
 the server joins a request's chunks once, so 16 MiB costs main one copy and
 a parse: about 0.8 s over a local ssh, measured.
 
-**The tools** (`main/terminal/clipboardShims.ts`). `PaneTools`
-writes a script of each name in the directory in front of every terminal's PATH
-(`main/terminal/paneTools.ts`, with the zsh hook that keeps it first). Each runs `devhub clipboard --as <tool>`:
+**The tools** (`main/terminal/clipboardShims.ts`). `PaneTools` writes a script
+of each name in the directory in front of every terminal's PATH
+(`main/terminal/paneTools.ts`, with the zsh hook that keeps it first). Each runs
+`devhub clipboard --as <tool>`:
 
 - **on a host, always DevHub's**, through the host's `devhub` shim (which
   names the forwarded socket and the machine). A host's own `xclip` reaches
@@ -70,8 +71,8 @@ so an editor does not pick a tmux provider.)
 tmux turns a program's OSC 52 into a buffer only with `set-clipboard on`; its
 own default, `external`, makes none, and a control client — DevHub's — has
 no terminal for tmux to forward it to. So DevHub's server starts with
-`set -s set-clipboard on` in its own fixed config (`pty/tmux/serverConfig.ts`),
-and reads no config of the person's. A new buffer is news on the machine's one
+`set -s set-clipboard on` in its own fixed config (`pty/tmux/serverConfig.ts`).
+A new buffer is news on the machine's one
 stream (`machineStream.ts`), and each terminal of that machine on screen hands it
 to its page (`PtyView`), which puts it on the clipboard. With none on screen it
 goes nowhere: a program out of sight must not overwrite what the person has
@@ -79,9 +80,9 @@ just copied.
 
 **Reads are not given.** A program's OSC 52 query gets tmux's answer, and
 tmux's `get-clipboard` default (`buffer`) answers with its own top buffer —
-text copied on that machine — never the Mac's clipboard; DevHub's terminal
-answers no query either (`docs/remote-ssh.md`). Nothing turns OSC 52 reads
-into Mac reads.
+text copied on that machine — never the Mac's clipboard, which would go down
+the stream to a program that may run on somebody else's machine; DevHub's
+terminal answers no query either. Nothing turns OSC 52 reads into Mac reads.
 
 ## Security
 
@@ -98,12 +99,10 @@ Copies (host → Mac) are a program putting text on the Mac's clipboard, as an
 OSC 52 write always could.
 
 **`[terminal] remote_clipboard_read`** (Settings ▸ ターミナル ▸ クリップボード,
-「ホストからの貼り付け」), on by default: off, every read asked from a host is
-refused — `devhub clipboard paste` there, which comes to that host's own socket
-here (`docs/devhub-cli.md`), whatever it says of itself, and so every tool on the terminal's PATH — and
-says why ("reading this Mac's clipboard from a host is
+「ホストからの貼り付け」), on by default: off, every read asked from a host is refused —
+`devhub clipboard paste` there, which comes to that host's own socket here
+(`docs/devhub-cli.md`), whatever it says of itself, and so every tool on the
+terminal's PATH — and says why ("reading this Mac's clipboard from a host is
 off"); copies still reach the Mac. Reads from this Mac's own panes are never
-refused. A value that is there and is not `true` or `false` is read as
-`false` until it is rewritten, not as the default, and the notice says so
-(`docs/decisions/layout.md`, record 2, "A permission that cannot be read is
-at its strictest").
+refused. A value that cannot be read is `false`, not the default
+(`docs/secrets.md`, "What the settings permit").

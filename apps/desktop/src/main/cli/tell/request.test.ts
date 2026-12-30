@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { splitLink } from "../../../model/tellArguments.js";
 import { TELL_USAGE } from "./command.js";
-import {
-	expandWorkspacePath,
-	tellFromWords,
-	withStdinText,
-} from "./request.js";
+import { expandWorkspacePath, tellFromWords } from "./request.js";
 
 function command(argv: string[], cwd = "/work", stdin?: string) {
 	const words = tellFromWords(argv, cwd, "/home/d", stdin);
@@ -52,7 +48,6 @@ describe("devhub --tell's words, as the app reads them", () => {
 			verb: "workspace-open",
 			path: "/home/d/src/app",
 		});
-		// A bare word may be a Workspace's id: kept as typed for the app.
 		expect(
 			command(["workspace", "open", "6f1c2d3e-aaaa"], "/work").command,
 		).toEqual({
@@ -60,7 +55,6 @@ describe("devhub --tell's words, as the app reads them", () => {
 			path: "/work/6f1c2d3e-aaaa",
 			typed: "6f1c2d3e-aaaa",
 		});
-		// --repo is a GitHub URL, never a path; --workspace may be one.
 		expect(
 			command([
 				"issue",
@@ -101,26 +95,6 @@ describe("devhub --tell's words, as the app reads them", () => {
 		});
 	});
 
-	it("asks for what is piped in when a '-' is text, and only then", () => {
-		expect(
-			tellFromWords(
-				["agent", "send", "a", "--text", "-"],
-				"/",
-				"/h",
-				undefined,
-			),
-		).toEqual({ kind: "needs-stdin" });
-		expect(
-			command(["agent", "send", "a", "--text", "-"], "/", "long\nmessage\n")
-				.command,
-		).toEqual({ verb: "agent-send", agent: "a", text: "long\nmessage" });
-		expect(command(["agent", "send", "a", "--text", "hi"]).command).toEqual({
-			verb: "agent-send",
-			agent: "a",
-			text: "hi",
-		});
-	});
-
 	it("asks for what is piped in for a terminal's text that is '-', wherever its flags stand", () => {
 		for (const words of [
 			["type", "self", "-"],
@@ -151,17 +125,14 @@ describe("devhub --tell's words, as the app reads them", () => {
 		);
 		expect(expandWorkspacePath("~/x", "/srv/app", "/home/d")).toBe("/home/d/x");
 		expect(expandWorkspacePath("scratch", "/srv", "/home/d")).toBe("scratch");
-		expect(expandWorkspacePath("w1", "/srv", "/home/d")).toBe("w1");
+		expect(
+			expandWorkspacePath(
+				"f0000000-0000-4000-8000-000000000001",
+				"/srv",
+				"/home/d",
+			),
+		).toBe("f0000000-0000-4000-8000-000000000001");
 		expect(expandWorkspacePath("/abs", "/srv", "/home/d")).toBe("/abs");
-	});
-
-	it("puts piped text where '-' stood", () => {
-		expect(
-			withStdinText({ verb: "agent-new", workspace: "w", prompt: "-" }, "p"),
-		).toEqual({ verb: "agent-new", workspace: "w", prompt: "p" });
-		expect(
-			withStdinText({ verb: "agent-send", agent: "a", text: "hi" }, "ignored"),
-		).toEqual({ verb: "agent-send", agent: "a", text: "hi" });
 	});
 
 	it("asks for the script 'browser run' names, read where it was typed, then carries its bytes", () => {
@@ -245,7 +216,6 @@ describe("devhub --tell's words, as the app reads them", () => {
 				],
 			},
 		});
-		// An attachment id is gone: the file itself is attached.
 		expect(
 			tellFromWords(
 				[...argv.slice(0, 8), "--attach", "att-1a2b3c4d"],
@@ -291,29 +261,6 @@ describe("devhub --tell's words, as the app reads them", () => {
 	});
 });
 
-describe("agent resume text from stdin", () => {
-	it("puts what is piped in where - stood", () => {
-		expect(
-			tellFromWords(
-				["agent", "resume", "task=1", "--prompt", "-"],
-				"/w",
-				"/h",
-				undefined,
-			),
-		).toEqual({
-			kind: "needs-stdin",
-		});
-		expect(
-			tellFromWords(
-				["agent", "resume", "task=1", "--prompt", "-"],
-				"/w",
-				"/h",
-				"続けて\n",
-			),
-		).toMatchObject({ command: { verb: "agent-resume", prompt: "続けて" } });
-	});
-});
-
 describe("every text a '-' can stand for reads what is piped in", () => {
 	// One case per verb and text flag: the words, and where the text lands.
 	const cases: readonly (readonly [readonly string[], string])[] = [
@@ -336,6 +283,7 @@ describe("every text a '-' can stand for reads what is piped in", () => {
 		[["agent", "forward", "a", "r1", "--note", "-"], "note"],
 		[["agent", "answer", "a", "r1", "--text", "-"], "text"],
 		[["agent", "send", "a", "--text", "-"], "text"],
+		[["agent", "resume", "task=1", "--prompt", "-"], "prompt"],
 		[["notify", "--text", "-"], "text"],
 		[["orchestrator", "emit", "--type", "custom.x", "--text", "-"], "text"],
 	];

@@ -26,7 +26,6 @@ describe("settledLength", () => {
   });
 
   it("does not take an unterminated last line as a closing fence", () => {
-    // "```" may yet become "``` js", which closes nothing.
     expect(settled("```ts\nconst a = 1;\n```")).toBe("");
   });
 

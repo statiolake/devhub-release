@@ -1,9 +1,4 @@
-/**
- * Back and Forward's rules, each against the one method that decides it.
- *
- * Entries are plain strings here: what an entry *is* belongs to the model,
- * and this is the list and the cursor alone.
- */
+/** Entries are plain strings here. */
 
 import { describe, expect, it } from "vitest";
 import { NavigationHistory } from "./navigationHistory.js";
@@ -54,12 +49,7 @@ describe("navigation history", () => {
     expect(h.can("forward", always)).toBe(false);
   });
 
-  /**
-   * An entry is a place and how it was left (a popover open over the
-   * Orchestrator's diagram): `same` compares the place, and the cursor's
-   * entry is written with how it is now — never a visit, so Forward stays,
-   * and Back and Forward bring the entry back as it was left.
-   */
+  /** The part after `+` is how the place was left. */
   it("keeps how the cursor's entry was left, without cutting Forward off", () => {
     const place = (entry: string) => entry.split("+")[0];
     const h = new NavigationHistory("a", {
@@ -106,7 +96,7 @@ describe("navigation history", () => {
   });
 
   it("skips a neighbour that is the place already on screen", () => {
-    // a, b, a with b closed: Back from the second a must not land on the first.
+    // a, b, a with b closed.
     const h = history("x", "a", "b", "a");
     const exists = (entry: string) => entry !== "b";
     expect(h.go("back", exists)).toBe("x");
@@ -127,13 +117,13 @@ describe("navigation history", () => {
   });
 
   it("goes Back from a place it has no entry for to the cursor's own entry", () => {
-    // On screen: "x", only passed through. The last place recorded is "b".
+    // On screen: "x", only passed through.
     const h = history("a", "b");
     expect(h.can("back", always, "x")).toBe(true);
     expect(h.can("forward", always, "x")).toBe(false);
     expect(h.go("back", always, "x")).toBe("b");
     expect(h.go("back", always)).toBe("a");
-    // Back at "a", passed on to "y": Forward is still "b", Back is "a".
+    // Back at "a", passed on to "y".
     expect(h.go("forward", always, "y")).toBe("b");
     h.go("back", always);
     expect(h.go("back", always, "y")).toBe("a");
@@ -164,6 +154,16 @@ describe("navigation history", () => {
     expect(h.currentId).toBe(a);
     h.visit("c");
     expect([a, b]).not.toContain(h.currentId);
+  });
+
+  it("writes entries over without moving, and says whether one changed", () => {
+    const h = history("a", "b", "c");
+    h.go("back", always);
+    const at = h.currentId;
+    expect(h.rewrite((entry) => (entry === "a" ? "z" : entry))).toBe(true);
+    expect(h.list).toEqual(["z", "b", "c"]);
+    expect([h.current, h.currentId]).toEqual(["b", at]);
+    expect(h.rewrite((entry) => entry)).toBe(false);
   });
 
   it("lists each place once, the last one been to first, those ahead of Back included", () => {

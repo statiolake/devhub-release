@@ -1,5 +1,4 @@
-/* A task read whole (`TaskPage.tsx`): its head, its thread, what is raised on
-   it, the composer that answers, and the request for a new one. */
+/* A task read whole (`TaskPage.tsx`), and the request for a new one. */
 
 .orchestrator-card-id {
   flex: none;
@@ -20,7 +19,7 @@
   border-bottom: var(--hairline) solid var(--line-soft);
 }
 
-/* The way back: a quiet chip, its box starting where the head's ink does. */
+/* Its box starts where the head's ink does. */
 .orchestrator-back {
   max-width: 100%;
   margin-left: calc(-1 * var(--space-2));
@@ -30,7 +29,6 @@
   margin-bottom: var(--space-1);
 }
 
-/* A task's title in the way back to it is cut, never wrapped. */
 .orchestrator-back-to {
   overflow: hidden;
   min-width: 0;
@@ -38,13 +36,10 @@
   white-space: nowrap;
 }
 
-/* On its page the task's title is the page's. */
 .orchestrator-reading-head .orchestrator-task-title {
   font-size: var(--text-title);
 }
 
-/* Its state under its title, as its node says it: the mark, the word and
-   the one flag. */
 .orchestrator-task-state {
   display: flex;
   align-items: center;
@@ -59,7 +54,6 @@
   margin-top: var(--space-2);
 }
 
-/* The thread: the conversation's renderer, at the board's measure. */
 .orchestrator-thread {
   min-width: 0;
   min-height: 0;
@@ -78,9 +72,8 @@
   outline: none;
 }
 
-/* What the renderer draws keeps to the pane: a table scrolls (the
-   conversation's own rule), a picture or a diagram scales, and a snippet
-   wraps at its right edge (below). */
+/* A table scrolls (the conversation's own rule), a picture or a diagram
+   scales, and a snippet wraps (below). */
 .orchestrator-entry,
 .orchestrator-entry-body {
   min-width: 0;
@@ -91,8 +84,7 @@
   max-width: 100%;
 }
 
-/* A snippet in an escalation or a request wraps at the pane's right edge:
-   a long command or path is read in place, not scrolled sideways to. The
+/* A long command or path is read in place, not scrolled sideways to. The
    conversation's code blocks keep their lines (`markdown.css`). */
 .orchestrator-entry-body pre,
 .orchestrator-entry-body .conversation-code pre {
@@ -124,7 +116,6 @@
   font-weight: var(--weight-regular);
 }
 
-/* The person's answer, as the conversation draws the person's messages. */
 .orchestrator-entry[data-role="person"] {
   display: flex;
   flex-direction: column;
@@ -145,14 +136,13 @@
   text-align: center;
 }
 
-/* An escalation raised with --no-visual-appropriate: said over its body. */
+/* An escalation raised with `--no-visual-appropriate`. */
 .orchestrator-no-visual {
   margin: 0 0 var(--space-2);
   color: var(--secondary);
   font-size: var(--text-caption);
 }
 
-/* The composer: the conversation's own box, at the board's width. */
 .orchestrator-composer.conversation-composer {
   max-width: none;
   padding: var(--space-2) var(--board-pad) var(--space-3);
@@ -162,9 +152,7 @@
   font-size: var(--text-body);
 }
 
-/* The quick replies, a row above the field. An answer box belongs to one
-   escalation, whose options come with it: with none there is no row (no
-   empty band). Each reply rises in, in its place. */
+/* With no options there is no empty band. */
 .orchestrator-options {
   flex-wrap: wrap;
   min-height: var(--control-height-small);
@@ -179,15 +167,13 @@
   animation: mac-arrive var(--motion-base) var(--ease-enter);
 }
 
-/* A send that did not go: said where it was written, the draft kept. */
 .orchestrator-composer-error {
   margin: 0 0 var(--space-2);
   color: var(--severity-error);
   font-size: var(--text-small);
 }
 
-/* An unsent answer whose question no longer takes it: said where it was
-   written, the words kept, with what the person can do with them. */
+/* An unsent answer whose question no longer takes it. */
 .orchestrator-composer-gone {
   margin: 0 0 var(--space-2);
   color: var(--severity-warning);
@@ -210,10 +196,7 @@
 
 /* ------------------------------------------------------------- requests */
 
-/* The request's composer (`orchestrator_request`): the conversation's box
-   on the raised ground, at the board's top right under the pane's handle's
-   line, at a width a sentence or
-   two fits. */
+/* `OrchestratorRequest.tsx`. */
 .orchestrator-request-composer {
   position: absolute;
   z-index: var(--z-pane-menu);
@@ -232,8 +215,8 @@
   font-size: var(--text-caption);
 }
 
-/* It grows less than a field of the page does: the sheet it is in is capped
-   itself, and has its hint and its buttons to show. */
+/* Less than a field of the page does: the sheet it is in is capped itself, and
+   has its hint and its buttons to show. */
 .mac-field-grows.orchestrator-request-input {
   width: 100%;
   min-height: 4.65em;
@@ -254,7 +237,6 @@
   font-size: var(--text-caption);
 }
 
-/* The task view: its wait, then the questions. */
 .orchestrator-task-label {
   margin-right: var(--space-2);
   color: var(--secondary);
@@ -272,8 +254,6 @@
   overflow-wrap: anywhere;
 }
 
-/* A raised thing on the task's page, either kind: its body, then its
-   special actions or its own composer under it. */
 .orchestrator-entry.orchestrator-report {
   padding-bottom: var(--space-2);
 }
@@ -282,11 +262,8 @@
   margin-top: var(--space-2);
 }
 
-/* What is raised on a task, in one format (`ReportCard`): an escalation or
-   a trouble, laid out alike — no edge or row of its own.
-   A trouble is marked by its label and number;
-   its special actions are its composer's quick replies, as an
-   escalation's options are. */
+/* An escalation and a trouble are laid out alike (`ReportCard`): only its
+   label and number mark a trouble. */
 .orchestrator-report-kind {
   margin-right: var(--space-2);
   color: var(--severity-error);
@@ -294,8 +271,6 @@
   font-weight: var(--weight-semibold);
 }
 
-/* An instruction sent from the popover's foot: said under the field's
-   hint, until the person writes again. */
 .orchestrator-composer-note,
 .orchestrator-instruction-sent {
   margin: 0 0 var(--space-2);

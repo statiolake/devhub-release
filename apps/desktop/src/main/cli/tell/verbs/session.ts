@@ -3,6 +3,7 @@
  * One of them running again is `agent resume` (`agentResume.ts`).
  */
 
+import { NOT_RESUMED } from "../../../../model/resumeObstacle.js";
 import { metaShown } from "../words/meta.js";
 import { carriesMeta, pairsWords } from "../words/agent.js";
 import {
@@ -62,11 +63,6 @@ export function sessionVerbs(
 	};
 }
 
-/**
- * The agent picker's earlier sessions where `where` says: every resumable
- * profile's (or `profileId`'s), newest first, one row per session of a
- * CLI. A profile whose listing failed is said, as the picker says it.
- */
 export async function pastSessions(
 	ports: Ports,
 	call: TellCall,
@@ -87,7 +83,7 @@ export async function pastSessions(
 		throw new Refusal(
 			named === undefined
 				? `DevHub がセッションを再開できるプロファイル (${FOLLOWED.map(cliNamed).join("、")}) がありません。`
-				: `プロファイル '${named}' は ${profiles[0]?.kind ?? "?"} CLI で、DevHub はそのセッションを再開できません。`,
+				: `プロファイル '${named}' は ${profiles[0]?.kind ?? "?"} CLI で、${NOT_RESUMED}。`,
 		);
 	const listed = await Promise.allSettled(
 		resumable.map((profile) =>
@@ -127,11 +123,8 @@ export async function pastSessions(
 }
 
 /**
- * Where `session list` / `agent resume` look: `--workspace W` (a Workspace as
- * every `--workspace` names one; else, spelled as an absolute path, a
- * folder that is not open)
- * (an open workspace's when one has it open), `--all`, or the caller's
- * own workspace — never a setting.
+ * Where `session list` / `agent resume` look. An absolute path may be a folder
+ * that is not open.
  */
 export async function sessionsWhere(
 	ports: Ports,
@@ -146,8 +139,8 @@ export async function sessionsWhere(
 		const all = ports
 			.workspaces()
 			.filter((workspace) => workspace.machine === machine);
-		// The listing is read from somewhere: the caller's own workspace
-		// (whose repository's worktrees it then places), else Scratch.
+		// The listing is read from somewhere: the caller's own workspace, whose
+		// repository's worktrees it then places, else Scratch.
 		const base =
 			all.find(
 				(workspace) =>
@@ -249,7 +242,6 @@ async function sessions(
 	};
 }
 
-/** `session meta`: a session's pairs, kept past its agent; set or unset one. */
 async function sessionMeta(
 	ports: Ports,
 	call: TellCall,
@@ -263,7 +255,12 @@ async function sessionMeta(
 		command.session,
 		command.profile,
 	);
-	if (command.op === "set") checkGivenMeta(command.key, command.value);
+	if (command.op !== "list")
+		checkGivenMeta(
+			command.key,
+			command.op === "set" ? command.value : undefined,
+			`${session.id} --workspace ${workspace.id} --profile ${profile}`,
+		);
 	if (command.op !== "list" && session.liveAgentId !== undefined)
 		throw new Refusal(
 			`セッション ${session.id} はいま動いているエージェント ${session.liveAgentId} のものです。agent meta ${session.liveAgentId} を使ってください。`,

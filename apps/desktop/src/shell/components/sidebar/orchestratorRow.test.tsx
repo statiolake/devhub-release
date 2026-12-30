@@ -1,20 +1,14 @@
 // @vitest-environment jsdom
 
-/**
- * The Orchestrator row is the tree's first, above Scratch. It wears the
- * board's count of questions waiting for the person, and the orchestrator
- * agent is drawn on it rather
- * than under its Workspace.
- */
-
+import {
+  anEscalationId,
+  aTaskId,
+  aTroubleId,
+  aTroubleNumber,
+} from "../../../model/ids.testKit.js";
 import { anAgentId } from "../../../model/ids.testKit";
 import { aTroubleWire } from "../../../ipc/orchestratorBoard.testKit";
 import { bareSnapshot } from "../../snapshot.fixture";
-import {
-  taskId,
-  troubleId,
-  escalationId,
-} from "../../../model/orchestrationIds";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -66,19 +60,23 @@ describe("the Orchestrator row", () => {
     expect(second!.querySelector(".row-label")).toHaveTextContent(/^Scratch$/);
   });
 
-  it("wears the number waiting for an answer, and no 不明 count", () => {
+  it("wears the number waiting for an answer, and no other count", () => {
     mount(snapshot(true), {
       ...EMPTY_BOARD,
       orchestratorAgentId: anAgentId("orch"),
-      tasks: [askingTask(taskId(1)), askingTask(taskId(2))],
+      tasks: [askingTask(aTaskId(1)), askingTask(aTaskId(2))],
     });
     const row = treeItems()[0]!;
     expect(row.querySelector(".mac-badge")).toHaveTextContent("2");
-    expect(row.querySelector(".orchestrator-unaccounted")).toBeNull();
+    expect(row.querySelector(".orchestrator-row")!.textContent).toBe(
+      "Orchestrator2",
+    );
     const button = within(row).getByRole("button", {
       name: /回答待ち 2 件/u,
     });
-    expect(button.getAttribute("aria-label")).not.toMatch(/unaccounted/u);
+    expect(button.getAttribute("aria-label")!.match(/[^,]* 件/gu)).toEqual([
+      " 回答待ち 2 件",
+    ]);
   });
 
   it("says how many of the tasks in progress are queued for a run slot", () => {
@@ -86,8 +84,8 @@ describe("the Orchestrator row", () => {
       ...EMPTY_BOARD,
       orchestratorAgentId: anAgentId("orch"),
       tasks: [
-        taskWire({ id: taskId(1), state: "processing" }),
-        taskWire({ id: taskId(2), state: "processing", queued: true }),
+        taskWire({ id: aTaskId(1), state: "processing" }),
+        taskWire({ id: aTaskId(2), state: "processing", queued: true }),
       ],
     });
     expect(
@@ -102,11 +100,11 @@ describe("the Orchestrator row", () => {
       ...EMPTY_BOARD,
       orchestratorAgentId: anAgentId("orch"),
       tasks: [
-        taskWire({ id: taskId(1), state: "processing" }),
-        taskWire({ id: taskId(2), state: "checking" }),
-        taskWire({ id: taskId(3), state: "neglected" }),
-        taskWire({ id: taskId(4), state: "waiting" }),
-        taskWire({ id: taskId(5), state: "waiting" }),
+        taskWire({ id: aTaskId(1), state: "processing" }),
+        taskWire({ id: aTaskId(2), state: "checking" }),
+        taskWire({ id: aTaskId(3), state: "neglected" }),
+        taskWire({ id: aTaskId(4), state: "waiting" }),
+        taskWire({ id: aTaskId(5), state: "waiting" }),
       ],
     });
     expect(
@@ -118,8 +116,8 @@ describe("the Orchestrator row", () => {
 
   it("counts the open escalation on a tracking task among those waiting for an answer, not the closed", () => {
     const alarm = questionWire({
-      id: escalationId(40),
-      taskId: taskId(30),
+      id: anEscalationId(40),
+      taskId: aTaskId(30),
       origin: "devhub",
       kind: "question",
     });
@@ -127,13 +125,13 @@ describe("the Orchestrator row", () => {
       ...EMPTY_BOARD,
       orchestratorAgentId: anAgentId("orch"),
       tasks: [
-        askingTask(taskId(1)),
-        askingTask(taskId(30), {
+        askingTask(aTaskId(1)),
+        askingTask(aTaskId(30), {
           escalations: [
             alarm,
             {
               ...alarm,
-              id: escalationId(41),
+              id: anEscalationId(41),
               state: "withdrawn",
               withdrawn: { at: 0, note: "1 時間経過: 状況を再確認" },
             },
@@ -153,13 +151,14 @@ describe("the Orchestrator row", () => {
       ...EMPTY_BOARD,
       orchestratorAgentId: anAgentId("orch"),
       tasks: [
-        askingTask(taskId(1)),
+        askingTask(aTaskId(1)),
         taskWire({
-          id: taskId(2),
+          id: aTaskId(2),
           state: "answer",
           troubles: [
             aTroubleWire({
-              id: troubleId(1),
+              id: aTroubleId(1),
+              number: aTroubleNumber(1),
               blocking: true,
               origin: "devhub",
               ranOut: true,
@@ -179,12 +178,13 @@ describe("the Orchestrator row", () => {
 
   it("counts a trouble that stands on several tasks once: one to answer", () => {
     const shared = {
-      id: troubleId(1),
+      id: aTroubleId(1),
+      number: aTroubleNumber(1),
       blocking: true,
       origin: "devhub" as const,
       title: "GitHub を読めないので、タスクが止まっている",
       markdown: "x",
-      tasks: [taskId(2), taskId(3)],
+      tasks: [aTaskId(2), aTaskId(3)],
       at: 0,
     };
     mount(snapshot(true), {
@@ -192,7 +192,7 @@ describe("the Orchestrator row", () => {
       orchestratorAgentId: anAgentId("orch"),
       tasks: [
         ...[2, 3].map((id) =>
-          taskWire({ id: taskId(id), state: "answer", troubles: [shared] }),
+          taskWire({ id: aTaskId(id), state: "answer", troubles: [shared] }),
         ),
       ],
     });
@@ -216,7 +216,7 @@ describe("the Orchestrator row", () => {
       }),
     );
     expect(dispatch).toHaveBeenCalledWith({
-      type: "select_context",
+      kind: "select_context",
       context: { kind: "orchestrator" },
     });
   });
@@ -229,7 +229,7 @@ describe("the Orchestrator row", () => {
       { detail: 1 },
     );
     expect(dispatch).toHaveBeenCalledWith({
-      type: "select_context",
+      kind: "select_context",
       context: { kind: "orchestrator" },
       reason: "explicit",
     });

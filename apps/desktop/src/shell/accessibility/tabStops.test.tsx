@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 
-/** Everything that stands over the rest keeps Tab in itself: what is behind has no keys. */
-
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";

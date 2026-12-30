@@ -1,34 +1,29 @@
 /**
- * The PTY server's stream half on tmux (`../ptyServer.ts`, `PtyStream`):
- * one control client per machine, attached to the session every PTY is a
- * window of (`devhub-pty`), carrying every watched PTY's output, its end,
- * its title, its bell and its clipboard to the views in the pty host, and
- * their keys back, with no round trip through main.
+ * The PTY server's stream half on tmux: one control client per machine,
+ * attached to the session every PTY is a window of (`docs/terminal-mode.md`,
+ * "The terminal: a PTY DevHub draws").
  *
- * - Output is tmux's `%output %N`, routed by pane to DevHub's id for the
- *   PTY (the window's `@devhub-pty`). A pane nothing watches is paused for
- *   this client (`refresh-client -A %N:pause`): an Agent writing in a
- *   Workspace nobody looks at costs nothing on the wire. Never `off`: with
- *   every client's output off, tmux stops reading the pane, and its program
- *   stands still at its next write.
+ * - Output is tmux's `%output %N`, routed by pane to DevHub's id for the PTY. A
+ *   pane nothing watches is paused for this client
+ *   (`refresh-client -A %N:pause`): an Agent writing in a Workspace nobody
+ *   looks at costs nothing on the wire. Never `off`: with every client's output
+ *   off, tmux stops reading the pane, and its program stands still at its next
+ *   write.
  * - A watch starts with a snapshot (`restore.ts`): the pane's state and its
  *   capture, read in order on this one connection, so the output that came
- *   before the capture's answer is in it and is dropped, and what came after
- *   is appended — nothing lost or doubled.
- * - Its end is the session's `pane-died` hook, said as a `%message` the
- *   moment it happens, for a PTY kept after its exit; one that goes with
- *   its program is its window closing (`%window-close`).
+ *   before the capture's answer is in it and is dropped, and what came after is
+ *   appended.
+ * - A PTY's end is the session's `pane-died` hook, said as a `%message` the
+ *   moment it happens, for a PTY kept after its exit; one that goes with its
+ *   program is its window closing (`%window-close`).
  * - A pane that writes faster than it is read is paused by tmux
- *   (`pause-after`): while it is watched it is continued, and its watchers
- *   told to resync.
- *
- * Never a layout of tmux's: every window is the size DevHub gives it
- * (`window-size manual`), and nothing of tmux's is drawn.
+ *   (`pause-after`): while it is watched it is continued, and its watchers told
+ *   to resync.
  */
 
 import type { GridSize } from "../../../model/geometry.js";
 import { ptyGone } from "../../terminal/ports.js";
-import { ptyIdWritten, type PtyId } from "../../../model/ptyId.js";
+import { type PtyId, readId } from "../../../model/ids.js";
 import { joinBytes } from "../../../model/joinBytes.js";
 import { type TmuxId } from "../../../model/tmuxWindowLayout.js";
 import {
@@ -39,11 +34,13 @@ import {
 	PTY_OPTION,
 	PTY_WRITTEN,
 	ptyEnd,
+	ptyPanes,
 } from "./names.js";
 import { failureText } from "../../../model/failure.js";
 import { Listeners } from "../../../model/listeners.js";
 import {
 	ControlParser,
+	parseId,
 	tmuxCommandLine,
 	quoteData,
 	type ControlEvent,
@@ -56,7 +53,7 @@ import type {
 	PtyWatch,
 } from "../ptyServer.js";
 import { captureWords, paneSnapshot, PANE_STATE_FIELDS } from "./restore.js";
-import { sendsFor, filledIn } from "./input.js";
+import { sendsFor, filledIn, outOfModes } from "./input.js";
 import type { PageFacts } from "../../../model/pageLabel.js";
 import { FIELD_SEPARATOR } from "../../terminal/command.js";
 import { resizeWindow } from "../../terminal/tmuxWords.js";
@@ -77,6 +74,11 @@ export interface MachineStreamOptions {
 	readonly pauseAfterSeconds?: number;
 	/** Something tmux said that DevHub did not ask for: never dropped. */
 	readonly anomaly: (text: string) => void;
+	/**
+	 * A line of a configuration tmux refused, in its words, which may hold a
+	 * path: the person's to see, and not the log's.
+	 */
+	readonly configRefused: (line: string) => void;
 }
 
 /** The subscription that says a PTY's title, program in front or folder changed. */
@@ -85,18 +87,22 @@ const FACTS_FORMAT = [PTY_FACTS.command, PTY_FACTS.cwd, PTY_FACTS.title].join(
 	FIELD_SEPARATOR,
 );
 
-/** `FACTS_FORMAT`'s value, read. */
 function readFacts(value: string): PageFacts {
 	const [command = "", cwd = "", ...title] = value.split(FIELD_SEPARATOR);
 	return { command, cwd, title: title.join(FIELD_SEPARATOR) };
 }
 /**
- * The subscription that says a PTY wrote: its window's last activity (to
- * the second) and where its screen stands, which move as it writes.
+ * The subscription that says a PTY wrote: its window's last activity, to the
+ * second, and where its screen stands.
  */
 const WROTE = "devhub-pty-wrote";
 const WROTE_FORMAT = `#{window_activity}:${PTY_WRITTEN}`;
-const PANES_FORMAT = `#{pane_id}${FIELD_SEPARATOR}#{window_id}${FIELD_SEPARATOR}#{${PTY_OPTION}}`;
+const PANES_FORMAT = [
+	"#{pane_id}",
+	"#{window_id}",
+	`#{${PTY_OPTION}}`,
+	"#{pane_in_mode}",
+].join(FIELD_SEPARATOR);
 
 interface Placed {
 	readonly pane: TmuxId;
@@ -123,6 +129,8 @@ export class TmuxMachineStream implements PtyStream {
 	readonly #byId = new Map<PtyId, Placed>();
 	readonly #byPane = new Map<TmuxId, PtyId>();
 	readonly #byWindow = new Map<TmuxId, PtyId>();
+	/** Panes that may be in a mode of tmux's (`outOfModes`). */
+	readonly #inMode = new Set<TmuxId>();
 	readonly #watchers = new Map<PtyId, Set<PaneWatcher>>();
 	readonly #subscribers = new Listeners<(event: PtyEvent) => void>();
 	/** Ids whose end was said: a window that closes after is not said again. */
@@ -199,9 +207,11 @@ export class TmuxMachineStream implements PtyStream {
 		if (this.#hasEnded(id)) return;
 		if (placed === undefined) throw new Error(`no PTY ${id} is running`);
 		const target = `%${String(placed.pane)}`;
-		// Written at once, in order: a key typed after a paste reaches the
-		// program after it, never inside it.
+		// Written at once: a key typed after a paste reaches the program after it,
+		// never inside it.
 		const sent: Promise<Reply>[] = [];
+		if (this.#inMode.delete(placed.pane))
+			sent.push(this.#command(outOfModes(target)));
 		for (const words of sendsFor(input, "line")) {
 			const filled = filledIn(words, target);
 			const last = filled.at(-1);
@@ -233,7 +243,6 @@ export class TmuxMachineStream implements PtyStream {
 		);
 	}
 
-	/** Detach and end. */
 	stop(): void {
 		if (this.#ended) return;
 		try {
@@ -286,22 +295,35 @@ export class TmuxMachineStream implements PtyStream {
 					PANES_FORMAT,
 				]);
 				if (!listed.ok || this.#ended) return;
-				const seen = new Set<PtyId>();
-				for (const line of listed.lines) {
-					const [paneText, windowText, mark] = line.split(FIELD_SEPARATOR);
-					const id = ptyIdWritten(mark);
+				const panes = listed.lines.flatMap((line) => {
+					const [paneText, windowText, mark, mode] =
+						line.split(FIELD_SEPARATOR);
+					const id = readId<PtyId>(mark);
 					const pane = Number(paneText?.slice(1));
 					const window = Number(windowText?.slice(1));
-					if (id === undefined || !(pane >= 0) || !(window >= 0)) continue;
-					seen.add(id);
+					return id === undefined || !(pane >= 0) || !(window >= 0)
+						? []
+						: [{ id, pane, window, mode }];
+				});
+				const seen = new Set<PtyId>();
+				for (const { id, pane, window, mode } of ptyPanes(
+					panes,
+					(one) => one.pane,
+				)) {
 					const before = this.#byId.get(id);
+					seen.add(id);
+					if (Number(mode) > 0) this.#inMode.add(pane);
 					if (before !== undefined && before.pane !== pane)
 						this.#byPane.delete(before.pane);
 					this.#byId.set(id, { pane, window });
 					this.#byPane.set(pane, id);
 					this.#byWindow.set(window, id);
-					if (before === undefined && !this.#watchers.has(id))
+					if (before?.pane !== pane && !this.#watchers.has(id))
 						void this.#output(pane, "pause");
+					// The pane it was has ended, and one another client split beside
+					// it is what its window has: that is drawn from here on.
+					if (before !== undefined && before.pane !== pane)
+						this.#emit(id, { kind: "resync", id });
 					if (before === undefined) {
 						// An id is used again (a page brought back, an Agent started
 						// again): what was said of the one that went is not of this.
@@ -321,7 +343,6 @@ export class TmuxMachineStream implements PtyStream {
 		return this.#reading;
 	}
 
-	/** Its output to this client, or not: only what someone watches comes. */
 	async #output(pane: TmuxId, to: "pause" | "continue"): Promise<void> {
 		const reply = await this.#command([
 			"refresh-client",
@@ -338,8 +359,7 @@ export class TmuxMachineStream implements PtyStream {
 		watcher.syncing = true;
 		watcher.after = undefined;
 		const target = `%${String(pane)}`;
-		// Continued in the same order as the reads: output from here on
-		// comes, and what came before the capture's answer is in it.
+		// Before the reads, so that no output is missed after them.
 		void this.#output(pane, "continue");
 		const state = await this.#command([
 			"display-message",
@@ -402,7 +422,7 @@ export class TmuxMachineStream implements PtyStream {
 			}
 			case "message": {
 				const words = event.text.split(" ");
-				const id = ptyIdWritten(words[1]);
+				const id = readId<PtyId>(words[1]);
 				if (words[0] === PTY_DIED_MESSAGE && id !== undefined) {
 					this.#exited.add(id);
 					this.#emit(id, {
@@ -419,6 +439,9 @@ export class TmuxMachineStream implements PtyStream {
 				if (event.text !== "") this.#o.anomaly(`tmux said: ${event.text}`);
 				return;
 			}
+			case "config-error":
+				this.#o.configRefused(event.line);
+				return;
 			case "subscription-changed": {
 				if (event.pane === undefined) return;
 				const id = this.#byPane.get(event.pane);
@@ -439,6 +462,10 @@ export class TmuxMachineStream implements PtyStream {
 				this.#end(event.reason.length > 0 ? event.reason : "detached");
 				return;
 			case "other":
+				if (event.line.startsWith("%pane-mode-changed %"))
+					this.#inMode.add(Number(event.line.split("%").at(-1)));
+				if (event.line.startsWith("%layout-change @"))
+					this.#laidOut(event.line);
 				if (event.line.startsWith("%paste-buffer-changed ")) {
 					const name = event.line.slice("%paste-buffer-changed ".length);
 					if (!name.startsWith(PASTE_BUFFER_PREFIX)) void this.#clipboard(name);
@@ -450,9 +477,21 @@ export class TmuxMachineStream implements PtyStream {
 	}
 
 	/**
-	 * A buffer a program made (OSC 52, with `set-clipboard` on): tmux would
-	 * have set the outside terminal's clipboard, so DevHub sets the system's.
+	 * `%layout-change @<window> <layout> ...`: a window that no longer has its
+	 * PTY's pane still stands by one split beside it, and no `%window-close` comes.
 	 */
+	#laidOut(line: string): void {
+		const [, window, layout = ""] = line.split(" ");
+		const id = this.#byWindow.get(parseId(window) ?? -1);
+		const placed = id === undefined ? undefined : this.#byId.get(id);
+		if (placed === undefined) return;
+		// A pane is `WxH,X,Y,N`.
+		const panes = layout.matchAll(/\d+x\d+,\d+,\d+,(\d+)/gu);
+		if (![...panes].some(([, pane]) => Number(pane) === placed.pane))
+			void this.#readPanes();
+	}
+
+	/** A buffer a program made (OSC 52): `docs/clipboard.md`. */
 	async #clipboard(name: string): Promise<void> {
 		const [setting, buffer] = await Promise.all([
 			this.#command(["display-message", "-p", "#{set-clipboard}"]),
@@ -467,11 +506,11 @@ export class TmuxMachineStream implements PtyStream {
 		this.#subscribers.tell(event);
 	}
 
-	/** A PTY's window is gone: its end, said once, and its place forgotten. */
 	#gone(id: PtyId, placed: Placed): void {
 		this.#byId.delete(id);
 		this.#went.add(id);
 		if (this.#byPane.get(placed.pane) === id) this.#byPane.delete(placed.pane);
+		this.#inMode.delete(placed.pane);
 		if (this.#byWindow.get(placed.window) === id)
 			this.#byWindow.delete(placed.window);
 		if (this.#exited.delete(id)) return;

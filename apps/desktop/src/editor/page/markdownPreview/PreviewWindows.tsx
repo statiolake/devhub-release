@@ -1,24 +1,7 @@
 /**
- * The Markdown preview drawn (`docs/editor.md` "Markdown preview"): each
- * window drawn (`Mounted`) that shows the `preview` buffer has the
- * Markdown it follows (`preview.ts`) over its Monaco, in the window's own
- * element (a portal).
- *
- * Drawn by the conversation's renderer (`MarkdownDocument`: GitHub's
- * Markdown, KaTeX, Mermaid and the other fence previews, code coloured),
- * from the buffer's text as it is, saved or not: again a moment after the
- * text stops changing (`PREVIEW_DEBOUNCE_MS`). Raw HTML is not drawn
- * (`skipHtml`), a link's unknown scheme is emptied, and the page's CSP
- * runs no script but its own, so nothing in the document runs.
- *
- * A link opens as one clicked in this Workspace's Editor does
- * (`openEditorLink`); a relative link or picture is looked for in the
- * file's folder on the Workspace's machine, a file opens in the window of
- * the buffer drawn, a picture is read from there. Pictures from the web
- * are not fetched (the page may not, and opening a file is not a request
- * to fetch what it names). The drawing scrolls with the cursor: the block
- * its line is in is brought into sight when the line changes or the text is
- * drawn again.
+ * The Markdown preview drawn over the Monaco of each window that shows a
+ * `preview` buffer (`docs/editor.md` "Markdown preview"); `preview.ts` says
+ * what it draws.
  */
 
 import type { FloatPorts } from "../Float";
@@ -33,6 +16,7 @@ import {
   type ConversationActions,
 } from "../../../shell/conversation/ConversationContext";
 import { MarkdownDocument } from "../../../shell/conversation/Markdown";
+import { SOURCE_LINE_ATTRIBUTE } from "../../../shell/conversation/render/markdownHast";
 import { RemotePictures } from "../../../shell/conversation/RemotePicture";
 import {
   PathLinks,
@@ -44,7 +28,7 @@ import type { FindHears } from "../../../shell/find/engine";
 import { useFind } from "../../../shell/find/useFind";
 import { Lingers } from "../../../shell/motion";
 import "../../../shell/conversation/conversation.css";
-import type { WindowId } from "../../session/model";
+import type { PageId } from "../../../model/ids";
 import type { EditorController, EditorPagePorts } from "../controller";
 import { Unread } from "../UnreadWindows";
 import type {
@@ -56,10 +40,8 @@ import { SETTLED_MS } from "../../../model/hand";
 import { isAbsoluteOrBelowHome } from "../../../model/homePath";
 import type { EditorBridge } from "../../../ipc/contract";
 
-/** How long the text rests before it is drawn again. */
 export const PREVIEW_DEBOUNCE_MS = SETTLED_MS;
 
-/** What the preview asks of the page's main. */
 export interface PreviewWindowPorts
   extends FloatPorts,
     Pick<EditorPagePorts, "openLink">,
@@ -71,7 +53,6 @@ export interface PreviewWindowPorts
 function previewActions(
   ports: PreviewWindowPorts,
   preview: PreviewWindowsModel,
-  /** The preview buffer the window shows. */
   shown: BufferId,
 ): ConversationActions {
   return {
@@ -102,7 +83,6 @@ function previewActions(
   } satisfies ConversationActions;
 }
 
-/** `model`'s text, drawn again once it has rested `PREVIEW_DEBOUNCE_MS`. */
 function useRestedText(source: PreviewSource | undefined): string {
   const model = source?.model;
   const [text, setText] = useState(() => model?.getValue() ?? "");
@@ -127,14 +107,13 @@ function useRestedText(source: PreviewSource | undefined): string {
   return text;
 }
 
-/**
- * The block of the drawing that starts at `line` or is the last to start
- * before it (`data-source-line`).
- */
+/** The last block of the drawing that starts at `line` or before it. */
 function blockAt(body: HTMLElement, line: number): HTMLElement | undefined {
   let best: { el: HTMLElement; line: number } | undefined;
-  for (const el of body.querySelectorAll<HTMLElement>("[data-source-line]")) {
-    const at = Number(el.dataset.sourceLine);
+  for (const el of body.querySelectorAll<HTMLElement>(
+    `[${SOURCE_LINE_ATTRIBUTE}]`,
+  )) {
+    const at = Number(el.getAttribute(SOURCE_LINE_ATTRIBUTE));
     if (at <= line && (best === undefined || at >= best.line))
       best = { el, line: at };
   }
@@ -151,14 +130,13 @@ function PreviewView({
   focus,
 }: {
   readonly preview: PreviewWindowsModel;
-  /** The window it is drawn in, and the preview buffer that window shows. */
-  readonly window: WindowId;
+  readonly window: PageId;
   readonly buffer: BufferId;
   readonly source: PreviewSource | undefined;
   readonly ports: PreviewWindowPorts;
-  /** Its window is the current one: what is found is found in it. */
+  /** What is found is found in the current window's preview. */
   readonly current: boolean;
-  /** The Editor's keyboard, back from the find bar. */
+  /** Gives the Editor the keys back from the find bar. */
   readonly focus: () => void;
 }) {
   const text = useRestedText(source);
@@ -200,10 +178,9 @@ function PreviewView({
         : new DocumentFind(body.current, scroller.current, hears, "view"),
     [],
   );
-  // Follow the cursor: when its line (or the buffer) changes, or the text
-  // is drawn again (it may have moved, and a line typed is drawn after the
-  // cursor got there), the block it is in comes into sight, a third of the
-  // way down. Scrolling the drawing alone is left as it is.
+  // The drawn text counts too: the block may have moved, and a line typed is
+  // drawn after the cursor got there. Scrolling the drawing alone is left as it
+  // is.
   const line = source?.line;
   const buffer = source?.buffer;
   const followed = useRef<{ key: string; text: string } | undefined>(undefined);
@@ -275,7 +252,10 @@ function PreviewView({
   );
 }
 
-/** The preview, or what stands for the file it draws while that has no text: never an empty page. */
+/**
+ * The preview, or what stands for the file it draws while that has no text:
+ * never an empty page.
+ */
 function PreviewPane({
   controller,
   source,

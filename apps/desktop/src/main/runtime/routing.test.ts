@@ -1,14 +1,7 @@
 /**
- * That the routed sites actually go through the runtime.
- *
- * The main assertion of this step is negative and lives everywhere else: every
- * existing suite still passes, because nothing about a local Workspace
- * changed. What that cannot show is the thing the step was for — that `git`,
- * the folder probes and the `HEAD` watcher now ask a `Runtime` rather than the
- * machine main happens to be on. A site that quietly kept its own `spawn` or
- * its own `stat` would pass every one of those suites and be exactly the bug
- * the seam exists to make impossible, so it is asserted here with a runtime
- * that is not this machine and could not be mistaken for it.
+ * A site that quietly kept its own `spawn` or its own `stat` would pass every
+ * suite that runs on this machine, so it is asked here of a runtime that could
+ * not be mistaken for it.
  */
 
 import { aWorkspaceId } from "../../model/ids.testKit.js";
@@ -39,13 +32,10 @@ describe("git", () => {
 			"/opt/git",
 			"rev-parse",
 			"--abbrev-ref",
-			// One argument, not three, and nothing quoted into it: the quoting
-			// belongs to whichever runtime needs it, not to the caller.
+			// One argument, and nothing quoted into it: the quoting is the runtime's.
 			"it's HEAD",
 		]);
 		expect(runtime.execs[0]?.cwd).toBe("/srv/app");
-		// The machine's own environment, asked of the runtime: the caller
-		// hands git none of its own. Git's own words, not their translation.
 		expect(runtime.execs[0]?.env).toEqual({
 			PATH: "/fake/bin",
 			LANGUAGE: "C",
@@ -84,11 +74,7 @@ describe("the folder probes", () => {
 
 	it("keep not-there and could-not-look apart across the seam", async () => {
 		const runtime = new RecordingRuntime();
-		// Nothing there: an answer.
 		expect(await folderIsDirectory(runtime, "/srv/gone")).toBe(false);
-		// Could not look: a failure, with the errno in it, because a close that
-		// read this as "already gone" would delete a worktree that is still
-		// sitting there with work in it.
 		const refusing = new RecordingRuntime();
 		refusing.stat = () => Promise.reject(new RuntimeFileError("/srv/x", "EIO"));
 		await expect(folderIsDirectory(refusing, "/srv/x")).rejects.toBeInstanceOf(

@@ -1,12 +1,9 @@
-/** Which of the phone's sheets takes another's place. */
-
 import { pendingId, type PendingId } from "../model/conversation";
 import { anAgentId } from "../model/ids.testKit";
 import { expect, it } from "vitest";
 import type { ModalRequest, OpenModal } from "../ipc/modals";
 import { PhoneModals } from "./phoneModals";
 
-/** The sheets open after each of `requests` was asked for, in order. */
 function openAfter(...requests: readonly ModalRequest[]): ModalRequest[] {
   const modals = new PhoneModals();
   let open: readonly OpenModal[] = [];

@@ -1,7 +1,6 @@
 /**
- * The sleep watcher's plan on a real session: the scrubbed capture played
- * through the Claude adapter, the transcript it ends with judged by
- * `sleepPlan` as the conversation judges it, on the capture's own clock.
+ * The scrubbed capture played through the Claude adapter, on the capture's own
+ * clock.
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -24,13 +23,11 @@ const ON: SleepSettings = {
 
 const lines = fixture("claude-session.capture.ndjson");
 
-/** The time the CLI stamped on the line, if it stamped one. */
 function stamp(line: string): number | undefined {
 	const match = /"timestamp":"([^"]+)"/.exec(line);
 	return match === null ? undefined : Date.parse(match[1]!);
 }
 
-/** The capture played, the clock following its stamps. */
 function play(): Transcript {
 	vi.useFakeTimers();
 	vi.setSystemTime(
@@ -65,7 +62,7 @@ describe("the sleep watcher on the captured session", () => {
 		expect(cache?.ttlKnown).toBe(true);
 		expect(cache?.expiresAt).toBeGreaterThan(Date.now());
 		expect(transcript.usage?.contextTokens).toBeGreaterThanOrEqual(20_000);
-		expect(transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(transcript.state).toEqual({ kind: "ready", turn: "none" });
 	});
 
 	it("compacts a minute before the hour runs out, and then sleeps", () => {

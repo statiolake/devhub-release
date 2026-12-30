@@ -18,7 +18,7 @@ import { turnReadable } from "../../../../model/turns.js";
 import { Refusal } from "../../../../model/refusal.js";
 import type { TellCommand } from "../command.js";
 import { callerKey } from "../caller.js";
-import { unreadOutput } from "../words/conversation.js";
+import { unreadSpan } from "../words/conversation.js";
 import { requestView } from "../words/request.js";
 import {
 	newsLine,
@@ -57,7 +57,6 @@ export function agentWaitVerbs(
 
 /** When `agent`'s loop comes next: idle now is not done. */
 async function loopOf(ports: Ports, agent: Agent): Promise<number | undefined> {
-	// Not read now: the state it is waited for is the Agent's own.
 	const loop = (await readableConversation(ports, agent))?.loopNow();
 	return loopGoesOn(loop) ? loop.next : undefined;
 }
@@ -102,10 +101,7 @@ async function wait(
 	}
 }
 
-/**
- * `agent`, if it can be waited for: one whose state is never known
- * (`turnReadable`) is refused at once, never waited for until the timeout.
- */
+/** Refused at once, never waited for until the timeout. */
 function awaitable(agent: Agent): Agent {
 	if (turnReadable(agent)) return agent;
 	throw new Refusal(
@@ -113,7 +109,6 @@ function awaitable(agent: Agent): Agent {
 	);
 }
 
-/** Whether `agent` is in the state `until` names: `agent wait`'s one rule. */
 async function whereReached(
 	ports: Ports,
 	agent: Agent,
@@ -133,11 +128,6 @@ async function whereReached(
 	};
 }
 
-/**
- * The Agents a `wait --any|--all` is about: the ones named, or every GUI
- * Agent but the caller (of `--workspace`, when given). One whose state is
- * never known is refused when named (`awaitable`).
- */
 function waitTargets(
 	ports: Ports,
 	call: TellCall,
@@ -164,8 +154,7 @@ function waitTargets(
 	const targets = pool.filter(
 		(agent) => agent.id !== self && turnReadable(agent),
 	);
-	// The orchestrator waits on its board too, so it may wait with no
-	// other agent to wait on.
+	// The orchestrator waits on its board too.
 	if (
 		targets.length === 0 &&
 		!(command.mode === "any" && call.callerIsOrchestrator())
@@ -177,10 +166,8 @@ function waitTargets(
 }
 
 /**
- * What `agent` has for this caller that it has not read (`TellMemory`):
- * output after its last read while the turn is over, a request it has not
- * been shown, a failure it has not been shown. Nothing: undefined. Of a
- * conversation that cannot be read now, the Agent's own failure is all there is.
+ * What `agent` has for this caller that it has not read. Of a conversation that
+ * cannot be read now, the Agent's own failure is all there is.
  */
 async function newsOf(
 	ports: Ports,
@@ -192,8 +179,10 @@ async function newsOf(
 	const conversation = await readableConversation(ports, agent);
 	if (!turnReadable(agent)) return undefined;
 	const seen = memory.seen(callerKey(call.caller), agent.id);
-	const entries = conversation?.entries() ?? [];
-	const unread = unreadOutput(entries, seen?.cursor);
+	const { entries: unread, ...span } = unreadSpan(
+		conversation?.entries() ?? [],
+		seen?.cursor,
+	);
 	const requests = (conversation?.requests() ?? []).filter(
 		(request) => seen?.requests.has(request.id) !== true,
 	);
@@ -204,9 +193,7 @@ async function newsOf(
 	const turn = conversation?.turn() ?? null;
 	const over = turn === "none" || turn === "broken";
 	const reasons: AgentNews["reasons"] = [
-		...(until !== "waiting" && over && unread.length > 0
-			? (["output"] as const)
-			: []),
+		...(until !== "waiting" && over && unread > 0 ? (["output"] as const) : []),
 		...(until !== "idle" && requests.length > 0 ? (["request"] as const) : []),
 		...(until !== "waiting" && newFailure ? (["failure"] as const) : []),
 	];
@@ -217,9 +204,8 @@ async function newsOf(
 		status: ports.drawn(agent).status,
 		turn,
 		reasons,
-		unread: unread.length,
-		since: seen?.cursor ?? null,
-		cursor: entries.at(-1)?.id ?? null,
+		unread,
+		...span,
 		requests: requests.map(requestView).map(({ id, kind, answerable }) => ({
 			id,
 			kind,
@@ -227,6 +213,20 @@ async function newsOf(
 		})),
 		failure: newFailure ? failure : null,
 	};
+}
+
+function nextMove(
+	ports: Ports,
+	clock: TellClock,
+	mark: ReturnType<Ports["moves"]["mark"]>,
+	targets: ReturnType<typeof waitTargets>,
+	deadline: number,
+): Promise<void> {
+	return ports.moves.after(
+		mark,
+		targets.map((target) => target.id),
+		deadline - clock.now(),
+	);
 }
 
 async function waitAny(
@@ -273,11 +273,7 @@ async function waitAny(
 				},
 			};
 		}
-		await ports.moves.after(
-			mark,
-			targets.map((target) => target.id),
-			deadline - clock.now(),
-		);
+		await nextMove(ports, clock, mark, targets, deadline);
 	}
 }
 
@@ -325,10 +321,6 @@ async function waitAll(
 				].join("\n"),
 				data: { reached, mode: "all", until: command.until, agents: states },
 			};
-		await ports.moves.after(
-			mark,
-			targets.map((target) => target.id),
-			deadline - clock.now(),
-		);
+		await nextMove(ports, clock, mark, targets, deadline);
 	}
 }

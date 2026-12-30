@@ -1,26 +1,19 @@
-import {
-	mkdirSync,
-	mkdtempSync,
-	realpathSync,
-	rmSync,
-	symlinkSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
 	fileInside,
 	localPartition,
 	LOCAL_PARTITION_PREFIX,
 } from "./localFiles.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("what a local folder's profile serves", () => {
 	let base = "";
 	let root = "";
 	beforeEach(() => {
-		base = realpathSync(mkdtempSync(join(tmpdir(), "local-files-")));
+		base = makeTempDir("local-files-");
 		root = join(base, "site");
 		mkdirSync(join(root, "pages"), { recursive: true });
 		writeFileSync(join(root, "index.html"), "<p>in</p>");
@@ -28,9 +21,6 @@ describe("what a local folder's profile serves", () => {
 		writeFileSync(join(base, "secret.txt"), "out");
 		symlinkSync(join(base, "secret.txt"), join(root, "link.txt"));
 		symlinkSync(join(root, "pages"), join(root, "inner"));
-	});
-	afterEach(() => {
-		rmSync(base, { recursive: true, force: true });
 	});
 	const url = (path: string) => pathToFileURL(path).href;
 

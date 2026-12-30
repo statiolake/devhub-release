@@ -8,10 +8,8 @@ import { DomainErrorCode, invalid } from "./domainError.js";
 import { agentProfileId, type AgentProfileId } from "./ids.js";
 import { namedRefProblem } from "./secretRef.js";
 
-/** Where the person starts one. */
 export const NEW_AGENT_LABEL = "新しいエージェント";
 
-/** The row that starts an Agent of the profile named so. */
 export const newAgentRow = (profile: string) => ({
   label: `${NEW_AGENT_LABEL}: ${profile}`,
   english: `New Agent: ${profile}`,
@@ -21,11 +19,9 @@ export const newAgentRow = (profile: string) => ({
  * Whose CLI an Agent's program is.
  *
  * It is not "which program to run" — that is the profile's `command`. It says
- * which protocol DevHub speaks to it, so `custom` is a real member rather than
- * an absence: it is the person's own command, which DevHub knows no protocol
- * of and whose screen it never reads. An Agent on a `custom` profile is a live
- * terminal with a `?` for a status, which is exactly what attaching an editor
- * or a plain command should get you.
+ * which protocol DevHub speaks to it, so `custom`, which it has none for, is a
+ * real member rather than an absence (`docs/agent-gui.md`, "A GUI wherever the
+ * kind has one").
  */
 export const AGENT_PROFILE_KINDS = [
   "codex",
@@ -41,7 +37,6 @@ export type AgentProfileKind = (typeof AGENT_PROFILE_KINDS)[number];
 /** Whether `text` can be an argument of a program: the system ends one at its first NUL. */
 export const isArgument = (text: string): boolean => !text.includes("\0");
 
-/** Whether `text` can name a program. */
 export const isProgram = (text: string): boolean =>
   text.trim() !== "" && isArgument(text);
 
@@ -53,10 +48,8 @@ export const TAKEN_BY = {
 
 export type KindsKey = keyof typeof TAKEN_BY;
 
-/** The kinds whose profiles may have `key`. */
 export type KindTaking<K extends KindsKey> = (typeof TAKEN_BY)[K][number];
 
-/** Whether a profile of `kind` may have `key`. */
 export function kindTakes<K extends KindsKey>(
   kind: AgentProfileKind,
   key: K,
@@ -64,7 +57,10 @@ export function kindTakes<K extends KindsKey>(
   return (TAKEN_BY[key] as readonly AgentProfileKind[]).includes(kind);
 }
 
-/** What the CLI of each kind is called; `custom` is whatever the person runs, so each place says it in words of its own. */
+/**
+ * `custom` is whatever the person runs, so each place says it in words of its
+ * own.
+ */
 export const AGENT_KIND_NAMES: Readonly<
   Record<Exclude<AgentProfileKind, "custom">, string>
 > = {
@@ -73,6 +69,12 @@ export const AGENT_KIND_NAMES: Readonly<
   cursor: "Cursor",
   opencode: "OpenCode",
   acp: "ACP エージェント",
+};
+
+/** Each kind where one is chosen or shown for what it is. */
+export const AGENT_KIND_SAID: Readonly<Record<AgentProfileKind, string>> = {
+  ...AGENT_KIND_NAMES,
+  custom: "その他のコマンド（ターミナル、状態なし）",
 };
 
 /**
@@ -90,20 +92,14 @@ const PROGRAMS = {
   Record<Exclude<AgentProfileKind, "acp" | "custom">, string>
 >;
 
-/** A kind whose program DevHub knows. */
 export type KnownCliKind = keyof typeof PROGRAMS;
 
 export const isKnownCli = (kind: AgentProfileKind): kind is KnownCliKind =>
   Object.hasOwn(PROGRAMS, kind);
 
-/** Every program a kind has of its own. */
 export const KIND_PROGRAMS: readonly string[] = Object.values(PROGRAMS);
 
-/**
- * The program `kind` runs when its profile names none; undefined for one whose
- * profile has to say it (`acp`, `custom`: the whole of what it says is "run
- * this").
- */
+/** Undefined for a kind whose profile has to say its program. */
 export function programOf(kind: KnownCliKind): string;
 export function programOf(kind: AgentProfileKind): string | undefined;
 export function programOf(kind: AgentProfileKind): string | undefined {
@@ -126,11 +122,15 @@ export function isFollowedKind(
   return FOLLOWED_KINDS.has(kind ?? "");
 }
 
+export const CLI_WORDS = {
+  ...AGENT_KIND_NAMES,
+  claude: "Claude Code",
+} as const;
+
 /** What the CLI an Agent is recorded to have run is called, in a sentence, whether or not DevHub knows it. */
 export function cliNamed(kind: string | undefined): string {
   return (
-    Object.entries(AGENT_KIND_NAMES).find(([one]) => one === kind)?.[1] ??
-    "この CLI"
+    Object.entries(CLI_WORDS).find(([one]) => one === kind)?.[1] ?? "この CLI"
   );
 }
 
@@ -150,7 +150,6 @@ export const GUI_AGENT_KINDS = [
 
 export type GuiAgentKind = (typeof GUI_AGENT_KINDS)[number];
 
-/** Those DevHub speaks the Agent Client Protocol to. */
 export type AcpKind = Exclude<GuiAgentKind, "claude" | "codex">;
 
 export function isAcpKind(kind: AgentProfileKind): kind is AcpKind {
@@ -184,34 +183,27 @@ export function isAgentPresentation(
   return isOneOf(PRESENTATIONS, value);
 }
 
-/** The kinds no GUI is drawn for, as a sentence names them. */
 export const TERMINAL_KINDS = AGENT_PROFILE_KINDS.filter(
   (kind) => !isGuiAgentKind(kind),
 ).join("、");
-/** Who is shown as a terminal, in the words Agents read. */
 export const TUI_BY_KIND = `${TERMINAL_KINDS} だけが TUI`;
-/** What decides how an Agent is shown, in the same words. */
-export const SURFACE_BY_KIND = `GUI か TUI かは選ばない: DevHub がプロファイルの種類で決め、GUI のある種類は GUI で始める (${TUI_BY_KIND})`;
 /** What a profile is chosen by, wherever one has to be named. */
 export const PROFILE_CHOSEN_BY = "得手不得手とプランの残り";
+export const GUI_PROFILE = "GUI のあるプロファイル";
 /** The same as `SURFACE_BY_KIND`, in the help of the settings that start one. */
 export const GUI_BY_KIND = `エージェントは、種類が GUI を持つかぎり GUI で起動します（\`${TERMINAL_KINDS}\` だけがターミナルです）。`;
+/** What chose it once, `where` it did, is gone. */
+export const guiNotChosen = (where: string): string =>
+  `${GUI_BY_KIND}${where}表示を選ぶ設定はありません。`;
 
-/**
- * How an Agent of `kind` is shown: a GUI wherever DevHub speaks the CLI's
- * protocol, else a terminal (`custom`, the person's own command). The kind
- * alone says it: no setting, no launch and no record does.
- */
 export function presentationOf(kind: AgentProfileKind): AgentPresentation {
   return isGuiAgentKind(kind) ? "gui" : "tui";
 }
 
-/** A variable's name: what a shell can export. */
 export function isEnvironmentName(value: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(value);
 }
 
-/** What `isEnvironmentName` takes, as its refusal says it. */
 export const ENVIRONMENT_NAME_RULE =
   "変数名は英字かアンダースコアで始め、英字、数字、アンダースコアを使ってください。";
 
@@ -223,26 +215,19 @@ export const ENVIRONMENT_NAME_RULE =
  */
 export const ORCHESTRATOR_LAUNCH_ID = agentProfileId("devhub-orchestrator");
 
-/**
- * Why no profile may take `ORCHESTRATOR_LAUNCH_ID`, as the person is told it:
- * the refusal of a save, the standing notice of a file that has one, and the
- * settings reference say it in these words.
- */
 export function reservedProfileIdRule(): string {
   return `「${ORCHESTRATOR_LAUNCH_ID}」は DevHub が Orchestrator 自身のセッションに付ける ID なので、エージェントプロファイルには使えません。`;
 }
 
-/** What the person does with a profile under that id. */
 export const GIVE_ANOTHER_ID =
   "別の ID を付けてください。ほかの設定は有効です。";
 
-/** The setting that lists the Claude accounts, as a sentence and a window of them name it. */
 export const CLAUDE_ACCOUNTS = "[claude] accounts";
 
 /**
- * The standing notice of a profile the file gives that id
- * (`withoutReservedProfile`), naming the purposes and accounts it was taken
- * out of with it.
+ * The standing notice of a profile the file gives `ORCHESTRATOR_LAUNCH_ID`
+ * (`withoutReservedProfile`), naming the purposes and accounts it was taken out
+ * of with it.
  */
 export function reservedProfileProblem(setAside: SetAsideProfile): string {
   const from = [
@@ -277,20 +262,13 @@ export class AgentProfile {
     readonly id: AgentProfileId,
     readonly displayName: string,
     readonly kind: AgentProfileKind,
-    /**
-     * The program to run. It is what makes the Agent an Agent; `kind` only
-     * says whose CLI it is, and so how DevHub speaks to it.
-     */
     readonly command: string,
     readonly args: readonly string[],
     readonly env: ReadonlyMap<string, string>,
     /**
-     * The model this Agent's start chose over its profile's (`--model` on
-     * `agent new`, `issue assign`, `agent resume`; `model/agentModel.ts`),
-     * already in `args` (`withModel`). Undefined: its start chose none, and
-     * a `--model` in `args` is the profile's own, a resumed session's, or
-     * `[agents.<cli>]`'s default (`cliDefaults.ts`) — which the arguments
-     * alone cannot tell apart, so the choice is kept as its own fact.
+     * The model this Agent's start chose over its profile's, already in `args`
+     * (`withModel`). A fact of its own, since `args` alone cannot say whose a
+     * `--model` in it is (`docs/orchestrator.md`, "Choosing the model").
      */
     readonly chosenModel: string | undefined,
     /**
@@ -300,11 +278,7 @@ export class AgentProfile {
      * kept here.
      */
     readonly secretEnv: ReadonlyMap<string, string>,
-    /**
-     * `[[agent_profiles]] bare`: a GUI session with no tools and the least
-     * of a system prompt, none of DevHub's additions
-     * (`main/agent/conversation/bare.ts`). Only a GUI Claude or Codex Agent.
-     */
+    /** `[[agent_profiles]] bare` (`docs/agent-gui.md`, "Bare profiles"). */
     readonly bare: boolean,
   ) {}
 
@@ -353,7 +327,6 @@ export class AgentProfile {
     );
   }
 
-  /** How its Agents are shown (`presentationOf`). */
   get presentation(): AgentPresentation {
     return presentationOf(this.kind);
   }

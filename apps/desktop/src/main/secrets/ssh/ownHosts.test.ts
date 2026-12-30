@@ -1,7 +1,3 @@
-/** What DevHub's own agent socket for a host shows, and whom it passes through to. */
-
-/** What DevHub's own agent socket for a host shows, and whom it passes through to. */
-
 import { describe, expect, it } from "vitest";
 import {
 	knownLine,
@@ -15,10 +11,10 @@ import {
 } from "./sshSecrets.testKit.js";
 import { AGENT_FAILURE, SIGN_RESPONSE } from "./sshAgent.js";
 import { join } from "node:path";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { sha256Hex } from "../../../model/sha256.js";
 import { hostKey } from "./sshKeys.testKit.js";
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
 tidyAfterEach();
 
@@ -181,7 +177,7 @@ describe("a host's IdentityAgent", () => {
 		expect(
 			fake.ssh.connection("other", ["other"], undefined, fake.agentSocket),
 		).toMatchObject({
-			// Named on ssh's command line: ssh_config's would take ssh past it.
+			// Named on ssh's command line (`ssh.ts` says why).
 			identityAgent: socket,
 			environment: { SSH_AUTH_SOCK: socket },
 		});
@@ -371,8 +367,18 @@ describe("a host's IdentityAgent", () => {
 		).toBe(true);
 	});
 
+	it("passes nothing through when SSH_AUTH_SOCK itself is one of DevHub's own sockets", async () => {
+		const fake = setup();
+		const path = socketOf(fake);
+		fake.upstream = path;
+		const one = await session(path);
+		expect(await one.list()).toEqual([]);
+		one.close();
+		expect(fake.peerRoots).toHaveLength(1);
+	});
+
 	it("takes a ~/ path against the home directory", async () => {
-		const home = mkdtempSync(join(tmpdir(), "devhub-ssh-home-"));
+		const home = makeTempDir("devhub-ssh-home-");
 		const host = hostKey();
 		const fake = setup({
 			home,

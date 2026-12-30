@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 /**
- * An element named and found again in whichever of the page's documents it
- * is (`elementFinder.ts`): the sources DevHub's world runs, run on jsdom's
+ * The sources DevHub's world runs (`elementFinder.ts`), run on jsdom's
  * documents, behind a debugger that answers as Chromium's does (measured on
- * Chromium 158) — a node known only to its own document's worlds, every box
- * in the page's viewport, an iframe of another site with no document to see.
+ * Chromium 158): a node known only to its own document's worlds, every box in
+ * the page's viewport, an iframe of another site with no document to see.
  */
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { beforeEach, describe, expect, it } from "vitest";

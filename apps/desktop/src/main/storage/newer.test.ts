@@ -6,8 +6,10 @@
 
 import {
 	anAgentId,
-	aWorkspaceId,
+	anExtension,
 	aSessionId,
+	aWorkspaceId,
+	aTaskNumber,
 } from "../../model/ids.testKit.js";
 import {
 	chmodSync,
@@ -18,11 +20,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
+import { describe, expect, it } from "vitest";
 import { API_BILLING_RECORDS } from "../agent/claudeBilling.js";
 import { ACCOUNT_RECORDS } from "../agent/claudeAccounts.js";
 import {
@@ -31,7 +29,8 @@ import {
 } from "../agent/conversation/agentRecords.js";
 import { HELD_RECORDS } from "../agent/conversation/heldMessages.js";
 import { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
-import { Drafts, type DraftOwners } from "../drafts/drafts.js";
+import { draftOwners } from "../drafts/draftOwners.testKit.js";
+import { Drafts } from "../drafts/drafts.js";
 import { EditorHotExit } from "../editorHost/hotExit.js";
 import { EditorSessions } from "../editorHost/session.js";
 import { ExtensionLock } from "../extensions/lock.js";
@@ -48,25 +47,13 @@ import { readFolderTrust, writeFolderTrust } from "./folderTrustFile.js";
 import { JsonStateStore } from "./stateStore.js";
 import { flushUnwrittenFiles } from "./unwrittenFiles.js";
 import { hotExitPlace, WRITTEN } from "./written.testKit.js";
-import { taskId } from "../../model/orchestrationIds.js";
-
-const made: string[] = [];
-afterEach(() => {
-	for (const directory of made.splice(0)) removeScratchDir(directory);
-});
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const EVERY = { has: () => true };
 const NONE = { has: () => false };
-const OWNERS: DraftOwners = {
-	agents: () => EVERY,
-	workspaces: () => EVERY,
-	sessionOf: () => undefined,
-	startedOn: () => new Map(),
-	holds: () => false,
-	places: () => new Map(),
-};
+const OWNERS = draftOwners({ agents: () => EVERY, workspaces: () => EVERY });
 
-/** Whatever the store says of its file, once it was started on it and changed. */
+/** What the store says of its file, once it was started on it and changed. */
 type Use = (
 	path: string,
 	directory: string,
@@ -112,9 +99,9 @@ const STORES: readonly (readonly [written: string, at: string, Use])[] = [
 			);
 			store.setReviewedAt(5);
 			store.writeThrough();
-			expect(store.foldersHeld().holds({ kind: "task", id: taskId(1) })).toBe(
-				true,
-			);
+			expect(
+				store.foldersHeld().holds({ kind: "task", number: aTaskNumber(1) }),
+			).toBe(true);
 			return refused;
 		},
 	],
@@ -235,7 +222,7 @@ const STORES: readonly (readonly [written: string, at: string, Use])[] = [
 		(_path, directory) =>
 			refusal(() =>
 				new ExtensionStorage(directory).set(
-					"alice/sample",
+					anExtension("alice/sample"),
 					undefined,
 					"theme",
 					"x",
@@ -253,8 +240,7 @@ const newerVersion = (text: string): string =>
 	);
 
 function placed(at: string, text: string) {
-	const directory = makeScratchDir("newer");
-	made.push(directory);
+	const directory = makeTempDir("newer-");
 	chmodSync(directory, 0o700);
 	const path = join(directory, at === "" ? hotExitPlace(text) : at);
 	mkdirSync(dirname(path), { recursive: true });

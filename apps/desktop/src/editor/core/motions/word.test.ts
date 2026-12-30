@@ -1,28 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { defineOperator } from "../registry";
 import { vim } from "../vim.testKit";
 
-// `c` is another task's; this stands in under its id.
-const change = defineOperator({
-  id: "change",
-  keys: ["c"],
-  run(ctx, targets) {
-    for (const t of targets) {
-      if (t.type !== "char") continue;
-      ctx.edit(t.range, "");
-      ctx.placeCursor(t.cursor, {
-        lineNumber: t.range.startLineNumber,
-        column: t.range.startColumn,
-      });
-    }
-    ctx.startInsert();
-  },
-});
-
 function check(from: string, keys: string, to: string): void {
-  vim(from, { entries: [change] })
-    .keys(keys)
-    .is(to);
+  vim(from).keys(keys).is(to);
 }
 
 describe("word motions", () => {
@@ -57,7 +37,7 @@ describe("word motions", () => {
       ["fo|o", "e"],
       ["|foo", "ge"],
     ]) {
-      const v = vim(from, { entries: [change] });
+      const v = vim(from);
       const before = v.notation();
       v.keys(keys);
       expect(v.notation()).toBe(before);
@@ -75,9 +55,7 @@ describe("word motions", () => {
       ["\nfoo b|ar", "9b", "|\nfoo bar"],
       ["\nfoo b|ar", "9ge", "|\nfoo bar"],
     ]) {
-      const v = vim(from, { entries: [change] })
-        .keys(keys)
-        .is(to);
+      const v = vim(from).keys(keys).is(to);
       expect(v.engine.lastFailed, `${from} ${keys}`).toBe(true);
     }
   });

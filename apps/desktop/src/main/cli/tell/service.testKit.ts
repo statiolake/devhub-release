@@ -31,9 +31,10 @@ import type {
 	ChildAgentRequest,
 } from "../../shell/childAgents.js";
 import {
+	type AgentId,
 	agentProfileId,
 	sessionId,
-	type AgentId,
+	type TaskId,
 	type WorkspaceId,
 } from "../../../model/ids.js";
 import { workspaceRoot } from "../../../model/location.js";
@@ -44,6 +45,7 @@ import {
 	type CloseAnswers,
 	type ClosedWorkspace,
 	type StoppedAgent,
+	leaveToClose,
 } from "../../shell/answeredCloses.js";
 import { knownItem } from "../../../model/github.testKit.js";
 import {
@@ -52,7 +54,6 @@ import {
 	parseGitHubItemUrl,
 } from "../../../model/github.js";
 import { type AgentSaid, SaidAgents } from "../../../model/agents.testKit.js";
-import type { TaskId } from "../../../model/orchestrationIds.js";
 import type { AgentMovesPort } from "../../agent/agentMoves.js";
 import { serviceWith } from "../../orchestrator/servicePorts.testKit.js";
 import type { AsideOutcome } from "../../../model/aside.js";
@@ -62,7 +63,7 @@ import {
 	type LoopSetter,
 	type ShownLoop,
 } from "../../../model/agentLoop.js";
-import type { CheckoutAnswer } from "../../shell/gitReadings.js";
+import { type CheckoutAnswer, readCheckout } from "../../shell/gitReadings.js";
 import { ResumeFolders } from "../../orchestrator/resumeFolders.js";
 import type { SettingsProblem } from "../../../model/settingsProblems.js";
 import type { DeclaredRules } from "../../extensionHosts/workspaceSettings.js";
@@ -121,8 +122,6 @@ import {
 import type { ExecRequest, Runtime } from "../../runtime/runtime.js";
 import { CHECKOUT_ARGUMENTS } from "../../shell/folderInGit.js";
 import { type GitCommand, gitIn } from "../../shell/git.js";
-import { readCheckout } from "../../shell/gitReadings.js";
-import { leaveToClose } from "../../shell/answeredCloses.js";
 import {
 	type MachineFolder,
 	type MachineId,
@@ -133,7 +132,6 @@ import {
 export const BRIEF =
 	"## 決めてほしいこと\n?\n\n## マスターに聞く理由\n本番のデータが変わり、取り消せない\n\n## 実行結果\nテストがすべて通った\n\n```svg\n<svg></svg>\n```";
 
-/** What the Workspace `id` is called. */
 function spaceName(
 	spaces: readonly { readonly id: string; readonly name: string }[],
 	id: string,
@@ -145,9 +143,9 @@ function spaceName(
 export function agent(said: Partial<AgentSaid> = {}): AgentSaid {
 	const kind = said.presentation === "tui" ? "custom" : "claude";
 	return {
-		id: anAgentId("aaaa1111-0000"),
+		id: anAgentId("aaaa1111-0000-4000-8000-000000000000"),
 		name: "Claude 1",
-		workspaceId: aWorkspaceId("w1"),
+		workspaceId: aWorkspaceId("f0000000-0000-4000-8000-000000000001"),
 		profileId: "claude",
 		kind,
 		status: "working",
@@ -200,7 +198,6 @@ function gitOf(space: SaidWorkspace): GitCommand {
 	};
 }
 
-/** A Workspace as a test says it, its Agents with it. */
 export type SaidWorkspace = Omit<
 	TellWorkspace,
 	"agents" | "managed" | "repository" | "repositoryAge"
@@ -215,7 +212,6 @@ export type SaidWorkspace = Omit<
 		readonly github?: Partial<WorkspaceRepository>;
 	};
 
-/** What the Sidebar has of the checkout `space` is said to be. */
 function repositoryOf(space: SaidWorkspace): WorkspaceRepository {
 	const { id, root, branch, worktreeOf, repositoryUrl, github } = space;
 	return {
@@ -233,7 +229,7 @@ export function workspace(
 	overrides: Partial<SaidWorkspace> = {},
 ): SaidWorkspace {
 	return {
-		id: aWorkspaceId("w1"),
+		id: aWorkspaceId("f0000000-0000-4000-8000-000000000001"),
 		name: "app",
 		root: workspaceRoot("/src/app"),
 		machine: THIS_MACHINE,
@@ -355,7 +351,7 @@ export class FakeConversation implements TellConversation {
 	loops: { request: LoopRequest; by: LoopSetter }[] = [];
 	loop(request: LoopRequest, by: LoopSetter) {
 		this.loops.push({ request, by });
-		if (request.action === "set")
+		if (request.kind === "set")
 			this.standing = {
 				...newLoop(
 					request,
@@ -367,7 +363,7 @@ export class FakeConversation implements TellConversation {
 				due: false,
 				limit: undefined,
 			};
-		if (request.action === "stop") this.standing = undefined;
+		if (request.kind === "stop") this.standing = undefined;
 		return Promise.resolve();
 	}
 }
@@ -406,7 +402,7 @@ export class FakePorts implements TellPorts {
 		start: (request) => {
 			this.childrenAsked.push(request);
 			return Promise.resolve({
-				id: anAgentId("dddd4444-0000"),
+				id: anAgentId("dddd4444-0000-4000-8000-000000000000"),
 				name: request.name ?? "child",
 				answer: this.childAnswer,
 			});
@@ -423,7 +419,7 @@ export class FakePorts implements TellPorts {
 	#spaces: SaidWorkspace[] = [
 		workspace(),
 		workspace({
-			id: aWorkspaceId("scratch-id"),
+			id: aWorkspaceId("f0000000-0000-4000-8000-00000000005c"),
 			name: "Scratch",
 			root: workspaceRoot("/scratch/today"),
 			scratch: true,
@@ -431,14 +427,14 @@ export class FakePorts implements TellPorts {
 			branch: undefined,
 			agents: [
 				agent({
-					id: anAgentId("bbbb2222-0000"),
+					id: anAgentId("bbbb2222-0000-4000-8000-000000000000"),
 					name: "Coordinator",
-					workspaceId: aWorkspaceId("scratch-id"),
+					workspaceId: aWorkspaceId("f0000000-0000-4000-8000-00000000005c"),
 				}),
 				agent({
-					id: anAgentId("cccc3333-0000"),
+					id: anAgentId("cccc3333-0000-4000-8000-000000000000"),
 					name: "Shell",
-					workspaceId: aWorkspaceId("scratch-id"),
+					workspaceId: aWorkspaceId("f0000000-0000-4000-8000-00000000005c"),
 					presentation: "tui",
 					status: "idle",
 				}),
@@ -458,7 +454,6 @@ export class FakePorts implements TellPorts {
 	clock = new HandClock(0);
 	/** What the orchestrator was sent, as `[agentId, text]`. */
 	delivered: [string, string][] = [];
-	/** How GitHub stands. */
 	github: GitHubStanding = GITHUB_IDLE;
 	/** What the invariant reads: the items GitHub gave, undefined until read. */
 	items: KnownItem[] | undefined = undefined;
@@ -548,8 +543,11 @@ export class FakePorts implements TellPorts {
 		configuredRoot: () => "/Users/me/orchestrator",
 		start: (request) => {
 			this.calls.push(`orchestrator-start ${request.root}`);
-			this.service.startLeading(anAgentId("bbbb2222-0000"), request.prompt);
-			return Promise.resolve(anAgentId("bbbb2222-0000"));
+			this.service.startLeading(
+				anAgentId("bbbb2222-0000-4000-8000-000000000000"),
+				request.prompt,
+			);
+			return Promise.resolve(anAgentId("bbbb2222-0000-4000-8000-000000000000"));
 		},
 		focus: () => {
 			this.focusedOrchestrator = true;
@@ -575,7 +573,10 @@ export class FakePorts implements TellPorts {
 		this.service.memberWords.runBackground = (_task, start) => {
 			this.accepted.push(start);
 		};
-		this.conversations.set("aaaa1111-0000", new FakeConversation());
+		this.conversations.set(
+			"aaaa1111-0000-4000-8000-000000000000",
+			new FakeConversation(),
+		);
 	}
 	readonly #open = new SaidAgents();
 	workspaces() {
@@ -604,9 +605,14 @@ export class FakePorts implements TellPorts {
 		return this.profiles().find((one) => one.id === profileId)?.model;
 	}
 	/** Which agent runs which session. */
-	running = new Map([["sess-1234", anAgentId("aaaa1111-0000")]]);
+	running = new Map([
+		["sess-1234", anAgentId("aaaa1111-0000-4000-8000-000000000000")],
+	]);
 	sessionAgent(session: string) {
 		return Promise.resolve(this.running.get(session));
+	}
+	agentNow(name: string) {
+		return this.orchestrator.tasks.agentNow(name);
 	}
 	profiles(): TellProfile[] {
 		return [
@@ -732,7 +738,9 @@ export class FakePorts implements TellPorts {
 		this.calls.push(
 			`open ${path} ${machine} ${worktree ?? "-"}${opener === "orchestrator" ? " managed" : " person's"}${folderName === undefined ? "" : ` in ${folderName}`}`,
 		);
-		return Promise.resolve(aWorkspaceId("w1"));
+		return Promise.resolve(
+			aWorkspaceId("f0000000-0000-4000-8000-000000000001"),
+		);
 	}
 	/**
 	 * What git's answer comes to where a test says so (a timeout, a host
@@ -822,7 +830,7 @@ export class FakePorts implements TellPorts {
 		if (!request.editorOnly) this.contexts.push(context);
 		this.calls.push(`assign ${JSON.stringify(request)}`);
 		return Promise.resolve({
-			workspaceId: aWorkspaceId("w1"),
+			workspaceId: aWorkspaceId("f0000000-0000-4000-8000-000000000001"),
 			agentId: request.editorOnly ? undefined : anAgentId("issue-agent"),
 		});
 	}
@@ -860,13 +868,11 @@ export class FakePorts implements TellPorts {
 	notify(text: string) {
 		this.calls.push(`notify ${text}`);
 	}
-	/** What `usage` reads: the Sidebar's readout. */
 	usageReport: UsageReport = { clis: [] };
 	usage(): UsageReport {
 		this.calls.push("usage");
 		return this.usageReport;
 	}
-	/** What `usage --by` asked for, and answers with. */
 	tokenQueries: TokenQuery[] = [];
 	tokenReport: TokenReport = fixtureReport();
 	tokens(query: TokenQuery): Promise<TokenReport> {
@@ -939,6 +945,9 @@ export class FakePorts implements TellPorts {
 		"TellPorts.extensions",
 	);
 	readonly browser: TellPorts["browser"] = unasked("TellPorts.browser");
+	readonly agentPictures: TellPorts["agentPictures"] = unasked(
+		"TellPorts.agentPictures",
+	);
 	readonly machine: TellPorts["machine"] = unasked("TellPorts.machine");
 	readonly keyTrace: TellPorts["keyTrace"] = unasked("TellPorts.keyTrace");
 	readonly perfReport: TellPorts["perfReport"] = unasked(
@@ -1161,7 +1170,12 @@ export class FakePorts implements TellPorts {
 	}
 }
 
-export const coordinator = parsePaneOrigin("local\tscratch-id\tbbbb2222-0000");
+export const coordinator = parsePaneOrigin(
+	"local\tf0000000-0000-4000-8000-00000000005c\tbbbb2222-0000-4000-8000-000000000000",
+);
+
+export const waitsForAny = (service: TellService) =>
+	viaSocket(service, ["agent", "wait", "--any", "--timeout", "1"], coordinator);
 
 /**
  * GitHub read with Issues `numbers` of acme/app assigned to someone else
@@ -1229,7 +1243,9 @@ export function setup() {
 	return {
 		ports,
 		service,
-		conversation: ports.conversations.get("aaaa1111-0000")!,
+		conversation: ports.conversations.get(
+			"aaaa1111-0000-4000-8000-000000000000",
+		)!,
 		advance: (ms: number) => {
 			now += ms;
 		},
@@ -1308,7 +1324,6 @@ export function told(text: string): TranscriptEntry {
 	});
 }
 
-/** A second Claude profile of the person's, "claude-work", beside the usual ones. */
 export function withWorkProfile(ports: FakePorts): void {
 	const usual = ports.profiles.bind(ports);
 	ports.profiles = () => [
@@ -1322,7 +1337,6 @@ export function withWorkProfile(ports: FakePorts): void {
 	];
 }
 
-/** The Agent `id`'s row, changed. */
 export function withAgent(
 	ports: FakePorts,
 	id: string,
@@ -1336,7 +1350,9 @@ export function withAgent(
 	}));
 }
 
-export const self = parsePaneOrigin("local\tw1\taaaa1111-0000");
+export const self = parsePaneOrigin(
+	"local\tf0000000-0000-4000-8000-000000000001\taaaa1111-0000-4000-8000-000000000000",
+);
 
 export const PAST: Record<string, PastSession[]> = {
 	claude: [
@@ -1379,9 +1395,9 @@ export const PAST: Record<string, PastSession[]> = {
 	],
 };
 
-/** `issue assign` with every choice named. */
 export const ASSIGNED_ISSUE = "https://github.com/o/r/issues/7";
 
+/** `issue assign` with every choice named. */
 export const FULL_ASSIGN = [
 	"issue",
 	"assign",
@@ -1404,7 +1420,7 @@ export const FULL_ASSIGN = [
 	"7 fix",
 ];
 
-/** How a fake records the model a start passes: only `--model` chose one. */
+/** How a fake records the model a start passes. */
 export function startModel(model: StartModel | undefined): string {
 	if (model === undefined) return "";
 	return ` model ${model.name}${model.chosen ? " (chosen)" : " (carried on)"}`;
@@ -1417,7 +1433,7 @@ export const desktop = tellCaller(
 	"claude-desktop",
 );
 
-export const ORCHESTRATOR = anAgentId("bbbb2222-0000");
+export const ORCHESTRATOR = anAgentId("bbbb2222-0000-4000-8000-000000000000");
 
 export function orchestrated() {
 	const world = setup();
@@ -1454,7 +1470,7 @@ export class LivePorts extends FakePorts {
 	}
 	#appear(id: AgentId, managed: boolean, name: string = id) {
 		this.spaces = this.spaces.map((space) =>
-			space.id === "w1"
+			space.id === "f0000000-0000-4000-8000-000000000001"
 				? {
 						...space,
 						agents: [
@@ -1520,8 +1536,10 @@ export class LivePorts extends FakePorts {
 
 export function liveWorld() {
 	const ports = new LivePorts();
-	ports.conversations.get("aaaa1111-0000")!.pending = [];
-	ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
+	ports.conversations.get("aaaa1111-0000-4000-8000-000000000000")!.pending = [];
+	ports.service.leaderTurns.assign(
+		anAgentId("bbbb2222-0000-4000-8000-000000000000"),
+	);
 	const service = new TellService(ports, {
 		now: () => 0,
 	});
@@ -1535,9 +1553,13 @@ export const bound = (ports: LivePorts, task: TaskId) =>
 /** `tasks` by their titles, a leader with nothing asked of it, and a session of the leader's own. */
 export function ledWorld(...tasks: readonly string[]) {
 	const { service, ports } = setup();
-	ports.conversations.get("aaaa1111-0000")!.pending = [];
-	ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
-	ports.forks = { isFork: (id: string) => id === "handler-0000" };
+	ports.conversations.get("aaaa1111-0000-4000-8000-000000000000")!.pending = [];
+	ports.service.leaderTurns.assign(
+		anAgentId("bbbb2222-0000-4000-8000-000000000000"),
+	);
+	ports.forks = {
+		isFork: (id: string) => id === "fade0001-0000-4000-8000-000000000000",
+	};
 	for (const title of tasks) ports.service.tasks.newTask({ title });
 	return { service, ports };
 }

@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * A browser's toolbar in a pane too narrow for it: what leaves the row, in
- * which order, and that a button that left is in the menu at the row's end,
- * as pressable there as it was here.
- */
-
 import { browserWith } from "../../model/browserChrome.testKit";
 import { tabInFront } from "../../model/browserCommands";
 import "@testing-library/jest-dom/vitest";

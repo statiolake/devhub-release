@@ -1,14 +1,6 @@
 /**
- * DevHub's own state as `state.json` holds it, each shape declared once: the
- * records are snake_case and `kind`-tagged. A declaration is the reader of the
- * file, the check of a state made in this process, and the static type
- * (`stateReading.ts`); what no field can say alone (`problemOf`) is said once
- * the whole is read.
- *
- * The `tmux` section is what makes a terminal outlive the app. A DevHub
- * terminal is a client attached to a tmux session on DevHub's own socket, so
- * the durable facts are which socket is in effect and which sessions DevHub
- * created — and, if a socket change was interrupted, which phase it stopped in.
+ * DevHub's own state as `state.json` holds it, each shape declared once
+ * (`stateReading.ts`): the records are snake_case and `kind`-tagged.
  */
 
 import { isOrdinal } from "./agent.js";
@@ -20,16 +12,12 @@ import { AGENT_STATUSES } from "./agentStatus.js";
 import { containerAttachment, type ContainerAttachment } from "./container.js";
 import { devhubLabel } from "./agentName.js";
 import { DIAGNOSTIC_CODES } from "./close.js";
-import {
-  type AgentId,
-  type WorkspaceId,
-  isAgentId,
-  isWorkspaceId,
-  workspaceIdWritten,
-  agentIdWritten,
-} from "./ids.js";
+import { type AgentId, type WorkspaceId, isId, readId } from "./ids.js";
 import { locationKey, sshHost, workspaceRoot } from "./location.js";
-import { layoutWritten, readLayout, type StoredLayout } from "./layoutRead.js";
+import {
+  workspacePagesRecord,
+  type WorkspacePagesRecord,
+} from "./workspacePagesRecord.js";
 import { agentAliases, recentlyClosed } from "./recentlyClosed.js";
 import { removedWorktrees } from "./removedWorktrees.js";
 import { isSidebarWidth, SIDEBAR_DEFAULT_WIDTH } from "./sidebarWidth.js";
@@ -104,19 +92,23 @@ const WHAT_WAS_SELECTED = "選んでいたもの";
  *   again once DevHub runs is not in it: an Agent's close (`control_state`),
  *   its `runtime_health`, its `status`, its `provider_mapping`; a Workspace's
  *   `selected_path`; `split` (2); `tmux.transition`.
+ * - 24: `workspaces[].panes`, the pages and their layout by ids of their own,
+ *   in place of `terminal_layout`, which is not read: what it named had no such
+ *   ids. A closed page's `kind`, in place of `of`.
  *
  * `session_names`, which a file may have still, is `session-meta.json`'s now
  * and is taken there before the first write without it (`namesToTake`).
  */
-export const STATE_SCHEMA_VERSION = 23;
+export const STATE_SCHEMA_VERSION = 24;
 
-/** The version before it: no DevHub writes one between the two. */
-export const LAST_STATE_SCHEMA_VERSION = 16;
+/** 16 is followed by 23. */
+export const isUnwrittenVersion = (version: number): boolean =>
+  version > 16 && version < 23;
 
 // ------------------------------------------------------------ what a field is
 
-const agentUuid = checked(text, isAgentId, "an identity");
-const workspaceUuid = checked(text, isWorkspaceId, "an identity");
+const agentUuid = checked(text, isId<AgentId>, "an identity");
+const workspaceUuid = checked(text, isId<WorkspaceId>, "an identity");
 
 const socketName = checked(text, isValidSocketName, "a tmux socket's name");
 
@@ -143,19 +135,15 @@ const agentFields = record({
   profile_env: optional(mapOf(text)),
   /**
    * The snapshot's `secret_env`: each variable's secret reference, never a
-   * value (`AgentProfile.secretEnv`). Written only when there is one.
+   * value (`AgentProfile.secretEnv`).
    */
   profile_secret_env: optional(mapOf(text)),
-  /** The model its start chose over its profile's (`AgentProfile.chosenModel`). */
   profile_chosen_model: optional(modelName),
-  /** Its profile was bare (`AgentProfile.bare`). Written only when so. */
   profile_bare: optional(yesOrNo),
   ordinal: checked(number, isOrdinal, "a non-zero whole number"),
   /** The name a person gave it (`Agent.givenName`). */
   temporary_name: optional(storedAgentName),
-  /** Its own key/value pairs (`agentMeta.ts`). */
   meta: optional(readMeta),
-  /** Under the orchestrator's management (`Agent.managed`); absent is not. */
   managed: optional(yesOrNo),
   /** Why this Agent is owed a look, or absent if it has been read. */
   unread: optional(
@@ -213,7 +201,6 @@ const containerFields = record({
 });
 export type ContainerAttachmentRecord = ReadBy<typeof containerFields>;
 
-/** The attachment a record is, checked by the domain. */
 export function containerAttachmentFromRecord(
   from: ContainerAttachmentRecord,
 ): ContainerAttachment {
@@ -285,17 +272,12 @@ export function agentCalled(entry: unknown): string {
 const workspaceCalled = called("ワークスペース", "canonical_path");
 
 const readArrangement = defaulted(
-  optional(
-    readAs((value) => {
-      const layout = readLayout(value);
-      return layout === undefined ? undefined : layoutWritten(layout);
-    }, "an arrangement of panes"),
-  ),
+  optional(workspacePagesRecord),
   undefined,
   "ワークスペースのペーンの並び（開いていたものをそれぞれ 1 つのタブに並べ直しました）",
 );
-/** A Workspace's layout, as it is kept (`layoutWritten`). Left out in this process too: where its panes were must not keep the work beside it from being saved. */
-const arrangement: OptionalRead<StoredLayout> = Object.assign(
+/** Left out in this process too: where its panes were must not keep the work beside it from being saved. */
+const arrangement: OptionalRead<WorkspacePagesRecord> = Object.assign(
   (where: string, value: unknown, mends: Mend[] = []) =>
     readArrangement(where, value, mends),
   { optional: true as const },
@@ -305,24 +287,19 @@ const workspace = record({
   workspace_id: workspaceUuid,
   canonical_path: accepted(absolutePath, workspaceRoot),
   location,
-  // No Issue: a Workspace's Issue is its checked-out branch's, read each time.
   /**
-   * The Agent this Workspace was last selected in, if any: what `Cmd+Q Cmd+J`
-   * comes back to. An id whose Agent did not come back is dropped on the first
-   * read (`AppModel.lastAgentIn`).
+   * The Agent this Workspace was last selected in, if any: what
+   * `toggle_workspace_agent` comes back to.
    */
   last_agent_id: optional(
     defaulted(agentUuid, undefined, "最後に選んでいたエージェント"),
   ),
-  /** Under the orchestrator's management (`Workspace.managed`); absent is not. */
   managed: optional(yesOrNo),
   /**
-   * The person opened it explicitly (`Workspace.pinned`): the one fact the
-   * Sidebar lists by. Kept in the list where it is not known: nothing takes
-   * it out unasked.
+   * The person opened it (`Workspace.pinned`). Kept in the list where it is not
+   * known: nothing takes it out unasked.
    */
   pinned: defaulted(yesOrNo, true, "ワークスペースの固定"),
-  /** Its toolchain's container (`Workspace.container`); absent: none. */
   container: optional(accepted(containerFields, containerAttachmentFromRecord)),
   /** Whether it is open, and its folder there, looked at again once DevHub runs. */
   lifecycle: defaulted(
@@ -332,11 +309,11 @@ const workspace = record({
   ),
   agents: entriesOf(agent, agentCalled),
   /**
-   * Its terminal's layout (`layoutTree.ts`), as it writes it; absent: none.
-   * One that does not read is left out, and said: the panes still running
-   * come back as tabs of their own (`main/pane/treeLayout.ts`).
+   * Its pages and their layout; absent: none. One that does not read is left
+   * out, and said: what still runs comes back in tabs of its own
+   * (`main/pane/treeLayout.ts`).
    */
-  terminal_layout: arrangement,
+  panes: arrangement,
 });
 export type WorkspaceStateRecord = ReadBy<typeof workspace>;
 
@@ -373,12 +350,7 @@ const sidebar = record({
   collapsed: or(yesOrNo, false, "サイドバーの折りたたみ"),
   /**
    * The top-level rows in the order the person put them, as Workspace ids.
-   * Empty means nobody has arranged anything, which is the automatic order
-   * (`model/workspaceOrder.ts`).
-   *
-   * Ids of Workspaces that are no longer open are kept: a folder closed and
-   * reopened comes back where it was, and pruning the list on save would make
-   * closing one Workspace a way of forgetting where its neighbours went.
+   * Empty is the automatic order (`model/workspaceOrder.ts`).
    */
   order: or(
     entriesOf(workspaceUuid, () => "ワークスペースの並び順の 1 件"),
@@ -387,7 +359,7 @@ const sidebar = record({
   ),
 });
 
-/** How far the Agent panes are zoomed, in percent (`model/terminalZoom.ts`). */
+/** How far the Agent panes are zoomed (`model/terminalZoom.ts`). */
 const terminal = record({
   zoom_percent: defaulted(
     checked(number, isTerminalZoomPercent, "a step of the zoom"),
@@ -397,10 +369,8 @@ const terminal = record({
 });
 
 /**
- * Where the GUI Agents' Smart Buttons were dragged to (`model/smartButtons.ts`):
- * anchored to an edge of the composer, or free in whole pixels from the pane's
- * right and bottom edges. Absent, they are in their default spot. Any other
- * key is told to the person (`smartButtonsNote`).
+ * Where the GUI Agents' Smart Buttons were dragged to
+ * (`model/smartButtons.ts`). Absent, they are in their default spot.
  */
 const smartButtons = record({
   gui: optional(
@@ -439,26 +409,18 @@ const document = record({
   schema_version: () => STATE_SCHEMA_VERSION,
   workspaces: or(entriesOf(workspace, workspaceCalled), []),
   /**
-   * Every machine DevHub has owned tmux sessions on, whether or not a
-   * Workspace is still open there: the set the startup sweep walks. A
-   * Workspace closed while its host was unreachable leaves sessions running on
-   * it, and without this list nothing left would know to ask that host again.
-   * An entry is dropped once a sweep found nothing to reap there and no
-   * Workspace remains. An entry that names no machine is left out.
+   * Every machine DevHub has owned tmux sessions on, whether or not a Workspace
+   * is still open there. A Workspace closed while its host was unreachable
+   * leaves sessions running on it, and without this list nothing left would
+   * know to ask that host again. An entry is dropped once a sweep found nothing
+   * to reap there and no Workspace remains.
    */
   session_machines: or(
     entriesOf(storedMachineId, () => "セッションのあるマシンの 1 件"),
     [],
   ),
-  // History, not work: absent is none. Main's: the model holds none.
-  /** What was closed lately, newest first (`model/recentlyClosed.ts`). */
   recently_closed: recentlyClosed,
-  /**
-   * Reopened Agents' old ids and the ids they came back as, newest first, so a
-   * `devhub:agent` link written before a close still leads somewhere.
-   */
   agent_aliases: agentAliases,
-  /** The worktrees DevHub removed and the clone each was of (`model/removedWorktrees.ts`). */
   removed_worktrees: removedWorktrees,
   navigation: or(navigation, {}, WHAT_WAS_SELECTED),
   sidebar: or(sidebar, { width: SIDEBAR_DEFAULT_WIDTH }, "サイドバーの表示"),
@@ -503,8 +465,6 @@ function onlyOnce(
     return false;
   };
   const ids = new Set<WorkspaceId>();
-  // The place, machine included, as in the model: two hosts' `/src/api` are
-  // two Workspaces and must both survive a reload.
   const places = new Set<string>();
   const agents = new Set<AgentId>();
   return workspaces.flatMap((one) => {
@@ -539,8 +499,8 @@ function onlyOnce(
 
 /**
  * What was selected, with an Agent that was left out as the file was read
- * landed where closing it would have (`landedIn`), by the rows of the file:
- * with the ids as they are written: a row whose id is none did not come back.
+ * landed where closing it would have (`landedIn`), by the rows of the file. A
+ * row whose id does not read as one did not come back.
  */
 function landed(
   state: PersistedAppState,
@@ -551,9 +511,9 @@ function landed(
   const row = landedIn(
     { kind: "agent", agentId: context.agent_id },
     recordsIn(from["workspaces"]).flatMap((workspace) => {
-      const id = workspaceIdWritten(workspace["workspace_id"]);
+      const id = readId<WorkspaceId>(workspace["workspace_id"]);
       const agents = recordsIn(workspace["agents"]).flatMap((one) => {
-        const agentId = agentIdWritten(one["agent_id"]);
+        const agentId = readId<AgentId>(one["agent_id"]);
         return agentId === undefined ? [] : [{ id: agentId }];
       });
       return id === undefined ? [] : [{ id, agents }];
@@ -563,7 +523,6 @@ function landed(
         tab.kind === "workspace"
           ? workspace.workspace_id === tab.workspaceId
           : workspace.agents.some(
-              // A session of DevHub's own is no row (`AppModel.parentOf`).
               (agent) =>
                 agent.agent_id === tab.agentId &&
                 !isOwnSession(agent.meta ?? {}),
@@ -620,7 +579,6 @@ export function markStarting(state: PersistedAppState): void {
   state.shutdown.launch_generation += 1;
 }
 
-/** This run of DevHub, ended as it should. */
 export function endedCleanly(
   shutdown: PersistedAppState["shutdown"],
 ): PersistedAppState["shutdown"] {

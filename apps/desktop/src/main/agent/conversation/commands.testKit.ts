@@ -4,7 +4,7 @@ import type { ConversationCommand } from "./protocolAdapter.js";
 
 type Send = Extract<ConversationCommand, { kind: "send" }>;
 
-/** The person's words, without a picture: a test names what its case is about. */
+/** The person's words, without a picture. */
 export const aSend = (text: string, over: Partial<Send> = {}): Send => ({
 	kind: "send",
 	text,

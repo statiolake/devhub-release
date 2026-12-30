@@ -1,7 +1,6 @@
 /**
  * The tokens and the design language name the same things
- * (`docs/design-language.md`, "The guard"): a token nothing reads is not
- * kept, and a token the document names is one a page can read.
+ * (`docs/design-language.md`, "The guard").
  */
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -10,25 +9,15 @@ import { describe, expect, it } from "vitest";
 import { textAt } from "../../model/documents.testKit";
 import { DIAGRAM_TOKENS } from "../conversation/diagramTheme";
 import { isTestSupport } from "../../model/testSupport.testKit";
+import { declaredTokens, uncommented } from "../../../test/sheet";
 
 const SRC = join(__dirname, "..", "..");
 const read = (path: string) => readFileSync(join(SRC, path), "utf8");
-const uncommented = (css: string) => css.replace(/\/\*[\s\S]*?\*\//gu, "");
 
 const files = readdirSync(SRC, { recursive: true, encoding: "utf8" });
 const sheets = files.filter((one) => /\.css$/u.test(one));
 const code = files.filter((one) => /\.tsx?$/u.test(one) && !isTestSupport(one));
 
-/** The custom properties `tokens.css` declares. */
-const declaredTokens = (css: string): string[] => [
-  ...new Set(
-    [...uncommented(css).matchAll(/(?:^|[;{\s])(--[a-z0-9-]+)\s*:/gu)].map(
-      (one) => one[1]!,
-    ),
-  ),
-];
-
-/** The tokens of `tokens` that no sheet reads and no script names. */
 function unread(
   tokens: readonly string[],
   css: readonly string[],
@@ -45,8 +34,7 @@ function unread(
 }
 
 /**
- * The names the document writes as a token: `--name` in code marks. A family
- * written with a placeholder (`--severity-<s>`) or as a prefix
+ * A family written with a placeholder (`--severity-<s>`) or as a prefix
  * (`--over-page-*`, `--dh-`) names no one token.
  */
 function namedByDocument(document: string): string[] {
@@ -59,11 +47,6 @@ function namedByDocument(document: string): string[] {
   ];
 }
 
-/**
- * Where the document says what a token is worth, which is the sheet's to
- * say: a number in the brackets after its name, or in the next cell of a
- * table's row.
- */
 function valuesInDocument(document: string): string[] {
   return [
     ...document.matchAll(

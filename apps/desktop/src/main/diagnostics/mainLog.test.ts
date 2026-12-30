@@ -1,15 +1,13 @@
 import {
 	mkdirSync,
-	mkdtempSync,
 	readFileSync,
 	rmdirSync,
 	rmSync,
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { handedOut } from "../secrets/handedOut.js";
 import {
 	MAIN_LOG_FILE,
@@ -19,16 +17,13 @@ import {
 	mainLogPath,
 } from "./mainLog.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 let directory: string;
 
 beforeEach(() => {
-	directory = mkdtempSync(join(tmpdir(), "devhub-main-log-"));
+	directory = makeTempDir("devhub-main-log-");
 });
-afterEach(() => {
-	rmSync(directory, { recursive: true, force: true });
-});
-
 /** A console that remembers what reached it, as the real one prints. */
 function fakeConsole() {
 	const printed: string[] = [];

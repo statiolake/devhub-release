@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * A picture from the web in Markdown: nothing is fetched as it is drawn, its
- * place says where it would come from, and one press shows the message's.
- */
-
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";

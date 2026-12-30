@@ -1,9 +1,6 @@
 /*
- * A task's Issue and pull request rows, laid out by DevHub's own Electron in
- * a popover 280, 400 and 600px wide (the person: 「改行位置が悪くて詳細が右で
- * すごい短く折り返してる」): the facts are one line under the title, as wide
- * as the row, that wraps between facts — never a narrow column, never a word
- * a line. Captures the popover light and dark into `.spike/layout`.
+ * Laid out by DevHub's own Electron in a popover, light and dark into
+ * `.spike/layout`.
  */
 import { needs } from "../../model/needs.testKit";
 import { knownItem, pullState } from "../../model/github.testKit";
@@ -50,7 +47,6 @@ const PULLS = [
 
 const WIDTHS = [280, 400, 600] as const;
 
-/** A row in a popover `width` wide, its facts the measured element. */
 function popover(width: number, row: string): string {
   return `<div class="orchestrator-graph-popover" style="position:static;width:${width}px"><ul class="orchestrator-pulls">${row.replace(
     'class="orchestrator-pull-meta"',
@@ -103,13 +99,10 @@ describe("an Issue or pull request row, laid out", needs(lacksLayout), () => {
       for (const width of WIDTHS) {
         const meta = sample.variants[String(width)]!;
         const where = `${row.name} at ${width}px`;
-        // As wide as the row from the ref on, not a column beside it.
         expect(meta.width, where).toBeGreaterThan(meta.parentWidth * 0.75);
         const line = meta.lineHeight > 0 ? meta.lineHeight : 14;
-        // Each fact whole, on one line.
         for (const part of meta.parts)
           expect(part.height, where).toBeLessThan(line * 1.5);
-        // Lines: fewer than the words, and one at 400px and up.
         const lines = new Set(meta.parts.map((part) => Math.round(part.top)))
           .size;
         const words = meta.parts.reduce((sum, part) => sum + part.words, 0);

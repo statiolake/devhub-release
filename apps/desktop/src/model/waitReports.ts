@@ -1,23 +1,13 @@
 /**
  * What the person is told of a task that waits past what passes by itself
  * (`Due.overdue`; `docs/orchestrator.md`, "放置 is said with what acts next"):
- * its own report (`ownReport`), which says what stands still, what was tried
- * and what they can do; or, on a cause several tasks share (`causeOf`: no
- * leader running, no usable profile, GitHub not answering, a card this token
- * cannot read), the **one** report between them (`causeReport`), which stands
- * on each (`Trouble.tasks`): each is 回答待ち through it, the person is alerted
- * once, and 「再試行」 tries for all. The passes go on trying meanwhile.
- *
- * **A cause is said once for as long as it stands.** What a pass does not
- * find is no evidence: DevHub started again and forgot, the mode is off, the
- * task is at work. So the report leaves a task only once something showed the
- * cause gone for it (`onCause`), and is over with the last of them.
- *
- * Pure.
+ * its own report, or the one on a cause several tasks share ("One cause, one
+ * report").
  */
 
+import type { AgentId } from "./ids.js";
 import { quoted } from "./markdownQuote.js";
-import { taskMark, taskTag, type TitledTask } from "./orchestrationIds.js";
+import { taskMark, taskTag, type TitledTask } from "./orchestrationNumbers.js";
 import { CARD_ACCESS_WORDS } from "./projectStatus.js";
 import { cutTo } from "./cutText.js";
 import { MINUTE_MS } from "./clock.js";
@@ -46,7 +36,12 @@ import {
 } from "./row.js";
 import type { TaskMoment } from "./taskMoment.js";
 import { taskStateOf } from "./taskState.js";
-import { TROUBLE_BUTTONS, type Trouble, BAR_REACHES } from "./troubles.js";
+import {
+  TROUBLE_BUTTONS,
+  type Trouble,
+  BAR_REACHES,
+  CLOSES_ITSELF,
+} from "./troubles.js";
 import {
   causeOf,
   waitCauseWords,
@@ -62,22 +57,22 @@ import {
 const TRIED_HEADING = "## DevHub が試したこと";
 
 /**
- * What brings a held delivery on sooner than the limits of its profiles do: the
- * one purpose a delivery has (`deliveryPurpose`) is a gate's check.
+ * For a delivery held by its profiles' limits: the one purpose a delivery has
+ * (`deliveryPurpose`) is a gate's check.
  */
 export const ADD_A_PROFILE = `急ぐなら、${purposePlace("gate_checker")}に別の CLI のプロファイルを足してください。`;
 
-/** How the open report on a cause has a task: in `Trouble.tasks`, or in `Trouble.resting`. */
+/** In `Trouble.tasks`, or in `Trouble.resting`. */
 export type OnCause = "stands" | "rests";
 
 /**
  * How the open report on `cause` has a task after this pass, which had it as
- * `was`; undefined: no more, the cause shown gone for it (`gone`: a try that
- * worked, a leader there). `due`: what the pass has to bring on for it
- * (`dueOf`). Not shown gone, it stands on the task while that can only wait
- * for the cause to go, as far as is known, and rests while it is at work or
- * something else has it. Off, nothing is tried, so nothing is learned: it is
- * as it was.
+ * `was`; undefined: no more, the cause shown gone for it (`gone`). `due`: what
+ * the pass has to bring on for it (`dueOf`).
+ *
+ * Not shown gone, it stands on the task while that can only wait for the cause
+ * to go, as far as is known, and rests while it is at work or something else
+ * has it.
  */
 export function onCause(
   cause: Cause,
@@ -86,7 +81,7 @@ export function onCause(
   due: Due | undefined,
   gone: boolean,
 ): OnCause | undefined {
-  const leader = moment.now.leader !== undefined;
+  const { leader } = moment.now;
   if (due !== undefined && isCause(causeOf(due.on, leader), cause))
     return "stands";
   if (gone) return undefined;
@@ -99,8 +94,12 @@ export function onCause(
     : "rests";
 }
 
-/** Whether a task due `due`, not on `cause` itself, can still only wait for that to go. */
-function waitsBehind(cause: Cause, due: Due, leader: boolean): boolean {
+/** Of a task that is not due on `cause` itself. */
+function waitsBehind(
+  cause: Cause,
+  due: Due,
+  leader: AgentId | undefined,
+): boolean {
   const { on, overdue } = due;
   // Held by another cause first: nothing is known of this one.
   if (overdue || !isStep(on)) return causeOf(on, leader) !== undefined;
@@ -110,9 +109,9 @@ function waitsBehind(cause: Cause, due: Due, leader: boolean): boolean {
 }
 
 /**
- * Whether what stands still on `on` is the task's escalation, when one is not
- * before the person yet: shown to them as it is — it stands still itself, or
- * the leader who would judge it cannot be reached.
+ * Whether what stands still on `on` is the task's escalation, not before the
+ * person yet: it stands still itself, or the leader who would judge it cannot
+ * be reached.
  */
 export function holdsEscalation(on: Wait): boolean {
   switch (on.kind) {
@@ -129,7 +128,6 @@ export function holdsEscalation(on: Wait): boolean {
   }
 }
 
-/** What the person can do about an act that keeps failing. */
 const ACT_CAN: Readonly<Partial<Record<TaskAct, string>>> = {
   cleanup:
     "上の理由を取り除いてください（worktree で動いている処理を止める、権限を直す、保存していないエディタを保存するなど）。取り除けば、次に試したときに片付いて、このタスクもこの報告もひとりでに閉じます。",
@@ -141,22 +139,20 @@ const ACT_CAN: Readonly<Partial<Record<TaskAct, string>>> = {
     "メンバーを開いて、長いターンが進んでいるかを確かめてください。このタスクの作業は止めていません。",
 };
 
-/** What DevHub tried before it told the person. */
+/** Before it told the person. */
 export interface Tried {
-  /** The rungs told of its events, oldest first, each with its event. */
+  /** Oldest first. */
   readonly rungs: readonly (Pick<RungTold, "to" | "at" | "failed"> & {
     readonly event: RowKind;
   })[];
-  /** How long the step stood, when it was one. */
+  /** When it was a step: how long it stood, in ms. */
   readonly stood?: number;
 }
 
-/** A wait of a task's own that stands still: a step DevHub or its member has to take, or an act tried again. */
 export type OwnWait = NextStep | Extract<Wait, { readonly kind: "retry" }>;
 
 /**
- * The report on a task that waits on `on`, overdue and its own (`causeOf`): that it stands still and why,
- * what was tried, and what the person can do — each button's act included.
+ * The report on a task that waits on `on`, overdue and its own (`causeOf`).
  * `reason`: the failure it quotes.
  */
 export function ownReport(
@@ -165,7 +161,7 @@ export function ownReport(
   tried: Tried,
   shown: Pick<ReportWords, "now">,
 ): Pick<Trouble, "title" | "markdown" | "reason"> {
-  const ref = taskMark(task.id);
+  const ref = taskMark(task.number);
   const failed = on.kind === "retry" ? on.failed : undefined;
   const { stuck: why, can } =
     on.kind === "retry"
@@ -218,7 +214,7 @@ export function ownReport(
         failed !== undefined
           ? held
             ? `この報告を閉じ、${ACT_WORDS[failed.act]}を、オンにしたときにもう一度試す。また失敗すれば、すぐに上がる。`
-            : `${ACT_WORDS[failed.act]}を、いますぐもう一度試す。成功すれば、この報告はひとりでに閉じる。`
+            : `${ACT_WORDS[failed.act]}を、いますぐもう一度試す。成功すれば、${CLOSES_ITSELF.note}`
           : "止まっているところを、いまもう一度試す。"
       }`,
       `- 「${TROUBLE_BUTTONS.close}」: この報告を閉じる。${
@@ -232,11 +228,10 @@ export function ownReport(
     ].join("\n"),
   };
 }
-/** What the report on a cause says it with. */
 export interface CauseReading {
-  /** The person said that they know (`Trouble.seen`): it offers that no more. */
+  /** The person said that they know: it offers that no more. */
   readonly seen: boolean;
-  /** The tasks it stops, by number. */
+  /** By number. */
   readonly tasks: readonly TitledTask[];
   /** `github`, `card`: the reads that failed on it, any order. */
   readonly failed: readonly FailedAct[];
@@ -252,7 +247,9 @@ export interface CauseReading {
 const stoppedBecause = (cause: Parameters<typeof waitCauseWords>[0]) =>
   `${waitCauseWords(cause)}ので、タスクが止まっている`;
 
-/** What each cause is, in a clause, and what the person can do about it. */
+const GOES_ON = `DevHub が続きを伝え、${CLOSES_ITSELF.message}`;
+const UNDECIDED = "DevHub は次のことを決められません。";
+
 function causeText(
   cause: Cause,
   read: CauseReading,
@@ -267,7 +264,7 @@ function causeText(
       return {
         title: stoppedBecause(cause),
         what: "次はリーダーに伝える番ですが、Orchestrator（リーダー）が動いていません。",
-        can: "Orchestrator を起動してください。起動すれば DevHub が続きを伝え、この報告はひとりでに閉じます。",
+        can: `Orchestrator を起動してください。起動すれば ${GOES_ON}`,
         retry: "止まっているタスクすべてで、いまもう一度伝えてみる。",
       };
     case "no_profile": {
@@ -275,7 +272,7 @@ function causeText(
       return {
         title: stoppedBecause(cause),
         what: `リーダーの番を始められるプロファイルがありません${until === undefined ? "" : `（${clockTime(until, read.now)} に使えるようになる見込み）`}。伝えることは保留してあり、失われていません。`,
-        can: `${ADD_A_PROFILE}使えるようになれば DevHub が続きを伝え、この報告はひとりでに閉じます。`,
+        can: `${ADD_A_PROFILE}使えるようになれば ${GOES_ON}`,
         retry:
           "保留している番をすべて、いまもう一度始めてみる。モードがオフの間は、オンにしたときに始める。",
       };
@@ -283,8 +280,8 @@ function causeText(
     case "github":
       return {
         title: stoppedBecause(cause),
-        what: "カードの今の状態を GitHub から読めないので、DevHub は次のことを決められません。",
-        can: "GitHub の稼働状況、このマシンから GitHub への接続（プロキシ、VPN）、トークンの期限を確かめてください。読めるようになれば DevHub が続きを進め、この報告はひとりでに閉じます。",
+        what: `カードの今の状態を GitHub から読めないので、${UNDECIDED}`,
+        can: `GitHub の稼働状況、このマシンから GitHub への接続（プロキシ、VPN）、トークンの期限を確かめてください。読めるようになれば DevHub が続きを進め、${CLOSES_ITSELF.message}`,
         retry: "止まっているタスクすべてのカードを、いまもう一度読む。",
       };
     case "card":
@@ -293,17 +290,14 @@ function causeText(
           `${waitCauseWords(cause)}: ${read.url ?? cause.key}`,
           TITLE_LIMIT,
         ),
-        what: `GitHub が ${read.url ?? "このカード"} を見せません（ないか、このトークンでは読めません）。カードの状態が分からないので、DevHub は次のことを決められません。`,
-        can: `URL が正しいか、${CARD_ACCESS_WORDS}を確かめてください。要らないリンクなら、リーダーに外すよう頼んでください。読めれば、この報告はひとりでに閉じます。`,
+        what: `GitHub が ${read.url ?? "このカード"} を見せません（ないか、このトークンでは読めません）。カードの状態が分からないので、${UNDECIDED}`,
+        can: `URL が正しいか、${CARD_ACCESS_WORDS}を確かめてください。要らないリンクなら、リーダーに外すよう頼んでください。読めれば、${CLOSES_ITSELF.message}`,
         retry: "このカードを、いまもう一度読む。",
       };
   }
 }
 
-/**
- * The one report on `cause`: what stops which tasks, what was tried, and
- * what the person can do. `reason`: the failure it quotes.
- */
+/** `reason`: the failure it quotes. */
 export function causeReport(
   cause: Cause,
   read: CauseReading,

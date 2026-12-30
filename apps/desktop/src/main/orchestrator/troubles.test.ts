@@ -1,3 +1,5 @@
+import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard.js";
+import type { TaskId } from "../../model/ids.js";
 import { itemAt } from "../../model/github.testKit.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { TROUBLE_SCREENING_TAG } from "../../model/orchestratorEvents.js";
@@ -26,9 +28,9 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		const run = world();
 		const task = taskWithMember(run, { title: "A" });
 		/** The state the board says of task `id`. */
-		const state = (id: number) =>
+		const state = (id: TaskId | undefined) =>
 			run.service.board.wire().tasks.find((each) => each.id === id)?.state.kind;
-		// An agent's report that lets the work go on: on a task of its own.
+		// It lets the work go on: on a task of its own.
 		const beside = run.service.troubles.fileTrouble(
 			aReport(task.id, { blocking: false, title: "通知が二重に届く" }),
 		);
@@ -80,14 +82,13 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			// Its cards are read again before it is told on.
 			["close", ISSUE_URL],
 		] as const) {
-			const said: (string | undefined)[] = [];
-			let of = 0;
+			const boards: OrchestratorBoardWire[] = [];
 			const run = world({
 				items: [issue()],
 				readCard: () => Promise.resolve(),
 				ports: {
 					publish: (board) => {
-						said.push(board.tasks.find((one) => one.id === of)?.state.kind);
+						boards.push(board);
 					},
 				},
 			});
@@ -95,19 +96,22 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				title: "A",
 				...(issueUrl === undefined ? {} : { issue: itemAt(issueUrl) }),
 			});
-			of = task.id;
+			const said = () =>
+				boards.map(
+					(board) => board.tasks.find((one) => one.id === task.id)?.state.kind,
+				);
 			run.service.tasks.bindTask(task.id, WORKER);
 			const trouble = run.service.troubles.fileTrouble(
 				aReport(task.id, { title: "worktree を作れない" }),
 			);
 			run.routerDone();
 			await loopTurn();
-			expect(said.at(-1), how).toBe("answer");
-			said.length = 0;
+			expect(said().at(-1), how).toBe("answer");
+			boards.length = 0;
 			run.service.troubles.handleTrouble(trouble.id, how);
 			await loopTurn();
 			// Up to its member told: what follows is that turn's.
-			expect(said.slice(0, said.indexOf("processing") + 1), how).toEqual(
+			expect(said().slice(0, said().indexOf("processing") + 1), how).toEqual(
 				issueUrl === undefined ? ["processing"] : ["checking", "processing"],
 			);
 		}
@@ -159,7 +163,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		// The leader's reviews of the reports, turns of their own, over.
 		run.routerDone();
 		expect(slot.taskId).toBe(task.id);
-		expect(beside.about).toBe(task.id);
+		expect(beside.aboutId).toBe(task.id);
 		expect(run.store.task(beside.taskId)?.tracking).toBe(true);
 		run.service.troubles.handleTrouble(slot.id, "close");
 		expect(run.service.troubles.trouble(slot.id)?.handled).toMatchObject({
@@ -209,7 +213,7 @@ describe("an agent's 困りごと: the leader checks it before the master is ale
 			run.sent.filter((one) => one.includes(`[${TROUBLE_SCREENING_TAG}]`)),
 		).toHaveLength(1);
 		expect(run.sent.join("\n")).toContain(
-			`trouble screen ${String(report.id)} answer --text`,
+			`trouble screen ${String(report.number)} answer --text`,
 		);
 		run.service.troubles.releaseTrouble(report.id, {
 			by: "leader",
@@ -311,7 +315,7 @@ describe("an agent's 困りごと: the leader checks it before the master is ale
 });
 
 describe("a report DevHub raised by itself is read by quick_text before the person is alerted", () => {
-	/** A member silent on DevHub's words past its 10 minutes: DevHub's own report. */
+	/** A member silent on DevHub's words past its limit: DevHub's own report. */
 	const silent = (reading: OrchestratorServicePorts["troubleReading"]) => {
 		const alerts: number[] = [];
 		const asked: string[] = [];
@@ -322,7 +326,7 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 					return reading(prompt);
 				},
 				troubleRaised: (report) => {
-					alerts.push(report.id);
+					alerts.push(report.number);
 				},
 			},
 		});
@@ -359,7 +363,7 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 		answer("メンバーの CLI が DevHub の書き込みを読めていないようです。");
 		await loopTurn();
 		await loopTurn();
-		expect(alerts).toEqual([raised!.id]);
+		expect(alerts).toEqual([raised!.number]);
 		const now = run.service.troubles
 			.all()
 			.find((one) => one.id === raised!.id)!;
@@ -384,7 +388,7 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 		const before = raised.markdown;
 		await loopTurn();
 		await loopTurn();
-		expect(alerts).toEqual([raised.id]);
+		expect(alerts).toEqual([raised.number]);
 		expect(
 			run.service.troubles.all().find((one) => one.id === raised.id)!.markdown,
 		).toBe(before);
@@ -407,7 +411,7 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 			const raised = report()!;
 			await loopTurn();
 			await loopTurn();
-			expect(alerts).toEqual([raised.id]);
+			expect(alerts).toEqual([raised.number]);
 			expect(
 				run.service.troubles.all().find((one) => one.id === raised.id)!
 					.markdown,
@@ -440,11 +444,11 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 		expect(alerts).toEqual([]);
 		run.pass(1);
 		await nextMoment();
-		expect(alerts).toEqual([raised.id]);
+		expect(alerts).toEqual([raised.number]);
 		answer("遅い答え");
 		await loopTurn();
 		await loopTurn();
-		expect(alerts).toEqual([raised.id]);
+		expect(alerts).toEqual([raised.number]);
 		expect(
 			run.service.troubles.all().find((one) => one.id === raised.id)!.markdown,
 		).not.toContain("遅い答え");
@@ -522,7 +526,6 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 		const waiting = ["別の失敗", "もう一つの失敗"].map((title) =>
 			raisedNow(
 				run.service.troubles.raiseByDevhub({
-					taskId: 0 as const,
 					blocking: false,
 					origin: "devhub",
 					title,
@@ -578,7 +581,6 @@ describe("an agent's report is checked by quick_text against the open ones befor
 			},
 		});
 		const report = (title: string) => ({
-			taskId: 0 as const,
 			blocking: false,
 			title,
 			markdown: `${title} の本文`,

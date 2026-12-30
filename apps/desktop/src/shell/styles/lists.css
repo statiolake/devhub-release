@@ -1,5 +1,3 @@
-/* The one row and the lists of it, options, a path. */
-
 .mac-list {
   display: flex;
   flex-direction: column;
@@ -10,8 +8,7 @@
   scrollbar-gutter: stable;
 }
 
-/* A group's heading over its first row, its text on the rows' gutter. Not a
-   row: it takes no selection and no arrow key. */
+/* Not a row: it takes no selection and no arrow key. */
 .mac-list-heading {
   padding: var(--space-2) var(--space-2) var(--space-1);
   color: var(--secondary);
@@ -33,14 +30,11 @@
   transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
-/* The selection moving: the row that takes it has its ground in the first
-   frame, and the row that loses it fades. */
 .mac-list-row:is([aria-selected="true"], [data-current]),
 [role="treeitem"]:is([aria-selected="true"], [data-current]) > .mac-list-row {
   transition: none;
 }
 
-/* A row with a second line. A list never mixes the two. */
 .mac-list-row[data-lines="2"] {
   min-height: var(--row-height-double);
 }
@@ -61,13 +55,7 @@
   stroke-width: 1.4;
 }
 
-/* The twisty (`docs/design-language.md`, "Tool row": a 12 twisty): what
-   says a row opens. An empty `<span class="mac-twisty" aria-hidden="true">`
-   at the row's head: a 12 chevron in the glyph's 16 column, `--tertiary`,
-   turned down while open. Open is said once, by what owns it: `data-open`
-   on the twisty, `open` on its `details`, or `aria-expanded="true"` on the
-   row or the tree's item it is in. `data-leaf`: a row that does not open
-   keeps the column and draws nothing. */
+/* The twisty (`docs/design/primitives.md`). */
 .mac-twisty {
   display: inline-block;
   flex: none;
@@ -102,8 +90,6 @@
   transform: rotate(90deg);
 }
 
-/* A `summary` that is a row or carries a twisty draws no marker of the
-   browser's. */
 summary.mac-list-row,
 summary:has(> .mac-twisty) {
   list-style: none;
@@ -114,9 +100,11 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
   display: none;
 }
 
-/* One that is no row is as wide as its words, with room at both ends for
-   the focus outline to clear the twisty and the letters; its ink stays on
-   the line of what is around it. */
+/*
+ * One that is no row is as wide as its words, with room at both ends for the
+ * focus mark to clear the twisty and the letters; its ink stays on the line of
+ * what is around it.
+ */
 summary:not(.mac-list-row):has(> .mac-twisty) {
   display: flex;
   width: fit-content;
@@ -126,11 +114,7 @@ summary:not(.mac-list-row):has(> .mac-twisty) {
   border-radius: var(--radius-small);
 }
 
-/* A menu's checked row (`role="menuitemcheckbox"`, `menuitemradio`, or an
-   `option` that is the chosen one): an empty
-   `<span class="mac-list-glyph mac-menu-check" aria-hidden="true">` in the
-   glyph's column. `aria-checked="true"` on the row draws the check; no
-   input, and nothing a sheet draws. */
+/* A menu's checked row (`docs/design/primitives.md`). */
 .mac-menu-check::before {
   width: var(--icon-size-small);
   height: var(--icon-size-small);
@@ -146,9 +130,10 @@ summary:not(.mac-list-row):has(> .mac-twisty) {
   opacity: 1;
 }
 
-/* Words a screen reader alone gets (`class="mac-sr-only"`): a button's
-   "Copied", a surface's title. In the tree, off the page: fixed, so words in
-   a scrolled area never make the document around it longer. */
+/*
+ * Words a screen reader alone gets. In the tree, off the page: fixed, so words
+ * in a scrolled area never make the document around it longer.
+ */
 .mac-sr-only {
   position: fixed;
   overflow: hidden;
@@ -164,7 +149,6 @@ summary:not(.mac-list-row):has(> .mac-twisty) {
   min-width: 0;
 }
 
-/* The second line: small, on the tight leading, in the secondary ink. */
 .mac-list-subtitle {
   font-size: var(--text-small);
   line-height: var(--leading-tight);
@@ -178,18 +162,20 @@ summary:not(.mac-list-row):has(> .mac-twisty) {
   text-overflow: ellipsis;
 }
 
-/* What the row says at its end — whether a profile opens as a terminal or a
-   GUI, whose word a permission is. Pushed to the end so it reads as a
-   property of the row, not as more of its name. */
+/*
+ * Pushed to the end, so it reads as a property of the row and not as more of
+ * its name.
+ */
 .mac-list-accessory {
   flex: none;
   margin-left: auto;
   font-variant-numeric: tabular-nums;
 }
 
-/* What an input offers (`components/OptionList.tsx`): the options, and
-   under them what the highlighted one's cut description goes on to say. The
-   site gives it its place and its room. */
+/*
+ * What an input offers (`components/OptionList.tsx`). The site gives it its
+ * place and its room.
+ */
 .mac-options {
   display: flex;
   min-height: 0;
@@ -197,8 +183,6 @@ summary:not(.mac-list-row):has(> .mac-twisty) {
   flex-direction: column;
 }
 
-/* A list over other things stops at its ends: the rest of a wheel gesture
-   does not scroll what is behind it. */
 .mac-options > .mac-list {
   min-height: 0;
   flex: 1 1 auto;
@@ -206,7 +190,6 @@ summary:not(.mac-list-row):has(> .mac-twisty) {
   overscroll-behavior: contain;
 }
 
-/* The name whole, the hint and the description cut: a row never grows. */
 .mac-option-name,
 .mac-option-hint,
 .mac-option-description {
@@ -247,12 +230,13 @@ summary:not(.mac-list-row):has(> .mac-twisty) {
   overscroll-behavior: contain;
 }
 
-/* A path's two parts (`CutName.tsx`, an extension's `dh-path-head` and
-   `dh-path-tail`): what is before a name, and the name or the end of one.
-   Each is cut at its start, for what tells it apart is at its end. The box
-   runs from right to left for that alone. Its text does not: a left-to-right
-   mark at each end makes it one left-to-right run, the separators and blanks
-   at its ends too. */
+/*
+ * A path's two parts (`CutName.tsx`, an extension's `dh-path-head` and
+ * `dh-path-tail`). Each is cut at its start, for what tells it apart is at its
+ * end: the box runs from right to left for that alone. Its text does not: a
+ * left-to-right mark at each end makes it one left-to-right run, the separators
+ * and blanks at its ends too.
+ */
 .mac-path-head,
 .mac-path-tail {
   overflow: hidden;
@@ -288,7 +272,6 @@ summary:not(.mac-list-row):has(> .mac-twisty) {
   max-width: 100%;
 }
 
-/* A name in its two parts, of which the start gives way. */
 .cut-name {
   display: inline-flex;
   max-width: 100%;
@@ -320,9 +303,6 @@ summary:not(.mac-list-row):has(> .mac-twisty) {
   white-space: pre;
 }
 
-/* A path or a file's name, whole or in the parts it is cut into (`CutName.tsx`),
-   is drawn as its characters: no space between Japanese and the Latin around
-   it (`tokens.css`). */
 .mac-path,
 .mac-path-head,
 .cut-name {

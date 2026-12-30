@@ -1,18 +1,17 @@
 /**
- * What a terminal page is called on its tab (`docs/decisions/layout.md`):
- * the title its program set, when it set one; else what a person knows a
- * terminal by — the program in front and its folder's name (`vim · devhub`,
- * `zsh · api`). Read again whenever any of the three changes (the PTY
- * stream says so: `PtyEvent` `changed`). One rule, here.
+ * What a terminal page is called on its tab (`docs/design-language.md`): the
+ * title its program set, else what a person knows a terminal by. Read again
+ * whenever any of the three facts changes (the PTY stream's `PtyEvent`
+ * `changed`).
  */
 
 import { baseName } from "./pathNames.js";
 
-/** What a PTY says of itself: the three things its label is made of. */
+/** What a PTY says of itself. */
 export interface PageFacts {
-  /** The title its program set (OSC 0/2); "" none. */
+  /** Set by its program (OSC 0/2); "" none. */
   readonly title: string;
-  /** The program in front, by name (`vim`); "" when the system did not say. */
+  /** The program in front (`vim`); "" when the system did not say. */
   readonly command: string;
   /** Its folder, as the program in front has it (OSC 7 where sent); "" unknown. */
   readonly cwd: string;

@@ -1,32 +1,13 @@
 /**
- * A page's question in DevHub's quick pick — rows to choose from, or a
- * line to type — such as the Editor's file tree asks (`docs/native-picker.md`,
- * "The quick pick").
+ * A question in DevHub's quick pick (`docs/native-picker.md`): rows to choose
+ * from, a line to type, or a confirmation, which is drawn as a dialog.
  *
- * The program says what is asked and what the answers are; this is the
- * ordinary picker, so typing filters with the shared scorer, the arrows and
- * Ctrl-N / Ctrl-P move, Return answers and Escape cancels — the keys every
- * other question DevHub asks takes. The answer goes back to the program
- * (the row's index, or the text typed), which goes on from its callback. A
- * question that offers a Workspace's files (`files`) has them beneath its
- * rows once something is typed, and answers with the path of one taken.
- *
- * The heading band is the question: the program's prompt is what the sheet
- * has to say first, so it is the title, and who is asking ("Editor") is not
- * drawn — the person just asked it, in the editor in front of them. A
- * prompt of more than one line is headed by its first, and the rest is the
- * sentence under the heading, drawn whole: the heading is one line and gives
- * way at its end, which would cut off what a later line says (a pane
- * question's `devhub` command line, `docs/decisions/layout.md`). An input
- * is the field alone, and Return answers with what is in it: no list, and no
- * row that means "what was typed".
- *
- * A confirmation is not a list either (`Picker`'s docstring): a question of
- * one row that refuses (`QuickPickRowWire.refuses`) and one that goes on, one
- * that destroys something (`destroys`), or one of each, is a dialog. Each is
- * its answer, by its own name, and the refusing row is its Cancel: Escape and
- * the scrim answer with it, and so does Return when no answer goes on without
- * destroying. No filter, no second line.
+ * The asker's prompt heads it, and who is asking ("Editor") is not drawn: the
+ * person just asked it, in the editor in front of them. A prompt of more than
+ * one line is headed by its first, and the rest is the sentence under the
+ * heading, drawn whole: the heading is one line and gives way at its end, which
+ * would cut off what a later line says (a pane question's `devhub` command
+ * line, `docs/terminal-permission.md`).
  */
 
 import type { ModalResponse } from "../../ipc/picker";
@@ -50,7 +31,11 @@ import {
 import { usePicker } from "./PickerContext";
 import { useWorkspaceFiles } from "./workspaceFiles";
 
-/** The rows of a confirmation, by what each does; undefined: `rows` are a list. */
+/**
+ * The rows of a confirmation, by what each does: one that refuses, with one
+ * that goes on, one that destroys, or one of each. Undefined: `rows` are a
+ * list.
+ */
 function confirmationOf(rows: QuickPickRequestWire["rows"]) {
   const at = (is: (row: (typeof rows)[number]) => boolean) =>
     rows.flatMap((row, index) => (is(row) ? [index] : []));
@@ -73,11 +58,6 @@ function confirmationOf(rows: QuickPickRequestWire["rows"]) {
   };
 }
 
-/**
- * An earlier session's last exchanges, beside its row: the preview the
- * agent picker shows (`sessionRows.tsx`), read while the row is the one
- * the person is on.
- */
 function SessionRowPreview({ row }: { readonly row: SessionRowWire }) {
   const { previewAgentSession } = usePicker();
   const preview = useSessionPreview({
@@ -90,7 +70,6 @@ function SessionRowPreview({ row }: { readonly row: SessionRowWire }) {
   return <SessionPreview preview={preview} empty={false} />;
 }
 
-/** When a session was last used, at its row's end. */
 function sessionAge(
   session: SessionRowWire | undefined,
   now: number,
@@ -120,9 +99,9 @@ export function QuickPick({ request, onDismiss }: QuickPickProps) {
         id: String(index),
         answer: index,
         label: row.label,
-        ...(row.of === undefined
+        ...(row.glyph === undefined
           ? {}
-          : { glyph: <PageKindGlyph of={row.of} /> }),
+          : { glyph: <PageKindGlyph glyph={row.glyph} /> }),
         // Sessions stand among rows of one line, and may come after them:
         // in a list they join, what a row says is on its own line, so that
         // the rows keep their height.
@@ -154,11 +133,9 @@ export function QuickPick({ request, onDismiss }: QuickPickProps) {
   );
   const items = useMemo(() => [...own, ...files.rows], [own, files.rows]);
   const input = request.input;
-  // The asker's words are one text: its first line heads the question.
   const [heading = "", ...under] = quickPickAsks(request).split("\n");
   const sentence = under.join("\n").trim();
 
-  // One line of typing is not a list: a dialog with one field.
   if (input !== undefined)
     return (
       <Dialog
@@ -233,8 +210,6 @@ export function QuickPick({ request, onDismiss }: QuickPickProps) {
   }
   return (
     <Picker
-      // The asker's declaration (`sessionPreview`), never the rows': a
-      // question whose session rows come later has its column from the start.
       preview={request.sessionPreview === true ? "rows" : "none"}
       title={heading}
       question={sentence === "" ? undefined : sentence}

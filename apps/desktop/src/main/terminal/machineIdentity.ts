@@ -1,7 +1,6 @@
 /**
  * This machine's own id, given by its system and kept over restarts and
- * renames: what tells a user-data directory that was brought here from one
- * made here (`owner.ts`). It is read here and goes nowhere: what is kept of it
+ * renames, for `owner.ts`. It is read here and goes nowhere: what is kept of it
  * is a digest.
  */
 

@@ -1,10 +1,8 @@
 /**
- * An item as this source last read it, with the newer parts laid over it: its
- * pull request's details, which are asked for by themselves, and what somebody
- * else has learned of it since. GitHub's word on an item is kept once
- * (`main/shell/githubItemKeeper.ts`), and each part of it that was asked
- * later than this reading is the newer. What only this source reads (its
- * assignees, links, comments, whose turn a thread is) stays as read.
+ * An item as this source last read it, with the newer parts laid over it
+ * (docs/orchestrator.md, "How an item stands is kept once"): its pull request's
+ * details, which are asked for by themselves, and what somebody else has
+ * learned of it since.
  */
 
 import {
@@ -16,7 +14,6 @@ import {
 import type { ItemKnown, DatedPart } from "../shell/githubItemKeeper.js";
 import type { PullReading } from "./githubReading.js";
 
-/** `part`, where it was asked after `askedAt`. */
 function newer<T>(
 	part: DatedPart<T> | undefined,
 	askedAt: number,
@@ -24,11 +21,7 @@ function newer<T>(
 	return part !== undefined && part.at > askedAt ? part.said : undefined;
 }
 
-/**
- * `item` as it is now, by its pull request's `details` (undefined: unread)
- * and by what is `known` of it. A list of its Projects that is not all of
- * them says nothing here.
- */
+/** A list of its Projects that is not all of them says nothing here. */
 export function itemAhead(
 	{ said: item, at: askedAt }: DatedPart<KnownItem>,
 	details: DatedPart<PullReading> | undefined,

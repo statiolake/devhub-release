@@ -1,8 +1,4 @@
-/**
- * This machine and every one an open Workspace is on, each once, with what
- * answers for it: where a parent folder can be trusted, and where transcripts
- * are read.
- */
+/** This machine and every one an open Workspace is on, each once. */
 
 import { homeLocation } from "../runtime/machineHome.js";
 import type { AppModel } from "../../model/appModel.js";

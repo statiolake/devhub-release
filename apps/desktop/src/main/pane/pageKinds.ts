@@ -1,113 +1,113 @@
 /**
- * The kinds of page a pane may show, each through its port (`PageKindPort`):
- * what can be made or shown again, the pages there are, and what may not
- * end unasked.
+ * The kinds of page a pane may show, each through its port (`PageKindPort`).
  */
 
-import type { WorkspaceId } from "../../model/ids.js";
-import type { ClosedPageRecord } from "../../model/recentlyClosed.js";
-import {
-	OWNED,
-	type PageKind,
-	type PageLook,
-	pageKindWords,
-	type PageRef,
-	type PageName,
-	pageText,
-	kindPage,
-} from "../../model/pageKinds.js";
+import type { PaneId, WorkspaceId } from "../../model/ids.js";
 import { type PaneNode, pagesHeld } from "../../model/layoutShape.js";
+import { type Page, PAGE_KIND, type PageKind } from "../../model/page.js";
+import type { ClosedPageRecord } from "../../model/recentlyClosed.js";
 import { Refusal } from "../../model/refusal.js";
+import {
+	pageOf,
+	pagesOfKind,
+	type WorkspacePages,
+} from "../../model/workspacePages.js";
+import type { PagesRead } from "./panesRead.js";
 import type {
 	EndLoss,
 	NewPageKinds,
 	PageEntry,
+	AnyPageKindPort,
 	PageKindPort,
 	Pane,
 	PaneContext,
 	PaneWhat,
 	Variant,
-	ShowablePage,
 } from "./ports.js";
 
-/** A page that ends with the pane that owns it. */
+const wordOf = ({ content }: Page): string => PAGE_KIND[content.kind].word;
+
+/** `paneId`: whose close ends it. */
 export interface EndingPage {
-	readonly of: PageKind;
-	readonly page: PageEntry;
+	readonly paneId: PaneId;
+	readonly entry: PageEntry;
 }
 
 /**
- * The pages that end when `pane` closes: those it owns, the one it shows
- * and, unless only that ends (`whole` false), the ones it covers.
+ * The pages that end with the pane: of the one it shows and, unless only that
+ * ends (`whole` false), the ones it covers.
  */
-export function ownedBy(pane: PaneNode, whole = true): readonly PageRef[] {
-	return (whole ? pagesHeld(pane) : [pane]).filter(
-		(one: PageRef) => OWNED[one.of],
-	);
+export function endingPages(
+	pages: WorkspacePages,
+	pane: PaneNode,
+	whole = true,
+): readonly Page[] {
+	return (whole ? pagesHeld(pane) : [pane.pageId])
+		.map((id) => pageOf(pages, id))
+		.filter(({ content }) => PAGE_KIND[content.kind].livesIn === "pane");
+}
+
+/** As `reading` has them now: one its kind has no more has ended already. */
+export function endingWith(
+	pages: WorkspacePages,
+	pane: PaneNode,
+	reading: PagesRead,
+	whole = true,
+): readonly EndingPage[] {
+	return endingPages(pages, pane, whole).flatMap(({ id }) => {
+		const entry = reading.get(id);
+		return entry === undefined ? [] : [{ paneId: pane.id, entry }];
+	});
 }
 
 export class PageKinds implements NewPageKinds {
+	/** Each is given pages of its own kind alone, which a map's type cannot say. */
 	readonly #ports: ReadonlyMap<PageKind, PageKindPort>;
+	readonly #pagesIn: (workspaceId: WorkspaceId) => WorkspacePages;
 
-	constructor(ports: readonly PageKindPort[]) {
-		this.#ports = new Map(ports.map((port) => [port.of, port]));
+	constructor(
+		ports: readonly AnyPageKindPort[],
+		pagesIn: (workspaceId: WorkspaceId) => WorkspacePages,
+	) {
+		this.#ports = new Map(
+			ports.map((port) => [port.kind, port as PageKindPort]),
+		);
+		this.#pagesIn = pagesIn;
 	}
 
-	/** Every kind, in their order. */
+	/** In their order. */
 	all(): readonly PageKindPort[] {
 		return [...this.#ports.values()];
 	}
 
-	/** Every kind's variants, in the kinds' order: the picker's new rows. */
 	async variants(workspaceId: WorkspaceId): Promise<readonly Variant[]> {
 		const each = await Promise.all(
-			this.all()
-				.filter((port) => port.make !== undefined)
-				.map(
-					async (port): Promise<readonly Variant[]> =>
-						(await port.variants?.(workspaceId)) ?? [
-							{ of: port.of, what: { kind: "new", of: port.of } },
-						],
-				),
+			this.all().map((port) => port.variants?.(workspaceId) ?? []),
 		);
 		return each.flat();
 	}
 
-	/** Every kind's things from before, in the kinds' order. */
 	async resumable(workspaceId: WorkspaceId): Promise<readonly Variant[]> {
 		const each = await Promise.all(
-			this.all().map(
-				(port) => port.resumable?.(workspaceId) ?? Promise.resolve([]),
-			),
+			this.all().map((port) => port.resumable?.(workspaceId) ?? []),
 		);
 		return each.flat();
 	}
 
-	makeable(): readonly PageKind[] {
-		return this.all()
-			.filter((port) => port.make !== undefined)
-			.map((port) => port.of);
-	}
-
-	async showable(workspaceId: WorkspaceId): Promise<readonly ShowablePage[]> {
-		const out: ShowablePage[] = [];
-		for (const port of this.all()) {
-			if (OWNED[port.of]) continue;
-			for (const one of await port.pages(workspaceId))
-				out.push({
-					...kindPage(port.of, one.id),
-					label: one.label,
-					...(one.detail === undefined ? {} : { detail: one.detail }),
-				});
-		}
-		return out;
+	async showable(workspaceId: WorkspaceId): Promise<readonly PageEntry[]> {
+		const each = await Promise.all(
+			this.all()
+				.filter(({ kind }) => PAGE_KIND[kind].livesIn === "workspace")
+				.map(({ kind }) => this.pages(workspaceId, kind)),
+		);
+		return each.flat();
 	}
 
 	askEnd(workspaceId: WorkspaceId, pane: Pane): boolean {
-		const port = this.of(pane.of);
+		const port = this.of(pane.page.content.kind);
 		if (
 			port.askEnd === undefined ||
-			port.refusal(workspaceId, pageOfPane(pane), [pane.page]) === undefined
+			port.refusal?.(workspaceId, entryOf(pane), [pane.page]) === undefined
 		)
 			return false;
 		port.askEnd(pane.page);
@@ -115,98 +115,107 @@ export class PageKinds implements NewPageKinds {
 	}
 
 	closed(workspaceId: WorkspaceId, pane: Pane): ClosedPageRecord | undefined {
-		return this.of(pane.of).closed?.(workspaceId, pageOfPane(pane));
+		return this.#ports
+			.get(pane.page.content.kind)
+			?.closed?.(workspaceId, entryOf(pane));
 	}
 
 	context(workspaceId: WorkspaceId, pane: Pane): PaneContext {
-		return this.of(pane.of).context?.(workspaceId, pageOfPane(pane)) ?? {};
+		return (
+			this.#ports
+				.get(pane.page.content.kind)
+				?.context?.(workspaceId, entryOf(pane)) ?? {}
+		);
 	}
 
 	same(workspaceId: WorkspaceId, pane: Pane, tab: boolean): PaneWhat {
-		const port = this.of(pane.of);
-		if (port.same !== undefined)
-			return port.same(workspaceId, pageOfPane(pane), tab);
-		if (OWNED[pane.of])
+		const { page } = pane;
+		const port = this.#ports.get(page.content.kind);
+		if (port?.same !== undefined)
+			return port.same(workspaceId, entryOf(pane), tab);
+		if (PAGE_KIND[page.content.kind].livesIn === "pane")
 			throw new Refusal(
-				`${pageKindWords(pane.of)}には '--same' は使えません。`,
-				`${pageKindWords(pane.of)}と同じものをもう 1 つ開くことはできません。`,
+				`${wordOf(page)}には '--same' は使えません。`,
+				`${wordOf(page)}と同じものをもう 1 つ開くことはできません。`,
 			);
-		return { kind: "existing", ...kindPage(pane.of, pane.page) };
+		return { kind: "existing", page };
 	}
 
-	of(of: PageKind): PageKindPort {
-		const port = this.#ports.get(of);
+	of(kind: PageKind): PageKindPort {
+		const port = this.#ports.get(kind);
 		if (port === undefined)
 			throw new Refusal(
-				`${pageKindWords(of)}は、この DevHub がペーンに出せる種類ではありません。`,
+				`${PAGE_KIND[kind].word}は、この DevHub がペーンに出せる種類ではありません。`,
 			);
 		return port;
 	}
 
-	/** `PageKindPort.nameOf` of a kind; undefined too for one this DevHub does not have. */
-	nameOf(of: PageKind): PageKindPort["nameOf"] {
-		return this.#ports.get(of)?.nameOf;
+	/** Whether the app model holds the names of the pages of this kind. */
+	namesItself(kind: PageKind): boolean {
+		return this.#ports.get(kind)?.nameOf !== undefined;
 	}
 
-	/** `PageKindPort.modelLays` of a kind; false too for one this DevHub does not have. */
-	modelLays(of: PageKind): boolean {
-		return this.#ports.get(of)?.modelLays === true;
+	nameOf(page: Page): string | undefined {
+		return this.#ports.get(page.content.kind)?.nameOf?.(page);
 	}
 
-	lookOf(workspaceId: WorkspaceId, of: PageKind, page: PageName): PageLook {
-		return this.#ports.get(of)?.lookOf?.(workspaceId, page) ?? of;
-	}
-
-	/** A kind's pages in the Workspace now, by id. */
-	async pages(
+	/** `also`: beside those the Workspace has. */
+	pages(
 		workspaceId: WorkspaceId,
-		of: PageKind,
-	): Promise<ReadonlyMap<PageName, PageEntry>> {
-		const pages = await this.of(of).pages(workspaceId);
-		return new Map(pages.map((one) => [one.id, one]));
+		kind: PageKind,
+		also: readonly Page[] = [],
+	): Promise<readonly PageEntry[]> {
+		return this.of(kind).pages(workspaceId, [
+			...pagesOfKind(this.#pagesIn(workspaceId), kind),
+			...also,
+		]);
 	}
 
-	/** Refuses a page that the Workspace does not have (any more). */
-	async mustHave(
-		workspaceId: WorkspaceId,
-		of: PageKind,
-		page: PageName,
-	): Promise<PageEntry> {
-		const found = (await this.pages(workspaceId, of)).get(page);
+	/** Refuses one that is not there (any more). */
+	async mustHave(workspaceId: WorkspaceId, page: Page): Promise<PageEntry> {
+		const found = (
+			await this.pages(workspaceId, page.content.kind, [page])
+		).find((one) => one.page.id === page.id);
 		if (found === undefined)
 			throw new Refusal(
-				`このワークスペースに${pageKindWords(of)} ${pageText(page)} はありません。`,
-				`その${pageKindWords(of)}はこのワークスペースにもうありません。`,
+				`その${wordOf(page)}はこのワークスペースにもうありません。`,
 			);
 		return found;
 	}
 
 	/**
 	 * Of the pages that would end together, those their kind will not end
-	 * unasked, and why (`PageKindPort.refusal`).
+	 * unasked, and why.
 	 */
-	refusals<T extends EndingPage>(
+	refusals(
 		workspaceId: WorkspaceId,
-		ending: readonly T[],
-	): readonly (T & { readonly reason: EndLoss })[] {
+		ending: readonly EndingPage[],
+	): readonly (EndingPage & { readonly reason: EndLoss })[] {
 		return ending.flatMap((one) => {
-			const reason = this.of(one.of).refusal(
+			const { kind } = one.entry.page.content;
+			const reason = this.#ports.get(kind)?.refusal?.(
 				workspaceId,
-				one.page,
+				one.entry,
 				ending
-					.filter((other) => other.of === one.of)
-					.map((other) => other.page.id),
+					.map((other) => other.entry.page)
+					.filter((other) => other.content.kind === kind),
 			);
 			return reason === undefined ? [] : [{ ...one, reason }];
 		});
 	}
+
+	async end(
+		workspaceId: WorkspaceId,
+		page: Page,
+		forced: boolean,
+	): Promise<void> {
+		await this.#ports.get(page.content.kind)?.end?.(workspaceId, page, forced);
+	}
 }
 
-/** A pane's page as its kind's port reads it. */
-function pageOfPane(pane: Pane): PageEntry {
-	return {
-		id: pane.page,
-		label: pane.label,
-		...(pane.program === undefined ? {} : { program: pane.program }),
-	};
-}
+const entryOf = ({ page, label, number, program }: Pane): PageEntry => ({
+	page,
+	label,
+	...(number === undefined ? {} : { number }),
+	...(program === undefined ? {} : { program }),
+});

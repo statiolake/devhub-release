@@ -1,21 +1,10 @@
-/*
- * Only transform and opacity move (docs/motion.md).
- *
- * An animation or transition of a layout property moves everything laid out
- * after the element, every frame, to wherever the curve has it — not to
- * where the layout will put it — and an animation that ends on a value
- * computed before the layout settled ends somewhere else. A change of place
- * or size is laid out at once and shown moving with FLIP (`glide.ts`).
- *
- * The exceptions are few and named, each with why it cannot move anything
- * the person did not ask to move.
- */
+/* The rules of motion a sheet can be held to (`docs/motion.md`, "The rules"). */
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { stylesheets } from "../../../test/sheet";
+import { stylesheets, uncommented } from "../../../test/sheet";
 import { isTestSupport } from "../../model/testSupport.testKit";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -23,26 +12,17 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const LAYOUT =
   /\b(?:width|height|min-width|min-height|max-width|max-height|block-size|inline-size|top|left|right|bottom|inset|margin(?:-[a-z]+)?|padding(?:-[a-z]+)?|grid-template-[a-z]+|flex(?:-[a-z]+)?|font-size|line-height|all)\b/;
 
-/** Each allowed exception: the file, the rule's text, and why. */
+/** Each with the rule's text; rule 4 says why it may. */
 const EXCEPTIONS: readonly { file: RegExp; text: RegExp }[] = [
-  // A disclosure opens to its height under the person's click; only what
-  // is under it moves, and only because they asked.
   {
     file: /conversation\/transcript\.css$/,
     text: /block-size calc\(var\(--motion-slow\)/,
   },
-  // A Sidebar row collapsing as it leaves: it ends at zero, where the
-  // layout without it ends too.
   { file: /sidebar\/sidebar\.css$/, text: /^row-exit$/ },
-  // The Smart Buttons' box gliding onto the spot it was dropped near: it is
-  // absolutely placed over the pane, so its own place moves nothing else.
   {
     file: /agents\/smartButtons\.css$/,
     text: /right calc\(var\(--motion-slow\)/,
   },
-  // A pane's handle widening from its mark: it is absolutely placed over
-  // the card's corner, its right edge fixed, and moves nothing else
-  // (`docs/design-language.md`, "The handle"; the decisions page).
   { file: /pane\/panePage\.css$/, text: /width var\(--motion-move\)/ },
 ];
 
@@ -77,7 +57,7 @@ function block(css: string, start: number): string {
 describe("motion", () => {
   const sheets = stylesheets(ROOT).map((path) => ({
     path: path.slice(ROOT.length),
-    css: readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\//g, ""),
+    css: uncommented(readFileSync(path, "utf8")),
   }));
 
   it("is never a keyframe of a layout property", () => {
@@ -117,14 +97,8 @@ describe("motion", () => {
     expect(offending).toEqual([]);
   });
 
-  /*
-   * `translate`, `scale` and `rotate` are motion's: an arrival and a leaving
-   * animate them (`mac-arrive`, `mac-leave`), and a thing placed by one is
-   * taken out of its place as it leaves. A thing is placed by its box
-   * (insets, margins, alignment).
-   */
   it("places nothing by a property the arrival and the leaving animate", () => {
-    /** The look something leaves in, and a picture that never leaves. */
+    /** The look something leaves in. */
     const RESTING = [/:not\((?::popover-open|\[open\])\)$/];
     const offending = sheets.flatMap(({ path, css }) => {
       let still = css;
@@ -144,12 +118,6 @@ describe("motion", () => {
     expect(offending).toEqual([]);
   });
 
-  /*
-   * Reduce Motion is said once, by the tokens (`tokens.css`, its end): what
-   * travels, turns, changes size or repeats multiplies its time or its
-   * distance by `--motion-travel`, or is drawn with a distance or scale token,
-   * and everything else fades as ever.
-   */
   describe("under Reduce Motion", () => {
     const flat = (value: string) => value.replace(/\s+/g, " ").trim();
     const TRAVELS =
@@ -284,12 +252,7 @@ describe("motion", () => {
     });
   });
 
-  /*
-   * A scrollbar never takes room it did not have: a list that can grow
-   * keeps the bar's gutter, and none gives it up (`scrollbar-gutter:
-   * auto`). A box that never scrolls (`overflow: hidden`) has no bar to
-   * keep room for.
-   */
+  /* A box that never scrolls (`overflow: hidden`) has no bar to keep room for. */
   it("never gives up a scrollbar's gutter", () => {
     const giving = sheets
       .filter(({ css }) =>
@@ -304,10 +267,8 @@ describe("motion", () => {
   });
 
   /*
-   * Motion made from script (the Web Animations API) is held to the same
-   * rule, where this can see it: only the named modules animate, and only
-   * the one that moves panes names a layout property or a clip in a
-   * keyframe (`docs/pane-motion.md`, "What is not transform and opacity").
+   * Held to the same rule, where this can see it (`docs/pane-motion.md`, "What
+   * is not transform and opacity").
    */
   describe("from script", () => {
     const ANIMATORS = [
@@ -316,7 +277,7 @@ describe("motion", () => {
       "shell/conversation/followGlide.ts",
       "shell/window/paneGlide.ts",
     ];
-    /** The pane edge's box and a region's clip. */
+    /** The pane edge's box. */
     const GEOMETRY = ["shell/window/paneGlide.ts"];
     const KEYFRAME_LAYOUT =
       /\b(?:width|height|left|top|right|bottom|inset|margin[A-Za-z]*|padding[A-Za-z]*|fontSize|lineHeight|clipPath)\s*:\s*(?:px\(|`|"|\d)/;
@@ -334,16 +295,11 @@ describe("motion", () => {
       );
     });
 
-    // Seen as a window that stopped for good on a split: an animation of
-    // `clip-path` beside one of transform or opacity hangs DevHub's
-    // Chromium. A clip that moves is written a frame at a time
-    // (`paneGlide.ts`, `runTogether`), and no keyframe a module hands to
-    // `animate` names one.
+    // An animation of `clip-path` hangs DevHub's Chromium
+    // (`docs/pane-motion.md`).
     it("never animates a clip", () => {
-      const pane = animating.find(({ path }) => GEOMETRY.includes(path));
-      expect(pane?.text).toMatch(/const \{ clipPath: _clip, \.\.\.others \}/u);
-      for (const { path, text } of animating)
-        if (!GEOMETRY.includes(path)) expect(text).not.toMatch(/clipPath/u);
+      for (const { text } of animating)
+        expect(text.replaceAll(".style.clipPath", "")).not.toMatch(/clipPath/u);
     });
 
     it("moves only transform and opacity outside the pane motion", () => {

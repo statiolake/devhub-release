@@ -1,8 +1,6 @@
 /**
- * The pty host as an Electron utility process: `host.ts` on the port to
- * main, opening PTYs with the submodule's node-pty. Main starts it
- * (`client.ts`) and starts it again if it ends; the tmux sessions are the
- * tmux server's, so a host that ends takes only its clients with it.
+ * The pty host as an Electron utility process: `host.ts` on the port to main,
+ * each machine's stream a tmux control client on pipes.
  */
 
 import { builtPath } from "../shell/appRoot.js";
@@ -31,10 +29,10 @@ import type { FromPtyHost } from "./protocol.js";
 const port = parentPort<HostPort>("the pty host");
 const say = (message: FromPtyHost) => port.postMessage(message);
 tellOwnSshTo(say);
-/** Every machine stream's control client this host started that has not exited. */
+/** The machine streams' control clients, those through a hub apart. */
 const clients = new Set<ChildProcess>();
 
-/** A started control client as the stream's process; `ends`: the event its end is told by. */
+/** `ends`: the event its end is told by. */
 function controlClient(
 	child: ChildProcessByStdio<Writable | null, Readable, Readable> | HubChild,
 	ends: "close" | "exit",
@@ -78,14 +76,8 @@ function controlClient(
 }
 
 /**
- * A tmux control client on pipes: no terminal, so nothing echoes or wraps.
- *
- * Started through `devhub-exec-clean --die-with` this host's pid
- * (`ownedSpawnArgs`): the kernel ends it when this host ends, however it
- * ends. Its stdin closing is not enough — tmux does not always let a control
- * client go when it does (`native/execClean.c`) — and such a client stayed
- * attached, at its size, after the host was gone. One through its host's hub
- * has no ssh of its own.
+ * On pipes nothing echoes or wraps. The client must not outlive this host,
+ * however it ends, and its stdin closing is not enough (`ownedSpawnArgs`).
  */
 function spawnPipes(launch: PtyLaunch): StreamProcess {
 	if (launch.hub !== undefined)
@@ -107,11 +99,11 @@ const host = new PtyHost({
 	post: say,
 	loadVt: async () =>
 		LibGhosttyVt.load(await readFile(builtPath("terminalEngine"))),
-	openStream: (launch, ended) =>
+	openStream: (launch, ended, configRefused) =>
 		new TmuxMachineStream({
 			process: spawnPipes(launch),
 			ended,
-			// Said where the person looks for the host's own failures: its log.
+			configRefused,
 			anomaly: (text) => {
 				console.error(`[devhub] PTY stream: ${text}`);
 			},
@@ -122,12 +114,12 @@ port.on("message", ({ data, ports }) => {
 	host.receive(data as ToPtyHost, ports);
 });
 
-// Main ends this host on quit and on "Restart Terminals" (`client.ts`):
-// each client is detached, and whatever is left is told to end as the
-// process exits, by any path that runs `exit` (a tmux client ends on SIGTERM
-// whatever output it had queued). The paths that run nothing here (SIGKILL,
-// a crash of the runtime) are the helper's to cover, and this is all
-// there is where no helper started the clients.
+// Main ends this host on quit and on "Restart Terminals": each client is
+// detached, and whatever is left is told to end as the process exits, by any
+// path that runs `exit` (a tmux client ends on SIGTERM whatever output it had
+// queued). The paths that run nothing here (SIGKILL, a crash of the runtime)
+// are `ownedSpawnArgs`'s to cover, and this is all there is where its helper is
+// missing.
 process.once("SIGTERM", () => {
 	host.stopAll();
 	process.exit(0);

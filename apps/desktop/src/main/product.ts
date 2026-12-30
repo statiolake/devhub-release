@@ -1,12 +1,9 @@
 /**
- * What DevHub says about itself: its names, and the versions of the binaries
- * it bundles.
- *
- * One file, `product.json` beside `out/` — `apps/desktop/product.json` in a
- * checkout, `Contents/Resources/app/product.json` in the packaged app, where
- * scripts/package-nightly.py adds `commit`. Which version it is, `package.json`
- * says (`app.getVersion()`). Read once, at first
- * use, from `APP_ROOT`, so both layouts are the same read.
+ * What DevHub says about itself: `product.json` beside `out/`, which is
+ * `apps/desktop/product.json` in a checkout and
+ * `Contents/Resources/app/product.json` in the packaged app, where
+ * scripts/package-nightly.py adds `commit`. Which version DevHub is,
+ * `package.json` says (`app.getVersion()`).
  */
 
 import { readFileSync } from "node:fs";
@@ -19,40 +16,26 @@ export interface DevhubProduct {
 	readonly applicationName: string;
 	/**
 	 * DevHub's public home: the public mirror of its repository
-	 * (`docs/release-mirror.md`), where anyone can read its README. A fixed
-	 * fact about where DevHub is published, not which repository this tree
-	 * was built from: the development repository is private.
+	 * (`docs/release-mirror.md`). A fixed fact about where DevHub is published,
+	 * not which repository this tree was built from: the development repository is
+	 * private.
 	 */
 	readonly homepage: string;
 	readonly darwinBundleIdentifier: string;
 	/**
-	 * The binaries the app build bundles (`scripts/fetch-binaries.mjs`,
-	 * `docs/bundled-binaries.md`): each `<tool>Version`, and per `<os>-<arch>`
-	 * an upstream's URL and sha256. tmux, bash and OpenSSH are DevHub's own,
-	 * built with the app (`scripts/build_tools.py`), so only their versions
-	 * are stated. The app reads only the versions at runtime; what it runs
-	 * and delivers is in `out/`, and nothing is downloaded.
+	 * The versions of what the app build bundles (`docs/bundled-binaries.md`).
+	 * Beside them are the upstreams' URLs and hashes, which only the build reads.
 	 */
 	readonly tmuxVersion?: string;
-	/** The bash Claude Code runs in: delivered to hosts, and in the app here (`out/bash`). */
 	readonly bashVersion?: string;
-	/** The ripgrep the Editor's search runs: in the app here (`out/rg`), delivered to hosts. */
 	readonly rgVersion?: string;
-	/**
-	 * The OpenSSH client every SSH Workspace runs, here only (`out/openssh`,
-	 * `runtime/bundledSsh.ts`): `ssh -V` must say `OpenSSH_<this>`.
-	 */
+	/** `ssh -V` must say `OpenSSH_<this>`. */
 	readonly opensshVersion?: string;
-	/** The Node delivered to hosts and containers (`Runtime.nodeProgram`); here it is Electron's. */
 	readonly nodeVersion?: string;
 	/** Where `docker` and `devcontainer` are, when they are not on `PATH`. */
 	readonly dockerPath?: string;
 	readonly devcontainerPath?: string;
-	/**
-	 * The speech models voice input may download once the person turns it
-	 * on, by id: label, file, URL, hash and size (`main/voice/voiceModels.ts`).
-	 * The one thing DevHub downloads at runtime, and only on that yes.
-	 */
+	/** `main/voice/voiceModels.ts`. */
 	readonly whisperModels?: unknown;
 	/** Only in a packaged app: the commit it was built from. */
 	readonly commit?: string;

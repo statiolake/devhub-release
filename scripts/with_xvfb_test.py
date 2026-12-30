@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""scripts/with-xvfb.sh: the display goes with the run, and no descriptor
-of the caller's (a lock's, say) reaches the Xvfb or the command.
-
-An Xvfb left behind by a killed `xvfb-run` kept the `flock` descriptor of
-the run that started it, and every later run waiting on that lock waited
-for good.
-
-    python3 -m unittest discover -s scripts -p "*_test.py"
-"""
 
 from __future__ import annotations
 
@@ -64,9 +55,8 @@ class WithXvfb(unittest.TestCase):
 		self.addCleanup(shutil.rmtree, self.dir, True)
 
 	def start(self, script: str, **kwargs) -> Session:
-		"""The helper around `sh -c script`, in a session of its own (so
-		whatever it leaves can be cleaned up), once its command has begun:
-		the command writes its parent's pid (the helper's) to `parent`."""
+		"""The helper is in a session of its own, so whatever it leaves can be cleaned
+		up. The command writes its parent's pid (the helper's) to `parent`."""
 		process = subprocess.Popen(
 			[str(HELPER), "sh", "-c", f'echo "$PPID" >"{self.dir}/parent"; {script}'],
 			start_new_session=True,
@@ -106,11 +96,9 @@ class WithXvfb(unittest.TestCase):
 		self.assertTrue(gone_within(xvfb, 5), "Xvfb outlived a command that failed")
 
 	def test_a_display_it_cannot_tell_to_end_does_not_hold_it(self) -> None:
-		"""The command's exit ends the helper, with its status, even when Xvfb
-		cannot be told to end: a pid file the kit will not take as Xvfb's (here
-		dated before Xvfb began, as a pid given to another process would be).
-		Waiting for an Xvfb nobody signalled held a run, and the lock it held,
-		for good; its parent-death signal takes it down instead."""
+		"""The pid file is dated before Xvfb began, as a pid given to another process
+		would be, so the kit will not take it as Xvfb's. Waiting for an Xvfb nobody
+		signalled held a run, and the lock it held, for good."""
 		scratch = self.dir / "tmp"
 		scratch.mkdir()
 		session = self.start(
@@ -159,20 +147,14 @@ class WithXvfb(unittest.TestCase):
 
 class TestLocal(unittest.TestCase):
 	def test_every_display_is_the_helpers(self) -> None:
-		"""test-local.sh starts no display but through with-xvfb.sh."""
 		text = (SCRIPTS / "test-local.sh").read_text()
 		calls = [line for line in text.splitlines() if "xvfb-run" in line and not line.lstrip().startswith("#")]
 		self.assertEqual(calls, [])
 		self.assertIn("with-xvfb.sh", text)
 
 	def test_nothing_runs_xvfb_run(self) -> None:
-		"""No code, script or recipe in the tree starts xvfb-run.
-
-		The Xvfb a SIGTERM'd or SIGKILL'd xvfb-run leaves behind keeps every
-		descriptor it was given: a layout test killed at its timeout, or a
-		simulation started from a recipe under `flock`, held the lock of every
-		run waiting on it. Mentions in prose (what something ran under) are
-		not starts.
+		"""What a killed one leaves behind, `with-xvfb.sh` says. Mentions in prose
+		(what something ran under) are not starts.
 		"""
 		root = SCRIPTS.parent
 		tracked = subprocess.run(

@@ -1,9 +1,13 @@
-/** The Markdown preview's window (`docs/editor.md` "Markdown preview"). */
-
 import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import { deleteBuffers, listBuffers } from "./buffers";
-import { shownIn, must, oneWindow } from "../core/tree.testKit";
+import {
+  shownIn,
+  must,
+  oneWindow,
+  splitWords,
+  aWindow,
+} from "../core/tree.testKit";
 import {
   bufferName,
   bufferOf,
@@ -17,13 +21,11 @@ import { previewOf, previewWindow, togglePreview } from "./preview";
 import { closeWindows } from "./windows";
 
 function withReadme(): Session {
-  return must(openPath(oneWindow(), { file: machineFile("docs/README.md") }));
+  return oneWindow("docs/README.md");
 }
 
-/** The buffer the current window of `withReadme` shows. */
 const readme = (s: Session) => currentWindow(s).buffer;
 
-/** The one `preview` buffer of the session. */
 const previewBuffer = (s: Session) =>
   [...s.buffers.values()].find((entry) => entry.kind === "preview")!.number;
 
@@ -38,26 +40,14 @@ describe("the Markdown preview's window", () => {
       kind: "preview",
       readOnly: true,
       loaded: true,
-      previewOf: 1,
+      previewOf: aWindow(1),
     });
     expect(bufferName(t, entry)).toBe("Markdown プレビュー");
-    // Right of the window it was asked from and bound to it, the keys
-    // still there (no --focus).
     expect(step.effects).toContainEqual({
       type: "pane",
-      words: [
-        "split",
-        "right",
-        "--of",
-        "editor:1",
-        "--kind",
-        "editor",
-        "--buffer",
-        String(buffer),
-        "--bound",
-      ],
+      words: splitWords("right", buffer, ["--bound"]),
     });
-    expect(currentWindow(t).id).toBe(1);
+    expect(currentWindow(t).id).toBe(aWindow(1));
     expect(step.effects).toContainEqual({ type: "loadBuffer", buffer });
   });
 
@@ -65,15 +55,15 @@ describe("the Markdown preview's window", () => {
     const s = withReadme();
     const made = must(togglePreview(s));
     const opened = shownIn(made, previewBuffer(made));
-    const window = previewWindow(opened, 1)!;
+    const window = previewWindow(opened, aWindow(1))!;
     const off = togglePreview(opened);
     expect(off.effects).toEqual([
       { type: "pane", words: ["close", paneOf(window), "--alone"] },
     ]);
     // The tree closes the pane, which ends the window (the Editor's port).
     const closed = must(closeWindows(must(off), [window], false));
-    expect(closed.windows.has(1)).toBe(true);
-    expect(previewWindow(closed, 1)).toBeUndefined();
+    expect(closed.windows.has(aWindow(1))).toBe(true);
+    expect(previewWindow(closed, aWindow(1))).toBeUndefined();
     // Opened again: the same buffer is taken, bound again.
     const again = togglePreview(closed);
     expect(previewBuffer(must(again))).toBe(previewBuffer(opened));
@@ -88,9 +78,9 @@ describe("the Markdown preview's window", () => {
     expect(bufferOf(r, buffer)).toMatchObject({
       kind: "preview",
       readOnly: true,
-      previewOf: 1,
+      previewOf: aWindow(1),
     });
-    expect(previewWindow(r, 1)).toBe(previewWindow(s, 1));
+    expect(previewWindow(r, aWindow(1))).toBe(previewWindow(s, aWindow(1)));
     expect(listBuffers(r).map((entry) => bufferName(r, entry))).toContain(
       "Markdown プレビュー",
     );
@@ -104,12 +94,16 @@ describe("the Markdown preview's window", () => {
     const shown = shownIn(first, preview);
     // Another file in the same window: the same preview, the same window.
     const other = must(openPath(shown, { file: machineFile("docs/NOTES.md") }));
-    expect(previewOf(other, preview)).toBe(1);
-    expect(previewWindow(other, 1)).toBe(previewWindow(shown, 1));
+    expect(previewOf(other, preview)).toBe(aWindow(1));
+    expect(previewWindow(other, aWindow(1))).toBe(
+      previewWindow(shown, aWindow(1)),
+    );
     // The first Markdown buffer wiped: nothing of the preview closes.
     const step = deleteBuffers(other, { buffers: [of], wipe: true });
     expect(step.error).toBeUndefined();
     expect(step.effects.some((e) => e.type === "pane")).toBe(false);
-    expect(previewWindow(step.session, 1)).toBe(previewWindow(shown, 1));
+    expect(previewWindow(step.session, aWindow(1))).toBe(
+      previewWindow(shown, aWindow(1)),
+    );
   });
 });

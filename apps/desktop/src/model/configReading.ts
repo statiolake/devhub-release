@@ -1,8 +1,3 @@
-/**
- * A document of `settings.toml` read entry by entry: the settings from every
- * entry DevHub can use, and each it cannot, with why.
- */
-
 import {
   interpretConfig,
   parseConfigText,
@@ -46,6 +41,7 @@ import {
   spelled,
   type TomlPath,
   type TomlStep,
+  stepInto,
 } from "./tomlPath.js";
 
 /**
@@ -60,18 +56,17 @@ export interface ConfigReading {
 /** What is not used of a document for one problem of it. */
 export interface LeftOut {
   readonly problem: ConfigDiagnostic;
-  /** Where in the document it is. */
   readonly places: readonly TomlPath[];
-  /** Where what goes with it is, when the person has it deleted (`ConfigDiagnostic.deletes`). */
+  /** Where what goes with it is, when the person has it deleted. */
   readonly deletes: readonly TomlPath[];
   /** The permissions at their least for it. */
   readonly closes: readonly Permission[];
 }
 
 /**
- * The entries a whole-file diagnostic is about: none. These are not one
- * entry's fault, so no entry left out makes the file readable (a schema
- * version this build does not know is refused rather than half-understood).
+ * The diagnostics that are no one entry's fault, so no entry left out makes the
+ * file readable (a schema version this build does not know is refused rather
+ * than half-understood).
  */
 const WHOLE_FILE_CODES: ReadonlySet<ValidationCode> = new Set([
   "io",
@@ -88,53 +83,44 @@ const WHOLE_FILE_CODES: ReadonlySet<ValidationCode> = new Set([
 function heldOf(document: unknown, path: TomlPath): TomlPath {
   let node = document;
   const end = path.findIndex((step) => {
-    const there =
-      typeof step === "number"
-        ? Array.isArray(node) && step < node.length
-        : isTable(node) && Object.hasOwn(node, step);
-    if (there) node = (node as Record<TomlStep, unknown>)[step];
-    return !there;
+    node = stepInto(node, step);
+    return node === undefined;
   });
   return end === -1 ? path : path.slice(0, end);
 }
 
 /**
- * The entry a problem at `segments` costs: an element of an array of tables
- * (a profile, a workspace source, a key binding) whole, since such an entry
- * half-read is not the one the person wrote; a list of values whole, for the
- * same reason; a key of a table itself.
+ * The entry a problem at `segments` costs. An element of an array of tables (a
+ * profile, a workspace source, a key binding) goes whole, since such an entry
+ * half-read is not the one the person wrote, and so does a list of values.
  */
 function entryOf(document: unknown, segments: TomlPath): TomlPath {
   let node = document;
   for (let at = 0; at < segments.length; at += 1) {
     const step = segments[at] as TomlStep;
     if (typeof step === "number")
-      return isTable((node as unknown[])[step])
+      return isTable(stepInto(node, step))
         ? segments.slice(0, at + 1)
         : segments.slice(0, at);
-    node = (node as Record<string, unknown>)[step];
+    node = stepInto(node, step);
   }
   return segments;
 }
 
 /**
- * Read `document` entry by entry: the settings from every entry that
- * `interpretConfig` takes, each one it does not left out and said, with its
- * key (in the file's own numbering) and why. The rest still applies: a
- * misspelt key, a value of the wrong kind or a profile that does not make
- * sense costs that entry, never the file. Only a problem that is no entry's
- * (`WHOLE_FILE_CODES`, or one at the document's root) throws, as before.
+ * `document` read entry by entry. A misspelt key, a value of the wrong kind or
+ * a profile that does not make sense costs that entry, never the file. Only a
+ * problem that is no entry's (`WHOLE_FILE_CODES`, or one at the document's
+ * root) throws.
  *
- * One mechanism for every key: the strict reading is asked again without
- * the entry it refused, until it takes what is left. Each round takes an
- * entry out, so it ends.
+ * One mechanism for every key: the strict reading is asked again without the
+ * entry it refused, until it takes what is left. Each round takes an entry out,
+ * so it ends.
  *
- * An entry left out reads as its default, with one exception: an entry
- * that opens something (`PERMISSIONS`: a permission, something in one, a
- * table that holds some) is read as the least it can mean (`closedEntry`),
- * not as a file without it, and its problem says so. A file that does not
- * read at all is the same rule at the root (`closedConfig`), which is its
- * reader's to run on.
+ * An entry left out reads as its default, except one that opens something,
+ * which is read as the least it can mean (`closedEntry`), and its problem says
+ * so. A file that does not read at all is the same rule at the root
+ * (`closedConfig`), which is its reader's to run on.
  */
 export function readConfig(document: Record<string, unknown>): ConfigReading {
   const { config, leftOut } = readEntries(structuredClone(document));
@@ -187,10 +173,8 @@ export function isSetting(value: unknown): value is TomlValue {
 }
 
 /**
- * Whether `value`, which DevHub cannot read at `path`, is more than
- * one value of that key, so that the person loses what they wrote with it: a
- * table or a list with something in it, but for a list of values where the key
- * takes one.
+ * Whether `value`, which DevHub cannot read at `path`, is more than one value
+ * of that key, so that the person loses what they wrote with it.
  */
 export function holdsMore(value: unknown, path: TomlPath): boolean {
   if (isTable(value)) return Object.keys(value).length > 0;
@@ -198,12 +182,11 @@ export function holdsMore(value: unknown, path: TomlPath): boolean {
   return !isSetting(value) || !takesValues(path);
 }
 
-/** Whether the key at `path` takes a list of values: not one DevHub does not know. */
 function takesValues(path: TomlPath): boolean {
   const declared = declaredAt(SETTINGS_FILE, path);
   return (
     declared !== undefined &&
-    "schema" in declared &&
+    declared.kind === "setting" &&
     declared.schema.type === "list" &&
     declared.schema.of.type !== "object"
   );
@@ -242,10 +225,8 @@ export function readEntries(rest: Record<string, unknown>): {
   readonly config: Config;
   readonly leftOut: readonly LeftOut[];
 } {
-  // Each array's elements' places in the file, once one is taken out.
   const places = new WeakMap<unknown[], number[]>();
   const leftOut: LeftOut[] = [];
-  /** The keys an entry was closed at (`closedEntry`), each once. */
   const closedAt: TomlPath[] = [];
   /** `segments` of `rest` as the file numbers them. */
   const inFile = (segments: TomlPath): TomlPath => {
@@ -255,7 +236,7 @@ export function readEntries(rest: Record<string, unknown>): {
         typeof step === "number"
           ? (places.get(node as unknown[])?.[step] ?? step)
           : step;
-      node = (node as Record<TomlStep, unknown>)[step];
+      node = stepInto(node, step);
       return at;
     });
   };
@@ -279,10 +260,10 @@ export function readEntries(rest: Record<string, unknown>): {
     }
     const { diagnostic } = error;
     if (diagnostic.code === "retired_key") {
-      // Every retired key at once, each kind said once. Only the key: it does
-      // nothing now, so what holds it (a profile) is as the person meant
-      // without it. A key is never an array's element, so taking one out
-      // moves no other.
+      // Every retired key at once, each kind said once. Only the key goes: it
+      // does nothing now, so what holds it (a profile) is as the person meant
+      // without it. A key is never an array's element, so taking one out moves
+      // no other.
       const found = refusedKeysIn(rest);
       if (found.length === 0) throw error;
       for (const ones of byKind(found)) {
@@ -355,7 +336,7 @@ export function readEntries(rest: Record<string, unknown>): {
       takeEntryOut(entry);
       continue;
     }
-    // Put there once. The strict reading refusing what was put is a wrong
+    // Closed once. The strict reading refusing what was put there is a wrong
     // line of `PERMISSIONS`, which is the file not read, never a loop.
     if (closedAt.some((at) => samePath(at, closed.at))) throw error;
     closedAt.push(closed.at);
@@ -365,23 +346,19 @@ export function readEntries(rest: Record<string, unknown>): {
 }
 
 /*
- * `devhub --tell settings check`: a settings file, loaded through this parser,
- * and what it says about it. The safety net for an agent that has just edited
- * `settings.toml` (the `/devhub-config` skill). Here, because this module is
- * the file's one parser (`runningSettings.guard.test.ts`).
+ * `devhub --tell settings check`: the safety net for an agent that has just
+ * edited `settings.toml` (the `/devhub-config` skill). Here, because this
+ * module is the file's one parser (`runningSettings.guard.test.ts`).
  */
 
 interface SettingsCheck {
-  /** The file loads whole: DevHub would adopt every entry of it. */
   readonly ok: boolean;
   /**
-   * Why the file would not be read at all, when it would not, and where. DevHub then keeps the settings it runs on.
+   * Why the file would not be read at all, and where. DevHub then keeps the
+   * settings it runs on.
    */
   readonly problem?: string;
-  /**
-   * The entries DevHub would leave out, each with its key and why; the
-   * rest of the file it would adopt.
-   */
+  /** The entries DevHub would leave out, each with its key and why. */
   readonly leftOut?: readonly string[];
 }
 
@@ -403,12 +380,10 @@ export function checkSettingsText(text: string): SettingsCheck {
     : { ok: false, leftOut: reading.problems.map(checkLine) };
 }
 
-/** A diagnostic as the check prints it: where, why, what is left out for it, and its code. */
 function checkLine(diagnostic: ConfigDiagnostic): string {
   return `${diagnosticText(diagnostic)}${wholeEntryText(diagnostic)}（${diagnostic.code}）`;
 }
 
-/** The check as the command prints it. */
 export function settingsCheckMessage(
   file: string,
   check: SettingsCheck,

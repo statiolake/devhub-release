@@ -26,7 +26,6 @@ describe("a region a request names", () => {
 		regions.restart();
 		expect(() => regions.get(before, "pageHost")).toThrow(RegionGone);
 		expect(() => regions.get(editor, "editor")).toThrow(RegionGone);
-		// The same Workspaces, by new instances.
 		expect(regions.of("pageHost", aWorkspaceId("w1"))!.id).not.toBe(before);
 		expect(
 			regions.get(regions.of("pageHost", aWorkspaceId("w1"))!.id, "pageHost")

@@ -1,17 +1,10 @@
 /**
  * A kept conversation is read from its host's files, whatever keeps programs
- * from being started: the login shell that has not answered, a folder nobody
- * has said is trusted. Only what starts its CLI again waits for those. The
- * wiring, the engine, the host link and its scripts are the real ones.
+ * from being started. The wiring, the engine, the host link and its scripts are
+ * the real ones.
  */
 
-/**
- * A kept conversation is read from its host's files, whatever keeps programs
- * from being started: the login shell that has not answered, a folder nobody
- * has said is trusted. Only what starts its CLI again waits for those. The
- * wiring, the engine, the host link and its scripts are the real ones.
- */
-
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import {
 	claudeInit,
 	claudeMessage,
@@ -20,13 +13,11 @@ import {
 import { Declined } from "../../model/refusal.js";
 import { workspaceFailure } from "../../model/failure.js";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
 import { AppModel } from "../../model/appModel.js";
-import { agentId, workspaceId } from "../../model/ids.js";
 import { newPendingId } from "../../model/conversation.js";
 import { agentStateDirectory } from "../agent/conversation/hostCommand.js";
 import { engineOn } from "../agentEngine/inMain.testKit.js";
@@ -36,9 +27,10 @@ import { SYSTEM_ENVIRONMENT } from "../runtime/machineScript.js";
 import { wireAgents, type AgentWiringOptions } from "./agentWiring.js";
 import { wireAgentsWith } from "./agentWiring.testKit.js";
 import { localWorkspace } from "../../model/workspaces.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
-const WORKSPACE = workspaceId("00000000-0000-4000-8000-0000000000e1");
-const AGENT = agentId("00000000-0000-4000-8000-0000000000e2");
+const WORKSPACE = aWorkspaceId("00000000-0000-4000-8000-0000000000e1");
+const AGENT = anAgentId("00000000-0000-4000-8000-0000000000e2");
 const TAG = "0123456789ab";
 
 const never = <T>() => new Promise<T>(() => undefined);
@@ -51,7 +43,7 @@ afterEach(async () => {
 async function kept(
 	check: AgentWiringOptions["folderTrust"]["check"],
 ): Promise<ReturnType<typeof wireAgents>> {
-	const home = await mkdtemp(join(tmpdir(), "devhub-reading-"));
+	const home = makeTempDir("devhub-reading-");
 	over.push(() => rm(home, { recursive: true, force: true }));
 	const directory = agentStateDirectory(home, TAG, AGENT);
 	await mkdir(directory, { recursive: true });

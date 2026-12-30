@@ -1,14 +1,7 @@
 /**
- * The picker (`SettingPicker.tsx`) that lists the profiles of the Agent's CLI
- * (`model/profileChoices.ts`), each with what it is for and what its plan
- * has left as last read on its second line, read when the picker opens.
- * Choosing one switches the Agent to it: its CLI started again on this
- * session from that profile, the conversation kept (Restart Session from
- * the profile), asked about first on the sheet when it is busy. Another
- * CLI's profiles are not listed: that is a new Agent. With one profile of
- * its CLI there is nothing to switch to, and the profile is not shown; until
- * they are read that is not known, so they are waited for, and a reading that
- * failed is said in the picker's place.
+ * The profiles of the Agent's CLI as one more picker (`docs/agent-gui.md`,
+ * \"Switching the profile\"). Until they are read, whether there is another to
+ * switch to is not known, so they are waited for.
  */
 
 import { whileAsked } from "../useReading";
@@ -27,7 +20,6 @@ import {
 } from "./SettingPicker";
 import type { ComposerProps } from "./Composer";
 
-/** A profile as the picker's row: its name, and what it is for and has left under it. */
 function profileRow(choice: AgentProfileChoice, now: number): SettingChoice {
   const said = [choice.description, profileLeftWords(choice.left, now)].filter(
     (part): part is string => part !== undefined,
@@ -40,13 +32,6 @@ function profileRow(choice: AgentProfileChoice, now: number): SettingChoice {
   };
 }
 
-/**
- * The profile, as one more picker: the profiles of the Agent's CLI, read
- * when the page draws it, when the settings change (they are where the
- * profiles are) and each time the list opens (nothing is
- * asked of a CLI for it: the plan's share left is as last read). Shown
- * only when there is another profile to switch to.
- */
 export function ProfilePicker({
   disabled,
   askSession,

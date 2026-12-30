@@ -1,15 +1,6 @@
 /**
  * The place chip (`docs/design-language.md`, "Status, flag, place chip, item
- * link"): one primitive that names a place inside DevHub by its current
- * name and is pressed to go there. An Agent (its status mark and display
- * name), a Workspace, a file, a task or an escalation.
- *
- * The chip a conversation draws for a `devhub:` link, the Workspace and the
- * Agent in the plan's details, and a node's main Agent are this chip and
- * nothing else. Before the name stands the kind's glyph, or for an Agent
- * whose status is known its status mark. `small` is the chip inside a
- * card's line. A place that has closed is the same chip in the faint ink,
- * with no fill, and goes nowhere.
+ * link").
  */
 
 import { FILE_SIGN, FOLDER_SIGN, LineSign, ORCHESTRATOR_SIGN } from "./signs";
@@ -34,7 +25,6 @@ export const PLACE_KIND_LABEL: Readonly<Record<DevhubLinkKind, string>> = {
 function PlaceGlyph({ kind }: { readonly kind: DevhubLinkKind }) {
   const path = (() => {
     switch (kind) {
-      // A head and shoulders.
       case "agent":
       case "session":
         return (
@@ -47,7 +37,6 @@ function PlaceGlyph({ kind }: { readonly kind: DevhubLinkKind }) {
         return FOLDER_SIGN;
       case "file":
         return FILE_SIGN;
-      // A checkbox.
       case "task":
         return (
           <>
@@ -55,7 +44,6 @@ function PlaceGlyph({ kind }: { readonly kind: DevhubLinkKind }) {
             <path d="M5.5 8.2 7.3 10l3.4-4" />
           </>
         );
-      // A flag.
       case "escalation":
         return (
           <>
@@ -72,13 +60,10 @@ function PlaceGlyph({ kind }: { readonly kind: DevhubLinkKind }) {
 
 export interface PlaceChipProps extends Partial<MenuHandlers> {
   readonly kind: DevhubLinkKind;
-  /** The chip inside a card's line. */
   readonly size?: "small";
-  /** An Agent's status, when known: its mark stands for the glyph. */
   readonly status?: AgentStatus | undefined;
   /** Go there. Absent: the chip is words, not a control (a node's Agent). */
   readonly onPress?: (event: MouseEvent<HTMLButtonElement>) => void;
-  /** The place has closed: it goes nowhere. */
   readonly closed?: boolean;
   readonly disabled?: boolean;
   readonly busy?: boolean;
@@ -92,11 +77,7 @@ export interface PlaceChipProps extends Partial<MenuHandlers> {
   readonly children: ReactNode;
 }
 
-/**
- * Facts about the place, after its name in the chip: each is shown whole
- * or not at all, the last giving way first (`.mac-place-chip-facts`).
- * Nothing to say draws nothing.
- */
+/** Facts about the place, after its name in the chip. */
 export function PlaceChipFacts({
   facts,
 }: {

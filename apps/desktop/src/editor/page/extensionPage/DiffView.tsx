@@ -1,23 +1,11 @@
 /**
- * A `diffView` (`docs/extensions.md` "Code in a page").
- *
- * - **Inline**: one read-only model of the merged lines (`model/lineDiff.ts`):
- *   unchanged, removed and added in order, the gutter showing both numbers
- *   (old, new), the removed and added grounds decorations in the theme's
- *   diff roles. Not Monaco's diff editor, so a cursor can stand on a removed
- *   line and a thread or the composer can stand under it.
- * - **Side by side**: Monaco's diff editor over two read-only models, each
- *   side with its own numbers, marks and zones.
- *
- * Marks go in the column before the numbers; threads and the composer are
- * view zones under their line, in the UI font (`viewParts.tsx`).
+ * A `diffView` (`docs/extensions.md` "Code and diff views"). Inline is not
+ * Monaco's diff editor but one read-only model of the merged lines ("Code in a
+ * page" there says why); side by side is, over two read-only models.
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type {
-  DiffViewNode,
-  ViewMark,
-} from "../../../../../../packages/extension-api/devhub";
+import type { DiffViewNode } from "../../../../../../packages/extension-api/devhub";
 import { monaco } from "../../monaco/load";
 import { mergeDiff, type MergedLine } from "../../../model/lineDiff";
 import {
@@ -37,8 +25,11 @@ import {
   focusWhenPlaced,
   revealZone,
   Zones,
+  hasMarks,
   hoverMarks,
   lineIn,
+  marksOf,
+  useMarks,
   selected,
   useEditorTheme,
   useActingKeys,
@@ -52,6 +43,7 @@ import {
 } from "./viewParts";
 import { layoutOnResize } from "../layoutOnResize";
 import { fontOptions } from "../../monaco/options";
+import { PLAIN_TEXT } from "../../../model/editorSettings";
 
 export default function DiffView({
   page,
@@ -78,9 +70,9 @@ interface Props extends NodeViewProps<DiffViewNode> {
 }
 
 /**
- * The composer's field, given the keys when a new composer comes (the
- * person asked for it) and on `i`. Its zone is placed after the tree comes,
- * so a focus asked before the field exists waits for it (`ComposerView`).
+ * Given the keys when a new composer comes (the person asked for it) and on
+ * `i`. Its zone is placed after the tree comes, so a focus asked before the
+ * field exists waits for it.
  */
 function useComposerFocus(node: DiffViewNode) {
   const field = useRef<ComposerField>({
@@ -104,7 +96,6 @@ function useComposerFocus(node: DiffViewNode) {
   return { field: field.current, focus };
 }
 
-/** The zones of one side: its threads and the composer, each under its view line. */
 function zonesOf(
   page: ExtensionPage,
   region: string,
@@ -147,8 +138,7 @@ function InlineDiff({ page, region, node, focused, oldText, newText }: Props) {
   const lines = useMemo(() => mergeDiff(oldText, newText), [oldText, newText]);
   const merged = useRef<readonly MergedLine[]>(lines);
   merged.current = lines;
-  const marks = useRef<readonly ViewMark[]>(node.marks ?? []);
-  marks.current = node.marks ?? [];
+  const marks = useMarks(node);
   const { field, focus } = useComposerFocus(node);
   const focusRef = useRef(focus);
   focusRef.current = focus;
@@ -165,9 +155,9 @@ function InlineDiff({ page, region, node, focused, oldText, newText }: Props) {
     },
   });
 
-  // A layout effect: the text is in the model before the zones' effect
-  // places a zone on one of its lines (a zone on a line not there yet is
-  // put on the last, and stays there).
+  // A layout effect: the text is in the model before the zones' effect places a
+  // zone on one of its lines (a zone on a line not there yet is put on the
+  // last, and stays there).
   useLayoutEffect(() => {
     if (editor === undefined || theme === undefined) return;
     const model = editor.getModel();
@@ -177,7 +167,7 @@ function InlineDiff({ page, region, node, focused, oldText, newText }: Props) {
       ...fontOptions(theme.font),
       lineNumbers: (n) => bothNumbers(lines[n - 1], width),
       lineNumbersMinChars: 2 * width + 2,
-      glyphMargin: (node.marks ?? []).length > 0,
+      glyphMargin: hasMarks(node),
     });
     const grounds: monaco.editor.IModelDeltaDecoration[] = lines.flatMap(
       (line, index) =>
@@ -198,7 +188,7 @@ function InlineDiff({ page, region, node, focused, oldText, newText }: Props) {
     drawPart(editor, model, decorations.current, {
       text: lines.map((line) => line.text).join("\n"),
       language: node.language,
-      marks: node.marks ?? [],
+      marks: marksOf(node),
       at: (mark) => viewLineOf(lines, mark.line, sideOf(mark)),
       grounds,
     });
@@ -238,7 +228,6 @@ function InlineDiff({ page, region, node, focused, oldText, newText }: Props) {
 
 const SIDES = ["old", "new"] as const satisfies readonly DiffSide[];
 
-/** The editor `diff` draws `side` in. */
 function editorOn(
   diff: monaco.editor.IDiffEditor,
   side: DiffSide,
@@ -258,8 +247,7 @@ function SideBySideDiff({
   const host = useRef<HTMLDivElement | null>(null);
   const [diff, setDiff] = useState<monaco.editor.IStandaloneDiffEditor>();
   const [keys, setKeys] = useActingKeys(focused);
-  const marks = useRef<readonly ViewMark[]>(node.marks ?? []);
-  marks.current = node.marks ?? [];
+  const marks = useMarks(node);
   const decorations = useRef<
     Map<DiffSide, monaco.editor.IEditorDecorationsCollection>
   >(new Map());
@@ -270,8 +258,8 @@ function SideBySideDiff({
 
   useEffect(() => {
     if (!ready || host.current === null) return;
-    const original = viewModel("", "plaintext");
-    const modified = viewModel("", "plaintext");
+    const original = viewModel("", PLAIN_TEXT);
+    const modified = viewModel("", PLAIN_TEXT);
     const options = viewOptions(theme, "on", marks.current.length > 0);
     const made = monaco.editor.createDiffEditor(host.current, {
       ...options,
@@ -327,14 +315,14 @@ function SideBySideDiff({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one editor per drawn view
   }, [ready, page, region]);
 
-  // Before the zones are placed, as the inline view's.
+  // Before the zones are placed, as in the inline view.
   useLayoutEffect(() => {
     if (diff === undefined || theme === undefined) return;
     const models = diff.getModel();
     if (models === null) return;
     diff.updateOptions({
       ...fontOptions(theme.font),
-      glyphMargin: (node.marks ?? []).length > 0,
+      glyphMargin: hasMarks(node),
     });
     for (const side of SIDES) {
       const one = editorOn(diff, side);
@@ -345,7 +333,7 @@ function SideBySideDiff({
       drawPart(one, model, collection, {
         text: side === "old" ? oldText : newText,
         language: node.language,
-        marks: (node.marks ?? []).filter((mark) => sideOf(mark) === side),
+        marks: marksOf(node).filter((mark) => sideOf(mark) === side),
         at: (mark) => lineIn(model, mark.line),
       });
     }

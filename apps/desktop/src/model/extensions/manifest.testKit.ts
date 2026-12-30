@@ -1,5 +1,3 @@
-/** The manifests the extension model's tests read. */
-
 import type { ExtensionManifest } from "./manifest.js";
 import { validateManifest, describeProblems } from "./manifestCheck.js";
 
@@ -8,7 +6,10 @@ export const SAMPLE = new URL(
   import.meta.url,
 );
 
-/** The design's own example (`docs/extensions.md`, "What an extension is"), in the chord grammar. */
+/**
+ * The design's own example (`docs/extensions.md`, "What an extension is"), in
+ * the chord grammar.
+ */
 export function docker(): Record<string, unknown> {
   return {
     name: "docker",
@@ -50,18 +51,16 @@ export function docker(): Record<string, unknown> {
 
 export function valid(value: unknown): ExtensionManifest {
   const result = validateManifest(value);
-  if (!result.ok) throw new Error(describeProblems(result.problems));
-  return result.manifest;
+  if (result.kind === "refused")
+    throw new Error(describeProblems(result.refusal));
+  return result.value.manifest;
 }
 
-/**
- * A manifest being broken on purpose: any key, any shape, which is what
- * the validator is for.
- */
+/** Any key, any shape: the validator is for what is broken. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Draft = Record<string, any>;
 
-/** The sample extension's `manifest.json`: a test names what its case is about. */
+/** The sample extension's `manifest.json`. */
 export const manifestText = (over: Readonly<Record<string, unknown>>): string =>
   JSON.stringify({
     name: "sample",
@@ -71,3 +70,8 @@ export const manifestText = (over: Readonly<Record<string, unknown>>): string =>
     activation: [],
     ...over,
   });
+
+/** The manifest of `manifestText`'s extension. */
+export const aManifest = (
+  over: Readonly<Record<string, unknown>>,
+): ExtensionManifest => valid(JSON.parse(manifestText(over)));

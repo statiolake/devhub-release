@@ -1,11 +1,9 @@
 /**
- * A call from a phone (`docs/web-ui.md`, "What a phone may do"), run or
- * refused. What a phone may ask is what its declaration says (`PHONE_CALLS`,
- * `ipc/phone.ts`): a call that is not there is refused before anything runs.
- * One that is has the handler that answers the window's pages, which reads
- * nothing of who asked, or it does not compile; or, where only a phone asks
- * it, the phone's own (`phoneParts.ts`), which is told the page's stream when
- * the call is the stream's, and the sign-in when it is the phone's.
+ * A call from a phone, run or refused (`docs/web-ui.md`, "What a phone may
+ * do").
+ *
+ * The handler that answers the window's pages reads nothing of who asked, or it
+ * does not compile.
  */
 
 import type { WebSessionId } from "./webSessions.js";
@@ -14,7 +12,7 @@ import { NOT_A_PHONE_COMMAND } from "../../model/phoneCommands.js";
 import { Refusal } from "../../model/refusal.js";
 import type { PhoneStream } from "./phoneStream.js";
 
-/** A call refused: never run, said to the page with this status. */
+/** Never run, said to the page with this status. */
 export class CallRefused extends Refusal {
 	constructor(
 		readonly status: number,
@@ -34,15 +32,14 @@ export function askedAmiss(status: number, message: string): CallRefused {
 	);
 }
 
-/** The refusal of an address DevHub has nothing at. */
 export const notFound = (): CallRefused => askedAmiss(404, "Not found.");
 
-/** What answers a channel (`pageIpcHandler`). */
+/** What answers a channel (`phoneParts.ts`). */
 export type PhoneHandler = (
 	channel: string,
 ) => (event: never, ...args: unknown[]) => unknown;
 
-/** Run one call from the phone of `session`, or refuse it. `stream`: the page's, which a call that is the stream's own has to name. */
+/** `stream`: the page's, which a call that is the stream's own has to name. */
 export async function runWebCall(
 	handler: PhoneHandler,
 	channel: string,

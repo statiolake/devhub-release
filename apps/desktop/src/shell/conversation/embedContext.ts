@@ -1,8 +1,6 @@
 /**
- * Where an embedded file's drawing is from (`FileEmbed.tsx`), for the frame
- * it is drawn in: the header says what the answer calls the file, a click on
- * that name opens it in the editor, and a path inside it (a Markdown file's
- * own `![](…)`) is relative to its folder.
+ * Where an embedded file's drawing is from (`FileEmbed.tsx`), for the frame it
+ * is drawn in.
  */
 
 import { createContext, useContext } from "react";

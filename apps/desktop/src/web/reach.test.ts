@@ -4,7 +4,10 @@ import { CONNECTIONS, reach, ROUNDS_MS } from "./reach";
 
 const SIGNED_IN: StartStanding = { kind: "signed-in" };
 
-/** What the browser asks on: each request in turn gets what the next of `ways` does with it. */
+/**
+ * Each request in turn gets what the next of `ways` does with it, a number
+ * being the milliseconds it takes.
+ */
 function asked(...ways: ("dead" | "refused" | number)[]) {
   const requests: { signal: AbortSignal; timeoutMs: number }[] = [];
   const ask = ({

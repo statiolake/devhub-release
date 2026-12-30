@@ -1,36 +1,24 @@
 /**
- * A line's keys as a pure reducer (`docs/editor.md` "The chrome"). Fed
- * keys (`:normal`, a macro) type a command line here, where nothing is
- * drawn; the page's command line is the Editor's own component
- * (`page/CommandLine.tsx`). The Editor's picker types its query with them
- * (a real `<input>`: `page/picker/Picker.tsx`); plain text and IME
- * compositions go to the input itself, which reports its text back
- * (`cmdlineTyped`).
+ * A line's keys as a pure reducer (`:help cmdline-editing`). Fed keys
+ * (`:normal`, a macro) type a command line here, where nothing is drawn; the
+ * page's command line is the Editor's own component (`page/CommandLine.tsx`).
  *
- * The line's keys (`:help cmdline-editing`): `<CR>` (`CTRL-M`, `CTRL-J`)
- * runs it; `<Esc>` (`CTRL-C`, `CTRL-[`) and `<BS>` (`CTRL-H`) on an empty
- * line leave it; `<Up>` / `<Down>` walk the history by the text before the
- * caret when the walk began, `CTRL-P` / `CTRL-N` (`<S-Up>` `<S-Down>`
- * `<PageUp>` `<PageDown>`) all of it; `CTRL-R {reg}` inserts a register as
- * one line; `CTRL-W` deletes the word before the caret, `CTRL-U` all before
- * it; `CTRL-B` / `CTRL-E` (`<Home>` `<End>`) go to the ends; `<Paste>`
- * (the act's own key, `ACT_KEYS`) pastes the clipboard as one line. Nothing completes here: completion is
- * the drawn line's (`page/lineCompletion.ts`).
+ * The Editor's picker types its query with them (a real `<input>`:
+ * `page/picker/Picker.tsx`); plain text and IME compositions go to the input
+ * itself, which reports its text back (`cmdlineTyped`).
  */
 
 import { linesOf } from "./buffer";
+import { isOneCharacter } from "../../model/graphemes";
 import { ACT_KEYS, ESCAPE_KEYS, isPlainChar } from "./keys";
 import { nextGrapheme, previousGrapheme, wordStartBefore } from "./text";
 import type { Key } from "./types";
 
-/** What a line typed on the command line is for: `:` and the searches. */
 export type CmdlineKind = ":" | "/" | "?";
 
-/** Whether a line asks for a pattern to look for. */
 export const isSearchLine = (kind: string | undefined): kind is "/" | "?" =>
   kind === "/" || kind === "?";
 
-/** Of a search: ahead (`/`) or back (`?`). */
 export type SearchKind = Exclude<CmdlineKind, ":">;
 
 interface Walk {
@@ -53,7 +41,6 @@ export interface CmdlineState {
   readonly walk?: Walk;
 }
 
-/** What the reducer reads: the history and the registers. */
 export interface CmdlineEnv {
   /** The history of `kind`'s lines, oldest first. */
   history(kind: CmdlineKind): readonly string[];
@@ -63,7 +50,6 @@ export interface CmdlineEnv {
 
 export interface CmdlineResult {
   readonly state: CmdlineState;
-  /** The line is over: run it, or leave it. */
   readonly done?: "submit" | "cancel";
 }
 
@@ -138,7 +124,6 @@ function edit(
   return cmdlineTyped(state, next, from + text.length);
 }
 
-/** Insert `text` at the caret. */
 export function cmdlineInsert(state: CmdlineState, text: string): CmdlineState {
   return text === "" ? state : edit(state, state.caret, state.caret, text);
 }
@@ -180,7 +165,6 @@ function browse(
   };
 }
 
-/** One key of the line's. */
 export function cmdlineKey(
   state: CmdlineState,
   key: Key,
@@ -189,7 +173,7 @@ export function cmdlineKey(
   if (state.awaitingRegister) {
     const waited = { ...state, awaitingRegister: false };
     // A character names the register; anything else (`<Esc>`) only ends the wait.
-    if (!isPlainChar(key) || [...key].length !== 1) return { state: waited };
+    if (!isOneCharacter(key)) return { state: waited };
     return {
       state: cmdlineInsert(waited, registerAsLine(env.register(key) ?? "")),
     };

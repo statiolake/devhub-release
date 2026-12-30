@@ -1,7 +1,3 @@
-/**
- * Who asks: read from what a request carries, and a caller DevHub did not start.
- */
-
 import { describe, expect, it } from "vitest";
 import { parseControlRequest } from "../protocol.js";
 import { parseTellArguments } from "./command.js";
@@ -22,12 +18,14 @@ describe("who asks", () => {
 		// Scratch is a Workspace with an id, as any other.
 		expect(coordinator).toEqual({
 			machine: THIS_MACHINE,
-			workspaceId: "scratch-id",
-			agentId: "bbbb2222-0000",
+			workspaceId: "f0000000-0000-4000-8000-00000000005c",
+			agentId: "bbbb2222-0000-4000-8000-000000000000",
 		});
-		expect(parsePaneOrigin("ssh:box\tw1\tnone")).toEqual({
+		expect(
+			parsePaneOrigin("ssh:box\tf0000000-0000-4000-8000-000000000001\tnone"),
+		).toEqual({
 			machine: "ssh:box",
-			workspaceId: "w1",
+			workspaceId: "f0000000-0000-4000-8000-000000000001",
 			agentId: undefined,
 		});
 		expect(parsePaneOrigin(undefined)).toBeUndefined();
@@ -46,7 +44,7 @@ describe("who asks", () => {
 		// Where it runs is where it came from, whatever the pane is called.
 		expect(
 			tellCaller({
-				origin: "ssh:box\tw1\tnone",
+				origin: "ssh:box\tf0000000-0000-4000-8000-000000000001\tnone",
 				machine: machineOfHost("other"),
 			}).machine,
 		).toBe("ssh:other");
@@ -98,7 +96,11 @@ describe("callers DevHub did not start", () => {
 	it("take --as only outside DevHub, and a label that is a name", () => {
 		expect(() =>
 			tellCaller(
-				{ origin: "local\tw1\taaaa1111-0000", machine: THIS_MACHINE },
+				{
+					origin:
+						"local\tf0000000-0000-4000-8000-000000000001\taaaa1111-0000-4000-8000-000000000000",
+					machine: THIS_MACHINE,
+				},
 				"me",
 			),
 		).toThrow(/--as は DevHub が起動していない呼び出し元のためのものです/u);

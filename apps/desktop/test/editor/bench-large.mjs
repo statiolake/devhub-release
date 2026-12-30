@@ -1,18 +1,14 @@
 /**
- * The Editor's large-files bench (`docs/editor.md` "Large files"): what the
- * page costs on big files, timed in DevHub's own Electron on the page as it
- * ships. It measures and prints; it asserts nothing but that each step did
- * what it says (a step that did not is reported as failed, not timed).
+ * The Editor's large-files bench (`docs/editor.md` "Large files"), timed in
+ * DevHub's own Electron on the page as it ships. It measures and prints; a step
+ * that did not do what it says is reported as failed, not timed.
  *
- * Main is the editor test's (`editor-under-electron.mjs`) as far as the page
- * needs, but its files are main's own `EditorFiles` (`main/editorHost/files.ts`)
- * on the local runtime and on a fake ssh (an `ssh` that runs the command
- * here, as `files.test.ts` has it), and its hot exit main's own
- * `EditorHotExit`, so a read, a write and a backup are the real ones.
+ * Its files are main's own `EditorFiles` on the local runtime and on a fake ssh,
+ * and its hot exit main's own `EditorHotExit`, so a read, a write and a backup
+ * are the real ones.
  *
- * Files: 1, 10 and 50 MB of TypeScript, a million short lines, and a few
- * lines of several MB each. Each step is timed from the call to the frame
- * after it (`requestAnimationFrame`, then a task), so a step's paint is in it.
+ * Each step is timed from the call to the frame after it
+ * (`requestAnimationFrame`, then a task), so a step's paint is in it.
  */
 
 import { EDITOR_UP } from "../harness/onScreen.mjs";
@@ -27,7 +23,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
-import { channelsOf } from "../harness/channels.mjs";
+import { answerTheChannels } from "./standInChannels.mjs";
 
 const require = createRequire(import.meta.url);
 const { app, BrowserWindow, ipcMain } = require("electron");
@@ -38,20 +34,11 @@ const mod = (path) => import(new URL(`main-out/${path}`, OUT).href);
 const { registerShellPageProtocol, SHELL_ORIGIN } = await mod(
   "main/shell/shellPageProtocol.js",
 );
-const { PROJECTION_CALLS } = await mod("ipc/appShell.js");
-const { CONTEXT_MENU_CALLS } = await mod("ipc/contextMenu.js");
 const { CLIPBOARD_CALLS } = await mod("ipc/clipboard.js");
-const { PANE_CALLS } = await mod("ipc/panes.js");
-const { SAID_CALLS } = await mod("ipc/said.js");
-const { WINDOW_CALLS } = await mod("ipc/window.js");
 const { EDITOR_CALLS, EDITORS_CALLS } = await mod("ipc/editor.js");
 const { EDITOR_FILE_CALLS } = await mod("ipc/editorFiles.js");
 const { EDITOR_GIT_CALLS } = await mod("ipc/editorGit.js");
-const { EDITOR_HOST_CALLS, EXTENSION_HOST_PORT_CHANNEL } = await mod(
-  "ipc/extensionHostPages.js",
-);
-const { COMMAND_LINE_CALLS, COMMAND_RUN_CALLS } =
-  await mod("ipc/commandLine.js");
+const { COMMAND_LINE_CALLS } = await mod("ipc/commandLine.js");
 const { editorTheme } = await mod("model/themes/monacoTheme.js");
 const { DEVHUB_THEMES } = await mod("model/themes/devhubThemes.js");
 const { editorKeybindings, MainKeymap } = await mod("model/keybindings.js");
@@ -62,7 +49,6 @@ const { LocalRuntime } = await mod("main/runtime/local.js");
 const { establishChildEnvironment } = await mod(
   "main/shell/loginEnvironment.js",
 );
-// As the app's start does, before anything starts a program: this process's own.
 establishChildEnvironment({ kind: "disabled" });
 const { SshRuntime } = await mod("main/runtime/ssh.js");
 const { deliveredDirectory } = await mod("main/runtime/machineHome.js");
@@ -76,24 +62,20 @@ const { answerTheTree } = await import(
 const scratch = ownMain({ scratch: process.env.BENCH_SCRATCH });
 // A step that runs away fails on its own heap rather than the machine's.
 app.commandLine.appendSwitch("js-flags", "--max-old-space-size=4096");
-/** Each line as it comes (`BENCH_LOG`), besides stdout: not what ends the run (`abort`). */
+/** What ends the run is not in `BENCH_LOG` (`abort`). */
 const log = (line) => {
   console.log(line);
   if (process.env.BENCH_LOG) appendFileSync(process.env.BENCH_LOG, `${line}\n`);
 };
-/** How long one step may take before the page is dropped (its file's other steps are skipped). */
+/** A step that takes longer drops the page, and its file's other steps. */
 const STEP_MS = 180_000;
 const until = (what, check) => untilTrue(what, check, 120_000, { everyMs: 5 });
 
-/** The page places' tables, DevHub's defaults on this platform. */
 const PLACES = editorKeybindings([], new MainKeymap([], hostPlatform())).places;
-
-// ---- the files --------------------------------------------------------------
 
 const WORK = join(scratch, "work");
 mkdirSync(WORK, { recursive: true });
 
-/** Lines of TypeScript that fold by indentation, with `needle` every 1000th block. */
 function typescript(bytes) {
   const out = [];
   let size = 0;
@@ -153,8 +135,6 @@ const FILES = [
   },
 ];
 
-// ---- main ---------------------------------------------------------------------
-
 const bin = join(scratch, "bin");
 mkdirSync(bin, { recursive: true });
 writeFileSync(join(bin, "ssh"), FAKE_SSH, { mode: 0o700 });
@@ -191,34 +171,12 @@ const runtimes = {
     onChange: () => undefined,
   }),
 };
-/** Which runtime the page's files are on now. */
 let on = "local";
-/** Main's own time of the last read, write and backup. */
+/** Main's own time of the last of each. */
 const mainTime = { read: 0, write: 0, backup: 0 };
 const hotExit = new hotExitModule.EditorHotExit(join(scratch, "profile"), 0);
 
 function answerTheEditorPage() {
-  ipcMain.on("editor-test:channels", (event) => {
-    event.returnValue = {
-      ...channelsOf(
-        CLIPBOARD_CALLS,
-        CONTEXT_MENU_CALLS,
-        PROJECTION_CALLS,
-        PANE_CALLS,
-        SAID_CALLS,
-        WINDOW_CALLS,
-        EDITORS_CALLS,
-        COMMAND_LINE_CALLS,
-        COMMAND_RUN_CALLS,
-        EDITOR_FILE_CALLS,
-        EDITOR_GIT_CALLS,
-        EDITOR_HOST_CALLS,
-        // Last: an Editor's own `runBoundCommand`, not the document's.
-        EDITOR_CALLS,
-      ),
-      extensionHostPort: EXTENSION_HOST_PORT_CHANNEL,
-    };
-  });
   ipcMain.on("editor-test:failure", (_event, error) => {
     log(`# page failure: ${String(error?.message ?? error)}`);
   });
@@ -235,8 +193,6 @@ function answerTheEditorPage() {
     });
   });
   ipcMain.on(EDITOR_CALLS.saveEditorSession.channel, () => undefined);
-  // What the page waits for before its first step: the settings' layers, the
-  // person's bindings (none) and DevHub's own commands (none).
   const settings = {
     declarations: [],
     file: { global: {}, languages: {} },
@@ -267,7 +223,6 @@ function answerTheEditorPage() {
     entries: [],
     extensionEditorCommands: [],
   }));
-  // The files are in no checkout: git says nothing of them.
   ipcMain.on(EDITOR_GIT_CALLS.followEditorGit.channel, () => undefined);
   ipcMain.handle(CLIPBOARD_CALLS.readClipboard.channel, () => "");
   ipcMain.handle(CLIPBOARD_CALLS.writeClipboard.channel, () => undefined);
@@ -299,7 +254,6 @@ function answerTheEditorPage() {
     runtimes[on].watch(files.map((file) => file.path));
   });
   ipcMain.on(EDITOR_CALLS.tellEditorModified.channel, () => undefined);
-  // Hot exit, a buffer at a time.
   ipcMain.on(EDITOR_CALLS.backupEditorBuffer.channel, (_event, ...given) => {
     const t0 = performance.now();
     hotExit.backup(WORK, ...EDITOR_CALLS.backupEditorBuffer.heard(given));
@@ -316,11 +270,12 @@ function answerTheEditorPage() {
   ipcMain.handle(EDITOR_CALLS.askEditor.channel, () => 0);
 }
 
-// ---- the page's side ------------------------------------------------------------
-
-/** Run in the page: `steps` is a function body with `probe`, `frame` and `timed` in scope. */
+/**
+ * In scope of every step's body in the page, where nothing of this file's is.
+ */
 const IN_PAGE = `
   const probe = window.devhubEditorProbe;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
   const timed = async (run, done) => {
     const t0 = performance.now();
@@ -333,7 +288,7 @@ const IN_PAGE = `
 
 /**
  * The editor test's preload, with the read's two ends stamped on the page's
- * clock (`benchTimes`): when the page asked, when the answer arrived.
+ * clock (`benchTimes`).
  */
 function benchPreload() {
   const source = readFileSync(new URL("preload.cjs", import.meta.url), "utf8");
@@ -371,6 +326,7 @@ async function main() {
   ).unref();
   registerShellPageProtocol(PAGE.pathname, () => undefined);
   answerTheEditorPage();
+  await answerTheChannels(ipcMain, new URL("main-out/", OUT));
   const tree = await answerTheTree(ipcMain, new URL("main-out/", OUT));
   const preload = benchPreload();
   let win;
@@ -399,7 +355,7 @@ async function main() {
       }),
     ]).finally(() => clearTimeout(timer));
   };
-  /** The page went (a step ran over, or out of memory): the file's other steps are skipped. */
+  /** The page went (a step ran over, or out of memory). */
   let gone = false;
   const fresh = async () => {
     win?.destroy();
@@ -486,7 +442,6 @@ async function main() {
     }
   };
 
-  /** Open `path`: until its text is in the model and drawn, in its parts. */
   const open = async (path, lines) => {
     const t = await inPage(`
       const t0 = performance.now();
@@ -513,7 +468,7 @@ async function main() {
     const text = spec.make();
     const path = join(WORK, spec.name);
     writeFileSync(path, text);
-    // Each ends its last line, which is no line of its own (`bufferText`).
+    // The last line's end is no line of its own (`bufferText`).
     const lines = text.split("\n").length - 1;
     const mb = (Buffer.byteLength(text) / (1 << 20)).toFixed(1);
     const file = `${spec.label} (${mb} MiB, ${String(lines)} lines)`;
@@ -545,7 +500,6 @@ async function main() {
       await step(file, runtime, "G", () => key("G"));
       await step(file, runtime, "gg", () => keys(["g", "g"]));
 
-      // An Agent changes one line in the middle: reloaded as a diff.
       await step(file, runtime, "external change reload", async () => {
         const middle = Math.floor(lines / 2);
         const all = text.split("\n");
@@ -592,7 +546,6 @@ async function main() {
         return keys(["z", "c"]);
       });
 
-      // Hot exit: the page's send, and main's write of it.
       await step(file, runtime, "hot exit backup", async () => {
         await key("x");
         const page = await inPage(`return timed(() => probe.flushSave());`);
@@ -637,6 +590,11 @@ async function main() {
   for (const r of results)
     log(
       `| ${r.file} | ${r.runtime} | ${r.step} | ${typeof r.ms === "number" ? r.ms.toFixed(0) : r.ms} | ${r.note} |`,
+    );
+  const failed = results.filter((r) => r.ms === "failed").length;
+  if (failed > 0)
+    throw new Error(
+      `${String(failed)} of ${String(results.length)} steps failed: their notes say why`,
     );
 }
 

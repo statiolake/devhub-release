@@ -1,5 +1,3 @@
-/** What a program is told of the mouse, by what it asked for. */
-
 import { describe, expect, it } from "vitest";
 import type { MouseInput } from "../../ipc/terminalControl.js";
 import { mouseReport } from "./mouseReport.js";

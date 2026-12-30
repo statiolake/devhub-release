@@ -1,18 +1,16 @@
-/**
- * A machine that does not answer, to the person (`machineReach.ts`): one
- * condition however often it is asked, and reached again because they asked.
- */
-
+import {
+	anAgentId,
+	anOperationId,
+	aWorkspaceId,
+} from "../../model/ids.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
 import { SYSTEM_CLOCK } from "../../model/clock.js";
 import { machineOfHost } from "../../model/machineId.js";
-import { agentId, workspaceId } from "../../model/ids.js";
 import { Workspace } from "../../model/workspace.js";
 import { workspaceLocation } from "../../model/location.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import {
-	operationId,
 	operationToken,
 	requestedLocation,
 	type ProviderEvent,
@@ -31,8 +29,8 @@ import { quietNotices } from "./notices.testKit.js";
 import { tailscaleSignInKey } from "./tailscaleSignInNotice.js";
 
 const HOST = machineOfHost("example.com");
-const ON_HOST = workspaceId("550e8400-e29b-41d4-a716-4466554400c0");
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400e0");
+const ON_HOST = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400c0");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400e0");
 /** A model with a Workspace on the host. */
 function withHost() {
 	const model = scratchModel();
@@ -88,7 +86,7 @@ afterEach(() => {
 
 function world() {
 	const notices = quietNotices();
-	/** The Workspaces open now; one on the host, or none. */
+	/** The Workspaces open now. */
 	const open = { model: withHost() };
 	addRunningAgent(open.model, ON_HOST, AGENT, claude, "none");
 	const forget = vi.fn();
@@ -188,7 +186,7 @@ describe("a machine that does not answer", () => {
 		machine.reach.mockRejectedValue(new Error("no route"));
 		expect(await reach.reach(HOST)).toBe(false);
 		expect(stands()).toBe(true);
-		// What DevHub does about it moves, and it still does not answer.
+		// What DevHub does about it moves.
 		silence({ since: 1 });
 		expect(stands()).toBe(true);
 		silence(undefined);
@@ -251,19 +249,17 @@ describe("a machine no Workspace is on", () => {
 	it("is kept while a folder on it is being opened, until it is open or left", async () => {
 		const { reach, open } = world();
 		open.model = scratchModel();
-		let found: (path: string) => void = () => undefined;
-		machine.realpath.mockReturnValue(
-			new Promise<string>((resolve) => (found = resolve)),
-		);
+		const found = Promise.withResolvers<string>();
+		machine.realpath.mockReturnValue(found.promise);
 		const token = operationToken(
-			operationId("550e8400-e29b-41d4-a716-446655440000"),
+			anOperationId("550e8400-e29b-41d4-a716-446655440000"),
 			1,
 		);
 		const events: string[] = [];
 		const folders = new OpenedFolders(
 			fakeOf<OpenedFoldersPorts>("OpenedFoldersPorts", {
 				accept: (event: ProviderEvent) => {
-					events.push(event.type);
+					events.push(event.kind);
 				},
 			}),
 		);
@@ -280,10 +276,9 @@ describe("a machine no Workspace is on", () => {
 		const opening = ask();
 		reach.releaseIdle();
 		expect(disposed).not.toHaveBeenCalled();
-		found("/srv/api");
+		found.resolve("/srv/api");
 		await opening;
 		expect(events).toEqual(["workspace_path_resolved"]);
-		// Nothing opened it here, so nothing is on it from then.
 		expect(disposed).toHaveBeenCalledExactlyOnceWith(HOST);
 
 		disposed.mockClear();

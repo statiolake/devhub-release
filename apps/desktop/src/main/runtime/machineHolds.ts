@@ -1,19 +1,18 @@
 /**
- * Who is on a machine without a Workspace of theirs open there: a folder
- * being opened, a closed Agent brought back, a sweep. An open Workspace holds
- * its machine by being open (`workspaceMachines`); everybody else says so
- * here, and a machine neither holds is let go of (`MachineReach.releaseIdle`).
+ * Who is on a machine without a Workspace of theirs open there
+ * (`docs/remote-ssh.md`). An open Workspace holds its machine by being open
+ * (`workspaceMachines`); everybody else says so here, and a machine neither
+ * holds is let go of (`MachineReach.releaseIdle`).
  */
 
 import { HoldCounts } from "../holdCounts.js";
 import type { MachineId } from "../../model/machineId.js";
 import { Listeners } from "../../model/listeners.js";
 
-/** How many hold each machine. */
 const holds = new HoldCounts<MachineId>();
 const unheld = new Listeners<() => void>();
 
-/** Hold `machine` until the function given back is called; again, that does nothing. */
+/** Until the function given back is called; again, that does nothing. */
 export function holdMachine(machine: MachineId): () => void {
 	holds.hold(machine);
 	let held = true;
@@ -24,7 +23,6 @@ export function holdMachine(machine: MachineId): () => void {
 	};
 }
 
-/** `work` with `machine` held until it has ended. */
 export async function whileOnMachine<T>(
 	machine: MachineId,
 	work: () => Promise<T>,
@@ -37,12 +35,10 @@ export async function whileOnMachine<T>(
 	}
 }
 
-/** The machines held now. */
 export function heldMachines(): readonly MachineId[] {
 	return holds.keys();
 }
 
-/** Hear that a machine is held by nobody here any more. Returns the way to stop. */
 export function onMachineUnheld(listener: () => void): () => void {
 	return unheld.add(listener);
 }

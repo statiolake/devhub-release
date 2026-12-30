@@ -1,15 +1,9 @@
-/**
- * An Agent profile's command is looked up on the Agent's own machine — the
- * machine its Workspace's folder is on, which is never a dev container: a
- * container is only where a Workspace's editor may be attached.
- */
-
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { LocalRuntime } from "../runtime/local.js";
 import { resolveAgentProfile } from "./agentProfileCommand.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const profile = { id: "fake", command: "fake-agent", args: ["--profile"] };
 
@@ -17,7 +11,7 @@ describe("an Agent profile's command", () => {
 	describe("on this Mac", () => {
 		let bin: string;
 		beforeAll(async () => {
-			bin = await mkdtemp(join(tmpdir(), "devhub-profile-"));
+			bin = makeTempDir("devhub-profile-");
 			await writeFile(join(bin, "local-agent"), "#!/bin/sh\n");
 			await chmod(join(bin, "local-agent"), 0o755);
 		});

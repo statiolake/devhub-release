@@ -35,7 +35,6 @@ export class HandFrames {
       if (this.#asked.delete(id)) draw(now);
   }
 
-  /** The page's own frames again. */
   restore(): void {
     globalThis.requestAnimationFrame = this.#own.request;
     globalThis.cancelAnimationFrame = this.#own.cancel;

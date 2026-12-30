@@ -14,26 +14,28 @@ for what it means; the word itself is in [ui-glossary.md](ui-glossary.md).
    and how main and a page talk. Most changes meet its rules.
 3. [process-model.md](process-model.md): what runs in which process, and what
    must never keep a key waiting.
-4. [design-language.md](design-language.md) and
+4. [domain.md](domain.md): the rules every type in `model/` follows (ids,
+   labels, unions, names), before adding one.
+5. [design-language.md](design-language.md) and
    [design/primitives.md](design/primitives.md), before drawing anything;
    [ui-glossary.md](ui-glossary.md) (用語集), before writing a word the person
    reads.
-5. The page of the part you are changing, below, and the record of its
+6. The page of the part you are changing, below, and the record of its
    decisions.
 
 ## How the product behaves
 
 ### Agents
 
-| Document                               | What it says                                                                                  |
-| -------------------------------------- | --------------------------------------------------------------------------------------------- |
-| [agent-gui.md](agent-gui.md)           | GUI Agents: the host, the conversation, the composer, permissions, each CLI's adapter         |
-| [orchestrator.md](orchestrator.md)     | The Orchestrator: tasks, the plan, escalations, and the loop that drives them                 |
-| [drafts.md](drafts.md)                 | What was typed and not sent: what it is kept for, and what ends it                            |
-| [group-chat.md](group-chat.md)         | A Workspace's Agents and the person in one conversation, answering in turn                    |
-| [claude-billing.md](claude-billing.md) | A Claude Agent's two ways to pay, the plan and the API, and when it moves from one to another |
-| [multi-account.md](multi-account.md)   | Several Claude accounts and API keys, one after another                                       |
-| [token-manager.md](token-manager.md)   | The window and the command that say who used how many tokens                                  |
+| Document                               | What it says                                                                                         |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| [agent-gui.md](agent-gui.md)           | GUI Agents: the host, the conversation, the composer, permissions, each CLI's adapter, Agent actions |
+| [orchestrator.md](orchestrator.md)     | The Orchestrator: tasks, the plan, escalations, and the loop that drives them                        |
+| [drafts.md](drafts.md)                 | What was typed and not sent: what it is kept for, and what ends it                                   |
+| [group-chat.md](group-chat.md)         | A Workspace's Agents and the person in one conversation, answering in turn                           |
+| [claude-billing.md](claude-billing.md) | A Claude Agent's two ways to pay, the plan and the API, and when it moves from one to another        |
+| [multi-account.md](multi-account.md)   | Several Claude accounts and API keys, one after another                                              |
+| [token-manager.md](token-manager.md)   | The window and the command that say who used how many tokens                                         |
 
 ### The Editor, the terminal and the browser
 
@@ -59,31 +61,32 @@ for what it means; the word itself is in [ui-glossary.md](ui-glossary.md).
 
 ### The window, the keys and the settings
 
-| Document                             | What it says                                                                    |
-| ------------------------------------ | ------------------------------------------------------------------------------- |
-| [keybindings.md](keybindings.md)     | The one table of keys, the `Cmd+Q` chords and the command line                  |
-| [devhub-cli.md](devhub-cli.md)       | The `devhub` command: what `--tell` keeps to, its protocol, how it is delivered |
-| [native-picker.md](native-picker.md) | The one picker every "which one?" is asked with                                 |
-| [page-notices.md](page-notices.md)   | Where DevHub says what is wrong, and who declares it                            |
-| [page-drops.md](page-drops.md)       | What each page does with what is dragged onto it                                |
-| [themes.md](themes.md)               | Colour themes: choosing one, writing one, what is derived from it               |
-| [secrets.md](secrets.md)             | Keys and sign-ins: where they are kept, how a setting names one, who is asked   |
-| [task-manager.md](task-manager.md)   | The window that says what each Workspace and Agent costs this Mac               |
-| [mac-privacy.md](mac-privacy.md)     | What DevHub says when macOS's privacy settings refuse it a file                 |
+| Document                             | What it says                                                                                                       |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| [panes.md](panes.md)                 | A Workspace's one layout: tabs, panes, what goes where, how a split is shared                                      |
+| [keybindings.md](keybindings.md)     | The one table of keys, the `Cmd+Q` chords and the command line                                                     |
+| [devhub-cli.md](devhub-cli.md)       | The `devhub` command: what `--tell` keeps to, its protocol, how it is delivered                                    |
+| [native-picker.md](native-picker.md) | The one picker every "which one?" is asked with                                                                    |
+| [page-notices.md](page-notices.md)   | Where DevHub says what is wrong, and who declares it                                                               |
+| [page-drops.md](page-drops.md)       | What each page does with what is dragged onto it                                                                   |
+| [themes.md](themes.md)               | Colour themes: choosing one, writing one, what is derived from it                                                  |
+| [secrets.md](secrets.md)             | Keys and sign-ins: where they are kept, how a setting names one, who is asked, and what a settings file may permit |
+| [task-manager.md](task-manager.md)   | The window that says what each Workspace and Agent costs this Mac                                                  |
+| [mac-privacy.md](mac-privacy.md)     | What DevHub says when macOS's privacy settings refuse it a file                                                    |
 
 ## How it is built
 
-| Document                                   | What it says                                                                          |
-| ------------------------------------------ | ------------------------------------------------------------------------------------- |
-| [window-and-pages.md](window-and-pages.md) | The window as one document: regions, bridges, notices, focus, the title bar           |
-| [process-model.md](process-model.md)       | The processes, what crosses between them, and what happens when one dies              |
-| [rendering-layers.md](rendering-layers.md) | How the terminal's painter puts pixels on the screen, and the rule it is held to      |
-| [state-files.md](state-files.md)           | The files DevHub keeps for itself: how each is read, set aside and written            |
-| [bundled-binaries.md](bundled-binaries.md) | Every program DevHub runs: which it carries, how it is built, and the exceptions      |
-| [ci.md](ci.md)                             | What is checked where: the local stages, the mirror's CI, the nightly build           |
-| [release-mirror.md](release-mirror.md)     | The public mirror: the daily snapshot and what stops it                               |
-| [simulated-use.md](simulated-use.md)       | Using an isolated DevHub as a person would, after a big change: method and checklists |
-| [without-vscode.md](without-vscode.md)     | What stands where VS Code did, and what it left on a machine                          |
+| Document                                   | What it says                                                                                                        |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| [window-and-pages.md](window-and-pages.md) | The window as one document: regions, bridges, notices, focus, the title bar; how a Workspace is opened, and Scratch |
+| [process-model.md](process-model.md)       | The processes, what crosses between them, and what happens when one dies                                            |
+| [rendering-layers.md](rendering-layers.md) | How the terminal's painter puts pixels on the screen, and the rule it is held to                                    |
+| [state-files.md](state-files.md)           | The files DevHub keeps for itself: how each is read, set aside and written; the log                                 |
+| [bundled-binaries.md](bundled-binaries.md) | Every program DevHub runs: which it carries, how it is built, and the exceptions                                    |
+| [ci.md](ci.md)                             | What is checked where: the local stages, the mirror's CI, the nightly build                                         |
+| [release-mirror.md](release-mirror.md)     | The public mirror: the daily snapshot and what stops it                                                             |
+| [simulated-use.md](simulated-use.md)       | Using an isolated DevHub as a person would, after a big change: method and checklists                               |
+| [without-vscode.md](without-vscode.md)     | What stands where VS Code did, and what it left on a machine                                                        |
 
 ### How it looks and moves
 
@@ -99,10 +102,14 @@ for what it means; the word itself is in [ui-glossary.md](ui-glossary.md).
 
 ## Decision records
 
-Why a page says what it says. They are append-only, the oldest first: a record
-is never edited to match a later change; a later decision is a new record that
-names the one it changes. The page itself says only what is, and names no
-record. In a record a path without a prefix is under `apps/desktop/src/`.
+Why a page says what it says. A record holds what was decided, in a line or two,
+why, what was measured then, what was weighed and rejected, and what it
+overturned; how the thing works now is the page's, and the record points at its
+section. They are append-only, the oldest first: a record is not rewritten to
+match a later change; a later decision is a new record that names the one it
+changes, and what it overturned says so in a line. The page itself says what is,
+and names a record only for the why. In a record a path without a prefix is
+under `apps/desktop/src/`.
 
 | Records                                                            | About                                                               |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------- |

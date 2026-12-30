@@ -4,7 +4,7 @@ import {
   pictureReference,
   pointReferences,
   sharedNames,
-  uniquePictureName,
+  pictureNamesBeside,
   unplacedPicturesRefusal,
   unreferencedAttachments,
   visualRule,
@@ -42,12 +42,10 @@ describe("an escalation shows, not only tells", () => {
     ).toBe(true);
     expect(hasVisual(fence("vega-lite", '{"mark": "bar"}'))).toBe(true);
     expect(hasVisual(fence("SVG title", "<svg></svg>"))).toBe(true);
-    // Not a picture: an empty chart, XML that is no SVG, code, a diff.
     expect(hasVisual(fence("vega-lite", "  "))).toBe(false);
     expect(hasVisual(fence("xml", "<a/>"))).toBe(false);
     expect(hasVisual(fence("ts", "const a = 1;"))).toBe(false);
     expect(hasVisual(fence("diff", "-a\n+b"))).toBe(false);
-    // A fence still open is code, never drawn.
     expect(hasVisual("```svg\n<svg></svg>")).toBe(false);
   });
 
@@ -55,7 +53,6 @@ describe("an escalation shows, not only tells", () => {
     const flow = "flowchart LR\n  a --> b";
     expect(figureOfFence("mermaid", flow)).toBe("mermaid");
     expect(hasVisual(fence("mermaid", flow))).toBe(false);
-    // Beside a figure that counts, it does no harm.
     expect(hasVisual(`${fence("mermaid", flow)}\n\n![修正後](shot.png)`)).toBe(
       true,
     );
@@ -100,11 +97,14 @@ describe("the person's pictures placed in their words", () => {
   });
 
   it("names a picture no other of the message has", () => {
-    expect(uniquePictureName("image.png", new Set())).toBe("image.png");
-    expect(
-      uniquePictureName("image.png", new Set(["image.png", "image-2.png"])),
-    ).toBe("image-3.png");
-    expect(uniquePictureName("shot", new Set(["shot"]))).toBe("shot-2");
+    expect(pictureNamesBeside([])("image.png")).toBe("image.png");
+    const beside = pictureNamesBeside(["a.png"]);
+    expect([beside("a.png"), beside("a.png")]).toEqual(["a-2.png", "a-3.png"]);
+    expect(pictureNamesBeside(["image.png", "image-2.png"])("image.png")).toBe(
+      "image-3.png",
+    );
+    expect(pictureNamesBeside(["shot"])("shot")).toBe("shot-2");
+    expect(pictureNamesBeside(["shot.png"])("Shot.png")).toBe("Shot-2.png");
   });
 
   it("adds references on lines of their own at the end, and takes one out with its line", () => {

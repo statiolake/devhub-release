@@ -65,8 +65,8 @@ describe("what a page asks while the login shell has not answered", () => {
 	it("moves the model at once, but for what asks for a session that is still to be read", () => {
 		const intent = (wire: unknown) => asked(INTENT_CALLS.dispatch, wire);
 		expect(intent({ type: "select_workspace" })).toBe(true);
-		expect(intent({ type: "create_agent" })).toBe(true);
-		expect(intent({ type: "create_agent", resume: {} })).toBe(false);
-		expect(intent({ type: "set_agent_managed" })).toBe(false);
+		expect(intent({ kind: "create_agent" })).toBe(true);
+		expect(intent({ kind: "create_agent", resume: {} })).toBe(false);
+		expect(intent({ kind: "set_agent_managed" })).toBe(false);
 	});
 });

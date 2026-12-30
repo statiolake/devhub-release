@@ -1,22 +1,14 @@
 /**
- * The parts a page's bridge is assembled from.
+ * The parts a page's bridge is assembled from (`docs/window-and-pages.md`, "One
+ * bridge, typed from the contract").
  *
- * One function per fragment in `ipc/contract.ts`, so that "the projection"
- * means the same calls on every page that has it rather than calls each page
- * spells for itself. Nothing here decides anything: each member
- * forwards one request and lets the failure through. A rejected call surfaces
- * in the page's error area rather than being turned into a quiet default here.
- *
- * What a window's bridge *is* is decided in `preload/<window>.ts` (the main
- * window's `shell.ts`, Settings', the Task Manager's, the Token Manager's),
- * which names the fragments it takes and spells the members only it has.
- * That file is the enforcement: a member a window does not own is absent
- * from the object the context bridge exposes, so its page cannot spell it.
+ * Nothing here decides anything: a rejected call surfaces in the page's error
+ * area rather than being turned into a quiet default here.
  *
  * Every DevHub renderer is sandboxed, and a sandboxed preload is a single
- * CommonJS file with no module resolver behind it. Each window's preload is
- * bundled on its own, which is why this module is shared as source and never
- * as a chunk.
+ * CommonJS file with no module resolver behind it: each window's preload is
+ * bundled on its own, which is why this module is shared as source and never as
+ * a chunk.
  */
 
 import { CLIPBOARD_CALLS } from "../ipc/clipboard.js";
@@ -28,19 +20,17 @@ import { cancelledIn } from "../ipc/cancelledAnswer.js";
 import { HeardState } from "../ipc/heardState.js";
 import { SAID_CALLS } from "../ipc/said.js";
 
-/** The document's port to a host process main started, and which start of it. */
+/** `generation`: which start of the host process. */
 export interface HostPort {
 	readonly port: MessagePort;
 	readonly generation: number;
 }
 
-/** Who in this document listens to each channel main pushes on. */
 const heard = new Map<string, Listeners<(...said: unknown[]) => void>>();
 
 /**
- * Who listens to a channel main pushes on. The document has one listener on
- * the channel however many of its parts listen (every pane's page reads
- * the snapshot and the appearance): they are told in the order they began.
+ * The document has one listener on the channel however many of its parts
+ * listen; they are told in the order they began.
  */
 function onChannel(channel: string): Listeners<(...said: unknown[]) => void> {
 	const listeners = heard.get(channel);
@@ -62,12 +52,6 @@ export function on<T>(
 	});
 }
 
-/**
- * A state (`ipc/calls.ts`), as its page listens to it: `listen` to what main
- * says of it, then `ask` for it as it stands, which main says the same way.
- *
- * The document asks once, however many of its parts listen (`HeardState`).
- */
 function heardState(
 	listen: (heard: (value: unknown) => void) => void,
 	ask: () => void,
@@ -87,10 +71,7 @@ function heardState(
 	};
 }
 
-/**
- * A push main makes to one instance of a region (`Asker`): its instance
- * first, then what it carries.
- */
+/** The instance comes first, then what the push carries. */
 function onFor<T>(
 	instance: number,
 	channel: string,
@@ -101,7 +82,6 @@ function onFor<T>(
 	});
 }
 
-/** Who waits for main to have been heard, in the order they asked. */
 const askedSaid: (() => void)[] = [];
 
 /** Settles once the page has heard all that main has said by now (`SAID_CALLS`). */
@@ -117,12 +97,10 @@ function mainHeard(): Promise<void> {
 	});
 }
 
-/** A region's family is made for one instance of it. */
 type For<F> = F[keyof F] extends { readonly asker: RegionKind }
 	? [instance: number]
 	: [];
 
-/** A family (`ipc/calls.ts`), as the page that has it spells it. */
 export function familyBridge<F extends Family>(
 	family: F,
 	...[instance]: For<F>
@@ -168,11 +146,7 @@ export function familyBridge<F extends Family>(
 	) as unknown as Bridge<F>;
 }
 
-/**
- * What every window that is not the main one has of `window.devhub`: the
- * failure contract, whether its window has the keys, and the copy of a
- * failure's words (「詳細をコピー」).
- */
+/** What every window that is not the main one has of `window.devhub`. */
 export const windowPageBridge = () => ({
 	...familyBridge(PAGE_CALLS),
 	...familyBridge(WINDOW_KEY_CALLS),

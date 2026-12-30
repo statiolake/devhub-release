@@ -1,8 +1,6 @@
-/** The programs DevHub delivers, for tests of a machine nothing is delivered to. */
-
 import type { HostTool, ToolDelivery } from "./toolDelivery.js";
 
-/** `tool`, which nothing here may ask for. */
+/** For a machine nothing is delivered to: asked for, it refuses. */
 export const noDelivery = (tool: HostTool): ToolDelivery => ({
 	tool,
 	version: "0",

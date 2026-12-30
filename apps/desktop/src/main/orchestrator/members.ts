@@ -1,11 +1,10 @@
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { sameJson } from "../../model/jsonValue.js";
 import { limitAhead } from "../../model/row.js";
-import type { AgentId } from "../../model/ids.js";
+import type { AgentId, TaskId } from "../../model/ids.js";
 import type { Ledger } from "./ledger.js";
 import type { AgentStatus } from "../../model/agentStatus.js";
 import type { Agent } from "../../model/agent.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
 import {
 	agentRuns,
 	workOf,
@@ -30,13 +29,11 @@ import type { OrchestratorServicePorts } from "./orchestratorService.js";
 
 export interface MembersPorts
 	extends Pick<OrchestratorLoop, "now" | "observe" | "leader"> {
-	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
 		"agent" | "agents" | "sessionsRead" | "workspaceAt"
 	>;
 	readonly store: Pick<TaskStore, "task" | "taskOfAgent" | "tasks">;
-	/** `run_background` for members' runs (`runBackground.ts`). */
 	readonly runs: MemberRuns;
 	readonly stops: () => MemberStops;
 	readonly ledger: () => Ledger;
@@ -68,24 +65,13 @@ export class Members {
 		);
 	}
 
-	/**
-	 * Whether task `task`'s member is running — working a turn, and not
-	 * stopped on a CLI's prompt nor silent on DevHub's words (its turn is
-	 * stuck: a blocking trouble, `MemberStops.wordsUntaken`). No escalation is shown on a task while it is
-	 * (docs/orchestrator.md, "Escalations and running members").
-	 */
 	memberRunning(task: Task, agents: readonly Agent[]): boolean {
 		return agentsTaken(task, this.ports.store.tasks(), agents).some(agentRuns);
 	}
 
 	/**
-	 * Whether task `task`'s member runs or is about to: running
-	 * (`memberRunning`), words on their way to it (`sending`) — but not
-	 * an agent silent on them (`silentSince`: it is stuck, not about to
-	 * run: its blocking trouble is the person's, `MemberStops.wordsUntaken`) — or
-	 * DevHub's run of it accepted, queued behind `max_running`, starting or
-	 * handed over (`MemberRuns.coming`; a nag not started yet is not: it is
-	 * dropped once the member's report is written, a draft included). No draft is shown
+	 * Whether task `task`'s member runs or is about to. An agent silent on
+	 * DevHub's words (`silentSince`) is stuck, not about to run. No draft is shown
 	 * on the task then: shown, the run would withdraw it at once.
 	 */
 	memberBusy(task: Task, agents: readonly Agent[]): boolean {
@@ -98,12 +84,10 @@ export class Members {
 
 	/**
 	 * What is in the way of resuming each stopped agent, by its id, as main
-	 * reads it from their records (`EndedTaskAgents.refresh`):
-	 * on the board, so a pill offers no resume known to be refused.
+	 * reads it from their records (`EndedTaskAgents.refresh`), for the board.
 	 */
 	#resumeObstacles: ReadonlyMap<AgentId, ResumeObstacle> = new Map();
 
-	/** What is in the way of resuming each stopped agent, by its id. */
 	get resumeObstacles(): ReadonlyMap<AgentId, ResumeObstacle> {
 		return this.#resumeObstacles;
 	}
@@ -132,13 +116,12 @@ export class Members {
 
 	/**
 	 * A start of an agent for task `task` begins (`agent new --task`, `issue
-	 * assign`, `agent resume %T`, a queued one DevHub carries out, the
-	 * person's own): until the returned function is called, an agent that
-	 * appeared since and is bound to no open task is read as the start's —
-	 * on `task`, or, with none, not read at all — so the invariant never
-	 * sees it untasked between its creation and its bind (the person:
-	 * 「agent new task で起動したら untasked になるらしい？」). The start binds
-	 * it as soon as its id is known; the end reads the invariant again.
+	 * assign`, `agent resume %T`, a queued one DevHub carries out, the person's
+	 * own): until the returned function is called, an agent that appeared since
+	 * and is bound to no open task is read as the start's — on `task`, or, with
+	 * none, not read at all — so the invariant never sees it untasked between its
+	 * creation and its bind. The start binds it as soon as its id is known; the
+	 * end reads the invariant again.
 	 */
 	beginStart(task: TaskId | undefined): () => void {
 		const start = {
@@ -178,15 +161,13 @@ export class Members {
 		return new Map(this.ports.host.agents().map((one) => [one.id, one.name]));
 	}
 
-	/** Whether `agentId` is under the orchestrator's management, as the roster says now. */
 	managed(agentId: AgentId): boolean {
 		return this.ports.host.agent(agentId)?.managed === true;
 	}
 
 	/**
-	 * The open task whose record takes `agentId` now (`taskTaking`, over
-	 * `roster`): the one reading of an agent's task, a continuation from
-	 * the window included, before a save's observe takes the record to it.
+	 * The open task whose record takes `agentId` now (`TaskStore.taskOfAgent`),
+	 * before a save's observe takes the record to it.
 	 */
 	taskOf(
 		agentId: AgentId,
@@ -196,11 +177,8 @@ export class Members {
 	}
 
 	/**
-	 * Whether task `id` waits on a usage limit's reset (docs/orchestrator.md,
-	 * "Usage limits"): its member stopped at its CLI's limit
-	 * (`usage_limit`) and the reset has not come, or is not known. The
-	 * one fact the slots read: such a task holds none (`MemberRuns`), and
-	 * the loop leaves it 待機 (`holdOf`).
+	 * Whether task `id` waits on a usage limit's reset, not come or not known
+	 * (docs/orchestrator.md, "Usage limits").
 	 */
 	waitsOnReset(id: TaskId): boolean {
 		return (
@@ -209,12 +187,9 @@ export class Members {
 	}
 
 	/**
-	 * Whether task `id` waits on something only someone else ends — its
-	 * usage limit's reset (`waitsOnReset`), or a member stopped by a
-	 * failure (`MemberStops.stoppedOf`: a sign-in refused, a turn or a CLI that
-	 * failed, DevHub's own failure on it) — and so holds no slot
-	 * (`MemberRuns`): the one rule of "a member stopped, waiting on
-	 * someone".
+	 * Whether task `id` waits on something only someone else ends — its usage
+	 * limit's reset (`waitsOnReset`), or a member stopped by a failure
+	 * (`MemberStops.stoppedOf`) — and so holds no slot (`MemberRuns`).
 	 */
 	waitsOnPerson(
 		id: TaskId,
@@ -291,12 +266,10 @@ export class Members {
 		return undefined;
 	}
 
-	/** What is in the way of resuming the stopped agent `agentId`, if anything. */
 	resumeObstacle(agentId: AgentId): ResumeObstacle | undefined {
 		return this.#resumeObstacles.get(agentId);
 	}
 
-	/** Task `task`'s agents as they stand now (`agentsOfTask`). */
 	agentsOf(task: Task): readonly AgentOfTask[] {
 		const agents = this.ports.host.agents();
 		return agentsOfTask(
@@ -308,7 +281,6 @@ export class Members {
 		);
 	}
 
-	/** Whether a start of an agent for task `id` is in flight (`beginStart`). */
 	starting(id: TaskId): boolean {
 		return [...this.#starts].some((one) => one.task === id);
 	}

@@ -15,7 +15,13 @@
  * (`actions/visualBlock.ts`) builds its own from the view where it needs pixels.
  */
 
-import { linesSelected, spanHas, type LineSpan } from "./lineSpans";
+import {
+  linesSelected,
+  mergeTouching,
+  sharesLine,
+  spanHas,
+  type LineSpan,
+} from "./lineSpans";
 import { rangeInLine } from "../../model/rangeInLine";
 import {
   linesOf as textLines,
@@ -41,6 +47,7 @@ import {
   vcolOf,
   isInIndent,
   firstNonBlankIndex,
+  columnPast,
 } from "./text";
 import {
   primaryOf,
@@ -60,7 +67,6 @@ import {
   isVisual,
 } from "./types";
 
-/** The place of `lineNumber`'s first non-blank (`firstNonBlankIndex`). */
 export function firstNonBlankOf(lines: Lines, lineNumber: number): Pos {
   return {
     lineNumber,
@@ -74,7 +80,7 @@ export function afterGrapheme(lines: Lines, p: Pos): Pos {
   if (p.column - 1 < text.length) {
     return {
       lineNumber: p.lineNumber,
-      column: nextGrapheme(text, p.column - 1) + 1,
+      column: columnPast(text, p.column),
     };
   }
   if (p.lineNumber < lines.getLineCount())
@@ -115,7 +121,6 @@ export function lastCovered(lines: Lines, start: Pos, end: Pos): Pos {
   };
 }
 
-/** The text from `start` to `end`, exclusive. */
 export function charRange(start: Pos, end: Pos): TypedRange {
   return {
     type: "char",
@@ -136,7 +141,21 @@ export function cellSpan(
   return { start, end: start + width };
 }
 
-/** The block between two corners, in screen cells. */
+/** The cells a block spans from its two corners, `right` exclusive: a short line between them does not narrow it. */
+export function blockCells(
+  lines: Lines,
+  a: Pos,
+  b: Pos,
+  tabSize: number,
+): { left: number; right: number } {
+  const sa = cellSpan(lines, a, tabSize);
+  const sb = cellSpan(lines, b, tabSize);
+  return {
+    left: Math.min(sa.start, sb.start),
+    right: Math.max(sa.end, sb.end),
+  };
+}
+
 export function blockBetween(
   lines: Lines,
   a: Pos,
@@ -144,19 +163,17 @@ export function blockBetween(
   tabSize: number,
   toEol = false,
 ): TypedRange {
-  const sa = cellSpan(lines, a, tabSize);
-  const sb = cellSpan(lines, b, tabSize);
+  const { left, right } = blockCells(lines, a, b, tabSize);
   return blockOfCells(
     lines,
     linesSelected({ anchor: a, head: b }),
-    Math.min(sa.start, sb.start),
-    Math.max(sa.end, sb.end),
+    left,
+    right,
     tabSize,
     toEol,
   );
 }
 
-/** The block of the cells `left`..`right` (exclusive) on the lines of `span`. */
 export function blockOfCells(
   lines: Lines,
   span: LineSpan,
@@ -181,7 +198,6 @@ export function blockOfCells(
   return { type: "block", lines: span, ranges, toEol };
 }
 
-/** The text a motion from `from` to `to` moves over, for an operator. */
 export function motionTarget(
   lines: Lines,
   from: Pos,
@@ -265,7 +281,7 @@ export function selectionStart(
     : start;
 }
 
-/** What the primary's visual selection covers; `undefined` outside visual mode. */
+/** `undefined` outside visual mode. */
 export function primarySelection(
   ctx: Pick<ChangeContext, "buffer" | "cursors" | "mode" | "option">,
 ): TypedRange | undefined {
@@ -275,6 +291,9 @@ export function primarySelection(
 }
 
 function overlap(a: OperatorTarget, b: OperatorTarget): boolean {
+  // A range that ends at a line's start reaches that line here (not in
+  // `linesOf`): it has the line break before it, which deleting the lines
+  // from there may take too.
   const [lineA, lineB] = [a, b].map((one) =>
     one.type === "char"
       ? { start: one.range.startLineNumber, end: one.range.endLineNumber }
@@ -284,6 +303,7 @@ function overlap(a: OperatorTarget, b: OperatorTarget): boolean {
     return rangesOverlap(a.range, b.range);
   }
   if (a.type === "block" && b.type === "block") {
+    if (!sharesLine(a.lines, b.lines)) return false;
     // Blocks overlap where, on a line of both, their columns do: two side
     // by side on the same lines stay apart.
     return a.ranges.some((ra) =>
@@ -295,10 +315,9 @@ function overlap(a: OperatorTarget, b: OperatorTarget): boolean {
       ),
     );
   }
-  return lineB.start <= lineA.end && lineA.start <= lineB.end;
+  return sharesLine(lineA, lineB);
 }
 
-/** The text of the lines `span`. */
 export function linesBetween(lines: Lines, span: LineSpan): string[] {
   const out: string[] = [];
   for (let l = span.start; l <= span.end; l++)
@@ -306,7 +325,7 @@ export function linesBetween(lines: Lines, span: LineSpan): string[] {
   return out;
 }
 
-/** The lines a target covers (a characterwise one ending at a line's start leaves that line out). */
+/** A characterwise one ending at a line's start leaves that line out. */
 export function linesOf(target: OperatorTarget): LineSpan {
   if (target.type !== "char") return target.lines;
   const start = rangeStart(target.range);
@@ -340,7 +359,6 @@ export function linesEdit(
   put: readonly string[],
 ): TextEdit {
   const last = lines.getLineCount();
-  /** The first line after the place. */
   const next = start + count;
   const endOf = (line: number) => lineEnd(lines, line).column;
   if (next <= last)
@@ -379,63 +397,77 @@ function editLines(
   });
 }
 
-/** The lines `put` in the place of the lines `span`; none removes them. */
+/** With none in `put` they are removed. */
 export const replaceLines = (
   ctx: LinesEditor,
   { start, end }: LineSpan,
   put: readonly string[],
 ): EditRef => editLines(ctx, { start, count: end - start + 1 }, put);
 
-/** The lines `put` before line `before`, one past the last to put them after it. */
+/** Those that touch go as one: no two edits meet at the text's end. */
+export function deleteLines(
+  ctx: LinesEditor,
+  spans: readonly LineSpan[],
+): void {
+  for (const span of mergeTouching(spans)) replaceLines(ctx, span, []);
+}
+
+/** `before` is one past the last line to put them after it. */
 export const insertLines = (
   ctx: LinesEditor,
   before: number,
   put: readonly string[],
 ): EditRef => editLines(ctx, { start: before, count: 0 }, put);
 
-/** Where a target's text begins (a block's: its first line's part). */
+export const rangesOf = (
+  t: Exclude<TypedRange, { type: "line" }>,
+): readonly Range[] => (t.type === "block" ? t.ranges : [t.range]);
+
 export function startOf(t: TypedRange): Pos {
-  if (t.type === "char") return rangeStart(t.range);
-  if (t.type === "block") return rangeStart(t.ranges[0]);
-  return { lineNumber: t.lines.start, column: 1 };
+  return t.type === "line"
+    ? { lineNumber: t.lines.start, column: 1 }
+    : rangeStart(rangesOf(t)[0]);
 }
 
-/** Where a target's text ends, exclusive (a block's: its last line's part; whole lines': the end of the last). */
+/** Exclusive; of whole lines it is the end of the last. */
 export function endOf(lines: Lines, t: TypedRange): Pos {
-  if (t.type === "char") return rangeEnd(t.range);
-  if (t.type === "block") return rangeEnd(t.ranges[t.ranges.length - 1]);
-  return lineEnd(lines, t.lines.end);
+  return t.type === "line"
+    ? lineEnd(lines, t.lines.end)
+    : rangeEnd(rangesOf(t).at(-1)!);
 }
 
 /**
- * A block's parts on the lines that reach it, where `c` and `I` type. A
- * line that ends before its left edge, or at it, is left out: but not the
- * first, and not an empty one when the edge is the lines' own start.
+ * A block's parts on the lines that reach it, where `c` and `I` type: a
+ * line that ends before its left edge is left out, one that ends at it is
+ * not. The edge is where the part furthest along starts: the line of the
+ * block's corner has one there.
  */
 export function reachedBy(
-  block: Extract<TypedRange, { type: "block" }>,
+  lines: Lines,
+  { ranges }: Extract<TypedRange, { type: "block" }>,
+  tabSize: number,
 ): Range[] {
-  const fromStart = block.ranges[0].startColumn === 1;
-  return block.ranges.filter(
-    (r, i) => i === 0 || !isEmptyRange(r) || (fromStart && r.startColumn === 1),
+  const starts = ranges.map((r) =>
+    vcolOf(lines.getLineContent(r.startLineNumber), r.startColumn - 1, tabSize),
   );
+  const left = Math.max(...starts);
+  return ranges.filter((r, i) => !isEmptyRange(r) || starts[i] === left);
 }
 
-/** A target as one range: a block's from its first line's part to its last one's. */
+/** A block's is from its first line's part to its last one's. */
 export function asOneRange(lines: Lines, t: TypedRange): Range {
   return range(startOf(t), endOf(lines, t));
 }
 
-/** Whether the character at `at` is in the target. */
 export function targetHolds(t: TypedRange, at: Pos): boolean {
   if (t.type === "line") return spanHas(t.lines, at.lineNumber);
-  return (t.type === "char" ? [t.range] : t.ranges).some(
+  return rangesOf(t).some(
     (r) =>
       comparePos(rangeStart(r), at) <= 0 && comparePos(at, rangeEnd(r)) < 0,
   );
 }
 
-/** Two overlapping blocks as one: every line of either, on a line of both the columns of both. */
+/** Every line of either; on a line of both the columns of both. */
 function mergeBlocks(
   a: Extract<OperatorTarget, { type: "block" }>,
   b: Extract<OperatorTarget, { type: "block" }>,
@@ -480,54 +512,56 @@ function mergeBlocks(
 export function mergeTargets(
   targets: readonly OperatorTarget[],
 ): OperatorTarget[] {
-  const sorted = [...targets].sort(
-    (a, b) => comparePos(startOf(a), startOf(b)) || a.cursor - b.cursor,
-  );
+  const byStart = (a: OperatorTarget, b: OperatorTarget) =>
+    comparePos(startOf(a), startOf(b)) || a.cursor - b.cursor;
   const out: OperatorTarget[] = [];
-  for (const t of sorted) {
-    const last = out.at(-1);
-    if (!last || !overlap(last, t)) {
-      out.push(t);
-      continue;
+  let blocks = false;
+  for (const t of [...targets].sort(byStart)) {
+    blocks ||= t.type === "block";
+    let joined = t;
+    // Of text and lines the last reaches furthest; one block may be beside
+    // another and over a third, and be over more once it has joined one.
+    for (;;) {
+      const at = blocks
+        ? out.findIndex((one) => overlap(one, joined))
+        : out.length - 1;
+      if (at < 0 || !overlap(out[at], joined)) break;
+      joined = joinTargets(out[at], joined);
+      out.splice(at, 1);
     }
-    if (last.type === "block" && t.type === "block") {
-      out[out.length - 1] = mergeBlocks(last, t);
-      continue;
-    }
-    if (last.type === "char" && t.type === "char") {
-      const end =
-        comparePos(rangeEnd(t.range), rangeEnd(last.range)) > 0
-          ? rangeEnd(t.range)
-          : rangeEnd(last.range);
-      out[out.length - 1] = {
-        ...last,
-        range: {
-          ...last.range,
-          endLineNumber: end.lineNumber,
-          endColumn: end.column,
-        },
-      };
-    } else {
-      const [a, b] = [linesOf(last), linesOf(t)];
-      const { cursor, start, motion } = last;
-      out[out.length - 1] = {
-        ...(last.type === "line" ? last : { cursor, start, motion }),
-        type: "line",
-        lines: {
-          start: Math.min(a.start, b.start),
-          end: Math.max(a.end, b.end),
-        },
-      };
-    }
+    out.push(joined);
   }
-  return out;
+  return blocks ? out.sort(byStart) : out;
 }
 
-/**
- * The text of a target as a register keeps it: its lines (`RegisterValue`'s
- * form). A characterwise one is split at its line ends; a linewise one is its
- * lines; a block is each line's range.
- */
+/** The cursor and motion are those of `a`, which starts first. */
+function joinTargets(a: OperatorTarget, b: OperatorTarget): OperatorTarget {
+  if (a.type === "block" && b.type === "block") return mergeBlocks(a, b);
+  if (a.type === "char" && b.type === "char") {
+    const ends = [rangeEnd(a.range), rangeEnd(b.range)];
+    const end = comparePos(ends[1], ends[0]) > 0 ? ends[1] : ends[0];
+    return {
+      ...a,
+      range: {
+        ...a.range,
+        endLineNumber: end.lineNumber,
+        endColumn: end.column,
+      },
+    };
+  }
+  const [linesA, linesB] = [linesOf(a), linesOf(b)];
+  const { cursor, start, motion } = a;
+  return {
+    ...(a.type === "line" ? a : { cursor, start, motion }),
+    type: "line",
+    lines: {
+      start: Math.min(linesA.start, linesB.start),
+      end: Math.max(linesA.end, linesB.end),
+    },
+  };
+}
+
+/** In `RegisterValue`'s form. */
 export function targetText(
   lines: Lines & Pick<TextBuffer, "getValueInRange">,
   target: TypedRange,
@@ -539,7 +573,6 @@ export function targetText(
   return linesBetween(lines, target.lines);
 }
 
-/** What a register keeps of the targets: one value each. */
 export function targetsValue(
   lines: Parameters<typeof targetText>[0],
   targets: readonly TypedRange[],
@@ -550,8 +583,7 @@ export function targetsValue(
   };
 }
 
-/** Every line from `start`'s to `end`'s. */
-function wholeLinesOf(start: Pos, end: Pos): TypedRange {
+export function wholeLinesOf(start: Pos, end: Pos): TypedRange {
   return {
     type: "line",
     lines: { start: start.lineNumber, end: end.lineNumber },
@@ -559,13 +591,36 @@ function wholeLinesOf(start: Pos, end: Pos): TypedRange {
 }
 
 /**
- * What a target selects on each of its lines: a range within each. An empty
- * target at a line's start is the line (`gU0` there), as Vim takes it on
- * every line but the buffer's first. There it does nothing in Vim, whose
- * reason (it looks for the line above) is none of the person's: here the
- * first line is as any other.
+ * Ranges within a line, those that share text made one (merged targets still
+ * can: an empty one is a line, and another may be in it).
  */
 export function targetSpans(
+  ctx: Pick<ChangeContext, "buffer">,
+  targets: readonly OperatorTarget[],
+): readonly Range[] {
+  const out: Range[] = [];
+  const spans = targets
+    .flatMap((target) => spansOf(ctx, target))
+    .sort((a, b) => comparePos(rangeStart(a), rangeStart(b)));
+  for (const span of spans) {
+    const last = out.at(-1);
+    if (last !== undefined && rangesOverlap(last, span))
+      out[out.length - 1] = {
+        ...last,
+        endColumn: Math.max(last.endColumn, span.endColumn),
+      };
+    else out.push(span);
+  }
+  return out;
+}
+
+/**
+ * An empty target at a line's start is the line (`gU0` there), as Vim takes it
+ * on every line but the buffer's first. There it does nothing in Vim, whose
+ * reason (it looks for the line above) is none of the person's: here the first
+ * line is as any other.
+ */
+function spansOf(
   ctx: Pick<ChangeContext, "buffer">,
   target: OperatorTarget,
 ): readonly Range[] {

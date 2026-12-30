@@ -88,9 +88,9 @@ verb evaluate
     did: nothing
     log: cli evaluate refused: マスターがブラウザを引き継いで使っている。
   full + a secret filled in:
-    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
     did: operated
-    log: cli evaluate on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    log: cli evaluate on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
 verb press-key
   no grant:
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -551,9 +551,9 @@ cdp Runtime.evaluate
     did: nothing
     log: nothing
   full + a secret filled in:
-    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
     did: nothing
-    log: cdp Runtime.evaluate on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    log: cdp Runtime.evaluate on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
 cdp Runtime.evaluate <fails>
   no grant:
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -572,9 +572,9 @@ cdp Runtime.evaluate <fails>
     did: nothing
     log: nothing
   full + a secret filled in:
-    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
     did: nothing
-    log: cdp Runtime.evaluate on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    log: cdp Runtime.evaluate on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
 cdp Runtime.evaluate <Electron's world>
   no grant:
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -593,9 +593,9 @@ cdp Runtime.evaluate <Electron's world>
     did: nothing
     log: nothing
   full + a secret filled in:
-    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
     did: nothing
-    log: cdp Runtime.evaluate on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    log: cdp Runtime.evaluate on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
 cdp Page.captureScreenshot
   no grant:
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -614,9 +614,9 @@ cdp Page.captureScreenshot
     did: nothing
     log: nothing
   full + a secret filled in:
-    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
     did: nothing
-    log: cdp Page.captureScreenshot on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    log: cdp Page.captureScreenshot on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
 cdp Page.printToPDF
   no grant:
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -635,9 +635,9 @@ cdp Page.printToPDF
     did: nothing
     log: nothing
   full + a secret filled in:
-    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
     did: nothing
-    log: cdp Page.printToPDF on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    log: cdp Page.printToPDF on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
 cdp Accessibility.getFullAXTree
   no grant:
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -656,9 +656,9 @@ cdp Accessibility.getFullAXTree
     did: nothing
     log: nothing
   full + a secret filled in:
-    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
     did: nothing
-    log: cdp Accessibility.getFullAXTree on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    log: cdp Accessibility.getFullAXTree on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
 cdp DOM.getDocument
   no grant:
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -677,9 +677,9 @@ cdp DOM.getDocument
     did: nothing
     log: nothing
   full + a secret filled in:
-    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
     did: nothing
-    log: cdp DOM.getDocument on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    log: cdp DOM.getDocument on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
 cdp Page.navigate <web>
   no grant:
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -698,9 +698,9 @@ cdp Page.navigate <web>
     did: nothing
     log: nothing
   full + a secret filled in:
-    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
     did: nothing
-    log: cdp Page.navigate on the tab (https://app.example.com/b) refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    log: cdp Page.navigate on the tab (https://app.example.com/b) refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
 cdp Page.navigate <file>
   no grant:
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -719,9 +719,9 @@ cdp Page.navigate <file>
     did: nothing
     log: nothing
   full + a secret filled in:
-    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
     did: nothing
-    log: cdp Page.navigate on the tab (file:///etc/hosts) refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    log: cdp Page.navigate on the tab (file:///etc/hosts) refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
 cdp Network.loadNetworkResource <file>
   no grant:
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -740,9 +740,9 @@ cdp Network.loadNetworkResource <file>
     did: nothing
     log: nothing
   full + a secret filled in:
-    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
     did: nothing
-    log: cdp Network.loadNetworkResource on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    log: cdp Network.loadNetworkResource on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
 cdp Input.insertText
   no grant:
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -761,9 +761,9 @@ cdp Input.insertText
     did: nothing
     log: nothing
   full + a secret filled in:
-    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
     did: nothing
-    log: cdp Input.insertText on the tab [18] refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    log: cdp Input.insertText on the tab [18] refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
 cdp DOM.setFileInputFiles <no list>
   no grant:
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -782,9 +782,9 @@ cdp DOM.setFileInputFiles <no list>
     did: nothing
     log: nothing
   full + a secret filled in:
-    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
     did: nothing
-    log: cdp DOM.setFileInputFiles on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    log: cdp DOM.setFileInputFiles on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
 cdp Page.crash
   no grant:
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -803,9 +803,9 @@ cdp Page.crash
     did: nothing
     log: nothing
   full + a secret filled in:
-    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
     did: nothing
-    log: cdp Page.crash on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    log: cdp Page.crash on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
 cdp Page.bringToFront
   no grant:
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -824,9 +824,9 @@ cdp Page.bringToFront
     did: nothing
     log: nothing
   full + a secret filled in:
-    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
     did: nothing
-    log: cdp Page.bringToFront on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    log: cdp Page.bringToFront on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
 cdp Security.setIgnoreCertificateErrors
   no grant:
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
@@ -845,9 +845,9 @@ cdp Security.setIgnoreCertificateErrors
     did: nothing
     log: nothing
   full + a secret filled in:
-    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    refuses: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
     did: nothing
-    log: cdp Security.setIgnoreCertificateErrors on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えません。
+    log: cdp Security.setIgnoreCertificateErrors on the tab refused: このタブにはシークレットを入力したため、このページが変わるまで drag、evaluate と CDP の直接の命令は使えない。
 cdp Target.createTarget <web>
   no grant:
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。

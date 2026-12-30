@@ -1,34 +1,15 @@
 /**
- * The registries (`docs/editor.md` "The registries"): every command kind is
- * a table entry, and the keymap of every mode is built from the entries.
+ * The registries (`docs/editor.md` "The registries").
  *
- * **A feature is a file.** A file under `motions/`, `operators/`,
- * `textObjects/`, `actions/`, `insert/`, `ex/commands/` or `options/`
- * exports its entries, each made by one `define*` call:
- *
- * ```ts
- * export const wordForward = defineMotion({ id: "wordForward", keys: ["w"],
- *   type: "exclusive", run(ctx, cursor, count) { … } });
- * ```
- *
- * `builtins.ts` loads every such file (`import.meta.glob`), so adding a
- * feature edits no shared list. A loaded file must export at least one
- * entry, and nothing but entries, state (`defineState`) and functions.
- *
- * **The keymap** (`Registry.keymap`; `keymapTables.ts`, and with the
- * person's bindings `personBindings.ts`) has one table per mode: normal,
- * visual, operator-pending, the text objects after `i`/`a`, insert,
- * replace, for the platform the registry is made for: an entry's key may
- * name its platforms (`entryKeys.ts` `EntryKey`, read by `appliesOn` as a row of the
- * person's is), and one for another platform is left out. It is checked
- * when the registry is made, and any of these throws:
+ * **The keymap** has one table per mode (`bindings`). It is checked when the
+ * registry is made, and any of these throws:
  *
  * - a key that is not in the canonical form (`keys.ts`);
  * - two entries on one key in one table, unless both are bound only while
  *   one boolean option is on and off (`when`, `editor.tilde_operator`'s `~`);
- * - a key sequence that is a prefix of another in its table (no timeout is
- *   ever needed), except that an entry whose keys start with an operator's
- *   continues that operator (`ds` after `d`, `ys` after `y`);
+ * - a key sequence that is a prefix of another in its table, except that an
+ *   entry whose keys start with an operator's continues that operator (`ds`
+ *   after `d`, `ys` after `y`);
  * - a key the grammar owns (`parser.ts` `RESERVED`), or in insert mode a
  *   plain character (those are `<Char>`'s);
  * - two entries of one kind with one id, or an ex command or option name
@@ -62,7 +43,7 @@ import type {
   TextObjectContext,
   TypedRange,
 } from "./context";
-import { entryName, type EntryKey } from "./entryKeys";
+import { entryName, type EntryKey, type NamedEntryRef } from "./entryKeys";
 import type { CharCount, Keymap, ObjectKind } from "./parser";
 import type { Platform } from "../../model/keyNotation";
 import {
@@ -92,7 +73,6 @@ import {
 
 // ---- entries -------------------------------------------------------------------
 
-/** An entry bound only while a boolean option is on (or off). */
 export interface When {
   readonly option: OptionRef<boolean>;
   readonly is: boolean;
@@ -100,15 +80,13 @@ export interface When {
 
 interface Keyed {
   readonly id: string;
-  /** Key sequences in Vim notation, each in the canonical form: `"w"`, `"gg"`, `"<C-w>j"`. */
   readonly keys: readonly EntryKey[];
   readonly when?: When;
 }
 
 export interface MotionSpec extends Keyed {
-  /** How an operator treats the text moved over. */
   readonly type: MotionType;
-  /** Default: normal, visual and operator-pending. */
+  /** Default: `entryModes`'. */
   readonly modes?: readonly ("normal" | "visual" | "operator")[];
   /** Sets `''` and the jump list (`G`, `%`, `/`). */
   readonly jump?: boolean;
@@ -129,7 +107,6 @@ export interface MotionSpec extends Keyed {
    */
   readonly absolute?: boolean | ((count: number | undefined) => boolean);
   readonly chars?: CharCount;
-  /** It takes a command line (`/`, `?`). */
   readonly line?: CmdlineKind;
   /** It moved the cursors (never as an operator's target), the primary to `at`: what it shows there. */
   landed?(ctx: MotionContext, at: Pos): void;
@@ -168,47 +145,37 @@ export interface TextObjectSpec extends Keyed {
 }
 
 export interface OperatorSpec extends Keyed {
-  /** Default: normal and visual mode (in visual mode it acts on the selections at once). */
+  /** Default: `entryModes`' (in visual mode it acts on the selections at once). */
   readonly modes?: readonly ActionMode[];
   /** `.` repeats it. Default true. */
   readonly repeatable?: boolean;
-  /** It starts an insert: what is typed after it is text (`ActionSpec.inserts`). */
+  /** As `ActionSpec.inserts`. */
   readonly inserts?: boolean;
+  /** It puts its text in the register given: it fails with one that is read-only (`":x`). */
+  readonly stores?: boolean;
   /** Character arguments after the target (`ys{motion}{char}`). */
   readonly charsAfterTarget?: CharCount;
-  /** Once, with one target per cursor, overlapping ones merged; none where the target failed. */
   run(ctx: ChangeContext, targets: readonly OperatorTarget[]): void;
 }
 
-/** The modes an action is bound in. */
 export const ACTION_MODES = ["normal", "visual"] as const;
 
 export type ActionMode = (typeof ACTION_MODES)[number];
 
-/** Whether actions are bound in `mode`, a mode or its keys' table. */
 export const takesActions = (mode: string): mode is ActionMode =>
   isOneOf(ACTION_MODES, mode);
 
-/** An entry the command line has by its name. */
 interface NamedSpec extends Keyed {
-  /**
-   * What it does, one line, as DevHub's commands' titles say it
-   * (`折り畳みを開く`): its entry on the command line, `action:<id>` or
-   * `alias:<id>` (`docs/editor.md` "Actions on the command line").
-   */
+  /** What it does, one line, as DevHub's commands' titles say it (`折り畳みを開く`). */
   readonly title: string;
-  /** The same in English (`Open Fold`): shown under it and matched as it is. */
+  /** The same in English (`Open Fold`): `Candidate.english`. */
   readonly english: string;
-  /** Default: normal mode. */
+  /** Default: `entryModes`'. */
   readonly modes?: readonly ActionMode[];
 }
 
 export interface ActionSpec extends NamedSpec {
-  /**
-   * `.` repeats it. Default false. Only in normal mode: a visual-mode change
-   * that `.` repeats is an operator bound in visual mode (`.` gives it the
-   * same amount of text), and an action that is both throws.
-   */
+  /** `.` repeats it. Default false. */
   readonly repeatable?: boolean;
   /**
    * It is apart from the text: it acts on the windows, the tabs, the
@@ -220,26 +187,25 @@ export interface ActionSpec extends NamedSpec {
   /** It starts an insert: what is typed after it is text until `<Esc>` (`unread.ts`). */
   readonly inserts?: boolean;
   readonly chars?: CharCount;
-  /** It takes a command line (`:`). */
   readonly line?: CmdlineKind;
   /** `count` is at least 1; `ctx.count` says whether one was typed. */
   run(ctx: ChangeContext, count: number): void;
 }
 
 export interface InsertActionSpec extends Keyed {
-  /**
-   * Default: insert and replace mode. `completion` is insert mode while
-   * the completion menu shows, looked up before `insert`.
-   */
+  /** Default: `entryModes`'. */
   readonly modes?: readonly ("insert" | "replace" | "completion")[];
   readonly chars?: CharCount;
   run(ctx: InsertContext): void;
 }
 
 export interface AliasSpec extends NamedSpec {
-  /** The keys it stands for, as notation (`"dl"`); the count and register are kept. */
   readonly to: string;
 }
+
+/** Whether it is the command of a line that is only a range (`:12`): it has no name to type. */
+export const isBareRange = (entry: Pick<ExSpec, "name">): boolean =>
+  entry.name === "";
 
 export interface ExSpec extends ExNaming {
   /**
@@ -247,7 +213,6 @@ export interface ExSpec extends ExNaming {
    * as 1, as Vim's ranges are.
    */
   readonly zero?: boolean;
-  /** It takes `!`. */
   /** `"argument"`: a `!` right after its name is no bang, it begins the argument (`:s!a!b!`). */
   readonly bang?: boolean | "argument";
   /**
@@ -261,7 +226,7 @@ export interface ExSpec extends ExNaming {
    * `|` ends it and starts another command (otherwise `|` is part of its
    * argument; `\|` is a `|` in it either way). A command with no argument
    * (`args: "none"`) always ends at `|`. `"afterPattern"`: a `|` between
-   * the delimiters of its pattern is the pattern's (`:sort /a|b/ | w`).
+   * the delimiters of its pattern is the pattern's (`:sort /a|b/ | w`, `:s/a|b/c/ | w`).
    */
   readonly bar?: boolean | "afterPattern";
   /**
@@ -275,8 +240,8 @@ export interface ExSpec extends ExNaming {
    */
   readonly text?: boolean;
   /**
-   * A register name may follow the name (`:d x`, `:y a`, `:pu +`): a
-   * character that is no digit (`ExCommand.register`).
+   * A register name may follow the name (`:d x`, `:y a`, `:pu +`):
+   * `ExCommand.register`.
    */
   readonly register?: boolean;
   /**
@@ -292,15 +257,8 @@ export interface ExSpec extends ExNaming {
   run(ctx: ExContext, command: ExCommand): void;
 }
 
-/**
- * An option is one of the Editor's settings (`model/editorSettings.ts`):
- * `defineOption` takes its key, and the entry carries the declaration's
- * key (as `name`), schema, default and scopes. What is the Editor's own
- * stays here.
- */
 export interface OptionSpec<K extends EditorSettingKey>
   extends OptionParts<EditorSettingValue<K>> {
-  /** The setting it is: `editor.tab_width`. */
   readonly setting: K;
 }
 
@@ -329,11 +287,9 @@ export type ActionEntry = ActionSpec & { readonly kind: "action" };
 export type InsertActionEntry = InsertActionSpec & { readonly kind: "insert" };
 export type AliasEntry = AliasSpec & { readonly kind: "alias" };
 export type ExEntry = ExSpec & { readonly kind: "ex" };
-/** The setting's declaration, and the Editor's own parts of it. */
 export type OptionEntry<T extends SettingValue = SettingValue> =
   SettingDeclaration & OptionParts<T> & OptionRef<T> & { readonly default: T };
 export type HookEntry = HookSpec & { readonly kind: "hook" };
-/** An option entry of any of the three types. */
 export type AnyOptionEntry =
   | OptionEntry<boolean>
   | OptionEntry<number>
@@ -350,10 +306,8 @@ export type Entry =
   | AnyOptionEntry
   | HookEntry;
 
-/** An entry no key is bound to: a command of the command line, an option, a hook. */
 export type KeylessEntry = ExEntry | AnyOptionEntry | HookEntry;
 
-/** What an entry is found by among those of its kind. */
 function keyOf(entry: Entry): string {
   switch (entry.kind) {
     case "ex":
@@ -378,14 +332,11 @@ export function defineAction(spec: ActionSpec): ActionEntry {
   return { ...spec, kind: "action" };
 }
 
-/** What an operation of normal mode says in another. */
 export const NORMAL_ONLY = "ノーマルモードで使う操作です";
 
 /**
- * Why `action` cannot run from a command line opened in `mode`, or
- * `undefined` when it can: it runs as its key would in that mode, so one
- * bound only in another mode is refused (and its entry on the line is
- * disabled), saying which.
+ * Why `action` cannot run from a command line opened in `mode`, or `undefined`
+ * when it can.
  */
 export function actionRefusal(
   action: ActionEntry | AliasEntry,
@@ -421,7 +372,6 @@ export function defineExAs(
     ...(abbreviation === undefined ? {} : { abbreviation }),
   };
 }
-/** The option of a setting: the values it takes are the setting's own. */
 export function defineOption<K extends EditorSettingKey>(
   spec: OptionSpec<K>,
 ): OptionEntry<EditorSettingValue<K>> {
@@ -442,7 +392,6 @@ export function defineHook<E extends HookEvent["type"]>(
 ): HookEntry {
   return { ...(spec as unknown as HookSpec), kind: "hook" };
 }
-/** State a feature keeps between commands (`CommandContext.get` / `set`). */
 export function defineState<T>(spec: Omit<StateRef<T>, "kind">): StateRef<T> {
   return { ...spec, kind: "state" };
 }
@@ -459,7 +408,6 @@ const KINDS: Readonly<Record<Entry["kind"], true>> = {
   hook: true,
 };
 
-/** Whether a value is an entry (`define*`'s result). */
 export function isEntry(value: unknown): value is Entry {
   return (
     isRecord(value) &&
@@ -469,14 +417,12 @@ export function isEntry(value: unknown): value is Entry {
 
 export class Registry {
   readonly entries: readonly Entry[];
-  /** The platform its keymap is for: an entry's key for others is left out. */
   readonly platform: Platform;
   readonly keymap: Keymap;
   private readonly byKind = new Map<string, Map<string, Entry>>();
   private readonly exNames: ExEntry[] = [];
   private readonly optionNames = new Map<string, AnyOptionEntry>();
   private readonly hookList: HookEntry[] = [];
-  /** The keymap's tables, DevHub's defaults (`withBindings` starts from them). */
   private readonly defaultTables: Tables;
 
   constructor(entries: readonly Entry[], platform: Platform) {
@@ -520,7 +466,6 @@ export class Registry {
     );
   }
 
-  /** Every entry of a kind, by its id. */
   private of<K extends Entry["kind"]>(
     kind: K,
   ): ReadonlyMap<string, Extract<Entry, { kind: K }>> {
@@ -555,50 +500,34 @@ export class Registry {
     return this.get("insert", id);
   }
 
-  /** The option of a setting's key (`editor.tab_width`), or `undefined`: there are no short names. */
   option(name: string): AnyOptionEntry | undefined {
     return this.optionNames.get(name);
   }
 
-  /** Every option, in the order the settings are declared, whichever file defines it. */
   options(): readonly AnyOptionEntry[] {
     return EDITOR_SETTINGS.flatMap(({ key }) => this.option(key) ?? []);
   }
 
-  /**
-   * The ex command a typed name means: the entry whose name it is, or which
-   * it abbreviates (at least the entry's `abbreviation`, and a prefix of its name).
-   */
   ex(typed: string): ExEntry | undefined {
     return this.exMatches(typed)[0];
   }
 
-  /** Every ex command a typed name may mean (`namedBy`): two or more, and it is ambiguous (E464). */
   exMatches(typed: string): readonly ExEntry[] {
     return namedBy(this.exNames, typed);
   }
 
-  /** Every action (the command line names each, `action:<id>`). */
   actions(): readonly ActionEntry[] {
     return [...this.of("action").values()];
   }
 
-  /** Every alias (the command line names each, `alias:<id>`). */
   aliases(): readonly AliasEntry[] {
     return [...this.of("alias").values()];
   }
 
-  /** The alias of `id`, or `undefined` (a line naming one that is not). */
-  findAlias(id: string): AliasEntry | undefined {
-    return this.of("alias").get(id);
+  findNamed({ kind, id }: NamedEntryRef): ActionEntry | AliasEntry | undefined {
+    return this.of(kind).get(id);
   }
 
-  /** The action of `id`, or `undefined` (a line naming one that is not). */
-  findAction(id: string): ActionEntry | undefined {
-    return this.of("action").get(id);
-  }
-
-  /** Every ex command (completion, `:help`-like lists). */
   exCommands(): readonly ExEntry[] {
     return this.exNames;
   }
@@ -613,7 +542,6 @@ export class Registry {
     table: string;
     keys: readonly Key[];
     sources: readonly string[];
-    /** Each source's `when`, in the order of `sources`. */
     whens: readonly (When | undefined)[];
   }[] {
     return namedTables(this.defaultTables).flatMap(({ name, table }) =>
@@ -630,16 +558,6 @@ export class Registry {
     return this.hookList.filter((h) => h.on === on);
   }
 
-  /**
-   * The keymap with the person's bindings in the Editor's modes
-   * (`docs/keybindings.md`): each replaces what is bound on the same keys
-   * in its mode, `""` removes it. A binding the keymap's rules refuse (an
-   * unknown entry, a mode it is not bound in, a key the grammar owns, a
-   * prefix of another binding or one of its prefixes) is left out, and
-   * said in `problems`, as is one whose keys main's layer takes first
-   * (`taken`), which never reaches the Editor. Lookups with `noremap`
-   * see DevHub's defaults alone.
-   */
   withBindings(
     person: readonly EditorBinding[],
     taken: readonly BoundKeys[],

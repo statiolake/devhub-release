@@ -1,4 +1,4 @@
-/** A closed fold as Vim takes it, one line: to `j` `k`, a doubled operator's count, and every linewise target. */
+/** A closed fold as one line (`docs/editor.md` "The view: Monaco", Folding). */
 
 import { lineEnd, type Lines } from "./buffer";
 import type { MotionContext } from "./context";
@@ -27,8 +27,7 @@ export function shownAsOne(
 
 /**
  * The line `lines` below `from` (negative: above), as far as there are;
- * `undefined` when already on the edge line (Vim's `cursor_down`). A closed
- * fold is one line, its first.
+ * `undefined` when already on the edge line (Vim's `cursor_down`).
  */
 export function lineStep(
   ctx: Pick<MotionContext, "view" | "buffer">,

@@ -1,17 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The bar DevHub draws, as a person meets it.
- *
- * Three things it owes, and each of them is a way it could be wrong without
- * looking wrong: the name it letters has to be the name main gave the window
- * and not one the page worked out for itself; its one control has to reach the
- * same `toggle_sidebar` the chord reaches, rather than a second path to the
- * same idea; and that control has to report which way the Sidebar currently
- * is, because a toggle that does not is a button you have to press to find out
- * what it does.
- */
-
 import { bareSnapshot } from "../../snapshot.fixture";
 import { nameWithKeys } from "../../../model/keybindings";
 import "@testing-library/jest-dom/vitest";
@@ -29,7 +17,7 @@ import { standing } from "../../../ipc/standing";
 import { fakeOf } from "../../../model/fake.testKit";
 import { anAppearance } from "../../../ipc/appShell.testKit";
 
-/** The bindings in effect as main says them: one rebound from the default. */
+/** As main says them: one rebound from the default. */
 const KEYS = {
   toggle_sidebar: ["⌘Q S"],
   navigate_back: ["⌘Q ,"],
@@ -77,8 +65,6 @@ function mount(
     },
   );
 
-  // The bridge is what a page has, so the fake is installed the way the
-  // preload installs the real one.
   window.devhub = client;
   render(
     <ShellPageProvider>
@@ -103,7 +89,7 @@ function mount(
   };
 }
 
-/** Main's answers in, and the Model's frame that commits them drawn. */
+/** Main's answers in, and the Model's frame that commits them. */
 async function answered(): Promise<void> {
   await act(async () => undefined);
   await modelCommitted();
@@ -140,9 +126,6 @@ describe("the title bar DevHub draws", () => {
 
   it("letters the name main gave the window, and follows it", async () => {
     const bar = mount(false);
-    // The name main composed, read over the wire. Nothing here builds one: a
-    // second composition is a bar that can disagree with Mission Control about
-    // what this window is.
     await answered();
     expect(name()).toHaveTextContent("index.ts — devhub — DevHub");
 
@@ -151,9 +134,6 @@ describe("the title bar DevHub draws", () => {
   });
 
   it("never takes the pointer for a tooltip, so a cut name is still the drag handle", async () => {
-    // The whole name is the window's own title (the window menu, Mission
-    // Control); a tooltip here would need the pointer, and the band under it
-    // would stop moving the window.
     const bar = mount(false);
     await answered();
     await bar.rename("Running: pnpm exec vitest run — devhub — DevHub");
@@ -165,8 +145,8 @@ describe("the title bar DevHub draws", () => {
   });
 
   it("says nothing at all before the first answer", async () => {
-    // Not a placeholder. A bar that says "DevHub" and then says something else
-    // reads as a window that changed, and it did not.
+    // Not a placeholder: a bar that says "DevHub" and then something else reads
+    // as a window that changed.
     mount(false);
     expect(name()).toHaveTextContent("");
     await answered();
@@ -249,7 +229,6 @@ describe("the title bar DevHub draws", () => {
     act(() => {
       keepAwake().click();
     });
-    // The command, which reads the state it flips.
     expect(off.runCommandLine.mock.calls).toEqual([["toggle_keep_awake"]]);
     cleanup();
 
@@ -285,14 +264,9 @@ describe("the title bar DevHub draws", () => {
     );
   });
 
-  /**
-   * The history's popover points at the bell, read where the document draws
-   * it when the history opens (`bellAnchor`): wherever the bar has put it by
-   * then, and nothing while there is no bell to point at.
-   */
   it("says where the bell is, for the history's popover to point at", async () => {
-    // jsdom lays nothing out, so the bell's box is given here: where the bar
-    // put it, and then where it is after the window narrowed.
+    // jsdom lays nothing out: where the bar put the bell, and then where it is
+    // after the window narrowed.
     let box = { left: 900, top: 6, width: 28, height: 26 };
     const measured = vi
       .spyOn(HTMLButtonElement.prototype, "getBoundingClientRect")
@@ -316,10 +290,9 @@ describe("the title bar DevHub draws", () => {
       expect(bellAnchor()).toEqual({
         anchor: { x: 700, y: 6, width: 28, height: 26 },
       });
-      // A bar not drawn has a bell with no box: there is none to point at.
+      // A bar not drawn.
       box = { left: 0, top: 0, width: 0, height: 0 };
       expect(bellAnchor()).toEqual({});
-      // And gone with the bar.
       box = { left: 700, top: 6, width: 28, height: 26 };
       cleanup();
       expect(bellAnchor()).toEqual({});

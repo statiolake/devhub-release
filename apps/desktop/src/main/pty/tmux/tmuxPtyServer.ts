@@ -1,23 +1,23 @@
 /**
- * The PTY server's commands (`../ptyServer.ts`) on tmux: each PTY is one
- * window of the machine's `devhub-pty` session, driven through the
- * machine's runtime (`terminal/tmux.ts`), whose
- * exact-record rules — the window's id and owner read in the same permit as
- * the write, the server's marker — every operation here keeps.
- *
- * With the runtime, the only code that knows a PTY is a tmux window
- * (`boundary.test.ts` holds the line).
+ * The PTY server's commands on tmux, driven through the machine's runtime
+ * (`terminal/tmux.ts`). With the runtime, the only code that knows a PTY is a
+ * tmux window (`boundary.test.ts` holds the line).
  */
 
 import type { GridSize } from "../../../model/geometry.js";
 import { jsonIn } from "../../../model/jsonValue.js";
-import type { PtyId } from "../../../model/ptyId.js";
+import type { PtyId } from "../../../model/ids.js";
 import { isRecord } from "../../../model/record.js";
 import type { MachineId } from "../../../model/machineId.js";
 import { posix } from "node:path";
-import { readLayout } from "../../../model/layoutRead.js";
+import { pagesOfKind } from "../../../model/workspacePages.js";
+import {
+	pagesFromRecord,
+	pagesToRecord,
+	workspacePagesRecord,
+} from "../../../model/workspacePagesRecord.js";
 import { CancellationToken } from "../../terminal/ports.js";
-import type { PtyWindow, PtyWindowSpec } from "../../terminal/ptyWindows.js";
+import type { PtyWindow } from "../../terminal/ptyWindows.js";
 import type { TmuxTerminalRuntime } from "../../terminal/tmux.js";
 import {
 	type AdoptedTab,
@@ -28,25 +28,22 @@ import {
 	type PtySnapshot,
 	type PtySpec,
 	type PtyText,
-	isTerminal,
 } from "../ptyServer.js";
 import { sendsFor } from "./input.js";
 import { paneSnapshot } from "./restore.js";
-import { programRunning } from "../../terminal/paneActivity.js";
+import { withFront } from "../../terminal/paneActivity.js";
 import type { TextRange, PaneSignal } from "../../../model/paneCommands.js";
 import type { TerminalSurfacesOptions } from "../../terminal/surfaces.js";
 
-/** Each machine's PTY server, over that machine's runtime. */
 export function tmuxPtyServers(
 	runtimeFor: TerminalSurfacesOptions["runtimeFor"],
 ): (machine: MachineId) => Promise<PtyServer> {
 	return async (machine) => new TmuxPtyServer(await runtimeFor(machine));
 }
 
-/** A PTY window as the port says a PTY. */
 function ptyInfoOf({
 	pane: _pane,
-	owner: _owner,
+	devhub: _devhub,
 	jobs: _jobs,
 	from,
 	shell,
@@ -63,14 +60,14 @@ export class TmuxPtyServer implements PtyServer {
 	constructor(private readonly runtime: TmuxTerminalRuntime) {}
 
 	async spawn(spec: PtySpec, cancel = new CancellationToken()): Promise<void> {
-		await this.runtime.ptySpawn(windowSpec(spec), cancel);
+		await this.runtime.ptySpawn(spec, cancel);
 	}
 
 	async respawn(
 		spec: PtySpec,
 		cancel = new CancellationToken(),
 	): Promise<void> {
-		await this.runtime.ptyRespawn(windowSpec(spec), cancel);
+		await this.runtime.ptyRespawn(spec, cancel);
 	}
 
 	async list(
@@ -79,15 +76,7 @@ export class TmuxPtyServer implements PtyServer {
 	): Promise<readonly PtyInfo[]> {
 		return (await this.runtime.ptyList(cancel, front)).map((window) => {
 			const pty = ptyInfoOf(window);
-			if (!front || !isTerminal(pty)) return pty;
-			const { jobs } = window;
-			return {
-				...pty,
-				front: {
-					...(jobs === undefined ? {} : { argv: jobs.argv }),
-					...programRunning(pty, jobs),
-				},
-			};
+			return front ? withFront(pty, window.jobs) : pty;
 		});
 	}
 
@@ -146,9 +135,15 @@ export class TmuxPtyServer implements PtyServer {
 	}
 }
 
-function windowSpec({ owner, ...spec }: PtySpec): PtyWindowSpec {
-	return { ...spec, kind: owner.kind };
-}
+/** `adoptedOf` reads it. */
+export const adoptedText = ({ tab, pages, ...place }: AdoptedTab): string =>
+	JSON.stringify({
+		...place,
+		...pagesToRecord({
+			pages: Object.fromEntries(pages.map((one) => [one.id, one])),
+			layout: { tabs: [tab], activeId: tab.id },
+		}),
+	});
 
 /**
  * The tab a terminal pane was in before it moved (`olderSessions.ts`), as
@@ -161,31 +156,29 @@ export function adoptedOf(from: string | undefined): {
 	if (from === undefined) return {};
 	const value = jsonIn(from);
 	if (!isRecord(value)) return {};
-	const tab = value as Record<string, unknown>;
-	const { group, order, active } = tab;
+	const { group, order, active } = value;
 	if (
 		typeof group !== "string" ||
 		typeof order !== "number" ||
 		typeof active !== "boolean"
 	)
 		return {};
-	const read = readLayout({
-		tabs: [
-			{ root: tab["root"], focused: tab["focused"], zoomed: tab["zoomed"] },
-		],
-		active: 0,
-	});
-	const laid = read?.tabs[0];
-	if (laid === undefined) return {};
-	const { root, focused, zoomed } = laid;
-	return {
-		adopted: {
-			group,
-			order,
-			active,
-			focused,
-			...(zoomed === undefined ? {} : { zoomed }),
-			root,
-		},
-	};
+	let read;
+	try {
+		read = pagesFromRecord(workspacePagesRecord("the tab it was in", value));
+	} catch {
+		return {};
+	}
+	const tab = read.layout?.tabs[0];
+	return tab === undefined
+		? {}
+		: {
+				adopted: {
+					group,
+					order,
+					active,
+					tab,
+					pages: pagesOfKind(read, "terminal"),
+				},
+			};
 }

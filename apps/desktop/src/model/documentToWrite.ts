@@ -52,7 +52,7 @@ export function documentToWrite({
 }: {
   /** What the file says, literally. */
   readonly written: Readonly<Record<string, unknown>>;
-  /** Its lists that are `[[blocks]]` (`blockLists`), and so have no key of their own. */
+  /** Made by `blockLists`. */
   readonly blocks: ReadonlySet<unknown>;
   /** What it means, each key that has a value stated. */
   readonly meant: Readonly<TomlTable>;
@@ -61,13 +61,11 @@ export function documentToWrite({
   /** What a document means, stated the same way; undefined: it does not read. */
   readonly reads: (document: TomlTable) => TomlTable | undefined;
 }): TomlTable {
-  /** What may be left out: of what is changed, and of what is not. */
   const changed: Absent[] = [];
   const unchanged: Absent[] = [];
   /** Lists of the file whose value is now stated as one string. */
   const lists: TomlPath[] = [];
 
-  /** The value at `path`, which the file has. */
   const kept = (
     is: unknown,
     was: unknown,
@@ -85,7 +83,9 @@ export function documentToWrite({
     return want;
   };
 
-  /** `want`, at `path`, which the file does not have: all of it, and what of it may be left out. */
+  const meaningOf = (was: unknown, key: string): unknown =>
+    isTable(was) ? was[key] : undefined;
+
   const added = (
     was: unknown,
     want: TomlValue,
@@ -95,14 +95,14 @@ export function documentToWrite({
     if (valuesEqual(was, want)) unchanged.push({ path, from });
     else if (isTable(want) && Object.keys(want).length > 0)
       for (const [key, value] of Object.entries(want))
-        added(isTable(was) ? was[key] : undefined, value, [...path, key], from);
+        added(meaningOf(was, key), value, [...path, key], from);
     else if (isTableList(want))
       want.forEach((entry, index) => newEntry(entry, [...path, index]));
     else changed.push({ path, from });
     return want;
   };
 
-  /** An entry a list is to have, which the file does not: it is there, whatever of it is left out. */
+  /** It is there, whatever of it is left out. */
   const newEntry = (entry: TomlTable, path: TomlPath): TomlTable => {
     for (const [key, value] of Object.entries(entry))
       added(undefined, value, [...path, key], path.length + 1);
@@ -117,7 +117,7 @@ export function documentToWrite({
   ): TomlTable => {
     const out: TomlTable = {};
     for (const key of new Set([...Object.keys(is), ...Object.keys(want)])) {
-      const meaning = isTable(was) ? was[key] : undefined;
+      const meaning = meaningOf(was, key);
       const value = Object.hasOwn(is, key)
         ? kept(is[key], meaning, want[key], [...path, key])
         : added(meaning, want[key], [...path, key], path.length + 1);
@@ -161,7 +161,6 @@ export function documentToWrite({
     if (meansTheSame(rest)) document = rest;
   }
 
-  /** Leave out as many of `absent` as leave the document meaning what it means. */
   const leaveOut = (absent: readonly Absent[]): void => {
     if (absent.length === 0) return;
     const rest = without(document, absent);
@@ -179,7 +178,6 @@ export function documentToWrite({
   return document;
 }
 
-/** `document` with the value at `path` as the one entry of a list. */
 function withList(document: TomlTable, path: TomlPath): TomlTable {
   const rest = structuredClone(document);
   const holder = holderIn(rest, path)!;
@@ -188,7 +186,7 @@ function withList(document: TomlTable, path: TomlPath): TomlTable {
   return rest;
 }
 
-/** `document` without the keys `absent`, and without each table of theirs left with nothing in it. */
+/** Each table of theirs left with nothing in it goes too. */
 function without(document: TomlTable, absent: readonly Absent[]): TomlTable {
   const rest = structuredClone(document);
   for (const { path, from } of absent) {

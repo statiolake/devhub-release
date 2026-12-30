@@ -1,12 +1,7 @@
 /**
- * A task's ended Agent's conversation: its
- * transcript, read from its CLI's stored session without starting the CLI
- * (`readEndedConversation`), drawn by the surface a live one is drawn by,
- * over the Orchestrator's pane. Where the composer would be, it says the
- * Agent has stopped and whether it can go on, and offers 「再開」 —
- * the task's resume (`resumeAgent`), the pill's own path — or, with nothing
- * to go on with, a new Agent in its Workspace while that is open. What cannot be
- * read without the CLI is said, never drawn as an empty conversation.
+ * A task's ended Agent's conversation, drawn by the surface a live one is drawn
+ * by, over the Orchestrator's pane. What cannot be read without the CLI is
+ * said, never drawn as an empty conversation.
  */
 
 import { AskButton } from "../components/AskButton";
@@ -38,12 +33,10 @@ import { Waiting } from "../components/shell/SurfaceState";
 /** No Workspace to resolve a bare `#12` against: the Agent has ended. */
 const NO_ISSUES = issuePlaceOf(undefined, []);
 
-/** Its reading, or that it has none to show, as main says. */
 type Read =
   | ReadingOf<Transcript>
   | Extract<EndedConversationWire, { readonly kind: "unreadable" }>;
 
-/** An ended agent's conversation being read. */
 export interface EndedOver {
   readonly agent: TaskAgentWire;
   /** What it is over, by name: the diagram, or a task's page. */
@@ -56,7 +49,6 @@ export function EndedConversation({
   onClose,
   onResumed,
 }: EndedOver & {
-  /** Back to it (Escape, the back button). */
   readonly onClose: () => void;
   /** Resumed: main shows the running Agent. */
   readonly onResumed: () => void;

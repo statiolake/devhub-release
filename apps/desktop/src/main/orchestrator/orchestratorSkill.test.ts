@@ -1,5 +1,4 @@
 import {
-	mkdtempSync,
 	readdirSync,
 	readFileSync,
 	rmSync,
@@ -7,12 +6,6 @@ import {
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
-import {
-	DECIDE_FIRST,
-	LEADERS_TALK_UNREAD,
-	ASKED_PR_OVER,
-	RECHECKED_WHEN,
-} from "../../model/ruleCards.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -36,14 +29,15 @@ import {
 	writeCharter,
 	writeOrchestratorSkill,
 } from "./orchestratorSkill.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const userData = "/Users/d/Library/Application Support/DevHub";
 const devhub = devhubSkillPaths(userData);
 const skill = orchestratorSkillPaths(userData);
-/** The fork's charter, naming the launcher `/devhub` names. */
+/** Naming the launcher `/devhub` names. */
 const ORCHESTRATOR_CHARTER = charterFor("fork", devhub.cli);
-/** The skill as a launch takes it, writing its charters into a scratch directory. */
-const charters = mkdtempSync(join(tmpdir(), "dh-orch-charters-"));
+/** Where a launch writes its charters. */
+const charters = makeTempDir("dh-orch-charters-");
 const launch = { ...skill, charterDirectory: charters };
 const charterOf = (text: string) => writeCharter(charters, text);
 
@@ -63,7 +57,7 @@ describe("the /devhub-orchestrator skill", () => {
 	});
 
 	it("is written on every start, and is what skill --orchestrator prints", () => {
-		scratch = mkdtempSync(join(tmpdir(), "dh-orch-skill-"));
+		scratch = makeTempDir("dh-orch-skill-");
 		const paths = orchestratorSkillPaths(scratch);
 		const cli = devhubSkillPaths(scratch).cli;
 		writeOrchestratorSkill(paths);
@@ -107,7 +101,7 @@ describe("the /devhub-orchestrator skill", () => {
 	});
 
 	it("carries the profile's own prompt file in the one file, before the charter, never dropping it", () => {
-		scratch = mkdtempSync(join(tmpdir(), "dh-orch-own-"));
+		scratch = makeTempDir("dh-orch-own-");
 		const own = join(scratch, "own.md");
 		writeFileSync(own, "常に日本語で答える\n");
 		for (const args of [
@@ -146,7 +140,7 @@ describe("the /devhub-orchestrator skill", () => {
 	});
 
 	it("refuses a launch whose own prompt file is over the size DevHub takes", () => {
-		const big = mkdtempSync(join(tmpdir(), "dh-orch-big-"));
+		const big = makeTempDir("dh-orch-big-");
 		const path = join(big, "prompt.md");
 		try {
 			writeFileSync(path, "x".repeat(1024 * 1024 + 1));
@@ -193,14 +187,14 @@ describe("the /devhub-orchestrator skill", () => {
 	});
 
 	it("writes no charter for Codex: its instructions carry the text", () => {
-		scratch = mkdtempSync(join(tmpdir(), "dh-orch-codex-"));
+		scratch = makeTempDir("dh-orch-codex-");
 		const codex = { kind: "codex" as const, args: [] };
 		withOrchestratorSkill(codex, { ...skill, charterDirectory: scratch });
 		expect(readdirSync(scratch)).toEqual([]);
 	});
 
 	it("sweeps the charters no running program names, and keeps those one does", () => {
-		scratch = mkdtempSync(join(tmpdir(), "dh-orch-sweep-"));
+		scratch = makeTempDir("dh-orch-sweep-");
 		const live = writeCharter(scratch, "live");
 		const stale = writeCharter(scratch, "stale");
 		const taken = writeCharter(scratch, "taken");
@@ -230,7 +224,7 @@ describe("the /devhub-orchestrator skill", () => {
 	});
 
 	it("writes a role's charter as a 0600 file named by its text, the same file for the same text", () => {
-		scratch = mkdtempSync(join(tmpdir(), "dh-orch-charter-"));
+		scratch = makeTempDir("dh-orch-charter-");
 		const fileOf = (role?: "gate"): string => {
 			const args = withOrchestratorSkill(
 				{ kind: "claude" as const, args: [] as readonly string[] },
@@ -267,11 +261,11 @@ describe("the /devhub-orchestrator skill", () => {
 			"decisions.md",
 			"タスク",
 			"devhub --tell --json status",
-			"担当に止まっていることを届ける (no_progress)",
+			"担当に止まっていること (no_progress) を",
 			"[task.notice] %T",
 			"[agent.untasked]",
 			"作成時に与えた **Issue 1 つ (管理する Issue)**",
-			"DevHub が start_member の通知で担当を頼む",
+			"リーダーに担当がいないこと (start_member) を伝える",
 			"DevHub が上げるもの (マスターのボード)",
 			"その答えで決まるものも片付ける",
 			"既存のタスクへの指示として統合できるなら",
@@ -284,8 +278,8 @@ describe("the /devhub-orchestrator skill", () => {
 			"**同時に動く数の上限は見えない**",
 			"エスカレーションは担当への催促だけを止め",
 			"auto_off",
-			RECHECKED_WHEN,
-			ASKED_PR_OVER,
+			"マスターが作業を再開して一括で再確認したとき",
+			"承認を求めた PR がマージ済みかクローズ済みになったとき",
 			'devhub --tell trouble new --title "<題>" --body -',
 			"「解決: …」",
 			"[gate.check]",
@@ -307,13 +301,13 @@ describe("the /devhub-orchestrator skill", () => {
 			"focus は頼まれたときだけ",
 			"saving_threshold",
 			// The person reads the board, not the chat: one question each, waited for.
-			LEADERS_TALK_UNREAD,
+			"マスターはリーダーの会話を読まない",
 			"1 タスク 1 エスカレーション",
 			"回答なしに決して先へ進めない",
 			"期限や時刻を理由に進めない",
 			"追加の質問は新しいエスカレーション",
 			// What it decides itself, and what it asks: the two kinds.
-			DECIDE_FIRST,
+			"取り消せることはすべて自分で決めて先に実行する",
 			"マスターの決定に沿って決める",
 			// A step that cannot be undone is the workflow's proceed: completion is the workflow's.
 			'approval = "<工程>" の付いた工程には、マスターの承認 (「すすめてよい」) がなければ入れない',
@@ -423,10 +417,12 @@ describe("planning every task: a DAG, real dependencies over dates", () => {
 			expect(text).toContain("ポーリング");
 			expect(text).toMatch(/--by.*必須/u);
 			expect(text).toMatch(/断られる/u);
-			expect(text).toContain("担当に止まっていることを届ける (no_progress)");
+			expect(text).toContain("担当に止まっていること (no_progress) を");
 			expect(text).not.toMatch(/--rev\b/u);
 			// A merge conflict is an ordinary task between the two.
-			expect(text).toContain("マージ衝突は「統合: …」のタスクで片付ける");
+			expect(text).toContain(
+				"順序のない 2 つのタスクが同じパスなら断るので、辺で順序を付ける。マージ衝突の修正は 2 つの間の普通のタスク (--after A --before B) で、エージェントが受け持つ (マスターに頼まない)",
+			);
 			expect(text).not.toContain("task conflict");
 			expect(text).not.toContain("--integrates");
 			// Nothing is said twice, and no retired type is named.

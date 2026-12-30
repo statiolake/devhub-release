@@ -1,14 +1,7 @@
-/**
- * What DevHub says to an Agent, and how it says it to each of them.
- *
- * Two transformations, and both are here because both used to be candidates
- * for being done twice: filling in the variables, and translating the skill
- * notation for whichever agent is being spoken to.
- */
-
 import { shippedAs } from "./configTables/agentActions.js";
 import type { KnownItem, PullState } from "./github.js";
 import { knownItem, aChecks } from "./github.testKit.js";
+import { thrownBy } from "./failure.testKit.js";
 import { describe, expect, it } from "vitest";
 import { errorWire } from "./failure.js";
 import {
@@ -34,8 +27,7 @@ describe("the actions DevHub ships", () => {
 
   /**
    * A built-in's id is what a file written years ago says, and what a person's
-   * edited wording is merged onto. New actions are given a generated id now,
-   * and that changed nothing here: these four are fixed for good.
+   * edited wording is merged onto.
    */
   it("keeps the ids it has always shipped", () => {
     expect(BUILT_IN_ACTIONS.map((action) => action.id)).toEqual([
@@ -61,8 +53,6 @@ describe("the actions DevHub ships", () => {
   });
 
   it("sends every Smart Button without a review sheet, and reviews the Issue flow's", () => {
-    // A Smart Button's text is what its label says; the Issue flow's is a
-    // filled-in template about something DevHub read.
     for (const action of BUILT_IN_ACTIONS) {
       expect(action.confirm_before_send).toBe(
         !isSmartButtonTrigger(action.trigger),
@@ -71,7 +61,6 @@ describe("the actions DevHub ships", () => {
   });
 });
 
-/** Such a branch with a pull request that is ready. */
 const repository = (over: Partial<SmartButtonRepository> = {}) =>
   aCleanBranch({
     pullRequest: knownItem("https://github.com/example/widget/pull/42", {
@@ -258,7 +247,6 @@ describe("when a Smart Button is offered", () => {
       expect(conditional(status, busy)).toEqual([]);
     }
     expect(conditional("idle", busy)).toEqual(["commit", "push"]);
-    // A dev server left running is no reason to hide what comes next.
     expect(conditional("background", busy)).toEqual(["commit", "push"]);
   });
 
@@ -357,8 +345,6 @@ describe("filling in a message", () => {
   });
 
   it("leaves a name it was given no value for exactly as written", () => {
-    // A hole where the number should be is a mistake somebody can see. An
-    // empty string is a mistake that reads as a sentence.
     expect(fillVariables("issue {{ISSUE_NO}}", {})).toBe("issue {{ISSUE_NO}}");
   });
 });
@@ -377,22 +363,14 @@ describe("the skill notation", () => {
   });
 
   it("is left as written for a command DevHub knows nothing of", () => {
-    // Guessing a syntax for a program nobody has described is how a prompt
-    // turns into a command that means something else.
     expect(applySkillNotation("$solve-task", "custom")).toBe("$solve-task");
   });
 
-  /**
-   * Speaking a CLI's protocol is not knowing its dialect: nothing here has
-   * seen how Cursor spells a skill, so the line goes as written rather than
-   * as guessed.
-   */
   it("is left as written for Cursor, whose notation nobody here has seen", () => {
     expect(applySkillNotation("$solve-task", "cursor")).toBe("$solve-task");
   });
 
   it("only translates at the start of a line", () => {
-    // A variable being talked about, and a price, are not skills.
     expect(
       applySkillNotation("read $HOME first\n$go now\ncosts $5", "claude"),
     ).toBe("read $HOME first\n/go now\ncosts $5");
@@ -444,25 +422,21 @@ describe("a variable with no value", () => {
 });
 
 describe("what is actually sent", () => {
-  // A template somebody wrote empty in settings.toml: there is nothing to
-  // send, and saying so names the action, under its own title — it used to
-  // reach the page as "DevHub could not finish what it was doing."
   it("is refused, naming the action, when its wording is empty", () => {
-    let thrown: unknown;
-    try {
-      renderAgentAction(
-        {
-          id: "nudge",
-          display_name: "Nudge",
-          template: "  \n",
-          trigger: "issue",
-        },
-        {},
-        "claude",
-      );
-    } catch (failure: unknown) {
-      thrown = failure;
-    }
+    const thrown = thrownBy(
+      () =>
+        renderAgentAction(
+          {
+            id: "nudge",
+            display_name: "Nudge",
+            template: "  \n",
+            trigger: "issue",
+          },
+          {},
+          "claude",
+        ),
+      Error,
+    );
     expect(errorWire(thrown)).toMatchObject({
       code: "agent_action_empty",
       detail: expect.stringContaining("「Nudge」（nudge）") as string,

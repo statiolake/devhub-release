@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 
-/** What is typed in a field of Settings and not committed: whose it is, and what takes it away. */
+/**
+ * What is typed in a field of Settings and not committed: whose it is, and what
+ * takes it away.
+ */
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";

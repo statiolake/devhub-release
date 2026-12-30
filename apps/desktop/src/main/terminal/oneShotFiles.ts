@@ -1,13 +1,7 @@
 /**
- * The files DevHub writes for one tmux invocation to read: created 0600 under
- * a name nobody else chose, on the machine tmux runs on, and removed once
- * read.
- *
- * Two things are handed to tmux this way: the startup config (`-f`,
- * `tmuxServer.ts`), and a PTY's command (`launchScripts.ts`). Both are real
- * product artifacts rather than test scratch, so they go in DevHub's own
- * directory there (`Runtime.scratchDirectory`): a path on this Mac named to
- * a tmux across a network is a file that is not there.
+ * The files DevHub writes for one tmux invocation to read: the startup config
+ * (`-f`) and a PTY's command (`launchScripts.ts`). They are created 0600 under
+ * a name nobody else chose, on the machine tmux runs on, and removed once read.
  */
 
 import { PRIVATE_FILE } from "../../model/atomicFile.js";
@@ -25,7 +19,6 @@ export interface OneShotFile {
 
 export class OneShotFiles {
 	constructor(
-		/** Where they are, and who is told of one that stays. */
 		readonly o: {
 			readonly host: Runtime;
 			readonly directory: string;
@@ -46,17 +39,13 @@ export class OneShotFiles {
 			} catch (failure: unknown) {
 				throw portFailure("failed", { cause: failure });
 			}
-			// Not a swallow: a taken name is retried, which is the loop.
 			if (created) return { path };
 		}
 		throw portFailure("failed");
 	}
 
-	/** Remove a file DevHub wrote, reporting a removal that did not happen. */
 	async discard(file: OneShotFile): Promise<void> {
 		try {
-			// `removeTree` is silent about a path that is not there, so what it
-			// throws is a removal that did not happen.
 			await this.o.host.removeTree(file.path);
 		} catch (failure: unknown) {
 			this.o.reportAnomaly(

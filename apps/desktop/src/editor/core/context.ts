@@ -1,19 +1,7 @@
 /**
- * What a feature file may use (`docs/editor.md` "The registries").
- *
- * Every registry entry runs with one of these contexts, made for one
- * command by the executor (`run.ts`):
- *
- * - `CommandContext`: what every command has. It reads; it never edits.
- * - `MotionContext`, `TextObjectContext`: for motions and text objects.
- * - `ChangeContext`: for operators and actions, the only context that edits.
- *   Edits are collected and applied at the end of the command as one batch
- *   (one `pushEditOperations`, one undo step), every range in the
- *   coordinates before the command; the cursors after are placed in those
- *   coordinates too, or computed from the text after (`AfterEdits`).
- * - `InsertContext`: for insert and replace mode's keys.
- * - `ExContext`: for ex commands.
- * - `HookContext`: for hooks (`defineHook`).
+ * What a feature file may use (`docs/editor.md` "The registries"): every entry
+ * runs with one of these contexts, made for one command by the executor
+ * (`run.ts`).
  *
  * A feature never reaches past these: no engine, no Monaco, no page.
  */
@@ -74,8 +62,10 @@ import type {
 import type { Registers } from "./registers";
 import type { InsertLogItem } from "./repeat";
 import type { HighlightKind, InsertPrimitives, WindowView } from "./view";
-import type { Session, SessionStep, WindowId } from "../session/model";
+import type { Session, SessionStep } from "../session/model";
+import type { PageId } from "../../model/ids";
 import type { TreeTabs } from "../session/treeTabs";
+import { type Amount } from "./types";
 
 // ---- reading ------------------------------------------------------------------
 
@@ -89,7 +79,6 @@ export type ScreenView = Omit<
   "showCursors" | "insert" | "setInputEditable"
 >;
 
-/** The buffer as a command reads it: `TextBuffer`'s reading half. */
 export type TextLines = Pick<
   TextBuffer,
   | "id"
@@ -104,10 +93,6 @@ export type TextLines = Pick<
 
 // ---- options and state -----------------------------------------------------------
 
-/**
- * An option, as `defineOption` returns it: pass it to `ctx.option` to read
- * the value, typed. (`:set` reaches options by name, `ExContext`.)
- */
 export interface OptionRef<T extends SettingValue> {
   readonly kind: "option";
   readonly key: EditorSettingKey;
@@ -116,14 +101,12 @@ export interface OptionRef<T extends SettingValue> {
 }
 
 /**
- * The settings by key (`ExContext.options`), for `:set` and its kind: a
- * feature reads its own with `ctx.option(ref)`. Values are the current
- * buffer's and window's, by the one resolver (`OptionStore`).
+ * The settings by key (`ExContext.options`), for `:set` and its kind: a feature
+ * reads its own with `ctx.option(ref)`. Values are the current buffer's and
+ * window's.
  */
 export interface OptionsPort {
-  /** The setting a key is, or `undefined`. */
   find(name: string): SettingDeclaration | undefined;
-  /** Every setting, in definition order. */
   list(): readonly SettingDeclaration[];
   /** The value in effect, where it comes from, and the buffer's language for a language source. */
   resolve(name: string): ResolvedOption;
@@ -139,10 +122,9 @@ export interface OptionsPort {
     scope: SettingScope,
   ): string | undefined;
   /**
-   * Write the setting's file as the Settings window does (`undefined`:
-   * remove the key), its plain key or, at `language`, the current buffer's
-   * language section, dropping the run-time value there: settled once main
-   * has written it, rejected with why not.
+   * Write the setting's file (`--persist`, `ipc/editor.ts`), dropping the
+   * run-time value there: settled once main has written it, rejected with why
+   * not.
    */
   persist(
     name: string,
@@ -168,7 +150,6 @@ export interface StateRef<T> {
 /** How an operator treats the text a motion moves over (`:help exclusive`). */
 export type MotionType = Charwise | "linewise";
 
-/** What a motion may answer instead of a bare position. */
 export interface MotionResult {
   readonly pos: Pos;
   /** This time's type, when it is not the entry's (`/foo/e` is inclusive). */
@@ -176,12 +157,11 @@ export interface MotionResult {
   /** This time's curswant, when it is not what the entry's `wantX` says. */
   readonly wantX?: WantX;
   /**
-   * It stopped short of its count (Vim moves as far as it can, then beeps:
-   * `5w` near the end of the buffer, `99gj`): the cursor goes to `pos`, and
-   * the motion counts as failed at this cursor (the command fails if it
-   * failed at every cursor; a macro stops). After an operator a partial
-   * result gives no target, as Vim's beep cancels the operator; a motion
-   * whose operator goes on in Vim (`dw` at the end) returns a plain result.
+   * It stopped short of its count (Vim moves as far as it can, then beeps: `5w`
+   * near the end of the buffer, `99gj`): the cursor goes to `pos`, and the
+   * motion counts as failed at this cursor. After an operator a partial result
+   * gives no target, as Vim's beep cancels the operator; a motion whose
+   * operator goes on in Vim (`dw` at the end) returns a plain result.
    */
   readonly partial?: boolean;
   /**
@@ -191,23 +171,15 @@ export interface MotionResult {
    */
   readonly noExclusiveAdjust?: boolean;
   /**
-   * `pos` is in this other buffer (a file mark, `` `A ``): the executor
-   * records the jump, then has the window show that buffer through the
-   * session (`ChangeContext.session`), its cursor at `pos`, which is not
-   * clamped here. Only from an `absolute` motion in normal mode with no
-   * operator (Vim's `getmark(changefile)`); otherwise the executor throws:
-   * a motion answers E20 there itself, as Vim does.
+   * `pos` is in this other buffer (a file mark, `` `A ``; `docs/editor.md`
+   * "Marks, jumps, macros"), and is not clamped here. Only from an `absolute`
+   * motion in normal mode with no operator; otherwise the executor throws: a
+   * motion answers E20 there itself.
    */
   readonly buffer?: BufferId;
   /**
-   * The motion's answer comes later (`gd` with a language server): the
-   * executor waits for it as `ChangeContext.awaitResult` does (keys held,
-   * `<C-c>`, the deadline `DEADLINE_MS.short`), then jumps there with one
-   * cursor: the jump list, and the session's `jumpToBuffer` for another
-   * buffer or file. `pos` and the other fields are not read. Only with no
-   * operator and outside visual mode (the executor throws otherwise: the
-   * motion answers there itself, as `gd` searches text); when several
-   * cursors defer, the primary's is waited for and the rest cancelled.
+   * The motion's answer comes later (`docs/language-servers.md` "Async
+   * results"); the other fields are not read.
    */
   readonly defer?: PendingAnswer<JumpLocation>;
 }
@@ -229,7 +201,6 @@ export type TypedRange =
       readonly toEol: boolean;
     };
 
-/** What an operator acts on at one cursor (or several merged cursors). */
 export type OperatorTarget = TypedRange & {
   /** The index in `ctx.cursors.cursors` of the cursor it came from (the first, when merged). */
   readonly cursor: number;
@@ -245,14 +216,12 @@ export type OperatorTarget = TypedRange & {
   readonly motion?: string;
   /** `v` `V` `<C-v>` typed before its motion or text object (`dvj`, `dvip`). */
   readonly forced?: Forced;
-  /** Its motion is `numbered` (`defineMotion`): a delete of it goes to `"1`. */
   readonly numbered?: boolean;
   /** The target was the visual selection, or is its amount again (`.` after a visual operator). */
   readonly visual?: boolean;
   /**
    * The operator's own keys again (`dd`, `yss`): `count` lines from the
-   * cursor's. A linewise motion or text object (`dj`, `ysip`) gives the
-   * same shape without it; vim-surround's `yss` takes them characterwise, from `^` to `g_`.
+   * cursor's.
    */
   readonly doubled?: boolean;
 };
@@ -274,17 +243,14 @@ export interface CommandContext {
   readonly chars: readonly string[];
   /** The command line typed for it (`:2`, `/foo`), when it takes one. */
   readonly line: string | undefined;
-  /** An option's value (in this buffer, for a buffer option). */
   option<T extends SettingValue>(ref: OptionRef<T>): T;
   get<T>(ref: StateRef<T>): T;
   set<T>(ref: StateRef<T>, value: T): void;
   /** Show a message; `code`: the error it is all the same (`saysError`). */
   message(text: string, code?: ErrorCode): void;
   /**
-   * Show a command's output, `title` the command (`:ls`, `:lsp info`):
-   * more than one line is that command's read-only output buffer in a
-   * split, the focus left where it is (`docs/editor.md` "Command
-   * output"); one line is the message line.
+   * Show a command's output, `title` the command (`:ls`, `:lsp info`;
+   * `docs/editor.md` "Command output").
    */
   output(text: string, title: string): void;
   /** Show an error and fail the command. */
@@ -293,27 +259,18 @@ export interface CommandContext {
   fail(): void;
 
   // ---- the buffer's language (`languageFeatures.ts`) ----
-  /**
-   * The buffer's language: `editor.language` and its comment strings, from
-   * Monaco's language configuration (`monaco/languageConfig.ts`).
-   */
   readonly language: Language;
   /** What the buffer's language servers offer; none without a server. */
   readonly features: LanguageFeatures;
-  /** What git says of the buffer's lines (`gitLines.ts`). */
   readonly gitLines: GitLines;
-  /** The page's float (`K`'s hover, diagnostics, signature help). */
   readonly floats: Floats;
-  /** The page's pickers (`gO`'s symbols, `<D-e>`'s files). */
   readonly pickers: PickerPort;
-  /** DevHub's quick pick (`rename`'s name, `codeAction`'s actions). */
   readonly prompts: Prompts;
 }
 
 export interface MotionContext extends CommandContext {
-  /** The operator waiting for this motion, or `undefined` for a plain move (`dw` vs `w`). */
   readonly operator: string | undefined;
-  /** `v` `V` `<C-v>` typed before the motion (`dvj`). */
+  /** As `OperatorTarget.forced`. */
   readonly forced: Forced | undefined;
 }
 
@@ -332,28 +289,32 @@ export type AfterChange =
   | Pos
   | (CursorPlace & Partial<Pick<Cursor, "wantX">>)
   | OnLine;
-/** A line, and where on it. */
 export interface OnLine {
   readonly lineNumber: number;
   readonly x: LineX;
 }
 /** Where on a line: at a curswant x of its first row, that row's end, or its first non-blank. */
 export type LineX = WantX | "nonBlank";
-/** How long an answer is waited for (`ChangeContext.awaitResult`), and whether the text may move meanwhile. */
 export interface AwaitOptions {
   readonly deadlineMs: number | "person";
   readonly ignoreChanges?: boolean;
 }
 export type Placement = AfterChange | ((after: AfterEdits) => AfterChange);
 
-/** The text after the change, for placing cursors there. */
 export interface AfterEdits {
   readonly buffer: TextLines;
   /** Where an edit's new text is now (end exclusive). */
   rangeOf(edit: EditRef): Range;
+  /** The lines an edit's text is on now: those it put in, of an edit of whole lines, or the line now where those it took were. */
+  linesOf(edit: EditRef): LineSpan;
   /** Where a position before the change is now. */
   map(p: Pos, gravity?: Gravity): Pos;
 }
+
+/** Lines before a change, and the line the first of them is on after it (`ChangeContext.carryMarks`). */
+export type MovedLines = (
+  after: AfterEdits,
+) => readonly { readonly from: LineSpan; readonly to: number }[];
 
 /**
  * What a command was about, whole (`ChangeContext.markChanged`): in the
@@ -378,14 +339,8 @@ export interface EditRef {
   readonly index: number;
 }
 
-/** How insert mode was entered. */
 export interface InsertOptions {
-  /** Replace mode (`R`) rather than insert mode. */
   readonly replace?: boolean;
-  /**
-   * The count: when insert mode ends, what was typed is typed count−1 times
-   * more, in the same undo step (`3ix<Esc>`).
-   */
   readonly count?: number;
   /**
    * Once as the insert begins (`repetition` 0, at `.` too), and again
@@ -404,27 +359,27 @@ export interface JumpOptions {
 }
 
 export interface ChangeContext extends MotionContext {
-  /** The registers (`registers.ts`): yanks and deletes into `ctx.register`, puts from it. */
   readonly registers: Registers;
   /**
    * Replace `range` (in the coordinates before the command) with `text`. The
-   * edits of one command are applied together when it returns, so they may
-   * not overlap (touching is fine: two inserts at one place land in order).
-   * `lines`: it is of whole lines.
+   * edits of one command are applied together when it returns, so they may not
+   * overlap (touching is fine). `lines`: it is of whole lines.
    */
   edit(range: Range, text: string, lines?: LinesPut): EditRef;
   /**
-   * `'[` and `']` are the first and the last character of `what`. Said by
-   * every command that leaves its text where it is (`y`, `gU`, `>`, `gq`):
-   * the marks are what it was given, however little of that its edits
-   * changed. Unsaid, they are where the edits are. Of whole lines they are
-   * the first line's first character and the last one's last, whatever the
-   * command. (Neovim's column in the line is that of the cursor, 1 or the
-   * end, by the command, which `:help '[` does not tell: only the lines are
-   * the same there.) So they are after `:sort`, `:ret`, `:left` and the like
-   * too, which leave Neovim's where they were.
+   * `'[` and `']` are the ends of `what` (`docs/editor.md` "Marks, jumps,
+   * macros"). So they are after `:sort`, `:ret`, `:left` and the like too,
+   * which leave Neovim's where they were. (Of whole lines Neovim's column is
+   * that of the cursor, 1 or the end, by the command, which `:help '[` does not
+   * tell: only the lines are the same there.)
    */
   markChanged(what: ChangedText): void;
+  /**
+   * The lines `what` were put elsewhere whole (`:m`), or anew where they
+   * were (`:sort`), by edits that take them away: the marks on them, and the
+   * last selection (`gv`), are on the lines at the same distance from `to`.
+   */
+  carryMarks(what: MovedLines): void;
   /** Where cursor `index` (of `ctx.cursors`) goes. Unplaced cursors are mapped through the edits. */
   placeCursor(index: number, at: Placement): void;
   /** All the cursors after the change, replacing the set (`primary` indexes `places`). */
@@ -452,23 +407,18 @@ export interface ChangeContext extends MotionContext {
   ): boolean;
   /**
    * Wait for `pending` (`docs/language-servers.md` "Async results"): `then`
-   * runs with its answer as a command of its own (on the text and cursors
-   * as they are then: `ctx` is its context), its edits in this command's
-   * undo step; it may wait again. Meanwhile keys typed are held and given
-   * after `then`, `<C-c>` cancels ("Interrupted"), and missing `deadlineMs`
-   * (`DEADLINE_MS`) fails it, saying who did not answer what. `"person"`:
-   * the wait is for the person's choice (a quick pick, a name typed): no
-   * deadline and no busy status. `ignoreChanges`: the answer does not
-   * depend on the text (`workspace/executeCommand`'s, during which the
-   * server's own edits arrive), so the buffer changing meanwhile does not
-   * fail the command. The command
-   * fails, `then` is not called and what was typed is dropped (said) on
-   * any failure: an error of the server's (in its words), the buffer's text
-   * moving meanwhile (a reload), a cancel. Fed keys and `.` wait too, and go
-   * on after `then` (a macro's rest). False, with `CANNOT_WAIT` and
-   * `pending` cancelled, in an ex line's middle: under `:g` or `:normal`, or
-   * from a command that already waits; an ex command with more commands
-   * after it on its line has its wait taken back with the same error.
+   * runs with its answer as a command of its own, on the text and cursors as
+   * they are then (`ctx` is its context).
+   *
+   * `"person"`: the wait is for the person's choice (a quick pick, a name
+   * typed): no deadline and no busy status. `ignoreChanges`: the answer does
+   * not depend on the text (`workspace/executeCommand`'s, during which the
+   * server's own edits arrive), so the buffer changing meanwhile does not fail
+   * the command.
+   *
+   * False, with `CANNOT_WAIT` and `pending` cancelled, where it may not wait;
+   * an ex command with more commands after it on its line has its wait taken
+   * back with the same error.
    */
   awaitResult<T>(
     pending: PendingAnswer<T>,
@@ -481,8 +431,8 @@ export interface ChangeContext extends MotionContext {
    * (`ctx.edits.apply(edit, ctx)`); default: refused.
    */
   readonly edits: WorkspaceEdits;
-  /** The command is a jump: the jump hooks hear where the primary was (`''`, the jump list). */
-  markJump(): void;
+  /** The command is a jump: the jump hooks hear where the primary was (`''`, the jump list), unless it ends there; `"always"`: even then (`:g`, whose commands go on from the first line). */
+  markJump(always?: "always"): void;
   /**
    * Jump to `to` as a deferred motion does (`MotionResult.defer`): one
    * cursor there, in this buffer or in the buffer of its file (opened when
@@ -490,30 +440,24 @@ export interface ChangeContext extends MotionContext {
    * one: its buffer is `on: "toolchain"`.
    */
   jumpTo(to: JumpLocation, options?: JumpOptions): void;
-  /**
-   * The buffer may be changed: false for a read-only one (the session's
-   * `readOnly`: a file that could not be read, a result list). Its edits,
-   * insert mode, undo and redo are refused with `E21` (`vimError.notModifiable`).
-   */
+  /** False for a buffer the session has read-only. */
   readonly modifiable: boolean;
-  /** The options by name, for `:set`. */
   readonly options: OptionsPort;
   /**
    * Run an ex command line (`:` itself, `@:`, `<D-s>`), as one more step of
    * this command: every command of it (`|`) in one undo step. False when
    * it failed (an error, a beep), where the line stopped; the command fails
-   * with it.
+   * with it. `keepJumps`: nothing it does is a jump (`:g`, which is one itself).
    */
-  runEx(line: string): boolean;
-  /** Enter a visual mode, or leave one for normal mode. */
+  runEx(line: string, options?: { readonly keepJumps?: true }): boolean;
+  /** Whether it, or a line it ran (`runEx`), failed with an error said, not with a beep alone. */
+  readonly refused: boolean;
   enterMode(mode: "normal" | VisualMode): void;
   /** Enter insert (or replace) mode at the cursors after the change. */
   startInsert(options?: InsertOptions): void;
   /**
-   * Undo `count` steps (`u`), or as many as there are. Each puts back the
-   * cursors its change started from. With none the command fails; a buffer
-   * that is not `modifiable` refuses it (E21). Not with edits of this
-   * command's own.
+   * Undo `count` steps (`u`), or as many as there are; with none the command
+   * fails. Not with edits of this command's own.
    */
   undo(count: number): void;
   /** Redo `count` steps (`CTRL-R`), as `undo`. */
@@ -529,36 +473,21 @@ export interface ChangeContext extends MotionContext {
    * `oneUndoStep` makes everything they change one undo step.
    */
   feedKeys(keys: readonly Key[], options?: FeedOptions): boolean;
-  /** The `feedKeys` and `runEx` in `f`, one undo step (a macro and its count). */
   oneUndoStep<T>(f: () => T): T;
   /** The register a macro is being recorded into (`q`), or `undefined`. */
   readonly recording: string | undefined;
   startRecording(register: string): void;
   /** The keys typed since `startRecording`, without this command's own. */
   stopRecording(): readonly Key[];
-  /**
-   * The editor's buffers and windows (`editor/session/`), for
-   * `CTRL-W`, `gt`, `CTRL-^`, `:sp`, `:b`, the pickers. A command runs in
-   * the session's current window. Without a session (`createEngine`'s
-   * `session`) reading this throws.
-   */
   readonly session: SessionPort;
 }
 
-/** The session as a command reaches it (`ChangeContext.session`). */
 export interface SessionPort {
-  /** The session now. */
   readonly state: Session;
-  /** The window the command runs in: the session's current one. */
-  readonly window: WindowId;
+  readonly window: PageId;
   /**
-   * Carry out an operation's step: the page takes its session and effects
-   * (another window may be current after; the page gives it the keys from
-   * the next one on). Its error fails the command as `error` does, a beep
-   * as `fail` does, a message is shown. A step with a pane command (a
-   * split, a close, the keyboard to another place) waits for the tree's
-   * answer: keys typed meanwhile, and the rest of a macro, `:normal` or the
-   * ex line, act on the window that results. False when it failed.
+   * Carry out an operation's step (`docs/editor.md` "Buffers, windows, tab
+   * pages"). False when it failed.
    */
   apply(step: SessionStep): boolean;
   /** The tree's tabs, as the page last heard them (`session/treeTabs.ts`). */
@@ -574,7 +503,6 @@ export interface InsertContext
       ChangeContext,
       "registers" | "edit" | "placeCursor" | "placeCursors" | "undo" | "redo"
     > {
-  /** Monaco's typing at every cursor (`view.ts`). */
   readonly insert: InsertPrimitives;
   /** The undo step ends here and another starts, before an edit (`i_CTRL-W`, a paste) or a cursor key's move, where the engine's one rule says it does (`Engine.breakUndo`). */
   breakUndo(by: BreaksUndo): void;
@@ -606,15 +534,13 @@ export interface InsertContext
    */
   logAs(items: readonly InsertLogItem[]): void;
   /**
-   * A cursor key moved the cursors (`i_<Left>`, Vim's start_arrow): the
-   * insert starts again after this command, as `i` (`R`) with no count, so
-   * `.` repeats only what is typed from here and undo has a step here
-   * (`breakUndo` is the command's).
+   * A cursor key moved the cursors: the insert starts again after this command
+   * (`docs/editor.md` "Insert mode's cursor keys"). The step undo has here is
+   * `breakUndo`'s, which the command calls.
    */
   restartInsert(): void;
 }
 
-/** What a command asks (`ChangeContext.ask`). */
 export interface CommandQuestion {
   /** The question, in words (`Replace with`). */
   readonly text: string;
@@ -636,15 +562,10 @@ export interface CommandQuestion {
   }[];
 }
 
-/** One command of an ex command line, parsed and resolved (`ex/dispatch.ts`). */
 export interface ExCommand {
   /** The full name of the command's entry (`""` for a line that is only a range: `:5`). */
   readonly name: string;
   readonly bang: boolean;
-  /**
-   * `:machine` came before it (`ExSpec.machine`): a shell command runs on
-   * the Workspace's machine, not in its toolchain.
-   */
   readonly machine?: boolean;
   /**
    * The argument as typed, after the name, `!`, the register and the count
@@ -654,21 +575,17 @@ export interface ExCommand {
   readonly args: string;
   /**
    * The line spans of the range typed, `start <= end`, sorted and none
-   * overlapping (each line once), or `undefined` when no range was typed
-   * (each command has its default: `exSpans` gives the two usual ones). A
-   * range that names a line (`:3,7`, `%`, `'a`, `/pat/`) is one span; one
-   * relative to the cursor (`.`, `+2`, `.,.+2` from `3:`) is one span per
-   * cursor, and `'<,'>` one per selection of the last visual mode. A count
-   * (`ExSpec.count`) is applied to them already. For an entry whose range
-   * is a number (`ExSpec.range` `"number"`) they are the numbers typed, as
-   * one span: `$` (and `%`'s end) is `Infinity`, `%` starts at 1, 0 stays.
+   * overlapping (each line once), or `undefined` when no range was typed (each
+   * command has its default: `exSpans` gives the two usual ones). How many
+   * spans a range is with several cursors: `docs/editor.md` "Multiple cursors".
+   * A count (`ExSpec.count`) is applied to them already. For an entry whose
+   * range is a number (`ExSpec.range` `"number"`) they are the numbers typed,
+   * as one span: `$` (and `%`'s end) is `Infinity`, `%` starts at 1, 0 stays.
    */
   readonly spans: readonly LineSpan[] | undefined;
-  /** The range typed is from one address to another (`:3,3`, `'<,'>`), and no count followed. */
+  /** The range typed is from one address to another (`:3,3`, `'<,'>`), or a count follows the one address (`:3j 1`). */
   readonly fromTo?: boolean;
-  /** The register named after the name (`ExSpec.register`). */
   readonly register?: string;
-  /** The count typed after the name (`ExSpec.count`). */
   readonly count?: number;
 }
 
@@ -747,7 +664,6 @@ export interface LspHost {
   diagnostics(): Promise<readonly FileDiagnostics[]>;
 }
 
-/** What an ex command sees of the shell (`ExContext.shell`). */
 export interface ExShell {
   readonly cwd: string;
   /** The current buffer's absolute path, or `undefined`. */
@@ -804,14 +720,14 @@ export type HookEvent =
       readonly changes: readonly TextEdit[];
     }
   /**
-   * The mode changed. `operator` is the id of the operator whose command
-   * changed it (`vd` leaving visual mode, `vc` entering insert mode); none
-   * for `<Esc>`, `v`, a click and every other cause (Vim keeps the amount
-   * of the last *operated* selection for `{count}v` apart from `gv`'s).
+   * The mode changed. `operated` is what the visual operator that changed it
+   * acted on (`vd` leaving visual mode, `vc` entering insert mode); none for
+   * `<Esc>`, `v`, a click and every other cause (Vim keeps the amount of the
+   * last *operated* selection for `{count}v` apart from `gv`'s).
    */
   | (ModeChange & {
       readonly type: "mode";
-      readonly operator?: string;
+      readonly operated?: Amount;
     })
   /** An insert began, the line it opened (`o`: `opened`) there: typing goes at the cursors. */
   | { readonly type: "insertStart"; readonly opened: boolean }
@@ -824,7 +740,7 @@ export type HookEvent =
   | {
       readonly type: "inputDone";
       /**
-       * What the input typed in insert mode, when it was a person's
+       * What the input typed in insert mode, where it still is, when it was a person's
        * character key or IME commit (not fed, not a special key): what
        * `editor.completion.auto` opens the menu on.
        */

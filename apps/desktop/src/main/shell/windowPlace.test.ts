@@ -1,16 +1,12 @@
-/** Where a window opens (`windowPlace.ts`), and the main one's across runs (`mainWindowPlace.ts`). */
-
 import { hushed } from "../../model/console.testKit.js";
 import { EventEmitter } from "node:events";
 import {
 	existsSync,
 	mkdirSync,
-	mkdtempSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	afterEach,
@@ -23,6 +19,7 @@ import {
 } from "vitest";
 import { displays } from "./displays.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const LAPTOP = { x: 0, y: 25, width: 1440, height: 875 };
 const DESK = { x: 1440, y: 0, width: 2560, height: 1440 };
@@ -106,7 +103,6 @@ describe("where a window opens", () => {
 		follow(place).movedTo({ x: 1500, y: 300, width: 2000, height: 700 });
 		displays.now = [LAPTOP];
 		expect(place.opening()).toEqual({ x: 0, y: 200, width: 1440, height: 700 });
-		// It comes back: so does the place.
 		displays.now = [LAPTOP, DESK];
 		expect(place.opening()).toEqual({
 			x: 1500,
@@ -148,11 +144,10 @@ describe("where a window opens", () => {
 describe("the main window's place", () => {
 	let folder: string;
 	let path: string;
-	/** Every write begun, each settling as it ends. */
 	let writes: MockInstance<() => Promise<void>>;
 	beforeEach(() => {
 		writes = vi.spyOn(CoalescedFile.prototype, "written");
-		folder = mkdtempSync(join(tmpdir(), "window-place-"));
+		folder = makeTempDir("window-place-");
 		mkdirSync(join(folder, "devhub"));
 		path = join(folder, "devhub", "window.json");
 	});
@@ -160,7 +155,6 @@ describe("the main window's place", () => {
 		// One that a flush overtook may still be putting its staged file here.
 		await Promise.allSettled(writes.mock.results.map(({ value }) => value));
 		writes.mockRestore();
-		rmSync(folder, { recursive: true, force: true });
 	});
 
 	it("is there in the next run, written once it moved and not for being opened", () => {
@@ -174,7 +168,7 @@ describe("the main window's place", () => {
 		window.emit("move");
 		flushUnwrittenFiles(() => undefined);
 		expect(existsSync(path)).toBe(false);
-		// Closed before it has settled: where it is now is where it was.
+		// Closed before it has settled.
 		window.emit("close");
 		flushUnwrittenFiles(() => undefined);
 		expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
@@ -207,7 +201,7 @@ describe("the main window's place", () => {
 			expect(place.opening()).toEqual({ width: 1440, height: 875 });
 			expect(refused?.detail).toContain("ウインドウは最初の大きさで開きました");
 		}
-		// One that cannot be opened at all (here a folder) stops nothing either.
+		// One that cannot be opened at all, here a folder.
 		rmSync(path, { force: true });
 		mkdirSync(path);
 		expect(mainWindowPlace(folder).refused?.summary).toContain(

@@ -1,12 +1,5 @@
-/**
- * What main did not catch is written down, shown in a native box, and the end
- * of the process (`mainErrors.ts`): main does not go on behind Electron's
- * stack-trace dialog.
- */
-
 import { hushed } from "../../model/console.testKit.js";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -20,6 +13,7 @@ import {
 	UNCAUGHT_TITLE,
 } from "./mainErrors.js";
 import { Refusal } from "../../model/refusal.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -39,8 +33,7 @@ describe("an error main did not catch", () => {
 				exits.push([title, reason]);
 			},
 		);
-		// The handler, not a monitor: Electron's own dialog (main goes on
-		// behind it) is no longer what happens.
+		// The handler, not a monitor, which would leave Electron's own dialog up.
 		expect([...listeners.keys()]).toEqual(["uncaughtException"]);
 		const thrown = new Error("the App Shell window has not been created yet");
 		listeners.get("uncaughtException")?.(thrown);
@@ -49,7 +42,7 @@ describe("an error main did not catch", () => {
 
 	it("is a JSON line in the test's file, with where DevHub was", () => {
 		hushed("error");
-		const dir = mkdtempSync(join(tmpdir(), "main-errors-"));
+		const dir = makeTempDir("main-errors-");
 		try {
 			const file = join(dir, "errors.jsonl");
 			noteMainError(

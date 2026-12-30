@@ -8,10 +8,9 @@
  * and going back leaves it there: the list had moved when the card
  * retracted.
  *
- * So the offset the person chose is the fact, held here, and the
- * container is put back to it (as far as it now allows) whenever its
- * presentation or its size changes. A scroll the browser made by cutting
- * the offset is not the person's and does not change the fact.
+ * So the offset the person chose is the fact, held here, and the container is
+ * put back to it (as far as it now allows) whenever its presentation or its
+ * size changes.
  */
 
 import { furthestTop } from "../../scrollRoom";
@@ -20,7 +19,6 @@ import { useLayoutEffect, useRef, type RefObject } from "react";
 
 export function useKeptScroll(
   region: RefObject<HTMLElement | null>,
-  /** What the container is drawn as: a change of it puts the offset back. */
   presentation: string,
 ): void {
   const wanted = useRef(0);
@@ -28,15 +26,15 @@ export function useKeptScroll(
   useLayoutEffect(() => {
     const element = region.current;
     if (element === null) return undefined;
+    const kept = () => Math.min(wanted.current, furthestTop(element));
     const put = () => {
-      const top = Math.min(wanted.current, furthestTop(element));
+      const top = kept();
       if (element.scrollTop !== top) element.scrollTop = top;
     };
     const onScroll = () => {
       // The offset cut to what the container allows is the browser's doing,
       // and what `put` wrote is ours: neither is a place the person chose.
-      if (element.scrollTop === Math.min(wanted.current, furthestTop(element)))
-        return;
+      if (element.scrollTop === kept()) return;
       wanted.current = element.scrollTop;
     };
     // The person's own scroll to the very end is a place too, even where it

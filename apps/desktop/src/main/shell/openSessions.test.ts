@@ -1,14 +1,8 @@
-/**
- * Which session of its CLI each open Agent is in (`openSessions.ts`): asked of
- * its conversation, for no longer than a close may wait, and as it is on
- * record.
- */
-
 import { hushed } from "../../model/console.testKit.js";
-import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
 import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { agentId, sessionId, type SessionId } from "../../model/ids.js";
+import { sessionId, type SessionId } from "../../model/ids.js";
 import { PLAIN_ASK } from "../../model/agentLaunch.js";
 import type { AgentProfileKind } from "../../model/agentProfile.js";
 import { toDomainProfile } from "./domainProfile.js";
@@ -16,7 +10,7 @@ import { servicesWith } from "./lateServices.testKit.js";
 import { OpenSessions } from "./openSessions.js";
 import { modelWithAgent } from "../../model/state.testKit.js";
 
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 const SESSION = sessionId("550e8400-e29b-41d4-a716-4466554400c0");
 
 beforeEach(() => {
@@ -28,7 +22,6 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-/** One Agent of `kind`, whose conversation answers `session`. */
 function world(
 	session: () => Promise<string | undefined>,
 	{
@@ -77,7 +70,7 @@ describe("the session an Agent is in now", () => {
 		const { sessions } = world(async () => SESSION);
 		expect(await sessions.now(AGENT)).toBe(SESSION);
 		expect(
-			await sessions.now(agentId("550e8400-e29b-41d4-a716-4466554400a9")),
+			await sessions.now(anAgentId("550e8400-e29b-41d4-a716-4466554400a9")),
 		).toBeUndefined();
 	});
 
@@ -159,7 +152,7 @@ describe("the open Agent on a session", () => {
 		expect(sessions.holder(sessionId("another"))).toBeUndefined();
 
 		const starting = world(session);
-		const id = agentId("550e8400-e29b-41d4-a716-4466554400a1");
+		const id = anAgentId("550e8400-e29b-41d4-a716-4466554400a1");
 		starting.model.addAgent(
 			starting.model.scratchWorkspaceId,
 			id,

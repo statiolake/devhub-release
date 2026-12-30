@@ -1,13 +1,10 @@
 /**
- * What the command line the document opens itself (`<D-q>:`, where no
- * Editor has the keys) shares, as one opened in an Editor shares that
- * Editor's (`EditorController.lineServices`): the person's settings, as
- * main has their global layers (`ShellBridge.onEditorSettings`), and
- * registers of its own, with the system clipboard as `"+` and `"*`: a copy
- * the engine reads synchronously, read again each time a line opens (asked
- * for these), when the window gets the focus and after each write, as an
- * Editor keeps its own (`ClipboardPort`). Made on first use, kept for the
- * document's life.
+ * What the command line the document opens itself (`open_command_line`, where
+ * no Editor has the keys) shares, as one opened in an Editor shares that
+ * Editor's (`EditorController.lineServices`): the person's settings, as main
+ * has their global layers (`ShellBridge.onEditorSettings`), and registers of
+ * its own, with the system clipboard as an Editor keeps its own
+ * (`PageClipboard`). Made on first use, kept for the document's life.
  */
 
 import { NOT_ALL_APPLIED } from "../../model/editorSettings";

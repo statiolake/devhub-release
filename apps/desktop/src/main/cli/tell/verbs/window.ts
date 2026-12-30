@@ -54,7 +54,7 @@ function runCommand(ports: Ports, id: string): TellAnswer {
 		);
 	const named = `${known.category}: ${known.label}`;
 	const from = commandById(id)?.fromTell;
-	switch (from?.does) {
+	switch (from?.kind) {
 		case "runs":
 			break;
 		case "persons":
@@ -79,7 +79,6 @@ function runCommand(ports: Ports, id: string): TellAnswer {
 	};
 }
 
-/** What `named` finds, or its refusal. */
 function refusedOr<T>(named: () => T): T | Refusal {
 	try {
 		return named();
@@ -110,7 +109,8 @@ async function focus(
 		};
 	}
 	const workspace = refusedOr(() => call.workspace(target));
-	// Neither: why it is no agent (several of the name, a task nobody works on now) is said too.
+	// Neither: why it is no agent (several of the name, a task nobody works on
+	// now) is said too.
 	if (workspace instanceof Refusal)
 		throw new Refusal(`${agent.message}\n${workspace.message}`);
 	await ports.focusWorkspace(workspace.id);

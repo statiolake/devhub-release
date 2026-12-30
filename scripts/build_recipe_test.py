@@ -1,13 +1,6 @@
 #!/usr/bin/env python3
-"""A tool's key is what is run to build it, no less and no more (`build_recipe.py`).
-
-Less is the dangerous half: a step that is run and is not in the key is a
-stale build handed on as a new one. `perform` is given the recipe and the
-machine and nothing else, so these tests build a small tool with it for real
-and look at what reached its commands, and change every field of a real
-recipe and look at its key.
-
-    python3 -m unittest discover -s scripts -p "*_test.py"
+"""Less in the key than is run is the dangerous half: a stale build handed on as a
+new one.
 """
 
 from __future__ import annotations
@@ -24,7 +17,9 @@ import shutil
 import tarfile
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
+from unittest import mock
 
 import build_bash
 import build_openssh
@@ -37,6 +32,7 @@ from build_recipe import (
 	Configure,
 	Entry,
 	Machine,
+	OldestMacos,
 	Recipe,
 	Replace,
 	Run,
@@ -47,6 +43,7 @@ from build_recipe import (
 	key,
 	perform,
 	plain,
+	safe_extractall,
 )
 from build_tools import TARGETS
 from product_metadata import DARWIN_MINIMUM_VERSION
@@ -59,8 +56,24 @@ RECIPES = {
 }
 
 
+def told(recipe: Recipe, **says: str) -> build_recipe.Build:
+	"""A build of `recipe` on a machine whose programs answer what `says` has under their names."""
+
+	class Told(build_recipe.Build):
+		def ask(self, *argv: str) -> str:
+			return says[argv[0]]
+
+		def compiler_says(self, source: str) -> str:
+			return says["cc"]
+
+	machine = Machine(
+		work=Path("/w"), downloads=Path("/d"), out=Path("/o"), variables={}, jobs=1, answers=None,
+		log=io.StringIO(), step=lambda package, phase: contextlib.nullcontext(),
+	)
+	return Told(recipe, machine)
+
+
 def imported(path: Path) -> set[str]:
-	"""The modules a script imports."""
 	names: set[str] = set()
 	for node in ast.walk(ast.parse(path.read_text())):
 		if isinstance(node, ast.Import):
@@ -78,7 +91,6 @@ class WhatIsRunIsInTheKey(unittest.TestCase):
 
 	def test_every_field_of_a_recipe_moves_its_key(self) -> None:
 		def changed(value: object) -> list[object]:
-			"""`value` with one thing in it changed, for every thing in it."""
 			if dataclasses.is_dataclass(value) and not isinstance(value, type):
 				return [
 					dataclasses.replace(value, **{field.name: other})
@@ -116,9 +128,8 @@ class WhatIsRunIsInTheKey(unittest.TestCase):
 			digest([Path("/a")])
 
 	def test_only_the_performer_acts(self) -> None:
-		# A build script states data. It imports nothing that could start a
-		# program, so what is run is what `perform` reads in its recipe. Of
-		# product_metadata, which can, it takes one word of product.json.
+		# So what is run is what `perform` reads in its recipe. Of product_metadata,
+		# which could start a program, a build script takes one word of product.json.
 		for module in (build_tmux, build_bash, build_openssh):
 			with self.subTest(module=module.__name__):
 				self.assertLessEqual(
@@ -173,7 +184,6 @@ class NothingElseIsInTheKey(unittest.TestCase):
 		self.assertNotEqual(self.code('X = """a\n\nb"""\n'), self.code('X = """a\nb"""\n'))
 		self.assertNotEqual(self.code('X = f"""a{1}\n\nb"""\n'), self.code('X = f"""a{1}\nb"""\n'))
 		self.assertNotEqual(self.code('X = "a"  # b\n'), self.code('X = "a # b"\n'))
-		# A docstring with code on its line hides none of it.
 		self.assertNotEqual(self.code('def f(a=1): "x"\n'), self.code('def f(a=2): "x"\n'))
 
 	def test_where_a_file_is_downloaded_from_is_not(self) -> None:
@@ -182,8 +192,6 @@ class NothingElseIsInTheKey(unittest.TestCase):
 		self.assertNotIn("ftp.gnu.org", stated)
 
 	def test_this_machine_is_not(self) -> None:
-		# A Mac names the build a Linux runner made: nothing in a recipe is
-		# asked of the machine it is read on, and no path of it is there.
 		for name, recipe in RECIPES.items():
 			with self.subTest(recipe=name):
 				stated = json.dumps(plain(recipe))
@@ -208,6 +216,24 @@ class Recipes(unittest.TestCase):
 					{source.archive: source.sha256 for source in module.DOWNLOADS}, module.recipe("linux-x64").pins
 				)
 
+	def test_every_download_is_named_and_held_to_a_digest(self) -> None:
+		for module in (build_tmux, build_bash, build_openssh):
+			for pinned in module.DOWNLOADS:
+				with self.subTest(archive=pinned.archive):
+					self.assertRegex(pinned.sha256, r"^[0-9a-f]{64}$")
+					self.assertTrue(pinned.url.startswith("https://"), pinned.url)
+					self.assertTrue(pinned.url.endswith(f"/{pinned.archive}"), pinned.url)
+
+	def test_every_source_is_the_version_it_says(self) -> None:
+		# A pin that says 3.7c beside a URL that fetches 3.6 is a build nobody
+		# reads twice, and the tarball would be named after the version that
+		# was not built.
+		for module in (build_tmux, build_bash, build_openssh):
+			for source in module.SOURCES:
+				with self.subTest(source=source.name):
+					self.assertIn(source.version, source.url)
+					self.assertEqual(source.unpacked, f"{source.name}-{source.version}")
+
 	def test_names(self) -> None:
 		recipe = build_bash.recipe("linux-arm64")
 		self.assertEqual(recipe.top, "devhub-bash-linux-arm64")
@@ -223,12 +249,14 @@ class Recipes(unittest.TestCase):
 					kinds = {type(check).__name__ for check in recipe.checks}
 					self.assertEqual(kinds, {"Static", "Baseline", "Answers"})
 
-	def test_a_mac_build_is_for_electrons_macos_and_loads_the_os_alone(self) -> None:
+	def test_a_mac_build_is_for_the_oldest_macos_and_loads_the_os_alone(self) -> None:
 		for module in (build_tmux, build_bash, build_openssh):
 			with self.subTest(module=module.__name__):
 				recipe = module.recipe("darwin-arm64")
 				self.assertEqual(recipe.environment["MACOSX_DEPLOYMENT_TARGET"], DARWIN_MINIMUM_VERSION)
-				self.assertEqual({type(check).__name__ for check in recipe.checks}, {"SystemOnly", "Answers"})
+				self.assertEqual({type(check).__name__ for check in recipe.checks}, {"SystemOnly", "OldestMacos", "Answers"})
+				programs = {f"{{stage}}/{name}" for name, entry in recipe.contents.items() if entry.mode == 0o755}
+				self.assertEqual({check.file for check in recipe.checks if type(check) is OldestMacos}, programs)
 
 	def test_debug_information_names_no_directory_of_the_build(self) -> None:
 		for name, recipe in RECIPES.items():
@@ -398,7 +426,6 @@ class Performed(unittest.TestCase):
 
 	def test_a_file_that_names_a_directory_of_this_machine_is_never_packed(self) -> None:
 		def holding(text: str, file: str) -> Recipe:
-			"""The recipe, with `text` put in one of the files it packs."""
 			put = Run("hello 1", "compile", ("sh", "-c", f"printf '\\0%s\\0' \"{text}\" >> {file}"))
 			return self.recipe(steps=(*self.recipe().steps, put), checks=())
 
@@ -411,6 +438,18 @@ class Performed(unittest.TestCase):
 				with self.assertRaisesRegex(BuildFailed, re.escape(named.format(work=self.work))):
 					self.perform(holding(text, file))
 				self.assertFalse((self.work / "out").exists())
+
+		# A home that is a link is named by where it leads too.
+		(self.work / "real").mkdir()
+		(self.work / "home").symlink_to(self.work / "real")
+		linked = {"PATH": os.environ["PATH"], "HOME": str(self.work / "home")}
+		self.addCleanup(shutil.rmtree, self.work.with_name(f"{self.work.name}-build"), ignore_errors=True)
+		with self.assertRaisesRegex(BuildFailed, re.escape(f"bin/hello: {(self.work / 'real').resolve()}/x")):
+			self.perform(
+				holding(f"{self.work.resolve()}/real/x", "{src}/hello-1/program"),
+				variables=linked,
+				work=self.work.with_name(f"{self.work.name}-build"),
+			)
 
 		# Another's directory that begins like this one's, and a system's.
 		self.perform(holding("/home/username /etc/ssl /tmp/x", "{src}/hello-1/program"))
@@ -451,16 +490,121 @@ class Performed(unittest.TestCase):
 		self.perform(self.recipe())
 		self.assertEqual(self.asked(), ["asked", "reused", "asked"])
 
+	def test_a_mac_configure_is_told_that_what_the_oldest_macos_lacks_is_missing(self) -> None:
+		# The names as autoconf 2.72, bash's own test and ncurses' autoconf write them.
+		script = CONFIGURE + (
+			"env | grep _cv_func_ | sort > told\n"
+			"unused() {\n"
+			'ac_fn_c_check_func "$LINENO" "pipe2" "ac_cv_func_pipe2"\n'
+			"if test ${bash_cv_func_strchrnul_works+y}; then :; fi\n"
+			"for ac_func in \\\nold_one newest \\\n\ndo :; done\n"
+			"echo $x_cv_func_pipe2_broken $ac_cv_func_old_one\n}\n"
+		)
+		self.archive({"configure": script, "LICENCE": "free\n"})
+		tools = self.work / "tools"
+		tools.mkdir()
+		compiler = tools / "cc"
+		linux = self.recipe()
+		mac = self.recipe(environment={**linux.environment, "MACOSX_DEPLOYMENT_TARGET": "13.0"})
+		variables = {"PATH": f"{tools}:{os.environ['PATH']}", "HOME": "/home/user"}
+		told_file = self.work / "src" / "hello-1" / "told"
+
+		def answers(*newer: str) -> None:
+			"""A compiler that says those are newer, when it is asked of them."""
+			compiler.write_text(
+				'#!/bin/sh\n[ "$1" = --version ] && exit\nasked=$(cat)\n'
+				f"for name in {build_recipe.NEWER} {' '.join(newer)}; do case $asked in *\"&$name;\"*)\n"
+				"echo \"<stdin>:9:1: warning: '$name' is only available on macOS 15.4 or newer "
+				'[-Wunguarded-availability-new]" >&2;; esac; done\nexit 1\n'
+			)
+			compiler.chmod(0o755)
+
+		answers()
+		self.perform(mac, variables=variables)
+		self.assertEqual(told_file.read_text(), "")
+		# The answers kept from before say the functions are there: they are not taken.
+		answers("strchrnul", "pipe2", "newest", "never_asked")
+		self.perform(mac, variables=variables)
+		self.assertEqual(
+			told_file.read_text().split(),
+			[
+				"ac_cv_func_newest=no", "ac_cv_func_pipe2=no", "ac_cv_func_strchrnul=no",
+				"bash_cv_func_strchrnul_works=no",
+			],
+		)
+		self.perform(mac, variables=variables)
+		self.assertEqual(self.asked(), ["asked", "asked", "reused"])
+		self.assertIn("strchrnul is of macOS 15.4: configure is told it is missing", (self.work / "log").read_text())
+		self.perform(mac, variables=variables, answers=None)
+		self.assertIn("ac_cv_func_pipe2=no", told_file.read_text())
+		# Linux has no oldest macOS.
+		self.perform(linux, variables=variables)
+		self.assertEqual(told_file.read_text(), "")
+
+		compiler.write_text("#!/bin/sh\necho gcc says nothing >&2\n")
+		with self.assertRaisesRegex(BuildFailed, "(?s)must be Apple's clang.*gcc says nothing"):
+			self.perform(mac, variables=variables)
+
 	def test_a_configure_that_is_not_autoconfs_is_run_as_it_is(self) -> None:
-		# zlib's refuses an option it does not know.
 		self.archive({"configure": "#!/bin/sh\n[ $# -eq 0 ]\n", "LICENCE": "free\n"})
 		self.perform(self.recipe())
 		self.assertFalse((self.work / "answers").exists())
 
 
+class Extracting(unittest.TestCase):
+	"""By the python a Mac build finds, whose tarfile has no `data_filter`."""
+
+	def setUp(self) -> None:
+		self.work = Path(tempfile.mkdtemp(prefix="extract-test-"))
+		self.addCleanup(shutil.rmtree, self.work)
+
+	def extract(self, *members: tarfile.TarInfo) -> None:
+		packed = io.BytesIO()
+		with tarfile.open(fileobj=packed, mode="w") as tar:
+			for member in members:
+				tar.addfile(member, io.BytesIO(b"x" * member.size))
+		packed.seek(0)
+		shutil.rmtree(self.work / "into", ignore_errors=True)
+		(self.work / "into").mkdir()
+		with (
+			mock.patch.object(build_recipe, "hasattr", lambda *_: False, create=True),
+			tarfile.open(fileobj=packed) as tar,
+			warnings.catch_warnings(),
+		):
+			warnings.simplefilter("ignore", DeprecationWarning)
+			safe_extractall(tar, self.work / "into")
+
+	def member(self, name: str, kind: bytes = tarfile.REGTYPE, link: str = "") -> tarfile.TarInfo:
+		info = tarfile.TarInfo(name)
+		info.type, info.linkname, info.size = kind, link, 1 if kind == tarfile.REGTYPE else 0
+		return info
+
+	def test_what_stays_in_the_tree_is_extracted(self) -> None:
+		self.extract(
+			self.member("a/file"),
+			self.member("a/link", tarfile.SYMTYPE, "../a/file"),
+			self.member("b/hard", tarfile.LNKTYPE, "a/file"),
+		)
+		self.assertEqual((self.work / "into/a/link").read_text(), "x")
+		self.assertEqual((self.work / "into/b/hard").read_text(), "x")
+
+	def test_what_would_land_outside_it_is_refused_with_nothing_extracted(self) -> None:
+		for bad, why in (
+			(self.member("../out"), "member escapes"),
+			(self.member(f"{self.work}/out"), "member escapes"),
+			(self.member("a/pipe", tarfile.FIFOTYPE), "device or fifo"),
+			(self.member("a/null", tarfile.CHRTYPE), "device or fifo"),
+			(self.member("a/link", tarfile.SYMTYPE, "../../out"), "link escapes"),
+			(self.member("a/link", tarfile.SYMTYPE, "/etc"), "link escapes"),
+			(self.member("a/hard", tarfile.LNKTYPE, "../out"), "link escapes"),
+		):
+			with self.subTest(name=bad.name, link=bad.linkname):
+				with self.assertRaisesRegex(BuildFailed, why):
+					self.extract(self.member("first"), bad)
+				self.assertEqual(list((self.work / "into").iterdir()), [])
+
+
 class ReadBack(unittest.TestCase):
-	"""What the install finds in a tarball: names easy to change here, and
-	impossible to notice until a host says a file is missing."""
 
 	def setUp(self) -> None:
 		self.work = Path(tempfile.mkdtemp(prefix="recipe-test-"))
@@ -512,38 +656,62 @@ class ReadBack(unittest.TestCase):
 class Checks(unittest.TestCase):
 	"""What a build refuses to hand on, by what the machine's programs say of it."""
 
-	def build(self, recipe: Recipe, **says: str) -> build_recipe.Build:
-		class Told(build_recipe.Build):
-			def ask(self, *argv: str) -> str:
-				return says[argv[0]]
-
-		machine = Machine(
-			work=Path("/w"), downloads=Path("/d"), out=Path("/o"), variables={}, jobs=1, answers=None,
-			log=io.StringIO(), step=lambda package, phase: contextlib.nullcontext(),
-		)
-		return Told(recipe, machine)
-
 	def test_a_linux_host_tool_that_is_not_static(self) -> None:
 		recipe = RECIPES["build_tmux linux-x64"]
 		check = recipe.checks[0]
-		check.perform(self.build(recipe, file="tmux: ELF 64-bit LSB executable, statically linked"))
+		check.perform(told(recipe, file="tmux: ELF 64-bit LSB executable, statically linked"))
 		with self.assertRaisesRegex(BuildFailed, "not statically linked"):
-			check.perform(self.build(recipe, file="tmux: ELF 64-bit LSB pie executable, dynamically linked"))
+			check.perform(told(recipe, file="tmux: ELF 64-bit LSB pie executable, dynamically linked"))
 
 	def test_a_mac_tool_that_loads_a_homebrew_library(self) -> None:
 		recipe = RECIPES["build_tmux darwin-arm64"]
 		check = recipe.checks[0]
 		ours = "tmux:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n"
-		check.perform(self.build(recipe, otool=ours))
+		check.perform(told(recipe, otool=ours))
 		with self.assertRaisesRegex(BuildFailed, "libevent"):
-			check.perform(self.build(recipe, otool=f"{ours}\t/opt/homebrew/opt/libevent/lib/libevent-2.1.7.dylib (x)\n"))
+			check.perform(told(recipe, otool=f"{ours}\t/opt/homebrew/opt/libevent/lib/libevent-2.1.7.dylib (x)\n"))
+
+	def test_a_mac_tool_that_imports_what_the_oldest_macos_lacks(self) -> None:
+		recipe = RECIPES["build_bash darwin-arm64"]
+		check = recipe.checks[1]
+
+		def newer(**names: str) -> str:
+			"""As clang says it, an error of a name it does not know between them."""
+			names = {build_recipe.NEWER: "13.0.1", **names}
+			return "<stdin>:3:47: error: use of undeclared identifier 'rl_line'\n".join(
+				f"<stdin>:9:45: warning: '{name}' is only available on macOS {version} or newer "
+				f"[-Wunguarded-availability-new]\n<stdin>:9:45: note: enclose '{name}' in a __builtin_available check "
+				"to silence this warning\n"
+				for name, version in names.items()
+			)
+
+		ours = (
+			"                 (undefined) external _malloc (from libSystem)\n"
+			"                 (undefined) external _realpath$DARWIN_EXTSN (from libSystem)\n"
+			"                 (undefined [lazy bound]) external ___stack_chk_fail (from libSystem)\n"
+		)
+		self.assertEqual(
+			build_recipe.macos_imports(ours), {"malloc": False, "realpath": False, "__stack_chk_fail": False}
+		)
+		weak = "                 (undefined) weak external _strchrnul (from libSystem)\n"
+		check.perform(told(recipe, nm=ours, cc=newer()))
+		with self.assertRaisesRegex(BuildFailed, r"macOS 13\.0 .*\n  strchrnul \(from macOS 15\.4, weak: null"):
+			check.perform(told(recipe, nm=ours + weak, cc=newer(strchrnul="15.4")))
+		# Of a header that is not asked, weak says enough.
+		with self.assertRaisesRegex(BuildFailed, r"strchrnul \(the headers asked do not say from which macOS, weak"):
+			check.perform(told(recipe, nm=ours + weak, cc=newer()))
+		# Declared by the source itself.
+		with self.assertRaisesRegex(BuildFailed, r"\n  pipe2 \(from macOS 27\.0\)\n"):
+			check.perform(told(recipe, nm=f"{ours} (undefined) external _pipe2 (from libSystem)\n", cc=newer(pipe2="27.0")))
+		with self.assertRaisesRegex(BuildFailed, "no import"):
+			check.perform(told(recipe, nm="", cc=newer()))
 
 	def test_an_instruction_beyond_the_baseline(self) -> None:
 		recipe = RECIPES["build_bash linux-x64"]
 		check = recipe.checks[1]
-		check.perform(self.build(recipe, objdump="  1:\tmovdqu (%rax),%xmm0\n"))
+		check.perform(told(recipe, objdump="  1:\tmovdqu (%rax),%xmm0\n"))
 		with self.assertRaisesRegex(BuildFailed, "SIGILL"):
-			check.perform(self.build(recipe, objdump="  1:\tvmovdqu (%rax),%ymm0\n"))
+			check.perform(told(recipe, objdump="  1:\tvmovdqu (%rax),%ymm0\n"))
 
 
 class LibrariesOutsideMacos(unittest.TestCase):

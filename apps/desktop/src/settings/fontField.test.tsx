@@ -1,17 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * Changing the Agent pane's font family.
- *
- * The bug this pins: the field used to apply every keystroke, so clearing
- * "SF Mono" to type "Menlo" asked DevHub to accept an empty font family, and
- * the refusal that came back was about a value nobody had chosen — while the
- * word being typed was still on screen. What is asserted here is that the
- * half-typed states never leave the window at all, and that the ones a person
- * really does type are carried through unchanged.
- *
- * Every free-text field in the window is now the same component, so this is
- * also the behaviour of the identifier, the folder and the socket name.
+ * The Agent pane's font family, and by it every free-text field of the window:
+ * one component.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -66,8 +57,8 @@ describe("the agent pane font family field", () => {
       '"Fira Code"',
       "SF Mono",
     ]) {
-      // Started from something else each time, so every spelling below is a
-      // real change rather than the value already in effect.
+      // Started from something else each time, so that every spelling below is
+      // a change.
       const { families, client } = harness("ui-monospace");
       const field = await openFontField(client);
 
@@ -85,8 +76,6 @@ describe("the agent pane font family field", () => {
     const { families, client } = harness();
     const field = await openFontField(client);
 
-    // The states a person passes through on the way from SF Mono to Menlo.
-    // The empty one is the one that used to be sent and refused.
     for (const step of ["", "M", "Me", "Men", "Menl", "Menlo"]) {
       type(field, step);
     }
@@ -106,8 +95,7 @@ describe("the agent pane font family field", () => {
     await new Promise((resolve) => setTimeout(resolve, TEST_SAVE_QUIET_MS));
     expect(families()).toEqual([]);
     expect(screen.getByRole("alert")).toHaveTextContent(FONT_FAMILY_RULE);
-    // The refusal is visible and the typing is kept — nothing is silently
-    // reverted behind the person's back.
+    // The typing is kept: nothing is reverted behind the person's back.
     expect(
       screen.getByLabelText("エージェントペーンのフォントファミリー"),
     ).toHaveValue("");
@@ -133,7 +121,6 @@ describe("the agent pane font family field", () => {
 
     expect(mono()).toBe(terminalFontStack("Example Mono"));
 
-    // A half-typed family is not one DevHub is on.
     type(field, "Other");
     expect(mono()).toBe(terminalFontStack("Example Mono"));
 

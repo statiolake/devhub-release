@@ -1,21 +1,13 @@
 // @vitest-environment jsdom
 
-/**
- * A gate's popover, and a gate's words on its node.
- */
-
+import {} from "../../model/ids.testKit";
 import { knownItem } from "../../model/github.testKit";
 import { regrouped, tasksIn } from "../../ipc/orchestratorBoard.testKit";
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard";
-import {
-  mount,
-  openLink,
-  toGraph,
-  gateButton,
-} from "./orchestratorBoard.testKit";
+import { mount, openLink, gateButton } from "./orchestratorBoard.testKit";
 import { PLAN } from "./orchestratorPlan.testKit";
 
 describe("the グラフ tab", () => {
@@ -52,7 +44,6 @@ describe("the グラフ tab", () => {
         ],
       },
     });
-    toGraph();
     const gate = screen.getByRole("button", {
       name: /ゲート 1 「Bob の承認」/u,
     });
@@ -62,7 +53,6 @@ describe("the グラフ tab", () => {
     expect(gate).toHaveAccessibleName(
       new RegExp(`確認 ${at(last)} → 次回 ${at(next)}`, "u"),
     );
-    // The rest on hover: who, and what the last check found.
     expect(gate.getAttribute("title")).toContain("担当: human: Bob");
     expect(gate.getAttribute("title")).toContain("「Slack: まだ返事なし」");
   });
@@ -90,10 +80,8 @@ describe("the グラフ tab", () => {
         ],
       },
     });
-    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /^ゲート 1 /u }));
     const popover = screen.getByRole("dialog", { name: /^ゲート 1 /u });
-    // Uncut: the whole condition, the whole note with its URL.
     expect(popover.querySelector(".orchestrator-task-title")).toHaveTextContent(
       what,
     );
@@ -117,7 +105,6 @@ describe("the グラフ tab", () => {
         ],
       },
     });
-    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /^ゲート 1 /u }));
     const popover = screen.getByRole("dialog", { name: /^ゲート 1 /u });
     const said = (popover.textContent ?? "").split(full).length - 1;
@@ -145,10 +132,8 @@ describe("the グラフ tab", () => {
         ],
       },
     });
-    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /^ゲート 1 /u }));
     const popover = screen.getByRole("dialog", { name: /^ゲート 1 /u });
-    // Said once, in the heading, its URL linked there.
     expect(popover).not.toHaveTextContent("待っているもの");
     const heading = popover.querySelector(".orchestrator-task-title")!;
     const link = within(heading as HTMLElement).getByRole("link", {
@@ -160,7 +145,6 @@ describe("the グラフ tab", () => {
     expect(openLink).toHaveBeenCalledWith(url, undefined);
   });
 
-  /** PLAN with its gate's pull request read, or not. */
   function titledGate(title: string | undefined): OrchestratorBoardWire {
     const gate = PLAN.plan.gates[0]!;
     const condition = gate.conditions[0]!;
@@ -174,7 +158,7 @@ describe("the グラフ tab", () => {
             plan: {
               ...waiting.plan,
               after: waiting.plan.after.map((one) =>
-                one.ref === "g1"
+                one.ref.kind === "gate"
                   ? { ...one, urls: ["https://github.com/acme/app/pull/9"] }
                   : one,
               ),
@@ -206,20 +190,16 @@ describe("the グラフ tab", () => {
 
   it("names a gate's pull request by its title: the heading, its row, the chips elsewhere", () => {
     mount(titledGate("Fix the login race"));
-    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /^ゲート 1 /u }));
     const popover = screen.getByRole("dialog", { name: /^ゲート 1 /u });
     expect(popover.querySelector(".orchestrator-task-title")).toHaveTextContent(
       "#9 が変わったら「Fix the login race」",
     );
-    // Its number at the head's left, as on its node.
     expect(
       popover.querySelector(".orchestrator-task-head > :first-child"),
     ).toHaveTextContent("ゲート 1");
-    // Its item on the shared row, with its title.
     expect(popover.querySelector(".orchestrator-pull")).not.toBeNull();
     expect(popover).toHaveTextContent("Fix the login race");
-    // The task waiting on it says nothing of it: the diagram's line does.
     fireEvent.keyDown(popover, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: /%3 リリース/u }));
     const task = screen.getByRole("dialog", { name: /%3 リリース/u });
@@ -228,7 +208,6 @@ describe("the グラフ tab", () => {
 
   it("falls back to the condition and the link's id when the title is unknown", () => {
     mount(titledGate(undefined));
-    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /^ゲート 1 /u }));
     const popover = screen.getByRole("dialog", { name: /^ゲート 1 /u });
     expect(popover.querySelector(".orchestrator-task-title")).toHaveTextContent(
@@ -239,7 +218,6 @@ describe("the グラフ tab", () => {
 
   it("opens a gate's details over it from the keyboard: every condition, who, when, what waits", () => {
     mount(PLAN);
-    toGraph();
     const gate = screen.getByRole("button", { name: /^ゲート 1 /u });
     gate.focus();
     fireEvent.keyDown(gate, { key: "Enter" });
@@ -247,11 +225,9 @@ describe("the グラフ tab", () => {
     expect(popover).toHaveTextContent("changed acme/app#9");
     expect(popover).toHaveTextContent("upstream maintainer");
     expect(popover).toHaveTextContent("待機対象リリース（%3）");
-    // Its target is a link to the pull request.
     expect(
       within(popover).getByRole("link", { name: /app#9|acme\/app/u }),
     ).toHaveAttribute("title", "https://github.com/acme/app/pull/9");
-    // One at a time: another node's replaces it.
     fireEvent.click(gateButton());
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.getByRole("dialog")).toHaveAccessibleName(/%1/u);

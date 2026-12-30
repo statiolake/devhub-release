@@ -1,11 +1,7 @@
 /**
  * What git does to a repository's checkouts: a branch is fetched and checked
  * out, in a worktree of its own or in the root, and a worktree is locked, let
- * go of and removed.
- *
- * The knowledge about *where* things go is not here; it is in
- * `model/worktrees.ts`, because the page has to show the person the same answer
- * before anything is run.
+ * go of and removed. Where a worktree goes is `model/worktrees.ts`'s to say.
  */
 
 import { whileOnMachine } from "../runtime/machineHolds.js";
@@ -26,7 +22,7 @@ import {
 	NamedFailure,
 	workspaceFailure,
 } from "../../model/failure.js";
-import { LOOSE_COMMITS, UNCOMMITTED } from "../../model/closeInspection.js";
+import { LOOSE_COMMITS, UNCOMMITTED } from "../../model/workAtRisk.js";
 import { baseName, parentPath } from "../../model/pathNames.js";
 import { readableShellWord } from "../../model/shellQuote.js";
 import {
@@ -69,12 +65,9 @@ import {
 import { numbersAtLeast } from "../../model/versions.js";
 
 /**
- * The fetch before a new branch did not work.
- *
- * Its own failure, and its own code, because it is the only one here that has a
- * second answer: `origin` as of the last successful fetch is still on disk, and
- * whether to start a branch from a copy that may be days old is the person's
- * call. The reason is in its title, which is what the question quotes.
+ * The fetch before a new branch did not work. It has a code of its own because
+ * it is the only failure here with a second answer: to start from `origin` as
+ * it is on disk (`allowStaleBase`). The question quotes its title.
  */
 function fetchFailure(reason: string): NamedFailure {
 	return failureSaying(
@@ -84,26 +77,18 @@ function fetchFailure(reason: string): NamedFailure {
 }
 
 /**
- * Remove a worktree. Let git refuse, unless the person has already been asked.
- *
- * Without `force`, git declines to remove a worktree with changes in it, and
- * that refusal is the last check standing between somebody and work they cannot
- * get back — DevHub's own idea of "clean" is a poll up to a minute old, so it is
- * never the authority. This is the path a removal takes when DevHub believes the
- * worktree is clean: nothing is confirmed, because there is nothing to lose, and
- * if the poll was stale git says so and nothing has happened.
- *
- * `force` is the other path, and it is only ever reached through the question
- * that names what will be destroyed. It exists because git's refusal is a dead
- * end otherwise: a worktree with uncommitted changes could not be removed from
- * DevHub at all, however sure the person was.
+ * Remove a worktree. Without `force`, git declines to remove one with changes
+ * in it, and that refusal is the last check standing between somebody and work
+ * they cannot get back: DevHub's own idea of "clean" is a poll up to a minute
+ * old. `force` is only ever reached through the question that names what will
+ * be destroyed.
  *
  * git looks for what is not tracked whatever the person set
  * (`status.showUntrackedFiles=no`, which spares a large repository's `git
  * status`): with that, it would take a worktree with new files in it for clean,
  * and delete them.
  *
- * The branch is not touched either way: see `deleteWorktree` in the controller.
+ * The branch is not touched either way.
  */
 export async function removeWorktree(
 	git: GitIn,
@@ -153,11 +138,9 @@ export async function unlockWorktree(
 }
 
 /**
- * Lock the worktree DevHub made, so that a `git worktree prune` run inside its
- * dev container, where the record's back-pointer names a path that is not
- * there, cannot forget it (see `runtime/worktreeMount.ts`). A git that cannot
- * leaves it unlocked, and says so in the log: the worktree is there, and
- * failing it for this would orphan it.
+ * Lock the worktree DevHub made (`runtime/worktreeMount.ts` says why). A git
+ * that cannot leaves it unlocked, and says so in the log: the worktree is
+ * there, and failing it for this would orphan it.
  */
 export async function lockWorktree(
 	git: GitIn,
@@ -177,8 +160,7 @@ export async function lockWorktree(
  * *next* `git worktree add` on that path refuse. This one and no other, as a
  * `git worktree prune` would: another whose folder cannot be seen now may be on
  * a disk that is not mounted, and what only its record holds (a commit no
- * branch has, what was staged) would go with it. One git has no record of is
- * forgotten already.
+ * branch has, what was staged) would go with it.
  */
 export async function forgetWorktree(
 	git: GitIn,
@@ -190,15 +172,9 @@ export async function forgetWorktree(
 }
 
 /**
- * Bring one branch here from a remote other than `origin`, for a question
- * rather than for work: a pull request's head on a fork this clone already
- * has as a remote.
- *
- * Best effort, and deliberately so: what it changes is only how much this
- * clone knows about somebody else's copy — a branch that arrives can be
- * offered, one that does not is reported as out of reach. `origin` itself is
- * never fetched here; the assignment fetched it once, first
- * (`fetchOriginFirst`).
+ * Bring one branch here from a remote other than `origin`: a pull request's
+ * head on a fork this clone already has as a remote. Best effort: a branch that
+ * does not arrive is reported as out of reach.
  */
 export async function fetchBranchFrom(
 	git: GitIn,
@@ -222,11 +198,9 @@ export async function fetchBranchFrom(
 }
 
 /**
- * The one `git fetch` DevHub runs: in a turn of the repository, shared with
- * whoever came before it began, and kept going past a git outside DevHub.
- *
- * `--quiet`: only what went wrong is said, so that a fetch of hundreds of
- * branches cannot push its own error past what DevHub reads of it.
+ * The one `git fetch` DevHub runs. `--quiet`: only what went wrong is said, so
+ * that a fetch of hundreds of branches cannot push its own error past what
+ * DevHub reads of it.
  */
 async function fetchInTurn(
 	turn: RepositoryTurn,
@@ -252,11 +226,9 @@ async function fetchInTurn(
 }
 
 /**
- * A step that is allowed to not happen — a fork's branch fetched for a
- * question, a lock, the clone's idea of `origin`'s default — not having
- * happened. What it was for goes on without it, as each step's doc says; the
- * failure is not dropped: it is logged in git's own words. A cancel is not a
- * failure of the step but the person stopping all of it, and goes on up.
+ * A step that is allowed to not happen did not: it is logged in git's own
+ * words. A cancel is not a failure of the step but the person stopping all of
+ * it, and goes on up.
  */
 function bestEffortFailed(step: string, failure: unknown): void {
 	if (isCancellation(failure)) throw failure;
@@ -264,18 +236,9 @@ function bestEffortFailed(step: string, failure: unknown): void {
 }
 
 /**
- * Fetch `origin` once, before anything is decided about the work's branch.
- *
- * Assigning an Issue asks several questions whose answers are on the remote —
- * does the Issue's branch exist there, which is a pull request's head, which
- * branch is the default to start a new one from — and they are only as good as
- * the last fetch. So the fetch comes first, once, and every later step is
- * handed its result (`WorktreeOptions.origin`) rather than fetching again.
- *
- * A fetch that fails stops here with git's own reason (`fetchFailure`), unless
- * the person has already said to go on from the copy on disk
- * (`allowStaleBase`): the window asks them, the command line takes it as
- * `--offline`.
+ * Fetch `origin` once, before anything is decided about the work's branch:
+ * whether it exists there, which is a pull request's head, which branch is the
+ * default. Every later step is handed the result (`WorktreeOptions.origin`).
  */
 export async function fetchOriginFirst(
 	git: GitIn,
@@ -288,7 +251,6 @@ export async function fetchOriginFirst(
 		remoteNames(git, cancel),
 		commonDirectory(git, cancel),
 	]);
-	// Nothing to fetch, so no turn to wait for.
 	if (common === undefined || !remotes.includes("origin")) return "on-disk";
 	const { says, cancel: left } = options;
 	if (repositoryBusy(common)) says?.("waiting_for_git");
@@ -305,9 +267,7 @@ export async function fetchOriginFirst(
 	return fetched ? "fetched" : "on-disk";
 }
 
-/** How `ensureWorktree` makes one, and what it tells whoever asked. */
 export interface WorktreeOptions extends WorktreeTerms {
-	/** Told how far it is, for whoever asked to show. */
 	readonly says?: (step: WorktreeStep) => void;
 	/**
 	 * Whoever asked has left. The caller is answered at once (`cancelled`). A
@@ -326,7 +286,9 @@ export interface WorktreeOptions extends WorktreeTerms {
 	readonly made?: (path: string) => void;
 }
 
-/** The branch asked for, by name. */
+const OR_AS_A_WORKTREE =
+	"か、代わりにブランチをワークツリーとして開いてください。";
+
 function askedBranch(branch: string): string {
 	const name = branch.trim();
 	if (name.length === 0) {
@@ -337,10 +299,8 @@ function askedBranch(branch: string): string {
 
 /**
  * The repository `git.folder` is of, to check a branch out from. One with no
- * commit has nothing to check out: git answers "invalid reference" for
- * whatever base it is given. Refused here, in a sentence that says what would
- * fix it, rather than letting git refuse it in terms that describe the
- * argument DevHub built instead of the thing the person asked for.
+ * commit is refused here: git would answer "invalid reference", which is about
+ * the argument DevHub built and not about what the person asked for.
  */
 async function checkedOutFrom(git: GitIn) {
 	const [repository, common] = await Promise.all([
@@ -359,27 +319,16 @@ async function checkedOutFrom(git: GitIn) {
 }
 
 /**
- * The worktree for a piece of work's branch, made if it is not there yet.
+ * The worktree for a piece of work's branch, made if it is not there yet
+ * (`docs/agent-gui.md`, "Resuming an earlier session").
  *
- * Where the branch already is decides first: git's record of which worktree
- * holds which branch is the answer to "is this work checked out", whatever the
- * folder is called — so a worktree made by hand, or by an earlier DevHub that
- * named folders after branches, is switched to rather than duplicated. Only a
- * branch that is checked out nowhere gets a new worktree, and that one goes
- * where `newWorktreeDirectory` says: named for the Issue, not for the branch.
+ * A directory already at the new one's name is refused, whatever branch it
+ * holds: it may be the same Issue's work under an older name, and which of the
+ * two to keep is the person's call.
  *
- * A directory already at that name is never written into. A worktree holding
- * a different branch there is refused with the branch it holds — it may be the
- * same Issue's work under an older name, and which of the two to keep is the
- * person's call, not a folder to open under the wrong branch — and anything
- * else there is refused as being in the way. A branch that exists locally or
- * on a remote is checked out rather than forked; one that does not exist yet
- * starts from the remote's default branch (see `baseRef`).
- *
- * All of that is decided and done in one turn of the repository
+ * Looking for the branch and making the worktree are one turn of the repository
  * (`repositoryTurns.ts`), so that two callers wanting one branch get the one
- * worktree. A branch whose worktree is there already is answered before the
- * turn: it waits for nobody's fetch.
+ * worktree.
  */
 export async function ensureWorktree(
 	git: GitIn,
@@ -453,7 +402,6 @@ export async function ensureWorktree(
 			}
 
 			const start = await startOf(turn);
-			// `--relative-paths` where this git has it: see `worktreeAddArguments`.
 			const add = await worktreeAddArguments(git);
 			cancel?.check();
 			await runGit(
@@ -466,11 +414,9 @@ export async function ensureWorktree(
 						[...add, "--no-track", "-b", name, target, start.base]
 					: start.kind === "local"
 						? [...add, target, name]
-						: // Started from the remote-tracking ref by name: a branch of the
-							// same name on a second remote must not be able to decide this. A
-							// picked remote branch says `--track` outright, so the local
-							// branch it becomes follows the remote one whatever
-							// `branch.autoSetupMerge` says.
+						: // From `ref` by name (`BranchWhereabouts`). A picked remote branch
+							// says `--track` outright, so the local branch it becomes follows
+							// the remote one whatever `branch.autoSetupMerge` says.
 							[
 								...add,
 								...(work.kind === "branch" ? ["--track"] : []),
@@ -494,7 +440,6 @@ export async function ensureWorktree(
 				);
 				cancel.check();
 			}
-			// `disposeWorktreeFolder` unlocks it before removing.
 			await lockWorktree(
 				git,
 				target,
@@ -629,18 +574,14 @@ function branchStart(
 
 /**
  * Check a branch out in the repository's own folder rather than in a worktree,
- * starting it from the remote's default branch when it does not exist yet.
- *
- * The same rules as `ensureWorktree` for where the branch comes from — here,
- * on a remote, or new from `baseRef` without tracking the trunk — and for a
- * pull request whose branch is nowhere, which is refused rather than invented.
+ * from where `branchStart` says.
  *
  * A root with uncommitted changes is refused: `git switch` would carry them
  * onto the other branch or stop half-way, and either is a decision about
- * somebody's unsaved work that is theirs to make. A branch already checked out
- * in another worktree is refused too, because git gives one branch one folder.
- * And so is a root with commits no branch has: `git switch` would leave them
- * where only the reflog names them.
+ * somebody's unsaved work that is theirs to make. So is a branch already
+ * checked out in another worktree, because git gives one branch one folder, and
+ * a root with commits no branch has: `git switch` would leave them where only
+ * the reflog names them.
  */
 export async function switchRootBranch(
 	git: GitIn,
@@ -665,13 +606,13 @@ export async function switchRootBranch(
 			}
 			if ((await readDirty(main)) !== false) {
 				throw workspaceFailure(
-					`${baseName(root)} に${UNCOMMITTED}があります。コミットかスタッシュをするか、代わりにブランチをワークツリーとして開いてください。`,
+					`${baseName(root)} に${UNCOMMITTED}があります。コミットかスタッシュをする${OR_AS_A_WORKTREE}`,
 				);
 			}
 			const loose = await commitsOnNoBranch(main);
 			if (loose > 0)
 				throw workspaceFailure(
-					`${root} には、${LOOSE_COMMITS}が ${String(loose)} 件あり、ブランチを切り替えると失われるため、切り替えませんでした。「${branchCommand(root)}」でブランチに残すか、代わりにブランチをワークツリーとして開いてください。`,
+					`${root} には、${LOOSE_COMMITS}が ${String(loose)} 件あり、ブランチを切り替えると失われるため、切り替えませんでした。「${branchCommand(root)}」でブランチに残す${OR_AS_A_WORKTREE}`,
 				);
 			const start = await startOf(turn);
 			await runGit(
@@ -689,26 +630,19 @@ export async function switchRootBranch(
 	);
 }
 
-/** Where an Issue's branch is to be checked out, and on what terms. */
 export interface IssueCheckoutOptions extends WorktreeOptions {
 	/** In the clone's own folder (`switchRootBranch`) rather than a worktree. */
 	readonly inRoot?: boolean;
 }
 
-/** The folder a branch is checked out in, and how the fetch before it went. */
 export interface CheckedOut {
 	readonly path: string;
 	readonly origin: OriginFetch;
 }
 
 /**
- * The folder for an Issue's or a pull request's branch, `origin` fetched first.
- *
- * The one order an assignment's git runs in: fetch `origin` once
- * (`fetchOriginFirst`) — unless the caller already did and hands the result
- * in — and only then look at which worktree holds the branch, whether it
- * exists here or on a remote, and what a new one starts from, each of which is
- * handed that result instead of fetching again.
+ * The folder for an Issue's or a pull request's branch, `origin` fetched first
+ * (`fetchOriginFirst`) unless the caller hands its own fetch in.
  */
 export async function prepareIssueCheckout(
 	git: GitIn,
@@ -745,27 +679,16 @@ export async function wantedWorktree(
 }
 
 /**
- * `git worktree add`, with `--relative-paths` when this git understands it.
+ * `git worktree add`, with `--relative-paths` when this git understands it: the
+ * worktree's link and its record's then name each other relatively, so the pair
+ * keeps working wherever the two folders are mounted side by side. DevHub's own
+ * dev containers do not need it (`runtime/worktreeMount.ts`).
  *
- * A worktree's `.git` is a one-line file, `gitdir: <path>`, pointing at its
- * record in the main repository's `.git/worktrees/<name>`, and git has always
- * written that path absolute — `/Users/me/src/widget/.git/worktrees/…`. That
- * is fine on this Mac and fatal in a dev container: the container sees the
- * worktree at `/workspaces/…`, the absolute path names a folder that is not
- * there, and every git command inside answers "not a git repository". Git 2.48
- * added `--relative-paths`, which writes both links (the worktree's `.git` and
- * the record's `gitdir` back-pointer) relative to each other, so the pair keeps
- * working wherever the two folders are mounted side by side — which is what
- * `devcontainer up --mount-git-worktree-common-dir` does (see
- * `runtime/worktreeMount.ts` and `docs/remote-containers.md`).
- *
- * An older git refuses the option outright, so the version is asked first and
- * an older one gets the plain command: its worktrees work everywhere they
- * always did, and a container gets the absolute-path fallback mount instead.
- * Existing worktrees are left as they are, and so is `worktree.useRelativePaths`:
- * `git worktree repair --relative-paths` converts one, and is the person's to
- * run, because it rewrites links that a git older than 2.48 — another tool's,
- * or the one inside an old container image — can no longer read.
+ * An older git refuses the option outright. The worktrees there already are
+ * left as they are, and so is `worktree.useRelativePaths`: `git worktree repair
+ * --relative-paths` rewrites links that a git older than 2.48 (another tool's,
+ * or one inside an old container image) can no longer read, so it is the
+ * person's to run.
  */
 async function worktreeAddArguments(
 	command: GitCommand,
@@ -775,7 +698,6 @@ async function worktreeAddArguments(
 		: ["worktree", "add"];
 }
 
-/** Whether `git worktree add --relative-paths` exists here (git >= 2.48). */
 export async function gitSupportsRelativeWorktrees(
 	command: GitCommand,
 ): Promise<boolean> {
@@ -803,25 +725,13 @@ export function gitVersionAtLeast(
 /**
  * Where a new branch starts: the remote's default branch, brought up to date.
  *
- * Not the branch that happens to be checked out. Work on an Issue starts from
- * what everyone else is starting from, and a worktree made while standing on
- * somebody's half-finished branch would inherit it silently — which is the
+ * Not the branch that happens to be checked out: a worktree made while standing
+ * on somebody's half-finished branch would inherit it silently, which is the
  * kind of mistake that is only discovered in review.
  *
- * `origin/HEAD` is what "the default branch" means locally; it is refreshed
- * first, so a branch made today starts from what `origin` has today. A clone
- * with no `origin` has no such answer, and the branch checked out in the main
- * worktree is the closest thing the repository itself can say. When even that
- * is missing — a repository with no commits, or a detached head — DevHub says
- * so rather than picking something.
- *
- * The fetch happens every time — once, at the start of an assignment
- * (`fetchOriginFirst`, handed on as `options.origin`), or here when nobody
- * fetched first — and a fetch that fails is not worked around quietly. It stops the worktree and is reported with git's own reason, and the
- * step that asked for the branch offers the second answer: start from the
- * `origin` already on disk anyway. That is a decision with consequences — work
- * based on a copy that may be days old — so it is the person's to make, once,
- * where they can read why they are being asked.
+ * A clone with no `origin` has no such answer, and the branch checked out in it
+ * is the closest thing the repository itself can say. When even that is missing
+ * DevHub says so rather than picking something.
  */
 async function baseRef(
 	turn: RepositoryTurn,
@@ -864,7 +774,6 @@ async function baseRef(
 		if (known !== undefined) return `origin/${known}`;
 	}
 	const local = await readBranch(git, git.folder);
-	// By its whole name: a tag of the same name would be taken for it.
 	if (local !== undefined) return branchRef(local);
 	throw workspaceFailure(
 		"新しいブランチの起点がわかりません: このリポジトリには origin もチェックアウト中のブランチもありません。",
@@ -872,15 +781,8 @@ async function baseRef(
 }
 
 /**
- * Bring `origin` up to date, or say why not.
- *
- * One implementation for the two reasons DevHub fetches — to start a branch
- * from what everyone else is starting from, and to find a branch somebody else
- * pushed — because they want the same thing from a failure: without leave to go
- * on it stops the worktree and is reported in git's own words, and with leave
- * it answers that the copy on disk is what there is.
- *
- * A repository with no `origin` has nothing to fetch and nothing to report.
+ * Bring `origin` up to date; whether it was. A repository with no `origin` has
+ * nothing to fetch and nothing to report.
  */
 async function fetchOrigin(
 	turn: RepositoryTurn,
@@ -896,20 +798,14 @@ async function fetchOrigin(
 		await fetchInTurn(turn, git, ["origin"], cancel);
 		return true;
 	} catch (error: unknown) {
-		// Not swallowed: without leave to go on, this is the answer, and the
-		// person is told what git said and asked what to do about it.
 		if (options.allowStaleBase !== true) throw fetchFailure(failureText(error));
 		return false;
 	}
 }
 
 /**
- * Whether there is anything at all at this path, on the repository's machine.
- *
- * A probe through the runtime and not `node:fs`, because the path is beside a
- * checkout that may be on another machine, and a `stat` of it here would be a
- * question about the wrong disk — one that answers "nothing there" for a
- * folder that is very much there.
+ * Whether there is anything at all at this path. Asked through the runtime and
+ * not `node:fs`, because the checkout may be on another machine.
  */
 async function exists(runtime: Runtime, path: string): Promise<boolean> {
 	return (await runtime.stat(path)) !== "absent";

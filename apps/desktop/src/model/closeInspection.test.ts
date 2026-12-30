@@ -1,3 +1,4 @@
+import { aWorkspaceId } from "./ids.testKit.js";
 import { codeOf } from "./domainError.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -14,7 +15,6 @@ import {
 import { interruptsNothing } from "./agent.js";
 import type { AgentStatus } from "./agentStatus.js";
 import { DomainErrorCode } from "./domainError.js";
-import { workspaceId } from "./ids.js";
 import { NO_NAME } from "./editorSession.js";
 
 const UUID_A = "550e8400-e29b-41d4-a716-446655440000";
@@ -66,7 +66,7 @@ describe("close inspection", () => {
 
   it("retains workspace identity and every resource state in the projection", () => {
     const projection = closeInspectionProjection(
-      workspaceId(UUID_A),
+      aWorkspaceId(UUID_A),
       "DevHub",
       {
         ...CLEAN_INSPECTION,
@@ -131,15 +131,11 @@ describe("what the Agents in a workspace amount to for a close", () => {
   });
 
   it("counts an Agent nobody has read, and one that failed", () => {
-    // Not knowing is not idle, and an error is on a screen that stopping the
-    // Agent throws away.
     expect(agentsInspection(read("unknown"))).toMatchObject({ count: 1 });
     expect(agentsInspection(read("error"))).toMatchObject({ count: 1 });
   });
 
   it("does not count a GUI Agent whose CLI stopped itself", () => {
-    // Signed out or refusing to start, the CLI takes no turn and runs
-    // nothing, and what it said is in the journal, not only on a screen.
     for (const code of [
       "conversation_not_signed_in",
       "conversation_refused",
@@ -153,7 +149,6 @@ describe("what the Agents in a workspace amount to for a close", () => {
         true,
       );
     }
-    // A conversation DevHub stopped reading may still be mid-turn.
     expect(
       interruptsNothing({
         status: "error",

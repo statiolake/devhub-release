@@ -1,12 +1,8 @@
 // @vitest-environment jsdom
-/**
- * What the page says while it is out of touch with DevHub (`OutOfTouch.tsx`,
- * the failures' store and the phone's one stack of notices).
- */
 
+import { aTaskId } from "../model/ids.testKit.js";
 import { draftIn, type DraftFor } from "../model/draft.js";
 import { anAgentId } from "../model/ids.testKit";
-import { taskId } from "../model/orchestrationIds";
 import {
   act,
   cleanup,
@@ -105,7 +101,7 @@ describe("a page that is behind", () => {
     link({ kind: "behind", since: NOON });
     const wait = screen.getByRole("status");
     expect(wait.textContent).toBe("DevHub に接続中… 12:34\u00a0時点の表示");
-    // The one wait's own threshold (`wait.css`); the subtitle goes by the same.
+    // The one wait's own threshold (`wait.css`).
     expect(wait.hasAttribute("data-at-once")).toBe(false);
     expect(screen.getByText("devhub").hasAttribute("data-waited")).toBe(true);
     expect(screen.queryByRole("alert")).toBeNull();
@@ -189,7 +185,6 @@ describe("what the page did not expect", () => {
     const [notice] = failures.current();
     expect(notice?.summary).toBe(APP_ERROR_SUMMARY.unexpected_failure);
     expect(notice?.detail).toBeUndefined();
-    // Its 「詳細をコピー」 is made of it where it is drawn.
     expect(notice?.technical).toContain("x is undefined");
   });
 });
@@ -216,7 +211,7 @@ describe("words not sent", () => {
     expect(holdsUnsentWords(document)).toBe(true);
     picturesHere.clear();
     expect(holdsUnsentWords(document)).toBe(false);
-    wordsWritten({ kind: "instruction", task: taskId(7) }, "見て");
+    wordsWritten({ kind: "instruction", taskId: aTaskId(7) }, "見て");
     expect(holdsUnsentWords(document)).toBe(true);
   });
 

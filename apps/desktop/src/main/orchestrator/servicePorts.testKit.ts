@@ -6,18 +6,18 @@ import {
 } from "./orchestratorService.js";
 
 /**
- * The service on `clock`, with every port as in a DevHub where nothing is
- * wrong and nothing happens by itself, `given` in place of the ones the test
- * is about. A model asked answers that there is nothing to do (the screener:
- * that no profile can run it, so the leader screens); what a test must say
- * itself (a fork, a start, a wait command) fails, saying so.
+ * Every port as in a DevHub where nothing is wrong and nothing happens by
+ * itself, `given` in place of the ones the test is about. A model asked answers
+ * that there is nothing to do (the screener: that no profile can run it, so the
+ * leader screens); what a test must say itself (a fork, a start, a wait
+ * command) fails, saying so.
  */
 export function serviceWith(
 	clock: HandClock,
 	given: Pick<OrchestratorServicePorts, "store" | "settings"> & {
-		/** The open Agents, as the test says them now (`SaidAgents`). */
+		/** As the test says them now (`SaidAgents`). */
 		readonly agents: () => readonly AgentSaid[];
-		/** One of them, for a test that counts how often all are read. */
+		/** For a test that counts how often all are read. */
 		readonly agent?: ((id: string) => AgentSaid | undefined) | undefined;
 	} & {
 		readonly [K in Exclude<

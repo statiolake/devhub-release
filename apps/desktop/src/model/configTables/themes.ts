@@ -1,10 +1,9 @@
-import { ANSI_COLOURS } from "../themes/color.js";
+import { ANSI_COLOURS, isHexColor } from "../themes/color.js";
 import {
   formatThemeSelection,
   parseThemeSelection,
 } from "../themes/selection.js";
 import { firstTwice } from "../twice.js";
-import { isHexColor } from "../themes/color.js";
 import { completeTheme, type Theme } from "../themes/theme.js";
 import {
   setting,
@@ -13,16 +12,16 @@ import {
   type ValuesOf,
 } from "./declare.js";
 
+const NO_NEOVIM = "DevHub はもう Neovim を描かないので";
+
 const NOT_TAKEN = { code: "invalid_theme" } as const satisfies ValueRefusal;
 
-/** A colour's fields: `#rrggbb` or `#rgb`, the space around it not part of it. */
 const COLOR = {
   typeNote: '"#rrggbb"',
   kept: (value: string) => value.trim(),
   rule: (value: string) => (isHexColor(value.trim()) ? undefined : NOT_TAKEN),
 } as const;
 
-/** Why `palette`, a list, is not sixteen colours: which of them is not one. */
 function paletteRefusal(palette: readonly unknown[]): ValueRefusal | undefined {
   if (palette.length !== ANSI_COLOURS) return NOT_TAKEN;
   const at = palette.findIndex(
@@ -32,23 +31,23 @@ function paletteRefusal(palette: readonly unknown[]): ValueRefusal | undefined {
 }
 
 /**
- * `[themes.<name>]`: the person's own colour themes (`docs/themes.md`), as
- * written. The colours one leaves out are filled in where it is used
- * (`completeTheme`), and only what it says is written back.
+ * What a theme leaves out is filled in where it is used (`completeTheme`), and
+ * only what it says is written back.
  */
 export const THEMES = {
+  kind: "named",
   name: "themes",
   header: '[themes."<name>"]',
   docs: "docs/themes.md",
-  // A name `appearance.theme` could not spell.
   named: (name: string) =>
     [name, formatThemeSelection({ light: name, dark: "x" })].every((text) => {
       const read = parseThemeSelection(text);
-      return "light" in read && read.light === name;
+      return read.kind === "ok" && read.value.light === name;
     })
       ? undefined
       : NOT_TAKEN,
   each: {
+    kind: "table",
     keys: {
       background: setting(
         { type: "string" },
@@ -117,30 +116,27 @@ export const THEMES = {
         },
       ),
       neovim_colorscheme: {
-        removed:
-          "DevHub はもう Neovim を描かないので、テーマに合わせるカラースキームはありません。ターミナルで動かす Neovim は自分の設定を読みます。",
+        kind: "removed",
+        removed: `${NO_NEOVIM}、テーマに合わせるカラースキームはありません。ターミナルで動かす Neovim は自分の設定を読みます。`,
       },
       neovim_plugin: {
-        removed:
-          "DevHub はもう Neovim を描かないので、テーマと一緒に指定するカラースキームのプラグインはありません。",
+        kind: "removed",
+        removed: `${NO_NEOVIM}、テーマと一緒に指定するカラースキームのプラグインはありません。`,
       },
     },
   },
 } as const satisfies ConfigPart;
 
-/** One of the file's own themes, with its name. */
 export type CustomThemeConfig = {
   readonly name: string;
 } & ValuesOf<typeof THEMES.each>;
 
-/** The themes of `[themes.*]`, in file order. */
 export function themesOf(
   tables: ValuesOf<typeof THEMES>,
 ): readonly CustomThemeConfig[] {
   return Object.entries(tables).map(([name, theme]) => ({ name, ...theme }));
 }
 
-/** `themes` as the file has them, by name. */
 export function themeTables(
   themes: readonly CustomThemeConfig[],
 ): ValuesOf<typeof THEMES> {
@@ -155,7 +151,6 @@ export function themeTwice(
   return twice === undefined ? undefined : themes[twice.at]!.name;
 }
 
-/** The file's own themes, with what each leaves out filled in. */
 export function customThemesOf({
   themes,
 }: {

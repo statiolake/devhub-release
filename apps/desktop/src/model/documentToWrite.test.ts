@@ -33,11 +33,9 @@ function reads(document: Record<string, TomlValue>): Meant {
   };
 }
 
-/** What a save writes over `written` once `change` was made to what it means. */
 function saved(
   written: Record<string, TomlValue>,
   change: (settings: Meant) => void,
-  /** The lists of it that are `[[blocks]]`. */
   blocks: readonly unknown[] = [],
 ): Record<string, TomlValue> {
   const wanted = structuredClone(reads(written));

@@ -1,5 +1,3 @@
-/** The client of an engine that runs in the test's own process, for a test of the Agents' wiring. */
-
 import { SLEEP_OFF } from "../agent/conversation/sleepPlan.js";
 import type { Runtime } from "../runtime/runtime.js";
 import {
@@ -9,7 +7,10 @@ import {
 } from "./client.js";
 import { engineInMain } from "./inMain.js";
 
-/** `launch`: another engine's process than the one here; `here` is what follows it once it is given up on. */
+/**
+ * `launch`: another engine's process than the one here, which follows it once
+ * it is given up on.
+ */
 export function engineOn(
 	localRuntime: () => Runtime,
 	launch?: EngineLauncher,
@@ -18,7 +19,7 @@ export function engineOn(
 	return engineClient({ launch: launch ?? here, here });
 }
 
-/** The client of an engine, what is off in the settings off, but for what is `given`. */
+/** With what is off in the settings off. */
 export const engineClient = (
 	given: Pick<EngineClientOptions, "launch" | "here"> &
 		Partial<EngineClientOptions>,

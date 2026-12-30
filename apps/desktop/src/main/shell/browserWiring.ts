@@ -1,9 +1,6 @@
 /**
  * Where the Workspaces' browsers are put together (`docs/browser.md`,
- * `BrowserHost`), and handed over whole: over the window, which lays their
- * pages, the model, which has who operates which tab, and the notices. The
- * window is given their pages here, and the Orchestrator looks again when an
- * Agent asks the person to take a page over.
+ * `BrowserHost`), and handed over whole.
  */
 
 import { SHOWING_A_BROWSER_TAB } from "./pagePublication.js";
@@ -26,23 +23,18 @@ import type { SettingsReader } from "./runningSettings.js";
 import type { SecretsWiring } from "./secretsWiring.js";
 import { shellWindow } from "./shellWindow.js";
 
-/** What the browsers are made of. */
 export interface BrowserParts {
-	/** Where DevHub's state is: `state.json`'s folder. */
 	readonly stateFolder: string;
 	readonly settings: SettingsReader;
 	readonly secrets: SecretsWiring;
-	/** The one register of what the person is asked. */
 	readonly questions: Questions;
 	readonly coordinator: AppCoordinator;
 	readonly operations: Operations;
 	/** The Agents' grants are drawn from it. */
 	readonly projection: Projection;
-	/** The Agents the comments go to, and the Orchestrator. */
 	readonly services: LateServices;
 	readonly pagesShown: PagesShown;
 	readonly panes: Panes;
-	/** What the person closed, for the way back. */
 	readonly recentlyClosed: Pick<RecentlyClosed, "rememberPages" | "webPages">;
 	readonly notices: Notices;
 }
@@ -83,18 +75,14 @@ export function wireBrowsers(parts: BrowserParts): BrowserHost {
 				},
 			};
 		},
-		showTab: (workspaceId, tab, focus) => {
+		showTab: (workspaceId, id, focus) => {
 			pagesShown
-				.pageInPane(workspaceId, "browser", tab, focus)
+				.pageInPane(workspaceId, { id, content: { kind: "browser" } }, focus)
 				.catch((failure: unknown) => {
 					// The tab closed before its turn came (a link's tab whose
 					// page went to another app, `handOut`): nothing is left to
 					// show, and its close put the next one in front.
-					if (
-						!browsers
-							.tabPages(workspaceId)
-							.some((one) => one.id === String(tab))
-					)
+					if (!browsers.tabPages(workspaceId).some((one) => one.page.id === id))
 						return;
 					notices.sayFailure(SHOWING_A_BROWSER_TAB)(failure);
 				});
@@ -109,24 +97,23 @@ export function wireBrowsers(parts: BrowserParts): BrowserHost {
 			recentlyClosed.rememberPages(workspaceId, [{ page, label }]);
 		},
 		closedPages: (workspaceId) => recentlyClosed.webPages(workspaceId),
-		touched: (workspaceId, tab, agentId) => {
+		touched: (workspaceId, pageId, agentId) => {
 			operations.dispatchOwn({
-				type: "page_touched",
-				workspaceId: workspaceId,
-				of: "browser",
-				page: tab,
-				agentId: agentId,
+				kind: "page_touched",
+				workspaceId,
+				pageId,
+				agentId,
 			});
 		},
 		handedOver: (workspaceId) => {
 			operations.dispatchOwn({
-				type: "pages_handed_over",
-				workspaceId: workspaceId,
-				of: "browser",
+				kind: "pages_handed_over",
+				workspaceId,
+				pageKind: "browser",
 			});
 		},
-		operator: (workspaceId, tab) =>
-			coordinator.model.toucherOf(workspaceId, "browser", tab),
+		operator: (workspaceId, pageId) =>
+			coordinator.model.toucherOf(workspaceId, pageId),
 		defaultGrants: () =>
 			defaultGrants(
 				settings.config.browser.agent_access,
@@ -179,9 +166,8 @@ export function wireBrowsers(parts: BrowserParts): BrowserHost {
 			});
 		},
 	});
-	// An Agent's `browser ask` starting or ending is what a task's
-	// `browser_handover` reflects: the orchestrator looks again then
-	// (docs/orchestrator.md, "Handing the browser to the person").
+	// What a task's `browser_handover` reflects (docs/orchestrator.md, "Handing
+	// the browser to the person").
 	const asks = new Map<WorkspaceId, string | undefined>();
 	browsers.onChanged((workspaceId, chrome) => {
 		if (asks.get(workspaceId) === chrome.ask?.text) return;

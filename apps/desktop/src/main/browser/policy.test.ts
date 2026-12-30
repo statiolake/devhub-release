@@ -1,5 +1,3 @@
-/** What an Agent may send a page: both of its roads, the CLI's and the CDP endpoint's, hold to it. */
-
 import { isTestSupport } from "../../model/testSupport.testKit.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -8,20 +6,30 @@ import { describe, expect, it, vi } from "vitest";
 import { DebuggerMux, GateClosed, refuseOnParameters } from "./debuggerMux.js";
 import type { GuestPage } from "./guestCommands.js";
 import {
+	draggedFiles,
 	navigationRefusal,
 	pageMethodAllowed,
 	PolicyRefusal,
 } from "./policy.js";
 import { fakeOf } from "../../model/fake.testKit.js";
-import { attachedPage } from "./debugger.testKit.js";
+import { debuggedPage } from "./debugger.testKit.js";
 
 vi.mock("../electron.js", () => ({ electron: {} }));
 
-/** A page's own, for a mux whose test sends nothing that goes to it. */
 const unusedPage = fakeOf<GuestPage>("GuestPage", {});
 
-/** What a view refuses with, in these tests. */
 const NOT_GRANTED = "not granted";
+
+describe("the files of an Agent's drag", () => {
+	it("are paths, or the drag is refused", () => {
+		const files = (given: unknown) =>
+			draggedFiles("Input.dispatchDragEvent", { data: { files: given } });
+		expect(files(["/a/b.txt"])).toEqual(["/a/b.txt"]);
+		expect(files([])).toBeUndefined();
+		for (const given of ["/a/b.txt", [1], { 0: "/a/b.txt" }, null])
+			expect(() => files(given)).toThrow(/パスのリスト/u);
+	});
+});
 
 describe("what an Agent may send a page", () => {
 	it("refuses everything that reaches past the page: the three attacks measured on DevHub's own UI", () => {
@@ -49,7 +57,7 @@ describe("what an Agent may send a page", () => {
 	});
 
 	it("never lets Chromium bring a page to the front: it focuses the web contents, taking the person's keyboard", () => {
-		// The CDP endpoint answers it as DevHub's tab in front; nothing sends it on.
+		// The endpoint answers it itself.
 		expect(pageMethodAllowed("Page.bringToFront")).toBe(false);
 	});
 
@@ -83,7 +91,7 @@ describe("what an Agent may send a page", () => {
 			"Page.setSPCTransactionMode",
 			"Input.setIgnoreInputEvents",
 			"Security.setOverrideCertificateErrors",
-			// What outlives a document has one name each (`documentGuard.ts`).
+			// Another name of what outlives a document.
 			"Page.addScriptToEvaluateOnLoad",
 			"Network.setRequestInterception",
 		]) {
@@ -157,8 +165,6 @@ describe("what an Agent may send a page", () => {
 			expect(refuseOnParameters("Page.navigate", { url }), url).toMatch(
 				/http\(s\)/,
 			);
-			// What to do instead: a local file served on localhost, never a
-			// browser of the Agent's own.
 			expect(refuseOnParameters("Page.navigate", { url }), url).toContain(
 				"python3 -m http.server",
 			);
@@ -186,10 +192,10 @@ describe("what an Agent may send a page", () => {
 	it("refuses through the one client every road uses, before Chromium hears of it", async () => {
 		const sent: string[] = [];
 		const mux = new DebuggerMux(
-			attachedPage(async (method: string) => {
+			debuggedPage((method) => {
 				sent.push(method);
 				return {};
-			}),
+			}).page,
 			unusedPage,
 		);
 		const client = mux.open(() => undefined);
@@ -201,7 +207,7 @@ describe("what an Agent may send a page", () => {
 		);
 		await client.send("Runtime.evaluate", { expression: "1" });
 		expect(sent).toEqual(["Runtime.evaluate"]);
-		// Switched off: a client in the middle of a sequence stops at its next command.
+		// In the middle of a client's sequence.
 		let off = false;
 		const gated = mux.open(() => undefined, {
 			gate: () => (off ? NOT_GRANTED : undefined),
@@ -217,10 +223,10 @@ describe("what an Agent may send a page", () => {
 	it("holds an Agent's command until the cursor has arrived, and stops it if switched off meanwhile", async () => {
 		const sent: string[] = [];
 		const mux = new DebuggerMux(
-			attachedPage(async (method: string) => {
+			debuggedPage((method) => {
 				sent.push(method);
 				return {};
-			}),
+			}).page,
 			unusedPage,
 		);
 		let arrive: () => void = () => undefined;
@@ -247,7 +253,6 @@ describe("what an Agent may send a page", () => {
 		arrive();
 		await press;
 		expect(sent).toEqual(["Input.dispatchMouseEvent"]);
-		// A read waits for nothing.
 		await client.send("Runtime.evaluate", { expression: "1" });
 		expect(sent.at(-1)).toBe("Runtime.evaluate");
 		// Switched off while the cursor glides: the move never goes.
@@ -269,11 +274,8 @@ describe("what an Agent may send a page", () => {
 		let nothingThere = false;
 		const sent: { method: string; params: Record<string, unknown> }[] = [];
 		const mux = new DebuggerMux(
-			attachedPage(async (method: string, params?: unknown) => {
-				sent.push({
-					method,
-					params: (params ?? {}) as Record<string, unknown>,
-				});
+			debuggedPage((method, params) => {
+				sent.push({ method, params });
 				if (method === "Page.getLayoutMetrics")
 					return {
 						cssVisualViewport: {
@@ -295,7 +297,7 @@ describe("what an Agent may send a page", () => {
 				if (method === "DOM.resolveNode")
 					return { object: { objectId: `node-${String(sent.length)}` } };
 				return {};
-			}),
+			}).page,
 			unusedPage,
 		);
 		const client = mux.open(() => undefined);
@@ -321,11 +323,11 @@ describe("what an Agent may send a page", () => {
 		expect(presses.every((one) => one.params["userGesture"] === true)).toBe(
 			true,
 		);
-		// The release's click goes to what was pressed.
+		// Released elsewhere than it was pressed.
 		expect(
 			(presses[2]?.params["arguments"] as { objectId?: string }[])[7],
 		).toEqual({ objectId: presses[0]?.params["objectId"] });
-		// A release with nothing at its point lets go all the same.
+		// A release with nothing at its point.
 		await client.send("Input.dispatchMouseEvent", {
 			type: "mousePressed",
 			x: 10,
@@ -338,7 +340,7 @@ describe("what an Agent may send a page", () => {
 			y: 20,
 		});
 		nothingThere = false;
-		// Nothing held: a move is Chromium's own again.
+		// Nothing held.
 		await client.send("Input.dispatchMouseEvent", {
 			type: "mouseMoved",
 			x: 1,
@@ -358,35 +360,19 @@ describe("what an Agent may send a page", () => {
 
 	it("turns focus emulation on with every attachment, whichever road attached it", async () => {
 		const sent: { method: string; params: unknown }[] = [];
-		let attached = false;
-		const mux = new DebuggerMux(
-			{
-				debugger: {
-					attach: () => {
-						attached = true;
-					},
-					detach: () => {
-						attached = false;
-					},
-					isAttached: () => attached,
-					sendCommand: async (method: string, params?: unknown) => {
-						sent.push({ method, params });
-						return {};
-					},
-					on: () => undefined,
-				},
-				isDestroyed: () => false,
-			},
-			unusedPage,
-		);
+		const { page, letGo } = debuggedPage((method, params) => {
+			sent.push({ method, params });
+			return {};
+		}, false);
+		const mux = new DebuggerMux(page, unusedPage);
 		const client = mux.open(() => undefined);
 		await client.send("Runtime.evaluate", { expression: "1" });
 		expect(sent[0]).toEqual({
 			method: "Emulation.setFocusEmulationEnabled",
 			params: { enabled: true },
 		});
-		// Chromium let go (a crash, DevTools): the next attachment has it again.
-		attached = false;
+		// Chromium let go (a crash, DevTools), and it is attached anew.
+		letGo();
 		sent.length = 0;
 		await client.send("Runtime.evaluate", { expression: "2" });
 		const methods = sent.map((one) => one.method);
@@ -395,7 +381,6 @@ describe("what an Agent may send a page", () => {
 			methods.filter((one) => one === "Emulation.setFocusEmulationEnabled"),
 		).toHaveLength(1);
 		expect(methods).toContain("Runtime.evaluate");
-		// The page's file chooser is held again with it.
 		expect(
 			sent.filter((one) => one.method === "Page.setInterceptFileChooserDialog"),
 		).toEqual([
@@ -408,11 +393,11 @@ describe("what an Agent may send a page", () => {
 
 	it("refuses a command whose page closed as it was handled by one name, however Electron said it", async () => {
 		const mux = new DebuggerMux(
-			attachedPage(async (method: string) => {
+			debuggedPage((method) => {
 				if (method === "Runtime.evaluate")
 					throw new Error("target closed while handling command");
 				return {};
-			}),
+			}).page,
 			unusedPage,
 		);
 		const client = mux.open(() => undefined);
@@ -427,44 +412,19 @@ describe("what an Agent may send a page", () => {
 	])(
 		"tells a client that enables Runtime %s the contexts the first one heard, and keeps Runtime on for the others",
 		async (_when, answered) => {
-			let raise: (
-				method: string,
-				params: Record<string, unknown>,
-			) => void = () => undefined;
 			const sent: string[] = [];
-			const mux = new DebuggerMux(
-				attachedPage(
-					async (method: string) => {
-						sent.push(method);
-						if (method === "Runtime.enable" && sent.length === 1) {
-							raise("Runtime.executionContextCreated", {
-								context: { id: 1 },
-							});
-							raise("Runtime.executionContextCreated", {
-								context: { id: 2 },
-							});
-							raise("Runtime.executionContextDestroyed", {
-								executionContextId: 2,
-							});
-						}
-						return {};
-					},
-					(event: string, listener: unknown) => {
-						if (event === "message") {
-							raise = (method, params) =>
-								(
-									listener as (
-										e: unknown,
-										m: string,
-										p: Record<string, unknown>,
-										s: string,
-									) => void
-								)(undefined, method, params, "");
-						}
-					},
-				),
-				unusedPage,
-			);
+			const { page, says } = debuggedPage((method) => {
+				sent.push(method);
+				if (method === "Runtime.enable" && sent.length === 1) {
+					says("Runtime.executionContextCreated", { context: { id: 1 } });
+					says("Runtime.executionContextCreated", { context: { id: 2 } });
+					says("Runtime.executionContextDestroyed", {
+						executionContextId: 2,
+					});
+				}
+				return {};
+			});
+			const mux = new DebuggerMux(page, unusedPage);
 			const first: unknown[] = [];
 			const cli = mux.open((method, params) => first.push([method, params]));
 			const enabling = cli.send("Runtime.enable");

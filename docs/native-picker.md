@@ -1,25 +1,21 @@
 # Pickers: the quick pick
 
-Every simple "which one?" in DevHub is DevHub's quick pick,
-`Picker` (`shell/components/shell/Picker.tsx`, "the rule": every question
-that takes a choice among options, or one line of typing, is this
-control; the command line, `docs/keybindings.md`, is the one line where
-commands are typed, and is the Editor's component). DevHub's own questions
-(workspaces, themes, Agents, confirmations, what a pane opens) use it. So do a
-page's questions (`QuickPickRequestWire`, `PickerView.ask`,
-`QuickPick`): rows to choose from, answered with the index, or a line
-to type, answered with the text, -1 when nothing was picked; the Editor's
-file tree asks its create, rename and delete this way. So do the Editor's own
-pickers (files, buffers, live grep, symbols: `editor/page/picker/`, "One
-list" below).
+Every question in DevHub that takes a choice among options is DevHub's quick
+pick, `Picker` (`shell/components/shell/Picker.tsx`). DevHub's own questions
+(workspaces, themes, Agents, what a pane opens) use it, a page's
+(`QuickPickRequestWire`, `PickerView.ask`, `QuickPick`), and the Editor's
+pickers (files, buffers, live grep, symbols: `editor/page/picker/`). A
+confirmation and one line of typing are a dialog (`docs/design-language.md`,
+"Dialog"), those a page asks for the same way included: the Editor's file tree
+asks its create, rename and delete so, a line answered with the text. The
+command line (`docs/keybindings.md`) is the one line where commands are typed,
+and is the Editor's component.
 
 ## One list
 
-There is one list that is narrowed by typing and chosen from, and every
-such list in DevHub is it — the window's questions, a page's quick pick
-and the Editor's pickers alike. Not lists that look alike: one component
-(`Picker`), one candidate pipeline (`model/picker.ts`), one scorer
-(`model/fuzzy.ts`), one key table (`PICKER_COMMANDS`), one row.
+Every list narrowed by typing and chosen from is it. Not lists that look alike:
+one component (`Picker`), one candidate pipeline (`model/picker.ts`), one
+scorer (`model/fuzzy.ts`), one key table (`PICKER_COMMANDS`), one row.
 
 - **The scorer** (`model/fuzzy.ts`) is fzf's: every blank-separated term a
   subsequence, smart case, bonuses at word starts, path segments and humps
@@ -72,20 +68,18 @@ and the Editor's pickers alike. Not lists that look alike: one component
   the list (the source's declaration, `PickerProps.preview`: there from
   the first frame or never, `design-language.md` "Whether it has a
   preview") and what fills it (the Editor's preview), and where it is mounted — a sheet over the
-  window, a popover under a control (`anchor`), or a panel over the
-  Editor's windows (`rect`).
+  window, a popover under a control (`anchor`), or the
+  Editor's own region (`inPlace`).
 
 ## The quick pick
 
-One look and one keyboard model, whoever asks: a header band (what is
-asked, and why), a search field with how many rows are in the list at its
-end (「12 件」), ranked rows,
-and the keys under "Keys". There is no Cancel button under
-the list: it would be a band spent on a copy of Escape, and a click outside the
-sheet closes it as well. The footer is drawn only for a note. `PickerParts.tsx` holds the
-pieces (`PickerHeader`, `SearchGlyph`, `PickerRowText`); `Picker` is
-drawn from them, and so is anything that draws the quick pick for state
-that is not its own.
+A header band (what is asked, and why), a search field with how many rows are
+in the list at its end (「12 件」), ranked rows, and the keys under "Keys". There
+is no Cancel button under the list: it would be a band spent on a copy of
+Escape, and a click outside the sheet closes it as well. The footer is drawn
+only for a note. `PickerParts.tsx` holds the pieces (`PickerHeader`,
+`SearchGlyph`, `PickerRowText`); `Picker` is drawn from them, and so is
+anything that draws the quick pick for state that is not its own.
 
 ## A question is words
 
@@ -106,37 +100,31 @@ whoever asked them. A question of two rows of which one refuses
 (`QuickPickRowWire.refuses`) is a confirmation, and a confirmation is not a
 list: it is drawn as a dialog (`docs/design-language.md`, "Dialog") whose
 answer is the other row and whose Cancel is the refusing one, with no filter
-and no English line; where the answer destroys something (`destroys`: a
-pane closed with work in it) Return is Cancel. A question about a secret is drawn as a card in its
-Agent's conversation or as a standing notice instead (`docs/secrets.md`,
-"The questions"), and waits until it is answered; what a page asks, and an
-Agent's `browser ask`, in the Workspace's browser pane (`docs/browser.md`,
-"The questions of a browser pane"); what an Agent needs trusted before it
-starts, on the one trust sheet, which only its rows answer
-(`docs/agent-gui.md`, "One question, for everything that waits"). `pane asks` lists them all; `pane answer` takes the
-words of those that an Agent's act in a pane or in the browser waits on, and
-says of any other where it is answered. A row that refuses
-(`QuickPickRowWire.refuses`) is taken from any caller but an Agent, every other
-only from the person (`docs/secrets.md`, "What only you give"). Across the wire a page's question
-(`QuickPickRequestWire`) still speaks in rows' numbers; `askForPage` is the
-one place they become words and back.
+and no English line; where the answer destroys something (`destroys`: a pane
+closed with work in it) Return is Cancel. A question about a secret is drawn as
+a card in its Agent's conversation or as a standing notice instead
+(`docs/secrets.md`, "The questions"), and waits until it is answered; what a
+page asks, and an Agent's `browser ask`, in the Workspace's browser pane
+(`docs/browser.md`, "The questions of a browser pane"); what an Agent needs
+trusted before it starts, on the one trust sheet, which only its rows answer
+(`docs/agent-gui.md`, "One question, for everything that waits"). `pane asks`
+lists them all; `pane answer` takes the words of those that an Agent's act in a
+pane or in the browser waits on, and says of any other where it is answered. A
+row that refuses (`QuickPickRowWire.refuses`) is taken from any caller but an
+Agent, every other only from the person (`docs/secrets.md`, "What only you
+give"). Across the wire a page's question (`QuickPickRequestWire`) still speaks
+in rows' numbers, -1 when nothing was picked; `askForPage` is the one place
+they become words and back.
 
 ## Keys
 
-The quick pick is DevHub UI. Its keys are one table (`PICKER_COMMANDS`,
-`model/pagePlaces.ts`: the place `picker` of the key bindings) for every
-list, wherever it came from, so muscle memory does not depend on who
-asked:
-
-| Key                               | Does                                                                                                  |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `<Down>` `<C-n>`, `<Up>` `<C-p>`  | the next, the previous row, wrapping round                                                            |
-| `<PageDown>` `<PageUp>`           | a page, stopping at either end                                                                        |
-| `<CR>`                            | chooses the row                                                                                       |
-| `<D-CR>` (Command-Return)         | chooses it the other way the entry names (`alternate`: the Editor's split to the right)               |
-| `<D-S-CR>` (Command-Shift-Return) | chooses it the second other way (`split`: the Editor's split below)                                   |
-| `<Esc>`, `<C-c>`                  | cancels                                                                                               |
-| `<D-l>`                           | sends the query on, where the caller has somewhere to send it (the Editor's live grep: a result list) |
+Its keys are one table (`PICKER_COMMANDS`, `model/pagePlaces.ts`: the place
+`picker` of the key bindings) for every list, so muscle memory does not depend
+on who asked. [keybindings.md](keybindings.md), "Places", has them; down and up
+go round at the ends, and a page stops there. The other ways to choose are the
+entry's: the Editor's pickers split to the right (`picker:alternate`) and below
+(`picker:split`), and its live grep sends the query on to a result list
+(`picker:send`).
 
 Any other key edits the field as the command line's input does
 (`editor/core/cmdline.ts`): `<C-w>` deletes a word, `<C-u>` the line,

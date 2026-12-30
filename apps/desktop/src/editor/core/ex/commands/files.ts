@@ -1,30 +1,19 @@
 /**
- * Ex commands on files (`docs/editor.md` "Files on the Workspace's
- * machine"): `:w[!] [file]`, `:w >> [file]`, `:[range]w`, `:up`, `:wa`,
- * `:sav`, `:r`, `:e[!] [file]`, `:ene`, and the normal-mode `ZZ` / `ZQ`.
+ * Ex commands on files (`docs/editor.md` "Files on the Workspace's machine"),
+ * and the normal-mode `ZZ` / `ZQ`. A command does no I/O: it hands the session
+ * an effect and the page carries it out (`page/bufferFiles.ts`) with main's
+ * file calls. What the session can tell at once fails the command here.
  *
- * A command does no I/O: it hands the session an effect and the page
- * carries it out (`page/bufferFiles.ts`) with main's file calls.
- * `writeBuffer` is `:w` of the buffer's own file, checked against the hash
- * it was read at (E949); `writeFile` writes to any file or appends (E13
- * when the file is there); `readFileInto` is `:r`; `reloadBuffer` is `:e`
- * and `:e!`. What the session can tell at once fails the command here.
+ * Of a container file (`container-workspaces.md` "Path mapping") `:e`, `:sp`,
+ * `:tabe` open one, and its buffer's own `:w` writes it; `:r`, `:sav` and `:w
+ * {file}` take machine files alone, and say so.
  *
- * File names are `core/fileNames.ts`'s: relative to the Workspace's
- * folder, `~`, `%` and `#` with modifiers. `container:/etc/hosts` is a
- * **container file** (`container-workspaces.md` "Path mapping"): `:e`,
- * `:sp`, `:tabe` open one, and its buffer's own `:w` writes it; `:r`,
- * `:sav` and `:w {file}` take machine files alone (a container file's
- * buffer may be written to one), and say so. `:w !cmd`, `:r !cmd` and `:r!`
- * are `shell.ts`'s, which these commands hand over to. Vim's `++enc=`
- * and the like are not taken (E474): a file is read in the encoding it is
- * found in, `:reopen {encoding}` reads it again in another, and
- * `:set editor.encoding {encoding}` is what it is next written in.
- *
- * `ZZ` is `:x` and `ZQ` is `:q!`, run as ex lines: closing windows and
- * the write-then-quit rules are `ex/commands/windows.ts`'s.
+ * `:w !cmd`, `:r !cmd` and `:r!` are `shell.ts`'s, which these commands hand
+ * over to; closing windows and the write-then-quit rules are
+ * `ex/commands/windows.ts`'s.
  */
 
+import { lineWords } from "../../../../model/commandLine";
 import { withoutIndent } from "../../text";
 import { partOf } from "../../lineSpans";
 import {
@@ -46,8 +35,7 @@ import {
 import {
   bufferName,
   bufferOf,
-  currentWindow,
-  namedInCommand,
+  namesOf,
   ok,
   type SessionEffect,
   type Session,
@@ -72,21 +60,10 @@ import {
   writeToShell,
 } from "./shell";
 
-/** The names a command's argument can refer to (`%` of a container file is `container:/…`). */
 function nameEnv(ctx: ExContext): NameEnv {
-  const state = ctx.session.state;
-  const win = currentWindow(state);
-  const pathOf = (n: number) => namedInCommand(state, n);
-  return {
-    root: state.root,
-    home: ctx.get(machineHome),
-    current: pathOf(win.buffer),
-    alternate: win.alternate === undefined ? undefined : pathOf(win.alternate),
-    ofBuffer: pathOf,
-  };
+  return namesOf(ctx.session.state, ctx.get(machineHome));
 }
 
-/** The file `arg` names, or the command fails. */
 function fileFor(ctx: ExContext, arg: string): FileRef | undefined {
   const file = resolveFileName(arg, nameEnv(ctx));
   if (!("error" in file)) return file;
@@ -94,7 +71,7 @@ function fileFor(ctx: ExContext, arg: string): FileRef | undefined {
   return undefined;
 }
 
-/** The machine file `arg` names; a container file fails the command (`:r`, `:sav`, `:w {file}`). */
+/** A container file fails the command (`:r`, `:sav`, `:w {file}`). */
 function pathFor(
   ctx: ExContext,
   arg: string,
@@ -108,7 +85,6 @@ function pathFor(
   return file?.path;
 }
 
-/** `hadByAnother`, which fails the command (E139). */
 function refuseAnothers(
   ctx: ExContext,
   path: string,
@@ -120,12 +96,12 @@ function refuseAnothers(
   return true;
 }
 
-/** A `++opt` word a file argument may not start with here. */
+/** Vim's `++enc=` and the like are not taken (`docs/editor.md` "Encodings"). */
 function badArgument(ctx: ExContext, arg: string): boolean {
   if (arg.startsWith("++")) {
     ctx.error(
       vimError.argument(
-        `${arg.split(/[ \t]/u)[0]} (エンコーディングは :reopen と editor.encoding で)`,
+        `${lineWords(arg)[0]} (エンコーディングは :reopen と editor.encoding で)`,
       ),
     );
     return true;
@@ -133,23 +109,19 @@ function badArgument(ctx: ExContext, arg: string): boolean {
   return false;
 }
 
-/** What `command` says of a file that is not on the machine (a container's, a commit's). */
+/** Of a container's file, or a commit's. */
 function machineFilesOnly(command: string, name: string): EditorError {
   return uncoded(
     `${command} はマシン上のファイルを受け付けます。${name} ではありません`,
   );
 }
 
-/**
- * The file another command names (`:sp {file}`, `:tabe {file}`), with
- * `%`, `#` and `~` expanded: or the command fails (a `++opt`, E32, E499, E194).
- */
+/** Also what `:sp {file}` and `:tabe {file}` name. */
 export function fileArgument(ctx: ExContext, arg: string): FileRef | undefined {
   if (badArgument(ctx, arg)) return undefined;
   return fileFor(ctx, arg);
 }
 
-/** `:w`, `:up`: write the buffer, or a part of it, to its file or another. */
 function write(ctx: ExContext, command: ExCommand): void {
   const state = ctx.session.state;
   const entry = bufferOf(state, ctx.buffer.id);
@@ -194,17 +166,12 @@ function write(ctx: ExContext, command: ExCommand): void {
     ctx.error(coded("E140", "バッファの一部を書き込むには ! を付けてください"));
     return;
   }
-  if (toOwn && entry.readOnly === true && !command.bang) {
-    ctx.error(vimError.readOnly());
-    return;
-  }
-  if (toOwn && !append && !partial) {
-    ctx.session.apply(
-      ok(state, [
-        { type: "writeBuffer", buffer: entry.number, force: command.bang },
-      ]),
-    );
-    return;
+  if (toOwn) {
+    const whole = writeOwnFile(state, entry.number, command.bang);
+    if (whole.error !== undefined || (!append && !partial)) {
+      ctx.session.apply(whole);
+      return;
+    }
   }
   const rename = !append && !partial && !toOwn && entry.kind === "untitled";
   if (refuseAnothers(ctx, path, rename)) return;
@@ -223,7 +190,6 @@ function write(ctx: ExContext, command: ExCommand): void {
   );
 }
 
-/** `:w[!] [file]`, `:w >> [file]`, `:[range]w[!] [file]`. */
 export const writeCommand = defineEx({
   name: "write",
   title: "ファイルに書き込む",
@@ -240,7 +206,6 @@ export const writeCommand = defineEx({
   },
 });
 
-/** `:up[date][!] [file]`: write when the buffer is modified. */
 export const update = defineEx({
   name: "update",
   title: "変更があればファイルに書き込む",
@@ -258,7 +223,6 @@ export const update = defineEx({
   },
 });
 
-/** `:wa[ll][!]`: write every modified buffer, and say each that cannot be (an untitled one is E141). */
 export const writeAll = defineEx({
   name: "wall",
   title: "変更のあるバッファをすべて書き込む",
@@ -282,7 +246,6 @@ export const writeAll = defineEx({
   },
 });
 
-/** `:sav[eas][!] {file}`: write the buffer to {file}, which it becomes. */
 export const saveAs = defineEx({
   name: "saveas",
   title: "別のファイルに書き込み、以後そのファイルを編集する",
@@ -314,7 +277,6 @@ export const saveAs = defineEx({
   },
 });
 
-/** `:[line]r[ead] [file]`: the file's lines below the line (`:0r`: above the first). */
 export const read = defineEx({
   name: "read",
   title: "ファイルの内容を行の下に読み込む",
@@ -364,7 +326,6 @@ export const read = defineEx({
   },
 });
 
-/** The buffer's file read again, in `encoding` where one is said (`reloadOwnFile`). */
 function reedit(
   ctx: ExContext,
   command: ExCommand,
@@ -380,10 +341,7 @@ function reedit(
   );
 }
 
-/**
- * `:e[!] [file]`: edit {file} in the window (a buffer that is hidden keeps
- * its changes: 'hidden', so no E37), or the file again.
- */
+/** A buffer that is hidden keeps its changes ('hidden'), so no E37. */
 export const edit = defineEx({
   name: "edit",
   title: "ファイルを開く（名前がなければ読み直す）",
@@ -414,12 +372,7 @@ export const edit = defineEx({
   },
 });
 
-/**
- * `:reopen[!] {encoding}`: read the buffer's file again in `{encoding}`
- * (`model/textEncoding.ts`), not the one it was found in; a modified
- * buffer only with `!` (E37), its changes one `u` away as with `:e!`. A
- * file not valid in it is refused, and the buffer stays as it was.
- */
+/** `docs/editor.md` "Encodings". */
 export const reopen = defineEx({
   name: "reopen",
   title: "エンコーディングを指定してファイルを読み直す",
@@ -443,7 +396,7 @@ export const reopen = defineEx({
   },
 });
 
-/** `:ene[w][!]`: edit a new empty buffer (the current one, when it is that already). */
+/** The current buffer stays when it is a new empty one already. */
 export const enew = defineEx({
   name: "enew",
   title: "新しい空のバッファを開く",
@@ -462,7 +415,6 @@ export const enew = defineEx({
   },
 });
 
-/** `ZZ`: `:x`. */
 export const writeQuit = defineAction({
   id: "writeQuit",
   title: "変更があれば保存してペーンを閉じる",
@@ -473,7 +425,6 @@ export const writeQuit = defineAction({
   },
 });
 
-/** `ZQ`: `:q!`. */
 export const quitDiscard = defineAction({
   id: "quitDiscard",
   title: "変更を捨ててペーンを閉じる",

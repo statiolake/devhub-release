@@ -1,16 +1,8 @@
 #!/usr/bin/env python3
-"""The smoke test must not be able to touch a DevHub somebody is using.
-
-Starting the packaged app on the default profile is not a neutral act: that
-instance is the user's DevHub. It reads `~/.config/devhub`, it attaches to the
-tmux socket `devhub`, and it reaps every DevHub-marked Agent session missing
-from its own state file — which, launched against a throwaway user-data
-directory, is all of them. A local build did exactly that, three times in one
-day. So the launch is pinned here: profile, config directory and editor state
-all have to be somewhere disposable, and each of the three moves by a different
-mechanism, so each is asserted separately.
-
-    python3 -m unittest discover -s scripts -p "*_test.py"
+"""The smoke test must not be able to touch a DevHub somebody is using:
+`smoke_packaged_app.py` says what an app on the default profile does to it.
+Profile, config directory and editor state each move by a different mechanism,
+so each is asserted separately.
 """
 
 from __future__ import annotations
@@ -41,7 +33,6 @@ from smoke_packaged_app import (
 )
 
 
-# The environment a run is started from: what it needs, and what it must not get.
 HOST = {
 	"HOME": "/home/tester",
 	"PATH": "/usr/bin",
@@ -54,7 +45,6 @@ HOST = {
 
 
 class Launch(unittest.TestCase):
-	"""What `smoke` hands to Popen, without starting Electron to find out."""
 
 	def setUp(self) -> None:
 		self.state = Path("/state")
@@ -65,25 +55,20 @@ class Launch(unittest.TestCase):
 		)
 
 	def test_runs_under_its_own_profile(self) -> None:
-		"""The profile name is what moves the tmux socket to `devhub-smoke`."""
 		self.assertEqual(self.environment["DEVHUB_PROFILE"], SMOKE_PROFILE)
 		self.assertNotEqual(SMOKE_PROFILE, "default")
 
 	def test_reads_settings_from_the_throwaway_state(self) -> None:
-		"""`XDG_CONFIG_HOME` is the only thing that moves the config directory."""
 		config_home = Path(self.environment["XDG_CONFIG_HOME"])
 		self.assertTrue(config_home.is_relative_to(self.state))
 
 	def test_puts_its_tmux_socket_in_the_throwaway_state(self) -> None:
-		"""`TMUX_TMPDIR` is where the tmux server is asked about and ended."""
 		self.assertTrue(Path(self.environment["TMUX_TMPDIR"]).is_relative_to(self.state))
 
 	def test_publishes_its_theme_into_the_throwaway_state(self) -> None:
-		"""`XDG_STATE_HOME` moves the theme file the appearance check reads."""
 		self.assertTrue(Path(self.environment["XDG_STATE_HOME"]).is_relative_to(self.state))
 
 	def test_is_given_an_allowlist_of_the_environment(self) -> None:
-		"""A token, or the tmux or DevHub it was started inside, never reaches it."""
 		for environment in (self.environment, launch_command(Path("/electron"), self.state, HOST)[1]):
 			for name in ("TMUX", "NVIM", "CLAUDECODE", "GH_TOKEN", "DEVHUB_CONTROL_SOCKET"):
 				self.assertNotIn(name, environment)
@@ -93,12 +78,10 @@ class Launch(unittest.TestCase):
 		self.assertTrue(Path(environment["HOME"]).is_relative_to(self.state))
 
 	def test_a_bundle_keeps_home_and_the_path(self) -> None:
-		"""macOS finds the login keychain by HOME."""
 		self.assertEqual(self.environment["HOME"], "/home/tester")
 		self.assertEqual(self.environment["PATH"], "/usr/bin")
 
 	def test_editor_state_is_the_directory_the_socket_is_probed_in(self) -> None:
-		"""The control socket lives under the user-data directory, so they agree."""
 		user_data = user_data_directory(self.state)
 		self.assertTrue(user_data.is_relative_to(self.state))
 		self.assertIn(str(user_data), self.argv)
@@ -107,8 +90,6 @@ class Launch(unittest.TestCase):
 
 
 class SourceLaunch(unittest.TestCase):
-	"""A source run (`--source`) moves the same three things, plus HOME, which
-	is what `dev.sh` derives the editor's directories from."""
 
 	def setUp(self) -> None:
 		self.state = Path("/state")
@@ -134,7 +115,6 @@ class SourceLaunch(unittest.TestCase):
 
 
 class AfterTheOpen(unittest.TestCase):
-	"""The app has to outlive the file it opened, not just answer the socket."""
 
 	def start(self, script: str) -> Session:
 		app = Session(subprocess.Popen([sys.executable, "-I", "-c", script], start_new_session=True))
@@ -150,7 +130,6 @@ class AfterTheOpen(unittest.TestCase):
 
 
 class TmuxServer(unittest.TestCase):
-	"""The app's server is asked once it has started, and one that never does is said."""
 
 	def test_says_a_server_that_never_started(self) -> None:
 		with tempfile.TemporaryDirectory() as scratch:
@@ -164,7 +143,6 @@ class TmuxServer(unittest.TestCase):
 
 
 class PanePath(unittest.TestCase):
-	"""A pane's `tmux` is the person's own: DevHub puts none in front of it."""
 
 	def test_passes_pane_tools_without_a_tmux(self) -> None:
 		with tempfile.TemporaryDirectory() as tools:
@@ -182,7 +160,6 @@ class PanePath(unittest.TestCase):
 
 
 class AppLayout(unittest.TestCase):
-	"""What `Resources/app` must hold before the app is worth starting."""
 
 	def setUp(self) -> None:
 		self.directory = tempfile.TemporaryDirectory()
@@ -256,8 +233,6 @@ class AppLayout(unittest.TestCase):
 		self.assertIn("out/host-tools/linux-x64/tmux.tar.gz is missing", faults)
 
 	def test_names_a_node_build_that_is_missing(self) -> None:
-		# A musl or old-glibc host is given its own build; one left out of the
-		# app is a host that cannot have Node.
 		self.lay_out()
 		manifest = json.loads((self.app / "out/host-tools/manifest.json").read_text())
 		del manifest["tools"]["node"]["platforms"]["linux-arm64-musl"]

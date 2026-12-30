@@ -1,9 +1,7 @@
 /**
  * Where the sweep of DevHub's own stray sessions (`sessionSweep.ts`) is put
- * together: over each machine's terminals and Agents' host files, what the
- * state accounts for and the machines it remembers, and the notices that say
- * what is left running. When it sweeps is the start's
- * (`AppController.sweepOnceDrawn`), and each machine's that answers again.
+ * together. When it sweeps is the start's (`AppController.sweepOnceDrawn`), and
+ * each machine's that answers again.
  */
 
 import { namesOfMachine } from "../../model/machineId.js";
@@ -21,16 +19,12 @@ import { SessionSweeper, type SessionSweepWorld } from "./sessionSweep.js";
 import { strayCommands, strayName } from "../terminal/sessionAccounting.js";
 import { workspaceMachines } from "./workspaceMachines.js";
 
-/** What the sweep is made of. */
 export interface SweeperParts extends Pick<SessionSweepWorld, "accounted"> {
 	readonly userDataPath: string;
-	/** Each machine's terminal adapter. */
 	readonly terminals: TerminalRuntimes;
 	readonly model: () => AppModel;
-	/** The machines a session may be left on (`session_machines`). */
 	readonly saved: StateBesidesModel;
 	readonly notices: Notices;
-	/** Why other machines are not swept in this run (`DevhubOwner.doubted`): always said, never left out. */
 	readonly doubted: SessionSweepWorld["doubted"];
 }
 
@@ -65,10 +59,8 @@ export function wireSweeper(parts: SweeperParts): SessionSweeper {
 				return remain.length === 0 ? tmux : { ...tmux, left: remain };
 			});
 		},
-		// Another DevHub's sessions (a second Mac on the host, another
-		// profile) are its own business: said on the log. One from before
-		// owners that this model does not name is a leftover nobody will
-		// close: said to the person, with how to end it.
+		// Another DevHub's are its own business. One from before owners that this
+		// model does not name is a leftover nobody else will close.
 		strays: (machine, sessions, personCommand) => {
 			if (sessions.length > 0)
 				console.info(
@@ -77,14 +69,12 @@ export function wireSweeper(parts: SweeperParts): SessionSweeper {
 			const leftovers = sessions.filter((one) => one.owner === undefined);
 			if (leftovers.length === 0) notices.resolve(`strays:${machine}`);
 			else {
-				// Which sessions, and how to look at one or end it from a
-				// terminal, are the technical detail: not a sentence.
 				const names = leftovers.map((one) => strayName(one.record));
 				const [look, end] = strayCommands(leftovers[0]!.record);
 				notices.report({
 					key: `strays:${machine}`,
 					kind: "strays",
-					// A fact to know: nothing failed.
+					// Nothing failed.
 					level: "info",
 					summary: `${machineCalled(namesOfMachine(machine), "に、")}どのワークスペースにも属さない以前のセッションが ${String(leftovers.length)} 個残っています。`,
 					detail:
@@ -97,8 +87,6 @@ export function wireSweeper(parts: SweeperParts): SessionSweeper {
 				});
 			}
 		},
-		// One standing notice per machine, gone once a sweep of it
-		// finishes: a host that stays away is said once, not per try.
 		postponed: (machine, reason) => {
 			notices.stands(`sweep:${machine}`, reason, {
 				kind: "sweep",

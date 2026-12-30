@@ -1,21 +1,6 @@
 /**
- * The `Folding` of one Monaco editor (`core/view.ts`, `docs/editor.md`
- * "Folding"): Monaco's own indentation folding, driven by the engine.
- *
- * Monaco's folding controller recomputes its regions asynchronously, 200 ms
- * after an edit, but the engine is synchronous and a macro may edit and fold
- * in one go. So every read first brings the controller's `FoldingModel` up to
- * date the way the controller itself does (`computeRanges` of the model with
- * the language's folding rules from `languageConfig.ts`, then `FoldingModel.update`), which keeps the
- * collapsed state of regions that are still there. Folds close and open
- * through `FoldingModel.toggleCollapseState`, so Monaco's hidden areas, its
- * decorations and the view lines follow at once.
- *
- * Like `viewGeometry.ts`, this file reaches into Monaco's internals (the
- * controller's `foldingModel`, the model's regions); `FoldingInternals` lists
- * every member used, so a Monaco upgrade breaks here and the Electron test
- * says so. The strategy is `indentation` (`options.ts`), so the controller's
- * range provider is the same computation.
+ * The `Folding` of one Monaco editor, by the internals of Monaco's own folding
+ * controller, which no other file touches: `docs/editor.md` "Folding".
  */
 
 import { isLargeModel } from "./options";
@@ -42,7 +27,7 @@ interface FoldingControllerInternals {
 }
 
 export class MonacoFolding implements Folding {
-  /** The model version the folding model was last brought up to (`current`). */
+  /** What the folding model was last brought up to. */
   private upTo:
     | { model: monaco.editor.ITextModel; version: number }
     | undefined;
@@ -50,13 +35,13 @@ export class MonacoFolding implements Folding {
   constructor(private readonly editor: monaco.editor.ICodeEditor) {}
 
   /**
-   * The controller's folding model, brought up to date with the text: the
-   * ranges are computed again only when the text changed since (a fold
+   * The controller's folding model, brought up to date with the text as the
+   * controller itself does: its range provider is the same computation
+   * (`foldingStrategy: "indentation"`), and `update` keeps the collapsed state
+   * of the regions still there. Only when the text changed since: a fold
    * command reads the regions several times, and the computation is over the
-   * whole model). `undefined` when Monaco has no folding for the model: a
-   * large file (`isTooLargeForTokenization`, `docs/editor.md` "Large
-   * files"), or an editor with folding off (a page's view), which then has
-   * no folds.
+   * whole model. `undefined`: no folds, in a large file or with folding off (a
+   * page's view, `viewParts.tsx`).
    */
   private current(): FoldingModelInternals | undefined {
     const controller = this.editor.getContribution(
@@ -68,7 +53,6 @@ export class MonacoFolding implements Folding {
     }
     const folding = controller.foldingModel;
     if (!folding) {
-      // A page's code or diff view has folding off (`viewParts.tsx`): no folds.
       if (!this.editor.getOption(monaco.editor.EditorOption.folding))
         return undefined;
       if (isLargeModel(model)) return undefined;

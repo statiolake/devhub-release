@@ -23,70 +23,58 @@ import {
 	type Checks,
 } from "../../../../model/github.js";
 
-/** How the pull request out from a branch stands, as GitHub last answered. */
 type PullStanding = NonNullable<
 	NonNullable<WorkspaceRepository["pullRequest"]>["pull"]
 >;
 
 /**
  * What a Workspace's branch is about on GitHub: the facts the Sidebar row's
- * tooltip shows (`rowDescription.ts`), from the same projection
- * (`WorkspaceRepositories`) and nothing fetched for the command line. A
- * stable shape: every field is there, null when DevHub does not know it.
+ * tooltip shows (`rowDescription.ts`), nothing fetched for the command line.
+ * Every field is there, null when DevHub does not know it.
  */
 export interface TellReview {
-	/** The Issue the branch names, as GitHub last answered. */
 	readonly issue: {
 		readonly number: number;
 		readonly title: string;
 		readonly url: string;
 		readonly state: "open" | "closed";
-		/** The Projects boards it is on and its lane (Status) on each. */
 		readonly projects: readonly {
 			readonly project: string;
 			readonly lane: string | null;
 		}[];
 	} | null;
-	/** The pull request out from the branch (the live one, if several). */
 	readonly pullRequest: {
 		readonly number: number;
 		readonly title: string;
 		readonly url: string;
 		readonly state: "open" | "closed" | "merged";
 		readonly draft: boolean;
-		/** GitHub's review decision; `none` when it has none. */
+		/** `none`: GitHub has no review decision. */
 		readonly review: NonNullable<PullStanding["review"]> | "none";
 	} | null;
-	/**
-	 * Its review conversations nobody has resolved. `uncounted`: threads past
-	 * the page the count was read from (nought under a hundred), so
-	 * `unresolved` is then a lower bound. Null without a pull request.
-	 */
+	/** Null without a pull request. */
 	readonly conversations: PullStanding["conversations"] | null;
 	/**
-	 * Its CI on the head commit: GitHub's rollup verdict, and how many of
-	 * `total` checks fail and have not finished. `passedOrSkipped` is the rest:
-	 * DevHub does not count passed apart from skipped or neutral. Null when
-	 * nothing has reported on that commit (or there is no pull request).
+	 * `passedOrSkipped` is what neither fails nor is pending: DevHub does not
+	 * count passed apart from skipped or neutral. Null when nothing has reported
+	 * on the head commit (or there is no pull request).
 	 */
 	readonly checks:
 		| (Checks & {
 				readonly passedOrSkipped: number;
 		  })
 		| null;
-	/** The branch names this Issue, and GitHub has not answered about it yet. */
+	/** The Issue the branch names, while GitHub has not answered about it. */
 	readonly pendingIssue: number | null;
-	/** GitHub has not answered yet what is out from the branch: `pullRequest` is null. */
+	/** Then `pullRequest` is null and does not say that there is none. */
 	readonly pullRequestUnknown: boolean;
-	/** Why DevHub cannot say what the branch is about (GitHub's or git's words). */
 	readonly unavailable: string | null;
 	/** When git and GitHub had both been asked about this Workspace. */
 	readonly fetchedAt: string | null;
-	/** Why GitHub's last look at it was incomplete, if it was: what is shown may be older. */
+	/** Why GitHub's last look at it was incomplete: what is shown may be older. */
 	readonly stale: string | null;
 }
 
-/** `TellReview` of one Workspace. */
 export function tellReview({
 	repository,
 	repositoryAge: age,
@@ -142,7 +130,7 @@ export function tellReview({
 	};
 }
 
-/** The Issue its branch names, by the number alone: GitHub need not have answered. */
+/** By the number alone: GitHub need not have answered. */
 function branchIssue(
 	repository: WorkspaceRepository | undefined,
 ): string | undefined {
@@ -158,13 +146,11 @@ function branchIssue(
 		: issueUrl({ ...numbered, number: named.number });
 }
 
-/** What `--workspace` names (`TellCall.place`). */
 export type WorkspacePlace =
 	| { readonly kind: "workspace"; readonly workspace: TellWorkspace }
 	/** A folder no workspace has open. */
 	| (MachineFolder & { readonly kind: "folder" });
 
-/** `--worktree-name`'s problem, when one is given, onto `missing`. */
 export function worktreeNameProblems(
 	name: string | undefined,
 	missing: string[],
@@ -174,13 +160,11 @@ export function worktreeNameProblems(
 	if (problem !== undefined) missing.push(problem);
 }
 
-/** Why a Workspace is not a clone's main checkout: git's answer, or DevHub's own. */
 export type NotMain =
 	| Extract<CheckoutAnswer, { kind: "not" }>["why"]
 	| "scratch"
 	| "orchestrator";
 
-/** `NotMain`, as `agent new` refuses it. */
 export const NOT_MAIN_CHECKOUT: Readonly<Record<NotMain, string>> = {
 	"no-repository": "git によればリポジトリではありません",
 	worktree: "それ自体が worktree です",
@@ -191,7 +175,7 @@ export const NOT_MAIN_CHECKOUT: Readonly<Record<NotMain, string>> = {
 	orchestrator: "リーダーのワークスペースです",
 };
 
-/** A Workspace as `workspace list --json` and `workspace show --json` give it: one schema. */
+/** A Workspace as `workspace list --json` and `workspace show --json` give it. */
 export function workspaceRow(workspace: TellWorkspace) {
 	const { repository } = workspace;
 	return {
@@ -208,12 +192,14 @@ export function workspaceRow(workspace: TellWorkspace) {
 		repositoryUrl: repository?.repositoryUrl,
 		issue: branchIssue(repository),
 		agents: workspace.agents.map((agent) => agent.id),
-		/** `issue` above is the URL the branch's number makes; this is GitHub's answer. */
+		/**
+		 * GitHub's answer, where `issue` above is only the URL the branch's number
+		 * makes.
+		 */
 		github: tellReview(workspace),
 	};
 }
 
-/** The row's GitHub facts, short, for the `workspace list` list. */
 export function reviewFacts(
 	workspace: TellWorkspace,
 ): readonly (string | undefined)[] {
@@ -237,7 +223,7 @@ export function reviewFacts(
 	];
 }
 
-/** A pull request's state in a word: a draft is said for one, which `--json` says beside an open state. */
+/** A draft in place of its state, which is `open` then. */
 export function pullState(
 	pull: Pick<NonNullable<TellReview["pullRequest"]>, "state" | "draft">,
 ): string {

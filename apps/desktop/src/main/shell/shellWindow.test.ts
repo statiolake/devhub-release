@@ -1,20 +1,11 @@
-/**
- * The one window and its document: where the keyboard goes, what the
- * document is told the window holds, the document starting over, and when
- * DevHub may come to the front.
- */
-
-import {
-	aPageId,
-	aWorkspaceId,
-	aBrowserTabId,
-} from "../../model/ids.testKit.js";
-import { type PageId } from "../../model/pageId.js";
+import { NO_PAGES } from "../../model/workspacePages.js";
+import { single, putInNewTab } from "../../model/layoutTree.js";
+import { aNewPane, laidWith, pageOfPane } from "../../model/layout.testKit.js";
+import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { anAct } from "../questions/questions.testKit.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOTIFICATION_DEBOUNCE_MS } from "./agentNotifications.js";
 
-/** Which `webContents` was told to take the keyboard most recently. */
 let focused: number | undefined;
 
 let counter = 0;
@@ -23,7 +14,6 @@ function nextId(): number {
 	return counter;
 }
 
-/** Every page any window in these tests was told to run, in order. */
 const loaded: string[] = [];
 
 type WindowOpenHandler = (details: {
@@ -39,7 +29,6 @@ class FakeWindow {
 	}
 	windowOpenHandler: WindowOpenHandler | undefined;
 	readonly contentsListeners = new Map<string, Listener[]>();
-	/** What main told the document, in order. */
 	readonly sent: [string, unknown][] = [];
 	readonly webContents = {
 		id: nextId(),
@@ -52,9 +41,7 @@ class FakeWindow {
 		isFocused: () => focused === this.webContents.id,
 		devToolsFocused: false,
 		isDevToolsFocused: () => this.webContents.devToolsFocused,
-		/** Chromium's focused frame: the document itself, or one drawn in it. */
 		focusedFrame: { parent: null } as { parent: object | null } | null,
-		/** The keys typed again, in order. */
 		typedAgain: [] as string[],
 		sendInputEvent: (event: Electron.KeyboardInputEvent) => {
 			if (event.type === "keyDown")
@@ -72,31 +59,23 @@ class FakeWindow {
 		once: () => undefined,
 		isDestroyed: () => false,
 		getURL: () => "",
-		/** Fire what Electron fires on the document's contents. */
 		emit: (event: string, ...args: unknown[]) => {
 			for (const listener of this.contentsListeners.get(event) ?? [])
 				listener(...args);
 		},
 	};
-	/** Whether Electron has taken this window away — quitting does. */
 	destroyed = false;
 	isDestroyed(): boolean {
 		return this.destroyed;
 	}
-	/**
-	 * Whether DevHub is the app in front. The keyboard is only ever placed
-	 * within a window that is, and it is true here because these tests are
-	 * all about a window being worked in.
-	 */
+	/** In front unless a test says otherwise: most are of a window being worked in. */
 	inFront = true;
 	isFocused(): boolean {
 		return this.inFront;
 	}
-	/** Another of DevHub's windows with the keys, while this one has none. */
 	static getFocusedWindow(): object | null {
 		return devhubInFront ? {} : null;
 	}
-	/** Whether it is in the Dock. */
 	minimised = false;
 	isMinimized(): boolean {
 		return this.minimised;
@@ -105,7 +84,6 @@ class FakeWindow {
 		this.minimised = false;
 		raised.push("restore");
 	}
-	/** Whether the window was put away. `raiseFromAppActivation` asks. */
 	visible = true;
 	isVisible(): boolean {
 		return this.visible;
@@ -117,11 +95,6 @@ class FakeWindow {
 		loaded.push(url);
 		return Promise.resolve();
 	}
-	/**
-	 * Recorded rather than dropped, so a test can fire what Electron fires.
-	 * The window's own `focus` and `blur` are how DevHub learns it has come
-	 * forward or gone away.
-	 */
 	readonly listeners = new Map<string, Listener[]>();
 	readonly onceListeners = new Map<string, Listener[]>();
 	on(event: string, listener: Listener): void {
@@ -139,10 +112,7 @@ class FakeWindow {
 		for (const listener of [...(this.listeners.get(event) ?? []), ...once])
 			listener(...args);
 	}
-	/**
-	 * Everything that brings this window to the front, in order. The question
-	 * every test below asks of a raise is whether it happened at all.
-	 */
+	/** What brings the window to the front is recorded, in order. */
 	show(): void {
 		const was = this.visible;
 		this.visible = true;
@@ -165,13 +135,11 @@ class FakeWindow {
 	}
 }
 
-/** Whether DevHub is the app in front, by any of its windows or its menu bar. */
 let devhubInFront = false;
 
-/** `show`/`focus`/`app.focus` — the whole of what puts DevHub in front. */
+/** The whole of what puts DevHub in front. */
 const raised: string[] = [];
 
-/** Every URL handed to the app's link opener (`setLinkOpener`), in order. */
 const openedExternally: string[] = [];
 
 vi.mock("../electron.js", () => ({
@@ -206,15 +174,16 @@ const BASE = {
 	sidebar: { width: 248, collapsed: false },
 } as const;
 
-/** `follows`: its document asks at once where the keyboard is. */
-function newShell(follows = true): ShellWindow {
-	const shell = new ShellWindow(
+const unopened = (): ShellWindow =>
+	new ShellWindow(
 		"preload.js",
 		"devhub-app://shell/index.html",
 		undefined,
 		"hidden",
 		{ width: 1440, height: 900 },
 	);
+function newShell(follows = true): ShellWindow {
+	const shell = unopened();
 	shell.openPage();
 	const page = shell.window.webContents;
 	const listens = (
@@ -225,7 +194,6 @@ function newShell(follows = true): ShellWindow {
 			throw error;
 		}).listen(page, undefined);
 	};
-	// The document, as it listens (`windowCalls.ts`).
 	listens(WINDOW_CALLS.onWindowArrangement, () => shell.arrangement());
 	if (follows)
 		listens(WINDOW_CALLS.onPlaceKeyboard, () => shell.keyboardAsked());
@@ -235,7 +203,6 @@ function newShell(follows = true): ShellWindow {
 const fake = (shell: ShellWindow): FakeWindow =>
 	FakeWindow.made.find((one) => Object.is(one, shell.window))!;
 
-/** What the document was last told about where the keyboard goes. */
 function lastPlacement(shell: ShellWindow): KeyboardPlacedWire | undefined {
 	return said(shell)
 		.filter(([channel]) => channel === WINDOW_CALLS.onPlaceKeyboard.channel)
@@ -243,8 +210,8 @@ function lastPlacement(shell: ShellWindow): KeyboardPlacedWire | undefined {
 }
 
 /**
- * What the document has been told, each part of a turn's one message
- * (`documentOutbox.ts`) as its own: the turn ended.
+ * Each part of a turn's one message (`documentOutbox.ts`) as its own; the turn
+ * is ended.
  */
 function said(shell: ShellWindow): [string, unknown][] {
 	shell.document.flush();
@@ -257,7 +224,6 @@ function said(shell: ShellWindow): [string, unknown][] {
 	);
 }
 
-/** What the document was last told the window holds. */
 function lastArrangement(
 	shell: ShellWindow,
 ): WindowArrangementWire | undefined {
@@ -266,7 +232,6 @@ function lastArrangement(
 		.at(-1)?.[1] as WindowArrangementWire | undefined;
 }
 
-/** An Agent over the content area, holding the keys. */
 function showAgent(shell: ShellWindow): void {
 	shell.setLayoutState({
 		...BASE,
@@ -275,7 +240,6 @@ function showAgent(shell: ShellWindow): void {
 	});
 }
 
-/** The keyboard on the Sidebar, the Agent still on screen. */
 function showSidebar(shell: ShellWindow): void {
 	shell.setLayoutState({
 		...BASE,
@@ -334,27 +298,13 @@ describe("the keyboard in the window's document", () => {
 		expect(said(shell).length).toBe(told);
 	});
 
-	/**
-	 * A Workspace's Editor window is a page of its tree like any other
-	 * page: the keys are its pane's region at once, and stay there when
-	 * the Editor's page comes (its frame takes them as it lands in the
-	 * pane's slot, `editor/page/mount.tsx`).
-	 */
 	it("gives the keys to an Editor window's pane, before and after its page is made", () => {
-		const editorPane = {
-			kind: "pane",
-			id: aPageId("p1"),
-			of: "editor",
-			page: 1,
-		} as const;
+		const window = pageOfPane("p1");
 		shell.syncTrees([
 			{
 				editorKey: "/a",
 				workspaceId: W,
-				layout: {
-					tabs: [{ root: editorPane, focused: aPageId("p1") }],
-					active: 0,
-				},
+				...laidWith(single(aNewPane("p1")), { [window]: { kind: "editor" } }),
 			},
 		]);
 		shell.setLayoutState({
@@ -365,9 +315,8 @@ describe("the keyboard in the window's document", () => {
 		const pane = {
 			kind: "page",
 			workspaceId: W,
-			of: "editor",
-			page: 1,
-			pane: "p1",
+			paneId: "p1",
+			page: { id: window, content: { kind: "editor" } },
 		};
 		expect(lastPlacement(shell)?.identity).toEqual(pane);
 		shell.syncEditorViews([W]);
@@ -389,7 +338,7 @@ describe("the keyboard in the window's document", () => {
 		for (const region of [
 			{ kind: "agents" },
 			{ kind: "tree" },
-			{ kind: "page", of: "terminal", terminal: true },
+			{ kind: "page", pageKind: "terminal", terminal: true },
 			{ kind: "editor" },
 		] as const) {
 			heard = 0;
@@ -411,10 +360,10 @@ describe("the keyboard in the window's document", () => {
 				key,
 				code: `Key${key.toUpperCase()}`,
 			} as Electron.Input);
-		// The document's own focus: the line takes the next key by itself.
+		// The document's own focus.
 		shell.documentToTakeKeys();
 		expect(type("a")).toBe(false);
-		// A frame has them: the next key would be the frame's.
+		// A frame has the keys.
 		contents.focusedFrame = { parent: {} };
 		shell.documentToTakeKeys();
 		expect(type("b")).toBe(true);
@@ -429,36 +378,33 @@ describe("the keyboard in the window's document", () => {
 		shell.regionFocused({ region: { kind: "agents" }, placed: false });
 		expect(shell.focusedRegion()).toBe("agents");
 		shell.regionFocused({
-			region: { kind: "page", of: "terminal", terminal: true },
+			region: { kind: "page", pageKind: "terminal", terminal: true },
 			placed: false,
 		});
 		expect(shell.focusedRegion()).toBe("terminal");
-		// Every kind of page has its place, none falls to the title bar's.
-		for (const [of, place] of [
+		for (const [pageKind, place] of [
 			["terminal", "terminal"],
 			["agent", "agents"],
-			// Typed to Agents, as a conversation is.
+			// Typed to Agents.
 			["group", "agents"],
-			// The Orchestrator's screen, as the Agents region is.
+			// The Orchestrator's screen.
 			["board", "agents"],
-			// An Editor's window (its file tree's too).
 			["editor", "editor"],
 			["browser", "pageHost"],
-			["page", "page"],
+			["extension", "page"],
 		] as const) {
 			shell.regionFocused({
-				region: { kind: "page", of, terminal: false },
+				region: { kind: "page", pageKind, terminal: false },
 				placed: false,
 			});
-			expect(shell.focusedRegion(), of).toBe(place);
+			expect(shell.focusedRegion(), pageKind).toBe(place);
 		}
-		// An Agent's own terminal.
 		shell.regionFocused({
-			region: { kind: "page", of: "agent", terminal: true },
+			region: { kind: "page", pageKind: "agent", terminal: true },
 			placed: false,
 		});
 		expect(shell.focusedRegion()).toBe("terminal");
-		// The tree's own UI (its strip, a placeholder) is the document's ground.
+		// The tree's strip, or a placeholder.
 		shell.regionFocused({ region: { kind: "tree" }, placed: false });
 		expect(shell.focusedRegion()).toBe("shell");
 		shell.regionFocused({ region: { kind: "picker" }, placed: false });
@@ -469,7 +415,6 @@ describe("the keyboard in the window's document", () => {
 		showAgent(shell);
 		const id = shell.modals.openModal({ kind: "workspace-picker" });
 		expect(lastPlacement(shell)?.identity).toEqual({ kind: "picker" });
-		// A dialog no key reaches is a dialog nobody can answer.
 		showSidebar(shell);
 		expect(lastPlacement(shell)?.identity).toEqual({ kind: "picker" });
 		shell.modals.closeModal(id);
@@ -479,7 +424,7 @@ describe("the keyboard in the window's document", () => {
 	it("leaves the keyboard where it is for a question that came up by itself, until a press on it", () => {
 		showAgent(shell);
 		const { identity: before, sequence } = lastPlacement(shell)!;
-		// On its way still, it would be the question's (the test after).
+		// Landed: on its way still, the test below.
 		shell.keyboardLanded(sequence);
 		shell.modals.openModal(
 			{ kind: "trust-review", review: { sheetId: "b1", entries: [] } },
@@ -503,9 +448,8 @@ describe("the keyboard in the window's document", () => {
 	});
 
 	/**
-	 * Coming back to DevHub with a sheet standing. macOS restores the keyboard
-	 * to whatever held it before the app went away, and the window's own
-	 * `focus` event is the only thing that runs: it places the keys again.
+	 * macOS restores the keyboard to whatever held it before the app went away,
+	 * and the window's own `focus` event is the only thing that runs.
 	 */
 	it("puts the keyboard back in the question when the window comes forward", () => {
 		const window = fake(shell);
@@ -554,46 +498,45 @@ describe("the keyboard in the window's document", () => {
 describe("what the document is told the window holds", () => {
 	it("says every Workspace's tree once, and counts each saying", () => {
 		const shell = newShell();
-		const pane = { kind: "pane", id: aPageId("p1"), of: "terminal" } as const;
-		const layout = {
-			tabs: [{ root: pane, focused: aPageId("p1") }],
-			active: 0,
+		const one = {
+			editorKey: "/a",
+			workspaceId: W,
+			...laidWith(single(aNewPane("p1"))),
 		};
-		shell.syncTrees([
-			{ editorKey: "/a", workspaceId: W, layout },
-			{ editorKey: "/b", workspaceId: aWorkspaceId("other"), layout },
-		]);
+		const other = {
+			editorKey: "/b",
+			workspaceId: aWorkspaceId("other"),
+			...laidWith(single(aNewPane("p2"))),
+		};
+		shell.syncTrees([one, other]);
 		const first = lastArrangement(shell);
-		expect(treeOf(first, W)).toEqual(layout);
-		expect(treeOf(first, aWorkspaceId("other"))).toEqual(layout);
+		expect(treeOf(first, W)).toEqual(one);
+		expect(treeOf(first, aWorkspaceId("other"))).toEqual(other);
 		expect(treeOf(first, aWorkspaceId("none"))).toBeUndefined();
-		// The other Workspace's tree changed: said again.
 		const next = {
-			tabs: [{ root: pane, focused: aPageId("p1") }, ...layout.tabs],
-			active: 1,
+			...other,
+			...laidWith(putInNewTab(other.layout!, aNewPane("p3"), true)),
 		};
-		shell.syncTrees([
-			{ editorKey: "/a", workspaceId: W, layout },
-			{ editorKey: "/b", workspaceId: aWorkspaceId("other"), layout: next },
-		]);
+		shell.syncTrees([one, next]);
 		const second = lastArrangement(shell);
 		expect(treeOf(second, aWorkspaceId("other"))).toEqual(next);
 	});
 
 	it("is every region main keeps, with its instance, when that moves", () => {
 		const shell = newShell();
-		shell.syncTrees([{ editorKey: "/a", workspaceId: W }]);
+		shell.syncTrees([{ editorKey: "/a", workspaceId: W, ...NO_PAGES }]);
 		shell.syncPageHosts([W]);
 		shell.syncEditorViews([W]);
 		const arrangement = lastArrangement(shell);
-		expect(arrangement?.trees).toEqual([{ editorKey: "/a", workspaceId: W }]);
+		expect(arrangement?.trees).toEqual([
+			{ editorKey: "/a", workspaceId: W, ...NO_PAGES },
+		]);
 		expect(arrangement?.sides).toEqual([
 			{ workspaceId: W, instance: expect.any(Number) },
 		]);
 		expect(arrangement?.editors).toEqual([
 			{ workspaceId: W, instance: expect.any(Number) },
 		]);
-		// A pass that changes nothing says nothing.
 		const told = said(shell).length;
 		shell.syncPageHosts([W]);
 		expect(said(shell).length).toBe(told);
@@ -605,14 +548,11 @@ describe("what the document is told the window holds", () => {
 		const before = lastArrangement(shell)?.sides[0]?.instance;
 		let restarted = 0;
 		shell.onDocumentRestarted(() => (restarted += 1));
-		// The document's own frames and pages loading (a browser tab's
-		// webview, the diagrams frame) is no restart: the document goes on
-		// with the instances it has.
+		// A browser's page, the diagrams frame.
 		fake(shell).webContents.emit("did-start-loading");
 		expect(restarted).toBe(0);
 		expect(shell.arrangement().sides[0]?.instance).toBe(before);
-		// A reload, or the renderer gone and reloaded (`pageRecovery.ts`): a
-		// new document committed in the main frame.
+		// A reload, or the renderer gone and reloaded.
 		fake(shell).webContents.emit("did-navigate");
 		expect(restarted).toBe(1);
 		expect(shell.focusedRegion()).toBe("shell");
@@ -623,19 +563,20 @@ describe("what the document is told the window holds", () => {
 
 	it("says a browser tab is in view only while a pane shows it", () => {
 		const shell = newShell();
-		const leaf = (id: PageId, page: number) =>
-			({ kind: "pane", id, of: "browser", page: aBrowserTabId(page) }) as const;
+		const web = { kind: "browser" } as const;
 		shell.syncTrees([
 			{
 				editorKey: "/a",
 				workspaceId: W,
-				layout: {
-					tabs: [
-						{ root: leaf(aPageId("p1"), 3), focused: aPageId("p1") },
-						{ root: leaf(aPageId("p2"), 4), focused: aPageId("p2") },
-					],
-					active: 0,
-				},
+				...laidWith(
+					putInNewTab(single(aNewPane("p1")), aNewPane("p2"), false),
+					{ [pageOfPane("p1")]: web, [pageOfPane("p2")]: web },
+				),
+			},
+			{
+				editorKey: "/b",
+				workspaceId: aWorkspaceId("other"),
+				...laidWith(single(aNewPane("p3")), { [pageOfPane("p3")]: web }),
 			},
 		]);
 		shell.setLayoutState({
@@ -643,31 +584,16 @@ describe("what the document is told the window holds", () => {
 			surface: { kind: "editor", editorKey: "/a" },
 			keyboard: "editor",
 		});
-		expect(shell.browserInView(W, aBrowserTabId(3))).toBe(true);
-		// The tab behind, and another Workspace's tab of that number.
-		expect(shell.browserInView(W, aBrowserTabId(4))).toBe(false);
-		expect(shell.browserInView(aWorkspaceId("other"), aBrowserTabId(3))).toBe(
-			false,
-		);
+		expect(shell.pageInView(pageOfPane("p1"))).toBe(true);
+		expect(shell.pageInView(pageOfPane("p2"))).toBe(false);
+		expect(shell.pageInView(pageOfPane("p3"))).toBe(false);
 	});
 });
 
 describe("the window's document", () => {
-	/**
-	 * The document asks main for something the moment it mounts — every
-	 * running Agent's terminal above all — and main answers those only once
-	 * there is a controller. So it runs at `openPage`, not at construction, and
-	 * it is the one page the window runs.
-	 */
 	it("runs at openPage, once, and nothing else runs in the window", () => {
 		loaded.length = 0;
-		const shell = new ShellWindow(
-			"preload.js",
-			"devhub-app://shell/index.html",
-			undefined,
-			"hidden",
-			{ width: 1440, height: 900 },
-		);
+		const shell = unopened();
 		expect(loaded).toEqual([]);
 		shell.openPage();
 		expect(loaded).toEqual(["devhub-app://shell/index.html"]);
@@ -697,7 +623,6 @@ describe("the window's document", () => {
 			vi.useRealTimers();
 		});
 
-		/** Whether the start has gone on, asked again at each call. */
 		function waiting(shell: ShellWindow, quit = new AbortController()) {
 			let over = false;
 			void shell.pageRead(quit.signal).then(() => {
@@ -732,13 +657,12 @@ describe("the window's document", () => {
 	});
 });
 
-/** The window appears with the ground, before there is anything to type into. */
 describe("the keyboard of a window that came up by itself", () => {
 	const platform = process.platform;
 	let shell: ShellWindow;
 	let window: FakeWindow;
 
-	/** The window as it is at the start: made hidden, with no window in front. */
+	/** Made hidden, with no window in front. */
 	function start(
 		on: NodeJS.Platform,
 		before: (shell: ShellWindow) => void = () => undefined,
@@ -763,7 +687,6 @@ describe("the keyboard of a window that came up by itself", () => {
 		expect(raised).toEqual(["showInactive"]);
 		shell.keyboardAsked();
 		expect(raised).toEqual(["showInactive", "focus"]);
-		// The document starting over asks again; the front is not taken again.
 		shell.keyboardAsked();
 		expect(raised).toEqual(["showInactive", "focus"]);
 	});
@@ -801,18 +724,11 @@ describe("links out of the window's document", () => {
 
 	beforeEach(() => {
 		openedExternally.length = 0;
-		// The app's one way to open a link (`PagesShown.openLink`).
 		setLinkOpener((url) => {
 			openedExternally.push(url);
 			return Promise.resolve();
 		});
-		shell = new ShellWindow(
-			"preload.js",
-			"devhub-app://shell/index.html",
-			undefined,
-			"hidden",
-			{ width: 1440, height: 900 },
-		);
+		shell = unopened();
 	});
 
 	function navigate(url: string): boolean {
@@ -825,9 +741,8 @@ describe("links out of the window's document", () => {
 	}
 
 	it("sends a page's window.open to the browser and mints no window", () => {
-		// xterm's stock OSC 8 handler is a `window.open`, and Electron's default
-		// answer to one is a new BrowserWindow wearing DevHub's preload with a
-		// stranger's page inside it. There is no such window.
+		// What xterm's stock OSC 8 handler does. Electron's default answer is a new
+		// BrowserWindow wearing DevHub's preload, with a stranger's page inside it.
 		const answer = fake(shell).windowOpenHandler?.({
 			url: "https://example.com/docs",
 		});
@@ -842,15 +757,12 @@ describe("links out of the window's document", () => {
 
 	it("refuses a bare window.open without troubling the browser", () => {
 		// `window.open()` with no URL asks for a blank window to write into.
-		// There is no such window here, and `about:blank` is not a link.
 		const answer = fake(shell).windowOpenHandler?.({ url: "about:blank" });
 		expect(answer).toEqual({ action: "deny" });
 		expect(openedExternally).toEqual([]);
 	});
 
 	it("never replaces the shell's own page, not even with itself, and sends nothing out for it", () => {
-		// A reload is not a navigation; anything that would be one would take
-		// every live region with it.
 		expect(navigate("devhub-app://shell/index.html")).toBe(true);
 		expect(navigate("about:blank")).toBe(true);
 		expect(openedExternally).toEqual([]);
@@ -859,11 +771,6 @@ describe("links out of the window's document", () => {
 
 describe("the shell window's focus reporting", () => {
 	it("tells the model, starting with the answer as it stands", () => {
-		// The model cannot see this for itself — a document keeps its DOM focus
-		// while the window behind it is deactivated — and it needs it to know
-		// whether anybody is looking at the Agent on screen. Registering
-		// publishes the current answer, so the model does not start on an
-		// assumption.
 		const shell = newShell();
 		const window = fake(shell);
 		const reported: boolean[] = [];
@@ -879,16 +786,6 @@ describe("the shell window's focus reporting", () => {
 	});
 });
 
-/**
- * When DevHub may come to the front, and when it may only move the keyboard.
- *
- * The two were one act — `reveal` placed the keyboard, and
- * `webContents.focus()` makes a window key on macOS — so everything that
- * revealed anything raised the window. A reveal follows every projection
- * change, so an Agent ticking or a HEAD moving put DevHub in front of whatever
- * the person was looking at; measured on an idle instance, the window went to
- * the background and DevHub called `focus()` five milliseconds later.
- */
 describe("when the shell window may come to the front", () => {
 	let shell: ShellWindow;
 	let window: FakeWindow;
@@ -902,9 +799,6 @@ describe("when the shell window may come to the front", () => {
 	});
 
 	it("declines to move the keyboard while another window is in front", () => {
-		// The Settings window, an undocked Web Inspector, another application:
-		// all of them are this one fact. `focus()` here would have made this
-		// window key.
 		showAgent(shell);
 		window.inFront = false;
 		focused = undefined;
@@ -916,8 +810,6 @@ describe("when the shell window may come to the front", () => {
 	});
 
 	it("declines while a docked Web Inspector holds the keyboard", () => {
-		// The one case the window's own focus cannot tell apart: the inspector
-		// is a view onto these same contents, in this same window.
 		showAgent(shell);
 		window.webContents.devToolsFocused = true;
 		focused = undefined;
@@ -927,8 +819,6 @@ describe("when the shell window may come to the front", () => {
 	});
 
 	it("places the keyboard when the window comes back, without raising", () => {
-		// What makes declining safe rather than lossy: the answer is asked
-		// again the moment the window is key, from the window's own event.
 		showAgent(shell);
 		window.inFront = false;
 		window.emit("blur");
@@ -948,8 +838,7 @@ describe("when the shell window may come to the front", () => {
 		focused = undefined;
 		shell.raise();
 		expect(raised).toEqual(["show", "focus", "app.focus"]);
-		// Not the keyboard: macOS has not made the window key yet, and the
-		// window's own `focus` event is what asks once it has.
+		// macOS has not made the window key yet.
 		expect(focused).toBeUndefined();
 	});
 
@@ -958,8 +847,6 @@ describe("when the shell window may come to the front", () => {
 		shell.raiseFromAppActivation();
 		expect(raised).toEqual(["show", "focus", "app.focus"]);
 
-		// A visible window needs nothing: macOS has already brought forward
-		// whichever window was clicked, and that may be the Settings window.
 		raised.length = 0;
 		shell.raiseFromAppActivation();
 		expect(raised).toEqual([]);
@@ -973,21 +860,19 @@ describe("when the shell window may come to the front", () => {
 	});
 
 	it("comes forward with what the person asked for from another of DevHub's windows, and only then", () => {
-		// It has the keys already: nothing to raise.
 		showAgent(shell);
 		shell.modals.openModal({ kind: "workspace-picker" });
 		expect(raised).toEqual([]);
 
-		// Settings has them, or the menu bar was used with this one put away.
+		// Settings has the keys, or the menu bar was used with this one put away.
 		window.inFront = false;
 		devhubInFront = true;
 		focused = undefined;
 		shell.modals.openModal({ kind: "workspace-picker" });
 		expect(raised).toEqual(["show", "focus", "app.focus"]);
-		// The window's own `focus` event places the keyboard.
 		expect(focused).toBeUndefined();
 
-		// What an Agent waits for stays in the window.
+		// What an Agent waits for.
 		raised.length = 0;
 		shell.modals.openModal(
 			{ kind: "trust-review", review: { sheetId: "b1", entries: [] } },
@@ -1017,7 +902,7 @@ describe("when the shell window may come to the front", () => {
 			expect(told).toEqual(["答えを待っています: 続けますか？"]);
 			expect(raised).toEqual([]);
 
-			// An Agent's own question is not the person's act; a list asks nothing.
+			// An Agent's own question; a list.
 			void shell.modals.ask(question, undefined);
 			shell.modals.openModal({ kind: "workspace-picker" });
 			shell.comeForward();
@@ -1032,7 +917,7 @@ describe("when the shell window may come to the front", () => {
 			vi.advanceTimersByTime(NOTIFICATION_DEBOUNCE_MS);
 			expect(raised).toEqual([]);
 
-			// Back in another of DevHub's windows: this one comes forward.
+			// Back in another of DevHub's windows.
 			window.inFront = false;
 			void shell.modals.ask(question, anAct());
 			devhubInFront = true;
@@ -1044,7 +929,7 @@ describe("when the shell window may come to the front", () => {
 });
 
 describe("the window's first appearance", () => {
-	/** A person's close, as Electron gives it: an event the window may prevent. */
+	/** A person's close, as Electron gives it. */
 	const close = (window: FakeWindow) => {
 		window.emit("close", { preventDefault: () => undefined });
 	};
@@ -1055,7 +940,6 @@ describe("the window's first appearance", () => {
 		window.visible = false;
 		window.emit("ready-to-show");
 		expect(window.visible).toBe(true);
-		// Without the keyboard: there is nothing to type into yet.
 		expect(raised).toEqual(["showInactive"]);
 	});
 
@@ -1068,8 +952,8 @@ describe("the window's first appearance", () => {
 	});
 
 	it("raised before its first paint and closed, the paint does not show it again", () => {
-		// `devhub <folder>` answered while the document is still loading, a
-		// person closing the window, then the first paint.
+		// `devhub <folder>` answered while the document still loads, and the person
+		// closing the window.
 		const shell = newShell();
 		const window = fake(shell);
 		window.visible = false;
@@ -1082,14 +966,6 @@ describe("the window's first appearance", () => {
 	});
 });
 
-/**
- * There is one window, and the chrome mode is not one of its arguments.
- *
- * DevHub's title bar has to be the Sidebar's colour, which a native bar cannot
- * be, so the bar is drawn by the page and the window is a `hiddenInset` one in
- * both modes. An option builder that took the mode again would be a second
- * place the two chromes could differ.
- */
 describe("shellWindowOptions", () => {
 	it("builds the same transparent-bar window whatever the mode says", () => {
 		expect(shellWindowOptions("preload.js", undefined)).toMatchObject({
@@ -1105,8 +981,8 @@ describe("shellWindowOptions", () => {
 	});
 
 	it("does not take the mode at all", () => {
-		// The signature is the assertion: two arguments, neither of them the
-		// chrome. A third would mean the window had started to care again.
+		// The chrome mode is not an argument: a second place where the two chromes
+		// could differ.
 		expect(shellWindowOptions).toHaveLength(2);
 	});
 
@@ -1114,8 +990,6 @@ describe("shellWindowOptions", () => {
 		expect(shellWindowOptions("preload.js", undefined).vibrancy).toBe(
 			"sidebar",
 		);
-		// Painted, the window's own ground is the palette's chrome: what shows
-		// before the page draws is the colour the page then draws.
 		const painted = shellWindowOptions("preload.js", {
 			chrome: "#101010",
 		} as ShellPalette);

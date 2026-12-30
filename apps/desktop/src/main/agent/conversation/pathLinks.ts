@@ -1,28 +1,13 @@
 /**
- * Which of the paths a GUI conversation's text names are files, on the
- * Agent's machine.
- *
- * The page finds the words that could be paths (`shell/conversation/
- * filePaths.ts`) and asks here before it draws any of them as a link, so that
- * a link is only ever drawn to something that is there. "There" is the
- * Agent's own machine — this Mac, or the host it runs on — because that is
- * the disk the Agent was talking about, and the question is asked through
- * that machine's `Runtime`: one `/bin/sh` for a whole batch, which is one
- * round trip over the host's ssh master rather than one per word.
- *
- * A path is spelled the three ways the Agent spells one: absolute, `~/…`
- * (that machine's home), or relative to the Agent's directory. A file is a
- * regular file or a symlink to one (`test -f`); a folder is not a link.
+ * Which of the paths a GUI conversation's text names are files, on the Agent's
+ * machine (`docs/agent-gui.md`, "File paths are links").
  */
 
-import { PROBE_LIMITS } from "../../runtime/remoteScript.js";
+import { briefly } from "../../runtime/briefly.js";
 import { splitLines } from "../../../model/lineDiff.js";
-import { endedWords } from "../../../model/endedWords.js";
-import { machineScript } from "../../runtime/machineScript.js";
+import { succeeded } from "../../../model/endedWords.js";
+import { commandRefusal, machineScript } from "../../runtime/machineScript.js";
 import { posix } from "node:path";
-import { programWhy } from "../../../model/programSaid.js";
-import { OperationDeadline } from "../../terminal/command.js";
-import { CancellationToken } from "../../terminal/ports.js";
 import { type Runtime } from "../../runtime/runtime.js";
 import { machinePrefix } from "../../../model/machineName.js";
 import { joined } from "../../../model/japaneseSpacing.js";
@@ -30,20 +15,18 @@ import { Refusal } from "../../../model/refusal.js";
 import { expandHome, isBelowHome } from "../../../model/homePath.js";
 import { isAbsolutePath } from "../../../model/pathNames.js";
 
-/** As much of a machine as the question needs. */
 export type PathMachine = Pick<Runtime, "exec" | "home" | "names">;
 
 /** At most this many paths to one `/bin/sh`, so its argv stays well inside `ARG_MAX`. */
 const PER_SHELL = 250;
 const TIMEOUT_MS = 15_000;
 
-/** Prints `1` for each argument that is a file and `0` for each that is not, one per line. */
 const SCRIPT = 'for p do if [ -f "$p" ]; then echo 1; else echo 0; fi; done';
 
 /**
  * Each of `paths` as the absolute path of the file it names on `machine`, or
- * `null` when it names none. `cwd` is what a relative path is relative to; a
- * relative path with no `cwd` is a broken promise of the page's.
+ * `null` when it names none. A relative path with no `cwd` is a broken promise
+ * of the page's.
  */
 export async function resolvePathCandidates(
 	machine: PathMachine,
@@ -90,16 +73,11 @@ async function filesAmong(
 ): Promise<readonly boolean[]> {
 	const result = await machine.exec({
 		argv: machineScript(SCRIPT, paths, "devhub-path-links"),
-		deadline: OperationDeadline.in(TIMEOUT_MS),
-		cancel: new CancellationToken(),
-		limits: PROBE_LIMITS,
+		...briefly(TIMEOUT_MS),
 	});
-	if (result.code !== 0) {
+	if (!succeeded(result)) {
 		const failed = `${joined("DevHub は", machinePrefix(machine.names, "で"))}、会話中のどのパスがファイルかを確かめられませんでした`;
-		throw new Refusal(
-			`${failed} (${endedWords(result)}): ${programWhy(result.stderr)}`,
-			`${failed}。`,
-		);
+		throw commandRefusal(failed, result);
 	}
 	const lines = splitLines(result.stdout.toString("utf8"));
 	if (lines.length !== paths.length) {

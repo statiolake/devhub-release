@@ -88,7 +88,6 @@ func (h *hubHarness) next() hubFrame {
 	return hubFrame{}
 }
 
-// until reads one child's frames to its exit: what it wrote, and how it ended.
 func (h *hubHarness) until(id uint32) (stdout, stderr string, exit hubExit) {
 	h.t.Helper()
 	var out, errOut strings.Builder
@@ -115,7 +114,7 @@ func (h *hubHarness) until(id uint32) (stdout, stderr string, exit hubExit) {
 
 func TestHubRunsAChildAndSaysEverythingBeforeItsExit(t *testing.T) {
 	h := startHub(t)
-	h.start(1, "printf out; printf err >&2; exit 3", "none")
+	h.start(1, "printf out; printf err >&2; exit 3", stdinNone)
 	stdout, stderr, exit := h.until(1)
 	if stdout != "out" || stderr != "err" {
 		t.Fatalf("stdout %q, stderr %q", stdout, stderr)
@@ -127,7 +126,7 @@ func TestHubRunsAChildAndSaysEverythingBeforeItsExit(t *testing.T) {
 
 func TestHubCarriesStdinToTheChild(t *testing.T) {
 	h := startHub(t)
-	h.start(7, "cat", "pipe")
+	h.start(7, "cat", stdinPipe)
 	h.send(frameStdin, 7, []byte("hello "))
 	h.send(frameStdin, 7, []byte("hub"))
 	h.send(frameStdinEnd, 7, nil)
@@ -139,10 +138,10 @@ func TestHubCarriesStdinToTheChild(t *testing.T) {
 
 func TestHubGoesOnWhileAChildDoesNotReadItsStdin(t *testing.T) {
 	h := startHub(t)
-	h.start(1, "exec sleep 30", "pipe")
+	h.start(1, "exec sleep 30", stdinPipe)
 	// Far more than a pipe holds.
 	h.send(frameStdin, 1, make([]byte, 1<<20))
-	h.start(2, "printf other", "none")
+	h.start(2, "printf other", stdinNone)
 	stdout, _, _ := h.until(2)
 	if stdout != "other" {
 		t.Fatalf("the other child wrote %q", stdout)
@@ -156,7 +155,7 @@ func TestHubGoesOnWhileAChildDoesNotReadItsStdin(t *testing.T) {
 
 func TestHubSaysWhatAChildHasTaken(t *testing.T) {
 	h := startHub(t)
-	h.start(3, "exec cat >/dev/null", "pipe")
+	h.start(3, "exec cat >/dev/null", stdinPipe)
 	h.send(frameStdin, 3, make([]byte, 1<<20))
 	if frame := h.next(); frame.kind != frameTaken || binary.BigEndian.Uint32(frame.payload) != 1<<20 {
 		t.Fatalf("frame %d %v, not all of it taken", frame.kind, frame.payload)
@@ -172,8 +171,8 @@ func TestHubRunsChildrenAtTheSameTime(t *testing.T) {
 	// The first waits for the second to have run: one at a time, it never ends.
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "second-ran")
-	h.start(1, "while [ ! -f '"+marker+"' ]; do sleep 0.05; done; printf first", "none")
-	h.start(2, "touch '"+marker+"'; printf second", "none")
+	h.start(1, "while [ ! -f '"+marker+"' ]; do sleep 0.05; done; printf first", stdinNone)
+	h.start(2, "touch '"+marker+"'; printf second", stdinNone)
 	seen := map[uint32]string{}
 	for len(seen) < 2 {
 		frame := h.next()
@@ -191,7 +190,7 @@ func TestHubKillEndsTheChildsWholeGroup(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "pid")
 	// A child of the child, as a stream's `tail` is of its script.
-	h.start(4, "sleep 30 & echo $! > '"+pidFile+"'; wait", "pipe")
+	h.start(4, "sleep 30 & echo $! > '"+pidFile+"'; wait", stdinPipe)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if data, err := os.ReadFile(pidFile); err == nil && len(strings.TrimSpace(string(data))) > 0 {
@@ -211,7 +210,7 @@ func TestHubKillEndsTheChildsWholeGroup(t *testing.T) {
 
 func TestHubSendsTheSignalItIsAskedFor(t *testing.T) {
 	h := startHub(t)
-	h.start(6, "trap 'exit 7' PIPE; echo ready; while :; do sleep 0.05; done", "none")
+	h.start(6, "trap 'exit 7' PIPE; echo ready; while :; do sleep 0.05; done", stdinNone)
 	if frame := h.next(); frame.kind != frameStdout {
 		t.Fatalf("frame %d before the child was ready", frame.kind)
 	}
@@ -224,7 +223,7 @@ func TestHubSendsTheSignalItIsAskedFor(t *testing.T) {
 
 func TestHubEndsEveryChildWhenDevHubGoes(t *testing.T) {
 	h := startHub(t)
-	h.start(9, "sleep 30", "pipe")
+	h.start(9, "sleep 30", stdinPipe)
 	// Let it start before DevHub's side closes.
 	time.Sleep(200 * time.Millisecond)
 	_ = h.in.Close()

@@ -1,9 +1,6 @@
 /**
  * The earlier sessions of an Agent's CLI: listed, previewed, and asked for by
- * id, one question for the three CLIs that keep them, read on the machine the
- * Workspace is on. How each CLI's own are read is beside it
- * (`claude/sessions.ts`, `codex/sessions.ts`, `opencode/sessions.ts`); how a
- * launch is told to go on with one is `sessionArgs.ts`.
+ * id, one question for the three CLIs that keep them.
  */
 
 import { keptOf } from "../../../model/pastSession.js";
@@ -52,22 +49,17 @@ import {
 	type WorktreeOnBranch,
 } from "../../../model/worktrees.js";
 import { STDERR_KEPT } from "../../../model/programSaid.js";
+import { succeeded } from "../../../model/endedWords.js";
 
-/**
- * What a listing knows beyond the CLI's own store: the repository the
- * Workspace is a checkout of, the names people gave the Agents, and their
- * metadata.
- */
+/** What a listing knows beyond the CLI's own store. */
 export interface ListingContext {
 	readonly repository?: RepositoryWorktrees;
-	/** What DevHub knows of this CLI's `session` beside its store. */
 	readonly known?: (session: SessionId) => KnownSession | undefined;
 }
 
 /**
- * The sessions of `profile`'s CLI on `runtime`, newest first: those that ran
- * in the directory `root`, or (`everywhere`) in any directory, each saying
- * whether an Agent in `root` can go on with it.
+ * Newest first: those that ran in the directory `root`, or (`everywhere`) in
+ * any directory.
  */
 export async function listPastSessions(
 	at: ProfileOnMachine,
@@ -110,18 +102,13 @@ export async function listPastSessions(
 }
 
 /**
- * Sessions of a repository's checkouts, each said to be the Workspace's own
- * or another worktree's. Exported for its tests.
+ * Sessions of a repository's checkouts, each said to be the Workspace's own or
+ * another worktree's.
  *
- * Which checkout a session ran in is the deepest worktree its directory is
- * in, so a worktree nested inside the repository's folder is its own. One in
- * none of them that ran under DevHub's worktree prefix ran in a worktree that
- * has since been removed: the folder under the prefix it ran in is that
- * worktree's. For Claude, a session kept under the Workspace's own directory
- * is the Workspace's whatever its lines say, since that is where Claude finds
- * it. Listing `here`, a session of none of the repository's checkouts is not
- * offered; listing `everywhere`, it is, as it was. Asked of no repository,
- * the sessions are as they were listed.
+ * Which checkout a session ran in is the deepest worktree its directory is in,
+ * so a worktree nested inside the repository's folder is its own. For Claude, a
+ * session kept under the Workspace's own directory is the Workspace's whatever
+ * its lines say, since that is where Claude finds it.
  */
 export function placeSessions(
 	kind: SessionNameKind,
@@ -153,8 +140,8 @@ export function placeSessions(
 			placed.push(ofWorktree(session, owner, true));
 			continue;
 		}
-		// A worktree DevHub removed: the folder and the branch it was on are
-		// DevHub's own record, over what the CLI last wrote.
+		// The folder and the branch it was on are DevHub's own record, over what the
+		// CLI last wrote.
 		const gone = repository.removed.find(ranIn);
 		if (gone !== undefined) {
 			placed.push(ofWorktree(session, gone, false));
@@ -174,10 +161,9 @@ export function placeSessions(
 }
 
 /**
- * The last few messages of session `id` — the person's words and the
- * Agent's answers, not tools — read on demand from the end of its file, so a
- * preview costs the same whatever the session's length. `cwd` is the
- * directory the listing said it ran in (Claude keeps a session under it).
+ * The last few messages of session `id`, read on demand from the end of its
+ * file, so a preview costs the same whatever the session's length. `cwd` is the
+ * directory the listing said it ran in.
  */
 export async function previewPastSession(
 	at: ProfileOnMachine,
@@ -222,15 +208,15 @@ export async function previewPastSession(
 			},
 		},
 	});
-	if (answer.code !== 0) throw unread(whyFailed(answer));
+	if (!succeeded(answer)) throw unread(whyFailed(answer));
 	const text = answer.stdout.toString("utf8");
 	return kind === "claude" ? claudePreview(text) : codexPreview(text);
 }
 
 /**
- * The past of `session`, which ran in `folder`, as `devhub_history` lines: for a
- * CLI that prints nothing of it as it goes on with the session (Claude). None for
- * one that hands its past over itself.
+ * As `devhub_history` lines: for a CLI that prints nothing of its past as it
+ * goes on with a session (Claude). None for one that hands its past over
+ * itself.
  */
 export async function sessionHistory(
 	at: ProfileOnMachine,
@@ -240,28 +226,20 @@ export async function sessionHistory(
 	return at.profile.kind === "claude" ? claudeHistory(at, folder, session) : [];
 }
 
-/** How much of a session's end a preview reads. */
 const PREVIEW_BYTES = 256 * 1024;
 
-/** The last `PREVIEW_BYTES` of the file `$1`, whole lines only. */
+/** Whole lines only. */
 const TAIL_SCRIPT = `[ -f "$1" ] || { echo "there is no $1" >&2; exit 66; }
 tail -c ${PREVIEW_BYTES} -- "$1"
 `;
 
 /**
- * Whether `profile`'s CLI still keeps `session`, which ran in `folder`:
- * asked by its id, of the CLI's own store, never by looking for it in a
- * listing — a listing offers the newest few (`SESSIONS_READ`), so a session
- * older than those is still there for the CLI to go on with.
+ * Asked by its id, of the CLI's own store, never by looking for it in a
+ * listing: that offers the newest few (`SESSIONS_READ`), and an older session
+ * is still there for the CLI to go on with.
  *
- *
- * - Claude: its file under `folder`'s project directory
- *   (`claudeSessionPresent`; a folder that is gone keeps its path's).
- * - Codex: a rollout named for the thread, in the day's folder under its
- *   home's `sessions` its id names, or in `archived_sessions`
- *   (`codexThreadFolders`).
- * - OpenCode: `opencode session list` in `folder` names it; a folder that is
- *   gone has no project to ask, and the launch says what OpenCode answers.
+ * OpenCode in a folder that is gone has no project to ask, and the launch says
+ * what OpenCode answers.
  */
 export async function sessionPresent(
 	at: ProfileOnMachine,
@@ -278,7 +256,7 @@ export async function sessionPresent(
 	return (await codexRollout(at, session)) !== undefined;
 }
 
-/** `session` as one of the worktree `of`: on the branch that is known to have, else the one the CLI last wrote. */
+/** On the branch `of` is known to have, else the one the CLI last wrote. */
 export function ofWorktree(
 	session: PastSession,
 	of: WorktreeOnBranch,

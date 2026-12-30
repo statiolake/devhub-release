@@ -1,5 +1,3 @@
-/** `:b :bn :bp :bN :bf :br :bl :ls :files :buffers :bd :bw` through the command line. */
-
 import { machineFile } from "../../../../model/workspaceFile";
 import { must, oneWindow } from "../../tree.testKit";
 import { describe, expect, it } from "vitest";
@@ -13,7 +11,7 @@ import { vim as harness } from "../../vim.testKit";
 
 /** Buffers 1 "a", 2 "b", 3 "c" listed, the window on 1 (alternate: none). */
 function three() {
-  let s = must(openPath(oneWindow(), { file: machineFile("a") }));
+  let s = oneWindow("a");
   s = must(openPath(s, { file: machineFile("b"), tab: true }));
   s = must(openPath(s, { file: machineFile("c"), tab: true }));
   const store = new SessionStore({ session: s, effects: [] });

@@ -1,9 +1,6 @@
 /**
- * The ways a folder is opened: gone to as the person, with an Agent or
- * without; on the way to an Agent; for `devhub --tell`, nothing selected; from
- * a sheet the person may have left meanwhile; as a branch's worktree. What
- * differs is what is selected, where the row goes and what follows; the
- * opening itself is one (`workspaceOpenings.ts`).
+ * The ways a folder is opened. What differs is what is selected, where the row
+ * goes and what follows; the opening itself is one (`workspaceOpenings.ts`).
  */
 
 import type {
@@ -43,57 +40,47 @@ import {
 } from "./workspaceOpenings.js";
 
 export interface FolderOpensPorts {
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	readonly openings: WorkspaceOpenings;
 	readonly keyboard: Pick<KeyboardPlace, "inSidebar">;
 	readonly notices: Notices;
 	readonly askForAgent: AskedAgents["ask"];
-	/** The person went to a place on this machine: what stands there is theirs to see. */
 	readonly wentTo: (location: RequestedWorkspaceLocation) => void;
-	/** `git` on a machine. */
 	readonly gitCommand: GitCommandOn;
 	/** Where a worktree is to be expected, before git has said. */
 	readonly worktrees: Pick<OpenedFolders, "expected">;
 	readonly homeOf: HomeOf;
 }
 
-/** A folder to open, and what opening it does to whoever asks. */
 export interface FolderWanted
 	extends Pick<AskForWorkspace, "location" | "worktree"> {
-	/** Where its row goes; none given, `automatic`. */
+	/** None given: `automatic`. */
 	readonly placement?: WorkspacePlacement;
 	/**
 	 * Where it takes the person.
 	 *
-	 * `workspace`: there, selected. Somebody opened this Workspace (the
-	 * Workspace picker, `Cmd+Q F`, a folder from the command line): its editor
-	 * starts or wakes at once when that is what its editor area shows, and it
-	 * is a place for Back and Forward the moment it is selected.
+	 * `workspace`: there, selected. Its editor starts or wakes at once when that
+	 * is what its editor area shows, and it is a place for Back and Forward the
+	 * moment it is selected.
 	 *
 	 * `agent`: there, on the way to an Agent (a resumed session, an Issue's
-	 * worktree, a reopened Agent, one asked for with the folder). Nothing
-	 * starts: the editor area shows its placeholder until somebody asks
-	 * (`docs/window-and-pages.md`), and the Agent it then makes is the place
-	 * (`AppModel.addAgent`).
+	 * worktree, a reopened Agent). Nothing starts: the editor area shows its
+	 * placeholder until somebody asks (`docs/window-and-pages.md`), and the Agent
+	 * it then makes is the place (`AppModel.addAgent`).
 	 *
-	 * `nowhere`: the Workspace is made (or found) and appears in the Sidebar,
-	 * and nothing else happens: no selection, so nothing shown and no keyboard
-	 * moved.
+	 * `nowhere`: it appears in the Sidebar, and nothing else happens: no
+	 * selection, so nothing shown and no keyboard moved.
 	 */
 	readonly to: "workspace" | "agent" | "nowhere";
-	/** Whose it is (`openerOf`). */
 	readonly by: WorkspaceOpenedBy;
 }
 
-/** What each destination is to the model (`open_folder`). */
 const FOCUS = {
 	workspace: { reason: "explicit" },
 	agent: {},
 	nowhere: { focus: "none" },
 } as const;
 
-/** Opening a folder, each way it is asked for. */
 export class FolderOpens {
 	readonly #ports: FolderOpensPorts;
 
@@ -101,11 +88,6 @@ export class FolderOpens {
 		this.#ports = ports;
 	}
 
-	/**
-	 * Ask for a folder's Workspace: answered once it is in the model, which for
-	 * one on another machine, or whose worktree is made first, is before it is
-	 * open (`workspaceOpenings.ts`).
-	 */
 	async ask({
 		location,
 		placement,
@@ -114,9 +96,8 @@ export class FolderOpens {
 		worktree,
 	}: FolderWanted): Promise<AskedWorkspace> {
 		if (to !== "nowhere") {
-			// Opening a folder is going there, keyboard and all: the selection it
-			// makes is where the keys land, the Sidebar it may have been asked
-			// from included. See `KeyboardPlace.arrive`.
+			// The selection it makes is where the keys land, the Sidebar it may have
+			// been asked from included (`KeyboardPlace.arrive`).
 			this.#ports.keyboard.inSidebar = false;
 			this.#ports.wentTo(location);
 		}
@@ -132,21 +113,11 @@ export class FolderOpens {
 	}
 
 	/**
-	 * Open a folder on the page's behalf: its Workspace, the Agent asked for with
-	 * it in it.
+	 * The window's open, so the Workspace is always the person's, listed among
+	 * their rows.
 	 *
-	 * `withAgent` is the profile the person asked to start in it — the picker's
-	 * Command gesture — and how they asked for it to be shown, and it is carried here rather than made a second call
-	 * because it is one act: a folder opened for an agent that then failed to
-	 * start would leave them looking at a workspace they did not ask for on its
-	 * own. Every way of opening ends up here, so the gesture means the same
-	 * thing on a folder that already existed, one a source offered to make, one
-	 * just created and one just cloned.
-	 *
-	 * Who: always the person. This is the window's open — the picker, prefix `f`
-	 * and `i`, a folder from the command line, a session resumed from the agent
-	 * picker or `/resume`, a reopen — so the Workspace is theirs, listed among
-	 * their rows (`Workspace.pinned`, `open_folder`'s `byPerson`).
+	 * `withAgent`: the profile to start in it, one act with the opening
+	 * (`ProjectSheetProps.withAgent`), whichever way the folder came.
 	 */
 	async open(
 		wanted: Pick<FolderWanted, "location" | "placement" | "worktree">,
@@ -159,23 +130,20 @@ export class FolderOpens {
 		});
 		this.#ports.openings.sayEnd(asked);
 		if (withAgent !== undefined)
-			// In the model and selected: that is what the sheet waited for. How
-			// its launch goes is said in its own pane.
+			// In the model and selected: that is what the sheet waited for.
 			await this.#ports.askForAgent({
 				workspaceId: asked.id,
 				profileId: withAgent.profileId,
-				// The person answered "which profile", not "where to put it". The
-				// Agent gets the plain arrangement, the same one `devhub --agent`
-				// gets, and the modifier they used to get here has already been spent
-				// saying they wanted an agent at all.
+				// The plain arrangement, as `devhub --agent` gets: the modifier that would
+				// choose where to put it was spent asking for an agent at all.
 			});
 		return asked;
 	}
 
 	/**
-	 * Open the folder a sheet's answer made (`SheetActs`): as any open from a
-	 * sheet, or, for a person who has gone on meanwhile, without taking them
-	 * there. `done` says then that it is there, with the way to it.
+	 * The folder a sheet's answer made (`SheetActs`): a person who has gone on
+	 * meanwhile is not taken there, and `done` says that it is there, with the way
+	 * to it.
 	 */
 	async fromSheet(
 		act: SheetAct,
@@ -205,9 +173,8 @@ export class FolderOpens {
 	}
 
 	/**
-	 * The branches of the repository the selection's Workspace is in, for the
-	 * workspace picker: nothing for Scratch and a folder in no repository. A
-	 * git that did not answer is refused with why, which the picker says.
+	 * For the workspace picker. Nothing for Scratch and a folder in no repository;
+	 * a git that did not answer is refused with why.
 	 */
 	async selectionBranches(): Promise<BranchListWire | undefined> {
 		const model = this.#ports.model();
@@ -267,10 +234,9 @@ export class FolderOpens {
 	}
 
 	/**
-	 * A branch row of the workspace picker: its worktree opened (or focused),
-	 * or made for it first, as a step of the opening (`openedFolder.ts`), and
-	 * placed under the selection's Workspace like every opening from here.
-	 * `create`: the New Branch row, a branch to start when it is nowhere yet.
+	 * A branch row of the workspace picker: its worktree opened, or made for it
+	 * first, as a step of the opening (`openedFolder.ts`). `create`: the New
+	 * Branch row, a branch to start when it is nowhere yet.
 	 */
 	async openBranch(
 		place: RequestedLocation,

@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * What the person changed in Settings is in the file, and nothing anybody
- * else put there is taken back: whoever wrote first, whatever is refused, and
- * however the window goes. Each row is one such meeting; only what the file
- * ends with, and what the window says, is asked.
+ * What the person changed in Settings is in the file, and nothing anybody else
+ * put there is taken back: whoever wrote first, whatever is refused, and
+ * however the window goes. Each row is one such meeting.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -62,7 +61,7 @@ const setPath = async (id: string, path: string) => {
   await type(PATH, path);
   await enter(PATH);
 };
-/** The window is asked to close; whether it went. */
+/** Whether it went. */
 const close = async (main: Main) => {
   let stays = false;
   await act(async () => {
@@ -77,9 +76,8 @@ const close = async (main: Main) => {
 interface Row {
   readonly it: string;
   readonly sources?: readonly Source[];
-  /** What is done, up to every request being answered. */
+  /** Up to every request being answered. */
   readonly does: (main: Main) => Promise<unknown>;
-  /** What the file then has. */
   readonly has: (config: Config) => unknown;
   readonly is: unknown;
   readonly says?: string;

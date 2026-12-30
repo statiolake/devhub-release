@@ -1,26 +1,19 @@
 /**
  * DevHub's notices and the window's document: what the document tells of its
- * pages, put on the board by the relay (`pageNoticeRelay.ts`), the page each
- * is about by its name and 「そのページを表示」, which brings that page in
- * front; and the notices the document draws, with what the person does to
- * them (`answerNoticeCalls`).
+ * pages, put on the board by the relay (`pageNoticeRelay.ts`); and the notices
+ * the document draws, with what the person does to them.
  */
 
 import { shellDocument } from "./shellWindow.js";
 import { allPanes } from "../../model/layoutShape.js";
-import {
-	pageKindWords,
-	agentOnPage,
-	VIEWS,
-	holdsPage,
-} from "../../model/pageKinds.js";
+import { isPageOf, PAGE_KIND } from "../../model/page.js";
 import { PageNoticeRelay } from "./pageNoticeRelay.js";
 import { Refusal } from "../../model/refusal.js";
 import type { Notices } from "./notices.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { AppSnapshotWire } from "../../ipc/appShell.js";
 import type { TreeLayout } from "../pane/treeLayout.js";
-import type { WorkspaceId } from "../../model/ids.js";
+import { type WorkspaceId } from "../../model/ids.js";
 import { answerCalls, type PageAnswers } from "../pageIpc.js";
 import type { NoticeBoard } from "./noticeBoard.js";
 import { type NoticeSettingsWire, NOTICE_CALLS } from "../../ipc/notices.js";
@@ -32,22 +25,16 @@ import {
 import type { PagesShown } from "./pagesShown.js";
 
 export interface PageNoticesPorts {
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
-	/** What the window is drawn from: the Workspaces by the names they have there. */
+	/** The Workspaces by the names they have in the window. */
 	readonly snapshot: () => Pick<AppSnapshotWire, "workspaces">;
 	readonly notices: Pick<Notices, "report" | "resolve" | "standing" | "board">;
-	/** Whether the region of this key is on screen in the window now. */
 	readonly inView: (page: string) => boolean;
-	/** Every Workspace's tree of panes. */
-	readonly layout: () => Pick<TreeLayout, "current" | "focus">;
-	/** Put DevHub in front of whatever the person was looking at. */
+	readonly layout: () => Pick<TreeLayout, "pages" | "focus">;
 	readonly bringToFront: () => void;
-	/** The Workspace in front, with the keys on what it shows. */
 	readonly keysTo: PagesShown["keysTo"];
 }
 
-/** What the window's pages say of themselves, as DevHub's notices. */
 export class PageNotices {
 	readonly #ports: PageNoticesPorts;
 
@@ -55,10 +42,9 @@ export class PageNotices {
 		this.#ports = ports;
 	}
 
-	/** The documents whose page notices are heard: each one's end is followed once. */
+	/** The documents heard: each one's end is followed once. */
 	readonly #pageNoticeDocuments = new Set<number>();
 
-	/** The pages' notices, said on the board (`pageNoticeRelay.ts`). */
 	readonly #pageNotices = new PageNoticeRelay({
 		standing: (source, notices) => {
 			this.#ports.notices.standing(source, notices);
@@ -68,22 +54,23 @@ export class PageNotices {
 		reveal: (about) => this.#revealNoticePage(about),
 	});
 
-	/**
-	 * A page's name as a notice about it says it (`pageNoticeRelay.ts`).
-	 * One about no page is a defect, and throws.
-	 */
+	/** One about no page is a defect, and throws. */
 	#pageNoticeName({ page, about }: PageNoticeSaidWire): string {
 		const workspaces = this.#ports.snapshot().workspaces;
 		const labelOf = (id: WorkspaceId): string =>
 			workspaces.find((one) => one.id === id)?.label ?? id;
 		if (about?.kind === "page") {
 			const workspace = labelOf(about.workspaceId);
-			const agentId = agentOnPage(about);
-			if (agentId !== undefined) {
-				const name = this.#ports.model().agentLabelIfOpen(agentId);
-				if (name !== undefined) return `${name}（${workspace}）`;
-			}
-			return `${workspace} の${pageKindWords(about.of)}`;
+			const page = this.#ports.model().pages(about.workspaceId).pages[
+				about.pageId
+			];
+			if (page === undefined) return `${workspace} のページ`;
+			const name = isPageOf(page, "agent")
+				? this.#ports.model().agentLabelIfOpen(page.content.agentId)
+				: undefined;
+			return name === undefined
+				? `${workspace} の${PAGE_KIND[page.content.kind].word}`
+				: `${name}（${workspace}）`;
 		}
 		if (about !== undefined)
 			return `${labelOf(about.workspaceId)} の ${about.repository}`;
@@ -91,9 +78,8 @@ export class PageNotices {
 	}
 
 	/**
-	 * 「そのページを表示」: the page in front, with the keys — the pane of
-	 * its Workspace's tree that holds it (a browser's region is its view's
-	 * pane, any other its page's), its tab and its Workspace in front.
+	 * Its pane, its tab and its Workspace in front, with the keys. A browser's
+	 * region is its view's pane, any other its page's.
 	 */
 	async #revealNoticePage(region: PageAbout | undefined): Promise<void> {
 		this.#ports.bringToFront();
@@ -101,21 +87,20 @@ export class PageNotices {
 		// while it declares anything.
 		if (region?.kind !== "page") return;
 		const workspaceId = region.workspaceId;
-		const layout = this.#ports.layout().current(workspaceId);
+		const { layout } = this.#ports.layout().pages(workspaceId);
 		const pane = allPanes(layout).find((one) =>
-			VIEWS[region.of]
-				? one.id === region.pane
-				: holdsPage(one, region.of, region.page),
+			region.paneId === undefined
+				? one.pageId === region.pageId
+				: one.id === region.paneId,
 		);
 		if (pane === undefined)
 			throw new Refusal(
-				`${pageKindWords(region.of)}はもうこのワークスペースのペーンにありません。`,
+				"このお知らせのページは、もうこのワークスペースのペーンにありません。",
 			);
 		await this.#ports.layout().focus(workspaceId, pane.id);
 		await this.#ports.keysTo(workspaceId);
 	}
 
-	/** What is on screen may have moved (`PageNoticeRelay.moved`). */
 	moved(): void {
 		this.#pageNotices.moved();
 	}
@@ -123,8 +108,8 @@ export class PageNotices {
 	readonly #reloaded = new Set<string>();
 
 	/**
-	 * A DevHub page whose renderer died or hung, reloaded (`pageRecovery.ts`):
-	 * a DevHub bug, said once per page per run.
+	 * A DevHub page whose renderer died or hung was loaded again
+	 * (`pageRecovery.ts`): said once per page per run.
 	 */
 	reloaded(page: string, what: string): void {
 		if (this.#reloaded.has(page)) {
@@ -132,7 +117,6 @@ export class PageNotices {
 			return;
 		}
 		this.#reloaded.add(page);
-		// A result, and nothing to do: which page and why are the program's.
 		this.#ports.notices.report({
 			summary: "DevHub の画面が止まったため、読み込み直しました。",
 			level: "info",
@@ -140,11 +124,6 @@ export class PageNotices {
 		});
 	}
 
-	/**
-	 * Answers `PAGE_NOTICE_CALLS`: the document's page notices, whole
-	 * (`pageNoticeRelay.ts`), DevHub's notices for as long as it declares
-	 * them, gone with the document.
-	 */
 	answer(ipc: PageAnswers): void {
 		answerCalls(
 			ipc,
@@ -180,12 +159,6 @@ export class PageNotices {
 	}
 }
 
-/**
- * Answers `NOTICE_CALLS`: the notices' gestures, by the id of the entry they
- * are on (`noticeBoard.ts`): a button pressed on a toast, the toast put away
- * or its time up, the toast reached by the pointer or the keyboard; and what
- * is on screen, for how long.
- */
 export function answerNoticeCalls(
 	ipc: PageAnswers,
 	board: Pick<NoticeBoard, "act" | "hide" | "seen" | "toasts">,
@@ -204,7 +177,6 @@ export function answerNoticeCalls(
 			seen: (id) => {
 				board.seen(id);
 			},
-			// One raised before there was a page is among them.
 			onNotices: () => board.toasts(),
 			onNoticeSettings: () => settings(),
 		},

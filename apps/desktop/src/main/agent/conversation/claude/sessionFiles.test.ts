@@ -12,7 +12,6 @@ import { execFileSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
-	mkdtempSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
@@ -22,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { claudeProjectName } from "./sessionFiles.js";
 import { localSessionFiles } from "./sessionFiles.js";
-import { SCRATCH_ROOT } from "../hostedAgent.testKit.js";
+import { makeTempDir } from "../../../../model/temp.testKit.js";
 
 const SESSION = sessionId("00000000-0000-4000-8000-00000000000a");
 const FIXTURE = fileURLToPath(
@@ -36,8 +35,7 @@ afterEach(() => {
 });
 
 function accounts() {
-	mkdirSync(SCRATCH_ROOT, { recursive: true });
-	scratch = mkdtempSync(join(SCRATCH_ROOT, "accounts-"));
+	scratch = makeTempDir("accounts-");
 	const a = join(scratch, "a");
 	const b = join(scratch, "b");
 	const work = join(scratch, "work");
@@ -73,7 +71,6 @@ describe("localSessionFiles", () => {
 				join(b, "projects", project, SESSION, "subagents", "agent-1.jsonl"),
 			),
 		).toBe(true);
-		// Kept where it was.
 		expect(existsSync(join(a, "projects", project, `${SESSION}.jsonl`))).toBe(
 			true,
 		);

@@ -1,8 +1,3 @@
-/**
- * A text made to be written, read back before anyone has it: whether it says
- * what was wanted, and what of the person's comments it lost.
- */
-
 import type { TextSpan } from "./textParts.js";
 import { othersWords } from "./cutText.js";
 import type { AST } from "toml-eslint-parser";
@@ -27,13 +22,12 @@ import { spelled, type TomlPath } from "./tomlPath.js";
 
 /**
  * `made`, the text `file` is to have, once it was read back: it says what was
- * `desired`, or this refuses. Whatever is wrong with the writer above, the
- * person's file is then as it was, and not one DevHub cannot read or one that
- * says something nobody asked for.
+ * `desired`, or this refuses. Whatever is wrong with its writer
+ * (`tomlDocument.ts`), the person's file is then as it was.
  *
- * A comment that is lost though what it is on stays is no reason to refuse
- * what the person asked for: it is said on the log. Both name paths and lines,
- * never what is written there, which may be a key.
+ * A comment that is lost though what it is on stays is no reason to refuse what
+ * the person asked for: it is said on the log. Both name paths and lines, never
+ * what is written there, which may be a key.
  */
 export function readBack(
   was: TomlDocument,
@@ -46,11 +40,12 @@ export function readBack(
     is = parseTomlDocument(made);
   } catch (error) {
     if (!(error instanceof TomlSyntaxError)) throw error;
+    const line = String(error.line ?? 1);
     throw notWritten(
       file,
       differences(was.value, desired),
-      `書こうとした内容の ${String(error.line ?? 1)} 行目が TOML として読めません`,
-      `it does not parse at line ${String(error.line ?? 1)}: ${error.message}`,
+      `書こうとした内容の ${line} 行目が TOML として読めません`,
+      `it does not parse at line ${line}: ${error.message}`,
     );
   }
   const wrong = differences(is.value, desired);
@@ -70,7 +65,7 @@ export function readBack(
   return made;
 }
 
-/** The refusal of a save whose text did not read back as `changes` wanted it, said on the log too. */
+/** Said on the log too. */
 function notWritten(
   file: string,
   changes: readonly TomlPath[],
@@ -89,9 +84,9 @@ function notWritten(
 
 /**
  * Where what a text says, `is`, is not what is wanted. A table wanted with
- * nothing in it may be missing: one that is only the dots of its keys goes
- * with the last of them. A list whose entries are not the wanted ones in
- * their order differs as a whole.
+ * nothing in it may be missing: one written only as the dots of its keys goes
+ * with the last of them. A list whose entries are not the wanted ones in their
+ * order differs as a whole.
  */
 function differences(
   is: unknown,

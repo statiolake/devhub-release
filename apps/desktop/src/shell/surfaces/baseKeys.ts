@@ -1,29 +1,15 @@
 /**
- * The character a physical key types *without* Option, for an Option chord
- * that is Meta (`optionKey.ts`).
+ * The character a physical key types *without* Option, for an Option chord that
+ * is Meta (`docs/terminal-mode.md`). `code` names positions by the US layout:
+ * `BracketLeft` is `[` there but `@` on a JIS keyboard, and `KeyQ` is `a` on
+ * AZERTY.
  *
- * On a Mac, `KeyboardEvent.key` for an Option chord is what Option makes of
- * the key: Option+X is `≈`, Option+A `å`, Option+B `∫` on a US layout, and
- * Option+E, N, U, I and `` ` `` are dead keys (`key` is `"Dead"`; Chromium
- * may even report the keydown as `keyCode` 229 and start a composition). A
- * Meta chord wants the key itself — `M-x` for tmux, `<M-x>` for Neovim — and
- * that has to come from `code`, the physical key, read through the keyboard
- * layout: `code` names positions by the US layout, so `BracketLeft` is `[`
- * there but `@` on a JIS keyboard, and `KeyQ` is `a` on AZERTY.
+ * A keydown without Option, Control or Cmd (`learn`), Shift included, is exact
+ * for the layout in use, and follows an input source switch as soon as the key
+ * is typed once. The Keyboard Map API has the unshifted characters only; it is
+ * asked when the surface mounts and whenever it takes focus (`loadLayout`).
  *
- * The layout is learned two ways, best first:
- *
- * 1. Every keydown without Option, Control or Cmd says what its key types,
- *    Shift included (`learn`). That is exact for the layout in use, and
- *    follows an input source switch as soon as the key is typed once.
- * 2. `navigator.keyboard.getLayoutMap()` (Chromium's Keyboard Map API: the
- *    unshifted character of every key under the current layout), asked
- *    when the surface mounts and whenever it takes focus (`loadLayout`).
- *
- * and only then the US layout, which is what `code` itself says.
- *
- * A letter's case is Shift's, whatever the layout or Caps Lock said. JIS's ¥
- * key (`IntlYen`) is `\` under Meta, as Option+¥ types `\` there and as
+ * JIS's ¥ key (`IntlYen`) is `\` under Meta, as Option+¥ types `\` there and as
  * xterm.js (keyCode 220) and Terminal.app read it: a terminal has no `M-¥`.
  */
 
@@ -60,7 +46,6 @@ const US: Readonly<Record<string, readonly [string, string]>> = {
   IntlRo: ["_", "_"],
 };
 
-/** A layout's `getLayoutMap()`, as far as this module reads it. */
 export interface LayoutMapSource {
   getLayoutMap(): Promise<ReadonlyMap<string, string>>;
 }
@@ -68,12 +53,10 @@ export interface LayoutMapSource {
 export class BaseKeys {
   /** `code` + Shift → what a keydown without Option said it types. */
   private readonly typed = new Map<string, string>();
-  /** `code` → the unshifted character, from the Keyboard Map API. */
   private layout: ReadonlyMap<string, string> = new Map();
   /** The layout types what US does on every key US has: its Shift is US's. */
   private usLike = true;
 
-  /** Note what a plain keydown types. Option chords teach nothing. */
   learn(event: KeyInput): void {
     if (isChord(event)) return;
     if (isImeComposing(event)) return;
@@ -81,7 +64,6 @@ export class BaseKeys {
     this.typed.set(slot(event.code, event.shiftKey), event.key);
   }
 
-  /** Take the current layout's map (`navigator.keyboard.getLayoutMap()`). */
   adopt(layout: ReadonlyMap<string, string>): void {
     this.layout = layout;
     this.usLike = [...layout].every(
@@ -90,28 +72,23 @@ export class BaseKeys {
     );
   }
 
-  /**
-   * Ask the Keyboard Map API for the layout, when there is one; a failure
-   * (no API, a page without focus) leaves what was known.
-   */
   async loadLayout(source: LayoutMapSource | undefined): Promise<void> {
     if (source === undefined) return;
     try {
       this.adopt(await source.getLayoutMap());
     } catch {
-      // Keep what was learned.
+      // No API, or a page without focus: what was known stays.
     }
   }
 
   /**
-   * The character `code` types without Option, Shift as given; `undefined`
-   * when that is not known (a key no layout names, or a non-letter whose
-   * Shift this layout has not shown yet — ask again without Shift).
+   * The character `code` types without Option; `undefined` when that is not
+   * known (a key no layout names, or a non-letter whose Shift this layout has
+   * not shown yet — ask again without Shift).
    */
   base(code: string, shift: boolean): string | undefined {
     if (code === "Space") return " ";
     const layout = this.fromLayout(code, shift);
-    // The layout has the key but not its Shift: nothing to guess with.
     if (layout === null) return undefined;
     const found =
       this.typed.get(slot(code, shift)) ??
@@ -159,16 +136,15 @@ function usLetterOrDigit(code: string, shift: boolean): string | undefined {
   return undefined;
 }
 
-/** A letter's case is Shift's: Caps Lock or a learned capital aside. */
+/** A letter's case is Shift's, whatever Caps Lock or a learned capital said. */
 function caseOf(character: string, shift: boolean): string {
-  if ([...character].length !== 1) return character;
+  if (!typesCharacter(character)) return character;
   const lower = character.toLowerCase();
   const upper = character.toUpperCase();
   if (lower === upper || [...upper].length !== 1) return character;
   return shift ? upper : lower;
 }
 
-/** The page's Keyboard Map API, when Chromium offers it. */
 export function layoutMapSource(): LayoutMapSource | undefined {
   const keyboard = (
     globalThis.navigator as { keyboard?: Partial<LayoutMapSource> } | undefined
@@ -178,5 +154,4 @@ export function layoutMapSource(): LayoutMapSource | undefined {
     : undefined;
 }
 
-/** No layout learned: what `code` says, the US layout. */
 export const US_ONLY = new BaseKeys();

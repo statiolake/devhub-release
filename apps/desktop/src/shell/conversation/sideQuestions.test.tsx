@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 
-/** `/btw`: the side questions' pane, and the ways to it and out of it. */
-
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import { anAside } from "../../model/aside.testKit";
 import "@testing-library/jest-dom/vitest";
@@ -106,14 +104,12 @@ describe("a question on the side", () => {
     draw(withAsides([ANSWERED]), fakeActions());
     await typed("/btw");
     expect(pane()).toHaveAttribute("data-place", "maximized");
-    // One field to write in, which has the keys.
     const field = within(pane()!).getByRole("textbox", { name: "横の質問" });
     expect(screen.getAllByRole("textbox")).toEqual([field]);
     expect(field).toHaveFocus();
     fireEvent.click(screen.getByRole("button", { name: "会話に戻る" }));
     expect(pane()).toBeNull();
     expect(composerField()).toBeVisible();
-    // Its line under the composer leads back.
     expect(screen.getByText("横の質問: which file?")).toBeInTheDocument();
   });
 

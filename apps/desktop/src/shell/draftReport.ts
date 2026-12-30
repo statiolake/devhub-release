@@ -1,6 +1,6 @@
 /**
- * What the person was typing in a field and has not sent, told to main, which
- * keeps it (`docs/drafts.md`): the one way of any field's.
+ * The one way a field's unsent words are told to main (`docs/drafts.md`, "How
+ * it is told").
  */
 
 import { whileAsked } from "./useReading";
@@ -23,15 +23,12 @@ import { wordsWritten, writtenKey, type WrittenIn } from "./draftBook";
 import { useSame } from "./useSame";
 import { shellBridge } from "./window/bridge";
 
-/**
- * How far apart a draft's changes are reported to main as they are typed: when
- * DevHub is killed, no more than what was typed for this long is lost.
- */
+/** What is typed for this long is lost, at most, when DevHub is killed. */
 export const DRAFT_REPORT_MS = 400;
 
 /** How a field hears that its draft was gone on with on a phone. */
 export interface Elsewhere {
-  /** Hear the words it is now; answers the unlistening. */
+  /** The words it is now. */
   readonly heard: (listener: (words: string) => void) => () => void;
   /** The field holds `words` now, and nothing else; false: it cannot. */
   readonly take: (words: string) => boolean;
@@ -45,29 +42,19 @@ export interface Beginning {
   readonly bring: (kept: string) => void;
 }
 
-/** A name for a field, for main to know its words by. */
 const newField = () => ({ kind: "field", name: newDraftPictureId() }) as const;
 
 /**
- * Tell main a composer's draft (`save`): a change at once, or `DRAFT_REPORT_MS`
- * after the last report with all that was typed by then; and at once when
- * `flush` is called, the composer goes away or the page is unloaded. Until main's own copy is `known` nothing is said to be the
- * draft, so an empty composer drawn before the answer cannot wipe the one it is
- * about to be given; what is typed by then is said to come after it (`begin`),
- * and `bring` is given what it comes after, once, from whichever answers. Nothing
- * that main already has is reported again. What the field holds is in the page's
- * book from the moment it is typed (`draftBook.ts`), at `written`. `flushNext` makes the next change go at once. `over` ends
- * the draft at once, drawn still or not: what was in the field is not reported
- * as it goes away. The field is the caller's to empty.
+ * Tells main a field's draft (`save`), and has it in the page's book at
+ * `written`, as `docs/drafts.md` says ("How it is told"). Until main's own copy
+ * is `known`, what is typed goes to `begin`, and `bring` is given what it comes
+ * after, once, from whichever answers.
  *
- * A draft gone on with elsewhere (`elsewhere`) is put in the field in place of
- * what it holds, while all of that is main's already. Where the field holds more,
- * which was not known where the other was written, both stay: the other's words
- * go ahead of the field's, and main is told so at once. Its report never
- * replaces words that were not in the field.
+ * `flushNext` makes the next change go at once. `over` ends the draft at once,
+ * drawn still or not: what was in the field is not reported as it goes away.
+ * The field is the caller's to empty.
  */
 export function useDraftReport(
-  /** Whose it is in the page's book. */
   written: WrittenIn,
   words: string,
   known: string | undefined,
@@ -267,9 +254,7 @@ export function useDraftReport(
   return { flush, flushNext, over, left };
 }
 
-/** Where main has one draft: how it is read, and told. */
 export interface DraftPlace {
-  /** Whose it is in the page's book. */
   readonly of: WrittenIn;
   readonly get: () => Promise<string>;
   readonly begin: Beginning["begin"];
@@ -295,7 +280,7 @@ export function draftPlaceOf(of: DraftFor): DraftPlace {
 /**
  * A field whose words are read from main as it is drawn, and told to it from
  * then on. `bring` puts what main kept in the field: ahead of what was typed
- * before it came, or `instead` of what is there (`Elsewhere`). The rest is `useDraftReport`'s.
+ * before it came, or `instead` of what is there (`Elsewhere`).
  */
 export function useKeptDraft(
   place: DraftPlace,

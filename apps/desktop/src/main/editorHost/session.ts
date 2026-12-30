@@ -1,15 +1,7 @@
 /**
- * The Editor's sessions, kept per Workspace (`docs/editor.md`
- * "Persistence"): `<userData>/editor-sessions.json`, one entry per
- * Workspace folder on its machine (as `review.json` keys its comments), each
- * the session as the page serialised it (`editor/session/persist.ts`).
- *
- * The page sends its session whenever it changes; this keeps the newest in
- * memory, and the file follows it off main's thread
- * (`storage/coalescedFile.ts`): where a cursor stood in the last second is
- * the most a DevHub killed outright forgets. What the session holds is the
- * page's to check: `parseSession` keeps what is sound of anything. A file
- * that is not this file is moved aside and said once, never written over.
+ * The Editor's sessions (`docs/editor.md` "Buffers, windows, tab pages"), each
+ * as its page serialised it. What one holds is the page's to check
+ * (`parseSession`).
  */
 
 import { jsonIn } from "../../model/jsonValue.js";
@@ -27,10 +19,11 @@ import {
 import {
 	EDITOR_SESSION_VERSION,
 	storedMoved,
+	windowsGivenIds,
 } from "../../model/editorSessionFile.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
 
-/** How long the file waits after a change: the page sends on every cursor move. */
+/** The page sends on every move of a cursor. */
 export const SESSION_SAVE_DEBOUNCE_MS = 1_000;
 
 const SESSIONS = recordForm(1, "sessions");
@@ -46,23 +39,25 @@ export function sessionKey({ machine, root }: MachineFolder): string {
 }
 
 export class EditorSessions {
-	/** By `sessionKey`: the session as `serializeSession` wrote it. */
+	/** By `sessionKey`. */
 	private readonly sessions: KeptFile<Record<string, string>>;
 
 	constructor(userData: string, debounceMs = SESSION_SAVE_DEBOUNCE_MS) {
+		let older = false;
 		this.sessions = new KeptFile<Record<string, string>>(
 			join(userData, STATE_FILES.editorSessions),
 			{
 				empty: {},
-				decode: decodeStored,
+				decode: (value, leaveOut) =>
+					decodeStored(value, leaveOut, () => (older = true)),
 				text: SESSIONS.text,
 				lost: "Editor は空から始めます",
 				delayMs: debounceMs,
 			},
 		);
+		if (older) this.sessions.changedAtOnce();
 	}
 
-	/** Why the file could not be read, said once at startup. */
 	get refused(): FileSaid | undefined {
 		return this.sessions.refused;
 	}
@@ -86,7 +81,6 @@ export class EditorSessions {
 			this.set(key, storedMoved(session, from.root, to.root));
 	}
 
-	/** Write what is pending now (quitting). */
 	flush(): void {
 		this.sessions.flush();
 	}
@@ -96,6 +90,7 @@ export class EditorSessions {
 function decodeStored(
 	value: unknown,
 	leaveOut: LeaveOut,
+	given: () => void,
 ): Record<string, string> {
 	const sessions = SESSIONS.body(value) as Record<string, unknown>;
 	return Object.fromEntries(
@@ -108,7 +103,9 @@ function decodeStored(
 				if (typeof one !== "string")
 					throw new JsonShapeRefused("the Editor's session is not a text");
 				refuseNewer(jsonIn(one), EDITOR_SESSION_VERSION);
-				return [key, one];
+				const withIds = windowsGivenIds(one);
+				if (withIds !== undefined) given();
+				return [key, withIds ?? one];
 			},
 		),
 	);

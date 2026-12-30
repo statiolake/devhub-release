@@ -27,8 +27,6 @@ describe("an Issue or pull request URL", () => {
       number: 128,
       kind: "issue",
     });
-    // The same number, a different thing. GitHub numbers them together, so the
-    // path is the only evidence there is.
     expect(
       parseGitHubItemUrl("https://github.com/example/widget/pull/128"),
     ).toEqual({
@@ -40,8 +38,6 @@ describe("an Issue or pull request URL", () => {
   });
 
   it("is not read as an Issue when it is a pull request", () => {
-    // What the poller and the sidebar read: both ask Issue questions of what
-    // they get, and a pull request would be the wrong answer to all of them.
     expect(
       parseIssueUrl("https://github.com/example/widget/pull/128"),
     ).toBeUndefined();
@@ -74,9 +70,6 @@ describe("an Issue URL", () => {
   });
 
   it("is not a pull request URL", () => {
-    // They share a numbering, and a person who pasted a PR meant to work on
-    // something that already has a branch. Starting a second one silently is
-    // the failure this refusal exists to prevent.
     expect(
       parseIssueUrl("https://github.com/example/widget/pull/128"),
     ).toBeUndefined();
@@ -97,8 +90,6 @@ describe("an Issue URL", () => {
 
 describe("the branch naming convention", () => {
   it("starts an Issue on a branch that says the work is not named yet", () => {
-    // And that DevHub's own branch is recognised by DevHub's own convention,
-    // so the workspace is linked to the Issue from the first second.
     expect(wipBranchForIssue(128)).toBe("feature/128-wip");
     expect(issueFromBranch(wipBranchForIssue(128))).toEqual({ number: 128 });
   });
@@ -118,9 +109,6 @@ describe("the branch naming convention", () => {
   });
 
   it("reads a prefix that is several segments deep with the number written as an Issue", () => {
-    // Reported as not linking, and it does: every part of this name is read
-    // here. What was wrong was somewhere else — see the note on
-    // `RepositoryStatusWatcher`.
     expect(issueFromBranch("step/feature/#1234-issue-body")).toEqual({
       number: 1234,
     });
@@ -139,11 +127,6 @@ describe("the branch naming convention", () => {
   });
 
   it("reads `#` wherever a person put it", () => {
-    // `#` means an Issue in a branch name and means nothing else, so the sigil
-    // is the whole of the evidence. These are the names the report was about:
-    // a branch that names its Issue as plainly as a branch can, which the old
-    // pattern read as naming none because the sigil was optional decoration on
-    // a shape the *ambiguous* form needs.
     expect(issueFromBranch("feature/#1234")).toEqual({ number: 1234 });
     expect(issueFromBranch("step/feature/#1234")).toEqual({ number: 1234 });
     expect(issueFromBranch("feature/fix-#1234-crash")).toEqual({
@@ -153,8 +136,6 @@ describe("the branch naming convention", () => {
   });
 
   it("does not read a bare number that is not the convention", () => {
-    // A bare number is usually not an Issue, so it still has to look like the
-    // name DevHub would have made: first in its segment, and a dash after it.
     expect(issueFromBranch("feature/tidy-128")).toBeUndefined();
     expect(issueFromBranch("128-tidy")).toBeUndefined();
     expect(issueFromBranch("feature/128")).toBeUndefined();
@@ -172,8 +153,7 @@ describe("a branch for an Issue of another repository", () => {
   const CODE = { owner: "acme", repository: "app" } as const;
 
   it("reads the repository the branch names, as GitHub writes it", () => {
-    // In a clone of acme/app, `feature/111-tracker-…` was read
-    // as acme/app#111: whose Issue it was could not be read at all.
+    // Read as acme/app#111, whose Issue it is could not be told at all.
     const branch = `feature/${issueName(TRACKER)}-naming`;
     expect(branch).toBe("feature/acme/tracker#111-naming");
     expect(issueFromBranch(branch)).toEqual({
@@ -204,12 +184,10 @@ describe("a branch for an Issue of another repository", () => {
     expect(branchNamesIssue(tracker, { ...CODE, number: 111 }, CODE)).toBe(
       false,
     );
-    // A bare number is the checkout's own.
     expect(
       branchNamesIssue("feature/111-naming", { ...CODE, number: 111 }, CODE),
     ).toBe(true);
     expect(branchNamesIssue("feature/111-naming", TRACKER, CODE)).toBe(false);
-    // Owner and repository compare as GitHub's, without case.
     expect(branchNamesIssue("feature/Acme/Tracker#111", TRACKER, CODE)).toBe(
       true,
     );
@@ -324,7 +302,6 @@ describe("itemsById", () => {
     ).toBe(pull);
     expect(items.has(linkId("https://github.com/acme/app/pull/5"))).toBe(true);
     expect(items.size).toBe(1);
-    // GitHub numbers the two together: one number is one item.
     expect(itemsById([pull, { ...pull, kind: "issue" }]).size).toBe(1);
   });
 });

@@ -1,5 +1,3 @@
-/** A state's change is told by reading it again, once a turn, to who listens (`pageStates.ts`). */
-
 import { loopTurn } from "../model/waiting.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { state } from "../ipc/calls.js";
@@ -16,7 +14,7 @@ import { fakeOf } from "../model/fake.testKit.js";
 
 const STATE = { ...state<unknown>({ phone: "hears" }), channel: "test:onIt" };
 
-/** A page, with what it was sent and what ends its listening. */
+/** `ends`: what ends its listening, by the event. */
 function aPage() {
 	const ends = new Map<string, () => void>();
 	const sent: unknown[] = [];
@@ -75,7 +73,6 @@ describe("a state main tells its pages", () => {
 		changed(STATE);
 		await turn();
 		expect(sent).toHaveLength(1);
-		// Whoever asks meanwhile has the one that was told.
 		expect(stateNow(STATE.channel)).toEqual({ revision: 1, word: "one" });
 		now.it = { revision: 3, word: "two" };
 		changed(STATE);
@@ -183,7 +180,7 @@ describe("a state main tells its pages", () => {
 		expect(isStateChannel(nobodys.channel)).toBe(false);
 	});
 
-	/** A state that is read from elsewhere, each reading ended by the test. */
+	/** Each reading is ended by the test. */
 	function aReadState() {
 		const readings: PromiseWithResolvers<unknown>[] = [];
 		const failed = vi.fn();
@@ -216,7 +213,6 @@ describe("a state main tells its pages", () => {
 		readings[1]!.resolve("after it");
 		await loopTurn();
 		expect(sent).toEqual(["after it"]);
-		// The same again is not told, and nothing more is read.
 		changed(STATE);
 		await loopTurn();
 		readings[2]!.resolve("after it");

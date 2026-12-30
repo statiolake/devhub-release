@@ -1,8 +1,6 @@
 /**
- * The one RPC (`ipc/extensionHost.ts`): `RpcPeer` over a direct port (Node's
- * `MessageChannel`, shaped as Electron's) and over a link (two of the host's
- * `StdioLink`s joined back to back, so every message is a frame of JSON),
- * the same tests on both.
+ * `RpcPeer` over a direct port (Node's `MessageChannel`, shaped as Electron's)
+ * and over a link (two `StdioLink`s joined back to back).
  */
 
 import { aHostIdentity } from "../ipc/extensionHost.testKit.js";

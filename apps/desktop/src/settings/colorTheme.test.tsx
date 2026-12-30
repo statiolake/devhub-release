@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * Naming the colour theme DevHub wears: one field, saved as
- * `[appearance] theme` — a name, or `light:<name>,dark:<name>`.
- */
-
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";

@@ -12,22 +12,13 @@ import { useSourceNow } from "./sourceClock";
 import { motionMs } from "../motion";
 
 /**
- * The line at the end of the transcript while a turn runs, as the CLI draws
- * it: a pulsing indicator, what the Agent is doing, how long the turn has
- * taken and roughly how much it has written. The time is counted from the
- * turn's recorded start (`Transcript.turnStartedAt`), so it reads the same
- * on a page opened in the middle of the turn; a turn whose start nothing
- * recorded shows none. It is the transcript's last
- * child, so a following transcript keeps it in view and one scrolled up is
- * not moved. When the turn ends it fades for a moment, then is gone, its
- * room kept empty for the next turn's line.
+ * The time is counted from the turn's recorded start
+ * (`Transcript.turnStartedAt`), so it reads the same on a page opened in the
+ * middle of the turn.
  *
- * While what the conversation waits for is not there (its Agent's start, its
- * past being read: `isRestoring`) the wait stands here in place of any turn's
- * line: a conversation opened again, or gone on with by `/resume`, never
- * looks whole while it is not. Before anything of it is drawn the wait is the
- * transcript's own, in its middle (`ConversationSurface`), and nothing is
- * said here.
+ * While what the conversation waits for is not there (`awaited`) the wait
+ * stands here in place of any turn's line: a conversation opened again, or gone
+ * on with by `/resume`, never looks whole while it is not.
  */
 export function ActivityLine({
   transcript,
@@ -35,9 +26,7 @@ export function ActivityLine({
   awaited,
 }: {
   readonly transcript: Transcript;
-  /** The page has only its end (`isRestoring`). */
   readonly partial: boolean;
-  /** What the conversation waits for, said here; absent: nothing is. */
   readonly awaited: string | undefined;
 }) {
   const activity = deriveActivity(transcript, partial);
@@ -68,10 +57,8 @@ export function ActivityLine({
     );
   const shown = last.current?.activity;
   const startedAt = last.current?.startedAt;
-  // Idle, its room is kept (`conversation-activity-slot`, as tall as the
-  // line): a line that came and went with each turn lengthened the
-  // transcript as the turn began and shortened it as it ended, and a
-  // transcript followed to its end moved by that much both times.
+  // Idle, its room is kept (`docs/motion.md`, "What comes and goes with a state
+  // keeps its room").
   if (shown === undefined)
     return <div className="conversation-activity-slot" aria-hidden="true" />;
   const label = activityLabel(shown);
@@ -104,7 +91,6 @@ export function ActivityLine({
   );
 }
 
-/** The mark an activity line starts with: at work, or waiting for someone. */
 export function ActivityMark({ waiting }: { readonly waiting: boolean }) {
   return waiting ? (
     <span

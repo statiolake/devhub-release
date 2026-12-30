@@ -1,35 +1,28 @@
 /*
- * A link's underline marks its label alone (`docs/design-language.md`, "An
- * item link"; the person: 「タイトルのしたにだけ下線あればいい」): the item
- * link is not underlined as a whole, in any state, and of its parts only
- * the label is — never its glyph, its number beside a title, or the facts
- * after it (a lane's badge, assignees, where a pull request is to merge).
+ * A link's underline marks its label alone (`docs/design-language.md`, "Status,
+ * flag, place chip, item link").
  */
 import { readFileSync } from "node:fs";
 
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { stylesheets } from "../../../test/sheet";
+import { rulesOf, selectorsOf, stylesheets } from "../../../test/sheet";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
-/** Every rule that sets `text-decoration`: its selectors and the value. */
 function decorations(): { selector: string; value: string; at: string }[] {
   return stylesheets(ROOT).flatMap((path) => {
-    const css = readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\//gu, "");
-    return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].flatMap(
-      ([, selectors, body]) => {
-        const value = /(?:^|;)\s*text-decoration(?:-line)?\s*:\s*([^;]+)/u.exec(
-          body!,
-        )?.[1];
-        if (value === undefined) return [];
-        return selectors!.split(",").map((selector) => ({
-          selector: selector.trim().replace(/\s+/gu, " "),
-          value: value.trim(),
-          at: path.slice(ROOT.length),
-        }));
-      },
-    );
+    return rulesOf(readFileSync(path, "utf8")).flatMap((rule) => {
+      const value = /(?:^|;)\s*text-decoration(?:-line)?\s*:\s*([^;]+)/u.exec(
+        rule.body,
+      )?.[1];
+      if (value === undefined) return [];
+      return selectorsOf(rule.selector).map((selector) => ({
+        selector,
+        value: value.trim(),
+        at: path.slice(ROOT.length),
+      }));
+    });
   });
 }
 
@@ -51,7 +44,6 @@ describe("a link's underline", () => {
       /\.mac-item-link(?![\w-])/u.test(subject(rule.selector)),
     );
     expect(onLink.map((rule) => rule.value)).toEqual(["none"]);
-    // Held over a text link's rule for every `a` in a transcript.
     expect(onLink[0]!.selector).toBe(".mac-item-link.mac-item-link");
   });
 

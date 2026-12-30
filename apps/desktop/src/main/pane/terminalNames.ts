@@ -1,10 +1,9 @@
 /**
- * What each terminal is called, from before its shell runs: the machine's
- * shell and the folder it starts in, by the one rule (`model/pageLabel.ts`)
- * that names it once it is read.
+ * What each terminal is called, from before its shell runs, by the one rule
+ * that names it once it is read (`model/pageLabel.ts`).
  */
 
-import type { PtyId } from "../../model/ptyId.js";
+import { type PtyId } from "../../model/ids.js";
 import { posix } from "node:path";
 import { type PageFacts, pageLabel } from "../../model/pageLabel.js";
 import type { PtyInfo } from "../pty/ptyServer.js";
@@ -19,11 +18,13 @@ import type { MachineId } from "../../model/machineId.js";
 const LAUNCHER = /^(?:tmux.*|sh)$/u;
 
 export class TerminalNames {
-	/** The shell a machine's first terminal starts with, by its path; undefined: not known. */
+	/** The machine's first terminal's, by its path; undefined: not known. */
 	readonly #shellOf: (machine: MachineId) => string | undefined;
-	/** The shell the terminals of each machine were started with, as last read. */
+	/** As last read. */
 	readonly #shells = new Map<MachineId, string>();
-	/** The terminals whose shell was not seen in front yet, and which shell it is. */
+	/**
+	 * The terminals whose shell was not seen in front yet, and which shell it is.
+	 */
 	readonly #starting = new Map<PtyId, string>();
 
 	constructor(shellOf: (machine: MachineId) => string | undefined) {
@@ -37,16 +38,15 @@ export class TerminalNames {
 		return path === "" ? undefined : posix.basename(path);
 	}
 
-	/** A machine's PTYs were read. */
 	read(machine: MachineId, ptys: readonly PtyInfo[]): void {
 		const shell = ptys.findLast((pty) => pty.shell !== undefined)?.shell;
 		if (shell !== undefined) this.#shells.set(machine, shell);
 	}
 
 	/**
-	 * What `terminal`, not started yet, will be called in `cwd`. Undefined:
-	 * not known (a machine whose shell nothing said yet; a container's shell
-	 * is called by what the machine runs to be in it).
+	 * Before it is started. Undefined: not known (a machine whose shell nothing
+	 * said yet; a container's shell is called by what the machine runs to be in
+	 * it).
 	 */
 	called(
 		machine: MachineId,
@@ -60,13 +60,13 @@ export class TerminalNames {
 		return pageLabel({ title, command: shell ?? "", cwd });
 	}
 
-	/** The person's shell is started in terminal `id`. */
+	/** The person's shell is. */
 	started(machine: MachineId, id: PtyId): void {
 		const shell = this.#shell(machine);
 		if (shell !== undefined) this.#starting.set(id, shell);
 	}
 
-	/** What terminal `id` is called, as it says itself now. */
+	/** As it says itself now. */
 	label(id: PtyId, facts: PageFacts): string {
 		const shell = this.#starting.get(id);
 		if (shell === undefined) return pageLabel(facts);
@@ -76,7 +76,6 @@ export class TerminalNames {
 		return pageLabel(facts);
 	}
 
-	/** Terminal `id` ended. */
 	ended(id: PtyId): void {
 		this.#starting.delete(id);
 	}

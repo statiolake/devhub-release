@@ -1,25 +1,10 @@
 #!/usr/bin/env python3
-"""Draw the loops DevHub shows as animated images (docs/motion.md, "What may animate").
+"""Draw the loops DevHub shows as animated images: `docs/motion.md`, "What may animate", says why.
 
-    python3 scripts/motion_images.py        # needs Pillow (pip install pillow)
+    python3 scripts/motion_images.py            # needs Pillow (pip install pillow)
 
-A loop drawn by a CSS animation costs the document's thread on every frame
-it draws for anything else (each animation's style, pre-paint and
-layerisation is worked out again), and React's listeners for
-`animationiteration` at its root make every turn a frame of its own. An
-animated image is turned by the compositor alone: the document does no work
-for it at all. So the spinner and the caret of a growing answer are these
-images, used as a mask over their colour token (`background-color`), so
-they take the theme's colour as a glyph does:
-
-    apps/desktop/src/shell/styles/motion/spinner.webp        the turning ring
-    apps/desktop/src/shell/styles/motion/spinner-still.webp  the ring at rest (Reduce Motion, a button at rest)
-    apps/desktop/src/shell/styles/motion/caret.webp          the caret's pulse
-
-Animated WebP, lossless: full alpha (a GIF has one bit), drawn at twice the
-CSS size so that it is crisp on a Retina screen. Sizes and the spinner's
-period come from the tokens (`tokens.css`); run this again when one of them
-moves.
+Animated WebP, lossless: full alpha (a GIF has one bit). Sizes and the spinner's period come from
+the tokens (`tokens.css`); run this again when one of them moves.
 """
 
 from __future__ import annotations
@@ -48,7 +33,6 @@ def token_px(css: str, name: str, unit: str) -> float:
 
 
 def coverage(size: int, inside) -> Image.Image:
-    """An 8-bit coverage mask of `size` device pixels: `inside(x, y)` on a supersampled grid."""
     big = size * SUPERSAMPLE
     mask = Image.new("L", (big, big), 0)
     pixels = mask.load()
@@ -66,7 +50,7 @@ def as_mask(alpha: Image.Image) -> Image.Image:
 
 
 def ring(size: int, border: float, turn: float) -> Image.Image:
-    """The spinner as CSS drew it: a ring `border` wide, its top quarter open, turned by `turn` degrees."""
+    """The ring's top quarter is open; `turn` is in degrees."""
     centre = size / 2
     inner = centre - border
 
@@ -108,8 +92,6 @@ def main() -> None:
     css = TOKENS.read_text()
     OUT.mkdir(parents=True, exist_ok=True)
 
-    # The spinner: 12 (`--icon-size-small`), a 2px ring, a turn in six
-    # `--motion-fast`.
     size = round(token_px(css, "icon-size-small", "px") * SCALE)
     period = 6 * token_px(css, "motion-fast", "ms")
     count = round(period / FRAME_MS)
@@ -118,8 +100,8 @@ def main() -> None:
     save([ring(size, 2 * SCALE, 360 * i / count) for i in range(count)], "spinner.webp")
     save([ring(size, 2 * SCALE, 0)], "spinner-still.webp")
 
-    # The caret of an answer that grows: an 8 dot (`--space-2`) whose
-    # opacity goes 0.25 → 1 → 0.25 over 1.1 s, each half `ease-in-out`.
+    # An 8 px dot whose opacity goes 0.25 → 1 → 0.25 over 1.1 s, each half
+    # `ease-in-out`.
     size = round(token_px(css, "space-2", "px") * SCALE)
     dot = coverage(size, lambda x, y: math.hypot(x - size / 2, y - size / 2) <= size / 2)
     count = round(1100 / FRAME_MS)

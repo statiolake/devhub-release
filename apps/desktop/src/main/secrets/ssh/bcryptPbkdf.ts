@@ -1,22 +1,19 @@
 /**
- * `bcrypt_pbkdf`, the key derivation OpenSSH encrypts a private key with
- * (`openssh-key-v1` with kdf `bcrypt`, ssh-keygen's default since 6.5), as
+ * `bcrypt_pbkdf`, the key derivation of an encrypted `openssh-key-v1`, as
  * OpenBSD's `bcrypt_pbkdf.c` defines it, and the Blowfish it is built on.
  *
- * Node's crypto has neither (Electron's BoringSSL carries no Blowfish, and
- * this needs Blowfish's key schedule itself, not its cipher), and no
- * dependency of DevHub's has them, so they are here: a few dozen lines.
+ * Node's crypto has neither (Electron's BoringSSL carries no Blowfish, and this
+ * needs Blowfish's key schedule itself, not its cipher), and no dependency of
+ * DevHub's has them.
  *
- * Blowfish's initial state is the fractional hexadecimal digits of pi, in
- * order: the 18 words of P, then the 4 × 256 words of S. They are computed
- * once, on first use, from Machin's formula in integers (`piWords`), rather
- * than written out as a kilobyte table; the tests hold their first and last
- * words to the published ones.
+ * Blowfish's initial state is the fractional hexadecimal digits of pi: computed
+ * once, from Machin's formula in integers, rather than written out as a
+ * kilobyte table.
  */
 
 import { createHash } from "node:crypto";
 
-/** How many 32-bit words Blowfish's initial state holds: P, then S. */
+/** P, then the four S-boxes. */
 const STATE_WORDS = 18 + 4 * 256;
 
 let initial: Uint32Array | undefined;
@@ -49,7 +46,6 @@ export function piWords(count: number): Uint32Array {
 	return words;
 }
 
-/** Blowfish's state: P (18 words) and the four S-boxes. */
 class Blowfish {
 	readonly p: Uint32Array;
 	readonly s: Uint32Array;
@@ -70,7 +66,7 @@ class Blowfish {
 		);
 	}
 
-	/** One block, in place in `block` (two words). */
+	/** One block, in place. */
 	encipher(block: Uint32Array, at = 0): void {
 		const p = this.p;
 		let left = block[at]!;
@@ -128,10 +124,8 @@ class WordStream {
 	}
 }
 
-/** The 32 bytes `bcrypt_hash` encrypts: "OxychromaticBlowfishSwatDynamite". */
 const MAGIC = Buffer.from("OxychromaticBlowfishSwatDynamite", "ascii");
 
-/** `bcrypt_hash`: 32 bytes from the hashed passphrase and salt. */
 function bcryptHash(sha2pass: Buffer, sha2salt: Buffer): Buffer {
 	const state = new Blowfish();
 	state.expand(sha2pass, sha2salt);
@@ -157,10 +151,7 @@ function sha512(...parts: Buffer[]): Buffer {
 	return hash.digest();
 }
 
-/**
- * `bcrypt_pbkdf(pass, salt, keylen, rounds)`: `keyLength` bytes, the output
- * blocks interleaved across the key as OpenBSD's code does.
- */
+/** The output blocks are interleaved across the key, as OpenBSD's code does. */
 export function bcryptPbkdf(
 	passphrase: Buffer,
 	salt: Buffer,

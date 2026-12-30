@@ -1,10 +1,3 @@
-/**
- * The kept-loaded recogniser's process management (`whisperServer.ts`), with
- * a fake process and a fake HTTP: started once and reused, on 127.0.0.1 under
- * a secret path, waited for until healthy, started again after it dies,
- * stopped when idle, and a failure that says why.
- */
-
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { SYSTEM_CLOCK } from "../../model/clock.js";
 import { EventEmitter } from "node:events";

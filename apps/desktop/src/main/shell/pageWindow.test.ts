@@ -1,6 +1,5 @@
-/** What every window with one page of its own does (`pageWindow.ts`). */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { aPalette } from "../../model/themes/catalog.testKit.js";
 import { displays } from "./displays.testKit.js";
 import { FakeWindow } from "./pageWindow.testKit.js";
 
@@ -49,6 +48,27 @@ describe("a window with one page", () => {
 		expect(last().restore).toHaveBeenCalledOnce();
 		expect(last().focus).toHaveBeenCalledOnce();
 		expect(FakeWindow.made).toHaveLength(1);
+	});
+
+	it("comes forward when it is behind, is put away when it is in front, and is made anew after", () => {
+		page.toggle("/preload.js");
+		const first = last();
+		page.toggle("/preload.js");
+		expect(FakeWindow.made).toHaveLength(1);
+		expect(first.show).toHaveBeenCalledOnce();
+		expect(first.focus).toHaveBeenCalledOnce();
+		first.focused = true;
+		page.toggle("/preload.js");
+		expect(first.destroyed).toBe(true);
+		expect(page.isFocused()).toBe(false);
+		page.toggle("/preload.js");
+		expect(FakeWindow.made).toHaveLength(2);
+	});
+
+	it("wears a new theme on its ground", () => {
+		page.show("/preload.js");
+		page.applyPalette(aPalette({ chrome: "#123456" }));
+		expect(last().setBackgroundColor).toHaveBeenCalledWith("#123456");
 	});
 
 	it("opens where it last was, and whole on the nearest screen when that one has gone", () => {

@@ -1,11 +1,7 @@
 /**
  * The jump list and the change list (`:help jumplist`, `:help changelist`;
- * `docs/editor.md` "Marks, jumps, macros"): the model, and the state
- * `actions/jumps.ts` and `ex/commands/jumps.ts` keep it in.
- *
- * Everything here is pure and immutable. The jump list is a window's: it
- * holds positions in any buffer (`BufferPlace.buffer`). The change list is a
- * buffer's, and the position in it is kept with it.
+ * `docs/editor.md` "Marks, jumps, macros"). Everything here is pure and
+ * immutable.
  */
 
 import { lineWithin } from "./buffer";
@@ -26,7 +22,7 @@ export interface BufferPlace {
   readonly pos: Pos;
 }
 
-/** A place as a list shows it (`:marks`, `:jumps`, `:changes`): in the window's own buffer its line's text, else that buffer's name; or that the buffer is gone (`:bw`). */
+/** A place's words in `:marks`, `:jumps` and `:changes`. */
 export function describePlace(ctx: ExContext, place: BufferPlace): string {
   if (place.buffer !== ctx.buffer.id) {
     const { state } = ctx.session;
@@ -44,16 +40,13 @@ interface PlaceList<E> {
   readonly idx: number;
 }
 
-/** What `CTRL-O` and `CTRL-I` go through. */
 export type JumpList = PlaceList<BufferPlace>;
 
 export const emptyJumps: JumpList = { entries: [], idx: 0 };
 
 /**
- * The window's jump list. It is engine state: an engine is one window's
- * (and one buffer's), so the page carries the value over when the window
- * comes to show another buffer (`docs/editor.md` "Buffers, windows, tab
- * pages").
+ * An engine is one window's and one buffer's, so the page carries the value
+ * over when the window comes to show another buffer.
  */
 export const jumpList = defineState<JumpList>({
   id: "jumps.window",
@@ -116,7 +109,6 @@ export function moveJump(
   return { list: { entries: l.entries, idx }, entry: l.entries[idx] };
 }
 
-/** What `g;` and `g,` go through. */
 export interface ChangeList extends PlaceList<Pos> {
   /** The next change starts a new undo step, so it may begin a new entry. */
   readonly newStep: boolean;
@@ -124,7 +116,6 @@ export interface ChangeList extends PlaceList<Pos> {
 
 export const emptyChanges: ChangeList = { entries: [], idx: 0, newStep: true };
 
-/** A buffer's change list. */
 export const changeList = defineState<ChangeList>({
   id: "changes.buffer",
   scope: "buffer",
@@ -186,7 +177,7 @@ export function moveChange(list: ChangeList, count: number): ChangeMove {
 
 const pad = (n: number, width: number) => String(n).padStart(width, " ");
 
-/** A list of places as its command shows it: how many steps each is from where the list stands (in `steps` columns), marked `>`, and where. */
+/** `steps`: how wide the column of the steps from where the list stands is. */
 function listed<E>(
   heading: string,
   steps: number,
@@ -204,7 +195,7 @@ function listed<E>(
   return lines.join("\n");
 }
 
-/** What `:jumps` shows (`ex_jumps`): `describe` is the line's text in this buffer, the buffer's name in another. */
+/** Vim's `ex_jumps`. */
 export function formatJumps(
   list: JumpList,
   describe: (entry: BufferPlace) => string,
@@ -215,7 +206,7 @@ export function formatJumps(
   }));
 }
 
-/** What `:changes` shows (`ex_changes`): `describe` is the line's text. */
+/** Vim's `ex_changes`. */
 export function formatChanges(
   list: ChangeList,
   describe: (pos: Pos) => string,

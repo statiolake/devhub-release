@@ -1,5 +1,3 @@
-/** A terminal's look: its palette by the ground it is on, its fonts and its margin. */
-
 import { describe, expect, it } from "vitest";
 import { APPEARANCE } from "../../src/model/configTables/appearance";
 import {
@@ -38,9 +36,8 @@ const palette = (background: string) => ({
 
 describe("terminal font stack", () => {
   it("ends in the monospace generic whatever the viewer chose", () => {
-    // A name that resolves to nothing falls back to the *default* font, which
-    // on a Japanese system is a proportional CJK face — the reason a terminal
-    // ends up with visibly uneven columns.
+    // A name that resolves to nothing falls back to the *default* font
+    // (`shell/terminal/theme.ts`).
     expect(terminalFontStack("Cascadia Code NF")).toBe(
       '"Cascadia Code NF", ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace',
     );
@@ -62,11 +59,8 @@ describe("terminal font stack", () => {
   });
 
   it("reads a quoted name as CSS does, whichever quote was typed", () => {
-    // The reported failure: a viewer wrote the CSS they know —
-    // `'Cascadia Code NF', 'Noto Sans JP'` — and got a terminal in neither
-    // font. The apostrophes survived into the family name, so the stack asked
-    // for a font called `'Cascadia Code NF'` that no system has, and every
-    // entry fell through to the trailing generic.
+    // CSS takes either quote, and one left in the family name asks for a font
+    // no system has.
     const expected =
       '"Cascadia Code NF", "Noto Sans JP", ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace';
     expect(terminalFontStack("'Cascadia Code NF', 'Noto Sans JP'")).toBe(
@@ -76,7 +70,6 @@ describe("terminal font stack", () => {
       expected,
     );
     expect(terminalFontStack("Cascadia Code NF, Noto Sans JP")).toBe(expected);
-    // Whatever the quoting, no quote character may reach the family name.
     for (const written of [
       "'Cascadia Code NF', 'Noto Sans JP'",
       '"Cascadia Code NF", "Noto Sans JP"',
@@ -115,8 +108,7 @@ describe("terminal surface custom properties", () => {
   });
 
   it("falls back for a missing margin instead of writing an invalid value", () => {
-    // `--terminal-margin: undefinedpx` is set, not unset, so `var()` would not
-    // reach its fallback and the padding would compute to zero.
+    // `undefinedpx` is set, not unset (`theme.ts`).
     for (const missing of [undefined, Number.NaN]) {
       expect(
         terminalSurfaceStyle(undefined, missing)["--terminal-margin"],

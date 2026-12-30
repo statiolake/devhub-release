@@ -12,18 +12,7 @@
   <body>
     <main>
       <h1>Content</h1>
-      <p class="lead">Every surface says what the person needs in order to act: necessary and sufficient. Nothing is there to fill space, and nothing is there to document the system.</p>
-      <h2>The rules</h2>
-      <ul>
-        <li><b>Say what the person needs to act, and stop.</b> What happened, what it means for them, what they can do. If a line can go without changing what they would do, it goes.</li>
-        <li><b>One audience: the person at the screen.</b> No instructions for another reader: no CLI form of the same answer, no ids, no internal codes (<code>retired_key</code>, <code>unknown_command</code>, <code>keybindings[4].command</code>), no transport prefixes, no key paths. Agents and scripts have their own way in; it is not printed on the person’s screen.</li>
-        <li><b>Do not restate what the screen shows.</b> A second line that repeats the label, a hint that repeats the field’s name, a title that repeats the button: cut.</li>
-        <li><b>One sentence per fact.</b> A fact is said once, in one place.</li>
-        <li><b>The action’s words are on the button.</b> “Close and stop it”, not “OK”. The text above does not explain the buttons.</li>
-        <li><b>A second line earns its place</b> by telling two things apart or adding a fact the first line cannot hold. Otherwise the row has one line.</li>
-        <li><b>The same thing has the same words everywhere</b>: Workspace, tab, pane, page; owned (固有) and shared (共有).</li>
-      </ul>
-
+      <p class="lead">The rules: <code>docs/design-language.md</code>, “6. Content”.</p>
       <h2>A question</h2>
       <div class="pair">
         <figure><div class="stage"><div class="book-dialog"><script>DH.put(DH.dialog({title:"「pnpm dev」を閉じますか？",question:"vite がまだ動いています。閉じると終了します。",answers:{"destructive": {"id": "destructive", "label": "閉じて終了する"}}}))</script></div></div><figcaption><b>Do</b>The question is the title; the one consequence is the body; the button says what it does.</figcaption></figure>

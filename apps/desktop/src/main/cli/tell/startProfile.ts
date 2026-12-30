@@ -1,10 +1,10 @@
 /**
- * The rules for the profile a start of an Agent names (`agent new`, `issue
- * assign`): that it is named, and that an Agent of it can be what it is started
- * as. Each says what is wrong as a line in `missing` (`missing.ts`).
+ * The rules for the profile a start of an Agent names. Each says what is wrong
+ * as a line in `missing` (`missing.ts`).
  */
 
-import type { TaskId } from "../../../model/orchestrationIds.js";
+import { MANAGED_OR_NOT } from "../../../model/verbCards.js";
+import type { TaskNumber } from "../../../model/orchestrationNumbers.js";
 import type { TellPorts, TellClock } from "./ports.js";
 import { type TellProfile } from "../../shell/agentProfiles.js";
 import type { TellCall } from "./call.js";
@@ -25,7 +25,6 @@ import { PROFILE_CHOSEN_BY } from "../../../model/agentProfile.js";
 
 type Ports = Pick<TellPorts, "profiles">;
 
-/** A `--model` the profile cannot take, as a line in `missing` (`agentModel.ts`). */
 export function modelFits(
 	profile: TellProfile | undefined,
 	model: string | undefined,
@@ -37,9 +36,8 @@ export function modelFits(
 }
 
 /**
- * `flags` give the new Agent words of DevHub's: only an Agent whose state
- * is known is ever told any (`turnReadable`); else a line in `missing`,
- * before anything is made.
+ * `flags` give the new Agent words of DevHub's, which only one whose turns it
+ * reads is ever told (`turnReadable`).
  */
 export function requiredFollowed(
 	profile: TellProfile | undefined,
@@ -54,16 +52,11 @@ export function requiredFollowed(
 		);
 }
 
-/**
- * `--managed|--unmanaged`, which must be given; else a line in `missing`.
- * A terminal (a profile with no GUI: `custom`) is never managed nor bound
- * to a task (`turnReadable`).
- */
 export function requiredManaged(
 	call: TellCall,
 	managed: boolean | undefined,
 	profile: TellProfile | undefined,
-	task: TaskId | undefined,
+	task: TaskNumber | undefined,
 	missing: string[],
 	/** `issue assign`: its own refusal names the Issue's task. */
 	issueTask = false,
@@ -77,25 +70,16 @@ export function requiredManaged(
 		);
 	if (managed === undefined)
 		missing.push(
-			"--managed か --unmanaged を付けてください: --managed は Orchestrator の管理下に置き (不変条件で見張り、状態を報告します)、--unmanaged はマスターのものとして残します",
+			`--managed か --unmanaged を付けてください: ${MANAGED_OR_NOT}`,
 		);
 	else if (managed === false && call.callerIsOrchestratorSide())
 		missing.push(UNMANAGED_IS_THE_PERSONS);
-	// A managed agent works on a task, named: never the caller's own
-	// filled in (the CLI is strict).
 	else if (managed && task === undefined && !terminal && !issueTask)
 		missing.push(
 			"--managed には --task <t> を付けてください: 管理下のエージェントはタスクの作業をします (新しい作業なら先に task new、手伝いを頼むなら agent child)",
 		);
 }
 
-/**
- * `--profile`, which must be given and be one of `profile list`; else a
- * line in `missing`. Nothing chooses it for anyone: from the
- * orchestrator's side the leader chooses a member's profile at every
- * start, so the refusal there lists the profiles a member may run on now
- * with what each is good at and has left (`memberCandidates`).
- */
 export function requiredProfile(
 	ports: Ports,
 	clock: TellClock,
@@ -118,16 +102,12 @@ export function requiredProfile(
 	return profile;
 }
 
-/**
- * A profile this start may not run on (`startProfileProblem`), refused with
- * why and the profiles a member may run on now, to choose from.
- */
 export function startableProfile(
 	ports: Ports,
 	clock: TellClock,
 	call: TellCall,
 	profile: TellProfile | undefined,
-	task: TaskId | undefined,
+	task: TaskNumber | undefined,
 	missing: string[],
 ): void {
 	if (profile === undefined) return;
@@ -142,11 +122,6 @@ export function startableProfile(
 	);
 }
 
-/**
- * The profiles a member may run on now (`memberProfileProblem` finds
- * nothing), each as `profile list` shows it — what its plan has left
- * and its description — for a refusal that asks the leader to choose.
- */
 function memberCandidates(ports: Ports, clock: TellClock): string {
 	const now = clock.now();
 	const rows = ports

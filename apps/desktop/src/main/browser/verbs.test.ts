@@ -1,5 +1,3 @@
-/** The CLI's vocabulary: Playwright MCP's, verb by verb. */
-
 import { describe, expect, it, vi } from "vitest";
 import { browserCommand } from "./browserCommand.testKit.js";
 import { tellFromWords } from "../cli/tell/request.js";
@@ -70,7 +68,6 @@ describe("the CLI: Playwright MCP's tools, as verbs", () => {
 			load: false,
 			handedBack: false,
 		});
-		// Until the page has loaded: what a screenshot after a navigate waits on.
 		expect(browserCommand(["wait-for", "--load"])).toEqual({
 			verb: "wait-for",
 			load: true,
@@ -114,7 +111,7 @@ describe("the CLI: Playwright MCP's tools, as verbs", () => {
 				verb: "ask",
 				text: "Enter the code",
 			});
-		// A script: by stdin, or by its file's text read where the command ran.
+		// By stdin, or by its file's text read where the command ran.
 		expect(browserCommand(["run", "-"], "return 1;")).toEqual({
 			verb: "run",
 			filename: "stdin",
@@ -261,7 +258,6 @@ describe("the CLI: Playwright MCP's tools, as verbs", () => {
 			expect(asked(words)).toBe("needs-stdin");
 			expect(asked([...words, "--no"])).toBe("invalid");
 		}
-		// Only where a - stands for text.
 		for (const words of [
 			["navigate", "-"],
 			["type", "--ref", "e1", "--text", "a-b"],
@@ -286,13 +282,19 @@ describe("the CLI: Playwright MCP's tools, as verbs", () => {
 			key: { key: "ArrowLeft" },
 			modifiers: 8,
 		});
-		// Punctuation is typed as its text: its char code is another key's.
+		// Its char code is another key's.
 		expect(parseKey(".")).toMatchObject({
 			key: { key: ".", keyCode: 0, text: "." },
 		});
 		expect(() => parseKey("Hyper+a")).toThrow(/は修飾キーではありません/u);
+		expect(parseKey("👍🏽")).toMatchObject({ key: { text: "👍🏽" } });
+		// A letter with its accent apart, a digit in its box: no key's own.
+		for (const text of ["e\u0301", "1\ufe0f\u20e3"])
+			expect(parseKey(text)).toMatchObject({
+				key: { text, code: "", keyCode: 0 },
+			});
 		expect(() => parseKey("Enterr")).toThrow(/はキーではありません/);
-		// The function keys the sentence names are the ones taken.
+		// The function keys the sentence names.
 		expect(parseKey("F24")).toMatchObject({ key: { code: "F24" } });
 		expect(() => parseKey("F25")).toThrow(/F1…F24/);
 	});

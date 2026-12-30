@@ -1,19 +1,9 @@
 /**
- * A task's Issue or pull request, on a row of its own, wherever a task is
- * shown: the graph's popovers, the full task page, an escalation.
+ * A task's Issue or pull request on a row of its own (`docs/orchestrator.md`,
+ * "Issue and pull request rows").
  *
- * Two lines, so a popover's width holds it (the person: 「改行位置が悪くて
- * 詳細が右ですごい短く折り返してる…よこならびのフローが悪い」):
- *
- * - the kind's mark in its state's colour, `repo#N` and the title, which
- *   takes what is left and ends in an ellipsis (the whole title is its
- *   tooltip);
- * - under them, from where the ref starts, the facts — state, CI, size,
- *   lanes, assignees — one dot-separated line that wraps between facts,
- *   never inside one.
- *
- * Pure: the row's click, Enter and right-click are the caller's (`menu`),
- * so the layout test can draw it without the app around it.
+ * Pure: the row's click, Enter and right-click are the caller's (`menu`), so
+ * the layout test can draw it without the app around it.
  */
 import {
   CHECK_WORDS,
@@ -21,6 +11,7 @@ import {
   ITEM_STATE_WORDS,
   fromFork,
   gitHubItemUrl,
+  isItemRead,
   issueName,
   laneWords,
   type NamedItem,
@@ -32,7 +23,7 @@ import {
   type ItemLinkMark,
 } from "../components/itemGlyph";
 import type { TaskPullWire } from "../../ipc/orchestratorBoard";
-import { raisedMark, ciMutedWords } from "../../model/raised";
+import { ciMutedWords } from "../../model/raised";
 import type { ReactNode } from "react";
 import type { MenuHandlers } from "../conversation/linkMenu";
 import { Glyph } from "../components/sidebar/icons";
@@ -59,8 +50,8 @@ function Row({
         type="button"
         className="mac-hit orchestrator-pull"
         data-kind={item.kind}
-        // The mark's colour is GitHub's for the state: none when unread.
-        data-mark={item.state === undefined ? undefined : glyph}
+        // Not read yet, its state and so its colour are not known.
+        data-mark={isItemRead(item) ? glyph : undefined}
         title={gitHubItemUrl(item)}
         onClick={menu.open}
         onContextMenu={menu.onContextMenu}
@@ -82,13 +73,12 @@ function Row({
   );
 }
 
-/** Assignees as GitHub names them; undefined: nobody, or not read. */
+/** Undefined: nobody, or not read yet. */
 const assigneeWords = (names: readonly string[] | undefined) =>
   names === undefined || names.length === 0
     ? undefined
     : names.map((one) => `@${one}`).join(" ");
 
-/** An Issue: its state (closed: why, when GitHub says), lanes, assignees. */
 export function IssueRowView({
   issue,
   menu = {},
@@ -100,7 +90,7 @@ export function IssueRowView({
   return (
     <Row item={issue} menu={menu}>
       {[
-        issue.state === undefined ? null : (
+        !isItemRead(issue) ? null : (
           <span
             key="state"
             className="orchestrator-pull-state"
@@ -136,7 +126,6 @@ export function IssueRowView({
   );
 }
 
-/** A pull request: its state, CI and size. */
 export function PullRowView({
   pull,
   menu = {},
@@ -149,7 +138,7 @@ export function PullRowView({
   return (
     <Row item={pull} menu={menu}>
       {[
-        pull.state === undefined ? null : (
+        !isItemRead(pull) ? null : (
           <span
             key="state"
             className="orchestrator-pull-state"
@@ -177,9 +166,9 @@ export function PullRowView({
             key="ci-muted"
             className="orchestrator-pull-ci-muted"
             data-ci-muted="muted"
-            title={ciMutedWords(raisedMark(pull.ciMuted.by))}
+            title={ciMutedWords(pull.ciMuted.by)}
           >
-            CI 通知停止 {raisedMark(pull.ciMuted.by)}
+            CI 通知停止 {pull.ciMuted.by}
           </span>
         ),
         additions === undefined || deletions === undefined ? null : (
@@ -194,10 +183,8 @@ export function PullRowView({
 }
 
 /**
- * Issues and pull requests as rows: a task's cards (`model/cardTree.ts`) —
- * its one Issue, what the work is, with its pull requests, the ones that do
- * it, nested under it — or, for anything else (a gate's items), the Issues
- * then the pull requests, a list each.
+ * A task's cards (`model/cardTree.ts`) or, for anything else (a gate's items),
+ * the Issues then the pull requests, a list each.
  */
 export function ItemRowsView({
   issues,
@@ -252,10 +239,7 @@ export function ItemRowsView({
 }
 
 /**
- * The item link (`docs/design-language.md`, "An item link"): the row set in
- * a line of other things. Its state's glyph in the state's colour, its
- * number, its title cut at its end; no meta line. The only form an Issue
- * or a pull request reference takes outside a list of them. `read`: DevHub
+ * The item link (`docs/design-language.md`, "An item link"). `read`: DevHub
  * knows its state; else the glyph is quiet (nothing is asked of GitHub for a
  * link's state).
  */
@@ -270,12 +254,9 @@ export function ItemLink({
   menu,
   children,
 }: Pick<ItemLinkMark, "read"> & {
-  /**
-   * What the item says after its title: an Issue's lanes and assignees, a
-   * pull request's base.
-   */
+  /** What the item says after its title. */
   readonly children?: ReactNode;
-  /** Those facts in words, for the tooltip after the title. */
+  /** Those facts in words, for the tooltip. */
   readonly says?: string;
   readonly url: string;
   /** None while which of the two it is is not known (`issueLinks.tsx`). */
@@ -284,8 +265,8 @@ export function ItemLink({
   readonly number: ReactNode;
   readonly title: string | undefined;
   /**
-   * `owner/repo#12`, first in the tooltip, where the line itself does not
-   * say the repository (a reference resolved from its context).
+   * `owner/repo#12`, first in the tooltip, where the line itself does not say
+   * the repository.
    */
   readonly names?: string;
   readonly menu: ItemRowMenu;
@@ -313,8 +294,6 @@ export function ItemLink({
           <Glyph name={glyph} />
         </span>
       )}
-      {/* The link's label, the one part its underline marks: the title,
-          or the reference as written while no title is known. */}
       <span
         className={
           title === undefined
@@ -332,7 +311,6 @@ export function ItemLink({
   );
 }
 
-/** A task's Issue or pull request as an item link, by what was last read. */
 export function IssueItemLink({
   issue,
   menu,
@@ -353,9 +331,8 @@ export function IssueItemLink({
           {laneWords(board)}
         </span>
       ))}
-      {/* Its assignees as GitHub names them. Not read yet, nothing is said
-          of them: "nobody" is a fact too. */}
-      {issue.state === undefined ? null : (
+      {/* Not read yet, nothing is said of them: "nobody" is a fact too. */}
+      {!isItemRead(issue) ? null : (
         <span className="orchestrator-item-assignees" title="担当者">
           {assigneeWords(issue.assignees) ?? "未割り当て"}
         </span>
@@ -388,10 +365,6 @@ export function PullItemLink({
   );
 }
 
-/**
- * Where a pull request is to merge, as read: its base branch, led by the
- * repository only when its head is in another one (a fork's).
- */
 export function pullBase(item: NamedItem): string | undefined {
   const base = item.pull?.base;
   if (base === undefined || !fromFork(item)) return base;

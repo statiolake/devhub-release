@@ -1,11 +1,15 @@
-import { aCleanupHold } from "../../model/tasks.testKit.js";
-import { sessionId } from "../../model/ids.js";
-import { anAgentId } from "../../model/ids.testKit.js";
 import {
-	troubleId,
-	taskId,
-	type TroubleId,
-} from "../../model/orchestrationIds.js";
+	reread,
+	written,
+	storedFile,
+} from "../../model/tasksStorage/stored.testKit.js";
+import { aCleanupHold } from "../../model/tasks.testKit.js";
+import { sessionId, type TroubleId } from "../../model/ids.js";
+import {
+	aNumberedAgentId,
+	aTaskNumber,
+	aTroubleNumber,
+} from "../../model/ids.testKit.js";
 import { agentAs } from "../../model/agents.testKit.js";
 import {
 	appendFileSync,
@@ -18,16 +22,18 @@ import { describe, expect, it } from "vitest";
 import { TaskStore } from "./taskStore.js";
 import { TASKS_FILE } from "../../model/tasksFile.js";
 import type { TaskStoreIo } from "./tasksOnDisk.js";
-import {
-	tasksFromJson,
-	tasksJson,
-} from "../../model/tasksStorage/current/file.js";
 import { causeCondition } from "../../model/wait.js";
 import { ARCHIVE_FILE } from "../../model/archive.js";
 import { readArchive } from "../../model/tasksStorage/archive.js";
 import { onTasks, HANDLED_TROUBLES_KEPT } from "../../model/troubles.js";
 import { folder } from "./taskStore.testKit.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
+
+const [A, B, C] = [
+	aNumberedAgentId(1),
+	aNumberedAgentId(2),
+	aNumberedAgentId(3),
+];
 
 const place = () => ({ machine: THIS_MACHINE, folder: "/projects/app_12" });
 
@@ -105,21 +111,23 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 			title: "移行",
 		});
 		// A number is never given again.
-		expect(again.createTask({ title: "次" }, 300).id).toBe(dropped.id + 1);
+		expect(again.createTask({ title: "次" }, 300).number).toBe(
+			dropped.number + 1,
+		);
 	});
 
 	it("knows the folders a task's agents ran in, also once it is closed and after a restart", () => {
 		const dir = folder();
 		const { store } = onDisk(dir);
 		const task = store.createTask({ title: "移行" }, 1);
-		store.bind(task.id, { agentId: anAgentId("a"), name: "worker" }, 2);
+		store.bind(task.id, { agentId: A, name: "worker" }, 2);
 		const seen = agentAs({
-			id: anAgentId("a"),
+			id: A,
 			name: "worker",
 			named: false,
 			kind: "codex",
 		});
-		store.observe([seen], place, 3, new Set([anAgentId("a")]));
+		store.observe([seen], place, 3, new Set([A]));
 		expect(
 			store.agentRanIn({ machine: THIS_MACHINE, root: "/projects/app_12" }),
 		).toBe(true);
@@ -145,31 +153,23 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 		const dir = folder();
 		const { store } = onDisk(dir);
 		const task = store.createTask({ title: "移行" }, 1);
-		store.bind(task.id, { agentId: anAgentId("a"), name: "worker" }, 2);
+		store.bind(task.id, { agentId: A, name: "worker" }, 2);
 		const seen = agentAs({
-			id: anAgentId("a"),
+			id: A,
 			name: "worker",
 			named: false,
 			kind: "codex",
 			session: sessionId("s1"),
 		});
-		store.observe([seen], place, 3, new Set([anAgentId("a")]));
+		store.observe([seen], place, 3, new Set([A]));
 		store.observe([], place, 4, new Set());
 		// `agent resume` puts the new id in its place before the start asks.
-		store.succeed(
-			task.id,
-			anAgentId("a"),
-			{ agentId: anAgentId("b"), name: "worker" },
-			5,
-		);
-		expect(store.earlierRuns(anAgentId("b"), sessionId("s1"))).toEqual(["a"]);
+		store.succeed(task.id, A, { agentId: B, name: "worker" }, 5);
+		expect(store.earlierRuns(B, sessionId("s1"))).toEqual([A]);
 		store.close(task.id, { what: "完了" }, 100);
 		for (const one of [store, TaskStore.load(dir).store]) {
-			expect(one.earlierRuns(anAgentId("c"), sessionId("s1"))).toEqual([
-				"a",
-				"b",
-			]);
-			expect(one.earlierRuns(anAgentId("c"), sessionId("s2"))).toEqual([]);
+			expect(one.earlierRuns(C, sessionId("s1"))).toEqual([A, B]);
+			expect(one.earlierRuns(C, sessionId("s2"))).toEqual([]);
 		}
 	});
 
@@ -178,12 +178,10 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 		const task = store.createTask({ title: "移行" }, 1);
 		store.close(task.id, { what: "完了", note: "済んだ" }, 100);
 		expect(() => store.edit(task.id, { title: "x" }, 200)).toThrow(
-			`%${String(task.id)} 「移行」: ${new Date(100).toISOString()} に 完了 で閉じました (済んだ)。閉じたものは読むだけで、何も変えていません (記録: 'task show ${String(task.id)}')。続きの作業は新しいタスクにしてください: 'task new'。`,
+			`%${String(task.number)}「移行」: ${new Date(100).toISOString()} に 完了 で閉じました (済んだ)。閉じたものは読むだけで、何も変えていません (記録: 'task show ${String(task.number)}')。続きの作業は新しいタスクにしてください: 'task new'。`,
 		);
 		// One that never was is still none.
-		expect(() => store.requireTask(taskId(task.id + 1))).toThrow(
-			/%2 はありません/u,
-		);
+		expect(() => store.taskCalled(aTaskNumber(2))).toThrow(/%2 はありません/u);
 	});
 
 	it("keeps a handled trouble let go past the kept ones, and a write naming it is refused with what it was", () => {
@@ -213,10 +211,10 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 			handled: "close",
 			at: 100,
 		});
-		expect(() => store.requireTrouble(ids[0]!)).toThrow(
-			/trouble 1 「壊れた 0」 \(%1\): .* に close で閉じました/u,
+		expect(() => store.troubleCalled(aTroubleNumber(1))).toThrow(
+			/trouble 1「壊れた 0」 \(%1\): .* に close で閉じました/u,
 		);
-		expect(() => store.requireTrouble(troubleId(999))).toThrow(
+		expect(() => store.troubleCalled(aTroubleNumber(999))).toThrow(
 			"trouble 999 はありません。",
 		);
 	});
@@ -229,7 +227,7 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 		const report = store.raiseTrouble(
 			{
 				taskId: ids[0]!,
-				tasks: ids,
+				taskIds: ids,
 				blocking: true,
 				origin: "devhub",
 				title: "GitHub を読めない",
@@ -243,20 +241,18 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 		store.close(ids[0]!, { what: "外す" }, 20);
 		expect(store.trouble(report.id)).toMatchObject({
 			taskId: ids[1],
-			tasks: [ids[1], ids[2]],
+			taskIds: [ids[1], ids[2]],
 		});
 		expect(store.trouble(report.id)?.handled).toBeUndefined();
 		// As it is written, it is read back.
-		expect(
-			tasksFromJson(JSON.parse(JSON.stringify(tasksJson(store.file)))).troubles,
-		).toEqual(store.troubles());
+		expect(reread(store.file).troubles).toEqual(store.troubles());
 		// One that rests keeps it open; it is over with the last of them all.
 		store.setTrouble(report.id, (one) => onTasks(one, [ids[1]!], [ids[2]!])!);
 		store.close(ids[1]!, { what: "外す" }, 30);
 		expect(store.trouble(report.id)).toMatchObject({
 			taskId: ids[2],
-			tasks: [],
-			resting: [ids[2]],
+			taskIds: [],
+			restingIds: [ids[2]],
 		});
 		expect(store.trouble(report.id)?.handled).toBeUndefined();
 		store.close(ids[2]!, { what: "外す" }, 40);
@@ -282,17 +278,7 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 	});
 
 	it("names a closed bug report of the archive a trouble once, with the tasks file's conversion from version 10", () => {
-		const dir = folder();
-		const { store } = TaskStore.load(dir);
-		store.createTask({ title: "A" }, 1);
-		const raw = JSON.parse(JSON.stringify(tasksJson(store.file))) as Record<
-			string,
-			unknown
-		>;
-		writeFileSync(
-			join(dir, TASKS_FILE),
-			JSON.stringify({ ...raw, version: 10 }),
-		);
+		const dir = folder({ [TASKS_FILE]: storedFile(10) });
 		const bug = {
 			kind: "bug",
 			id: 4,
@@ -304,12 +290,19 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 		};
 		writeFileSync(join(dir, ARCHIVE_FILE), `${JSON.stringify(bug)}\n`);
 		const loaded = TaskStore.load(dir);
-		expect(loaded.migrated?.join(" ")).toContain("converted to version 11");
+		expect(loaded.migrated?.join(" ")).toContain("converted to version 12");
 		expect(
 			JSON.parse(readFileSync(join(dir, ARCHIVE_FILE), "utf8").trim()),
-		).toEqual({ ...bug, kind: "trouble" });
+		).toEqual({
+			...bug,
+			kind: "trouble",
+			id: expect.any(String),
+			number: 4,
+			taskId: loaded.store.taskCalled(aTaskNumber(1)).id,
+			taskNumber: 1,
+		});
 		expect(
-			loaded.store.closed({ kind: "trouble", id: troubleId(4) }),
+			loaded.store.closedCalled({ kind: "trouble", number: aTroubleNumber(4) }),
 		).toMatchObject({
 			title: "CI が長い",
 		});
@@ -320,14 +313,14 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 		const { store } = TaskStore.load(dir);
 		const task = store.createTask({ title: "A" }, 1);
 		// Gone from the tasks file with no record (as before there was an archive).
-		const raw = JSON.parse(JSON.stringify(tasksJson(store.file))) as {
+		const raw = written(store.file) as {
 			tasks: unknown[];
 		};
 		raw.tasks = [];
 		writeFileSync(join(dir, TASKS_FILE), JSON.stringify(raw));
 		const again = TaskStore.load(dir).store;
 		expect(again.closed({ kind: "task", id: task.id })).toBeUndefined();
-		expect(() => again.requireTask(task.id)).toThrow(
+		expect(() => again.taskCalled(task.number)).toThrow(
 			/は閉じていて、アーカイブにありません \(アーカイブの 1 行が読めません\)/u,
 		);
 	});

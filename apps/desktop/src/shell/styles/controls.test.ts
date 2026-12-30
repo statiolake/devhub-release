@@ -1,9 +1,7 @@
 /**
  * What is pressed or typed into is a primitive (`docs/design/primitives.md`):
  * every `button`, `input`, `textarea` and `select` the code writes has a
- * primitive's class, so its size, its states and its focus are the one
- * sheet's. The few that no primitive draws are counted here by file, and
- * the count only goes down.
+ * primitive's class. The few that no primitive draws are counted here.
  */
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -14,7 +12,6 @@ import { isTestSupport } from "../../model/testSupport.testKit";
 
 const SRC = join(__dirname, "..", "..");
 
-/** The primitives something is pressed or typed into by. */
 const PRIMITIVES = new Set([
   "mac-button",
   "mac-icon-button",
@@ -31,15 +28,11 @@ const PRIMITIVES = new Set([
   "mac-switch",
 ]);
 
-/** The box that is a field, whose input is bare (`macos.css`). */
 const FIELD_BOX = "mac-field-box";
 
 const CONTROLS = new Set(["button", "input", "textarea", "select"]);
 
-/**
- * What is no primitive, by file, with why. A count is exact: whoever moves
- * one to a primitive lowers it in the same commit, and nobody raises one.
- */
+/** By file, with why. */
 const LISTED: Readonly<Record<string, number>> = {
   // A link in a line of text: the words themselves, underlined.
   "shell/conversation/RefLink.tsx": 1,
@@ -70,7 +63,6 @@ const LISTED: Readonly<Record<string, number>> = {
 
 type Tag = ts.JsxOpeningElement | ts.JsxSelfClosingElement;
 
-/** The class names an element's `className` spells, whatever joins them. */
 function classesOf(tag: Tag): readonly string[] {
   for (const one of tag.attributes.properties)
     if (ts.isJsxAttribute(one) && one.name.getText() === "className")
@@ -89,7 +81,6 @@ function inFieldBox(tag: Tag): boolean {
   return false;
 }
 
-/** The controls of one file that no primitive draws: each as it is written. */
 function bareControls(name: string, text: string): readonly string[] {
   const file = ts.createSourceFile(
     name,

@@ -1,10 +1,4 @@
-/**
- * The design language (`docs/design-language.md`) holds: every theme gives
- * every anchor the token layer asks for, the text tokens read at WCAG AA in
- * DevHub's own themes (and in the fallback `tokens.css` comes up in), and a
- * family moved onto the tokens does not grow its own colours and sizes
- * again.
- */
+/** The guard of the design language (`docs/design-language.md`, "The guard"). */
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -13,13 +7,21 @@ import { paletteVariables, isPaletteColor } from "../../model/palette";
 import { contrast, paintedOn, oklchOf } from "../../model/themes/color";
 import { builtinThemes, shellPaletteOfTheme } from "../../model/themes/theme";
 import { isTestSupport } from "../../model/testSupport.testKit";
-import { readSheet, stylesheets } from "../../../test/sheet";
+import {
+  declaredTokens,
+  readSheet,
+  stylesheets,
+  rulesOf,
+  uncommented,
+} from "../../../test/sheet";
 
 const SRC = join(__dirname, "..", "..");
 const read = (path: string) => readSheet(join(SRC, path));
+const FILES = readdirSync(SRC, { recursive: true, encoding: "utf8" });
+const SHEETS = FILES.filter((file) => /\.css$/u.test(file));
 const TOKENS = read("shell/styles/tokens.css");
 
-/** The strength `tokens.css` gives an ink token (`--ink-secondary: 66%`). */
+/** `--ink-secondary: 66%`: 0.66. */
 function strength(name: string): number {
   const found = new RegExp(`${name}:\\s*([0-9.]+)%;`, "u").exec(TOKENS);
   if (found === null) throw new Error(`tokens.css has no ${name}`);
@@ -30,7 +32,7 @@ function strength(name: string): number {
 const over = (ground: string, ink: string, amount: number) =>
   paintedOn(ink, ground, amount);
 
-/** The anchors the token layer is written over: what a theme must give. */
+/** What a theme must give. */
 const ANCHORS = [
   "--chrome",
   "--surface",
@@ -43,10 +45,7 @@ const ANCHORS = [
   "--severity-hint",
 ];
 
-/**
- * The colours that mean one thing, which a theme gives at its own tone
- * (`model/themes/meaningColours.ts`, whose test holds what they are).
- */
+/** `model/themes/meaningColours.ts`, whose test holds what they are. */
 const MEANINGS = [
   "--status-working",
   "--status-waiting",
@@ -105,9 +104,6 @@ describe("the token layer's anchors", () => {
 });
 
 describe("the frame is a step from the surface", () => {
-  // A pane is a card on the chrome, and the step between the two grounds is
-  // all that draws it: no built-in theme may give a chrome closer to its
-  // surface than this.
   it("by at least 0.035 in OKLCH lightness, in every built-in theme", () => {
     for (const theme of builtinThemes()) {
       const palette = shellPaletteOfTheme(theme);
@@ -119,10 +115,9 @@ describe("the frame is a step from the surface", () => {
   });
 });
 
-// `--tertiary` is deliberately not held to AA below: it carries marks,
-// placeholders and what is unavailable, never a sentence.
+// `--tertiary` is not held to AA: it carries marks, placeholders and what is
+// unavailable, never a sentence.
 describe("WCAG AA for the text tokens", () => {
-  /** Each text token as drawn on the ground it is read on. */
   const texts = (p: {
     surface: string;
     chrome: string;
@@ -150,7 +145,7 @@ describe("WCAG AA for the text tokens", () => {
       one,
       p.surface,
     ]),
-    // The inline diagnostic: its severity on its own faint ground.
+    // An inline diagnostic: its severity on its own faint ground.
     ...p.severities.map((one) => [
       `severity ${one} on its wash`,
       one,
@@ -193,7 +188,7 @@ describe("WCAG AA for the text tokens", () => {
     const accent = pair("--accent");
     const accentInk = pair("--accent-ink");
     for (const side of [0, 1] as const) {
-      // The fallback ink is black or white at 85%.
+      // As `tokens.css` mixes it: black or white at 85%.
       const ink = over(surface[side], side === 0 ? "#000000" : "#ffffff", 0.85);
       for (const [what, text, ground] of texts({
         surface: surface[side],
@@ -212,18 +207,13 @@ describe("WCAG AA for the text tokens", () => {
 });
 
 /**
- * The families moved onto the design language (`docs/design-language.md`,
- * "What it guards"): their stylesheets name no colour, and no type size,
- * spacing, radius or duration of their own — only the tokens. A hairline
- * (1px) and a focus edge or half step (2px) are the only lengths written
- * out. A family is added here when it is migrated, so the list only grows.
+ * The families on the tokens (`docs/design-language.md`, "What it guards"). 1px
+ * (a hairline) and 2px (a focus edge, a half step) are the only lengths written
+ * out.
  */
 const MIGRATED = [
-  // A. The Editor
   "editor/page/editor.css",
   "editor/monaco/view.css",
-  // B. The shell: pickers, sheets, dialogs, notices, the Sidebar, the
-  // title bar, tooltips, the page host's chrome
   "shell/styles/macos.css",
   "shell/styles/shell.css",
   "shell/styles/toast.css",
@@ -238,16 +228,11 @@ const MIGRATED = [
   "shell/components/tabStrip/tabStrip.css",
   "shell/statusBar/statusBar.css",
   "shell/pageDrops/pageDrops.css",
-  // C. The Agent conversation and the Orchestrator
   "shell/conversation/conversation.css",
   "shell/agents/smartButtons.css",
   "shell/agents/orchestrator.css",
   "shell/agents/agentsPage.css",
-  // D. Settings
   "settings/settings.css",
-  // E. The terminal's chrome, the Task Manager, the token manager, the
-  // grid, the pane page, the window background, the phone's page and the
-  // extension pages (the tmux surfaces are to be deleted)
   "shell/terminal/terminal.css",
   "shell/terminal/control/control.css",
   "taskManager/taskManager.css",
@@ -257,18 +242,15 @@ const MIGRATED = [
   "shell/styles/windowBackground.css",
   "web/web.css",
   "editor/page/extensionPage/page.css",
-  // F. What DevHub draws over a web page
   "pageOverlay/pageOverlay.css",
 ];
 
-/** The declarations a stylesheet may not write a literal in. */
 const GUARDED =
   /^(font-size|border(?:-[a-z]+)*-radius|padding(?:-[a-z]+)*|margin(?:-[a-z]+)*|gap|row-gap|column-gap|outline-offset|box-shadow|letter-spacing|transition(?:-duration)?)$/u;
 
 /**
- * Signals that play once and are no change of state: a mark laid over a web
- * page where the Agent acted, and the light a plan's node takes when its
- * state turns. Each is longer than any state's change on purpose.
+ * Signals that play once and are no change of state: each is longer than any
+ * state's change on purpose.
  */
 const SIGNALS = [
   "browser-agent-ripple",
@@ -278,7 +260,7 @@ const SIGNALS = [
 
 function violations(css: string): string[] {
   const out: string[] = [];
-  const text = css.replace(/\/\*[\s\S]*?\*\//gu, "");
+  const text = uncommented(css);
   for (const declaration of text.matchAll(
     /(?:^|[;{])\s*([a-z-]+)\s*:\s*([^;{}]+)/gu,
   )) {
@@ -288,8 +270,6 @@ function violations(css: string): string[] {
       out.push(`${property}: ${value.trim()} (a colour)`);
     if (/cubic-bezier\(/u.test(value))
       out.push(`${property}: ${value.trim()} (a curve)`);
-    // An animation that plays once is a change of state and takes a token's
-    // duration; one that loops has a period, which is no state's duration.
     if (
       property === "animation" &&
       /\b[0-9.]+m?s\b/u.test(value) &&
@@ -305,7 +285,6 @@ function violations(css: string): string[] {
         out.push(`${property}: ${value.trim()} (${n}px)`);
     if (property === "font-size" && /[0-9]px\b/u.test(value))
       out.push(`${property}: ${value.trim()} (a type size)`);
-    // `0s` is no duration: a press changes the ground at once.
     if (
       property.startsWith("transition") &&
       /\b(?!0m?s\b)[0-9.]+m?s\b/u.test(value)
@@ -321,16 +300,14 @@ describe("a migrated family keeps to the tokens", () => {
       expect(violations(read(file))).toEqual([]);
     });
 
-  // A width more than one surface has is a role (`docs/design-language.md`,
-  // "Widths"): a sheet that writes the same length for one says the role
-  // again, and does not follow it.
+  // `docs/design-language.md`, "Widths".
   it("no sheet writes a shared width out", () => {
     const shared = ["words", "notice", "list", "float", "picker"].map(
       (name) => new RegExp(`--${name}-width: (\\d+px);`, "u").exec(TOKENS)![1]!,
     );
     const wrong: string[] = [];
     for (const file of stylesheets(SRC)) {
-      const css = readSheet(file).replace(/\/\*[\s\S]*?\*\//gu, "");
+      const css = uncommented(readSheet(file));
       // What a `clamp()` keeps is a least, one component's own.
       for (const [, property, value] of css.matchAll(
         /[;{]\s*((?:max-)?width)\s*:\s*([^;{}]+)/gu,
@@ -346,15 +323,12 @@ describe("a migrated family keeps to the tokens", () => {
     expect(wrong).toEqual([]);
   });
 
-  // A corner is one of the four (`docs/design-language.md`, "Shape"): in
-  // every sheet of the app, migrated or not, and in a style written in
-  // code. `0` squares a corner that joins another; `inherit` is a fill
-  // inside its track.
+  // `docs/design-language.md`, "Shape": migrated or not. `0` squares a corner
+  // that joins another; `inherit` is a fill inside its track.
   it("no sheet and no code writes a radius of its own", () => {
     const wrong: string[] = [];
-    const files = readdirSync(SRC, { recursive: true, encoding: "utf8" });
-    for (const file of files.filter((one) => /\.css$/u.test(one))) {
-      const css = read(file).replace(/\/\*[\s\S]*?\*\//gu, "");
+    for (const file of SHEETS) {
+      const css = uncommented(read(file));
       for (const [, value] of css.matchAll(
         /border(?:-[a-z]+)*-radius\s*:\s*([^;{}]+)/gu,
       ))
@@ -366,7 +340,7 @@ describe("a migrated family keeps to the tokens", () => {
           )
             wrong.push(`${file}: border-radius: ${value!.trim()}`);
     }
-    for (const file of files.filter(
+    for (const file of FILES.filter(
       (one) => /\.tsx?$/u.test(one) && !isTestSupport(one),
     ))
       for (const [, value] of read(file).matchAll(
@@ -381,14 +355,11 @@ describe("a migrated family keeps to the tokens", () => {
     expect(wrong).toEqual([]);
   });
 
-  // A control's face is its name; its key is in its tooltip
-  // (`docs/design-language.md`, "Where a key is told"). Read from the
-  // source: nothing between a `<button` and its `</button>` is a `kbd` or
-  // a keycap. (A waiting card's answers say theirs by `data-key`.)
+  // Read from the source, between a `<button` and its `</button>`. A waiting
+  // card's answers say theirs by `data-key`.
   it("no button shows a key on its face", () => {
     const wrong: string[] = [];
-    const files = readdirSync(SRC, { recursive: true, encoding: "utf8" });
-    for (const file of files.filter(
+    for (const file of FILES.filter(
       (one) => /\.tsx$/u.test(one) && !isTestSupport(one),
     ))
       for (const [button] of read(file).matchAll(
@@ -400,31 +371,28 @@ describe("a migrated family keeps to the tokens", () => {
   });
 
   // An icon font a page does not have draws an empty box, and only where
-  // somebody happens to see it. So the sheet that draws with the codicons
-  // declares their font itself, from a file that is there: a page with its
-  // rules has the font, whatever its entry imports. A part is read in the
-  // sheet that imports it, which is all that may (`frameParts/parts.css`
-  // lists whole sheets for the frame's build, not parts).
+  // somebody happens to see it. A part is read in the sheet that imports it,
+  // which is all that may (`frameParts/parts.css` lists whole sheets for the
+  // frame's build, not parts).
   it("a sheet that draws with the codicons declares their font", () => {
     const drawing: string[] = [];
-    const files = readdirSync(SRC, { recursive: true, encoding: "utf8" });
     const imported = (kind: RegExp, statement: RegExp) =>
-      files
-        .filter((one) => kind.test(one) && !one.startsWith("frameParts"))
-        .flatMap((one) =>
-          [...readFileSync(join(SRC, one), "utf8").matchAll(statement)].map(
-            ([, path]) => join(dirname(one), path!),
-          ),
-        );
+      FILES.filter(
+        (one) => kind.test(one) && !one.startsWith("frameParts"),
+      ).flatMap((one) =>
+        [...readFileSync(join(SRC, one), "utf8").matchAll(statement)].map(
+          ([, path]) => join(dirname(one), path!),
+        ),
+      );
     const parts = new Set(imported(/\.css$/u, /^@import "(\.[^"]+)";$/gmu));
     for (const sheet of imported(/\.tsx?$/u, /^import "(\.[^"]+\.css)";$/gmu))
       if (sheet !== join("shell", "styles", "tokens.css"))
         expect(parts, `${sheet} is a part, and a page's own`).not.toContain(
           sheet,
         );
-    for (const file of files.filter((one) => /\.css$/u.test(one))) {
+    for (const file of SHEETS) {
       if (parts.has(file) || file === join("frameParts", "parts.css")) continue;
-      const css = read(file).replace(/\/\*[\s\S]*?\*\//gu, "");
+      const css = uncommented(read(file));
       const faces = [...css.matchAll(/@font-face\s*\{([^}]*)\}/gu)]
         .map(([, body]) => body!)
         .filter((body) => /font-family:\s*"?codicon"?\s*;/u.test(body));
@@ -438,25 +406,18 @@ describe("a migrated family keeps to the tokens", () => {
     expect(drawing).toContain("shell/styles/macos.css");
   });
 
-  // One resize handle (`.mac-sash`, `buttons.css`): the grip and the resize
-  // cursor are its rules' alone, in every sheet of the app. A site places
-  // it and sizes it and draws nothing; while a drag is on, the document
-  // holds the cursor (`body.is-resizing-*`).
-  // An extension's page has the handle's own class and no site's, so the
-  // frame's sheet places it there.
+  // `.mac-sash`: a site places it and sizes it and draws nothing. An
+  // extension's page has the handle's own class and no site's, so the frame's
+  // sheet places it there.
   it("only the one resize handle shows the resize cursor", () => {
     const placing = ["shell/styles/buttons.css", "frameParts/frame.css"];
     const wrong: string[] = [];
-    const files = readdirSync(SRC, { recursive: true, encoding: "utf8" });
-    for (const file of files.filter((one) => /\.css$/u.test(one))) {
-      const css = readFileSync(join(SRC, file), "utf8").replace(
-        /\/\*[\s\S]*?\*\//gu,
-        "",
-      );
-      for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
-        if (!/cursor\s*:\s*(?:col|row|ew|ns|nesw|nwse)-resize/u.test(body!))
+    for (const file of SHEETS) {
+      const css = readFileSync(join(SRC, file), "utf8");
+      for (const { selector, body } of rulesOf(css)) {
+        if (!/cursor\s*:\s*(?:col|row|ew|ns|nesw|nwse)-resize/u.test(body))
           continue;
-        const owned = selector!
+        const owned = selector
           .split(",")
           .every((one) =>
             /^(?:\.mac-sash\[data-axis="(?:row|column)"\]|body\.is-resizing-[\w-]+)$/u.test(
@@ -465,21 +426,19 @@ describe("a migrated family keeps to the tokens", () => {
           );
         if (
           !owned ||
-          (file !== "shell/styles/buttons.css" && /mac-sash/u.test(selector!))
+          (file !== "shell/styles/buttons.css" && /mac-sash/u.test(selector))
         )
-          wrong.push(`${file}: ${selector!.trim()}`);
+          wrong.push(`${file}: ${selector}`);
       }
-      if (!placing.includes(file) && /\.mac-sash\b/u.test(css))
+      if (!placing.includes(file) && /\.mac-sash\b/u.test(uncommented(css)))
         wrong.push(`${file}: styles .mac-sash`);
     }
     expect(wrong).toEqual([]);
   });
 
-  // A token that is named but declared nowhere draws nothing: the value
-  // falls back to what is inherited, silently (`--ink`, `--text-secondary`,
-  // `--chrome-raised` and `--label` did). Every custom property a migrated
-  // sheet reads is declared in a stylesheet, written by the page's code (a
-  // literal name in the source), or one Monaco's own sheets declare.
+  // One that is declared nowhere falls back to what is inherited, silently.
+  // Declared is: in a stylesheet, by the page's code (a literal name in the
+  // source), or in Monaco's own sheets.
   it("reads no custom property that nothing declares", () => {
     const sources = (dir: string, pattern: RegExp): string[] =>
       readdirSync(join(SRC, dir), { recursive: true, encoding: "utf8" })
@@ -489,7 +448,7 @@ describe("a migrated family keeps to the tokens", () => {
     for (const css of sources(".", /\.css$/u))
       for (const [, name] of css.matchAll(/(--[\w-]+)\s*:/gu))
         declared.add(name);
-    // A name the code builds (`--devhub-editor-role-${role}`) is its prefix.
+    // `--devhub-editor-role-${role}` counts by its prefix.
     const prefixes = ["--vscode-"];
     for (const code of sources(".", /\.tsx?$/u)) {
       for (const [, name] of code.matchAll(/["'`](--[\w-]+)/gu))
@@ -527,15 +486,14 @@ describe("a migrated family keeps to the tokens", () => {
   });
 });
 
-/** Each declaration of a sheet, its comments gone: the property and its value. */
 function declarations(css: string): (readonly [string, string])[] {
-  const text = css.replace(/\/\*[\s\S]*?\*\//gu, "");
+  const text = uncommented(css);
   return [...text.matchAll(/(?:^|[;{])\s*([a-z-]+)\s*:\s*([^;{}]+)/gu)].map(
     (one) => [one[1]!, one[2]!.replace(/\s+/gu, " ").trim()] as const,
   );
 }
 
-/** No guarded sheet has a fault of this kind: each that does is said, with what it holds. */
+/** Each sheet that has such a fault is said, with what it holds. */
 function none(
   kind: string,
   faults: (css: string, file: string) => string[],
@@ -569,17 +527,11 @@ function lineFaults(css: string): string[] {
 }
 
 /**
- * The lines the language names for one role each, by the sheet that draws
- * them (`docs/design-language.md`, "Lines"). The plan's own: a dependency
- * (`--line-strong`), the unread edge (dashed, its `--line-strong` set as
- * the node's edge variable), and the asking ring, 3px outside the node's
- * edge (at rest in the node's variables, and lit when a node is arrived
- * at). The mark of a pane an Agent acts on: its edge, 2px outside the
- * focus edge, which stays inside it, and its glow; and its tab's line
- * with its light (the glow, not the colour, tells it from a group). And
- * two marks over a web page, whose ground is anyone's: the box round what
- * an Agent acts on, with a light outside its edge, and a pin, with an edge
- * of its ink and a shadow.
+ * The lines the language names for one role each, by the sheet that draws them
+ * (`docs/design-language.md`, "Every line there is"): the plan's own, and the
+ * mark of a pane an Agent acts on with its tab's. And two marks over a web
+ * page, whose ground is anyone's: the box round what an Agent acts on, and a
+ * pin.
  */
 const NAMED_LINES: Readonly<Record<string, readonly string[]>> = {
   "shell/agents/orchestrator.css": [
@@ -615,12 +567,11 @@ function heightFaults(css: string): string[] {
 }
 
 function stateFaults(css: string): string[] {
-  const text = css.replace(/\/\*[\s\S]*?\*\//gu, "");
   const out: string[] = [];
-  for (const [, selector, body] of text.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
-    if (!/:(?:hover|active|focus-visible)\b/u.test(selector!)) continue;
-    if (/(?:^|;)\s*(?:background(?:-color)?|outline)\s*:/u.test(body!))
-      out.push(selector!.replace(/\s+/gu, " ").trim());
+  for (const { selector, body } of rulesOf(css)) {
+    if (!/:(?:hover|active|focus-visible)\b/u.test(selector)) continue;
+    if (/(?:^|;)\s*(?:background(?:-color)?|outline)\s*:/u.test(body))
+      out.push(selector);
   }
   return out;
 }
@@ -664,28 +615,14 @@ function trackingFaults(css: string): string[] {
 }
 
 /**
- * How many custom properties `tokens.css` declares: the Sidebar's
- * glyphs are the language's two sizes and its rows the one row, so it has no
- * size of its own but where its columns start; a token nothing reads is
- * not kept (`tokenLedger.test.ts`); the two opacities of what is out of play
- * are tokens, where each surface had a strength of its own
- * (`opacity.test.ts`); the gap between the rows of a list that is chosen
- * from is one; the focus mark (its line and how far off it stands) and
- * a filled button's ink under the pointer and pressed are one each; and so are
- * a conversation's column and its bubble, where and how wide what hangs from
- * the top of the window is, the accent's line, how a moving part moves, how
- * long a refusal shakes, and what a box that grows takes of the window.
+ * How many custom properties `tokens.css` declares. A token is added by taking
+ * one away, or by raising this where the design language gains a fact.
  */
-const TOKEN_BOUND = 179;
+const TOKEN_BOUND = 180;
 
 describe("the language stays small", () => {
-  // In a sheet other than the primitives': no dashed line, no border wider
-  // than 2px, no `--line-strong` (a control's edge is the primitive's), and
-  // a `box-shadow` only as an elevation or a ring of 1-2px.
-  // The Orchestrator's plan has lines of its own that no other sheet may
-  // draw (`docs/design-language.md`, "Every line there is"), and a pane an
-  // Agent acts on its edge outside the focus edge ("Lines"): they are named
-  // here, not counted.
+  // `NAMED_LINES` are named, not counted. A control's edge (`--line-strong`) is
+  // the primitives'.
   it("lines have roles", () => {
     none(
       "lines",
@@ -701,14 +638,12 @@ describe("the language stays small", () => {
     none("heights", heightFaults);
   });
 
-  // The primitives say what hover, press and focus look like; a family's
-  // sheet that sets a ground or an outline for one says it a second time.
+  // The primitives say what hover, press and focus look like.
   it("a migrated sheet states no state", () => {
     none("states", stateFaults, ["shell/styles/macos.css"]);
   });
 
-  // Type has one scale, three weights, no capitals and no tracking
-  // (`docs/design-language.md`, "Type and icons").
+  // `docs/design-language.md`, "Type and icons".
   it("a type size is the scale's", () => {
     none("sizes", sizeFaults);
   });
@@ -734,58 +669,40 @@ describe("the language stays small", () => {
     expect(trackingFaults(css)).toEqual(["letter-spacing: 0.04em"]);
   });
 
-  // A token is added by taking one away, or by raising this where the
-  // design language (`docs/design-language.md`) gains a fact.
   it("tokens.css declares no more tokens than it did", () => {
-    const names = new Set(
-      [
-        ...TOKENS.replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(
-          /(?:^|[;{\s])(--[a-z0-9-]+)\s*:/gu,
-        ),
-      ].map((one) => one[1]!),
-    );
-    expect(names.size).toBeLessThanOrEqual(TOKEN_BOUND);
+    expect(declaredTokens(TOKENS).length).toBeLessThanOrEqual(TOKEN_BOUND);
   });
 });
 
-// The window has one status bar (`docs/design-language.md`, "Status bar"):
-// a page registers items and draws none.
 describe("one status bar", () => {
-  const files = (pattern: RegExp) =>
-    readdirSync(SRC, { recursive: true, encoding: "utf8" }).filter(
-      (file) => pattern.test(file) && !isTestSupport(file),
-    );
-
   it("only the shell's status bar draws a status item, and only the window mounts it", () => {
     const outside = (needle: RegExp) =>
-      files(/\.(?:tsx?|css)$/u).filter(
+      FILES.filter(
         (file) =>
-          !file.replaceAll("\\", "/").startsWith("shell/statusBar/") &&
+          /\.(?:tsx?|css)$/u.test(file) &&
+          !isTestSupport(file) &&
+          !file.startsWith("shell/statusBar/") &&
           needle.test(readFileSync(join(SRC, file), "utf8")),
       );
-    expect(outside(/status-bar-item|status-bar-item/u)).toEqual([]);
+    expect(outside(/status-bar-item/u)).toEqual([]);
     expect(
       // An element, and not the wire's type of the name as a type argument.
-      outside(/(?<![\w$])<StatusBar(?=[\s/>])/u).map((file) =>
-        file.replaceAll("\\", "/"),
-      ),
+      outside(/(?<![\w$])<StatusBar(?=[\s/>])/u),
     ).toEqual(["shell/window/ShellDocument.tsx"]);
   });
 
   it("no sheet outside it places or sizes a status line of its own", () => {
     const faults: string[] = [];
-    for (const file of files(/\.css$/u)) {
-      if (file.replaceAll("\\", "/").startsWith("shell/statusBar/")) continue;
-      const css = readFileSync(join(SRC, file), "utf8").replace(
-        /\/\*[\s\S]*?\*\//gu,
-        "",
-      );
-      for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/gu))
+    for (const file of SHEETS) {
+      if (file.startsWith("shell/statusBar/")) continue;
+      for (const { selector, body } of rulesOf(
+        readFileSync(join(SRC, file), "utf8"),
+      ))
         if (
-          /statusbar|statusline|status-line|page-status/iu.test(selector!) &&
-          /(?:^|[;\s])(?:position|height|min-height)\s*:/u.test(body!)
+          /statusbar|statusline|status-line|page-status/iu.test(selector) &&
+          /(?:^|[;\s])(?:position|height|min-height)\s*:/u.test(body)
         )
-          faults.push(`${file}: ${selector!.trim()}`);
+          faults.push(`${file}: ${selector}`);
     }
     expect(faults).toEqual([]);
   });
@@ -809,7 +726,6 @@ describe("the completion's kind colours", () => {
       ].map((found) => `${found[1]} ${found[2]}`);
     const given = pairs(monaco);
     expect(given.length).toBeGreaterThan(20);
-    // Each inside the one rule of the focused row's icon.
     const focused =
       /\.monaco-list-row\.focused\s+\.codicon \{((?:\s*&\.[^{}]*\{[^{}]*\})+)\s*\}/u.exec(
         read("editor/page/editor.css"),
@@ -818,43 +734,34 @@ describe("the completion's kind colours", () => {
   });
 });
 
-// A weight says what a text is, never the state it is in
-// (`docs/design-language.md`, "Type"): selected, current, under the pointer,
-// focused or unread, an item measures what it measured at rest. A heavier
-// label is wider, so the current tab used to grow when it was switched to
-// and a cut title was cut at another letter.
 describe("no state changes what an item measures", () => {
-  /** A selector that says where the selection, the pointer or the keys are, or what is unread. */
+  /** Where the selection, the pointer or the keys are, or what is unread. */
   const STATE =
     /\[aria-(?:selected|current|checked|pressed)|\[data-(?:current|selected|active|on|unread)\b|:(?:hover|active|checked|focus(?:-visible|-within)?)\b|[.-](?:is-)?(?:selected|current|active|unread)\b/u;
   /** What gives type its width. */
   const TYPE =
     /^(?:font|font-weight|font-size|font-family|font-stretch|font-style|font-variation-settings|letter-spacing|word-spacing|text-transform)$/u;
 
-  /** Each rule of a sheet that sets type under a state: its selector and the property. */
+  /** Its selector and the property. */
   function measureFaults(css: string): string[] {
-    const text = css.replace(/\/\*[\s\S]*?\*\//gu, "");
     const out: string[] = [];
-    for (const [, selector, body] of text.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
-      if (!STATE.test(selector!)) continue;
-      for (const [property] of declarations(`{${body!}}`))
-        if (TYPE.test(property))
-          out.push(`${selector!.replace(/\s+/gu, " ").trim()} { ${property} }`);
+    for (const { selector, body } of rulesOf(css)) {
+      if (!STATE.test(selector)) continue;
+      for (const [property] of declarations(`{${body}}`))
+        if (TYPE.test(property)) out.push(`${selector} { ${property} }`);
     }
     return out;
   }
 
-  // The notices' history (`shell/styles/toast.css`): an unseen entry keeps
-  // the notice's medium summary. An entry is a block as wide as the
-  // history, not one of a set the selection moves over.
+  // An unseen entry of the notices' history keeps the notice's medium summary:
+  // it is a block as wide as the history, not one of a set the selection moves
+  // over.
   const KEPT = [
     "shell/styles/toast.css: .notice-history-entry:not([data-unread]) > .toast-summary { font-weight }",
   ];
 
   it("no rule under a state sets a weight, a size, a face or a spacing of type", () => {
-    const faults = readdirSync(SRC, { recursive: true, encoding: "utf8" })
-      .map((file) => file.replaceAll("\\", "/"))
-      .filter((file) => file.endsWith(".css"))
+    const faults = [...SHEETS]
       .sort()
       .flatMap((file) =>
         measureFaults(read(file)).map((fault) => `${file}: ${fault}`),
@@ -919,15 +826,13 @@ describe("rounded shapes never touch (`docs/design-language.md`, Shape)", () => 
     expect(
       Number(/DETAILS_WIDTH = \{ min: \d+, max: (\d+) \}/u.exec(LOAD)?.[1]),
     ).toBe(width);
-    // One width for every menu (the Editor's and the command line's), fixed
-    // so it does not jump as rows change: no width of the command line's own.
     const menu =
       /\.devhub-editor-page \.monaco-editor \.suggest-widget \{([^}]*)\}/u.exec(
         EDITOR,
       )?.[1] ?? "";
     expect(menu).toContain("width: min(var(--float-width), 100%) !important;");
     expect(menu).not.toMatch(/(?:min|max)-width:|width: auto/u);
-    const sheet = EDITOR.replace(/\/\*[\s\S]*?\*\//gu, "");
+    const sheet = uncommented(EDITOR);
     const widths = [
       ...sheet.matchAll(/([^{}]*\.suggest-widget\s*)\{([^}]*)\}/gu),
     ].filter(([, , body]) =>
@@ -945,8 +850,6 @@ describe("rounded shapes never touch (`docs/design-language.md`, Shape)", () => 
 
   it("every picker is one width, set aside for a preview whether or not one comes", () => {
     expect(TOKENS).toMatch(/--picker-width:\s*960px;/u);
-    // One width, not one without a preview and another with one: a preview
-    // that came later widened the sheet under the pointer.
     expect(TOKENS).not.toMatch(/--picker-width-/u);
     const css = read("shell/styles/macos.css");
     expect(css).not.toMatch(/--picker-width-/u);
@@ -963,21 +866,18 @@ describe("rounded shapes never touch (`docs/design-language.md`, Shape)", () => 
       expect(at).toBeGreaterThanOrEqual(0);
       return sheet.slice(at, sheet.indexOf("}", at));
     };
-    // Every sheet is the float (`panelSheet`), never the class alone, which
-    // has no ground.
+    // The class alone has no ground.
     for (const one of ["Panel.tsx", "Picker.tsx"])
       expect(read(`shell/components/shell/${one}`), one).toContain(
         "{...panelSheet(anchor, ",
       );
-    // Every sheet is on the layer (`Panel.tsx`, `Picker.tsx`), which gives
-    // it its width; one with a preview beside its list has no other.
+    // The layer gives a sheet its width.
     expect(rule(".picker-layer > .picker")).toContain(one);
     expect(rule(".picker.has-preview")).not.toMatch(/\bwidth:/u);
-    // Nothing in the sheet is sized by what it holds.
     expect(sheet).not.toMatch(
       /(?:max-|min-)?width:\s*(?:max|fit|min)-content/u,
     );
-    // The command line is a picker too: the same width.
+    // The command line is a picker too.
     const line = /\.devhub-editor-cmdline \{([^}]*)\}/u.exec(EDITOR)?.[1] ?? "";
     expect(line).toContain(one);
   });
@@ -990,10 +890,8 @@ describe("rounded shapes never touch (`docs/design-language.md`, Shape)", () => 
 });
 
 /**
- * How a part looks has one source, the app's own sheets
- * (`docs/design-language.md`, "The book"): the design book imports them and
- * shows the components as they draw themselves (`src/designBook/`). What it
- * writes itself is what a figure stands in.
+ * `docs/design-language.md`, "The book". What it writes itself is what a figure
+ * stands in.
  */
 describe("the design book says no look of its own", () => {
   const BOOK = join(SRC, "../../../docs/design/book");

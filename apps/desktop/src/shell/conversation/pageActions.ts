@@ -1,7 +1,7 @@
 import type { ConversationActions } from "./ConversationContext";
 import { shellBridge } from "../window/bridge";
 
-/** What the window's pages put on the clipboard, save and show in a menu for what they draw, whoever it is of. */
+/** What a page does for what it draws, whoever it is of. */
 export function pageActions(): Pick<
   ConversationActions,
   | "writeClipboard"

@@ -1,27 +1,19 @@
-/**
- * `:qa`: every Editor window's place closed, all or none, through the
- * tree's one close rule (`pane close --scope kind`); a modified buffer
- * only its windows show refuses it first, by the same rule
- * (`model/editorSession.ts`), as for `:q`.
- */
-
+import { aPageId } from "../../model/ids.testKit";
 import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
-import { must, oneWindow } from "../core/tree.testKit";
+import { must, oneWindow, madeWindow, aWindow } from "../core/tree.testKit";
 import { updateBuffer } from "./buffers";
 import { setModified } from "./session.testKit";
 import { type Session } from "./model";
 import { openPath } from "./open";
 import { quitAll } from "./quit";
-import { goToWindow, openWindow } from "./windows";
 
 /** Windows 1 (a.ts) and 3 (c.ts, current), 2 (b.ts); d.ts hidden. */
 function workspace(): Session {
-  let s = must(openPath(oneWindow(), { file: machineFile("d.ts") }));
+  let s = oneWindow("d.ts");
   s = must(openPath(s, { file: machineFile("a.ts") }));
-  for (const path of ["b.ts", "c.ts"]) {
-    const made = openWindow(s, { from: 1 });
-    s = must(goToWindow(must(made.step), made.window, { place: false }));
+  for (const path of [aPageId("b.ts"), "c.ts"]) {
+    s = madeWindow(s, { from: aWindow(1) });
     s = must(openPath(s, { file: machineFile(path) }));
   }
   return s;
@@ -36,14 +28,14 @@ describe("session :qa", () => {
     expect(step.effects).toEqual([
       {
         type: "pane",
-        words: ["close", "editor:3", "--scope", "kind", "--top"],
+        words: ["close", `editor:${aWindow(3)}`, "--scope", "kind", "--top"],
       },
     ]);
   });
 
   it("a modified buffer the windows show, and no other: E37 naming it, nothing sent", () => {
     const s = workspace();
-    const shown = s.windows.get(3)!.buffer;
+    const shown = s.windows.get(aWindow(3))!.buffer;
     const step = quitAll(setModified(s, shown, true));
     expect(step.error?.words).toMatch(/^"c\.ts" /u);
     expect(step.effects).toEqual([]);
@@ -53,7 +45,14 @@ describe("session :qa", () => {
     expect(quitAll(workspace(), { force: true }).effects).toEqual([
       {
         type: "pane",
-        words: ["close", "editor:3", "--scope", "kind", "--top", "--force"],
+        words: [
+          "close",
+          `editor:${aWindow(3)}`,
+          "--scope",
+          "kind",
+          "--top",
+          "--force",
+        ],
       },
     ]);
   });

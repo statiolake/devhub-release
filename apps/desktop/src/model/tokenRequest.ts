@@ -1,7 +1,7 @@
 /**
- * One request to a model and what it used: what is kept of each, whoever
- * made it and whatever paid for it (`main/tokenUsage/usageStore.ts`), and
- * what the reports add up (`tokenReport.ts`).
+ * One request to a model and what it used, whoever made it and whatever paid
+ * for it: what is kept of each (`main/tokenUsage/usageStore.ts`), and what the
+ * reports add up (`tokenReport.ts`).
  */
 
 import type { SessionId } from "./ids.js";
@@ -11,7 +11,6 @@ import type { TokenCli } from "./tokenTranscripts.js";
 
 /** What one request to a model used: all a sum of tokens or of cost needs of it. */
 export interface UsedTokens {
-  /** When, in ms since the epoch. */
   readonly at: number;
   readonly model: string;
   readonly counts: TokenCounts;
@@ -21,7 +20,7 @@ export interface UsedTokens {
 
 /** A request, as a CLI's transcript or its live output says it. */
 export interface UsageEvent extends UsedTokens {
-  /** What makes it this request: every saying of it shares it. */
+  /** What makes it this request, whoever says it. */
   readonly key: string;
   /**
    * A subagent's: its id in a transcript (`agentId`, else `sidechain`); live,
@@ -43,9 +42,7 @@ export interface UsageRecord extends UsageEvent {
   readonly session: SessionId;
   /** The folder that session ran in. */
   readonly cwd?: string;
-  /** What the subagent was asked to do. */
   readonly subagentLabel?: string;
-  /** Paid for by DevHub's API key. */
   readonly api?: true;
 }
 

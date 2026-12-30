@@ -1,14 +1,6 @@
 // @vitest-environment jsdom
 
-/**
- * Escape in the Settings window.
- *
- * The window used to have no keyboard way out at all: nothing in the menu bar
- * carries an accelerator, `Cmd+W` is not claimed, and the page answered no key.
- * So Escape is answered here, and it means what Escape means everywhere on a
- * Mac — *back out of what I am in* — which is a ladder rather than a shortcut:
- * a sheet first, then the field that has the keyboard, then the window.
- */
+/** The ladder of `SettingsApp.tsx`. */
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -61,7 +53,6 @@ describe("Escape in Settings", () => {
     expect(document.activeElement).toBe(field);
 
     escape();
-    // Out of the field, and the window is still up: one press, one step.
     expect(document.activeElement).not.toBe(field);
     expect(close).not.toHaveBeenCalled();
 
@@ -91,7 +82,6 @@ describe("Escape in Settings", () => {
 
     fireEvent.keyDown(sheet, { key: "Escape" });
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    // The sheet went and the window stayed: one press, one step, again.
     expect(close).not.toHaveBeenCalled();
   });
 });

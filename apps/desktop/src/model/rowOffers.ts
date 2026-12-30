@@ -1,10 +1,8 @@
 /**
- * What a row's commands are offered on: a Workspace's and an Agent's. The one
- * rule its menu (`shell/components/sidebar/rowMenu.ts`), the key, the command
- * line and the menu bar (`main/shell/chords.ts`) ask, so a command is offered
- * alike wherever it is chosen. `restart_agent` is not here: its rule is
- * `agentRestart`, by which the menu leaves it out and the key is answered with
- * why not.
+ * What a row's commands are offered on, a Workspace's and an Agent's, wherever
+ * one is chosen: its menu, the key, the command line and the menu bar.
+ * `restart_agent` is not here: its rule is `agentRestart`, by which the menu
+ * leaves it out and the key is answered with why not.
  */
 
 import type { AgentSnapshot } from "./appModel.js";
@@ -14,19 +12,20 @@ import type { Workspace } from "./workspace.js";
 import { isFollowedKind } from "./agentProfile.js";
 import type { Agent } from "./agent.js";
 import { turnReadable } from "./turns.js";
+import { isOwnRow } from "./workspaceNames.js";
 
 /** What putting something under the Orchestrator's management is called on a menu. */
 export const HAND_OVER_LABEL = "Orchestrator で管理";
 
 /**
- * Whether the Workspace is one the person or the Orchestrator opened: Scratch
- * (today's folder) and the Orchestrator's own are DevHub's, and are neither
- * closed, moved, managed nor given a container.
+ * Scratch and the Orchestrator's own are DevHub's, and are neither closed,
+ * moved, managed nor given a container.
  */
 export function ordinaryWorkspace(id: WorkspaceId, places: OwnPlaces): boolean {
-  return (
-    id !== places.scratchWorkspaceId && id !== places.orchestratorWorkspaceId
-  );
+  return !isOwnRow({
+    scratch: id === places.scratchWorkspaceId,
+    orchestrator: id === places.orchestratorWorkspaceId,
+  });
 }
 
 export type WorkspaceRowCommand =
@@ -58,7 +57,7 @@ export function workspaceOffers(
   }
 }
 
-/** Why the Agent is never the Orchestrator's to manage; undefined: it can be. */
+/** Undefined: it can be the Orchestrator's to manage. */
 export function agentUnmanageable(
   agent: Pick<AgentSnapshot, "id" | "presentation">,
   orchestratorAgentId: AgentId | undefined,

@@ -1,12 +1,10 @@
 /**
- * A language server's request that failed, said once while it fails.
+ * A language server's request that failed, said once while it fails: one that
+ * fails on every keystroke (completion, semantic tokens) is one failure until
+ * that server answers that request again.
  *
- * Not Vim's to say: the person typed nothing wrong, a server (an extension's)
- * failed. So it goes to DevHub's notices, through the page's `raiseFailure`
- * (`EditorPagePorts.failed`), not the editor's message row. A request that
- * fails on every keystroke (completion, semantic tokens) is one notice until
- * that server answers that request again: level-triggered, as every standing
- * failure is.
+ * It is not Vim's to say, since the person typed nothing wrong: it goes to
+ * DevHub's notices.
  */
 
 import { failureText } from "../../model/failure";
@@ -24,7 +22,6 @@ export class ServerFailures {
 
   constructor(private readonly say: (text: string) => void) {}
 
-  /** Server `server`'s `what` request failed with `error`. */
   failed(server: string, what: string, error: unknown): void {
     const key = `${server}\n${what}`;
     if (this.#failing.has(key)) return;
@@ -32,23 +29,21 @@ export class ServerFailures {
     this.say(`${server}: ${failureText(error)}`);
   }
 
-  /** It answered `what` again: its next failure is news. */
+  /** Its next failure is news. */
   answered(server: string, what: string): void {
     this.#failing.delete(`${server}\n${what}`);
   }
 }
 
-/** What a provider of Monaco's asks: the servers of the buffer `model` is, and where their failures are said. */
 export interface ServersAsked {
-  /** The language servers of the buffer `model` is (none: it has none). */
+  /** None: no language server has it. */
   features(model: monaco.editor.ITextModel): LanguageFeatures | undefined;
   readonly failures: ServerFailures;
 }
 
 /**
- * A provider of Monaco's asks `model`'s servers `feature`, cancelled with
- * Monaco's `token`: their answer, or null where none provides it, it was
- * cancelled, or it failed (said, `ServerFailures`).
+ * Null where none provides `feature`, it was cancelled, or it failed (and that
+ * is said).
  */
 export async function askServers<F extends RequestFeature & Feature>(
   { features: featuresOf, failures }: ServersAsked,

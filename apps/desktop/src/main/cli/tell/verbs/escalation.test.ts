@@ -1,15 +1,13 @@
-/**
- * `devhub --tell escalation …`.
- */
-
+import { idsIn } from "../../../orchestrator/taskStore.testKit.js";
 import { requestId } from "../../../../model/conversation.js";
-import { DEVHUB_SUBJECT } from "../../../../model/subject.js";
-import { taskSubject } from "../../../../model/subject.js";
+import { DEVHUB_SUBJECT, taskSubject } from "../../../../model/subject.js";
 import { itemAt } from "../../../../model/github.testKit.js";
 import { linkId } from "../../../../model/github.js";
 import { nextMoment } from "../../../../model/waiting.testKit.js";
-import { anAgentId } from "../../../../model/ids.testKit.js";
-import { escalationId, taskId } from "../../../../model/orchestrationIds.js";
+import {
+	anAgentId,
+	anEscalationNumber,
+} from "../../../../model/ids.testKit.js";
 
 import { describe, expect, it } from "vitest";
 import { parseTellArguments } from "../command.js";
@@ -25,8 +23,6 @@ import {
 } from "../service.testKit.js";
 
 describe("escalations", () => {
-	// The command line's --event and --pr
-	// reach the orchestrator, through the mapping the app raises with.
 	it("raises a member's suppress_event with its --event and --pr, as the app maps it", async () => {
 		const { service, ports } = orchestrated();
 		const PR = "https://github.com/acme/app/pull/42";
@@ -35,7 +31,10 @@ describe("escalations", () => {
 			issue: itemAt("https://github.com/acme/app/issues/1"),
 		});
 		const task = ports.store.syncPulls(fresh.id, [itemAt(PR)], fresh.updatedAt);
-		ports.service.tasks.bindTask(task.id, anAgentId("aaaa1111-0000"));
+		ports.service.tasks.bindTask(
+			task.id,
+			anAgentId("aaaa1111-0000-4000-8000-000000000000"),
+		);
 		// What it mutes stands on the task: its pull request's CI failing.
 		ports.store.setRows(
 			() => false,
@@ -49,7 +48,9 @@ describe("escalations", () => {
 				},
 			],
 		);
-		const worker = parsePaneOrigin("local\tscratch-id\taaaa1111-0000");
+		const worker = parsePaneOrigin(
+			"local\tf0000000-0000-4000-8000-00000000005c\taaaa1111-0000-4000-8000-000000000000",
+		);
 		const made = await viaSocket(
 			service,
 			[
@@ -60,7 +61,7 @@ describe("escalations", () => {
 				"--pr",
 				PR,
 				"--task",
-				String(task.id),
+				String(task.number),
 				"--title",
 				"外部要因の CI 失敗の通知を止めたい",
 				"--body",
@@ -94,16 +95,16 @@ describe("escalations", () => {
 			tracking: true,
 			title: "権限の確認: W9 が rm を を追跡",
 		});
-		const id = String(raised.id);
+		const id = String(raised.number);
 		const list = (await viaSocket(service, ["escalation", "list"], coordinator))
 			.message;
-		expect(list).toContain(`!${id}  open  %${String(on.id)}  question `);
+		expect(list).toContain(`!${id}  open  %${String(on.number)}  question `);
 		expect(list).not.toContain("undefined");
 		const board = await viaSocket(service, ["board"], coordinator);
 		expect(board.message).toContain(
 			"回答待ち answer — マスターの答え待ち (1):",
 		);
-		expect(board.message).toContain(`? !${id} 「権限の確認: W9`);
+		expect(board.message).toContain(`? !${id}「権限の確認: W9`);
 		expect(board.message).not.toContain("about no task");
 		expect(board.data).not.toHaveProperty("untasked");
 		const status = await viaSocket(
@@ -120,7 +121,7 @@ describe("escalations", () => {
 			await viaSocket(service, ["escalation", "show", id], coordinator)
 		).message;
 		expect(shown).toContain("origin: devhub (permission agent=w9 request=r1)");
-		expect(shown).toContain(`task: %${String(on.id)}`);
+		expect(shown).toContain(`task: %${String(on.number)}`);
 		expect(shown).not.toMatch(/警報|alarm/u);
 	});
 
@@ -156,14 +157,15 @@ describe("escalations", () => {
 			],
 			undefined,
 		);
-		// A draft first, the task's: on the board once shown.
 		expect(made.data).toMatchObject({
-			id: 1,
-			taskId: 1,
+			number: 1,
+			taskId: idsIn(ports.store).task(1),
 			state: "draft",
 		});
 		expect(made.message).toMatch(/の下書きとして上げました/u);
-		expect(made.message).toMatch(/マスターのボードに出ます/u);
+		expect(made.message).toMatch(
+			/マスターにしか決められないものだけがボードに出る/u,
+		);
 		// The router's turn that made the task ends: it is on the board.
 		ports.spaces = ports.spaces.map((space) => ({
 			...space,
@@ -174,13 +176,16 @@ describe("escalations", () => {
 		ports.service.observe();
 		await nextMoment();
 		expect(
-			ports.service.escalations.byId(escalationId(1))?.draft,
+			ports.store.escalationCalled(anEscalationNumber(1)).draft,
 		).toBeUndefined();
-		expect(ports.service.states.all().get(taskId(1))?.kind).toBe("answer");
-		await ports.service.answers.give(escalationId(1), "実行してよい");
+		expect(
+			ports.service.states.all().get(idsIn(ports.store).task(1))?.kind,
+		).toBe("answer");
+		await ports.service.answers.give(
+			idsIn(ports.store).escalation(1),
+			"実行してよい",
+		);
 		await nextMoment();
-		// Closed, it is kept (the last ones) and shown answered; the list is
-		// of the pending ones.
 		const answered = await viaSocket(
 			service,
 			["escalation", "show", "1"],
@@ -191,7 +196,6 @@ describe("escalations", () => {
 		expect(
 			(await viaSocket(service, ["escalation", "list"], coordinator)).message,
 		).toMatch(/^エスカレーションはありません \(.*trouble list です\)。$/u);
-		// A follow-up is a new one; one that no longer stands is withdrawn.
 		await viaSocket(
 			service,
 			[
@@ -218,8 +222,6 @@ describe("escalations", () => {
 				coordinator,
 			),
 		).toThrow(/--state withdrawn はなくなりました/u);
-		// A CLI's prompt and question DevHub raises are of the kind
-		// observed: the old names are refused, naming it.
 		for (const kind of ["permission", "member_question"])
 			expect(
 				parseTellArguments(["escalation", "list", "--kind", kind]),
@@ -232,9 +234,7 @@ describe("escalations", () => {
 					),
 				),
 			});
-		// What each was raised in, recorded by DevHub: nothing known here (no
-		// caller's turn), so none — never "unknown". A filter over the open
-		// ones (the closed ones are gone).
+		// Raised in no caller's turn: none, never "unknown".
 		expect((made.data as { cause?: unknown }).cause).toBeUndefined();
 		expect(
 			(
@@ -247,7 +247,6 @@ describe("escalations", () => {
 		).toMatch(
 			/^timer\.review_plan で上がったエスカレーションはありません \(.*trouble list です\)。$/u,
 		);
-		// The verbs of a thread are gone, each saying where its job went.
 		for (const verb of ["ask", "hold", "wait", "resume", "close", "link"])
 			expect(parseTellArguments(["escalation", verb, "1"])).toMatchObject({
 				kind: "invalid",
@@ -255,8 +254,7 @@ describe("escalations", () => {
 					/はなくなりました。エスカレーションは 1 つの問いとその答えです/u,
 				),
 			});
-		// No question on a done task.
-		ports.store.close(taskId(1), { what: "完了" }, Date.now());
+		ports.store.close(idsIn(ports.store).task(1), { what: "完了" }, Date.now());
 		await expect(
 			viaSocket(
 				service,
@@ -264,7 +262,7 @@ describe("escalations", () => {
 				undefined,
 			),
 		).rejects.toThrow(
-			/%1 「[^」]+」: \S+ に 完了 で閉じました.*。閉じたものは読むだけで、何も変えていません/u,
+			/%1「[^」]+」: \S+ に 完了 で閉じました.*。閉じたものは読むだけで、何も変えていません/u,
 		);
 	});
 

@@ -1,38 +1,33 @@
 /**
- * An ex command line run through the `defineEx` entries (`docs/editor.md`
- * "The command line", "Multiple cursors"): the commands `ex/parse.ts` reads,
- * each one's range resolved against the buffer as it is when that command
- * runs (the commands before it may have changed it), and the spans.
- *
- * A command's context (`run.ts`, `ChangeContext.runEx`) runs a line's
- * commands one after another in one undo step, and stops at the first that
- * fails.
- *
- * - **Addresses**: `N`, `.`, `$`, `'x` (E20 when not set), `/pat/` and
- *   `?pat?` (the next or previous line matching, from the line after or
- *   before the cursor's, around the buffer with `editor.wrap_scan`; E486, and E384
- *   / E385 without it), `\/` `\?` `\&` (the last substitute pattern), each with
- *   `+N` / `-N` (a bare number adds: `.5`, `3 5`); a pattern right after a
- *   pattern is searched from its line (`/a//b/`); `,` and `;` between them (with `;` the next counts from
- *   the one before), `%` and `*`. A pattern address is the last search
- *   pattern after, as Vim's.
- * - **Spans**: a range that names lines is one span. A range with an
- *   address relative to the cursor (`.`, `+2`, `;` after one) is one span
- *   per cursor. `'<` `'>` with a last visual mode of N selections are one
- *   span per selection. The spans are sorted, and those that overlap are
- *   merged, so each line is in one.
- * - **Lines**: a line past the end or before the start is E16 (but a line
- *   that is only a range goes to the last line, `:999`, as Vim's), a 0 is
- *   1 unless the command takes it (`ExSpec.zero`), and a backwards range is
- *   turned around (Vim asks first).
+ * An ex command line (`ex/parse.ts` reads it) run through the `defineEx`
+ * entries: each command's range is resolved against the buffer as it is when
+ * that command runs (the commands before it may have changed it).
+ * `ChangeContext.runEx` runs a line's commands one after another.
+ * - **Addresses** are Vim's (`:help :range`). A pattern address is the last
+ *   search pattern after, as Vim's.
+ * - **Spans** (`docs/editor.md` "Multiple cursors"): a range with an address
+ *   relative to the cursor (`.`, `+2`, `;` after one) is one span per cursor,
+ *   one that names lines a single span.
+ * - **Lines**: a line past the end or before the start is E16 (but a line that
+ *   is only a range goes to the last line, `:999`, as Vim's), and a backwards
+ *   range is turned around (Vim asks first).
+ * - `;` in a range is where the next address counts from and no more: the
+ *   cursor does not go there, and the address after `:m` counts from the cursor
+ *   (Neovim's goes: `:2;+1y`, `:2;+1m .`).
+ * - `/pat/+1` is one line below the match, and E16 past the last line (Neovim
+ *   reads the search's offset, which stops at the last line).
+ * - A command that is refused leaves the cursor where it is (Neovim's is on the
+ *   range's last line already: `:9pu x` with nothing in `x`).
  */
 
 import { lineEnd, lineWithin } from "../buffer";
 import { primaryOf } from "../types";
 import {
+  cursorLines,
   fromEnds,
   type LineSpan,
   linesSelected,
+  spanBetween,
   mergeSharing,
   spanHas,
   allLines,
@@ -45,7 +40,8 @@ import {
 } from "../../../model/vimErrors";
 import { lastVisual } from "../actions/visual";
 import { markAt, markName } from "../actions/marks";
-import type { CommandContext, ExCommand, ExContext } from "../context";
+import { toLastLineOf } from "../change";
+import type { CommandContext, EditRef, ExCommand, ExContext } from "../context";
 import { wrapscan } from "../options/search";
 import {
   checkedPattern,
@@ -58,6 +54,7 @@ import {
 import { lastSubstitute } from "./lastSubstitute";
 import type { LineAddress, ParsedRange } from "../../../model/lineHead";
 import type { ParsedCommand } from "./parse";
+import { isBareRange } from "../registry";
 
 export { lineStart, parseExCommand, parseExLine, readExLine } from "./parse";
 export type { ActionLine, ParsedCommand } from "./parse";
@@ -71,7 +68,6 @@ interface Slot {
 
 type Resolved = { readonly line: number } | EditorFailure;
 
-/** The line of a pattern address, from `line`. */
 function patternLine(
   ctx: CommandContext,
   typed: string | undefined,
@@ -90,9 +86,13 @@ function patternLine(
       ? patternOf(ctx)
       : takePattern(ctx, typed, { backwards, offset: undefined });
   if ("error" in wanted) return wanted;
+  // `:0;/pat/` finds one in the first line too.
+  const at = lineWithin(ctx.buffer, line);
   const from = backwards
-    ? { lineNumber: line, column: 1 }
-    : lineEnd(ctx.buffer, line);
+    ? { lineNumber: at, column: 1 }
+    : line < 1
+      ? { lineNumber: 1, column: 0 }
+      : lineEnd(ctx.buffer, at);
   const found = findMatch(
     ctx.buffer,
     casedFor(ctx, wanted),
@@ -110,7 +110,6 @@ export const MACHINE_SHELL_ONLY = uncoded(
   ":machine はシェルコマンドだけを受け付けます",
 );
 
-/** Whether `'<char>` is where the last selection begins or ends. */
 const isVisualMark = (char: string) => char === "<" || char === ">";
 
 function markLine(ctx: CommandContext, char: string, slot: Slot): Resolved {
@@ -123,6 +122,9 @@ function markLine(ctx: CommandContext, char: string, slot: Slot): Resolved {
   if (mark?.buffer !== ctx.buffer.id) return { error: vimError.markNotSet };
   return { line: lineWithin(ctx.buffer, mark.pos.lineNumber) };
 }
+
+const offsetOf = ({ offsets }: LineAddress): number =>
+  offsets.reduce((a, b) => a + b, 0);
 
 function addressLine(
   ctx: CommandContext,
@@ -164,19 +166,19 @@ function addressLine(
       break;
   }
   if ("error" in at) return at;
-  return { line: at.line + address.offsets.reduce((a, b) => a + b, 0) };
+  return { line: at.line + offsetOf(address) };
 }
 
 const relative = (a: LineAddress) => a.base.kind === "current" || a.semicolon;
 const visualMark = (a: LineAddress) =>
   a.base.kind === "mark" && isVisualMark(a.base.name);
 
-/** Where each span's addresses count from: one slot, one per cursor, or one per selection. */
-function slotsOf(ctx: CommandContext, range: ParsedRange | undefined): Slot[] {
+/** One slot, one per cursor, or one per selection. */
+function slotsOf(ctx: CommandContext, range: ParsedRange): Slot[] {
   const { cursors, primary } = ctx.cursors;
   const lines = cursors.map((c) => c.head.lineNumber);
   const primaryLine = lines[primary];
-  if (range?.addresses.some(visualMark)) {
+  if (range.addresses.some(visualMark)) {
     const saved = ctx.get(lastVisual);
     if (saved && saved.cursors.length > 1) {
       const last = ctx.buffer.getLineCount();
@@ -189,7 +191,7 @@ function slotsOf(ctx: CommandContext, range: ParsedRange | undefined): Slot[] {
       });
     }
   }
-  if (!range || range.addresses.some(relative)) {
+  if (range.addresses.some(relative)) {
     return lines.map((line) => ({ line }));
   }
   return [{ line: primaryLine }];
@@ -201,7 +203,6 @@ function lastTwo(got: readonly number[]): LineSpan {
   return { start: got.length > 1 ? got[got.length - 2] : end, end };
 }
 
-/** One slot's range: the last two addresses. */
 function slotSpan(
   ctx: CommandContext,
   range: ParsedRange,
@@ -221,9 +222,8 @@ function slotSpan(
 }
 
 /**
- * A range of numbers that are not lines (`ExSpec.range` `"number"`): `N`
- * and `$` (`Infinity`) with their offsets, the last two of them, in order.
- * Any other address is E14.
+ * A range of numbers that are not lines (`ExSpec.range` `"number"`), in order;
+ * `$` is `Infinity`. Any other address is E14.
  */
 function numberRange(range: ParsedRange): LineSpan | EditorFailure {
   const got: number[] = [];
@@ -233,16 +233,13 @@ function numberRange(range: ParsedRange): LineSpan | EditorFailure {
       return { error: vimError.lineRange };
     }
     const at = base.kind === "line" ? base.line : Infinity;
-    got.push(at + address.offsets.reduce((a, b) => a + b, 0));
+    got.push(at + offsetOf(address));
   }
   const { start, end } = lastTwo(got);
-  return start <= end ? { start, end } : { start: end, end: start };
+  return spanBetween(start, end);
 }
 
-/**
- * The command a parsed one is, with its spans, as the buffer and cursors
- * are now; or the error that stops it.
- */
+/** As the buffer and cursors are now; or the error that stops it. */
 export function resolveCommand(
   ctx: CommandContext,
   parsed: ParsedCommand,
@@ -250,7 +247,7 @@ export function resolveCommand(
   const entry = parsed.entry;
   if (!entry) throw new Error("ex: resolving a command with no entry");
   const last = ctx.buffer.getLineCount();
-  const onlyRange = entry.name === "";
+  const onlyRange = isBareRange(entry);
   let spans: LineSpan[] | undefined;
   if (parsed.range && entry.range === "number") {
     const numbers = numberRange(parsed.range);
@@ -261,15 +258,12 @@ export function resolveCommand(
     for (const slot of slotsOf(ctx, parsed.range)) {
       const span = slotSpan(ctx, parsed.range, slot);
       if ("error" in span) return span;
-      let { start, end } = span;
-      if (onlyRange) {
-        start = Math.min(start, last);
-        end = Math.min(end, last);
-      }
-      if (Math.min(start, end) < 0 || Math.max(start, end) > last) {
+      let { start, end } = spanBetween(span.start, span.end);
+      // The line to go to is the last one typed (`:9,3`: line 3).
+      if (onlyRange) start = end = Math.min(span.end, last);
+      if (start < 0 || end > last) {
         return { error: coded("E16", "範囲が正しくありません") };
       }
-      if (start > end) [start, end] = [end, start];
       if (entry.zero !== true) {
         start = Math.max(start, 1);
         end = Math.max(end, 1);
@@ -278,10 +272,7 @@ export function resolveCommand(
     }
   }
   if (parsed.count !== undefined) {
-    const from =
-      spans ??
-      slotsOf(ctx, undefined).map((s) => ({ start: s.line, end: s.line }));
-    spans = fromEnds(from, parsed.count, last);
+    spans = fromEnds(spans ?? cursorLines(ctx.cursors), parsed.count, last);
   }
   if (parsed.machine && entry.machine !== true) {
     return { error: MACHINE_SHELL_ONLY };
@@ -292,7 +283,9 @@ export function resolveCommand(
     ...(parsed.machine ? { machine: true } : {}),
     args: parsed.args,
     spans: spans && mergeSharing(spans),
-    ...(parsed.count === undefined && (parsed.range?.addresses.length ?? 0) > 1
+    ...((parsed.range?.addresses.length ?? 0) +
+      (parsed.count === undefined ? 0 : 1) >
+    1
       ? { fromTo: true }
       : {}),
     ...(parsed.register !== undefined ? { register: parsed.register } : {}),
@@ -300,21 +293,25 @@ export function resolveCommand(
   };
 }
 
-/** A command's argument that is a count (`:bn [N]`, `:tabn [N]`): `undefined` when there is none, `"refused"` (said) for anything but digits. */
-export function countArgument(
+/** The number before a command's name, of one whose range is a number (`:3b`, `:20sp`): the last one of two, as Vim's count is. */
+export const numberBefore = (
+  command: Pick<ExCommand, "spans">,
+): number | undefined => command.spans?.[0].end;
+
+/** `"refused"` (said, as `refusal` has it) for anything but digits. */
+export function numberArgument(
   ctx: ExContext,
   arg: string,
+  refusal = vimError.trailing,
 ): number | undefined | "refused" {
-  if (arg === "") return undefined;
-  if (/^\d+$/u.test(arg)) return Number(arg);
-  ctx.error(vimError.trailing(arg));
+  const digits = arg.trimEnd(); // a wide blank after a number is nothing
+  if (digits === "") return undefined;
+  if (/^\d+$/u.test(digits)) return Number(digits);
+  ctx.error(refusal(arg));
   return "refused";
 }
 
-/**
- * A command's spans, or its default when no range was typed: `"."` is each
- * cursor's line (merged), `"%"` the whole buffer.
- */
+/** Its spans, or its default when no range was typed. */
 export function exSpans(
   ctx: CommandContext,
   command: ExCommand,
@@ -322,12 +319,7 @@ export function exSpans(
 ): readonly LineSpan[] {
   if (command.spans) return command.spans;
   if (fallback === "%") return [allLines(ctx.buffer)];
-  return mergeSharing(
-    ctx.cursors.cursors.map((c) => ({
-      start: c.head.lineNumber,
-      end: c.head.lineNumber,
-    })),
-  );
+  return cursorLines(ctx.cursors);
 }
 
 /** The index of the span the primary cursor is in, else the first. */
@@ -338,4 +330,13 @@ export function primarySpan(
   const line = primaryOf(ctx.cursors).head.lineNumber;
   const found = spans.findIndex((s) => spanHas(s, line));
   return Math.max(found, 0);
+}
+
+/** `edits` are those that put lines in at `spans`, in the same order. */
+export function ontoInserted(
+  ctx: ExContext,
+  spans: readonly LineSpan[],
+  edits: readonly EditRef[],
+): void {
+  ctx.placeCursors(edits.map(toLastLineOf), primarySpan(ctx, spans));
 }

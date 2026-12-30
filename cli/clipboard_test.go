@@ -31,7 +31,7 @@ func fakeClipboard(t *testing.T, socket string, refusePaste string) (*sync.Mutex
 }
 
 func hostEnv(socket string) map[string]string {
-	return map[string]string{"DEVHUB_CONTROL_SOCKET": socket, "DEVHUB_MACHINE": "ssh:box"}
+	return map[string]string{ControlSocketVariable: socket, MachineVariable: "ssh:box"}
 }
 
 func TestClipboardCopyAndPasteRoundTrip(t *testing.T) {
@@ -98,7 +98,7 @@ func TestClipboardStartsNothing(t *testing.T) {
 		t.Fatal("a clipboard command started DevHub")
 	}
 	code, _, stderr = run(t, []string{"clipboard", "copy"}, map[string]string{}, "x", false)
-	if code != 1 || !strings.Contains(stderr, "DEVHUB_CONTROL_SOCKET") {
+	if code != 1 || !strings.Contains(stderr, ControlSocketVariable) {
 		t.Fatalf("%d %q", code, stderr)
 	}
 }
@@ -108,7 +108,6 @@ func TestClipboardRefusesWordsItDoesNotKnow(t *testing.T) {
 	if code != 2 || !strings.Contains(stderr, "'--fast' は付けられません") {
 		t.Fatalf("%d %q", code, stderr)
 	}
-	// `devhub clipboard` alone is still a path to open.
 	if isClipboardCommand([]string{"clipboard"}) || isClipboardCommand([]string{"clipboard", "notes.md"}) {
 		t.Fatal("a file named clipboard is no longer opened")
 	}

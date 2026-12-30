@@ -1,14 +1,12 @@
 /**
- * `@devhub/api/std/docker` against a `docker` that is a script: each call's
- * argv and each parse, and a missing daemon's sentence. The pure reader is
- * also main's (`main/runtime/dockerJson.ts`); its main-side use is
- * `container.test.ts`.
+ * `@devhub/api/std/docker` against a `docker` that is a script. Main's use of
+ * its pure reader is `container.test.ts`'s.
  */
 
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { makeTempDir } from "../../src/model/temp.testKit";
+import { chmod, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   act,
   composeAct,
@@ -57,7 +55,7 @@ let dir: string;
 let program: string;
 let calls: string;
 
-/** What the fake answers, by the words of its argv; the argv of every call is appended to `calls`. */
+/** The argv of every call is appended to `calls`. */
 const SCRIPT = (state: string) => `#!/bin/sh
 printf '%s\\n' "$*" >> "${state}/calls"
 case "$1 $2" in
@@ -99,16 +97,13 @@ exit 0
 `;
 
 beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), "devhub-std-docker-"));
+  dir = makeTempDir("devhub-std-docker-");
   program = join(dir, "docker");
   calls = join(dir, "calls");
   await writeFile(program, SCRIPT(dir));
   await chmod(program, 0o755);
   await writeFile(calls, "");
   await writeFile(join(dir, "ps"), `${JSON.stringify(PS_ROW)}\n`);
-});
-afterAll(async () => {
-  await rm(dir, { recursive: true, force: true });
 });
 
 async function called(): Promise<string[]> {

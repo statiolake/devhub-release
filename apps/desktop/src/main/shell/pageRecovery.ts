@@ -1,28 +1,18 @@
 /**
  * DevHub's own pages heal themselves.
  *
- * A page is a renderer, and a renderer can go away under DevHub without
- * DevHub having asked: macOS reclaims memory from an app that has sat in the
- * background for hours, a hang-up reaches an orphaned process group, the GPU
- * process dies across a sleep and takes a renderer with it. A `WebContents`
- * whose renderer is gone is not destroyed — it stays in the window, keeps its
- * bounds, and draws nothing, which is the whole window gone white with nothing
- * left that could notice.
+ * A renderer can go away without DevHub having asked: macOS reclaims memory
+ * from an app that has sat in the background for hours, a hang-up reaches an
+ * orphaned process group, the GPU process dies across a sleep and takes a
+ * renderer with it. A `WebContents` whose renderer is gone is not destroyed: it
+ * stays in the window, keeps its bounds, and draws nothing, which is the whole
+ * window gone white with nothing left that could notice.
  *
- * So every page DevHub owns — the window's one document, and each window of
- * its own (`pageWindow.ts`: Settings, the Task Manager) — is put under
- * `supervisePage`, and a renderer that is gone, or that has hung for long, is
- * answered by loading the page again. A reload is a normal load as far as the
- * page and main are concerned: the page asks for what it shows the way it
- * does at launch, and what main holds for its document goes with it
- * (`onDocumentGone`) as it does for any load.
- *
- * A page DevHub reloads is not healed silently, though: a renderer that died
- * or hung is a DevHub bug, and each one is said on the toast as it is
- * reloaded (`installRendererRecovery`'s `said`).
- *
- * The decisions are `pageRecoveryAction` and `gpuGoneAction`, pure and tested;
- * what is left below them is listening and timers.
+ * So every page DevHub owns, the window's one document and each window of its
+ * own (`pageWindow.ts`), is put under `supervisePage`, and a renderer that is
+ * gone, or that has hung for long, is answered by loading the page again, a
+ * load like any other for the page and for main. A renderer that died or hung
+ * is a DevHub bug, and each one is said.
  */
 
 import { limitLength } from "../../model/amounts.js";
@@ -34,16 +24,13 @@ export const UNRESPONSIVE_RELOAD_MS = 30_000;
 export const WAKE_GRACE_MS = 15_000;
 /** Reloads closer together than this count as one burst for the backoff. */
 export const RELOAD_BURST_WINDOW_MS = 60_000;
-/** The longest a gone page waits before it is loaded again. */
 export const MAX_RELOAD_DELAY_MS = 30_000;
 /** After a forced crash, how long to wait for `render-process-gone` to say so. */
 export const FORCED_CRASH_FALLBACK_MS = 5_000;
 /** When pages are repainted after the GPU process went, and again. */
 export const GPU_REPAINT_DELAYS_MS: readonly number[] = [500, 3_000];
-/** When pages are repainted after a wake. */
 export const WAKE_REPAINT_DELAY_MS = 1_000;
 
-/** What happened to a page, as far as its recovery is concerned. */
 export type PageSignal =
 	| ({ readonly kind: "gone" } & Pick<
 			Electron.RenderProcessGoneDetails,
@@ -56,19 +43,17 @@ export type PageSignal =
 	| { readonly kind: "unresponsive-elapsed" };
 
 export interface PageSituation {
-	/** DevHub is quitting: every ending is expected and nothing is restarted. */
+	/** Every ending is expected and nothing is restarted. */
 	readonly quitting: boolean;
-	/** The contents were destroyed: the page was closed on purpose. */
+	/** The page was closed on purpose. */
 	readonly destroyed: boolean;
-	/** Whether the page has ever been loaded, i.e. there is something to reload. */
+	/** There is something to reload. */
 	readonly loaded: boolean;
-	/** Reloads of this page within `RELOAD_BURST_WINDOW_MS`, for the backoff. */
 	readonly recentReloads: number;
-	/** Whether an `unresponsive` wait is running. */
+	/** An `unresponsive` wait is running. */
 	readonly waiting: boolean;
-	/** When the running wait started, if one is. */
 	readonly waitStartedAt?: number;
-	/** When the Mac last woke, or `-Infinity`. */
+	/** `-Infinity`: not in this run. */
 	readonly lastWakeAt: number;
 	readonly now: number;
 }
@@ -81,26 +66,27 @@ export type PageRecoveryAction =
 	/** Kill the hung renderer; its `render-process-gone` reloads it. */
 	| { readonly kind: "kill" };
 
-/** The delay before the n-th reload in a burst: at once, then doubling. */
+const WAIT = { kind: "wait", delayMs: UNRESPONSIVE_RELOAD_MS } as const;
+
+/** The first reload is at once, each after it waits twice as long. */
 export function reloadDelayMs(recentReloads: number): number {
 	if (recentReloads <= 0) return 0;
 	return Math.min(MAX_RELOAD_DELAY_MS, 1_000 * 2 ** (recentReloads - 1));
 }
 
+const endedByDevHub = ({ quitting, destroyed }: PageSituation): boolean =>
+	quitting || destroyed;
+
 /**
- * What a page does about a signal.
- *
- * At quit nothing, whatever the reason: every renderer ends then, and a
- * reload would be a page started into a window on its way out. A destroyed
- * page was closed (a terminal that ended, Settings closed) and is not
- * reloaded either. Every other ending is reloaded — a `clean-exit` included,
- * because a page DevHub did not close has no business exiting cleanly.
+ * Every ending that is not DevHub's own doing is reloaded, a `clean-exit`
+ * included, because a page DevHub did not close has no business exiting
+ * cleanly.
  */
 export function pageRecoveryAction(
 	signal: PageSignal,
 	situation: PageSituation,
 ): PageRecoveryAction {
-	if (situation.quitting || situation.destroyed) return { kind: "nothing" };
+	if (endedByDevHub(situation)) return { kind: "nothing" };
 	switch (signal.kind) {
 		case "gone":
 			if (!situation.loaded) return { kind: "nothing" };
@@ -110,20 +96,19 @@ export function pageRecoveryAction(
 			};
 		case "unresponsive":
 			if (situation.waiting) return { kind: "nothing" };
-			return { kind: "wait", delayMs: UNRESPONSIVE_RELOAD_MS };
+			return WAIT;
 		case "responsive":
 			return situation.waiting ? { kind: "stop-waiting" } : { kind: "nothing" };
 		case "unresponsive-elapsed": {
 			if (!situation.waiting) return { kind: "nothing" };
-			// Asleep for part of the wait, or just woken: the renderer has been
-			// stopped with the rest of the Mac and is catching up. The wait
-			// starts over from now.
+			// Asleep for part of the wait, or just woken: the renderer has been stopped
+			// with the rest of the machine and is catching up.
 			const started = situation.waitStartedAt ?? situation.now;
 			if (
 				situation.lastWakeAt >= started ||
 				situation.now - situation.lastWakeAt < WAKE_GRACE_MS
 			) {
-				return { kind: "wait", delayMs: UNRESPONSIVE_RELOAD_MS };
+				return WAIT;
 			}
 			if (!situation.loaded) return { kind: "stop-waiting" };
 			return { kind: "kill" };
@@ -131,7 +116,6 @@ export function pageRecoveryAction(
 	}
 }
 
-/** What DevHub does about a child process going away. */
 export type GpuGoneAction =
 	| { readonly kind: "nothing" }
 	| { readonly kind: "repaint" };
@@ -150,14 +134,12 @@ export function gpuGoneAction(
 	return { kind: "repaint" };
 }
 
-/** `(reason, code)` the way every line below writes it. */
 function describe(reason: string, exitCode: number | undefined): string {
 	return `${reason}, ${exitCode === undefined ? "no exit code" : String(exitCode)}`;
 }
 
 let lastWakeAt = Number.NEGATIVE_INFINITY;
 
-/** Where a page that had to be reloaded is said; `installRendererRecovery`. */
 let said: ((page: string, what: string) => void) | undefined;
 
 function sayRecovered(page: string, what: string): void {
@@ -170,10 +152,9 @@ function sayRecovered(page: string, what: string): void {
 const supervised = new WeakSet<Electron.WebContents>();
 
 /**
- * Keep one page alive for as long as its contents exist.
- *
- * `name` is what the log calls it. Supervising the same contents twice is a
- * no-op, so a page can be handed in from wherever it is made.
+ * Keep one page alive for as long as its contents exist. Supervising the same
+ * contents twice is a no-op, so a page can be handed in from wherever it is
+ * made.
  */
 export function supervisePage(
 	contents: Electron.WebContents | undefined,
@@ -257,9 +238,8 @@ export function supervisePage(
 				console.error(
 					`[devhub] page '${name}' unresponsive for ${limitLength(UNRESPONSIVE_RELOAD_MS, "en")}: ending its renderer to reload it`,
 				);
-				// The renderer's going is what reloads it, through the one path
-				// every ending takes. Should that never be said, it is reloaded
-				// anyway.
+				// The renderer's going is what reloads it, through the one path every
+				// ending takes. Should that never be said, it is reloaded anyway.
 				fallbackTimer = setTimeout(() => {
 					fallbackTimer = undefined;
 					if (!contents.isDestroyed() && reloadTimer === undefined) reload();
@@ -284,7 +264,7 @@ export function supervisePage(
 			exitCode: details.exitCode,
 		} as const;
 		const action = pageRecoveryAction(gone, before);
-		if (!before.quitting && !before.destroyed) {
+		if (!endedByDevHub(before)) {
 			const what =
 				action.kind === "reload"
 					? action.delayMs === 0
@@ -316,7 +296,6 @@ export function supervisePage(
 	});
 }
 
-/** Ask every live page to draw itself again. */
 function repaintEveryPage(): void {
 	for (const contents of electron.webContents.getAllWebContents()) {
 		if (!contents.isDestroyed()) contents.invalidate();
@@ -326,11 +305,9 @@ function repaintEveryPage(): void {
 let installed = false;
 
 /**
- * The application-wide half: the GPU process, and waking up. Once per run.
- *
- * Adds one `child-process-gone` listener to `app`, counted in
- * `APPLICATION_WIDE_LISTENERS`. `sayReloaded` is where a page that had to be
- * reloaded is said (the toast); it is needed from the first page loaded on.
+ * The application-wide half: the GPU process, and waking up. Once per run: it
+ * adds a `child-process-gone` listener to `app` (`APPLICATION_WIDE_LISTENERS`).
+ * Needed from the first page loaded on.
  */
 export function installRendererRecovery(
 	quitting: () => boolean,
@@ -339,21 +316,22 @@ export function installRendererRecovery(
 	said = sayReloaded;
 	if (installed) return;
 	installed = true;
+	const repaintAfter = (ms: number): void => {
+		setTimeout(() => {
+			if (!quitting()) repaintEveryPage();
+		}, ms);
+	};
 	electron.app.on("child-process-gone", (_event, details) => {
 		if (gpuGoneAction(details, quitting()).kind === "nothing") return;
 		console.error(
 			`[devhub] GPU process gone (${describe(details.reason, details.exitCode)}): Chromium restarts it; repainting every page`,
 		);
 		for (const delay of GPU_REPAINT_DELAYS_MS) {
-			setTimeout(() => {
-				if (!quitting()) repaintEveryPage();
-			}, delay);
+			repaintAfter(delay);
 		}
 	});
 	electron.powerMonitor.on("resume", () => {
 		lastWakeAt = Date.now();
-		setTimeout(() => {
-			if (!quitting()) repaintEveryPage();
-		}, WAKE_REPAINT_DELAY_MS);
+		repaintAfter(WAKE_REPAINT_DELAY_MS);
 	});
 }

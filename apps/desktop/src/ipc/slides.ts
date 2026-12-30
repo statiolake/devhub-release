@@ -1,7 +1,4 @@
-/**
- * Saving a Marp deck of a GUI Agent's answer (`main/shell/slideExport.ts`):
- * main asks where, with a save dialog on the desktop, and writes it.
- */
+/** Saving a Marp deck of a GUI Agent's answer (`main/shell/slideExport.ts`). */
 
 import { call, family } from "./calls.js";
 import {
@@ -15,7 +12,6 @@ import {
 	text,
 } from "./takes.js";
 
-/** The longest side of a page, in CSS pixels, that a deck may have. */
 const MAX_PAGE_SIDE = 10_000;
 const side = such(
 	finite,
@@ -35,7 +31,6 @@ const slidesPdf = record({
 	/** The file name the dialog suggests, without `.pdf`. */
 	name: text,
 });
-/** A deck to print to PDF (`saveSlidesPdf`). */
 export type SlidesPdf = Taken<typeof slidesPdf>;
 
 const slideImages = record({
@@ -43,7 +38,6 @@ const slideImages = record({
 	/** The file name the dialog suggests, without `.png`. */
 	name: text,
 });
-/** Slides rasterised by the page (`saveSlideImages`). */
 export type SlideImages = Taken<typeof slideImages>;
 
 export const SLIDE_CALLS = family("slides", {
@@ -57,8 +51,7 @@ export const SLIDE_CALLS = family("slides", {
 		phone: "acts",
 	}),
 	/**
-	 * As PNGs the page has rasterised: one file for one slide, `<name>-01.png`,
-	 * `<name>-02.png`… beside the name chosen for several. Resolves to the
+	 * As PNGs the page has rasterised (`docs/agent-gui.md`). Resolves to the
 	 * paths written, or `[]` when the dialog was cancelled.
 	 */
 	saveSlideImages: call<(request: SlideImages) => readonly string[]>({

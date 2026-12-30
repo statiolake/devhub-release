@@ -1,6 +1,4 @@
-/**
- * Where the workspace picker looks: a collection of sources.
- */
+/** Where the workspace picker looks: a collection of sources. */
 
 import {
   SETTINGS_HEADINGS,
@@ -63,7 +61,6 @@ export function WorkspacesSection({ config, change }: SettingsPartProps) {
     insert,
     remove,
   } = useEntries("workspace_sources", sources, change);
-  /** Why the selected source cannot be `next`. */
   const problem = (next: WorkspaceSource) =>
     entryProblem(WORKSPACE_SOURCES, sources, selected ?? 0, next, "ソース");
 
@@ -171,12 +168,8 @@ export function WorkspacesSection({ config, change }: SettingsPartProps) {
 }
 
 /**
- * What a source's row says under its name: the thing it is about.
- *
- * A path for the two kinds that name one, and the command line for the kind
- * that runs a program. The date source shows its template unexpanded, because
- * the template is what the person wrote and what they would edit; the row is
- * about the setting, not about today.
+ * What a source's row says under its name. The date source shows its template
+ * unexpanded: it is what the person wrote and would edit.
  */
 function sourceAbout(
   source: WorkspaceSource,
@@ -187,12 +180,9 @@ function sourceAbout(
 }
 
 /**
- * How far below the folder to look.
- *
- * One row, because it is one decision: a maximum below the minimum is not a
- * narrower search, it is a config the loader refuses. Leaving the maximum empty
- * means "exactly the minimum", which is what the file means when the key is
- * absent, so the empty field says the same thing the absent key does.
+ * How far below the folder to look: one row, because a maximum below the
+ * minimum is not a narrower search, it is a config the loader refuses. An empty
+ * maximum is "exactly the minimum", as the absent key is.
  */
 function DepthRow({
   source,

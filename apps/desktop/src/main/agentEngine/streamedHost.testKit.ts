@@ -1,9 +1,11 @@
 /**
- * The host of an Agent on another machine, as main has it: the fake one,
- * whose journal the engine reads as bytes on a stream main starts there
- * (`runtime`). The engine follows it itself, so main never asks for its lines.
+ * The fake host as main has that of an Agent on another machine: the engine
+ * reads its journal as bytes, so main never asks for its lines.
  */
 
+import type { ConversationHost } from "../agent/conversation/conversationHost.js";
+import { NO_FORK, NO_GOAL_JUDGE } from "../agent/conversation/ports.testKit.js";
+import type { ConversationServices } from "./engineAnswers.js";
 import { Buffer } from "node:buffer";
 import { FakeHost } from "../agent/conversation/fakeHost.testKit.js";
 import type { HostRuntime } from "../agent/conversation/hostLink.js";
@@ -18,10 +20,31 @@ interface Following {
 	sent: number;
 }
 
-/** Streams of the journal of `host`, to the port each is told to send to. */
+/** What main answers for an Agent there; what is asked of this machine alone is refused. */
+export function servicesElsewhere(
+	host: () => ConversationHost,
+	streams: () => HostRuntime,
+): ConversationServices {
+	const refuse = () => Promise.reject(new Error("not on this machine"));
+	return {
+		prepareHost: refuse,
+		cli: refuse,
+		cliStarted: () => undefined,
+		mayWrite: async () => undefined,
+		replaceHost: refuse,
+		host,
+		journal: async () => ({
+			runtime: streams(),
+			directory: "/home/user/.devhub/agents/a",
+		}),
+		goalJudge: NO_GOAL_JUDGE,
+		codex: () => undefined,
+		asides: NO_FORK,
+	};
+}
+
 export class HostStreams implements HostRuntime {
 	readonly names = { host: "the fake" };
-	/** Every stream main started on this machine, from the offset it asked. */
 	readonly all: Following[] = [];
 	readonly #host: FakeHost;
 
@@ -82,7 +105,7 @@ export class HostStreams implements HostRuntime {
 		};
 	}
 
-	/** What the journal has that this stream has not sent yet, in two chunks, so a line can straddle them. */
+	/** In two chunks, so that a line can straddle them. */
 	#send(following: Following): void {
 		const { bytes } = this.#host;
 		if (following.sent >= bytes.byteLength) return;
@@ -93,7 +116,7 @@ export class HostStreams implements HostRuntime {
 		following.sent = bytes.byteLength;
 	}
 
-	/** The newest stream's process ended under it (a process host that died). */
+	/** As when the process host dies. */
 	lose(): void {
 		this.all
 			.at(-1)

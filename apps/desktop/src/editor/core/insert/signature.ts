@@ -1,12 +1,6 @@
 /**
- * Signature help (`docs/language-servers.md` "Signature help"):
- * insert `<C-s>` (on the Mac; on Windows and Linux `<C-s>` is the GUI
- * write, `actions/gui.ts`) and `<M-i>` show it in a float above the cursor; a server's trigger
- * character typed asks for it, and while it shows every character typed
- * asks again (the active parameter moves with the commas; a server that
- * answers nothing, after `)`, closes it). Leaving insert mode closes it.
- * Without a server that provides it, the key does nothing (the design's
- * table).
+ * Signature help (`docs/language-servers.md` "Signature help"). Off the Mac
+ * `<C-s>` is the GUI write (`actions/gui.ts`).
  */
 
 import { fencedCode } from "../../../model/markdownCode";
@@ -30,7 +24,7 @@ export const signatureTyped = defineHook({
   id: "signature.typed",
   on: "inputDone",
   run(ctx, event) {
-    if (event.typed === undefined || ctx.mode !== "insert") return;
+    if (event.typed === undefined) return;
     if (!ctx.features.provides("signatureHelp")) return;
     const trigger = triggerTyped(ctx.features, "signatureHelp", event.typed);
     if (trigger !== undefined) ctx.signature.open({ auto: true, trigger });
@@ -46,7 +40,6 @@ export const signatureCloseOnLeaving = defineHook({
   },
 });
 
-/** The active signature, the parameter the server names in it, and that parameter's text. */
 function activeOf(help: SignatureHelp) {
   type Signature = SignatureHelp["signatures"][number];
   const signature = help.signatures[help.active] as Signature | undefined;
@@ -69,9 +62,8 @@ function activeOf(help: SignatureHelp) {
 }
 
 /**
- * The float's Markdown: the active signature's label as a fenced block in
- * the buffer's language (`n/m` first when the server has several), then the
- * active parameter in bold with its documentation, then the signature's.
+ * The float's Markdown, its parts in the order `docs/language-servers.md`
+ * gives them.
  */
 export function signatureMarkdown(
   help: SignatureHelp,

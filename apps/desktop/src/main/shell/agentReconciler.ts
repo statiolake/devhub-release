@@ -1,29 +1,21 @@
 /**
  * The loop that keeps DevHub's Agents true.
  *
- * tmux is not a thing DevHub can be told about: nothing pushes a session's
- * death, and the only authoritative answer is the session list taken now. So
- * the one honest way to know an Agent's status — and the only way to learn
- * that it exited — is to keep asking, for as long as there is an Agent to ask
- * about.
+ * The only authoritative answer to who runs is the machine's list of PTYs taken
+ * now: its stream can be down, and then nothing pushes a program's end. So the
+ * one honest way to know that an Agent exited is to keep asking, for as long as
+ * there is an Agent to ask about.
  *
- * There is one loop per machine, and nothing else reconciles on its own. One
- * loop per machine rather than one loop, because a cadence is a fact about a
- * link: a host across an ocean must not slow this Mac's Agents down, and a
- * single loop asking two machines would have to pick one number for both. One
- * loop per machine rather than one per Agent, for the reason there was one
- * loop at all: with two cadences over the same tmux server, a status would be
- * right for one reason here and a different reason there, and a row stuck on
- * "Starting runtime" would be a question about which of the two was supposed
- * to have moved it.
+ * There is one loop per machine, and nothing else reconciles on its own. Not
+ * one for all, because a cadence is a fact about a link: a host across an ocean
+ * must not slow this Mac's Agents down. Not one per Agent: with two cadences
+ * over the same tmux server, a status would be right for one reason here and a
+ * different reason there.
  *
- * The interval is read from the runtime *every* sleep rather than captured at
- * construction, because a remote runtime recomputes it from the round trips it
- * has just measured (`runtime/cadence.ts`). A loop that read it once would
- * hold the cadence of the first sixteen commands for the life of the process.
+ * The interval is read from the runtime *every* sleep: a remote runtime's
+ * changes (`runtime/cadence.ts`).
  *
- * The loop never overlaps itself. A round runs to its answer before the next
- * one is scheduled, because a reconcile that is superseded while it is in
+ * The loop never overlaps itself: a reconcile that is superseded while it is in
  * flight is a reconcile whose answer is thrown away — repeat that every tick
  * and no answer ever lands.
  */
@@ -35,17 +27,13 @@ import type { Runtime } from "../runtime/runtime.js";
 import { SYSTEM_CLOCK } from "../../model/clock.js";
 import type { PollPace } from "./pollCadence.js";
 
-/** The part of a `Runtime` a loop over it reads. */
 export type ReconcileHost = Pick<Runtime, "id" | "cadence">;
 
 export interface AgentReconcilerOptions {
-	/** The machine this loop asks about, and what it is allowed to cost. */
 	readonly host: ReconcileHost;
-	/** Whether there is anything to reconcile. No Agents, no provider traffic. */
 	readonly hasAgents: () => boolean;
-	/** One round. It resolves when the model has the provider's answer. */
+	/** It resolves when the model has the provider's answer. */
 	readonly reconcile: () => Promise<void>;
-	/** Where a round's failure goes. There is no other reader for it. */
 	readonly onFailure: (error: unknown) => void;
 	/**
 	 * What a round is counted as in `devhub --metrics`. The Agent rounds by
@@ -54,8 +42,8 @@ export interface AgentReconcilerOptions {
 	 */
 	readonly record?: () => void;
 	/**
-	 * What the sleep between rounds waits on: stretched while nobody is
-	 * looking (`pollCadence.ts`). A `wake` is never stretched.
+	 * What the sleep between rounds waits on (`pollCadence.ts`). A `wake` is
+	 * never stretched.
 	 */
 	readonly pace?: PollPace;
 }
@@ -76,7 +64,6 @@ export class AgentReconciler {
 		return this.#options.host.id;
 	}
 
-	/** Idempotent: the loop exists once for the life of the process. */
 	start(): void {
 		if (this.#started || this.#stopped) return;
 		this.#started = true;
@@ -96,10 +83,9 @@ export class AgentReconciler {
 	 * Ask for the next round now instead of at the end of the interval.
 	 *
 	 * Said when something is known to have changed: a machine came back, the
-	 * computer woke. It is a hint about *when*, never a second
-	 * way of learning *what*: the round that follows is the same round the
-	 * interval would have run. One that comes while a round is out is kept
-	 * until that round is over.
+	 * computer woke. It is a hint about *when*, never a second way of learning
+	 * *what*: the round that follows is the same round the interval would have
+	 * run.
 	 */
 	wake(): void {
 		if (this.#wake === undefined) this.#woken = true;
@@ -124,9 +110,8 @@ export class AgentReconciler {
 					}
 					await this.#options.reconcile();
 				} catch (error) {
-					// A round that failed is a fact about the provider, and it goes
-					// where every other failure goes. The loop keeps running: the
-					// next snapshot is how a provider outage stops being one.
+					// The loop keeps running: the next snapshot is how a provider outage stops
+					// being one.
 					this.#options.onFailure(error);
 				}
 			}
@@ -145,8 +130,6 @@ export class AgentReconciler {
 				callOff();
 				resolve();
 			};
-			// Reconciling Agents is never what keeps the process alive: the
-			// pace's timers are unref'd.
 			const callOff = (this.#options.pace ?? SYSTEM_CLOCK).after(
 				this.#options.host.cadence.reconcileIntervalMs,
 				finish,
@@ -157,14 +140,13 @@ export class AgentReconciler {
 }
 
 /**
- * One reconciler loop per machine that has Agents on it, and no others.
- *
  * A loop exists while its machine has something to reconcile and stops when it
  * does not, because a loop is a cost: an idle ssh runtime with no Agents left
  * on it would go on paying a round trip a second to be told there is nothing
- * there. `follow` is called whenever the model changes, and it is idempotent —
- * it is the only place a loop is started or stopped, so "which loops exist" has
- * one answer and not one per caller.
+ * there.
+ *
+ * `follow` is the only place a loop is started or stopped, so "which loops
+ * exist" has one answer and not one per caller.
  */
 export class AgentReconcilers {
 	readonly #loops = new Map<MachineId, AgentReconciler>();
@@ -176,7 +158,6 @@ export class AgentReconcilers {
 
 	constructor(
 		options: Pick<AgentReconcilerOptions, "onFailure" | "record" | "pace"> & {
-			/** One round against one machine. */
 			readonly reconcile: (host: ReconcileHost) => Promise<void>;
 		},
 	) {
@@ -186,14 +167,7 @@ export class AgentReconcilers {
 		this.#pace = options.pace;
 	}
 
-	/**
-	 * Make the running loops exactly the ones these machines need.
-	 *
-	 * `hosts` is the machines with at least one Agent on them right now. A
-	 * machine that gained its first Agent gets a loop and its first round
-	 * immediately; one that lost its last Agent has its loop stopped rather
-	 * than left spinning on `hasAgents` for the life of the process.
-	 */
+	/** `hosts`: the machines with at least one Agent on them right now. */
 	follow(hosts: readonly ReconcileHost[]): void {
 		if (this.#stopped) return;
 		const wanted = new Map(hosts.map((host) => [host.id, host] as const));
@@ -206,10 +180,9 @@ export class AgentReconcilers {
 			if (this.#loops.has(id)) continue;
 			const loop: AgentReconciler = new AgentReconciler({
 				host,
-				// The loop's own gate is "does this machine still have Agents",
-				// and `follow` has just answered it. It is asked again each round
-				// because the model moves between rounds, and a round against a
-				// machine whose last Agent has gone is a round for nothing.
+				// Asked again each round because the model moves between
+				// rounds, and a round against a machine whose last Agent has
+				// gone is a round for nothing.
 				hasAgents: (): boolean => this.#loops.get(id) === loop,
 				reconcile: () => this.#reconcile(host),
 				onFailure: this.#onFailure,
@@ -221,7 +194,6 @@ export class AgentReconcilers {
 		}
 	}
 
-	/** Ask every live loop, or `machine`'s alone, for its next round now. */
 	wake(machine?: MachineId): void {
 		for (const [id, loop] of this.#loops) {
 			if (machine === undefined || id === machine) loop.wake();

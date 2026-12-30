@@ -1,31 +1,9 @@
-/**
- * Search highlights (`docs/editor.md` "Search"): `editor.highlight_search` draws every
- * match of the last search, `editor.incremental_search` previews the match of the pattern
- * being typed, `CTRL-L` and `:nohlsearch` (`:noh`) switch the drawing off
- * until the next search. Monaco only draws: the ranges go to
- * `WindowView.setHighlights` as the `"search"` and `"incsearch"` kinds.
- *
- * What is here: the ranges (`searchHighlights`, `incsearchPreview`), the
- * drawing (`refreshHighlights`, `showIncsearch`, `endIncsearch`), `CTRL-L`
- * and `:noh`, and the hook that draws `editor.highlight_search` after every input the
- * engine handled (`inputDone`: after `/foo<CR>`, `n`, an edit, a mode
- * change, `:set editor.highlight_search true`), only when what it would draw changed (the buffer's
- * version, the pattern, the case, on or off, the rows on screen).
- *
- * The matches drawn are those on screen and one window's height above and
- * below it (`shownLines`), as VS Code's find draws what the view shows: an
- * edit or a scroll costs the lines on screen, not the buffer. A scroll that
- * leaves those lines draws again (`followScroll`, the page calls it).
- *
- * `:noh` and `CTRL-L` remember the last search they switched off
- * (`switchedOff`); a search that makes a new last search (`/foo<CR>`), and
- * `n` `N`, draw again.
- */
+/** Search highlights (`docs/editor.md` "Search"), `CTRL-L` and `:nohlsearch`. */
 
 import type { CommandContext } from "../context";
 import { firstHolding } from "../../../model/firstHolding";
 import type { SearchKind } from "../cmdline";
-import { allLines, type LineSpan } from "../lineSpans";
+import { allLines, type LineSpan, spanHas } from "../lineSpans";
 import type { Lines, TextBuffer } from "../buffer";
 import type { ExecutorServices } from "../services";
 import type { View, WindowView } from "../view";
@@ -48,11 +26,9 @@ import {
   isSearchable,
   type CasedPattern,
 } from "../search";
+import { isSpanIn } from "../../../model/textParts";
 
-/**
- * What the highlights read and draw on: every command context has it. With
- * `set`, a direct draw tells the hook to draw again next time.
- */
+/** With `set`, a direct draw tells the hook to draw again next time. */
 export interface HighlightHost
   extends Pick<CommandContext, "option" | "get">,
     Partial<Pick<CommandContext, "set">> {
@@ -64,7 +40,7 @@ export interface HighlightHost
     Pick<WindowView, "setHighlights">;
 }
 
-/** What the highlights of `buffer` in `view` read and draw on, outside a command: its engine's own. */
+/** For a draw outside a command: its engine's own. */
 export function highlightHost(
   {
     options,
@@ -85,14 +61,13 @@ export function highlightHost(
   };
 }
 
-/** The last search that `:noh` or `CTRL-L` switched off, by identity. */
+/** By identity, so a new last search is drawn again. */
 export const switchedOff = defineState<LastSearch | undefined>({
   id: "highlight.switchedOff",
   scope: "engine",
   init: () => undefined,
 });
 
-/** The last search while it is on: `:noh` or `CTRL-L` did not switch it off, and its pattern compiles. */
 function searchOn(host: Pick<HighlightHost, "get">): LastSearch | undefined {
   const last = host.get(lastSearch);
   return last === undefined ||
@@ -102,45 +77,44 @@ function searchOn(host: Pick<HighlightHost, "get">): LastSearch | undefined {
     : last;
 }
 
-/** The search `editor.highlight_search` draws, none while the option is off. */
 const searchDrawn = (host: HighlightHost): LastSearch | undefined =>
   host.option(hlsearch) ? searchOn(host) : undefined;
 
-/** Every match of `search` in the buffer, in order, none overlapping and none empty. Its pattern must compile. */
+/**
+ * In order, none overlapping and none empty. The pattern of `search` must
+ * compile.
+ */
 export function allMatches(lines: Lines, search: CasedPattern): Range[] {
   return matchesIn(lines, search, allLines(lines));
 }
 
-/** The model lines on screen in the window. */
+/** The model lines view lines `first` to `last` show. */
+const linesOfRows = (
+  view: HighlightHost["view"],
+  first: number,
+  last: number,
+): LineSpan => ({
+  start: view.viewLineRange(first).startLineNumber,
+  end: view.viewLineRange(last).endLineNumber,
+});
+
 function visibleLines(view: HighlightHost["view"]): LineSpan {
   const { first, last } = view.visibleViewLines();
-  return {
-    start: view.viewLineRange(first).startLineNumber,
-    end: view.viewLineRange(last).endLineNumber,
-  };
+  return linesOfRows(view, first, last);
 }
 
 /**
- * The model lines the highlights cover: those on screen, and one window's
- * height of rows above and below them, so a small scroll draws nothing new.
+ * One window's height more above and below, so a small scroll draws nothing
+ * new.
  */
 export function shownLines(view: HighlightHost["view"]): LineSpan {
   const { first, last } = view.visibleViewLines();
   const rows = Math.max(1, last - first + 1);
   const top = Math.max(1, first - rows);
   const bottom = Math.min(view.viewLineCount(), last + rows);
-  return {
-    start: view.viewLineRange(top).startLineNumber,
-    end: view.viewLineRange(bottom).endLineNumber,
-  };
+  return linesOfRows(view, top, bottom);
 }
 
-/**
- * The ranges `editor.highlight_search` draws: every match of the last search on `lines`
- * (the lines shown, `shownLines`, by default), or none when the option is
- * off, there is no last search, it does not compile, or `:noh` switched it
- * off.
- */
 export function searchHighlights(
   host: HighlightHost,
   lines: LineSpan = shownLines(host.view),
@@ -150,7 +124,10 @@ export function searchHighlights(
   return matchesIn(host.buffer, casedFor(host, last), lines);
 }
 
-/** What the `"search"` highlights were drawn for last (`drawnFor`) and on which lines, or `undefined` when unknown. */
+/**
+ * What the `"search"` highlights were drawn for last, or `undefined` when they
+ * are to be drawn again.
+ */
 const drawn = defineState<
   { readonly key: string; readonly lines: LineSpan } | undefined
 >({
@@ -159,7 +136,6 @@ const drawn = defineState<
   init: () => undefined,
 });
 
-/** What `editor.highlight_search` would draw depends on, as one key (the lines aside). */
 function drawnFor(host: HighlightHost): string {
   const last = searchDrawn(host);
   if (last === undefined) return "off";
@@ -170,30 +146,23 @@ function drawnFor(host: HighlightHost): string {
   ]);
 }
 
-/** Draw `editor.highlight_search` (the hook does after every input; the command line's end calls it too). */
 export function refreshHighlights(host: HighlightHost): void {
   host.view.setHighlights("search", searchHighlights(host));
   host.set?.(drawn, undefined);
 }
 
-/**
- * Draw `editor.highlight_search` when what it shows changed: the key, or the lines on
- * screen are no longer all among the lines drawn.
- */
 function drawIfChanged(host: HighlightHost): void {
   const key = drawnFor(host);
   const was = host.get(drawn);
   if (was?.key === key) {
     if (key === "off") return;
-    const now = visibleLines(host.view);
-    if (now.start >= was.lines.start && now.end <= was.lines.end) return;
+    if (isSpanIn(visibleLines(host.view), was.lines)) return;
   }
   const lines = shownLines(host.view);
   host.view.setHighlights("search", searchHighlights(host, lines));
   host.set?.(drawn, { key, lines });
 }
 
-/** After every input the engine handled: draw `editor.highlight_search` when what it shows changed. */
 export const drawHighlights = defineHook({
   id: "drawHighlights",
   on: "inputDone",
@@ -202,7 +171,6 @@ export const drawHighlights = defineHook({
   },
 });
 
-/** The window scrolled (the wheel, a click): draw `editor.highlight_search` for the lines now on screen, if they were not drawn. */
 export function followScroll(host: HighlightHost): void {
   drawIfChanged(host);
 }
@@ -223,11 +191,9 @@ const searched = (
   );
 
 /**
- * What `editor.incremental_search` shows for the command line `text` typed after `/`
- * (`delimiter` "/") or `?`, with the cursor at `from`: the match the search
- * would go to, and all matches (for `editor.highlight_search`). Nothing for an empty or
- * invalid pattern, or when no match is there (a half-typed pattern is not
- * an error; `<CR>` reports it).
+ * What the command line `text` typed after `/` or `?` shows: the match the
+ * search would go to, and all matches. Nothing when no match is there: a
+ * half-typed pattern is not an error; `<CR>` reports it.
  */
 export function incsearchPreview(
   host: HighlightHost,
@@ -243,16 +209,15 @@ export function incsearchPreview(
   // The others where the view will be: around the match it scrolls to.
   const at = found.match.startLineNumber;
   const shown = shownLines(host.view);
-  const lines =
-    at >= shown.start && at <= shown.end
-      ? shown
-      : {
-          start: Math.max(1, at - (shown.end - shown.start)),
-          end: Math.min(
-            host.buffer.getLineCount(),
-            at + (shown.end - shown.start),
-          ),
-        };
+  const lines = spanHas(shown, at)
+    ? shown
+    : {
+        start: Math.max(1, at - (shown.end - shown.start)),
+        end: Math.min(
+          host.buffer.getLineCount(),
+          at + (shown.end - shown.start),
+        ),
+      };
   return {
     current: found.match,
     all: matchesIn(host.buffer, search, lines),
@@ -264,9 +229,7 @@ const SEARCH_COUNT_LINES = 200_000;
 
 /**
  * What a search line typed so far finds, for its field (`docs/editor.md`
- * "Feedback"): the match it would go to among all of them (`3/17`),
- * `0/0` when there is none, `invalid` for a pattern that does not compile.
- * Nothing for an empty line, or a buffer too long to count.
+ * "Feedback").
  */
 export function typedSearchCount(
   host: Pick<HighlightHost, "buffer" | "option">,
@@ -291,7 +254,6 @@ export function typedSearchCount(
   });
 }
 
-/** The matches the status bar last counted, per buffer: counted again only when the buffer, the pattern or its case changed. */
 const counted = new WeakMap<
   object,
   {
@@ -300,15 +262,7 @@ const counted = new WeakMap<
   }
 >();
 
-/**
- * The status bar's count of the last search (`docs/editor.md` "Search"),
- * while it is on (a last search that `:noh` or `CTRL-L` did not switch
- * off): how many matches the buffer has and which of them the cursor is at
- * (`12/24`): the last that starts at or before `head`, 0 before the first.
- * Nothing with no last search, an invalid pattern, or a buffer too long
- * to count (`SEARCH_COUNT_LINES`). Counted once per buffer version and
- * pattern; the cursor's place among the matches is a binary search.
- */
+/** The status bar's count of the last search (`docs/editor.md` "Search"). */
 export function activeSearchCount(
   host: Pick<HighlightHost, "buffer" | "option" | "get">,
   head: Pos,
@@ -336,11 +290,8 @@ export function activeSearchCount(
 }
 
 /**
- * The command line's text changed: preview it. The match to go to is the
- * `"incsearch"` highlight; with `editor.highlight_search` on, the other matches of the
- * typed pattern are the `"search"` ones. Does nothing without `editor.incremental_search`.
- * Returns the start of the match, to scroll to (`WindowView.reveal`), or
- * `undefined`.
+ * Preview the command line's text as it is typed. Returns the start of the
+ * match, to scroll to (`WindowView.reveal`).
  */
 export function showIncsearch(
   host: HighlightHost,
@@ -358,13 +309,11 @@ export function showIncsearch(
   return preview ? rangeStart(preview.current) : undefined;
 }
 
-/** The command line ended (`<CR>` or `<Esc>`): drop the preview and draw `editor.highlight_search` for the last search. */
 export function endIncsearch(host: HighlightHost): void {
   host.view.setHighlights("incsearch", []);
   refreshHighlights(host);
 }
 
-/** The search highlights off until the next search. */
 function switchOff(ctx: ChangeContext): void {
   ctx.set(switchedOff, ctx.get(lastSearch));
   refreshHighlights(ctx);
@@ -372,7 +321,7 @@ function switchOff(ctx: ChangeContext): void {
 
 const CLEARS_HIGHLIGHTS = "検索の強調表示を消す";
 
-/** `CTRL-L`: clear the search highlights until the next search (as Neovim's default mapping). */
+/** `CTRL-L`, as Neovim's default mapping. */
 export const clearHighlights = defineAction({
   id: "clearHighlights",
   title: CLEARS_HIGHLIGHTS,
@@ -381,7 +330,6 @@ export const clearHighlights = defineAction({
   run: switchOff,
 });
 
-/** `:nohlsearch`. */
 export const noHighlight = defineEx({
   name: "nohlsearch",
   title: CLEARS_HIGHLIGHTS,

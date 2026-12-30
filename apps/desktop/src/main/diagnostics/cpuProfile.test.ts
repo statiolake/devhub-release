@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
 	captureCpuProfile,
@@ -22,6 +22,8 @@ describe("main's CPU profile on request", () => {
 		expect(spin).toBeGreaterThan(0);
 		expect(result.path.startsWith(dir)).toBe(true);
 		expect(result.path.endsWith(".cpuprofile")).toBe(true);
+		// A folder others read (`/tmp`) can be asked for.
+		expect(statSync(result.path).mode & 0o777).toBe(0o600);
 		const profile = JSON.parse(readFileSync(result.path, "utf8")) as {
 			nodes: unknown[];
 		};

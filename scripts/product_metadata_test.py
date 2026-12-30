@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""The product facts the app reads, and what a packaged build adds to them."""
 
 from __future__ import annotations
 
@@ -23,7 +22,6 @@ class Product(unittest.TestCase):
 		self.assertEqual(PRODUCT["darwinBundleIdentifier"], "net.statiolake.devhub")
 
 	def test_states_no_build_of_its_own(self) -> None:
-		# Only a packaged app says which commit it is; a source run says it has none.
 		self.assertNotIn("commit", PRODUCT)
 		self.assertNotIn("version", PRODUCT)
 

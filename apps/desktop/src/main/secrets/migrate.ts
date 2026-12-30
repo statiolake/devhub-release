@@ -1,29 +1,9 @@
 /**
- * `devhub --tell secrets migrate` and the command line's `migrate_secrets`
- * (`docs/secrets.md`, "Moving to references"): moves what was written
- * before secret references to them. What is left is said in the person's
- * terms, naming the window's commands, for both.
+ * Moves what was written before secret references to them (`docs/secrets.md`,
+ * "Moving to references"). No value is printed.
  *
- * - **The store.** Each item of the store before references (a Keychain
- *   item `devhub.<name>`, a file `<state>/secrets/<name>`) is written anew
- *   as `devhub://local/<name>`, then the old one is deleted. An item whose
- *   new place already holds the same value is only deleted; one whose new
- *   place holds another value is left where it is, and said. At no moment
- *   is a value in neither place (`STAND_IN`), and a run that was cut off is
- *   gone on with by the next.
- * - **The settings file**, rewritten in place through the settings writer
- *   (`updateTomlDocument`), so comments and order stay:
- *   `[claude] api_key_secret = "n"` and `api_keys = ["l"]` become
- *   `api_keys = ["devhub://local/n", "devhub://local/anthropic-api-key.l"]`;
- *   `api_key_env` goes (the key is the person's to store: said);
- *   a profile's (and `[orchestrator]`'s) `secrets = { V = "n" }` becomes
- *   `secret_env = { V = "devhub://local/n" }`; and a name `n` of the store anywhere else
- *   a reference is taken (an extension's slot, `for_agents`) becomes
- *   `devhub://local/n`.
- *
- * It reads the file as TOML text, not as settings DevHub accepts: the
- * settings it moves are refused, so it must run while they are. Run again,
- * it finds nothing to move and changes nothing. No value is printed.
+ * The settings file is read as TOML text, not as settings DevHub accepts: the
+ * settings it moves are refused, so it must run while they are.
  */
 
 import { listIn } from "../../model/record.js";
@@ -42,29 +22,24 @@ import {
 	NOT_SHOWN,
 	DEVHUB_FORM,
 } from "../../model/secretRef.js";
-import type { StoreToMove } from "./secretStore.js";
+import { type StoreToMove, LEGACY_PREFIX } from "./secretStore.js";
 import { Refusal } from "../../model/refusal.js";
 import { spelled, holderIn } from "../../model/tomlPath.js";
 import { isTable } from "../../model/tomlValue.js";
 import { failureReason } from "../failureReason.js";
-import { LEGACY_PREFIX } from "./secretStore.js";
 
-/** The settings file, as text: undefined, there is none. */
+/** Undefined: there is no settings file. */
 export interface SettingsText {
 	read(): Promise<string | undefined>;
 	write(text: string): Promise<void>;
 }
 
 export interface MigrationReport {
-	/** Items moved: `devhub.<name> → devhub://local/<name>`. */
 	readonly moved: readonly string[];
-	/** Settings rewritten, each as `path: before → after` (never a value). */
 	readonly rewritten: readonly string[];
-	/** What was not moved, each saying why and what to do. */
 	readonly left: readonly string[];
 }
 
-/** Every table's `secrets` of names, which its `secret_env` took the place of. */
 const OLD_SECRETS = refusedKeysOf(SETTINGS_FILE).filter(
 	([, one]) => one === SECRETS_MOVED,
 );
@@ -84,7 +59,7 @@ function local(name: string): string {
 }
 
 function isReference(text: string): boolean {
-	return !("problem" in parseSecretRef(text));
+	return parseSecretRef(text).kind === "ok";
 }
 
 type MigratedStore = Pick<
@@ -92,7 +67,6 @@ type MigratedStore = Pick<
 	"label" | "set" | "get" | "delete" | "list" | "legacy"
 >;
 
-/** Move the store's old items, then the settings' old keys. */
 export async function migrateSecrets(
 	store: MigratedStore,
 	settings: SettingsText,
@@ -193,11 +167,10 @@ async function namesOf(store: MigratedStore): Promise<ReadonlySet<string>> {
 	]);
 }
 
-/** What was rewritten of the settings and what was not, as it goes. */
-interface SettingsMoved {
-	readonly rewritten: string[];
-	readonly left: string[];
-}
+type SettingsMoved = Record<
+	keyof Pick<MigrationReport, "rewritten" | "left">,
+	string[]
+>;
 
 async function moveSettings(
 	settings: SettingsText,
@@ -233,9 +206,8 @@ async function moveSettings(
 }
 
 /**
- * Each place a reference is taken that has a name of the store (`named`) in
- * its place, as the reference it moved to. Anything else there may be a key
- * in plain text: it is left, and said without what it is.
+ * Each name of the store (`named`) where a reference is taken. Anything else
+ * there may be a key in plain text: it is left, and said without what it is.
  */
 function moveNames(
 	document: Record<string, unknown>,
@@ -267,16 +239,14 @@ function moveClaude(
 	if (!isTable(claude)) return;
 	const secret = claude.api_key_secret;
 	const keys = listIn(claude.api_keys);
-	const labels = keys.filter(
-		(key): key is string => typeof key === "string" && !isReference(key),
-	);
+	const isLabel = (key: unknown): key is string =>
+		typeof key === "string" && !isReference(key);
+	const labels = keys.filter(isLabel);
 	if (typeof secret === "string" || labels.length > 0) {
 		const next = [
 			...(typeof secret === "string" ? [local(secret)] : []),
 			...keys.map((key) =>
-				typeof key === "string" && !isReference(key)
-					? local(`${POOL_PREFIX}${key}`)
-					: key,
+				isLabel(key) ? local(`${POOL_PREFIX}${key}`) : key,
 			),
 		].filter((key, index, all) => all.indexOf(key) === index);
 		if (typeof secret === "string") {
@@ -300,11 +270,6 @@ function moveClaude(
 	}
 }
 
-/**
- * A table's old `secrets = { V = "n" }`, into its `secret_env` as references.
- * One that is no name, or whose variable `secret_env` gives another
- * reference already, stays where it is, and is said.
- */
 function moveSecretEnv(
 	table: Record<string, unknown>,
 	path: string,
@@ -348,7 +313,6 @@ function moveSecretEnv(
 	if (Object.keys(secretEnv).length > 0) table.secret_env = secretEnv;
 }
 
-/** The report in words, for the CLI and the command's notice: what moved, what was rewritten, what is left. */
 export function migrationWords(report: MigrationReport): string {
 	const lines: string[] = [];
 	if (report.moved.length > 0)

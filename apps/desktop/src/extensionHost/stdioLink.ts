@@ -1,17 +1,7 @@
 /**
- * The host's side of a link (`StreamRequest.link`, `main/terminal/streamLink.ts`
- * is the other): its numbered ports, framed on its own stdin and stdout by
- * `ipc/frames.ts`.
- *
- * - A message posted on a port here is a frame on stdout; a frame on stdin
- *   is a message on the port it names.
- * - A port closed here sends its `end`; an `end` from DevHub closes the port
- *   here. A frame for a port already closed here crossed its `end`, and is
- *   dropped.
- * - EOF on stdin is DevHub letting go: every port still open closes, and the
- *   host ends (`entry.ts`).
- * - A frame that breaks the rules, or names a port this link does not have,
- *   is a fault: the link is over and says why.
+ * The host's side of a link (`main/terminal/streamLink.ts` is the other): its
+ * numbered ports, framed on its own stdin and stdout (`docs/extensions.md`,
+ * "Hosts and the one RPC").
  *
  * Pure: the bytes come and go through the two functions it is given, so the
  * tests drive it without a process.
@@ -34,8 +24,7 @@ export class StdioLink {
   #over = false;
 
   /**
-   * `write` puts bytes on stdout. `fault` is told once, when the link
-   * breaks; every port is closed by then.
+   * `fault` is told once, when the link breaks; every port is closed by then.
    */
   constructor(
     ports: readonly number[],
@@ -49,7 +38,6 @@ export class StdioLink {
     }
   }
 
-  /** Port `port` as a channel. */
   channel(port: number): RpcChannel {
     const end = this.#ends.get(port);
     if (end === undefined) {
@@ -71,7 +59,6 @@ export class StdioLink {
     };
   }
 
-  /** Bytes from stdin. */
   received(chunk: Uint8Array): void {
     if (this.#over) return;
     let frames;
@@ -96,10 +83,7 @@ export class StdioLink {
     }
   }
 
-  /**
-   * Stdin is over: DevHub let go. A frame cut off by it is said; every
-   * port closes either way.
-   */
+  /** Stdin is over: DevHub let go. A frame cut off by it is said. */
   ended(): void {
     if (this.#over) return;
     const pending = this.#reader.pendingBytes;

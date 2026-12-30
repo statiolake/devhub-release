@@ -1,19 +1,22 @@
-import { anAgentId, aWorkspaceId } from "./ids.testKit.js";
+import { aNumberedAgentId, aWorkspaceId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { machineOfHost, THIS_MACHINE } from "./machineId.js";
 import { originValue, parsePaneOrigin } from "./paneOrigin.js";
+
+const WORKSPACE = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400b0");
+const AGENT = aNumberedAgentId(1);
 
 describe("a pane's origin", () => {
   it("is read as it was written, an Agent's and a terminal's", () => {
     for (const origin of [
       {
         machine: THIS_MACHINE,
-        workspaceId: aWorkspaceId("w1"),
-        agentId: anAgentId("a1"),
+        workspaceId: WORKSPACE,
+        agentId: AGENT,
       },
       {
         machine: machineOfHost("box"),
-        workspaceId: aWorkspaceId("w1"),
+        workspaceId: WORKSPACE,
         agentId: undefined,
       },
     ])
@@ -21,10 +24,10 @@ describe("a pane's origin", () => {
     expect(
       originValue({
         machine: THIS_MACHINE,
-        workspaceId: aWorkspaceId("w1"),
+        workspaceId: WORKSPACE,
         agentId: undefined,
       }),
-    ).toBe("local\tw1\tnone");
+    ).toBe(`local\t${WORKSPACE}\tnone`);
   });
 
   it("says nothing when it is not the three fields DevHub writes", () => {
@@ -32,13 +35,13 @@ describe("a pane's origin", () => {
       undefined,
       "",
       "garbage",
-      "local\tw1",
-      "no machine\tw1\ta1",
-      "ssh:\tw1\ta1",
-      "local\t\ta1",
-      "\tw1\ta1",
-      "local\tw1\t",
-      "local\tw1\ta1\tmore",
+      `local\t${WORKSPACE}`,
+      `no machine\t${WORKSPACE}\t${AGENT}`,
+      `ssh:\t${WORKSPACE}\t${AGENT}`,
+      `local\t\t${AGENT}`,
+      `\t${WORKSPACE}\t${AGENT}`,
+      `local\t${WORKSPACE}\t`,
+      `local\t${WORKSPACE}\t${AGENT}\tmore`,
     ])
       expect(parsePaneOrigin(value), String(value)).toBeUndefined();
   });

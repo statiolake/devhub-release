@@ -18,12 +18,10 @@ export const WIDE_PUNCTUATION =
 const LETTER = new RegExp(`[${LETTERS}]`, "u");
 const WRITTEN = new RegExp(`[${JAPANESE}]`, "u");
 
-/** Whether `text` has a Japanese letter in it. */
 export function hasJapanese(text: string): boolean {
   return LETTER.test(text);
 }
 
-/** Whether `character` is written as Japanese is: a letter, or a mark among them. */
 export function isJapanese(character: string): boolean {
   return WRITTEN.test(character);
 }

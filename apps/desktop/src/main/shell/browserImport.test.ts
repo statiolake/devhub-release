@@ -114,7 +114,6 @@ describe("the sites to import, asked of the person", () => {
 		const { importId } = sheets[0]!.request;
 		for (const answer of [
 			{ cookies: ["example.net"], passwords: [], replace: [] },
-			// Offered for its cookies, and for the one password to replace.
 			{ cookies: [], passwords: ["example.org"], replace: [] },
 			{ cookies: [], passwords: [], replace: ["devhub://web/b"] },
 		])

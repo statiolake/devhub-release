@@ -1,19 +1,13 @@
-/**
- * What the model asks to be done to an Agent (`agentEffects.ts`): each is
- * answered to the model whatever became of it, and what did not happen is said
- * where its subject is.
- */
-
+import {
+	anAgentId,
+	anOperationId,
+	aWorkspaceId,
+} from "../../model/ids.testKit.js";
 import { hushed } from "../../model/console.testKit.js";
 import { claude } from "../../model/agents.testKit.js";
 import { machineOfHost } from "../../model/machineId.js";
 import { describe, expect, it, vi } from "vitest";
-import { agentId, workspaceId } from "../../model/ids.js";
-import {
-	operationId,
-	operationToken,
-	type ProviderEvent,
-} from "../../model/intents.js";
+import { operationToken, type ProviderEvent } from "../../model/intents.js";
 import { AgentEffects, type AgentEffectsPorts } from "./agentEffects.js";
 import { servicesWith } from "./lateServices.testKit.js";
 import type { BoardNotice } from "./noticeBoard.js";
@@ -25,15 +19,19 @@ import {
 import { HostLinkFailure } from "../agent/conversation/hostFailure.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
-const WS = workspaceId("550e8400-e29b-41d4-a716-4466554400c0");
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
-const GONE = agentId("550e8400-e29b-41d4-a716-4466554400a1");
+vi.mock("../runtime/registry.js", async (original) => ({
+	...(await original<typeof import("../runtime/registry.js")>()),
+	runtimeById: () => ({ names: { host: "example.com" } }),
+}));
+
+const WS = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400c0");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
+const GONE = anAgentId("550e8400-e29b-41d4-a716-4466554400a1");
 const HOST = machineOfHost("example.com");
 const TOKEN = operationToken(
-	operationId("550e8400-e29b-41d4-a716-000000000001"),
+	anOperationId("550e8400-e29b-41d4-a716-000000000001"),
 	1,
 );
-/** One Agent that has started, over an adapter that is `adapter`. */
 function world(
 	adapter?: object,
 	{
@@ -58,12 +56,13 @@ function world(
 				agent: (id: string) => (id === GONE ? undefined : {}),
 				workspace: () => workspace,
 				agentLabelIfOpen: () => "Claude 2",
+				workspaceForAgent: () => ({ machine: HOST }),
 			},
 			launchAnswered: () => undefined,
 		}),
 		operations: {
 			accept: (event) => {
-				did.push(event.type);
+				did.push(event.kind);
 				accepted.push(event);
 			},
 			settle: () => undefined,
@@ -71,6 +70,7 @@ function world(
 		} as AgentEffectsPorts["operations"],
 		services: servicesWith({
 			agents: { adapter, restart },
+			sweeper: { leftOn: (machine: string) => did.push(`sweep ${machine}`) },
 			billing: {
 				claudeAccounts: { forget: () => did.push("account forgotten") },
 			},
@@ -132,7 +132,7 @@ describe("a launch", () => {
 		});
 		expect(accepted).toEqual([
 			expect.objectContaining({
-				type: "agent_launch_completed",
+				kind: "agent_launch_completed",
 				result: expect.objectContaining({
 					kind: "failed",
 					code: "workspace_unavailable",
@@ -166,8 +166,32 @@ describe("a close", () => {
 	it("the person asked for remembers the Agent before it is answered: the answer's save writes both", async () => {
 		const close = () => Promise.resolve({ kind: "closed" });
 		const { effects, did } = world({ close });
-		await effects.close({ kind: "close_agent", token: TOKEN, agentId: AGENT });
+		await effects.close({
+			kind: "close_agent",
+			token: TOKEN,
+			agentId: AGENT,
+			force: false,
+		});
 		expect(did).toEqual(["remembered", "agent_close_completed"]);
+	});
+
+	it("by force ends as closed when it failed, and what is left is swept once the model let go", async () => {
+		const { effects, did, accepted, said } = world({
+			close: () => Promise.resolve({ kind: "failed", code: "stop_failed" }),
+		});
+		await effects.close({
+			kind: "close_agent",
+			token: TOKEN,
+			agentId: AGENT,
+			force: true,
+		});
+		expect(accepted).toMatchObject([{ result: { kind: "closed" } }]);
+		expect(did).toEqual([
+			"remembered",
+			"agent_close_completed",
+			`sweep ${HOST}`,
+		]);
+		expect(said).toHaveLength(1);
 	});
 
 	it("that failed, and one the model no longer has, are not remembered", async () => {
@@ -176,6 +200,7 @@ describe("a close", () => {
 		});
 		await failed.effects.close({
 			kind: "close_agent",
+			force: false,
 			token: TOKEN,
 			agentId: AGENT,
 		});
@@ -183,6 +208,7 @@ describe("a close", () => {
 		const ended = world({ close: () => Promise.resolve({ kind: "closed" }) });
 		await ended.effects.close({
 			kind: "close_agent",
+			force: false,
 			token: TOKEN,
 			agentId: GONE,
 		});
@@ -255,7 +281,7 @@ describe("a machine's round", () => {
 		});
 		expect(answered).toHaveBeenCalledExactlyOnceWith(HOST);
 		expect(accepted).toEqual([
-			{ type: "agents_reconciled", token: TOKEN, reconciliation },
+			{ kind: "agents_reconciled", token: TOKEN, reconciliation },
 		]);
 	});
 

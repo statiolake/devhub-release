@@ -1,16 +1,20 @@
-import { rulesOf, selectorsOf, type SheetRule } from "../../../test/sheet";
+import {
+  rulesOf,
+  selectorsOf,
+  type SheetRule,
+  uncommented,
+} from "../../../test/sheet";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 /*
- * What shows only under the pointer (`opacity: 0`, and 1 on a hover) is still
- * pressed where it cannot be seen. A finger has no hover, so each such control
- * says what it is on a touch screen (`pointer: coarse`): drawn, or not there.
+ * A finger has no hover, so each control that shows only under the pointer
+ * (`opacity: 0`, and 1 on a hover) says what it is on a touch screen (`pointer:
+ * coarse`): drawn, or not there.
  */
 const shell = fileURLToPath(new URL("..", import.meta.url));
 
-/** The class a selector ends in; none for a drawn part (`::after`). */
 function subjectOf(selector: string): string | undefined {
   return /\.([\w-]+)(?:\[[^\]]*\]|:[\w-]+)*$/u.exec(selector.trim())?.[1];
 }
@@ -18,12 +22,12 @@ function subjectOf(selector: string): string | undefined {
 const COARSE = /@media \(pointer: coarse\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}/gu;
 
 describe("what a hover brings up", () => {
-  const css = readdirSync(shell, { recursive: true, encoding: "utf8" })
-    .filter((path) => path.endsWith(".css"))
-    .map((path) => readFileSync(`${shell}/${path}`, "utf8"))
-    .join("\n")
-    .replace(/\/\*[\s\S]*?\*\//gu, "")
-    .replace(/@keyframes[^{]+\{(?:[^{}]*\{[^{}]*\})*\s*\}/gu, "");
+  const css = uncommented(
+    readdirSync(shell, { recursive: true, encoding: "utf8" })
+      .filter((path) => path.endsWith(".css"))
+      .map((path) => readFileSync(`${shell}/${path}`, "utf8"))
+      .join("\n"),
+  ).replace(/@keyframes[^{]+\{(?:[^{}]*\{[^{}]*\})*\s*\}/gu, "");
   const coarse = [...css.matchAll(COARSE)].flatMap(([, inner = ""]) =>
     rulesOf(inner),
   );

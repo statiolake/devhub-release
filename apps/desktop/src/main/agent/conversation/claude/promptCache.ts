@@ -14,8 +14,8 @@
  *   wrote cache tokens, and is cold when the last response reported none;
  * - the TTL is the one the last write was made with (`ephemeral_1h` or
  *   `ephemeral_5m`), and 5 minutes — the API's default — until one says;
- * - a miss is a request that re-processed more than 5% and at least 2,000
- *   tokens of what it could have read from a still-warm cache, unless a
+ * - a miss is a request that re-processed more than `MISS_MIN_FRACTION` and at least
+ *   `MISS_MIN_TOKENS` of what it could have read from a still-warm cache, unless a
  *   compaction since explains it;
  * - the hit ratio is cache reads over reads, writes and fresh input.
  */

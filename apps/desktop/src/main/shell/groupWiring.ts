@@ -1,8 +1,4 @@
-/**
- * Where the Workspaces' group chats (`group/groupService.ts`) are put
- * together: kept beside `state.json`, fed the Agents as they stand, their
- * words sent through each Agent's own queue.
- */
+/** Where the Workspaces' group chats (`group/groupService.ts`) are put together. */
 
 import { transcriptOf } from "./agentConversations.js";
 import { openWorkspaceIds } from "./openIds.js";
@@ -20,7 +16,6 @@ import type { LateServices } from "./lateServices.js";
 import type { Notices } from "./notices.js";
 
 export interface GroupParts {
-	/** Where DevHub's state is: `state.json`'s folder. */
 	readonly stateFolder: string;
 	readonly config: () => Pick<Config, "agents">;
 	readonly model: () => AppModel;
@@ -67,7 +62,6 @@ export function wireGroups(parts: GroupParts): GroupService {
 				console.error(
 					`[devhub] group chat: ${drawnLine(said)}${said.technical === undefined ? "" : ` (${said.technical})`}`,
 				);
-				// An event: each failure is its own, and the log keeps it.
 				notices.report(said);
 			},
 			changed: (workspaceId) => {

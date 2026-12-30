@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * A panel stands over the window and asks nothing: it takes the keys as it
- * opens, Escape and a press outside close it, and nothing under it dims.
- */
-
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";

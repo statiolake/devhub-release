@@ -1,11 +1,8 @@
-/** A whole one of what `model/trust.ts` declares, for the tests that make them. */
-
+import { refused } from "./result.js";
 import { THIS_MACHINE, type MachineId } from "./machineId.js";
-import type { TrustUnit } from "./trust.js";
+import type { TrustUnit, UntrustedFolder } from "./trust.js";
 import { aWorkspaceId } from "./ids.testKit.js";
-import type { UntrustedFolder } from "./trust.js";
 
-/** A whole `UntrustedFolder`: a test names what its case is about. */
 export const anUntrustedFolder = (
   over: Partial<UntrustedFolder> = {},
 ): UntrustedFolder => ({
@@ -15,7 +12,7 @@ export const anUntrustedFolder = (
   files: [".vscode/settings.json"],
   servers: [],
   extensions: [],
-  trust: { unknown: "git が見つかりません" },
+  trust: refused("git が見つかりません"),
   ...over,
 });
 

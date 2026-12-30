@@ -1,7 +1,4 @@
-/**
- * Where the Smart Buttons' box can stand: the pane, the composer it is
- * anchored to and its own size, as they are laid out now.
- */
+/** Where the Smart Buttons' box can stand, as things are laid out now. */
 
 import type { SmartButtonsMeasured } from "../../model/smartButtons";
 import { sameJson } from "../../model/jsonValue";
@@ -14,12 +11,10 @@ import { useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
 
 /**
- * What the box is anchored to: the composer's box. There are moments with an
- * Agent on screen and no composer under it — the Agent not (or no longer)
- * running, so the pool has no pane for it; a pane still mounting; the side
- * questions filling the page — and then
- * there is nothing to stand on: `undefined`, and the box waits, unseen, until
- * the composer appears.
+ * The composer's box. An Agent on screen may have no composer under it: not (or
+ * no longer) running, so the pool has no pane for it; its pane still mounting;
+ * the side questions filling the page. Then the box waits, unseen, until the
+ * composer appears.
  */
 function anchorOf(
   pane: HTMLElement,
@@ -32,9 +27,8 @@ function anchorOf(
 }
 
 /**
- * The anchor's place: the composer's box, with the panels standing on it (its
- * goal, its loop) as part of it, so the row is on top of them and never over
- * their words.
+ * The composer's box with the panels standing on it (its goal, its loop) as
+ * part of it, so the row is on top of them and never over their words.
  */
 function anchorBox(anchor: HTMLElement): Edges {
   const { left, top, right, bottom } = ownBox(anchor);
@@ -50,9 +44,9 @@ function anchorBox(anchor: HTMLElement): Edges {
 }
 
 /**
- * The room the conversation keeps for the box over the composer (`dock.css`):
- * `room` pixels, so that a row that wraps lies on no words either. Until the
- * box is measured (`undefined`) the stylesheet's one row stands.
+ * The room the conversation keeps for the box over the composer (`dock.css`),
+ * so that a row that wraps lies on no words either. Until the box is measured
+ * (`undefined`) the stylesheet's one row stands.
  */
 export function useRoom(
   own: React.RefObject<HTMLDivElement | null>,
@@ -69,14 +63,9 @@ export function useRoom(
 }
 
 /**
- * The pane's place and size, the anchor's, and the box's, kept current.
- *
- * Measured, because the anchor's place is the layout's — a composer that
- * grows with what is typed in it — and a CSS
- * rule cannot say "on top of that element" from outside the surface it is in.
- * Its place, not only its size: what is drawn below or beside it (its
- * background tasks opened) moves it without resizing it, so every box whose size can move it is
- * watched (`movers`).
+ * Measured, because the anchor's place is the layout's (a composer grows with
+ * what is typed in it) and a CSS rule cannot say "on top of that element" from
+ * outside the surface it is in.
  */
 export function useMetrics(
   own: React.RefObject<HTMLDivElement | null>,
@@ -95,7 +84,6 @@ export function useMetrics(
     }
     const anchor = anchorOf(pane, agent);
     if (anchor === undefined) {
-      // Nothing to stand on yet: wait, hidden, for the composer to mount.
       setMetrics("waiting");
       const watcher = new MutationObserver(() => {
         if (anchorOf(pane, agent) !== undefined) setArrived((n) => n + 1);
@@ -104,8 +92,8 @@ export function useMetrics(
       return () => watcher.disconnect();
     }
     const measure = () => {
-      // Set aside with its composer (the side questions have the page): it has
-      // no box to stand on, until it is resized into one.
+      // Set aside with its composer (the side questions have the page): no box
+      // to stand on until it is resized into one.
       if (hasNoArea(anchor.getBoundingClientRect()))
         return setMetrics("waiting");
       const at = anchorBox(anchor);
@@ -126,10 +114,9 @@ export function useMetrics(
       );
     };
     measure();
-    // A resize is answered in the frame it is laid out in: set as an
-    // ordinary update, the box was placed a frame after the composer moved,
-    // and while a window was dragged wider it trailed the composer's edge by
-    // up to 8px, frame after frame (docs/motion.md).
+    // In the frame it is laid out in (`docs/motion.md`): set as an ordinary
+    // update, the box trailed the composer's edge by up to 8px, frame after
+    // frame, while a window was dragged wider.
     return onResize([pane, box, ...movers(anchor, pane)], () =>
       flushSync(measure),
     );
@@ -141,11 +128,10 @@ export function useMetrics(
 }
 
 /**
- * What can move the anchor within the pane when its size changes: the anchor,
- * every box it is in up to the pane, and each of those boxes' neighbours.
- * Anything drawn around the anchor, whatever it is, is inside one of them,
- * so it grows or shrinks one of them as it comes, goes or changes — the
- * pane's layout is the one rule, and nothing here names what it holds.
+ * What can move the anchor within the pane when its size changes, resized
+ * itself or not: the anchor, every box it is in up to the pane, and each of
+ * those boxes' neighbours. Anything drawn around the anchor is inside one of
+ * them, so nothing here names what the pane holds.
  */
 function movers(anchor: HTMLElement, pane: HTMLElement): HTMLElement[] {
   const found: HTMLElement[] = [];

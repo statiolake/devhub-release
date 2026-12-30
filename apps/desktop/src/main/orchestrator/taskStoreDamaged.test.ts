@@ -1,18 +1,16 @@
 /**
- * An old tasks file whose numbers are no numbers of anything: the start goes
- * on with every other record of the file, says which it left out, and keeps
- * the file as it was.
+ * An old tasks file whose numbers are no numbers of anything: every other
+ * record is kept, what is left out is said, and the file stays as it was.
  */
 
-import { edgeJson } from "../../model/plan.js";
+import { aTaskNumber } from "../../model/ids.testKit.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { taskId } from "../../model/orchestrationIds.js";
 import { releaseFolders } from "./personPictures.js";
 import { TaskStore } from "./taskStore.js";
 import { TASKS_FILE } from "../../model/tasksFile.js";
-import { folder } from "./taskStore.testKit.js";
+import { folder, idsIn, nodeIn } from "./taskStore.testKit.js";
 
 const BAD = [0, -1, 1.5];
 
@@ -78,7 +76,7 @@ describe("a damaged file of an old version", () => {
 		(_what, file, kept, left) => {
 			const dir = folder({ [TASKS_FILE]: file });
 			const { store, refused, migrated } = TaskStore.load(dir);
-			expect(store.tasks().map((one) => one.id)).toEqual(kept);
+			expect(store.tasks().map((one) => one.number)).toEqual(kept);
 			// What it held is not all known: nothing is judged over by it.
 			expect(store.lost).toBe(true);
 			const copy = join(dir, `${TASKS_FILE}.v${String(file.version)}.migrated`);
@@ -181,22 +179,24 @@ describe("a damaged file of an old version", () => {
 			};
 			const dir = folder({ [TASKS_FILE]: file });
 			const { store, refused, migrated } = TaskStore.load(dir);
-			expect(store.tasks().map((one) => [one.id, one.title])).toEqual([
+			expect(store.tasks().map((one) => [one.number, one.title])).toEqual([
 				[1, "task 1"],
 				[2, "task 2"],
 				[4, "task 4"],
 			]);
 			expect(
-				store.requireTask(taskId(4)).escalationAnswers?.map((one) => one.title),
+				store
+					.taskCalled(aTaskNumber(4))
+					.escalationAnswers?.map((one) => one.title),
 			).toEqual(["kept"]);
 			expect(store.escalations().map((one) => one.title)).toEqual(["kept"]);
 			expect(store.troubles().map((one) => one.title)).toEqual(
 				version === 8 ? [] : ["kept"],
 			);
-			expect(store.gates().map((one) => one.id)).toEqual([1]);
-			expect(store.file.edges.map(edgeJson)).toEqual([
-				{ from: "g1", to: "t1" },
-				{ from: "t1", to: "t4" },
+			expect(store.gates().map((one) => one.number)).toEqual([1]);
+			expect(store.file.edges).toEqual([
+				{ from: nodeIn(store)("g1"), to: nodeIn(store)("t1") },
+				{ from: nodeIn(store)("t1"), to: nodeIn(store)("t4") },
 			]);
 			for (const left of [
 				"タスク「zero」（番号 0）",
@@ -248,7 +248,7 @@ describe("a damaged file of an old version", () => {
 			});
 			const { store, refused } = TaskStore.load(dir);
 			expect(refused).toBeUndefined();
-			expect(store.tasks().map((one) => one.id)).toEqual([3, 4]);
+			expect(store.tasks().map((one) => one.number)).toEqual([3, 4]);
 		},
 	);
 
@@ -259,7 +259,7 @@ describe("a damaged file of an old version", () => {
 				"escalations.json": { next: bad, escalations: [asked(bad), asked(2)] },
 			});
 			const { store, refused, migrated } = TaskStore.load(dir);
-			expect(store.tasks().map((one) => one.id)).toEqual([2]);
+			expect(store.tasks().map((one) => one.number)).toEqual([2]);
 			expect(refused?.detail).toContain(
 				`「question ${String(bad)}」（番号 ${String(bad)}）`,
 			);
@@ -301,7 +301,7 @@ describe("a damaged file of an old version", () => {
 });
 
 describe("what is on disk of a record that did not read", () => {
-	/** The user data with `file` as its tasks file and a picture in each of `folders`. */
+	/** `file` as the tasks file, a picture in each of `folders`. */
 	const withFolders = (file: unknown, folders: readonly string[]) => {
 		const dir = folder({ [TASKS_FILE]: file });
 		for (const one of folders) {
@@ -310,7 +310,7 @@ describe("what is on disk of a record that did not read", () => {
 		}
 		return dir;
 	};
-	/** One start: the store read, `act` done, and the first pass's release. */
+	/** The store read, `act` done, and the first pass's release. */
 	const start = (dir: string, act: (store: TaskStore) => void = () => {}) => {
 		const { store } = TaskStore.load(dir);
 		act(store);
@@ -346,11 +346,11 @@ describe("what is on disk of a record that did not read", () => {
 		expect(
 			start(dir)
 				.escalations()
-				.map((one) => one.id),
+				.map((one) => one.number),
 		).toEqual([4]);
 		expect(there("escalations/3")).toBe(true);
 		start(dir, (store) => {
-			store.close(taskId(2), { what: "完了" }, 10);
+			store.close(idsIn(store).task(2), { what: "完了" }, 10);
 		});
 		start(dir);
 		expect(there("escalations/3")).toBe(true);
@@ -380,9 +380,9 @@ describe("what is on disk of a record that did not read", () => {
 		const dir = withFolders("{ not json", ["escalations/3", "tasks/2"]);
 		start(dir, (store) => {
 			const made = store.createTask({ title: "new" }, 10);
-			expect(made.id).toBe(3);
+			expect(made.number).toBe(3);
 			store.close(made.id, { what: "完了" }, 11);
-			expect(store.nextEscalationId).toBe(4);
+			expect(store.nextNumbers.escalation).toBe(4);
 		});
 		const again = start(dir);
 		expect(again.lost).toBe(true);

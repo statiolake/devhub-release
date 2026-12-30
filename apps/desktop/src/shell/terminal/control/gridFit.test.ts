@@ -18,7 +18,7 @@ describe("the size a control client is told", () => {
   it("sends a shrink seen during an attach once the client is there", () => {
     const { state, sent, fit } = world();
     expect(fit.attaching().rows).toBe(40);
-    // The window strip appears before the attach is answered.
+    // The host shrinks before the attach is answered.
     state.rows = 38;
     fit.fit();
     expect(sent).toEqual([]);

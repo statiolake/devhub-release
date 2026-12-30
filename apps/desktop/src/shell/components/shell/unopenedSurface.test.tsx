@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 
-/** What a Workspace that is not open shows the person looking at it. */
-
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

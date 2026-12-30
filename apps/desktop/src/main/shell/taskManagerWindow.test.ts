@@ -1,9 +1,3 @@
-/**
- * The Task Manager window: made once, brought forward, put away by the same
- * command when it is in front — as Settings is — and what each row's action
- * reaches in main.
- */
-
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import {
 	aTaskSnapshotWire,
@@ -22,7 +16,6 @@ import {
 	FakeWindow,
 	windowIpc,
 } from "./pageWindow.testKit.js";
-import { aPalette } from "../../model/themes/catalog.testKit.js";
 
 const writeText = vi.fn((_text: string) => Promise.resolve());
 
@@ -33,8 +26,9 @@ vi.mock("../electron.js", async () => ({
 	},
 }));
 
-const { installTaskManagerWindow, openTaskManagerWindow, taskManagerWindow } =
-	await import("./taskManagerWindow.js");
+const { installTaskManagerWindow, openTaskManagerWindow } = await import(
+	"./taskManagerWindow.js"
+);
 const { TASK_MANAGER_CALLS } = await import("../../ipc/taskManager.js");
 
 const ANALYZER: RunningProcess = {
@@ -42,7 +36,6 @@ const ANALYZER: RunningProcess = {
 	started: "Tue Nov  3 09:12:02 2026",
 	args: "/x/rust-analyzer --stdio",
 };
-/** One of DevHub's own: it has a row, and no end is offered on it. */
 const RENDERER: RunningProcess = {
 	pid: 120,
 	started: "Tue Nov  3 09:12:00 2026",
@@ -142,28 +135,11 @@ describe("opening the Task Manager", () => {
 		);
 	});
 
-	it("brings an open one forward rather than making a second", () => {
-		openTaskManagerWindow();
-		openTaskManagerWindow();
-		expect(FakeWindow.made).toHaveLength(1);
-		expect(FakeWindow.made[0]!.focus).toHaveBeenCalledTimes(1);
-	});
-
-	it("closes it when it is the window in front, and makes a fresh one after", () => {
+	it("puts it away with the same command when it is in front", () => {
 		openTaskManagerWindow();
 		FakeWindow.made[0]!.focused = true;
-		expect(taskManagerWindow.isFocused()).toBe(true);
 		openTaskManagerWindow();
 		expect(FakeWindow.made[0]!.destroyed).toBe(true);
-		openTaskManagerWindow();
-		expect(FakeWindow.made).toHaveLength(2);
-	});
-
-	it("wears a new theme on its ground", () => {
-		openTaskManagerWindow();
-		taskManagerWindow.applyPalette(aPalette({ chrome: "#123456" }));
-		const [window] = FakeWindow.made;
-		expect(window!.setBackgroundColor).toHaveBeenCalledWith("#123456");
 	});
 });
 

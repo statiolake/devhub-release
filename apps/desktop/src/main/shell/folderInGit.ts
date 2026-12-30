@@ -1,15 +1,13 @@
 /**
- * Where a folder stands in git, asked in one way: one `git rev-parse`, and
- * its answer read strictly. Whoever asks runs it with the git and the
- * environment its question needs (`trust/folderIdentity.ts` crosses file
- * systems, a dev container's build asks the machine's own git), and decides
- * for itself what an answer that is none means: a mount for a container is
- * only left out, everything else refuses (`notAsAsked`).
+ * Where a folder stands in git: one `git rev-parse`, and its answer read
+ * strictly. Whoever asks runs it with the git and the environment its question
+ * needs (`trust/folderIdentity.ts` crosses file systems, a dev container's
+ * build asks the machine's own git), and decides what an answer that is none
+ * means: a mount for a container is only left out, everything else refuses
+ * (`notAsAsked`).
  *
- * `--path-format=absolute` needs `OLDEST_GIT`; an older git's answer is
- * another shape, and so is none: it is never worked around. Only the work
- * tree's top is asked in words every git answers alike (`TOP_ARGUMENTS`), so
- * that the Sidebar has a folder's branch whatever its machine's git.
+ * `--path-format=absolute` needs `OLDEST_GIT`; an older git's answer is another
+ * shape, and so is none: it is never worked around.
  */
 
 import { splitLines } from "../../model/lineDiff.js";
@@ -24,10 +22,8 @@ import { isAbsolutePath } from "../../model/pathNames.js";
  */
 export const OLDEST_GIT = "2.31";
 
-/** What a person whose git is older is told to do. */
 export const UPDATE_GIT = `Git を ${OLDEST_GIT} 以降に更新してください。`;
 
-/** The refusal of an answer of another shape, given on `machine` about `folder`. */
 export function notAsAsked(
 	output: string,
 	machine: Pick<Runtime, "id" | "names">,
@@ -39,7 +35,6 @@ export function notAsAsked(
 	);
 }
 
-/** Where a folder is, in the repository it is in. */
 export interface FolderInGit {
 	/** Its path inside the work tree, ending in `/`; empty at the top. */
 	readonly prefix: string;
@@ -52,14 +47,16 @@ export interface FolderInGit {
 	readonly commonDir: string;
 }
 
-/** Where a folder is, in the work tree it is in. */
+export const isWorkTreeTop = (place: Pick<FolderInGit, "prefix">): boolean =>
+	place.prefix === "";
+
 export interface WorkTreePlace extends FolderInGit {
 	readonly toplevel: string;
 }
 
 const PLACE = ["--show-prefix", "--git-dir", "--git-common-dir"] as const;
 
-/** git's words for a folder that must be in a work tree: it fails in a bare repository. */
+/** For a folder that must be in a work tree: it fails in a bare repository. */
 export const WORK_TREE_ARGUMENTS: readonly string[] = [
 	"rev-parse",
 	"--path-format=absolute",
@@ -67,7 +64,7 @@ export const WORK_TREE_ARGUMENTS: readonly string[] = [
 	"--show-toplevel",
 ];
 
-/** git's words for a folder that may be a bare repository. */
+/** For a folder that may be a bare repository. */
 export const CHECKOUT_ARGUMENTS: readonly string[] = [
 	"rev-parse",
 	"--path-format=absolute",
@@ -75,14 +72,16 @@ export const CHECKOUT_ARGUMENTS: readonly string[] = [
 	"--is-bare-repository",
 ];
 
-/** git's words for a folder's work tree alone, which every git answers alike. */
+/**
+ * A folder's work tree alone, which every git answers alike, so that the
+ * Sidebar has a folder's branch whatever its machine's git.
+ */
 export const TOP_ARGUMENTS: readonly string[] = [
 	"rev-parse",
 	"--show-prefix",
 	"--show-toplevel",
 ];
 
-/** The answer to `TOP_ARGUMENTS`; undefined for one of another shape. */
 export function readTopAnswer(
 	output: string,
 ): Pick<WorkTreePlace, "prefix" | "toplevel"> | undefined {
@@ -95,7 +94,6 @@ export function readTopAnswer(
 		: { prefix, toplevel };
 }
 
-/** The answer to `WORK_TREE_ARGUMENTS`; undefined for one of another shape. */
 export function readWorkTreeAnswer(output: string): WorkTreePlace | undefined {
 	const read = readPlace(output);
 	return read === undefined || !isAbsolutePath(read.last)
@@ -103,7 +101,6 @@ export function readWorkTreeAnswer(output: string): WorkTreePlace | undefined {
 		: { ...read.place, toplevel: read.last };
 }
 
-/** The answer to `CHECKOUT_ARGUMENTS`; undefined for one of another shape. */
 export function readCheckoutAnswer(
 	output: string,
 ): (FolderInGit & { readonly bare: boolean }) | undefined {

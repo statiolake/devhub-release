@@ -123,7 +123,6 @@ export function withReplaced(
       };
 }
 
-/** `node`'s own children where a split of `axis` takes them for its (`normal`), else itself. */
 export function asChildren(
   node: LayoutNode,
   axis: SplitAxis,
@@ -146,12 +145,11 @@ export function coming(
 }
 
 /**
- * `node` with its children given `sizes`, one per child, in pixels: a child
- * fixed along the split (`PaneFixed`) keeps its size from now on, and all
- * of them share by the sizes as weights where weights decide
- * (`splitShares`). What a border's drag draws (`layOutPixels`) and what it
- * leaves (`divide`) are both this, so letting go moves nothing. Undefined
- * when `sizes` are not this split's: the layout changed under the drag.
+ * `node` with its children given `sizes`, one per child, in pixels, which
+ * decide their shares from now on. What a border's drag draws (`layOutPixels`)
+ * and what it leaves (`divide`) are both this, so letting go moves nothing.
+ * Undefined when `sizes` are not this split's: the layout changed under the
+ * drag.
  */
 export function sized(
   node: SplitNode,
@@ -175,19 +173,11 @@ export function sized(
 }
 
 /**
- * How a split's `length` is shared among its children, as fractions
- * summing to 1: the one rule both placements read (`layOut` in cells,
- * `layOutPixels` in pixels), and `pane resize`. `cell` is the pixels of
- * one unit of `length` along the split (1 for pixels), `least` the least
- * a child that is not fixed keeps, in those units.
- *
- * A child fixed along the split (`PaneFixed`) takes its size; the others
- * share the rest by their weights. The edges, one rule: when the others
- * would be left under `least` each, the fixed children give way, in
- * proportion to their sizes, until they are not (the sizes are kept, and
- * come back with the room); a split whose children are all fixed, or none,
- * or that is shorter than `least` for each child not fixed, is shared by
- * the weights alone.
+ * How a split's `length` is shared among its children, as fractions summing to
+ * 1 (`docs/panes.md`, "How a split is shared"): the one rule both placements
+ * read (`layOut` in cells, `layOutPixels` in pixels), and `pane resize`. `cell`
+ * is the pixels of one unit of `length` along the split (1 for pixels), `least`
+ * the least a child that is not fixed keeps, in those units.
  */
 export function splitShares(
   node: SplitNode,
@@ -221,7 +211,6 @@ export function splitShares(
   });
 }
 
-/** `node` (a pane) with its fixed size along `axis` set to `pixels`. */
 export function withFixed(
   node: LayoutNode,
   axis: SplitAxis,

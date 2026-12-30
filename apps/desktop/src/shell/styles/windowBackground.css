@@ -1,17 +1,15 @@
 /*
- * The window's own ground, for the pages that paint one.
+ * The window's own ground, for the pages that paint one: the window's one
+ * document and Settings.
  *
- * The window carries an NSVisualEffectView, and `tokens.css` lets it through:
- * every DevHub page's body is transparent. Two things take the material away —
- * Reduce Transparency, and a window that could not be given one at all
- * (`data-window-material="none"`) — and then whatever the material was showing
- * has to be painted by CSS instead. That is what this file is.
+ * `tokens.css` leaves every page's body transparent over the window's material.
+ * Two things take the material away — Reduce Transparency, and a window that
+ * could not be given one at all (`data-window-material="none"`) — and then the
+ * ground has to be painted by CSS instead.
  *
- * It is imported by the pages that *are* a window: the window's one document
- * and Settings. It paints the body and nothing else. Everything drawn over
- * the ground — the browser's pages, every region, a sheet, a notice, the
- * tooltip — is drawn above the body in the same document, so no rule here
- * may reach one of them: it would paint the canvas over it.
+ * It paints the body and nothing else. Everything drawn over the ground is
+ * drawn above the body in the same document, so a rule here that reached one of
+ * them would paint the canvas over it.
  */
 
 @media (prefers-reduced-transparency: reduce) {

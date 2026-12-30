@@ -55,7 +55,7 @@ export function treeModel(options: TreeModelOptions): TreeModel {
   function build(): void {
     const top =
       mode === "paths" ? pathRows(entries) : treeRows(buildTree(entries));
-    const resolved = resolveRows(top, state, false);
+    const resolved = resolveRows(top, state);
     folders = resolved.folders;
     drawn.drawn(
       resolved,
@@ -162,7 +162,6 @@ function treeRows(parent: Node): ListRow[] {
     if (kid.entry !== undefined) {
       return entryRow(kid.entry, kid.entry.label ?? kid.name);
     }
-    // A folder holding only a folder is folded into it.
     let deepest = kid;
     let label = kid.name;
     for (;;) {

@@ -1,8 +1,6 @@
 /**
- * A program DevHub keeps for a while and speaks to in lines over its pipes:
- * a CLI asked for its account's limits (`main/shell/usageReaders.ts`), the
- * helper that switches the input source (`main/shell/inputSourceHelper.ts`).
- * One end of it is said once, and fails whoever waits for an answer.
+ * A program DevHub keeps for a while and speaks to in lines over its pipes. One
+ * end of it is said once, and fails whoever waits for an answer.
  */
 
 import { textOrJson } from "../../model/jsonValue.js";
@@ -11,17 +9,15 @@ import { createInterface } from "node:readline";
 import { programSaid, stderrEnd } from "../../model/programSaid.js";
 import { endedAs, endedWords } from "../../model/endedWords.js";
 import { stillRuns } from "../../model/stillRuns.js";
+import { SYSTEM_CLOCK } from "../../model/clock.js";
 import { failureText } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
 import type { MachineCommand } from "../runtime/runtime.js";
 import { endGroup, spawnWithOwner } from "../terminal/endsWithOwner.js";
 import { spawnFailure } from "../terminal/ports.js";
 
-/** A program spoken to in lines, one each way. */
 export interface LineProcess {
-	/** One line: a string as it is, an object as its JSON. */
 	send(message: object | string): void;
-	/** Every line the program writes on stdout, in order. */
 	onLine(listener: (line: string) => void): void;
 	/**
 	 * Aborted once the program is gone — every line it wrote delivered — or
@@ -30,13 +26,13 @@ export interface LineProcess {
 	 * nobody is waiting on at that moment is still read, and never unhandled.
 	 */
 	readonly ended: AbortSignal;
-	/** Send it nothing more: its stdin is closed. Idempotent. */
+	/** Its stdin is closed. Idempotent. */
 	closeInput(): void;
-	/** Stop it. Idempotent. */
+	/** Idempotent. */
 	kill(): void;
 }
 
-/** A program's end: its exit code, or `null` for a signal. */
+/** `null`: ended by a signal. */
 export class ProcessEnded extends Refusal {
 	constructor(
 		message: string,
@@ -48,7 +44,6 @@ export class ProcessEnded extends Refusal {
 	}
 }
 
-/** A program's own words inside DevHub's sentence, named as the program's. */
 export function saidBy(who: string, words: string): string {
 	return `（${who}: ${words}）`;
 }
@@ -95,10 +90,9 @@ export function spawnLineProcess(
 	};
 	child.on("close", exited);
 	child.on("exit", (code, signal) => {
-		const timer = setTimeout(() => {
+		SYSTEM_CLOCK.after(CLOSE_GRACE_MS, () => {
 			exited(code, signal);
-		}, CLOSE_GRACE_MS);
-		(timer as unknown as { unref?: () => void }).unref?.();
+		});
 	});
 	child.stdin.on("error", (error) => {
 		end(
@@ -128,21 +122,20 @@ export function spawnLineProcess(
 			child.kill();
 			// A CLI that does not go on SIGTERM is not left behind.
 			if (stillRuns(child)) {
-				const timer = setTimeout(() => {
+				SYSTEM_CLOCK.after(KILL_GRACE_MS, () => {
 					if (stillRuns(child)) {
 						endGroup(child);
 					}
-				}, KILL_GRACE_MS);
-				(timer as unknown as { unref?: () => void }).unref?.();
+				});
 			}
 		},
 	};
 }
 
 /**
- * Requests a process answers by id, and the one rule for their failure: when
- * the process ends, or says something that cannot be read, every request
- * waiting fails with that reason, and so does every request after it.
+ * Requests a process answers by id. When it ends, or says something that cannot
+ * be read, every request waiting fails with that reason, and so does every
+ * request after it.
  */
 export class PendingRequests<Answer> {
 	readonly #waiting = new Map<

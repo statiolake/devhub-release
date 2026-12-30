@@ -1,80 +1,9 @@
 /**
- * The Editor's files, on the Workspace's machine (`docs/editor.md` "Files
- * on the Workspace's machine"): one `EditorFiles` per Editor page, working
- * on the Workspace's `Runtime`, so an SSH Workspace edits the files on its
- * host.
- *
- * - **Read** and **write** are one act each on the file's machine
- *   (`Runtime.readFile`, `Runtime.saveFile`): one command there, no child
- *   process here. What makes a file one that is not read, or not written, is
- *   looked at in that same act.
- * - **Read**: past `MAX_FILE_BYTES` a file is refused; past `confirmBytes`
- *   (VS Code's large-file confirmation limit, by machine) it is said to be
- *   large (`kind: "large"`) unless the read says it may be (`large: true`):
- *   the page asks first. Neither is sent. A file that changed while it was
- *   read is read again. The bytes become text here, in DevHub, whichever
- *   machine they are on (`textEncoding.ts`, `decodeFile`: a BOM, else UTF-8,
- *   else Shift_JIS or EUC-JP; binary or undecidable, refused). The BOM is
- *   taken off the text and said (`bom`), to be put back on a write, with the
- *   encoding (`encoding`); line ends stay as the file has them (Monaco keeps
- *   a file's CRLF). The hash is the sha256 of the file's bytes.
- *   A followed file read again in the background decodes as the page's
- *   last read of it asked, or in the encoding DevHub last wrote it in.
- * - **Write**: the text in the buffer's encoding (`encodeText`: a
- *   character it does not have refuses the write, named, never a `?`),
- *   with its BOM. When the file is not the one the buffer was read at (or is
- *   there when the buffer was new) the write is refused as changed (`E949`),
- *   unless `force` (`:w!`). The file keeps its mode, owner and links; a new
- *   one gets the machine's umask. A connection lost in the middle leaves the
- *   file as it was, or saved whole.
- * - **Watching** the paths the page has loaded (`watch`): locally an
- *   `fs.watch` of each one's directory; on another machine, which has no
- *   watch to offer, a poll at its cadence (`RuntimeCadence`), as Review does.
- *   One round is one command, whatever is followed: it says the version of
- *   each path, and only what is not at the version last read or written is
- *   looked at by itself. That look names the version too, so only a file that
- *   changed is sent; it is said (`onChange`) with its text, or that it is
- *   gone. A look that could not read it (its machine does not answer) tells
- *   of no change, and the next is still told from what the page has. A path
- *   being written is not looked at until the write is done.
- *   A watch that ends is begun again by itself, and everything in its folder
- *   looked at then (`runtime/followedFolder.ts`); a poll goes on, and looks
- *   at once when its machine is back (`lookAgain`) and when the person comes
- *   to the Editor (`arrived`).
- *
- * **Container files** (`docs/container-workspaces.md` "Path
- * mapping") are read, written and polled the same way, through the
- * Workspace's container toolchain: `EditorFiles` asks for its runtime at
- * every look, so a rebuilt container (another toolchain) is read anew. The
- * file tree is the machine's: a container's side is asked for no listing and
- * no act.
- *
- * The file tree works here too:
- *
- * - **Listing** a directory (`list`): `runtime.readdir`, every entry, dot
- *   files included; the page sorts them.
- * - **Its acts** (`treeOp`, `EditorTreeOpWire`) are each one command on the
- *   machine (`treeActs.ts`), what refuses them looked at in it: a path that
- *   resolves (symbolic links followed) outside the tree's root (a link row
- *   itself is moved or trashed as the link; the root itself never is), a
- *   taken name, a folder into itself, nothing there. A create makes the
- *   directories on the way (`a/b/c.txt` in one go, as nvim-tree does). A
- *   move or a copy (`transfer`) lands under a free name (`a copy.txt`),
- *   never over anything. A trash goes to the Trash (`trash`,
- *   `shell.trashItem`, this Mac only), never deleted for good: on another
- *   machine it is refused, and said.
- * - **A workspace edit's** `create`, `rename` and `remove` are the same acts,
- *   anywhere on the machine. A loaded buffer of what is removed hears of it
- *   as of any deletion (E211).
- * - What was moved, and every path under it, is no longer followed from
- *   there, so its going is not said as a deletion: the page points the
- *   buffers at the new path.
- * - **Following listings** (`watchDirectories`): the tree's open
- *   directories, as files are followed: an `fs.watch` of each locally, a
- *   poll at the cadence elsewhere. The page names one once it has just
- *   answered (`unlisted`). A directory whose names (or kinds)
- *   differ from what the page last got is listed again and said
- *   (`onListing`); while its machine does not answer, nothing is.
+ * The Editor's files on the Workspace's machine (`docs/editor.md` "Files on the
+ * Workspace's machine"), and what its file tree does with them ("Files: what
+ * the tree does with them"): one `EditorFiles` for the machine's, and one for
+ * the container's, through its toolchain, which is asked for no listing and no
+ * act.
  */
 
 import { InvariantViolation } from "../../model/invariant.js";
@@ -113,62 +42,39 @@ import { isWithin } from "../../model/pathWithin.js";
 import type { EditorHostPorts } from "./editorHost.js";
 import { DEFAULT_FALLBACK_ENCODING } from "../../model/textEncoding.js";
 
-/**
- * The largest file the Editor opens (256 MiB): Monaco's own bound on
- * whole-text work (`TextModel.LARGE_FILE_HEAP_OPERATION_THRESHOLD`, 256M
- * characters: past it `getValue` throws), as the text crosses to the page as
- * one string. VS Code opens larger ones after asking (1 GB locally); here
- * they are refused (`docs/editor.md` "Large files").
- */
+/** `docs/editor.md` "Large files". */
 export const MAX_FILE_BYTES = 256 * 1024 * 1024;
 /**
- * Above this a file on another machine is opened only once the person says
- * so, since the whole of it crosses the link: VS Code's limit there
- * (`getLargeFileConfirmationLimit`, `platform/files/common/files.ts`). A
- * file on this machine is opened or refused, never asked about.
+ * VS Code's limit there (`getLargeFileConfirmationLimit`,
+ * `platform/files/common/files.ts`).
  */
 export const CONFIRM_REMOTE_BYTES = 10 * 1024 * 1024;
-/** How long after a directory's event its files are read again. */
 const SETTLE_MS = 100;
 
 /** A write, by its path on the side this `EditorFiles` works on. */
 export type FileWriteRequest = Omit<EditorFileWriteWire, "file"> & {
 	readonly path: string;
 };
-/** A followed file changed, by its path on this side (`EditorFileChangeWire` names the side). */
 export interface FileChange {
 	readonly path: string;
 	readonly read: EditorFileChangeWire["read"];
 }
 
 export interface EditorFilesOptions {
-	/** `fs.watch` here (the Workspace is on this machine); otherwise a poll. */
 	readonly local: boolean;
-	/** Above this size a read asks first (`kind: "large"`): by default `CONFIRM_REMOTE_BYTES` where the files are not `local`, and never where they are. */
+	/** Above this a read asks first (`kind: "large"`). */
 	readonly confirmBytes?: number;
-	/** The poll's interval: the machine's cadence (`repositoryPollMs`). */
 	readonly pollMs: number;
 	onChange(change: FileChange): void;
-	/** A followed directory's entries changed (`watchDirectories`). */
 	onListing?(change: EditorDirectoryChangeWire): void;
-	/**
-	 * Put a path in the Trash (`shell.trashItem`): only for files on this
-	 * Mac. Elsewhere why there is none: the tree's trash is refused with it,
-	 * never a delete.
-	 */
+	/** A string: why these files have no Trash, which a trash is refused with. */
 	readonly trash?: EditorHostPorts["trash"] | string;
 	/**
-	 * Every failure of a file access here, with the path it was at and
-	 * which of the two it was for (`act`: a file's read, write or follow,
-	 * or the tree's listing and operations), whatever else is done with it:
-	 * the one place a macOS privacy refusal is told apart
-	 * (`shell/privacyRefusals.ts`). Only for a Workspace on this Mac.
+	 * Every failure of a file access here, as it was, whatever else is said of
+	 * it: the one place a macOS privacy refusal is told apart. Only for a
+	 * Workspace on this Mac.
 	 */
 	accessFailed?(act: FilesAct, failure: unknown, path: string): void;
-	/**
-	 * Where it is said that a folder on this machine cannot be followed, and
-	 * that it is again (`shell/unfollowedFolders.ts`).
-	 */
 	unfollowed?(act: FilesAct, folder: string): FollowFailed;
 }
 
@@ -179,14 +85,9 @@ export type FilesAct = "file" | "tree";
 const TOOL_PREFIX =
 	/^(?:\/bin\/)?(?:sh: (?:(?:line )?\d+: )?|(?:mv|cp|rm|mkdir|ls): )/u;
 
-/** How a read decodes when nothing says otherwise: by what the file is, Shift_JIS on a tie. */
+/** Where nothing names an encoding. */
 export const DETECT: Decoding = { fallback: DEFAULT_FALLBACK_ENCODING };
 
-/**
- * What reading, writing and following files needs of where they are: a
- * `ToolchainRuntime` has it, so a container's files are read and written
- * the same way.
- */
 export type FilesRuntime = Pick<
 	ToolchainRuntime,
 	"readFile" | "saveFile" | "readdir" | "exec"
@@ -224,18 +125,14 @@ class Settling {
 }
 
 export class EditorFiles {
-	/**
-	 * What each watched path was when it was last read or written: the hash
-	 * of the file's bytes, `null` when it was not there, and otherwise what
-	 * stood in the way of reading it (`Look`).
-	 */
+	/** As it was last read or written: `Look.version`. */
 	private readonly known = new Map<string, string | null>();
-	/** How each followed path is decoded when it is read again (`check`): as last read, or as last written. */
+	/** As it was last read, or last written. */
 	private readonly decodings = new Map<string, Decoding>();
-	/** The file's own path of each that was read by another (a link): where a change of it is told. */
+	/** By the path asked, a link: the file's own. */
 	private readonly reals = new Map<string, string>();
 	private watched = new Set<string>();
-	/** Where the last read, write or tree act found the files (`resolve`). */
+	/** Where the last act found the files (`resolve`). */
 	private held: Promise<FilesRuntime> | undefined;
 	private readonly writing = new Set<string>();
 	/**
@@ -254,9 +151,8 @@ export class EditorFiles {
 	private looked = -Infinity;
 	private closed = false;
 	/**
-	 * The looks DevHub began by itself (a poll round, a watch's settled
-	 * check), still running: `close` waits for them, so that no command of
-	 * theirs is still at work where the files are once it is done.
+	 * The looks DevHub began by itself, still running: `close` waits for them, so
+	 * that no command of theirs is at work where the files are once it is done.
 	 */
 	private readonly looking = new Set<Promise<void>>();
 	/** Each followed directory's entries as the page last got them (`listingKey`). */
@@ -283,10 +179,6 @@ export class EditorFiles {
 		private readonly options: EditorFilesOptions,
 	) {}
 
-	/**
-	 * The file's text; one over `confirmBytes` only with `large` (the person
-	 * said yes), and one over `atMost` bytes never (it is said to be large).
-	 */
 	async read(
 		path: string,
 		decoding: Decoding = DETECT,
@@ -311,9 +203,8 @@ export class EditorFiles {
 	}
 
 	/**
-	 * Where the files are, asked of `runtime` for an act of the person's (a
-	 * read, a write, the tree's), and held for the polls and watches after
-	 * it.
+	 * Asked for each act of the person's, and held for the polls and watches
+	 * after it (`polled`).
 	 */
 	private readonly resolve = (): Promise<FilesRuntime> => {
 		const runtime = this.runtime();
@@ -386,7 +277,6 @@ export class EditorFiles {
 		}
 	}
 
-	/** Follow exactly these paths (the page's loaded file buffers). */
 	watch(paths: readonly string[]): void {
 		if (this.closed) return;
 		this.watched = new Set(paths);
@@ -412,17 +302,15 @@ export class EditorFiles {
 		} else this.updatePoll();
 	}
 
-	/** The machine is back: look at everything followed now, not at the next round. */
 	lookAgain(): void {
 		if (this.poll !== undefined) this.background(this.pollRound());
 	}
 
-	/** The person came to the Editor: as `lookAgain`, unless a round ended less than `minMs` ago. */
+	/** As `lookAgain`, unless a round ended less than `minMs` ago. */
 	arrived(minMs: number): void {
 		if (performance.now() - this.looked >= minMs) this.lookAgain();
 	}
 
-	/** Poll (another machine) while anything is followed. */
 	private updatePoll(): void {
 		if (this.options.local || this.closed) return;
 		if (this.watched.size === 0 && this.followedDirectories.size === 0) {
@@ -435,7 +323,6 @@ export class EditorFiles {
 		}
 	}
 
-	/** A directory's entries (the file tree's lazy listing). */
 	async list(directory: string): Promise<EditorListingWire> {
 		const listing = await this.listNow(directory);
 		this.listed.set(directory, listingKey(listing));
@@ -449,25 +336,22 @@ export class EditorFiles {
 		return listing;
 	}
 
-	/** Make `path`, a directory or an empty file, and the directories on the way: a workspace edit's, anywhere. */
+	/**
+	 * A workspace edit's, as `rename` and `remove` are: anywhere on the machine.
+	 */
 	async create(path: string, directory: boolean): Promise<EditorPathDoneWire> {
 		return only(await this.act({ kind: "create", root: "/", path, directory }));
 	}
 
-	/** Move `from` to `to` (the directories on the way made); refused when `to` is taken. */
 	async rename(from: string, to: string): Promise<EditorPathDoneWire> {
 		return only(await this.act({ kind: "rename", root: "/", from, to }));
 	}
 
-	/** Delete `path`, and everything in it. */
+	/** A loaded buffer of it hears of it as of any deletion (`E211`). */
 	async remove(path: string): Promise<EditorPathDoneWire> {
 		return only(await this.act({ kind: "remove", root: "/", paths: [path] }));
 	}
 
-	/**
-	 * One of the file tree's operations, confined to its root
-	 * (`EditorTreeOpWire`): what it made, and what it could not, with why.
-	 */
 	async treeOp(op: EditorTreeOpWire): Promise<EditorTreeDoneWire> {
 		if (op.kind !== "trash") return this.act(op);
 		const trash = this.options.trash;
@@ -495,7 +379,6 @@ export class EditorFiles {
 		return { done, failed: refused };
 	}
 
-	/** `act` done on the machine (`treeActs.ts`): what it made, and what it could not, with why. */
 	private async act(act: FileTreeAct): Promise<EditorTreeDoneWire> {
 		const done: EditorTreeDoneWire["done"][number][] = [];
 		const failed: EditorTreeDoneWire["failed"][number][] = [];
@@ -527,15 +410,17 @@ export class EditorFiles {
 					failed.push({
 						path: result.path,
 						reason:
-							plainReason(result.reason.replace(TOOL_PREFIX, "")) ||
-							"失敗しました",
+							(plainReason(result.reason.replace(TOOL_PREFIX, "")) ||
+								"失敗しました") +
+							(result.left === undefined
+								? ""
+								: `。途中までのものが ${result.left} に残っています`),
 					});
 					break;
 			}
 		return { done, failed };
 	}
 
-	/** Follow exactly these directories' entries (the tree's open ones). */
 	watchDirectories(directories: readonly string[]): void {
 		if (this.closed) return;
 		this.followedDirectories = new Set(directories);
@@ -553,7 +438,6 @@ export class EditorFiles {
 		} else this.updatePoll();
 	}
 
-	/** Look at a followed directory now, and say it if its entries are not what the page got. */
 	async checkListing(directory: string): Promise<void> {
 		if (this.closed || !this.followedDirectories.has(directory)) return;
 		const listing = await this.listNow(directory);
@@ -590,10 +474,8 @@ export class EditorFiles {
 	}
 
 	/**
-	 * A failure's words for the page, and the failure handed on as it was
-	 * (`accessFailed`): the operation says its own failure, and a privacy
-	 * refusal is said besides. `words`: what a file failure is said as when
-	 * DevHub has no plain words for it, with the machine's beside them.
+	 * `words`: what a file's failure is said as when DevHub has no plain words
+	 * for it, with the machine's beside them.
 	 */
 	private failed(
 		act: FilesAct,
@@ -610,7 +492,10 @@ export class EditorFiles {
 		return said === "" ? words : `${words}（${said}）`;
 	}
 
-	/** `path` and everything under it are no longer followed (renamed away). */
+	/**
+	 * Renamed away: its going is no deletion, as the page points its buffers at
+	 * the new path.
+	 */
 	private forget(path: string): void {
 		for (const one of [...this.watched])
 			if (isWithin(one, path)) this.watched.delete(one);
@@ -636,7 +521,6 @@ export class EditorFiles {
 		);
 	}
 
-	/** What is told that `directory` cannot be followed, and that it is again. */
 	private trouble(act: FilesAct, directory: string): FollowFailed {
 		const said = this.options.unfollowed?.(act, directory);
 		return (failure) => {
@@ -646,10 +530,6 @@ export class EditorFiles {
 		};
 	}
 
-	/**
-	 * Follow nothing more; done once every look already begun has ended (a
-	 * poll's command may be at work in the container when it is asked).
-	 */
 	async close(): Promise<void> {
 		this.closed = true;
 		for (const watcher of this.directories.values()) watcher.close();
@@ -663,13 +543,11 @@ export class EditorFiles {
 		await Promise.allSettled([...this.looking]);
 	}
 
-	/** Keep a look DevHub began by itself until it ends (`close` waits for it). */
 	private background(look: Promise<void>): void {
 		this.looking.add(look);
 		void look.finally(() => this.looking.delete(look));
 	}
 
-	/** Look at `path` now, and say it if it is not what was known. */
 	async check(path: string): Promise<void> {
 		const writes = this.writes.get(path) ?? 0;
 		// Not while DevHub writes it, nor once a write has begun since this
@@ -705,7 +583,7 @@ export class EditorFiles {
 		this.options.onChange({ path, read });
 	}
 
-	/** Where the file read by `path` is, kept (`reals`); whether that is news. */
+	/** Whether where the file is was news (`reals`). */
 	private foundAt(path: string, read: EditorFileReadWire): boolean {
 		if (read.kind !== "text" || read.real === this.reals.get(path))
 			return false;
@@ -721,7 +599,6 @@ export class EditorFiles {
 		);
 	}
 
-	/** Ask `path` of its machine, once: again only when it changed while it was read. */
 	private async look(
 		at: () => Promise<FilesRuntime>,
 		path: string,
@@ -842,7 +719,6 @@ export class EditorFiles {
 	}
 }
 
-/** What became of the one path of an act. */
 function only({ failed }: EditorTreeDoneWire): EditorPathDoneWire {
 	const [refused] = failed;
 	return refused === undefined
@@ -859,7 +735,6 @@ function answered(error: unknown): boolean {
 	return error instanceof RuntimeFileError && error.code !== "ETIMEDOUT";
 }
 
-/** One look at a path: what the page is told, and what the next look is told apart from (`known`). */
 interface Look {
 	/** `undefined`: the version that was named is still there. */
 	readonly read: EditorFileReadWire | undefined;
@@ -881,7 +756,6 @@ function tooLarge(): EditorFileReadWire {
 	};
 }
 
-/** What a listing is, to tell a change: the version of its names and kinds. */
 function listingKey(listing: EditorListingWire): string {
 	if (listing.kind === "failed") return `failed:${listing.reason}`;
 	return listingVersion(listing.entries);

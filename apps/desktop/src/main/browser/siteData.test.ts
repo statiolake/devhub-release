@@ -1,5 +1,4 @@
 import { EventEmitter } from "node:events";
-import { aBrowserTabId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { DocumentGuard, siteTouches } from "./documentGuard.js";
 import { EVERY_SITE } from "../../model/site.js";
@@ -47,7 +46,7 @@ function profile(
 		}),
 	);
 	const page: SitePage = {
-		id: aBrowserTabId(4),
+		number: 4,
 		contents,
 		guard: new DocumentGuard(),
 		origins: () => [at],

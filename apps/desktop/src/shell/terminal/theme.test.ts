@@ -1,16 +1,9 @@
 /**
- * What the terminal's appearance projection promises.
- *
- * The font stack is the part with teeth: it is written by a viewer in CSS
- * syntax and read back by Chromium as CSS syntax, and every way of getting the
- * quoting wrong fails the same silent way — the family matches no installed
- * font, the stack falls through to its last generic, and the terminal draws in
- * a face nobody chose.
- *
- * The *vertical* half of the appearance cannot be tested here. jsdom has no
- * font stack, no `fontBoundingBoxAscent`, and no layout, so it cannot say where
- * a glyph's ink lands in a cell; that was measured in an isolated Electron
- * instance instead, and the numbers are in the comment on
+ * What the terminal's appearance projection promises. The *vertical* half of
+ * the appearance cannot be tested here: jsdom has no font stack, no
+ * `fontBoundingBoxAscent`, and no layout, so it cannot say where a glyph's ink
+ * lands in a cell; that was measured in an isolated Electron instance instead,
+ * and the numbers are in the comment on
  * `AppearanceConfig.terminal_line_height`.
  */
 
@@ -49,8 +42,7 @@ describe("terminalFontStack", () => {
 
   it("strips the quotes a viewer wrote, so the name matches an installed font", () => {
     // `'SauceCodePro Nerd Font Mono'` with the apostrophes kept is a family
-    // name no font carries, and the whole stack silently resolves to its last
-    // generic.
+    // name no font carries (`theme.ts` says what becomes of the stack).
     const single = terminalFontStack(
       "'SauceCodePro Nerd Font Mono', 'Hiragino Sans W3'",
     );

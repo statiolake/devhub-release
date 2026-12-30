@@ -1,10 +1,10 @@
 /**
- * The key rule in words (`secretRuleSentence`) is made from its table; the
- * README, which says it in English, is held to the same table here.
+ * The key rule in words is made from its table, and docs/secrets.md, which says
+ * it in English, is held to the same table.
  */
 
 import { describe, expect, it } from "vitest";
-import { textAt } from "./documents.testKit.js";
+import { under } from "./documents.testKit.js";
 import {
   PLAINTEXT_KEPT,
   SECRET_ARGUMENT_FLAGS,
@@ -14,7 +14,6 @@ import {
 } from "./profileSecrets.js";
 
 describe("the key rule in words", () => {
-  /** Each word of the table, as a sentence names it. */
   const words = [
     ...Object.entries(SECRET_VARIABLE_NAMES.endings).flatMap(
       ([ending, before]) => [
@@ -42,14 +41,9 @@ describe("the key rule in words", () => {
     }
   });
 
-  it("is the README's, every word of the table, with the mark Settings shows", () => {
-    // The README's settings example says it in `# ` comments, wrapped.
-    const comments = textAt("README.md")
-      .split("\n")
-      .filter((line) => line.startsWith("# "))
-      .map((line) => line.slice(2))
-      .join(" ");
-    for (const word of words) expect(comments).toContain(word);
-    expect(comments).toContain(`"${PLAINTEXT_KEPT}"`);
+  it("is docs/secrets.md's, every word of the table, with the mark Settings shows", () => {
+    const said = under("docs/secrets.md", "### A key in plain text");
+    for (const word of words) expect(said).toContain(`\`${word}\``);
+    expect(said).toContain(`\`${PLAINTEXT_KEPT}\``);
   });
 });

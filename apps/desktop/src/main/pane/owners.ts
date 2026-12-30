@@ -1,17 +1,17 @@
 /**
- * Who opened each pane, and whom the person let have one: DevHub's own
- * record (`docs/decisions/layout.md`), kept in the user-data directory so
- * it outlives DevHub restarting while the panes run on. A pane with no
- * record is the person's, and nobody else has used it.
+ * Who opened the page of each pane, and whom the person let have one: DevHub's own record
+ * (`docs/terminal-permission.md`), which outlives a restart of DevHub, as the
+ * panes do.
  */
 
 import {
-	pageIdWritten,
+	type AgentId,
+	isId,
 	type PageId,
-	type PaneOfWorkspace,
-} from "../../model/pageId.js";
-import { agentIdWritten, type WorkspaceId } from "../../model/ids.js";
-import { isStringList } from "../../model/record.js";
+	readId,
+	type WorkspaceId,
+} from "../../model/ids.js";
+import { isRecord, isStringList } from "../../model/record.js";
 import {
 	eachRead,
 	JsonShapeRefused,
@@ -22,10 +22,10 @@ import { named } from "../../model/cutText.js";
 import type { PaneActor } from "./paneCall.js";
 import { type KeptValue, KeptFile } from "../storage/keptFile.js";
 
-/** Whose a pane is, when it is not the person's: an Agent's, or a program's outside DevHub. */
+/** When it is not the person's. */
 export type Owner = Exclude<PaneActor, { readonly kind: "person" }>;
 
-/** Whose what `actor` opens is; undefined: the person's. */
+/** Of what `actor` opens; undefined: the person's. */
 export const ownerOf = (actor: PaneActor): Owner | undefined =>
 	actor.kind === "person" ? undefined : actor;
 
@@ -42,68 +42,66 @@ export function sameOwner(
 export const ownerText = (owner: Owner): string =>
 	owner.kind === "agent" ? `agent:${owner.agentId}` : `external:${owner.label}`;
 
-/** `ownerText` read again; a name that is no Agent's id is a program's label. */
+/** A name that is no Agent's id is a program's label. */
 function ownerRead(text: string): Owner {
 	const at = text.indexOf(":");
 	const name = text.slice(at + 1);
 	const agentId =
-		text.slice(0, at) === "agent" ? agentIdWritten(name) : undefined;
+		text.slice(0, at) === "agent" ? readId<AgentId>(name) : undefined;
 	return agentId === undefined
 		? { kind: "external", label: name }
 		: { kind: "agent", agentId };
 }
 
-/** Whose a pane is, as the record has it. */
 export interface PaneOwner {
 	readonly workspaceId: WorkspaceId;
 	/** Absent: the person's. */
 	readonly owner?: Owner;
-	/** Who else may act there, as the person said. */
+	/** As the person said. */
 	readonly granted?: readonly Owner[];
-	/** Not the person alone has used it (`PaneOwners.usedByOthers`). */
+	/** `PaneOwners.usedByOthers`. */
 	readonly usedByOthers?: true;
 }
 
-/** By pane. */
-export type OwnedPanes = Map<PageId, PaneOwner>;
+/** By page: it is the same one wherever it is shown. */
+export type OwnedPages = Map<PageId, PaneOwner>;
 
 export class PaneOwners {
-	constructor(private readonly panes: KeptValue<OwnedPanes>) {}
+	constructor(private readonly panes: KeptValue<OwnedPages>) {}
 
 	/**
-	 * The record did not read, or not whole: the terminals of `held` are not
-	 * known to be the person's alone, so none of them is.
+	 * The record did not read, or not whole: `terminals`, a Workspace's,
+	 * are not known to be the person's alone, so none of them is.
 	 */
-	unread(held: readonly PaneOfWorkspace[]): void {
-		for (const { workspaceId, pane } of held) this.markUsed(workspaceId, pane);
+	unread(workspaceId: WorkspaceId, terminals: readonly PageId[]): void {
+		for (const pageId of terminals) this.markUsed(workspaceId, pageId);
 	}
 
-	owner(pane: PageId): Owner | undefined {
-		return this.panes.value.get(pane)?.owner;
+	owner(pageId: PageId): Owner | undefined {
+		return this.panes.value.get(pageId)?.owner;
 	}
 
-	/** Whether `who` may act in `pane`: it opened it, or was let. */
-	allows(pane: PageId, who: Owner): boolean {
+	/** It opened it, or was let. */
+	allows(pageId: PageId, who: Owner): boolean {
 		return (
-			sameOwner(this.panes.value.get(pane)?.owner, who) ||
-			this.granted(pane, who)
+			sameOwner(this.panes.value.get(pageId)?.owner, who) ||
+			this.granted(pageId, who)
 		);
 	}
 
 	/**
-	 * Whether the person let `who` act in `pane` (`pane share`, "this pane"
-	 * to a question): what running something there needs, its own pane
-	 * included (`PaneRights.mayAct`).
+	 * The person let them (`pane share`, "this pane" to a question): what running
+	 * something there needs, its own pane included.
 	 */
-	granted(pane: PageId, who: Owner): boolean {
-		return (this.panes.value.get(pane)?.granted ?? []).some((one) =>
+	granted(pageId: PageId, who: Owner): boolean {
+		return (this.panes.value.get(pageId)?.granted ?? []).some((one) =>
 			sameOwner(one, who),
 		);
 	}
 
-	setOwner(workspaceId: WorkspaceId, pane: PageId, owner: Owner): void {
-		this.panes.value.set(pane, {
-			...this.panes.value.get(pane),
+	setOwner(workspaceId: WorkspaceId, pageId: PageId, owner: Owner): void {
+		this.panes.value.set(pageId, {
+			...this.panes.value.get(pageId),
 			workspaceId,
 			owner,
 		});
@@ -112,27 +110,27 @@ export class PaneOwners {
 
 	/**
 	 * Whether anything but the person's own hand has started a command in
-	 * terminal `pane` or sent it input: what runs there is then not known to
-	 * be the person's (`PersonProof`), for as long as the terminal is there.
+	 * terminal `pageId` or sent it input: what runs there is then not known to be
+	 * the person's (`PersonProof`), for as long as the terminal is there.
 	 */
-	usedByOthers(pane: PageId): boolean {
-		return this.panes.value.get(pane)?.usedByOthers === true;
+	usedByOthers(pageId: PageId): boolean {
+		return this.panes.value.get(pageId)?.usedByOthers === true;
 	}
 
-	markUsed(workspaceId: WorkspaceId, pane: PageId): void {
-		if (this.usedByOthers(pane)) return;
-		this.panes.value.set(pane, {
-			...this.panes.value.get(pane),
+	markUsed(workspaceId: WorkspaceId, pageId: PageId): void {
+		if (this.usedByOthers(pageId)) return;
+		this.panes.value.set(pageId, {
+			...this.panes.value.get(pageId),
 			workspaceId,
 			usedByOthers: true,
 		});
 		this.panes.changedAtOnce();
 	}
 
-	grant(workspaceId: WorkspaceId, pane: PageId, who: Owner): void {
-		if (this.granted(pane, who)) return;
-		const entry = this.panes.value.get(pane);
-		this.panes.value.set(pane, {
+	grant(workspaceId: WorkspaceId, pageId: PageId, who: Owner): void {
+		if (this.granted(pageId, who)) return;
+		const entry = this.panes.value.get(pageId);
+		this.panes.value.set(pageId, {
 			...entry,
 			workspaceId,
 			granted: [...(entry?.granted ?? []), who],
@@ -140,14 +138,11 @@ export class PaneOwners {
 		this.panes.changedAtOnce();
 	}
 
-	forget(pane: PageId): void {
-		if (this.panes.value.delete(pane)) this.panes.changedAtOnce();
+	forget(pageId: PageId): void {
+		if (this.panes.value.delete(pageId)) this.panes.changedAtOnce();
 	}
 
-	/**
-	 * The pages the Workspace's tree holds now, shown or covered
-	 * (`PaneLayout.held`): the records of the rest go.
-	 */
+	/** The records of the pages the Workspace's tree no longer holds go. */
 	keepOnly(workspaceId: WorkspaceId, held: readonly PageId[]): void {
 		const keep = new Set(held);
 		let changed = false;
@@ -160,14 +155,13 @@ export class PaneOwners {
 	}
 }
 
-const FORM = recordForm(1, "panes");
+const FORM = recordForm(3, "panes");
 
-/** What `PaneOwners.unread` means to the person. */
+/** To the person (`PaneOwners.unread`). */
 const NOT_ALONE =
 	"いま開いているターミナルは、エージェントも使ったかもしれないものとして扱うため、そこで実行した devhub をマスターのものとは確かめられません（新しいターミナルなら確かめられます）";
 
-/** `pane-owners.json`, at `path`. */
-export function paneOwnersFile(path: string): KeptFile<OwnedPanes> {
+export function paneOwnersFile(path: string): KeptFile<OwnedPages> {
 	return new KeptFile(path, {
 		empty: new Map(),
 		decode,
@@ -180,7 +174,6 @@ export function paneOwnersFile(path: string): KeptFile<OwnedPanes> {
 	});
 }
 
-/** A pane's record as the file has it, its owners as `ownerText`. */
 interface StoredOwner extends Omit<PaneOwner, "owner" | "granted"> {
 	readonly owner?: string;
 	readonly granted?: readonly string[];
@@ -200,7 +193,10 @@ function stored({
 	};
 }
 
-function decode(value: unknown, leaveOut: LeaveOut): OwnedPanes {
+function decode(value: unknown, leaveOut: LeaveOut): OwnedPages {
+	// Of panes by the ids they had: what runs in them still is taken in under
+	// new ones, as another's (`TreeLayoutHost.takenIn`).
+	if (isRecord(value) && value["version"] === 1) return new Map();
 	const panes = FORM.body(value) as Record<string, Partial<StoredOwner> | null>;
 	return new Map(
 		eachRead(
@@ -208,10 +204,9 @@ function decode(value: unknown, leaveOut: LeaveOut): OwnedPanes {
 			leaveOut,
 			([mark]) => `ペーン ${named(mark)} の記録`,
 			([mark, entry]) => {
-				const pane = pageIdWritten(mark);
 				if (
-					pane === undefined ||
-					typeof entry?.workspaceId !== "string" ||
+					!isId<PageId>(mark) ||
+					!isId<WorkspaceId>(entry?.workspaceId) ||
 					(entry.owner !== undefined && typeof entry.owner !== "string") ||
 					(entry.granted !== undefined && !isStringList(entry.granted)) ||
 					(entry.usedByOthers !== undefined && entry.usedByOthers !== true)
@@ -221,7 +216,7 @@ function decode(value: unknown, leaveOut: LeaveOut): OwnedPanes {
 					);
 				const { owner, granted, ...rest } = entry as StoredOwner;
 				return [
-					pane,
+					mark,
 					{
 						...rest,
 						...(owner === undefined ? {} : { owner: ownerRead(owner) }),

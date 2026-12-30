@@ -1,7 +1,6 @@
 /**
- * The answers of a buffer's language servers as one (`docs/language-servers.md`):
- * each says who gave it where something goes back there (`SIGNED`), and
- * several are merged by their feature (`MERGE`).
+ * The answers of a buffer's language servers as one (`docs/extensions.md`,
+ * "Hosts and the one RPC").
  */
 
 import type {
@@ -14,15 +13,13 @@ type Merge<F extends RequestFeature> = (
   answers: readonly FeatureAnswer<F>[],
 ) => FeatureAnswer<F>;
 
-/** Every server's, in order. */
 function every<T>(answers: readonly (readonly T[])[]): readonly T[] {
   return answers.flat();
 }
 
 /**
- * How the answers of several servers are one: `first`, only the first
- * server is asked (two formatters, two renames or two outlines are not one);
- * else what makes one of them.
+ * `first`: only the first server is asked (two formatters, two renames or two
+ * outlines are not one).
  */
 export const MERGE: { readonly [F in RequestFeature]: "first" | Merge<F> } = {
   definition: every,
@@ -32,7 +29,6 @@ export const MERGE: { readonly [F in RequestFeature]: "first" | Merge<F> } = {
   references: every,
   codeAction: every,
   executeCommand: "first",
-  // The texts one after another.
   hover: (answers) => {
     const hovers = answers.filter((one) => one !== null);
     if (hovers.length === 0) return null;
@@ -41,13 +37,11 @@ export const MERGE: { readonly [F in RequestFeature]: "first" | Merge<F> } = {
       ...(hovers[0].range === undefined ? {} : { range: hovers[0].range }),
     };
   },
-  // Every item; incomplete if any is.
   completion: (lists) => ({
     items: lists.flatMap((one) => one.items),
     incomplete: lists.some((one) => one.incomplete),
   }),
   completionResolve: "first",
-  // Every ghost text item, each naming its server.
   inlineCompletion: (lists) => ({ items: lists.flatMap((one) => one.items) }),
   signatureHelp: "first",
   rename: "first",
@@ -59,16 +53,14 @@ export const MERGE: { readonly [F in RequestFeature]: "first" | Merge<F> } = {
   semanticTokensRange: "first",
 };
 
-/** Who answered: its name, and whether it resolves completion items. */
 interface Answerer {
   readonly server: string;
   readonly resolves: boolean;
 }
 
 /**
- * The answers something of which goes back to the server that gave it: a
- * code action's command, a ghost text item's command and events, and a
- * completion item when its server resolves them. Each such thing names it.
+ * The answers something of which goes back to the server that gave it, which
+ * each such thing names.
  */
 const SIGNED: {
   readonly [F in RequestFeature]?: (
@@ -90,7 +82,6 @@ const SIGNED: {
   }),
 };
 
-/** `answer` as `by` gave it: with its name where something goes back there. */
 export function fromServer<F extends RequestFeature>(
   feature: F,
   answer: FeatureAnswer<F>,
@@ -99,7 +90,6 @@ export function fromServer<F extends RequestFeature>(
   return SIGNED[feature]?.(answer, by) ?? answer;
 }
 
-/** Several servers' answers to one request, as one. */
 export function mergeAnswers<F extends RequestFeature>(
   feature: F,
   answers: readonly FeatureAnswer<F>[],

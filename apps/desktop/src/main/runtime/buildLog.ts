@@ -1,19 +1,10 @@
 /**
- * A dev container's build log: what `devcontainer up` said, on this Mac
- * (`docs/container-workspaces.md`, "Attaching and creating").
+ * A dev container's build log (`docs/container-workspaces.md`, "Attaching and
+ * creating"), written on this Mac as it arrives, so that anybody can follow it.
  *
- * The CLI prints its log — the image pull, the build, the lifecycle commands
- * the definition asks for — on stderr while it runs, and its one JSON answer
- * on stdout at the end. DevHub runs it on the Workspace's machine (this Mac,
- * or an SSH host through that host's runtime), so DevHub is the one place
- * that sees it. Each bring-up writes it here as it arrives, so anybody can
- * follow it and read it afterwards — after a build that failed above all,
- * whose sentence names this file.
- *
- * One file per dev container (`containerBuildLogPath`), replaced by each
- * bring-up: the log a person wants is the last one. Replaced as a new file
- * rather than truncated, so a reader following the old one can tell by its
- * identity that a new bring-up has begun.
+ * A bring-up makes a new file rather than truncating the last one's, so a
+ * reader following the old one can tell by its identity that a new one has
+ * begun.
  */
 
 import { sha256Hex } from "../../model/sha256.js";
@@ -22,7 +13,6 @@ import { Buffer } from "node:buffer";
 import { closeSync, mkdirSync, openSync, rmSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-/** The dev container a folder's configuration makes on a machine. */
 export interface BuiltContainer extends MachineFolder {
 	readonly configFile: string;
 }
@@ -32,10 +22,8 @@ export function builtContainerKey(container: BuiltContainer): string {
 }
 
 /**
- * Where a dev container's build log is, under this profile's data directory
- * (`<userData>/container-logs/<hash>.log`): named by a hash of what names the
- * dev container — the machine, the folder and the definition — since those,
- * spelled out, are far longer than a file name.
+ * Named by a hash, since the names spelled out are far longer than a file name
+ * may be.
  */
 export function containerBuildLogPath(
 	userDataDirectory: string,
@@ -46,12 +34,9 @@ export function containerBuildLogPath(
 }
 
 /**
- * One bring-up's log, open for writing.
- *
- * Synchronous writes: a chunk is on disk when the CLI's next one arrives, so
- * a reader polling the file sees the build as it goes, and the order is the
- * CLI's. A write that fails throws — a log that silently stops is a log that
- * lies about where the build got to.
+ * Its writes are synchronous: a chunk is on disk when the CLI's next one
+ * arrives, so the order is the CLI's. One that fails throws, since a log that
+ * silently stops lies about where the build got to.
  */
 export class BuildLogFile {
 	readonly #fd: number;
@@ -60,7 +45,6 @@ export class BuildLogFile {
 		this.#fd = fd;
 	}
 
-	/** Replace the file with a new one that starts with `command`. */
 	static begin(path: string, command: string): BuildLogFile {
 		mkdirSync(dirname(path), { recursive: true });
 		rmSync(path, { force: true });
@@ -76,7 +60,6 @@ export class BuildLogFile {
 		);
 	}
 
-	/** Say how it ended, and close the file. */
 	end(outcome: string): void {
 		try {
 			this.write(`\n# ${outcome}\n`);

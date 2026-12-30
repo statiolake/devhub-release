@@ -1,8 +1,6 @@
 /*
- * The strip's new-tab button stands on the tabs' centre line: laid
- * out by DevHub's own Electron from the real stylesheets, and read off the
- * boxes. The strip used to put its children at its top, so the button (24)
- * stood 2px above the centre of the tabs (28).
+ * Laid out by DevHub's own Electron from the real stylesheets, and read off the
+ * boxes.
  */
 
 import { needs } from "../../../model/needs.testKit";
@@ -51,9 +49,6 @@ describe("the tab strip, laid out", needs(lacksLayout), () => {
     }
   }, 150_000);
 
-  // Selection never changes what an item measures: the current tab
-  // used to be medium, so a tab grew when it was switched to and an
-  // ellipsised title lost a letter.
   it("a tab is as wide, and its title cut at the same place, current or not", async () => {
     const LONG = "docs/design-language-and-its-implementation-plan.md";
     type State = "rest" | "current";
@@ -82,14 +77,10 @@ describe("the tab strip, laid out", needs(lacksLayout), () => {
     expect(samples, log).toBeDefined();
     const of = (name: string) =>
       samples!.find((one) => one.name === name)!.variants;
-    // The tab's own box. An Agent's state is its mark in the icon's place
-    // (`TabStrip`), so no state adds an element to it.
     for (const name of ["fits", "cut"])
       expect(of(name)["current"]!.width, name).toBe(of(name)["rest"]!.width);
     expect(of("fits")["rest"]!.width).toBeLessThan(220);
     expect(of("cut")["rest"]!.width).toBe(220);
-    // A title that is cut: its text is as wide whatever the tab's state, so
-    // it is cut at the same letter.
     const title = of("cut-title");
     expect(title["rest"]!.scrollWidth).toBeGreaterThan(title["rest"]!.width);
     expect(title["current"]!.scrollWidth).toBe(title["rest"]!.scrollWidth);

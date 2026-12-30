@@ -1,33 +1,7 @@
 /**
  * The files DevHub keeps for itself, each read whole and replaced whole: the
- * one way they are read, set aside and written. Which file is written when,
- * and why, is `docs/state-files.md`.
- *
- * A file that is there and does not read — not JSON, or not the shape its
- * reader takes — is never quietly replaced by a default: the next save would
- * write over the only copy of what was in it. It is moved aside to
- * `<path>.corrupt` (`setAside`), and the reader is told so in words it
- * hands on (`refused`, `fileSaid.ts`). A file an empty one must never stand in for (a lock's
- * pins, what the stored secrets are for) is not moved: it stays, and reading
- * it throws (`WhenUnread`). A file that is not there is the ordinary first
- * run. One that is there and cannot be opened is thrown (`FileUnopened`): what
- * is in it is not known, so it is not this file's to go on without.
- *
- * A file of a newer DevHub is not damaged (`refuseNewer`): it stays where it
- * is, under its own name, and nothing is written over it while this DevHub
- * runs (`leaveAsItIs`), so that the newer one finds it as it was. DevHub goes
- * on without it, as it does without one that could not be opened where that
- * is no reason to stop (`goneOnWithout`), and the person is told.
- *
- * A write replaces the file whole (`model/atomicFile.ts`). Every file is the
- * person's alone: mode 0600, in a folder that is 0700 where DevHub makes it. A
- * file an older DevHub wrote more open is replaced by a private one at its next
- * write.
- *
- * `writeFileAtomic` is on disk when it returns, for a file something relies
- * on the order or the certainty of. One that may lose its last moment when
- * DevHub is killed does not hold main's thread for the disk
- * (`coalescedFile.ts`).
+ * one way they are read, set aside and written (`docs/state-files.md`,
+ * "Reading" and "Writing").
  */
 
 import { detailOf, NEWER_WROTE, StateError } from "../../model/stateReading.js";
@@ -68,24 +42,28 @@ import {
 } from "./fileSaid.js";
 
 export interface JsonRead<T> {
-	/** What the file holds; undefined when it is not there or does not read. */
 	readonly value: T | undefined;
 	/**
-	 * Why it does not read, and where it is now: for the person to be told.
-	 * With a `value`: which of its records are not in that (`LeaveOut`), and
-	 * where the file is kept as it was. Whoever reads writes the value back, so
-	 * that the next start has nothing of it to say again.
+	 * Why it does not read, or, with a `value`, which of its records do not
+	 * (`LeaveOut`); and where the file is now.
 	 */
 	readonly refused: FileSaid | undefined;
 }
 
 /**
- * One record of a file does not read, and costs only itself: the rest is gone
- * on with. `record`: as the person would know it; `why`: in the program's words.
+ * Whether some of its records were left out of what was read (`LeaveOut`):
+ * it is written back now, for the next start has nothing of it to say again.
+ */
+export function readInPart({ value, refused }: JsonRead<unknown>): boolean {
+	return value !== undefined && refused !== undefined;
+}
+
+/**
+ * Leaves a record that does not read out of its file. `record`: as the person
+ * would know it; `why`: in the program's words.
  */
 export type LeaveOut = (record: string, why: string) => void;
 
-/** A record left out of what was read (`LeaveOut`): what a person calls it, and why it does not read. */
 export interface RecordLeftOut {
 	readonly record: string;
 	readonly why: string;
@@ -106,8 +84,7 @@ export function eachRead<E, T>(
 		try {
 			all.push(read(entry));
 		} catch (error: unknown) {
-			if (!(error instanceof JsonShapeRefused || error instanceof StateError))
-				throw error;
+			if (!refusesShape(error)) throw error;
 			leaveOut(named(entry), detailOf(error));
 		}
 	return all;
@@ -121,7 +98,9 @@ export class JsonShapeRefused extends Refusal {
 	}
 }
 
-/** Thrown for a document of a later version than its reader knows (`refuseNewer`). */
+const refusesShape = (error: unknown): error is JsonShapeRefused | StateError =>
+	error instanceof JsonShapeRefused || error instanceof StateError;
+
 export class JsonNewer extends Refusal {
 	constructor(version: number, known: number) {
 		super(
@@ -132,20 +111,21 @@ export class JsonNewer extends Refusal {
 	}
 }
 
-/** Whether `version` is a newer DevHub's, to a reader that knows those up to `known`. */
 export function isNewer(version: unknown, known: number): boolean {
 	return typeof version === "number" && version > known;
 }
 
-/** Throw `JsonNewer` for a document whose `version` is above `known`: before anything else of it is looked at. */
+/** Called before anything else of the document is looked at. */
 export function refuseNewer(value: unknown, known: number): void {
 	const version = (value as { version?: unknown } | null | undefined)?.version;
 	if (isNewer(version, known)) throw new JsonNewer(Number(version), known);
 }
 
-/** Why the file at `path` does not read, for the sentence the person is told of it; what was wrong in it is on the log. */
+/**
+ * The sentence the person is told; what was wrong in the file is on the log.
+ */
 export function whyUnread(path: string, error: unknown): string {
-	console.warn(`[devhub] ${path} does not read: ${failureText(error)}`);
+	console.warn(`[devhub] ${path} does not read: ${detailOf(error)}`);
 	return unreadWords(error);
 }
 
@@ -157,13 +137,12 @@ function unreadWords(error: unknown): string {
 }
 
 /**
- * What becomes of a file that is there and does not read:
+ * For a file that is there and does not read:
  *
- * - a sentence: it is set aside, and the sentence says what the reader goes
- *   on without ("the API periods start empty"). A newer DevHub's stays;
+ * - a sentence: it is set aside, a newer DevHub's left where it is, and the
+ *   sentence says what goes on without it ("the API periods start empty");
  * - `refuse`: it stays where it is and reading it throws the reader's own
- *   refusal, made from why it does not read: which file, and what does not
- *   work until then. So does one that is there and cannot be opened.
+ *   refusal. So does one that cannot be opened.
  */
 export type WhenUnread =
 	| string
@@ -191,7 +170,6 @@ const UPDATE = {
 	shownTodo: NEWER_ADVICE,
 };
 
-/** `path`, decoded; what `unread` says when it does not read. */
 export function readJsonFile<T>(
 	path: string,
 	decode: (value: unknown, leaveOut: LeaveOut) => T,
@@ -207,7 +185,6 @@ export function readJsonFile<T>(
 	return decoded(path, text, decode, unread);
 }
 
-/** `readJsonFile`, for a reader that is asynchronous. */
 export async function readJsonFileAsync<T>(
 	path: string,
 	decode: (value: unknown, leaveOut: LeaveOut) => T,
@@ -223,7 +200,6 @@ export async function readJsonFileAsync<T>(
 	return decoded(path, text, decode, unread);
 }
 
-/** What reading a file that could not be opened comes to: nothing, for one that is not there. */
 function unopened(
 	path: string,
 	error: unknown,
@@ -235,7 +211,7 @@ function unopened(
 	throw unread.refuse({ why, shown: plainReason(why), ...REPAIR });
 }
 
-/** DevHub goes on without the file at `path`, which it could not open: it stays as it is. `lost`: what starts empty. */
+/** For a file that could not be opened. */
 export function goneOnWithout(
 	path: string,
 	error: unknown,
@@ -246,7 +222,6 @@ export function goneOnWithout(
 	return unopenedFile(path, error, lost);
 }
 
-/** DevHub goes on without these records of the file at `path`, which is kept as it was beside it. */
 export function goneOnWithoutSome(
 	path: string,
 	left: readonly RecordLeftOut[],
@@ -254,7 +229,6 @@ export function goneOnWithoutSome(
 	return saidWithoutSome(path, left, keepAside(path));
 }
 
-/** The same, of a file whose copy as it was is at `copy`. */
 export function saidWithoutSome(
 	path: string,
 	left: readonly RecordLeftOut[],
@@ -270,7 +244,6 @@ export function saidWithoutSome(
 	);
 }
 
-/** What the name of a file set aside because it did not read ends with, after a dot. */
 export const CORRUPT = "corrupt";
 
 /** The name of the copy of `path` set aside after `earlier` others. */
@@ -291,7 +264,6 @@ export function freeAside(path: string): string {
 	}
 }
 
-/** DevHub goes on without the file at `path`, for `error`: a newer DevHub's stays as it is, any other is set aside. */
 export function goneOnUnread(
 	path: string,
 	error: unknown,
@@ -321,17 +293,11 @@ function decoded<T>(
 		};
 	} catch (error: unknown) {
 		const newer = error instanceof JsonNewer;
-		if (
-			!(
-				newer ||
-				error instanceof SyntaxError ||
-				error instanceof JsonShapeRefused
-			)
-		)
+		if (!(newer || error instanceof SyntaxError || refusesShape(error)))
 			throw error;
 		if (typeof unread !== "string")
 			throw unread.refuse({
-				why: error.message,
+				why: detailOf(error),
 				shown: unreadWords(error),
 				...(newer ? UPDATE : REPAIR),
 			});
@@ -339,7 +305,7 @@ function decoded<T>(
 	}
 }
 
-/** Move a file DevHub would not read, or reads no more, out of the way (`keepAside`), and say where. */
+/** Moves the file away (`keepAside`), and says where. */
 export function setAside(path: string, as?: string): string {
 	const aside = keepAside(path, as);
 	unlinkSync(path);
@@ -347,12 +313,10 @@ export function setAside(path: string, as?: string): string {
 }
 
 /**
- * Keep the file at `path` as it is now as the first of `<path>.corrupt` (`as`
- * for another end of its name), `<path>.corrupt.1`, … that is free, and say
- * where. Linked there, never
- * renamed: a rename replaces what is at the name, which is a file an earlier
- * start set aside, the only copy of what was in it then. The next write puts a
- * new file at `path`. It is made private, as the file written in its place is.
+ * Keeps the file at `path` as it is now under the first free of
+ * `<path>.corrupt` (`as`: another end than that), `<path>.corrupt.1`, …, and
+ * says where. Linked there, never renamed: a rename replaces what is at the
+ * name, an earlier start's only copy. The next write puts a new file at `path`.
  */
 export function keepAside(path: string, as = CORRUPT): string {
 	for (let suffix = 0; suffix < 1000; suffix += 1) {
@@ -375,17 +339,17 @@ export function keepAside(path: string, as = CORRUPT): string {
 
 /** The form of a record file: `{ version, <name>: body }`. */
 export interface RecordForm {
-	/** The body of what a file holds; refused when it is not this form, or another version of it: a newer one as such (`refuseNewer`). */
+	/**
+	 * Refuses what is not this form, or another version of it: a newer one as
+	 * such (`refuseNewer`).
+	 */
 	readonly body: (value: unknown) => unknown;
-	/** The whole file with `body` in it. */
 	readonly text: (body: unknown) => string;
 }
 
 /**
- * The form of a file that is one record under a name. The version is that
- * file's own: it goes up when what is under the name changes its shape. A
- * file with more than one thing in it, or one that reads its earlier versions
- * too, says its own shape.
+ * `docs/state-files.md`, "The form of a record file". `version` goes up when
+ * what is under the name changes its shape.
  */
 export function recordForm(version: number, name: string): RecordForm {
 	return {
@@ -409,10 +373,9 @@ export function recordForm(version: number, name: string): RecordForm {
 }
 
 /**
- * Add `text` at the end of `path`, for a log kept a line at a time: made
- * private when it is not there, and when an older DevHub made it more open.
- * Thrown when it could not be, with none of `text` in the file: a full disk
- * can take the first half of it.
+ * Adds `text` at the end of `path`, and makes the file private. Thrown when it
+ * could not be, with none of `text` in the file: a full disk can take the first
+ * half of it.
  */
 export function appendPrivate(path: string, text: string): void {
 	if (isLeftAsItIs(path)) return;

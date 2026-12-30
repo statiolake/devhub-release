@@ -20,8 +20,6 @@
   background: var(--status-working);
 }
 
-/* GitHub's card, in the status bar's own card (`.status-bar-card`): what
-   the item's one word does not say. */
 .orchestrator-github-card {
   width: max-content;
   max-width: var(--words-width);
@@ -72,7 +70,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* GitHub's own sentence, which can be long: wrapped, in the error ink. */
 .orchestrator-github-problem {
   color: var(--severity-error);
   overflow-wrap: anywhere;

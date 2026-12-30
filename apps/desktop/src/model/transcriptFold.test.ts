@@ -1,8 +1,3 @@
-/**
- * `TranscriptFold`: the same fold as `applyEvent`, at a cost per event that
- * does not grow with the transcript, and snapshots that never change.
- */
-
 import { sessionId } from "./ids.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -29,7 +24,7 @@ import {
 } from "./transcriptFold.js";
 
 const REWINDABLE: ConversationEvent = {
-  type: "session",
+  kind: "session",
   session: { ...EMPTY_TRANSCRIPT.session, canRewind: true },
 };
 
@@ -77,7 +72,7 @@ const STREAM: ConversationEvent[] = [
   ...turn(2),
   ...turn(3),
   RUNNING,
-  { type: "rewound", from: entryId("u3") },
+  { kind: "rewound", from: entryId("u3") },
   READY,
   ...turn(4),
   user("u5"),
@@ -85,10 +80,10 @@ const STREAM: ConversationEvent[] = [
   assistant("a5", true),
   delta("a5", 1, "cut off"),
   tool("t5", "running"),
-  { type: "restarted" },
+  { kind: "restarted" },
   READY,
   ...turn(6),
-  { type: "session-switched", session: sessionId("other") },
+  { kind: "session-switched", session: sessionId("other") },
   ...turn(7),
 ];
 
@@ -98,7 +93,7 @@ describe("a TranscriptFold", () => {
     expect(fold.current.restoring).toBe(true);
     fold.apply(READY);
     expect(fold.current.restoring).toBe(true);
-    fold.apply({ type: "restoring", restoring: false });
+    fold.apply({ kind: "restoring", restoring: false });
     expect(fold.snapshot()).toEqual(applyEvent(EMPTY_TRANSCRIPT, READY));
     expect(EMPTY_TRANSCRIPT.restoring).toBe(false);
   });
@@ -152,8 +147,8 @@ describe("a TranscriptFold", () => {
       delta("nope", 0, "x"),
       tool("u1", "running"),
       assistant("child", false, "a1"),
-      { type: "rewound", from: entryId("a1") },
-      { type: "request-closed", request: requestId("r") },
+      { kind: "rewound", from: entryId("a1") },
+      { kind: "request-closed", request: requestId("r") },
     ];
     for (const event of refusals) {
       expect(() => fold.apply(event)).toThrow(TranscriptInvariantError);
@@ -168,7 +163,7 @@ describe("a TranscriptFold", () => {
     const fold = new TranscriptFold();
     for (const event of [REWINDABLE, READY, ...turn(1), ...turn(2)])
       fold.apply(event);
-    fold.apply({ type: "rewound", from: entryId("u2") });
+    fold.apply({ kind: "rewound", from: entryId("u2") });
     expect(fold.entry(entryId("a2"))).toBeUndefined();
     for (const event of turn(2)) fold.apply(event);
     expect(fold.current.entries.map((each) => each.id)).toEqual([
@@ -187,14 +182,12 @@ describe("a TranscriptFold", () => {
 });
 
 /**
- * The reason it exists: with `applyEvent` a delta into a conversation of
- * n entries cost a copy and a scan of n, so a long transcript made every
- * event slower. Here the cost of an event at 200 000 entries is measured
- * against the cost at 2 000; a fold that copied or scanned would be ~100
- * times slower at the larger size.
+ * The cost of an event at 200 000 entries is measured against the cost at 2
+ * 000; a fold that copied or scanned would be ~100 times slower at the larger
+ * size.
  */
 describe("a TranscriptFold's cost per event", () => {
-  /** A fold with `turns` finished turns (five entries each), and one streaming message. */
+  /** `turns` finished turns (five entries each), and one streaming message. */
   function long(turns: number): TranscriptFold {
     const fold = new TranscriptFold();
     fold.apply(READY);
@@ -211,7 +204,7 @@ describe("a TranscriptFold's cost per event", () => {
     return fold;
   }
 
-  /** The best of a few rounds of `events` events, in ms per event. */
+  /** Best of a few rounds, in ms per event. */
   function perEvent(fold: TranscriptFold, events: number): number {
     let best = Number.POSITIVE_INFINITY;
     for (let round = 0; round < 5; round += 1) {
@@ -233,8 +226,8 @@ describe("a TranscriptFold's cost per event", () => {
     perEvent(small, 200);
     const atSmall = perEvent(small, 2_000);
     const atLarge = perEvent(large, 2_000);
-    // Equal in principle; the margin is for the garbage collector and a
-    // busy machine, and still far below the factor of 100 a copy would cost.
+    // Equal in principle; the margin is for the garbage collector and a busy
+    // machine.
     expect(atLarge).toBeLessThan(Math.max(atSmall * 10, 0.01));
   });
 

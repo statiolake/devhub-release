@@ -470,7 +470,7 @@ export const COVERED_BY = `function (hit) {
   const words = (el) => {
     const mark = el.id ? ' id="' + el.id + '"' : typeof el.className === "string" && el.className.trim() ? ' class="' + el.className.trim() + '"' : "";
     const text = (el.getAttribute("aria-label") || el.innerText || "").replace(/\\s+/g, " ").trim();
-    return "<" + el.localName + mark.slice(0, 80) + ">" + (text ? " 「" + (text.length > 60 ? text.slice(0, 60) + "…" : text) + "」" : "");
+    return "<" + el.localName + (mark.length > 80 ? mark.slice(0, 80) + "…" : mark) + ">" + (text ? " 「" + (text.length > 60 ? text.slice(0, 60) + "…" : text) + "」" : "");
   };
   const dialog = top.closest("dialog, [role=dialog], [role=alertdialog], [aria-modal=true]");
   return words(top) + (dialog && dialog !== top ? " (" + words(dialog) + " の中)" : "");

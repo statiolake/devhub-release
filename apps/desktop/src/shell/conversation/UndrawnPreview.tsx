@@ -1,5 +1,3 @@
-/** A source that would not draw: its code, and a line under it saying why. */
-
 import { CodeBlock } from "./CodeBlock";
 import type { PreviewProps } from "./Preview";
 

@@ -1,4 +1,3 @@
-/** A map of what was asked under each key, as `keptUnlessFailed` uses it. */
 interface KeptAnswers<K, T> {
   get(key: K): Promise<T> | undefined;
   set(key: K, answer: Promise<T>): unknown;

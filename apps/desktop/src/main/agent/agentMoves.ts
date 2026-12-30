@@ -8,7 +8,6 @@
 import type { AgentId } from "../../model/ids.js";
 import type { Agent } from "../../model/agent.js";
 
-/** As a waiter is handed it. */
 export interface AgentMovesPort {
 	/** Now: taken before looking, so a move during the look is not missed. */
 	mark(): number;
@@ -30,7 +29,7 @@ export class AgentMoves implements AgentMovesPort {
 		for (const look of [...this.#waiting]) look();
 	}
 
-	/** Every Agent there is, as it is now: one whose status changed has moved, and so has one that is gone. */
+	/** Every Agent there is, as it is now. */
 	observe(agents: readonly Pick<Agent, "id" | "status">[]): void {
 		const before = this.#statuses;
 		const now = new Map(agents.map((agent) => [agent.id, agent.status]));

@@ -3,9 +3,9 @@
 import type { Edges } from "../../model/geometry";
 
 export interface Offscreen {
-  /** How many lie past each edge; a side with none is absent. */
+  /** A side with none is absent. */
   readonly counts: Partial<Record<keyof Edges, number>>;
-  /** The nearest past each edge, by its ref. */
+  /** By its ref. */
   readonly nearest: Partial<Record<keyof Edges, string>>;
 }
 

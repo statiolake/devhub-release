@@ -1,19 +1,10 @@
 /**
  * The window's page, which its entry (`start.ts`) reads: one document drawing
- * every region of the window (`window/ShellDocument.tsx`,
- * `docs/window-and-pages.md`).
+ * every region of the window (`window/ShellDocument.tsx`).
  *
- * It is read while main still starts, and asks main for nothing until main
- * says that everything it will ask of is there (`started`): the one place of
- * the document that waits for the start.
- *
- * What the document needs once, whatever it draws, is installed here,
- * outside React, so no remount can drop any of it: the failure handler, the
- * selection guard, the palette and the monospace family (kept current when
- * the settings change), the mouse's side buttons, the lightboxes main is
- * told of, the zoom's badge, the keyboard's layer (`window/keyboard.ts`),
- * the pointer's watch (`window/arrangement.tsx`) and the perf record
- * (`perfRecorder.ts`).
+ * It is read while main still starts, and asks main for nothing until main says
+ * that everything it will ask of is there (`started`): the one place of the
+ * document that waits for the start.
  */
 
 import { aboutOf } from "./window/pageAbout";
@@ -67,41 +58,28 @@ startupMark("page:read");
 await shellBridge().started();
 startupMark("page:asks");
 
-// The Editors' Monaco leaves some of its own cancellations unhandled,
-// which are not failures: dropped before the root handler hears them.
+// Before the root handler, which must not hear them (`monaco/load.ts`).
 ignoreMonacoCancellations(window);
 installRootFailureHandler();
-// What no one caught, raised once for the whole document.
 subscribeToUnhandled((error) => {
   raise(shellBridge(), error);
 });
-// The pages' notices, said as DevHub's notices (`docs/page-notices.md`).
 connectPageNotices(shellBridge(), aboutOf);
 installSelectionGuard(document);
 installLinkHint(document);
-// A link the pointer rests on: its origin connected ahead of the click.
 installLinkRest((url, source) => {
   shellBridge().linkRested(url, source.kind === "tab" ? source.tab : undefined);
 });
 installPalette(document);
 installWindowKey(document);
 installMonoFont(document);
-// The mouse's side buttons are Back and Forward where the pointer is
-// (`historyButtons.ts`); from the keyboard it is `Cmd+Q ,` / `.`
-// (`model/commands.ts`).
 installHistoryButtons(document, (direction, over) => {
   shellBridge().walkHistory({ direction, ...regionUnder(over) });
 });
-// A disabled control takes no focus from what has the keys.
 installDisabledControlGuard(document);
 installRoleKeys(document);
-// A lightbox open is closed by Back and Forward, not walked under: main is
-// told while one is (`lightboxLayer.ts`).
 reportLightboxes(shellBridge());
-// The Agent panes' zoom, said for a moment when it changes.
 installZoomIndicator(document);
-// Main's placements arrive as the Model's (`documentModel.ts`): the
-// newest of a frame lands, with the arrangement it is for.
 installPageKeyboard({
   onBrowserPageFocus: (listener) => shellBridge().onBrowserPageFocus(listener),
   documentTookKeys: () => {
@@ -125,7 +103,6 @@ installPageKeyboard({
   },
 });
 tellCompositions(shellBridge());
-// The find commands on the page with the keyboard, and what it can find.
 installFinds(shellBridge());
 installQuestions(shellBridge());
 installPointerWatch();
@@ -134,8 +111,6 @@ installPointerWatch();
 // which only main knows (`model/windowTitles.ts`).
 document.title = WINDOW_TITLES.shell;
 
-// The boundaries are per region (`ShellDocument.tsx`, `PageBoundary.tsx`):
-// one region that throws while rendering takes only itself.
 createRoot(container).render(
   <StrictMode>
     <WindowKeys>

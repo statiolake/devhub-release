@@ -1,8 +1,3 @@
-/**
- * Bringing something of the conversation into view: a request that waits, a
- * background task's call.
- */
-
 import {
   useCallback,
   useLayoutEffect,
@@ -36,8 +31,8 @@ export function useReveal(
   latest: RefObject<Transcript>,
   maximize: SubagentLayout["maximize"],
 ): (wanted: Reveal) => void {
-  // Something drawn in the conversation while a subagent fills the pane is
-  // shown by switching back first; it is then found once it is drawn.
+  // Something in the conversation while a subagent fills the pane: switched
+  // back first, and found once it is drawn.
   const [revealing, setRevealing] = useState<Reveal | undefined>(undefined);
   const show = useCallback(
     (wanted: Reveal) => {

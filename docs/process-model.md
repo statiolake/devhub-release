@@ -95,14 +95,14 @@ each process is where it is, with what was measured:
 ### What keeps the idle cost down
 
 - **Blind polls slow down while nobody is looking.** One rule
-  (`main/shell/pollCadence.ts`, `stretchFactor`) multiplies the interval of every
-  loop that can only ask: ×1 with a DevHub window focused, ×3 unfocused, ×10 with
-  every window hidden or minimised or the machine idle, twice that on battery
-  while not in front. `presence.ts` tells it Electron's facts. On it: the Agent
-  and terminal rounds, repository status, the Orchestrator's GitHub polls. A
-  reaction to something known to have changed, a deadline and a rate limit's
-  wait are never stretched, and coming back runs at once every poll whose own
-  interval has passed.
+  (`main/shell/pollCadence.ts`, `stretchFactor`) stretches the interval of every
+  loop that can only ask: not at all with a DevHub window focused, some
+  unfocused, more with every window hidden or minimised or the machine idle, and
+  twice as much on battery while not in front. `presence.ts` tells it Electron's
+  facts. On it: the Agent and terminal rounds, repository status, the
+  Orchestrator's GitHub polls. A reaction to something known to have changed, a
+  deadline and a rate limit's wait are never stretched, and coming back runs at
+  once every poll whose own interval has passed.
 - **The document draws only what changed.** A snapshot is shared with the last one
   where equal (`shell/model/sharedStructure.ts`), so a Sidebar row whose facts
   did not move is not drawn again; one that says what the last one said is not
@@ -114,15 +114,15 @@ each process is where it is, with what was measured:
 ## Quitting
 
 Every way out of DevHub — the menu's Quit, Command-Q, SIGINT/SIGTERM
-(`shell/quitTrace.ts`), the coordinator's `detach` — is `app.quit()`, which
-is `before-quit`, which is the one shutdown (`shell/lifecycle.ts`). Its one
-handler (`answerQuits`) is there before Electron is ready, so no moment of
-DevHub's life has another. It refuses Electron's own quit every time, a second
-quit included (it joins the shutdown under way); Electron's would close the
-windows under it.
+(`shell/quitTrace.ts`), the coordinator's `detach` — is `app.quit()`, which is
+`before-quit`, which is the one shutdown (`shell/lifecycle.ts`). Its one handler
+(`answerQuits`) is there before Electron is ready, so no moment of DevHub's life
+has another. It refuses Electron's own quit every time, a second quit included
+(it joins the shutdown under way); Electron's would close the windows under it.
 The shutdown is ordered, run once, and bounded: the `stopping` steps are waited
-for 3 s and the `stopped` ones 1 s, and past that the rest are begun, in the same
-order, without waiting, so its last step is reached either way. Then the files of
+for `SHUTDOWN_DEADLINE_MS` and the `stopped` ones `LET_GO_DEADLINE_MS`
+(`shell/lifecycle.ts`), and past that the rest are begun, in the same order,
+without waiting, so its last step is reached either way. Then the files of
 DevHub's own that memory is ahead of are written (`flushUnwrittenFiles`,
 [state-files.md](state-files.md)), whether the shutdown ended or ran past its
 deadline, and `app.exit(0)`.
@@ -145,70 +145,36 @@ deadline, and `app.exit(0)`.
 |            | end the SSH agent                             | DevHub's own, when it started one                                                                                                                                                                                                                                                                                   |
 |            | let go of the process host                    | last (`main.ts`), once it has killed what it was told to: what still runs starts in main again                                                                                                                                                                                                                      |
 
-`stopped` is the state the code knows the pages are closed in: `pageIpc`
-serves no page (a `send` is not delivered, an `invoke` never answered, a
-channel whose service was let go of meets the same door rather than
-Electron's "No handler registered"); the controller draws nothing (`Pushes`,
-the states, the window's title), carries out none of the model's moves (`Operations`), and says a
-failure on the log instead of raising a notice (`report`). Work that
-was in flight fails then _because_ its runtime was let go of, and that is
-said for what it is: only once the `stopped` steps let go of the runtimes
-(`runtimesLetGo()`), or for the sweep its own cancellation, is a terminal
-request, a terminal-activity round, a sweep or a published failure ending
-said at INFO. A failure while `stopping`, with the runtimes still there, is an
-ERROR as at any other time. A change to the
-model after the state was written is not written, and said as a warning.
-A `devhub --tell` that would change something, arriving on a connection the
-socket's close left open, is refused while DevHub quits, saying why. A step that fails is an error on the log (and in a test,
-a failure); a shutdown past a deadline says which step was still running.
-`isQuitting()`, `pagesClosed()` and `runtimesLetGo()` are the one fact
-every owner asks (`shellWindow`, the page supervisors, the browser host, the
-Editor host, the `devhub --tell` service, the terminal service, the
-terminal-activity round, the sweep); none keeps a flag of its own.
+`stopped` is the state the code knows the pages are closed in: `pageIpc` serves
+no page (`guardIpc`); the controller draws nothing (`Pushes`, the states, the
+window's title), carries out none of the model's moves (`Operations`), and says
+a failure on the log instead of raising a notice (`report`). Work that was in
+flight fails then _because_ its runtime was let go of, and that is said for what
+it is: only once the `stopped` steps let go of the runtimes (`runtimesLetGo()`),
+or for the sweep its own cancellation, is a terminal request, a
+terminal-activity round, a sweep or a published failure ending said at INFO. A
+failure while `stopping`, with the runtimes still there, is an ERROR as at any
+other time. A change to the model after the state was written is not written,
+and said as a warning. A `devhub --tell` that would change something, arriving
+on a connection the socket's close left open, is refused while DevHub quits,
+saying why. A step that fails is an error on the log (and in a test, a failure);
+a shutdown past a deadline says which step was still running. `isQuitting()`,
+`pagesClosed()` and `runtimesLetGo()` are the one fact every owner asks
+(`shellWindow`, the page supervisors, the browser host, the Editor host, the
+`devhub --tell` service, the terminal service, the terminal-activity round, the
+sweep); none keeps a flag of its own.
 
-`diagnostics/mainErrors.ts` takes every uncaught exception: it is written to
+`diagnostics/mainErrors.ts` takes every uncaught exception of main (a renderer's
+are not main's): it is written to
 the log (and, in a test, to `DEVHUB_TEST_MAIN_ERRORS`), shown in a native
-error box once those same files are written, and DevHub exits with status 1, as it does when the launch itself
-fails (the first snapshot is made in it), or when `state.json` is
-one DevHub will not start on (newer than the build, not a private file, or
-one whose Workspaces the domain refuses). That refusal is
-shown under its own title with the file and the reason, and comes before
-the run's first write, so the file and its `.bak` are left as they were: a
-start on an empty model beside it would have written that model over both
-within two saves. One wrong value in
-it costs that value: a value of the screen (a width, a zoom, what was
-selected), or one read again at every start, takes its default; an entry of a
-list (a Workspace, an Agent, a thing closed) is left out and the others are
-kept. So is an Agent the domain refuses, which is asked once the keys of old
-snapshots have been moved to the secret store. The file as it was is kept as
-the first free of `state.json.corrupt`, `state.json.corrupt.1`, … (never
-over an earlier one), with the
-mode of `state.json` (0600), and a notice names each. A file kept so may hold,
-as plain text, a key an old version of DevHub wrote into it; where the start
-moved one, the notice says so. That file is read, and
-not the `.bak`, though the `.bak` reads whole: it is the newer, and what
-happened since is worth more than the value. A file that is no JSON, or whose
-frame is broken (its list of Workspaces is no list, its tmux socket or its
-shutdown does not read), is moved aside the same way and the run goes
-on from the `.bak` or empty, said on the toast; one that cannot be moved
-aside refuses the start the same way. What such a run, or one an entry was left out of, does not name is not
-known to be gone, so for that run nothing goes for being unnamed: no session
-of DevHub's is ended, no Agent's host files, draft, waiting message, group
-chat or key in the secret store is removed (`LoadMetadata.setAside`). The
-notice says which files were set aside, that the file mended and put back as
-`state.json` brings everything back, and that the next start without it ends
-what is left: it begins from the file this run wrote. Until then those
-Agents run unseen, a task's member among them, whose task has it as stopped.
-A resume gives an Agent a new id, and a task's record keeps the ones it had
-(`TaskAgent.ranAs`): what goes on with a conversation, whoever asks for it
-(`agent resume`, the board, the picker, a restart, `/resume`), first ends
-what still runs under one of them, says so on the log, and is refused when
-that could not be ended. No such record is kept for an Agent of no task: its
-conversation resumed meanwhile runs twice, which the notice says too. `test/app/quit-fuzz.mjs` (the `quit` stage) quits the app while it
-starts Agents, runs the Orchestrator, polls a fake GitHub, bursts a terminal
-or answers `devhub` commands, and while it is still starting, by every way of quitting.
+error box once those same files are written, and DevHub exits with status 1, as it does
+when the launch itself fails (the first snapshot is made in it), or when
+`state.json` is one DevHub will not start on ([state-files.md](state-files.md),
+"`state.json`").
 
-What is not covered: a renderer's own errors are not main's.
+`test/app/quit-fuzz.mjs` (the `quit` stage) quits the app while it starts Agents,
+runs the Orchestrator, polls a fake GitHub, bursts a terminal or answers `devhub`
+commands, and while it is still starting, by every way of quitting.
 
 ### The start
 
@@ -237,15 +203,16 @@ two things (`shell/lifecycle.ts`):
   last steps the other way round (what was made last stands on what was before it),
   which is the table above whatever has been made.
 
-The step a quit finds under way runs to its end and the shutdown waits for it (until its deadline), so
-a part is made whole and then stopped, and no step of the start runs beside one of
-the shutdown. What that step fails with is the shutdown's to report; the box a
-failed start is said in does not come. A step that waits for something outside
-DevHub takes `quitSignal()` and ends it: the login shell is killed with what its
-profile was running. The `devhub` commands held for the start are answered as the
-quit begins ([devhub-cli.md](devhub-cli.md), "While DevHub starts"). No window
-appears from then on (`shell/firstPaint.ts`, `ShellWindow.raise`), and the 3 s
-hold as for any quit.
+The step a quit finds under way runs to its end and the shutdown waits for it
+(until its deadline), so a part is made whole and then stopped, and no step of
+the start runs beside one of the shutdown. What that step fails with is the
+shutdown's to report; the box a failed start is said in does not come. A step
+that waits for something outside DevHub takes `quitSignal()` and ends it: the
+login shell is killed with what its profile was running. The `devhub` commands
+held for the start are answered as the quit begins
+([devhub-cli.md](devhub-cli.md), "While DevHub starts"). No window appears from
+then on (`shell/firstPaint.ts`, `ShellWindow.raise`), and the deadlines hold as
+for any quit.
 
 **Nothing half read is written.** Each file of DevHub's own is read whole before
 there is anything that writes it. `state.json` is read, accepted and marked as this
@@ -284,29 +251,31 @@ Why a button for one and not for the other: `docs/decisions/helper-processes.md`
 When DevHub is slow, `devhub --tell debug cpu-profile [<seconds>]` (10 by
 default, 1 to 120) records main's thread with Node's own inspector, in
 process — no port is opened and nothing leaves the machine — and prints the
-path of the `.cpuprofile` it wrote, in the log folder (`DevHub: Open Log`'s
-folder; on a Mac `~/Library/Application Support/DevHub/logs/`). Run it while
+path of the `.cpuprofile` it wrote, in the log's folder
+([state-files.md](state-files.md)). Run it while
 the slowness is happening and send the file; Chrome DevTools' Performance
 panel or speedscope opens it (`diagnostics/cpuProfile.ts`). Off until asked,
 one at a time; the person's, refused to an Agent.
 
-`apps/desktop/test/perf/load.mjs` is the load it is checked against here:
-the app from a checkout under Xvfb, the orchestrator in full mode with 20
-tasks, fake Claude and Codex Agents streaming at the real rate
-(`fake-claude-stream.mjs`, `fake-codex-stream.mjs`), and, from `/proc`,
-main's thread CPU and every process of the app's — the engine, the pty,
-process and UI hosts by their service names and each renderer by its page,
-as `devhub --metrics` names them, the rest of the tree by command — plus
-main's startup stages (`DEVHUB_STARTUP_TRACE=1`), and the same command for
-the profile. A task or Agent it could not make is in its `errors`, and the
-run exits 1.
-
 ## Measuring
 
 `apps/desktop/test/perf/load.mjs` and `navigation.mjs` measure an isolated
-instance under Xvfb: main's thread, every process, the document's nodes and
-frames. For input to paint, a build of the pages with `DEVHUB_PERF_PROBE=1`
-calls a hook the harness puts in the page at the moment a frame is drawn
-(`shell/perfProbe.ts`; compiled out of every other build). The latency of a key
-while conversations stream is held by `test/latency`
-([decisions/window.md](decisions/window.md), "The latency guard").
+instance under Xvfb: the first the CPU of main's thread and of every process
+while the Orchestrator runs and Agents stream, the second the person's moves
+around the window. The head of each says how it is run. A build of the pages
+with `DEVHUB_PERF_PROBE=1` calls a hook a harness puts in the page as a
+conversation's event arrives and as it is drawn (`shell/perfProbe.ts`; compiled
+out of every other build).
+
+**The latency guard** (`test/latency`) holds the latency of a key while
+conversations stream. Keys typed through X into a terminal and into Monaco are
+timed to the frame that paints them, with three conversations still and then
+streaming in the same document: the real surface, fold and render workers, each
+over a long history and with answers of prose, formulas, code, a table and
+diagrams. It fails when streaming adds more than `ADDED_BOUND_MS` to either
+median, when the conversations fall behind the pace fed to them, or when the
+document's thread is held over `LONGEST_TASK_MS` at once, not counting what it
+waited for a CPU. Its bounds are a quiet machine's, so it runs alone, after the
+other suites. `LATENCY_PIPELINE=off` draws in place on the document's thread, to
+show that the guard catches it. What was measured with it:
+[decisions/window.md](decisions/window.md), "The latency guard".

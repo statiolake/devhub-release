@@ -9,21 +9,15 @@ It has no key (`LINE_ONLY_COMMANDS`): it is for the moment the Mac is slow,
 not for every day; a person who wants one binds it in `[[keybindings]]`
 (`keybindings.md`).
 
-It exists to answer "why is my Mac slow" with facts, and to act on the answer:
-stop an Agent, end a runaway process. The other question a person running many
-Agents has, who used how many tokens, is the [Token Manager](token-manager.md),
-a window of its own.
+Who used how many tokens is the [Token Manager](token-manager.md)'s, a window of
+its own.
 
 ## The window
 
-A window of its own, made the way Settings is (`main/shell/pageWindow.ts`; its
-own part is `taskManagerWindow.ts`; see [window-and-pages.md](window-and-pages.md)): its own entry
-`task-manager.html`, its own preload (`preload/taskManager.ts`) exposing
-`window.devhubTaskManager` (its calls, declared once as `TASK_MANAGER_CALLS`
-in `ipc/taskManager.ts`) and the failure contract every page has, a
-singleton, `hiddenInset`, the theme's ground as its background. It wears the
-palette DevHub wears and follows a change to it (the state `onTheme`),
-dark and light.
+A window of its own, made the way Settings is
+([window-and-pages.md](window-and-pages.md); its own part is
+`main/shell/taskManagerWindow.ts`, its calls `TASK_MANAGER_CALLS` in
+`ipc/taskManager.ts`).
 
 **The header** is the machine: memory used of total, broken down the way
 Activity Monitor does — one bar of App, Wired, Compressed and Cached files,
@@ -46,14 +40,15 @@ their unit. Each row has two memory figures, each summed over its subtree:
 
 A short track ahead of the footprint is the row's share of DevHub's total
 footprint; the part in RAM is solid and the rest faint, so a row whose pages
-were compressed or swapped out keeps its length and loses its fill. A row of 15% or more is in the accent. A row's actions show
-under the pointer or with the row selected:
+were compressed or swapped out keeps its length and loses its fill. A heavy row
+(`HEAVY_SHARE`) is in the accent. A row's actions show under the pointer or with
+the row selected:
 
-| Row       | Actions                                                                 |
-| --------- | ----------------------------------------------------------------------- |
-| Workspace | 表示                                                                    |
-| Agent     | 停止 (the Agent's own stop, with its question in the main window), 表示 |
-| a process | 終了… (not on DevHub's own processes)                                   |
+| Row       | Actions                                                                    |
+| --------- | -------------------------------------------------------------------------- |
+| Workspace | 表示                                                                       |
+| Agent     | 閉じる (the Agent's own close, with its question in the main window), 表示 |
+| a process | 終了… (not on DevHub's own processes)                                      |
 
 **スナップショットをコピー** puts the table on the clipboard as text, with the real
 names: the header with the breakdown and what the two memory columns are
@@ -84,7 +79,7 @@ Other ─ whatever an Electron process started that none of the above accounts
 ```
 
 - **Which processes are Electron's**: `app.getAppMetrics()`. A row says a
-  utility's name as words (`Terminal host (pty)`).
+  utility's name as words (`HELPERS`).
   DevHub's own processes are shown without what they started — main starts
   everything — and what they started is attributed by the anchors below it,
   or is Other.
@@ -175,10 +170,8 @@ PageTables`), Compressed zswap's pool (`Zswap`, holding `Zswapped`), Cached
 
 Main keeps no timer. The page asks for a snapshot while it is visible —
 `document.visibilityState`, which a minimised, hidden or covered window loses —
-one request at a time, the next two seconds after the last answered. A refresh
-is two `ps`, one look at the PTY server (one `tmux` client), on macOS one `devhub-footprint`, one `sysctl` and
-one `vm_stat`, on Linux a read of `/proc/meminfo` and of each DevHub
-process's `/proc/<pid>/status`, and `getAppMetrics`. A window nobody can see costs nothing.
+one request at a time, the next `REFRESH_MS` after the last answered. Each is the
+few programs named above, each run once. A window nobody can see costs nothing.
 
 ## Ending a process
 

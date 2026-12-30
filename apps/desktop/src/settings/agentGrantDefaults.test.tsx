@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * What every Agent's grants start at (`[browser] agent_access`, `[secrets]
- * agent_access`): one switch per grant on the General screen, each written
- * to its own table, all off by default.
- */
-
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";

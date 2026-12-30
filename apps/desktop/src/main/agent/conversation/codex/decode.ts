@@ -1,32 +1,13 @@
 /**
- * What `codex app-server` prints, read into the shapes the adapter uses.
+ * What `codex app-server` prints, read into the shapes the adapter uses. The
+ * wire is JSON-RPC 2.0, one message per line; app-server leaves out the
+ * `"jsonrpc"` member.
  *
- * The wire is JSON-RPC 2.0, one message per line (app-server leaves out the
- * `"jsonrpc"` member). A line is one of four things: a response to a request
- * DevHub made, an error response to one, a notification, or a request the
- * server makes of DevHub (an approval, a question).
- *
- * Every reader here checks only the fields the adapter reads, and each result
- * type is a `Pick` of the vendored upstream type (`./protocol/`), so a field
- * upstream renames or retypes is a compile error here rather than a silent
- * `undefined` at run time. A field that is absent and a field that is `null`
- * read the same: the server omits some nullable fields and sends others as
- * `null`, and nothing here tells the two apart.
- *
- * A message that does not have the shape its reader expects throws the shared
- * `ProtocolMismatch`, naming the path that did not fit and the CLI's version
- * (which is why every reader takes the `Reader` that knows it). The adapter
- * reads past it: a notification it could not read is a notice, a request is
- * declined, and only a handshake answer it cannot read at all breaks the
- * conversation (a broken conversation would break again on every replay of
- * the same journal, so it could never be resumed).
- *
- * Codex grows. A word a newer CLI adds to a set DevHub reads (a status, a
- * kind) is read past with `known`, which reports it to the Reader's `drift`
- * and reads as a stated fallback; an item of a known type that does not have
- * its shape is an `unreadable` item, shown as it came; a turn of a thread's
- * history that cannot be read is left out, and said. What a reader reads
- * past, it reports — never silently.
+ * Each result type is a `Pick` of the vendored upstream type (`./protocol/`),
+ * so a field upstream renames or retypes is a compile error here rather than a
+ * silent `undefined` at run time. A field that is absent and a field that is
+ * `null` read the same: the server omits some nullable fields and sends others
+ * as `null`, and nothing here tells the two apart.
  */
 
 import { Place } from "../../../../model/place.js";
@@ -67,7 +48,6 @@ import type { McpServerElicitationRequestParams } from "./protocol/v2/McpServerE
 import type { ItemGuardianApprovalReviewCompletedNotification } from "./protocol/v2/ItemGuardianApprovalReviewCompletedNotification.js";
 import type { ItemCompletedNotification } from "./protocol/v2/ItemCompletedNotification.js";
 import type { GuardianApprovalReview } from "./protocol/v2/GuardianApprovalReview.js";
-import type { GetAccountResponse } from "./protocol/v2/GetAccountResponse.js";
 import type { FileChangeRequestApprovalParams } from "./protocol/v2/FileChangeRequestApprovalParams.js";
 import type { FileChangePatchUpdatedNotification } from "./protocol/v2/FileChangePatchUpdatedNotification.js";
 import type { ErrorNotification } from "./protocol/v2/ErrorNotification.js";
@@ -89,6 +69,7 @@ import {
 } from "../elicitation.js";
 import type { AgentGoal, GoalStatus } from "../../../../model/goal.js";
 import { usageWindow, type UsageWindow } from "../../../../model/usage.js";
+import { asString } from "../../../../model/record.js";
 
 // ---------------------------------------------------------------------------
 // The envelope.
@@ -114,12 +95,10 @@ export type CodexMessage =
 			readonly params: unknown;
 	  };
 
-/** What Codex refused a request with: its words, and their code. */
 export const refusalWords = (
 	error: Extract<CodexMessage, { readonly kind: "error" }>,
 ): string => `${error.message} (${String(error.code)})`;
 
-/** One line off app-server's stdout. */
 export function decodeLine(r: Reader, line: string): CodexMessage {
 	let value: unknown;
 	try {
@@ -174,7 +153,7 @@ export function decodeLine(r: Reader, line: string): CodexMessage {
 
 export type Initialized = Pick<InitializeResponse, "userAgent">;
 
-/** `initialize`'s answer. A user agent DevHub cannot read only leaves the version unsaid. */
+/** A user agent DevHub cannot read only leaves the version unsaid. */
 export function initializeResponse(r: Reader, value: unknown): Initialized {
 	const o = r.fields(value, Place.of("result"));
 	return {
@@ -187,19 +166,19 @@ export function initializeResponse(r: Reader, value: unknown): Initialized {
 
 export type AccountReading = {
 	/**
-	 * The kind of sign-in (`Account["type"]`), or null when there is none.
-	 * A string rather than the vendored union: a kind a newer Codex adds is
-	 * still a sign-in.
+	 * There is no account, and its provider asks for OpenAI's. A provider of the
+	 * person's own has no account and needs none.
 	 */
-	readonly account: string | null;
+	readonly needsSignIn: boolean;
 	/** Whether it is a ChatGPT sign-in: only that has a plan, and its limits. An API key, a cloud's or a provider of the person's own has none. */
 	readonly onPlan: boolean;
-	readonly requiresOpenaiAuth: GetAccountResponse["requiresOpenaiAuth"];
 };
 
 export function accountResponse(r: Reader, value: unknown): AccountReading {
 	const o = r.fields(value, Place.of("result"));
 	const given = o["account"];
+	// A string rather than the vendored union: a kind a newer Codex adds is
+	// still a sign-in.
 	const account =
 		given === null || given === undefined
 			? null
@@ -209,9 +188,10 @@ export function accountResponse(r: Reader, value: unknown): AccountReading {
 					Place.of("result.account"),
 				);
 	return {
-		account,
+		needsSignIn:
+			r.boolean(o, "requiresOpenaiAuth", Place.of("result")) &&
+			account === null,
 		onPlan: account === "chatgpt",
-		requiresOpenaiAuth: r.boolean(o, "requiresOpenaiAuth", Place.of("result")),
 	};
 }
 
@@ -220,14 +200,13 @@ export type ThreadFacts = Pick<
 	"parentThreadId" | "agentNickname" | "historyMode"
 > & {
 	readonly id: SessionId;
-	/** The thread's own model and directory: what an answer that leaves them out falls back to. */
+	/** What an answer that leaves them out falls back to. */
 	readonly model: string | null;
 	readonly cwd: string | null;
 	readonly turns: readonly TurnFacts[];
 	/**
-	 * Whether the person may start or steer this thread's turns themselves:
-	 * `canAcceptDirectInput`, which app-server prints (0.156.1 does) though
-	 * its pinned schema does not list it. Absent is no: nothing says yes.
+	 * `canAcceptDirectInput`, which app-server prints (0.156.1 does) though its
+	 * pinned schema does not list it. Absent is no: nothing says yes.
 	 */
 	readonly takesDirectInput: boolean;
 	/** Kept nowhere, as a side question's is. */
@@ -274,9 +253,8 @@ export type ThreadOpened = Pick<ThreadStartResponse, "model" | "cwd"> & {
 };
 
 /**
- * `thread/start` and `thread/resume` answer with the same facts. Only the
- * thread's id is needed to go on; a model or directory the answer does not
- * give in the shape DevHub reads is reported, and read from the thread.
+ * Only the thread's id is needed to go on; a model or directory the answer does
+ * not give in the shape DevHub reads is reported, and read from the thread.
  */
 export function threadOpenedResponse(r: Reader, value: unknown): ThreadOpened {
 	const o = r.fields(value, Place.of("result"));
@@ -297,11 +275,9 @@ export function threadOpenedResponse(r: Reader, value: unknown): ThreadOpened {
 	};
 }
 
-/** One earlier thread, as `thread/list` names it: what the resume picker shows. */
 export type ListedThread = Pick<Thread, "preview" | "name" | "cwd"> & {
 	readonly id: SessionId;
 	readonly updatedAtMs: number;
-	/** The branch it was on, if Codex noted one. */
 	readonly branch: string | undefined;
 };
 
@@ -349,7 +325,6 @@ export type ModelChoice = Pick<
 	readonly defaultEffort: string;
 };
 
-/** One page of `model/list`, and where the next one starts, if there is one. */
 export function modelListResponse(
 	r: Reader,
 	value: unknown,
@@ -375,9 +350,8 @@ export function modelListResponse(
 }
 
 /**
- * One MCP server as `mcpServerStatus/list` names it: the fields the panel
- * reads, with the statuses kept as Codex's words, so a word a later Codex
- * adds is shown rather than refused.
+ * The statuses are kept as Codex's words, so a word a later Codex adds is shown
+ * rather than refused.
  */
 export interface CodexMcpServer {
 	readonly name: string;
@@ -390,7 +364,6 @@ export interface CodexMcpServer {
 	readonly toolsError: string | null;
 }
 
-/** One page of `mcpServerStatus/list`, and the cursor of the next. */
 export function mcpServerStatusListResponse(
 	r: Reader,
 	value: unknown,
@@ -415,10 +388,7 @@ export function mcpServerStatusListResponse(
 	};
 }
 
-/**
- * A skill `skills/list` names, as the composer offers it after `$` and a turn
- * is given it (`UserInput`'s `skill`, by name and the path of its SKILL.md).
- */
+/** `path`: of its SKILL.md. */
 export interface SkillChoice {
 	readonly name: string;
 	readonly description: string;
@@ -426,10 +396,9 @@ export interface SkillChoice {
 }
 
 /**
- * The enabled skills `skills/list` names for the thread's directory, in its
- * order. The short description is the one a picker shows, where the skill
- * has one (`interface.shortDescription`, else the legacy
- * `shortDescription`); otherwise its description.
+ * The enabled ones. The short description is the one a picker shows, where the
+ * skill has one: `interface.shortDescription`, else the legacy
+ * `shortDescription`.
  */
 export function skillsListResponse(
 	r: Reader,
@@ -465,16 +434,11 @@ export function skillsListResponse(
 	return entries.flat().flatMap((each) => (each.enabled ? [each.skill] : []));
 }
 
-/** A response whose content DevHub does not read still has to be an object. */
 export function anyObjectResponse(r: Reader, value: unknown): void {
 	r.fields(value, Place.of("result"));
 }
 
-/**
- * The turn a message went to, as `turn/start` (`TurnStartResponse`, the turn
- * it started) or `turn/steer` (`TurnSteerResponse`, the turn it joined)
- * answers: the turn whose `turn/completed` answers the message.
- */
+/** `turn/start` answers the turn it started, `turn/steer` the one it joined. */
 export function messageTurn(
 	r: Reader,
 	method: "turn/start" | "turn/steer",
@@ -490,7 +454,6 @@ export function messageTurn(
 		: r.string(o, "turnId", Place.of("result"));
 }
 
-/** Codex's goal statuses, in DevHub's vocabulary (`model/goal.ts`). */
 const GOAL_STATUSES: Readonly<Record<ThreadGoalStatus, GoalStatus>> = {
 	active: "active",
 	paused: "paused",
@@ -501,9 +464,8 @@ const GOAL_STATUSES: Readonly<Record<ThreadGoalStatus, GoalStatus>> = {
 };
 
 /**
- * `thread/goal/updated` (`ThreadGoalUpdatedNotification`): the thread and
- * its goal as it stands now. A status a newer Codex adds is reported and
- * read as `active`, the goal still being set.
+ * A status a newer Codex adds is reported and read as `active`, the goal still
+ * being set.
  */
 export function goalUpdated(
 	r: Reader,
@@ -533,7 +495,7 @@ export function goalUpdated(
 	};
 }
 
-/** `thread/goal/cleared` (`ThreadGoalClearedNotification`): whose goal went. */
+/** Whose goal went. */
 export function goalCleared(r: Reader, params: unknown): string {
 	return r.string(
 		r.fields(params, Place.of("params")),
@@ -542,7 +504,7 @@ export function goalCleared(r: Reader, params: unknown): string {
 	);
 }
 
-/** `thread/goal/clear`'s answer (`ThreadGoalClearResponse`): whether there was a goal to clear. */
+/** Whether there was a goal to clear. */
 export function goalClearResponse(r: Reader, value: unknown): boolean {
 	return r.boolean(
 		r.fields(value, Place.of("result")),
@@ -551,7 +513,6 @@ export function goalClearResponse(r: Reader, value: unknown): boolean {
 	);
 }
 
-/** `thread/revert`'s answer. What it took back is the request's to say; the thread is only checked. */
 export function threadRevertResponse(r: Reader, value: unknown): void {
 	const o = r.fields(value, Place.of("result"));
 	r.string(
@@ -570,10 +531,8 @@ export type TurnFacts = Pick<Turn, "id" | "status" | "durationMs"> & {
 	readonly error: TurnErrorFacts | null;
 };
 
-/** The `codexErrorInfo` of a turn the provider refused as unauthenticated. */
 const UNAUTHORIZED = "unauthorized" satisfies CodexErrorInfo;
 
-/** The `codexErrorInfo` of a turn, or an image, stopped by the plan's usage limit. */
 export const USAGE_LIMIT_EXCEEDED =
 	"usageLimitExceeded" satisfies CodexErrorInfo;
 
@@ -584,27 +543,23 @@ const TURN_STATUSES = [
 	"inProgress",
 ] as const;
 
-/** A `TurnError`, as a turn and an `error` notification carry it. */
 export interface TurnErrorFacts {
 	/** Its message, with its additional details after it. */
 	readonly message: string;
-	/** `codexErrorInfo` as one word: the kind, without an object's details. */
 	readonly kind: string | null;
 	/**
-	 * The plan's usage limit was reached: the turn stopped for it. On an API
-	 * key Codex says the same of a key out of quota ("Quota exceeded. Check
-	 * your plan and billing details."), which no reset lifts (`onPlan`).
+	 * On an API key Codex says the same of a key out of quota ("Quota exceeded.
+	 * Check your plan and billing details."), which no reset lifts (`onPlan`).
 	 */
 	readonly usageLimited: boolean;
-	/** The provider refused the sign-in: no turn gets past it until the person signs in again. */
 	readonly unauthorized: boolean;
 }
 
 /**
- * A `TurnError`. `codexErrorInfo` is a kind in a word, or a kind with its
- * details as an object (`{ "httpConnectionFailed": { … } }`); from 0.165 on
- * upstream's own type admits any word or object, so only the word, or the
- * object's one key, is read.
+ * `codexErrorInfo` is a kind in a word, or a kind with its details as an object
+ * (`{ "httpConnectionFailed": { … } }`); from 0.165 on upstream's own type
+ * admits any word or object, so only the word, or the object's one key, is
+ * read.
  */
 export function turnError(
 	r: Reader,
@@ -691,7 +646,6 @@ export type ItemNotification = Pick<
 	"threadId" | "turnId"
 > & {
 	readonly item: Item;
-	/** When the item started, by app-server's clock (`item/started`'s `startedAtMs`). */
 	readonly startedAtMs: number | null;
 };
 
@@ -718,7 +672,6 @@ export type TextDelta = Pick<
 		"threadId" | "itemId" | "delta"
 	>;
 
-/** `item/agentMessage/delta`, `item/plan/delta`, `item/commandExecution/outputDelta`. */
 export function textDelta(r: Reader, params: unknown): TextDelta {
 	const o = r.fields(params, Place.of("params"));
 	return {
@@ -870,17 +823,16 @@ export function tokenUsage(r: Reader, params: unknown): CodexTokenUsage {
 
 export type RateLimits = {
 	/**
-	 * The windows the update reports, primary before secondary. A window that
-	 * is null in a sparse update is left out: "not reported this time", never
-	 * "cleared".
+	 * A window that is null in a sparse update is left out: "not reported this
+	 * time", never "cleared".
 	 */
 	readonly windows: readonly UsageWindow[];
 };
 
 /**
- * The `rateLimits` snapshot of `account/rateLimits/updated`'s params, or —
- * `of` "result" — of `account/rateLimits/read`'s result: the same
- * `RateLimitSnapshot` under the same key.
+ * `of`: the params of `account/rateLimits/updated`, or the result of
+ * `account/rateLimits/read`, with the same `RateLimitSnapshot` under the same
+ * key.
  */
 export function rateLimits(
 	r: Reader,
@@ -916,11 +868,6 @@ export type TurnErrorNotice = Pick<
 > &
 	TurnErrorFacts;
 
-/**
- * `error`: a turn's error. One that will be retried (`willRetry`, a stream
- * Codex reconnects) is news; one that will not is the end of the turn, which
- * `turn/completed` then reports as failed.
- */
 export function errorNotification(r: Reader, params: unknown): TurnErrorNotice {
 	const o = r.fields(params, Place.of("params"));
 	return {
@@ -947,7 +894,6 @@ export type ReviewStarted = Pick<
 	"threadId" | "reviewId"
 >;
 
-/** `item/autoApprovalReview/started`: which review, on which thread. */
 export function reviewStarted(r: Reader, params: unknown): ReviewStarted {
 	const o = r.fields(params, Place.of("params"));
 	return {
@@ -957,12 +903,10 @@ export function reviewStarted(r: Reader, params: unknown): ReviewStarted {
 }
 
 export type ReviewCompleted = ReviewStarted & {
-	/** A finished review's outcome: it is never still in progress. */
 	readonly status: Exclude<GuardianApprovalReview["status"], "inProgress">;
 	readonly rationale: string | null;
 };
 
-/** `item/autoApprovalReview/completed`: the review's outcome and its reason. */
 export function reviewCompleted(r: Reader, params: unknown): ReviewCompleted {
 	const o = r.fields(params, Place.of("params"));
 	const review = r.fields(o["review"], Place.of("params.review"));
@@ -984,7 +928,6 @@ export type Summary = Pick<
 > &
 	Pick<ConfigWarningNotification, "summary" | "details">;
 
-/** `deprecationNotice` and `configWarning`: a summary for the user and its details. */
 export function summaryNotice(r: Reader, params: unknown): Summary {
 	const o = r.fields(params, Place.of("params"));
 	return {
@@ -1014,7 +957,6 @@ export function rerouted(r: Reader, params: unknown): Rerouted {
 	};
 }
 
-/** `thread/closed`: which thread, and nothing else. */
 export function threadClosed(
 	r: Reader,
 	params: unknown,
@@ -1028,10 +970,8 @@ export function threadClosed(
 	};
 }
 
-/** The thread a notification or a request of app-server's is about; undefined for one that names none. */
 export function threadOf(params: unknown): string | undefined {
-	const id = isJsonObject(params) ? params.threadId : undefined;
-	return typeof id === "string" ? id : undefined;
+	return asString(isJsonObject(params) ? params.threadId : undefined);
 }
 
 export function threadStarted(r: Reader, params: unknown): ThreadFacts {
@@ -1197,8 +1137,7 @@ export function userInputRequest(r: Reader, params: unknown): UserInputRequest {
 }
 
 /**
- * An elicitation of the modes DevHub takes: a form, or a page to visit. The
- * `openai/form` modes come only to a client that opts into them at
+ * The `openai/form` modes come only to a client that opts into them at
  * `initialize`, which DevHub does not.
  *
  * A plain confirmation (a form of no fields) may offer to remember its
@@ -1227,7 +1166,6 @@ export function elicitation(
 	};
 }
 
-/** The ways of remembering an acceptance `_meta.persist` offers, in DevHub's order. */
 function persistModes(r: Reader, meta: unknown): Remember[] {
 	if (meta === undefined || meta === null) return [];
 	const m = r.fields(meta, Place.of("params._meta"));

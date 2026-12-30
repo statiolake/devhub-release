@@ -1,5 +1,3 @@
-/** What a program run to its end is answered as, and what is said of one that has no end. */
-
 import { failureOf } from "../../model/failure.testKit.js";
 import { describe, expect, it } from "vitest";
 

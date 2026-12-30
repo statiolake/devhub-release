@@ -1,8 +1,5 @@
 /* A workflow's card (`WorkflowCard.tsx`). */
 
-/* A workflow is a card under its call, as a subagent is: its name and how
-   far it has got on top, a meter of its agents, then a fold per phase with
-   a row per agent. Its state is in its marks and words, never in an edge. */
 .conversation-workflow {
   display: flex;
   flex-direction: column;

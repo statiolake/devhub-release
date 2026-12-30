@@ -1,14 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The one rule every sheet's first field follows.
- *
- * Written against the hook rather than against each sheet, because the whole
- * point of it is that there is one of it: a per-sheet mount effect is a
- * per-sheet chance to focus `null` and never ask again, and that is exactly
- * what the prompt-review sheet was reported for.
- */
-
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useLayoutEffect, useState } from "react";
@@ -79,9 +70,7 @@ describe("the field a sheet opens on", () => {
     const button = screen.getByRole("button");
     button.focus();
 
-    // Coming back from another app with the caret parked on a button: the page
-    // has the keyboard, something in it holds the focus, and it is not this
-    // hook's business.
+    // Back from another app with the caret parked on a button.
     fireEvent.focus(window);
 
     expect(document.activeElement).toBe(button);

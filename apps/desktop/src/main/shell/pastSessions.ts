@@ -1,10 +1,13 @@
 /**
- * What the CLIs keep of the sessions that ran in a folder, read on its
- * machine with the command a launch there would run: listed for whoever
- * goes on with one, one of them looked into, and whether one is still kept.
+ * What the CLIs keep of the sessions that ran in a folder, read on its machine
+ * with the command a launch there would run.
  */
 
-import { sessionListed, newestFirst } from "../../model/pastSession.js";
+import {
+	sessionListed,
+	newestFirst,
+	sessionsOfProfiles,
+} from "../../model/pastSession.js";
 import type {
 	PastSession,
 	SessionScope,
@@ -21,7 +24,7 @@ import type { RequestedLocation } from "../../model/location.js";
 import type { SessionListing } from "./sessionListing.js";
 import type { AppModel } from "../../model/appModel.js";
 import { reasonOf } from "../../model/failure.js";
-import type { AgentSession, WorkspaceSessions } from "../pane/agentPages.js";
+import type { WorkspaceSessions } from "../pane/agentPages.js";
 import type { AgentProfiles } from "./agentProfiles.js";
 import {
 	sessionPresent,
@@ -34,7 +37,6 @@ import type { MachineFolder } from "../../model/machineId.js";
 export interface PastSessionsPorts {
 	readonly model: () => AppModel;
 	readonly profiles: Pick<AgentProfiles, "forSessions" | "wire">;
-	/** What DevHub knows of the sessions listed, beside what their CLI says. */
 	readonly listing: SessionListing;
 }
 
@@ -45,7 +47,6 @@ export class PastSessions {
 		this.#ports = ports;
 	}
 
-	/** Whether the CLI of `profileId` still keeps `session`, which ran in the folder. */
 	async kept(
 		{ machine, root }: MachineFolder,
 		profileId: AgentProfileId,
@@ -59,15 +60,11 @@ export class PastSessions {
 	}
 
 	/**
-	 * The earlier sessions of every profile whose CLI keeps them, that ran
-	 * in the Workspace's folder and can be gone on with there, newest first:
-	 * the picker's rows that resume (`agentPages`, `resumable`). The agent
-	 * picker's own listing, per profile; a profile whose listing cannot be
-	 * read is among `unread`, with its reason. Profiles that share their
-	 * CLI's records list the same sessions: an open Agent has one row all the
-	 * same, its own profile's where there is one; and a session of the Claude
-	 * accounts, which are all looked through for each of them, has the row of
-	 * the account that holds it.
+	 * The rows of a new pane that go on with an earlier session, one a session.
+	 * An open Agent's is its own profile's where that lists it; a session of the
+	 * Claude accounts, which are all looked through for each of them, is the
+	 * account's that holds it. A profile whose listing cannot be read is among
+	 * `unread`, with its reason.
 	 */
 	async ofWorkspace(workspaceId: WorkspaceId): Promise<WorkspaceSessions> {
 		const workspace = this.#ports.model().workspace(workspaceId);
@@ -77,59 +74,57 @@ export class PastSessions {
 			.wire()
 			.profiles.filter((profile) => listsSessions(profile.kind));
 		const listed = await Promise.allSettled(
-			profiles.map(async (shown) => {
-				const sessions = await this.listed(place, shown.id);
-				return sessions
-					.filter(
-						(session) =>
-							session.resumableHere && session.worktree === undefined,
-					)
-					.map((session) => ({
-						updatedAt: session.updatedAt,
-						agent: session.liveAgentId,
-						elsewhere:
-							session.account !== undefined && session.account !== shown.id,
-						one: {
-							profile: shown.id,
-							title: sessionListed(session),
-							detail: [
-								// Its row leads with its Agent's name: what the CLI
-								// calls it is still said, and still found.
-								...(session.agentName === undefined ? [] : [session.title]),
-								shown.displayName,
-								...(session.branch === undefined ? [] : [session.branch]),
-							].join(" · "),
-							row: {
-								place,
-								profileId: shown.id,
-								cli: shown.displayName,
-								session: session.id,
-								...(session.cwd === undefined ? {} : { cwd: session.cwd }),
-								...(session.updatedAt === undefined
-									? {}
-									: { updatedAt: session.updatedAt }),
-							},
-							open: session.liveAgentId !== undefined,
-						} satisfies AgentSession,
-					}));
-			}),
+			profiles.map(async (profile) => ({
+				profile,
+				sessions: (await this.listed(place, profile.id)).filter(
+					(session) => session.resumableHere && session.worktree === undefined,
+				),
+			})),
 		);
-		const found = listed
-			.flatMap((one) => (one.status === "fulfilled" ? one.value : []))
-			.sort(newestFirst);
+		const listings = listed.flatMap((one) =>
+			one.status === "fulfilled" ? [one.value] : [],
+		);
+		const found = listings
+			.flatMap((one) => one.sessions.map((session) => ({ ...one, session })))
+			.sort((a, b) => newestFirst(a.session, b.session));
 		const rowOf = (agent: AgentId) => {
-			const its = found.filter((each) => each.agent === agent);
+			const its = found.filter((each) => each.session.liveAgentId === agent);
 			const profile = this.#ports.model().agent(agent)?.profile.id;
-			return its.find((each) => each.one.profile === profile) ?? its[0];
+			return its.find((each) => each.profile.id === profile) ?? its[0];
 		};
 		return {
-			sessions: found
-				.filter((each) =>
-					each.agent === undefined
-						? !each.elsewhere
-						: rowOf(each.agent) === each,
-				)
-				.map((each) => each.one),
+			sessions: sessionsOfProfiles(
+				listings.map(({ profile, sessions }) => ({
+					profile,
+					sessions: sessions.filter((session) => {
+						if (session.liveAgentId === undefined)
+							return (session.account ?? profile.id) === profile.id;
+						const row = rowOf(session.liveAgentId);
+						return row?.profile === profile && row.session === session;
+					}),
+				})),
+			).map(({ profile, session }) => ({
+				profile: profile.id,
+				title: sessionListed(session),
+				detail: [
+					// Its row leads with its Agent's name: what the CLI calls it is
+					// still said, and still found.
+					...(session.agentName === undefined ? [] : [session.title]),
+					profile.displayName,
+					...(session.branch === undefined ? [] : [session.branch]),
+				].join(" · "),
+				row: {
+					place,
+					profileId: profile.id,
+					cli: profile.displayName,
+					session: session.id,
+					...(session.cwd === undefined ? {} : { cwd: session.cwd }),
+					...(session.updatedAt === undefined
+						? {}
+						: { updatedAt: session.updatedAt }),
+				},
+				open: session.liveAgentId !== undefined,
+			})),
 			unread: listed.flatMap((one, index) =>
 				one.status === "rejected"
 					? [
@@ -144,7 +139,6 @@ export class PastSessions {
 		};
 	}
 
-	/** The sessions a profile's CLI keeps that ran in `place`, or beside it (`scope`). */
 	async listed(
 		place: RequestedLocation,
 		profileId: AgentProfileId,
@@ -159,7 +153,6 @@ export class PastSessions {
 		);
 	}
 
-	/** The last of what was said in one of them, which ran in `cwd`. */
 	async preview(
 		place: RequestedLocation,
 		profileId: AgentProfileId,

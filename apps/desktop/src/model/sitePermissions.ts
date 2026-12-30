@@ -1,21 +1,19 @@
 /**
- * What a site may be allowed (`docs/browser.md`, "Permissions"), in the
- * person's words: Electron's names of permissions are never shown. A name
+ * What a site may be allowed (`docs/browser.md`, "Permissions"), in
+ * the person's words: Electron's names of permissions are never shown. A name
  * Chromium brings that is not here is said as that, with its own name, since
  * nothing else tells the person what they would allow.
  */
 
 /**
- * A page's downloads, asked of the person as a site's permission
- * (`main/browser/session.ts`): the permission's name in a prompt, and
- * where what they said for good is kept.
+ * A page's downloads, as a site's permission (`main/browser/session.ts`): its
+ * name in a prompt, and where what the person said for good is kept.
  */
 export const DOWNLOAD_PERMISSION = "download";
 
 /**
- * What a page's `media` asks for, each a permission of its own: Chromium
- * asks for a camera and a microphone by one name, and a person may want to
- * give one and not the other.
+ * Each a permission of its own: Chromium asks for a camera and a microphone by
+ * one name (`media`), and a person may want to give one and not the other.
  */
 export const CAMERA_PERMISSION = "camera";
 export const MICROPHONE_PERMISSION = "microphone";
@@ -42,7 +40,7 @@ const WORDS: Readonly<Record<string, string>> = {
   fileSystem: "ファイルの読み書き",
 };
 
-/** What `permissions` let a site do, as a noun phrase: 「位置情報の取得」, 「カメラとマイクの使用」. */
+/** A noun phrase: 「位置情報の取得」, 「カメラとマイクの使用」. */
 export function sitePermissionWords(permissions: readonly string[]): string {
   const devices = permissions.flatMap((one) => DEVICES[one] ?? []);
   return [

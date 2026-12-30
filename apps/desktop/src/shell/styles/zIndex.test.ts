@@ -1,27 +1,20 @@
 /*
- * One stacking order (`docs/rendering-layers.md`, "One stacking order"): a
- * page stacks by the `--z-*` tokens `styles/tokens.css` declares, and by
- * nothing else. A number written in place — a `z-index: 9999` to win this
- * once — is the ad-hoc bump the scale replaced, and fails here. The
+ * A page stacks by the `--z-*` tokens `styles/tokens.css` declares, and by
+ * nothing else (`docs/rendering-layers.md`, "One stacking order"). The
  * control-mode terminal's own table (`--control-z-*`, `stacking.ts`) is a
- * declaration too, inside an element that isolates it; script sets a z from
- * a table (`PORT_Z`, `CONTROL_Z`) or a token, never a literal.
+ * declaration too, inside an element that isolates it.
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { withoutComments } from "../../model/sourceImports.testKit";
 import { isTestSupport } from "../../model/testSupport.testKit";
 
 const SRC = fileURLToPath(new URL("../../", import.meta.url));
 const TOKENS = join(SRC, "shell/styles/tokens.css");
 
-/**
- * The tiers, lowest first, as `tokens.css` must declare them: a
- * component's own, then the layers — the panes, the status bar, the
- * Sidebar — each with the popups it opens, then the window's.
- */
 const TIERS = [
   "behind",
   "raised",
@@ -45,13 +38,8 @@ function files(directory: string, ends: RegExp): readonly string[] {
   });
 }
 
-function bare(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-}
-
-/** Every `--z-<tier>: <n>` tokens.css declares. */
 function declared(): ReadonlyMap<string, number> {
-  const css = bare(readFileSync(TOKENS, "utf8"));
+  const css = withoutComments(readFileSync(TOKENS, "utf8"));
   return new Map(
     [...css.matchAll(/--z-([a-z-]+):\s*(-?\d+)\s*;/g)].map(([, name, n]) => [
       name!,
@@ -60,17 +48,22 @@ function declared(): ReadonlyMap<string, number> {
   );
 }
 
-/** Every z-index value a stylesheet sets, with where. */
 function cssValues(): readonly {
   readonly at: string;
   readonly value: string;
 }[] {
   return files(SRC, /\.css$/).flatMap((path) =>
-    [...bare(readFileSync(path, "utf8")).matchAll(/z-index:\s*([^;}]+)/g)].map(
-      ([, value]) => ({ at: relative(SRC, path), value: value!.trim() }),
-    ),
+    [
+      ...withoutComments(readFileSync(path, "utf8")).matchAll(
+        /z-index:\s*([^;}]+)/g,
+      ),
+    ].map(([, value]) => ({ at: relative(SRC, path), value: value!.trim() })),
   );
 }
+
+/** A z a script writes in place. */
+const LITERAL =
+  /zIndex\s*[:=]\s*(?:-?\d|["'`]-?\d)|z-index:\s*-?\d|setProperty\(\s*["']z-index["']\s*,\s*["'`]?-?\d/;
 
 describe("the stacking order", () => {
   it("is declared once, in tokens.css, in the documented order", () => {
@@ -96,13 +89,11 @@ describe("the stacking order", () => {
   });
 
   it("is never a number a script writes in place", () => {
-    const literal =
-      /zIndex\s*[:=]\s*(?:-?\d|["'`]-?\d)|z-index:\s*-?\d|setProperty\(\s*["']z-index["']\s*,\s*["'`]?-?\d/;
     const stray = files(SRC, /\.tsx?$/).flatMap((path) =>
-      bare(readFileSync(path, "utf8"))
+      withoutComments(readFileSync(path, "utf8"))
         .split("\n")
         .flatMap((line, index) =>
-          literal.test(line)
+          LITERAL.test(line)
             ? [`${relative(SRC, path)}:${String(index + 1)}: ${line.trim()}`]
             : [],
         ),
@@ -111,10 +102,9 @@ describe("the stacking order", () => {
   });
 
   it("catches a bump", () => {
-    const literal = /zIndex\s*[:=]\s*(?:-?\d|["'`]-?\d)/;
-    expect(literal.test('el.style.zIndex = "9999";')).toBe(true);
-    expect(literal.test('zIndex: "2147483647",')).toBe(true);
-    expect(literal.test("el.style.zIndex = String(PORT_Z.ghost);")).toBe(false);
-    expect(literal.test('zIndex: "var(--z-tooltip)",')).toBe(false);
+    expect(LITERAL.test('el.style.zIndex = "9999";')).toBe(true);
+    expect(LITERAL.test('zIndex: "2147483647",')).toBe(true);
+    expect(LITERAL.test("el.style.zIndex = String(PORT_Z.ghost);")).toBe(false);
+    expect(LITERAL.test('zIndex: "var(--z-tooltip)",')).toBe(false);
   });
 });

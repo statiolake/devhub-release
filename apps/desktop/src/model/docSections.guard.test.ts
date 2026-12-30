@@ -15,14 +15,12 @@ import { textAt, trackedFiles } from "./documents.testKit.js";
 
 const files = trackedFiles();
 
-/** What may name a section: the sources, the scripts and the documents. */
 const readers = files.filter(
   (path) =>
     /\.(?:tsx?|mjs|cjs|css|go|py|sh|md)$/u.test(path) &&
     !path.startsWith("docs/decisions/"),
 );
 
-/** Words as they are compared: no code marks, one space, one case. */
 const plain = (words: string) =>
   words.replaceAll("`", "").replace(/\s+/gu, " ").trim().toLowerCase();
 
@@ -82,7 +80,6 @@ interface Citation {
   readonly words: string;
 }
 
-/** Every section `text` cites by its words, a comment's own marks left out. */
 function citations(text: string): readonly Citation[] {
   const said = text.replace(
     /\n[ \t]*(?:\*(?!\/)|\/\/+|#(?= )|>)?[ \t]*/gu,

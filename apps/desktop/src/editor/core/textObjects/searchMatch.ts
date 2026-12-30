@@ -1,24 +1,14 @@
 /**
- * `gn` and `gN` (`:help gn`): the next (previous) match of the last search,
- * as a text object bound on its bare keys after an operator and in visual
- * mode (`TextObjectSpec.bare`), and as a command in normal mode that
- * selects it.
- *
- * - A match the cursor is on is the one taken; otherwise `gn` takes the next
- *   match, `gN` the previous one (`editor.wrap_scan` going around the buffer). A
- *   count takes the count-th.
- * - After an operator the match is the target (`dgn`, `cgn`), so `.`
- *   repeats it on the next match: `cgnX<Esc>..`.
- * - In visual mode the selection extends from its anchor to the match
- *   (whichever side it is on), `gn` looking from past the head, so `gngn`
- *   takes the next match too; in normal mode `gn` `gN` start characterwise
- *   visual mode on the match. Not Vim's: after visual `gN` the head is the
- *   selection's end, not the match's start (a text object's range sets the
- *   anchor at its start), so `gNgN` does not go on to the match before.
- * - No last search is `E35`; no match at all is `E486`. An empty match is
- *   no target: the command fails.
- *
- * Every cursor takes its own match (`editor.md` "Multiple cursors").
+ * `gn` and `gN` (`:help gn`): a text object bound on its bare keys after an
+ * operator and in visual mode (`TextObjectSpec.bare`), and a command in normal
+ * mode that selects the match.
+ * - After an operator the match is the target, so `.` repeats it on the next
+ *   match: `cgnX<Esc>..`.
+ * - In visual mode `gn` looks from past the head, so `gngn` takes the next
+ *   match too. Not Vim's: after visual `gN` the head is the selection's end,
+ *   not the match's start (a text object's range sets the anchor at its start),
+ *   so `gNgN` does not go on to the match before.
+ * - An empty match is no target: the command fails.
  */
 
 import { vimError } from "../../../model/vimErrors";
@@ -41,9 +31,9 @@ import {
   rangeStart,
   type Range,
 } from "../types";
-import { charRange } from "../targets";
+import { charRange, lastCovered } from "../targets";
 
-/** The `count`-th match from `from` for `gn` (`backwards`: `gN`), the one under it first; `undefined` with the error given. */
+/** The match under `from` is the first. `undefined` with the error given. */
 export function matchAt(
   ctx: CommandContext,
   from: Pos,
@@ -61,7 +51,6 @@ export function matchAt(
     ctx.error(vimError.notFound(patternShown(last)));
     return undefined;
   };
-  // The match the cursor is on.
   const onIt = matchBegunBy(ctx.buffer, search, from);
   let match: Range | undefined =
     onIt !== undefined && comparePos(rangeEnd(onIt), from) > 0
@@ -90,8 +79,6 @@ function defineObject(id: string, key: string, backwards: boolean) {
     keys: [key],
     bare: true,
     run(ctx, cursor, count): TypedRange | undefined {
-      // In visual mode `gn` looks from past the head, so `gngn` goes on to
-      // the next match (Vim's current_search).
       const from =
         isVisual(ctx.mode) && !backwards
           ? moveChars(ctx.buffer, cursor.head, 1)
@@ -101,7 +88,6 @@ function defineObject(id: string, key: string, backwards: boolean) {
       const matchStart = rangeStart(match);
       const matchEnd = rangeEnd(match);
       if (!isVisual(ctx.mode)) return charRange(matchStart, matchEnd);
-      // the selection extends from its anchor to the match
       const anchorEnd = moveChars(ctx.buffer, cursor.anchor, 1);
       const start =
         comparePos(cursor.anchor, matchStart) < 0 ? cursor.anchor : matchStart;
@@ -136,7 +122,7 @@ function defineSelect(
         if (match === undefined) return undefined;
         return {
           anchor: rangeStart(match),
-          head: moveChars(ctx.buffer, rangeEnd(match), -1),
+          head: lastCovered(ctx.buffer, rangeStart(match), rangeEnd(match)),
         };
       });
       if (places.every((p) => p === undefined)) {

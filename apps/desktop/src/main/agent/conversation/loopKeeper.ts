@@ -1,20 +1,8 @@
 /**
- * The keeper of an Agent's loop (`model/agentLoop.ts`; `docs/agent-gui.md`,
- * "A loop"): when it comes, what holds it, and what ends it. The conversation
- * writes its message, as it does every message of DevHub's own.
+ * The keeper of an Agent's loop (`docs/agent-gui.md`, "A loop").
  *
- * One rule (`look`), judged after every event and at the loop's time: a loop
- * whose time has come is sent once nothing is in its way — a turn, a card, a
- * usage limit until it has reset, the person's own messages — and never more than once for all
- * the times it missed meanwhile. A sleeping Agent is woken for it.
- *
- * What passed while DevHub was not running is not made up for: the loop goes
- * on at its next time, so starting DevHub sends nothing. A program that was
- * gone leaves it paused until somebody resumes it: nothing starts one unasked.
- *
- * Every change is one whole `LoopRecord`, a line of DevHub's own in the
- * journal, and a run is recorded before its message is written: a DevHub that
- * dies between the two leaves a run out, and never sends one twice.
+ * A run is recorded before its message is written: a DevHub that dies between
+ * the two leaves a run out, and never sends one twice.
  */
 
 import {
@@ -31,6 +19,8 @@ import {
 	type LoopSetter,
 	type ShownLoop,
 	liveLoop,
+	comesOnce,
+	isLastRun,
 } from "../../../model/agentLoop.js";
 import { sameJson } from "../../../model/jsonValue.js";
 import type { ConversationEvent } from "../../../model/conversation.js";
@@ -64,14 +54,12 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 	constructor(
 		ports: KeeperPorts,
 		private readonly caps: () => LoopCaps,
-		/** What it waits for at a usage limit (`LimitResumer.loopWaits`). */
 		private readonly limit: () => LoopLimit | undefined,
 	) {
 		super(ports);
 		this.#timer = new DueTimer(ports.clock, () => this.look());
 	}
 
-	/** When the loop comes next by itself, if nothing but its time holds it. */
 	override get comesAt(): number | undefined {
 		const loop = this.value;
 		return loopGoesOn(loop) && this.limit() === undefined
@@ -79,7 +67,6 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 			: undefined;
 	}
 
-	/** It for the Agent opened again on its session: paused, till somebody resumes it. */
 	get reopened(): LoopRecord | undefined {
 		const loop = liveLoop(this.value);
 		return loop === undefined
@@ -91,13 +78,11 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 		return { type: "devhub_loop", record: { n, loop } };
 	}
 
-	/** A record of the journal's, as it is read. */
 	restore(record: LoopRecord): void {
 		// Kept after the program's end, it already says what came of that.
 		if (this.read(record.n, record.loop)) this.#programGone = false;
 	}
 
-	/** What the person, or an Agent, asks of the loop; kept when this resolves. */
 	async request(request: LoopRequest, by: LoopSetter): Promise<void> {
 		const caps = this.caps();
 		const before = this.value;
@@ -114,7 +99,7 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 		caps: LoopCaps,
 		now: number,
 	): AgentLoop | undefined {
-		if (request.action === "set")
+		if (request.kind === "set")
 			return newLoop(
 				request,
 				by,
@@ -123,7 +108,7 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 				now,
 			);
 		const loop = this.value!;
-		switch (request.action) {
+		switch (request.kind) {
 			case "next":
 				return { ...loop, every: request.every, next: now + request.every };
 			case "pause":
@@ -147,10 +132,9 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 		this.look();
 	}
 
-	/** The one rule (see the module's doc), after `events`, all of what one line came to, or at the loop's time. */
 	look(events: readonly ConversationEvent[] = []): void {
-		if (events.some(({ type }) => type === "rewound")) this.#cut = true;
-		if (!this.followed || !this.ports.live()) return;
+		if (events.some(({ kind: type }) => type === "rewound")) this.#cut = true;
+		if (!this.judges) return;
 		const first = !this.#begun;
 		this.#begun = true;
 		const gone = this.#programGone;
@@ -178,20 +162,18 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 		}
 		if (
 			events.some(
-				(event) => event.type === "entry" && event.entry.kind === "turn-end",
+				(event) => event.kind === "entry" && event.entry.kind === "turn-end",
 			)
 		)
 			this.#cut = false;
 		this.#rest();
 	}
 
-	/** Whether its time has come, held or not. */
 	get #come(): boolean {
 		const loop = this.value;
 		return loopGoesOn(loop) && this.ports.clock.now() >= loop.next;
 	}
 
-	/** Whether it goes now. */
 	get isDue(): boolean {
 		return (
 			this.#come &&
@@ -200,7 +182,6 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 		);
 	}
 
-	/** Nothing to do now: shown as it is, and timed for what comes next. */
 	#rest(): void {
 		this.draw();
 		const loop = this.value;
@@ -208,7 +189,7 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 		const now = this.ports.clock.now();
 		const at =
 			loop.next > now ? Math.min(loop.next, loop.until) : now + RECHECK_MS;
-		// One that waits is looked at once a minute, not a minute after every event.
+		// One that waits is looked at every `RECHECK_MS`, not that long after every event.
 		const armed = this.#timer.at;
 		if (
 			armed === at ||
@@ -242,18 +223,12 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 	/** What `take` made of the loop, until it is known to be written. */
 	#taken: { readonly after: AgentLoop | undefined } | undefined;
 
-	/** When it comes after a run at `now`. */
 	#after(loop: AgentLoop, now: number): number {
 		return loop.paced === "agent"
 			? now + loop.every
 			: nextSlot(loop.next, loop.every, now);
 	}
 
-	/**
-	 * In the turnstile, as the message is written: its words, and the record
-	 * to keep before it is; nothing when it is not due after all (the person
-	 * spoke, or paused or stopped it meanwhile).
-	 */
 	take(): WrittenWords | undefined {
 		const loop = this.value;
 		if (loop === undefined || !this.isDue) return undefined;
@@ -265,17 +240,15 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 			failure: undefined,
 		};
 		// What was to come once has come: the message says so itself.
-		const after =
-			run.runs < run.maxRuns
-				? run
-				: run.maxRuns === 1
-					? undefined
-					: { ...run, ended: "runs" as const };
+		const after = !isLastRun(run)
+			? run
+			: comesOnce(run)
+				? undefined
+				: { ...run, ended: "runs" as const };
 		this.#taken = { after };
 		return {
 			text: loopMessage(run),
 			own: this.become(after),
-			// Somebody asked something of it meanwhile: theirs stands.
 			refusal: {
 				again: () => this.value === after,
 				stands: (why) => {
@@ -303,6 +276,6 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 				: { ...loop, due, limit: due ? this.limit() : undefined };
 		if (sameJson(shown, this.#shown)) return;
 		this.#shown = shown;
-		this.ports.show({ type: "loop", loop: this.#shown });
+		this.ports.show({ kind: "loop", loop: this.#shown });
 	}
 }

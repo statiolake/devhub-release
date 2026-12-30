@@ -1,8 +1,3 @@
-/**
- * A configured profile as the model runs it: whether its Agent is drawn or run
- * in a terminal is the same from every door.
- */
-
 import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import { describe, expect, it } from "vitest";
@@ -19,7 +14,6 @@ function profile(kind: ConfiguredAgentProfile["kind"]): ConfiguredAgentProfile {
 	});
 }
 
-// Nothing chooses; the kind decides.
 describe("GUI or terminal, in the window", () => {
 	const cases = [
 		profile("claude"),
@@ -32,7 +26,6 @@ describe("GUI or terminal, in the window", () => {
 	it("is the agent picker's row and New Agent's launch alike, for every profile", () => {
 		for (const configured of cases) {
 			const domain = toDomainProfile(configured);
-			// The row Assign Issue (sheet and Sidebar button) chooses from.
 			const row = agentProfilesWire([domain]).profiles[0]!.presentation;
 			expect({ id: configured.id, row }).toEqual({
 				id: configured.id,

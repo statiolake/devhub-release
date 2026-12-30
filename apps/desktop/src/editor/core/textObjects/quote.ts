@@ -16,7 +16,7 @@ import { defineTextObject } from "../registry";
 import { escapesBefore, isBlank } from "../text";
 import { order, type Cursor } from "../types";
 
-/** The next unescaped `quote` at or after `from`, or -1. An escape character skips the next one. */
+/** -1 when there is none. An escape character skips the next one. */
 function nextQuote(
   line: string,
   from: number,
@@ -31,7 +31,7 @@ function nextQuote(
   return -1;
 }
 
-/** The unescaped `quote` before `from` (an odd run of escapes before it escapes it), or -1. */
+/** -1 when there is none. An odd run of escapes before one escapes it. */
 function prevQuote(
   line: string,
   from: number,
@@ -46,7 +46,7 @@ function prevQuote(
   return -1;
 }
 
-/** The opening and closing quote (indices) around or after the cursor at `at`, if any. */
+/** Their indices, around or after the cursor at `at`. */
 function findPair(
   line: string,
   at: number,
@@ -54,7 +54,6 @@ function findPair(
   escape: string,
 ): [number, number] | undefined {
   if (line[at] === quote) {
-    // On a quote: count the pairs from the line start.
     let start = 0;
     for (;;) {
       const open = nextQuote(line, start, quote, escape);
@@ -72,7 +71,7 @@ function findPair(
   return close < 0 ? undefined : [open, close];
 }
 
-/** Whether the selection is exactly `from`..`to` (exclusive) of the line. */
+/** Whether the selection is exactly `from`..`to` (exclusive). */
 function selected(
   { anchor, head }: Cursor,
   lineNumber: number,
@@ -98,7 +97,7 @@ function defineQuote(id: string, quote: string) {
       const line = ctx.buffer.getLineContent(lineNumber);
       const pair = findPair(line, column - 1, quote, ctx.option(quoteescape));
       if (!pair) return undefined;
-      let [start, end] = pair; // the quotes' indices
+      let [start, end] = pair;
       end += 1; // exclusive, after the closing quote
       if (kind === "inner") {
         if (count < 2 && !selected(cursor, lineNumber, start + 1, end - 1)) {

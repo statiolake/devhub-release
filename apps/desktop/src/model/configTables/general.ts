@@ -2,14 +2,13 @@ import { timeLength } from "../amounts.js";
 import { WAIT_CHECK_MS } from "../waitVerdict.js";
 import { setting, type ConfigTable } from "./declare.js";
 
-/** Where a file opens, for a key of an editor that is gone. */
 export const FILES_IN_TABS =
   "ファイルはエディタタブで開きます（`docs/editor.md`）。";
 
 const NO_VS_CODE = "DevHub に VS Code はもうありません。";
 
-/** `[general]`. */
 export const GENERAL = {
+  kind: "table",
   name: "general",
   docs: "README.md#configuration",
   keys: {
@@ -24,13 +23,6 @@ export const GENERAL = {
         },
       },
     ),
-    /**
-     * An OS notification when an Agent of the person's finishes, needs
-     * them, or leaves something running in the background after its turn, when
-     * an escalation reaches them, and when their own act asks them something or
-     * fails while they are in another app
-     * (`main/shell/systemNotifications.ts`).
-     */
     notify_on_idle: setting(
       { type: "boolean" },
       {
@@ -52,10 +44,6 @@ export const GENERAL = {
         row: { label: "サウンドを鳴らす" },
       },
     ),
-    /**
-     * How long one of DevHub's own notices stays on screen before it hides
-     * itself into the notification history (`shell/toasts/autoHide.ts`).
-     */
     notice_seconds: setting(
       { type: "number", minimum: 0 },
       {
@@ -70,10 +58,6 @@ export const GENERAL = {
         },
       },
     ),
-    /**
-     * How long a command in a Workspace terminal may print nothing before
-     * the Sidebar counts it as finished (`main/terminal/paneActivity.ts`).
-     */
     terminal_idle_seconds: setting(
       { type: "number", minimum: 0 },
       {
@@ -90,16 +74,20 @@ export const GENERAL = {
       },
     ),
     workbench: {
+      kind: "removed",
       removed: `${NO_VS_CODE}各ワークスペースのエディタ領域はターミナルで、${FILES_IN_TABS}`,
     },
     editor: {
+      kind: "removed",
       removed:
         "DevHub に VS Code はもうなく、選ぶエディタもありません。ファイルは DevHub のエディタタブで開き（`docs/editor.md`）、`nvim` はターミナルで動かす普通のプログラムです。",
     },
     workbench_freeze: {
+      kind: "removed",
       removed: `VS Code のワークベンチを凍結する設定でした。${NO_VS_CODE}`,
     },
     workbench_discard_minutes: {
+      kind: "removed",
       removed: `VS Code のワークベンチを破棄する設定でした。${NO_VS_CODE}`,
     },
   },

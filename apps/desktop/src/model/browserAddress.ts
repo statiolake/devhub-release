@@ -1,31 +1,26 @@
 /**
- * What the person types in a browser's address: the URL it is, and what is
- * said of what is none. The address asks before it lets go of what was typed
- * (`shell/pageHost/BrowserAddress.tsx`), and main before it opens anything.
+ * What the person types in a browser's address: the URL it is, and what is said
+ * of what is none.
  */
 
 import { isWebUrl } from "./outsideLinks.js";
-import { isLoopbackHost } from "./webHost.js";
+import { isLocalName, isLoopbackHost } from "./webHost.js";
 
-/**
- * What was typed, as a URL: one with a scheme as it
- * is, a host (a dot, no spaces) as https. Nothing else: DevHub's browser has
- * no search engine of its own to send words to.
- */
+/** DevHub's browser has no search engine of its own to send words to. */
 export function personUrl(typed: string): string | undefined {
   const text = typed.trim();
   if (text.length === 0) return undefined;
   if (isWebUrl(text) || /^about:/iu.test(text)) return text;
   // A server of this machine's own rarely has a certificate.
   const host = /^(\[[^\]]*\]|[^\s/:]+)(?::\d+)?(?:\/|$)/u.exec(text)?.[1];
-  if (host !== undefined && isLoopbackHost(host.toLowerCase()))
+  const name = host?.toLowerCase();
+  if (name !== undefined && (isLocalName(name) || isLoopbackHost(name)))
     return `http://${text}`;
   if (!/\s/u.test(text) && /^[^/]+\.[^/]+/u.test(text))
     return `https://${text}`;
   return undefined;
 }
 
-/** What is said of an address that is none: what opens instead. */
 export function notAnAddress(typed: string): string {
   return `「${typed.trim()}」は DevHub のブラウザで開けるアドレスではありません。https:// で始まる URL か、example.com や localhost:3000 のような名前を入力してください。言葉での検索はできません。`;
 }

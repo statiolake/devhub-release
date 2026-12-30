@@ -3,7 +3,12 @@
  * added, and its telling whenever the model or one of those facts moves.
  */
 
-import type { PageId } from "../../model/pageId.js";
+import {
+	type AgentId,
+	type AgentProfileId,
+	type PtyId,
+	type WorkspaceId,
+} from "../../model/ids.js";
 import type { RepositoryOf, DirectOf } from "../../model/drawnOrder.js";
 import {
 	type AgentWire,
@@ -13,19 +18,14 @@ import {
 	type PromptCachesWire,
 } from "../../ipc/appShell.js";
 import type { AppCoordinator } from "../../model/coordinator.js";
-import {
-	type AgentId,
-	type WorkspaceId,
-	type AgentProfileId,
-} from "../../model/ids.js";
 import type { AgentProfile } from "../../model/agentProfile.js";
 import type { GrantStore } from "../../model/grantStore.js";
 import type { TerminalGrant } from "../../model/grants.js";
 import type { IntentOutcome } from "../../model/intents.js";
 import type { KeysByLine } from "../../model/keybindings.js";
-import { allPanes } from "../../model/layoutShape.js";
-import { asKnownNow } from "./snapshotWire.js";
+import { pagesOfKind } from "../../model/workspacePages.js";
 import {
+	asKnownNow,
 	outcomeWire,
 	promptCachesWire,
 	snapshotWire,
@@ -50,25 +50,19 @@ export interface ProjectionPorts {
 	readonly homeOf: HomeOf;
 	readonly directOf: DirectOf;
 	readonly services: LateServices;
-	/** The entries the extensions add to the action areas. */
 	readonly taskCommands: EnabledExtensions["taskCommands"];
-	/** How many notifications the person has not read. */
 	readonly unread: () => number;
 	readonly machines: Pick<MachineReach, "silenceOf">;
 	readonly cards: Pick<CredentialCards, "wire">;
 	readonly browserGrants: BrowserAgents["held"];
-	readonly terminalGrants: GrantStore<TerminalGrant, PageId>["held"];
-	/** The key table's keys, by the line each runs. */
+	readonly terminalGrants: GrantStore<TerminalGrant, PtyId>["held"];
 	readonly keysByLine: () => KeysByLine;
-	/** The settings DevHub runs on (`RunningSettings.revision`). */
 	readonly settingsRevision: () => string | undefined;
 	/** What follows the projection, told each one that may have changed. */
 	readonly changed: (snapshot: AppSnapshotWire) => void;
-	/** The Agents as the model has just left them, at that time. */
 	readonly observeAgents: TellMemory["observe"];
 }
 
-/** What the pages draw the model from. */
 export class Projection {
 	readonly #ports: ProjectionPorts;
 
@@ -89,19 +83,11 @@ export class Projection {
 		);
 	}
 
-	/**
-	 * The projection as a page is handed it, by whichever way: what a machine
-	 * that does not answer is doing is said to be not known (`asKnownNow`). A
-	 * page draws it as it comes.
-	 */
+	/** The projection as a page is handed it, by whichever way. */
 	shown(): AppSnapshotWire {
 		return asKnownNow(this.snapshot());
 	}
 
-	/**
-	 * The answer to a page whose request is done: the model as it is now, the
-	 * request's own change in it.
-	 */
 	done(): AppOutcomeWire {
 		return this.outcomeOf({
 			kind: "updated",
@@ -109,7 +95,6 @@ export class Projection {
 		});
 	}
 
-	/** A model outcome as a page is handed it: its snapshot as `shown`. */
 	outcomeOf(outcome: IntentOutcome): AppOutcomeWire {
 		const wire = outcomeWire(
 			outcome,
@@ -122,11 +107,10 @@ export class Projection {
 	}
 
 	/**
-	 * The model's snapshot with what main adds to it: the extensions' task
-	 * entries and each Agent's account and billing. Every snapshot a page is
-	 * handed goes through here — the one it reads, the pushed one and a
-	 * dispatch's outcome — since a page draws the last one it got: one without
-	 * these would take them off the page until the next push.
+	 * Every snapshot a page is handed goes through here — the one it reads, the
+	 * pushed one and a dispatch's outcome — since a page draws the last one it
+	 * got: one without what main adds would take it off the page until the next
+	 * push.
 	 */
 	#projected(model: AppSnapshotWire): AppSnapshotWire {
 		const taskCommands = this.#ports.taskCommands();
@@ -147,9 +131,6 @@ export class Projection {
 				? undefined
 				: accounts.movedTo({ agentId, profile });
 		};
-		// Billed to an API key for as long as the session is, whether DevHub
-		// switched it (`api_switch`) or its profile hands it a key: the one
-		// decision (`apiBillingOf`), level-triggered, never a turn's.
 		const via = (agentId: AgentId) =>
 			apiBillingOf(fallback.onApi(agentId) ?? false, this.#profileOf(agentId));
 		const billed = (agent: AgentWire): AgentWire => {
@@ -176,33 +157,32 @@ export class Projection {
 			workspaces: wire.workspaces.map((workspace) => ({
 				...workspace,
 				...this.#ports.machines.silenceOf(workspace.id),
-				// Each Agent's own grants (`BrowserAgents.held`).
 				agents: workspace.agents.map((agent) => ({
 					...billed(agent),
 					...this.#ports.cards.wire(agent.id),
 					grants: this.#ports.browserGrants(agent.id),
 				})),
-				// Each pane's terminal's grants (`terminalAccess`), by pane id.
 				terminalAccess: Object.fromEntries(
-					allPanes(
-						this.#ports.coordinator.model.terminalLayout(workspace.id),
-					).map((pane) => [pane.id, this.#ports.terminalGrants(pane.id)]),
+					pagesOfKind(
+						this.#ports.coordinator.model.pages(workspace.id),
+						"terminal",
+					).map(
+						({ id, content }) =>
+							[id, this.#ports.terminalGrants(content.ptyId)] as const,
+					),
 				),
 			})),
 		};
 	}
 
-	/** The profile an Agent was started with, when it is known. */
 	#profileIdOf(agentId: AgentId): AgentProfileId | undefined {
 		return this.#profileOf(agentId)?.id;
 	}
 
-	/** The profile an Agent was launched with (its copy, kept from the launch). */
 	#profileOf(agentId: AgentId): AgentProfile | undefined {
 		return this.#ports.coordinator.model.agent(agentId)?.profile;
 	}
 
-	/** Each Workspace's name, as the Sidebar says it. */
 	labels(): ReadonlyMap<WorkspaceId, string> {
 		return new Map(
 			this.snapshot().workspaces.map(
@@ -211,7 +191,6 @@ export class Projection {
 		);
 	}
 
-	/** Each Agent's prompt cache as it stands. */
 	promptCaches(): PromptCachesWire {
 		const { agents } = this.#ports.coordinator.model;
 		return promptCachesWire(
@@ -229,9 +208,8 @@ export class Projection {
 	}
 
 	/**
-	 * A round of operations moved the model. The projection as it left it is
-	 * made once: `snapshot()`, not an event's own, since it adds what main
-	 * alone knows of an Agent (API billing, its Claude account).
+	 * The snapshot is made here, not taken from an event, which lacks what main
+	 * alone knows.
 	 */
 	moved(): void {
 		const latest = this.snapshot();

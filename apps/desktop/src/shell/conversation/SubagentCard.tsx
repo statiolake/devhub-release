@@ -1,8 +1,3 @@
-/**
- * What a subagent's card says and offers of the other places its work can be
- * drawn in (`subagentLayout.tsx`).
- */
-
 import { IconButton } from "../components/IconButton";
 import { WORK_ENDED } from "../../model/conversation";
 import { ColumnIcon, MaximizeIcon } from "./icons";
@@ -15,10 +10,9 @@ import {
 } from "./subagentLayout";
 
 /**
- * Where else a subagent's work can go, under its card: beside the
- * conversation until it ends (a toggle, pressed while it is there), and
- * filling the pane while its work is in the card (in the column, its pane has
- * its own).
+ * Where else a subagent's work can go, under its card: beside the conversation
+ * until it ends, and filling the pane while its work is in the card (in the
+ * column, its pane has its own button).
  */
 export function SubagentCardActions({
   entry,
@@ -58,7 +52,6 @@ export function SubagentCardActions({
   );
 }
 
-/** What a subagent's card says while its work is drawn somewhere else. */
 export function SubagentElsewhere({
   place,
 }: {

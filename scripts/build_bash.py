@@ -1,48 +1,10 @@
 #!/usr/bin/env python3
-"""The build of the bash DevHub runs Claude Code in: on every host, and inside the app.
+"""The build of the bash DevHub runs Claude Code in, on every host and inside the app,
+as a recipe: `docs/remote-ssh.md`, "bash for Claude Code". It is static and musl's
+for tmux's reasons ("Static, and why musl", there): bash calls `getpwuid` at startup
+too.
 
-This script builds nothing itself: `recipe` states the whole build as data,
-and `scripts/build_tools.py` performs it (`build_recipe.py`).
-
-Claude Code runs its Bash tool in a bash or a zsh (`CLAUDE_CODE_SHELL`, else
-`$SHELL`, else whichever it finds on `PATH`), and DevHub runs only the binaries
-it carries or delivers, never whatever happens to be installed
-(docs/bundled-binaries.md). So DevHub builds a bash the same way it builds
-tmux (`build_tmux.py`, whose environment and checks this script uses and whose
-conventions it keeps), beside it, for every app build (`build_tools.py`), and
-installs it the same way, into the user's own home directory, on a Claude
-Agent's first start on that host:
-
-    ~/.devhub-server/bash/<version>/bin/bash
-
-DevHub sets `CLAUDE_CODE_SHELL` to it for that Agent's process only. The
-login shell, tmux's `default-shell` and every terminal stay the person's. The
-app carries this machine's build as `out/bash` (`build:binaries`,
-`apps/desktop/scripts/fetch-binaries.mjs`): on Linux the static one, on macOS
-the `darwin-arm64` build, which links only libSystem. See
-`apps/desktop/src/main/runtime/agentShell.ts` and docs/remote-ssh.md, "bash
-for Claude Code".
-
-## Static, musl, and nothing of the build machine's
-
-`musl-gcc` for the reasons `build_tmux.py` gives — bash calls `getpwuid` at
-startup too. `--enable-static-link` links the C library in; `--without-bash-
-malloc` because bash's own allocator is the part of it that does not build
-against musl, and musl's is what Alpine's bash runs on; `--disable-nls` so no
-libintl is looked for. Readline is bash's bundled copy (the default) and the
-termcap library is bash's bundled one (`bash_cv_termcap_lib=gnutermcap`): a
-runner with `libncurses-dev` installed must not produce a bash linked against a
-library this script never checksummed. Claude Code runs bash non-interactively,
-so nothing here needs a terminfo database.
-
-## Pinned: the release, and every upstream patch
-
-bash is released as `bash-5.3.tar.gz` and then fixed by numbered patches on
-ftp.gnu.org (`bash53-001` …), each of which bumps the patch level `bash
---version` reports. All of them are applied, each pinned by sha256, so the
-version DevHub publishes is `5.3.<number of patches>` and says so on the host.
-
-    scripts/build_tools.py --tools bash --out-dir dist      builds this machine's
+Claude Code runs bash non-interactively, so nothing here needs a terminfo database.
 """
 
 from __future__ import annotations
@@ -76,7 +38,6 @@ SOURCES = (BASH,)
 
 @dataclass(frozen=True)
 class Patch:
-	"""One official upstream patch, `bash53-<level>`, applied with `patch -p0`."""
 
 	level: int
 	sha256: str
@@ -121,21 +82,16 @@ PATCHES = tuple(
 	)
 )
 
-# What DevHub publishes and installs: the release plus its patch level, which
-# is what `bash --version` prints once every patch is applied.
+# What `bash --version` prints once every patch is applied.
 VERSION = f"{BASH.version}.{len(PATCHES)}"
 
-# Every file the build downloads.
 DOWNLOADS: tuple[Pinned, ...] = (*SOURCES, *PATCHES)
 
 
 def bash_environment(target: str) -> dict[str, str]:
-	"""`build_tmux.environment`, and bash's own termcap rather than the machine's.
-
-	`bash_cv_termcap_lib` is the answer configure would otherwise find by
-	searching for `tgetent` in whatever is installed; stated, it is bash's
-	bundled `lib/termcap` on every runner.
-	"""
+	"""`build_tmux.environment`, and bash's own termcap rather than the machine's: a
+	runner with `libncurses-dev` installed must not produce a bash linked against
+	a library this build never checksummed."""
 	stated = environment(target)
 	stated["bash_cv_termcap_lib"] = "gnutermcap"
 	if target.startswith("darwin-"):
@@ -153,7 +109,6 @@ def bash_environment(target: str) -> dict[str, str]:
 
 
 def recipe(target: str) -> Recipe:
-	"""The whole build of `target`'s bash."""
 	tree = f"{{src}}/{BASH.unpacked}"
 	binary = "{stage}/bin/bash"
 	return Recipe(
@@ -165,7 +120,6 @@ def recipe(target: str) -> Recipe:
 		environment=bash_environment(target),
 		steps=(
 			Unpack(BASH.label, BASH.archive),
-			# From the tree's root, `-p0`, as GNU says.
 			*(
 				Run(
 					BASH.label,
@@ -182,7 +136,10 @@ def recipe(target: str) -> Recipe:
 					# Nothing is installed from here: it only decides the paths
 					# compiled in (what `--debugger` starts), the system's.
 					"--prefix=/usr",
+					# bash's own allocator does not build against musl, and musl's is what
+					# Alpine's bash runs on.
 					"--without-bash-malloc",
+					# So that no libintl is looked for.
 					"--disable-nls",
 					*(("--enable-static-link",) if target.startswith("linux-") else ()),
 				),
@@ -193,8 +150,6 @@ def recipe(target: str) -> Recipe:
 		contents={"bin/bash": Entry(f"{tree}/bash", 0o755), **licenses(SOURCES)},
 		checks=(
 			*linkage(binary, target),
-			# `GNU bash, version 5.3.20(1)-release (x86_64-pc-linux-musl)`: the
-			# patch level that was pinned.
 			Answers((binary, "--version"), stdout=rf"GNU bash, version {re.escape(VERSION)}\(.*"),
 			# The one thing Claude Code asks of it: run a command string.
 			Answers((binary, "-c", 'printf "%s" "$BASH_VERSION"'), stdout=rf"{re.escape(VERSION)}\(.*"),

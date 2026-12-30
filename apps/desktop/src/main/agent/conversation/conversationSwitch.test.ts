@@ -203,8 +203,7 @@ describe("rewinding", () => {
 		const rewind = conversation.rewind(entryId("user:u2"));
 		await settle();
 		host.print(overMark({ kind: "exited", code: 1, stderrTail: "boom" }));
-		// The CLI was started again before the message: it is gone, and its
-		// words are given back.
+		// The CLI was started again before the message.
 		expect(await rewind).toBe("rewound");
 		await settle();
 		expect(conversation.facts().observation.failure).toBeDefined();
@@ -226,7 +225,7 @@ describe("restarting a conversation its CLI stopped", () => {
 		endTurn(host);
 		await settle();
 		expect(conversation.reading().transcript.state).toMatchObject({
-			phase: "broken",
+			kind: "broken",
 			failure: { code: "not_signed_in" },
 		});
 		await conversation.restart();
@@ -234,8 +233,7 @@ describe("restarting a conversation its CLI stopped", () => {
 		expect(host.restarts).toEqual([
 			{ args: ["--resume", "s-1"], mark: [RESTART_MARK] },
 		]);
-		// Nothing is lost: the new CLI is told to go on from where the
-		// provider refused it, as DevHub's words for the person.
+		// The new CLI is told to go on from where the provider refused it.
 		expect(
 			conversation
 				.reading()
@@ -247,7 +245,7 @@ describe("restarting a conversation its CLI stopped", () => {
 			[resumeAfterStopMessage("sign_in"), "after-stop"],
 		]);
 		expect(conversation.reading().transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "none",
 		});
 		await conversation.submit("again", []);
@@ -292,7 +290,7 @@ describe("restarting a conversation its CLI stopped", () => {
 		await conversation.restart();
 		await settle();
 		expect(conversation.reading().transcript.state).toMatchObject({
-			phase: "broken",
+			kind: "broken",
 			failure: { code: "not_signed_in" },
 		});
 		await conversation.stop();
@@ -348,23 +346,17 @@ describe("restarting a conversation its CLI stopped", () => {
 			};
 			if (message.type !== "user" || refused) return write(line);
 			refused = true;
-			// The provider fails the turn: a result that is an error.
 			host.print(
 				JSON.stringify(claudeEcho(message.message!.content, "u-fail")),
 			);
 			host.print(
-				JSON.stringify({
-					...claudeResult(),
-					subtype: "error_during_execution",
-					is_error: true,
-					result: "API Error: 500 Internal server error",
-				}),
+				JSON.stringify(claudeResult("API Error: 500 Internal server error")),
 			);
 		};
 		await conversation.submit("second", []);
 		await settle();
 		expect(conversation.reading().transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "none",
 		});
 		expect(conversation.facts().observation.standing).toMatchObject({
@@ -380,7 +372,7 @@ describe("restarting a conversation its CLI stopped", () => {
 				)
 				.at(-1),
 		).toEqual([resumeAfterStopMessage("failed"), "after-stop"]);
-		expect(conversation.facts().observation.standing).toEqual({ at: "rest" });
+		expect(conversation.facts().observation.standing).toEqual({ kind: "rest" });
 		await conversation.stop();
 	});
 
@@ -404,12 +396,7 @@ describe("restarting a conversation its CLI stopped", () => {
 			await settle();
 			cli.hold = false;
 			host.print(
-				JSON.stringify({
-					...claudeResult(),
-					subtype: "error_during_execution",
-					is_error: true,
-					result: "API Error: 500 Internal server error",
-				}),
+				JSON.stringify(claudeResult("API Error: 500 Internal server error")),
 			);
 			await settle();
 			expect(conversation.facts().observation.standing).toMatchObject({

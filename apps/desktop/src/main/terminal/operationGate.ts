@@ -1,16 +1,10 @@
-/**
- * Whether an operation may act on the tmux socket now: a socket change
- * excludes every other, and waits for those under way.
- */
-
 import type { CancellationToken } from "./ports.js";
 
 /**
- * Logical read/write exclusion for the one terminal owner.
- *
- * An ordinary operation holds a shared permit; a socket transition holds it
- * exclusively. A waiter is woken by a permit given back and by its own
- * cancellation, so an abandoned operation stops waiting at once.
+ * Read/write exclusion for the one terminal owner, so a socket change takes
+ * stock of the old socket with nothing made on it underneath. An ordinary
+ * operation holds a shared permit; a socket change holds it exclusively, once
+ * those under way are over.
  */
 export class RuntimeOperationGate {
 	private transitionActive = false;
@@ -21,7 +15,6 @@ export class RuntimeOperationGate {
 		for (const waiter of [...this.waiters]) waiter();
 	}
 
-	/** Until a permit is given back, or the operation waiting is abandoned. */
 	private async wait(cancel: CancellationToken): Promise<void> {
 		await new Promise<void>((resolve) => {
 			const woken = () => {
@@ -35,33 +28,41 @@ export class RuntimeOperationGate {
 		cancel.check();
 	}
 
-	async acquireOperation(cancel: CancellationToken): Promise<() => void> {
-		for (;;) {
-			cancel.check();
-			if (!this.transitionActive) {
-				this.activeOperations += 1;
-				let released = false;
-				return () => {
-					if (released) return;
-					released = true;
-					this.activeOperations -= 1;
-					this.wake();
-				};
-			}
-			await this.wait(cancel);
-		}
+	acquireOperation(cancel: CancellationToken): Promise<() => void> {
+		return this.acquire(
+			cancel,
+			() => !this.transitionActive,
+			(held) => {
+				this.activeOperations += held ? 1 : -1;
+			},
+		);
 	}
 
-	async acquireTransition(cancel: CancellationToken): Promise<() => void> {
+	acquireTransition(cancel: CancellationToken): Promise<() => void> {
+		return this.acquire(
+			cancel,
+			() => !this.transitionActive && this.activeOperations === 0,
+			(held) => {
+				this.transitionActive = held;
+			},
+		);
+	}
+
+	/** A permit, once `free`; `hold` keeps count of it. */
+	private async acquire(
+		cancel: CancellationToken,
+		free: () => boolean,
+		hold: (held: boolean) => void,
+	): Promise<() => void> {
 		for (;;) {
 			cancel.check();
-			if (!this.transitionActive && this.activeOperations === 0) {
-				this.transitionActive = true;
+			if (free()) {
+				hold(true);
 				let released = false;
 				return () => {
 					if (released) return;
 					released = true;
-					this.transitionActive = false;
+					hold(false);
 					this.wake();
 				};
 			}

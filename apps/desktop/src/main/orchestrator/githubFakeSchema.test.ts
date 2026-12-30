@@ -1,9 +1,8 @@
 /*
- * The fake GitHub the simulated runs read (`test/fakeGitHub`) answers by a
- * GraphQL schema of its own. Every query DevHub's GitHub source builds
- * (`githubQuery`, `LINKED_BRANCHES_QUERY`) must be valid against it: a field the app starts to ask
- * for and the fake does not know fails every reading there (it did, for
- * `PullRequest.headRepository`), and nothing else would say so.
+ * Every query DevHub's GitHub source builds must be valid against the schema of
+ * the fake GitHub the simulated runs read (`test/fakeGitHub`): a field the app
+ * starts to ask for and the fake does not know fails every reading there (it
+ * did, for `PullRequest.headRepository`), and nothing else would say so.
  */
 import { itemAt } from "../../model/github.testKit.js";
 import { parse, validate } from "graphql";

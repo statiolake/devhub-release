@@ -1,4 +1,4 @@
-/** The same draws for the same seed, each from 0 up to 1 (mulberry32). */
+/** Mulberry32: the same draws for the same seed, each from 0 up to 1. */
 export function seeded(seed: number): () => number {
   let a = seed >>> 0;
   return () => {

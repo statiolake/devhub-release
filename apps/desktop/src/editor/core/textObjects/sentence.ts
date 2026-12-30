@@ -8,9 +8,9 @@
 
 import type { TextObjectContext, TypedRange } from "../context";
 import { defineTextObject } from "../registry";
-import { motionTarget } from "../targets";
-import { findSentence, TextWalk, type At } from "../textWalk";
-import { isBlank, nextGrapheme } from "../text";
+import { motionTarget, charRange, afterGrapheme } from "../targets";
+import { findSentence, TextWalk, type At, posOf, atOf } from "../textWalk";
+import { isBlank } from "../text";
 import { isVisual, type Cursor } from "../types";
 
 function findFirstBlank(t: TextWalk, p: At): void {
@@ -22,6 +22,10 @@ function findFirstBlank(t: TextWalk, p: At): void {
   }
 }
 
+/** `at` where there is no next sentence that way. */
+const sentenceFrom = (t: TextWalk, way: 1 | -1, at: At): At =>
+  findSentence(t, way, 1, at) ?? at;
+
 /** `findsent_forward`: `cur` is at the start of a sentence (`atStart`) or in the blanks after one. */
 function findSentenceForward(
   t: TextWalk,
@@ -31,7 +35,7 @@ function findSentenceForward(
 ): At {
   let pos = cur;
   while (count-- > 0) {
-    pos = findSentence(t, 1, 1, pos) ?? pos;
+    pos = sentenceFrom(t, 1, pos);
     if (atStart) findFirstBlank(t, pos);
     if (count === 0 || atStart) t.decl(pos);
     atStart = !atStart;
@@ -43,21 +47,6 @@ const same = (a: At, b: At): boolean => a.line === b.line && a.col === b.col;
 const before = (a: At, b: At): boolean =>
   a.line < b.line || (a.line === b.line && a.col < b.col);
 
-/** The character range from `start` to `end`, both ends in it, as a visual selection. */
-function inclusive(t: TextWalk, start: At, end: At): TypedRange {
-  const text = t.line(end.line);
-  return {
-    type: "char",
-    range: {
-      startLineNumber: start.line,
-      startColumn: start.col + 1,
-      endLineNumber: end.line,
-      endColumn:
-        (end.col < text.length ? nextGrapheme(text, end.col) : text.length) + 1,
-    },
-  };
-}
-
 function sentence(
   ctx: TextObjectContext,
   cursor: Cursor,
@@ -65,15 +54,14 @@ function sentence(
   include: boolean,
 ): TypedRange | undefined {
   const t = new TextWalk(ctx.buffer);
+  /** Both ends in it, as a visual selection's. */
+  const inclusive = (start: At, end: At): TypedRange =>
+    charRange(posOf(start), afterGrapheme(ctx.buffer, posOf(end)));
   const visual = isVisual(ctx.mode);
-  const startPos: At = {
-    line: cursor.head.lineNumber,
-    col: cursor.head.column - 1,
-  };
-  const anchor: At = {
-    line: cursor.anchor.lineNumber,
-    col: cursor.anchor.column - 1,
-  };
+  const startPos: At = atOf(cursor.head);
+  const anchor: At = atOf(cursor.anchor);
+  /** `as` counts a sentence and the blanks after it as two. */
+  const steps = include ? count * 2 : count;
   let cur = findSentence(t, 1, 1, startPos) ?? { ...startPos };
   const pos: At = { ...startPos };
   let extend = visual && !same(startPos, anchor);
@@ -93,17 +81,17 @@ function sentence(
         t.incl(pos);
       }
       if (!atStart) {
-        cur = findSentence(t, -1, 1, cur) ?? cur;
+        cur = sentenceFrom(t, -1, cur);
         if (same(cur, startPos)) atStart = true;
-        else cur = findSentence(t, 1, 1, cur) ?? cur; // inside one: its end
+        else cur = sentenceFrom(t, 1, cur); // inside one: its end
       }
-      for (let n = include ? count * 2 : count; n > 0; n--) {
+      for (let n = steps; n > 0; n--) {
         if (atStart) findFirstBlank(t, cur);
         if (!atStart || (!include && !isBlank(t.at(cur))))
-          cur = findSentence(t, -1, 1, cur) ?? cur;
+          cur = sentenceFrom(t, -1, cur);
         atStart = !atStart;
       }
-      return inclusive(t, cur, anchor);
+      return inclusive(cur, anchor);
     }
     if (extend) {
       // The cursor is at the end of the selection.
@@ -119,11 +107,11 @@ function sentence(
           t.incl(pos);
         }
         if (atStart)
-          cur = findSentence(t, -1, 1, cur) ?? cur; // in the sentence
+          cur = sentenceFrom(t, -1, cur); // in the sentence
         else cur = { ...startPos }; // in or before the blanks before a sentence
       }
-      cur = findSentenceForward(t, include ? count * 2 : count, atStart, cur);
-      return inclusive(t, anchor, cur);
+      cur = findSentenceForward(t, steps, atStart, cur);
+      return inclusive(anchor, cur);
     }
 
     // If the cursor started on a blank, is it just before the start of the next sentence?
@@ -134,7 +122,7 @@ function sentence(
       findFirstBlank(t, startPos);
     } else {
       startBlank = false;
-      cur = findSentence(t, -1, 1, cur) ?? cur;
+      cur = sentenceFrom(t, -1, cur);
       startPos.line = cur.line;
       startPos.col = cur.col;
     }
@@ -160,18 +148,18 @@ function sentence(
         extend = true;
         continue;
       }
-      return inclusive(t, startPos, cur);
+      return inclusive(startPos, cur);
     }
 
     // Include a newline after the sentence, if there is one.
     const end: At = { ...cur };
     const r = t.incl(end);
-    const from = { lineNumber: startPos.line, column: startPos.col + 1 };
-    if (r === -1) return inclusive(t, startPos, cur);
+    const from = posOf(startPos);
+    if (r === -1) return inclusive(startPos, cur);
     return motionTarget(
       ctx.buffer,
       from,
-      { lineNumber: end.line, column: end.col + 1 },
+      posOf(end),
       "exclusive",
       undefined,
       1,

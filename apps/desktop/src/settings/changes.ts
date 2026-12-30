@@ -1,7 +1,6 @@
 /**
  * The changes made in Settings that main has not taken yet, in the order they
- * were made: what is drawn is the settings heard with these made to them
- * (`drawn`), and each goes with its own answer.
+ * were made (`docs/window-and-pages.md`).
  */
 
 import type { Config } from "../model/config";
@@ -10,7 +9,7 @@ import { withEdits, type SettingsChange } from "../model/settingsChange";
 
 export interface Made {
   readonly change: SettingsChange;
-  /** The row it was made in; none: outside every row. */
+  /** None: made outside every row. */
   readonly row?: string;
 }
 

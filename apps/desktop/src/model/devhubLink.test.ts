@@ -1,13 +1,13 @@
-/**
- * `devhub:` links: the syntax read and written, and resolved against what is
- * open.
- */
-
 import { aLinkableWorkspace, aLinkPlaces } from "./devhubLink.testKit.js";
-import { onThisMac } from "./location.js";
-import { sshHost, workspaceRoot } from "./location.js";
-import { aWorkspaceId, anAgentId, aSessionId } from "./ids.testKit.js";
-import { taskId, escalationId } from "./orchestrationIds.js";
+import { onThisMac, sshHost, workspaceRoot } from "./location.js";
+import {
+  anAgentId,
+  aSessionId,
+  aTaskId,
+  aTaskNumber,
+  aWorkspaceId,
+  anEscalationNumber,
+} from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   formatDevhubLink,
@@ -27,14 +27,14 @@ const AGENT = anAgentId("3f2a9c1e-7b4d-4e2a-9c1e-7b4d4e2a9c1e");
 
 function parsed(text: string): DevhubLink {
   const result = parseDevhubLink(text);
-  if (!result.ok) throw new Error(result.problem);
-  return result.link;
+  if (result.kind === "refused") throw new Error(result.refusal);
+  return result.value;
 }
 
 function problem(text: string): string {
   const result = parseDevhubLink(text);
-  if (result.ok) throw new Error(`${text} parsed`);
-  return result.problem;
+  if (result.kind === "ok") throw new Error(`${text} parsed`);
+  return result.refusal;
 }
 
 describe("parsing a devhub: link", () => {
@@ -53,11 +53,11 @@ describe("parsing a devhub: link", () => {
     });
     expect(parsed("devhub:escalation/12")).toEqual({
       kind: "escalation",
-      id: 12,
+      number: 12,
     });
     expect(parsed("devhub:escalation/%2312")).toEqual({
       kind: "escalation",
-      id: 12,
+      number: 12,
     });
     expect(parsed("devhub:orchestrator")).toEqual({ kind: "orchestrator" });
     expect(parsed("devhub:session/0b6c-77aa.x_y")).toEqual({
@@ -132,7 +132,7 @@ describe("parsing a devhub: link", () => {
       { kind: "workspace", workspace: "my app" },
       { kind: "file", path: "/Users/me/a b/c:d.ts", line: 4, column: 2 },
       { kind: "file", path: "/tmp/#x?.md" },
-      { kind: "escalation", id: escalationId(7) },
+      { kind: "escalation", number: anEscalationNumber(7) },
       { kind: "orchestrator" },
       { kind: "session", session: aSessionId("abc-123") },
     ];
@@ -179,9 +179,14 @@ const PLACES: LinkPlaces = {
       location: { kind: "ssh", host: sshHost("box") },
     }),
   ],
-  tasks: [{ id: taskId(3), title: "列追加の作業" }],
+  tasks: [{ id: aTaskId(3), number: aTaskNumber(3), title: "列追加の作業" }],
   escalations: [
-    { id: escalationId(12), taskId: taskId(3), title: "列追加", state: "open" },
+    {
+      number: anEscalationNumber(12),
+      taskId: aTaskId(3),
+      title: "列追加",
+      state: "open",
+    },
   ],
   orchestrator: true,
 };
@@ -190,29 +195,29 @@ describe("resolving a link against what is open", () => {
   it("finds an agent by id or unique prefix, with its workspace", () => {
     const found = resolveDevhubLink(parsed(`devhub:agent/${AGENT}`), PLACES);
     expect(found).toMatchObject({
-      found: true,
-      target: { kind: "agent", agent: { name: "API fix" } },
+      kind: "ok",
+      value: { kind: "agent", agent: { name: "API fix" } },
     });
-    expect(resolveDevhubLink(parsed("devhub:agent/3f2a9c"), PLACES).found).toBe(
-      true,
-    );
+    expect(
+      resolveDevhubLink(parsed("devhub:agent/3f2a9c"), PLACES).kind === "ok",
+    ).toBe(true);
     // Two agents start so, in two workspaces: it names neither.
     expect(resolveDevhubLink(parsed("devhub:agent/3f2a"), PLACES)).toEqual({
-      found: false,
-      reason: "このエージェントは開いていません。",
+      kind: "refused",
+      refusal: "このエージェントは開いていません。",
     });
   });
 
   it("finds a workspace by id or unique name", () => {
     expect(
       resolveDevhubLink(parsed("devhub:workspace/w2"), PLACES),
-    ).toMatchObject({ found: true, target: { workspace: { id: "w2" } } });
+    ).toMatchObject({ kind: "ok", value: { workspace: { id: "w2" } } });
     expect(
       resolveDevhubLink(parsed("devhub:workspace/app-login"), PLACES),
-    ).toMatchObject({ found: true, target: { workspace: { id: "w2" } } });
+    ).toMatchObject({ kind: "ok", value: { workspace: { id: "w2" } } });
     // Two are called app.
     expect(
-      resolveDevhubLink(parsed("devhub:workspace/app"), PLACES).found,
+      resolveDevhubLink(parsed("devhub:workspace/app"), PLACES).kind === "ok",
     ).toBe(false);
   });
 
@@ -231,8 +236,8 @@ describe("resolving a link against what is open", () => {
       owningWorkspace("/Users/me/apple", PLACES.workspaces, onThisMac),
     ).toBe(undefined);
     expect(resolveDevhubLink(parsed("devhub:file/etc/hosts"), PLACES)).toEqual({
-      found: false,
-      reason: "このファイルを含むワークスペースが開いていません。",
+      kind: "refused",
+      refusal: "このファイルを含むワークスペースが開いていません。",
     });
   });
 
@@ -240,15 +245,15 @@ describe("resolving a link against what is open", () => {
     expect(
       resolveDevhubLink(parsed("devhub:escalation/12"), PLACES),
     ).toMatchObject({
-      found: true,
-      target: { escalation: { title: "列追加" } },
+      kind: "ok",
+      value: { escalation: { title: "列追加" } },
     });
     expect(
-      resolveDevhubLink(parsed("devhub:escalation/13"), PLACES).found,
+      resolveDevhubLink(parsed("devhub:escalation/13"), PLACES).kind === "ok",
     ).toBe(false);
-    expect(resolveDevhubLink(parsed("devhub:orchestrator"), PLACES).found).toBe(
-      true,
-    );
+    expect(
+      resolveDevhubLink(parsed("devhub:orchestrator"), PLACES).kind === "ok",
+    ).toBe(true);
   });
 });
 
@@ -261,25 +266,36 @@ describe("a link from outside DevHub", () => {
       ` DEVHUB://agent/${AGENT} `,
     ]) {
       const read = parseExternalDevhubUrl(url);
-      expect(read).toEqual({ ok: true, link: { kind: "agent", agent: AGENT } });
-      if (read.ok)
-        expect(formatDevhubLink(read.link)).toBe(`devhub:agent/${AGENT}`);
+      expect(read).toEqual({
+        kind: "ok",
+        value: { kind: "agent", agent: AGENT },
+      });
+      if (read.kind === "ok")
+        expect(formatDevhubLink(read.value)).toBe(`devhub:agent/${AGENT}`);
     }
     expect(parseExternalDevhubUrl("devhub://orchestrator/")).toEqual({
-      ok: true,
-      link: { kind: "orchestrator" },
+      kind: "ok",
+      value: { kind: "orchestrator" },
     });
     expect(parseExternalDevhubUrl("devhub://file/Users/me/a.ts:3")).toEqual({
-      ok: true,
-      link: { kind: "file", path: "/Users/me/a.ts", line: 3 },
+      kind: "ok",
+      value: { kind: "file", path: "/Users/me/a.ts", line: 3 },
     });
   });
 
   it("still refuses // inside DevHub, and what is no link from outside", () => {
-    expect(parseDevhubLink(`devhub://agent/${AGENT}`).ok).toBe(false);
-    expect(parseExternalDevhubUrl("devhub://nothing/1").ok).toBe(false);
-    expect(parseExternalDevhubUrl("https://example.com").ok).toBe(false);
-    expect(parseExternalDevhubUrl("devhub://agent/ab").ok).toBe(false);
+    expect(parseDevhubLink(`devhub://agent/${AGENT}`).kind === "ok").toBe(
+      false,
+    );
+    expect(parseExternalDevhubUrl("devhub://nothing/1").kind === "ok").toBe(
+      false,
+    );
+    expect(parseExternalDevhubUrl("https://example.com").kind === "ok").toBe(
+      false,
+    );
+    expect(parseExternalDevhubUrl("devhub://agent/ab").kind === "ok").toBe(
+      false,
+    );
   });
 });
 
@@ -308,23 +324,26 @@ describe("a copied link", () => {
           agents: [{ id: AGENT, name: "API fix", drawn: { status: "idle" } }],
         },
       ],
-      tasks: [{ id: taskId(3), title: "列追加" }],
+      tasks: [{ id: aTaskId(3), number: aTaskNumber(3), title: "列追加" }],
       orchestrator: true,
     });
     const found = resolveDevhubLink({ kind: "agent", agent: "3f2a" }, places);
-    if (!found.found) throw new Error("not found");
-    expect(linkToTarget(found.target)).toEqual({ kind: "agent", agent: AGENT });
-    expect(linkTargetName(found.target)).toBe("API fix");
+    if (found.kind === "refused") throw new Error("not found");
+    expect(linkToTarget(found.value)).toEqual({ kind: "agent", agent: AGENT });
+    expect(linkTargetName(found.value)).toBe("API fix");
     const workspace = resolveDevhubLink(
       { kind: "workspace", workspace: "login-fix" },
       places,
     );
-    if (!workspace.found) throw new Error("not found");
-    expect(formatDevhubLink(linkToTarget(workspace.target))).toBe(
+    if (workspace.kind === "refused") throw new Error("not found");
+    expect(formatDevhubLink(linkToTarget(workspace.value))).toBe(
       "devhub:workspace/w1",
     );
-    const task = resolveDevhubLink({ kind: "task", id: taskId(3) }, places);
-    if (!task.found) throw new Error("not found");
-    expect(linkTargetName(task.target)).toBe("%3 列追加");
+    const task = resolveDevhubLink(
+      { kind: "task", number: aTaskNumber(3) },
+      places,
+    );
+    if (task.kind === "refused") throw new Error("not found");
+    expect(linkTargetName(task.value)).toBe("%3 列追加");
   });
 });

@@ -11,15 +11,20 @@
 
 import { PRIVATE_FILE, PRIVATE_FOLDER } from "../../model/atomicFile.js";
 import { sha256Hex } from "../../model/sha256.js";
-import { lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { BrowserContainer } from "../../model/browserContainer.js";
 
 export class RunPictures {
 	private readonly folder: string;
 	private made = false;
-	private readonly held = new Map<string, BrowserContainer>();
+	private readonly held = new Set<string>();
 
 	/** `profile`: DevHub's own folder, which one DevHub has at a time. */
 	constructor(profile: string, place = tmpdir()) {
@@ -31,15 +36,23 @@ export class RunPictures {
 			rmSync(this.folder, { recursive: true, force: true });
 	}
 
-	/** Write one of a page of `container`, and answer where it is. */
-	write(name: string, bytes: Buffer, container: BrowserContainer): string {
+	/**
+	 * Write one, and answer where it is. `containerGone`: aborts as its page's
+	 * container ends.
+	 */
+	write(name: string, bytes: Buffer, containerGone: AbortSignal): string {
 		// Made here or not at all: one that is there is somebody else's, or a
 		// link to elsewhere, and nothing is written in it.
-		if (!this.made) mkdirSync(this.folder, { mode: PRIVATE_FOLDER });
+		// The system may clear its temporary place while DevHub runs.
+		if (!this.made || !existsSync(this.folder))
+			mkdirSync(this.folder, { mode: PRIVATE_FOLDER });
 		this.made = true;
 		const path = join(this.folder, name);
 		writeFileSync(path, bytes, { mode: PRIVATE_FILE });
-		this.held.set(path, container);
+		this.held.add(path);
+		containerGone.addEventListener("abort", () => this.removeHeld(path), {
+			once: true,
+		});
 		return path;
 	}
 
@@ -54,15 +67,11 @@ export class RunPictures {
 
 	/** `path` was handed to an Agent: it goes in `ms` at the latest. */
 	goesIn(path: string, ms: number): void {
-		setTimeout(() => {
-			if (this.has(path)) this.remove(path);
-		}, ms).unref();
+		setTimeout(() => this.removeHeld(path), ms).unref();
 	}
 
-	/** The container ended: its pictures go. */
-	containerEnded(container: BrowserContainer): void {
-		for (const [path, own] of [...this.held])
-			if (own === container) this.remove(path);
+	private removeHeld(path: string): void {
+		if (this.has(path)) this.remove(path);
 	}
 
 	/** DevHub quits. */

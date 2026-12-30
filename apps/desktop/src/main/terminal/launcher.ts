@@ -1,7 +1,6 @@
 /**
- * DevHub's own files on a machine it is not running on: the `devhub` command's
- * shim and where it, the forwarded control socket and the `/devhub` skill go
- * (`SshRuntime.terminalLauncher`).
+ * Where DevHub's own files go on a machine it is not running on, and the
+ * `devhub` command's shim there (`SshRuntime.terminalLauncher`).
  */
 
 import type { MachineSkill } from "../runtime/runtime.js";
@@ -12,32 +11,23 @@ import { remoteProfileTag } from "../runtime/profileTag.js";
 import { posix } from "node:path";
 import { shellQuote, GENERATED } from "../../model/shellQuote.js";
 
-/**
- * The `devhub` command DevHub puts on a host: a shim on the pane's PATH that
- * runs the app's own Go binary installed there (`ToolDelivery` `devhub`,
- * `docs/devhub-cli.md`), speaking DevHub's control protocol over the socket
- * that is reverse-forwarded onto the host. One front door and one protocol,
- * which is the thing `../cli/protocol.ts` opens by saying.
- */
 export const REMOTE_CLI_NAME = "devhub";
 
-/** Where the shim goes, under the tagged directory this DevHub owns there. */
 export const REMOTE_CLI_DIRECTORY_PREFIX = "bin";
 
 /**
- * The `devhub` a pane on another machine runs.
+ * The `devhub` a pane on another machine runs: the app's own binary installed
+ * there, over DevHub's forwarded control socket.
  *
- * Generated because it records the absolute facts the binary cannot discover
- * on its own — which install of it is this DevHub's, and the socket DevHub is
- * answering on over there. Written rather than exported through the
- * environment, because `DEVHUB_*` is a family a terminal is not supposed to
- * inherit.
+ * Generated because it records what the binary cannot discover on its own:
+ * which install of it is this DevHub's, and the socket DevHub is answering on
+ * over there. Written rather than exported through the environment, because
+ * `DEVHUB_*` is a family a terminal is not supposed to inherit.
  *
- * `DEVHUB_MACHINE` is the one thing this says that the local launcher does not
- * have to: it is which computer the paths typed into this pane are paths on,
- * and without it DevHub would match a host's `/srv/app` against a Workspace of
+ * `DEVHUB_MACHINE` is which computer the paths typed into this pane are paths
+ * on: without it DevHub would match a host's `/srv/app` against a Workspace of
  * the same name here. There is no `DEVHUB_LAUNCH_COMMAND`, and its absence is
- * the truth rather than an omission — DevHub runs on the machine the window is
+ * the truth rather than an omission: DevHub runs on the machine the window is
  * on, and nothing over here can start it.
  */
 export function remoteCliScript(
@@ -61,23 +51,20 @@ export function remoteCliScript(
 	].join("\n");
 }
 
-/** Every path DevHub writes on a machine it is not running on. */
 export interface RemoteTerminalPaths {
-	/** `~/.devhub/terminal` — the one directory DevHub owns there. */
+	/** `~/.devhub/terminal`, which holds the rest. */
 	readonly directory: string;
 	/** Where DevHub's control socket is forwarded to. */
 	readonly socket: string;
-	/** The directory the `devhub` shim is in, and the one added to the pane PATH. */
+	/** The one added to the pane's PATH, for the `devhub` shim. */
 	readonly cliBinDirectory: string;
 	/**
-	 * The `/devhub` skill for Agents on that machine, and the shim itself, the
-	 * `cli` it names by its full path. Its root is tagged like the bin
-	 * directory for that; the SKILL.md is under `.claude/skills/devhub/`.
+	 * Its `cli` is the shim, by its full path, so its root is tagged like the
+	 * shim's directory.
 	 */
 	readonly skill: MachineSkill;
 }
 
-/** Where all of it goes on the far machine, from its `$HOME` and the control socket's tag. */
 export function remoteTerminalPaths(request: {
 	readonly home: string;
 	readonly controlSocketPath: string;
@@ -103,13 +90,8 @@ export function remoteTerminalPaths(request: {
 }
 
 /**
- * The directory the `devhub` shim goes in on a machine DevHub is not running on.
- *
- * A *directory* per DevHub and not a shared `bin`, because the whole directory
- * is what goes on a pane's PATH: two DevHub profiles reaching one host would
- * otherwise put two `devhub` scripts at one path, and the second to start would
- * take the first's name. Tagged by the control socket, like everything else
- * under this directory, for exactly that reason (`remoteProfileTag`).
+ * A *directory* per DevHub and not a shared `bin` (`docs/remote-ssh.md` says
+ * why).
  *
  * Derived from two facts a machine can be asked for long before the shim
  * exists, so the PATH entry can be stated when a session is created rather than
@@ -122,7 +104,7 @@ export function remoteCliBinDirectory(
 	return remoteOwnPath(home, REMOTE_CLI_DIRECTORY_PREFIX, controlSocketPath);
 }
 
-/** The pane tools' directory on such a machine (`terminal/paneTools.ts`). */
+/** `terminal/paneTools.ts`'s, on such a machine. */
 export function remotePaneToolsDirectory(
 	home: string,
 	controlSocketPath: string,
@@ -130,7 +112,7 @@ export function remotePaneToolsDirectory(
 	return remoteOwnPath(home, "nvim", controlSocketPath);
 }
 
-/** This DevHub's own `<name>-<tag>` there: every DevHub's that reaches it are side by side. */
+/** This DevHub's own `<name>-<tag>` there. */
 function remoteOwnPath(
 	home: string,
 	name: string,

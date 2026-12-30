@@ -31,7 +31,7 @@ describe("what is said of a machine that does not answer", () => {
   it("is what DevHub does about it, and of when what is shown is", () => {
     const line = silenceLine(on(silence("connecting")), NOW);
     expect(line).toContain("build.example.com に接続中…");
-    // One piece: the time is not left at a line's end without its words.
+    // The time is not left at a line's end without its words.
     expect(line).toMatch(/12:34\u00a0時点の表示$/u);
   });
 

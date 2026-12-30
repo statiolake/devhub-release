@@ -26,7 +26,6 @@ export class SessionUsage {
 		}
 	>();
 
-	/** The main conversation's prompt cache, from each response's usage. */
 	private readonly promptCache = new PromptCacheTracker();
 
 	/** The last message the prompt cache counted: the CLI writes one line per block. */
@@ -34,7 +33,7 @@ export class SessionUsage {
 
 	constructor(private readonly writer: TranscriptWriter) {}
 
-	/** A message of the main conversation: what it says of its size and of the cache. */
+	/** A message of the main conversation. */
 	answered(line: Extract<ClaudeLine, { type: "assistant" }>): void {
 		if (
 			line.cache !== undefined &&
@@ -68,7 +67,6 @@ export class SessionUsage {
 		}
 	}
 
-	/** The CLI took these messages back: the context is as it was before them. */
 	takenBack(messages: ReadonlySet<string>): void {
 		let restored = false;
 		let tokens: number | undefined;
@@ -84,12 +82,10 @@ export class SessionUsage {
 		}
 	}
 
-	/** The conversation was compacted. */
 	compacted(): void {
 		this.promptCache.compacted();
 	}
 
-	/** What a turn used, by the result that ended it. */
 	ofTurn(line: Extract<ClaudeLine, { type: "result" }>): Usage {
 		return {
 			...NO_USAGE,

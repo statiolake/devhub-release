@@ -1,11 +1,3 @@
-/**
- * A profile's secrets on their way to a program: resolved by main, placed
- * in a file of DevHub's own directory on the machine (`placeSecret`), read
- * and deleted by the reader in front of the program (`secretReaderLines`),
- * and a profile made its program's environment in one place
- * (`profileProcess`).
- */
-
 import { anExecResult } from "../runtime/runtime.testKit.js";
 import { anAgentProfileId } from "../../model/ids.testKit.js";
 import { spawn, spawnSync } from "node:child_process";
@@ -21,13 +13,9 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { ownGroup, signalGroup } from "../ownedProcess.testKit.js";
 import { ORCHESTRATOR_LAUNCH_ID } from "../../model/agentProfile.js";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
 import { SecretRefused } from "./resolver.js";
 import { SWEEP_MINUTES } from "../../model/profileSecrets.js";
 import { AGENT_PROFILES } from "../../model/configTables/agentProfiles.js";
@@ -42,27 +30,20 @@ import {
 	type ProcessProfile,
 } from "./secretLaunch.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const VALUE = "sk-test-DEVHUB-launch-secret";
 const secret = (text = VALUE) => new SecretValue(text);
 
 let scratch: string;
 beforeEach(() => {
-	scratch = makeScratchDir("secret-launch");
+	scratch = makeTempDir("secret-launch-");
 });
-afterEach(() => {
-	removeScratchDir(scratch);
-});
-
-/** What the reader in front of a program gives it as `$K`, and what it said. */
-function readByReader(path: string): {
-	readonly code: number | null;
-	readonly value: string;
-	readonly said: string;
-} {
+/** What the reader in front of a program gives it as `$<name>`, and what it said. */
+function readByReader(path: string, name = "K") {
 	const [file, ...args] = withSecretReader(
-		["/bin/sh", "-c", 'printf %s "$K"'],
-		{ K: path },
+		["/bin/sh", "-c", `printf %s "$${name}"`],
+		{ [name]: path },
 	);
 	const run = spawnSync(file!, args, { encoding: "utf8" });
 	return { code: run.status, value: run.stdout, said: run.stderr };
@@ -136,6 +117,19 @@ describe("the reader in front of a program", () => {
 		expect(argv.join("\0")).not.toContain(VALUE);
 		expect(argv.slice(-2)).toEqual(["prog", "--flag"]);
 		expect(withSecretReader(["prog"], {})).toEqual(["prog"]);
+	});
+
+	it("takes away what the program must not find in the environment it inherits", () => {
+		const path = join(scratch, "slot.K");
+		writeFileSync(path, VALUE, { mode: 0o600 });
+		const [file, ...args] = withSecretReader(
+			["/bin/sh", "-c", 'printf %s "${OTHER-none} ${THIRD-none} $KEPT"'],
+			{ K: path },
+			["OTHER", "THIRD"],
+		);
+		const env = { PATH: process.env.PATH, OTHER: "a", THIRD: "b", KEPT: "c" };
+		const run = spawnSync(file!, args, { encoding: "utf8", env });
+		expect(run.stdout).toBe("none none c");
 	});
 });
 
@@ -423,7 +417,7 @@ describe("a secret placed for a launch", () => {
 		const home = join(scratch, "home");
 		mkdirSync(home);
 		const path = await placeSecret(hostAt(home), FILE, secret());
-		const read = readByReaderAs("OPENAI_API_KEY", path);
+		const read = readByReader(path, "OPENAI_API_KEY");
 		expect(read).toEqual({ code: 0, value: VALUE, said: "" });
 		expect(readdirSync(join(home, ".devhub", "secrets"))).toEqual([]);
 	});
@@ -512,6 +506,38 @@ describe("a secret placed for a launch", () => {
 		);
 	});
 
+	it("is refused where a symlink has the file's name", async () => {
+		const home = join(scratch, "home");
+		const secrets = join(home, ".devhub", "secrets");
+		mkdirSync(secrets, { recursive: true, mode: 0o700 });
+		const elsewhere = join(scratch, "elsewhere");
+		writeFileSync(elsewhere, "");
+		symlinkSync(elsewhere, join(secrets, FILE));
+		await expect(placeSecret(hostAt(home), FILE, secret())).rejects.toThrow(
+			"シンボリックリンクです",
+		);
+		expect(readdirSync(secrets)).toEqual([FILE]);
+	});
+
+	it("is written into nothing that already has its copy's name", async () => {
+		const home = join(scratch, "home");
+		const secrets = join(home, ".devhub", "secrets");
+		mkdirSync(secrets, { recursive: true, mode: 0o700 });
+		const elsewhere = join(scratch, "elsewhere");
+		writeFileSync(elsewhere, "as it was");
+		const host = hostAt(home);
+		const taken = fakeOf<Parameters<typeof placeSecret>[0]>("Runtime", {
+			names: host.names,
+			exec: (request: Parameters<typeof host.exec>[0]) => {
+				const token = request.argv.at(-1)!;
+				symlinkSync(elsewhere, join(secrets, `.devhub-secret.${token}`));
+				return host.exec(request);
+			},
+		});
+		await expect(placeSecret(taken, FILE, secret())).rejects.toThrow(FILE);
+		expect(readFileSync(elsewhere, "utf8")).toBe("as it was");
+	});
+
 	it("leaves nothing behind when the connection hangs up while it is sent", async () => {
 		const home = join(scratch, "home");
 		mkdirSync(home);
@@ -564,20 +590,3 @@ describe("a secret placed for a launch", () => {
 		expect(existsSync(marker)).toBe(false);
 	});
 });
-
-/** `readByReader` for any variable. */
-function readByReaderAs(
-	name: string,
-	path: string,
-): {
-	readonly code: number | null;
-	readonly value: string;
-	readonly said: string;
-} {
-	const [file, ...args] = withSecretReader(
-		["/bin/sh", "-c", `printf %s "$${name}"`],
-		{ [name]: path },
-	);
-	const run = spawnSync(file!, args, { encoding: "utf8" });
-	return { code: run.status, value: run.stdout, said: run.stderr };
-}

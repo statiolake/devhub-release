@@ -1,3 +1,4 @@
+import { refused } from "../../model/result.js";
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { anUntrustedFolder } from "../../model/trust.testKit.js";
 import { describe, expect, it, vi } from "vitest";
@@ -11,7 +12,7 @@ const untrusted = (...files: string[]): UntrustedFolder =>
 		folder: "/home/user/api",
 		own: true,
 		files,
-		trust: { unknown: "git が見つかりません" },
+		trust: refused("git が見つかりません"),
 	});
 
 function setup() {

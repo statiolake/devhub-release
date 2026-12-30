@@ -8,23 +8,20 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
 	installLauncher,
 	launchCommandFor,
 	launcherScript,
 } from "./install.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("installing the devhub launcher", () => {
 	let scratch: string;
 	let request: Parameters<typeof installLauncher>[0];
 
 	beforeEach(() => {
-		scratch = makeScratchDir("cli-install");
+		scratch = makeTempDir("cli-install-");
 		request = {
 			cliBinary: join(scratch, "out", "cli", "darwin-arm64", "devhub"),
 			controlSocket: join(scratch, "user-data", "devhub", "control.sock"),
@@ -34,10 +31,6 @@ describe("installing the devhub launcher", () => {
 			home: scratch,
 			pathValue: "/usr/bin:/bin",
 		};
-	});
-
-	afterEach(() => {
-		removeScratchDir(scratch);
 	});
 
 	it("writes an executable launcher into the first writable candidate", () => {
@@ -57,12 +50,6 @@ describe("installing the devhub launcher", () => {
 		expect(script).not.toContain("ELECTRON_RUN_AS_NODE");
 	});
 
-	/**
-	 * The CLI cannot work out how to start DevHub — a checkout and a bundle are
-	 * started in different ways, and only the app that wrote this script knows
-	 * which it is. So the script carries the answer, and a shell can read it
-	 * back exactly as it was written.
-	 */
 	it("records how to start DevHub, so the CLI does not have to guess", () => {
 		const launcher = join(scratch, "bin");
 		const result = installLauncher({
@@ -72,9 +59,9 @@ describe("installing the devhub launcher", () => {
 		});
 		const script = readFileSync(result.launcherPath, "utf8");
 		expect(script).toContain("DEVHUB_LAUNCH_COMMAND=");
-		// The value the shell would set, read back through a shell rather than
-		// by unquoting it here: a second unquoting rule is how the quoting and
-		// the reading come to disagree about a path with a space in it.
+		// Read back through a shell rather than unquoted here: a second unquoting
+		// rule is how the quoting and the reading come to disagree about a path with
+		// a space in it.
 		const value = execFileSync(
 			"/bin/sh",
 			["-c", `${launcherLine(script)}; printf %s "$DEVHUB_LAUNCH_COMMAND"`],
@@ -163,7 +150,6 @@ describe("installing the devhub launcher", () => {
 	});
 });
 
-/** The `DEVHUB_LAUNCH_COMMAND=...` assignment out of the generated script. */
 function launcherLine(script: string): string {
 	const line = script
 		.split("\n")

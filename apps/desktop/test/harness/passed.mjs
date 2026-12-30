@@ -39,7 +39,6 @@ const RUN = [
   /^DEVHUB_(REAL_CLAUDE|WHISPER_CACHE|ZIP_LEVEL)$/,
 ];
 
-/** Whether one of `allowed` takes the variable's name. */
 export const passes = (allowed, name) =>
   allowed.some((pattern) => pattern.test(name));
 

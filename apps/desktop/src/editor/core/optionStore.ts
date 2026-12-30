@@ -1,33 +1,19 @@
 /**
- * The values of the settings (`model/editorSettings.ts`, one option entry
- * each, `defineOption`; and each enabled extension's, `declare`), by the
- * one resolver: the narrowest scope the setting admits that holds a value
- * (the buffer's, the window's, the buffer's language's, the global one),
- * and in the two scopes a file holds (the language's, the global) this
- * run's value over the file's (main's layers, given to every page:
- * `setLayers`), then the declared default.
+ * The values of the settings (`model/editorSettings.ts`, one option entry each;
+ * and each enabled extension's, `declare`), by the one resolver
+ * (`docs/editor.md` "Settings").
  *
- * What is set for this run is main's: `set` at the global or the language
- * scope asks main (`SettingsOwner.setRun`) and keeps what was asked over
- * main's layers only while it is on its way, so it is in effect at once. It
- * goes once the layers that have it have come, or with main's refusal,
- * which is said.
+ * What is set for this run is main's: it is asked for (`SettingsOwner.setRun`),
+ * and what was asked is kept over main's layers only while it is on its way, so
+ * it is in effect at once.
  *
- * - A buffer's indent settings (`backing`: `editor.tab_width` …) live in
- *   the `TextBuffer`'s own options too: each buffer the store is told of
- *   (`attach`) is given the value in effect, again whenever a layer under
- *   its own changes, and when its language changes (`attach` again).
- * - A fact of the buffer (`info`: `editor.line_ending`, `editor.bom`) is
- *   read from the buffer, or from what the page provides (`provide`), and
- *   never set. A bound setting (`bind`: `editor.language`, the model's
- *   language; `editor.end_of_line`, the file's) is read from and set
- *   through what the page binds it to.
- * - An extension's settings are declarations like DevHub's
- *   (`SettingDeclaration`, keyed `<name>.<setting>`), with no part of the
- *   Editor's own: main tells them with the layers.
+ * A buffer's indent settings (`backing`: `editor.tab_width` …) live in the
+ * `TextBuffer`'s own options too: each attached buffer is given the value in
+ * effect, again whenever a layer under its own changes, and when its language
+ * changes.
  */
 
-import type { WindowId } from "../../model/editorIds";
+import type { PageId } from "../../model/ids";
 import type {
   SettingValue,
   GlobalLayers,
@@ -49,6 +35,8 @@ import {
   type SettingScope,
   NO_VALUES,
 } from "../../model/settingLayers";
+import type { OwnValues } from "../../model/settingLayers";
+import { PLAIN_TEXT } from "../../model/editorSettings";
 
 export const noSetting = (name: string) =>
   new Error(`options: no setting ${JSON.stringify(name)}`);
@@ -65,7 +53,10 @@ export interface SettingsOwner {
     value: SettingValue | undefined,
     language?: string,
   ): Promise<number>;
-  /** Write a value to the setting's file, as the Settings window does. */
+  /**
+   * As `OptionsPort.persist`, of the setting's plain key or (`language`) of
+   * that language's section.
+   */
   persist(
     name: string,
     value: SettingValue | undefined,
@@ -87,12 +78,10 @@ interface Asked {
   revision?: number;
 }
 
-/** A value in effect, where it comes from, and the language it was looked up by. */
 export interface ResolvedOption extends Omit<SettingInEffect, "value"> {
   readonly value: SettingValue;
 }
 
-/** A setting as the store reads it: an option entry, or an extension's declaration. */
 export type StoreSetting = SettingDeclaration &
   Partial<Pick<AnyOptionEntry, "info" | "backing">>;
 
@@ -104,8 +93,8 @@ export class OptionStore {
   /** Set here for this run and not in main's layers yet, oldest first. */
   private asked: readonly Asked[] = [];
   private readonly perBuffer = new Map<BufferId, Map<string, SettingValue>>();
-  private readonly perWindow = new Map<number, Map<string, SettingValue>>();
-  /** The extensions' settings (`declare`), by key. */
+  private readonly perWindow = new Map<PageId, Map<string, SettingValue>>();
+  /** By key. */
   private readonly declared = new Map<string, StoreSetting>();
   /** Buffer and window values kept for a setting not declared yet (an extension's, before main told it). */
   private pending: LocalValues | undefined;
@@ -118,7 +107,6 @@ export class OptionStore {
     string,
     (buffer: TextBuffer) => SettingValue | undefined
   >();
-  /** What the page binds a setting to (`bind`). */
   private readonly bound = new Map<string, OptionBinding>();
 
   constructor(
@@ -126,12 +114,11 @@ export class OptionStore {
     private readonly owner?: SettingsOwner,
   ) {}
 
-  /** A setting by key: DevHub's option entry, or an extension's declaration. */
   find(name: string): StoreSetting | undefined {
     return this.registry.option(name) ?? this.declared.get(name);
   }
 
-  /** Every setting: DevHub's in the order they are declared, then the extensions'. */
+  /** DevHub's in the order they are declared, then the extensions'. */
   list(): readonly StoreSetting[] {
     return [...this.registry.options(), ...this.declared.values()];
   }
@@ -146,22 +133,22 @@ export class OptionStore {
     entry: StoreSetting,
     scope: LocalScope,
     buffer: TextBuffer,
-    window: WindowId,
+    window: PageId | undefined,
   ): Map<string, SettingValue> | undefined {
     if (!entry.scopes.includes(scope)) return undefined;
     return scope === "buffer"
       ? this.perBuffer.get(buffer.id)
-      : this.perWindow.get(window);
+      : window === undefined
+        ? undefined
+        : this.perWindow.get(window);
   }
 
-  /** The buffer's language (`editor.language`), which its language-scope values are looked up by. */
   languageOf(buffer: TextBuffer): string {
-    if (!this.find("editor.language")) return "plaintext";
+    if (!this.find("editor.language")) return PLAIN_TEXT;
     return String(this.resolve("editor.language", buffer).value);
   }
 
-  /** The value in effect and where it comes from. */
-  resolve(name: string, buffer: TextBuffer, window = 0): ResolvedOption {
+  resolve(name: string, buffer: TextBuffer, window?: PageId): ResolvedOption {
     const entry = this.entry(name);
     const bound = this.bound.get(entry.key);
     if (bound) return { value: bound.get(buffer), source: "buffer" };
@@ -185,11 +172,10 @@ export class OptionStore {
     return this.globalValue(entry);
   }
 
-  /** `resolve` in an attached buffer, by its id; `undefined` when none is attached. */
   resolveIn(
     name: string,
     id: BufferId,
-    window = 0,
+    window?: PageId,
   ): ResolvedOption | undefined {
     const buffer = this.buffers.get(id);
     return buffer === undefined
@@ -197,7 +183,6 @@ export class OptionStore {
       : this.resolve(name, buffer, window);
   }
 
-  /** `set` in an attached buffer, by its id: why not when none is attached. */
   setIn(
     name: string,
     value: SettingValue | undefined,
@@ -210,12 +195,11 @@ export class OptionStore {
     return this.set(name, value, scope, buffer);
   }
 
-  /** The extensions' settings (`declare`). */
   extensionSettings(): readonly StoreSetting[] {
     return [...this.declared.values()];
   }
 
-  /** The value at a scope main keeps, by what is on its way there and its layers. */
+  /** What is on its way to main goes before its layers. */
   private held(name: string, language?: string): ReturnType<typeof heldAt> {
     const asked = this.asked
       .filter((one) => one.name === name && one.language === language)
@@ -232,8 +216,7 @@ export class OptionStore {
     return { value: entry.default, source: "default" };
   }
 
-  /** A setting's value in `buffer` and `window`; throws on a key no setting has. */
-  get(name: string, buffer: TextBuffer, window = 0): SettingValue {
+  get(name: string, buffer: TextBuffer, window?: PageId): SettingValue {
     return this.resolve(name, buffer, window).value;
   }
 
@@ -250,12 +233,10 @@ export class OptionStore {
   }
 
   /**
-   * The layers from main: the extensions' declarations first, then each
-   * value checked against its setting (a key no setting has, or a value it
-   * refuses, is returned as said; so is a scope it does not admit); the
-   * others replace the layers whole, and every attached buffer follows.
-   * Buffer and window values kept for a setting not declared before are
-   * taken now, or said.
+   * What a setting refuses (its key, value or scope) is returned as said; the
+   * others replace the layers whole, and every attached buffer follows. Buffer
+   * and window values kept for a setting not declared before are taken now, or
+   * said.
    */
   setLayers(layers: GlobalLayers): string[] {
     const refused: string[] = [];
@@ -302,7 +283,6 @@ export class OptionStore {
     return refused;
   }
 
-  /** What was on its way and is in main's layers by now is theirs. */
   private dropArrived(): void {
     this.asked = this.asked.filter(
       ({ revision }) => revision === undefined || revision > this.runRevision,
@@ -354,7 +334,6 @@ export class OptionStore {
     }
   }
 
-  /** Why `value` cannot be the setting's at `scope`, or `undefined`. */
   refusal(
     name: string,
     value: unknown,
@@ -366,6 +345,11 @@ export class OptionStore {
     return settingRefusal(name, entry, value, scope);
   }
 
+  /** Whether this very buffer, not an earlier one of its number, is told. */
+  private follows(buffer: TextBuffer): boolean {
+    return this.buffers.get(buffer.id) === buffer;
+  }
+
   /**
    * Tell the store of a buffer, or of its new language: its indent options
    * become the values in effect. Told of the new language of a buffer it
@@ -374,7 +358,7 @@ export class OptionStore {
    * they are (an indent found in the text, say).
    */
   attach(buffer: TextBuffer): void {
-    const known = this.buffers.get(buffer.id) === buffer;
+    const known = this.follows(buffer);
     this.buffers.set(buffer.id, buffer);
     this.sync(buffer, known);
   }
@@ -384,15 +368,15 @@ export class OptionStore {
    * more. Its own values stay, by its number, for a model made for it again.
    */
   detach(buffer: TextBuffer): void {
-    if (this.buffers.get(buffer.id) === buffer) {
+    if (this.follows(buffer)) {
       this.buffers.delete(buffer.id);
       this.synced.delete(buffer.id);
     }
   }
 
   /**
-   * The buffer's own indent options, as the resolver has them; `changed`:
-   * only those whose value differs from what the buffer was last given.
+   * `changed`: only the options whose value differs from what the buffer was
+   * last given.
    */
   private sync(buffer: TextBuffer, changed = false): void {
     const indent: Record<string, SettingValue> = {};
@@ -411,7 +395,6 @@ export class OptionStore {
     if (Object.keys(given).length > 0) buffer.updateOptions(given);
   }
 
-  /** What a fact is in a buffer, as the page knows it (`editor.bom`: the file's). */
   provide(
     name: string,
     value: (buffer: TextBuffer) => SettingValue | undefined,
@@ -420,9 +403,9 @@ export class OptionStore {
   }
 
   /**
-   * A buffer setting whose value is the page's (`editor.language`: the
-   * text model's language): read through `binding.get`, set through
-   * `binding.set` once the setting's own checks pass, which may refuse it.
+   * A buffer setting whose value is the page's (`docs/language-servers.md`
+   * "Language facts"): `binding.set` runs once the setting's own checks pass,
+   * and may refuse it.
    */
   bind(name: string, binding: OptionBinding): void {
     const entry = this.entry(name);
@@ -438,28 +421,22 @@ export class OptionStore {
   }
 
   /** A new window's values are those of the window it was split from (Vim). */
-  copyWindow(from: number, to: number): void {
+  copyWindow(from: PageId, to: PageId): void {
     const values = this.perWindow.get(from);
     if (values) this.perWindow.set(to, new Map(values));
   }
 
-  /** Whether `name` is a setting. */
   has(name: string): boolean {
     return this.find(name) !== undefined;
   }
 
-  /**
-   * Set a setting at a scope it admits, or drop the value there
-   * (`undefined`): why not, or `undefined` once done. A value at the global
-   * or the language scope is this run's, which main is asked for (`ask`);
-   * the language is the buffer's.
-   */
+  /** As `OptionsPort.set`. */
   set(
     name: string,
     value: SettingValue | undefined,
     scope: SettingScope,
     buffer: TextBuffer,
-    window = 0,
+    window?: PageId,
   ): string | undefined {
     const entry = this.entry(name);
     const why = this.refusal(name, value, scope);
@@ -474,10 +451,14 @@ export class OptionStore {
       return why;
     }
     if (scope === "buffer" || scope === "window") {
+      if (scope === "window" && window === undefined)
+        throw new Error(
+          `options: ${name} was set of a window where there is none`,
+        );
       const values =
         scope === "buffer"
           ? this.mapOf(this.perBuffer, buffer.id)
-          : this.mapOf(this.perWindow, window);
+          : this.mapOf(this.perWindow, window!);
       if (value === undefined) values.delete(entry.key);
       else values.set(entry.key, value);
     } else {
@@ -494,7 +475,6 @@ export class OptionStore {
     return undefined;
   }
 
-  /** Write a value to its setting's file (`--persist`), the global one or the buffer's language's; rejects with why not. */
   persist(
     name: string,
     value: SettingValue | undefined,
@@ -510,7 +490,6 @@ export class OptionStore {
     return this.owner.persist(name, value, this.languageFor(scope, buffer));
   }
 
-  /** The language a value of `scope` is written for: the buffer's, or every one. */
   private languageFor(scope: SettingScope, buffer: TextBuffer) {
     return scope === "language" ? this.languageOf(buffer) : undefined;
   }
@@ -529,7 +508,7 @@ export class OptionStore {
 
   /** The values set at a buffer's and a window's scope, to keep them over a page made anew. */
   locals(): LocalValues {
-    const out = (maps: Map<number, Map<string, SettingValue>>) =>
+    const out = <I>(maps: Map<I, Map<string, SettingValue>>) =>
       [...maps].flatMap(([id, values]) =>
         values.size === 0 ? [] : [{ id, values: Object.fromEntries(values) }],
       );
@@ -548,15 +527,16 @@ export class OptionStore {
       buffers: LocalValues["buffers"][number][];
       windows: LocalValues["windows"][number][];
     } = { buffers: [], windows: [] };
-    const fill = (
-      maps: Map<number, Map<string, SettingValue>>,
-      kept: LocalValues["buffers"],
+    const fill = <I>(
+      maps: Map<I, Map<string, SettingValue>>,
+      kept: readonly OwnValues<I>[],
       scope: LocalScope,
+      left: OwnValues<I>[],
     ) => {
       for (const { id, values } of kept)
         for (const [name, value] of Object.entries(values)) {
           if (wait && !this.has(name)) {
-            later[scope === "buffer" ? "buffers" : "windows"].push({
+            left.push({
               id,
               values: { [name]: value },
             });
@@ -567,8 +547,8 @@ export class OptionStore {
           else this.mapOf(maps, id).set(name, value);
         }
     };
-    fill(this.perBuffer, locals.buffers, "buffer");
-    fill(this.perWindow, locals.windows, "window");
+    fill(this.perBuffer, locals.buffers, "buffer", later.buffers);
+    fill(this.perWindow, locals.windows, "window", later.windows);
     if (later.buffers.length > 0 || later.windows.length > 0)
       this.pending = later;
     for (const buffer of this.buffers.values()) this.sync(buffer);
@@ -576,18 +556,15 @@ export class OptionStore {
   }
 }
 
-/** What a bound setting is read from and set through (`OptionStore.bind`). */
 export interface OptionBinding {
   get(buffer: TextBuffer): SettingValue;
-  /** Set it, or why not. */
   set(buffer: TextBuffer, value: SettingValue): string | undefined;
 }
 
-/** Why a fact of the buffer (`editor.line_ending`, `editor.bom`) is not set. */
 function readOnly(name: string): string {
   return `${name} はファイルから読んだままの値で、表示するだけです。設定はできません`;
 }
 
-/** Why a store with no main behind it (a sheet's command line) sets nothing for the whole run. */
+/** For a store with no main behind it (a sheet's command line). */
 const NO_OWNER =
   "ここでは全体や言語ごとの設定を変えられません。エディタのペーンで :setglobal か :setlanguage を実行してください";

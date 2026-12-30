@@ -1,24 +1,16 @@
 /**
  * The characters the painter draws itself instead of asking a font.
  *
- * - **Box drawing** (U+2500–257F): light, heavy, double, dashed, rounded,
- *   diagonal and half lines. A font's `│` stops short of the cell's top and
- *   bottom, and its `─` of the sides, so with any `linespace` (or a fallback
- *   font of other metrics) window separators and float borders break into
- *   dashes. Drawn as rectangles on whole device pixels, through the whole
- *   cell, they join their neighbours like a native border.
- * - **Block elements** (U+2580–259F): eighths, halves, quadrants and shades,
- *   filling the whole cell, `linespace` included.
- * - **Powerline separators** (U+E0B0–E0BF): triangles, thin arrows, half
- *   circles and slants, as tall as the cell so they meet the statusline's
- *   background above and below.
- * - **Nerd Font icons** (the private-use areas and the IEC power symbols) are
- *   not drawn here but are a kind of their own: the painter draws them in the
- *   bundled Symbols Nerd Font first, fitted into their cell (two when the
- *   character is wide).
- *
- * `glyphShapes` is pure — a character and a cell in, rectangles and paths in
- * CSS pixels out — so the geometry is tested without a canvas.
+ * - **Box drawing**: a font's `│` stops short of the cell's top and bottom, and
+ *   its `─` of the sides, so with any `linespace` (or a fallback font of other
+ *   metrics) window separators and float borders break into dashes. Drawn as
+ *   rectangles on whole device pixels, through the whole cell, they join their
+ *   neighbours like a native border.
+ * - **Block elements**: filling the whole cell, `linespace` included.
+ * - **Powerline separators**: as tall as the cell, so they meet the
+ *   statusline's background above and below.
+ * - **Nerd Font icons** are not drawn here but placed (`placeIcon`): the
+ *   painter draws them in the bundled font.
  */
 
 import type { LayoutRect } from "../../model/geometry";
@@ -67,7 +59,6 @@ export interface Arms {
   readonly w: number;
 }
 
-/** A box-drawing character's arms, or `undefined` (an arc, a diagonal, …). */
 export function boxArms(c: string): Arms | undefined {
   const cp = c.codePointAt(0) ?? 0;
   if (glyphKind(c) !== "box") return undefined;
@@ -82,9 +73,10 @@ export function boxArms(c: string): Arms | undefined {
 }
 
 /**
- * The code points of the Nerd Font icons, first and last of each run. The
- * font's `unicode-range` in `grid.css` is the same list, which a test holds
- * it to: a stylesheet cannot read this one.
+ * The code points of the Nerd Font icons (the private-use areas and the IEC
+ * power symbols), first and last of each run. The font's `unicode-range` in
+ * `grid.css` is the same list, which a test holds it to: a stylesheet cannot
+ * read this one.
  */
 export const NERD_ICONS: readonly (readonly [number, number])[] = [
   [0x23fb, 0x23fe],
@@ -97,7 +89,6 @@ function isNerdIcon(cp: number): boolean {
   return inRanges(NERD_ICONS, cp);
 }
 
-/** What kind of character the painter treats specially, if any. */
 export function glyphKind(c: string): GlyphKind | undefined {
   const cp = c.codePointAt(0);
   if (cp === undefined || c.length > 2) return undefined;
@@ -109,7 +100,6 @@ export function glyphKind(c: string): GlyphKind | undefined {
   return undefined;
 }
 
-/** A filled rectangle, a filled polygon or ellipse, or a stroked path. */
 export type GlyphShape =
   | (LayoutRect & {
       readonly kind: "rect";
@@ -131,10 +121,7 @@ export type PathOp =
   | readonly ["E", number, number, number, number, number, number]
   | readonly ["Z"];
 
-/**
- * The line thickness, in device pixels: one CSS pixel at 12–13px type,
- * growing with the font, never less than a device pixel.
- */
+/** The line thickness, in device pixels: one CSS pixel at 12–13px type. */
 export function lightThickness(fontSize: number, dpr: number): number {
   return Math.max(1, Math.round((dpr * fontSize) / 12.5));
 }
@@ -294,7 +281,6 @@ function armShapes(arms: Arms, dashes: number, g: Grid): GlyphShape[] {
       else g.rect(g.x0, top, e, top + t);
       continue;
     }
-    // Two lines, at ya (upper) and yb (lower).
     let upper: number;
     let lower: number;
     if (vDouble) {
@@ -329,7 +315,6 @@ function armShapes(arms: Arms, dashes: number, g: Grid): GlyphShape[] {
       else g.rect(left, g.y0, left + t, e);
       continue;
     }
-    // Two lines, at xa (left) and xb (right).
     let left: number;
     let right: number;
     if (hDouble) {
@@ -388,13 +373,14 @@ function pathShapes(cp: number, g: Grid): GlyphShape[] {
   return g.out;
 }
 
-/** U+2580–259F: eighths, halves, quadrants, shades — the whole cell. */
 function blockShapes(cp: number, g: Grid): GlyphShape[] {
   const { x0, x1, y0, y1 } = g;
   const W = g.width;
   const H = g.height;
-  const eighthsDown = (n: number) => y1 - Math.max(1, Math.round((H * n) / 8));
-  const eighthsRight = (n: number) => x0 + Math.max(1, Math.round((W * n) / 8));
+  const eighths = (side: number, n: number) =>
+    Math.max(1, Math.round((side * n) / 8));
+  const eighthsDown = (n: number) => y1 - eighths(H, n);
+  const eighthsRight = (n: number) => x0 + eighths(W, n);
   const mx = x0 + Math.round(W / 2);
   const my = y0 + Math.round(H / 2);
   if (cp === 0x2580) g.rect(x0, y0, x1, my);
@@ -405,10 +391,8 @@ function blockShapes(cp: number, g: Grid): GlyphShape[] {
   else if (cp === 0x2590) g.rect(mx, y0, x1, y1);
   else if (cp >= 0x2591 && cp <= 0x2593)
     g.rect(x0, y0, x1, y1, (cp - 0x2590) / 4);
-  else if (cp === 0x2594)
-    g.rect(x0, y0, x1, y0 + Math.max(1, Math.round(H / 8)));
-  else if (cp === 0x2595)
-    g.rect(x1 - Math.max(1, Math.round(W / 8)), y0, x1, y1);
+  else if (cp === 0x2594) g.rect(x0, y0, x1, y0 + eighths(H, 1));
+  else if (cp === 0x2595) g.rect(x1 - eighths(W, 1), y0, x1, y1);
   else {
     // Quadrants: upper-left, upper-right, lower-left, lower-right.
     const quadrants: Readonly<Record<number, string>> = {
@@ -432,7 +416,6 @@ function blockShapes(cp: number, g: Grid): GlyphShape[] {
   return g.out;
 }
 
-/** The cell's left, top, right and bottom in CSS pixels. */
 function cssEdges(g: Grid) {
   return [g.css(g.x0), g.css(g.y0), g.css(g.x1), g.css(g.y1)] as const;
 }
@@ -447,21 +430,25 @@ function powerlineShapes(cp: number, g: Grid): GlyphShape[] {
   const my = (t + b) / 2;
   const lw = g.css(g.light);
   const inset = lw / 2;
+  const through = ([first, ...rest]: [number, number][]):
+    | PathOp[]
+    | undefined =>
+    first && [["M", ...first], ...rest.map((p): PathOp => ["L", ...p])];
   const fill = (...points: [number, number][]) => {
-    const [first, ...rest] = points;
-    if (!first) return;
+    const line = through(points);
+    if (line === undefined) return;
     g.out.push({
       kind: "fill",
-      path: [["M", ...first], ...rest.map((p) => ["L", ...p] as const), ["Z"]],
+      path: [...line, ["Z"]],
     });
   };
   const stroke = (...points: [number, number][]) => {
-    const [first, ...rest] = points;
-    if (!first) return;
+    const line = through(points);
+    if (line === undefined) return;
     g.out.push({
       kind: "stroke",
       lineWidth: lw,
-      path: [["M", ...first], ...rest.map((p) => ["L", ...p] as const)],
+      path: line,
     });
   };
   const half = Math.PI / 2;
@@ -555,7 +542,6 @@ export interface IconRoom {
   /** The first cell's left and top, in CSS pixels. */
   readonly x: number;
   readonly y: number;
-  /** One cell. */
   readonly cellWidth: number;
   readonly cellHeight: number;
   /** How many cells it may take: 2 when wide or followed by a blank. */
@@ -563,7 +549,6 @@ export interface IconRoom {
   /** The font's ascent plus descent, and where that box starts in the cell. */
   readonly faceTop: number;
   readonly faceHeight: number;
-  /** The text font's capital height. */
   readonly capHeight: number;
 }
 
@@ -588,23 +573,18 @@ export function symbolRoom(cells: number, cellWidth: number): number {
 }
 
 /**
- * Where a Nerd Font icon goes in its cells: Ghostty's constraint for the
- * Nerd Font icons (`src/font/Glyph.zig`, `fit_cover1` with `center1`, the
- * patcher's `pa` rule; MIT), on the icon's design box — `design`, the em
- * square Symbols Nerd Font Mono draws every icon in, so a small icon (a dot)
- * stays small and every icon of a set is the same size — or its own ink
- * when the font is not that one.
+ * Where a Nerd Font icon goes in its cells: Ghostty's constraint for the Nerd
+ * Font icons (`src/font/Glyph.zig`, `fit_cover1` with `center1`, the patcher's
+ * `pa` rule; MIT), on the icon's design box (`iconBox`), so a small icon (a
+ * dot) stays small and every icon of a set is the same size.
  *
  * - **Size**: the box, aspect kept, scaled to fill the room: one cell wide
- *   and the patcher's icon height, `(2 × cap height + face height) / 3`,
- *   alone; with a blank after it, the face's height and two cells less
- *   half of one wide, so a gap stays before the text that follows.
+ *   and the patcher's icon height alone; with a blank after it, the face's
+ *   height and `symbolRoom` wide.
  * - **Across**: centred on the first cell, or from its left edge when wider
  *   than a cell (the patcher's `c`, Ghostty's `center1`).
  * - **Down**: centred on the face (the font's ascent and descent), which is
  *   centred in the cell, `linespace` or line height around it.
- * - **Powerline Extra** separators (`isStretchedIcon`) are stretched to the
- *   whole cell instead, to join the cells above and below.
  */
 export function placeIcon(
   cp: number,

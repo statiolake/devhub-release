@@ -1,25 +1,15 @@
-import {
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { frameBase64, readConfined } from "./frames.js";
+import { makeTempDir } from "../model/temp.testKit.js";
 
-const scratch = mkdtempSync(join(tmpdir(), "devhub-frames-"));
+const scratch = makeTempDir("devhub-frames-");
 const root = join(scratch, "vis");
 mkdirSync(join(root, "js"), { recursive: true });
 writeFileSync(join(root, "js", "a.js"), "ok");
 writeFileSync(join(scratch, ".env"), "secret");
 symlinkSync(join(scratch, ".env"), join(root, "out"));
-afterAll(() => {
-  rmSync(scratch, { recursive: true, force: true });
-});
-
 describe("a frame's files", () => {
   it("reads a file under its directory", async () => {
     expect(frameBase64(await readConfined(root, "js/a.js"))).toBe(

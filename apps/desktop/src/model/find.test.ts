@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { foldCase, isWholeWord, nextMatch } from "./find.js";
+import { asCompared, foldCase, isWholeWord, nextMatch } from "./find.js";
+
+describe("asCompared", () => {
+  it("finds a letter whose lower case is longer by itself", () => {
+    const loose = { caseSensitive: false };
+    expect(asCompared("ABC İx", loose)).toContain(asCompared("İX", loose));
+  });
+});
 
 describe("finding text", () => {
   it("folds case offset for offset", () => {

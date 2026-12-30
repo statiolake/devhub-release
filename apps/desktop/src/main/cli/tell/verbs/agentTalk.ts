@@ -4,20 +4,19 @@
  */
 
 import { standing } from "../../../standing.js";
-import {
-	PRESS_GOES_TO_THE_CLI,
-	seeItsRequests,
-} from "../../../../model/ruleCards.js";
-import { taskMark } from "../../../../model/orchestrationIds.js";
+import { seeItsRequests } from "../../../../model/ruleCards.js";
 import {
 	choiceAnswered,
 	promptAnswered,
 } from "../../../../model/escalationRules.js";
 import { openAgent } from "../agents.js";
 import { escalationTold } from "../../../orchestrator/boardWire.js";
-import { escalationRef } from "../../../../model/raised.js";
+import { escalationRef, escalationTag } from "../../../../model/raised.js";
 import type { Agent } from "../../../../model/agent.js";
-import { entryId } from "../../../../model/conversation.js";
+import {
+	entryId,
+	type PendingRequest,
+} from "../../../../model/conversation.js";
 import {
 	loopFacts,
 	loopStatusWords,
@@ -29,7 +28,7 @@ import type { TellConversation } from "../conversation.js";
 import type { TellMemory } from "../memory.js";
 import type { VerbTable, TellCall } from "../call.js";
 import { Refusal } from "../../../../model/refusal.js";
-import { entryView } from "../words/conversation.js";
+import { entryView, startAfter } from "../words/conversation.js";
 import {
 	openRequestsNote,
 	unfollowedTold,
@@ -40,9 +39,14 @@ import type { TellCommand } from "../command.js";
 import {
 	DEFAULT_READ_LAST,
 	NEEDS_QUESTION,
+	PASSED_OVER,
 } from "../../../../model/verbCards.js";
 import { turnReadable } from "../../../../model/turns.js";
-import { type GoalRequest, goalRefused } from "../../../../model/goal.js";
+import {
+	type GoalRequest,
+	goalRefused,
+	GOAL_NEEDS_TEXT,
+} from "../../../../model/goal.js";
 import {
 	requestView,
 	answeredBy,
@@ -52,7 +56,6 @@ import {
 	requestKind,
 	numberedChoices,
 } from "../words/request.js";
-import type { PendingRequest } from "../../../../model/conversation.js";
 import { grantToggleName } from "../../../../model/commands.js";
 import { askAgentsRefusal, mayAskAside } from "../../../../model/grants.js";
 import { permitOverAgent } from "../othersAgents.js";
@@ -62,7 +65,10 @@ import {
 	STANDING_NAMES,
 } from "../../../../model/ongoingWork.js";
 import { LOOP_STOP_LINE } from "../../../../model/agentLoopForAgents.js";
-import { PERMISSION_ASKED } from "../../../../model/requestChoices.js";
+import {
+	cannotTake,
+	PERMISSION_ASKED,
+} from "../../../../model/requestChoices.js";
 
 type Ports = Pick<
 	TellPorts,
@@ -121,7 +127,7 @@ export function agentTalkVerbs(
 				command.note,
 			);
 			return {
-				message: `${agent.name} の問いは ${escalationRef(forwarded.id)}「${forwarded.title}」としてマスターのボードに出ています。答えはその問いに返ります。`,
+				message: `${agent.name} の問いは ${escalationTag(forwarded)}としてマスターのボードに出ています。答えはその問いに返ります。`,
 				data: escalationTold(forwarded),
 			};
 		},
@@ -164,9 +170,7 @@ async function read(
 	const entries = conversation.entries();
 	let from = Math.max(0, entries.length - (last ?? DEFAULT_READ_LAST));
 	if (since !== undefined) {
-		const at = entries.findIndex((entry) => entry.id === since);
-		// A cursor that is gone (a rewind, a compaction) reads from the tail.
-		if (at >= 0) from = at + 1;
+		from = startAfter(entries, since) ?? from;
 		if (last !== undefined) from = Math.max(from, entries.length - last);
 	}
 	const shown = entries.slice(from);
@@ -183,7 +187,6 @@ async function read(
 		.filter((line) => line !== undefined);
 	const requests = conversation.requests().length;
 	const { status } = ports.drawn(agent);
-	// Read to the end: what `wait --any` owes this caller is what came after.
 	memory.mark(callerKey(call.caller), agent.id, {
 		...(readTo === undefined ? {} : { cursor: readTo }),
 		requests: new Set(conversation.requests().map((request) => request.id)),
@@ -212,9 +215,8 @@ async function read(
 }
 
 /**
- * `agent read <a> --entry <id>`: one entry, in full. What the caller has
- * read (`TellMemory`) is left as it was: this is a look back, and moves
- * no cursor.
+ * `agent read <a> --entry <id>`: a look back, which leaves what the caller has
+ * read (`TellMemory`) as it was.
  */
 async function readEntry(
 	ports: Ports,
@@ -252,21 +254,18 @@ async function send(
 	text: string,
 ): Promise<TellAnswer> {
 	const agent = call.agent(name);
-	// Between two members of one group the floor goes by `group ask`.
 	const grouped = ports.group.sendRefusal(call.caller?.agentId, agent.id);
 	if (grouped !== undefined) throw new Refusal(grouped);
-	// The leader's words to a task's member are the task's instruction. Whether
-	// they go now is the loop's to say (its reach of the member).
 	const instructed = call.callerIsOrchestratorSide()
 		? ports.orchestrator.memberWords.instructAgent(agent.id, text)
 		: undefined;
 	if (instructed !== undefined) {
 		const { task, reach } = instructed;
-		const kept = `${taskMark(task)} への指示として取っておきました (まだ何も送っていません)。`;
+		const kept = `${ports.orchestrator.marks.taskMark(task)} への指示として取っておきました (まだ何も送っていません)。`;
 		return {
 			message:
 				reach === "live"
-					? `${taskMark(task)} のメンバー ${agent.name} に渡しました。DevHub が次の入力の区切りで (作業中でも) 会話に送ります。`
+					? `${ports.orchestrator.marks.taskMark(task)} のメンバー ${agent.name} に渡しました。DevHub が次の入力の区切りで (作業中でも) 会話に送ります。`
 					: reach === "resumable"
 						? `${kept}メンバーが開いていないので、DevHub がこの言葉でセッションを再開します。`
 						: reach === "unfollowed"
@@ -327,13 +326,8 @@ async function interrupt(
 	};
 }
 
-/** Where words stay that nobody can be given yet. */
 const WORDS_WAIT = "言葉はタスクで待ちます。";
 
-/**
- * Ask on the side (`/btw`): answered from the Agent's conversation, which
- * neither stops nor learns of it. The line waits for the answer.
- */
 async function ask(
 	ports: Ports,
 	call: TellCall,
@@ -359,12 +353,6 @@ async function ask(
 	};
 }
 
-/**
- * Whether who asks may: the person always, the leader (the router and its
- * forks) of its own members, which it reads and writes to as it is, and any
- * other Agent with the grant `ask_agents`. Refused otherwise, saying how the
- * grant is got.
- */
 function mayAsk(ports: Ports, call: TellCall, other: Agent): void {
 	const caller = call.caller?.agentId;
 	if (caller === undefined) return;
@@ -378,11 +366,6 @@ function mayAsk(ports: Ports, call: TellCall, other: Agent): void {
 	);
 }
 
-/**
- * Ask for a GUI Agent's goal, of its CLI or of DevHub's keeper, as the composer's `/goal` does:
- * at once, whatever its turn is doing. Refused, with the reason, for a CLI
- * with no goal or one that does not take what was asked.
- */
 async function goal(
 	ports: Ports,
 	call: TellCall,
@@ -395,11 +378,11 @@ async function goal(
 	);
 	const objective = command.text?.trim() ?? "";
 	if (command.action === "set" && objective === "")
-		throw new Refusal("--text に目標を付けてください。");
+		throw new Refusal(`${GOAL_NEEDS_TEXT}。`);
 	const request: GoalRequest =
 		command.action === "set"
-			? { action: "set", objective, tokenBudget: command.budget }
-			: { action: command.action };
+			? { kind: "set", objective, tokenBudget: command.budget }
+			: { kind: command.action };
 	const conversation = await guiConversation(ports, agent);
 	const controls = conversation.goals();
 	if (controls === undefined)
@@ -408,29 +391,26 @@ async function goal(
 		);
 	const refused = goalRefused(request, controls);
 	if (refused !== undefined) throw new Refusal(refused);
+	const turned = request.kind === "pause" ? PAUSE_LABEL : RESUME_LABEL;
 	await permitOverAgent(
 		ports,
 		call,
 		agent,
 		(names) =>
-			`エージェント${names}の${STANDING_NAMES.goal}を${request.action === "set" ? `決める: ${request.objective}` : request.action === "clear" ? "外す" : `${request.action === "pause" ? PAUSE_LABEL : RESUME_LABEL}する`}`,
+			`エージェント${names}の${STANDING_NAMES.goal}を${request.kind === "set" ? `決める: ${request.objective}` : request.kind === "clear" ? "外す" : `${turned}する`}`,
 	);
 	await conversation.goal(request);
 	return {
 		message:
-			request.action === "set"
+			request.kind === "set"
 				? `${agent.name} に目標を伝えました。`
-				: request.action === "clear"
+				: request.kind === "clear"
 					? `${agent.name} の目標を外すよう伝えました。`
-					: `${agent.name} の${STANDING_NAMES.goal}を${request.action === "pause" ? PAUSE_LABEL : RESUME_LABEL}するよう伝えました。`,
+					: `${agent.name} の${STANDING_NAMES.goal}を${turned}するよう伝えました。`,
 		data: { agentId: agent.id, goal: conversation.goalNow() ?? null },
 	};
 }
 
-/**
- * An Agent's loop, as the composer's `/loop` does it: the asker's own when no
- * Agent is named, which is how an Agent has DevHub come back to it later.
- */
 async function loop(
 	ports: Ports,
 	clock: TellClock,
@@ -448,21 +428,21 @@ async function loop(
 	const request: LoopRequest =
 		command.action === "set"
 			? {
-					action: "set",
+					kind: "set",
 					instruction: command.text ?? "",
 					every: command.every,
 					times: command.times,
 				}
 			: command.action === "next"
-				? { action: "next", every: command.every! }
-				: { action: command.action };
+				? { kind: "next", every: command.every! }
+				: { kind: command.action };
 	const conversation = await guiConversation(ports, agent);
 	await permitOverAgent(
 		ports,
 		call,
 		agent,
 		(names) =>
-			`エージェント${names}の繰り返しを${request.action === "set" ? `決める: ${request.instruction}` : "変える"}`,
+			`エージェント${names}の繰り返しを${request.kind === "set" ? `決める: ${request.instruction}` : "変える"}`,
 	);
 	await conversation.loop(
 		request,
@@ -530,9 +510,8 @@ async function answer(
 	const request = asked.look();
 	if (request.subject.kind !== "question")
 		return answerPermission(ports, call, command, agent, conversation, request);
-	// The orchestrator is the person's stand-in: its
-	// answer reads to the member as the person's own, with no "answered
-	// via devhub CLI by …" to tell them apart.
+	// The orchestrator is the person's stand-in: its answer reads to the member as
+	// the person's own.
 	const note = call.who() === "leader" ? undefined : answeredBy(caller, ports);
 	const { questions } = request.subject;
 	const { answer, unanswered } = questionAnswer(
@@ -550,20 +529,16 @@ async function answer(
 	);
 	await conversation.answer(request.id, answer);
 	return {
-		message: `${agent.name} の質問に答えました。${unanswered.length === 0 ? "" : `${unanswered.join(", ")} には答えていません。答えがないことがエージェントに伝わります。`}`,
+		message: `${agent.name} の質問に答えました。${unanswered.length === 0 ? "" : `${unanswered.join(", ")} には答えていません (${PASSED_OVER})。`}`,
 		data: { agentId: agent.id, request: request.id, answer },
 	};
 }
 
 /**
- * `agent answer` to a CLI's permission prompt: the leader (the router or
- * a fork) passes on the person's answer in words (a button DevHub gave the
- * CLI itself), never its own — refused unless
- * the person answered the escalation DevHub raised on this very prompt
- * (its own condition; the latest such answer). A button the person
- * pressed that is one of the CLI's choices is the only choice passed;
- * words are the leader's to read. The choice by its number (`agent
- * requests`), `--text` the reason a choice that takes one carries.
+ * `agent answer` to a CLI's permission prompt: the leader passes on the
+ * person's answer to it (`promptAnswered`), never its own. A button the person
+ * pressed that is one of the CLI's choices is the only choice passed; words are
+ * the leader's to read. `--text` is the reason a choice that takes one carries.
  */
 async function answerPermission(
 	ports: Ports,
@@ -587,7 +562,7 @@ async function answerPermission(
 	});
 	if (answered === undefined)
 		throw new Refusal(
-			`${agent.name} の${PERMISSION_ASKED} ${request.id} にマスターはまだ答えていません。そのままにしてください。待つ間 DevHub がマスターに上げます (エージェントの付いたタスクのエスカレーションとして)。${PRESS_GOES_TO_THE_CLI}。届いたら agent answer で渡してください。`,
+			`${agent.name} の${PERMISSION_ASKED} ${request.id} にマスターはまだ答えていません。そのままにしてください。待つ間 DevHub がマスターに上げます (エージェントの付いたタスクのエスカレーションとして)。マスターがボタンで答えれば DevHub がそのまま CLI に渡し、言葉で答えたときだけリーダーに届く。届いたら agent answer で渡してください。`,
 		);
 	if (command.questions !== undefined || command.options.length !== 1)
 		throw new Refusal(
@@ -601,9 +576,9 @@ async function answerPermission(
 	const pressed = choiceAnswered(answered.answer, request.choices);
 	if (pressed !== undefined && choice !== pressed)
 		throw new Refusal(
-			`マスターは ${escalationRef(answered.id)} で「${pressed.label}」を選びました。「${choice.label}」ではなく、その選択 (--option ${String(request.choices.indexOf(pressed) + 1)}) を渡してください。`,
+			`マスターは ${escalationRef(answered.number)} で「${pressed.label}」を選びました。「${choice.label}」ではなく、その選択 (--option ${String(request.choices.indexOf(pressed) + 1)}) を渡してください。`,
 		);
-	if (command.text !== undefined && !choice.takesText)
+	if (cannotTake(choice, command.text))
 		throw new Refusal(
 			`「${choice.label}」には --text を付けられません。付けられる選択肢を選ぶか、--text を外してください。`,
 		);
@@ -613,7 +588,7 @@ async function answerPermission(
 		text: command.text,
 	});
 	return {
-		message: `${agent.name} の${PERMISSION_ASKED}に「${choice.label}」で答えました (マスターの ${escalationRef(answered.id)} への答えのとおり)。`,
+		message: `${agent.name} の${PERMISSION_ASKED}に「${choice.label}」で答えました (マスターの ${escalationRef(answered.number)} への答えのとおり)。`,
 		data: {
 			agentId: agent.id,
 			request: request.id,

@@ -1,8 +1,3 @@
-/**
- * The metadata kept per CLI session once its Agent is stopped or closed:
- * the bounds, and what the file reads back.
- */
-
 import { sessionId, type SessionId } from "./ids.js";
 import { describe, expect, it } from "vitest";
 import {

@@ -1,19 +1,20 @@
 /**
- * The verbs of `devhub --tell browser …`, by their cards (`verbCards.ts`):
- * Playwright MCP's tools with the `browser_` taken off and `_` as `-`, their
- * arguments as flags of the same names, so an Agent that knows Playwright MCP
- * reads them without a table (`docs/browser.md`, "How Agents drive it: the
- * CLI"). What the browser is asked is read from here as well
- * (`main/browser/verbs.ts`). Pure.
- *
- * Every verb that works on a tab takes `--tab N` (by index, from 0), and the
- * asking Agent's current tab is the default.
+ * The verbs of `devhub --tell browser …`, by their cards (`verbCards.ts`),
+ * named after Playwright MCP's tools (`docs/browser.md`, "How Agents drive it:
+ * the CLI"). What the browser is asked is read from here as well
+ * (`main/browser/verbs.ts`).
  */
 
+import { CONTAINER_NAME_SHAPE, FULL_SESSION_NAME } from "./browserContainer.js";
 import { SCREENSHOT_TYPES } from "./screenshotTypes.js";
 import { nodeOfRef } from "./pageRef.js";
-import { AGENT_CALLERS } from "./agentCallers.js";
-import { grantLabel } from "./grants.js";
+import { AGENT_CALLERS, FROM_ITS_OWN_PANE } from "./agentCallers.js";
+import {
+  grantLabel,
+  LISTED_FOR_AGENTS,
+  FILES_OF_THE_FOLDER,
+  FULL_SESSION_LABEL,
+} from "./grants.js";
 import { AGENT_DOWNLOADS } from "./browserFiles.js";
 import {
   count,
@@ -23,21 +24,20 @@ import {
   positional,
   toggle,
   type ReadsText,
+  missingWords,
 } from "./tellArguments.js";
-import { as, either, maybe, once, oneWord, turn } from "./verbForms.js";
+import { arg, as, either, maybe, once, oneWord, turn } from "./verbForms.js";
 import { Refusal } from "./refusal.js";
 import { timeLength } from "./amounts.js";
+import {
+  SCRIPT_DEFAULT_TIMEOUT_MS,
+  SCRIPT_MAX_TIMEOUT_MS,
+} from "./scriptLimits.js";
 import type { VerbCard } from "./verbCards.js";
 import { splitList } from "./argumentWords.js";
 
-/** The keys held through a click. */
 const MODIFIERS = ["Alt", "Control", "Meta", "Shift"] as const;
 export type Modifier = (typeof MODIFIERS)[number];
-
-/** The longest a script may take, whatever `--timeout` says. */
-export const SCRIPT_MAX_TIMEOUT_MS = 10 * 60_000;
-/** How long one may take when `--timeout` does not say. */
-export const SCRIPT_DEFAULT_TIMEOUT_MS = 60_000;
 
 /** How long after an approved login its one-time code may be filled, without asking again. */
 export const LOGIN_CODE_MS = 2 * 60_000;
@@ -50,7 +50,6 @@ const FIELD_TYPES = [
   "slider",
 ] as const;
 
-/** One field of `fill-form`. */
 export interface FilledField {
   readonly name: string;
   readonly type: (typeof FIELD_TYPES)[number];
@@ -60,7 +59,6 @@ export interface FilledField {
 
 // --- what a text is ----------------------------------------------------------
 
-/** A tab, by its place in `tabs list`. */
 const tabIndex: ReadsText<number> = (text, named) => {
   if (!/^\d+$/u.test(text))
     throw new Refusal(
@@ -69,7 +67,6 @@ const tabIndex: ReadsText<number> = (text, named) => {
   return Number(text);
 };
 
-/** An element, as a snapshot names it. */
 const elementRef: ReadsText<string> = (text, named) => {
   if (nodeOfRef(text) === undefined)
     throw new Refusal(
@@ -121,7 +118,6 @@ const seconds: ReadsText<number> = (text, named) => {
   return Number(text);
 };
 
-/** A text that says something: a blank one is refused with `why`. */
 function notBlank(why: string): ReadsText<string> {
   return (text) => {
     if (text.trim() === "") throw new Refusal(why);
@@ -132,10 +128,8 @@ function notBlank(why: string): ReadsText<string> {
 // --- what several take --------------------------------------------------------
 
 const TAB = flag("tab", { shown: "N", reads: tabIndex });
-/** An element where one may be named; `such`: one, for the form. */
 const aRef = <const T extends string>(such: T) =>
   flag("ref", { shown: such, reads: elementRef });
-/** The element a verb works on. */
 const theRef = <const T extends string>(such: T) =>
   flag("ref", {
     shown: such,
@@ -161,38 +155,40 @@ export interface BrowserTaken {
   readonly paths?: readonly string[] | undefined;
 }
 
-/** An element, in the Agent's words where it gave them. */
 const theElement = ({ element, ref }: BrowserTaken) => element ?? ref;
 const theUrl = ({ url }: BrowserTaken) => url;
 const theScript = ({ filename }: BrowserTaken) => filename;
 
-/** While the person is asked whether to fill a login or a secret in. */
 const asksToFill = () => "ログイン情報の入力の承認を待っている";
 
 /**
  * What every one of them says. Each is an Agent's own: what it reaches is as
  * far as that Agent's grants go (`main/browser/policy.ts`). None only reads,
- * one that answers what is there included: any of them may be what makes the
- * Workspace's browser, or loads a tab kept from the last run.
+ * one that answers what is there included (`docs/browser.md`, "How Agents drive
+ * it: the CLI").
  */
 const AN_AGENTS = {
   by: AGENT_CALLERS,
-  instead:
-    "ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。",
+  instead: `ブラウザのコマンドは、実行したエージェント自身の許可で動きます。${FROM_ITS_OWN_PANE}。マスターは、ウインドウのブラウザのペーンを使ってください。`,
   class: "act",
   held: true,
 } as const;
 
-/** When an Agent opens a URL, rather than walk to it from page to page. */
 export const NAVIGATE_FOR =
   "サイトを最初に開くとき、渡された URL、ローカルの開発サーバー";
+
+export const SEEN_IN_IT = "Web ページやローカルの開発サーバー";
+export const LOCAL_HTML =
+  "ローカルの HTML ファイルは、そのフォルダを http で配信して localhost で開く";
+export const PAGES_CHOOSER = "ページが開いたファイル選択";
+export const JUST_APPROVED = "直前に承認したログイン";
 
 export const BROWSER_VERB_CARDS = {
   "browser-navigate": {
     spelled: "browser navigate",
     help: [
       {
-        text: `browser_navigate: http(s)、about:blank (ローカルの HTML ファイルは、そのフォルダを http で配信して localhost で開く)。${NAVIGATE_FOR}のため: サイトの中は snapshot と click でたどり、URL を推測しない。答えの 1 行目が、いまいるページと、頼んだ URL と違うところ (サインイン画面など) に移されたかを言う`,
+        text: `browser_navigate: http(s)、about:blank (${LOCAL_HTML})。${NAVIGATE_FOR}のため: サイトの中は snapshot と click でたどり、URL を推測しない。答えの 1 行目が、いまいるページと、頼んだ URL と違うところ (サインイン画面など) に移されたかを言う`,
       },
     ],
     for: ["leader", "member", "anyone"],
@@ -200,6 +196,7 @@ export const BROWSER_VERB_CARDS = {
     target: theUrl,
     doing: (target) => `${target} を開いている`,
     takes: { positionals: [positional("url")], flags: [TAB] },
+    kind: "declared",
   },
   "browser-navigate-back": {
     spelled: "browser navigate-back",
@@ -211,6 +208,7 @@ export const BROWSER_VERB_CARDS = {
     for: ["anyone"],
     ...AN_AGENTS,
     takes: { flags: [TAB] },
+    kind: "declared",
   },
   "browser-navigate-forward": {
     spelled: "browser navigate-forward",
@@ -218,6 +216,7 @@ export const BROWSER_VERB_CARDS = {
     for: ["help"],
     ...AN_AGENTS,
     takes: { flags: [TAB] },
+    kind: "declared",
   },
   "browser-reload": {
     spelled: "browser reload",
@@ -225,6 +224,7 @@ export const BROWSER_VERB_CARDS = {
     for: ["help"],
     ...AN_AGENTS,
     takes: { flags: [TAB] },
+    kind: "declared",
   },
   "browser-snapshot": {
     spelled: "browser snapshot",
@@ -237,19 +237,20 @@ export const BROWSER_VERB_CARDS = {
     ...AN_AGENTS,
     doing: () => "ページを読んでいる",
     takes: { flags: [TAB] },
+    kind: "declared",
   },
   "browser-click": {
     spelled: "browser click",
     help: [
       {
         form: [
-          "ref",
+          arg("ref"),
           as("element", '"Sign in"'),
-          "double",
-          "button",
+          arg("double"),
+          arg("button"),
           turn(14),
-          "modifiers",
-          "tab",
+          arg("modifiers"),
+          arg("tab"),
         ],
         text: "browser_click: 要素を見える範囲に入れて、いまある所を押す。別のものに覆われていれば押さずに、何が覆っているかを言う",
       },
@@ -271,12 +272,20 @@ export const BROWSER_VERB_CARDS = {
         TAB,
       ],
     },
+    kind: "declared",
   },
   "browser-type": {
     spelled: "browser type",
     help: [
       {
-        form: ["ref", "text", "element", "submit", "slowly", "tab"],
+        form: [
+          arg("ref"),
+          arg("text"),
+          arg("element"),
+          arg("submit"),
+          arg("slowly"),
+          arg("tab"),
+        ],
         text: "browser_type (欄の中身を置き換える。--slowly は 1 キーずつ押して後ろに足す)",
       },
     ],
@@ -291,13 +300,14 @@ export const BROWSER_VERB_CARDS = {
         flag("text", {
           shown: "<text>",
           stdin: true,
-          required: "--text を付けてください。",
+          required: missingWords("--text"),
         }),
         toggle("submit", { absent: false }),
         toggle("slowly", { absent: false }),
         TAB,
       ],
     },
+    kind: "declared",
   },
   "browser-press-key": {
     spelled: "browser press-key",
@@ -311,6 +321,7 @@ export const BROWSER_VERB_CARDS = {
     target: ({ key }) => key,
     doing: (target) => `${target} を押している`,
     takes: { positionals: [positional("key")], flags: [TAB] },
+    kind: "declared",
   },
   "browser-hover": {
     spelled: "browser hover",
@@ -323,16 +334,17 @@ export const BROWSER_VERB_CARDS = {
     ...AN_AGENTS,
     target: theElement,
     takes: { flags: [theRef("e6"), ELEMENT, TAB] },
+    kind: "declared",
   },
   "browser-drag": {
     spelled: "browser drag",
     help: [
       {
         form: [
-          "start-ref",
-          "end-ref",
-          maybe("start-element", "end-element"),
-          "tab",
+          arg("start-ref"),
+          arg("end-ref"),
+          maybe(arg("start-element"), arg("end-element")),
+          arg("tab"),
         ],
       },
     ],
@@ -343,29 +355,30 @@ export const BROWSER_VERB_CARDS = {
         flag("start-ref", {
           shown: "e1",
           reads: elementRef,
-          required: "--start-ref を付けてください。",
+          required: missingWords("--start-ref"),
         }),
         flag("end-ref", {
           shown: "e2",
           reads: elementRef,
-          required: "--end-ref を付けてください。",
+          required: missingWords("--end-ref"),
         }),
         flag("start-element", { shown: "…" }),
         flag("end-element", { shown: "…" }),
         TAB,
       ],
     },
+    kind: "declared",
   },
   "browser-select-option": {
     spelled: "browser select-option",
     help: [
       {
         form: [
-          "ref",
+          arg("ref"),
           once("value", "a"),
           maybe(once("value", "b")),
-          "element",
-          "tab",
+          arg("element"),
+          arg("tab"),
         ],
       },
     ],
@@ -384,6 +397,7 @@ export const BROWSER_VERB_CARDS = {
         TAB,
       ],
     },
+    kind: "declared",
   },
   "browser-fill-form": {
     spelled: "browser fill-form",
@@ -401,11 +415,12 @@ export const BROWSER_VERB_CARDS = {
           shown: "<json>",
           reads: formFields,
           stdin: true,
-          required: "--fields を付けてください。",
+          required: missingWords("--fields"),
         }),
         TAB,
       ],
     },
+    kind: "declared",
   },
   "browser-wait-for": {
     spelled: "browser wait-for",
@@ -428,6 +443,7 @@ export const BROWSER_VERB_CARDS = {
         TAB,
       ],
     },
+    kind: "declared",
   },
   "browser-tabs-list": {
     spelled: "browser tabs list",
@@ -440,12 +456,17 @@ export const BROWSER_VERB_CARDS = {
     ...AN_AGENTS,
     watches: true,
     takes: {},
+    kind: "declared",
   },
   "browser-tabs-new": {
     spelled: "browser tabs new",
     help: [
       {
-        form: ["url", maybe(either("incognito", "container")), "background"],
+        form: [
+          arg("url"),
+          maybe(either(arg("incognito"), arg("container"))),
+          arg("background"),
+        ],
       },
     ],
     for: ["help"],
@@ -462,12 +483,13 @@ export const BROWSER_VERB_CARDS = {
         flag("container", {
           shown: "<name>",
           reads: notBlank(
-            "--container には自分で決めた名前 (英数字、'.'、'_'、'-') か full (完全なセッション) を渡してください。",
+            `--container には自分で決めた名前か ${FULL_SESSION_NAME} (${FULL_SESSION_LABEL}) を渡してください。${CONTAINER_NAME_SHAPE}`,
           ),
         }),
         toggle("background", { absent: false }),
       ],
     },
+    kind: "declared",
   },
   "browser-tabs-select": {
     spelled: "browser tabs select",
@@ -475,6 +497,7 @@ export const BROWSER_VERB_CARDS = {
     for: ["help"],
     ...AN_AGENTS,
     takes: { positionals: [positional("index", { reads: tabIndex })] },
+    kind: "declared",
   },
   "browser-tabs-close": {
     spelled: "browser tabs close",
@@ -484,12 +507,19 @@ export const BROWSER_VERB_CARDS = {
     takes: {
       positionals: [positional("index", { reads: tabIndex, optional: true })],
     },
+    kind: "declared",
   },
   "browser-take-screenshot": {
     spelled: "browser take-screenshot",
     help: [
       {
-        form: ["type", "filename", maybe("ref", "element"), "full-page", "tab"],
+        form: [
+          arg("type"),
+          arg("filename"),
+          maybe(arg("ref"), arg("element")),
+          arg("full-page"),
+          arg("tab"),
+        ],
         text: "表示範囲、ページ全体、または --ref の要素。F (なければ一時ファイル) に書き、答えが場所を言う。ホストからなら --json で中身を運ぶ",
       },
     ],
@@ -506,12 +536,13 @@ export const BROWSER_VERB_CARDS = {
         TAB,
       ],
     },
+    kind: "declared",
   },
   "browser-evaluate": {
     spelled: "browser evaluate",
     help: [
       {
-        form: ["function", maybe("ref", "element"), "tab"],
+        form: [arg("function"), maybe(arg("ref"), arg("element")), arg("tab")],
       },
     ],
     for: ["help"],
@@ -522,13 +553,14 @@ export const BROWSER_VERB_CARDS = {
         flag("function", {
           shown: "<js>",
           stdin: true,
-          required: "--function を付けてください。",
+          required: missingWords("--function"),
         }),
         aRef("e6"),
         ELEMENT,
         TAB,
       ],
     },
+    kind: "declared",
   },
   "browser-console-messages": {
     spelled: "browser console-messages",
@@ -537,6 +569,7 @@ export const BROWSER_VERB_CARDS = {
     ...AN_AGENTS,
     watches: true,
     takes: { flags: [TAB] },
+    kind: "declared",
   },
   "browser-network-requests": {
     spelled: "browser network-requests",
@@ -545,12 +578,17 @@ export const BROWSER_VERB_CARDS = {
     ...AN_AGENTS,
     watches: true,
     takes: { flags: [TAB] },
+    kind: "declared",
   },
   "browser-handle-dialog": {
     spelled: "browser handle-dialog",
     help: [
       {
-        form: [oneWord("accept", "dismiss"), "prompt-text", "tab"],
+        form: [
+          oneWord(arg("accept"), arg("dismiss")),
+          arg("prompt-text"),
+          arg("tab"),
+        ],
         text: "ページが開いたダイアログ (alert・confirm・prompt、離れる前の確認) に答える。ダイアログはネイティブには出ず、答えの ### Modal state に出る。答えるまでそのページへのほかのコマンドは断られる。マスターがペーンで先に答えることもある",
       },
     ],
@@ -564,13 +602,19 @@ export const BROWSER_VERB_CARDS = {
         TAB,
       ],
     },
+    kind: "declared",
   },
   "browser-file-upload": {
     spelled: "browser file-upload",
     help: [
       {
-        form: [once("path", "F"), maybe(once("path", "G")), "ref", "tab"],
-        text: "ページが開いたファイル選択 (操作中はダイアログを出さない) か、--ref の input にファイルを送る。マスターが送信をエージェントに任せていなければマスターが承認する (任せていればワークスペースのフォルダの中のファイルだけ)。DevHub のあるマシンでだけ",
+        form: [
+          once("path", "F"),
+          maybe(once("path", "G")),
+          arg("ref"),
+          arg("tab"),
+        ],
+        text: `${PAGES_CHOOSER} (操作中はダイアログを出さない) か、--ref の input にファイルを送る。マスターが送信をエージェントに任せていなければマスターが承認する (任せていれば${FILES_OF_THE_FOLDER})。DevHub のあるマシンでだけ`,
       },
     ],
     for: ["anyone"],
@@ -588,6 +632,7 @@ export const BROWSER_VERB_CARDS = {
         TAB,
       ],
     },
+    kind: "declared",
   },
   "browser-downloads": {
     spelled: "browser downloads",
@@ -600,6 +645,7 @@ export const BROWSER_VERB_CARDS = {
     ...AN_AGENTS,
     watches: true,
     takes: {},
+    kind: "declared",
   },
   "browser-close": {
     spelled: "browser close",
@@ -607,6 +653,7 @@ export const BROWSER_VERB_CARDS = {
     for: ["help"],
     ...AN_AGENTS,
     takes: { flags: [TAB] },
+    kind: "declared",
   },
   "browser-ask": {
     spelled: "browser ask",
@@ -629,6 +676,7 @@ export const BROWSER_VERB_CARDS = {
         }),
       ],
     },
+    kind: "declared",
   },
   "browser-logins": {
     spelled: "browser logins",
@@ -641,12 +689,13 @@ export const BROWSER_VERB_CARDS = {
     ...AN_AGENTS,
     watches: true,
     takes: { flags: [TAB] },
+    kind: "declared",
   },
   "browser-fill-login": {
     spelled: "browser fill-login",
     help: [
       {
-        text: `DevHub がログインフォームに ID とパスワードを入れる (あなたには値は渡らない)。入力のたびにマスターが承認する。--user なしで候補が複数ならマスターが選ぶ。欄は自動で見つけ、見つからなければ ref で指す。送信はしない (click か press-key Enter)。--otp: 直前に承認したログインのワンタイムパスワードを、コードの欄に入れる (${timeLength(LOGIN_CODE_MS)}以内)。許可「${grantLabel("fill_logins")}」が要る`,
+        text: `DevHub がログインフォームに ID とパスワードを入れる (あなたには値は渡らない)。入力のたびにマスターが承認する。--user なしで候補が複数ならマスターが選ぶ。欄は自動で見つけ、見つからなければ ref で指す。送信はしない (click か press-key Enter)。--otp: ${JUST_APPROVED}のワンタイムパスワードを、コードの欄に入れる (${timeLength(LOGIN_CODE_MS)}以内)。許可「${grantLabel("fill_logins")}」が要る`,
       },
     ],
     for: ["anyone"],
@@ -667,13 +716,14 @@ export const BROWSER_VERB_CARDS = {
         TAB,
       ],
     },
+    kind: "declared",
   },
   "browser-fill-secret": {
     spelled: "browser fill-secret",
     help: [
       {
-        form: ["ref", "element", "reference", "tab"],
-        text: "マスターが [secrets] for_agents に書いた参照の値を 1 つの欄に入れる (PIN、API キーなど)。承認と許可は fill-login と同じ",
+        form: [arg("ref"), arg("element"), arg("reference"), arg("tab")],
+        text: `${LISTED_FOR_AGENTS}参照の値を 1 つの欄に入れる (PIN、API キーなど)。承認と許可は fill-login と同じ`,
       },
     ],
     for: ["anyone"],
@@ -681,11 +731,11 @@ export const BROWSER_VERB_CARDS = {
     target: (taken) => `${taken.reference ?? ""} → ${theElement(taken) ?? ""}`,
     doing: asksToFill,
     takes: {
-      wants:
-        "fill-secret には入れるシークレットの参照を 1 つ付けてください: browser fill-secret --ref e7 devhub://local/staging-pin (マスターが [secrets] for_agents に書いたものだけ)。",
+      wants: `fill-secret には入れるシークレットの参照を 1 つ付けてください: browser fill-secret --ref e7 devhub://local/staging-pin (${LISTED_FOR_AGENTS}ものだけ)。`,
       positionals: [positional("reference")],
       flags: [theRef("e7"), ELEMENT, TAB],
     },
+    kind: "declared",
   },
   "browser-status": {
     spelled: "browser status",
@@ -699,6 +749,7 @@ export const BROWSER_VERB_CARDS = {
     watches: true,
     aboutItself: true,
     takes: {},
+    kind: "declared",
   },
   "browser-log": {
     spelled: "browser log",
@@ -708,6 +759,7 @@ export const BROWSER_VERB_CARDS = {
     watches: true,
     aboutItself: true,
     takes: {},
+    kind: "declared",
   },
   "browser-cdp-endpoint": {
     spelled: "browser cdp-endpoint",
@@ -720,6 +772,7 @@ export const BROWSER_VERB_CARDS = {
     ...AN_AGENTS,
     watches: true,
     takes: {},
+    kind: "declared",
   },
   "browser-run": {
     spelled: "browser run",
@@ -750,5 +803,6 @@ export const BROWSER_VERB_CARDS = {
         }),
       ],
     },
+    kind: "declared",
   },
 } as const satisfies Readonly<Record<string, VerbCard>>;

@@ -1,9 +1,6 @@
 /**
- * The board header's mode control (full · saving · off), and, on hover or
- * focus, a card with why the mode is as it is: saving entered by itself,
- * the nightly switch. Nothing waits to be delivered — there is no queue —
- * so the card has no delivery to show. The card is the GitHub pill's
- * (`OrchestratorGitHub.tsx`).
+ * The run mode in the window's status bar, and why it is as it is: saving
+ * entered by itself, the nightly switch.
  */
 
 import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard";
@@ -20,9 +17,9 @@ import { usageShareWords, windowAt } from "../../model/usage";
 import { planWindowWords } from "../../model/usageClis";
 
 /**
- * Why saving is on, when the usage readout turned it on: one quiet line. How
- * full the window is now is the plan's limits' to say; while they do not say
- * it (they have not arrived yet), the line is without it.
+ * Why saving is on, when the usage readout turned it on. How full the window is
+ * now is the plan's limits' to say; until they have arrived, the line is
+ * without it.
  */
 export function autoSavingWords(
   auto: OrchestratorBoardWire["autoSaving"],
@@ -45,8 +42,8 @@ const offAt = (at: number): string =>
   `${clockTime(at, Date.now())} に自動で Off`;
 
 /**
- * The nightly switch, as the mode control says it: when it turned the mode
- * off (the note beside the control), and when it next will (the card).
+ * The nightly switch: when it turned the mode off (`note`), and when it next
+ * will (`next`).
  */
 export function autoOffWords(auto: OrchestratorBoardWire["autoOff"]): {
   readonly note?: string;
@@ -62,12 +59,6 @@ export function autoOffWords(auto: OrchestratorBoardWire["autoOff"]): {
   };
 }
 
-/**
- * The run mode in the window's status bar: the three modes side by side,
- * the one in force filled, one press to change it (the status bar's
- * choices). Why the mode is as it is (the usage readout, the nightly
- * switch) is the set's tooltip.
- */
 export function useModeStatus(
   board: OrchestratorBoardWire,
   limits: UsageLimitsWire,
@@ -99,7 +90,6 @@ export function useModeStatus(
       chosen: current,
       onChoose: (id) => {
         const chosen = ORCHESTRATOR_MODES.find((one) => one.mode === id);
-        // Its command (`orchestrator_full` …), as the line runs it.
         if (chosen !== undefined) runCommandLine(`orchestrator_${chosen.mode}`);
       },
     },

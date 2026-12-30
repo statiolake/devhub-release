@@ -5,26 +5,23 @@
  * two a character), so the columns line up in the Editor's monospace font.
  */
 
-import { cellsOf } from "./text";
+import { blanksTo, cellsOf } from "./text";
 
-/** The cells `text` takes on screen. */
-function widthOf(text: string): number {
-  return cellsOf(text, 8);
-}
+/** The cells to a tab's stop, in an output buffer. */
+const TAB = 8;
 
-/** `rows` as lines whose columns line up; trailing blanks trimmed. */
 export function columns(rows: readonly (readonly string[])[]): string[] {
   const widths: number[] = [];
   for (const row of rows)
     row.forEach((cell, at) => {
-      widths[at] = Math.max(widths[at] ?? 0, widthOf(cell));
+      widths[at] = Math.max(widths[at] ?? 0, cellsOf(cell, TAB));
     });
   return rows.map((row) =>
     row
       .map((cell, at) =>
         at === row.length - 1
           ? cell
-          : cell + " ".repeat(widths[at]! - widthOf(cell) + 2),
+          : cell + blanksTo(widths[at]! + 2, cell, TAB),
       )
       .join("")
       .trimEnd(),

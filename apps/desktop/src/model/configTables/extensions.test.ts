@@ -1,3 +1,4 @@
+import { PAGE_OPENS } from "../extensions/manifest.js";
 import { describe, expect, it } from "vitest";
 import { defaultConfig, parseConfig } from "../config.js";
 import {
@@ -89,9 +90,8 @@ describe("extensions", () => {
       code: "retired_key",
       path: 'extensions."o/r".page',
     });
-    // Which key, why, what to do: a sentence each, once, in Japanese.
     expect(diagnostic?.hint).toBe(
-      'extensions."o/r".page は使われなくなりました。拡張機能のページは、残したり隠したりするタブではなく、ペーンになりました。`show_page:<owner/repo>` でフォーカス中のペーンの右に開き、そのペーンと一緒に閉じます。このキーは削除してください。',
+      `extensions."o/r".page は使われなくなりました。残したり隠したりするタブはなくなりました。${PAGE_OPENS}このキーは削除してください。`,
     );
   });
 
@@ -102,7 +102,6 @@ describe("extensions", () => {
     expect(code('version = "v 1"')).toBe("invalid_extension");
     expect(code('version = "v1"\nenabled = "yes"')).toBe("invalid_type");
     expect(code('version = "v1"\nnope = 1')).toBe("unknown_key");
-    // Moved to the settings tree, as a server's are.
     expect(code('version = "v1"\nsettings = { interval = 1 }')).toBe(
       "retired_key",
     );
@@ -113,7 +112,6 @@ describe("extensions", () => {
     expect(code('version = "v1"\n[extensions."o/r".hosts]\nh = "x"')).toBe(
       "invalid_type",
     );
-    // Keys and capability names, by `parseHostGrants`.
     expect(
       code('version = "v1"\n[extensions."o/r".hosts]\nlocal = ["secrets"]'),
     ).toBe("invalid_extension");

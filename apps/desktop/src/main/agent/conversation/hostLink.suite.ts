@@ -1,33 +1,23 @@
 /**
- * The host and its link, run for real against a fake agent.
+ * The host and its link, run for real against a fake agent: its scripts, its
+ * processes and its files. What a conversation counts on of any host is a list
+ * of its own, which the fakes run too (`conversationHost.suite.ts`).
  *
- * The host here is started as a plain process group rather than a tmux
- * session, because what is under test is the host's files and the link's
- * reading of them; tmux adds nothing to either. (`agentHosts.real.test.ts` runs the
- * same host as an Agent session, for the part tmux does add: Stop.) A tmux
- * kill is a SIGHUP to the pane's process group, and that is what `hangUp`
- * sends.
+ * The host here is a plain process group rather than a tmux session, because
+ * tmux adds nothing to what is under test (`agentHosts.real.test.ts` runs the
+ * same host as an Agent session, for the part tmux does add: Stop).
  *
  * "main restarted" is a second `HostLink` on the same directory with nothing
- * carried over but an offset — which is all a restarted DevHub has.
+ * carried over but an offset, which is all a restarted DevHub has.
  *
  * `describeHostLink` is the suite for any machine: `ssh.test.ts` and
  * `container.test.ts` run it through the fake ssh and the fake docker, whose
- * "machine" is this one, so the host process and its files are the same and
- * only the transport differs.
- *
- * What a conversation counts on of any host is a list of its own, which the
- * fakes run too (`conversationHost.suite.ts`); here is what only the real one
- * has: its scripts, its processes and its files.
- *
- * A suite, not a test file: vitest does not collect it, and
- * `hostLink.test.ts` runs its local instance. Were it a test file, importing
- * it into `ssh.test.ts` would run the local instance a second time there.
+ * "machine" is this one, so only the transport differs. So it is no test file,
+ * which `ssh.test.ts` would run the local instance of again.
  */
 
 import { hushed } from "../../../model/console.testKit.js";
 import { until } from "../../../model/waiting.testKit.js";
-import { anAgentId } from "../../../model/ids.testKit.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { identifyFromFile, isRunning } from "../../ownedProcess.testKit.js";
 import {
@@ -53,18 +43,15 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CancellationToken } from "../../terminal/ports.js";
 import type { Runtime } from "../../runtime/runtime.js";
-import { agentStateDirectory, hostSessionCommand } from "./hostCommand.js";
+import { hostSessionCommand } from "./hostCommand.js";
 import { hostOn } from "./conversationHost.js";
 import { describeConversationHost } from "./conversationHost.suite.js";
-import { HostLink, type JournalLine } from "./hostLink.js";
+import { HostLink } from "./hostLink.js";
 import { overOf } from "./hostOver.js";
 import { charterFor } from "../../orchestrator/orchestratorCharter.js";
 import type { SecretLocations } from "../../secrets/secretLaunch.js";
-import {
-	FAKE_AGENT,
-	scratchHome,
-	removeScratch,
-} from "./hostedAgent.testKit.js";
+import { FAKE_AGENT, scratchAgent } from "./hostedAgent.testKit.js";
+import { readUntil } from "./journalLines.testKit.js";
 
 /**
  * The stream looks for its host's start and end ten times a second here, not
@@ -72,18 +59,8 @@ import {
  */
 export const TEST_POLL = { pollTenths: 1 } as const;
 
-function stateDirectory(): string {
-	const home = scratchHome("devhub-host-");
-	const directory = agentStateDirectory(
-		home,
-		"0123456789ab",
-		anAgentId("00000000-0000-4000-8000-0000000000e1"),
-	);
-	mkdirSync(directory, { recursive: true });
-	return directory;
-}
+const stateDirectory = () => scratchAgent("devhub-host-").directory;
 
-/** The host with the fake agent under it, as its own process group. */
 function startHost(
 	directory: string,
 	cli: readonly string[] = ["/bin/sh", FAKE_AGENT],
@@ -101,31 +78,9 @@ function startHost(
 	return host;
 }
 
-/** What tmux does to a session's pane on `kill-session`. */
-function hangUp(host: ChildProcess): void {
-	hangUpHostGroup(host);
-}
-
 afterEach(() => {
 	reapHostGroups();
-	removeScratch();
 });
-
-/** Read lines until `done` says so, and leave the iterator open. */
-async function readUntil(
-	lines: AsyncGenerator<JournalLine>,
-	done: (seen: readonly JournalLine[]) => boolean,
-): Promise<JournalLine[]> {
-	const seen: JournalLine[] = [];
-	while (!done(seen)) {
-		const next = await lines.next();
-		if (next.done === true) {
-			throw new Error(`the journal ended after ${JSON.stringify(seen)}`);
-		}
-		seen.push(next.value);
-	}
-	return seen;
-}
 
 /**
  * Words no line-wise framing carries: the Orchestrator's charter, which rides
@@ -177,7 +132,6 @@ function loseStream(directory: string): void {
 	});
 }
 
-/** Every behaviour of the link, on whichever machine `make` is. */
 export function describeHostLink(name: string, make: () => Runtime): void {
 	describeConversationHost(name, async () => {
 		const directory = stateDirectory();
@@ -203,7 +157,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			),
 			print: (line) => appendFileSync(join(directory, "out"), `${line}\n`),
 			end: async () => {
-				hangUp(host);
+				hangUpHostGroup(host);
 				await until(
 					"the CLI ended",
 					async () => (await link.ending()) !== undefined,
@@ -254,7 +208,6 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 					line: '{"say":"日本語も一行"}',
 				},
 			]);
-			// How far a DevHub attaching again replays: the journal's length.
 			expect(await link.journalSize()).toBe(echo?.offset);
 		}, 20_000);
 
@@ -446,7 +399,6 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			const [echo] = await readUntil(lines, (seen) => seen.length === 1);
 			expect(echo?.line).toBe('{"echo":{"to":"the second"}}');
 
-			// A second start is its own argv again, not the first start's or the host's.
 			await link.restart({ file: "/bin/sh", args: [FAKE_AGENT] }, [
 				'{"mark":"again"}',
 			]);
@@ -456,7 +408,6 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 				'{"type":"hello","argc":0}',
 			]);
 
-			// And the host still ends as its CLI does.
 			await link.write('{"fake":"exit","code":3}', 0);
 			expect(await readAll(lines)).toEqual([]);
 			expect(await link.ending()).toMatchObject({ kind: "exited", code: 3 });
@@ -512,7 +463,6 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 
 			expect(isRunning(cli)).toBe(false);
 			expect(isRunning(child)).toBe(false);
-			// And the host went on, with the CLI started again.
 			const after = await readUntil(lines, (seen) => seen.length === 2);
 			expect(after.map((each) => each.line)).toEqual([
 				'{"mark":"asleep"}',
@@ -582,7 +532,6 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			]);
 			expect(recorded(seen)).toEqual(AWKWARD_WORDS);
 
-			// And again: the second start reads its own words, not the first's.
 			await link.restart(recordingCli(seen, ["one\ntwo"]), [
 				'{"mark":"again"}',
 			]);
@@ -652,7 +601,6 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			const next = recordingCli(seen, ["--resume", "the-session"]);
 			const failure = await failureOf(link.restart(next, ['{"mark":"no"}']));
 			expect(failure.code).toBe("not_in_place");
-			// Nothing of the host was signalled or changed by the refusal.
 			expect(isRunning(oldCli)).toBe(true);
 			expect(existsSync(join(directory, "again"))).toBe(false);
 
@@ -665,7 +613,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			expect(old).toContain(`${String(oldCli?.pid)} `);
 			// As tmux's respawn does: the pane's group hung up, the next host
 			// started in the same directory.
-			hangUp(host);
+			hangUpHostGroup(host);
 			startHost(directory, [next.file, ...next.args]);
 
 			const [mark, hello] = await readUntil(lines, (got) => got.length === 2);
@@ -673,12 +621,10 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			expect(hello?.line).toContain('"hello"');
 			expect(recorded(seen)).toEqual(["--resume", "the-session"]);
 			await until("oldCli is gone", () => !isRunning(oldCli), 5_000);
-			// The new host's records are whole, and the stale ones are gone.
 			expect(existsSync(join(directory, "replacing"))).toBe(false);
 			expect(existsSync(join(directory, "replacing.old"))).toBe(false);
 			expect(existsSync(join(directory, "cli.start"))).toBe(true);
 			expect(existsSync(join(directory, "pid.start"))).toBe(true);
-			// It takes a write, and a restart in place from now on.
 			await link.write('{"still":"here"}', 0);
 			const [echo] = await readUntil(lines, (got) => got.length === 1);
 			expect(echo?.line).toBe('{"echo":{"still":"here"}}');
@@ -724,7 +670,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 				"identified",
 			);
 			const oldCli = identifyFromFile(join(directory, "cli"));
-			hangUp(host);
+			hangUpHostGroup(host);
 			started({ DEVHUB_TEST_PROFILE: "new" });
 			const [mark] = await readUntil(lines, (got) => got.length === 2);
 			expect(mark?.line).toBe('{"mark":"in its place"}');
@@ -771,7 +717,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 				const oldHost = identifyFromFile(join(directory, "pid"));
 				writeFileSync(join(directory, "pid"), `${String(stranger.pid)}\n`);
 				writeFileSync(join(directory, "cli"), `${String(stranger.pid)}\n`);
-				hangUp(host);
+				hangUpHostGroup(host);
 				await until("oldHost is gone", () => !isRunning(oldHost), 5_000);
 				expect(await link.beginReplacement(['{"mark":"next"}'])).toBe(
 					"unidentified",
@@ -982,7 +928,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			await readUntil(lines, (seen) => seen.length === 1);
 
 			expect(await link.ending()).toBeUndefined();
-			hangUp(host);
+			hangUpHostGroup(host);
 
 			expect(await readAll(lines)).toEqual([]);
 			expect(await link.ending()).toMatchObject({ kind: "vanished" });

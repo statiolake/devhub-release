@@ -1,18 +1,3 @@
-/**
- * The call log (`docs/extensions.md`, "The call log"): per extension,
- * in memory, the last `CALL_LOG_BYTES` of lines, shown by the command line's "Show Log of …" row.
- *
- * - **Arguments are summarized, never copied.** A member's arguments are
- *   logged by what each one is (`API_MEMBERS`' `takes`): a file path, an id, a
- *   URL's origin, a program's name, text the person sees anyway. Anything
- *   else is logged as its type and size
- *   alone: buffer text, clipboard contents, edits and bodies never appear.
- * - **Secrets never.** Every value DevHub handed out (`Redactions`, which
- *   the secrets add to) is replaced by exact match in every line, the
- *   part's own `log.*` lines included.
- * - It is never written to disk.
- */
-
 import { timeOfDay } from "../../model/clockTime.js";
 import {
   type ArgumentKind,
@@ -21,7 +6,6 @@ import {
 import type { JsonValue } from "../../model/jsonValue.js";
 import type { Redactions } from "../../model/redactions.js";
 
-/** What the log keeps of one extension: its last lines, to this much. */
 export const CALL_LOG_BYTES = 2 * 1024 * 1024;
 
 function size(value: JsonValue): string {
@@ -65,7 +49,6 @@ function summarize(kind: ArgumentKind, value: JsonValue): string {
   }
 }
 
-/** A member's arguments as the log shows them. */
 export function summarizeArguments(
   member: string,
   args: readonly JsonValue[],
@@ -76,7 +59,6 @@ export function summarizeArguments(
     .join(", ");
 }
 
-/** One extension's log: its last `CALL_LOG_BYTES` of lines. */
 export class CallLog {
   readonly #redactions: Redactions;
   readonly #limit: number;
@@ -89,7 +71,7 @@ export class CallLog {
   }
 
   /**
-   * A call, from now on: what says how it ended writes its line, with how
+   * A call, from now on: the answer writes its line, with how it ended and how
    * long it took. `of` is what a call that names another says before its
    * arguments, which are of no member then.
    */
@@ -119,7 +101,6 @@ export class CallLog {
     };
   }
 
-  /** A line, at the time it is now. */
   add(line: string): void {
     const kept = this.#redactions.masked(
       `${timeOfDay(Date.now(), "milliseconds")} ${line}`,

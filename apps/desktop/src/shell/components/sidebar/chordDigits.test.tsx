@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * Once the person has paused on the chord prefix, a row wears the digit that selects it in
- * place of its folder: Scratch 0, the workspaces below it 1 to 9, and the rows
- * after the ninth keep their mark. Disarming puts every mark back.
- */
-
 import { nextMoment } from "../../../model/waiting.testKit";
 import { bareSnapshot } from "../../snapshot.fixture";
 import "@testing-library/jest-dom/vitest";
@@ -34,7 +28,7 @@ const PREFIX: ChordKeysWire = {
 
 afterEach(async () => {
   cleanup();
-  // Disarmed for the next test: the Model outlives the render.
+  // The Model outlives the render.
   act(() => pushKeys?.(undefined));
   await modelCommitted();
 });
@@ -57,7 +51,10 @@ function mount(count: number) {
   return render(<SidebarOf value={context} snapshot={snapshot} />);
 }
 
-/** The digits are said after a pause on the prefix: none long here, without the tokens. */
+/**
+ * The digits are said after a pause on the prefix: none long here, without the
+ * tokens.
+ */
 const paused = () => act(() => nextMoment());
 
 /** Each top-level row's mark: its digit, or "glyph" for a drawn one. */

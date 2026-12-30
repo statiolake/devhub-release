@@ -1,7 +1,3 @@
-/**
- * The form of a request that asks for fields to be filled in.
- */
-
 import { FieldError } from "../components/FieldError";
 import {
   formContent,
@@ -13,11 +9,6 @@ import type { Answering } from "./RequestCard";
 import { useId, useState } from "react";
 import { OptionRow } from "./QuestionOptions";
 
-/**
- * An elicitation's form: a control for each field, and under a field what is
- * wrong with it once the person has tried to accept. With no fields it is
- * nothing to see, and accepting it sends nothing filled in.
- */
 export function ElicitationForm({
   id,
   fields,

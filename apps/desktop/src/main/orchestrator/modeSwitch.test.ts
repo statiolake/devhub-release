@@ -99,7 +99,7 @@ describe("off: the notices held, a pinned task's go as in full", () => {
 			run.later(0);
 		}
 		const told = run.sent.join("\n");
-		expect(told).not.toContain(`%${String(free.id)}`);
+		expect(told).not.toContain(`%${String(free.number)}`);
 		expect(told).not.toContain("[gate.check]");
 		expect(told).not.toContain("[timer.review_plan]");
 		run.service.leaderTurns.request("ログを見て");
@@ -132,13 +132,13 @@ describe("off: the notices held, a pinned task's go as in full", () => {
 		}
 		const told = run.sent.join("\n");
 		// Pinned, it goes as in full: the leader is asked for its member.
-		expect(told).toContain(`[task.notice] %${String(pinnedFree.id)}`);
+		expect(told).toContain(`[task.notice] %${String(pinnedFree.number)}`);
 		expect(told).toContain("[gate.check]");
 		// The check carries the pinned task's gates only.
 		const checks = run.sent.filter((one) => one.startsWith("[gate.check]"));
 		expect(checks.join("\n")).toContain("Bob");
 		expect(checks.join("\n")).not.toContain("Carol");
-		expect(told).not.toContain(`[task.notice] %${String(rest.id)}`);
+		expect(told).not.toContain(`[task.notice] %${String(rest.number)}`);
 		expect(run.service.states.all().get(rest.id)).toEqual({
 			kind: "waiting",
 			on: { kind: "off" },

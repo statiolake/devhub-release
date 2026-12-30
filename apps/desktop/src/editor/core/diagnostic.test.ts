@@ -1,16 +1,8 @@
-/**
- * `]d` `[d` `]D` `[D` and `gd` over the fake port.
- */
-
 import { aDiagnostic } from "../../model/languageRequests.testKit";
 import { VIM_WINDOW_ENTRIES } from "./windowKeys.testKit";
 import { describe, expect, it } from "vitest";
 import type { Diagnostic } from "../../model/languageRequests";
-import {
-  FakeFloats,
-  FakeLanguageFeatures,
-  fakeLanguages,
-} from "./languageFeatures.testKit";
+import { rustVim, FakeFloats } from "./languageFeatures.testKit";
 import { vim } from "./vim.testKit";
 
 const diag = (
@@ -22,17 +14,17 @@ const diag = (
 ): Diagnostic => aDiagnostic(line, column, severity, message, extra);
 
 function setup(notation: string, list: Diagnostic[] | undefined) {
-  const features = new FakeLanguageFeatures(
-    new Set(list === undefined ? [] : ["diagnostics"]),
+  const floats = new FakeFloats();
+  const { v, features } = rustVim(
+    notation,
+    list === undefined ? [] : ["diagnostics"],
+    {
+      // `diagnosticFloat` on Vim's key: the Editor binds none by default.
+      entries: VIM_WINDOW_ENTRIES,
+      language: { floats },
+    },
   );
   features.diagnosticList = list ?? [];
-  const floats = new FakeFloats();
-  const v = vim(notation, {
-    // `diagnosticFloat` on Vim's key: the Editor binds none by default.
-    entries: VIM_WINDOW_ENTRIES,
-    language: { languages: fakeLanguages, features, floats },
-    options: { "editor.language": "rust" },
-  });
   return { v, floats };
 }
 

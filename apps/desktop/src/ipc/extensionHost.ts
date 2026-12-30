@@ -1,28 +1,22 @@
 /**
- * The one RPC of the extension hosts (`docs/extensions.md`, "Hosts and
- * the one RPC"): JSON-RPC 2.0 on every port of the mesh, typed here, and
- * shared by the hosts (`src/extensionHost/`), main (`main/extensionHosts/`)
- * and the Editor page.
+ * The one RPC of the extension hosts (`docs/extensions.md`, "Hosts and the one
+ * RPC"): JSON-RPC 2.0 on every port of the mesh, typed here, and shared by the
+ * hosts (`src/extensionHost/`), main (`main/extensionHosts/`) and the Editor
+ * page.
  *
- * - **Who is on a port** (`HostPeer`) and how a link host knows its ports by
- *   number (`HOST_LINK_PORTS`).
- * - **The messages** (`RpcMessage`) and the method table (`RpcMethods`,
- *   `RpcNotifications`): `host/*` is the host's own, `doc/*` and
- *   `lsp/*` the language servers', `part/*` and `ext/*` an extension's
- *   part's, `page/*` its page's.
- * - **`RpcPeer`**, one end of one port, over `RpcChannel` — a port of any
- *   kind: Electron's `MessagePortMain`, a page's `MessagePort`, or one
- *   number of a host's framed stdin and stdout.
+ * `host/*` methods are the host's own, `doc/*` and `lsp/*` the language
+ * servers', `part/*` and `ext/*` an extension's part's, `page/*` its page's.
  *
- * Every message is a JSON value and nothing else, whatever port it takes:
- * a link host's ports are framed as JSON (`frames.ts`), which has no
- * `undefined`, no `Error` and no bytes, so a peer never sends them on any
- * port, and a direct port behaves as a framed one does.
+ * Every message is a JSON value and nothing else, whatever port it takes: a
+ * link host's ports are framed as JSON (`frames.ts`), which has no `undefined`,
+ * no `Error` and no bytes, so a peer never sends them on any port, and a direct
+ * port behaves as a framed one does.
  *
  * Pure, and free of `node:` imports, like `frames.ts`: the host imports it
  * under its purity rule and the page under its own.
  */
 
+import type { ExtensionKey } from "../model/page.js";
 import type { WorkspaceId } from "../model/ids.js";
 import type { Eol } from "../model/eol.js";
 import type { ContainerMount } from "../main/runtime/dockerJson.js";
@@ -68,20 +62,17 @@ export function rolesText(roles: readonly string[]): string {
 	return roles.join("+");
 }
 
-/**
- * A host's command-line flag for a role: `--ui`, `--machine`, `--toolchain`
- * (`--machine --toolchain` for both, the Workspace with no container).
- */
+/** Both (`--machine --toolchain`) for a Workspace with no container. */
 export function roleFlag(role: PartRole): `--${PartRole}` {
 	return `--${role}`;
 }
 
-/** A part as a sentence names it: `extension` is the extension's name, or its repository where that is all that is known. */
+/** `extension` is its name, or its repository where that is all that is known. */
 export function partOf(role: PartRole, extension: string): string {
 	return `the ${role} part of ${extension}`;
 }
 
-/** What the person reads the UI host as, in the Task Manager and in a sentence. */
+/** In the Task Manager and in a sentence. */
 export const UI_HOST_LABEL = "拡張機能ホスト（UI）";
 
 /** Who is at the other end of a port. */
@@ -90,12 +81,12 @@ export type HostPeer =
 	| { readonly kind: "main" }
 	/** A Workspace's Editor page. */
 	| { readonly kind: "page"; readonly workspace: WorkspaceId }
-	/** A Workspace's page host (`side.html`), for its extension tabs. */
+	/** A Workspace's page host, for the extensions' pages in its panes. */
 	| { readonly kind: "pageHost"; readonly workspace: WorkspaceId }
 	/** The UI host, DevHub's one, with the broker. */
 	| { readonly kind: "ui" }
 	/** A `ui` part's Worker in the UI part runner: its port is its identity. */
-	| { readonly kind: "uiPart"; readonly repository: string }
+	| { readonly kind: "uiPart"; readonly repository: ExtensionKey }
 	/** A Workspace's machine or toolchain host, or both in one. */
 	| {
 			readonly kind: "host";
@@ -103,7 +94,6 @@ export type HostPeer =
 			readonly roles: readonly PartRole[];
 	  };
 
-/** A peer as a phrase, for a log line or a status. */
 export function describePeer(
 	/** A host as one of its Workspace's pages has it has no id in it. */
 	peer: HostPeer | ExtensionHostEndWire["peer"],
@@ -131,11 +121,9 @@ export function describePeer(
  * made again (a UI host restarted) means the host is started again too.
  */
 export const HOST_LINK_PORTS = {
-	/** Main's control port: `host/hello`, `host/log`, `host/status`. */
+	/** Main's control port. */
 	main: 0,
-	/** The Workspace's Editor page. */
 	page: 1,
-	/** The UI host. */
 	ui: 2,
 } as const;
 
@@ -147,7 +135,6 @@ export const HOST_LINK_PORTS = {
 export interface UiHostConnect {
 	readonly type: "connect";
 	readonly peer: HostPeer;
-	/** A Workspace's host: where it runs, which the broker trusts. */
 	readonly place?: HostPlaceWire;
 }
 
@@ -159,7 +146,6 @@ export interface RpcNotification {
 	readonly params: JsonValue;
 }
 
-/** One that is answered, by its id. */
 export interface RpcRequest extends RpcNotification {
 	readonly id: number;
 }
@@ -180,7 +166,6 @@ export type RpcResponse =
 
 export type RpcMessage = RpcRequest | RpcNotification | RpcResponse;
 
-/** What a refusal for want of a capability carries (`RPC_ERRORS.permission`): what the part's `PermissionError` says. */
 export type PermissionRefusal = Pick<
 	PermissionError,
 	"capability" | "hostsLine"
@@ -193,14 +178,9 @@ export const RPC_ERRORS = {
 	methodNotFound: -32601,
 	invalidParams: -32602,
 	internal: -32603,
-	/** The peer went away before it answered. */
 	closed: -32000,
-	/** The peer did not answer in the time the caller gave it. */
 	timedOut: -32001,
-	/**
-	 * The broker refused a capability (`PermissionError` in the part);
-	 * `data` is a `PermissionRefusal`.
-	 */
+	/** The broker refused a capability; `data` is a `PermissionRefusal`. */
 	permission: -32010,
 	/** The broker refused a call for another reason: the message says it. */
 	refused: -32011,
@@ -219,35 +199,35 @@ export class RpcError extends Error {
 	}
 }
 
-/** A refusal that is not a capability's: the message says why. */
+export function invalidParams(message: string): RpcError {
+	return new RpcError({ code: RPC_ERRORS.invalidParams, message });
+}
+
 export function refused(message: string): RpcError {
 	return new RpcError({ code: RPC_ERRORS.refused, message });
 }
 
-/** Whether `failure` is a peer's refusal (`RPC_ERRORS.refused`): its words are for the person as they are. */
+/** The words of a peer's refusal are for the person as they are. */
 export function isRefused(failure: unknown): failure is RpcError {
 	return failure instanceof RpcError && failure.code === RPC_ERRORS.refused;
 }
 
 // --- The methods ------------------------------------------------------------
 
-/** What a host says it is. */
 export interface HostIdentity {
 	readonly roles: readonly PartRole[];
 	readonly pid: number;
 	/** `process.version` of the Node it runs on. */
 	readonly node: string;
 	/**
-	 * The sha256 (hex) of the `host.js` it runs: which build it is, all of
-	 * what it speaks. Main runs a host only of its own build's digest
-	 * (`hosts.ts`); empty for a page answering `host/ping`.
+	 * The sha256 (hex) of the `host.js` it runs: its build, all of what it speaks.
+	 * Empty for a page answering `host/ping`.
 	 */
 	readonly digest: string;
 	/** `[key: string]` so it is a `JsonValue`. */
 	readonly [key: string]: JsonValue;
 }
 
-/** One peer of a host, as `host/status` found it. */
 export type HostPeerStatus =
 	| {
 			readonly peer: HostPeer;
@@ -275,25 +255,17 @@ export interface HostLog {
 	readonly text: string;
 }
 
-/**
- * The requests, by method: `params` and `result`. Each feature that
- * adds methods adds them here.
- */
 export interface RpcMethods extends BrokerMethods {
 	/** Who answers: any host, on any port. */
 	"host/ping": { readonly params: null; readonly result: HostIdentity };
-	/**
-	 * The host, and each of its other peers asked `host/ping` in turn: which
-	 * pairs of the mesh carry a message now.
-	 */
+	/** Which pairs of the mesh carry a message now. */
 	"host/status": { readonly params: null; readonly result: HostStatus };
 }
 
-/** The notifications, by method: their `params`. */
 export interface RpcNotifications extends BrokerNotifications {
 	/** A host to main, first, on its control port. */
 	"host/hello": HostIdentity;
-	/** A host to main: a line of its log. */
+	/** A host to main. */
 	"host/log": HostLog;
 	/**
 	 * Main to a Workspace's host: its Workspace has been inactive for
@@ -320,7 +292,6 @@ export interface RpcChannel {
 	close(): void;
 }
 
-/** A `MessagePortMain`-shaped port as a channel. */
 export function channelOfPort(port: EventPort): RpcChannel {
 	return {
 		post: (message) => port.postMessage(message),
@@ -343,13 +314,11 @@ export interface RpcPeerOptions {
 	 * dropped in silence (a request that is not one is also answered).
 	 */
 	readonly anomaly: (text: string) => void;
-	/** Milliseconds a call waits before it fails as timed out. */
 	readonly timeoutMs?: number;
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
-/** How long an Editor page's requests to its hosts wait. */
 export const PAGE_REQUEST_TIMEOUT_MS = 60_000;
 
 /**
@@ -390,7 +359,7 @@ export class RpcPeer {
 		return this.#closed;
 	}
 
-	/** Answer `method`. A handler that throws answers with its message. */
+	/** A handler that throws answers with its message. */
 	handle(
 		method: "lsp/request",
 		handler: <F extends RequestFeature>(
@@ -412,7 +381,6 @@ export class RpcPeer {
 		this.#handlers.set(method, handler as unknown as Handler);
 	}
 
-	/** Hear the notification `method`. */
 	on<M extends keyof RpcNotifications>(
 		method: M,
 		listener: (params: RpcNotifications[M]) => void,
@@ -423,7 +391,7 @@ export class RpcPeer {
 		);
 	}
 
-	/** Run once the port is over (at once if it is). */
+	/** At once if it is over. */
 	onClose(listener: () => void): void {
 		if (this.#closed) listener();
 		else this.#closeListeners.push(listener);
@@ -627,11 +595,7 @@ export class RpcPeer {
 
 // --- The Editor page's ends -------------------------------------------------------
 
-/**
- * The window message the Editor page's preload posts each of the page's
- * ends with (the port is the message's one transferred port): its port to
- * the UI host, or to one of its Workspace's hosts.
- */
+/** The window message an `ExtensionHostEndWire` comes by, its port the one transferred. */
 export const EXTENSION_HOST_PORT_MESSAGE = "devhub:extension-host-port";
 
 /**
@@ -647,6 +611,10 @@ export interface ExtensionHostEndWire {
 		| Extract<HostPeer, { readonly kind: "ui" }>
 		| Omit<Extract<HostPeer, { readonly kind: "host" }>, "workspace">;
 }
+
+/** Whichever generation it is of. */
+export const endKey = (peer: ExtensionHostEndWire["peer"]): string =>
+	peer.kind === "ui" ? peer.kind : rolesText(peer.roles);
 
 /**
  * A Workspace's host as main supervises it, told to its Editor page.
@@ -672,13 +640,11 @@ export interface ExtensionHostStateWire {
 // --- doc/* and lsp/*: the Editor page and the language servers ------------
 
 /**
- * What happened to a server's inline completion item on the page,
- * as its extension's parts hear it: a notification with these methods on
- * `languages.onNotification(server, method)`, its params `{ item }` (the
- * item as the server sent it) and, partly accepted, `acceptedLength` (the
- * characters accepted so far, from the start of its `insertText`). DevHub
- * sends them to no server: what a server wants told (Copilot's
- * `textDocument/didShowCompletion`) its part sends.
+ * What happened to a server's inline completion item on the page, as its
+ * extension's parts hear it: a notification with these methods on
+ * `languages.onNotification(server, method)`, its params `{ item }` (the item
+ * as the server sent it) and, partly accepted, `acceptedLength` (the characters
+ * accepted so far, from the start of its `insertText`).
  */
 export const LSP_INLINE_EVENTS = {
 	shown: "devhub/inlineCompletion/didShow",
@@ -693,61 +659,9 @@ export interface LspInlineEvent extends DocServer {
 }
 
 /**
- * The legend of the semantic tokens the page takes (LSP's standard names;
- * Monaco's provider has one legend for every language). The host re-encodes
- * each server's tokens into it (`semanticTokensOf`): a type or modifier it
- * has no name for is dropped.
- */
-export const SEMANTIC_TOKEN_TYPES: readonly string[] = [
-	"namespace",
-	"type",
-	"class",
-	"enum",
-	"interface",
-	"struct",
-	"typeParameter",
-	"parameter",
-	"variable",
-	"property",
-	"enumMember",
-	"event",
-	"function",
-	"method",
-	"macro",
-	"keyword",
-	"modifier",
-	"comment",
-	"string",
-	"number",
-	"regexp",
-	"operator",
-	"decorator",
-];
-
-/**
- * Its modifiers, in the order Monaco joins them to the type for the theme's
- * rule (`variable.readonly`): those the theme styles first.
- */
-export const SEMANTIC_TOKEN_MODIFIERS: readonly string[] = [
-	"readonly",
-	"defaultLibrary",
-	"declaration",
-	"definition",
-	"static",
-	"deprecated",
-	"abstract",
-	"async",
-	"modification",
-	"documentation",
-];
-
-/**
- * `doc/open`: a buffer the host's servers take, whole. `doc` is the page's
- * id for this open on this port, new at each open (never a buffer number),
- * and every message of either side about the document names it by that id,
- * so one that crosses a `doc/close` is known for it. `version` is the
- * page's own count, which only grows while the buffer is the page's (not
- * Monaco's version id, which a reload of the file starts again).
+ * `doc/open`: a buffer the host's servers take, whole. `doc` is the page's id
+ * for this open on this port, new at each open, and `version` the page's own
+ * count (`docs/extensions.md`).
  */
 export interface DocOpen {
 	readonly doc: number;
@@ -765,10 +679,8 @@ export interface DocOpen {
 }
 
 /**
- * `doc/withheld`: which servers the document is withheld from now, the
- * whole list. The host closes it on a server newly in the list
- * (`didClose`, and asks it nothing more for it) and opens it on one no
- * longer in it.
+ * `doc/withheld`: which servers the document is withheld from now, the whole
+ * list.
  */
 export interface DocWithheld {
 	readonly doc: number;
@@ -792,17 +704,14 @@ export interface DocChange {
 	readonly changes: readonly DocTextChange[];
 }
 
-/** `doc/save`, `doc/close`: which document. */
 export interface DocRef {
 	readonly doc: number;
 }
 
-/** A document, and one of the servers it is open in, by name. */
 interface DocServer extends DocRef {
 	readonly server: string;
 }
 
-/** A server a host runs (or will run) for the page, and how it is now. */
 export interface LspServerInfo
 	extends ServerDeclared,
 		Pick<
@@ -810,15 +719,14 @@ export interface LspServerInfo
 			"name" | "languages" | "enabledBy" | "statusCommand" | "statusPage"
 		> {
 	/**
-	 * `idle`: none of its documents is open; `starting`; `running`;
-	 * `failed`: it could not start, or died past the restart rule
-	 * (`message` says why).
+	 * `idle`: none of its documents is open; the others as `ServerStanding`
+	 * says (`message`: why it `failed`).
 	 */
 	readonly state:
 		| "idle"
 		| Extract<ServerStanding, "starting" | "running" | "failed">;
 	readonly message?: string;
-	/** What its part says of it (`languages.setStatus`), while it says it. */
+	/** Absent while its part says none. */
 	readonly status?: LspServerStatus;
 }
 
@@ -834,10 +742,8 @@ export type LspServerStatus = ServerStatus &
 export interface LspServers {
 	readonly servers: readonly LspServerInfo[];
 	/**
-	 * What keeps servers from this host that main would otherwise have
-	 * named (`HostConfiguration.problems`), and the folders the host cannot
-	 * follow for its servers: said in `:lsp info` and the status item, as
-	 * long as it holds.
+	 * `HostConfiguration.problems`, and the folders the host cannot follow for its
+	 * servers.
 	 */
 	readonly problems?: readonly string[];
 }
@@ -858,12 +764,10 @@ export interface LspProvides {
 	readonly servers: readonly {
 		readonly name: string;
 		readonly features: readonly Feature[];
-		/** Its trigger characters, by feature (LSP's `triggerCharacters`), when it has any. */
 		readonly triggers?: LspTriggers;
 	}[];
 }
 
-/** A server's trigger characters, by feature: `completion`'s, `signatureHelp`'s. */
 export type LspTriggers = Readonly<
 	Partial<Record<TriggeredFeature, readonly string[]>>
 >;
@@ -881,10 +785,8 @@ export interface LspDiagnostics extends DocServer {
 }
 
 /**
- * `lsp/request`: one feature of one server, at the document as the page
- * last sent it. What is asked (`at`) and what is answered are the feature's
- * own (`Requests`, `model/languageRequests.ts`): the peer's `request` and
- * `handle` say so of each. `token` is the page's, for `lsp/cancel`.
+ * `lsp/request`: at the document as the page last sent it. `token` is the
+ * page's, for `lsp/cancel`.
  */
 export interface LspRequest<F extends RequestFeature = RequestFeature>
 	extends DocServer {
@@ -909,17 +811,16 @@ export interface LspCancel {
 export const HOST_CONFIGURATION_TIMEOUT_MS = 10 * 60_000;
 
 /**
- * How long the page waits for a host's `lsp/servers`: the host's own wait
- * for its configuration, then a minute for its answer. A host still being
- * readied is waited for, not reported; only one that failed or never
- * answered is.
+ * A host still being readied is waited for, not reported; only one that failed
+ * or never answered is.
  */
-export const LSP_SERVERS_TIMEOUT_MS = HOST_CONFIGURATION_TIMEOUT_MS + 60_000;
+export const LSP_SERVERS_TIMEOUT_MS =
+	HOST_CONFIGURATION_TIMEOUT_MS + PAGE_REQUEST_TIMEOUT_MS;
 
 export interface RpcMethods {
-	/** The page to a host: the servers it runs for this page, now. */
+	/** The page to a host. */
 	"lsp/servers": { readonly params: null; readonly result: LspServers };
-	/** The page to a host: a feature asked of one server. */
+	/** The page to a host. */
 	"lsp/request": {
 		readonly params: LspRequest;
 		readonly result: FeatureAnswer<RequestFeature>;
@@ -933,12 +834,10 @@ export interface RpcNotifications {
 	/** Written (`didSave`). */
 	"doc/save": DocRef;
 	"doc/close": DocRef;
-	/** The servers withheld from the document changed (`enabledBy`). */
 	"doc/withheld": DocWithheld;
 	"lsp/cancel": LspCancel;
 	/** A host to the page: its servers changed (one started, failed, ...). */
 	"lsp/serversChanged": LspServers;
-	/** A host to the page: how its servers stand for one of its documents. */
 	"lsp/standing": LspDocStanding;
 	"lsp/provides": LspProvides;
 	"lsp/diagnostics": LspDiagnostics;
@@ -953,27 +852,23 @@ export interface ServerOfRoot {
 	readonly root: string;
 }
 
-/** A server's program about to be started, as main is asked whether it may run (`host/program`). */
 export interface ProgramAsked extends ServerOfRoot {
 	readonly argv: readonly string[];
 	readonly programs: readonly ProgramSetting[];
 }
 
-/** A host's servers as it is told them (`host/configuration`, `host/servers`). */
 export type ServersGiven = Pick<HostConfiguration, "servers" | "problems">;
 
 /**
- * `host/configuration`: what main tells a host that asks, at its start. What
- * of it changes later is sent again: the servers as `host/servers`, the
- * settings as `host/workspaceSettings`.
+ * What main tells a host that asks, at its start. What of it changes later is
+ * sent again (`host/servers`, `host/workspaceSettings`).
  */
 export interface HostConfiguration {
 	/** The Workspace's folder, on its machine; `null` for the UI host. */
 	readonly folder: string | null;
 	/**
-	 * The servers this host runs: a toolchain host's (a `machine` part's on
-	 * a machine host), and the `ui` parts' on the UI host. Main sends them
-	 * again as `host/servers` when they change.
+	 * A toolchain host's (a `machine` part's on a machine host), and the `ui`
+	 * parts' on the UI host.
 	 */
 	readonly servers: readonly HostedServer[];
 	/**
@@ -982,28 +877,24 @@ export interface HostConfiguration {
 	 */
 	readonly mounts: readonly ContainerMount[] | null;
 	/**
-	 * The settings tree (`SETTINGS_LAYERS` but the extension's defaults),
-	 * over each server's own `settings`: a Workspace's host's, its
-	 * Workspace's; the UI host's, whose servers serve every Workspace, the
-	 * layers up to the person's. Sent again as `host/workspaceSettings` when
-	 * it changes.
+	 * The settings tree (`SETTINGS_LAYERS` but the extension's defaults), over
+	 * each server's own `settings`: a Workspace's host's, its Workspace's; the UI
+	 * host's, whose servers serve every Workspace, the layers up to the person's.
 	 */
 	readonly workspaceSettings: SettingsTree;
 	/**
 	 * What keeps servers from this host that would otherwise be named: the
 	 * settings file refused (so its servers are the defaults' or the last
-	 * accepted), a part's server not run (its name taken). Sent again with
-	 * `host/servers`; shown in `:lsp info` and the status item.
+	 * accepted), a part's server not run (its name taken).
 	 */
 	readonly problems?: readonly string[];
 }
 
-/** One running (or failed) server: one per (name, root). */
+/** One per (name, root). */
 export interface LspInstanceInfo {
 	readonly name: string;
 	/** As the server sees it (a container's path in a container). */
 	readonly root: string;
-	/** `untrusted`: main refused it for want of a folder's trust (`ProgramRefused`). */
 	readonly state: Extract<
 		ServerStanding,
 		"starting" | "running" | "stopping" | "failed" | "untrusted"
@@ -1020,9 +911,8 @@ export interface LspInstanceInfo {
 /**
  * Why a server's program may not run (`host/program`), in the person's words:
  *
- * - `untrusted`: it is for a folder that is not trusted. Nothing is wrong
- *   with the server; it is asked about again when trust changes
- *   (`host/recheck`). `folder` is that folder as main names it, `null` the
+ * - `untrusted`: it is for a folder that is not trusted. Nothing is wrong with
+ *   the server. `folder` is that folder as main names it, `null` the
  *   Workspace's own.
  * - `refused`: anything else (a program in another's repository, say).
  */
@@ -1034,7 +924,6 @@ export type ProgramRefused =
 	  }
 	| { readonly kind: "refused"; readonly reason: string };
 
-/** A server that does not run, and why, in the person's words (`host/serverFailures`). */
 export interface LspServerFailure {
 	readonly server: string;
 	/** Whole: with the paths looked in and the program's own last words. */
@@ -1043,7 +932,6 @@ export interface LspServerFailure {
 	readonly reason: string;
 }
 
-/** `lsp/info`: every server the host runs, configured and running. */
 export interface LspInfo {
 	readonly servers: readonly LspServerInfo[];
 	readonly instances: readonly LspInstanceInfo[];
@@ -1054,7 +942,6 @@ export interface LspServerRef {
 	readonly server: string | null;
 }
 
-/** What `lsp/restart` and `lsp/stop` did: the names they acted on. */
 export interface LspActed {
 	readonly servers: readonly string[];
 }
@@ -1084,7 +971,7 @@ export interface LspTraceEntry {
 		| "notification"
 		| "malformed"
 		| "system";
-	/** `out`: DevHub to the server; `in`: the server to DevHub. None for `system`. */
+	/** None for `system`. */
 	readonly dir?: LspDirection;
 	/** A response's is its request's. */
 	readonly method?: string;
@@ -1126,39 +1013,32 @@ export interface LspTraceEntry {
  * its keys alone.
  */
 export interface LspTraceInit {
-	/** When DevHub asked it. */
 	readonly at: number;
 	/** `clientInfo`: `DevHub 0.1.0`. */
 	readonly client: string;
 	/** `rootUri` (or `rootPath`), as sent. */
 	readonly root: string;
-	/** The keys of `initializationOptions`. */
 	readonly initOptions: readonly string[];
-	/** Its answer: `serverInfo`'s name and version, when it says them. */
+	/** Its answer's `serverInfo`: name and version, when it says them. */
 	readonly server?: string;
 	/** Its capabilities' names (`completion`, `inlineCompletion`), once it answered. */
 	readonly capabilities?: readonly string[];
-	/** Its error answer, in one line. */
 	readonly error?: string;
 }
 
 /** The most lines one server's trace keeps: the host's record, and the page's copy of it. */
 export const LSP_TRACE_ENTRIES = 20_000;
 
-/** A host's language server traffic, as `lsp/trace` keeps it. */
 export interface HostTrace extends TraceStreams {
 	readonly host: string;
 }
 
-/** Some of a host's servers' records, or what was added to them. */
 export interface TraceStreams {
 	readonly streams: readonly LspTraceStream[];
 }
 
-/** One server's record (`lsp/trace/read`, `lsp/trace/entries`). */
 export interface LspTraceStream extends ServerOfRoot {
 	readonly entries: readonly LspTraceEntry[];
-	/** Its last `initialize`, kept whatever the level; none before its first start. */
 	readonly init?: LspTraceInit;
 }
 
@@ -1169,14 +1049,13 @@ export interface LspTraceStream extends ServerOfRoot {
  */
 export interface LspTraceLevel {
 	readonly on: boolean;
-	/** Methods whose payloads are kept whole, never cut (still redacted). */
+	/** Methods whose payloads are kept whole, still redacted. */
 	readonly full: readonly string[];
 }
 
 /** How grave a server says its message is (`MessageType`). */
 export type LspMessageSeverity = "error" | "warning" | "info" | "log";
 
-/** `window/showMessage`, to the page. */
 export interface LspMessage {
 	readonly server: string;
 	readonly severity: LspMessageSeverity;
@@ -1228,19 +1107,18 @@ export interface LspApplied {
 }
 
 export interface RpcMethods {
-	/** A host to main, at its start: its servers, folder and path mounts. */
+	/** A host to main, at its start. */
 	"host/configuration": {
 		readonly params: null;
 		readonly result: HostConfiguration;
 	};
 	/**
 	 * A host to main, just before it starts a server's process: whether the
-	 * program may run (`FolderTrust.programsCovered`, "A program in the
-	 * folder"). `argv` is what it would spawn, its first word an absolute
-	 * path (found on `PATH` here); `programs` the values of the
-	 * `PROGRAM_SETTINGS` keys the server is given. Main judges them as this
-	 * host's place names them; `refused` says why not. A host that has no
-	 * answer does not start the server.
+	 * program may run (`FolderTrust.programsCovered`, "A program in the folder").
+	 * `argv` is what it would spawn, its first word an absolute path (found on
+	 * `PATH` here); `programs` the values of the `PROGRAM_SETTINGS` keys the
+	 * server is given. Main judges them as this host's place names them. A host
+	 * that has no answer does not start the server.
 	 */
 	"host/program": {
 		readonly params: ProgramAsked;
@@ -1266,22 +1144,19 @@ export interface RpcMethods {
 		readonly params: null;
 		readonly result: TraceStreams;
 	};
-	/**
-	 * The page to a host: every file's diagnostics its servers hold for the
-	 * page (`:diagnostics`), open in the Editor or not.
-	 */
+	/** The page to a host: `:diagnostics`, of files not open in the Editor too. */
 	"lsp/allDiagnostics": {
 		readonly params: null;
 		readonly result: LspAllDiagnostics;
 	};
-	/** A host to the page: `window/showMessageRequest`. */
+	/** A host to the page. */
 	"lsp/ask": { readonly params: LspAsk; readonly result: LspAskAnswer };
-	/** A host to the page: `window/showDocument`; the result is whether it was shown. */
+	/** A host to the page; the result is whether it was shown. */
 	"lsp/showDocument": {
 		readonly params: LspShowDocument;
 		readonly result: { readonly success: boolean };
 	};
-	/** A host to the page: `workspace/applyEdit`. */
+	/** A host to the page. */
 	"lsp/applyEdit": {
 		readonly params: LspApplyEdit;
 		readonly result: LspApplied;
@@ -1289,9 +1164,8 @@ export interface RpcMethods {
 }
 
 export interface RpcNotifications {
-	/** The page to a host: an inline completion item was shown or partly accepted. */
 	"lsp/inline": LspInlineEvent;
-	/** The page to a host: whether it wants the LSP trace recorded (sent first on each end). */
+	/** The page to a host, first on each end. */
 	"lsp/trace/level": LspTraceLevel;
 	/** The page to a host: forget every server's trace. */
 	"lsp/trace/clear": null;
@@ -1314,15 +1188,14 @@ export interface RpcNotifications {
 	/**
 	 * A Workspace's host to main: a document of these servers, each sent
 	 * `unavailable`, was opened, or would be given to these, each sent
-	 * `untrusted`. A package of theirs that failed a while ago is tried again
+	 * `untrusted`. A package of theirs that failed is tried again
 	 * (`LanguageServerPackages.lookAgain`); one that waits for the folder's
 	 * trust is said (`WorkspaceSettings.untrusted`).
 	 */
 	"host/serversWanted": { readonly servers: readonly string[] };
 	/**
-	 * Main to a host: which folders are trusted changed. Each running
-	 * server's program is asked again (`host/program`); one now refused is
-	 * stopped, saying why.
+	 * Main to a host: which folders are trusted changed. Each running server's
+	 * program is asked again (`host/program`).
 	 */
 	"host/recheck": null;
 	/**
@@ -1344,7 +1217,6 @@ export interface RpcNotifications {
 	"lsp/progress": LspProgress;
 }
 
-/** Whether `peer` is there and its channel has not closed: what may be asked. */
 export function isOpen(peer: RpcPeer | undefined): peer is RpcPeer {
 	return peer !== undefined && !peer.closed;
 }

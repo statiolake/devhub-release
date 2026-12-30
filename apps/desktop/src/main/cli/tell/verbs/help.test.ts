@@ -1,7 +1,3 @@
-/**
- * `devhub --tell skill`.
- */
-
 import { describe, expect, it } from "vitest";
 import { parseTellArguments } from "../command.js";
 import {

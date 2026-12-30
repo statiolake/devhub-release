@@ -73,8 +73,13 @@ import {
   type Range,
 } from "../types";
 import { rangeInLine } from "../../../model/rangeInLine";
-import { indentOf, isBlankLine, withoutTrailingBlanks } from "../text";
-import { endOf, firstNonBlankOf, startOf } from "../targets";
+import {
+  indentOf,
+  isBlankLine,
+  withoutTrailingBlanks,
+  withoutIndent,
+} from "../text";
+import { firstNonBlankOf, asOneRange } from "../targets";
 import { toStartOf } from "../change";
 
 /** A text that ends on a line of its own, nothing but blanks there yet. */
@@ -122,7 +127,7 @@ const targetAndReplacement: CharCount = ({ chars }) => {
 
 const replacementChars: CharCount = ({ chars }) => replacementNeed(chars);
 
-/** A replacement as typed: the character (with a blank first: `extraspace`) and its tag. */
+/** The character (with a blank first: `extraspace`) and its tag. */
 interface Replacement {
   readonly char: string;
   readonly extraspace: boolean;
@@ -152,7 +157,7 @@ interface Delimiters {
   readonly extraspace: string;
 }
 
-/** A pair of brackets: its two sides, the letter that names it too, and its text object. */
+/** `letter` names it too. */
 interface Pair extends BracketPair {
   readonly letter: string;
   readonly object: TextObjectSpec;
@@ -169,7 +174,7 @@ function pairOf(c: string): Pair | undefined {
   return PAIRS.find((p) => c === p.open || c === p.close || c === p.letter);
 }
 
-/** The pair a replacement puts around (`removed`: the pair `cs` took away, for a tag's attributes). */
+/** `removed`: the pair `cs` took away, for a tag's attributes. */
 function delimiters(r: Replacement, removed: string): Delimiters | undefined {
   const extraspace = r.extraspace ? " " : "";
   const c = r.char;
@@ -287,9 +292,9 @@ function wrap(
 // ---- surrounding ------------------------------------------------------------------
 
 /**
- * A target with the pair around it, and the cursor at its start. `special`:
- * the pair on lines of its own; `trim`: blanks at the end of a characterwise
- * text go after the pair (`ysw)`, vim-surround's opfunc; not a selection).
+ * The cursor goes to its start. `special`: the pair on lines of its own;
+ * `trim`: blanks at the end of a characterwise text go after the pair (`ysw)`,
+ * vim-surround's opfunc; not a selection).
  */
 function surroundTarget(
   ctx: ChangeContext,
@@ -399,7 +404,6 @@ function surroundOperator(
   });
 }
 
-/** `ys{motion}{char}`, `yss{char}`. */
 export const surround = surroundOperator(
   "surround",
   ["ys"],
@@ -407,7 +411,6 @@ export const surround = surroundOperator(
   () => false,
 );
 
-/** `yS{motion}{char}`, `ySS{char}`: the pair on lines of its own. */
 export const surroundLines = surroundOperator(
   "surroundLines",
   ["yS"],
@@ -415,7 +418,6 @@ export const surroundLines = surroundOperator(
   () => true,
 );
 
-/** Visual `S{char}`: a linewise selection's pair on lines of its own. */
 export const surroundSelection = surroundOperator(
   "surroundSelection",
   ["S"],
@@ -423,7 +425,6 @@ export const surroundSelection = surroundOperator(
   (t) => t.type === "line",
 );
 
-/** Visual `gS{char}`: a characterwise selection's pair on lines of its own. */
 export const surroundSelectionLines = surroundOperator(
   "surroundSelectionLines",
   ["gS"],
@@ -433,16 +434,14 @@ export const surroundSelectionLines = surroundOperator(
 
 // ---- finding a pair (ds, cs) ------------------------------------------------------
 
-/** The pair and what it holds. */
 interface Found {
   readonly range: Range;
   /** What stays: the text inside (without the blanks next to an opening bracket's). */
   readonly keeper: string;
-  /** The pair's own text. */
   readonly removed: string;
 }
 
-/** A text object's range at `cursor`, run as after an operator. */
+/** At `cursor`, run as after an operator. */
 function object(
   ctx: ChangeContext,
   entry: TextObjectSpec,
@@ -459,7 +458,7 @@ function charBounds(
   ctx: ChangeContext,
   r: TypedRange | undefined,
 ): Range | undefined {
-  return r && range(startOf(r), endOf(ctx.buffer, r));
+  return r && asOneRange(ctx.buffer, r);
 }
 
 /** The C comment (`/* … *\/`) the cursor is in or on, within 1000 lines. */
@@ -513,7 +512,7 @@ const OBJECTS: Readonly<Record<string, TextObjectSpec>> = {
   p: paragraph,
 };
 
-/** A target as typed: the pair's character, the count it adds (`ds2(`), a blank first. */
+/** The pair's character, the count typed with it (`ds2(`), a blank first. */
 interface Target {
   readonly char: string;
   readonly count: number;
@@ -532,7 +531,7 @@ function targetOf(chars: readonly string[]): Target {
   return { char: s, count, blank, length };
 }
 
-/** The pair `target` names around `cursor` (the `n`-th out), the text object of `w W s p`, or none. */
+/** The `n`-th pair out; for `w W s p` the text object itself. */
 function findPair(
   ctx: ChangeContext,
   cursor: Cursor,
@@ -607,7 +606,7 @@ function findPair(
   keeper ??= buffer.getValueInRange(inner);
   if (keeper === "") return undefined;
   if (target.blank || t === pair?.open)
-    keeper = withoutTrailingBlanks(keeper.slice(indentOf(keeper).length));
+    keeper = withoutTrailingBlanks(withoutIndent(keeper));
   const removed =
     t === "/"
       ? "/**/"
@@ -616,22 +615,21 @@ function findPair(
   return { range: outer, keeper, removed };
 }
 
-/** A pair, and the cursor (by its index) it was found at. */
+/** `cursor`: the index of the one it was found at. */
 interface PairAt {
   readonly found: Found;
   readonly cursor: number;
 }
 
-/** A text object, and the cursor (by its index) on it. */
 interface ObjectAt {
   readonly object: TypedRange;
   readonly cursor: number;
 }
 
 /**
- * The pair at every cursor: each found once (cursors inside one pair), none
- * where it overlaps one found already. `objects`: the cursors on `w W s p`.
- * With neither anywhere the command fails.
+ * Each pair once (cursors inside one pair find it once), none where it overlaps
+ * one found already. `objects`: for the cursors on `w W s p`. With neither
+ * anywhere the command fails.
  */
 function pairsAt(
   ctx: ChangeContext,
@@ -655,7 +653,15 @@ function pairsAt(
   return { pairs, objects };
 }
 
-/** `ds{target}`: the pair goes, what it held stays; the lines it was alone on go too. */
+/** A tag target typed next (`T`) is taken from what the first of `pairs` had. */
+function keepRemoved(
+  ctx: ChangeContext,
+  pairs: readonly { readonly found: { readonly removed: string } }[],
+): void {
+  if (pairs.length > 0) ctx.set(lastRemoved, pairs[0].found.removed);
+}
+
+/** What the pair held stays; the lines it was alone on go too. */
 export const deleteSurround = defineAction({
   id: "deleteSurround",
   title: "囲みを削除",
@@ -711,7 +717,7 @@ export const deleteSurround = defineAction({
         return firstNonBlankOf(after.buffer, line);
       });
     }
-    if (pairs.length > 0) ctx.set(lastRemoved, pairs[0].found.removed);
+    keepRemoved(ctx, pairs);
   },
 });
 
@@ -740,8 +746,14 @@ function changeSurroundAction(
           ctx.fail();
           return;
         }
-        for (const { object: o, cursor } of objects)
+        const done: Range[] = [];
+        for (const { object: o, cursor } of objects) {
+          const at = asOneRange(ctx.buffer, o);
+          // Once, by the first of the cursors in it.
+          if (done.some((one) => rangesOverlap(one, at))) continue;
+          done.push(at);
           surroundTarget(ctx, o, cursor, d, special, false);
+        }
       }
       const indent = indentSettings(ctx);
       for (const { found, cursor } of pairs) {
@@ -771,12 +783,11 @@ function changeSurroundAction(
         );
         ctx.placeCursor(cursor, toStartOf(ref));
       }
-      if (pairs.length > 0) ctx.set(lastRemoved, pairs[0].found.removed);
+      keepRemoved(ctx, pairs);
     },
   });
 }
 
-/** `cs{target}{char}`: the pair for another one. */
 export const changeSurround = changeSurroundAction(
   "changeSurround",
   ["cs"],
@@ -785,7 +796,6 @@ export const changeSurround = changeSurroundAction(
   "Change Surrounding",
 );
 
-/** `cS{target}{char}`: the new pair on lines of its own, the text indented. */
 export const changeSurroundLines = changeSurroundAction(
   "changeSurroundLines",
   ["cS"],

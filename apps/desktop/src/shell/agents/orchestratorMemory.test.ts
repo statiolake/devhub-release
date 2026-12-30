@@ -1,16 +1,6 @@
-/**
- * The left pane's memory keeps nothing of a task the board no longer shows
- * (`releaseOrchestratorMemory`): a done task holds nothing, and the unsent
- * answers and instructions that went with it are returned, to be said.
- */
-
-import {
-  escalationId,
-  taskId,
-  type TaskId,
-} from "../../model/orchestrationIds";
+import { anEscalationId, aTaskId } from "../../model/ids.testKit";
 import { afterEach, describe, expect, it } from "vitest";
-import type { EscalationWire, TaskWire } from "../../ipc/orchestratorBoard";
+import type { TaskWire } from "../../ipc/orchestratorBoard";
 import {
   forgetOrchestratorMemory,
   boardDraftsHere,
@@ -35,20 +25,19 @@ const picture = {
 const answer = (id: number) =>
   ({
     kind: "escalation",
-    escalation: escalationId(id + 1000),
-    task: taskId(id),
+    escalationId: anEscalationId(id + 1000),
+    taskId: aTaskId(id),
   }) as const;
 const instruction = (id: number) =>
-  ({ kind: "instruction", task: taskId(id) }) as const;
+  ({ kind: "instruction", taskId: aTaskId(id) }) as const;
 
-/** What the pane keeps of task `id` and its escalation `id + 1000` as the person uses it. */
-function used(id: TaskId): void {
-  memory.scroll.set(id, { top: 120, entries: 2 });
-  memory.instructed.set(id, new Set());
-  memory.questions.set(escalationId(id + 1000), {
-    id: id + 1000,
-    taskId: id,
-  } as EscalationWire);
+/** Task `id`, and its escalation `id + 1000`. */
+function used(id: number): void {
+  const taskId = aTaskId(id);
+  const question = questionWire({ id: anEscalationId(id + 1000), taskId });
+  memory.scroll.set(taskId, { top: 120, entries: 2 });
+  memory.instructed.set(taskId, new Set());
+  memory.questions.set(question.id, question);
   for (const [of, words] of [
     [answer(id), "答え"],
     [instruction(id), "これも"],
@@ -60,8 +49,8 @@ function used(id: TaskId): void {
 
 const task = (id: number): TaskWire =>
   taskWire({
-    id: taskId(id),
-    escalations: [questionWire({ id: escalationId(id + 1000) })],
+    id: aTaskId(id),
+    escalations: [questionWire({ id: anEscalationId(id + 1000) })],
   });
 
 const sizes = () => ({
@@ -76,8 +65,7 @@ describe("the pane's memory of finished work", () => {
     const finish = (n: number) => {
       forgetOrchestratorMemory();
       for (let id = 1; id <= n; id++) {
-        used(taskId(id));
-        // Two open at a time; the rest finished and off the board.
+        used(id);
         releaseOrchestratorMemory({
           revision: id,
           tasks: [task(id), ...(id > 1 ? [task(id - 1)] : [])],
@@ -97,8 +85,8 @@ describe("the pane's memory of finished work", () => {
   });
 
   it("lets an unsent answer and an unsent instruction go with their task, and answers their pictures", () => {
-    used(taskId(1));
-    used(taskId(2));
+    used(1);
+    used(2);
     const board = {
       revision: 3,
       tasks: [task(2)],
@@ -123,11 +111,11 @@ describe("the pane's memory of finished work", () => {
   });
 
   it("keeps an unsent answer whose question left the board while its task is on it (held, it comes back)", () => {
-    used(taskId(1));
+    used(1);
     expect(
       releaseOrchestratorMemory({
         revision: 2,
-        tasks: [taskWire({ id: taskId(1) })],
+        tasks: [taskWire({ id: aTaskId(1) })],
       }),
     ).toEqual([]);
     expect(draftHere(answer(1))).toEqual({
@@ -138,7 +126,7 @@ describe("the pane's memory of finished work", () => {
   });
 
   it("lets nothing go on a board main has not published (the page's first, no orchestrator)", () => {
-    used(taskId(1));
+    used(1);
     const before = sizes();
     expect(
       releaseOrchestratorMemory({

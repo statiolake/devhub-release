@@ -1,16 +1,14 @@
 /**
  * What a tool call's title (`CallTitle`) says to the person, wherever it is
- * read (the call's row, the Sidebar's, the phone's): a target that is the
- * file or folder the call is given is said from the Agent's folder, as its
- * diff and its permission card say it. A command that begins with a path is a
- * command, and is said whole.
+ * read (the call's row, the Sidebar's, the phone's): a target that is the file
+ * or folder the call is given is said from the Agent's folder. A command that
+ * begins with a path is a command, and is said whole.
  */
 
 import type { ToolEntry, CallTitle } from "./conversation.js";
 import { baseName, parentPath, stripSlashes } from "./pathNames.js";
 import { pathFrom } from "./pathWithin.js";
 
-/** A path inside the Agent's folder, from it; any other, whole. */
 export function shownPath(path: string, cwd: string | undefined): string {
   if (cwd === undefined || cwd === "") return path;
   return pathFrom(path, stripSlashes(cwd));
@@ -33,9 +31,9 @@ export function toolCallWords(
 }
 
 /**
- * The same as one line, for a narrow place that cuts it at its end (the
- * Sidebar's row): the file's name first, then the folder it is in, in the
- * order the Editor's pickers say them.
+ * The same as one line, for a narrow place that cuts it at its end: the file's
+ * name first, then the folder it is in, in the order the Editor's pickers say
+ * them.
  */
 export function toolCallLine(
   entry: Pick<ToolEntry, "title" | "target">,

@@ -1,11 +1,10 @@
 /**
- * The Settings window's page as the baseline test draws it: `SettingsApp` on
- * the settings the unit tests use (`settings.testKit.ts`), opened on the screen
- * the query names (`?section=Terminal`), with a Trust screen that has one
- * decision of each kind to inspect. The test tells it more of the settings'
- * state through `window.tellSettings`.
+ * The Settings window's page as the baseline test draws it, on the screen the
+ * query names (`?section=Terminal`), with a Trust screen that has one decision
+ * of each kind to inspect.
  */
 
+import { ok } from "../../src/model/result.js";
 import { standing } from "../../src/ipc/standing";
 import { createRoot } from "react-dom/client";
 import type { SecretsWire } from "../../src/ipc/secrets";
@@ -39,7 +38,7 @@ declare global {
 const onSnapshot: typeof client.onSnapshot = (listener) => {
   let last: Told | undefined;
   window.tellSettings = (more) => {
-    if (last === undefined || !("value" in last))
+    if (last === undefined || last.kind === "refused")
       throw new Error("nothing was told yet");
     listener({ ...last, value: { ...last.value, ...more } });
   };
@@ -78,7 +77,7 @@ const SECRETS: SecretsWire = {
   ],
 };
 const secrets = {
-  onSecrets: standing({ value: SECRETS }),
+  onSecrets: standing(ok(SECRETS)),
   readAgain: () => Promise.resolve(),
   save: () => Promise.resolve("devhub://local/anthropic-api-key"),
   remove: () => Promise.resolve(),

@@ -1,9 +1,6 @@
 /**
- * The second look at a gate, per condition kind, said right after an
- * agent made one (`docs/orchestrator.md`, "Gates"): the gate is made at
- * once — nothing is held for a confirmation — and these words follow, so
- * the model reconsiders whether it should wait at all and removes the gate
- * if not.
+ * The second look at a gate an Agent just made (`docs/orchestrator.md`,
+ * "Gates").
  */
 
 import type { GateTerm } from "../../../model/gateTerms.js";
@@ -16,7 +13,6 @@ export const GATE_RECONSIDER: Readonly<Record<GateTerm["kind"], string>> = {
 		"本当にこの Issue／PR の変化を待つ必要がありますか？ 相手の作業待ちなら、担当者で表せないか確認してください。",
 };
 
-/** The prompts for a gate's condition kinds, each text once, in order. */
 export function gateReconsiderWords(
 	kinds: readonly GateTerm["kind"][],
 ): string[] {

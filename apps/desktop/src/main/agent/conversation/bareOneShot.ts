@@ -3,9 +3,12 @@
  * and the reading of what it wrote, or why there is no answer.
  */
 
-import { CLI_WORDS } from "../../../model/cliDefaults.js";
-import type { KindTaking } from "../../../model/agentProfile.js";
-import { endedAs, type ProgramRan } from "../../../model/endedWords.js";
+import { CLI_WORDS, type KindTaking } from "../../../model/agentProfile.js";
+import {
+	endedAs,
+	type ProgramRan,
+	succeeded,
+} from "../../../model/endedWords.js";
 import type { JsonObject } from "../../../model/jsonValue.js";
 import { programSaid, quotedStart } from "../../../model/programSaid.js";
 import { Refusal } from "../../../model/refusal.js";
@@ -20,8 +23,8 @@ import { CLAUDE_ONE_SHOT } from "./claude/bare.js";
 import { CODEX_ONE_SHOT } from "./codex/bare.js";
 
 /**
- * The CLIs a bare profile is (`configTables/agentProfiles.ts` refuses `bare` on any other kind),
- * each with a one-shot mode DevHub runs a bare question in.
+ * The CLIs a bare profile is (`configTables/agentProfiles.ts` refuses `bare` on
+ * any other kind).
  */
 export type OneShotKind = KindTaking<"bare">;
 
@@ -30,16 +33,14 @@ const ONE_SHOT: Readonly<Record<OneShotKind, OneShotCli>> = {
 	codex: CODEX_ONE_SHOT,
 };
 
-/** The argv after the program of a bare profile's one-shot run (`OneShotCli.args`). */
 export const oneShotArgs = (
 	kind: OneShotKind,
 	...run: Parameters<OneShotCli["args"]>
 ): readonly string[] => ONE_SHOT[kind].args(...run);
 
 /**
- * The answer of a one-shot run of `kind`, from its output; refuses — with the
- * CLI's own words — when it failed: a non-zero exit, an error result, or no
- * answer among what it wrote (`unanswered`).
+ * The answer of a one-shot run of `kind`, from its output; refused, with the
+ * CLI's own words, when there is none.
  */
 export function oneShotReply(
 	kind: OneShotKind,
@@ -52,7 +53,7 @@ export function oneShotReply(
 		`${kind} ${programSaid(why)} (${ended})${stderr === "" ? "" : `: ${stderr}`}`;
 	const read: OneShotRead = {
 		messages,
-		failed: exit.code !== 0,
+		failed: !succeeded(exit),
 		fail: (why) => {
 			throw new Refusal(
 				said(why),

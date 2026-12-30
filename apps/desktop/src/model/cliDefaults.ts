@@ -1,26 +1,7 @@
 /**
- * The model, effort and permission mode every new session of a CLI is
- * started on, kept by DevHub: `[agents.claude]` and `[agents.codex]` in
- * `settings.toml` (`configTables/agents.ts`). A session is never left to the CLI's
- * own default: DevHub names all three on the command line of every session
- * it starts (`withCliDefaults`), so what a session runs on is known before
- * it runs.
- *
- * # Precedence
- *
- * One rule: what the Agent's command line already names wins, and
- * `[agents.<cli>]` fills in what it leaves out. The command line is the
- * profile's own `args` with a per-Agent model over them (`agentModel.ts`):
- * Claude's `--model` / `--effort` / `--permission-mode` (or
- * `--dangerously-skip-permissions`), Codex's `-c model=…` (or `-m`) /
- * `-c model_reasoning_effort=…` / the approval and sandbox pair of its mode
- * (`CODEX_MODES`: `-c approval_policy=…` and `-c sandbox_mode=…`, or a flag
- * that sets either). A resumed session keeps the model it ran on, so only
- * its effort and mode are filled in: neither CLI keeps a permission mode
- * with a session.
- *
- * The composer's pickers show these defaults and change them
- * (`SettingPickers.tsx`); a change is a change of `settings.toml`.
+ * The model, effort and permission mode every new session of Claude and Codex
+ * is started on, and how a command line names them (`docs/agent-gui.md`,
+ * "Settings in the composer").
  */
 
 import { SETTINGS_FILE_NAME } from "./workspaceSettings.js";
@@ -33,6 +14,7 @@ import {
   RUNS_ON,
 } from "./conversation.js";
 import { parseTomlValue } from "./tomlSource.js";
+import { asString } from "./record.js";
 
 /** The CLIs DevHub starts with a model and an effort of its own. */
 export const CLI_NAMES = ["claude", "codex"] as const;
@@ -47,31 +29,24 @@ export function isCliName(kind: string): kind is CliName {
 export interface CliStart extends Readonly<Record<SettingName, string>> {
   /** A model name the CLI takes: an alias (`opus`) or a full id. */
   readonly model: string;
-  /** An effort level the CLI takes (`CLAUDE_EFFORTS` for Claude). */
   readonly effort: string;
-  /** A permission mode of the CLI's (`CLI_MODES`). */
   readonly mode: string;
 }
 
 /**
- * What `[agents.<cli>]` is when the file does not say. Both CLIs start in
- * their Auto mode: what a session may do on its own is left to the CLI's
- * own judgement (Claude's auto mode classifier, Codex's automatic approval
- * review), and only what that refuses to settle stops on a prompt, which a
- * managed agent raises as an escalation (`docs/orchestrator.md`).
+ * What `[agents.<cli>]` is when the file does not say (`docs/agent-gui.md`,
+ * "Auto by default").
  */
 export const BUILT_IN_CLI_DEFAULTS: Readonly<Record<CliName, CliStart>> = {
   claude: { model: "opus", effort: "medium", mode: "auto" },
   codex: { model: "gpt-6.2-sol", effort: "medium", mode: "auto" },
 };
 
-/** A permission mode a session can be started on, and how a person reads it. */
 export interface CliMode {
   readonly id: string;
   readonly label: string;
 }
 
-/** The modes more than one CLI has: one word for each, whatever its id there. */
 const MODE_WORDS = {
   default: "既定",
   acceptEdits: "編集を承認",
@@ -79,7 +54,6 @@ const MODE_WORDS = {
   auto: "自動",
 } as const;
 
-/** Claude's permission modes: the values its `--permission-mode` takes. */
 export const CLAUDE_MODES = [
   { id: "default", label: MODE_WORDS.default },
   { id: "acceptEdits", label: MODE_WORDS.acceptEdits },
@@ -93,10 +67,8 @@ export const CLAUDE_MODES = [
 export const CLAUDE_SKIP_PERMISSIONS = "--dangerously-skip-permissions";
 
 /**
- * Codex's permission modes: its approval policy and sandbox presets, as
- * its own `approval_policy` and `sandbox_mode` configuration values. Auto's
- * approvals also go to Codex's automatic reviewer, which app-server is
- * asked for on each turn (`CodexAdapter`).
+ * Codex's permission modes: its approval policy and sandbox presets, as its own
+ * `approval_policy` and `sandbox_mode` configuration values.
  */
 export const CODEX_MODES: readonly (CliMode & {
   readonly approvalPolicy: "on-request" | "never";
@@ -131,8 +103,7 @@ export const ANTIGRAVITY_AGENT_NAME = "Antigravity ACP Server";
 
 /**
  * Antigravity's permission modes: the ids of the ACP session modes its
- * `agy acp` advertises. It offers `auto` only where it can sandbox commands
- * and the account has it.
+ * `agy acp` advertises (`docs/agent-gui.md`, "The mode its sessions start in").
  */
 export const ANTIGRAVITY_MODES: readonly CliMode[] = [
   { id: "default", label: MODE_WORDS.default },
@@ -149,10 +120,8 @@ export const ANTIGRAVITY_MODES: readonly CliMode[] = [
  */
 export type AntigravityStart = Pick<CliStart, "mode">;
 
-/** What `[agents.antigravity]` is when the file does not say: Auto, as the others. */
 export const BUILT_IN_ANTIGRAVITY_START: AntigravityStart = { mode: "auto" };
 
-/** The mode each ACP agent's sessions start in, by its `agentInfo.name`. */
 export type AcpStartModes = Readonly<Record<string, CliMode>>;
 
 export function acpStartModes(start: AntigravityStart): AcpStartModes {
@@ -171,12 +140,10 @@ export const CLI_MODES: Readonly<Record<CliName, readonly CliMode[]>> = {
 };
 
 /**
- * The strictest mode a session of each can start on: the one where what
- * the Agent would change waits for the person, nothing being left to the
- * CLI's own judgement of it (Claude's plain mode; Codex's read-only
- * sandbox, whose requests go to the person). What the `mode` key is read
- * as while it cannot be read (`PERMISSIONS`, `model/configPermissions.ts`): never the
- * built-in start, which is Auto.
+ * The strictest mode a session of each can start on: the one where what the
+ * Agent would change waits for the person, nothing being left to the CLI's own
+ * judgement of it (Claude's plain mode; Codex's read-only sandbox, whose
+ * requests go to the person).
  */
 export const STRICTEST_CLI_MODE: Readonly<Record<CliName, string>> = {
   claude: "default",
@@ -186,7 +153,6 @@ export const STRICTEST_CLI_MODE: Readonly<Record<CliName, string>> = {
 /** The same for Antigravity: its plain mode, which asks. */
 export const STRICTEST_ANTIGRAVITY_MODE = "default";
 
-/** The efforts Claude's `--effort` takes. */
 export const CLAUDE_EFFORTS = [
   "low",
   "medium",
@@ -195,11 +161,27 @@ export const CLAUDE_EFFORTS = [
   "max",
 ] as const;
 
-/** How a CLI is called in a sentence. */
-export const CLI_WORDS: Readonly<Record<CliName, string>> = {
-  claude: "Claude Code",
-  codex: "Codex",
-};
+export interface FlagGiven {
+  /** None when the flag is the last argument. */
+  readonly value: string | undefined;
+  /** The argument after the flag; the flag's own when `joined`. */
+  readonly at: number;
+  /** Written `--flag=value`. */
+  readonly joined: boolean;
+}
+
+/** `flag` as `args[at]` gives it, `--flag value` or `--flag=value`; undefined: it is another argument. */
+export function flagAt(
+  args: readonly string[],
+  at: number,
+  flag: string,
+): FlagGiven | undefined {
+  const arg = args[at];
+  if (arg === flag) return { value: args[at + 1], at: at + 1, joined: false };
+  return arg?.startsWith(`${flag}=`) === true
+    ? { value: arg.slice(flag.length + 1), at, joined: true }
+    : undefined;
+}
 
 /**
  * `args` without any `--flag value` or `--flag=value` of `flag`, and the
@@ -219,18 +201,18 @@ export function withoutFlag(
   let value: string | undefined;
   let stood: number | undefined;
   for (let at = 0; at < args.length; at += 1) {
-    const arg = args[at] ?? "";
-    if (arg === flag || arg.startsWith(`${flag}=`)) stood = kept.length;
-    if (arg === flag) {
-      at += 1;
-      value = args[at] ?? value;
-    } else if (arg.startsWith(`${flag}=`)) value = arg.slice(flag.length + 1);
-    else kept.push(arg);
+    const given = flagAt(args, at, flag);
+    if (given === undefined) {
+      kept.push(args[at]!);
+      continue;
+    }
+    stood = kept.length;
+    value = given.value ?? value;
+    at = given.at;
   }
   return { args: kept, value, at: stood ?? kept.length };
 }
 
-/** Claude's flag for each setting a session starts on. */
 export const CLAUDE_FLAGS = {
   model: "--model",
   effort: "--effort",
@@ -250,7 +232,6 @@ export const CLAUDE_ADVISOR = "--advisor";
 /** Codex's flags for its model, the first given read first. */
 const CODEX_MODEL_FLAGS = ["--model", "-m"] as const;
 
-/** Codex's flag for one `key=value` of its config, short and long. */
 const CODEX_OVERRIDE = "-c";
 const CODEX_OVERRIDE_LONG = "--config";
 
@@ -278,13 +259,15 @@ export function flagWithoutValue(
   return VALUE_FLAGS[cli].find((flag) => flag === args.at(-1));
 }
 
-/** The value `args` gives `flag` (`withoutFlag`). */
 export const argumentValue = (
   args: readonly string[],
   flag: string,
 ): string | undefined => withoutFlag(args, flag).value;
 
-/** Each `-c key=value` (or `--config key=value`, `--config=key=value`) override of `key` in `args`: the arguments it is, and its value as written. */
+/**
+ * Each override of `key` in `args`: the arguments it is, and its value as
+ * written.
+ */
 function overridesOf(
   args: readonly string[],
   key: string,
@@ -318,7 +301,6 @@ export function overrideValue(
   return value === "" ? undefined : value;
 }
 
-/** `args` without the overrides of `key`. */
 export function withoutOverride(
   args: readonly string[],
   key: string,
@@ -327,19 +309,16 @@ export function withoutOverride(
   return args.filter((_, index) => !out.has(index));
 }
 
-/** `raw` as the TOML string it is, or undefined when it is not one. */
 function tomlString(raw: string): string | undefined {
   let value: unknown;
   try {
     value = parseTomlValue(`v = ${raw}`)["v"];
   } catch {
-    // Not a TOML value: Codex takes the text itself, as the caller does.
     return undefined;
   }
-  return typeof value === "string" ? value : undefined;
+  return asString(value);
 }
 
-/** Codex's configuration keys DevHub reads and sets by `-c`. */
 export const CODEX_KEYS = {
   model: "model",
   effort: "model_reasoning_effort",
@@ -386,7 +365,6 @@ function codexMode(args: readonly string[]): string | undefined {
   );
 }
 
-/** What `args` start Claude on of its permission mode, if they say. */
 function claudeMode(args: readonly string[]): string | undefined {
   return (
     argumentValue(args, CLAUDE_FLAGS.mode) ??
@@ -394,12 +372,7 @@ function claudeMode(args: readonly string[]): string | undefined {
   );
 }
 
-/**
- * What `args` name of `which` for `cli`, or undefined when they leave it
- * out. Codex's model may also be its `-m` / `--model` flag, which its TUI
- * reads and its app-server does not: `withCliDefaults` hands it on as
- * `-c model=…` so both start on it.
- */
+/** What `args` name of `which` for `cli`, or undefined when they leave it out. */
 export function namedOnCommandLine(
   cli: CliName,
   args: readonly string[],
@@ -421,7 +394,6 @@ export function namedOnCommandLine(
   return hasWords(value) ? value.trim() : undefined;
 }
 
-/** The `-c` overrides that start Codex on the mode `id` (`CODEX_MODES`). */
 function codexModeOverrides(id: string): readonly string[] {
   const mode = CODEX_MODES.find((one) => one.id === id);
   if (mode === undefined)
@@ -435,13 +407,9 @@ function codexModeOverrides(id: string): readonly string[] {
 }
 
 /**
- * `args` with what they leave out of `start` added (see the module's doc):
- * `--model` / `--effort` / `--permission-mode` after Claude's arguments;
- * for Codex, a `-c` override of each setting no `-c` already names — the
- * `-m` model when it has one, else `start`'s — and of the mode's approval
- * policy and sandbox when the arguments say nothing of either, before its
- * arguments (global options, read before its subcommand). `start` without
- * a model fills in the effort and the mode only — a resumed session's.
+ * `args` with what they leave out of `start` added. Codex's go before its
+ * arguments: they are global options, read before its subcommand. A `start`
+ * without a model is a resumed session's.
  */
 export function withCliDefaults(
   cli: CliName,
@@ -489,7 +457,6 @@ export interface CliDefault {
   readonly source: "settings" | "profile";
 }
 
-/** The defaults of an Agent's profile, as main hands them to the page. */
 export interface CliDefaults {
   readonly cli: CliName;
   readonly model: CliDefault;
@@ -497,7 +464,6 @@ export interface CliDefaults {
   readonly mode: CliDefault;
 }
 
-/** The defaults new sessions of a profile with `args` start on. */
 export function cliDefaultsOf(
   cli: CliName,
   args: readonly string[],
@@ -512,7 +478,6 @@ export function cliDefaultsOf(
   return { cli, model: of("model"), effort: of("effort"), mode: of("mode") };
 }
 
-/** Where a change of a default is saved, as a person reads it. */
 export function savedIn(cli: CliName): string {
   return `DevHub の ${SETTINGS_FILE_NAME} の [agents.${cli}]`;
 }

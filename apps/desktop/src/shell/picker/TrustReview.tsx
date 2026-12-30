@@ -1,43 +1,15 @@
 /**
- * Everything waiting for the person's trust, in one dialog
- * (`components/shell/Dialog`): what is asked is the dialog's content, and the
- * frame, the buttons and their keys are the dialog's own.
- *
- * Main gathers what every starting Agent needs, the Editor before it reads a
- * folder's settings, and a dev container before it is built
- * (`main/shell/trustSheet.ts`): the repositories and folders, and each MCP
- * server the Agents' CLIs would connect. Each says what it is and at exactly
- * which path, then what it runs or uses of the machine (`Reach`), then the
- * rest of its facts: on which machine, and who is waiting for it. Nothing is
- * left out or cut. A repository or folder has a popup to trust everything
- * under one of the folders above it instead.
- *
- * **One thing is trusted by the button that names it**, and Cancel is what
- * Return takes. **Several are checkboxes**: a row that another's "everything
- * under" covers says so, by which row, and is checked by it, and "Trust
- * selected" is disabled until something is checked. What arrives while the
- * sheet stands joins it, and what was checked stays checked. A sheet that has
- * had several keeps its boxes, so the button never comes to mean something the
- * person did not choose.
- *
- * **Nothing starts checked, and the keyboard starts on nothing.** It starts
- * on the content, where Space and Return do nothing: the sheet comes up by
- * itself (`window/byItself.ts`), and what somebody types without reading it
- * trusts nothing and refuses nothing. When a second thing joins, neither is
- * checked, and an answer names what was drawn as it was given.
- *
- * Keys: Up and Down go to a row and move between them (one tab stop, a
- * roving tabindex), Space toggles the row, Return answers "Trust selected",
- * Escape (or a click outside the sheet) cancels, and Tab reaches the active
- * row, its scope popup and then the two buttons. Everything the pointer does,
- * the keyboard does.
+ * The trust sheet. What it shows of each thing, what each answer means, that
+ * nothing starts checked and the keyboard starts on nothing, and the keys, are
+ * in `docs/agent-gui.md` ("One question, for everything that waits"), with why.
  */
 
+import { RUN_BY_THE_FOLDER } from "../../model/settingsProblems";
 import { toggled } from "../../model/toggled";
 import { stepTo } from "../accessibility/roleKeys";
 import { useCallback, useRef, useState, type KeyboardEvent } from "react";
 import { isAlone } from "../../model/keyPress";
-import type { UsedOfMachine } from "../../model/facts";
+import type { UsedOfMachine, QuestionFact } from "../../model/facts";
 import { Dialog } from "../components/shell/Dialog";
 import { type Fact, Facts, Reach } from "../components/shell/Facts";
 import {
@@ -61,6 +33,7 @@ import {
   MACHINE_LABEL,
   FOUND_IN,
   belowWords,
+  TRUST_BELOW,
 } from "./trustWords";
 import { useInitialFocus } from "./initialFocus";
 import { isWithin } from "../../model/pathWithin";
@@ -69,10 +42,6 @@ import type { MachineId } from "../../model/machineId";
 
 export interface TrustReviewProps {
   readonly review: TrustReviewWire;
-  /**
-   * The keys of the rows on the sheet as it was answered, and those checked
-   * with the scope of each: "Trust selected", or none for Cancel.
-   */
   readonly onAnswer: (
     shown: readonly string[],
     checked: readonly CheckedTrust[],
@@ -88,6 +57,12 @@ interface Said {
   readonly reaches: readonly UsedOfMachine[];
   readonly facts: readonly Fact[];
 }
+
+/** A fact with one value. */
+const ofOne = ([label, value]: readonly [string, string]): QuestionFact => ({
+  label,
+  values: [value],
+});
 
 function saidOf(
   { item, requesters }: TrustEntry,
@@ -110,10 +85,7 @@ function saidOf(
           purpose === undefined ? [] : [{ label: "目的", values: [purpose] }],
         ),
         ...asked,
-        ...unitFacts(unit).map(([label, value]) => ({
-          label,
-          values: [value],
-        })),
+        ...unitFacts(unit).map(ofOne),
         ...(unit.kind === "repository"
           ? item.folder === unit.worktree
             ? []
@@ -137,10 +109,7 @@ function saidOf(
             : `${machine}で、あなたの権限で実行するもの`,
         facts: [
           ...(item.was === undefined
-            ? identityFacts(server.identity).map(([label, value]) => ({
-                label,
-                values: [value],
-              }))
+            ? identityFacts(server.identity).map(ofOne)
             : changedFacts(item.was, server.identity)),
         ],
       },
@@ -164,7 +133,7 @@ function saidOf(
 const GOES_ON: Readonly<Record<TrustWaits, string>> = {
   build: "Dev Container をビルドするかの確認に進み",
   agent: "待っているエージェントが起動し",
-  editor: "言語サーバーと拡張機能がフォルダの設定で動き",
+  editor: `${RUN_BY_THE_FOLDER}動き`,
   git: "DevHub の Git がリポジトリの指定するプログラムを使い",
 };
 
@@ -172,7 +141,7 @@ const GOES_ON: Readonly<Record<TrustWaits, string>> = {
 function whatWaits(entries: readonly TrustEntry[]): string {
   const waits = (Object.keys(GOES_ON) as TrustWaits[]).filter((one) =>
     entries.some(({ requesters }) =>
-      requesters.some((each) => each.waits === one),
+      requesters.some((each) => each.kind === one),
     ),
   );
   const goesOn = waits.map((one) => GOES_ON[one]).join("、");
@@ -184,7 +153,7 @@ function whatWaits(entries: readonly TrustEntry[]): string {
 
 /** The button for `item` alone, trusted as itself or as everything under a folder above. */
 function trustsOne(item: TrustItem, parent: string | undefined): string {
-  if (parent !== undefined) return "選んだフォルダ以下をすべて信頼";
+  if (parent !== undefined) return `選んだ${TRUST_BELOW}`;
   return item.kind === "unit"
     ? trustsUnit(item.unit)
     : "この MCP サーバーを信頼";
@@ -239,7 +208,7 @@ export function TrustReview({ review, onAnswer }: TrustReviewProps) {
   const entries = review.entries;
   const covered = coveredBy(entries, checked, scopes);
   const isOn = (key: string) => checked.has(key) || covered.has(key);
-  /** The one thing there is, until there has been a second. */
+  /** There has been a second: from then on the sheet keeps its boxes. */
   const [several, setSeveral] = useState(entries.length > 1);
   if (entries.length > 1 && !several) setSeveral(true);
   const one = several ? undefined : entries[0]?.item;
@@ -437,7 +406,6 @@ export function TrustReview({ review, onAnswer }: TrustReviewProps) {
   );
 }
 
-/** What of it is trusted: itself, or everything under a folder above it. */
 function Scope({
   path,
   itself,

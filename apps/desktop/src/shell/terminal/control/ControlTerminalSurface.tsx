@@ -62,7 +62,6 @@ export function ControlTerminalSurface({
   const palette = activePalette(appearance, dark);
   const colors = useMemo(() => colorsOf(palette), [palette]);
   const [connection, setConnection] = useState<ViewConnection>("connecting");
-  // Its mode, first on the left of the status bar.
   const [mode, setMode] = useState<TerminalMode>("program");
   const modeName = TERMINAL_MODE_NAMES[mode];
   useStatusItems("terminal-mode", [
@@ -78,19 +77,10 @@ export function ControlTerminalSurface({
           : `${modeName}: キーは履歴の中を動きます（/ で検索、Esc か q で戻る）`,
     },
   ]);
-  // Not at the end of its history: said over its cells, with the way back.
   const [readingBack, setReadingBack] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  /**
-   * The attach was refused because the pty host was given up on
-   * (`pty_unavailable`): the failure offers "Restart Terminals".
-   */
   const [stopped, setStopped] = useState(false);
-  /** Why the picture could not be drawn, while it cannot (`paint`). */
   const [drawFailure, setDrawFailure] = useState<string | undefined>();
-  // What the terminal answers of a moment (a link it will not open), as its
-  // page's notice (`usePageNotices`) until `READ_MS` has passed or it is
-  // put away.
   const [notice, setNotice] = useState<Wording | undefined>();
   usePageNotices(
     `terminal:${surfaceKey}`,
@@ -124,8 +114,6 @@ export function ControlTerminalSurface({
   const findAct = useRef(find.act);
   findAct.current = find.act;
 
-  // Its cursor is filled while its pane has the keys, a hollow block
-  // without them: the one answer every page's cursor reads (`paneKeys.ts`).
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
@@ -179,7 +167,6 @@ export function ControlTerminalSurface({
     controllerRef.current?.colors(colors);
   }, [colors]);
 
-  // The same object until one of its values moves.
   const cellFont = useSameShape(cellFontOf(appearance));
   useEffect(() => {
     controllerRef.current?.font(cellFont);
@@ -197,9 +184,6 @@ export function ControlTerminalSurface({
           ...(palette
             ? {
                 "--terminal-foreground": palette.foreground,
-                // A bell is said in the theme's red (ANSI 1).
-                "--terminal-ansi-red": palette.palette[1],
-                "--terminal-selection": palette.selectionBackground,
                 color: palette.foreground,
               }
             : {}),

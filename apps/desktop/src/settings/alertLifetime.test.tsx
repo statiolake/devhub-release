@@ -1,23 +1,12 @@
 // @vitest-environment jsdom
 
 /**
- * The Settings window's two rules about what an arriving snapshot may do.
- *
- * It used to have neither. `adopt` ended with `setDraft(...)` and
- * `setError(undefined)`, so a push caused by something else entirely — another
- * window saving, a file watcher firing — both erased the refusal the person was
- * reading and threw away the half-typed value that caused it. That is the named
- * anti-pattern: an unrelated event retiring an error is an error nobody sees.
- *
- * So there are two rules now, and they are the ones every other DevHub window
- * follows:
- *
- * - A refusal is retired by the person dismissing it, by the person starting
- *   another action, or by a *different* refusal. Never by an arrival.
- * - A snapshot becomes what is shown, unless the person is part-way through an
- *   edit. Edited fields are theirs until the edit is saved or reset.
+ * What an arriving snapshot may do to the Settings window: never retire a
+ * refusal (`shell/alertLifetime.ts`), nor touch what the person is part-way
+ * through.
  */
 
+import { ok } from "../model/result.js";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -28,8 +17,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { SettingsRead } from "../ipc/settings";
-import type { SettingsApi } from "../ipc/settings";
+import type { SettingsRead, SettingsApi } from "../ipc/settings";
 import { SettingsApp } from "./SettingsApp";
 import { reportUnhandled } from "../shell/failure";
 import { testClient, testConfig, testSnapshot } from "./settings.testKit";
@@ -46,7 +34,7 @@ const REFUSAL: ConfigDiagnostic = {
 
 /**
  * Settings with a transport that can be pushed to, and that refuses saves on
- * demand — the two things this file is about.
+ * demand.
  */
 function harness({ refuse = false }: { refuse?: boolean } = {}) {
   const base = testClient(testConfig());
@@ -72,11 +60,10 @@ function harness({ refuse = false }: { refuse?: boolean } = {}) {
   render(<SettingsApp client={client} />);
   return {
     saves: base.saves,
-    /** What the next save is refused with. */
     refuseWith: (next: ConfigDiagnostic) => {
       refusal = next;
     },
-    /** Change a value and let its save land: the only way this window produces a refusal. */
+    /** A refused save is the only way this window produces a refusal. */
     refuseASave: async ({
       expectAlert = true,
     }: { expectAlert?: boolean } = {}) => {
@@ -94,26 +81,26 @@ function harness({ refuse = false }: { refuse?: boolean } = {}) {
         { timeout: 2_000 },
       );
     },
-    /** DevHub says what it has, unasked. */
     push: async (socketName = "devhub-elsewhere") => {
       await act(async () => {
         push?.({
-          revision: (told += 1),
-          value: testSnapshot(
-            testConfig({
-              runtimes: {
-                ...testConfig().runtimes,
-                tmux_socket_name: socketName,
-              },
-            }),
+          ...ok(
+            testSnapshot(
+              testConfig({
+                runtimes: {
+                  ...testConfig().runtimes,
+                  tmux_socket_name: socketName,
+                },
+              }),
+            ),
           ),
+          revision: (told += 1),
         });
       });
     },
   };
 }
 
-/** The socket field on the Terminal screen — a plain value, typed in place. */
 async function socketField(): Promise<HTMLElement> {
   fireEvent.click(await screen.findByRole("tab", { name: "ターミナル" }));
   return screen.findByRole("textbox", { name: /ソケット/u });
@@ -125,8 +112,7 @@ describe("what an arriving snapshot may do to the Settings window", () => {
     await refuseASave();
     expect(screen.getByRole("alert")).toHaveTextContent(/ソケット/u);
 
-    // Something else changed the file. The refusal is still the answer to what
-    // this person did, and it stays.
+    // Something else changed the file.
     await push();
     expect(screen.getByRole("alert")).toHaveTextContent(/ソケット/u);
   });
@@ -167,9 +153,8 @@ describe("how long a refusal stays on the Settings window", () => {
     const { refuseASave } = harness({ refuse: true });
     await refuseASave();
 
-    // The next change's answer retires what is on screen, which is why a
-    // refusal never outlives the thing it was about. This one is still true,
-    // so it is raised again by its own save.
+    // The next change's answer retires what is on screen; this one is still
+    // true, so its own save raises it again.
     await refuseASave();
     expect(screen.getByRole("alert")).toHaveTextContent(/ソケット/u);
   });
@@ -181,7 +166,6 @@ describe("how long a refusal stays on the Settings window", () => {
 
     refuseWith({ code: "conflict" });
     await refuseASave();
-    // The first goes as the second change is answered.
     await waitFor(() => {
       expect(screen.getByRole("alert")).not.toHaveTextContent(/ソケット/u);
     });
@@ -189,14 +173,8 @@ describe("how long a refusal stays on the Settings window", () => {
 });
 
 /**
- * Settings is its own window, and so is what it has to say.
- *
- * A request it made and was refused, that nothing in it answered in place,
- * reaches its root handler, and the window draws it there and then: a report
- * about the thing the person is looking at, drawn on the shell window's
- * notices, is a report nobody reads, and the shell window may not even be on
- * screen. It is not sent to main to be sent back: there is no bridge to main
- * in this test, and the window draws it all the same.
+ * Settings says for itself what it asked and was refused: there is no bridge to
+ * main in this test, and the window draws it all the same.
  */
 describe("a failure that began in the Settings window", () => {
   it("is drawn in the Settings window, beside the refusals and not in them", async () => {

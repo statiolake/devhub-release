@@ -1,5 +1,3 @@
-/** Which session of its CLI each open Agent is in. */
-
 import { turnReadable } from "../../model/turns.js";
 import { lastSession } from "../../model/taskAgents.js";
 import { openWorkRecords } from "../../model/workAgents.js";
@@ -12,18 +10,19 @@ import type { AppModel } from "../../model/appModel.js";
 import { failureText } from "../../model/failure.js";
 
 /**
- * How long what an Agent's conversation knows is waited for: which session its
- * CLI is in and, for a close, what goes on with it. Short: a close asks only
- * so it can be undone (`model/recentlyClosed.ts`), and goes on without.
+ * Short: a close asks only so it can be undone (`model/recentlyClosed.ts`), and
+ * goes on without.
  */
 const SESSION_NOW_TIMEOUT_MS = 3_000;
 
 /** What an Agent that closes leaves, to go on with when it is opened again. */
 export interface Leaving {
 	readonly session: SessionId | undefined;
-	/** `ConversationFacts.carries`. */
 	readonly carries: readonly string[];
-	/** Its conversation was not read back in time: a loop or a goal it may have is not in `carries`. */
+	/**
+	 * Its conversation was not read back in time: a loop or a goal it may have is
+	 * not in `carries`.
+	 */
 	readonly unread?: true;
 }
 
@@ -40,10 +39,8 @@ export class OpenSessions {
 	}
 
 	/**
-	 * The session an Agent's CLI is in, as its conversation knows it. Best
-	 * effort and bounded — a close is never held up for long by a question
-	 * asked only so it can be undone — and nothing when it cannot be told,
-	 * which whoever goes on with it then says.
+	 * The session an Agent's CLI is in, as its conversation knows it; undefined
+	 * when it cannot be told in time, which whoever goes on with it then says.
 	 */
 	async now(agentId: AgentId): Promise<SessionId | undefined> {
 		const wiring = this.#ports.services.agents;
@@ -69,7 +66,7 @@ export class OpenSessions {
 
 	/**
 	 * What the Agent leaves as it closes, once its conversation has been read
-	 * back. One not read in time leaves the session on record alone, and says so.
+	 * back. One not read in time leaves the session on record alone.
 	 */
 	async leaving(agentId: AgentId): Promise<Leaving> {
 		const agent = this.#ports.model().agent(agentId);
@@ -95,9 +92,8 @@ export class OpenSessions {
 	}
 
 	/**
-	 * The open Agent that is on `session`, or is starting on it: a session is
-	 * one Agent's, so whoever asks to go on with it is taken to that one
-	 * (`AskedAgents.held`).
+	 * The open Agent that is on `session`, or is starting on it: a session is one
+	 * Agent's, so whoever asks to go on with it is taken to that one.
 	 */
 	holder(session: SessionId): Agent | undefined {
 		return this.#ports
@@ -108,9 +104,8 @@ export class OpenSessions {
 	}
 
 	/**
-	 * The CLI session DevHub has on record for open Agent `agentId`: the one
-	 * it runs (`Agent.session`), else the last its task's record
-	 * names (what `agent resume` goes on with). Undefined: none recorded.
+	 * The one it runs, else the last its task's record names; undefined: none
+	 * recorded.
 	 */
 	recorded(agentId: AgentId): SessionId | undefined {
 		const kept = openWorkRecords(this.#ports.services.tasks.tasks()).findLast(

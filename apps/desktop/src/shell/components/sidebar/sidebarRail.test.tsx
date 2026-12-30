@@ -1,14 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * The Sidebar collapsed to its icon rail.
- *
- * The property worth pinning is that collapsing is *drawn* and never rendered
- * differently: the same rows in the same order, same buttons, same labels, same
- * roving tab stop. So the tree the arrows walk and the sentence a screen reader
- * reads are one set of markup in both states, and what CSS takes away is only
- * what needs width to be read. These tests say the markup is the same, that
- * what a rail cannot honour is gone, and that the state survives a restart.
+ * The Sidebar collapsed to its icon rail: the markup is the same, what a rail
+ * cannot honour is gone, and the state survives a restart.
  */
 
 import { tooltipLinesOf } from "../../tooltip/lines.testKit";
@@ -37,7 +31,13 @@ import {
   tooltipRequest,
 } from "../../tooltip/tooltipState";
 import { readSheet } from "../../../../test/sheet";
-import { sidebarBridge, sidebarValue, SidebarOf } from "./mount.testKit.js";
+import { dragOver, liftAt, pressAt } from "../../pointer.testKit.js";
+import {
+  controlsIn,
+  sidebarBridge,
+  sidebarValue,
+  SidebarOf,
+} from "./mount.testKit.js";
 
 window.devhub = sidebarBridge();
 
@@ -71,7 +71,7 @@ function snapshot(
   });
 }
 
-/** A repository row with every line the expanded Sidebar can draw. */
+/** With every line the expanded Sidebar can draw. */
 const REPOSITORY = {
   workspaceId: "w-1",
   branch: "feature/128-tidy",
@@ -134,18 +134,11 @@ describe("the collapsed rail", () => {
     const tree = screen.getByRole("tree", { name: "開いているワークスペース" });
     // The workspaces' rows and the Orchestrator's, above them.
     expect(tree.querySelectorAll("[data-tree-item-id]")).toHaveLength(4);
-    // The roving tab stop is still on the selected row.
     expect(
       screen.getByRole("button", { name: /widget ワークスペース/ }),
     ).toHaveAttribute("tabindex", "0");
   });
 
-  /**
-   * "This one asked for you and you have not been" is the fact a rail is least
-   * able to afford to lose, and there is no separate dot to keep any more: the
-   * status mark draws it — see `unreadShows` — so the rail keeps it by keeping
-   * the one mark it was always going to keep.
-   */
   it("keeps the unread mark, which is the status mark itself", () => {
     mount(true);
     expect(document.querySelector(".agent-row .mac-status")).toHaveAttribute(
@@ -187,22 +180,20 @@ describe("the Sidebar's edge", () => {
       name: "サイドバーのサイズを変更",
     });
     const width = () => edge.getAttribute("aria-valuenow");
-    const move = (clientX: number) =>
-      fireEvent.pointerMove(edge, { clientX, buttons: 1, pointerId: 1 });
-    fireEvent.pointerDown(edge, { button: 0, clientX: 252, pointerId: 1 });
-    move(300);
+    pressAt(edge, 252, 0);
+    dragOver(edge, 300, 0);
     expect(width()).toBe("296");
     // The page beside it takes the keys back with the button held.
     fireEvent.blur(window);
-    move(272);
+    dragOver(edge, 272, 0);
     expect(width()).toBe("268");
-    move(900);
+    dragOver(edge, 900, 0);
     expect(width()).toBe("400");
-    move(312);
+    dragOver(edge, 312, 0);
     expect(dispatch).not.toHaveBeenCalled();
-    fireEvent.pointerUp(edge, { clientX: 312, pointerId: 1 });
+    liftAt(edge, 312, 0);
     expect(dispatch.mock.calls).toEqual([
-      [{ type: "resize_sidebar", width: 308 }],
+      [{ kind: "resize_sidebar", width: 308 }],
     ]);
     expect(width()).toBe("308");
     // Main answered: the width is its own again (here it never moved).
@@ -223,22 +214,7 @@ describe("what the model remembers about the rail", () => {
   });
 });
 
-/**
- * The pointer, in a rail, is in the position a screen reader is always in: the
- * words are off and the glyph is all there is. So it is told the same thing —
- * one composition, handed to `aria-label` when the row is drawn and to `title`
- * when it is not — and the entry it points at selects the row, because in the
- * rail the entry is the whole of what there is to click.
- */
 describe("what a rail entry does under the pointer", () => {
-  /**
-   * The row's own select control, named by the tree item it is.
-   *
-   * By the attribute and not by its accessible name: the folder glyph is the
-   * link to the repository's page and says the same sentence with "open on
-   * GitHub" after it, so a name match would find two buttons in the expanded
-   * row and one in the rail, which is the difference this file is about.
-   */
   function selectButton(item: string): HTMLButtonElement {
     const button = document.querySelector<HTMLButtonElement>(
       `[data-tree-item-id="${item}"]`,
@@ -247,13 +223,7 @@ describe("what a rail entry does under the pointer", () => {
     return button;
   }
 
-  /**
-   * The element a tooltip would be raised from for something inside a row.
-   *
-   * The same walk `RowTooltip` does — `closest()` up from whatever the pointer
-   * came to rest on — so this asks the question the pointer asks rather than
-   * naming the element the answer happens to be.
-   */
+  /** The same walk `RowTooltip` does, from whatever the pointer came to rest on. */
   function rowTooltip(inside: Element): HTMLElement {
     const element = inside.closest<HTMLElement>("[data-tooltip-lines]");
     if (!element) throw new Error("nothing here raises a tooltip");
@@ -262,34 +232,32 @@ describe("what a rail entry does under the pointer", () => {
 
   it("selects the row, and does not open the repository", () => {
     const rail = mount(true, REPOSITORY);
-    expect(screen.queryByRole("button", { name: /on GitHub$/u })).toBeNull();
     selectButton("workspace:w-1").click();
     expect(rail.openLink).not.toHaveBeenCalled();
     expect(rail.dispatch).toHaveBeenCalledWith({
-      type: "select_context",
+      kind: "select_context",
       context: { kind: "workspace", workspaceId: "w-1" },
     });
   });
 
   it("leaves the expanded row's folder glyph no link: it is part of the row", () => {
-    // The glyph used to open the repository's page, and people pressed it
-    // meaning to select the row. It is an inert mark now, under the select
-    // button's hit area, so a click on it is a click on the row. The way to
-    // GitHub is the row's trailing marks.
     mount(false, REPOSITORY);
     const glyph = document.querySelector(".workspace-row .row-glyph");
     expect(glyph?.tagName).toBe("SPAN");
     expect(glyph).toHaveAttribute("aria-hidden", "true");
-    expect(screen.queryByRole("button", { name: /on GitHub$/u })).toBeNull();
-    expect(document.querySelector(".row-glyph-button")).toBeNull();
   });
 
   it("puts no link of any kind in the rail", () => {
-    // Not hidden — absent. A link that is merely invisible is still a link the
-    // pointer can find.
+    // Not hidden: absent.
     mount(true, REPOSITORY);
-    expect(document.querySelector(".row-glyph-button")).toBeNull();
     expect(document.querySelector(".row-marks")).toBeNull();
+    expect(
+      controlsIn(document.querySelector(".workspace-row:not(.is-scratch)")),
+    ).toEqual([
+      "widget ワークスペース",
+      "widget にエージェントを作成",
+      "widget を閉じる",
+    ]);
   });
 
   it("says in the tooltip exactly what the expanded row says", () => {
@@ -311,21 +279,10 @@ describe("what a rail entry does under the pointer", () => {
     ).toHaveAttribute("data-tooltip-lines", expandedAgent);
   });
 
-  /**
-   * The facts, and no label words: the mark in front of each line is what the
-   * word "branch" used to be. The words survive in `aria-label`, which is the
-   * one reader that has no mark to look at.
-   *
-   * Three of the facts name pages on GitHub, and none carries a link: the
-   * box says them, and the row's Issue and pull request marks are the way
-   * there.
-   */
   it("carries the branch and the work as facts, each behind its own mark", () => {
     mount(true, REPOSITORY);
     const button = selectButton("workspace:w-1");
     const row = rowTooltip(button);
-    // The repository, the Issue and the pull request are the box's links:
-    // the folder glyph is inert and the marks have no hover of their own.
     expect(tooltipLinesOf(row)).toEqual([
       { text: "widget", style: "name" },
       {
@@ -349,9 +306,6 @@ describe("what a rail entry does under the pointer", () => {
         href: "https://github.com/example/widget/pull/131",
       },
     ]);
-    // The spoken sentence stays on the control that is spoken: the facts are
-    // the row's and the name is the button's, which is the one reader that has
-    // no mark to look at.
     expect(button.getAttribute("aria-label")).toBe(
       [
         "widget ワークスペース",
@@ -365,18 +319,9 @@ describe("what a rail entry does under the pointer", () => {
   });
 
   /**
-   * The rail's Agent entry, which had no tooltip at all.
-   *
-   * The lines were on the select button, and in the rail an Agent's button
-   * holds nothing: its mark is the sibling in the icon column and its words
-   * are off, so it is a zero-by-zero box. `RowTooltip` clips a row's box to
-   * the column and asks for nothing when what comes back is empty — which is
-   * every rail Agent, every time. A Workspace's button kept a box because the
-   * rail draws its glyph inside it, which is why one kind of entry answered
-   * the pointer and the other did not.
-   *
-   * So the anchor is the row, in both states and for both kinds of entry, and
-   * the row is what the tooltip was always about.
+   * In the rail the select button is a zero-by-zero box (`AgentRow.tsx` says
+   * why), and `RowTooltip` asks for nothing for an empty box: so the lines are
+   * on the row.
    */
   it("raises an Agent's tooltip from the row, which the rail leaves a box", () => {
     mount(true, REPOSITORY);
@@ -385,10 +330,7 @@ describe("what a rail entry does under the pointer", () => {
     const row = rowTooltip(mark);
     expect(row).toHaveClass("agent-row");
     expect(tooltipLinesOf(row)).toEqual([{ status: "unread", text: "Codex" }]);
-    // The element it used to be on, and the two rules that leave it without a
-    // box: its words come off and it is told to take no width. The markup is
-    // the same in both states — the collapse is drawn — so this is a fact
-    // about the stylesheet and there is nowhere else for it to be said.
+    // The two rules that leave the button without a box.
     const shell = readSheet("src/shell/styles/shell.css");
     expect(shell).toContain(
       '.sidebar[data-collapsed="true"] .row-text,\n.sidebar[data-collapsed="true"] .sidebar-empty {\n  display: none;\n}',
@@ -398,11 +340,6 @@ describe("what a rail entry does under the pointer", () => {
     );
   });
 
-  /**
-   * An Agent somebody named is asked about by its name on the rail too, and
-   * the box is where what it is doing went: the row says that after the name,
-   * and the rail has taken the row's words away.
-   */
   it("names a named Agent first in its rail tooltip, then what it is doing", () => {
     mount(true, undefined, vi.fn(), {
       name: "Investigator",
@@ -417,12 +354,7 @@ describe("what a rail entry does under the pointer", () => {
     ]);
   });
 
-  /**
-   * And the pointer resting on it raises that tooltip. The attribute being
-   * in the markup is half the fact; the other half is that the walk from
-   * what the pointer is actually over — the status mark, which is not inside
-   * the button — reaches it.
-   */
+  /** The pointer is over the status mark, which is not inside the button. */
   it("raises it when the pointer rests on a rail Agent", () => {
     vi.useFakeTimers();
     try {

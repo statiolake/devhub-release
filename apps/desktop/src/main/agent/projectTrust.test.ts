@@ -71,7 +71,7 @@ describe("starting a CLI with the trust given", () => {
 		const readOnly = ["--config=sandbox_mode=read-only"];
 		expect(started(readOnly, own)).toEqual([...readOnly, "-c", kept]);
 		expect(canKeepOut(profile("codex", readOnly))).toBe(true);
-		// Codex refuses profiles beside a sandbox nothing names.
+		// Nothing names a sandbox.
 		expect(canKeepOut(profile("codex", ["-c", "approval_policy=never"]))).toBe(
 			false,
 		);
@@ -97,8 +97,7 @@ describe("starting a CLI with the trust given", () => {
 			"--settings",
 			'{"model":"x","disabledMcpjsonServers":["old","docs"]}',
 		]);
-		// Claude reads the last alone, and nothing after `--` as a flag: the
-		// person's counts as it did, where it stood.
+		// Claude reads the last alone, and nothing after `--` as a flag.
 		expect(
 			withProjectTrust(
 				profile("claude", [
@@ -161,8 +160,7 @@ describe("starting a CLI with the trust given", () => {
 				profile("opencode", [], new Map([["OPENCODE_CONFIG_CONTENT", "nope"]])),
 			),
 		).toBe(false);
-		// A list where opencode has its servers by name is none of them: the
-		// one left out is off all the same.
+		// A list, where opencode has its servers by name.
 		const listed = withProjectTrust(
 			profile(
 				"opencode",
@@ -174,7 +172,6 @@ describe("starting a CLI with the trust given", () => {
 		expect(JSON.parse(listed.get("OPENCODE_CONFIG_CONTENT") ?? "")).toEqual({
 			mcp: { docs: { enabled: false } },
 		});
-		// A secret takes the place of what DevHub sets: nothing is left out by it.
 		expect(
 			canStartWithout({
 				...profile("opencode"),

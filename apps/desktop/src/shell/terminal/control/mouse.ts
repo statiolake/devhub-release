@@ -19,19 +19,12 @@ import type { TerminalElements } from "./elements";
 import type { TerminalMarks } from "./marks";
 import { commandHeld } from "../../../model/keyPress";
 import type { PointedLinks } from "./pointedLinks";
-import {
-  extendTo,
-  routeMouse,
-  type Cell,
-  type MouseGesture,
-  type MouseRoute,
-} from "./selection";
+import { extendTo, routeMouse, type Cell, type MouseRoute } from "./selection";
 import type { ViewPort } from "./viewPort";
 
 /**
- * Rows of text a program scrolls for one wheel report: what vim, less and
- * most others do. So the wheel moves a program's text about as far as it
- * moves the terminal's own history.
+ * Rows of text a program scrolls for one wheel report (`docs/motion.md`,
+ * "Scrolling").
  */
 const ROWS_A_REPORT = 3;
 
@@ -54,8 +47,6 @@ export class TerminalMouse {
       }
     | undefined;
   #motionCell: Cell | undefined;
-  // Over a program that scrolls itself, in steps (`WheelLines`: a tick
-  // is at least one, no pixel lost), by its own redraws.
   readonly #wheelLines = new WheelLines();
 
   constructor(
@@ -94,7 +85,6 @@ export class TerminalMouse {
     return this.#display.view.modes?.mouse === true;
   }
 
-  /** Whose a press is: with these keys held, DevHub's though the program asked. */
   #routeOf(event: MouseEvent) {
     return routeMouse({
       forced: event.shiftKey || event.altKey,
@@ -125,6 +115,8 @@ export class TerminalMouse {
     if (drag === undefined) return;
     const display = this.#display;
     const marks = this.#marks;
+    const inEngine = (cell: typeof drag.last) =>
+      marks.inEngine(display.clamped(cell));
     const at = display.cellAt(event);
     if (sameCell(at, drag.last)) return;
     const from = drag.last;
@@ -133,8 +125,8 @@ export class TerminalMouse {
       drag.moved = true;
       if (drag.route === "devhub" && marks.selection === undefined)
         marks.select({
-          anchor: marks.inEngine(display.clamped(from)),
-          head: marks.inEngine(display.clamped(from)),
+          anchor: inEngine(from),
+          head: inEngine(from),
           unit: "cell",
         });
     }
@@ -145,7 +137,7 @@ export class TerminalMouse {
     if (marks.selection !== undefined)
       marks.select({
         ...marks.selection,
-        head: marks.inEngine(display.clamped(at)),
+        head: inEngine(at),
       });
   };
 
@@ -153,8 +145,7 @@ export class TerminalMouse {
     const drag = this.#leftDrag;
     if (drag === undefined || event.button !== 0) return;
     this.#leftDrag = undefined;
-    window.removeEventListener("mousemove", this.#onLeftMove);
-    window.removeEventListener("mouseup", this.#onLeftUp);
+    this.#unfollowLeft();
     const at = this.#display.clamped(this.#display.cellAt(event));
     if (drag.route === "program") {
       this.#tell(event, at, { action: "release", button: 0 });
@@ -170,13 +161,12 @@ export class TerminalMouse {
   #onLeftDown(event: MouseEvent, at: Cell): void {
     if (commandHeld(event) && this.#links.click(event, at)) return;
     const marks = this.#marks;
-    const gesture: MouseGesture =
+    const gesture =
       event.detail >= 3 ? "triple" : event.detail === 2 ? "double" : "down";
     const route = this.#routeOf(event);
     if (route === "program") {
       this.#tell(event, at, { action: "press", button: 0 });
     } else if (event.shiftKey && gesture === "down" && marks.selection) {
-      // Shift-click extends the selection there is.
       marks.select(extendTo(marks.selection, marks.inEngine(at)));
     } else if (gesture === "down") {
       marks.select(undefined);
@@ -224,9 +214,6 @@ export class TerminalMouse {
       this.#tell(event, at, { action, button });
   }
 
-  // The pointer over the cells: a link under it underlined (a plain URL
-  // only with Cmd held), and a program that takes the mouse told of each
-  // cell it comes to.
   readonly #onHover = (event: MouseEvent): void => {
     if (this.#leftDrag !== undefined) return;
     const at = this.#display.cellAt(event);
@@ -261,8 +248,7 @@ export class TerminalMouse {
       this.#display.scroll.wheel(event, view.rows);
       return;
     }
-    // A program scrolls itself, by its own steps and in its own redraws: a
-    // few rows for a report, a row for the arrow key a pager gets.
+    // A row for the arrow key a pager gets.
     const unit = taken ? ROWS_A_REPORT : 1;
     const page = Math.max(1, view.rows / unit);
     const steps = this.#wheelLines.lines(
@@ -287,11 +273,16 @@ export class TerminalMouse {
       );
   };
 
+  /** A press of the left button is followed no more. */
+  #unfollowLeft(): void {
+    window.removeEventListener("mousemove", this.#onLeftMove);
+    window.removeEventListener("mouseup", this.#onLeftUp);
+  }
+
   /** What is heard on the window goes; the rest goes with the cells. */
   dispose(): void {
     window.removeEventListener("keydown", this.#onModifier);
     window.removeEventListener("keyup", this.#onModifier);
-    window.removeEventListener("mousemove", this.#onLeftMove);
-    window.removeEventListener("mouseup", this.#onLeftUp);
+    this.#unfollowLeft();
   }
 }

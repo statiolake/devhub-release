@@ -1,13 +1,6 @@
 /**
- * A program of this machine run to its end, for whatever is not a command of
- * a `Runtime`: `gh`, `pip`, `npm`, `ps`, `security`. It is `runBounded`, so
- * it is started by the process host and never on main's thread
- * (docs/process-model.md), and it always has a time limit.
- *
- * What a program said, and by which exit, is the caller's to read. What is
- * said here is a run that has no such end (`ProgramFailure`), by the
- * program's name. It never quotes what the program printed, which may be a
- * secret.
+ * A program of this machine run to its end, for whatever is not a command of a
+ * `Runtime`: `gh`, `pip`, `npm`, `ps`, `security`. It always has a time limit.
  */
 
 import type { CommandSpec } from "./childRun.js";
@@ -15,7 +8,7 @@ import { megabytes, limitLength } from "../../model/amounts.js";
 import { basename } from "node:path";
 
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
-import { endedAs, endedWords } from "../../model/endedWords.js";
+import { endedAs, endedWords, succeeded } from "../../model/endedWords.js";
 import { type Reason, Refusal } from "../../model/refusal.js";
 import { programWhy } from "../../model/programSaid.js";
 import { childEnvironmentMade } from "../shell/loginEnvironment.js";
@@ -24,30 +17,30 @@ import { OperationDeadline, runBounded } from "./command.js";
 import { CancellationToken, PortFailure } from "./ports.js";
 
 export interface ProgramRun extends Pick<CommandSpec, "file" | "args"> {
-	/** What it is called, where its file is not named so (npm is run by a Node). */
+	/** Where its file is not named so (npm is run by a Node). */
 	readonly name?: string;
-	/** Absent: `childEnvironment()`, what any program DevHub starts here gets. */
+	/** Absent: `childEnvironment()`. */
 	readonly env?: Readonly<Record<string, string | undefined>>;
 	readonly cwd?: string;
 	/** Absent: its stdin is closed. */
 	readonly stdin?: string;
-	/** The most it may take, from here to its last byte. */
+	/** From here to its last byte. */
 	readonly timeoutMs: number;
 	readonly cancel?: CancellationToken;
 }
 
-/** Why a program did not run to an end of its own. */
 export type ProgramEnd =
 	/** It is not there, or may not be run. */
 	| "missing"
-	/** It was stopped for its time. */
 	| "timed-out"
-	/** It was stopped because nobody waits for it. */
 	| "cancelled"
-	/** Any other: it could not be started, or printed too much, or left its input unread. */
+	/** It could not be started, printed too much, or left its input unread. */
 	| "failed";
 
-/** A program that did not run to an end of its own, in both readers' words. */
+/**
+ * A program that did not run to an end of its own. It never quotes what the
+ * program printed, which may be a secret (`programOutput` does, of its stderr).
+ */
 export class ProgramFailure extends Refusal {
 	readonly end: ProgramEnd;
 
@@ -59,14 +52,16 @@ export class ProgramFailure extends Refusal {
 }
 
 /**
- * The most of each stream that is read. Far past what any of these print
- * (every process's command line is a few megabytes): a program that goes on
- * past it is stopped, and said to be, rather than read cut off.
+ * The most of each stream that is read. Far past what any of these print (every
+ * process's command line is a few megabytes): a program that goes on past it is
+ * stopped, rather than read cut off.
  */
 export const PROGRAM_OUTPUT_BYTES = 64 * 1024 * 1024;
 
+const calledIn = ({ name, file }: ProgramRun): string => name ?? basename(file);
+
 export async function runToEnd(run: ProgramRun): Promise<ExecResult> {
-	const name = run.name ?? basename(run.file);
+	const name = calledIn(run);
 	activityCounters.record(COUNTER.process(name));
 	try {
 		return await runBounded(
@@ -99,8 +94,6 @@ export async function runToEnd(run: ProgramRun): Promise<ExecResult> {
 					shown: `取りやめたため、${name} を止めました。`,
 				});
 			default:
-				// The system's own error is the cause, for a caller with words
-				// of its own for it.
 				throw new ProgramFailure(
 					failure.code === "unavailable" ? "missing" : "failed",
 					failure.reason ?? {
@@ -119,14 +112,14 @@ export async function runToEnd(run: ProgramRun): Promise<ExecResult> {
  * secret (`programWhy` quotes its stderr).
  */
 export async function programOutput(run: ProgramRun): Promise<string> {
-	const { code, signal, stdout, stderr } = await runToEnd(run);
-	if (code === 0) return stdout.toString("utf8");
-	const name = run.name ?? basename(run.file);
-	const said = programWhy(stderr);
+	const ran = await runToEnd(run);
+	if (succeeded(ran)) return ran.stdout.toString("utf8");
+	const name = calledIn(run);
+	const said = programWhy(ran.stderr);
 	const why = said === "" ? "" : `: ${said}`;
 	throw new ProgramFailure("failed", {
-		message: `${name} ended with ${endedAs({ code, signal })}${why}`,
-		shown: `${name} が失敗しました（${endedWords({ code, signal })}${why}）。`,
+		message: `${name} ended with ${endedAs(ran)}${why}`,
+		shown: `${name} が失敗しました（${endedWords(ran)}${why}）。`,
 	});
 }
 

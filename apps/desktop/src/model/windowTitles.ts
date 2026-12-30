@@ -1,34 +1,15 @@
 /**
- * What each of DevHub's pages is called.
+ * The name of each of DevHub's pages. Main sets it as it creates a window, and
+ * the page as it loads: Electron applies a page's title to its window and would
+ * overwrite main's. The shell window's depends on what is on screen, so main
+ * refuses its page's title (`page-title-updated`, `ShellWindow`) and names it
+ * by `shellWindowTitle` (`main/shell/shellTitle.ts`).
  *
- * Two processes need this and they need it at different moments, which is why
- * it is stated here rather than in either of them. Main sets the title when it
- * creates a window, so the window has a name before its page exists; the page
- * sets `document.title` when it loads, because Electron applies a page's title
- * to its window and would otherwise overwrite whatever main chose.
- *
- * There is one name per entry: every page is its own entry, so a page names
- * itself by naming the constant it is, with nothing to look up as it runs.
- *
- * The shell window is the exception, and it is an exception in the other
- * direction: its name depends on what is on screen, which only main knows, so
- * main refuses the page's title outright (`ShellWindow`'s `page-title-updated`
- * handler) and names the window itself. The constant below is what that name
- * ends with rather than what it is.
- *
- * These are the names macOS shows in Mission Control, in the Window menu and in
- * the window switcher. They are *not* the application's name: that comes from
- * the bundle DevHub is running in. `app.setName` in `main.ts` says where that
- * bundle comes from in each mode.
- *
- * The shell window's name is not a constant, because a window that is always
- * called the same thing tells anything watching window titles — and people do
- * watch them, to know where their day went — that DevHub was open and nothing
- * else. `shellWindowTitle` is the rule it follows instead, and
- * `main/shell/shellTitle.ts` is what keeps it true.
+ * macOS shows these in Mission Control, the Window menu and the window
+ * switcher. The application's own name is the bundle's (`app.setName` in
+ * `main.ts`).
  */
 
-/** Which of DevHub's own pages this is — one per entry point. */
 export type ShellWindowKind =
   | "shell"
   | "settings"
@@ -43,7 +24,6 @@ export type ShellWindowKind =
   | "editor"
   | "tooltip";
 
-/** The names of the two windows of figures, wherever they are named. */
 export const TASK_MANAGER = "Task Manager";
 export const TOKEN_MANAGER = "Token Manager";
 
@@ -52,10 +32,9 @@ export const WINDOW_TITLES: Readonly<Record<ShellWindowKind, string>> = {
   settings: "DevHub 設定",
   taskManager: `DevHub ${TASK_MANAGER}`,
   tokenManager: `DevHub ${TOKEN_MANAGER}`,
-  // Every one of these but `shell`, `settings`, `taskManager` and `tokenManager` is a view inside the shell
-  // window rather than a window of its own, so nothing displays them. They
-  // are here so a page can set a title unconditionally instead of branching
-  // on whether it is the kind of page that has one.
+  // The rest are no windows of their own, and nothing displays theirs: they are
+  // here so that a page sets its title without asking whether it is one that
+  // has one.
   toasts: "DevHub",
   picker: "DevHub",
   sidebar: "DevHub",
@@ -67,60 +46,41 @@ export const WINDOW_TITLES: Readonly<Record<ShellWindowKind, string>> = {
 };
 
 /**
- * What today's daily-folder Workspace is called while it is Scratch.
- *
- * `AppModel`'s label is the one place that applies it; everything that shows
- * a Workspace's name reads that label.
+ * What today's daily-folder Workspace is called while it is Scratch
+ * (`AppModel.labels` applies it).
  */
 export const SCRATCH_NAME = "Scratch";
 
 /**
- * What the Orchestrator row's Workspace is called (the orchestrator's
- * folder, `docs/orchestrator.md`), applied the way `SCRATCH_NAME` is.
+ * What the Orchestrator row's Workspace is called, applied as `SCRATCH_NAME`
+ * is.
  */
 export const ORCHESTRATOR_NAME = "Orchestrator";
 
-/** Between the parts of the shell window's title, and nowhere else. */
 const TITLE_SEPARATOR = " — ";
 
-/** What the shell window's title is made of, in the order it is read. */
 export interface ShellTitleParts {
   /**
-   * The thing being looked at right now: the file the Editor is showing, or
-   * what the selected Agent says it is doing. Absent when there is nothing
-   * more specific than the Workspace itself.
+   * What is being looked at now: the file the Editor shows, or what the
+   * selected Agent says it is doing. Absent: nothing more specific than the
+   * Workspace.
    */
   readonly element: string | undefined;
-  /**
-   * The Workspace the selection is in — Scratch is one of them — with the
-   * Issue it is on after its name when one is known (`workReference`).
-   */
+  /** With the Issue it is on after its name when one is known (`workReference`). */
   readonly workspace: string;
 }
 
 /**
- * The name of the shell window, whatever it is showing.
- *
- * One rule, in one direction, from the most specific to the least:
- *
- *     {element} — {workspace} — DevHub
- *
- * "DevHub" and the Workspace's name are in every title this can produce. That
- * is the requirement, not a preference: a title is the only handle an activity
- * tracker has on what a window is, and one that drops to "DevHub" while the
- * Editor is showing a file — or to a bare filename while it is not — makes a
- * day's work unattributable to the project it was spent on.
- *
- * The element is the part that can be missing, and when it is, the title simply
- * has one fewer segment. Nothing is substituted for it: a placeholder would be
- * a name for something that is not there.
+ * From the most specific to the least (`docs/window-and-pages.md`, "The
+ * window's title"). DevHub and the Workspace are in every title: a title is the
+ * only handle an activity tracker has on what a window is, and without them a
+ * day's work cannot be put to its project. A missing element is left out, with
+ * nothing in its place.
  */
 export function shellWindowTitle(parts: ShellTitleParts): string {
   const element = parts.element?.trim();
   const workspace = parts.workspace.trim();
-  // Every title says which Workspace it is about, so there is no such title
-  // as one with no Workspace to name. A caller that has none has a bug, and
-  // it is a bug about the model rather than about the title.
+  // A caller with none has a bug about the model, not about the title.
   if (workspace === "") {
     throw new Error("the shell window's title has no workspace to name");
   }
@@ -130,10 +90,9 @@ export function shellWindowTitle(parts: ShellTitleParts): string {
 }
 
 /**
- * The title as it is cut when it does not fit: the element (`head`, empty
- * when there is none) gives way, and what says which window this is, the
- * Workspace and DevHub (`tail`), stays. An element with a ` — ` of its own is
- * still all head.
+ * The title as it is cut when it does not fit: the element (`head`) gives way,
+ * and what says which window this is, the Workspace and DevHub (`tail`), stays.
+ * An element with a ` — ` of its own is still all head.
  */
 export function splitTitle(title: string): {
   readonly head: string;

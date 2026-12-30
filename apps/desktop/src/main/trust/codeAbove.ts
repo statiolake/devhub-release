@@ -1,26 +1,9 @@
 /**
- * The folders above the one a GUI Agent starts in whose files its CLI loads
- * too and that name code: what `folderTrust.ts` asks about beside the folder
- * itself, each by name with what it would run. A file that names no code (a
- * prompt, a rule, a model's name) is no question. The MCP servers named above
- * are asked about one by one, as any other (`mcpServers.ts`).
- *
- * What each CLI loads from above (`docs/agent-gui.md`, "Folders above"):
- *
- * - **Claude** (2.1.357) lists the commands, skills, agents and workflows of
- *   `.claude` in every folder up to the one with a `.git`, and up to the home
- *   folder, or `/`, where there is none. The settings, and so the hooks, are
- *   the folder's own alone.
- * - **opencode** (1.19.6) loads `opencode.json(c)` and `.opencode` as it does
- *   for its servers, so the same folders are looked in, and the skills
- *   of `.claude` and `.agents` there.
- * - **Codex** loads a layer above only with the repository's top told as
- *   trusted, which it is only once that is (`FolderTrust.#projectRoot`). The
- *   skills of `.agents` above it loads without; they are text alone.
- * - **Cursor**: nothing it documents.
- *
- * The home folder's own `.claude`, `.opencode` and `.agents` are the person's,
- * not a project's.
+ * What the files of the folders above a start name that runs, by CLI
+ * (`docs/agent-gui.md`, "Folders above", which says what each loads from there
+ * and how it was seen). A file that names no code is no question; the MCP
+ * servers named above are asked about one by one, as any other
+ * (`mcpServers.ts`).
  */
 
 import type { GuiAgentKind } from "../../model/agentProfile.js";
@@ -34,38 +17,37 @@ import type {
 } from "./projectFiles.js";
 import { joinPath } from "../../model/pathNames.js";
 
-/** A program opencode starts by a name in its configuration, which can be turned off by it. */
+/**
+ * `off` of opencode's configuration: it can start without the program, by its
+ * name.
+ */
 export interface NamedProgram {
 	readonly section: "formatter" | "lsp";
 	readonly name: string;
 }
 
-/** One thing a file above names that runs. */
 export interface RunAbove {
-	/** What kind of thing it is, for a person. */
 	readonly what: string;
 	/** The file that names it: absolute. */
 	readonly file: string;
 	/** What runs, in a line; absent: the file itself. */
 	readonly runs?: string;
-	/** How its CLI is told to start without it; absent: it cannot be. */
+	/** Absent: its CLI cannot start without it. */
 	readonly off?: NamedProgram;
 }
 
-/** A folder above whose files name code. */
 export interface CodeAbove {
-	/** Real (symlinks resolved), absolute. */
 	readonly folder: string;
 	/** One at least. */
 	readonly runs: readonly RunAbove[];
 }
 
-/** What a file of one of a folder's directories is, by the directory (`ProjectFile.place`). */
+/** By the directory it is in (`ProjectFile.place`). */
 interface Kind {
 	readonly what: string;
 	/** What of its text runs; absent: the file is code. */
 	readonly runs?: (text: string) => readonly string[];
-	/** Which of the directory's files are loaded, by their path below it; absent: all found. */
+	/** By their path below it; absent: all found. */
 	readonly loaded?: RegExp;
 }
 
@@ -77,7 +59,7 @@ const COMMAND: Kind = { what: "コマンド", runs: shellIn };
 // through as one.
 const SKILL: Kind = { what: "スキル", runs: shellIn };
 
-/** One for each directory looked in (`CODE_DIRECTORIES`): none is read and not judged. */
+/** One for each of `CODE_DIRECTORIES`: none is read and not judged. */
 const KINDS: {
 	readonly [Cli in keyof typeof CODE_DIRECTORIES]: Readonly<
 		Record<keyof (typeof CODE_DIRECTORIES)[Cli], Kind>
@@ -106,7 +88,6 @@ const KINDS: {
 	},
 };
 
-/** The shell commands a command's text runs as it is given: `` !`…` ``. */
 function shellIn(text: string): readonly string[] {
 	return [...text.matchAll(/!`([^`]+)`/gu)].map(([, command]) =>
 		shellLine(command!),
@@ -139,7 +120,7 @@ function runsInClaudeText(text: string): readonly string[] {
 	];
 }
 
-/** The providers' packages opencode has in itself, or takes from their maker by name. */
+/** Those opencode has in itself, or takes from their maker by name. */
 const OWN_PROVIDER =
 	/^(@ai-sdk\/[a-z0-9-]+(\/[a-z0-9-]+)*|@openrouter\/ai-sdk-provider|ai-gateway-provider|merge-gateway-ai-sdk-provider|venice-ai-sdk-provider)$/u;
 
@@ -154,7 +135,7 @@ function entriesOf(
 		: [];
 }
 
-/** What opencode 1.19.6 knows in each part of its configuration that is read below (its own schema). */
+/** opencode 1.19.6's own schema. */
 const KNOWN = {
 	config: new Set(
 		"$schema shell logLevel server command skills references reference watcher snapshot plugin share autoshare autoupdate disabled_providers enabled_providers model small_model default_agent subagent_depth username mode agent provider mcp formatter lsp instructions layout permission tools attachment enterprise tool_output compaction experimental theme keybinds tui".split(
@@ -179,7 +160,7 @@ const KNOWN = {
 	]),
 } as const;
 
-/** The keys of `config` DevHub does not know: what they do, a person has to say. */
+/** What they do, a person has to say. */
 function unknownKeys(config: Record<string, unknown>): readonly string[] {
 	const of = (known: ReadonlySet<string>, value: unknown, at: string) =>
 		isRecord(value)
@@ -199,7 +180,7 @@ function unknownKeys(config: Record<string, unknown>): readonly string[] {
 	];
 }
 
-/** What an `opencode.json(c)` names that runs, but its MCP servers, and what DevHub cannot tell of. */
+/** But for its MCP servers. */
 export function runsInOpencodeConfig(
 	file: string,
 	config: Record<string, unknown>,
@@ -267,7 +248,6 @@ export function runsInOpencodeConfig(
 
 const CONFIGS: ReadonlySet<string> = new Set(OPENCODE_CONFIGS);
 
-/** What `found`, a file of a folder above, runs. */
 function runsOf(
 	cli: GuiAgentKind,
 	{ folder, place, file, text }: ProjectFile,
@@ -290,10 +270,6 @@ function runsOf(
 		: runs(text ?? "").map((each) => ({ what, file, runs: each }));
 }
 
-/**
- * The folders above `folder` whose files `cli` loads for a start in it
- * (`look`) and that name code, nearest first.
- */
 export function codeAbove(
 	cli: GuiAgentKind,
 	folder: string,

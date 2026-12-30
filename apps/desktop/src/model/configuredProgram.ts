@@ -1,5 +1,3 @@
-/** A program the settings name (`[tools]`, a profile's `command`), as DevHub found it on the machine it runs on, or did not. */
-
 import type { MachineNames } from "./machineName.js";
 import type { NotFoundProgram } from "./missingProgram.js";
 
@@ -21,11 +19,9 @@ export type ConfiguredProgram =
   | { readonly kind: "command_name"; readonly value: string }
   | MissingProgram;
 
-/** The programs DevHub runs that the settings name. */
 export interface ResolvedPrograms {
   readonly shell: ConfiguredProgram;
   readonly git: ConfiguredProgram;
-  /** The 1Password CLI: optional. */
   readonly op: ConfiguredProgram;
   readonly tmux: ConfiguredProgram;
 }

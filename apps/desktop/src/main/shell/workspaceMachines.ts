@@ -1,11 +1,8 @@
-/** Which machines the open Workspaces are on. */
-
 import type { MachineId } from "../../model/machineId.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
 
-/** The machine a Workspace's folder — and therefore its Agents — is on. */
 export function machineOf(
 	model: AppModel,
 	workspaceId: WorkspaceId,
@@ -14,7 +11,10 @@ export function machineOf(
 	return workspace?.machine;
 }
 
-/** The machine one Agent runs on: its Workspace's. */
+/**
+ * None when its Workspace has gone, and no session either: the Workspace's
+ * close killed it on the way out.
+ */
 export function machineOfAgent(
 	model: AppModel,
 	agentId: AgentId,
@@ -23,7 +23,6 @@ export function machineOfAgent(
 	return workspace?.machine;
 }
 
-/** The open Workspaces on `machine`. */
 export function workspacesOn(
 	model: AppModel,
 	machine: MachineId,
@@ -33,7 +32,6 @@ export function workspacesOn(
 		.map((workspace) => workspace.id);
 }
 
-/** The machines with at least one Agent on them. */
 export function agentMachines(model: AppModel): ReadonlySet<MachineId> {
 	return new Set(
 		model.workspaces
@@ -43,11 +41,8 @@ export function agentMachines(model: AppModel): ReadonlySet<MachineId> {
 }
 
 /**
- * Every machine a Workspace is open on, this one always among them.
- *
- * This one always, because the tmux anchor is on it and because DevHub
- * itself runs there: a sweep or a socket migration that skipped it would leave the
- * app's own sessions behind.
+ * This one always among them: the tmux anchor is on it, and a sweep or a socket
+ * migration that skipped it would leave DevHub's own sessions behind.
  */
 export function workspaceMachines(model: AppModel): readonly MachineId[] {
 	const machines = new Set<MachineId>([THIS_MACHINE]);

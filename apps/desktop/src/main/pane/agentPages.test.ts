@@ -9,16 +9,37 @@ import {
 } from "../../model/ids.testKit.js";
 import type { OngoingWork } from "../../model/ongoingWork.js";
 import { agentAs } from "../../model/agents.testKit.js";
-import { variantWord } from "./ports.js";
+import type { PageOf } from "../../model/page.js";
+import {
+	NO_PAGES,
+	pagesById,
+	type WorkspacePages,
+} from "../../model/workspacePages.js";
+import { type PageEntry, variantWord } from "./ports.js";
 import { describe, expect, it, vi } from "vitest";
 
 import { agentPages } from "./agentPages.js";
 
 const WS = aWorkspaceId("ws-1");
 
+const page = (id: string): PageOf<"agent"> => ({
+	id: aPageId(`page-${id}`),
+	content: { kind: "agent", agentId: anAgentId(id) },
+});
+const entry = (id: string): PageEntry<"agent"> => ({
+	page: page(id),
+	label: "",
+});
+
 function port(agents: readonly Agent[], open: readonly string[] = []) {
 	const stop = vi.fn();
-	const start = vi.fn(() => Promise.resolve(anAgentId("a-new")));
+	let pages: WorkspacePages = NO_PAGES;
+	// The model gives the Agent it starts its page.
+	const start = vi.fn(() => {
+		const made = page("a-new");
+		pages = { ...pages, pages: pagesById([made]) };
+		return Promise.resolve(anAgentId("a-new"));
+	});
 	const row = {
 		place: { kind: "local" as const, path: "/w" },
 		profileId: anAgentProfileId("codex"),
@@ -32,7 +53,8 @@ function port(agents: readonly Agent[], open: readonly string[] = []) {
 		stop,
 		start,
 		port: agentPages({
-			agents: () => agents,
+			agent: (id) => agents.find((one) => one.id === id),
+			pages: () => pages,
 			stop,
 			askStop: stop,
 			profiles: () =>
@@ -81,10 +103,13 @@ const agent = (id: AgentId, status: AgentStatus, goesOn: OngoingWork = {}) =>
 describe("an Agent as a page", () => {
 	it("lists the Workspace's Agents as its pages, by their labels", async () => {
 		const { port: agents } = port([agent(anAgentId("a"), "idle")]);
-		expect(agents.of).toBe("agent");
-		expect(await agents.pages(WS)).toEqual([{ id: "a", label: "Agent a" }]);
-		expect(agents.nameOf?.(WS, anAgentId("a"))).toBe("Agent a");
-		expect(agents.nameOf?.(WS, anAgentId("gone"))).toBeUndefined();
+		expect(agents.kind).toBe("agent");
+		// One that is gone is no page any more.
+		expect(await agents.pages(WS, [page("a"), page("gone")])).toEqual([
+			{ page: page("a"), label: "Agent a" },
+		]);
+		expect(agents.nameOf?.(page("a"))).toBe("Agent a");
+		expect(agents.nameOf?.(page("gone"))).toBeUndefined();
 	});
 
 	it("closes at once while stopping it interrupts nothing, and refuses with what a stop would interrupt", () => {
@@ -93,27 +118,19 @@ describe("an Agent as a page", () => {
 			agent(anAgentId("busy"), "working"),
 			agent(anAgentId("asking"), "waiting"),
 		]);
-		expect(
-			agents.refusal(WS, { id: anAgentId("idle"), label: "" }, []),
-		).toBeUndefined();
-		expect(
-			agents.refusal(WS, { id: anAgentId("busy"), label: "" }, []),
-		).toEqual({
+		expect(agents.refusal!(WS, entry("idle"), [])).toBeUndefined();
+		expect(agents.refusal!(WS, entry("busy"), [])).toEqual({
 			said: "a turn is in progress",
 			shown: "進行中のターン",
 			agent: { profile: { kind: "claude" } },
 		});
-		expect(
-			agents.refusal(WS, { id: anAgentId("asking"), label: "" }, []),
-		).toEqual({
+		expect(agents.refusal!(WS, entry("asking"), [])).toEqual({
 			said: "it is waiting for an answer",
 			shown: "回答を待っている質問",
 			agent: { profile: { kind: "claude" } },
 		});
 		// An Agent that is gone has nothing left to interrupt.
-		expect(
-			agents.refusal(WS, { id: anAgentId("gone"), label: "" }, []),
-		).toBeUndefined();
+		expect(agents.refusal!(WS, entry("gone"), [])).toBeUndefined();
 	});
 
 	it("refuses for a loop or a goal that goes on, whatever the turn does", () => {
@@ -121,16 +138,12 @@ describe("an Agent as a page", () => {
 			agent(anAgentId("idle"), "idle", { loop: "CI を見る" }),
 			agent(anAgentId("busy"), "working", { goal: "テストを通す" }),
 		]);
-		expect(
-			agents.refusal(WS, { id: anAgentId("idle"), label: "" }, []),
-		).toEqual({
+		expect(agents.refusal!(WS, entry("idle"), [])).toEqual({
 			said: 'its loop "CI を見る" goes on',
 			shown: "繰り返し「CI を見る」",
 			agent: { loop: "CI を見る", profile: { kind: "claude" } },
 		});
-		expect(
-			agents.refusal(WS, { id: anAgentId("busy"), label: "" }, []),
-		).toEqual({
+		expect(agents.refusal!(WS, entry("busy"), [])).toEqual({
 			said: 'a turn is in progress, and its goal "テストを通す" goes on',
 			shown: "進行中のターン、目標「テストを通す」",
 			agent: { goal: "テストを通す", profile: { kind: "claude" } },
@@ -139,8 +152,8 @@ describe("an Agent as a page", () => {
 
 	it("ends its page by stopping the Agent, and leaves one that is gone alone", async () => {
 		const { port: agents, stop } = port([agent(anAgentId("busy"), "working")]);
-		await agents.end(WS, anAgentId("busy"), true);
-		await agents.end(WS, anAgentId("gone"), true);
+		await agents.end!(WS, page("busy"), true);
+		await agents.end!(WS, page("gone"), true);
 		expect(stop.mock.calls).toEqual([["busy"]]);
 	});
 
@@ -149,25 +162,21 @@ describe("an Agent as a page", () => {
 		const variants = await agents.variants!(WS);
 		expect(variants).toEqual([
 			{
-				of: "agent",
-				id: "claude",
+				word: "claude",
 				label: "新しいエージェント: Claude",
 				english: "New Agent: Claude",
-				what: {
-					kind: "new",
-					of: "agent",
+				start: {
+					kind: "agent",
 					agent: { profile: anAgentProfileId("claude") },
 				},
 			},
 			{
-				of: "agent",
-				id: "codex",
+				word: "codex",
 				label: "新しいエージェント: Codex",
 				english: "New Agent: Codex",
 				unavailable: "コマンドが見つからない",
-				what: {
-					kind: "new",
-					of: "agent",
+				start: {
+					kind: "agent",
 					agent: { profile: anAgentProfileId("codex") },
 				},
 			},
@@ -184,28 +193,24 @@ describe("an Agent as a page", () => {
 		expect(before[0]?.goes?.()).toBe(false);
 		expect(before).toEqual([
 			{
-				of: "agent",
-				id: "resume:codex:0199-thread",
+				word: "resume:codex:0199-thread",
 				label: "Fix the reconciler",
 				english: "Resume Agent: Fix the reconciler",
 				detail: "エージェントを再開 · Codex · main",
 				session: row,
-				what: {
-					kind: "new",
-					of: "agent",
+				start: {
+					kind: "agent",
 					agent: { profile: anAgentProfileId("codex"), resume: "0199-thread" },
 				},
 				goes: expect.any(Function) as unknown,
 			},
 			{
-				of: "agent",
-				id: "resume:claude:unread",
+				word: "resume:claude:unread",
 				label: "以前のセッション: Claude",
 				english: "Earlier Sessions: Claude",
 				unavailable: "a bad record",
-				what: {
-					kind: "new",
-					of: "agent",
+				start: {
+					kind: "agent",
 					agent: { profile: anAgentProfileId("claude") },
 				},
 			},
@@ -226,21 +231,25 @@ describe("an Agent as a page", () => {
 
 	it("makes a new one from its start, the profile answered, and refuses one without", async () => {
 		const { port: agents, start } = port([]);
-		const size = { cols: 80, rows: 24 };
+		const { making } = agents;
+		if (making?.kind !== "by-model") throw new Error("not made by the model");
 		const place = { kind: "tab", focus: true } as const;
+		const { make } = making;
 		expect(
-			await agents.make!(WS, {
-				pane: aPageId("r1"),
-				size,
+			await make(
+				WS,
+				{
+					kind: "agent",
+					agent: { profile: anAgentProfileId("codex"), name: "fix" },
+				},
 				place,
-				agent: { profile: anAgentProfileId("codex"), name: "fix" },
-			}),
-		).toBe("a-new");
+			),
+		).toBe(page("a-new").id);
 		expect(start.mock.calls).toEqual([
 			[WS, { profile: anAgentProfileId("codex"), name: "fix" }, place],
 		]);
-		await expect(
-			agents.make!(WS, { pane: aPageId("r2"), size, place }),
-		).rejects.toThrow(/プロファイルが必要です/);
+		await expect(make(WS, { kind: "agent", agent: {} }, place)).rejects.toThrow(
+			/プロファイルが必要です/,
+		);
 	});
 });

@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
 /**
- * The buffers' files (`bufferFiles.ts`) read, written and followed, and what
- * is said when that fails, each as the order of what the page did towards
- * the outside; in the Editor's page driven whole (`controller.testKit.ts`).
- * Which text each does to a buffer is `core/reload.test.ts`' and
- * `files.test.ts`'.
+ * The buffers' files (`bufferFiles.ts`) read, written and followed, and what is
+ * said when that fails, in the Editor's page driven whole. The text a buffer
+ * gets is `core/reload.test.ts`' and `files.test.ts`'.
  */
 
+import { aWindow } from "../core/tree.testKit";
 import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import { marks } from "../core/actions/marks";
@@ -20,6 +19,7 @@ import {
   A,
   B,
   editor,
+  LARGE_FILE,
   ONE,
   pageUnderJsdom,
 } from "./controller.testKit";
@@ -28,9 +28,12 @@ import type { EditorFileReadWire } from "../../ipc/editorFiles";
 
 pageUnderJsdom();
 
-/** The file of each buffer the session has. */
 const filesOf = (e: TestEditor) =>
   [...e.controller.session.buffers.values()].map((one) => one.file?.path);
+
+/** A file that reads as Shift_JIS and as EUC-JP. */
+const either = (text: string) =>
+  textFile(text, { encoding: "shift_jis", ambiguous: "euc-jp" });
 
 describe("reading a file", () => {
   it("reads it once, follows it, and gives the hosts its text", async () => {
@@ -45,14 +48,12 @@ describe("reading a file", () => {
       `watch ${A}`,
       'host open "one\\ntwo\\nthree\\n"',
     ]);
-    // The final line end ends the last line: it is not a line of its own.
     expect(e.text).toBe("one\ntwo\nthree");
     expect(e.modified()).toBe(false);
     expect(e.controller.texts.outsideChanges).toBe(0);
   });
 
   it("gives an extension the text the hosts have, whose versions and edits it is told of", async () => {
-    // Written, an empty file has no line end; read, its one line is ended.
     const e = new TestEditor({ files: { [A]: "" } });
     e.connectHost();
     await settled();
@@ -270,7 +271,7 @@ describe("reading a file", () => {
     e.write(B, { kind: "refused", reason: "接続が切れました", failed: true });
     e.line("e b.txt");
     await settled();
-    const window = e.controller.session.current as number;
+    const window = e.controller.session.current!;
     expect(e.pageNotices.get(window) ?? []).toEqual([]);
     e.line("e a.txt");
     await settled();
@@ -281,7 +282,7 @@ describe("reading a file", () => {
 
   it("asks before it reads a large file: read once the person says so", async () => {
     const e = new TestEditor({
-      files: { [A]: { kind: "large", bytes: 12 * 1024 * 1024 } },
+      files: { [A]: LARGE_FILE },
     });
     e.nextAnswer = 0;
     await e.open(A);
@@ -297,7 +298,7 @@ describe("reading a file", () => {
 
   it("asks before it reads a large file: refused when they do not", async () => {
     const e = new TestEditor({
-      files: { [A]: { kind: "large", bytes: 12 * 1024 * 1024 } },
+      files: { [A]: LARGE_FILE },
     });
     e.nextAnswer = 1;
     await e.open(A);
@@ -315,11 +316,7 @@ describe("reading a file", () => {
   });
 
   it("says the other encoding a file reads in until it is read in it", async () => {
-    const e = new TestEditor({
-      files: {
-        [A]: textFile("あ\n", { encoding: "shift_jis", ambiguous: "euc-jp" }),
-      },
-    });
+    const e = new TestEditor({ files: { [A]: either("あ\n") } });
     e.connectHost();
     await settled();
     await e.open(A);
@@ -337,27 +334,16 @@ describe("reading a file", () => {
   });
 
   it("says the other encoding of what the file is now, once it changed on the disk", async () => {
-    const e = new TestEditor({
-      files: {
-        [A]: textFile("あ\n", { encoding: "shift_jis", ambiguous: "euc-jp" }),
-      },
-    });
+    const e = new TestEditor({ files: { [A]: either("あ\n") } });
     await e.open(A);
     e.changeOnDisk(A, textFile("い\n"));
     expect(e.asks()).toEqual([]);
-    e.changeOnDisk(
-      A,
-      textFile("う\n", { encoding: "shift_jis", ambiguous: "euc-jp" }),
-    );
+    e.changeOnDisk(A, either("う\n"));
     expect(e.asks().map((one) => one.key)).toEqual(["encoding:1"]);
   });
 
   it("puts the other encoding's notice away when the person does", async () => {
-    const e = new TestEditor({
-      files: {
-        [A]: textFile("あ\n", { encoding: "shift_jis", ambiguous: "euc-jp" }),
-      },
-    });
+    const e = new TestEditor({ files: { [A]: either("あ\n") } });
     await e.open(A);
     e.asks()[0]?.close?.();
     expect(e.asks()).toEqual([]);
@@ -697,8 +683,8 @@ describe("writing a file", () => {
       await settled();
       expect(e.take().filter((one) => one.startsWith("pane"))).toEqual([
         line === "wq!"
-          ? "pane close editor:1 --top --force"
-          : "pane close editor:1 --scope kind --top --force",
+          ? `pane close editor:${aWindow(1)} --top --force`
+          : `pane close editor:${aWindow(1)} --scope kind --top --force`,
       ]);
     }
   });
@@ -821,7 +807,7 @@ describe("writing a file", () => {
       "host save",
       "windows a.txt",
       "modified ",
-      "pane close editor:1 --top",
+      `pane close editor:${aWindow(1)} --top`,
     ]);
   });
 
@@ -836,7 +822,7 @@ describe("writing a file", () => {
     expect(e.take()).toEqual([]);
     e.writes.release();
     await settled();
-    expect(e.take().at(-1)).toBe("pane close editor:1 --top");
+    expect(e.take().at(-1)).toBe(`pane close editor:${aWindow(1)} --top`);
   });
 
   it("nothing quits after a write that failed", async () => {
@@ -942,7 +928,7 @@ describe("writing a file", () => {
     "`:%s`: reads the file however large it is, and adds the lines to it",
     async (line) => {
       const e = await editor({
-        files: { [A]: ONE, [B]: { kind: "large", bytes: 12 * 1024 * 1024 } },
+        files: { [A]: ONE, [B]: LARGE_FILE },
       });
       e.line(line);
       await settled();
@@ -970,7 +956,7 @@ describe("writing a file", () => {
 
   it("`:w {file}` onto a large one that is there asks first too", async () => {
     const e = await editor({
-      files: { [A]: ONE, [B]: { kind: "large", bytes: 12 * 1024 * 1024 } },
+      files: { [A]: ONE, [B]: LARGE_FILE },
     });
     e.line("w b.txt");
     await settled();
@@ -1182,14 +1168,14 @@ describe("a file changed on the disk", () => {
     const { diskDiff } = e.controller;
     const sides = () => {
       const [, view] =
-        diskDiff.over({ window: 1, buffer: 1 })?.state.regions ?? [];
+        diskDiff.over({ window: aWindow(1), buffer: 1 })?.state.regions ?? [];
       return view?.type === "diffView" ? [view.old, view.new] : undefined;
     };
     const press = (label: string) => {
       const [strip] =
-        diskDiff.over({ window: 1, buffer: 1 })?.state.regions ?? [];
+        diskDiff.over({ window: aWindow(1), buffer: 1 })?.state.regions ?? [];
       if (strip?.type !== "toolbar") throw new Error("no toolbar");
-      diskDiff.over({ window: 1, buffer: 1 })?.pressStrip(
+      diskDiff.over({ window: aWindow(1), buffer: 1 })?.pressStrip(
         "#0",
         strip.items
           .filter((one) => one.kind !== "text")
@@ -1304,18 +1290,24 @@ describe("a file changed on the disk", () => {
     e.keys("x");
     // `b.txt` is in no window.
     e.changeOnDisk(B, "other\n");
-    expect(e.pageNotices.get(1)?.map((one) => one.key)).toEqual(["conflict:2"]);
+    expect(e.pageNotices.get(aWindow(1))?.map((one) => one.key)).toEqual([
+      "conflict:2",
+    ]);
     // `a.txt` is on screen: over its text, never a notice.
     e.changeOnDisk(A, "other\n");
-    expect(e.pageNotices.get(1)?.map((one) => one.key)).toEqual(["conflict:2"]);
+    expect(e.pageNotices.get(aWindow(1))?.map((one) => one.key)).toEqual([
+      "conflict:2",
+    ]);
     expect(e.asks(1)).toHaveLength(1);
     // One seen where it is does not become a notice when its window leaves it.
     e.line("e! b.txt");
     await settled();
-    expect(e.pageNotices.get(1)?.map((one) => one.key)).toEqual(["conflict:2"]);
+    expect(e.pageNotices.get(aWindow(1))?.map((one) => one.key)).toEqual([
+      "conflict:2",
+    ]);
     expect(e.asks(2)).toHaveLength(1);
     // The page going takes them with it.
     e.controller.files.endFileNotices();
-    expect(e.pageNotices.get(1)).toEqual([]);
+    expect(e.pageNotices.get(aWindow(1))).toEqual([]);
   });
 });

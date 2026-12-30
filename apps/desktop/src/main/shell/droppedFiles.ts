@@ -1,19 +1,12 @@
 /**
- * Files from the OS dropped on an Agent's page (`docs/page-drops.md`,
- * `ShellBridge.placeDroppedFiles`): the person chooses in the quick pick how
- * they go in, and a copy is made here.
+ * Files from the OS dropped on an Agent's page (`docs/page-drops.md`): the
+ * person chooses in the quick pick how they go in, and a copy is made here
+ * (`EditorHost.copyDropped`).
  *
- * - **そのままのパスを挿入**: their paths, as they are, typed into the
- *   Agent's input by the page.
- * - **ワークツリーにコピーして挿入**: each copied into the Workspace's folder,
- *   under `DROPPED_FILES` (the file tree's own copy, `EditorHost.copyDropped`:
- *   a free name when the name is taken, never over a file), and the copies'
- *   paths typed in. A Workspace on another machine has no road for this
- *   Mac's files, and words about no open Workspace (a task's composer on
- *   the Orchestrator's page, its task's Workspace closed) have nowhere to
- *   copy to: the row is there, unavailable, saying why.
- * - **画像として添付** (when the input attaches pictures and every file is
- *   one): attached as the message's, as a paste of them is.
+ * Where a copy cannot be made its row is there, unavailable, saying why: a
+ * Workspace on another machine has no road for this Mac's files, and words
+ * about no open Workspace (a task's composer on the Orchestrator's page, its
+ * task's Workspace closed) have nowhere to copy to.
  */
 
 import type { WorkspaceId } from "../../model/ids.js";
@@ -39,11 +32,9 @@ export interface DroppedFilesPorts {
 
 type Way = "as-is" | "copy" | "attach";
 
-/** Why the copy cannot be made for words about no open Workspace. */
 export const NO_WORKSPACE =
 	"このタスクのワークスペースがこのマシンで開いていないので、コピーする先がありません。ワークスペースを開いてからもう一度ドロップするか、そのままのパスを挿入してください";
 
-/** How the dropped files go in, as the person chose; the copy made for `copy`. */
 export async function placeDroppedFiles(
 	ports: DroppedFilesPorts,
 	/** None: the words are about no Workspace open on this Mac (a task with none). */

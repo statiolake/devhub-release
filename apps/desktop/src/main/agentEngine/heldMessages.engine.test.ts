@@ -1,13 +1,8 @@
 /**
- * What is held for an Agent, with the engine in another process: main says
- * DevHub's words, the engine writes them, and either can end with anything on
- * its way between them. Whatever is cut where, each arrives once, in its
- * order, what became of it is told once, and main never says there is nothing
- * to come while there is.
- *
- * `conversation/heldQueue.anyOrder.test.ts` has the conversation alone, whose
- * program ends too; here what crosses is the point: the messages are
- * delivered a turn at a time, and each run stops at a random one of them.
+ * What is held for an Agent, with the engine in another process, where either
+ * side can end with anything on its way between them: each run stops at a
+ * random message. `conversation/heldQueue.anyOrder.test.ts` has the
+ * conversation alone, whose program ends too.
  */
 
 import { loopTurn } from "../../model/waiting.testKit.js";
@@ -29,13 +24,12 @@ import {
 	ConversationRefused,
 	ConversationStopped,
 } from "../agent/conversation/failures.js";
-import { NO_FORK, NO_GOAL_JUDGE } from "../agent/conversation/ports.testKit.js";
 import {
 	injectionOf,
 	type WordsOutcome,
 } from "../agent/conversation/heldRecord.js";
 import { EngineClient, type EngineConversation } from "./client.js";
-import { HostStreams } from "./streamedHost.testKit.js";
+import { HostStreams, servicesElsewhere } from "./streamedHost.testKit.js";
 import { fakeChannel, launcher } from "./engine.testKit.js";
 import { seeded } from "../../model/random.testKit.js";
 import { hostGone } from "../agent/conversation/fakeHost.testKit.js";
@@ -67,9 +61,7 @@ interface Given {
 	outOfOrder: boolean;
 }
 
-/** DevHub on one Agent, its engine started as often as it dies. */
 class Run {
-	/** Claude's host on another machine: its journal is read as bytes, on a stream main starts there. */
 	readonly host = new FakeClaudeHost();
 	readonly #streams = new HostStreams(this.host);
 	readonly clock = new HandClock(1_800_000_000_000);
@@ -77,10 +69,9 @@ class Run {
 	readonly #disk = memoryRecords<readonly PendingMessage[]>();
 	#client!: EngineClient;
 	#engines!: ReturnType<typeof launcher>["engines"];
-	/** Until it is opened, only what is held for the Agent. */
 	conversation!: EngineConversation;
 
-	/** DevHub starts, on what is on disk; no conversation is open yet. */
+	/** On what is on disk; no conversation is open yet. */
 	starts(): void {
 		const { engines, launch } = launcher(this.clock);
 		this.#engines = engines;
@@ -113,7 +104,6 @@ class Run {
 	opens(): void {
 		if (this.conversation.opened) return;
 		const alive = this.#client;
-		const refuse = () => Promise.reject(new Error("not on this machine"));
 		const host = new Proxy(this.host, {
 			get: (target, name) => {
 				// A DevHub that ended writes nothing more.
@@ -127,21 +117,10 @@ class Run {
 		});
 		this.conversation.open(
 			{ kind: "claude", bootId: "boot", started: {}, hostHere: false },
-			{
-				prepareHost: refuse,
-				cli: refuse,
-				cliStarted: () => undefined,
-				mayWrite: async () => undefined,
-				replaceHost: refuse,
-				host: () => host,
-				journal: async () => ({
-					runtime: this.#streams,
-					directory: "/home/user/.devhub/agents/a",
-				}),
-				goalJudge: NO_GOAL_JUDGE,
-				codex: () => undefined,
-				asides: NO_FORK,
-			},
+			servicesElsewhere(
+				() => host,
+				() => this.#streams,
+			),
 		);
 	}
 
@@ -149,12 +128,10 @@ class Run {
 		return this.given.find((each) => each.id === id)!;
 	}
 
-	/** What is held, as main has it. */
 	get records(): readonly PendingMessage[] {
 		return this.conversation.held;
 	}
 
-	/** DevHub's words are to come, or on their way, as main says of the Agent. */
 	get saysComing(): boolean {
 		const { conversation } = this;
 		const injection = injectionOf(
@@ -164,7 +141,7 @@ class Run {
 		return injection.coming === true;
 	}
 
-	/** The engine dies, or all of DevHub, and the write under way is `took` or not. */
+	/** `took`: whether the write under way arrived. */
 	async dies(which: "engine" | "devhub", took: () => boolean): Promise<void> {
 		for (const each of this.records)
 			if (beingWritten(each)) this.#find(each.id).outOfOrder = true;
@@ -188,7 +165,6 @@ class Run {
 			if (each.answered && each.survives && !each.gone && !each.askedBack)
 				expect(there, `${each.text} is kept over a restart`).toBe(true);
 			each.gone = !there;
-			// Who asked to be told ended with DevHub.
 			each.told = undefined;
 		}
 	}
@@ -233,7 +209,7 @@ class Run {
 			).toBe(true);
 	}
 
-	/** The person sends one from the page, which goes on without waiting for the answer. */
+	/** The page goes on without waiting for the answer. */
 	send(): void {
 		if (!this.conversation.opened) return;
 		const id = newPendingId();

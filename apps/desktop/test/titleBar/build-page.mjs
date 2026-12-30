@@ -1,9 +1,3 @@
-/**
- * The title bar pages for `title-bar-under-electron.mjs` (`page.tsx`) and
- * `drag-band-under-electron.mjs` (`drag-page.tsx`), bundled by esbuild into
- * `out/test-title-bar/`, with the pages' own stylesheets.
- */
-
 import { bundledPages } from "../harness/pages.mjs";
 
 await bundledPages({

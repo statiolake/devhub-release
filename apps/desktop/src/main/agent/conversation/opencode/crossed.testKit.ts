@@ -7,7 +7,7 @@ export function capture(name: string): readonly RecordedLine[] {
 	);
 }
 
-/** A captured answer, put to the call `request` (a line DevHub wrote) made. */
+/** A captured answer, put to the call that `request`, a line DevHub wrote, made. */
 export function answering(request: string, answer: string): string {
 	const message = JSON.parse(answer) as { id: number };
 	message.id = (JSON.parse(request) as { id: number }).id;

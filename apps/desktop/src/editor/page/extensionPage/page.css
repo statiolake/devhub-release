@@ -1,11 +1,6 @@
-/*
- * An extension's page (`Page.tsx`): VS Code's structure (Explorer's tree
- * view, a view's title actions, `viewsWelcome`) drawn with the design
- * language's primitives. Its rows, buttons, fields, checkboxes, badges and
- * keys are theirs, states and all; this sheet places them and sets the
- * page's text. The Editor's window and the right area both resolve the
- * tokens, so the page needs no colours of its own.
- */
+/* An extension's page (`Page.tsx`). Its rows, buttons, fields, checkboxes,
+   badges and keys are the design language's primitives, states and all; this
+   sheet places them and sets the page's text. */
 
 .devhub-extension-page {
   position: absolute;
@@ -25,8 +20,8 @@
 }
 
 /* The page's last region takes the room that is left; one before others is as
-   tall as its rows, so what follows it stands right under it. Too tall for the
-   page, its rows scroll, down to eight of them; then the page does. */
+   tall as its rows, so what follows it stands right under it. Too tall for
+   the page, its rows scroll; then the page does. */
 .devhub-extension-page-region[data-type="list"] {
   display: flex;
   flex: 1 1 auto;
@@ -49,12 +44,10 @@
   padding-bottom: var(--space-1);
 }
 
-/* A web frame: the region's whole room, flush, no frame of its own.
-   A page that is one frame (the Review's) is always the current region, and
-   a ring in the accent round all of it said nothing but drew a blue frame
-   round the page; what has the keys inside it is the
-   frame's to show. Only beside another region, in a split, does the current
-   one say so, with a border in the accent. */
+/* A web frame. A page that is one frame (the Review's) is always the current
+   region, so a ring round it would say nothing; what has the keys inside it
+   is the frame's to show. Only beside another region, in a split, does the
+   current one say so. */
 .devhub-extension-page-region[data-type="frame"] {
   display: flex;
   flex: 1 1 auto;
@@ -138,9 +131,8 @@
   color: var(--secondary);
 }
 
-/* A section's heading: sticky over its rows (VS Code's view header), on
-   the page's ground so that what scrolls under it is not seen through its
-   row's states. */
+/* Sticky, on the page's ground so that what scrolls under it is not seen
+   through its row's states. */
 .devhub-extension-page-item[data-heading] {
   position: sticky;
   top: 0;
@@ -154,7 +146,6 @@
   font-weight: var(--weight-semibold);
 }
 
-/* A toolbar: a view's title actions (`.mac-toolbar`). */
 .devhub-extension-page-region[data-type="toolbar"] {
   flex: none;
 }
@@ -199,7 +190,6 @@
   text-overflow: ellipsis;
 }
 
-/* Display components. */
 .devhub-extension-page-region[data-type="markdown"],
 .devhub-extension-page-region[data-type="text"],
 .devhub-extension-page-region[data-type="badge"],
@@ -236,8 +226,7 @@
   background: var(--sunken);
 }
 
-/* A cell wraps between words and phrases, never inside one: a table too
-   wide for that scrolls in its own box, as a conversation's does. */
+/* A cell wraps as a conversation's does (`shell/conversation/markdown.css`). */
 .devhub-extension-page-markdown table {
   display: block;
   overflow-x: auto;
@@ -276,7 +265,6 @@
   padding: var(--space-1) var(--space-4);
 }
 
-/* A split: two panes sized by the part. */
 .devhub-extension-page-split {
   display: flex;
   flex: 1 1 auto;
@@ -301,14 +289,12 @@
   flex: 1 1 auto;
 }
 
-/* A form. */
 .devhub-extension-page-form {
   padding: var(--space-1) var(--space-2);
 }
 
-/* A field's row: its label on the left, or over it where that would leave
-   the field less than its label has. The page's keys on it are drawn as on a
-   list's row. */
+/* The label on the left, or over the field where that would leave the field
+   less than the label has. */
 .devhub-extension-page-field {
   display: flex;
   flex-wrap: wrap;
@@ -364,7 +350,6 @@
   margin-block: var(--space-1);
 }
 
-/* A table. */
 .devhub-extension-page-region[data-type="table"] {
   display: flex;
   flex: 1 1 auto;
@@ -421,15 +406,12 @@
   text-align: end;
 }
 
-/*
- * A `codeView` and a `diffView`: the Editor's Monaco filling its
- * region; a diff's grounds in the theme's diff roles; the mark column's
- * glyphs (`viewParts.tsx` makes a class per glyph and tone); the threads
- * and the composer in the UI font, in view zones under their line.
- */
+/* A `codeView` and a `diffView`: a diff's grounds are the theme's diff roles;
+   the mark column's glyphs are classes `viewParts.tsx` makes, one per glyph
+   and tone. */
 
-/* Sized by the page, never by Monaco's own size (which follows the
-   region's: sized by content, the two would chase each other). */
+/* Sized by the page, never by Monaco's own size: that follows the region's,
+   and the two would chase each other. */
 .devhub-extension-page-region[data-type="codeView"],
 .devhub-extension-page-region[data-type="diffView"] {
   position: relative;
@@ -472,8 +454,6 @@
   padding: var(--space-2) var(--space-3);
 }
 
-/* A thread under its line is a card resting in the code: a wash of the
-   ink, the panel's radius. */
 .devhub-view-thread,
 .devhub-view-composer {
   padding: var(--space-2) var(--space-3);

@@ -1,10 +1,15 @@
+import {
+	aGateId,
+	aNode,
+	aTaskId,
+	aMarkedNode,
+} from "../../../../model/ids.testKit.js";
 import { aFailureShown } from "../../../../model/failedAct.testKit.js";
 import {
 	aTaskWire,
 	aGateWire,
 	aPlanNodeWire,
 } from "../../../../ipc/orchestratorBoard.testKit.js";
-import { taskId, gateId } from "../../../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import type {
 	GateWire,
@@ -17,7 +22,7 @@ import { fakeOf } from "../../../../model/fake.testKit.js";
 
 const now = new Date(2026, 0, 5, 12, 0).getTime();
 const task: TaskWire = aTaskWire({
-	id: taskId(1),
+	id: aTaskId(1),
 	rev: 1,
 	state: { kind: "waiting", on: { kind: "closing" } },
 	plan: {
@@ -54,12 +59,12 @@ describe("a task's lines in an answer", () => {
 describe("a gate past its expected time in an answer", () => {
 	const gate = (more: Partial<GateWire>): GateWire =>
 		aGateWire({
-			id: gateId(3),
-			ref: "g3",
+			id: aGateId(3),
+			ref: aNode("g3"),
 			state: "open",
 			conditions: [{ words: "external 'Bob'", short: "Bob", full: "Bob" }],
 			by: "upstream maintainer",
-			before: ["t1"],
+			before: [aMarkedNode("t1")],
 			expectAt: now - 3 * 3_600_000,
 			...more,
 		});
@@ -72,8 +77,7 @@ describe("a gate past its expected time in an answer", () => {
 						...task.plan,
 						after: [
 							aPlanNodeWire({
-								ref: "g3",
-								kind: "gate",
+								ref: aNode("g3"),
 								short: "Bob",
 								words: "gate=3",
 							}),

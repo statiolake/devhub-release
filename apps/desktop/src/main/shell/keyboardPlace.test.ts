@@ -1,9 +1,4 @@
-/**
- * Where the window's keyboard is (`keyboardPlace.ts`): the Sidebar, until a
- * move or a click takes it out, and what Back does over an open lightbox.
- */
-
-import { aWorkspaceId, aBrowserTabId } from "../../model/ids.testKit.js";
+import { aPageId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { UserIntent } from "../../model/intents.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
@@ -73,9 +68,9 @@ describe("where the keyboard is", () => {
 	it("goes along with a move, out of the Sidebar", () => {
 		const { keyboard, dispatched } = world();
 		keyboard.inSidebar = true;
-		keyboard.arrive({ type: "toggle_sidebar" });
+		keyboard.arrive({ kind: "toggle_sidebar" });
 		expect(keyboard.inSidebar).toBe(false);
-		expect(dispatched).toEqual([{ type: "toggle_sidebar" }]);
+		expect(dispatched).toEqual([{ kind: "toggle_sidebar" }]);
 		expect(window.focusSurface).toHaveBeenCalledTimes(1);
 	});
 
@@ -94,11 +89,11 @@ describe("where the keyboard is", () => {
 		});
 		expect(dispatched).toEqual([
 			{
-				type: "select_context",
+				kind: "select_context",
 				context: { kind: "orchestrator" },
 				reason: "explicit",
 			},
-			{ type: "toggle_place", place: "scratch" },
+			{ kind: "toggle_place", place: "scratch" },
 		]);
 		expect(window.focusSurface).toHaveBeenCalledTimes(2);
 	});
@@ -130,10 +125,10 @@ describe("a find command", () => {
 		expect(read("find_in_page_next")).toBe("gn");
 		expect(keyboard.findInPage("open")).toBe(true);
 		expect(keyboard.findInPage("next")).toBe(true);
-		// With no key for it there is nothing to do.
+		// With no key for it.
 		expect(keyboard.findInPage("previous")).toBe(false);
 		expect(told).toEqual(["open", "next"]);
-		// Its Markdown preview has the find bar.
+		// Its Markdown preview, which has the find bar.
 		keyboard.findHere = "closed";
 		expect(read("find_in_page")).toBe("⌃F");
 	});
@@ -146,7 +141,7 @@ describe("something done in the place on screen", () => {
 		isNew.mockReturnValueOnce(true).mockReturnValue(false);
 		keyboard.noteInteraction();
 		keyboard.noteInteraction();
-		expect(dispatched).toEqual([{ type: "note_interaction" }]);
+		expect(dispatched).toEqual([{ kind: "note_interaction" }]);
 	});
 });
 
@@ -155,7 +150,7 @@ describe("Back", () => {
 		const { keyboard, dispatched } = world();
 		keyboard.navigateHistory("back");
 		expect(dispatched).toEqual([
-			{ type: "navigate_history", direction: "back" },
+			{ kind: "navigate_history", direction: "back" },
 		]);
 	});
 
@@ -165,7 +160,7 @@ describe("Back", () => {
 		const gone = page(2, true);
 		keyboard.lightboxOpen(open, true);
 		keyboard.lightboxOpen(gone, true);
-		// Over a question too: the lightbox is what is on top.
+		// Over a question too.
 		window.modals.isAsking.mockReturnValue(true);
 		keyboard.navigateHistory("back");
 		expect(open.send).toHaveBeenCalledTimes(1);
@@ -187,12 +182,12 @@ describe("Back", () => {
 		keyboard.inSidebar = true;
 		keyboard.history("back", "terminal");
 		expect(dispatched).toEqual([
-			{ type: "navigate_history", direction: "back" },
+			{ kind: "navigate_history", direction: "back" },
 		]);
 		expect(keyboard.inSidebar).toBe(false);
 		expect(window.focusSurface).toHaveBeenCalledTimes(1);
 		expect(walked).not.toHaveBeenCalled();
-		// A question standing is not answered by leaving it.
+		// With a question up.
 		window.modals.isAsking.mockReturnValue(true);
 		keyboard.history("back", "terminal");
 		keyboard.history("back", "modal");
@@ -203,14 +198,14 @@ describe("Back", () => {
 		const { keyboard, dispatched, walked, model } = world();
 		keyboard.history("forward", "pageHost", {
 			workspaceId: aWorkspaceId("w9"),
-			tab: aBrowserTabId(4),
+			pageId: aPageId("tab4"),
 		});
 		// From where the keyboard is, no tab named: the one in front.
 		const workspaceId = "w1" as ReturnType<typeof model.selectedWorkspaceId>;
 		vi.spyOn(model, "selectedWorkspaceId").mockReturnValue(workspaceId);
 		keyboard.history("back", "pageHost");
 		expect(walked.mock.calls).toEqual([
-			["w9", "forward", 4],
+			["w9", "forward", aPageId("tab4")],
 			["w1", "back", undefined],
 		]);
 		expect(dispatched).toEqual([]);

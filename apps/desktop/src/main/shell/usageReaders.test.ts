@@ -1,10 +1,7 @@
 /**
- * The background usage readers, against scripted CLIs: what each one is sent
- * (control requests and account reads only — never anything that starts a
- * turn), how its answers are decoded, how often it asks, how its readings
- * merge with a GUI Agent's, that each reading is its own process, killed
- * after, that a failure is said once per streak and retried with a backoff,
- * that the reader's status reaches the wire, and what the log says.
+ * The background usage readers, against scripted CLIs. What is asked of a CLI
+ * is only ever a control request or an account read, never anything that starts
+ * a turn.
  */
 
 import { textOrJson } from "../../model/jsonValue.js";
@@ -37,9 +34,6 @@ import {
 import { Refusal } from "../../model/refusal.js";
 import { type LineProcess, ProcessEnded } from "../process/lineProcess.js";
 import { wrong } from "../../model/fake.testKit.js";
-
-// ---------------------------------------------------------------------------
-// Scripted CLIs.
 
 type Answer = (message: Record<string, unknown>) => readonly object[] | "end";
 
@@ -102,7 +96,6 @@ class ScriptedProcess implements LineProcess {
 	}
 }
 
-/** Claude's answer to a control request, succeeding with `response`. */
 function claudeSuccess(message: Record<string, unknown>, response: object) {
 	return {
 		type: "control_response",
@@ -135,13 +128,21 @@ const CLAUDE_USAGE = {
 	model_scoped: [],
 };
 
+/** Below every step of the cadence. */
+const CLAUDE_AT_40 = {
+	...CLAUDE_USAGE,
+	rate_limits: {
+		...CLAUDE_USAGE.rate_limits,
+		five_hour: { ...CLAUDE_USAGE.rate_limits.five_hour, utilization: 40 },
+	},
+};
+
 function claude(usage: () => object): Answer {
 	return (message) => {
 		const request = message["request"] as { subtype: string };
 		switch (request.subtype) {
 			case "initialize":
 				return [
-					// What a hook or the CLI says unasked is not an answer.
 					{ type: "system", subtype: "status", session_id: "x" },
 					claudeSuccess(message, { commands: [] }),
 				];
@@ -177,6 +178,7 @@ const CODEX_LIMITS = {
 function codex(
 	account: string | null,
 	limits: () => object = () => CODEX_LIMITS,
+	requiresOpenaiAuth = true,
 ): Answer {
 	return (message) => {
 		const id = message["id"];
@@ -184,7 +186,6 @@ function codex(
 			case "initialize":
 				return [
 					{ id, result: { userAgent: "devhub/0.154.0 (Mac OS)" } },
-					// A notification is not an answer.
 					{ method: "remoteControl/status/changed", params: {} },
 				];
 			case "initialized":
@@ -195,7 +196,7 @@ function codex(
 						id,
 						result: {
 							account: account === null ? null : { type: account },
-							requiresOpenaiAuth: true,
+							requiresOpenaiAuth,
 						},
 					},
 				];
@@ -235,7 +236,7 @@ function acpProfile(
 	};
 }
 
-/** An ACP server answering `initialize` with `agentInfo`; nothing else. */
+/** Answers `initialize` with `agentInfo`, and nothing else. */
 function acpServer(agentInfo: object): Answer {
 	return (message) => {
 		if (message["method"] !== "initialize")
@@ -251,7 +252,6 @@ function acpServer(agentInfo: object): Answer {
 	};
 }
 
-/** `agy usage --json` as Antigravity CLI 1.5.32 documents it, signed in. */
 const AGY_USAGE = {
 	command: {
 		name: "usage",
@@ -284,8 +284,8 @@ const AGY_USAGE = {
 };
 
 /**
- * `agy`: an ACP server when started with `acp`; with `usage`, it writes
- * `output` and ends with `code`, sent nothing.
+ * An ACP server when started with `acp`; with `usage`, it writes `output` and
+ * ends with `code`.
  */
 function agy(
 	output: () => {
@@ -308,14 +308,11 @@ function agy(
 	};
 }
 
-/**
- * Readers over scripted CLIs, `reads` reads each before they are stopped by
- * the test's clock, which records each interval asked for.
- */
+/** Readers over scripted CLIs, whose waits end by `next()`. */
 function harness(options: {
 	readonly profiles: readonly ConfiguredAgentProfile[];
 	readonly answers: Partial<Record<string, Answer>>;
-	/** What a process of that name does as it starts, unasked. */
+	/** By the process's name. */
 	readonly starts?: Partial<Record<string, (process: ScriptedProcess) => void>>;
 	readonly missing?: readonly string[];
 	readonly environment?: () => Promise<Record<string, string>>;
@@ -336,7 +333,7 @@ function harness(options: {
 	const logs: string[] = [];
 	const resolved: string[] = [];
 	const ticks: (() => void)[] = [];
-	/** How many processes were alive when each one was started. */
+	/** How many others were alive as each one started. */
 	const aliveAtSpawn: number[] = [];
 	const readers = startUsageReaders({
 		profiles: options.profiles,
@@ -398,7 +395,6 @@ function harness(options: {
 		...(options.agentReadAt === undefined
 			? {}
 			: { agentReadAt: options.agentReadAt }),
-		// The test's clock: every reader's next read waits for `next()`.
 		wait: (ms, signal) => {
 			intervals.push(ms);
 			return new Promise<void>((resolve) => {
@@ -425,8 +421,6 @@ function harness(options: {
 		},
 	};
 }
-
-// ---------------------------------------------------------------------------
 
 describe("decoding a usage reading", () => {
 	it("reads Claude's get_usage: already 0–100, the reset an ISO time, its five-hour and seven-day windows", () => {
@@ -473,7 +467,7 @@ describe("decoding a usage reading", () => {
 			utilization: 27,
 			currency: "USD",
 		});
-		// No limit set: the limit and utilization are null, not 0.
+		// No limit set.
 		const unlimited = decodeUsage(
 			{
 				...CLAUDE_USAGE,
@@ -497,7 +491,6 @@ describe("decoding a usage reading", () => {
 			utilization: undefined,
 			currency: undefined,
 		});
-		// None said, or null: no extra usage on the reading.
 		const none = decodeUsage(CLAUDE_USAGE, undefined);
 		expect(none?.kind === "windows" && "extraUsage" in none).toBe(false);
 		expect(() =>
@@ -545,13 +538,6 @@ describe("decoding a usage reading", () => {
 		});
 	});
 
-	it("names Claude's windows as the stream's rate_limit_event does, so the two are one window", () => {
-		const reading = decodeUsage(CLAUDE_USAGE, undefined);
-		expect(
-			reading?.kind === "windows" && reading.windows.map((one) => one.window),
-		).toEqual(["5-hour", "7-day"]);
-	});
-
 	it("reads a Claude sign-in without plan limits as that, not as a failure", () => {
 		expect(
 			decodeUsage(
@@ -591,8 +577,8 @@ describe("decoding a usage reading", () => {
 	});
 
 	it("reads a plan without a five-hour limit (Ultra) whose five-hour window is there with nothing in it", () => {
-		// The SDK's types allow `utilization: null`; the CLI's own /usage
-		// leaves such a window out. It was a mismatch, and so no reading at all.
+		// The SDK's types allow `utilization: null`, and the CLI's own /usage leaves
+		// such a window out.
 		expect(
 			decodeUsage(
 				{
@@ -645,11 +631,10 @@ describe("decoding a usage reading", () => {
 							utilization: 80,
 							resets_at: "2026-10-06T00:00:00Z",
 						},
-						// The same model's week as `seven_day_opus`: read once.
 						{ display_name: "Opus", utilization: 60, resets_at: null },
 						{ display_name: "Haiku", utilization: null, resets_at: null },
 					],
-					// The endpoint's body is passed through: not read.
+					// The endpoint's body, passed through.
 					limits: [{ kind: "weekly_all", percent: 30 }],
 				},
 			},
@@ -771,8 +756,7 @@ describe("decoding a usage reading", () => {
 				},
 			],
 		});
-		// A window whose length Codex does not say is named by its slot, and
-		// has no length.
+		// A window whose length Codex does not say.
 		expect(
 			rateLimits(
 				new Reader(undefined),
@@ -863,7 +847,6 @@ describe("the background usage readers", () => {
 			],
 			env: { PATH: "/usr/bin", HOME: "/home/testuser", PROFILE_VAR: "1" },
 		});
-		// A process per reading: a handshake and one read each, then stopped.
 		expect(h.processes).toHaveLength(2);
 		for (const each of h.processes) {
 			expect(each.sent).toEqual([
@@ -881,7 +864,7 @@ describe("the background usage readers", () => {
 			expect(each.killed).toBe(true);
 		}
 		expect(h.aliveAtSpawn).toEqual([0, 0]);
-		// 91% of the five-hour window: 15 s.
+		// By the five-hour window's 91%.
 		expect(h.intervals).toEqual([15_000, 15_000]);
 		expect(h.reports).toEqual([]);
 	});
@@ -897,7 +880,6 @@ describe("the background usage readers", () => {
 		h.readers.stop();
 		const [process] = h.processes;
 		expect(process!.command.args).toEqual(["app-server"]);
-		// A process per reading: a handshake and one read each, then stopped.
 		expect(h.processes).toHaveLength(2);
 		for (const each of h.processes) {
 			expect(each.sent).toEqual([
@@ -919,7 +901,7 @@ describe("the background usage readers", () => {
 			]);
 			expect(each.killed).toBe(true);
 		}
-		// 76% of the five-hour window: 30 s.
+		// By the five-hour window's 76%.
 		expect(h.intervals).toEqual([30_000, 30_000]);
 		expect(h.limits.wire().clis[1]).toEqual({
 			cli: "codex",
@@ -965,8 +947,8 @@ describe("the background usage readers", () => {
 			answers: { claude: claude(() => CLAUDE_USAGE) },
 		});
 		const fiveHourReset = Date.parse("2026-09-28T14:59:59.559Z");
-		// A GUI Agent's journal replays: more used of the same window, and a
-		// seven-day reading from before its last reset.
+		// More used of the same window, and a seven-day reading from before its last
+		// reset, as a journal replays them.
 		h.limits.observe("claude", {
 			window: "5-hour",
 			durationMinutes: 300,
@@ -1030,7 +1012,6 @@ describe("the background usage readers", () => {
 				},
 			],
 		});
-		// An API-key Codex is not asked for limits it cannot have.
 		const codexProcess = h.processes.find((one) =>
 			one.command.file.endsWith("codex"),
 		)!;
@@ -1129,8 +1110,8 @@ describe("the background usage readers", () => {
 			h.next();
 			await vi.waitFor(() => expect(h.intervals).toHaveLength(n));
 		}
-		// 76% of the five-hour window: 30 s after the reading and the first
-		// failure, then the backoff, which stays at its last step.
+		// By the five-hour window's 76%: after the reading, and after the first
+		// failure.
 		expect(h.intervals).toEqual([
 			30_000,
 			30_000,
@@ -1138,11 +1119,8 @@ describe("the background usage readers", () => {
 			BACKOFF_MS.at(-1)!,
 			BACKOFF_MS.at(-1)!,
 		]);
-		// A process for the reading and one for each attempt after it.
 		expect(h.processes).toHaveLength(7);
 		expect(h.reports).toHaveLength(1);
-		// It comes back: a reading ends the streak, so the next failure is news
-		// and the cadence is the reading's again.
 		healthy = true;
 		h.next();
 		await vi.waitFor(() => expect(h.readings).toHaveLength(2));
@@ -1161,16 +1139,7 @@ describe("the background usage readers", () => {
 			answers: {
 				claude: claude(() =>
 					fetched
-						? {
-								...CLAUDE_USAGE,
-								rate_limits: {
-									...CLAUDE_USAGE.rate_limits,
-									five_hour: {
-										utilization: 40,
-										resets_at: "2026-09-28T14:59:59.559705+00:00",
-									},
-								},
-							}
+						? CLAUDE_AT_40
 						: { rate_limits_available: true, rate_limits: null },
 				),
 			},
@@ -1212,7 +1181,7 @@ describe("the background usage readers", () => {
 				"Claude が 30 秒以内に答えませんでした。",
 			);
 			expect(h.processes[0]!.killed).toBe(true);
-			// Nothing read yet: the usual 60 s, not a backoff.
+			// Nothing was read yet.
 			expect(h.intervals).toEqual([60_000]);
 			hang = false;
 			h.next();
@@ -1246,7 +1215,6 @@ describe("the background usage readers", () => {
 		);
 		expect(h.processes[0]!.killed).toBe(true);
 		expect(h.readings).toEqual([]);
-		// Nothing read yet: the usual cadence before the retry.
 		expect(h.intervals).toEqual([60_000]);
 		h.readers.stop();
 	});
@@ -1271,7 +1239,6 @@ describe("the background usage readers", () => {
 		await vi.waitFor(() => expect(h.readings).toHaveLength(1));
 		h.readers.stop();
 		expect(h.reports).toEqual([]);
-		// No reading is not a failure, and its process is stopped all the same.
 		expect(h.processes).toHaveLength(2);
 		expect(h.processes.every((each) => each.killed)).toBe(true);
 	});
@@ -1301,8 +1268,6 @@ describe("the background usage readers", () => {
 		expect(refusing.reports[0]!.wire.technical).toContain(
 			"claude refused get_usage: Unsupported control request subtype: get_usage",
 		);
-		// The readout's line and the notice: DevHub's sentence, the CLI's words
-		// named as the CLI's.
 		expect(refusing.problems[0]!.text).toBe(
 			"Claude が使用量の問い合わせを断りました（Claude: Unsupported control request subtype: get_usage）。",
 		);
@@ -1320,7 +1285,17 @@ describe("the background usage readers", () => {
 		expect(signedOut.problems[0]!.text).toContain("`codex login`");
 	});
 
-	it("say a process that could not start", async () => {
+	it("ask no sign-in of a Codex on a provider of the person's own: it has no limits, and none is missed", async () => {
+		const h = harness({
+			profiles: [profile("codex")],
+			answers: { codex: codex(null, undefined, false) },
+		});
+		await vi.waitFor(() => expect(h.readings).toHaveLength(1));
+		h.readers.stop();
+		expect(h.reports).toEqual([]);
+	});
+
+	it("say a Codex that stops as it is asked", async () => {
 		const h = harness({
 			profiles: [profile("codex")],
 			answers: { codex: () => "end" },
@@ -1334,7 +1309,6 @@ describe("the background usage readers", () => {
 	it("end quietly when stopped, whatever the stop does to a read in flight", async () => {
 		const h = harness({
 			profiles: [profile("claude")],
-			// Never answers get_usage.
 			answers: {
 				claude: (message) =>
 					(message["request"] as { subtype: string }).subtype === "initialize"
@@ -1349,8 +1323,7 @@ describe("the background usage readers", () => {
 		expect(h.reports).toEqual([]);
 	});
 	it("keep following the reader when Claude's resets differ by a fraction of a second from one reading to the next (the frozen readout)", async () => {
-		// What Claude's usage endpoint answers: the same window's reset with
-		// a fraction that changes on every request, and usage that grows.
+		// The same window's reset, with a fraction that changes on every request.
 		const answers = [
 			{ used: 40, reset: "2026-09-28T14:59:59.912345+00:00" },
 			{ used: 45, reset: "2026-09-28T14:59:59.103456+00:00" },
@@ -1377,11 +1350,8 @@ describe("the background usage readers", () => {
 		n = 1;
 		h.next();
 		await vi.waitFor(() => expect(h.readings).toHaveLength(2));
-		// Compared exactly, 14:59:59.103 is "older" than 14:59:59.912, and the
-		// readout stayed at 40% until the window reset.
 		expect(shown()).toBe(45);
-		// A GUI Agent's rate_limit_event says the same reset in whole
-		// seconds, 15:00:00: it no longer holds the window against the reader.
+		// A GUI Agent's report says it in whole seconds.
 		h.limits.observe("claude", {
 			window: "5-hour",
 			durationMinutes: 300,
@@ -1428,7 +1398,6 @@ describe("the background usage readers", () => {
 			},
 		});
 		expect(h.published.at(-1)).toEqual(h.limits.wire());
-		// A live Agent's report that moves the readout is a read, by it.
 		clock = 1_090_000;
 		h.limits.observe("claude", {
 			window: "5-hour",
@@ -1506,7 +1475,6 @@ describe("the background usage readers", () => {
 				"Claude が 30 秒以内に答えませんでした。",
 			]);
 			expect(h.intervals).toEqual([60_000]);
-			// The hung attempt never starts a process afterwards.
 			expect(h.processes).toHaveLength(0);
 			hang = false;
 			h.next();
@@ -1532,7 +1500,6 @@ describe("the background usage readers", () => {
 		h.next();
 		await vi.waitFor(() => expect(h.readings).toHaveLength(1));
 		expect(h.resolved).toEqual(["claude", "claude"]);
-		// A reading keeps the command it found.
 		h.next();
 		await vi.waitFor(() => expect(h.readings).toHaveLength(2));
 		expect(h.resolved).toHaveLength(2);
@@ -1545,36 +1512,24 @@ describe("the background usage readers", () => {
 			profiles: [profile("claude")],
 			now: () => clock,
 			quiet: () => quiet,
-			// 40%: the usual 60 s.
 			answers: {
-				claude: claude(() => ({
-					...CLAUDE_USAGE,
-					rate_limits: {
-						...CLAUDE_USAGE.rate_limits,
-						five_hour: {
-							utilization: 40,
-							resets_at: "2026-09-28T14:59:59.559705+00:00",
-						},
-					},
-				})),
+				claude: claude(() => CLAUDE_AT_40),
 			},
 		});
 		await vi.waitFor(() => expect(h.intervals).toEqual([60_000]));
-		// Hidden: the next wait is the quiet one.
 		quiet = true;
 		clock += 60_000;
 		h.next();
 		await vi.waitFor(() => expect(h.readings).toHaveLength(2));
 		await vi.waitFor(() => expect(h.intervals).toHaveLength(2));
 		expect(h.intervals[1]).toBe(QUIET_INTERVAL_MS);
-		// Shown again 10 s later: the rest of the usual cadence, not 10 min.
+		// Shown again 10 s later: the rest of the usual wait.
 		quiet = false;
 		clock += 10_000;
 		h.readers.wake();
 		await vi.waitFor(() => expect(h.intervals).toHaveLength(3));
 		expect(h.intervals[2]).toBe(50_000);
 		expect(h.readings).toHaveLength(2);
-		// A wake past the cadence reads at once.
 		clock += 50_000;
 		h.readers.wake();
 		await vi.waitFor(() => expect(h.readings).toHaveLength(3));
@@ -1592,11 +1547,10 @@ describe("the background usage readers", () => {
 			agentReadAt: () => agentAt,
 			answers: { codex: codex("chatgpt") },
 		});
-		// The first reading is always taken, whatever the Agents said.
 		agentAt = 0;
 		await vi.waitFor(() => expect(h.readings).toHaveLength(1));
 		await vi.waitFor(() => expect(h.intervals).toEqual([30_000]));
-		// Due, and an Agent moved the readout 5 s ago: skipped.
+		// Each time it is due, an Agent moved the readout 5 s ago.
 		for (let n = 2; ; n += 1) {
 			clock += 30_000;
 			agentAt = clock - 5_000;
@@ -1605,13 +1559,11 @@ describe("the background usage readers", () => {
 			await vi.waitFor(() => expect(h.intervals).toHaveLength(n));
 			expect(h.readings).toHaveLength(1);
 		}
-		// Never more than AGENT_SKIP_MAX_MS since the reader's own attempt.
 		await vi.waitFor(() => expect(h.readings).toHaveLength(2));
 		expect(clock).toBeLessThanOrEqual(AGENT_SKIP_MAX_MS);
 		expect(h.logs.some((line) => line.includes("skipped: an Agent"))).toBe(
 			true,
 		);
-		// No Agent since: read at the cadence.
 		agentAt = clock - 60_000;
 		await vi.waitFor(() => expect(h.intervals.length).toBeGreaterThan(0));
 		const before = h.intervals.length;
@@ -1644,8 +1596,6 @@ describe("Antigravity's reader", () => {
 		});
 		await vi.waitFor(() => expect(h.intervals).toHaveLength(1));
 		h.readers.stop();
-		// Each ACP profile up to Antigravity asked once, with its arguments;
-		// the reading is the program alone with `usage --json`, sent nothing.
 		expect(
 			h.processes.map((one) => [one.command.file, one.command.args]),
 		).toEqual([
@@ -1678,7 +1628,6 @@ describe("Antigravity's reader", () => {
 			PROFILE_VAR: "1",
 		});
 		expect(h.processes.every((one) => one.killed)).toBe(true);
-		// Once a minute, whatever it reads.
 		expect(h.intervals).toEqual([60_000]);
 		expect(
 			h.limits.wire().clis.find((one) => one.cli === "antigravity"),

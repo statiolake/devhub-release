@@ -1,17 +1,12 @@
-/**
- * The folder of a Workspace asked for (`openedFolder.ts`), against real
- * folders and a real repository: found where it is, its worktree made first,
- * or the reason why not.
- */
+/** Against real folders and a real repository. */
 
+import { anAgentId, anOperationId } from "../../model/ids.testKit.js";
 import type { EffectOf } from "../../model/coordinator.js";
-import { type AgentId, agentId } from "../../model/ids.js";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { type AgentId } from "../../model/ids.js";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
-	operationId,
 	operationToken,
 	requestedLocation,
 	type ProviderEvent,
@@ -28,9 +23,10 @@ import { runGit, type GitCommand, gitIn } from "./git.js";
 import { command as untrusting, TRUSTING } from "./gitRepository.testKit.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { OpenedFolders } from "./openedFolder.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const token = operationToken(
-	operationId("550e8400-e29b-41d4-a716-446655440000"),
+	anOperationId("550e8400-e29b-41d4-a716-446655440000"),
 	1,
 );
 // A hook of the repository's runs in these.
@@ -38,14 +34,10 @@ const command: GitCommand = { ...untrusting, trust: TRUSTING };
 
 let parent: string;
 beforeEach(async () => {
-	parent = await realpath(await mkdtemp(join(tmpdir(), "devhub-opened-")));
+	parent = makeTempDir("devhub-opened-");
 });
-afterEach(async () => {
-	await rm(parent, { recursive: true, force: true });
-});
-
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
-/** Its Workspace closed before it was open, one Agent asked for in it. */
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
+/** Closed before it was open, one Agent asked for in it. */
 const left: EffectOf<"leave_opening"> = {
 	kind: "leave_opening",
 	agentIds: [AGENT],
@@ -89,7 +81,7 @@ const wanted = (
 	work: WorktreeWork = { kind: "branch" },
 ): WorktreeWanted => ({ clone: join(parent, "app"), work, branch });
 
-/** The clone those are asked of, with a branch `topic`. */
+/** The clone the worktrees are asked of, with a branch `topic`. */
 async function cloned(): Promise<string> {
 	const clone = join(parent, "app");
 	await mkdir(clone);
@@ -106,7 +98,7 @@ describe("the folder of a Workspace asked for", () => {
 		const { events, find } = folders();
 		await find(`${parent}/`);
 		expect(events).toMatchObject([
-			{ type: "workspace_path_resolved", location: { path: parent } },
+			{ kind: "workspace_path_resolved", location: { path: parent } },
 		]);
 	});
 
@@ -116,7 +108,7 @@ describe("the folder of a Workspace asked for", () => {
 		const { events, find } = folders();
 		await find(file);
 		const [event] = events;
-		if (event?.type !== "workspace_path_unresolved")
+		if (event?.kind !== "workspace_path_unresolved")
 			throw new Error("it was found");
 		expect(event.reason).toContain(file);
 		expect(event.failure).toMatchObject({
@@ -124,11 +116,11 @@ describe("the folder of a Workspace asked for", () => {
 			detail: `フォルダをワークスペースとして開けませんでした: ${event.reason}`,
 		});
 		expect(events[0]).not.toHaveProperty("askerSays");
-		// One that is not there: its name once, too.
+		// One that is not there.
 		const gone = join(parent, "gone");
 		await find(gone);
 		const missing = events[1];
-		if (missing?.type !== "workspace_path_unresolved")
+		if (missing?.kind !== "workspace_path_unresolved")
 			throw new Error("it was found");
 		expect(missing.failure.detail?.split(gone)).toHaveLength(2);
 	});
@@ -139,7 +131,7 @@ describe("the folder of a Workspace asked for", () => {
 		await find("/not/where/it/goes", wanted("topic"));
 		expect(events).toMatchObject([
 			{
-				type: "workspace_path_resolved",
+				kind: "workspace_path_resolved",
 				location: { path: join(parent, "app_topic") },
 			},
 		]);
@@ -148,7 +140,7 @@ describe("the folder of a Workspace asked for", () => {
 		await find("/not/where/it/goes", wanted("never-was"));
 		expect(events).toMatchObject([
 			{
-				type: "workspace_path_unresolved",
+				kind: "workspace_path_unresolved",
 				failure: { code: "workspace_unavailable" },
 				reason: expect.stringContaining("never-was"),
 				askerSays: true,
@@ -196,11 +188,11 @@ describe("the folder of a Workspace asked for", () => {
 		const { events, said, closed, opened, find } = folders(() => git.promise);
 		const finding = find("/not/where/it/goes", wanted("topic"));
 		opened.leave(left);
-		expect(events).toMatchObject([{ type: "workspace_path_unresolved" }]);
+		expect(events).toMatchObject([{ kind: "workspace_path_unresolved" }]);
 		expect(closed).toEqual([AGENT]);
 		git.resolve(command);
 		await finding;
-		// What comes after is late, and the coordinator drops it.
+		// The rest of the making is late.
 		expect(said).toEqual([]);
 	});
 
@@ -245,7 +237,6 @@ describe("the folder of a Workspace asked for", () => {
 			"#!/bin/sh\necho left > left-by-a-hook\n",
 			{ mode: 0o755 },
 		);
-		/** The machines held as what was made is taken away. */
 		let held: readonly string[] = [];
 		const exec = (request: ExecRequest) => {
 			const answer = command.runtime.exec(request);

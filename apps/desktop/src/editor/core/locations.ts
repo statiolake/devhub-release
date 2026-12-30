@@ -1,8 +1,7 @@
 /**
  * What the jump keys do with a server's `Location`s (`docs/language-servers.md`
  * "Features, keys and how each is drawn"): the first as a jump, or all as the
- * text of a result list. Shared by the jumps of `actions/definition.ts`, the
- * list of references and `:diagnostics`.
+ * text of a result list.
  */
 
 import { rangeStart } from "./types";
@@ -14,7 +13,6 @@ import type { JumpLocation } from "./pending";
 import { currentBuffer } from "../session/model";
 import { listBelow } from "../session/windows";
 
-/** The jump a location is: its range's start, in its file. */
 export function jumpOf(location: Location): JumpLocation {
   return {
     pos: rangeStart(location.range),
@@ -45,10 +43,7 @@ export function locationListText(
     .join("\n");
 }
 
-/**
- * `locations` as a read-only result list below the window, titled
- * `title` (`<CR>` on a line opens it); `texts` as `locationListText`'s.
- */
+/** A read-only result list below the window; `texts` as `locationListText`'s. */
 export function showLocationList(
   ctx: ExContext,
   title: string,

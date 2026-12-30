@@ -1,14 +1,13 @@
 /**
  * An Agent's MCP servers as its CLI last listed them, and the last of the
- * person's requests about them the CLI refused: what the MCP panel draws
- * (`Transcript.mcp`). They are the conversation's, and stand while its CLI is
- * started again.
+ * person's requests about them the CLI refused. They are the conversation's,
+ * and stand while its CLI is started again.
  */
 
 import type { McpServer, McpState } from "../../../model/conversation.js";
 
 export class McpReport<Listed> {
-	/** What the CLI last listed; undefined until it has. */
+	/** Undefined until the CLI has listed them. */
 	private servers: readonly Listed[] | undefined;
 	/** The last request the CLI refused, and whether it was the list. */
 	private refusal:
@@ -17,7 +16,6 @@ export class McpReport<Listed> {
 
 	constructor(private readonly drawn: (server: Listed) => McpServer) {}
 
-	/** The panel's state, with what is under way (`working`) and did not load (`pluginErrors`) now. */
 	state(
 		working: (servers: readonly McpServer[]) => McpState["working"],
 		pluginErrors: McpState["pluginErrors"],
@@ -31,7 +29,6 @@ export class McpReport<Listed> {
 		};
 	}
 
-	/** The list asked for came: the servers as they stand now. */
 	listed(servers: readonly Listed[]): void {
 		this.servers = servers;
 		this.listCame();
@@ -43,9 +40,8 @@ export class McpReport<Listed> {
 	}
 
 	/**
-	 * A request was written: what the one before it ended in has been read,
-	 * and its own outcome replaces it. Of a list asked for again, only why the
-	 * last list did not come.
+	 * A request was written: what the one before it ended in has been read. Of a
+	 * list asked for again, only why the last list did not come is let go.
 	 */
 	asked(what: "list" | "change"): void {
 		if (what === "list") this.listCame();

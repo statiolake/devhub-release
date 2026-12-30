@@ -1,41 +1,12 @@
 /**
- * The LSP trace (`docs/language-servers.md`, "The LSP trace"): each
- * server's conversation with DevHub, as its connection saw each message
- * cross the server's pipes (`connection.ts`, the one recording point), and
- * what happened around it: the process's start, exit and restarts, its
- * stderr, DevHub's anomalies about it.
- *
- * - **One record per server** (name, root): a ring of the last
- *   `TRACE_ENTRIES` lines or `TRACE_CHARS` characters, whichever is less,
- *   in the host's memory only. It is never written anywhere; a page reads it
- *   (`lsp/trace/read`) and hears what is added (`lsp/trace/entries`).
- * - **The level.** Messages are recorded while a page wants them (its view
- *   is open, or `editor.lsp_trace`); otherwise a message costs a check or
- *   two. What the server says to the person (`window/logMessage`,
- *   `window/showMessage`, stderr) and what happens to its process are
- *   always kept, as the server's log always was, each at its own time; so
- *   is its last `initialize` in short (`LspTraceInit`, once per start), so
- *   a record from before recording began still says what the server is.
- * - **An anomaly said again** word for word is kept once, at its first
- *   time, counting the times (`repeats`) and the last (`lastAt`): a
- *   notification nothing hears is one finding per (server, method), not a
- *   line per message, and none is dropped.
- * - **Cut.** A string longer than `TRACE_STRING` characters, an array longer
- *   than `TRACE_ITEMS` and whatever is past `TRACE_NODES` values are cut,
- *   saying so in place and the payload's whole size; a method the page asks
- *   for whole (`LspTraceLevel.full`) is cut only past `TRACE_DEPTH` levels.
- * - **Redacted, by one rule** (`redact`, `redactText`): a value under a key
- *   that names a secret, every value of an environment, and a string shaped
- *   as a credential are replaced with `REDACTED` before they are kept, so
- *   no secret reaches the record, the page or a copy.
- * - **Paired.** A response names its request (`answers`, `elapsedMs`), a
- *   `$/cancelRequest` the request it cancels; a response to no request in
- *   the record, and a message that is not JSON-RPC, carry their `anomaly`.
+ * The LSP trace of this host (`docs/language-servers.md`, "The LSP trace"): one
+ * record per server, in memory only, redacted before anything is kept.
  */
 
+import { isProvided } from "./features.js";
 import { baseName } from "../../model/pathNames.js";
 import { withoutQuery } from "../../model/urlText.js";
-import { asRecord, isRecord, listIn } from "../../model/record.js";
+import { asRecord, asString, isRecord, listIn } from "../../model/record.js";
 import { firstSaid, cutTo } from "../../model/cutText.js";
 import {
   CodeActionRequest,
@@ -93,17 +64,17 @@ import { fnv1a } from "../../model/fnv1a.js";
 export { TRACE_ENTRIES };
 /** The most characters (payloads' JSON and texts) one server's record keeps. */
 export const TRACE_CHARS = 8 * 1024 * 1024;
-/** A longer string is cut to this many characters. */
+/** Characters of a string, and items of an array, kept in place. */
 export const TRACE_STRING = 4_096;
-/** A longer array is cut to this many items. */
 export const TRACE_ITEMS = 100;
 /** Values kept of one payload at most. */
 export const TRACE_NODES = 20_000;
-/** Values deeper than this in a payload are cut, asked for whole or not: what reads one goes as deep as it does. */
+/**
+ * Values deeper than this are cut, asked for whole or not: what reads a payload
+ * goes as deep as it does.
+ */
 export const TRACE_DEPTH = 200;
-/** How often what was recorded goes to the pages that want it. */
 export const TRACE_FLUSH_MS = 100;
-/** Messages kept whatever the level: what the server says to the person. */
 export const ALWAYS_RECORDED: ReadonlySet<string> = new Set([
   LogMessageNotification.method,
   ShowMessageNotification.method,
@@ -118,10 +89,9 @@ const PROTOCOL_TOKENS: ReadonlySet<string> = new Set([
   "partialresulttoken",
 ]);
 
-/** An environment: every value of it is replaced, its names kept. */
+/** The keys that hold an environment; its names are kept. */
 const ENVIRONMENT_KEYS: ReadonlySet<string> = new Set(["env", "environment"]);
 
-/** What `key` holds: a secret, an environment, or neither. */
 export function keyHolds(key: string): "secret" | "environment" | undefined {
   const name = key.toLowerCase().replace(/[^a-z0-9]/gu, "");
   if (ENVIRONMENT_KEYS.has(name)) return "environment";
@@ -166,9 +136,7 @@ function keptText(
 // ---- keeping a payload -------------------------------------------------------------
 
 interface Keeping {
-  /** Keep it whole: cut by its depth alone. */
   readonly whole: boolean;
-  /** Secrets known by value. */
   readonly known: ((text: string) => string) | undefined;
   nodes: number;
   cut: boolean;
@@ -271,7 +239,6 @@ export function redact(
 
 // ---- summaries -------------------------------------------------------------------
 
-/** `value` as JSON, for the start of it to be shown: cut as the record is. */
 const jsonOf = (value: unknown): string => JSON.stringify(redact(value).value);
 
 /** A URI's last part: `file:///a/b/main.go` → `main.go`. */
@@ -315,6 +282,8 @@ function docText(text: unknown): string {
     : "no text";
 }
 
+const fileOf = (uri: unknown): string => baseOf(uri) ?? "?";
+
 function paramsSummary(method: string, params: unknown): string {
   const p = asRecord(params);
   if (p === undefined)
@@ -326,7 +295,7 @@ function paramsSummary(method: string, params: unknown): string {
   const doc = asRecord(p["textDocument"]);
   switch (method) {
     case DidOpenTextDocumentNotification.method:
-      return `${baseOf(doc?.["uri"]) ?? "?"} v${String(doc?.["version"])} ${String(doc?.["languageId"])}, ${docText(doc?.["text"])}`;
+      return `${fileOf(doc?.["uri"])} v${String(doc?.["version"])} ${String(doc?.["languageId"])}, ${docText(doc?.["text"])}`;
     case DidChangeTextDocumentNotification.method: {
       const changes = listIn(p["contentChanges"]);
       const whole = changes.find(
@@ -336,14 +305,14 @@ function paramsSummary(method: string, params: unknown): string {
         const text = asRecord(one)?.["text"];
         return n + (typeof text === "string" ? text.length : 0);
       }, 0);
-      return `${baseOf(doc?.["uri"]) ?? "?"} v${String(doc?.["version"])}, ${
+      return `${fileOf(doc?.["uri"])} v${String(doc?.["version"])}, ${
         whole !== undefined
           ? `whole text, ${docText(asRecord(whole)?.["text"])}`
           : `${plural(changes.length, "change")}, ${String(typed)} chars inserted`
       }`;
     }
     case DidSaveTextDocumentNotification.method:
-      return `${baseOf(doc?.["uri"]) ?? "?"}${p["text"] === undefined ? "" : `, ${docText(p["text"])}`}`;
+      return `${fileOf(doc?.["uri"])}${p["text"] === undefined ? "" : `, ${docText(p["text"])}`}`;
     case PublishDiagnosticsNotification.method: {
       const list = listIn(p["diagnostics"]);
       const counts = new Map<string, number>();
@@ -355,7 +324,7 @@ function paramsSummary(method: string, params: unknown): string {
             : "unspecified";
         counts.set(name, (counts.get(name) ?? 0) + 1);
       }
-      return `${baseOf(p["uri"]) ?? "?"}${p["version"] === undefined ? "" : ` v${String(p["version"])}`}: ${
+      return `${fileOf(p["uri"])}${p["version"] === undefined ? "" : ` v${String(p["version"])}`}: ${
         list.length === 0
           ? "none"
           : [...counts].map(([name, n]) => `${String(n)} ${name}`).join(", ")
@@ -488,7 +457,6 @@ function resultSummary(method: string | undefined, result: unknown): string {
   return keysSummary(r);
 }
 
-/** The error codes the record names. */
 const ERROR_NAMES: ReadonlyMap<unknown, string> = new Map<unknown, string>([
   [LSPErrorCodes.RequestCancelled, " cancelled"],
   [LSPErrorCodes.ContentModified, " content modified"],
@@ -537,19 +505,17 @@ function nameOf(info: unknown): string | undefined {
     : one["name"];
 }
 
-/** A server's capabilities by name: those it has (not `false` or `null`), `Provider` dropped, sorted. */
+/** A server's capabilities by name: those it has (`isProvided`), `Provider` dropped, sorted. */
 export function capabilityNames(capabilities: unknown): string[] {
   return Object.entries(asRecord(capabilities) ?? {})
-    .filter(([, value]) => value !== false && value !== null)
+    .filter(([, value]) => isProvided(value))
     .map(([name]) => name.replace(/Provider$/u, ""))
     .sort();
 }
 
 // ---- the record ------------------------------------------------------------------
 
-/** What a connection records into (`LspConnectionOptions.trace`). */
 export interface TraceSink {
-  /** A message as it was written to the server (`out`) or read from it (`in`). */
   message(dir: LspDirection, message: unknown): void;
 }
 
@@ -563,7 +529,7 @@ function idKey(dir: LspDirection, id: unknown): string {
 function docOf(params: unknown): string | undefined {
   const p = asRecord(params);
   const uri = asRecord(p?.["textDocument"])?.["uri"] ?? p?.["uri"];
-  return typeof uri === "string" ? uri : undefined;
+  return asString(uri);
 }
 
 function costOf(entry: LspTraceEntry): number {
@@ -575,7 +541,6 @@ function costOf(entry: LspTraceEntry): number {
   );
 }
 
-/** One server's record. */
 export class TraceRing implements TraceSink {
   readonly server: string;
   readonly root: string;
@@ -586,7 +551,6 @@ export class TraceRing implements TraceSink {
   #seq = 0;
   /** Requests sent and not answered yet, by direction and id. */
   readonly #asked = new Map<string, Asked>();
-  /** A stderr line not ended yet. */
   #stderr = "";
   /** Its last `initialize`, in short; and the id of that request while unanswered. */
   #init: LspTraceInit | undefined;
@@ -604,12 +568,10 @@ export class TraceRing implements TraceSink {
     return this.#entries;
   }
 
-  /** Its last `initialize`, in short; none before its first start. */
   get init(): LspTraceInit | undefined {
     return this.#init;
   }
 
-  /** How many characters it holds, as its limit counts them. */
   get chars(): number {
     return this.#chars;
   }
@@ -617,7 +579,6 @@ export class TraceRing implements TraceSink {
   message(dir: LspDirection, message: unknown): void {
     const m = asRecord(message);
     const method = typeof m?.["method"] === "string" ? m["method"] : undefined;
-    // Its `initialize`, whatever the level: once per start.
     if (method === InitializeRequest.method && dir === "out") this.#asking(m!);
     else if (
       this.#initId !== undefined &&
@@ -719,16 +680,14 @@ export class TraceRing implements TraceSink {
     });
   }
 
-  /** The server's process started, and what is said of it. */
   started(text: string): void {
     this.flushStderr();
     this.#system("devhub", text, { started: true });
   }
 
-  /** A line of what happened around the conversation: always kept. */
+  /** Always kept, whatever the level. */
   system(source: LspTraceSource, text: string): void {
     if (source === "stderr") {
-      // Lines, as the server ended them; the rest waits for its end.
       const all = this.#stderr + text;
       const lines = all.split("\n");
       this.#stderr = lines.pop() ?? "";
@@ -883,13 +842,11 @@ export class TraceRing implements TraceSink {
   }
 }
 
-/** Where what is added goes: a page's port, as the client knows it. */
 export interface TraceWatcher {
   readonly closed: boolean;
   notify(method: "lsp/trace/entries", params: TraceStreams): void;
 }
 
-/** `entries` of `ring`'s record, as a page is told them. */
 function streamOf(ring: TraceRing, entries: LspTraceEntry[]): LspTraceStream {
   return {
     server: ring.server,
@@ -899,9 +856,7 @@ function streamOf(ring: TraceRing, entries: LspTraceEntry[]): LspTraceStream {
   };
 }
 
-/** Every server's record on this host, and the pages that want it. */
 export class LspTrace {
-  /** Secrets known by value (the broker's, in the UI host). */
   readonly known: ((text: string) => string) | undefined;
   readonly #rings = new Map<string, TraceRing>();
   readonly #pages = new Map<TraceWatcher, LspTraceLevel>();
@@ -914,17 +869,14 @@ export class LspTrace {
     this.known = known;
   }
 
-  /** Whether messages are recorded now: some page wants them. */
   get on(): boolean {
     return this.#on;
   }
 
-  /** The methods kept whole. */
   get full(): ReadonlySet<string> {
     return this.#full;
   }
 
-  /** The record of (name, root), made the first time it is asked. */
   ring(server: string, root: string): TraceRing {
     const key = serverKey(server, root);
     let ring = this.#rings.get(key);
@@ -935,13 +887,11 @@ export class LspTrace {
     return ring;
   }
 
-  /** What `page` wants now (`lsp/trace/level`). */
   level(page: TraceWatcher, level: LspTraceLevel): void {
     this.#pages.set(page, level);
     this.#levelChanged();
   }
 
-  /** `page` is gone. */
   forget(page: TraceWatcher): void {
     if (this.#pages.delete(page)) this.#levelChanged();
   }
@@ -957,7 +907,7 @@ export class LspTrace {
     this.#queued.clear();
   }
 
-  /** A line was added to `ring`: to the pages that want it, at the next flush. */
+  /** To the pages that want it, at the next flush. */
   added(ring: TraceRing, entry: LspTraceEntry): void {
     if (!this.#on) return;
     const queued = this.#queued.get(ring);

@@ -1,42 +1,27 @@
-/* A row is fixed leading columns, then the words, then the marks and the
-   controls; the whole of what it knows is in its tooltip, where there is room
-   for it. No row can push the Sidebar into horizontal overflow, whatever its
-   label, branch or path is.
-
-   It is the one row (`.mac-list-row`: its height, its corner, its ink, its
-   states), laid as a column: its first line, and its second under it. Only
-   that layout is here. */
+/*
+ * The Sidebar's own layout of the one row (`.mac-list-row`: its height, its
+ * corner, its ink, its states). No row can push the Sidebar into horizontal
+ * overflow, whatever its label, branch or path is.
+ */
 .mac-list-row.sidebar-row {
   position: relative;
   overflow: hidden;
   flex-direction: column;
   align-items: stretch;
   gap: 0;
-  /* One value above the content and the same value below it, whatever the
-     row has to say: `--row-height` is the first line's leading and this
-     above and below it, and a second line adds its own leading and nothing
-     else (`--row-height-double`).
-
-     The leading half is the list's indent from the pane's edge — see
-     `--sidebar-row-inset` in `tokens.css` — and it is padding on the row and
-     not a margin, so the hover wash and the selection fill still run the whole
-     width of the pane with the words inset inside them, which is how a source
-     list draws a selected row. The rail takes it back off; it is one of the
-     things the collapse subtracts. */
+  /*
+   * The leading inset (`--sidebar-row-inset`) is padding on the row and not a
+   * margin, so the hover wash and the selection fill still run the whole width
+   * of the pane with the words inset inside them, which is how a source list
+   * draws a selected row. The rail takes it back off.
+   */
   padding-block: var(--space-1);
   padding-inline: var(--sidebar-row-inset) 0;
 }
 
 /*
- * A row's first line: the glyph, the name, and every control the row has.
- *
- * The controls are here rather than on the row so that they take their width
- * out of *this* line and no other: a second line is a sibling of this, and
- * runs to the row's trailing edge under the marks and the buttons.
- *
- * It carries the row's floor, and the row states only padding: every row then
- * centres its first line's mark at exactly `--row-height / 2` from its own
- * top, however many lines it has.
+ * A row's line: the glyph, the name, and every control the row has. It carries
+ * the row's floor, and the row states only padding.
  */
 .row-head {
   display: flex;
@@ -45,10 +30,6 @@
   align-items: center;
 }
 
-/* Hover, the selection (`aria-selected` on the row's tree item) and the
-   current one while the keys are in the Sidebar (`data-current` on it,
-   `rowContext.ts`) are the row primitive's (`macos.css`, "States, once"). */
-
 .sidebar-context-button {
   display: flex;
   overflow: hidden;
@@ -56,9 +37,10 @@
   height: 100%;
   flex: 1;
   align-items: center;
-  /* The space between the glyph column and the label. The glyph is a sibling
-     and not in here: it may be the link to the row's GitHub page, which cannot
-     go inside a button. */
+  /*
+   * The glyph is a sibling and not in here: it may be the link to the row's
+   * GitHub page, which cannot go inside a button.
+   */
   padding: 0 var(--space-2);
   border: 0;
   background: transparent;
@@ -67,14 +49,12 @@
   text-align: left;
 }
 
-/* The button is on the first line, but the row is what a person clicks: the
-   branch under the name is part of the same row and clicking it must select
-   the same thing. So the button's hit area is stretched over the whole row
-   rather than the second line being given a click handler of its own — one
-   target, and no second path to the same selection that could drift from it.
-
-   The row's own controls are raised above it, because they are the exception:
-   they are the parts of a row that mean something else. */
+/*
+ * The row is what a person clicks, so the button's hit area is stretched over
+ * all of it: one target, and no second path to the same selection that could
+ * drift from it. The row's own controls are raised above it: they mean
+ * something else.
+ */
 .sidebar-context-button::after {
   position: absolute;
   content: "";
@@ -92,51 +72,29 @@
   stroke-width: 1.5;
 }
 
-/* The one exception, and it is a small one: a dot. An outline of a dot at this
-   size is a dot with a hole in it, or a smudge, depending on the display. */
 .sidebar-glyph .glyph-fill {
   fill: currentcolor;
   stroke: none;
 }
 
 /*
- * ------------------------------------------------- colour, and when there is
- *
  * At rest the Sidebar has exactly one coloured thing in it: an Agent's status
- * mark. Everything else — the folder, the repository, the worktree, GitHub's
- * Issue and pull-request marks, every trailing control — is the row's own ink.
+ * mark. Everything else is the row's own ink. A column in which twenty marks
+ * are coloured has no colour in it: the eye stops sorting by hue and goes back
+ * to reading. With one colour left, "which Agent is waiting for me" is answered
+ * from the far side of the room.
  *
- * That is not restraint for its own sake. A column in which twenty marks are
- * coloured has no colour in it: the eye stops sorting by hue and goes back to
- * reading, which is the thing a Sidebar exists to save you from. With one
- * colour left, "which Agent is waiting for me" is answered from the far side
- * of the room.
- *
- * Colour is not lost, it is *asked for*: hovering a row, or reaching it with
- * the keyboard, lights that row's marks. So the state of an Issue is a
- * pointer-move away rather than gone, and it is never more than one row at a
- * time. Nothing here is keyed to selection — a selected row is where you *are*,
- * not something that needs saying twice, and it already has the fill and the
- * semibold label.
- *
- * The condition is written the same way every time it appears below: the row
- * is hovered, or something inside it has keyboard focus, or the row *is* the
- * focused control (a row that is itself a button). Focus is
- * `:focus-visible` and not `:focus`, so clicking a row does not leave it lit
- * after the pointer has gone somewhere else.
+ * Hovering a row, or reaching it with the keyboard, lights that row's marks.
+ * Nothing here is keyed to selection: a selected row is where you *are*, and it
+ * already has the fill.
  */
 
-/* The one leading column, and the whole of what a row leads with: the folder
-   or terminal glyph on a Workspace or Scratch row, the status mark on an
-   Agent's. There is no second column before it and no depth in front of it, so
-   every mark in the list is at one x whatever the row is — which is what makes
-   the statuses a column a person can run an eye down, and what makes the rail
-   the same rows with their indent and their words taken off.
-
-   Grey at rest with everything else — at `--secondary`, the one
-   ink every mark in a row rests at, so the folder on the left and GitHub's
-   mark on the right weigh the same; the accent — Finder's own treatment for a
-   source-list icon — is what hover restores. */
+/*
+ * The one leading column, and the whole of what a row leads with. There is no
+ * second column before it, so the marks are a column a person can run an eye
+ * down, and the rail is the same rows with their indent and their words taken
+ * off.
+ */
 .row-glyph {
   display: flex;
   width: var(--icon-size);
@@ -148,21 +106,16 @@
   transform: translateY(var(--sidebar-glyph-optical-shift));
 }
 
-/* An Agent's mark is the exception: it is a status mark, round, and it is
-   levelled against the *row* (`--row-height / 2`), not against a label's
-   baseline beside it. */
+/*
+ * A status mark is round, and it is levelled against the *row*, not against a
+ * label's baseline beside it.
+ */
 .agent-row .row-glyph {
   transform: none;
-  /* Indented under its Workspace: the column starts where the Workspace's
-     words do, counted here from the end of the row's own inset, which is
-     where this column would otherwise be. The rail takes the
-     indent off; the Sidebar growing out of the rail grows it back in — see
-     "The tree growing in" (`sidebarRail.css`). */
   margin-left: var(--sidebar-agent-indent);
 }
 
-/* Asleep: the one mark in the quieter ink, since most Agents are most of the
-   time. */
+/* Asleep: in the quieter ink, since most Agents are most of the time. */
 .agent-row
   .row-glyph[data-asleep]
   .mac-status[data-status="idle"]
@@ -170,8 +123,6 @@
   color: var(--tertiary);
 }
 
-/* What the row is fills the column; an Agent's status mark is sized by the
-   mark (`.mac-status-mark`). */
 .row-glyph > .sidebar-glyph {
   width: var(--icon-size);
   height: var(--icon-size);
@@ -179,19 +130,13 @@
 
 /*
  * A row's text: the name, then what is worth knowing beside it, on one line
- * that fades out rather than ellipsising.
+ * that fades out where it meets the marks. The order is the ranking: the name
+ * is first, so it is the last thing to go.
  *
- * The name leads and is followed by what qualifies it — a Workspace's branch,
- * what an Agent is doing and its runtime note — in one run of text that is simply
- * allowed to be longer than the column; the marks are in a group of their own
- * at the trailing edge, which this run passes *under*. The order is the
- * ranking: the name is first, so the name is the last thing to go.
- *
- * The fade is that passing-under, drawn. An ellipsis says something was cut,
- * at a particular character, and the row would say it once for the name and
- * once for the branch; a fade says it once, where the text meets the marks.
- * It is a mask on this element only, and a run that fits is drawn whole,
- * whether its box is the column's width or its own (`.has-issue-title`).
+ * An ellipsis says something was cut, at a particular character, and the row
+ * would say it once for the name and once for the branch; a fade says it once.
+ * A run that fits is drawn whole, whether its box is the column's width or its
+ * own (`.has-issue-title`).
  */
 .row-text {
   display: flex;
@@ -202,8 +147,7 @@
 
      The line is the head's whole height, so a tag's pill (`.row-model`),
      taller than the words' own line, is inside it to its foot. And it is a
-     length, not `normal`: a glyph from a fallback font — kana and kanji, 「」, an emoji — does not
-     make it taller than the box that clips it. With `normal` such a
+     length, not `normal` (`tokens.css` says why). With `normal` such a
      fallback's ascent pushes the baseline down a pixel or two, and the
      descenders (g, j, p, q, y), a cedilla and the emoji's foot are cut off
      at the bottom of the row. */
@@ -215,14 +159,15 @@
   align-items: baseline;
   column-gap: var(--space-2);
   white-space: nowrap;
-  /* Opaque up to the last 20 pixels, then out. `mask-image` and not a
-     gradient overlay: an overlay would have to be painted in the row's own
-     colour, and a row's colour changes under the pointer and under selection,
-     so it would be a third place that has to know the fill. A mask takes the
-     text out instead, whatever is behind it.
-
-     It is put on by the run's own overflow: a scroll timeline has no time
-     where there is nothing to scroll, and the animation then does nothing. */
+  /*
+   * Opaque up to the last 20 pixels, then out. `mask-image` and not a gradient
+   * overlay: an overlay would have to be painted in the row's own colour, and a
+   * row's colour changes under the pointer and under selection. A mask takes
+   * the text out instead, whatever is behind it.
+   *
+   * It is put on by the run's own overflow: a scroll timeline has no time
+   * where there is nothing to scroll, and the animation then does nothing.
+   */
   animation: row-text-cut linear both;
   animation-timeline: scroll(self inline);
 }
@@ -239,9 +184,11 @@
   }
 }
 
-/* A row with tags is not faded, since a tag is whole or not there: the name
-   before the tags gives way with an ellipsis (`.row-run`), and so does the
-   context after them. So they have the whole line, its last 20 pixels too. */
+/*
+ * A row with tags is not faded, since a tag is whole or not there: the name
+ * before the tags and the context after them give way with an ellipsis. So they
+ * have the whole line, its last 20 pixels too.
+ */
 .row-text:has(> .row-run > .row-model) {
   animation: none;
 }
@@ -251,8 +198,10 @@
   text-overflow: ellipsis;
 }
 
-/* A managed Workspace whose stopped agent can be resumed (完了): quiet,
-   like the branch; the tooltip says which agent and how. */
+/*
+ * A managed Workspace whose stopped agent can be resumed (完了): quiet, like
+ * the branch.
+ */
 .row-resumable {
   flex: none;
   margin-right: var(--space-1);
@@ -262,8 +211,7 @@
   pointer-events: none;
 }
 
-/* A done Workspace DevHub would not close by itself (`board.tidy`): a quiet
-   word, the reason in the row's tooltip. */
+/* A done Workspace DevHub would not close by itself (`board.tidy`). */
 .row-tidy {
   flex: none;
   color: var(--status-working);
@@ -271,11 +219,10 @@
   font-weight: var(--weight-medium);
 }
 
-/* Everything after the name on that run is context, so it is dimmed and set
-   small: a Workspace's branch, what an Agent is doing, an Agent's runtime
-   note. None shrinks: they are
-   carried past the edge of the column and faded, the one truncation rule this
-   row has. */
+/*
+ * The context after the name. None shrinks: it is carried past the edge of the
+ * column and faded.
+ */
 .row-branch,
 .row-name,
 .row-note {
@@ -285,15 +232,16 @@
   font-weight: var(--weight-regular);
 }
 
-/* But a fade needs words to fade. Context that would show two or three
-   letters before the edge ("Ba" of "Bash…") reads as a glitch, not as words
-   running out; so the last piece of context takes the line only while 6em of
-   it fit — its basis — and otherwise wraps onto the line `.row-text` keeps out
-   of sight, and the row is just its name. 6em and not less because the last
-   20px of the line are the fade: what is left clear is five or six letters,
-   a word's worth. With room it grows to its whole
-   width and fades at the edge as before. One before it takes the line only
-   whole (`flex: none`), and one that wraps takes everything after it along. */
+/*
+ * A fade needs words to fade. Context that would show two or three letters
+ * before the edge ("Ba" of "Bash…") reads as a glitch, not as words running
+ * out; so the last piece of context takes the line only while 6em of it fit —
+ * its basis — and otherwise wraps out of sight, and the row is just its name.
+ * 6em and not less because the last 20px of the line are the fade: what is left
+ * clear is five or six letters, a word's worth. One before it takes the line
+ * only whole (`flex: none`), and one that wraps takes everything after it
+ * along.
+ */
 .row-text > :is(.row-branch, .row-name, .row-note):last-child {
   /* No automatic minimum: that would be the whole text, unbroken. */
   min-width: 0;
@@ -301,16 +249,19 @@
   flex: 1 0 6em;
 }
 
-/* Why the row may not be doing what its status says: it is stopping, its
-   runtime is unavailable. In the stronger of the two dim inks, because it is
-   the one thing on this line that is not simply context. */
+/*
+ * Why the row may not be doing what its status says: in the stronger of the two
+ * dim inks, because it is the one thing on this line that is not simply
+ * context.
+ */
 .row-note {
   color: var(--secondary);
 }
 
-/* The model an Agent's launch chose over its profile's own (`--model`): a
-   small hairline pill, as quiet as the row's other context. Only drawn
-   when it differs from the profile's, so most rows have none. */
+/*
+ * The model an Agent's launch chose over its profile's own (`--model`). Most
+ * rows have none.
+ */
 .row-model {
   flex: none;
   padding: 0 var(--space-1);
@@ -322,8 +273,7 @@
   line-height: var(--leading-tight);
 }
 
-/* An Agent on API billing (`[claude] api_switch`): the pill in the
-   accent, on its row. */
+/* An Agent on API billing (`[claude] api_switch`). */
 .billing-tag {
   color: var(--accent);
   box-shadow: inset 0 0 0 var(--hairline) var(--accent);
@@ -331,12 +281,9 @@
 }
 
 /*
- * What a row is, as marks, at its trailing edge.
- *
- * The group is `flex: none`: it is the one part of the row that never gives
- * way, because every mark in it is either a state you scan the column for or a
- * control you press. The words beside it are what gives way, by fading under
- * nothing — the group is not over the text, it is after it.
+ * What a row is, as marks, at its trailing edge. The group never gives way,
+ * because every mark in it is either a state you scan the column for or a
+ * control you press.
  */
 .row-marks {
   display: flex;
@@ -345,28 +292,29 @@
   gap: 1px;
 }
 
-/* The one mark in the group that is coloured before it is asked, and the one
-   that is not a link. Everything else here is grey at rest and takes its colour
-   under the pointer; this one is a failure, and a failure that has to be
-   hovered to be seen is a failure nobody sees. */
+/*
+ * The one mark in the group that is coloured before it is asked: a failure that
+ * has to be hovered to be seen is a failure nobody sees.
+ */
 .row-link-button.row-mark-unavailable {
   --state-ink: var(--severity-error);
 
   color: var(--state-ink);
 }
 
-/* The row's name. It does not shrink and it does not ellipsise: it is the one
-   field a row cannot be read without, and what happens when there is not room
-   for it is the same thing that happens to everything else on the run — it
-   fades out at the column's edge. */
+/*
+ * It is the one field a row cannot be read without, so it neither shrinks nor
+ * ellipsises.
+ */
 .row-label {
   flex: none;
   min-width: 0;
 }
 
-/* An Agent row's name and its tags (model, API, 途中で停止). One item of the
-   wrapping line, so it is never wrapped out of sight: when the line is too
-   short the name gives way with an ellipsis and the tags stay whole. */
+/*
+ * An Agent row's name and its tags. One item of the wrapping line, so it is
+ * never wrapped out of sight (`AgentRow.tsx` says what gives way).
+ */
 .row-run {
   display: flex;
   min-width: 0;
@@ -387,33 +335,29 @@
   font-weight: var(--weight-medium);
 }
 
-/* The spinner that stands in for an Issue mark while the Issue is being
-   read is the one spinner (`.mac-spinner`); only its place is here. */
+/* In place of an Issue mark while the Issue is being read. */
 .row-marks > .mac-spinner {
   margin-inline: var(--space-1);
 }
 
-/* A link out to GitHub is the small icon button (`.mac-icon-button`), as the
- * row's other trailing controls are, so the trailing edge of a row is one row
- * of marks and not two; but always visible: it is not an action on the row, it
- * is the row saying what state its pull request is in, and a state you have to
- * hover to see is not one you can scan a list for.
+/*
+ * A link out to GitHub is always visible, unlike the row's other trailing
+ * controls: it is not an action on the row, it is the row saying what state its
+ * pull request is in, and a state you have to hover to see is not one you can
+ * scan a list for.
  *
- * At rest it has the button's own `--secondary`, whatever the state is; its
- * mark names the colour it *would* wear in `--state-ink` (`stateInks.css`), and
- * the rule under this is the only thing that ever puts it on. Pressed or
- * pointed at it has the button's wash, and its ink stays: its colour is what
- * it is *saying*.
- *
- * At rest the mark has no colour and loses nothing by it: it is a shape first,
- * one drawing per state of a pull request and of an Issue. */
-/* The only thing that ever puts a state colour on. One rule, so a state added
-   later is lit by having named a colour and by nothing else. The focus in the
-   row is `:focus-within`, never `:has(:focus-visible)`: a pseudo-class in
-   `:has()` makes every focus move in the document restyle every element any
-   `:has()` rule styles (a whole Sidebar's glyphs at each Workspace switch). A
-   click moves the keys to the surface (`useSelectRow`), so a row keeps the
-   focus only from the keyboard. */
+ * Its mark names the colour it wears under the pointer in `--state-ink`
+ * (`stateInks.css`). At rest it has none and loses nothing by it: it is a shape
+ * first, one drawing per state of a pull request and of an Issue.
+ */
+/*
+ * One rule, so a state added later is lit by having named a colour and by
+ * nothing else. The focus in the row is `:focus-within`, never
+ * `:has(:focus-visible)`: a pseudo-class in `:has()` makes every focus move in
+ * the document restyle every element any `:has()` rule styles (a whole
+ * Sidebar's glyphs at each Workspace switch). A click moves the keys to the
+ * surface (`useSelectRow`), so a row keeps the focus only from the keyboard.
+ */
 .sidebar-row:hover .row-link-button,
 .sidebar-row:focus-within .row-link-button {
   color: var(--state-ink, var(--secondary));
@@ -421,32 +365,21 @@
 
 /*
  * The pull request mark's two badges: a conversation somebody is waiting on an
- * answer in, at its top-right corner, and CI that failed or is still running,
- * at its bottom-right. Each is a mark inside a control, at that size
- * (`--icon-size-small`), filled and coloured at rest.
- *
- * On the mark and not in the group beside it, because each is about this pull
- * request and nothing else on the row. Coloured at rest, like the unavailable
- * mark and for its reason: it is news rather than context, and news nobody
- * sees without hovering is news nobody acts on.
+ * answer in, and CI that failed or is still running (`checksBadge`). Coloured
+ * at rest, like the unavailable mark and for its reason.
  *
  * The conversation is a bubble and not a dot: a blue disc is what an unread
  * Agent wears in the rail. The blue is `--status-waiting`, which is what the
- * same bubble wears on an Agent that has stopped to ask you something — the
- * same fact about a different party.
+ * same bubble wears on an Agent that has stopped to ask you something.
  *
- * CI is GitHub's own marks in GitHub's own colours: a red cross for a failure,
- * an amber dot for a run not finished. Passing is not drawn (see
- * `checksBadge`). The cross is stroked heavier than a glyph is, because it is
- * read against the mark beside it. It does not turn the way an Agent's working
- * ring does: a ring turns because an Agent's turn is the thing being watched,
- * and a CI run on a pull request is not — a dozen rows each with a moving
- * corner would be a Sidebar that never sits still.
+ * CI is GitHub's own marks in GitHub's own colours. The cross is stroked
+ * heavier than a glyph is, because it is read against the mark beside it. It
+ * does not turn the way an Agent's working ring does: a dozen rows each with a
+ * moving corner would be a Sidebar that never sits still.
  *
  * Each hangs past the button's own corner, in the air the row already has
- * there (above and below it, and before the next control's glyph), so its ink
- * stands clear of the pull request's: the drawing that says which state the
- * pull request is in stays whole, and nothing has to be cut out of it.
+ * there, so the drawing that says which state the pull request is in stays
+ * whole.
  */
 .row-mark-badge {
   position: absolute;
@@ -469,25 +402,10 @@
   stroke: none;
 }
 
-/*
- * Where a row's words start.
- *
- * Every row clears the icon column; an Agent clears its indent as well: the
- * indent alone says whose Agent it is, and no guide is drawn.
- * Both are written as the button's whole leading padding rather than as an
- * addition to it, so there is one expression per row kind and not a calc that
- * has to be kept agreeing with another one. The numbers are in `tokens.css`,
- * with the rest of the geometry.
- */
 .agent-row .sidebar-context-button {
-  /* The button starts where the Agent's own icon column ends, so it clears one
-     gap, as a Workspace's does — `--sidebar-agent-text-inset` is the same
-     distance counted from the row's leading edge instead. */
   padding-left: var(--space-2);
 }
 
-/* A workspace that is not simply open reads as secondary ink, and nothing
-   more: an ordinary row in a less-than-ordinary state. */
 .workspace-row[data-state="unavailable"] .row-label,
 .workspace-row[data-state="opening"] .row-label,
 .workspace-row[data-state="not_opened"] .row-label,
@@ -495,43 +413,40 @@
   color: var(--secondary);
 }
 
-/* A row's trailing actions are the icon button (`.mac-icon-button`: a size
-   below the row's leading mark — what the row can do, not what it is). They
-   stay out of the way until the row is hovered or focused, and are always in
-   the accessibility tree. */
+/*
+ * Out of the way until the row is hovered or focused, and always in the
+ * accessibility tree.
+ */
 .row-action-button {
   flex: none;
   margin-right: 2px;
   opacity: 0;
 }
 
-/* Hover and the keyboard, and not selection: a selected row is where you are,
-   not one whose controls you are reaching for. */
 .sidebar-row:hover .row-action-button,
 .sidebar-row:focus-within .row-action-button,
 .row-action-button:focus-visible {
   opacity: 1;
 }
 
-/* The "not known" mark is a dash, and beside those two it would read as a
-   third button, so it gives way to them. Its place stays: nothing in the row
-   moves under the pointer. */
+/* The "not known" mark gives way to the row's buttons. Its place stays:
+   nothing in the row moves under the pointer. */
 .sidebar-row:hover .row-terminal-activity > [data-status="unknown"],
 .sidebar-row:focus-within .row-terminal-activity > [data-status="unknown"] {
   opacity: 0;
 }
 
-/* A finger has no hover to see them by, and one that opens a row must not
-   find its close there: the row's menu, a long press, has it. */
+/*
+ * A finger that opens a row must not find its close there: the row's menu, a
+ * long press, has it.
+ */
 @media (pointer: coarse) {
   .row-action-button {
     display: none;
   }
 }
 
-/* A Workspace's terminal activity: the Agents' status mark, never the part of
-   the line that gives way. It has no hover of its own — the pointer on it is
-   the pointer on its row. */
+/* A Workspace's terminal activity never gives way. */
 .row-terminal-activity {
   display: flex;
   flex: none;
@@ -539,13 +454,10 @@
 }
 
 /* An Agent under the orchestrator's management among the person's own rows
-   (in direct talk, `orchestratorsAgent`): the whole row in a pale wash
-   of the accent (`--managed-tint`), not a mark — the person tells the agents
-   they made themselves from the ones the orchestrator made by the column's
-   colour, at a glance. An image layer, so the hover wash (the colour, under
-   it) still shows through and adds; a selected row is the selection fill
-   alone, the same as every other row's. Above the row primitive's hover,
-   whose shorthand would otherwise clear the layer. */
+   (in direct talk, `orchestratorsAgent`). An image layer, so the hover wash
+   (the colour, under it) still shows through and adds; the selector
+   outweighs the row primitive's hover, whose shorthand would otherwise clear
+   the layer. */
 .sidebar-row.agent-row.is-managed {
   background-image: linear-gradient(var(--managed-tint), var(--managed-tint));
 }
@@ -554,9 +466,6 @@
   background-image: none;
 }
 
-/* The orchestrator's marks on an Agent's row (`AgentMarks`): what its
-   escalations say of it. Small and in the quiet ink, except "needs action",
-   which is the one thing here asking for a look. */
 .row-agent-marks {
   display: flex;
   flex: none;
@@ -571,14 +480,11 @@
 }
 
 /*
- * The Issue, in the branch's place, when the row knows which Issue it is on.
- *
- * `{name} {icon}` then the trailing marks. Only the icon (and the Projects
- * lane's letter): the title is in the mark's tooltip and accessible name, not
- * on the line. The select button stops growing (`.has-issue-title`) so the
- * icon sits right after the name, and the icon's own trailing margin is what
- * pushes the marks to the row's end — the same place they are on a row with
- * no Issue. The name is still the one thing that gives way on a narrow row.
+ * The Issue, in the branch's place, when the row knows which Issue it is on:
+ * only its icon and the Projects lane's letter. The select button stops growing
+ * (`.has-issue-title`) so the icon sits right after the name, and the icon's
+ * own trailing margin is what pushes the marks to the row's end — the same
+ * place they are on a row with no Issue.
  */
 .sidebar-context-button.has-issue-title {
   flex: 0 1 auto;
@@ -606,8 +512,6 @@
   flex: none;
 }
 
-/* The Projects lane: one letter in a rounded square, as tall as a badge, so it
-   takes no more room than a glyph. */
 .row-project-badge {
   display: inline-flex;
   width: var(--icon-size);
@@ -630,13 +534,8 @@
 }
 
 /*
- * A narrow Workspace row, where the line cannot hold everything.
- *
- * Priority, highest first: the folder (never clipped: it is `flex: none` and
- * the name's button is what gives way), the pull request's mark with its
- * badges, the name, then the Issue's icon. The
- * last is dropped whole under 190px, rather than left to be cut in half;
- * the Issue is still on the row's tooltip and one hover away on the name.
+ * A narrow Workspace row: the Issue's icon is dropped whole, rather than left
+ * to be cut in half; the Issue is still in the row's tooltip.
  */
 .workspace-row {
   container-name: workspace-row;
@@ -653,9 +552,6 @@
   }
 }
 
-/* The digit a row wears in place of its folder once the person has paused
-   on the chord prefix. It fills the glyph's own box, so nothing around it moves, in the
-   rail as in the column. */
 .row-glyph-digit {
   display: flex;
   width: var(--icon-size);

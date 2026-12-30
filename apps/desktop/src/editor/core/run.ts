@@ -1,7 +1,6 @@
 /**
- * One command's context (`Run`: every context of `context.ts` at once), and
- * how what it collected is applied (`finish`): the edits as one `Change`,
- * the cursors, the mode, the insert it starts, the jump.
+ * One command run: its context (`Run`), and how what it collected is applied
+ * (`finish`).
  */
 
 import type { HistoryWay } from "./buffer";
@@ -20,6 +19,7 @@ import type {
   AwaitOptions,
   ChangeContext,
   ChangedText,
+  MovedLines,
   EditRef,
   ExCommand,
   ExContext,
@@ -39,8 +39,8 @@ import type {
   BreaksUndo,
   LinesPut,
 } from "./context";
-import { setChangeMarks } from "./actions/marks";
-import { clampPos } from "./cursors";
+import { carryMarks, marksOf, setChangeMarks } from "./actions/marks";
+import { clampPos, mapPos } from "./cursors";
 import {
   type CommandAgain,
   errorMessage,
@@ -86,16 +86,24 @@ import {
   primaryOf,
   isTyping,
   isVisual,
+  posEquals,
   type CursorSet,
   type Key,
   type Mode,
+  type Pos,
   type Range,
   type VisualMode,
+  type Amount,
 } from "./types";
 import type { WindowView } from "./view";
 import { addBuffer, jumpToBuffer } from "../session/buffers";
 import { splitWindow } from "../session/windows";
-import { isChangeable, currentWindowId, type Session } from "../session/model";
+import {
+  isChangeable,
+  isFailed,
+  currentWindowId,
+  type Session,
+} from "../session/model";
 import type { ExecutorServices } from "./services";
 import { noSuchCommand } from "../../model/noSuchCommand";
 
@@ -105,14 +113,15 @@ interface RunInit {
   readonly forced?: Forced;
   readonly objectKind?: ObjectKind;
   readonly exCommand?: ExCommand;
-  /** How it is given again (`EngineMessage.again`). */
   readonly again?: CommandAgain;
 }
 
 /** How deep `runEx` is, per engine: a command that asks runs only from a typed line's own (1). */
 const exDepth = new WeakMap<EngineCore, number>();
 
-/** A pane command while another one's answer is awaited (`:g` splitting per line). */
+/** The engines running a command whose jumps are none (`runEx`'s `keepJumps`). */
+const keepingJumps = new WeakSet<EngineCore>();
+
 export const PANE_WAITS = uncoded(
   "ペーンのコマンドの応答を待っている間は、次のペーンのコマンドを実行できません",
 );
@@ -136,12 +145,11 @@ export class Run
   private readonly again: CommandAgain | undefined;
   change: Change;
   failed = false;
-  /** It failed with an error said, not a beep alone. */
   refused = false;
-  jumped = false;
+  jumped: boolean | "always" = false;
   modeAfter: "normal" | VisualMode | undefined;
-  /** The operator this command runs, which the mode hook hears it changed the mode. */
-  modeBy: string | undefined;
+  /** What the visual operator this command runs acts on, which the mode hook hears of. */
+  operated: Amount | undefined;
   insertAfter: InsertOptions | undefined;
 
   constructor(
@@ -176,7 +184,6 @@ export class Run
     this.commandOf = command;
   }
 
-  /** The command this context runs for. */
   readonly commandOf: Command;
 
   get command(): ExCommand {
@@ -238,7 +245,6 @@ export class Run
   fail(): void {
     this.failed = true;
   }
-  // ---- the buffer's language ----
   get language(): Language {
     const { options, language } = this.services;
     const id = options.languageOf(this.core.buffer);
@@ -289,8 +295,9 @@ export class Run
           (done) => host.start(requests, done),
           (outcome) =>
             this.answered((run) => {
-              if ("error" in outcome) run.error(uncoded(outcome.error));
-              else then(run, outcome.results);
+              if (outcome.kind === "refused")
+                run.error(uncoded(outcome.refusal));
+              else then(run, outcome.value);
             }),
         );
         if (!waits) {
@@ -347,7 +354,7 @@ export class Run
         // results; a refusal fails the command, with the tree's words.
         if (answer !== undefined)
           this.core.suspendForResult(answer, "none", () => true, true);
-        return step.error === undefined && step.beep !== true;
+        return !isFailed(step);
       },
       tabs: () => host.tabs(),
     };
@@ -361,6 +368,9 @@ export class Run
   edit(range: Range, text: string, lines?: LinesPut): EditRef {
     return this.change.edit(range, text, lines);
   }
+  carryMarks(what: MovedLines): void {
+    this.change.carryMarks(what);
+  }
   markChanged(what: ChangedText): void {
     this.change.markChanged(what);
   }
@@ -370,13 +380,13 @@ export class Run
   placeCursors(places: readonly Placement[], primary: number): void {
     this.change.placeCursors(places, primary);
   }
-  markJump(): void {
-    this.jumped = true;
+  markJump(always?: "always"): void {
+    this.jumped = always ?? true;
   }
   jumpTo(to: JumpLocation, options?: JumpOptions): void {
     jumpTo(this, to, options);
   }
-  runEx(line: string): boolean {
+  runEx(line: string, options?: { readonly keepJumps?: true }): boolean {
     // A command waits (`2@:` after the first waited): the line goes on after
     // it, typed, as the rest of a macro does.
     if (this.core.suspended) {
@@ -394,6 +404,18 @@ export class Run
     }
     // What this command did so far goes first, so the ex command sees it.
     finish(this);
+    const keep = options?.keepJumps === true && !keepingJumps.has(this.core);
+    if (keep) keepingJumps.add(this.core);
+    try {
+      return this.runRead(line, read);
+    } finally {
+      if (keep) keepingJumps.delete(this.core);
+    }
+  }
+  private runRead(
+    line: string,
+    read: Exclude<ReturnType<typeof readExLine>, { kind: "devhub" }>,
+  ): boolean {
     if (read.kind === "action") return this.pressAction(read.action);
     const depth = (exDepth.get(this.core) ?? 0) + 1;
     exDepth.set(this.core, depth);
@@ -413,11 +435,7 @@ export class Run
     if (!ok) this.failed = true;
     return ok;
   }
-  /**
-   * A line naming an action (`action:<id>`): the action, as its key would
-   * run in this mode (`docs/editor.md` "Actions on the command line"); one
-   * that is not, or not of this mode, fails saying why.
-   */
+  /** A line naming an action (`docs/editor.md` "Actions on the command line"). */
   private pressAction(action: ActionLine): boolean {
     const fail = (why: EditorError) => {
       this.error(why);
@@ -426,10 +444,7 @@ export class Run
     if ("error" in action) return fail(action.error);
     const name = entryName(action);
     const { registry } = this.services;
-    const entry =
-      action.kind === "action"
-        ? registry.findAction(action.id)
-        : registry.findAlias(action.id);
+    const entry = registry.findNamed(action);
     if (entry === undefined)
       return fail(vimError.notACommand(noSuchCommand(name)));
     const mode = keymapMode(this.core.mode);
@@ -679,21 +694,23 @@ export class Run
   }
 }
 
-/** `parsed` of `line` and what follows it, to give again. */
 function againOf(line: string, parsed: ParsedCommand): CommandAgain {
-  const named = parsed.nameStart + parsed.name.length;
+  const named = parsed.nameEnd;
   return {
     line: line.slice(parsed.start),
     forced: `${line.slice(parsed.start, named)}!${line.slice(named)}`,
   };
 }
 
-/** Whether `core`'s buffer may be changed: not when the session has it read-only. */
 function modifiable(core: EngineCore, services: ExecutorServices): boolean {
   if (services.readOnly === true) return false;
   const { session } = services;
   return session === undefined || isChangeable(session.state, core.buffer.id);
 }
+
+/** Whether the run goes into insert or replace mode from another: an insert of its own, not one that goes on. */
+const startsInsert = (run: Run): boolean =>
+  run.insertAfter !== undefined && !isTyping(run.core.mode);
 
 /**
  * A read-only buffer (`ChangeContext.modifiable`): the run's edits and the
@@ -702,8 +719,7 @@ function modifiable(core: EngineCore, services: ExecutorServices): boolean {
  */
 function refuseChanges(run: Run): void {
   const { core } = run;
-  const inInsert = isTyping(core.mode);
-  const starts = run.insertAfter !== undefined && !inInsert;
+  const starts = startsInsert(run);
   if (run.change.edits.length === 0 && !starts) return;
   if (modifiable(core, run.services)) return;
   run.error(vimError.notModifiable());
@@ -726,16 +742,28 @@ export function finish(run: Run): void {
   // A command of `i_CTRL-O` leaves the caret where the insert goes on: past
   // the line's last character too (`<C-o>D`).
   const caret = target === "normal" ? (core.returnsTo ?? target) : target;
-  if (run.jumped) emitJump(core, run.cursors);
-  const startsInsert = run.insertAfter !== undefined && !isTyping(core.mode);
+  // A jump that ends where it began is none (`G` on the last line, `:s` that
+  // leaves the cursor in its place): `''` still leads where it did. Whether it
+  // does is known only after the change; one with none went to another buffer.
+  const { jumped } = run;
+  const settled = jumped === true && run.change.touched;
+  if (jumped && !settled) emitJump(core, primaryOf(run.cursors).head);
+  const starts = startsInsert(run);
+  const opens = starts && run.change.edits.length > 0;
   if (run.change.touched) {
-    const edits = run.change.edits.length > 0;
+    const { edits: changes } = run.change;
+    const edits = changes.length > 0;
+    const from = settled
+      ? mapPos(primaryOf(run.cursors).head, changes).pos
+      : undefined;
     // One command, one undo step: closed before it, and after it unless an
     // insert goes on with it (the insert's <Esc> closes it).
     if (edits && !isTyping(core.mode)) core.undoStop();
+    const marked = marksOf(run);
     const applied = run.change.apply(caret);
+    carryMarks(run, marked, run.change.movedLines());
     if (edits && !isTyping(target)) core.undoStop();
-    switchMode(core, target, run.modeBy);
+    switchMode(core, target, run.operated);
     let set = applied.set;
     if (applied.atX.length > 0) {
       const cursors = [...set.cursors];
@@ -750,12 +778,13 @@ export function finish(run: Run): void {
       }
       set = { ...set, cursors };
     }
+    if (from && !posEquals(from, primaryOf(set).head)) emitJump(core, from);
     core.setCursors(resolveWantX(core, set));
   } else {
-    switchMode(core, target, run.modeBy);
+    switchMode(core, target, run.operated);
   }
   setChangeMarks(run, run.change.changedText());
-  if (startsInsert && run.insertAfter) {
+  if (starts && run.insertAfter) {
     const options = run.insertAfter;
     const before = options.beforeEach;
     // What it does before typing is undone to where the command started.
@@ -775,6 +804,8 @@ export function finish(run: Run): void {
           }),
       ),
     );
+    // The step the command opened (`cw`, `o`) goes on with what is typed.
+    if (opens) core.buffer.joinTyping();
   }
   run.insertAfter = undefined;
   // A second finish (after runEx) has nothing left to do.
@@ -785,15 +816,16 @@ export function finish(run: Run): void {
 function switchMode(
   core: EngineCore,
   target: Mode,
-  operator: string | undefined,
+  operated: Amount | undefined,
 ): void {
   if (core.mode === target) return;
-  if (target === "normal") core.setMode("done", operator);
-  else core.setMode(target, operator);
+  if (target === "normal") core.setMode("done", operated);
+  else core.setMode(target, operated);
 }
 
-export function emitJump(core: EngineCore, before: CursorSet): void {
-  core.emit({ type: "jump", from: primaryOf(before).head });
+export function emitJump(core: EngineCore, from: Pos): void {
+  if (keepingJumps.has(core)) return;
+  core.emit({ type: "jump", from });
 }
 
 /** Curswant measured where it was left to be. */
@@ -822,7 +854,6 @@ export function jumpTo(
   let buffer = to.buffer;
   let session: Session | undefined;
   if (to.file !== undefined) {
-    // A container file opens as one: its own buffer, marked.
     const added = addBuffer(ctx.session.state, to.file);
     buffer = added.buffer;
     session = added.session;
@@ -831,10 +862,9 @@ export function jumpTo(
     buffer ??= ctx.buffer.id;
     const port = ctx.session;
     if (
-      !port.apply(splitWindow(session ?? port.state, { side: "below", buffer }))
+      !port.apply(splitWindow(session ?? port.state, { side: "down", buffer }))
     )
       return;
-    // The window split off is the current one now.
     session = port.state;
   } else if (buffer === undefined || buffer === ctx.buffer.id) {
     ctx.markJump();
@@ -843,7 +873,7 @@ export function jumpTo(
     return;
   }
   // As `MotionResult.buffer`: the jump is heard here, then the window shows it.
-  if (!split) emitJump(ctx.core, ctx.cursors);
+  if (!split) emitJump(ctx.core, primaryOf(ctx.cursors).head);
   const port = ctx.session;
   port.apply(
     jumpToBuffer(session ?? port.state, {

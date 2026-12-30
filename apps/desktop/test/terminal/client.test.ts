@@ -1,11 +1,3 @@
-/**
- * The page's terminal client.
- *
- * What the transport test asserts is that every request carries the same
- * channel id, the preload's, and that a refusal becomes a throw with the wire
- * code intact.
- */
-
 import { describe, expect, it, vi } from "vitest";
 import {
   TERMINAL_PROTOCOL_VERSION,
@@ -122,13 +114,11 @@ describe("terminal client transport", () => {
   });
 
   it("shows the words the main process chose, not the code again", () => {
-    // The contract's own summary for a code that has one...
+    // The code has a summary of its own.
     expect(terminalErrorSummary(new TerminalFailure("stale_target"))).toBe(
       "ターミナルの対象が古くなっています。",
     );
-    // ...and, where the main process said something the code cannot, that.
-    // Re-deriving here produced "Terminal unavailable (runtime unavailable)",
-    // which named neither the missing program nor where DevHub looked for it.
+    // Main said something the code cannot.
     const named =
       "DevHub could not find 'tmux' on PATH (looked in: /usr/bin, /bin).";
     expect(

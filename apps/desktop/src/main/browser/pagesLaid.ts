@@ -1,12 +1,10 @@
 /**
- * Where the browsers' pages are in the window, and what is drawn over them:
- * the document says each page's place, the tabs say what is over it (the
- * Agent's cursor, the comments' pins, the guard of an operated page), and
- * both are laid again as either moves (`tabViews.ts`, rules e and f).
+ * Where the browsers' pages are in the window, and what is drawn over them: the
+ * document says each page's place, the tabs what is over it, and both are laid
+ * again as either moves (`tabViews.ts`, rules e and f).
  */
 
-import type { BrowserTabId } from "../../model/browserTabId.js";
-import type { WorkspaceId } from "../../model/ids.js";
+import type { PageId, WorkspaceId } from "../../model/ids.js";
 import { sameRect, type LayoutRect } from "../../model/geometry.js";
 import {
 	BROWSER_CALLS,
@@ -31,18 +29,17 @@ import type {
 export interface PagesLaidPorts {
 	readonly browsers: ReadonlyMap<WorkspaceId, WorkspaceBrowserImpl>;
 	readonly views: Pick<TabViews, "lay" | "overlayOf" | "overlayListening">;
-	/** The window's document, which lays the pages. */
 	shell(): Pick<BrowserHostShell, "contents" | "document"> | undefined;
 	readonly agentName: BrowserHostPorts["agentName"];
 }
 
-/** Where a page was laid last: the document's place, and where in the window it was laid. */
+/** The document's place, and where in the window that was. */
 interface LaidAt {
 	readonly place: BrowserPlaceWire;
 	readonly at: LayoutRect;
 }
 
-/** How a page at `place` is laid: live, covered, or, one that shows nothing (not `fine`), neither. */
+/** Live, covered, or, one that shows nothing (not `fine`), neither. */
 export function shownAt(
 	place: Pick<BrowserPlaceWire, "show">,
 	fine: boolean,
@@ -53,7 +50,7 @@ export function shownAt(
 	};
 }
 
-/** The still of a page taken at `rect`, for the place it is covered at; undefined: it is not there any more. */
+/** `undefined`: it is not covered there any more. */
 export function stillFor(
 	laid: LaidAt | undefined,
 	url: string,
@@ -64,38 +61,34 @@ export function stillFor(
 	if (!sameRect(at, rect)) return undefined;
 	return {
 		workspaceId: place.workspaceId,
-		tab: place.tab,
+		pageId: place.pageId,
 		rect: place.rect,
 		url,
 	};
 }
 
 export class PagesLaid {
-	/** Where the document last said each page on screen is (`BrowserPlacesWire`). */
 	private places: BrowserPlacesWire["pages"] = [];
-	/** Each page laid last. */
 	private readonly laidAt = new Map<Electron.WebContents, LaidAt>();
 
-	/** What main last said is drawn over each Workspace's tab in front. */
+	/** As main last said it, by Workspace. */
 	private readonly overDrawn = new Map<
 		WorkspaceId,
 		Pick<PageOverlayWire, "cursor" | "pins">
 	>();
 	/**
-	 * The pins' marks over each page no Agent operates, as its boxes were
-	 * last laid (`overlayBoxes`): each box's pin, and where the box is in
-	 * the page's place.
+	 * By page no Agent operates, as its boxes were last laid (`overlayBoxes`):
+	 * each box's pin, and where the box is in the page's place.
 	 */
 	private readonly marks = new Map<
 		Electron.WebContents,
 		readonly { readonly pin: DrawnPin; readonly at: LayoutRect }[]
 	>();
-	/** What each overlay was last told, so it is told only what changed. */
+	/** So it is told only what changed. */
 	private readonly toldOverlay = new WeakMap<Electron.WebContents, string>();
 
 	constructor(private readonly ports: PagesLaidPorts) {}
 
-	/** What a Workspace's browser draws over its tab in front (`WorkspaceBrowserOptions.overlay`). */
 	draw(
 		workspaceId: WorkspaceId,
 		part: Parameters<WorkspaceBrowserOptions["overlay"]>[0],
@@ -114,47 +107,40 @@ export class PagesLaid {
 						},
 					},
 		);
-		// Pins moved: their boxes are laid again (`relay`), which says
-		// what each draws.
+		// Their boxes are laid again (`relay`), which says what each draws.
 		if ("pins" in part) this.relay();
 		else this.sayOverlays(workspaceId);
 	}
 
-	/** The window's document started over: it has laid no page yet. */
+	/** It has laid no page yet. */
 	restarted(): void {
 		this.places = [];
 		this.relay();
 	}
 
-	/** An overlay's page is there and listens: it is told what it draws, whatever it was told before. */
+	/** It is told what it draws, whatever it was told before. */
 	listening(workspaceId: WorkspaceId, overlay: Electron.WebContents): void {
 		this.toldOverlay.delete(overlay);
 		this.ports.views.overlayListening(overlay);
 		this.sayOverlays(workspaceId);
 	}
 
-	/** Whether a pane on screen shows the page. */
 	shows(contents: Electron.WebContents): boolean {
 		return this.laidAt.has(contents);
 	}
 
-	/** The tab a place names: one whose page is a view (never a popup's window). */
-	tabAt(workspaceId: WorkspaceId, id: BrowserTabId): BrowserTab | undefined {
+	/** One whose page is a view: never a popup's window. */
+	tabAt(workspaceId: WorkspaceId, id: PageId): BrowserTab | undefined {
 		const tab = this.ports.browsers.get(workspaceId)?.tab(id);
 		return tab !== undefined && inAPane(tab) ? tab : undefined;
 	}
 
-	/**
-	 * The document said where the pages on screen are: each laid there,
-	 * live, or covered (`BrowserPlaceWire.show`): hidden at once, its still
-	 * taken and sent (`tabViews.ts`, rule f).
-	 */
 	placed(wire: BrowserPlacesWire): void {
 		this.places = wire.pages;
 		this.relay();
 	}
 
-	/** A covered page's still, sent for the place the document gave it, if it is there still. */
+	/** Sent for the place the document gave it, if it is there still. */
 	sendStill(
 		contents: Electron.WebContents,
 		url: string,
@@ -165,11 +151,7 @@ export class PagesLaid {
 		this.ports.shell()?.document.tell(BROWSER_CALLS.onBrowserStill, wire);
 	}
 
-	/**
-	 * Lay every page again where the document last said, as the tabs are
-	 * now: one that shows nothing (its pane says why) is not seen, and one
-	 * an Agent works on goes on drawing where no one sees it.
-	 */
+	/** Where the document last said, as the tabs are now. */
 	relay(): void {
 		const shell = this.ports.shell();
 		if (shell === undefined) return;
@@ -178,7 +160,7 @@ export class PagesLaid {
 			? 1
 			: shell.contents.getZoomFactor();
 		const pages: LaidPage[] = [];
-		/** The tabs shown not loaded yet: loaded once they are laid. */
+		/** Shown and not loaded yet: loaded once they are laid. */
 		const shown: PlacedTab[] = [];
 		const operated = new Set<Electron.WebContents>();
 		for (const browser of this.ports.browsers.values())
@@ -187,7 +169,7 @@ export class PagesLaid {
 		this.laidAt.clear();
 		for (const place of this.places) {
 			const browser = this.ports.browsers.get(place.workspaceId);
-			const tab = this.tabAt(place.workspaceId, place.tab);
+			const tab = this.tabAt(place.workspaceId, place.pageId);
 			if (browser === undefined || tab === undefined) continue;
 			if (tab.contents.isDestroyed()) continue;
 			const rect = place.rect;
@@ -225,12 +207,8 @@ export class PagesLaid {
 	}
 
 	/**
-	 * What is over a page at its place (`tabViews.ts`, rule e), shown while
-	 * the page is live: over an operated page, the one box over its whole
-	 * place (the guard, the cursor, the pins); over the tab in front of a
-	 * browser no Agent operates, one box per pin's mark (`model/pinMark.ts`),
-	 * cut to the page, in the window's pixels at `rect` (its place there)
-	 * and DevHub's zoom; nothing over any other.
+	 * What is over a page at its place (`tabViews.ts`, rule e): `rect`, in the
+	 * window's pixels. Nothing over a page that is neither operated nor in front.
 	 */
 	private overlayBoxes(
 		place: BrowserPlaceWire,
@@ -262,9 +240,8 @@ export class PagesLaid {
 	}
 
 	/**
-	 * Tell each overlay box over a Workspace's pages what it draws: over an
-	 * operated page, who operates it, and over the tab in front, the cursor
-	 * and the pins; over any other, its pin's mark, where its box is.
+	 * Over an operated page, who operates it, and over the tab in front, the
+	 * cursor and the pins; over any other, its pin's mark, where its box is.
 	 */
 	private sayOverlays(workspaceId: WorkspaceId): void {
 		const browser = this.ports.browsers.get(workspaceId);

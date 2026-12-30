@@ -1,22 +1,10 @@
 /**
- * `/pattern<CR>`, `?pattern<CR>`, `n`, `N` (`:help search-commands`). The
- * pattern is the motion's command line (`ctx.line`, typed by the command
- * line, or `d/foo` after an operator); the match is found by `core/search.ts`
- * over the buffer, and the last pattern is its state for `n`, `N`, `//`.
+ * `/pattern<CR>`, `?pattern<CR>`, `n`, `N` (`:help search-commands`,
+ * `docs/editor.md` "Search"); the match is found by `core/search.ts`.
  *
- * - Every cursor goes to its own next match (`editor.md` "Multiple cursors").
- * - Offsets (`/foo/e+1`, `/foo/s-1`, `/foo/+2`, `:help search-offset`): an
- *   `e` offset is inclusive, a line offset is linewise (to the first
- *   non-blank), `s` and `b` are exclusive. A match whose offset position is
- *   not past the cursor is skipped, so `n` after `/foo/e` or `/foo/s-1`
- *   does not stay on the same match.
- * - An empty pattern is the last one (`//e`); a line with nothing at all
- *   also keeps the last offset. No last pattern is `E35`.
- * - `editor.wrap_scan` on: a search that goes past the end continues at the start
- *   (nothing says so: the status bar counts where the match is); off: it
- *   stops there (`E385`, `E384`) and fails.
- *   A pattern with no match at all is `E486`; one that does not compile as
- *   a JavaScript regular expression is `E383`.
+ * A match whose offset position (`:help search-offset`) is not past the cursor
+ * is skipped, so `n` after `/foo/e` or `/foo/s-1` does not stay on the same
+ * match.
  */
 
 import { lineWithin } from "../buffer";
@@ -50,7 +38,6 @@ import {
 } from "../types";
 import type { Cursor, Range } from "../types";
 
-/** Where a match takes the cursor, with its offset. */
 function landing(
   ctx: MotionContext,
   match: Range,
@@ -81,10 +68,10 @@ function landing(
 }
 
 /**
- * `search` made `count` times from `cursor`; `undefined` (with the message)
- * where it fails. `repeats`: it is the last search again, which goes on past
- * the match whose line offset led to the cursor's line (`docs/editor.md`
- * "Search"); a pattern typed takes the next match wherever its line is.
+ * `undefined` (with the message) where it fails. `repeats`: it is the last
+ * search again, which goes on past the match whose line offset led to the
+ * cursor's line (`docs/editor.md` "Search"); a pattern typed takes the next
+ * match wherever its line is.
  */
 function searchFrom(
   ctx: MotionContext,
@@ -156,8 +143,6 @@ function searchFrom(
         target = again;
       }
     }
-    // Going round says nothing: the status bar's count (`3/17`) says
-    // where the match is (`actions/highlight.ts`, `activeSearchCount`).
     at = rangeStart(found.match);
     result = { pos: target.pos, type: target.type };
   }
@@ -181,7 +166,7 @@ function defineSearch(id: string, key: SearchKind) {
       const previous = ctx.get(lastSearch);
       const typed = splitSearchOffset(text, key);
       noteSearch(ctx, text);
-      // a line with nothing on it repeats the last offset too, `//` does not
+      // A line with nothing on it repeats the last offset too; `//` does not.
       const offset = text === "" ? previous?.offset : typed.offset;
       const wanted = takePattern(ctx, typed.pattern, { backwards, offset });
       if ("error" in wanted) {
@@ -216,7 +201,6 @@ function defineRepeat(id: string, key: "n" | "N", reverse: boolean) {
         ctx.error(last.error);
         return undefined;
       }
-      // `n` after `:noh` draws the matches again (Vim's no_hlsearch).
       ctx.set(switchedOff, undefined);
       return searchFrom(
         ctx,

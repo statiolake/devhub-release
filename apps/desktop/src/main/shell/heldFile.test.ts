@@ -1,8 +1,3 @@
-/**
- * A person's file DevHub runs on, held (`heldFile.ts`): a change made
- * outside DevHub is not the text in use until the person says to reload it.
- */
-
 import {
 	lstatSync,
 	mkdirSync,
@@ -13,25 +8,18 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { PendingChange } from "../../model/pendingChange.js";
 import { programChanges, tomlChanges } from "../../model/settingsDiff.js";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
 import { HeldFile } from "./heldFile.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 let directory: string;
 let file: string;
 
 beforeEach(() => {
-	directory = makeScratchDir("held-file");
+	directory = makeTempDir("held-file-");
 	file = join(directory, "editor-settings.toml");
-});
-
-afterEach(() => {
-	removeScratchDir(directory);
 });
 
 function held(diff: typeof tomlChanges | typeof programChanges = tomlChanges): {
@@ -138,7 +126,6 @@ describe("a held file", () => {
 		const { held: one, applied, pending } = held();
 		writeFileSync(file, "[a\n");
 		await one.check();
-		// What reads it says it is not TOML, and runs on what it last used.
 		expect(one.text()).toBe("[a\n");
 		expect(applied).toHaveLength(1);
 		writeFileSync(file, "a = 2\n");
@@ -201,7 +188,7 @@ describe("a held file", () => {
 	it("leaves a file that cannot be read to its reader: text throws while it cannot, and nothing waits", async () => {
 		writeFileSync(file, "a = 1\n");
 		const { held: one, applied, pending } = held();
-		// A folder in the file's place: a read that fails, not a file not there.
+		// A folder in the file's place.
 		rmSync(file);
 		mkdirSync(file);
 		await one.check();

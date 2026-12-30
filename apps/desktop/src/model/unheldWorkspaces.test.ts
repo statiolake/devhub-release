@@ -1,20 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { codex, addRunningAgent } from "./agents.testKit.js";
 import { sidebarWorkspaces } from "./sidebarOrder.js";
-import { agentId, workspaceId } from "./ids.js";
-import { aWorkspaceId } from "./ids.testKit.js";
+import { anAgentId, aWorkspaceId } from "./ids.testKit.js";
 import { localWorkspace, scratchModel } from "./workspaces.testKit.js";
 import { type HeldWorkspace, unheldWorkspaces } from "./unheldWorkspaces.js";
 
-const SCRATCH = workspaceId("0f6b1c52-7a3d-4e18-9c40-5d2e8f7a6b31");
-const ORCHESTRATOR = workspaceId("6e2d9a04-1b5c-4f73-8a26-c3f0e4d7b985");
-const TREE = workspaceId("550e8400-e29b-41d4-a716-4466554400b2");
-const MEMBER = agentId("550e8400-e29b-41d4-a716-4466554400c1");
-const MINE = agentId("550e8400-e29b-41d4-a716-4466554400c2");
+const SCRATCH = aWorkspaceId("0f6b1c52-7a3d-4e18-9c40-5d2e8f7a6b31");
+const ORCHESTRATOR = aWorkspaceId("6e2d9a04-1b5c-4f73-8a26-c3f0e4d7b985");
+const TREE = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400b2");
+const MEMBER = anAgentId("550e8400-e29b-41d4-a716-4466554400c1");
+const MINE = anAgentId("550e8400-e29b-41d4-a716-4466554400c2");
 
 /**
- * The orchestrator's worktree (opened from its side: managed, not the
- * person's), with its member and an agent the person started there.
+ * Opened from the orchestrator's side: managed, not the person's; with its
+ * member and an agent the person started there.
  */
 function orchestratorsWorktree() {
   const model = scratchModel();
@@ -65,7 +64,6 @@ describe("what holds a Workspace open", () => {
     model.setWorkspaceManaged(TREE, false);
     const rows = () =>
       sidebarWorkspaces(model.snapshot()).rows.map((one) => one.id);
-    // Drawn among the person's rows with their agent, not nowhere.
     expect(rows()).toContain(TREE);
     expect(unheldIds(model)).toEqual([]);
     // The person closes their agent: nothing holds it any more.
@@ -78,9 +76,7 @@ describe("what holds a Workspace open", () => {
     const model = orchestratorsWorktree();
     model.agentExited(MEMBER);
     model.agentExited(MINE);
-    // Managed only: not among the person's rows, so nothing holds it.
     expect(unheldIds(model)).toEqual([TREE]);
-    // The person opened it: among their rows, managed or not.
     model.pinWorkspace(TREE);
     expect(unheldIds(model)).toEqual([]);
     model.setWorkspaceManaged(TREE, false);

@@ -12,9 +12,9 @@ import type { TomlValue } from "./tomlValue.js";
 import { placed, whyNoSetting } from "./workspaceSettings.js";
 
 /**
- * `source`, the text of the settings file `file` (TOML), with the setting
- * `key` (dotted, an API's name for it: its dots are tables) set to `value`,
- * or removed when `undefined`; comments and layout kept.
+ * `source`, the text of the settings file `file` (TOML), with the setting `key`
+ * (dotted, an API's name for it: its dots are tables) set to `value`, or
+ * removed when `undefined`; comments and layout kept.
  */
 export function settingWritten(
   source: string,

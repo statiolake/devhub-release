@@ -29,7 +29,6 @@ interface Imported {
 }
 
 interface Read extends Imported {
-  /** The file that reads it while it is loaded. */
   readonly by: string;
   readonly line: number;
 }
@@ -44,7 +43,7 @@ interface Module {
   readonly allOf: readonly string[];
 }
 
-/** The files of each circle, by a file of it: those that reach it and are reached from it. */
+/** By a file of it: those that reach it and are reached from it. */
 function circles(
   imports: ReadonlyMap<string, readonly string[]>,
 ): ReadonlyMap<string, ReadonlySet<string>> {
@@ -159,7 +158,6 @@ function isValue(name: ts.Identifier): boolean {
   );
 }
 
-/** Every value of `sources` that is read, while a file is loaded, from a file that imports it back. */
 function readsAcrossACircle(sources: readonly Source[]): readonly Read[] {
   const byPath = new Map(sources.map((one) => [one.path, one]));
   const imports = new Map(
@@ -181,7 +179,7 @@ function readsAcrossACircle(sources: readonly Source[]): readonly Read[] {
     modules.set(path, made);
     return made;
   };
-  /** The file that makes `name`, past those that only give it on. */
+  /** Past those that only give it on. */
   const maker = ({ from, name }: Imported): Imported => {
     const seen = new Set<string>();
     const look = (at: Imported): Imported | undefined => {
@@ -285,7 +283,7 @@ function readsAcrossACircle(sources: readonly Source[]): readonly Read[] {
   return found;
 }
 
-/** The names `tree` declares at its top level. */
+/** At its top level. */
 const declared = new WeakMap<ts.SourceFile, ReadonlySet<string>>();
 function declares(tree: ts.SourceFile, name: string): boolean {
   let names = declared.get(tree);
@@ -309,7 +307,6 @@ function declares(tree: ts.SourceFile, name: string): boolean {
   return names.has(name);
 }
 
-/** What is said of one: the two files, and the way out. */
 function said({ by, line, from, name }: Read): string {
   return `${by}:${String(line)} reads ${name} of ${from} while it is loaded, and ${from} imports ${by} back (itself or through others): loaded first, ${by} finds it undefined. Move ${name} to a file that imports nothing of the circle, and read it there from both.`;
 }

@@ -1,15 +1,8 @@
 /**
- * A Codex thread closed in one GUI Agent and reopened in another, end to end
- * on this machine: the real host, the real Codex adapter and conversation, and
- * a fake app-server that keeps Codex's writer lock (one live process per
- * thread, held until that process exits — `fake-codex-app-server.sh`).
- *
- * The report this pins: "reopening a closed Codex GUI Agent says the thread
- * already has an active writer, and `codex resume` plus `exit` in a terminal
- * does not fix it". A GUI Agent that had gone on with another thread
- * (`/resume`) did so on the app-server already running, which kept the first
- * thread open, and its lock, for as long as the Agent ran; the terminal's
- * `codex` only ever showed that thread read-only, so its exit freed nothing.
+ * A Codex thread closed in one GUI Agent and reopened in another, end to end on
+ * this machine: the real host, the real Codex adapter and conversation, and a
+ * fake app-server that keeps Codex's writer lock (one live process per thread,
+ * held until that process exits — `fake-codex-app-server.sh`).
  */
 
 import { anAgentId } from "../../../model/ids.testKit.js";
@@ -42,11 +35,8 @@ import { withProjectTrust } from "../projectTrust.js";
 import { codexStructuredArgs } from "./codex/sessionArgs.js";
 import { resumeArgs, withSession } from "./sessionArgs.js";
 import { until } from "./conversation.testKit.js";
-import {
-	scratchHome,
-	removeScratch,
-	hostedCli,
-} from "./hostedAgent.testKit.js";
+import { hostedCli } from "./hostedAgent.testKit.js";
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
 const FAKE_APP_SERVER = fileURLToPath(
 	new URL(
@@ -66,12 +56,11 @@ const conversations: AgentConversation[] = [];
 afterEach(async () => {
 	for (const conversation of conversations.splice(0)) await conversation.stop();
 	reapHostGroups();
-	removeScratch();
 });
 
 const settled = (transcript: Transcript) =>
-	transcript.state.phase === "broken" ||
-	(transcript.state.phase === "ready" && transcript.state.turn === "none");
+	transcript.state.kind === "broken" ||
+	(transcript.state.kind === "ready" && transcript.state.turn === "none");
 
 const profile = {
 	kind: "codex",
@@ -127,10 +116,9 @@ async function stop(
 
 describe("a Codex thread closed in one GUI Agent and reopened in another", () => {
 	it("is free once the Agent has gone on with another thread (/resume), and once the Agent is stopped", async () => {
-		const home = scratchHome("devhub-codex-reopen-");
+		const home = makeTempDir("devhub-codex-reopen-");
 		const locks = join(home, "thread-writer-locks");
 
-		// Agent A opens the first thread, then goes on with the second.
 		const a = agent(
 			home,
 			locks,
@@ -139,15 +127,14 @@ describe("a Codex thread closed in one GUI Agent and reopened in another", () =>
 		);
 		await until(a.conversation, settled);
 		expect(a.conversation.reading().transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "none",
 		});
 		await a.conversation.resumeSession(SECOND, []);
 		const resumed = a.conversation.reading().transcript;
 		expect(resumed.session.sessionId).toBe(SECOND);
-		expect(resumed.state).toEqual({ phase: "ready", turn: "none" });
+		expect(resumed.state).toEqual({ kind: "ready", turn: "none" });
 
-		// The first thread, reopened in Agent B while A runs on: A let go of it.
 		const b = agent(
 			home,
 			locks,
@@ -156,12 +143,11 @@ describe("a Codex thread closed in one GUI Agent and reopened in another", () =>
 		);
 		await until(b.conversation, settled);
 		expect(b.conversation.reading().transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "none",
 		});
 		expect(b.conversation.reading().transcript.session.sessionId).toBe(FIRST);
 
-		// A thread another Agent has open is refused, saying what to do.
 		const c = agent(
 			home,
 			locks,
@@ -170,7 +156,7 @@ describe("a Codex thread closed in one GUI Agent and reopened in another", () =>
 		);
 		await until(c.conversation, settled);
 		expect(c.conversation.reading().transcript.state).toMatchObject({
-			phase: "broken",
+			kind: "broken",
 			failure: {
 				code: "refused",
 				detail: expect.stringMatching(
@@ -179,24 +165,20 @@ describe("a Codex thread closed in one GUI Agent and reopened in another", () =>
 			},
 		});
 
-		// Closing A frees the second thread, and Try again (a restart) opens it.
+		// Try again is a restart.
 		await stop(a.conversation, a.host);
 		await c.conversation.restart();
 		const reopened = c.conversation.reading().transcript;
-		expect(reopened.state).toEqual({ phase: "ready", turn: "none" });
+		expect(reopened.state).toEqual({ kind: "ready", turn: "none" });
 		expect(reopened.session.sessionId).toBe(SECOND);
 	}, 30_000);
 });
 
 describe("a resumed Codex GUI Agent's launch", () => {
-	// The report: "The codex of “…” exited with code 1: Error: stdin is not a
-	// terminal". A resumed launch's argv ends with `resume <thread>`
-	// (`withSession`), and the launch put the project's trust after it
-	// (`withProjectTrust`), so the thread was no longer last, stayed in the
-	// argv, and `codex resume <thread> -c projects=… app-server` was Codex's
-	// terminal UI on the host's pipe.
+	// A resumed launch's argv ends with `resume <thread>` (`withSession`), and the
+	// launch puts the project's trust after it (`withProjectTrust`).
 	it("runs app-server on the thread, not the terminal UI, with the project's trust after the thread", async () => {
-		const home = scratchHome("devhub-codex-resume-");
+		const home = makeTempDir("devhub-codex-resume-");
 		const resumed = {
 			...profile,
 			args: withSession(
@@ -250,7 +232,7 @@ describe("a resumed Codex GUI Agent's launch", () => {
 			/stdin is not a terminal/u,
 		);
 		expect(conversation.reading().transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "none",
 		});
 		expect(conversation.reading().transcript.session.sessionId).toBe(FIRST);

@@ -1,7 +1,7 @@
 /**
  * What a `list` and a `table` do with their rows: the focused one stays in
- * sight, and half of those in sight is the page's half page (`<C-d>`) while
- * the keys are theirs.
+ * sight, and half of those in sight is the page's half page while the keys are
+ * theirs.
  */
 
 import type { RowsAt } from "../rowKeys";
@@ -14,7 +14,10 @@ import {
 import { useEffect, type RefObject } from "react";
 import type { ExtensionPage } from "./surface";
 
-/** `scroller` scrolls the rows, each `data-index`ed; `at` of `length` is focused (-1: none is). */
+/**
+ * `scroller` scrolls the rows, each `data-index`ed; `at` is the focused one, -1
+ * for none.
+ */
 export function useRows(
   page: ExtensionPage,
   scroller: RefObject<HTMLElement | null>,

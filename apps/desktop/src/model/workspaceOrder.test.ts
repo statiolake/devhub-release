@@ -25,7 +25,6 @@ const order = (rows: readonly Row[]) =>
 
 describe("the order workspaces appear in", () => {
   it("keeps a repository's worktrees with it, the repository first", () => {
-    // Opened in an order nobody would choose to read them in.
     expect(
       order([
         { id: aWorkspaceId("1"), label: "zebra", key: "/z", main: "/z" },
@@ -58,7 +57,6 @@ describe("the order workspaces appear in", () => {
   });
 
   it("leaves a workspace whose git could not be read standing alone", () => {
-    // Two rows with nothing known about them must not merge into one group.
     expect(
       order([
         { id: aWorkspaceId("1"), label: "beta", key: "/b" },
@@ -77,7 +75,7 @@ describe("the order workspaces appear in", () => {
   });
 
   it("keeps two independent clones of one repository apart", () => {
-    // Same name, different main worktree: two repositories, not one group.
+    // Same name, different main worktree.
     expect(
       order([
         {
@@ -99,9 +97,6 @@ describe("the order workspaces appear in", () => {
 
 describe("workspaces on other machines", () => {
   it("does not fold two machines' identical paths into one group", () => {
-    // Grouping is an identity question, and `/srv/api` on two hosts is two
-    // workspaces. Keyed on the path this was one group of two, with one row
-    // arbitrarily made the head of the other.
     expect(
       order([
         {
@@ -119,8 +114,6 @@ describe("workspaces on other machines", () => {
   });
 
   it("leaves a local folder's grouping exactly where it was", () => {
-    // A local workspace's key *is* its canonical path, so a key still matches
-    // the main worktree git named.
     expect(
       order([
         { id: aWorkspaceId("1"), label: "widget_a", key: "/w_a", main: "/w" },
@@ -132,11 +125,8 @@ describe("workspaces on other machines", () => {
 });
 
 /**
- * A repository, two of its worktrees, and two unrelated folders.
- *
- * The automatic order of it is `alpha`, `widget`, `widget_a`, `widget_b`,
- * `zebra` — one group of three between two groups of one — which is enough
- * shape to say every one of the rules about with a single fixture.
+ * A repository, two of its worktrees, and two unrelated folders: in the
+ * automatic order, one group of three between two groups of one.
  */
 const TREE: readonly Row[] = [
   { id: aWorkspaceId("z"), label: "zebra", key: "/z", main: "/z" },
@@ -151,7 +141,6 @@ const arranged = (
   rows: readonly Row[] = TREE,
 ) => orderWorkspaces(rows, (row) => row.main, explicit).map((row) => row.label);
 
-/** The rows as they are drawn, which is what a move is computed against. */
 const drawn = (
   explicit: readonly WorkspaceId[] = [],
   rows: readonly Row[] = TREE,
@@ -179,8 +168,7 @@ describe("the order a person put the rows in", () => {
   });
 
   it("comes back exactly as it was written down", () => {
-    // Every row named, which is what a state file written after any drag
-    // holds: the whole list, not a patch.
+    // Every row named, as a state file written after any drag has it.
     expect(
       arranged([
         aWorkspaceId("z"),
@@ -193,8 +181,7 @@ describe("the order a person put the rows in", () => {
   });
 
   it("keeps a repository's worktrees with it when the repository moves", () => {
-    // The arrangement names only the two group heads, in the other order. The
-    // worktrees are not mentioned and go where their repository went.
+    // Only the two group heads are named, in the other order.
     expect(arranged([aWorkspaceId("w"), aWorkspaceId("a")])).toEqual([
       "widget",
       "widget_a",
@@ -205,9 +192,8 @@ describe("the order a person put the rows in", () => {
   });
 
   it("cannot be made to take a worktree out of its group", () => {
-    // A state file that puts `alpha` between a repository and its worktree —
-    // which no gesture can produce, and which an edited file can. The grouping
-    // is re-imposed rather than refused: there is no order this cannot read.
+    // `alpha` between a repository and its worktree, which no gesture can
+    // produce and an edited file can.
     expect(
       arranged([
         aWorkspaceId("w"),
@@ -232,8 +218,7 @@ describe("the order a person put the rows in", () => {
   });
 
   it("lands a newly opened worktree under its repository, not at the end", () => {
-    // `widget` was dragged to the top and `widget_a` opened afterwards, so the
-    // arrangement predates it and says nothing about it.
+    // `widget` was dragged to the top and `widget_a` opened afterwards.
     expect(
       arranged([
         aWorkspaceId("w"),
@@ -245,8 +230,7 @@ describe("the order a person put the rows in", () => {
   });
 
   it("lands a newly opened folder where its name would have put it", () => {
-    // `beta` is new and sorts between `alpha` and `widget` automatically, so
-    // that is where it goes — after `alpha`, which is what precedes it there.
+    // `beta` is new.
     const rows = [
       ...TREE,
       { id: aWorkspaceId("b"), label: "beta", key: "/b", main: "/b" },
@@ -266,8 +250,7 @@ describe("the order a person put the rows in", () => {
   });
 
   it("ignores an id whose workspace is not open", () => {
-    // The row was closed. Its place is kept for if it comes back, and it does
-    // not leave a hole or displace anything in the meantime.
+    // The row was closed.
     expect(
       arranged([
         aWorkspaceId("z"),
@@ -337,9 +320,7 @@ describe("moving one row a step", () => {
   });
 
   it("lets a worktree take the head slot when the repository is not open", () => {
-    // Two worktrees and no repository: the first is the group only by being
-    // first, so the second may take its place — and then it is what moves the
-    // group. The move is reversible, which is the whole test.
+    // Two worktrees and no repository; moved, and moved back.
     const rows: readonly Row[] = [
       { id: aWorkspaceId("wa"), label: "widget_a", key: "/w_a", main: "/w" },
       { id: aWorkspaceId("wb"), label: "widget_b", key: "/w_b", main: "/w" },
@@ -361,8 +342,7 @@ describe("moving one row a step", () => {
   });
 
   it("writes down the whole list, so the rest of it stops moving on its own", () => {
-    // A move names every open row, which is what makes the arrangement stick:
-    // renaming one row afterwards must not re-sort the list around it.
+    // Renamed afterwards.
     const order = moved(aWorkspaceId("z"), -1);
     expect(order).toEqual(["a", "z", "w", "wa", "wb"]);
     const renamed = TREE.map((row) =>
@@ -403,8 +383,7 @@ describe("dropping a row somewhere", () => {
   });
 
   it("refuses a group dropped on something that is not a group head", () => {
-    // `widget_a` is a worktree. There is no gap in front of it that a whole
-    // group could occupy without splitting the one it is in.
+    // `widget_a` is a worktree.
     expect(
       placeWorkspace(
         drawn(),
@@ -487,8 +466,7 @@ describe("a row just opened, below the row the person was in", () => {
   });
 
   it("lands under the whole group when the row it was opened from is in one", () => {
-    // Opened from a worktree: a repository's rows are not split, so the new
-    // one goes under the last of them.
+    // Opened from a worktree.
     expect(below(BETA, aWorkspaceId("wa"))).toEqual([
       "alpha",
       "widget",
@@ -508,7 +486,7 @@ describe("a row just opened, below the row the person was in", () => {
       "widget_b",
       "zebra",
     ]);
-    // Opened from somewhere else, its repository is still where it goes.
+    // Opened from somewhere else.
     expect(below(WIDGET_C, aWorkspaceId("z"))).toBeUndefined();
   });
 
@@ -573,7 +551,7 @@ describe("the Agents of one workspace", () => {
     expect(moveAgent(agents, lane, other, 1)).toBeUndefined();
     const alone = agentLane(workspace, orchestrators, {});
     expect(moveAgent(agents, alone, orchestrators, 1)).toBeUndefined();
-    // The Orchestrator's own Workspace is one run, but for its first agent.
+    // The Orchestrator's own Workspace.
     expect(
       agentLane(workspace, mine, {
         orchestratorWorkspaceId: workspace.id,

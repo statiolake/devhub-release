@@ -18,6 +18,7 @@
  */
 
 import { useState } from "react";
+import { asString } from "../../model/record";
 
 function isPlain(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null) return false;
@@ -28,7 +29,7 @@ function isPlain(value: unknown): value is Record<string, unknown> {
 function idOf(value: unknown): string | undefined {
   if (!isPlain(value)) return undefined;
   const id = value["id"];
-  return typeof id === "string" ? id : undefined;
+  return asString(id);
 }
 
 function shareArray(previous: readonly unknown[], next: readonly unknown[]) {
@@ -53,7 +54,6 @@ function shareArray(previous: readonly unknown[], next: readonly unknown[]) {
   return same ? previous : out;
 }
 
-/** `next`, with every part equal to `previous`'s part taken from `previous`. */
 export function shareStructure<T>(previous: unknown, next: T): T {
   if (Object.is(previous, next)) return next;
   if (Array.isArray(next)) {

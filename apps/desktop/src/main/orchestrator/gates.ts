@@ -1,12 +1,8 @@
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { hasWords } from "../../model/hasWords.js";
 import type { Ledger } from "./ledger.js";
-import {
-	gateMark,
-	taskMark,
-	type GateId,
-	type TaskId,
-} from "../../model/orchestrationIds.js";
+import type { GateId, TaskId } from "../../model/ids.js";
+import { gateMark } from "../../model/orchestrationNumbers.js";
 import {
 	type GitHubItemId,
 	type KnownItem,
@@ -30,13 +26,13 @@ import type { TaskPlan } from "./taskPlan.js";
 import type { TaskCards } from "./taskCards.js";
 
 export interface GatesPorts extends Pick<OrchestratorLoop, "now" | "observe"> {
-	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "log">;
 	readonly store: Pick<
 		TaskStore,
+		| "taskMark"
 		| "createGate"
 		| "editGate"
-		| "emptiedGates"
+		| "emptiedGate"
 		| "gate"
 		| "gateChecked"
 		| "gateMet"
@@ -53,9 +49,8 @@ export interface GatesPorts extends Pick<OrchestratorLoop, "now" | "observe"> {
 }
 
 /**
- * The plan's gates (`docs/orchestrator.md`): what one waits on read,
- * the gate met or taken off where the gate rule does
- * not let it stand.
+ * What a gate waits on is read, the gate met or taken off where the gate rule
+ * does not let it stand.
  */
 export class Gates {
 	constructor(private readonly ports: GatesPorts) {}
@@ -66,21 +61,18 @@ export class Gates {
 
 	newGate(request: NewGate): Gate {
 		const gate = this.ports.store.createGate(request, this.ports.now());
-		// A condition already true is met at once.
 		this.ports.observe();
 		return this.ports.store.gate(gate.id) ?? gate;
 	}
 
-	/** `task gate pass`: the orchestrator says the gate's condition came. */
 	passGate(id: GateId, note: string | undefined): Gate {
 		const how = `リーダーが通した${hasWords(note) ? `: ${gateNote(note)}` : ""}`;
 		return this.ports.store.gateMet(id, how, this.ports.now());
 	}
 
 	/**
-	 * `task gate edit`: given new conditions (`--until`), the plan is read
-	 * again — a condition already
-	 * true is met at once, as a new gate's is (`newGate`).
+	 * Given new conditions (`--until`), the plan is read again: a condition
+	 * already true is met at once, as a new gate's is.
 	 */
 	editGate(id: GateId, edit: Parameters<TaskStore["editGate"]>[1]): Gate {
 		const gate = this.ports.store.editGate(id, edit, this.ports.now());
@@ -89,11 +81,6 @@ export class Gates {
 		return this.ports.store.gate(id) ?? gate;
 	}
 
-	/**
-	 * `task gate wait`: a gate DevHub cannot check, checked by the
-	 * orchestrator and not met yet — the check recorded with what was
-	 * checked; the next is its interval from now (`Plan.checkDueAt`).
-	 */
 	waitGate(id: GateId, note: string): Gate {
 		return this.ports.store.gateChecked(id, note, this.ports.now());
 	}
@@ -102,21 +89,19 @@ export class Gates {
 		this.ports.store.removeGate(id, this.ports.now());
 	}
 
-	/** What met gate `id`, when it was met and deleted; else undefined. */
+	/** Kept once it was met and deleted; else undefined. */
 	gateMetHow(id: GateId): string | undefined {
-		return this.ports.store.emptiedGates().findLast((one) => one.gate === id)
-			?.how;
+		return this.ports.store.emptiedGate(id)?.how;
 	}
 
 	/**
-	 * No gate stands that the gate rule would not let stand (on startup, on
-	 * every plan change and every reading). Removed, each with its reason:
-	 * a gate with a `--by` that waits on itself; before one task, any gate once its cards are read and no
-	 * longer blocked. A task with no card
-	 * keeps its gates (they are allowed there), and a card not read yet says
-	 * nothing. `cards` is false before GitHub's first complete pass, when only
-	 * what needs no card is judged. DevHub never moves a lane: a task blocked
-	 * with every gate met is `wait_unrecorded`.
+	 * No gate stands that the gate rule would not let stand (on startup, on every
+	 * plan change and every reading). Removed, each with its reason: a gate with a
+	 * `--by` that waits on itself; before one task, any gate once its cards are
+	 * read and no longer blocked. A task with no card keeps its gates, and a card
+	 * not read yet says nothing. `cards` is false before GitHub's first complete
+	 * pass, when only what needs no card is judged. DevHub never moves a
+	 * lane.
 	 */
 	keepGatesConsistent(cards: boolean): void {
 		// A removal is a plan change, which reads again: one pass at a time.
@@ -154,14 +139,14 @@ export class Gates {
 
 	#removingGates = false;
 
-	/** Take `gate` off `tasks` (or out of the plan, `whole`), and say so. */
+	/** `whole`: out of the plan. */
 	#takeGateOff(
 		gate: Gate,
 		tasks: readonly TaskId[],
 		why: string,
 		whole: boolean,
 	): void {
-		const words = `${gateMark(gate.id)} (${termsWords(gate.conditions)}) を ${tasks.map(taskMark).join(", ") || "計画"} から外しました (${why})`;
+		const words = `${gateMark(gate.number)} (${termsWords(gate.conditions)}) を ${tasks.map((id) => this.ports.store.taskMark(id)).join(", ") || "計画"} から外しました (${why})`;
 		this.ports.host.log(`[devhub] orchestrator: ${words}`);
 		// The notice is kept before the gate goes: a crash cannot lose it.
 		this.ports.ledger.addOneOff("gate_removed", [words]);
@@ -174,9 +159,8 @@ export class Gates {
 	}
 
 	/**
-	 * The open gates' conditions, read: an item changed since the gate was
-	 * armed, a time come. The first met satisfies the gate, once;
-	 * a party's word is `task gate pass`'s.
+	 * The first met satisfies the gate, once; a party's word is `task gate
+	 * pass`'s.
 	 */
 	watchGates(now: number): void {
 		const plan = this.ports.tasks.plan();
@@ -191,8 +175,7 @@ export class Gates {
 				this.#closedItemMet(gate, byKey);
 				continue;
 			}
-			// An item changed since the gate was armed: the first reading
-			// once it is armed is what a change is from.
+			// The first reading once it is armed is what a change is from.
 			const changed = gate.conditions.flatMap((condition) => {
 				if (condition.kind !== "changed" || byKey === undefined) return [];
 				const item = byKey.get(itemId(condition.item));
@@ -223,11 +206,9 @@ export class Gates {
 	}
 
 	/**
-	 * A gate never watches a closed item (the person: 「もうクローズされて
-	 * るのに changed ゲートとかがつけられた場合、即座に resolve して。closed
-	 * なものを監視することはないです、ほかのも」): one of its items read as
-	 * closed or merged meets it at once — made on one, kept from before, or
-	 * waiting behind something else. One not read yet waits for the read. Whether it was met.
+	 * One of its items read as closed or merged meets it at once — made on one,
+	 * kept from before, or waiting behind something else. One not read yet waits
+	 * for the read. Whether it was met.
 	 */
 	#closedItemMet(
 		gate: Gate,
@@ -248,17 +229,12 @@ export class Gates {
 		return false;
 	}
 
-	/** Gate `id` met by `words`. */
 	#gateMet(id: GateId, words: string): void {
 		this.ports.store.gateMet(id, words, this.ports.now());
 	}
 }
 
-/**
- * An item as a `changed:` condition compares it (`ItemChange`): its state,
- * GitHub's `updatedAt`, its pull request's review, unresolved threads and
- * checks, its assignees and its lanes.
- */
+/** As a `changed:` condition compares it. */
 function itemChange(item: KnownItem): ItemChange {
 	const { pull } = item;
 	return {

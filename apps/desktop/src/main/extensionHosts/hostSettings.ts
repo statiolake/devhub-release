@@ -17,15 +17,13 @@ import type {
 
 export interface HostSettingsPorts {
 	/**
-	 * A Workspace's settings tree (`SETTINGS_LAYERS`), read when each of its hosts starts (a machine
-	 * host runs the `machine` parts' servers), with what of it could not be
-	 * read, which goes into each host's log; `{}` when not given.
+	 * A Workspace's settings tree, with what of it could not be read, which goes
+	 * into each host's log; `{}` when not given.
 	 */
 	readonly workspaceSettings?: WorkspaceSettings["state"];
 	/**
-	 * The settings tree of what has no Workspace (`SETTINGS_LAYERS` up to the
-	 * person's), read when the UI host starts, for its servers, which serve
-	 * every Workspace; `{}` when not given.
+	 * The settings tree of what has no Workspace, for the UI host's servers; `{}`
+	 * when not given.
 	 */
 	personSettings?(): Promise<WorkspaceSettingsRead>;
 	/**
@@ -38,11 +36,9 @@ export interface HostSettingsPorts {
 		workspace: WorkspaceId | undefined,
 		unread: UnreadSettings | undefined,
 	): void;
-	/** A line for main's log. */
 	log(line: string): void;
 }
 
-/** Settings that could not be read. */
 export interface UnreadSettings {
 	/** What happened and why, as the log has it. */
 	readonly line: string;
@@ -50,12 +46,13 @@ export interface UnreadSettings {
 	readonly standsOnLast: boolean;
 }
 
-/** What the settings need of the hosts they are for. */
 interface SettingsHosts {
-	/** A tree was read: the broker hears it. */
 	read(workspace: WorkspaceId | undefined, settings: SettingsTree): void;
 	isOpen(workspace: WorkspaceId): boolean;
 }
+
+export const serversRunOn = (standsOnLast: boolean): string =>
+	standsOnLast ? "前回の設定で" : "設定なしで";
 
 export class HostSettings {
 	readonly #ports: HostSettingsPorts;
@@ -70,7 +67,6 @@ export class HostSettings {
 		this.#hosts = hosts;
 	}
 
-	/** The Workspace closed: what was said of its settings goes with it. */
 	forget(workspace: WorkspaceId): void {
 		this.#lastTrees.delete(workspace);
 		if (this.#unread.delete(workspace))
@@ -79,12 +75,11 @@ export class HostSettings {
 
 	/**
 	 * The settings tree of `workspace` (`undefined`: the UI host's, the
-	 * person's), what of it could not be taken in the log of the host it is
-	 * for (main's log has it already). A read that
-	 * fails (a read says what it could not take rather than failing, so
-	 * this is its Workspace gone, or a fault) is said in both logs and to
-	 * the person (`failed`), and what a read last gave for `workspace`
-	 * stands (`{}` if nothing did), so the servers still start.
+	 * person's), what of it could not be taken in the log of the host it is for
+	 * (main's log has it already). A read says what it could not take rather than
+	 * failing, so one that fails is its Workspace gone, or a fault: that is said
+	 * in both logs and to the person, and the servers still start, on what a read
+	 * last gave (`{}` if nothing did).
 	 */
 	async treeFor(
 		host: { readonly log: HostLog[] },
@@ -112,7 +107,7 @@ export class HostSettings {
 			return settings;
 		} catch (failure: unknown) {
 			const last = this.#lastTrees.get(lastKey);
-			const line = `${workspace ?? UI_HOST_LABEL} の設定を読めなかったため、言語サーバーは${last === undefined ? "設定なしで" : "前回の設定で"}起動します: ${failureReason(failure, "the settings of the extensions' host were not read")}`;
+			const line = `${workspace ?? UI_HOST_LABEL} の設定を読めなかったため、言語サーバーは${serversRunOn(last !== undefined)}起動します: ${failureReason(failure, "the settings of the extensions' host were not read")}`;
 			warner(host.log, this.#ports.log)(line);
 			// A Workspace closed meanwhile has nobody to tell.
 			if (workspace === undefined || this.#hosts.isOpen(workspace)) {

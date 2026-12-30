@@ -1,18 +1,10 @@
-"""A process a test started is signalled only while it is still that process.
+"""The kernel is made to give a pid out again: in a pid namespace of their own, a group a
+test started ends, is reaped, and its pid is given at once (`ns_last_pid`) to an
+unrelated process in a session of its own.
 
-`apps/desktop/src/main/ownedProcess.testKit.ts` names what a test or a
-script started by its pid and its start time, and a process group by its id
-and a time it was known to be ours, so that a pid the kernel has given to
-another process since is never signalled. These tests make the kernel do
-exactly that: in a pid namespace of their own, a group a test started ends,
-is reaped, and its pid is given at once (`ns_last_pid`) to an unrelated
-process in a session of its own. The watcher left beside the group, and the
-teardown's signal to it, must leave that process alone.
-
-Linux only: the namespace is how the reuse is made certain rather than hoped
-for. They run unprivileged where user namespaces are allowed, and through
-`sudo -n` where they are not (a CI runner's AppArmor); with neither, they
-fail and say so.
+Linux only: the namespace is how the reuse is made certain rather than hoped for. They run
+unprivileged where user namespaces are allowed, and through `sudo -n` where they are not (a
+CI runner's AppArmor); with neither, they fail and say so.
 """
 
 from __future__ import annotations
@@ -25,12 +17,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-KIT = ROOT / "apps" / "desktop" / "src" / "main" / "ownedProcess.testKit.ts"
+from owned_process import KIT
 
-# Run as pid 1 of a namespace of its own, with its own /proc. argv: the kit,
-# the kill log, and how the group is ended: "watch" (the watcher, its owner
-# gone) or "teardown" (the signal a test's teardown sends).
+# Its argv: the kit, the kill log, and how the group is ended: "watch" (the
+# watcher, its owner gone) or "teardown" (the signal a test's teardown sends).
 SCENARIO = r"""
 import os, subprocess, sys, time
 kit, log, how = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -83,7 +73,6 @@ sys.exit(0 if alive else 1)
 
 
 def namespace_prefix() -> list[str]:
-	"""How to run a command as pid 1 of a pid namespace with its own /proc."""
 	unprivileged = ["unshare", "--user", "--map-root-user", "--pid", "--fork", "--mount", "--mount-proc"]
 	if subprocess.run([*unprivileged, "true"], capture_output=True).returncode == 0:
 		return unprivileged

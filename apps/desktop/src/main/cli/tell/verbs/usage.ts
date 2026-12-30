@@ -1,7 +1,3 @@
-/**
- * `usage`: the plans' limits, and who used how many tokens.
- */
-
 import type { TokenQuery } from "../../../../model/tokenUsage.js";
 import { usageJson, usageText } from "../usage.js";
 import { tokensJson, tokensText } from "../tokens.js";
@@ -28,7 +24,6 @@ export function usageVerbs(
 	};
 }
 
-/** `usage --by …`: the token report, as a table or the whole of it. */
 async function tokens(
 	ports: Ports,
 	clock: TellClock,

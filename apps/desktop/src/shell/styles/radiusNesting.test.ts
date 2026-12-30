@@ -1,11 +1,6 @@
 /*
- * The corners of the main surfaces, as DevHub's own Electron lays them out
- * from the real stylesheets (docs/design-language.md, "Shape"): every corner
- * is one of the four steps; nothing is rounder than the shape that holds it;
- * a shape whose corner sits inside its container's corner takes what is left
- * of that corner (outer − inset, down to a step; a row is the list's own
- * step instead); and a ground flush to a rounded container's corner does not
- * poke a square corner out of it.
+ * The corners of the main surfaces, as DevHub's own Electron lays them out from
+ * the real stylesheets (`docs/design-language.md`, "Shape").
  */
 import { needs } from "../../model/needs.testKit";
 import { join } from "node:path";
@@ -35,7 +30,7 @@ const GLYPH = `<svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 2h7l3
 const row = (text: string, more = "") =>
   `<button class="mac-list-row" ${more}><span class="mac-list-glyph">${GLYPH}</span><span class="mac-list-text"><span class="mac-list-title">${text}</span></span></button>`;
 
-/** Each main surface, in the primitives' own markup (docs/design/primitives.md). */
+/** In the primitives' own markup (`docs/design/primitives.md`). */
 const SURFACES: Readonly<Record<string, string>> = {
   controls: `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px;background:var(--surface)">
     <button class="mac-button">既定</button>
@@ -113,7 +108,7 @@ const SURFACES: Readonly<Record<string, string>> = {
 const STEPS = [0, 4, 6, 10];
 const PILL = 999;
 
-/** The surfaces in a scheme; the light ones are the ones measured. */
+/** The light ones are the ones measured. */
 const page = (scheme: "light" | "dark") =>
   // Measured where each shape comes to rest, not partway through its entry.
   `<style>*{animation:none!important}</style>` +
@@ -124,7 +119,6 @@ const page = (scheme: "light" | "dark") =>
     )
     .join("");
 
-/** What a shape's corners do wrong, each as one line. */
 export function cornerFaults(surface: string, shapes: readonly Cornered[]) {
   const faults: string[] = [];
   for (const shape of shapes) {

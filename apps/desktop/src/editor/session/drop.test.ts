@@ -1,5 +1,4 @@
-/** Files dropped from the OS on an Editor window: shown in it, as `:e` shows a file; the rest listed. */
-
+import type { PageId } from "../../model/ids";
 import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import { bufferOfFile } from "./buffers";
@@ -14,30 +13,28 @@ import {
   type SessionStep,
 } from "./model";
 import { openChosen, openPath } from "./open";
-import { goToWindow, openWindow } from "./windows";
-import { must, oneWindow } from "../core/tree.testKit";
+import {
+  must,
+  oneWindow,
+  madeWindow,
+  splits,
+  aWindow,
+} from "../core/tree.testKit";
 
 /** Two windows, `a.ts` in window 1, `b.ts` in window 2, which is current. */
-function twoWindows(): { session: Session; left: number; right: number } {
-  const made = openWindow(oneWindow("a.ts"), {});
-  let s = must(made.step);
-  s = must(goToWindow(s, made.window, { place: false }));
-  s = must(openPath(s, { file: machineFile("b.ts") }));
-  return { session: s, left: 1, right: made.window };
+function twoWindows(): { session: Session; left: PageId; right: PageId } {
+  const s = madeWindow(oneWindow("a.ts"));
+  return {
+    session: must(openPath(s, { file: machineFile("b.ts") })),
+    left: aWindow(1),
+    right: aWindow(2),
+  };
 }
 
-/** The split a step asks the tree for, as its words. */
-function splitOf(step: SessionStep): readonly string[] | undefined {
-  const effect = step.effects.find(
-    (one) => one.type === "pane" && one.words[0] === "split",
-  );
-  return effect?.type === "pane" ? effect.words : undefined;
-}
-
-/** What the page does with a drop on `window` (`carryOutDrop`): the first file by `openChosen`, the rest listed. */
+/** As `carryOutDrop` (`page/drops.ts`) does. */
 function openDropped(
   session: Session,
-  window: number,
+  window: PageId,
   paths: readonly string[],
 ): SessionStep {
   const [first, ...rest] = paths;
@@ -62,7 +59,7 @@ describe("a drop", () => {
     expect(bufferOf(s, windowOf(s, right).buffer).file?.path).toBe(
       "/work/b.ts",
     );
-    expect(splitOf(step)).toBeUndefined();
+    expect(splits(step)).toBe(false);
     expect(currentWindowId(s)).toBe(left);
   });
 
@@ -77,7 +74,6 @@ describe("a drop", () => {
       text: { modified: true },
       loaded: true,
     });
-    // A file outside the Workspace folder opens as `:e /abs/path` does.
     expect(bufferOf(s, windowOf(s, left).buffer).file?.path).toBe(
       "/elsewhere/notes.md",
     );
@@ -105,7 +101,7 @@ describe("a drop", () => {
     const step = openDropped(session, left, ["/work/b.ts"]);
     const s = must(step);
     expect(windowOf(s, left).buffer).toBe(windowOf(s, right).buffer);
-    expect(splitOf(step)).toBeUndefined();
+    expect(splits(step)).toBe(false);
   });
 
   it("nothing dropped: nothing changes", () => {

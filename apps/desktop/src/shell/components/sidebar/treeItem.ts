@@ -4,8 +4,10 @@
  * that each is a row of its own to the keyboard and the glide.
  */
 
-import { agentIdWritten, workspaceIdWritten } from "../../../model/ids";
+import { type AgentId, type WorkspaceId, readId } from "../../../model/ids";
 import type { SidebarRow } from "../../../model/sidebarOrder";
+
+export const TREE_ITEM = "[data-tree-item-id]";
 
 type TreeItemKind = "workspace" | "own" | "agent";
 
@@ -17,19 +19,16 @@ export function treeItemId(kind: TreeItemKind, id: string): string {
 export function readTreeItem(item: string): SidebarRow | undefined {
   const [, kind, id] = /^(workspace|own|agent):(.*)$/su.exec(item) ?? [];
   if (kind === "agent") {
-    const agent = agentIdWritten(id);
+    const agent = readId<AgentId>(id);
     return agent === undefined ? undefined : { kind, agentId: agent };
   }
-  const workspace = workspaceIdWritten(id);
+  const workspace = readId<WorkspaceId>(id);
   return workspace === undefined
     ? undefined
     : { kind: "workspace", workspaceId: workspace };
 }
 
-/** The tree's row `target` is in, if it is in one. */
 export const treeItemUnder = (
   target: EventTarget | null,
 ): HTMLButtonElement | null =>
-  (target as Element | null)?.closest<HTMLButtonElement>(
-    "[data-tree-item-id]",
-  ) ?? null;
+  (target as Element | null)?.closest<HTMLButtonElement>(TREE_ITEM) ?? null;

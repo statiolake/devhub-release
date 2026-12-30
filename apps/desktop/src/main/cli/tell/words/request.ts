@@ -30,18 +30,29 @@ import {
 	ANSWERED_IN_DEVHUB,
 } from "../../../../model/requestChoices.js";
 
-/** What kind of request it is, in words. */
 export function requestKind(asked: Pick<RequestView, "kind">): string {
 	if (isPermission(asked)) return PERMISSION_ASKED;
 	return asked.kind === "question" ? "質問" : "MCP サーバーの依頼";
 }
 
-/** A request as a line names it: `質問 req-1`. */
+/** `質問 req-1`. */
 export function requestName(request: Pick<RequestView, "id" | "kind">): string {
 	return `${requestKind(request)} ${request.id}`;
 }
 
-/** A request as `agent requests` shows it. Permission prompts are listed, not offered. */
+/** `then`: what to do about one an Agent cannot answer. */
+export function requestOpen(
+	request: Pick<RequestView, "id" | "kind" | "answerable">,
+	then = "",
+): string {
+	const name = requestName(request);
+	return request.answerable ? name : `${name} (${ANSWERED_IN_DEVHUB}${then})`;
+}
+
+/**
+ * A request as `agent requests` shows it. A permission prompt is listed, not
+ * offered.
+ */
 export interface RequestView {
 	readonly id: RequestId;
 	readonly kind: RequestSubject["kind"];
@@ -114,9 +125,8 @@ export function requestView(request: PendingRequest): RequestView {
 }
 
 /**
- * A line's `--option`s and `--text` with no `--q`, as each question's own:
- * the options number the questions' in order across all of them, which for the
- * usual single question is simply 1…n.
+ * A line's `--option`s and `--text` with no `--q`, as each question's own: the
+ * options are numbered in order across all the questions.
  */
 export function partsOfLoose(
 	questions: readonly Question[],
@@ -151,17 +161,14 @@ export function partsOfLoose(
 	});
 }
 
-/** A question of a request as a line names it: its number (`--q`) and its header. */
 function named(questions: readonly Question[], question: Question): string {
 	return `質問 ${String(questions.indexOf(question) + 1)} ("${questionHeading(question)}")`;
 }
 
 /**
- * The answer to a request of one or more questions, each given by its own
- * `--q`: its options numbered within it, its own words where it takes them
+ * The answer to a request, each question's options numbered within it
  * (`questionsAnswer`, the card's rule too). A question no `--q` names is left
- * unanswered, and the Agent is told so. What is no answer is refused before
- * anything is sent, naming the question.
+ * unanswered, and said. What is no answer is refused before anything is sent.
  */
 export function questionAnswer(
 	questions: readonly Question[],
@@ -197,26 +204,26 @@ export function questionAnswer(
 		};
 	}
 	const made = questionsAnswer(questions, picks, note);
-	if ("problem" in made)
+	if (made.kind === "refused")
 		throw new Refusal(
-			made.problem === "words"
-				? `${named(questions, made.question)} は選択肢から選ぶもので、自由な文は使えません。--option <n> で選んでください。`
-				: `${named(questions, made.question)} の答えは 1 つです: --option を 1 つ${made.question.allowsOther ? "か --text" : ""}。`,
+			made.refusal.problem === "words"
+				? `${named(questions, made.refusal.question)} は選択肢から選ぶもので、自由な文は使えません。--option <n> で選んでください。`
+				: `${named(questions, made.refusal.question)} の答えは 1 つです: --option を 1 つ${made.refusal.question.allowsOther ? "か --text" : ""}。`,
 		);
-	if (made.unanswered.length === questions.length)
+	if (made.value.unanswered.length === questions.length)
 		throw new Refusal(
 			"どの質問にも答えがありません。--option <n> か、空でない --text <t> を付けてください。",
 		);
 	return {
-		answer: made.answer,
-		unanswered: made.unanswered.map((one) => named(questions, one)),
+		answer: made.value.answer,
+		unanswered: made.value.unanswered.map((one) => named(questions, one)),
 	};
 }
 
 /**
- * "answered via devhub CLI by <agent>", the line the target's transcript
- * keeps. A caller that is no Agent is the person, in a terminal of theirs: an
- * answer is taken from no other (`VerbCard.gives`).
+ * The line the target's transcript keeps. A caller that is no Agent is the
+ * person, in a terminal of theirs: an answer is taken from no other
+ * (`VerbCard.gives`).
  */
 export function answeredBy(
 	caller: TellCaller | undefined,
@@ -225,7 +232,6 @@ export function answeredBy(
 	return `devhub CLI で ${tellerName(caller, ports)} が回答`;
 }
 
-/** Who a command line is from, by name; the person when it is no Agent. */
 export function tellerName(
 	caller: TellCaller | undefined,
 	ports: Pick<TellPorts, "workspaces">,
@@ -239,7 +245,6 @@ export function tellerName(
 		: (caller?.agentId ?? NO_AGENT);
 }
 
-/** What `--option <n>` picks from: each choice by its number. */
 export function numberedChoices(
 	choices: readonly { readonly label: string }[],
 ): readonly string[] {

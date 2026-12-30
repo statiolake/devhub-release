@@ -1,7 +1,6 @@
 /**
- * The global names that are JavaScript's own, all a script finds beside its
- * API: whatever else its Worker's global has is taken off it before the
- * script runs (`worker.ts`).
+ * The global names that are JavaScript's own (`docs/browser.md`, "How Agents
+ * drive it: a script").
  *
  * Pure.
  */

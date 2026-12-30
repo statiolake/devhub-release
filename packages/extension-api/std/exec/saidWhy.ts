@@ -1,9 +1,8 @@
 /**
  * Why a program failed, in its own words: the one line of its output that
- * says so, for a sentence that quotes one line. It imports nothing and uses
- * no Node or DOM types, so `std/exec` reads with it in any part and DevHub
- * reads with it too, through the symlink `apps/desktop/src/model/saidWhy.ts`
- * (as `std/docker`'s `parse.ts` is read).
+ * says so, for a sentence that quotes one line. DevHub reads with it too,
+ * through the symlink `apps/desktop/src/model/saidWhy.ts`, so it imports
+ * nothing and uses no Node or DOM types.
  *
  * Programs put that line in two places:
  *
@@ -43,7 +42,7 @@ const RELAYED =
 /** From here on it is how to call the program. */
 const USAGE = /^usage:/iu;
 
-/** The line of `output` that says why; `""` when it says nothing. */
+/** `""` when `output` says nothing. */
 export function saidWhy(output: string): string {
   const lines = output
     .split(/[\r\n]+/u)

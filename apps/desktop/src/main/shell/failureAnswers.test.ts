@@ -1,13 +1,12 @@
 /**
- * What is done when a failure's button is pressed (`failureAnswers.ts`): only
- * what the failure the Agent has now still offers, and a Workspace's machine
- * before its folder.
+ * Only what the failure the Agent has now still offers is done, and a
+ * Workspace's machine is reached before its folder is looked for.
  */
 
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { anOutcome } from "./operations.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentFailure } from "../../model/agentFailure.js";
-import { agentId, workspaceId } from "../../model/ids.js";
 import { Workspace, type WorkspaceState } from "../../model/workspace.js";
 import { workspaceLocation } from "../../model/location.js";
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
@@ -22,10 +21,9 @@ import { machineOfHost } from "../../model/machineId.js";
 const pickFolder = vi.hoisted(() => vi.fn<() => Promise<string | undefined>>());
 vi.mock("./workspaceOpeningCalls.js", () => ({ pickFolder }));
 
-const WS = workspaceId("550e8400-e29b-41d4-a716-4466554400c0");
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
+const WS = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400c0");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 
-/** An Agent, where `agent` or `failure` says so, and a Workspace on a host in `state`. */
 function world({
 	failure,
 	agent = failure !== undefined,
@@ -33,7 +31,7 @@ function world({
 	reached = true,
 }: {
 	readonly failure?: AgentFailure;
-	/** An Agent is open; `failure`: it has this one. */
+	/** An Agent is open, also with no failure. */
 	readonly agent?: boolean;
 	readonly state?: WorkspaceState;
 	readonly reached?: boolean;
@@ -101,7 +99,7 @@ describe("a Workspace whose folder is looked for", () => {
 		pickFolder.mockResolvedValueOnce("/home/user/api");
 		await locate({ kind: "locate-workspace", workspaceId: WS });
 		expect(dispatched).toMatchObject([
-			{ type: "locate_workspace", workspaceId: WS, path: "/home/user/api" },
+			{ kind: "locate_workspace", workspaceId: WS, path: "/home/user/api" },
 		]);
 	});
 });
@@ -154,7 +152,7 @@ describe("a stopped member tried again", () => {
 			failure: { code: "conversation_not_moved" },
 		});
 		await answers.retryStopped(AGENT);
-		expect(dispatched).toEqual([{ type: "reconcile_agent", agentId: AGENT }]);
+		expect(dispatched).toEqual([{ kind: "reconcile_agent", agentId: AGENT }]);
 		expect(restartUnasked).not.toHaveBeenCalled();
 	});
 

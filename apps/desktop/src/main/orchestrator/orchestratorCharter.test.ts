@@ -1,20 +1,15 @@
 import { NO_OWN_BROWSER } from "../../model/grants.js";
-import { anAgentId } from "../../model/ids.testKit.js";
-import { escalationId, gateId, taskId } from "../../model/orchestrationIds.js";
+import {
+	anAgentId,
+	aTaskNumber,
+	anEscalationNumber,
+	aGateNumber,
+} from "../../model/ids.testKit.js";
 import type { VerbCard } from "../../model/verbCards.js";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync, rmSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { GATEABLE } from "../../model/gateTerms.js";
-import {
-	DECIDE_FIRST,
-	LEADER_MEMORY_MENDED,
-	ASKED_PR_OVER,
-	RECHECKED_WHEN,
-	SCREENER_CRITERIA,
-	settlesOthers,
-} from "../../model/ruleCards.js";
+import { SCREENER_CRITERIA } from "../../model/ruleCards.js";
 import {
 	QUESTION_TAG,
 	TROUBLE_SCREENING_TAG,
@@ -29,7 +24,6 @@ import { DEFAULT_ACTION_ID } from "../../model/agentActions.js";
 import { ROW_RULES } from "../../model/row.js";
 import { EVENT_TYPES } from "./events.js";
 import { devhubCommandIs } from "../agent/devhubCommand.js";
-import { NO_BACKGROUND_WAIT } from "./backgroundWait.js";
 import {
 	CHARTER_ROLES,
 	charterFor,
@@ -43,8 +37,11 @@ import {
 	orchestratorSkillPaths,
 	withOrchestratorSkill,
 } from "./orchestratorSkill.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
+import { devhubLinksIn, parseDevhubLink } from "../../model/devhubLink.js";
+import { typedEscalation, typedTask } from "../../model/tellArguments.js";
 
-/** The launcher a skill under the user data `/u` names (`charterFor`'s `cli`). */
+/** The launcher a skill under the user data `/u` names. */
 const CLI = orchestratorSkillPaths("/u").cli;
 const ORCHESTRATOR_CHARTER = charterFor("fork", CLI);
 
@@ -109,7 +106,9 @@ describe("the charter, by role", () => {
 		expect(CHARTER_ROLES).toEqual(["fork", "gate"]);
 		const leader = charterFor("fork", CLI);
 		// Screening is a leader turn: no screener's charter.
-		expect(leader).toContain("**メンバーのトランスクリプトは読めない**");
+		expect(leader).toContain(
+			"**リーダーはメンバーのトランスクリプトを読めない**",
+		);
 		expect(leader).toContain("escalation screen N <判定>");
 		// The decoy is listed with the right verdicts, and named as wrong.
 		expect(leader).toContain("release --incomplete: (誤り。");
@@ -180,20 +179,20 @@ describe("the charter, by role", () => {
 				"マスターの代わりに判断する (あなたの役目)",
 				"タスクをまたいだ一貫した判断",
 				"中継だけは無価値",
-				DECIDE_FIRST,
+				"取り消せることはすべて自分で決めて先に実行する",
 				"**エスカレーションはメンバーが上げる**",
 				"**あなたに回ったメンバーのエスカレーションは代理回答する**",
 				"あなたが答えるのは代理判断の escalation screen N answer … だけ",
 				"違うのは、マスターにしか決められないこと (4) と完了の確認だけ",
 				"**通知はひとつの梯子を上る**",
 				"同じ段に 2 度は届かない",
-				"「再試行」(失敗したことをもう一度する: 通知なら事実を読み直して最初の受け手から、止まったメンバーなら同じセッションで起動し直して続けさせる",
+				"「再試行」(失敗したことをもう一度する: 通知なら事実を読み直して最初の受け手から、止まったメンバーなら CLI を同じセッションで起動し直し、止まったところから続けさせる",
 				"**DevHub の通知は事実と次の一手を述べる**",
-				RECHECKED_WHEN,
-				ASKED_PR_OVER,
+				"マスターが作業を再開して一括で再確認したとき",
+				"承認を求めた PR がマージ済みかクローズ済みになったとき",
 				"**決める前に「■ リーダーの記憶」に沿う**",
-				LEADER_MEMORY_MENDED,
-				settlesOthers("!M"),
+				"memory forget N で消せる",
+				"同じ理由で決まるほかの開いているエスカレーション",
 			])
 				expect({ role, words, found: text.includes(words) }).toEqual({
 					role,
@@ -216,7 +215,7 @@ describe("the charter, by role", () => {
 			...EVENT_TYPES,
 			...Object.keys(ROW_RULES),
 			...Object.values<InjectedText>(INJECTED_TEXTS).flatMap(({ inside }) =>
-				inside?.name === "leader_notice" ? [inside.kind] : [],
+				inside?.kind === "leader_notice" ? [inside.notice] : [],
 			),
 			QUESTION_TAG,
 			TROUBLE_SCREENING_TAG,
@@ -289,7 +288,7 @@ describe("the charter, by role", () => {
 			"過去のマスターの判断 (「■ リーダーの記憶」) に従って代理回答する。回答してはいけない部類ならば、理由をつけて release する",
 		);
 		expect(text).toContain(
-			"情報が足りないと感じても差し戻さない (それはスクリーナーの役目)",
+			"情報が足りないと感じても、差し戻さず (それはスクリーナーの役目)",
 		);
 		expect(text).toContain(
 			`マスターにしか決められないのは、${SCREENER_CRITERIA.toMaster.ja.slice("マスターにしか決められない: ".length)}`,
@@ -310,7 +309,7 @@ describe("the charter, by role", () => {
 		for (const role of ["fork"] as const) {
 			const text = charterFor(role, CLI);
 			for (const rule of [
-				NO_BACKGROUND_WAIT,
+				"**長い処理をしない・待たない**",
 				"実作業は担当の メンバー に任せるのが既定",
 				'devhub --tell trouble new --title "<題>" --body -',
 				"「■ リーダーの記憶」で引く",
@@ -330,8 +329,8 @@ describe("the charter, by role", () => {
 			for (const rule of [
 				"取り消せない・壊す・外に届く判断",
 				"DevHub が上げるもの (マスターのボード)",
-				"DevHub が start_member の通知で担当を頼む",
-				"担当に止まっていることを届ける (no_progress)",
+				"リーダーに担当がいないこと (start_member) を伝える",
+				"担当に止まっていること (no_progress) を",
 			])
 				expect({ role, rule, found: text.includes(rule) }).toEqual({
 					role,
@@ -343,8 +342,8 @@ describe("the charter, by role", () => {
 
 	it("says the master's answer in the form it comes in", () => {
 		const said = answerAbout(
-			{ id: taskId(1), title: "" },
-			escalationId(2),
+			{ number: aTaskNumber(1), title: "" },
+			anEscalationNumber(2),
 			"<題>",
 		)
 			.replace("%1", "%T")
@@ -357,7 +356,7 @@ describe("the charter, by role", () => {
 		for (const words of [
 			"**あなた自身がマスターに上げる**",
 			"devhub --tell escalation new --task T --agent <タスクのエージェント。いれば必須> [--step S] --title",
-			"本文にはメンバーの報告",
+			"本文にメンバーの報告",
 			"なぜマスターのものかを書く",
 			"あなたの番が終わり、そのタスクのメンバーが止まっていれば",
 			"選択肢「すすめてよい」 補足「…」",
@@ -378,7 +377,7 @@ describe("the charter, by role", () => {
 	});
 
 	it("appends the role's charter to the system prompt, from its file", () => {
-		const userData = mkdtempSync(join(tmpdir(), "dh-charter-"));
+		const userData = makeTempDir("dh-charter-");
 		try {
 			const made = withOrchestratorSkill(
 				{ kind: "claude" as const, args: [] },
@@ -441,7 +440,7 @@ describe("the charter, by role", () => {
 		const text = charterFor("fork", CLI, guide);
 		expect(text).toContain(guide);
 		expect(text).not.toContain(DEFAULT_WORKER_GUIDE);
-		const userData = mkdtempSync(join(tmpdir(), "dh-charter-"));
+		const userData = makeTempDir("dh-charter-");
 		try {
 			const made = withOrchestratorSkill(
 				{ kind: "claude" as const, args: [] },
@@ -481,7 +480,9 @@ describe("the charter, by role", () => {
 		);
 		// The line has the facts; the question is the charter's alone.
 		expect(
-			reviewGatesWords([{ id: gateId(5), age: "2日", words: "Bob の承認" }]),
+			reviewGatesWords([
+				{ number: aGateNumber(5), age: "2日", words: "Bob の承認" },
+			]),
 		).toBe(" / ゲート: gate=5 (2日前から; Bob の承認)");
 	});
 });
@@ -599,5 +600,23 @@ describe("what agents read names only flags the CLI takes", () => {
 			}
 		}
 		expect(wrong).toEqual([]);
+	});
+});
+
+describe("the notation of numbers the charter tells", () => {
+	it("gives links that read as what it says they are", () => {
+		const links = devhubLinksIn(
+			/^.*\*\*番号の書き方\*\*.*$/mu.exec(ORCHESTRATOR_CHARTER)?.[0] ?? "",
+		);
+		expect(links).toEqual(["devhub:task/12", "devhub:escalation/34"]);
+		for (const link of links)
+			expect(parseDevhubLink(link).kind === "ok").toBe(true);
+	});
+
+	it("gives the CLI numbers it takes, marked or not", () => {
+		for (const typed of ["12", "%12"])
+			expect(typedTask(typed)).toBe(aTaskNumber(12));
+		for (const typed of ["34", "!34"])
+			expect(typedEscalation(typed)).toBe(anEscalationNumber(34));
 	});
 });

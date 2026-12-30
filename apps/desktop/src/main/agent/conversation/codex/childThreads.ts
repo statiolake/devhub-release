@@ -1,7 +1,7 @@
 /**
- * The threads Codex runs subagents on: which call started each (its entries
- * hang under that call's), what it is called, what it is running, and what it
- * said before DevHub knew where to draw it.
+ * The threads Codex runs subagents on: which call started each, what it is
+ * called, what it is running, and what it said before DevHub knew where to draw
+ * it.
  */
 
 import type { SessionId } from "../../../../model/ids.js";
@@ -19,7 +19,6 @@ import {
 	isSpawn,
 } from "../../../../model/conversation.js";
 
-/** An item, by its thread too: what Codex says of one names both. */
 export interface ItemOfThread {
 	readonly threadId: string;
 	readonly itemId: string;
@@ -33,9 +32,8 @@ export function itemEntryId(threadId: string, itemId: string): EntryId {
 /**
  * How many words (an item, a turn's start or end) DevHub keeps of a child
  * thread it cannot place yet. Many more than a subagent says in the moment
- * between its thread starting and the call that started it being reported;
- * a bound so a thread that is never placed cannot grow without end. A thread
- * that says more is given up (`abandoned`).
+ * between its thread starting and the call that started it being reported; a
+ * bound so a thread that is never placed cannot grow without end.
  */
 const HELD_LIMIT = 1000;
 
@@ -48,16 +46,14 @@ export class ChildThreads {
 
 	private readonly labels = new Map<string, string>();
 
-	/** The turn each child thread is running, while it runs one. */
 	private readonly turns = new Map<string, string>();
-	/** Child threads app-server says the person may start and steer turns of. */
+	/** `ThreadFacts.takesDirectInput`. */
 	private readonly directInput = new Set<string>();
 	/**
 	 * What child threads said before DevHub knew which call started them, by
-	 * thread, to be drawn once each is linked (`link`): each item's latest
-	 * word and each turn's start and end, in the order first said, at most
-	 * `HELD_LIMIT` of them a thread. Deltas are not kept: the item's
-	 * completion carries what they add up to.
+	 * thread, to be drawn once each is linked (`link`): each item's latest word
+	 * and each turn's start and end, in the order first said. Deltas are not kept:
+	 * the item's completion carries what they add up to.
 	 */
 	private readonly held = new Map<string, Map<string, () => void>>();
 	/**
@@ -69,7 +65,6 @@ export class ChildThreads {
 
 	constructor(
 		private readonly writer: TranscriptWriter,
-		/** The conversation's own thread. */
 		private readonly main: () => SessionId | undefined,
 	) {}
 
@@ -109,12 +104,10 @@ export class ChildThreads {
 		);
 	}
 
-	/** The turn `threadId` is running, if it runs one. */
 	turnOf(threadId: string): string | undefined {
 		return this.turns.get(threadId);
 	}
 
-	/** What the call that starts `threadId` is told of it: its name, and whether it takes the person's messages. */
 	labelOf(threadId: string): string | undefined {
 		return this.labels.get(threadId);
 	}
@@ -123,7 +116,6 @@ export class ChildThreads {
 		return this.directInput.has(threadId);
 	}
 
-	/** The call that started `threadId`, if DevHub knows it. */
 	callOf(threadId: string): EntryId | undefined {
 		return this.parents.get(threadId);
 	}
@@ -140,34 +132,35 @@ export class ChildThreads {
 	 */
 	sayUnplaced(): void {
 		for (const thread of this.held.keys()) {
-			this.writer.noticeOnce(
-				`unplaced/${thread}`,
-				"warning",
-				NOTICE_WORDS.subagentUnplaced(this.writer.agent),
-				`${this.writer.program} ran subagent thread ${thread} but never said which call started it, so what that thread did is not shown.`,
-				undefined,
+			this.sayNotShown(
+				thread,
+				`ran subagent thread ${thread} but never said which call started it`,
 			);
 		}
 	}
 
-	/** Where a thread's entries hang: the top level, under the call that started it, or nowhere known. */
+	private sayNotShown(thread: string, why: string): void {
+		this.writer.noticeOnce(
+			`unplaced/${thread}`,
+			"warning",
+			NOTICE_WORDS.subagentUnplaced(this.writer.agent),
+			`${this.writer.program} ${why}, so what that thread did is not shown.`,
+			undefined,
+		);
+	}
+
+	/** Null: the top level. Undefined: not known yet. */
 	parentOf(threadId: string): EntryId | null | undefined {
 		if (threadId === this.main()) return null;
 		return this.parents.get(threadId);
 	}
 
-	/** Where an entry of `threadId` is written: under its Agent's, or the thread's own (none named: the thread's). */
 	under(threadId: string | null): { readonly parent: EntryId | null } {
 		return {
 			parent: threadId === null ? null : (this.parentOf(threadId) ?? null),
 		};
 	}
 
-	/**
-	 * Whether what `threadId` says can be drawn now: the main thread's always,
-	 * a child thread's once it is linked to the call that started it, unless
-	 * it was given up before that.
-	 */
 	placed(threadId: string): boolean {
 		return (
 			!this.abandoned.has(threadId) && this.parentOf(threadId) !== undefined
@@ -187,12 +180,9 @@ export class ChildThreads {
 		if (!waiting.has(key) && waiting.size === HELD_LIMIT) {
 			this.held.delete(threadId);
 			this.abandoned.add(threadId);
-			this.writer.noticeOnce(
-				`unplaced/${threadId}`,
-				"warning",
-				NOTICE_WORDS.subagentUnplaced(this.writer.agent),
-				`${this.writer.program} said more on subagent thread ${threadId} than DevHub keeps before it knows which call started the thread, so what that thread did is not shown.`,
-				undefined,
+			this.sayNotShown(
+				threadId,
+				`said more on subagent thread ${threadId} than DevHub keeps before it knows which call started the thread`,
 			);
 			return true;
 		}
@@ -202,12 +192,8 @@ export class ChildThreads {
 	}
 
 	/**
-	 * A child thread is the work of the call `spawn`: its entries hang under
-	 * that call's, and what it said before DevHub knew so is drawn now, in the
-	 * order it said it. Codex names the call either way it reports one — a
-	 * `collabAgentToolCall` `spawnAgent` naming the thread, or a
-	 * `subAgentActivity` `started` (multi-agent v2, which draws no call
-	 * item) — and the first call named for a thread keeps it.
+	 * Codex names the call one of two ways (`docs/agent-gui.md`, "Subagents"), and
+	 * the first call named for a thread keeps it.
 	 */
 	link(threadId: string, spawn: EntryId): void {
 		if (this.parents.has(threadId)) return;
@@ -221,12 +207,9 @@ export class ChildThreads {
 	}
 
 	/**
-	 * What works in the background, as the transcript has it, after each line:
-	 * every subagent running. Codex starts each on a thread of its own that
-	 * runs beside the turn that started it, and tells of no other background
-	 * task — a command it keeps running after its call has returned reports no
-	 * end, so it cannot be listed honestly. `keep` leaves out calls about to be
-	 * taken back.
+	 * Only subagents: app-server reports no end for a command it keeps running
+	 * after its call has returned (`docs/agent-gui.md`). `keep` leaves out calls
+	 * about to be taken back.
 	 */
 	report(keep: (entry: TranscriptEntry) => boolean = () => true): void {
 		const tasks = this.writer.current.entries.flatMap((entry) =>
@@ -237,7 +220,6 @@ export class ChildThreads {
 							kind: "subagent" as const,
 							title: entry.spawns.label,
 							call: entry.id,
-							// Stopped by interrupting its threads' turns, once one is known.
 							stoppable:
 								this.runningThreadsOf(entry.id).length > 0
 									? (true as const)
@@ -249,7 +231,6 @@ export class ChildThreads {
 		this.writer.backgroundTasks(tasks);
 	}
 
-	/** The spawn entry of a child thread, if DevHub knows it. */
 	private spawnEntry(threadId: string): ToolEntry | undefined {
 		const id = this.parents.get(threadId);
 		const entry = id === undefined ? undefined : this.writer.entry(id);
@@ -275,13 +256,12 @@ export class ChildThreads {
 		this.writer.spawnState(entry, state);
 	}
 
-	/** A child thread takes the person's messages: its spawn entry says so, once DevHub knows it. */
 	takesMessages(threadId: string): void {
 		this.directInput.add(threadId);
 		const entry = this.spawnEntry(threadId);
 		if (entry === undefined || entry.spawns!.takesMessages) return;
 		this.writer.emit({
-			type: "entry",
+			kind: "entry",
 			entry: { ...entry, spawns: { ...entry.spawns!, takesMessages: true } },
 		});
 	}
@@ -291,12 +271,11 @@ export class ChildThreads {
 		const entry = this.spawnEntry(threadId);
 		if (entry === undefined || entry.spawns!.label === label) return;
 		this.writer.emit({
-			type: "entry",
+			kind: "entry",
 			entry: { ...entry, spawns: { ...entry.spawns!, label } },
 		});
 	}
 
-	/** The subagent threads a spawn call started that are running a turn now, with that turn. */
 	runningThreadsOf(spawn: EntryId): readonly [string, string][] {
 		return [...this.parents].flatMap(([thread, parent]) => {
 			const turn = this.turns.get(thread);

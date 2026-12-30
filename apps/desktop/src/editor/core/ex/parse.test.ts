@@ -1,8 +1,3 @@
-/**
- * Reading ex lines, over a registry of stand-ins with Vim's names and
- * abbreviations.
- */
-
 import { coded } from "../../../model/vimErrors";
 import { describe, expect, it } from "vitest";
 import { defineEx, type ExSpec } from "../registry";
@@ -178,7 +173,6 @@ describe("ex ranges", () => {
     expect(brief(one("+3d")).range).toEqual([`${CUR}+3`]);
     expect(brief(one("-d")).range).toEqual([`${CUR}-1`]);
     expect(brief(one(".+2-1++d")).range).toEqual([`${CUR}+2-1+1+1`]);
-    // a number after an address adds to it
     expect(brief(one(".5d")).range).toEqual([`${CUR}+5`]);
     // a missing address beside a comma is the current line
     expect(brief(one(",5d")).range).toEqual([CUR, line(5)]);

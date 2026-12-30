@@ -1,11 +1,10 @@
-import { aNode } from "./ids.testKit.js";
+import { aNode, aTaskId } from "./ids.testKit.js";
 import {
   itemId,
   itemOfId,
   type GitHubItemId,
   type ItemState,
 } from "./github.js";
-import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
   planDependencySync,
@@ -31,9 +30,9 @@ const open = (key: GitHubItemId) => blocker(key, "open");
 function input(patch: Partial<DependencySyncInput>): DependencySyncInput {
   return {
     tasks: [
-      { id: taskId(1), issue: ISSUE_A },
-      { id: taskId(2), issue: ISSUE_B },
-      { id: taskId(4) },
+      { id: aTaskId(1), issue: ISSUE_A },
+      { id: aTaskId(2), issue: ISSUE_B },
+      { id: aTaskId(4) },
     ],
     edges: [],
     github: new Map(),
@@ -66,7 +65,7 @@ describe("the plan's dependencies and GitHub's blocked-by, as one graph", () => 
     );
     expect(plan.addEdges).toEqual([{ from: aNode("t2"), to: aNode("t1") }]);
     expect(plan.untrackedBlockers).toEqual([
-      { kind: "untracked", blocker: C, before: 1 },
+      { kind: "untracked", blocker: C, beforeId: aTaskId(1) },
     ]);
     expect(plan.synced).toEqual([{ blocked: A, blocker: B }]);
   });
@@ -135,7 +134,7 @@ describe("the plan's dependencies and GitHub's blocked-by, as one graph", () => 
   it("keeps GitHub's pair when the blocker's task is done: a node gone is no removal", () => {
     const plan = planDependencySync(
       input({
-        tasks: [{ id: taskId(1), issue: ISSUE_A }],
+        tasks: [{ id: aTaskId(1), issue: ISSUE_A }],
         github: new Map([[A, [open(B)]]]),
         synced: [{ blocked: A, blocker: B }],
       }),
@@ -148,7 +147,7 @@ describe("the plan's dependencies and GitHub's blocked-by, as one graph", () => 
     // Read again, the pair still on GitHub: not made again, not removed.
     const again = planDependencySync(
       input({
-        tasks: [{ id: taskId(1), issue: ISSUE_A }],
+        tasks: [{ id: aTaskId(1), issue: ISSUE_A }],
         github: new Map([[A, [open(B)]]]),
         synced: plan.synced,
       }),
@@ -163,7 +162,7 @@ describe("the plan's dependencies and GitHub's blocked-by, as one graph", () => 
     expect(
       planDependencySync(
         input({
-          tasks: [{ id: taskId(1), issue: ISSUE_A }],
+          tasks: [{ id: aTaskId(1), issue: ISSUE_A }],
           github: new Map([[A, []]]),
           synced: plan.synced,
         }),

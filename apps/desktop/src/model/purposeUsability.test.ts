@@ -5,6 +5,7 @@ import {
   offeredProfiles,
   purposeUsability,
   unusableFrom,
+  type PassUsability,
   type UsabilityFacts,
 } from "./purposeUsability.js";
 import { extraUsageRemaining, extraUsageRemains } from "./usage.js";
@@ -13,6 +14,14 @@ const base: Pick<UsabilityFacts, "provider" | "threshold" | "now"> = {
   provider: "claude",
   threshold: 90,
   now: 1_000,
+};
+
+/** What a pass is told of a profile with no paid route. */
+const inEveryPass = (
+  facts: Parameters<typeof unusableFrom>[0],
+): PassUsability | undefined => {
+  const unusable = unusableFrom(facts);
+  return unusable && { kind: "unusable", unusable };
 };
 
 describe("whether a purpose's profile is usable now", () => {
@@ -80,7 +89,6 @@ describe("whether a purpose's profile is usable now", () => {
     };
     expect(unusableFrom(exhausted)?.reason.message).toBe("5-hour 100%");
     expect(unusableFrom({ ...exhausted, viaApi: true })).toBeUndefined();
-    // Not a way round a CLI that is not there.
     expect(
       unusableFrom({ ...exhausted, viaApi: true, cliNotFound: true })?.reason
         .message,
@@ -98,14 +106,13 @@ describe("whether a purpose's profile is usable now", () => {
     expect(
       unusableFrom({ ...base, signedOut: "worker", viaApi: true }),
     ).toBeUndefined();
-    // What the gate checker picks: the next profile, never the signed-out CLI's.
     const pick = pickPurposeProfile(
       { gate_checker: ["sonnet", "luna"] },
       "gate_checker",
       (id) =>
         id === "sonnet"
-          ? unusableFrom({ ...base, signedOut: "worker" })
-          : unusableFrom({ ...base, provider: "codex" }),
+          ? inEveryPass({ ...base, signedOut: "worker" })
+          : inEveryPass({ ...base, provider: "codex" }),
     );
     expect(pick).toMatchObject({ kind: "profile", profile: "luna" });
   });
@@ -133,7 +140,7 @@ describe("whether a purpose's profile is usable now", () => {
     const pick = pickPurposeProfile(
       { screener: ["luna", "haiku"], quick_text: ["sonnet"] },
       "screener",
-      (id) => unusableFrom(facts[id]!),
+      (id) => inEveryPass(facts[id]!),
     );
     expect(pick).toMatchObject({ kind: "exhausted", until: 2_000 });
     expect(
@@ -146,7 +153,7 @@ describe("whether a purpose's profile is usable now", () => {
       pickPurposeProfile(
         { quick_text: ["luna", "haiku"] },
         "quick_text",
-        (id) => unusableFrom(facts[id]!),
+        (id) => inEveryPass(facts[id]!),
       ),
     ).toEqual({ kind: "profile", profile: "haiku", purpose: "quick_text" });
   });
@@ -187,7 +194,6 @@ describe("Claude's extra usage", () => {
         extraUsageRemains: extraUsageRemains(extra(true, 2_000, 10_000)),
       }),
     ).toBeUndefined();
-    // No limit set: enabled is all it takes.
     expect(
       unusableFrom({
         ...full,
@@ -259,7 +265,6 @@ describe("subscriptions before pay-per-use", () => {
   });
 
   it("takes Codex when Claude has a key but the API is not allowed (limit reached, no credit)", () => {
-    // `viaApi` is billing's `apiUsable()`: false while the limit does not allow it.
     expect(
       pick(list, {
         claude: { ...claudeOut, viaApi: false },

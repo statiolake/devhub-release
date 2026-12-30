@@ -1,13 +1,8 @@
 // @vitest-environment jsdom
 
-/**
- * A task's Agents and places: which is shown, what a press on one does, and
- * where the task's links open.
- */
-
 import { lessMotion } from "../motion.testKit";
 import type { WorkspaceRepositories } from "../../model/workspaceRepository";
-import { aWorkspaceId, anAgentId } from "../../model/ids.testKit";
+import { aWorkspaceId, anAgentId, aTaskId } from "../../model/ids.testKit";
 import type { WorkspaceId, AgentId } from "../../model/ids";
 import { knownItem, pullState } from "../../model/github.testKit";
 import {
@@ -37,7 +32,6 @@ import {
   openLink,
   reportFailure,
   resumeAgent,
-  toGraph,
   gateButton,
 } from "./orchestratorBoard.testKit";
 import { contactPlan } from "./orchestratorPlan.testKit";
@@ -79,8 +73,9 @@ describe("the Orchestrator board", () => {
         ],
       }),
     });
-    toGraph();
-    openFull(document.querySelector<HTMLElement>('[data-task-id="2"]')!);
+    openFull(
+      document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(2)}"]`)!,
+    );
     const view = document.querySelector<HTMLElement>(".orchestrator-reading")!;
     expect(
       within(view).getByRole("link", { name: /retry-fix/u }),
@@ -116,8 +111,9 @@ describe("the Orchestrator board", () => {
         ],
       }),
     });
-    toGraph();
-    openFull(document.querySelector<HTMLElement>('[data-task-id="2"]')!);
+    openFull(
+      document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(2)}"]`)!,
+    );
     const view = document.querySelector<HTMLElement>(".orchestrator-reading")!;
     const member = within(view).getByRole("link", { name: /main-fix/u });
     expect(member).toHaveTextContent("担当 · 停止中 · 再開できる");
@@ -153,8 +149,9 @@ describe("the Orchestrator board", () => {
         ],
       }),
     });
-    toGraph();
-    openFull(document.querySelector<HTMLElement>('[data-task-id="2"]')!);
+    openFull(
+      document.querySelector<HTMLElement>(`[data-task-id="${aTaskId(2)}"]`)!,
+    );
     const view = document.querySelector<HTMLElement>(".orchestrator-reading")!;
     const pill = within(view).getByText("retry-fix").closest("[title]")!;
     expect(pill).toHaveTextContent("停止中 · 再開できない");
@@ -163,16 +160,13 @@ describe("the Orchestrator board", () => {
       "title",
       "会話を表示 — retry-fix は停止中で、再開できません。ワークツリー app_128 は削除済みで、作り直す元のリポジトリが見つかりません。元のリポジトリをワークスペースとして開くと再開できます。",
     );
-    // Reachable without hover: the press opens its ended conversation,
-    // whose 「再開」 goes to main, whose refusal is the notice with the
-    // same sentence; the conversation stays open.
+    // The notice of main's refusal has the same sentence.
     fireEvent.click(pill);
     const ended = document.querySelector<HTMLElement>(".ended-conversation")!;
     expect(ended).toHaveTextContent(
       "ワークツリー app_128 は削除済みで、作り直す元のリポジトリが見つかりません。元のリポジトリをワークスペースとして開くと再開できます。",
     );
     expect(resumeAgent).not.toHaveBeenCalled();
-    // The way back names what it is over: the task's page.
     expect(
       within(ended).getByRole("button", { name: "タスク に戻る" }),
     ).toHaveFocus();
@@ -186,7 +180,6 @@ describe("an Agent being stopped", () => {
   it("says so on its pill", () => {
     lessMotion();
     mount(contactPlan({ live: true, closing: true }));
-    toGraph();
     fireEvent.click(gateButton("回答待ち"));
     expect(
       within(screen.getByRole("dialog")).getByRole("link", {
@@ -207,7 +200,6 @@ describe("a stopped Agent with nothing to go on with", () => {
         workspaceId,
       }),
     );
-    toGraph();
     fireEvent.click(gateButton("回答待ち"));
     fireEvent.click(
       within(screen.getByRole("dialog")).getByRole("link", {
@@ -268,7 +260,6 @@ describe("going to a Workspace from a task", () => {
     const pay = screen.getByRole("link", { name: "ワークスペース payments" });
     expect(pay).toHaveTextContent("payments");
     expect(pay.querySelector("svg")).not.toBeNull();
-    // Beside the agent it is the Workspace of.
     expect(pay.previousElementSibling).toHaveTextContent("payments-migration");
     expect(
       screen.getByRole("link", { name: "ワークスペース ops" }),
@@ -287,10 +278,8 @@ describe("going to a Workspace from a task", () => {
       },
       WORKSPACES,
     );
-    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /%2 リトライ方針/u }));
     const popover = screen.getByRole("dialog");
-    // Under the head, in the one line of places (no label, no `dl`).
     const places = popover.querySelector<HTMLElement>(
       ".orchestrator-popover-places",
     )!;
@@ -320,13 +309,11 @@ describe("going to a Workspace from a task", () => {
   it("selects the Workspace of an escalation's task from its popover: its agent's, by click or Enter", () => {
     lessMotion();
     const screenNow = mountScreen(BOARD, WORKSPACES);
-    toGraph();
     fireEvent.click(gateButton("回答待ち"));
     const popover = screen.getByRole("dialog");
     const places = popover.querySelector<HTMLElement>(
       ".orchestrator-popover-places",
     )!;
-    // A button, so the keyboard reaches it: Tab to it, Enter presses it.
     const workspace = within(places).getByRole("link", {
       name: "ワークスペース payments",
     });
@@ -361,13 +348,11 @@ describe("going to a Workspace from a task", () => {
       context: { kind: "workspace", workspaceId: "w-pay" },
       reason: "explicit",
     });
-    // The Workspace is selected; then Back (prefix+h) selects the row again.
     screenNow.leave();
     screenNow.back();
     expect(screen.getByRole("textbox", { name: "!1 への回答" })).toHaveValue(
       "確認中",
     );
-    // The agent chip still shows the agent.
     fireEvent.click(screen.getByRole("link", { name: /payments-migration/u }));
     expect(screenNow.dispatch).toHaveBeenLastCalledWith({
       type: "select_context",
@@ -423,7 +408,6 @@ describe("a question's view: its contact agent and its pull requests", () => {
     expect(within(pulls).getByRole("button")).toHaveTextContent(
       "acme/app#7列 c を追加オープンCI 失敗+120 −8",
     );
-    // Not a pill as well.
     expect(
       document.querySelectorAll(
         ".orchestrator-reading-refs .is-link[title*='/pull/7']",
@@ -460,7 +444,6 @@ describe("the グラフ tab", () => {
       workspaceId: "wa",
       agentId: "a",
     });
-    // A stopped question's agent: still its Workspace, none beside.
     expect(
       target(task({ agents, memberAgentId: anAgentId("a") }), anAgentId("c")),
     ).toEqual({
@@ -476,7 +459,6 @@ describe("the グラフ tab", () => {
       workspaceId: "wb",
       agentId: "b",
     });
-    // No agent open: still the task's Workspace, nothing to show beside.
     expect(
       target(
         task({ agents: [agent(anAgentId("c"), false, aWorkspaceId("wc"))] }),
@@ -484,7 +466,6 @@ describe("the グラフ tab", () => {
     ).toEqual({
       workspaceId: "wc",
     });
-    // No agent's Workspace open: its repository's, when only one is.
     const issue = {
       issue: knownItem("https://github.com/Acme/App/issues/1"),
     } as Partial<TaskWire>;
@@ -501,7 +482,7 @@ describe("the グラフ tab", () => {
         },
       ),
     ).toEqual({ workspaceId: "wb" });
-    // Several (worktrees): none of them is the task's.
+    // Several, as a repository's worktrees are: none of them is the task's.
     expect(
       target(task(issue), undefined, {
         workspaces: [repo(aWorkspaceId("wb")), repo(aWorkspaceId("wc"))],
@@ -516,7 +497,6 @@ describe("the グラフ tab", () => {
       openAt("w1", "/w/one"),
       openAt("w2", "/w/two"),
     ]);
-    toGraph();
     fireEvent.click(gateButton("回答待ち"));
     const popover = screen.getByRole("dialog");
     fireEvent.click(
@@ -544,7 +524,6 @@ describe("the グラフ tab", () => {
       ]),
       [openAt("w1", "/w/one"), openAt("w2", "/w/two")],
     );
-    toGraph();
     fireEvent.click(
       screen.getByRole("button", { name: /%1 本番マイグレーション/u }),
     );
@@ -561,7 +540,6 @@ describe("the グラフ tab", () => {
     const dispatch = mount(contactPlan({ live: true }), [
       openAt("w2", "/w/two", "a1"),
     ]);
-    toGraph();
     const asking = gateButton("回答待ち");
     fireEvent.click(asking);
     const popover = screen.getByRole("dialog");
@@ -583,7 +561,6 @@ describe("the グラフ tab", () => {
       context: { kind: "agent", agentId: "a1" },
       reason: "explicit",
     });
-    // Back from the agent comes back to it, open.
     expect(screen.getByRole("dialog")).toBeVisible();
   });
 
@@ -597,16 +574,12 @@ describe("the グラフ tab", () => {
         }),
     );
     mount(contactPlan({ live: false, resumable: true, status: undefined }));
-    toGraph();
     fireEvent.click(gateButton("回答待ち"));
-    // The contact's pill, once: in the head, as who the question is for.
     const pill = within(screen.getByRole("dialog")).getByRole("link", {
       name: /payments-migration/u,
     });
     expect(pill).toHaveTextContent("停止中 · 再開できる");
-    // Nothing known of what it runs on: no fact, no placeholder.
     expect(pill.querySelector(".mac-place-chip-fact")).toBeNull();
-    // The press opens its ended conversation; its 「再開」 resumes.
     fireEvent.click(pill);
     expect(resumeAgent).not.toHaveBeenCalled();
     const ended = document.querySelector<HTMLElement>(".ended-conversation")!;
@@ -621,16 +594,13 @@ describe("the グラフ tab", () => {
       finish("resumed-agent");
       await Promise.resolve();
     });
-    // Main jumped to it; the ended conversation closed.
     expect(document.querySelector(".ended-conversation")).toBeNull();
   });
 
   it("says the model and effort an Agent runs on, on its pill after its name; small on a node, in the tooltip", () => {
     lessMotion();
     mount(contactPlan({ runs: { model: "Opus 4.5", effort: "high" } }));
-    toGraph();
     const node = gateButton("回答待ち");
-    // The node's pill is the name alone; the facts are its tooltip's.
     const small = node.querySelector('.mac-place-chip[data-size="small"]')!;
     expect(small.querySelector(".mac-place-chip-fact")).toBeNull();
     expect(small).toHaveAttribute(
@@ -661,7 +631,6 @@ describe("the グラフ tab", () => {
   it("says the model alone of an Agent whose CLI has no effort", () => {
     lessMotion();
     mount(contactPlan({ runs: { model: "gpt-5" } }));
-    toGraph();
     fireEvent.click(gateButton("回答待ち"));
     const pill = within(screen.getByRole("dialog")).getByRole("link", {
       name: /payments-migration/u,
@@ -677,9 +646,7 @@ describe("the グラフ tab", () => {
     const failure = new Error("its CLI no longer has the session");
     resumeAgent.mockRejectedValue(failure);
     mount(contactPlan({ live: false, resumable: true, status: undefined }));
-    toGraph();
     fireEvent.click(gateButton("回答待ち"));
-    // The contact's pill, once: in the head, as who the question is for.
     const pill = within(screen.getByRole("dialog")).getByRole("link", {
       name: /payments-migration/u,
     });

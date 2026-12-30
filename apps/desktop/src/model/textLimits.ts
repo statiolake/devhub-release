@@ -12,7 +12,6 @@ export function tooLongWords(what: string, limit: number): string {
   return `${what}は ${String(limit)} 文字までにしてください。`;
 }
 
-/** Why `text`, a `what`, is no single line of at most `limit` characters; undefined when it is one. */
 export function lineProblem(
   what: string,
   text: string,

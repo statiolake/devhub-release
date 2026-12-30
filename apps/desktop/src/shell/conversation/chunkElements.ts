@@ -9,17 +9,14 @@
 
 import type { EntryId } from "../../model/conversation";
 
-/** The class of the container the chunks are in. */
 export const CHUNKS_CLASS = "conversation-chunks";
 
-/** A conversation, as it is drawn (`ConversationSurface.tsx`). */
 export const CONVERSATION = ".conversation-surface";
 
 /** Whether `element` is of `conversation` itself, not of an Agent's shown inside it. */
 export const isOf = (conversation: Element | null, element: Element): boolean =>
   element.closest(CONVERSATION) === conversation;
 
-/** The class that marks a chunk. */
 export const CHUNK_CLASS = "conversation-chunk";
 
 /**
@@ -43,10 +40,8 @@ export function sendingEntryId(message: string): string {
   return `sending:${message}`;
 }
 
-/** Asks a chunks' container for an entry (`drawEntry`). */
 export const DRAW_EVENT = "conversation-draw-entry";
 
-/** The `detail` of a `DRAW_EVENT`. */
 export interface DrawRequest {
   /** The entry, and every call it is under. */
   readonly entries: readonly EntryId[];
@@ -54,7 +49,6 @@ export interface DrawRequest {
   drawn: Promise<void> | undefined;
 }
 
-/** Whether some of the transcript under `content` is not in the document yet. */
 export function isFilling(content: Element): boolean {
   const chunks = content.querySelector(`:scope > .${CHUNKS_CLASS}`)?.children;
   return [...(chunks ?? [])].some((chunk) => chunk.hasAttribute(UNFILLED));
@@ -101,7 +95,6 @@ export function* topLevelElements(content: Element): Generator<HTMLElement> {
   }
 }
 
-/** The top-level entry `id` under `content`, if it is drawn. */
 export function topLevelEntry(
   content: Element,
   id: string,

@@ -25,15 +25,12 @@ export function terminalElements(
   grids.className = "grid-surface control-grids";
   const cursor = document.createElement("div");
   cursor.className = "control-cursor";
-  // The text under a block cursor, in its colours (`cursorInk.ts`): the
-  // grid's cells painted as their rows paint them, placed on the text
-  // inside the cursor, which cuts them.
+  // The text under a block cursor (`cursorInk.ts`).
   const ink = document.createElement("div");
   ink.className = "control-cursor-ink";
   const inkCanvas = document.createElement("canvas");
   ink.append(inkCanvas);
   cursor.append(ink);
-  // An IME's preedit, drawn at the cursor (`model/ime.ts`).
   const preedit = document.createElement("canvas");
   preedit.className = "control-preedit";
   preedit.hidden = true;

@@ -1,10 +1,8 @@
 /**
  * What a secret is for (`docs/secrets.md`, "The Settings page"): each kind of
- * place that names one (`secretUsesOf` in `configSecrets.ts`; an Agent's own, as it
- * was opened), and what is said of it in words: what it is called and whose
- * it is, where it is used, and what does not work without it. The page, the
- * notice that a secret is not registered and the question before one is
- * removed all say these.
+ * place that names one, and what is said of it in words. The page, the notice
+ * that a secret is not registered and the question before one is removed all
+ * say these.
  *
  * Pure: no import.
  */
@@ -13,9 +11,8 @@ import { ORCHESTRATOR_NAME } from "./windowTitles.js";
 
 export const SSH_PASSPHRASE = "SSH の鍵のパスフレーズ";
 
-/** One use of a secret's value, as the settings name it. */
 export type SecretUse =
-  /** A key of `[claude] api_keys`; `index`: its place in the order they are used in. */
+  /** `index`: its place in the order `[claude] api_keys` are used in. */
   | { readonly kind: "claude-key"; readonly index: number }
   /** A variable of a profile's `secret_env`; `name`: the profile's. */
   | {
@@ -23,7 +20,7 @@ export type SecretUse =
       readonly name: string;
       readonly variable: string;
     }
-  /** The same variable, as an Agent was opened with it; `name`: the Agent's. */
+  /** The same variable, as an Agent was opened with it. */
   | {
       readonly kind: "agent";
       readonly name: string;
@@ -35,20 +32,20 @@ export type SecretUse =
       readonly repository: string;
       readonly slot: string;
     }
-  /** `[secrets] for_agents`; `name`: its own (`secretRefName`). */
+  /** `name`: its own (`secretRefName`). */
   | { readonly kind: "for-agents"; readonly name: string }
-  /** An SSH private key's text. */
   | { readonly kind: "ssh-key" }
-  /** An SSH key's passphrase; `key`: its file, or the reference it is at. */
+  /** `key`: its file, or the reference it is at. */
   | { readonly kind: "ssh-passphrase"; readonly key: string };
 
-/** One use, in words. */
 interface UseSaid {
-  /** What the secret is called: a list's title, short enough to be read there. */
+  /** A list's title, short enough to be read there. */
   readonly name: string;
-  /** Whose it is, or what tells it from another of that name; absent: the name says it. */
+  /**
+   * Whose it is, or what tells it from another of that name; absent: the name
+   * says it.
+   */
   readonly of?: string;
-  /** Where its value is used. */
   readonly place: string;
 }
 
@@ -58,7 +55,6 @@ const variableOf = (of: string, name: string): UseSaid => ({
   place: `${of}の ${name}`,
 });
 
-/** What a key of `[claude] api_keys` is called. */
 export const CLAUDE_KEY = "Claude の API キー";
 
 export function wordsOfUse(use: SecretUse): UseSaid {
@@ -106,16 +102,15 @@ export function wordsOfUse(use: SecretUse): UseSaid {
   }
 }
 
-/** What the secret is, whole: `OPENAI_API_KEY（プロファイル「Codex」）`. */
+/** `OPENAI_API_KEY（プロファイル「Codex」）`. */
 export function purposeWords(use: SecretUse): string {
   const { name, of } = wordsOfUse(use);
   return of === undefined ? name : `${name}（${of}）`;
 }
 
 /**
- * What does not work without a value used at `uses`, each a clause:
- * 「登録するまで、」 and 「削除すると、」 go before it. Profiles, and
- * Agents, are said together.
+ * Each a clause: 「登録するまで、」 and 「削除すると、」 go before it.
+ * Profiles, and Agents, are said together.
  */
 export function withoutWords(uses: readonly SecretUse[]): readonly string[] {
   const named = (kind: "profile" | "agent") =>

@@ -1,18 +1,11 @@
 /**
- * The Agents shown in a conversation as its subagents (`AgentWire.parent`):
- * an Agent's children (`agent child`), and the sessions DevHub starts for
- * itself on the orchestrator's behalf — a fork of it for one delivery, a gate
- * check, a text step.
- *
- * They have no row, no tab and no list of their own. This says of each what
- * a vendor's subagent says of itself (`ChildAgent`: its name, its state, its
- * conversation) and what its line among the background tasks says
- * (`BackgroundRow`), and `SubagentPanes` and `BackgroundTasks` draw them as
- * they draw a vendor's.
+ * The Agents shown in a conversation as its subagents (`docs/agent-gui.md`, "An
+ * Agent shown as a subagent"): `SubagentPanes` and `BackgroundTasks` draw them
+ * as they draw a vendor's.
  *
  * A delivery that waits for a fork, one whose fork failed and one the main
  * leader carries itself have no Agent to open (`OrchestratorBoardWire.forks`):
- * a line each, with what can be done about it where Stop would be.
+ * a line each.
  */
 
 import type { AgentId } from "../../model/ids";
@@ -49,9 +42,8 @@ import { shellBridge } from "../window/bridge";
 import { boardTitles, refText } from "./orchestratorTitles";
 
 /**
- * What a conversation is drawn by: what of its Agent it draws, and what
- * `AgentPane` says of the Agent there. Nothing else of the Agent is in it, so
- * that nothing else of it draws the conversation again.
+ * What a conversation is drawn by. Nothing else of the Agent is in it, so that
+ * nothing else of it draws the conversation again.
  */
 export interface ConversationAgent
   extends Pick<
@@ -63,11 +55,10 @@ export interface ConversationAgent
     | "apiAsk"
     | "credentialQuestions"
   > {
-  /** The CLI's name, for what `/resume` says about its sessions. */
+  /** For what `/resume` says about its sessions. */
   readonly cli: string;
-  /** It has not started; undefined: it has. The same object while it says the same. */
+  /** Undefined: it has started. This and `notice` stay the same object while they say the same. */
   readonly notStarted: NotStarted | undefined;
-  /** Its failure, as its page's notice says it. The same object while it says the same. */
   readonly notice: AgentFailureNotice | undefined;
   /**
    * Its Workspace is on this Mac, so a link to an HTML file it writes also
@@ -77,10 +68,9 @@ export interface ConversationAgent
 }
 
 /**
- * An Agent shown in another's conversation: all that its place there is made
- * of (`childAgent`). What it is doing moment by moment is its line's alone
- * (`ShownWork`): every tool call of the conversation is drawn again when a
- * subagent of it changes.
+ * What an Agent shown in another's conversation is doing moment by moment is
+ * not here but its line's alone (`ShownWork`): every tool call of the
+ * conversation is drawn again when a subagent of it changes.
  */
 export interface ShownAgent
   extends ConversationAgent,
@@ -96,7 +86,7 @@ export interface ShownAgent
  * part of it the same object while it says the same (`useModel`).
  */
 export interface ShownWork {
-  /** The Agents, each with the delivery it handles, when it is a fork. */
+  /** Each with the delivery it handles, when it is a fork. */
   readonly agents: readonly {
     readonly agent: ShownAgent;
     readonly fork: Fork | undefined;
@@ -105,11 +95,7 @@ export interface ShownWork {
   readonly deliveries: readonly Fork[];
 }
 
-/**
- * What is shown in Agent `parent`'s conversation: `agents`, the ones whose
- * parent it is, and the board's deliveries, which are the main leader's. The
- * names say what they name by its title. Undefined: nothing.
- */
+/** The board's deliveries are the main leader's. Undefined: nothing is shown. */
 export function shownIn(
   parent: AgentId,
   agents: readonly Omit<ShownAgent, "title" | "failed">[],
@@ -125,7 +111,7 @@ export function shownIn(
         agent: {
           ...agent,
           title: refText(agent.name, titles),
-          failed: fork?.state === "failed",
+          failed: fork?.kind === "failed",
         },
         fork,
       };
@@ -136,7 +122,7 @@ export function shownIn(
   };
 }
 
-/** How far a subagent is, by an Agent's status: it has not ended while it is there. */
+/** It has not ended while it is there. */
 const STATE: Readonly<Record<AgentStatus, ChildAgent["spawns"]["state"]>> = {
   working: "running",
   background: "running",
@@ -146,7 +132,6 @@ const STATE: Readonly<Record<AgentStatus, ChildAgent["spawns"]["state"]>> = {
   error: "failed",
 };
 
-/** Its mark: a failure first (its delivery's, then its own), then that it asks the person. */
 function childMark(
   agent: ShownAgent,
   own: SaidStatus,
@@ -158,7 +143,6 @@ function childMark(
   return asking ? { status: "asking", word: agentStatusWord("waiting") } : own;
 }
 
-/** What an Agent shown here says of itself. */
 export function childAgent(
   agent: ShownAgent,
   conversation: ChildAgent["conversation"],
@@ -193,7 +177,7 @@ export function childAgent(
   };
 }
 
-/** What a delivery that failed, or waits, can be told: where Stop would be. */
+/** Where Stop would be. */
 function deliveryActs(fork: QueuedFork | FailedFork): BackgroundRow["acts"] {
   const drop = {
     label: "取り消し",
@@ -203,7 +187,7 @@ function deliveryActs(fork: QueuedFork | FailedFork): BackgroundRow["acts"] {
         : "この配信を取り下げる: どこにも送らず、取り下げとして記録する",
     run: () => shellBridge().dropOrchestratorFork(fork.key),
   };
-  return fork.state === "queued"
+  return fork.kind === "queued"
     ? [drop]
     : [
         {
@@ -215,7 +199,6 @@ function deliveryActs(fork: QueuedFork | FailedFork): BackgroundRow["acts"] {
       ];
 }
 
-/** The line of an Agent shown here: a subagent's, that opens it. */
 export function childRow(
   { agent, fork }: ShownWork["agents"][number],
   child: ChildAgent,
@@ -228,18 +211,16 @@ export function childRow(
       child.note ??
       (failed
         ? child.mark.word
-        : ((fork?.state === "working" ? fork.activity : undefined) ??
+        : ((fork?.kind === "working" ? fork.activity : undefined) ??
           TASK_KINDS.subagent.word)),
     phase: failed ? ("failed" as const) : ("running" as const),
     mark: child.mark,
     since:
-      fork === undefined || fork.state === "queued"
-        ? undefined
-        : fork.startedAt,
-    until: fork?.state === "failed" ? fork.endedAt : undefined,
+      fork === undefined || fork.kind === "queued" ? undefined : fork.startedAt,
+    until: fork?.kind === "failed" ? fork.endedAt : undefined,
     call: child.id,
   };
-  if (fork?.state === "failed")
+  if (fork?.kind === "failed")
     return { ...line, detail: fork.failure.shown, acts: deliveryActs(fork) };
   const refused = whyNotStopped(agent);
   return {
@@ -252,17 +233,14 @@ export function childRow(
   };
 }
 
-/**
- * The line of a delivery to Agent `leader` that no Agent shown there handles:
- * nowhere to go.
- */
+/** No Agent shown there handles it: nowhere to go. */
 export function deliveryRow(fork: Fork, leader: AgentId): BackgroundRow {
   const line = {
     id: fork.key,
     title: fork.label,
     call: undefined,
   };
-  switch (fork.state) {
+  switch (fork.kind) {
     case "queued":
       return {
         ...line,
@@ -289,7 +267,7 @@ export function deliveryRow(fork: Fork, leader: AgentId): BackgroundRow {
       return {
         ...line,
         kind:
-          fork.state === "starting"
+          fork.kind === "starting"
             ? "開始中"
             : (fork.activity ?? WORK_STATE_WORDS.running),
         phase: "running",
@@ -298,7 +276,7 @@ export function deliveryRow(fork: Fork, leader: AgentId): BackgroundRow {
         stop: {
           stoppable: {
             reason:
-              fork.state === "working" && fork.agentId === leader
+              fork.kind === "working" && fork.agentId === leader
                 ? "メインリーダー自身のターンです。入力欄の停止ボタンで停止します。"
                 : NOT_STARTED_YET,
           },
@@ -310,9 +288,8 @@ export function deliveryRow(fork: Fork, leader: AgentId): BackgroundRow {
 }
 
 /**
- * `shown`, as Agent `parent`'s conversation draws it: the same object while
- * `shown` is, and each Agent's part the same while its own is. `draw` is an
- * Agent's own conversation, in a subagent's place.
+ * The same object while `shown` is, and each Agent's part the same while its
+ * own is. `draw`: an Agent's own conversation, in a subagent's place.
  */
 export function useShownHere(
   parent: AgentId,

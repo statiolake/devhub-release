@@ -1,8 +1,3 @@
-/**
- * The form of a request that asks questions: what is picked and written for
- * each, and the answer they make.
- */
-
 import { answerDigit } from "../components/shell/Answers";
 import type { Question, RequestId } from "../../model/conversation";
 import type { Answering } from "./RequestCard";
@@ -19,12 +14,19 @@ import {
   type QuestionPosition,
 } from "./QuestionOptions";
 
-/** How many rows a question is answered in: its options, and the field for words of the person's own. */
 export function rowCount(question: Question): number {
   return question.options.length + (question.allowsOther ? 1 : 0);
 }
 
 type Picked = Readonly<Record<string, readonly string[]>>;
+
+/** What was written in each question's Other, by the question's id. */
+type Written = Readonly<Record<string, string>>;
+
+const chosenOf = (picked: Picked, { id }: Question): readonly string[] =>
+  picked[id] ?? [];
+
+const wordsOf = (other: Written, { id }: Question): string => other[id] ?? "";
 
 /**
  * Whether what is written in Other counts. With one answer, Other is a choice
@@ -39,10 +41,6 @@ function otherCounts(
   return other.trim() !== "" && (question.multiSelect || picked.length === 0);
 }
 
-/**
- * One question on the card, to answer: its options, picked by a click or
- * from the keyboard, and a field for words of the person's own.
- */
 function QuestionFields({
   question,
   picked,
@@ -65,7 +63,6 @@ function QuestionFields({
   readonly bringOther: (kept: string, instead: boolean) => void;
   readonly keys: MessageKeys<HTMLTextAreaElement>;
 }) {
-  // The words of the person's own are kept until the request is answered.
   usePartDraft(
     { kind: "answer", request: requestId, question: question.id },
     other,
@@ -82,17 +79,13 @@ function QuestionFields({
       position={position}
       question={question}
       resting={focused ?? picked[0]}
-      rows={(shown, point) =>
+      rows={(rowOf) =>
         question.options.map((option, at) => (
           <OptionRow
             key={option.label}
-            label={option.label}
-            description={option.description}
-            multiple={question.multiSelect}
+            {...rowOf(option)}
             digit={answerDigit(at)}
             picked={picked.includes(option.label)}
-            shown={shown(option.label)}
-            point={(on) => point(option.label, on)}
             control={
               <input
                 className="conversation-question-control"
@@ -153,10 +146,10 @@ export function QuestionForm({
   readonly questions: readonly Question[];
 } & Answering) {
   const [picked, setPicked] = useState<Picked>({});
-  const [other, setOther] = useState<Readonly<Record<string, string>>>({});
+  const [other, setOther] = useState<Written>({});
   const pick = (question: Question, label: string, on: boolean) => {
     setPicked((before) => {
-      const current = before[question.id] ?? [];
+      const current = chosenOf(before, question);
       const next = question.multiSelect
         ? on
           ? [...current, label]
@@ -171,8 +164,8 @@ export function QuestionForm({
       questions,
       Object.fromEntries(
         questions.map((question) => {
-          const chosen = picked[question.id] ?? [];
-          const words = other[question.id] ?? "";
+          const chosen = chosenOf(picked, question);
+          const words = wordsOf(other, question);
           return [
             question.id,
             {
@@ -183,11 +176,11 @@ export function QuestionForm({
         }),
       ),
     );
-    if ("problem" in made)
+    if (made.kind === "refused")
       throw new Error(
-        `the card holds no answer to ${made.question.id}: ${made.problem}`,
+        `the card holds no answer to ${made.refusal.question.id}: ${made.refusal.problem}`,
       );
-    send(made.answer);
+    send(made.value.answer);
   };
   // One set for every question's Other: only one of them has the keyboard.
   const keys = useMessageKeys(answer);
@@ -205,14 +198,14 @@ export function QuestionForm({
           key={question.id}
           position={{ index, count: questions.length }}
           question={question}
-          picked={picked[question.id] ?? []}
+          picked={chosenOf(picked, question)}
           pick={(label, on) => pick(question, label, on)}
           requestId={requestId}
-          other={other[question.id] ?? ""}
+          other={wordsOf(other, question)}
           bringOther={(kept, instead) =>
             setOther((now) => ({
               ...now,
-              [question.id]: brought(kept, instead)(now[question.id] ?? ""),
+              [question.id]: brought(kept, instead)(wordsOf(now, question)),
             }))
           }
           setOther={(text) => {

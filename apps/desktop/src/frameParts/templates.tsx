@@ -1,7 +1,6 @@
 /**
- * The parts with structure of their own, drawn once by DevHub's components
- * at the build (`scripts/build-frame-parts.mjs`) into the HTML a frame's
- * elements are made of (`elements.ts`): a frame has no React of DevHub's,
+ * The parts with structure of their own, drawn by DevHub's components at the
+ * build (`scripts/build-frame-parts.mjs`): a frame has no React of DevHub's,
  * and a mark in a list of a thousand rows costs a mark.
  */
 
@@ -24,8 +23,8 @@ import {
 import { MORE, WORDS, type Templates } from "./templatesData";
 
 /**
- * What `<dh-status>` says when the page gives no `word`. The state is the
- * page's own; the nearest of DevHub's that has the shape lends its word.
+ * The state is the page's own; the nearest of DevHub's that has the shape lends
+ * its word.
  */
 const STATUS_WORDS: Readonly<Record<Status, string>> = {
   working: agentStatusWord("working"),

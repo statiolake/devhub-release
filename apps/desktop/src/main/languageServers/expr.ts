@@ -1,11 +1,8 @@
 /**
- * mason-registry's `{{…}}` templates (`mason-core/installer/compiler/expr.lua`),
- * the part of them the registry uses: a dotted path (`version`,
- * `source.asset.bin`) or a quoted string, then filters after `|`:
- * `strip_prefix "v"`, `strip_suffix "x"`, `to_lower`, `to_upper`,
- * `take_if(is_platform("win"))`, `take_if_not(is_platform("win"))`.
- * mason evaluates Lua; DevHub reads these forms and refuses any other,
- * naming it. A value that is absent is `""`, as mason's is.
+ * mason-registry's `{{…}}` templates
+ * (`mason-core/installer/compiler/expr.lua`). mason evaluates Lua; DevHub reads
+ * the forms the registry uses (`docs/language-servers.md`, "The recipe") and
+ * refuses any other. A value that is absent is `""`, as mason's is.
  */
 
 import { isRecord } from "../../model/record.js";
@@ -77,7 +74,6 @@ function applyFilter(
 	}
 }
 
-/** One template string, its `{{…}}` replaced. */
 export function interpolate(
 	text: string,
 	context: ExprContext,
@@ -123,7 +119,7 @@ export function interpolate(
 	});
 }
 
-/** Every string in a JSON value, keys included, interpolated (`tbl_interpolate`). */
+/** Keys included, as mason's `tbl_interpolate` does. */
 export function interpolateAll<T>(
 	value: T,
 	context: ExprContext,

@@ -1,8 +1,4 @@
-/**
- * What the pages ask of the Orchestrator: the board and the acts on it, an
- * answer to an escalation, its tasks and their Agents, and the files an
- * escalation's words name.
- */
+/** What the pages ask of the Orchestrator, answered. */
 
 import { goTo } from "../../model/intents.js";
 import { homedir } from "node:os";
@@ -44,12 +40,9 @@ import { THIS_MACHINE } from "../../model/machineId.js";
 import { openWorkspace } from "./openNamed.js";
 
 export interface OrchestratorCallParts {
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
-	/** The Orchestrator; the board alone is empty while DevHub starts. */
 	readonly services: LateServices;
 	readonly browsers: Pick<BrowserHost, "agents">;
-	/** What is typed and not sent, to each Agent and on the board. */
 	readonly drafts: Pick<Drafts, "isEmpty" | "carried">;
 	readonly notices: Notices;
 	readonly operations: Pick<Operations, "dispatch">;
@@ -59,15 +52,13 @@ export interface OrchestratorCallParts {
 	readonly finishedWork: Pick<FinishedWork, "taskWorktreeRoots" | "deleteTask">;
 	readonly extensionCommands: Pick<ExtensionCommands, "runTaskCommand">;
 	readonly githubStatus: Pick<GitHubStatus, "standing">;
-	/** DevHub in front of whatever the person was looking at. */
 	readonly bringToFront: () => void;
 }
 
 /**
- * `ipc` for the person's acts on the tasks: what one changed is written
- * (`write`) before its page is answered, by one that failed half way too.
- * They are given once, so none waits out a burst as the Agents' changes do
- * (`TaskStore`).
+ * `ipc` for the person's acts on the tasks: what one changed is written before
+ * its page is answered, by one that failed half way too. They are given once,
+ * so none waits out a burst as the Agents' changes do (`TaskStore`).
  */
 function onceWritten(ipc: PageAnswers, write: () => void): PageAnswers {
 	return {
@@ -84,7 +75,6 @@ function onceWritten(ipc: PageAnswers, write: () => void): PageAnswers {
 	};
 }
 
-/** The Orchestrator's calls, answered. */
 export function answerOrchestratorCalls(
 	ipc: PageAnswers,
 	parts: OrchestratorCallParts,
@@ -98,15 +88,14 @@ export function answerOrchestratorCalls(
 		parts.services.orchestrator.flushStore();
 	});
 	answerCalls(acts, ORCHESTRATOR_CALLS, {
-		// The person's handling of a trouble.
 		handleTrouble: (id, how) => {
 			parts.services.orchestrator.troubles.handleTrouble(id, how);
 		},
-		// The person's answer to an escalation: the window's. `--tell` reaches
-		// only `Answers.answerFor`, DevHub answering for them.
+		// The window's only: `--tell` reaches `Answers.answerFor`, DevHub answering
+		// for them, and never this.
 		answerEscalation: async (id, markdown, choice, pictures) => {
 			await parts.drafts.carried(
-				(of) => of.kind === "escalation" && of.escalation === id,
+				(of) => of.kind === "escalation" && of.escalationId === id,
 				() =>
 					parts.services.orchestrator.answers.give(
 						id,
@@ -116,12 +105,10 @@ export function answerOrchestratorCalls(
 					),
 			);
 		},
-		// The status bar's choices, the window's and the phone's sheet: the
-		// person's own act, as `devhub --tell agent-access` is.
 		setAgentAccess: (workspaceId, { agentId, grant, on }) => {
 			openWorkspace(parts.model(), workspaceId);
-			// A grant the phone does not set (sending or receiving files
-			// unconfirmed, fills, secrets for programs) is this machine's only.
+			// A grant the phone does not set (sending or receiving files unconfirmed,
+			// fills, secrets for programs) is this machine's only.
 			if (!(isBrowserGrant(grant) && PHONE_BROWSER_GRANTS.includes(grant)))
 				throw new Refusal(
 					`「${grantLabel(grant)}」は、DevHub のあるマシンの DevHub でだけ切り替えられます（スマートフォンや Web の画面からは変えられません）。DevHub のあるマシンで、${whereGranted("そのエージェント")}から切り替えてください。`,
@@ -134,13 +121,9 @@ export function answerOrchestratorCalls(
 				);
 			parts.browsers.agents.setGrant(agentId, grant, on);
 		},
-		// Direct talk, from an agent's banner: the person's act.
 		setAgentDirect: (agentId, on) => {
 			parts.services.orchestrator.directTalk.setDirectTalk(agentId, on);
 		},
-		// From the board, where the composer is not in view: its words are not
-		// sent (the person did not see them), and a notice says they are there,
-		// so they are not forgotten.
 		endDirectTalk: (agentId) => {
 			parts.services.orchestrator.directTalk.setDirectTalk(agentId, false);
 			if (parts.drafts.isEmpty({ kind: "agent", agentId })) return;
@@ -161,7 +144,6 @@ export function answerOrchestratorCalls(
 				],
 			});
 		},
-		// A task's stopped agent clicked: gone on with, then jumped to.
 		resumeAgent: (agentId) => parts.endedTaskAgents.resume(agentId),
 		readEndedConversation: (agentId) =>
 			parts.endedTaskAgents.conversation(agentId),
@@ -236,7 +218,7 @@ export function answerOrchestratorCalls(
 		},
 		sendOrchestratorInstruction: (task, text, pictures) =>
 			parts.drafts.carried(
-				(of) => of.kind === "instruction" && of.task === task,
+				(of) => of.kind === "instruction" && of.taskId === task,
 				() => {
 					parts.services.orchestrator.memberWords.instruct(
 						task,
@@ -247,8 +229,8 @@ export function answerOrchestratorCalls(
 			),
 	});
 
-	// An escalation's embeds: the conversation's own readers, on this Mac
-	// (its pictures are copied here when it is raised: `escalationFiles.ts`).
+	// On this Mac: an escalation's pictures are copied here when it is raised
+	// (`escalationFiles.ts`).
 	answerCalls(ipc, ESCALATION_EMBED_CALLS, {
 		resolveEscalationPaths: (cwd, paths) =>
 			resolvePathCandidates(

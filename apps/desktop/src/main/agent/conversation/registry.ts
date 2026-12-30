@@ -4,12 +4,9 @@
  * An Agent has its conversation from the start, before its CLI and whether or
  * not anything follows it yet: what is said to the Agent is held there. It is
  * opened (followed, `ConversationHandle.opened`) by the first round that finds
- * its Agent, or the page attaching, and is over when its Agent leaves. Of it
- * a restart finds the host, on which a new conversation replays to the same
- * transcript (see `conversation.ts`), and what is held (`heldRecord.ts`).
+ * its Agent, or the page attaching, and is over when its Agent leaves.
  *
- * Its events are the pages', which the engine sends them; main is told when
- * what it reads of one (`ConversationHandle.facts`) changed.
+ * Its events are the pages', which the engine sends them.
  */
 
 import { Listeners } from "../../../model/listeners.js";
@@ -44,24 +41,21 @@ export class ConversationRegistry<
 		return conversation?.opened === true ? conversation : undefined;
 	}
 
-	/** The Agent leaves: its conversation is over, and what is held for it with it. The host is untouched. */
 	async close(agentId: AgentId): Promise<void> {
 		const conversation = this.conversation(agentId);
 		this.#conversations.delete(agentId);
 		await conversation.stop();
 	}
 
-	/** What a conversation reads as (`ConversationHandle.facts`), or what is held for it, changed. */
 	factsChanged(agentId: AgentId): void {
 		this.#facts.tell(agentId);
 	}
 
-	/** Told each time a conversation's facts change. */
 	onFacts(listener: (agentId: AgentId) => void): () => void {
 		return this.#facts.add(listener);
 	}
 
-	/** Once `holds` is true of the conversation's facts; rejects with `message` when it is not in time. */
+	/** Rejects with `message` when it is not true in time. */
 	async until(
 		agentId: AgentId,
 		conversation: ConversationHandle,

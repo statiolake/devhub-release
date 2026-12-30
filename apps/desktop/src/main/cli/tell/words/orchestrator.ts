@@ -10,7 +10,7 @@ import {
 	type OrchestratorMode,
 } from "../../../../model/orchestratorModes.js";
 import { timeLength, countedWords } from "../../../../model/amounts.js";
-import { escalationRef } from "../../../../model/raised.js";
+import { escalationTag } from "../../../../model/raised.js";
 import {
 	ISSUE_LINK_KEY,
 	type ItemInTasks,
@@ -33,6 +33,7 @@ import {
 	rateVerdict,
 	rateWords,
 	GITHUB_API_NAMES,
+	LINKED_ARE_READ,
 } from "../../../../model/githubBudget.js";
 import { openEscalations } from "../../../../ipc/boardReading.js";
 import type { OrchestratorBoardWire } from "../../../../ipc/orchestratorBoard.js";
@@ -53,14 +54,12 @@ import { raisedLines, taskDetailLines, taskLine } from "./task.js";
 import { iso } from "./time.js";
 import { nameAndId } from "../../../../model/idNames.js";
 
-/** How a poll went. */
 const POLL_WORDS: Readonly<Record<GitHubPollOutcome, string>> = {
 	ok: "ok",
 	failed: "failed",
 	in_flight: "in flight",
 };
 
-/** The mode in an answer's data: itself, and whether that is a pause. */
 export function modeJson(mode: OrchestratorMode): {
 	readonly mode: OrchestratorMode;
 	readonly paused: boolean;
@@ -68,7 +67,6 @@ export function modeJson(mode: OrchestratorMode): {
 	return { mode, paused: mode === "off" };
 }
 
-/** The mode in words: what it does, and why when saving was automatic. */
 export function modeLine({
 	mode,
 	autoSaving: auto,
@@ -86,7 +84,6 @@ export function modeLine({
 	}
 }
 
-/** `orchestrator status`'s GitHub line: polling (in every mode), or idle and why. */
 export function githubPollingLine(
 	github: GitHubStanding,
 	orchestratorAgentId: AgentId | undefined,
@@ -115,7 +112,7 @@ export function githubPollingLine(
 		...(assigned !== undefined
 			? [
 					boards.length === 0
-						? "自分への割り当てなし: Project の登録なし (タスクがリンクするカードは読みます)"
+						? `自分への割り当てなし: Project の登録なし (${LINKED_ARE_READ})`
 						: countedWords(
 								"Projects で自分に割り当てられた開いている項目",
 								assigned,
@@ -177,7 +174,7 @@ export function githubPollingLine(
 	].join(", ");
 }
 
-/** An item as `status --json` carries it: every field there, null when unknown. */
+/** Every field is there, null when unknown. */
 function itemJson({ item }: ItemInTasks): Record<string, unknown> {
 	const { pull } = item;
 	return {
@@ -208,12 +205,11 @@ function itemWord({ kind }: Pick<KnownItem, "kind">): "pr" | "issue" {
 	return kind === "pull" ? "pr" : "issue";
 }
 
-/** An item as a line names it: `issue=acme/app#1`, `pr=acme/app#9`. */
+/** `issue=acme/app#1`, `pr=acme/app#9`. */
 function itemToken(item: KnownItem): string {
 	return `${itemWord(item)}=${issueName(item)}`;
 }
 
-/** `status --json`: one stable shape for a task, an item and an agent. */
 export function subjectJson(
 	found: SubjectStatus,
 	workspace: TellReview | null | undefined,
@@ -269,7 +265,6 @@ function itemLines({ item }: ItemInTasks): string[] {
 	];
 }
 
-/** `status`, as text: the same facts as `--json`. */
 export function subjectText(
 	found: SubjectStatus,
 	workspace: TellReview | undefined,
@@ -291,7 +286,7 @@ export function subjectText(
 							...found.agents.map((one) => `  ${agentLine(one)}`),
 						]),
 				...openEscalations(found.task).map(
-					(one) => `open question: ${escalationRef(one.id)} 「${one.title}」`,
+					(one) => `open question: ${escalationTag(one)}`,
 				),
 			].join("\n");
 		case "item":
@@ -323,7 +318,6 @@ export function subjectText(
 	}
 }
 
-/** `board`'s invariant part: every subject that needs action now, and why. */
 export function needsActionLines(
 	board: OrchestratorBoardWire,
 	now: number,

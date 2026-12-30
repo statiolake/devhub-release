@@ -1,18 +1,11 @@
 /**
- * An Editor page driven whole for a test (`bufferFiles.test.ts` and its
- * neighbours): the real
- * controller, with its real Monaco editors under jsdom, on a bridge of
- * fakes. What the page does towards everything outside it is one list, in
- * the order it did it (`log`): what it reads and writes, what it tells
- * main, what it declares and reports, and each message to a language host.
- *
- * The Editor is driven by what the page gives it: keys to its input target,
- * a command line through the target the line is opened with
- * (`LineContext.target`), the tree's port (`openWindowFor`, `setSlot`,
- * `places.set`), and main's news of a file.
+ * An Editor page driven whole for a test: the real controller, with its real
+ * Monaco editors under jsdom, on a bridge of fakes. What the page does towards
+ * everything outside it is one list, in the order it did it (`log`).
  */
 
-import { aWorkspaceId, aPageId } from "../../model/ids.testKit";
+import { aWindow } from "../core/tree.testKit";
+import { aPaneId, aWorkspaceId } from "../../model/ids.testKit";
 import { anEditorHotExitBufferWire } from "../../ipc/editorHotExit.testKit";
 import { afterEach, beforeAll, beforeEach, vi } from "vitest";
 import type { EditorHotExitBufferWire } from "../../ipc/editorHotExit";
@@ -34,7 +27,8 @@ import { monacoUnderJsdom } from "../monaco/jsdom.testKit";
 import { monaco } from "../monaco/load";
 import type { CmdlineKind } from "../core/cmdline";
 import type { BufferId, Key } from "../core/types";
-import { bufferOf, type WindowId, isModified } from "../session/model";
+import { bufferOf, isModified } from "../session/model";
+import type { PageId, PaneId } from "../../model/ids";
 import type { LineContext, LineTarget, OpenLine } from "./CommandLine";
 import { EditorController, type EditorPagePorts } from "./controller";
 import { backupDelayMs } from "./hotExit";
@@ -46,7 +40,6 @@ import { editorTheme } from "../../model/themes/monacoTheme";
 export const hashOf = (text: string): string =>
   `#${text.replaceAll("\n", "|")}`;
 
-/** A file as main reads it. */
 export function textFile(
   text: string,
   more: Partial<Extract<EditorFileReadWire, { kind: "text" }>> = {},
@@ -101,9 +94,12 @@ export interface TestEditorOptions {
   readonly named?: Promise<void>;
 }
 
+/** The pane the harness's tree shows an Editor window in. */
+export const paneOfWindow = (window: PageId): PaneId =>
+  aPaneId(`pane-${window}`);
+
 export class TestEditor {
   readonly controller: EditorController;
-  /** What the page did towards the outside, in order. */
   readonly log: string[] = [];
   /** The Workspace's files, by `fileKey`. */
   readonly disk = new Map<string, EditorFileReadWire>();
@@ -111,9 +107,8 @@ export class TestEditor {
   readonly writes = new Gate();
   /** The person's answer in the quick pick (`nextAnswer`). */
   readonly answers = new Gate();
-  /** Whether the page asked to be told what git says. */
   gitFollowed = false;
-  /** The files whose text in git's index was asked for, and what it is (none: there is none). */
+  /** The files whose text in git's index was asked for; the answer is `gitBase`. */
   readonly gitAsked: string[] = [];
   readonly gitReads = new Gate();
   gitBase: string | undefined;
@@ -124,11 +119,11 @@ export class TestEditor {
   /** What the next question in the quick pick is answered. */
   nextAnswer: number | string = -1;
   /** Each window's page notices, as last declared. */
-  readonly pageNotices = new Map<WindowId, readonly PageNotice[]>();
+  readonly pageNotices = new Map<PageId, readonly PageNotice[]>();
   readonly reported: EditorNoticeWire[] = [];
   /** Run as each message about a document is posted to the host. */
   onHostMessage: () => void = () => undefined;
-  private readonly windows: WindowId[] = [];
+  private readonly windows: PageId[] = [];
   private host: ((message: unknown) => void) | undefined;
 
   constructor(options: TestEditorOptions = {}) {
@@ -156,8 +151,6 @@ export class TestEditor {
       this.ports(options.answer ?? (() => null), options.named),
     );
   }
-
-  // ---- the fakes -------------------------------------------------------------------
 
   private ports(
     answer: (line: string) => LineAnswer | null,
@@ -341,9 +334,7 @@ export class TestEditor {
     });
   }
 
-  // ---- the machine ------------------------------------------------------------------
-
-  /** `path` on the disk now, saying nothing to the page. */
+  /** Says nothing of it to the page. */
   write(path: string, file: string | EditorFileReadWire): void {
     this.disk.set(
       `machine:${path}`,
@@ -370,24 +361,25 @@ export class TestEditor {
     this.controller.files.fileChanged(change);
   }
 
-  // ---- the page ---------------------------------------------------------------------
-
   /** A window of `path`'s at a place of the tree, the keyboard in it; its file read. */
-  async open(path: string): Promise<WindowId> {
-    const window = this.openUnread({ file: { path } });
+  async open(path: string): Promise<PageId> {
+    const window = this.openUnread({
+      file: { path },
+    });
     await settled();
     return window;
   }
 
   /** The same, its file still being read. */
-  openUnread(args: Parameters<EditorController["openWindowFor"]>[0]): WindowId {
-    const window = this.controller.openWindowFor(args);
+  openUnread(args: Parameters<EditorController["openWindowFor"]>[1]): PageId {
+    const window = aWindow(this.windows.length + 1);
+    this.controller.openWindowFor(window, args);
     this.place(window);
     return window;
   }
 
   /** The place of `window` drawn and given the keyboard, as the tree does. */
-  place(window: WindowId): void {
+  place(window: PageId): void {
     if (!this.windows.includes(window)) {
       this.windows.push(window);
       const slot = document.createElement("div");
@@ -398,12 +390,11 @@ export class TestEditor {
       tabs: [
         {
           panes: this.windows.map((one) => ({
-            id: aPageId(`p${String(one)}`),
-            of: "editor" as const,
-            page: one,
+            id: paneOfWindow(one),
+            page: { id: one, content: { kind: "editor" as const } },
             label: "",
           })),
-          focused: aPageId(`p${String(window)}`),
+          focusedId: paneOfWindow(window),
         },
       ],
       active: 0,
@@ -427,12 +418,11 @@ export class TestEditor {
     );
   }
 
-  /** What a line of `kind` opened here is given. */
   lineContext(kind: CmdlineKind): LineContext {
     return this.controller.line.lineContext(kind);
   }
 
-  /** `<D-q>:` with the keys in this Editor. */
+  /** `open_command_line` with the keys in this Editor. */
   openLine(): void {
     this.controller.line.openCommandLine();
   }
@@ -443,18 +433,15 @@ export class TestEditor {
     return target;
   }
 
-  /** `:` typed, then `text` and `<CR>`. */
   line(text: string): void {
     this.keys(":");
     this.drawLine().submit(text);
   }
 
-  /** The current window's text. */
   get text(): string {
     return this.controller.current().model.getValue();
   }
 
-  /** The current window's primary cursor: line and column. */
   get cursor(): readonly [number, number] {
     const { cursors, primary } = this.controller.current().engine.cursors;
     const { head } = cursors[primary]!;
@@ -465,7 +452,6 @@ export class TestEditor {
     return this.controller.current().engine.mode;
   }
 
-  /** Whether buffer `number` (the current window's) is modified, as the session says. */
   modified(number: BufferId = this.controller.current().buffer): boolean {
     return isModified(bufferOf(this.controller.session, number));
   }
@@ -546,7 +532,6 @@ export class DrawnLine implements OpenLine {
 
 const MARKDOWN = { name: "marksman", languages: ["*"], state: "running" };
 
-/** A message about a document, as the log says it. */
 function docMessage(method: string, params: unknown): string | undefined {
   switch (method) {
     case "doc/open":
@@ -588,7 +573,7 @@ export async function settled(): Promise<void> {
   await vi.advanceTimersByTimeAsync(0);
 }
 
-/** Before a suite's tests: monaco under jsdom; around each, its timers faked and its editors gone. */
+/** Monaco under jsdom, its timers faked, its editors gone after each test. */
 export function pageUnderJsdom(): void {
   beforeAll(() => {
     monacoUnderJsdom();
@@ -607,6 +592,8 @@ export function pageUnderJsdom(): void {
 
 export const A = "/w/a.txt";
 export const B = "/w/b.txt";
+/** Asked about before it is read. */
+export const LARGE_FILE = { kind: "large", bytes: 12 * 1024 * 1024 } as const;
 export const ONE = "one\ntwo\nthree\n";
 
 /** An Editor on `files`, a language host connected, `a.txt` open in its one window; nothing in the log. */

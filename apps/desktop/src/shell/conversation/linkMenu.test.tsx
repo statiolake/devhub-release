@@ -1,15 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * A link's right-click menu, wherever the conversation's renderer draws one:
- * a `devhub:` chip (Open, Copy Link, Copy Markdown Link), a file path (Open,
- * Copy Path, Copy Link), a URL (the two browsers, Copy Link), a picture
- * (Open, Copy Image, Save Image…) — and the same from the keyboard:
- * Shift+F10 or the menu key on the focused link, ⌘C for its link. A
- * link to an HTML file on this Mac also offers the two browsers
- * (`model/fileOpeners.ts`).
- */
-
 import { linesSelected } from "../../model/editorFileAt";
 import { machineWith } from "./pathLinks.testKit";
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
@@ -17,9 +7,8 @@ import {
   aLinkPlaces,
   aLinkableWorkspace,
 } from "../../model/devhubLink.testKit";
-import { aWorkspaceId } from "../../model/ids.testKit";
+import { aTaskId, aTaskNumber, aWorkspaceId } from "../../model/ids.testKit";
 import { sshHost, workspaceRoot } from "../../model/location";
-import { taskId } from "../../model/orchestrationIds";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -30,21 +19,22 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LinkPlaces } from "../../model/devhubLink";
-import { ConversationActionsProvider } from "./ConversationContext";
-import { DevhubLinksProvider, type DevhubLinkActs } from "./DevhubLink";
+import {
+  ConversationActionsProvider,
+  AgentCwdProvider,
+} from "./ConversationContext";
+import { drawLinked, fakeLinkActs } from "./devhubLink.testKit";
 import { ImageStrip } from "./EntryParts";
 import { fileDevhubLink } from "./linkMenu";
 import { Markdown } from "./Markdown";
-import { PathLinks, PathLinksProvider } from "./pathLinks";
 import { fakeActions } from "./surface.testKit";
-import { AgentCwdProvider } from "./ConversationContext";
 
 afterEach(() => {
   cleanup();
 });
 
 const PLACES: LinkPlaces = aLinkPlaces({
-  tasks: [{ id: taskId(3), title: "列追加の作業" }],
+  tasks: [{ id: aTaskId(3), number: aTaskNumber(3), title: "列追加の作業" }],
   orchestrator: true,
 });
 
@@ -61,28 +51,10 @@ function drawn(source: string, choose?: string) {
       ),
     ),
   });
-  const links: DevhubLinkActs = {
-    places: PLACES,
-    navigate: vi.fn(() => Promise.resolve()),
-    sessionAgent: vi.fn(() => Promise.resolve(null)),
-    closed: vi.fn(() => Promise.resolve(null)),
-    reportFailure: vi.fn(),
-    copyLink: vi.fn(() => Promise.resolve()),
+  const links = fakeLinkActs(PLACES, {
     showContextMenu: vi.fn(() => Promise.resolve(choose)),
-  };
-  render(
-    <DevhubLinksProvider value={links}>
-      <ConversationActionsProvider value={actions}>
-        <PathLinksProvider
-          value={new PathLinks(actions.resolvePaths, actions.reportFailure)}
-        >
-          <AgentCwdProvider value="/w/app">
-            <Markdown source={source} streaming={false} />
-          </AgentCwdProvider>
-        </PathLinksProvider>
-      </ConversationActionsProvider>
-    </DevhubLinksProvider>,
-  );
+  });
+  drawLinked(source, actions, links, "/w/app");
   return { actions, links };
 }
 
@@ -298,8 +270,8 @@ describe("a link to an HTML file", () => {
       resolvePaths: machineWith([HTML, "/w/app/src/a.ts"]),
       ...(options.here ? { openFileIn } : {}),
     });
-    const links: DevhubLinkActs = {
-      places: {
+    const links = fakeLinkActs(
+      {
         ...PLACES,
         workspaces: [
           aLinkableWorkspace({
@@ -313,27 +285,12 @@ describe("a link to an HTML file", () => {
           }),
         ],
       },
-      navigate: vi.fn(() => Promise.resolve()),
-      sessionAgent: vi.fn(() => Promise.resolve(null)),
-      closed: vi.fn(() => Promise.resolve(null)),
-      reportFailure: vi.fn(),
-      copyLink: vi.fn(() => Promise.resolve()),
-      showContextMenu: vi.fn(() => Promise.resolve(options.choose)),
-      openFileIn: openChipFileIn,
-    };
-    render(
-      <DevhubLinksProvider value={links}>
-        <ConversationActionsProvider value={actions}>
-          <PathLinksProvider
-            value={new PathLinks(actions.resolvePaths, actions.reportFailure)}
-          >
-            <AgentCwdProvider value="/w/app">
-              <Markdown source={source} streaming={false} />
-            </AgentCwdProvider>
-          </PathLinksProvider>
-        </ConversationActionsProvider>
-      </DevhubLinksProvider>,
+      {
+        showContextMenu: vi.fn(() => Promise.resolve(options.choose)),
+        openFileIn: openChipFileIn,
+      },
     );
+    drawLinked(source, actions, links, "/w/app");
     return { actions, links, openFileIn, openChipFileIn };
   }
 

@@ -64,7 +64,6 @@ export const before = (record: OwnedSessionRecord): MarkedSession => ({
 	owner: undefined,
 });
 
-/** A state whose second Agent's snapshot still gives a key as plain text. */
 export function heldState() {
 	const state = freshState();
 	const agent = (agent_id: AgentId, env: Record<string, string>) => ({

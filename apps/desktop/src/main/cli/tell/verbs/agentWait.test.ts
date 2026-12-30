@@ -1,7 +1,3 @@
-/**
- * `devhub --tell agent wait`: one Agent, any of them, all of them.
- */
-
 import { loopTurn } from "../../../../model/waiting.testKit.js";
 import type { AgentId } from "../../../../model/ids.js";
 import { anAgentId } from "../../../../model/ids.testKit.js";
@@ -15,18 +11,12 @@ import {
 	coordinator,
 	setup,
 	viaSocket,
+	waitsForAny,
 	said,
 	told,
 	withAgent,
 	outside,
 } from "../service.testKit.js";
-
-/** `devhub --tell agent wait --any`, given up after a second. */
-const waitsForAny = (
-	service: Parameters<typeof viaSocket>[0],
-	coordinator: Parameters<typeof viaSocket>[2],
-) =>
-	viaSocket(service, ["agent", "wait", "--any", "--timeout", "1"], coordinator);
 
 describe("agent wait", () => {
 	it("waits until the agent is waiting, or gives up at the timeout", async () => {
@@ -55,7 +45,10 @@ describe("agent wait", () => {
 		const original = ports.workspaces.bind(ports);
 		ports.workspaces = () => {
 			polls += 1;
-			if (polls >= 3) withAgent(ports, "aaaa1111-0000", { status: "idle" });
+			if (polls >= 3)
+				withAgent(ports, "aaaa1111-0000-4000-8000-000000000000", {
+					status: "idle",
+				});
 			return original();
 		};
 		const done = await service.run(
@@ -76,7 +69,9 @@ describe("agent wait", () => {
 			const moves = new AgentMoves();
 			ports.moves = moves;
 			conversation.pending = [];
-			withAgent(ports, "aaaa1111-0000", { status: "working" });
+			withAgent(ports, "aaaa1111-0000-4000-8000-000000000000", {
+				status: "working",
+			});
 			await viaSocket(service, ["agent", "read", "aaaa"], coordinator);
 			let answer: TellAnswer | undefined;
 			const waiting = viaSocket(service, line, coordinator).then((told) => {
@@ -87,10 +82,12 @@ describe("agent wait", () => {
 			await loopTurn();
 			expect(answer).toBeUndefined();
 
-			withAgent(ports, "aaaa1111-0000", { status: "idle" });
+			withAgent(ports, "aaaa1111-0000-4000-8000-000000000000", {
+				status: "idle",
+			});
 			conversation.state = "none";
 			conversation.log = [...conversation.log, said("e9")];
-			moves.moved(anAgentId("aaaa1111-0000"));
+			moves.moved(anAgentId("aaaa1111-0000-4000-8000-000000000000"));
 			await waiting;
 			expect(answer?.data).toMatchObject({ reached: true });
 			expect(now()).toBe(0);
@@ -101,7 +98,7 @@ describe("agent wait", () => {
 		const { service, conversation } = setup();
 		await conversation.loop(
 			{
-				action: "set",
+				kind: "set",
 				instruction: "look",
 				every: 600_000,
 				times: undefined,
@@ -133,10 +130,10 @@ describe("agent wait --any", () => {
 		);
 		expect(first.data).toMatchObject({
 			reached: true,
-			agents: ["aaaa1111-0000"],
+			agents: ["aaaa1111-0000-4000-8000-000000000000"],
 			ready: [
 				{
-					agentId: "aaaa1111-0000",
+					agentId: "aaaa1111-0000-4000-8000-000000000000",
 					reasons: ["request"],
 					requests: [
 						{ id: "req-1", kind: "question", answerable: true },
@@ -149,7 +146,6 @@ describe("agent wait --any", () => {
 		expect(first.message).toContain(
 			"許可の確認 req-2 (DevHub で答えるものです。マスターに伝えてください)",
 		);
-		// Seen: a wait does not keep coming back for a prompt the person is to answer.
 		await viaSocket(service, ["agent", "requests", "aaaa"], coordinator);
 		const later = await viaSocket(
 			service,
@@ -163,8 +159,7 @@ describe("agent wait --any", () => {
 	it("reports output only once the turn is over, and only what the caller has not read", async () => {
 		const { service, conversation } = setup();
 		conversation.pending = [];
-		// Streaming in a turn that runs is not news yet.
-		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+		expect((await waitsForAny(service)).data).toMatchObject({
 			reached: false,
 		});
 		conversation.state = "none";
@@ -177,16 +172,15 @@ describe("agent wait --any", () => {
 			ready: [{ reasons: ["output"], unread: 2, since: null, cursor: "e3" }],
 		});
 		expect(done.message).toContain(
-			"読むには: devhub --tell agent read aaaa1111-0000 --last 20",
+			"読むには: devhub --tell agent read aaaa1111-0000-4000-8000-000000000000 --last 20",
 		);
-		// Read: nothing is owed any more.
 		await viaSocket(service, ["agent", "read", "aaaa"], coordinator);
-		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+		expect((await waitsForAny(service)).data).toMatchObject({
 			reached: false,
 		});
 		// What the orchestrator itself sent is not news.
 		conversation.log = [...conversation.log, told("e4")];
-		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+		expect((await waitsForAny(service)).data).toMatchObject({
 			reached: false,
 		});
 	});
@@ -196,21 +190,18 @@ describe("agent wait --any", () => {
 		conversation.pending = [];
 		conversation.state = "none";
 		await viaSocket(service, ["agent", "read", "aaaa"], coordinator);
-		// Between the read and the next wait — while the orchestrator was busy
-		// with something else — the agent ran a whole turn and went idle
-		// again. No wait saw it working; the next one still reports it.
+		// A whole turn between the read and the next wait: no wait saw it working.
 		conversation.log = [...conversation.log, told("e4")];
 		conversation.state = "running";
 		conversation.log = [...conversation.log, said("e5")];
 		conversation.state = "none";
 		conversation.log = [...conversation.log, said("e6")];
-		const next = await waitsForAny(service, coordinator);
+		const next = await waitsForAny(service);
 		expect(next.data).toMatchObject({
 			reached: true,
 			ready: [{ reasons: ["output"], unread: 2, since: "e3", cursor: "e6" }],
 		});
-		// It stays news until it is read, however many waits come first...
-		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+		expect((await waitsForAny(service)).data).toMatchObject({
 			reached: true,
 		});
 		// ...and another caller has its own reading.
@@ -219,11 +210,10 @@ describe("agent wait --any", () => {
 				await viaSocket(
 					service,
 					["agent", "wait", "--any", "aaaa", "--timeout", "1"],
-					parsePaneOrigin("local\tw1\tnone"),
+					parsePaneOrigin("local\tf0000000-0000-4000-8000-000000000001\tnone"),
 				)
 			).data,
 		).toMatchObject({ ready: [{ since: null, unread: 4 }] });
-		// Read from the cursor the wait gave: everything since, then quiet.
 		const read = await viaSocket(
 			service,
 			["agent", "read", "aaaa", "--since", "e3"],
@@ -235,7 +225,7 @@ describe("agent wait --any", () => {
 				(entry) => entry.id,
 			),
 		).toEqual(["e4", "e5", "e6"]);
-		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+		expect((await waitsForAny(service)).data).toMatchObject({
 			reached: false,
 		});
 	});
@@ -255,11 +245,11 @@ describe("agent wait --any", () => {
 		// One with no cursor moves nothing: the caller has read as far as it had.
 		await viaSocket(service, ["agent", "read", "aaaa"], coordinator);
 		conversation.log = past;
-		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+		expect((await waitsForAny(service)).data).toMatchObject({
 			reached: false,
 		});
 		conversation.log = [...past, said("e4")];
-		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+		expect((await waitsForAny(service)).data).toMatchObject({
 			ready: [{ reasons: ["output"], unread: 1, since: "e3", cursor: "e4" }],
 		});
 	});
@@ -294,7 +284,7 @@ describe("agent wait --any", () => {
 		const { service, ports, conversation } = setup();
 		conversation.pending = [];
 		await viaSocket(service, ["agent", "read", "aaaa"], coordinator);
-		withAgent(ports, "aaaa1111-0000", {
+		withAgent(ports, "aaaa1111-0000-4000-8000-000000000000", {
 			status: "error",
 			failure: { code: "conversation_failed" },
 		});
@@ -315,18 +305,18 @@ describe("agent wait --any", () => {
 
 	it("tells the failure of one whose conversation cannot be read, until a read said it", async () => {
 		const { service, ports } = setup();
-		withAgent(ports, "aaaa1111-0000", {
+		withAgent(ports, "aaaa1111-0000-4000-8000-000000000000", {
 			status: "error",
 			failure: { code: "conversation_failed" },
 		});
 		ports.conversation = () => Promise.reject(new Error("no host"));
-		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+		expect((await waitsForAny(service)).data).toMatchObject({
 			ready: [{ reasons: ["failure"], turn: null, cursor: null }],
 		});
 		await expect(
 			viaSocket(service, ["agent", "read", "aaaa"], coordinator),
 		).rejects.toThrow("no host");
-		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+		expect((await waitsForAny(service)).data).toMatchObject({
 			reached: false,
 		});
 	});
@@ -335,13 +325,18 @@ describe("agent wait --any", () => {
 		const { service, ports } = setup();
 		const callerConversation = new FakeConversation();
 		callerConversation.pending = [question];
-		ports.conversations.set("bbbb2222-0000", callerConversation);
+		ports.conversations.set(
+			"bbbb2222-0000-4000-8000-000000000000",
+			callerConversation,
+		);
 		const answer = await viaSocket(
 			service,
 			["agent", "wait", "--any"],
 			coordinator,
 		);
-		expect(answer.data).toMatchObject({ agents: ["aaaa1111-0000"] });
+		expect(answer.data).toMatchObject({
+			agents: ["aaaa1111-0000-4000-8000-000000000000"],
+		});
 		await expect(
 			viaSocket(
 				service,
@@ -362,7 +357,14 @@ describe("agent wait --any", () => {
 		await expect(
 			viaSocket(
 				service,
-				["agent", "wait", "--any", "aaaa", "--workspace", "w1"],
+				[
+					"agent",
+					"wait",
+					"--any",
+					"aaaa",
+					"--workspace",
+					"f0000000-0000-4000-8000-000000000001",
+				],
 				coordinator,
 			),
 		).rejects.toThrow(/どちらか一方にしてください/);
@@ -373,7 +375,9 @@ describe("agent wait --any", () => {
 		conversation.pending = [];
 		ports.spaces = ports.spaces.map((space) => ({
 			...space,
-			agents: space.agents.filter((one) => one.id !== "aaaa1111-0000"),
+			agents: space.agents.filter(
+				(one) => one.id !== "aaaa1111-0000-4000-8000-000000000000",
+			),
 		}));
 		const answer = await service
 			.run(
@@ -398,7 +402,9 @@ describe("agent wait --any", () => {
 			after: (...waited) => {
 				fresh.ports.spaces = fresh.ports.spaces.map((space) => ({
 					...space,
-					agents: space.agents.filter((one) => one.id !== "aaaa1111-0000"),
+					agents: space.agents.filter(
+						(one) => one.id !== "aaaa1111-0000-4000-8000-000000000000",
+					),
 				}));
 				return after(...waited);
 			},
@@ -410,9 +416,11 @@ describe("agent wait --any", () => {
 		);
 		expect(gone.data).toMatchObject({
 			reached: true,
-			gone: [{ agentId: "aaaa1111-0000" }],
+			gone: [{ agentId: "aaaa1111-0000-4000-8000-000000000000" }],
 		});
-		expect(gone.message).toBe("Claude 1 (aaaa1111-0000) はいなくなりました。");
+		expect(gone.message).toBe(
+			"Claude 1 (aaaa1111-0000-4000-8000-000000000000) はいなくなりました。",
+		);
 	});
 });
 
@@ -438,8 +446,16 @@ describe("agent wait --all", () => {
 		expect(answer.data).toMatchObject({
 			reached: true,
 			agents: [
-				{ agentId: "aaaa1111-0000", status: "idle", reached: true },
-				{ agentId: "bbbb2222-0000", status: "idle", reached: true },
+				{
+					agentId: "aaaa1111-0000-4000-8000-000000000000",
+					status: "idle",
+					reached: true,
+				},
+				{
+					agentId: "bbbb2222-0000-4000-8000-000000000000",
+					status: "idle",
+					reached: true,
+				},
 			],
 		});
 	});
@@ -455,7 +471,9 @@ describe("agent wait --all", () => {
 		expect(answer.message).toContain(
 			"3 秒待ちましたが、まだそろっていません (until idle):",
 		);
-		expect(answer.message).toContain("- Claude 1 (aaaa1111-0000): working");
+		expect(answer.message).toContain(
+			"- Claude 1 (aaaa1111-0000-4000-8000-000000000000): working",
+		);
 		expect(answer.message).not.toContain("Shell");
 	});
 });
@@ -472,7 +490,7 @@ describe("callers DevHub did not start", () => {
 			waited.data as { agents: { agentId: AgentId }[] }
 		).agents.map((one) => one.agentId);
 		// The coordinator is an agent like any other to an outside caller.
-		expect(agents).toContain("bbbb2222-0000");
-		expect(agents).toContain("aaaa1111-0000");
+		expect(agents).toContain("bbbb2222-0000-4000-8000-000000000000");
+		expect(agents).toContain("aaaa1111-0000-4000-8000-000000000000");
 	});
 });

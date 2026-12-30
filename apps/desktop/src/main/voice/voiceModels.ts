@@ -1,24 +1,6 @@
 /**
- * The speech models DevHub may download, and where they are kept.
- *
- * Voice input is off until the person turns it on (`[voice] enabled`), and
- * the model it reads is not in the app: the first time it is turned on,
- * DevHub says what it is about to download and downloads it only on yes
- * (`voiceSetup.ts`). This is the one thing DevHub downloads while it runs
- * (`docs/bundled-binaries.md`), so it is held to what the build holds its
- * own downloads to: the URL and the hash are pinned in `product.json`
- * (`whisperModels`), and a file that does not hash to the pin is deleted,
- * not used.
- *
- * The hash is the SHA-1 whisper.cpp's `models/README.md` publishes for each
- * model, the one upstream states; a pin may say `sha256` as well (or
- * instead), and every hash a pin states is checked.
- *
- * Models live in `<userData>/devhub/whisper/`, one file each, beside a
- * record of the check (`<file>.verified.json`: the hash it matched, its size
- * and modification time). A model is ready when its file is the one that was
- * checked — the record is read at launch instead of hashing half a gigabyte
- * again — and a file that changed since is not.
+ * The speech models DevHub may download, and where they are kept
+ * (`docs/bundled-binaries.md`, "The first exception").
  */
 
 import { isSha256Hex } from "../../model/sha256.js";
@@ -37,7 +19,7 @@ import {
 import { JsonShapeRefused, readJsonFile } from "../storage/jsonFile.js";
 import { STATE_FOLDERS } from "../storage/recordFiles.js";
 
-/** One model as `product.json` pins it; its `file` is a plain file name. */
+/** Its `file` is a plain file name. */
 export interface VoiceModelPin
 	extends Pick<VoiceModel, "id" | "label" | "file" | "size"> {
 	readonly url: string;
@@ -47,7 +29,6 @@ export interface VoiceModelPin
 	readonly minBytes: number;
 }
 
-/** The host a pin downloads from, as the confirmation names it. */
 export function hostOf(pin: VoiceModelPin): string {
 	return new URL(pin.url).host;
 }
@@ -55,9 +36,8 @@ export function hostOf(pin: VoiceModelPin): string {
 const HEX = (length: number) => new RegExp(`^[0-9a-f]{${String(length)}}$`);
 
 /**
- * The models `product.json` pins, in `VOICE_MODEL_IDS` order; a pin that is
- * not well formed — no https URL, no hash, a file name with a path in it —
- * is left out rather than downloaded.
+ * A pin that is not well formed — no https URL, no hash, a file name with a
+ * path in it — is left out rather than downloaded.
  */
 export function voiceModelPins(whisperModels: unknown): VoiceModelPin[] {
 	if (!isRecord(whisperModels)) return [];
@@ -107,14 +87,17 @@ function pinOf(id: string, value: unknown): VoiceModelPin | undefined {
 	};
 }
 
-/** `<userData>/devhub/whisper`: where downloaded models are kept. */
 export function voiceModelDirectory(userDataPath: string): string {
 	return join(ownDirectory(userDataPath), STATE_FOLDERS.whisper);
 }
 
-/** What `<file>.verified.json` says. */
+export type ModelHashes = Pick<VoiceModelPin, "sha1" | "sha256">;
+
+export const isPinned = (of: ModelHashes, pin: ModelHashes): boolean =>
+	of.sha1 === pin.sha1 && of.sha256 === pin.sha256;
+
 export interface VerifiedRecord
-	extends Pick<VoiceModelPin, "sha1" | "sha256">,
+	extends ModelHashes,
 		Readonly<Pick<Stats, "size" | "mtimeMs">> {}
 
 export function verifiedRecordPath(directory: string, file: string): string {
@@ -125,7 +108,6 @@ export function partialPath(directory: string, file: string): string {
 	return join(directory, `${file}.part`);
 }
 
-/** The record for `stats`, as it is written once the hash has matched. */
 export function verifiedRecord(
 	pin: VoiceModelPin,
 	stats: Pick<Stats, "size" | "mtimeMs">,
@@ -139,10 +121,8 @@ export function verifiedRecord(
 }
 
 /**
- * Whether `pin`'s model is in `directory` as it was when it was checked:
- * the file's size and time are the record's, and the record names the
- * hashes this pin states. A pin that changes (a new hash in a new DevHub)
- * makes the old file not ready, and it is downloaded again on yes.
+ * A pin that changes (a new hash in a new DevHub) makes the old file not ready,
+ * and it is downloaded again on yes.
  */
 export function modelIsReady(directory: string, pin: VoiceModelPin): boolean {
 	try {
@@ -161,8 +141,7 @@ export function modelIsReady(directory: string, pin: VoiceModelPin): boolean {
 			stats?.isFile() === true &&
 			record.size === stats.size &&
 			record.mtimeMs === stats.mtimeMs &&
-			record.sha1 === pin.sha1 &&
-			record.sha256 === pin.sha256
+			isPinned(record, pin)
 		);
 	} catch (error: unknown) {
 		console.warn(

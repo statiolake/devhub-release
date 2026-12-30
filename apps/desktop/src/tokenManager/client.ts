@@ -7,7 +7,6 @@ declare global {
   }
 }
 
-/** Everything the window is for, as the preload built it. */
 export function createTokenManagerClient(): TokenManagerApi {
   return preloaded(
     window.devhubTokenManager,

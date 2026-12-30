@@ -1,4 +1,4 @@
-import { taskId, escalationId } from "../../model/orchestrationIds.js";
+import { anEscalationId, aTaskId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { forkMessage, forkSubject, summaryLine } from "./forkDelivery.js";
 import { answered, needs, ORCH } from "./forks.testKit.js";
@@ -6,15 +6,15 @@ import { answered, needs, ORCH } from "./forks.testKit.js";
 describe("the words", () => {
 	it("label each delivery for the Sidebar and its summary", async () => {
 		expect(
-			forkSubject([answered(escalationId(12), taskId(7), "はい")]),
+			forkSubject([answered(anEscalationId(12), aTaskId(7), "はい")]),
 		).toEqual({
 			key: "!12",
 			label: "!12 の対応",
 		});
-		expect(forkSubject([needs(taskId(3))]).label).toBe(
+		expect(forkSubject([needs(aTaskId(3))]).label).toBe(
 			"%3 [task.notice] の対応",
 		);
-		expect(forkSubject([needs(taskId(3)), needs(taskId(4))]).label).toBe(
+		expect(forkSubject([needs(aTaskId(3)), needs(aTaskId(4))]).label).toBe(
 			"イベント 2 件の対応",
 		);
 	});
@@ -23,7 +23,7 @@ describe("the words", () => {
 		const text = forkMessage(
 			{
 				texts: ["!12 「承認する」"],
-				events: [answered(escalationId(12), taskId(7), "承認する")],
+				events: [answered(anEscalationId(12), aTaskId(7), "承認する")],
 			},
 			ORCH,
 		);

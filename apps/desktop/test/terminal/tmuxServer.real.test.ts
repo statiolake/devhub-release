@@ -1,11 +1,7 @@
-/**
- * The server on a socket against a real tmux (`terminal/tmuxServer.ts`): one
- * that is not there is brought up as DevHub's, one that is not DevHub's is
- * left alone, and every one is told this DevHub's environment.
- */
+/** `terminal/tmuxServer.ts` against a real tmux. */
 
 import { overriding } from "../../src/model/overriding.testKit";
-import { anAgentId } from "../../src/model/ids.testKit";
+import { aPtyId, anAgentId } from "../../src/model/ids.testKit";
 import { needs } from "../../src/model/needs.testKit";
 import {
   realpathSync,
@@ -23,9 +19,8 @@ import { localRuntime } from "../../src/main/runtime/registry";
 import { CancellationToken } from "../../src/main/terminal/ports";
 import { canonicalHome } from "../../src/main/terminal/terminalRuntimes";
 import { isMarked } from "../../src/main/terminal/tmuxSessions";
-import { makeSocketDir } from "../../src/model/scratch.testKit";
-import { scratchDirectory } from "./scratch";
 import {
+  SLEEPER,
   stopFixtures,
   fixture,
   launchAgent,
@@ -46,6 +41,7 @@ import {
   tmuxSocketFiles,
   tmuxSocketDirectory,
 } from "../tmuxSockets";
+import { makeSocketDir, makeTempDir } from "../../src/model/temp.testKit";
 
 afterEach(stopFixtures);
 
@@ -61,11 +57,9 @@ describe(
       const test = fixture("theme", undefined, {
         themeEnvironment: () => theme,
       });
-      // Nothing is started for this when there is no server.
       await test.runtime.publishSettings();
       expect(tmuxSocketFiles()).not.toContain(test.socket);
 
-      // The first PTY, which brings the server up, has it.
       const out = join(test.home, "first-theme");
       await launchAgent(
         test.runtime,
@@ -95,10 +89,9 @@ describe(
   "the environment a server an earlier DevHub started gives a pane",
   { timeout: 30_000, ...needs(lacksTmux) },
   () => {
-    // The server outlives DevHub, and its global environment was the
-    // DevHub's that started it. A DevHub started again with another
-    // environment (a login environment fixed since) is what a pane it makes
-    // there — a new Agent's, or an Agent's restarted — has to get.
+    // The server outlives DevHub, with the environment of the DevHub that
+    // started it. A DevHub started again may have another (a login environment
+    // fixed since), and that is what a pane it makes there has to get.
     it("is this DevHub's, told to the server before it makes or restarts a pane", async () => {
       const earlier = fixture("env-earlier", {
         DEVHUB_TEST_TOOLS: "broken",
@@ -108,12 +101,11 @@ describe(
       expect(globalEnvironment(earlier.socket, "DEVHUB_TEST_TOOLS")).toBe(
         "broken",
       );
-      // The session keeps none of what its first pane was given.
       expect(
         sessionEnvironment(earlier.socket, PTY_SESSION, "DEVHUB_ORIGIN"),
       ).toBeUndefined();
-      // As an earlier DevHub's session could: a variable of its own, which
-      // would shadow the server's in every later pane.
+      // As an earlier DevHub's session could have: it would shadow the server's
+      // in every later pane.
       tmuxOutside(earlier.socket, [
         "set-environment",
         "-t",
@@ -181,10 +173,8 @@ describe(
     });
 
     /**
-     * A HOME reached through a symlink — a short alias for a deep directory,
-     * or macOS's `/var` -> `/private/var` — is the same place, and
-     * `canonicalHome` is what the adapter is built with: two DevHubs given
-     * it both meet on one server, each with its PTYs.
+     * The home is a symlink, as a short alias for a deep directory or macOS's
+     * `/var` is.
      */
     it("meets a second DevHub on one server when both hold the canonical home", async () => {
       const alias = (real: string) => {
@@ -209,21 +199,16 @@ describe(
           workspaceId: FIRST_PTY.workspaceId,
           root: canonical,
         },
-        { file: "/bin/sh", args: ["-c", "exec sleep 600"], env: {} },
+        SLEEPER,
       );
       expect(
         (await listAgents(again.runtime)).map((one) => one.id).sort(),
       ).toEqual([FIRST_PTY.agentId, "00000000-0000-4000-8000-0000000000f3"]);
     });
 
-    /**
-     * The server is DevHub's PTY server and nothing else: it starts with
-     * DevHub's own config (`pty/tmux/serverConfig.ts`) and no other, so a
-     * tmux.conf of the person's — here where tmux would look for one — has
-     * no part in it, and the PTY session is the one session on it.
-     */
+    /** The person's tmux.conf is here where tmux would look for one. */
     it("brings an absent server up with its marker, its own config alone and the PTY session", async () => {
-      const xdg = scratchDirectory("tmux-xdg");
+      const xdg = makeTempDir("tmux-xdg-");
       try {
         mkdirSync(join(xdg, "tmux"));
         writeFileSync(
@@ -273,10 +258,7 @@ describe(
         test.cancel,
         deadline(test.runtime),
       );
-      // Every client of this server is DevHub's control client, whose panes
-      // render 24-bit.
-      // Without the declaration tmux asks terminfo instead and a colour ramp
-      // comes out in bands.
+      // Without it tmux asks terminfo, and a colour ramp comes out in bands.
       expect(features.stdout.toString("utf8")).toContain("*:RGB");
     });
 
@@ -294,11 +276,7 @@ describe(
         ).stdout
           .toString("utf8")
           .trim();
-      // A program's OSC 52 makes a buffer, and so reaches the Mac
-      // (docs/clipboard.md); tmux's own default, external, makes none.
       expect(await show(["-sqv", "set-clipboard"])).toBe("on");
-      // The server outlives its last PTY: the next one is a window, not a
-      // server started again.
       expect(await show(["-sqv", "exit-empty"])).toBe("off");
     });
 
@@ -399,7 +377,6 @@ describe(
       expect((await test.runtime.owned.preflight(test.socket)).state).toBe(
         "wrong_marker",
       );
-      // Said whole, whichever way it was met: which server, and what to do.
       const refusal = {
         code: "conflict",
         reason: {
@@ -417,7 +394,7 @@ describe(
       await expect(serverUp(test)).rejects.toMatchObject(refusal);
       await expect(test.runtime.ptyList()).rejects.toMatchObject(refusal);
       await expect(
-        test.runtime.ptyKill(FIRST_PTY.agentId),
+        test.runtime.ptyKill(aPtyId(FIRST_PTY.agentId)),
       ).rejects.toMatchObject(refusal);
       await expect(test.runtime.owned.markedSessions()).rejects.toThrowError(
         expect.objectContaining({ code: "conflict" }),
@@ -437,25 +414,20 @@ describe(
         "-c",
         test.home,
       ]);
-      // Absent would mean "create a server here"; this one is already
-      // somebody's, so it fails closed instead.
+      // Absent would mean "create a server here", and this one is already
+      // somebody's.
       expect((await test.runtime.owned.preflight(test.socket)).state).toBe(
         "wrong_marker",
       );
     });
 
     /**
-     * The report this was written for, against the tmux that produced it. A
-     * `TMUX_TMPDIR` deep enough that `<dir>/tmux-<uid>/<socket>` does not fit
-     * in a socket address used to reach the person as a conflict with another
-     * DevHub. There is no server there at all; tmux says why, and so does
-     * DevHub.
-     *
-     * The directory is made under `/tmp` and removed here, so nothing this
-     * case does can reach the run's socket directory or anybody else's.
+     * `<dir>/tmux-<uid>/<socket>` does not fit in a socket address. The
+     * directory is made under `/tmp` and removed here, so nothing this case
+     * does can reach the run's socket directory or anybody else's.
      */
     it("names a socket path too long for a socket address instead of a conflict", async () => {
-      const root = makeSocketDir("toolong");
+      const root = makeSocketDir();
       try {
         const deep = join(root, "a".repeat(90));
         mkdirSync(deep);
@@ -476,8 +448,6 @@ describe(
         await expect(
           test.runtime.owned.preflight(test.socket),
         ).rejects.toThrowError(tooLong);
-        // Bringing a server up is refused the same way, not taken for a
-        // server somebody else started.
         await expect(serverUp(test)).rejects.toThrowError(tooLong);
       } finally {
         rmSync(root, { recursive: true, force: true });
@@ -485,7 +455,7 @@ describe(
     });
 
     it("names a socket directory it may not create instead of a conflict", async () => {
-      const root = makeSocketDir("locked");
+      const root = makeSocketDir();
       const locked = join(root, "locked");
       try {
         mkdirSync(locked, { mode: 0o500 });

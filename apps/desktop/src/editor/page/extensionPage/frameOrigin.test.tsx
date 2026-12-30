@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 /**
- * What an extension's frame view sends its iframe goes to the frame's own
- * origin (`devhub-frame://<token>`), never to whatever document the iframe
- * holds (`Frame.tsx`); and it hears only that iframe's window. The keys its
- * page is given are its.
+ * What an extension's frame view sends its iframe (`devhub-frame://<token>`),
+ * and what it hears.
  */
 
-import { aWorkspaceId, aPageId } from "../../../model/ids.testKit";
+import {
+  aWorkspaceId,
+  aPageId,
+  aPaneId,
+  anExtension,
+} from "../../../model/ids.testKit";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Json } from "../../../../../../packages/extension-api/devhub";
@@ -78,6 +81,13 @@ function fakePage() {
   };
 }
 
+/** The window hears `data` from `source`. */
+const from = (source: Window | null, data: unknown) => {
+  act(() => {
+    window.dispatchEvent(new MessageEvent("message", { source, data }));
+  });
+};
+
 describe("an extension's frame", () => {
   it("is sent its messages at its own origin, once it is ready, and is the only window heard", async () => {
     const { page, heard, post } = fakePage();
@@ -94,10 +104,6 @@ describe("an extension's frame", () => {
     const sent = vi
       .spyOn(own, "postMessage")
       .mockImplementation(() => undefined);
-    const from = (source: Window, data: unknown) =>
-      act(() => {
-        window.dispatchEvent(new MessageEvent("message", { source, data }));
-      });
 
     post({ waiting: 1 });
     expect(sent).not.toHaveBeenCalled();
@@ -137,14 +143,7 @@ describe("an extension's frame", () => {
     const sent = vi
       .spyOn(own, "postMessage")
       .mockImplementation(() => undefined);
-    act(() => {
-      window.dispatchEvent(
-        new MessageEvent("message", {
-          source: own,
-          data: { devhubFrame: { kind: "ready" } },
-        }),
-      );
-    });
+    from(own, { devhubFrame: { kind: "ready" } });
     const properties = (surface: string) => [["--dh-surface", surface]];
     const theme = (surface: string) => [
       { devhubFrame: { kind: "theme", properties: properties(surface) } },
@@ -175,14 +174,7 @@ describe("an extension's frame", () => {
     }) as typeof own.postMessage);
     act(() => setShown(false));
     expect(told).toEqual([]);
-    act(() => {
-      window.dispatchEvent(
-        new MessageEvent("message", {
-          source: own,
-          data: { devhubFrame: { kind: "ready" } },
-        }),
-      );
-    });
+    from(own, { devhubFrame: { kind: "ready" } });
     expect(told).toEqual([false]);
     act(() => setShown(false));
     act(() => setShown(true));
@@ -202,13 +194,8 @@ describe("an extension's frame", () => {
     const hear = (event: PointerEvent) =>
       moves.push([event.clientX, event.clientY]);
     window.addEventListener("pointermove", hear);
-    act(() => {
-      window.dispatchEvent(
-        new MessageEvent("message", {
-          source: iframe.contentWindow,
-          data: { devhubFrame: { kind: "pointer", x: 390, y: 10 } },
-        }),
-      );
+    from(iframe.contentWindow, {
+      devhubFrame: { kind: "pointer", x: 390, y: 10 },
     });
     window.removeEventListener("pointermove", hear);
     expect(moves).toEqual([[490, 60]]);
@@ -230,9 +217,11 @@ describe("an extension's frame", () => {
     const identity = {
       kind: "page",
       workspaceId: aWorkspaceId("w"),
-      of: "page",
-      page: "me/review",
-      pane: aPageId("1"),
+      page: {
+        id: aPageId("review"),
+        content: { kind: "extension", extension: anExtension("me/review") },
+      },
+      paneId: aPaneId("pane-review"),
     } as const;
     registerRegion(identity, container);
     const iframe = container.querySelector("iframe")!;
@@ -243,14 +232,7 @@ describe("an extension's frame", () => {
         place({ identity, sequence: 1 });
       },
       says: (kind: string) => {
-        act(() => {
-          window.dispatchEvent(
-            new MessageEvent("message", {
-              source: iframe.contentWindow,
-              data: { devhubFrame: { kind } },
-            }),
-          );
-        });
+        from(iframe.contentWindow, { devhubFrame: { kind } });
       },
     };
   }
@@ -290,9 +272,11 @@ describe("an extension's frame", () => {
     const identity = {
       kind: "page",
       workspaceId: aWorkspaceId("w"),
-      of: "page",
-      page: "me/other",
-      pane: aPageId("2"),
+      page: {
+        id: aPageId("other"),
+        content: { kind: "extension", extension: anExtension("me/other") },
+      },
+      paneId: aPaneId("pane-other"),
     } as const;
     registerRegion(identity, other);
     place({ identity, sequence: 2 });

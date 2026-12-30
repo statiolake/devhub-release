@@ -8,15 +8,10 @@ import {
   moveCursors,
   normalise,
 } from "./cursors";
+import { span } from "./ranges.testKit";
 import { StringBuffer } from "./stringBuffer";
-import type { Cursor, CursorSet, Mode, Range } from "./types";
+import type { Cursor, CursorSet, Mode } from "./types";
 import { edit, p, parse, print } from "./notation.testKit";
-const r = (sl: number, sc: number, el: number, ec: number): Range => ({
-  startLineNumber: sl,
-  startColumn: sc,
-  endLineNumber: el,
-  endColumn: ec,
-});
 
 /** A cursor set from notation, each cursor's wantX its index (to see whose survives). */
 function set(notation: string): { text: string; set: CursorSet } {
@@ -36,7 +31,6 @@ function show(text: string, s: CursorSet, mode: Mode): string {
   return print(text, s, { visual: mode.startsWith("visual") });
 }
 
-/** `notation`'s set normalised in `mode`, as notation. */
 function normalised(notation: string, mode: Mode): string {
   const { text, set: s } = set(notation);
   return show(text, normalise(s, mode), mode);
@@ -196,47 +190,49 @@ describe("mapping through edits", () => {
   const cursor = p(1, 5); // "abcd|efgh"
 
   it("an edit after the position leaves it", () => {
-    expect(mapPos(cursor, [edit(r(1, 6, 1, 7), "XYZ")])).toEqual({
+    expect(mapPos(cursor, [edit(span(1, 6, 1, 7), "XYZ")])).toEqual({
       pos: cursor,
       deleted: false,
     });
-    expect(mapPos(cursor, [edit(r(2, 1, 2, 1), "x\ny")])).toEqual({
+    expect(mapPos(cursor, [edit(span(2, 1, 2, 1), "x\ny")])).toEqual({
       pos: cursor,
       deleted: false,
     });
   });
 
   it("inserts and deletes before it move it", () => {
-    expect(mapPos(cursor, [edit(r(1, 1, 1, 1), "XY")]).pos).toEqual(p(1, 7));
-    expect(mapPos(cursor, [edit(r(1, 2, 1, 4), "")]).pos).toEqual(p(1, 3));
-    expect(mapPos(cursor, [edit(r(1, 2, 1, 2), "x\nyy")]).pos).toEqual(p(2, 6));
+    expect(mapPos(cursor, [edit(span(1, 1, 1, 1), "XY")]).pos).toEqual(p(1, 7));
+    expect(mapPos(cursor, [edit(span(1, 2, 1, 4), "")]).pos).toEqual(p(1, 3));
+    expect(mapPos(cursor, [edit(span(1, 2, 1, 2), "x\nyy")]).pos).toEqual(
+      p(2, 6),
+    );
     // a line above, deleted or inserted
-    expect(mapPos(p(3, 2), [edit(r(1, 1, 2, 1), "")]).pos).toEqual(p(2, 2));
-    expect(mapPos(p(3, 2), [edit(r(1, 1, 1, 1), "new\n")]).pos).toEqual(
+    expect(mapPos(p(3, 2), [edit(span(1, 1, 2, 1), "")]).pos).toEqual(p(2, 2));
+    expect(mapPos(p(3, 2), [edit(span(1, 1, 1, 1), "new\n")]).pos).toEqual(
       p(4, 2),
     );
     // a deletion that joins the line above onto the position's line
-    expect(mapPos(p(2, 3), [edit(r(1, 3, 2, 1), "")]).pos).toEqual(p(1, 5));
+    expect(mapPos(p(2, 3), [edit(span(1, 3, 2, 1), "")]).pos).toEqual(p(1, 5));
   });
 
   it("an insert exactly at it: after it by default, before it with left gravity", () => {
-    expect(mapPos(cursor, [edit(r(1, 5, 1, 5), "XY")]).pos).toEqual(p(1, 7));
-    expect(mapPos(cursor, [edit(r(1, 5, 1, 5), "XY")], "left").pos).toEqual(
+    expect(mapPos(cursor, [edit(span(1, 5, 1, 5), "XY")]).pos).toEqual(p(1, 7));
+    expect(mapPos(cursor, [edit(span(1, 5, 1, 5), "XY")], "left").pos).toEqual(
       cursor,
     );
     // a replacement starting at it never moves it; one ending at it does
-    expect(mapPos(cursor, [edit(r(1, 5, 1, 7), "X")]).pos).toEqual(cursor);
-    expect(mapPos(cursor, [edit(r(1, 3, 1, 5), "XYZ")], "left").pos).toEqual(
+    expect(mapPos(cursor, [edit(span(1, 5, 1, 7), "X")]).pos).toEqual(cursor);
+    expect(mapPos(cursor, [edit(span(1, 3, 1, 5), "XYZ")], "left").pos).toEqual(
       p(1, 6),
     );
   });
 
   it("inside a replaced range: the start of the new text, marked deleted", () => {
-    expect(mapPos(cursor, [edit(r(1, 3, 1, 7), "Z")])).toEqual({
+    expect(mapPos(cursor, [edit(span(1, 3, 1, 7), "Z")])).toEqual({
       pos: p(1, 3),
       deleted: true,
     });
-    expect(mapPos(p(2, 2), [edit(r(1, 1, 3, 1), "")])).toEqual({
+    expect(mapPos(p(2, 2), [edit(span(1, 1, 3, 1), "")])).toEqual({
       pos: p(1, 1),
       deleted: true,
     });
@@ -244,9 +240,9 @@ describe("mapping through edits", () => {
 
   it("a batch of several edits, in any order, in the coordinates before it", () => {
     const edits = [
-      edit(r(1, 7, 1, 8), "LONG"),
-      edit(r(1, 1, 1, 1), ">"),
-      edit(r(1, 3, 1, 4), ""),
+      edit(span(1, 7, 1, 8), "LONG"),
+      edit(span(1, 1, 1, 1), ">"),
+      edit(span(1, 3, 1, 4), ""),
     ];
     // "ab|cdefgh" -> ">a" + "b" + "" ... : the cursor on e (column 5) ends up at column 5
     expect(mapPos(cursor, edits).pos).toEqual(p(1, 5));
@@ -262,7 +258,7 @@ describe("mapping through edits", () => {
       ],
       primary: 2,
     };
-    const mapped = mapThroughEdits(s, [edit(r(1, 2, 1, 4), "")]);
+    const mapped = mapThroughEdits(s, [edit(span(1, 2, 1, 4), "")]);
     expect(mapped.cursors.map((c) => [c.head, c.wantX])).toEqual([
       [p(1, 2), 10],
       [p(1, 2), 20],
@@ -280,7 +276,7 @@ describe("mapping through edits", () => {
       })),
       primary: 0,
     };
-    const typed = [1, 2, 3].map((line) => edit(r(line, 2, line, 2), "xy"));
+    const typed = [1, 2, 3].map((line) => edit(span(line, 2, line, 2), "xy"));
     expect(mapThroughEdits(s, typed).cursors.map((c) => c.head)).toEqual([
       p(1, 4),
       p(2, 4),
@@ -294,7 +290,7 @@ describe("mapping through edits", () => {
       })),
       primary: 0,
     };
-    const both = [edit(r(1, 2, 1, 2), "x"), edit(r(1, 4, 1, 4), "x")];
+    const both = [edit(span(1, 2, 1, 2), "x"), edit(span(1, 4, 1, 4), "x")];
     expect(mapThroughEdits(sameLine, both).cursors.map((c) => c.head)).toEqual([
       p(1, 3),
       p(1, 6),

@@ -1,29 +1,15 @@
 /**
- * The page's half of hot exit (`docs/editor.md` "Hot exit"):
- * which buffers main keeps (every modified one, with its text, which buffer
- * it is, the hash of the disk version it was read at and its cursor: a
- * backup each, `hotExitBackup`, sent `backupDelayMs` after it changed), and
- * how the page takes them back on load. Main keeps them
- * (`main/editorHost/hotExit.ts`); `editorPersistence.ts` carries this out
- * on the text models.
- *
- * - **Placing** (`placeHotExit`): each kept buffer is the session's buffer
- *   of that number when it is the same buffer (kind and file), else the session's
- *   buffer of that file, else a new one. A second one of the same buffer is
- *   a new untitled one (a file has one buffer), unless its text is the
- *   first's. Every one is loaded,
- *   shown or not, so the next list sent still has it. Nothing kept is ever
- *   dropped here.
- * - **Restoring a file buffer** (`restoreFile`): once the disk has been
- *   read. The buffer's base is the hash it was kept with, and the disk read
- *   goes through the external-change policy (`externalChange`, `files.ts`)
- *   as for a modified buffer: the disk still at the base is the buffer's
- *   saved text, and the kept text comes on top as one undo step (`u` gives
- *   the disk version back, unmodified); a disk changed meanwhile is W12's
- *   conflict, a deleted file E211, and the kept text is then where its
- *   undo starts.
- * - **An untitled buffer** is its empty text with the kept text on top as
- *   one undo step.
+ * The page's half of hot exit (`docs/editor.md` "Hot exit");
+ * `editorPersistence.ts` carries it out on the text models.
+ * - **Placing** (`placeHotExit`): each kept buffer is the session's buffer of
+ *   that number when it is the same buffer (kind and file), else the session's
+ *   buffer of that file, else a new one. A second one of the same buffer is a
+ *   new untitled one (a file has one buffer), unless its text is the first's.
+ *   Every one is loaded, shown or not, so the next list sent still has it.
+ *   Nothing kept is ever dropped here.
+ * - **Restoring a file buffer** (`restoreFile`): the disk's read goes through
+ *   the external-change policy (`externalChange`), as for a modified buffer
+ *   read at the hash it was kept with.
  */
 
 import type { BufferId } from "../core/types";
@@ -53,10 +39,7 @@ import {
   type ExternalAction,
 } from "./files";
 
-/**
- * The session with every kept buffer in it and loaded, and which buffer
- * each record restores (`placed`, by the buffer's number).
- */
+/** `placed`: which record each buffer restores. */
 export function placeHotExit(
   session: Session,
   records: readonly EditorHotExitBufferWire[],
@@ -93,7 +76,6 @@ export function placeHotExit(
   return { step: ok(s, effects), placed };
 }
 
-/** The session's buffer `record` was kept from, if it has it. */
 function sameBuffer(
   session: Session,
   record: EditorHotExitBufferWire,
@@ -110,13 +92,11 @@ function sameBuffer(
     : bufferOfFile(session, record.file);
 }
 
-/** How a kept file buffer comes back, given the disk now. */
 export type RestoreAction =
-  /** The disk has the kept text already (it was written as the page went, by `:w | restart` or a quit): saved. */
+  /** The disk has the kept text already. */
   | { readonly kind: "written"; readonly hash: string }
-  /** The disk is the version it was read at: that is its saved text, the kept text one undo step on. */
+  /** The disk is the version it was read at. */
   | { readonly kind: "onBase"; readonly saved: string }
-  /** The disk changed meanwhile (W12): the kept text, flagged; or the file is gone (E211): the kept text, not on disk. */
   | Extract<ExternalAction, { readonly kind: "conflict" | "deleted" }>
   /**
    * The disk could not be read (its machine does not answer): the kept text,
@@ -125,7 +105,6 @@ export type RestoreAction =
    */
   | { readonly kind: "unread" };
 
-/** What the disk read does to a kept file buffer: the external-change policy for a modified buffer at its kept base. */
 export function restoreFile(
   record: EditorHotExitBufferWire,
   read: EditorFileReadWire,
@@ -169,10 +148,7 @@ export function restoreFile(
   }
 }
 
-/**
- * The backup main keeps of a modified buffer: what it is, and its text as
- * the chunks of its model's snapshot (no one string of it is made).
- */
+/** The text is the chunks of the model's snapshot: no one string of it is made. */
 export function hotExitBackup(
   entry: BufferEntry,
   chunks: readonly string[],
@@ -195,7 +171,7 @@ export function hotExitBackup(
   };
 }
 
-/** A kept record, as the backup of buffer `number` (a record placed in another buffer than its own). */
+/** For a record placed in another buffer than its own. */
 export function keptBackup(
   record: EditorHotExitBufferWire,
   number: BufferId,
@@ -205,10 +181,9 @@ export function keptBackup(
 }
 
 /**
- * How long a changed buffer waits before its backup is sent: VS Code's
- * 1 s (`WorkingCopyBackupTracker`'s default delay), and a second more for
- * every 10M characters, to 10 s, so a large buffer is not copied while it
- * is being typed into. A quit or a reload sends it at once.
+ * VS Code's 1 s (`WorkingCopyBackupTracker`'s default delay), and a second more
+ * for every 10M characters, to 10 s, so a large buffer is not copied while it
+ * is being typed into.
  */
 export function backupDelayMs(length: number): number {
   return Math.min(10_000, 1_000 + 1_000 * Math.floor(length / 10_000_000));

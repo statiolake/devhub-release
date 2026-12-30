@@ -3,26 +3,24 @@
  *
  * Main decides which region the keyboard belongs to (`keyboardChild`, in
  * `model/windowLayout.ts`) and says it (`onPlaceKeyboard`); this module puts
- * the focus there. Where in the region: the element the person last had
- * there, while it is still there and drawn — what Chromium did for each page
- * when every region was a page of its own — else the region's home, the
- * first drawn element marked `data-focus-home` that is not disabled (a
- * terminal's input, the Agent's composer), else the region itself. A surface that shows a failure
- * or nothing yet in place of its content (`SurfaceState`) has its answer as
- * its home (`data-focus-home="answer"`), ahead of both: what was typed into
- * there takes no key while it stands. So has an extension's page whose
- * current region is a web frame (`data-focus-home="frame"`): the keys the
- * page is given are the frame's.
+ * the focus there. Where in the region: the element the person last had there,
+ * while it is still there and drawn, else the region's home, the first drawn
+ * element marked `data-focus-home` that is not disabled (a terminal's input,
+ * the Agent's composer), else the region itself. A surface that shows a failure
+ * or nothing yet in place of its content (`SurfaceState`) has its answer as its
+ * home (`data-focus-home="answer"`), ahead of both: what was typed into there
+ * takes no key while it stands. So has an extension's page whose current region
+ * is a web frame (`data-focus-home="frame"`): the keys the page is given are
+ * the frame's.
  *
  * Every move of the focus from one region to another is told to main
  * (`contentFocused`), which reads the keys' surface from it
- * (`main/shell/keySurface.ts`). A browser tab's page is a view of main's
- * over the document (`main/browser/tabViews.ts`): the document asks main to
- * put the keys in it (`BrowserPageHandle.focus`), and main says which page
- * holds them (`browserPageFocused`). Main only follows the document: what
- * the document focuses has the keys (`documentFocused`), read from each
- * `focus()` it makes, since a document without the window's keys gets no
- * `focus` event for it.
+ * (`main/shell/keySurface.ts`). A browser tab's page is a view of main's over
+ * the document (`main/browser/tabViews.ts`): the document asks main to put the
+ * keys in it (`BrowserPageHandle.focus`), and main says which page holds them
+ * (`browserPageFocused`). Main only follows the document: what the document
+ * focuses has the keys (`documentFocused`), read from each `focus()` it makes
+ * (`docs/browser.md` says why not from its `focus` events).
  *
  * # One placement acts, the newest
  *
@@ -40,37 +38,28 @@
  *
  * # The bare region holds nothing
  *
- * A region element takes the focus only when nothing of it can (`land`):
- * its home not drawn yet — a pane laid out before its page is, a page
- * whose surface mounts a frame later. The keys typed there reach nothing,
- * so it never counts as the region holding them (`reached`): a region
- * registered or shown, and a home drawn in it (`homeShown`), complete the
- * placement. The home's own surface never decides that it takes the keys
- * (a pane focused in the tree is not where the keyboard is placed): it
- * says it is drawn, and this module, which holds the placement, decides.
+ * A region element takes the focus only when nothing of it can (`land`): its
+ * home not drawn yet — a pane laid out before its page is, a page whose
+ * surface mounts a frame later. The keys typed there reach nothing, so it
+ * never counts as the region holding them (`reached`): a region registered or
+ * shown, and a home drawn in it (`homeShown`), complete the placement. The
+ * home's own surface never decides that it takes the keys (a pane focused in
+ * the tree is not where the keyboard is placed): it says it is drawn, and this
+ * module, which holds the placement, decides.
  *
  * # A landed placement is checked
  *
- * Landing says main's held keys may go (`keyboardLanded`): the focus was
- * where the placement put it at that moment. Something can take it after
- * (a new pane drawn as placed, its cursor hollow, the keys going
- * elsewhere). So once the focus has settled (`FOCUS_SETTLE_MS`) the placement is
- * checked (`keysHeld`): the focus in the placed region's input, in a
- * document that has the focus. One that does not hold is not placed again
- * behind the person's back: it is said to main (`keyboardChecked`), which
- * logs where the focus was and tells the person, with 「もう一度」. While
- * the window is not focused no key reaches it anyway: the check waits for
- * its focus. A press of the pointer since the landing is the person putting
- * the focus somewhere: the check is theirs no more.
- *
- * # What is opened over a pane has its keys
- *
- * A picker, a dialog, a menu or the command line takes the focus into the
- * float layer (`floats.ts`), and no pane is expected to have the keys while
- * they are there (`inFloat`): a placement checked then has missed nothing.
- * One that keeps the keys until it is answered (`keepsKeys`) keeps them from
- * a placement on the same region too, such as the one main makes each time
- * the window comes to the front; it gives them back itself as it closes.
+ * Landing says main's held keys may go (`keyboardLanded`): the focus was where
+ * the placement put it at that moment. Something can take it after (a new pane
+ * drawn as placed, its cursor hollow, the keys going elsewhere). So once the
+ * focus has settled (`FOCUS_SETTLE_MS`) the placement is checked (`keysHeld`):
+ * the focus in the placed region's input, in a document that has the focus. One
+ * that does not hold is not placed again behind the person's back: it is said
+ * to main (`keyboardChecked`), which logs where the focus was and tells the
+ * person, with 「もう一度」. While the window is not focused no key reaches it
+ * anyway: the check waits for its focus. A press of the pointer since the
+ * landing is the person putting the focus somewhere: the check is theirs no
+ * more.
  *
  * # A modal's keys are on its home
  *
@@ -97,9 +86,8 @@ import { typesText } from "../typesText";
 import { Listeners } from "../../model/listeners";
 import {
   regionKey,
-  browserTabNumber,
+  browserPageIn,
   type ChildIdentity,
-  showsBrowserTab,
 } from "../../model/windowLayout";
 import { inCommandLine } from "../../editor/page/lineLayer";
 import type { BrowserPageHandle } from "../pageHost/browserPlaces";
@@ -126,6 +114,8 @@ const SIDEBAR = regionKey({ kind: "sidebar" });
 const SHELL = regionKey({ kind: "shell" });
 
 const regions = new Map<string, Registered>();
+const registeredAs = (key: string | undefined): Registered | undefined =>
+  key === undefined ? undefined : regions.get(key);
 const lastFocused = new Map<string, HTMLElement>();
 let placement: KeyboardPlacementWire | undefined;
 /** The page the keyboard was last placed on, by key: what a sheet of main's that has the keys now is over. */
@@ -138,15 +128,11 @@ let arriving = false;
 /** While the document itself moves the focus, placing the keyboard. */
 let placing = false;
 let report: (focus: ContentFocusWire) => void = () => undefined;
-/** Tell main the focus is where its placement put it (`keyboardLanded`). */
 let landedAt: (sequence: number) => void = () => undefined;
-/** Tells main the document took the keys back from a browser page or a frame. */
 let tookKeys: () => void = () => undefined;
-/** Tell main how a landed placement held (`keyboardChecked`). */
 let checked: (check: KeyboardCheckWire) => void = () => undefined;
 /** How long after landing the focus has settled, and the check reads it. */
 export const FOCUS_SETTLE_MS = 150;
-/** The pending check, if any: only the newest placement's runs. */
 let pendingCheck: (() => void) | undefined;
 /** A check missed, and none has held since: main is told when one does. */
 let missing = false;
@@ -191,9 +177,8 @@ export function registerRegion(
 }
 
 /**
- * What a registered region shows now. A browser's region is its pane's
- * (`regionPage`): it stays as the pane goes to another of its tabs, and the
- * page that holds the keys is found by the tab it shows (`pageRegion`).
+ * What a registered region shows now: a browser's stays as its pane goes to
+ * another tab (`regionKey`), and `pageRegion` finds it by the tab it shows.
  */
 export function regionShows(identity: ChildIdentity): void {
   const key = regionKey(identity);
@@ -202,7 +187,6 @@ export function regionShows(identity: ChildIdentity): void {
     regions.set(key, { element: registered.element, identity });
 }
 
-/** A browser tab's page, for a placement on its pane. */
 export function setBrowserPages(
   find: (page: BrowserTabRef) => BrowserPageHandle | undefined,
 ): void {
@@ -224,8 +208,8 @@ function inFloat(element: Element | null): boolean {
 
 /**
  * Whether what is opened keeps the keys at `element` until it is answered:
- * the command line, and a picker or a dialog (`aria-modal`). A menu or a status
- * item's card closes as they go.
+ * the command line, and a picker or a dialog (`aria-modal`), which gives them
+ * back itself as it closes. A menu or a status item's card closes as they go.
  */
 function keepsKeys(element: Element | null): boolean {
   return (
@@ -321,9 +305,6 @@ export function place(next: KeyboardPlacementWire): void {
   placing = true;
   let landed = false;
   try {
-    // The keys typed since main placed the keyboard wait there for this
-    // (`main/shell/heldKeys.ts`). A region not drawn yet says it as it
-    // comes (`registerRegion`).
     landed = land(next);
     if (landed) landedAt(next.sequence);
   } finally {
@@ -333,10 +314,9 @@ export function place(next: KeyboardPlacementWire): void {
 }
 
 /**
- * Check `next` once the focus has settled, and say every miss to main.
- * Replaces any check pending: only the newest placement's runs. A pointer
- * pressed meanwhile cancels it (the person put the focus somewhere); a
- * window without the focus defers it to when it has it.
+ * Check `next` once the focus has settled (`KeyboardCheckWire`). Replaces any
+ * check pending: only the newest placement's runs. The top says what calls it
+ * off and what defers it.
  */
 function checkLater(next: KeyboardPlacementWire): void {
   pendingCheck?.();
@@ -446,7 +426,7 @@ function land(next: KeyboardPlacementWire): boolean {
   // its toolbar's Back): a key there would not be the page's, and Back
   // would be the window's (`main/shell/historyKeys.ts`). A page not on
   // screen yet takes them as it comes (`browserPageShown`).
-  if (browserTabNumber(identity) !== undefined) {
+  if (browserPageIn(identity) !== undefined) {
     const active = document.activeElement;
     if (typesText(active) && region.element.contains(active)) return true;
     // A blank tab's pane names its address the keys' home.
@@ -485,7 +465,10 @@ function land(next: KeyboardPlacementWire): boolean {
  * are still that pane's, or nowhere: never taken from another region.
  */
 export function browserPageShown(page: BrowserTabRef): void {
-  if (placement === undefined || !showsBrowserTab(placement.identity, page))
+  if (
+    placement === undefined ||
+    browserPageIn(placement.identity) !== page.pageId
+  )
     return;
   const active = document.activeElement;
   if (!isNowhere(active) && placedRegion()?.contains(active) !== true) return;
@@ -578,7 +561,6 @@ export function fieldDone(field: Element): void {
   if (region !== null) goHome(region);
 }
 
-/** Who hears `keyboardPage` become another (`onKeyboardPage`). */
 const pageListeners = new Listeners<() => void>();
 function keyboardPageMoved(): void {
   pageListeners.tell();
@@ -601,28 +583,26 @@ export function keyboardPage(): HTMLElement | undefined {
   return pageKey === undefined ? undefined : regions.get(pageKey)?.element;
 }
 
-/** Whether the keyboard was last placed on the region `key` names. */
 function placedOn(key: string): boolean {
   return placement !== undefined && regionKey(placement.identity) === key;
 }
 
-/** The region element the keyboard was last placed on, if it is mounted. */
 export function placedRegion(): HTMLElement | undefined {
   if (placement === undefined) return undefined;
   return regions.get(regionKey(placement.identity))?.element;
 }
 
 /**
- * Whether an element may take the focus by itself, by appearing or by
- * becoming able to — words coming back to a composer, an Editor window's
- * frame arriving, a failure's button: when nothing holds the focus, only in
- * the region the keyboard was placed on; else only from inside its own
- * region, or from what it is drawn in (a status item's card, which is in no
- * region). A region never takes the focus from another, and nobody who is
- * typing in a field loses it, in the same region either (a tab's address,
- * while the page under it fails). The region's own input gives way: what
- * appears in its region is in its place, or is it. On a touch screen a field
- * waits for the finger (`raisesKeyboard`).
+ * Whether an element may take the focus by itself, by appearing or by becoming
+ * able to — words coming back to a composer, an Editor window's frame arriving,
+ * a failure's button: when nothing holds the focus, only in the region the
+ * keyboard was placed on; else only from inside its own region, or from what it
+ * is drawn in (a status item's card, which is in no region). A region never
+ * takes the focus from another, and nobody who is typing in a field loses it,
+ * in the same region either (a tab's address, while the page under it fails):
+ * the Space or Return they were about to type would press what appeared. The
+ * region's own input gives way: what appears in its region is in its place, or
+ * is it. On a touch screen a field waits for the finger (`raisesKeyboard`).
  */
 export function mayTakeFocus(element: Element): boolean {
   const active = document.activeElement;
@@ -652,18 +632,18 @@ function regionWire(
   return identity.kind === "page"
     ? {
         kind: "page",
-        of: identity.of,
+        pageKind: identity.page.content.kind,
         terminal: target.matches(".control-input"),
       }
     : { kind: identity.kind };
 }
 
-/** What `element` is in, for main: its region, and the tab a browser pane shows. In none, the window's ground. */
+/** What `element` is in, for main. */
 export function regionUnder(
   element: Element,
 ): Pick<HistoryAskWire, "region" | "tab"> {
   const key = keyOfRegion(regionOf(element));
-  const registered = key === undefined ? undefined : regions.get(key);
+  const registered = registeredAs(key);
   if (registered === undefined)
     return { region: { kind: "shell" }, tab: undefined };
   const { identity } = registered;
@@ -701,11 +681,11 @@ function documentFocused(target: Element): void {
   const moved = target !== holder;
   holder = target;
   const key = keyOfRegion(target);
-  const registered = key === undefined ? undefined : regions.get(key);
+  const registered = registeredAs(key);
   if (
     registered !== undefined &&
     registered.element === target &&
-    browserTabNumber(registered.identity) !== undefined
+    browserPageIn(registered.identity) !== undefined
   ) {
     const page = placedPage(registered.identity);
     if (placing || page === undefined || !page.shown()) return;
@@ -721,13 +701,10 @@ function documentFocused(target: Element): void {
 }
 
 /**
- * Every focus the document gives itself (`element.focus()`), as it is
- * given. The DOM's `focus` events are not enough: while a page's view has
- * the window's keys, the document is not focused, and an element it
- * focuses (the command line opened from a page, the status bar) gets no
- * `focusin` until the document has the keys again, which it then never
- * asks for. Installed once per window; what it calls is this module's
- * state, reset with it.
+ * Every focus the document gives itself (`element.focus()`), as it is given.
+ * The DOM's `focus` events are not enough (`docs/browser.md`, "The keys").
+ * Installed once per window; what it calls is this module's state, reset with
+ * it.
  */
 function followFocusCalls(view: Window & typeof globalThis): void {
   const proto = view.HTMLElement.prototype as HTMLElement & {
@@ -756,7 +733,7 @@ function focused(event: FocusEvent): void {
   documentFocused(target);
   const container = regionOf(target);
   const key = keyOfRegion(container);
-  const registered = key === undefined ? undefined : regions.get(key);
+  const registered = registeredAs(key);
   if (registered === undefined || key === undefined) return;
   // A frame is entered by a press in it, or as its page's home: never
   // because it was pressed in the last time the person was here.
@@ -804,11 +781,11 @@ function unfocused(event: FocusEvent): void {
  * as anywhere. Nothing where no frame has it, or the frame is known to
  * have it already (the document put it there itself, and so heard it).
  *
- * Called by each document that can tell the focus moved: this one, as its
- * window loses it (`installPageKeyboard`), and an extension's frame, as its own
- * gains or loses it, since a move from one frame to another is not heard
- * here at all. An HTML preview runs no script, so a press that goes
- * straight from one preview into another is said by nobody.
+ * Called by each document that can tell the focus moved: this one
+ * (`installPageKeyboard`), and an extension's frame, as it gains or loses it,
+ * since this window hears nothing of a move from one frame to another. An HTML
+ * preview runs no script, so a press that goes straight from one preview into
+ * another is said by nobody, and the first one's pane stays the focused one.
  *
  * A frame off screen that took it is not where the person is: `keysBack`.
  */
@@ -841,15 +818,13 @@ export function keysBack(frame: HTMLIFrameElement): boolean {
   return true;
 }
 
-/** The browser tab `identity` shows, if it is a browser pane. */
 function browserTabOf(identity: ChildIdentity): BrowserTabRef | undefined {
-  const tab = browserTabNumber(identity);
-  return identity.kind === "page" && tab !== undefined
-    ? { workspaceId: identity.workspaceId, tab }
+  const pageId = browserPageIn(identity);
+  return identity.kind === "page" && pageId !== undefined
+    ? { workspaceId: identity.workspaceId, pageId }
     : undefined;
 }
 
-/** The browser page `identity` places the keyboard on, if it is one. */
 function placedPage(identity: ChildIdentity): BrowserPageHandle | undefined {
   const at = browserTabOf(identity);
   return at && browserPage(at);
@@ -859,38 +834,36 @@ function placedPage(identity: ChildIdentity): BrowserPageHandle | undefined {
 const givenKeys = (page: BrowserPageHandle): boolean =>
   focusedPage === page.key || askedPage === page.key;
 
-/** The region of the browser pane showing `page`. */
 function pageRegion(page: BrowserTabRef): HTMLElement | undefined {
   for (const { element, identity } of regions.values())
-    if (showsBrowserTab(identity, page)) return element;
+    if (browserPageIn(identity) === page.pageId) return element;
   return undefined;
 }
 
-/** Whether `element` is a region itself, which holds nothing. */
+/** Whether `element` is a region itself. */
 function bareRegion(element: Element | null): element is HTMLElement {
   const key = keyOfRegion(element);
   return key !== undefined && regions.get(key)?.element === element;
 }
 
 /**
- * Main says which browser page holds the keys now (`onBrowserPageFocus`),
- * or that none does. The document's focus goes to its pane's bare region,
- * which holds nothing: the keys are where the document's focus is (the one
- * rule), so nothing of the document's is left looking as if it had them —
- * a press in the page leaves the element the person was in before (the
- * Sidebar's row) focused, and the command line opened from the page would
- * give the keys back to that, not to the page. Nor is its pane's address,
- * typed in before, what the person last had there (`lastFocused`): a sheet
- * over the page closing, or its tab coming back, places the keyboard while the
- * page is not on screen yet, and it waits for the page then. A page the
- * document asked for may have taken them only now, after the keyboard was
- * placed elsewhere: they go where the keyboard is. A page the person clicked
- * was never asked for, and keeps them: main places the keyboard there. One
- * asked for before the document focused something of its own gives them back:
- * main says a page let go of the keys before the press that took them reaches
- * the document, whose focus is on the bare pane still, so the page is asked
- * for again just before its address is pressed. A page that let go of them
- * for the document, whose focus is on that page's bare pane (a press on a
+ * Main says which browser page holds the keys now (`onBrowserPageFocus`), or
+ * that none does. The document's focus goes to its pane's bare region, which
+ * holds nothing: the keys are where the document's focus is (the one rule), so
+ * nothing of the document's is left looking as if it had them — a press in the
+ * page leaves the element the person was in before (the Sidebar's row) focused,
+ * and the command line opened from the page would give the keys back to that,
+ * not to the page. Nor is its pane's address, typed in before, what the person
+ * last had there (`lastFocused`): a sheet over the page closing, or its tab
+ * coming back, places the keyboard while the page is not on screen yet, and it
+ * waits for the page then. A page the document asked for may have taken them
+ * too late (the top, "One placement acts, the newest"). A page the person
+ * clicked was never asked for, and keeps them: main places the keyboard there.
+ * One asked for before the document focused something of its own gives them
+ * back: main says a page let go of the keys before the press that took them
+ * reaches the document, whose focus is on the bare pane still, so the page is
+ * asked for again just before its address is pressed. A page that let go of
+ * them for the document, whose focus is on that page's bare pane (a press on a
  * divider beside it, which moves no keys), has them again: where the focus is
  * came before main said the page had let go, so it is read again now.
  */
@@ -921,7 +894,7 @@ export function browserPageFocused(page: BrowserTabRef | undefined): void {
   try {
     if (document.activeElement !== region)
       region?.focus({ preventScroll: true });
-    say({ kind: "page", of: "browser", terminal: false });
+    say({ kind: "page", pageKind: "browser", terminal: false });
   } finally {
     placing = false;
   }
@@ -939,7 +912,11 @@ export function raisesKeyboard(element: Element): boolean {
   return typesText(element) && coarsePointer();
 }
 
-/** The trigger of something open that takes the keys: `aria-haspopup`, which a `<select>` has by being one. */
+/**
+ * The trigger of something open that takes the keys: it must carry
+ * `aria-haspopup`, which a `<select>` has by being one. A disclosure carries
+ * `aria-expanded` alone.
+ */
 const OPENED = '[aria-haspopup][aria-expanded="true"], select';
 
 /**
@@ -961,12 +938,11 @@ const OPENED = '[aria-haspopup][aria-expanded="true"], select';
  * - a field pressed keeps them, the Sidebar's too (a rename, the filter);
  * - a press in another pane is that pane's: main places the keyboard there.
  *
- * They go to the pane's field (`toField`), not to a button that had them
- * last there.
+ * Where in the pane they go is `toField`'s.
  *
- * Not at the first key typed instead: with no field focused the system's
- * input method is off, so the key that would start a composition arrives as
- * a bare letter, and nothing in the page can tell or undo that.
+ * Not at the first key typed instead: with no field focused the system's input
+ * method is off, so the first key of a word in Japanese would arrive as a bare
+ * letter, and nothing in the page can tell or undo that.
  */
 function pressReleased(event: PointerEvent | DragEvent): void {
   const target = event.target;
@@ -1085,7 +1061,6 @@ export function installPageKeyboard(
   };
 }
 
-/** For tests: forget every region and placement. */
 export function resetKeyboardForTests(): void {
   regions.clear();
   lastFocused.clear();

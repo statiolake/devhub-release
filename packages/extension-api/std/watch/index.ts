@@ -4,18 +4,15 @@
  * `toolchain` part's: it runs where the files are, so a folder on an SSH
  * host is watched there, natively.
  *
- * - **`fs.watch` where it works, else a poll** every `pollMs` (2 s, a
- *   remote Runtime's `HEAD` poll): when the watch cannot be armed, fails
- *   once armed, or is found to give nothing (a change a minute's check
- *   finds with no event for it, as on a network or FUSE mount). `mode` and
- *   `reason` say which, and why.
- * - **Settled**: `onSettled` runs 500 ms after the last change of a burst
- *   (the Review tab's rule), never twice at once. What it throws or rejects
- *   with is not caught: it reaches the part's host as any other failure.
- * - **`watchGit`** follows `HEAD` and the refs, loose and packed, of a
- *   worktree, a linked one's common directory included, and nothing else
- *   of the git directory: an index written by the `git status` the change
- *   runs does not run it again.
+ * - **`fs.watch` where it works, else a poll** every `pollMs` (`POLL_MS`): when
+ *   the watch cannot be armed (no recursive watch, the inotify limit), fails
+ *   once armed, or is found to give nothing (a change the check every
+ *   `CHECK_MS` finds with no event for it, as on a network or FUSE mount).
+ *   `mode` and `reason` say which, and why.
+ * - **Settled**: `onSettled` runs `SETTLE_MS` after the last change of a burst,
+ *   never twice at once: a change while it runs runs it again once it is done.
+ *   What it throws or rejects with is not caught: it reaches the part's host
+ *   as any other failure.
  *
  * Under Node's permission model a path the part's `fs.read` does not grant
  * is refused at once, naming it, rather than polled into nothing. This file
@@ -83,8 +80,11 @@ export async function watchFolder(
 }
 
 /**
- * Follows the `HEAD` and refs of the worktree at `worktree` (in the part's
- * place): a commit, a checkout, a fetch, a branch made or removed.
+ * Follows the `HEAD` and refs, loose and packed, of the worktree at `worktree`
+ * (in the part's place), a linked one's common directory included: a commit, a
+ * checkout, a fetch, a branch made or removed. Nothing else of the git
+ * directory: an index written by the `git status` the change runs does not run
+ * it again.
  */
 export async function watchGit(
   ctx: ExtensionContext,
@@ -211,7 +211,6 @@ async function nodeModules(
   return loaded;
 }
 
-/** Refuses, naming it, a path Node's permission model will not let this part read. */
 function readable(path: string): void {
   const permission = globals.process?.permission;
   if (permission !== undefined && !permission.has("fs.read", path)) {
@@ -251,7 +250,6 @@ function code(error: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-/** One entry's line of a snapshot: what it is, its size, time and inode. */
 async function entry(node: NodeModules, path: string): Promise<string> {
   try {
     const stats = await node.fsPromises.lstat(path);

@@ -1,11 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * Switching Agents is unhiding a pane: every running Agent's surface stays
- * mounted, the same component and the same element, whichever is selected.
- * What used to look like a pane drawn afresh — its entries rising in again —
- * was the browser restarting animations on a pane leaving `display: none`
- * (`useNoReplayOnShow` in `conversation/freshEntries.ts`), not a remount.
+ * Entries that rose in again on a switch would be the browser's doing, not a
+ * remount (`useNoReplayOnShow`, `conversation/freshEntries.ts`).
  */
 
 import { agentRow, workspaceRow } from "../../ipc/appShell.testKit";
@@ -34,7 +31,6 @@ function Counted({ id, hidden }: { id: string; hidden: boolean }) {
   return <div data-testid={id} data-hidden={hidden ? "" : undefined} />;
 }
 
-/** What each conversation was last given to show besides its transcript. */
 const shownWork = new Map<string, ShownWork | undefined>();
 vi.mock("./ConversationPane", () => ({
   ConversationPane: ({
@@ -59,8 +55,7 @@ vi.mock("../terminal/TerminalSurface", () => ({
     hidden: boolean;
   }) => <Counted id={surfaceKey} hidden={hidden} />,
 }));
-// What floats over the pane is the selected Agent's and is drawn afresh for
-// each; it is not what is under test.
+// Drawn afresh for each Agent, and not what is under test.
 vi.mock("./SmartButtons", () => ({ SmartButtons: () => null }));
 // The failure's notice reads its remedies' carrier; no Agent here fails.
 vi.mock("./AgentsContext", () => ({
@@ -98,8 +93,6 @@ function snapshot(): AppSnapshotWire {
 
 describe("switching Agents", () => {
   it("mounts each running Agent's surface once, and only unhides it", () => {
-    // The two pages side by side, as main lays them: the terminal Agents'
-    // and the GUI Agents', each with its own pool.
     const pane = (activeKey: string | undefined) => (
       <>
         <AgentPane
@@ -157,16 +150,16 @@ describe("an Agent shown in another's conversation", () => {
       key: "fork-1",
       agentId: anAgentId("fork-of-1"),
       label: "!12 の対応",
-      state: "working" as const,
-      tasks: [],
+      kind: "working" as const,
+      taskIds: [],
       queuedAt: 0,
       startedAt: 0,
     };
     const waits = {
       key: "fork-2",
       label: "%7 の対応",
-      state: "queued" as const,
-      tasks: [],
+      kind: "queued" as const,
+      taskIds: [],
       queuedAt: 0,
       held: { kind: "starting" as const },
     };
@@ -207,7 +200,7 @@ describe("the two pages", () => {
       expect([...mounts].sort()).toEqual(
         presentation === "gui" ? ["gui-1", "gui-2"] : ["agent:tui-1"],
       );
-      // The Agent on screen is the other page's: this one draws nothing.
+      // The Agent on screen is the other page's.
       expect(
         container.querySelector(".agent-pane")?.hasAttribute("hidden"),
       ).toBe(presentation === "tui");

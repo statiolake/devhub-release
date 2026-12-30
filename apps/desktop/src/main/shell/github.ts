@@ -1,15 +1,14 @@
 /**
- * What GitHub is asked of a branch, a pull request and an Issue.
- *
- * The branches DevHub watches are read together (`readBranchStatuses`), asked
- * for here rather than through `gh`: the CLI's own queries fetch far more than
- * a title and a pull request's state, and this runs every minute.
+ * What GitHub is asked of a branch, a pull request and an Issue, and not
+ * through `gh`: the CLI's own queries fetch far more than a title and a pull
+ * request's state, and this runs every minute.
  */
 
 import type { WorkspaceRepository } from "../../model/workspaceRepository.js";
 import type { BranchKnown } from "./branchReadings.js";
 import {
 	type BranchIssue,
+	isPullRead,
 	type GitHubItemKind,
 	type IssueReference,
 	issueName,
@@ -54,49 +53,21 @@ import {
 } from "./githubGraphQl.js";
 
 /**
- * A workspace's checked-out branch, as GitHub names the things it is about.
- *
- * The branch is the subject and the Issue is optional, which is the opposite of
- * how this used to read. A branch always has a pull request question to ask —
- * *is there one out from here?* — and only some branches name an Issue.
- *
- * Two repositories, because in a fork they are two. The Issue and the pull
- * request live in `owner/repository` — `upstream`, where the work is discussed
- * — and the branch lives in `headOwner`'s copy of it, which is the person's own
- * fork. They are the same for everybody not working in a fork, and nothing
- * downstream of here branches on which case it is.
+ * A workspace's checked-out branch, as GitHub names the things it is about. The
+ * pull request is numbered in `owner/repository`, and so is an Issue the branch
+ * names by its number alone; the branch itself lives in `headOwner`'s copy of
+ * it, which is another repository only in a fork.
  */
 export interface BranchReference extends RepositoryReference {
-	/** Who owns the branch — the fork, when the work is being done in one. */
 	readonly headOwner: string;
 	/** The short name, as git reports it: `feature/128-wip`, not a `refs/` path. */
 	readonly branch: string;
-	/**
-	 * What that branch is called on the remote, which is what a pull request's
-	 * head actually is.
-	 *
-	 * Usually the same string as `branch`, and the two are separate because
-	 * "usually" is not "always": a branch pushed with `HEAD:release-2`, or one
-	 * whose `branch.<name>.merge` was written by hand, has a different name at
-	 * each end. Searching by the local name finds nothing for exactly the people
-	 * who arranged that on purpose. It falls back to the local name for a branch
-	 * with no push destination, which is what that branch will be called the
-	 * first time anybody pushes it.
-	 */
+	/** `RepositoryFacts.pushBranch`, or the local name where there is none. */
 	readonly remoteBranch: string;
-	/**
-	 * The Issue the branch names, when it names one: numbered in `owner` and
-	 * `repository`, like the pull request, unless it says where itself.
-	 */
 	readonly issue?: BranchIssue;
 }
 
-/**
- * What GitHub says a branch is about. Either half may be absent. The pull
- * request is the one out from the branch, whatever became of it: "this branch
- * has already landed" is the single most useful thing a row can say about a
- * branch nobody has deleted yet.
- */
+/** What GitHub says a branch is about. Either half may be absent. */
 export type BranchStatus = Pick<WorkspaceRepository, "issue" | "pullRequest">;
 
 /**
@@ -109,10 +80,9 @@ export interface BranchAbout {
 }
 
 /**
- * What `about` comes to now, by what is known of its items, and when the
- * oldest of that was asked. Undefined while too little is known: a pull
- * request drawn without its reviews and CI would claim that nobody is waiting
- * on anything.
+ * What `about` comes to now, by what is known of its items, and when the oldest
+ * of that was asked. Undefined while too little is known: a pull request waits
+ * for its reviews and CI (`pullSummaryOf` says why).
  */
 export function branchStatusOf(
 	{ issue, pullRequest }: BranchAbout,
@@ -123,8 +93,7 @@ export function branchStatusOf(
 	const issueKnown = issue && knownNow(issue, issueNow);
 	const pullKnown = pullRequest && knownNow(pullRequest, pullNow);
 	if (issue !== undefined && issueKnown === undefined) return undefined;
-	if (pullRequest !== undefined && pullKnown?.pull === undefined)
-		return undefined;
+	if (pullRequest !== undefined && !isPullRead(pullKnown)) return undefined;
 	return {
 		status: {
 			...(issueKnown === undefined ? {} : { issue: issueKnown }),
@@ -138,7 +107,6 @@ export function branchStatusOf(
 	};
 }
 
-/** `item` by the parts of it that are known; undefined while its summary is not. */
 function knownNow(
 	item: GitHubItem,
 	{ summary, pull, boards }: ItemKnown,
@@ -153,34 +121,25 @@ function knownNow(
 }
 
 /**
- * How many of a branch's pull requests are read.
- *
- * Only ever a handful: these are the pull requests whose *head* is this one
- * branch, and the ordinary answer is nought or one. A few are asked for so the
- * rule below has something to choose between when a branch has been reopened
- * onto a second pull request.
+ * Only so that `chosenPullRequest` has something to choose between: the
+ * ordinary answer is nought or one.
  */
 const MAX_PULL_REQUESTS = 10;
 /**
- * How long what only GraphQL says of a branch (its pull request's review
- * decision, conversations and CI verdict; its Issue's Projects lanes) is
- * trusted while REST sees nothing move: then it is read again regardless.
- * A thread resolved and a card moved on a Project do not move anything REST
- * can see, so this is how late those two can be.
+ * How old what only GraphQL says of a branch may be while REST sees nothing
+ * move. A thread resolved and a card moved on a Project move nothing REST can
+ * see, so this is how late those two can be.
  */
 export const GRAPHQL_FLOOR_MS = 5 * 60_000;
 
 /**
- * The most things one GraphQL request asks about. GitHub takes a hundred ids,
- * but ends a query that runs past ten seconds, and then none of them is
- * answered: few enough that it does not come to that, and each request more
- * is one point of the hour's five thousand.
+ * The most things one GraphQL request asks about (`docs/orchestrator.md`, "What
+ * it costs").
  */
 const NODES_PER_REQUEST = 10;
 
 /** A pull request as REST's `pulls` list gives it: the fields read. */
 interface RestPullRequest {
-	/** What GraphQL knows it by. */
 	readonly node_id: string;
 	readonly number: number;
 	readonly html_url: string;
@@ -201,7 +160,6 @@ interface RestPullRequest {
 	};
 }
 
-/** An Issue as REST gives it: the fields read. */
 interface RestIssue {
 	readonly node_id: string;
 	readonly number: number;
@@ -213,46 +171,27 @@ interface RestIssue {
 }
 
 /**
- * A pull request's head, as somewhere a branch can be fetched from.
- *
- * The branch and the repository it is in, always both. For most pull requests
- * the repository is the one the pull request is in and saying so twice is
- * harmless; for one out of a fork it is the whole of the difference between a
- * branch this clone can reach and one it cannot, and a caller handed only the
- * name would have to go and ask a second question to find out which case it
- * has.
+ * A pull request's head, as somewhere a branch can be fetched from: out of a
+ * fork, its repository is not the one the pull request is in.
  */
 export interface PullRequestHead extends RepositoryReference {
 	readonly branch: string;
-	/** Absent when GitHub did not say. */
 	readonly state?: ItemState;
 }
 
 /**
- * Which of a branch's pull requests the row is about.
- *
- * A branch usually has nought or one, and then there is nothing to decide. It
- * has more when one was closed and another opened from the same head — a
- * rebase somebody gave up on, a pull request retargeted by closing and
- * reopening — and the rule is: **a live pull request outranks a finished one,
- * and among equals the most recently updated wins.**
- *
- * Live first because that is the one a person can still act on: a branch with
- * an abandoned pull request from March and an open one from this morning is a
- * branch with an open pull request, and saying "closed" because the closed one
- * was touched last would report the row as finished work that is still in
- * review. `orderBy: UPDATED_AT DESC` is what makes "among equals" decidable
- * without a second sort here, so the first match in either pass is the answer.
+ * Which of a branch's pull requests the row is about
+ * (`WorkspaceRepository.pullRequest`), of a list that begins with the most
+ * recently updated. A live one first, because that is the one a person can
+ * still act on: a branch with an abandoned pull request from March and an open
+ * one from this morning is still in review, whichever was touched last.
  */
 function chosenPullRequest(
 	nodes: readonly (RestPullRequest | null)[],
 	headOwner: string,
 ): RestPullRequest | undefined {
-	// The query matched on the branch's *name*, which is not an identity: an
-	// open-source repository has a dozen pull requests from a dozen forks whose
-	// branch is called `patch-1`, and only the one out of this workspace's own
-	// remote is this row's. A fork that has since been deleted has no owner to
-	// compare, and is nobody's.
+	// A fork that has since been deleted has no owner to compare, and its pull
+	// request is nobody's.
 	const present = nodes.filter(
 		(node): node is RestPullRequest =>
 			!!node && sameLogin(node.head.repo?.owner.login, headOwner),
@@ -265,7 +204,6 @@ function chosenPullRequest(
 /** Something REST showed that GraphQL knows more of. */
 interface Seen {
 	readonly item: GitHubItem;
-	/** Its `nodeId` is what GraphQL is asked by. */
 	readonly summary: ItemSummary;
 	/** What identifies the state REST showed it in: another, and it moved. */
 	readonly stamp: string;
@@ -273,25 +211,23 @@ interface Seen {
 	readonly where: string;
 }
 
-/** When the token last failed to read Projects; asked again after a while. */
+/** When the token last failed to read Projects (`readLanes`). */
 let projectScopeMissingAt: number | undefined;
 const PROJECT_SCOPE_RETRY_MS = 10 * 60_000;
 
-/** For tests: forget that a token may not read Projects. */
+/** For tests. */
 export function resetProjectScope(): void {
 	projectScopeMissingAt = undefined;
 }
 
-/** What one look at a branch came to. */
 export interface BranchAnswer {
 	readonly reference: BranchReference;
-	/** What it is about; absent where GitHub gave too little to say. */
+	/** Absent where GitHub gave too little to say. */
 	readonly about?: BranchAbout;
 	/** Why the look was incomplete; beside an `about`, some of it is from before. */
 	readonly failure?: GitHubUnavailable;
 }
 
-/** What REST says of a branch: the pull request it is about, and the Issue it names. */
 interface SeenBranch {
 	readonly reference: BranchReference;
 	readonly pull?: Seen;
@@ -299,36 +235,14 @@ interface SeenBranch {
 }
 
 /**
- * What a branch is about: **REST first, GraphQL for what REST cannot say**
- * (`docs/orchestrator.md`, "What DevHub reads from GitHub").
+ * What each branch is about: every one is looked at with REST, and GraphQL is
+ * asked only for what REST saw move, or what it said longer than `trustedMs`
+ * ago (`docs/orchestrator.md`, "What DevHub reads from GitHub"). What each item
+ * is found to be is told to `items`.
  *
- * Asked every round (`cadence.repositoryPollMs`) with REST's conditional
- * requests, which cost nothing while nothing changed:
- * - the pull requests out from the branch, `GET /repos/{o}/{r}/pulls?head=
- *   {headOwner}:{remoteBranch}&state=all&sort=updated` — asked of the
- *   repository pull requests are numbered in, by the branch's name *on the
- *   remote*, and `head=` is the owner's too, so a fork's `patch-1` is not
- *   somebody else's `patch-1`. A pull request whose fork is gone has no head
- *   repository and is nobody's;
- * - the Issue it names, `GET /repos/{o}/{r}/issues/{n}` (title, state, URL);
- * - for an open pull request, what tells that its CI or reviews moved: its
- *   head commit's check runs and combined status.
- *
- * Asked of GraphQL only when one of those moved, or what it said is older
- * than the reader trusts (`GRAPHQL_FLOOR_MS` for a round): the pull request's
- * `reviewDecision` (required reviewers and CODEOWNERS are in it, which REST's
- * reviews are not), its review threads' `isResolved` (REST has no
- * resolution), and its head commit's `statusCheckRollup` — GitHub's own
- * verdict, `EXPECTED` from branch protection included, so it is never
- * recomputed here from REST's check runs; and the Issue's Projects lanes
- * (`readLanes`). Each is asked for the branches that are due together
- * (`readNodes`), by the node id REST gave.
- *
- * What each item is found to be is told to `items`; what is answered of a
- * branch is which items it is about. The answers come as they are known: first
- * those REST alone could give, then the rest. Every branch is answered once,
- * and one that GitHub refuses says so without holding the others up. What only
- * GraphQL says is trusted for `trustedMs` while REST sees nothing move.
+ * The answers come as they are known: first those REST alone could give, then
+ * the rest. Every branch is answered once, and one that GitHub refuses says so
+ * without holding the others up.
  */
 export async function* readBranchStatuses(
 	references: readonly BranchReference[],
@@ -400,7 +314,6 @@ export async function* readBranchStatuses(
 	yield waiting.map((look) => answerOf(look, refused, items));
 }
 
-/** What REST says of `reference`. */
 async function seenBranch(
 	reference: BranchReference,
 	token: string,
@@ -418,8 +331,10 @@ async function seenBranch(
 }
 
 /**
- * The pull request out from the branch; none is a fact and not a failure: it
- * is what every branch looks like before anybody opens one from it.
+ * The pull request out from the branch, asked for by the owner of the branch
+ * too: a fork's `patch-1` is not somebody else's `patch-1`. None is a fact and
+ * not a failure: it is what every branch looks like before anybody opens one
+ * from it.
  */
 async function seenPull(
 	reference: BranchReference,
@@ -437,12 +352,9 @@ async function seenPull(
 		);
 	} catch (error: unknown) {
 		if (isNotThere(error))
-			throw new GitHubUnavailable(
-				{
-					message: `GitHub has no repository ${where}.`,
-					shown: `GitHub に ${where} が見つかりません。非公開のリポジトリなら、サインインしているアカウントで開けるか確認してください。`,
-				},
-				{ status: 404 },
+			throw notThere(
+				`GitHub has no repository ${where}.`,
+				`GitHub に ${where} が見つかりません。非公開のリポジトリなら、サインインしているアカウントで開けるか確認してください。`,
 			);
 		throw error;
 	}
@@ -471,7 +383,7 @@ async function seenPull(
 		item: itemAt(chosen.html_url, where),
 		summary: restSummaryOf(chosen)!,
 		stamp: stamps.join("|"),
-		where: `${where}#${String(chosen.number)}`,
+		where: issueName({ ...reference, number: chosen.number }),
 	};
 }
 
@@ -486,7 +398,6 @@ function itemAt(htmlUrl: string, where: string): GitHubItem {
 	return item;
 }
 
-/** The Issue the branch names; none when it names none. */
 async function seenIssue(
 	reference: BranchReference,
 	token: string,
@@ -496,12 +407,9 @@ async function seenIssue(
 	const { number, in: { owner, repository } = reference } = reference.issue;
 	const where = issueName({ owner, repository, number });
 	const missing = () =>
-		new GitHubUnavailable(
-			{
-				message: `GitHub has no issue ${where}.`,
-				shown: `GitHub に ${where} という Issue はありません。`,
-			},
-			{ status: 404 },
+		notThere(
+			`GitHub has no issue ${where}.`,
+			`GitHub に ${where} という Issue はありません。`,
 		);
 	let answer;
 	try {
@@ -562,12 +470,9 @@ interface NodeAnswer {
 }
 
 /**
- * `selection` of each of `asked`, by node id, `NODES_PER_REQUEST` a request.
- *
- * A request GitHub gave up on is asked again at once, each thing in it on its
- * own: asked together again the next round, the same things would run as long
- * and fail together again, every round. So only the one GitHub cannot answer
- * even alone goes without, and there is at most one request more for each.
+ * `selection` of each of `asked`, by node id, `NODES_PER_REQUEST` a request;
+ * what a request GitHub gave up on held is asked again, each alone
+ * (`docs/orchestrator.md`, "What it costs").
  */
 async function readNodes(
 	asked: readonly Seen[],
@@ -727,29 +632,22 @@ async function readLanes(
 	return refused;
 }
 
+/** What was asked for is not on GitHub, or not for this account: said of it by name. */
+function notThere(message: string, shown: string): GitHubUnavailable {
+	return new GitHubUnavailable({ message, shown }, { status: 404 });
+}
+
 function noPullRequest(where: string): GitHubUnavailable {
-	return new GitHubUnavailable(
-		{
-			message: `GitHub has no pull request ${where}.`,
-			shown: `GitHub に ${where} というプルリクエストはありません。`,
-		},
-		{ status: 404 },
+	return notThere(
+		`GitHub has no pull request ${where}.`,
+		`GitHub に ${where} というプルリクエストはありません。`,
 	);
 }
 
 /**
- * The branch a pull request is asking to merge.
- *
- * Asked once, when somebody assigns a pull request and wants a worktree for it
- * — not polled. The watcher's questions are about what changed since last time;
- * this one has a single answer that was fixed when the pull request was opened,
- * so it is its own small query rather than a field bolted onto a query that
- * runs every minute for every workspace.
- *
- * `headRefName` is the branch's name on whichever repository it lives in. For a
- * pull request from a fork that name is not on `origin` at all, and the failure
- * to check it out is git's to report: DevHub asking for a branch that is not
- * there says so, where inventing an empty branch of the same name would not.
+ * The branch a pull request is asking to merge, by its name on whichever
+ * repository it lives in: for one from a fork that name is not on `origin` at
+ * all. Asked once, when somebody wants a worktree for it.
  */
 export async function readPullRequestHead(
 	pullRequest: IssueReference,
@@ -786,16 +684,14 @@ export async function readPullRequestHead(
 }
 
 /**
- * Which of GitHub's two numbered things each of `items` is: `pull` for a pull
- * request, `issue` for an Issue, `none` when GitHub has no such number there
- * (a reference whose repository was a guess: `model/issueReferences.ts`).
+ * Which of GitHub's two numbered things each of `items` is; `none` when GitHub
+ * has no such number there (a reference whose repository was a guess:
+ * `model/issueReferences.ts`).
  *
- * Read off `issues/N`, which GitHub answers for both and marks a pull
- * request's with `pull_request` — the same URL a branch's look reads an
- * Issue at, so the client's conditional cache is one entry for both. A kind
- * never changes for a number, so a reader may keep the answer. A refusal
- * other than "no such number" (a rate limit, a network failure) is thrown:
- * the kinds are not known, and that is said.
+ * Read at the URL a branch's look reads an Issue at, so the client's
+ * conditional cache is one entry for both. A refusal other than "no such
+ * number" (a rate limit, a network failure) is thrown: the kinds are not known,
+ * and that is said.
  */
 export async function readItemKinds(
 	items: readonly IssueReference[],
@@ -808,7 +704,6 @@ export async function readItemKinds(
 			try {
 				answer = await rest.get(itemPath("issues", item), token);
 			} catch (error: unknown) {
-				// Nothing to open.
 				if (isNotThere(error)) return "none";
 				throw error;
 			}
@@ -828,7 +723,6 @@ export async function readItemKinds(
 	);
 }
 
-/** What GraphQL answers of the branches linked to an Issue. */
 interface LinkedBranches {
 	readonly repository?: {
 		readonly issue?: {
@@ -843,7 +737,6 @@ interface LinkedBranches {
 	} | null;
 }
 
-/** What `readIssueLinkedBranch` asks. */
 export const LINKED_BRANCHES_QUERY = `query($owner:String!,$name:String!,$number:Int!){
   repository(owner:$owner,name:$name){ issue(number:$number){
     linkedBranches(first:10){ nodes{ ref{ name } } }
@@ -851,20 +744,13 @@ export const LINKED_BRANCHES_QUERY = `query($owner:String!,$name:String!,$number
 }`;
 
 /**
- * The branch GitHub says an Issue is being worked on.
+ * The branch GitHub says an Issue is being worked on: its own "linked
+ * branches", which its Create a branch button records and the Issue page shows
+ * in the development panel.
  *
- * GitHub's own "linked branches" — what its Create a branch button records, and
- * what the Issue page shows in the development panel. It is a *record* somebody
- * made, which is why it is asked before any guessing at names: a branch linked
- * to the Issue is the branch for the Issue, whatever it is called.
- *
- * More than one is possible and the first is taken. GitHub lists them in the
- * order they were linked, and an Issue with two linked branches is one somebody
- * restarted; the newer one is not distinguishable here and the choice is
+ * More than one is possible, where somebody restarted the work, and the first
+ * is taken: the newer one is not distinguishable here, and the choice is
  * offered to the person anyway, as a row they can decline.
- *
- * Nothing is a perfectly ordinary answer: most Issues have no branch, which is
- * what the wizard's `feature/128-wip` exists for.
  */
 export async function readIssueLinkedBranch(
 	issue: IssueReference,

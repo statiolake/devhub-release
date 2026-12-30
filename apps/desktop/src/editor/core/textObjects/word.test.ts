@@ -101,7 +101,7 @@ describe("a charwise object in linewise visual mode", () => {
 describe("aw over empty lines", () => {
   it("takes them as blanks, with the word after them", () => {
     vim("ab\n|\ngh ij").keys("daw").is("ab\n| ij");
-    vim("|ab\n\n\ngh ij").keys("d2aw").is("| ij");
+    vim("|ab\n\n\ngh ij").keys("d2aw").is("|gh ij");
     vim("|ab\n\ngh ij").keys("v2awd").is("| ij");
   });
 });

@@ -1,27 +1,29 @@
+import { archiveByIds, migrateTasksV11 } from "./version11.js";
+import {
+  storedTask,
+  kitIdOf,
+  storedEscalation,
+  storedFile,
+} from "../stored.testKit.js";
 import { entryId } from "../../conversation.js";
 import { taskSubject } from "../../subject.js";
-import { anAgentId } from "../../ids.testKit.js";
-import { taskId } from "../../orchestrationIds.js";
+import {
+  aTaskId,
+  aNumberedAgentId,
+  anEscalationId,
+  aTroubleId,
+} from "../../ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { memberCondition, conditionOn } from "../../condition.js";
 import { readArchive } from "../archive.js";
 import { readTasksFile } from "../read.js";
 
-/** A file of this version, as parsed, with `more` in it. */
+const file11 = (more: Record<string, unknown>) =>
+  storedFile(11, { tasks: [task()], ...more });
 const read = (more: Record<string, unknown>) =>
-  readTasksFile({ version: 11, escalations: [], tasks: [task()], ...more }, 9);
-const task = (more: Record<string, unknown> = {}) => ({
-  id: 1,
-  title: "t",
-  rev: 1,
-  premiseRev: 1,
-  pulls: [],
-  agents: [],
-  createdAt: 1,
-  updatedAt: 1,
-  priority: 1,
-  ...more,
-});
+  migrateTasksV11(file11(more), kitIdOf);
+const task = (more: Record<string, unknown> = {}) =>
+  storedTask(1, { priority: 1, ...more });
 const trouble = (more: Record<string, unknown>) => ({
   id: 1,
   taskId: 1,
@@ -32,19 +34,12 @@ const trouble = (more: Record<string, unknown>) => ({
   at: 1,
   ...more,
 });
-const escalation = (more: Record<string, unknown>) => ({
-  id: 4,
-  taskId: 1,
-  origin: "member",
-  kind: "question",
-  title: "q",
-  question: { markdown: "b", at: 1 },
-  links: [],
-  createdAt: 1,
-  ...more,
-});
+const escalation = (more: Record<string, unknown>) =>
+  storedEscalation(4, 1, { origin: "member", ...more });
 
-describe("a record of an older DevHub in a file of this version (todaysForm)", () => {
+const [AGENT, W] = [aNumberedAgentId(1), aNumberedAgentId(2)];
+
+describe("a record no version number tells of, in a file of version 11 (todaysForm)", () => {
   it("what a cleanup is held at is each thing left and its worktree, once one sentence", () => {
     const { file, said } = read({
       tasks: [
@@ -70,28 +65,34 @@ describe("a record of an older DevHub in a file of this version (todaysForm)", (
       kind: "task_stalled",
       marks: "no_profile",
     };
-    const key = "member_stopped agent=agent-1";
-    const { file, said, from } = read({
+    const key = `member_stopped agent=${AGENT}`;
+    const { file, said } = read({
       troubles: [trouble({ ladder: row }), trouble({ id: 2, key })],
     });
     expect(file.troubles.map((one) => one.condition)).toEqual([
-      conditionOn(taskSubject(taskId(1)), "task_stalled", {
+      conditionOn(taskSubject(aTaskId(1)), "task_stalled", {
         kind: "no_profile",
       }),
-      memberCondition("member_stopped", taskId(1), anAgentId("agent-1")),
+      memberCondition("member_stopped", aTaskId(1), AGENT),
     ]);
     expect(file.troubles[0]).not.toHaveProperty("ladder");
-    // Nothing was lost: nothing is said, and no copy is owed.
+    // Nothing was lost: nothing is said.
     expect(said).toEqual([]);
-    expect(from).toBeUndefined();
   });
 
   it("a condition of a kind DevHub reads no more is left out, said whole, the file copied aside: what stood for it stays", () => {
     const gone = { subject: "task 1", kind: "stalled", marks: "x" };
-    const { file, said, from } = read({
-      troubles: [trouble({ ladder: gone })],
-      escalations: [escalation({ condition: gone })],
-    });
+    const {
+      file,
+      said: [, ...said],
+      from,
+    } = readTasksFile(
+      file11({
+        troubles: [trouble({ ladder: gone })],
+        escalations: [escalation({ condition: gone })],
+      }),
+      9,
+    );
     expect(file.troubles).toHaveLength(1);
     expect(file.troubles[0]).not.toHaveProperty("condition");
     expect(file.escalations[0]).not.toHaveProperty("condition");
@@ -118,14 +119,14 @@ describe("a record of an older DevHub in a file of this version (todaysForm)", (
     const { file, said } = read({
       tasks: [
         task({
-          agents: [{ agentId: "w", name: "w", kind: "claude", boundAt: 1 }],
+          agents: [{ agentId: W, name: "w", kind: "claude", boundAt: 1 }],
         }),
       ],
       troubles: [
         trouble({}),
-        trouble({ id: 2, origin: "agent", agentId: "w", review: { at: 1 } }),
+        trouble({ id: 2, origin: "agent", agentId: W, review: { at: 1 } }),
         trouble({ id: 3, origin: "agent", review: { at: 1, passed } }),
-        trouble({ id: 4, origin: "devhub", agentId: "w" }),
+        trouble({ id: 4, origin: "devhub", agentId: W }),
       ],
     });
     expect(
@@ -136,7 +137,7 @@ describe("a record of an older DevHub in a file of this version (todaysForm)", (
       })),
     ).toEqual([
       { origin: "devhub" },
-      { origin: "member", raisedBy: "w", screening: {} },
+      { origin: "member", raisedBy: W, screening: {} },
       { origin: "leader", screening: { released: passed } },
       { origin: "devhub" },
     ]);
@@ -144,10 +145,10 @@ describe("a record of an older DevHub in a file of this version (todaysForm)", (
   });
 
   it("who raised an escalation and the leader's check of it: once on its draft or its screening, its release beside it", () => {
-    const screened = { at: 3, by: "lead", reason: "マスターのもの" };
+    const screened = { at: 3, by: AGENT, reason: "マスターのもの" };
     const { file } = read({
       escalations: [
-        escalation({ draft: { by: "w" }, screening: { by: "w" } }),
+        escalation({ draft: { by: W }, screening: { by: W } }),
         escalation({ id: 5, screened }),
         escalation({
           id: 6,
@@ -164,7 +165,7 @@ describe("a record of an older DevHub in a file of this version (todaysForm)", (
         screening,
       })),
     ).toEqual([
-      { draft: {}, raisedBy: "w", screening: {} },
+      { draft: {}, raisedBy: W, screening: {} },
       { screening: { released: screened } },
       { screening: {} },
     ]);
@@ -186,8 +187,8 @@ describe("a record of an older DevHub in a file of this version (todaysForm)", (
         }),
       ],
     });
-    const escalation12 = { kind: "escalation", id: 12 };
-    const trouble3 = { kind: "trouble", id: 3 };
+    const escalation12 = { kind: "escalation", id: anEscalationId(12) };
+    const trouble3 = { kind: "trouble", id: aTroubleId(3) };
     expect(file.tasks[0]?.suppressed?.map((one) => one.by)).toEqual([
       escalation12,
       trouble3,
@@ -209,8 +210,8 @@ describe("a record of an older DevHub in a file of this version (todaysForm)", (
       ],
     });
     expect(file.escalations.map((one) => one.draft)).toEqual([
-      { held: { at: 7, under: { kind: "trouble", id: 3 } } },
-      { held: { at: 7, under: { kind: "escalation", id: 4 } } },
+      { held: { at: 7, under: { kind: "trouble", id: aTroubleId(3) } } },
+      { held: { at: 7, under: { kind: "escalation", id: anEscalationId(4) } } },
     ]);
     expect(said).toEqual([]);
   });
@@ -267,7 +268,7 @@ describe("a record of an older DevHub in a file of this version (todaysForm)", (
           startFailure: { at: 5, verb: "start", count: 2, reason: "no such" },
           usageWait: {
             cli: "codex",
-            agentId: "agent-1",
+            agentId: AGENT,
             entry: "e 1",
             since: 7,
             resetsAt: 99,
@@ -282,7 +283,7 @@ describe("a record of an older DevHub in a file of this version (todaysForm)", (
           condition: {
             subject: "task 1",
             kind: "usage_limit",
-            marks: "agent=agent-1",
+            marks: `agent=${AGENT}`,
           },
         }),
       ],
@@ -295,14 +296,14 @@ describe("a record of an older DevHub in a file of this version (todaysForm)", (
         rungs: [{ to: "leader", at: 4, text: "前" }],
       })),
     });
-    const limit = conditionOn(taskSubject(taskId(1)), "usage_limit", {
-      agentId: anAgentId("agent-1"),
+    const limit = conditionOn(taskSubject(aTaskId(1)), "usage_limit", {
+      agentId: AGENT,
       cli: "codex",
       entry: entryId("e 1"),
     });
     expect(file.rows).toEqual([
       expect.objectContaining({
-        subject: taskSubject(taskId(1)),
+        subject: taskSubject(aTaskId(1)),
         kind: "start_failed",
         at: 3,
         count: 2,
@@ -316,27 +317,31 @@ describe("a record of an older DevHub in a file of this version (todaysForm)", (
     expect(said).toEqual([]);
   });
 
-  it("a record of the archive is read by the same rule, and one that does not read still says what closed", () => {
+  it("a record of the archive is turned by the same rule (archiveByIds), and one that does not read still says what closed", () => {
     const line = (kind: "task" | "escalation", record: unknown) =>
       JSON.stringify({
         ...{ kind, id: 4, taskId: 1, title: "q", at: 9, record },
         ...(kind === "task" ? { how: "完了" } : { state: "answered" }),
       });
     const of = (text: string) => {
-      const { records, unread } = readArchive(text);
+      const { records, unread } = readArchive(archiveByIds(text, kitIdOf));
       expect(unread).toBe(0);
       return [...records.values()][0];
     };
     const old = escalation({ kind: "proceed", step: "Review" });
     expect(of(line("escalation", old))).toMatchObject({
       was: { kind: "approval", step: "Review" },
-      // Shown as it was stored.
-      record: old,
+      record: { number: 4, kind: "approval", step: "Review" },
     });
     const odd = of(line("escalation", escalation({ kind: "x" })));
-    expect(odd).toMatchObject({ kind: "escalation", id: 4, title: "q" });
+    expect(odd).toMatchObject({
+      kind: "escalation",
+      id: anEscalationId(4),
+      number: 4,
+      title: "q",
+    });
     expect(odd).not.toHaveProperty("was");
-    const agent = { agentId: "a", sessions: ["s"], boundAt: 1, folder: "/p" };
+    const agent = { agentId: AGENT, sessions: ["s"], boundAt: 1, folder: "/p" };
     expect(of(line("task", task({ agents: [agent] })))).toMatchObject({
       was: { agents: [agent] },
     });

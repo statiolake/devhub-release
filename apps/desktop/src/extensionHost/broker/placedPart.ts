@@ -1,4 +1,6 @@
-/** What one part in one place is known by, and what is known by it too (`of`). */
+/**
+ * The key of one part in one place, and of a thing of it, named by `of`.
+ */
 
 import type { Caller } from "../../ipc/extensionAccess.js";
 import type { PlacedPart } from "../../ipc/extensionBroker.js";
@@ -10,7 +12,6 @@ export function placedPartKey(
   return JSON.stringify([repository, role, workspace, ...of]);
 }
 
-/** The part that called. */
 export const placedPartOf = ({
   extension: { repository },
   role,

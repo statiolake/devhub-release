@@ -1,8 +1,7 @@
 /**
- * The frame every drawn preview sits in (`Preview.tsx`): the code block's
- * quiet header — the language, the toggle, the kind's own buttons, a copy —
- * over the drawing, with a right-click that opens a native menu of the kind's
- * items.
+ * The frame every drawn preview sits in (`Preview.tsx`): the code block's quiet
+ * header over the drawing, with a right-click that opens a native menu of the
+ * kind's items.
  */
 
 import type { MouseEvent, ReactNode } from "react";
@@ -21,7 +20,6 @@ export const COPY_SOURCE = {
   label: "ソースをコピー",
 } as const;
 
-/** A right-click that opens `items` as a link's does (`linkMenu.ts`). */
 export function usePreviewMenu(
   items: readonly LinkMenuItem[],
 ): (event: MouseEvent<HTMLElement>) => void {
@@ -58,7 +56,6 @@ export function headerLanguage(
   return fenceName(info) || fallback;
 }
 
-/** A header's button that changes how the block is shown, and says which it is. */
 export function PreviewToggle({
   label,
   pressed,
@@ -85,10 +82,6 @@ export function PreviewToggle({
   );
 }
 
-/**
- * The frame every drawn preview sits in: the code block's header — the
- * language, then `actions`, then the copy — over the drawing.
- */
 export function PreviewFigure({
   kind,
   language,
@@ -109,7 +102,6 @@ export function PreviewFigure({
   readonly children: ReactNode;
   /** The figure's accessible name: "Marp slides". */
   readonly label?: string;
-  /** Open the drawing large (`Lightbox.tsx`), from the header's button. */
   readonly enlarge?: () => void;
 }) {
   const onContextMenu = usePreviewMenu(menu ?? []);

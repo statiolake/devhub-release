@@ -1,5 +1,3 @@
-/** Which session an argv goes on with. */
-
 import { sessionId } from "../../../model/ids.js";
 import { describe, it, expect } from "vitest";
 import {
@@ -108,8 +106,6 @@ describe("the one spelling of a resume", () => {
 			resumeThreadId: undefined,
 			forkThreadId: "t1",
 		});
-		// The fork going on with its own thread (a restart, a rewind) no
-		// longer forks: the fork's arguments give way to the resume.
 		expect(
 			withSession(
 				{ kind: "codex", args: ["-c", "a=b", "fork", "t1"] },

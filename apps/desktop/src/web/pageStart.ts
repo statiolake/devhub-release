@@ -1,16 +1,6 @@
 /**
  * How the phone's page learns where it stands before it draws DevHub
- * (`docs/web-ui.md`, "When the page cannot start"): signed in, signed out,
- * or not able to reach DevHub at all.
- *
- * The three are kept apart because each is drawn differently, and because
- * the third is the one a phone meets most: a page reloaded as the phone
- * comes back from the background often asks before its network (Tailscale
- * above all) is back. A request that fails, hangs or meets a server in
- * front of DevHub (`tailscale serve` answering 502 while DevHub restarts) is
- * not a sign-in that ended, and saying "scan a QR code" for it would send
- * the person to the wrong fix; a page that waited on it without a word drew
- * nothing at all, which on a phone in dark mode is a black screen.
+ * (`docs/web-ui.md`, "When the page cannot start, or stops").
  */
 
 import { NOT_REACHED, noAnswerBut, noAnswerIn } from "./linkWords";
@@ -37,13 +27,12 @@ import { askDevHub, type Fetch } from "./build";
 import { listenedFor } from "./listenedFor";
 import { forgetSecret, keepSecret } from "./pageSecret";
 
-/** How long a request the page starts with may take before it is said to have failed. */
 export const START_TIMEOUT_MS = 15_000;
 
 export type StartStanding =
   | { readonly kind: "signed-in" }
   | { readonly kind: "signed-out"; readonly message: string }
-  /** DevHub is there, and is of another build than the page: it answers nothing the page asks. */
+  /** It answers nothing the page asks. */
   | { readonly kind: "another-build"; readonly message: string }
   | Unreachable;
 
@@ -57,11 +46,9 @@ export interface Unreachable {
 export interface StartOptions {
   readonly fetch?: Fetch;
   readonly timeoutMs?: number;
-  /** Calls the request off. */
   readonly signal?: AbortSignal;
 }
 
-/** The server's own sentence, if its body has one. */
 async function said(response: Response): Promise<string | undefined> {
   const body = (await response.json().catch(() => ({}))) as {
     error?: unknown;
@@ -69,10 +56,7 @@ async function said(response: Response): Promise<string | undefined> {
   return isAppError(body.error) ? failureWords(body.error) : undefined;
 }
 
-/**
- * One request, answered within the time allowed: the response, or why there
- * is none, worded for the page.
- */
+/** The response, or why there is none, worded for the page. */
 export async function askServer(
   path: string,
   init: RequestInit,
@@ -106,7 +90,6 @@ export async function askServer(
   }
 }
 
-/** A status that is not DevHub's answer about the sign-in. */
 function notAnswered(
   response: Response,
   message: string | undefined,
@@ -120,7 +103,6 @@ function notAnswered(
   };
 }
 
-/** Redeem the one-time code a QR code carried. */
 export async function redeemSignInCode(
   code: string,
   options: StartOptions = {},
@@ -158,11 +140,6 @@ export async function redeemSignInCode(
   return notAnswered(response, message);
 }
 
-/**
- * Whether the phone is signed in as the page begins, with the code its
- * address carried, if it did. A code refused is no reason to stop a phone
- * that is signed in: the link that signed it in, opened again, is one.
- */
 export async function beginSignedIn(
   code: string | undefined,
   options: StartOptions = {},
@@ -177,7 +154,7 @@ export async function beginSignedIn(
     : session;
 }
 
-/** End this phone's sign-in. One that has ended already is ended. */
+/** One that has ended already is ended. */
 export async function signOut(
   options: StartOptions = {},
 ): Promise<StartStanding> {
@@ -198,7 +175,6 @@ export async function signOut(
   return notAnswered(response, await said(response));
 }
 
-/** Whether this phone is signed in; only `NOT_SIGNED_IN` says it is not. */
 export async function checkSession(
   options: StartOptions = {},
 ): Promise<StartStanding> {
@@ -207,7 +183,6 @@ export async function checkSession(
   return response.ok ? { kind: "signed-in" } : notSignedIn(response);
 }
 
-/** Where the page stands by an answer that is a refusal. */
 async function notSignedIn(
   response: Response,
 ): Promise<Exclude<StartStanding, { readonly kind: "signed-in" }>> {
@@ -220,15 +195,13 @@ async function notSignedIn(
   return notAnswered(response, message);
 }
 
-/** What DevHub answers when asked to say a word on the page's stream. */
 export type StreamAsked =
-  /** It has: on the stream, where alone it shows that the stream is whole. */
+  /** On the stream, where alone it shows that the stream is whole. */
   | { readonly kind: "said" }
-  /** It has no such stream any more. */
   | { readonly kind: "gone" }
   | Exclude<StartStanding, { readonly kind: "signed-in" }>;
 
-/** Asks DevHub to say `question` back on `stream`, which it does once however often it is asked. */
+/** DevHub says `question` back on `stream` once, however often it is asked. */
 export async function askStream(
   stream: string,
   question: string,

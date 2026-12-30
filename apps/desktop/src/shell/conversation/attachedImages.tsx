@@ -1,10 +1,5 @@
-/**
- * The images of a message being written: read from the files given, and drawn
- * over its field.
- */
-
 import { IconButton } from "../components/IconButton";
-import { dataUrl } from "../../model/bytes";
+import { dataUrl, dataUrlOf } from "../../model/bytes";
 import type { SentImage } from "../../model/conversation";
 import { notAPicture, pictureKindOf, sentAsIs } from "../../model/pictures";
 import { cutExtension } from "../../model/pathNames";
@@ -30,8 +25,7 @@ async function readImage(file: File): Promise<SentImage> {
   const name = file.name || "貼り付けたファイル";
   if (file.size === 0)
     throw new Refusal(`${name} は添付できません: 中身が空です。`);
-  const url = await dataUrlOf(file, name);
-  const base64 = url.slice(url.indexOf(",") + 1);
+  const base64 = dataUrlOf(await readAsDataUrl(file, name))?.body ?? "";
   const kind = pictureKindOf(fromBase64(base64));
   if (kind === undefined) throw new Refusal(notAPicture(name));
   const label = file.name || "image";
@@ -58,7 +52,7 @@ async function readImage(file: File): Promise<SentImage> {
   };
 }
 
-function dataUrlOf(file: File, name: string): Promise<string> {
+function readAsDataUrl(file: File, name: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -71,7 +65,6 @@ function dataUrlOf(file: File, name: string): Promise<string> {
   });
 }
 
-/** The pictures a message being written has, and how one is taken off. */
 export interface AttachedPictures {
   readonly images: readonly SentImage[];
   readonly remove: (image: SentImage) => void;
@@ -79,10 +72,6 @@ export interface AttachedPictures {
   readonly notKept: readonly string[];
 }
 
-/**
- * Thumbnails of attached images, each with its own Remove (the
- * Orchestrator's composers draw theirs with it too).
- */
 export function Attachments({ images, remove, notKept }: AttachedPictures) {
   if (images.length === 0) return null;
   return (

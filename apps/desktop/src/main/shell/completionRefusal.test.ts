@@ -1,9 +1,8 @@
+import { anAgentId, anOperationId } from "../../model/ids.testKit.js";
 import { agentRefusal } from "../../model/requestRefusals.js";
 import { describe, expect, it } from "vitest";
-import { agentId } from "../../model/ids.js";
 import { InvariantViolation } from "../../model/invariant.js";
 import {
-	operationId,
 	StaleCompletion,
 	operationToken,
 	type ProviderEvent,
@@ -18,7 +17,7 @@ import { completionRefusal } from "./completionRefusal.js";
 import { bothRead } from "../../model/refusal.js";
 
 const token = operationToken(
-	operationId("550e8400-e29b-41d4-a716-000000000001"),
+	anOperationId("550e8400-e29b-41d4-a716-000000000001"),
 	1,
 );
 
@@ -28,15 +27,15 @@ const words = withDetail(
 );
 
 const failed: ProviderEvent = {
-	type: "operation_failed",
+	kind: "operation_failed",
 	token,
 	failure: words,
 };
 
 const launched: ProviderEvent = {
-	type: "agent_launch_completed",
+	kind: "agent_launch_completed",
 	token,
-	agentId: agentId("550e8400-e29b-41d4-a716-000000000003"),
+	agentId: anAgentId("550e8400-e29b-41d4-a716-000000000003"),
 	result: {
 		kind: "failed",
 		code: "tmux_command_failed",
@@ -79,7 +78,7 @@ describe("a completion the coordinator refused", () => {
 
 	it("is whoever asked for the worktree's to say, in the words it was refused in", () => {
 		const refused = {
-			type: "workspace_path_unresolved",
+			kind: "workspace_path_unresolved",
 			token,
 			failure: errorWire(launchRefusal),
 			reason: "not to be had",

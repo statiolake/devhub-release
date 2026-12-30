@@ -9,7 +9,6 @@ export interface ClaudeRoundSaid
 	extends Pick<ClaudeRound, "agent" | "machine">,
 		Partial<Pick<ClaudeRound["facts"], "sessionId" | "unasked">> {
 	readonly status?: AgentStatus;
-	/** What its last turn stopped at. */
 	readonly stopped?: AgentLastTurn["stopped"];
 }
 

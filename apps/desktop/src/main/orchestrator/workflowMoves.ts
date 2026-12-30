@@ -2,11 +2,8 @@ import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { listed } from "../../model/cutText.js";
 import { sameList } from "../../model/sameList.js";
 import { sameJson } from "../../model/jsonValue.js";
-import {
-	taskMark,
-	taskTag,
-	type TaskId,
-} from "../../model/orchestrationIds.js";
+import type { TaskId } from "../../model/ids.js";
+import { taskMark, taskTag } from "../../model/orchestrationNumbers.js";
 import { failureText } from "../../model/failure.js";
 import { gitHubItemUrl, isItemOpen } from "../../model/github.js";
 import { sameProject } from "../../model/projectRef.js";
@@ -32,23 +29,21 @@ import type { Finding } from "../../model/row.js";
 import { taskCondition } from "../../model/condition.js";
 import type { TaskStore } from "./taskStore.js";
 import { injected } from "../../model/injectedTexts.js";
-import { type TaskWorkflow } from "./taskCards.js";
+import type { TaskWorkflow, TaskCards } from "./taskCards.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
-import type { TaskCards } from "./taskCards.js";
 import type { CardReads } from "./cardReads.js";
 import type { Ledger } from "./ledger.js";
 import { type SpelledVerb } from "../../model/verbCards.js";
 
 export interface WorkflowMovesPorts
 	extends Pick<OrchestratorLoop, "now" | "observe"> {
-	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
 		"settings" | "changeWorkflowPlacement" | "log"
 	>;
 	readonly store: Pick<
 		TaskStore,
-		"place" | "requireTask" | "setApprovals" | "tasks"
+		"taskMark" | "place" | "requireTask" | "setApprovals" | "tasks"
 	>;
 	readonly cards: TaskCards;
 	readonly cardReads: Pick<CardReads, "readCards">;
@@ -57,15 +52,13 @@ export interface WorkflowMovesPorts
 
 /**
  * A task's Issue moved through its Project's workflow (docs/orchestrator.md,
- * "Workflows"): entered into a state on request or at the start, a move a
- * guard forbids, and what a state read does to the task's approvals.
+ * "Workflows").
  */
 export class WorkflowMoves {
 	constructor(private readonly ports: WorkflowMovesPorts) {}
 
 	readonly #workflowEntering = new Set<TaskId>();
 
-	/** Each task's card as last read: in a paused state or not (`applyReading`). */
 	readonly #paused = new Map<TaskId, boolean>();
 
 	/** Admit an exact current state or reconcile an explicitly configured entry point. */
@@ -76,7 +69,7 @@ export class WorkflowMoves {
 	): Promise<string> {
 		if (this.#workflowEntering.has(id))
 			throw new PlanError(
-				`${taskMark(id)} はもうワークフローに入るところです。`,
+				`${this.ports.store.taskMark(id)} はもうワークフローに入るところです。`,
 			);
 		this.#workflowEntering.add(id);
 		const readAnew = () =>
@@ -122,7 +115,7 @@ export class WorkflowMoves {
 						? ["に入れません", "approval", "入れます"]
 						: ["を出られません", "exit_approval", "出られます"];
 				throw new PlanError(
-					`${taskMark(id)} はまだ "${held.state}" ${blocked}。工程 "${held.step}" のマスターの許しが要ります (${key} = "${held.step}")。メンバーに根拠を付けて求めさせてください (escalation new … --step ${held.step})。マスターの「${APPROVE_YES}」でタスクが${passes}。`,
+					`${this.ports.store.taskMark(id)} はまだ "${held.state}" ${blocked}。工程 "${held.step}" のマスターの許しが要ります (${key} = "${held.step}")。メンバーに根拠を付けて求めさせてください (escalation new … --step ${held.step})。マスターの「${APPROVE_YES}」でタスクが${passes}。`,
 				);
 			}
 			if (
@@ -191,10 +184,9 @@ export class WorkflowMoves {
 	}
 
 	/**
-	 * The move task `task`'s workflow reads now that a guard forbids
-	 * (`workflowBreach`), against the state it was last read in
-	 * legitimately (`Task.placed`); undefined: none, or nothing to judge it
-	 * by (GitHub not read in full yet, no workflow, no state recorded).
+	 * Judged against the state it was last read in legitimately (`Task.placed`);
+	 * undefined: none, or nothing to judge it by (GitHub not read in full yet, no
+	 * workflow, no state recorded).
 	 */
 	breachOf(task: Task):
 		| {
@@ -217,14 +209,9 @@ export class WorkflowMoves {
 	}
 
 	/**
-	 * Guarded moves (docs/orchestrator.md, "Guarded moves"), level: on every
-	 * pass, task `task`'s workflow as GitHub was last read is judged against
-	 * the state it was last read in legitimately (`Task.placed`). A move a
-	 * guard forbids — into a state with `approval`, or out of one with
-	 * `exit_approval`, its step not proceeded — is never written back: it is
-	 * the task's `workflow_unmatched`, one event for the leader like any
-	 * other (`breachCondition`), and nothing else. A legitimate reading is
-	 * recorded as the new `placed`. Whether a breach stands.
+	 * Guarded moves (docs/orchestrator.md, "Guarded moves"), level: on every pass.
+	 * A legitimate reading is recorded as the new `placed`. Whether a breach
+	 * stands.
 	 */
 	guardWorkflow(task: Task): boolean {
 		if (this.breachOf(task) !== undefined) return true;
@@ -251,10 +238,8 @@ export class WorkflowMoves {
 	}
 
 	/**
-	 * Task `task`'s move a guard forbids (`breachOf`), as its
-	 * `workflow_unmatched` condition: where the Issue is, where it was read
-	 * legitimately last, and the step whose approval it lacks — the fact,
-	 * its marks the move (another move is another event).
+	 * As its `workflow_unmatched` condition: its marks are the move (another move
+	 * is another event).
 	 */
 	breachCondition(task: Task): Finding | undefined {
 		const found = this.breachOf(task);
@@ -282,23 +267,14 @@ export class WorkflowMoves {
 		};
 	}
 
-	/**
-	 * Task `task`'s workflow reading applied (docs/orchestrator.md,
-	 * "Workflows", "One escalation per task"): a proceeded step whose state
-	 * it is in is in use, one whose states it left is consumed
-	 * (`approvalsAfterReading`). It withdraws no escalation: only the
-	 * person's re-check and a running member do.
-	 */
+	/** `approvalsAfterReading`. It withdraws no escalation. */
 	applyReading(task: Task): void {
 		const workflow = this.ports.cards.taskWorkflow(task);
 		const reading = workflow?.reading;
 		if (workflow === undefined || reading === undefined) return;
-		// A card moved into a paused state (by anyone: a member edits GitHub
-		// itself) gates the task; the move is a one-off to the leader, who
-		// audits it (docs/orchestrator.md, "A card moved into a holding
-		// state"). A move into a drop state drops the task in the pass, the
-		// main leader told (`TaskEndings.dropByWorkflow`). The first reading since
-		// DevHub started is no move.
+		// A card moved into a paused state gates the task; the move is a one-off to
+		// the leader (docs/orchestrator.md, "A card moved into a holding state"). The
+		// first reading since DevHub started is no move.
 		const state = stateIn(reading);
 		const paused = state?.work === "paused";
 		const was = this.#paused.get(task.id);
@@ -308,17 +284,15 @@ export class WorkflowMoves {
 				task.id,
 				"card_held",
 				injected("card_held", {
-					TASK: String(task.id),
+					TASK: String(task.number),
 					STATE: state.name,
 					CARD: task.issue === undefined ? "" : gitHubItemUrl(task.issue),
 					AT: new Date(this.ports.now()).toISOString(),
-					// The workflow's rules come first:
-					// a state the master's leave guards is not the leader's to undo.
 					RULE:
 						state.exit_approval === undefined
-							? injected("card_held_free", { TASK: String(task.id) })
+							? injected("card_held_free", { TASK: String(task.number) })
 							: injected("card_held_locked", {
-									TASK: String(task.id),
+									TASK: String(task.number),
 									STEP: state.exit_approval,
 								}),
 				}),
@@ -328,7 +302,7 @@ export class WorkflowMoves {
 		if (!sameJson(approvals ?? {}, task.approvals ?? {})) {
 			this.ports.store.setApprovals(task.id, approvals);
 			this.ports.host.log(
-				`[proceed] ${taskMark(task.id)}: ${Object.keys(task.approvals ?? {})
+				`[proceed] ${taskMark(task.number)}: ${Object.keys(task.approvals ?? {})
 					.filter((step) => approvals?.[step] === undefined)
 					.map((step) => `"${step}" consumed (left its states)`)
 					.concat(
@@ -341,17 +315,13 @@ export class WorkflowMoves {
 		}
 	}
 
-	/** Whether this launch has put its unmatched tasks at the primary entry point. */
 	#primaryResetDone = false;
 
 	/**
-	 * Once per launch, at GitHub's first complete pass, in every mode:
-	 * every open task whose Issue matches none of its workflow's states is
-	 * entered into the workflow's primary entry point (`enterWorkflow`), so
-	 * its members pick it up there (docs/orchestrator.md, "Reading and
-	 * entering"). Never silent: each outcome is logged, and the main leader is
-	 * told the list (`devhub.workflow_reset`), the ones that could not be
-	 * entered with why.
+	 * Once per launch, at GitHub's first complete pass, in every mode
+	 * (docs/orchestrator.md, "Reading and entering"). Never silent: each outcome
+	 * is logged, and the main leader is told the list (`devhub.workflow_reset`),
+	 * the ones that could not be entered with why.
 	 */
 	resetToPrimaryEntry(): void {
 		if (this.#primaryResetDone) return;
@@ -385,12 +355,10 @@ export class WorkflowMoves {
 		});
 	}
 
-	/** Whether task `id` is being put into a state now. */
 	entering(id: TaskId): boolean {
 		return this.#workflowEntering.has(id);
 	}
 
-	/** What it holds by task (`OrchestratorService.retainedCounts`). */
 	retained(): Readonly<Record<string, number>> {
 		return { workflowEntering: this.#workflowEntering.size };
 	}

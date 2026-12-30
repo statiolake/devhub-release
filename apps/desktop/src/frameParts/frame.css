@@ -1,13 +1,10 @@
 /*
- * What is a frame's own (`docs/extensions.md`, "The UI parts"): the
- * document's ground, and DevHub's floats on the platform's own elements,
- * since a frame has no float layer of DevHub's: a menu or a popover is an
- * element with `popover`, a dialog a `<dialog>`. Their looks are the
- * primitives' (`macos.css`); here is only where they stand, and that they
- * arrive and leave by the float's motion.
+ * What is a frame's own (`docs/extensions.md`, "The UI parts"). A frame has no
+ * float layer of DevHub's, so its menus, popovers and dialogs are the
+ * platform's elements: here is where they stand, and that they arrive and leave
+ * by the float's motion.
  *
- * It is written in DevHub's names; the build gives the frame the public ones
- * (`scripts/build-frame-parts.mjs`).
+ * Written in DevHub's names: the build gives the frame the public ones.
  */
 
 /* A frame has no title bar over it for a float to stand clear of. */
@@ -34,7 +31,6 @@ body {
   display: none !important;
 }
 
-/* A row one level in is indented by one glyph and one gap. */
 .mac-list-row {
   padding-inline-start: calc(
     var(--space-2) + var(--level, 0) * (var(--icon-size) + var(--space-2))
@@ -46,7 +42,6 @@ body {
   flex: 1 1 auto;
 }
 
-/* A glyph beside words, and one in an icon button. */
 .mac-icon {
   display: inline-flex;
   flex: none;
@@ -93,8 +88,6 @@ body {
   align-self: stretch;
 }
 
-/* ---------------------------------------------------- menu and popover */
-
 /* It hangs from what opened it (`popovertarget`, which is its anchor), on
    the side that has the room for all its width, over or under it where
    neither has, and stands clear of the frame's edge. */
@@ -135,7 +128,7 @@ dialog.mac-dialog[open] {
   animation: picker-popover-in var(--motion-base) var(--ease-enter);
 }
 
-/* Leaving: half a rise down as it fades, still over the page. */
+/* Leaving, it stays over the page as it fades (`overlay`). */
 .mac-float[popover],
 dialog.mac-dialog {
   transition:
@@ -150,8 +143,6 @@ dialog.mac-dialog:not([open]) {
   opacity: 0;
   translate: 0 calc(var(--motion-rise) / 2);
 }
-
-/* --------------------------------------------------------------- dialog */
 
 dialog.mac-dialog {
   position: fixed;

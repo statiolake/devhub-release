@@ -2,7 +2,7 @@ import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { type TaskStates } from "./taskStates.js";
 import { actStands } from "../../model/taskMoment.js";
 import type { Agent } from "../../model/agent.js";
-import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
+import type { TaskId } from "../../model/ids.js";
 import type { Task } from "../../model/tasks.js";
 import { NetworkWatch } from "./networkWatch.js";
 import {
@@ -22,11 +22,10 @@ import type { OrchestratorServicePorts } from "./orchestratorService.js";
 
 export interface TaskActsPorts
 	extends Pick<OrchestratorLoop, "now" | "leader" | "schedule" | "observe"> {
-	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "log" | "sessionsRead">;
 	readonly store: Pick<
 		TaskStore,
-		"requireTask" | "setFailures" | "task" | "tasks"
+		"taskMark" | "requireTask" | "setFailures" | "task" | "tasks"
 	>;
 	readonly network: NetworkWatch;
 	readonly states: () => TaskStates;
@@ -34,8 +33,7 @@ export interface TaskActsPorts
 
 /**
  * What DevHub does for a task and failed at (`Task.failedActs`,
- * docs/orchestrator.md, "A step that failed is tried again"): whether an act
- * may be tried now, and what a failed one leaves.
+ * docs/orchestrator.md, "A step that failed is tried again").
  */
 export class TaskActs {
 	constructor(private readonly ports: TaskActsPorts) {
@@ -44,8 +42,7 @@ export class TaskActs {
 
 	/**
 	 * Since when what a task needs can be carried out: this service's start, or
-	 * the network's last return. A failure of before is tried again at once
-	 * (`actDue`), and no silence of before is anyone's.
+	 * the network's last return. No silence of before is anyone's.
 	 */
 	#ableSince: number;
 
@@ -53,13 +50,11 @@ export class TaskActs {
 	readonly #onNetwork: (() => void)[] = [];
 
 	/**
-	 * Act `act` for task `id` failed, for `reason`: kept on the task
-	 * (`Task.failedActs`, docs/orchestrator.md, "A step that failed is tried
-	 * again") before anything else goes on, so no pass runs it again before
-	 * its time (`of`: when something else carries it on, the card it was on).
-	 * What the network's absence did is not counted (`NetworkWatch.excuses`);
-	 * the person's words reach no further than this computer. The caller has
-	 * the loop look again.
+	 * Act `act` for task `id` failed, for `reason`: kept on the task before
+	 * anything else goes on, so no pass runs it again before its time (`of`: when
+	 * something else carries it on, the card it was on). What failed for want of a
+	 * network is not counted (`NetworkWatch.excuses`), where the act reaches past
+	 * this computer. The caller has the loop look again.
 	 */
 	actFailed(
 		id: TaskId,
@@ -80,7 +75,7 @@ export class TaskActs {
 		store.setFailures(id, () => failedActs);
 		const one = failedAct(failedActs, act)!;
 		this.ports.host.log(
-			`[retry] ${taskMark(id)}: ${act} failed (${counted ? `${String(one.tries)} in a row` : "the network away or just back: not counted"}), tried again at ${new Date(one.next).toISOString()}: ${reason.message.replaceAll("\n", "; ")}`,
+			`[retry] ${this.ports.store.taskMark(id)}: ${act} failed (${counted ? `${String(one.tries)} in a row` : "the network away or just back: not counted"}), tried again at ${new Date(one.next).toISOString()}: ${reason.message.replaceAll("\n", "; ")}`,
 		);
 		this.ports.schedule(now);
 		// The person is needed from now on: a pass right after this says so.
@@ -92,11 +87,10 @@ export class TaskActs {
 	}
 
 	/**
-	 * Whether act `act` may be run for task `task` now: it did not fail, or
-	 * its time to be tried again has come. A failure of before this launch, or
-	 * before the network came back, is tried at once (what it failed on may be
-	 * what changed), and the person's words as soon as a leader runs to take
-	 * them. Nothing that needs the network, while there is none.
+	 * Whether act `act` may be run for task `task` now: it did not fail, or its
+	 * time to be tried again has come. A failure of before this launch, or before
+	 * the network came back, is tried at once (what it failed on may be what
+	 * changed), and the person's words as soon as a leader runs to take them.
 	 */
 	actDue(task: Pick<Task, "failedActs"> | undefined, act: TaskAct): boolean {
 		if (this.ports.network.away && needsNetwork(act)) return false;
@@ -132,15 +126,14 @@ export class TaskActs {
 		if (gone.length === 0) return;
 		store.setFailures(id, (failed) => withoutFailures(failed, over));
 		this.ports.host.log(
-			`[retry] ${taskMark(id)}: ${gone.map((one) => one.act).join(", ")}: ${how}`,
+			`[retry] ${this.ports.store.taskMark(id)}: ${gone.map((one) => one.act).join(", ")}: ${how}`,
 		);
 	}
 
 	/**
-	 * Open task `id`'s failures whose act is its no more, taken off it (level,
-	 * each pass): the member's question answered, the event settled, the task
-	 * ended. Not before the open agents' sessions are read: nothing of a
-	 * member is known then.
+	 * Open task `id`'s failures whose act is its no more, taken off it
+	 * (`actStands`), each pass. Not before the open agents' sessions are read:
+	 * nothing of a member is known then.
 	 */
 	actsOver(id: TaskId, agents: readonly Agent[]): void {
 		const task = this.ports.store.requireTask(id);
@@ -172,12 +165,10 @@ export class TaskActs {
 		}
 	}
 
-	/** `run` when the network is back. */
 	whenBack(run: () => void): void {
 		this.#onNetwork.push(run);
 	}
 
-	/** What waited for the network, run now. */
 	runWaiting(): void {
 		for (const run of this.#onNetwork.splice(0)) run();
 	}

@@ -3,7 +3,6 @@ import { InvariantViolation } from "../../model/invariant.js";
 import { LateServices, type StartedServices } from "./lateServices.js";
 import { unasked } from "../../model/fake.testKit.js";
 
-/** Each service as something of its own, by its name. */
 const whole = (): StartedServices => ({
 	terminals: unasked("terminals"),
 	ptyHost: unasked("ptyHost"),

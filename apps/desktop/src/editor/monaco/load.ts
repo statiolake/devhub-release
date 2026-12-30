@@ -1,44 +1,9 @@
 /**
- * Monaco, as the Editor page loads it: the one module that imports
- * `monaco-editor` itself (`docs/editor.md` "Bundling").
- *
- * `editor/editor.api.js` is the editor and its text model with **no feature
- * contributions**. In 0.58 every feature that brings keys, widgets or menus —
- * find, the command palette, suggest, hover, the context menu, multi-cursor's
- * keybindings, the read-only message, folding — is a module of its own under
- * `monaco-editor/features/<name>/register.js`, loaded only by importing it.
- * The Editor imports only those it drives itself, here and nowhere else, so this file is the whole list of what
- * Monaco brings beyond its core. Folding is loaded:
- * its keys are never bound (the capture listener takes every key and
- * `options.ts` hides its gutter), the engine drives it through `viewFolding.ts`.
- *
- * The extension design's (`docs/language-servers.md` "Completion: Monaco's
- * widget"), each driven only by `editor.trigger` commands, with `options.ts`
- * turning off everything they would start by themselves:
- *
- * - **suggest**: `suggestController.js` itself. 0.58's
- *   `features/suggest/register.js` loads only the suggest-as-inline-completions
- *   bridge, not the widget. Its controller's internals are read here alone
- *   (`suggestInternals`, the menu).
- * - **inline completions** (ghost text). It imports `suggestController`
- *   as well (its suggest-widget adapter), and the snippet controller. Its
- *   controller's model is read here alone (`inlineInternals`, the port).
- * - **semantic tokens**: the full-document provider path
- *   (`documentSemanticTokens.js`), which `features/semanticTokens` leaves out
- *   (it loads the viewport range provider alone), and the viewport one.
- * - **markers** (`monaco.editor.setModelMarkers`) are the core's: their
- *   squiggles need no feature.
- *
- * The languages are Monarch grammars only: tokenisation and a language
- * configuration, each loaded lazily the first time a model of that language
- * exists. No language service (`monaco-editor/languages/features/*`, with
- * workers of their own) is loaded; language features come through LSP. Every
- * grammar Monaco ships is registered (its ids are what
- * `[editor.language_servers.*].languages` matches), and DevHub registers
- * the rest itself (`registerLanguage` below, `docs/language-servers.md`
- * "Languages, roots and feature switches"): `terraform`, `terraform-vars` and `hcl` over Monaco's HCL
- * grammar, and its own `json`, `jsonc`, `toml`, `gitcommit` and `nim`
- * (`grammars/`).
+ * Monaco, as the Editor page loads it. This is the one module that imports
+ * `monaco-editor` itself, so it is the whole list of what Monaco brings beyond
+ * its core: `docs/editor.md` "Keys: what reaches Monaco" and "Bundling",
+ * `docs/language-servers.md` "Completion: Monaco's widget" and "Languages,
+ * roots and feature switches".
  */
 
 import { throwUnhandled } from "../../model/failure";
@@ -61,9 +26,7 @@ import { IContextViewService } from "monaco-editor/platform/contextview/browser/
 import { ContextViewService } from "monaco-editor/platform/contextview/browser/contextViewService.js";
 import { SyncDescriptor } from "monaco-editor/platform/instantiation/common/descriptors.js";
 import { ILanguageConfigurationService } from "monaco-editor/editor/common/languages/languageConfigurationRegistry.js";
-// Every Monarch grammar Monaco ships (`languages/definitions/*`), each
-// registering its id, file extensions and names; all but `hcl`, registered
-// below by DevHub as three ids.
+// Every Monarch grammar Monaco ships but `hcl`'s, which is registered below.
 import "monaco-editor/languages/definitions/abap/register.js";
 import "monaco-editor/languages/definitions/apex/register.js";
 import "monaco-editor/languages/definitions/azcli/register.js";
@@ -150,23 +113,20 @@ import * as jsonGrammar from "./grammars/json";
 import * as tomlGrammar from "./grammars/toml";
 import * as gitcommitGrammar from "./grammars/gitcommit";
 import { floatLayer } from "../../shell/window/floats";
+import { windowSize } from "../../shell/windowSize";
 
-// What the menu itself says, in DevHub's words.
 SuggestWidget.LOADING_MESSAGE = "読み込み中…";
 SuggestWidget.NO_SUGGESTIONS_MESSAGE = "候補はありません。";
 
-/** The class of the box in the float layer that Monaco's own floats are drawn in (`monacoFloats`). */
 const MONACO_FLOATS = "devhub-monaco-floats";
 
 /**
- * Where Monaco draws what floats out of an editor — its context views: a
- * menu (a diff's revert), a hover of its own — in the window's float layer
- * (`shell/window/floats.ts`), like every float of DevHub's: one box of no
- * size there, made when first asked for, that holds Monaco's own tiers
- * under the layer's (`editor.css`). Never in an editor's frame (Monaco's
- * default: the focused editor's box, or the first one's, or the body),
- * where it is clipped to that frame, or lies, unseen, under a browser page
- * beside it.
+ * Where Monaco draws what floats out of an editor (its context views: a diff's
+ * revert menu, a hover of its own): one box of no size in the window's float
+ * layer (`shell/window/floats.ts`), which holds Monaco's own tiers under the
+ * layer's (`editor.css`). Monaco's default is the box of an editor, or the
+ * body: there it is clipped to that editor's frame, or lies unseen under a
+ * browser page beside it.
  */
 function monacoFloats(): HTMLElement {
   const layer = floatLayer(document);
@@ -180,11 +140,9 @@ function monacoFloats(): HTMLElement {
 }
 
 /**
- * Where one editor's own widgets that float out of it are drawn (the
- * completion menu, its details, the signature's help): a box of its own in
- * `monacoFloats`, given as `overflowWidgetsDomNode` with
- * `fixedOverflowWidgets`, dressed as the editor is. The caller removes it
- * with the editor.
+ * The box for what floats out of one editor (the completion menu and its
+ * details): its `overflowWidgetsDomNode`, with `fixedOverflowWidgets`, dressed
+ * as the editor is. The caller removes it with the editor.
  */
 export function editorFloats(): HTMLElement {
   const box = document.createElement("div");
@@ -193,15 +151,13 @@ export function editorFloats(): HTMLElement {
   return box;
 }
 
-/** No event: the box is the window's, and never laid out or changed. */
+/** The box is the window's, and never laid out or changed. */
 const never = () => ({ dispose: () => undefined });
 
 /**
- * Monaco's layout service, which says where the window's floats go: every
- * container it asks for is `monacoFloats`. The context view service (one
- * of Monaco's, given this service) shows each there whatever editor it
- * is of, so the one place DevHub configures Monaco puts them in the
- * layer; the rest of Monaco reads only the window's size from it.
+ * Monaco's layout service: its context view service asks it where to show each
+ * view, whatever editor it is of. The rest of Monaco reads only the window's
+ * size from it.
  */
 const floatsLayout = {
   get mainContainer() {
@@ -215,10 +171,10 @@ const floatsLayout = {
   },
   getContainer: () => monacoFloats(),
   get mainContainerDimension() {
-    return { width: window.innerWidth, height: window.innerHeight };
+    return windowSize();
   },
   get activeContainerDimension() {
-    return { width: window.innerWidth, height: window.innerHeight };
+    return windowSize();
   },
   mainContainerOffset: { top: 0, quickPickTop: 0 },
   activeContainerOffset: { top: 0, quickPickTop: 0 },
@@ -228,14 +184,12 @@ const floatsLayout = {
   onDidChangeActiveContainer: never,
   onDidAddContainer: never,
   whenContainerStylesLoaded: () => undefined,
-  // Nothing of Monaco's own is focused through it: the Editor focuses its
-  // windows itself.
+  // The Editor focuses its windows itself.
   focus: () => undefined,
 };
 
-// Monaco's services are made once, by the first call that needs one, with
-// what that call overrides; so DevHub's go in before any is made, here,
-// and a service made first is said, never left to draw elsewhere.
+// Monaco's services are made once, by the first call that needs one, with what
+// that call overrides: DevHub's go in here, before any is made.
 StandaloneServices.initialize({
   [String(ILayoutService)]: floatsLayout,
   [String(IContextViewService)]: new SyncDescriptor(ContextViewService),
@@ -245,18 +199,14 @@ if (StandaloneServices.get(ILayoutService) !== floatsLayout)
     "Monaco's services were made before monaco/load.ts set DevHub's layout service: its menus and hovers would not be drawn in the float layer.",
   );
 
-/** A grammar module's two exports, as Monaco's `languages/definitions/*` have them. */
 interface Grammar {
   readonly conf: monaco.languages.LanguageConfiguration;
   readonly language: monaco.languages.IMonarchLanguage;
 }
 
 /**
- * A language DevHub registers itself, as Monaco's own `registerLanguage`
- * does (`languages/definitions/_.contribution.js`): its id, extensions and
- * names, its tokens made the first time a model needs them, its
- * configuration set the first time a model of it exists. DevHub's
- * grammars are small and bundled with this module; `hcl`'s is Monaco's.
+ * As Monaco's own `registerLanguage` does
+ * (`languages/definitions/_.contribution.js`).
  */
 function registerLanguage(
   definition: monaco.languages.ILanguageExtensionPoint,
@@ -271,9 +221,6 @@ function registerLanguage(
   });
 }
 
-// HCL, as three ids: a language server reads the one a document is opened
-// with, and terraform-ls takes `terraform` and `terraform-vars` (its
-// `internal/lsp/language_id.go`), not Monaco's one `hcl` for all three.
 registerLanguage(
   { id: "terraform", extensions: [".tf"], aliases: ["Terraform", "tf"] },
   hclGrammar,
@@ -355,12 +302,10 @@ registerLanguage(
   nimGrammar,
 );
 
-/** How many editor workers this page has started. */
 let workersStarted = 0;
 
-// The editor worker (diffs, and what a later feature computes off the page's
-// thread), bundled by Vite and served from `devhub-app:` like the page, so the
-// page's `worker-src 'self'` holds it.
+// Bundled by Vite and served from `devhub-app:` like the page, so the page's
+// `worker-src 'self'` holds it.
 self.MonacoEnvironment = {
   getWorker: () => {
     workersStarted += 1;
@@ -372,13 +317,8 @@ export function editorWorkersStarted(): number {
   return workersStarted;
 }
 
-/** What `viewFolding.ts` needs of Monaco's folding internals: its indentation range computation. */
 export const foldingInternals = { computeRanges };
 
-/**
- * The language configuration service, which `languageConfig.ts` alone
- * reads (folding rules, comment strings).
- */
 export const languageInternals = {
   languageConfiguration: () =>
     StandaloneServices.get(ILanguageConfigurationService),
@@ -386,20 +326,16 @@ export const languageInternals = {
 
 export { monaco };
 
-/** One of the suggest widget's items, as its controller holds it. */
 export interface SuggestItem {
-  /** The provider's item (the same object), which a resolve fills in. */
+  /** The provider's own object, which a resolve fills in. */
   readonly completion: monaco.languages.CompletionItem;
-  /** Its `resolveCompletionItem` has answered. */
   readonly isResolved: boolean;
 }
-/** The focused row: its item and its index in the list. */
 export interface FocusedSuggestion {
   readonly item: SuggestItem;
   readonly index: number;
 }
 
-/** What `page/completion.ts` (and the probe) read of the suggest controller (not in `monaco.d.ts`). */
 interface SuggestControllerInternals {
   readonly model: {
     readonly state: number;
@@ -439,59 +375,48 @@ interface SuggestControllerInternals {
 /** `InsertFlags.NoBeforeUndoStop | InsertFlags.NoAfterUndoStop` (`suggestController.js`). */
 const NO_UNDO_STOPS = 1 | 2;
 
-/**
- * The suggest widget of one editor: whether it is open, its
- * focused item, and accepting that item without the command's undo stops.
- */
 export interface SuggestInternals {
-  /** Shown, or its request on the way (the model is not idle). */
+  /** Shown, or its request on the way. */
   open(): boolean;
   /**
-   * Ask the providers and show their items: the controller's model, as a
-   * typed trigger character does (the command would refuse while it is
-   * shown), the character given to the providers.
+   * As a typed trigger character does (the command would refuse while the menu
+   * is shown), the character given to the providers.
    */
   trigger(auto: boolean, triggerCharacter?: string): void;
   focused(): FocusedSuggestion | undefined;
-  /** How many UTF-16 units before and after the cursor `item` replaces. */
+  /** In UTF-16 units before and after the cursor. */
   overwrite(item: SuggestItem): {
     readonly before: number;
     readonly after: number;
   };
   /**
-   * `acceptSelectedSuggestion` without its undo stops (one insert, one
-   * undo step), the item's `additionalTextEdits` with it. An item not
-   * resolved yet that has none so far is inserted without them, and
-   * Monaco is kept from adding them itself once it is (it would, outside
-   * every engine): `"late"`, the page's to follow (`page/completion.ts`).
+   * In one insert and one undo step, its `additionalTextEdits` with it.
+   * `"late"`: its resolve has not answered and may bring some, the page's to
+   * follow (`page/completion.ts`). Monaco is kept from adding them itself,
+   * outside every engine.
    */
   insert(focused: FocusedSuggestion): "whole" | "late";
-  /**
-   * Whether the focused item's documentation is shown beside the widget
-   * (Monaco's details pane; one setting for every editor).
-   */
+  /** Monaco's details pane beside the menu: one setting for every editor. */
   details(visible: boolean): void;
-  /** Hide it and drop its request (`hideSuggestWidget`, which a request on the way would not reach). */
+  /** Its request on the way too, which `hideSuggestWidget` would not reach. */
   cancel(): void;
   /**
-   * Whether the items show with the first focused, each time they show
-   * (refiltered as typing goes on too), however the menu was opened:
-   * Monaco's own `suggest.selectionMode` applies to typed openings alone.
+   * Whether the first item is focused each time the items show (refiltered as
+   * typing goes on too), however the menu was opened: Monaco's own
+   * `suggest.selectionMode` applies to typed openings alone.
    */
   preselect(on: boolean): void;
   /**
-   * Put the focused item's text where it would go, in place of the text it
-   * replaces, with the menu left as it is: its items (not filtered again by
-   * the text put) and the focus. Vim's wildmenu inserting a match. The
-   * text it replaced, or `undefined` with none focused (or a disabled one,
-   * `markDisabledSuggestion`, which is never put).
+   * Put the focused item's text in place of what it replaces, the menu left as
+   * it is, its items (not filtered again by the text put) and its focus: Vim's
+   * wildmenu inserting a match. The text it replaced; `undefined` with none
+   * focused, or a disabled one, which is never put.
    */
   put(): string | undefined;
-  /** `listener` after each change of the focused item (a move, or the first focused as the items show). */
+  /** A move, or the first focused as the items show. */
   onFocus(listener: () => void): monaco.IDisposable;
 }
 
-/** The suggest details overlay (`suggestWidgetDetails.js`), as `fitDetails` reads it. */
 interface DetailsOverlayInternals {
   readonly widget: {
     readonly domNode: HTMLElement;
@@ -511,36 +436,31 @@ interface DetailsOverlayInternals {
 }
 
 /**
- * The details panel's width bounds (`docs/design-language.md` "Completion
- * menu"): at most `--float-width`. Monaco's layout counts in pixels, so the
- * token's value is said here once, and `designLanguage.test.ts` holds it
- * equal to the token.
+ * In pixels, as Monaco's layout counts: `max` is `--float-width`
+ * (`designLanguage.test.ts` holds it equal).
  */
 export const DETAILS_WIDTH = { min: 240, max: 440 } as const;
 
 /**
- * The menu's padding and the gap between the menu and its details panel:
- * `--space-1` (`docs/design-language.md` "Completion menu", "Shape": no
- * rounded shape flush against another). Monaco's layout counts in pixels,
- * so the token's value is said here once, and `designLanguage.test.ts`
- * holds it equal to the token.
+ * The menu's padding, and the gap between it and its details panel:
+ * `--space-1`, in pixels as above.
  */
 export const MENU_SPACE = 4;
 
-/** The room Monaco keeps between the panel and the page's edge (`getLayoutInfo`'s horizontal padding and border). */
+/**
+ * What Monaco keeps between the panel and the page's edge (`getLayoutInfo`'s
+ * horizontal padding and border).
+ */
 const DETAILS_MARGIN = 16;
 
-/** The overlays `fitDetails` has fitted. */
 const fittedDetails = new WeakSet<object>();
 
 /**
- * The details panel sized to what it says (`docs/design-language.md`
- * "Completion menu"): Monaco keeps it 330 wide whatever it holds and
- * measures its height before its Markdown is laid out. Here its width is
- * its widest line, laid out at the bound first (a paragraph that wraps
- * there takes the bound), and its height is its text's at that width,
- * never less than the menu beside it, up to the room there is (then it
- * scrolls; Monaco's bounds). A size the person dragged stays theirs.
+ * Monaco keeps the details panel 330 wide whatever it holds, and measures its
+ * height before its Markdown is laid out. Here it is as
+ * `docs/design-language.md` "Completion menu and its details" has it: laid out
+ * at the widest it may be first, then as wide as its widest line and as tall as
+ * its text at that width. A size the person dragged stays theirs.
  */
 function fitDetails(overlay: DetailsOverlayInternals): void {
   if (fittedDetails.has(overlay)) return;
@@ -558,10 +478,9 @@ function fitDetails(overlay: DetailsOverlayInternals): void {
     return Math.ceil(box(widget._type) + box(widget._docs) + frame);
   };
   overlay._placeAtAnchor = (menuBox, size, preferAlignAtTop) => {
-    // A second float `MENU_SPACE` beside the menu, never touching it:
-    // Monaco puts it flush (one edge width over the menu's), so the box it
-    // is placed at is the menu's, widened by the gap (and that edge) on
-    // each side and lengthened by it under, its top kept.
+    // Monaco puts it flush (one edge width over the menu's): the box it is
+    // placed at is the menu's, widened by the gap (and that edge) on each side
+    // and lengthened by it under, its top kept.
     const edge = widget.getLayoutInfo().borderWidth;
     const anchorBox = new DOMRect(
       menuBox.left - (MENU_SPACE - edge),
@@ -574,9 +493,8 @@ function fitDetails(overlay: DetailsOverlayInternals): void {
       return;
     }
     widget.layout(DETAILS_WIDTH.max, size.height);
-    // The lines' ink, text node by text node: a range over the whole part
-    // also reports each block's own box (a paragraph is as wide as the
-    // bound it was laid out at), which made every panel the bound.
+    // The lines' ink, text node by text node: a range over the whole part also
+    // reports each block's own box, as wide as the bound it was laid out at.
     let widest = 0;
     for (const part of [widget._type, widget._docs]) {
       const document = part.ownerDocument;
@@ -625,7 +543,6 @@ function fitDetails(overlay: DetailsOverlayInternals): void {
   };
 }
 
-/** The suggest widget (`suggestWidget.js`), as `padMenu` reads it. */
 interface MenuInternals {
   getLayoutInfo(): {
     readonly statusBarHeight: number;
@@ -636,16 +553,15 @@ interface MenuInternals {
   readonly element: { readonly size: Size };
   readonly _list: {
     layout(height: number, width: number): void;
-    /** Its list view's renderers by template (`listView.js`): the rows' is `suggestion`. */
+    /** By template (`listView.js`): the rows' is `suggestion`. */
     readonly view: { readonly renderers: ReadonlyMap<string, RowRenderer> };
   };
   readonly _listElement: HTMLElement;
 }
 
 /**
- * The suggest widget's row renderer, as `markDisabledRows` wraps it: the
- * list's pipeline (`listWidget.js`' `PipelineRenderer`), whose template
- * data is one entry per renderer it runs, the suggest widget's
+ * The list's pipeline (`listWidget.js`' `PipelineRenderer`): its template data
+ * is one entry per renderer it runs, the suggest widget's
  * (`suggestWidgetRenderer.js`, with the row as its `root`) among them.
  */
 interface RowRenderer {
@@ -657,7 +573,6 @@ interface RowRenderer {
   ): void;
 }
 
-/** The row a pipeline's template data draws into: the suggest renderer's `root`. */
 function rowOf(data: readonly unknown[]): HTMLElement {
   for (const one of data) {
     const root = (one as { readonly root?: unknown } | undefined)?.root;
@@ -666,22 +581,15 @@ function rowOf(data: readonly unknown[]): HTMLElement {
   throw new Error("monaco: the suggest widget's row has no root element");
 }
 
-/**
- * The items given to Monaco that cannot be taken now
- * (`CompletionItem.disabled`, `page/completion.ts`). Monaco has no
- * disabled item: DevHub marks their rows (`markDisabledRows`), its menu
- * passes over them (`windowMenu`) and `put` puts none of them.
- */
+/** Those with `CompletionItem.disabled`: Monaco has no disabled item. */
 const disabledSuggestions = new WeakSet<monaco.languages.CompletionItem>();
 
-/** `item` is offered but cannot be taken now. */
 export function markDisabledSuggestion(
   item: monaco.languages.CompletionItem,
 ): void {
   disabledSuggestions.add(item);
 }
 
-/** Whether the row's item cannot be taken now (`markDisabledSuggestion`). */
 export function isDisabledSuggestion(item: SuggestItem): boolean {
   return disabledSuggestions.has(item.completion);
 }
@@ -689,10 +597,8 @@ export function isDisabledSuggestion(item: SuggestItem): boolean {
 const markedMenus = new WeakSet<object>();
 
 /**
- * Each row the menu draws says whether its item is disabled
- * (`data-disabled`, `aria-disabled`), as it is drawn: a row is reused for
- * another item as the list scrolls, so it is said every time. `editor.css`
- * draws the state.
+ * Said each time a row is drawn: it is reused for another item as the list
+ * scrolls.
  */
 function markDisabledRows(menu: MenuInternals): void {
   if (markedMenus.has(menu)) return;
@@ -714,11 +620,9 @@ function markDisabledRows(menu: MenuInternals): void {
 const paddedMenus = new WeakSet<object>();
 
 /**
- * The menu padded `MENU_SPACE` above and below its rows (and, in
- * `editor.css`, each row inset by it at the sides), so no row's rounded
- * ground touches the menu's rounded edge. Monaco counts the menu's edge
- * (`borderWidth`) in its height: that edge is the padding, drawn
- * transparent, and its list is laid out inside it.
+ * Monaco counts the menu's edge (`borderWidth`) in its height: that edge is the
+ * padding above and below the rows, drawn transparent (`suggest.css`), and the
+ * list is laid out inside it.
  */
 function padMenu(menu: MenuInternals): void {
   if (paddedMenus.has(menu)) return;
@@ -740,7 +644,7 @@ function padMenu(menu: MenuInternals): void {
   };
 }
 
-/** Each editor's `SuggestInternals.preselect`, read by its widget's `showSuggestions`. */
+/** `SuggestInternals.preselect`, by the suggest widget. */
 const preselecting = new WeakMap<object, { on: boolean }>();
 
 export function suggestInternals(
@@ -791,7 +695,6 @@ export function suggestInternals(
       const model = editor.getModel();
       const at = editor.getPosition();
       if (!suggestion || !model || !at) return undefined;
-      // A disabled item is never put in the line.
       if (isDisabledSuggestion(suggestion.item)) return undefined;
       const info = controller.getOverwriteInfo(suggestion.item, false);
       const range = new monaco.Range(
@@ -843,7 +746,6 @@ export function suggestInternals(
   };
 }
 
-/** What `page/inline.ts` reads of the inline completions controller's model (not in `monaco.d.ts`). */
 interface InlineModelInternals {
   readonly inlineCompletionState: {
     get():
@@ -868,22 +770,19 @@ interface InlineModelInternals {
 }
 
 /**
- * The ghost text of one editor: Monaco's inline completions model,
- * which exists only while the editor is editable (insert mode). Each
- * method acts at once (an accept edits before its first `await`), so it
- * runs inside the key's engine call; what it settles later is the
- * provider's answer, or an accepted item's command, which DevHub does not
- * give Monaco.
+ * Each method acts at once (an accept edits before its first `await`), so it
+ * runs inside the key's engine call. What it settles later is the provider's
+ * answer, or an accepted item's command, which DevHub does not give Monaco.
  */
 export interface InlineInternals {
-  /** The item whose ghost text is shown at the primary cursor, as the provider gave it. */
+  /** As the provider gave it, at the primary cursor. */
   shown(): monaco.languages.InlineCompletion | undefined;
   accept(part: InlinePart): void;
-  /** The next or previous item, asking when none is shown. */
+  /** Asks when none is shown. */
   cycle(by: 1 | -1): void;
-  /** Hide it, and cancel its request on the way. */
+  /** Its request on the way too. */
   stop(): void;
-  /** Ask from typing: after the provider's debounce, superseding the last. */
+  /** From typing: after the provider's debounce, superseding the last. */
   trigger(): void;
 }
 
@@ -897,9 +796,9 @@ export function inlineInternals(
   const model = () => controller.model.get();
   const settle = (promise: Promise<void> | undefined) => {
     promise?.catch((error: unknown) => {
-      // A request superseded or stopped ends as Monaco's cancellation,
-      // which is the rule working; anything else is Monaco's own failure,
-      // said as the page says every unhandled one.
+      // A request superseded or stopped ends as Monaco's cancellation, which is
+      // the rule working. Anything else is Monaco's own failure, said as the
+      // page says every unhandled one.
       if (isMonacoCancellation(error)) return;
       throwUnhandled(error);
     });
@@ -933,22 +832,14 @@ export function inlineInternals(
   };
 }
 
-/**
- * Whether `reason` is Monaco's own cancellation (`isCancellationError`):
- * a request superseded or stopped, which is the rule working. Monaco
- * leaves some unhandled where VS Code's `onUnexpectedError` drops them:
- * the inline completions controller's accessibility signal waits 50 ms on
- * a token its next change cancels, so two ghost text changes within
- * 50 ms reject with nobody listening.
- */
 export function isMonacoCancellation(reason: unknown): boolean {
   return isCancellationError(reason);
 }
 
 /**
- * Drop exactly Monaco's cancellations among the page's unhandled
- * rejections, before the root failure handler hears them (so call it
- * first); every other rejection still reaches it.
+ * Monaco leaves some of its cancellations unhandled (`docs/language-servers.md`
+ * "Ghost text: Monaco's inline completions"). Call it before the root failure
+ * handler is there, which hears every other rejection.
  */
 export function ignoreMonacoCancellations(target: Window): void {
   target.addEventListener("unhandledrejection", (event) => {

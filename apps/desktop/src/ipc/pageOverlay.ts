@@ -8,7 +8,6 @@ import { call, family, push, type Bridge } from "./calls.js";
 import { kinds, type Taken, takes, whole } from "./takes.js";
 import type { LayoutRect, Point } from "../model/geometry.js";
 
-/** The Agent's cursor over a page, as it is now (`main/browser/agentCursor.ts`). */
 export interface CursorState {
 	readonly shown: boolean;
 	readonly cursor?: Point;
@@ -22,15 +21,9 @@ export interface CursorState {
 
 /**
  * What one box of a browser page's overlay draws (`pageOverlay/`, laid by
- * `main/browser/tabViews.ts`, rule e). Over a page an Agent operates the
- * overlay is one box, the page's whole place (`over.kind` "guard"): the
- * guard, which takes the person's pointer and names who operates the page,
- * and, on the tab in front of its browser, the Agent's cursor gliding to
- * where it is for `glideMs`, and the person's comment pins
- * (`main/browser/agentCursor.ts`, `commentPins.ts`). Over a page no Agent
- * operates it is one box per pin's mark (`over.kind` "mark", at `at` in
- * the page's place, `model/pinMark.ts`): that mark, and nothing that takes
- * a press beside it.
+ * `main/browser/tabViews.ts`, rule e): `over.kind` "guard" is the one box
+ * over a page an Agent operates, "mark" one pin's over a page none does, at
+ * `at` in the page's place. What each draws is `PageOverlayApp.tsx`'s to say.
  *
  * `glide` numbers the glide under way (0: none). The Agent's act there
  * waits for the overlay to say the cursor is drawn where it went
@@ -40,7 +33,7 @@ export interface PageOverlayWire {
 	readonly over:
 		| {
 				readonly kind: "guard";
-				/** The Agent operating the page, by name. */
+				/** By name. */
 				readonly actor: string;
 		  }
 		| {
@@ -57,25 +50,20 @@ export interface PageOverlayWire {
 }
 
 /**
- * What a page's overlay says to main. Which page it is over is main's to
- * know (the overlay that sent it), never the overlay's to say.
+ * Which page it is over is main's to know (the overlay that sent it), never
+ * the overlay's to say.
  */
 const overlayAct = kinds("kind", {
 	/** It is drawn and hears what to draw: main says it now. */
 	listening: {},
 	/** The Agent's cursor is drawn at the end of glide `glide`. */
 	arrived: { glide: whole },
-	/** The person moved the pointer over the page. */
 	"person-moved": {},
-	/** The person pressed 引き継ぐ. */
 	"take-over": {},
 });
 export type PageOverlayAct = Taken<typeof overlayAct>;
 
-/**
- * Main reads which page an overlay is over from the overlay that asks, and
- * answers one that is over none with a failure.
- */
+/** An overlay that is over no page is refused. */
 export const PAGE_OVERLAY_CALLS = family(
 	"pageOverlay",
 	{

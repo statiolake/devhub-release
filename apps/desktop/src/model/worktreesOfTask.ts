@@ -1,35 +1,29 @@
 /**
- * Which folders a task's Agents worked in are the task's own to remove, and
- * why each other stays (`docs/orchestrator.md`, "Completion" and "Deleting a
- * task"). A removal follows from it, so there is this one rule for every road
- * to it: a cleanup as it is decided, the same cleanup when it runs, and the
- * person's deletion. Whether a folder is a worktree, and what it holds, is
- * git's to say (`main/shell/finishedWork.ts`).
+ * Which folders a task's Agents worked in are the task's own to remove, and why
+ * each other stays (`docs/orchestrator.md`, "Completion" and "Deleting a
+ * task"): the one rule for a cleanup as it is decided, the same cleanup when it
+ * runs, and the person's deletion. Whether a folder is a worktree, and what it
+ * holds, is git's to say (`main/shell/finishedWork.ts`).
  */
 
 import { ON_PERSONS_SIDEBAR } from "./doneWorkspace.js";
 import type { AgentId } from "./ids.js";
 import type { OwnPlaces } from "./sidebarOrder.js";
-import { taskMark } from "./orchestrationIds.js";
+import { taskMark } from "./orchestrationNumbers.js";
 import { folderKey } from "./location.js";
 import type { MachineFolder } from "./machineId.js";
 import { ordinaryWorkspace } from "./rowOffers.js";
-import { machineRanOn, ranIn } from "./taskAgents.js";
+import { placeRan, ranIn } from "./taskAgents.js";
 import type { Task } from "./tasks.js";
 import type { Workspace } from "./workspace.js";
 
-/** What the rule is held against, as it is now. */
 export interface PlacesNow {
   readonly tasks: readonly Task[];
-  /** The Workspace open on a folder. */
   readonly openOn: (place: MachineFolder) => Workspace | undefined;
-  /** DevHub's own: Scratch and the Orchestrator's. */
   readonly own: OwnPlaces;
 }
 
-/** A folder an Agent of the task was in. */
 export interface PlaceOfTask extends MachineFolder {
-  /** The Workspace open on it now. */
   readonly workspace: Workspace | undefined;
   /** Why it is not the task's to remove; undefined: it is. */
   readonly stays: string | undefined;
@@ -37,7 +31,6 @@ export interface PlaceOfTask extends MachineFolder {
 
 type OfTask = Pick<Task, "id" | "agents">;
 
-/** Whether `place` is `task`'s own to remove, or why it stays. */
 export function placeOfTask(
   task: OfTask,
   { machine, root }: MachineFolder,
@@ -66,11 +59,7 @@ export function placesOfTask(
   now: PlacesNow,
 ): readonly PlaceOfTask[] {
   const places = new Map<string, MachineFolder>();
-  const ran = task.agents.flatMap((agent) =>
-    agent.folder === undefined
-      ? []
-      : [{ machine: machineRanOn(agent), root: agent.folder }],
-  );
+  const ran = task.agents.flatMap((agent) => placeRan(agent) ?? []);
   for (const { machine, root } of [...here, ...ran]) {
     const key = folderKey(machine, root);
     if (!places.has(key)) places.set(key, { machine, root });
@@ -102,5 +91,5 @@ function heldByTask(
   );
   return other === undefined
     ? undefined
-    : `ほかのタスク ${taskMark(other.id)} でも使っている`;
+    : `ほかのタスク ${taskMark(other.number)} でも使っている`;
 }

@@ -1,7 +1,6 @@
 /**
- * GitHub's items (`githubItems.ts`) and REST's change detection
- * (`githubFreshness.ts`) with every port they have, for tests: `given` in
- * place of the ones the test is about.
+ * GitHub's items and REST's change detection with every port they have, for
+ * tests: `given` in place of the ones the test is about.
  */
 
 import type { GitHubRate } from "../../model/githubBudget.js";
@@ -16,7 +15,10 @@ const UNANSWERED: GitHubSourcePorts["rest"] = {
 	write: () => Promise.reject(new Error("this test gives no REST write")),
 };
 
-/** The items' source; unless `given` says otherwise, timers never come due and blind waits are on its timers. */
+/**
+ * Unless `given` says otherwise, timers never come due and blind waits are on
+ * its timers.
+ */
 export function sourceWith(
 	given: Pick<GitHubSourcePorts, "settings" | "post"> &
 		Partial<GitHubSourcePorts>,
@@ -48,7 +50,6 @@ export function sourceWith(
 	});
 }
 
-/** The change detection on `given`'s REST and clock. */
 export function freshnessWith(
 	given: Pick<FreshnessPorts, "rest" | "tracked" | "after" | "now"> &
 		Partial<FreshnessPorts>,

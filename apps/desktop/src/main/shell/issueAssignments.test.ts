@@ -1,14 +1,12 @@
-/**
- * An Issue assigned (`issueAssignments.ts`): what is refused before anything
- * is opened, and what the sheet's and the command line's ways share.
- */
-
 import { itemAt } from "../../model/github.testKit.js";
-import { anAgentProfileId } from "../../model/ids.testKit.js";
+import {
+	anAgentId,
+	anAgentProfileId,
+	aWorkspaceId,
+} from "../../model/ids.testKit.js";
 import { codex } from "../../model/agents.testKit.js";
 import { describe, expect, it } from "vitest";
 import { defaultConfig, type Config } from "../../model/config.js";
-import { agentId, workspaceId } from "../../model/ids.js";
 import {
 	requestedLocation,
 	type IntentOutcome,
@@ -22,8 +20,8 @@ import type { AskForAgent } from "./askedAgent.js";
 import { IssueAssignments, issuePromptReview } from "./issueAssignments.js";
 import { DEFAULT_ACTION_ID } from "../../model/agentActions.js";
 
-const WS = workspaceId("550e8400-e29b-41d4-a716-446655440000");
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
+const WS = aWorkspaceId("550e8400-e29b-41d4-a716-446655440000");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 const ISSUE = "https://github.com/example/widget/issues/7";
 const PLACE = { kind: "local", path: "/dev/widget" } as const;
 
@@ -119,7 +117,7 @@ describe("an Issue assigned", () => {
 		expect(did).toEqual(["opened: agent"]);
 		expect(asked).toMatchObject([{ workspaceId: WS, profileId: "codex" }]);
 		expect(dispatched).toMatchObject([
-			{ type: "set_agent_meta", agentId: AGENT, value: ISSUE },
+			{ kind: "set_agent_meta", agentId: AGENT, value: ISSUE },
 		]);
 		expect(said).toEqual([{ review: true, issue: ISSUE }]);
 	});
@@ -166,15 +164,8 @@ describe("an Issue assigned", () => {
 	});
 
 	it("is refused when another assignment put an Agent on it while the folder opened", async () => {
-		let open: () => void = () => undefined;
-		const { model, issues, asked } = world(
-			undefined,
-			new Promise((resolve) => {
-				open = () => {
-					resolve(WS);
-				};
-			}),
-		);
+		const opened = Promise.withResolvers<typeof WS>();
+		const { model, issues, asked } = world(undefined, opened.promise);
 		const assigning = issues.assign({
 			item: itemAt(ISSUE),
 			place: PLACE,
@@ -182,7 +173,7 @@ describe("an Issue assigned", () => {
 		});
 		model.addAgent(WS, AGENT, codex);
 		model.setAgentMeta(AGENT, "issue", ISSUE);
-		open();
+		opened.resolve(WS);
 		await expect(assigning).rejects.toThrow("にはもうエージェント");
 		expect(asked).toEqual([]);
 	});
@@ -233,7 +224,7 @@ describe("the first message of an Issue's agent", () => {
 		).rejects.toThrow("{{BRANCH}}");
 		expect(did).toEqual([]);
 		expect(asked).toEqual([]);
-		// The window's own goes on: its sheet says it (`AgentActions.say`).
+		// The window's own goes on: its sheet says it.
 		await issues.assign(request);
 		expect(said).toHaveLength(1);
 	});
@@ -246,7 +237,7 @@ describe("the first message of an Issue's agent", () => {
 		expect(issuePromptReview(shipped)).toBe(shipped.confirm_before_send);
 		expect(issuePromptReview({ confirm_before_send: true })).toBe(true);
 		expect(issuePromptReview({ confirm_before_send: false })).toBe(false);
-		// `devhub --tell`: the command is the decision.
+		// From `devhub --tell`.
 		expect(issuePromptReview(shipped, { review: false })).toBe(false);
 	});
 });

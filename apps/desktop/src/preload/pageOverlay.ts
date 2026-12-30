@@ -1,11 +1,6 @@
 /**
- * A browser page's overlay's bridge — `page-overlay.html`
- * (`main/browser/tabViews.ts`, rule e).
- *
- * Two globals, as the Task Manager has: `window.devhubPageOverlay` is all
- * the overlay is for — what to draw, and what the person did on it — and
- * `window.devhub` only the failure contract and the theme every DevHub page
- * has. Which page it is over is main's to know: nothing here names one.
+ * A browser page's overlay's bridge. Which page it is over is main's to know:
+ * nothing here names one.
  */
 
 import { contextBridge } from "electron";

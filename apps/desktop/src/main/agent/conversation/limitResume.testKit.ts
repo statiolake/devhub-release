@@ -1,9 +1,3 @@
-/**
- * What a test gives a conversation for going on after a usage limit
- * (`limitResume.ts`): the settings. And
- * records kept per Agent, as the files of `agentRecords.ts` keep them.
- */
-
 import { defaultConfig, type Config } from "../../../model/config.js";
 import type { AgentRecordStore } from "./agentRecords.js";
 import type { LimitResumeSettings } from "./limitResume.js";
@@ -18,11 +12,7 @@ export const RESUME_OFF: LimitResumeSettings = {
 	message: "続けて",
 };
 
-/**
- * Settings, as the Agents wiring asks them (`SettingsReader`), with
- * `[agents]`' going on after a limit and compacting before the cache expires
- * both off: what a test that is not about either runs on.
- */
+/** What a test runs on that is about neither. */
 export const AGENTS_OFF: { readonly config: Config } = {
 	config: {
 		...defaultConfig(),
@@ -34,7 +24,6 @@ export const AGENTS_OFF: { readonly config: Config } = {
 	},
 };
 
-/** Records kept in memory, per Agent, as the file would keep them. */
 export function memoryRecords<T>(): AgentRecordStore<T> & {
 	readonly records: Map<string, T>;
 } {

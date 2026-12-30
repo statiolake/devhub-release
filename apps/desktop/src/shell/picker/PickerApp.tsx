@@ -1,16 +1,8 @@
 /**
- * The modal layer: everything DevHub stops to ask, over every region of
- * the window's document (`--z-sheet`), on one dim.
- *
- * Main owns the set that is open (`onModals`, `main/shell/modals.ts`); the
- * document draws it and says when each one is done (`closeModal`, and the
- * sheets' own invokes: the workspace picker, the project and Issue flows,
- * the SSH hosts, the agent actions, the worktree close, the injection
- * review). Each sheet is drawn from the same projections the regions read.
- * While one is open, main puts the keyboard on this layer
- * (`keyboardChild`), and nothing under it takes a click: the dim is a
- * fixed layer over the whole window, in the float layer, a browser page
- * included (the pages are stills while it is up, `window/floats.ts`).
+ * The modal layer, over every region of the window's document (`--z-sheet`), so
+ * that nothing under it takes a click. Main owns what is open
+ * (`main/shell/modals.ts`); the document draws it and says when each one is
+ * done, by `closeModal` or by the sheet's own answer.
  */
 
 import type { ModalResponse } from "../../ipc/picker";
@@ -131,7 +123,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
   return (
     <PickerResume.Provider value={resume}>
       <SheetLeave.Provider value={leave}>
-        <Opened modal={modal} close={close} />
+        <Opened modal={modal} close={close} leave={leave} />
       </SheetLeave.Provider>
     </PickerResume.Provider>
   );
@@ -140,46 +132,25 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
 function Opened({
   modal,
   close,
+  leave,
 }: {
   readonly modal: OpenModal;
   readonly close: (response?: ModalResponse) => void;
+  /** Close it with no answer. */
+  readonly leave: () => void;
 }) {
   const { request } = modal;
   switch (request.kind) {
     case "workspace-picker":
-      return (
-        <WorkspacePicker
-          onDismiss={() => {
-            close();
-          }}
-        />
-      );
+      return <WorkspacePicker onDismiss={leave} />;
     case "agent-picker":
       return (
-        <AgentPicker
-          workspaceId={request.workspaceId}
-          onDismiss={() => {
-            close();
-          }}
-        />
+        <AgentPicker workspaceId={request.workspaceId} onDismiss={leave} />
       );
     case "issue-assignment":
-      return (
-        <IssueAssignmentPicker
-          onDismiss={() => {
-            close();
-          }}
-        />
-      );
+      return <IssueAssignmentPicker onDismiss={leave} />;
     case "agent-rename":
-      return (
-        <AgentRename
-          agentId={request.agentId}
-          onDismiss={() => {
-            close();
-          }}
-        />
-      );
+      return <AgentRename agentId={request.agentId} onDismiss={leave} />;
     case "injection-review":
       return (
         <InjectionReview
@@ -187,28 +158,13 @@ function Opened({
           injectionId={request.injectionId}
           actionName={request.actionName}
           text={request.text}
-          onDismiss={() => {
-            close();
-          }}
+          onDismiss={leave}
         />
       );
     case "tab-picker":
-      return (
-        <TabPicker
-          onDismiss={() => {
-            close();
-          }}
-        />
-      );
+      return <TabPicker onDismiss={leave} />;
     case "agent-actions":
-      return (
-        <AgentActionsSheet
-          agentId={request.agentId}
-          onDismiss={() => {
-            close();
-          }}
-        />
-      );
+      return <AgentActionsSheet agentId={request.agentId} onDismiss={leave} />;
     case "worktree-close":
       return (
         <WorktreeClose
@@ -217,29 +173,13 @@ function Opened({
           root={request.root}
           branch={request.branch}
           dirty={request.dirty}
-          onDismiss={() => {
-            close();
-          }}
+          onDismiss={leave}
         />
       );
     case "chord-help":
-      return (
-        <ChordHelp
-          rows={request.rows}
-          onDismiss={(chosen) => {
-            close(chosen);
-          }}
-        />
-      );
+      return <ChordHelp rows={request.rows} onDismiss={close} />;
     case "quick-pick":
-      return (
-        <QuickPick
-          request={request}
-          onDismiss={(answer) => {
-            close(answer);
-          }}
-        />
-      );
+      return <QuickPick request={request} onDismiss={close} />;
     case "voice-consent":
       return (
         <VoiceConsentPicker
@@ -257,20 +197,11 @@ function Opened({
         <ThemePicker
           rows={request.rows}
           current={request.current}
-          onDismiss={(chosen) => {
-            close(chosen);
-          }}
+          onDismiss={close}
         />
       );
     case "recently-closed":
-      return (
-        <RecentlyClosed
-          rows={request.rows}
-          onDismiss={(chosen) => {
-            close(chosen);
-          }}
-        />
-      );
+      return <RecentlyClosed rows={request.rows} onDismiss={close} />;
     case "notification-history":
       return (
         <NotificationHistory
@@ -279,9 +210,7 @@ function Opened({
             ? {}
             : { confirmed: request.confirmed })}
           {...(request.atBell === true ? bellAnchor() : {})}
-          onDismiss={(chosen) => {
-            close(chosen);
-          }}
+          onDismiss={close}
         />
       );
     case "trust-review":
@@ -305,34 +234,14 @@ function Opened({
             // Main closes the sheet once it has the answer.
             void shellBridge().answerCookieImport(request.importId, choice);
           }}
-          onCancel={() => {
-            close();
-          }}
+          onCancel={leave}
         />
       );
     case "close-confirmation":
-      return (
-        <CloseConfirmation
-          request={request}
-          onDismiss={() => {
-            close();
-          }}
-        />
-      );
+      return <CloseConfirmation request={request} onDismiss={leave} />;
   }
 }
 
-function ModalLayer({ modals }: { readonly modals: readonly OpenModal[] }) {
-  return (
-    <>
-      {modals.map((modal) => (
-        <Modal key={modal.id} modal={modal} />
-      ))}
-    </>
-  );
-}
-
-/** Every modal open, newest last, over every region (`--z-sheet`). */
 export function PickerApp({
   modals,
   folderChooser = true,
@@ -343,7 +252,9 @@ export function PickerApp({
 }) {
   return (
     <PickerProvider folderChooser={folderChooser}>
-      <ModalLayer modals={modals} />
+      {modals.map((modal) => (
+        <Modal key={modal.id} modal={modal} />
+      ))}
     </PickerProvider>
   );
 }

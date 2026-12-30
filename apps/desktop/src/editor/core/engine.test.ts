@@ -1,7 +1,6 @@
 /**
- * The engine loop on its own, with a table keymap and a small executor of
- * this file's (the registries' executor is `execute.ts`, tested with the
- * entries): modes stay consistent, and escape cancels one thing at a time.
+ * A table keymap and a small executor of this file's stand in for the
+ * registries' (`execute.ts`, tested with the entries).
  */
 
 import { describe, expect, it, vi } from "vitest";

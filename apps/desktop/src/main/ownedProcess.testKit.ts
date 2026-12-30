@@ -26,8 +26,7 @@
  *   nothing here or in what the tests run does that.)
  *
  * Start times are the kernel's (`/proc/<pid>/stat`, field 22, in clock ticks
- * since boot) on Linux and `ps`'s `lstart` (to the second) elsewhere; `now`
- * reads the same clock.
+ * since boot) on Linux and `ps`'s `lstart` (to the second) elsewhere.
  *
  * Every signal sent or withheld is written, with the time and the process
  * that sent it, to `DEVHUB_KILL_LOG` when that names a file: what a test
@@ -63,7 +62,7 @@ import { fileURLToPath } from "node:url";
 
 export interface OwnedProcess {
 	readonly pid: number;
-	/** When it started, on `now`'s clock. */
+	/** On `now`'s clock. */
 	readonly start: number;
 }
 
@@ -88,7 +87,7 @@ const LINUX = process.platform === "linux";
  */
 const TICKS_PER_SECOND = 100;
 
-/** What Linux's `/proc` says of a process (`<pid>`) or of one thread of it (`<pid>/task/<tid>`). */
+/** Of a process (`<pid>`) or of one thread of it (`<pid>/task/<tid>`). */
 export interface LinuxStat {
 	readonly state: string;
 	readonly ppid: number;
@@ -99,13 +98,11 @@ export interface LinuxStat {
 	readonly start: number;
 }
 
-/** Whether a read under a process's `/proc` failed because it has gone. */
 export function saysGone(error: unknown): boolean {
 	const { code } = error as NodeJS.ErrnoException;
 	return code === "ENOENT" || code === "ESRCH";
 }
 
-/** Every process there is now, by pid. */
 export function linuxProcesses(): Map<number, LinuxStat> {
 	const found = new Map<number, LinuxStat>();
 	for (const name of readdirSync("/proc")) {
@@ -116,7 +113,7 @@ export function linuxProcesses(): Map<number, LinuxStat> {
 	return found;
 }
 
-/** `path`'s `stat` under `/proc`; undefined: it is gone. */
+/** `path` is under `/proc`; undefined: it is gone. */
 export function linuxStat(path: number | string): LinuxStat | undefined {
 	let stat: string;
 	try {
@@ -194,7 +191,7 @@ function members(pgid: number): Entry[] {
  */
 const CLOCKS_APART_MS = 100;
 
-/** Now, on the clock start times are read on. */
+/** On the clock start times are read on. */
 export function now(): number {
 	return LINUX
 		? // Hundredths, to whole milliseconds: as a float product, 1.23 s reads
@@ -215,19 +212,17 @@ function told(what: string, signal: string, outcome: string): void {
 	);
 }
 
-/** The process `pid` is now, or nothing when there is none. */
 export function identify(pid: number): OwnedProcess | undefined {
 	const found = entry(pid);
 	return found === undefined ? undefined : { pid, start: found.start };
 }
 
 /**
- * The process `pid` is, if it started no later than `by` (a `Date.now()`
- * time it was known to have that pid: when it wrote its pid to a file,
- * say); nothing otherwise, since a process that started later has the pid
- * since. `by` is on the wall clock and start times on the boot clock: `by`
- * is taken as late as the two may read apart (`CLOCKS_APART_MS`), so a
- * process that wrote its pid the moment it began is still named.
+ * The process `pid` is, if it started no later than `by` (a `Date.now()` time
+ * it was known to have that pid: when it wrote its pid to a file, say). `by` is
+ * on the wall clock and start times on the boot clock: `by` is taken as late as
+ * the two may read apart (`CLOCKS_APART_MS`), so a process that wrote its pid
+ * the moment it began is still named.
  */
 export function identifyStartedBy(
 	pid: number,
@@ -239,25 +234,25 @@ export function identifyStartedBy(
 	return found.start <= asOf ? { pid, start: found.start } : undefined;
 }
 
-/** The process whose pid is in `file`, which it wrote itself once it had started. */
+/** The process wrote its pid there itself once it had started. */
 export function identifyFromFile(file: string): OwnedProcess | undefined {
 	const pid = Number(readFileSync(file, "utf8").trim().split("\n").at(-1));
 	return identifyStartedBy(pid, statSync(file).mtimeMs);
 }
 
-/** Whether `owned` is still running: that process, and not a zombie. */
+/** A zombie is not. */
 export function isRunning(owned: OwnedProcess | undefined): boolean {
 	if (owned === undefined) return false;
 	const found = entry(owned.pid);
 	return found !== undefined && found.start === owned.start && !found.zombie;
 }
 
-/** Whether a process has `pid` now, whichever it is, and is not a zombie. */
+/** Whichever process it is; a zombie is not. */
 export function pidRunning(pid: number): boolean {
 	return entry(pid)?.zombie === false;
 }
 
-/** `signal` to `owned`, if it is still that process; whether it was sent. */
+/** Whether it was sent. */
 export function signalProcess(
 	owned: OwnedProcess | undefined,
 	signal: NodeJS.Signals,
@@ -306,8 +301,8 @@ export function ownGroup(leader: ChildProcess | number): OwnedGroup {
 }
 
 /**
- * The members of `group` that are ours, when it is still ours (and then
- * `seen` moves to now); undefined when it is not, or has none.
+ * Undefined when `group` is not ours any more, or has no member; when it is,
+ * `seen` moves to now.
  */
 function ourMembers(group: OwnedGroup): Entry[] | undefined {
 	const asOf = now();
@@ -317,12 +312,11 @@ function ourMembers(group: OwnedGroup): Entry[] | undefined {
 	return found;
 }
 
-/** Whether `group` is still ours and has a member still running. */
 export function groupRunning(group: OwnedGroup): boolean {
 	return ourMembers(group)?.some((one) => !one.zombie) ?? false;
 }
 
-/** `signal` to every process of `group`, if it is still ours; whether it was sent. */
+/** Whether it was sent. */
 export function signalGroup(
 	group: OwnedGroup,
 	signal: NodeJS.Signals,
@@ -363,8 +357,6 @@ export function signalGroup(
 	);
 	return true;
 }
-
-// ------------------------------------------------------------ the command
 
 export function processToken(
 	owned: OwnedProcess | undefined,

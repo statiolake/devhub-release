@@ -1,12 +1,12 @@
-import type { BrowserTabId } from "../../model/browserTabId.js";
-import { aWorkspaceId, aBrowserTabId } from "../../model/ids.testKit.js";
+import type { PageId } from "../../model/ids.js";
+import { aPageId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import {
 	operatedBrowserKey,
 	operatedBrowserNotices,
 } from "./operatedNotices.js";
 
-function notices(shown: (tab: BrowserTabId) => boolean) {
+function notices(shown: (tab: PageId) => boolean) {
 	const open = vi.fn();
 	const takeOver = vi.fn();
 	const said = operatedBrowserNotices({
@@ -14,11 +14,11 @@ function notices(shown: (tab: BrowserTabId) => boolean) {
 			{
 				workspaceId: aWorkspaceId("w1"),
 				label: "alpha",
-				operated: [aBrowserTabId(3), aBrowserTabId(5)],
+				operated: [aPageId("tab3"), aPageId("tab5")],
 			},
 			{ workspaceId: aWorkspaceId("w2"), label: "beta", operated: [] },
 		],
-		shown: (_workspaceId, tab) => shown(tab),
+		shown,
 		open,
 		takeOver,
 	});
@@ -27,7 +27,7 @@ function notices(shown: (tab: BrowserTabId) => boolean) {
 
 describe("the notice of a browser an Agent operates", () => {
 	it("holds for the whole operation, one per browser, drawn while no operated page is on screen", () => {
-		const { said } = notices((tab) => tab === 3);
+		const { said } = notices((tab) => tab === aPageId("tab3"));
 		expect(said).toHaveLength(1);
 		expect(said[0]).toMatchObject({
 			key: operatedBrowserKey(aWorkspaceId("w1")),
@@ -47,12 +47,12 @@ describe("the notice of a browser an Agent operates", () => {
 	});
 
 	it("opens the page out of sight, and its 引き継ぐ opens it and takes the browser over", () => {
-		const { said, open, takeOver } = notices((tab) => tab === 3);
+		const { said, open, takeOver } = notices((tab) => tab === aPageId("tab3"));
 		said[0]?.actions?.[0]?.run();
-		expect(open).toHaveBeenCalledWith("w1", 5);
+		expect(open).toHaveBeenCalledWith("w1", aPageId("tab5"));
 		expect(takeOver).not.toHaveBeenCalled();
 		said[0]?.actions?.[1]?.run();
-		expect(open).toHaveBeenLastCalledWith("w1", 5);
+		expect(open).toHaveBeenLastCalledWith("w1", aPageId("tab5"));
 		expect(takeOver).toHaveBeenCalledWith("w1");
 	});
 });

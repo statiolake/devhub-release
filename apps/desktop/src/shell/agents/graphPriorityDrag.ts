@@ -1,4 +1,4 @@
-import { followDrag, useGiveUp } from "../window/pointerDrag";
+import { followDrag, useGiveUp, takesHold } from "../window/pointerDrag";
 import { ownPixels } from "../cssZoom";
 import { withKeys } from "../../model/keyNotation";
 import {
@@ -6,7 +6,7 @@ import {
   placeKeys,
   placeShortcuts,
 } from "../../editor/page/personKeymap";
-import type { TaskId } from "../../model/orchestrationIds";
+import type { TaskId } from "../../model/ids";
 import type { BesideTask } from "../../model/priority";
 import { useRef, useState, type PointerEvent, type RefObject } from "react";
 import { NODE_HEIGHT, type GraphNode } from "./planGraph";
@@ -14,11 +14,13 @@ import { byFinger } from "../coarsePointer";
 
 type RootTask = GraphNode & { readonly taskId: TaskId };
 
-/** Where a drag would go, and the card its line is drawn at. */
+/** `anchor`: the card its line is drawn at. */
 interface Drop {
   readonly anchor: RootTask;
   readonly place: BesideTask;
 }
+
+const middleOf = (root: RootTask): number => root.y + NODE_HEIGHT / 2;
 
 /** Only the task roots are drawn in priority order. */
 export function useGraphPriorityDrag(
@@ -38,7 +40,7 @@ export function useGraphPriorityDrag(
     { readonly task: TaskId; readonly drop?: Drop } | undefined
   >(undefined);
 
-  /** How far down the diagram the pointer is, in the diagram's own pixels. */
+  /** In the diagram's own pixels. */
   function downTo(clientY: number): number | undefined {
     const element = canvas.current;
     if (element === null) return undefined;
@@ -57,17 +59,15 @@ export function useGraphPriorityDrag(
     const source = roots.find((root) => root.taskId === task);
     if (at === undefined || source === undefined) return undefined;
     const y = at - offset;
-    const above = roots.find(
-      (root) => root.y < source.y && y < root.y + NODE_HEIGHT / 2,
-    );
+    const above = roots.find((root) => root.y < source.y && y < middleOf(root));
     if (above !== undefined)
-      return { anchor: above, place: { before: above.taskId } };
+      return { anchor: above, place: { kind: "before", taskId: above.taskId } };
     const below = roots
-      .filter((root) => root.y > source.y && y > root.y + NODE_HEIGHT / 2)
+      .filter((root) => root.y > source.y && y > middleOf(root))
       .at(-1);
     return below === undefined
       ? undefined
-      : { anchor: below, place: { after: below.taskId } };
+      : { anchor: below, place: { kind: "after", taskId: below.taskId } };
   }
 
   return {
@@ -92,25 +92,25 @@ export function useGraphPriorityDrag(
           event.preventDefault();
           const beside = roots[at + (way === "up" ? -1 : 1)]?.taskId;
           if (beside !== undefined)
-            move(task, way === "up" ? { before: beside } : { after: beside });
+            move(task, {
+              kind: way === "up" ? "before" : "after",
+              taskId: beside,
+            });
         },
         onPointerDown(event: PointerEvent<HTMLButtonElement>) {
           const pressed = downTo(event.clientY);
           if (
             pressed === undefined ||
-            !event.isPrimary ||
+            !takesHold(event) ||
             (byFinger(event) &&
               !(
                 event.target instanceof Element &&
                 event.target.closest(".orchestrator-priority-grip")
               )) ||
-            event.button !== 0 ||
-            // Ctrl-click on a Mac is the right-click: the menu, not a drag.
-            event.ctrlKey ||
             giveUp.current !== undefined
           )
             return;
-          const offset = pressed - (root.y + NODE_HEIGHT / 2);
+          const offset = pressed - middleOf(root);
           let at = event.clientY;
           giveUp.current = followDrag(event.nativeEvent, {
             on: event.currentTarget,

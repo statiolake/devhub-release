@@ -1,8 +1,6 @@
-/** The packages MCP servers of the tests run. */
-
 import type { McpPackage } from "./mcpIdentity.js";
 
-/** `spec` by npx, which is pinned if it names a version, as npm resolved it. */
+/** Pinned if `spec` names a version. */
 export function anNpxPackage(
   spec: string,
   { version, digest }: { readonly version: string; readonly digest: string },

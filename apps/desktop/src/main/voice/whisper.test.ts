@@ -1,23 +1,16 @@
-import { hushed } from "../../model/console.testKit.js";
-import { fakeOf } from "../../model/fake.testKit.js";
 /**
- * The bundled recogniser, as main runs it (`whisper.ts`) and answers the
- * pages about it (`voiceIpc.ts`).
- *
- * whisper.cpp itself is not run here — it is a macOS binary built by
- * `scripts/build_whisper.py` — so what is pinned is everything around it:
- * where it is looked for, the WAV it is handed, the command line, how its
- * transcript is turned into one paragraph, which recordings are refused, and
- * that only the Conversations and Agents pages are answered.
+ * whisper.cpp itself is not run here: it is a macOS binary built by
+ * `scripts/build_whisper.py`.
  */
 
+import { hushed } from "../../model/console.testKit.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 import { SPEECH_PROGRAMS } from "../shell/appRoot.js";
 import { describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
 
 import { VOICE_CALLS, VOICE_SETUP_CALLS } from "../../ipc/voice.js";
-import type { VoiceModelPin } from "./voiceModels.js";
-import { VoiceSetup, type VoiceSettings } from "./voiceSetup.js";
+import { voiceSetupOf } from "./voiceSetup.testKit.js";
 import type { TranscribeOptions, Transcriber } from "./dictationStream.js";
 import { registerVoiceIpc } from "./voiceIpc.js";
 import {
@@ -30,9 +23,11 @@ import {
 	whisperCandidates,
 } from "./whisper.js";
 import { reasonOf } from "../../model/failure.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 import { NO_RECOGNISER } from "../../model/voiceInput.js";
 import { tone } from "./tone.testKit.js";
 import { heardIpc } from "../pageIpc.testKit.js";
+import { ownTemporaryPlace } from "../temporaryFolder.js";
 
 describe("where the recogniser is", () => {
 	it("looks where the environment says, then the bundle, then the source run's dist", () => {
@@ -191,50 +186,11 @@ describe("the transcript", () => {
 	});
 });
 
-/** A voice input setup with one model, on or off, downloaded or not. */
-function setupFor(options: {
-	recogniser: boolean;
-	enabled: boolean;
-	ready: boolean;
-}): VoiceSetup {
-	let voice: VoiceSettings = { enabled: options.enabled, model: "small" };
-	return new VoiceSetup({
-		pins: [SMALL],
-		directory: "/models",
-		displayDirectory: "~/models",
-		recogniser: options.recogniser,
-		override: () => undefined,
-		settings: {
-			read: () => voice,
-			write: (next) => {
-				voice = { ...voice, ...next };
-				return Promise.resolve();
-			},
-		},
-		ask: () => Promise.resolve(false),
-		fetch: () => Promise.reject(new Error("no network in a test")),
-		isReady: () => options.ready,
-		download: () => new Promise<string>(() => undefined),
-	});
-}
-
-const SMALL: VoiceModelPin = {
-	id: "small",
-	label: "Whisper small",
-	file: "ggml-small.bin",
-	url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
-	sha1: "55356645c2b361a969dfd0ef2c5a50d530afd8d5",
-	size: "466 MiB",
-	minBytes: 1,
-};
-
 describe("the Agents page's requests", () => {
 	function register(
 		options: {
 			installed?: boolean;
-			/** `[voice] enabled`; on unless a test says otherwise. */
 			enabled?: boolean;
-			/** Whether the model is downloaded; it is unless a test says otherwise. */
 			ready?: boolean;
 			status?: string;
 			ask?: () => Promise<boolean>;
@@ -266,11 +222,13 @@ describe("the Agents page's requests", () => {
 							directory: "/nonexistent",
 							binary: "/nonexistent/devhub-whisper",
 						},
-			setup: setupFor({
-				recogniser: options.installed !== false,
-				enabled: options.enabled ?? true,
-				ready: options.ready ?? true,
-			}),
+			setup: voiceSetupOf(
+				{ enabled: options.enabled ?? true, model: "small" },
+				{
+					recogniser: options.installed !== false,
+					isReady: () => options.ready ?? true,
+				},
+			).setup,
 			settingsPage: () => settings,
 			microphone: {
 				status: () => options.status ?? "not-determined",
@@ -284,7 +242,6 @@ describe("the Agents page's requests", () => {
 			ask(page, channel, ...args);
 		const emit = (channel: string, ...args: unknown[]) =>
 			heard.tell(page, { channel }, ...args);
-		/** What the page is told as it begins to listen to the status. */
 		const status = () => {
 			emit(VOICE_CALLS.onStatus.channel);
 			expect(sent.at(-1)?.[0]).toBe(VOICE_CALLS.onStatus.channel);
@@ -292,7 +249,6 @@ describe("the Agents page's requests", () => {
 		};
 		const manage = (channel: string, ...args: unknown[]) =>
 			ask(settings, channel, ...args);
-		/** What the Settings window is told as `sender` begins to listen to the setup. */
 		const setup = (sender: unknown = settings) => {
 			void heard.tell(sender, VOICE_SETUP_CALLS.onSetup);
 			return toldSettings.at(-1);
@@ -349,7 +305,7 @@ describe("the Agents page's requests", () => {
 	it("says a build with no recogniser has none, and begins nothing", async () => {
 		const { call, status } = register({ installed: false });
 		expect(status()).toEqual({
-			available: false,
+			kind: "unavailable",
 			reason: NO_RECOGNISER,
 		});
 		await expect(call(VOICE_CALLS.begin.channel, "auto")).rejects.toThrow(
@@ -427,6 +383,7 @@ describe("the Agents page's requests", () => {
 	});
 
 	it("throws why a recogniser cannot start, whole", async () => {
+		ownTemporaryPlace(makeTempDir("devhub-voice-"));
 		const { call, emit } = register();
 		const begun = (await call(VOICE_CALLS.begin.channel, "ja")) as number;
 		emit(VOICE_CALLS.audio.channel, begun, tone(1));
@@ -446,11 +403,11 @@ describe("the Agents page's requests", () => {
 			transcriber: { live: true, transcribe },
 		});
 		const status = told() as {
-			available: boolean;
+			kind: string;
 			reason: string;
 			step?: { kind: string };
 		};
-		expect(status.available).toBe(false);
+		expect(status.kind).toBe("unavailable");
 		expect(status.step).toEqual({ kind: "enable" });
 		expect(status.reason).toMatch(/音声入力はオフです/);
 		await expect(call(VOICE_CALLS.warm.channel)).rejects.toThrow(status.reason);
@@ -466,11 +423,11 @@ describe("the Agents page's requests", () => {
 			transcriber: { live: true, transcribe: vi.fn() },
 		});
 		const status = told() as {
-			available: boolean;
+			kind: string;
 			step?: { kind: string };
 		};
 		expect(status).toMatchObject({
-			available: false,
+			kind: "unavailable",
 			step: { kind: "download" },
 		});
 		await expect(call(VOICE_CALLS.begin.channel, "ja")).rejects.toThrow(
@@ -482,7 +439,7 @@ describe("the Agents page's requests", () => {
 		const { call, status } = register({ enabled: false, ready: false });
 		await expect(call(VOICE_CALLS.setUp.channel)).resolves.toBe(false);
 		expect(status()).toMatchObject({
-			available: false,
+			kind: "unavailable",
 			step: { kind: "enable" },
 		});
 	});

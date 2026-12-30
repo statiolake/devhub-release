@@ -1,31 +1,17 @@
 /**
- * How a conversation's events become its `Transcript`: the one fold.
+ * How a conversation's events become its `Transcript`: the one fold, main's and
+ * the page's (which takes a snapshot and folds what follows into its copy): a
+ * second reducer on the page would drift.
  *
- * main holds the true Transcript and folds every event into it; the page takes
- * a snapshot and folds the events that follow into its copy — with this same
- * function, because a second reducer on the page would be a second path that
- * says the same thing, and one of the two would drift.
+ * An event that cannot be true of the Transcript it lands on (a delta for an
+ * entry that does not exist, an entry that changes its kind) is refused with
+ * `TranscriptInvariantError` rather than drawn as something plausible. What the
+ * CLI says that DevHub does not understand is no such event: the adapter
+ * reports it, as a `notice` entry or `state: broken`.
  *
- * # What the fold refuses
- *
- * An event is the adapter's claim about the conversation. An event that cannot
- * be true of the Transcript it lands on — a delta for an entry that does not
- * exist, an entry that changes its kind, a request about a tool call nobody
- * made — means the adapter's bookkeeping has broken, and the fold throws
- * `TranscriptInvariantError` rather than drawing something plausible. The
- * adapter's caller turns that into a broken conversation at its one root.
- *
- * What the *CLI* says that DevHub does not understand is a different thing
- * and is not refused here: the adapter reports it as a `notice` entry (an
- * unknown event) or as `state: broken` (a known event of the wrong shape).
- * Both arrive as ordinary events, and the fold records them like any other.
- *
- * # What the fold does not infer
- *
- * Every event says one thing and the fold records exactly that thing. A
- * `turn-end` entry does not end the turn in `state`; a finished tool does not
- * close the request about it. The adapter sends each fact it knows, so there
- * is one place each fact comes from.
+ * The fold infers nothing: a `turn-end` entry does not end the turn in `state`,
+ * a finished tool does not close the request about it. The adapter sends each
+ * fact it knows, so each comes from one place.
  */
 
 import {
@@ -37,6 +23,7 @@ import {
   type EntryId,
   EMPTY_TRANSCRIPT,
   NOTHING_ASKED,
+  askedIn,
   entryParent,
   withThoseUnder,
   type SendingMessage,
@@ -51,6 +38,7 @@ import {
   type HeldState,
   pendingId,
   isTold,
+  isRunning,
 } from "./conversation.js";
 import {
   type WholeRead,
@@ -60,12 +48,10 @@ import {
   wholeReadOf,
 } from "./sendLedger.js";
 import { withAside, asideLeft } from "./aside.js";
-import { isRunning } from "./conversation.js";
 
 /**
- * An event that cannot be true of the Transcript it was applied to. It is the
- * adapter's bookkeeping that broke, never the CLI's output, so nothing
- * recovers from it in place.
+ * The adapter's bookkeeping broke, never the CLI's output, so nothing recovers
+ * from it in place: its caller breaks the conversation.
  */
 export class TranscriptInvariantError extends Error {
   constructor(message: string) {
@@ -74,18 +60,10 @@ export class TranscriptInvariantError extends Error {
   }
 }
 
-/**
- * What is said when the fold's ledger of the messages DevHub wrote refused
- * an event that the whole transcript, read afresh (`wholeReadOf`), does not:
- * the ledger is an index of the transcript and never overrides it, so it is
- * rebuilt from the transcript and the event goes through — DevHub's bug in
- * the fold, said loudly (`TranscriptFold.takeLedgerBreaks`).
- */
 export function ledgerBreakSaying(refusal: string): string {
   return `the send ledger broke: it refused (${refusal}), which the whole transcript does not; it was rebuilt from the transcript, and the line let through`;
 }
 
-/** Why `end` cannot answer `send`, by `read` (the ledger's, or the whole transcript's). */
 function answerProblem(
   end: TurnEndEntry,
   send: string,
@@ -102,9 +80,8 @@ function answerProblem(
 }
 
 /**
- * The one fold, as a pure function: returns a new Transcript; the one passed
- * in is not touched. It copies the entries for each event it changes them
- * by, so a loop over a stream folds with `TranscriptFold` instead.
+ * `events` of one, copying the entries it changes: a loop over a stream folds
+ * with `TranscriptFold` instead.
  */
 export function applyEvent(
   transcript: Transcript,
@@ -115,7 +92,6 @@ export function applyEvent(
   return fold.snapshot();
 }
 
-/** `applyEvent` over a sequence, in order: a replayed journal, a batch off the wire. */
 export function applyEvents(
   transcript: Transcript,
   events: Iterable<ConversationEvent>,
@@ -138,42 +114,24 @@ function listedOnce(
 }
 
 /**
- * The fold of a stream of events, at a cost per event that does not grow
- * with the transcript.
- *
- * `applyEvent` has to copy the entries array for every event that touches
- * it and look the entry up by scanning: with a long conversation, each
- * streamed delta cost a copy and a scan of every entry. A `TranscriptFold`
- * owns its entries array between snapshots and changes it in place, and
- * keeps an id → index map beside it, so an event costs a map lookup and a
- * write; a snapshot makes the array the snapshot's for good, and the next
- * event that changes the entries starts a copy of its own (one copy per
- * snapshot, not per event).
- *
- * - `snapshot()` is a Transcript that never changes again: what may be kept,
- *   handed to React, compared by identity with an earlier one (it is the
- *   same object until an event is applied).
- * - `current` is the Transcript now, without that promise: its entries
- *   array may be changed in place by the next `apply`. It is for reading at
- *   once — what a caller works out from it between two events — never for
- *   keeping.
+ * The fold of a stream of events, at a cost per event that does not grow with
+ * the transcript: with a long conversation, each streamed delta cost a copy and
+ * a scan of every entry. Its entries array is its own between snapshots and
+ * changed in place; a snapshot makes it the snapshot's for good, and the next
+ * change starts a copy.
  *
  * `apply` checks everything an event must be true of before it changes
- * anything, so an event that throws `TranscriptInvariantError` leaves the
- * fold as it was.
+ * anything, so an event that throws leaves the fold as it was.
  */
 export class TranscriptFold {
   #transcript: Transcript;
   #entries: TranscriptEntry[];
   /** Whether `#entries` is this fold's alone: not a snapshot's, not the caller's. */
   #owned = false;
-  /** Each entry's index in `#entries`; built at the first lookup, when indexing. */
+  /** Built at the first lookup, when indexing. */
   #index: Map<EntryId, number> | undefined;
   readonly #indexed: boolean;
-  /**
-   * The account of the messages DevHub wrote (`SendLedger`), built from the
-   * transcript the first time an event touches one, and kept from then on.
-   */
+  /** Built the first time an event touches a message DevHub wrote. */
   #ledgerValue: SendLedger | undefined;
   #ledgerBreaks: string[] = [];
 
@@ -189,31 +147,32 @@ export class TranscriptFold {
     this.#indexed = options.index ?? true;
   }
 
-  /** The transcript now; read it at once, do not keep it (see the class's doc). */
+  /**
+   * The transcript now. Its entries may be changed in place by the next
+   * `apply`: read it at once, never keep it.
+   */
   get current(): Transcript {
     return this.#transcript;
   }
 
-  /** The entry with `id` now, if there is one. */
   entry(id: EntryId): TranscriptEntry | undefined {
     const index = this.#indexOf(id);
     return index < 0 ? undefined : this.#entries[index];
   }
 
-  /**
-   * The account of the messages DevHub wrote, now (`SendLedger.account`):
-   * the index the conservation walks hold to `sendAccountOf`.
-   */
   account(): SendAccount {
     return this.#ledger().account();
   }
 
-  /** The messages written that nothing has become of yet, sending or taken, oldest first. */
+  /** The messages written that nothing has become of yet, oldest first. */
   unanswered(): readonly string[] {
     return this.#ledger().open;
   }
 
-  /** The transcript now, never to change again. */
+  /**
+   * The transcript now, never to change again: the same object until an event
+   * is applied.
+   */
   snapshot(): Transcript {
     this.#owned = false;
     return this.#transcript;
@@ -221,7 +180,7 @@ export class TranscriptFold {
 
   apply(event: ConversationEvent): void {
     const transcript = this.#transcript;
-    switch (event.type) {
+    switch (event.kind) {
       case "entry":
         this.#putEntry(
           event.entry,
@@ -255,12 +214,8 @@ export class TranscriptFold {
         this.#transcript = {
           ...transcript,
           state: event.state,
-          // A compaction is part of a turn: no turn running, none going on.
           compacting: running ? transcript.compacting : false,
-          // Nothing is on its way to a CLI that is not there.
-          asked:
-            event.state.phase === "ready" ? transcript.asked : NOTHING_ASKED,
-          // The first instant known of the turn, kept while it runs.
+          asked: askedIn(event.state, transcript.asked),
           turnStartedAt: running
             ? (transcript.turnStartedAt ?? event.at)
             : undefined,
@@ -442,10 +397,7 @@ export class TranscriptFold {
     }
   }
 
-  /**
-   * The messages that leave `sending` for `next`: each became an entry, or
-   * was dropped. One that went nowhere is the adapter's bookkeeping broken.
-   */
+  /** Each that leaves `sending` became an entry or was dropped. */
   #leaveSending(next: readonly SendingMessage[]): void {
     const kept = new Set(next.map((each) => each.id));
     const left = this.#transcript.sending.filter((each) => !kept.has(each.id));
@@ -464,11 +416,10 @@ export class TranscriptFold {
   }
 
   /**
-   * The ledger refuses an event: an invariant error when the whole
-   * transcript (`wholeReadOf`) says the same (`confirmed`). When it does
-   * not, the ledger broke: it is rebuilt from the transcript, the break is
-   * kept to be said (`takeLedgerBreaks`), and the event goes through — the
-   * transcript is the source, the ledger only its index.
+   * The ledger refuses an event: an invariant error when the whole transcript
+   * says the same (`confirmed`). When it does not, DevHub's ledger broke: it is
+   * only an index of the transcript, so it is rebuilt from it, the break kept
+   * to be said, and the event goes through.
    */
   #refuse(
     transcript: Transcript,
@@ -481,7 +432,7 @@ export class TranscriptFold {
     this.#ledgerBreaks.push(ledgerBreakSaying(refusal));
   }
 
-  /** The ledger breaks since the last call (`#refuse`), each said once; the caller says them. */
+  /** Those since the last call, for the caller to say. */
   takeLedgerBreaks(): readonly string[] {
     if (this.#ledgerBreaks.length === 0) return [];
     const taken = this.#ledgerBreaks;
@@ -526,9 +477,9 @@ export class TranscriptFold {
   }
 
   /**
-   * The messages DevHub wrote that were entries of `before` and are not of
-   * the entries now (a rewind, a switch of session took them), or were
-   * answered by a turn's end that is not, dropped unless they were already.
+   * Drops the messages that were entries of `before` and are none now (a
+   * rewind, a switch of session took them), or were answered by a turn's end
+   * that is none now.
    */
   #dropTaken(
     transcript: Transcript,
@@ -554,10 +505,6 @@ export class TranscriptFold {
     return this.#drop(transcript, [...gone], "left");
   }
 
-  /**
-   * A turn answers only messages the CLI took (entries), not dropped, that
-   * no other turn answered.
-   */
   #checkAnswers(end: TurnEndEntry): void {
     for (const send of end.answers) {
       const ledger = this.#ledger();
@@ -575,13 +522,11 @@ export class TranscriptFold {
     }
   }
 
-  /** The ledger, built from the transcript as it stands if it is not yet. */
   #ledger(): SendLedger {
     this.#ledgerValue ??= SendLedger.of(this.#transcript);
     return this.#ledgerValue;
   }
 
-  /** Make `#entries` this fold's own to change: a copy, once per snapshot. */
   #own(): void {
     if (this.#owned) return;
     this.#entries = [...this.#entries];
@@ -655,7 +600,6 @@ export class TranscriptFold {
         `entry ${entry.id} cannot move from parent ${entryParent(previous)} to ${entryParent(entry)}`,
       );
     }
-    // Which message DevHub wrote an entry is stays (`Transcript.dropped`).
     if (sendOf(previous) !== undefined && sendOf(previous) !== sendOf(entry)) {
       throw new TranscriptInvariantError(
         `entry ${entry.id} was message ${sendOf(previous)!} and cannot become ${String(sendOf(entry))}`,
@@ -789,10 +733,8 @@ function unknownEvent(event: never): never {
 }
 
 /**
- * `entry` once the CLI process that ran what it started has ended: a
- * subagent, a workflow with its agents, or any other background task cannot
- * run now, and how it ended nobody recorded, unless news of it says so
- * later. One that had ended is as it was, and so is the call itself.
+ * `entry` once the CLI process that ran what it started has ended: how that
+ * ended nobody recorded, unless news of it says so later.
  */
 export function withWorkEnded(entry: ToolEntry): ToolEntry {
   const spawns =
@@ -824,9 +766,8 @@ export function withWorkEnded(entry: ToolEntry): ToolEntry {
 
 /**
  * `entry` once the turn that was running it is over, however it ended: a call
- * still running was interrupted, since nobody said how it went, and a message
- * still streaming ends where it got to. Anything else is as it was, what a
- * call started among it: that can outlive the turn.
+ * still running was interrupted, since nobody said how it went. What a call
+ * started is as it was: that can outlive the turn.
  */
 export function withTurnEnded(entry: TranscriptEntry): TranscriptEntry {
   if (entry.kind === "assistant" && entry.streaming)
@@ -836,9 +777,8 @@ export function withTurnEnded(entry: TranscriptEntry): TranscriptEntry {
 }
 
 /**
- * `entry` once the CLI process that was running it has ended (it was
- * replaced, or the entry is read back from a session file): its turn is over
- * (`withTurnEnded`), and what a call started is as `withWorkEnded` says.
+ * `entry` once the CLI process that was running it has ended: it was replaced,
+ * or the entry is read back from a session file.
  */
 export function withProcessEnded(entry: TranscriptEntry): TranscriptEntry {
   const over = withTurnEnded(entry);
@@ -869,8 +809,7 @@ const WITH_THE_CLI = {
 /**
  * `transcript`, as it was last held, once its Agent has ended: every word
  * stays, and nothing in it goes on or waits. What was going is left as a
- * restart leaves it (`restarted`), with no CLI after it; what the person said
- * that did not get through says so.
+ * restart leaves it (`restarted`).
  */
 export function endedTranscript(transcript: Transcript): Transcript {
   const { state, sending, pending } = transcript;
@@ -879,7 +818,7 @@ export function endedTranscript(transcript: Transcript): Transcript {
     ...transcript,
     ...WITH_THE_CLI,
     entries: transcript.entries.map(withProcessEnded),
-    state: state.phase === "broken" ? state : { phase: "ready", turn: "none" },
+    state: state.kind === "broken" ? state : { kind: "ready", turn: "none" },
     pending: [
       ...sending.map(({ id, text, images }) => ({
         id: pendingId(id),

@@ -1,21 +1,10 @@
 /**
- * The Editor's windows as they are drawn (`docs/editor.md` "Buffers,
- * windows, tab pages", "The view: Monaco"): one Monaco editor with its
- * engine per window whose place the layout tree draws (its slot, `setSlot`),
- * and the current one.
+ * The Editor's windows as they are drawn (`docs/editor.md` "Buffers, windows,
+ * tab pages", "The view: Monaco"): one Monaco editor with its engine per window
+ * whose place the layout tree draws (its slot, `setSlot`), and the current one.
  *
- * - **An engine exists while its window's editor does.** A place no longer
- *   drawn (its tab left) keeps its window's view state (`windowViews.ts`)
- *   and disposes its editor and engine; drawn again, they are made again
- *   from the session's cursors.
- * - **A window gets a new engine** when the buffer it shows changes, and
- *   when its buffer is unloaded and loaded again in one step (a new text
- *   model under the same number: `Loaded.gen`).
- * - **While a command runs** the engines on its call stack still use their
- *   editors: a window left then is unmounted once it is done
- *   (`unmountLeft`).
- *
- * How an engine is wired to the page is the controller's (`engine`).
+ * While a command runs the engines on its call stack still use their editors: a
+ * window left then is unmounted once it is done (`unmountLeft`).
  */
 
 import type { BufferId } from "../core/types";
@@ -34,26 +23,28 @@ import { editorFloats, monaco } from "../monaco/load";
 import { editorOptions, fontOptions, windowOptions } from "../monaco/options";
 import { THEME_NAME } from "../monaco/theme";
 import { MonacoView } from "../monaco/view";
-import { bufferOf, type Session, type WindowId } from "../session/model";
+import { bufferOf, type Session } from "../session/model";
+import type { PageId } from "../../model/ids";
 import { shownName } from "./frames";
 import { addPathLine, writePathLine } from "./pathLine";
 import { keepRestoredScroll, type WindowViews } from "./windowViews";
 import type { EditorController } from "./controller";
 import { hasNoArea, sameSize } from "../../model/geometry";
+import { selectionTarget } from "../core/targets";
+import type { TypedRange } from "../core/context";
+import type { Cursor, VisualMode } from "../core/types";
 
-/** A window, and the buffer it shows. */
 export interface ShownBuffer {
-  readonly window: WindowId;
+  readonly window: PageId;
   readonly buffer: BufferId;
 }
 
-/** A window with its editor and engine: its place drawn, or current (`reconcile`). */
+/** A window with its editor and engine. */
 export interface Mounted extends MadeEngine, ShownBuffer {
   readonly gen: number;
-  /** The window as drawn: its editor's host, moved into its place's slot. */
+  /** Moved into its place's slot. */
   readonly frame: HTMLDivElement;
   readonly host: HTMLDivElement;
-  /** Where its menus are drawn (`editorFloats`). */
   readonly floats: HTMLElement;
   readonly editor: monaco.editor.IStandaloneCodeEditor;
   readonly view: MonacoView;
@@ -62,7 +53,14 @@ export interface Mounted extends MadeEngine, ShownBuffer {
   readonly disposables: monaco.IDisposable[];
 }
 
-/** Whether `m` shows what its window shows in `session`: that buffer, and the text it has now (`Loaded.gen`). */
+export const selectedIn = (
+  { model }: Pick<Mounted, "model">,
+  cursor: Cursor,
+  mode: VisualMode,
+): TypedRange =>
+  selectionTarget(model, cursor, mode, model.getOptions().tabSize);
+
+/** That buffer, and the text it has now. */
 export function showsStill(
   m: Mounted,
   session: Session,
@@ -80,46 +78,41 @@ export type EngineParts = MadeEngine & Pick<Mounted, "disposables">;
 /** A window's editor, for the engine made on it. */
 export type WindowEditor = Omit<Mounted, keyof EngineParts>;
 
-/** What the windows need of the controller (`EditorController.windowsTarget`). */
 export interface EditorWindowsTarget
   extends Pick<EditorController, "session" | "texts" | "keysElsewhere"> {
   readonly options: OptionStore;
-  /** A command is running: the engines on the call stack still use their editors. */
   readonly running: boolean;
-  /** The engine of `on`'s window; `now` is the window once it is there. */
+  /** `now` is the window once it is there. */
   engine(on: WindowEditor, now: () => Mounted | undefined): EngineParts;
-  /** `m` is there now. */
   opened(m: Mounted): void;
-  /** A slot's size changed: the windows are laid out again. */
   resized(): void;
 }
 
 export class EditorWindows {
-  private readonly there = new Map<WindowId, Mounted>();
-  /** Left while a command ran: unmounted once it is done. */
+  private readonly there = new Map<PageId, Mounted>();
+  /** Left while a command ran. */
   private readonly left: Mounted[] = [];
   /** Each window's slot, while its place is drawn (`window/slots.ts`). */
-  private readonly slots = new Map<WindowId, HTMLElement>();
-  /** A slot resized: its window's editor laid out again. */
+  private readonly slots = new Map<PageId, HTMLElement>();
   private readonly slotSizes: ResizeObserver;
   /** The size a window's editor had when last drawn at a place: a window off screen keeps it. */
   private lastSize = { width: 800, height: 600 };
-  /** What each editor was last given of its window's options (`applyOptions`). */
+  /** What each editor was last given (`applyOptions`). */
   private readonly optionsGiven = new WeakMap<Mounted, string>();
-  /** The OS asks for reduced motion: scrolls never animate (`scrollanimation`). */
+  /** Scrolls never animate then (`scrollanimation`). */
   private reducedMotion: boolean;
-  /** The attached container's name, for a container file's breadcrumb and status (`api:`). */
   private container: string | undefined;
 
   constructor(
-    /** Where a window whose place is not on screen is held out of sight. */
+    /**
+     * Where the current window is held out of sight while its place is not
+     * drawn.
+     */
     private readonly holder: HTMLElement,
     private theme: EditorThemeWire,
     private readonly views: WindowViews,
     private readonly editor: EditorWindowsTarget,
   ) {
-    // The OS's reduce-motion: no scroll animates while it is on
-    // (`applyOptions`), followed as it changes.
     const motion =
       holder.ownerDocument.defaultView?.matchMedia?.(REDUCED_MOTION);
     this.reducedMotion = motion?.matches ?? false;
@@ -133,18 +126,15 @@ export class EditorWindows {
     });
   }
 
-  /** The windows that have an editor now. */
-  get mounted(): ReadonlyMap<WindowId, Mounted> {
+  get mounted(): ReadonlyMap<PageId, Mounted> {
     return this.there;
   }
 
-  /** The current window's editor, if it has one now. */
   get current(): Mounted | undefined {
     const { current } = this.editor.session;
     return current === undefined ? undefined : this.there.get(current);
   }
 
-  /** A window that shows `model`, if one does. */
   showing(model: monaco.editor.ITextModel): Mounted | undefined {
     for (const m of this.there.values()) if (m.model === model) return m;
     return undefined;
@@ -163,7 +153,6 @@ export class EditorWindows {
     return undefined;
   }
 
-  /** The editor font the windows are drawn in. */
   get font(): MonospaceFont {
     return this.theme.font;
   }
@@ -178,7 +167,7 @@ export class EditorWindows {
     return this.container;
   }
 
-  /** The attached container is called `name` now; false when it was. */
+  /** False when it was called so already. */
   nameContainer(name: string | undefined): boolean {
     if (name === this.container) return false;
     this.container = name;
@@ -186,19 +175,18 @@ export class EditorWindows {
     return true;
   }
 
-  /** Whether `window` is drawn in its place. */
-  drawn(window: WindowId): boolean {
+  drawn(window: PageId): boolean {
     return this.slots.has(window);
   }
 
   /** Whether its place is drawn where it can be seen: a Workspace behind keeps its places, unseen. */
-  visible(window: WindowId): boolean {
+  visible(window: PageId): boolean {
     const slot = this.slots.get(window);
     return slot === undefined || isSeen(slot);
   }
 
-  /** Window `window`'s place was drawn (its slot) or went (undefined); false when that is so already. */
-  setSlot(window: WindowId, element: HTMLElement | undefined): boolean {
+  /** False when that is so already. */
+  setSlot(window: PageId, element: HTMLElement | undefined): boolean {
     const old = this.slots.get(window);
     if (old === element) return false;
     if (old !== undefined) this.slotSizes.unobserve(old);
@@ -210,8 +198,7 @@ export class EditorWindows {
     return true;
   }
 
-  /** Make the editors match the session and the places drawn; `closed`: the windows that are gone. */
-  reconcile(closed: ReadonlySet<WindowId>): void {
+  reconcile(closed: ReadonlySet<PageId>): void {
     const s = this.editor.session;
     // The windows whose places are drawn, and the current one wherever it
     // is: its engine takes the keys a command line or a notice sends.
@@ -234,12 +221,11 @@ export class EditorWindows {
     }
   }
 
-  /** The command is done: the windows left while it ran go. */
   unmountLeft(): void {
     for (const m of this.left.splice(0)) this.unmount(m);
   }
 
-  private mount(window: WindowId): void {
+  private mount(window: PageId): void {
     const win = this.editor.session.windows.get(window);
     if (!win) throw new Error(`editor page: no window ${String(window)}`);
     const loaded = this.editor.texts.models.get(win.buffer);
@@ -313,10 +299,9 @@ export class EditorWindows {
   }
 
   /**
-   * Which window draws the filled caret: the current one, while its pane
-   * has the keys (`hasKeys`, the answer a terminal's cursor reads too: not
-   * while the file tree, a picker, a command line or another pane has
-   * them). The others draw it hollow (`MonacoView.showKeys`).
+   * The current window draws the filled caret, while its pane has the keys
+   * (`hasKeys`, the answer a terminal's cursor reads too); the others draw it
+   * hollow.
    */
   syncActive(): void {
     const { current } = this.editor.session;
@@ -326,7 +311,6 @@ export class EditorWindows {
     }
   }
 
-  /** The window's options (`core/options/window.ts`) to its editor, when they changed. */
   private applyOptions(m: Mounted): void {
     const get = (name: EditorSettingKey) =>
       this.editor.options.get(name, m.lines, m.window);
@@ -339,12 +323,10 @@ export class EditorWindows {
     m.view.setInvisibles(marks);
   }
 
-  /** `applyOptions` for every window: what the options say may have changed for any. */
   applyEveryOptions(): void {
     for (const m of this.there.values()) this.applyOptions(m);
   }
 
-  /** Each window's frame in its place, and its editor as large as its room there. */
   layout(): void {
     for (const m of this.there.values()) {
       const size = this.placeFrame(m.window, m.frame);
@@ -353,11 +335,10 @@ export class EditorWindows {
   }
 
   /**
-   * Window `window`'s frame into its place's slot (else the page's hidden
-   * holder: a current window off screen still runs its engine), and the
-   * size its editor takes there: the slot's, less the status line.
+   * Window `window`'s frame into its place's slot (else the hidden holder), and
+   * the size its editor takes there: the slot's less the path line.
    */
-  private placeFrame(window: WindowId, frame: HTMLElement): Size {
+  private placeFrame(window: PageId, frame: HTMLElement): Size {
     const slot = this.slots.get(window);
     const parent = slot ?? this.holder;
     if (frame.parentElement !== parent) parent.append(frame);
@@ -367,7 +348,6 @@ export class EditorWindows {
     );
     this.writePath(window, frame);
     if (slot === undefined) return this.lastSize;
-    // The editor's room is its host's: the slot less the path line.
     const host = frame.querySelector(":scope > .devhub-editor-window");
     const size = {
       width: host?.clientWidth ?? 0,
@@ -377,8 +357,7 @@ export class EditorWindows {
     return size;
   }
 
-  /** What the window shows, in its path line. */
-  private writePath(window: WindowId, frame: HTMLElement): void {
+  private writePath(window: PageId, frame: HTMLElement): void {
     const s = this.editor.session;
     const win = s.windows.get(window);
     if (win === undefined) return;

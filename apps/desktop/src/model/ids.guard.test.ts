@@ -43,8 +43,13 @@ const EDGES: Readonly<Record<string, string>> = {
   // The readers of a call are typed one by one, their list as a whole here:
   // the first is `agent`, which reads an Agent's id.
   "ipc/conversation.ts: as AgentId": "read by the call's first reader",
+  // What gives a number its id gives back what is no number, to be set aside:
+  // here the number was read.
+  "model/tasksStorage/old/ended.ts: as TaskId": "the id just given",
   // The place in a script's `printf` the shell puts the session in.
   "main/agent/conversation/opencode/launch.ts: as SessionId": "the shell's",
+  // The number a record of version 1 named its task by.
+  "model/tasksStorage/old/beforeTasks.ts: taskId": "a kept record's",
 };
 
 const DECLARED =
@@ -150,7 +155,7 @@ describe("an id of DevHub's", () => {
       expect.arrayContaining(Object.values(ALSO_CALLED)),
     );
     expect([...types.keys()]).toEqual(
-      expect.arrayContaining(["AgentId", "TaskId", "PtyId", "BrowserTabId"]),
+      expect.arrayContaining(["AgentId", "TaskId", "PtyId", "PageId"]),
     );
   });
 

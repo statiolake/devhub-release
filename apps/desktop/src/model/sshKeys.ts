@@ -1,26 +1,6 @@
 /**
- * `[[ssh.keys]]` (`docs/secrets.md`, "SSH"; `docs/decisions/secrets.md`,
- * records 2 and 3): the rules of the SSH keys DevHub uses, which are
- * declared in `configTables/ssh.ts`.
- *
- *     [[ssh.keys]]
- *     key = "devhub://ssh/deploy"             # a private key, held only in memory
- *     passphrase = "devhub://ssh/deploy-pass" # when the stored key is encrypted
- *     hosts = ["build.example.com"]           # the only hosts it signs for
- *
- *     [[ssh.keys]]
- *     file = "~/.ssh/id_ed25519"              # a key on disk, read where it is
- *     passphrase = "op://Private/Laptop SSH/passphrase"
- *
- * - `key`: a secret reference to the private key's text. DevHub's own SSH
- *   agent holds it in memory and signs with it (`main/secrets/ssh/`).
- * - `file`: a key file on this machine. With a `passphrase`, DevHub's
- *   agent reads and decrypts it itself and signs with it, so ssh never asks
- *   for the passphrase and the passphrase never leaves DevHub; without one,
- *   it is ssh's to read as ever.
- * - `passphrase`: a reference to the key's passphrase.
- * - `hosts`: for a `key`, the only hosts it signs for, as ssh names them
- *   in known_hosts. Not (yet) for a `file`.
+ * The rules of an entry of `[[ssh.keys]]` (`docs/secrets.md`, "SSH"), declared
+ * in `configTables/ssh.ts`.
  */
 
 import type { SshKeyEntry } from "./configTables/ssh.js";
@@ -30,10 +10,9 @@ import {
   ABSOLUTE_OR_BELOW_HOME_WORDS,
 } from "./homePath.js";
 
-/** A key of an entry, as a sentence names it: only one it has. */
+/** Only a key an entry has. */
 const named = (key: keyof SshKeyEntry) => `\`${key}\``;
 
-/** What an entry takes, as its refusal says it. */
 export const SSH_KEYS_RULE = `\`[[ssh.keys]]\` の各項目は ${named("key")}（秘密鍵の参照）か ${named("file")}（鍵のファイル: ${ABSOLUTE_OR_BELOW_HOME_WORDS}）のどちらか一方と、要るなら ${named("passphrase")}（パスフレーズの参照）を書きます。${named("hosts")} は ${named("key")} の鍵だけに書け、ホスト名（build.example.com）を 1 つ以上並べます。`;
 
 /**
@@ -45,8 +24,8 @@ export const SSH_KEYS_RULE = `\`[[ssh.keys]]\` の各項目は ${named("key")}�
 const HOST = /^[A-Za-z0-9._:\-[\]]+$/u;
 
 /**
- * What is wrong with an entry whose values are each of their kind, its references references, with the key it is
- * about (`key`, `hosts[1]`), or undefined.
+ * For an entry whose values are each of their kind, its references references;
+ * `at`: the key it is about (`key`, `hosts[1]`).
  */
 export function sshKeyProblem(
   entry: SshKeyEntry,

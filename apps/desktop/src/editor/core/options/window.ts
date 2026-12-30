@@ -1,15 +1,3 @@
-/**
- * The window options (`:help 'wrap'`, `editor.line_numbers`, `editor.relative_line_numbers`,
- * `editor.show_whitespace`, `editor.cursor_line`, `editor.scroll_off`): a value per window, copied to
- * a split, which the page gives that window's Monaco editor
- * (`monaco/options.ts` `windowOptions`); and the buffer's file format and
- * BOM, shown by `:set` and never set here (`info`: the file keeps its own,
- * written back as it was read).
- *
- * The defaults are the Editor's look, not Vim's where they
- * differ: line numbers are on, as in VS Code.
- */
-
 import { defineOption } from "../registry";
 
 export const wrap = defineOption({

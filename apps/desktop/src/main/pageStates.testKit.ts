@@ -1,13 +1,11 @@
-/** A page that listens to a state of main's, for the tests of what moves one. */
-
 import type { State } from "../ipc/calls.js";
 import { PageState, sayThrough } from "./pageStates.js";
 import { fakeOf } from "../model/fake.testKit.js";
 
 /**
- * A page that begins to listen to `state` now, `stands` being main's answer
- * of it. The answer: what it was told, in order, how it stood first; asked
- * for, main's turn has ended.
+ * A page that begins to listen to `state` now, `stands` being main's answer of
+ * it. The answer: what it was told, in order, how it stood first; main's turn
+ * has ended as it is asked for.
  */
 export function heardOf<T>(
 	state: State<T> & { readonly channel: string },

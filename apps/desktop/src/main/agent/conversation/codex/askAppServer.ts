@@ -3,6 +3,7 @@
 import { machineScript } from "../../../runtime/machineScript.js";
 import { profileRun, withSecretReader } from "../../../secrets/secretLaunch.js";
 import { OperationDeadline } from "../../../terminal/command.js";
+import { TICK_FUNCTION } from "../../../terminal/processTree.js";
 import { CancellationToken } from "../../../terminal/ports.js";
 import { withSession } from "../sessionArgs.js";
 import { codexStructuredArgs } from "./sessionArgs.js";
@@ -16,17 +17,18 @@ import type { ProtocolCall } from "../protocolAdapter.js";
 /**
  * `app-server` answers on stdin that stays open: at end of input it exits
  * without answering what is still in flight. So the requests go in, and the
- * input is held open until every answer waited for has come out — or the
- * server has ended — and then closed, which ends the server. The
- * answer is recognised by its top-level id, first or last in the object and
- * however the JSON is spaced; a pattern tied to one serializer's spacing left
- * the input open until the deadline.
+ * input is held open until every answer waited for has come out — or the server
+ * has ended — and then closed, which ends the server. The answer is recognised
+ * by its top-level id, first or last in the object and however the JSON is
+ * spaced; a pattern tied to one serializer's spacing leaves the input open
+ * until the deadline.
  */
-const ASKING_SCRIPT = `want=$1
+const ASKING_SCRIPT = `${TICK_FUNCTION}
+want=$1
 shift
 d=$(mktemp -d) || exit 70
 trap 'rm -rf "$d"' EXIT
-{ cat; until [ -e "$d/done" ]; do sleep 0.1; done; } | "$@" | {
+{ cat; until [ -e "$d/done" ]; do tick; done; } | "$@" | {
 	left=$want
 	while IFS= read -r l; do
 		printf '%s\\n' "$l"
@@ -41,15 +43,12 @@ trap 'rm -rf "$d"' EXIT
 }
 `;
 
-/** The id `initialize` goes out under; the questions take the ones after it. */
 const GREETING = 1;
 
-/** What app-server answered one question: its result, or why it gave none. */
 export type AppServerAnswer =
 	| { readonly result: unknown }
 	| { readonly refusal: Error };
 
-/** The result of `answer`; what app-server refused is thrown. */
 export function granted(answer: AppServerAnswer): unknown {
 	if ("refusal" in answer) throw answer.refusal;
 	return answer.result;
@@ -64,13 +63,12 @@ export async function askAppServer(
 	at: ProfileOnMachine,
 	asked: {
 		readonly questions: readonly ProtocolCall[];
-		/** Greeted for a turn's permission profiles too (`codexInitialize`). */
+		/** `codexInitialize`'s. */
 		readonly profiles?: boolean;
 		/** Arguments beside the profile's. */
 		readonly args?: readonly string[];
 		/** What could not be done, when it is not answered. */
 		readonly what: string;
-		/** What that is thrown as. */
 		readonly failure: new (reason: string) => Error;
 		readonly tooLong: string;
 	},
@@ -99,9 +97,7 @@ export async function askAppServer(
 			machineScript(ASKING_SCRIPT, [
 				questions.map(({ id }) => id).join(" "),
 				at.profile.command,
-				// It goes on with no thread: whichever the profile's arguments pick
-				// (a resumed Agent's, a terminal profile's `resume --last`) is left
-				// out.
+				// It goes on with no thread, whichever the profile's arguments pick.
 				...codexStructuredArgs([
 					...(asked.args ?? []),
 					...withSession({ kind: "codex", args: at.profile.args }, []),

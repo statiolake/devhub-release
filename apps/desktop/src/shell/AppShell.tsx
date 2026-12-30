@@ -1,14 +1,6 @@
 /**
- * The shell region of the window's document (`window/ShellDocument.tsx`):
- * the window's ground, in the flow under every other region.
- *
- * The title bar over both columns when `appearance.title_bar` says `shown`,
- * the two states in which no region is laid over the content — starting, and
- * nothing selected — and the seam between the two halves of a split. The
- * Sidebar, the Agents, the page hosts and the Editors are regions of their
- * own, positioned over this one from the window's arrangement.
- *
- * What goes wrong here is handed to main and drawn with the notices.
+ * The shell region of the window's document (`window/ShellDocument.tsx`): the
+ * window's ground, in the flow under every other region.
  */
 
 import { titleBarShown } from "./appearance";
@@ -28,8 +20,6 @@ export function AppShell() {
 }
 
 function Workbench() {
-  // What the workbench draws, and nothing else of the Model: a snapshot in
-  // which none of it moved draws nothing here.
   const view = useModel(["snapshot", "appearance"], ({ snapshot, ...rest }) =>
     snapshot === undefined
       ? undefined
@@ -51,7 +41,6 @@ function Workbench() {
   }, [started]);
 
   if (view === undefined) {
-    // The ground alone, under it (`styles/start.css`).
     return <main className="app-shell" aria-busy="true" />;
   }
 
@@ -61,13 +50,7 @@ function Workbench() {
       data-readiness={view.readiness}
       data-title-bar={view.titleBar}
     >
-      {/* Nothing here says "over here". An unread Agent is announced by the
-          window itself — a Dock badge, and a critical bounce while DevHub is
-          not in front. See `main/shell/windowAttention.ts`. */}
-      {/* Written once, for both chromes: which of
-          the two windows this page is in is answered in the stylesheet and
-          nowhere else, so nothing here has to ask. With `hidden` the bar is
-          not drawn and the Sidebar keeps the lights' band itself. */}
+      {/* The stylesheet alone answers which chrome is up: with `hidden` the bar is not drawn. */}
       <TitleBar
         sidebarCollapsed={view.sidebarCollapsed}
         canGoBack={view.canGoBack}
@@ -75,16 +58,10 @@ function Workbench() {
         keepAwake={view.keepAwake}
         unreadNotifications={view.unreadNotifications}
       />
-      {/* And the same band in the other chrome, where there is no bar to be
-          it. The Sidebar's region starts below it, so nothing covers it.
-          See `styles/layout.css`. */}
+      {/* What the window is dragged by where it has no bar (`styles/layout.css`). */}
       <div className="window-drag-strip">
         {view.titleBar === "hidden" ? <ChordKeys /> : null}
       </div>
-      {/* No Sidebar here either, and no Agent's pane: both are regions of
-          their own, laid over this one. What is left of the content area is
-          the two states in which no region is laid over it, and the seam of
-          a split. */}
       <div className="app-shell-content">
         <SurfaceViewport />
       </div>

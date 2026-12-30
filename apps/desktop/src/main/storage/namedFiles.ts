@@ -11,12 +11,12 @@ import type { FileSaid } from "./fileSaid.js";
 import { asideName } from "./jsonFile.js";
 
 /**
- * How the file that names them read. `unread`: what it named is not known, as
- * it did not read or is not there. `newer`: it is a newer DevHub's, and so are the files it names.
+ * How the file that names them read. `unread`: it did not read, or is not
+ * there. `newer`: it is a newer DevHub's, and so are the files it names.
  */
 export type NamingFile = "whole" | "unread" | "newer";
 
-/** `there`: whether the file at `path` was there before it was read; `refused`: why it did not read whole. */
+/** `there`: whether the file at `path` was there before it was read. */
 export function namingFile(
 	path: string,
 	there: boolean,

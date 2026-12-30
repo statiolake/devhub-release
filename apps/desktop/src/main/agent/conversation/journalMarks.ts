@@ -1,10 +1,8 @@
 /**
  * The marks a host puts in the journal (`out`) between two CLIs of one
- * conversation, made and read here: how an adapter, live or replaying, learns
- * that the CLI after one is another, and on what. Every protocol has the same
- * ones; what each does at one is its adapter's. (DevHub's own words among
- * those written to a CLI are another file's: `ownLines.ts`. How a host ended
- * is `hostOver.ts`.)
+ * conversation: how an adapter, live or replaying, learns that the CLI after
+ * one is another, and on what. Every protocol has the same ones; what each does
+ * at one is its adapter's.
  */
 
 import { quotedStart } from "../../../model/programSaid.js";
@@ -13,9 +11,7 @@ import { type SessionId, sessionId } from "../../../model/ids.js";
 import { entryId, type EntryId } from "../../../model/conversation.js";
 
 export type JournalMark =
-	/** The CLI was stopped and started again on the same session. */
 	| { readonly type: "devhub_restart" }
-	/** The CLI was started again on another session (`/resume`). */
 	| { readonly type: "devhub_resume"; readonly session: SessionId }
 	/**
 	 * The CLI was started again on the session cut short before the message
@@ -32,7 +28,6 @@ export type JournalMark =
 	/** It could not be cut, and why. */
 	| { readonly type: "devhub_fork_failed"; readonly reason: string };
 
-/** A mark's line. */
 export function markLine(mark: JournalMark): string {
 	return devhubLine(mark);
 }
@@ -50,7 +45,6 @@ export function rewindMark(from: EntryId, fresh: boolean): string {
 /** A mark that does not say what it is to: it is skipped, and said (`TranscriptWriter.read`). */
 export class UnreadableMark extends Error {}
 
-/** The mark `line` is, or undefined for one a CLI printed (or a line of DevHub's that is no mark). */
 export function markOf(line: string): JournalMark | undefined {
 	const type = lineTypeOf("mark", line);
 	if (type === undefined) return undefined;

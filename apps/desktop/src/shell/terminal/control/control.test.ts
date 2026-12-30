@@ -2,16 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BELOW_ROWS } from "../../../ipc/terminalControl";
 import { terminalKey, type KeyLike } from "./controlKeys";
 import { applyView, hlOf, newTerminalView } from "./terminalView";
-
-/** The colours of a view's marks, each its own. */
-const COLORS = {
-  foreground: 0xffffff,
-  background: 0,
-  selection: 1,
-  found: 2,
-  current: 3,
-  currentText: 4,
-};
+import { COLORS } from "./terminalView.testKit";
 
 const key = (k: string, code = "", mods: Partial<KeyLike> = {}): KeyLike => ({
   key: k,

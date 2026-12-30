@@ -1,27 +1,22 @@
 /**
- * `@devhub/api` (`packages/extension-api`) as an extension sees it: the d.ts
- * compiles on its own with no Node or DOM types (a `ui` part is a Worker, a
- * later part kind WASM), the sample extension compiles against it resolved
- * through the package's `exports` as esbuild and Node would, misuse does
- * not compile, and every member of the API is a message in
- * `API_MEMBERS` (`src/model/extensions/apiMembers.ts`).
+ * `@devhub/api` (`packages/extension-api`) as an extension sees it. A `ui` part
+ * is a Worker, and a later part kind WASM, so its d.ts has to compile with no
+ * Node or DOM types.
  */
 
+import { makeTempDir } from "../../src/model/temp.testKit";
 import {
   cpSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   API_MEMBERS,
   EXTENSION_API_VERSION,
@@ -70,11 +65,10 @@ function diagnostics(
   });
 }
 
-/** An extension's checkout: its sources, `@devhub/api` and `@types/node` in its node_modules. */
 let extension: string;
 
 beforeAll(() => {
-  extension = mkdtempSync(join(tmpdir(), "devhub-api-"));
+  extension = makeTempDir("devhub-api-");
   mkdirSync(join(extension, "node_modules/@devhub"), { recursive: true });
   mkdirSync(join(extension, "node_modules/@types"), { recursive: true });
   symlinkSync(PACKAGE, join(extension, "node_modules/@devhub/api"), "dir");
@@ -88,13 +82,8 @@ beforeAll(() => {
   );
 });
 
-afterAll(() => {
-  rmSync(extension, { recursive: true, force: true });
-});
-
 const src = (name: string) => join(extension, "src", name);
 
-/** A part whose `activate` is `body`, written into the extension. */
 function snippet(body: string): string {
   const file = src(`snippet-${Math.random().toString(36).slice(2)}.ts`);
   writeFileSync(
@@ -139,8 +128,7 @@ describe("@devhub/api", { timeout: 60_000 }, () => {
     ["bundler", BUNDLER],
     ["nodenext", NODENEXT],
   ])("compiles the sample extension resolved as %s", (_name, options) => {
-    // The ui and toolchain parts use no Node types, std included; the
-    // machine part does.
+    // Of the sample's parts, the machine one alone uses Node types.
     expect(diagnostics([src("ui.ts"), src("toolchain.ts")], options)).toEqual(
       [],
     );
@@ -200,8 +188,8 @@ describe("@devhub/api", { timeout: 60_000 }, () => {
 });
 
 /**
- * The paths of every callable member: `ExtensionContext`'s, and those of
- * the handles it gives out, each under its own prefix.
+ * `ExtensionContext`'s members, and those of the handles it gives out, each
+ * under its own prefix.
  */
 function members(): string[] {
   const program = ts.createProgram([DTS], STRICT);

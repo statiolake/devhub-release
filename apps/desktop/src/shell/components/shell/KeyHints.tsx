@@ -1,8 +1,7 @@
 /**
- * The two or three keys that matter where nothing is yet: an empty
- * Workspace, an empty Editor buffer (`docs/design-language.md`, "Where a key
- * is told"). Each is a thing one does and the keys in effect for it; one the
- * person has bound to nothing is not listed.
+ * The two or three keys that matter where nothing is yet
+ * (`docs/design-language.md`, "Where a key is told"). One the person has bound to nothing
+ * is not listed.
  */
 
 import { displayKeys } from "../../../model/keyNotation";

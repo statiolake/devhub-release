@@ -1,13 +1,11 @@
 /**
- * The build this page is of (`main/web/pageBuild.ts`), said with everything
- * it asks of DevHub: a DevHub of another build answers that and nothing else
- * (`ANOTHER_BUILD`, `docs/web-ui.md`, "When DevHub is another build").
+ * Asking DevHub, as the page of its build (`docs/web-ui.md`, "When DevHub is
+ * another build").
  */
 
 import { PAGE_BUILD, PAGE_SECRET } from "../ipc/webWire";
 import { keptSecret } from "./pageSecret";
 
-/** The address `path` of DevHub's, with the build of the page that asks and `more`. */
 function askedAt(
   path: string,
   more: Readonly<Record<string, string>> = {},
@@ -26,7 +24,10 @@ export type Fetch = (
   more?: Readonly<Record<string, string>>,
 ) => Promise<Response>;
 
-/** Asks DevHub, as the page of its build and with its half of the sign-in: the one way it is asked. */
+/**
+ * The one way DevHub is asked: with the page's build and its half of the
+ * sign-in.
+ */
 export const askDevHub: Fetch = (path, init, more) => {
   const headers = new Headers(init.headers);
   const secret = keptSecret();
@@ -35,10 +36,8 @@ export const askDevHub: Fetch = (path, init, more) => {
 };
 
 /**
- * Whether the page was loaded by asking for it again: what DevHub serves
- * now, then, and not a copy the browser kept and brought back. One that does
- * not say how it was loaded is not loaded again for it: no page may do so
- * without end.
+ * Whether the page was loaded by asking for it again. One that does not say how
+ * it was loaded counts as that: no page may load itself again without end.
  */
 export function loadedAgain(): boolean {
   const [loaded] = performance.getEntriesByType(

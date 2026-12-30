@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 // A stand-in `codex app-server` that streams for as long as it runs, for the
 // main-process load harness (`load.mjs`). The handshake's answers are the
-// captured ones (codex-greeting.capture.ndjson, matched by method); each
-// `turn/start` begins work that never ends: an agent message grown by a delta
-// every STEP ms, a command run, token usage, and every few rounds the turn
-// completed and the next one started, as the person would.
+// captured ones (codex-greeting.capture.ndjson, matched by method); a
+// `turn/start` begins work that never ends.
 import { spoken, STEP } from "./streamPace.mjs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { readFileSync } from "node:fs";
@@ -20,12 +18,10 @@ const capture = fileURLToPath(
 const methods = new Map();
 const results = new Map();
 const notices = new Map();
-let lastMethod;
 for (const line of readFileSync(capture, "utf8").split("\n")) {
   if (line.startsWith("> ")) {
     const v = JSON.parse(line.slice(2));
     if (v.id !== undefined) methods.set(v.id, v.method);
-    lastMethod = v.method;
   } else if (line.startsWith("< ")) {
     const v = JSON.parse(line.slice(2));
     if (v.id !== undefined && v.result !== undefined)
@@ -33,7 +29,6 @@ for (const line of readFileSync(capture, "utf8").split("\n")) {
     else if (v.method === "thread/started") notices.set("thread/start", v);
   }
 }
-void lastMethod;
 const out = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const thread = results.get("thread/start").thread.id;
 let n = 0;
@@ -42,7 +37,6 @@ const note = (method, params) =>
   out({ method, params, emittedAtMs: Date.now() });
 
 let turn;
-/** The turn under way, as Codex says it. */
 const turnNow = (status) => ({ id: turn, items: [], status, error: null });
 const saysStarted = () => {
   note("turn/started", { threadId: thread, turn: turnNow("inProgress") });

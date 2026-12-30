@@ -1,7 +1,6 @@
 /**
- * The state a run starts from (`startingState.ts`): what an older `state.json`
- * kept that has a file of its own now is in that file, on disk, before
- * `state.json` is written without it.
+ * What an older `state.json` kept that has a file of its own now is in that
+ * file, on disk, before `state.json` is written without it.
  */
 
 import { hushed } from "../../model/console.testKit.js";
@@ -21,14 +20,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultConfig } from "../../model/config.js";
 import { sessionId } from "../../model/ids.js";
 import { ownDirectory } from "../../model/profile.js";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
 import { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
 import { stateUnread } from "./stateUnread.js";
 import { stateWhole } from "../storage/stateStore.js";
 import { startingState } from "./startingState.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const WRITTEN = fileURLToPath(
 	new URL("../../../test/fixtures/written/2026-12-22/", import.meta.url),
@@ -37,14 +33,13 @@ const WRITTEN = fileURLToPath(
 let userData: string;
 let own: string;
 beforeEach(() => {
-	userData = makeScratchDir("starting-state");
+	userData = makeTempDir("starting-state-");
 	own = ownDirectory(userData);
 	mkdirSync(own, { recursive: true, mode: 0o700 });
 	hushed("warn");
 });
 afterEach(() => {
 	vi.restoreAllMocks();
-	removeScratchDir(userData);
 });
 
 const place = (written: string, as: string) => {

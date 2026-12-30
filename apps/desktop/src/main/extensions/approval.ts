@@ -1,21 +1,18 @@
-/**
- * The approval (`docs/extensions.md`, "Capabilities"): what a
- * version asks for is shown in Settings ▸ Extensions, and its Allow writes
- * it to the lock (`recordApproval`); a version that asks for more than was
- * approved does not run until allowed again. Nothing asks at launch or at
- * activation.
- *
- * What is approved is each part's `effectiveCapabilities` (a `ui` part's
- * server counts as `host.exec`), the set the broker checks.
- */
-
 import { joined } from "../../model/japaneseSpacing.js";
-import type { ExtensionAsk } from "../../model/extensions/status.js";
+import { cutTo, NAME_CHARS } from "../../model/cutText.js";
+import { goesUp } from "../../model/pathNames.js";
+import { shellQuote } from "../../model/shellQuote.js";
+import { unseenSpelled } from "../../model/unseenCharacters.js";
+import type {
+	ExtensionAsk,
+	ExtensionAskItem,
+} from "../../model/extensions/status.js";
 import type {
 	Capability,
 	PartRole,
 } from "../../../../../packages/extension-api/devhub.js";
 import {
+	capabilitiesAsked,
 	effectiveCapabilities,
 	HOST_SENSITIVE,
 	type ApprovedCapabilities,
@@ -26,25 +23,16 @@ import {
 	GIT_DIRECTORIES,
 	NODE_PROGRAM,
 	PART_ROLES,
+	type PartManifest,
+	type ServerDeclaration,
 	WORKSPACE_FOLDER,
 } from "../../model/extensions/manifest.js";
 import type { LockEntry } from "./lock.js";
 import { isWithin, pathBelow } from "../../model/pathWithin.js";
 
-/** Each part's effective capabilities: what Allow approves. */
-export function asked(manifest: ExtensionManifest): ApprovedCapabilities {
-	const out: Partial<Record<PartRole, readonly Capability[]>> = {};
-	for (const role of PART_ROLES) {
-		const part = manifest.parts[role];
-		if (part !== undefined) out[role] = effectiveCapabilities(role, part);
-	}
-	return out;
-}
-
 /**
- * What the lock approved for this version, when it covers every part's
- * capabilities; `null` when it has not been allowed (never, or the version
- * asks for more).
+ * What the lock approved for this version; `null` when that does not cover
+ * every part's capabilities.
  */
 export function approvedFor(
 	entry: LockEntry | undefined,
@@ -52,7 +40,7 @@ export function approvedFor(
 ): ApprovedCapabilities | null {
 	const approved = entry?.approved;
 	if (approved === undefined) return null;
-	const asks = asked(manifest);
+	const asks = capabilitiesAsked(manifest);
 	for (const role of PART_ROLES) {
 		const given = approved[role] ?? [];
 		if (!(asks[role] ?? []).every((capability) => given.includes(capability)))
@@ -61,7 +49,6 @@ export function approvedFor(
 	return approved;
 }
 
-/** Each capability in a person's words (`docs/extensions.md`, "Capabilities"). */
 const CAPABILITY_WORDS: Readonly<Record<Capability, string>> = {
 	"ui.read":
 		"アクティブなエディタ（ワークスペースのフォルダにあるファイルだけ）とワークスペースの情報、テーマ、エージェントの一覧を読む",
@@ -74,7 +61,7 @@ const CAPABILITY_WORDS: Readonly<Record<Capability, string>> = {
 	layout:
 		"ペーンを並べ替える・開く・閉じる、開いているものの名前（ターミナルやページの題）を見る（コマンドは実行しない）",
 	languages:
-		"宣言した言語サーバーを使う（その言語でマスターが開いたファイルは、ワークスペースのフォルダの外のものも、サーバーとフックが本文を見る）",
+		"次の言語サーバーを使う（その言語でマスターが開いたファイルは、ワークスペースのフォルダの外のものも、サーバーとフックが本文を見る）",
 	"clipboard.write": `このマシンのクリップボードに書き込む`,
 	"browser.open": `このマシンのブラウザで URL を開く`,
 	links: "エージェントの横で開かれるファイルリンクを受け取る",
@@ -86,107 +73,196 @@ const CAPABILITY_WORDS: Readonly<Record<Capability, string>> = {
 	"links.open": "devhub: リンクを DevHub の中で開く",
 	"browser.pick": "ブラウザのページの要素を選んでもらう",
 	"clipboard.read": `このマシンのクリップボードを読む`,
-	secrets: "DevHub に保存した秘密情報を読む",
-	"host.fs": `このマシンの宣言したパスのファイルを扱う`,
-	"host.exec": `このマシンで宣言したプログラムを実行`,
-	"host.net": `このマシンから宣言した送信先に接続`,
+	secrets:
+		"設定で次の名前に割り当てた秘密情報を読む、DevHub に保存したものは書き換える",
+	"host.fs": "このマシンの次のファイルを扱う",
+	"host.exec":
+		"このマシン、またはパートが動く場所の外で次のプログラムを実行（引数は拡張機能が決める）",
+	"host.net": "このマシンから次の送信先に接続",
+};
+
+const RUNS: Readonly<Record<PartRole, string>> = {
+	ui: "このマシンで動く",
+	machine: "ワークスペースのマシン（SSH ならそのホスト）で動く",
+	toolchain: "ワークスペースのコンテナー（なければそのマシン）で動く",
 };
 
 /** `${extension}/bin/<os-arch>/<name>`: one binary the asset ships per platform. */
 const BUNDLED_BINARY = /^\$\{extension\}\/bin\/[^/]+\/(.+)$/u;
 
-/** A place as the person reads it: the Workspace's folder, its Git directories, the asset. */
-function placeWords(path: string): string {
-	if (path === WORKSPACE_FOLDER) return "ワークスペースのフォルダ";
-	if (path === GIT_DIRECTORIES) return "ワークスペースの Git のフォルダ";
-	for (const [start, words] of [
-		[WORKSPACE_FOLDER, "ワークスペースの"],
-		[EXTENSION_DIRECTORY, "同梱の"],
-	] as const) {
-		const below = pathBelow(path, start);
-		if (below) return `${words} ${below}`;
-	}
-	return path;
+/**
+ * A word of the manifest as it is written there, set apart from the words
+ * around it: one with a space or anything but ASCII is in quotes, so that none
+ * reads as DevHub's own sentence going on.
+ */
+function given(word: string): string {
+	return /^[!-~]+$/u.test(word) ? word : unseenSpelled(shellQuote(word));
 }
 
-/**
- * Programs a part runs: a binary shipped once per platform is one line
- * ("同梱バイナリ review-relay を実行（4 プラットフォーム）"), the rest one each.
- */
-function execWords(programs: readonly string[]): string[] {
-	const bundled = new Map<string, number>();
-	const others: string[] = [];
-	for (const program of programs) {
-		const name = BUNDLED_BINARY.exec(program)?.[1];
-		if (name === undefined) others.push(program);
-		else bundled.set(name, (bundled.get(name) ?? 0) + 1);
+function placeWords(path: string): string {
+	if (path === GIT_DIRECTORIES) return "ワークスペースの Git のフォルダ";
+	for (const [start, folder, inside] of [
+		[WORKSPACE_FOLDER, "ワークスペースのフォルダ", "ワークスペースの"],
+		[EXTENSION_DIRECTORY, "拡張機能のフォルダ", "同梱の"],
+	] as const) {
+		const below = pathBelow(path, start);
+		if (below === undefined) continue;
+		if (below === "") return folder;
+		// Not inside it, however it starts.
+		return goesUp(below)
+			? `${folder}から見た ${given(below)}`
+			: `${inside} ${given(below)}`;
 	}
+	return given(path);
+}
+
+function fsWords(fs: {
+	readonly read: readonly string[];
+	readonly write: readonly string[];
+}): string[] {
 	return [
-		...[...bundled].map(([name, count]) =>
-			count === 1
-				? `同梱バイナリ ${name} を実行`
-				: `同梱バイナリ ${name} を実行（${count} プラットフォーム）`,
-		),
-		...others.map((program) => joined(placeWords(program), "を実行")),
+		...fs.read.map((path) => joined(placeWords(path), "を読む")),
+		...fs.write.map((path) => joined(placeWords(path), "に書き込む")),
 	];
 }
 
-/**
- * What a version asks for, part by part, as the settings window shows it
- * before Allow: each part's effective capabilities in words (the
- * host-sensitive ones of parts that may run remotely marked as needing a
- * per-host grant there), its `node` flags and the servers it starts.
- */
+function execWords(programs: readonly string[]): ExtensionAskItem[] {
+	const bundled = new Map<string, string[]>();
+	const others: string[] = [];
+	for (const program of programs) {
+		const name = goesUp(program)
+			? undefined
+			: BUNDLED_BINARY.exec(program)?.[1];
+		if (name === undefined) others.push(program);
+		else bundled.set(name, [...(bundled.get(name) ?? []), program]);
+	}
+	return [
+		...[...bundled].map(([name, paths]) => {
+			const text = joined("同梱バイナリ", given(name), "を実行");
+			return paths.length === 1
+				? { text }
+				: {
+						text: `${text}（${String(paths.length)} プラットフォーム）`,
+						details: paths.map(placeWords),
+					};
+		}),
+		...others.map((program) => ({
+			text: joined(placeWords(program), "を実行"),
+		})),
+	];
+}
+
+const serverName = ({ id }: ServerDeclaration): string => `サーバー ${id}`;
+
+function serverItem(server: ServerDeclaration): ExtensionAskItem {
+	// Whole: what a program is told to do is as much of it as its name.
+	const command = server.command
+		.map((word) =>
+			word === NODE_PROGRAM
+				? "Node"
+				: isWithin(word, EXTENSION_DIRECTORY)
+					? placeWords(word)
+					: given(word),
+		)
+		.join(" ");
+	const start = `${serverName(server)} を起動`;
+	const { package: installed, version, initOptionsSection: section } = server;
+	const options = (name: string, value: object) =>
+		Object.keys(value).length === 0
+			? []
+			: [`${name}: ${unseenSpelled(JSON.stringify(value))}`];
+	return {
+		text: command === "" ? start : `${start}（${command}）`,
+		details: [
+			`対象の言語: ${server.languages.map((one) => (one === "*" ? "すべて" : given(one))).join("、")}`,
+			...(installed === undefined
+				? []
+				: [
+						joined(
+							"DevHub がインストールするパッケージ:",
+							given(installed),
+							version === undefined ? "" : given(version),
+						),
+					]),
+			...(section === undefined
+				? []
+				: [
+						`サーバーに渡すエディタ設定: ${section === "" ? "すべて" : given(section)}`,
+					]),
+			...options("初期化オプション", server.initializationOptions),
+			...options("サーバーの設定", server.settings),
+		],
+	};
+}
+
+/** What a capability is held to by the rest of the manifest, all of it. */
+function reachOf(
+	capability: Capability,
+	manifest: ExtensionManifest,
+	role: PartRole,
+	part: PartManifest,
+): readonly string[] {
+	switch (capability) {
+		case "host.fs":
+			return fsWords(part.host?.fs ?? { read: [], write: [] });
+		case "host.exec":
+			return [
+				...execWords(part.host?.exec ?? []).map(({ text }) => text),
+				// Started on this Mac, which is what makes it this capability's.
+				...(role === "ui"
+					? part.servers.map((server) => `${serverName(server)} を起動`)
+					: []),
+			];
+		case "host.net":
+			return part.host?.net.map(given) ?? [];
+		case "languages":
+			return part.servers.map(serverName);
+		case "secrets":
+			return manifest.secrets
+				.filter((secret) => secret.part === role)
+				.map(
+					({ slot, description }) =>
+						`${given(slot)}: ${unseenSpelled(description)}`,
+				);
+		default:
+			return [];
+	}
+}
+
 export function asks(manifest: ExtensionManifest): ExtensionAsk[] {
 	return PART_ROLES.flatMap((role) => {
 		const part = manifest.parts[role];
 		if (part === undefined) return [];
 		const capabilities = effectiveCapabilities(role, part).map(
-			(capability) => ({
-				text:
-					role !== "ui" && HOST_SENSITIVE.has(capability)
-						? `${CAPABILITY_WORDS[capability]}（リモートホストでは個別の許可が必要）`
-						: CAPABILITY_WORDS[capability],
-				capability,
-			}),
+			(capability): ExtensionAskItem => {
+				const details = reachOf(capability, manifest, role, part);
+				return {
+					text:
+						role !== "ui" && HOST_SENSITIVE.has(capability)
+							? `${CAPABILITY_WORDS[capability]}（リモートホストでは個別の許可が必要）`
+							: CAPABILITY_WORDS[capability],
+					capability,
+					...(details.length === 0 ? {} : { details }),
+				};
+			},
 		);
 		const node = part.node;
-		const flags =
+		const flags: readonly ExtensionAskItem[] =
 			node === undefined
 				? []
 				: [
-						...node.fs.read.map((path) => joined(placeWords(path), "を読む")),
-						...node.fs.write.map((path) =>
-							joined(placeWords(path), "に書き込む"),
-						),
+						...fsWords(node.fs).map((text) => ({ text })),
 						...execWords(node.exec),
-						...(node.worker ? ["Worker を起動"] : []),
+						...(node.worker ? [{ text: "Worker を起動" }] : []),
 						...(node.net
-							? ["ネットワークを使う（実行時には制限されない）"]
+							? [{ text: "ネットワークを使う（実行時には制限されない）" }]
 							: []),
 					];
-		const servers = part.servers.map((server) => {
-			// Whole: what a program is told to do is as much of it as its name.
-			const command = server.command
-				.map((word) =>
-					word === NODE_PROGRAM
-						? "Node"
-						: isWithin(word, EXTENSION_DIRECTORY)
-							? placeWords(word)
-							: word,
-				)
-				.join(" ");
-			return command === ""
-				? `サーバー ${server.id} を起動`
-				: `サーバー ${server.id} を起動（${command}）`;
-		});
-		const items = [
-			...capabilities,
-			...[...flags, ...servers].map((text) => ({ text })),
-		];
+		const items = [...capabilities, ...flags, ...part.servers.map(serverItem)];
 		return [
 			{
 				role,
+				runs: RUNS[role],
 				items:
 					items.length === 0
 						? [{ text: "自身の拡張機能以外には何もなし" }]
@@ -195,3 +271,10 @@ export function asks(manifest: ExtensionManifest): ExtensionAsk[] {
 		];
 	});
 }
+
+/**
+ * What the extension calls itself, where DevHub asks about it: a name's length
+ * of it, so that it never takes the question's place.
+ */
+export const titleAsked = (manifest: ExtensionManifest): string =>
+	cutTo(unseenSpelled(manifest.title), NAME_CHARS);

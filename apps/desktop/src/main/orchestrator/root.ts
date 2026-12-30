@@ -1,8 +1,7 @@
 /**
- * The orchestrator's folder on this machine: `~` expanded, and made when the
- * window's Start asks for the default (`[orchestrator] root`)
- * and it is not there yet. `devhub --tell orchestrator start --root` never
- * makes one: a typo on a command line must not become a folder.
+ * The orchestrator's folder on this machine. Only the window's Start makes one
+ * that is missing: a typo on a command line (`orchestrator start --root`) must
+ * not become a folder.
  */
 
 import { mkdirSync, statSync, type Stats } from "node:fs";
@@ -11,10 +10,7 @@ import { meansAbsent } from "../../model/meansAbsent.js";
 import { Refusal } from "../../model/refusal.js";
 import { expandHome } from "../../model/homePath.js";
 
-/**
- * The folder, absolute, once it is there. `create`: make it (and its
- * parents) when it is missing; otherwise a missing folder is refused.
- */
+/** The folder, absolute. `create`: make it when it is missing, its parents too. */
 export function ensureOrchestratorRoot(
 	root: string,
 	options: { readonly create: boolean; readonly home?: string },

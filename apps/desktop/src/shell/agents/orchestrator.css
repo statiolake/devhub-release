@@ -1,13 +1,5 @@
-/*
- * The Orchestrator screen: the board on the left, the orchestrator agent's
- * pane on the right (`OrchestratorScreen.tsx`); one sheet per part, in the
- * order they rule.
- *
- * It stands on its pane's ground and paints none of its own; its states
- * are the primitives' (`macos.css`), its sizes the tokens' (`tokens.css`),
- * and colour is only where it means something: a state's ink, the accent on
- * what waits for the person, the pin's yellow.
- */
+/* The Orchestrator's board (`OrchestratorScreen.tsx`): one sheet per part, in
+   the order they rule. */
 @import "./orchestratorScreen.css";
 @import "./orchestratorGitHub.css";
 @import "./taskPage.css";

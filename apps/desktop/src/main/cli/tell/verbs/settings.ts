@@ -1,7 +1,3 @@
-/**
- * `settings check`: the settings' files, read as DevHub reads them.
- */
-
 import { failureText } from "../../../../model/failure.js";
 import { isMissing } from "../../../../model/isMissing.js";
 import { readFile } from "node:fs/promises";
@@ -44,14 +40,10 @@ export function settingsVerbs(ports: Ports): VerbTable<"settings-check"> {
 }
 
 /**
- * `settings check`: `settings.toml` through DevHub's parser, and the
- * settings tree's files as its readers take them — `editor-settings.toml`
- * beside it, and a Workspace's own with `workspace`; or `file` alone, by
- * its name or as `as` says, in the text the asking `devhub` read of it
- * (`source`): an answer says what stands in the file, and DevHub's own
- * machine is not the asker's to read. Anything refused or not taken is an error, so the command
- * exits non-zero; a language override in VS Code's file is listed, not
- * an error.
+ * `settings check`: the files as their readers take them; or `file` alone, in
+ * the text the asking `devhub` read of it (`source`): an answer says what
+ * stands in the file, and DevHub's own machine is not the asker's to read.
+ * Anything refused or not taken is an error, so the command exits non-zero.
  */
 async function settingsCheck(
 	ports: Ports,
@@ -105,7 +97,6 @@ async function settingsCheck(
 			only,
 			layerFileProblems(kind.layer, source!, ports.settingsRules()),
 		);
-		// Whose folder the file is in is not known here.
 		if (kind.layer.owner === "repository")
 			lines.push(
 				`${only}: ${READ_WHEN_TRUSTED}。読んでいるかどうかは settings check --workspace W で確かめてください。`,
@@ -153,8 +144,8 @@ async function settingsCheck(
 				(one) => one.file !== USER_SETTINGS || one.kind === "program",
 			);
 			const said = tree(
-				// The person's file and the extensions' rules are no
-				// file of the Workspace's: each by its own name.
+				// The person's file and the extensions' rules are no file of the
+				// Workspace's.
 				(file) =>
 					file === USER_SETTINGS
 						? editorSettings
@@ -168,7 +159,6 @@ async function settingsCheck(
 		}
 	}
 	const message = lines.join("\n");
-	// Refused or not taken: an error, so the command exits non-zero.
 	if (failed) throw new Refusal(message);
 	return { message, data };
 }

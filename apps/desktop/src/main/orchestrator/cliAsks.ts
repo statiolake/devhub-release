@@ -4,6 +4,7 @@
  * question about a secret.
  */
 
+import { ON_ITS_CARD } from "../../model/grants.js";
 import { QUESTION_TAG } from "../../model/orchestratorEvents.js";
 import { HAND_BACK_LABEL } from "../../model/noticeWords.js";
 import { isQuestion } from "../secrets/credentials.js";
@@ -14,22 +15,22 @@ import { quoted } from "../../model/markdownQuote.js";
 import {
 	denialWithWords,
 	PERMISSION_ASKED,
+	cannotTake,
 } from "../../model/requestChoices.js";
 import { choiceAnswered } from "../../model/escalationRules.js";
 import { shortId } from "../../model/idNames.js";
 import type { TaskStates } from "./taskStates.js";
 import { requestsDue } from "../../model/taskMoment.js";
+import type { AgentId, EscalationId } from "../../model/ids.js";
 import {
 	taskMark,
-	type EscalationId,
 	type TitledTask,
 	taskTyped,
-} from "../../model/orchestrationIds.js";
-import type { AgentId } from "../../model/ids.js";
+} from "../../model/orchestrationNumbers.js";
 import { troubleRef, escalationRef } from "../../model/raised.js";
 import type { Agent } from "../../model/agent.js";
 import type { KindReadings } from "./conditions.js";
-import { agentsTaken } from "../../model/taskPresence.js";
+import { agentsTaken, takesAgent } from "../../model/taskPresence.js";
 import {
 	type Condition,
 	agentCondition,
@@ -80,7 +81,6 @@ const OPEN_BROWSER_LABEL = "ブラウザを開く";
 
 export interface CliAsksPorts extends Pick<OrchestratorLoop, "observe"> {
 	readonly states: TaskStates;
-	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
 		| "declineQuestion"
@@ -96,6 +96,7 @@ export interface CliAsksPorts extends Pick<OrchestratorLoop, "observe"> {
 	>;
 	readonly store: Pick<
 		TaskStore,
+		| "escalationMark"
 		| "escalations"
 		| "openTaskOf"
 		| "orchestratorAgentId"
@@ -111,7 +112,6 @@ export interface CliAsksPorts extends Pick<OrchestratorLoop, "observe"> {
 	readonly events: EventDispatcher;
 }
 
-/** A member, and the question it asks through its CLI. */
 interface AskOfMember {
 	readonly agent: Agent;
 	readonly ask: QuestionAsk;
@@ -122,11 +122,6 @@ export interface PressedChoice extends AskOf {
 	readonly choice: RequestChoice;
 }
 
-/**
- * Each thing an agent's CLI waits on, brought to whoever answers it: a
- * question is declined, given to the leader or raised to the person; the rest
- * is raised to the person, whose answer goes back to where it was asked.
- */
 export class CliAsks {
 	constructor(private readonly ports: CliAsksPorts) {}
 
@@ -170,8 +165,8 @@ export class CliAsks {
 				this.#raiseUntasked(agents);
 			},
 		},
-		// The browser and the secrets keep their asks themselves, whatever is
-		// read of the conversation and whatever task the agent is on by now.
+		// The browser and the secrets keep their asks themselves, whatever is read of
+		// the conversation and whatever task the agent is on by now.
 		browser_handover: {
 			sessions: true,
 			reads: ({ marks }, agents) =>
@@ -198,8 +193,6 @@ export class CliAsks {
 		},
 	};
 
-	/** The marks of the browser ask `agent` waits in; undefined: none. */
-
 	/**
 	 * Whether a member of `condition`'s task asks what its marks say
 	 * (`asked`): one whose conversation is not read asks on what it asked,
@@ -224,12 +217,8 @@ export class CliAsks {
 	}
 
 	/**
-	 * Each managed agent's permission prompt on a task (docs/orchestrator.md,
-	 * "Escalations"): DevHub raises it to the person at once, an `observed`
-	 * escalation on the task with the CLI's choices for buttons — standing
-	 * until it is answered (a button goes to the CLI, `passPrompt`), or
-	 * the member running again (answered in the conversation). An
-	 * agent on no task is left alone: its conversation shows the prompt.
+	 * Each managed agent's permission prompt on a task. An agent on no task is
+	 * left alone: its conversation shows the prompt.
 	 */
 	#raisePrompts(agents: readonly Agent[]): void {
 		const store = this.ports.store;
@@ -263,7 +252,7 @@ export class CliAsks {
 					agentId: agent.id,
 					title: cutTo(`${PERMISSION_ASKED}: ${agent.name}`, TITLE_LIMIT),
 					markdown: [
-						`**${agent.name}** (${taskMark(task.id)}) が許可を待って止まっています。ボタンで答えてください (会話で直接答えてもよい)。`,
+						`**${agent.name}** (${taskMark(task.number)}) が許可を待って止まっています。ボタンで答えてください (会話で直接答えてもよい)。`,
 						...(unpassed === undefined ? [] : [unpassed]),
 						ask.what,
 					].join("\n\n"),
@@ -333,13 +322,13 @@ export class CliAsks {
 	}
 
 	/**
-	 * The person's choice on permission prompt escalation `id` given to the
-	 * CLI at once, by the road the card in the conversation takes, `words`
-	 * with it when it takes some: no leader turn between. One that does not
-	 * reach the CLI is logged and asked again, saying so.
+	 * The person's choice on permission prompt escalation `id`, given to the CLI
+	 * (docs/orchestrator.md, "The person's answer, and the leader's"), `words`
+	 * with it when it takes some.
 	 */
 	passPrompt(id: EscalationId, pressed: PressedChoice, words: string): void {
 		const { agentId, request, choice } = pressed;
+		const text = words || undefined;
 		const key = askKey({ agentId, request });
 		this.#unpassed.delete(key);
 		this.#passed.add(key);
@@ -347,11 +336,11 @@ export class CliAsks {
 			.answerPermission(agentId, request, {
 				kind: "choice",
 				choiceId: choice.id,
-				text: choice.takesText && words !== "" ? words : undefined,
+				text: cannotTake(choice, text) ? undefined : text,
 			})
 			.then((open) => {
 				this.ports.host.log(
-					`[devhub] ${escalationRef(id)}: ${open ? `「${choice.label}」 given to ${shortId(agentId)}'s CLI` : `${shortId(agentId)}'s prompt ${request} was over already`}`,
+					`[devhub] ${this.ports.store.escalationMark(id)}: ${open ? `「${choice.label}」 given to ${shortId(agentId)}'s CLI` : `${shortId(agentId)}'s prompt ${request} was over already`}`,
 				);
 			})
 			.catch((failure: unknown) => {
@@ -361,22 +350,17 @@ export class CliAsks {
 					`前の答え「${choice.label}」は、エージェントに渡せませんでした: ${reasonOf(failure).shown}`,
 				);
 				this.ports.host.log(
-					`[devhub] ${escalationRef(id)}: 「${choice.label}」 not given to ${shortId(agentId)}'s CLI (${failureText(failure)}): asked again`,
+					`[devhub] ${this.ports.store.escalationMark(id)}: 「${choice.label}」 not given to ${shortId(agentId)}'s CLI (${failureText(failure)}): asked again`,
 				);
 				this.ports.observe();
 			});
 	}
 
 	/**
-	 * The questions DevHub declines: an
-	 * agent the orchestrator answers for (`DirectTalk.orchestrated`: a task's member,
-	 * or a managed agent), not in direct talk with the person, does not ask
-	 * through its CLI's question tool — nobody at its window would answer,
-	 * and it waited, shown at work. Its question is declined at once with
-	 * `managed_question` (the escalation to raise instead), and
-	 * nobody is told of it while it is (`Agent.declining`). One the port could
-	 * not decline is said in the log and left to the question's own route (its task's
-	 * leader, or the board), never waiting on nobody.
+	 * An agent the orchestrator answers for does not ask through its CLI's
+	 * question tool (docs/orchestrator.md). A question the port could not decline
+	 * is said in the log and left to the question's own route (its task's leader,
+	 * or the board).
 	 */
 	declineQuestions(agents: readonly Agent[]): void {
 		for (const agent of agents) {
@@ -397,7 +381,7 @@ export class CliAsks {
 					agent.id,
 					ask.request,
 					injected("managed_question", {
-						TASK: taskTyped(task?.id),
+						TASK: taskTyped(task?.number),
 					}),
 				)
 				.then((open) => {
@@ -422,14 +406,9 @@ export class CliAsks {
 	readonly #undeclinable = new Set<string>();
 
 	/**
-	 * A managed agent on no task that asks (docs/orchestrator.md,
-	 * "Escalations") — only where its question could not be declined
-	 * (`declineQuestions`): no leader turn is about it, so no one would
-	 * ever answer — DevHub raises it to the person, about the agent, on a
-	 * tracking task made for it (`TaskTelling.raiseDevhub`).
-	 * A task's member's question is a row on its task (`question`,
-	 * `LeaderNotices.conditions`), given by the loop to a leader turn about the
-	 * task, and raised as the question it is when no leader settles it.
+	 * A managed agent on no task whose question could not be declined: no leader
+	 * turn is about it, so no one would ever answer. It goes to the person on a
+	 * tracking task made for it.
 	 */
 	#raiseUntasked(agents: readonly Agent[]): void {
 		for (const agent of agents) {
@@ -507,7 +486,7 @@ export class CliAsks {
 			if (
 				ask !== undefined &&
 				sameAsk({ agentId: agent.id, request: ask.request }, marks) &&
-				this.ports.members.taskOf(agent.id, agents)?.id === task.id
+				takesAgent(task, this.ports.store.tasks(), agent.id, agents)
 			)
 				return { agent, ask };
 		}
@@ -515,9 +494,8 @@ export class CliAsks {
 	}
 
 	/**
-	 * The loop's `question`: task `task`'s member's question due
-	 * (`requestsDue`, `question`), to a leader turn of its own; counted once
-	 * the turn was accepted, so a restart gives it no third send.
+	 * Task `task`'s member's question due, to a leader turn of its own; counted
+	 * once the turn was accepted, so a restart gives it no third send.
 	 */
 	askQuestion(task: Task): void {
 		const due = requestsDue(this.ports.states.momentOf(task)).find(
@@ -543,7 +521,7 @@ export class CliAsks {
 		}
 		const sent = this.ports.events.turn({
 			type: QUESTION_EVENT,
-			task: { id: task.id, title: task.title },
+			task: { id: task.id, number: task.number, title: task.title },
 			text: memberQuestionMessage(found.agent, task, found.ask),
 			conditions: [conditionOf(due)],
 		});
@@ -561,12 +539,10 @@ export class CliAsks {
 	}
 
 	/**
-	 * Member `agent`'s question `ask` on task `task` raised to the person
-	 * (`observed`, on the task, standing for its `question` row, which is
-	 * not given to the leader meanwhile): the question in full, its
-	 * options the question's, `why` it is the person's. `leader`: the
-	 * leader passed it (`agent forward`). What stands for it already
-	 * stays. The escalation.
+	 * Member `agent`'s question `ask` on task `task` raised to the person, `why`
+	 * it is the person's; it stands for its `question` row, which is not given to
+	 * the leader meanwhile. `leader`: the leader passed it (`agent forward`). What
+	 * stands for it already stays. The escalation.
 	 */
 	raiseQuestion(
 		agent: Agent,
@@ -592,7 +568,7 @@ export class CliAsks {
 			...(leader ? { origin: "leader" as const } : {}),
 			title: cutTo(`${agent.name} の質問: ${askHeading(ask)}`, TITLE_LIMIT),
 			markdown: [
-				`**${agent.name}** (${taskMark(task.id)}) の質問です${leader ? ` (リーダーから: ${why})` : ""}。`,
+				`**${agent.name}** (${taskMark(task.number)}) の質問です${leader ? ` (リーダーから: ${why})` : ""}。`,
 				questionWords(ask),
 			].join("\n\n"),
 			...(options.length === 0 ? {} : { options }),
@@ -611,7 +587,7 @@ export class CliAsks {
 		// Not a level rule's: held only by a trouble on its task.
 		if (raised === undefined)
 			this.ports.host.log(
-				`[escalation] ${taskMark(task.id)}: ${shortId(agent.id)}'s question not raised: a trouble stands on the task`,
+				`[escalation] ${taskMark(task.number)}: ${shortId(agent.id)}'s question not raised: a trouble stands on the task`,
 			);
 		return raised?.escalation;
 	}
@@ -651,7 +627,7 @@ export class CliAsks {
 				task.id,
 			);
 			throw new EscalationError(
-				`${taskMark(task.id)} には開いている困りごと${trouble === undefined ? "" : ` (${troubleRef(trouble.id)})`}があります。マスターがそれを扱うまで、このタスクについてほかのものはマスターに上がりません。`,
+				`${taskMark(task.number)} には開いている困りごと${trouble === undefined ? "" : ` (${troubleRef(trouble.number)})`}があります。マスターがそれを扱うまで、このタスクについてほかのものはマスターに上がりません。`,
 			);
 		}
 		return raised;
@@ -659,19 +635,7 @@ export class CliAsks {
 
 	/**
 	 * Each task's member waiting on the person in DevHub's browser
-	 * (its `devhub --tell browser ask`), raised by
-	 * DevHub as one `browser_handover` on the task (docs/orchestrator.md,
-	 * "Handing the browser to the person"): the agent, the page and what it
-	 * asked, with a link that opens the agent beside its browser. Shown on
-	 * the task although its member is in a turn — the turn is the wait: it
-	 * stands for its ask (`standsForCondition`), not for its member's rest;
-	 * the re-check does not withdraw it. Level, both ways: the ask is the one
-	 * fact, and the escalation reflects it — once the ask is gone (the person
-	 * handed back in the browser, declined there, switched the browser off
-	 * for agents, or the agent went), it is closed with every other
-	 * condition read false (`ShownEscalations.closeGone`), telling no one: the agent has its
-	 * answer from the browser.
-	 * An agent on no task is left alone: the browser itself shows its ask.
+	 * (docs/orchestrator.md, "Handing the browser to the person").
 	 */
 	#raiseHandovers(agents: readonly Agent[]): void {
 		for (const { task, agent } of this.ports.members.ofWork(agents)) {
@@ -691,12 +655,9 @@ export class CliAsks {
 					since: ask.since,
 				}),
 				agentId: agent.id,
-				title: cutTo(
-					`ブラウザの操作依頼: ${taskMark(task.id)} のメンバー ${agent.name}`,
-					TITLE_LIMIT,
-				),
+				title: askTitle("ブラウザの操作依頼", task, agent),
 				markdown: [
-					`**${agent.name}** (${taskMark(task.id)}) がブラウザの操作を頼んでいます。「${OPEN_BROWSER_LABEL}」で操作し、終わったら「${HAND_BACK_LABEL}」を押してください。`,
+					`**${agent.name}** (${taskMark(task.number)}) がブラウザの操作を頼んでいます。「${OPEN_BROWSER_LABEL}」で操作し、終わったら「${HAND_BACK_LABEL}」を押してください。`,
 					`- ページ: ${page}`,
 					quoted(ask.text),
 				].join("\n"),
@@ -725,20 +686,14 @@ export class CliAsks {
 			words,
 		);
 		this.ports.host.log(
-			`[browser] ${escalationRef(escalation.id)}: ${declined ? `${shortId(marks.agentId)}'s browser ask declined` : "its browser ask was over already"}`,
+			`[browser] ${escalationRef(escalation.number)}: ${declined ? `${shortId(marks.agentId)}'s browser ask declined` : "its browser ask was over already"}`,
 		);
 	}
 
 	/**
 	 * DevHub's questions about a secret for each task's member
-	 * (`CredentialCards.asks`), each raised by DevHub as one
-	 * `credential_question` on the task (docs/orchestrator.md, "A question
-	 * about a secret"), as a `browser ask` is: who asks and what for, with a
-	 * link that opens the card in the agent's conversation. The board draws
-	 * the question itself too, answered by the same call. Shown although the member is in a turn, which is the wait;
-	 * closed with every other condition read false (`ShownEscalations.closeGone`) once the
-	 * question is answered or gone, telling no one: the agent has its answer.
-	 * No value is ever in it, and it takes no words (`KindCard.buttonsOnly`).
+	 * (docs/orchestrator.md, "A question about a secret"), raised as a `browser
+	 * ask` is. No value is ever in it.
 	 */
 	#raiseSecrets(agents: readonly Agent[]): void {
 		for (const { task, agent } of this.ports.members.ofWork(agents))
@@ -752,12 +707,9 @@ export class CliAsks {
 						since: asked.since,
 					}),
 					agentId: agent.id,
-					title: cutTo(
-						`シークレットの確認: ${taskMark(task.id)} のメンバー ${agent.name}`,
-						TITLE_LIMIT,
-					),
+					title: askTitle("シークレットの確認", task, agent),
 					markdown: [
-						`**${agent.name}** (${taskMark(task.id)}) がシークレットを使おうとして、あなたの答えを待っています。下のフォームか、エージェントの会話のカードで答えてください (「${OPEN_CARD_LABEL}」)。入力した値はリーダーにもエージェントにも渡りません。`,
+						`**${agent.name}** (${taskMark(task.number)}) がシークレットを使おうとして、あなたの答えを待っています。下のフォームか、${ON_ITS_CARD}で答えてください (「${OPEN_CARD_LABEL}」)。入力した値はリーダーにもエージェントにも渡りません。`,
 						`- 用件: ${asked.title}`,
 						// The Agent's own words may be in it (a command line).
 						fenced(asked.what),
@@ -779,7 +731,7 @@ export class CliAsks {
 		if (marks === undefined) return;
 		const declined = this.ports.host.declineCredentialQuestion(marks);
 		this.ports.host.log(
-			`[secrets] ${escalationRef(escalation.id)}: ${declined ? `${marks.question} of ${shortId(marks.agentId)} refused` : `${marks.question} was over already`}`,
+			`[secrets] ${escalationRef(escalation.number)}: ${declined ? `${marks.question} of ${shortId(marks.agentId)} refused` : `${marks.question} was over already`}`,
 		);
 	}
 }
@@ -787,7 +739,12 @@ export class CliAsks {
 /** One key per request of an agent's CLI: two agents' may be numbered alike. */
 const askKey = ({ agentId, request }: AskOf): string => `${agentId} ${request}`;
 
-/** `agent`'s permission prompt `ask`, on task `task`. */
+const askTitle = (what: string, task: Task, agent: Agent): string =>
+	cutTo(
+		`${what}: ${taskMark(task.number)} のメンバー ${agent.name}`,
+		TITLE_LIMIT,
+	);
+
 function promptCondition(
 	task: Task,
 	agent: Agent,
@@ -822,7 +779,7 @@ export function memberQuestionMessage(
 	ask: QuestionAsk,
 ): string {
 	return [
-		`[${QUESTION_TAG}] ${taskMark(task.id)} のメンバー ${agent.name} の質問に答えてください: devhub --tell agent answer ${agent.id} ${ask.request} --option <番号>…`,
+		`[${QUESTION_TAG}] ${taskMark(task.number)} のメンバー ${agent.name} の質問に答えてください: devhub --tell agent answer ${agent.id} ${ask.request} --option <番号>…`,
 		questionWords(ask),
 	].join("\n\n");
 }

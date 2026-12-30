@@ -1,39 +1,20 @@
 /**
- * The file watching of `workspace/didChangeWatchedFiles`: one watcher per
- * root on the host, shared by every language server of that root.
- *
- * - **Shared.** A server subscribes with its root (`watchRoot`); the first
- *   subscriber of a root starts its watcher and the last one to leave closes
- *   it. Two servers of one Workspace no longer walk and watch its tree twice.
- * - **Heavy directories left out.** `EXCLUDED` — version control's own
- *   directories, `node_modules`, build output (`target`, `dist`, `out`,
- *   `build`), virtual environments and caches — is not watched, as VS Code's
- *   `files.watcherExclude` leaves them, unless a subscriber's pattern names one
- *   of them literally (`node_modules/foo/package.json`, a `baseUri` inside
- *   one): what a server asked for is watched.
+ * The file watching of `workspace/didChangeWatchedFiles`
+ * (`docs/language-servers.md`): `EXCLUDED` is what VS Code's
+ * `files.watcherExclude` leaves out.
  * - **How, by platform.** On Linux Node's recursive `fs.watch` walks the whole
  *   tree synchronously and puts an inotify watch on every directory, with no
  *   way to leave one out: measured on DevHub's own checkout, 4.5 s with the
  *   event loop held and 25 000 watches. So there the tree is walked here,
- *   asynchronously, with one non-recursive watch per directory that is not
- *   left out, a directory created later watched (and what is already in it
- *   said as created) and a deleted one let go. Elsewhere (macOS's FSEvents,
+ *   asynchronously, with one watch per directory. Elsewhere (macOS's FSEvents,
  *   Windows) the recursive watch is one cheap handle, and events under a
  *   directory left out are dropped.
- * - **No file system call per event.** An event is only noted, by its kind
- *   (`rename`: created or deleted, `change`), and the batch is flushed after
- *   `FLUSH_MS`: then the renamed paths are `lstat`ed, asynchronously — whether
- *   each is there says created or deleted, and a new directory is watched —
- *   and every subscriber is handed the changes its own patterns match.
- *
- * - **One that ends is begun again** by the rule every followed folder has
- *   (`main/runtime/followedFolder.ts`). A root removed or replaced is
- *   watched again once it is there, what is in it said as created. A
- *   directory that cannot be watched (the inotify limit) is compared with
- *   what it held at each try, about once a minute, so its changes are told
- *   late and not missed, while the rest goes on being watched; that is said
- *   to each subscriber (`unfollowed`) for as long as it is so, and what the
- *   system said is in its log.
+ * - **No file system call per event.** An event is only noted; at the batch's
+ *   end the renamed paths are `lstat`ed, which says created or deleted.
+ * - **A watch that ends is begun again** (`main/runtime/followedFolder.ts`). A
+ *   directory that cannot be watched (the inotify limit) is compared with what
+ *   it held at each try, about once a minute, so its changes are told late and
+ *   not missed.
  */
 
 import type { Dirent, Stats, WatchEventType } from "node:fs";
@@ -41,18 +22,19 @@ import { lstat, readdir, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { FileChangeType, WatchKind } from "vscode-languageserver-protocol/node";
 import {
+  changedSince,
   Following,
   isGone,
   watchFolder,
   type FolderWatch,
 } from "../../main/runtime/followedFolder.js";
-import { failureText } from "../../model/failure.js";
+import { failureText, asError } from "../../model/failure.js";
 import { unfollowedWords } from "../../model/unfollowedWords.js";
 import { isWithin, pathBelow } from "../../model/pathWithin.js";
 import { isDenied } from "../../model/isMissing.js";
 import { oneAtATime } from "../../model/inTurn.js";
+import { baseName } from "../../model/pathNames.js";
 
-/** Directory names not watched unless a subscriber's pattern names them. */
 export const EXCLUDED: ReadonlySet<string> = new Set([
   ".git",
   ".hg",
@@ -75,7 +57,6 @@ export const EXCLUDED: ReadonlySet<string> = new Set([
   ".direnv",
 ]);
 
-/** How long events gather before a batch is flushed. */
 export const FLUSH_MS = 100;
 
 /**
@@ -84,7 +65,6 @@ export const FLUSH_MS = 100;
  */
 export const MAX_PENDING = 50_000;
 
-/** The kind a server registers to be told of a change of each type. */
 const WATCHED_AS: Readonly<Record<FileChangeType, WatchKind>> = {
   [FileChangeType.Created]: WatchKind.Create,
   [FileChangeType.Changed]: WatchKind.Change,
@@ -96,53 +76,47 @@ export interface WatchedChange {
   readonly type: FileChangeType;
 }
 
-/** One language server's side of a root's watcher. */
 export interface RootSubscriber {
   /**
-   * Whether a change of `path` (absolute) of this kind is one it registered
-   * for. `kind` is one of its bits.
+   * Whether it registered for a change of `path` (absolute); `kind` is one of
+   * its bits.
    */
   matches(path: string, kind: WatchKind): boolean;
-  /** The names of `EXCLUDED` its patterns ask for by name. */
   included(): ReadonlySet<string>;
   /** The batch's changes it matched; never empty. */
   changed(changes: readonly WatchedChange[]): void;
   log(line: string): void;
-  /** Directories of the root cannot be watched, in the person's words; `undefined`: all are again. */
+  /** In the person's words; `undefined`: every directory is watched again. */
   unfollowed(said: string | undefined): void;
 }
 
 export interface RootWatcherOptions {
-  /** Walk the tree here (`tree`) or let the platform recurse (`native`). */
   readonly mode?: WatchMode;
 }
 
-/** What a directory that is not watched held when it was last read: each entry, and what tells a change of it. */
+/**
+ * What a directory that is not watched held when it was last read: by name,
+ * what tells a change of it.
+ */
 type HeldEntries = ReadonlyMap<string, string>;
 
-/** What one walk of the tree met. */
 interface Walk {
-  /** The directories that could not be watched. */
   readonly unwatchable: string[];
   failure: unknown;
 }
 
-/** How a root is watched: a watch per folder, or one the system keeps over the tree. */
+/** A watch per folder, or the one the system keeps over the tree. */
 export type WatchMode = "tree" | "native";
 
-/** The mode a platform watches in: see the top of this file. */
 export function defaultMode(platform = process.platform): WatchMode {
   return platform === "linux" ? "tree" : "native";
 }
 
-/** One root's watcher. Made and closed by `watchRoot`. */
 export class RootWatcher {
   readonly root: string;
   readonly #mode: WatchMode;
   readonly #subscribers = new Set<RootSubscriber>();
-  /** `tree`: one watch per directory; `native`: the root's one. */
   readonly #watches = new Map<string, FolderWatch>();
-  /** What the directories that cannot be watched held when last read. */
   readonly #unwatched = new Map<string, HeldEntries>();
   /** Their reading: one after the other, whatever their number. */
   readonly #inTurn = oneAtATime();
@@ -151,20 +125,18 @@ export class RootWatcher {
   /** Directories this user may not read, each said once in the log. */
   readonly #denied = new Set<string>();
   readonly #following: Following;
-  /** The directories of the last walk that could not be watched. */
   #left: readonly string[] = [];
   /** What was lost since the last try began. */
   #lostMeanwhile: unknown;
   #said: string | undefined;
   #logged: string | undefined;
   #included: ReadonlySet<string> = new Set();
-  /** What happened to each path since the last flush. */
   #pending = new Map<string, WatchEventType>();
   #dropped = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #closed = false;
   #started = false;
-  /** Settled once the first walk is done (`tree`) or the watch is made. */
+  /** The first walk is done (`tree`), or the watch is made. */
   ready: Promise<void> = Promise.resolve();
 
   constructor(root: string, options: RootWatcherOptions = {}) {
@@ -203,9 +175,9 @@ export class RootWatcher {
   }
 
   /**
-   * The subscribers' patterns moved: a directory left out that one now
-   * names is watched from here on. (One no longer named stays watched until
-   * the watcher closes; that costs watches, never a missed change.)
+   * The subscribers' patterns moved: a directory left out that one now names is
+   * watched from here on. One no longer named stays watched until the watcher
+   * closes, which costs watches and never a missed change.
    */
   refresh(): void {
     if (this.#closed) return;
@@ -237,12 +209,10 @@ export class RootWatcher {
     this.#pending = new Map();
   }
 
-  /** Whether a directory named `name` is left out. */
   #excluded(name: string): boolean {
     return EXCLUDED.has(name) && !this.#included.has(name);
   }
 
-  /** Whether `path` (absolute) lies in a directory left out. */
   #underExcluded(path: string): boolean {
     const below = pathBelow(path, this.root);
     return (
@@ -282,11 +252,10 @@ export class RootWatcher {
       );
       throw failure;
     }
-    // Its watches are the tree's (`#watches`), each closed on its own.
     return NOTHING_HELD;
   }
 
-  /** `dir` came to be, or may be watched now: walk it, and begin again what could not be. */
+  /** `dir` came to be, or may be watched now. */
   async #reach(dir: string, announce = false): Promise<void> {
     const walk: Walk = { unwatchable: [], failure: undefined };
     try {
@@ -305,9 +274,7 @@ export class RootWatcher {
       return;
     }
     this.#left = walk.unwatchable;
-    throw walk.failure instanceof Error
-      ? walk.failure
-      : new Error(failureText(walk.failure));
+    throw asError(walk.failure);
   }
 
   /** Whether `dir` is watched, from now on if it was not. */
@@ -322,6 +289,9 @@ export class RootWatcher {
           looked: dir === this.root,
           changed: (name, event) => {
             if (name !== null) this.#note(join(dir, name), event);
+          },
+          missed: (since) => {
+            void this.#lookSince(dir, since);
           },
           ended: (failure) => {
             this.#ended(dir, failure);
@@ -415,7 +385,6 @@ export class RootWatcher {
     );
   }
 
-  /** Whether a walk was in `dir` before. */
   #knows(dir: string): boolean {
     return this.#watches.has(dir) || this.#unwatched.has(dir);
   }
@@ -452,7 +421,30 @@ export class RootWatcher {
     });
   }
 
-  /** Let go of `dir` and every directory under it. */
+  /**
+   * Note what was written or put in `dir` since `since`, in `native` anywhere
+   * under it: the system may not have told of it (`followedFolder.ts`
+   * `interrupted`). An entry taken away then stays untold: what was there
+   * before is not kept.
+   */
+  async #lookSince(dir: string, since: number): Promise<void> {
+    const enters = (name: string) =>
+      this.#mode === "native" && !this.#excluded(name);
+    try {
+      for await (const { path, stats } of changedSince(dir, since, enters)) {
+        if (this.#closed) return;
+        // A directory's own time moves with its entries, told as themselves.
+        if (path === dir || (stats.isDirectory() && stats.birthtimeMs < since))
+          continue;
+        this.#note(path, "rename");
+      }
+    } catch (failure: unknown) {
+      this.#say(
+        `[watch] ${dir} could not be looked at: ${failureText(failure)}`,
+      );
+    }
+  }
+
   #letGo(dir: string): void {
     const under = (path: string) => isWithin(path, dir);
     for (const [path, held] of this.#watches)
@@ -465,7 +457,6 @@ export class RootWatcher {
     for (const path of this.#missed) if (under(path)) this.#missed.delete(path);
   }
 
-  /** Said to every subscriber, for as long as it is so. */
   #trouble(failure: unknown): void {
     this.#said =
       failure === undefined
@@ -511,8 +502,8 @@ export class RootWatcher {
         changes.push({ path, type: FileChangeType.Changed });
       else renamed.push(path);
     }
-    // Whether each renamed path is there: created, or deleted. One that
-    // cannot be looked at (a permission) is said, and sent as changed.
+    // One that cannot be looked at (a permission) is said, and sent as
+    // changed.
     const stats = await Promise.all(
       renamed.map((path) =>
         lstat(path).then(
@@ -549,7 +540,7 @@ export class RootWatcher {
       if (
         stat.isDirectory() &&
         !this.#watches.has(path) &&
-        !this.#excluded(path.slice(path.lastIndexOf(sep) + 1))
+        !this.#excluded(baseName(path))
       )
         walks.push(this.#reach(path, true));
     });
@@ -574,10 +565,9 @@ export class RootWatcher {
   }
 }
 
-/** What the tree's `Following` holds: each watch is the tree's own. */
 const NOTHING_HELD: FolderWatch = { close: () => undefined };
 
-/** What tells a change of an entry; `undefined`: it is gone. A directory's own changes are its entries'. */
+/** `undefined`: it is gone. A directory's own changes are its entries'. */
 async function heldAs(
   path: string,
   entry: Dirent,
@@ -593,16 +583,11 @@ async function heldAs(
 
 const watchers = new Map<string, RootWatcher>();
 
-/** A subscriber's hold on a root's shared watcher (`watchRoot`). */
 export interface RootSubscription {
   refresh(): void;
   close(): void;
 }
 
-/**
- * Subscribe to `root`'s watcher, made at its first subscriber; the answer
- * unsubscribes, and the last to go closes it.
- */
 export function watchRoot(
   root: string,
   subscriber: RootSubscriber,
@@ -632,7 +617,6 @@ export function watchRoot(
   };
 }
 
-/** The watcher of `root` now, if any (for a test). */
 export function rootWatcherOf(root: string): RootWatcher | undefined {
   return watchers.get(root);
 }

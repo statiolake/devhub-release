@@ -1,11 +1,8 @@
 /**
- * Motions to a line (`:help G`, `gg`, `+`, `-`, `_`, `<CR>`). All are
- * linewise. `G` and `gg` are positions in the file: they run at the primary
- * cursor and the cursors collapse to it. With `editor.start_of_line` off they keep
- * the column (curswant), as `j` does; `+ - _ <CR>` always go to the first
- * non-blank. `+` on the last line (`-` on the first) fails the command; a
- * count past the last line is `G`'s last line, and `+ - _ <CR>`'s goes as
- * far as there is (`99+`), as `j` does.
+ * Motions to a line (`:help G`, `gg`, `+`, `-`, `_`, `<CR>`). `+` on the last
+ * line (`-` on the first) fails the command; a count past the last line is
+ * `G`'s last line, and `+ - _ <CR>`'s goes as far as there is (`99+`), as `j`
+ * does.
  */
 
 import { lineWithin } from "../buffer";
@@ -40,11 +37,6 @@ export const fileStart = defineMotion({
   },
 });
 
-/**
- * `count` lines from the cursor's, at the first non-blank; a count past
- * either end of the file goes as far as there is, and only a cursor
- * already on the edge line fails (`lineStep`, as `j`).
- */
 function relative(
   ctx: MotionContext,
   cursor: Cursor,

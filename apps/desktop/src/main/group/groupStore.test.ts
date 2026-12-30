@@ -1,4 +1,5 @@
-import { workspaceId, type WorkspaceId } from "../../model/ids.js";
+import { aWorkspaceId } from "../../model/ids.testKit.js";
+import { type WorkspaceId } from "../../model/ids.js";
 import {
 	appendFileSync,
 	mkdirSync,
@@ -15,10 +16,9 @@ import { keptIds } from "../agent/conversation/agentRecords.js";
 import type { DraftFor } from "../../model/draft.js";
 import { groupsOnDisk } from "./groupStore.js";
 
-const W = workspaceId("550e8400-e29b-41d4-a716-446655440000");
+const W = aWorkspaceId("550e8400-e29b-41d4-a716-446655440000");
 const open = () => new Set([W]);
 
-/** Nothing is being written to any group. */
 const NO_DRAFTS = { set: () => true };
 
 describe("the groups' files", () => {
@@ -105,7 +105,7 @@ describe("the groups' files", () => {
 		const without = groupsOnDisk(folder, none, NO_DRAFTS, keptIds(none, false));
 		expect(without.load().groups.size).toBe(0);
 		without.save(
-			workspaceId("0b9f2c1e-5d3a-4c77-9e21-7f0a6b8c4d12"),
+			aWorkspaceId("0b9f2c1e-5d3a-4c77-9e21-7f0a6b8c4d12"),
 			emptyGroup(3),
 		);
 		const again = groupsOnDisk(folder, open, NO_DRAFTS).load();
@@ -174,7 +174,6 @@ describe("the groups' files", () => {
 		mkdirSync(join(folder, "groups"));
 		const gone = "0b9f2c1e-5d3a-4c77-9e21-7f0a6b8c4d12.jsonl";
 		const others = ["notes.jsonl", "%.jsonl", "a b.jsonl", "notes.txt"];
-		// A groups.json that reads, of no group.
 		const before = groupsOnDisk(folder, open, NO_DRAFTS);
 		before.load();
 		before.save(W, emptyGroup(3));

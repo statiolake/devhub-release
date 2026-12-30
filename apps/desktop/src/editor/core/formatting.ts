@@ -1,10 +1,6 @@
 /**
- * Formatting by a language server (`docs/language-servers.md`, "Async
- * results"): what `=`, `gq` (`operators/shift.ts`, `operators/format.ts`) and
- * `:lsp format` share. A command asks `rangeFormatting` once per run of
- * lines (overlapping and adjacent ones are one) with the buffer's own
- * indent options, waits for every answer (`allPending`), and makes the
- * edits of all of them in its own undo step.
+ * Formatting by a language server (`docs/language-servers.md` "Async results"):
+ * what `=`, `gq` and `:lsp format` share.
  */
 
 import { uncoded } from "../../model/vimErrors";
@@ -26,11 +22,7 @@ export function formatOptions(ctx: CommandContext): Indentation {
   };
 }
 
-/**
- * Format `spans` (distinct runs of lines) with the buffer's servers' range
- * formatter, then `done` runs with the edits made. Edits that overlap (two
- * answers touching the same text) fail the command, nothing changed.
- */
+/** `spans` are distinct runs of lines; `done` runs with the edits made. */
 export function formatSpans(
   ctx: ChangeContext,
   spans: readonly LineSpan[],
@@ -55,11 +47,7 @@ export function formatSpans(
   );
 }
 
-/**
- * Make `edits` through `ctx`; false (and an error) when two overlap. They
- * are the server's, made to the file's text: one through its final line end
- * is the buffer's end (`fromDocument`).
- */
+/** False, nothing changed, when two overlap. */
 export function applyFormatting(
   ctx: ChangeContext,
   edits: readonly TextEdit[],

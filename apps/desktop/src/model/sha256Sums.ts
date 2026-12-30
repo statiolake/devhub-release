@@ -1,4 +1,7 @@
-/** `sha256sum`'s own lines (`<sha256>  <name>`, `*` before a name read as binary): the sum of each name. */
+/**
+ * `sha256sum`'s own lines (`<sha256> <name>`, `*` before a name read as
+ * binary).
+ */
 export function sha256Sums(text: string): ReadonlyMap<string, string> {
   return new Map(
     text.split("\n").flatMap((line): [string, string][] => {

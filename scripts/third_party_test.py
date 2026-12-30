@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""What DevHub redistributes is named, with its licence text (scripts/third_party.py).
-
-    python3 -m unittest discover -s scripts -p "*_test.py"
-"""
 
 from __future__ import annotations
 
@@ -27,7 +23,6 @@ from third_party import (
 	render_notice,
 )
 
-# What `write_licenses` puts in `licenses/` besides `distribution/licenses/`.
 WRITTEN_AT_PACKAGING = {
 	"DevHub-MIT.txt",
 	"Electron-MIT.txt",
@@ -99,7 +94,6 @@ class NpmPackages(unittest.TestCase):
 
 
 class BundleFaults(unittest.TestCase):
-	"""Read from the bundle: what ships without a text or an entry is named."""
 
 	def bundle(self, root: Path) -> Path:
 		resources = root / "Resources"
@@ -153,7 +147,6 @@ class BundleFaults(unittest.TestCase):
 
 
 class Sources(unittest.TestCase):
-	"""What a nightly release attaches: every pinned source, the patches, the scripts."""
 
 	def test_collects_every_pin_and_patch_with_the_build_scripts(self) -> None:
 		def fetch(source, cache: Path) -> Path:
@@ -198,6 +191,12 @@ class Sources(unittest.TestCase):
 			self.assertTrue(any((out / "whisper.cpp").glob("whisper.cpp-*.tar.gz")))
 			third_party.pack(out, Path(scratch) / third_party.SOURCES_ASSET)
 			self.assertTrue((Path(scratch) / third_party.SOURCES_ASSET).is_file())
+
+	def test_the_nightly_release_carries_the_archive_the_notices_name(self) -> None:
+		nightly = (third_party.REPO_ROOT / ".github" / "workflows" / "nightly.yml").read_text()
+		path = f"dist/{third_party.SOURCES_ASSET}"
+		self.assertIn(f"--tar {path}\n", nightly)
+		self.assertIn(path, nightly[nightly.index("gh release create") :])
 
 	def test_refuses_a_ref_that_is_not_the_pinned_commit(self) -> None:
 		with tempfile.TemporaryDirectory() as scratch, mock.patch.object(

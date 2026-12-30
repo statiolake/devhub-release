@@ -1,16 +1,7 @@
 /** What a root watcher does of a directory it cannot watch, and of a root that is replaced. */
 
 import { hushed } from "../../model/console.testKit.js";
-import {
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  watch,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -24,9 +15,12 @@ import {
   type RootSubscriber,
   type WatchedChange,
 } from "./rootWatcher.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 /** The folders the system has no watch left for. */
 const refused = new Set<string>();
+/** Whether the system tells no watch of anything, as a Mac's while another begins (`followedFolder.ts`). */
+let deaf = false;
 /** What each folder's watch is told when it ends. */
 const ended = new Map<string, WatchFolder["ended"]>();
 
@@ -44,16 +38,20 @@ vi.mock("../../main/runtime/followedFolder.js", async (importOriginal) => {
           { code: "ENOSPC" },
         );
       ended.set(asked.folder, asked.ended);
-      return real.watchFolder(asked);
+      return real.watchFolder(
+        deaf ? { ...asked, changed: () => undefined } : asked,
+      );
     },
   };
 });
+
+const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
 
 let root: string;
 let close: (() => void) | undefined;
 
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), "devhub-unfollowed-")));
+  root = makeTempDir("devhub-unfollowed-");
   hushed("error");
 });
 afterEach(() => {
@@ -61,7 +59,8 @@ afterEach(() => {
   close = undefined;
   refused.clear();
   ended.clear();
-  rmSync(root, { recursive: true, force: true });
+  deaf = false;
+  Object.defineProperty(process, "platform", platform);
   vi.restoreAllMocks();
 });
 
@@ -152,6 +151,27 @@ for (const mode of ["tree", "native"] as const)
           join(src, "after.ts"),
         ),
       );
+    }, 30_000);
+
+    it("tells what a Mac did not: written once it was ready, and nothing older", async () => {
+      Object.defineProperty(process, "platform", {
+        ...platform,
+        value: "darwin",
+      });
+      const src = join(root, "src");
+      mkdirSync(join(src, "deep"), { recursive: true });
+      mkdirSync(join(root, "dist"));
+      writeFileSync(join(src, "old.ts"), "x");
+      deaf = true;
+      const { seen } = await watched(root, mode);
+      const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
+      await pause();
+      const made = [join(src, "a.ts"), join(src, "deep", "b.ts")];
+      for (const path of made) writeFileSync(path, "x");
+      writeFileSync(join(root, "dist", "out.ts"), "x");
+      await until(() => expect(seen).toHaveLength(made.length));
+      await pause();
+      expect(seen.map((change) => change.path).sort()).toEqual(made);
     }, 30_000);
 
     it("tells what is in a directory made where it cannot watch", async () => {

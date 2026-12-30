@@ -1,34 +1,11 @@
 /**
  * What a page does with what is dragged onto it (`docs/page-drops.md`): the
- * one interface by which any page says what it takes, where it lands and in
- * what words, and the one table it says it in (`PageDrop`), with an entry
- * for each kind of thing:
- *
- * - **files**: dragged from the OS, or rows dragged from DevHub's file tree;
- * - **page**: a page of DevHub (an Agent, a terminal, …), dragged by its
- *   pane's grip, by its tab, or by its row in the Sidebar.
- *
- * The one router (`router.ts`) hears every such drag and asks the page under
- * the pointer. A page declares its table under its key — the `StatusPage`
- * context, the key its status items and its page notices are registered
- * under (`usePageDrop`), or the key it holds itself (`declarePageDrop`, the
- * Editor's windows). Of what it does not name:
- *
- * - files go as on every page by default (`insertFiles`): the paths, as they
- *   are, typed into the page's input — the text field under the pointer or
- *   with the keys, else the input the page registered (`useDropInput`: a
- *   terminal, a composer), written for it (`droppedText`: shell words for a
- *   terminal);
- * - a page is not taken, and dragging it is the layout's alone.
- *
- * What a drop could not do is said as the page's notice, by the router;
- * a handler only throws (`Refusal`, `model/refusal.ts`, or `operationFailed`,
- * `shell/failure.ts`, for what the person should read).
+ * table it says it in (`PageDrop`), and what a drop types into.
  */
 
 import { isLaidOut } from "../window/focusAt";
 import type { Point } from "../../model/geometry";
-import type { WorkspaceId } from "../../model/ids";
+import type { PageId, WorkspaceId } from "../../model/ids";
 import {
   useContext,
   useEffect,
@@ -38,57 +15,57 @@ import {
 } from "react";
 import { droppedText, type DropQuoting } from "../../model/droppedPaths";
 import type { LayoutDirection } from "../../model/layoutPlaces";
-import type { PlacedPage } from "../../model/pageKinds";
+import type { PageContent } from "../../model/page";
 import type { Wording } from "../../model/notice";
 import { StatusPage } from "../statusBar/registry";
 import { Refusal } from "../../model/refusal";
 import type { TransferWay } from "../../model/fileTreeCommands";
 
-/** What a row dragged from the file tree carries: `TreeRowDrag`, as JSON. */
+/** Its data is a `TreeRowDrag`, as JSON. */
 export const TREE_ROW_TYPE = "application/x-devhub-tree-path";
 
-/** A row of the file tree, dragged: its path on its Workspace's machine. */
+/** `path` is on its Workspace's machine. */
 export interface TreeRowDrag {
   readonly path: string;
   readonly folder: boolean;
 }
 
-/** Where dragged files come from: the OS (Finder, Explorer), or DevHub's file tree. */
 export type DropSource = "os" | "tree";
 
 /**
  * A page of DevHub in the air. It is one object for as long as its drag
  * lasts: what is asked about a drag is kept by it (`groupDrop.ts`).
  */
-export type DraggedPage = PlacedPage & {
-  /** What it was taken hold of by. */
+export interface DraggedPage {
   readonly by: "pane" | "tab" | "row";
-};
+  readonly workspaceId: WorkspaceId;
+  /** Undefined: an Agent by its row, which no pane need show. */
+  readonly pageId: PageId | undefined;
+  readonly content: PageContent;
+}
 
-/** A drag over a page. */
 export interface DragOver {
-  /** The page's key. */
   readonly page: string;
-  /** The page's element: what is under the pointer is in it. */
   readonly element: HTMLElement;
-  /** What is under the pointer. */
+  /** What is under the pointer, in `element`. */
   readonly target: Element;
 }
 
-/** Files over a page: no paths are known before they are let go. */
 export interface FilesDrag extends DragOver, Point {
   readonly source: DropSource;
   /** The platform's copy modifier is held (`copiesOnDrop`). */
   readonly copy: boolean;
 }
 
-/** One file dropped: its path (this machine's for the OS's), whether it is a folder, and the OS's file. */
+/**
+ * The path is this machine's for the OS's files, the Workspace's machine's for
+ * a tree row.
+ */
 export interface DroppedEntry extends TreeRowDrag {
-  /** The OS's file (a picture a composer attaches); none for a tree row. */
+  /** None for a tree row. */
   readonly file?: File;
 }
 
-/** Files let go over a page. */
 export interface FilesDropped extends FilesDrag {
   /** Never empty. */
   readonly entries: readonly DroppedEntry[];
@@ -97,17 +74,15 @@ export interface FilesDropped extends FilesDrag {
 }
 
 /**
- * A page over a page. By its pane or its tab it is asked about only in the
- * middle of the pane under the pointer, whose sides are the layout's
- * (`pane/paneDrop.ts`); by its row, which has nowhere to be put, anywhere.
+ * Asked of the page under the pointer wherever on it that is, also while the key
+ * that offers it is not held (`offersToPage`): what it would do is then said.
  */
-export interface PageOver extends DragOver {
+export interface PageOver extends DragOver, Point {
   readonly dragged: DraggedPage;
-  /** Ask again: what was answered for this drag has changed. */
+  /** What was answered for this drag has changed: ask again. */
   again(): void;
 }
 
-/** Where and how a drag would land, and what letting go does. */
 export interface DropLanding {
   readonly effect: TransferWay;
   /**
@@ -118,32 +93,30 @@ export interface DropLanding {
   /** Only the half of `mark` on this side: what lands goes beside it. */
   readonly side?: LayoutDirection;
   /**
-   * What letting go does, in words, beside the pointer. None for files,
-   * whose place says it (`dragPicture.ts` says why).
+   * Said beside the pointer. None for files, whose place says it
+   * (`docs/page-drops.md`, "The mark, and what could not be done").
    */
   readonly says?: string;
-  /** Another way to let go here, in words, under `says`. */
+  /** Under `says`. */
   readonly more?: string;
 }
 
-/** The page would take such a thing, but not this one, or not now: said beside the pointer, and letting go does nothing. */
+/** The page would take such a thing, but not this one, or not now. */
 export interface DropRefused {
   readonly refused: string;
   /** Why, and what to do about it. */
   readonly reason?: string;
 }
 
-/** What a page does with one kind of thing. */
 export interface Taking<Over, Dropped> {
-  /** Where and how a drag over the page lands now; undefined: not taken there. */
+  /** Undefined: not taken there. */
   over(drag: Over): DropLanding | DropRefused | undefined;
   /** The drag left the page (moved on, let go, cancelled): a mark of its own goes. */
   left?(): void;
-  /** Carry it out. A rejection is said as the page's notice. */
+  /** A rejection is said as the page's notice. */
   take(drop: Dropped): Promise<void>;
 }
 
-/** What a page takes, by the kind of thing dragged. */
 export interface PageDrop {
   /** Not named: as on every page (`insertFiles`). */
   readonly files?: Taking<FilesDrag, FilesDropped>;
@@ -151,23 +124,30 @@ export interface PageDrop {
   readonly page?: Taking<PageOver, PageOver>;
 }
 
-// ---- a page in the air -----------------------------------------------------
-
 /**
- * The mark of a page dragged by the browser's own drag (a Sidebar row): a
- * drag's data cannot be read until it is let go, so this says only that it
- * is one, and `carriedPage` which.
+ * The mark of a page dragged by the browser's own drag (a Sidebar row);
+ * `carriedPage` says which.
  */
 export const DRAGGED_PAGE_TYPE = "application/x-devhub-page";
 
+/**
+ * Held, a page of DevHub dragged is the page's under the pointer; without it,
+ * the layout's (`docs/page-drops.md`, "Each page, with a page of DevHub").
+ */
+export const offersToPage = (keys: Pick<MouseEvent, "shiftKey">): boolean =>
+  keys.shiftKey;
+
+/** What `offersToPage`'s key would do here, while it is not held. */
+export const offerHint = (says: string): string =>
+  `Shift を押している間: ${says}`;
+
 let inTheAir: DraggedPage | undefined;
 
-/** `page` is dragged by the browser's own drag from now on; undefined: the drag ended. */
+/** Undefined: the drag ended. */
 export function carryPage(page: DraggedPage | undefined): void {
   inTheAir = page;
 }
 
-/** The page dragged by the browser's own drag now. */
 export function carriedPage(): DraggedPage | undefined {
   return inTheAir;
 }
@@ -175,10 +155,7 @@ export function carriedPage(): DraggedPage | undefined {
 const drops = new Map<string, PageDrop>();
 const NOTHING_DECLARED: PageDrop = {};
 
-/**
- * What `page` takes, replacing what it declared before; undefined withdraws
- * it (the page takes files as every page does, and nothing else).
- */
+/** Replaces what `page` declared before; undefined withdraws it. */
 export function declarePageDrop(
   page: string,
   drop: PageDrop | undefined,
@@ -187,15 +164,13 @@ export function declarePageDrop(
   else drops.set(page, drop);
 }
 
-/** What `page` declared; nothing: an empty table. */
 export function pageDropOf(page: string): PageDrop {
   return drops.get(page) ?? NOTHING_DECLARED;
 }
 
 /**
- * What the page takes while the component is mounted, read as it is when
- * a drag comes (the latest the component gave). Outside a page (a test, a
- * preview) nothing is declared: nothing can be dropped there.
+ * What the page takes while the component is mounted, as the component last
+ * gave it. Outside a page (a test, a preview) nothing is declared.
  */
 export function usePageDrop(drop: PageDrop): void {
   const page = useContext(StatusPage);
@@ -218,20 +193,16 @@ export function usePageDrop(drop: PageDrop): void {
   }, [page]);
 }
 
-/** For tests: nothing declared, nothing in the air. */
 export function resetPageDrops(): void {
   drops.clear();
   inTheAir = undefined;
 }
 
-// ---- the page's input ------------------------------------------------------
-
-/** An input a drop types into: a terminal, a composer. */
 export interface DropInput {
   readonly quoting: DropQuoting;
-  /** Type `text` into it (and give it the keys). */
+  /** Gives it the keys too. */
   insert(text: string): void;
-  /** Pictures attached as a message's: an input that takes them (a composer). */
+  /** Pictures attached as a message's: a composer's. */
   readonly attach?: (files: readonly File[]) => void;
   /**
    * The Workspace its words are about, when it is not the page's (a task's
@@ -244,7 +215,7 @@ export interface DropInput {
 const INPUT_ATTRIBUTE = "data-drop-input";
 const inputs = new WeakMap<Element, DropInput>();
 
-/** `element` is an input a drop types into, until the returned function is called. */
+/** Until the returned function is called. */
 export function registerDropInput(
   element: HTMLElement,
   input: DropInput,
@@ -258,7 +229,7 @@ export function registerDropInput(
   };
 }
 
-/** `ref`'s element is an input a drop types into while mounted, `input` read as it is then. */
+/** While mounted; `input` is read as it is when a drop comes. */
 export function useDropInput(
   ref: RefObject<HTMLElement | null>,
   input: DropInput,
@@ -288,7 +259,6 @@ export function useDropInput(
   }, [ref, attaches]);
 }
 
-/** A field a person types text in, as the browser has it. */
 function textField(element: Element | null): HTMLElement | undefined {
   const field = element?.closest<HTMLElement>(
     "input, textarea, [contenteditable]",
@@ -317,13 +287,11 @@ function fieldInput(field: HTMLElement): DropInput {
   };
 }
 
-/** The field a drop is over, and what it takes. */
 interface InputAt {
   readonly element: HTMLElement;
   readonly input: DropInput;
 }
 
-/** The registered input at or around `element`, inside the page. */
 function registeredAt(
   element: Element | null,
   page: HTMLElement,
@@ -335,11 +303,7 @@ function registeredAt(
   return input === undefined ? undefined : { element: found, input };
 }
 
-/**
- * The input of the page a drag would type into: the one under the pointer,
- * else the one with the keys, else the page's own (the first it registered
- * that is shown).
- */
+/** In the order `docs/page-drops.md` gives ("The page's input"). */
 export function inputOf(drag: DragOver): InputAt | undefined {
   const page = drag.element;
   const at = (element: Element | null) => {
@@ -363,7 +327,7 @@ export function inputOf(drag: DragOver): InputAt | undefined {
   return undefined;
 }
 
-/** The page's input, for what is put in it; refused when the page has none. */
+/** Refused when the page has none. */
 export function takingInput(
   drag: DragOver,
 ): NonNullable<ReturnType<typeof inputOf>> {
@@ -373,13 +337,11 @@ export function takingInput(
   return found;
 }
 
-/** `paths` typed into the page's input, written for it; refused when the page has none. */
 export function insertPaths(drag: DragOver, paths: readonly string[]): void {
   const found = takingInput(drag);
   found.input.insert(droppedText(paths, found.input.quoting));
 }
 
-/** How a page that says nothing of files takes them: the paths, as they are, into its input. */
 export const insertFiles: Taking<FilesDrag, FilesDropped> = {
   over: (drag) => {
     const found = inputOf(drag);
@@ -396,10 +358,8 @@ export const insertFiles: Taking<FilesDrag, FilesDropped> = {
   },
 };
 
-/** The attribute that makes an element a page a drop lands on: its key. */
 export const DROP_PAGE_ATTRIBUTE = "data-drop-page";
 
-/** The props that make an element the page `page` for the router. */
 export function dropPageProps(page: string | undefined): {
   readonly "data-drop-page"?: string;
 } {

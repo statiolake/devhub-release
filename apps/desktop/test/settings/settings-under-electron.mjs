@@ -1,16 +1,7 @@
 /**
- * The Settings window's rows are the row the design language states, on
- * every screen (`rows.mjs` says the rules and how each is measured): a
- * setting is a line with its name at the line's start, a sentence under the
- * name at `--text-small`, and its control at the line's end on the name's
- * centre line (what is said there, not a control, has its first line on the
- * name's), taking at most two thirds of the line; a field of many lines
- * and a row with no name take the line whole; a soft hairline parts two
- * rows; text and smaller text beside it in one control share a baseline.
- * Each within half a pixel. The control: with the rows as they were before
- * (the control stretched from the line's top, uncapped and started beside
- * the name) the same measurement finds them off, so it does measure what it
- * claims to.
+ * On every screen of Settings, within half a pixel (`rows.mjs`). The control:
+ * with the rows as `BEFORE` has them the same measurement finds them off, so it
+ * does measure what it claims to.
  */
 
 import { runMain } from "../harness/suite.mjs";

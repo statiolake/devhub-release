@@ -1,20 +1,10 @@
 /**
- * `state.json` on disk, under the app's user-data dir. What the store
- * guarantees:
- *
- * - a write is atomic (`replaceFile`, with an fsync) and keeps a `.bak` of the last
- *   file that parsed, so a crash mid-write cannot lose the previous state;
- * - a file with something wrong in it is read without that (`Mend`), a copy
- *   of it kept aside, and the load says so;
- * - a file that does not read at all is moved aside rather than deleted, and
- *   the load says so;
- * - a file from a newer schema is an error, never a silent downgrade;
- * - the whole document is read before any of it is adopted
- *   (`model/stateRecord.ts`), so nothing the file says reaches the model as a
- *   shape the model does not have.
+ * `state.json` on disk, under the app's user-data dir. How a file with
+ * something wrong in it is read, and which end the start, is
+ * `docs/state-files.md`'s ("`state.json`").
  */
 
-import { isDenied } from "../../model/isMissing.js";
+import { isDenied, isMissing } from "../../model/isMissing.js";
 import { oneAtATime } from "../../model/inTurn.js";
 import { isRecord } from "../../model/record.js";
 import { namedSessions, type NamedSession } from "../../model/sessionMeta.js";
@@ -33,7 +23,7 @@ import {
 import {
 	readState,
 	freshState,
-	LAST_STATE_SCHEMA_VERSION,
+	isUnwrittenVersion,
 	STATE_SCHEMA_VERSION,
 	validateState,
 	type PersistedAppState,
@@ -44,7 +34,6 @@ import {
 	sweepStaged,
 	isOpenToOthers,
 } from "../../model/atomicFile.js";
-import { isMissing } from "../../model/isMissing.js";
 
 export type RecoveryReason =
 	| "missing"
@@ -56,19 +45,14 @@ export interface LoadMetadata {
 	readonly origin: StateOrigin;
 	readonly recoveryReason?: RecoveryReason;
 	/**
-	 * Why the primary file would not load, in the words a person can act on.
-	 *
-	 * Present exactly when a file was refused: which field it was and what was
-	 * in it. `recoveryReason` says *that* the file was rejected; this says what
-	 * was wrong with it, and without it a quarantined state file is a session
-	 * that vanished for no stated reason.
+	 * Which field of a refused file it was, and what was in it, in the words a
+	 * person can act on. Present exactly when a file was refused: without it a
+	 * quarantined state file is a session that vanished for no stated reason.
 	 */
 	readonly corruptionDetail?: string;
 	/**
 	 * Where each file is that has more in it than the state: moved there where
-	 * it did not read, copied where an entry of it was left out. Any here, and
-	 * the state is not the last one saved: what it does not name is not known to
-	 * be gone.
+	 * it did not read, copied where an entry of it was left out (`stateWhole`).
 	 */
 	readonly setAside: readonly string[];
 	/**
@@ -88,8 +72,9 @@ export interface LoadMetadata {
 
 /**
  * The run began from the last state saved: nothing of it was set aside
- * (`setAside`), it is not the `.bak`, which is the one before, and it is
- * there, or is the first (`gone`).
+ * (`setAside`), it is not the `.bak`, which is the one before, and it is there,
+ * or is the first (`gone`). False: nothing goes for being unnamed
+ * (`docs/state-files.md`, "`state.json`").
  */
 export function stateWhole({ setAside, origin, gone }: LoadMetadata): boolean {
 	return setAside.length === 0 && origin !== "backup" && gone !== true;
@@ -133,12 +118,6 @@ async function readCandidate(path: string): Promise<Candidate> {
 	}
 }
 
-/**
- * What a file turned out to be.
- *
- * `corrupt` carries the reason it is corrupt — which field, and what is wrong
- * with it — which is what a person is told about a file DevHub quarantines.
- */
 type Decoded =
 	| (Omit<StateLoad, "metadata"> &
 			Pick<LoadMetadata, "migrated" | "migrationNotes"> & {
@@ -147,7 +126,6 @@ type Decoded =
 			})
 	| Undecodable;
 
-/** A document that is not used: why, for the first. */
 type Undecodable =
 	| { kind: "corrupt"; detail: string }
 	| { kind: "newer_version" };
@@ -194,16 +172,15 @@ function parseState(bytes: Buffer): Parsed {
 	if (isNewer(version, STATE_SCHEMA_VERSION)) {
 		return { kind: "newer_version" };
 	}
-	if (version > LAST_STATE_SCHEMA_VERSION && version < STATE_SCHEMA_VERSION) {
+	if (isUnwrittenVersion(version)) {
 		return {
 			kind: "corrupt",
-			detail: `schema_version is ${String(version)}, which no DevHub writes: ${String(LAST_STATE_SCHEMA_VERSION)} is followed by ${String(STATE_SCHEMA_VERSION)}`,
+			detail: `schema_version is ${String(version)}, which no DevHub writes`,
 		};
 	}
 	return { kind: "document", object, version, legacy };
 }
 
-/** Decode a document. */
 function decodeState(
 	bytes: Buffer,
 	profiles: readonly AgentProfile[],
@@ -245,9 +222,10 @@ export class JsonStateStore {
 	/** Every read and write in turn, so two saves cannot interleave their renames. */
 	private readonly serialize = oneAtATime();
 	/**
-	 * The text this store last put at `path`, already validated before it was
-	 * written: a primary that still reads back as exactly this needs no second
-	 * decode to be trusted as the backup.
+	 * The text this store last put at `path`, validated before it was written: a
+	 * primary that still reads back as exactly this is trusted as the backup
+	 * without decoding it again, a parse and a full decode of the whole state on
+	 * main's thread at every save.
 	 */
 	private lastWritten: Buffer | undefined;
 	/** The file the state was read from, as it was. */
@@ -257,7 +235,6 @@ export class JsonStateStore {
 
 	constructor(
 		readonly path: string,
-		/** The settings' profiles: what an older file leaves to them (`moveForward`). */
 		private readonly profiles: readonly AgentProfile[] = [],
 	) {}
 
@@ -313,9 +290,8 @@ export class JsonStateStore {
 		}
 		this.loaded = { path: this.path, bytes: primary.bytes };
 		// A file with a wrong value in it is read without that value, and not
-		// passed over for a `.bak` that reads whole: it is the newer of the two,
-		// and what was opened, closed and started since the `.bak` is worth more
-		// than the value.
+		// passed over for a `.bak` that reads whole (`docs/state-files.md` says
+		// why).
 		return {
 			state: decoded.state,
 			sessionNames: decoded.sessionNames,
@@ -429,10 +405,6 @@ export class JsonStateStore {
 			fail("STATE_UNSAFE_PATH");
 		}
 		if (this.keptAside?.equals(primary.bytes)) return;
-		// The file this store wrote last time, byte for byte: it was validated
-		// before it was written, and decoding it again — a parse and a full
-		// decode of the whole state, on main's thread, on every save — would
-		// only say so again.
 		const decoded = this.lastWritten?.equals(primary.bytes)
 			? ({ kind: "state", mends: [] } as const)
 			: decodeState(primary.bytes, this.profiles);
@@ -458,9 +430,8 @@ export class JsonStateStore {
 }
 
 /**
- * Keep the file at `path` as it is now beside it, and answer where
- * (`jsonFile.ts`). One that cannot be kept is a refusal of the whole load or
- * save, which would write over the only copy.
+ * One that cannot be kept is a refusal of the whole load or save, which would
+ * write over the only copy.
  */
 function keepAside(path: string): string {
 	try {
@@ -470,10 +441,6 @@ function keepAside(path: string): string {
 	}
 }
 
-/**
- * Move a file that does not read out of the way instead of deleting it: the
- * person's state is theirs, and might be recoverable by hand.
- */
 function quarantine(path: string): string {
 	try {
 		return setAside(path);

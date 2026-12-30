@@ -19,34 +19,26 @@ Paths are under `apps/desktop/src/`.
   Manager's bar.
 - **Status bar.** An Editor window registers no branch, and its problems stand
   on the left with the mode. An extension's page cannot register items of its own.
-- **Browser.** Its tabs have no icon and no count for those that leave, and
-  the new-tab button is in the toolbar. A web page's upper corners, under the toolbar's line, are
-  rounded with its lower ones, where a ground flush to its container is
-  square on its other sides: Electron's `View.setBorderRadius` rounds all
-  four (`main/browser/tabViews.ts`, rule g). The toolbar's line follows
-  them (`shell/pageHost/pageHost.css`). Not yet looked at on macOS.
-- **Extension pages** (section 10 of the language). There is no public sheet:
-  no `--dh-` variable, no `dh-` class, no version of the contract and no test
-  of its names; `ui.theme()` does not answer from a public list; an unknown
-  name is not reported.
-- **Terminal.** No overlay thumb while scrolling. A frame says how far it
-  moved (`frame.scrolled`) but neither how long the history is nor where the
-  view is in it, so there is nothing to size or place a thumb by: the
-  terminal's server has to say both first.
-- **Picker.** No source gives a row its keys or a glyph of its kind across
-  the bridge (`QuickPickRowWire`), and the foot is drawn only for a note, not
-  to say what the keys do here.
-- **Empty state.** "At most one button": `.mac-empty-actions` holds several
-  (`shell/styles/macos.css`).
-
+- **Browser.** Its tabs have no icon, and the new-tab button is in the toolbar.
+  A web page's upper corners, under the toolbar's line, are rounded with its
+  lower ones, where a ground flush to its container is square on its other
+  sides: Electron's `View.setBorderRadius` rounds all four
+  (`main/browser/tabViews.ts`, rule g). The toolbar's line follows them
+  (`shell/pageHost/pageHost.css`). Not yet looked at on macOS.
+- **Picker.** No source gives a row its keys across the bridge
+  (`QuickPickRowWire`), and the foot is drawn only for a note, not to say what
+  the keys do here.
 - **Sizes of their own.** An item link's glyph is 14 and the plan's pin box
-  18, neither a step of the scale. A stroke is 1.2, 1.4, 1.5, 1.75 or 2
-  wide by the glyph, with no rule for which. A field's edge is under 3:1
+  18, neither a step of the scale. A stroke is as wide as each glyph has it, with
+  no rule for which. A field's edge is under 3:1
   on its ground until Increase Contrast.
 - **Strengths of their own.** The opacities and the mixes a guard counts
   (`opacity.test.ts`, `mixStrength.test.ts`): each to take an ink or go.
 
 ## To be looked at
+
+What each should be is `docs/design-language.md`'s; named here is what to look
+at.
 
 In both built-in themes, and in one made from a terminal palette with a
 near-black background (the chrome is lifted to a visible step). The guard
@@ -58,18 +50,14 @@ as text.
   two managed Workspaces.
 - **Panes.** A bound pair dragged: both dim, one ghost, one drop mark. The
   handle in a locked tab holds zoom only.
-- **Status bar.** It keeps the pane's items while the Sidebar, a picker, a
-  dialog or the bar has the keys; a window that is not key shows them
-  undimmed; a window with no pane shows none. An item's text on the wash and
-  pressed, for contrast.
-- **Terminal.** What is left after whole cells goes to the right and the foot,
-  resized a pixel at a time.
-- **Editor.** The gutter of a file with an error: numbers `--tertiary`,
-  right-aligned, the current line's in `--primary`, the severity's sign before
-  the number. The current line's band across the pane, rounded only at the
-  card's corner. Squiggles: wavy for error and warning, three dots for a hint,
-  faded `Unnecessary`, struck `Deprecated`. Hover and signature help: at most
-  500 × 250. The Markdown preview's tie, and a link in it opening in its
+- **Status bar.** Its items while the Sidebar, a picker, a dialog or the bar has
+  the keys, in a window that is not key, and in one with no pane. An item's text
+  on the wash and pressed, for contrast.
+- **Terminal.** Where what is left after whole cells goes, resized a pixel at a
+  time.
+- **Editor.** The gutter of a file with an error. The current line's band,
+  rounded only at the card's corner. Every squiggle, a faded range and a struck
+  one. Hover and signature help at their largest. The Markdown preview's tie, and a link in it opening in its
   window. A diff's grounds and lines are the same ones.
 - **Browser.** What is drawn over a page keeps to the `--over-page-*` set. A
   container's name is never a raw id and its colour does not change while it

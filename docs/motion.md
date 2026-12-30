@@ -8,52 +8,53 @@ own design (`docs/pane-motion.md`) is these rules applied to panes.
 Motion is one part of the design language (`docs/design-language.md`); its
 durations and easings are its tokens.
 
-A tool that fits the hand is never unsettling: nothing warps, nothing startles,
-and a motion's start and end are exactly where things are.
-
 ## The rules
 
-1. **Nothing moves unless the person caused it, or new information arrives
-   in a predictable place.** A sent message, an answer growing at the end
-   of a transcript, a card that changed lanes because its escalation did:
-   these move. A row that a late element pushed, a column that narrowed
-   because a scrollbar appeared, the transcript sliding because a button
-   left: these do not, ever.
-2. **Everything moves once per cause.** One change, one motion. An element
-   that lands and then is nudged by something that arrived a frame later
-   has moved twice; the second motion is a bug, and its cause is fixed
-   where it starts (below), never covered by an animation.
+1. **Nothing moves unless the person caused it, or new information arrives in a
+   predictable place** (the end of a transcript, the top of a ranked lane, the
+   corner for notices). A sent message, an answer growing at the end of a
+   transcript, a card that changed lanes because its escalation did: these
+   move. A row that a late element pushed, a column that narrowed because a
+   scrollbar appeared, the transcript sliding because a button left: these do
+   not, ever.
+2. **Everything moves once per cause.** One change, one motion. An element that
+   lands and then is nudged by something that arrived a frame later has moved
+   twice; the second motion is a bug, and its cause is fixed where it starts
+   (below), never covered by an animation. What will be known in a moment (a
+   name, a count) keeps its room until then, so nothing moves for it and moves
+   back; and what stands beside a thing that glides is part of the same glide,
+   not at its end place already. The first of a kind and the next arrive alike.
 3. **Start and end are real layout positions.** An animation starts where
    the element was _seen_ and ends where the layout _put_ it, to the
    pixel, and then stops. Its last frame is the layout at rest, not a curve
    value; nothing snaps at the end of a motion.
 4. **Only transform and opacity animate.** Never `top`, `left`, `width`,
    `height`, `margin`, `padding`, `max-height`, `grid-*`, `flex-*` or
-   `font-size`. A `transform` animation goes on an HTML element, never on
-   an `<svg>` or anything inside one: to turn a drawing, turn a box around
-   it. DevHub's Chromium (150) cannot run it on the compositor there
-   (`compositeFailed: 1024`), so the main thread repaints every frame for
-   as long as it moves. A change of place or size is laid out at once, at its final
-   value, and _shown_ moving with FLIP (below). The exceptions are
-   written beside their rules and in `motionRules.test.ts`: a disclosure's
-   own height (`details::details-content`, which moves only what is under
-   the person's click), a sidebar row collapsing as it leaves (`row-exit`,
-   which ends at zero, where the layout ends too), and the Smart Buttons'
-   box settling onto the spot it was dropped near (absolutely placed, so
-   its place moves nothing else).
-   A pane's handle widening from its mark is the fourth in a stylesheet
-   (absolutely placed, its right edge fixed). Motion made from script has
-   its own stated exceptions, all in the pane motion: a region's clip, the
-   edge box's geometry and a region's stacking context while it moves
-   (`docs/pane-motion.md`, "What is not transform and opacity").
-   Three one-shot signals keep durations of their own, because they are
-   signals and not transitions: the browser agent's ripple and its look
-   (`browser-agent-ripple`, `browser-agent-look`) and a plan node's
-   arrival light (`orchestrator-node-arrive-light`); they are named in
-   `designLanguage.test.ts`.
+   `font-size`. A `transform` animation goes on an HTML element, never on an
+   `<svg>` or anything inside one: to turn a drawing, turn a box around it.
+   Chromium (measured on 150) cannot run it on the compositor there
+   (`compositeFailed: 1024`), so the main thread repaints every frame for as
+   long as it moves. A change of place or size is laid out at once, at its
+   final value, and _shown_ moving with FLIP (below). The exceptions are
+   written beside their rules and in `motionRules.test.ts`: a disclosure's own
+   height (`details::details-content`, which moves only what is under the
+   person's click), a sidebar row collapsing as it leaves (`row-exit`, which
+   ends at zero, where the layout ends too), and the Smart Buttons' box
+   settling onto the spot it was dropped near (absolutely placed, so its place
+   moves nothing else). A pane's handle widening from its mark is the fourth in
+   a stylesheet (absolutely placed, its right edge fixed). Motion made from
+   script has its own, all in the pane motion (`docs/pane-motion.md`, "What is
+   not transform and opacity"). Three one-shot signals keep durations of their
+   own, because they are signals and not transitions: the browser agent's
+   ripple and its look (`browser-agent-ripple`, `browser-agent-look`) and a
+   plan node's arrival light (`orchestrator-node-arrive-light`); they are named
+   in `designLanguage.test.ts`.
 5. **Input is never delayed.** No key, click or scroll waits for a motion.
    Filter results, a typed character, a selection: drawn in the frame they
-   happen. A motion is decoration over a layout that is already final.
+   happen. A motion is decoration over a layout that is already final, and a
+   second input during one starts from where things are seen. What the person
+   is steering by hand (a resize drag, a thing dragged, a held resize key,
+   typed text, the caret) has no motion at all.
 6. **Reduce Motion is respected, in one place.** The end of `tokens.css` is
    the only rule that asks for it: every distance and scale token goes to
    nothing, so arrivals and leavings only fade, and so does
@@ -71,9 +72,10 @@ and a motion's start and end are exactly where things are.
    nothing.
 
 7. **A thing is placed by its box, never by what motion moves.** `translate`,
-   `scale` and `rotate` belong to the arrival and the leaving, which animate
-   them: a panel centred by `translate: -50% 0` flies out of its place as it
-   leaves. Insets, margins and alignment place it (`motionRules.test.ts`).
+   `scale`, `rotate` and `transform` belong to the arrival and the leaving,
+   which animate them: a panel centred by `translate: -50% 0` flies out of its
+   place as it leaves. Insets, margins and the grid's or the flex's alignment
+   place it (`motionRules.test.ts`).
 8. **What arrives with a motion leaves with one.** A float drawn by a
    condition is given to `Lingers` (`shell/motion.tsx`), which keeps it, inert,
    for its leaving. Opened again before it has left, it turns round where it is
@@ -85,32 +87,28 @@ and a motion's start and end are exactly where things are.
    docked Sidebar is a cut: every terminal and page beside it changes width
    with it, and would be laid out again for each frame of a glide. The floating
    Sidebar covers what is beside it and glides.
-10. **What is already there answers where it is.** A refused key pressed again
-    while its notice is up moves that notice once (`nudge`), and adds no second
-    one.
 
 ## What may animate
 
 The tokens in `apps/desktop/src/shell/styles/tokens.css` are the durations
 and curves of a control, a row and a float, and script reads them there
-(`motionMs`, `shell/motion.tsx`). Which is for what is the design language's
+(`motionMs`, `shell/motion.tsx`), as the motion begins, never as its value
+written again: what keeps an element drawn while it leaves waits exactly as
+long as the stylesheet fades it. Which is for what is the design language's
 table (`docs/design-language.md`, "Motion"). These have a time of their own:
 
-| what                                                                                      | duration                                                          | easing                                                        | moves                                                                                                                  |
-| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| a transcript following an entry that arrived (`followGlide.ts`)                           | `FOLLOW_GLIDE_MS`                                                 | WinUI's point to point `(0.55, 0.55, 0, 1)`                   | the transcript's `translateY()` only                                                                                   |
-| a scroll by the wheel in a terminal ("Scrolling")                                         | `GLIDE_MS`                                                        | ease-out cubic `1 - (1 - t)³` (`glideOn`), taken on at speed  | the content's `translateY()` only                                                                                      |
-| panes as their layout changes (`docs/pane-motion.md`)                                     | 167 ms (zoom 250, a key's step 83, a drag 0)                      | WinUI's point to point `(0.55, 0.55, 0, 1)` (`paneMotion.ts`) | `translate()`, `opacity`, a clip and the edge box ([its exceptions](pane-motion.md#what-is-not-transform-and-opacity)) |
-| the グラフ diagram gliding to a node a count or a mark goes to (`revealNode.ts`)          | 240–480 ms by distance (`revealMs`)                               | `--ease-standard`                                             | the scroll box's real scroll, landing exactly                                                                          |
-| that node's one beat on arrival                                                           | 640 ms swell, 1.2 s light                                         | `--ease-enter` up, `--ease-standard` back                     | `scale(1.12)` and back; under Reduce Motion the edge and glow alone                                                    |
-| the browser Agent's cursor going to where it acts (`docs/browser.md`, "Seeing the Agent") | 120–300 ms by distance (`glideMs`); the act waits for its arrival | `--ease-standard`                                             | the cursor's `translate()` only; under Reduce Motion a jump, and the act at once                                       |
+- **a transcript following an entry that arrived** (`FOLLOW_GLIDE_MS`,
+  "Following new entries");
+- **a scroll by the wheel in a terminal** (`GLIDE_MS`, "Scrolling");
+- **panes as their layout changes** (`docs/pane-motion.md`);
+- **the グラフ diagram gliding to a node, and that node's one beat**
+  (`docs/orchestrator.md`, "Going to a node");
+- **the browser Agent's cursor going to where it acts** (`docs/browser.md`,
+  "Seeing the Agent").
 
 Repeating motion (the activity dots, a spinner, the ripple of a グラフ node
-awaiting the person's answer) is what something is doing now; it is the
-only motion with no end, and it stops under Reduce Motion. The ripple is
-slow (2.4 s), scales and fades an absolutely placed `::after` (nothing
-moves), and every node ripples in step; under Reduce Motion its glow
-stays, still (`docs/orchestrator.md`, "The screen").
+awaiting the person's answer) is what something is doing now; it is the only
+motion with no end.
 
 The spinner and the caret of a growing answer are animated images, not CSS
 animations: an animated WebP (full alpha, drawn at 2x) used as the mask
@@ -127,8 +125,8 @@ images, 213 ms/s with no loop at all; at rest, 11.5 ms/s and 12.5 frames/s
 against 2.6 ms/s and 2 frames/s. A loop that stays a CSS animation keeps
 to `transform` and `opacity`.
 
-A theme change is not a motion: the new colours land in one frame
-(`applyPalette` turns transitions off while the variables change).
+A theme change is no motion: the new colours land in one frame (`applyPalette`
+turns transitions off while the variables change).
 
 ## Scrolling
 
@@ -136,16 +134,14 @@ The rules, on the terminal's history:
 
 1. **The wheel moves the history by its pixels, and rests where they end**
    (`shell/grid/wheelPixels.ts`). A trackpad is followed to the pixel, its
-   momentum as the OS sends it, and the view stops wherever it stops,
-   between two rows if that is where it is. A mouse's notch (lines, pages,
-   a delta of 50 px or more, or Chromium's notch count `wheelDeltaY` in
-   multiples of 120 — a Mac's slowly turned notch is a few pixels) moves
-   its own pixels, at least a row, and glides there; it too rests between
-   rows. A movement's first event decides which it is, to its end
-   (`WheelKind`), so a flick's fast events are never taken for notches. The engine scrolls by whole rows; the page holds the rows under
-   the screen as well (`VtFrame.below`, `BELOW_ROWS`) and moves the
-   display by the rest, a row ahead of the wheel the way it goes, so the
-   row it comes to is drawn before it gets there.
+   momentum as the OS sends it, and the view stops wherever it stops, between
+   two rows if that is where it is. A mouse's notch (`isNotch`) moves its own
+   pixels, at least a row, and glides there; it too rests between rows. A
+   movement's first event decides which it is, to its end (`WheelKind`), so a
+   flick's fast events are never taken for notches. The engine scrolls by whole
+   rows; the page holds the rows under the screen as well (`VtFrame.below`,
+   `BELOW_ROWS`) and moves the display by the rest, a row ahead of the wheel the
+   way it goes, so the row it comes to is drawn before it gets there.
 2. **What moves glides, and only by a transform, ending on what the engine
    drew.** The engine's view moves by whole rows; DevHub draws the new
    grid moved back by the rows it scrolled, with a snapshot of what was on
@@ -157,7 +153,7 @@ The rules, on the terminal's history:
    (the view comes down to where the program writes), the scrollback mode,
    a view put back where it was — the display lands on the grid's row.
    A program that scrolls itself gets the wheel in steps
-   (`shell/grid/wheelLines.ts`: every tick at least a step, no pixel lost).
+   (`shell/grid/wheelLines.ts`): every tick at least a step, no pixel lost.
 
 **Timings.** A notch glides **on an ease-out cubic** (`GLIDE_MS`), the curve a
 scroll decelerates by. It leaves at three times its mean speed, so its first 16
@@ -229,25 +225,26 @@ before the layout settled.
 A change of place uses FLIP, measured against the committed layout:
 `apps/desktop/src/shell/glide.ts` (`useGlide`). A commit that brings a new
 `cause` (for a list, its keys in order) is the only one measured: the render
-that brings it reads where each keyed leaf is while the document still
-shows the commit before, and after its commit each one is measured where
-the layout put it — in its container's _content_,
-so a scroll is not a move, and with its own transform taken off, so a
-running glide is not mistaken for the layout. One that was elsewhere is
-translated back to where it was _seen_ (its last place plus how far a glide
-still running had it) and let go. A change mid-glide therefore starts from
-exactly where the element is drawn, and every glide ends on the layout.
-What arrives comes into a place that is clear: while rows are still gliding
-out of its slot to make room for it, it is not drawn (opacity 0, held by the
-arrival's delay), and it rises in once the last of them has landed — so in no
-frame is a new row over one still passing through. Name leaves, never their
-containers, or a child glides twice. The
-Orchestrator board uses it for its cards and lane headings, and the Sidebar
-for its rows when which rows there are, or their order, changes (a lane
-change, a row dropped elsewhere, a Workspace or an Agent arriving): `cause` says which commits may move things,
-and no other commit is measured — a commit that moves nothing forces no
-layout, and `dimBeyond` dips a row that passes
-over others to faint on the way (`docs/orchestrator.md`, "The
+that brings it reads where each keyed leaf is while the document still shows
+the commit before, and after its commit each one is measured where the layout
+put it — in its container's _content_, so a scroll is not a move, and with its
+own transform taken off, so a running glide is not mistaken for the layout. One
+that was elsewhere is translated back to where it was _seen_ (its last place
+plus how far a glide still running had it) and let go. A change mid-glide
+therefore starts from exactly where the element is drawn, and every glide ends
+on the layout. A glide follows a change whichever way it goes: a list that
+glides when its end moves down glides when it moves up, and a row glides to its
+place whatever put it there (a drop, a group opening, a sort). What arrives
+comes into a place that is clear: while rows are still gliding out of its slot
+to make room for it, it is not drawn (opacity 0, held by the arrival's delay),
+and it rises in once the last of them has landed — so in no frame is a new row
+over one still passing through. Name leaves, never their containers, or a child
+glides twice. The Orchestrator board uses it for its cards and lane headings,
+and the Sidebar for its rows when which rows there are, or their order, changes
+(a lane change, a row dropped elsewhere, a Workspace or an Agent arriving):
+`cause` says which commits may move things, and no other commit is measured — a
+commit that moves nothing forces no layout, and `dimBeyond` dips a row that
+passes over others to faint on the way (`docs/orchestrator.md`, "The
 orchestrator's work in the Sidebar").
 
 What goes out and comes back (the floating Sidebar's card) is a transition
@@ -256,7 +253,7 @@ keyframe starts at its own beginning, so one that begins while the other is
 running jumps to it, and a transition starts from where the thing is drawn
 and takes only the time that part of the way needs. The card's trailing edge
 and the Agents' indent move by one registered number (`--sidebar-fold`,
-`shell.css`), so they turn round together.
+`sidebarRail.css`), so they turn round together.
 
 Anything positioned from a measurement (the Smart Buttons on the
 composer) is placed in the frame the measurement changes in — a
@@ -283,26 +280,25 @@ tool call, an answer, a request — comes in from below, and the transcript
 following it is shown moving, not jumping. Two motions, one per cause, each
 with a deliberate curve:
 
-- **The entry appears**: `mac-arrive`, the arrival every DevHub
-  card and notice makes — it fades in from nothing while rising
-  `--motion-rise` and growing from `--motion-scale-in`, on `--ease-enter`
-  over `--motion-slow` (240 ms). An arrival decelerates: it is fastest when
-  it is least visible and settles gently, so the eye lands on it at rest.
-  Only entries `useFreshEntries` marks rise in: output arriving, a few at a
-  time, never a history loading; and the mark is put on the element once,
-  so text streaming into an entry afterwards never starts it again.
+- **The entry appears**: `mac-arrive`, the arrival every DevHub card and notice
+  makes — it fades in from nothing while rising `--motion-rise` and growing from
+  `--motion-scale-in`, on `--ease-enter` over `--motion-slow`. An arrival
+  decelerates: it is fastest when it is least visible and settles gently, so the
+  eye lands on it at rest. Only entries `useFreshEntries` marks rise in: output
+  arriving, a few at a time, never a history loading; and the mark is put on the
+  element once, so text streaming into an entry afterwards never starts it
+  again.
 - **The transcript follows it** (only while it is following the end): the
   scroll position is set to the end at once — the real `scrollTop`, so the
-  person's next scroll, find and "at the bottom" read the true layout — and
-  the transcript is drawn translated back down by exactly how far the
-  scroll moved, then let go to `none` (FLIP, `followGlide.ts`). The motion
-  is a change of place, so it is the one DevHub's panes make
-  (`docs/pane-motion.md`): WinUI's point to point curve, 167 ms. It starts
-  at speed, so the follow reads as the lines being pushed up by what
-  arrived rather than a pause and a scroll, and stops hard on the layout
-  with no overshoot. It is shorter than the fade, so the entry is in its
-  place while it is still finishing appearing; together the entry slides up
-  from under the composer and fades in.
+  person's next scroll, find and "at the bottom" read the true layout — and the
+  transcript is drawn translated back down by exactly how far the scroll moved,
+  then let go to `none` (FLIP, `followGlide.ts`). The motion is a change of
+  place, so it is the one DevHub's panes make, with its curve and time
+  (`docs/pane-motion.md`, "Why these values"). It starts at speed, so the
+  follow reads as the lines being pushed up by what arrived rather than a pause
+  and a scroll, and stops hard on the layout with no overshoot. It is shorter
+  than the fade, so the entry is in its place while it is still finishing
+  appearing; together the entry slides up from under the composer and fades in.
 
 The rules that keep it exact:
 
@@ -326,18 +322,18 @@ The rules that keep it exact:
   which clips its block overflow (`overflow-y: clip`, not a scroll
   container): what the glide moves past the end is under the composer.
 - **A jump is a jump.** The way back to the end, a send from far up, a pane
-  shown again: any running glide ends on the layout first, and nothing
-  that arrived while the pane was set aside glides when it is shown.
-- **Reduce Motion:** the tokens take the rise and scale to nothing, so an
-  entry only fades, and the follow is the jump it always was.
+  shown again: any running glide ends on the layout first, and nothing that
+  arrived while the page was set aside is played again when it is shown
+  (`useNoReplayOnShow`).
 
 ## Reserved space for late content
 
 What will appear later has its room already, at its final size:
 
-- **A placeholder is the size of what replaces it.** The "sending" bubble
-  carries the empty actions row and the spacing its echo will have, so the
-  echo takes its place without moving anything.
+- **A placeholder is the size of what replaces it**, or the place is empty
+  until the content is ready. The "sending" bubble carries the empty actions
+  row and the spacing its echo will have, so the echo takes its place without
+  moving anything.
 - **What has no size until it is drawn keeps no room.** A diagram is its code
   until it is drawn, and how tall the picture is is known only then. A room
   guessed for it (a fixed shape, the code's own height) would be wrong for
@@ -380,33 +376,27 @@ What will appear later has its room already, at its final size:
   new element out at its placeholder size (`contain-intrinsic-size`) for a
   frame; the last chunk and the transcript's last lines are never skipped.
 - **A scrollbar never takes room it did not have.** DevHub's scrollbars are
-  styled, so never overlays, on the Mac too: every list that can grow
-  keeps the bar's gutter (`scrollbar-gutter: stable`; `both-edges` where
-  the column is centred). Content never sits under a bar: where there is
-  no room to keep for one — compact mode's rail, one 28px entry in a 40px
-  pane — no bar is drawn and the pointer grows the rail into the floating
-  Sidebar, which has its gutter (`tokens.css`; guarded in
-  `scrollbars.test.ts`). There is no exception.
-- **Skeletons equal the content.** A loading state is the height of what
-  loads into it, or the place is empty until the content is ready.
+  styled, so never overlays, on the Mac too: every list that can grow keeps the
+  bar's gutter (`scrollbar-gutter: stable`; `both-edges` where the column is
+  centred). Content never sits under a bar: where there is no room to keep for
+  one — compact mode's rail, one entry in a pane as wide as the rail — no bar
+  is drawn and the pointer grows the rail into the floating Sidebar, which has
+  its gutter (`tokens.css`; guarded in `scrollbars.test.ts`).
 
 ## Scroll anchoring
 
-A transcript follows its end while it is at the end, and stays exactly
-where it is otherwise (`followScroll.ts`). Scrolled up, the browser's own
-`overflow-anchor` keeps the line being read still while things above it
-change; following, the end is the anchor and `overflow-anchor` is off. A
-diagram is never that line itself: its code is replaced by its picture, and an
-anchor inside it would go with it and leave the text under it to jump. The
-text above it in the view is, or else its foot
-(`.conversation-diagram-place`): text above a diagram never moves, and the
-text under it moves only when there is something above to hold instead. New
-output is followed by the scroll, shown as one glide of the whole transcript
-when an entry arrived ("Following new entries"); entries never move
-relative to one another. Anything
-that changes the transcript's length without new output (a reserve, a
-status line) must not change it at all — see the reserved-space rules —
-because a followed transcript moves by every pixel of it.
+A transcript follows its end while it is at the end, and stays exactly where it
+is otherwise (`followScroll.ts`). Scrolled up, the browser's own
+`overflow-anchor` keeps the line being read still while things above it change;
+following, the end is the anchor and `overflow-anchor` is off. A diagram is
+never that line itself: its code is replaced by its picture, and an anchor
+inside it would go with it and leave the text under it to jump. The text above
+it in the view is, or else its foot (`.conversation-diagram-place`): text above
+a diagram never moves, and the text under it moves only when there is something
+above to hold instead. Entries never move relative to one another. Anything
+that changes the transcript's length without new output (a reserve, a status
+line) must not change it at all ("Reserved space for late content"): a followed
+transcript moves by every pixel of it.
 
 What the person opens or closes in it stays where they pressed it, whatever it
 is (a tool's row, a thinking block, a plan, 「すべて表示」), and grows and
@@ -416,56 +406,25 @@ goes to it, sends a message, or closes what they opened with the end in view.
 Closed at the end, the room it took is kept under it until something
 fills it or they scroll up.
 
-## No surprises
-
-- New information arrives where the person expects it: at the end of a
-  transcript, at the top of a ranked lane, in the corner for notices.
-- A hint about what to press next (the digits on the Sidebar's rows while
-  the prefix waits) is said after `--wait-after`, once the person has paused: a
-  chord typed through changes nothing on the screen.
-- A press lights nothing the keys only pass through: a Sidebar row is drawn
-  as having the keys when they come by the keyboard (`:focus-visible`).
-- Nothing appears from nowhere: what arrives rises and fades in, in its
-  final place. Nothing leaves by teleporting others: what leaves fades in
-  place, and what was under it closes up once, by a glide where the
-  surface has one.
-- Coming back to a page does not replay its arrivals (`useNoReplayOnShow`).
-- A history loading is drawn as it is, not animated in.
-
 ## Guard tests
 
-- `apps/desktop/src/shell/styles/motionRules.test.ts`: no `@keyframes`
-  and no `transition` in a DevHub stylesheet moves a layout property,
-  outside the written exceptions. Motion made from script is held where
-  the test can see it: only `glide.ts`, `motion.tsx`, `followGlide.ts` and
+Under `apps/desktop/src/shell/`:
+
+- `styles/motionRules.test.ts`: the rules a stylesheet can be held to, the
+  terminal's included: its cursor glides by a `translate` from where it was
+  seen to its cell, and its ink (the text under it in its colours,
+  `grid/cursorInk.ts`) by the opposite `translate` on the same clock, so the
+  shape moves over still text. Motion made from script is held where the test
+  can see it: only `glide.ts`, `motion.tsx`, `followGlide.ts` and
   `window/paneGlide.ts` call `animate`, and only the last names a layout
-  property or a clip in a keyframe. The terminal's stylesheets are
-  held to it too: the terminal's cursor glides
-  by a `translate` from where it was seen to its cell, and its ink (the
-  text under it in its colours, `grid/cursorInk.ts`) by the opposite
-  `translate` on the same clock, so the shape moves over still text. The same test holds the gutter rule:
-  `scrollbar-gutter: auto`, the declaration that would give the gutter
-  up, is written nowhere. Panes moving as a layout changes are
-  `docs/pane-motion.md`'s, held by `paneMotion.test.ts`: every transition
-  ends on the resting placement exactly.
-- `apps/desktop/src/shell/glide.test.tsx`: a glide starts where the
-  element was and ends on its place; what is new rises; Reduce Motion moves
-  nothing.
-- `apps/desktop/src/shell/conversation/picture.test.tsx`: a picture's size
-  is read off its header; a picture whose size is known has it on the
-  element, and one whose size is not is a box of the same shape before and
-  after it arrives, deepened only by a taller picture.
-- `apps/desktop/src/shell/agents/orchestratorComposer.test.tsx`: the answer
-  composer keeps its quick replies' row while there are none.
-- `apps/desktop/src/shell/conversation/followGlide.test.tsx`: following an
-  entry that arrived glides from where the transcript was seen to `none`,
-  on the point to point curve; an interrupted glide starts from the drawn
-  offset plus the new distance; streaming growth, a transcript scrolled up
-  and Reduce Motion do not glide.
-- `apps/desktop/src/shell/conversation/stability.test.tsx`: the "sending"
-  bubble has its echo's structure (so its height), an answer's Copy row is
-  there from its first block, the activity line's room is kept, and Copy
-  keeps its place when Rewind comes and goes.
+  property or a clip in a keyframe. `scrollbar-gutter: auto`, the declaration
+  that would give the gutter up, is written nowhere.
+- `window/paneMotion.test.ts`: every transition of the panes ends on the
+  resting placement exactly.
+- `glide.test.tsx` ("Start and end equal the layout"),
+  `conversation/followGlide.test.tsx` ("Following new entries"), and for
+  "Reserved space for late content" `conversation/picture.test.tsx`,
+  `conversation/stability.test.tsx` and `agents/orchestratorComposer.test.tsx`.
 
 ## Known, not yet fixed
 

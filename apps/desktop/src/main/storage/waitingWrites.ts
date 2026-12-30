@@ -1,9 +1,8 @@
 /**
  * What is added to a file of DevHub's own as it comes, tried at once and kept
- * in memory when it could not be written: every later one waits behind it, so
- * that the file has them all in order, and the person is told meanwhile what
- * is missing from it (`unwrittenFiles.ts`). Who adds never fails by it: what
- * it is about has happened either way.
+ * in memory when it could not be written, every later one behind it, so that
+ * the file has them all in order. Who adds never fails by it: what it is about
+ * has happened either way.
  */
 
 import { recordedTime } from "../../model/clockTime.js";
@@ -16,9 +15,9 @@ import {
 
 export interface WaitingWritesOptions<T> {
 	readonly path: string;
-	/** What the file lacks since `since`, for the person. */
+	/** As `Unwritten`'s, from `since` on. */
 	readonly missing: (since: string) => string;
-	/** Every one that waits, written; throws when it could not be. */
+	/** Throws when they could not be written. */
 	readonly write: (waiting: readonly T[]) => void;
 }
 
@@ -68,7 +67,7 @@ export class WaitingWrites<T> implements FileBehind {
 		try {
 			this.flush();
 		} catch {
-			// Told as every file's is (`couldNotWrite`).
+			// Told (`couldNotWrite`).
 		}
 	}
 }

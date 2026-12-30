@@ -1,16 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The sheet that stands between a template and an agent's keyboard.
- *
- * Its whole reason to exist is that it is up *while the agent is starting*, so
- * every case here is about the two waits being independent: it must not send
- * on its own, it must send what the person left in the field rather than what
- * DevHub rendered, and it must say so out loud when the agent it was for is not
- * there any more — the one outcome that a sheet closing quietly would turn into
- * a message somebody believes they sent.
- */
-
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import { pendingId } from "../../model/conversation";
 import "@testing-library/jest-dom/vitest";
@@ -29,30 +18,14 @@ import { InjectionReview } from "./InjectionReview";
 import { errorWireAt, NamedFailure, withSummary } from "../../model/failure";
 import {
   AGENT_ID,
-  agentWire,
   installBridge,
-  snapshotOf,
+  snapshotWith,
   updated,
 } from "./sheet.fixture";
-
-/** The platform's `field:submit` chord: Command on the Mac, Control off it. */
 
 const INJECTION_ID = pendingId("1a2b3c4d-1f37-4a1f-9b3d-1b0a5a5c6d7e");
 
 const TEMPLATE = "read this Issue and implement it\nhttps://example.test/1\n";
-
-/** The Agent whose message is reviewed, as it stands: starting it goes on meanwhile. */
-function snapshotWith(agent: "idle" | "running" | "gone") {
-  return snapshotOf(
-    agent === "gone"
-      ? []
-      : [
-          agentWire({
-            close: { kind: agent },
-          }),
-        ],
-  );
-}
 
 function mount(
   snapshot: AppSnapshotWire,
@@ -96,16 +69,6 @@ describe("reviewing what DevHub is about to say", () => {
     expect(screen.getByRole("status")).not.toHaveTextContent("値がありません");
   });
 
-  /**
-   * The keyboard is in the field, not in the field's general direction.
-   *
-   * Reported as "I have to click into the textarea first". Half of it was main
-   * handing the modal layer the keyboard only on the pass where it arrived
-   * (`modalKeyboard.test.ts`); the other half is here — the sheet's own field
-   * has to be what holds it, including on the render where the field first
-   * exists rather than only on the mount, and again if the page is handed the
-   * keyboard back with nothing in it focused.
-   */
   it("puts the caret in the message, at the end of the template", () => {
     mount(snapshotWith("idle"));
     const field = screen.getByLabelText(
@@ -162,10 +125,6 @@ describe("reviewing what DevHub is about to say", () => {
     });
   });
 
-  /**
-   * Escape cancels the message and only the message. The agent was started for
-   * a reason, and deciding against a sentence is not deciding against it.
-   */
   it("cancels the message on Escape without sending anything", async () => {
     const running = snapshotWith("idle");
     const cancelInjection = vi.fn(async () => updated(running));
@@ -183,10 +142,6 @@ describe("reviewing what DevHub is about to say", () => {
     });
   });
 
-  /**
-   * The launch failed, or somebody stopped it. Closing quietly here is the one
-   * ending that leaves a person believing their message went.
-   */
   it("says so, and refuses to send, when the agent has ended", async () => {
     const { onDismiss } = mount(snapshotWith("gone"));
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -230,11 +185,6 @@ describe("reviewing what DevHub is about to say", () => {
     );
   });
 
-  /**
-   * "I have not been told yet" is not "the agent is gone". The picker page's
-   * projection is in flight while this mounts, and reading the two as one thing
-   * would put a failure on screen for every message DevHub ever queues.
-   */
   it("does not call an agent missing before the projection has arrived", () => {
     mount(snapshotWith("idle"));
     expect(screen.queryByRole("alert")).toBeNull();

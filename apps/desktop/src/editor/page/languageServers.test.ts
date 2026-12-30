@@ -5,27 +5,39 @@ import { describe, expect, it } from "vitest";
 import type { Diagnostic } from "../../model/languageRequests";
 import { joinFileDiagnostics, pageServerPorts } from "./languageServers";
 
+type ServerPage = Parameters<typeof pageServerPorts>[0];
+
+/** The ports of a page that does what it is asked; `given` hears it. */
+const portsOf = (
+  given: Pick<ServerPage, "say" | "report"> & Partial<ServerPage>,
+) =>
+  pageServerPorts({
+    get session(): never {
+      throw new Error("not read");
+    },
+    apply: () => Promise.resolve(),
+    runStep: () => Promise.resolve(),
+    textWindow: () => undefined,
+    markJump: () => undefined,
+    extensionDiagnostics: () => new Map(),
+    lspInfo: () => {
+      throw new Error("not asked");
+    },
+    ask: () => Promise.resolve(-1),
+    focus: () => undefined,
+    applyEdit: () => Promise.resolve(undefined),
+    openLink: () => Promise.resolve(),
+    ...given,
+  });
+
 describe("the page's side of the LSP client", () => {
   it("gives a server's edit to the applier, a refusal with its label DevHub's notice; opens a URI as a link, a failure a notice", async () => {
     const said: string[] = [];
     const failed: string[] = [];
     const opened: string[] = [];
-    const ports = pageServerPorts({
-      get session(): never {
-        throw new Error("not read");
-      },
-      apply: () => Promise.resolve(),
-      runStep: () => Promise.resolve(),
-      textWindow: () => undefined,
-      markJump: () => undefined,
-      extensionDiagnostics: () => new Map(),
-      lspInfo: () => {
-        throw new Error("not asked");
-      },
+    const ports = portsOf({
       say: (text) => said.push(text),
       report: (notice) => failed.push(notice.summary),
-      ask: () => Promise.resolve(-1),
-      focus: () => undefined,
       applyEdit: (edit) =>
         Promise.resolve((edit as unknown[]).length === 0 ? undefined : "moved"),
       openLink: (url) => {
@@ -68,7 +80,6 @@ describe("the page's side of the LSP client", () => {
         actions: ["a"],
       }),
     ).toBeNull();
-    // What failed, in a sentence; the program's own words are not in it.
     expect(failed).toEqual([
       "言語サーバー ra の編集を適用できませんでした。",
       "言語サーバー copilot が求めたリンクを開けませんでした。",
@@ -79,34 +90,17 @@ describe("the page's side of the LSP client", () => {
   it("says a server's error and warning as DevHub's notices, and its other messages in the status bar", () => {
     const said: string[] = [];
     const failed: string[] = [];
-    const ports = pageServerPorts({
-      get session(): never {
-        throw new Error("not read");
-      },
-      apply: () => Promise.resolve(),
-      runStep: () => Promise.resolve(),
-      textWindow: () => undefined,
-      markJump: () => undefined,
-      extensionDiagnostics: () => new Map(),
-      lspInfo: () => {
-        throw new Error("not asked");
-      },
+    const ports = portsOf({
       say: (text) => said.push(text),
       report: (notice) => failed.push(`${notice.summary} / ${notice.detail}`),
-      ask: () => Promise.resolve(-1),
-      focus: () => undefined,
-      applyEdit: () => Promise.resolve(undefined),
-      openLink: () => Promise.resolve(),
     });
     ports.message({ server: "ra", severity: "error", text: "crashed" });
     ports.message({ server: "ra", severity: "warning", text: "no Cargo.toml" });
     ports.message({ server: "ra", severity: "info", text: "indexing" });
-    // The server's words are the sentence; whose they are is under it.
     expect(failed).toEqual([
       "crashed / 言語サーバー ra からの通知です。",
       "no Cargo.toml / 言語サーバー ra からの通知です。",
     ]);
-    // An info is one line: the words alone.
     expect(said).toEqual(["indexing"]);
   });
 });

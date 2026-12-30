@@ -1,9 +1,3 @@
-/**
- * The one tooltip's state: what is up, how big its box came out, and the
- * grace a row's leave gets before the tooltip comes down, so the pointer
- * can reach the box (which holds links).
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   hideTooltip,

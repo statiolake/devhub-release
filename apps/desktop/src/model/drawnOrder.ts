@@ -13,31 +13,19 @@ import {
 } from "./sidebarOrder.js";
 
 /**
- * Which repository a workspace is a checkout of, as its main worktree's path.
- *
- * git's answer, and the only thing the order needs from outside the model —
- * `undefined` for a folder that is not a repository or one whose git has not
- * been read yet. Main hands it in: see `workspaceOrder.ts`.
+ * Which repository a workspace is a checkout of, as its main worktree's path:
+ * git's answer, so main hands it in. Undefined for a folder that is not a
+ * repository or one whose git has not been read yet.
  */
 export type RepositoryOf = (workspaceId: WorkspaceId) => string | undefined;
 
 /**
- * Whether the person is in direct talk with an Agent (`AgentWire.direct`).
- * The orchestrator's to know, not the model's, so main hands it in, as
- * `repositoryOf` is: what the Sidebar draws and the order a close lands in
- * both read it.
+ * Whether the person is in direct talk with an Agent: the orchestrator's to
+ * know, not the model's, so main hands it in, as `repositoryOf` is.
  */
 export type DirectOf = (agentId: AgentId) => boolean;
 
-/**
- * The Workspaces in the order the Sidebar draws them.
- *
- * The person's arrangement over the automatic rule (`model/workspaceOrder.ts`),
- * read with git's answer about which folders are checkouts of one repository.
- * The model carries the arrangement and does not know git, so the order is
- * worked out here, where the two meet, and nowhere else: the projection is put
- * in it, and so is what a Workspace's close lands on (`drawnWorkspaceOrder`).
- */
+/** The person's arrangement over the automatic rule (`model/workspaceOrder.ts`). */
 export function drawnWorkspaces(
   snapshot: AppSnapshot,
   repositoryOf: RepositoryOf,
@@ -49,11 +37,7 @@ export function drawnWorkspaces(
   );
 }
 
-/**
- * The Sidebar's sections (`sidebarWorkspaces`) of the Workspaces as drawn,
- * each by its id: what the chords walk (`main/shell/chords.ts`) and what a
- * close lands by, over the order the projection is sent in.
- */
+/** What the chords walk (`main/shell/chords.ts`) and what a close lands by. */
 export function drawnSidebar(
   snapshot: AppSnapshot,
   repositoryOf: RepositoryOf,
@@ -78,15 +62,7 @@ export function drawnSidebar(
   };
 }
 
-/**
- * Every Workspace as the Sidebar lists it: the Orchestrator row's, when
- * there is one, then Scratch, then the rows as drawn.
- *
- * What the model is told when it has to repair the selection after a
- * Workspace's removal (`DrawnOrder` in `coordinator.ts`), so that the row the
- * close lands on is the row `Cmd+Q N` would have stepped to: the chords walk
- * the same sections (`drawnSidebar`).
- */
+/** Every Workspace, for where a close lands (`DrawnOrder` in `coordinator.ts`). */
 export function drawnWorkspaceOrder(
   snapshot: AppSnapshot,
   repositoryOf: RepositoryOf,

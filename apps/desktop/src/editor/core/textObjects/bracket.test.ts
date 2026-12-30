@@ -1,8 +1,3 @@
-/**
- * `i( a( ib ab i{ a{ iB aB i[ a[ i< a<` (`:help i(`), with counts, nested and
- * quoted brackets, `:help i{` on whole lines, visual extension and N cursors.
- */
-
 import { describe, expect, it } from "vitest";
 import { vim } from "../vim.testKit";
 

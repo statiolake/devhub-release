@@ -12,16 +12,14 @@ import {
 describe("what a manifest means", () => {
   it("activates the part that handles each event", () => {
     const sample = parseManifest(readFileSync(SAMPLE, "utf8"));
-    if (!sample.ok) throw new Error("sample");
+    if (sample.kind === "refused") throw new Error("sample");
+    const its = sample.value.manifest;
     // Implied: the sample lists neither.
-    expect(sample.manifest.activation).not.toContain("page");
-    expect(partsForEvent(sample.manifest, "page")).toEqual(["ui"]);
-    expect(partsForEvent(sample.manifest, "command")).toEqual(["ui"]);
-    expect(partsForEvent(sample.manifest, "language:rust")).toEqual([
-      "toolchain",
-    ]);
-    // Not among its events.
-    expect(partsForEvent(sample.manifest, "startup")).toEqual([]);
+    expect(its.activation).not.toContain("page");
+    expect(partsForEvent(its, "page")).toEqual(["ui"]);
+    expect(partsForEvent(its, "command")).toEqual(["ui"]);
+    expect(partsForEvent(its, "language:rust")).toEqual(["toolchain"]);
+    expect(partsForEvent(its, "startup")).toEqual([]);
     const manifest = valid(docker());
     expect(partsForEvent(manifest, "startup")).toEqual(["ui", "machine"]);
     // No server takes rust: every part.
@@ -68,7 +66,6 @@ describe("whether a part can run the folder's code", () => {
     return manifest.parts.machine!;
   };
 
-  /** A machine with no links, where every folder asked about is there. */
   const unlinked: GrantedPlaces = (paths) =>
     Promise.resolve(paths.map((at) => ({ inFolder: false, at })));
   const root = "/home/user/work/api";
@@ -87,7 +84,6 @@ describe("whether a part can run the folder's code", () => {
       expect(
         await runsFolderCode(machine(read, ["terminal"]), root, unlinked),
       ).toBe(true);
-      // It reads and draws.
       expect(await runsFolderCode(machine(read), root, unlinked)).toBe(false);
     }
     // However the path that reaches it is spelled.
@@ -99,9 +95,10 @@ describe("whether a part can run the folder's code", () => {
       "/home/*",
       "/etc/../home/user",
       "${extension}/../..",
+      // Its text ends elsewhere, but `link` may be one into the folder.
+      "/srv/link/../tools",
     ])
       expect(await starts(path)).toBe(true);
-    // It starts programs, and is given nothing of the folder.
     for (const path of [
       "${extension}/bin",
       "/etc",

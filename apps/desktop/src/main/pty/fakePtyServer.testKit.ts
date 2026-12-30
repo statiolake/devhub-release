@@ -5,19 +5,19 @@
  */
 
 import type { GridSize } from "../../model/geometry.js";
-import type {
-	PtyInfo,
-	PtyInput,
-	PtyProcesses,
-	PtyServer,
-	PtySnapshot,
-	PtySpec,
-	PtyText,
+import {
+	type PtyInfo,
+	type PtyInput,
+	type PtyProcesses,
+	type PtyServer,
+	type PtySnapshot,
+	type PtySpec,
+	type PtyText,
 } from "./ptyServer.js";
 import { posix } from "node:path";
 import { portFailure, type CancellationToken } from "../terminal/ports.js";
 import type { TerminalJobs } from "../terminal/machineProcesses.js";
-import { programRunning } from "../terminal/paneActivity.js";
+import { withFront } from "../terminal/paneActivity.js";
 import type { PaneSignal, TextRange } from "../../model/paneCommands.js";
 
 interface FakePty {
@@ -27,13 +27,11 @@ interface FakePty {
 	size: GridSize;
 	activity: string;
 	screen: PtyText;
-	/** What runs in front now, when it is not what it started as. */
 	front?: string;
-	/** Its command line, and a job stopped behind it. */
 	jobs?: TerminalJobs;
 }
 
-/** What it was started as, by name: its command, or the login shell (`sh` here). */
+/** Its command, or the login shell (`sh` here). */
 function programOf({ command }: PtySpec): string {
 	return command === undefined ? "sh" : posix.basename(command.file);
 }
@@ -45,7 +43,6 @@ export class FakePtyServer implements PtyServer {
 		[];
 	readonly killed: string[] = [];
 	readonly respawned: string[] = [];
-	/** `firstPid`: the pid the first PTY spawned runs as, the next one more. */
 	constructor(private nextPid = 1000) {}
 
 	async spawn(spec: PtySpec): Promise<void> {
@@ -77,7 +74,7 @@ export class FakePtyServer implements PtyServer {
 		const listed = [...this.ptys.values()].map(
 			(one): PtyInfo => ({
 				id: one.spec.id,
-				kind: one.spec.owner.kind,
+				owner: one.spec.owner,
 				workspaceId: one.spec.workspaceId,
 				pid: one.pid,
 				cols: one.size.cols,
@@ -88,7 +85,6 @@ export class FakePtyServer implements PtyServer {
 				cwd: one.spec.root,
 				tty: `/dev/pts/${String(one.pid)}`,
 				title: one.screen.title,
-				// A terminal started as the login shell, which is `sh` here.
 				...(one.spec.owner.kind === "terminal" && one.spec.command === undefined
 					? { shell: "sh" }
 					: {}),
@@ -97,20 +93,11 @@ export class FakePtyServer implements PtyServer {
 					: { context: "container" as const }),
 			}),
 		);
-		return listed.map((pty) => {
-			if (!front || pty.kind !== "terminal") return pty;
-			const jobs = this.one(pty.id).jobs;
-			return {
-				...pty,
-				front: {
-					...(jobs === undefined ? {} : { argv: jobs.argv }),
-					...programRunning(pty, jobs),
-				},
-			};
-		});
+		return front
+			? listed.map((pty) => withFront(pty, this.one(pty.id).jobs))
+			: listed;
 	}
 
-	/** No server of its own: its PTYs alone. */
 	async processes(): Promise<PtyProcesses> {
 		return { server: undefined, clients: [], ptys: await this.list() };
 	}
@@ -162,7 +149,7 @@ export class FakePtyServer implements PtyServer {
 		return this.one(id).screen;
 	}
 
-	/** As its program would: a new screen, and activity now. */
+	/** As its program would. */
 	show(id: string, screen: string, title = ""): void {
 		const one = this.one(id);
 		one.screen = { screen, title };

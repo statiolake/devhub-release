@@ -1,8 +1,6 @@
 /*
  * What the window's document says of the browser pages it lays, and what an
- * extension's page says of its web frames, are checked where they are
- * declared: what is not that is refused before a view is moved or a token
- * serves anything.
+ * extension's page says of its web frames.
  */
 
 import { describe, expect, it } from "vitest";
@@ -11,8 +9,10 @@ import { WEB_FRAME_CALLS } from "./webFrames.js";
 
 const W1 = "550e8400-e29b-41d4-a716-4466554400b0";
 
+const PAGE = "550e8400-e29b-41d4-a716-4466554400c2";
+
 const rect = { x: 0, y: 40, width: 800, height: 600 };
-const place = { workspaceId: W1, tab: 2, rect, radius: 10, show: "live" };
+const place = { workspaceId: W1, pageId: PAGE, rect, radius: 10, show: "live" };
 
 describe("where the browser pages are laid", () => {
 	const { heard } = BROWSER_CALLS.browserPlaces;
@@ -30,7 +30,7 @@ describe("where the browser pages are laid", () => {
 			{},
 			{ pages: [undefined] },
 			{ pages: [{ ...place, workspaceId: undefined }] },
-			{ pages: [{ ...place, tab: 1.5 }] },
+			{ pages: [{ ...place, pageId: "2" }] },
 			{ pages: [{ ...place, rect: undefined }] },
 			{ pages: [{ ...place, rect: { ...rect, width: Number.NaN } }] },
 			{ pages: [{ ...place, radius: undefined }] },
@@ -43,7 +43,7 @@ describe("where the browser pages are laid", () => {
 describe("a browser page the document names", () => {
 	it("is a tab of a Workspace's", () => {
 		const { heard } = BROWSER_CALLS.focusBrowserPage;
-		expect(heard([place])).toEqual([{ workspaceId: W1, tab: 2 }]);
+		expect(heard([place])).toEqual([{ workspaceId: W1, pageId: PAGE }]);
 		expect(() => heard([{ workspaceId: W1 }])).toThrow("nothing was done");
 	});
 
@@ -51,7 +51,10 @@ describe("a browser page the document names", () => {
 		const { heard } = BROWSER_CALLS.linkRested;
 		const url = "https://example.com/";
 		expect(heard([url])).toEqual([url, undefined]);
-		expect(heard([url, place])).toEqual([url, { workspaceId: W1, tab: 2 }]);
+		expect(heard([url, place])).toEqual([
+			url,
+			{ workspaceId: W1, pageId: PAGE },
+		]);
 		expect(() => heard([url, W1])).toThrow("nothing was done");
 		expect(() => heard([7])).toThrow("nothing was done");
 	});

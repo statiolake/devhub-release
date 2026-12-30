@@ -1,18 +1,22 @@
 /**
  * Pane motion (`docs/pane-motion.md`): how panes move between the layout on
- * screen and the next one. Pure: `paneGlide.ts`, which draws the
- * panes, owns the elements and the clock.
- *
- * A transition is one clock and a track per pane, matched by identity. A
- * track interpolates the pane's clip (its four edges), the origin of its
- * content (where its grid's first cell is drawn) and its opacity, each
- * snapped to device pixels every frame, and ends on its resting placement
- * exactly: once its time is up it answers `to` itself, never a value
- * of the curve.
+ * screen and the next one. Pure: `paneGlide.ts`, which draws the panes, owns
+ * the elements and the clock.
  */
 
 import { onPixel } from "../cssZoom";
 import type { Edges } from "../../model/geometry";
+
+/** One axis of a cubic Bézier from 0 to 1 by way of `first` and `second`. */
+function bezierAxis(first: number, second: number) {
+  const c = 3 * first;
+  const b = 3 * (second - first) - c;
+  const a = 1 - c - b;
+  return {
+    at: (s: number) => ((a * s + b) * s + c) * s,
+    slope: (s: number) => (3 * a * s + 2 * b) * s + c,
+  };
+}
 
 /** A cubic Bézier easing, as CSS's `cubic-bezier()`: monotone in [0, 1]. */
 export function cubicBezier(
@@ -21,15 +25,8 @@ export function cubicBezier(
   x2: number,
   y2: number,
 ): (t: number) => number {
-  const cx = 3 * x1;
-  const bx = 3 * (x2 - x1) - cx;
-  const ax = 1 - cx - bx;
-  const cy = 3 * y1;
-  const by = 3 * (y2 - y1) - cy;
-  const ay = 1 - cy - by;
-  const x = (s: number) => ((ax * s + bx) * s + cx) * s;
-  const dx = (s: number) => (3 * ax * s + 2 * bx) * s + cx;
-  const y = (s: number) => ((ay * s + by) * s + cy) * s;
+  const { at: x, slope: dx } = bezierAxis(x1, x2);
+  const { at: y } = bezierAxis(y1, y2);
   return (t: number) => {
     if (t <= 0) return 0;
     if (t >= 1) return 1;
@@ -56,10 +53,7 @@ export function cubicBezier(
   };
 }
 
-/**
- * WinUI's point to point (Windows 11, "Timing and easing"): leaves at
- * moderate speed and brakes hard onto its end, with no overshoot.
- */
+/** WinUI's point to point (`docs/pane-motion.md`, "Why these values"). */
 export const POINT_TO_POINT_POINTS = [0.55, 0.55, 0, 1] as const;
 export const POINT_TO_POINT = cubicBezier(...POINT_TO_POINT_POINTS);
 
@@ -70,8 +64,8 @@ export const PANE_MS = { structural: 167, zoom: 250, step: 83 } as const;
 export const RECEDE = 0.3;
 
 /**
- * Where a pane is drawn: its clip, the origin of its content (its grid's
- * first cell, in CSS pixels of the surface) and its opacity.
+ * Where a pane is drawn, in the window's pixels: its clip, the corner its
+ * page is laid from and its opacity.
  */
 export interface DrawnPlace {
   readonly rect: Edges;

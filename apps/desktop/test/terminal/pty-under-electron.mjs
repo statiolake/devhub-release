@@ -5,30 +5,17 @@
 /**
  * The whole terminal, end to end, on the real native module and a real tmux.
  *
- * This is the one terminal test that cannot run under plain Node: `node-pty` is
- * a native module built for DevHub's Electron, so the test runs under that
- * binary as Node (`run-under-electron.sh`). Everything else about the terminal
- * — the ledger, the machine's stream against a real tmux, the PTY server —
- * is tested under vitest.
- *
- * What it proves is the property the PTY server exists for: the shell lives
- * in its PTY, so ending a pane's view leaves it running, and the next view
- * finds the same PTY.
+ * `node-pty` is a native module built for DevHub's Electron, so this one test
+ * cannot run under plain Node (`run-under-electron.sh`).
  */
 
-import { scratchDirectory } from "./scratch.ts";
+import { makeTempDir } from "../../src/model/temp.testKit.ts";
 import { endTmuxServer, tmuxSocketDirectory } from "../tmuxServer.ts";
 import { until } from "../../src/model/waiting.testKit.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import {
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -53,10 +40,8 @@ import { LibGhosttyVt } from "../../out/test-terminal/main/ptyHost/vt/libghostty
 
 /** This build of the modules is not where the app keeps them, so the app is named. */
 const APP_DIR = fileURLToPath(new URL("../..", import.meta.url));
-// The tmux DevHub runs, inside the app (out/tmux), as in test/tmuxSockets.ts.
 const TMUX = bundledTmux(APP_DIR);
-// On CI (`CI` set, as scripts/test-local.sh sets it too) a missing one fails,
-// as in test/tmuxSockets.ts, rather than skipping the tmux tests.
+// Never skipped on CI, nor by scripts/test-local.sh, which sets `CI` too.
 if (TMUX === undefined && (process.env.CI ?? "") !== "") {
   throw new Error(
     "CI is set and there is no bundled tmux for the PTY tests: `pnpm --filter @devhub/desktop build:binaries` builds it",
@@ -77,17 +62,12 @@ function deadline(promise, milliseconds, what) {
         () => reject(new Error(`timed out waiting for ${what}`)),
         milliseconds,
       );
-      // Deliberately *not* unref'd. This timer is the test's only defence
-      // against waiting for something that will never arrive — a shell
-      // whose server was killed under it, say. An unref'd one lets the
-      // process go idle instead, and the runner then reports "cancelled"
-      // with no message at all rather than the timeout that explains it.
-      // It is cleared in `finally`, so it never outlives its own wait.
+      // Not unref'd: that lets the process go idle, and the runner then reports
+      // "cancelled" with no message instead of what was waited for.
     }),
   ]).finally(() => clearTimeout(timer));
 }
 
-/** Whether the server this test started is still there. */
 function serverIsAlive(socket) {
   try {
     execFileSync(TMUX, ["-L", socket, "list-sessions"], {
@@ -95,20 +75,14 @@ function serverIsAlive(socket) {
     });
     return true;
   } catch {
-    // Not a swallow: absence is the answer this function exists to give.
     return false;
   }
 }
 
 /**
- * Run the body, and if it fails, say whether the ground moved underneath it.
- *
- * This test owns its socket and starts and stops its own server, so the only
- * way that server can vanish mid-run is something outside the test — a global
- * `pkill`, or a cleanup script matching more than it created. That is a
- * different fact from the runtime misbehaving, and a failure that cannot tell
- * them apart is the one that "passes on retry" and sends the next person
- * looking in the wrong place.
+ * The test starts and stops its own server, so one that vanishes mid-run was
+ * ended from outside (a global `pkill`, a cleanup script matching more than it
+ * created): a different fact from the runtime misbehaving.
  */
 async function withSocketGuard(socket, body) {
   try {
@@ -126,9 +100,8 @@ async function withSocketGuard(socket, body) {
 
 test("node-pty, DevHub's own dependency, drives a real child", async (t) => {
   assert.equal(typeof nodePty().spawn, "function");
-  const cwd = scratchDirectory("pty");
-  // Registered before anything can fail, so a scratch directory is never
-  // left behind by a failing run.
+  const cwd = makeTempDir("pty-");
+  // Registered before anything can fail.
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
 
   const pty = openPty({
@@ -154,7 +127,7 @@ test("node-pty, DevHub's own dependency, drives a real child", async (t) => {
   pty.kill();
 });
 
-/** A port pair whose ends deliver a task later, as `MessagePortMain` does. */
+/** Its ends deliver a task later, as `MessagePortMain`'s do. */
 function portPair() {
   const make = () => {
     const listeners = { message: [], close: [] };
@@ -188,7 +161,7 @@ function portPair() {
   return [a, b];
 }
 
-/** The machine's stream on pipes, as the pty host's entry starts it. */
+/** As the pty host's entry starts it. */
 function spawnPipes(launch) {
   const child = spawn(launch.file, [...launch.args], {
     cwd: launch.cwd,
@@ -215,7 +188,7 @@ test(
   "a pane's view is a view in the pty host on the machine's stream, and detaching it keeps the PTY",
   { skip: TMUX === undefined ? "tmux is not installed" : false },
   async (t) => {
-    const home = realpathSync(scratchDirectory("tmux-pty"));
+    const home = makeTempDir("tmux-pty-");
     const socket = `dhpty${process.pid}`;
     t.after(() => {
       killTmuxServer(socket);
@@ -236,10 +209,10 @@ test(
         timeoutMs: 15_000,
         scratchDirectory: home,
       });
-      // The pane's PTY, on the machine's PTY server, as `pane split` starts one.
+      // As `pane split` starts one.
       const server = new TmuxPtyServer(runtime);
       const WORKSPACE = "00000000-0000-4000-8000-00000000005c";
-      const PANE = "rptytest1";
+      const PANE = "00000000-0000-4000-8000-0000000000d1";
       await server.spawn({
         id: PANE,
         owner: { kind: "terminal" },
@@ -247,8 +220,7 @@ test(
         root: home,
         keepAfterExit: false,
       });
-      // The pty host, in this process, with its real children: the machine's
-      // stream on pipes, the views' engine.
+      // In this process, with its real children.
       const fromHost = [];
       const host = new PtyHost({
         post: (message) => fromHost.push(message),
@@ -283,15 +255,14 @@ test(
           return;
         }
         news.push(data.message);
-        // The page acks each pane frame once it has it, as the surface does
-        // once it has painted one.
+        // As the surface does once it has painted one.
         if (data.message.kind === "pane" && identity !== undefined)
           void toHost({
             ...identity,
             message: { kind: "ack", seq: data.message.seq },
           });
       });
-      // Main's side of the host, reduced to what the ledger asks of it.
+      // Main's side, reduced to what the ledger asks of it.
       let rid = 1;
       const hosted = {
         available: true,
@@ -317,10 +288,8 @@ test(
         },
       };
       const surfaces = new TerminalSurfaces({
-        // One real tmux, on this machine. The lookup asserts the machine it
-        // is asked for rather than ignoring it: a target naming another one
-        // and being answered with this server would be a green test about
-        // nothing.
+        // Asserted, not ignored: a target on another machine answered with this
+        // server would be a green test about nothing.
         runtimeFor: (machine) => {
           assert.equal(machine, "local");
           return Promise.resolve(runtime);
@@ -347,7 +316,7 @@ test(
         targetGeneration: receipt.targetGeneration,
       };
 
-      // The pane's rows, as the page would paint them.
+      // As the page would paint them.
       const screen = () => {
         const rows = [];
         for (const message of news) {
@@ -364,7 +333,7 @@ test(
       );
 
       // The quotes split the marker in the command the shell echoes back, so
-      // waiting for it cannot match the echo of the keystrokes themselves.
+      // the echo does not match.
       const typed = await toHost({
         ...identity,
         message: {
@@ -377,11 +346,10 @@ test(
         screen().includes("DEVHUB_PTY_ROUNDTRIP"),
       );
 
-      // Broadcast (`pane broadcast`): what is typed in this view goes to
-      // every PTY of its set, here a second real terminal with no view at
-      // all. Each shell names a file by its own pid, so two shells that ran
-      // the line leave two files.
-      const OTHER = "rptytest2";
+      // Broadcast (`pane broadcast`), here to a second real terminal with no
+      // view at all. Each shell names a file by its own pid, so two shells that
+      // ran the line leave two files.
+      const OTHER = "00000000-0000-4000-8000-0000000000d2";
       await server.spawn({
         id: OTHER,
         owner: { kind: "terminal" },
@@ -402,18 +370,16 @@ test(
       });
       await toHost({ ...identity, message: { kind: "keys", keys: ["<CR>"] } });
       await waitFor("both shells to run it", () => ran("both-").length === 2);
-      // A paste goes to both as well.
       await toHost({
         ...identity,
         message: { kind: "paste", text: `: > ${home}/pasted-$$` },
       });
-      // A bracketed paste is text in the line, not a run: Enter runs it.
+      // A bracketed paste is text in the line, not a run.
       await toHost({ ...identity, message: { kind: "keys", keys: ["<CR>"] } });
       await waitFor(
         "both to take the paste",
         () => ran("pasted-").length === 2,
       );
-      // Off: this view's own PTY alone again.
       host.receive({ type: "broadcast", sets: [] });
       await toHost({
         ...identity,
@@ -436,15 +402,14 @@ test(
         news.some((message) => message.kind === "ended"),
       );
       assert.deepEqual(news.at(-1), { kind: "ended", reason: "detached" });
-      // The whole point: the view is gone and the PTY is not.
       const listed = await server.list();
       assert.ok(
         listed.some((pty) => pty.id === PANE && pty.exited === undefined),
         "the PTY must survive its view",
       );
 
-      // Attaching again replaces the page's view only. The stale handle is
-      // refused by identity, and the PTY underneath is untouched.
+      // The stale handle is refused by identity, and the PTY underneath is
+      // untouched.
       const replacement = await attach();
       const latest = await attach();
       assert.notEqual(replacement.attachmentId, latest.attachmentId);
@@ -465,8 +430,7 @@ test(
       assert.equal(surfaces.attachmentCount, 0);
       hostEnd.close();
       await sleep(50);
-      // The page is gone and the PTY's view is kept, for the next page that
-      // shows it (`ptyHost/host.ts`'s pool); the PTY ending is what ends it.
+      // Kept for the next page that shows it (`ptyHost/host.ts`'s pool).
       assert.equal(host.clientCount, 1);
       await server.kill(PANE);
       await waitFor("the pooled view's end", () => host.clientCount === 0);
@@ -475,11 +439,9 @@ test(
 );
 
 /**
- * The child of the test below, Electron run as Node like the utility
- * processes: Node marks what it inherited close-on-exec when it starts, but
- * Electron opens descriptors of its own after that which are not (as
- * /proc/self/fdinfo says). It starts a plain child, a PTY and a bounded
- * command, and says which of those descriptors each of them has.
+ * Run in Electron as Node, like the utility processes: Node marks what it
+ * inherited close-on-exec when it starts, but Electron opens descriptors of its
+ * own after that which are not.
  */
 const FD_PROBE = (modules, helper) => `
 import { spawn } from "node:child_process";
@@ -539,18 +501,14 @@ process.exit(0);
 `;
 
 /**
- * A descriptor a process holds without close-on-exec is not held by what it
- * starts: PTYs (`openPty`) and children through `childRun` (the process
- * host's) go through `devhub-exec-clean`. (node-pty's own closing in the
- * child stops at the first closed descriptor above 15: one of Electron's
- * above such a gap reached the PTY's program, now and then.) Read from
- * /proc/<child>/fd, so Linux only.
+ * node-pty's own closing in the child leaves some of them
+ * (`main/terminal/pty.ts`). Read from /proc/<child>/fd, so Linux only.
  */
 test(
   "what the pty host and the process host start holds nothing of theirs",
   { skip: process.platform !== "linux" },
   async () => {
-    const directory = scratchDirectory("exec-clean");
+    const directory = makeTempDir("exec-clean-");
     const helper = join(directory, "devhub-exec-clean");
     execFileSync("cc", [
       "-O2",
@@ -582,8 +540,7 @@ test(
         );
       });
       const result = JSON.parse(output);
-      // The premise: there are such descriptors, and a child started with
-      // nothing in the way has them.
+      // The premise: a child started with nothing in the way has them.
       assert.ok(result.leaky.length > 0, "Electron has no descriptor to leak");
       assert.equal(result.plain, true);
       assert.equal(result.pty, false);

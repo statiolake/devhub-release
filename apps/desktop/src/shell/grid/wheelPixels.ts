@@ -1,34 +1,14 @@
 /**
- * The wheel over the terminal's own history, in pixels (docs/terminal-mode.md,
- * "The wheel"; docs/motion.md, "Scrolling"): where the view goes to rest,
- * a row or between two, and the whole lines the engine's view is asked to
- * move so that the rows the display shows are drawn.
- *
- * - **A trackpad** (fine pixel deltas, its momentum as the OS sends it) is
- *   followed to the pixel: the display is where the fingers put it, and
- *   rests wherever they, or the momentum, stop.
- * - **A mouse's notch** (lines, pages, or a delta of a notch's size) moves
- *   at least a row, by its own pixels, and glides there (`scrollGlide.ts`);
- *   it too rests where its pixels end, not on a row.
- *
- * The engine scrolls by whole rows (`VtPane.scroll`) and draws the rows of
- * its screen and up to `BELOW_ROWS` under it (`VtFrame.below`); the page's
- * grid holds them all. The engine's view is kept so that the display's top
- * is within those rows with a row to spare the way it goes: going down the
- * display is at most a row below the engine's top, going up at least a row
- * below it, so the row it reaches next is drawn before it gets there.
- *
- * Pure and unit-tested; the terminal's history (`HistoryScroll`,
- * `terminal/control/historyScroll.ts`) tells the painter and the view. The
- * wheel over a program that takes the mouse stays in lines
- * (`wheelLines.ts`).
+ * The wheel over the terminal's own history, in pixels: where the view goes
+ * to rest, a row or between two (`docs/motion.md`, "Scrolling"), and the
+ * whole lines the engine's view is asked to move so that the rows the display
+ * shows are drawn (`docs/terminal-mode.md`, "The wheel").
  */
 
 import { clamp } from "../../model/clamp";
 import { type VtFrame, BELOW_ROWS } from "../../ipc/terminalControl";
 import { WheelMovement, FINE_PX, pixelsOf } from "./wheelLines";
 
-/** What a wheel event says of itself (`WheelEvent`'s fields). */
 export interface WheelDelta extends Pick<WheelEvent, "deltaY" | "deltaMode"> {
   /**
    * Chromium's legacy `wheelDeltaY`: a mouse's notches in multiples of 120
@@ -39,10 +19,8 @@ export interface WheelDelta extends Pick<WheelEvent, "deltaY" | "deltaMode"> {
 
 /**
  * Whether an event, taken alone, is a mouse's notch (glided) rather than a
- * trackpad's pixels (followed): lines or pages; Chromium's own count
- * (`wheelDeltaY` is `-3 × deltaY` for a trackpad, whole notches of 120 for
- * a wheel, a Mac's accelerated notch being a few pixels); else a notch's
- * size of pixels.
+ * trackpad's pixels (followed). A Mac's slowly turned notch is a few pixels,
+ * so Chromium's count goes before the size.
  */
 export function isNotch(event: WheelDelta): boolean {
   if (event.deltaMode !== 0) return true;
@@ -55,15 +33,13 @@ export function isNotch(event: WheelDelta): boolean {
 }
 
 /**
- * The kind of a movement, decided by its first event and kept to its end:
- * a flick's fast events (often a notch's size of pixels) stay followed,
- * and a notch's are glided (`WheelMovement`).
+ * The kind of a movement, decided by its first event and kept to its end
+ * (`docs/motion.md`, "Scrolling").
  */
 export class WheelKind {
   private notched = false;
   private readonly movement = new WheelMovement();
 
-  /** Whether the event at `now` (ms) is a notch's. */
   notch(event: WheelDelta, now: number): boolean {
     if (this.movement.begins(Math.sign(event.deltaY), now))
       this.notched = isNotch(event);
@@ -71,10 +47,7 @@ export class WheelKind {
   }
 }
 
-/**
- * An event's pixels (down positive), `line` pixels a row and `page` rows
- * a page; a notch's move at least a row.
- */
+/** An event's pixels (down positive), `line` pixels a row and `page` rows a page. */
 export function wheelPixels(
   event: WheelDelta,
   notch: boolean,
@@ -94,6 +67,10 @@ export type ViewAt = Required<Pick<VtFrame, "top" | "back">>;
  * first row, down positive): the new rest, kept within the history, and
  * the lines to ask the engine for, its view being `owed` lines on from the
  * painted grid already (asked, not yet painted).
+ *
+ * The engine's view is kept a row ahead of the wheel (`docs/motion.md`,
+ * "Scrolling"): going down the display is at most a row below the engine's
+ * top, going up at least a row below it.
  */
 export function wheelAim(
   rest: number,
@@ -131,19 +108,16 @@ export function wheelAim(
 export class WheelsOwed {
   private readonly asked: number[] = [];
 
-  /** Lines asked, not yet in a painted frame. */
   get owed(): number {
     let sum = 0;
     for (const lines of this.asked) sum += lines;
     return sum;
   }
 
-  /** A `wheel` message sent. */
   ask(lines: number): void {
     this.asked.push(lines);
   }
 
-  /** A frame took `wheels` of them. */
   took(wheels: number): void {
     this.asked.splice(0, Math.max(0, wheels));
   }

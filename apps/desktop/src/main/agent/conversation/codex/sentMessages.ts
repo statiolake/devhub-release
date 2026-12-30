@@ -1,8 +1,7 @@
 /**
- * The messages DevHub wrote to app-server, each until the end of the turn that
- * answers it. app-server answers the call that wrote one, hands it back as an
- * item of its turn, and ends that turn, in whatever order; one it never hands
- * back is answered by its turn's end all the same.
+ * app-server answers the call that wrote one, hands it back as an item of its
+ * turn, and ends that turn, in whatever order; one it never hands back is
+ * answered by its turn's end all the same.
  */
 
 import type { SessionId } from "../../../../model/ids.js";
@@ -26,7 +25,6 @@ import { sendOf } from "../../../../model/sendLedger.js";
 const messageId = (origin: SentOrigin, count: number): string =>
 	`devhub-${origin}-${String(count)}`;
 
-/** What a message's id says, as app-server hands it back; undefined: none DevHub wrote (`messageId`). */
 export function readMessageId(
 	id: string | null | undefined,
 ): { readonly origin: SentOrigin; readonly count: number } | undefined {
@@ -36,7 +34,6 @@ export function readMessageId(
 		: { origin: sentOrigin(match[1]), count: Number(match[2]) };
 }
 
-/** An image DevHub wrote: from its bytes, so it is read back as them. */
 function ownImage(url: string): SentImage {
 	const image = imageAt(url);
 	if (!isSentImage(image))
@@ -45,13 +42,11 @@ function ownImage(url: string): SentImage {
 }
 
 export class CodexSentMessages {
-	/** The number of the next message's id. */
 	private next = 0;
 	/**
-	 * The messages written and not yet taken, by the call that wrote each,
-	 * with the thread it went to and, once app-server has answered the call,
-	 * the turn it went to: the `turn/completed` of that turn answers it,
-	 * whether or not its item came back.
+	 * By the call that wrote each. `turn`: which it went to, once app-server has
+	 * answered the call; that turn's `turn/completed` answers the message whether
+	 * or not its item came back.
 	 */
 	private readonly sending = new Map<
 		string,
@@ -62,9 +57,8 @@ export class CodexSentMessages {
 		}
 	>();
 	/**
-	 * The conversation's messages each turn of its thread took in and has not
-	 * ended yet, by the turn: handed back as an item of it, or written to it
-	 * (`answerSent`). The turn's end answers them (`TurnEndEntry.answers`).
+	 * By the turn, until it ends (`TurnEndEntry.answers`): messages handed back as
+	 * an item of it, or written to it (`answerSent`).
 	 */
 	private readonly turnSends = new Map<string, string[]>();
 
@@ -74,7 +68,6 @@ export class CodexSentMessages {
 		private readonly main: () => SessionId | undefined,
 	) {}
 
-	/** The id of a message about to be written, which says whom DevHub wrote it for. */
 	id(origin: SentOrigin): string {
 		const id = messageId(origin, this.next);
 		this.next += 1;
@@ -104,9 +97,12 @@ export class CodexSentMessages {
 		return true;
 	}
 
-	/** Whether a message to the conversation's thread waits for the turn that answers it. */
 	get waiting(): boolean {
-		return [...this.sending.values()].some(
+		return this.ofThread().length > 0;
+	}
+
+	private ofThread() {
+		return [...this.sending.values()].filter(
 			(each) => each.thread === this.main(),
 		);
 	}
@@ -120,14 +116,13 @@ export class CodexSentMessages {
 			this.answerSent(sent.thread, turn);
 	}
 
-	/** app-server refused `call`, for `why`: its message did not arrive. */
 	refused(call: string, why: string): void {
 		const sent = this.sending.get(call);
 		if (sent === undefined) return;
 		// A subagent's are not the conversation's.
 		if (sent.thread === this.main())
 			this.writer.emit({
-				type: "dropped",
+				kind: "dropped",
 				sends: [sent.message.id],
 				reason: "refused",
 				refused: why,
@@ -136,13 +131,11 @@ export class CodexSentMessages {
 		this.tellSending();
 	}
 
-	/** app-server was replaced, or the thread left: no call of before is answered, and no turn ends. */
 	forget(): void {
 		this.sending.clear();
 		this.turnSends.clear();
 	}
 
-	/** Whether the message named `name` is one DevHub wrote to `threadId`, still sending. */
 	isSending(threadId: string, name: string | null): boolean {
 		return (
 			threadId === this.main() &&
@@ -152,10 +145,6 @@ export class CodexSentMessages {
 		);
 	}
 
-	/**
-	 * The message named `name` is in the conversation now, no longer sending:
-	 * taken in by `turn`, which it is an item of and which answers it.
-	 */
 	handedBack(name: string | null, turn: string | undefined): void {
 		for (const [call, each] of this.sending) {
 			if (each.message.id === name) this.sending.delete(call);
@@ -164,7 +153,6 @@ export class CodexSentMessages {
 		this.tellSending();
 	}
 
-	/** The turn of the conversation's thread ended: the messages it answers. */
 	answeredBy(threadId: string, turn: string): readonly string[] {
 		this.answerSent(threadId, turn);
 		const answers = this.turnSends.get(turn) ?? [];
@@ -186,7 +174,7 @@ export class CodexSentMessages {
 			this.sending.delete(call);
 			answered = true;
 			this.writer.emit({
-				type: "entry",
+				kind: "entry",
 				entry: {
 					kind: "user",
 					id: entryId(`${threadId}/sent/${each.message.id}`),
@@ -208,40 +196,31 @@ export class CodexSentMessages {
 		if (ended?.kind === "turn-end" && late.length > 0) {
 			this.turnSends.delete(turn);
 			this.writer.emit({
-				type: "entry",
+				kind: "entry",
 				entry: { ...ended, answers: [...ended.answers, ...late] },
 			});
 		}
 	}
 
-	/** Turn `turn` of the conversation's thread took in message `send`. */
 	private tookIn(turn: string, send: string): void {
 		const sends = this.turnSends.get(turn);
 		if (sends === undefined) this.turnSends.set(turn, [send]);
 		else sends.push(send);
 	}
 
-	/**
-	 * The conversation's messages written and not yet taken, as the transcript
-	 * shows them sending: those to its own thread, not to a subagent's.
-	 */
 	tellSending(): void {
 		this.writer.emit({
-			type: "sending",
-			sending: [...this.sending.values()].flatMap((each) =>
-				each.thread === this.main() ? [each.message] : [],
-			),
+			kind: "sending",
+			sending: this.ofThread().map((each) => each.message),
 		});
 	}
 
-	/** The message DevHub wrote that entry `id` was drawn as, if it was drawn as one. */
 	drawnSend(id: EntryId): string | undefined {
 		const drawn = this.writer.entry(id);
 		return drawn === undefined ? undefined : sendOf(drawn);
 	}
 }
 
-/** The text of what is sent to Codex, or read back: its text parts, a line each. */
 export function inputText(
 	parts: readonly (
 		| { readonly type: "text"; readonly text: string }

@@ -1,10 +1,9 @@
 /**
- * The close of an Agent or a Workspace, and Restart Session, for whoever cannot be
- * shown a question: a command line, a task's clean-up, DevHub's own sweeps.
- * The window asks the person as it goes (`CloseQuestions`); here every answer
- * is given with the request, one left open closes nothing and is said back,
- * and nothing is drawn. The intents are the window's own, and so are the
- * refusals: the model's (`AppModel.closeRefusal`, `agentRestart`).
+ * The close of an Agent or a Workspace, and Restart Session, for whoever cannot
+ * be shown a question: a command line, a task's clean-up, DevHub's own sweeps.
+ * Every answer is given with the request, one left open closes nothing and is
+ * said back, and nothing is drawn. The intents are the window's own, and so are
+ * the refusals: the model's (`AppModel.closeRefusal`, `agentRestart`).
  */
 
 import type { AgentId, WorkspaceId } from "../../model/ids.js";
@@ -14,11 +13,10 @@ import { closeFailureLabel } from "../../model/closeFailureWords.js";
 import {
 	CLEAN,
 	inspectionLines,
-	LOOSE_COMMITS,
-	UNCOMMITTED,
 	type CloseInspectionInputs,
 	busyCount,
 } from "../../model/closeInspection.js";
+import { LOOSE_COMMITS, UNCOMMITTED } from "../../model/workAtRisk.js";
 import { interruptsNothing } from "../../model/agent.js";
 import type { AgentProfile } from "../../model/agentProfile.js";
 import type { Workspace } from "../../model/workspace.js";
@@ -52,7 +50,6 @@ export interface AnsweredClosesPorts {
 	readonly dispatch: Operations["dispatch"];
 }
 
-/** What a stop of an Agent did. */
 export interface StoppedAgent {
 	/** It was not idle: the window would have asked, and its turn stopped with it. */
 	readonly busy: boolean;
@@ -77,24 +74,17 @@ export type Closer =
 			readonly permitted: () => Promise<void>;
 	  };
 
-/**
- * The asker's leave to close, once every question of the close is answered
- * and before anything closes; DevHub's own close asks nobody.
- */
 export async function leaveToClose(by: Closer): Promise<void> {
 	if (by !== "devhub") await by.permitted();
 }
 
-/** Every question of a close, answered beforehand. */
 export interface CloseAnswers {
 	/** Its worktree's folder; undefined: not said. */
 	readonly folder: "keep" | "remove" | undefined;
-	/** What may end or be discarded with it. */
 	readonly ends: Readonly<Record<CloseEnds, boolean>>;
 	readonly by: Closer;
 }
 
-/** A question the answers leave open. */
 export type OpenCloseQuestion =
 	| { readonly of: "folder"; readonly folder: ClosingFolder }
 	| { readonly of: CloseEnds; readonly lines: readonly string[] };
@@ -102,10 +92,8 @@ export type OpenCloseQuestion =
 export type ClosedWorkspace =
 	| {
 			readonly kind: "closed";
-			/** `none`: not a worktree; `kept` or `removed`: its folder. */
 			readonly worktree: "none" | "kept" | "removed";
 			readonly busyTerminalProcesses: number;
-			/** The unsaved editors whose changes were discarded. */
 			readonly discarded: readonly string[];
 	  }
 	| {
@@ -118,7 +106,6 @@ export type ClosedWorkspace =
 export interface ClosingTree {
 	/** Whether it holds changes; absent: as the watcher says. */
 	readonly dirty?: boolean | undefined;
-	/** The commits no branch has the person was told of. */
 	readonly told: LooseTold;
 }
 
@@ -136,7 +123,6 @@ export interface AnsweredCloses {
 	): Promise<ClosedWorkspace>;
 }
 
-/** What is open, in a sentence: what would be lost or stopped. */
 export function openQuestionWords(question: OpenCloseQuestion): string {
 	switch (question.of) {
 		case "folder": {
@@ -152,12 +138,10 @@ export function openQuestionWords(question: OpenCloseQuestion): string {
 	}
 }
 
-/** Why a close with questions left open closed nothing, for a log or a notice. */
 export function leftOpen(questions: readonly OpenCloseQuestion[]): Reason {
 	return bothRead(questions.map(openQuestionWords).join("; "));
 }
 
-/** The questions `answers` leave open, in the order the window asks them: the folder first. */
 function openQuestions(
 	folder: ClosingFolder | undefined,
 	inspection: CloseInspectionInputs,
@@ -175,10 +159,10 @@ function openQuestions(
 }
 
 /**
- * Commits no branch has are asked about in the window alone: nobody but the
- * person decides that they go, so no answer here takes them. Those they were
- * told of when they deleted the task (`told`) go. Not known is not none: what
- * could not be read is refused whatever they were told.
+ * Nobody but the person decides that commits no branch has go: only those they
+ * were told of when they deleted the task (`told`) do
+ * (`docs/window-and-pages.md`, "A close asks once, then acts"). Not known is
+ * not none: what could not be read is refused whatever they were told.
  */
 function refuseLooseCommits(
 	{ root }: Workspace,
@@ -200,7 +184,6 @@ function refuseLooseCommits(
 	}
 }
 
-/** Refuse the close of the Workspace its asker runs in. */
 function refuseOwn(
 	workspace: Workspace,
 	label: string,
@@ -228,12 +211,13 @@ export function answeredCloses(ports: AnsweredClosesPorts): AnsweredCloses {
 						}),
 			};
 			const outcome = await dispatch({
-				type: "request_close_agent",
+				kind: "request_close_agent",
 				agentId: agent.id,
+				unasked: true,
 			});
 			if (outcome.kind === "confirmation_required")
 				await dispatch({
-					type: "confirm_close_agent",
+					kind: "confirm_close_agent",
 					confirmationId: outcome.confirmationId,
 				});
 			return stopped;
@@ -243,13 +227,13 @@ export function answeredCloses(ports: AnsweredClosesPorts): AnsweredCloses {
 			const agent = openAgent(model(), id);
 			const busy = !interruptsNothing(agent);
 			const outcome = await dispatch({
-				type: "restart_agent",
+				kind: "restart_agent",
 				agentId: agent.id,
 				...(profile === undefined ? {} : { profile }),
 			});
 			if (outcome.kind === "confirmation_required")
 				await dispatch({
-					type: "confirm_restart_agent",
+					kind: "confirm_restart_agent",
 					confirmationId: outcome.confirmationId,
 				});
 			return { busy };
@@ -294,7 +278,7 @@ export function answeredCloses(ports: AnsweredClosesPorts): AnsweredCloses {
 			if (before.length > 0) return { kind: "questions", questions: before };
 			await leaveToClose(answers.by);
 			const outcome = await dispatch({
-				type: "request_close_workspace",
+				kind: "request_close_workspace",
 				workspaceId: workspace.id,
 				worktree,
 			});
@@ -306,7 +290,7 @@ export function answeredCloses(ports: AnsweredClosesPorts): AnsweredCloses {
 				const now = open();
 				if (now.length > 0) return { kind: "questions", questions: now };
 				await dispatch({
-					type: "confirm_close_workspace",
+					kind: "confirm_close_workspace",
 					confirmationId: outcome.confirmationId,
 				});
 			}

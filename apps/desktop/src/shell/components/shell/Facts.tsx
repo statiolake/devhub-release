@@ -1,8 +1,4 @@
-/**
- * Facts, as a label and what it is, in two columns
- * (`docs/design-language.md`, "Facts"): under a question, what answering it is
- * about. A value is drawn whole, however long; each of several has a line.
- */
+/** Facts under a question (`docs/design-language.md`, "Dialog and questions"). */
 
 import type { ReactNode } from "react";
 import type { UsedOfMachine, QuestionFact } from "../../../model/facts";
@@ -20,7 +16,6 @@ export function Facts({ facts }: { readonly facts: readonly Fact[] }) {
           <dt>{label}</dt>
           <dd>
             {values.map((value, index) => (
-              // The values are one list that is said whole: a place names one.
               <div key={index}>{value}</div>
             ))}
             {note === undefined ? null : (
@@ -33,7 +28,6 @@ export function Facts({ facts }: { readonly facts: readonly Fact[] }) {
   );
 }
 
-/** What is used of a machine: before the other facts, on the warning's ground. */
 export function Reach({ reach }: { readonly reach: UsedOfMachine }) {
   return (
     <div

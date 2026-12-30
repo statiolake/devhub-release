@@ -6,7 +6,7 @@ import { Refusal } from "../../model/refusal.js";
 interface AxValue {
 	readonly value?: unknown;
 }
-/** A value of the tree that is text; none for one that is not. */
+/** None for a value that is not text. */
 export function axText(held: AxValue | undefined): string | undefined {
 	return typeof held?.value === "string" ? held.value : undefined;
 }
@@ -34,7 +34,7 @@ const FLATTENED = new Set([
 	"RootWebArea",
 	"WebArea",
 ]);
-/** Properties a line says, Playwright's way: `[checked]`, `[level=1]`. */
+/** As Playwright says them: `[checked]`, `[level=1]`. */
 const SAID = [
 	"checked",
 	"disabled",
@@ -44,12 +44,7 @@ const SAID = [
 	"selected",
 ];
 
-/**
- * The accessibility tree as Playwright's aria snapshot: one `- role "name"`
- * line per node that means something, `[ref=eN]` on each with a DOM node, a
- * value after a colon, text as `- text: …`, children indented under a line
- * that ends in a colon. `url` gives a link its `- /url:` line.
- */
+/** `links`: a link's address, by its node. */
 export function formatSnapshot(
 	nodes: readonly AxNode[],
 	links: ReadonlyMap<number, string> = new Map(),
@@ -120,7 +115,6 @@ export function formatSnapshot(
 	return out.join("\n");
 }
 
-/** What a line says in place of a field's value (`withoutValues`). */
 const HELD_VALUE = "(ページが変わるまで伏せています)";
 const TEXT_FIELDS = new Set(["textbox", "searchbox", "spinbutton"]);
 
@@ -145,7 +139,6 @@ export function withoutValues(nodes: readonly AxNode[]): readonly AxNode[] {
 	});
 }
 
-/** A ref's node id (`nodeOfRef`), or a refusal. */
 export function refNode(ref: string): number {
 	const node = nodeOfRef(ref);
 	if (node === undefined)
@@ -155,7 +148,7 @@ export function refNode(ref: string): number {
 	return node;
 }
 
-/** What a field holds, as text; none where it is empty. */
+/** None where the field is empty. */
 function valueOf(node: AxNode): string | undefined {
 	const held = String(node.value?.value ?? "");
 	return held === "" ? undefined : held;

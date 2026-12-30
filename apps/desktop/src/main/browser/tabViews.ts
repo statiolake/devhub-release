@@ -22,9 +22,11 @@
  *     its timers and frames at their rate and its screenshot coming back
  *     (measured, Electron 44: on Linux a hidden view draws on with
  *     `backgroundThrottling` off once it has drawn, but CDP's
- *     `Page.captureScreenshot` never answers, so it is laid in the park, a
- *     window of DevHub's off every screen that never takes the focus; on
- *     macOS a hidden view draws on and is captured, so it stays hidden).
+ *     `Page.captureScreenshot` answers every other time at best, while a
+ *     view of which one pixel is in the window answers each time, the window
+ *     hidden or minimised too: so it is shown with only its last pixel on the
+ *     window's first (`heldAt`); on macOS a hidden view draws on and is
+ *     captured, so it stays hidden).
  * (d) **A page never takes the focus for itself.** `focusOnNavigation` is
  *     off; the keys are put in a page only by a placement on its pane
  *     (`focus`, through the window's one gate), and a page that is hidden
@@ -69,7 +71,7 @@
 import { orLate } from "../orLate.js";
 import { onWindowSeen, isWindowSeen } from "../onWindowSeen.js";
 import { failureText } from "../../model/failure.js";
-import { sameRect, type LayoutRect, wholeOf } from "../../model/geometry.js";
+import { sameRect, type LayoutRect } from "../../model/geometry.js";
 import { electron } from "../electron.js";
 import { guestPreferences } from "./pagePolicy.js";
 import { PAGE_CONFINES } from "../pageConfines.js";
@@ -134,8 +136,8 @@ export interface TabViewsPorts {
 	): void;
 }
 
-/** Whether a hidden page an Agent works on is laid in the park (rule c). */
-const PARK_HELD = process.platform !== "darwin";
+/** Whether a page not seen that an Agent works on is laid at `heldAt` (rule c). */
+const HELD_DRAWS = process.platform !== "darwin";
 
 /**
  * How large a page is until its pane first says (`make`): one an Agent works on
@@ -144,8 +146,13 @@ const PARK_HELD = process.platform !== "darwin";
  */
 const UNSEEN = { x: 0, y: 0, width: 1280, height: 800 } as const;
 
-/** Off every screen: where the park window stands. */
-const PARK_AT = -32_000;
+/**
+ * One pixel of it in the window, the least that has it drawn, at the corner no
+ * resize moves.
+ */
+function heldAt({ width, height }: LayoutRect): LayoutRect {
+	return { x: 1 - width, y: 1 - height, width, height };
+}
 
 /** How many times a covered page's still is asked for before it is left a plain surface (rule f). */
 export const STILL_TRIES = 3;
@@ -168,14 +175,13 @@ interface StillAsk {
 /** A view, and where and how rounded it was last laid (`put`). */
 interface Laid {
 	readonly view: Electron.WebContentsView;
-	/** Where it was last seen: a page's size when it is parked. */
 	last?: LayoutRect;
 	radius?: number;
 }
 
 interface Page extends Laid {
 	/** Where it is now. */
-	where: "shown" | "hidden" | "parked";
+	where: "shown" | "hidden" | "held";
 }
 
 /** One box of a page's overlay (rule e). */
@@ -201,7 +207,6 @@ export class TabViews {
 	private readonly pages = new Map<Electron.WebContents, Page>();
 	/** The page that holds the keys, if one does. */
 	private focusedPage: Electron.WebContents | undefined;
-	private park: Electron.BrowserWindow | undefined;
 	/** What was laid last: laid again as the window hides or comes back. */
 	private laid:
 		| {
@@ -229,8 +234,7 @@ export class TabViews {
 
 	/**
 	 * Lay the pages again as DevHub's window hides, is minimised or comes
-	 * back: a page in a window not seen does not draw, so a held one goes to
-	 * the park (rule c).
+	 * back: a page in a window not seen is not seen (rule c).
 	 */
 	private watch(window: Electron.BrowserWindow): void {
 		if (this.watched === window) return;
@@ -265,7 +269,14 @@ export class TabViews {
 		this.ports.window()?.contentView.addChildView(view);
 		this.stacked += 1;
 		const page: Page = { view, where: "hidden" };
-		put(page, UNSEEN, 0);
+		// Not over the document: it would go on as covered, drawing nothing, once
+		// the page is moved off it at the same size.
+		put(page, heldAt(UNSEEN), 0);
+		// Chromium gives a page its view's size only as the view is laid out
+		// visible: one never shown stays 0×0, whatever its bounds. No frame is
+		// drawn between the two.
+		view.setVisible(true);
+		view.setVisible(false);
 		this.pages.set(contents, page);
 		contents.on("focus", () => {
 			this.focusedPage = contents;
@@ -298,7 +309,9 @@ export class TabViews {
 		this.pages.delete(contents);
 		this.forgetStill(contents);
 		const hadKeys = this.focusedPage === contents;
-		this.parentOf(page)?.contentView.removeChildView(page.view);
+		const window = this.ports.window();
+		if (window?.isDestroyed() === false)
+			window.contentView.removeChildView(page.view);
 		this.endOverlay(contents);
 		if (hadKeys) this.letGoOfKeys();
 	}
@@ -323,8 +336,8 @@ export class TabViews {
 
 	/**
 	 * Every page where it is to be now (rules b and c): those `places` names
-	 * at their slots, shown or not; every other hidden, or parked while an
-	 * Agent works on it (`held`).
+	 * at their slots, shown or not; every other hidden, or drawn unseen
+	 * while an Agent works on it (`held`).
 	 */
 	lay(
 		places: readonly LaidPage[],
@@ -349,7 +362,7 @@ export class TabViews {
 		// covered is already there.
 		for (const [contents, place] of placed) {
 			const page = this.pages.get(contents);
-			if (page === undefined || page.where === "parked") continue;
+			if (page === undefined || page.where === "held") continue;
 			put(page, place.rect, place.radius);
 		}
 		// Before any view is hidden: the capture holds its page drawing.
@@ -360,7 +373,6 @@ export class TabViews {
 		for (const [contents, page] of this.pages) {
 			const place = placed.get(contents);
 			if (place === undefined || !place.visible) continue;
-			if (page.where === "parked") this.unpark(page, window);
 			put(page, place.rect, place.radius);
 			if (page.where !== "shown") {
 				page.view.setVisible(true);
@@ -371,18 +383,15 @@ export class TabViews {
 		for (const [contents, page] of this.pages) {
 			const place = placed.get(contents);
 			if (place !== undefined && place.visible) continue;
-			if (place !== undefined) page.last = place.rect;
 			if (page.where === "shown") seenMoved = true;
-			if (held(contents) && PARK_HELD) {
-				if (page.where !== "parked") this.toPark(page);
-				continue;
-			}
-			if (page.where === "parked") this.unpark(page, window);
-			if (page.where === "hidden") continue;
+			const draws = held(contents) && HELD_DRAWS;
+			if (draws) put(page, heldAt(place?.rect ?? page.last ?? UNSEEN), 0);
+			const where = draws ? "held" : "hidden";
+			if (page.where === where) continue;
 			// Read first: hiding a view takes the keys from it, and its page says so.
 			const hadKeys = this.focusedPage === contents;
-			page.view.setVisible(false);
-			page.where = "hidden";
+			page.view.setVisible(draws);
+			page.where = where;
 			if (hadKeys) this.letGoOfKeys();
 		}
 		if (this.layOverlays(window, placed, zoom) || seenMoved)
@@ -697,66 +706,5 @@ export class TabViews {
 		for (const contents of [...this.stills.keys()]) this.forgetStill(contents);
 		for (const contents of [...this.overlays.keys()]) this.endOverlay(contents);
 		for (const contents of [...this.pages.keys()]) this.end(contents);
-		this.parkThere()?.destroy();
-		this.park = undefined;
-	}
-
-	private parentOf(page: Page): Electron.BrowserWindow | undefined {
-		const window = page.where === "parked" ? this.park : this.ports.window();
-		return window === undefined || window.isDestroyed() ? undefined : window;
-	}
-
-	private parkThere(): Electron.BrowserWindow | undefined {
-		return this.park?.isDestroyed() === false ? this.park : undefined;
-	}
-
-	/** The park: off every screen, never focused, shown so what is in it draws. */
-	private parkWindow(): Electron.BrowserWindow {
-		const there = this.parkThere();
-		if (there !== undefined) return there;
-		const park = new electron.BrowserWindow({
-			show: false,
-			frame: false,
-			focusable: false,
-			skipTaskbar: true,
-			x: PARK_AT,
-			y: PARK_AT,
-			width: UNSEEN.width,
-			height: UNSEEN.height,
-			webPreferences: { ...PAGE_CONFINES },
-		});
-		park.showInactive();
-		this.park = park;
-		return park;
-	}
-
-	private toPark(page: Page): void {
-		const window = this.ports.window();
-		const hadKeys = this.focusedPage === page.view.webContents;
-		if (window !== undefined && !window.isDestroyed())
-			window.contentView.removeChildView(page.view);
-		if (hadKeys) this.letGoOfKeys();
-		const park = this.parkWindow();
-		const size = page.last ?? UNSEEN;
-		const [width = 0, height = 0] = park.getContentSize();
-		if (width < size.width || height < size.height)
-			park.setContentSize(
-				Math.max(width, size.width),
-				Math.max(height, size.height),
-			);
-		park.contentView.addChildView(page.view);
-		page.view.setBounds(wholeOf(size));
-		page.view.setVisible(true);
-		page.where = "parked";
-	}
-
-	private unpark(page: Page, window: Electron.BrowserWindow): void {
-		this.parkThere()?.contentView.removeChildView(page.view);
-		page.view.setVisible(false);
-		// The park laid it at its own corner.
-		if (page.last !== undefined) page.view.setBounds(page.last);
-		window.contentView.addChildView(page.view);
-		this.stacked += 1;
-		page.where = "hidden";
 	}
 }

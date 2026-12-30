@@ -1,8 +1,7 @@
 /**
- * A window that is one page (the Task Manager, the Token Manager): its title
- * and tools, and the one place it says a failure — what it asked of main and
- * was refused, and anything the page let go of. It is said here, where the
- * person asked it, and not on the main window's notices, which may be behind.
+ * A window that is one page (the Task Manager, the Token Manager): what it
+ * asked of main and was refused, and anything the page let go of, is said in it
+ * (`docs/page-notices.md`, "Where it is said").
  */
 
 import { useEffect, useState, type ReactNode } from "react";
@@ -12,14 +11,13 @@ import { StatusPage } from "../statusBar/registry";
 import { PageNoticesHere } from "./PageNoticesHere";
 import { usePageNotices } from "./registry";
 
-/** Says a failure over the page, in place of the one before; nothing: none. */
+/** In place of the one said before; undefined: none. */
 export type SayFailed = (failure: Wording | undefined) => void;
 
 export function OwnWindow({
   page,
   children,
 }: {
-  /** The page's name among those that have notices. */
   readonly page: string;
   readonly children: (say: SayFailed) => ReactNode;
 }) {

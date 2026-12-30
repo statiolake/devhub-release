@@ -1,13 +1,18 @@
 import { itemAt } from "./github.testKit.js";
-import {
-  gateId,
-  taskId,
-  escalationId,
-  parseTaskId,
-} from "./orchestrationIds.js";
+import { parseTaskNumber } from "./orchestrationNumbers.js";
 import { EMPTY_TASKS, type TasksFile } from "./tasksFile.js";
 import { sessionId } from "./ids.js";
-import { anAgentId, aNode } from "./ids.testKit.js";
+import {
+  aGateId,
+  aGateNumber,
+  anAgentId,
+  anEscalationId,
+  aNode,
+  aTaskId,
+  anEscalationNumber,
+  aNumberedAgentId,
+  aTroubleId,
+} from "./ids.testKit.js";
 import { THIS_MACHINE } from "./machineId.js";
 import { agentAs } from "./agents.testKit.js";
 import { describe, expect, it } from "vitest";
@@ -86,16 +91,12 @@ describe("what a task holds", () => {
     expect(linkPull(linked, itemAt(PR2), 120).pulls).toEqual(
       [PR1, PR2].map(itemAt),
     );
-    // The same one again changes nothing.
     expect(linkPull(linked, itemAt(`${PR1}/files`), 130)).toBe(linked);
   });
 
   it("a title: edited", () => {
     const edited = editTask(made(), { title: "新題" }, 110);
     expect(edited).toMatchObject({ title: "新題" });
-    expect(() => editTask(made(), {}, 1)).toThrow(
-      /task edit には --title、--estimate、--scope のどれか/u,
-    );
   });
 
   it("binds agents, keeps a stopped one's sessions, and lets a resumed one take its place", () => {
@@ -115,18 +116,14 @@ describe("what a task holds", () => {
     const next = agentAs({ ...said, id: anAgentId("a2") });
     const seen = observedAgent(bound.agents[0]!, live, at, 120);
     expect(seen).toMatchObject({ sessions: ["s1"], seenAt: 120 });
-    // Nothing moved within the hour: the same entry.
     expect(observedAgent(seen, live, at, 130)).toBe(seen);
     const stopped = observedAgent(seen, undefined, at, 140);
     expect(stopped.stoppedAt).toBe(140);
-    // Its CLI no longer keeps the session: on the record, for that session.
     const task = { ...bound, agents: [stopped] };
     expect(withSessionGone(task, anAgentId("a1"), sessionId("s0"))).toBe(task);
     const gone = withSessionGone(task, anAgentId("a1"), sessionId("s1"));
     expect(gone.agents[0]!.sessionGone).toBe("s1");
     expect(withSessionGone(gone, anAgentId("a1"), sessionId("s1"))).toBe(gone);
-    // Its folder found a file: on the record, for that folder only; a
-    // folder found to serve drops it.
     const file = { kind: "folder_file", folder: "/w" } as const;
     expect(withFolderGone(task, anAgentId("a1"), "/elsewhere", file)).toBe(
       task,
@@ -146,7 +143,6 @@ describe("what a task holds", () => {
       ranAs: ["a1"],
     });
     expect(resumed.stoppedAt).toBeUndefined();
-    // The same agent seen again: nothing more to its ids.
     expect(seen.ranAs).toBeUndefined();
     expect(observedAgent(resumed, next, at, 151)).toBe(resumed);
     expect(
@@ -155,8 +151,6 @@ describe("what a task holds", () => {
     expect(
       observedAgent(found.agents[0]!, next, at, 150).folderGone,
     ).toBeUndefined();
-    // What its session says it runs on follows the session, and is kept
-    // when it stops and while a resumed session has not said yet.
     const runs = { model: "Opus 4.5", effort: "high" };
     const running = observedAgent(seen, agentAs({ ...said, runs }), at, 131);
     expect(running.runs).toEqual(runs);
@@ -181,7 +175,7 @@ describe("what a task holds", () => {
       syncPulls(
         bindAgent(
           made({ issue: itemAt(ISSUE) }),
-          { agentId: anAgentId("a1"), name: "x" },
+          { agentId: aNumberedAgentId(1), name: "x" },
           1,
         ),
         [itemAt("https://github.com/acme/app/pull/3")],
@@ -191,13 +185,14 @@ describe("what a task holds", () => {
       3,
     );
     const question = createEscalation(
-      escalationId(2),
+      anEscalationId(2),
+      anEscalationNumber(2),
       {
-        taskId: taskId(1),
+        taskId: aTaskId(1),
         title: "q",
         markdown: "b",
         recommendation: { text: "r", reversible: true },
-        agentId: anAgentId("a1"),
+        agentId: aNumberedAgentId(1),
         origin: "member",
         kind: "question",
       },
@@ -205,12 +200,10 @@ describe("what a task holds", () => {
     );
     const kept: TasksFile = {
       ...EMPTY_TASKS,
-      nextTask: 2,
-      nextEscalation: 3,
+      nextNumbers: { task: 2, escalation: 3, trouble: 1, gate: 2 },
       tasks: [
         {
           ...task,
-          // What its folder was found to be is kept on its record.
           agents: task.agents.map((agent) => ({
             ...agent,
             folder: "/w_1",
@@ -227,46 +220,45 @@ describe("what a task holds", () => {
       escalations: [question],
       gates: [
         {
-          id: gateId(1),
+          id: aGateId(1),
+          number: aGateNumber(1),
           conditions: [{ kind: "time" as const, at: 500 }],
           by: { kind: "clock" as const },
           createdAt: 5,
         },
       ],
-      nextGate: 2,
       edges: [{ from: aNode("g1"), to: aNode("t1") }],
     };
     const file = tasksJson(kept);
     expect(tasksFromJson(JSON.parse(JSON.stringify(file)))).toEqual(kept);
-    // A question with no contact agent is read as it is.
     const { agentId: _agentId, ...older } = question;
     expect(
       tasksFromJson({ ...file, escalations: [older] }).escalations[0],
     ).not.toHaveProperty("agentId");
-    // The last review's time is kept; one that is not a time is left out.
     expect(tasksFromJson({ ...file, reviewedAt: 42 })).toEqual({
       ...kept,
       reviewedAt: 42,
     });
     expect(tasksFromJson({ ...file, reviewedAt: "soon" })).toEqual(kept);
-    // The obsolete notices told are gone: an old file's are left out.
+    // A key an earlier DevHub wrote.
     expect(
       tasksFromJson({ ...file, obsoleteTold: { "1": ["https://x/1 closed"] } }),
     ).toEqual(kept);
     expect(
-      tasksFromJson({ ...file, escalations: [{ ...question, taskId: 9 }] })
-        .escalations,
-    ).toMatchObject([{ taskId: 9 }]);
+      tasksFromJson({
+        ...file,
+        escalations: [{ ...question, taskId: aTaskId(9) }],
+      }).escalations,
+    ).toMatchObject([{ taskId: aTaskId(9) }]);
     expect(() =>
       tasksFromJson({ ...file, version: TASKS_FILE_VERSION + 1 }),
     ).toThrow(
       `version ${String(TASKS_FILE_VERSION + 1)}, and this DevHub reads ${String(TASKS_FILE_VERSION)}`,
     );
-    // A trouble whose handling does not read is refused, never read as
-    // open (it would hold its task again).
     const report = {
-      id: 1,
-      taskId: 1,
+      id: aTroubleId(1),
+      number: 1,
+      taskId: aTaskId(1),
       blocking: true,
       origin: "member",
       title: "t",
@@ -289,7 +281,7 @@ describe("what a task holds", () => {
 
   it("reads #12, 12, T12 and %12 as ids", () => {
     for (const text of ["#12", "12", "T12", "%12"])
-      expect(parseTaskId(text)).toBe(12);
-    expect(parseTaskId("!12")).toBeUndefined();
+      expect(parseTaskNumber(text)).toBe(12);
+    expect(parseTaskNumber("!12")).toBeUndefined();
   });
 });

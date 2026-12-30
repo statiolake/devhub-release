@@ -1,31 +1,34 @@
+import { storedFile } from "../../model/tasksStorage/stored.testKit.js";
 /**
  * Files as earlier DevHubs wrote them (`test/fixtures/written`), read by
  * today's readers: nothing in one is refused, and nothing it says is left
  * unread but what is named here.
  */
 
+import { isRecord } from "../../model/record.js";
+import { CANONICAL_UUID } from "../../model/ids.js";
 import type { SessionKey } from "../../model/tokenRequest.js";
-import { type NodeRef, nodeText } from "../../model/plan.js";
+import { type NodeRef } from "../../model/plan.js";
 import type { Condition } from "../../model/condition.js";
 import { subjectKey, type Subject } from "../../model/subject.js";
 import { conditionJson } from "../../model/tasksStorage/current/condition.js";
 import { gitHubItemUrl } from "../../model/github.js";
 import type { GitHubItem } from "../../model/github.js";
 import { nothingLeftOut } from "./jsonFile.testKit.js";
-import { aWorkspaceId, aPageId } from "../../model/ids.testKit.js";
+import {
+	anExtension,
+	aWorkspaceId,
+	aPtyNamed,
+} from "../../model/ids.testKit.js";
 import {
 	chmodSync,
-	copyFileSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
+import { describe, expect, it, vi } from "vitest";
 import { readArchive } from "../../model/tasksStorage/archive.js";
 import { readTasksFile } from "../../model/tasksStorage/read.js";
 import { readStored } from "../../model/editorSessionFile.js";
@@ -38,7 +41,8 @@ import {
 import { HELD_RECORDS } from "../agent/conversation/heldMessages.js";
 import { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
 import { BrowserFile } from "../browser/browserFile.js";
-import { Drafts, type DraftOwners } from "../drafts/drafts.js";
+import { draftOwners } from "../drafts/draftOwners.testKit.js";
+import { Drafts } from "../drafts/drafts.js";
 import { EditorHotExit } from "../editorHost/hotExit.js";
 import { EditorSessions } from "../editorHost/session.js";
 import { ExtensionLock } from "../extensions/lock.js";
@@ -65,6 +69,7 @@ import { sha256Hex } from "../../model/sha256.js";
 import { fakeOf, unasked } from "../../model/fake.testKit.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { BoardNotice } from "../shell/noticeBoard.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 /** The display the window was on is there still. */
 vi.mock("../electron.js", () => ({
@@ -83,20 +88,8 @@ const FILES = readdirSync(WRITTEN, { recursive: true, encoding: "utf8" })
 	.filter((file) => /^\d.*\..*/u.test(file))
 	.sort();
 
-const made: string[] = [];
-afterEach(() => {
-	for (const directory of made.splice(0)) removeScratchDir(directory);
-});
-
 const EVERY = { has: () => true };
-const OWNERS: DraftOwners = {
-	agents: () => EVERY,
-	workspaces: () => EVERY,
-	sessionOf: () => undefined,
-	startedOn: () => new Map(),
-	holds: () => false,
-	places: () => new Map(),
-};
+const OWNERS = draftOwners({ agents: () => EVERY, workspaces: () => EVERY });
 
 interface Read {
 	/** What the reader says it could not take. */
@@ -127,15 +120,25 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 		"orchestrator-tasks.json",
 		(path) => ({
 			refused: undefined,
-			value: readTasksFile(json(path), 9e12).file,
+			value: byNumber(readTasksFile(json(path), 9e12).file),
 		}),
 	],
 	[
 		"orchestrator-archive",
 		"orchestrator-archive.jsonl",
 		(path) => {
-			const { records, unread } = readArchive(readFileSync(path, "utf8"));
-			return { refused: unread || undefined, value: [...records.values()] };
+			// It is turned into today's form with the tasks file it stood beside.
+			const { archived } = readTasksFile(
+				storedFile(11, { tasks: [], escalations: [], troubles: [], gates: [] }),
+				9e12,
+			);
+			const { records, unread } = readArchive(
+				archived!(readFileSync(path, "utf8")),
+			);
+			return {
+				refused: unread || undefined,
+				value: byNumber([...records.values()]),
+			};
 		},
 	],
 	[
@@ -226,7 +229,17 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 		"browser.json",
 		(_path, directory) => {
 			const file = new BrowserFile(directory);
-			return { refused: file.refused, value: file.tabs(aWorkspaceId("w3")) };
+			const { tabs, frontId } = file.tabs(aWorkspaceId(aPtyNamed("w3")))!;
+			// Each by its number, a list for each field.
+			return {
+				refused: file.refused,
+				value: {
+					urls: tabs.map((one) => one.url),
+					ids: tabs.map((one) => one.number),
+					titles: tabs.map((one) => one.title),
+					front: tabs.findIndex((one) => one.id === frontId),
+				},
+			};
 		},
 	],
 	[
@@ -236,7 +249,7 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 			const places = new TerminalPlaces(path);
 			return {
 				refused: places.refused,
-				value: ["r1", "r2"].map((pane) => places.of(aPageId(pane))),
+				value: ["r1", "r2"].map((pane) => places.of(aPtyNamed(pane))),
 			};
 		},
 	],
@@ -386,7 +399,7 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 		async (_path, directory) => {
 			const storage = new ExtensionStorage(directory);
 			const of = (workspace: string | undefined, key: string) =>
-				storage.get("alice/sample", workspace, key);
+				storage.get(anExtension("alice/sample"), workspace, key);
 			return {
 				refused: undefined,
 				value: {
@@ -398,7 +411,7 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 	],
 ];
 
-/** The records of Agents at `path`, by Agent. */
+/** By Agent. */
 function agentRecords<T>(path: string, kind: AgentRecordsKind<T>): Read {
 	const { records, refused } = AgentRecords.load(path, kind, () => EVERY);
 	return {
@@ -409,13 +422,24 @@ function agentRecords<T>(path: string, kind: AgentRecordsKind<T>): Read {
 	};
 }
 
+/** What is told of a file that holds something nothing can be made of now. */
+const REFUSED = new Map([
+	[
+		// Unsent answers and instructions, by the numbers a question and a task had.
+		"2026-12-23/unsent.json",
+		{
+			summary: "DevHub の記録 unsent.json のうち 2 件を読めませんでした。",
+		},
+	],
+]);
+
 /**
  * What a reader leaves unread of its files, or of one file, and why: each by its
  * key and the one it is under (`*`: an Agent).
  */
 const LEFT: Readonly<Record<string, readonly string[]>> = {
 	"state-": [
-		// The folder as it was picked: a Workspace is where it is.
+		// The folder as it was picked: it is opened where it is, resolved.
 		"workspaces.selected_path",
 		// How an Agent was as DevHub ended is no reading of how it is now.
 		"agents.status",
@@ -437,18 +461,39 @@ const LEFT: Readonly<Record<string, readonly string[]>> = {
 		"session.kind",
 		"session.session_name",
 		"sessions.status",
+		// A Workspace's arrangement is made anew of what runs in it.
+		"root.id",
+		"root.of",
+		"root.page",
+		"root.kind",
+		"tabs.focused",
+		"terminal_layout.active",
 	],
+	// Of a task that is no more.
+	"2026-12-22/orchestrator-tasks-answers.json": ["escalations.taskId"],
 	"orchestrator-tasks-": [
 		// Who raised a bug, in the words there were: `rule` is DevHub, `agent` whose task it is.
 		"troubles.origin",
 		// The bug a draft waited for is found by its task.
 		"held.trouble",
 	],
+	// Not told of: words that are no answer to a form's fields.
+	"2026-12-23/unsent.json": [
+		...["answers", "choice"].map((part) => ({
+			kind: "request",
+			agentId: aPtyNamed("agent-1"),
+			request: "r-1",
+			part,
+		})),
+		{ kind: "escalation", escalation: 4, task: 2 },
+		{ kind: "instruction", task: 2 },
+	].map((of) => `words.${JSON.stringify(of)}`),
 	// It was being sent: it waits, said to have been sent maybe.
 	// One whose sending failed for now waits like any other.
 	"held-messages": ["*.writing", "*.refused"],
 	// The version of the session itself.
-	"editor-sessions": ["local\n/work.version"],
+	// A window of it is known within the session alone, and numbered anew.
+	"editor-sessions": ["local\n/work.version", "windows.id"],
 	injections: ["*.sending", "*.pictures"],
 	// Made of the server again.
 	"folder-trust": ["servers.key"],
@@ -463,6 +508,17 @@ const LEFT: Readonly<Record<string, readonly string[]>> = {
 	window: ["area.x", "area.y", "area.width", "area.height", ".fills"],
 	// Each transcript that is still there is read again from its start; who
 	// says a request besides its first only decides who paid (`billed`).
+	// Of panes known by ids that are no more: what runs there is taken in anew.
+	"terminal-places": ["r1.cwd", "r2.container"],
+	"pane-owners": [
+		"p1.workspaceId",
+		"p1.owner",
+		"p1.granted",
+		"p2.workspaceId",
+		"p2.usedByOthers",
+		"p3.workspaceId",
+		"p3.owner",
+	],
 	"token-usage": [
 		"files.session",
 		"files.path",
@@ -511,10 +567,49 @@ function asIndexed(store: UsageStore, file: unknown): unknown {
 	};
 }
 
+/**
+ * What is read of a file that knew a task, a gate, a question and a trouble by
+ * its number alone, with that number wherever its id is.
+ */
+function byNumber(value: unknown): unknown {
+	const numbers = new Map<string, number>();
+	const text = JSON.stringify(value, (_key, one: unknown) => {
+		if (isRecord(one) && typeof one["id"] === "string")
+			if (typeof one["number"] === "number")
+				numbers.set(one["id"], one["number"]);
+		return one;
+	});
+	return JSON.parse(
+		text.replace(new RegExp(CANONICAL_UUID, "gu"), (id) =>
+			String(numbers.get(id) ?? id),
+		),
+	);
+}
+
+/**
+ * The samples call an Agent and a Workspace by short names; DevHub gave them
+ * UUIDs, and reads nothing else as one.
+ */
+const withRealIds = (text: string): string =>
+	text
+		.replace(/(?<=\\?")(?:w-?\d|agent-1)(?=\\?")/gu, (name) => aPtyNamed(name))
+		.replace(/(?<="(?:agentId|primary)": ?")[ab](?=")/gu, (name) =>
+			aPtyNamed(name),
+		)
+		.replace(/(?<="ranAs": ?\[")a(?=")/gu, (name) => aPtyNamed(name))
+		.replace(/(?<=agent=)a(?= )/gu, (name) => aPtyNamed(name));
+
 /** What a file keeps under one name and the model has under another. */
 const CALLED: Readonly<Record<string, string>> = {
 	// A task's member (`tasksStorage/current/task.ts`).
-	"tasks.primary": "member",
+	"tasks.primary": "memberId",
+	"record.primary": "memberId",
+	// The number the next one gets.
+	".nextTask": "task",
+	".nextEscalation": "escalation",
+	".nextTrouble": "trouble",
+	".nextGate": "gate",
+	"escalationAnswers.escalation": "number",
 	// A closed task's end (`model/archive.ts`).
 	".how": "what",
 };
@@ -547,12 +642,12 @@ function said(
 		return value.flatMap((one) => said(one, key, under));
 	if (typeof value === "object" && value !== null)
 		return isEnd(value, under)
-			? said(nodeText(value), key, under)
+			? said(`${value.kind === "task" ? "t" : "g"}${value.id}`, key, under)
 			: isSubject(value)
 				? said(subjectKey(value), key, under)
 				: "kind" in value && "marks" in value && typeof value.marks !== "string"
 					? said(conditionJson(value as Condition), key, under)
-					: "scheme" in value && "uri" in value
+					: "namespace" in value && "uri" in value
 						? said(value.uri, key, under)
 						: isItem(value)
 							? said(gitHubItemUrl(value), key, under)
@@ -583,18 +678,18 @@ describe("what an earlier DevHub wrote", () => {
 			const name = file.split("/").at(-1) ?? "";
 			const reader = READERS.find(([begins]) => name.startsWith(begins));
 			if (reader === undefined) throw new Error(`nothing reads ${file}`);
-			const directory = makeScratchDir("written");
-			made.push(directory);
+			const directory = makeTempDir("written-");
 			chmodSync(directory, 0o700);
-			const text = readFileSync(join(WRITTEN, file), "utf8");
+			const text = withRealIds(readFileSync(join(WRITTEN, file), "utf8"));
 			const at = reader[1] === "" ? hotExitPlace(text) : reader[1];
 			const path = join(directory, at);
 			mkdirSync(dirname(path), { recursive: true });
-			copyFileSync(join(WRITTEN, file), path);
+			writeFileSync(path, text);
 			chmodSync(path, 0o600);
 
 			const { refused, value } = await reader[2](path, directory);
-			expect(refused).toBeUndefined();
+			if (REFUSED.has(file)) expect(refused).toMatchObject(REFUSED.get(file)!);
+			else expect(refused).toBeUndefined();
 			const read = new Set(said(value).map((one) => one.says));
 			const lines = name.endsWith(".json")
 				? [text]

@@ -1,21 +1,7 @@
 /**
- * A picture whose room is taken before it is decoded.
- *
- * An `<img>` has no size until its picture is decoded, and one inserted bare
- * grew into place a frame or more later, pushing everything after it down.
- * So every picture in a conversation is drawn one of two ways
- * (`docs/motion.md`, "Reserved space for late content"):
- *
- * - **Its size known** (`pictureSizeOfUrl`: read off the header of the bytes
- *   it is drawn from) — at that size, never wider than the column, its box
- *   there from the first frame.
- * - **Its size not known yet** — a file still being read, a picture from the
- *   web, a header that does not parse — in a box of a fixed shape, 4:3 at
- *   the column's width (`boxed`), the picture scaled down into it and never
- *   enlarged. The box keeps its place once the picture is known with one
- *   rule: a picture taller than 4:3 deepens it, at its foot and only once,
- *   to at most a square; one wider than that is drawn inside it. It never
- *   grows anywhere else and never shrinks — and a decode changes nothing.
+ * A picture whose room is taken before it is decoded (docs/motion.md, "Reserved
+ * space for late content"): at its size where that can be read off its bytes
+ * (`pictureSizeOfUrl`), else in a box of a fixed shape (`boxed`).
  */
 
 import { type Size, hasNoArea } from "../../model/geometry";
@@ -23,16 +9,18 @@ import { clamp } from "../../model/clamp";
 import { useMemo, useState, type ComponentPropsWithRef } from "react";
 import { pictureSizeOfUrl } from "./imageSize";
 
-/** A picture that can be drawn: where its bytes are, and what is said of it. */
 export interface PictureSource {
   readonly src: string;
   readonly alt: string;
 }
 
-/** The box's shape while the picture's is unknown: width over height. */
 export const BOX_RATIO = 4 / 3;
 
-/** The box's shape once the picture's is known: deepened, never widened. */
+/**
+ * The box's shape once the picture's is known: deepened by a taller picture, at
+ * most to a square, never widened, so that what is above and beside it does not
+ * move.
+ */
 export function boxRatio(size: Size | undefined): number {
   if (size === undefined) return BOX_RATIO;
   return clamp(size.width / size.height, 1, BOX_RATIO);
@@ -54,7 +42,6 @@ export function Picture({
   press,
   onError,
 }: Pick<PictureSource, "alt"> & {
-  /** Undefined while the bytes are still on their way: the box alone. */
   readonly src: PictureSource["src"] | undefined;
   /**
    * Drawn in the fixed box even when its size can be read: a picture that

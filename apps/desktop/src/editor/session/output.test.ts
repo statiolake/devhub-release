@@ -1,32 +1,23 @@
-/** A command's output buffer (`output.ts`, `docs/editor.md` "Command output"). */
-
-import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
-import { shownIn, must, oneWindow } from "../core/tree.testKit";
+import {
+  shownIn,
+  must,
+  oneWindow,
+  splitWords,
+  aWindow,
+} from "../core/tree.testKit";
 import { bufferName, bufferOf, currentWindow, type Session } from "./model";
-import { openPath } from "./open";
 import { outputBuffer, refreshOutput, showOutput } from "./output";
 import { closeWindows } from "./windows";
 
 function withFile(): Session {
-  return must(openPath(oneWindow(), { file: machineFile("main.go") }));
+  return oneWindow("main.go");
 }
 
 /** The pane command that shows output buffer `buffer` of `lines` lines below window 1. */
 const below = (buffer: number, lines: number) => ({
   type: "pane",
-  words: [
-    "split",
-    "down",
-    "--of",
-    "editor:1",
-    "--kind",
-    "editor",
-    "--buffer",
-    String(buffer),
-    "--size",
-    String(lines + 2),
-  ],
+  words: splitWords("down", buffer, ["--size", String(lines + 2)]),
 });
 
 describe("a command's output buffer", () => {
@@ -48,7 +39,7 @@ describe("a command's output buffer", () => {
     expect(bufferName(t, entry)).toBe(":lsp info");
     // No --focus: the keyboard stays.
     expect(step.effects).toContainEqual(below(buffer, 2));
-    expect(currentWindow(t).id).toBe(1);
+    expect(currentWindow(t).id).toBe(aWindow(1));
   });
 
   it("is one buffer per command: run again, its text is replaced where it is shown, no second place", () => {
@@ -71,7 +62,7 @@ describe("a command's output buffer", () => {
     const first = must(showOutput(s, { command: ":ls", text: "1\n2" }));
     const buffer = outputBuffer(first, ":ls")!;
     const shown = shownIn(first, buffer);
-    const closed = must(closeWindows(shown, [2], false));
+    const closed = must(closeWindows(shown, [aWindow(2)], false));
     const step = showOutput(closed, { command: ":ls", text: "1\n2" });
     expect(outputBuffer(must(step), ":ls")).toBe(buffer);
     expect(step.effects).toContainEqual(below(buffer, 2));

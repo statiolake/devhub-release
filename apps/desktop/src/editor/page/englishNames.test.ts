@@ -1,13 +1,10 @@
 /**
  * Every row DevHub words itself has an English name (`docs/design-language.md`
- * "The row": the title, and its English title beneath, matched alike).
- *
- * The definitions are read where they are: the commands, the Editor's ex
- * commands, the command line's table, and the literal rows of the pickers
- * and quick picks. A row whose label is data (a file, a branch, a title)
- * has none and is not looked at.
+ * "The row"), read where each is defined. A row with no English name is data
+ * (`ipc/quickPick.ts`) and is not looked at.
  */
 
+import { anExtension } from "../../model/ids.testKit";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +22,6 @@ import { openPicker, namesOf } from "../../model/picker";
 import { isTestSupport } from "../../model/testSupport.testKit";
 
 const JAPANESE = /[぀-ヿ一-鿿]/u;
-/** English: no Japanese, and a letter to read. */
 const english = (text: string | undefined): boolean =>
   text !== undefined && !JAPANESE.test(text) && /[A-Za-z]/u.test(text);
 
@@ -34,7 +30,9 @@ const table = () =>
     commandLineEntries({
       bindings: defaultBindings("mac"),
       available: () => true,
-      extensions: [{ repository: "o/r", title: "Review", palette: [] }],
+      extensions: [
+        { repository: anExtension("o/r"), title: "Review", palette: [] },
+      ],
     }),
     editorCommands(builtinRegistry("mac"), { mode: "normal", overTree: false }),
   );
@@ -95,8 +93,6 @@ describe("English names", () => {
     expect(found("新しい")).toEqual(["new"]);
   });
 
-  // The pickers' and quick picks' rows written out in the source: an
-  // object with a `label` in Japanese says `english` beside it.
   it("no row written in the source has a Japanese label and no English name", () => {
     const src = fileURLToPath(new URL("../..", import.meta.url));
     const files = [

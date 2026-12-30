@@ -33,13 +33,13 @@ import {
 import type { PermissionAsk, QuestionAsk } from "./conversationReadings.js";
 import { expect } from "vitest";
 
-export const READY: Extract<ConversationEvent, { type: "state" }> = {
-  type: "state",
-  state: { phase: "ready", turn: "none" },
+export const READY: Extract<ConversationEvent, { kind: "state" }> = {
+  kind: "state",
+  state: { kind: "ready", turn: "none" },
 };
-export const RUNNING: Extract<ConversationEvent, { type: "state" }> = {
-  type: "state",
-  state: { phase: "ready", turn: "running" },
+export const RUNNING: Extract<ConversationEvent, { kind: "state" }> = {
+  kind: "state",
+  state: { kind: "ready", turn: "running" },
 };
 
 export function user(
@@ -48,7 +48,7 @@ export function user(
   parent: string | null = null,
 ): ConversationEvent {
   return {
-    type: "entry",
+    kind: "entry",
     entry: aUserEntry({
       id: entryId(id),
       parent: parent === null ? null : entryId(parent),
@@ -66,7 +66,7 @@ export function assistant(
   parent: string | null = null,
 ): ConversationEvent {
   return {
-    type: "entry",
+    kind: "entry",
     entry: {
       kind: "assistant",
       id: entryId(id),
@@ -83,7 +83,7 @@ export function tool(
   parent: string | null = null,
 ): ConversationEvent {
   return {
-    type: "entry",
+    kind: "entry",
     entry: aToolEntry({
       id: entryId(id),
       parent: parent === null ? null : entryId(parent),
@@ -101,7 +101,7 @@ export function delta(
   block: number,
   text: string,
 ): ConversationEvent {
-  return { type: "text-delta", entry: entryId(id), block, text };
+  return { kind: "text-delta", entry: entryId(id), block, text };
 }
 
 export function turnEnd(
@@ -110,7 +110,7 @@ export function turnEnd(
   stopped?: TurnStopped,
 ): ConversationEvent {
   return {
-    type: "entry",
+    kind: "entry",
     entry: aTurnEndEntry({
       id: entryId(id),
       outcome,
@@ -162,7 +162,7 @@ export function refused(
 }
 
 export function running(...tasks: RunningTask[]): ConversationEvent {
-  return { type: "background-tasks", tasks };
+  return { kind: "background-tasks", tasks };
 }
 
 export function shell(id: string, call: string | undefined): RunningTask {
@@ -175,7 +175,6 @@ export function shell(id: string, call: string | undefined): RunningTask {
   });
 }
 
-/** A whole `PendingMessage`: a test names what its case is about. */
 export const aPendingMessage = (
   over: Pick<PendingMessage, "id"> & Partial<PendingMessage>,
 ): PendingMessage => ({
@@ -185,7 +184,6 @@ export const aPendingMessage = (
   ...over,
 });
 
-/** A whole `McpSignIn`: a test names what its case is about. */
 export const aMcpSignIn = (over: Partial<McpSignIn> = {}): McpSignIn => ({
   server: "docs",
   phase: "running",
@@ -195,7 +193,6 @@ export const aMcpSignIn = (over: Partial<McpSignIn> = {}): McpSignIn => ({
   ...over,
 });
 
-/** A whole `TurnEndEntry`: a test names what its case is about. */
 export const aTurnEndEntry = (
   over: Pick<TurnEndEntry, "id"> & Partial<TurnEndEntry>,
 ): TurnEndEntry => ({
@@ -209,7 +206,6 @@ export const aTurnEndEntry = (
   ...over,
 });
 
-/** A whole `NoticeEntry`: a test names what its case is about. */
 export const aNoticeEntry = (
   over: Pick<NoticeEntry, "id"> & Partial<NoticeEntry>,
 ): NoticeEntry => ({
@@ -221,7 +217,6 @@ export const aNoticeEntry = (
   ...over,
 });
 
-/** A whole `ToolEntry`: a test names what its case is about. */
 export const aToolEntry = (
   over: Pick<ToolEntry, "id"> & Partial<ToolEntry>,
 ): ToolEntry => ({
@@ -242,7 +237,6 @@ export const aToolEntry = (
   ...over,
 });
 
-/** A whole `UserEntry`: a test names what its case is about. */
 export const aUserEntry = (
   over: Pick<UserEntry, "id"> & Partial<UserEntry>,
 ): UserEntry => ({
@@ -255,7 +249,6 @@ export const aUserEntry = (
   ...over,
 });
 
-/** A whole `AssistantEntry`: a test names what its case is about. */
 export const anAssistantEntry = (
   over: Pick<AssistantEntry, "id"> & Partial<AssistantEntry>,
 ): AssistantEntry => ({
@@ -272,7 +265,6 @@ export const theySaid = (
   over: Partial<UserEntry> = {},
 ): UserEntry => aUserEntry({ id: entryId(`u:${text}`), text, ...over });
 
-/** What an Agent said in one piece, for a test that tells entries apart by their words. */
 export const agentSaid = (
   markdown: string,
   over: Partial<AssistantEntry> = {},
@@ -283,12 +275,10 @@ export const agentSaid = (
     ...over,
   });
 
-/** The end of a turn, as it came out. */
 export const turnOver = (
   outcome: TurnEndEntry["outcome"] = "completed",
 ): TurnEndEntry => aTurnEndEntry({ id: entryId(`end:${outcome}`), outcome });
 
-/** A whole `PendingRequest`: a test names what its case is about. */
 export const aPendingRequest = (
   over: Pick<PendingRequest, "id" | "subject"> & Partial<PendingRequest>,
 ): PendingRequest => ({
@@ -297,7 +287,6 @@ export const aPendingRequest = (
   ...over,
 });
 
-/** A whole `RequestChoice`: a test names what its case is about. */
 export const aRequestChoice = (
   over: Partial<RequestChoice> = {},
 ): RequestChoice => ({
@@ -308,13 +297,11 @@ export const aRequestChoice = (
   ...over,
 });
 
-/** The two choices a permission prompt has at the least. */
 export const ALLOW_DENY: readonly RequestChoice[] = [
   aRequestChoice(),
   { id: "deny", label: "Deny", tone: "deny", takesText: true },
 ];
 
-/** A whole `PermissionAsk`: a test names what its case is about. */
 export const aPermissionAsk = (
   over: Partial<PermissionAsk> = {},
 ): PermissionAsk => ({
@@ -324,14 +311,12 @@ export const aPermissionAsk = (
   ...over,
 });
 
-/** A whole `QuestionAsk`: a test names what its case is about. */
 export const aQuestionAsk = (over: Partial<QuestionAsk> = {}): QuestionAsk => ({
   request: requestId("q1"),
   questions: [aQuestion()],
   ...over,
 });
 
-/** A whole `RunningTask`: a test names what its case is about. */
 export const aRunningTask = (over: Partial<RunningTask> = {}): RunningTask => ({
   id: "b1",
   kind: "shell",
@@ -342,7 +327,6 @@ export const aRunningTask = (over: Partial<RunningTask> = {}): RunningTask => ({
   ...over,
 });
 
-/** A whole `SlashCommand`: a test names what its case is about. */
 export const aSlashCommand = (
   over: Partial<SlashCommand> = {},
 ): SlashCommand => ({
@@ -354,7 +338,6 @@ export const aSlashCommand = (
   ...over,
 });
 
-/** A whole `SendingMessage`: a test names what its case is about. */
 export const aSendingMessage = (
   over: Partial<SendingMessage> = {},
 ): SendingMessage => ({
@@ -365,7 +348,6 @@ export const aSendingMessage = (
   ...over,
 });
 
-/** A whole `CompactionEntry`: a test names what its case is about. */
 export const aCompactionEntry = (
   over: Pick<CompactionEntry, "id"> & Partial<CompactionEntry>,
 ): CompactionEntry => ({
@@ -377,7 +359,6 @@ export const aCompactionEntry = (
   ...over,
 });
 
-/** A whole `Question`: a test names what its case is about. */
 export const aQuestion = (over: Partial<Question> = {}): Question => ({
   id: "方式",
   header: "方式",
@@ -388,7 +369,6 @@ export const aQuestion = (over: Partial<Question> = {}): Question => ({
   ...over,
 });
 
-/** A whole `CommandEntry`: a test names what its case is about. */
 export const aCommandEntry = (
   over: Pick<CommandEntry, "id"> & Partial<CommandEntry>,
 ): CommandEntry => ({
@@ -400,7 +380,6 @@ export const aCommandEntry = (
   ...over,
 });
 
-/** A whole `SubagentInfo`: a test names what its case is about. */
 export const aSubagentInfo = (
   over: Partial<SubagentInfo> = {},
 ): SubagentInfo => ({
@@ -416,7 +395,6 @@ export const aSubagentInfo = (
 export const PNG_START =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk";
 
-/** A picture put in a message, by its file's name. */
 export const aPicture = (label = "shot.png") =>
   ({
     mediaType: "image/png",

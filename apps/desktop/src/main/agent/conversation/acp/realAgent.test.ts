@@ -36,10 +36,10 @@ describe("Gemini CLI over ACP, signed out", () => {
 		expect(session.agentVersion).toBe("0.71.1");
 		expect(entries).toEqual([]);
 		expect(state).toMatchObject({
-			phase: "broken",
+			kind: "broken",
 			failure: { code: "not_signed_in" },
 		});
-		const detail = state.phase === "broken" ? state.failure.detail : "";
+		const detail = state.kind === "broken" ? state.failure.detail : "";
 		expect(detail).toContain(
 			"Gemini CLI 0.71.1 の応答: “Gemini API key is missing or not configured",
 		);

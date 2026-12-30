@@ -1,7 +1,6 @@
 /**
- * The file tree's commands on the command line (`docs/editor.md` "Files:
- * what the tree does with them"): each named `files:<id>` with its keys,
- * refused on a line not opened over the tree.
+ * The file tree's commands on the command line (`docs/editor.md` "Files: what
+ * the tree does with them").
  */
 
 import { describe, expect, it } from "vitest";

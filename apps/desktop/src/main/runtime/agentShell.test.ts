@@ -1,7 +1,3 @@
-/**
- * Which shell Claude Code gets on a machine: DevHub's own bash, always.
- */
-
 import { describe, expect, it } from "vitest";
 import {
 	claudeShellEnvironment,
@@ -14,8 +10,6 @@ const DELIVERED = "/home/me/.devhub-server/bash/5.3.20/bin/bash";
 const NAS = { name: "nas", shown: "nas" };
 
 describe("the shell a Claude Agent runs with", () => {
-	// The variable Claude Code reads first — for that process only, which is
-	// the caller's business.
 	it("is DevHub's bash, as CLAUDE_CODE_SHELL", () => {
 		expect(claudeShellEnvironment(DELIVERED)).toEqual({
 			CLAUDE_CODE_SHELL: DELIVERED,
@@ -39,7 +33,6 @@ describe("the shell a Claude Agent runs with", () => {
 		expect(message).toContain("linux-armv7l");
 		expect(message).toContain("404");
 		expect(message).toContain("does not fall back");
-		// The person reads the same in Japanese, with the inner reason in theirs.
 		expect(shown).toBe(
 			"Claude Code を動かす DevHub の bash を nas に用意できないため、エージェントを起動できません。DevHub には linux-armv7l のマシンで動く bash がありません。",
 		);

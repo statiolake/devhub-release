@@ -61,7 +61,7 @@ export function isInert(element: Element): boolean {
   return element.closest("[inert]") !== null;
 }
 
-/** Whether `element` may have the keys, where it is drawn: not a disabled one, nor in what is `inert`. */
+/** Whether `element` may have the keys, where it is drawn. */
 export function mayHaveKeys(element: Element): boolean {
   return !element.matches(":disabled") && !isInert(element);
 }
@@ -71,7 +71,6 @@ export function isSeen(element: Element): boolean {
   return element.checkVisibility({ visibilityProperty: true });
 }
 
-/** Whether `element` is in its document and has a box there. */
 export function isLaidOut(element: Element): boolean {
   return element.isConnected && element.checkVisibility();
 }

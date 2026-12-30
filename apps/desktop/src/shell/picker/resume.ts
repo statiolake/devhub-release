@@ -1,13 +1,8 @@
 /**
- * Resume (`docs/design-language.md`, "Picker and command line": "the
- * resume key reopens the last picker as it was closed"): the last picker
- * closed, of any source, and how to open it again with the query and the
- * row it was closed on. One place for the window's document: the Editor's
- * pickers (`editor/page/picker/pickers.ts`) and the window's own
- * (`PickerApp.tsx`) both say when one closes.
- *
- * A question asked by a command (a quick pick) is not a picker to resume:
- * closed, it was answered "nothing" to whoever asked.
+ * Resume (`resume_picker`, `docs/keybindings.md`).
+ * One place for the window's document: the Editor's pickers
+ * (`editor/page/picker/pickers.ts`) and the window's own (`PickerApp.tsx`,
+ * `reopener`: which of them are resumed) both say when one closes.
  */
 
 import { createContext } from "react";

@@ -1,9 +1,6 @@
 /**
- * What the Settings window says of what is wrong with the file: what DevHub
- * runs on instead and what can be done here, around the one sentence of why
- * (`model/diagnosticReason.ts`). DevHub's name for the rule is not on the
- * screen: it is in what the notice's copy button copies
- * (`diagnosticTechnical`).
+ * What the Settings window says of what is wrong with the file, around the one
+ * sentence of why (`model/diagnosticReason.ts`).
  */
 
 import type { ConfigDiagnostic } from "../model/configError";
@@ -16,7 +13,10 @@ import {
 } from "../model/diagnosticReason";
 import { spelled } from "../model/tomlPath";
 
-/** What a report of it needs: DevHub's name for the rule, and the key. */
+/**
+ * What a report of it needs, and the screen does not show: DevHub's name for
+ * the rule, and the key. The notice's copy button copies it.
+ */
 export function diagnosticTechnical({
   code,
   path,
@@ -34,11 +34,9 @@ export function diagnosticTechnical({
 }
 
 /**
- * A problem with the file itself, rather than with a change somebody made.
- *
- * The same answers, different framing: nothing was being saved, so saying
- * "that change was not saved" would name an act nobody performed. What is true
- * is that DevHub is running on the last file that parsed.
+ * A problem with the file itself, rather than with a change somebody made:
+ * nothing was being saved, so saying "that change was not saved" would name an
+ * act nobody performed.
  */
 export function fileDiagnosticMessage(diagnostic: ConfigDiagnostic): string {
   return `${SETTINGS_FILE_NAME} を読み込めません。${RUNS_ON_LAST_READ}${diagnosticText(diagnostic)}`;

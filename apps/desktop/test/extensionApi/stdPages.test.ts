@@ -1,5 +1,3 @@
-/** `@devhub/api/std/pages`: the models of list, tree, table and form. */
-
 import { describe, expect, it } from "vitest";
 import type {
   EmptyNode,

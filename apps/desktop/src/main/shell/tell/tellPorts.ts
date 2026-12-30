@@ -1,8 +1,4 @@
-/**
- * What `cli/tell/` asks of the rest of DevHub: the parts themselves, and
- * the calls the window makes, so an operation asked for on a command line
- * is the operation a click would have been.
- */
+/** The app's `TellPorts` (`cli/tell/ports.ts`). */
 
 import { homeLocation } from "../../runtime/machineHome.js";
 import type { KeyState } from "../../../model/apiKey.js";
@@ -26,6 +22,7 @@ import type { SecretsWiring } from "../secretsWiring.js";
 import type { EnabledExtensions } from "../enabledExtensions.js";
 import type { SystemNotifications } from "../systemNotifications.js";
 import type { Panes } from "../panes.js";
+import type { AgentPictures } from "../../browser/agentPictures.js";
 import type { BrowserHost } from "../../browser/browserHost.js";
 import type { Questions } from "../../questions/questions.js";
 import { HostConsents } from "../../cli/tell/beyondHost.js";
@@ -77,13 +74,10 @@ export interface TellParts extends TellSessionsParts {
 	readonly services: LateServices;
 	readonly settings: RunningSettings;
 	readonly workspaceSettings: WorkspaceSettings;
-	/** Where this DevHub keeps its own files. */
 	readonly userDataPath: string;
-	/** The open Workspaces, as `workspace list` reports them. */
 	readonly workspaces: () => readonly TellWorkspace[];
 	readonly drawn: TellPorts["drawn"];
 	readonly moves: AgentMovesPort;
-	/** What is done to them: the window's own intents. */
 	readonly acts: TellActs;
 	readonly profiles: AgentProfiles;
 	readonly folderOpens: FolderOpens;
@@ -91,9 +85,7 @@ export interface TellParts extends TellSessionsParts {
 	readonly askedAgents: AskedAgents;
 	readonly issueAssignments: IssueAssignments;
 	readonly resumeFolders: ResumeFolders;
-	/** The `git` of a machine. */
 	readonly gitCommand: GitCommandOn;
-	/** What a command does and what it is resolved by, run by its name or listed. */
 	readonly keys: () => ChordHost;
 	readonly links: DevhubLinks;
 	readonly usage: UsageReadout;
@@ -103,6 +95,7 @@ export interface TellParts extends TellSessionsParts {
 	readonly notifications: SystemNotifications;
 	readonly panes: Panes;
 	readonly browsers: BrowserHost;
+	readonly agentPictures: AgentPictures;
 	readonly questions: Questions;
 }
 
@@ -135,11 +128,8 @@ export function tellPorts(parts: TellParts): TellPorts {
 		modelOf: (agent) => parts.meta.modelOf(agent),
 		endedTaskAgents: parts.endedTaskAgents,
 		escalationFolders: parts.escalationFolders,
-		// What `writeAgentSkill` wrote for this run, word for word.
 		skill: (name) => devhubSkillAnswer(parts.userDataPath, name),
-		// What `writeOrchestratorSkill` wrote, for `skill --orchestrator`.
 		orchestratorSkill: () => orchestratorSkillAnswer(parts.userDataPath),
-		// What `writeAgentSkill` wrote beside /devhub, for `skill --config`.
 		configSkill: () => configSkillAnswer(parts.userDataPath),
 		settingsFile: () => parts.settings.file,
 		editorSettingsFile: () => parts.settings.editorSettingsFile,
@@ -155,7 +145,7 @@ export function tellPorts(parts: TellParts): TellPorts {
 				profileId,
 			),
 		switchedModel: (profileId) => parts.profiles.switchedModel(profileId),
-		// The rows of Assign Issue's first question, in its order.
+		// In the order of Assign Issue's first question.
 		issueActions: () => enabledActions(parts.settings.config, "issue"),
 		openWorkspace: async (path, machine, worktree, opener, folderName) => {
 			const place = requestedOnMachine(machine, path);
@@ -168,11 +158,9 @@ export function tellPorts(parts: TellParts): TellPorts {
 							folderName,
 							opener === "orchestrator",
 						);
-			// `devhub --tell workspace open`: nothing selected, shown or
-			// focused. Under the Orchestrator row (managed) when the
-			// orchestrator's side asked; else the person's — from their shell
-			// or an Agent of their own — and listed among their rows (pinned),
-			// or it would be open in no row at all.
+			// Nothing selected, shown or focused. Under the Orchestrator row when the
+			// orchestrator's side asked; else among the person's rows, or it would be
+			// open in no row at all.
 			const asked = await parts.folderOpens.ask({
 				location:
 					wanted === undefined
@@ -239,7 +227,6 @@ export function tellPorts(parts: TellParts): TellPorts {
 					category: command.category,
 					available: actsNow(command.id, ground),
 				})),
-				// The extensions' pages, as the command line names them.
 				...parts.extensions.pages.map(({ repository, title }) => ({
 					id: showPageCommand(repository),
 					label: title,
@@ -253,6 +240,7 @@ export function tellPorts(parts: TellParts): TellPorts {
 			return runCommand(parts.keys(), id);
 		},
 		sessionAgent: (session) => parts.links.agentRunningSession(session),
+		agentNow: (name) => parts.links.agentNow(name),
 		usage: () => {
 			const claude = parts.settings.config.claude;
 			const key: KeyState | undefined =
@@ -289,8 +277,8 @@ export function tellPorts(parts: TellParts): TellPorts {
 			free: (...asked) => parts.panes.free(...asked),
 		},
 		browser: parts.browsers.agents,
+		agentPictures: parts.agentPictures,
 		askBeyondHost: new HostConsents(parts.questions).ask,
-		// The switch of profile: the same restart, from the profile.
 		switchProfile: async (agentId, profileId) => {
 			const { profile, ...switched } = await parts.profiles.toSwitchTo(
 				agentId,

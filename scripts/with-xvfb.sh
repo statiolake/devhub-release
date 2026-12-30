@@ -21,11 +21,11 @@
 # Xvfb picks a free display itself (`-displayfd`, under its own lock files),
 # so runs side by side do not race for one.
 #
-# Bash reaps what it starts as soon as it ends, and a pid it held may be
-# another process's by the time a signal is due. So Xvfb and the command
-# each write their own pid before they begin, and are signalled only while
-# that is still the process (`ownedProcess.testKit.ts`); whether one is still
-# running is bash's own record of its jobs, not a probe of the pid.
+# Bash reaps what it starts as soon as it ends, and a pid it held may be another
+# process's by the time a signal is due. So Xvfb and the command each write
+# their own pid before they begin, and are signalled only while that is still
+# the process (`ownedProcess.testKit.ts`); whether one is still running is
+# bash's own record of its jobs, not a probe of the pid (`running`).
 set -uo pipefail
 
 screen="1280x1024x24"
@@ -46,14 +46,13 @@ scratch="$(mktemp -d "${TMPDIR:-/tmp}/with-xvfb-XXXXXX")"
 xvfb=""
 child=""
 
-# Whether the job of pid $1 is still running, by bash's record of it.
 running() {
 	jobs -rp | grep -qx "$1"
 }
 
-# Signal $1 to the job of pid $2, which wrote its pid to $3 as it began: once
-# it has, and while it is still that process; whether it was sent. One not
-# sent is said, and never waited for.
+# `signal NAME PID FILE`: the job of that pid wrote its pid to the file as it
+# began. Whether the signal was sent; one not sent is said, and never waited
+# for.
 signal() {
 	while [ ! -s "$3" ] && running "$2"; do sleep 0.01; done
 	[ -s "$3" ] || return 1
@@ -65,8 +64,8 @@ signal() {
 
 finish() {
 	if [ -n "$xvfb" ]; then
-		# Waited for once told to end; else its PR_SET_PDEATHSIG ends it as
-		# this script exits.
+		# One not told to end is not waited for: its PR_SET_PDEATHSIG ends it as this
+		# script exits.
 		signal TERM "$xvfb" "$scratch/xvfb.pid" && wait "$xvfb" 2>/dev/null
 	fi
 	rm -rf "$scratch"
@@ -105,8 +104,8 @@ forward() {
 trap 'forward TERM' TERM
 trap 'forward INT' INT
 trap 'forward HUP' HUP
-# `wait` returns early when a trapped signal arrives; wait again for the
-# command itself (bash keeps its status once it has ended).
+# `wait` returns early when a trapped signal arrives; bash keeps the command's
+# status once it has ended.
 while :; do
 	forwarded=""
 	wait "$child"

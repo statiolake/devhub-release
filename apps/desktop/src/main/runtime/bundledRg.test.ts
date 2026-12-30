@@ -1,19 +1,13 @@
-/**
- * The ripgrep inside DevHub (`out/rg`, `build:binaries`) and what the local
- * runtime says of it (`Runtime.rgProgram`).
- */
-
 import { spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { devhubProduct } from "../product.js";
 import { bundledRg, bundledRgMissing, bundledRgPath } from "./bundledRg.js";
 import { LocalRuntime } from "./local.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("the bundled rg", () => {
-	// `pnpm test` runs `build:binaries` first.
 	it("is in out/rg and is the pinned version", () => {
 		const rg = bundledRg();
 		expect(rg).toBe(bundledRgPath());
@@ -32,7 +26,7 @@ describe("the bundled rg", () => {
 	});
 
 	it("is found only where the build put it, executable", async () => {
-		const root = await mkdtemp(join(tmpdir(), "devhub-rg-root-"));
+		const root = makeTempDir("devhub-rg-root-");
 		try {
 			expect(bundledRg(root)).toBeUndefined();
 			await mkdir(join(root, "out", "rg"), { recursive: true });
@@ -46,7 +40,7 @@ describe("the bundled rg", () => {
 	});
 
 	it("says what to run when a build has none", async () => {
-		const empty = await mkdtemp(join(tmpdir(), "devhub-no-rg-"));
+		const empty = makeTempDir("devhub-no-rg-");
 		try {
 			expect(bundledRg(empty)).toBeUndefined();
 			expect(bundledRgMissing(empty).message).toContain("build:binaries");

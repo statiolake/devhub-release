@@ -1,9 +1,3 @@
-/**
- * A `keydown` of the Editor's page as its engine takes it: read by
- * `model/vimKeys.ts` (what is a key, a composition or nothing), with what
- * the page knows of the keyboard's physical keys.
- */
-
 import { type BaseKeys, US_ONLY } from "../../shell/surfaces/baseKeys";
 import {
   readKey as readKeyWith,
@@ -13,7 +7,7 @@ import {
 
 export type { KeyInput, KeyRead } from "../../model/vimKeys";
 
-/** `model/vimKeys.ts`' `readKey`, with the US layout when none is learned. */
+/** By the US layout while the keyboard's own is not learned. */
 export function readKey(
   event: KeyInput,
   optionIsMeta: boolean,

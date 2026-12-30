@@ -1,8 +1,6 @@
 /**
- * This page's ring of the last keys (`model/keyTrace.ts`): each keydown a
- * terminal on it took or let go, and the composition and focus
- * events around them. Main reads it (`window.__devhubKeyTrace`) for
- * `devhub --tell debug keys`.
+ * This page's ring of the last keys (`model/keyTrace.ts`), which main reads
+ * (`window.__devhubKeyTrace`).
  */
 
 import { KeyTrace } from "../model/keyTrace";

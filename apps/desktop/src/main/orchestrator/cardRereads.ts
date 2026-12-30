@@ -1,11 +1,7 @@
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { subjectKey } from "../../model/subject.js";
 import type { Reread } from "../../model/taskMoment.js";
-import {
-	taskMark,
-	type TaskId,
-	type GateId,
-} from "../../model/orchestrationIds.js";
+import type { TaskId, GateId } from "../../model/ids.js";
 import {
 	type GitHubItem,
 	type GitHubItemId,
@@ -18,13 +14,11 @@ import { conditionKey, nextRung, type Row } from "../../model/row.js";
 import { NetworkWatch } from "./networkWatch.js";
 import type { TaskStore } from "./taskStore.js";
 import { type Reason, reasonIn } from "../../model/refusal.js";
-import { cardItem } from "./taskCards.js";
-import { gateItems, type CardRead } from "./cardReads.js";
+import { cardItem, type TaskCards } from "./taskCards.js";
+import { gateItems, type CardRead, type CardReads } from "./cardReads.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import { sweptSince } from "../../model/passTimes.js";
-import type { TaskCards } from "./taskCards.js";
 import type { TaskActs } from "./taskActs.js";
-import type { CardReads } from "./cardReads.js";
 import { isRateLimited } from "../shell/githubHttp.js";
 
 /**
@@ -37,10 +31,17 @@ const FRESH_FOR_MS = 5 * 60_000;
 /** Where a re-read before telling stands (`#readAgain`): `unread`, it failed. */
 export type FreshState = "reading" | "read" | "unread";
 
+/** What something is told of: a task, or a row about none, by its condition (`conditionKey`). */
+export type ToldOf =
+	| { readonly kind: "task"; readonly id: TaskId }
+	| { readonly kind: "row"; readonly key: string };
+
+const textOf = (about: ToldOf): string =>
+	about.kind === "task" ? `task ${about.id}` : `row ${about.key}`;
+
 /** What is about to be told, and the cards it rests on, read again first (`#readAgain`). */
 interface Telling {
-	/** A task, by its id; a row about none, by its condition (`conditionKey`). */
-	readonly about: TaskId | string;
+	readonly about: ToldOf;
 	/** What of it is told: other conditions are another telling, read for anew. */
 	readonly key: string;
 	/** It, in the log. */
@@ -58,23 +59,20 @@ interface Telling {
 		why: Reason,
 		cards: Awaited<ReturnType<CardReads["readCards"]>>,
 	) => void;
-	/** The read is over: they were read, or not. */
 	readonly over: (read: boolean) => void;
 }
 
 export interface CardRereadsPorts
 	extends Pick<OrchestratorLoop, "now" | "observe"> {
-	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
 		"readCard" | "settings" | "log"
 	>;
-	readonly store: Pick<TaskStore, "gate" | "task">;
+	readonly store: Pick<TaskStore, "taskMark" | "gate" | "task">;
 	readonly network: NetworkWatch;
 	readonly cards: Pick<TaskCards, "cardFacts">;
 	readonly acts: TaskActs;
 	readonly cardReads: CardReads;
-	/** The tasks a gate past its time holds. */
 	readonly overdueBlocks: (gate: GateId) => readonly TaskId[] | undefined;
 	readonly githubPolled: () => void;
 }
@@ -88,18 +86,15 @@ export class CardRereads {
 	constructor(private readonly ports: CardRereadsPorts) {}
 
 	/**
-	 * How the re-read of the cards `row` — about no task — rests on stands,
-	 * begun now where it is due (`#readAgain`); `read` where it rests on none.
-	 * A card that cannot be read is kept as one (`CardReads.cardUnread`), said in the
-	 * アプリ内通知 while the row waits for it (`CardReads.#sayUnreadable`), and read again
-	 * at that failure's time.
+	 * How the re-read of the cards `row` — about no task — rests on stands, begun
+	 * now where it is due (`#readAgain`).
 	 */
 	freshRow(row: Row): FreshState {
 		const links = this.#cardsUnder(row);
-		const about = conditionKey(row);
-		const was = this.#fresh.get(about);
+		const about: ToldOf = { kind: "row", key: conditionKey(row) };
+		const was = this.#fresh.get(textOf(about));
 		if (was?.state === "read" && this.ports.now() - was.at > FRESH_FOR_MS)
-			this.#fresh.delete(about);
+			this.freshDone(about);
 		return this.#readAgain({
 			about,
 			// A row gone and back since is another telling.
@@ -129,10 +124,8 @@ export class CardRereads {
 	}
 
 	/**
-	 * The cards `row`, about no task, rests on, its subject's: an Issue; the
-	 * items a gate waits on and, for one past its time, the cards of the tasks
-	 * it holds where a workflow is read off them (a task in a quiet one is not
-	 * held). None for an agent's row, nor for one about DevHub itself.
+	 * The cards `row`, about no task, rests on (`docs/orchestrator.md`, "Reading
+	 * GitHub: allow on the cache, deny on a fresh read").
 	 */
 	#cardsUnder(row: Row): readonly GitHubItem[] {
 		const { subject } = row;
@@ -153,16 +146,16 @@ export class CardRereads {
 	}
 
 	/**
-	 * Whether what is about to be told about task `id`, on `rows`, rests on
-	 * GitHub read fresh (`#readAgain`, the task's cards); none: nothing is told,
-	 * and the read made for it is let go. Kept while the task stays quiescent with the same to
-	 * tell; anything else (`freshDone`) lets it go, so the next telling reads
-	 * again. A read that fails is kept on the task (`TaskActs.actFailed`, `read`), and
-	 * read again at that failure's time.
+	 * Whether what is about to be told about task `id`, on `rows`, rests on GitHub
+	 * read fresh (`#readAgain`, the task's cards); none: nothing is told, and the
+	 * read made for it is let go. Kept while the task stays quiescent with the
+	 * same to tell; anything else (`freshDone`) lets it go, so the next telling
+	 * reads again.
 	 */
 	freshBefore(id: TaskId, rows: readonly Row[]): boolean {
+		const about: ToldOf = { kind: "task", id };
 		if (rows.length === 0) {
-			this.freshDone(id);
+			this.freshDone(about);
 			return true;
 		}
 		const key = rows
@@ -175,9 +168,9 @@ export class CardRereads {
 		const recent = this.#freshReads.get(id);
 		return (
 			this.#readAgain({
-				about: id,
+				about,
 				key,
-				what: taskMark(id),
+				what: this.ports.store.taskMark(id),
 				cards: { tasks: [id] },
 				recent:
 					recent === undefined || recent.at < (this.#activeAt.get(id) ?? 0)
@@ -209,24 +202,17 @@ export class CardRereads {
 	}
 
 	/**
-	 * GitHub read again before `telling` goes (docs/orchestrator.md, "Reading
-	 * GitHub: allow on the cache, deny on a fresh read"). A reprimand (a
-	 * notification, a nag, a notice raised to the person, a line to the leader)
-	 * never goes on the cache alone: the first time there is something to tell,
-	 * the cards it rests on are read again (`readCards`, fresh: those cards
-	 * only, once), and nothing is told meanwhile; the pass after the read
-	 * judges again on what GitHub said, and tells only what still holds — the
-	 * same conditions (`Telling.key`). While they could not be read, nothing
-	 * is told on the old reading: they are read again once `Telling.due`; a
-	 * read GitHub's rate limit refused is a wait on the limit, read again each
-	 * sweep. What rests on no card is told at once, and nothing is read while
-	 * the network is away.
+	 * GitHub read again before `telling` goes. Nothing is told while it is read;
+	 * the pass after judges again on what GitHub said, and tells only what still
+	 * holds — the same conditions (`Telling.key`). Not read, it is read again once
+	 * `Telling.due`; refused for the rate limit, each sweep. What rests on no card
+	 * is told at once, and nothing is read while the network is away.
 	 */
 	#readAgain(telling: Telling): FreshState {
 		const { about, key, cards } = telling;
 		if (this.ports.cardReads.freshCards(cards).length === 0) return "read";
 		if (this.ports.network.away) return "unread";
-		const was = this.#fresh.get(about);
+		const was = this.#fresh.get(textOf(about));
 		const again = was?.key === key ? was : undefined;
 		if (
 			again !== undefined &&
@@ -235,7 +221,8 @@ export class CardRereads {
 				!telling.due())
 		)
 			return again.state;
-		this.#fresh.set(about, {
+		this.#fresh.set(textOf(about), {
+			about,
 			key,
 			cards,
 			state: "reading",
@@ -243,8 +230,9 @@ export class CardRereads {
 			limited: again?.limited === true,
 		});
 		const over = (read: boolean, limited = false): void => {
-			if (this.#fresh.get(about)?.key !== key) return;
-			this.#fresh.set(about, {
+			if (this.#fresh.get(textOf(about))?.key !== key) return;
+			this.#fresh.set(textOf(about), {
+				about,
 				key,
 				cards,
 				state: read ? "read" : "unread",
@@ -307,19 +295,14 @@ export class CardRereads {
 	}
 
 	/** `about` was told, or has nothing to tell now, or is not quiescent: its fresh read is let go. */
-	freshDone(about: Telling["about"]): void {
-		this.#fresh.delete(about);
+	freshDone(about: ToldOf): void {
+		this.#fresh.delete(textOf(about));
 	}
 
-	/**
-	 * Each re-read before telling (`#readAgain`), by what is told
-	 * (`Telling.about`: a task, or a row about none): what it is for and its
-	 * cards, where it stands and since when, and whether GitHub's rate limit
-	 * is what the last one failed on.
-	 */
+	/** Each re-read before telling, by the text of what is told. */
 	readonly #fresh = new Map<
-		Telling["about"],
-		Pick<Telling, "key" | "cards"> & {
+		string,
+		Pick<Telling, "about" | "key" | "cards"> & {
 			readonly state: FreshState;
 			readonly at: number;
 			readonly limited: boolean;
@@ -328,8 +311,7 @@ export class CardRereads {
 
 	/**
 	 * A fresh read of `tasks`' cards started now (`readCards`): one a telling
-	 * about them may rest on (`freshBefore`). Its outcome: true when every
-	 * card was read.
+	 * about them may rest on (`freshBefore`).
 	 */
 	noteFresh(tasks: readonly TaskId[], done: Promise<readonly unknown[]>): void {
 		const outcome = done.then(
@@ -340,7 +322,7 @@ export class CardRereads {
 			this.#freshReads.set(id, { at: this.ports.now(), outcome });
 	}
 
-	/** Each task's last fresh read of its cards (`noteFresh`): when it started, and its outcome. */
+	/** When it started, and whether every card was read. */
 	readonly #freshReads = new Map<
 		TaskId,
 		{ readonly at: number; readonly outcome: Promise<boolean> }
@@ -378,9 +360,8 @@ export class CardRereads {
 		return this.#freshReads.get(id)?.at ?? this.#observedAt;
 	}
 
-	/** The re-read for `about`, when there is one. */
-	of(about: Telling["about"]): Reread | undefined {
-		const one = this.#fresh.get(about);
+	of(about: ToldOf): Reread | undefined {
+		const one = this.#fresh.get(textOf(about));
 		return one === undefined
 			? undefined
 			: { reading: one.state === "reading", limited: one.limited };
@@ -388,15 +369,14 @@ export class CardRereads {
 
 	/** Only the re-reads for rows that stand are kept (`rows`: their conditions' keys). */
 	keepRows(rows: ReadonlySet<string>): void {
-		for (const about of [...this.#fresh.keys()])
-			if (typeof about === "string" && !rows.has(about))
-				this.#fresh.delete(about);
+		for (const { about } of [...this.#fresh.values()])
+			if (about.kind === "row" && !rows.has(about.key)) this.freshDone(about);
 	}
 
 	/** Only what is held of a task that is open is kept. */
 	keepTasks(open: (id: TaskId) => boolean): void {
-		for (const id of [...this.#fresh.keys()])
-			if (typeof id === "number" && !open(id)) this.#fresh.delete(id);
+		for (const { about } of [...this.#fresh.values()])
+			if (about.kind === "task" && !open(about.id)) this.freshDone(about);
 		for (const map of [this.#activeAt, this.#freshReads])
 			for (const id of [...map.keys()]) if (!open(id)) map.delete(id);
 	}

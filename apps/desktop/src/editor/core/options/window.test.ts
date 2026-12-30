@@ -1,5 +1,4 @@
-/** The window settings (one value per window, copied to a split) and the file's own facts. */
-
+import { aWindow } from "../tree.testKit";
 import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "../builtins";
 import { OptionStore } from "../optionStore";
@@ -10,16 +9,18 @@ describe("window settings", () => {
   it("have a value per window, a split's copied from its window", () => {
     const store = new OptionStore(builtinRegistry("mac"));
     const b = new StringBuffer("x");
-    expect(store.get("editor.wrap", b, 1)).toBe(true);
-    expect(store.set("editor.wrap", false, "window", b, 1)).toBeUndefined();
-    expect(store.get("editor.wrap", b, 1)).toBe(false);
-    expect(store.get("editor.wrap", b, 2)).toBe(true);
-    store.set("editor.scroll_off", 3, "window", b, 1);
-    store.copyWindow(1, 3);
-    expect(store.get("editor.wrap", b, 3)).toBe(false);
-    expect(store.get("editor.scroll_off", b, 3)).toBe(3);
-    store.set("editor.scroll_off", 5, "window", b, 3);
-    expect(store.get("editor.scroll_off", b, 1)).toBe(3);
+    expect(store.get("editor.wrap", b, aWindow(1))).toBe(true);
+    expect(
+      store.set("editor.wrap", false, "window", b, aWindow(1)),
+    ).toBeUndefined();
+    expect(store.get("editor.wrap", b, aWindow(1))).toBe(false);
+    expect(store.get("editor.wrap", b, aWindow(2))).toBe(true);
+    store.set("editor.scroll_off", 3, "window", b, aWindow(1));
+    store.copyWindow(aWindow(1), aWindow(3));
+    expect(store.get("editor.wrap", b, aWindow(3))).toBe(false);
+    expect(store.get("editor.scroll_off", b, aWindow(3))).toBe(3);
+    store.set("editor.scroll_off", 5, "window", b, aWindow(3));
+    expect(store.get("editor.scroll_off", b, aWindow(1))).toBe(3);
   });
 
   it("start as settings.toml says, in every window", () => {
@@ -35,8 +36,8 @@ describe("window settings", () => {
       }),
     ).toEqual([]);
     const b = new StringBuffer("x");
-    expect(store.get("editor.scroll_off", b, 7)).toBe(4);
-    expect(store.get("editor.line_numbers", b, 7)).toBe(false);
+    expect(store.get("editor.scroll_off", b, aWindow(7))).toBe(4);
+    expect(store.get("editor.line_numbers", b, aWindow(7))).toBe(false);
   });
 
   it("a detached buffer is told of the layers no more (its model is gone)", () => {

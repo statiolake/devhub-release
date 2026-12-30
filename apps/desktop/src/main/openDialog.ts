@@ -1,7 +1,6 @@
-/** The system's own open dialog. */
 import { electron } from "./electron.js";
 
-/** What the person chose in it, over `window` while there is one; none when they cancelled. */
+/** Over `window` while there is one; none when they cancelled. */
 export async function chosenInDialog(
 	window: Electron.BrowserWindow | undefined,
 	options: Electron.OpenDialogOptions,

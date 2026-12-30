@@ -1,4 +1,4 @@
-import { aNode } from "../../model/ids.testKit.js";
+import { nodeIn } from "./taskStore.testKit.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { escalationsShown, taskWireOf } from "./boardWire.testKit.js";
 import { linkId } from "../../model/github.js";
@@ -83,13 +83,18 @@ describe("the invariant", () => {
 			expect.stringContaining("acme/old#123 は GitHub で acme/app#123"),
 		]);
 		expect(lines("devhub.shared_issue")).toEqual([
+			expect.stringMatching(/^[^\n]*2 つ以上開いている \(GitHub で/u),
+		]);
+		expect(lines("devhub.shared_issue")).toEqual([
 			expect.stringContaining(
-				`${ISSUE_URL}: %${String(one.id)} 「旧名」、%${String(two.id)} 「新名」`,
+				`${ISSUE_URL}: %${String(one.number)}「旧名」、%${String(two.number)}「新名」`,
 			),
 		]);
 		expect(() =>
 			run.service.tasks.newTask({ title: "また", issue: itemAt(OLD) }),
-		).toThrow(new RegExp(`はもう %${String(one.id)} 「旧名」 のものです`, "u"));
+		).toThrow(
+			new RegExp(`はもう %${String(one.number)}「旧名」 のものです`, "u"),
+		);
 		run.later(61_000);
 		await nextMoment();
 		expect(lines("devhub.shared_issue")).toHaveLength(1);
@@ -205,7 +210,7 @@ describe("the invariant", () => {
 		expect(wire.issue?.state).toBe("open");
 		expect(
 			run.sent.some((one) =>
-				one.startsWith(`[task.notice] %${String(task.id)}`),
+				one.startsWith(`[task.notice] %${String(task.number)}`),
 			),
 		).toBe(false);
 	});
@@ -407,7 +412,7 @@ describe("the invariant", () => {
 				run.service.gates.newGate({
 					conditions: [{ kind: "external", what }],
 					by: { kind: "party", name: "human: Bob" },
-					before: [aNode("t1")],
+					before: [nodeIn(run.store)("t1")],
 				});
 			const first = gate("Bob の承認");
 			gate("法務の OK");
@@ -454,7 +459,7 @@ describe("the invariant", () => {
 			const gate = run.service.gates.newGate({
 				conditions: [{ kind: "external", what: "Bob の承認" }],
 				by: { kind: "party", name: "human: Bob" },
-				before: [aNode("t1")],
+				before: [nodeIn(run.store)("t1")],
 			});
 			const due = run.service.board
 				.wire()
@@ -467,7 +472,7 @@ describe("the invariant", () => {
 				on.store.rows().filter((one) => one.kind === "gate_check");
 			const before = rows(run);
 			expect(before).toMatchObject([
-				{ subject: { kind: "gate", id: 1 }, rungs: [{ to: "leader" }] },
+				{ subject: { kind: "gate", id: gate.id }, rungs: [{ to: "leader" }] },
 			]);
 			const again = world({
 				items: [ISSUE_9_ELSEWHERE],
@@ -501,7 +506,7 @@ describe("the invariant", () => {
 
 describe("quiescence: nothing is told while anyone works on the task (docs/orchestrator.md, 「Active and quiescent」)", () => {
 	const PR = "https://github.com/acme/app/pull/42";
-	/** Task %1 on ISSUE1 with pull request #42, its member WORKER idle. */
+	/** Linked to ISSUE1 and pull request #42, WORKER idle. */
 	const setup = (options: Parameters<typeof world>[0] = {}) => {
 		const run = world({ items: [], ...options });
 		const task = withPulls(run, issueTask(run, ISSUE1), [PR]);
@@ -544,7 +549,7 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 		expect(
 			run.sent.filter(
 				(one) =>
-					one.includes(`[task.notice] %${String(task.id)}`) &&
+					one.includes(`[task.notice] %${String(task.number)}`) &&
 					one.includes("[member_ignored]"),
 			),
 		).toHaveLength(1);
@@ -567,7 +572,7 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 		expect(
 			run.sent.filter(
 				(one) =>
-					one.includes(`[task.notice] %${String(task.id)}`) &&
+					one.includes(`[task.notice] %${String(task.number)}`) &&
 					one.includes("direct_talk"),
 			),
 		).toHaveLength(1);
@@ -598,8 +603,7 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 		expect(ci()).toEqual([]);
 		await run.service.answers.give(asked.id, "トークンを置いた");
 		await nextMoment();
-		// What is raised about the task (DevHub's own about its leader's
-		// turns goes to a tracking task: not this).
+		// DevHub's own about its leader's turns goes to a tracking task: not this.
 		const raised = () =>
 			run.service.escalations
 				.all()
@@ -658,7 +662,7 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 		expect(
 			run.sent
 				.slice(at)
-				.filter((one) => one.includes(`%${String(task.id)}`))
+				.filter((one) => one.includes(`%${String(task.number)}`))
 				.map((one) => one.slice(0, 200)),
 		).toEqual([]);
 		run.service.directTalk.setDirectTalk(WORKER, false);

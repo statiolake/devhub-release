@@ -1,28 +1,10 @@
 /**
- * The rules behind Vim's 'formatoptions' (`:help fo-table`,
- * `docs/editor.md` "Formatting and joining"), each once, for every command
- * that joins or breaks lines:
- *
- * - **The comment leader of a line** (`leaderAt`): the language's line
- *   comment (`CommandContext.language`, Monaco's language configuration),
- *   repeated or followed by `!` (`///`, `//!`, `---`), at the line's start
- *   after its indent, with the blanks after it. A language with no line
- *   comment (plain text, Markdown, one whose configuration has not loaded)
- *   takes Vim's default line leaders, `//` `#` `%`. `J` (`j`), typing
- *   (`c`), `<CR>` `o` `O` (`r` `o`) and `gq` (`q`) all ask this.
- * - **What goes between two joined pieces** (`joinStep`): Neovim's
- *   `do_join`, with its multibyte rules (`M`, `B`), `editor.join_spaces`,
- *   and the leader dropped (`j`). `J`, `gJ`, `:join` and `gq` all join
- *   through it.
- * - **Where a line may break** (`findBreak`): Neovim's `internal_format`,
- *   scanning back from the character typed: at blanks, and with `m`
- *   before or after a character above U+00FF where the line-break
- *   prohibitions (kinsoku) allow (`allowBreak`); `1`, `p` and `]` refine
- *   it. Typing (`t` `c`) and `gq` both break through `wrapLine`.
+ * The rules behind Vim's 'formatoptions' (`:help fo-table`, `docs/editor.md`
+ * "Formatting and joining"), each once, for every command that joins or breaks
+ * lines.
  *
  * Positions are 0-based UTF-16 offsets into one line; a character is a
- * grapheme (a base and its combining marks, a surrogate pair), measured in
- * screen cells (`text.ts` `cellWidth`: CJK is two).
+ * grapheme, measured in screen cells (`text.ts` `cellWidth`: CJK is two).
  */
 
 import type { EditorSettingValue } from "../../model/editorSettings";
@@ -40,29 +22,23 @@ import {
   withoutIndent,
   withoutTrailingBlanks,
   blanksTo,
+  indentCells,
 } from "./text";
 
 // ---- the settings -------------------------------------------------------------------
 
-/** How a line breaks (`findBreak`). */
 export interface BreakRules {
-  /** `editor.break_at_multibyte` (Vim's `m`). */
   readonly multibyte: boolean;
-  /** `editor.hang_punctuation` (Vim's `]` off). */
   readonly hang: boolean;
-  /** `editor.break_after_one_letter_word` (Vim's `1` off). */
   readonly afterOneLetter: boolean;
-  /** `editor.break_after_single_spaced_period` (Vim's `p` off). */
   readonly afterSingleSpacedPeriod: boolean;
 }
 
 export type JoinMultibyte =
   EditorSettingValue<"editor.join_space_at_multibyte">;
 
-/** The settings in effect (`options/formatoptions.ts` `formatSettings`). */
 export interface FormatSettings extends Omit<IndentOptions, "indentSize"> {
   readonly textWidth: number;
-  /** The comment tokens of the language (`commentTokens`). */
   readonly tokens: readonly string[];
   readonly joinSpaces: boolean;
   readonly joinMultibyte: JoinMultibyte;
@@ -81,7 +57,7 @@ export interface FormatSettings extends Omit<IndentOptions, "indentSize"> {
 
 // ---- characters ----------------------------------------------------------------------
 
-/** The code point a grapheme is (its base); 0 for none. */
+/** Of its base; 0 for none. */
 const cp = (g: string | undefined) => (g ? (g.codePointAt(0) ?? 0) : 0);
 
 /** No line may start with these (Neovim's `utf_allow_break_before`). */
@@ -94,14 +70,13 @@ const NO_BREAK_BEFORE = codePoints(
 /** No line may end with these (Neovim's `utf_allow_break_after`). */
 const NO_BREAK_AFTER = codePoints("([<`{‘“〈《「『【〔〖〘〚（［｛");
 
-/** The code points `text` is written with. */
 function codePoints(text: string): ReadonlySet<number> {
   return new Set(Array.from(text, cp));
 }
 
 const allowBefore = (c: number) => !NO_BREAK_BEFORE.has(c);
 
-/** Whether a line may break between `a` and `b` (Neovim's `utf_allow_break`). */
+/** Neovim's `utf_allow_break`. */
 export function allowBreak(a: number, b: number): boolean {
   if (a === b && (a === 0x2014 || a === 0x2026)) return false; // —— ……
   return !NO_BREAK_AFTER.has(a) && allowBefore(b);
@@ -120,7 +95,6 @@ function eatsSpace(c: number): boolean {
   );
 }
 
-/** The last grapheme of `text` (a base with its marks, a surrogate pair); nothing of nothing. */
 function lastGrapheme(text: string): string {
   return text.slice(lastGraphemeStart(text));
 }
@@ -130,20 +104,19 @@ function lastGrapheme(text: string): string {
 /** Vim's default 'comments' that are a line's leader, for a language with no comment syntax. */
 const DEFAULT_TOKENS = ["//", "#", "%"] as const;
 
-/** The line comment tokens of a language (`leaderAt`). */
 export function commentTokens(language: Language): readonly string[] {
   return language.lineComment !== undefined
     ? [language.lineComment]
     : DEFAULT_TOKENS;
 }
 
-/** A line's comment leader: from the indent's end to past the token and the blanks after it. */
+/** From the indent's end to past the token and the blanks after it. */
 export interface Leader extends TextSpan {
-  /** The token as written (`//`, `///`, `//!`). */
+  /** As written (`//`, `///`, `//!`). */
   readonly token: string;
 }
 
-/** The token of `tokens` written at `at` in `line`, with its repeats and a `!`. */
+/** With its repeats and a `!`. */
 function tokenAt(
   line: string,
   at: number,
@@ -160,7 +133,6 @@ function tokenAt(
   return undefined;
 }
 
-/** The comment leader `line` starts with, after its indent, or `undefined`. */
 export function leaderAt(
   line: string,
   tokens: readonly string[],
@@ -173,7 +145,14 @@ export function leaderAt(
   return { start, token, end };
 }
 
-/** `leaderAt` as formatting knows it: none unless comments are formatted (`editor.format_comments`). */
+/** The blanks after it left out. */
+export const tokenEnd = ({ start, token }: Leader): number =>
+  start + token.length;
+
+/**
+ * As formatting knows it: none unless comments are formatted
+ * (`editor.format_comments`).
+ */
 export function formattedLeader(
   line: string,
   settings: FormatSettings,
@@ -181,7 +160,7 @@ export function formattedLeader(
   return settings.formatComments ? leaderAt(line, settings.tokens) : undefined;
 }
 
-/** Whether `line` ends in a line comment: a token at its start or after a blank (`int i; // x`). */
+/** A token at its start or after a blank (`int i; // x`). */
 export function endsInComment(
   line: string,
   tokens: readonly string[],
@@ -194,17 +173,18 @@ export function endsInComment(
 
 // ---- joining ------------------------------------------------------------------------
 
-/** How a join treats the joined line (`joinStep`). */
 export interface JoinRules {
-  /** `J` (true) or `gJ` (false): leading blanks dropped and a space put between. */
+  /** For `J`, not `gJ`: leading blanks dropped and a space put between. */
   readonly spaces: boolean;
   readonly joinSpaces: boolean;
   readonly multibyte: JoinMultibyte;
-  /** The tokens whose leader is dropped (`editor.join_removes_comment_leader`), or none. */
+  /**
+   * The tokens whose leader is dropped; none without
+   * `editor.join_removes_comment_leader`.
+   */
   readonly tokens: readonly string[];
 }
 
-/** The rules `J` (`spaces`) or `gJ` join by, from the settings. */
 export function joinRules(
   settings: FormatSettings,
   spaces: boolean,
@@ -218,13 +198,9 @@ export function joinRules(
 }
 
 /**
- * `next` joined after `before` (Neovim's `do_join`): how much of `next`'s
- * start is dropped and what goes between. The leader of `next` is dropped
- * when `before` (the line above as it was) ends in a comment; with
- * `spaces` its blanks and the indent go too, and one space goes between
- * unless `next` is empty or starts with `)`, `before` ends in a tab or a
- * space (kept as the space), or a multibyte character meets as
- * `editor.join_space_at_multibyte` says.
+ * `next` joined after `before` (Neovim's `do_join`): how much of `next`'s start
+ * is dropped and what goes between. `beforeLine` is the line above as it was,
+ * which may end in a comment.
  */
 export function joinStep(
   before: string,
@@ -235,8 +211,7 @@ export function joinStep(
   let drop = 0;
   if (rules.tokens.length > 0 && endsInComment(beforeLine, rules.tokens)) {
     const leader = leaderAt(next, rules.tokens);
-    if (leader)
-      drop = rules.spaces ? leader.end : leader.start + leader.token.length;
+    if (leader) drop = rules.spaces ? leader.end : tokenEnd(leader);
   }
   if (!rules.spaces) return { drop, separator: "" };
   while (isBlank(next[drop])) drop++;
@@ -306,7 +281,7 @@ class Cells {
     this.pending = undefined;
   }
 
-  /** Whether grapheme `k` exists (segmenting up to it). */
+  /** It segments up to `k`. */
   has(k: number): boolean {
     while (this.texts.length <= k) {
       const next = this.iterator.next();
@@ -340,24 +315,22 @@ class Cells {
     return k >= 0 && this.has(k) ? this.texts[k] : undefined;
   }
 
-  /** The offset grapheme `k` starts at (the length past the end). */
+  /** The length past the end. */
   pos(k: number): number {
     return this.has(k) ? this.starts[k] : this.length;
   }
 
-  /** The cells before grapheme `k`. */
   cellsBefore(k: number): number {
     this.has(k);
     return this.before[Math.min(k, this.before.length - 1)];
   }
 
-  /** The grapheme starting at or after offset `pos`, looking from grapheme `k`. */
+  /** At or after offset `pos`, looking from grapheme `k`. */
   indexOf(pos: number, k = 0): number {
     while (this.has(k) && this.starts[k] < pos) k++;
     return k;
   }
 
-  /** Whether the text before `pos` takes more than `width` cells. */
   exceeds(pos: number, width: number): boolean {
     let k = 0;
     while (this.has(k) && this.starts[k] < pos) {
@@ -369,14 +342,13 @@ class Cells {
 }
 
 /**
- * Where a line breaks (Neovim's `internal_format`), scanning back from the
- * character at `startPos` (the one typed, or the line's last): the
- * rightmost break that leaves at most `width` cells before it, else the
- * leftmost there is; never inside the leader (`leaderEnd`), never before
- * the line's first text. `undefined`: no break (a word with nothing to
- * break at; or, with `hang`, a closing punctuation typed just past the
- * width, which waits for the next character). The answer is the blanks of
- * the line that the break replaces, empty between two characters.
+ * Where a line breaks (Neovim's `internal_format`, `docs/editor.md`), scanning
+ * back from the character at `startPos` (the one typed, or the line's last);
+ * never inside the leader (`leaderEnd`), never before the line's first text.
+ * `undefined`: no break (a word with nothing to break at; or, with `hang`, a
+ * closing punctuation typed just past the width, which waits for the next
+ * character). The answer is the blanks of the line that the break replaces,
+ * empty between two characters.
  */
 export function findBreak(
   line: string,
@@ -421,7 +393,10 @@ function breakIn(
   }
 }
 
-/** One backward scan from grapheme `from` (`breakIn`); `startK` is the typed character's, or -1 past the scan. */
+/**
+ * One backward scan from grapheme `from`; `startK` is the typed character's, or
+ * -1 past the scan.
+ */
 function scanBack(
   cells: Cells,
   from: number,
@@ -522,23 +497,21 @@ export function indentOfCells(
     : "\t".repeat(tabs) + " ".repeat(end % tabSize);
 }
 
-/** `text`'s indent written anew for the settings: as wide, whatever blanks it is of. */
+/** As wide, whatever blanks it is of. */
 export const indentAnew = (
   text: string,
   { tabSize, insertSpaces }: Pick<FormatSettings, "tabSize" | "insertSpaces">,
-): string =>
-  indentOfCells(cellsOf(indentOf(text), tabSize), tabSize, insertSpaces);
+): string => indentOfCells(indentCells(text, tabSize), tabSize, insertSpaces);
 
-/** How a line is wrapped (`wrapLine`). */
 export interface WrapRules extends Pick<FormatSettings, "tabSize" | "breaks"> {
   readonly width: number;
-  /** Where the first line's leader ends (0: none, as for text). */
+  /** 0: none, as for text. */
   readonly leaderEnd: number;
-  /** What each new line starts with: the indent, and the leader. */
+  /** The indent, and the leader. */
   readonly prefix: string;
-  /** The new lines' prefix is a leader (their leader ends after it). */
+  /** Their leader ends after it. */
   readonly prefixIsLeader: boolean;
-  /** `editor.trailing_blank_continues_paragraph`: a broken line keeps its blanks. */
+  /** A broken line keeps its blanks. */
   readonly keepTrailingBlank: boolean;
 }
 
@@ -559,14 +532,16 @@ export function wrapLine(
   let head = "";
   let from = 0;
   let leaderEnd = rules.leaderEnd;
+  /** Where `line`'s `pos` is in the line now, and the way back. */
+  const inNow = (pos: number) => pos - from + head.length;
   const toLine = (pos: number) => pos - head.length + from;
   for (;;) {
     const cells = new Cells(head, line, from, rules.tabSize);
-    const at = cursor - from + head.length;
+    const at = inNow(cursor);
     if (at <= 0 || !cells.exceeds(at, rules.width)) break;
     const found = breakIn(
       cells,
-      typed - from + head.length,
+      inNow(typed),
       leaderEnd,
       rules.width,
       rules.breaks,
@@ -579,7 +554,7 @@ export function wrapLine(
     leaderEnd = rules.prefixIsLeader ? head.length : 0;
   }
   lines.push(head + line.slice(from));
-  return { lines, cursor: cursor - from + head.length };
+  return { lines, cursor: inNow(cursor) };
 }
 
 // ---- gq ----------------------------------------------------------------------------
@@ -668,9 +643,7 @@ export function continuationPrefix(
     return (
       first.slice(0, leader.start) +
       leader.token +
-      (theirs
-        ? second.slice(theirs.start + theirs.token.length, theirs.end)
-        : "")
+      (theirs ? second.slice(tokenEnd(theirs), theirs.end) : "")
     );
   }
   const item = itemOf(first.slice(leaderEnd), settings);

@@ -1,27 +1,24 @@
 /**
- * `pane` and `term` (`docs/decisions/layout.md`, step 1): a Workspace's
- * panes and the terminals in them, as two commands of the command line's
- * table (`commandLine.ts`). The same declarations are read wherever the
- * words come from — the `:` line, a `[[keybindings]]` entry's `args`, and
- * `devhub --tell pane …` / `devhub --tell term …`, whose words the app
- * reads against them (`readArgs`) — so the three cannot disagree about
- * what a line means.
- *
- * A pane is named by an id DevHub gave it (`r` and eight letters or
- * digits), never by the backend's own name for it, or by a selector:
- * `focused`, `self` (the pane the asking `devhub` runs in), or where it is
- * in the tab on screen (`left`, `bottom-right`, `whole`, …, as `pane list`
- * says it), optionally in another tab (`t2/right`).
+ * `pane` and `term` (`docs/panes.md`): a Workspace's panes and the
+ * terminals in them, as two commands of the command line's table
+ * (`commandLine.ts`). The same declarations are read wherever the words come
+ * from — the `:` line, a `[[keybindings]]` entry's `args`, and `devhub --tell
+ * pane …` / `devhub --tell term …` — so the three cannot disagree about what a
+ * line means.
  *
  * Pure: the declarations, and an invocation read into a request.
  */
 
 import { CATEGORY_LABELS } from "./commands.js";
 import type { BufferId } from "./editorIds.js";
-import { tabTyped } from "./tabNames.js";
 import { isOneOf } from "./oneOf.js";
-import type { MoveTo } from "./layoutTree.js";
-import type { SessionId } from "./ids.js";
+import {
+  isId,
+  type PageId,
+  type PaneId,
+  type SessionId,
+  type TabId,
+} from "./ids.js";
 import { AGENT_NAME_PROBLEMS, agentNameProblem } from "./agentName.js";
 import type { AgentMeta } from "./agentMeta.js";
 import { failureText } from "./failure.js";
@@ -46,38 +43,43 @@ import {
   TERMINAL_GRANT_LIST,
   type TerminalGrant,
   TERMINAL_GRANTS_ITEM,
+  GRANT_CHANGE_LASTS,
 } from "./grants.js";
 import type { Schema } from "./schema.js";
 import type { KeybindingSpec } from "./keybindings.js";
-import {
-  PAGE_KINDS,
-  type PageKind,
-  type KindPage,
-  pageWritten,
-} from "./pageKinds.js";
-import {
-  SWITCH_WORDS,
-  TAB_STEPS,
-  type SwitchWord,
-  type TabStep,
-} from "./layoutShape.js";
-import type { PersonGives } from "./personGives.js";
-import { isPageId, type PageId } from "./pageId.js";
+import { PAGE_KIND, PAGE_KINDS, type PageKind } from "./page.js";
+import { SWITCH_WORDS, type SwitchWord } from "./layoutShape.js";
+import { Refusal } from "./refusal.js";
+import { fromAnywhere, type PersonGives } from "./personGives.js";
+import { sameList } from "./sameList.js";
+import { asString } from "./record.js";
 
 const BESIDE = "その側に置く相手のペーン";
 
 const OR_STANDARD_INPUT = "- なら標準入力から（-- の後の - は文字）";
 
-/** The act on a tab, among the keys and on the tab's own button. */
+export const BROADCAST_SENDS =
+  "タブの 1 つのターミナルに打ったものを、タブのすべてのターミナルに送る";
+
+export const FIXED_UNTIL = "このペーン自身を変えるまで";
+
+export const ONLY_THE_PERSON = "変えられるのはマスターだけ";
+
+const OF_A_PANE = "--of: 指したペーンのその側に";
+
+/** Among the keys and on the tab's own button. */
 export const CLOSE_TAB = "タブを閉じる";
 
-/** Where a command on a question the window shows works, as its card says. */
+/** Where a command on such a question works, as its card says. */
 export const ON_A_QUESTION = "DevHub のウインドウに出ている質問";
 
 export const PANE_COMMAND = "pane";
 export const TERM_COMMAND = "term";
-/** How much of a terminal's text: its screen, all it has, or its last `lines`. */
-export type TextRange = { readonly lines: number } | "screen" | "all";
+/** `lines`: its last ones. `all`: all it has. */
+export type TextRange =
+  | { readonly kind: "lines"; readonly lines: number }
+  | { readonly kind: "screen" }
+  | { readonly kind: "all" };
 
 export type PaneCommandName = typeof PANE_COMMAND | typeof TERM_COMMAND;
 
@@ -109,11 +111,9 @@ const EDIT_KEYS: Readonly<Record<string, string>> = {
   PageDown: "PageDown",
 };
 
-/** Whether the key Vim names `name` only edits or moves. */
 export const isEditKey = (name: string): boolean =>
   Object.hasOwn(EDIT_KEYS, name);
 
-/** Those keys, each once, in words. */
 export const EDIT_KEY_WORDS = [...new Set(Object.values(EDIT_KEYS))].join("、");
 
 export const SHOWN_PAGES = ["terminal", "browser", "editor"] as const;
@@ -122,14 +122,13 @@ export type ShownPage = (typeof SHOWN_PAGES)[number];
 const ROWS = ["top", "middle", "bottom"] as const;
 const COLUMNS = ["left", "middle", "right"] as const;
 
-/** Where a pane is in its tab, as `paneWhere` says it and `pane list` lists it. */
 type Position =
   | "whole"
   | (typeof ROWS)[number]
   | (typeof COLUMNS)[number]
   | `${(typeof ROWS)[number]}-${(typeof COLUMNS)[number]}`;
 
-/** Every position: the whole tab, a side, or a row and a column of it (the middle of both is `middle`). */
+/** The middle of both is `middle`. */
 const POSITIONS: readonly Position[] = [
   "whole",
   ...new Set<Position>([...COLUMNS, ...ROWS]),
@@ -140,98 +139,130 @@ const POSITIONS: readonly Position[] = [
 
 /**
  * Panes named by where they are from the focused one, in its tab's reading
- * order (tmux's `{next}`, `{previous}`, `{last}`; Vim's `CTRL-W w`, `W`,
- * `t`, `b`, `p`): the next and the previous one (round), the first, the
- * last, and `back`, the one that had the keyboard before.
+ * order (tmux's `{next}`, `{previous}`, `{last}`; Vim's `CTRL-W w`, `W`, `t`,
+ * `b`, `p`), `next` and `prev` going round. `back`: the one that had the
+ * keyboard before.
  */
 export const RELATIVES = ["next", "prev", "first", "last", "back"] as const;
 export type Relative = (typeof RELATIVES)[number];
 
-/** The panes a close takes, from the pane it names (`PaneRequest` `close`). */
+/** What a close takes, from the pane it names. */
 export const CLOSE_SCOPES = ["pane", "tab", "kind"] as const;
 export type CloseScope = (typeof CLOSE_SCOPES)[number];
 
-/** A selector, read: what names a pane before any pane is looked at. */
+/** What names a tab before any tab is looked at. */
+export type TabSelector =
+  | { readonly kind: "id"; readonly id: TabId }
+  /** As it is typed: 1 is the first. */
+  | { readonly kind: "number"; readonly number: number }
+  | { readonly kind: "on-screen" }
+  /** From the one on screen, going round. */
+  | { readonly kind: "next" }
+  | { readonly kind: "prev" };
+
+/** What names a pane before any pane is looked at. */
 export type PaneSelector =
-  | { readonly kind: "id"; readonly id: PageId }
+  | { readonly kind: "id"; readonly id: PaneId }
   | { readonly kind: "focused" }
   | { readonly kind: "relative"; readonly which: Relative }
-  /** The pane that shows a page live (`editor:3`, `browser:12`). */
-  | ({ readonly kind: "page" } & KindPage)
+  /** The pane that shows it live. */
+  | { readonly kind: "page"; readonly pageId: PageId }
+  /** The same, by what a person calls the page (`editor:3`, `browser:12`). */
+  | {
+      readonly kind: "page-called";
+      readonly pageKind: PageKind;
+      readonly label: string;
+    }
   | { readonly kind: "self" }
   | {
       readonly kind: "position";
       readonly where: string;
-      /** The tab, by index; absent: the tab on screen. */
-      readonly tab?: number;
+      readonly tab: TabSelector;
     };
 
-/** What names a pane but its page and its place, in words. */
-const NAMED = `id（r…、pane list の）、focused、self、${RELATIVES.join("、")}`;
+/** What names a pane but its page and its place. */
+const NAMED = `id（pane list の）、focused、self、${RELATIVES.join("、")}`;
 
-/** A selector as typed, read; or why it names nothing. */
-export function readSelector(
-  text: string,
-): PaneSelector | { readonly error: string } {
-  if (isPageId(text)) return { kind: "id", id: text };
+const numbered = (typed: unknown): TabSelector => ({
+  kind: "number",
+  number: Number(typed),
+});
+
+const TAB_STEPS = ["next", "prev"] as const;
+
+const kindTyped = (typed: string | undefined): PageKind | undefined =>
+  PAGE_KINDS.find((kind) => PAGE_KIND[kind].typed === typed);
+
+export function readSelector(text: string): PaneSelector {
+  if (isId<PaneId>(text)) return { kind: "id", id: text };
   if (text === "focused") return { kind: "focused" };
   if (text === "self") return { kind: "self" };
-  if (isOneOf(RELATIVES, text))
-    return { kind: "relative", which: text as Relative };
+  if (isOneOf(RELATIVES, text)) return { kind: "relative", which: text };
   const shows = /^([a-z]+):(.+)$/u.exec(text);
-  const kind = PAGE_KINDS.find((one) => one === shows?.[1]);
-  const page = kind && pageWritten(kind, shows![2]!);
-  if (page !== undefined) return { kind: "page", ...page };
+  const pageKind = shows === null ? undefined : kindTyped(shows[1]);
+  if (pageKind !== undefined) {
+    const named = shows![2]!;
+    return isId<PageId>(named)
+      ? { kind: "page", pageId: named }
+      : { kind: "page-called", pageKind, label: named };
+  }
   const tabbed = /^t([1-9][0-9]*)\/(.+)$/u.exec(text);
   const where = tabbed === null ? text : tabbed[2];
   if (isOneOf(POSITIONS, where))
     return {
       kind: "position",
       where,
-      ...(tabbed === null ? {} : { tab: tabTyped(tabbed[1]) }),
+      tab: tabbed === null ? { kind: "on-screen" } : numbered(tabbed[1]),
     };
-  return {
-    error: `${text} はペーンを指していません。${NAMED}（フォーカスのあるものから）、<kind>:<page>（それを表示しているペーン、editor:3）、または場所（${POSITIONS.join(", ")}。別のタブなら t2/right）で指定してください`,
-  };
+  throw new Refusal(
+    `${text} はペーンを指していません。${NAMED}（フォーカスのあるものから）、<kind>:<page>（それを表示しているペーン、editor:3）、または場所（${POSITIONS.join(", ")}。別のタブなら t2/right）で指定してください`,
+  );
 }
 
-/** A size as `pane resize` takes it: cells, a step either way, or a share. */
+/** As `pane resize` takes it. */
 export type SizeSpec =
   | PaneSize
   /** So many cells more, or fewer. */
-  | { readonly step: number };
+  | { readonly kind: "step"; readonly step: number };
 
-export function readSize(text: string): SizeSpec | { readonly error: string } {
+export function readSize(text: string): SizeSpec {
   const m = /^([+-]?)([0-9]+)(%?)$/u.exec(text);
   if (m === null)
-    return {
-      error: `${text} は大きさではありません。40（セル）、+5 か -5（セルを増減）、30%（タブに対して）で指定してください`,
-    };
+    throw new Refusal(
+      `${text} は大きさではありません。40（セル）、+5 か -5（セルを増減）、30%（タブに対して）で指定してください`,
+    );
   const n = Number(m[2]);
   if (m[3] === "%") {
     if (m[1] !== "" || n < 1 || n > 99)
-      return { error: `${text}: 割合は符号なしの 1% から 99% です` };
-    return { percent: n };
+      throw new Refusal(`${text}: 割合は符号なしの 1% から 99% です`);
+    return { kind: "percent", percent: n };
   }
   if (m[1] === "") {
-    if (n < 1) return { error: `${text}: ペーンは 1 セル以上です` };
-    return { cells: n };
+    if (n < 1) throw new Refusal(`${text}: ペーンは 1 セル以上です`);
+    return { kind: "cells", cells: n };
   }
-  return { step: m[1] === "-" ? -n : n };
+  return { kind: "step", step: m[1] === "-" ? -n : n };
+}
+
+/** What is no plain number is told what this size may be, not a resize's steps. */
+function newPaneSize(text: string): PaneSize {
+  const size = /^[0-9]+%?$/u.test(text) ? readSize(text) : undefined;
+  if (size === undefined || size.kind === "step")
+    throw new Refusal("--size は新しいペーンの大きさです: 40 か 30%");
+  return size;
 }
 
 /**
- * What goes in a new pane, as `--kind` names it (`PAGE_KINDS`): a
- * terminal (a command, or the shell), a new page of another kind, or
- * what the person picks there (`--choose`: the picker).
+ * What goes in a new pane. `choose`: what the person picks there, in the
+ * picker.
  */
-export type NewPage =
+export type PageWanted =
   | {
       readonly kind: "terminal";
-      /** The command and its arguments; empty: the login shell. */
+      /** Empty: the login shell. */
       readonly command: readonly string[];
       readonly cwd?: string;
-      /** It stays, with its last screen and exit status, after it ends. */
+      /** With its last screen and exit status, after its program ends. */
       readonly keep: boolean;
     }
   | { readonly kind: "choose" }
@@ -240,41 +271,56 @@ export type NewPage =
   | {
       readonly kind: "agent";
       /**
-       * What it starts from, as `agent new` names it: the profile, and
-       * what goes with it. Absent: refused, a new Agent needs its profile
-       * (`--profile`, or a row of `--choose`).
+       * Absent: refused, a new Agent needs its profile (`--profile`, or a row
+       * of `--choose`).
        */
       readonly start?: AgentStart;
     }
   | {
       readonly kind: "editor";
-      /** The buffer the new window shows (its number); absent: the one it is split from, else a new empty one. */
+      /** By its number; absent: the one it is split from, else a new empty one. */
       readonly buffer?: BufferId;
     }
   | { readonly kind: Exclude<PageKind, "terminal" | "agent" | "editor"> };
 
-/**
- * A new Agent's start, as `agent new` names it: its profile, its name and
- * its model. Whether it is a GUI is its profile's kind's.
- *
- */
+/** As `agent new` names it. Whether it is a GUI is its profile's kind's. */
 export interface AgentStart {
   readonly profile?: string;
   readonly name?: string;
   readonly model?: string;
   /**
-   * An earlier session of the profile's CLI in the Workspace's folder, to
-   * go on with instead of starting afresh: a past-session row of the picker
-   * (`pane tab new --choose`).
+   * An earlier session of the profile's CLI to go on with
+   * (`OverProfile.resume`).
    */
   readonly resume?: SessionId;
-  /** What DevHub records on it from its first moment; never on the line. */
+  /** Never on the line. */
   readonly meta?: AgentMeta;
   /** Told what its start waits for, where that is the person's answer; never on the line. */
   readonly held?: (why: string) => void;
 }
 
-/** One `pane` or `term` line, read. */
+export type AgentStartOn = AgentStart & Required<Pick<AgentStart, "profile">>;
+
+/** Where a pane is asked to go (`MoveTo`, `model/layoutTree.ts`). */
+export type MoveWanted =
+  | { readonly kind: "edge"; readonly side: LayoutDirection }
+  | { readonly kind: "new-tab" }
+  | { readonly kind: "tab"; readonly tab: TabSelector }
+  | IntoTabWanted;
+
+/** `IntoTab` (`model/layoutTree.ts`), as it is asked for. */
+export type IntoTabWanted =
+  | {
+      readonly kind: "tab-edge";
+      readonly tab: TabSelector;
+      readonly side: LayoutDirection;
+    }
+  | {
+      readonly kind: "beside";
+      readonly of: PaneSelector;
+      readonly side: LayoutDirection;
+    };
+
 export type PaneRequest =
   | { readonly kind: "list" }
   | {
@@ -283,51 +329,44 @@ export type PaneRequest =
       readonly of: PaneSelector;
       readonly size?: PaneSize;
       readonly focus: boolean;
-      /** The new pane and `of` are bound (`unitOf`, `model/layoutTree.ts`). */
+      /** The new pane and `of` are one unit (`unitOf`, `model/layoutTree.ts`). */
       readonly bound?: true;
-      readonly page: NewPage;
+      readonly page: PageWanted;
     }
   | {
       readonly kind: "tab-new";
       readonly focus: boolean;
-      readonly page: NewPage;
+      readonly page: PageWanted;
     }
   | { readonly kind: "tab-rename"; readonly name: string }
   | {
-      /** A tab's terminals take what is typed in any one of them, or stop. */
       readonly kind: "broadcast";
       readonly to: SwitchWord;
-      /** The tab, by index; absent: the one on screen. */
-      readonly tab?: number;
+      readonly tab: TabSelector;
     }
-  | { readonly kind: "tab-select"; readonly tab: number | TabStep }
-  | { readonly kind: "tab-move"; readonly to: number | TabStep }
+  | { readonly kind: "tab-select"; readonly tab: TabSelector }
+  | { readonly kind: "tab-move"; readonly to: TabSelector }
   | {
-      /** All of tab `tab` into another: its panes as they are. */
+      /** All of tab `tab` into another, its panes as they are. */
       readonly kind: "tab-join";
-      readonly tab: number;
-      readonly side: LayoutDirection;
-      /** Beside this pane; absent: along that whole side of the tab on screen. */
-      readonly of?: PaneSelector;
+      readonly tab: TabSelector;
+      readonly to: IntoTabWanted;
     }
   | { readonly kind: "focus"; readonly pane: PaneSelector }
-  /** The keyboard to a pane the person picks among every tab's (`--choose`). */
+  /** A pane of any tab, picked by the person. */
   | { readonly kind: "focus-choose" }
-  /** A pane into a tab the person picks (`--choose`). */
+  /** The tab is the person's pick. */
   | { readonly kind: "move-choose"; readonly pane: PaneSelector }
   | { readonly kind: "go"; readonly direction: LayoutDirection }
   | {
       readonly kind: "move";
       readonly pane: PaneSelector;
-      readonly to: /** In tab N with no side: beside its focused pane; else along that whole side of it. */
-      | Exclude<MoveTo, { readonly beside: PageId }>
-        /** Beside the pane `--of` names, on that side of it. */
-        | { readonly beside: PaneSelector; readonly side: LayoutDirection };
+      readonly to: MoveWanted;
     }
   | {
       readonly kind: "swap";
       readonly pane: PaneSelector;
-      /** The other pane; absent: the next in its split (Vim's `CTRL-W x`). */
+      /** Absent: the next in its split (Vim's `CTRL-W x`). */
       readonly with?: PaneSelector;
     }
   | {
@@ -344,7 +383,7 @@ export type PaneRequest =
     }
   | { readonly kind: "equalize" }
   | {
-      /** A pane keeps its size whatever becomes of the others, or stops (`PaneFixed`). */
+      /** A pane keeps its size, or stops (`PaneFixed`). */
       readonly kind: "fix";
       readonly pane: PaneSelector;
       readonly to: SwitchWord;
@@ -352,7 +391,7 @@ export type PaneRequest =
   | { readonly kind: "zoom"; readonly pane: PaneSelector }
   | { readonly kind: "detach"; readonly pane: PaneSelector }
   | {
-      /** A view shows another thing of its kind (a browser view, a web tab). */
+      /** To another page of its strip (`PAGE_KIND`). */
       readonly kind: "switch";
       readonly pane: PaneSelector;
       readonly to: string;
@@ -360,22 +399,18 @@ export type PaneRequest =
   | {
       readonly kind: "close";
       readonly pane: PaneSelector;
-      /**
-       * Which panes, from the pane named: it alone, its whole tab (`:tabclose`),
-       * or every pane of its kind (`:qa`). All close or
-       * none does.
-       */
+      /** `tab`: Vim's `:tabclose`. `kind`: `:qa`. All close or none does. */
       readonly scope: CloseScope;
-      /** End what it shows even when its kind says that would lose something. */
+      /** Even when its kind says something would be lost. */
       readonly force: boolean;
       /**
-       * Only what each pane shows ends: what it was opened over is shown
-       * again (an Editor window over a terminal, `:q`).
+       * What it was opened over is shown again (an Editor window over a
+       * terminal, `:q`).
        */
       readonly top: boolean;
       /**
-       * It alone though bound: its partner stays, an ordinary pane (what
-       * bound the two asks, to undo it: the Markdown preview turned off).
+       * Its partner stays, an ordinary pane (what bound the two asks, to undo
+       * it: the Markdown preview turned off).
        */
       readonly alone: boolean;
     }
@@ -386,9 +421,8 @@ export type PaneRequest =
       readonly with: string;
     }
   /**
-   * What a terminal lets Agents do with it (`TERMINAL_GRANTS`): said, or
-   * put back to the settings (`settings`), then each named grant checked
-   * (`on`) or unchecked. Never an Agent's to set.
+   * Never an Agent's to set. `settings`: put back to the settings, then each of
+   * `set` checked (`on`) or unchecked.
    */
   | {
       readonly kind: "access";
@@ -410,7 +444,7 @@ export type PaneRequest =
       readonly kind: "type";
       readonly pane: PaneSelector;
       readonly text: string;
-      /** The text is what is piped in (`-`), put in its place where it runs. */
+      /** What is piped in (`-`) is put in its place where it runs. */
       readonly stdin?: true;
     }
   | {
@@ -422,7 +456,6 @@ export type PaneRequest =
       readonly kind: "paste";
       readonly pane: PaneSelector;
       readonly text: string;
-      /** As `type`'s. */
       readonly stdin?: true;
     }
   | {
@@ -444,14 +477,14 @@ export type PaneRequest =
       readonly kind: "run";
       readonly detach: boolean;
       readonly timeoutSeconds: number;
-    } & Omit<Extract<NewPage, { kind: "terminal" }>, "kind">)
+    } & Omit<Extract<PageWanted, { readonly kind: "terminal" }>, "kind">)
   | {
       readonly kind: "signal";
       readonly pane: PaneSelector;
       readonly signal: PaneSignal;
     };
 
-/** Whether a request only reads (`pane list`, `term capture`, …): the CLI's verb class. */
+/** The CLI's verb class is read off this. */
 export function readsOnly(request: PaneRequest): boolean {
   return (
     request.kind === "list" ||
@@ -462,9 +495,9 @@ export function readsOnly(request: PaneRequest): boolean {
 }
 
 /**
- * The requests that give a permission or answer for the person
- * (`personGives.ts`), taken only from the person's own hand: `access` when
- * it turns one on, `answer` when its row does not refuse.
+ * They give a permission or answer for the person (`personGives.ts`), taken
+ * only from the person's own hand: `access` when it turns one on, `answer` when
+ * its row does not refuse.
  */
 export const PANE_GIVES = {
   share: {
@@ -474,22 +507,20 @@ export const PANE_GIVES = {
   access: {
     what: "ターミナルでエージェントに許可を与える",
     where: `そのターミナルを選んだときの、ステータスバー右の${TERMINAL_GRANTS_ITEM}`,
-    anyone:
-      "許可を外す（--read off、--type off、--run off）のは、どこからでもできます。",
+    anyone: fromAnywhere("許可を外す（--read off、--type off、--run off）の"),
   },
   answer: {
     what: "マスターへの質問に答える",
     where: ON_A_QUESTION,
-    anyone: "断る答えは、どこからでもできます。",
+    anyone: fromAnywhere("断る答え"),
   },
 } as const satisfies Partial<Record<PaneRequest["kind"], PersonGives>>;
 
-/** `term wait` and `term run`: how long by default, at most. */
+/** `term wait` and `term run`. */
 export const DEFAULT_TERM_WAIT_SECONDS = 60;
 export const MAX_TERM_WAIT_SECONDS = 3600;
-/** How long after its start a terminal's program that ends has "ended at once". */
+/** A terminal's program that ends within it has "ended at once". */
 export const STARTING_SECONDS = 3;
-/** `term capture`: the lines by default. */
 export const DEFAULT_CAPTURE_LINES = 200;
 
 // --- declarations ---------------------------------------------------------
@@ -520,12 +551,13 @@ const enumOf = (values: readonly string[], description?: string): Schema => ({
   values,
   ...(description === undefined ? {} : { description }),
 });
+const SIDE: Parameter = { name: "direction", schema: enumOf(DIRECTIONS) };
+const SWITCHED: Parameter = { name: "to", schema: enumOf(SWITCH_WORDS) };
 const text = (name: string, description: string): Parameter => ({
   name,
   schema: { type: "string", description },
   many: true,
 });
-/** What `type` and `paste` send: words, or what is piped in. */
 const SENT: Parameter = { ...text("text", "テキスト"), stdin: true };
 const command = (optional: boolean): Parameter => ({
   name: "command",
@@ -548,14 +580,14 @@ const flag = (
   ...(short === undefined ? {} : { short }),
 });
 const STRING: Schema = { type: "string" };
-/** A tab as it is typed: 1 is the first (`tabTyped`). */
+/** 1 is the first (`TabSelector`). */
 const TAB: Schema = { type: "number", integer: true, minimum: 1 };
 const SECONDS: Schema = {
   type: "number",
   minimum: 0,
   maximum: MAX_TERM_WAIT_SECONDS,
 };
-/** Every line's: the Workspace (its id, name or folder); absent, the asker's, or the one in view. */
+/** By its id, name or folder; absent: the asker's, or the one in view. */
 const WORKSPACE: FlagParameter = {
   name: "workspace",
   schema: { type: "string", candidates: "workspace" },
@@ -566,7 +598,7 @@ const KEEP = flag(
   "keep",
   "コマンドが終わってもペーンを残す（最後の画面と終了ステータスつき）",
 );
-/** A new Agent's start (`--kind agent`), as `agent new` takes it. */
+/** As `agent new` takes them. */
 const AGENT_START = [
   flag(
     "profile",
@@ -581,28 +613,29 @@ const AGENT_START = [
   ),
 ];
 
-/** Every signature with the flags every one takes. */
 const withCommon = (signatures: readonly Signature[]): readonly Signature[] =>
   signatures.map((signature) => ({
     ...signature,
     flags: [...(signature.flags ?? []), WORKSPACE],
   }));
 
-/** A kind whose page is there already, and is not made by asking (`PageKindPort.make`). */
+/** Its page is there already, and is not made by asking (`PageKindPort.make`). */
 const ONLY_CHOSEN = "（断る: --choose で選ぶ）";
-/** What `--kind` says of a kind that is started some way, is the one without it, or is refused. */
 const KIND_NOTES: Partial<Record<PageKind, string>> = {
   terminal: "（既定）",
   agent: "（--profile が必須。--name、--model も）",
   editor: "（--buffer）",
-  page: ONLY_CHOSEN,
+  extension: ONLY_CHOSEN,
   group: ONLY_CHOSEN,
   board: ONLY_CHOSEN,
 };
+const KINDS_TYPED = PAGE_KINDS.filter(
+  (kind) => PAGE_KIND[kind].typed !== undefined,
+);
 const KIND = flag(
   "kind",
-  `そこに置くもの: ${PAGE_KINDS.map((kind) => `${kind}${KIND_NOTES[kind] ?? ""}`).join("、")}`,
-  enumOf(PAGE_KINDS),
+  `そこに置くもの: ${KINDS_TYPED.map((kind) => `${PAGE_KIND[kind].typed!}${KIND_NOTES[kind] ?? ""}`).join("、")}`,
+  enumOf(KINDS_TYPED.map((kind) => PAGE_KIND[kind].typed!)),
 );
 const BUFFER = flag(
   "buffer",
@@ -631,11 +664,7 @@ export const PANE_DECLARATION: CommandDeclaration = {
     },
     {
       title: "横に新しいペーン（フラグがなければターミナル）",
-      positionals: [
-        literal("split"),
-        { name: "direction", schema: enumOf(DIRECTIONS) },
-        command(true),
-      ],
+      positionals: [literal("split"), SIDE, command(true)],
       flags: [
         flag("of", "このペーンの横に（既定: フォーカスのあるもの）", SELECTOR),
         flag("size", "新しいペーンの大きさ: 40（セル）か 30%", STRING),
@@ -700,8 +729,7 @@ export const PANE_DECLARATION: CommandDeclaration = {
       ],
     },
     {
-      title:
-        "タブ N の全体を画面のタブのその辺に入れる（--of: 指したペーンのその側に）",
+      title: `タブ N の全体を画面のタブのその辺に入れる（${OF_A_PANE}）`,
       positionals: [
         literal("tab"),
         word("join", "which"),
@@ -721,14 +749,10 @@ export const PANE_DECLARATION: CommandDeclaration = {
     },
     {
       title: "フォーカスのあるペーンの隣にキーボードを渡す",
-      positionals: [
-        literal("go"),
-        { name: "direction", schema: enumOf(DIRECTIONS) },
-      ],
+      positionals: [literal("go"), SIDE],
     },
     {
-      title:
-        "ペーンをタブの端に動かす（--of: 指したペーンのその側に。--tab: タブ N のその端に）、または自分だけのタブに",
+      title: `ペーンをタブの端に動かす（${OF_A_PANE}。--tab: タブ N のその端に）、または自分だけのタブに`,
       positionals: [
         literal("move"),
         selector(),
@@ -774,13 +798,8 @@ export const PANE_DECLARATION: CommandDeclaration = {
       positionals: [literal("equalize")],
     },
     {
-      title:
-        "ペーンのサイズを固定する: ほかのペーンを作る・閉じる・リサイズしても、このペーン自身を変えるまで幅（上下に並ぶなら高さ）を保つ（on、off、toggle）",
-      positionals: [
-        literal("fix"),
-        { name: "to", schema: enumOf(SWITCH_WORDS) },
-        selector("pane", true),
-      ],
+      title: `ペーンのサイズを固定する: ほかのペーンを作る・閉じる・リサイズしても、${FIXED_UNTIL}幅（上下に並ぶなら高さ）を保つ（on、off、toggle）`,
+      positionals: [literal("fix"), SWITCHED, selector("pane", true)],
     },
     {
       title:
@@ -796,12 +815,8 @@ export const PANE_DECLARATION: CommandDeclaration = {
       positionals: [literal("detach"), selector("pane", true)],
     },
     {
-      title:
-        "ブロードキャスト: タブの 1 つのターミナルに打ったものを、タブのすべてのターミナルに送る（on、off、toggle。--tab N、なければ画面のタブ）",
-      positionals: [
-        literal("broadcast"),
-        { name: "to", schema: enumOf(SWITCH_WORDS) },
-      ],
+      title: `ブロードキャスト: ${BROADCAST_SENDS}（on、off、toggle。--tab N、なければ画面のタブ）`,
+      positionals: [literal("broadcast"), SWITCHED],
       flags: [flag("tab", "タブ、1 が最初（なければ画面のタブ）", TAB)],
     },
     {
@@ -848,8 +863,7 @@ export const PANE_DECLARATION: CommandDeclaration = {
     },
     {
       // Said of a terminal, so what is read needs no naming.
-      title:
-        "ターミナルがエージェントに許可していること（読む、文字を打つ、確かめずに実行する）を言う。--read、--type、--run に on か off を付けると変え、--settings を付けると設定（[terminal] agent_access）に戻す（変えられるのはマスターだけ。変えたものは DevHub を終えるまで）。ペーンを省くとキーボードのあるペーン",
+      title: `ターミナルがエージェントに許可していること（読む、文字を打つ、確かめずに実行する）を言う。--read、--type、--run に on か off を付けると変え、--settings を付けると設定（[terminal] agent_access）に戻す（${ONLY_THE_PERSON}。変えたものは ${GRANT_CHANGE_LASTS}）。ペーンを省くとキーボードのあるペーン`,
       positionals: [literal("access"), selector("pane", true)],
       flags: [
         ...TERMINAL_GRANT_LIST.map((one) =>
@@ -957,37 +971,53 @@ export function paneDeclaration(name: PaneCommandName): CommandDeclaration {
 
 // --- reading --------------------------------------------------------------
 
+export type PaneArgsRead =
+  | { readonly kind: "request"; readonly request: PaneRequest }
+  | { readonly kind: "help" }
+  | { readonly kind: "refused"; readonly message: string };
+
 /**
- * What `args` (a binding's, a CLI's words) ask of `name`; or why they ask
- * nothing sound. What a line is — whether it only reads (`readsOnly`),
- * whether it wants what is piped in — is asked of this, never of a word's
- * place among them.
+ * What a line is — whether it only reads (`readsOnly`), whether it wants what
+ * is piped in — is asked of what this reads, never of a word's place among
+ * `args`.
  */
 export function readPaneArgs(
   name: PaneCommandName,
   args: readonly string[],
-): PaneRequest | { readonly kind: "help" } | { readonly error: string } {
+): PaneArgsRead {
   const read = readArgs(paneDeclaration(name), args);
-  if (read.kind === "refused") return { error: `${name}: ${read.message}` };
-  if (read.kind === "help") return read;
-  const request = paneRequest(read.invocation);
-  return "error" in request ? { error: `${name}: ${request.error}` } : request;
+  if (read.kind === "refused")
+    return { kind: "refused", message: `${name}: ${read.message}` };
+  if (read.kind === "help") return { kind: "help" };
+  try {
+    return { kind: "request", request: paneRequest(read.invocation) };
+  } catch (failure) {
+    if (!(failure instanceof Refusal)) throw failure;
+    return { kind: "refused", message: `${name}: ${failure.message}` };
+  }
 }
 
-type Read = PaneRequest | { readonly error: string };
+const sel = (value: unknown): PaneSelector => readSelector(String(value));
 
-const sel = (value: unknown): PaneSelector | { readonly error: string } =>
-  readSelector(String(value));
-
-/** The pane a flag names, a refusal of it under the flag's name; undefined where it is not given. */
-const flagged = (
+/** What a flag gives, refused with the flag named; undefined: not given. */
+function flagged<T>(
   { flags }: Invocation,
   name: string,
-): ReturnType<typeof sel> | undefined => {
-  if (flags[name] === undefined) return undefined;
-  const pane = sel(flags[name]);
-  return "error" in pane ? { error: `--${name}: ${pane.error}` } : pane;
-};
+  read: (text: string) => T,
+): T | undefined {
+  const given = flags[name];
+  if (given === undefined) return undefined;
+  try {
+    return read(String(given));
+  } catch (failure) {
+    if (!(failure instanceof Refusal)) throw failure;
+    throw new Refusal(`--${name}: ${failure.message}`);
+  }
+}
+
+function refuse(message: string): never {
+  throw new Refusal(message);
+}
 
 const joined = (value: unknown): string =>
   ((value as readonly string[] | undefined) ?? []).join(" ");
@@ -995,17 +1025,15 @@ const joined = (value: unknown): string =>
 const words = (value: unknown): readonly string[] =>
   (value as readonly string[] | undefined) ?? [];
 
-/**
- * The workspace an invocation names (`--workspace`), when it names one:
- * it chooses where the request runs, not what it does.
- */
+/** It chooses where the request runs, not what it does. */
 export function workspaceOf(invocation: Invocation): string | undefined {
-  const value = invocation.flags.workspace;
-  return typeof value === "string" ? value : undefined;
+  return asString(invocation.flags.workspace);
 }
 
-/** What a terminal in a new pane runs, from the flags `split`, `tab new` and `run` share. */
-function terminal(invocation: Invocation): NewPage & { kind: "terminal" } {
+/** From the flags `split`, `tab new` and `run` share. */
+function terminal(
+  invocation: Invocation,
+): Extract<PageWanted, { readonly kind: "terminal" }> {
   const cwd = invocation.flags.cwd;
   return {
     kind: "terminal",
@@ -1015,7 +1043,7 @@ function terminal(invocation: Invocation): NewPage & { kind: "terminal" } {
   };
 }
 
-/** A new Agent's start from its flags; undefined when none is given. */
+/** Undefined when no flag of it is given. */
 function agentStart(invocation: Invocation): AgentStart | undefined {
   const f = invocation.flags;
   const start: AgentStart = {
@@ -1026,20 +1054,15 @@ function agentStart(invocation: Invocation): AgentStart | undefined {
   return Object.keys(start).length === 0 ? undefined : start;
 }
 
-/**
- * What goes in a new pane (`split`, `tab new`): a terminal unless `--kind`
- * or `--choose` says; a command, `--cwd` and `--keep` are a terminal's.
- */
-function newPage(invocation: Invocation): NewPage | { readonly error: string } {
+function pageWanted(invocation: Invocation): PageWanted {
   const f = invocation.flags;
-  const kind = typeof f.kind === "string" ? (f.kind as PageKind) : undefined;
+  const kind = typeof f.kind === "string" ? kindTyped(f.kind) : undefined;
   const choose = f.choose === true;
   const same = f.same === true;
   if ((choose ? 1 : 0) + (same ? 1 : 0) + (kind === undefined ? 0 : 1) > 1)
-    return {
-      error:
-        "--kind は置くものを言い、--choose は聞き、--same はペーンと同じものにします。どれか 1 つにしてください",
-    };
+    throw new Refusal(
+      "--kind は置くものを言い、--choose は聞き、--same はペーンと同じものにします。どれか 1 つにしてください",
+    );
   const terminalOnly =
     words(invocation.arguments.command).length > 0 ||
     f.cwd !== undefined ||
@@ -1048,23 +1071,22 @@ function newPage(invocation: Invocation): NewPage | { readonly error: string } {
     (choose || same || (kind !== undefined && kind !== "terminal")) &&
     terminalOnly
   )
-    return {
-      error: `${choose ? "--choose" : same ? "--same" : `--kind ${String(kind)}`} ではこの行のターミナルを置きません。コマンド、--cwd、--keep はターミナル用です`,
-    };
+    throw new Refusal(
+      `${choose ? "--choose" : same ? "--same" : `--kind ${String(f.kind)}`} ではこの行のターミナルを置きません。コマンド、--cwd、--keep はターミナル用です`,
+    );
   const start = agentStart(invocation);
   if (start !== undefined && kind !== "agent")
-    return {
-      error:
-        "--profile、--name、--model はエージェントを始めるもので、--kind agent と一緒に使います",
-    };
+    throw new Refusal(
+      "--profile、--name、--model はエージェントを始めるもので、--kind agent と一緒に使います",
+    );
   const nameless =
     start?.name === undefined ? undefined : agentNameProblem(start.name);
   if (nameless !== undefined)
-    return { error: `--name: ${AGENT_NAME_PROBLEMS[nameless]}` };
+    throw new Refusal(`--name: ${AGENT_NAME_PROBLEMS[nameless]}`);
   if (f.buffer !== undefined && kind !== "editor")
-    return {
-      error: "--buffer はエディタのペーン用で、--kind editor と一緒に使います",
-    };
+    throw new Refusal(
+      "--buffer はエディタのペーン用で、--kind editor と一緒に使います",
+    );
   if (choose) return { kind: "choose" };
   if (same) return { kind: "same" };
   if (kind === "editor")
@@ -1076,39 +1098,28 @@ function newPage(invocation: Invocation): NewPage | { readonly error: string } {
   return { kind };
 }
 
-/** How long a wait goes on: what `--timeout` said, else the standing one. */
 const waitSeconds = (given: unknown): number =>
   (given as number | undefined) ?? DEFAULT_TERM_WAIT_SECONDS;
 
-/** An invocation of `pane` or `term`, as a request; or why it asks nothing sound. */
-export function paneRequest(invocation: Invocation): Read {
+/** Throws a `Refusal` for words that ask for nothing DevHub does. */
+export function paneRequest(invocation: Invocation): PaneRequest {
   const a = invocation.arguments;
   const f = invocation.flags;
   const action = a.action as string;
-  /** The pane the line names; the focused one where it may name none. */
-  const withPane = (make: (pane: PaneSelector) => PaneRequest): Read => {
-    const pane =
-      a.pane === undefined ? { kind: "focused" as const } : sel(a.pane);
-    return "error" in pane ? pane : make(pane);
-  };
+  /** The focused one where the line may name none. */
+  const withPane = (make: (pane: PaneSelector) => PaneRequest) =>
+    make(a.pane === undefined ? { kind: "focused" } : sel(a.pane));
   if (invocation.command.name === PANE_COMMAND) {
     switch (action) {
       case "list":
         return { kind: "list" };
       case "split": {
-        const of = flagged(invocation, "of") ?? { kind: "focused" as const };
-        if ("error" in of) return of;
+        const of = flagged(invocation, "of", readSelector) ?? {
+          kind: "focused" as const,
+        };
         const size =
-          f.size === undefined ? undefined : readSize(String(f.size));
-        // What is no plain number is told what this size may be, not a resize's steps.
-        if (
-          size !== undefined &&
-          ("step" in size || !/^[0-9]+%?$/u.test(String(f.size)))
-        )
-          return { error: "--size は新しいペーンの大きさです: 40 か 30%" };
-        if (size !== undefined && "error" in size) return size;
-        const page = newPage(invocation);
-        if ("error" in page) return page;
+          f.size === undefined ? undefined : newPaneSize(String(f.size));
+        const page = pageWanted(invocation);
         return {
           kind: "split",
           direction: a.direction as LayoutDirection,
@@ -1121,38 +1132,40 @@ export function paneRequest(invocation: Invocation): Read {
       }
       case "tab": {
         if (a.which === "new") {
-          const page = newPage(invocation);
-          if ("error" in page) return page;
+          const page = pageWanted(invocation);
           return { kind: "tab-new", focus: f.focus === true, page };
         }
         if (a.which === "rename")
           return { kind: "tab-rename", name: joined(a.name) };
         if (isOneOf(TAB_STEPS, a.which))
-          return { kind: "tab-select", tab: a.which };
+          return { kind: "tab-select", tab: { kind: a.which } };
         if (a.which === "move")
           return {
             kind: "tab-move",
-            to: isOneOf(TAB_STEPS, a.to) ? a.to : tabTyped(a.to),
+            to: isOneOf(TAB_STEPS, a.to) ? { kind: a.to } : numbered(a.to),
           };
         if (a.which === "join") {
-          const of = flagged(invocation, "of");
-          if (of !== undefined && "error" in of) return of;
+          const of = flagged(invocation, "of", readSelector);
           return {
             kind: "tab-join",
-            tab: tabTyped(a.tab),
-            side: a.side as LayoutDirection,
-            ...(of === undefined ? {} : { of }),
+            tab: numbered(a.tab),
+            to:
+              of === undefined
+                ? {
+                    kind: "tab-edge",
+                    tab: { kind: "on-screen" },
+                    side: a.side as LayoutDirection,
+                  }
+                : { kind: "beside", of, side: a.side as LayoutDirection },
           };
         }
-        return { kind: "tab-select", tab: tabTyped(a.tab) };
+        return { kind: "tab-select", tab: numbered(a.tab) };
       }
       case "focus":
         if (a.pane === undefined)
           return f.choose === true
             ? { kind: "focus-choose" }
-            : {
-                error: "focus にはペーンか、選ぶなら --choose を付けてください",
-              };
+            : refuse("focus にはペーンか、選ぶなら --choose を付けてください");
         return withPane((pane) => ({ kind: "focus", pane }));
       case "go":
         return { kind: "go", direction: a.direction as LayoutDirection };
@@ -1160,38 +1173,37 @@ export function paneRequest(invocation: Invocation): Read {
         if (a.to === undefined && a.into === undefined)
           return f.choose === true
             ? withPane((pane) => ({ kind: "move-choose", pane }))
-            : {
-                error:
-                  "move には行き先を付けてください: 端、new-tab、tab N、またはタブを選ぶなら --choose",
-              };
-        const beside = flagged(invocation, "of");
+            : refuse(
+                "move には行き先を付けてください: 端、new-tab、tab N、またはタブを選ぶなら --choose",
+              );
+        /** `--of` and `--tab` go with a side. */
+        const noSide = a.into === "tab" || a.to === "new-tab";
+        const wantsSide = (name: string) =>
+          refuse(`--${name} には側を付けてください: ${DIRECTIONS.join("、")}`);
+        const beside = flagged(invocation, "of", readSelector);
         if (beside !== undefined) {
-          if (a.into === "tab" || a.to === "new-tab")
-            return {
-              error: `--of には側を付けてください: ${DIRECTIONS.join("、")}`,
-            };
+          if (noSide) return wantsSide("of");
           if (f.tab !== undefined)
-            return {
-              error:
-                "--of はペーン、--tab はタブを指します。どちらかにしてください",
-            };
-          if ("error" in beside) return beside;
+            throw new Refusal(
+              "--of はペーン、--tab はタブを指します。どちらかにしてください",
+            );
           return withPane((pane) => ({
             kind: "move",
             pane,
-            to: { beside, side: a.to as LayoutDirection },
+            to: {
+              kind: "beside",
+              of: beside,
+              side: a.to as LayoutDirection,
+            },
           }));
         }
         if (f.tab !== undefined) {
-          const tab = tabTyped(f.tab);
-          if (a.into === "tab" || a.to === "new-tab")
-            return {
-              error: `--tab には側を付けてください: ${DIRECTIONS.join("、")}`,
-            };
+          const tab = numbered(f.tab);
+          if (noSide) return wantsSide("tab");
           return withPane((pane) => ({
             kind: "move",
             pane,
-            to: { tab, side: a.to as LayoutDirection },
+            to: { kind: "tab-edge", tab, side: a.to as LayoutDirection },
           }));
         }
         return withPane((pane) => ({
@@ -1199,13 +1211,14 @@ export function paneRequest(invocation: Invocation): Read {
           pane,
           to:
             a.into === "tab"
-              ? { tab: tabTyped(a.tab) }
-              : (a.to as LayoutDirection | "new-tab"),
+              ? { kind: "tab", tab: numbered(a.tab) }
+              : a.to === "new-tab"
+                ? { kind: "new-tab" }
+                : { kind: "edge", side: a.to as LayoutDirection },
         }));
       }
       case "swap": {
-        const other = flagged(invocation, "with");
-        if (other !== undefined && "error" in other) return other;
+        const other = flagged(invocation, "with", readSelector);
         return withPane((pane) => ({
           kind: "swap",
           pane,
@@ -1219,18 +1232,12 @@ export function paneRequest(invocation: Invocation): Read {
           reverse: f.reverse === true,
         }));
       case "resize": {
-        const width =
-          f.width === undefined ? undefined : readSize(String(f.width));
-        const height =
-          f.height === undefined ? undefined : readSize(String(f.height));
-        if (width !== undefined && "error" in width)
-          return { error: `--width: ${width.error}` };
-        if (height !== undefined && "error" in height)
-          return { error: `--height: ${height.error}` };
+        const width = flagged(invocation, "width", readSize);
+        const height = flagged(invocation, "height", readSize);
         if (width === undefined && height === undefined)
-          return {
-            error: "resize には --width か --height（か両方）を付けてください",
-          };
+          throw new Refusal(
+            "resize には --width か --height（か両方）を付けてください",
+          );
         return withPane((pane) => ({
           kind: "resize",
           pane,
@@ -1250,7 +1257,7 @@ export function paneRequest(invocation: Invocation): Read {
         return {
           kind: "broadcast",
           to: a.to as SwitchWord,
-          ...(f.tab === undefined ? {} : { tab: tabTyped(f.tab) }),
+          tab: f.tab === undefined ? { kind: "on-screen" } : numbered(f.tab),
         };
       case "zoom":
         return withPane((pane) => ({ kind: "zoom", pane }));
@@ -1279,10 +1286,9 @@ export function paneRequest(invocation: Invocation): Read {
         };
       case "share": {
         if (typeof f.with !== "string")
-          return {
-            error:
-              "share には --with <agent> を付けてください: 許す相手のエージェントです",
-          };
+          throw new Refusal(
+            "share には --with <agent> を付けてください: 許す相手のエージェントです",
+          );
         const agent = f.with;
         return withPane((pane) => ({ kind: "share", pane, with: agent }));
       }
@@ -1304,7 +1310,7 @@ export function paneRequest(invocation: Invocation): Read {
       case "answer":
         return { kind: "answer", ask: String(a.ask), answer: String(a.answer) };
     }
-    return { error: `pane に ${action} はありません` };
+    throw new Refusal(`pane に ${action} はありません`);
   }
   switch (action) {
     case "type":
@@ -1330,19 +1336,19 @@ export function paneRequest(invocation: Invocation): Read {
         f.all === true,
       ].filter(Boolean).length;
       if (ranges > 1)
-        return {
-          error:
-            "capture に付けられるのは --lines、--screen、--all のどれか 1 つだけです",
-        };
+        throw new Refusal(
+          "capture に付けられるのは --lines、--screen、--all のどれか 1 つだけです",
+        );
       return withPane((pane) => ({
         kind: "capture",
         pane,
         range:
           f.screen === true
-            ? "screen"
+            ? { kind: "screen" }
             : f.all === true
-              ? "all"
+              ? { kind: "all" }
               : {
+                  kind: "lines",
                   lines:
                     (f.lines as number | undefined) ?? DEFAULT_CAPTURE_LINES,
                 },
@@ -1356,15 +1362,14 @@ export function paneRequest(invocation: Invocation): Read {
         f.idle !== undefined,
       ].filter(Boolean).length;
       if (kinds !== 1)
-        return {
-          error:
-            "wait には --text <regex>、--exit、--idle <seconds> のどれか 1 つを付けてください",
-        };
+        throw new Refusal(
+          "wait には --text <regex>、--exit、--idle <seconds> のどれか 1 つを付けてください",
+        );
       if (typeof f.text === "string") {
         try {
           new RegExp(f.text, "u");
         } catch (error) {
-          return { error: `--text: ${failureText(error)}` };
+          throw new Refusal(`--text: ${failureText(error)}`);
         }
       }
       const until =
@@ -1383,9 +1388,9 @@ export function paneRequest(invocation: Invocation): Read {
     case "run": {
       const page = terminal(invocation);
       if (f.detach === true && f.timeout !== undefined)
-        return {
-          error: "--detach は何も待ちません。--timeout は待つ run 用です",
-        };
+        throw new Refusal(
+          "--detach は何も待ちません。--timeout は待つ run 用です",
+        );
       return {
         kind: "run",
         command: page.command,
@@ -1402,18 +1407,18 @@ export function paneRequest(invocation: Invocation): Read {
         signal: a.signal as PaneSignal,
       }));
   }
-  return { error: `term に ${action} はありません` };
+  throw new Refusal(`term に ${action} はありません`);
 }
 
 // --- where a pane is ------------------------------------------------------
 
-/** `top-left`, `bottom`, `right`, `whole`: where a pane is in its tab. */
+/** `top-left`, `bottom`, `right`, `whole`. */
 export function paneWhere(pane: CellRect, tab: readonly CellRect[]): Position {
   const right = Math.max(...tab.map((one) => one.left + one.width));
   const bottom = Math.max(...tab.map((one) => one.top + one.height));
   const minLeft = Math.min(...tab.map((one) => one.left));
   const minTop = Math.min(...tab.map((one) => one.top));
-  /** Which of three `one` is by its two ends; none where it is all three. */
+  /** None where it is all three. */
   const third = <const T>(
     [first, middle, last]: readonly [T, T, T],
     atStart: boolean,
@@ -1436,11 +1441,10 @@ export function paneWhere(pane: CellRect, tab: readonly CellRect[]): Position {
 // --- the Editor's commands that are every pane's --------------------------
 
 /**
- * The Editor's ex commands that are every pane's
- * (`docs/keybindings.md`, "Three ways to open"), by name: typed in an
- * Editor they are the Editor's (its count, its file argument); where no
- * Editor has the keys, DevHub runs these `pane` words on the focused pane
- * (`CommandDeclaration.pane`, `whoRuns`). `force`: `!` adds `--force`.
+ * The Editor's ex commands that are every pane's (`docs/keybindings.md`, "Three
+ * ways to open"): where no Editor has the keys, DevHub runs these `pane` words
+ * on the focused pane (`CommandDeclaration.pane`, `whoRuns`). `force`: `!` adds
+ * `--force`.
  */
 export const PANE_EX: Readonly<Record<string, PaneLine>> = {
   split: { words: ["split", "down", "--same", "--focus"] },
@@ -1456,25 +1460,19 @@ export const PANE_EX: Readonly<Record<string, PaneLine>> = {
 
 // --- default keys ---------------------------------------------------------
 
-/**
- * DevHub's default keys for `pane` lines (`docs/keybindings.md`, "The
- * prefix"): rows of the one table (`KeybindingSpec`, so one may name its
- * platforms with `on`), bindings like any other (`[[keybindings]]` replaces or removes
- * them), their args read against the same declarations as the `:` line and
- * `devhub --tell pane`. Each is one key after the prefix, the same
- * whatever kind of pane has the keyboard: `h j k l` go, `H J K L` move the
- * pane to an edge, `v s c` ask what opens right, below, in a new tab
- * (the picker), `V S C` open "the same" there, and the rest arrange.
- * Each line's title is what the keyboard screen and the key help call it
- * (`keyLineName`).
- *
- * Close (`<D-q>x`), rename (`<D-q>r`) and the next and previous tab
- * (`<D-q>n`, `<D-q>p`) are DevHub's commands that act on what has the
- * focus (`model/commands.ts`), not lines of their own.
- */
-/** How many cells one press of a key that sizes a pane moves its edge by. */
+/** What one press of a key that sizes a pane moves its edge by. */
 export const RESIZE_STEP_CELLS = 5;
 
+/**
+ * DevHub's default keys for `pane` lines (`docs/keybindings.md`, "The prefix"),
+ * bindings like any other, their args read against the same declarations as the
+ * `:` line. Each is one key after the prefix, the same whatever kind of pane
+ * has the keyboard. Its title is what the keyboard screen and the key help call
+ * it (`keyLineName`).
+ *
+ * Close, rename and the next and previous tab are commands that act on what has
+ * the focus (`model/commands.ts`), not lines of their own.
+ */
 const PANE_KEYS: readonly {
   readonly title: string;
   readonly spec: KeybindingSpec;
@@ -1589,16 +1587,15 @@ export const PANE_DEFAULT_KEYS: readonly KeybindingSpec[] = PANE_KEYS.map(
   ({ spec }) => spec,
 );
 
-/**
- * What a `pane` line of DevHub's own keys does, in words, whatever key it is
- * on; undefined for a line only the person wrote.
- */
+/** Whatever key it is on; undefined for a line only the person wrote. */
 export function paneLineTitle(args: readonly string[]): string | undefined {
-  const line = args.join("\u0000");
-  return PANE_KEYS.find(({ spec }) => spec.args.join("\u0000") === line)?.title;
+  return PANE_KEYS.find(({ spec }) => sameList(spec.args, args))?.title;
 }
 
-/** The same of a line that is among them: what another way to the act (the Editor's window actions) is titled. */
+/**
+ * Of a line that is among them: what another way to the act (the Editor's
+ * window actions) is titled.
+ */
 export function paneActTitle(...args: readonly string[]): string {
   const title = paneLineTitle(args);
   if (title === undefined)
@@ -1607,9 +1604,8 @@ export function paneActTitle(...args: readonly string[]): string {
 }
 
 /**
- * The words of the `pane` line the default key `key` after the prefix
- * runs: what a control that does what the key does dispatches (the tab
- * strip's new tab is `C`), so the two are one line, stated once.
+ * What a control that does what the default key `key` after the prefix does
+ * dispatches (the tab strip's new tab is `C`), so that the two are one line.
  */
 export function paneKeyWords(key: string): readonly string[] {
   const bound = PANE_DEFAULT_KEYS.find((one) => one.keys === `<D-q>${key}`);

@@ -1,13 +1,9 @@
-/**
- * Servers on this machine alone. Node loads this file as it is, for the
- * runs of the app (`test/harness/`).
- */
+/** Node loads this file as it is, for the runs of the app (`test/harness/`). */
 import { createServer, type AddressInfo, type Server } from "node:net";
 
-/** The address a server for this machine alone listens on, and is called at. */
 export const LOOPBACK = "127.0.0.1";
 
-/** `server`, listening on `LOOPBACK` at a port the system picks: the port. */
+/** At a port the system picks, which is the answer. */
 export async function listenOnLoopback(server: Server): Promise<number> {
 	await new Promise<void>((resolve, reject) => {
 		server.once("error", reject);
@@ -19,7 +15,6 @@ export async function listenOnLoopback(server: Server): Promise<number> {
 	return (server.address() as AddressInfo).port;
 }
 
-/** A port nothing on this machine listens on now. */
 export async function freePort(): Promise<number> {
 	const server = createServer();
 	const port = await listenOnLoopback(server);

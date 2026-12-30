@@ -1,12 +1,6 @@
-/**
- * Containers (`docs/browser.md`): which a new tab goes in, when a secret
- * one is made and unmade, and what an off kind refuses. The tabs' pages
- * are stood in for; the real profiles are `test/browser`'s.
- */
-
-import { anAgentId, aBrowserTabId } from "../../model/ids.testKit.js";
-import type { AgentId } from "../../model/ids.js";
-import { aKeptTabs } from "./browserFile.testKit.js";
+import { anAgentId, aPageId, aWorkspaceId } from "../../model/ids.testKit.js";
+import type { AgentId, PageId } from "../../model/ids.js";
+import { aKeptTab, keptWith } from "./browserFile.testKit.js";
 import type { BrowserGrant } from "../../model/grants.js";
 import type { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
@@ -14,10 +8,16 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../electron.js", () => ({ electron: {} }));
 
 import { FULL_SESSION, ownerOf } from "../../model/browserContainer.js";
+import type { BrowserCommandId } from "../../model/browserCommands.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
+import { holding, hostFor } from "./browserHost.testKit.js";
 import { AgentBrowser } from "./agentBrowser.js";
+import type { PageDialog } from "./pageDialogs.js";
+import type { BrowserFileChooser } from "./types.js";
 import {
 	browser,
-	type FakeContents,
+	FakeContents,
+	fakePage,
 	fakePages,
 	openOf,
 	quietBrowser,
@@ -58,6 +58,87 @@ describe("containers", () => {
 		expect(opened).not.toHaveBeenCalled();
 		await view.openTab("about:blank");
 		expect(opened).toHaveBeenCalledOnce();
+	});
+
+	it("a secret one goes with its last tab, a page or a popup that ended by itself too: released, wiped, its pictures told", async () => {
+		const { impl, cleared } = browser();
+		const opener = await impl.openTab("about:blank", { incognito: true });
+		const { container } = opener;
+		const gone = impl.containers.gone(container)!;
+		const popup = new FakeContents(opener.contents.session);
+		fakePage(opener).emit("did-create-window", {
+			webContents: popup,
+			isVisible: () => true,
+			isDestroyed: () => false,
+		});
+		const ends = (page: FakeContents) => {
+			page.destroyed = true;
+			page.emit("destroyed");
+		};
+		ends(fakePage(opener));
+		expect(impl.tabs()).toHaveLength(1);
+		expect([gone.aborted, cleared]).toEqual([false, []]);
+		ends(popup);
+		expect(impl.tabs()).toEqual([]);
+		expect([gone.aborted, cleared]).toEqual([true, [container.number]]);
+		// Its number is another container's now.
+		const next = await impl.openTab("about:blank", { incognito: true });
+		expect(next.container.number).toBe(container.number);
+		expect(impl.containers.gone(container)!.aborted).toBe(true);
+		expect(impl.containers.gone(next.container)!.aborted).toBe(false);
+		expect(impl.containers.gone(FULL_SESSION)).toBeUndefined();
+	});
+
+	it("says in the log that a secret one was not wiped, and nothing of its pages", async () => {
+		const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const { impl } = browser();
+		const tab = await impl.openTab("https://secret.example/", {
+			incognito: true,
+		});
+		const { session } = impl.containers.profileOf(tab.container);
+		vi.spyOn(session, "clearStorageData").mockRejectedValue(new Error("busy"));
+		impl.closeTab(tab.id);
+		await vi.waitFor(() => expect(said).toHaveBeenCalledOnce());
+		expect(said.mock.calls[0]).toEqual([
+			expect.stringMatching(/container 1 .* was not wiped.*busy/u),
+		]);
+		expect(String(said.mock.calls[0])).not.toContain("secret.example");
+		said.mockRestore();
+	});
+
+	it("the next and previous tab are the strip's, never a popup's window", () => {
+		const host = hostFor(makeTempDir("devhub-strip-"));
+		const contents = { isDestroyed: () => false, isFocused: () => false };
+		const tab = (number: number) => ({
+			id: aPageId(`tab${String(number)}`),
+			number,
+			contents,
+		});
+		const strip = [1, 3, 4].map(tab);
+		const popup = { ...tab(2), popupWindow: {} };
+		let front: ReturnType<typeof tab> | undefined;
+		const tabs = [strip[0]!, popup, strip[1]!, strip[2]!];
+		holding(
+			host,
+			fakeOf<WorkspaceBrowserImpl>("WorkspaceBrowser", {
+				tabs: () => tabs,
+				activeTab: () => front,
+				activate: (id: PageId) => {
+					front = tabs.find((one) => one.id === id);
+				},
+			}),
+		);
+		const goes = (from: number, command: BrowserCommandId) => {
+			front = tabs.find((one) => one.number === from);
+			host.command(aWorkspaceId("w1"), command);
+			return front?.number;
+		};
+		expect([1, 3, 4, 2].map((from) => goes(from, "browser_next_tab"))).toEqual([
+			3, 4, 1, 1,
+		]);
+		expect(
+			[1, 3, 4, 2].map((from) => goes(from, "browser_previous_tab")),
+		).toEqual([4, 1, 3, 4]);
 	});
 
 	it("opens a tab in the full session when nothing else is asked", async () => {
@@ -248,6 +329,7 @@ describe("containers", () => {
 			expect(two.tabs().map((tab) => tab.id)).toEqual([b.id]);
 			two.closeTab(a.id);
 			two.activate(a.id);
+			expect(impl.activeTab()?.id).toBe(secret.id);
 			expect(
 				impl.tabs().map((tab) => [tab.id, ownerOf(tab.container)]),
 			).toEqual([
@@ -257,6 +339,79 @@ describe("containers", () => {
 			]);
 			// The person's next secret container is none of theirs.
 			expect(new Set([a, b, secret].map((tab) => tab.container)).size).toBe(3);
+		});
+
+		it("hears, reads and hands files to nothing of a tab it cannot see", async () => {
+			const { impl, state } = browser();
+			const view = new AgentBrowser(impl, () => state.grants, ONE);
+			const heard: string[] = [];
+			view.onTabAdded((tab) => heard.push(`added ${String(tab.id)}`));
+			view.onTabClosed((tab) => heard.push(`closed ${String(tab.id)}`));
+			let opened: Parameters<typeof impl.dialogs.onOpened>[0] | undefined;
+			vi.spyOn(impl.dialogs, "onOpened").mockImplementation((listener) => {
+				opened = listener;
+				return () => undefined;
+			});
+			view.onDialog((tab) => heard.push(`dialog ${String(tab.id)}`));
+			const dialog = fakeOf<PageDialog>("PageDialog", { agentId: ONE.id });
+			vi.spyOn(impl.dialogs, "of").mockReturnValue(dialog);
+			const answer = vi.spyOn(impl.dialogs, "answer").mockReturnValue(dialog);
+			const chooser = fakeOf<BrowserFileChooser>("BrowserFileChooser", {});
+			vi.spyOn(impl, "fileChooser").mockReturnValue(chooser);
+			const sent = vi.spyOn(impl, "sendFilesAs").mockResolvedValue([]);
+			const allowed = vi.spyOn(impl, "allowFilesAs").mockResolvedValue([]);
+
+			const theirs = await impl.openTab("about:blank");
+			opened!(theirs, dialog);
+			expect(view.dialog(theirs)).toBeUndefined();
+			expect(view.fileChooser(theirs)).toBeUndefined();
+			expect(() => view.answerDialog(theirs, true, undefined, "cli")).toThrow(
+				/あなたのものではない/u,
+			);
+			await expect(view.sendFiles(theirs, { paths: ["/a"] })).rejects.toThrow(
+				/あなたのものではない/u,
+			);
+			await expect(view.allowFiles(theirs, ["/a"])).rejects.toThrow(
+				/あなたのものではない/u,
+			);
+			impl.closeTab(theirs.id);
+			expect(heard).toEqual([]);
+			for (const act of [answer, sent, allowed])
+				expect(act).not.toHaveBeenCalled();
+
+			const own = await view.openTab("about:blank");
+			opened!(own, dialog);
+			expect(view.dialog(own)).toBe(dialog);
+			expect(view.fileChooser(own)).toBe(chooser);
+			expect(view.answerDialog(own, true, undefined, "cli")).toBe(dialog);
+			await view.sendFiles(own, { paths: ["/a"] });
+			await view.allowFiles(own, ["/a"]);
+			view.closeTab(own.id);
+			expect(heard).toEqual(
+				["added", "dialog", "closed"].map(
+					(what) => `${what} ${String(own.id)}`,
+				),
+			);
+			for (const act of [answer, sent, allowed])
+				expect(act).toHaveBeenCalledOnce();
+		});
+
+		it("answers no dialog of a page in its reach that another drives, the person included", async () => {
+			const { impl, state } = browser();
+			state.grants = BOTH;
+			const view = new AgentBrowser(impl, () => state.grants, ONE);
+			const shared = await impl.openTab("about:blank");
+			const answer = vi.spyOn(impl.dialogs, "answer");
+			for (const agentId of [undefined, TWO.id]) {
+				vi.spyOn(impl.dialogs, "of").mockReturnValue(
+					fakeOf<PageDialog>("PageDialog", { agentId }),
+				);
+				expect(view.dialog(shared)).toBeDefined();
+				expect(() => view.answerDialog(shared, true, undefined, "cli")).toThrow(
+					/あなたの操作で開いたものではない/u,
+				);
+			}
+			expect(answer).not.toHaveBeenCalled();
 		});
 
 		it("an Agent ended: its containers' tabs close and what they held is wiped; the others stay", async () => {
@@ -303,16 +458,15 @@ describe("a right click on a link", () => {
 
 describe("a tab's first page", () => {
 	/**
-	 * A browser whose pages are made as asked, each `prepare`d first (how
-	 * its loads go), and what was handed outside DevHub, to be asked
-	 * (`external`).
+	 * `prepare`: each page first, for how its loads go. `handed`: what was handed
+	 * outside DevHub, to be asked (`external`).
 	 */
 	function pages(prepare: (page: FakeContents) => void = () => undefined) {
 		const full = aSession();
 		const made: FakeContents[] = [];
 		const handed: string[] = [];
 		/** The model's: the Agent operating each tab. */
-		const operating = new Map<number, AgentId>();
+		const operating = new Map<PageId, AgentId>();
 		const impl: InstanceType<typeof WorkspaceBrowserImpl> =
 			new WorkspaceBrowserImpl({
 				...quietBrowser(),
@@ -370,7 +524,7 @@ describe("a tab's first page", () => {
 		});
 		const open = (from: number, url: string) => {
 			opens[from]!(openOf("background-tab", url));
-			return impl.tabs().find((one) => one.id === opens.length)!;
+			return impl.tabs().find((one) => one.number === opens.length)!;
 		};
 		const first = await impl.openTab("https://example.com/");
 		const before = open(0, "https://example.com/before");
@@ -409,7 +563,7 @@ describe("a tab's first page", () => {
 			};
 		});
 		const heard: number[] = [];
-		impl.onTabAdded((one) => heard.push(one.id));
+		impl.onTabAdded((one) => heard.push(one.number));
 		const agent = new AgentBrowser(impl, () => BOTH, {
 			id: anAgentId("a1"),
 			label: "%1",
@@ -418,15 +572,12 @@ describe("a tab's first page", () => {
 			until: "shown",
 		});
 		expect(loads).toEqual(["https://example.com/"]);
-		// The person waits for no server: the tab is there, in front, saying
-		// the address it loads before its first page commits.
 		expect(impl.tabs()).toEqual([shown]);
 		expect(impl.activeTab()).toBe(shown);
 		expect(impl.shownPage(shown)).toEqual({
 			url: "https://example.com/",
 			title: "",
 		});
-		// No Agent's while its first page loads.
 		expect([impl.handedOut(shown), heard, agent.tabs()]).toEqual([
 			false,
 			[],
@@ -475,7 +626,7 @@ describe("a tab's first page", () => {
 				);
 		});
 		const heard: number[] = [];
-		impl.onTabAdded((one) => heard.push(one.id));
+		impl.onTabAdded((one) => heard.push(one.number));
 		const one = await impl.openTab("https://example.com/");
 		expect([impl.handedOut(one), heard, one.problem]).toEqual([
 			true,
@@ -643,11 +794,7 @@ describe("a tab's first page", () => {
 			page.loadURL = () => new Promise<void>(() => undefined);
 		});
 		impl.reopen(
-			aKeptTabs({
-				urls: ["https://team.slack.example/archives/C1"],
-				ids: [aBrowserTabId(4)],
-				titles: ["Slack"],
-			}),
+			keptWith(aKeptTab(4, "https://team.slack.example/archives/C1", "Slack")),
 		);
 		// Not loaded until it is shown: shown, its first page loads.
 		impl.shown(impl.tabs()[0]!);
@@ -663,7 +810,7 @@ describe("a tab's first page", () => {
 			"slack://channel?id=C1",
 		);
 		expect([prevented, handed]).toEqual([true, ["slack://channel?id=C1"]]);
-		expect(impl.tabs().map((one) => one.id)).toEqual([4]);
+		expect(impl.tabs().map((one) => one.id)).toEqual([aPageId("tab4")]);
 		expect(made[0]!.destroyed).not.toBe(true);
 	});
 });

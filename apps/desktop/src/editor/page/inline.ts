@@ -1,29 +1,11 @@
 /**
- * Ghost text (`docs/language-servers.md` "Ghost text"): the core's
- * `InlineSuggestions` port over Monaco's inline completions, driven by its
- * controller alone (`inlineSuggest.enabled` stays off, so Monaco asks for
- * nothing by itself and brings no keys), and the one inline completions
- * provider it asks, which asks the buffer's language servers.
+ * Ghost text (`docs/language-servers.md` "Ghost text: Monaco's inline
+ * completions"): the core's `InlineSuggestions` port over Monaco's inline
+ * completions, and the one provider Monaco asks, which asks the buffer's
+ * language servers.
  *
- * - **The provider** is one for every language. It asks the model's
- *   buffer's servers (`LanguageFeatures.request("inlineCompletion")`,
- *   merged by `hosts.ts`: every server's items, the Workspace's hosts'
- *   first), with the cursor, how it was asked (typing, or `<M-]>`) and the
- *   buffer's indent options. Monaco waits `INLINE_DEBOUNCE_MS` after the last
- *   request from typing; a new request cancels the one on its way
- *   (`$/cancelRequest`). A server's error is said; nothing is shown.
- * - **The provider's events** go back to the server that gave the item
- *   (`inlineEvent`): shown (`handleItemDidShow`) and partly accepted
- *   (`handlePartialAccept`, with Monaco's accepted length, counted from the
- *   start of the item's text). A whole accept runs the item's `command` in
- *   its server (`workspace/executeCommand`).
- * - **The port** (`windowInline`): `shown()` is Monaco's ghost text state
- *   of the primary cursor; `accept` is its model's `accept`,
- *   `acceptNextWord` or `acceptNextLine`, which edit at once, inside the
- *   key's engine call, and answers what it typed (the change read from the
- *   model) for the insert log; `cycle` is `next`/`previous` (asking when
- *   nothing is shown); `dismiss` is `stop`, which cancels the request on
- *   its way; `request` is a trigger from typing.
+ * `inlineSuggest.enabled` stays off, so Monaco asks for nothing by itself and
+ * brings no keys.
  */
 
 import { range } from "../core/types";
@@ -32,24 +14,21 @@ import type { InlineItem, Indentation } from "../../model/languageRequests";
 import type { AcceptedItem, InlineSuggestions } from "../core/languageFeatures";
 import { inlineInternals, monaco } from "../monaco/load";
 
-/** How long Monaco waits after the last request from typing (the design's 75 ms). */
+/** Monaco asks this long after the last request from typing. */
 export const INLINE_DEBOUNCE_MS = 75;
 
-/** What the provider keeps of each item it gave Monaco: whose it is. */
 interface Given {
   readonly item: InlineItem;
   readonly model: monaco.editor.ITextModel;
 }
 
-/** What happened to an item, for its server (`PageHosts.inlineEvent`). */
+/** `acceptedLength` is Monaco's, counted from the start of the item's text. */
 export type InlineEvent =
   | { readonly kind: "shown" }
   | { readonly kind: "partiallyAccepted"; readonly acceptedLength: number };
 
 export interface InlineOptions extends ServersAsked {
-  /** The buffer's `editor.indent_width` and `editor.insert_spaces`, for the server's formatting options. */
   indent(model: monaco.editor.ITextModel): Indentation;
-  /** Tell `item`'s server what happened to it. */
   event(
     model: monaco.editor.ITextModel,
     item: InlineItem,
@@ -57,13 +36,11 @@ export interface InlineOptions extends ServersAsked {
   ): void;
 }
 
-/** Monaco's item for each of ours, and back. */
 const given = new WeakMap<monaco.languages.InlineCompletion, Given>();
 
-/** Whether the next request of `model` is a person's ask (`<M-]>`) rather than typing. */
+/** The next request of `model` is a person's ask (`<M-]>`), not typing. */
 const invoked = new WeakMap<monaco.editor.ITextModel, boolean>();
 
-/** The page's one inline completions provider. */
 export function registerInline(options: InlineOptions): monaco.IDisposable {
   return monaco.languages.registerInlineCompletionsProvider("*", {
     debounceDelayMs: INLINE_DEBOUNCE_MS,
@@ -109,10 +86,7 @@ export function registerInline(options: InlineOptions): monaco.IDisposable {
   });
 }
 
-/**
- * One window's ghost text over its editor's inline completions. `run`
- * runs an accepted item's command in its server.
- */
+/** `command` runs an accepted item's command in its server. */
 export function windowInline(
   editor: monaco.editor.ICodeEditor,
   options: {

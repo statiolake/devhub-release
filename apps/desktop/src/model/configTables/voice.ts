@@ -6,12 +6,12 @@ import {
 import { setting, type ConfigTable } from "./declare.js";
 
 /**
- * `[voice]`: dictation into the composer. The model it reads is downloaded
- * only when it is turned on and the person agrees
- * (`main/voice/voiceSetup.ts`), so it has a group of its own in the Settings
- * window (`settings/VoiceGroup.tsx`), not rows.
+ * It has a group of its own in the Settings window (`settings/VoiceGroup.tsx`),
+ * not rows: the model is downloaded only when it is turned on and the person
+ * agrees (`main/voice/voiceSetup.ts`).
  */
 export const VOICE = {
+  kind: "table",
   name: "voice",
   keys: {
     enabled: setting(

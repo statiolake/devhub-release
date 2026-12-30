@@ -2,12 +2,9 @@
  * What a preload puts on `window.devhub`: a page's bridge, and the window's,
  * whose one document has every region's (`ShellBridge`).
  *
- * A page never touches Electron's IPC. What it may ask and hear is its
- * bridge's members, each of them a family's, declared beside the types it
- * carries (`calls.ts`, `docs/window-and-pages.md`), and a member a page does
- * not own is not *refused* there: it is absent, which TypeScript can say and
- * a running page cannot work around. So a page cannot listen for what nobody
- * sends it.
+ * A page never touches Electron's IPC (`docs/window-and-pages.md`), and a
+ * member it does not own is not *refused* there: it is absent, which TypeScript
+ * can say and a running page cannot work around.
  *
  * What several regions share is a fragment written once, so that "the
  * projection" means the same calls everywhere it appears.
@@ -62,22 +59,17 @@ import type {
 } from "./appShell.js";
 
 /**
- * The model as main projects it, and the one way to ask for a change.
- *
- * Two members: a page listens to the snapshot, and dispatches. No page draws
- * a start failure: a DevHub that could not make its first snapshot did not
- * start, and main says so and exits (`main/diagnostics/mainErrors.ts`).
+ * No page draws a start failure: a DevHub that could not make its first
+ * snapshot did not start, and main says so and exits
+ * (`main/diagnostics/mainErrors.ts`).
  */
 export interface ProjectionBridge
 	extends Bridge<typeof PROJECTION_CALLS>,
 		Bridge<typeof INTENT_CALLS> {}
 
 /**
- * The window's own page — `index.html`.
- *
- * What is left of the window when the Sidebar, the Agents, the notices and the
- * questions are views of their own: the title bar, the states in which there
- * is no child view to show, and the seam of a split.
+ * What of the window is no region's: the title bar, the states in which there
+ * is nothing to show, and the seam of a split.
  */
 export interface ShellPageBridge
 	extends Bridge<typeof PAGE_CALLS>,
@@ -89,7 +81,6 @@ export interface ShellPageBridge
 		Pick<Bridge<typeof WORKSPACE_OPENING_CALLS>, "chooseWorkspaceFolder">,
 		Pick<Bridge<typeof WINDOW_CALLS>, "onWindowTitle" | "onChordKeys"> {}
 
-/** The Sidebar — `sidebar.html`. Its header states the whole of this. */
 export interface SidebarBridge
 	extends Bridge<typeof PAGE_CALLS>,
 		Pick<Bridge<typeof LINK_CALLS>, "openLink" | "copyDevhubLink">,
@@ -109,7 +100,6 @@ export interface SidebarBridge
 		Bridge<typeof ORCHESTRATOR_BOARD_CALLS>,
 		Pick<Bridge<typeof ORCHESTRATOR_CALLS>, "restartOrchestrator"> {}
 
-/** Every Agent, in one view — `agents.html`. */
 export interface AgentsBridge
 	extends Bridge<typeof PAGE_CALLS>,
 		Bridge<typeof COMMAND_RUN_CALLS>,
@@ -134,34 +124,23 @@ export interface AgentsBridge
 		Bridge<typeof CONTEXT_MENU_CALLS>,
 		Bridge<typeof ESCALATION_EMBED_CALLS> {
 	/**
-	 * The Surface runtime.
-	 *
-	 * There is one: an Agent is a PTY like a pane of a Workspace's layout, so
-	 * `agent:<uuid>` is simply another surface key this API answers about,
-	 * alongside `page:<workspace>:<pane>`. What the key names is the
-	 * resolver's business, not the page's.
+	 * An Agent's pane is another surface key this API answers about,
+	 * `agent:<uuid>` alongside `page:<workspace>:<pane>`. What the key names is
+	 * the resolver's business, not the page's.
 	 */
 	readonly terminal: DevhubTerminalApi;
-	/**
-	 * The GUI Agents' conversations. On this page only: it is the page that
-	 * draws them, and a second page able to attach would be a second reader
-	 * main sends every event to. See `ipc/conversation.ts`.
-	 */
+	/** On this page only (`CONVERSATION_CALLS`). */
 	readonly conversation: ConversationApi;
-	/**
-	 * Dictation into a GUI Agent's composer: the microphone permission, and
-	 * the bundled recogniser that turns a recording into words on this Mac.
-	 * See `ipc/voice.ts`.
-	 */
 	readonly voice: VoiceApi;
 }
 
 /**
- * What a terminal surface needs from whatever page it is mounted on: the
- * transport, and the two things a PTY can ask of the Mac — a link opened, a
- * copy put on the clipboard. Both the Agents and every terminal pane draw
- * terminals, so this is the fragment the surface reads (`shell/terminal`),
- * and neither page's own bridge has to be reachable from the other's.
+ * What a terminal surface (`shell/terminal`) needs from whatever page it is
+ * mounted on: the transport, and the two things a PTY can ask of the Mac — a
+ * link opened, a copy put on the clipboard. It reads this fragment by its own
+ * name, never a page's `client.ts`: a page's graph that reaches another page's
+ * is one spelling members its preload never exposed
+ * (`preload/pageContracts.test.ts`).
  */
 export interface TerminalSurfaceBridge
 	extends Pick<Bridge<typeof CLIPBOARD_CALLS>, "writeClipboard">,
@@ -170,14 +149,12 @@ export interface TerminalSurfaceBridge
 }
 
 /**
- * One terminal region — of the window's document per Agent terminal (named
- * by its id) and per Workspace's terminal (`ws:<workspace id>`, its layout
- * of panes).
+ * One terminal region: of an Agent's terminal (named by its id) or of a
+ * Workspace's (`ws:<workspace id>`, its layout of panes).
  *
- * The region is its terminal surfaces and nothing else: no header,
- * no buttons. It reads the projection for its name and the appearance
- * for its font, like the Agents page, and asks nothing of its own; closing is
- * main's (`Cmd+Q X`, the shell exiting, `--tell pane close`).
+ * It is its terminal surfaces and nothing else: no header, no buttons. It asks
+ * nothing of its own; closing is main's (`close_selection`, the shell exiting,
+ * `--tell pane close`).
  */
 export interface PaneBridge
 	extends Bridge<typeof PAGE_CALLS>,
@@ -186,7 +163,6 @@ export interface PaneBridge
 		TerminalSurfaceBridge,
 		Bridge<typeof PANE_CALLS> {}
 
-/** Everything DevHub stops to ask — `picker.html`. */
 export interface PickerBridge
 	extends Bridge<typeof PAGE_CALLS>,
 		ProjectionBridge,
@@ -197,15 +173,9 @@ export interface PickerBridge
 		Bridge<typeof PICKER_CALLS> {}
 
 /**
- * The window's one bridge — `index.html`, the window's one document
- * (`docs/window-and-pages.md`).
- *
- * Every region of the window is drawn in this document, so what each of
- * them may ask is one object: the members every region shares are flat
- * (the projection, the appearance, the modals, the links, the clipboard),
- * and the regions main keeps state for per Workspace are reached through
- * an instance (`side`, `editor`, `RegionInstanceWire`), which every request
- * of theirs carries in place of the page that asked.
+ * The window's one bridge, for its one document (`docs/window-and-pages.md`):
+ * flat what every region shares, by instance what main keeps per Workspace
+ * (`RegionInstanceWire`).
  */
 export interface ShellBridge
 	extends ShellPageBridge,
@@ -221,11 +191,8 @@ export interface ShellBridge
 		Bridge<typeof PAGE_NOTICE_CALLS>,
 		Bridge<typeof WINDOW_CALLS>,
 		Bridge<typeof CLIPBOARD_CALLS> {
-	/** The notices: the toasts on screen, and the gestures on them. */
 	readonly notices: Bridge<typeof NOTICE_CALLS>;
-	/** One page host's requests and pushes, bound to its instance. */
 	pageHost(instance: number): PageHostBridge;
-	/** One Editor's requests and pushes, bound to its instance. */
 	editor(instance: number): EditorBridge;
 	/**
 	 * The path on this machine of a file dropped from the OS
@@ -236,25 +203,17 @@ export interface ShellBridge
 	pathForFile(file: File): string;
 }
 
-/**
- * A page host's half of the window's bridge, bound to one instance of it
- * (`ShellBridge.pageHost`): its tab strip, its browser's chrome and what the
- * browser says, its group chat, and its extension tabs.
- */
+/** One instance's half. */
 export interface PageHostBridge
 	extends Bridge<typeof PAGE_HOST_CALLS>,
 		Bridge<typeof GROUP_CALLS>,
 		Bridge<typeof PAGE_HOST_PAGE_CALLS>,
 		Bridge<typeof PAGE_HOST_HOST_CALLS>,
 		Pick<Bridge<typeof CLIPBOARD_CALLS>, "writeClipboard"> {
-	/** An extension page's web frames. */
 	readonly frames: WebFramesBridge;
 }
 
-/**
- * An Editor's half of the window's bridge, bound to one instance of it
- * (`ShellBridge.editor`, `docs/editor.md` "The page").
- */
+/** One instance's half (`docs/editor.md` "The page"). */
 export interface EditorBridge
 	extends Bridge<typeof EDITOR_CALLS>,
 		Bridge<typeof EDITOR_FILE_CALLS>,
@@ -265,6 +224,5 @@ export interface EditorBridge
 		Bridge<typeof COMMAND_RUN_CALLS>,
 		Pick<Bridge<typeof COMMAND_LINE_CALLS>, "commandLineNow">,
 		Pick<Bridge<typeof EDITORS_CALLS>, "onEditorSettings"> {
-	/** An extension page's web frames. */
 	readonly frames: WebFramesBridge;
 }

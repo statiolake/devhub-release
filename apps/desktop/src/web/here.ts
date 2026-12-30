@@ -1,7 +1,7 @@
 /**
- * Where the phone is: its address, which is its own and never the window's
- * selection (`docs/web-ui.md`). Said to the document's Model as where the page
- * is (`Here`), which every view reads beside DevHub's snapshot.
+ * Where the phone is: its address (`docs/web-ui.md`, "Addresses and Back"),
+ * said to the document's Model as `Here`, which every view reads beside
+ * DevHub's snapshot.
  */
 
 import type { ContextWire } from "../ipc/appShell";
@@ -24,10 +24,6 @@ function contextAt(route: Route): ContextWire | undefined {
   }
 }
 
-/**
- * Say where the phone is, now, each time its address moves, and when the row
- * the list keeps has gone.
- */
 export function followAddress(
   router: Router,
   model: Pick<DocumentModel, "preview" | "get" | "subscribe">,

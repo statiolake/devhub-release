@@ -1,27 +1,15 @@
 #!/usr/bin/env python3
 """Build the speech recogniser DevHub carries.
 
-The GUI Agent composer takes dictation (`docs/agent-gui.md`, "Voice input").
-What is said never leaves the Mac: there is no service to send it to. The
-recogniser's programs are in the bundle, put there by this script at build
-time:
+What it is, how it runs, why its model is `small` in f16 and how a source run
+gets one: `docs/agent-gui.md`, "Voice input". The model is never bundled:
+`docs/bundled-binaries.md`, "The first exception". What this leaves in the bundle:
 
     DevHub.app/Contents/Resources/whisper/
       devhub-whisper                 whisper.cpp's `whisper-cli`, renamed
       devhub-whisper-server          whisper.cpp's `whisper-server`, renamed
       whisper.json                   the statement: which build, and hashes
       LICENSE-whisper.cpp            MIT, travels with the binary
-
-The model is not. Voice input is off until the person turns it on, and the
-model it reads (466 MiB, most of what the bundle used to weigh) is downloaded
-then, once, after they agree — from the URL and checked against the hash
-`apps/desktop/product.json` pins (`whisperModels`), by the app
-(`src/main/voice/voiceSetup.ts`). This script reads the same pins.
-
-For working on DevHub itself, `--model NAME` (or `DEVHUB_WHISPER_MODEL`)
-also puts a model in the output directory, downloaded and verified the same
-way: a source run (or `DEVHUB_WHISPER_DIR`) with a model beside the programs
-uses it and downloads nothing. Packaging never takes one into the bundle.
 
 ## Why whisper.cpp
 
@@ -34,70 +22,17 @@ one feature. Core ML (`WHISPER_COREML`) speeds up the encoder further, but it
 needs a second, separately converted model next to the ggml one and a first
 run that compiles it for the device — minutes, in front of the person, the
 first time they press the button. Metal alone is fast enough that this is not
-worth it (see the model, below).
+worth it.
 
 It is run as a program, not loaded as a Node addon. An addon would have to be
 built against Electron's ABI and rebuilt with every Electron bump, and a crash
 in it — a Metal driver fault, an out-of-memory on a long recording — would take
-DevHub's main process with it. A child process per recording costs a model
-load (the file is mmapped, so after the first recording that is the page cache
-and well under a second) and dies alone.
-
-Two programs from the one build. `devhub-whisper-server` is what dictation
-uses: it loads the model once and keeps it in GPU memory, so the composer can
-transcribe the utterance being spoken about once a second and show the words
-as they come (`main/voice/whisperServer.ts`). It
-listens on 127.0.0.1 only, on a port and under a random path main chooses,
-and is stopped when dictation has been idle a while. `devhub-whisper` (the
-CLI) is the fallback for a directory built before the server was: final text
-only, on stop.
-
-## Why small, in f16
-
-The composer is for Japanese and English, often mixed in one sentence, and
-full of identifiers. Dictation streams: the phrase being spoken is
-transcribed again while it is spoken, and each phrase once more when the
-speaker pauses (`main/voice/dictationStream.ts`), so the recogniser runs
-several times a second-of-speech and its cost is the feature's cost. The
-model was `large-v3-turbo` (q5_0, 547 MiB) for its Japanese; it was too heavy
-to run that often beside everything else on the Mac — fans, a busy GPU, and
-words that lag. `small` (244 M parameters, 12 decoder layers, against turbo's
-809 M with a 32-layer encoder) is several times cheaper per pass, and the
-author's podcast-maker, which transcribes Japanese with `small` resident and
-one greedy pass per utterance, showed its quality is decent for this: what
-it gets wrong is mostly homophones the person reads and fixes before sending.
-
-f16 (`ggml-small.bin`, 466 MiB) rather than a quantised file: it is the one
-`small` whisper.cpp publishes a hash for (models/README.md lists no hash for
-`ggml-small-q8_0.bin` or `-q5_1`, and this script takes nothing it cannot
-verify against upstream), it is exactly what podcast-maker runs, and on
-Metal a quantised model this size is not clearly faster: its encoder is
-bound by compute rather than by reading weights, and the quantised kernels
-dequantise as they go. q8_0 would save ~200 MiB of download; that
-is not worth an unverifiable file and a model whose quality was never judged.
-
-`large-v3-turbo` stays selectable for a person who wants its accuracy and
-has the GPU for it: Settings → General → 音声入力 → モデル downloads it the
-same way (and `--model ggml-large-v3-turbo-q5_0.bin` puts it in a
-development directory).
-
-## Pinned, verified, cached
-
-whisper.cpp is pinned by tag *and* commit, and the clone is refused if the tag
-does not name that commit. A model is pinned in `product.json` by the SHA-1
-whisper.cpp's own `models/README.md` publishes for it (the only hash upstream
-publishes; a pin may state a sha256 too), and a download that does not hash
-to it is deleted, not used.
-
-Both are cached under `~/.cache/devhub/whisper/` (`$XDG_CACHE_HOME`,
-`DEVHUB_WHISPER_CACHE` overrides): a model by its name, the binary by a key
-over the commit and the build flags. A second build is a copy.
+DevHub's main process with it.
 
     scripts/build_whisper.py [--out-dir dist/whisper] [--no-cache] [--model NAME]
+    scripts/build_whisper.py --check DIR      only say what is wrong with DIR
 
-This builds for the machine it runs on and only on macOS on Apple Silicon:
-the binary is for the bundle, and Metal is the point. `--check DIR` says what
-is wrong with an already-built directory, without building, on any machine.
+It builds on macOS on Apple Silicon alone.
 """
 
 from __future__ import annotations
@@ -120,7 +55,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_recipe import libraries_outside_macos  # noqa: E402
 from built_app import LAYOUT  # noqa: E402
 from product_metadata import DARWIN_MINIMUM_VERSION, DESKTOP_DIR, PRODUCT, devhub_cache, pinned_clone  # noqa: E402
-# Where the app of a checkout looks (`layout.json`).
 DEFAULT_OUT_DIR = Path(os.path.normpath(DESKTOP_DIR / LAYOUT["speechIn"]["checkout"]))
 
 WHISPER_CPP_REPOSITORY = "https://github.com/ggml-org/whisper.cpp"
@@ -129,8 +63,6 @@ WHISPER_CPP_COMMIT = "927cfce34f31707e17f2bff35c349632fb9e2c3a"
 
 
 class Model(NamedTuple):
-	# Pinned in apps/desktop/product.json (`whisperModels`), from whisper.cpp's
-	# models/README.md at the pinned tag.
 	sha1: str
 	# The size upstream lists, for what is said while downloading.
 	size: str
@@ -141,7 +73,6 @@ class Model(NamedTuple):
 
 
 def pinned_models(product: dict | None = None) -> dict[str, Model]:
-	"""The models product.json pins, by file name: the app's pins, read here too."""
 	product = PRODUCT if product is None else product
 	return {
 		pin["file"]: Model(pin["sha1"], pin["size"], pin["minBytes"], pin["url"], pin.get("sha256"))
@@ -160,8 +91,6 @@ def model_url(model: str) -> str:
 
 
 def chosen_model(env: dict[str, str] | None = None) -> str | None:
-	"""The development model to install: `DEVHUB_WHISPER_MODEL` when it names one
-	of MODELS; None — no model, the default — when it names nothing."""
 	named = (os.environ if env is None else env).get(MODEL_ENV, "")
 	if not named:
 		return None
@@ -169,7 +98,6 @@ def chosen_model(env: dict[str, str] | None = None) -> str | None:
 		fail(f"{MODEL_ENV}={named} is not one of {', '.join(MODELS)}")
 	return named
 
-# Named where the app looks for them (`layout.json`).
 BINARY = LAYOUT["speech"]["program"]
 SERVER_BINARY = LAYOUT["speech"]["server"]
 # (cmake target, installed name)
@@ -201,11 +129,8 @@ CMAKE_FLAGS = (
 KEY_VERSION = "2"
 
 
-# --- pure ---------------------------------------------------------------------
-
 
 def binary_key(commit: str = WHISPER_CPP_COMMIT, flags: tuple[str, ...] = CMAKE_FLAGS) -> str:
-	"""What a cached binary is filed under: the source and how it was built."""
 	h = hashlib.sha256()
 	for part in (f"key-version:{KEY_VERSION}", f"commit:{commit}", *flags):
 		h.update(part.encode() + b"\0")
@@ -213,9 +138,6 @@ def binary_key(commit: str = WHISPER_CPP_COMMIT, flags: tuple[str, ...] = CMAKE_
 
 
 def statement(binary_sha256: str, server_sha256: str = "") -> dict[str, str]:
-	"""What `whisper.json` says, and what `install_problems` holds a directory to.
-
-	The programs only: the model is not part of what is bundled."""
 	return {
 		"engine": "whisper.cpp",
 		"version": WHISPER_CPP_VERSION,
@@ -236,7 +158,6 @@ def hash_file(path: Path, algorithm: str) -> str:
 
 
 def model_problem(path: Path, model: str = DEFAULT_MODEL) -> str | None:
-	"""Why `path` is not the pinned `model`, or None when it is."""
 	if not path.is_file():
 		return f"{path} is missing"
 	if path.stat().st_size < MODELS[model].min_bytes:
@@ -250,13 +171,9 @@ def model_problem(path: Path, model: str = DEFAULT_MODEL) -> str | None:
 
 
 def install_problems(directory: Path, *, deep: bool = True, model: str | None = None) -> list[str]:
-	"""Why `directory` is not a recogniser to bundle; empty when it is.
-
-	`deep` re-hashes the programs against the statement. Packaging asks for
-	it: a half-copied binary is a recogniser that fails on first use. A model
-	in the directory is not looked at (packaging leaves it out) unless `model`
-	names one the directory should have for development, which is then checked
-	against its pin.
+	"""`deep` hashes the programs against the statement: a half-copied binary is a
+	recogniser that fails on first use. `model` names one the directory should
+	have for development; any other model in it is not looked at.
 	"""
 	try:
 		said = json.loads((directory / STATEMENT).read_text())
@@ -284,9 +201,7 @@ def install_problems(directory: Path, *, deep: bool = True, model: str | None = 
 
 
 def bundled_files(directory: Path) -> list[Path]:
-	"""What of `directory` goes into the app: everything but a model or a part.
-
-	A development model (`--model`) stays where it is, for source runs."""
+	"""A development model (`--model`) stays where it is, for source runs."""
 	return sorted(
 		path
 		for path in directory.iterdir()
@@ -294,11 +209,8 @@ def bundled_files(directory: Path) -> list[Path]:
 	)
 
 
-# --- caches -------------------------------------------------------------------
-
 
 def cache_root() -> Path:
-	"""Where whisper.cpp and its models are kept on this machine, for a build of it and for a bench."""
 	override = os.environ.get("DEVHUB_WHISPER_CACHE")
 	if override:
 		return Path(override)
@@ -326,10 +238,6 @@ def downloaded(url: str, partial: Path) -> OSError | None:
 
 
 def ensure_model(root: Path, *, use_cache: bool = True, model: str = DEFAULT_MODEL) -> Path:
-	"""The pinned model in the cache, downloaded and verified if it is not.
-
-	For development only (`--model`): no build of the app needs a model.
-	"""
 	target = root / "models" / model
 	if use_cache and target.is_file():
 		problem = model_problem(target, model)
@@ -353,8 +261,6 @@ def ensure_model(root: Path, *, use_cache: bool = True, model: str = DEFAULT_MOD
 
 
 def ensure_binary(root: Path, *, use_cache: bool = True) -> Path:
-	"""whisper-cli and whisper-server for this commit and these flags, from the
-	cache or built. Returns the directory holding both (as BINARY, SERVER_BINARY)."""
 	key = binary_key()
 	cached_dir = root / "bin" / key
 	if use_cache and all(
@@ -394,9 +300,7 @@ def ensure_binary(root: Path, *, use_cache: bool = True) -> Path:
 
 
 def install(out_dir: Path, *, use_cache: bool = True, model: str | None = None) -> None:
-	"""Put the programs and their statement in `out_dir` — and, for development,
-	`model` beside them. A model already there is left alone: packaging does
-	not take it, and a source run may be using it."""
+	"""A model already in `out_dir` is left alone: a source run may be using it."""
 	root = cache_root()
 	binaries = ensure_binary(root, use_cache=use_cache)
 	out_dir.mkdir(parents=True, exist_ok=True)
@@ -420,8 +324,6 @@ def install(out_dir: Path, *, use_cache: bool = True, model: str | None = None) 
 
 
 def ensure(out_dir: Path = DEFAULT_OUT_DIR) -> int:
-	"""Install the programs into `out_dir` unless what is there is already right.
-	For package-nightly.py, which bundles no model."""
 	if not install_problems(out_dir):
 		return 0
 	install(out_dir)

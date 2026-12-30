@@ -1,5 +1,5 @@
 /**
- * The comparison with the disk drawn (`diskDiff.ts`), over the text of its
+ * The comparison with the disk (`diskDiff.ts`), drawn over the text of its
  * window. It opens at its first change.
  */
 
@@ -48,7 +48,6 @@ export function DiskDiffWindows({
   );
 }
 
-/** `then`, once the diff made in it has compared its texts. */
 function OnceCompared({
   then,
   children,

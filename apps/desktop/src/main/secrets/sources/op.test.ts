@@ -6,6 +6,7 @@ import {
 	classifyOp,
 	opSaid,
 	parseItemList,
+	spawnOp,
 	type OpRunResult,
 } from "./op.js";
 import { opAnswering } from "../resolver.testKit.js";
@@ -67,6 +68,9 @@ describe("1Password through op", () => {
 			expect(said).toContain("[runtimes] op");
 			expect(said).toContain("1Password CLI と連携");
 		}
+		// The settings are the person's to write: an Agent asks them.
+		expect(failure.message).toContain("op の絶対パスを書いてもらってください");
+		expect(failure.shown).toContain("op の絶対パスを書いてください");
 		// The places searched are for who asked, not in the person's sentence.
 		expect(failure.message).toContain(
 			"(PATH に op が見つかりません。探した場所: /usr/bin、/bin)",
@@ -244,6 +248,39 @@ describe("op's words", () => {
 		expect(classifyOp("no one-time password", true)).toBe("noOtp");
 		expect(classifyOp("no one-time password", false)).toBe("other");
 		expect(classifyOp("what")).toBe("other");
+	});
+});
+
+describe("op as DevHub runs it", () => {
+	const sh = (script: string, timeoutMs = 30_000) =>
+		spawnOp("/bin/sh", ["-c", script], timeoutMs);
+
+	it("comes back with its stdout, or with why not", async () => {
+		expect(await sh("printf value")).toEqual({
+			kind: "output",
+			stdout: "value",
+		});
+		expect(await sh("printf half; echo why >&2; exit 3")).toEqual({
+			kind: "failed",
+			stderr: "why\n",
+			code: 3,
+		});
+		expect(await spawnOp("/nonexistent/op", [], 30_000)).toEqual({
+			kind: "unstartable",
+			reason: "ENOENT",
+		});
+	});
+
+	it("has nobody to read a question's answer from", async () => {
+		expect(await sh("read -r line || printf closed")).toEqual({
+			kind: "output",
+			stdout: "closed",
+		});
+	});
+
+	it("is killed when it takes too long, whatever it does with a signal", async () => {
+		const script = "trap '' TERM; exec sleep 5";
+		expect(await sh(script, 200)).toEqual({ kind: "timeout" });
 	});
 });
 

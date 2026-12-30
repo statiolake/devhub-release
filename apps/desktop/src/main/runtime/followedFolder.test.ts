@@ -1,12 +1,5 @@
 import { hushed } from "../../model/console.testKit.js";
-import {
-	mkdirSync,
-	mkdtempSync,
-	renameSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -14,11 +7,13 @@ import {
 	followFolder,
 	Following,
 	goneFailure,
+	INTERRUPTED_MS,
 	LAST_PAUSE_MS,
 	lookAtFollowed,
 	SAID_AFTER,
 	type FolderWatch,
 } from "./followedFolder.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("what is followed", () => {
 	beforeEach(() => {
@@ -30,7 +25,7 @@ describe("what is followed", () => {
 		vi.restoreAllMocks();
 	});
 
-	/** One whose watch begins, or fails with `answer.failure`. */
+	/** Its watch begins, or fails with `answer.failure`. */
 	function made(elsewhere = false) {
 		const answer: { failure: unknown } = { failure: undefined };
 		const begun: number[] = [];
@@ -90,7 +85,7 @@ describe("what is followed", () => {
 		expect(pauses.slice(0, 3)).toEqual([500, 1_000, 2_000]);
 		expect(pauses.at(-1)).toBe(LAST_PAUSE_MS);
 		expect(one.told).toEqual([failure]);
-		// Read anew at each try: what is shown is a minute old at most.
+		// Read anew at each try: what is shown is one pause old at most.
 		expect(one.anew()).toBe(one.begun.length + 1);
 		one.answer.failure = undefined;
 		await vi.advanceTimersByTimeAsync(LAST_PAUSE_MS);
@@ -149,12 +144,11 @@ describe("a followed folder", () => {
 	let root: string;
 	let held: FolderWatch | undefined;
 	beforeEach(() => {
-		root = mkdtempSync(join(tmpdir(), "devhub-followed-"));
+		root = makeTempDir("devhub-followed-");
 	});
 	afterEach(() => {
 		held?.close();
 		held = undefined;
-		rmSync(root, { recursive: true, force: true });
 	});
 
 	function follow(folder: string) {
@@ -172,6 +166,58 @@ describe("a followed folder", () => {
 	}
 	const until = (what: () => boolean) =>
 		vi.waitUntil(what, { timeout: 5_000, interval: 20 });
+
+	it("is read anew on a Mac where it changed while another began or ended, which hides that from it", async () => {
+		const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+		const other = join(root, "other");
+		mkdirSync(other);
+		writeFileSync(join(root, "old"), "");
+		for (const [value, change, times] of [
+			["linux", () => writeFileSync(join(root, "old"), "1"), 0],
+			["darwin", () => undefined, 0],
+			["darwin", () => writeFileSync(join(root, "old"), "2"), 1],
+			["darwin", () => rmSync(join(root, "old")), 1],
+		] as const) {
+			Object.defineProperty(process, "platform", { ...platform, value });
+			try {
+				const seen = follow(root);
+				const one = held;
+				await new Promise((resolve) => setTimeout(resolve, 20));
+				change();
+				follow(other);
+				held?.close();
+				held = one;
+				await new Promise((resolve) => {
+					setTimeout(resolve, INTERRUPTED_MS + 300);
+				});
+				expect(seen.anew).toBe(times);
+				one?.close();
+			} finally {
+				Object.defineProperty(process, "platform", platform);
+			}
+		}
+	}, 15_000);
+
+	it("is not read anew once nobody follows it, though a look at it was under way", async () => {
+		const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+		Object.defineProperty(process, "platform", {
+			...platform,
+			value: "darwin",
+		});
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			const seen = follow(root);
+			writeFileSync(join(root, "new"), "");
+			vi.advanceTimersByTime(INTERRUPTED_MS);
+			held?.close();
+			vi.useRealTimers();
+			await new Promise((resolve) => setTimeout(resolve, 200));
+			expect(seen.anew).toBe(0);
+		} finally {
+			vi.useRealTimers();
+			Object.defineProperty(process, "platform", platform);
+		}
+	});
 
 	it("is followed again when it is removed and made again", async () => {
 		const folder = join(root, "d");
@@ -204,7 +250,7 @@ describe("a followed folder", () => {
 		const seen = follow(folder);
 		expect(seen.anew).toBe(0);
 		mkdirSync(folder);
-		await until(() => seen.anew === 1);
+		await until(() => seen.anew >= 1);
 		writeFileSync(join(folder, "after"), "");
 		await until(() => seen.names.includes("after"));
 	});

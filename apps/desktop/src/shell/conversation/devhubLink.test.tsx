@@ -1,24 +1,27 @@
 // @vitest-environment jsdom
 
 /**
- * `devhub:` links in the conversation's Markdown: drawn as chips with the
- * place's live name, a not-found state for one that leads nowhere, a click
- * that goes there inside DevHub as an explicit move — and an http(s) link
- * that still opens in the browser.
+ * `devhub:` links in the conversation's Markdown, followed on the page and
+ * through `ipc/devhubLinkNavigation.ts`, and `%N` and `!N` in its prose.
  */
 
-import { aWorkspaceId, anAgentId, aSessionId } from "../../model/ids.testKit";
+import type { BoardRef, ClosedLink } from "../../model/archive";
+import {
+  anAgentId,
+  aSessionId,
+  aTaskId,
+  aTaskNumber,
+  aWorkspaceId,
+  anEscalationNumber,
+} from "../../model/ids.testKit";
 import { workspaceRoot } from "../../model/location";
-import { taskId, escalationId } from "../../model/orchestrationIds";
 import { EMPTY_BOARD } from "../../ipc/orchestratorBoard";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LinkPlaces } from "../../model/devhubLink";
-import { ConversationActionsProvider } from "./ConversationContext";
-import { DevhubLinksProvider, type DevhubLinkActs } from "./DevhubLink";
-import { Markdown } from "./Markdown";
-import { PathLinks, PathLinksProvider } from "./pathLinks";
+import type { DevhubLinkActs } from "./DevhubLink";
+import { drawLinked, fakeLinkActs } from "./devhubLink.testKit";
 import { fakeActions } from "./surface.testKit";
 import {
   linkPlaces,
@@ -45,11 +48,11 @@ const PLACES: LinkPlaces = {
       agents: [{ id: AGENT, name: "API fix", drawn: { status: "waiting" } }],
     },
   ],
-  tasks: [{ id: taskId(3), title: "列追加の作業" }],
+  tasks: [{ id: aTaskId(3), number: aTaskNumber(3), title: "列追加の作業" }],
   escalations: [
     {
-      id: escalationId(12),
-      taskId: taskId(3),
+      number: anEscalationNumber(12),
+      taskId: aTaskId(3),
       title: "列を追加してよいか",
       state: "open",
     },
@@ -63,34 +66,8 @@ function drawn(
   links: Partial<DevhubLinkActs> | null = {},
   actions = fakeActions(),
 ) {
-  const value: DevhubLinkActs | undefined =
-    links === null
-      ? undefined
-      : {
-          places: PLACES,
-          navigate: vi.fn(() => Promise.resolve()),
-          sessionAgent: vi.fn(() => Promise.resolve(null)),
-          closed: vi.fn(() => Promise.resolve(null)),
-          reportFailure: vi.fn(),
-          copyLink: vi.fn(() => Promise.resolve()),
-          showContextMenu: vi.fn(() => Promise.resolve(undefined)),
-          ...links,
-        };
-  const paths = new PathLinks(actions.resolvePaths, actions.reportFailure);
-  const tree = (
-    <ConversationActionsProvider value={actions}>
-      <PathLinksProvider value={paths}>
-        <Markdown source={source} streaming={false} />
-      </PathLinksProvider>
-    </ConversationActionsProvider>
-  );
-  render(
-    value === undefined ? (
-      tree
-    ) : (
-      <DevhubLinksProvider value={value}>{tree}</DevhubLinksProvider>
-    ),
-  );
+  const value = links === null ? undefined : fakeLinkActs(PLACES, links);
+  drawLinked(source, actions, value);
   return { value, actions };
 }
 
@@ -122,7 +99,6 @@ describe("a devhub: link in Markdown", () => {
     expect(
       chips()[0]!.querySelector(".mac-status")?.getAttribute("data-status"),
     ).toBe("asking");
-    // A chip is a button, not a link a browser could follow.
     expect(document.querySelector("a[href^='devhub:']")).toBeNull();
   });
 
@@ -149,21 +125,21 @@ describe("a devhub: link in Markdown", () => {
 
   it("draws a task or an escalation that closed as what it was: its number, title, how and when it closed — quiet, going nowhere", async () => {
     const at = new Date(2026, 11, 10, 15).getTime();
-    const closed = vi.fn((kind: "task" | "escalation", id: number) =>
-      Promise.resolve(
-        kind === "task" && id === 7
-          ? { kind, id: taskId(id), title: "移行の作業", how: "完了", at }
-          : kind === "escalation" && id === 99
-            ? {
-                kind,
-                id: escalationId(id),
-                title: "本番に出してよいか",
-                how: "回答済み",
-                at,
-                taskId: taskId(7),
-              }
-            : null,
-      ),
+    const closed = vi.fn(
+      (ref: BoardRef): Promise<ClosedLink | null> =>
+        Promise.resolve(
+          ref.kind === "task" && ref.number === 7
+            ? { ...ref, title: "移行の作業", how: "完了", at }
+            : ref.kind === "escalation" && ref.number === 99
+              ? {
+                  ...ref,
+                  title: "本番に出してよいか",
+                  how: "回答済み",
+                  at,
+                  taskNumber: aTaskNumber(7),
+                }
+              : null,
+        ),
     );
     const { value } = drawn(
       "[t](devhub:task/7) [e](devhub:escalation/99) [never](devhub:task/50)",
@@ -173,9 +149,9 @@ describe("a devhub: link in Markdown", () => {
       await Promise.resolve();
     });
     expect(closed.mock.calls).toEqual([
-      ["task", 7],
-      ["escalation", 99],
-      ["task", 50],
+      [{ kind: "task", number: 7 }],
+      [{ kind: "escalation", number: 99 }],
+      [{ kind: "task", number: 50 }],
     ]);
     expect(chips()).toEqual([]);
     const shown = [
@@ -188,7 +164,6 @@ describe("a devhub: link in Markdown", () => {
     expect(shown[1]!.title).toContain("%7 のもの");
     fireEvent.click(shown[0]!);
     expect(value!.navigate).not.toHaveBeenCalled();
-    // One that never was, or main does not know: Not found, as ever.
     expect(
       [...document.querySelectorAll<HTMLElement>(".mac-place-missing")].map(
         (one) => one.textContent,
@@ -221,6 +196,22 @@ describe("a devhub: link in Markdown", () => {
       Promise.resolve(session === "s-1" ? AGENT : null),
     );
     drawn("[a](devhub:session/s-1) [b](devhub:session/s-2)", { sessionAgent });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(chips().map((chip) => chip.textContent)).toEqual(["API fix"]);
+    expect(document.querySelector(".mac-place-missing")).toHaveTextContent(
+      "b見つかりません",
+    );
+  });
+
+  it("draws an agent by the id it had before a resume as the one it is now", async () => {
+    const agentNow = vi.fn((name: string) =>
+      Promise.resolve(name === "0ld0ld0l" ? anAgentId(AGENT) : null),
+    );
+    drawn("[a](devhub:agent/0ld0ld0l) [b](devhub:agent/90090090)", {
+      agentNow,
+    });
     await act(async () => {
       await Promise.resolve();
     });
@@ -287,7 +278,7 @@ describe("following a link on the Agents page", () => {
     expect(to.dispatch.mock.calls.map(([intent]) => intent)).toEqual([
       {
         type: "show_orchestrator_view",
-        view: { kind: "task", id: 3 },
+        view: { kind: "task", id: aTaskId(3) },
         reason: "explicit",
       },
     ]);

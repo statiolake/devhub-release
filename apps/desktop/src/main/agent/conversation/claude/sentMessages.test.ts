@@ -1,8 +1,10 @@
-/** The messages DevHub writes to Claude, from their sending to the turn that answers them. */
-
 import { PNG_START, aPicture } from "../../../../model/conversation.testKit.js";
-import { hushed } from "../../../../model/console.testKit.js";
-import { entryId } from "../../../../model/conversation.js";
+import { hushed, loggedBy } from "../../../../model/console.testKit.js";
+import {
+	entryId,
+	type TranscriptEntry,
+	type UserEntry,
+} from "../../../../model/conversation.js";
 import { sessionId } from "../../../../model/ids.js";
 import { heldOpen } from "../openRequests.testKit.js";
 import { OldJournal } from "../oldJournal.js";
@@ -29,10 +31,6 @@ import {
 	conversationStatus,
 	isMaintenanceTurn,
 } from "../../../../model/conversationReadings.js";
-import type {
-	TranscriptEntry,
-	UserEntry,
-} from "../../../../model/conversation.js";
 import { aSend } from "../commands.testKit.js";
 
 describe("user messages", () => {
@@ -55,7 +53,7 @@ describe("user messages", () => {
 		perform(adapter, aSend("hello"));
 		expect(adapter.transcript.entries).toEqual([]);
 		expect(adapter.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "running",
 		});
 		adapter.received(echo("hello", "u1"));
@@ -64,7 +62,7 @@ describe("user messages", () => {
 			origin: "person",
 		});
 		expect(adapter.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "running",
 		});
 	});
@@ -88,14 +86,9 @@ describe("user messages", () => {
 		const replay = (id: string) =>
 			json({ ...JSON.parse(echo("hello", id)), isReplay: true });
 
-		const warn = console.warn;
-		const logged: string[] = [];
-		console.warn = (said: string) => logged.push(said);
-		try {
+		const logged = loggedBy("warn", () => {
 			adapter.received(replay("unknown-uuid"));
-		} finally {
-			console.warn = warn;
-		}
+		});
 		// The sentence is the person's; the uuid is the log's.
 		expect(adapter.transcript.entries).toEqual([
 			{
@@ -207,9 +200,7 @@ describe("user messages", () => {
 		});
 
 		it("words marked a person's own (origin human) that DevHub did not write stay an anomaly", () => {
-			const warn = console.warn;
-			console.warn = () => undefined;
-			try {
+			loggedBy("warn", () => {
 				const adapter = after(own("hello", { origin: { kind: "human" } }));
 				expect(adapter.transcript.entries).toMatchObject([
 					{
@@ -218,9 +209,7 @@ describe("user messages", () => {
 						text: NOTICE_WORDS.unsentEcho("Claude").text,
 					},
 				]);
-			} finally {
-				console.warn = warn;
-			}
+			});
 		});
 	});
 
@@ -312,7 +301,7 @@ describe("a message being sent", () => {
 		// The entry comes before the sending list lets go of it.
 		expect(
 			step.events
-				.map((event) => event.type)
+				.map((event) => event.kind)
 				.filter((type) => type !== "turn-open")
 				.slice(0, 2),
 		).toEqual(["entry", "sending"]);
@@ -997,16 +986,11 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		// once, and echoes it even when the API refuses the request
 		// (measured). A turn's end that took nothing leaves it passed by.
 		send(adapter, "and again");
-		const warn = console.warn;
-		const logged: string[] = [];
-		console.warn = (line: string) => logged.push(line);
-		try {
+		const logged = loggedBy("warn", () => {
 			adapter.received(
 				result({ is_error: true, subtype: "error", num_turns: 1 }),
 			);
-		} finally {
-			console.warn = warn;
-		}
+		});
 		const said =
 			/^\[devhub\] claude .* ended a turn without taking sent:2 \("and again"\), next in line since the turn's end before it or written with nothing ahead: it still waits, and may never be answered$/u;
 		expect(logged).toEqual([expect.stringMatching(said)]);
@@ -1020,7 +1004,6 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 			),
 		]);
 		expect(answers(adapter)).toEqual([["sent:1"], []]);
-		// It still waits, so the conversation is at work on it; said once.
 		expect(adapter.transcript.sending.map((each) => each.text)).toEqual([
 			"and again",
 		]);
@@ -1190,9 +1173,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 
 	it("says each result without num_turns on the log and once as a notice; one that names its local command is answered by that name", () => {
 		const adapter = ready();
-		const warned = hushed("warn");
-		let logged: string[];
-		try {
+		const logged = loggedBy("warn", () => {
 			send(adapter, "hi");
 			adapter.received(echo("hi", "u-1"));
 			adapter.received(result({ num_turns: undefined }));
@@ -1208,10 +1189,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 					local_command: "cost",
 				}),
 			);
-		} finally {
-			logged = warned.mock.calls.map((call) => String(call[0]));
-			warned.mockRestore();
-		}
+		});
 		expect(logged).toEqual([
 			expect.stringMatching(
 				/^\[devhub\] claude .* ended a turn without saying num_turns: DevHub cannot tell a local command's end from the model's, and answers no command by it$/u,
@@ -1318,9 +1296,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		send(adapter, "go");
 		adapter.received(echo("go", "u-1"));
 		send(adapter, "/context");
-		const warned = hushed("warn");
-		let logged: string[];
-		try {
+		const logged = loggedBy("warn", () => {
 			adapter.received(result());
 			for (const [text, uuid] of [
 				["more", "u-2"],
@@ -1331,10 +1307,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 				adapter.received(echo(text, uuid));
 				adapter.received(result());
 			}
-		} finally {
-			logged = warned.mock.calls.map((call) => String(call[0]));
-			warned.mockRestore();
-		}
+		});
 		expect(
 			logged.filter((line) => line.includes("without taking sent:2")),
 		).toHaveLength(1);
@@ -1405,15 +1378,10 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 	it("takes a command the CLI does not know, echoed as plain words, as the send it is, and answers it by the model's turn (measured: 2.1.336, /hi for a plugin's /myplug:hi)", () => {
 		const adapter = ready();
 		send(adapter, "/hi");
-		const warned = hushed("warn");
-		let logged: string[];
-		try {
+		const logged = loggedBy("warn", () => {
 			adapter.received(echo("/hi", "u-hi"));
 			adapter.received(result({ num_turns: 1, result: "Hi!" }));
-		} finally {
-			logged = warned.mock.calls.map((call) => String(call[0]));
-			warned.mockRestore();
-		}
+		});
 		expect(logged).toEqual([]);
 		expect(answers(adapter)).toEqual([["sent:1"]]);
 		expect(adapter.transcript.sending).toEqual([]);
@@ -1473,19 +1441,14 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		expect(commandEntries(adapter)).toEqual([
 			expect.objectContaining({ line: "/hello", send: "sent:2" }),
 		]);
-		const warned = hushed("warn");
-		let logged: string[];
-		try {
+		const logged = loggedBy("warn", () => {
 			adapter.received(
 				echo(
 					"<command-message>other</command-message>\n<command-name>/other</command-name>",
 					"u-o",
 				),
 			);
-		} finally {
-			logged = warned.mock.calls.map((call) => String(call[0]));
-			warned.mockRestore();
-		}
+		});
 		expect(logged).toEqual([
 			expect.stringMatching(
 				/ran "\/other", which no command DevHub wrote and is waiting on invokes \(waiting: sent:1 "\/cost"\): taken as none of them$/u,
@@ -1599,16 +1562,11 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		adapter.received(echo("go", "u-go"));
 		send(adapter, "/cost");
 		adapter.received(result({ num_turns: 1 }));
-		const warned = hushed("warn");
-		let logged: string[];
-		try {
+		const logged = loggedBy("warn", () => {
 			// A turn the model ran, and not /cost's: /cost was next in line.
 			adapter.received(result({ num_turns: 1 }));
 			adapter.received(result({ num_turns: 1 }));
-		} finally {
-			logged = warned.mock.calls.map((call) => String(call[0]));
-			warned.mockRestore();
-		}
+		});
 		expect(logged).toEqual([
 			expect.stringMatching(
 				/ended a turn without taking sent:2 \("\/cost"\), next in line/u,
@@ -1636,8 +1594,6 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 	});
 });
 
-// Whom DevHub wrote a message for survives a
-// resume, by the uuid it gave the message, which the session file keeps.
 describe("a resumed session's messages of DevHub's", () => {
 	it("say whom DevHub wrote them for, by the uuid the session file keeps; any other is the person's", () => {
 		const writer = new ClaudeAdapter("boot");

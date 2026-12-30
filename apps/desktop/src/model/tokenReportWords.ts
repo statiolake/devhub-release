@@ -1,10 +1,8 @@
 /**
- * The token report's own words, each in both languages it is read in: the
- * Token Manager's Japanese, and the English of `devhub --tell usage`.
- *
- * A report (`tokenReport.ts`) carries a word by its key, and a name (a folder,
- * an Agent, a task) as it is; whoever draws the report says it by
- * `reportText`.
+ * The token report's own words, each in both languages it is read in: the Token
+ * Manager's Japanese, and the English of `devhub --tell usage`. A report
+ * (`tokenReport.ts`) carries a word by its key, and a name (a folder, an Agent,
+ * a task) as it is.
  */
 import { FIVE_HOUR_MINUTES, planWindowName, WEEK_MINUTES } from "./usage.js";
 import type { FigureLanguage } from "./amounts.js";
@@ -14,7 +12,14 @@ import { ORCHESTRATOR_NAME } from "./windowTitles.js";
 const WINDOW_HOURS = String(FIVE_HOUR_MINUTES / 60);
 const WINDOW_DAYS = String(WEEK_MINUTES / (24 * 60));
 
+const unreadFor = (en: string, ja: string) => ({
+  en: `The last ${en}: Claude's window has not been read`,
+  ja: `直近 ${ja}: Claude の枠を読み取れていない`,
+});
+
 type Said = string | ((...of: readonly string[]) => string);
+
+const NOT_OPEN = "DevHub で開いていない";
 
 const WORDS = {
   window5h: { en: "5-hour window", ja: planWindowName("five-hour") },
@@ -28,14 +33,8 @@ const WORDS = {
     en: "Since Claude's window reset",
     ja: "Claude の枠のリセット以降",
   },
-  unread5h: {
-    en: `The last ${WINDOW_HOURS} hours: Claude's window has not been read`,
-    ja: `直近 ${WINDOW_HOURS} 時間: Claude の枠を読み取れていない`,
-  },
-  unreadWeek: {
-    en: `The last ${WINDOW_DAYS} days: Claude's window has not been read`,
-    ja: `直近 ${WINDOW_DAYS} 日: Claude の枠を読み取れていない`,
-  },
+  unread5h: unreadFor(`${WINDOW_HOURS} hours`, `${WINDOW_HOURS} 時間`),
+  unreadWeek: unreadFor(`${WINDOW_DAYS} days`, `${WINDOW_DAYS} 日`),
   sinceMidnight: {
     en: "Since local midnight",
     ja: "ローカル時刻の 0 時以降",
@@ -60,10 +59,10 @@ const WORDS = {
     ja: (cli, machine) => `${cli}（${machine}）`,
   },
   unknownFolder: { en: "Unknown folder", ja: "不明なフォルダ" },
-  notOpen: { en: "Not open in DevHub", ja: "DevHub で開いていない" },
+  notOpen: { en: "Not open in DevHub", ja: NOT_OPEN },
   notOpenOn: {
     en: (machine) => `Not open in DevHub on ${machine}`,
-    ja: (machine) => `DevHub で開いていない（${machine}）`,
+    ja: (machine) => `${NOT_OPEN}（${machine}）`,
   },
   noTask: { en: "No task", ja: "タスクなし" },
 } as const satisfies Readonly<

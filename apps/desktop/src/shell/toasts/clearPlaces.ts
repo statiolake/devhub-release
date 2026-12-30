@@ -2,10 +2,10 @@
  * What the notices never cover (`besidePages.ts`), where it stands on screen
  * now: the foot of a conversation, where the person writes and answers; the
  * status bar; the words they have just asked for, a float at the Editor's
- * cursor (`editor/page/Float.tsx`); and the field the keys go to, which
- * stands at the cursor in a terminal (`grid/imeTextarea.ts`) and the Editor.
- * That one is read when the notices are placed, as they are when the keys go
- * elsewhere, and not followed: they do not move as the person types.
+ * cursor (`editor/page/Float.tsx`); and the field the keys go to, which stands
+ * at the cursor in a terminal (`grid/imeTextarea.ts`) and the Editor. That one
+ * is read when the notices are placed, as they are when the keys go elsewhere,
+ * and not followed: they do not move as the person types.
  */
 
 import { hasNoArea } from "../../model/geometry";
@@ -23,7 +23,7 @@ function tell(): void {
   heard.tell();
 }
 
-/** Those drawn now: one in a region that is kept and not drawn is nowhere. */
+/** One in a region that is kept and not drawn is nowhere. */
 export function clearPlacesNow(stack: HTMLElement): readonly LayoutRect[] {
   const keys = document.activeElement;
   const typed =
@@ -36,12 +36,12 @@ export function clearPlacesNow(stack: HTMLElement): readonly LayoutRect[] {
   });
 }
 
-/** Hear them come, go and change their size, or that of what they stand in. */
+/** Told as they come, go and change their size, or that of what they stand in. */
 export function onClearPlaces(listener: () => void): () => void {
   return heard.add(listener);
 }
 
-/** `element` is kept clear while it is drawn: a `ref`, or called where it moves. */
+/** For a `ref`, or called where it moves. */
 export function keptClear(
   element: HTMLElement | null,
 ): (() => void) | undefined {
@@ -60,7 +60,7 @@ export function keptClear(
   };
 }
 
-/** The same of a float; `at` changes as its place does, undefined: it has none yet. */
+/** `at` changes as the float's place does, undefined: it has none yet. */
 export function useKeptClear(
   element: RefObject<HTMLElement | null>,
   at: string | undefined,

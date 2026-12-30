@@ -1,8 +1,3 @@
-/**
- * What a Claude Code tool call says of itself: what its input asks for (a
- * plan, a change, a subagent) and what its result gave back.
- */
-
 import type { JsonObject } from "../../../../model/jsonValue.js";
 import type { AnsweredQuestions, ToolUseResult, UserBlock } from "./decode.js";
 import { BASH_TOOL, SUBAGENT_TOOLS, todoPlan, TODO_WRITE } from "./tools.js";
@@ -25,7 +20,6 @@ export function toolEntryId(toolUseId: string): EntryId {
 	return entryId(`tool:${toolUseId}`);
 }
 
-/** The plan a call sets: TodoWrite's. */
 export function plannedSteps(
 	name: string,
 	input: JsonObject,
@@ -50,11 +44,6 @@ export function spawnsOf(
 	};
 }
 
-/**
- * The change a file tool's call makes: the CLI's own patch once its result
- * gives one, else what its input asks for (`toolInputDiff.ts`).
- * Undefined for any other tool.
- */
 export function changeOf(
 	name: string,
 	input: JsonObject,
@@ -125,7 +114,6 @@ export function claudeToolOutput(
 	return parts;
 }
 
-/** A text that is the CLI's note of output it saved to a file, as that note; any other, as itself. */
 function persistedPart(text: string, result: ToolUseResult): ToolOutputPart {
 	const found = PERSISTED.exec(text);
 	if (found === null) return { kind: "text", text };
@@ -144,16 +132,12 @@ function persistedPart(text: string, result: ToolUseResult): ToolOutputPart {
 }
 
 /**
- * What the CLI is given as the answer to a question left unanswered. Its
- * protocol has a text for every question and hands it to the model as the
- * answer, so the text says that there is none; read back, it is no answer.
+ * What the CLI is given as the answer to a question left unanswered: its
+ * protocol has a text for every question.
  */
 export const UNANSWERED = "(回答なし: この質問には答えずに送信されました)";
 
-/**
- * What the person answered, question by question, as the CLI recorded it: the
- * record the live answer, a replay and a resumed session all read.
- */
+/** The record the live answer, a replay and a resumed session all read. */
 export function askedOf(answered: AnsweredQuestions): readonly AskedQuestion[] {
 	return answered.questions.map((question) => ({
 		question,

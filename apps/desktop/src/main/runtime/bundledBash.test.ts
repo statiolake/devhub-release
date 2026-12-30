@@ -1,12 +1,5 @@
-/**
- * The bash inside DevHub (`out/bash`, `build:binaries`) and the Claude Agents on
- * this machine that run in it.
- */
-
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rm } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { devhubProduct } from "../product.js";
 import {
@@ -15,9 +8,9 @@ import {
 	bundledBashPath,
 } from "./bundledBash.js";
 import { LocalRuntime } from "./local.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("the bundled bash", () => {
-	// `pnpm test` runs `build:binaries` first.
 	it("is in out/bash and is the pinned version", () => {
 		const bash = bundledBash();
 		expect(bash).toBe(bundledBashPath());
@@ -39,7 +32,7 @@ describe("the bundled bash", () => {
 	});
 
 	it("says what to run when a build has none", async () => {
-		const empty = await mkdtemp(join(tmpdir(), "devhub-no-bash-"));
+		const empty = makeTempDir("devhub-no-bash-");
 		try {
 			expect(bundledBash(empty)).toBeUndefined();
 			expect(bundledBashMissing(empty).message).toContain("build:binaries");

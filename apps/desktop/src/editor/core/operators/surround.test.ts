@@ -349,6 +349,7 @@ describe("N cursors", () => {
     vim("(|a) (‖b)").keys("ds(").is("|a ‖b");
     vim("(|a ‖b) c").keys("ds(").is("‖a b c");
     vim('"|a" "‖b"').keys("cs\"'").is("|'a' ‖'b'");
+    expect(vim("a|b‖c d").keys("csw]").buffer.getValue()).toBe("[abc] d");
     vim("<p>|a</p> <i>‖b</i>").keys("csttem>").is("|<em>a</em> ‖<em>b</em>");
   });
 

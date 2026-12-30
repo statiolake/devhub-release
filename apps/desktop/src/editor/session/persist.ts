@@ -1,13 +1,7 @@
 /**
- * The session as main keeps it per Workspace (`docs/editor.md`
- * "Persistence", `editor-sessions.json`): the buffer list with paths,
- * numbers and last cursors, each window's buffer, cursors and alternate,
- * and the next numbers. Its shape and its reading are
- * `model/editorSessionFile.ts`'s. Where the windows are is the layout
- * tree's, kept with the Workspace; the tree and the windows agree as it
- * reads them (`main/pane/editorPages.ts`). Modified text is hot exit's
- * (`main/editorHost/hotExit.ts`), not this: a restored buffer is unmodified
- * until it says otherwise.
+ * The session as main keeps it (`docs/editor.md` "Persistence"), read by
+ * `model/editorSessionFile.ts`. Modified text is hot exit's
+ * (`main/editorHost/hotExit.ts`).
  */
 
 import type { BufferId } from "../core/types";
@@ -22,8 +16,8 @@ import {
   type Session,
   type SessionStep,
   type Win,
-  type WindowId,
 } from "./model";
+import type { PageId } from "../../model/ids";
 
 export function serializeSession(session: Session): string {
   return storedText({
@@ -39,6 +33,7 @@ export function serializeSession(session: Session): string {
     })),
     windows: [...session.windows.values()].map((w) => ({
       id: w.id,
+      number: w.number,
       buffer: w.buffer,
       ...(w.alternate !== undefined ? { alternate: w.alternate } : {}),
       cursors: [...w.cursorsByBuffer].map(([buffer, places]) => ({
@@ -50,12 +45,8 @@ export function serializeSession(session: Session): string {
 }
 
 /**
- * The session `raw` holds, restored, with the effects that make it live:
- * the windows (each has an engine; the page makes Monaco editors for those
- * whose places are on screen) and the buffers they show. Every buffer
- * starts unmodified, and only those a window shows are loaded; restored
- * cursors are clamped to the text by the page. Anything unsound gives the
- * empty editor.
+ * Only the buffers a window shows are loaded, and none is modified until hot
+ * exit says otherwise.
  */
 export function parseSession(
   raw: string | undefined,
@@ -70,7 +61,7 @@ export function parseSession(
       loaded: false,
       ...changeableBy(b.kind),
     });
-  const windows = new Map<WindowId, Win>();
+  const windows = new Map<PageId, Win>();
   const effects: SessionEffect[] = [];
   for (const { cursors, ...win } of stored.windows) {
     windows.set(win.id, {

@@ -1,10 +1,9 @@
 /**
- * The segmented control (`docs/design/primitives.md`): buttons side by side of
- * which one is chosen, a radio group with its keys (`accessibility/roleKeys.ts`).
- * A press on the chosen one chooses nothing.
+ * The segmented control (`docs/design/primitives.md`): a radio group with its
+ * keys (`accessibility/roleKeys.ts`). A press on the chosen one chooses
+ * nothing.
  */
 
-/** One of a few things chosen between, all of them shown. */
 export interface SegmentedOption<Id extends string = string> {
   readonly id: Id;
   readonly label: string;

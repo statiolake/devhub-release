@@ -1,6 +1,7 @@
+import { loggedBy } from "../../../../model/console.testKit.js";
 import { type RecordedLine } from "../recorded.testKit.js";
 import { seeded } from "../../../../model/random.testKit.js";
-import { fixture } from "./adapter.testKit.js";
+import { aCodexTurn, fixture } from "./adapter.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
 	EMPTY_TRANSCRIPT,
@@ -22,7 +23,6 @@ import {
 	PageFold,
 } from "../conservation.testKit.js";
 import { CodexAdapter, type CodexAdapterOptions } from "./adapter.js";
-import { wireTurn } from "./adapter.testKit.js";
 import { aSend } from "../commands.testKit.js";
 import { ledgerProblems } from "../../../../model/sendLedger.testKit.js";
 
@@ -94,7 +94,7 @@ class Walk {
 
 	perform(command: ConversationCommand): void {
 		const { state } = this.transcript;
-		if (state.phase !== "ready" || state.turn === "rewinding") return;
+		if (state.kind !== "ready" || state.turn === "rewinding") return;
 		for (const line of this.adapter.encode(command)) this.sent(line);
 	}
 
@@ -109,11 +109,11 @@ class Walk {
 			this.running = `turn-${String(this.#turns)}`;
 			this.received({
 				id: call.id,
-				result: { turn: wireTurn(this.running, "inProgress") },
+				result: { turn: aCodexTurn(this.running) },
 			});
 			this.received({
 				method: "turn/started",
-				params: { threadId: MAIN, turn: wireTurn(this.running, "inProgress") },
+				params: { threadId: MAIN, turn: aCodexTurn(this.running) },
 			});
 			this.taken.push({ clientId, text: words, turn: this.running });
 			return;
@@ -159,15 +159,16 @@ class Walk {
 		this.taken = this.taken.filter((each) => each.turn !== ended);
 		this.received({
 			method: "turn/completed",
-			params: { threadId: MAIN, turn: wireTurn(ended, "completed") },
+			params: {
+				threadId: MAIN,
+				turn: aCodexTurn(ended, { status: "completed" }),
+			},
 		});
 	}
 
 	/**
-	 * app-server stopped and started again (Restart session), greeted and on
-	 * the same thread: resumed once a turn has run on it, else started anew
-	 * (Codex keeps no thread nothing was said in), the handshake's thread
-	 * either way.
+	 * app-server stopped and started again (Restart session), greeted and on the
+	 * same thread.
 	 */
 	restart(): void {
 		this.running = undefined;
@@ -221,6 +222,27 @@ function step(walk: Walk, random: () => number): void {
 	}
 }
 
+/** The walk's lines read back: an adapter that has followed them, and its transcript. */
+function replayOf(walk: Walk): {
+	replayed: CodexAdapter;
+	transcript: Transcript;
+} {
+	const replayed = new CodexAdapter(OPTIONS);
+	let transcript: Transcript = EMPTY_TRANSCRIPT;
+	for (const { side, line } of walk.lines) {
+		const step =
+			side === "sent" ? replayed.sent(line) : replayed.received(line);
+		for (const event of step.events) transcript = applyEvent(transcript, event);
+	}
+	return { replayed, transcript };
+}
+
+/** What each turn's end of the walk answered, in order. */
+const endsOf = (walk: Walk): (readonly string[])[] =>
+	walk.transcript.entries.flatMap((entry) =>
+		entry.kind === "turn-end" ? [entry.answers] : [],
+	);
+
 describe("the messages written to Codex", () => {
 	for (const seed of [1, 7, 42, 2024, 31_337]) {
 		it(`are each sending, dropped, or an entry, and a replay says the same (seed ${String(seed)})`, () => {
@@ -234,14 +256,7 @@ describe("the messages written to Codex", () => {
 						`walk ${String(walkNo)} step ${String(n)}`,
 					).toEqual([]);
 				}
-				const replayed = new CodexAdapter(OPTIONS);
-				let transcript = EMPTY_TRANSCRIPT;
-				for (const { side, line } of walk.lines) {
-					const folded =
-						side === "sent" ? replayed.sent(line) : replayed.received(line);
-					for (const event of folded.events)
-						transcript = applyEvent(transcript, event);
-				}
+				const { transcript } = replayOf(walk);
 				expect(sendAccount(transcript)).toEqual(sendAccount(walk.transcript));
 			}
 		});
@@ -270,33 +285,32 @@ describe("the messages written to Codex", () => {
 
 	it("are answered by the turn they went to, even one that ended before app-server answered the write", () => {
 		const walk = new Walk();
-		const ends = () =>
-			walk.transcript.entries.flatMap((entry) =>
-				entry.kind === "turn-end" ? [entry.answers] : [],
-			);
 		walk.perform(aSend("one"));
 		walk.answer(false);
 		walk.perform(aSend("two"));
 		walk.answer(false);
 		walk.handBack();
 		walk.endTurn();
-		expect(ends()).toEqual([["devhub-person-0", "devhub-person-1"]]);
+		expect(endsOf(walk)).toEqual([["devhub-person-0", "devhub-person-1"]]);
 		// The next turn ends before the answer to the write that started it.
 		walk.perform(aSend("three"));
 		const call = walk.calls.shift()!;
 		walk.received({
 			method: "turn/started",
-			params: { threadId: MAIN, turn: wireTurn("late", "inProgress") },
+			params: { threadId: MAIN, turn: aCodexTurn("late") },
 		});
 		walk.received({
 			method: "turn/completed",
-			params: { threadId: MAIN, turn: wireTurn("late", "completed") },
+			params: {
+				threadId: MAIN,
+				turn: aCodexTurn("late", { status: "completed" }),
+			},
 		});
 		walk.received({
 			id: call.id,
-			result: { turn: wireTurn("late", "completed") },
+			result: { turn: aCodexTurn("late", { status: "completed" }) },
 		});
-		expect(ends()).toEqual([
+		expect(endsOf(walk)).toEqual([
 			["devhub-person-0", "devhub-person-1"],
 			["devhub-person-2"],
 		]);
@@ -311,7 +325,6 @@ describe("a message DevHub injects", () => {
 			walk.perform(aSend(text, { origin }));
 		send("one", "person");
 		walk.answer(false);
-		// Steered into the turn "one" started.
 		send("two", "injection");
 		expect(walk.calls.map((call) => call.params.clientUserMessageId)).toEqual([
 			"devhub-injection-1",
@@ -332,21 +345,10 @@ describe("a message DevHub injects", () => {
 			["devhub-injection-1", "injection"],
 		]);
 		walk.endTurn();
-		expect(
-			walk.transcript.entries.flatMap((entry) =>
-				entry.kind === "turn-end" ? [entry.answers] : [],
-			),
-		).toEqual([["devhub-person-0", "devhub-injection-1"]]);
+		expect(endsOf(walk)).toEqual([["devhub-person-0", "devhub-injection-1"]]);
 		expect(walk.problems()).toEqual([]);
 		// A replay takes up the count where it was: the next id is a new one.
-		const replayed = new CodexAdapter(OPTIONS);
-		let transcript = EMPTY_TRANSCRIPT;
-		for (const { side, line } of walk.lines) {
-			const folded =
-				side === "sent" ? replayed.sent(line) : replayed.received(line);
-			for (const event of folded.events)
-				transcript = applyEvent(transcript, event);
-		}
+		const { replayed, transcript } = replayOf(walk);
 		expect(sendAccount(transcript)).toEqual(sendAccount(walk.transcript));
 		const next = replayed.encode(aSend("four"));
 		expect((JSON.parse(next[0]!) as Call).params.clientUserMessageId).toBe(
@@ -364,10 +366,9 @@ describe("whether Codex has a turn open", () => {
 		expect(walk.transcript.turnOpen).toBe(true);
 		walk.endTurn();
 		expect(walk.transcript.turnOpen).toBe(false);
-		// A turn the CLI started by itself.
 		walk.received({
 			method: "turn/started",
-			params: { threadId: MAIN, turn: wireTurn("own", "inProgress") },
+			params: { threadId: MAIN, turn: aCodexTurn("own") },
 		});
 		expect(walk.transcript.turnOpen).toBe(true);
 		walk.running = "own";
@@ -382,14 +383,8 @@ describe("whether Codex has a turn open", () => {
 		expect(walk.transcript.turnOpen).toBe(false);
 		expect(walk.transcript.dropped.at(-1)?.reason).toBe("cli_gone");
 		expect(walk.problems()).toEqual([]);
-		const replayed = new CodexAdapter(OPTIONS);
-		let again: Transcript = EMPTY_TRANSCRIPT;
-		for (const { side, line } of walk.lines) {
-			const step =
-				side === "sent" ? replayed.sent(line) : replayed.received(line);
-			for (const event of step.events) again = applyEvent(again, event);
-		}
-		expect(sendAccount(again)).toEqual(sendAccount(walk.transcript));
+		const { transcript } = replayOf(walk);
+		expect(sendAccount(transcript)).toEqual(sendAccount(walk.transcript));
 	});
 });
 
@@ -400,21 +395,16 @@ describe("a line that breaks the transcript's invariants", () => {
 		const apply = fold.apply.bind(fold);
 		let breakNext = true;
 		fold.apply = (event) => {
-			if (breakNext && event.type === "turn-open") {
+			if (breakNext && event.kind === "turn-open") {
 				breakNext = false;
 				throw new TranscriptInvariantError("a test's broken fold");
 			}
 			apply(event);
 		};
-		const warn = console.warn;
-		const logged: string[] = [];
-		console.warn = (line: string) => logged.push(line);
-		try {
+		const logged = loggedBy("warn", () => {
 			walk.perform(aSend("go"));
 			walk.answer(false);
-		} finally {
-			console.warn = warn;
-		}
+		});
 		expect(logged).toEqual([
 			expect.stringMatching(
 				/a "turn\/started" line DevHub could not follow \(a test's broken fold\); DevHub skipped it$/u,
@@ -425,7 +415,6 @@ describe("a line that breaks the transcript's invariants", () => {
 				(entry) => entry.kind === "notice" && entry.level === "warning",
 			),
 		).toHaveLength(1);
-		// Not spent: the next lines are read.
 		walk.handBack();
 		walk.endTurn();
 		expect(walk.transcript.entries.at(-1)?.kind).toBe("turn-end");

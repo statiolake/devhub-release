@@ -1,16 +1,8 @@
 /**
- * The conservation of messages written, checked on a folded Transcript
- * (`Transcript.dropped`): each message DevHub wrote to the CLI is, at any
- * moment, exactly one of
- * - (a) sending;
- * - (b) taken: an entry no turn's end has answered yet;
- * - (c) answered by exactly one turn's end (`TurnEndEntry.answers`), as an
- *   entry;
- * - (d) dropped —
- * never nowhere, never two, and nothing is an entry, answered or dropped that
- * was never written. The adapters' property tests walk random conversations
- * and check it after every line, and check that a replay of the same lines
- * folds to the same account.
+ * The conservation of messages written, checked on a folded Transcript:
+ * `Transcript.dropped` says the law. The adapters' property tests walk random
+ * conversations and check it after every line, and that a replay of the same
+ * lines folds to the same account.
  */
 import { isDeepStrictEqual } from "node:util";
 import { sendOf } from "../../../model/sendLedger.js";
@@ -21,17 +13,14 @@ import type {
 } from "../../../model/conversation.js";
 
 /**
- * The ids of the messages written: every one ever sending, and any the
- * caller adds. Each message written has an id no message written before it
- * had: one sending under the id of a message already answered or dropped is
- * a `reused` one.
+ * `ids`: every message ever sending, and any the caller adds. `reused`: one
+ * sending under the id of a message already answered or dropped.
  */
 export class WrittenSends {
 	readonly ids = new Set<string>();
 	readonly reused: string[] = [];
 	readonly #settled = new Set<string>();
 
-	/** Note what `transcript` shows sending now, and what it settled. */
 	see(transcript: Transcript): void {
 		for (const each of transcript.sending) {
 			if (this.#settled.has(each.id)) this.reused.push(each.id);
@@ -44,7 +33,6 @@ export class WrittenSends {
 	}
 }
 
-/** What the conservation law says is wrong of `transcript`, given every message `written`. */
 export function conservationProblems(
 	transcript: Transcript,
 	written: ReadonlySet<string>,
@@ -90,10 +78,7 @@ export function conservationProblems(
 	return problems;
 }
 
-/**
- * The account a replay must give again: what is sending, which entry each
- * message is, which turn answered what, what was dropped.
- */
+/** What a replay must give again. */
 export function sendAccount(transcript: Transcript): unknown {
 	return {
 		sending: transcript.sending.map((each) => each.id),
@@ -108,8 +93,8 @@ export function sendAccount(transcript: Transcript): unknown {
 }
 
 /**
- * The page's fold, fed every event of an adapter's steps: its transcript is
- * the adapter's.
+ * The page's fold, fed an adapter's events: its transcript must be the
+ * adapter's.
  */
 export class PageFold {
 	readonly #fold = new TranscriptFold();

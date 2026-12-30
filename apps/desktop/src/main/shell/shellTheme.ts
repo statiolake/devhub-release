@@ -1,17 +1,7 @@
 /**
- * The colour theme DevHub wears, and everything painted from it.
- *
- * `[appearance] theme` selects a theme for each appearance — one name for
- * both, or `light:<name>,dark:<name>` — among the built-in ones and the
- * file's own `[themes.<name>]` (`model/themes/theme.ts`); the appearance the
- * process is in (`appearance.mode`, `appearanceMode.ts`) picks the half.
- * From that one theme:
- *
- * - the shell's palette (`palette()`): the window, every DevHub page, the
- *   questions' dim;
- * - DevHub's terminals: the theme's own colours (`wornTheme()`);
- * - the published theme (`themePublication.ts`);
- * - the Editor's colours (`model/themes/editorRoles.ts`).
+ * The colour theme DevHub wears (`docs/themes.md`), and what is painted from
+ * it: the shell's palette (`palette`), and the theme's own colours for its
+ * terminals (`wornTheme`).
  */
 
 import type { ShellPalette } from "../../model/palette.js";
@@ -44,10 +34,9 @@ function worn(theme: CatalogTheme): Worn {
 }
 
 /**
- * A theme worn for this session only, over what the settings name: the one
- * being looked at while the Theme: Preview… picker moves (`preview`), or the
- * one it chose (`session`). Neither is written anywhere; the next time the
- * settings are applied — a save, a reload, a restart — it is gone.
+ * Over what the settings name, until they are next applied: the theme looked at
+ * while the Theme: Preview… picker moves (`preview`), or the one it chose
+ * (`session`).
  */
 export type TemporaryThemeKind = "preview" | "session";
 
@@ -63,11 +52,10 @@ export class ShellTheme {
 	private temporary: Temporary | undefined;
 	private changed: (() => void) | undefined;
 	private announced: string;
-	/** Problems not yet said, and every one already said (said once each). */
+	/** Not yet said, and every one said (each once). */
 	private readonly pending: string[] = [];
 	private readonly said = new Set<string>();
 
-	/** @param prefersDark Whether the process is in the dark appearance. */
 	constructor(
 		private readonly prefersDark: () => boolean,
 		selection: ThemeSelection = DEFAULT_THEMES,
@@ -83,20 +71,15 @@ export class ShellTheme {
 		this.light = this.read(selection.light, DEFAULT_LIGHT_THEME, "light");
 	}
 
-	/** The settings, read again — at startup, and every time they are saved. */
 	configure(selection: ThemeSelection, custom: readonly Theme[]): void {
 		this.take(selection, custom);
-		// The settings are the answer again: a theme worn for the session
-		// only lasts until they are next applied.
 		this.temporary = undefined;
 		this.announce();
 	}
 
 	/**
-	 * Wear `name` for this session only, whatever the appearance, without
-	 * touching the settings — or, with `undefined`, go back to what they
-	 * name. Throws, with a sentence for the person, when no theme is called
-	 * that; what is worn then is unchanged.
+	 * `undefined`: go back to what the settings name. A name no theme has throws,
+	 * and what is worn stays.
 	 */
 	wearTemporarily(name: string | undefined, kind: TemporaryThemeKind): void {
 		if (name === undefined) {
@@ -113,7 +96,6 @@ export class ShellTheme {
 		this.announce();
 	}
 
-	/** Every theme that can be worn now. */
 	available(): readonly AvailableTheme[] {
 		return this.catalog.list().map((theme) => ({
 			name: theme.name,
@@ -122,12 +104,10 @@ export class ShellTheme {
 		}));
 	}
 
-	/** What the settings name for the appearance the process is in now. */
 	configuredName(): string {
-		return (this.prefersDark() ? this.dark : this.light).theme.name;
+		return this.configured().theme.name;
 	}
 
-	/** What is worn for the session only, if anything, and how. */
 	temporaryTheme():
 		| { readonly name: string; readonly kind: TemporaryThemeKind }
 		| undefined {
@@ -137,27 +117,22 @@ export class ShellTheme {
 		);
 	}
 
-	/** The name of the theme worn now: the temporary one, else the settings'. */
 	wornName(): string {
 		return this.current().theme.name;
 	}
 
-	/** The theme worn now, itself. */
 	wornTheme(): CatalogTheme {
 		return this.current().theme;
 	}
 
-	/** The OS appearance (or `appearance.mode`) changed. */
 	appearanceChanged(): void {
 		this.announce();
 	}
 
-	/** The palette the window and every DevHub page wear. */
 	palette(): ShellPalette {
 		return this.current().palette;
 	}
 
-	/** Who to tell when any of the above changed. */
 	onDidChange(listener: () => void): void {
 		if (this.changed) {
 			throw new InvariantViolation("the shell theme already has a listener");
@@ -165,14 +140,17 @@ export class ShellTheme {
 		this.changed = listener;
 	}
 
-	/** What could not be worn since the last call, each said once. */
 	takeProblems(): readonly string[] {
 		return this.pending.splice(0);
 	}
 
+	private configured(): Worn {
+		return this.prefersDark() ? this.dark : this.light;
+	}
+
 	private current(): Worn {
 		if (this.temporary) return this.temporary.worn;
-		return this.prefersDark() ? this.dark : this.light;
+		return this.configured();
 	}
 
 	private read(name: string, fallback: string, half: ThemeKind): Worn {
@@ -208,7 +186,6 @@ export class ShellTheme {
 
 let current: ShellTheme | undefined;
 
-/** Made once, in `bootstrapShell`, before the shell window exists. */
 export function installShellTheme(theme: ShellTheme): void {
 	if (current) {
 		throw new InvariantViolation("the shell theme is already installed");
@@ -223,7 +200,7 @@ export function shellTheme(): ShellTheme {
 	return current;
 }
 
-/** Whether there is one yet: tests build a window without a theme. */
+/** Tests build a window without a theme. */
 export function shellThemeIfInstalled(): ShellTheme | undefined {
 	return current;
 }

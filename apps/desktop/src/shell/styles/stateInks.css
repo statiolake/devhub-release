@@ -1,14 +1,12 @@
 /*
- * What colour a state is, said once: the ink of a mark by its name
- * (`data-mark` on what holds it, `data-glyph` on the drawing itself), and of a
- * file by how git has it (`data-git`). Each names the ink and draws nothing:
- * whether it is worn at rest, under the pointer, by the mark or by its words is
- * the surface's own rule, which reads the ink with what it wears for a state
- * that names none here (a draft, an Issue closed undone: GitHub draws both
- * grey).
+ * What colour a state is, said once: the ink of a mark by its name (`data-mark`
+ * on what holds it, `data-glyph` on the drawing itself), and of a file by how
+ * git has it (`data-git`). Each names the ink and draws nothing: whether it is
+ * worn at rest, under the pointer, by the mark or by its words is the surface's
+ * own rule.
  */
 
-/* GitHub's own, for the marks of an Issue and a pull request. */
+/* GitHub's own colours. */
 :where(
   [data-mark="issueOpen"],
   [data-glyph="issueOpen"],
@@ -31,8 +29,10 @@
   --state-ink: var(--severity-error);
 }
 
-/* A draft and an Issue closed undone take the surface's quiet ink, also
-   inside something that names a colour. */
+/*
+ * Unset, so they take the surface's quiet ink also inside something that names
+ * a colour: GitHub draws both grey.
+ */
 :where(
   [data-mark="issueNotPlanned"],
   [data-glyph="issueNotPlanned"],
@@ -42,8 +42,7 @@
   --state-ink: initial;
 }
 
-/* What is news on a pull request: a conversation somebody waits on an answer
-   in, and what its CI says. */
+/* A conversation somebody waits on an answer in, and what its CI says. */
 :where([data-mark="conversation"], [data-glyph="conversation"]) {
   --state-ink: var(--status-waiting);
 }
@@ -60,8 +59,7 @@
   --state-ink: var(--status-idle);
 }
 
-/* How git has a file, or what is in a folder (`gitMarks.ts`), in the roles the
-   marks of its lines have. */
+/* In the roles the marks of its lines have (`gitMarks.ts`). */
 :where([data-git="changed"], [data-git="renamed"], [data-git="deleted"]) {
   --git-ink: var(--devhub-editor-role-changed);
 }

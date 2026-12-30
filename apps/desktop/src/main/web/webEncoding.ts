@@ -1,21 +1,17 @@
 /**
- * What goes to a phone compressed, and how: which of the encodings offered a
- * browser takes, and an answer to one of the page's calls, compressed as it
- * is sent. The page and its files are compressed once and kept (`webFiles.ts`).
+ * What goes to a phone compressed, and how.
  *
- * A compressed length tells whether two parts of what was compressed are
- * alike. So nothing goes through here that holds a secret of DevHub's: the
- * session is in a header and never in a body, and a sign-in, a sign-out, the
- * session's own state, a refusal and the event stream are sent as they are.
- * What does is the person's, and holds others' words beside theirs; why that
- * is safe is in `docs/decisions/web-ui.md`, record 10.
+ * A compressed length tells whether two parts of what was compressed are alike.
+ * So nothing goes through here that holds a secret of DevHub's. What does is
+ * the person's, and holds others' words beside theirs; why that is safe is in
+ * `docs/decisions/web-ui.md`, record 10.
  */
 
 import { Readable, type Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { constants, createBrotliCompress, createGzip } from "node:zlib";
 
-/** The encodings an answer is sent in, the best first. */
+/** The best first. A browser asks for brotli over https only. */
 const ENCODINGS = ["br", "gzip"] as const;
 export type Encoding = (typeof ENCODINGS)[number];
 
@@ -36,10 +32,7 @@ export function encodingOf(
 /** An answer in one packet arrives no sooner for being shorter. */
 const WORTH_BYTES = 1_400;
 
-/**
- * How an answer of `body` is compressed for that browser, best first;
- * `undefined`: it goes as it is. A browser asks for brotli over https only.
- */
+/** `undefined`: it goes as it is. */
 export function answerEncoding(
 	accept: string | undefined,
 	body: string,
@@ -69,8 +62,8 @@ export async function sendCompressed(
 	try {
 		await pipeline(Readable.from([body]), compressor[encoding](), to);
 	} catch (error: unknown) {
-		// The phone's connection closed under it: the page asks again by the
-		// call's id. Anything else is DevHub's own failure.
+		// The phone's connection closed under it. Anything else is DevHub's own
+		// failure.
 		if (!isGone(error)) throw error;
 	}
 }

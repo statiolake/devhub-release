@@ -1,10 +1,10 @@
 /**
- * What the Electron test (`test/editor/editor-under-electron.mjs`) reads
- * and drives: `window.devhubEditorProbe`. It reaches the current window's
- * editor and engine through the controller, and changes the session only
- * by its steps, as a command would.
+ * What the Electron test (`test/editor/editor-under-electron.mjs`) reads and
+ * drives: `window.devhubEditorProbe`. It changes the session only by its steps,
+ * as a command would.
  */
 
+import type { LayoutDirection } from "../../model/layoutPlaces";
 import type { FloatSide } from "../core/languageFeatures";
 import { later } from "../../model/later";
 import type { CmdlineKind } from "../core/cmdline";
@@ -13,8 +13,9 @@ import { isLargeModel } from "../monaco/options";
 import { exCommandLine } from "../core/actions/cmdline";
 import { machineFile } from "../../model/workspaceFile";
 import { positionAtWantX } from "../core/change";
+import { placesInOrder } from "../core/cursors";
 import type { CursorPlaces, Pos } from "../core/types";
-import { primaryOf, comparePos, caret } from "../core/types";
+import { primaryOf, posEquals, caret } from "../core/types";
 import { selectionsToPlaces } from "../monaco/buffer";
 import { languageFacts } from "../monaco/languageConfig";
 import { editorWorkersStarted, monaco } from "../monaco/load";
@@ -27,12 +28,7 @@ import {
 } from "../session/model";
 import { openPath } from "../session/open";
 import { nextTab } from "../session/treeTabs";
-import {
-  closeWindow,
-  splitWindow,
-  tabWindow,
-  type SplitSide,
-} from "../session/windows";
+import { closeWindow, splitWindow, tabWindow } from "../session/windows";
 import type { EditorController } from "./controller";
 import { floatParts } from "./floatParts";
 import { TREE_ELEMENT_CLASS, type FileTree } from "./fileTree/tree";
@@ -47,7 +43,6 @@ export interface ProbeOptions {
   readonly tree: FileTree;
   readonly pickers: Pickers;
   readonly page: HTMLElement;
-  /** What the page draws in the float layer, over its box: its question, float and pickers (`mount.tsx`). */
   readonly floats: HTMLElement;
   readonly errors: readonly string[];
   readonly cspViolations: readonly string[];
@@ -55,19 +50,19 @@ export interface ProbeOptions {
   readonly background: () => string | undefined;
   /** The control for the no-leak test: Monaco with no listener in front. */
   readonly listen: (on: boolean) => void;
-  /** Files are read only once the returned release is called: a test types while a window's file is being read. */
+  /**
+   * Until the returned release is called: a test types while a window's file is
+   * being read.
+   */
   readonly holdReads: () => () => void;
 }
 
 function sortedPlaces(
   positions: readonly (readonly [number, number])[],
 ): CursorPlaces {
-  const cursors = positions.map(([lineNumber, column]) => {
-    return caret({ lineNumber, column });
-  });
-  const primary = cursors[0];
-  const sorted = [...cursors].sort((a, b) => comparePos(a.head, b.head));
-  return { cursors: sorted, primary: sorted.indexOf(primary) };
+  return placesInOrder(
+    positions.map(([lineNumber, column]) => caret({ lineNumber, column })),
+  );
 }
 
 const plain = (p: Pos) => [p.lineNumber, p.column];
@@ -76,13 +71,12 @@ export function installProbe(options: ProbeOptions): void {
   const { controller: c, page, floats } = options;
   let releaseReads: (() => void) | undefined;
   const m = () => c.current();
-  /** Where `el` is in the page, in its pixels. */
   const rectIn = (el: Element | null | undefined) =>
     el ? rectInPage(page, el) : null;
   /**
-   * Whether a pane command an engine sent waits for the tree's answer (the
-   * keys after it held meanwhile): a probe call that typed one resolves
-   * once it has settled, as a person sees the window it made before typing on.
+   * The keys after such a command are held meanwhile: a probe call that typed
+   * one resolves once it has settled, as a person sees the window it made
+   * before typing on.
    */
   const paneWaiting = () =>
     [...c.windows.mounted.values()].some(
@@ -92,33 +86,28 @@ export function installProbe(options: ProbeOptions): void {
     while (paneWaiting()) await later(2);
   };
   const probe = {
-    // Monaco's features, fed by fakes and driven by commands.
     ...featuresProbe(c),
     value: () => m().model.getValue(),
     versionId: () => m().model.getVersionId(),
-    /** The current model's size, without reading its text (the large-files bench). */
+    /** The text itself is not read (the large-files bench). */
     size: () => ({
       lines: m().model.getLineCount(),
       length: m().model.getValueLength(),
       tooLargeForTokenization: isLargeModel(m().model),
     }),
-    /** One line of the current model. */
     line: (n: number) => m().model.getLineContent(n),
-    /** `editor.incremental_search` / `editor.incremental_command`: the command line's text as typed so far. */
+    /** As the command line's text is typed. */
     previewLine: (kind: CmdlineKind, text: string) => {
       c.line.previewSearch(kind, text);
     },
-    /** The command line typed after `/`, `?` or `:` ends with `<CR>`. */
     submitLine: (text: string) => {
       c.line.handleLine(text);
     },
-    /** Send what the page has not sent yet (the session, hot exit) now. */
     flushSave: () => {
       c.persistence.flushSave();
     },
     mode: () => m().engine.mode,
     message: () => m().engine.message?.text,
-    /** The message, where it is an error: what it is, and its words. */
     error: () => {
       const said = m().engine.message;
       return said?.error === true
@@ -127,7 +116,6 @@ export function installProbe(options: ProbeOptions): void {
     },
     errors: () => [...options.errors],
     outsideChanges: () => c.texts.outsideChanges,
-    /** What stands about each buffer's file (`BufferFiles.syncFileNotices`): key, words and buttons. */
     fileNotices: () =>
       [...c.files.allFacts()].flatMap(([buffer, facts]) =>
         facts.map(({ notice: one }) => ({
@@ -138,7 +126,6 @@ export function installProbe(options: ProbeOptions): void {
           actions: (one.actions ?? []).map((action) => action.label),
         })),
       ),
-    /** Press button `index` of the file notice `key`, as its pane's button does. */
     pressFileNotice: (key: string, index: number) => {
       for (const facts of c.files.allFacts().values()) {
         const action = facts.find((one) => one.notice.key === key)?.notice
@@ -152,7 +139,7 @@ export function installProbe(options: ProbeOptions): void {
     },
     commits: () => c.commits,
     clipboard: () => c.clipboard.read(),
-    /** Monaco's selections: [anchor line, anchor column, head line, head column], primary first. */
+    /** [anchor line, anchor column, head line, head column], primary first. */
     selections: () =>
       (m().editor.getSelections() ?? []).map((s) => [
         s.selectionStartLineNumber,
@@ -160,7 +147,7 @@ export function installProbe(options: ProbeOptions): void {
         s.positionLineNumber,
         s.positionColumn,
       ]),
-    /** The engine's cursors: [head line, head column, anchor line, anchor column], and the primary. */
+    /** [head line, head column, anchor line, anchor column]. */
     cursors: () => ({
       cursors: m().engine.cursors.cursors.map((cur) => [
         ...plain(cur.head),
@@ -168,7 +155,7 @@ export function installProbe(options: ProbeOptions): void {
       ]),
       primary: m().engine.cursors.primary,
     }),
-    /** Whether Monaco's selections are the engine's carets (normal mode). */
+    /** In normal mode they are. */
     monacoHasEngineCarets: () => {
       const shown = selectionsToPlaces(m().editor.getSelections() ?? []);
       const set = m().engine.cursors;
@@ -177,8 +164,8 @@ export function installProbe(options: ProbeOptions): void {
         shown.cursors.length === set.cursors.length &&
         shown.cursors.every(
           (cur, i) =>
-            comparePos(cur.head, set.cursors[i].head) === 0 &&
-            comparePos(cur.anchor, cur.head) === 0,
+            posEquals(cur.head, set.cursors[i].head) &&
+            posEquals(cur.anchor, cur.head),
         )
       );
     },
@@ -189,14 +176,14 @@ export function installProbe(options: ProbeOptions): void {
       const layer = m().host.querySelector(".cursors-layer");
       return layer !== null && getComputedStyle(layer).display !== "none";
     },
-    /** Cursors at these 1-based positions, the first primary, as a click would put them. */
+    /** Lines and columns from 1, the first primary, as a click would put them. */
     setCursors: (positions: readonly (readonly [number, number])[]) => {
       const now = m();
       c.run(now, () => {
         now.engine.handleViewCursors(sortedPlaces(positions));
       });
     },
-    /** Replace the current buffer's text (outside the engine: not counted as a leak). */
+    /** Outside the engine, and not counted as a leak. */
     setValue: (text: string) => {
       const now = m();
       c.texts.changing(() => {
@@ -207,7 +194,7 @@ export function installProbe(options: ProbeOptions): void {
         now.engine.handleViewCursors(sortedPlaces([[1, 1]]));
       });
     },
-    /** One insert primitive, straight to the view, whatever the mode. */
+    /** Straight to the view, whatever the mode. */
     primitive: (
       name:
         | "type"
@@ -226,9 +213,8 @@ export function installProbe(options: ProbeOptions): void {
     },
     listen: options.listen,
     /**
-     * The current window's engine runs `line` as the line it waits for,
-     * the controller not told: something under the open line takes it
-     * from it (`keepLine`'s line that no window can take again).
+     * The controller is not told: something under the open line takes it from
+     * it (`keepLine`'s line that no window can take again).
      */
     runUnderLine: (line: string) => {
       const now = m();
@@ -236,7 +222,6 @@ export function installProbe(options: ProbeOptions): void {
         now.engine.handleLine(line);
       });
     },
-    /** Hold every file read until `releaseReads()`. */
     holdReads: () => {
       releaseReads?.();
       releaseReads = options.holdReads();
@@ -245,7 +230,7 @@ export function installProbe(options: ProbeOptions): void {
       releaseReads?.();
       releaseReads = undefined;
     },
-    /** Show the engine's cursors again (after the control let Monaco move them). */
+    /** After the control let Monaco move them. */
     show: () => {
       m().view.showCursors(m().engine.cursors, m().engine.mode);
     },
@@ -255,7 +240,6 @@ export function installProbe(options: ProbeOptions): void {
     modelOptions: (o: monaco.editor.ITextModelUpdateOptions) => {
       m().model.updateOptions(o);
     },
-    /** One of the current editor's options, by its `EditorOption` name (`lineNumbers`, `wordWrap`). */
     editorOption: (name: keyof typeof monaco.editor.EditorOption) =>
       JSON.parse(
         JSON.stringify(
@@ -265,7 +249,6 @@ export function installProbe(options: ProbeOptions): void {
     updateOptions: (o: monaco.editor.IEditorOptions) => {
       m().editor.updateOptions(o);
     },
-    /** The page (the tree's area) at this size: its places, and the windows at them, laid out again. */
     layout: (width: number, height: number) => {
       page.style.right = "auto";
       page.style.bottom = "auto";
@@ -284,7 +267,6 @@ export function installProbe(options: ProbeOptions): void {
       if (!at || !rect) return undefined;
       return { x: rect.left + at.left, y: rect.top + at.top + at.height / 2 };
     },
-    // The View, as the engine sees it.
     viewLineCount: () => m().view.viewLineCount(),
     viewLineRange: (v: number) => m().view.viewLineRange(v),
     modelToView: (l: number, col: number) =>
@@ -292,14 +274,11 @@ export function installProbe(options: ProbeOptions): void {
     viewToModel: (v: number, col: number) =>
       m().view.viewToModel({ viewLine: v, column: col }),
     visibleViewLines: () => m().view.visibleViewLines(),
-    /** The folds, as the engine sees them. */
     folds: () => m().view.folding.regions(),
-    /** The current buffer's language facts (`CommandContext.language`, `languageConfig.ts`). */
     language: () => languageFacts(m().model.getLanguageId()),
     xOf: (l: number, col: number) =>
       m().view.xOf({ lineNumber: l, column: col }),
     positionAtX: (v: number, x: number) => m().view.positionAtX(v, x),
-    /** Where `j` lands from a curswant x (`change.ts`' own helper). */
     positionAtWantX: (l: number, x: number) => positionAtWantX(m().view, l, x),
     scrollToViewLine: (v: number, at: ScrollPlace) => {
       m().view.scrollToViewLine(v, at);
@@ -314,7 +293,7 @@ export function installProbe(options: ProbeOptions): void {
     }),
     cspViolations: () => [...options.cspViolations],
     workersStarted: editorWorkersStarted,
-    /** A diff computed in the editor worker: the worker answers under the CSP. */
+    /** The worker answers under the CSP. */
     diffInWorker: () =>
       new Promise<number>((resolve, reject) => {
         const host = document.createElement("div");
@@ -338,22 +317,18 @@ export function installProbe(options: ProbeOptions): void {
         });
       }),
 
-    // ---- the session: what the keys do, as steps -------------------------------
-    /** One key, by the page's own input path (the current window's engine). */
+    /** By the page's own input path. */
     key: (k: string) => {
       c.target.handleKey(k);
       return paneSettled();
     },
-    /** Once no pane command waits for the tree (after keys sent as input events). */
+    /** After keys sent as input events. */
     paneSettled,
     /**
      * `keys` given one by one, `gap` ms apart (the first at once), and every
-     * frame for `ms` sampled: the scroll top as drawn and where it is going,
-     * and the primary's caret block as drawn: the text of the row it sits on
-     * (the `.view-line` its middle is in), with the text it should be on;
-     * and how many keys were handled by then, the last at `lastKey` ms (the
-     * gaps are timers, which a busy machine runs late: what a key's scroll
-     * is timed from is when it came).
+     * frame for `ms` sampled: the caret's row is the `.view-line` its middle is
+     * in. `lastKey` is there because the gaps are timers, which a busy machine
+     * runs late: what a key's scroll is timed from is when it came.
      */
     scrollFrames: (keys: readonly string[], gap: number, ms: number) =>
       new Promise<unknown[]>((resolve) => {
@@ -396,7 +371,7 @@ export function installProbe(options: ProbeOptions): void {
             target: view.geometry.targetScrollTop(),
             line: head.lineNumber,
             want: m().model.getLineContent(head.lineNumber),
-            // the caret drawn inside the editor's box, on the text of `on`
+            // Inside the editor's box, on the text of `on`.
             shown:
               caret !== undefined &&
               box !== undefined &&
@@ -413,29 +388,24 @@ export function installProbe(options: ProbeOptions): void {
         requestAnimationFrame(sample);
       }),
     targetScrollTop: () => m().view.geometry.targetScrollTop(),
-    /** Whether the current window's editor has the keys. */
     currentFocused: () => m().editor.hasTextFocus(),
     /**
-     * `:sp` (`above`) / `:vs` (`left`) of the current window. These and the
-     * other steps here settle once the tree has answered their pane command.
+     * `:sp` (`above`), `:vs` (`left`). It settles, as the other steps here do,
+     * once the tree has answered its pane command.
      */
-    split: (side: SplitSide) => c.apply(splitWindow(c.session, { side })),
-    /** `:q` of the current window. */
+    split: (side: LayoutDirection) => c.apply(splitWindow(c.session, { side })),
     close: () => c.apply(closeWindow(c.session, {})),
     tabNew: () => c.apply(tabWindow(c.session, { buffer: "new" })),
-    /** Open a file in the current window, as `:e` and the pickers do. */
     open: (path: string) =>
       c.apply(openPath(c.session, { file: machineFile(path) })),
-    /** `:e!`, as its step: the current buffer's file read again. */
     reloadFromDisk: () => {
       const win = c.session.windows.get(m().window);
       if (win)
         c.apply(ok(c.session, [{ type: "reloadBuffer", buffer: win.buffer }]));
     },
     /**
-     * The open picker: its source, and as the one picker draws it —
-     * the query, the rows (item keys, in order, the first 50), how many the
-     * query keeps, the selection — and how its search stands.
+     * The first 50 rows by their item keys, in order; how many the query keeps
+     * is `count`.
      */
     picker: () => {
       const state = options.pickers.state;
@@ -463,7 +433,6 @@ export function installProbe(options: ProbeOptions): void {
           document.activeElement === field,
       };
     },
-    /** The file the current window shows (its absolute path), and the primary cursor. */
     where: () => {
       const s = c.session;
       const win = s.windows.get(m().window);
@@ -478,14 +447,12 @@ export function installProbe(options: ProbeOptions): void {
         cursor: plain(primaryOf(m().engine.cursors).head),
       };
     },
-    /** An ex command line, submitted. */
     ex: async (line: string) => {
       await paneSettled();
       c.act(exCommandLine);
       c.line.handleLine(line);
       await paneSettled();
     },
-    /** The current buffer as the session has it: modified, the conflict flag. */
     buffer: () => {
       const win = c.session.windows.get(m().window);
       const entry = win && c.session.buffers.get(win.buffer);
@@ -496,7 +463,6 @@ export function installProbe(options: ProbeOptions): void {
       };
     },
     nextTab: () => c.apply(nextTab(c.session, c.places.tabs(), undefined)),
-    /** The windows on screen: id, editor rectangle, status text, current. */
     windows: () =>
       c.chrome.now().windows.map((one) => {
         const mounted = c.windows.mounted.get(one.window);
@@ -508,12 +474,9 @@ export function installProbe(options: ProbeOptions): void {
           value: mounted?.model.getValue(),
         };
       }),
-    /** The tree's tabs as the Editor last heard them. */
     tabs: () => c.places.tabs(),
-    /** The command input: the line being typed (with its caret and focus). */
     cmdline: () => {
-      // `:` `/` `?` are one command line (`CommandLine.tsx`, `lineEditor.ts`),
-      // drawn where every line is (`lineLayer.ts`): the document's, not the page's
+      // Drawn in the document's line layer (`lineLayer.ts`), not in the page.
       const lineRoot = document.querySelector(`.${LINE_EDITOR}`);
       const line = lineRoot === null ? undefined : lineEditorIn(lineRoot);
       return {
@@ -521,13 +484,10 @@ export function installProbe(options: ProbeOptions): void {
         value: line?.text ?? null,
         caret: line?.caret ?? null,
         focused: line?.focused ?? false,
-        /** The command line's Vim mode (it starts in insert). */
         mode: line?.mode ?? null,
-        /** Why the line failed, under the field. */
         note:
           document.querySelector(".devhub-editor-cmdline-note")?.textContent ??
           null,
-        /** What a search line finds (`3/17`), and whether it is none. */
         count:
           document.querySelector(".devhub-editor-cmdline-count")?.textContent ??
           null,
@@ -535,13 +495,12 @@ export function installProbe(options: ProbeOptions): void {
           document
             .querySelector(".devhub-editor-cmdline-count")
             ?.hasAttribute("data-none") ?? false,
-        /** A float's text at the cursor (`sayAtCursor`), if one is open. */
         float:
           floats.querySelector(".devhub-editor-float")?.textContent?.trim() ??
           null,
       };
     },
-    /** Open a float at a position of the current window (`K`'s seam), unfocused. */
+    /** `K`'s seam; it opens unfocused. */
     openFloat: (
       lineNumber: number,
       column: number,
@@ -558,7 +517,6 @@ export function installProbe(options: ProbeOptions): void {
     closeFloat: () => {
       c.float.close();
     },
-    /** The float as drawn: its box, side, whether it has the keys, its scroll, and its anchor and area. */
     float: () => {
       const el = floats.querySelector<HTMLElement>(".devhub-editor-float");
       if (!el) return null;
@@ -599,7 +557,6 @@ export function installProbe(options: ProbeOptions): void {
           window: one.window,
           frame: mounted === undefined ? null : rectIn(mounted.frame),
           host: mounted === undefined ? null : rectIn(mounted.host),
-          /** The window's path line, over its editor. */
           path: rectIn(mounted?.frame.querySelector(".devhub-editor-path")),
           monaco: rectIn(mounted?.host.querySelector(".monaco-editor")),
           layout: info ? { width: info.width, height: info.height } : null,
@@ -610,7 +567,6 @@ export function installProbe(options: ProbeOptions): void {
       tabs: c.places.tabs().tabs.length,
       currentTab: c.places.tabs().active,
     }),
-    /** The file tree: open, whether it has the keys (the DOM's focus), its rows as drawn, the cursor's. */
     tree: () => {
       const pane = document.querySelector<HTMLElement>(
         `.${TREE_ELEMENT_CLASS}`,
@@ -618,8 +574,8 @@ export function installProbe(options: ProbeOptions): void {
       const view = options.tree.view();
       return {
         open: options.tree.open,
-        // The keys are in its window (the tree is drawn over the window's
-        // editor, whose input has them).
+        // The keys are in its window: the tree is drawn over the window's
+        // editor, whose input has them.
         focused:
           pane
             ?.closest(".devhub-editor-window")
@@ -638,14 +594,12 @@ export function installProbe(options: ProbeOptions): void {
     treeRoot: (path: string) => {
       options.tree.changeRoot(path);
     },
-    /** Every buffer's path, and whether it is listed and loaded (`:ls`). */
     bufferPaths: () =>
       [...c.session.buffers.values()].map((one) => ({
         path: one.file?.path,
         listed: one.listed,
         loaded: one.loaded,
       })),
-    /** The current buffer's path, if it is a file's. */
     bufferPath: () => {
       const s = c.session;
       return s.buffers.get(currentWindowIfAny(s)?.buffer ?? 0)?.file?.path;

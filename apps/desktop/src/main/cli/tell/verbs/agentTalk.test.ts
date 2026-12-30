@@ -1,8 +1,3 @@
-/**
- * `devhub --tell agent send|read|requests|answer|interrupt`: what an Agent is
- * told, and what it asks.
- */
-
 import { DEVHUB_SUBJECT } from "../../../../model/subject.js";
 import { anEscalationRecord } from "../../../../model/escalations.testKit.js";
 import {
@@ -12,8 +7,12 @@ import {
 	aQuestion,
 	aPendingRequest,
 } from "../../../../model/conversation.testKit.js";
-import { anAgentId } from "../../../../model/ids.testKit.js";
-import { taskId, escalationId } from "../../../../model/orchestrationIds.js";
+import {
+	anAgentId,
+	anEscalationId,
+	aTaskId,
+	anEscalationNumber,
+} from "../../../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { COMMANDS } from "../../../../model/commands.js";
 import { parseTellArguments, type TellCommand } from "../command.js";
@@ -33,17 +32,11 @@ import {
 	setup,
 	withAgent,
 	viaSocket,
+	waitsForAny,
 	said,
 	PAST,
 	desktop,
 } from "../service.testKit.js";
-
-/** `devhub --tell agent wait --any`, given up after a second. */
-const waitsForAny = (
-	service: Parameters<typeof viaSocket>[0],
-	coordinator: Parameters<typeof viaSocket>[2],
-) =>
-	viaSocket(service, ["agent", "wait", "--any", "--timeout", "1"], coordinator);
 
 describe("what an agent is told, asked and answered", () => {
 	it("resolves an agent by id prefix or name, and says when it cannot", async () => {
@@ -78,7 +71,9 @@ describe("what an agent is told, asked and answered", () => {
 
 	it("asks an Agent for the leader of it, and for whoever has the grant", async () => {
 		const { service, ports, conversation } = setup();
-		ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
+		ports.service.leaderTurns.assign(
+			anAgentId("bbbb2222-0000-4000-8000-000000000000"),
+		);
 		const granted = new Set<string>();
 		Object.assign(ports, {
 			browser: {
@@ -87,18 +82,20 @@ describe("what an agent is told, asked and answered", () => {
 		});
 		const ask = (by: typeof coordinator | undefined) =>
 			service.run({ verb: "agent-ask", agent: "aaaa", text: "why?" }, by);
-		// Not one it leads: the leader needs the grant as any Agent does.
+		// Not one it leads.
 		await expect(ask(coordinator)).rejects.toThrow(
 			/Coordinator.*「ほかのエージェントに横で聞く」の許可がない.*リーダーが自分のメンバーに聞くときだけ.*マスターに一度こう頼み/u,
 		);
-		withAgent(ports, "aaaa1111-0000", { managed: true });
+		withAgent(ports, "aaaa1111-0000-4000-8000-000000000000", { managed: true });
 		expect((await ask(coordinator)).message).toBe("config.toml");
-		const other = parsePaneOrigin("local\tw1\tcccc3333-0000");
+		const other = parsePaneOrigin(
+			"local\tf0000000-0000-4000-8000-000000000001\tcccc3333-0000-4000-8000-000000000000",
+		);
 		await expect(ask(other)).rejects.toThrow(/許可がない/u);
 		expect(conversation.asides).toHaveLength(1);
-		granted.add("cccc3333-0000");
+		granted.add("cccc3333-0000-4000-8000-000000000000");
 		expect((await ask(other)).message).toBe("config.toml");
-		// The person needs none.
+		// The person.
 		expect((await ask(undefined)).message).toBe("config.toml");
 	});
 
@@ -108,7 +105,7 @@ describe("what an agent is told, asked and answered", () => {
 			service.run({ verb: "agent-send", agent: "aaaa", text: "hi" }, undefined);
 		expect((await send()).message).toContain("(番が終わるまで保留)");
 		conversation.state = "idle";
-		// Sent to an idle agent, it starts the turn.
+		// It starts the turn.
 		const submit = vi.spyOn(conversation, "submit").mockImplementation(() => {
 			conversation.state = "running";
 			return Promise.resolve("written");
@@ -116,7 +113,7 @@ describe("what an agent is told, asked and answered", () => {
 		const answer = await send();
 		expect(answer.message).not.toContain("保留");
 		expect(answer.data).toMatchObject({ queued: false });
-		// No turn runs, and it waits all the same: its CLI is starting.
+		// No turn runs: its CLI is starting.
 		submit.mockRestore();
 		conversation.state = "connecting";
 		const held = await send();
@@ -166,7 +163,11 @@ describe("what an agent is told, asked and answered", () => {
 	it("reads a transcript tail and goes on from its cursor", async () => {
 		const { service, conversation } = setup();
 		const first = await service.run(
-			{ verb: "agent-read", agent: "aaaa1111-0000", last: 2 },
+			{
+				verb: "agent-read",
+				agent: "aaaa1111-0000-4000-8000-000000000000",
+				last: 2,
+			},
 			undefined,
 		);
 		expect(first.message).toBe(
@@ -182,7 +183,11 @@ describe("what an agent is told, asked and answered", () => {
 			}),
 		];
 		const next = await service.run(
-			{ verb: "agent-read", agent: "aaaa1111-0000", since: "e3" },
+			{
+				verb: "agent-read",
+				agent: "aaaa1111-0000-4000-8000-000000000000",
+				since: "e3",
+			},
 			undefined,
 		);
 		expect(next.message.split("\n")[0]).toBe("[Bash] npm test (succeeded)");
@@ -210,7 +215,7 @@ describe("what an agent is told, asked and answered", () => {
 		expect(conversation.loops).toEqual([
 			{
 				request: {
-					action: "set",
+					kind: "set",
 					instruction: "look",
 					every: 600_000,
 					times: undefined,
@@ -220,13 +225,15 @@ describe("what an agent is told, asked and answered", () => {
 		]);
 		expect(answer.message).toContain("10 分ごと");
 		expect(answer.message).toContain(
-			"devhub --tell agent loop aaaa1111-0000 stop",
+			"devhub --tell agent loop aaaa1111-0000-4000-8000-000000000000 stop",
 		);
 	});
 
 	it("takes an Agent's own loop with no Agent named, and asks a person for one", async () => {
 		const { service, conversation } = setup();
-		const self = parsePaneOrigin("local\tw1\taaaa1111-0000");
+		const self = parsePaneOrigin(
+			"local\tf0000000-0000-4000-8000-000000000001\taaaa1111-0000-4000-8000-000000000000",
+		);
 		const answer = await service.run(
 			{
 				verb: "agent-loop",
@@ -240,7 +247,7 @@ describe("what an agent is told, asked and answered", () => {
 		expect(conversation.loops[0]?.by).toEqual({ kind: "self" });
 		expect(answer.message).toContain("devhub --tell agent loop stop");
 		await service.run({ verb: "agent-loop", action: "stop" }, self);
-		expect(conversation.loops[1]?.request).toEqual({ action: "stop" });
+		expect(conversation.loops[1]?.request).toEqual({ kind: "stop" });
 		await expect(
 			service.run({ verb: "agent-loop", action: "stop" }, undefined),
 		).rejects.toThrow("どのエージェントの繰り返しか");
@@ -282,7 +289,7 @@ describe("what an agent is told, asked and answered", () => {
 					values: { "Which database?": "SQLite" },
 					notes: {
 						"Which database?":
-							"devhub CLI で Coordinator (bbbb2222-0000) が回答",
+							"devhub CLI で Coordinator (bbbb2222-0000-4000-8000-000000000000) が回答",
 					},
 				},
 			},
@@ -304,7 +311,7 @@ describe("what an agent is told, asked and answered", () => {
 
 	describe("a permission prompt, passed on by the leader", () => {
 		const ASKED = {
-			agentId: anAgentId("aaaa1111-0000"),
+			agentId: anAgentId("aaaa1111-0000-4000-8000-000000000000"),
 			request: requestId("req-2"),
 		};
 		const answered = (
@@ -312,8 +319,8 @@ describe("what an agent is told, asked and answered", () => {
 			asked = ASKED,
 		): Escalation =>
 			anEscalationRecord({
-				id: escalationId(7),
-				taskId: taskId(1),
+				id: anEscalationId(7),
+				taskId: aTaskId(1),
 				title: "許可の確認: Claude 1",
 				origin: "devhub",
 				kind: "question",
@@ -332,7 +339,9 @@ describe("what an agent is told, asked and answered", () => {
 			});
 		const leader = (escalations: readonly Escalation[]) => {
 			const { service, ports, conversation } = setup();
-			ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
+			ports.service.leaderTurns.assign(
+				anAgentId("bbbb2222-0000-4000-8000-000000000000"),
+			);
 			ports.service.escalations.all = () => escalations;
 			const run = (
 				args: Partial<Extract<TellCommand, { verb: "agent-answer" }>> = {},
@@ -369,14 +378,13 @@ describe("what an agent is told, asked and answered", () => {
 		});
 
 		it("refuses past an answer the person gave to anything but this prompt's own escalation: a leader's proceed answered すすめてよい on the member's task is not an Allow", async () => {
-			// The leader's proceed, shown on the task while the member waited
-			// on the prompt, answered; the prompt's own escalation, about no
-			// task beside it, not.
+			// The leader's proceed, shown on the task while the member waited on the
+			// prompt, is answered; the prompt's own escalation is not.
 			const { answer: _answer, ...open } = answered();
 			const { conversation, run } = leader([
 				anEscalationRecord({
-					id: escalationId(5),
-					taskId: taskId(1),
+					id: anEscalationId(5),
+					taskId: aTaskId(1),
 					title: "公開してよいか",
 					origin: "leader",
 					kind: "question",
@@ -387,7 +395,7 @@ describe("what an agent is told, asked and answered", () => {
 					},
 					answer: { markdown: "すすめてよい", at: 1, option: "すすめてよい" },
 				}),
-				{ ...open, id: escalationId(8) },
+				{ ...open, id: anEscalationId(8), number: anEscalationNumber(8) },
 			]);
 			await expect(run()).rejects.toThrow(
 				/Claude 1 の許可の確認 req-2 にマスターはまだ答えていません/u,
@@ -407,7 +415,14 @@ describe("what an agent is told, asked and answered", () => {
 				const made = leader([
 					...(earlier === undefined
 						? []
-						: [{ ...answered(), id: escalationId(6), answer: earlier }]),
+						: [
+								{
+									...answered(),
+									id: anEscalationId(6),
+									number: anEscalationNumber(6),
+									answer: earlier,
+								},
+							]),
 					{ ...answered(), answer },
 				]);
 				made.conversation.pending = [{ ...permission, choices }];
@@ -501,7 +516,9 @@ describe("what an agent is told, asked and answered", () => {
 		await expect(
 			service.run(
 				{ verb: "agent-answer", agent: "aaaa", request: "req-1", options: [1] },
-				parsePaneOrigin("local\tw1\taaaa1111-0000"),
+				parsePaneOrigin(
+					"local\tf0000000-0000-4000-8000-000000000001\taaaa1111-0000-4000-8000-000000000000",
+				),
 			),
 		).rejects.toThrow(/エージェントは自分の問いに答えられません/);
 		await expect(
@@ -553,10 +570,10 @@ describe("agent read, long entries", () => {
 		);
 		const lines = answer.message.split("\n");
 		expect(lines).toContain(
-			`${"x".repeat(1999)}… (省略。全 12,340 文字: devhub --tell agent read aaaa1111-0000 --entry e4)`,
+			`${"x".repeat(1999)}… (省略。全 12,340 文字: devhub --tell agent read aaaa1111-0000-4000-8000-000000000000 --entry e4)`,
 		);
 		expect(lines).toContain(
-			"[Bash] make test (failed) (省略。全 57 文字: devhub --tell agent read aaaa1111-0000 --entry e5)",
+			"[Bash] make test (failed) (省略。全 57 文字: devhub --tell agent read aaaa1111-0000-4000-8000-000000000000 --entry e5)",
 		);
 		expect(lines).toContain("On it.");
 		expect(answer.data).toMatchObject({
@@ -621,23 +638,21 @@ describe("agent read, long entries", () => {
 	it("moves no cursor for --entry: what was read stays read, what was not stays news", async () => {
 		const { service, conversation } = withLong();
 		await viaSocket(service, ["agent", "read", "aaaa"], coordinator);
-		// Reading an old entry whole does not make the newer ones unread...
 		await viaSocket(
 			service,
 			["agent", "read", "aaaa", "--entry", "e2"],
 			coordinator,
 		);
-		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+		expect((await waitsForAny(service)).data).toMatchObject({
 			reached: false,
 		});
-		// ...and reading one does not mark what came after it as read.
 		conversation.log = [...conversation.log, said("e6")];
 		await viaSocket(
 			service,
 			["agent", "read", "aaaa", "--entry", "e6"],
 			coordinator,
 		);
-		expect((await waitsForAny(service, coordinator)).data).toMatchObject({
+		expect((await waitsForAny(service)).data).toMatchObject({
 			reached: true,
 			ready: [{ since: "e5", cursor: "e6" }],
 		});
@@ -663,8 +678,14 @@ describe("no command line answers a permission prompt", () => {
 		["agent", "wait", "--all", "--timeout", "1"],
 		["agent", "stop", "aaaa"],
 		["agent", "restart", "aaaa"],
-		["session", "list", "--workspace", "w1"],
-		["agent", "resume", "c1aa-0001", "--workspace", "w1"],
+		["session", "list", "--workspace", "f0000000-0000-4000-8000-000000000001"],
+		[
+			"agent",
+			"resume",
+			"c1aa-0001",
+			"--workspace",
+			"f0000000-0000-4000-8000-000000000001",
+		],
 		["agent", "list"],
 		["command", "list"],
 		["run", "next_agent"],
@@ -686,7 +707,6 @@ describe("no command line answers a permission prompt", () => {
 		expect(conversation.pending.map((request) => request.id)).toContain(
 			"req-2",
 		);
-		// What the CLI refuses before anything is sent.
 		expect(
 			parseTellArguments(["agent", "answer", "a", "r", "--allow"]),
 		).toEqual({
@@ -739,15 +759,13 @@ describe("no command line answers a permission prompt", () => {
 		const permission = source.indexOf("async function answerPermission(");
 		expect(permission).toBeGreaterThan(0);
 		const [question, prompt] = calls.map((one) => one.at) as [number, number];
-		// The question's, behind the questions-only check, outside the
-		// permission path.
+		// The question's, behind the questions-only check.
 		const guard = source.indexOf('request.subject.kind !== "question"');
 		expect(guard).toBeGreaterThan(0);
 		expect(guard).toBeLessThan(question);
 		expect(question < permission || question > prompt).toBe(true);
-		// The permission prompt's: only the leader's, only past the person's
-		// own answer to the escalation raised for it (`promptAnswered`, whose
-		// rule `escalationRules.test.ts` pins).
+		// The permission prompt's: only the leader's, only past the person's own
+		// answer (`promptAnswered`).
 		const body = source.slice(permission, prompt);
 		expect(body).toContain('call.who() !== "leader"');
 		expect(body).toContain("const answered = promptAnswered(");
@@ -855,8 +873,10 @@ describe("a request of several questions, answered in one call", () => {
 					kind: "answers",
 					values: { "q-db": "SQLite", "q-lang": ["TypeScript", "Rust"] },
 					notes: {
-						"q-db": "devhub CLI で Coordinator (bbbb2222-0000) が回答",
-						"q-lang": "devhub CLI で Coordinator (bbbb2222-0000) が回答",
+						"q-db":
+							"devhub CLI で Coordinator (bbbb2222-0000-4000-8000-000000000000) が回答",
+						"q-lang":
+							"devhub CLI で Coordinator (bbbb2222-0000-4000-8000-000000000000) が回答",
 					},
 				},
 			},
@@ -909,7 +929,7 @@ describe("a request of several questions, answered in one call", () => {
 			coordinator,
 		);
 		expect(said.message).toContain(
-			'質問 3 ("CI"), 質問 4 ("Name") には答えていません。',
+			'質問 3 ("CI"), 質問 4 ("Name") には答えていません (答えがないとエージェントに伝わる)。',
 		);
 		const { answer } = conversation.answered[0]!;
 		expect(answer.kind === "answers" && Object.keys(answer.values)).toEqual([

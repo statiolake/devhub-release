@@ -1,27 +1,11 @@
 /**
- * The messages DevHub holds that wait (`Transcript.pending`, but for one on
- * its way, which is drawn where it will land), drawn at the end of the
- * transcript — after the activity line, in the same scroll as everything
- * else — in the order they go. They are words not yet sent, so they read
- * as the next lines of the conversation, and a long one scrolls away with the
- * rest instead of standing over it.
- *
- * The person's and DevHub's own (a template's, the Orchestrator's, an
- * extension's) are in one list: each is the bubble it will be once sent, with
- * whose it is said as it is then, not yet solid, under one quiet line that
- * says what it waits for and where. What can be done to it is at that line's
- * end, which stays put whatever the bubble's width is. Each can be sent now (a running turn takes
- * it in as it goes) or removed, and the person's changed in place. One open to be changed is held
- * by main, unsent, from Edit until Save or Cancel, and let go if it goes away
- * with it open; the caret starts at the end of its words, and the keyboard it
- * had is the composer's once it closes. A long one is cut
- * to a few lines (`Clip`), with Show all under it.
- *
- * What is being changed is part of the Agent's draft (`Composer`): the list
- * reports each open edit's words (`reportEdit`), and the keyboard leaving one
- * tells main the draft at once (`flushDraft`).
+ * The messages DevHub holds that wait (`Transcript.pending`, but for one on its
+ * way, which is drawn where it will land), at the end of the transcript in the
+ * order they go (docs/agent-gui.md, "Messages that wait, and sending one into a
+ * turn").
  */
 
+import { ONCE_IT_CAN_TAKE } from "../../model/agentLoop";
 import { AskButton } from "../components/AskButton";
 import { BusyGlyph } from "../components/BusyGlyph";
 import { busyMarks } from "../components/busyMarks";
@@ -61,17 +45,9 @@ import { waitsForGoodTurn } from "../../model/conversationReadings";
 import { saysNothing } from "../../model/draft";
 
 /**
- * What a held message says about itself, in the one quiet line over its
- * bubble: that it is queued and where, that it is being changed, or why it
- * was not sent. What waits for more than its turn says for what, as it would
- * wait for no reason seen: one behind a message that was not sent, for the
- * person to decide about that one, since the order they were sent in is kept;
- * one of DevHub's under review, for its wording to be agreed to; one of
- * DevHub's after a turn that failed, for a turn that ends well; any while what
- * the Agent runs on may not be asked for more, for that, with what the person
- * can do (`Transcript.withheld`). The longer
- * account of what "queued" means is the line's tooltip (`PENDING_TOOLTIP`),
- * not a second line under every message.
+ * What a held message says about itself, in the one quiet line over its bubble.
+ * What waits for more than its turn says for what, as it would wait for no
+ * reason seen.
  */
 export function pendingStatus(
   message: PendingMessage,
@@ -100,9 +76,7 @@ export function pendingStatus(
   return waits;
 }
 
-/** What "queued" means, said once, under the pointer. */
-export const PENDING_TOOLTIP =
-  "実行中のターンの後、エージェントが受け取れるようになったら送信";
+export const PENDING_TOOLTIP = `実行中のターンの後、${ONCE_IT_CAN_TAKE}送信`;
 
 export type ReportEdit = (
   pending: PendingId,
@@ -135,9 +109,8 @@ export function usePendingEdits(): {
 }
 
 /**
- * The held messages, oldest first; nothing when none is held. Drawn again
- * only when they or the state change, not with each delta of the answer
- * above them.
+ * Drawn again only when they or the state change, not with each delta of the
+ * answer above them.
  */
 export const QueuedMessages = memo(function QueuedMessages({
   pending,
@@ -150,7 +123,10 @@ export const QueuedMessages = memo(function QueuedMessages({
 }: Pick<Transcript, "pending" | "state" | "unasked" | "withheld"> & {
   /** The last turn failed (`lastEnd`): DevHub's own wait until one has ended well. */
   readonly afterFailure: boolean;
-  /** Its changed words while one is open to be changed, else `undefined`: part of the draft. */
+  /**
+   * The words of one while it is open to be changed, else `undefined`: part of
+   * the draft.
+   */
   readonly reportEdit: ReportEdit;
   /** Tell main the draft now: the keyboard left a message being changed. */
   readonly flushDraft: () => void;
@@ -180,10 +156,6 @@ export const QueuedMessages = memo(function QueuedMessages({
   );
 });
 
-/**
- * One message DevHub holds, with what can be done to it: Send now, Edit (in
- * place: ⌘Return saves, Esc gives it up) and Remove.
- */
 function PendingItem({
   message,
   position,
@@ -199,7 +171,6 @@ function PendingItem({
   /** Its place in the queue, from 1. */
   readonly position: number;
   readonly total: number;
-  /** A message before it was not sent: it waits until that one is sent or removed. */
   readonly behindUnsent: boolean;
   readonly afterFailure: boolean;
   readonly canSendNow: boolean;

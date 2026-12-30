@@ -1,9 +1,3 @@
-/**
- * シークレット over IPC: only the Settings window's own page is answered, a
- * request of another shape is refused without repeating it, a change is
- * told as the whole list, and a window closed unanswered waits for nothing.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Family } from "../../ipc/calls.js";
 import { EXTENSION_CALLS } from "../../ipc/extensions.js";
@@ -11,7 +5,7 @@ import { SECRET_CALLS, type SecretsWire } from "../../ipc/secrets.js";
 import { SETTINGS_CALLS } from "../../ipc/settings.js";
 import { TRUST_CALLS } from "../../ipc/trust.js";
 import { Refusal } from "../../model/refusal.js";
-import { fakeOf } from "../../model/fake.testKit.js";
+import { settingsHostOf } from "./settingsWindow.testKit.js";
 import { aPage, FakeWindow, windowIpc } from "./pageWindow.testKit.js";
 
 vi.mock("../electron.js", async () => import("./pageWindow.testKit.js"));
@@ -19,7 +13,6 @@ vi.mock("../electron.js", async () => import("./pageWindow.testKit.js"));
 const { installSettingsWindow, openSettingsWindow, settingsWindow } =
 	await import("./settingsWindow.js");
 
-/** A test value: no secret. */
 const VALUE = "value-for-tests-only";
 const LIST: SecretsWire = { store: "file", rows: [] };
 
@@ -36,30 +29,17 @@ const secrets = {
 		return () => undefined;
 	},
 };
-installSettingsWindow(
-	fakeOf<Parameters<typeof installSettingsWindow>[0]>("SettingsHost", {
-		preloadPath: "/preload.js",
-		secrets,
-		themes: undefined,
-		trust: undefined,
-		extensions: undefined,
-		claudeApiKeyState: undefined,
-		readApiKeyAgain: undefined,
-	}),
-);
+installSettingsWindow(settingsHostOf({ secrets }));
 
 type Page = ReturnType<typeof aPage>;
 
-/** `channel`, asked by `contents`' main frame. */
 const ask = (contents: Page, channel: string, ...args: unknown[]) =>
 	windowIpc.ask(contents, { channel }, ...args);
 
-/** `contents` begins to listen to the secrets. */
 const listen = (contents: Page) => {
 	void windowIpc.tell(contents, SECRET_CALLS.onSecrets);
 };
 
-/** What `contents` was told of the secrets. */
 const told = (contents: Page) =>
 	contents.send.mock.calls.filter(
 		([channel]) => channel === SECRET_CALLS.onSecrets.channel,
@@ -77,12 +57,12 @@ describe("シークレット over IPC", () => {
 		listen(settings);
 		await vi.waitFor(() => {
 			expect(told(settings)).toEqual([
-				[SECRET_CALLS.onSecrets.channel, { value: LIST }],
+				[SECRET_CALLS.onSecrets.channel, { kind: "ok", value: LIST }],
 			]);
 		});
 		const other = aPage("devhub-app://shell/settings.html");
 		listen(other);
-		// Nor is anything else of the Settings window's.
+		// Nor anything else of the Settings window's.
 		const asked = [SECRET_CALLS, SETTINGS_CALLS, TRUST_CALLS, EXTENSION_CALLS]
 			.flatMap((family): readonly Family[string][] => Object.values(family))
 			.filter((member) => member.kind === "call");
@@ -132,13 +112,14 @@ describe("シークレット over IPC", () => {
 		secrets.list.mockResolvedValueOnce(more);
 		changed();
 		await vi.waitFor(() => {
-			expect(told(settings)[1]?.[1]).toEqual({ value: more });
+			expect(told(settings)[1]?.[1]).toEqual({ kind: "ok", value: more });
 		});
 		secrets.list.mockRejectedValueOnce(new Refusal("応答なし"));
 		await ask(settings, SECRET_CALLS.readAgain.channel);
 		await vi.waitFor(() => {
 			expect(told(settings)[2]?.[1]).toMatchObject({
-				unread: { detail: expect.stringContaining("応答なし") as string },
+				kind: "refused",
+				refusal: { detail: expect.stringContaining("応答なし") as string },
 			});
 		});
 	});

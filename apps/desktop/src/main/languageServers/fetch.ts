@@ -1,60 +1,44 @@
 /**
  * The one place a language-server package's bytes come from the network
- * (`docs/bundled-binaries.md`, "The third exception"): mason-registry's
- * latest release (`registryFeed.ts`), a GitHub release asset a package
- * names, a `pkg:generic` package's URLs, and the pinned Python a `pkg:pypi`
- * package runs on (pip, run here, fetches the package itself: `pip.ts`). Every fetch is made here, on this machine,
- * with the injected fetcher (main gives Electron's `net.fetch`, the tests
- * a fake); a place DevHub delivers to never reaches the internet.
+ * (`docs/bundled-binaries.md`, "The third exception"), but for what npm, pip
+ * and a place's `go` fetch themselves. Main gives Electron's `net.fetch`, the
+ * tests a fake.
  */
 
 import { failureText } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
+import { sha256Hex } from "../../model/sha256.js";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { GITHUB_API } from "../shell/githubHttp.js";
 
-/** The part of `fetch` a download uses: a URL and, for an API, its headers. */
 export type PackageFetcher = (
 	url: string,
 	init?: { readonly headers: Readonly<Record<string, string>> },
 ) => Promise<Response>;
 
-/**
- * mason-registry: the release its own workflow cuts on every push
- * (`mason-org/actions/registry-release`), whose `registry.json.zip` is the
- * compiled registry and whose `checksums.txt` states its sha256. DevHub
- * follows the latest one (`registryFeed.ts`).
- */
 export const MASON_REGISTRY = {
 	repository: "mason-org/mason-registry",
 	asset: "registry.json.zip",
 	checksums: "checksums.txt",
 } as const;
 
-/** One build of it: its archive, and the archive's digest. */
-export interface PythonDownload {
+/** A file on the network, and the digest its publisher states. */
+export interface PublishedFile {
 	readonly url: string;
 	readonly sha256: string;
 }
 
-/**
- * The Python DevHub delivers for a `pkg:pypi` package:
- * python-build-standalone's `install_only_stripped` CPython (Astral's
- * builds: a relocatable CPython whose top is `python/`, pip inside), one per
- * target, pinned by release and sha256 (from the release's `SHA256SUMS`).
- * Downloaded here when a package needs it and delivered to the place by
- * digest, as a package is; `python.ts`.
- */
 export interface PythonPin {
-	/** CPython's version, for `pip --python-version` and a sentence. */
 	readonly version: string;
 	/** By mason target name (`linux_x64_gnu`, `darwin_arm64`). */
-	readonly builds: Readonly<Record<string, PythonDownload>>;
+	readonly builds: Readonly<Record<string, PublishedFile>>;
 }
 
 const PYTHON_RELEASE = "20261201";
 const PYTHON_VERSION = "3.13.18";
 
-function pythonBuild(triple: string, sha256: string): PythonDownload {
+function pythonBuild(triple: string, sha256: string): PublishedFile {
 	return {
 		url: githubAssetUrl(
 			"astral-sh/python-build-standalone",
@@ -97,15 +81,13 @@ export const PYTHON: PythonPin = {
 	},
 };
 
-/** Where pip finds packages: PyPI's simple index. */
 export const PYPI_INDEX = "https://pypi.org/simple";
 
-/** GitHub's REST answer for a repository's latest release. */
 export function latestReleaseUrl(repository: string): string {
 	return `${GITHUB_API}/repos/${repository}/releases/latest`;
 }
 
-/** A GitHub release asset's URL (mason's `github.download_url_template`). */
+/** mason's `github.download_url_template`. */
 export function githubAssetUrl(
 	repository: string,
 	tag: string,
@@ -114,18 +96,13 @@ export function githubAssetUrl(
 	return `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}/${file}`;
 }
 
-/**
- * What came from `url` is not what its publisher says it is, by its digest:
- * a download cut short, or changed on the way. It is not used.
- */
-export function notWhatWasPublished(url: string, message: string): Refusal {
+function notWhatWasPublished(url: string, message: string): Refusal {
 	return new Refusal(
 		message,
 		`${url} の中身が、公開されているものと一致しないため、使いませんでした。ダウンロードが途中で切れた可能性があります。もう一度試してください。`,
 	);
 }
 
-/** The bytes at `url`, or a sentence naming it and what went wrong. */
 export async function download(
 	fetcher: PackageFetcher,
 	url: string,
@@ -152,4 +129,26 @@ export async function download(
 		);
 	}
 	return new Uint8Array(bytes);
+}
+
+/** `mismatch` words the refusal for the log, of what the bytes hash to. */
+export async function downloadPublished(
+	fetcher: PackageFetcher,
+	{ url, sha256 }: PublishedFile,
+	mismatch: (actual: string) => string,
+): Promise<Uint8Array> {
+	const bytes = await download(fetcher, url);
+	const actual = sha256Hex(bytes);
+	if (actual !== sha256) throw notWhatWasPublished(url, mismatch(actual));
+	return bytes;
+}
+
+/** None when it is missing or damaged. */
+export async function keptDownload(
+	path: string,
+	sha256: string,
+): Promise<Uint8Array | undefined> {
+	if (!existsSync(path)) return undefined;
+	const bytes = new Uint8Array(await readFile(path));
+	return sha256Hex(bytes) === sha256 ? bytes : undefined;
 }

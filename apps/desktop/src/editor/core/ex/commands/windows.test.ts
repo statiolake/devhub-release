@@ -1,30 +1,17 @@
-/**
- * `:sp :vs :new :vne :q :q! :clo :on :wq :x :qa :qa! :wqa :xa` through the
- * command line: each the tree's pane command (`docs/decisions/layout.md`),
- * and what follows it — the rest of the line, the next line typed
- * ahead, the rest of `:normal` — waiting for the tree's answer. `w` and
- * `wa` are stand-ins for `files.ts`'s under their exact ids.
- */
+/** `w` and `wa` are stand-ins for `files.ts`'s under their exact ids. */
 
 import { coded } from "../../../../model/vimErrors";
 import { describe, expect, it } from "vitest";
 import { SessionStore } from "../../../session/host";
-import {
-  bufferOf,
-  currentWindow,
-  ok,
-  type Session,
-} from "../../../session/model";
+import { bufferOf, currentWindow, ok } from "../../../session/model";
 import { updateBuffer } from "../../../session/buffers";
 import { setModified } from "../../../session/session.testKit";
-import { goToWindow, openWindow } from "../../../session/windows";
 import { defineEx } from "../../registry";
 import type { StringBuffer } from "../../stringBuffer";
-import { FakeTree, oneWindow } from "../../tree.testKit";
+import { FakeTree, oneWindow, splitWords, aWindow } from "../../tree.testKit";
 import { vim as harness } from "../../vim.testKit";
 import { VIM_WINDOW_ENTRIES } from "../../windowKeys.testKit";
 
-/** Window 1 on buffer 1 ("a"), in a fake tree. */
 function one(modified = false): FakeTree {
   const t = new FakeTree(oneWindow("a"));
   if (modified) t.store.update((s) => setModified(s, 1, true));
@@ -70,33 +57,13 @@ function vim(text: string, s: SessionStore, w = writer()) {
   };
 }
 
-/** The words of a split of window 1's place on buffer `buffer`. */
-const splitOf = (direction: string, buffer: number, ...rest: string[]) => [
-  "split",
-  direction,
-  "--of",
-  "editor:1",
-  "--kind",
-  "editor",
-  "--buffer",
-  String(buffer),
-  "--focus",
-  ...rest,
-];
-
-/** The tree made window 2 from window 1 and gave it the keyboard. */
-const madeTwo = (s: Session) => {
-  const made = openWindow(s, { from: 1 });
-  return goToWindow(made.step.session, made.window, { place: false });
-};
-
 describe(":sp :vs :new :vne", () => {
   it("split the window's place, on the same buffer or a new one", () => {
     for (const [line, words] of [
-      [":sp<CR>", splitOf("down", 1)],
-      [":vs<CR>", splitOf("right", 1)],
-      [":new<CR>", splitOf("down", 2)],
-      [":vne<CR>", splitOf("right", 2)],
+      [":sp<CR>", splitWords("down", 1)],
+      [":vs<CR>", splitWords("right", 1)],
+      [":new<CR>", splitWords("down", 2)],
+      [":vne<CR>", splitWords("right", 2)],
     ] as const) {
       const t = one();
       vim("a‖bc", t.store).v.keys(line);
@@ -115,10 +82,10 @@ describe(":sp :vs :new :vne", () => {
     const t = one();
     const { v } = vim("a‖bc", t.store);
     v.keys(":3sp<CR>");
-    expect(t.last).toEqual(splitOf("down", 1, "--size", "3"));
+    expect(t.last).toEqual(splitWords("down", 1, ["--focus", "--size", "3"]));
     const u = one();
     vim("a‖bc", u.store).v.keys(":20vs<CR>");
-    expect(u.last).toEqual(splitOf("right", 1, "--size", "20"));
+    expect(u.last).toEqual(splitWords("right", 1, ["--focus", "--size", "20"]));
     const w = one();
     vim("a‖bc", w.store).v.keys(":4sp b.txt<CR>");
     expect(w.last?.slice(-2)).toEqual(["--size", "4"]);
@@ -156,8 +123,8 @@ describe("what follows a window command waits for the tree", () => {
     const { v } = vim("a‖bc", t.store);
     v.keys(":vs | s/a/A/<CR>");
     expect(v.buffer.getValue()).toBe("abc");
-    await t.answer(madeTwo);
-    expect(currentWindow(t.store.state).id).toBe(2);
+    await t.made();
+    expect(currentWindow(t.store.state).id).toBe(aWindow(2));
     expect(v.buffer.getValue()).toBe("Abc");
   });
 
@@ -167,10 +134,7 @@ describe("what follows a window command waits for the tree", () => {
     v.keys(":tabnew<CR>:e b<CR>");
     expect(t.sent).toHaveLength(1);
     expect(currentWindow(t.store.state).buffer).toBe(1);
-    await t.answer((s) => {
-      const made = openWindow(s, { buffer: 2 });
-      return goToWindow(made.step.session, made.window, { place: false });
-    });
+    await t.made();
     expect(
       bufferOf(t.store.state, currentWindow(t.store.state).buffer).file?.path,
     ).toBe("/work/b");
@@ -190,9 +154,9 @@ describe("what follows a window command waits for the tree", () => {
 describe(":q :q! :clo :on", () => {
   it("close the window's place through the one close rule; ! forces", () => {
     for (const [line, words] of [
-      [":q<CR>", ["close", "editor:1", "--top"]],
-      [":clo<CR>", ["close", "editor:1", "--top"]],
-      [":q!<CR>", ["close", "editor:1", "--top", "--force"]],
+      [":q<CR>", ["close", `editor:${aWindow(1)}`, "--top"]],
+      [":clo<CR>", ["close", `editor:${aWindow(1)}`, "--top"]],
+      [":q!<CR>", ["close", `editor:${aWindow(1)}`, "--top", "--force"]],
     ] as const) {
       const t = one();
       vim("a‖bc", t.store).v.keys(line);
@@ -208,7 +172,9 @@ describe(":q :q! :clo :on", () => {
     expect(v.engine.message?.code).toBe("E37");
     expect(t.sent).toEqual([]);
     v.keys(":q!<CR>");
-    expect(t.sent).toEqual([["close", "editor:1", "--top", "--force"]]);
+    expect(t.sent).toEqual([
+      ["close", `editor:${aWindow(1)}`, "--top", "--force"],
+    ]);
   });
 
   it("the tree's refusal is the command's error", async () => {
@@ -237,7 +203,7 @@ describe(":wq :x", () => {
     const { v, w } = vim("a‖bc", t.store);
     v.keys(":wq<CR>");
     expect(w.calls).toEqual(["write"]);
-    expect(t.sent).toEqual([["close", "editor:1", "--top"]]);
+    expect(t.sent).toEqual([["close", `editor:${aWindow(1)}`, "--top"]]);
   });
 
   it(":wq! and :wq file pass them on", () => {
@@ -246,7 +212,9 @@ describe(":wq :x", () => {
     v.keys(":wq! out.txt<CR>");
     expect(w.calls).toEqual(["write! out.txt"]);
     // The buffer's own changes are not in out.txt's place: `!` closes over them.
-    expect(t.sent).toEqual([["close", "editor:1", "--top", "--force"]]);
+    expect(t.sent).toEqual([
+      ["close", `editor:${aWindow(1)}`, "--top", "--force"],
+    ]);
   });
 
   it("the ! of :wq! is the write's: the close asks as :q does", () => {
@@ -254,7 +222,7 @@ describe(":wq :x", () => {
     const { v, w } = vim("a‖bc", t.store);
     v.keys(":wq!<CR>");
     expect(w.calls).toEqual(["write!"]);
-    expect(t.sent).toEqual([["close", "editor:1", "--top"]]);
+    expect(t.sent).toEqual([["close", `editor:${aWindow(1)}`, "--top"]]);
   });
 
   it(":x writes only a modified buffer", () => {
@@ -262,7 +230,7 @@ describe(":wq :x", () => {
     const a = vim("a‖bc", clean.store);
     a.v.keys(":x<CR>");
     expect(a.w.calls).toEqual([]);
-    expect(clean.sent).toEqual([["close", "editor:1", "--top"]]);
+    expect(clean.sent).toEqual([["close", `editor:${aWindow(1)}`, "--top"]]);
     const dirty = one(true);
     const b = vim("a‖bc", dirty.store);
     b.v.keys(":x<CR>");
@@ -281,11 +249,24 @@ describe(":wq :x", () => {
 describe(":qa :qa! :wqa :xa: every Editor window, all or none", () => {
   it(":qa :quitall close every place of the Editor's kind; ! forces", () => {
     for (const [line, words] of [
-      [":qa<CR>", ["close", "editor:1", "--scope", "kind", "--top"]],
-      [":quitall<CR>", ["close", "editor:1", "--scope", "kind", "--top"]],
+      [
+        ":qa<CR>",
+        ["close", `editor:${aWindow(1)}`, "--scope", "kind", "--top"],
+      ],
+      [
+        ":quitall<CR>",
+        ["close", `editor:${aWindow(1)}`, "--scope", "kind", "--top"],
+      ],
       [
         ":qa!<CR>",
-        ["close", "editor:1", "--scope", "kind", "--top", "--force"],
+        [
+          "close",
+          `editor:${aWindow(1)}`,
+          "--scope",
+          "kind",
+          "--top",
+          "--force",
+        ],
       ],
     ] as const) {
       const t = one();
@@ -301,7 +282,7 @@ describe(":qa :qa! :wqa :xa: every Editor window, all or none", () => {
       v.keys(line);
       expect(w.calls).toEqual(["wall"]);
       expect(t.sent).toEqual([
-        ["close", "editor:1", "--scope", "kind", "--top"],
+        ["close", `editor:${aWindow(1)}`, "--scope", "kind", "--top"],
       ]);
     }
   });
@@ -312,7 +293,9 @@ describe(":qa :qa! :wqa :xa: every Editor window, all or none", () => {
     v.keys(":wqa!<CR>");
     expect(w.calls).toEqual(["wall!"]);
     // What was typed while the write was under way is not dropped by it.
-    expect(t.sent).toEqual([["close", "editor:1", "--scope", "kind", "--top"]]);
+    expect(t.sent).toEqual([
+      ["close", `editor:${aWindow(1)}`, "--scope", "kind", "--top"],
+    ]);
   });
 
   it("a write that fails closes nothing", () => {

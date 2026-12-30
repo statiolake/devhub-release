@@ -1,12 +1,10 @@
 /**
- * The Codex adapter driven the way the conversation drives it: every line it
- * writes — the opening, an encoded command, a reply — goes back through `sent`
- * once written, and every event is folded with the one fold.
+ * The Codex adapter driven the way the conversation drives it: each line it
+ * writes goes back through `sent` once written.
  */
 
 import { textOrJson } from "../../../../model/jsonValue.js";
-import { recordedLines } from "../recorded.testKit.js";
-import { printedLines } from "../recorded.testKit.js";
+import { follow, printedLines, recordedLines } from "../recorded.testKit.js";
 import { sessionId } from "../../../../model/ids.js";
 import { readFileSync } from "node:fs";
 import { CodexAdapter, type CodexAdapterOptions } from "./adapter.js";
@@ -61,7 +59,6 @@ export class Harness {
 		return step;
 	}
 
-	/** A line reached app-server's stdin: it is written, and then the adapter hears of it. */
 	private write(line: string): void {
 		this.written.push(line);
 		this.lines.push({ sent: true, line });
@@ -83,7 +80,6 @@ export class Harness {
 		for (const line of this.adapter.encode(command)) this.write(line);
 	}
 
-	/** Takes back the turns from a message on, as the conversation does with a plan to write. */
 	rewind(message: string): void {
 		const plan = this.adapter.rewind(entryId(message));
 		if (plan.kind !== "write")
@@ -95,7 +91,6 @@ export class Harness {
 		this.fold(this.adapter.configure(which, id));
 	}
 
-	/** The written lines since `from`, parsed. */
 	writesSince(from: number): unknown[] {
 		return this.written.slice(from).map((line) => JSON.parse(line) as unknown);
 	}
@@ -109,6 +104,28 @@ export class Harness {
 		if (found === undefined) throw new Error(`no entry ${id}`);
 		return found;
 	}
+}
+
+/** A conversation app-server has greeted and told who is signed in: its thread is asked for, and not answered. */
+export function askingForThread(options?: CodexAdapterOptions): Harness {
+	const harness = new Harness(options);
+	harness.start();
+	for (const line of fixture("handshake.handwritten.ndjson").slice(0, 2))
+		harness.receive(line);
+	return harness;
+}
+
+/**
+ * `live` read back from its journals by a DevHub started anew: what was
+ * written first, then what came, so that whatever it writes it writes again.
+ */
+export function replayOf(live: Harness): Harness {
+	const replayed = new Harness();
+	for (const line of live.written)
+		for (const event of replayed.adapter.sent(line).events)
+			replayed.transcript = applyEvent(replayed.transcript, event);
+	for (const line of live.received) replayed.receive(line);
+	return replayed;
 }
 
 /** A conversation past its handshake, ready for a first turn. */
@@ -206,23 +223,8 @@ export function played(
 		new URL(`./fixtures/${name}`, import.meta.url),
 		"utf8",
 	);
-	for (const { side, line } of recordedLines(text))
-		if (side === "sent") adapter.sent(line);
-		else adapter.received(line);
-	return adapter;
+	return follow(adapter, recordedLines(text));
 }
-
-/** A turn as `codex app-server` answers it. */
-export const wireTurn = (id: string, status: string) => ({
-	id,
-	items: [],
-	itemsView: "notLoaded",
-	status,
-	error: null,
-	startedAt: null,
-	completedAt: null,
-	durationMs: null,
-});
 
 /** A thread past one whole turn, "go", with both approvals accepted. */
 export function oneTurn(): Harness {
@@ -230,7 +232,7 @@ export function oneTurn(): Harness {
 	harness.command(aSend("go"));
 	for (const line of fixture("turn.handwritten.ndjson")) {
 		for (const event of harness.receive(line).events) {
-			if (event.type === "request-opened") {
+			if (event.kind === "request-opened") {
 				harness.command({
 					kind: "answer",
 					request: event.request.id,
@@ -242,7 +244,7 @@ export function oneTurn(): Harness {
 	return harness;
 }
 
-/** A turn as the App Server writes it, under way and with nothing in it: a test names what its case is about. */
+/** A turn as the App Server writes it, under way and with nothing in it. */
 export const aCodexTurn = (
 	id: string,
 	over: Readonly<Record<string, unknown>> = {},

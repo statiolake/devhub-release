@@ -1,34 +1,23 @@
 /**
  * What is raised to the master on a task, in one format whatever it is
- * (`docs/orchestrator.md`, "Escalations", "困りごと"): an escalation
- * (`!N`) or a 困りごと (「困りごと N」). Both
- * read the same — the number, the title, the line saying where it came
- * from, the body, then its buttons — in the graph's popover and on the
- * task's page alike. What marks a trouble is attributes of this one
- * format: its kind (`data-kind`, its label 「困りごと N」 in the danger's colour),
- * its own numbering. The page's and the popover's are two placements of it,
- * the same for either kind.
+ * (`docs/orchestrator.md`, "Escalations", "困りごと"): an escalation (`!N`) or
+ * a 困りごと (「困りごと N」).
  *
- * Its buttons are not in it: whatever the kind, they are the quick replies
- * of the composer the caller puts under it (`OrchestratorComposer.tsx`) — an
- * escalation's options (「完了」 / 「直してほしい」), a trouble's special
- * actions (「閉じる」 / 「再試行」 / …, each carried out in main by rule,
- * nothing typed), in the same row, the same buttons.
- *
+ * Its buttons are not in it: whatever the kind, they are the quick replies of
+ * the composer the caller puts under it (`OrchestratorComposer.tsx`).
  */
 
 import type { ReactNode } from "react";
 import { agoWords } from "../../model/clockTime";
-import { type Raised, raisedMark } from "../../model/raised";
+import { type Raised, type RaisedLabel, raisedMark } from "../../model/raised";
 import { recommendedWords } from "../../model/screener";
 
-/** A special action: a button main carries out by rule (`run`). */
+/** Carried out by main, by rule. */
 export interface SpecialAction {
   readonly label: string;
   readonly run: () => Promise<void>;
 }
 
-/** Where a report is shown: the graph's popover, or the task's page. */
 export type ReportPlace = "popover" | "page";
 
 export function ReportCard({
@@ -44,22 +33,18 @@ export function ReportCard({
   blocking,
   children,
 }: {
-  readonly raised: Raised;
+  readonly raised: Raised & RaisedLabel;
   readonly title: string;
-  /** The graph's popover, or the task's page. */
   readonly place: ReportPlace;
-  /** When it was raised. */
   readonly at: number;
   readonly now: number;
-  /** Where it came from, in a small line under the title. */
+  /** Where it came from. */
   readonly cause?: ReactNode;
-  /** Its link chips. */
   readonly refs?: ReactNode;
   readonly recommendation?: string;
   readonly body: ReactNode;
   /** A trouble holding its task. */
   readonly blocking?: boolean;
-  /** What follows it. */
   readonly children?: ReactNode;
 }) {
   const { kind, id } = raised;
@@ -68,8 +53,6 @@ export function ReportCard({
     kind === "trouble"
       ? { "data-trouble-id": id }
       : { "data-escalation-id": id };
-  // A trouble's number is its label (「困りごと N」, the danger's colour);
-  // an escalation's is its `!N`.
   const mark =
     kind === "trouble" ? (
       <span className="orchestrator-report-kind">{ref}</span>

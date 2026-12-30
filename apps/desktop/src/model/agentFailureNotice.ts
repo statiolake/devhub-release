@@ -1,22 +1,11 @@
 /**
- * A failure about one Agent (`AgentWire.failure`), as its page's notice says
- * it (`docs/page-notices.md`): the trouble of that Agent's page, said as
- * DevHub's notice naming the page, with what can be done about it. One
- * description, read by the page that declares it
- * (`shell/agents/AgentPane.tsx`) and by main, which carries a remedy out
- * when it is pressed (`answerAgentFailure`) and checks it is one the
- * failure offers now.
+ * A failure about one Agent (`AgentWire.failure`), as its page's notice says it
+ * (`docs/agent-gui.md`, "How a failure is shown"). One description, read by the
+ * page that declares it (`shell/agents/AgentPane.tsx`) and by main, which
+ * carries a pressed remedy out (`answerAgentFailure`).
  *
- * The fact is the Agent's (the next reading of the Agent retires it and
- * nothing else); this is only how it is said, and which remedies go with it.
- * Its Sidebar row marks the failure too (`agentNote`). One that only has not
- * started (`onlyNotStarted`) is said in these words by the page alone, and is
- * no notice.
- *
- * A machine waiting on its Tailscale sign-in offers no remedy here: that is
- * the machine's notice (`main/shell/tailscaleSignInNotice.ts`), one per
- * machine whatever Agents wait on it, and their starts go on once it is
- * answered.
+ * One that only has not started (`onlyNotStarted`) is said in these words by
+ * the page alone, and is no notice.
  */
 
 import { isOneOf } from "./oneOf.js";
@@ -43,16 +32,8 @@ import { isFollowedKind } from "./agentProfile.js";
 
 /**
  * What can be done about a failure, carried out in main
- * (`FailureAnswers.answer`):
- *
- * - `start_again`: sign in again and start again (`FailureAnswers.startAgain`);
- * - `close`: the Agent that did not start is closed, leaving nothing;
- * - `follow_again`: the conversation followed again (`followAgain`);
- * - `restart`: Restart Session, the Sidebar's (`restart_agent`);
- * - `sign_in_terminal`: a terminal on the Agent's machine running its CLI's
- *   own sign-in (`main/shell/agentCliTerminal.ts`);
- * - `open_cli_in_terminal`: a terminal with the CLI's own command for going
- *   on with the conversation typed, for the person to run (the same file).
+ * (`FailureAnswers.answer`; `docs/agent-gui.md`, "How a failure is shown", says
+ * what each is).
  */
 export const AGENT_FAILURE_REMEDIES = [
   "start_again",
@@ -80,7 +61,6 @@ const CLI_GOES_ON: ReadonlySet<AgentFailureCode> = new Set([
   "conversation_not_moved",
 ]);
 
-/** What the failure's notice says, and its buttons. */
 export interface AgentFailureNotice extends Wording {
   /** In reading order: the primary one first, the way out last. */
   readonly remedies: readonly {
@@ -89,7 +69,6 @@ export interface AgentFailureNotice extends Wording {
   }[];
 }
 
-/** The key of one Agent's failure notice: one per Agent, its words moving with the failure. */
 export function agentFailureKey(agentId: AgentId): string {
   return `agent-failure:${agentId}`;
 }
@@ -99,6 +78,10 @@ export type AgentRetry = Extract<
   AgentFailureRemedy,
   "start_again" | "follow_again" | "restart"
 >;
+
+/** Its machine waits for a sign-in, and goes on by itself after it. */
+const waitsForSignIn = (failure: AgentFailure | undefined): boolean =>
+  failure?.signIn?.kind === "waiting";
 
 /**
  * What 「再試行」 does for `agent` as `failure` has it, whoever presses it: the
@@ -114,7 +97,7 @@ export function agentRetry(
   failure: AgentFailure | undefined,
 ): AgentRetry | undefined {
   // The machine's notice answers it.
-  if (failure?.signIn?.kind === "waiting") return undefined;
+  if (waitsForSignIn(failure)) return undefined;
   if (
     failure?.code === "machine_sign_in" ||
     failure?.code === "conversation_not_moved" ||
@@ -131,15 +114,13 @@ export function agentRetry(
     : undefined;
 }
 
-/** The CLI's own sign-in, in a terminal. */
 export const SIGN_IN_TERMINAL_LABEL = "ターミナルを開いてサインイン";
 
-/** Why `agentRetry` has nothing for `agent`, and what to do instead. */
 export function retryRefusal(
   agent: AgentToRestart,
   failure: AgentFailure | undefined,
 ): string {
-  if (failure?.signIn?.kind === "waiting")
+  if (waitsForSignIn(failure))
     return `「${agent.name}」のマシンがサインインを待っているため、再試行しませんでした。マシンの通知からサインインすると続きます。`;
   const restart = agentRestart(agent);
   return restart.kind === "refused"
@@ -147,17 +128,13 @@ export function retryRefusal(
     : `「${agent.name}」はターミナルで動くコマンドなので、再試行では始め直しません。始め直すなら、サイドバーのメニューの「${RESTART_SESSION_LABEL}」を選んでください。`;
 }
 
-/** The notice of `agent`'s failure. */
 export function agentFailureNotice(
   agent: AgentToRestart,
   failure: AgentFailure,
 ): AgentFailureNotice {
   const remedies: AgentFailureNotice["remedies"][number][] = [];
   const retry = agentRetry(agent, failure);
-  // The primary remedy, first.
   if (retry !== undefined) remedies.push({ remedy: retry, label: RETRY_LABEL });
-  // The way out (design §6.1): the CLI's own sign-in in a terminal, where
-  // DevHub knows its command (`signInArguments`).
   if (
     failure.code === "conversation_not_signed_in" &&
     signInArguments(agent.profile.kind) !== undefined

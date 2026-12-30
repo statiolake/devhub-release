@@ -1,25 +1,20 @@
 /**
- * DevHub's Node on this machine (`Runtime.nodeProgram`), and what Node's
- * permission model does under each Node DevHub runs parts on: Electron's as
- * Node here, the delivered one on a host (`scripts/node-permission-probe.mjs`,
- * `docs/extensions.md`, "Permissions").
- *
- * The probe's answers are stated, not just printed: a new Electron or Node
- * that changes what a flag does fails here, and the design's "Permissions"
- * is read again.
+ * What Node's permission model does under each Node DevHub runs parts on
+ * (`docs/extensions.md`, "Permissions"): a new Electron or Node that changes
+ * what a flag does fails here, and that section is read again.
  */
 
 import { needs } from "../../model/needs.testKit.js";
 import { lacksHostTools, lacksPlatform } from "./hostTools.testKit.js";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { devhubProduct } from "../product.js";
 import { APP_ROOT, HOST_TOOLS } from "../shell/appRoot.js";
 import { LocalRuntime } from "./local.js";
 import type { HostToolsManifest } from "./toolDelivery.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const PROBE = join(APP_ROOT, "scripts", "node-permission-probe.mjs");
 
@@ -56,13 +51,6 @@ function probe(program: string, environment: Record<string, string>): Probe {
 	return JSON.parse(done.stdout) as Probe;
 }
 
-/**
- * What both Nodes say, on Node 24: the seat belt holds for the file system,
- * programs and Workers, and there is no `--allow-net` — the network is open
- * under `--permission`. A symlink in a granted directory leads out of it. A
- * Node started under `--allow-child-process` is under the model too; any
- * other program it starts is not.
- */
 function expectNode24Model(said: Probe): void {
 	expect(said.node.split(".")[0]).toBe("24");
 	const { cases } = said;
@@ -91,7 +79,6 @@ function expectNode24Model(said: Probe): void {
 	});
 	expect(cases["allow-child-process"]?.answers).toEqual({
 		childProcess: "allowed",
-		// A Node it starts inherits the model; any other program does not.
 		grandchildRead: "denied",
 		programRead: "allowed",
 	});
@@ -111,8 +98,6 @@ describe("Node's permission model", () => {
 		expectNode24Model(said);
 	}, 180_000);
 
-	// The delivered Node runs where its build does: a Linux machine of an
-	// architecture DevHub delivers for (and on CI's `baseline-cpu`).
 	const platform = `${process.platform}-${process.arch}`;
 	const hostTools = HOST_TOOLS;
 	it(
@@ -125,13 +110,12 @@ describe("Node's permission model", () => {
 			const manifest = JSON.parse(
 				readFileSync(join(hostTools, "manifest.json"), "utf8"),
 			) as HostToolsManifest;
-			// x64 glibc hosts are given the glibc-217 build, arm64's is nodejs.org's.
 			const bundled =
 				manifest.tools.node?.platforms[
 					platform === "linux-x64" ? "linux-x64-glibc-217" : platform
 				];
 			expect(bundled).toBeDefined();
-			const root = mkdtempSync(join(tmpdir(), "devhub-delivered-node-"));
+			const root = makeTempDir("devhub-delivered-node-");
 			try {
 				execFileSync("tar", [
 					"xzf",

@@ -29,7 +29,6 @@ export interface ImeTextareaPlace extends Corner {
   readonly text: string;
   /** The grid's CSS font. */
   readonly font: string;
-  /** The text's natural width in `font`, if it can be measured. */
   readonly measure?: (text: string, font: string) => number | undefined;
 }
 
@@ -41,7 +40,6 @@ export const PREDICTION_TTL_MS = 500;
 
 let measuring: CanvasRenderingContext2D | null | undefined;
 
-/** The text's width in `font`, as a canvas sets it (none where there is no canvas). */
 export function canvasMeasure(text: string, font: string): number | undefined {
   if (measuring === undefined) {
     try {
@@ -60,7 +58,6 @@ export function canvasMeasure(text: string, font: string): number | undefined {
   return measuring.measureText(text).width;
 }
 
-/** The spacing that makes `text` take its cells in the grid. */
 export function imeLetterSpacing(
   text: string,
   cellWidth: number,
@@ -83,7 +80,6 @@ export function placeImeTextarea(
   // The shorthand resets the line's height: it goes first.
   if (s.font !== font) s.font = font;
   s.lineHeight = `${String(cell.height)}px`;
-  // Its line, never wrapped or scrolled: a character's rect is its cell's.
   s.whiteSpace = "pre";
   const cells = preeditLayout(text).cells;
   s.width = `${String((cells + 2) * cell.width)}px`;

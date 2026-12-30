@@ -1,8 +1,8 @@
 /**
  * The messages of the model as the transcript draws them: opened and grown by
  * the stream, made final by the complete messages that follow, and taken back
- * when the CLI retracts them. The n-th block of all complete messages with
- * one id is the n-th block that streamed (`adapter.ts`, "Streaming").
+ * when the CLI retracts them. Which block a complete message is: `adapter.ts`,
+ * "Streaming".
  */
 
 import { Place } from "../../../../model/place.js";
@@ -13,6 +13,7 @@ import {
 	type ClaudeLine,
 	type ContentBlock,
 	type StreamEvent,
+	ASSISTANT_CONTENT,
 } from "./decode.js";
 import type { TranscriptWriter, ReadWhen } from "../transcriptWriter.js";
 import { claudeToolTitle } from "./tools.js";
@@ -50,11 +51,9 @@ type Slot =
 
 type ProseSlot = Extract<Slot, { readonly kind: ProseKind }>;
 
-/** Whether `slot` is words drawn: what one entry's blocks are. */
 const isProse = (slot: Slot): slot is ProseSlot =>
 	slot.kind === "text" || slot.kind === "thinking";
 
-/** Whether an entry was drawn for `slot`. */
 const isDrawn = (
 	slot: Slot,
 ): slot is Extract<Slot, { readonly entry: EntryId }> =>
@@ -78,7 +77,7 @@ const drawnBlock = (
 		? { kind: "text", markdown: block.text }
 		: { kind: "thinking", text: block.text };
 
-/** What of a call's entry its input says; `spawns`: what is known of its subagent. */
+/** `spawns`: what is known of its subagent. */
 const drawnCall = (
 	{ name, input }: Extract<ContentBlock, { readonly kind: "tool_use" }>,
 	spawns: ToolEntry["spawns"],
@@ -99,16 +98,14 @@ export class DrawnMessages {
 	private readonly messages = new Map<string, MessageState>();
 
 	/**
-	 * The entries each assistant line drew, by the first
-	 * `RETRACTED_UUID_PREFIX` characters of its uuid: what a retraction
-	 * (`retracted_message_uuids`) names.
+	 * By the first `RETRACTED_UUID_PREFIX` characters of the assistant line's
+	 * uuid.
 	 */
 	private drawnBy = new Map<string, EntryId[]>();
 
 	/** Entries the CLI took back: nothing more is drawn on them, or under them. */
 	private retracted = new Set<EntryId>();
 
-	/** Messages the CLI took back, by id: a line of one draws nothing more. */
 	private retractedMessages = new Set<string>();
 
 	/** The message streaming now, per parent (null for the top level). */
@@ -134,20 +131,18 @@ export class DrawnMessages {
 		this.messages.clear();
 	}
 
-	/** Whether the CLI took entry `id` back. */
 	isRetracted(id: EntryId): boolean {
 		return this.retracted.has(id);
 	}
 
-	/** Whether the CLI took the message with this id back: a line of it draws nothing more. */
+	/** A line of a message taken back draws nothing more. */
 	isMessageRetracted(id: string): boolean {
 		return this.retractedMessages.has(id);
 	}
 
-	/** Whether `event` would draw on, or under, an entry the CLI took back. */
 	takenBack(event: ConversationEvent): boolean {
 		if (this.retracted.size === 0) return false;
-		switch (event.type) {
+		switch (event.kind) {
 			case "entry": {
 				const { id } = event.entry;
 				if (this.retracted.has(id)) return true;
@@ -169,9 +164,8 @@ export class DrawnMessages {
 	}
 
 	/**
-	 * Take back what the CLI retracted: the entries the lines with these
-	 * uuids drew, and everything under them, out of the conversation. Returns
-	 * them, in transcript order, and the messages they were.
+	 * `uuids`: of the lines whose entries go, with everything under them. Returns
+	 * those entries, in transcript order, and the messages they were.
 	 */
 	retract(uuids: readonly string[]): {
 		readonly gone: readonly TranscriptEntry[];
@@ -188,7 +182,7 @@ export class DrawnMessages {
 		const gone = entries.filter((entry) => going.has(entry.id));
 		if (gone.length === 0) return NOTHING_GONE;
 		this.writer.emit({
-			type: "retracted",
+			kind: "retracted",
 			entries: gone.map((entry) => entry.id),
 		});
 		for (const entry of gone) this.retracted.add(entry.id);
@@ -268,7 +262,7 @@ export class DrawnMessages {
 						// came first): there is nothing streaming to add to.
 						if (slot.final) return;
 						return this.writer.emit({
-							type: "text-delta",
+							kind: "text-delta",
 							entry: slot.entry,
 							block: slot.block,
 							text: delta.text,
@@ -339,7 +333,7 @@ export class DrawnMessages {
 					};
 					message.slots.set(index, slot);
 					return this.writer.emit({
-						type: "entry",
+						kind: "entry",
 						entry: {
 							...segment,
 							blocks: [...segment.blocks, content],
@@ -355,7 +349,7 @@ export class DrawnMessages {
 					final,
 				});
 				return this.writer.emit({
-					type: "entry",
+					kind: "entry",
 					entry: {
 						kind: "assistant",
 						id,
@@ -369,7 +363,7 @@ export class DrawnMessages {
 				const id = toolEntryId(block.id);
 				message.slots.set(index, { kind: "tool", entry: id, id: block.id });
 				return this.writer.emit({
-					type: "entry",
+					kind: "entry",
 					// What it asked the person is known once answered: the result says.
 					entry: toolEntry({
 						id,
@@ -396,7 +390,6 @@ export class DrawnMessages {
 		}
 	}
 
-	/** A streamed block, made final by its complete message. */
 	private finalize(
 		message: MessageState,
 		index: number,
@@ -428,7 +421,7 @@ export class DrawnMessages {
 				const blocks = [...segment.blocks];
 				blocks[slot.block] = drawnBlock(block);
 				return this.writer.emit({
-					type: "entry",
+					kind: "entry",
 					entry: {
 						...segment,
 						blocks,
@@ -457,7 +450,7 @@ export class DrawnMessages {
 				const tool = this.writer.tool(slot.entry);
 				if (tool === undefined) return;
 				return this.writer.emit({
-					type: "entry",
+					kind: "entry",
 					entry: {
 						...tool,
 						// The streamed block opened with no input yet: what the call
@@ -504,7 +497,7 @@ export class DrawnMessages {
 				index,
 				slot,
 				block,
-				Place.of("assistant.message.content").item(position),
+				ASSISTANT_CONTENT.item(position),
 			);
 		});
 		if (line.uuid !== undefined) {

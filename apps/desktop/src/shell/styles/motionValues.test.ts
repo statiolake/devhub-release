@@ -1,7 +1,3 @@
-/**
- * A length that script needs where it reads no stylesheet (main) is the
- * token's.
- */
 import { WORDS_AWAY } from "../pageDrops/dragPicture";
 import { readFileSync } from "node:fs";
 import {
@@ -30,8 +26,8 @@ it("script moves by the tokens' lengths", () => {
 
 it("script measures by the stylesheet's sizes", () => {
   expect(`${String(WORDS_AWAY)}px`).toBe(token("--space-3"));
-  // dock.css keeps this much over the Smart Buttons' first row.
-  // The float's prose is set at this line (`float.css`).
+  // The Editor's float is set at this line (`float.css`), and `dock.css` keeps
+  // this gap over the Smart Buttons' first row.
   expect(`${String(FLOAT_LINE)}px`).toBe(token("--leading"));
   expect(`${String(SPACING.gap)}px`).toBe(token("--space-2"));
 });

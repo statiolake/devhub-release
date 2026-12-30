@@ -1,16 +1,14 @@
 /**
  * `@devhub/api/std/log`: levelled logging into the extension's log buffer
- * (the command line's `extension_log:<owner/repo>`), over `ctx.log` (`docs/extensions.md`, "The
- * standard library"). Every role's: it needs no capability and no Node.
+ * (the command line's `extension_log:<owner/repo>`), over `ctx.log`
+ * (`docs/extensions.md`, "The standard library"). Every role's: it needs no
+ * capability and no Node.
  *
- * - **Levels** `debug`, `info`, `warn`, `error`. A line below the logger's
- *   level (`info` unless given) is not written. `debug` and `info` are
+ * - **Levels** `debug`, `info`, `warn`, `error`. `debug` and `info` are
  *   `ctx.log.info`'s, `warn` and `error` `ctx.log.error`'s, so the buffer's
  *   own two kinds still sort them.
  * - **A line** is `<level> [<scope>] <text>`, then each detail: an `Error`
  *   as its name, message, stack and causes, anything else as JSON.
- * - **Redaction is the broker's**: a secret DevHub handed out is taken out
- *   of the line on its way to the buffer, whatever wrote it.
  */
 
 import type { ExtensionContext } from "../../devhub.js";
@@ -71,7 +69,6 @@ export function logger(
   };
 }
 
-/** One detail as text: an `Error` whole, with its causes; anything else as JSON. */
 function detail(value: unknown): string {
   if (value instanceof Error) return describeError(value, 0);
   if (typeof value === "string") return value;

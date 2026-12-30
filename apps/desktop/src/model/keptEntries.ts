@@ -29,7 +29,6 @@ import {
 } from "./tomlValue.js";
 import { holderIn, samePath, startsWith, type TomlPath } from "./tomlPath.js";
 
-/** Whether `value` is a list of things, or one with nothing in it. */
 function isTables(value: unknown): value is readonly TomlTable[] {
   return Array.isArray(value) && value.every(isTable);
 }
@@ -40,11 +39,9 @@ export function keptEntries({
   wanted,
   leftOut,
 }: {
-  /** What the file says. */
   readonly written: Readonly<Record<string, unknown>>;
   /** The part of it that is used: without what is left out, a permission that cannot be read at its strictest. */
   readonly used: Readonly<Record<string, unknown>>;
-  /** What that part is to be. */
   readonly wanted: Readonly<TomlTable>;
   /** Where in `written` what is not used is. */
   readonly leftOut: readonly TomlPath[];
@@ -165,10 +162,6 @@ export function keptEntries({
   return { document: table(written, used, wanted, [], []), kept, replaced };
 }
 
-/**
- * Take what is at `paths` out of `document`, in place: a key of its table, an
- * entry of its list.
- */
 export function takeOut(
   document: Record<string, unknown>,
   paths: readonly TomlPath[],
@@ -183,7 +176,6 @@ export function takeOut(
   }
 }
 
-/** The order of two paths: the later entry of a list first, and what is in something before it. */
 function lastFirst(left: TomlPath, right: TomlPath): number {
   for (const [index, step] of left.entries()) {
     const other = right[index];

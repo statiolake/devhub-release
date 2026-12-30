@@ -1,21 +1,15 @@
-/** `injections.json` of a DevHub before the one list, taken into it once (`queuedInjections.ts`). */
-
 import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { addRunningAgent } from "../../model/agents.testKit.js";
 import {
 	INJECTED_ORIGINS,
 	heldFailure,
 	pendingId,
 } from "../../model/conversation.js";
-import { agentId, type AgentId } from "../../model/ids.js";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
+import { type AgentId } from "../../model/ids.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
 import { AgentRecords } from "../agent/conversation/agentRecords.js";
 import {
@@ -26,14 +20,15 @@ import { toDomainProfile } from "./domainProfile.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
 import { takeQueuedInjections } from "./queuedInjections.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const written = vi.hoisted(() => vi.fn());
 vi.mock("../electron.js", () => ({
 	electron: { clipboard: { writeText: written } },
 }));
 
-const GUI = agentId("550e8400-e29b-41d4-a716-4466554400a0");
-const TERMINAL = agentId("550e8400-e29b-41d4-a716-4466554400a1");
+const GUI = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
+const TERMINAL = anAgentId("550e8400-e29b-41d4-a716-4466554400a1");
 const GONE = "550e8400-e29b-41d4-a716-4466554400a2";
 const PNG = Buffer.from(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
@@ -42,13 +37,9 @@ const PNG = Buffer.from(
 
 let scratch: string;
 beforeEach(() => {
-	scratch = makeScratchDir("queued-injections");
+	scratch = makeTempDir("queued-injections-");
 	written.mockClear();
 });
-afterEach(() => {
-	removeScratchDir(scratch);
-});
-
 const queued = (id: string, text: string, more: object = {}) => ({
 	id,
 	text,

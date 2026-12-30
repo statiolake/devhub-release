@@ -1,47 +1,26 @@
 /**
  * The extension host imports neither `electron` nor `main/`
- * (`docs/extensions.md`, "Hosts and the one RPC"): the same file runs
- * under Electron as Node here and under a plain delivered Node on a host or
- * in a container, where neither exists.
+ * (`docs/extensions.md`, "Hosts and the one RPC"). Checked in its sources'
+ * imports and in the bundle.
  *
- * Two checks: every import specifier of `src/extensionHost/` (relative ones
- * only into it, into what it shares and into the named
- * `main/` modules below; `node:` built-ins allowed; tests may import
- * `vitest`), and the bundle itself, which must hold no `electron` and no
- * module but those.
- *
- * What it shares is every module of `ipc/` and `model/` it reaches, found by
- * its imports: each is pure (no `node:`, no package, nothing but such
- * modules and the API's types), and none is the app's own state.
- *
- * The `main/` modules are the LSP client's: it maps paths through the
- * `PathMap` and follows folders as main does (`followedFolder.ts`), one fact
- * in one place. They may import nothing but `node:` and what is shared.
- *
- * The packages are the LSP's wire and types, Microsoft's official ones
- * (`docs/language-servers.md`, "Microsoft's wire, DevHub's client"): `vscode-jsonrpc` and
- * `vscode-languageserver-protocol`, with `vscode-languageserver-types`, the
- * protocol's own dependency, in the bundle beside them. No other.
+ * The packages are the LSP's wire and types (`docs/language-servers.md`,
+ * "Microsoft's wire, DevHub's client"); `vscode-languageserver-types` comes
+ * with the protocol.
  */
 
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { specifiersOf } from "../model/sourceImports.testKit.js";
+import { makeTempDir } from "../model/temp.testKit.js";
 
 const SRC = fileURLToPath(new URL("..", import.meta.url));
 const HOST = join(SRC, "extensionHost");
-/**
- * `@devhub/api` (`packages/extension-api/`): its types, and the std modules
- * a part's process is given at run time (`parts/runner.ts`).
- */
 const API_PACKAGE = resolve(SRC, "..", "..", "..", "packages", "extension-api");
 /** Its declarations alone: types and no code, so the shared modules name them too. */
 const API_TYPES = join(API_PACKAGE, "devhub.ts");
 
-/** The packages the host may import, and their `/node` entries. */
 const PACKAGES = new Set([
   "vscode-jsonrpc/node",
   "vscode-languageserver-protocol/node",
@@ -50,21 +29,19 @@ const PACKAGES = new Set([
 /** The symlink to `std/docker/parse.ts`: no import at all, so the shared modules name its types too. */
 const DOCKER_JSON = join(SRC, "main/runtime/dockerJson.ts");
 
-/** `main/` modules the host may import: pure, importing nothing but `node:`. */
+/**
+ * The `main/` modules the LSP client shares with main: one fact in one place.
+ */
 const MAIN_PURE = [
   DOCKER_JSON,
   ...[
     "main/runtime/pathMap.ts",
-    // How a folder is followed, main's and the root watcher's.
     "main/runtime/followedFolder.ts",
-    // Whether a file can be run: `node:fs` alone.
     "main/runtime/runnable.ts",
   ].map((file) => join(SRC, file)),
 ];
 
-/** Where what every process shares is. */
 const SHARED_DIRS = ["ipc", "model"].map((dir) => join(SRC, dir) + "/");
-/** What main alone holds: the app's state, no matter for a host. */
 const APP_STATE = join(SRC, "model/appModel.ts");
 
 function sources(directory: string): string[] {
@@ -85,7 +62,6 @@ function imports(file: string): string[] {
   return read;
 }
 
-/** The source a relative `specifier` of `file` names. */
 function targetOf(file: string, specifier: string): string {
   return resolve(dirname(file), specifier).replace(/\.js$/u, ".ts");
 }
@@ -94,7 +70,6 @@ const isTest = (file: string) => file.endsWith(".test.ts");
 const isShared = (file: string) =>
   SHARED_DIRS.some((dir) => file.startsWith(dir));
 
-/** The modules the host shares: those its files reach, and those they reach. */
 function shared(): readonly string[] {
   const found = new Set<string>();
   const reach = (file: string): void => {
@@ -164,7 +139,7 @@ describe("the extension host's purity", () => {
       // @ts-expect-error: a script, with no types.
       "../../scripts/build-extension-host.mjs"
     )) as { buildExtensionHost: (outDir: string) => Promise<string> };
-    const out = mkdtempSync(join(tmpdir(), "devhub-host-bundle-"));
+    const out = makeTempDir("devhub-host-bundle-");
     try {
       const bundle = readFileSync(await buildExtensionHost(out), "utf8");
       expect(bundle).not.toMatch(/require\(["']electron["']\)/u);
@@ -185,7 +160,6 @@ describe("the extension host's purity", () => {
         "vscode-languageserver-protocol",
         "vscode-languageserver-types",
       ]);
-      // The host's own modules, and those it shares.
       const allowed = new Set(
         [...shared(), ...MAIN_PURE].map(
           (file) => `src/${relative(SRC, file).split(sep).join("/")}`,

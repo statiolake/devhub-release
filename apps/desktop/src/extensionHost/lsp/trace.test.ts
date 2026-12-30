@@ -1,5 +1,3 @@
-/** The LSP trace's record (`trace.ts`): recording, pairing, limits, redaction. */
-
 import { fnv1a } from "../../model/fnv1a.js";
 import { REDACTED } from "../../model/secretShapes.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -34,7 +32,6 @@ function page(): TraceWatcher & {
   };
 }
 
-/** A trace with one page that wants it, and the ring of `fake` at `/w`. */
 function recording(full: readonly string[] = []) {
   const trace = new LspTrace();
   const watcher = page();
@@ -62,7 +59,6 @@ describe("recording", () => {
       id: 7,
       result: { isIncomplete: true, items: [{ label: "a" }, { label: "b" }] },
     });
-    // The server asks; DevHub answers.
     ring.message("in", {
       jsonrpc: "2.0",
       id: 1,
@@ -196,7 +192,6 @@ describe("recording", () => {
       "window/showMessage",
     ]);
     expect(ring.entries.at(-2)!.summary).toBe("info: indexing done");
-    // On again: the answer to a request from before is said as such.
     trace.level(watcher, { on: true, full: [] });
     ring.message("in", { jsonrpc: "2.0", id: 2, result: null });
     expect(ring.entries.at(-1)!.anomaly).toBe("no request 2 is in the record");
@@ -269,12 +264,10 @@ describe("kept whatever the level", () => {
       capabilities: ["executeCommand", "inlineCompletion", "textDocumentSync"],
     });
     expect(JSON.stringify(ring.init)).not.toContain("ghp_");
-    // Read by a page, and sent with what is added.
     expect(trace.read()[0]!.init).toEqual(ring.init);
     // A later response with the same id is no initialize answer.
     ring.message("in", { jsonrpc: "2.0", id: 0, result: { capabilities: {} } });
     expect(ring.init!.capabilities).toHaveLength(3);
-    // A start that fails says so.
     ring.message("out", {
       jsonrpc: "2.0",
       id: 0,
@@ -407,7 +400,6 @@ describe("limits", () => {
     );
     expect(open).toMatchObject({ cut: true });
     expect(open!.size).toBeGreaterThan(text.length);
-    // The summary is the whole text's: its length and fingerprint.
     expect(open!.summary).toBe(
       `a.txt v1 plaintext, ${String(text.length)} chars, fnv1a ${fnv1a(text)}`,
     );
@@ -478,7 +470,6 @@ describe("redaction, by one rule", () => {
         nested: { refreshToken: { deep: "h" }, kept: "fine" },
         env: { GH_TOKEN: "i", PATH: "/bin" },
         environment: "j",
-        // LSP's progress tokens are ids.
         token: "rustAnalyzer/Indexing",
         workDoneToken: 3,
         partialResultToken: "p",
@@ -540,7 +531,6 @@ describe("redaction, by one rule", () => {
     );
     ring.system("stderr", "token s3cret-value\n");
     expect(ring.entries.at(-1)!.text).toBe(`token ${REDACTED}`);
-    // A credential that starts just before the cut is not kept in part.
     const across = `${"a".repeat(TRACE_STRING - 6)} ghp_${"k".repeat(30)}`;
     const kept = redact({ message: across }).value as { message: string };
     expect(kept.message).not.toContain("kkkk");

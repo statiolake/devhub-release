@@ -1,11 +1,7 @@
 /**
- * The tmux server on a socket: whether it is DevHub's and of its version, up
- * before anything is made on it, told this DevHub's environment, and what is
- * on it. A server is DevHub's by the marker its startup config sets, never by
- * its socket's name: one without it is refused, and never changed.
- *
- * What it remembers it remembers of one running server, and forgets when that
- * server dies (`serverDied`).
+ * The tmux server on a socket: whether it is DevHub's and of its version,
+ * brought up, and told this DevHub's environment. A server is DevHub's by the
+ * marker its startup config sets, never by its socket's name.
  */
 
 import { settingsPath } from "../../model/menuPath.js";
@@ -32,7 +28,13 @@ import {
 	type ClientInfo,
 	type ReportAnomaly,
 } from "./ports.js";
-import { lookAtServer, type ServerLook, serverRuns } from "./serverLook.js";
+import {
+	LISTED_RECORD,
+	lookAtServer,
+	SAY_LISTED,
+	type ServerLook,
+	serverRuns,
+} from "./serverLook.js";
 import {
 	serverEnvironmentSource,
 	listedEnvironmentNames,
@@ -50,6 +52,7 @@ import {
 	machineWhere,
 	machinePrefix,
 } from "../../model/machineName.js";
+import { saidLines } from "../../model/cutText.js";
 import { joined } from "../../model/japaneseSpacing.js";
 import {
 	errorWireAt,
@@ -57,26 +60,23 @@ import {
 	withReason,
 	withSummary,
 } from "../../model/failure.js";
-import type { Reason } from "../../model/refusal.js";
+import { type Reason, Refusal } from "../../model/refusal.js";
+import { quoteWord } from "../pty/tmux/tmuxControl.js";
 import { RuntimeOperationGate } from "./operationGate.js";
 
 /**
- * The tmux release a version names: DevHub's own build is the release plus
- * the upstream fixes it carries (`3.7c+devhub.3`, `scripts/build_tmux.py`).
- * What a server does with DevHub's commands is the release's, so a server of
- * the same release built without those fixes — the one an earlier DevHub
- * started — is still DevHub's to drive. Exported for its test.
+ * The tmux release a version names: DevHub's own build is the release plus the
+ * upstream fixes it carries (`3.7c+devhub.3`, `scripts/build_tmux.py`). What a
+ * server does with DevHub's commands is the release's, so a server of the same
+ * release built without those fixes is still DevHub's to drive.
  */
 export function tmuxRelease(version: string): string {
 	return version.split("+", 1)[0] ?? version;
 }
 
 /**
- * What a person is told when the terminal server DevHub was using dies: that
- * it ended unexpectedly, what went with it, and what happens next.
- *
- * tmux keeps no log unless its server is started with `-v`, which records
- * every byte of every pane, so the server's own last words are not here; the
+ * tmux keeps no log unless its server is started with `-v`, which records every
+ * byte of every pane, so the server's own last words are not here; the
  * technical half says which command saw it go.
  */
 function serverDied(
@@ -101,24 +101,19 @@ function serverDied(
 	);
 }
 
-/** The tmux server on `socket`, as an English sentence opens with it. */
+/** As an English sentence opens with it. */
 const serverAt = (
 	machine: Parameters<typeof machineWhere>[0],
 	socket: string,
 ): string => `The tmux server on socket "${socket}"${machineWhere(machine)}`;
 
-/** The tmux server on `socket`, as a sentence to the person opens with it. */
+/** As a sentence to the person opens with it. */
 const serverOn = (
 	machine: Parameters<typeof machinePrefix>[0],
 	socket: string,
 ): string =>
 	`${joined(machinePrefix(machine), "ソケット")}「${socket}」で動いている tmux サーバーは`;
 
-/**
- * What a person is told about a running server that is not DevHub's tmux:
- * which socket, both versions, that nothing was stopped, and the one command
- * that clears it (`stop`). Exported for its test.
- */
 export function serverVersionMismatch(
 	socket: string,
 	running: string,
@@ -138,7 +133,6 @@ export function serverVersionMismatch(
 	};
 }
 
-/** One attached client: the tty it draws on and the session it is showing. */
 const CLIENT_FIELDS = ["#{client_tty}", "#{client_session}"];
 const CLIENT_FORMAT = CLIENT_FIELDS.join(FIELD_SEPARATOR) + RECORD_SEPARATOR;
 
@@ -163,35 +157,32 @@ export interface ServerCalls {
 export class TmuxServer {
 	private readonly gate = new RuntimeOperationGate();
 	private effective: SocketName | undefined;
-	/** One in-flight bring-up per socket, shared by concurrent callers. */
 	private readonly serverBootstraps = new Map<
 		SocketName,
 		Promise<ServerLook>
 	>();
 	/**
-	 * The server (by socket) this DevHub has stated its environment to, by
-	 * pid (`stateServerEnvironment`): a server keeps what it was told for its
-	 * life, so a bring-up states it to each server once, and
-	 * `publishSettings` the theme again on a change.
+	 * The server (by socket) this DevHub has stated its environment to, by pid: a
+	 * server keeps what it was told for its life, so each is told once.
 	 */
 	private readonly environmentStatedTo = new Map<SocketName, string>();
 	/**
-	 * The socket whose running server answered `serverVersion`.
-	 *
-	 * Every operation begins by checking it, and a server's version cannot
-	 * change while it runs, so once is enough; a socket with no server is
-	 * asked again next time, since the server DevHub then starts is its own.
+	 * The socket whose running server answered `serverVersion`. A server's
+	 * version cannot change while it runs, so once is enough; a socket with no
+	 * server is asked again next time.
 	 */
 	private acceptedServerOn: SocketName | undefined;
 	/** The sockets whose server's death was said, until one answers there. */
 	private readonly deathSaidOn = new Set<SocketName>();
+	/** `sayOnce`. */
+	private readonly said = new Set<string>();
+
 	constructor(
 		private readonly o: {
 			readonly client: TmuxClient;
 			readonly files: OneShotFiles;
-			/** The machine it is on. */
 			readonly host: Runtime;
-			/** The configured `runtimes.tmux_socket_name`; undefined when it is not one. */
+			/** Undefined when the configured name is not one. */
 			readonly socket: SocketName | undefined;
 			readonly timeoutMs: number;
 			/** `TmuxTerminalRuntimeOptions.serverVersion`. */
@@ -205,13 +196,11 @@ export class TmuxServer {
 		this.effective = o.socket;
 	}
 
-	/** The socket this DevHub's PTYs are on (`runtimes.tmux_socket_name`). */
 	socket(): SocketName {
 		if (!this.effective) throw portFailure("failed");
 		return this.effective;
 	}
 
-	/** Whether there is a usable socket name at all. */
 	get hasSocket(): boolean {
 		return this.effective !== undefined;
 	}
@@ -220,7 +209,6 @@ export class TmuxServer {
 		this.effective = socket;
 	}
 
-	/** The commands of one operation on `socket`, from now. */
 	calls(
 		socket: SocketName,
 		cancel: CancellationToken,
@@ -260,9 +248,9 @@ export class TmuxServer {
 	}
 
 	/**
-	 * Hold the permit of an ordinary operation while `work` acts on the
-	 * socket: no socket change begins until it is done, and it does not begin
-	 * while one is under way. `on`: another socket than DevHub's own.
+	 * Hold the permit of an ordinary operation while `work` acts: no socket
+	 * change begins until it is done, and it does not begin while one is under
+	 * way. `on`: another socket than DevHub's own.
 	 */
 	async holding<T>(
 		cancel: CancellationToken,
@@ -293,42 +281,21 @@ export class TmuxServer {
 		);
 	}
 
-	/**
-	 * Exclusive access for a socket change.
-	 *
-	 * The caller holds this across the whole transition — inventory the old
-	 * socket, adopt the new one, commit the effective name — so no ordinary
-	 * operation can create a session on the socket being left behind.
-	 */
 	beginTransition(cancel: CancellationToken): Promise<() => void> {
 		return this.gate.acquireTransition(cancel);
 	}
 
-	/**
-	 * Whether the server with this pid has been told this DevHub's
-	 * environment, so that a pane can be made on it (`ensureServer`).
-	 */
-	hasEnvironment(socket: SocketName, serverPid: string): boolean {
+	hasEnvironment(socket: SocketName, serverPid: string | undefined): boolean {
 		return (
-			serverPid !== "" && this.environmentStatedTo.get(socket) === serverPid
+			serverPid !== undefined &&
+			this.environmentStatedTo.get(socket) === serverPid
 		);
 	}
 
 	/**
-	 * Refuse a running server that is not the tmux this runtime runs.
-	 *
-	 * The executable is DevHub's own (`bundledTmux.ts`, or the one delivered to
-	 * a host), so the client needs no `-V`. The server may not be: one an
-	 * older DevHub started with the tmux on the PATH (Homebrew's, Ubuntu's 3.4)
-	 * outlives it, and a tmux server keeps its own version whatever client
-	 * talks to it — format expansion, control mode and the rest are the
-	 * server's, so a 3.7c client of a 3.4 server still gets 3.4's escaped
-	 * separators and blank control-mode panes. Such a server is refused with a
-	 * sentence naming both versions and what to do, and is never stopped by
-	 * DevHub: its sessions may be running Agents, which are the person's to end.
-	 *
-	 * No server is not a mismatch (DevHub starts its own), and a server that
-	 * will not answer is left to the look that follows, which says why.
+	 * Refuse a running server that is not the tmux this runtime runs
+	 * (`docs/terminal-mode.md`, "DevHub's tmux": a server an older DevHub
+	 * started). The executable is DevHub's own, so the client needs no `-V`.
 	 */
 	async ensureVersion(at: ServerCalls): Promise<void> {
 		const expected = this.o.version;
@@ -351,8 +318,8 @@ export class TmuxServer {
 	}
 
 	/**
-	 * Refuse the server on `socket` as not known to be DevHub's: one that does not
-	 * carry its mark, or did not answer when asked for it.
+	 * For a server that does not carry DevHub's mark, or did not answer when
+	 * asked for it.
 	 */
 	foreign(socket: SocketName): PortFailure {
 		const machine = this.o.host.names;
@@ -373,20 +340,50 @@ export class TmuxServer {
 	async look(at: ServerCalls): Promise<ServerLook> {
 		const seen = await lookAtServer(at);
 		if (seen === "wrong") throw this.foreign(at.socket);
+		for (const broke of seen.unread) this.unreadPty(broke);
 		return seen;
 	}
 
+	/** Every listing meets it again: said once. */
+	private unreadPty(broke: string): void {
+		const { names } = this.o.host;
+		this.sayOnce(
+			new Refusal(
+				`One of the PTYs tmux listed${machineWhere(names)} did not read, so it was left out: it had ${broke}. Every other one is listed.`,
+				`${joined(machinePrefix(names), "tmux が挙げたターミナル")}の 1 つを読み取れなかったため、それだけを除いて表示しています。ほかのターミナルとエージェントには影響しません。`,
+			),
+			"一部のターミナルの読み取り",
+		);
+	}
+
 	/**
-	 * Every attached client on the socket, which is every terminal on screen.
-	 *
-	 * A client is a terminal somebody is looking at, so this number is the one
-	 * fact that says whether clients are leaking: it must never exceed the
-	 * terminals that are open. A client that outlived its terminal is invisible
-	 * everywhere else — it holds no window of its own, and the session it
-	 * attached to looks exactly the same with it there — so counting them is
-	 * how the leak becomes something a person can see (`devhub --metrics`).
-	 *
-	 * No server means no clients: an app that has not started a terminal yet is not a failure.
+	 * tmux gave up on a line of a configuration or a hook, and no client was
+	 * waiting to hear it (`%config-error`, or what a `source-file` prints).
+	 * DevHub's own startup config is answered for as the server starts
+	 * (`startServer`), so this is what was run on the server since. The line is
+	 * the person's to read on screen; the technical half goes further than their
+	 * window, and says that it was left out.
+	 */
+	configRefused(line: string): void {
+		const { names } = this.o.host;
+		this.sayOnce(
+			new Refusal(
+				`tmux refused a line of a configuration or a hook run on DevHub's tmux server${machineWhere(names)}. The notice in DevHub's window has tmux's own words; they may name a file, so they are not repeated here.`,
+				`${joined(machinePrefix(names), "DevHub の tmux サーバー")}で実行された設定かフックの 1 行を、tmux が受け付けませんでした。tmux の表示: ${line.replace(/\p{Cc}/gu, " ")}`,
+			),
+			"tmux の設定の一部の適用",
+		);
+	}
+
+	private sayOnce(refusal: Refusal, what: string): void {
+		if (this.said.has(refusal.shown)) return;
+		this.said.add(refusal.shown);
+		this.o.reportAnomaly(refusal, what);
+	}
+
+	/**
+	 * Every attached client on the socket. No server means none: an app that has
+	 * not started a terminal yet is not a failure.
 	 */
 	async listClients(
 		cancel: CancellationToken,
@@ -405,26 +402,21 @@ export class TmuxServer {
 	}
 
 	/**
-	 * Bring the socket up, and do it once at a time.
+	 * Bring the socket up, and do it once at a time: a second caller would see a
+	 * server that exists with its marker not yet written, and read it as somebody
+	 * else's tmux.
 	 *
-	 * Attaching takes a *shared* permit, because two surfaces attaching at once
-	 * is normal. Bringing a socket up is not shareable: the second caller sees
-	 * a server that exists with its marker not yet written and reads that as
-	 * somebody else's tmux — which is how a workspace terminal failed on the
-	 * first launch after the socket was empty, while the scratch one succeeded.
-	 *
-	 * Concurrent callers therefore share one attempt, which is none of
-	 * theirs: it has its own time and its own permit, and goes on when the
-	 * caller it began for is abandoned, which leaves at once. The result is not cached: a server can be killed underneath
-	 * the app between two operations, so the next operation still verifies for
-	 * itself.
+	 * Concurrent callers therefore share one attempt, which is none of theirs: it
+	 * has its own time and its own permit, and goes on when the caller it began
+	 * for is abandoned, which leaves at once. The result is not cached, as a
+	 * server can be killed underneath the app between two operations.
 	 */
 	async ensureServer(at: ServerCalls): Promise<ServerLook> {
 		const inFlight = this.serverBootstraps.get(at.socket);
 		if (inFlight) {
 			await unlessAbandoned(at.cancel, inFlight);
-			// Its listing was read for another caller, which may since have
-			// made a session: this one reads its own.
+			// Its listing was read for another caller, which may since have made a
+			// session.
 			return this.look(at);
 		}
 		at.cancel.check();
@@ -441,36 +433,34 @@ export class TmuxServer {
 	}
 
 	/**
-	 * The server up and DevHub's, answering what it read of the server
-	 * (`look`) as of after the last thing it did.
+	 * Answers with what it read of the server as of after the last thing it did.
 	 */
 	private async bringServerUp(at: ServerCalls): Promise<ServerLook> {
 		let server = await this.look(at);
-		// A server this DevHub starts is started with its environment
-		// (`startServer`).
 		const started = !serverRuns(server);
 		if (started) {
 			await this.startServer(at);
 			server = await this.look(at);
 		}
-		// A server started by an earlier DevHub was started with that DevHub's
-		// environment and theme; this one's are stated before any pane it
-		// goes on to make — once per server, which keeps them for its life.
+		// A server started by an earlier DevHub has that DevHub's environment and
+		// theme.
 		const pid = server.serverPid;
-		if (pid === "" || this.environmentStatedTo.get(at.socket) !== pid) {
-			if (!started || pid === "") await this.stateServerEnvironment(at);
-			if (pid !== "") this.environmentStatedTo.set(at.socket, pid);
+		if (!this.hasEnvironment(at.socket, pid)) {
+			if (!started || pid === undefined) await this.stateServerEnvironment(at);
+			if (pid !== undefined) this.environmentStatedTo.set(at.socket, pid);
 		}
 		return server;
 	}
 
 	/**
-	 * Start the server, from DevHub's own configuration.
-	 *
 	 * tmux reads `-f` only while creating a new server; against one another
 	 * program has started since the look that found none, `start-server` does
-	 * nothing at all, and the look that follows says whose it is. So nothing
-	 * is ever changed on a server DevHub does not own.
+	 * nothing at all, and the look that follows says whose it is. So nothing is
+	 * ever changed on a server DevHub does not own.
+	 *
+	 * tmux tells nobody what it refused of `-f`, and the marker, set last, is then
+	 * missing: the server would read as somebody else's. So the one started with
+	 * this file, and no other, is given it again by this client, which hears it.
 	 */
 	private async startServer(at: ServerCalls): Promise<void> {
 		const config = await this.o.files.create(
@@ -481,45 +471,70 @@ export class TmuxServer {
 			const output = await this.o.client.starting(
 				at.socket,
 				config.path,
-				// A new server's global environment is the environment of
-				// the client that started it, so the theme is in the very
-				// first pane as well.
+				// A new server's global environment is that of the client that started
+				// it, so the theme is in the very first pane as well.
 				this.serverEnvironment(),
-				["start-server"],
+				[
+					...["start-server", ";", ...SAY_LISTED, ";"],
+					...["if-shell", "-F", `#{==:#{config_files},${config.path}}`],
+					// Up until it has answered, whatever of the file was read.
+					`set-option -s exit-empty off ; source-file ${quoteWord(config.path)}`,
+				],
 				at.cancel,
 				at.deadline,
 			);
-			if (!output.success) throw output.refusal();
+			if (output.success) return;
+			const [first, ...rest] = output.stdout
+				.toString("utf8")
+				.split(RECORD_SEPARATOR);
+			if (first !== LISTED_RECORD) throw output.refusal();
+			// Past the record only that file can fail, so the server is the one just
+			// started, with nothing on it. Left up, it would be refused as another
+			// program's from now on.
+			await at.run(["kill-server"]);
+			// What does not parse is said on stdout, what does not run on stderr, and
+			// each twice: as the server read it, and as this client did.
+			const [line = ""] = saidLines(
+				rest.join("") + "\n" + output.stderr.toString("utf8"),
+			);
+			throw this.ownConfigRefused(
+				at.socket,
+				line.replaceAll(config.path, "startup config"),
+			);
 		} finally {
 			await this.o.files.discard(config);
 		}
 	}
 
+	private ownConfigRefused(socket: SocketName, line: string): PortFailure {
+		const machine = this.o.host.names;
+		return portFailure("failed", {
+			reason: {
+				message: `${serverAt(machine, socket)} did not start: the tmux DevHub carries refused DevHub's own startup config ("${line}"). This is a fault in DevHub, not in any setting of yours; trying again gives the same. Report it to DevHub's developers with this message.`,
+				shown: `${joined(machinePrefix(machine), "ターミナル用の")} tmux サーバーを起動できませんでした。DevHub 自身の設定を、同梱の tmux が受け付けませんでした（${line}）。DevHub の不具合で、お使いの設定が原因ではありません。もう一度試しても同じ結果になるため、この表示を添えて報告してください。`,
+			},
+		});
+	}
+
 	/**
-	 * Make the server's global environment this DevHub's (`serverEnvironment`),
-	 * whole: what a server started now would hold.
+	 * Make the server's global environment this DevHub's, whole: what a server
+	 * started now would hold.
 	 *
-	 * A server outlives the DevHub that started it, and its global environment
-	 * is that DevHub's, read when it started. Every pane made later is given
-	 * it — everything but PATH, which is the client's (`PaneTools.path`), and the
-	 * session's own `-e` variables — so a login environment that was broken
-	 * then (`loginEnvironment.ts`: a version manager's variables missing, say)
-	 * stayed broken in every Agent and terminal started after DevHub was
-	 * started again to fix it. Stated here, before any pane this DevHub makes
-	 * on the server, a pane gets this DevHub's environment. What runs already
-	 * keeps its own: a terminal the person has open is left as it is.
+	 * A server outlives the DevHub that started it, and gives every pane made
+	 * later that DevHub's environment (all but PATH, which is the client's, and
+	 * the session's own `-e` variables): a login environment that was broken then
+	 * (a version manager's variables missing, say) stayed broken in every Agent
+	 * and terminal started after DevHub was started again to fix it. What runs
+	 * already keeps its own.
 	 *
-	 * A session's own variables shadow the global ones, so the PTY session's
-	 * are taken off with it: what `new-session -e` kept there, and the
-	 * `update-environment` ones (`SSH_AUTH_SOCK` among them), which tmux sets
-	 * on the session again from each client that attaches — this DevHub's.
+	 * A session's own variables shadow the global ones, so the PTY session's are
+	 * taken off with it: what `new-session -e` kept there, and the
+	 * `update-environment` ones (`SSH_AUTH_SOCK` among them), which tmux sets on
+	 * the session again from each client that attaches.
 	 */
 	private async stateServerEnvironment(at: ServerCalls): Promise<void> {
 		const listing = await at.ifUp(["show-environment", "-g"]);
 		if (listing === undefined) return;
-		// The PTY session's own variables, which shadow the global ones: an
-		// earlier DevHub's, kept by `new-session -e` (`sessionEnvironmentRemoved`).
-		// No session yet: nothing to take off.
 		const session = await at.run([
 			"show-environment",
 			"-t",
@@ -535,10 +550,16 @@ export class TmuxServer {
 						listedEnvironmentNames(session.stdout.toString("utf8")),
 					)
 				: "");
-		await at.ifUp(["source-file", "-"], Buffer.from(source, "utf8"));
+		const read = await at.ifUp(
+			["source-file", "-"],
+			Buffer.from(source, "utf8"),
+		);
+		// Whoever sources a file is told what tmux refused before it, too, and
+		// nobody after is: here, not on the machine's stream.
+		for (const line of saidLines(read?.stdout.toString("utf8") ?? ""))
+			this.configRefused(line);
 	}
 
-	/** `TmuxTerminalRuntime.publishSettings`. */
 	async stateSettings(at: ServerCalls, historyLines: number): Promise<void> {
 		const theme = themeEnvironmentArgs(this.o.themeEnvironment());
 		await at.ifUp([
@@ -547,12 +568,6 @@ export class TmuxServer {
 		]);
 	}
 
-	/**
-	 * What a DevHub server's global environment is: the client's
-	 * (`TmuxClient.environment`) with the theme over it. A server DevHub starts is
-	 * started with it, and one an earlier DevHub started is told it
-	 * (`stateServerEnvironment`).
-	 */
 	private serverEnvironment(): Record<string, string> {
 		return {
 			...definedEnvironment(this.o.client.environment()),
@@ -561,11 +576,8 @@ export class TmuxServer {
 	}
 
 	/**
-	 * The machine's PTY stream (its one control client, `machineWatch.ts`)
-	 * ended because the server went away under it (`serverReach` read its
-	 * reason as `server_lost`). Said as the same one event a command that
-	 * saw it says, unless DevHub was ending that server itself. True when it
-	 * is the server's loss, which its panes go with.
+	 * The machine's PTY stream ended for `reason`. Whether that is the server's
+	 * loss, which its panes go with; one DevHub was ending itself is not.
 	 */
 	streamLost(reason: string): boolean {
 		if (serverReach(Buffer.from(reason))?.kind !== "server_lost") return false;
@@ -577,15 +589,11 @@ export class TmuxServer {
 	}
 
 	/**
-	 * The server DevHub was using went away under a command, and DevHub was
-	 * not ending it: it died, and every terminal and Agent session on it
-	 * ended with it. Said, never only survived: the caller goes on as with no
-	 * server, and the next thing opened starts a new, empty one, which is
-	 * exactly what would otherwise hide the loss.
-	 *
-	 * Once per server, though every command under way and the machine's
-	 * stream see it go. The next server is version-checked as the new server
-	 * it is.
+	 * The server went away under a command, and DevHub was not ending it: every
+	 * terminal and Agent on it ended with it. Said, never only survived: the next
+	 * thing opened starts a new, empty server, which would otherwise hide the
+	 * loss. Once per server, though every command under way and the machine's
+	 * stream see it go.
 	 */
 	serverDied(socket: SocketName, args: readonly string[]): void {
 		if (this.acceptedServerOn === socket) this.acceptedServerOn = undefined;

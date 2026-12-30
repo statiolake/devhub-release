@@ -17,22 +17,12 @@ import { SOURCES, sourcesRule } from "./secretReferences.js";
 
 export const SECRET_REFERENCE = "（シークレットの参照）";
 
-/**
- * `[secrets]` (`docs/secrets.md`): settings of DevHub's secrets as a whole.
- * Each reference is named only in a setting the person writes; these say
- * which of them an Agent may ask for, and how long a value is kept.
- */
 export const SECRETS = {
+  kind: "table",
   name: "secrets",
   docs: "docs/secrets.md",
   note: `シークレットの値はどの設定にも書かない。設定に書くのは参照だけ: ${DEVHUB_FORM}（DevHub の保存先。${STORE_KEPT_IN}）か ${OP_FORM}（1Password。DevHub が [runtimes] op の 1Password CLI で読む。読むたびに 1Password が承認を求めることがあり、[secrets] remember_until_quit に保管庫を書けば DevHub を終えるまで値を覚える）。DevHub の保存先の値は、マスターが ${SECRETS_PAGE}で登録し、入れ直し、削除する（エージェントは参照を伝えて頼む。値は受け取らない）。\`devhub --tell secrets refs\` は設定が名指す参照とその場所を、\`devhub --tell secrets migrate\` は参照より前の形（名前だけのシークレット、api_key_secret、プロファイルの secrets）を参照に移す。`,
   keys: {
-    /**
-     * The references an Agent may ask DevHub to use at run time, by name (a
-     * command, a field that is not a login). Only a reference listed here is
-     * ever given for an Agent's own request; what the person configured (an
-     * API key, a profile's `secret_env`, an extension's slot) needs no entry.
-     */
     for_agents: setting(
       { type: "list", of: { type: "string" } },
       {
@@ -46,10 +36,6 @@ export const SECRETS = {
         example: ["devhub://local/github-token"],
       },
     ),
-    /**
-     * Sources whose values, once resolved, are kept in DevHub until it
-     * quits, rather than read again at each use.
-     */
     remember_until_quit: setting(
       { type: "list", of: { type: "string" } },
       {
@@ -61,11 +47,6 @@ export const SECRETS = {
         example: ["devhub://work"],
       },
     ),
-    /**
-     * The grants beside the browser's every Agent holds until the person
-     * checks or unchecks one of its own: none by default
-     * (`docs/decisions/secrets.md`, record 8).
-     */
     agent_access: agentAccess(PROGRAM_GRANTS, {
       default: [],
       of: "エージェントのブラウザの外の許可の既定",

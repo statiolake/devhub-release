@@ -13,12 +13,6 @@
  * - `"+` and `"*`, the system clipboard (`Clipboard`, over a `ClipboardPort`);
  * - the read-only `".` (the last insert), `":` (the last ex line), `"/`
  *   (the last search pattern) and `"%` (the file name).
- *
- * A register holds **one value per cursor** and a type (`RegisterValue`).
- * A put spreads (`forPut`): when the value has as many values as there are
- * cursors, each cursor gets its own; otherwise every cursor gets the whole
- * register, its values joined as lines (VS Code's `multiCursorPaste:
- * spread`).
  */
 
 import { linesOf } from "./buffer";
@@ -28,9 +22,7 @@ import type { RegisterValue } from "./types";
 export interface ClipboardPort {
   /**
    * The clipboard's text now. The engine reads it while a key is handled, so
-   * this is synchronous: the page keeps a copy fresh (read when the page
-   * gets the focus, and after every write), and main's clipboard is the
-   * truth (`docs/clipboard.md`).
+   * this is synchronous (`docs/editor.md`).
    */
   read(): string;
   write(text: string): void;
@@ -52,10 +44,8 @@ export function valueText(value: RegisterValue): string {
 }
 
 /**
- * The system clipboard with DevHub's memory of what it wrote: text DevHub
- * wrote reads back as the value it came from, split per cursor and typed;
- * text from another app is one value, linewise when it ends in a line end
- * (Vim's rule for a foreign clipboard).
+ * Text DevHub wrote reads back as the value it came from (`docs/editor.md`
+ * "Multiple cursors", System clipboard).
  */
 export class Clipboard {
   private written: { text: string; value: RegisterValue } | undefined;
@@ -68,7 +58,6 @@ export class Clipboard {
     this.written = { text, value };
   }
 
-  /** The clipboard as a register value, or `undefined` when it is empty. */
   read(): RegisterValue | undefined {
     const text = this.port.read();
     if (this.written && this.written.text === text) return this.written.value;
@@ -80,7 +69,6 @@ export class Clipboard {
   }
 }
 
-/** The read-only registers' sources. */
 export interface RegisterSources {
   /** `".`: what the last insert typed. */
   lastInserted(): string | undefined;
@@ -90,9 +78,7 @@ export interface RegisterSources {
   lastSearch(): string | undefined;
 }
 
-/** What a feature reaches the registers through (`ChangeContext.registers`). */
 export interface Registers {
-  /** Whether `name` names a register (`"$` does not: the command fails). */
   isValid(name: string): boolean;
   /** Whether a command may write `name`: not the registers DevHub fills (`".` `":` `"/` `"%`). */
   isWritable(name: string): boolean;
@@ -104,7 +90,8 @@ export interface Registers {
   yank(name: string | undefined, value: RegisterValue): void;
   /**
    * A delete into the command's register: with none named, `"1` (shifting
-   * the numbered registers) for a delete of a line or more or when
+   * the numbered registers; Neovim shifts them for `"add` too, though
+   * `:help quote_number` says it does not) for a delete of a line or more or when
    * `numbered` (the motions `% ( ) \` / ? n N { }`), otherwise `"-`.
    */
   delete(
@@ -112,12 +99,13 @@ export interface Registers {
     value: RegisterValue,
     options?: { readonly numbered?: boolean },
   ): void;
+  /** What `q` recorded into `name` (`"qA` appends): `""` stays, so a put after it puts what it did before. */
+  record(name: string, value: RegisterValue): void;
   /**
    * Write the system clipboard and nothing else (the GUI copy, `<D-c>`):
    * `""` and `"0` stay, and a put of the same text spreads again as `"+`'s.
    */
   toClipboard(value: RegisterValue): void;
-  /** What each of `cursors` cursors puts (`forPut`). */
   forPut(value: RegisterValue, cursors: number): readonly RegisterValue[];
   /** Set the read-only register the engine fills after an ex line, `":`. (`"/` is the last search's, `RegisterSources`.) */
   setReadOnly(name: ":", text: string): void;
@@ -156,7 +144,6 @@ function append(value: RegisterValue, more: RegisterValue): RegisterValue {
   };
 }
 
-/** One value of `lines` (Vim's form of `text`). */
 export function textValue(text: string): RegisterValue {
   return { type: "char", values: [text.split("\n")] };
 }
@@ -213,7 +200,17 @@ export class RegisterStore implements Registers {
     return this.clipboard;
   }
 
-  /** Write `value` to a named or special register; `""` follows. False for `"_`. */
+  record(name: string, value: RegisterValue): void {
+    if (!isNamed(name)) {
+      this.unnamed = value;
+      return;
+    }
+    const { unnamed } = this;
+    this.write(name, value);
+    this.unnamed = unnamed;
+  }
+
+  /** To a named or special register; `""` follows. */
   private write(name: string, value: RegisterValue): void {
     this.check(name);
     if (READ_ONLY.has(name)) {
@@ -247,16 +244,14 @@ export class RegisterStore implements Registers {
     const small =
       value.type !== "line" &&
       value.values.every((lines) => lines.length === 1);
-    if (small && !options.numbered) {
-      this.values.set("-", value);
-    } else {
+    if (small) this.values.set("-", value);
+    if (!small || options.numbered) {
       for (let n = 9; n > 1; n--) {
         const below = this.values.get(String(n - 1));
         if (below) this.values.set(String(n), below);
         else this.values.delete(String(n));
       }
       this.values.set("1", value);
-      if (small) this.values.set("-", value);
     }
     this.unnamed = value;
   }

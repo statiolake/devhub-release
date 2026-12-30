@@ -3,9 +3,8 @@
  * offered, their buttons and their keys.
  */
 
-import { isChord } from "../../model/keyPress";
 import { workspaceOfTask } from "../../ipc/taskPlaces";
-import { typesText } from "../typesText";
+import { characterKey } from "../typesText";
 import {
   createContext,
   type ReactElement,
@@ -26,13 +25,11 @@ import { LinkWorkspaces } from "./taskPlaces";
 
 export const NO_TASK_COMMANDS: readonly ExtensionTaskEntries[] = [];
 
-/** The enabled extensions' task entries (`AppSnapshotWire.taskCommands`). */
 export const TaskCommands = createContext<readonly ExtensionTaskEntries[]>([]);
 
 /**
- * The extensions' entries offered on a task's popover, in the extensions'
- * and manifests' order; one whose `when`
- * does not hold is not drawn (`model/taskCommands.ts`, main's rule too).
+ * One whose `when` does not hold is not drawn (`model/taskCommands.ts`, main's
+ * rule too).
  */
 export function useTaskOffers(task: TaskWire): readonly TaskCommandOffer[] {
   const commands = useContext(TaskCommands);
@@ -52,7 +49,7 @@ export function useTaskOffers(task: TaskWire): readonly TaskCommandOffer[] {
   );
 }
 
-/** An entry's subcommand on the task, through main (which builds the context). */
+/** Main builds the context. */
 function runTaskOffer(
   task: TaskWire,
   offer: TaskCommandOffer,
@@ -63,30 +60,23 @@ function runTaskOffer(
     .catch(reportFailure);
 }
 
-/**
- * A key pressed in a task's popover: an offered entry's `key`, from
- * anywhere in the popover but a field. Whether it was taken.
- */
+/** Whether the key was taken. */
 export function takeTaskKey(
   event: ReactKeyboardEvent<HTMLElement>,
   task: TaskWire,
   offers: readonly TaskCommandOffer[],
   reportFailure: (error: unknown) => void,
 ): boolean {
-  if (isChord(event) || typesText(event.target)) return false;
-  const offer = offers.find((one) => one.entry.key === event.key);
-  if (offer === undefined) return false;
+  const key = characterKey(event, event.target);
+  const offer = offers.find((one) => one.entry.key === key);
+  if (key === undefined || offer === undefined) return false;
   event.preventDefault();
   event.stopPropagation();
   runTaskOffer(task, offer, reportFailure);
   return true;
 }
 
-/**
- * The extensions' task entries (`command.task`) offered on this task, as
- * buttons for the row of its quick replies (`PopoverFoot`): beside the
- * recommended answer, not a row of their own.
- */
+/** For the row of its quick replies (`PopoverFoot`). */
 export function taskEntryButtons(
   task: TaskWire,
   offers: readonly TaskCommandOffer[],

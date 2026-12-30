@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The Agents page's way to another session: `/resume`'s picker inside a GUI
- * Agent — its scope, its preview, and the sessions it cannot offer.
- */
-
 import type { PastSession } from "../../model/pastSession";
 import { sessionId } from "../../model/ids";
 import { aConversationAgent } from "./agents.fixture";
@@ -35,7 +30,6 @@ vi.mock("./AgentsContext", () => {
   const value = () => ({
     reportFailure,
     repositoryStatus: { workspaces: [] },
-    // No board: a pane drawn alone.
     board: undefined,
   });
   return {
@@ -79,8 +73,7 @@ beforeEach(() => {
   surfaceActions = undefined;
   window.devhub = shellBridgeOf({
     conversation: bridge,
-    // The document's snapshot, which the pane's status items read (its
-    // Workspace's switches): never answered here, so it has none.
+    // The pane's status items read it: never answered here, so it has none.
     onSnapshot: () => () => undefined,
   });
 });
@@ -110,7 +103,6 @@ describe("/resume inside a GUI Agent", () => {
     ).toBeInTheDocument();
     expect(bridge.listSessions).toHaveBeenLastCalledWith("agent-1", "here");
 
-    // The scope is one segmented control: the chosen one is the checked radio.
     expect(
       screen.getByRole("radio", { name: "このプロジェクト" }),
     ).toBeChecked();

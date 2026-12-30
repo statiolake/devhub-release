@@ -20,7 +20,6 @@ import {
 	type SleepSettings,
 } from "./sleepPlan.js";
 
-/** Compaction and sleep both on, the limit an hour. */
 const ON: SleepSettings = {
 	autoCompact: true,
 	leadSeconds: 60,
@@ -38,7 +37,7 @@ function idle(
 ): Transcript {
 	return {
 		...EMPTY_TRANSCRIPT,
-		state: { phase: "ready", turn: "none" },
+		state: { kind: "ready", turn: "none" },
 		usage: aUsage({
 			contextTokens,
 			promptCache: aPromptCache({
@@ -58,7 +57,6 @@ const COMPACTION: TranscriptEntry = aCompactionEntry({
 	postTokens: 3_000,
 });
 
-/** Restful since START, nothing spent, no failed sleep. */
 const RESTFUL = {
 	restfulSince: START,
 	spent: undefined,
@@ -129,7 +127,7 @@ describe("sleepPlan", () => {
 		expect(sleepPlan(idle(warm, {}, 10_000), ON, BUSY)).toBeUndefined();
 		expect(
 			sleepPlan(
-				idle(warm, { state: { phase: "ready", turn: "running" } }),
+				idle(warm, { state: { kind: "ready", turn: "running" } }),
 				ON,
 				BUSY,
 			),

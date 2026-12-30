@@ -4,7 +4,7 @@
  * the pane's chrome.
  */
 
-import type { BrowserTabId } from "../../model/browserTabId";
+import type { PageId } from "../../model/ids";
 import {
   NOTHING_FOUND,
   type FindOptions,
@@ -15,17 +15,13 @@ import type { FindEngine } from "../find/engine";
 import type { BrowserPaneProps } from "./BrowserPage";
 
 export class BrowserFind implements FindEngine {
-  readonly #tab: BrowserTabId;
+  readonly #tab: PageId;
   readonly #act: BrowserPaneProps["act"];
   readonly #changed: () => void;
   #query = "";
   #found: FindStatus | undefined;
 
-  constructor(
-    tab: BrowserTabId,
-    act: BrowserPaneProps["act"],
-    changed: () => void,
-  ) {
+  constructor(tab: PageId, act: BrowserPaneProps["act"], changed: () => void) {
     this.#tab = tab;
     this.#act = act;
     this.#changed = changed;
@@ -34,11 +30,11 @@ export class BrowserFind implements FindEngine {
   setQuery(query: string, { caseSensitive }: FindOptions): void {
     if (query === "" && this.#query === "") return;
     this.#query = query;
-    this.#act({ kind: "find", id: this.#tab, query, caseSensitive });
+    this.#act({ kind: "find", pageId: this.#tab, query, caseSensitive });
   }
 
   step(delta: 1 | -1): void {
-    this.#act({ kind: "find-step", id: this.#tab, delta });
+    this.#act({ kind: "find-step", pageId: this.#tab, delta });
   }
 
   /** What main says it found on the page. */

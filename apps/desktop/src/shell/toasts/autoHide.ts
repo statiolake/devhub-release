@@ -1,13 +1,7 @@
 /**
- * A toast's time on screen.
- *
- * `general.notice_seconds` after it appears, or was last said again, it hides itself (it stays in the
- * notification history; see `main/shell/noticeBoard.ts`), `0` never. The clock stops while the
- * person is with it — the pointer over it, the keyboard in it, or words in it
- * selected (they are being copied) — and while it waits under a dialog or a
- * picker (`held`), where it cannot be read or pressed. After that it runs on
- * from where it stopped, with at least `RESUME_FLOOR_MS` left, so a toast does
- * not vanish the instant the pointer moves off it or the dialog closes.
+ * A toast's time on screen (`docs/window-and-pages.md`, "The notices hide
+ * themselves into the notification history"). The clock also stops under a
+ * dialog or a picker (`held`), where the toast cannot be read or pressed.
  */
 
 import { staysIn } from "../window/focusAt";
@@ -20,7 +14,10 @@ import {
   type FocusEvent,
 } from "react";
 
-/** The least time left once the person moves away from a toast. */
+/**
+ * The least time left once the person moves away from a toast, or the dialog
+ * closes: it does not vanish that instant.
+ */
 export const RESUME_FLOOR_MS = 2_000;
 
 export interface AutoHide {
@@ -34,9 +31,7 @@ export interface AutoHide {
 export function useAutoHide(
   seconds: number,
   onHide: () => void,
-  /** How many times it was said again: each starts the clock over. */
   again = 0,
-  /** A dialog or a picker stands over it. */
   held = false,
 ): AutoHide {
   const [hovered, setHovered] = useState(false);
@@ -54,7 +49,6 @@ export function useAutoHide(
     remaining.current = seconds * 1000;
   }
 
-  // Words selected inside the toast hold it, wherever the pointer went after.
   useEffect(() => {
     const changed = () => {
       const node = element.current;
@@ -102,7 +96,6 @@ export function useAutoHide(
       setFocused(true);
     },
     onBlur: (event) => {
-      // Focus moving between the toast's own buttons is still in the toast.
       if (staysIn(element.current, event)) return;
       setFocused(false);
     },

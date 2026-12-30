@@ -1,9 +1,4 @@
-/**
- * DevHub never sets Claude Code's internal identity — the entrypoint, the
- * Agent SDK's version, the `x-app` header or the like — on any spawn
- * (`docs/claude-billing.md`): these names appear nowhere in DevHub's runtime
- * sources.
- */
+/** Why they may not be set: `docs/claude-billing.md`. */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";

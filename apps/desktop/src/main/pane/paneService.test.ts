@@ -1,18 +1,27 @@
 import { nextMoment } from "../../model/waiting.testKit.js";
-import { aPageId, anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
-import { type PageId, pageId } from "../../model/pageId.js";
+import {
+	anAgentId,
+	aPageId,
+	aPaneId,
+	aWorkspaceId,
+} from "../../model/ids.testKit.js";
+import type { PaneId } from "../../model/ids.js";
 import { describe, expect, it, vi } from "vitest";
 import { errorWire } from "../../model/failure.js";
 import type { PaneCaller } from "./paneCall.js";
 import {
+	own,
 	agent,
+	LEFT,
 	outside,
 	pane,
 	person,
+	RIGHT,
 	setup,
+	THIRD,
 	W,
 } from "./paneService.testKit.js";
-import type { EndLoss } from "./ports.js";
+import type { EndLoss, Pane } from "./ports.js";
 import { machineOfHost, THIS_MACHINE } from "../../model/machineId.js";
 
 describe("the person", () => {
@@ -27,7 +36,7 @@ describe("the person", () => {
 	it("names panes from the focused one: next, prev, first, last and back", async () => {
 		const { service, panes } = setup();
 		panes.panes = panes.panes!.map((one) =>
-			one.id === "rperson02" ? { ...one, previous: true as const } : one,
+			one.id === RIGHT ? { ...one, previous: true as const } : one,
 		);
 		for (const which of ["next", "prev", "first", "last", "back"])
 			await service.runWords("pane", ["focus", which], person);
@@ -44,13 +53,40 @@ describe("the person", () => {
 		).rejects.toThrow(/このタブでほかにキーボードを持ったペーンがありません/);
 	});
 
+	it("switches a browser view to the tab of the number as written", async () => {
+		const { service, panes } = setup();
+		const browser = (id: string, number: number) => ({
+			page: { id: aPageId(id), content: { kind: "browser" } } as const,
+			number,
+		});
+		const other = pane(
+			THIRD,
+			"%3",
+			{ left: 0, top: 0, width: 160, height: 40 },
+			{ tabPlace: 1, tabActive: false, ...browser("tab2", 2) },
+		);
+		panes.panes = [
+			...panes.panes!.map(
+				(one): Pane =>
+					one.id === RIGHT ? { ...one, ...browser("tab1", 1) } : one,
+			),
+			other,
+		];
+		await service.runWords("pane", ["switch", "right", "2"], person);
+		expect(panes.acts).toEqual(["switch %2 tab2"]);
+		await expect(
+			service.runWords("pane", ["switch", "right", "two"], person),
+		).rejects.toThrow(/このワークスペースにブラウザ two はありません/);
+	});
+
 	it("swaps two panes and rotates a split; a swap with no partner says to name one", async () => {
 		const { service, panes } = setup();
 		await service.runWords("pane", ["swap", "left", "--with", "right"], person);
 		await service.runWords("pane", ["rotate", "--reverse"], person);
 		expect(panes.acts).toEqual(["swap %1 %2", "rotate %1 back"]);
+		panes.panes = panes.panes!.slice(0, 1);
 		await expect(
-			service.runWords("pane", ["swap", "left"], person),
+			service.runWords("pane", ["swap", "focused"], person),
 		).rejects.toThrow(/入れ替える相手を --with で指定してください/);
 	});
 
@@ -110,7 +146,7 @@ describe("what is refused, saying why", () => {
 		expect(questions[0]!.rows[0]!.label).toMatch(/^タブ 1: /);
 		// The label is the pane's own name: no second line says it again.
 		expect(questions[0]!.rows[0]!.english).toBeUndefined();
-		expect(questions[0]!.rows[0]!.of).toBe("terminal");
+		expect(questions[0]!.rows[0]!.glyph).toBe("terminal");
 		expect(panes.acts).toEqual(["focus %2"]);
 		const closed = setup(() => Promise.resolve(-1));
 		await expect(
@@ -121,13 +157,13 @@ describe("what is refused, saying why", () => {
 
 	it("focus --choose tells panes of one name apart, by their place where nothing else does", async () => {
 		const { service, panes, questions } = setup(() => Promise.resolve(0));
-		const at = (id: PageId, left: number, top: number) =>
+		const at = (id: PaneId, left: number, top: number) =>
 			pane(id, `%${id}`, { left, top, width: 80, height: 20 });
 		panes.panes = [
-			at(aPageId("r1"), 0, 0),
-			at(aPageId("r2"), 80, 0),
-			at(aPageId("r3"), 0, 20),
-			at(aPageId("r4"), 80, 20),
+			at(aPaneId("r1"), 0, 0),
+			at(aPaneId("r2"), 80, 0),
+			at(aPaneId("r3"), 0, 20),
+			at(aPaneId("r4"), 80, 20),
 		];
 		await service.runWords("pane", ["focus", "--choose"], person);
 		expect(questions[0]!.rows.map((row) => row.detail)).toEqual([
@@ -141,14 +177,14 @@ describe("what is refused, saying why", () => {
 	it("remembers what the person's own hand closed, where its tab was, and nothing an Agent closed", async () => {
 		const closedBy = async (caller: PaneCaller) => {
 			const { service, panes, remembered } = setup();
-			panes.closedAs = { terminal: { of: "terminal", cwd: "/w" } };
-			await service.runWords("pane", ["close", "rperson01", "--force"], caller);
+			panes.closedAs = { terminal: { kind: "terminal", cwd: "/w" } };
+			await service.runWords("pane", ["close", LEFT, "--force"], caller);
 			return remembered;
 		};
 		expect(await closedBy(person)).toEqual([]);
 		// Another pane stays in its tab: it comes back after that one.
-		expect(await closedBy({ ...person, own: true })).toMatchObject([
-			{ page: { of: "terminal", cwd: "/w" }, tab: 1 },
+		expect(await closedBy(own)).toMatchObject([
+			{ page: { kind: "terminal", cwd: "/w" }, tab: 1 },
 		]);
 	});
 
@@ -157,18 +193,18 @@ describe("what is refused, saying why", () => {
 		panes.panes = [
 			...panes.panes!,
 			pane(
-				aPageId("rperson03"),
+				THIRD,
 				"%3",
 				{ left: 0, top: 0, width: 160, height: 40 },
-				{ tab: 1 },
+				{ tabPlace: 1 },
 			),
 		];
 		await service.runWords("pane", ["move", "focused", "--choose"], person);
 		expect(questions[0]!.rows).toEqual([
-			{ label: expect.stringMatching(/^タブ 2: /), of: "terminal" },
+			{ label: expect.stringMatching(/^タブ 2: /), glyph: "terminal" },
 			{ label: "新しいタブ", english: "New Tab" },
 		]);
-		expect(panes.acts).toEqual(['move %1 {"tab":1}']);
+		expect(panes.acts).toEqual(['move %1 {"kind":"tab","tabId":"tab-1"}']);
 		// The last row: a tab of its own.
 		const alone = setup(() => Promise.resolve(0));
 		await alone.service.runWords(
@@ -179,7 +215,7 @@ describe("what is refused, saying why", () => {
 		expect(alone.questions[0]!.rows).toEqual([
 			{ label: "新しいタブ", english: "New Tab" },
 		]);
-		expect(alone.panes.acts).toEqual(['move %1 "new-tab"']);
+		expect(alone.panes.acts).toEqual(['move %1 {"kind":"new-tab"}']);
 	});
 
 	it("tab move takes a position or next and prev", async () => {
@@ -188,18 +224,17 @@ describe("what is refused, saying why", () => {
 		await service.runWords("pane", ["tab", "move", "prev"], person);
 		await service.runWords("pane", ["tab", "move", "2"], person);
 		expect(panes.acts).toEqual([
-			"move-tab next",
-			"move-tab prev",
-			"move-tab 1",
+			'move-tab {"kind":"next"}',
+			'move-tab {"kind":"prev"}',
+			'move-tab {"kind":"place","at":1}',
 		]);
 		await expect(
 			service.runWords("pane", ["tab", "move", "sideways"], person),
 		).rejects.toThrow();
 	});
 
-	// Every line that puts a question of the person's own to them: the
-	// sheet dismissed (Escape, a click outside) is their answer, never a
-	// failure of the command. A new asking line belongs in this list.
+	// Every line that puts a question of the person's own to them; a new one
+	// belongs here.
 	it.each([
 		[["split", "right", "--choose"]],
 		[["split", "down", "--choose"]],
@@ -246,9 +281,9 @@ describe("what is refused, saying why", () => {
 		);
 		const read = await service.runWords("term", ["capture", "self"], {
 			...person,
-			selfTty: "/dev/pts/rperson02",
+			selfTty: `/dev/pts/${RIGHT}`,
 		});
-		expect(read.data).toMatchObject({ pane: "rperson02" });
+		expect(read.data).toMatchObject({ pane: RIGHT });
 	});
 
 	it("a host's terminal is the person's on that host, and a program's anywhere else", async () => {
@@ -276,15 +311,14 @@ describe("what is refused, saying why", () => {
 
 	it("self is the pane whose terminal the asking devhub has, on the Workspace's machine only", async () => {
 		const { service } = setup();
-		await expect(
-			service.runWords("term", ["capture", "self"], {
-				...person,
-				machine: machineOfHost("elsewhere"),
-				selfTty: "/dev/pts/rperson02",
-			}),
-		).rejects.toThrow(
-			/この devhub はこのワークスペースのペーンで動いていません。/,
-		);
+		for (const caller of [person, agent])
+			await expect(
+				service.runWords("term", ["capture", "self"], {
+					...caller,
+					machine: machineOfHost("elsewhere"),
+					selfTty: `/dev/pts/${RIGHT}`,
+				}),
+			).rejects.toThrow(/^self: /u);
 		await expect(
 			service.runWords("term", ["capture", "self"], person),
 		).rejects.toThrow(
@@ -295,25 +329,25 @@ describe("what is refused, saying why", () => {
 	it("a pane two panes fit, listing them", async () => {
 		const { service, panes } = setup();
 		panes.panes = [
-			pane(aPageId("ra0000001"), "%1", {
+			pane(aPaneId("ra0000001"), "%1", {
 				left: 0,
 				top: 0,
 				width: 50,
 				height: 40,
 			}),
-			pane(aPageId("ra0000002"), "%2", {
+			pane(aPaneId("ra0000002"), "%2", {
 				left: 51,
 				top: 0,
 				width: 50,
 				height: 40,
 			}),
-			pane(aPageId("ra0000003"), "%3", {
+			pane(aPaneId("ra0000003"), "%3", {
 				left: 102,
 				top: 0,
 				width: 50,
 				height: 40,
 			}),
-			pane(aPageId("ra0000004"), "%4", {
+			pane(aPaneId("ra0000004"), "%4", {
 				left: 0,
 				top: 41,
 				width: 152,
@@ -357,14 +391,14 @@ function running(program: string): EndLoss {
 describe("a close its kind refuses", () => {
 	it("on another's behalf (the CLI, an Agent): an error naming each reason and the force form, nothing closed; --force closes", async () => {
 		const { service, panes } = setup();
-		panes.refusals.set("rperson02", running("vim"));
+		panes.refusals.set(RIGHT, running("vim"));
 		await expect(
-			service.runWords("pane", ["close", "rperson02"], person),
+			service.runWords("pane", ["close", RIGHT], person),
 		).rejects.toThrow(
-			/rperson02 \(%2\): vim is running in it\. --force closes it anyway/,
+			`${RIGHT} (%2): vim is running in it. --force closes it anyway`,
 		);
 		expect(panes.acts).toEqual([]);
-		await service.runWords("pane", ["close", "rperson02", "--force"], person);
+		await service.runWords("pane", ["close", RIGHT, "--force"], person);
 		expect(panes.acts).toEqual(["close %2 --force"]);
 	});
 
@@ -373,43 +407,34 @@ describe("a close its kind refuses", () => {
 		panes.panes = [
 			...panes.panes!,
 			pane(
-				aPageId("rperson03"),
+				THIRD,
 				"%3",
 				{ left: 0, top: 0, width: 160, height: 40 },
-				{ tab: 1, tabActive: false, active: true },
+				{ tabPlace: 1, tabActive: false, active: true },
 			),
 		];
-		panes.refusals.set("rperson02", running("vim"));
-		panes.refusals.set("rperson03", running("make"));
+		panes.refusals.set(RIGHT, running("vim"));
+		panes.refusals.set(THIRD, running("make"));
 		await expect(
-			service.runWords(
-				"pane",
-				["close", "rperson01", "--scope", "tab"],
-				person,
-			),
-		).rejects.toThrow(/nothing was closed: rperson02/);
+			service.runWords("pane", ["close", LEFT, "--scope", "tab"], person),
+		).rejects.toThrow(`nothing was closed: ${RIGHT}`);
 		expect(panes.acts).toEqual([]);
 		await service.runWords(
 			"pane",
-			["close", "rperson01", "--scope", "tab", "--force"],
+			["close", LEFT, "--scope", "tab", "--force"],
 			person,
 		);
 		expect(panes.acts).toEqual(["close %1 --force", "close %2 --force"]);
 		// `others` is no scope: a bulk close is the person's own command.
 		await expect(
-			service.runWords(
-				"pane",
-				["close", "rperson01", "--scope", "others"],
-				person,
-			),
+			service.runWords("pane", ["close", LEFT, "--scope", "others"], person),
 		).rejects.toThrow(/others/u);
 	});
 
 	it("by the person's own hand in the window (a key, the `:` line, a press on a close button): the one question, saying what is lost, never a failure", async () => {
 		const { service, panes, questions } = setup(() => Promise.resolve(0));
-		panes.refusals.set("rperson02", running("vim"));
-		const own = { ...person, own: true };
-		await service.runWords("pane", ["close", "rperson02"], own);
+		panes.refusals.set(RIGHT, running("vim"));
+		await service.runWords("pane", ["close", RIGHT], own);
 		expect(questions[0]!.question).toBe("「zsh · w」を閉じますか？");
 		expect(questions[0]!.facts?.more).toEqual([
 			{ label: "止まるもの", values: ["「%2」: 実行中の vim"] },
@@ -423,9 +448,9 @@ describe("a close its kind refuses", () => {
 		// is the person's answer, not a failure.
 		for (const row of [1, -1]) {
 			const again = setup(() => Promise.resolve(row));
-			again.panes.refusals.set("rperson01", running("make"));
+			again.panes.refusals.set(LEFT, running("make"));
 			await expect(
-				again.service.runWords("pane", ["close", "rperson01"], own),
+				again.service.runWords("pane", ["close", LEFT], own),
 			).resolves.toMatchObject({ declined: true, output: false });
 			expect(again.panes.acts).toEqual([]);
 		}
@@ -433,30 +458,26 @@ describe("a close its kind refuses", () => {
 
 	it("asked twice asks once, and a pane that ends while it is asked about takes the question with it: no failure of either", async () => {
 		const { service, panes, questions, register } = setup();
-		panes.refusals.set("rperson02", running("vim"));
-		const own = { ...person, own: true };
-		const close = () => service.runWords("pane", ["close", "rperson02"], own);
+		panes.refusals.set(RIGHT, running("vim"));
+		const close = () => service.runWords("pane", ["close", RIGHT], own);
 		const first = close();
 		await vi.waitFor(() => expect(questions).toHaveLength(1));
 		await expect(close()).resolves.toMatchObject({ declined: true });
 		expect(questions).toHaveLength(1);
-		register.panesLeft(W, [pageId("rperson02")], []);
+		register.panesLeft(W, [RIGHT], []);
 		await expect(first).resolves.toMatchObject({ declined: true });
 		expect(panes.acts).toEqual([]);
 	});
 
 	it("says of the Agents among several that they stop, and what comes back of them, in the words of one Agent's close", async () => {
 		const { service, panes, questions } = setup(() => Promise.resolve(0));
-		panes.refusals.set("rperson01", {
+		panes.refusals.set(LEFT, {
 			said: "its loop goes on",
 			shown: "繰り返し「CI を見る」",
 			agent: { loop: "CI を見る", profile: { kind: "claude" } },
 		});
-		panes.refusals.set("rperson02", running("vim"));
-		await service.runWords("pane", ["close", "rperson01", "--scope", "tab"], {
-			...person,
-			own: true,
-		});
+		panes.refusals.set(RIGHT, running("vim"));
+		await service.runWords("pane", ["close", LEFT, "--scope", "tab"], own);
 		expect(questions[0]!.question).toBe(
 			[
 				"2 個のペーンを閉じますか？",
@@ -473,21 +494,17 @@ describe("a close its kind refuses", () => {
 
 	it("closes nothing over what came up while the question stood", async () => {
 		const { service, panes } = setup(() => {
-			panes.refusals.set("rperson01", running("make"));
+			panes.refusals.set(LEFT, running("make"));
 			return Promise.resolve(0);
 		});
-		panes.refusals.set("rperson02", running("vim"));
+		panes.refusals.set(RIGHT, running("vim"));
 		await expect(
-			service.runWords("pane", ["close", "rperson01", "--scope", "tab"], {
-				...person,
-				own: true,
-			}),
+			service.runWords("pane", ["close", LEFT, "--scope", "tab"], own),
 		).rejects.toThrow(/make/u);
 		expect(panes.acts).toEqual([]);
 	});
 
 	it("offers the person to save first where that keeps everything: saved, then closed unforced; one not saved closes nothing", async () => {
-		const own = { ...person, own: true };
 		const unsaved = (save: () => Promise<void>) => ({
 			said: "unsaved",
 			shown: "保存していない変更",
@@ -495,13 +512,13 @@ describe("a close its kind refuses", () => {
 		});
 		const { service, panes, questions } = setup(() => Promise.resolve(0));
 		panes.refusals.set(
-			"rperson02",
+			RIGHT,
 			unsaved(() => {
 				panes.refusals.clear();
 				return Promise.resolve();
 			}),
 		);
-		await service.runWords("pane", ["close", "rperson02"], own);
+		await service.runWords("pane", ["close", RIGHT], own);
 		expect(questions[0]!.rows.map((row) => row.label)).toEqual([
 			"保存して閉じる",
 			"保存せずに閉じる",
@@ -510,34 +527,29 @@ describe("a close its kind refuses", () => {
 		expect(panes.acts).toEqual(["close %2"]);
 		const failed = setup(() => Promise.resolve(0));
 		failed.panes.refusals.set(
-			"rperson02",
+			RIGHT,
 			unsaved(() => Promise.reject(new Error("read-only"))),
 		);
 		await expect(
-			failed.service.runWords("pane", ["close", "rperson02"], own),
+			failed.service.runWords("pane", ["close", RIGHT], own),
 		).rejects.toThrow("read-only");
 		expect(failed.panes.acts).toEqual([]);
 	});
 
 	it("offers to save beside something at work, where Return only cancels: saved, then all of what was told closes", async () => {
-		const own = { ...person, own: true };
 		const { service, panes, questions } = setup(() => Promise.resolve(0));
-		panes.refusals.set("rperson01", running("make"));
-		panes.refusals.set("rperson02", {
+		panes.refusals.set(LEFT, running("make"));
+		panes.refusals.set(RIGHT, {
 			said: "unsaved",
 			shown: "保存していない変更",
 			unsaved: {
 				save: () => {
-					panes.refusals.delete("rperson02");
+					panes.refusals.delete(RIGHT);
 					return Promise.resolve();
 				},
 			},
 		});
-		await service.runWords(
-			"pane",
-			["close", "rperson01", "--scope", "tab"],
-			own,
-		);
+		await service.runWords("pane", ["close", LEFT, "--scope", "tab"], own);
 		expect(questions[0]!.facts?.more).toEqual([
 			{ label: "失われるもの", values: ["「%2」: 保存していない変更"] },
 			{ label: "止まるもの", values: ["「%1」: 実行中の make"] },
@@ -552,13 +564,10 @@ describe("a close its kind refuses", () => {
 
 	it("by the person's own hand, of a page with a question of its own (an Agent's row's), asks that one and no second", async () => {
 		const { service, panes, questions } = setup(() => Promise.resolve(0));
-		panes.refusals.set("rperson02", running("vim"));
+		panes.refusals.set(RIGHT, running("vim"));
 		panes.asksEnd = ["terminal"];
 		await expect(
-			service.runWords("pane", ["close", "rperson02"], {
-				...person,
-				own: true,
-			}),
+			service.runWords("pane", ["close", RIGHT], own),
 		).resolves.toMatchObject({ declined: true });
 		expect(panes.askedEnd).toHaveLength(1);
 		expect(questions).toEqual([]);
@@ -567,9 +576,9 @@ describe("a close its kind refuses", () => {
 
 	it("a refusal that reaches the window is the person's sentence: no id, no CLI form", async () => {
 		const { service, panes } = setup();
-		panes.refusals.set("rperson02", running("vim"));
+		panes.refusals.set(RIGHT, running("vim"));
 		const refused: unknown = await service
-			.runWords("pane", ["close", "rperson02"], person)
+			.runWords("pane", ["close", RIGHT], person)
 			.then(
 				() => undefined,
 				(failure: unknown) => failure,
@@ -585,8 +594,8 @@ describe("a close its kind refuses", () => {
 describe("pane close --top", () => {
 	it("asks the layout to end only what the pane shows; a plain close closes the pane", async () => {
 		const { panes, service } = setup();
-		await service.runWords("pane", ["close", "rperson02", "--top"], person);
-		await service.runWords("pane", ["close", "rperson01"], person);
+		await service.runWords("pane", ["close", RIGHT, "--top"], person);
+		await service.runWords("pane", ["close", LEFT], person);
 		expect(panes.tops).toEqual([true, false]);
 	});
 });
@@ -604,7 +613,7 @@ describe("pane broadcast", () => {
 			person,
 		);
 		expect(off.message).toBe("タブ 1 のブロードキャストをオフにしました。");
-		expect(panes.acts).toEqual(["broadcast screen toggle", "broadcast 0 off"]);
+		expect(panes.acts).toEqual(["broadcast 0 toggle", "broadcast 0 off"]);
 		expect(questions).toEqual([]);
 	});
 
@@ -622,12 +631,22 @@ describe("pane broadcast", () => {
 			panes.panes = [
 				...panes.panes!.map((one) => ({ ...one, tabActive: false })),
 				pane(
-					aPageId("rperson03"),
+					THIRD,
 					"%3",
 					{ left: 0, top: 0, width: 80, height: 40 },
-					{ tab: 1, active: true },
+					{ tabPlace: 1, active: true },
 				),
 			];
+			return Promise.resolve(0);
+		});
+		await service.runWords("pane", ["broadcast", "on"], agent);
+		// It is the one they were asked about that it is turned on for.
+		expect(panes.acts).toEqual(["broadcast 0 on"]);
+	});
+
+	it("is not turned on for a tab with a pane fewer than was asked about", async () => {
+		const { service, panes } = setup(() => {
+			panes.panes = panes.panes!.slice(0, 1);
 			return Promise.resolve(0);
 		});
 		await expect(

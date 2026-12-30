@@ -40,8 +40,12 @@ import {
 import { SLUG_WORDS } from "./ids.js";
 import { FONT_FAMILY_RULE } from "./fontFamily.js";
 import { PURPOSES } from "./orchestratorPurposes.js";
-import { PLAINTEXT_KEPT, secretRuleSentence } from "./profileSecrets.js";
-import { MIGRATE_SECRETS, REFERENCE_FORMS } from "./secretRef.js";
+import {
+  PLAINTEXT_KEPT,
+  secretRuleSentence,
+  PLAIN_KEY_STAYS_IN,
+} from "./profileSecrets.js";
+import { BEFORE_REFERENCES, REFERENCE_FORMS } from "./secretRef.js";
 import { SSH_KEYS_RULE } from "./sshKeys.js";
 import type { Wording } from "./notice.js";
 import { joined } from "./japaneseSpacing.js";
@@ -50,9 +54,8 @@ import { settingsPath } from "./menuPath.js";
 import { SETTINGS_SECTION_NAMES, PHONE_PAGE } from "./settingsSections.js";
 
 /**
- * A diagnostic whole: where in the file it is (the key, else the line), and
- * why the value is not used. A key DevHub does not know, or no longer takes,
- * is named by its own sentences (`unknownKeyText`).
+ * Where in the file it is (the key, else the line), and why the value is not
+ * used.
  */
 export function diagnosticText(diagnostic: ConfigDiagnostic): string {
   const { location } = diagnostic;
@@ -69,7 +72,6 @@ export function diagnosticText(diagnostic: ConfigDiagnostic): string {
   return `${at === undefined ? "" : `${at}: `}${diagnosticReason(diagnostic)}`;
 }
 
-/** Whether `diagnosticText` says where it is by its key alone, before why. */
 export function placedByKey(diagnostic: ConfigDiagnostic): boolean {
   return (
     diagnostic.path !== undefined &&
@@ -79,9 +81,9 @@ export function placedByKey(diagnostic: ConfigDiagnostic): boolean {
 }
 
 /**
- * Why DevHub does not use what the settings file has, and what it takes
- * instead, in whole sentences: those of whoever checked the value, where they
- * say it whole, else the rule and then the bare reason they gave.
+ * Why DevHub does not use what the settings file has: the sentences of whoever
+ * checked the value, where they say it whole, else the rule and then the bare
+ * reason they gave.
  */
 export function diagnosticReason(
   diagnostic: Pick<ConfigDiagnostic, "code" | "hint">,
@@ -94,9 +96,8 @@ export function diagnosticReason(
 }
 
 /**
- * The hint where it says all there is to say, in whole sentences (what was
- * wrong and what to do); undefined where it is a bare reason (`フォルダです`)
- * or there is none.
+ * The hint where it says all there is to say; undefined where it is a bare
+ * reason (`フォルダです`).
  */
 export function hintSentences({
   hint,
@@ -105,12 +106,8 @@ export function hintSentences({
 }
 
 /**
- * The rule a refused value broke, by the refusal's code: what the key takes.
- *
- * A setting that is declared (`configTables/`) says itself what it takes
- * (`takenSentence`). None names its key: where it is said without its row,
- * the key is before it (`diagnosticText`). The
- * `switch` has no `default`, so a code without a sentence fails the typecheck.
+ * What the key takes. No rule names its key: where it is said without its row,
+ * the key is before it (`diagnosticText`).
  */
 export function ruleMessage(code: ValidationCode): string {
   switch (code) {
@@ -138,7 +135,7 @@ export function ruleMessage(code: ValidationCode): string {
     case "invalid_project_directory":
       return `${HOME_OR_ABSOLUTE_WORDS}で書いてください。書いたとおりに使います。`;
     case "invalid_resume_message":
-      return "使用上限のリセット後に送るメッセージは空にできず、ヌル文字も使えません。";
+      return `${AGENTS.keys.resume_after_limit_message.row.name}は空にできず、ヌル文字も使えません。`;
     case "invalid_orchestrator":
       return `\`[orchestrator]\` のそのキーには、その値を書けません。書けるものは \`/${CONFIG_SKILL_NAME}\` スキルにキーごとにあります。`;
     case "retired_key":
@@ -154,7 +151,7 @@ export function ruleMessage(code: ValidationCode): string {
     case "invalid_environment_key":
       return ENVIRONMENT_NAME_RULE;
     case "plaintext_secret":
-      return `キーを平文で設定に書くことはできません（プロファイルの env や args、[orchestrator] env も同じです）。設定ファイルにも起動のコマンドラインにも平文で残るためです。${secretRuleSentence()}継承したキーを取り除くだけの空の値は書けます。ファイルにすでにあるキーは書かれたまま残し、設定ウインドウでは「${PLAINTEXT_KEPT}」と表示します。設定ウインドウで変更・移動・追加はできません。プロファイルのキーは「${SETTINGS_SECTION_NAMES.Secrets}」のページで devhub://local/cursor-api-key として登録し、${SETTINGS_FILE_NAME} のプロファイルの secret_env に参照で書いてください（設定画面では secret_env を編集しません）: secret_env = { CURSOR_API_KEY = "devhub://local/cursor-api-key" }。Orchestrator の Claude Code には要りません。ほかの場所と同じようにサインインします。`;
+      return `キーを平文で設定に書くことはできません（プロファイルの env や args、[orchestrator] env も同じです）。${PLAIN_KEY_STAYS_IN}平文で残るためです。${secretRuleSentence()}継承したキーを取り除くだけの空の値は書けます。ファイルにすでにあるキーは書かれたまま残し、設定ウインドウでは「${PLAINTEXT_KEPT}」と表示します。設定ウインドウで変更・移動・追加はできません。プロファイルのキーは「${SETTINGS_SECTION_NAMES.Secrets}」のページで devhub://local/cursor-api-key として登録し、${SETTINGS_FILE_NAME} のプロファイルの secret_env に参照で書いてください（設定画面では secret_env を編集しません）: secret_env = { CURSOR_API_KEY = "devhub://local/cursor-api-key" }。Orchestrator の Claude Code には要りません。ほかの場所と同じようにサインインします。`;
     case "plaintext_mark_in_file":
       return `${SETTINGS_FILE_NAME} 自体がここに値として「${PLAINTEXT_KEPT}」を書いています: これは設定ウインドウがキーの代わりに表示する文字列なので、保存時にファイルの値と保持しているキーを区別できません。${SETTINGS_FILE_NAME} でその値を変更し、もう一度保存してください。`;
     case "invalid_profile_secret":
@@ -162,7 +159,7 @@ export function ruleMessage(code: ValidationCode): string {
     case "invalid_ssh":
       return SSH_KEYS_RULE;
     case "invalid_secret_reference":
-      return `シークレットの${REFERENCE_FORMS}以前の形（名前だけ）は、コマンドラインの「${MIGRATE_SECRETS}」で参照に書き換えられます。`;
+      return `シークレットの${REFERENCE_FORMS}${BEFORE_REFERENCES}`;
 
     // Rules no single field owns.
     case "invalid_command":
@@ -232,9 +229,10 @@ export function ruleMessage(code: ValidationCode): string {
   }
 }
 
+const NOT_IN_THIS_VERSION = "このバージョンの DevHub にない項目";
+
 /**
- * What is said of a key of the settings file that this DevHub does not know,
- * whole: that it has no effect, and that it can go. A retired one's words are
+ * What is said of a key this DevHub does not know. A retired one's words are
  * its declaration's (`retiredKeysSentences`). Undefined: a key it knows.
  */
 export function unknownKeyText(
@@ -249,11 +247,10 @@ export function unknownKeyText(
   const entry =
     diagnostic.entry === undefined ? undefined : spelled(diagnostic.entry);
   return entry === undefined
-    ? `${path} は、このバージョンの DevHub にない項目なので効果がなく、綴り間違いでなければ削除してかまいません。`
-    : `${path} は、このバージョンの DevHub にない項目です。これがあるあいだ ${entry} は使われません。綴り間違いでなければ、${path} を削除すると ${entry} を使えます。`;
+    ? `${path} は、${NOT_IN_THIS_VERSION}なので効果がなく、綴り間違いでなければ削除してかまいません。`
+    : `${path} は、${NOT_IN_THIS_VERSION}です。これがあるあいだ ${entry} は使われません。綴り間違いでなければ、${path} を削除すると ${entry} を使えます。`;
 }
 
-/** That what holds the key goes with it, where it does; nothing where `unknownKeyText` says so. */
 export function wholeEntryText(diagnostic: ConfigDiagnostic): string {
   return diagnostic.entry === undefined ||
     unknownKeyText(diagnostic) !== undefined
@@ -262,11 +259,9 @@ export function wholeEntryText(diagnostic: ConfigDiagnostic): string {
 }
 
 /**
- * The entries of `file` DevHub runs without (one at least), for a notice of
- * any window: one, by its key and why; more, the first's key and how many
- * others, each with its why and what can be done where they are listed
- * (`SETTINGS_SECTION_NAMES.Advanced`), which the notice's button shows. No error where
- * each is only a key DevHub does not know.
+ * The entries of `file` DevHub runs without (one at least), for a notice of any
+ * window: of more than one, the first's key and how many others. Each is listed
+ * with its why where the notice's button leads.
  */
 export function leftOutNotice(
   file: string,

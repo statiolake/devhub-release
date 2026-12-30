@@ -5,7 +5,7 @@ import { sessionId } from "../../model/ids.js";
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { STATE_SCHEMA_VERSION } from "../../model/stateRecord.js";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { AppModel } from "../../model/appModel.js";
 import { applySnapshot, hydrateModel } from "../../model/stateProjection.js";
 import { StateError } from "../../model/stateReading.js";
@@ -14,13 +14,10 @@ import {
 	endedCleanly,
 	markStarting,
 } from "../../model/stateRecord.js";
+import { scratchStateFile } from "../../model/stateFile.testKit.js";
 import { JsonStateStore } from "./stateStore.js";
 import { oldState } from "./written.testKit.js";
-import {
-	makeScratchDir,
-	removeScratchDir,
-	lacksPermissions,
-} from "../../model/scratch.testKit.js";
+import { lacksPermissions } from "../../model/scratch.testKit.js";
 import { localWorkspace } from "../../model/workspaces.testKit.js";
 import {
 	today,
@@ -44,21 +41,11 @@ describe("shutdown metadata", () => {
 	});
 });
 
+const stateFile = scratchStateFile();
+
 describe("store", () => {
-	let directory: string;
-	let path: string;
-
-	beforeEach(() => {
-		directory = makeScratchDir("state");
-		path = join(directory, "state.json");
-	});
-
-	afterEach(() => {
-		removeScratchDir(directory);
-	});
-
 	it("returns a fresh state when there is no file", async () => {
-		const load = await new JsonStateStore(path).loadState();
+		const load = await stateFile.store().loadState();
 		expect(load.metadata.origin).toBe("fresh");
 		expect(load.metadata.recoveryReason).toBe("missing");
 		expect(load.state).toEqual(freshState());
@@ -136,34 +123,30 @@ describe("store", () => {
 	)}\n`;
 
 	it("writes a file it read as it was, byte for byte", async () => {
-		await writeFile(path, WHOLE_FILE, { mode: 0o600 });
-		const store = new JsonStateStore(path);
+		await stateFile.write(WHOLE_FILE);
+		const store = stateFile.store();
 		const load = await store.loadState();
 		expect(load.metadata.corruptionDetail).toBeUndefined();
 		await store.saveState(load.state);
-		expect(await readFile(path, "utf8")).toBe(WHOLE_FILE);
+		expect(await readFile(stateFile.path, "utf8")).toBe(WHOLE_FILE);
 	});
 
-	/**
-	 * The whole of what a DevHub of version 16 wrote, as it wrote it: nothing in
-	 * it is refused, mended or set aside, and what is written next is today's. The
-	 * Agent it says no CLI of has its profile's.
-	 */
+	/** The Agent it says no CLI of has its profile's. */
 	it("goes on from the whole file of version 16", async () => {
 		const file = oldState("whole");
-		await writeFile(path, JSON.stringify(file), { mode: 0o600 });
+		await stateFile.write(JSON.stringify(file));
 
-		const store = new JsonStateStore(path, [codex]);
+		const store = stateFile.store([codex]);
 		const load = await store.loadState();
 		expect(load.metadata.origin).toBe("primary");
 		expect(load.metadata.corruptionDetail).toBeUndefined();
 		expect(load.metadata.mended).toBeUndefined();
 		await store.saveState(load.state);
-		expect(await readFile(path, "utf8")).toBe(WHOLE_FILE);
+		expect(await readFile(stateFile.path, "utf8")).toBe(WHOLE_FILE);
 	});
 
 	it("round-trips a save and a load", async () => {
-		const store = new JsonStateStore(path);
+		const store = stateFile.store();
 		const state = stateFromSnapshot(populatedModel().snapshot());
 		await store.saveState(state);
 		const load = await store.loadState();
@@ -172,15 +155,15 @@ describe("store", () => {
 	});
 
 	it("ignores an editor_view an older DevHub wrote, and writes none", async () => {
-		const store = new JsonStateStore(path);
+		const store = stateFile.store();
 		await store.saveState(stateFromSnapshot(populatedModel().snapshot()));
-		const raw = JSON.parse(await readFile(path, "utf8")) as {
+		const raw = JSON.parse(await readFile(stateFile.path, "utf8")) as {
 			workspaces: Record<string, unknown>[];
 		};
 		raw.workspaces[0]!["editor_view"] = "terminal";
-		await writeFile(path, JSON.stringify(raw));
+		await stateFile.write(JSON.stringify(raw));
 		const restored = hydrateModel(
-			(await new JsonStateStore(path).loadState()).state,
+			(await stateFile.store().loadState()).state,
 			today(),
 		);
 		expect(restored.snapshot().workspaces).toHaveLength(2);
@@ -190,15 +173,14 @@ describe("store", () => {
 	});
 
 	it("ignores a repository_id an older DevHub wrote, and writes none", async () => {
-		const store = new JsonStateStore(path);
+		const store = stateFile.store();
 		await store.saveState(stateFromSnapshot(populatedModel().snapshot()));
-		const raw = JSON.parse(await readFile(path, "utf8")) as {
+		const raw = JSON.parse(await readFile(stateFile.path, "utf8")) as {
 			workspaces: Record<string, unknown>[];
 		};
 		raw.workspaces[0]!["repository_id"] =
 			"550e8400-e29b-41d4-a716-4466554400d0";
-		await writeFile(path, JSON.stringify(raw));
-		const load = await new JsonStateStore(path).loadState();
+		const load = await stateFile.loadedFrom(raw);
 		expect(load.metadata.origin).toBe("primary");
 		const restored = hydrateModel(load.state, today());
 		expect(restored.snapshot().workspaces).toHaveLength(2);
@@ -208,7 +190,7 @@ describe("store", () => {
 	});
 
 	it("reads back a name a person gave, from the file", async () => {
-		const store = new JsonStateStore(path);
+		const store = stateFile.store();
 		const model = populatedModel();
 		model.renameAgent(AG_A, "Investigator");
 		await store.saveState(stateFromSnapshot(model.snapshot()));
@@ -223,7 +205,7 @@ describe("store", () => {
 	});
 
 	it("keeps a backup of the last file that parsed", async () => {
-		const store = new JsonStateStore(path);
+		const store = stateFile.store();
 		const first = stateFromSnapshot(populatedModel().snapshot());
 		await store.saveState(first);
 		await store.saveState(emptied(first));
@@ -234,56 +216,58 @@ describe("store", () => {
 	});
 
 	it("quarantines a corrupt primary and recovers from the backup", async () => {
-		const store = new JsonStateStore(path);
+		const store = stateFile.store();
 		const good = stateFromSnapshot(populatedModel().snapshot());
 		await store.saveState(good);
 		await store.saveState(emptied(good));
-		await writeFile(path, "{ not json", { mode: 0o600 });
+		await stateFile.write("{ not json");
 		const load = await store.loadState();
 		expect(load.metadata.origin).toBe("backup");
 		expect(load.metadata.recoveryReason).toBe("corrupt_primary");
-		expect(load.metadata.setAside).toEqual([`${path}.corrupt`]);
-		expect(await readFile(`${path}.corrupt`, "utf8")).toBe("{ not json");
+		expect(load.metadata.setAside).toEqual([`${stateFile.path}.corrupt`]);
+		expect(await readFile(`${stateFile.path}.corrupt`, "utf8")).toBe(
+			"{ not json",
+		);
 		expect(load.state).toEqual(good);
 	});
 
 	it("says every file it set aside, and none for a first run", async () => {
-		const store = new JsonStateStore(path);
+		const store = stateFile.store();
 		expect((await store.loadState()).metadata.setAside).toEqual([]);
-		await writeFile(path, "{ not json", { mode: 0o600 });
+		await stateFile.write("{ not json");
 		await writeFile(store.backupPath, "{ nor this", { mode: 0o600 });
 		const { origin, setAside } = (await store.loadState()).metadata;
 		expect(origin).toBe("fresh");
 		expect(setAside).toEqual([
-			`${path}.corrupt`,
+			`${stateFile.path}.corrupt`,
 			`${store.backupPath}.corrupt`,
 		]);
 	});
 
 	it("never sets a file aside over one an earlier start set aside", async () => {
-		const store = new JsonStateStore(path);
-		await writeFile(path, "{ first", { mode: 0o600 });
+		const store = stateFile.store();
+		await stateFile.write("{ first");
 		await store.loadState();
-		await writeFile(path, "{ second", { mode: 0o600 });
+		await stateFile.write("{ second");
 		await store.loadState();
-		expect(await readFile(`${path}.corrupt`, "utf8")).toBe("{ first");
-		expect(await readFile(`${path}.corrupt.1`, "utf8")).toBe("{ second");
+		expect(await readFile(`${stateFile.path}.corrupt`, "utf8")).toBe("{ first");
+		expect(await readFile(`${stateFile.path}.corrupt.1`, "utf8")).toBe(
+			"{ second",
+		);
 	});
 
 	it(
 		"refuses the load, and leaves the file, when it cannot be set aside",
 		needs(lacksPermissions),
 		async () => {
-			await writeFile(path, "{ not json", { mode: 0o600 });
-			await chmod(directory, 0o500);
+			await stateFile.write("{ not json");
+			await chmod(stateFile.directory, 0o500);
 			try {
-				await expect(new JsonStateStore(path).loadState()).rejects.toThrow(
-					StateError,
-				);
+				await expect(stateFile.store().loadState()).rejects.toThrow(StateError);
 			} finally {
-				await chmod(directory, 0o700);
+				await chmod(stateFile.directory, 0o700);
 			}
-			expect(await readFile(path, "utf8")).toBe("{ not json");
+			expect(await readFile(stateFile.path, "utf8")).toBe("{ not json");
 		},
 	);
 
@@ -291,8 +275,10 @@ describe("store", () => {
 		"names the file and the reason when a save cannot be written",
 		needs(lacksPermissions),
 		async () => {
-			const store = new JsonStateStore(join(directory, "locked", "state.json"));
-			await chmod(directory, 0o500);
+			const store = new JsonStateStore(
+				join(stateFile.directory, "locked", "state.json"),
+			);
+			await chmod(stateFile.directory, 0o500);
 			try {
 				await store.saveState(freshState());
 				throw new Error("the save should not have succeeded");
@@ -305,18 +291,14 @@ describe("store", () => {
 				expect(described).toMatch(/権限|読み書きできませんでした/);
 				expect(described).toContain("EACCES");
 			} finally {
-				await chmod(directory, 0o700);
+				await chmod(stateFile.directory, 0o700);
 			}
 		},
 	);
 
 	it("refuses a state file from a newer schema", async () => {
-		await writeFile(path, JSON.stringify({ schema_version: 99 }), {
-			mode: 0o600,
-		});
-		await expect(new JsonStateStore(path).loadState()).rejects.toThrow(
-			StateError,
-		);
+		await stateFile.write(JSON.stringify({ schema_version: 99 }));
+		await expect(stateFile.store().loadState()).rejects.toThrow(StateError);
 	});
 
 	it("sets a file of a version no DevHub writes aside whole, says which, and reads the backup", async () => {
@@ -324,26 +306,24 @@ describe("store", () => {
 			...oldState("whole"),
 			schema_version: 19,
 		});
-		await writeFile(path, between, { mode: 0o600 });
-		await writeFile(`${path}.bak`, WHOLE_FILE, { mode: 0o600 });
-		const { state, metadata } = await new JsonStateStore(path).loadState();
+		await stateFile.write(between);
+		await writeFile(`${stateFile.path}.bak`, WHOLE_FILE, { mode: 0o600 });
+		const { state, metadata } = await stateFile.store().loadState();
 		expect(metadata.origin).toBe("backup");
 		expect(metadata.corruptionDetail).toContain("schema_version is 19");
 		expect(await readFile(metadata.setAside[0]!, "utf8")).toBe(between);
 		expect(`${JSON.stringify(state, undefined, 2)}\n`).toBe(WHOLE_FILE);
-		expect(await readFile(`${path}.bak`, "utf8")).toBe(WHOLE_FILE);
+		expect(await readFile(`${stateFile.path}.bak`, "utf8")).toBe(WHOLE_FILE);
 	});
 
 	it("refuses a world-readable state file rather than trusting it", async () => {
-		await writeFile(path, JSON.stringify(freshState()), { mode: 0o600 });
-		await chmod(path, 0o644);
-		await expect(new JsonStateStore(path).loadState()).rejects.toThrow(
-			StateError,
-		);
+		await stateFile.write(JSON.stringify(freshState()));
+		await chmod(stateFile.path, 0o644);
+		await expect(stateFile.store().loadState()).rejects.toThrow(StateError);
 	});
 
 	it("brings the rail back exactly as it was left", async () => {
-		const store = new JsonStateStore(path);
+		const store = stateFile.store();
 		await store.saveState({
 			...freshState(),
 			sidebar: { width: 321, collapsed: true, order: [] },
@@ -351,8 +331,7 @@ describe("store", () => {
 
 		const load = await store.loadState();
 		const model = hydrateModel(load.state, today());
-		// Both facts, because there are two: the rail is what is on screen, and
-		// the width is what it goes back to.
+		// The width too, which is what a collapsed rail goes back to.
 		expect(model.snapshot().sidebar).toEqual({ width: 321, collapsed: true });
 	});
 });
@@ -372,20 +351,14 @@ describe("what was closed, across a restart", () => {
 	};
 
 	it("loads a file written before it existed as nothing closed", async () => {
-		const directory = makeScratchDir("state");
-		const path = join(directory, "state.json");
 		const document = freshDocument();
 		delete document["recently_closed"];
-		await writeFile(path, JSON.stringify(document), { mode: 0o600 });
-		const load = await new JsonStateStore(path).loadState();
+		const load = await stateFile.loadedFrom(document);
 		expect(load.metadata.origin).toBe("primary");
 		expect(load.state.recently_closed).toEqual([]);
-		removeScratchDir(directory);
 	});
 
 	it("keeps the worktrees DevHub removed across a save, a load and a snapshot; a file from before has none", async () => {
-		const directory = makeScratchDir("state");
-		const path = join(directory, "state.json");
 		const state = freshState();
 		state.removed_worktrees = [
 			{
@@ -395,7 +368,7 @@ describe("what was closed, across a restart", () => {
 				branch: "feat/x",
 			},
 		];
-		const store = new JsonStateStore(path);
+		const store = stateFile.store();
 		await store.saveState(state);
 		const load = await store.loadState();
 		expect(load.state.removed_worktrees).toEqual(state.removed_worktrees);
@@ -405,76 +378,74 @@ describe("what was closed, across a restart", () => {
 
 		const document = freshDocument();
 		delete document["removed_worktrees"];
-		await writeFile(path, JSON.stringify(document), { mode: 0o600 });
-		const before = await new JsonStateStore(path).loadState();
+		const before = await stateFile.loadedFrom(document);
 		expect(before.metadata.origin).toBe("primary");
 		expect(before.state.removed_worktrees).toEqual([]);
-		removeScratchDir(directory);
 	});
 
-	it("leaves out an arrangement written in the old words, and tells the person once", async () => {
-		const directory = makeScratchDir("state");
-		const path = join(directory, "state.json");
+	it("leaves out an arrangement written before pages had ids, and tells the person once", async () => {
 		const document = JSON.parse(
 			JSON.stringify(stateFromSnapshot(populatedModel().snapshot())),
-		) as { workspaces: Record<string, unknown>[] };
-		// As it was written before panes and pages had these names.
+		) as { schema_version: number; workspaces: Record<string, unknown>[] };
+		document.schema_version = 23;
 		document.workspaces[0]!["terminal_layout"] = {
 			tabs: [
 				{
-					root: {
-						kind: "split",
-						axis: "row",
-						children: [
-							{
-								node: { kind: "resident", id: "rterm0001", of: "terminal" },
-								weight: 1,
-							},
-							{
-								node: {
-									kind: "resident",
-									id: "ragent001",
-									of: "agent",
-									subject: "a-1",
-								},
-								weight: 1,
-							},
-						],
-					},
+					root: { kind: "pane", id: "rterm0001", of: "terminal" },
 					focused: "rterm0001",
 				},
 			],
 			active: 0,
 		};
-		await writeFile(path, JSON.stringify(document), { mode: 0o600 });
-		const load = await new JsonStateStore(path).loadState();
-		// The same path as any arrangement that does not read: the file loads,
-		// the arrangement is left out (what runs comes back as tabs, `takeIn`).
+		delete document.workspaces[0]!["panes"];
+		const load = await stateFile.loadedFrom(document);
 		expect(load.metadata.origin).toBe("primary");
-		expect(load.state.workspaces[0]?.terminal_layout).toBeUndefined();
+		expect(load.state.workspaces[0]?.panes).toBeUndefined();
+		expect(load.metadata.mended).toBeUndefined();
+		expect(load.metadata.migrationNotes).toContainEqual(
+			expect.stringContaining("ペーンの並び"),
+		);
+		// Said once: the file as it is written again says nothing.
+		await stateFile.store().saveState(load.state);
+		expect(
+			(await stateFile.store().loadState()).metadata.migrationNotes,
+		).toEqual([]);
+	});
+
+	it("leaves out an arrangement that does not read, and tells the person once", async () => {
+		const document = JSON.parse(
+			JSON.stringify(stateFromSnapshot(populatedModel().snapshot())),
+		) as { workspaces: Record<string, unknown>[] };
+		// A tab on screen that is not there.
+		document.workspaces[0]!["panes"] = {
+			pages: [],
+			layout: { tabs: [], activeId: "00000000-0000-4000-8000-0000000000b1" },
+		};
+		const load = await stateFile.loadedFrom(document);
+		// The file loads, the arrangement is left out (what runs comes back as
+		// tabs, `takeIn`).
+		expect(load.metadata.origin).toBe("primary");
+		expect(load.state.workspaces[0]?.panes).toBeUndefined();
 		expect(load.metadata.mended).toEqual({
-			file: `${path}.corrupt`,
+			file: `${stateFile.path}.corrupt`,
 			mends: [
 				{
 					what: expect.stringContaining("ペーンの並び") as string,
 					reason: expect.stringContaining(
-						"workspaces[0].terminal_layout should be an arrangement of panes",
+						"workspaces[0].panes.layout should be tabs that hold the panes they name",
 					) as string,
 					how: "default",
 				},
 			],
 		});
 		// Said once: the file as it is written again says nothing.
-		await new JsonStateStore(path).saveState(load.state);
+		await stateFile.store().saveState(load.state);
 		expect(
-			(await new JsonStateStore(path).loadState()).metadata.mended,
+			(await stateFile.store().loadState()).metadata.mended,
 		).toBeUndefined();
-		removeScratchDir(directory);
 	});
 
 	it("reads the names of sessions an older file has beside the state, and writes none", async () => {
-		const directory = makeScratchDir("state");
-		const path = join(directory, "state.json");
 		const names = [
 			{
 				kind: "claude",
@@ -483,25 +454,18 @@ describe("what was closed, across a restart", () => {
 				at: 1_700_000_000_000,
 			},
 		];
-		await writeFile(
-			path,
+		await stateFile.write(
 			JSON.stringify({ ...freshState(), session_names: names }),
-			{ mode: 0o600 },
 		);
-		const store = new JsonStateStore(path);
+		const store = stateFile.store();
 		const load = await store.loadState();
 		expect(load.sessionNames).toEqual(names);
 		await store.saveState(load.state);
-		expect((await new JsonStateStore(path).loadState()).sessionNames).toEqual(
-			[],
-		);
-		removeScratchDir(directory);
+		expect((await stateFile.store().loadState()).sessionNames).toEqual([]);
 	});
 
 	it("writes the stack and reads it back, and a re-projection keeps it", async () => {
-		const directory = makeScratchDir("state");
-		const path = join(directory, "state.json");
-		const store = new JsonStateStore(path);
+		const store = stateFile.store();
 		const state = freshState();
 		state.recently_closed = [
 			closedAgent,
@@ -530,7 +494,7 @@ describe("what was closed, across a restart", () => {
 			},
 		];
 		await store.saveState(state);
-		const load = await new JsonStateStore(path).loadState();
+		const load = await stateFile.store().loadState();
 		expect(load.state.recently_closed).toEqual(state.recently_closed);
 		// Main owns it, as it owns `session_machines`: projecting the model over
 		// the state does not drop it.
@@ -538,12 +502,9 @@ describe("what was closed, across a restart", () => {
 		expect(applySnapshot(load.state, model.snapshot()).recently_closed).toEqual(
 			state.recently_closed,
 		);
-		removeScratchDir(directory);
 	});
 
 	it("leaves out an entry that does not read rather than refusing the file", async () => {
-		const directory = makeScratchDir("state");
-		const path = join(directory, "state.json");
 		const document = freshDocument();
 		document["recently_closed"] = [
 			{ kind: "agent", closed_at: "yesterday", place: closedAgent.place },
@@ -554,8 +515,7 @@ describe("what was closed, across a restart", () => {
 			},
 			closedAgent,
 		];
-		await writeFile(path, JSON.stringify(document), { mode: 0o600 });
-		const load = await new JsonStateStore(path).loadState();
+		const load = await stateFile.loadedFrom(document);
 		expect(load.metadata.origin).toBe("primary");
 		expect(load.state.recently_closed).toEqual([closedAgent]);
 		expect(load.metadata.mended?.mends.map((one) => one.what)).toEqual([
@@ -563,6 +523,5 @@ describe("what was closed, across a restart", () => {
 			"最近閉じた項目の 1 件",
 			"最近閉じた項目の 1 件",
 		]);
-		removeScratchDir(directory);
 	});
 });

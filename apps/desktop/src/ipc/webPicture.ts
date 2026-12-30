@@ -7,7 +7,6 @@ import type { EmbedFileWire } from "./embeds.js";
 import { call, family, reads } from "./calls.js";
 import { takes, text } from "./takes.js";
 
-/** A picture's bytes and what they are. */
 export type PictureBytes = Pick<EmbedFileWire, "mediaType" | "bytes">;
 
 export const WEB_PICTURE_CALLS = family("webPicture", {

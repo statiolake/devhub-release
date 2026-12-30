@@ -1,8 +1,6 @@
 /**
- * What waited for the writes under way (`WaitingCommand`, the effect
- * `afterWrites`), given again once they have landed (`docs/editor.md`
- * "Buffers, windows, tab pages"): the same command on the session as it is
- * then, so what was typed meanwhile is asked about as at any other.
+ * What waited for the writes under way (`WaitingCommand`), given again on the
+ * session as it is then: `docs/editor.md` "Buffers, windows, tab pages".
  */
 
 import type { CommandAgain } from "../core/engineCore";
@@ -15,12 +13,12 @@ import {
   type Session,
   type SessionStep,
   type WaitingCommand,
-  type WindowId,
 } from "./model";
+import type { PageId } from "../../model/ids";
 import { quitAll } from "./quit";
 import { closeWindow } from "./windows";
 
-/** The buffer whose writes `then` waits for; undefined: every buffer's. */
+/** Undefined: every buffer's. */
 export function waitsOn(
   session: Session,
   then: WaitingCommand,
@@ -36,23 +34,18 @@ export function waitsOn(
   }
 }
 
-/** How a step's command is given again, and where it was given: for the question of what it would lose. */
+/** For the question of what a step's command would lose. */
 export interface StepAgain {
   readonly again: CommandAgain;
-  readonly window: WindowId | undefined;
+  readonly window: PageId | undefined;
 }
 
-/** A command as it is typed: its name, the `!` that forces it, and what follows. */
 const typed = (name: string, rest = ""): CommandAgain => ({
   line: `${name}${rest}`,
   forced: `${name}!${rest}`,
 });
 
-/**
- * `then` given now: its step, how it is typed (for the unsaved-changes
- * question), and the window it is about; undefined when what it was about has
- * gone meanwhile.
- */
+/** Undefined when what it was about has gone meanwhile. */
 export function goOn(
   session: Session,
   then: WaitingCommand,

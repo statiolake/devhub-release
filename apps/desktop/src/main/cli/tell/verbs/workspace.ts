@@ -1,8 +1,3 @@
-/**
- * `workspace`: the open ones, how one stands, and one opened, closed or handed to
- * the Orchestrator.
- */
-
 import { UNSAVED } from "../../../../model/editorSession.js";
 import { isOwnRow } from "../../../../model/workspaceNames.js";
 import { standing } from "../../../standing.js";
@@ -21,7 +16,7 @@ import {
 	worktreeNameProblems,
 } from "../words/workspace.js";
 import type { VerbTable, TellCall } from "../call.js";
-import { flagTyped } from "../../../../model/verbCards.js";
+import { flagTyped, SELECTS_AS_BY_HAND } from "../../../../model/verbCards.js";
 import { Refusal } from "../../../../model/refusal.js";
 import type { TellCommand } from "../command.js";
 import {
@@ -33,6 +28,7 @@ import { refuseMissing } from "../missing.js";
 import { namesOfMachine } from "../../../../model/machineId.js";
 import { machineWhere } from "../../../../model/machineName.js";
 import { nameAndId } from "../../../../model/idNames.js";
+import { openForCaller } from "../openForCaller.js";
 
 type Ports = Pick<
 	TellPorts,
@@ -44,7 +40,6 @@ type Ports = Pick<
 	| "lookAtWorkspace"
 >;
 
-/** The flag that answers each question of a close. */
 const CLOSE_FLAG: Readonly<Record<OpenCloseQuestion["of"], string>> = {
 	folder: "worktree",
 	agents: "agents",
@@ -100,11 +95,6 @@ function listWorkspaces(ports: Ports): TellAnswer {
 	};
 }
 
-/**
- * `workspace manage`: the same flag as `agent manage`, said of a folder.
- * Never Scratch or the Orchestrator row's own: they are rows of their
- * own.
- */
 async function manageWorkspace(
 	ports: Ports,
 	call: TellCall,
@@ -122,10 +112,6 @@ async function manageWorkspace(
 	};
 }
 
-/**
- * `workspace show W`: one Workspace, its branch's GitHub facts in full, as they
- * are now: what is old of them is read first.
- */
 async function workspaceStatus(
 	ports: Ports,
 	call: TellCall,
@@ -241,7 +227,7 @@ async function closeWorkspace(
 				: undefined,
 	].filter((fact) => fact !== undefined);
 	const selection = workspace.selected
-		? `選択中だったので、手で閉じたときと同じく次の行を選びました: ${next === undefined ? "なし" : nameAndId(next.name, next.id)}。`
+		? `選択中だったので、${SELECTS_AS_BY_HAND}選びました: ${next === undefined ? "なし" : nameAndId(next.name, next.id)}。`
 		: "";
 	return {
 		message: `${nameAndId(workspace.name, workspace.id)} を閉じました${facts.length === 0 ? "" : `: ${facts.join("、")}`}。${selection}`,
@@ -277,24 +263,22 @@ async function openWorkspace(
 		missing.push(mustName(one));
 	worktreeNameProblems(worktreeName, missing);
 	refuseMissing(missing);
-	// An open Workspace's id is that Workspace's folder on its own machine
-	// — an SSH Workspace's on its host, where its worktree's git runs —
-	// never a folder of that name where `devhub` was typed. Anything else
-	// is a path on the machine the asking `devhub` runs on.
+	// An open Workspace's id is that Workspace's folder on its own machine, never
+	// a folder of that name where `devhub` was typed. Anything else is a path on
+	// the machine the asking `devhub` runs on.
 	const named =
 		typed === undefined
 			? undefined
 			: ports.workspaces().find((each) => each.id === typed);
 	const root = named?.root ?? path;
 	const machine = named?.machine ?? call.callerMachine();
-	const id = await ports.openWorkspace(
-		root,
-		machine,
+	const { id, workspace } = await openForCaller(
+		ports,
+		call,
+		{ root, machine },
 		worktree,
-		call.callerIsOrchestratorSide() ? "orchestrator" : "person",
 		worktreeName,
 	);
-	const workspace = ports.workspaces().find((each) => each.id === id);
 	return {
 		message: `ワークスペース ${id} を ${workspace?.root ?? root} で開きました。`,
 		data: { workspaceId: id, root: workspace?.root ?? root },

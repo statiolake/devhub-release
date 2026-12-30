@@ -1,18 +1,4 @@
-/**
- * The shared root watcher on a real directory, in both of its modes: one
- * watcher per root whatever the number of servers, heavy directories left out
- * unless a pattern names them, a new directory's files said as created, a
- * delete said as such, and each server handed only what its patterns match.
- */
-
-import {
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -24,18 +10,16 @@ import {
 } from "./rootWatcher.js";
 import { matchesPattern, type WatchPattern } from "./watchedFiles.js";
 import { globOf } from "./glob.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
-const roots: string[] = [];
 const closers: (() => void)[] = [];
 
 afterEach(() => {
   for (const close of closers.splice(0)) close();
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true });
 });
 
 function tree(): string {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "devhub-watch-")));
-  roots.push(root);
+  const root = makeTempDir("devhub-watch-");
   mkdirSync(join(root, "src", "deep"), { recursive: true });
   mkdirSync(join(root, "node_modules", "pkg", "lib"), { recursive: true });
   mkdirSync(join(root, ".git", "objects"), { recursive: true });
@@ -57,7 +41,6 @@ const CHANGED: unknown =
 /** FSEvents (macOS) is late on a busy machine. */
 const until = (what: () => void) => vi.waitFor(what, { timeout: 10_000 });
 
-/** A server that wants every file whose name ends with `suffix`. */
 function server(suffix: string, named: readonly string[] = []) {
   const seen: WatchedChange[] = [];
   const logs: string[] = [];
@@ -98,7 +81,6 @@ for (const mode of ["tree", "native"] as const) {
           type: 1,
         });
       });
-      // Each server only what its patterns match.
       expect(a.seen.every((change) => change.path.endsWith(".ts"))).toBe(true);
       one.close();
       expect(rootWatcherOf(root)).toBe(watcher);
@@ -124,7 +106,6 @@ for (const mode of ["tree", "native"] as const) {
       expect(plain.seen.map((change) => change.path)).toEqual([
         join(root, "src", "z.js"),
       ]);
-      // A server whose pattern names node_modules has it watched.
       const named = server(".json", ["node_modules"]);
       closers.push(watchRoot(root, named.subscriber, { mode }).close);
       await rootWatcherOf(root)!.ready;
@@ -151,7 +132,6 @@ for (const mode of ["tree", "native"] as const) {
           type: 1,
         }),
       );
-      // Then watched: a later change inside it is seen.
       await new Promise((resolve) => setTimeout(resolve, 200));
       let before = ts.seen.length;
       writeFileSync(join(fresh, "inner", "n.ts"), "y");
@@ -221,7 +201,6 @@ describe("a registration's pattern", () => {
         4,
       ),
     ).toBe(true);
-    // The kind is honoured: a create-only pattern ignores a delete.
     expect(
       matchesPattern({ ...pattern("**/*.rs"), kind: 1 }, "/w", "/w/a.rs", 4),
     ).toBe(false);

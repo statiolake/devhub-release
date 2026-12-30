@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 
-/**
- * An Agent dragged onto an Agent's page, or the group's (`groupDrop.ts`):
- * said while it is in the air, of what main answers once for the drag.
- */
-
-import { kindPage } from "../../model/pageKinds.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
-import { anAgentId, aWorkspaceId, aPageId } from "../../model/ids.testKit.js";
+import {
+  anAgentId,
+  aPtyId,
+  aWorkspaceId,
+  aPageId,
+} from "../../model/ids.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GroupRoster } from "../../model/grouping";
 import { groupDrop } from "./groupDrop";
@@ -31,6 +30,8 @@ function world(roster: () => Promise<GroupRoster>) {
     page: "page:w1:agent:r",
     element,
     target: element,
+    x: 0,
+    y: 0,
     dragged,
     again,
   });
@@ -40,8 +41,8 @@ function world(roster: () => Promise<GroupRoster>) {
 const writer = (): DraggedPage => ({
   by: "pane",
   workspaceId: aWorkspaceId("w1"),
-  of: "agent",
-  page: anAgentId("w"),
+  pageId: aPageId("p"),
+  content: { kind: "agent", agentId: anAgentId("w") },
 });
 
 const NOBODY: GroupRoster = {
@@ -71,7 +72,7 @@ describe("an Agent dragged onto another", () => {
     expect(asked).toHaveBeenCalledOnce();
     await drop.take(drag);
     expect(group).toHaveBeenCalledWith("w1", "w", "r");
-    // Another drag asks again: who is in the group has moved since.
+    // Who is in the group may have moved since: another drag asks again.
     drop.over(over(writer()));
     expect(asked).toHaveBeenCalledTimes(2);
   });
@@ -92,7 +93,10 @@ describe("an Agent dragged onto another", () => {
     const { asked, over } = world(() => Promise.resolve(NOBODY));
     expect(
       groupDrop(aWorkspaceId("w1"), anAgentId("r")).over(
-        over({ ...writer(), ...kindPage("terminal", aPageId("w")) }),
+        over({
+          ...writer(),
+          content: { kind: "terminal", ptyId: aPtyId("w") },
+        }),
       ),
     ).toBeUndefined();
     expect(

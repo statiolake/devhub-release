@@ -1,5 +1,5 @@
+import { anEscalationId } from "./ids.testKit.js";
 import { anAnswerDelivery } from "./tasks.testKit.js";
-import { escalationId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import { judge, loopCondition, loopStep, type LoopAction } from "./loop.js";
 import type { Rung } from "./row.js";
@@ -14,15 +14,12 @@ import {
 import {
   anEscalation,
   aRow,
-  aTask,
+  TALKED_WITH,
   taskMoment,
   type Said,
   type OwnHold,
 } from "./taskMoment.testKit.js";
 
-const DIRECT: Said = {
-  task: aTask({ agents: [{ ...aTask().agents[0]!, directTalk: 1 }] }),
-};
 const WORKING: Said = {
   working: true,
 };
@@ -41,7 +38,7 @@ const PERSONS_WORDS: Said = {
   words: [{ from: "person", text: "続けて", at: 0 }],
 };
 const ANSWERED: Said = {
-  answers: [anAnswerDelivery({ escalation: escalationId(3) })],
+  answers: [anAnswerDelivery({ escalationId: anEscalationId(3) })],
 };
 const ASKED: Said = { requests: [aRow("question")] };
 const TO_SCREEN: Said = { requests: [aRow("screening")] };
@@ -49,10 +46,6 @@ const RESUMABLE: Said = { holder: "resumable" };
 const event = (rung: Rung): Said => ({
   event: aRow("no_progress", rung),
 });
-
-/** The task all of `facts` hold of. */
-const now = (...facts: readonly Said[]) =>
-  taskMoment(facts.reduce<Said>((all, one) => ({ ...all, ...one }), {}));
 
 const kinds = (actions: readonly LoopAction[]) =>
   actions.map((one) =>
@@ -62,36 +55,36 @@ const kinds = (actions: readonly LoopAction[]) =>
         ? `${one.kind}:${one.via}`
         : one.kind,
   );
-/** What the pass does for the task all of `facts` hold of. */
-const does = (...facts: readonly Said[]) => kinds(loopStep(now(...facts)));
+const does = (...facts: readonly Said[]) =>
+  kinds(loopStep(taskMoment(...facts)));
 
 describe("judge", () => {
   it("is active while anyone works on the task or talks with its member, or the master's words are not yet carried", () => {
     for (const facts of [
-      DIRECT,
+      TALKED_WITH,
       WORKING,
       LEADER,
       ANSWERED,
       INSTRUCTED,
     ] as const)
-      expect(judge(now(facts, ESCALATED))).toBe("active");
+      expect(judge(taskMoment(facts, ESCALATED))).toBe("active");
   });
 
   it("is left in off and with a terminal bound, escalated with an escalation open, else quiescent", () => {
-    expect(judge(now(OFF, ESCALATED))).toBe("left");
-    expect(judge(now(TERMINAL, ESCALATED))).toBe("left");
-    expect(judge(now(ESCALATED))).toBe("escalated");
-    expect(judge(now(GATED))).toBe("quiescent");
-    expect(judge(now())).toBe("quiescent");
+    expect(judge(taskMoment(OFF, ESCALATED))).toBe("left");
+    expect(judge(taskMoment(TERMINAL, ESCALATED))).toBe("left");
+    expect(judge(taskMoment(ESCALATED))).toBe("escalated");
+    expect(judge(taskMoment(GATED))).toBe("quiescent");
+    expect(judge(taskMoment())).toBe("quiescent");
   });
 });
 
 describe("loopStep", () => {
   it("in direct talk, gives only the person's own words: their instruction to the member, their answer to the leader; no event", () => {
-    const talk = { ...DIRECT, ...event("member") };
+    const talk = { ...TALKED_WITH, ...event("member") };
     expect(does(talk)).toEqual([]);
     expect(does(talk, PERSONS_WORDS)).toEqual(["instruct:send"]);
-    // The leader's or DevHub's words alone wait for the talk to end.
+    // The leader's words, not the person's.
     expect(does(talk, INSTRUCTED)).toEqual([]);
     expect(does(talk, ANSWERED)).toEqual(["answer"]);
     expect(does(talk, ASKED)).toEqual([]);
@@ -154,7 +147,6 @@ describe("loopStep", () => {
     const held = { ...ESCALATED, ...event("member") };
     expect(does(held)).toEqual([]);
     expect(does(held, TO_SCREEN)).toEqual(["screen"]);
-    // Screening is DevHub's: not while someone works on the task.
     expect(does(held, TO_SCREEN, WORKING)).toEqual([]);
   });
 
@@ -181,8 +173,7 @@ describe("loopStep", () => {
     for (const rung of ["member", "leader", "master"] as const)
       expect(does(event(rung))).toEqual([`tell:${rung}:send`]);
     expect(does(event("member"), RESUMABLE)).toEqual(["tell:member:resume"]);
-    // A member's rung with no member to reach: nothing (the leader's
-    // rung is `eventInFlight`'s to pick).
+    // No member to reach.
     for (const kind of ["none", "sessionsNotRead"] as const)
       expect(does(event("member"), { holder: kind })).toEqual([]);
     expect(does()).toEqual([]);
@@ -203,7 +194,7 @@ describe("loopCondition", () => {
   const BACKGROUND: Said = {
     background: true,
   };
-  const of = (...facts: readonly Said[]) => loopCondition(now(...facts));
+  const of = (...facts: readonly Said[]) => loopCondition(taskMoment(...facts));
 
   it("is start_member with no member, no_progress with one nobody moves", () => {
     expect(of(NO_MEMBER)).toBe("start_member");
@@ -215,7 +206,7 @@ describe("loopCondition", () => {
     expect(of(BACKGROUND)).toBeUndefined();
     expect(of(BACKGROUND, RESUMABLE)).toBeUndefined();
     expect(of(BACKGROUND, { background: false })).toBe("no_progress");
-    // No member is still the leader's to start.
+    // No member at all.
     expect(of(BACKGROUND, NO_MEMBER)).toBe("start_member");
   });
 
@@ -227,7 +218,7 @@ describe("loopCondition", () => {
   });
 
   it("is read past the mode, the network, direct talk and an open escalation: they stop only its telling", () => {
-    for (const facts of [OFF, { away: true }, DIRECT, ESCALATED])
+    for (const facts of [OFF, { away: true }, TALKED_WITH, ESCALATED])
       expect(of(facts)).toBe("no_progress");
   });
 
@@ -236,14 +227,14 @@ describe("loopCondition", () => {
       { holder: "sessionsNotRead" },
       { ...NO_MEMBER, ...UNREAD },
     ] satisfies readonly Said[]) {
-      expect(loopReads(now(unread))).toBe(false);
+      expect(loopReads(taskMoment(unread))).toBe(false);
       expect(of(unread)).toBeUndefined();
     }
   });
 });
 
 describe("no task is left behind (every fact, every combination)", () => {
-  /** Every consistent set of one task's facts: a screening is an open escalation. */
+  /** A screening is an open escalation. */
   function* everyTask(): Generator<TaskMoment> {
     const or = (facts: Said) => [{}, facts];
     for (const held of [
@@ -254,7 +245,7 @@ describe("no task is left behind (every fact, every combination)", () => {
       UNREAD,
       TERMINAL,
     ] satisfies readonly Said[])
-      for (const direct of or(DIRECT))
+      for (const direct of or(TALKED_WITH))
         for (const instruction of or(INSTRUCTED))
           for (const answer of or(ANSWERED))
             for (const holder of ["live", "resumable", "none"] as const)
@@ -269,7 +260,6 @@ describe("no task is left behind (every fact, every combination)", () => {
                       ] as const) {
                         if (request === TO_SCREEN && escalated !== ESCALATED)
                           continue;
-                        // Words are due only to a member they reach.
                         if (instruction === INSTRUCTED && holder === "none")
                           continue;
                         const facts = [
@@ -283,17 +273,15 @@ describe("no task is left behind (every fact, every combination)", () => {
                           escalated,
                           request,
                         ];
-                        yield now(...facts, {
-                          event: inFlight(now(...facts), other),
+                        yield taskMoment(...facts, {
+                          event: inFlight(taskMoment(...facts), other),
                         });
                       }
   }
 
   /**
-   * The event in flight as the service reads it: an event of the task's
-   * own, else the loop's condition (`no_progress` the member's,
-   * `start_member` the leader's); a member's event with no member to
-   * reach is the leader's.
+   * As the service reads it: an event of the task's own, else the loop's
+   * condition; a member's event with no member to reach is the leader's.
    */
   function inFlight(
     task: TaskMoment,

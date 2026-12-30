@@ -1,21 +1,15 @@
 /**
- * What the person looks at stays where it is while the row of notices under
- * it comes, grows and goes (`PageNoticesHere.tsx`). The row takes its height
- * from the page's foot, so nothing above moves by itself, but for two
- * things:
- *
- * - a list scrolled to its end, given the row's height back, would be drawn
- *   further down: it keeps its place, over as much room at its foot, until
- *   it is scrolled where it needs none;
- * - the field typed in, where the row now is, would be out of sight: it is
- *   scrolled just into it, the one move there is.
+ * What the person looks at stays where it is while the row of notices under it
+ * comes, grows and goes (`docs/page-notices.md`, "Where it is said"). A list
+ * scrolled to its end, given the row's height back, would be drawn further
+ * down: it keeps its place over as much room at its foot, until it is scrolled
+ * where it needs none.
  */
 
 import { roomBelow } from "../scrollRoom";
 import { ownBox } from "../cssZoom";
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
-/** The room at a list's foot that keeps it in place, in px. */
 const ROOM = "--notice-room";
 
 const roomOf = (list: HTMLElement): number =>
@@ -26,7 +20,6 @@ function giveRoom(list: HTMLElement, room: number): void {
   else list.style.removeProperty(ROOM);
 }
 
-/** Holds what is in `page` in place as its height changes with `row`'s. */
 export function useKeepsPlace(
   page: RefObject<HTMLElement | null>,
   row: RefObject<HTMLElement | null>,

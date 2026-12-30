@@ -20,7 +20,10 @@ export const LAST_ERROR_ROW = "最後のエラー";
 export const LAST_REST_ROW = "最後のポーリング（REST）";
 export const SEE_LAST_ERROR = `「${LAST_ERROR_ROW}」を参照`;
 
-/** A round of REST's change detection: when it began, how it ended, and what stands wrong (`problem`), from it or, while it is out, from the one before. */
+/**
+ * A round of REST's change detection (`GitHubFreshness`). `problem` is its own
+ * or, while it is out, that of the one before.
+ */
 export interface FreshnessRound {
   readonly at: number;
   readonly outcome: GitHubPollOutcome;
@@ -30,36 +33,19 @@ export interface FreshnessRound {
 /**
  * How GitHub stands: DevHub's polling of it, and how each of its APIs answers.
  * Made anew at each reading (`GitHubItemSource.state`, with the APIs' budgets
- * `GitHubStatus.standing` adds) and never kept. A state of its own, not a part
- * of the board: its times and counts move with every request, and the board is
- * the same as before when only they moved.
+ * `GitHubStatus.standing` adds) and never kept.
  */
 export interface GitHubStanding {
-  /**
-   * Polling: `active` while an orchestrator runs, in every mode (off pauses
-   * what DevHub does, not what it reads); `idle` with no orchestrator.
-   */
+  /** `active` while an orchestrator runs, in every mode. */
   readonly state: "active" | "idle";
   /** When the last request was sent (ms since the epoch). */
   readonly lastAt?: number;
-  /** How it went: answered, failed (`problem` says why), or still out. */
+  /** How it went; `problem` says why it failed. */
   readonly lastOutcome?: GitHubPollOutcome;
-  /**
-   * When the next request is to be sent, while active; never before
-   * `lastAt` (`pollTimes` says both).
-   */
+  /** When the next request is to be sent, while active. */
   readonly nextAt?: number;
-  /**
-   * REST's last round of change detection (`GitHubFreshness`): when it
-   * began, how it ended, and what stands wrong with it (`problem`), which a
-   * round still out keeps from the one before.
-   */
   readonly restPoll?: FreshnessRound;
-  /**
-   * How each of GitHub's APIs stands, as DevHub's requests of it left it
-   * (every caller's: the Workspace watcher's too). Raw times only: what
-   * is stale is judged when it is shown (`model/githubBudget.ts`).
-   */
+  /** Raw times only: what is stale is judged when it is shown (`rateVerdict`). */
   readonly apis?: GitHubBudgets;
   /**
    * The open Issues and pull requests of the Projects assigned to the
@@ -72,9 +58,8 @@ export interface GitHubStanding {
    */
   readonly notGiven?: number;
   /**
-   * The registered Projects (`[orchestrator.github] projects`,
-   * `OWNER/NUMBER`), with their title when DevHub has one. Always
-   * sent: empty is "no Project registered", which every reader says.
+   * The registered Projects (`[orchestrator.github] projects`). Always sent:
+   * empty is "no Project registered", which every reader says.
    */
   readonly boards: readonly ProjectSeen[];
   /**
@@ -86,26 +71,16 @@ export interface GitHubStanding {
   readonly problem?: string;
   /** Since when `problem` has been so. */
   readonly problemAt?: number;
-  /**
-   * While the population is not known: what is being read, which each
-   * reader says in its words (`firstReadingWords`).
-   */
+  /** What is being read while the population is not known. */
   readonly reading?: GitHubFirstReading;
 }
 
-/** How GitHub stands before main has said it: nothing is polled. */
+/** Before main has said how GitHub stands. */
 export const GITHUB_IDLE: GitHubStanding = { state: "idle", boards: [] };
 
-/** How GitHub polling stands, as the board and `orchestrator status` say it. */
 type GitHubHealth = "active" | "idle" | "backing_off";
 
-/**
- * The polling's health: its mode, except that an active one which last
- * failed, whose GitHub API refuses for a rate limit (`apiLimited`), or
- * whose live GraphQL budget is low, is backing off — with why, in the
- * person's words (the card draws it). A reading that is not
- * live (`rateVerdict`) is never read as budget.
- */
+/** `reason`: why it is backing off, in the person's words. */
 export function githubHealth(
   github: Pick<GitHubStanding, "state" | "problem" | "restPoll" | "apis">,
   now: number,
@@ -147,10 +122,6 @@ export function githubHealth(
   return { health: "active" };
 }
 
-/**
- * The open items GitHub counted and its search did not give, as the GitHub
- * card and `orchestrator status` say them; undefined when it gave them all.
- */
 export function notGivenWords(
   github: Pick<GitHubStanding, "notGiven">,
 ): string | undefined {
@@ -169,7 +140,6 @@ export function pollTimes(
   github: Pick<GitHubStanding, "state" | "lastAt" | "lastOutcome" | "nextAt">,
 ): {
   readonly last?: Omit<FreshnessRound, "problem">;
-  /** A time, or `"right after this one"`. */
   readonly next?: number | "right after this one";
 } {
   const { lastAt, lastOutcome, nextAt } = github;

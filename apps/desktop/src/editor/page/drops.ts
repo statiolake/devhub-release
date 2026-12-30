@@ -1,46 +1,30 @@
 /**
- * What is dropped on an Editor window (`docs/editor.md`, "Files dropped on
- * the Editor"; `docs/page-drops.md`): each window is a page, and declares
- * its handling under its page's key (`editorWindowDrop`, by `mount.tsx`)
- * with the document's one router (`shell/pageDrops/router.ts`), which says
- * what could not be done as the window's page notice.
- *
- * - **An Editor window** opens what is dropped as it is, in place (never a
- *   copy): the first file in that window, switching its buffer as `:e` does
- *   (a jump there), with the keys (`openOutside`, the road every open from
- *   outside takes); a result list, a preview or the LSP trace is a page
- *   never replaced, so the file goes to the window that shows it, else a
- *   new window right of it. The rest become listed buffers (`listDropped`).
- *   While dragging, the window is outlined (the router's drop mark). Near
- *   a side of the window the file opens in a new window there, as a pane
- *   dragged by its grip goes, and that half is what is outlined.
- * - **The paths**: the OS's are this Mac's (`webUtils.getPathForFile`). A
- *   Workspace on another machine (SSH, Tailscale) cannot open them: refused,
- *   saying why, and nothing else is done. A row dragged from the file tree
- *   is a file of the Workspace's, wherever it is, and opens.
- * - **A folder** is not opened: said at the cursor of the window it was
- *   dropped on (the feedback's "where it happened"); the files beside it
- *   still open. A file outside the Workspace folder opens as `:e /abs/path`
- *   does.
- * - **The file tree's window** is not one that opens what is dropped: a
- *   drop on it is the tree's, as in Finder (`FileTree.dragOver`,
- *   `FileTree.dropped`: moved or copied into the folder under the pointer),
- *   and the tree marks the folder itself.
+ * What is dropped on an Editor window (`docs/editor.md`, "Files dropped on the
+ * Editor"; `docs/page-drops.md`).
  */
 
 import { droppedElsewhere } from "../../model/droppedPaths";
 import type { EditorController } from "./controller";
 import { machineFile } from "../../model/workspaceFile";
 import { listDropped } from "../session/drop";
-import { currentWindow, ok, type WindowId } from "../session/model";
+import {
+  bufferIn,
+  bufferName,
+  currentWindow,
+  ok,
+  windowOf,
+} from "../session/model";
+import type { PageId } from "../../model/ids";
+import { moveBuffer } from "../session/windows";
+import type { WorkspaceId } from "../../model/ids";
 import { editorWindowOf, type OpenWay } from "../session/open";
-import { sideOf } from "../session/windows";
 import type { LayoutDirection } from "../../model/layoutPlaces";
 import { placeIn } from "../../shell/pane/paneDrop";
 import {
   type DroppedEntry,
   type FilesDrag,
   type PageDrop,
+  type PageOver,
 } from "../../shell/pageDrops/registry";
 import { treeRowAt, type FileTree } from "./fileTree/tree";
 import { openOutside, type OutsideOpener } from "./openOutside";
@@ -48,19 +32,17 @@ import { NamedFailure } from "../../model/failure";
 import { operationFailed } from "../../shell/failure";
 import { baseName } from "../../model/pathNames";
 
-/** What the page needs to carry out a drop. */
 export interface DropTarget
   extends OutsideOpener,
     Pick<EditorController, "runStep" | "focus" | "sayCannot" | "whenRead"> {}
 
 /**
- * Carry out a drop of `entries` on `window` (where the first file opens
- * is `openOutside`'s, `way`: in it or on that side of it). `remote`: the machine of the Workspace when it is
- * not this Mac and the files are this Mac's (a drop from the OS): refused.
+ * `remote`: the machine of the Workspace when it is not this Mac and the files
+ * are this Mac's (a drop from the OS), which it cannot open: refused.
  */
 export function carryOutDrop(
   target: DropTarget,
-  window: WindowId,
+  window: PageId,
   entries: readonly DroppedEntry[],
   remote: string | undefined,
   way: OpenWay = "edit",
@@ -104,14 +86,13 @@ export function carryOutDrop(
 }
 
 /**
- * Where files let go over Editor window `element` open: on the side the
- * pointer is at, as a dragged pane goes (`placeIn`), in it in its middle.
- * A list or a preview has no sides: what it shows is never replaced, and
- * the file goes right of it wherever it is let go.
+ * The side of Editor window `element` files let go open on: the one the pointer
+ * is at, as a dragged pane goes (`placeIn`); none: in it. A list or a preview
+ * has no sides.
  */
 function wayOf(
   target: DropTarget,
-  window: WindowId,
+  window: PageId,
   drag: FilesDrag,
 ): LayoutDirection | undefined {
   if (editorWindowOf(target.session, window) === undefined) return undefined;
@@ -121,18 +102,56 @@ function wayOf(
 }
 
 /**
- * How Editor window `window` takes files: the tree's when the window
- * shows the file tree (`showsTree`, read at each drag), else an open.
+ * How Editor window `window` takes files. `showsTree` is read at each drag;
  * `remote`: the Workspace's machine when it is not this Mac.
  */
 export function editorWindowDrop(
   target: DropTarget,
   tree: FileTree,
-  window: WindowId,
+  window: PageId,
   showsTree: () => boolean,
   remote: string | undefined,
+  workspaceId: WorkspaceId,
 ): PageDrop {
+  /** The Editor window dragged onto this one, where both show text and not the same. */
+  const movedHere = ({ dragged }: PageOver): PageId | undefined => {
+    if (
+      dragged.content.kind !== "editor" ||
+      dragged.pageId === undefined ||
+      dragged.workspaceId !== workspaceId
+    )
+      return undefined;
+    const from = editorWindowOf(target.session, dragged.pageId);
+    const into = editorWindowOf(target.session, window);
+    return from === undefined ||
+      into === undefined ||
+      windowOf(target.session, from).buffer ===
+        windowOf(target.session, into).buffer
+      ? undefined
+      : from;
+  };
   return {
+    page: {
+      over: (drag) => {
+        const from = movedHere(drag);
+        return from === undefined
+          ? undefined
+          : {
+              effect: "move",
+              mark: drag.element,
+              says: `ここに ${bufferName(target.session, bufferIn(target.session, from))} を移す`,
+            };
+      },
+      take: async (drop) => {
+        const from = movedHere(drop);
+        if (from === undefined) return;
+        target.markJump(window);
+        await target.runStep(
+          moveBuffer(target.session, { from, into: window }),
+        );
+        target.focus();
+      },
+    },
     files: {
       over: (drag) => {
         if (showsTree())
@@ -163,7 +182,7 @@ export function editorWindowDrop(
           window,
           drop.entries,
           drop.source === "os" ? remote : undefined,
-          side === undefined ? "edit" : sideOf(side),
+          side ?? "edit",
         );
       },
     },

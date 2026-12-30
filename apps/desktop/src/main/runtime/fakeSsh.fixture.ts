@@ -1,8 +1,6 @@
 /**
- * The fake `ssh` the remote runtime's tests run against (`ssh.test.ts`), and
- * the container toolchain's over a host (`container.test.ts`). Not a test
- * file: vitest does not collect it; a fixture (script text), so the scan of
- * the programs DevHub runs (`bundledBinaries.test.ts`) skips it.
+ * The fake `ssh` of the remote runtimes' tests. A fixture (script text), so the
+ * scan of the programs DevHub runs (`bundledBinaries.test.ts`) skips it.
  */
 
 import { writeFileSync } from "node:fs";
@@ -10,15 +8,12 @@ import { join } from "node:path";
 import { makeTempDir } from "../../model/temp.testKit.js";
 
 /**
- * The OpenSSH version every fake ssh here says it is, and what a runtime over
- * one is told to expect (`SshProgram.version`): `-V` is asked once
- * per client before anything else (`sshClient.ts`), and answered before the
- * argv log, so a test's log holds what it held before DevHub carried its own
- * ssh.
+ * What every fake ssh here says it is, and what a runtime over one is told to
+ * expect. `-V` is answered before the argv log, so a test's log holds only what
+ * the test asked.
  */
 export const FAKE_SSH_VERSION = "0.0p0-fake";
 
-/** The `-V` answer, as the first line of a fake ssh's script. */
 export const FAKE_SSH_VERSION_LINE = `[ "$*" != -V ] || { echo 'OpenSSH_${FAKE_SSH_VERSION}, LibreSSL 0.0.0' >&2; exit 0; }`;
 
 /**
@@ -73,13 +68,11 @@ os._exit(child.returncode if child.returncode >= 0 else 255)
  *
  * It reads the argv DevHub composes — the `-o` pairs, the host, the `--`, and
  * the one word that is the remote command line — and runs that word with
- * `/bin/sh -c`, which is exactly what a real sshd's login shell does with it.
- * `-tt` is accepted and ignored, because there is no tty to force here.
- * `-O check` and `-O exit` touch and remove a file named after the control
- * path, so the master's lifecycle is observable without a master. With
- * `DEVHUB_FAKE_EXIT_AFTER`, the master goes that many seconds after it said
- * it would, as OpenSSH's goes some time after; `never`: it says so and stays;
- * `mute`: it does not answer.
+ * `/bin/sh -c`. `-O check` and `-O exit` touch and remove a file named after
+ * the control path, so the master's lifecycle is observable without a master.
+ * With `DEVHUB_FAKE_EXIT_AFTER`, the master goes that many seconds after it
+ * said it would, as OpenSSH's goes some time after; `never`: it says so and
+ * stays; `mute`: it does not answer.
  *
  * `-G` prints the control path as OpenSSH does, expanded: here, the marker —
  * or `DEVHUB_FAKE_CONTROLPATH`, a path the connection never makes (an ssh
@@ -87,15 +80,13 @@ os._exit(child.returncode if child.returncode >= 0 else 255)
  *
  * With `DEVHUB_FAKE_TAILSCALE` naming a directory, a connection that would
  * authenticate — no master yet, or a connection of its own — is held as
- * Tailscale SSH's check mode holds it (`ssh/tailssh/tailssh.go`, `clientAuth`:
- * the control plane's message as an auth banner, `# `-prefixed lines, then a
- * long poll): the banner on stderr (and one line per prompt in
- * `<dir>/prompts`: `open` or `hold`, and its pid in `<dir>/pids`), then
- * nothing until `<dir>/approved`
- * exists — it goes on, and every later connection is let through, as a check
- * period lets it — or `<dir>/denied` does: Tailscale's own refusal, exit 255.
- * A held connection with keepalives on gives up as OpenSSH does, after
- * `DEVHUB_FAKE_READ_TIMEOUT` seconds (45 by default).
+ * Tailscale SSH's check mode holds it (`docs/remote-ssh.md`): the banner on
+ * stderr (and one line per prompt in `<dir>/prompts`: `open` or `hold`, and its
+ * pid in `<dir>/pids`), then nothing until `<dir>/approved` exists — it goes
+ * on, and every later connection is let through, as a check period lets it — or
+ * `<dir>/denied` does: Tailscale's own refusal, exit 255. A held connection
+ * with keepalives on gives up as OpenSSH does, after `DEVHUB_FAKE_READ_TIMEOUT`
+ * seconds (45 by default).
  *
  * The rest are the ways it goes otherwise. `<dir>/always`: the rule checks
  * every connection, so an approval is one connection's — `<dir>/approve` is
@@ -225,10 +216,7 @@ sock.listen(1)' "$forward";;
 esac
 [ -n "$host" ] || { echo 'fake ssh: no host' >&2; exit 255; }
 ts="\${DEVHUB_FAKE_TAILSCALE:-}"
-# A host that is down: <dir>/down.
 if [ -n "$ts" ] && [ -f "$ts/down" ]; then echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; fi
-# A master with no room for one more session, for a command that says what
-# <dir>/crowded says.
 if [ -n "$ts" ] && [ -f "$ts/crowded" ] && [ "$control" != none ] && [ -f "$marker" ]; then
   case "$1" in *"$(cat "$ts/crowded")"*) echo 'mux_client_request_session: session request failed: Session open refused by peer' >&2; exit 255;; esac
 fi
@@ -239,8 +227,7 @@ fi
 authenticates=''
 { [ "$control" = none ] || [ ! -f "$marker" ]; } && authenticates=1
 [ -z "$authenticates" ] || [ -z "\${DEVHUB_FAKE_BANNER:-}" ] || printf '%s\\n' "$DEVHUB_FAKE_BANNER" >&2
-# <dir>/hold-open: an ssh that authenticates waits for <dir>/open-released,
-# giving up (exit 255) after 10 s or once <dir> is gone, so a failed test
+# Gives up (exit 255) after 10 s or once <dir> is gone, so a failed test
 # leaves no loop.
 if [ -n "$ts" ] && [ -n "$authenticates" ] && [ -f "$ts/hold-open" ]; then
   : > "$ts/open-waiting"
@@ -249,7 +236,6 @@ if [ -n "$ts" ] && [ -n "$authenticates" ] && [ -f "$ts/hold-open" ]; then
   # Given up, not released: fail as a connection that never came up.
   [ -f "$ts/open-released" ] || { echo "fake ssh: the opening was never released" >&2; exit 255; }
 fi
-# <dir>/passed-stall: a check and its accept in one write, then silence.
 if [ -n "$ts" ] && [ -n "$authenticates" ] && [ -f "$ts/passed-stall" ]; then
   printf '# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/passed\n# Authentication checked with Tailscale SSH.\n' >&2
   sleep 30
@@ -295,9 +281,7 @@ if [ -n "$ts" ] && [ -n "$authenticates" ] && { [ -f "$ts/always" ] || [ ! -f "$
   # The approval was heard before the connection goes on: a person who
   # signs in reads the change while ssh is still finishing.
   [ -z "\${DEVHUB_FAKE_AFTER_APPROVAL:-}" ] || sleep "$DEVHUB_FAKE_AFTER_APPROVAL"
-  # <dir>/lost-after: signed in, and then the server closes the connection.
   if [ -f "$ts/lost-after" ]; then echo "Connection closed by 100.64.0.7 port 22" >&2; exit 255; fi
-  # <dir>/stall-after: signed in, and then nothing more is heard.
   if [ -f "$ts/stall-after" ]; then sleep 30; fi
 elif [ -n "$ts" ] && [ -n "$authenticates" ]; then
   # Within the check period: told so, and let straight through.
@@ -311,7 +295,7 @@ fi
 exec /bin/sh -c "$1"
 `;
 
-/** A folder with the fake ssh in it, for a runtime's `ssh` or a PATH: removed when the test file ends. */
+/** Removed when the test file ends. */
 export function fakeSshFolder(): string {
 	const folder = makeTempDir("devhub-fake-ssh-");
 	writeFileSync(join(folder, "ssh"), FAKE_SSH, { mode: 0o700 });

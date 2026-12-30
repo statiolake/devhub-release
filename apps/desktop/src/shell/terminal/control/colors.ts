@@ -46,8 +46,6 @@ export function colorsOf(palette: TerminalPaletteWire | undefined) {
     selection:
       rgbOfCss(palette?.selectionBackground ?? "") ??
       fadedInto(foreground, background, 25),
-    // The block cursor is the theme's `cursor`, the character in it its
-    // `cursor_text` (as Ghostty draws them).
     cursor: rgbOfCss(palette?.cursor ?? "") ?? foreground,
     cursorText: rgbOfCss(palette?.cursorText ?? "") ?? background,
     palette: ansi.length === ANSI_COLOURS ? palette256(ansi) : undefined,

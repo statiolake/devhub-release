@@ -1,18 +1,12 @@
 /**
- * Chromium's half of the microphone: the window's document (which draws the
- * Orchestrator's composer and every GUI Agent's) may open it, for audio
- * only, and nothing else changes.
+ * Chromium's half of the microphone; macOS's is `voiceIpc.ts`'s.
  *
- * macOS granting DevHub the microphone (`voiceIpc.ts`) is not enough: a
- * permission handler on the default session answers for every page in it,
- * and without one that says yes, `getUserMedia` fails with Chromium's bare
- * "Permission denied" even after the system prompt was answered with Allow.
- * Electron keeps one handler of each kind per session, with no way to read
- * the one in place, so the two setters on the default session are wrapped
- * the moment the app is ready, and every handler set after that answers
- * through `allowsAgentsMicrophone` first and its own logic for everything
- * else. A browser's pages are in partitions of their own
- * (`main/browser/pagePolicy.ts`), whose handlers are not these.
+ * Without a permission handler that says yes, `getUserMedia` fails with
+ * Chromium's bare "Permission denied" even after the system prompt was answered
+ * with Allow. Electron keeps one handler of each kind per session, with no way
+ * to read the one in place, so the two setters on the default session are
+ * wrapped the moment the app is ready. A browser's pages are in partitions of
+ * their own (`main/browser/pagePolicy.ts`), whose handlers are not these.
  */
 
 import { withoutQuery } from "../../model/urlText.js";
@@ -30,12 +24,8 @@ function isAgentsPage(url: string | undefined): boolean {
 }
 
 /**
- * Whether a permission request is a window's document (where the Agents
- * dictate) asking for the microphone.
- *
- * Only `media`, only audio — a request that also wants the camera, or names
- * no media type at all, is not this, and goes to whatever handler would have
- * answered it anyway.
+ * Only audio: a request that also wants the camera, or names no media type at
+ * all, goes to whatever handler would have answered it anyway.
  */
 export function allowsAgentsMicrophoneRequest(
 	permission: string,
@@ -49,7 +39,7 @@ export function allowsAgentsMicrophoneRequest(
 	return types.length > 0 && types.every((type) => type === "audio");
 }
 
-/** The same for a permission check, which names one media type, and an origin. */
+/** A check names one media type, and an origin. */
 export function allowsAgentsMicrophoneCheck(
 	permission: string,
 	pageUrl: string | undefined,
@@ -71,10 +61,8 @@ type PermissionSetters = Pick<
 >;
 
 /**
- * Wrap `session`'s two setters so that every handler set from now on lets the
- * Agents page have the microphone and answers everything else as the handler
- * it wraps would. Clearing a handler (`null`) leaves only the microphone
- * allowed: every other permission is refused, never opened up.
+ * Clearing a handler (`null`) leaves only the microphone allowed: every other
+ * permission is refused, never opened up.
  */
 export function letAgentsPageDictate(session: PermissionSetters): void {
 	const wrapRequest = (handler: RequestHandler): RequestHandler => {

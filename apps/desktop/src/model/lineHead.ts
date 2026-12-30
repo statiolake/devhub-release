@@ -1,20 +1,14 @@
 /**
- * How a command line begins (`:help cmdline-ranges`, `docs/editor.md` "The
- * command line"): blanks and colons, `:machine`, a range of Vim's
- * addresses, blanks and colons again, and a name. One reading for every
- * command that is run by name, whoever runs it: the ex commands' parser
- * (`editor/core/ex/parse.ts`) and the command line's table
- * (`commandLine.ts` `readHead`) both start here, so what is completed,
- * helped and refused is what runs.
+ * How a command line begins (`docs/keybindings.md`, "The command line"). One
+ * reading for every command that is run by name, whoever runs it, so what is
+ * completed, helped and refused is what runs.
  *
- * Syntax only: nothing is resolved against a buffer (`ex/dispatch.ts`
- * does that). Pure.
+ * Syntax only: nothing is resolved against a buffer. Pure.
  */
 
 import { vimError, coded, type EditorError } from "./vimErrors.js";
 import { noSuchCommand } from "./noSuchCommand.js";
 
-/** Where an address counts from. */
 export type AddressBase =
   /** `.`, or nothing before an offset (`+2`). */
   | { readonly kind: "current" }
@@ -42,7 +36,7 @@ export interface LineAddress {
   readonly offsets: readonly number[];
   /** `;` before it: the addresses after count from the one before (`2;+3`). */
   readonly semicolon: boolean;
-  /** The pattern right before it, whose line it is searched from (`/pat1//pat2/`). */
+  /** The address right before a pattern, whose line it is searched from (`3/pat/`, `/pat1//pat2/`). */
   readonly from?: LineAddress;
 }
 
@@ -67,13 +61,12 @@ export function mayDelimit(c: string | undefined): c is string {
   return c !== undefined && !/[A-Za-z0-9\s"|]/u.test(c);
 }
 
-/** What `LineReader` read up to a delimiter, and whether there was one. */
 interface Delimited {
   readonly text: string;
   readonly closed: boolean;
 }
 
-/** What `LineReader.pattern` read: what the pattern says, and how it was typed. */
+/** `typed`: how the pattern was typed. */
 interface DelimitedPattern extends Delimited {
   readonly typed: string;
 }
@@ -97,7 +90,6 @@ const PATTERN_SYNTAX = /[\^$.*?[\]}/]/u;
 /** The same inside `[…]`. */
 const CLASS_SYNTAX = /[\^$.*+?()[\]{}/-]/u;
 
-/** A line being read, and how far. */
 export class LineReader {
   i: number;
   constructor(
@@ -150,10 +142,8 @@ export class LineReader {
 
   /**
    * A `/pat/` or `?pat?`'s pattern after its first delimiter (a missing last
-   * one is fine at the line's end). As in Neovim, the delimiter does not end
-   * it inside `[…]`, and `\` and the delimiter mean what they mean in any
-   * of Neovim's patterns: an operator (`+a\+b+`: one `a` or more), else the
-   * character itself (`.a\.b.`).
+   * one is fine at the line's end). Where the delimiter does not end it is
+   * Neovim's rule (`docs/editor.md`, "The command line").
    */
   pattern(delimiter: string): DelimitedPattern {
     const from = this.i;
@@ -188,7 +178,7 @@ export class LineReader {
   }
 }
 
-/** One address at the reader, or `undefined` when none is there, or an error. */
+/** `undefined` when none is there. */
 function readAddress(
   r: LineReader,
   semicolon: boolean,
@@ -256,8 +246,6 @@ function readAddress(
     semicolon,
     ...(from === undefined ? {} : { from }),
   };
-  if (base?.kind !== "pattern" && base?.kind !== "lastPattern") return address;
-  // A pattern right after a pattern is searched from the line that one found.
   const at = r.i;
   r.skipBlanks();
   if (r.c === "/" || r.c === "?" || r.c === "\\")
@@ -272,7 +260,7 @@ const at = (base: AddressBase, semicolon = false): LineAddress => ({
   semicolon,
 });
 
-/** The range at the reader (after blanks and colons), or an error. */
+/** After blanks and colons. */
 export function readRange(
   r: LineReader,
 ): ParsedRange | EditorError | undefined {
@@ -317,12 +305,16 @@ export function readRange(
 
 const atSeparator = (r: LineReader) => r.c === "," || r.c === ";";
 
-/** What a command is named by. */
 export interface NamedCommand {
   readonly name: string;
   /** The shortest prefix of `name` that names it (Vim's `:s`); none: its whole name alone. */
   readonly abbreviation?: string;
 }
+
+export const shortestName = ({
+  name,
+  abbreviation = name,
+}: NamedCommand): string => abbreviation;
 
 /**
  * Every one of `all` that `typed` may mean: the one whose name it is alone,
@@ -336,26 +328,26 @@ export function namedBy<T extends NamedCommand>(
   const exact = all.find((one) => one.name === typed);
   if (exact !== undefined) return [exact];
   return all.filter(
-    ({ name, abbreviation = name }) =>
-      typed !== "" && name.startsWith(typed) && typed.startsWith(abbreviation),
+    (one) =>
+      typed !== "" &&
+      one.name.startsWith(typed) &&
+      typed.startsWith(shortestName(one)),
   );
 }
 
-/** Why a name of a line is no command (Vim's E492 and E464). */
+/** Vim's E492 and E464. */
 export function commandNameRefusal(typed: string, matches: number): string {
   return matches === 0
     ? noSuchCommand(typed)
     : `コマンド名があいまいです: ${typed}`;
 }
 
-/** How a line begins, as read. */
 export interface LineHead<T> {
-  /** `:machine` came first: a shell command runs on the machine, not in the toolchain. */
+  /** `:machine` came first. */
   readonly machine: boolean;
   readonly range: ParsedRange | undefined;
   /** The range as typed (`%`, `5,10`). */
   readonly rangeText: string;
-  /** Why what stands where a range does is none. */
   readonly error?: EditorError;
   /** Where the name starts, the name as typed (`""` for none), and where it ends. */
   readonly nameStart: number;
@@ -363,14 +355,13 @@ export interface LineHead<T> {
   readonly nameEnd: number;
   /** Where the letters there end: after the name in `:ka`, which is `:k` and its mark. */
   readonly lettersEnd: number;
-  /** What the name may mean (`namedBy`). */
   readonly matches: readonly T[];
 }
 
 /** One of Vim's one-character names, or letters. */
 const NAME = /(?:&&|[&~<>@=!#])|[A-Za-z]+/uy;
 
-/** How `line` begins from `from` on; `named` is what a typed name may mean. */
+/** From `from` on; `named` is what a typed name may mean. */
 export function readLineHead<T>(
   line: string,
   named: (typed: string) => readonly T[],
@@ -378,7 +369,6 @@ export function readLineHead<T>(
 ): LineHead<T> {
   const r = new LineReader(line, from);
   r.skipBlanksAndColons();
-  // The command modifier `:machine` (`container-workspaces.md`).
   let machine = false;
   while (MACHINE.test(line.slice(r.i))) {
     machine = true;
@@ -407,7 +397,6 @@ export function readLineHead<T>(
   const lettersEnd = nameStart + typed.length;
   let matches = typed === "" ? [] : named(typed);
   if (matches.length === 0 && markGlued(typed)) {
-    // `:ka`: `:k` with its mark glued on
     const k = named("k");
     if (k.length === 1) {
       typed = "k";

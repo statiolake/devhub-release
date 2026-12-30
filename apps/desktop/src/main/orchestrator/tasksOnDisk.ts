@@ -1,13 +1,13 @@
 /**
- * The tasks file on disk: when what the store holds is written — a burst of
- * changes once, `TASKS_WRITE_DELAY_MS` after the first, or at once — and
- * what a write that fails leaves behind (`main/storage/unwrittenFiles.ts`).
- * What the file says is the store's (`taskStore.ts`).
+ * The tasks file on disk: when what the store holds is written, and what a
+ * write that fails leaves behind (`main/storage/unwrittenFiles.ts`). What the
+ * file says is the store's (`taskStore.ts`).
  */
 
 import { tasksJson } from "../../model/tasksStorage/current/file.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { appendPrivate, keepAside, setAside } from "../storage/jsonFile.js";
+import { SYSTEM_CLOCK } from "../../model/clock.js";
 import { writeFileAtomic } from "../../model/atomicFile.js";
 import {
 	couldNotWrite,
@@ -25,13 +25,7 @@ export interface TaskStoreIo extends Pick<OldFilesIo, "exists" | "read"> {
 	readonly write: (path: string, text: string) => void;
 	/** `text` added at the end of the file at `path` (made when absent): the archive's. */
 	readonly append: (path: string, text: string) => void;
-	/**
-	 * The file at `path` is kept as it is now under the first name of
-	 * `<path>.<as>` that is free, which is returned: never over a copy kept
-	 * before.
-	 */
 	readonly keepAside: typeof keepAside;
-	/** The same, and it is gone from `path`; for one that does not read, `<path>.corrupt`. */
 	readonly setAside: typeof setAside;
 	/**
 	 * When the file is written after a change: a burst of changes (an
@@ -43,7 +37,10 @@ export interface TaskStoreIo extends Pick<OldFilesIo, "exists" | "read"> {
 	readonly later?: (write: () => void) => void;
 }
 
-/** A change waits at most this long to be written (`writeNow`: not at all). */
+/**
+ * A change waits at most this long to be written (`writeNow`: not at all), so a
+ * crash loses what the Agents and DevHub did in that moment.
+ */
 export const TASKS_WRITE_DELAY_MS = 500;
 
 export const DISK: TaskStoreIo = {
@@ -55,7 +52,7 @@ export const DISK: TaskStoreIo = {
 	keepAside,
 	setAside,
 	later: (write) => {
-		setTimeout(write, TASKS_WRITE_DELAY_MS).unref();
+		SYSTEM_CLOCK.after(TASKS_WRITE_DELAY_MS, write);
 	},
 };
 
@@ -163,6 +160,8 @@ export class TasksOnDisk {
 	/**
 	 * `flush`, for who has nobody to fail: the change is made and stands, and
 	 * that it is not on disk is told and tried again as for every file.
+	 * What the person decides on a page is written so before the page is
+	 * answered: they say it once.
 	 */
 	writeNow(): void {
 		try {

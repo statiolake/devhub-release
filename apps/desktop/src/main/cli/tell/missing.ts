@@ -1,8 +1,3 @@
-/**
- * The missing and wrong choices of one command: each check adds its line, and
- * they are refused together.
- */
-
 import { Refusal } from "../../../model/refusal.js";
 
 /**

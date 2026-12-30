@@ -1,11 +1,10 @@
 /**
- * The extensions' task entries (`command.task`, `docs/extensions.md`,
- * "Task entries"): which are offered on a task, and the context their
- * subcommand runs with. One function decides both, for the popover's action
- * area (the shell) and the command line and the run (main), so the entry shown is
- * the entry that runs, on the same task.
+ * The extensions' task entries (`docs/extensions.md`, "Task entries"): one
+ * function decides which are offered and what each runs with, for the shell and
+ * main alike, so the entry shown is the entry that runs, on the same task.
  */
 
+import type { ExtensionKey } from "./page.js";
 import type { Task } from "./tasks.js";
 import { type GitHubItem, gitHubItemUrl, repositoryName } from "./github.js";
 import type { TaskCommandContext } from "../../../../packages/extension-api/devhub.js";
@@ -15,18 +14,13 @@ import type {
   ExtensionEntries,
 } from "./extensions/manifest.js";
 
-/** An entry offered on a task: its extension's, run with `context`. */
 export interface TaskCommandOffer {
-  readonly repository: string;
+  readonly repository: ExtensionKey;
   readonly entry: TaskEntryManifest;
 }
 
-/**
- * The context a task entry runs with: the task's id, the Workspace it is
- * worked in (`workspaceOfTask`), and its Issue and pull requests.
- */
 export function taskCommandContext(
-  task: Pick<Task, "id" | "issue"> & Partial<Pick<Task, "pulls">>,
+  task: Pick<Task, "number" | "issue"> & Partial<Pick<Task, "pulls">>,
   workspace: WorkspaceId | undefined,
 ): TaskCommandContext {
   const item = (one: GitHubItem) => ({
@@ -36,7 +30,7 @@ export function taskCommandContext(
   });
   return {
     task: {
-      id: task.id,
+      number: task.number,
       ...(workspace === undefined ? {} : { workspace }),
       ...(task.issue === undefined ? {} : { issue: item(task.issue) }),
       prs: (task.pulls ?? []).map(item),
@@ -61,11 +55,6 @@ export function taskEntryLacks(
   }
 }
 
-/**
- * The entries offered on a task, in the extensions' order and each
- * manifest's: one whose `when` does not hold is left out (hidden, not
- * greyed). DevHub's own actions come before them, drawn by the caller.
- */
 export function taskCommandOffers(
   extensions: readonly ExtensionTaskEntries[],
   context: TaskCommandContext,
@@ -77,5 +66,4 @@ export function taskCommandOffers(
   );
 }
 
-/** One enabled extension's task entries, as the shell offers them. */
 export type ExtensionTaskEntries = ExtensionEntries<TaskEntryManifest>;

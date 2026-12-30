@@ -1,8 +1,12 @@
 import { aTaskAgentWire } from "../ipc/orchestratorBoard.testKit.js";
-import { anAgentId, aWorkspaceId } from "./ids.testKit.js";
+import {
+  anAgentId,
+  aWorkspaceId,
+  aTaskNumber,
+  anExtension,
+} from "./ids.testKit.js";
 import type { WorkspaceId, AgentId } from "./ids.js";
 import { knownItem } from "./github.testKit.js";
-import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import type { TaskAgentWire } from "../ipc/orchestratorBoard.js";
 import { taskCommandContext, taskCommandOffers } from "./taskCommands.js";
@@ -28,7 +32,7 @@ describe("a task entry's context", () => {
     expect(
       taskCommandContext(
         {
-          id: taskId(7),
+          number: aTaskNumber(7),
           issue: knownItem("https://github.com/o/r/issues/1", {
             title: "kept out",
           }),
@@ -38,7 +42,7 @@ describe("a task entry's context", () => {
       ),
     ).toEqual({
       task: {
-        id: 7,
+        number: 7,
         workspace: "w2",
         issue: {
           repo: "o/r",
@@ -48,8 +52,8 @@ describe("a task entry's context", () => {
         prs: [pull],
       },
     });
-    expect(taskCommandContext({ id: taskId(8) }, undefined)).toEqual({
-      task: { id: 8, prs: [] },
+    expect(taskCommandContext({ number: aTaskNumber(8) }, undefined)).toEqual({
+      task: { number: 8, prs: [] },
     });
   });
 
@@ -94,7 +98,7 @@ describe("a task entry's context", () => {
 describe("the entries offered on a task", () => {
   const extensions = [
     {
-      repository: "o/review",
+      repository: anExtension("o/review"),
       entries: [
         {
           id: "open",
@@ -106,7 +110,7 @@ describe("the entries offered on a task", () => {
       ],
     },
     {
-      repository: "o/pr",
+      repository: anExtension("o/pr"),
       entries: [{ id: "pr", title: "PR", when: { taskHas: "pr" } }],
     },
   ] as const;
@@ -116,11 +120,17 @@ describe("the entries offered on a task", () => {
       taskCommandOffers(extensions, context).map(
         (one) => `${one.repository}:${one.entry.id}`,
       );
-    expect(ids({ task: { id: 1, workspace: "w1", prs: [pull] } })).toEqual([
-      "o/review:open",
+    expect(
+      ids({
+        task: {
+          number: aTaskNumber(1),
+          workspace: aWorkspaceId("w1"),
+          prs: [pull],
+        },
+      }),
+    ).toEqual(["o/review:open", "o/review:always", "o/pr:pr"]);
+    expect(ids({ task: { number: aTaskNumber(1), prs: [] } })).toEqual([
       "o/review:always",
-      "o/pr:pr",
     ]);
-    expect(ids({ task: { id: 1, prs: [] } })).toEqual(["o/review:always"]);
   });
 });

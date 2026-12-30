@@ -19,7 +19,6 @@ import { KeyedListeners } from "../../model/listeners";
 /** One request: things of one group, answered in their order. */
 interface Asking<Thing, Answer> {
   readonly resolve: (things: readonly Thing[]) => Promise<readonly Answer[]>;
-  /** At most this many things in one request. */
   readonly batch: number;
   /** Things of different groups are not asked about in one request; nothing: all are of one. */
   readonly groupOf?: (thing: Thing) => unknown;
@@ -31,7 +30,6 @@ interface Asking<Thing, Answer> {
   readonly now?: () => number;
 }
 
-/** What is known of a thing, and since when. */
 interface Known<Answer> {
   readonly answer: Answer;
   readonly at: number;
@@ -53,7 +51,6 @@ export class AskedInBatches<Thing, Answer> {
     return this.#known.get(key);
   }
 
-  /** Everything known, by key. */
   all(): Iterable<readonly [string, Pick<Known<Answer>, "answer">]> {
     return this.#known;
   }
@@ -66,7 +63,6 @@ export class AskedInBatches<Thing, Answer> {
       this.#listeners.tell(key);
   }
 
-  /** What was known of `key` is no more. */
   forget(key: string): void {
     if (this.#known.delete(key)) this.#listeners.tell(key);
   }
@@ -79,7 +75,6 @@ export class AskedInBatches<Thing, Answer> {
     if (this.#queued.size === 1) queueMicrotask(() => this.#flush());
   }
 
-  /** `listener` is called when what is known of `key` may have changed. */
   subscribe(key: string, listener: () => void): () => void {
     return this.#listeners.add(key, listener);
   }

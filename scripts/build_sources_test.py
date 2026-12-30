@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""Fetching what DevHub's tools are built from (`build_sources.py`).
-
-    python3 -m unittest discover -s scripts -p "*_test.py"
-"""
 
 from __future__ import annotations
 
@@ -22,7 +18,6 @@ from build_sources import DOWNLOADS_AT_ONCE, SILENCE_SECONDS, Source, download, 
 
 
 class Download(unittest.TestCase):
-	"""A server that could not answer now is asked again; any other answer is final."""
 
 	def answers(self, *outcomes):
 		calls = []
@@ -117,7 +112,6 @@ class Fetch(unittest.TestCase):
 
 
 class FetchAll(unittest.TestCase):
-	"""bash's 21 files come from one server: several at once, each held to its own pin."""
 
 	def setUp(self) -> None:
 		self.cache = Path(tempfile.mkdtemp(prefix="sources-test-"))

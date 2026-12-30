@@ -1,11 +1,6 @@
-/* Pictures: the lightbox, and the thumbnails that open it. */
-
 /* ------------------------------------------------------------- Lightbox */
 
-/* A drawing opened large, over the Agents page: the page dimmed behind,
-   the drawing fitted to the window, arriving the way a popover does. */
 .conversation-lightbox {
-  /* What a picture may take of the window. */
   --lightbox-width: calc(100vw - 2 * var(--space-8));
   --lightbox-height: calc(100vh - 2 * var(--space-8));
 
@@ -23,8 +18,7 @@
   pointer-events: none;
 }
 
-/* A float of the window's: its tier is in the float layer
-   (`window/floats.ts`), and nowhere else. */
+/* Its tier is in the float layer (`window/floats.ts`), and nowhere else. */
 :where(#floats) .conversation-lightbox {
   z-index: var(--z-sheet);
 }
@@ -80,7 +74,6 @@
   box-shadow: var(--elevation-float);
 }
 
-/* Where it is among the pictures it steps through (←/→): quiet, under it. */
 .conversation-lightbox-count {
   position: absolute;
   bottom: var(--space-3);
@@ -93,7 +86,6 @@
   transform: translateX(-50%);
 }
 
-/* At its own size: as large as it is, scrolled to pan. */
 .conversation-lightbox-stage[data-actual] img {
   max-width: none;
   max-height: none;
@@ -130,9 +122,7 @@
 
 /* ---------------------------------------------------------------- Images */
 
-/* Thumbnails in a row: on the person's message, and on the call of a tool
-   that gave images back (a screenshot), unfolded, since the picture is often
-   the result. Each stays its size, and opens in the lightbox. */
+/* On the person's message, and on a tool's call that gave images back. */
 .conversation-images {
   display: flex;
   flex-wrap: wrap;
@@ -165,7 +155,6 @@
   object-fit: scale-down;
 }
 
-/* The place of a thumbnail nobody has asked for yet is the thumbnail's. */
 .conversation-image > .conversation-remote-picture {
   height: calc(4 * var(--space-8));
 }
@@ -174,7 +163,6 @@
   -webkit-line-clamp: 2;
 }
 
-/* A thumbnail's caption: under it, at its width, one or two lines. */
 .conversation-image-open > img,
 .conversation-image > .conversation-remote-picture,
 .conversation-image-caption {
@@ -192,8 +180,6 @@
   -webkit-line-clamp: 2;
 }
 
-/* Images attached to the next message, over the field, each with its
-   Remove beside it (a small icon button; nothing lies over the picture). */
 .conversation-attachments {
   display: flex;
   flex-wrap: wrap;
@@ -214,7 +200,6 @@
   height: calc(2 * var(--space-8));
 }
 
-/* What is said of attached pictures the draft does not keep. */
 .conversation-attachments-note {
   margin: 0 0 var(--space-2);
   color: var(--secondary);

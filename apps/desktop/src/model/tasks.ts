@@ -1,39 +1,10 @@
 /**
- * Tasks: the orchestrator's pieces of work, as DevHub keeps them.
+ * Tasks: the orchestrator's pieces of work, as DevHub keeps them
+ * (`docs/orchestrator.md`, "Tasks"). Their Agents are `taskAgents.ts` and
+ * `taskPresence.ts`; the file that keeps them is `tasksFile.ts`, its reading
+ * `tasksStorage/`, and the plan on it `tasksPlan.ts`.
  *
- * A task is an internal ticket — no thread, no body — that says what the
- * work is (a title), what it is about (its controlling Issue, set when it
- * is made and never changed, and the pull requests GitHub relates to that
- * Issue; or nothing), which agents work on it (bound, with
- * the CLI sessions they ran, so `agent resume <task>` brings the same
- * agent back). The
- * orchestrator creates, edits and completes tasks freely (`devhub --tell
- * task …`); the person makes one with the board's +. DevHub's nudges and
- * events are about tasks (`main/orchestrator/`), and the person's
- * decisions are escalations on a task (`model/escalations.ts`). See
- * `docs/orchestrator.md`, "Tasks" and "The plan". Its Agents are
- * `taskAgents.ts` and `taskPresence.ts`; the file that keeps the tasks is
- * `tasksFile.ts`, its reading `tasksStorage/`, and the plan on it
- * `tasksPlan.ts`.
- *
- * **A task is a node of the plan** (`model/plan.ts`): it may come after
- * other tasks and gates (edges, kept in the file beside the tasks), carry
- * an estimate (S/M/L), a scope (the paths it changes) and a deadline of
- * its own. An integration (a merge conflict's fix) is an ordinary task
- * between the two it reconciles.
- *
- * **Its state is derived, never set** (`taskStateOf`, `taskState.ts`).
- * Nothing stores it.
- *
- * **`rev`** counts every change to it a plan edit can race with — its
- * title, its pull requests, estimate, scope, deadline, edges and completion
- * (not its agents or its request): a plan edit names the one it read
- * (`--rev`) and is refused if it moved.
- *
- * **`premiseRev`** counts only the changes to its substance — its title,
- * scope, its pull requests and completion: what shows that the task
- * itself moved (the nag's fingerprint). Plan bookkeeping — the deadline,
- * the estimate, edges, gates, the priority — never moves it.
+ * A task's state is derived (`taskStateOf`): nothing stores it.
  *
  * Pure: no clock (every operation is handed `now`), no I/O.
  */
@@ -47,7 +18,7 @@ import {
   TITLE_LIMIT,
 } from "./escalationChecks.js";
 import { cutTo } from "./cutText.js";
-import { type AgentId } from "./ids.js";
+import type { AgentId, EscalationId, TaskId } from "./ids.js";
 import type {
   OtherEscalation,
   PersonWords,
@@ -55,9 +26,9 @@ import type {
 } from "./escalations.js";
 import {
   taskMark,
-  type EscalationId,
-  type TaskId,
-} from "./orchestrationIds.js";
+  type EscalationNumber,
+  type TaskNumber,
+} from "./orchestrationNumbers.js";
 import type { FailedAct } from "./failedAct.js";
 import type { WorkflowPlacement } from "./projectWorkflow.js";
 import {
@@ -83,15 +54,23 @@ import type { TaskAgent } from "./taskAgents.js";
 import { workspaceAt } from "./location.js";
 import type { MachineFolder } from "./machineId.js";
 
-/** When a task gets its Issue. */
+/** The command that makes a task for the Issue `url`. */
+export const taskForIssue = (url: string): string =>
+  `task new --title "<題>" --issue ${url}`;
+
 export const TASK_ISSUE =
   "タスクの Issue は作るときに決めた 1 つだけで、あとから付けたり替えたりしない";
 
 export interface Task {
-  /** A small number, shown as `#12` and said `%12`; never reused. */
   readonly id: TaskId;
+  /** Shown as `#12` and said `%12`; never reused. */
+  readonly number: TaskNumber;
   readonly title: string;
-  /** Every change a plan edit can race with, counted (see the module). */
+  /**
+   * Every change a plan edit can race with, counted, and so not its agents or
+   * its request: a plan edit names the one it read (`--rev`) and is refused if
+   * it moved.
+   */
   readonly rev: number;
   /** Its substance's changes alone, counted: what a question rests on. */
   readonly premiseRev: number;
@@ -105,42 +84,24 @@ export interface Task {
    */
   readonly ephemeral?: true;
   /**
-   * Made to hold one escalation that names no task, or cannot be shown on
-   * its own (docs/orchestrator.md, "Tracking tasks"): not the person's
-   * work item. Like an ephemeral task it follows the default workflow
-   * without the approval step; it closes at once when its escalation
-   * closes, or on `task done`.
+   * Made to hold one escalation that names no task, or cannot be shown on its
+   * own (`docs/orchestrator.md`, "Tracking tasks").
    */
   readonly tracking?: true;
-  /** Its own deadline, with the denominators frozen when it was set. */
   readonly deadline?: Deadline;
   /**
-   * Its controlling Issue (`docs/orchestrator.md`, "One controlling
-   * Issue"): set when it is made (`task new --issue`, `issue assign`,
-   * adoption, a GitHub blocker's task) and never changed. Absent: a task
-   * with no Issue, which has no cards and reads nothing from GitHub.
+   * Its controlling Issue; it and `pulls` are the task's cards
+   * (`docs/orchestrator.md`, "One controlling Issue").
    */
   readonly issue?: GitHubItem;
-  /**
-   * Its pull requests: the task's own record, and the one fact for
-   * "this pull request is this task's". Attached by `task link T <pr>`, or
-   * by DevHub for one GitHub relates to the Issue (a closing reference, a
-   * Development connection: `#syncPulls`); taken off by `task unlink`.
-   */
   readonly pulls: readonly GitHubItem[];
   /** Oldest first: its member and the ones that were it before. */
   readonly agents: readonly TaskAgent[];
   /**
-   * Its member (担当, `docs/orchestrator.md`, "The task's
-   * member"): the `agentId` of one of `agents`, the one fact for "this
-   * task's member". Its card and GitHub events, the master's words, the
-   * leader's `agent send %T` and an extension's message to the task's agent
-   * go to it. Set by the bind (`bindAgent`) and by the resume of one of
-   * `agents` (`succeedAgent`: it takes the entry's place). Absent: none —
-   * the leader is told to start one or have an earlier one go on
-   * (`start_member`), and what is for the member waits.
+   * The `agentId` of one of `agents` (`docs/orchestrator.md`, "The
+   * task's member"). Absent: none.
    */
-  readonly member?: AgentId;
+  readonly memberId?: AgentId;
   /** Made from the person's request (the board's +): their words. */
   readonly request?: {
     readonly text: string;
@@ -151,47 +112,31 @@ export interface Task {
   readonly createdAt: number;
   readonly updatedAt: number;
   /**
-   * The steps the person let it proceed to (docs/orchestrator.md,
-   * "Workflows": `approval = "<step>"`), by step: recorded on 「すすめてよい」
-   * on an `approval`. It lets the task enter a state of
-   * the step; once entered (`entered`) it holds while the task stays in a
-   * state of the step, and leaving consumes it.
+   * The steps the person let it proceed to (`docs/orchestrator.md`,
+   * "Workflows"), by step, each gone once the task has left its state
+   * (`approvalsAfterReading`).
    */
   readonly approvals?: Readonly<Record<string, TaskApproval>>;
   /**
-   * The state of its workflow it was last read in without breaching a
-   * guard (docs/orchestrator.md, "Guarded moves"), with its Project
-   * placement then: what a move on GitHub that a guard forbids is judged
-   * against, and where its member is told to move the card back to. Kept
-   * across a restart; dropped when the task is done.
+   * The state of its workflow it was last read in without breaching a guard
+   * (`docs/orchestrator.md`, "Guarded moves").
    */
   readonly placed?: TaskPlacement;
   /**
-   * The events the person muted on it (docs/orchestrator.md, "Muting an
-   * event: `suppress_event`"): 「通知を止めてよい」 on a `suppress_event`, by
-   * event and subject (a `ci_failing` by its pull request). Kept across a
-   * restart; dropped when the subject is read closed or merged, and with
-   * the task.
+   * The events the person muted on it (`docs/orchestrator.md`, "Muting an
+   * event: `suppress_event`").
    */
   readonly suppressed?: readonly SuppressedEvent[];
   /** Condition descriptions whose gates have been met for this task. */
   readonly metWaits?: readonly string[];
   /**
-   * Words for its member waiting to be sent (`docs/orchestrator.md`, "What
-   * is on the task"): the person's (the task popover's composer) and the
-   * leader's (`agent send` to the member). The loop sends them into the
-   * member's conversation even while it works, and they are cleared when
-   * the member's CLI took them — never on a hand-off that might drop them.
-   * With no member the person's go to the leader, and are cleared when its
-   * turn on them is over.
+   * Words for its member waiting to be sent (`docs/orchestrator.md`, "What is
+   * on the task").
    */
   readonly instruction?: readonly TaskWords[];
   /**
-   * The person's answers to its escalations and board rows, for the
-   * leader, oldest first: the loop gives the first to a leader turn about
-   * the task and drops it when that turn took it, then the next — none is
-   * ever overwritten by a later one. Each escalation closed with its
-   * answer. Absent: none waits.
+   * The person's answers to its escalations, for the leader, oldest first
+   * (`docs/orchestrator.md`, "What is on the task"). Absent: none waits.
    */
   readonly escalationAnswers?: readonly AnswerDelivery[];
   /**
@@ -200,66 +145,42 @@ export interface Task {
    */
   readonly failedActs?: readonly FailedAct[];
   /**
-   * Its close or drop, decided (docs/orchestrator.md, "Completion"): the
-   * task is ended from the moment it is written — by the master's 「完了」,
-   * its workflow's `done = "auto"` state, a drop — and every pass closes
-   * an ended task (level), whatever stopped its cleanup before (a restart,
-   * a step that failed and was tried again): nothing else remembers the
-   * decision. `leftovers` empty: its cleanup runs, or failed and is run
-   * again at its time (`failedActs`). Not empty: the cleanup stopped at work left in one
-   * of its worktrees (the cleanup's hold): uncommitted or untracked
-   * files, or commits not pushed; the task is 待機 (後片付け待ち) and the
-   * leader is given `cleanup_leftovers` until it settles it: `task cleanup
-   * T --discard`, or the work committed and pushed and `task cleanup T`
-   * (`cleanupHeld`); nobody settling it, the master gets DevHub's report
-   * for the hold, standing while it reads. Level: its worktrees are
-   * read again, and once nothing is left there it holds nothing and the
-   * task closes as decided. Kept across a restart; it goes with the task,
-   * once the cleanup has run.
+   * Its close or drop, decided (`docs/orchestrator.md`, "Completion"): the task
+   * is ended from the moment it is written, and nothing else remembers the
+   * decision. `leftovers` empty: its cleanup runs, or failed and is run again
+   * at its time (`failedActs`). Not empty: the cleanup stopped at work left in
+   * its worktrees (`cleanupHeld`).
    */
   readonly cleanupHold?: CleanupHold;
-  /**
-   * Pinned by the person (`docs/orchestrator.md`, "Pinned tasks"): its
-   * deliveries and its start go as in full whatever the mode — past off's
-   * hold, saving's interval and every cap — and still count toward the
-   * caps. `task done` drops it.
-   */
+  /** Pinned by the person (`docs/orchestrator.md`, "Pinned tasks"). */
   readonly pinned?: true;
   /**
-   * Its priority (`model/priority.ts`): a real number, unique among the
-   * open tasks, higher first — the run queue, the checks and every list
-   * read the tasks by it. Every open task has one; a done task drops it.
+   * Its priority (`docs/orchestrator.md`, "Priority: the one order"). Every
+   * open task has one; a done task drops it.
    */
   readonly priority?: number;
 }
 
-/** Where a task was last read legitimately (`Task.placed`). */
 export interface TaskPlacement extends WorkflowPlacement {
   /** The workflow's Project, `OWNER/N`. */
   readonly project: string;
-  /** The state's name. */
   readonly state: string;
   readonly at: number;
 }
 
-/** One proceeded step (`Task.approvals`). */
 export interface TaskApproval {
   /** The `approval` the person answered 「すすめてよい」. */
-  readonly escalation: EscalationId;
+  readonly escalationId: EscalationId;
   readonly at: number;
-  /**
-   * The task was read in a state of the step since: the approval is in
-   * use, and leaving every state of the step consumes it.
-   */
+  /** The task was read in a state of the step since (`Task.approvals`). */
   readonly entered?: true;
 }
 
 /**
- * The approvals after a reading of `task`'s workflow (docs/orchestrator.md,
- * "Workflows"): a step whose state the task is in now is `entered`; one
- * entered before and whose state it is no longer in is consumed (gone).
- * `steps`: the steps of the state the task is in now (its `approval`), or
- * empty; undefined: the reading did not decide, nothing changes.
+ * The approvals after a reading of the task's workflow: a step whose state the
+ * task is in now is `entered`; one entered before and whose state it is no
+ * longer in is consumed (gone). `steps`: the steps of the state the task is in
+ * now (its `approval`), or empty; undefined: the reading did not decide.
  */
 export function approvalsAfterReading(
   approvals: Task["approvals"],
@@ -274,7 +195,11 @@ export function approvalsAfterReading(
   return Object.keys(out).length === 0 ? undefined : out;
 }
 
-/** Who gave a task's member its words: DevHub's are its own notices. */
+/**
+ * Who gave a task's member its words: the person (the task popover's composer),
+ * the leader (`agent send`, its answers), or DevHub, its own notices (an
+ * escalation withdrawn at the re-check, direct talk over, waiting stopped).
+ */
 const WORDS_FROM = ["person", "leader", "devhub"] as const;
 export type WordsFrom = (typeof WORDS_FROM)[number];
 
@@ -282,18 +207,11 @@ export function isWordsFrom(value: unknown): value is WordsFrom {
   return isOneOf(WORDS_FROM, value);
 }
 
-/** Whether any of `words` are the person's own. */
 export function hasPersonWords(words: readonly TaskWords[]): boolean {
   return words.some((one) => one.from === "person");
 }
 
-/** Words for a task's member (`Task.instruction`). */
 export interface TaskWords {
-  /**
-   * The person's (the task popover's composer), the leader's (`agent send`, its answers), or
-   * DevHub's own notice (an escalation withdrawn at the re-check, direct talk
-   * over, waiting stopped).
-   */
   readonly from: WordsFrom;
   readonly text: string;
   readonly at: number;
@@ -306,27 +224,24 @@ export interface TaskWords {
 }
 
 /**
- * The person's answer to a task's escalation, owed to the leader
- * (`Task.escalationAnswers`): what they said and what stood when they
- * said it, kept as facts. The leader turn's event (`person.answered`) is
- * made of it when it is sent (`answeredEvent`), with the task's title and
- * agents as they are then.
+ * The person's answer to a task's escalation, owed to the leader: what they
+ * said and what stood when they said it, kept as facts, which the leader turn's
+ * event is made of when it is sent (`answeredEvent`).
  */
 export interface AnswerDelivery {
-  /** The escalation's number, or the board row's (`!N`). */
-  readonly escalation: EscalationId;
+  readonly escalationId: EscalationId;
+  /** As it was when it was answered: it may be in the archive by now. */
+  readonly number: EscalationNumber;
   readonly at: number;
   /** The escalation's title (a row's first line), as it was answered. */
   readonly title: string;
   /** Its contact agent (`escalation new --agent`): the answer is for it. */
-  readonly contact?: AgentId;
-  /** What they said: their words, the option they pressed, their pictures. */
+  readonly contactId?: AgentId;
   readonly answers: readonly PersonWords[];
   /** "Yes": the recommendation taken — what to carry out. */
   readonly accepted?: { readonly recommendation: string };
   /** The button pressed on a CLI's permission prompt, given to the CLI already: what is left is the words and pictures beside it. */
   readonly passed?: string;
-  /** The other open escalations the answer may settle. */
   readonly others?: readonly OtherEscalation[];
   /** Too many to list: the related ones follow in a message of their own. */
   readonly othersFollow?: true;
@@ -357,40 +272,30 @@ export interface TaskWorktree extends MachineFolder {
   readonly looseTold?: number;
 }
 
-/**
- * A close or drop decided (`Task.cleanupHold`), and what its cleanup
- * stopped at, if anything.
- */
 export interface CleanupHold {
-  /** What it was for: the close (完了), or the drop (外す). */
   readonly what: TaskEnd;
   /** Why it was decided, in words (`マスターの「完了」`, `ワークフローが完了`). */
   readonly why: string;
-  /** The note the close was decided with. */
   readonly note?: string;
   /**
-   * What was left, one per worktree and per thing: `git status` lines,
-   * commits not pushed. What `task cleanup --discard` would discard, and
-   * the commits no branch has, which it does not (`TaskWorktree.looseTold`:
-   * those the person was told of are not left).
+   * What was left, one per worktree and per thing: what `task cleanup
+   * --discard` would discard, and the commits no branch has, which it does not
+   * (`TaskWorktree.looseTold`: those the person was told of are not left).
    * Empty: nothing held it (yet): the cleanup runs.
    */
   readonly leftovers: readonly Leftover[];
   /** When it was decided, or when the cleanup last stopped at its leftovers. */
   readonly at: number;
   /**
-   * The person deleted only the task (「タスクを削除」,
-   * `main/orchestrator/taskDeletion.ts`): its agents are stopped and its
-   * worktrees kept, never read for leftovers nor removed — by this
-   * cleanup and by every one run again for the decision (a retry, the
-   * next pass).
+   * The person deleted only the task (`docs/orchestrator.md`, "Deleting a
+   * task"): its worktrees are kept, never read for leftovers nor removed, by
+   * this cleanup and by every one run again for the decision (a retry, the next
+   * pass).
    */
   readonly keepWorktrees?: true;
   /**
-   * The worktrees its cleanup removes, written before anything is stopped.
-   * They are found by the task's agents and their Workspaces, which the
-   * cleanup itself ends: one that failed half way is run again for these,
-   * never for what is still open. Absent: none found yet.
+   * The worktrees its cleanup removes, decided once (`docs/orchestrator.md`,
+   * "Completion"). Absent: none found yet.
    */
   readonly worktrees?: readonly TaskWorktree[];
 }
@@ -421,20 +326,16 @@ export function cleanupHoldOf(
   };
 }
 
-/** One thing left in a task's worktree. */
 export interface Leftover {
-  /** The worktree's folder. */
   readonly root: string;
   /** What is left in it: a `git status` line, or commits in words. */
   readonly reason: string;
 }
 
-/** A leftover as a line of a log or of words. */
 export function leftoverLine({ root, reason }: Leftover): string {
   return `${root}: ${reason}`;
 }
 
-/** Leftovers in one line of words. */
 export function leftoversText(leftovers: readonly Leftover[]): string {
   return leftovers.map(leftoverLine).join("; ");
 }
@@ -448,9 +349,8 @@ export function withWorktrees(
 }
 
 /**
- * Task `task`'s cleanup held at work left in its worktrees (the leader's
- * to settle: `task cleanup`); undefined: none — not decided, or decided and
- * running (`Task.cleanupHold`).
+ * The cleanup held at work left in the task's worktrees, the leader's to settle
+ * (`task cleanup`). Undefined: not decided, or decided and running.
  */
 export function cleanupHeld(task: {
   readonly cleanupHold?: CleanupHold;
@@ -499,7 +399,6 @@ export function checkEstimate(text: string): Estimate {
   return upper;
 }
 
-/** Each once, normalized, at most `SCOPES_MAX`. */
 export function checkScopes(scopes: readonly string[]): readonly string[] {
   const kept: string[] = [];
   for (const one of scopes.map(normalizeScope))
@@ -509,12 +408,10 @@ export function checkScopes(scopes: readonly string[]): readonly string[] {
   return kept;
 }
 
-/** What a decision rests on moved: counted (`rev`). */
 export function bumped(task: Task, now: number): Task {
   return { ...task, rev: task.rev + 1, updatedAt: now };
 }
 
-/** Its substance moved: a plan edit and the nag's fingerprint both count it. */
 function substantive(task: Task, now: number): Task {
   return { ...bumped(task, now), premiseRev: task.premiseRev + 1 };
 }
@@ -525,18 +422,14 @@ export type NewTask = Pick<
   Task,
   "title" | "issue" | "estimate" | "scope" | "ephemeral" | "tracking"
 > & {
-  /** What the person asked, as they wrote it. */
   readonly request?: string;
 };
 
-/** How a task comes to its pull requests. */
+export const PULLS_ARE_ITS_ISSUES =
+  "タスクの pull request はその 1 つの Issue のもの";
 export const PULLS_ARE_LINKED =
   "pull request は task link で付けます (GitHub がその Issue に関連付けたものは DevHub も付けます)";
 
-/**
- * The Issue `url` is the page of (`https://github.com/o/r/issues/n`);
- * anything else is refused, naming what it is.
- */
 export function checkIssueUrl(url: string): GitHubItem {
   const item = parseGitHubItemUrl(url);
   if (item === undefined)
@@ -550,7 +443,6 @@ export function checkIssueUrl(url: string): GitHubItem {
   return item;
 }
 
-/** The pull request `url` is a page of; anything else refused. */
 export function checkPullUrl(url: string): GitHubItem {
   const item = parseGitHubItemUrl(url);
   if (item === undefined || item.kind !== "pull")
@@ -560,10 +452,6 @@ export function checkPullUrl(url: string): GitHubItem {
   return item;
 }
 
-/**
- * The title of the tracking task made for escalation `title`
- * (`Task.tracking`): 「… を追跡」, at most a title long.
- */
 export function trackingTitle(title: string): string {
   const tail = " を追跡";
   return `${cutTo(title.trim(), TITLE_LIMIT - [...tail].length)}${tail}`;
@@ -578,13 +466,18 @@ export function onBoard(task: Pick<Task, "ephemeral">): boolean {
   return task.ephemeral !== true;
 }
 
-/** `title` as a task's, checked as an escalation's and a trouble's are. */
 const taskTitle = (title: string): string => checkTitle(title, "タスク");
 
-export function createTask(id: TaskId, request: NewTask, now: number): Task {
+export function createTask(
+  id: TaskId,
+  number: TaskNumber,
+  request: NewTask,
+  now: number,
+): Task {
   const scope = checkScopes(request.scope ?? []);
   return {
     id,
+    number,
     title: taskTitle(request.title),
     rev: 1,
     premiseRev: 1,
@@ -623,17 +516,8 @@ export function withScope<T extends { readonly scope?: readonly string[] }>(
 export type TaskEdit = Partial<Pick<Task, "title" | "estimate" | "scope">>;
 
 export function editTask(task: Task, edit: TaskEdit, now: number): Task {
-  if (
-    edit.title === undefined &&
-    edit.estimate === undefined &&
-    edit.scope === undefined
-  )
-    refuse(
-      "task edit には --title、--estimate、--scope のどれかを付けてください (期限は task deadline、辺は task after / task before)。",
-    );
   let next: Task = task;
   let moved = false;
-  // The title and the scope are its substance; the estimate is the plan's.
   let substance = false;
   if (edit.title !== undefined) {
     const title = taskTitle(edit.title);
@@ -656,7 +540,6 @@ export function editTask(task: Task, edit: TaskEdit, now: number): Task {
       : { ...next, updatedAt: now };
 }
 
-/** Its own deadline set (with its frozen denominators), or taken away. */
 export function setDeadline(
   task: Task,
   deadline: Deadline | undefined,
@@ -666,10 +549,12 @@ export function setDeadline(
   return bumped(deadline === undefined ? rest : { ...rest, deadline }, now);
 }
 
+const hasPull = (task: Task, pull: GitHubItem): boolean =>
+  task.pulls.some((one) => sameItem(one, pull));
+
 /**
- * Its pull requests, as DevHub read them related to its Issue (`pulls`):
- * attached and detached to match. Its substance when they moved;
- * the same task when they did not. A task with no Issue has none.
+ * `task` with `pulls` as its pull requests; the same task when it has those
+ * already.
  */
 export function syncPulls(
   task: Task,
@@ -678,34 +563,24 @@ export function syncPulls(
 ): Task {
   if (task.issue === undefined && pulls.length > 0)
     refuse(
-      `${taskMark(task.id)} には Issue がありません。タスクの pull request はその Issue のものです。`,
+      `${taskMark(task.number)} には Issue がないので、pull request もありません。タスクの pull request はその Issue の作業のもので、Issue はタスクを作るときに渡します (${taskForIssue("<Issue の URL>")})。この pull request の Issue のタスクを作るか、先に Issue を作ってください (gh issue create)。`,
     );
   const next = distinctItems(pulls).map(itemAlone);
   const same =
     next.length === task.pulls.length &&
-    next.every((one) => task.pulls.some((each) => sameItem(each, one)));
+    next.every((one) => hasPull(task, one));
   return same ? task : substantive({ ...task, pulls: next }, now);
 }
 
-/**
- * `task link T <pr>`: a pull request of T's work, attached to its record.
- * The record is the fact: nothing asks whether GitHub relates the pull
- * request to the Issue (GitHub has no API to make that relation).
- */
 export function linkPull(task: Task, pull: GitHubItem, now: number): Task {
-  if (task.issue === undefined)
-    refuse(
-      `${taskMark(task.id)} には Issue がないので、pull request もありません。タスクの pull request はその Issue の作業のもので、Issue はタスクを作るときに渡します (task new --title "<題>" --issue <Issue の URL>)。この pull request の Issue のタスクを作るか、先に Issue を作ってください (gh issue create)。`,
-    );
-  if (task.pulls.some((one) => sameItem(one, pull))) return task;
+  if (hasPull(task, pull)) return task;
   return syncPulls(task, [...task.pulls, pull], now);
 }
 
-/** `task unlink T <pr>`: a pull request taken off T's record; refused for one not on it. */
 export function unlinkPull(task: Task, pull: GitHubItem, now: number): Task {
-  if (!task.pulls.some((one) => sameItem(one, pull)))
+  if (!hasPull(task, pull))
     refuse(
-      `${gitHubItemUrl(pull)} は ${taskMark(task.id)} の pull request ではありません。何も変えていません。`,
+      `${gitHubItemUrl(pull)} は ${taskMark(task.number)} の pull request ではありません。何も変えていません。`,
     );
   return syncPulls(
     task,

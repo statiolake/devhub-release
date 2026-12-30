@@ -1,9 +1,5 @@
-/**
- * The one queue of operations (`operations.ts`): what a round drained does,
- * asking a request again from the notice its failure was drawn as, and the
- * effects under way that a quit waits for.
- */
-
+import type { OperationId } from "../../model/ids.js";
+import { anAgentId, anOperationId } from "../../model/ids.testKit.js";
 import { hushed } from "../../model/console.testKit.js";
 import { InvariantViolation } from "../../model/invariant.js";
 import { Refusal } from "../../model/refusal.js";
@@ -13,12 +9,7 @@ import type {
 	CoordinatorEvent,
 	Effect,
 } from "../../model/coordinator.js";
-import { agentId } from "../../model/ids.js";
-import {
-	StaleCompletion,
-	operationId,
-	type OperationId,
-} from "../../model/intents.js";
+import { StaleCompletion } from "../../model/intents.js";
 import { errorWireAt, NamedFailure } from "../../model/failure.js";
 import { quietNotices } from "./notices.testKit.js";
 import { Operations, type OperationsPorts } from "./operations.js";
@@ -26,9 +17,9 @@ import type { SecretsWiring } from "./secretsWiring.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
 
-const LAUNCHED = agentId("550e8400-e29b-41d4-a716-4466554400a0");
+const LAUNCHED = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 
-/** Operations over a coordinator that says only what a test has it say. */
+/** Over a coordinator that says only what a test has it say. */
 function world(
 	ports: Partial<OperationsPorts> = {},
 	ownTime = true,
@@ -59,18 +50,18 @@ function world(
 		perform: () => Promise.resolve(),
 		...ports,
 	});
-	/** A request main carries out until `failure` ends it, drawn when main draws it. */
+	/** A request main carries out until `failure` ends it. */
 	const failing = (failure: unknown): Promise<unknown> => {
 		let begun: OperationId | undefined;
 		const asked = operations.dispatch(
-			{ type: "note_interaction" },
+			{ kind: "note_interaction" },
 			(operation) => {
 				begun = operation;
 			},
 		);
 		refusal.of = failure;
 		operations.accept({
-			type: "state_persisted",
+			kind: "state_persisted",
 			token: { operationId: begun!, generation: 1 },
 		});
 		return asked;
@@ -103,10 +94,10 @@ describe("an intent the model refuses on the spot", () => {
 		hushed("error");
 		const { operations, board } = refused();
 		expect(() => {
-			operations.apply({ type: "note_interaction" });
+			operations.apply({ kind: "note_interaction" });
 		}).toThrow("それはできません。");
 		expect(board.toasts()).toEqual([]);
-		operations.dispatchOwn({ type: "note_interaction" });
+		operations.dispatchOwn({ kind: "note_interaction" });
 		expect(board.toasts().map((one) => one.summary)).toEqual([
 			"DevHub の内部処理はできませんでした。",
 		]);
@@ -116,12 +107,12 @@ describe("an intent the model refuses on the spot", () => {
 		hushed("error");
 		const onTheSpot = refused(new InvariantViolation("no such operation"));
 		await expect(
-			onTheSpot.operations.dispatch({ type: "note_interaction" }),
+			onTheSpot.operations.dispatch({ kind: "note_interaction" }),
 		).rejects.toBeInstanceOf(NamedFailure);
 		await expect(
 			world().failing(
 				new StaleCompletion(
-					operationId("550e8400-e29b-41d4-a716-446655440001"),
+					anOperationId("550e8400-e29b-41d4-a716-446655440001"),
 				),
 			),
 		).rejects.toBeInstanceOf(NamedFailure);
@@ -130,7 +121,7 @@ describe("an intent the model refuses on the spot", () => {
 	it("that somebody waits for is drawn once: said again by who hands it on, it is not drawn again", async () => {
 		const { operations, board, notices } = refused();
 		await operations
-			.dispatch({ type: "note_interaction" })
+			.dispatch({ kind: "note_interaction" })
 			.catch(notices.sayFailure("何かの処理"));
 		expect(board.toasts().map((one) => one.detail)).toEqual([
 			"それはできません。",
@@ -148,7 +139,7 @@ describe("a launch that waits for the person's trust", () => {
 		);
 		let ended = false;
 		const asked = operations
-			.dispatch({ type: "note_interaction" })
+			.dispatch({ kind: "note_interaction" })
 			.catch((error: unknown) => {
 				ended = true;
 				return error;
@@ -179,7 +170,7 @@ describe("a round drained", () => {
 		};
 		effect("persist_state");
 		emitted.push(moved, moved);
-		operations.apply({ type: "note_interaction" });
+		operations.apply({ kind: "note_interaction" });
 		expect(did).toEqual(["moved", "persist_state"]);
 	});
 
@@ -192,7 +183,7 @@ describe("a round drained", () => {
 		});
 		const again = () => {
 			effect("persist_state");
-			operations.apply({ type: "note_interaction" });
+			operations.apply({ kind: "note_interaction" });
 		};
 		again();
 		again();
@@ -207,10 +198,6 @@ describe("a round drained", () => {
 	});
 });
 
-/**
- * 再試行 on an open from the picker: hung on the notice main drew its failure
- * as, and asking the same request again.
- */
 describe("an open the person asked for, that failed", () => {
 	const refused = () => new NamedFailure(errorWireAt("workspace_unavailable"));
 
@@ -225,7 +212,6 @@ describe("an open the person asked for, that failed", () => {
 		request.mockImplementation(() => Promise.resolve());
 		board.act(toast?.id ?? -1, 0);
 		expect(request).toHaveBeenCalledTimes(2);
-		// The notice it was on went with the press.
 		expect(board.toasts()).toEqual([]);
 	});
 
@@ -255,7 +241,6 @@ describe("an open the person asked for, that failed", () => {
 		);
 		board.act(board.toasts()[0]?.id ?? -1, 0);
 		await vi.waitFor(() => {
-			// The cause is the program's own words: copied, not drawn.
 			expect(
 				board.toasts().map((toast) => [toast.summary, toast.actions]),
 			).toEqual([
@@ -290,14 +275,14 @@ describe("the effects under way at the quit", () => {
 						// The first, ending, moves the model: its save starts as it ends.
 						if (kind === "launch_agent") {
 							effect("persist_state");
-							operations.apply({ type: "note_interaction" });
+							operations.apply({ kind: "note_interaction" });
 						}
 						resolve();
 					}, lasts[kind]);
 				}),
 		});
 		effect("launch_agent");
-		operations.apply({ type: "note_interaction" });
+		operations.apply({ kind: "note_interaction" });
 		let ended = false;
 		const waiting = operations.effectsEnded(1_000).then(() => {
 			ended = true;
@@ -316,7 +301,7 @@ describe("the effects under way at the quit", () => {
 			perform: () => new Promise(() => undefined),
 		});
 		effect("launch_agent");
-		operations.apply({ type: "note_interaction" });
+		operations.apply({ kind: "note_interaction" });
 		const waiting = operations.effectsEnded(1_000);
 		await vi.advanceTimersByTimeAsync(1_000);
 		await waiting;

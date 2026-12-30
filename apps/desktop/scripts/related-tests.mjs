@@ -32,6 +32,7 @@ const EVERYTHING = [
   "apps/desktop/package.json",
   "apps/desktop/test/freshModules.ts",
   "apps/desktop/test/sharedProcess.ts",
+  "apps/desktop/test/testRun.ts",
   "apps/desktop/test/sharedPage.ts",
   "apps/desktop/test/testFiles.ts",
   "apps/desktop/test/tmuxSockets.ts",
@@ -118,7 +119,6 @@ for (const path of changed) {
     seeds.add(absolute);
   } else if (absolute.startsWith(`${DESKTOP}/`)) {
     seeds.add(absolute);
-    // A file reached by a path built at run time: whatever names it.
     if (!CODE.test(absolute) || absolute.endsWith(".mjs")) {
       const name = basename(absolute);
       for (const [file, text] of texts) {

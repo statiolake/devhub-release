@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { machineFile } from "../../../model/workspaceFile";
 import { SessionStore } from "../../session/host";
-import { openPath } from "../../session/open";
 import { FakePickers } from "../languageFeatures.testKit";
 import { oneWindow } from "../tree.testKit";
 import { vim } from "../vim.testKit";
@@ -16,7 +14,7 @@ function opened(keys: string, platform: Platform, session?: SessionStore) {
 /** Buffer 1 as a file, so a write has a buffer to hand the page. */
 const fileSession = () =>
   new SessionStore({
-    session: openPath(oneWindow(), { file: machineFile("a.txt") }).session,
+    session: oneWindow("a.txt"),
     effects: [],
   });
 

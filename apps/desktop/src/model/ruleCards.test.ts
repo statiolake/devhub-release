@@ -45,8 +45,8 @@ import {
   type VerbReader,
 } from "./verbCards.js";
 
-// Every verb has a card, and every card is a verb (a decoy is chosen by
-// its trigger, not a verb of its own): checked by the typecheck.
+// A decoy is chosen by its trigger, not a verb of its own. The typecheck checks
+// this.
 type Uncarded = Exclude<TellVerb, CardedVerb | "decoy">;
 type NoVerb = Exclude<CardedVerb, TellVerb>;
 const everyVerbCarded: [Uncarded, NoVerb] extends [never, never]
@@ -55,7 +55,6 @@ const everyVerbCarded: [Uncarded, NoVerb] extends [never, never]
 
 const CLI = "devhub";
 
-/** The texts each reader is given. */
 const SURFACES: Readonly<Record<Exclude<VerbReader, "help">, string>> = {
   leader: charterFor("fork", CLI),
   gate: charterFor("gate", CLI),
@@ -71,10 +70,9 @@ function escape(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-/** Whether `text` names the verb spelled `spelled`, as words of its own. */
 function names(text: string, spelled: string): boolean {
-  // A word of its own: `browser_handover` (a kind) does not name `browser`,
-  // nor does a string in a script's code (`getByRole("link")`) name `link`.
+  // `browser_handover` (a kind) does not name `browser`, nor does a string in a
+  // script's code (`getByRole("link")`) name `link`.
   return new RegExp(`(^|[^a-z_"-])${escape(spelled)}([^a-z_"-]|$)`, "u").test(
     text,
   );
@@ -82,7 +80,6 @@ function names(text: string, spelled: string): boolean {
 
 const CARDS = Object.entries(VERB_CARDS) as [CardedVerb, VerbCard][];
 
-/** The first words of every verb that takes more than one. */
 const NOUNS = [
   ...new Set(
     CARDS.map(([, card]) => card.spelled.split(" "))
@@ -102,7 +99,6 @@ function commandsIn(text: string, code: boolean): readonly string[] {
   const spans = code
     ? [
         ...text.matchAll(/`([^`\n]+)`/gu),
-        // An indented line is code; what follows its `#` is a comment.
         ...text.matchAll(/^ {4}([^#\n]+)/gmu),
       ].map((match) => match[1]!)
     : [text];
@@ -120,7 +116,6 @@ function commandsIn(text: string, code: boolean): readonly string[] {
   );
 }
 
-/** Whether `words` (a command as written) is a verb of the CLI, or a decoy's trigger. */
 function isVerb(words: string): boolean {
   const known = [
     ...CARDS.map(([, card]) => card.spelled),
@@ -247,7 +242,6 @@ describe("the verb cards", () => {
       ).map(([verb]) => `${verb} for ${reader}`),
     );
     expect(wrong).toEqual([]);
-    // One a text tells of is not one that --help alone tells of.
     expect(
       CARDS.filter(
         ([, card]) => card.for.includes("help") && card.for.length > 1,
@@ -321,19 +315,14 @@ describe("the kind cards", () => {
 
   it("are what the charter, the member's skill, --help, the refusal and the nags say of the kinds", () => {
     expect(charterFor("fork", CLI)).toContain(charterKinds());
-    // What the rendering must say, written out: an escalation is anything
-    // asked of the master; the only difference is the one effect DevHub
-    // adds to its first button, chosen by what it is about — never a kind
-    // named.
     expect(charterKinds()).toMatch(
-      /^\*\*エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い \(言葉とボタン\) で、答えはリーダーに届く \(メンバーの問いへのただの承認や選択はそのままメンバーに届き、DevHub の規則がその先まで済ませるボタンを言葉なしで押しただけの答え — 「完了」・「上限回復まで待つ」・「閉じて開き直す」・「できない」・「断る」 — は届かない\)。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ\*\*/u,
+      /^\*\*エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い \(言葉とボタン\) で、違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ\*\*/u,
     );
     expect(charterKinds()).toContain(askHow());
     expect(charterKinds()).toContain("種類を名前で選ぶことはない");
     expect(memberSkillText(CLI)).toContain(memberSkillKinds());
     expect(memberSkillText(CLI)).toContain(askHow());
     expect(memberSkillText(CLI)).not.toContain("--kind");
-    // How to ask, in one line each: a plain question, a step's approval.
     expect(askHow()).toMatch(
       /^マスターに聞くことは escalation new --task N --title T --body - で上げる .*ワークフローの工程 S を通る許しなら --step S を足す/u,
     );
@@ -363,7 +352,6 @@ describe("raising anew (RAISE_NEW)", () => {
 describe("the verdict cards", () => {
   it("are the charter's verdicts, the decoy among them", () => {
     expect(charterFor("fork", CLI)).toContain(charterVerdicts());
-    // What the rendering must say, written out: the decoy named as wrong.
     expect(charterVerdicts()).toContain("release --incomplete: (誤り。");
   });
 

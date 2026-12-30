@@ -24,7 +24,6 @@ function runtimeWith(exec: (r: ExecRequest) => Promise<unknown>): Runtime {
 	});
 }
 
-/** A machine that is its own toolchain. */
 function machineOnly(machine: Runtime): ShellTargets {
 	return { machine, toolchain: () => Promise.resolve(machine) };
 }
@@ -74,12 +73,13 @@ describe("the Editor's shell", () => {
 			new CancellationToken(),
 		);
 		expect(outcome).toEqual({
-			results: [{ output: "out\n", code: 0, signal: null }],
+			kind: "ok",
+			value: [{ output: "out\n", code: 0, signal: null }],
 		});
 		expect(seen[0].argv).toEqual(shellArgv("sort; rm 'x y'"));
 		expect(seen[0].argv.at(-1)).toBe("sort; rm 'x y'");
 		expect(seen[0].cwd).toBe("/ws");
-		// None named: the runtime runs it in the machine's own environment.
+		// None named: the target's own.
 		expect(seen[0].env).toBeUndefined();
 		expect(seen[0].stdin?.toString()).toBe("b\na\n");
 	});
@@ -98,7 +98,7 @@ describe("the Editor's shell", () => {
 			[{ command: "sleep 9" }],
 			token,
 		);
-		expect(await pending).toEqual({ error: "Interrupted" });
+		expect(await pending).toEqual({ kind: "refused", refusal: "Interrupted" });
 		const failed = await runShellRequests(
 			machineOnly(runtimeWith(() => Promise.reject(new Error("no ssh")))),
 			"/ws",
@@ -106,7 +106,8 @@ describe("the Editor's shell", () => {
 			new CancellationToken(),
 		);
 		expect(failed).toMatchObject({
-			error: expect.stringMatching(/^.*no ssh/su) as string,
+			kind: "refused",
+			refusal: expect.stringMatching(/^.*no ssh/su) as string,
 		});
 		jobs.cancel(1, 1);
 	});
@@ -121,11 +122,11 @@ describe("the Editor's shell", () => {
 			new CancellationToken(),
 		);
 		expect(outcome).toEqual({
-			results: [{ output: "out\n", code: 0, signal: null }],
+			kind: "ok",
+			value: [{ output: "out\n", code: 0, signal: null }],
 		});
 		expect(onMachine).toEqual([]);
 		expect(inContainer[0].cwd).toBe("/workspaces/api");
-		// None named: the container's own (its login environment).
 		expect(inContainer[0].env).toBeUndefined();
 		expect(inContainer[0].argv).toEqual(
 			shellArgv(command, ["/workspaces/api/src/a.rs", "src/b.rs"]),
@@ -158,7 +159,7 @@ describe("the Editor's shell", () => {
 			[{ command: "git log -1", machine: true }],
 			new CancellationToken(),
 		);
-		expect("results" in outcome).toBe(true);
+		expect(outcome.kind === "ok").toBe(true);
 		expect(asked).toBe(false);
 		expect(inContainer).toEqual([]);
 		expect(onMachine[0].cwd).toBe("/home/me/api");
@@ -174,7 +175,8 @@ describe("the Editor's shell", () => {
 			new CancellationToken(),
 		);
 		expect(outside).toEqual({
-			error: "/etc/hosts はコンテナの中から見えません",
+			kind: "refused",
+			refusal: "/etc/hosts はコンテナの中から見えません",
 		});
 		const unmounted = await runShellRequests(
 			targets,
@@ -183,7 +185,8 @@ describe("the Editor's shell", () => {
 			new CancellationToken(),
 		);
 		expect(unmounted).toEqual({
-			error: "/elsewhere はコンテナの中から見えません",
+			kind: "refused",
+			refusal: "/elsewhere はコンテナの中から見えません",
 		});
 		expect(inContainer).toEqual([]);
 		const down = await runShellRequests(
@@ -196,7 +199,8 @@ describe("the Editor's shell", () => {
 			new CancellationToken(),
 		);
 		expect(down).toMatchObject({
-			error: expect.stringMatching(/^.*docker is not running/su) as string,
+			kind: "refused",
+			refusal: expect.stringMatching(/^.*docker is not running/su) as string,
 		});
 	});
 });

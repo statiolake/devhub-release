@@ -1,18 +1,12 @@
 /*
- * The seams between a tree's panes are one line (`PaneSeam.tsx`), and an
- * extension page's pane has no frame round it. Painted by
- * DevHub's own Electron from the real stylesheets, and read off the pixels:
- * what the eye sees, not what a rule says. The seam used to be the chrome's
- * colour either side of its hairline, a band of a second colour six pixels
- * wide; a page that is one web frame (the Review's) used to be ringed in the
- * accent, its one region always the current one. Then it was the line and a
- * five-pixel strip of ground to grab it by, which beside a page that is not
- * the ground's colour — a white web page in the browser — read as a gap:
- * the line is flush against both neighbours now.
+ * The gap between a tree's panes, and an extension page's pane with no frame
+ * round it, painted by DevHub's own Electron from the real stylesheets and read
+ * off the pixels.
  */
 
 import { needs } from "../../model/needs.testKit";
 import { describe, expect, it } from "vitest";
+import { PANE_SEAM } from "../../model/windowLayout";
 import { paletteVariables } from "../../model/palette";
 import {
   builtinThemes,
@@ -21,18 +15,13 @@ import {
 } from "../../model/themes/theme";
 import { layOut, lacksLayout, type Painted } from "./layoutPage.testKit";
 
-/**
- * The Agent's ground (`.agents-main`), the seam — as wide as main lays it,
- * `PANE_SEAM` in `model/windowLayout.ts` — and the neighbour's.
- */
+/** How wide the Agent's ground beside the gap is. */
 const AGENT = 27;
-const SEAM = 1;
-/** A neighbour that is not the ground's colour: a web page in the browser. */
 const PAGE = "#fafafa";
 
 /**
- * A seam between the Agent and a page, as the tree lays them: the places
- * `SEAM` apart, the seam's grab at its line (`PaneSeam`).
+ * The gap between the Agent and a page, with the seam's grab at it
+ * (`PaneSeam`).
  */
 const paneSeam = (dragging: boolean) =>
   `<div class="mac-sash pane-border" data-axis="row"${dragging ? ' data-dragging=""' : ""} style="left:${String(AGENT)}px;top:0;height:40px"></div>`;
@@ -40,15 +29,13 @@ const paneSeam = (dragging: boolean) =>
 const seam = (name: string, scheme: string, dragging: boolean) =>
   `<div data-measure data-pixels="${name}" data-shot="${name}" style="color-scheme:${scheme};position:relative;width:60px;height:40px;background:var(--surface)">
     <div style="position:absolute;left:0;top:0;width:${String(AGENT)}px;height:40px;background:var(--surface)"></div>
-    <div style="position:absolute;left:${String(AGENT + SEAM)}px;right:0;top:0;height:40px;background:${PAGE}"></div>
+    <div style="position:absolute;left:${String(AGENT + PANE_SEAM)}px;right:0;top:0;height:40px;background:${PAGE}"></div>
     ${paneSeam(dragging)}
   </div>`;
 
 /**
- * The seam beside an Agent that shows a terminal, in a theme: the window's
- * page wears the theme's shell palette (`paletteVariables`, as main writes
- * it), and the Agent's edge is the terminal's own ground — the theme's
- * terminal palette's background (`--terminal-background`, the pane's margin).
+ * Beside an Agent that shows a terminal, in a theme: the window's page wears
+ * the theme's shell palette, and the Agent's edge is the terminal's own ground.
  */
 const themedSeam = (name: string, theme: Theme) => {
   const palette = paletteVariables(shellPaletteOfTheme(theme))
@@ -57,7 +44,7 @@ const themedSeam = (name: string, theme: Theme) => {
   const ground = theme.background;
   return `<div data-measure data-pixels="${name}" data-shot="${name}" style="${palette};position:relative;width:60px;height:40px;background:var(--surface)">
     <div style="position:absolute;left:0;top:0;width:${String(AGENT)}px;height:40px;background:${ground}"></div>
-    <div style="position:absolute;left:${String(AGENT + SEAM)}px;right:0;top:0;height:40px;background:var(--surface)"></div>
+    <div style="position:absolute;left:${String(AGENT + PANE_SEAM)}px;right:0;top:0;height:40px;background:var(--surface)"></div>
     ${paneSeam(false)}
   </div>`;
 };
@@ -68,7 +55,7 @@ const theme = (name: string): Theme => {
   return found;
 };
 
-/** Themes far from the stylesheet's defaults, one of each kind. */
+/** Far from the stylesheet's defaults, one of each kind. */
 const THEMED = ["Atom One Light", "Gruvbox Dark", "Nord"] as const;
 
 /** What the frame's document paints: anything else at its edge is a frame. */
@@ -177,12 +164,11 @@ describe("divider and frame paint", needs(lacksLayout), () => {
       return one!;
     };
     for (const scheme of schemes) {
-      // Between two panes there is the gap and nothing drawn in it: at rest
-      // the seam's grab paints no pixel, so the row changes only where the
-      // page beside begins. Dragged, the grab draws its line in the gap.
+      // At rest the row changes only where the page beside begins; dragged, the
+      // grab draws its grip in the gap.
       const rest = shot(`terminal-${scheme}`).row;
-      expect(marks(rest)[0], `terminal-${scheme}`).toBe(AGENT + SEAM);
-      expect(rest[AGENT + SEAM], `terminal-${scheme}`).toBe(PAGE);
+      expect(marks(rest)[0], `terminal-${scheme}`).toBe(AGENT + PANE_SEAM);
+      expect(rest[AGENT + PANE_SEAM], `terminal-${scheme}`).toBe(PAGE);
       expect(shot(`dragged-${scheme}`).row, `dragged-${scheme}`).not.toEqual(
         rest,
       );
@@ -196,12 +182,10 @@ describe("divider and frame paint", needs(lacksLayout), () => {
       // Beside another region the current one still says so.
       expect(shot(`paned-${scheme}`).row[0]).not.toBe(INSIDE);
     }
-    // Beside an Agent's terminal, in a theme: the terminal's ground runs up
-    // to the gap.
+    // The terminal's ground runs up to the gap, which is the same ground here.
     for (const name of THEMED) {
       const { row } = shot(`themed-${name}`);
       expect(row[0], name).toBe(theme(name).background.toLowerCase());
-      // And no line at its edge: the gap beside it is the same ground here.
       expect(marks(row), name).toEqual([]);
     }
   }, 150_000);

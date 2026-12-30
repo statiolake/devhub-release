@@ -1,32 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { defineOperator } from "../registry";
 import { vim as harness } from "../vim.testKit";
 
-// `d`: a stand-in for the operator, under its id.
-const del = defineOperator({
-  id: "delete",
-  keys: ["d"],
-  run(ctx, targets) {
-    for (const t of targets) {
-      if (t.type === "char") ctx.edit(t.range, "");
-      else if (t.type === "line") {
-        ctx.edit(
-          {
-            startLineNumber: t.lines.start,
-            startColumn: 1,
-            endLineNumber: t.lines.end + 1,
-            endColumn: 1,
-          },
-          "",
-        );
-      }
-    }
-  },
-});
-
-/** A view `width` cells wide and `height` rows high. */
 const vim = (text: string, width = 5, height = 20) =>
-  harness(text, { view: { wrap: width, height }, entries: [del] });
+  harness(text, { view: { wrap: width, height } });
 
 describe("gj gk", () => {
   it("move by screen row inside a wrapped line", () => {
@@ -210,7 +186,6 @@ describe("H M L", () => {
       const v = harness("1\n2\n3\n4\n|5\n6\n7\n8\n9", {
         view: { height: 6 },
         options: { "editor.scroll_off": 2 },
-        entries: [del],
       });
       v.view.top = 3;
       v.keys("dH").is("1\n2\n|6\n7\n8\n9");

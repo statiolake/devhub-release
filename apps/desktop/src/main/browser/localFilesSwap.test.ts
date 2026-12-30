@@ -1,24 +1,15 @@
 /**
- * A local folder's page reads the file it checked, not one put in its
- * place between the check and the read (`readInside`, `localFiles.ts`):
- * a folder on the way swapped for a symlink out is caught after opening.
+ * A folder on the way to a local folder's file is swapped for a symlink out,
+ * between the check and the read (`readInside`, `localFiles.ts`).
  */
 
-import {
-	mkdirSync,
-	mkdtempSync,
-	realpathSync,
-	renameSync,
-	rmSync,
-	symlinkSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
-/** Run once, right before the next `open`: the swap, between check and read. */
+/** Run once, right before the next `open`. */
 let beforeOpen: (() => void) | undefined;
 vi.mock("node:fs/promises", async (original) => {
 	const real = await original<typeof import("node:fs/promises")>();
@@ -39,7 +30,7 @@ describe("a local folder's page read while the folder changes", () => {
 	let base = "";
 	let root = "";
 	beforeEach(() => {
-		base = realpathSync(mkdtempSync(join(tmpdir(), "local-swap-")));
+		base = makeTempDir("local-swap-");
 		root = join(base, "site");
 		mkdirSync(join(root, "pages"), { recursive: true });
 		writeFileSync(join(root, "pages", "a.html"), "<p>inside</p>");
@@ -48,7 +39,6 @@ describe("a local folder's page read while the folder changes", () => {
 	});
 	afterEach(() => {
 		beforeOpen = undefined;
-		rmSync(base, { recursive: true, force: true });
 	});
 	it("reads the file inside, as it is", async () => {
 		const file = await readInside(

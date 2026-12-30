@@ -1,19 +1,18 @@
 /**
- * The pages attached to the engine: which conversations each follows, and the
- * events waiting to be sent to it. A page attaches over a port main handed it;
- * it is sent the conversation's snapshot and then its events, batched per turn
- * of this loop, without main. An attach may overtake main's opening of the
- * conversation it names, so it waits for that.
+ * The pages attached to the engine: a page gets a conversation's snapshot and
+ * then its events, batched per turn of this loop. Main opens a conversation
+ * before it answers the page, but on another channel, so an attach may overtake
+ * it and waits for that.
  */
 
 import type { ConversationEngineOptions } from "./engine.js";
 import { AgentConversation } from "../agent/conversation/conversation.js";
 import type { ConversationEvent } from "../../model/conversation.js";
+import { SYSTEM_CLOCK } from "../../model/clock.js";
 import type { AgentId } from "../../model/ids.js";
 import type { EventPort } from "../../ipc/eventPort.js";
 import type { EngineToPage, PageToEngine } from "./protocol.js";
 
-/** The engine's end of a page's port. */
 export type EnginePort = EventPort<EngineToPage>;
 
 interface Page {
@@ -24,13 +23,10 @@ interface Page {
 
 export interface EnginePagesOptions
 	extends Required<Pick<ConversationEngineOptions, "defer">> {
-	/** The conversation of an Agent, if it is open. */
 	readonly conversation: (agentId: AgentId) => AgentConversation | undefined;
-	/** `ConversationEngineOptions.attachWaitMs`. */
 	readonly attachWaitMs: ConversationEngineOptions["attachWaitMs"];
 }
 
-/** What is said to who asks for a conversation this engine does not have. */
 export function notOpen(agentId: AgentId): string {
 	return `the conversation of Agent ${agentId} is not open`;
 }
@@ -45,7 +41,6 @@ export class EnginePages {
 		this.#options = options;
 	}
 
-	/** A page's port, from main: it attaches over it. */
 	add(enginePage: number, port: EnginePort): void {
 		const page: Page = { port, agents: new Set(), queued: [] };
 		this.#pages.set(enginePage, page);
@@ -56,7 +51,7 @@ export class EnginePages {
 		port.start();
 	}
 
-	/** The page is gone, or its port: it follows nothing. What it was editing is main's to give up (`HeldEditor`). */
+	/** What the page was editing is main's to give up (`HeldEditor`). */
 	gone(enginePage: number): void {
 		const page = this.#pages.get(enginePage);
 		if (page === undefined) return;
@@ -95,8 +90,6 @@ export class EnginePages {
 					answer();
 					return;
 				}
-				// Main opens a conversation before it answers the page, but on
-				// another channel: the page's attach can overtake it.
 				const waiters = this.#waiting.get(agentId) ?? [];
 				let done = false;
 				const once = () => {
@@ -106,8 +99,7 @@ export class EnginePages {
 				};
 				waiters.push(once);
 				this.#waiting.set(agentId, waiters);
-				const timer = setTimeout(once, this.#options.attachWaitMs ?? 15_000);
-				(timer as { unref?: () => void }).unref?.();
+				SYSTEM_CLOCK.after(this.#options.attachWaitMs ?? 15_000, once);
 				return;
 			}
 			case "still-followed":
@@ -124,18 +116,15 @@ export class EnginePages {
 		}
 	}
 
-	/** A conversation was opened: the attaches that waited for it are answered. */
 	opened(agentId: AgentId): void {
 		for (const waiter of this.#waiting.get(agentId) ?? []) waiter();
 		this.#waiting.delete(agentId);
 	}
 
-	/** A conversation is stopped: nobody follows it. */
 	closed(agentId: AgentId): void {
 		for (const page of this.#pages.values()) page.agents.delete(agentId);
 	}
 
-	/** An event of a conversation's, for the pages that follow it. */
 	publish(agentId: AgentId, revision: number, event: ConversationEvent): void {
 		for (const [enginePage, page] of this.#pages) {
 			if (!page.agents.has(agentId)) continue;

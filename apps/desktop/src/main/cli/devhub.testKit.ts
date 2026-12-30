@@ -1,9 +1,9 @@
 /**
- * The `devhub` command the tests that need the real one run: the app build's
- * (`out/cli/<this platform>/devhub`, built by `build:devhub-cli`, which `pnpm
- * test` runs first). Where it is missing, or was built from other sources than
- * `cli/` has now, the tests skip and say so, except on CI (`CI` set, as
- * `scripts/test-local.sh` sets it too), where that fails.
+ * The app build's `devhub` (`out/cli/<this platform>/devhub`, built by
+ * `build:devhub-cli`, which `pnpm test` runs first). Where it is missing, or
+ * was built from other sources than `cli/` has now, the tests skip and say so,
+ * except on CI (`CI` set, as `scripts/test-local.sh` sets it too), where that
+ * fails.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -30,7 +30,6 @@ function lack(): Lack {
 		: `The devhub command (${path}) was not built from cli/ as it is now: ${BUILD}.`;
 }
 
-/** Why a test cannot run it. */
 export const lacksDevhub: Lack = lack();
 if (lacksDevhub !== undefined && (process.env.CI ?? "") !== "")
 	throw new Error(lacksDevhub);

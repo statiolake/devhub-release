@@ -25,7 +25,7 @@ describe("where lines differ", () => {
       "2+1 b",
       "5+2 ",
     ]);
-    // Removed: under the line before it, above the first one.
+    // Lines removed under a line, then above the first one.
     expect(at("a\nb\nc\n", "a\nc\n")).toEqual(["1+0 b"]);
     expect(at("a\nb\n", "b\n")).toEqual(["0+0 a"]);
     expect(at("a\n", "a\n")).toEqual([]);

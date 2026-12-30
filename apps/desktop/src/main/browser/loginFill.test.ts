@@ -1,6 +1,4 @@
-/** A fill where an Agent touched the site before: who is asked, and what is told. */
-
-import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
+import { aWorkspaceId, anAgentId, aPageId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { fakeOf } from "../../model/fake.testKit.js";
 import type { Credentials, FillRequest } from "../secrets/credentials.js";
@@ -55,7 +53,8 @@ function signIn(
 	};
 	const context: FillContext = {
 		tab: fakeOf<BrowserTab>("BrowserTab", {
-			id: 1,
+			id: aPageId("tab1"),
+			number: 1,
 			contents: {
 				getURL: () => "https://example.com/login",
 				isDestroyed: () => false,

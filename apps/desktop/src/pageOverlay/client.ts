@@ -7,7 +7,6 @@ declare global {
   }
 }
 
-/** Everything the overlay is for, as its preload built it. */
 export function createPageOverlayClient(): PageOverlayApi {
   return preloaded(
     window.devhubPageOverlay,

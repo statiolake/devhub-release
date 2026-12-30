@@ -1,7 +1,7 @@
 import { aFailureShown } from "../../../../model/failedAct.testKit.js";
 import { aTaskWire } from "../../../../ipc/orchestratorBoard.testKit.js";
-import { anAgentId } from "../../../../model/ids.testKit.js";
-import { taskId, type TaskId } from "../../../../model/orchestrationIds.js";
+import { anAgentId, aTaskId } from "../../../../model/ids.testKit.js";
+import type { TaskId } from "../../../../model/ids.js";
 import { expect, it } from "vitest";
 import type { TaskWire } from "../../../../ipc/orchestratorBoard.js";
 import { dateTime } from "../../../../model/clockTime.js";
@@ -23,13 +23,13 @@ const task = (id: TaskId): TaskWire =>
 it("says the last verdict on how a task's member waits, where there is one", () => {
 	const at = Date.UTC(2026, 0, 5, 10, 12);
 	const judged = {
-		...task(taskId(1)),
+		...task(aTaskId(1)),
 		waitVerdict: { verdict: "progress", agentId: anAgentId("0123456789"), at },
 	} as const;
 	expect(taskDetailLines(judged, 0)).toContain(
 		`待機判定: PROGRESS ${dateTime(at)} (agent=01234567)`,
 	);
-	expect(taskDetailLines(task(taskId(2)), 0).join("\n")).not.toContain(
+	expect(taskDetailLines(task(aTaskId(2)), 0).join("\n")).not.toContain(
 		"待機判定",
 	);
 });

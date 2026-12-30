@@ -53,6 +53,15 @@ export function snapshotOf(agents: readonly AgentWire[]): AppSnapshotWire {
   });
 }
 
+/** The same, by how the Agent the sheet is about stands. */
+export function snapshotWith(
+  agent: "idle" | "running" | "gone",
+): AppSnapshotWire {
+  return snapshotOf(
+    agent === "gone" ? [] : [agentWire({ close: { kind: agent } })],
+  );
+}
+
 /** Main's answer to an act that was carried out. */
 export function updated(snapshot: AppSnapshotWire): AppOutcomeWire {
   return { kind: "updated", snapshot };

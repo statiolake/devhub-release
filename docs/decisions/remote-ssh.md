@@ -10,24 +10,17 @@ after a lost connection never asks the person anything, whoever waits on it.
 
 ### What was decided
 
-- **Each connected machine is asked once.** After a wake, one command with
-  nothing to do (`exit 0`) goes over the connection that slept. Everything
-  else for that machine waits on the answer, as on any opening. Whatever
+- **Each connected machine is asked once**, and one that does not answer within
+  15 s is dropped and connected again, whatever its connection carries
+  ([remote-ssh.md](../remote-ssh.md), "When this computer wakes"). Whatever
   comes back is an answer, the host's sshd refusing a session among them.
-- **One that does not answer within 15 s is dropped and connected again,
-  whatever its connection carries**: terminals, the hub, an Agent's journal,
-  a sign-in's forwarded port.
-- **No answer counts only when one could have come.** The 15 s run only while
-  the system says there is a network, and a question the network went from is
-  asked again. The connection is not dropped for want of a network.
+- **No answer counts only when one could have come**: the 15 s run only while
+  the system says there is a network.
 - **What was in flight is never sent again by DevHub.** It fails as the
   connection lost, and a message in a conversation is held as one that "may
   have arrived", where the person decides.
-- **A connection opened again asks the person nothing.** Commands and polls
-  wait on such an opening within a second of it, and none of them is the
-  person. One that needs a password, a passphrase or a new host key's
-  confirmation stops there, says so, and is opened when they press
-  「接続する」 (`retry_workspace`).
+- **A connection opened again asks the person nothing.** Commands and polls wait
+  on such an opening within a second of it, and none of them is the person.
 
 ### Why
 
@@ -90,20 +83,16 @@ that long.
 
 ### What was decided
 
-- **One fact, read everywhere.** Whether a machine answers is its runtime's
-  to say, and its Workspaces carry it. Rows, panes and terminals read it
-  there; none of them judges by its own stream or its own failed request.
-- **It is said on what is out of date**: a line over the pane and words in
-  the row, with what DevHub is doing and the time of the picture. A notice in
-  the corner does not say which of the things on screen have stopped.
-- **A terminal refuses what is typed** while its machine does not answer, and
-  what was held for a view that was coming is let go of. It says so in the
-  pane, and that what was typed just before may not have arrived.
+- **One fact, read everywhere**, the machine's runtime's to say
+  ([remote-ssh.md](../remote-ssh.md), "A machine that does not answer"): no row,
+  pane or terminal judges by its own stream or its own failed request.
+- **It is said on what is out of date**, not in a notice in the corner, which
+  does not say which of the things on screen have stopped.
+- **A terminal refuses what is typed** while its machine does not answer
+  ([terminal-mode.md](../terminal-mode.md), "The surface").
 - **A terminal that lost its stream is attached again by itself**, as one that
   lost its pty host is.
-- **The last status of an Agent stays main's.** Pages show it as not known.
-  What main decides by it (whether a Workspace is finished and may be closed)
-  goes by the last one known.
+- **The last status of an Agent stays main's**; pages show it as not known.
 
 ### Why
 

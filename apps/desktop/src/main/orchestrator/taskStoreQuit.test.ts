@@ -1,20 +1,14 @@
 /**
- * The task store as DevHub quits (`TaskStore.writeThrough`): a change is
- * written `TASKS_WRITE_DELAY_MS` after it is made, on a timer that does not
- * hold the process, so a change answered just before the exit was not
- * written. Once the Orchestrator is disposed every change is written as it
- * is made.
+ * A change answered just before the exit was not written: its delayed write
+ * waits on a timer that does not hold the process.
  */
 
 import {
 	appendFileSync,
 	existsSync,
-	mkdtempSync,
 	readFileSync,
-	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { keepAside, setAside } from "../storage/jsonFile.js";
@@ -25,19 +19,16 @@ import {
 import { TaskStore } from "./taskStore.js";
 import { TASKS_FILE } from "../../model/tasksFile.js";
 import type { TaskStoreIo } from "./tasksOnDisk.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
-const dirs: string[] = [];
 afterEach(() => {
 	onUnwrittenFiles(() => undefined);
 	flushUnwrittenFiles(() => undefined);
-	for (const dir of dirs.splice(0))
-		rmSync(dir, { recursive: true, force: true });
 });
 
-/** A store on disk whose delayed writes wait in `later` until run. */
+/** On disk; its delayed writes wait in `later` until run. */
 function store(disk: { full: boolean } = { full: false }) {
-	const dir = mkdtempSync(join(tmpdir(), "devhub-tasks-quit-"));
-	dirs.push(dir);
+	const dir = makeTempDir("devhub-tasks-quit-");
 	const later: (() => void)[] = [];
 	const io: TaskStoreIo = {
 		exists: existsSync,

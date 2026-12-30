@@ -1,8 +1,3 @@
-/**
- * Where the cookie key comes from: the Keychain on macOS, the Secret
- * Service or KWallet on Linux, and what is said when none answers.
- */
-
 import { describe, expect, it } from "vitest";
 import { CHROMIUM_BROWSERS } from "./chromiumStore.js";
 import {

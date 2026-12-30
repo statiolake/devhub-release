@@ -1,9 +1,7 @@
-/* ---- Tabs inside a page ---------------------------------------------------
-   The lesser level of tab (`docs/design-language.md`, "tabs inside a
-   page"), one rule for any page that has them: a row at the page's inset,
-   tabs a size down from the strip's in every dimension, the current one on
-   the wash and not the selection, all tabs one width. The row's end is the
-   pane's handle's room. */
+/*
+ * Tabs inside a page (`docs/design-language.md`, "Browser page, and tabs inside
+ * a page").
+ */
 .mac-inner-tabs {
   display: flex;
   flex: none;
@@ -63,8 +61,6 @@
   white-space: nowrap;
 }
 
-/* The close takes room only where it is seen: on the current tab and
-   under the pointer. */
 .mac-inner-tab-close {
   display: none;
 }
@@ -77,10 +73,6 @@
   padding-right: 0;
 }
 
-/* A tab group: one container. A chip in the group's colour, then its tabs
-   over a line of the same colour: one shape, the line running from the
-   chip's left edge at the chip's bottom. The chip pressed folds the group
-   to the chip alone. */
 .mac-inner-tabs-group {
   display: flex;
   min-width: min-content;
@@ -143,7 +135,6 @@
   flex: none;
 }
 
-/* What left the row for want of room: a count. */
 .mac-inner-tabs-count {
   width: auto;
   flex: none;
@@ -151,8 +142,6 @@
   font-size: var(--text-caption);
 }
 
-/* A tab inside a page that is closing, or whose group folded: it fades in
-   its place, then what follows glides over it. */
 .mac-inner-tab[data-leaving] {
   animation: mac-fade-out var(--motion-exit) var(--ease-exit) forwards;
   pointer-events: none;

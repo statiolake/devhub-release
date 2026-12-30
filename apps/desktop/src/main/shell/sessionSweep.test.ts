@@ -38,10 +38,8 @@ const SCRATCH: OwnedSessionRecord = {
 };
 
 /**
- * One machine's tmux, as a sweep sees it.
- *
- * `unreachable` is a machine that does not answer at all, which is what an
- * `SshRuntime` whose host is down produces: the adapter never exists.
+ * One machine's tmux, as a sweep sees it. `unreachable`: why it does not
+ * answer.
  */
 class FakeMachine implements SweepAdapter {
 	adapterAvailable = true;
@@ -70,10 +68,16 @@ class FakeMachine implements SweepAdapter {
 	}
 
 	readonly endedOn: string[] = [];
+	/** Whether the permit no session is made without is held. */
+	held = false;
 	async beginTransition() {
-		return () => undefined;
+		this.held = true;
+		return () => {
+			this.held = false;
+		};
 	}
 	async transitionEndOwn(socket: string): Promise<void> {
+		if (!this.held) throw new Error("a session may be made meanwhile");
 		this.endedOn.push(socket);
 	}
 
@@ -114,11 +118,10 @@ class FakeMachine implements SweepAdapter {
 	}
 }
 
-/** One machine's GUI Agent host directories, by Agent id. */
 class FakeHostFiles implements AgentHostFiles {
 	readonly removed: string[] = [];
 	readonly adopted: string[] = [];
-	/** What a directory says instead of being this DevHub's. */
+	/** What a directory says where it does not say this DevHub's. */
 	readonly owners = new Map<AgentId, string | undefined>();
 	constructor(public directories: AgentId[] = []) {}
 
@@ -150,7 +153,7 @@ class FakeWorld implements SessionSweepWorld {
 	readonly postponements: [MachineId, string | undefined][] = [];
 	readonly asked: MachineId[] = [];
 	readonly hanging = new Set<MachineId>();
-	/** Hosts that would ask for a Tailscale sign-in to be opened. */
+	/** Hosts that ask for a Tailscale sign-in to be opened. */
 	readonly checked = new Set<MachineId>();
 	readonly openedQuietly: MachineId[] = [];
 
@@ -233,8 +236,6 @@ describe("an Agent held for a key its snapshot gives that could not be moved", (
 			]),
 		);
 		world.hostFiles.set(THIS_MACHINE, new FakeHostFiles([AGENT_TWO]));
-		// What `appController` accounts with: the model's, and the held ones of
-		// its state.
 		world.accounted_ = sweepAccounting(model, heldAgentIds(heldState()), true);
 		await new SessionSweeper(world).sweep(THIS_MACHINE);
 		expect(world.adapters.get(THIS_MACHINE)!.killed).toEqual([]);
@@ -259,13 +260,27 @@ describe("an Agent held for a key its snapshot gives that could not be moved", (
 		expect(world.adapters.get(THIS_MACHINE)!.adopted).toEqual([]);
 		expect(world.hostFiles.get(THIS_MACHINE)!.removed).toEqual([]);
 		expect(world.forgotten).toEqual([]);
-		// The next run knows, and takes them.
 		world.accounted_ = accounting([], []);
 		await new SessionSweeper(world).sweep(THIS_MACHINE);
 		expect(world.adapters.get(THIS_MACHINE)!.killed).toHaveLength(2);
 		expect(world.hostFiles.get(THIS_MACHINE)!.removed).toEqual([AGENT_TWO]);
 		vi.restoreAllMocks();
 	});
+});
+
+it("keeps the session of an Agent whose launch began while the sessions were being listed", async () => {
+	const world = new FakeWorld();
+	const begun = agentSession(AGENT_ONE, aWorkspaceId(WORKSPACE_ONE));
+	const machine = new FakeMachine([begun]);
+	const list = machine.markedSessions.bind(machine);
+	machine.markedSessions = () => {
+		world.accounted_ = accounting([WORKSPACE_ONE], [AGENT_ONE]);
+		return list();
+	};
+	world.adapters.set(THIS_MACHINE, machine);
+	world.accounted_ = accounting([WORKSPACE_ONE], []);
+	await new SessionSweeper(world).sweep(THIS_MACHINE);
+	expect(machine.killed).toEqual([]);
 });
 
 it("ends what is on a socket left while the machine was not asked, once, and not in a run that knows nothing", async () => {
@@ -285,6 +300,7 @@ it("ends what is on a socket left while the machine was not asked, once, and not
 	await new SessionSweeper(world).sweep(host);
 	await new SessionSweeper(world).sweep(host);
 	expect(machine.endedOn).toEqual(["before"]);
+	expect(machine.held).toBe(false);
 	expect(world.left).toEqual([{ machine: THIS_MACHINE, socket: "before" }]);
 });
 
@@ -319,7 +335,6 @@ describe("whose sessions a sweep may close", () => {
 		];
 		world.adapters.set(machineOfHost("example"), host);
 		world.workspaceMachines_ = [THIS_MACHINE, machineOfHost("example")];
-		// Neither Agent is in this profile's model any more.
 		world.accounted_ = accounting([], []);
 		await new SessionSweeper(world).sweep(machineOfHost("example"));
 		expect(host.killed).toEqual([`ag-${AGENT_ONE}`]);
@@ -341,7 +356,6 @@ describe("whose sessions a sweep may close", () => {
 		await sweeper.sweep(THIS_MACHINE);
 		expect(local.adopted).toEqual([`ag-${AGENT_ONE}`]);
 		expect(local.killed).toEqual([]);
-		// Adopted, it is this DevHub's: once the Agent is gone, it is closed.
 		world.accounted_ = accounting([WORKSPACE_ONE], []);
 		await sweeper.sweep(THIS_MACHINE);
 		expect(local.killed).toEqual([`ag-${AGENT_ONE}`]);
@@ -357,8 +371,7 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 		]);
 		world.adapters.set(machineOfHost("example"), host);
 		world.adapters.set(THIS_MACHINE, new FakeMachine([SCRATCH]));
-		// The Workspace that was on it has been closed, so the machine is only
-		// in the persisted set — which is the whole case this exists for.
+		// Its last Workspace is closed: only the persisted set names it.
 		world.remembered_ = [machineOfHost("example")];
 
 		await new SessionSweeper(world).sweepAll();
@@ -367,8 +380,7 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 			`ws-${WORKSPACE_TWO.slice(0, 20)}`,
 			`ag-${AGENT_TWO}`,
 		]);
-		// It stays in the set: something was there this time, so it is asked
-		// again next time rather than dropped on the strength of one clean run.
+		// Something was there this time, so it is asked again next time.
 		expect(world.forgotten).toEqual([]);
 	});
 
@@ -390,12 +402,6 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 	});
 
 	it("never sees a session that is not DevHub's, because the adapter never lists one", async () => {
-		// The rule is the runtime's and this is the statement of what it buys:
-		// a sweep can only kill what `markedSessions` returned, and that is only
-		// what carries DevHub's whole marker tuple on DevHub's own socket. A
-		// foreign session — another profile's, or a person's own tmux — is not
-		// in the listing at all, so there is no decision here that could go
-		// wrong about it.
 		const world = new FakeWorld();
 		const host = new FakeMachine([]);
 		world.adapters.set(machineOfHost("example"), host);
@@ -434,14 +440,11 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 		world.adapters.set(machineOfHost("example"), host);
 		world.adapters.set(THIS_MACHINE, new FakeMachine([SCRATCH]));
 		world.remembered_ = [machineOfHost("example")];
-		// No master up, and Tailscale would hold a connection for a check.
 		world.checked.add(machineOfHost("example"));
 		const sweeper = new SessionSweeper(world);
 
 		await sweeper.sweepAll();
 
-		// Tried quietly, and let go of: no sign-in in front of the person for
-		// a host they are not using, and nothing of it listed.
 		expect(world.openedQuietly).toEqual(["ssh:example"]);
 		expect(world.asked).toEqual(["local"]);
 		expect(sweeper.pending).toEqual(["ssh:example"]);
@@ -483,7 +486,6 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 		expect(sweeper.pending).toEqual(["ssh:example"]);
 		expect(heldMachines()).toEqual([]);
 
-		// One with a Workspace on it is held by that alone.
 		world.workspaceMachines_ = [THIS_MACHINE, machineOfHost("example")];
 		const again = sweeper.sweep(machineOfHost("example"));
 		expect(heldMachines()).toEqual([]);
@@ -539,6 +541,20 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 		expect(sweeper.pending).toEqual([]);
 	});
 
+	it("sweeps a machine a close left sessions on, though it had been swept", async () => {
+		const world = new FakeWorld();
+		const host = new FakeMachine([workspaceSession(WORKSPACE_TWO)]);
+		world.adapters.set(machineOfHost("example"), host);
+		const sweeper = new SessionSweeper(world);
+
+		sweeper.leftOn(machineOfHost("example"));
+		expect(sweeper.pending).toEqual(["ssh:example"]);
+		sweeper.machineCameBack(machineOfHost("example"));
+		await sweeper.sweep(machineOfHost("example"));
+
+		expect(host.killed).toEqual([`ws-${WORKSPACE_TWO.slice(0, 20)}`]);
+	});
+
 	it("ignores a machine coming back that nothing is waiting on", async () => {
 		const world = new FakeWorld();
 		const host = new FakeMachine([]);
@@ -570,8 +586,7 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 		const good = new FakeMachine([workspaceSession(WORKSPACE_TWO)]);
 		world.adapters.set(machineOfHost("good"), good);
 		world.adapters.set(THIS_MACHINE, new FakeMachine([SCRATCH]));
-		// `ssh:bad` has no adapter at all, which is a machine that cannot be
-		// reached.
+		// `ssh:bad` cannot be reached.
 		world.workspaceMachines_ = [
 			THIS_MACHINE,
 			machineOfHost("bad"),
@@ -587,10 +602,8 @@ describe("sweeping the machines DevHub has owned sessions on", () => {
 });
 
 /**
- * A GUI Agent's host keeps its files in a directory of its own, which the
- * Agent's stop or ending removes. An Agent that went while DevHub was not
- * there to see it — its row never written, or its state file lost — leaves
- * one behind, and the sweep that reaps its session takes that too.
+ * An Agent that went while DevHub was not there to see it leaves its host's
+ * directory behind: its row never written, or its state file lost.
  */
 describe("sweeping the GUI Agents' host files", () => {
 	it("removes the directory of an Agent nothing accounts for, and keeps the rest", async () => {
@@ -630,7 +643,6 @@ describe("sweeping the GUI Agents' host files", () => {
 		const sweeper = new SessionSweeper(world);
 		await sweeper.sweep(THIS_MACHINE);
 		expect(files.removed).toEqual([]);
-		// Its own from before directories said whose they are says so now.
 		expect(files.adopted).toEqual([AGENT_ONE]);
 		world.accounted_ = accounting([WORKSPACE_ONE], []);
 		await sweeper.sweep(THIS_MACHINE);
@@ -657,20 +669,12 @@ describe("sweeping the GUI Agents' host files", () => {
 	});
 
 	it("keeps the directory of an Agent whose launch began while the files were being listed", async () => {
-		// A GUI Agent's launch makes its host directory before its session,
-		// and is accounted for by its launch from before that. A sweep that
-		// read what is accounted for before listing the directories took a
-		// launch that began in between for an Agent nobody has, removed the
-		// directory under the host starting in it, and the host ended at
-		// once: the Agent never started, and its ending read "there is no
-		// host state at …". The startup sweep and an SSH host coming back
-		// both run while Agents can be launched.
+		// The launch makes the host's directory before its session.
 		const world = new FakeWorld();
 		world.adapters.set(THIS_MACHINE, new FakeMachine([]));
 		world.accounted_ = accounting([WORKSPACE_ONE], []);
 		const files = new FakeHostFiles([]);
 		files.list = async () => {
-			// The launch begins, and makes its directory, while the listing runs.
 			world.accounted_ = accounting([WORKSPACE_ONE], [AGENT_ONE]);
 			files.directories = [AGENT_ONE];
 			return [{ agentId: AGENT_ONE, owner: undefined }];
@@ -707,7 +711,7 @@ describe("sweeping the GUI Agents' host files", () => {
 		const sweeping = sweeper.sweep(THIS_MACHINE);
 		await nextMoment();
 
-		// The quit stops the sweep; what it was waiting on then fails under it.
+		// What the sweep was waiting on fails under the stop.
 		sweeper.stop();
 		fail(portFailure("cancelled"));
 
@@ -735,8 +739,6 @@ describe("sweeping the GUI Agents' host files", () => {
 		const sweeping = sweeper.sweep(THIS_MACHINE);
 		await nextMoment();
 
-		// Stopped, but what failed is not the stop: the pages are still served
-		// and the runtimes still there, so it is the machine's failure.
 		sweeper.stop();
 		fail(new Error("permission denied"));
 

@@ -1,14 +1,11 @@
 // @vitest-environment jsdom
 
 /**
- * The waveform behind the words while dictating (`DictationWaveform.tsx`):
- * the level as the analyser reads it, the bars newest-right and flowing left,
- * one drawing per animation frame and none once it is gone, the level handed
- * to the box for the button's halo, and a still meter under Reduce Motion.
+ * The waveform behind the words while dictating (`DictationWaveform.tsx`).
  *
- * jsdom has no Web Audio, no canvas and no frames: the analyser is a fake
- * whose loudness the test sets, the canvas context records what is filled,
- * and the frames are run by the test.
+ * jsdom has no Web Audio, no canvas and no frames: the analyser is a fake whose
+ * loudness the test sets, the canvas context records what is filled, and the
+ * frames are run by the test.
  */
 
 import { lessMotion, shedMotion } from "../motion.testKit";
@@ -32,7 +29,6 @@ let frames: HandFrames;
 /** What each frame filled, cleared at each clearRect. */
 let filled: { x: number; y: number; width: number; height: number }[] = [];
 
-/** An analyser whose input is a steady `amplitude`. */
 function fakeAnalyser(amplitude = { value: 0 }) {
   const analyser = fakeOf<AnalyserNode>("AnalyserNode", {
     fftSize: 1024,
@@ -59,7 +55,6 @@ beforeEach(() => {
       globalAlpha: 1,
     }),
   );
-  // A box 200 × 40.
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(200);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(40);
 });
@@ -135,12 +130,10 @@ describe("the waveform", () => {
     expect(first.length).toBeGreaterThan(0);
     expect(Math.max(...first)).toBe(200 - BAR_WIDTH_PX);
     frames.run(1_000 + 5_000 / BARS_PER_SECOND);
-    // More bars, the earlier ones further left.
     expect(filled.length).toBeGreaterThan(first.length);
     expect(Math.min(...filled.map((bar) => bar.x))).toBeLessThan(
       Math.min(...first),
     );
-    // Each frame asks for the next.
     expect(frames.asked).toBe(1);
   });
 

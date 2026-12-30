@@ -1,26 +1,20 @@
 import type { WorkspaceRepository } from "../../model/workspaceRepository.js";
-import { anAgentId } from "../../model/ids.testKit.js";
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { knownItem, pullState } from "../../model/github.testKit.js";
 import { describe, expect, it } from "vitest";
 import { shellTitleFor, titleText, workReference } from "./shellTitle.js";
 import type { OrchestratorTitleTask, ShellTitleFacts } from "./shellTitle.js";
 import type { TaskStateKind } from "../../model/taskState.js";
-import {
-	agentId,
-	workspaceId,
-	type AgentId,
-	type WorkspaceId,
-} from "../../model/ids.js";
+import { type AgentId, type WorkspaceId } from "../../model/ids.js";
 import { bothRead } from "../../model/refusal.js";
 import {
 	anAgentSnapshot,
 	aWorkspaceSnapshot,
 } from "../../model/snapshots.testKit.js";
 
-const WORKSPACE = workspaceId("63752e9f-c93d-4d49-87f0-70f352eea8b0");
-const AGENT = agentId("5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d");
-/** Today's daily folder, which the model labels Scratch. */
-const SCRATCH = workspaceId("0c1d2e3f-4a5b-4c6d-8e7f-8091a2b3c4d5");
+const WORKSPACE = aWorkspaceId("63752e9f-c93d-4d49-87f0-70f352eea8b0");
+const AGENT = anAgentId("5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d");
+const SCRATCH = aWorkspaceId("0c1d2e3f-4a5b-4c6d-8e7f-8091a2b3c4d5");
 
 function facts(
 	overrides: Partial<ShellTitleFacts> & {
@@ -51,7 +45,6 @@ function facts(
 	};
 }
 
-/** A Sidebar row for `workspace`: on `acme/widget`, with what it is working on. */
 function row(
 	workspace: WorkspaceId,
 	working: Partial<WorkspaceRepository> = {},
@@ -106,9 +99,8 @@ describe("the shell window's title", () => {
 						context: { kind: "agent", agentId: AGENT },
 					},
 					activity: "Reading the reconciler",
-					// The workbench is still on screen beside it, and still
-					// naming a file. The Agent is what was selected, so the
-					// Agent is what the window is called after.
+					// On screen beside it. The Agent is what was selected, so the window is
+					// called after the Agent.
 					editorElement: "reconciler.ts",
 				}),
 			),
@@ -172,7 +164,7 @@ describe("the shell window's title", () => {
 					selection: {
 						context: {
 							kind: "workspace",
-							workspaceId: workspaceId("63752e9f-c93d-4d49-87f0-70f352eea8b1"),
+							workspaceId: aWorkspaceId("63752e9f-c93d-4d49-87f0-70f352eea8b1"),
 						},
 					},
 				}),
@@ -225,15 +217,12 @@ describe("the Issue in the shell window's title", () => {
 			undefined,
 			[],
 			[row(WORKSPACE, { branch: "main" })],
-			// The branch names #123 and GitHub has not answered yet, or could
-			// not: the row shows no Issue, and neither does the title.
 			[row(WORKSPACE, { pending: { number: 123 } })],
 			[
 				row(WORKSPACE, {
 					unavailable: { number: 123, reason: bothRead("offline") },
 				}),
 			],
-			// Another Workspace's Issue is not this one's.
 			[row(SCRATCH, { issue: ISSUE_123 })],
 		]) {
 			expect(
@@ -307,11 +296,11 @@ describe("the Issue in the shell window's title", () => {
 });
 
 describe("the shell window's title on the Orchestrator screen", () => {
-	const ORCHESTRATOR = workspaceId("9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d");
-	const CHILD = agentId("1b2c3d4e-5f60-4718-8293-a4b5c6d7e8f9");
-	const WORKER = agentId("2c3d4e5f-6071-4829-93a4-b5c6d7e8f901");
-	const PAYMENTS = workspaceId("3d4e5f60-7182-493a-a4b5-c6d7e8f90123");
-	const PAYER = agentId("4e5f6071-8293-4a4b-b5c6-d7e8f9012345");
+	const ORCHESTRATOR = aWorkspaceId("9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d");
+	const CHILD = anAgentId("1b2c3d4e-5f60-4718-8293-a4b5c6d7e8f9");
+	const WORKER = anAgentId("2c3d4e5f-6071-4829-93a4-b5c6d7e8f901");
+	const PAYMENTS = aWorkspaceId("3d4e5f60-7182-493a-a4b5-c6d7e8f90123");
+	const PAYER = anAgentId("4e5f6071-8293-4a4b-b5c6-d7e8f9012345");
 
 	function running(
 		title: string,
@@ -394,11 +383,9 @@ describe("the shell window's title on the Orchestrator screen", () => {
 		expect(shellTitleFor(orchestrator([checking, migration, login]))).toBe(
 			"payments · 本番DBマイグレーション承認 — Orchestrator — DevHub",
 		);
-		// The priorities set again: the other one leads.
 		expect(shellTitleFor(orchestrator([checking, login, migration]))).toBe(
 			"#123 ログイン修正 · ログイン修正 — Orchestrator — DevHub",
 		);
-		// The top one done (off the list): the next at work takes the title.
 		expect(shellTitleFor(orchestrator([checking, login]))).toBe(
 			"#123 ログイン修正 · ログイン修正 — Orchestrator — DevHub",
 		);

@@ -1,19 +1,10 @@
 /**
- * The UI part runner (`docs/extensions.md`, "Hosts and the one RPC";
- * the `ui` part runner): main's side. The broker asks for a `ui` part (`part/runUi`); main
- * reads the part's bundle on this Mac, hands it and the part's port to the
- * runner's page, and only then connects the port's other end to the UI host
- * as that part (`HostPeer` `uiPart`, `hosts.ts`).
+ * Main's side of the UI part runner (`docs/extensions.md`, "The `ui` part
+ * runner"): one sandboxed page for every `ui` part.
  *
- * **The runner** is one sandboxed page (`../sandboxedPage.ts`) for all the
- * parts, `out/ui-runner/` (`scripts/build-sandboxed-pages.mjs`) under
- * `UI_RUNNER_CSP`, each part a Worker of its own in it.
- *
- * **The restart rule.** A runner that dies takes its Workers with it: their
- * ports close, and the broker restarts each part (its own rule), whose
+ * One that dies takes its Workers with it: the broker restarts each part, whose
  * `part/runUi` makes the runner again here, charged to the runner's own
- * `RestartBudget` (`EXTENSION_RESTARTS`); past it the runner is `down` and every
- * `part/runUi` is refused with why.
+ * `RestartBudget`; past it every `part/runUi` is refused with why.
  */
 
 import type { EventPort } from "../../ipc/eventPort.js";
@@ -36,16 +27,14 @@ import {
 import { isBelow } from "../../model/pathWithin.js";
 import { openSandboxedPage, type SandboxedPage } from "../sandboxedPage.js";
 
-/** A Worker that has not answered a ping for this long is ended. */
 export const HANG_MS = 10_000;
 
-/** The runner's page, as `UiRunner` uses it. */
 export interface RunnerPage
 	extends Pick<SandboxedPage, "loaded" | "onGone" | "close">,
 		Partial<Pick<SandboxedPage, "holds">> {
-	/** Start a part in a Worker of its own, its port transferred. */
+	/** Its port is transferred. */
 	run(start: UiPartStart, port: EventPort): void;
-	/** End every Worker (the UI host went with their ports). */
+	/** The UI host went with their ports: no fault of the runner's. */
 	endAll(reason: string): void;
 }
 
@@ -76,7 +65,6 @@ export class UiRunner {
 		return { state: this.#page === undefined ? "stopped" : "running" };
 	}
 
-	/** Start `start` in a Worker with `port`, the runner made if need be. */
 	async run(start: UiPartStart, port: EventPort): Promise<void> {
 		const page = this.#ensure();
 		await page.loaded;
@@ -88,7 +76,6 @@ export class UiRunner {
 		page.run(start, port);
 	}
 
-	/** The UI host went: every Worker ends (not the runner's fault). */
 	endAll(reason: string): void {
 		this.#page?.endAll(reason);
 	}
@@ -132,15 +119,10 @@ export class UiRunner {
 			this.#ports.log(message);
 			return;
 		}
-		// Made again by the next part's start: the broker restarts each part.
 		this.#ports.log(`${message}; it is made again for the next ui part`);
 	}
 }
 
-/**
- * What main reads of a `ui` part to run it: its bundle, inside the
- * extension's directory on this Mac, and how Node would read it.
- */
 export async function uiPartStart(
 	extension: BrokerExtension,
 	hangMs = HANG_MS,
@@ -168,7 +150,7 @@ export async function uiPartStart(
 
 // --- Electron ---------------------------------------------------------------
 
-/** The runner's page in Electron, from `directory` (the app's build unless a test names one). */
+/** `directory`: a test's, in place of the app's build. */
 export function electronRunnerPage(directory?: string): RunnerPage {
 	const page = openSandboxedPage(
 		{ name: "uiRunner", csp: () => UI_RUNNER_CSP, label: "ui part runner" },

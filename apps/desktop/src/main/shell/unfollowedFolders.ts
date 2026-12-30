@@ -1,9 +1,8 @@
 /**
  * The folders on this computer that DevHub shows and cannot follow
- * (`runtime/followedFolder.ts`), said as one notice for as long as there is
- * one: a computer that runs out of watches refuses many folders at once.
- * A checkout's git directory is said with the rows it keeps behind
- * (`repositoryStatus.ts`), in the same words for what to do.
+ * (`runtime/followedFolder.ts`), said as one notice: a computer that runs out
+ * of watches refuses many at once. A checkout's git directory is said with the
+ * rows it keeps behind (`repositoryStatus.ts`).
  */
 
 import { failureText } from "../../model/failure.js";
@@ -12,7 +11,6 @@ import type { FollowFailed } from "../runtime/followedFolder.js";
 import type { NoticeBoard } from "./noticeBoard.js";
 import { FILES_NAME } from "../../model/editorSession.js";
 
-/** What of DevHub's shows the folder. */
 const SHOWN_IN = {
 	tree: FILES_NAME,
 	file: "エディタ",
@@ -34,7 +32,6 @@ export class UnfollowedFolders {
 		this.#tell();
 	}
 
-	/** Where whoever follows `folder` says that it cannot be, and that it is again. */
 	of(on: ShownIn, folder: string): FollowFailed {
 		const key = {};
 		return (failure) => {
@@ -77,5 +74,4 @@ export class UnfollowedFolders {
 	}
 }
 
-/** The one: every folder on this computer that DevHub shows is said by it. */
 export const unfollowedFolders = new UnfollowedFolders();

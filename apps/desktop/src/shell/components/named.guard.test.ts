@@ -1,8 +1,7 @@
 /**
- * An icon-only button is an `IconButton`, which takes its name and gives it to
- * the tooltip too. What is no `IconButton` and still draws no words has both
- * from `named`: one that writes its `aria-label` by hand is one that can
- * forget the tooltip.
+ * What is no `IconButton` and still draws no words has its name and its tooltip
+ * from `named`: one that writes its `aria-label` by hand is one that can forget
+ * the tooltip.
  */
 
 import ts from "typescript";
@@ -47,7 +46,6 @@ function drawsWords(node: ts.Node): boolean {
   return node.kind !== ts.SyntaxKind.NullKeyword;
 }
 
-/** The icon-only buttons of a source, each with whether `named` names it. */
 function iconButtons(tree: ts.SourceFile): { line: number; named: boolean }[] {
   const found: { line: number; named: boolean }[] = [];
   const visit = (node: ts.Node): void => {

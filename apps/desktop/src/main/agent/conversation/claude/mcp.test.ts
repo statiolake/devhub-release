@@ -1,5 +1,3 @@
-/** The MCP servers of a Claude session. */
-
 import { describe, expect, it } from "vitest";
 import {
 	echo,

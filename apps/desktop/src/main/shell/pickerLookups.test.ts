@@ -1,8 +1,3 @@
-/**
- * What the picker's questions wait for (`pickerLookups.ts`): one at a time,
- * and a sentence for the one that took too long only.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { REPOSITORY_LOOKUP_DEADLINE_MS } from "../runtime/cadence.js";
 import { isCancellation } from "../../model/failure.js";
@@ -16,7 +11,6 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-/** A lookup that ends only when it is told to stop. */
 function untilCancelled(cancel: CancellationToken): Promise<never> {
 	return new Promise((_, reject) => {
 		cancel.onCancelled(() => {
@@ -25,7 +19,6 @@ function untilCancelled(cancel: CancellationToken): Promise<never> {
 	});
 }
 
-/** The sentence a page is told of a failure. */
 function sentence(error: unknown): string {
 	return (error as { readonly wire: { readonly summary: string } }).wire
 		.summary;

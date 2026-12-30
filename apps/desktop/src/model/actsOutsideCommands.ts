@@ -1,34 +1,9 @@
 /**
  * What a person can do that is not a command, and why: the one list
- * (`docs/keybindings.md` "The command line"). Every other act of a button,
- * a menu, a key or `devhub --tell` is a command of the one table
- * (`model/commands.ts`, the Editor's registry, the extensions' and the
- * person's own), which the command line names and its key, the line and
- * the button run alike.
- *
- * Two parts, each read by a test that fails when something new is not in
- * it (`actsOutsideCommands.test.ts`):
- *
- * - `PRESSES`: the presses of the window's pages (`onClick`, `onSelect`,
- *   an `AskButton`'s `ask`, an `IconButton`'s `onPress`, under `shell/`) and of main's menus (a menu item's `click` under
- *   `main/`) that run no command, counted per file by why. A press that
- *   runs a command calls `runCommandLine` or `commandLineRun` (a page,
- *   `shell/window/runCommandLine.ts`, which says a refusal) or
- *   `runCommand` (a menu), or the file's own function that does (`runs`). A file that is
- *   not listed has no other press: a new button that does not run a
- *   command fails the test until it does, or until it is counted here
- *   with why.
- * - `OTHER_ACTS`: acts that are no press of a page, with why.
- *
- * The pages read are the window's (`shell/`), the Editor's (`editor/page/`),
- * DevHub's other windows (`settings/`, `taskManager/`, `tokenManager/`, a
- * page's overlay `pageOverlay/`) and the phone's own (`web/`): each runs a
- * command as the window's do (Settings through its bridge's
- * `runCommandLine`, the phone through its call, which runs only
- * the phone's commands: `model/phoneCommands.ts`).
+ * (`docs/keybindings.md`, "The command line"), whose test fails when
+ * something new is not in it.
  */
 
-/** Why an act is not a command. */
 export const WHY = {
   row: "An act on the one row, tab, card, message, task, member, notice or server pressed, not on the selection: where the same act on the selection exists, it is that command (select_entry, rename_selection, close_selection, restart_agent, close_workspace, add_agent, browser_close_tab, …).",
   view: "It changes only how the element pressed is drawn (a fold, a popover or menu opened, a split or the source shown, a filter, a scroll to it): there is nothing to run by name.",
@@ -53,7 +28,6 @@ export const WHY = {
 
 export type Why = keyof typeof WHY;
 
-/** The presses of one file that run no command, counted by why. */
 export interface PressesOutsideCommands {
   /** The file, from `apps/desktop/src`. */
   readonly source: string;
@@ -61,10 +35,16 @@ export interface PressesOutsideCommands {
   readonly runs?: readonly string[];
   /** How many of its presses run no command, by why. */
   readonly presses: Readonly<Partial<Record<Why, number>>>;
-  /** What the `todo` ones are. */
   readonly todo?: string;
 }
 
+/**
+ * The presses of DevHub's pages (`onClick`, `onSelect`, an `AskButton`'s
+ * `ask`, an `IconButton`'s `onPress`) and of main's menus (a menu item's
+ * `click`) that run no command. A press that runs one calls
+ * `runCommandLine` or `commandLineRun` (a page) or `runCommand` (a menu),
+ * or one of `runs`. A file that is not listed has no other press.
+ */
 export const PRESSES: readonly PressesOutsideCommands[] = [
   { source: "shell/agents/AutomaticMenu.tsx", presses: { view: 1 } },
   { source: "shell/agents/EndedConversation.tsx", presses: { row: 2 } },
@@ -94,11 +74,8 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
   // in the window, `browser_access_*`). The last row is its caller's `back`:
   // an Agent's grants put back to the settings (`agent_access_reset`).
   { source: "shell/components/CheckMenu.tsx", presses: { primitive: 2 } },
-  // Its press, on either of its faces, is its caller's `ask`, counted there.
   { source: "shell/components/AskButton.tsx", presses: { primitive: 2 } },
-  // Its press is its caller's `onPress`, counted there.
   { source: "shell/components/IconButton.tsx", presses: { primitive: 1 } },
-  // A row of a list walked from a field takes what its list hands it.
   { source: "shell/components/BackToEnd.tsx", presses: { primitive: 1 } },
   { source: "shell/components/ListRow.tsx", presses: { primitive: 1 } },
   { source: "shell/components/PlaceChip.tsx", presses: { primitive: 1 } },
@@ -226,7 +203,6 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
   // about registered or read again (`register_secret` opens the page with no
   // key named).
   { source: "shell/tooltip/TooltipApp.tsx", presses: { content: 2, row: 1 } },
-  // The Editor's page.
   { source: "editor/page/extensionPage/Form.tsx", presses: { extension: 2 } },
   { source: "editor/page/extensionPage/List.tsx", presses: { extension: 1 } },
   { source: "editor/page/extensionPage/Table.tsx", presses: { extension: 2 } },
@@ -246,7 +222,6 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
     source: "editor/page/lspTrace/TraceView.tsx",
     presses: { row: 2, view: 3, content: 4 },
   },
-  // Settings (its Theme: Preview… runs `preview_color_theme`).
   { source: "settings/Collection.tsx", presses: { view: 1, setting: 5 } },
   { source: "settings/ExtensionsGroup.tsx", presses: { settings: 7 } },
   { source: "settings/PhoneGroup.tsx", presses: { view: 2, settings: 1 } },
@@ -285,11 +260,7 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
     presses: { row: 1, content: 1 },
   },
   { source: "tokenManager/TokensView.tsx", presses: { content: 1 } },
-  // 引き継ぐ over the one page an Agent operates: it takes that page's
-  // browser over, as the pane's toolbar does; `browser_take_over` toggles
-  // the selected Workspace's, and would hand it back on a second press.
   { source: "pageOverlay/PageOverlayApp.tsx", presses: { row: 1 } },
-  // The phone's own page (its shared pages' presses are counted above).
   { source: "web/SignIn.tsx", presses: { phone: 1 } },
   { source: "web/StatusSheet.tsx", presses: { view: 2, primitive: 1 } },
   { source: "web/WebApp.tsx", presses: { phone: 2 } },
@@ -301,12 +272,9 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
   { source: "main/shell/menu.ts", presses: { window: 2 } },
 ];
 
-/** What is not a command and is no press of a page or a menu item, and why. */
 export const OTHER_ACTS: readonly {
   readonly what: string;
   readonly why: string;
-  /** It should be a command of the line, and is not yet. */
-  readonly todo?: true;
 }[] = [
   {
     what: "`forward_prefix`, `open_command_line` and the Editor's `:` (`action:exCommandLine`) on the command line",

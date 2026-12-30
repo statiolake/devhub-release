@@ -1,9 +1,10 @@
 /**
- * A manifest as data, checked: every problem at its JSON path, in words the
- * person reads. What each field is, `manifestShape.ts` declares; here are
- * the rules between fields. Nothing of an extension is run for it.
+ * Checked: every problem at its JSON path, in words the person reads. What each
+ * field is, `manifestShape.ts` declares; here are the rules between fields.
+ * Nothing of an extension is run for it.
  */
 
+import { ok, refused, type Result } from "../result.js";
 import { Place } from "../place.js";
 import type {
   Capability,
@@ -20,18 +21,17 @@ import {
   saidTwice,
 } from "./shape.js";
 
-export type ManifestResult =
-  | {
-      readonly ok: true;
-      readonly manifest: ExtensionManifest;
-      /** The keys it has that nothing reads any more. */
-      readonly unread: readonly ManifestProblem[];
-    }
-  | { readonly ok: false; readonly problems: readonly ManifestProblem[] };
+export type ManifestResult = Result<
+  {
+    readonly manifest: ExtensionManifest;
+    readonly unread: readonly ManifestProblem[];
+  },
+  readonly ManifestProblem[]
+>;
 
 /**
- * Among `problems`: the manifest is written for another extension API,
- * that problem; what else is wrong is of that API, so it is not said.
+ * Written for another extension API, that problem: what else is wrong is of
+ * that API, so it is not said.
  */
 export function otherApi(
   problems: readonly ManifestProblem[],
@@ -39,11 +39,7 @@ export function otherApi(
   return problems.find((problem) => problem.path === "apiVersion");
 }
 
-/**
- * What is wrong with `subject`'s manifest (`owner/repo v1.2.0`), in words the
- * person reads: written for another extension API, that alone, with what to
- * do (what else is wrong is of that API); else each problem.
- */
+/** `subject`: `owner/repo v1.2.0`. */
 export function manifestRefusal(
   problems: readonly ManifestProblem[],
   subject: string,
@@ -53,7 +49,7 @@ export function manifestRefusal(
   return `${subject}: ${describeProblems(api === undefined ? problems : [api])}`;
 }
 
-/** The manifest as it was read: with a problem in it, anything may be missing. */
+/** With a problem in it, anything may be missing. */
 type Read = Partly<ShapeOf<typeof manifest>>;
 
 type Rule = (read: Read, found: Findings) => void;
@@ -61,14 +57,12 @@ type Rule = (read: Read, found: Findings) => void;
 const PARTS = Place.of("parts");
 const SETTINGS = Place.of("settings");
 
-/** Its parts, in the roles' order, each with its path. */
 const partsOf = (read: Read) =>
   PART_ROLES.flatMap((role) => {
     const part = read.parts?.[role];
     return part === undefined ? [] : [{ role, part, at: PARTS.at(role) }];
   });
 
-/** Every server of every part, with its path. */
 const serversOf = (read: Read) =>
   partsOf(read).flatMap(({ role, part, at }) =>
     (part.servers ?? []).map((server, index) => ({
@@ -78,7 +72,6 @@ const serversOf = (read: Read) =>
     })),
   );
 
-/** What reaches this Mac is declared with its capability, and the capability with it. */
 const hostReach: Rule = (read, found) => {
   for (const { part, at } of partsOf(read)) {
     const { host, capabilities = [] } = part;
@@ -112,7 +105,6 @@ const hostReach: Rule = (read, found) => {
   }
 };
 
-/** A server is a program or a package, and has an id of its own. */
 const servers: Rule = (read, found) => {
   const roleOf = new Map<string, PartRole>();
   for (const { role, server, at } of serversOf(read)) {
@@ -135,14 +127,15 @@ const servers: Rule = (read, found) => {
   }
 };
 
-/** A page is drawn by the `ui` part, which declares it; and one that does has a page. */
+const CAPABILITIES = Place.of("parts").at("ui").at("capabilities");
+
 const page: Rule = (read, found) => {
   const ui = read.parts?.ui;
   const draws = ui?.capabilities?.includes("page") === true;
   if (read.page === undefined) {
     if (draws)
       found.refuse(
-        Place.of("parts").at("ui").at("capabilities"),
+        CAPABILITIES,
         `"page" を宣言していますが、マニフェストに page がありません`,
       );
   } else if (ui === undefined)
@@ -151,13 +144,9 @@ const page: Rule = (read, found) => {
       "ページを描くのは ui パートですが、ui パートがありません",
     );
   else if (!draws)
-    found.refuse(
-      Place.of("parts").at("ui").at("capabilities"),
-      `ページには ui パートの 機能 "page" が必要です`,
-    );
+    found.refuse(CAPABILITIES, `ページには ui パートの 機能 "page" が必要です`);
 };
 
-/** A command's part is there, its ex command an Editor extension's, and each id and key one entry's. */
 const command: Rule = (read, found) => {
   const { command } = read;
   if (command === undefined) return;
@@ -195,7 +184,6 @@ const command: Rule = (read, found) => {
   });
 };
 
-/** A secret's slot is one part's, which declares `secrets`; and one that does has a slot. */
 const secrets: Rule = (read, found) => {
   const slots = new Set<string>();
   read.secrets?.forEach(({ slot, part }, index) => {
@@ -223,12 +211,10 @@ const secrets: Rule = (read, found) => {
       );
 };
 
-/** What a server names of the rest of the manifest is there. */
 const serverNames: Rule = (read, found) => {
   const { settings = {} } = read;
   for (const { server, at } of serversOf(read)) {
     const { enabledBy, statusCommand, statusPage } = server;
-    // Its gate: one of the extension's own boolean settings.
     if (enabledBy !== undefined && !found.refused(SETTINGS.at(enabledBy))) {
       const gate = Object.hasOwn(settings, enabledBy)
         ? settings[enabledBy]
@@ -244,7 +230,6 @@ const serverNames: Rule = (read, found) => {
           `${enabledBy} を指定していますが、boolean の設定ではありません`,
         );
     }
-    // Its status command: one of the extension's palette entries.
     if (
       statusCommand !== undefined &&
       read.command?.palette?.some(({ id }) => id === statusCommand) !== true
@@ -253,7 +238,7 @@ const serverNames: Rule = (read, found) => {
         at.at("statusCommand"),
         `${JSON.stringify(statusCommand)} を指定していますが、この拡張機能の command.palette の id ではありません`,
       );
-    // Its word opens the extension's page, or runs a command: one.
+    // Its word does one thing: opens the extension's page, or runs a command.
     if (statusPage !== true) continue;
     if (statusCommand !== undefined)
       found.refuse(
@@ -270,21 +255,17 @@ const serverNames: Rule = (read, found) => {
 
 const RULES = [hostReach, servers, page, command, secrets, serverNames];
 
-/**
- * Checks a manifest (`docs/extensions.md`, "What an extension is"). Every
- * problem is reported, not only the first.
- */
+/** Every problem is reported, not only the first. */
 export function validateManifest(value: unknown): ManifestResult {
   const found = new Findings();
   const read = manifest.read(value, Place.of(""), found);
   if (read !== undefined) for (const rule of RULES) rule(read, found);
   if (read === undefined || found.problems.length > 0)
-    return { ok: false, problems: found.problems };
+    return refused(found.problems);
   const { command: declared, ...rest } = read;
   // Not in the manifest: the `ui` part's, else the first's, and there is one.
   const first = rolesOf(read)[0];
-  return {
-    ok: true,
+  return ok({
     manifest: {
       ...rest,
       ...(declared === undefined
@@ -292,29 +273,24 @@ export function validateManifest(value: unknown): ManifestResult {
         : { command: { ...declared, part: declared.part ?? first! } }),
     },
     unread: found.unread,
-  };
+  });
 }
 
-/** `manifest.json`'s text, as `validateManifest` takes it. */
 export function parseManifest(text: string): ManifestResult {
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch (error) {
-    return {
-      ok: false,
-      problems: [
-        {
-          path: "",
-          message: `JSON として読めません: ${failureText(error)}`,
-        },
-      ],
-    };
+    return refused([
+      {
+        path: "",
+        message: `JSON として読めません: ${failureText(error)}`,
+      },
+    ]);
   }
   return validateManifest(value);
 }
 
-/** The problems as one message per line, `path: message`. */
 export function describeProblems(problems: readonly ManifestProblem[]): string {
   return problems
     .map((p) =>

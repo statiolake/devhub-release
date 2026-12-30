@@ -1,7 +1,3 @@
-/**
- * A task's own menu, wherever the task is drawn: on its node, in its head.
- */
-
 import type { TaskWire } from "../../ipc/orchestratorBoard";
 import { shellBridge } from "../window/bridge";
 import { commandTitle, type CommandId } from "../../model/commands";
@@ -12,12 +8,8 @@ import {
 } from "../conversation/linkMenu";
 
 /**
- * A task's right-click (its node, its head in the details and on its
- * page), and Shift+F10 or the menu key on its node: 「タスクを削除…」 and,
- * when it has a worktree (main reads which, `orchestratorTaskWorktrees`),
- * 「タスクとワークツリーを削除…」. Each item is the command of that name
- * (`delete_task`, `delete_task_and_worktree`): main asks first, on the
- * desktop, then deletes (`main/orchestrator/taskDeletion.ts`).
+ * A task's own menu, wherever the task is drawn (`docs/orchestrator.md`,
+ * "Deleting a task").
  */
 export function taskMenuHandlers(
   task: TaskWire,

@@ -1,47 +1,11 @@
 /**
  * A `pkg:golang` language server, built on the place it runs on with that
- * place's own `go`, as mason.nvim builds it
- * (`installer/managers/golang.lua`): `go install <module>[/<subpath>]@<version>`,
- * then each `extra_packages` entry `@latest`, with `GOBIN` the package's
- * directory; a `golang:<bin>` bin is the file `<bin>` there.
- *
- * - **The place's `go`**, never one DevHub provides: resolved as main
- *   resolves the person's git and docker (`Runtime.resolveProgram` under
- *   the place's login environment), and run by that absolute path. A place
- *   with no `go` cannot have the package, and says so.
- * - **On the place**, not here: the binary is the place's own build, so it
- *   is not delivered by digest. Here it is built into
- *   `<root>/packages/<name>/<version>/<target>/` like every package; on an
- *   SSH host or in a container into
- *   `~/.devhub-server/language-servers/packages/<name>/<version>/<target>/`.
- *   Staging, then a rename, `devhub-package.json` written last: the
- *   directory holding it is an install.
- * - **Go's state is DevHub's**: `GOPATH`, `GOMODCACHE` and `GOCACHE` are
- *   one area per place (`<root>/go/` here, `…/language-servers/go/` on a
- *   host), shared by every golang package DevHub builds there (gopls and
- *   goimports share golang.org/x/tools), never the person's.
- *   `go install -modcacherw`, so the area can be removed with `rm -rf`;
- *   `GOWORK=off`. A `GOCACHEPROG` (a cache program, outside the area) is
- *   refused, saying so. The rest of the person's Go settings (`GOPROXY`,
- *   `GOPRIVATE`, `GOFLAGS`, `GOTOOLCHAIN`,
- *   their `go env -w` file) are read as they would be for them: a module
- *   that needs a newer Go is built as their own `go install` would build
- *   it (with `GOTOOLCHAIN=auto`, Go's default, Go fetches that toolchain
- *   into the module cache, DevHub's area; with `local`, it fails, saying
- *   so). DevHub itself provides no Go.
- * - **Never in a work tree**: `go` runs with its working directory the
- *   staging directory, so no `go.mod`, `go.work` or `toolchain` line of a
- *   Workspace's is read.
- * - **The lock** records the modules the binary was built from, as
- *   `go version -m` states them (`mod`, `dep` and `=>` lines with their
- *   `h1:` sums), so a module whose sum changes for the same version is
- *   refused; a bin it states no `mod` sum for is not installed. The binary's own digest is not locked: the same target built
- *   by another `go` differs.
+ * place's own `go` (`docs/language-servers.md`, "Go packages").
  */
 
+import { briefly } from "../runtime/briefly.js";
 import type { PackageBin } from "./packages.js";
-import { PROBE_LIMITS } from "../runtime/remoteScript.js";
-import { endedAs, endedWords } from "../../model/endedWords.js";
+import { endedAs, endedWords, succeeded } from "../../model/endedWords.js";
 import { machineScript } from "../runtime/machineScript.js";
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
@@ -54,8 +18,6 @@ import {
 	machineWhere,
 } from "../../model/machineName.js";
 import { withoutLinks } from "../../model/withoutLinks.js";
-import { OperationDeadline } from "../terminal/command.js";
-import { CancellationToken } from "../terminal/ports.js";
 import { byUrl, type LockedArtifact } from "./lock.js";
 import {
 	withinPackage,
@@ -64,6 +26,7 @@ import {
 	PackageRefused,
 	type PackagePlan,
 	readBin,
+	binNamed,
 } from "./registry.js";
 import { bothRead, reasonIn, Refusal } from "../../model/refusal.js";
 import { linesJoined } from "../../model/cutText.js";
@@ -71,13 +34,11 @@ import { isAbsolutePath } from "../../model/pathNames.js";
 
 export type GolangPlan = Extract<PackagePlan, { kind: "golang" }>;
 
-/** What building on a place needs of it. */
 export type GoPlace = Pick<
 	ToolchainRuntime,
 	"names" | "exec" | "environment" | "resolveProgram"
 >;
 
-/** A bin of a golang package: a file at the package's top, run as itself. */
 export interface GolangBin extends PackageBin {
 	readonly node: false;
 }
@@ -91,17 +52,13 @@ const CACHE_PROGRAM_EXIT = 7;
 /** The lines of the build's output a failure carries. */
 const TAIL_LINES = 15;
 
-/** `golang:<bin>` (mason's `golang.bin_path`): `<bin>`, `<bin>.exe` on Windows. */
+/** mason's `golang.bin_path`. */
 export function golangBin(bin: string, target: string): string {
 	return target.startsWith("windows") || target.startsWith("win_")
 		? `${bin}.exe`
 		: bin;
 }
 
-/**
- * The bins of a golang plan, relative to its directory: `golang:<bin>`, or
- * a path (`exec:<path>`) inside it. Any other kind is refused, naming it.
- */
 export function golangBins(plan: GolangPlan): Record<string, GolangBin> {
 	const bins: Record<string, GolangBin> = {};
 	for (const [name, expression] of Object.entries(plan.bins)) {
@@ -111,7 +68,7 @@ export function golangBins(plan: GolangPlan): Record<string, GolangBin> {
 		else if (kind === "exec") path = posix.normalize(target);
 		else
 			throw new PackageRefused(
-				`${plan.package} の実行ファイル ${name} は ${kind} のプログラム (${expression}) で、golang のパッケージにはないものです`,
+				`${binNamed(plan.package, name, expression)}で、golang のパッケージにはないものです`,
 			);
 		bins[name] = {
 			path: withinPackage(plan.package, name, path),
@@ -122,9 +79,8 @@ export function golangBins(plan: GolangPlan): Record<string, GolangBin> {
 }
 
 /**
- * The modules `go version -m` says a binary was built from, as lock
- * artifacts (`golang:<module>@<version>`, its `h1:` sum). A module with no
- * sum (`(devel)`) is not recorded.
+ * The modules `go version -m` says a binary was built from. One with no sum
+ * (`(devel)`) is left out.
  */
 export function goModules(said: string): LockedArtifact[] {
 	const found = new Map<string, string>();
@@ -141,7 +97,6 @@ export function goModules(said: string): LockedArtifact[] {
 	return [...found].map(([url, digest]) => ({ url, digest })).sort(byUrl);
 }
 
-/** The place's `go`, by absolute path, or why there is none. */
 export async function findGo(place: GoPlace): Promise<string> {
 	const resolved = await programOn(place, "go");
 	if (resolved.kind === "absolute_path" && isAbsolutePath(resolved.value))
@@ -158,22 +113,18 @@ export async function findGo(place: GoPlace): Promise<string> {
 	throw new Refusal(message, shown);
 }
 
-/** Where a place keeps its builds and Go's state. */
 export interface GoAreas {
-	/** The package's directory there (`…/packages/<name>/<version>/<target>`). */
+	/** The package's own. */
 	readonly directory: string;
-	/** Go's own state there: `GOPATH` and `GOMODCACHE` under it, and `GOCACHE`. */
+	/** Go's own state (`goEnvironment`). */
 	readonly go: string;
 }
 
-/** The environment `go` builds in on the place. */
 export function goEnvironment(
 	base: Readonly<Record<string, string>>,
 	go: string,
 	gobin: string,
 ): Record<string, string> {
-	// GOFLAGS is left alone: an environment variable would hide the
-	// person's `go env -w GOFLAGS`. `-modcacherw` is an argument instead.
 	return {
 		...base,
 		GOBIN: gobin,
@@ -186,12 +137,22 @@ export function goEnvironment(
 
 /** What a build left, before it is an install. */
 export interface GoBuilt {
-	/** The staging directory, on the place. */
+	/** On the place. */
 	readonly staging: string;
-	/** Which Go built it (`go1.24.7`), as `go version -m` says of the binary. */
+	/** As `go version -m` says of the binary (`go1.24.7`). */
 	readonly goVersion: string;
-	/** For the lock. */
 	readonly artifacts: readonly LockedArtifact[];
+}
+
+/** A step that failed: `what` it was, and to the log what its program said. */
+function stepFailed(
+	what: string,
+	run: Parameters<typeof endedWords>[0] & { readonly stderr: Buffer },
+): Refusal {
+	return new Refusal(
+		`${what}: ${failureOf(run.stderr) || endedWords(run)}`,
+		`${what}。`,
+	);
 }
 
 function failureOf(stderr: Buffer): string {
@@ -201,7 +162,6 @@ function failureOf(stderr: Buffer): string {
 /** How long looking at, moving or removing a build's files on the place may take. */
 const FILES_MS = 60_000;
 
-/** The installed package's manifest, when the place has it. */
 export async function builtManifest(
 	place: GoPlace,
 	directory: string,
@@ -212,16 +172,12 @@ export async function builtManifest(
 			'if [ -f "$1" ]; then cat -- "$1" || exit 1; fi; exit 0',
 			[posix.join(directory, manifest)],
 		),
-		deadline: OperationDeadline.in(FILES_MS),
-		cancel: new CancellationToken(),
-		limits: PROBE_LIMITS,
+		...briefly(FILES_MS),
 	});
-	// Not an answer: never taken as "not installed", which would build
-	// over a working install.
-	if (asked.code !== 0)
-		throw new Refusal(
-			`DevHub は ${machinePrefix(place.names)}${directory} がインストール済みか確かめられませんでした: ${failureOf(asked.stderr) || endedWords(asked)}`,
-			`DevHub は ${machinePrefix(place.names)}${directory} がインストール済みか確かめられませんでした。`,
+	if (!succeeded(asked))
+		throw stepFailed(
+			`DevHub は ${machinePrefix(place.names)}${directory} がインストール済みか確かめられませんでした`,
+			asked,
 		);
 	const text = asked.stdout.toString("utf8").trim();
 	return text === "" ? undefined : text;
@@ -231,10 +187,6 @@ export async function builtManifest(
  * The build: `$1` is `go`, `$2` the staging directory, `$3` the build's log,
  * `$4` and `$5` Go's own directories, `$6` how many packages follow; then the
  * packages, and each bin's name and path in the staging directory.
- *
- * A cache program would keep the build's cache outside DevHub's area, and an
- * empty GOCACHEPROG does not clear one set by `go env -w`: such a `go` is
- * not built with (`CACHE_PROGRAM_EXIT`).
  */
 const BUILD_SCRIPT = [
 	"go=$1; staging=$2; log=$3; specs=$6",
@@ -267,11 +219,6 @@ const BUILD_SCRIPT = [
 	"exit 0",
 ].join("\n");
 
-/**
- * `go install` of the plan's specs into a staging directory beside
- * `areas.directory`, on the place, with its `go`; each bin checked to be a
- * file the build made.
- */
 export async function goBuild(
 	place: GoPlace,
 	plan: GolangPlan,
@@ -285,26 +232,24 @@ export async function goBuild(
 				`${plan.package} が指す go のパッケージ ${spec} は、パッケージのパスではありません。`,
 			);
 	const go = await findGo(place);
-	const environment = await place.environment();
 	const staging = `${areas.directory}.${randomUUID().slice(0, 8)}.building`;
 	const log = `${staging}.log`;
+	const env = goEnvironment(await place.environment(), areas.go, staging);
 	const result = await place.exec({
 		argv: machineScript(BUILD_SCRIPT, [
 			go,
 			staging,
 			log,
-			posix.join(areas.go, "path"),
-			posix.join(areas.go, "cache"),
+			env.GOPATH,
+			env.GOCACHE,
 			String(plan.specs.length),
 			...plan.specs,
 			...Object.entries(bins).flatMap(([name, bin]) => [name, bin.path]),
 		]),
-		env: goEnvironment(environment, areas.go, staging),
-		deadline: OperationDeadline.in(SERVER_INSTALL_TIMEOUT_MS),
-		cancel: new CancellationToken(),
-		limits: PROBE_LIMITS,
+		env,
+		...briefly(SERVER_INSTALL_TIMEOUT_MS),
 	});
-	if (result.code !== 0) {
+	if (!succeeded(result)) {
 		const why = failureOf(result.stderr);
 		throw new Refusal(
 			`${why || endedAs(result)} (built by ${go}${machineWhere(place.names)})`,
@@ -319,8 +264,7 @@ export async function goBuild(
 	try {
 		for (const chunk of chunks) {
 			const [name = "", first = "", ...rest] = chunk.split("\n");
-			// `<file>: go1.24.7`: the Go that built it (with GOTOOLCHAIN=auto,
-			// perhaps not the one DevHub ran).
+			// `<file>: go1.24.7`.
 			goVersion ||= /:\s*(\S+)\s*$/u.exec(first)?.[1] ?? "";
 			if (!rest.some((line) => /^\s*mod\s+\S+\s+\S+\s+h1:/u.test(line)))
 				throw new Error(
@@ -338,7 +282,6 @@ export async function goBuild(
 	return { staging, goVersion, artifacts: goModules(said) };
 }
 
-/** Write the manifest into the build and make it the install. */
 export async function goFinish(
 	place: GoPlace,
 	built: GoBuilt,
@@ -361,25 +304,20 @@ export async function goFinish(
 			],
 		),
 		stdin: new TextEncoder().encode(text),
-		deadline: OperationDeadline.in(FILES_MS),
-		cancel: new CancellationToken(),
-		limits: PROBE_LIMITS,
+		...briefly(FILES_MS),
 	});
-	if (result.code !== 0)
-		throw new Refusal(
-			`ビルドしたものを ${machinePrefix(place.names)}${directory} に置けませんでした: ${failureOf(result.stderr) || endedWords(result)}`,
-			`ビルドしたものを ${machinePrefix(place.names)}${directory} に置けませんでした。`,
+	if (!succeeded(result))
+		throw stepFailed(
+			`ビルドしたものを ${machinePrefix(place.names)}${directory} に置けませんでした`,
+			result,
 		);
 }
 
-/** Remove a build that is not to be an install. */
 export async function goDiscard(place: GoPlace, built: GoBuilt): Promise<void> {
 	await place
 		.exec({
 			argv: machineScript('rm -rf -- "$1"', [built.staging]),
-			deadline: OperationDeadline.in(FILES_MS),
-			cancel: new CancellationToken(),
-			limits: PROBE_LIMITS,
+			...briefly(FILES_MS),
 		})
 		.catch(() => undefined);
 }

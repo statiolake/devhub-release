@@ -1,13 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The MCP panel (`/mcp`): one row per server with how it stands and where it
- * is configured, the actions the adapter offers for the server the person is
- * on — and nothing else — each making its documented request, a request the
- * CLI refused said in the footer, and a sign-in drawn as it runs, its URLs
- * links to the default browser and a line typed under it sent to its prompt.
- */
-
 import { aMcpSignIn } from "../../model/conversation.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -285,7 +277,6 @@ describe("a sign-in in the MCP panel", () => {
         "サインイン中はこのマシンの localhost:43117 を build-box に転送し、ブラウザのリダイレクトが届くようにする。",
       ),
     ).toBeInTheDocument();
-    // One sign-in at a time.
     expect(screen.getByRole("button", { name: "サインイン…" })).toBeDisabled();
   });
 

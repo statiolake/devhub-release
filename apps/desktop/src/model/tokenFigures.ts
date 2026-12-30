@@ -1,12 +1,8 @@
-/**
- * The figures of the Token Manager, as every table of it writes them.
- */
-
 import { tokenCount, grouped } from "./amounts.js";
 import type { TokenView } from "./tokenGroupings.js";
 import type { TokenTotals } from "./tokenUsage.js";
 
-/** Dollars DevHub counts, at list price: $0.004 · $1.23 · $1,234, wherever they are shown. */
+/** Dollars DevHub counts, at list price: $0.004 · $1.23 · $1,234. */
 export function formatCost(dollars: number): string {
   if (dollars === 0) return "$0";
   if (dollars < 0.01) return `$${dollars.toFixed(3)}`;
@@ -37,9 +33,9 @@ export function formatBilled(
 }
 
 /**
- * A figure that goes by price (the cost, the weighted input), as every table
- * writes it: `none` where no request had a price, and a `+` after a sum some
- * requests are missing from — never a part that reads as the whole.
+ * A figure that goes by price: `none` where no request had a price, and a `+`
+ * after a sum some requests are missing from, never a part that reads as the
+ * whole.
  */
 export function pricedFigure(
   totals: Pick<TokenTotals, "total" | "unpricedTokens">,
@@ -71,7 +67,7 @@ export type TokenFigureKey =
 export interface TokenFigure {
   readonly key: TokenFigureKey;
   readonly value: (totals: TokenTotals) => number;
-  /** `none`: the words where no request of it had a price (`pricedFigure`). */
+  /** `none`: the words where no request of it had a price. */
   readonly text: (totals: TokenTotals, none: string) => string;
 }
 
@@ -111,7 +107,7 @@ export const TOKEN_FIGURES: Readonly<
   ],
 };
 
-/** The figure a table of each view is sorted by until another is chosen, most first. */
+/** Most first, until another is chosen. */
 export const FIRST_SORTED_BY: Readonly<Record<TokenView, TokenFigureKey>> = {
   raw: "total",
   weighted: "cost",

@@ -21,7 +21,7 @@ describe("a file of the person's, written", () => {
     const target = join(kept, "settings.toml");
     writeFileSync(target, "a = 1\n");
     chmodSync(target, 0o644);
-    // What a DevHub that was killed in a write left there.
+    // A DevHub that was killed in a write left it there.
     writeFileSync(`${target}.999999999.0123abcd.tmp`, "a =");
     const link = join(folder, "settings.toml");
     symlinkSync(target, link);

@@ -1,7 +1,7 @@
 /** What a site, or a page's own dialog, asks the person, over its page. */
 
+import { SENDS_THE_FORM_AGAIN } from "../../model/browserAnswerWords";
 import { leavesBy } from "../components/shell/leavesBy";
-import { isChord } from "../../model/keyPress";
 import {
   isAnswerDigit,
   answerDigit,
@@ -10,7 +10,7 @@ import {
   answersByRole,
 } from "../components/shell/Answers";
 import { answerKey } from "../components/shell/answerKey";
-import { typesText } from "../typesText";
+import { characterKey } from "../typesText";
 import { sitePermissionWords } from "../../model/sitePermissions";
 import { cameTooEarly, usePressGuard } from "../window/byItself";
 import {
@@ -30,17 +30,14 @@ import {
 } from "../../ipc/pageHost";
 import { siteHost } from "../../model/browserAddress";
 import type { BrowserPaneProps } from "./BrowserPage";
+import { operatedBy } from "./pageName";
 
 /**
- * What a site, or a link to another app, asks the person — a permission,
- * a download among them, all in one sentence with one set of answers
- * (`model/sitePermissions.ts`) — leaving for another app, a page's own dialog
- * (`DialogQuestion`): a float over the
- * top of the page, never a band above it. A question must not move what the
- * person is pointing at (a band pushed the page down, and the second click
- * at the same place met another link), nor take the press meant for what it
- * came up over (`window/byItself.ts`). None is given the keys by itself: the
- * person goes to it with `focus_question` (`useQuestionKeys`).
+ * A float over the top of the page, never a band above it. A question must not
+ * move what the person is pointing at (a band pushed the page down, and the
+ * second click at the same place met another link), nor take the press meant
+ * for what it came up over (`window/byItself.ts`). None is given the keys by
+ * itself (`useQuestionKeys`).
  */
 export function BrowserQuestion(asked: Asked) {
   const { subject } = asked.prompt;
@@ -70,8 +67,7 @@ interface Asked {
  * can press one here. On the question 1–9 press its answers in order and
  * Return the one that goes on (`answerKey.ts`), as on every card that waits
  * (`conversation/requestKeys.ts`); in its field the digits are the field's. A key
- * held down since before, or pressed as the question has only just come up,
- * answers nothing. Esc gives the keys back to the page while the question
+ * pressed as the question has only just come up answers nothing. Esc gives the keys back to the page while the question
  * waits on, and an answer given from here gives them back too.
  */
 function useQuestionKeys({ prompt, act, pane, toPage }: Asked): {
@@ -108,14 +104,13 @@ function useQuestionKeys({ prompt, act, pane, toPage }: Asked): {
       const card = ref.current;
       const { key } = event;
       if (card === null || isImeComposing(event.nativeEvent)) return;
-      const plain = !isChord(event);
       if (leavesBy(event)) {
         toPage();
         return;
       }
       const target = event.target as Element;
       const answers = answerKey(event.nativeEvent, target);
-      const digit = plain && isAnswerDigit(key) && !typesText(target);
+      const digit = isAnswerDigit(characterKey(event, target) ?? "");
       if (answers === undefined && !digit && key !== "Enter") return;
       const early = cameTooEarly(appeared.current);
       if (event.repeat || early) {
@@ -175,8 +170,6 @@ function SiteQuestion({
         ) : (
           <>
             このリンクを DevHub の外で開きますか？
-            {/* However long the link: wrapped anywhere, a few lines at most
-                and the rest scrolled to, never wider than the question. */}
             <code className="browser-question-url" title={subject.url}>
               {subject.url}
             </code>
@@ -208,33 +201,29 @@ function PromptAnswers({
       by={answersByRole(
         rows,
         (row) => row.refuses === true,
-        (row, role, index) => (
-          <button
-            type={submits && role === "default" ? "submit" : "button"}
-            key={row.word}
-            className="mac-button"
-            data-kind={answerKind(role)}
-            data-key={answerDigit(index)}
-            onClick={
-              submits && role === "default" ? undefined : () => answer(row.word)
-            }
-          >
-            {row.label}
-          </button>
-        ),
+        (row, role, index) => {
+          const sends = submits && role === "default";
+          return (
+            <button
+              type={sends ? "submit" : "button"}
+              key={row.word}
+              className="mac-button"
+              data-kind={answerKind(role)}
+              data-key={answerDigit(index)}
+              onClick={sends ? undefined : () => answer(row.word)}
+            >
+              {row.label}
+            </button>
+          );
+        },
       )}
     />
   );
 }
 
 /**
- * A page's `alert`, `confirm` or `prompt`, or its ask to stay as it is
- * left (`beforeunload`), in the question float instead of a native box
- * (`main/browser/pageDialogs.ts`): the site, the page's words, a field for
- * a prompt, and its answers — OK alone for an alert, キャンセル and OK,
- * とどまる and 離れる. DevHub's own question before a form is sent again
- * (`resend`) is asked here too. On an Agent's page the Agent may answer it as well;
- * whoever answers first answers it.
+ * A page's own dialog, or DevHub's question before a form is sent again
+ * (`docs/browser.md`, "A page's dialogs").
  */
 function DialogQuestion({
   subject,
@@ -281,10 +270,11 @@ function DialogQuestion({
         ) : subject.type === "resend" ? (
           <>
             このページは、<b>{siteHost(subject.site)}</b>{" "}
-            にフォームを送信した答えです。読み込み直すと、同じ内容をもう一度送信し、このページで入力した内容は失われます。
+            にフォームを送信した答えです。{SENDS_THE_FORM_AGAIN}
+            ります。このページで入力した内容は失われます。
             <span className="browser-question-who">
-              注文や登録が二重になることがあります。送信せずに同じアドレスを開くには、アドレスの欄で
-              Enter を押してください。
+              送信せずに同じアドレスを開くには、アドレスの欄で Enter
+              を押してください。
             </span>
           </>
         ) : (
@@ -295,7 +285,7 @@ function DialogQuestion({
         )}
         {subject.agent === undefined ? null : (
           <span className="browser-question-who">
-            {subject.agent} が操作中のページです。{subject.agent}{" "}
+            {operatedBy(subject.agent)}のページです。{subject.agent}{" "}
             が答えることもできます。
           </span>
         )}

@@ -1,44 +1,25 @@
 /**
- * The find bar's search over one drawn transcript (`documentFind.ts`).
+ * The find bar's search over one drawn transcript (`docs/agent-gui.md`, "What
+ * you can do in the GUI, and what you can't", Find).
  *
- * A one-letter query over a long session has millions of matches, and every
- * one of them counts: the count is exact. So the search never holds up the
- * page for them:
+ * The transcript is searched by section: each child of its root (an entry,
+ * looked for in the root's chunks too: `chunkElements.ts`) has its own text and
+ * matches. When the conversation grows or an entry is drawn again, only those
+ * sections are read and searched again (`refresh`); the rest keep theirs, and
+ * the current match stays put.
  *
- * - It runs in slices of a few milliseconds (`SEARCH_SLICE_MS`), one task each, so
- *   typing, scrolling and the conversation's own drawing go on between them.
- *   The count grows as it goes (`status().complete` says when it is exact),
- *   and a new query drops what is left of the old one.
- * - A match is kept as where it starts in its section's text (`Int32Array`),
- *   not as a `Range`: the page keeps every live range up to date on every
- *   change to its text, and millions of them slow every change down.
- *   `rangesWithin` makes ranges for just the matches on view, when the page
- *   paints them.
- * - The transcript is searched by section: each child of its root (an entry,
- *   looked for in the root's chunks too: `chunkElements.ts`) has its own text
- *   and matches. When the conversation grows or an entry is
- *   drawn again, only those sections are read and searched again
- *   (`refresh`); the rest keep theirs, and the current match stays put.
+ * Sections are searched from the bottom up; within one the text is searched top
+ * down, as the matches do not overlap.
  *
- * Sections are searched from the bottom up, and a new query's current match
- * is its last: the conversation's latest words are where a search usually
- * starts, going up from there. So the last match is current as soon as the
- * bottom section holding one is searched, whatever is left above it, and the
- * count grows above it (`12 of 12…` to `2,805,790 of 2,805,790`). Within a
- * section the text is searched top down, as the matches do not overlap.
- *
- * A transcript just opened is still being put in the document, from its end
- * up as it is searched (`entryChunks.tsx`): the sections are searched as they
+ * A transcript just opened is still being put in the document, from its end up
+ * as it is searched (`entryChunks.tsx`): the sections are searched as they
  * come, and the count is not complete before the last one has.
- *
- * Its matches are numbered in document order, and stepping (`step`) goes
- * through the ones found so far, so it works while the count is still
- * growing.
  */
 
 import type { Edges } from "../../model/geometry";
 import { firstHolding } from "../../model/firstHolding";
 import {
+  asCompared,
   nextMatch,
   SEARCH_SLICE_MS,
   type FindOptions,
@@ -48,7 +29,7 @@ import { isChunk, isFilling, isTopLevel, UNFILLED } from "./chunkElements";
 import { SectionText } from "./findInTranscript";
 import { nextTask, type Schedule } from "./nextTask";
 
-/** Where something is drawn, top to bottom, in the viewport's coordinates. */
+/** In the viewport's coordinates. */
 export type Box = Pick<Edges, "top" | "bottom">;
 
 /**
@@ -69,7 +50,6 @@ export interface Layout {
 
 let probe: Range | undefined;
 
-/** The page's own layout. */
 export const pageLayout: Layout = {
   drawn: (element) => element.checkVisibility({ contentVisibilityAuto: true }),
   box(target) {
@@ -85,13 +65,11 @@ export const pageLayout: Layout = {
   },
 };
 
-/** What the find bar says, and whether what is current moved. */
 export interface SearchStatus extends FindStatus {
   /** Counts the moves of the current match made on purpose, which bring it into view. */
   readonly moves: number;
 }
 
-/** One child of the transcript's root, and what the query found in it. */
 interface Section {
   readonly top: Node;
   text: SectionText;
@@ -103,7 +81,6 @@ interface Section {
   complete: boolean;
 }
 
-/** Where a match starts, in which section. */
 interface Match {
   readonly section: Section;
   readonly offset: number;
@@ -134,7 +111,6 @@ function freshSection(top: Node): Section {
   };
 }
 
-/** The first index in `[low, high)` of `values` at or past `value`. */
 function lowerBound(
   values: Int32Array,
   low: number,
@@ -215,7 +191,6 @@ export class TranscriptSearch {
     });
   }
 
-  /** Stop searching and watching. */
   dispose(): void {
     this.#cancel?.();
     this.#cancel = undefined;
@@ -223,9 +198,9 @@ export class TranscriptSearch {
   }
 
   /**
-   * Search for `query` anew: what was found for the old one is dropped, and
-   * the last match becomes current; with `from`, a section's top, the first
-   * from there on, else the first of all. An empty query finds nothing.
+   * What was found for the old query is dropped, and the last match becomes
+   * current; with `from`, a section's top, the first from there on, else the
+   * first of all.
    */
   setQuery(
     query: string,
@@ -236,7 +211,7 @@ export class TranscriptSearch {
       throw new Error(
         "a find query holds a line break, which the find field cannot give",
       );
-    this.#query = caseSensitive ? query : query.toLowerCase();
+    this.#query = asCompared(query, { caseSensitive });
     this.#caseSensitive = caseSensitive;
     this.#word = word;
     for (const section of this.#sections) this.#restart(section);
@@ -266,7 +241,6 @@ export class TranscriptSearch {
     };
   }
 
-  /** Make the next match (1) or the previous (-1) current, around the ends of what is found. */
   step(delta: 1 | -1): void {
     const total = this.#total();
     if (total === 0) return;
@@ -283,7 +257,6 @@ export class TranscriptSearch {
     this.onChange();
   }
 
-  /** The current match as a range of the document. */
   currentRange(): Range | undefined {
     const current = this.#current;
     if (current === undefined) return undefined;
@@ -291,9 +264,9 @@ export class TranscriptSearch {
   }
 
   /**
-   * The matches drawn between `top` and `bottom`, as ranges: what is on view
-   * (and a margin), whatever the count. Matches folded away draw nothing and
-   * are left out.
+   * The matches drawn between `top` and `bottom`: what is on view (and a
+   * margin), whatever the count. Matches folded away draw nothing and are left
+   * out.
    */
   rangesWithin(
     top: number,
@@ -508,7 +481,6 @@ export class TranscriptSearch {
     this.#run();
   }
 
-  /** Search on for one slice, from the bottom up, then again in a task of its own until done. */
   #run = (): void => {
     this.#cancel?.();
     this.#cancel = undefined;
@@ -565,12 +537,9 @@ export class TranscriptSearch {
   }
 
   /**
-   * Make a match current once there is one to be: a new query's last — the
-   * bottom section's last once it is searched, as the sections below it are
-   * searched before it and hold none; its first from a place on once all is
-   * searched — or,
-   * after the current one's section was drawn again, the match at its place
-   * or the first after it — the next section's once its own are searched.
+   * Make a match current once there is one to be: a new query's, or, after the
+   * current one's section was drawn again, the match at its place or the first
+   * after it — the next section's once its own are searched.
    */
   #settle(): void {
     if (this.#awaiting !== undefined) {

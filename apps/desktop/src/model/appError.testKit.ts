@@ -1,5 +1,3 @@
-/** A whole one of what `model/appError.ts` declares, for the tests that make them. */
-
 import type { AppError } from "./appError.js";
 
 /** A whole `AppError`: a test names what its case is about. */

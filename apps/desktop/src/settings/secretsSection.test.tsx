@@ -1,13 +1,6 @@
 // @vitest-environment jsdom
 
-/**
- * Settings ▸ シークレット: what is not registered first, then what is, each
- * with what it is for, where it is used and when it last was; a masked field
- * that hands what was typed to main once and is empty after; removal asked
- * with what stops; 1Password's shown and not edited; and the way here from
- * something missing.
- */
-
+import { ok, refused } from "../model/result.js";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -36,7 +29,6 @@ import { Refusal } from "../model/refusal";
 
 afterEach(cleanup);
 
-/** A test value: no secret. */
 const VALUE = "value-for-tests-only";
 const KEY = "devhub://work/openai-api-key";
 
@@ -117,13 +109,13 @@ function fakeSecrets(
   let listener: ((read: Readout<SecretsWire>) => void) | undefined;
   const becomes = (next: SecretsWire) => {
     now = next;
-    listener?.({ value: now });
+    listener?.(ok(now));
   };
   const push = (next: Partial<SecretsWire>) => {
     act(() => becomes({ ...now, ...next }));
   };
   const fail = (why: string) => {
-    act(() => listener?.({ unread: errorWire(new Refusal(why)) }));
+    act(() => listener?.(refused(errorWire(new Refusal(why)))));
   };
   const api = {
     save: vi.fn((request: SecretSaveWire) => {
@@ -155,7 +147,7 @@ function fakeSecrets(
     openMakeAt: vi.fn(() => Promise.resolve()),
     onSecrets: (next: (read: Readout<SecretsWire>) => void) => {
       listener = next;
-      queueMicrotask(() => listener?.({ value: now }));
+      queueMicrotask(() => listener?.(ok(now)));
       return () => {
         listener = undefined;
       };
@@ -282,7 +274,6 @@ describe("Settings ▸ シークレット", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "この鍵を開けませんでした。",
     );
-    // To be corrected where it was typed: the keyboard never left it.
     expect(field("新しいパスフレーズ")).toHaveFocus();
     expect(field("新しいパスフレーズ").value).toBe(VALUE);
   });
@@ -347,7 +338,6 @@ describe("Settings ▸ シークレット", () => {
     expect(
       screen.getByRole("button", { name: "選択したシークレットを削除…" }),
     ).toBeDisabled();
-    // Why, by the button that would.
     expect(
       screen.getByRole("button", { name: "選択したシークレットを削除…" }).title,
     ).toMatch(/1Password で行います/u);
@@ -395,7 +385,6 @@ describe("Settings ▸ シークレット", () => {
         value: VALUE,
       });
     });
-    // The new one is what is shown.
     await waitFor(() => {
       expect(
         options().find((one) => one.getAttribute("aria-selected") === "true"),
@@ -458,7 +447,6 @@ describe("one being registered, in the window", () => {
 describe("a browser's saved passwords", () => {
   const press = () => {
     run.mockClear();
-    // One button, wherever it stands.
     fireEvent.click(screen.getByRole("button", { name: IMPORT }));
     expect(run.mock.calls).toEqual([["import_from_browser"]]);
   };

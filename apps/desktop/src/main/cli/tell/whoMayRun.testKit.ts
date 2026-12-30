@@ -1,20 +1,21 @@
 /**
  * Who may run each verb of `devhub --tell`, written down (`whoMayRun.test.ts`,
- * `pins/callers.txt`): one line of every verb, and of every form of one that
- * is held to something of its own, run by every kind of caller in a world of
- * its own. What a caller is answered is its refusal word for word, or that it
- * runs and what the person or the leader is asked or told of it. What a verb
- * then does is tested beside it (`verbs/`).
+ * `pins/callers.txt`): one line of every verb, and of every form of one that is
+ * held to something of its own, run by every kind of caller. What a verb then
+ * does is tested beside it (`verbs/`).
  */
 
+import type { TaskId } from "../../../model/ids.js";
 import { ownSessionMeta } from "../../../model/ownSessions.js";
-import { aWorkspaceId, anAgentId } from "../../../model/ids.testKit.js";
-import { workspaceRoot } from "../../../model/location.js";
 import {
-	taskId,
-	escalationId,
-	gateId,
-} from "../../../model/orchestrationIds.js";
+	aGateId,
+	anAgentId,
+	anEscalationId,
+	aWorkspaceId,
+	anEscalationNumber,
+	aTaskId,
+} from "../../../model/ids.testKit.js";
+import { workspaceRoot } from "../../../model/location.js";
 import { Refusal } from "../../../model/refusal.js";
 import { onlyReads } from "../../../model/verbCards.js";
 import type { SessionContext } from "../../orchestrator/sessionContext.js";
@@ -37,39 +38,46 @@ import {
 	machineId,
 } from "../../../model/machineId.js";
 
-export const MEMBER = anAgentId("dddd4444-0000");
-const HELPER = anAgentId("eeee5555-0000");
-const OWN = anAgentId("0000aaaa-0000");
-const FORK = "ffff6666-0000";
-const SCREENER = "ffff7777-0000";
-const CHECKER = "ffff8888-0000";
-const OVER = "gone-0000";
-const FAR = anAgentId("99990000-0000");
+export const MEMBER = anAgentId("dddd4444-0000-4000-8000-000000000000");
+const HELPER = anAgentId("eeee5555-0000-4000-8000-000000000000");
+const OWN = anAgentId("0000aaaa-0000-4000-8000-000000000000");
+const FORK = "ffff6666-0000-4000-8000-000000000000";
+const SCREENER = "ffff7777-0000-4000-8000-000000000000";
+const CHECKER = "ffff8888-0000-4000-8000-000000000000";
+const OVER = "dead0001-0000-4000-8000-000000000000";
+const FAR = anAgentId("99990000-0000-4000-8000-000000000000");
 
-/** The person's Agent the lines are about: nobody's below but the person's. */
-export const TARGET = anAgentId("aaaa1111-0000");
+export const TARGET = anAgentId("aaaa1111-0000-4000-8000-000000000000");
 
-const FORKS: Readonly<Record<string, SessionContext>> = {
-	[FORK]: { role: "handler", task: taskId(1), delivery: "fork-1" },
+/** Closed, its number known from the archive alone. */
+const SCREENED = anEscalationId(1);
+
+/** Of the first task (`task`), and of an escalation and a gate that are gone. */
+const forksOf = (task: TaskId): Readonly<Record<string, SessionContext>> => ({
+	[FORK]: { role: "handler", task, delivery: "fork-1" },
 	[SCREENER]: {
 		role: "handler",
-		task: taskId(1),
-		escalation: escalationId(1),
-		screening: [escalationId(1)],
+		task,
+		escalation: SCREENED,
+		screening: [SCREENED],
 		delivery: "fork-2",
 	},
-	[CHECKER]: { role: "gate-check", gate: gateId(1), delivery: "fork-3" },
-};
+	[CHECKER]: { role: "gate-check", gate: aGateId(1), delivery: "fork-3" },
+});
 
-const terminal = parsePaneOrigin("local\tw1\tnone")!;
+const terminal = parsePaneOrigin(
+	"local\tf0000000-0000-4000-8000-000000000001\tnone",
+)!;
 const NOT_KNOWN = {
 	kind: "none",
 	reason: "この devhub は外で動いています",
 } as const;
 const from = (id: string, machine = "local"): TellCaller =>
-	tellCaller({ origin: `${machine}\tw1\t${id}`, machine: machineId(machine) });
+	tellCaller({
+		origin: `${machine}\tf0000000-0000-4000-8000-000000000001\t${id}`,
+		machine: machineId(machine),
+	});
 
-/** Every kind of caller the service tells apart. */
 export const CALLERS: Readonly<Record<string, TellCaller | undefined>> = {
 	window: undefined,
 	terminal: { ...terminal, proof: { kind: "terminal" } },
@@ -89,32 +97,31 @@ export const CALLERS: Readonly<Record<string, TellCaller | undefined>> = {
 	"fork that is over": from(OVER),
 	"host's terminal": {
 		...tellCaller({
-			origin: "ssh:box\th1\tnone",
+			origin: "ssh:box\tf0000000-0000-4000-8000-000000000041\tnone",
 			machine: machineOfHost("box"),
 		}),
 		proof: NOT_KNOWN,
 	},
 	"host's Agent": tellCaller({
-		origin: `ssh:box\th1\t${FAR}`,
+		origin: `ssh:box\tf0000000-0000-4000-8000-000000000041\t${FAR}`,
 		machine: machineOfHost("box"),
 	}),
 };
 
 const CARD = "https://github.com/o/app/issues/1";
 
-/** A line of every verb. */
 const LINES = `
 skill
 settings check
 workspace list
-workspace show w1
+workspace show f0000000-0000-4000-8000-000000000001
 workspace open /src/other
-workspace manage w1
-workspace close w2
+workspace manage f0000000-0000-4000-8000-000000000001
+workspace close f0000000-0000-4000-8000-000000000002
 profile list
 agent list
 agent show ${TARGET}
-agent new --workspace w1 --profile claude --unmanaged
+agent new --workspace f0000000-0000-4000-8000-000000000001 --profile claude --unmanaged
 agent manage ${TARGET}
 agent rename ${TARGET} Name
 agent meta ${TARGET} set role reviewer
@@ -137,7 +144,7 @@ session list
 session meta s1 --profile claude set role reviewer
 agent resume s1
 group ask someone
-group show w1
+group show f0000000-0000-4000-8000-000000000001
 issue actions
 issue assign ${CARD} --root --editor-only
 ${BROWSER_LINES}
@@ -241,7 +248,6 @@ export const CALLED_LINES: readonly string[] = LINES.split("\n").filter(
 	(line) => line !== "",
 );
 
-/** `line` as the service is handed it. */
 export function commandOf(line: string): TellCommand {
 	const words = tellFromWords(
 		shellWords(line),
@@ -254,10 +260,12 @@ export function commandOf(line: string): TellCommand {
 	return words.command;
 }
 
-/** What a world says it was asked when its browser was. */
 const BROWSER_ASKED = "browser を呼ぶ";
 
-/** A world of its own: a leader, its forks, a member, a helper, an Agent of the person's, one on a host. */
+/**
+ * A leader, its forks, a member, a helper, an Agent of the person's, one on a
+ * host.
+ */
 async function world(given: { readonly grants: readonly string[] }) {
 	const ports = new FakePorts();
 	const { service } = ports;
@@ -274,7 +282,7 @@ async function world(given: { readonly grants: readonly string[] }) {
 				agent({ id: MEMBER, name: "Member", managed: true }),
 				agent({ id: HELPER, name: "Helper", managed: true }),
 				agent({ id: ORCHESTRATOR, name: "Leader" }),
-				...Object.keys(FORKS).map((id) =>
+				...Object.keys(forksOf(aTaskId(1))).map((id) =>
 					agent({ id: anAgentId(id), name: `Fork ${id[4]!}` }),
 				),
 				agent({
@@ -285,34 +293,42 @@ async function world(given: { readonly grants: readonly string[] }) {
 			],
 		}),
 		workspace({
-			id: aWorkspaceId("w2"),
+			id: aWorkspaceId("f0000000-0000-4000-8000-000000000002"),
 			name: "other",
 			root: workspaceRoot("/src/other"),
 			agents: [],
 		}),
 		workspace({
-			id: aWorkspaceId("h1"),
+			id: aWorkspaceId("f0000000-0000-4000-8000-000000000041"),
 			name: "far",
 			root: workspaceRoot("/srv/far"),
 			machine: machineOfHost("box"),
 			agents: [
-				agent({ id: FAR, name: "Far", workspaceId: aWorkspaceId("h1") }),
+				agent({
+					id: FAR,
+					name: "Far",
+					workspaceId: aWorkspaceId("f0000000-0000-4000-8000-000000000041"),
+				}),
 			],
 		}),
 	];
 	ports.conversations.get(TARGET)!.pending = [question];
 	ports.past.set("claude", []);
 	// Told at once: the board is drawn for each change told.
-	ports.store.transaction(() => {
-		service.tasks.newTask({ title: "一" });
+	const first = ports.store.transaction(() => {
+		const { id } = service.tasks.newTask({ title: "一" });
 		service.tasks.newTask({ title: "二" });
-		service.tasks.bindTask(taskId(1), MEMBER);
+		service.tasks.bindTask(id, MEMBER);
 		ports.store.setOrchestrator(ORCHESTRATOR);
+		return id;
 	});
 	service.leaderTurns.assign(ORCHESTRATOR);
+	ports.store.escalationNumber = (id) =>
+		id === SCREENED ? anEscalationNumber(1) : undefined;
+	const forks = forksOf(first);
 	const asked: string[] = [];
-	ports.forks = { isFork: (id) => Object.hasOwn(FORKS, id) };
-	service.leaderTurns.forkContext = (id) => FORKS[id];
+	ports.forks = { isFork: (id) => Object.hasOwn(forks, id) };
+	service.leaderTurns.forkContext = (id) => forks[id];
 	service.lines.tellLeader = (_task, text) => {
 		asked.push(
 			text.includes("を求めています") ? "リーダーに頼む" : "リーダーに伝える",
@@ -351,7 +367,6 @@ let untouched:
 	  }
 	| undefined;
 
-/** What `caller` is answered to `command`: refused, and how, or that it runs. */
 export async function answered(
 	command: TellCommand,
 	caller: TellCaller | undefined,
@@ -397,7 +412,6 @@ export async function answered(
 	return [...others, said].join("、");
 }
 
-/** `line` by each caller, those answered alike together. */
 export async function byCaller(
 	line: string,
 	command: TellCommand,

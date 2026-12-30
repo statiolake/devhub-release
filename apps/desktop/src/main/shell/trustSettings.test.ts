@@ -1,9 +1,6 @@
-/**
- * Settings ▸ Trust (`trustSettings.ts`): the machines a parent folder can be
- * trusted on, and the folder picked there. What a grant trusts is
- * `trust/folderTrust.test.ts`'s.
- */
+/** What a grant trusts is `trust/folderTrust.test.ts`'s. */
 
+import { ok } from "../../model/result.js";
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { loneFolder, anUntrustedFolder } from "../../model/trust.testKit.js";
 import type { MachineId } from "../../model/machineId.js";
@@ -61,7 +58,7 @@ function world() {
 			folder: "/home/user/app",
 			own: true,
 			files: [".vscode/settings.json"],
-			trust: { unit: UNIT, realFolder: "/home/user/app" },
+			trust: ok({ unit: UNIT, realFolder: "/home/user/app" }),
 		}),
 	];
 	const store = fakeOf<

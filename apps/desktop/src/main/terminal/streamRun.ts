@@ -1,18 +1,8 @@
 /**
  * One long-lived child whose stdout is read as it arrives: the half of
- * `openByteStream` (`runtime/byteStream.ts`) that touches `child_process`.
- *
- * Like `childRun.ts`, the same code in two places. In DevHub's main process
- * it runs in the process host (`main/processHost/`), so that neither the
- * `spawn` (a fork of main, about 8 ms of its thread) nor the bytes — a remote
- * Agent's journal through `ssh -T`, at whatever rate the Agent writes — are
- * main's. Anywhere else (the conversation engine, the tests, main after the
- * host was given up on) it runs right here.
- *
- * What it does not do is decide what an ending means: the refusal, the
- * session slot a host's stream holds and the cancellation are
- * `openByteStream`'s, on main's side, whichever process the child is a child
- * of.
+ * `openByteStream` (`runtime/byteStream.ts`) that touches `child_process`, run
+ * where `childRun.ts`'s is, so in DevHub neither the `spawn` nor the bytes are
+ * main's. What an ending means is `openByteStream`'s to decide.
  */
 
 import { childError } from "./childRun.js";
@@ -44,48 +34,38 @@ export interface StreamSink {
 
 /**
  * Where a stream's bytes go and come from past its reader, without passing
- * through the process that asked for it (`StreamRequest`): one port each way,
- * or a link; the type has one or the other, never both. `{}` is the reader's
- * stdout and a stdin held open and never written.
+ * through the process that asked for it. `{}`: the reader's stdout, and a stdin
+ * held open and never written.
  */
 export type StreamEnds =
 	| {
 			/**
-			 * Where the bytes go instead of the reader's stdout, which then
-			 * yields none: one end of a port whose other end is the process that
-			 * reads them (a remote Agent's journal, read by the conversation
-			 * engine). How the program ended is still said to who asked.
+			 * Where stdout goes instead of the reader's, which then yields none. How
+			 * the program ended is still said to who asked.
 			 */
 			readonly sink?: StreamSink;
 			/**
-			 * Where the program's stdin comes from instead of a pipe held open:
-			 * the port is started where the child runs (the process host, in
-			 * main).
-			 */
-			/**
-			 * Where stdin comes from: one end of a `MessagePort` whose other end
-			 * is the process that writes it. Each message is a `Uint8Array`
-			 * written as it is; `null`, or the port's close, closes stdin.
-			 * Anything else is a fault that ends the stream. Electron's
-			 * `MessagePortMain` is one. It is started where the child runs, so
-			 * messages sent before then wait in it.
+			 * Where stdin comes from instead of a pipe held open: one end of a
+			 * `MessagePort` whose other end is the process that writes it. Each
+			 * message is a `Uint8Array` written as it is; `null`, or the port's
+			 * close, closes stdin. Anything else is a fault that ends the stream.
+			 * Electron's `MessagePortMain` is one. It is started where the child runs
+			 * (the process host, in main), so messages sent before then wait in it.
 			 */
 			readonly source?: HeardPort;
 			/**
-			 * Where the program's stderr goes, whole and in order, besides the
-			 * last bytes its end keeps: as `sink` gets stdout's. For a caller
-			 * that passes a command's two outputs on as two (`devhub toolchain`).
+			 * Where stderr goes, whole and in order, besides the last bytes its end
+			 * keeps: for a caller that passes a command's two outputs on as two
+			 * (`devhub toolchain`).
 			 */
 			readonly errSink?: StreamSink;
 			readonly link?: undefined;
 	  }
 	| {
 			/**
-			 * Several ports over the program's stdin and stdout, each by the
-			 * number the program knows it by (`streamLink.ts`): its stdout is
-			 * frames for them, so the reader's yields none, and its stdin ends
-			 * once every port is closed. A frame that breaks the rules ends the
-			 * stream, which is refused with why.
+			 * Several ports over the program's stdin and stdout, each by the number
+			 * the program knows it by (`streamLink.ts`); the reader's stdout yields
+			 * none.
 			 */
 			readonly link: StreamLinkPorts;
 			readonly sink?: undefined;
@@ -93,26 +73,21 @@ export type StreamEnds =
 			readonly errSink?: undefined;
 	  };
 
-/** Whether who asked for the stream reads its stdout: it goes to no port. */
 export function readByCaller(ends: StreamEnds): boolean {
 	return ends.sink === undefined && ends.link === undefined;
 }
 
-/** A sink, a source or a link's ports that will never be used: let go of. */
+/** Let go of ends that will never be used. */
 export function dropStreamEnds(ends: StreamEnds): void {
-	ends.sink?.postMessage(null);
-	ends.sink?.close();
-	ends.errSink?.postMessage(null);
-	ends.errSink?.close();
+	sinkOf(ends.sink).end();
+	sinkOf(ends.errSink).end();
 	ends.source?.close();
 	for (const port of ends.link?.values() ?? []) port.close();
 }
 
-/** How a stream's child ended. */
 export type StreamExit =
 	| (Omit<ProgramBytes, "stdout"> & {
 			readonly kind: "closed";
-			/** What its source or link found wrong, if anything. */
 			readonly fault?: StreamFault;
 	  })
 	| Extract<ChildOutcome, { readonly kind: "spawn-error" }>;
@@ -131,7 +106,7 @@ export interface StreamFault {
 }
 
 export interface StreamRun {
-	/** Every byte of stdout, in order; nothing when it was given a sink or a link. */
+	/** Nothing when it was given a sink or a link. */
 	readonly stdout: AsyncIterable<Uint8Array>;
 	readonly exit: Promise<StreamExit>;
 	/** End it, its process group with it. Nothing once its pipes are closed. */
@@ -142,39 +117,41 @@ export interface StreamRunner {
 	open(spawn: CommandSpec, ends: StreamEnds): StreamRun;
 }
 
+function sinkOf(sink: StreamEnds["sink"]) {
+	let open = sink !== undefined;
+	return {
+		send: (chunk: Buffer): void => {
+			// A copy: a chunk's view can be of a larger buffer, and a port
+			// clones the whole buffer under it.
+			if (open) sink?.postMessage(new Uint8Array(chunk));
+		},
+		end: (): void => {
+			if (!open) return;
+			open = false;
+			sink?.postMessage(null);
+			sink?.close();
+		},
+	};
+}
+
 /**
- * Run one stream here, in this process.
- *
- * Its stdin is the source's or the link's, else a pipe held open and never
- * written (`ByteStream`'s contract); it is over when its pipes are: `close`,
- * not `exit`, as a descendant still holding stdout is still writing to it.
+ * Its stdin, with no source or link, is a pipe held open and never written. It
+ * is over when its pipes are: `close`, not `exit`, as a descendant still
+ * holding stdout is still writing to it.
  */
 export function runStreamHere(
 	launch: CommandSpec,
 	ends: StreamEnds,
 ): StreamRun {
 	const { sink, source, errSink, link: linkPorts } = ends;
-	// Nothing of this process's open but its stdio (`cleanSpawn.ts`).
 	const child: ChildProcess | HubChild =
 		launch.hub === undefined
 			? spawnPiped(launch)
 			: spawnThroughHub(launch.hub, "pipe");
 	/** Its pipes are closed, so its group id may already belong to another. */
 	let closed = false;
-	let sinkOpen = sink !== undefined;
-	const endSink = (): void => {
-		if (!sinkOpen) return;
-		sinkOpen = false;
-		sink?.postMessage(null);
-		sink?.close();
-	};
-	let errSinkOpen = errSink !== undefined;
-	const endErrSink = (): void => {
-		if (!errSinkOpen) return;
-		errSinkOpen = false;
-		errSink?.postMessage(null);
-		errSink?.close();
-	};
+	const out = sinkOf(sink);
+	const err = sinkOf(errSink);
 	let fault: StreamFault | undefined;
 	const faulted = (reason: string): void => {
 		fault ??= { kind: "broken", reason };
@@ -225,11 +202,9 @@ export function runStreamHere(
 
 	if (sink !== undefined) {
 		child.stdout?.on("data", (chunk: Buffer) => {
-			// A copy: a chunk's view can be of a larger buffer, and a port
-			// clones the whole buffer under it.
-			if (sinkOpen) sink.postMessage(new Uint8Array(chunk));
+			out.send(chunk);
 		});
-		child.stdout?.on("end", endSink);
+		child.stdout?.on("end", out.end);
 	}
 	const exit = new Promise<StreamExit>((resolve) => {
 		let settled = false;
@@ -237,13 +212,13 @@ export function runStreamHere(
 		const settle = (outcome: StreamExit): void => {
 			if (settled) return;
 			settled = true;
-			endSink();
-			endErrSink();
+			out.end();
+			err.end();
 			resolve(outcome);
 		};
-		child.stderr?.on("end", endErrSink);
+		child.stderr?.on("end", err.end);
 		child.stderr?.on("data", (chunk: Buffer) => {
-			if (errSinkOpen) errSink?.postMessage(new Uint8Array(chunk));
+			err.send(chunk);
 			stderr = Buffer.concat([stderr, chunk]);
 			if (stderr.byteLength > STREAM_STDERR_BYTES) {
 				stderr = stderr.subarray(stderr.byteLength - STREAM_STDERR_BYTES);
@@ -275,7 +250,7 @@ export function runStreamHere(
 
 	async function* read(): AsyncGenerator<Uint8Array> {
 		const stdout = child.stdout;
-		if (sink !== undefined || link !== undefined || stdout === null) return;
+		if (!readByCaller(ends) || stdout === null) return;
 		for await (const chunk of stdout) yield chunk as Buffer;
 	}
 

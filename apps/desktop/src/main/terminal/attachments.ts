@@ -1,30 +1,19 @@
 /**
- * Terminal attachments: the ledger of who owns which view of a PTY.
+ * The ledger of who owns which view of a PTY.
  *
  * A *surface* is a semantic place a terminal lives (a pane of a Workspace's
  * layout, an Agent's); an *attachment* is one surface's live view of its PTY
  * (`ptyHost/ptyView.ts`), named by an unguessable handle and a generation.
- * The view can only act on the attachment it was given: every request carries
- * the handle, and a request that names a surface it does not own is refused
- * rather than resolved to "the current one".
  *
  * **Who owns an attachment is the (page, surface) pair.** Every terminal
  * surface of a window can be a component of the same page, so a page holds as
- * many attachments as it has terminal surfaces, a second attach of the same
- * surface in the same page — a pooled surface remounting — supersedes only
- * itself, and the page label is what a closing window releases as a group.
+ * many attachments as it has terminal surfaces, and a second attach of the same
+ * surface in the same page (a pooled surface remounting) supersedes only
+ * itself.
  *
- * **Every view runs in the pty host** (`main/ptyHost/`): its engine, its
- * machine's stream, and its data path with the page over the page's own
- * port. This module keeps only the ledger. Detaching ends the view; the PTY
- * belongs to the machine's PTY server and survives untouched. That is what
+ * Detaching ends the view, which runs in the pty host (`main/ptyHost/`); the
+ * PTY belongs to the machine's PTY server and survives untouched. That is what
  * makes a terminal outlive the window, the pty host, and the app.
- *
- * Attaching resolves a live PTY first, so it is not instantaneous, and two
- * attaches for the same surface can be in flight at once. The in-flight
- * ledger below is for that: a newer attach supersedes an older one before
- * either can publish, so a surface can never be handed a receipt for a client
- * that has already been replaced.
  */
 
 import {
@@ -43,115 +32,81 @@ import type { PtyViewSpec } from "../ptyHost/protocol.js";
 import { CancellationToken, sameTarget, type TerminalTarget } from "./ports.js";
 import type { AttachedClient } from "./tmuxClient.js";
 
-/**
- * Who owns an attachment: one terminal surface inside one page.
- *
- * The page label alone names the page and nothing finer — every terminal
- * surface of a window is a component of the same App Shell page — so the pair
- * is what a reservation, a supersede and a remount are keyed by.
- */
 export function surfaceOwnerKey(viewLabel: string, surfaceKey: string): string {
 	return `${viewLabel}\u0000${surfaceKey}`;
 }
 
 export interface AttachSurfaceRequest {
-	/** The semantic terminal the surface is a view of. */
 	readonly target: TerminalTarget;
 	readonly surfaceKey: string;
-	/** The page the surface is mounted in, which holds several; with the key, it names the owner. */
 	readonly viewLabel: string;
 	readonly size: TerminalSize;
-	/** The page as the pty host reaches it: the client talks to it there. */
+	/** The client talks to the page there. */
 	readonly route: HostedRoute;
 }
 
 export interface AttachContext extends AttachSurfaceRequest {
 	/**
-	 * The machine's stream to run if the host has none: a tmux client of
-	 * the PTY session, as an attach argv (`-C` is put in here).
+	 * The machine's stream to run if the host has none: a tmux client of the PTY
+	 * session, before `-C` is put in (`controlLaunch`).
 	 */
 	readonly client: AttachedClient;
 	/**
-	 * What this client's machine would run on this machine to start it
-	 * (`Runtime.ptyPlan`): on this Mac the attach itself, for a host its
-	 * `ssh -T`. `undefined`: it cannot say, and the attach is refused.
+	 * `Runtime.ptyPlan` of this client's machine. `undefined`: it cannot say, and
+	 * the attach is refused.
 	 */
 	readonly plan: (launch: PtyLaunch) => PtyPlan | undefined;
 	/**
-	 * The PTY's place in the pty host's pool: its view is kept whatever is
-	 * on screen, and this page is handed it (`ptyHost/host.ts`).
+	 * The PTY's place in the pty host's pool, whose view is kept whatever is on
+	 * screen (`ptyHost/host.ts`).
 	 */
 	readonly pool: string;
-	/** The PTY shown, and its machine's stream. */
 	readonly pty: PtyViewSpec;
 }
 
-/**
- * A place in the in-flight ledger.
- *
- * Holding one is what makes an attach publishable. A newer attach for the same
- * surface owner or the same target cancels this permit's token, so the provider
- * work it is waiting on stops and the publication is refused as stale.
- */
+/** Holding one is what makes an attach publishable. */
 export interface AttachPermit {
 	readonly cancel: CancellationToken;
 	release(): void;
 }
 
 /**
- * The identity every non-attach request must present.
- *
- * The surface key and the page label together name the owner, and the
- * attachment id and generation name the exact client it was handed. All four
- * must match: a stale handle is refused, never resolved to whatever is current.
+ * Who a request is from, and the exact client it was handed. All of it must
+ * match: a stale handle is refused, never resolved to whatever is current.
  */
 export interface RequestIdentity extends AttachedView {
 	readonly viewLabel: string;
 }
 
-/**
- * Where a page's client is reached in the pty host: the page (an Electron
- * `WebContents` in DevHub; opaque here) and its channel id there.
- */
+/** `page`: an Electron `WebContents` in DevHub, opaque here. */
 export interface HostedRoute {
 	readonly page: object;
 	readonly channelId: string;
 }
 
-/** One view for the pty host to start: `launch` is its stream, run on pipes. */
-export interface HostedOpen extends Omit<AttachSurfaceRequest, "target"> {
+export interface HostedOpen
+	extends Omit<AttachSurfaceRequest, "target">,
+		Pick<AttachContext, "pool" | "pty"> {
 	readonly id: AttachmentId;
 	readonly targetGeneration: number;
 	/**
-	 * The machine's stream (`pty/tmux/machineStream.ts`), run on pipes if
-	 * it is not running: one per `pty.stream` key, shared by every view of
-	 * that machine's PTYs.
+	 * The machine's stream, run on pipes if it is not running: one per
+	 * `pty.stream` key, shared by every view of that machine's PTYs.
 	 */
 	readonly launch: PtyLaunch;
-	/**
-	 * The view's place in the pool (`AttachContext.pool`): one view per PTY,
-	 * kept whatever is on screen and handed to whichever page shows it.
-	 */
-	readonly pool: string;
-	/** The PTY the view (`ptyHost/ptyView.ts`) shows. */
-	readonly pty: PtyViewSpec;
 }
 
 /**
  * The pty host as the ledger sees it (`main/ptyHost/client.ts`).
  *
- * The host runs the client's data path directly with the page, over a port of
- * the page's own; the ledger here keeps who owns what. `open` settles once the
- * host has started the client, with the host's generation; it rejects as
- * `TerminalFailure` (`pty_unavailable`, or `host_restarted` when the host
- * ended first). What the host ends on its own comes back through
- * `AttachmentManager.hostedEnded`.
+ * `open` settles once the host has started the client, with the host's
+ * generation; it rejects as `TerminalFailure` (`pty_unavailable`, or
+ * `host_restarted` when the host ended first).
  */
 export interface HostedPtys {
 	/**
-	 * False once the host kept ending and was given up on: attaches are
-	 * refused as `pty_unavailable` until the person restarts the terminals
-	 * (`PtyHostClient.restart`).
+	 * False once the host kept ending and was given up on, until the person
+	 * restarts the terminals (`PtyHostClient.restart`).
 	 */
 	readonly available: boolean;
 	open(spec: HostedOpen): Promise<number>;
@@ -161,17 +116,14 @@ export interface HostedPtys {
 export interface AttachmentManagerOptions {
 	readonly randomBytes: (count: number) => Uint8Array;
 	/**
-	 * A client ended on its own (any `ViewEnd` but `detached`): its PTY closed
-	 * without DevHub stopping it — the session it showed ended (its last shell exited, it
-	 * was killed), or the person detached from it with tmux's own keys.
-	 * Everything DevHub ends itself — a detach, a replacement, a closed view,
-	 * a close, a socket move, quit — stops the client first, as `detached`,
-	 * and is not told here.
+	 * Any `ViewEnd` but `detached`: the session it showed ended (its last shell
+	 * exited, it was killed), or the person detached from it with tmux's own keys.
+	 * What DevHub ends itself is not told here.
 	 */
 	readonly onEndedByItself?: (
 		ended: Pick<AttachSurfaceRequest, "surfaceKey" | "target">,
 	) => void;
-	/** Where clients run; absent (a test of the ledger alone): every attach is refused. */
+	/** Absent, in a test of the ledger alone: every attach is refused. */
 	readonly hosted?: HostedPtys;
 }
 
@@ -181,10 +133,6 @@ interface InFlightAttach
 	readonly cancel: CancellationToken;
 }
 
-/**
- * One control client in the ledger. What the page sends it goes to the host
- * directly; this process only starts and stops it.
- */
 class HostedEntry {
 	#stopped = false;
 	#ended = false;
@@ -205,7 +153,7 @@ class HostedEntry {
 		return this.#ended;
 	}
 
-	/** DevHub ends it: the host is told, and the ledger lets go at once. */
+	/** The ledger lets go at once. */
 	stop(): void {
 		if (this.#stopped) return;
 		this.#stopped = true;
@@ -213,7 +161,7 @@ class HostedEntry {
 		this.gone(this, "detached");
 	}
 
-	/** The host says it has ended (or the host itself has). */
+	/** As the host says it, or because the host itself has ended. */
 	ended(reason: ViewEnd): void {
 		if (this.#ended) return;
 		this.#ended = true;
@@ -226,7 +174,7 @@ class HostedEntry {
 
 export class AttachmentManager {
 	private readonly attachments = new Map<AttachmentId, HostedEntry>();
-	/** Every hosted client until the host says it has ended, ledger or not. */
+	/** Until the host says it has ended, in the ledger or not. */
 	private readonly hostedClients = new Map<AttachmentId, HostedEntry>();
 	private readonly inFlight = new Map<number, InFlightAttach>();
 	private nextAttachKey = 1;
@@ -239,9 +187,8 @@ export class AttachmentManager {
 		this.randomBytes = options.randomBytes;
 		this.onEndedByItself = options.onEndedByItself;
 		this.hosted = options.hosted;
-		// The ledger starts somewhere unguessable, so a generation from one run
-		// of the app is not a usable capability in the next.
-		// Six bytes: unguessable, and still an exact integer.
+		// Unguessable, so a generation from one run of the app is not a usable
+		// capability in the next. Six bytes: still an exact integer.
 		const seed = this.randomBytes(6);
 		let value = 0;
 		for (const byte of seed) value = value * 256 + byte;
@@ -253,14 +200,12 @@ export class AttachmentManager {
 	}
 
 	/**
-	 * Claim the in-flight ledger for one attach.
-	 *
-	 * An owner — one surface of one page — has one attach at a time, so an
-	 * older attach by the same owner, or for the same terminal, is superseded
-	 * here, before either can publish. A sibling surface of the same page is a
-	 * different owner and is left alone. The superseded entry stays in the
-	 * ledger until its permit is released, which is what gives its publisher a
-	 * definitive stale answer instead of a timing-dependent lookup.
+	 * An owner has one attach at a time, so an older attach by the same owner, or
+	 * for the same terminal, is superseded here, before either can publish: its
+	 * token is cancelled, so what it waits on stops, and no surface is handed a
+	 * receipt for a client that has already been replaced. The superseded entry
+	 * stays in the ledger until its permit is released, which is what gives its
+	 * publisher a definitive stale answer instead of a timing-dependent lookup.
 	 */
 	beginAttach(
 		target: TerminalTarget,
@@ -302,23 +247,13 @@ export class AttachmentManager {
 	}
 
 	/**
-	 * One surface's previous client goes before its next one exists: a surface
-	 * that remounts, or that is opened in another page, replaces its own client
-	 * and nobody else's. The sibling surfaces of this page keep theirs.
+	 * A surface that remounts, or that is opened in another page, replaces its own
+	 * client and nobody else's, before its next one exists.
 	 */
 	private replaceSurface(surfaceKey: string): void {
 		for (const existing of [...this.attachments.values()]) {
 			if (existing.surfaceKey === surfaceKey) existing.stop();
 		}
-	}
-
-	private launchOf({ client, size }: AttachContext): PtyLaunch {
-		return {
-			...client,
-			args: controlArgv(client.args),
-			pipes: true,
-			...size,
-		};
 	}
 
 	private finished(entry: HostedEntry, reason: ViewEnd): void {
@@ -333,12 +268,9 @@ export class AttachmentManager {
 	}
 
 	/**
-	 * Publish one resolved client as this surface's attachment, in the pty
-	 * host, once its machine has said what to run (`Runtime.ptyPlan`).
-	 *
 	 * The client is in the ledger from before the host is asked, so an end the
-	 * host reports at any point finds it; an attach superseded while the host
-	 * was starting it is stopped there and refused as stale.
+	 * host reports at any point finds it; an attach superseded while the host was
+	 * starting it is stopped there and refused as stale.
 	 */
 	async attach(
 		permit: AttachPermit,
@@ -351,7 +283,7 @@ export class AttachmentManager {
 		// What its machine refuses is the machine's (`terminalFailureFromPort`):
 		// `pty_unavailable` is said of the pty host, and its pane says that
 		// DevHub's terminals stopped.
-		const plan = context.plan(this.launchOf(context));
+		const plan = context.plan(controlLaunch(context.client, context.size));
 		if (plan === undefined) throw new TerminalFailure("pty_unavailable");
 		const route = context.route;
 		this.replaceSurface(context.surfaceKey);
@@ -393,8 +325,7 @@ export class AttachmentManager {
 			throw new TerminalFailure("stale_target");
 		}
 		if (entry.isEnded || this.attachments.get(id) !== entry) {
-			// It ended, or was replaced, while it was being started; its last
-			// message has said so to the page.
+			// Its last message has said so to the page.
 			throw new TerminalFailure("channel_closed");
 		}
 		return {
@@ -405,7 +336,6 @@ export class AttachmentManager {
 		};
 	}
 
-	/** A hosted client ended, as the pty host says (or because it did). */
 	hostedEnded(id: AttachmentId, reason: ViewEnd): void {
 		const entry = this.hostedClients.get(id);
 		if (entry === undefined) return;
@@ -413,12 +343,12 @@ export class AttachmentManager {
 		entry.ended(reason);
 	}
 
-	/** The pty host generation a client was started in. */
+	/** The pty host's generation the client was started in. */
 	hostedGeneration(id: AttachmentId): number | undefined {
 		return this.attachments.get(id)?.generation;
 	}
 
-	/** Idempotent for the exact handle; a different handle is never inferred. */
+	/** Idempotent for the exact handle. */
 	detach(identity: RequestIdentity): void {
 		const existing = this.attachments.get(identity.attachmentId);
 		if (!existing) return;
@@ -429,9 +359,8 @@ export class AttachmentManager {
 	}
 
 	/**
-	 * Every client a page holds goes, and every attach it has in flight is
-	 * cancelled. This is the page-scoped release — a window closing, a page
-	 * reloading — and the only path that takes a page's surfaces as a group.
+	 * A window closing, a page reloading: the only path that takes a page's
+	 * surfaces as a group.
 	 */
 	detachView(viewLabel: string): void {
 		for (const inFlight of this.inFlight.values()) {
@@ -462,11 +391,21 @@ export class AttachmentManager {
 }
 
 /**
- * The attach argv as a control client's: `-C` before `attach-session`, the
- * rest (the socket, the config, the exact session) as it was.
+ * `-C` before `attach-session`, the rest (the socket, the config, the exact
+ * session) as it was.
  */
 export function controlArgv(args: readonly string[]): readonly string[] {
 	const at = args.indexOf("attach-session");
 	if (at < 0) throw new TerminalFailure("invalid_request");
 	return [...args.slice(0, at), "-C", ...args.slice(at)];
 }
+
+export const controlLaunch = (
+	client: AttachedClient,
+	size: TerminalSize,
+): PtyLaunch => ({
+	...client,
+	args: controlArgv(client.args),
+	pipes: true,
+	...size,
+});

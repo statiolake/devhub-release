@@ -1,5 +1,3 @@
-/** A side question: asked, answered in its two ways, waited for and kept. */
-
 import { HandClock } from "../../../model/clock.testKit.js";
 import { ASIDE_TIMEOUT_MS } from "../../../model/aside.js";
 import { conversationWith, claudeOn } from "./ports.testKit.js";

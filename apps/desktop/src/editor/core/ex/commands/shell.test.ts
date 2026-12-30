@@ -1,8 +1,4 @@
-/**
- * `:!`, filters, `:r !`, `:w !`, `!` and `%` expansion. The shell is a fake
- * the test answers by hand.
- */
-
+import { ok } from "../../../../model/result.js";
 import { coded } from "../../../../model/vimErrors";
 import type {
   ShellOutcome,
@@ -11,7 +7,7 @@ import type {
 import { describe, expect, it } from "vitest";
 import type { ShellHost } from "../../context";
 import { defineEx } from "../../registry";
-import { vim, type Vim } from "../../vim.testKit";
+import { said, vim, type Vim } from "../../vim.testKit";
 import {
   expandShellBang,
   expandShellPercent,
@@ -47,12 +43,14 @@ class FakeShell implements ShellHost {
   /** Answer the last start: each request gets the output. */
   answer(...outputs: (string | { output: string; code: number })[]): void {
     const job = this.started[this.started.length - 1];
-    job.done({
-      results: outputs.map((o) => {
-        const r = typeof o === "string" ? { output: o, code: 0 } : o;
-        return { output: r.output, code: r.code, signal: null };
-      }),
-    });
+    job.done(
+      ok(
+        outputs.map((o) => {
+          const r = typeof o === "string" ? { output: o, code: 0 } : o;
+          return { output: r.output, code: r.code, signal: null };
+        }),
+      ),
+    );
   }
 }
 
@@ -95,8 +93,6 @@ function shellVim(notation: string): { v: Vim; sh: FakeShell } {
   Object.assign(v.services as object, { shell: sh });
   return { v, sh };
 }
-
-const said = (v: Vim) => v.engine.message?.text;
 
 describe("expansion", () => {
   it("! is the previous command, \\! and \\% themselves", () => {

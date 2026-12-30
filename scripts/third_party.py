@@ -1,31 +1,10 @@
 #!/usr/bin/env python3
 """What DevHub redistributes, under which licence, and where its text and source are.
 
-One list (`components`), taken from what the build itself pins: the tools'
-`Source`s and patches (`build_tmux.py`, `build_bash.py`, `build_openssh.py`),
-whisper.cpp's and libghostty-vt's tags (`build_whisper.py`,
-`build_libghostty_vt.py`), ripgrep, Node.js and Alpine's libraries
-(`apps/desktop/product.json`), Electron (`apps/desktop/package.json`), the
-`devhub` command's Go modules (`cli/go.mod`), and every npm package the app
-carries, walked from `apps/desktop/package.json` through the installed
-tree. What has no manifest to read it from (musl, the fonts and icons
-inlined in DevHub's own sources, the types vendored from Codex) is
-written here, in `HAND_WRITTEN`, and nowhere else.
-
-Everything else derives from the list:
-
-- `distribution/THIRD-PARTY-NOTICES.txt` is its rendering (`--write`;
-  `third_party_test.py` fails when the committed file is not what it
-  renders, so a pin moved without the notice moving fails the tests).
-- `write_licenses` puts every licence text in the bundle's
-  `Contents/Resources/licenses` (`package-nightly.py`), the npm packages'
-  in one generated file, `npm-packages.txt`.
-- `bundle_faults` reads a bundle and names every shipped component that
-  has no entry or no licence text (`smoke_packaged_app.py` runs it).
-- `--sources DIR` fetches the source of every tool DevHub builds and of the
-  GCC runtime libraries it carries from Alpine, each checked against its
-  pin, with the patches and the build scripts: what each nightly release
-  attaches (`.github/workflows/nightly.yml`).
+One list (`components`), taken from what the build itself pins. What has no manifest to read it
+from (musl, the fonts and icons inlined in DevHub's own sources, the types vendored from Codex)
+is written here and nowhere else. What is rendered from the list, and what it is checked by:
+`docs/bundled-binaries.md`, "Licences and source".
 
     scripts/third_party.py --write              render THIRD-PARTY-NOTICES.txt
     scripts/third_party.py --check              fail when it is not up to date
@@ -61,14 +40,9 @@ NOTICE_FILE = REPO_ROOT / "distribution" / "THIRD-PARTY-NOTICES.txt"
 LICENSES_DIR = REPO_ROOT / "distribution" / "licenses"
 DESKTOP_MANIFEST = json.loads((DESKTOP_DIR / "package.json").read_text())
 
-# What the bundle's licence directory holds besides `distribution/licenses/`:
-# written by `write_licenses`, named here so the notice and the checks name
-# the same files.
 NPM_PACKAGES_FILE = "npm-packages.txt"
 SOURCES_ASSET = "DevHub-third-party-sources.tar"
 
-# Each tool source's licence, by its `Source.name`. A `Source` added to a
-# build script without one here fails `third_party_test.py`.
 TOOL_LICENCES = {
 	"tmux": "ISC",
 	"libevent": "BSD-3-Clause",
@@ -79,15 +53,8 @@ TOOL_LICENCES = {
 	"zlib": "Zlib",
 }
 
-# The source of the GCC runtime libraries the musl Node.js tarballs carry
-# (`nodeMuslLibraries` in product.json: Alpine's `libgcc_s.so.1` and
-# `libstdc++.so.6`, as Alpine built them): GCC's release tarball, and
-# Alpine's recipe and patches at the aports commit those packages were built
-# from. `third_party_test.py` fails when the shipped packages' version is not
-# ALPINE_GCC_PACKAGE. It does not check that ALPINE_APORTS_COMMIT is those
-# packages' commit: whoever moves the pin reads it from the new .apk's
-# `.PKGINFO` (`tar xzOf <file>.apk .PKGINFO`, the `commit =` line). The recipe
-# at that commit names the tarball and its sha512.
+# The GCC runtime libraries the musl Node.js tarballs carry; how to move these pins:
+# `docs/bundled-binaries.md`, "Licences and source".
 ALPINE_GCC_PACKAGE = "14.2.0-r4"
 ALPINE_GCC = Source(
 	name="gcc",
@@ -102,11 +69,9 @@ ALPINE_APORTS_COMMIT = "1a03a2a9c9e77f1a07d48b6f6805e72c8c63c03f"
 
 @dataclass(frozen=True)
 class Component:
-	"""One thing DevHub redistributes, as the notice states it.
-
-	`texts` are where its licence texts are in the bundle, relative to
-	`Contents/Resources`. `sources` are the pinned files its source is
-	(a tool DevHub builds, and Alpine's GCC runtime); empty for the rest.
+	"""`texts` are where its licence texts are in the bundle, relative to
+	`Contents/Resources`. `sources` are the pinned files its source is, for a
+	tool DevHub builds and for Alpine's GCC runtime; empty for the rest.
 	"""
 
 	name: str
@@ -121,7 +86,6 @@ class Component:
 
 
 def _pinned_in(path: str, pattern: str) -> str:
-	"""What was fetched, as the file it was fetched into says it."""
 	found = re.search(pattern, (REPO_ROOT / path).read_text(encoding="utf-8"))
 	if found is None:
 		raise SystemExit(f"{path} does not say what it was fetched from ({pattern})")
@@ -129,7 +93,6 @@ def _pinned_in(path: str, pattern: str) -> str:
 
 
 def _tool_components() -> list[Component]:
-	"""tmux, bash and OpenSSH, with what is linked into each, from their `Source`s."""
 	tools = (
 		("tmux", build_tmux.SOURCES, "the tmux DevHub runs, and each Linux host's (static, musl)"),
 		("bash", build_bash.SOURCES, "the shell Claude Agents run in, and each Linux host's (static, musl)"),
@@ -173,7 +136,6 @@ def _tool_components() -> list[Component]:
 
 
 def _go_requires(go_mod: str) -> list[str]:
-	"""The modules `cli/go.mod` requires, `path version` each."""
 	requires = []
 	block = False
 	for line in go_mod.splitlines():
@@ -190,7 +152,6 @@ def _go_requires(go_mod: str) -> list[str]:
 
 
 def components() -> list[Component]:
-	"""Everything DevHub redistributes, from the build's own pins."""
 	electron = DESKTOP_MANIFEST["devDependencies"]["electron"]
 	listed = [
 		Component(
@@ -256,7 +217,7 @@ def components() -> list[Component]:
 				name=f"Alpine {Path(library['url']).name.rsplit('-', 2)[0]}",
 				version=Path(library["url"]).name.removesuffix(".apk").rsplit("-", 2)[1],
 				licence="GPL-3.0-or-later WITH GCC-exception-3.1",
-				where=f"`{Path(library['file']).name}` in the {build} Node.js tarball (Alpine v3.21's package)",
+				where=f"`{Path(library['file']).name}` in the {build} Node.js tarball (Alpine {Path(library['url']).parts[3]}'s package)",
 				texts=("licenses/GPL-3.0.txt", "licenses/GCC-Runtime-Library-Exception-3.1.txt"),
 				upstream=library["url"],
 				sources=(ALPINE_GCC,),
@@ -324,7 +285,6 @@ def components() -> list[Component]:
 	return listed
 
 
-# What no manifest states: written here once.
 HAND_WRITTEN = (
 	Component(
 		name="Codicons",
@@ -412,7 +372,6 @@ def _wrap(text: str, indent: str, width: int = 78) -> list[str]:
 
 
 def render_notice(listed: list[Component] | None = None) -> str:
-	"""THIRD-PARTY-NOTICES.txt, from `components`."""
 	listed = components() if listed is None else listed
 	out = [
 		"DevHub — third-party notices",
@@ -465,10 +424,9 @@ def render_notice(listed: list[Component] | None = None) -> str:
 
 # --- the npm packages ------------------------------------------------------
 
-# Every package reachable from `roots` through `dependencies` and installed
-# `optionalDependencies`, one entry per installed directory (so two versions
-# of one name are two entries), by Node's own resolver: the only thing that
-# reads pnpm's layout.
+# Each package is looked for as Node would, from the one that depends on it: the
+# layout pnpm installs in is its own to change. One entry per installed
+# directory, so two versions of one name are two entries.
 CLOSURE_HELPER = """
 const fs = require('node:fs');
 const path = require('node:path');
@@ -513,7 +471,6 @@ console.log(JSON.stringify([...found].map(([directory, manifest]) => ({
 
 
 def npm_closure(roots: list[str], base: Path = DESKTOP_DIR) -> list[dict]:
-	"""`roots` as `base` sees them installed and everything they depend on: `directory`, `name`, `version`, `license`."""
 	result = subprocess.run(
 		["node", "-e", CLOSURE_HELPER, str(base), *roots],
 		cwd=base, capture_output=True, text=True,
@@ -553,10 +510,9 @@ def _package_at(directory: Path, name: str, version: str, license_field) -> NpmP
 
 
 def npm_packages(carried: Path | None = None, base: Path = DESKTOP_DIR) -> list[NpmPackage]:
-	"""Every npm package the app carries: apps/desktop's production
-	dependencies and everything they depend on, as installed, and each
-	package in `carried` (a bundle's `node_modules`, what the main process
-	imports, devDependencies among them)."""
+	"""apps/desktop's production dependencies and all they depend on, as installed,
+	and each package in `carried` (a bundle's `node_modules`, what the main
+	process imports, devDependencies among them)."""
 	roots = sorted(DESKTOP_MANIFEST["dependencies"])
 	packages = {}
 	for entry in npm_closure(roots, base):
@@ -570,7 +526,6 @@ def npm_packages(carried: Path | None = None, base: Path = DESKTOP_DIR) -> list[
 
 
 def render_npm_packages(packages: list[NpmPackage]) -> str:
-	"""`npm-packages.txt`: every package and version, its licence, and its licence files' texts."""
 	out = [
 		"npm packages DevHub carries",
 		"===========================",
@@ -597,7 +552,6 @@ def render_npm_packages(packages: list[NpmPackage]) -> str:
 
 
 def write_licenses(resources: Path, electron_dir: Path) -> None:
-	"""`resources/licenses`: every licence text the notice names under `licenses/`."""
 	licenses = resources / "licenses"
 	licenses.mkdir(parents=True, exist_ok=True)
 	for source, name in (
@@ -615,7 +569,6 @@ def write_licenses(resources: Path, electron_dir: Path) -> None:
 
 
 def _installed_packages(node_modules: Path) -> list[tuple[Path, str, str, dict]]:
-	"""Each package in a `node_modules`: its directory, name, version and manifest."""
 	found = []
 	for manifest in sorted(node_modules.glob("*/package.json")) + sorted(node_modules.glob("@*/*/package.json")):
 		data = json.loads(manifest.read_text())
@@ -624,11 +577,7 @@ def _installed_packages(node_modules: Path) -> list[tuple[Path, str, str, dict]]
 
 
 def bundle_faults(resources: Path) -> list[str]:
-	"""What `Contents/Resources` ships without its notice entry or licence text.
-
-	Read from the bundle, not from the list: each tool directory, each
-	host tool in the manifest, each package in `node_modules`, the speech
-	recogniser, and each text the notice names."""
+	"""Read from the bundle, not from the list."""
 	faults = []
 	licenses = resources / "licenses"
 	notice = licenses / NOTICE_FILE.name
@@ -675,7 +624,6 @@ def bundle_faults(resources: Path) -> list[str]:
 
 
 def _copy_build_scripts(into: Path) -> list[str]:
-	"""The scripts that built the tools, as they are at this commit."""
 	into.mkdir(parents=True, exist_ok=True)
 	names = []
 	for path in sorted(
@@ -696,7 +644,7 @@ def _copy_build_scripts(into: Path) -> list[str]:
 
 
 def _archive_commit(repository: str, ref: str, commit: str, path: str, prefix: str, archive: Path) -> None:
-	"""`path` ("" for all) of `repository` at `ref`, as a tar.gz, once `ref` is the pinned `commit`."""
+	"""Once `ref` is the pinned `commit`. `path` is "" for all of the repository."""
 	archive.parent.mkdir(parents=True, exist_ok=True)
 	with tempfile.TemporaryDirectory() as clone:
 		git = ["git", "-C", clone]
@@ -714,11 +662,8 @@ def _archive_commit(repository: str, ref: str, commit: str, path: str, prefix: s
 
 
 def collect_sources(out: Path) -> list[str]:
-	"""Every source a release attaches, fetched and checked against its pin, into `out`.
-
-	Returns the lines of its `SOURCES.txt`. Fails on the first source that
-	cannot be fetched or does not match: a release without its source is not
-	published."""
+	"""Fails on the first source that cannot be fetched or does not match: a release
+	without its source is not published. Returns the lines of its `SOURCES.txt`."""
 	out.mkdir(parents=True, exist_ok=True)
 	lines = [
 		"The source of every tool DevHub builds and ships, and of the GCC runtime",
@@ -765,7 +710,7 @@ def collect_sources(out: Path) -> list[str]:
 
 
 def pack(directory: Path, archive: Path) -> None:
-	"""`directory` as one uncompressed tar (its contents are compressed already)."""
+	"""Uncompressed: what `directory` holds is compressed already."""
 	archive.parent.mkdir(parents=True, exist_ok=True)
 	with tarfile.open(archive, "w") as tar:
 		tar.add(directory, arcname=archive.name.removesuffix(".tar"))

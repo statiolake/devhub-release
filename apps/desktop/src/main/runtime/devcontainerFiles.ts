@@ -1,19 +1,9 @@
 /**
  * What a dev container's build draws in, fixed by its content
- * (`docs/container-workspaces.md`): the definition, everything in the folder's
- * `.devcontainer`, where the CLI wants a feature of the folder's own, and each
- * file one of those names, and that one names in turn: a Dockerfile, a Compose
- * file and what it builds from or extends, a script a command runs. What the
- * person says yes to is this, so a build is of these contents or is asked
- * about again (`devcontainer.ts`).
- *
- * A file is "named" when a word of the text is its path, from the text's own
- * folder, the definition's or the Workspace's. The formats are not read: a
- * word too many only fixes a file too many.
- *
- * Not in it: what an image's build copies in by a whole folder or a pattern,
- * and what a program finds for itself (`make`'s Makefile). They are the
- * folder's, which the person trusts, and are not what the question tells.
+ * (`docs/container-workspaces.md`, "Attaching and creating", says which files).
+ * The formats are not read: a word of a text that is a path, from the text's
+ * own folder, the definition's or the Workspace's, names a file, and a word too
+ * many only fixes a file too many.
  */
 
 import type { BuiltContainer } from "./buildLog.js";
@@ -30,22 +20,19 @@ import type { ExecLimits, Runtime } from "./runtime.js";
 import { withFolder } from "./worktreeMount.js";
 import { isAbsolutePath } from "../../model/pathNames.js";
 import { STDERR_KEPT } from "../../model/programSaid.js";
+import { succeeded } from "../../model/endedWords.js";
 
 export interface DrawnIn {
-	/** The definition's text; `undefined` when it cannot be read. */
 	readonly definition: string | undefined;
-	/** The contents as one value: equal only when every one is. */
 	readonly digest: string;
-	/** Files whose content is not in `digest` (too large, not readable, too many): only their size is. */
+	/** Too large, not readable or too many: only their size is in `digest`. */
 	readonly unread: readonly string[];
 }
 
-/** The largest file read, and the most read of all of them. */
+/** The largest file read, and the most of all of them. */
 const FILE_BYTES = 1024 * 1024;
 const ALL_BYTES = 16 * 1024 * 1024;
-/** The most files read. */
 const FILES = 1000;
-/** The longest word that is asked about as a path. */
 const WORD_LENGTH = 1024;
 const READ_TIMEOUT_MS = 60_000;
 
@@ -87,7 +74,6 @@ const READ_SCRIPT = [
 /** The parts of a line a path may be: between blanks, quotes and what shells, JSON and YAML put around a word. */
 const WORD = /[^\s"'`;&|()<>{}[\],=:]+/gu;
 
-/** The paths `text`, the file at `path`, may name. */
 function* named(
 	text: string,
 	path: string,
@@ -135,7 +121,6 @@ function* named(
 	}
 }
 
-/** What the build of `configFile` in `folder` draws in, as it is now. */
 export async function drawnIn(
 	machine: Pick<Runtime, "exec">,
 	folder: string,
@@ -152,6 +137,7 @@ export async function drawnIn(
 		posix.join(folder, ".env"),
 	];
 	let bytes = ALL_BYTES;
+	// All of it: the CLI wants a feature of the folder's own there.
 	let directory = posix.join(folder, ".devcontainer");
 	while (next.length > 0) {
 		const result = await machine.exec({
@@ -166,7 +152,7 @@ export async function drawnIn(
 			cancel: new CancellationToken(),
 			limits: LIMITS,
 		});
-		if (result.code !== 0)
+		if (!succeeded(result))
 			throw portFailure("failed", {
 				reason: {
 					message: `The files ${configFile} is built from could not be read, so nothing was built: ${whyFailed(result)}. Reopen in Container again.`,

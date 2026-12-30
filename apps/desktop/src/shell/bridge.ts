@@ -1,25 +1,19 @@
 /**
  * The bridge this page was loaded with.
  *
- * `window.devhub` is `unknown` here on purpose. Its shape is decided by which
- * preload main loaded, and main loads a different one per page
- * (`preload/<page>.ts`, and `ipc/contract.ts` for what each of them is), so
- * there is no one type it could be declared as without declaring that every
- * page can reach every member, which none can.
- * A page names its own bridge once, in its own `client.ts`, and everything on
+ * `window.devhub` is `unknown` here on purpose: main loads a different preload
+ * per page (`ipc/contract.ts`), so there is no one type it could be declared as
+ * without declaring that every page can reach every member, which none can. A
+ * page names its own bridge once, in its own `client.ts`, and everything on
  * that page reads it from there.
  *
- * The contract is the preload: nothing stands between it and a component, and
- * a test stubs `window.devhub` the way the preload fills it.
+ * Nothing stands between the preload and a component, and a test stubs
+ * `window.devhub` the way the preload fills it.
  */
 
 declare global {
   interface Window {
-    /**
-     * Not `readonly`, and not typed: the terminal and agent surfaces augment
-     * this same global, a test assigns it, and every page gets a different
-     * shape of it. `pageBridge` is where it becomes something with members.
-     */
+    /** Not `readonly`: a test assigns it. */
     devhub?: unknown;
   }
 }
@@ -39,11 +33,8 @@ export function preloaded<Api>(
 }
 
 /**
- * The bridge, as this page's own interface.
- *
- * Its absence means the page was loaded without its preload, which is not a
- * state any page can work around: every one of them exists to draw something
- * main knows and it has just been told it cannot ask.
+ * The bridge, as this page's own interface. Its absence means the page was
+ * loaded without its preload, which is not a state any page can work around.
  */
 export function pageBridge<Api>(page: string): Api {
   return preloaded(window.devhub, `the ${page} page`, "devhub") as Api;

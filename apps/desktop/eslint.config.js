@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import eslint from "@eslint/js";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
@@ -8,6 +9,14 @@ const TESTS = [
   "**/*.{test,testKit,suite,fixture}.{ts,tsx}",
   "test/**/*.{ts,tsx}",
 ];
+
+/** The files of the Editor's registry: the patterns it is loaded by (`import.meta.glob`, whose words must stand there). */
+const REGISTRY_FILES = [
+  ...readFileSync(
+    `${import.meta.dirname}/src/editor/core/builtins.ts`,
+    "utf8",
+  ).matchAll(/^\s*"\.\/(.+\/\*\.ts)",$/gmu),
+].map(([, pattern]) => `src/editor/core/${pattern}`);
 
 export default tseslint.config(
   {
@@ -67,15 +76,7 @@ export default tseslint.config(
     // (`editor/core/builtins.ts`) and refuses what is no entry, state or
     // function as it is made: no Editor opens then, and the types say nothing.
     // What a call makes is told by the registry's test alone.
-    files: [
-      "motions",
-      "operators",
-      "textObjects",
-      "actions",
-      "insert",
-      "ex/commands",
-      "options",
-    ].map((folder) => `src/editor/core/${folder}/*.ts`),
+    files: REGISTRY_FILES,
     ignores: TESTS,
     rules: {
       "no-restricted-syntax": [

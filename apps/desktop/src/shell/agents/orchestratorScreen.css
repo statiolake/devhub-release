@@ -1,8 +1,8 @@
 /* The board, the stack of its pages, and what stands there before there is an
    orchestrator. */
 
-/* Focused itself only from script: the whole board has the keys, and
-   nothing on it is the one to ring. */
+/* Focused only from script: the whole board has the keys, and nothing on it is
+   the one to ring. */
 .orchestrator-board:focus {
   outline: none;
 }
@@ -12,9 +12,8 @@
   display: flex;
   overflow: hidden;
   position: relative;
-  /* A page: its pane's whole width (`PageApp`, the locked tab's first
-     pane), whatever it shows: a long code block or a diagram scrolls or
-     scales inside. */
+  /* Its pane's whole width, whatever it shows: a long code block or a diagram
+     scrolls or scales inside. */
   width: 100%;
   min-width: 0;
   height: 100%;
@@ -26,8 +25,8 @@
   -webkit-font-smoothing: antialiased;
 }
 
-/* Before the Orchestrator's Workspace is open the board is drawn beside
-   Start (`AgentsApp`): most of the area, a hairline between the two. */
+/* Before the Orchestrator's Workspace is open the board is drawn beside Start
+   (`AgentsApp`). */
 .orchestrator-board:not(:only-child) {
   width: round(clamp(380px, 72%, calc(100% - 320px)), 1px);
   border-right: var(--hairline) solid var(--line);
@@ -35,13 +34,8 @@
 
 /* ------------------------------------------------------------- the stack */
 
-/*
- * The board and an escalation are two pages of one stack, as in a Mac or
- * iOS navigation: opening one pushes it in from the trailing edge while the
- * board drifts back to the leading edge and fades; going back is the same,
- * reversed. Each layer fills the stage, so neither one's size ever depends
- * on the other, and only transform and opacity move.
- */
+/* `navStack.ts`. Each layer fills the stage, so neither one's size ever
+   depends on the other, and only transform and opacity move. */
 .orchestrator-stage {
   position: relative;
   overflow: hidden;
@@ -81,25 +75,16 @@
    transform would make the reading view the containing block of whatever the
    renderer pins to the window. A pop holds its end until it unmounts. */
 
-/* The page that comes in has the soft line at the side it covers from. */
 .orchestrator-stage[data-nav] > [data-layer="over"] {
   box-shadow: calc(-1 * var(--hairline)) 0 0 var(--line-soft);
 }
 
-/*
- * Each way has keyframes of a name of its own: Back brings another page while
- * the stack stays pushed, and only another name starts an animation again.
- *
- * Under Reduce Motion nothing slides: the page that comes or goes, opaque
- * while it covers the other, fades in its place (`--motion-travel` is its
- * opacity at the far end as well as its distance).
- *
- * Back and Forward run the same stack by direction, as a browser's pages do:
- * what Back brings comes in from the leading edge. Back onto an escalation
- * (the board was reached from it by its own way back) pushes it in from the left
- * while the board drifts right; Forward onto the board pops the escalation
- * off to the left. Same layers, same duration, transform and opacity only.
- */
+/* Each way has keyframes of a name of its own: Back brings another page while
+   the stack stays pushed, and only another name starts an animation again.
+
+   Under Reduce Motion the page that comes or goes, opaque while it covers the
+   other, fades in its place: `--motion-travel` is its opacity at the far end
+   as well as its distance. */
 .orchestrator-stage[data-arrived="back"][data-nav="push"]
   > [data-layer="under"] {
   animation-name: orchestrator-board-out-back;
@@ -221,8 +206,7 @@
   }
 }
 
-/* A column, so a pane shorter than what it says scrolls to all of it rather
-   than cutting it off; a folder's long path breaks where it must. */
+/* A column, so a pane shorter than what it says scrolls to all of it. */
 .orchestrator-start {
   position: absolute;
   display: flex;
@@ -233,8 +217,7 @@
   inset: 0;
 }
 
-/* Back on a page left open over the other (`orchestratorMemory.ts`): it is
-   shown where it was, without sliding in again. */
+/* Shown where it was left (`orchestratorMemory.ts`), without sliding in again. */
 .orchestrator-stage[data-restored][data-nav] > [data-layer] {
   animation: none;
 }

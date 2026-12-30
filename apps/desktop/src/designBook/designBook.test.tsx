@@ -1,17 +1,12 @@
 // @vitest-environment jsdom
 
 /**
- * The design book shows the app (`docs/design/book/`): every part on its pages
- * is the app's own component, drawn here and kept beside the pages, because a
- * page opened from disk runs no React. The book's script asks for a part by
- * name and by what it says of it (`drawn` in `book.js`); its pages are run
- * here to hear what they ask for.
+ * Runs the design book's pages (`docs/design-language.md`) to hear which parts
+ * they ask for, and holds `drawn.js` and `drawn.css` to what the app draws now.
  *
- * `drawn.js` holds the parts and `drawn.css` what a sheet cannot give a page
- * that stands still: the theme's colours, the app's rules for a part under the
- * pointer or with the keys, and the pictures its sheets mask with. `pnpm book`
- * writes both anew; a component, a sheet or a page changed without it fails
- * here.
+ * `drawn.css` has what a sheet cannot give a page that stands still: the
+ * theme's colours, the app's rules for a part under the pointer or with the
+ * keys, and the pictures its sheets mask with.
  */
 
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -43,7 +38,6 @@ const BOOK = join(SRC, "../../../docs/design/book");
 const read = (name: string) => readFileSync(join(BOOK, name), "utf8");
 const pages = readdirSync(BOOK).filter((name) => name.endsWith(".html"));
 
-/** Every part the book's pages ask for, by the key they ask with. */
 function askedFor(): readonly string[] {
   const asked = new Set<string>();
   const DRAWN = new Proxy(
@@ -107,7 +101,7 @@ async function draw(key: string): Promise<string> {
   });
 }
 
-/** What a theme gives the page (`paletteVariables`), light and dark as one. */
+/** Light and dark as one. */
 function themeRule(): string {
   const of = (name: string) => {
     const theme = DEVHUB_THEMES.find((one) => one.name === name);
@@ -131,7 +125,7 @@ const HELD: readonly (readonly [RegExp, string])[] = [
   [/:hover/gu, ':is([data-held="hover"], [data-held="pressed"])'],
   [/:active(?![-\w])/gu, '[data-held="pressed"]'],
 ];
-/** The sheets of what a figure shows in a state (`held` in `book.js`). */
+/** The sheets of what a figure shows held in a state (`held` in `book.js`). */
 const HELD_SHEETS = [
   "shell/styles/tokens.css",
   "shell/styles/macos.css",
@@ -166,7 +160,6 @@ function blocks(css: string): readonly Block[] {
   }
 }
 
-/** The rules of `css` for a pointer or the keys on a part, for one that stands still. */
 function heldRules(css: string): string {
   return blocks(css)
     .map(({ head, body }) => {
@@ -191,8 +184,8 @@ function heldRules(css: string): string {
 }
 
 /**
- * The app's rules that mask with a picture file, the picture in them: a page
- * read from disk may not mask with another file.
+ * A page read from disk may not mask with another file, so the picture itself
+ * is put in the rule.
  */
 function maskRules(path: string): string {
   const folder = dirname(join(SRC, path));
@@ -212,7 +205,6 @@ function maskRules(path: string): string {
       .join("\n");
   return masked(plain(readFileSync(join(SRC, path), "utf8")));
 }
-/** The sheets that mask with a picture file. */
 const MASK_SHEETS = [
   "shell/styles/dialogs.css",
   "shell/styles/buttons.css",
@@ -228,7 +220,6 @@ const heldSheets = () =>
 const SAID_BY =
   "Written by `pnpm book` in apps/desktop (src/designBook/designBook.test.tsx); not edited.";
 
-/** `pnpm book` writes a file beside the pages; a test run holds it to `now`. */
 function kept(name: string, now: string): void {
   const path = join(BOOK, name);
   if (process.env.DEVHUB_BOOK === "write") {

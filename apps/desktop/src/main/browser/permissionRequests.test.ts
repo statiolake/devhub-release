@@ -1,20 +1,26 @@
-/** What Chromium asks of a profile, and what the person is asked of it (`session.ts`, `handlePermissions`). */
-
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import { BrowserFile } from "./browserFile.js";
-import { handlePermissions } from "./session.js";
+import { browserSession, handlePermissions } from "./session.js";
+import type { BrowserSessionHooks } from "./session.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
-vi.mock("../electron.js", () => ({ electron: {} }));
+const electron = vi.hoisted(() => ({
+	session: { fromPartition: (_partition: string): unknown => undefined },
+}));
+vi.mock("../electron.js", () => ({ electron }));
 
 const SITE = "https://a.example.com";
 
-/** A profile whose person has said `said`, and answers yes to what they are asked. */
-function profile(said: Readonly<Record<string, boolean>> = {}) {
+/** The person has said `said`, and answers `answer` to what they are asked. */
+function profile(
+	said: Readonly<Record<string, boolean>> = {},
+	answer = () => Promise.resolve(true),
+) {
 	const asked: (readonly string[])[] = [];
+	const outside: string[] = [];
 	let request: (...args: unknown[]) => void = () => undefined;
 	let check: (...args: unknown[]) => boolean = () => false;
 	handlePermissions(
@@ -24,17 +30,23 @@ function profile(said: Readonly<Record<string, boolean>> = {}) {
 		}),
 		(_contents, permissions) => {
 			asked.push(permissions);
-			return Promise.resolve(true);
+			return answer();
 		},
 		(_contents, permission) => said[permission],
-		() => undefined,
+		(_contents, url) => outside.push(url),
 	);
 	return {
 		asked,
-		request: (permission: string, mediaTypes?: readonly string[]) =>
-			new Promise<boolean>((answer) => {
-				request({ getURL: () => SITE }, permission, answer, {
+		outside,
+		request: (
+			permission: string,
+			mediaTypes?: readonly string[],
+			externalURL?: string,
+		) =>
+			new Promise<boolean>((answered) => {
+				request({ getURL: () => SITE }, permission, answered, {
 					requestingUrl: `${SITE}/call`,
+					externalURL,
 					...(mediaTypes === undefined ? {} : { mediaTypes }),
 				});
 			}),
@@ -54,6 +66,48 @@ describe("what is granted without asking", () => {
 		expect(held.check(copy)).toBe(false);
 		expect(await held.request("notifications")).toBe(false);
 		expect([...open.asked, ...held.asked]).toEqual([]);
+	});
+});
+
+describe("another app", () => {
+	it("is never Chromium's to open, whatever was said: the link goes to the person", async () => {
+		const { asked, outside, request, check } = profile({ openExternal: true });
+		expect(
+			await request("openExternal", undefined, "zoommtg://example.com/join"),
+		).toBe(false);
+		expect(outside).toEqual(["zoommtg://example.com/join"]);
+		expect(check("openExternal")).toBe(false);
+		expect(asked).toEqual([]);
+	});
+});
+
+describe("an ask nobody answered", () => {
+	it("is refused", async () => {
+		const { request } = profile({}, () => Promise.reject(new Error("gone")));
+		expect(await request("geolocation")).toBe(false);
+	});
+});
+
+describe("the profile the person signs in with", () => {
+	it("opens no local file", async () => {
+		const schemes = new Map<string, (request: Request) => unknown>();
+		electron.session.fromPartition = () =>
+			fakeOf<Electron.Session>("Session", {
+				getUserAgent: () => "",
+				setUserAgent: () => undefined,
+				setPermissionRequestHandler: () => undefined,
+				setPermissionCheckHandler: () => undefined,
+				on: () => undefined,
+				protocol: {
+					handle: (scheme: string, how: (request: Request) => unknown) =>
+						schemes.set(scheme, how),
+				},
+			});
+		browserSession(fakeOf<BrowserSessionHooks>("BrowserSessionHooks", {}));
+		const answer = (await schemes.get("file")?.(
+			new Request("file:///etc/hosts"),
+		)) as Response;
+		expect(answer.ok).toBe(false);
 	});
 });
 

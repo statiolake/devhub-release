@@ -8,10 +8,6 @@
  * rectangle is the same pure function of the three (`model/windowLayout.ts`),
  * so a drag moves every region it touches in the same frame, with no round
  * trip: main learns where the person let go, as an intent, and nothing else.
- *
- * All three are parts of the document's Model (`model/documentModel.ts`);
- * the layout is derived from them once per change, whoever reads it, and a
- * reader takes only its own part of it (`useWindowLayout`).
  */
 
 import type { OpenModal } from "../../ipc/modals";
@@ -41,15 +37,12 @@ export interface WindowLayout {
   readonly size: Size;
   /** The model's state with the preview over it: what is drawn now. */
   readonly state: LayoutState | undefined;
-  /** Everything the rectangles are a function of. */
   readonly input: LayoutInput | undefined;
-  /** Every region, in draw order (`windowRegions`). */
   readonly regions: readonly PlacedChild[];
   readonly modals: readonly OpenModal[];
   readonly preview: LayoutPreview;
 }
 
-/** The parts of the Model the layout is a function of. */
 export const LAYOUT_PARTS = [
   "arrangement",
   "modals",
@@ -85,11 +78,7 @@ let laid:
     }
   | undefined;
 
-/**
- * The window's layout, from the Model: derived once per change of what it
- * is a function of, whoever asks, and every region the last one's object
- * where it did not move.
- */
+/** The window's layout, derived once per change of `LAYOUT_PARTS`, whoever asks. */
 export function windowLayout(model: Model): WindowLayout {
   const { arrangement, modals, size, preview } = model;
   if (
@@ -135,26 +124,14 @@ export function windowLayout(model: Model): WindowLayout {
   return layout;
 }
 
-/**
- * A view of the window's layout: the caller is drawn again only when what
- * `select` derives from it changes (`useModel`).
- */
 export function useWindowLayout<T>(select: (layout: WindowLayout) => T): T {
   return useModel(LAYOUT_PARTS, (model) => select(windowLayout(model)));
 }
 
-/**
- * What the pointer is saying now changes: a divider moved, the compact
- * Sidebar floated. Drawn in the same frame by every region it moves.
- */
 export function previewLayout(change: LayoutPreviewChange): void {
   documentModel().preview(change);
 }
 
-/**
- * What the pointer said of `part` is main's from here: drawn until main's
- * answer is (`DocumentModel.previewUntil`).
- */
 export function previewUntil(
   part: keyof LayoutPreview,
   answered: Promise<unknown>,
@@ -188,10 +165,8 @@ export function installPointerWatch(): () => void {
 }
 
 /**
- * Whether the pointer is somewhere the floating Sidebar belongs to (its
- * card, or the tooltip one of its rows raised), and whether the window is
- * in front: what the floating Sidebar asks when its grace is up
- * (`useSidebarOverlay.ts`).
+ * Whether the pointer is the floating Sidebar's (`sidebarOverlayHolds`), and
+ * whether the window is in front.
  */
 export function sidebarPointer(): { inside: boolean; active: boolean } {
   const active = document.hasFocus();
@@ -208,7 +183,6 @@ export function sidebarPointer(): { inside: boolean; active: boolean } {
   };
 }
 
-/** The state as drawn: the model's, with what the document says over it. */
 export function previewed(
   state: LayoutState,
   preview: LayoutPreview,

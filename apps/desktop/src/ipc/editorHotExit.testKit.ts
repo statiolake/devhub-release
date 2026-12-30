@@ -1,8 +1,5 @@
-/** A whole one of what `ipc/editorHotExit.ts` declares, for the tests that make them. */
-
 import type { EditorHotExitBufferWire } from "./editorHotExit.js";
 
-/** A whole `EditorHotExitBufferWire`: a test names what its case is about. */
 export const anEditorHotExitBufferWire = (
 	over: Partial<EditorHotExitBufferWire> = {},
 ): EditorHotExitBufferWire => ({

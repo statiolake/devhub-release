@@ -9,7 +9,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   type Config,
   configDocument,
@@ -31,8 +31,8 @@ import { permissionsOf } from "./configTables/declare.js";
 import { CONFIG_SCHEMA_VERSION, SETTINGS_FILE } from "./configTables/index.js";
 import { ORCHESTRATOR_LAUNCH_ID } from "./agentProfile.js";
 import { PLAINTEXT_KEPT } from "./profileSecrets.js";
-import { makeScratchDir, removeScratchDir } from "./scratch.testKit.js";
 import { asSaid, settings, VERSION, MINIMAL } from "./config.testKit.js";
+import { makeTempDir } from "./temp.testKit.js";
 
 /** The settings written as `config`, which the Settings window may have been sent masked. */
 const save = (
@@ -48,13 +48,9 @@ describe("store", () => {
   let paths: ConfigPaths;
 
   beforeEach(() => {
-    directory = makeScratchDir("config");
+    directory = makeTempDir("config-");
     path = join(directory, "settings.toml");
     paths = { file: path };
-  });
-
-  afterEach(() => {
-    removeScratchDir(directory);
   });
 
   it("writes a file with no setting in it when there is none yet, and into it what is changed, no more", async () => {
@@ -89,7 +85,6 @@ describe("store", () => {
     expect(outcome.kind).toBe("changed");
     if (outcome.kind !== "changed") return;
     expect(outcome.loaded.config.appearance.terminal_font_size).toBe(15);
-    // Read, not adopted: what DevHub runs on is what it was.
     expect(store.current()).toEqual(before);
     expect((await store.peek()).kind).toBe("changed");
     store.adopt(outcome.loaded);
@@ -538,15 +533,9 @@ describe("store", () => {
     expect(store.lastDiagnostic()?.code).toBe("parse");
     // Where the parser found the heading still open: the end of the file.
     expect(store.lastDiagnostic()?.location).toEqual({ line: 3, column: 1 });
-    // Never written over.
     expect(await readFile(path, "utf8")).toBe(settings("[general\n"));
   });
 
-  /**
-   * A broken file on the *first* read used to leave the diagnostic empty, so
-   * the Settings window had nothing to show and the person was told only that
-   * DevHub was unconfigured.
-   */
   it("records the diagnostic when the file is already broken at load", async () => {
     await writeFile(path, settings("[general\n"));
     const store = new ConfigStore(paths);
@@ -571,7 +560,6 @@ describe("store", () => {
     ]);
     expect(store.lastDiagnostic()).toBeUndefined();
     store.adopt(outcome.loaded);
-    // The watcher's next read: the same bytes, the problem still theirs.
     expect((await store.peek()).kind).toBe("unchanged");
     expect(store.current()?.problems).toHaveLength(1);
   });
@@ -746,27 +734,17 @@ describe("store", () => {
   });
 });
 
-/**
- * A write touches only what it changes: an entry DevHub leaves out when it
- * reads the file is in the file after the write as it was before, and stops
- * nothing.
- */
 describe("a write over a file with entries DevHub leaves out", () => {
   let directory: string;
   let path: string;
   let store: ConfigStore;
 
   beforeEach(() => {
-    directory = makeScratchDir("config-left-out");
+    directory = makeTempDir("config-left-out-");
     path = join(directory, "settings.toml");
     store = new ConfigStore({ file: path });
   });
 
-  afterEach(() => {
-    removeScratchDir(directory);
-  });
-
-  /** The first line of a file this DevHub has written, and of one it has not. */
   const NOW = `version = ${String(CONFIG_SCHEMA_VERSION)}`;
 
   async function open(lines: readonly string[]) {
@@ -774,14 +752,12 @@ describe("a write over a file with entries DevHub leaves out", () => {
     return store.load();
   }
 
-  /** The keys said to be left out. */
   const said = ({ problems }: Pick<LoadedConfig, "problems">) =>
     problems.map((one) => asSaid(one).path);
 
   /**
    * Save what `change` makes of the settings of the file `lines`: the file is
-   * then `after`, the settings read from it are the ones asked for, and
-   * `stays` is what is left out of it still.
+   * then `after`, and `stays` is what is left out of it still.
    */
   async function saves(
     lines: readonly string[],
@@ -832,7 +808,6 @@ describe("a write over a file with entries DevHub leaves out", () => {
       ],
       ["appearance.sidebar_density", "browser.mode", "terminal.agent_access"],
     );
-    // A permission that cannot be read stays at its strictest.
     expect(store.current()?.config.terminal.agent_access).toEqual([]);
     expect(() => {
       store.checkWritable();
@@ -1013,7 +988,6 @@ describe("a write over a file with entries DevHub leaves out", () => {
       await saves(
         lines,
         only("one"),
-        // The line above the last entry stays when that goes.
         [NOW, ...profile("one"), ...BAD, ""],
         ["agent_profiles[1].args"],
       );
@@ -1031,7 +1005,6 @@ describe("a write over a file with entries DevHub leaves out", () => {
         ...moved.config,
         agent_profiles: [
           ...moved.config.agent_profiles,
-          // The id of the one left out, which is not in the list.
           { ...moved.config.agent_profiles[0]!, id: anAgentProfileId("bad") },
         ],
       });
@@ -1287,7 +1260,6 @@ describe("a write over a file with entries DevHub leaves out", () => {
       expect(access(["read"])).toEqual([
         'terminal.agent_access: [ "read" ] → [ "read", "type" ]',
       ]);
-      // Whatever its order, and with more in it than by default.
       expect(access(["type", "read"])).toEqual([]);
       expect(access(["read", "type", "run"])).toEqual([]);
       const asked = (ask_before_commands: readonly string[]) =>
@@ -1347,7 +1319,6 @@ describe("a write over a file with entries DevHub leaves out", () => {
         "voice.model": `"${loaded.config.voice.model}"`,
         "web.host": '"127.0.0.1"',
       });
-      // The same settings, saved as they are, change nothing in the file.
       const before = await readFile(path, "utf8");
       let { revision } = await save(store, loaded.revision, loaded.config);
       expect(await readFile(path, "utf8")).toBe(before);
@@ -1435,7 +1406,6 @@ describe("a write over a file with entries DevHub leaves out", () => {
         `keybindings: その項目には、DevHub が読み取れない内容が書かれています。上書きすると内容がなくなるため、ファイルは変更していません。残したい内容を移してから、${settingsPath("Advanced")} で keybindings を削除し、もう一度保存してください。`,
       );
       expect(await readFile(path, "utf8")).toBe(before);
-      // As it says: deleted, and then saved.
       const { revision, config } = await store.deleteLeftOut(loaded.revision, [
         "keybindings",
       ]);
@@ -1480,8 +1450,6 @@ describe("a write over a file with entries DevHub leaves out", () => {
         ],
       ] as const) {
         const loaded = await open([NOW, ...lines]);
-        // It can be deleted, which shows what goes; and its place has no value
-        // in force to choose.
         expect(loaded.problems[0]).toMatchObject({
           deletes: expect.any(Array) as unknown,
           goes: expect.any(Array) as unknown,
@@ -1518,8 +1486,8 @@ describe("a write over a file with entries DevHub leaves out", () => {
           `${NOW}[terminal]agent_access=${right}`.replace(/\s/gu, ""),
         );
       }
-      // One whose list is wrong by a value in it, in a part read by hand: a
-      // purpose's profiles, given as the one that is there.
+      // A list wrong by a value in it, in a part read by hand: a purpose's
+      // profiles.
       const loaded = await open([
         NOW,
         "[[agent_profiles]]",
@@ -1582,7 +1550,6 @@ describe("a write over a file with entries DevHub leaves out", () => {
       expect(await readFile(path, "utf8")).toBe(
         `${[NOW, "", "[appearance]", "terminal_font_size = 11", "", "[terminal]"].join("\n")}\n`,
       );
-      // Without its key a permission is the default.
       expect(store.current()).toMatchObject({
         problems: [],
         config: {
@@ -1709,17 +1676,14 @@ describe("a write over a file with entries DevHub leaves out", () => {
       expect(await loosens("[web]", 'host = "0.0.0.0"')).toEqual([
         'web.host: "127.0.0.1" →（未設定）ループバックとこのマシンの Tailscale のアドレスで待ち受けます',
       ]);
-      // By default it allows nothing.
       expect(defaultConfig().secrets.agent_access).toEqual([]);
       expect(await loosens("[secrets]", "agent_access = 5")).toBeUndefined();
-      // No command more is asked before than by default.
       expect(
         await loosens("[agents]", "ask_before_commands = [5]"),
       ).toBeUndefined();
       expect(
         await loosens("[agents]", 'ask_before_commands = [5, "git push"]'),
       ).toHaveLength(1);
-      // No permission at all.
       expect(await loosens("[voice]", 'model = "huge"')).toBeUndefined();
       expect(await loosens("[terminal]", "colour = 5")).toBeUndefined();
     });
@@ -1732,13 +1696,9 @@ describe("saving over a hand-written file", () => {
   let paths: ConfigPaths;
 
   beforeEach(() => {
-    directory = makeScratchDir("config-roundtrip");
+    directory = makeTempDir("config-roundtrip-");
     path = join(directory, "settings.toml");
     paths = { file: path };
-  });
-
-  afterEach(() => {
-    removeScratchDir(directory);
   });
 
   it("keeps the comments, grouping and order the person wrote", async () => {
@@ -1771,8 +1731,6 @@ describe("saving over a hand-written file", () => {
     expect(saved).toContain("terminal_font_size = 15");
     expect(saved).toContain('terminal_font_family = "SF Mono"');
 
-    // Every line the person wrote is still there, in the order they wrote it,
-    // byte for byte apart from the one value that changed.
     const lines = saved.split("\n");
     const written = handWritten
       .split("\n")
@@ -1780,9 +1738,6 @@ describe("saving over a hand-written file", () => {
       .map((line) =>
         line.replace("terminal_font_size = 13", "terminal_font_size = 15"),
       )
-      // The version is the other line a save is allowed to change: a file of
-      // an older version number is read as the current shape and written
-      // forward as the current version.
       .map((line) =>
         line === VERSION ? `version = ${String(CONFIG_SCHEMA_VERSION)}` : line,
       );
@@ -1790,7 +1745,6 @@ describe("saving over a hand-written file", () => {
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
 
-    // And nothing beside them: what the person left out stays out.
     expect(lines.filter((line) => line.length > 0)).toHaveLength(
       written.length,
     );
@@ -1827,25 +1781,20 @@ describe("saving over a hand-written file", () => {
       expect(saved.config.appearance.terminal_font_family).toBe(family);
       const text = await readFile(path, "utf8");
       expect(text).toContain("# My DevHub config. Do not reformat.");
-      // Read back through the parser rather than matched as text: a quoted
-      // name only survives if the escaping and the parsing agree.
+      // Read back through the parser: a quoted name only survives if the
+      // escaping and the parsing agree.
       expect(parseConfig(text).appearance.terminal_font_family).toBe(family);
     }
   });
 });
 
-/** A person adds bindings by hand to the file DevHub wrote. */
 describe("bindings appended by hand", () => {
   let directory: string;
   let paths: ConfigPaths;
 
   beforeEach(() => {
-    directory = makeScratchDir("config-keybindings");
+    directory = makeTempDir("config-keybindings-");
     paths = { file: join(directory, "settings.toml") };
-  });
-
-  afterEach(() => {
-    removeScratchDir(directory);
   });
 
   it("are taken from the end of the file DevHub just wrote", async () => {

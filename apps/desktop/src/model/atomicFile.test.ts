@@ -89,7 +89,6 @@ describe("a directory DevHub makes", () => {
     ).rejects.toThrow("the archive is cut off");
     expect(readdirSync(path)).toEqual(["two"]);
     expect(readdirSync(join(folder, "made"))).toEqual(["1.0.0"]);
-    // One a DevHub that died was filling goes at the next.
     mkdirSync(join(folder, "2.0.0.999999999.0123abcd.tmp"));
     writeFileSync(join(folder, "2.0.0.999999999.0123abcd.tmp", "half"), "");
     await replaceDirectory(join(folder, "2.0.0"), fill("two"));

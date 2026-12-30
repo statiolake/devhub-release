@@ -13,7 +13,6 @@
 type Accepts = (character: string) => boolean;
 
 interface State {
-  /** What takes the next character, and the state after it. */
   readonly takes: { readonly accepts: Accepts; readonly to: number }[];
   /** States that are as good as this one, with no character read. */
   readonly also: number[];
@@ -73,13 +72,11 @@ export function globOf(text: string): Glob {
   const state = (): number => states.push({ takes: [], also: [] }) - 1;
   const start = state();
   let at = start;
-  /** One character `accepts` takes, then on. */
   const take = (accepts: Accepts): void => {
     const next = state();
     states[at]!.takes.push({ accepts, to: next });
     at = next;
   };
-  /** Any number of characters `accepts` takes. */
   const many = (accepts: Accepts): void => {
     const loop = state();
     states[at]!.also.push(loop);
@@ -125,7 +122,6 @@ export function globOf(text: string): Glob {
   }
   const last = at;
 
-  /** All of `from` and what is as good as them, as one step of a path. */
   const stepOf = (from: readonly number[]): Step => {
     const held = new Set(from);
     for (const one of held)

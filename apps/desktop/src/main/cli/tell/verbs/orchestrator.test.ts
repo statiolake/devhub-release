@@ -1,7 +1,4 @@
-/**
- * `devhub --tell orchestrator …`.
- */
-
+import { aTaskId, aTaskNumber } from "../../../../model/ids.testKit.js";
 import { conditionSaid } from "../../../../model/condition.js";
 import { linkId } from "../../../../model/github.js";
 import { nextMoment } from "../../../../model/waiting.testKit.js";
@@ -10,11 +7,6 @@ import {
 	pullState,
 	knownItem,
 } from "../../../../model/github.testKit.js";
-import {
-	taskId,
-	type TaskId,
-	escalationId,
-} from "../../../../model/orchestrationIds.js";
 
 import { dateTime } from "../../../../model/clockTime.js";
 import { GRANT_HEAD } from "../../../../model/orchestratorPermissions.js";
@@ -73,23 +65,24 @@ describe("the Orchestrator row from the command line", () => {
 		const { service, ports } = orchestrated();
 		const wire = ports.service.board.wire();
 		const task = ports.service.tasks.newTask({ title: "A" });
-		const as = (id: TaskId, title: string, state: TaskState) => ({
+		const as = (number: number, title: string, state: TaskState) => ({
 			...ports.service.board.taskWire(task),
-			id,
+			id: aTaskId(number),
+			number: aTaskNumber(number),
 			title,
 			state,
 		});
 		ports.service.board.wire = () => ({
 			...wire,
 			tasks: [
-				as(taskId(1), "動く", { kind: "processing" }),
-				as(taskId(2), "見る", { kind: "checking" }),
-				as(taskId(3), "残る", {
+				as(1, "動く", { kind: "processing" }),
+				as(2, "見る", { kind: "checking" }),
+				as(3, "残る", {
 					kind: "neglected",
 					on: { kind: "pass" },
 					overdue: false,
 				}),
-				as(taskId(4), "待つ", { kind: "waiting", on: { kind: "off" } }),
+				as(4, "待つ", { kind: "waiting", on: { kind: "off" } }),
 			],
 		});
 		const board = await viaSocket(service, ["board"], coordinator);
@@ -128,7 +121,7 @@ describe("the Orchestrator row from the command line", () => {
 			/--root <path> を付けてください.*\/Users\/me\/orchestrator/u,
 		);
 		expect(ports.calls).toEqual([]);
-		// Its profile is gone: it always runs Claude Code, on [orchestrator] model.
+		// It has no profile.
 		await expect(async () =>
 			viaSocket(
 				service,
@@ -218,9 +211,7 @@ describe("the Orchestrator row from the command line", () => {
 			["--json", "status", PR],
 			undefined,
 		);
-		// Its Issue's card not read yet: 未読. Its events wait for the cards
-		// (DevHub says nothing of its own about a task it cannot place): no
-		// run went to its member.
+		// Its Issue's card is not read yet.
 		expect(linked.data).toMatchObject({
 			tasks: [
 				{ id: task.id, state: { kind: "unread", on: { kind: "github" } } },
@@ -228,7 +219,7 @@ describe("the Orchestrator row from the command line", () => {
 		});
 		const byTask = await viaSocket(
 			service,
-			["--json", "status", `%${String(task.id)}`],
+			["--json", "status", `%${String(task.number)}`],
 			undefined,
 		);
 		expect(byTask.data).toMatchObject({
@@ -237,11 +228,9 @@ describe("the Orchestrator row from the command line", () => {
 			items: [{ ref: "pr=acme/app#9", pullRequest: { checks: "failing" } }],
 			agents: [{ id: worker.id, status: "idle" }],
 		});
-		// What its member must hear is the task's rows to it, not a leader line.
 		expect(rowsOf(ports.store.rows(), task.id).map(conditionSaid)).toEqual([
 			expect.stringMatching(/^ci_failing /u),
 			expect.stringMatching(/^review_comments /u),
-			// The review's verdict is its own event (changes requested).
 			`changes_requested ${linkId(PR)}`,
 		]);
 		const byAgent = await viaSocket(
@@ -255,9 +244,8 @@ describe("the Orchestrator row from the command line", () => {
 			task: { id: task.id, title: "設定画面のレビュー対応" },
 			workspace: { issue: null },
 		});
-		// Its task is said as the task says itself, its state included.
 		const itself = (
-			await viaSocket(service, ["task", "show", String(task.id)], undefined)
+			await viaSocket(service, ["task", "show", String(task.number)], undefined)
 		).message.split("\n")[0]!;
 		expect(itself).toMatch(/^%\d+ \S+ .*「設定画面のレビュー対応」$/u);
 		expect(byAgent.message).toContain(`task: ${itself}`);
@@ -290,7 +278,6 @@ describe("the Orchestrator row from the command line", () => {
 		expect(status.message).toContain(
 			"GitHub polling: active, Projects で自分に割り当てられた開いている項目 5 件, Projects acme/7 me/2",
 		);
-		// More than GitHub's search gives: how many are not read, and what helps.
 		ports.github = {
 			state: "active",
 			assigned: 1000,
@@ -308,7 +295,7 @@ describe("the Orchestrator row from the command line", () => {
 		).rejects.toThrow(
 			/acme\/app#404 を読んでいません: 読めた範囲では、登録した Projects の開いている項目ではなく.*GitHub の検索が返さなかった項目 54 件/u,
 		);
-		// No Project registered: said plainly, never as a fault.
+		// No Project registered.
 		ports.github = { state: "active", assigned: 0, boards: [] };
 		const none = await viaSocket(
 			service,
@@ -316,13 +303,13 @@ describe("the Orchestrator row from the command line", () => {
 			undefined,
 		);
 		expect(none.message).toContain(
-			"GitHub polling: active, 自分への割り当てなし: Project の登録なし (タスクがリンクするカードは読みます)",
+			"GitHub polling: active, 自分への割り当てなし: Project の登録なし (タスクがリンクするカードは読む)",
 		);
 		const at = Date.UTC(2026, 10, 5, 3, 0, 0);
 		ports.github = {
 			state: "active",
 			boards: [{ ref: "acme/7" }],
-			reading: { of: "assigned", page: 2 },
+			reading: { kind: "assigned", page: 2 },
 			lastAt: Date.UTC(2026, 10, 5, 3, 0, 0),
 			lastOutcome: "failed",
 			nextAt: Date.UTC(2026, 10, 5, 3, 3, 0),
@@ -337,7 +324,7 @@ describe("the Orchestrator row from the command line", () => {
 		expect(failing.message).toContain(
 			`GitHub polling: active, 対象はまだ分かっていません: searching the open items assigned to me, page 2 (the first full pass is not done: card events wait for it), Projects acme/7, last GraphQL poll ${dateTime(at)} (failed: Project acme/7: Resource protected by SAML enforcement.), next poll ${dateTime(at + 3 * 60_000)}, last error (since ${dateTime(at)}): Project acme/7: Resource protected by SAML enforcement.`,
 		);
-		// A request out, or the next right after it: never a next poll before the last.
+		// A request out, or the next right after it.
 		ports.github = {
 			state: "active",
 			boards: [{ ref: "acme/7" }],
@@ -355,9 +342,9 @@ describe("the Orchestrator row from the command line", () => {
 		const { service, ports } = orchestrated();
 		ports.delivered = [];
 		await viaSocket(service, ["orchestrator", "pause"], undefined);
-		ports.service.tasks.newTask({ title: "仕事" });
-		ports.service.escalations.raise(
-			aRaise(taskId(1), {
+		const task = ports.service.tasks.newTask({ title: "仕事" });
+		const asked = ports.service.escalations.raise(
+			aRaise(task.id, {
 				recommendation: { text: "推奨どおり", reversible: true },
 				title: "one",
 				markdown: "x",
@@ -365,13 +352,12 @@ describe("the Orchestrator row from the command line", () => {
 		);
 		// Shown at the next pass (no raiser to wait for).
 		ports.service.observe();
-		await ports.service.answers.give(escalationId(1), "a");
-		// The answer, once: the main leader carries it, so no copy besides;
-		// after the words, as DevHub's, what it does with them. The
-		// leader's memory is empty: nothing goes with it.
+		await ports.service.answers.give(asked.id, "a");
+		// The main leader carries the answer, so no copy goes besides. The leader's
+		// memory is empty: nothing goes with it.
 		expect(ports.delivered.map(([, text]) => text)).toEqual([
-			`!1 「a」\n${answerAbout({ id: taskId(1), title: "仕事" }, escalationId(1), "one")}`,
-			answeredNext(escalationId(1)),
+			`!1 「a」\n${answerAbout(task, asked.number, "one")}`,
+			answeredNext(asked.number),
 		]);
 		ports.delivered = [];
 		ports.service.leaderTurns.request("b");
@@ -385,7 +371,6 @@ describe("the Orchestrator row from the command line", () => {
 		expect(ports.service.lines.emit("custom.build", "done").fate).toBe("kept");
 		expect(ports.delivered).toEqual([]);
 		expect(ports.service.board.wire()).toMatchObject({ mode: "off" });
-		// Kept as rows of the ledger, not dispatched: nothing in the log yet.
 		expect(
 			ports.service.lines.eventLog(2).map((one) => one.type),
 		).not.toContain("custom.deploy");
@@ -395,7 +380,6 @@ describe("the Orchestrator row from the command line", () => {
 			undefined,
 		);
 		expect(resumed.data).toEqual({ paused: false, mode: "full" });
-		// Each said once, on the turn-on, and never again.
 		const said = () =>
 			ports.delivered
 				.map(([, text]) => text)
@@ -411,9 +395,9 @@ describe("the Orchestrator row from the command line", () => {
 
 	it("lists recent events with what came of them, as lines or as data", async () => {
 		const { service, ports } = orchestrated();
-		ports.service.tasks.newTask({ title: "仕事" });
-		ports.service.escalations.raise(
-			aRaise(taskId(1), {
+		const task = ports.service.tasks.newTask({ title: "仕事" });
+		const asked = ports.service.escalations.raise(
+			aRaise(task.id, {
 				recommendation: { text: "推奨どおり", reversible: true },
 				title: "決めて",
 				markdown: "A?",
@@ -421,7 +405,7 @@ describe("the Orchestrator row from the command line", () => {
 		);
 		// Shown at the next pass (no raiser to wait for).
 		ports.service.observe();
-		await ports.service.answers.give(escalationId(1), "A");
+		await ports.service.answers.give(asked.id, "A");
 		ports.service.lines.emit("custom.deploy", "staging");
 		const listed = await viaSocket(
 			service,
@@ -450,7 +434,6 @@ describe("the Orchestrator row from the command line", () => {
 		const data = (
 			await viaSocket(service, ["orchestrator", "events"], coordinator)
 		).data as { events: { type: string; fate: string; event: unknown }[] };
-		// Full sends each at once: nothing waits for a batch.
 		expect(data.events.map((one) => [one.type, one.fate])).toEqual([
 			["devhub.init", "delivered"],
 			["person.answered", "delivered"],
@@ -460,7 +443,7 @@ describe("the Orchestrator row from the command line", () => {
 			data.events.find((one) => one.type === "person.answered")?.event,
 		).toMatchObject({
 			type: "person.answered",
-			escalationId: 1,
+			number: 1,
 		});
 		expect(
 			parseTellArguments(["orchestrator", "events", "--last", "0"]),
@@ -473,7 +456,7 @@ describe("the Orchestrator row from the command line", () => {
 		// reading (one turn per subject, and these share one).
 		for (const space of ports.spaces)
 			for (const one of space.agents)
-				if (one.id === "bbbb2222-0000")
+				if (one.id === "bbbb2222-0000-4000-8000-000000000000")
 					(one as { status: string }).status = "idle";
 		ports.delivered = [];
 		const emit = (type: string, text: string) =>
@@ -489,7 +472,6 @@ describe("the Orchestrator row from the command line", () => {
 		expect(kept.message).toContain(line);
 		expect(kept.message).toMatch(/保留 \(off\)/u);
 		expect(kept.data).toMatchObject({ fate: "kept", type: "custom.deploy" });
-		// The same type and text fold into one row.
 		await emit("custom.deploy", "staging OK");
 		expect(ports.delivered).toEqual([]);
 		expect(
@@ -500,28 +482,23 @@ describe("the Orchestrator row from the command line", () => {
 		).toEqual([{ type: "custom.deploy", text: "staging OK" }]);
 		await viaSocket(service, ["orchestrator", "resume"], undefined);
 		expect(ports.delivered.map(([, text]) => text)).toEqual([line]);
-		// Said once: the row is gone, and a later pass says nothing more.
 		ports.service.observe();
 		expect(ports.delivered).toHaveLength(1);
 		expect(ports.store.rows().filter((row) => row.kind === "emitted")).toEqual(
 			[],
 		);
-		// On, it goes at once.
 		const delivered = await emit("custom.deploy", "staging OK");
 		expect(delivered.data).toMatchObject({ fate: "delivered" });
 		expect(delivered.message).toMatch(/-- delivered$/u);
 		expect(ports.delivered).toHaveLength(2);
-		// The same again is a new line too, not folded into the one just
-		// said: it goes once the router's turn on that one is over.
+		// The same again, once the router's turn on the one just said is over.
 		ports.service.observe();
 		expect((await emit("custom.deploy", "staging OK")).data).toMatchObject({
 			fate: "delivered",
 		});
 		expect(ports.delivered).toHaveLength(3);
-		// Its turn over at the next reading: said, the row gone.
+		// Its turn over at the next reading.
 		ports.service.observe();
-		// A type [orchestrator] events filters out is refused: a non-zero exit
-		// with the reason, and nothing is sent or kept, on or off.
 		ports.events = ["custom.*", "!custom.noise"];
 		await expect(emit("custom.noise", "x")).rejects.toThrow(
 			/custom\.noise は \[orchestrator\] events で外されていて/u,

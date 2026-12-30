@@ -1,16 +1,14 @@
 /**
  * Vim's walk through a text (`inc`, `dec` and what they are used by) and its
  * `findsent`, step by step, so the odd cases (a sentence ending in `.)"`, an
- * empty line, the last line) come out as they do there: for the motions
- * `w` (`motions/word.ts`) and `( ) { } [[ ]]` (`motions/block.ts`), and the
- * sentence and paragraph objects. A sentence ends at `.` `!` or `?`, any closing
- * `)]"'`, and then a blank or the end of a line; a line that starts a
- * paragraph is a boundary. The nroff macros that start a paragraph or a
- * section are Vim's defaults for 'paragraphs' and 'sections' (neither option
- * exists here).
+ * empty line, the last line) come out as they do there.
+ *
+ * The nroff macros that start a paragraph or a section are Vim's defaults for
+ * 'paragraphs' and 'sections' (neither option exists here).
  */
 
 import type { Lines } from "./buffer";
+import type { Pos } from "./types";
 import { graphemeAt, isBlank, nextGrapheme, previousGrapheme } from "./text";
 
 /** A position as Vim's `pos_T`: a 1-based line and a 0-based offset, which may be the line's end (its NUL). */
@@ -18,6 +16,16 @@ export interface At {
   line: number;
   col: number;
 }
+
+export const atOf = (p: Pos): At => ({
+  line: p.lineNumber,
+  col: p.column - 1,
+});
+
+export const posOf = (p: At): Pos => ({
+  lineNumber: p.line,
+  column: p.col + 1,
+});
 
 /** Vim's `inc()`: -1 at the end of the buffer, 1 onto the next line, 2 onto a line's end, else 0. */
 export function inc(lines: Lines, p: At): number {
@@ -48,12 +56,12 @@ export function dec(lines: Lines, p: At): number {
   return -1;
 }
 
-/** Vim's default 'paragraphs' and 'sections'. */
 const PARAGRAPH_MACROS = "IPLPPPQPP TPHPLIPpLpItpplpipbp";
 const SECTION_MACROS = "SHNHH HUnhsh";
 
 const END_PUNCT = ".!?";
 const CLOSERS = ")]\"'";
+const END_OR_CLOSER = `${END_PUNCT}${CLOSERS}`;
 
 export class TextWalk {
   constructor(private readonly lines: Lines) {}
@@ -66,7 +74,7 @@ export class TextWalk {
     return this.lines.getLineContent(n);
   }
 
-  /** The character at `p`, or "" at a line's end (Vim's NUL). */
+  /** "" at a line's end (Vim's NUL). */
   at(p: At): string {
     const t = this.line(p.line);
     return graphemeAt(t, p.col);
@@ -128,7 +136,7 @@ function inSet(set: string, c: string): boolean {
   return c.length > 0 && set.includes(c);
 }
 
-/** Vim's `findsent`: where `count` sentences forward or backward from `from` lead, or `undefined` where it fails. */
+/** Vim's `findsent`; `undefined` where it fails. */
 export function findSentence(
   t: TextWalk,
   dir: 1 | -1,
@@ -159,7 +167,7 @@ export function findSentence(
       let foundDot = false;
       for (;;) {
         const c = t.at(pos);
-        if (!isBlank(c) && !inSet(`${END_PUNCT}${CLOSERS}`, c)) break;
+        if (!isBlank(c) && !inSet(END_OR_CLOSER, c)) break;
         const tpos = { ...pos };
         if (
           t.decl(tpos) === -1 ||
@@ -168,8 +176,7 @@ export function findSentence(
           break;
         if (foundDot) break;
         if (inSet(END_PUNCT, c)) foundDot = true;
-        if (inSet(CLOSERS, c) && !inSet(`${END_PUNCT}${CLOSERS}`, t.at(tpos)))
-          break;
+        if (inSet(CLOSERS, c) && !inSet(END_OR_CLOSER, t.at(tpos))) break;
         t.decl(pos);
       }
 

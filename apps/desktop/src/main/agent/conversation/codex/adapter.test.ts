@@ -1,11 +1,6 @@
 /**
- * The Codex adapter against hand-written app-server output.
- *
  * The fixtures in `./fixtures/` are written from the vendored protocol types,
- * not captured from a running app-server (see their README). The harness below
- * drives the adapter the way the conversation will: every line it writes —
- * the opening, an encoded command, a reply — goes back through `sent` once
- * written, and every event is folded with the one fold.
+ * not captured from a running app-server (see their README).
  */
 
 import { describe, expect, it } from "vitest";
@@ -21,11 +16,12 @@ import {
 	played,
 	ready,
 	aCodexTurn,
+	replayOf,
+	askingForThread,
 } from "./adapter.testKit.js";
 import type { WorkspaceWrite } from "./modes.js";
 import { BARE_INSTRUCTIONS } from "../bare.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
-import { applyEvent } from "../../../../model/transcriptFold.js";
 import { conversationStatus } from "../../../../model/conversationReadings.js";
 import {
 	entryId,
@@ -72,18 +68,18 @@ describe("the handshake", () => {
 		expect(harness.writesSince(3)).toEqual([
 			{ id: 2, method: "thread/start", params: { cwd: CWD } },
 		]);
-		expect(harness.transcript.state).toEqual({ phase: "connecting" });
+		expect(harness.transcript.state).toEqual({ kind: "connecting" });
 
 		harness.receive(start!);
 		expect(harness.writesSince(4)).toEqual([
 			{ id: 3, method: "model/list", params: { includeHidden: true } },
 			{ id: 4, method: "skills/list", params: { cwds: [CWD] } },
 		]);
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 		expect(conversationStatus(harness.transcript)).toBe("idle");
 
 		harness.receive(started!);
-		expect(harness.events.at(-1)?.type).not.toBe("entry");
+		expect(harness.events.at(-1)?.kind).not.toBe("entry");
 		harness.receive(models!);
 		const { session } = harness.transcript;
 		expect(session.agentVersion).toBe("0.156.1");
@@ -111,7 +107,6 @@ describe("the handshake", () => {
 				...(effort === "medium" ? { builtInDefault: true } : {}),
 			})),
 		});
-		// DevHub presents the server's workspace-write default as Auto.
 		expect(session.mode.current).toBe("auto");
 		expect(session.mode.choices.map((choice) => choice.id)).toEqual([
 			"read-only",
@@ -183,7 +178,7 @@ describe("the handshake", () => {
 		});
 
 		expect(harness.transcript.state).toEqual({
-			phase: "broken",
+			kind: "broken",
 			failure: {
 				code: "not_signed_in",
 				detail: expect.stringContaining("codex login") as string,
@@ -220,7 +215,7 @@ describe("the handshake", () => {
 				error: { code: -32600, message: "unsupported cwd" },
 			});
 			expect(harness.transcript.state).toEqual({
-				phase: "broken",
+				kind: "broken",
 				failure: {
 					code: "refused",
 					detail: `${failing === 0 ? "initialize" : "thread/start"} failed: unsupported cwd (-32600)`,
@@ -230,13 +225,8 @@ describe("the handshake", () => {
 	});
 
 	it("resumes a thread it is given, and draws the turns that come back with it", () => {
-		const harness = new Harness({ ...OPTIONS, resumeThreadId: MAIN });
-		harness.start();
-		const [initialize, account, start] = fixture(
-			"handshake.handwritten.ndjson",
-		);
-		harness.receive(initialize!);
-		harness.receive(account!);
+		const harness = askingForThread({ ...OPTIONS, resumeThreadId: MAIN });
+		const start = fixture("handshake.handwritten.ndjson")[2];
 		expect(harness.lastWrite()).toEqual({
 			id: 2,
 			method: "thread/resume",
@@ -275,7 +265,7 @@ describe("the handshake", () => {
 			"assistant: done",
 			"turn-end completed 10ms",
 		]);
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 	});
 });
 
@@ -355,9 +345,9 @@ describe("a turn", () => {
 			const step = harness.receive(line);
 			statuses.push(conversationStatus(harness.transcript));
 			const opened = step.events.find(
-				(event) => event.type === "request-opened",
+				(event) => event.kind === "request-opened",
 			);
-			if (opened?.type !== "request-opened") continue;
+			if (opened?.kind !== "request-opened") continue;
 			if (opened.request.subject.kind === "command") {
 				expect(opened.request).toMatchObject({
 					entry: entryId(`${MAIN}/item-pwd`),
@@ -423,7 +413,7 @@ describe("a turn", () => {
       ]
     `);
 		expect(harness.transcript.requests).toEqual([]);
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 		// working → waiting (approval) → working → … → idle. Working from the
 		// first answer on: the message is written and not taken yet, which is
 		// the turn it starts, not an Agent at its prompt.
@@ -481,7 +471,7 @@ describe("a turn", () => {
 		let request: PendingRequest | undefined;
 		for (const line of lines.slice(0, 15)) {
 			for (const event of harness.receive(line).events) {
-				if (event.type === "request-opened") request = event.request;
+				if (event.kind === "request-opened") request = event.request;
 			}
 		}
 		expect(conversationStatus(harness.transcript)).toBe("waiting");
@@ -588,7 +578,6 @@ describe("a turn", () => {
 				}),
 			},
 		});
-		// The command that never finished is interrupted with the turn.
 		expect(harness.entry(`${MAIN}/item-pwd`)).toMatchObject({
 			status: "interrupted",
 		});
@@ -596,7 +585,6 @@ describe("a turn", () => {
 			kind: "turn-end",
 			outcome: "interrupted",
 		});
-		// Codex aborts what the turn asked with the turn: the approval closes.
 		expect(harness.transcript.requests).toEqual([]);
 		expect(harness.transcript.asked).toEqual([]);
 		expect(conversationStatus(harness.transcript)).toBe("idle");
@@ -620,11 +608,8 @@ describe("a turn", () => {
 		const harness = ready();
 		const before = harness.written.length;
 		harness.configure("model", "gpt-5.5-mini");
-		// Choosing writes nothing (Codex takes settings per turn), and the
-		// choice shows at once.
 		expect(harness.written).toHaveLength(before);
 		expect(harness.transcript.session.model.current).toBe("gpt-5.5-mini");
-		// A model chosen here runs at its own default effort until one is.
 		expect(harness.transcript.session.effort).toEqual({
 			current: "low",
 			choices: [{ id: "low", label: "low", builtInDefault: true }],
@@ -792,7 +777,7 @@ describe("a turn", () => {
 		expect(outline(harness.transcript).at(-1)).toMatch(
 			/did not take the message \(turn\/start\): model not available⟧$/,
 		);
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 	});
 
 	it("shows an error app-server will retry as a warning, and one it will not as an error", () => {
@@ -831,7 +816,7 @@ describe("what DevHub does not know", () => {
 		expect(harness.transcript.entries[0]).toMatchObject({
 			detail: expect.stringContaining('"method": "thread/sparkles"'),
 		});
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 	});
 
 	it("says nothing for a method it knows and does not use", () => {
@@ -970,10 +955,9 @@ describe("a protocol DevHub reads past", () => {
 				expect.stringMatching(notice),
 			);
 			expect(harness.transcript.state).toEqual({
-				phase: "ready",
+				kind: "ready",
 				turn: "none",
 			});
-			// Not spent: the next line is read, and a command is taken.
 			harness.receive({
 				method: "warning",
 				params: { threadId: null, message: "later" },
@@ -1025,14 +1009,10 @@ describe("a protocol DevHub reads past", () => {
 	});
 
 	it("breaks, restartably, on a thread/start answer it cannot read at all", () => {
-		const harness = new Harness();
-		harness.start();
-		const [initialize, account] = fixture("handshake.handwritten.ndjson");
-		harness.receive(initialize!);
-		harness.receive(account!);
+		const harness = askingForThread();
 		harness.receive({ id: 2, result: { thread: { id: 7 } } });
 		expect(harness.transcript.state).toMatchObject({
-			phase: "broken",
+			kind: "broken",
 			failure: {
 				code: "refused",
 				detail: expect.stringMatching(
@@ -1040,7 +1020,6 @@ describe("a protocol DevHub reads past", () => {
 				),
 			},
 		});
-		// A restart is still taken.
 		expect(harness.adapter.restart().kind).toBe("restart");
 	});
 });
@@ -1048,17 +1027,10 @@ describe("a protocol DevHub reads past", () => {
 describe("replay", () => {
 	it("rebuilds the same transcript from the journals and writes nothing", () => {
 		const live = oneTurn();
-		const replayed = new Harness();
-		for (const line of live.written) {
-			for (const event of replayed.adapter.sent(line).events) {
-				replayed.transcript = applyEvent(replayed.transcript, event);
-			}
-		}
-		for (const line of live.received) replayed.receive(line);
+		const replayed = replayOf(live);
 
 		expect(replayed.written).toEqual([]);
 		expect(replayed.transcript).toEqual(live.transcript);
-		// And it carries on where the live one left off.
 		replayed.command(aSend("next"));
 		expect(replayed.lastWrite()).toMatchObject({
 			id: 6,
@@ -1103,7 +1075,7 @@ describe("a captured app-server that is not signed in", () => {
 		const { transcript } = played("signed-out.capture.ndjson");
 		expect(transcript.session.agentVersion).toBe("0.156.1");
 		expect(transcript.state).toEqual({
-			phase: "broken",
+			kind: "broken",
 			failure: {
 				code: "not_signed_in",
 				detail:
@@ -1117,7 +1089,7 @@ describe("a captured app-server that is not signed in", () => {
 describe("a captured greeting on a real signed-in app-server", () => {
 	it("plays to one completed turn: the message, the answer, nothing it does not know", () => {
 		const { transcript } = played("codex-greeting.capture.ndjson");
-		expect(transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(transcript.state).toEqual({ kind: "ready", turn: "none" });
 		expect(
 			transcript.entries.map((entry) =>
 				entry.kind === "user"
@@ -1427,14 +1399,10 @@ describe("a turn the plan's usage limit stopped", () => {
 
 describe("DevHub's own instructions for the thread", () => {
 	it("go with thread/start, for the /devhub skill", () => {
-		const harness = new Harness({
+		const harness = askingForThread({
 			...OPTIONS,
 			developerInstructions: "read SKILL.md",
 		});
-		const [initialize, account] = fixture("handshake.handwritten.ndjson");
-		harness.start();
-		harness.receive(initialize!);
-		harness.receive(account!);
 		expect(harness.lastWrite()).toMatchObject({
 			method: "thread/start",
 			params: { cwd: CWD, developerInstructions: "read SKILL.md" },
@@ -1444,15 +1412,11 @@ describe("DevHub's own instructions for the thread", () => {
 
 describe("a bare profile's thread", () => {
 	it("opens with the bare base instructions, a read-only sandbox that never asks, its tools and instruction blocks off, and no developer instructions of DevHub's", () => {
-		const harness = new Harness({
+		const harness = askingForThread({
 			...OPTIONS,
 			developerInstructions: "read SKILL.md",
 			bare: true,
 		});
-		const [initialize, account] = fixture("handshake.handwritten.ndjson");
-		harness.start();
-		harness.receive(initialize!);
-		harness.receive(account!);
 		const start = harness.lastWrite() as {
 			method: string;
 			params: Record<string, unknown>;
@@ -1495,7 +1459,7 @@ describe("a turn a usage limit ends (codex 0.165)", () => {
 	it("goes on through an error Codex retries", () => {
 		const harness = run(ERROR_LINE - 1);
 		expect(harness.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "running",
 		});
 		expect(outline(harness.transcript)).toContain(
@@ -1506,7 +1470,7 @@ describe("a turn a usage limit ends (codex 0.165)", () => {
 
 	it("ends the turn at the error it will not retry: the turn is over, the calls interrupted, the approval closed", () => {
 		const harness = run(ERROR_LINE);
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 		expect(harness.transcript.requests).toEqual([]);
 		expect(harness.entry(`${MAIN}/item-test`)).toMatchObject({
 			status: "interrupted",
@@ -1520,7 +1484,6 @@ describe("a turn a usage limit ends (codex 0.165)", () => {
 			detail: expect.stringMatching(/^You’ve hit your usage limit\./),
 			stopped: { kind: "limit", resetsAt: undefined },
 		});
-		// And the person can go on at once.
 		harness.command(aSend("next"));
 		expect(harness.lastWrite()).toMatchObject({ method: "turn/start" });
 	});
@@ -1536,20 +1499,14 @@ describe("a turn a usage limit ends (codex 0.165)", () => {
 			"turn-end failed 9000ms",
 			`notice(warning): ${NOTICE_WORDS.unread("Codex").text} ⟦codex 0.156.1 streamed into item-late, which is not a message that started; DevHub read past it.⟧`,
 		]);
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 		// Nothing is written for the request Codex dropped with the turn.
 		expect(harness.lastWrite()).toMatchObject({ method: "turn/start" });
 	});
 
 	it("reads back the same from its journals, so it can be resumed", () => {
 		const live = run();
-		const replayed = new Harness();
-		for (const line of live.written) {
-			for (const event of replayed.adapter.sent(line).events) {
-				replayed.transcript = applyEvent(replayed.transcript, event);
-			}
-		}
-		for (const line of live.received) replayed.receive(line);
+		const replayed = replayOf(live);
 		expect(replayed.written).toEqual([]);
 		expect(replayed.transcript).toEqual(live.transcript);
 	});
@@ -1585,7 +1542,7 @@ describe("a turn a usage limit ends (codex 0.165)", () => {
 			"turn-end failed -ms",
 			`notice(warning): ${NOTICE_WORDS.unread("Codex").text} ⟦codex 0.156.1 streamed into item-say, which is a message that has ended; DevHub read past it.⟧`,
 		]);
-		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.state).toEqual({ kind: "ready", turn: "none" });
 	});
 });
 
@@ -1680,7 +1637,7 @@ describe("the goal", () => {
 		});
 		harness.command({
 			kind: "goal",
-			request: { action: "set", objective: "ship it", tokenBudget: 50000 },
+			request: { kind: "set", objective: "ship it", tokenBudget: 50000 },
 		});
 		expect(harness.lastWrite()).toMatchObject({
 			method: "thread/goal/set",
@@ -1710,7 +1667,7 @@ describe("the goal", () => {
 			lastReason: undefined,
 		});
 
-		harness.command({ kind: "goal", request: { action: "pause" } });
+		harness.command({ kind: "goal", request: { kind: "pause" } });
 		expect(harness.lastWrite()).toMatchObject({
 			method: "thread/goal/set",
 			params: { threadId: THREAD, status: "paused" },
@@ -1730,7 +1687,7 @@ describe("the goal", () => {
 		const before = harness.written.length;
 		harness.command({
 			kind: "goal",
-			request: { action: "set", objective: "next", tokenBudget: undefined },
+			request: { kind: "set", objective: "next", tokenBudget: undefined },
 		});
 		expect(harness.writesSince(before)).toMatchObject([
 			{ method: "thread/goal/clear", params: { threadId: THREAD } },
@@ -1740,7 +1697,7 @@ describe("the goal", () => {
 			},
 		]);
 
-		harness.command({ kind: "goal", request: { action: "clear" } });
+		harness.command({ kind: "goal", request: { kind: "clear" } });
 		expect(harness.lastWrite()).toMatchObject({
 			method: "thread/goal/clear",
 			params: { threadId: THREAD, origin: "user" },
@@ -1754,7 +1711,7 @@ describe("the goal", () => {
 
 	it("says so when Codex refuses a goal", () => {
 		const harness = ready();
-		harness.command({ kind: "goal", request: { action: "resume" } });
+		harness.command({ kind: "goal", request: { kind: "resume" } });
 		const id = (harness.lastWrite() as { id: number }).id;
 		harness.receive({
 			id,

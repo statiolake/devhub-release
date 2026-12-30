@@ -1,37 +1,13 @@
 /**
- * A gate's conditions and who satisfies it (`task gate new`): a node of
- * the plan (`model/plan.ts`) that is not work but something the work
- * after it waits for, said so DevHub can see it happen
- * (`docs/orchestrator.md`, "The plan").
+ * A gate's conditions and who satisfies it (`docs/orchestrator.md`, "Gates").
  *
- * - **An item changed**: `changed:` an Issue or a pull request
- *   (`owner/repo#N` or its URL), met by any change DevHub reads to it after
- *   the gate is armed — its state (closed, reopened, merged), a comment, a
- *   review of any kind, a review thread opened or resolved, a label or an
- *   assignee, commits pushed, its lane on a Project (`ItemChange`, compared
- *   as read). One kind and not one per outcome (the person: 「全部 issue
- *   changed と pr changed にする…無限に待つ可能性があるので」): a gate on
- *   one outcome (`pr-approved`) waited for ever when another came (changes
- *   requested). What changed is said when it is met, and the orchestrator
- *   decides whether to wait again. Read off the GitHub poll, which reads
- *   the item by URL as it reads a task's links (`taskItems`).
- * - **A time**: `time:<datetime>`, met when it comes. Its satisfier is the
- *   clock, and it is the one gate whose real time counts in the plan's
- *   path weights.
- * - **Something only its satisfier can say**: `external:<what>` (a reply
- *   on Slack, a review in a meeting): met when the orchestrator says so
- *   (`task gate pass`). DevHub cannot see it happen, so it asks: every
- *   `GATE_CHECK_EVERY_MS` (every gate alike) the orchestrator
- *   is asked whether it came (`gate.check`), and answers `task gate pass`
- *   or `task gate wait --note` (`checkedGate`).
+ * `changed:` is one kind and not one per outcome: a gate on one outcome
+ * (`pr-approved`) waits for ever when another comes (changes requested). What
+ * changed is said when it is met, and the orchestrator decides whether to wait
+ * again. Read off the GitHub poll, which reads the item by URL as it reads a
+ * task's links (`taskItems`).
  *
- * Several on one gate are any of: the first one met satisfies it, once.
  * Another task is not a condition: it is a plain edge (`task after`).
- *
- * **Who satisfies it** (`Satisfier`) is required: an agent, a task, or a
- * named party outside DevHub (`upstream maintainer`; never the person by `--by`); a
- * gate of times only is the clock's. It is who a stalled gate's nudge is
- * about (`plan.ts`, root causes).
  *
  * Pure: parsing, words and the reading of facts.
  */
@@ -40,12 +16,11 @@ import { SCREENED } from "./ruleCards.js";
 import type { Gate } from "./plan.js";
 import { lineTo, listed } from "./cutText.js";
 import { agentMark, nameOrId } from "./idNames.js";
-import { type AgentId } from "./ids.js";
+import type { AgentId, TaskId } from "./ids.js";
 import {
-  taskMark,
-  type TaskId,
-  parseMarkedTaskId,
-} from "./orchestrationIds.js";
+  type TaskNumber,
+  parseMarkedTaskNumber,
+} from "./orchestrationNumbers.js";
 import {
   type GitHubItem,
   type ItemState,
@@ -57,12 +32,14 @@ import {
   parseIssueName,
 } from "./github.js";
 import { MINUTE_MS } from "./clock.js";
+import { IRREVERSIBLE_IS } from "./irreversibleActs.js";
 import { everyOf } from "./everyOf.js";
 import { retiredWord } from "./retiredWords.js";
 import { dateTime } from "./clockTime.js";
 import { findUrls } from "./urlText.js";
 import { Refusal } from "./refusal.js";
 import { textLength, tooLongWords } from "./textLimits.js";
+import { timeLength } from "./amounts.js";
 
 /** The tasks a gate may stand before. */
 export const GATEABLE =
@@ -75,18 +52,14 @@ export const GATE_KINDS = everyOf<GateTerm["kind"]>()([
   "changed",
 ]);
 
-/** `GATE_KINDS` as they are typed, in a refusal. */
 export const KINDS_SAID = GATE_KINDS.map((one) => `${one}:`).join("、");
 
-/**
- * Which kinds a gate takes (`Plan.gateRefusal`): what a refusal says.
- */
+/** What a refusal of the plan's says (`Plan.gateRefusal`). */
 export const GATE_LANE_KINDS = `ゲートに使えるのは ${KINDS_SAID} です。`;
 
 /**
- * What of an item a `changed:` condition compares, as read: everything
- * DevHub reads of it. `updatedAt` is GitHub's: a comment, a review, a
- * thread, a label, an assignee or a push moves it; the rest say what moved.
+ * What of an item a `changed:` condition compares: everything DevHub reads of
+ * it. `updatedAt` is GitHub's (`KnownItem.updatedAt`); the rest say what moved.
  */
 export interface ItemChange extends Partial<PullStands> {
   readonly state: Exclude<ItemState, "draft">;
@@ -96,12 +69,15 @@ export interface ItemChange extends Partial<PullStands> {
   readonly lanes: readonly string[];
 }
 
-/** One thing a gate waits for: a term of `Gate.conditions`. What is so or not each pass is a `Condition`, another thing. */
+/**
+ * A term of `Gate.conditions`. What is so or not each pass is a `Condition`,
+ * another thing.
+ */
 export type GateTerm =
   | {
       readonly kind: "changed";
       readonly item: GitHubItem;
-      /** The item as read when the gate was armed: what a change is from. */
+      /** As read when the gate was armed: what a change is from. */
       readonly since?: ItemChange;
     }
   | {
@@ -111,13 +87,13 @@ export type GateTerm =
     }
   | {
       readonly kind: "external";
-      /** What is waited for, in words: only its satisfier can say it came. */
+      /** In words: only its satisfier can say it came. */
       readonly what: string;
     };
 
 /** Who makes a gate true: whom its stalled nudge is about. */
 export type Satisfier =
-  | { readonly kind: "task"; readonly task: TaskId }
+  | { readonly kind: "task"; readonly taskId: TaskId }
   | {
       readonly kind: "agent";
       readonly agentId: AgentId;
@@ -132,22 +108,22 @@ export type Satisfier =
 
 export const EXTERNAL_LIMIT = 500;
 export const PARTY_LIMIT = 120;
-/** How many conditions one gate takes (any of). */
 export const GATE_CONDITIONS_MAX = 8;
 
 /**
- * How often the orchestrator is asked whether a gate DevHub cannot check
- * is met (`gate.check`): one cadence for every such gate, on the same
- * wall-clock slots (:00 and :30), so the gates due fall due together. No
- * gate sets its own: how often to ask is not the orchestrator's to choose.
+ * How often the orchestrator is asked whether a gate DevHub cannot check is
+ * met (`gate.check`): one cadence for every such gate, on the same wall-clock
+ * slots, so the gates due fall due together. How often to ask is not the
+ * orchestrator's to choose.
  */
 export const GATE_CHECK_EVERY_MS = 30 * MINUTE_MS;
+/** The same, said. */
+export const EXTERNAL_ASKED_EVERY = `external: のゲートは ${timeLength(GATE_CHECK_EVERY_MS)}ごと`;
 
 /**
  * Whether DevHub cannot check the gate itself, and so asks the orchestrator
- * about it periodically: one with an `external:` condition — what only its
- * satisfier, a party outside DevHub, can say. Every other kind (an item, a
- * time) DevHub reads itself, whoever its satisfier is.
+ * about it periodically. Every kind but `external:` DevHub reads itself,
+ * whoever its satisfier is.
  */
 export function checkedGate(conditions: readonly GateTerm[]): boolean {
   return conditions.some((one) => one.kind === "external");
@@ -162,9 +138,8 @@ function refuse(message: string): never {
 }
 
 /**
- * An item as a condition names it — `owner/repo#N` or a GitHub Issue or
- * pull request URL (`owner/repo#N` says no kind: an Issue until it is
- * read, whose page GitHub gives for a pull request too).
+ * `owner/repo#N` says no kind: an Issue until it is read, whose page GitHub
+ * gives for a pull request too.
  */
 function gateItem(text: string): GitHubItem {
   const named = parseIssueName(text);
@@ -177,7 +152,6 @@ function gateItem(text: string): GitHubItem {
   return item;
 }
 
-/** One `--until` of `task gate new`, as given; refused, with the kinds, when it does not read. */
 export function parseGateTerm(
   text: string,
   parseTime: (text: string) => number,
@@ -215,21 +189,23 @@ export function parseGateTerm(
 /** What `--by` takes besides `clock`, as every refusal says it. */
 export const BY_TAKES =
   "agent=<id>、%<t>、DevHub の外の誰か ('upstream maintainer')";
+export const GATE_NEEDS_BY = `ゲートには満たす者を付けてください。--by に付けるのは ${BY_TAKES}。`;
+
+/** `--by` as it is typed: what it names is not looked for yet. */
+export type SatisfierTyped =
+  | { readonly kind: "task"; readonly number: TaskNumber }
+  | { readonly kind: "agent"; readonly named: string }
+  | Extract<Satisfier, { readonly kind: "party" | "clock" }>;
 
 /**
- * `--by`: who satisfies a gate. a task as it is typed with its
- * mark (`%7`, `parseMarkedTaskId`); `agent=<id>`
- * an agent, by its id or name (the caller finds it); `clock` the clock (a gate
- * of times only); anything else a named party outside DevHub.
+ * `--by`. An agent is named by its id or name (the caller finds it); `clock` is
+ * for a gate of times only; anything else is a named party outside DevHub.
  */
-export function parseSatisfier(
-  text: string,
-): Exclude<Satisfier, { kind: "agent" }> | { kind: "agent"; named: string } {
+export function parseSatisfier(text: string): SatisfierTyped {
   const trimmed = text.trim();
-  if (trimmed === "")
-    refuse(`--by にはゲートを満たす者を付けてください: ${BY_TAKES}。`);
-  const task = parseMarkedTaskId(trimmed);
-  if (task !== undefined) return { kind: "task", task };
+  if (trimmed === "") refuse(GATE_NEEDS_BY);
+  const number = parseMarkedTaskNumber(trimmed);
+  if (number !== undefined) return { kind: "task", number };
   const agent = /^agent=(\S+)$/u.exec(trimmed);
   if (agent !== null) return { kind: "agent", named: agent[1]! };
   if (trimmed === "clock") return { kind: "clock" };
@@ -240,20 +216,16 @@ export function parseSatisfier(
   return party;
 }
 
-/**
- * Why `--by human` is refused: the orchestrator is the person's stand-in and
- * judges as they would, and nobody waits on their own work. A gate is not on
- * the person's board, so it would wait on them without their knowing.
- * Work only the person can do is asked for with an
- * escalation (`--secret` for a credential).
- */
-export const PERSON_GATE_REFUSAL = `ゲートでマスターを待つことはできません。あなたはマスターの代わりで、マスターが自分の作業を自分で止めることはありません。ゲートはマスターのボードに出ないので、待たれていることにも気づきません。自分で決めるか、マスターにしかできないこと (ログイン、シークレット、取り返しのつかない判断) なら、メンバーにエスカレーションを上げさせてください (${SCREENED})。`;
+export const PERSON_GATE_REFUSAL = `ゲートでマスターを待つことはできません。あなたはマスターの代わりで、マスターが自分の作業を自分で止めることはありません。ゲートはマスターのボードに出ないので、待たれていることにも気づきません。自分で決めるか、マスターにしかできないこと (ログイン、シークレット、${IRREVERSIBLE_IS}判断) なら、メンバーにエスカレーションを上げさせてください (${SCREENED})。`;
 
-/** `%7`, `agent=1a2b3c4d`, `upstream maintainer`, `clock`: as a line says it. */
-export function satisfierWords(by: Satisfier): string {
+/** As a line to an Agent says it. */
+export function satisfierWords(
+  by: Satisfier,
+  markOf: (id: TaskId) => string,
+): string {
   switch (by.kind) {
     case "task":
-      return taskMark(by.task);
+      return markOf(by.taskId);
     case "agent":
       return agentMark(by.agentId, by.name);
     case "party":
@@ -263,22 +235,26 @@ export function satisfierWords(by: Satisfier): string {
   }
 }
 
-/** The same on the board, in the person's words: an Agent by its name, and DevHub itself for a time. */
-export function satisfierLabel(by: Satisfier): string {
+/** Who satisfies it, on the board, in the person's words. */
+export function satisfierLabel(
+  by: Satisfier,
+  markOf: (id: TaskId) => string,
+): string {
   switch (by.kind) {
     case "agent":
       return nameOrId(by.name, by.agentId);
     case "clock":
       return "DevHub";
-    default:
-      return satisfierWords(by);
+    case "party":
+      return by.name;
+    case "task":
+      return markOf(by.taskId);
   }
 }
 
-/** What is said of a gate past the time it was expected by. */
 export const GATE_OVERDUE = "予定超過";
 
-/** Whether a party is the person (`human`, `human: review`, `人`, `マスター`). */
+/** `human`, `human: review`, `人`, `マスター`. */
 export function isPerson(by: Satisfier): boolean {
   return (
     by.kind === "party" &&
@@ -292,7 +268,7 @@ function whatWords(what: string): string {
   return lineTo(what, 60);
 }
 
-/** A condition as a line says it: `issue-closed acme/web#123`. */
+/** As a line to an Agent says it. */
 export function termWords(condition: GateTerm): string {
   switch (condition.kind) {
     case "time":
@@ -305,9 +281,8 @@ export function termWords(condition: GateTerm): string {
 }
 
 /**
- * A condition in full, uncut: what a gate's popover says. `termShort`
- * and `termWords` cut a long party's word for a node's
- * label and a line; this never does.
+ * Uncut, for a gate's popover: `termShort` and `termWords` cut a long party's
+ * word.
  */
 export function termFull(condition: GateTerm): string {
   switch (condition.kind) {
@@ -320,7 +295,7 @@ export function termFull(condition: GateTerm): string {
   }
 }
 
-/** A condition on the board's card, short: 「#123 が閉じたら」. */
+/** A condition on the board's card. */
 export function termShort(condition: GateTerm): string {
   switch (condition.kind) {
     case "time":
@@ -332,17 +307,14 @@ export function termShort(condition: GateTerm): string {
   }
 }
 
-/** What a gate waits for, any one of its conditions, short: as the board and a line to the leader name it. */
 export function termsShort(conditions: readonly GateTerm[]): string {
   return joinedShort(conditions.map(termShort));
 }
 
-/** Conditions already said short (a `PlanGateWire`'s), as one title. */
-export function joinedShort(shorts: readonly string[]): string {
+function joinedShort(shorts: readonly string[]): string {
   return shorts.join(" / ");
 }
 
-/** The same, each as `termWords` says it. */
 export function termsWords(conditions: readonly GateTerm[]): string {
   return conditions.map(termWords).join("; ");
 }
@@ -352,16 +324,14 @@ const CHECKED = '--note "<何を確かめ、何が分かったか>"';
 export const GATE_CAME = `task gate pass G ${CHECKED}`;
 export const GATE_NOT_YET = `task gate wait G ${CHECKED}`;
 
-/** What a gate waits for and who satisfies it. */
-export function awaitedWords(gate: Pick<Gate, "conditions" | "by">): string {
-  return `${termsShort(gate.conditions)}; 満たすのは ${satisfierWords(gate.by)}`;
+export function awaitedWords(
+  gate: Pick<Gate, "conditions" | "by">,
+  markOf: (id: TaskId) => string,
+): string {
+  return `${termsShort(gate.conditions)}; 満たすのは ${satisfierWords(gate.by, markOf)}`;
 }
 
-/**
- * Where a condition's target can be opened (the person: 「待つものの対象と
- * か url にできるのはして」): an Issue or a pull request (`changed:`), any URL in what
- * an `external:` waits for. None for a time.
- */
+/** Any URL in what an `external:` waits for; none for a time. */
 export function termUrls(condition: GateTerm): readonly string[] {
   switch (condition.kind) {
     case "changed":
@@ -381,11 +351,9 @@ const REVIEW_WORDS: Readonly<Record<PullStands["review"], string>> = {
 };
 
 /**
- * What changed between two readings of an item, in words — 「PR #9: レビュー
- * 承認→変更要求、未解決 0→2」 — or undefined when nothing did. A change only
- * GitHub's `updatedAt` saw (a comment, a push, a label) is 「更新あり
- * (コメント・コミット・ラベルなど)」: DevHub does not read the comment, the
- * agent does (`gh`).
+ * 「PR #9: レビュー 承認→変更要求、未解決 0→2」; undefined when nothing did.
+ * Where only GitHub's `updatedAt` moved (a comment, a push, a label), DevHub
+ * does not read the comment, the agent does (`gh`).
  */
 export function changeWords(
   item: GitHubItem,
@@ -396,8 +364,7 @@ export function changeWords(
   const from = (a: unknown, b: unknown) => `${String(a)}→${String(b)}`;
   if (before.state !== now.state)
     parts.push(`状態 ${from(before.state, now.state)}`);
-  // A pull request's details compare only where both readings read them:
-  // not read (absent) is not none.
+  // Only where both readings read them: not read (absent) is not none.
   if (
     before.review !== undefined &&
     now.review !== undefined &&
@@ -433,7 +400,11 @@ export function changeWords(
   return `${ITEM_KIND_WORDS[item.kind]} #${String(item.number)}: ${parts.join("、")}`;
 }
 
-/** Every link a gate's conditions are about, in their order, each once. */
+/** The title of a gate whose conditions are said already (`GateWire`). */
+export const gateTitle = (gate: {
+  readonly conditions: readonly { readonly short: string }[];
+}): string => joinedShort(gate.conditions.map((one) => one.short));
+
 export const gateUrls = (gate: {
   readonly conditions: readonly { readonly urls?: readonly string[] }[];
 }): readonly string[] => [

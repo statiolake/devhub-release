@@ -1,32 +1,10 @@
 /**
- * The phone's wire (`docs/web-ui.md`, "How the page reaches DevHub" and
- * "When the phone is out of touch"): what the page and the web server must
- * agree on.
+ * The phone's wire: what the page and the web server must agree on
+ * (`docs/web-ui.md`, "How the page reaches DevHub", "When the phone is out of
+ * touch" and "When DevHub is another build").
  *
- * **Bytes.** The calls are JSON, and JSON has no bytes. A `Uint8Array` (a
- * picture an answer embeds, a slide a deck saves) travels as
- * `{ "$bytes": "<base64>" }` both ways, and is a `Uint8Array` again on the
- * other side — the shape the window's IPC hands its pages.
- *
- * **Silence.** Each side says something within a time the other knows, so
- * that silence longer than it means the way between them is broken, and
- * never that DevHub is busy: the stream says `alive`, and a call is answered
- * within `CALL_HELD_MS`, if only to say DevHub is still at work on it.
- *
- * **A build.** What the two say to each other is one build's: names, shapes,
- * all of it. So everything the page asks says which build the page is of, and
- * a DevHub of another answers that alone.
- *
- * **A state** (`ipc/calls.ts`). The stream says each as it opens, and each
- * time it changes, with which it is (its version). A page that opens a
- * stream names the versions it has (`STREAM_HAS`), and is not sent those
- * again: getting back to a DevHub where nothing changed costs next to
- * nothing.
- *
- * **A conversation.** `conversation.attach` answers with what the page lacks
- * of it (`WebAttachmentWire`): the end of it first, and the rest when the
- * page asks (`conversation.earlier`); or, for a page that says what it has
- * (`ConversationHeldWire`), only what came since.
+ * JSON has no bytes, so a `Uint8Array` travels as `{ "$bytes": "<base64>" }`
+ * both ways.
  */
 
 import { isRecord } from "../model/record.js";
@@ -64,32 +42,29 @@ export const SIGN_IN_AT = `${API}/signin`;
 export const SIGN_IN_FRAGMENT = "#signin=";
 export const SIGN_OUT_AT = `${API}/signout`;
 export const SESSION_AT = `${API}/session`;
-/** The stream of pushes. */
 export const EVENTS_AT = `${API}/events`;
 export const CALL_AT = `${API}/call`;
 
 /**
- * On the address of everything the page asks (`API`), the stream
- * included: the build the page is of. The page has it from DevHub, in a
- * `<meta>` of this name (`main/web/pageBuild.ts`).
+ * On the address of everything the page asks, the stream included: the build
+ * the page is of. The page has it from DevHub, in a `<meta>` of this name
+ * (`main/web/pageBuild.ts`).
  */
 export const PAGE_BUILD = "build";
 
 /**
- * The header everything the page asks carries, the stream included: the
- * sign-in's secret that the page keeps itself. The other is the cookie, and
- * neither is of use without the other (`main/web/webSessions.ts`).
+ * The header that carries what `web/pageSecret.ts` keeps, on everything the page
+ * asks, the stream included.
  */
 export const PAGE_SECRET = "x-devhub-page";
 
-/** What a sign-in is answered. */
 export interface SignedInWire {
 	readonly expiresAt: number;
-	/** What the page is to say as `PAGE_SECRET` from now on. */
+	/** To say as `PAGE_SECRET` from now on. */
 	readonly secret: string;
 }
 
-/** Why a phone nobody signed in is refused, and what the page says when no reason came with the refusal. */
+/** What a phone nobody signed in is told. */
 export const SIGN_IN_BY_CODE =
 	"DevHub の QR コードを読み取ってサインインしてください。";
 
@@ -99,55 +74,58 @@ export const SIGN_IN_BY_CODE =
  */
 export const ANOTHER_BUILD = 412;
 
-/** The status of what is asked by nobody signed in; no other answer has it, so the page signs out by it alone. */
+/**
+ * Asked by nobody signed in; no other answer has it, so the page signs out by
+ * it alone.
+ */
 export const NOT_SIGNED_IN = 401;
 
-/** The status of a call that names a stream which is not open: the page opens the next and asks again. */
 export const NO_STREAM = 409;
 
-/** The status of what no page of DevHub's asks (`askedAmiss`), and of a refusal in words. */
+/** To what no page of DevHub's asks (`askedAmiss`), and with a refusal in words. */
 export const REFUSED = 400;
 
-/** The first push of a stream: its id, which the calls that are the stream's own name (`CallAskWire.stream`). */
+/** The first push of a stream: its id (`CallAskWire.stream`). */
 export const STREAM_OPENED = "stream";
 
-/** The push that says the sign-in the stream was opened with has ended: the last of it. */
+/** The last push: the sign-in the stream was opened with has ended. */
 export const STREAM_SIGNED_OUT = "signed-out";
 
-/** The push of what came of the conversations the page follows: a `ConversationEventBatch`. */
+/** A `ConversationEventBatch`, of the conversations the page follows. */
 export const CONVERSATION_EVENTS = "conversation.events";
 
-/** The push that says DevHub can no longer go on from what the page has of them: it attaches again. */
+/** DevHub can no longer go on from what the page has of them: it attaches again. */
 export const CONVERSATION_RESTARTED = "conversation.restarted";
 
-/** How often DevHub says on a stream that it is alive. */
+/** How often DevHub says `STREAM_ALIVE`. */
 export const STREAM_HEARTBEAT_MS = 20_000;
 
-/**
- * The push that says the stream is alive, and that everything DevHub had to
- * say before it has been sent.
- */
+/** Everything DevHub had to say before it has been sent. */
 export const STREAM_ALIVE = "alive";
 export interface StreamAliveWire {
 	/** This run of DevHub: what the page holds is of the run it began with. */
 	readonly run: string;
-	/** The last thing the page asked with (`streamAlive`), said back: what was heard is not older than the question. */
+	/** The page's last `streamAlive` question. */
 	readonly answers?: string;
 }
 
-/**
- * On the stream's address (`EVENTS_AT`): the versions of the states the
- * page has, with commas between them.
- */
+/** On `EVENTS_AT`: the versions of the states the page has. */
 export const STREAM_HAS = "has";
+
+export function versionsSaid(versions: readonly string[]): string {
+	return versions.join(",");
+}
+
+export function versionsHeard(said: string | null): readonly string[] {
+	return said?.split(",") ?? [];
+}
 
 const FRAME_STARTS = "data: ";
 const FRAME_ENDS = "\n\n";
 
 /**
- * What the stream says, as it is written there: one `data:` line and an
- * empty one. Its channel, what is said, already JSON, and of a state which
- * it is. JSON has no line break of its own, so none ends a frame early.
+ * One `data:` line and an empty one; `version` is a state's. JSON has no line
+ * break of its own, so none ends a frame early.
  */
 export function streamFrame(
 	channel: string,
@@ -159,7 +137,10 @@ export function streamFrame(
 	return `${FRAME_STARTS}{"channel":${JSON.stringify(channel)},${which}"payload":${payloadJson}}${FRAME_ENDS}`;
 }
 
-/** What the frames whole in `text` say, each as JSON, and what is left of it: a frame still coming. */
+/**
+ * Of the frames whole in `text`, each one's JSON; `rest` is a frame still
+ * coming.
+ */
 export function readStreamFrames(text: string): {
 	readonly said: readonly string[];
 	readonly rest: string;
@@ -175,33 +156,35 @@ export function readStreamFrames(text: string): {
 }
 
 /**
- * The push that says something the stream had to say could not be made:
- * `{ error }`, an `AppError`, as of a call that failed.
+ * Something the stream had to say could not be made: `{ error }`, an
+ * `AppError`.
  */
 export const STREAM_FAILED = "failed";
 
 /**
- * How long DevHub works on a call before it says it is still at it. Until
- * then the call has one of the few connections a browser opens to one
- * address, and what else the page asks may be waiting for it.
+ * How long DevHub works on a call before it says it is still at it. Until then
+ * the call has one of the few connections a browser opens to one address, and
+ * what else the page asks may be waiting for it.
  */
 export const CALL_HELD_MS = 5_000;
 
 /** How long the page may ask again for what became of a call. */
 export const CALL_KEPT_MS = 10 * 60_000;
 
-/** The slowest network a call's body is waited for on, in bytes a second: 1 Mbit/s. */
+/**
+ * In bytes a second (1 Mbit/s): the slowest network a call's body is waited for
+ * on.
+ */
 const SLOWEST_UPLOAD = 128 * 1024;
 
-/** How long `bytes` of a call may take to be sent and answered. */
 export function callLimitMs(bytes: number): number {
 	return CALL_HELD_MS + 10_000 + Math.ceil((bytes / SLOWEST_UPLOAD) * 1000);
 }
 
 /**
- * What `CALL_AT` is asked: a call, by its channel (`ipc/phone.ts`), under an id the page made for it. With
- * the id alone it asks what became of that call; one already asked for is
- * the same call, however often it is asked, and runs once.
+ * A call, by its channel (`ipc/phone.ts`), under an id the page made for it.
+ * With the id alone it asks what became of that call; one asked again is the
+ * same call, and runs once.
  */
 export interface CallAskWire {
 	readonly id: string;
@@ -212,9 +195,9 @@ export interface CallAskWire {
 }
 
 /**
- * What it answers: the call's value, or where the call stands; `asks`: what
- * the page is to ask the person first (`main/shell/phoneAsks.ts`). A refusal is
- * not one of these: it is `{ error }`, an `AppError`, with its status.
+ * `asks`: what the page is to ask the person first (`main/shell/phoneAsks.ts`).
+ * A refusal is not one of these: it is `{ error }`, an `AppError`, with its
+ * status.
  */
 export type CallAnswerWire =
 	| { readonly value: unknown; readonly asks?: readonly PhoneAsk[] }
@@ -229,72 +212,77 @@ export type CallAnswerWire =
 			readonly asks?: readonly PhoneAsk[];
 	  };
 
-/** What a page has of a conversation: all of it up to an event of the following it began. */
+/** What a page has of a conversation. */
 const conversationHeld = record({
-	/** The following (`WebAttachmentWire.run`): its events are numbered without a gap. */
+	/**
+	 * Which following (`WebAttachmentWire`): its events are numbered without a
+	 * gap.
+	 */
 	run: text,
 	/** The last event it has. */
 	revision: whole,
 });
 export type ConversationHeldWire = Taken<typeof conversationHeld>;
 
-/** How a page asks for a conversation (`conversation.attach`, after the Agent). */
+/** What `attach` is told beside the Agent. */
 const conversationAsk = record({
-	/** What it has, when only the rest is wanted. */
 	held: optional(conversationHeld),
-	/** The entry the pane opens on when that is not the end: what is sent first holds it. */
+	/**
+	 * The entry the pane opens on when that is not the end: what is sent first
+	 * holds it.
+	 */
 	opensAt: optional(text),
 });
 export type ConversationAskWire = Taken<typeof conversationAsk>;
 
-/** What it is answered with; every event after it comes on the page's stream. */
 export type WebAttachmentWire =
-	/** DevHub goes on from what the page has: the events it missed, in order. */
+	/** The events the page missed, in order. */
 	| { readonly kind: "rest"; readonly events: ConversationEventBatch }
-	/**
-	 * The conversation anew: the page has none of it, or DevHub cannot go on
-	 * from what it has.
-	 */
+	/** The page has none of it, or DevHub cannot go on from what it has. */
 	| ({
 			readonly kind: "anew";
-			/** The entries before its transcript's, which is the conversation's end then. */
+			/** Absent when its transcript is the whole conversation. */
 			readonly earlier?: EarlierWire;
 	  } & ConversationHeldWire &
 			Omit<ConversationAttachment, "partial">);
 
-/** The entries before the ones an `anew` answer brought, as of the same event: in parts, for `PHONE_PAGE_CALLS.earlier`. */
+/**
+ * The entries before an `anew` answer's transcript, as of the same event
+ * (`PHONE_PAGE_CALLS.earlier`).
+ */
 export interface EarlierWire {
 	readonly id: string;
-	/** How many there are: they are numbered from 0, in the order of the conversation. */
+	/** Numbered from 0, in the order of the conversation. */
 	readonly parts: number;
 }
 
 /**
- * What the phone's page asks of its own stream, which each names: what the
- * stream follows for the page and holds for the person goes with it, so the
- * page asks the next one again. Any of them may be asked again on the same.
+ * What the page asks of its own stream. What the stream follows for the page
+ * and holds for the person goes with it, so the page asks the next one again.
+ * Any of them may be asked again on the same.
  */
 export const PHONE_STREAM_CALLS = family(
 	"phoneStream",
 	{
-		/** Follow an Agent's conversation: what the page lacks of it, and every event after that on the stream. */
+		/**
+		 * What the page lacks of an Agent's conversation; every event after that
+		 * comes on the stream.
+		 */
 		attach: call<
 			(agentId: AgentId, lacks: ConversationAskWire) => WebAttachmentWire
 		>({
 			heard: takes(["agentId", agent], ["lacks", conversationAsk]),
 			phone: "reads",
 		}),
-		/** Follow it no more. */
 		detach: call<(agentId: AgentId) => void>({
 			heard: takes(["agentId", agent]),
 			phone: "acts",
 		}),
 		/**
-		 * Say `question` back on the stream (`StreamAliveWire`): only what comes
-		 * that way shows that the way is whole.
+		 * Say `question` back on the stream (`StreamAliveWire.answers`): only what
+		 * comes that way shows that the way is whole.
 		 */
 		streamAlive: call<(question: string) => void>({
-			// It is said back.
 			heard: takes(["question", upTo(100)]),
 			phone: "reads",
 		}),
@@ -302,13 +290,12 @@ export const PHONE_STREAM_CALLS = family(
 	"stream",
 );
 
-/** What the phone's page asks in its own way, where the window's page asks in another. */
+/** What the phone's page asks in its own way. */
 export const PHONE_PAGE_CALLS = family("phonePage", {
 	/**
-	 * A part of the conversation that `attach` did not send, its end having
-	 * come first (`EarlierWire`). No stream's, so a line that breaks costs the
-	 * page no more than the parts on their way. `null`: DevHub does not have
-	 * them any more.
+	 * A part of `EarlierWire`. No stream's, so a line that breaks costs the page
+	 * no more than the parts on their way. `null`: DevHub does not have them any
+	 * more.
 	 */
 	earlier: call<
 		(id: string, part: number) => readonly TranscriptEntry[] | null
@@ -319,27 +306,27 @@ export const PHONE_PAGE_CALLS = family("phonePage", {
 		),
 		phone: "reads",
 	}),
-	/** What Copy Link (or Copy Markdown Link) copies for a `devhub:` link: the phone puts it on its own clipboard. */
+	/**
+	 * What Copy Link (or Copy Markdown Link) copies for a `devhub:` link: the
+	 * phone puts it on its own clipboard.
+	 */
 	devhubLinkText: call<(link: string, markdown: boolean) => string>({
 		heard: takes(["link", text], ["markdown", flag]),
 		phone: "reads",
 	}),
 	/**
-	 * The workspace picker's search, all of one run at once: the window hears
-	 * each thing as it is found (`onWorkspacePicker`), which a phone out of
-	 * touch would miss for good. A newer one of a phone's ends the one before.
+	 * The workspace picker's search, all of one run at once: the window hears each
+	 * thing as it is found (`onWorkspacePicker`), which a phone out of touch would
+	 * miss for good. A newer one of a phone's ends the one before.
 	 */
 	findWorkspaces: call<(query: string) => readonly WorkspacePickerEvent[]>({
 		heard: takes(["query", text]),
 		phone: "reads",
 	}),
 	/**
-	 * A press of the pages the phone shares, run as its command
-	 * (`shell/window/runCommandLine.ts`): only the commands of
-	 * `PHONE_COMMANDS` (`model/phoneCommands.ts`), each the act of a call the
-	 * phone has, named alone (no words, no range, no `--help`). Every other
-	 * line is refused, saying so, before anything is read or run. Settles
-	 * with `null` once the command has run.
+	 * Only the commands of `PHONE_COMMANDS` (`model/phoneCommands.ts`), named
+	 * alone (`docs/web-ui.md`, "What a phone may do"). `null` once the command has
+	 * run.
 	 */
 	runCommandLine: call<(line: string) => LineAnswer | null>({
 		heard: takes(["line", text]),
@@ -349,7 +336,7 @@ export const PHONE_PAGE_CALLS = family("phonePage", {
 
 const TAG = "$bytes";
 
-/** `value` as the wire's JSON, its bytes as base64. */
+/** Bytes as base64 (above). */
 export function wireStringify(value: unknown): string {
 	return JSON.stringify(value, function (this: unknown, key: string, each) {
 		// A Node `Buffer` has made itself `{ type, data }` by now (`toJSON`):
@@ -361,7 +348,6 @@ export function wireStringify(value: unknown): string {
 	});
 }
 
-/** The wire's JSON read back, its bytes `Uint8Array`s again. */
 export function wireParse(text: string): unknown {
 	return JSON.parse(text, (_key, each: unknown) => {
 		if (
@@ -374,6 +360,5 @@ export function wireParse(text: string): unknown {
 	});
 }
 
-/** That the page open on the phone was served by another build of DevHub. */
 export const PAGE_OF_ANOTHER_BUILD =
 	"このページは、今動いている DevHub と版が違います。";

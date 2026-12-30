@@ -1,10 +1,3 @@
-/**
- * The words for when a rate-limit window resets: the time while the reset is
- * within twelve hours of now — across midnight too — and the date alone beyond
- * that, a weekly or monthly window alike. The clock and the time zone are both
- * pinned here.
- */
-
 import { describe, expect, it } from "vitest";
 import { pinTimeZone } from "../../test/timeZone";
 import { resetsIn, resetTime } from "./resetTime";

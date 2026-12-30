@@ -5,36 +5,31 @@
  * none of them any more. They are read only to bring such a session's
  * programs into the PTY session (`terminal/olderSessions.ts`) and to sweep what is
  * left (`sessionSweep.ts`); this file goes once no server a previous build
- * started can still be running (`docs/decisions/layout.md`, Step 3).
+ * started can still be running (`docs/terminal-mode.md`).
  */
 
 import { sha256Hex } from "../../../model/sha256.js";
-import { isCanonicalUuid, type AgentId } from "../../../model/ids.js";
+import { type AgentId, CANONICAL_UUID } from "../../../model/ids.js";
 
-/** The server's anchor an older bootstrap made. */
 export const SCRATCH_SESSION = "scratch";
 
-/** An Agent's session from before the PTY session. */
 export function agentSessionName(agentId: AgentId): string {
 	return `ag-${agentId}`;
 }
 
-/** An Agent's own terminal's session from before (`tm-<id>`). */
+const TERMINAL_SESSION = new RegExp(`^tm-(${CANONICAL_UUID})$`, "u");
+
 export const terminalSessionName = (terminalId: string): string =>
 	`tm-${terminalId}`;
 
-/** The terminal id a `tm-` session name carries, if it is one. */
 export function terminalIdOfSession(name: string): string | undefined {
-	if (!name.startsWith("tm-")) return undefined;
-	const id = name.slice(3);
-	return isCanonicalUuid(id) ? id : undefined;
+	return TERMINAL_SESSION.exec(name)?.[1];
 }
 
 export function workspaceDigest(root: string): string {
 	return sha256Hex(root);
 }
 
-/** Whether `name` is the `ws-` session a Workspace at `root` had. */
 export function isWorkspaceSessionName(name: string, root: string): boolean {
 	const digest = workspaceDigest(root);
 	return (

@@ -1,19 +1,15 @@
 import { quoted } from "../../model/markdownQuote.js";
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
 import { gitHubItemUrl } from "../../model/github.js";
-import type { EscalationAsked } from "./escalations.js";
+import type { EscalationAsked, Escalations } from "./escalations.js";
 import { agentTurnDone } from "../../model/agentStatus.js";
 import { agentOfTask } from "../../model/taskAgents.js";
 import { sha256Hex } from "../../model/sha256.js";
-import {
-	taskTag,
-	taskMark,
-	type TaskId,
-} from "../../model/orchestrationIds.js";
+import type { AgentId, TaskId } from "../../model/ids.js";
+import { taskTag, taskMark } from "../../model/orchestrationNumbers.js";
 import type { ClosedTask } from "../../model/archive.js";
 import { cutTo } from "../../model/cutText.js";
 import { shortId } from "../../model/idNames.js";
-import { type AgentId } from "../../model/ids.js";
 import { escalationRef } from "../../model/raised.js";
 import type { Agent } from "../../model/agent.js";
 import { turnReadable } from "../../model/turns.js";
@@ -25,7 +21,11 @@ import {
 	TITLE_LIMIT,
 	type LabelledLinks,
 } from "../../model/escalationChecks.js";
-import { kindOptions, DONE_YES } from "../../model/escalationKinds.js";
+import {
+	kindOptions,
+	DONE_YES,
+	DONE_CLOSES,
+} from "../../model/escalationKinds.js";
 import { escalatedOn, type Escalation } from "../../model/escalations.js";
 import {
 	type TaskEnd,
@@ -63,10 +63,10 @@ import type { ModeSwitch } from "./modeSwitch.js";
 import type { KindReadings } from "./conditions.js";
 import type { Members } from "./members.js";
 import type { MemberStops } from "./memberStops.js";
-import type { Escalations } from "./escalations.js";
 import type { EventDispatcher } from "./eventDispatcher.js";
 import { stoppedOn } from "../../model/memberState.js";
 import type { ForkPool } from "./forks.js";
+import { CLEANUP_SHOWS } from "../../model/verbCards.js";
 
 const STILL_RUNNING = "動いているものがある (メンバーの作業か起動)";
 
@@ -74,11 +74,9 @@ const CLEANING_UP = "は後片付けの途中: 終わるのを待つ";
 const cleaningUp = (name: string) => new PlanError(`${name} ${CLEANING_UP}`);
 
 /**
- * A cleanup refused at work left in the task's worktrees
- * (`finishTaskWork`): nothing was stopped or removed. `leftovers`: what is
- * left, one per thing (`git status` lines, commits not pushed), as
- * `task cleanup --discard` would discard it; refused to that too, the
- * commits no branch has, which it does not discard.
+ * A cleanup refused at work left in the task's worktrees: nothing was stopped
+ * or removed. `leftovers`: what is left, one per thing, as
+ * `CleanupHold.leftovers` says.
  */
 export class LeftoverWork extends Refusal {
 	constructor(readonly leftovers: readonly Leftover[]) {
@@ -88,36 +86,38 @@ export class LeftoverWork extends Refusal {
 	}
 }
 
-/** Where `task done` closed a task unconfirmed: `Project の「name」`, and its `done`. */
+/** `state`: `Project の「name」`. */
 interface Unconfirmed {
 	readonly state: string;
 	readonly done: Exclude<DoneMode, "confirm">;
 }
 
-/** A task's cleanup failed (`#cleanup`): raised on the task already. */
+/** Raised on the task already. */
 class CleanupFailed extends EscalationError {}
 
 /**
- * A task's cleanup held at its worktrees' leftovers (`#cleanup`,
- * `Task.cleanupHold`): the leader's to settle, given as a notice; the
- * caller is told what is left.
+ * Held at its worktrees' leftovers (`Task.cleanupHold`): the leader's to
+ * settle, given as a notice.
  */
 class CleanupHeld extends PlanError {}
 
-/** Whether `error` stopped a cleanup and is kept on its task already, held or failed: nothing is lost of it. */
+/**
+ * Whether `error` stopped a cleanup and is kept on its task already: nothing is
+ * lost of it.
+ */
 function isKept(error: unknown): boolean {
 	return error instanceof CleanupHeld || error instanceof CleanupFailed;
 }
 
 export interface TaskEndingsPorts
 	extends Pick<OrchestratorLoop, "now" | "observe"> {
-	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
 		"finishTaskWork" | "log" | "taskWorktrees" | "readLeftovers" | "settings"
 	>;
 	readonly store: Pick<
 		TaskStore,
+		| "taskMark"
 		| "close"
 		| "escalationsOf"
 		| "openTaskOf"
@@ -139,37 +139,28 @@ export interface TaskEndingsPorts
 	readonly escalations: Escalations;
 	readonly events: EventDispatcher;
 	readonly runs: MemberRuns;
-	/** Task `id` has left the store: what waits for the leader about it goes (`ForkPool.taskLeft`). */
 	readonly taskLeft: ForkPool["taskLeft"];
 }
 
-/** Why a task ends, and what is said with it. */
 type Decided = Pick<CleanupHold, "why" | "note">;
 
-/**
- * A task's end (`docs/orchestrator.md`, "Completion"): what still keeps it
- * from being closed, its close or drop decided, the cleanup that always
- * follows, and what holds that cleanup.
- */
+/** A task's end (`docs/orchestrator.md`, "Completion"). */
 export class TaskEndings {
 	constructor(private readonly ports: TaskEndingsPorts) {}
 
-	/** Tasks whose cleanup runs now: completed or dropped (`#cleanup`). */
+	/** Completed or dropped. */
 	readonly #cleaning = new Set<TaskId>();
 
 	/**
-	 * What keeps task `task` from being closed by its workflow now, in
-	 * words (docs/orchestrator.md, "Completion"): the evaluator closes it
-	 * once its workflow reads, now, a state with `done = "auto"` — that
-	 * state's own conditions say when the work is over. Empty: closed. A
-	 * task with no workflow is never closed by it: its `task done` raises
-	 * `done`.
+	 * What keeps task `task` from being closed by its workflow now, in words;
+	 * empty: closed. A task with no workflow is never closed by it: its `task
+	 * done` raises `done`.
 	 */
 	#completionMissing(task: Task): readonly string[] {
 		const read = this.ports.cards.taskWorkflow(task);
 		if (read === undefined)
 			return [
-				`ワークフローがない (作業は自由): 終わったら task done で完了を報告し、マスターの「${DONE_YES}」で閉じる`,
+				`ワークフローがない (作業は自由): 終わったら task done で完了を報告する (${DONE_CLOSES})`,
 			];
 		if (read.reading.kind !== "matched")
 			return [
@@ -183,17 +174,13 @@ export class TaskEndings {
 	}
 
 	/**
-	 * What the master should know of task `task`'s workflow state when its
-	 * work is declared done (docs/orchestrator.md, "Completion"); undefined
-	 * when nothing: a state with `done`, or no workflow. A state that does
-	 * not allow done, or one not decided yet, never refuses `task done`
-	 * (no state leaves an agent stuck): the done report goes up
-	 * with this line at its head, and the member is told it.
+	 * What the master should know of task `task`'s workflow state when its work is
+	 * declared done; undefined when nothing. Never a refusal: no state leaves an
+	 * agent stuck.
 	 */
 	#doneNote(task: Task): string | undefined {
 		const read = this.ports.cards.taskWorkflow(task);
 		if (read === undefined)
-			// No workflow only once its Issue was read (`TaskCards.issueUnread`).
 			return this.ports.cards.issueUnread(task)
 				? "工程はまだ決まっていません (Issue をまだ読めていません)。"
 				: undefined;
@@ -207,39 +194,35 @@ export class TaskEndings {
 		return `工程は ${read.project} の「${reading.state.name}」のままです (完了を報告する工程: ${allowed.length === 0 ? "なし" : allowed.join("、")})。`;
 	}
 
-	/** Whether task `id`'s clean-up runs. */
 	cleaning(id: TaskId): boolean {
 		return this.#cleaning.has(id);
 	}
 
-	/**
-	 * Whether task `task` is ended and not held: its close or drop decided
-	 * (`Task.cleanupHold`) and nothing left in a worktree holding it, or its
-	 * cleanup running (`#cleaning`). Its work is over: nothing moves it,
-	 * nothing goes to its member, and every pass closes it (`completeDue`).
-	 * One held at leftovers is the leader's (`cleanup_leftovers`), read by
-	 * the loop like any task's notice.
-	 */
+	/** Ended and not held: every pass closes it (`completeDue`). */
 	ending(task: Task): boolean {
 		return isEnding({ task, cleaning: this.cleaning(task.id) });
 	}
 
+	/** Whether its end is decided already, held at leftovers or not: nothing decides one again. */
+	#endDecided(task: Task): boolean {
+		return this.#cleaning.has(task.id) || task.cleanupHold !== undefined;
+	}
+
 	/**
-	 * Task `id`, where an agent may still come to it: refused once it is closed,
-	 * or ended (`ending`), when its agents are stopped and one more would be left
-	 * running for nobody.
+	 * Task `id`, where an agent may still come to it: refused once it is closed or
+	 * ended, when its agents are stopped and one more would be left running for
+	 * nobody.
 	 */
 	taking(id: TaskId): Task {
 		const task = this.ports.store.requireTask(id);
-		if (this.ending(task)) throw cleaningUp(taskMark(id));
+		if (this.ending(task)) throw cleaningUp(this.ports.store.taskMark(id));
 		return task;
 	}
 
 	/**
-	 * A cleanup held at work left behind (`Conditions`), off the task's own
-	 * record (`Task.cleanupHold`), read again from its worktrees
-	 * (`#readHeld`): not off the ledger, whose row an ended task's pass no
-	 * longer writes.
+	 * Off the task's own record (`Task.cleanupHold`), read again from its
+	 * worktrees (`#readHeld`): not off the ledger, whose row an ended task's pass
+	 * no longer writes.
 	 */
 	readonly kinds: KindReadings<"cleanup_leftovers"> = {
 		cleanup_leftovers: {
@@ -252,11 +235,8 @@ export class TaskEndings {
 	};
 
 	/**
-	 * Task `task`'s close (完了) or drop (外す) decided, written on it before
-	 * anything runs (`Task.cleanupHold`, nothing left yet): from now on the
-	 * task is ended, and the passes close it (`completeDue`) until it is —
-	 * a restart, a step that failed, nothing loses the decision. The first
-	 * decision stands.
+	 * Written on it before anything runs: from now on the passes close it
+	 * (`completeDue`) until it is closed. The first decision stands.
 	 */
 	decideEnd(task: Task, what: TaskEnd, decided: Decided): void {
 		const at = this.ports.now();
@@ -269,23 +249,16 @@ export class TaskEndings {
 	}
 
 	/**
-	 * The cleanup that always follows completion and a drop
-	 * (docs/orchestrator.md, "Completion"): the task's agents stopped and
-	 * its worktrees removed (`finishTaskWork`). Each step logged.
-	 *
+	 * The cleanup that always follows completion and a drop (docs/orchestrator.md,
+	 * "Completion").
 	 * - Refused, before anything is stopped, while a worktree holds work
-	 *   (`LeftoverWork`): DevHub discards nothing by itself. The close or
-	 *   drop is held on the task (`Task.cleanupHold`: 待機, 後片付け待ち),
-	 *   the leader is given `cleanup_leftovers` and settles it (`task
-	 *   cleanup`, `cleanupTask`); throws `CleanupHeld`.
-	 * - `discard` (the leader's `task cleanup --discard`): what is left is
-	 *   discarded with the worktrees, except commits no branch has: those
-	 *   hold it as above, unless the person was told of them when they deleted
-	 *   the task (`TaskWorktree.looseTold`).
-	 * - A step that fails is kept on the task (`TaskActs.actFailed`, `cleanup`) and
-	 *   throws `CleanupFailed`; the task stays open, and the passes run it
-	 *   again at its time (`completeDue`): what it did before is done, what
-	 *   is left is done then.
+	 *   (`LeftoverWork`): held on the task, and throws `CleanupHeld`.
+	 * - `discard` (`task cleanup --discard`): what is left is discarded with the
+	 *   worktrees, except commits no branch has: those hold it as above, unless
+	 *   the person was told of them when they deleted the task
+	 *   (`TaskWorktree.looseTold`).
+	 * - A step that fails is kept on the task (`TaskActs.actFailed`) and throws
+	 *   `CleanupFailed`: the passes run it again at its time, doing what is left.
 	 */
 	async #cleanup(
 		task: Task,
@@ -297,9 +270,8 @@ export class TaskEndings {
 		this.ports.host.log(
 			`[task.cleanup] ${tag}: ${what}の後片付けを始める${discard ? " (残っている作業は捨てる)" : ""}`,
 		);
-		// The decision says whether its worktrees go (the person's
-		// 「タスクを削除」 keeps them): read from the task, so a cleanup run
-		// again for it (a retry, the next pass) keeps them too.
+		// Read from the task, so a cleanup run again for it (a retry, the next pass)
+		// keeps them too.
 		const keep =
 			this.ports.store.task(task.id)?.cleanupHold?.keepWorktrees === true;
 		let steps: readonly string[];
@@ -338,9 +310,8 @@ export class TaskEndings {
 	}
 
 	/**
-	 * The worktrees task `id`'s cleanup removes: those its decision holds
-	 * (`CleanupHold.worktrees`) and those found now (`taskWorktrees`),
-	 * written on the decision before anything of it is stopped.
+	 * Those its decision holds and those found now, written on the decision before
+	 * anything of it is stopped.
 	 */
 	async #cleanupWorktrees(id: TaskId): Promise<readonly TaskWorktree[]> {
 		const found = await this.ports.host.taskWorktrees(id);
@@ -352,12 +323,7 @@ export class TaskEndings {
 		return worktrees;
 	}
 
-	/**
-	 * Task `task`'s close or drop held at the leftovers of its worktrees
-	 * (`Task.cleanupHold`), logged and noted: the task waits (後片付け待ち)
-	 * and the pass gives the leader `cleanup_leftovers`. Nothing is
-	 * discarded and nothing raised to the person.
-	 */
+	/** Nothing is discarded and nothing raised to the person. */
 	#holdCleanup(
 		task: Task,
 		what: TaskEnd,
@@ -384,26 +350,22 @@ export class TaskEndings {
 	}
 
 	/**
-	 * `task cleanup T [--discard]` (docs/orchestrator.md, "Completion"): the
-	 * leader settles a cleanup held at its worktrees' leftovers
-	 * (`Task.cleanupHold`) — the close or drop decided is run again, with
-	 * what is left discarded when `discard`. Refused on a task whose
-	 * cleanup holds nothing, and while anything runs for it (its member
-	 * committing what is kept: wait for it). Without `discard`, leftovers
-	 * still there hold it again, saying what (`CleanupHeld`).
+	 * `task cleanup T [--discard]`: the close or drop decided is run again.
+	 * Refused on a task whose cleanup holds nothing, and while anything runs for
+	 * it (its member committing what is kept: wait for it).
 	 */
 	async cleanupTask(id: TaskId, discard: boolean): Promise<TaskEnd> {
 		const task = this.ports.store.requireTask(id);
-		const name = taskMark(id);
+		const name = this.ports.store.taskMark(id);
 		const hold = cleanupHeld(task);
 		if (hold === undefined)
 			throw new PlanError(
-				`${name} の後片付けは止まっていない: task cleanup は、完了か外すと決まったのに worktree に残った作業で後片付けが止まったタスク (待機: 後片付け待ち、通知 cleanup_leftovers) のもの`,
+				`${name} の後片付けは止まっていない: task cleanup は、完了か外すと決まったのに worktree に残った作業で後片付けが止まったタスク (${CLEANUP_SHOWS}) のもの`,
 			);
 		if (this.#cleaning.has(id)) throw cleaningUp(name);
 		if (this.#runsFor(id))
 			throw new PlanError(
-				`${name} はまだ片付けられない: ${STILL_RUNNING}。コミットや push を頼んだなら、それが終わってから task cleanup ${String(id)}`,
+				`${name} はまだ片付けられない: ${STILL_RUNNING}。コミットや push を頼んだなら、それが終わってから task cleanup ${String(task.number)}`,
 			);
 		const by = `task cleanup${discard ? " --discard" : ""}`;
 		this.ports.host.log(
@@ -416,9 +378,9 @@ export class TaskEndings {
 	}
 
 	/**
-	 * Whether anything runs for task `id` now — its member at work (a
-	 * commit asked for), words on their way to it, a start: a held cleanup
-	 * is neither run nor read again meanwhile (`task cleanup`, `#readHeld`).
+	 * Whether anything runs for task `id` now — its member at work (a commit asked
+	 * for), words on their way to it, a start: a held cleanup is neither run nor
+	 * read again meanwhile.
 	 */
 	#runsFor(id: TaskId): boolean {
 		return (
@@ -429,13 +391,9 @@ export class TaskEndings {
 	}
 
 	/**
-	 * The person's 「再試行」 on the report a held cleanup stands under
-	 * (`TaskTelling.#raiseUnsettled`): the cleanup tried again now, discarding nothing
-	 * — gone the leftovers, the task closes (or is dropped) as decided;
-	 * still there, it is held again, and the next pass reports it again.
-	 * While anything runs for the task (its member committing), the hold is
-	 * read again once it stops instead (`#readHeld`): nothing is stopped
-	 * under it.
+	 * The person's 「再試行」 on the report a held cleanup stands under: tried again
+	 * now. While anything runs for the task, the hold is read again once it stops
+	 * instead: nothing is stopped under it.
 	 */
 	retryHeld(id: TaskId): void {
 		const task = this.ports.store.task(id);
@@ -456,16 +414,8 @@ export class TaskEndings {
 	}
 
 	/**
-	 * A cleanup held at its worktrees' leftovers read again (principle 1,
-	 * level): what is left read from git now (`readLeftovers`, nothing
-	 * done), at most once a sweep (`sweptSince`) and never while
-	 * anything runs for the task. Read the same, nothing is written; read
-	 * otherwise, the hold records what is left now (other leftovers are
-	 * another hold: its notice told afresh); read empty, the hold holds
-	 * nothing and the task is ended — the next pass closes it as decided
-	 * (`completeDue`), its cleanup checking the worktrees again first, and
-	 * what stood for the hold reads false (`ShownEscalations.closeGone`). A read that fails
-	 * is logged and leaves the hold as it was.
+	 * docs/orchestrator.md, "Completion": the hold is level. A read that fails is
+	 * logged and leaves the hold as it was.
 	 */
 	#readHeld(task: Task, hold: CleanupHold): void {
 		const last = this.#heldReads.get(task.id);
@@ -522,19 +472,10 @@ export class TaskEndings {
 			);
 	}
 
-	/**
-	 * Each held cleanup's last reading (`#readHeld`): when it settled, or
-	 * `reading` while one runs. Memory: a restart reads again.
-	 */
+	/** When it settled, or `reading` while one runs. Memory: a restart reads again. */
 	readonly #heldReads = new Map<TaskId, number | "reading">();
 
-	/**
-	 * The one completion evaluator (`evaluateCompletion`,
-	 * docs/orchestrator.md "Completion"), run at the start of every pass
-	 * (`completeDue`): the task's workflow, read now, is in a state with
-	 * `done = "auto"`; then, always, the cleanup (`#end`), and the
-	 * task is closed. What is missing, in words; empty: closed.
-	 */
+	/** What is missing, in words; empty: closed. */
 	async evaluateCompletion(
 		id: TaskId,
 		why: string,
@@ -546,7 +487,7 @@ export class TaskEndings {
 		if (task === undefined) return { missing: [] };
 		if (this.#cleaning.has(id))
 			return {
-				missing: [`${taskMark(id)} ${CLEANING_UP}`],
+				missing: [`${this.ports.store.taskMark(id)} ${CLEANING_UP}`],
 			};
 		const missing = this.#completionMissing(task);
 		if (missing.length > 0) return { missing };
@@ -559,16 +500,9 @@ export class TaskEndings {
 	}
 
 	/**
-	 * Task `task` ended now, whatever its workflow says (docs/orchestrator.md,
-	 * "Completion"): the end decided on it (`decideEnd`), the cleanup
-	 * (`#cleanup`, its `steps`), then it leaves the store, what was open on it
+	 * Task `task` ended now, whatever its workflow says: the end decided on it,
+	 * the cleanup (its `steps`), then it leaves the store, what was open on it
 	 * settled. `closed`: it, as it closed; none when it was gone already.
-	 *
-	 * - 完了: its workflow complete, or the person's 「完了」 on its `done`, an
-	 *   ephemeral or tracking task's `task done`, or a tracking task's
-	 *   escalation closed (`closeTracking`).
-	 * - 外す (`task drop`): not done, nothing said to the person, nor to the
-	 *   main leader.
 	 */
 	async #end(
 		task: Task,
@@ -614,9 +548,8 @@ export class TaskEndings {
 
 	/**
 	 * Task `taskId`'s close or drop that DevHub runs by itself (`what`: an
-	 * evaluation, a rule), not awaited: a failed cleanup is kept on the task
-	 * already, and one held at a worktree's leftovers is the leader's notice
-	 * (`#cleanup`); anything else that stopped it is kept the same way — never
+	 * evaluation, a rule), not awaited. A cleanup held or failed is kept on the
+	 * task already; anything else that stopped it is kept the same way — never
 	 * dropped, and run again by the passes.
 	 */
 	#unattended(taskId: TaskId, what: string, work: Promise<unknown>): void {
@@ -632,16 +565,7 @@ export class TaskEndings {
 	}
 
 	/**
-	 * The pass's closing, level (docs/orchestrator.md, "Completion"): every
-	 * open task that reads ended is closed, its cleanup run — one whose close
-	 * or drop was decided (`Task.cleanupHold`: the master's 「完了」, a drop,
-	 * a close a restart or a failure cut short), and one whose workflow
-	 * reads a `done = "auto"` state (`evaluateCompletion`). A task whose last
-	 * cleanup failed is closed again at that failure's time (`TaskActs.actDue`),
-	 * without a limit on how often; one whose cleanup is
-	 * held at its worktrees' leftovers is the leader's (`task cleanup`), its
-	 * worktrees read again (`#readHeld`, nothing done) until nothing is left
-	 * — then it is ended, and closed as any — never its cleanup run again on
+	 * docs/orchestrator.md, "Completion". A held cleanup is never run again on
 	 * every pass.
 	 */
 	completeDue(): void {
@@ -657,14 +581,13 @@ export class TaskEndings {
 		for (const task of store.tasks()) {
 			if (this.#cleaning.has(task.id)) continue;
 			if (!this.ports.acts.actDue(task, "cleanup")) continue;
+			const held = cleanupHeld(task);
+			if (held !== undefined) {
+				this.#readHeld(task, held);
+				continue;
+			}
 			const decided = task.cleanupHold;
 			if (decided !== undefined) {
-				// Held at its worktrees' leftovers: the leader's (`task
-				// cleanup`), read again until they are gone (`#readHeld`).
-				if (decided.leftovers.length > 0) {
-					this.#readHeld(task, decided);
-					continue;
-				}
 				this.#unattended(
 					task.id,
 					`決まっていた${decided.what}`,
@@ -683,11 +606,7 @@ export class TaskEndings {
 		}
 	}
 
-	/**
-	 * Whether something open holds task `id`: a question or a draft to be
-	 * answered, a trouble to be handled (one that says the task stands still
-	 * holds nothing: `holdsNothing`).
-	 */
+	/** A trouble that says the task stands still holds nothing (`holdsNothing`). */
 	#holdsOpen(id: TaskId): boolean {
 		const store = this.ports.store;
 		return (
@@ -699,18 +618,14 @@ export class TaskEndings {
 	}
 
 	/**
-	 * A tracking task (docs/orchestrator.md, "Tracking tasks") holds one
-	 * escalation and closes with it: once nothing is open on it (answered,
-	 * withdrawn), it is closed at once (`#end`), its cleanup run. Level:
-	 * read each pass. One whose cleanup failed is ended, and closed as any
-	 * ended task (`completeDue`).
+	 * A tracking task (docs/orchestrator.md, "Tracking tasks") is closed once
+	 * nothing is open on it. Level: read each pass.
 	 */
 	closeTracking(): void {
 		const store = this.ports.store;
 		for (const task of store.tasks()) {
 			if (task.tracking !== true) continue;
-			if (this.#cleaning.has(task.id)) continue;
-			if (task.cleanupHold !== undefined) continue;
+			if (this.#endDecided(task)) continue;
 			// A separate trouble's task stays until the report is handled.
 			if (this.#holdsOpen(task.id)) continue;
 			this.#unattended(
@@ -722,15 +637,9 @@ export class TaskEndings {
 	}
 
 	/**
-	 * `task done T --body -` (docs/orchestrator.md, "Completion"): the work
-	 * is declared done, in any workflow state: it raises the task's `done`
-	 * escalation straight to the board — the person's 「完了」 closes the
-	 * task — and withdraws what else was pending on it. A state that does
-	 * not allow done, or one not decided, is said at the report's head
-	 * (`#doneNote`), never refused. An ephemeral task and a tracking task
-	 * (not the person's work items) close at once, with no escalation. A
-	 * task done already, or being cleaned up, changes nothing and says so
-	 * (`already`): never an error.
+	 * `task done T --body -` (docs/orchestrator.md, "Completion"). A task done
+	 * already, or being cleaned up, changes nothing and says so (`already`): never
+	 * an error.
 	 */
 	async finishTask(
 		id: TaskId,
@@ -738,24 +647,18 @@ export class TaskEndings {
 			Partial<Pick<EscalationAsked, "title"> & LabelledLinks> & {
 				/** The agent that ran `task done`: the contact, when it is one of the task's. */
 				readonly agentId?: AgentId;
-				/**
-				 * `--agent`: the task's agent the done is from and the answer is
-				 * for, named. Absent: the caller when it is one of the task's,
-				 * else the agent the task names (`pickAgent`), its member.
-				 */
 				readonly contact?: AgentId;
 			},
 	): Promise<
 		| {
 				readonly closed: ClosedTask;
 				readonly escalation?: undefined;
-				/** Closed unconfirmed in this state (`Project の「name」`), by its `done`. */
+				/** Closed unconfirmed in this state. */
 				readonly unconfirmed?: Unconfirmed;
 		  }
 		| {
 				readonly escalation: Escalation;
 				readonly closed?: undefined;
-				/** What the master is told of its workflow state (`#doneNote`). */
 				readonly note?: string;
 		  }
 		| {
@@ -784,9 +687,8 @@ export class TaskEndings {
 			return { closed, unconfirmed };
 		}
 		const member = agentOfTask(task, report.agentId) !== undefined;
-		// The contact: named, else the member that ran it, else the task's
-		// member — the agent the task names. Never asked for: the leader
-		// declaring its member's work done answers for that member.
+		// Never asked for: the leader declaring its member's work done answers for
+		// that member.
 		const contact =
 			report.contact ??
 			(member ? report.agentId : this.ports.store.pickAgent(id)?.agent.agentId);
@@ -811,16 +713,14 @@ export class TaskEndings {
 			...(report.visual === undefined ? {} : { visual: report.visual }),
 		});
 		this.ports.host.log(
-			`[task.done] ${taskMark(id)}: done declared: draft ${escalationRef(raised.id)}, shown once its raiser stops${note === undefined ? "" : ` (${note})`}`,
+			`[task.done] ${this.ports.store.taskMark(id)}: done declared: draft ${escalationRef(raised.number)}, shown once its raiser stops${note === undefined ? "" : ` (${note})`}`,
 		);
 		return { escalation: raised, ...(note === undefined ? {} : { note }) };
 	}
 
 	/**
-	 * The workflow state, as `Project の「name」`, where task `task`'s
-	 * `task done` closes it at once, unconfirmed by the master
-	 * (`done = "self"`, or `"auto"`: DevHub would close it there anyway);
-	 * undefined: it asks the master (`done = "confirm"`), or no workflow.
+	 * The workflow state where task `task`'s `task done` closes it at once,
+	 * unconfirmed by the master; undefined: it asks the master, or no workflow.
 	 */
 	#doneUnconfirmed(task: Task): Unconfirmed | undefined {
 		const read = this.ports.cards.taskWorkflow(task);
@@ -833,11 +733,9 @@ export class TaskEndings {
 	}
 
 	/**
-	 * `task done` in a state with `done = "self"` (or `"auto"`): the master's
-	 * 「完了」 given in advance by the settings, so what it does is done now —
-	 * the task closed through the cleanup (`#end`), then said in the
-	 * log (who declared it, where, the setting) — with no `done` escalation, and nothing to the main leader
-	 * (docs/orchestrator.md, "What reaches the main leader").
+	 * The master's 「完了」 given in advance by the settings, so what it does is
+	 * done now, then said in the log (who declared it, where, the setting) — with
+	 * no `done` escalation, and nothing to the main leader.
 	 */
 	async #closeUnconfirmed(
 		task: Task,
@@ -871,19 +769,10 @@ export class TaskEndings {
 	}
 
 	/**
-	 * A timer's scratch task ends with its work (docs/orchestrator.md,
-	 * "Ephemeral tasks"): its member worked on
-	 * it (`TaskAgent.workedAt` since its bind), its turn is over and the
-	 * task not moved by it (`no_progress`'s fact), nobody at
-	 * work on it, nothing due to it nor open on it (`quiescent`: no
-	 * escalation, no draft, no trouble), and every agent of it ended its
-	 * work normally (`#endedNormally`), nothing it started working on in the
-	 * background — its work is done. DevHub closes it
-	 * as `task done` does (`#end`), its agents stopped, instead of
-	 * nagging the member. A member whose last turn failed, was interrupted,
-	 * stopped at a limit, or that went, has not ended its work: the task
-	 * goes on as any (its nudge, its stop's report), never closed as done.
-	 * Whether it did (the pass moves on).
+	 * A timer's scratch task ends with its work (docs/orchestrator.md, "Ephemeral
+	 * tasks"). A member whose last turn failed, was interrupted, stopped at a
+	 * limit, or that went, has not ended its work: the task goes on as any, never
+	 * closed as done. Whether it did (the pass moves on).
 	 */
 	ephemeralDone(moment: TaskMoment, agents: readonly Agent[]): boolean {
 		const { task } = moment;
@@ -906,7 +795,7 @@ export class TaskEndings {
 			return false;
 		if (this.#holdsOpen(task.id)) return false;
 		this.ports.host.log(
-			`[task.done] ${taskMark(task.id)}: an ephemeral task's member stopped with nothing open: closed`,
+			`[task.done] ${taskMark(task.number)}: an ephemeral task's member stopped with nothing open: closed`,
 		);
 		this.#unattended(
 			task.id,
@@ -917,11 +806,10 @@ export class TaskEndings {
 	}
 
 	/**
-	 * Whether an agent ended its work normally: a conversation DevHub reads,
-	 * at its prompt with nothing outstanding (`idle`: what works in the
-	 * background, or ended there and is still to be told it, is `background`),
-	 * its last turn completed — not failed, not interrupted — and nothing
-	 * stopping it (a failure, a usage limit) or being retried.
+	 * A conversation DevHub reads, at its prompt with nothing outstanding (`idle`:
+	 * what works in the background, or ended there and is still to be told it, is
+	 * `background`), its last turn completed, and nothing stopping it or being
+	 * retried.
 	 */
 	#endedNormally(agent: Agent): boolean {
 		return (
@@ -933,15 +821,7 @@ export class TaskEndings {
 		);
 	}
 
-	/**
-	 * A task whose Issue matches a workflow state marked `drop = true`
-	 * (docs/orchestrator.md, "Workflows") is dropped by rule (`#end`): its
-	 * agents stopped and its worktrees removed as at completion, logged, and
-	 * told to the main leader. GitHub is not touched. Only on facts read: a
-	 * reading that is not a match does nothing. One whose end is decided
-	 * already is closed by that (`completeDue`). It comes back only if the
-	 * leader tracks its Issue again.
-	 */
+	/** `drop = true` (docs/orchestrator.md, "Workflows"). */
 	dropByWorkflow(): void {
 		if (
 			this.ports.host.settings().github.workflows === undefined ||
@@ -950,8 +830,7 @@ export class TaskEndings {
 			return;
 		const store = this.ports.store;
 		for (const task of store.tasks()) {
-			if (this.#cleaning.has(task.id)) continue;
-			if (task.cleanupHold !== undefined) continue;
+			if (this.#endDecided(task)) continue;
 			const state = this.ports.cards.stateOf(task);
 			if (state?.drop !== true) continue;
 			// Out of a state it may not leave yet: not dropped by the reading.
@@ -966,22 +845,13 @@ export class TaskEndings {
 	}
 
 	/**
-	 * The person's 「タスクを削除」 / 「タスクとワークツリーを削除」 (the
-	 * board's right-click, `delete_task`; `main/orchestrator/taskDeletion.ts` asks
-	 * first): the task dropped as `task drop` drops it — its agents stopped
-	 * through the cleanup (`#cleanup`), its escalations withdrawn — but on
-	 * the person's word, so whatever runs for it is stopped rather than
-	 * waited for. `keepWorktrees`: its worktrees stay (written on the
-	 * decision, `CleanupHold.keepWorktrees`, which every cleanup run again
-	 * for it reads); else they are removed, what is left in them discarded
-	 * only on `discard` (the person's forced choice in the confirm). The
-	 * decision replaces any taken before (a close held at leftovers among
+	 * The person's deletion (docs/orchestrator.md, "Deleting a task";
+	 * `taskDeletion.ts` asks first): dropped as `task drop` drops it, but on the
+	 * person's word, so whatever runs for it is stopped rather than waited for.
+	 * The decision replaces any taken before (a close held at leftovers among
 	 * them): the person's word is the last. `worktrees`: those they were asked
-	 * about, open or closed (`CleanupHold.worktrees`), each with the commits no
-	 * branch has they were told go with it, so the task leaves once all of them
-	 * are gone. Refused while its cleanup runs, or while one of its agents is
-	 * being started. The main leader is told the task was deleted, and why its
-	 * Issue may be reported again.
+	 * about, open or closed, each with the commits no branch has they were told go
+	 * with it, so the task leaves once all of them are gone.
 	 */
 	async deleteTaskByPerson(
 		id: TaskId,
@@ -1023,7 +893,7 @@ export class TaskEndings {
 		});
 		this.ports.events.turn({
 			type: "task.notice",
-			task: { id, title: task.title },
+			task: { id, number: task.number, title: task.title },
 			text: `マスターが ${name} を削除しました (${how.keepWorktrees ? "worktree は残した" : "worktree も削除"})。${steps.length === 0 ? "" : `後片付け: ${steps.join("、")}。`}このタスクの作業はもう進めないでください。${task.issue === undefined ? "" : `Issue ${gitHubItemUrl(task.issue)} がまだ自分に割り当てられていれば、追跡されていない Issue として報告されますが、マスターが削除したタスクなので、頼まれない限り追跡し直さないでください。`}`,
 			conditions: [],
 			left: true,
@@ -1033,28 +903,18 @@ export class TaskEndings {
 
 	/**
 	 * `task drop T` (docs/orchestrator.md, "Completion"): giving work up, not
-	 * completing it. The leader — any of its sessions, a fork as well as the
-	 * main leader — drops any task: one with
-	 * no card (an investigation before its Issue, a request merged into
-	 * another task) or one with (its housekeeping: a duplicate, work merged
-	 * or split elsewhere). A task with an Issue also leaves by its workflow
-	 * (a `drop = true` state, `done`). Either way only with nothing running: no
-	 * agent of it at work, no member's run or start on it. Then the cleanup
-	 * (`#cleanup`: its agents stopped, its worktrees removed — refused while
-	 * one holds work not pushed), and the task leaves with its escalations
-	 * withdrawn; nothing is said to the person. An Issue still assigned to
-	 * the viewer can be tracked again by the leader.
+	 * completing it. Only with nothing running: no agent of it at work, no
+	 * member's run or start on it.
 	 *
-	 * Answered with the cleanup's steps (what was stopped, removed and left:
-	 * `finishTaskWork`; none when nothing puts work away), so the reply never
-	 * claims a stop or a removal that did not happen. An agent moved to
-	 * another task is no longer this one's, and is not touched.
+	 * Answered with the cleanup's steps (what was stopped, removed and left; none
+	 * when nothing puts work away), so the reply never claims a stop or a removal
+	 * that did not happen.
 	 */
 	async dropTask(
 		id: TaskId,
 	): Promise<{ readonly steps?: readonly string[] | undefined }> {
 		const task = this.ports.store.requireTask(id);
-		const name = taskMark(id);
+		const name = this.ports.store.taskMark(id);
 		if (this.#runsFor(id))
 			throw new PlanError(
 				`${name} は外せない: ${STILL_RUNNING}。終わってから外す (外すときに DevHub がエージェントを止め worktree を消す)`,
@@ -1068,22 +928,17 @@ export class TaskEndings {
 		});
 	}
 
-	/** What each keyed structure holds (`OrchestratorService.retainedCounts`). */
 	retained(): Readonly<Record<string, number>> {
 		return { cleaning: this.#cleaning.size };
 	}
 }
 
-/** A short digest of `text`: marks that say whether it changed, without it. */
+/** Marks that say whether it changed, without it. */
 export function digestOf(text: string): string {
 	return sha256Hex(text, 16);
 }
 
-/**
- * The marks of a cleanup held at its worktrees' leftovers
- * (`cleanup_leftovers`): what was decided and what is left — other
- * leftovers are another hold.
- */
+/** What was decided and what is left: other leftovers are another hold. */
 export function cleanupDigest(hold: CleanupHold): string {
 	return digestOf(
 		`${hold.what}\n${hold.leftovers.map(leftoverLine).join("\n")}`,

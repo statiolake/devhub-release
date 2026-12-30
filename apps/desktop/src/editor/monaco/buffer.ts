@@ -1,47 +1,32 @@
 /**
- * `MonacoBuffer`: the engine's `TextBuffer` (`core/buffer.ts`) over Monaco's
- * own `ITextModel` (`docs/editor.md` "Text and positions"). There is no text
- * of DevHub's own: this passes every call through, and does only what the
- * contract asks beyond Monaco's behaviour, as `core/bufferContract.suite.ts`
- * checks against a real model (`buffer.test.ts`):
- *
- * - Ranges, overlaps and cursors are checked before Monaco is called: Monaco
- *   clamps a bad range, and pushes an undo element before it finds an overlap.
- * - A throw from the cursors-after computer is caught and rethrown after the
- *   call (Monaco would catch it and report it as an unexpected error).
- * - A batch of empty inserts is not passed on: Monaco would push an undo
- *   element for it whose cursors an undo could not report.
- * - The cursors an undo or redo restores are read from the model's internal
- *   content event, inside the synchronous `model.undo()`; the public
- *   `onDidChangeContent` does not carry them. That internal use is here and
- *   nowhere else (`ModelInternals`). An undo whose changes cancel out fires
- *   no event: it is gone over to the step before.
- *
- * `CursorPlaces` become Monaco `Selection`s with the primary first, and come
- * back sorted by head with the primary's index.
+ * `MonacoBuffer`: the engine's `TextBuffer` over Monaco's `ITextModel`, almost
+ * a pass-through. `docs/editor.md` "Text and positions" says what it does
+ * besides, and why.
  */
 
 import type { Eol } from "../../model/eol";
-import { compareRangesUsingEnds, overlapIn } from "../core/cursors";
+import {
+  compareRangesUsingEnds,
+  overlapIn,
+  placesInOrder,
+} from "../core/cursors";
 import type {
   ContentChange,
   Disposable,
   IndentOptions,
   TextBuffer,
 } from "../core/buffer";
-import { checkPlaces, checkRange } from "../core/buffer";
+import { checkPlaces, checkRange, hasLine } from "../core/buffer";
 import type {
   BufferId,
-  CursorPlace,
   CursorPlaces,
   Pos,
   Range,
   TextEdit,
 } from "../core/types";
-import { primaryFirst, comparePos, isEmptyRange } from "../core/types";
+import { primaryFirst, isEmptyRange } from "../core/types";
 import { monaco } from "./load";
 
-/** The one internal of `ITextModel` the buffer reads: the raw content event. */
 interface ModelInternals {
   readonly _eventEmitter: {
     event(
@@ -77,45 +62,28 @@ export function selectionOf(anchor: Pos, head: Pos): monaco.Selection {
   );
 }
 
-/** Engine places as Monaco selections: the primary first. */
 export function placesToSelections(places: CursorPlaces): monaco.Selection[] {
   return primaryFirst(places).map((c) => selectionOf(c.anchor, c.head));
 }
 
-/** Monaco selections (the primary first) as places: sorted by head, equal heads merged. */
+/** `selections`: the primary first, as Monaco gives them. */
 export function selectionsToPlaces(
   selections: readonly monaco.ISelection[],
 ): CursorPlaces {
   if (selections.length === 0) {
     throw new Error("MonacoBuffer: Monaco gave no selections");
   }
-  const all: CursorPlace[] = selections.map((s) => ({
-    head: { lineNumber: s.positionLineNumber, column: s.positionColumn },
-    anchor: {
-      lineNumber: s.selectionStartLineNumber,
-      column: s.selectionStartColumn,
-    },
-  }));
-  const primary = all[0];
-  const sorted = [...all].sort((a, b) => comparePos(a.head, b.head));
-  const cursors: CursorPlace[] = [];
-  let primaryIndex = 0;
-  for (const c of sorted) {
-    const last = cursors.at(-1);
-    if (last && comparePos(last.head, c.head) === 0) {
-      if (c === primary) {
-        cursors[cursors.length - 1] = c;
-        primaryIndex = cursors.length - 1;
-      }
-      continue;
-    }
-    cursors.push(c);
-    if (c === primary) primaryIndex = cursors.length - 1;
-  }
-  return { cursors, primary: primaryIndex };
+  return placesInOrder(
+    selections.map((s) => ({
+      head: { lineNumber: s.positionLineNumber, column: s.positionColumn },
+      anchor: {
+        lineNumber: s.selectionStartLineNumber,
+        column: s.selectionStartColumn,
+      },
+    })),
+  );
 }
 
-/** A range as one of ours: its four numbers, and nothing of Monaco's. */
 export function plainRange(r: monaco.IRange): Range {
   return {
     startLineNumber: r.startLineNumber,
@@ -125,12 +93,15 @@ export function plainRange(r: monaco.IRange): Range {
   };
 }
 
-/** A model's change as `ContentChange`, once per change (`onDidChangeContent`). */
+/** By Monaco's event. */
 const told = new WeakMap<object, ContentChange>();
 
 let outside = 0;
 
-/** An id for a buffer that is not the session's (a page's view, a command line's): below the session's, which start at 1. */
+/**
+ * For a buffer that is not the session's (a page's view, a command line's):
+ * below the session's, which start at 1.
+ */
 export function outsideBufferId(): BufferId {
   outside -= 1;
   return outside;
@@ -155,11 +126,7 @@ export class MonacoBuffer implements TextBuffer {
   }
 
   private checkLine(lineNumber: number): void {
-    if (
-      !Number.isInteger(lineNumber) ||
-      lineNumber < 1 ||
-      lineNumber > this.model.getLineCount()
-    ) {
+    if (!Number.isInteger(lineNumber) || !hasLine(this.model, lineNumber)) {
       throw new Error(
         `MonacoBuffer: line ${String(lineNumber)} is not in 1..${String(this.model.getLineCount())}`,
       );
@@ -219,7 +186,6 @@ export class MonacoBuffer implements TextBuffer {
     if (overlapIn(sorted.map((e) => e.range)) !== undefined)
       throw new Error("MonacoBuffer: edits overlap");
     if (edits.every((e) => e.text === "" && isEmptyRange(e.range))) {
-      // Nothing changes: no version, no event, no undo group.
       checkPlaces(
         this,
         cursorsAfter(edits.map((e) => ({ range: e.range, text: "" }))),
@@ -247,7 +213,20 @@ export class MonacoBuffer implements TextBuffer {
   }
 
   pushStackElement(): void {
+    const model: Partial<monaco.editor.ITextModel> = this.model;
+    // The group ends here after all: the next typing joins nothing.
+    delete model.pushStackElement;
     this.model.pushStackElement();
+  }
+
+  joinTyping(): void {
+    // Monaco's cursor controller asks the model for a stop before the first
+    // thing typed, with no option not to: that one is not made. The model's own
+    // method is there again for the next.
+    const model: Partial<monaco.editor.ITextModel> = this.model;
+    model.pushStackElement = () => {
+      delete model.pushStackElement;
+    };
   }
 
   undo(): CursorPlaces | undefined {
@@ -266,11 +245,7 @@ export class MonacoBuffer implements TextBuffer {
     );
   }
 
-  /**
-   * Run an undo or a redo, and read the cursors it restores from the raw
-   * event. A step whose changes cancel out (`Rx<BS>`) has no event: it is
-   * gone over to the next.
-   */
+  /** A step whose changes cancel out (`Rx<BS>`) restores none. */
   private restoring(
     what: string,
     can: () => boolean,
@@ -294,9 +269,9 @@ export class MonacoBuffer implements TextBuffer {
   }
 
   /**
-   * Every `MonacoBuffer` over one model (a window each) hands its listeners
-   * the same `ContentChange` for one change of the model: the engines hear
-   * it once per buffer (`EditorHub.changed`).
+   * Every `MonacoBuffer` over one model (a window each) gives its listeners the
+   * same `ContentChange` for one change: the engines hear it once per buffer
+   * (`EditorHub.changed`).
    */
   onDidChangeContent(listener: (change: ContentChange) => void): Disposable {
     return this.model.onDidChangeContent((e) => {
@@ -322,9 +297,8 @@ export class MonacoBuffer implements TextBuffer {
 }
 
 /**
- * The `TextBuffer` one engine is given: the buffer's model, with the
- * engine's content listener ended when the engine is (an engine has no
- * `dispose`; its listener would otherwise outlive it on a model that does).
+ * Its content listeners end with the engine it is given: an engine has no
+ * `dispose`, and its model may outlive it.
  */
 export class EngineBuffer extends MonacoBuffer {
   private readonly listeners: Disposable[] = [];
@@ -342,7 +316,6 @@ export class EngineBuffer extends MonacoBuffer {
   }
 }
 
-/** A model for `text`, as the contract's maker builds buffers: Monaco's EOL rule, a default. */
 export function createModel(
   text: string,
   init: {

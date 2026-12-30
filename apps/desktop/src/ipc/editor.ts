@@ -6,8 +6,10 @@
  * (`EDITORS_CALLS`).
  */
 
+import type { ExtensionKey } from "../model/page.js";
 import type { ModalResponse } from "./picker.js";
-import type { BufferId, WindowId } from "../model/editorIds.js";
+import type { BufferId } from "../model/editorIds.js";
+import type { PageId } from "../model/ids.js";
 import type { WorkspaceId } from "../model/ids.js";
 import type { EditorWindow } from "../model/editorSession.js";
 import type { MonospaceFont } from "../model/fontFamily.js";
@@ -24,6 +26,7 @@ import type {
 import type { Notice, NoticeButton } from "../model/notice.js";
 import type { EditorTheme } from "../model/themes/monacoTheme.js";
 import { call, family, nothing, push, send, state } from "./calls.js";
+import { boundCommand } from "./boundCommand.js";
 import { embedCalls } from "./embeds.js";
 import { workspaceFile } from "./editorFiles.js";
 import {
@@ -36,7 +39,7 @@ import {
 	absolutePath,
 	anything,
 	by,
-	either,
+	kinds,
 	finite,
 	flag,
 	listOf,
@@ -46,6 +49,7 @@ import {
 	nullable,
 	oneOf,
 	optional,
+	page,
 	record,
 	recordOf,
 	scalar,
@@ -58,7 +62,6 @@ import {
 } from "./takes.js";
 import { quickPickRequest, type QuickPickRequestWire } from "./quickPick.js";
 
-/** The Editor's settings' global layers (`OptionStore.setLayers`): by key. */
 export interface EditorSettingsWire extends Required<GlobalLayers> {
 	/**
 	 * The extensions' settings from each Workspace's settings tree (its own
@@ -70,7 +73,6 @@ export interface EditorSettingsWire extends Required<GlobalLayers> {
 	readonly untrusted: Readonly<Record<WorkspaceId, string>>;
 }
 
-/** The Editor's theme (`model/themes/monacoTheme.ts`) and DevHub's monospace font. */
 export interface EditorThemeWire {
 	readonly theme: EditorTheme;
 	readonly font: MonospaceFont;
@@ -79,34 +81,20 @@ export interface EditorThemeWire {
 export const EDITORS_CALLS = family(
 	"editors",
 	{
-		/**
-		 * The Editor's theme and font: the document wears it
-		 * (`wearEditorTheme`), so every Monaco it draws, the Editors and the
-		 * command line included, is drawn as the Editor is. None before main has
-		 * published one.
-		 */
+		/** None before main has published one. */
 		onEditorTheme: state<EditorThemeWire>(),
 		/**
 		 * The settings' global layers: an Editor's, and those of the command line
-		 * the document opens itself (`<D-q>:`).
+		 * the document opens itself (`open_command_line`).
 		 */
 		onEditorSettings: state<EditorSettingsWire>(),
-		/**
-		 * The key-binding table's part the Editor's engine resolves
-		 * (`model/keybindings.ts`), every Editor's and every code view's.
-		 */
+		/** Every Editor's and every code view's. */
 		onEditorKeybindings: state<EditorKeybindings>(),
 	},
 	"window",
 );
 
-/**
- * What the Editor page starts from (`editor.html#<workspace id>`): the
- * Workspace's folder (Vim's cwd) and the session main kept for it
- * (`main/editorHost/session.ts`), as `serializeSession` wrote it.
- */
 export interface EditorStartWire {
-	/** The Workspace's id (`EditorSettingsWire.workspaces`). */
 	readonly workspace: WorkspaceId;
 	readonly root: string;
 	/** The Workspace machine's home directory (`~` in file names). */
@@ -117,25 +105,20 @@ export interface EditorStartWire {
 	 * cannot be opened there (`editor/page/drops.ts`). Absent: this Mac.
 	 */
 	readonly remote?: string;
+	/** As `serializeSession` wrote it, kept by main (`main/editorHost/session.ts`). */
 	readonly session?: string;
 	/**
-	 * The values this Workspace's buffers and windows had when its page was
-	 * last discarded (`OptionStore.locals`): kept in memory for this run.
+	 * Its buffers' and windows' own values as its page was last discarded
+	 * (`OptionStore.locals`): kept in memory for this run.
 	 */
 	readonly settings?: LocalValues;
-	/** The enabled Editor extensions' ex commands: one `:Name` each, defined at start. */
 	readonly commands: readonly EditorCommandWire[];
-	/** Hot exit (`main/editorHost/hotExit.ts`): the modified buffers kept for this Workspace. */
 	readonly hotExit?: readonly EditorHotExitBufferWire[];
 	/**
 	 * Where each window was scrolled when this Workspace's page was last
 	 * discarded (`main/shell/livePages.ts`): kept in memory for this run.
 	 */
 	readonly views?: readonly EditorViewWire[];
-	/**
-	 * The file tree as this Workspace's page was last discarded
-	 * (`FileTree.kept`): its folders open, its cursor and its scroll.
-	 */
 	readonly fileTree?: EditorFileTreeViewWire;
 }
 
@@ -153,17 +136,18 @@ export interface EditorFileTreeViewWire {
 	readonly scrollTop: number;
 }
 
-/** A window's view (Monaco's `ICodeEditorViewState`) as its page went, with the buffer it showed. */
+/**
+ * As its page went: `state` is Monaco's `ICodeEditorViewState`, of the `buffer`
+ * it showed.
+ */
 export interface EditorViewWire {
-	readonly window: WindowId;
+	readonly window: PageId;
 	readonly buffer: BufferId;
 	readonly state: unknown;
 }
 
-/** An extension's `info` or `log` for the Editor to show (the command line). */
 export interface EditorShowExtensionWire {
-	/** Its `owner/repo`. */
-	readonly repository: string;
+	readonly repository: ExtensionKey;
 	readonly what: "info" | "log";
 }
 
@@ -172,79 +156,64 @@ export type OpenSplit = "horizontal" | "vertical" | "tab";
 
 /**
  * A file main opens in the Editor (`docs/editor.md` "Opening a file from
- * outside"). `wait`: a `devhub --wait` follows it, so the page says when
- * it is closed (`tellEditorClosed`).
+ * outside"). `wait`: a `devhub --wait` follows it (`tellEditorClosed`).
  */
 export interface EditorOpenWire extends EditorFileAt {
 	readonly wait: boolean;
-	/** An extension's `editor.open`: a new window as `:sp`, `:vs` or `:tabe` makes it. */
+	/** An extension's `editor.open`. */
 	readonly split?: OpenSplit;
 	/**
-	 * `false`: an Agent's open (`devhub <file>` run in its pane), which never
-	 * takes the person's keyboard. Absent: a person's, which does.
+	 * `false`: an Agent's open, which never takes the person's keyboard. Absent: a
+	 * person's.
 	 */
 	readonly focus?: false;
 }
 
 /**
- * A new Editor window: the buffer it shows (its number) and the window it
- * is split from, whose cursors it takes; each absent, the Editor's own
- * default (the window split from's buffer, else a new empty one).
+ * A new Editor window. `fromId`: the window it is split from, whose cursors it
+ * takes. Without a `buffer` it shows that window's, else a new empty one.
  */
 export interface NewEditorWindow {
 	/** `"new"`: a new empty buffer (`:tabnew`); `"files"`: the file tree's. */
 	readonly buffer?: BufferId | "new" | "files";
-	readonly from?: WindowId;
+	readonly fromId?: PageId;
 	/** A file: its buffer, the cursor where asked. */
 	readonly file?: EditorFileAt;
 }
 
 /**
- * What the tree asks of an Editor page about its windows
- * (`onEditorPaneAsk`): a window for a new place (`open`: showing
- * `buffer` (`"new"`: a new empty one; `"files"`: the file tree's), else `from`'s, else a new empty
- * buffer; with `from`'s cursors),
- * windows whose files are to be written (`save`, without `windows` every
- * modified buffer: answered once every one is, or with what was not),
- * or windows whose places closed (`close`; `force`: a modified buffer no
- * window shows any more is dropped). Answered by `answerEditorPane`.
+ * What the tree asks of an Editor page about its windows.
+ *
+ * `save`: without `windows` every modified buffer; answered once every one is
+ * written, or with what was not. `force`: a modified buffer no window shows any
+ * more is dropped.
  */
 export type PlaceAsk =
-	| ({ readonly kind: "open" } & NewEditorWindow)
+	/** `window`: the page it is. */
+	| ({ readonly kind: "open"; readonly window: PageId } & NewEditorWindow)
 	| {
 			readonly kind: "save";
-			readonly windows?: readonly WindowId[];
+			readonly windows?: readonly PageId[];
 	  }
 	| {
 			readonly kind: "close";
-			readonly windows: readonly WindowId[];
+			readonly windows: readonly PageId[];
 			readonly force: boolean;
 	  };
-/** An ask as it is sent: the answer names its `id`. */
 export type EditorPaneAskWire = PlaceAsk & { readonly id: number };
 
-/** An Editor page's answer to a place ask: the window made, done, or why not. */
-const paneAnswer = either(
-	"an answer to a place's ask",
-	record({ window: whole }),
-	record({ done: oneOf(true) }),
-	record({ error: text }),
-);
+const paneAnswer = kinds("kind", { done: {}, refused: { message: text } });
 export type EditorPaneAnswerWire = Taken<typeof paneAnswer>;
 
-/** What the page takes once it is ready: the opens held for it, and the files still waited on. */
 export interface EditorOpensWire {
 	readonly opens: readonly EditorOpenWire[];
 	readonly waited: readonly string[];
 }
 
-/** One command of `:!` and its kin (`runShell`). */
 const shellRequest = recordOf<ShellRequest>({
 	command: text,
 	stdin: optional(text),
-	/** `:machine`: on the Workspace's machine; otherwise in its toolchain. */
 	machine: optional(oneOf(true)),
-	/** The names `%` stands for in `command` (`model/shellPaths.ts`); an absolute one is the machine's, for the toolchain to rename. */
 	paths: optional(listOf(such(text, (path) => !path.includes("\0"), "a path"))),
 });
 
@@ -255,25 +224,21 @@ const shellRequest = recordOf<ShellRequest>({
  */
 export interface EditorNoticeWire extends Notice<NoticeButton> {
 	/**
-	 * A fact of the document's, the same in every Editor (the person's
-	 * bindings against the Editor's commands): one notice for all of them,
-	 * held while any page says it, until `resolveEditorNotice(key)`; absent,
-	 * an event (a search that found nothing). A fact of one page's (a
-	 * buffer whose file changed on disk) is never one: it is that page's
-	 * notice (`docs/page-notices.md`).
+	 * A fact of the document's, the same in every Editor (the person's bindings
+	 * against the Editor's commands): one notice for all of them, held while any
+	 * page says it, until `resolveEditorNotice(key)`; absent, an event (a search
+	 * that found nothing). One page's own (a buffer whose file changed on disk) is
+	 * that page's notice (`docs/page-notices.md`).
 	 */
 	readonly key?: string;
 	/**
-	 * The buttons: pressing one is told back to the page
-	 * (`onEditorNoticeAction`) by the notice's `handle` and the button's
-	 * index, and the page runs it.
+	 * Pressing one is told back to the page (`onEditorNoticeAction`) by the
+	 * notice's `handle` and the button's index.
 	 */
 	readonly actions?: readonly NoticeButton[];
-	/** Which notice's buttons these are, to the page: with `actions`. */
 	readonly handle?: string;
 }
 
-/** A notice's button pressed (`EditorNoticeWire.actions`). */
 export interface EditorNoticeActionWire {
 	readonly handle: string;
 	readonly index: number;
@@ -290,7 +255,8 @@ const editorNotice: Take<EditorNoticeWire> = such(
 );
 
 const editorWindow = recordOf<EditorWindow>({
-	id: whole,
+	id: page,
+	number: whole,
 	label: text,
 	buffer: whole,
 	modified: optional(oneOf(true)),
@@ -299,14 +265,13 @@ const editorWindow = recordOf<EditorWindow>({
 });
 
 const view = recordOf<EditorViewWire>({
-	window: whole,
+	window: page,
 	buffer: whole,
 	state: anything,
 });
-const ownSettings = listOf(record({ id: whole, values: mapOf(scalar) }));
 const localSettings = recordOf<LocalValues>({
-	buffers: ownSettings,
-	windows: ownSettings,
+	buffers: listOf(record({ id: whole, values: mapOf(scalar) })),
+	windows: listOf(record({ id: page, values: mapOf(scalar) })),
 });
 const fileTree = recordOf<EditorFileTreeViewWire>({
 	root: text,
@@ -315,7 +280,6 @@ const fileTree = recordOf<EditorFileTreeViewWire>({
 	scrollTop: finite,
 });
 
-/** A setting's key, its value and the language it is for, as a page sets one. */
 const settingTakes = takes(
 	["key", text],
 	["value", nullable(scalar)],
@@ -328,18 +292,12 @@ export const EDITOR_CALLS = family(
 	"editor",
 	{
 		getEditorStart: call<() => EditorStartWire>({ heard: nothing }),
-		/**
-		 * Run a command a key bound in the Editor names that is not the Editor's
-		 * (DevHub's, an extension's, the person's `user:`): settles when it has
-		 * run, rejects in its own words when it could not.
-		 */
-		runBoundCommand: call<(command: string, args: readonly string[]) => void>({
-			heard: takes(["command", text], ["args", listOf(text)]),
-		}),
+		/** For the Editor's own Workspace. */
+		runBoundCommand: boundCommand(),
 		/**
 		 * Put to the person whether the folder of this Editor's Workspace is
-		 * trusted, which goes without something for want of it (`EditorSettingsWire.untrusted`):
-		 * on the trust sheet, where alone it is answered. Settles once it is.
+		 * trusted, which goes without something for want of it (`EditorSettingsWire.untrusted`).
+		 * Settles once it is answered.
 		 * `folder`: another repository's folder instead, which a server of the
 		 * document waits for (`LspStanding.folder`); `null`: the Workspace's.
 		 */
@@ -351,44 +309,32 @@ export const EDITOR_CALLS = family(
 			heard: takes(["language", text]),
 		}),
 		/**
-		 * A pane command of this Editor's Workspace (`pane …`, the words after
-		 * the name): a window split, closed, the keyboard to another place.
-		 * Settles once the tree has answered and the page has heard it as it
-		 * is then; rejects in the tree's words. A close that would lose
-		 * something asks the person (close anyway / cancel): it is their own.
-		 * `byKey`: a key asked, so a locked tab's refusal is its mark.
+		 * `words`: those after `pane`. Rejects in the tree's words. A close that
+		 * would lose something asks the person. `byKey`: a key asked, so a locked
+		 * tab's refusal is its mark.
 		 */
 		runEditorPane: call<(words: readonly string[], byKey: boolean) => void>({
 			afterSaid: true,
 			heard: takes(["words", listOf(text)], ["byKey", flag]),
 		}),
 		/**
-		 * `:setglobal`, `:setlanguage`: a run-time value of a setting (`null`:
-		 * dropped), global or (`language`) for that language, for every page.
-		 * Answers the `runRevision` of the layers that have it, which are told
-		 * before or after the answer; rejects with why not.
+		 * `:setglobal`, `:setlanguage`: `SettingsOwner.setRun` (`null`: the value
+		 * dropped). The layers that have it are told before or after the answer.
 		 */
 		setEditorSetting: call<(...setting: SettingGiven) => number>({
 			heard: settingTakes,
 		}),
 		/**
-		 * `--persist`: a setting written to its file (`null`: the key removed)
-		 * as the Settings window writes it, its plain key or (`language`) that
-		 * language's section, its run-time value there dropped. Rejects with why
-		 * not.
+		 * `--persist`: `SettingsOwner.persist` (`null`: the key removed).
 		 */
 		persistEditorSetting: call<(...setting: SettingGiven) => void>({
 			heard: settingTakes,
 		}),
-		/** Keep the session (debounced and written by main). */
+		/** Debounced and written by main. */
 		saveEditorSession: send<(session: string) => void>({
 			heard: takes(["session", text]),
 		}),
-		/**
-		 * `:!` and its kin: run each request as `sh -c` on the Workspace's
-		 * machine, in its folder (`main/editorHost/shell.ts`). `id` is the
-		 * page's, for `cancelShell`.
-		 */
+		/** `id` is the page's, for `cancelShell`. */
 		runShell: call<
 			(id: number, requests: readonly ShellRequest[]) => ShellOutcome
 		>({
@@ -399,36 +345,29 @@ export const EDITOR_CALLS = family(
 			heard: takes(["id", whole]),
 		}),
 		/**
-		 * A web page a language server asked the Editor to show
-		 * (`window/showDocument`, a URI that is not a file): opened as a link
-		 * clicked in this Workspace is, in its own browser; another scheme by
-		 * the system. Rejects in the failure's words.
+		 * What a language server asked the Editor to show (`window/showDocument`)
+		 * that is not a file: opened as a link clicked in this Workspace is. Rejects
+		 * in the failure's words.
 		 */
 		openEditorLink: call<(url: string) => void>({
 			heard: takes(["url", text]),
 		}),
-		/** An error or a warning to the person, in DevHub's notices (`EditorNoticeWire`). */
 		reportEditorNotice: send<(notice: EditorNoticeWire) => void>({
 			heard: takes(["notice", editorNotice]),
 		}),
-		/** The fact `key` no longer holds: its notice closes. */
 		resolveEditorNotice: send<(key: string) => void>({
 			heard: takes(["key", text]),
 		}),
-		/** A notice's button pressed, to be run by the page. */
 		onEditorNoticeAction: push<EditorNoticeActionWire>(),
 		/** The modified buffers' names, whenever they change: what a Workspace close asks about. */
 		tellEditorModified: send<(names: readonly string[]) => void>({
 			heard: takes(["names", listOf(text)]),
 		}),
 		/**
-		 * The files main held for this page (`EditorOpenWire`), and those a
-		 * `--wait` still follows. The page takes them once, when it has its
-		 * session and listens to `onEditorOpen`: main says an open to a page
-		 * only from then on, so none falls between.
+		 * Those main held for this page, and those a `--wait` still follows; taken
+		 * once (`docs/editor.md`, "The bridge").
 		 */
 		takeEditorOpens: call<() => EditorOpensWire>({ heard: nothing }),
-		/** A file main opens here, once the page has taken those held. */
 		onEditorOpen: push<EditorOpenWire>(),
 		/** A file a `--wait` follows is closed here: the waiting `devhub` returns. */
 		tellEditorClosed: send<(path: string) => void>({
@@ -439,18 +378,17 @@ export const EDITOR_CALLS = family(
 			heard: takes(["windows", listOf(editorWindow)]),
 		}),
 		/**
-		 * What the tree asked about the page's windows and main held for it:
-		 * taken as the opens are, and `onEditorPaneAsk` says each from then on.
+		 * Taken as the opens are (`takeEditorOpens`), and `onEditorPaneAsk` says each
+		 * from then on.
 		 */
 		takeEditorPaneAsks: call<() => readonly EditorPaneAskWire[]>({
 			heard: nothing,
 		}),
-		/** What the tree asks about the page's windows, once it has taken those held. */
 		onEditorPaneAsk: push<EditorPaneAskWire>(),
 		answerEditorPane: send<(id: number, answer: EditorPaneAnswerWire) => void>({
 			heard: takes(["id", whole], ["answer", paneAnswer]),
 		}),
-		/** Hot exit: keep this modified buffer as it is now (`main/editorHost/hotExit.ts`). */
+		/** Hot exit: keep this modified buffer as it is now. */
 		backupEditorBuffer: send<(backup: EditorBackupWire) => void>({
 			heard: takes(["backup", hotExitBackup]),
 		}),
@@ -463,10 +401,7 @@ export const EDITOR_CALLS = family(
 		 * about to be discarded): send it, then `editorFlushed`.
 		 */
 		onEditorFlush: push<undefined>(),
-		/**
-		 * Everything is sent: with each window's view, the buffers' and windows'
-		 * settings and the file tree as it is, for the page made again.
-		 */
+		/** Everything is sent; what comes with it is for the page made again. */
 		editorFlushed: send<
 			(
 				views: readonly EditorViewWire[],
@@ -489,9 +424,8 @@ export const EDITOR_CALLS = family(
 		 */
 		onEditorOpenInBrowser: push<BrowserOpener>(),
 		/**
-		 * The Editor's HTML file `path`, on the Workspace's machine, in this
-		 * Workspace's built-in browser or the system browser. Rejects, with the
-		 * reason, when the machine is not this Mac or the file is not HTML.
+		 * Rejects, with the reason, when the machine is not this Mac or the file is
+		 * not HTML.
 		 */
 		openEditorFileInBrowser: call<(path: string, where: BrowserOpener) => void>(
 			{

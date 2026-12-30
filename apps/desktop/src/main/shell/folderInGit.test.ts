@@ -1,4 +1,4 @@
-/** git's one answer to where a folder stands, read; the questions are pinned where they are asked. */
+/** The questions are pinned where they are asked. */
 
 import { describe, expect, it } from "vitest";
 import {
@@ -35,7 +35,6 @@ describe("where a folder stands in git", () => {
 		"\n/x/.git\n.git\n/x\n",
 		"\n/x/.git\n/x/.git\n",
 		"\n/x/.git\n/x/.git\nx\n",
-		// A newline in a path.
 		"\n/x\ny/.git\n/x\ny/.git\n/x\ny\n",
 	])("is nothing in an answer of another shape: %j", (output) => {
 		expect(readWorkTreeAnswer(output)).toBeUndefined();

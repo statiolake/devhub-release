@@ -1,8 +1,6 @@
 /**
- * What the phone's page (`phonePage.ts`) reaches of DevHub: what answers its
- * calls (`webCalls.ts`), those only it asks among them (`ipc/webWire.ts`),
- * and the GUI conversations it follows (`webConversations.ts`), each made of
- * the parts of DevHub that do it.
+ * What the phone's page reaches of DevHub (`docs/web-ui.md`, "How the page
+ * reaches DevHub"), made of the parts of DevHub that do it.
  */
 
 import { endsPicker } from "../../ipc/workspaceOpening.js";
@@ -31,30 +29,25 @@ import {
 } from "./webConversations.js";
 import type { WebServerOptions } from "./webServer.js";
 
-/** What of DevHub does what only the phone's page asks. */
 export interface PhoneParts {
 	readonly links: Pick<DevhubLinks, "devhubLinkText">;
-	/** What a command acts through, as things are when it is run. */
+	/** As things are when a command is run. */
 	readonly keys: () => ChordHost;
 	readonly conversations: Pick<GuiConversations, "forPage" | "of" | "registry">;
 	readonly engine: Pick<EngineClient, "attachPage" | "onRestarted">;
 	readonly drafts: Pick<Drafts, "forPage">;
-	/** The settings as they are when asked. */
 	readonly config: () => Config;
 }
 
 /**
- * Answers what only the phone's page asks, from here on; `ipc` is
- * `phoneIpc()`, which no page of DevHub's reaches. With it, what the phone's
- * server has to be given: what answers any of a phone's calls, and the
- * conversations its pages follow.
+ * Answers, from here on, what only the phone's page asks. `ipc` is
+ * `phoneIpc()`, which no page of DevHub's reaches.
  */
 export function answerPhone(
 	ipc: PageAnswers,
 	parts: PhoneParts,
 ): Pick<WebServerOptions, "handler" | "conversations"> {
 	const conversations = followed(parts);
-	/** Ends a phone's search under way: one runs at a time. */
 	let stopFinding: (() => void) | undefined;
 	answerCalls(ipc, PHONE_PAGE_CALLS, {
 		earlier: (id, part) => conversations.earlier(id, part),
@@ -77,7 +70,6 @@ export function answerPhone(
 		},
 		runCommandLine: async (line) => {
 			const command = phoneCommandOf(line);
-			// A sheet is the page's own to open.
 			if (command === undefined || command.opens !== undefined)
 				return { kind: "refused", reason: NOT_A_PHONE_COMMAND };
 			return (await runNamedCommand(parts.keys(), command.id)) ?? null;
@@ -117,10 +109,6 @@ export function answerPhone(
 	};
 }
 
-/**
- * The GUI conversations as the phone follows them (`webConversations.ts`):
- * through main's own port to the engine.
- */
 function followed({
 	conversations,
 	engine,

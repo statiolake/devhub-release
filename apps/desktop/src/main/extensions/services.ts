@@ -1,14 +1,11 @@
 /**
- * What main answers the broker (`ext/service`; `docs/extensions.md`,
- * "The API"): the members that are the Mac's, not a part's or the
- * Editor page's. The broker has checked the capability; this checks, before
- * any member runs, that the Workspace or the Agent it names is one the caller
- * may name (`#refuseBeyond`), and then what else the argument says (an
- * `http`/`https` URL, a `devhub:` link, a Workspace that is open).
- * Each member is one case of `call`; the secrets and storage and the agents'
- * Agents are added to it by their rows.
+ * What main answers the broker (`ext/service`; `docs/extensions.md`, "The
+ * API"): the members that are the Mac's, not a part's or the Editor page's. The
+ * broker has checked the capability; `#refuseBeyond` checks which Workspace or
+ * Agent the caller may name, and each member what else its arguments say.
  */
 
+import type { ExtensionKey } from "../../model/page.js";
 import { isOneOf } from "../../model/oneOf.js";
 import { cutTo } from "../../model/cutText.js";
 import { megabytes } from "../../model/amounts.js";
@@ -17,10 +14,7 @@ import type { MonospaceFont } from "../../model/fontFamily.js";
 import { refused, partOf } from "../../ipc/extensionHost.js";
 import { isWebAddress } from "../../model/outsideLinks.js";
 import type { OpenSplit } from "../../ipc/editor.js";
-import type {
-	PartRole,
-	Agents,
-} from "../../../../../packages/extension-api/devhub.js";
+import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
 import type { JsonObject, JsonValue } from "../../model/jsonValue.js";
 import type {
 	BrokerExtension,
@@ -69,6 +63,7 @@ import { readPaneLine } from "./paneLine.js";
 import {
 	capabilityRefusal,
 	isOwnWorkspace,
+	partCalled,
 	partPlaceLabel,
 	workspaceRefusal,
 } from "../../ipc/extensionAccess.js";
@@ -108,72 +103,39 @@ async function textOnDisk(
 	}
 }
 
-/** An Agent as an extension is told of it (`agents.list`). */
-export type AgentBeside = Awaited<ReturnType<Agents["list"]>>[number];
-
-/** What `ui.notify` takes for its kind. */
 const NOTIFICATION_KINDS = ["info", "warning", "error"] as const;
 type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 export interface ExtensionServicesPorts {
 	readonly secrets: ExtensionSecrets;
 	readonly storage: Pick<ExtensionStorage, "get" | "move" | "set">;
-	/** Every open Workspace's facts (the folder the machine's). */
 	readonly workspaces: ExtensionWorkspaces["open"];
 	readonly places: ExtensionWorkspaces["places"];
 	theme(): PublishedTheme | undefined;
-	/** The Editor's font: DevHub's monospace family and size. */
 	font(): Pick<MonospaceFont, "family" | "size">;
 	/** An extension that may run, as the broker was given it; `undefined` once it may not. */
-	extension(repository: string): BrokerExtension | undefined;
-	/** What the extension says, as a notice of its own (`report`). */
+	extension(repository: ExtensionKey): BrokerExtension | undefined;
 	notify(
-		repository: string,
+		repository: ExtensionKey,
 		name: string,
 		kind: NotificationKind,
 		text: string,
 	): void;
-	/** What it asks the person, drawn under its name. */
 	readonly questions: Pick<Questions, "ask">;
-	/** Whether what it asks is of a command of its the person ran. */
 	readonly commands: Pick<ExtensionCommands, "actOf">;
-	/** The Agent beside the Workspace's current view, if one is. */
 	readonly agentBeside: ExtensionWorkspaces["agentBeside"];
-	/** Every Agent of the Workspace, in the Sidebar's order (`agents.list`). */
 	readonly agentsOf: ExtensionWorkspaces["agentsOf"];
-	/** The Workspace an Agent belongs to; `undefined` for none (or the Orchestrator). */
 	readonly workspaceOfAgent: BrowserHostPorts["workspaceOfAgent"];
 	/** Queue `text` for the Agent as the master's words, sent without a review sheet; refuses when it cannot. */
 	sendToAgent(agent: AgentId, text: string): void;
-	/**
-	 * Hand `path` (the machine's) to the Workspace's Editor, showing its tab
-	 * when `reveal`, in a new split or a tab of the tree when `split`.
-	 */
 	readonly openInEditor: LinkedFiles["openForExtension"];
-	/**
-	 * The extension's page shown in the Workspace, where its every page is
-	 * shown (beside its Agent, or in its own view), opened if need be
-	 * (`show_page:<owner/repo>`'s path); refuses an extension with no page.
-	 */
 	readonly showPage: PagesShown["pageShown"];
-	/** The Workspace's container attachment (`attachContainer`); refuses what it cannot find or what mounts nothing of the folder. `agreed` asks the person where it changes anything; false: they did not agree. */
 	readonly attachContainer: Containers["attachContainerRef"];
-	/**
-	 * Follow a `devhub:` link as a chip's click does (`openDevhubUrl`): a link
-	 * that leads nowhere is said as that click's notice, not rejected.
-	 */
 	openDevhubLink(url: string): Promise<void>;
-	/**
-	 * One element of the Workspace's browser's page in front, picked by the
-	 * person for the extension named `title` (`BrowserComments.pickFor`):
-	 * `undefined` when they ended picking without one; refuses where there is
-	 * nothing to pick in.
-	 */
 	readonly pickElement: BrowserComments["pickFor"];
 	writeClipboard(text: string): Promise<void>;
 	readClipboard(): Promise<string>;
 	openExternal(url: string): Promise<void>;
-	/** The Workspaces' settings: read, and written to the layer DevHub writes (`WRITTEN_LAYER`). */
 	readonly settings: {
 		readonly get: WorkspaceSettings["get"];
 		set(
@@ -182,7 +144,6 @@ export interface ExtensionServicesPorts {
 			value: JsonValue | undefined,
 		): Promise<unknown>;
 	};
-	/** A window of the Workspace's terminal running `argv` in one of its places. */
 	readonly runTerminal: ExtensionWorkspaces["runTerminal"];
 	/**
 	 * A `pane` command (`devhub --tell pane …`'s words), as the person: what
@@ -204,7 +165,6 @@ const {
 	options,
 } = argumentReaders((why) => new Error(why));
 
-/** A `ContainerRef` from its wire form, each way with the fields it needs. */
 function containerRef(ref: JsonObject): ContainerRef {
 	switch (ref["by"]) {
 		case "name":
@@ -232,7 +192,6 @@ export class ExtensionServices {
 		this.#ports = ports;
 	}
 
-	/** A Workspace's folder is `to` now: what extensions keep of it goes along. */
 	workspaceMoved(
 		from: WorkspaceLocation,
 		to: WorkspaceLocation,
@@ -242,9 +201,8 @@ export class ExtensionServices {
 		return this.#ports.storage.move(key(from), key(to));
 	}
 
-	/** Ask the person for `repository`: of their act, or by itself. */
 	#ask(
-		repository: string,
+		repository: ExtensionKey,
 		asked: Omit<Parameters<Questions["ask"]>[0], "act">,
 	): Promise<GivenAnswer> {
 		const { commands, questions } = this.#ports;
@@ -252,8 +210,8 @@ export class ExtensionServices {
 	}
 
 	/**
-	 * The member's answer for the part `params` names, which runs in `place`
-	 * (`undefined`: nowhere main has a host of).
+	 * `place`: where the calling part runs; `undefined` when main has no host of
+	 * it.
 	 */
 	async call(
 		params: MainServiceParams,
@@ -355,7 +313,6 @@ export class ExtensionServices {
 				return null;
 			case "layout.pane": {
 				const answer = await ports.runPane(
-					// Read by the broker.
 					args[0] as readonly string[],
 					// A part of a Workspace's place acts on that Workspace; a `ui`
 					// part, which serves them all, on the one on screen.
@@ -630,7 +587,7 @@ export class ExtensionServices {
 			role,
 			workspace: params.workspace,
 			place,
-			label: `${role}@${partPlaceLabel(place)}`,
+			label: partCalled(role, partPlaceLabel(place)),
 		};
 		const refusal =
 			workspace === undefined
@@ -643,7 +600,6 @@ export class ExtensionServices {
 		if (refusal !== undefined) throw refusal;
 	}
 
-	/** Which of `files` a part of `role` reaches, named in the other place (`ext/files`). */
 	async files(
 		workspace: WorkspaceId,
 		role: PartRole,
@@ -666,7 +622,6 @@ export class ExtensionServices {
 		return found;
 	}
 
-	/** The storage key of the Workspace `id`: its folder on its machine. */
 	#folderKey(id: unknown): string {
 		const found = this.#openWorkspace(id);
 		return workspaceKey(found.machine, found.folder);

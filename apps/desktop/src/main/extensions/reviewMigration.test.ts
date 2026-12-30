@@ -2,9 +2,8 @@ import { git } from "../../model/git.testKit.js";
 import { drawnLine } from "../../model/notice.js";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, promises as fs } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
 	convertReviewEntry,
 	convertReviewFile,
@@ -14,20 +13,23 @@ import {
 	settleReviewImports,
 	type ReviewMigrationPorts,
 } from "./reviewMigration.js";
+import { REVIEW_EXTENSION } from "../../model/reviewExtension.js";
 import { ExtensionStorage, workspaceKey } from "./storage.js";
 import type { JsonValue } from "../../model/jsonValue.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
-const REPO = "statiolake/review-relay";
 const BLOB = "0123456789abcdef0123456789abcdef01234567";
+
+/** An entry's key in `review.json`, and its Workspace's in the storage. */
+const W = "local\n/w";
+const LOCAL = workspaceKey({ kind: "local" }, "/w");
+
+const EMPTY = { scope: "branch", mode: "review", nextId: 1, comments: [] };
 
 let root: string;
 beforeEach(async () => {
-	root = await fs.mkdtemp(join(tmpdir(), "review-migration-"));
+	root = makeTempDir("review-migration-");
 });
-afterEach(async () => {
-	await fs.rm(root, { recursive: true, force: true });
-});
-
 function ports(storage = new ExtensionStorage(join(root, "storage"))) {
 	const logged: string[] = [];
 	const said: string[] = [];
@@ -66,7 +68,7 @@ const COMMENT = {
 
 describe("an entry of review.json as the extension's state", () => {
 	it("takes every field, the list's flat as paths, and the marks per diff", () => {
-		const converted = convertReviewEntry("local\n/w", {
+		const converted = convertReviewEntry(W, {
 			scope: "revision",
 			revision: "main...",
 			mode: "single",
@@ -96,7 +98,7 @@ describe("an entry of review.json as the extension's state", () => {
 		});
 		expect(converted.marks).toEqual({
 			version: 1,
-			ref: reviewSnapshotRef("local\n/w"),
+			ref: reviewSnapshotRef(W),
 			diffs: [
 				{ scope: { kind: "branch" }, marks: { "a.ts": BLOB, "gone.ts": "-" } },
 				{
@@ -108,12 +110,7 @@ describe("an entry of review.json as the extension's state", () => {
 	});
 
 	it("is the defaults where the tab wrote nothing, with no marks", () => {
-		const converted = convertReviewEntry("local\n/w", {
-			scope: "branch",
-			mode: "review",
-			nextId: 1,
-			comments: [],
-		});
+		const converted = convertReviewEntry(W, EMPTY);
 		expect(converted.dropped).toEqual([]);
 		expect(converted.state).toMatchObject({
 			scope: { kind: "branch" },
@@ -126,7 +123,7 @@ describe("an entry of review.json as the extension's state", () => {
 	});
 
 	it("drops what is malformed and says each with what it was", () => {
-		const converted = convertReviewEntry("local\n/w", {
+		const converted = convertReviewEntry(W, {
 			scope: "revision",
 			mode: "loud",
 			nextId: 2,
@@ -155,37 +152,39 @@ describe("an entry of review.json as the extension's state", () => {
 describe("review.json converted at startup", () => {
 	it("writes each Workspace's state and import, and deletes the file", async () => {
 		const path = await writeReviewFile({
-			"local\n/w": {
+			[W]: {
 				scope: "uncommitted",
 				mode: "review",
 				nextId: 4,
 				comments: [COMMENT],
 				viewed: { uncommitted: { "a.ts": BLOB } },
 			},
-			"ssh:box\n/srv/w": {
-				scope: "branch",
-				mode: "review",
-				nextId: 1,
-				comments: [],
-			},
+			"ssh:box\n/srv/w": EMPTY,
 		});
 		const { ports: given, storage, said, logged } = ports();
 		await convertReviewFile(given);
-		const local = workspaceKey({ kind: "local" }, "/w");
 		const remote = workspaceKey({ kind: "ssh", host: "box" }, "/srv/w");
-		expect(await storage.get(REPO, local, REVIEW_STATE_KEY)).toMatchObject({
+		expect(
+			await storage.get(REVIEW_EXTENSION, LOCAL, REVIEW_STATE_KEY),
+		).toMatchObject({
 			scope: { kind: "uncommitted" },
 			comments: [COMMENT],
 		});
-		expect(await storage.get(REPO, local, REVIEW_IMPORT_KEY)).toEqual({
+		expect(
+			await storage.get(REVIEW_EXTENSION, LOCAL, REVIEW_IMPORT_KEY),
+		).toEqual({
 			version: 1,
-			ref: reviewSnapshotRef("local\n/w"),
+			ref: reviewSnapshotRef(W),
 			diffs: [{ scope: { kind: "uncommitted" }, marks: { "a.ts": BLOB } }],
 		});
-		expect(await storage.get(REPO, remote, REVIEW_STATE_KEY)).toMatchObject({
+		expect(
+			await storage.get(REVIEW_EXTENSION, remote, REVIEW_STATE_KEY),
+		).toMatchObject({
 			scope: { kind: "branch" },
 		});
-		expect(await storage.get(REPO, remote, REVIEW_IMPORT_KEY)).toBeUndefined();
+		expect(
+			await storage.get(REVIEW_EXTENSION, remote, REVIEW_IMPORT_KEY),
+		).toBeUndefined();
 		await expect(fs.access(path)).rejects.toThrow();
 		expect(said).toEqual([]);
 		expect(logged).toEqual([
@@ -195,7 +194,7 @@ describe("review.json converted at startup", () => {
 
 	it("drops an entry the extension keeps its own review for, and lets its ref go", async () => {
 		await writeReviewFile({
-			"local\n/w": {
+			[W]: {
 				scope: "branch",
 				mode: "review",
 				nextId: 4,
@@ -204,14 +203,17 @@ describe("review.json converted at startup", () => {
 			},
 		});
 		const { ports: given, storage, said } = ports();
-		const local = workspaceKey({ kind: "local" }, "/w");
 		const own = { version: 1, scope: { kind: "uncommitted" } };
-		await storage.set(REPO, local, REVIEW_STATE_KEY, own);
+		await storage.set(REVIEW_EXTENSION, LOCAL, REVIEW_STATE_KEY, own);
 		await convertReviewFile(given);
-		expect(await storage.get(REPO, local, REVIEW_STATE_KEY)).toEqual(own);
-		expect(await storage.get(REPO, local, REVIEW_IMPORT_KEY)).toEqual({
+		expect(
+			await storage.get(REVIEW_EXTENSION, LOCAL, REVIEW_STATE_KEY),
+		).toEqual(own);
+		expect(
+			await storage.get(REVIEW_EXTENSION, LOCAL, REVIEW_IMPORT_KEY),
+		).toEqual({
 			version: 1,
-			ref: reviewSnapshotRef("local\n/w"),
+			ref: reviewSnapshotRef(W),
 			diffs: [],
 		});
 		expect(said).toHaveLength(1);
@@ -222,45 +224,40 @@ describe("review.json converted at startup", () => {
 
 	it("takes a conversion cut short as its own, not the extension's", async () => {
 		const entry = {
-			scope: "branch",
-			mode: "review",
-			nextId: 1,
-			comments: [],
+			...EMPTY,
 			viewed: { branch: { "a.ts": BLOB } },
 		};
-		await writeReviewFile({ "local\n/w": entry });
+		await writeReviewFile({ [W]: entry });
 		const first = ports();
-		const local = workspaceKey({ kind: "local" }, "/w");
-		const converted = convertReviewEntry("local\n/w", entry);
-		// As the storage has it once it is written.
+		const converted = convertReviewEntry(W, entry);
 		const kept = (value: unknown) =>
 			JSON.parse(JSON.stringify(value)) as JsonValue;
 		await first.storage.set(
-			REPO,
-			local,
+			REVIEW_EXTENSION,
+			LOCAL,
 			REVIEW_IMPORT_KEY,
 			kept(converted.marks),
 		);
 		await first.storage.set(
-			REPO,
-			local,
+			REVIEW_EXTENSION,
+			LOCAL,
 			REVIEW_STATE_KEY,
 			kept(converted.state),
 		);
 		await convertReviewFile(first.ports);
 		expect(first.said).toEqual([]);
-		expect(await first.storage.get(REPO, local, REVIEW_IMPORT_KEY)).toEqual(
-			converted.marks,
-		);
+		expect(
+			await first.storage.get(REVIEW_EXTENSION, LOCAL, REVIEW_IMPORT_KEY),
+		).toEqual(converted.marks);
 	});
 
 	it("keeps the file when a write fails, to convert it at the next start", async () => {
 		const path = await writeReviewFile({
-			"local\n/w": { scope: "branch", mode: "review", nextId: 1, comments: [] },
+			[W]: EMPTY,
 		});
 		await fs.mkdir(join(root, "storage"));
 		await fs.writeFile(
-			join(root, "storage", "statiolake__review-relay.json"),
+			join(root, "storage", `${REVIEW_EXTENSION.replace("/", "__")}.json`),
 			"{",
 		);
 		const { ports: given, said } = ports();
@@ -273,23 +270,14 @@ describe("review.json converted at startup", () => {
 
 	it("keeps only the entry that failed, and converts it alone at the next start", async () => {
 		const marked = {
-			scope: "branch",
-			mode: "review",
-			nextId: 1,
-			comments: [],
+			...EMPTY,
 			viewed: { branch: { "a.ts": BLOB } },
 		};
 		const path = await writeReviewFile({
-			"local\n/w": marked,
-			"local\n/big": {
-				scope: "branch",
-				mode: "review",
-				nextId: 1,
-				comments: [],
-			},
+			[W]: marked,
+			"local\n/big": EMPTY,
 		});
 		const storage = new ExtensionStorage(join(root, "storage"));
-		const local = workspaceKey({ kind: "local" }, "/w");
 		const big = workspaceKey({ kind: "local" }, "/big");
 		let failing = true;
 		const flaky = {
@@ -305,29 +293,32 @@ describe("review.json converted at startup", () => {
 		expect(JSON.parse(await fs.readFile(path, "utf8"))).toEqual({
 			version: 1,
 			reviews: {
-				"local\n/big": {
-					scope: "branch",
-					mode: "review",
-					nextId: 1,
-					comments: [],
-				},
+				"local\n/big": EMPTY,
 			},
 		});
 		expect(first.said[0]).toMatch(
 			/"local:\/big" could not be written .*too large/u,
 		);
 		// Used since: the state of /w changes, and its import is still pending.
-		await storage.set(REPO, local, REVIEW_STATE_KEY, {
+		await storage.set(REVIEW_EXTENSION, LOCAL, REVIEW_STATE_KEY, {
 			version: 1,
 			changed: true,
 		});
-		const pending = await storage.get(REPO, local, REVIEW_IMPORT_KEY);
+		const pending = await storage.get(
+			REVIEW_EXTENSION,
+			LOCAL,
+			REVIEW_IMPORT_KEY,
+		);
 		failing = false;
 		const second = ports();
 		await convertReviewFile({ ...second.ports, storage: flaky });
 		expect(second.said).toEqual([]);
-		expect(await storage.get(REPO, local, REVIEW_IMPORT_KEY)).toEqual(pending);
-		expect(await storage.get(REPO, big, REVIEW_STATE_KEY)).toMatchObject({
+		expect(
+			await storage.get(REVIEW_EXTENSION, LOCAL, REVIEW_IMPORT_KEY),
+		).toEqual(pending);
+		expect(
+			await storage.get(REVIEW_EXTENSION, big, REVIEW_STATE_KEY),
+		).toMatchObject({
 			scope: { kind: "branch" },
 		});
 		await expect(fs.access(path)).rejects.toThrow();
@@ -335,19 +326,23 @@ describe("review.json converted at startup", () => {
 
 	it("leaves an import still pending when it drops an entry for the extension's own review", async () => {
 		await writeReviewFile({
-			"local\n/w": { scope: "branch", mode: "review", nextId: 1, comments: [] },
+			[W]: EMPTY,
 		});
 		const { ports: given, storage } = ports();
-		const local = workspaceKey({ kind: "local" }, "/w");
 		const pending = {
 			version: 1,
-			ref: reviewSnapshotRef("local\n/w"),
+			ref: reviewSnapshotRef(W),
 			diffs: [{ scope: { kind: "branch" }, marks: { "a.ts": BLOB } }],
 		};
-		await storage.set(REPO, local, REVIEW_IMPORT_KEY, pending);
-		await storage.set(REPO, local, REVIEW_STATE_KEY, { version: 1, own: true });
+		await storage.set(REVIEW_EXTENSION, LOCAL, REVIEW_IMPORT_KEY, pending);
+		await storage.set(REVIEW_EXTENSION, LOCAL, REVIEW_STATE_KEY, {
+			version: 1,
+			own: true,
+		});
 		await convertReviewFile(given);
-		expect(await storage.get(REPO, local, REVIEW_IMPORT_KEY)).toEqual(pending);
+		expect(
+			await storage.get(REVIEW_EXTENSION, LOCAL, REVIEW_IMPORT_KEY),
+		).toEqual(pending);
 	});
 
 	it("moves an unreadable file aside and says so", async () => {
@@ -405,12 +400,19 @@ describe("the snapshots' ref, once the extension has the marks", () => {
 			ref,
 			diffs: [{ scope: { kind: "branch" }, marks: { "a.ts": blob } }],
 		};
-		await storage.set(REPO, key, REVIEW_IMPORT_KEY, pending);
+		await storage.set(REVIEW_EXTENSION, key, REVIEW_IMPORT_KEY, pending);
 		await settleReviewImports(given);
-		expect(await storage.get(REPO, key, REVIEW_IMPORT_KEY)).toEqual(pending);
-		await storage.set(REPO, key, REVIEW_IMPORT_KEY, { ...pending, diffs: [] });
+		expect(await storage.get(REVIEW_EXTENSION, key, REVIEW_IMPORT_KEY)).toEqual(
+			pending,
+		);
+		await storage.set(REVIEW_EXTENSION, key, REVIEW_IMPORT_KEY, {
+			...pending,
+			diffs: [],
+		});
 		await settleReviewImports(given, key);
-		expect(await storage.get(REPO, key, REVIEW_IMPORT_KEY)).toBeUndefined();
+		expect(
+			await storage.get(REVIEW_EXTENSION, key, REVIEW_IMPORT_KEY),
+		).toBeUndefined();
 		expect(git(folder, "for-each-ref", ref)).toBe("");
 		expect(logged.at(-1)).toMatch(
 			/are deleted, as the Review extension has its marks/u,
@@ -420,11 +422,13 @@ describe("the snapshots' ref, once the extension has the marks", () => {
 	it("says a value it cannot read and keeps it", async () => {
 		const { ports: given, storage, logged } = ports();
 		const key = workspaceKey({ kind: "local" }, "/w");
-		await storage.set(REPO, key, REVIEW_IMPORT_KEY, { version: 2 });
+		await storage.set(REVIEW_EXTENSION, key, REVIEW_IMPORT_KEY, { version: 2 });
 		await settleReviewImports(given);
-		expect(await storage.get(REPO, key, REVIEW_IMPORT_KEY)).toEqual({
-			version: 2,
-		});
+		expect(await storage.get(REVIEW_EXTENSION, key, REVIEW_IMPORT_KEY)).toEqual(
+			{
+				version: 2,
+			},
+		);
 		expect(logged[0]).toMatch(/are not deleted yet \(devhub-import is not/u);
 	});
 });

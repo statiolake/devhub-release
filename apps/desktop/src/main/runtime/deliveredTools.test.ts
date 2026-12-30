@@ -1,17 +1,7 @@
-/** The programs DevHub installs on a host. */
-
 import { needs } from "../../model/needs.testKit.js";
 import { lacksHostTools, lacksPlatform } from "./hostTools.testKit.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-	chmod,
-	mkdir,
-	mkdtemp,
-	readFile,
-	rm,
-	stat,
-	writeFile,
-} from "node:fs/promises";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import {
 	fakeRuntime,
 	bin,
@@ -20,92 +10,123 @@ import {
 	topLevelOf,
 	withFakeSsh,
 } from "./sshRuntime.testKit.js";
-import { join } from "node:path";
-import { spawn, spawnSync } from "node:child_process";
-import { bundledHostTool, type ToolDelivery } from "./toolDelivery.js";
-import { SshRuntime } from "./ssh.js";
+import { dirname, join } from "node:path";
+import { spawnSync } from "node:child_process";
+import {
+	bundledHostTool,
+	type HostTool,
+	type ToolDelivery,
+} from "./toolDelivery.js";
+import { SshRuntime, type SshRuntimeOptions } from "./ssh.js";
 import { FAKE_SSH_VERSION } from "./fakeSsh.fixture.js";
+import { deliveredDirectory } from "./machineHome.js";
 import { HOST_TOOLS } from "../shell/appRoot.js";
 import { devhubProduct } from "../product.js";
+import { makeSocketDir, makeTempDir } from "../../model/temp.testKit.js";
 
 withFakeSsh();
 
 /**
- * The tmux DevHub puts on a host, and never the host's own.
- *
- * The fake ssh runs its commands here, so the "host" is a scratch `$HOME` and
- * the install is a directory this test can read — which is what makes the
- * whole of it checkable without a NAS: the tarball is a real gzipped tar
- * unpacked by a real `tar` reading a real stream from stdin, and the binary at
- * the end is a script that answers `-V`, because "did the thing that came out
- * run" is the question the last step asks the host.
+ * The fake ssh runs its commands here, so the "host" is a scratch `$HOME`; the
+ * tarball is a real one, unpacked by a real `tar`, and the binary in it is a
+ * script that answers `-V`.
  */
+let remoteHome: string;
+/** Where a test builds its archives. */
+let workshop: string;
+/** The platforms a tarball was asked for. */
+let asked: string[];
+
+beforeEach(async () => {
+	remoteHome = makeSocketDir();
+	workshop = makeSocketDir();
+	asked = [];
+});
+// The bundled-Node tests leave a whole Node distribution in
+// `remoteHome` (221 MB, about 5,900 files, npm's mostly), written moments
+// before. Removing it takes 0.2 s on an idle machine and took over 10 s
+// (the default hook timeout) under the full suite, its disk busy with
+// every other stage: the cleanup is bounded like the tests it follows.
+afterEach(async () => {
+	await rm(remoteHome, { recursive: true, force: true });
+	await rm(workshop, { recursive: true, force: true });
+}, 120_000);
+
+/** A `.tar.gz` of the programs `files`, by their paths in its one directory, `top`. */
+async function archive(
+	top: string,
+	files: Readonly<Record<string, string>>,
+): Promise<Uint8Array> {
+	const root = makeTempDir("archive-");
+	for (const [path, text] of Object.entries(files)) {
+		await mkdir(dirname(join(root, top, path)), { recursive: true });
+		await writeFile(join(root, top, path), text, { mode: 0o755 });
+	}
+	const made = spawnSync("tar", ["czf", "-", "-C", root, top]);
+	expect(made.status).toBe(0);
+	return new Uint8Array(made.stdout);
+}
+
+function deliveryOf(
+	tool: HostTool,
+	version: string,
+	topOf: (platform: string) => string,
+	bytes: (platform: string) => Promise<Uint8Array>,
+): ToolDelivery {
+	return {
+		tool,
+		version,
+		directory: deliveredDirectory(tool),
+		tarball: async (platform) => {
+			asked.push(platform);
+			return {
+				bytes: await bytes(platform),
+				topLevelDirectory: topOf(platform),
+				verifiedSha256: "0".repeat(64),
+			};
+		},
+	};
+}
+
+/** Puts a program of the host's own on its PATH, ahead of this machine's. */
+async function hostsOwn(name: string, script: string): Promise<void> {
+	await mkdir(join(workshop, "host-bin"), { recursive: true });
+	await writeFile(join(workshop, "host-bin", name), script, { mode: 0o755 });
+}
+
+const runtimeOn = (given: Partial<SshRuntimeOptions>): SshRuntime =>
+	fakeRuntime({
+		localEnvironment: {
+			...FAKE_ENVIRONMENT,
+			HOME: remoteHome,
+			PATH: `${join(workshop, "host-bin")}:${process.env["PATH"] ?? ""}`,
+		},
+		...given,
+	});
+
 describe("the tmux DevHub installs on a host", () => {
-	let remoteHome: string;
-	let workshop: string;
-	let asked: string[];
-
-	beforeEach(async () => {
-		remoteHome = await mkdtemp("/tmp/devhub-tmux-home-");
-		workshop = await mkdtemp("/tmp/devhub-tmux-build-");
-		asked = [];
-	});
-	afterEach(async () => {
-		await rm(remoteHome, { recursive: true, force: true });
-		await rm(workshop, { recursive: true, force: true });
-	});
-
-	/** A real `devhub-tmux-<platform>-<version>.tar.gz`, built here. */
-	async function tarballFor(
+	const tarballFor = (
 		platform: string,
 		version: string,
 		binary = `#!/bin/sh\necho "tmux ${version}"\n`,
-	): Promise<Uint8Array> {
-		const top = topLevelOf("tmux", platform);
-		const root = join(workshop, `${top}-${version}`);
-		await mkdir(join(root, top, "bin"), { recursive: true });
-		await mkdir(join(root, top, "terminfo", "x"), { recursive: true });
-		await writeFile(join(root, top, "bin", "tmux"), binary, { mode: 0o755 });
-		await chmod(join(root, top, "bin", "tmux"), 0o755);
-		await writeFile(join(root, top, "terminfo", "x", "xterm-256color"), "e");
-		const archive = join(workshop, `${top}-${version}.tar.gz`);
-		await new Promise<void>((resolve, reject) => {
-			const tar = spawn("tar", ["czf", archive, "-C", root, top]);
-			tar.on("error", reject);
-			tar.on("exit", (code) =>
-				code === 0
-					? resolve()
-					: reject(new Error(`tar exited ${String(code)}`)),
-			);
+	) =>
+		archive(topLevelOf("tmux", platform), {
+			"bin/tmux": binary,
+			"terminfo/x/xterm-256color": "e",
 		});
-		return new Uint8Array(await readFile(archive));
-	}
 
-	function delivery(
+	const delivery = (
 		version: string,
 		bytes: (platform: string) => Promise<Uint8Array>,
-	): ToolDelivery {
-		return {
-			tool: "tmux",
+	) =>
+		deliveryOf(
+			"tmux",
 			version,
-			directory: ".devhub-server/tmux",
-			tarball: async (platform) => {
-				asked.push(platform);
-				return {
-					bytes: await bytes(platform),
-					topLevelDirectory: topLevelOf("tmux", platform),
-					verifiedSha256: "0".repeat(64),
-				};
-			},
-		};
-	}
+			(platform) => topLevelOf("tmux", platform),
+			bytes,
+		);
 
-	function runtimeWith(tmux: ToolDelivery): SshRuntime {
-		return fakeRuntime({
-			localEnvironment: { ...FAKE_ENVIRONMENT, HOME: remoteHome },
-			tmux,
-		});
-	}
+	const runtimeWith = (tmux: ToolDelivery) => runtimeOn({ tmux });
 
 	it("unpacks it into the host's own home and names it absolutely", async () => {
 		const runtime = runtimeWith(
@@ -115,9 +136,6 @@ describe("the tmux DevHub installs on a host", () => {
 		expect(program).toEqual({
 			kind: "resolved",
 			path: `${remoteHome}/.devhub-server/tmux/3.7c/bin/tmux`,
-			// A static ncurses has the terminfo code and no database, and a bare
-			// appliance has no database either: this is how the binary is told
-			// to read the one that travelled with it.
 			environment: {
 				TERMINFO: `${remoteHome}/.devhub-server/tmux/3.7c/terminfo`,
 			},
@@ -128,8 +146,6 @@ describe("the tmux DevHub installs on a host", () => {
 		expect(installed.mode & 0o111).toBeGreaterThan(0);
 	});
 
-	// The version is in the path, so a DevHub of a different age on the same
-	// host finds its own and neither disturbs the other.
 	it("keeps one directory per version, not one directory", async () => {
 		await runtimeWith(
 			delivery("3.7c", (p) => tarballFor(p, "3.7c")),
@@ -145,14 +161,12 @@ describe("the tmux DevHub installs on a host", () => {
 		).toBeTruthy();
 	});
 
-	// Once per machine per DevHub start, and once per machine ever: the
-	// question the install starts with is what makes it idempotent.
 	it("asks for no tarball when the version is already there and runs", async () => {
 		const first = runtimeWith(delivery("3.7c", (p) => tarballFor(p, "3.7c")));
 		await first.tmuxProgram();
 		await first.tmuxProgram();
 		expect(asked).toHaveLength(1);
-		// A second DevHub, and a second connection: still nothing downloaded.
+		// A second DevHub, and a second connection.
 		await runtimeWith(
 			delivery("3.7c", (p) => tarballFor(p, "3.7c")),
 		).tmuxProgram();
@@ -183,8 +197,6 @@ describe("the tmux DevHub installs on a host", () => {
 		expect(reason).toContain("build-box.example.com");
 	});
 
-	// The step that makes the first one mean anything: an unpack that wrote a
-	// binary this machine cannot run is caught here and not at the first attach.
 	it("says so when what came out will not run on that machine", async () => {
 		const program = await runtimeWith(
 			delivery("3.7c", (p) =>
@@ -196,8 +208,6 @@ describe("the tmux DevHub installs on a host", () => {
 		expect(reason).toContain("build-box.example.com");
 	});
 
-	// Not remembered across a failure: a host with no route to the release when
-	// the first window opened may have one by the second.
 	it("tries again after a failure rather than answering with the old one", async () => {
 		let broken = true;
 		const runtime = runtimeWith(
@@ -212,78 +222,20 @@ describe("the tmux DevHub installs on a host", () => {
 	});
 });
 
-/**
- * The ripgrep the Editor's search runs on a host (`Runtime.rgProgram`): the
- * one DevHub delivers, by the same install as tmux, and never one the host
- * has of its own. Its archive puts the binary at the top, not in `bin/`.
- */
 describe("the rg DevHub installs for the Editor's search on a host", () => {
-	let remoteHome: string;
-	let workshop: string;
-	let asked: string[];
-
-	beforeEach(async () => {
-		remoteHome = await mkdtemp("/tmp/devhub-rg-home-");
-		workshop = await mkdtemp("/tmp/devhub-rg-build-");
-		asked = [];
-	});
-	afterEach(async () => {
-		await rm(remoteHome, { recursive: true, force: true });
-		await rm(workshop, { recursive: true, force: true });
-	});
-
-	/** A real ripgrep-style `.tar.gz`: one directory, `rg` at its top. */
-	async function tarballFor(version: string): Promise<Uint8Array> {
-		const top = `ripgrep-${version}-x`;
-		await mkdir(join(workshop, top), { recursive: true });
-		await writeFile(
-			join(workshop, top, "rg"),
-			`#!/bin/sh\necho "ripgrep ${version}"\n`,
-			{ mode: 0o755 },
-		);
-		await chmod(join(workshop, top, "rg"), 0o755);
-		const archive = join(workshop, `${top}.tar.gz`);
-		const made = spawnSync("tar", ["czf", archive, "-C", workshop, top]);
-		expect(made.status).toBe(0);
-		return new Uint8Array(await readFile(archive));
-	}
-
-	function delivery(
-		version: string,
-		bytes: () => Promise<Uint8Array>,
-	): ToolDelivery {
-		return {
-			tool: "rg",
-			version,
-			directory: ".devhub-server/rg",
-			tarball: async (platform) => {
-				asked.push(platform);
-				return {
-					bytes: await bytes(),
-					topLevelDirectory: `ripgrep-${version}-x`,
-					verifiedSha256: "0".repeat(64),
-				};
-			},
-		};
-	}
-
-	function runtimeWith(rg: ToolDelivery | undefined): SshRuntime {
-		return fakeRuntime({
-			// A host with an `rg` of its own on its PATH, which is not used.
-			localEnvironment: {
-				...FAKE_ENVIRONMENT,
-				HOME: remoteHome,
-				PATH: `${join(workshop, "host-bin")}:${process.env["PATH"] ?? ""}`,
-			},
-			...(rg === undefined ? {} : { rg }),
+	const tarballFor = (version: string) =>
+		archive(`ripgrep-${version}-x`, {
+			rg: `#!/bin/sh\necho "ripgrep ${version}"\n`,
 		});
-	}
+
+	const delivery = (version: string, bytes: () => Promise<Uint8Array>) =>
+		deliveryOf("rg", version, () => `ripgrep-${version}-x`, bytes);
+
+	const runtimeWith = (rg: ToolDelivery | undefined) =>
+		runtimeOn(rg === undefined ? {} : { rg });
 
 	it("unpacks it into the host's own home, the binary at the top, named absolutely", async () => {
-		await mkdir(join(workshop, "host-bin"), { recursive: true });
-		await writeFile(join(workshop, "host-bin", "rg"), "#!/bin/sh\nexit 9\n", {
-			mode: 0o755,
-		});
+		await hostsOwn("rg", "#!/bin/sh\nexit 9\n");
 		const runtime = runtimeWith(delivery("15.2.0", () => tarballFor("15.2.0")));
 		expect(await runtime.rgProgram()).toEqual({
 			kind: "resolved",
@@ -328,98 +280,29 @@ describe("the rg DevHub installs for the Editor's search on a host", () => {
 	});
 });
 
-/**
- * The Node the extension host runs on a host (`Runtime.nodeProgram`): the one
- * DevHub delivers (Node.js's own build, `bin/node` in its one directory), by
- * the same install as tmux, and never one the host has of its own.
- */
 describe("the Node DevHub installs for the extension host on a host", () => {
-	let remoteHome: string;
-	let workshop: string;
-	let asked: string[];
-	// x64 glibc hosts, of any version from 2.17, are all given the glibc-217
-	// build, in `node/<v>-glibc-217`; arm64 glibc's is nodejs.org's, in `node/<v>`.
+	// `docs/extensions.md`: every x64 glibc host is given the glibc-217 build.
 	const glibcSuffix = process.arch === "x64" ? "-glibc-217" : "";
 
-	beforeEach(async () => {
-		remoteHome = await mkdtemp("/tmp/devhub-node-home-");
-		workshop = await mkdtemp("/tmp/devhub-node-build-");
-		asked = [];
-	});
-	// The bundled-Node tests below leave a whole Node distribution in
-	// `remoteHome` (221 MB, about 5,900 files, npm's mostly), written moments
-	// before. Removing it takes 0.2 s on an idle machine and took over 10 s
-	// (the default hook timeout) under the full suite, its disk busy with
-	// every other stage: the cleanup is bounded like the tests it follows.
-	afterEach(async () => {
-		await rm(remoteHome, { recursive: true, force: true });
-		await rm(workshop, { recursive: true, force: true });
-	}, 120_000);
-
-	/**
-	 * A Node.js-style `.tar.gz`: one directory, `bin/node` in it. `binary` is
-	 * that node's script: by default it says its version.
-	 */
-	async function tarballFor(
+	const tarballFor = (
 		version: string,
 		binary = `#!/bin/sh\necho "v${version}"\n`,
-	): Promise<Uint8Array> {
-		const top = `node-v${version}-x`;
-		await rm(join(workshop, top), { recursive: true, force: true });
-		await mkdir(join(workshop, top, "bin"), { recursive: true });
-		await writeFile(join(workshop, top, "bin", "node"), binary, {
-			mode: 0o755,
-		});
-		await chmod(join(workshop, top, "bin", "node"), 0o755);
-		const archive = join(workshop, `${top}.tar.gz`);
-		const made = spawnSync("tar", ["czf", archive, "-C", workshop, top]);
-		expect(made.status).toBe(0);
-		return new Uint8Array(await readFile(archive));
-	}
+	) => archive(`node-v${version}-x`, { "bin/node": binary });
 
-	function delivery(
-		version: string,
-		bytes: () => Promise<Uint8Array>,
-	): ToolDelivery {
-		return {
-			tool: "node",
-			version,
-			directory: ".devhub-server/node",
-			tarball: async (platform) => {
-				asked.push(platform);
-				return {
-					bytes: await bytes(),
-					topLevelDirectory: `node-v${version}-x`,
-					verifiedSha256: "0".repeat(64),
-				};
-			},
-		};
-	}
+	const delivery = (version: string, bytes: () => Promise<Uint8Array>) =>
+		deliveryOf("node", version, () => `node-v${version}-x`, bytes);
 
-	function runtimeWith(node: ToolDelivery | undefined): SshRuntime {
-		return fakeRuntime({
-			// A host with a `node` of its own on its PATH, which is not used.
-			localEnvironment: {
-				...FAKE_ENVIRONMENT,
-				HOME: remoteHome,
-				PATH: `${join(workshop, "host-bin")}:${process.env["PATH"] ?? ""}`,
-			},
-			...(node === undefined ? {} : { node }),
-		});
-	}
+	const runtimeWith = (node: ToolDelivery | undefined) =>
+		runtimeOn(node === undefined ? {} : { node });
 
 	it("unpacks it into the host's own home and names bin/node absolutely, adding nothing to its environment", async () => {
-		await mkdir(join(workshop, "host-bin"), { recursive: true });
-		await writeFile(join(workshop, "host-bin", "node"), "#!/bin/sh\nexit 9\n", {
-			mode: 0o755,
-		});
+		await hostsOwn("node", "#!/bin/sh\nexit 9\n");
 		await hostReporting("glibc 2.36", "ldd (GNU libc) 2.36\\n");
 		const runtime = runtimeWith(
 			delivery("24.22.3", () => tarballFor("24.22.3")),
 		);
 		expect(await runtime.nodeProgram()).toEqual({
 			kind: "resolved",
-			// An x64 glibc host's build (`hostReporting`).
 			path: `${remoteHome}/.devhub-server/node/24.22.3-glibc-217/bin/node`,
 			environment: {},
 		});
@@ -462,35 +345,24 @@ describe("the Node DevHub installs for the extension host on a host", () => {
 
 	/**
 	 * A Linux x86-64 host whose C library answers as the real ones do
-	 * (`nodeBuild.test.ts` holds what each printed): `uname`, `getconf` and
-	 * `ldd` on its PATH, ahead of this machine's own, which may be a Mac's
-	 * (whose C library is not asked) or another architecture's.
+	 * (`nodeBuild.test.ts` holds what each printed), ahead of this machine's own,
+	 * which may be a Mac's or another architecture's.
 	 */
 	async function hostReporting(
 		getconf: string | undefined,
 		ldd: string,
 	): Promise<void> {
-		const hostBin = join(workshop, "host-bin");
-		await mkdir(hostBin, { recursive: true });
-		await writeFile(
-			join(hostBin, "uname"),
+		await hostsOwn(
+			"uname",
 			'#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; *) exec /usr/bin/uname "$@" ;; esac\n',
-			{ mode: 0o755 },
 		);
-		await writeFile(
-			join(hostBin, "getconf"),
+		await hostsOwn(
+			"getconf",
 			getconf === undefined
 				? "#!/bin/sh\necho 'getconf: GNU_LIBC_VERSION: unknown variable' >&2\nexit 1\n"
 				: `#!/bin/sh\necho '${getconf}'\n`,
-			{ mode: 0o755 },
 		);
-		await writeFile(
-			join(hostBin, "ldd"),
-			`#!/bin/sh\nprintf '${ldd}' >&2\nexit 1\n`,
-			{
-				mode: 0o755,
-			},
-		);
+		await hostsOwn("ldd", `#!/bin/sh\nprintf '${ldd}' >&2\nexit 1\n`);
 	}
 
 	it("gives a glibc 2.17 host (CentOS 7) the glibc-217 build, in a directory of its own", async () => {
@@ -524,7 +396,6 @@ describe("the Node DevHub installs for the extension host on a host", () => {
 			environment: { LD_LIBRARY_PATH: libraries },
 		});
 		expect(asked).toEqual(["linux-x64-musl"]);
-		// Installed: the next runtime finds it running, with the same path.
 		const again = runtimeWith(
 			delivery("24.22.3", () =>
 				Promise.reject(new Error("no second download")),
@@ -577,8 +448,6 @@ describe("the Node DevHub installs for the extension host on a host", () => {
 		expect(asked).toEqual([]);
 	});
 
-	// The real one, from this build's out/host-tools, where it can run: a
-	// Linux machine of an architecture DevHub delivers for.
 	const hostTools = HOST_TOOLS;
 	it(
 		"installs this build's Node and runs it",
@@ -630,67 +499,26 @@ describe("the Node DevHub installs for the extension host on a host", () => {
 	);
 });
 
-/**
- * The shell Claude Code gets on a host (`agentShell.ts`): DevHub's bash, by
- * the same install as tmux, whatever shells the host has of its own. The
- * machine these run on has a bash, and it is not the one given.
- */
+/** The machine these run on has a bash of its own, and it is not the one given. */
 describe("the bash DevHub installs for Claude Code on a host", () => {
-	let remoteHome: string;
-	let workshop: string;
-	let asked: string[];
-
-	beforeEach(async () => {
-		remoteHome = await mkdtemp("/tmp/devhub-bash-home-");
-		workshop = await mkdtemp("/tmp/devhub-bash-build-");
-		asked = [];
-	});
-	afterEach(async () => {
-		await rm(remoteHome, { recursive: true, force: true });
-		await rm(workshop, { recursive: true, force: true });
-	});
-
-	/** A real `devhub-bash-<platform>-<version>.tar.gz`, built here. */
-	async function bashTarball(
+	const bashTarball = (
 		platform: string,
 		binary = '#!/bin/sh\necho "GNU bash, version 5.3.20(1)-release"\n',
-	): Promise<Uint8Array> {
-		const top = topLevelOf("bash", platform);
-		const root = join(workshop, top);
-		await mkdir(join(root, top, "bin"), { recursive: true });
-		await writeFile(join(root, top, "bin", "bash"), binary, { mode: 0o755 });
-		await chmod(join(root, top, "bin", "bash"), 0o755);
-		const archive = join(workshop, `${top}.tar.gz`);
-		const tar = spawnSync("tar", ["czf", archive, "-C", root, top]);
-		if (tar.status !== 0) throw new Error(`tar exited ${String(tar.status)}`);
-		return new Uint8Array(await readFile(archive));
-	}
+	) => archive(topLevelOf("bash", platform), { "bin/bash": binary });
 
-	function bashDelivery(
-		bytes: (platform: string) => Promise<Uint8Array>,
-	): ToolDelivery {
-		return {
-			tool: "bash",
-			version: "5.3.20",
-			directory: ".devhub-server/bash",
-			tarball: async (platform) => {
-				asked.push(platform);
-				return {
-					bytes: await bytes(platform),
-					topLevelDirectory: topLevelOf("bash", platform),
-					verifiedSha256: "0".repeat(64),
-				};
-			},
-		};
-	}
+	const bashDelivery = (bytes: (platform: string) => Promise<Uint8Array>) =>
+		deliveryOf(
+			"bash",
+			"5.3.20",
+			(platform) => topLevelOf("bash", platform),
+			bytes,
+		);
 
-	function bareHost(bash: ToolDelivery | undefined): SshRuntime {
-		return fakeRuntime({
+	const bareHost = (bash: ToolDelivery | undefined) =>
+		runtimeOn({
 			host: "nas.example.com",
-			localEnvironment: { ...FAKE_ENVIRONMENT, HOME: remoteHome },
 			...(bash === undefined ? {} : { bash }),
 		});
-	}
 
 	const installed = () => `${remoteHome}/.devhub-server/bash/5.3.20/bin/bash`;
 
@@ -700,10 +528,9 @@ describe("the bash DevHub installs for Claude Code on a host", () => {
 			CLAUDE_CODE_SHELL: installed(),
 		});
 		expect((await stat(installed())).mode & 0o111).toBeGreaterThan(0);
-		// Once per machine: a second Agent downloads nothing.
 		await runtime.claudeShell();
 		expect(asked).toHaveLength(1);
-		// And a second DevHub finds the install and asks for no tarball.
+		// A second DevHub.
 		await bareHost(bashDelivery((p) => bashTarball(p))).claudeShell();
 		expect(asked).toHaveLength(1);
 	});
@@ -746,8 +573,6 @@ describe("the bash DevHub installs for Claude Code on a host", () => {
 		});
 	});
 
-	// A runtime with no bash delivery is DevHub's bug, and telling someone to
-	// install bash about it would send them to the wrong place.
 	it("calls a runtime built without a bash delivery a bug", async () => {
 		await expect(bareHost(undefined).claudeShell()).rejects.toThrow(
 			/without a bash delivery, which is a bug in DevHub/u,
@@ -755,16 +580,6 @@ describe("the bash DevHub installs for Claude Code on a host", () => {
 	});
 });
 
-/**
- * A runtime built without a tmux delivery is a bug in DevHub.
- *
- * `runtimeFor` is the only thing that builds one and it always passes a
- * delivery, so there is no state of the world in which this is missing. What
- * makes it worth a case of its own is what the alternative looked like: a
- * runtime that guessed `~/.devhub-server/tmux` would go on to fail somewhere
- * on the host and report it as "that host has no tmux", which sends whoever
- * reads it to the wrong machine entirely.
- */
 describe("a runtime built without a tmux to deliver", () => {
 	function undelivered(): SshRuntime {
 		return new SshRuntime({

@@ -2,7 +2,7 @@
 
 import { hushed } from "../../../model/console.testKit.js";
 import { HandClock } from "../../../model/clock.testKit.js";
-import { agentIdWritten } from "../../../model/ids.js";
+import { type AgentId, readId } from "../../../model/ids.js";
 import { anAgentId } from "../../../model/ids.testKit.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { pendingId } from "../../../model/conversation.js";
@@ -110,7 +110,7 @@ it("a record that could not be written is not taken for kept: set again, it is w
 		key: "held",
 		called: "",
 		lost: "",
-		id: agentIdWritten,
+		id: readId<AgentId>,
 		written: (id: string) => id,
 		decode: (value: unknown) => value,
 	};

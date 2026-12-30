@@ -1,10 +1,6 @@
 /**
- * A row of a list under a typed field, and what such a list does whatever
- * it lists (`docs/design-language.md`, "Completion menu and its details"):
- * the one picker's rows, a field's options (`OptionList.tsx`), the rows
- * under the command line (`editor/page/CommandLine.tsx`). What a row says,
- * and where the list is mounted, are the list's own; its order is
- * `model/picker.ts` `bestFirst`, where a key takes the highlight `movedTo`.
+ * A row of a list under a typed field, and what such a list does whatever it
+ * lists (`docs/design-language.md`, "Completion menu and its details").
  */
 
 import { rowsInSight } from "../scrollRoom";
@@ -15,7 +11,7 @@ import {
   type RefObject,
 } from "react";
 
-/** The id of row `index` of the list `list`; nothing for none (-1). */
+/** Nothing for none (-1). */
 export function rowId(list: string, index: number): string | undefined {
   return index < 0 ? undefined : `${list}-${String(index)}`;
 }
@@ -77,7 +73,6 @@ export function ListRow({
   );
 }
 
-/** Keeps the highlighted row in sight as the highlight or the rows change. */
 export function useCurrentInSight(
   list: RefObject<HTMLElement | null>,
   highlighted: number,
@@ -90,7 +85,7 @@ export function useCurrentInSight(
   }, [list, highlighted, rows]);
 }
 
-/** Rows a page moves in `list`: as many as it shows, less one. */
+/** As many as it shows, less one. */
 export function rowsPerPage(list: Element | null | undefined): number {
   const shown = rowsInSight(list, "[role=option]");
   return shown === 0 ? 8 : Math.max(1, Math.floor(shown) - 1);

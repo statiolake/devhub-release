@@ -1,10 +1,19 @@
 /** The tasks file's older versions: which conversion each takes, and what is said of it. */
 
 import { TASKS_FILE_VERSION, tasksFromJson } from "../current/file.js";
-import { unparsedRows } from "../current/ledger.js";
-import { unparsedMemory } from "../current/memory.js";
 import type { TasksFileRead } from "../read.js";
-import { todaysForm } from "./records.js";
+import { applyPrecedence } from "../../forMaster.js";
+import { withTasksClosed } from "../../tasksSettled.js";
+import { withoutEnded } from "./ended.js";
+import {
+  retireStopEscalations,
+  screenLeaderDrafts,
+  unscreenApprovals,
+  withLeftoversTold,
+  withoutLeftovers,
+} from "./leftovers.js";
+import { type IdOf, idsByNumber } from "./byIds.js";
+import { archiveByIds, migrateTasksV11 } from "./version11.js";
 import {
   migrateTasksV1,
   migrateTasksV2,
@@ -20,18 +29,17 @@ import {
   migrateTasksV9,
 } from "./versions6to10.js";
 
-/** The line of a conversion: `what` it changed. */
 const saidOf = (what: string): string =>
   `the tasks file was converted to version ${String(TASKS_FILE_VERSION)}: ${what}; the old file is copied aside before the converted one is written.`;
 
-/** The file's version, converted to the current one (`readTasksFile`). */
-export function convertedToCurrent(
+function convertedToCurrent(
   value: Record<string, unknown>,
   now: number,
+  idOf: IdOf,
 ): Omit<TasksFileRead, "setAside" | "ended"> {
   const version = value["version"];
   if (version === 1) {
-    const converted = migrateTasksV1(value, now);
+    const converted = migrateTasksV1(value, now, idOf);
     return {
       file: converted.file,
       from: version,
@@ -44,12 +52,6 @@ export function convertedToCurrent(
     };
   }
   if (version === 2 || version === 3 || version === 4 || version === 5) {
-    // Version 2: the tasks' notices become the ledger's rows
-    // (`migrateTasksV2`); version 3: DevHub's own escalations become its
-    // rows to the person (`migrateTasksV3`); version 4: what was kept for
-    // the main leader becomes one-off rows (`migrateTasksV4`); version 5:
-    // what the reader took from older shapes, and the answers kept as
-    // events, are converted (`migrateTasksV5`).
     const v5 =
       version === 2
         ? migrateTasksV4(migrateTasksV3(migrateTasksV2(value)), now)
@@ -58,7 +60,7 @@ export function convertedToCurrent(
           : version === 4
             ? migrateTasksV4(value, now)
             : value;
-    const converted = migrateTasksV5(v5, now);
+    const converted = migrateTasksV5(v5, now, idOf);
     return {
       file: converted.file,
       from: version,
@@ -83,11 +85,8 @@ export function convertedToCurrent(
     };
   }
   if (version === 6) {
-    // Version 6: the person's rows of the ledger, the past alarms and the
-    // escalations become one store of escalations (`migrateTasksV6`).
-    // Then each escalation on a task (`migrateTasksV7`).
-    const converted = migrateTasksV6(value);
-    const v8 = migrateTasksV7(converted.value, now);
+    const converted = migrateTasksV6(value, idOf);
+    const v8 = migrateTasksV7(converted.value, now, idOf);
     return {
       file: v8.file,
       from: version,
@@ -101,9 +100,7 @@ export function convertedToCurrent(
     };
   }
   if (version === 7) {
-    // Version 7: every escalation is on a task — one about no task gets a
-    // tracking task of its own (`migrateTasksV7`).
-    const converted = migrateTasksV7(value, now);
+    const converted = migrateTasksV7(value, now, idOf);
     return {
       file: converted.file,
       from: version,
@@ -111,8 +108,7 @@ export function convertedToCurrent(
     };
   }
   if (version === 9) {
-    // Version 9: each task records its primary member (`migrateTasksV9`).
-    const converted = migrateTasksV9(value);
+    const converted = migrateTasksV9(value, idOf);
     return {
       file: converted.file,
       from: version,
@@ -125,8 +121,7 @@ export function convertedToCurrent(
     };
   }
   if (version === 10) {
-    // Version 10: the bug report is the 困りごと (`migrateTasksV10`).
-    const converted = migrateTasksV10(value);
+    const converted = migrateTasksV10(value, idOf);
     return {
       file: converted.file,
       from: version,
@@ -137,8 +132,7 @@ export function convertedToCurrent(
     };
   }
   if (version === 8) {
-    // Version 8: one ladder, bug reports apart (`migrateTasksV8`).
-    const converted = migrateTasksV8(value, now);
+    const converted = migrateTasksV8(value, now, idOf);
     return {
       file: converted.file,
       from: version,
@@ -150,12 +144,56 @@ export function convertedToCurrent(
       ],
     };
   }
-  // This version, or one this DevHub does not read: refused by the reader.
-  const leftOut: string[] = [];
-  const file = tasksFromJson(todaysForm(value, leftOut));
+  if (version === 11) {
+    const converted = migrateTasksV11(value, idOf);
+    return {
+      file: converted.file,
+      from: version,
+      said: [
+        saidOf(
+          `each task, escalation, trouble and gate has an id of its own beside its number`,
+        ),
+        ...converted.said,
+      ],
+    };
+  }
+  // One this DevHub does not read: refused by the reader.
+  return { file: tasksFromJson(value), said: [] };
+}
+
+/** A tasks file of an older version, each step working on what the one before made. */
+export function readOlder(
+  parsed: Readonly<Record<string, unknown>>,
+  now: number,
+): Omit<TasksFileRead, "setAside"> {
+  const idOf = idsByNumber();
+  const { value, ended, said: endings } = withoutEnded(parsed, now, idOf);
+  const leftovers = withoutLeftovers(value);
+  const stops = retireStopEscalations(leftovers.value, now);
+  const read = convertedToCurrent(stops.value, now, idOf);
+  const unscreened = unscreenApprovals(read.file);
+  const leaders = screenLeaderDrafts(unscreened.file);
+  // What stood open on a closed task is settled as its close would have.
+  const settled = withTasksClosed(
+    leaders.file,
+    new Set(ended.map((one) => one.id)),
+    now,
+  );
+  // A task of a file from before the rule of one may hold two things standing.
+  const precedence = applyPrecedence(settled, now);
   return {
-    file,
-    ...(leftOut.length === 0 ? {} : { from: Number(version) }),
-    said: [...leftOut, ...unparsedRows(value), ...unparsedMemory(value)],
+    ...read,
+    file: withLeftoversTold(precedence.file, leftovers.told, now),
+    ended,
+    archived: (text) => archiveByIds(text, idOf),
+    said: [
+      ...leftovers.told.said,
+      ...endings,
+      ...read.said,
+      ...stops.said,
+      ...unscreened.said,
+      ...leaders.said,
+      ...precedence.said,
+    ],
   };
 }

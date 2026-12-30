@@ -1,15 +1,9 @@
 /**
- * `]d` `[d` `]D` `[D`: the next, previous, last and first diagnostic, per
- * cursor (`docs/language-servers.md` "Features, keys and how each is
- * drawn"). A diagnostic is where it starts (several starting together are
- * one stop). `]d` and `[d` take a count and wrap at the ends of the buffer,
- * as Neovim's `vim.diagnostic.jump` does; `]D` and `[D` go to the last and
- * first and ignore it. Each cursor goes to its own, from where it is. What
- * the primary's says is shown there, in the float `gd` opens (Neovim's
- * `jump.float`): who jumps to an error wants to read it.
- *
- * With no server for the buffer they say so; with one that has published
- * nothing: 「移動できる診断はこれ以上ありません」.
+ * `]d` `[d` `]D` `[D`, per cursor (`docs/language-servers.md` "Features, keys
+ * and how each is drawn"). `]d` and `[d` wrap at the ends of the buffer, as
+ * Neovim's `vim.diagnostic.jump` does. What the primary's says is shown there,
+ * in the float `gd` opens (Neovim's `jump.float`): who jumps to an error wants
+ * to read it.
  */
 
 import { uncoded } from "../../../model/vimErrors";
@@ -19,7 +13,7 @@ import { clampPos } from "../cursors";
 import type { Diagnostic } from "../../../model/languageRequests";
 import { serves } from "../languageFeatures";
 import { defineMotion } from "../registry";
-import { comparePos, rangeStart } from "../types";
+import { comparePos, posEquals, rangeStart } from "../types";
 import { stopFrom } from "../stops";
 import type { Pos } from "../types";
 
@@ -35,14 +29,14 @@ function placeOf(ctx: MotionContext, d: Diagnostic): Pos {
     : start;
 }
 
-/** The distinct places the buffer's diagnostics start at, in order. */
+/** In order; several diagnostics starting together are one stop. */
 function stops(ctx: MotionContext): Pos[] | undefined {
   if (!serves(ctx, "diagnostics")) return undefined;
   const out: Pos[] = [];
   for (const d of ctx.features.diagnostics()) {
     const at = placeOf(ctx, d);
     const last = out.at(-1);
-    if (last === undefined || comparePos(last, at) !== 0) out.push(at);
+    if (last === undefined || !posEquals(last, at)) out.push(at);
   }
   if (out.length === 0) {
     ctx.error(uncoded("移動できる診断はこれ以上ありません"));
@@ -51,11 +45,11 @@ function stops(ctx: MotionContext): Pos[] | undefined {
   return out;
 }
 
-/** The jump landed: the diagnostics that start where the primary now stands. */
+/** Those that start where the primary now stands. */
 function showLanded(ctx: MotionContext, at: Pos): void {
   const here = ctx.features
     .diagnostics()
-    .filter((d) => comparePos(placeOf(ctx, d), at) === 0);
+    .filter((d) => posEquals(placeOf(ctx, d), at));
   openDiagnostics(ctx, at, here);
 }
 

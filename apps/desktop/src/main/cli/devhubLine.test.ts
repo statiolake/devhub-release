@@ -1,11 +1,8 @@
-/** The line of a script that starts `devhub`, read by a shell. */
-
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { devhubLine } from "./devhubLine.js";
 
-/** The variables of DevHub's and the words `line` hands a program. */
 function handed(line: string, args: readonly string[]): string[] {
 	return execFileSync("/bin/sh", ["-c", line, "sh", ...args], {
 		env: { PATH: "/usr/bin:/bin", DEVHUB_ORIGIN: "inherited" },

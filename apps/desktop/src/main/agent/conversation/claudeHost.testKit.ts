@@ -75,7 +75,6 @@ export class FakeClaudeHost extends FakeHost {
 		this.print(claudeEcho(text, `u${String(this.#said)}`));
 	};
 
-	/** How many messages' writes wait for `answer` or `fail`. */
 	get unanswered(): number {
 		return this.#waiting.length;
 	}
@@ -98,7 +97,6 @@ export class FakeClaudeHost extends FakeHost {
 		this.print(claudeResult());
 	}
 
-	/** The provider fails the turn. */
 	failTurn(): void {
 		this.print(claudeResult("API Error: 500"));
 	}

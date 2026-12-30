@@ -1,13 +1,6 @@
 /**
- * What was closed lately, and bringing it back: `Cmd+Q Cmd+Shift+T`, Recently
- * Closed…, and a link to a closed Agent (docs/window-and-pages.md, "What was
- * closed comes back").
- *
- * The rules, and what an entry remembers, are `model/recentlyClosed.ts`'s;
- * the list itself is `state.json`'s. Here an entry is made as its Agent or
- * Workspace closes, and brought back: its folder opened, its worktree made
- * again, its Agents started on their sessions, and what could not come back
- * said.
+ * What was closed lately, and bringing it back (`docs/window-and-pages.md`,
+ * "What was closed comes back").
  */
 
 import type { CliSession } from "../../model/draft.js";
@@ -79,42 +72,30 @@ import type { Operations } from "./operations.js";
 import type { Panes } from "./panes.js";
 
 export interface RecentlyClosedPorts {
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
-	/** Where `recently_closed` and `agent_aliases` are kept. */
 	readonly saved: () => StateBesidesModel;
 	/** The list has changed otherwise than by a close. */
 	readonly listChanged: () => void;
 	readonly notices: Notices;
-	/** A machine's home, which a folder on it is said from. */
 	readonly homeOf: HomeOf;
-	/** What an open Agent leaves to go on with (`OpenSessions.leaving`). */
 	readonly leaving: OpenSessions["leaving"];
 	/** What else is written down of an Agent that closes, on the session it was in. */
 	readonly closing: (agent: Agent, session: SessionId | undefined) => void;
 	/**
-	 * The CLI no longer keeps this session of its (`Drafts.conversationGone`).
-	 * Written out: a link that `--tell` follows reads this class's types, and
-	 * nothing it reaches may name the keeper of what is not sent
-	 * (`drafts/drafts.guard.test.ts`).
+	 * `Drafts.conversationGone`, written out: a link that `--tell` follows reads
+	 * this class's types, and nothing it reaches may name the keeper of what is
+	 * not sent (`drafts/drafts.guard.test.ts`).
 	 */
 	readonly conversationGone: (session: CliSession) => void;
-	/** An intent, answered once everything it started has ended. */
 	readonly dispatch: Operations["dispatch"];
-	/** A folder opened as the person's, for an Agent or with its Agents: its Workspace. */
 	readonly openFolder: (
 		location: RequestedWorkspaceLocation,
-		/** Its worktree, made again first. */
 		worktree?: WorktreeWanted,
 	) => Promise<WorkspaceId>;
 	readonly configuredProfile: AgentProfiles["configured"];
-	/** A profile resolved on a place's machine, to ask its CLI about a session. */
 	readonly sessionsProfile: WorktreeResumePorts["sessionsProfile"];
-	/** A closed page opened again, with the keys, its tab at `tab` (`Panes.openAgain`). */
 	readonly openPage: Panes["openAgain"];
-	/** The open tasks, for the one a closed Agent is a member of. */
 	readonly services: LateServices;
-	/** Ask for an Agent: answered once it is in the model, before it has started. */
 	readonly askForAgent: AskedAgents["ask"];
 }
 
@@ -125,13 +106,9 @@ export interface Closing {
 	readonly unread: readonly string[];
 }
 
-/**
- * A closed Agent or Workspace that cannot come back, and why — said, and the
- * entry dropped (`model/recentlyClosed.ts`).
- */
+/** What can never come back, and why: said, and the entry dropped. */
 class ReopenRefused extends Refusal {}
 
-/** `agent` cannot be started again: what is in the way. */
 const notStartedAgain = (agent: ClosedAgentRecord, obstacle: ResumeObstacle) =>
 	new ReopenRefused(closedObstacleSaid(agent.display_name, obstacle));
 
@@ -139,7 +116,6 @@ function sessionKey({ cli, session }: CliSession): string {
 	return `${cli} ${session}`;
 }
 
-/** A page closed with its pane: what it was called, and the tab it was in. */
 export interface ClosedPane {
 	readonly page: ClosedPageRecord;
 	readonly label: string;
@@ -149,7 +125,8 @@ export interface ClosedPane {
 const notReopened = (detail: string) =>
 	noticeAbout("closed_not_reopened", detail);
 
-/** What was closed lately, and bringing it back. */
+const WORKTREE_WENT = "閉じたときにワークツリーを削除しており";
+
 export class RecentlyClosed {
 	readonly #ports: RecentlyClosedPorts;
 
@@ -188,7 +165,6 @@ export class RecentlyClosed {
 				display_name: name,
 				...(agent.named ? { named: true } : {}),
 				...(session === undefined ? {} : { session }),
-				// What a `devhub:agent` link names it by, to reopen it from one.
 				agent_id: agentId,
 				...(carries.length === 0 ? {} : { carries }),
 			},
@@ -196,10 +172,6 @@ export class RecentlyClosed {
 		};
 	}
 
-	/**
-	 * What of DevHub's own the Agent closed last on this session left for the
-	 * one now starting on it, whichever way it was asked for.
-	 */
 	carriedInto(on: CliSession): readonly string[] {
 		return (
 			this.#reopened.get(sessionKey(on)) ??
@@ -208,8 +180,8 @@ export class RecentlyClosed {
 	}
 
 	/**
-	 * What reopening this Agent needs, or nothing when it is not open or is
-	 * not the person's to reopen (`isOwnSession`).
+	 * Nothing when it is not open, or is not the person's to reopen
+	 * (`isOwnSession`).
 	 */
 	async closedAgentEntry(agentId: AgentId): Promise<Closing | undefined> {
 		const workspace = this.#ports.model().workspaceForAgent(agentId);
@@ -233,7 +205,6 @@ export class RecentlyClosed {
 		};
 	}
 
-	/** What reopening this Workspace needs: its running Agents too, but DevHub's own sessions (`isOwnSession`). */
 	async closedWorkspaceEntry(
 		workspaceId: WorkspaceId,
 		worktree?: ClosedWorktreeRecord,
@@ -288,8 +259,8 @@ export class RecentlyClosed {
 	}
 
 	/**
-	 * Pages the person closed in `workspaceId`, the first the first to come
-	 * back. Saved here: a page's close need not end in a persist.
+	 * The first of `pages` is the first to come back. Saved here: a page's close
+	 * need not end in a persist.
 	 */
 	rememberPages(workspaceId: WorkspaceId, pages: readonly ClosedPane[]): void {
 		const workspace = this.#ports.model().workspace(workspaceId);
@@ -306,7 +277,6 @@ export class RecentlyClosed {
 		this.#setRecentlyClosed(stack);
 	}
 
-	/** The web pages closed in `workspaceId`, the last first. */
 	webPages(workspaceId: WorkspaceId): readonly PageAddress[] {
 		const workspace = this.#ports.model().workspace(workspaceId);
 		if (workspace === undefined) return [];
@@ -315,14 +285,13 @@ export class RecentlyClosed {
 			.saved()
 			.current.recently_closed.flatMap((entry) =>
 				entry.kind === "page" &&
-				entry.page.of === "browser" &&
+				entry.page.kind === "browser" &&
 				locationKey(entry.place) === here
 					? [{ url: entry.page.url, title: entry.label }]
 					: [],
 			);
 	}
 
-	/** An entry as the picker and the notices call it. */
 	#called(entry: ClosedEntryRecord): string {
 		return closedEntryLabel(entry, this.#homeOf(entry.place));
 	}
@@ -335,14 +304,12 @@ export class RecentlyClosed {
 		return this.#ports.homeOf(workspaceLocation(place));
 	}
 
-	/** `Cmd+Q Cmd+Shift+T`: the newest entry; pressed again, the one before it. */
 	reopenClosed(): Promise<void> {
 		return this.#queueReopen(
 			() => this.#ports.saved().current.recently_closed[0],
 		);
 	}
 
-	/** `Recently Closed…`: the stack as a list, and the chosen one reopened. */
 	async openRecentlyClosed(): Promise<void> {
 		const entries = [...this.#ports.saved().current.recently_closed];
 		const now = Date.now();
@@ -358,7 +325,7 @@ export class RecentlyClosed {
 		await this.reopenEntry(entry);
 	}
 
-	/** Bring back `entry`, by identity: the stack may have moved since it was shown. */
+	/** By identity: the stack may have moved since the entry was shown. */
 	reopenEntry(entry: ClosedEntryRecord): Promise<void> {
 		return this.#queueReopen(() =>
 			this.#ports.saved().current.recently_closed.includes(entry)
@@ -367,7 +334,6 @@ export class RecentlyClosed {
 		);
 	}
 
-	/** Bring back the entry `which` names once its turn comes; nothing, when it names none. */
 	#queueReopen(which: () => ClosedEntryRecord | undefined): Promise<void> {
 		return this.#reopening(async () => {
 			const entry = which();
@@ -380,14 +346,8 @@ export class RecentlyClosed {
 	}
 
 	/**
-	 * Take one entry off the stack and bring it back.
-	 *
-	 * The rules are `model/recentlyClosed.ts`'s. What cannot come back
-	 * (`ReopenRefused`) is said and the entry dropped, so the next press goes
-	 * further back. A failure before anything was opened — the machine did
-	 * not answer — puts the entry back where it was, so pressing again tries
-	 * again. Once DevHub has started bringing it back, a failure is said and
-	 * the entry is gone: what it could bring back is back.
+	 * Once DevHub has started bringing the entry back, a failure is said and the
+	 * entry is gone: what it could bring back is back.
 	 */
 	async #reopenEntry(entry: ClosedEntryRecord): Promise<void> {
 		const index = this.#ports.saved().current.recently_closed.indexOf(entry);
@@ -447,7 +407,6 @@ export class RecentlyClosed {
 		}
 	}
 
-	/** The open Workspace on this place, if there is one. */
 	#openWorkspaceAt(place: RequestedLocation): Workspace | undefined {
 		return workspaceAt(this.#ports.model().workspaces, {
 			machine: machineIdOf(place),
@@ -456,9 +415,8 @@ export class RecentlyClosed {
 	}
 
 	/**
-	 * Open the place again, the way it was open: its folder on its machine. A
-	 * folder that is no longer there is refused; a machine that does not answer is a failure
-	 * that may pass.
+	 * A folder that is no longer there is refused; a machine that does not answer
+	 * is a failure that may pass.
 	 */
 	async #openClosedPlace(
 		place: RequestedLocation,
@@ -488,19 +446,12 @@ export class RecentlyClosed {
 			);
 		}
 		progress.opened = true;
-		// Brought back with its Agents, or for one of them: its editor waits
-		// to be asked for like any asleep one. The person asked for it back
-		// (`Cmd+Q Cmd+Shift+T`, Recently Closed, a link to a closed Agent): their
-		// open, as every `openFolder` is.
 		return this.#ports.openFolder(opening);
 	}
 
 	/**
-	 * Open a Workspace whose close deleted its worktree, made again on its
-	 * branch (cut again from the default branch when it is gone:
-	 * `sessionWorktree`) at the path it had (`model/recentlyClosed.ts`). What
-	 * can never work — the repository gone, the path taken by something else —
-	 * is a refusal; anything else (a host that did not answer) is a failure the
+	 * What can never work — the repository gone, the path taken by something else
+	 * — is a refusal; anything else (a host that did not answer) is a failure the
 	 * entry survives.
 	 */
 	async #openWorktreeAgain(
@@ -510,7 +461,7 @@ export class RecentlyClosed {
 	): Promise<WorkspaceId> {
 		if ((await runtime.stat(worktree.repository)) !== "directory") {
 			throw new ReopenRefused(
-				`閉じたときにワークツリーを削除しており、作り直すための元のリポジトリ（${worktree.repository}）もなくなっています。`,
+				`${WORKTREE_WENT}、作り直すための元のリポジトリ（${worktree.repository}）もなくなっています。`,
 			);
 		}
 		try {
@@ -527,18 +478,13 @@ export class RecentlyClosed {
 				error.wire.code === "workspace_unavailable"
 			) {
 				throw new ReopenRefused(
-					`閉じたときにワークツリーを削除しており、${worktree.branch} で作り直せませんでした: ${errorWords(error)}`,
+					`${WORKTREE_WENT}、${worktree.branch} で作り直せませんでした: ${errorWords(error)}`,
 				);
 			}
 			throw error;
 		}
 	}
 
-	/**
-	 * A Workspace: focused if it is open already — its Agents then put back
-	 * on the stack, to be brought back one press at a time — and otherwise
-	 * opened again with every Agent that can be resumed.
-	 */
 	async #reopenWorkspace(
 		entry: Extract<ClosedEntryRecord, { kind: "workspace" }>,
 		progress: { opened: boolean },
@@ -547,7 +493,7 @@ export class RecentlyClosed {
 		if (open !== undefined) {
 			progress.opened = true;
 			await this.#ports.dispatch({
-				type: "select_context",
+				kind: "select_context",
 				context: { kind: "workspace", workspaceId: open.id },
 			});
 			let stack = this.#ports.saved().current.recently_closed;
@@ -582,22 +528,22 @@ export class RecentlyClosed {
 		}
 		if (first !== undefined) {
 			await this.#ports.dispatch({
-				type: "select_context",
+				kind: "select_context",
 				context: { kind: "agent", agentId: first },
 			});
 		}
 		return notes;
 	}
 
-	/** An Agent: in its Workspace, opened again first if it was closed too. */
 	async #reopenAgent(
 		entry: Extract<ClosedEntryRecord, { kind: "agent" }>,
 		progress: { opened: boolean },
 	): Promise<string[]> {
 		// Asked before anything is opened: an Agent that cannot come back
 		// does not reopen its folder on the way to saying so.
-		const { obstacle } = closedSession(entry.agent);
-		if (obstacle !== undefined) throw notStartedAgain(entry.agent, obstacle);
+		const resumable = closedSession(entry.agent);
+		if (resumable.kind === "refused")
+			throw notStartedAgain(entry.agent, resumable.refusal);
 		const open = this.#openWorkspaceAt(entry.place);
 		const workspaceId =
 			open === undefined
@@ -612,8 +558,7 @@ export class RecentlyClosed {
 	}
 
 	/**
-	 * A page: in its Workspace, opened again first if it was closed too. A
-	 * file that is gone is refused rather than begun anew under its name; a
+	 * A file that is gone is refused rather than begun anew under its name; a
 	 * terminal whose folder is gone starts in the Workspace's.
 	 */
 	async #reopenPage(
@@ -622,29 +567,24 @@ export class RecentlyClosed {
 	): Promise<string[]> {
 		const runtime = runtimeFor(workspaceLocation(entry.place));
 		let page = entry.page;
-		if (page.of === "editor" && page.path !== undefined) {
+		if (page.kind === "editor" && page.path !== undefined) {
 			if ((await runtime.stat(page.path)) === "absent")
 				throw new ReopenRefused("ファイルが削除されたか移動されています。");
-		} else if (page.of === "terminal" && page.cwd !== undefined) {
+		} else if (page.kind === "terminal" && page.cwd !== undefined) {
 			if ((await runtime.stat(page.cwd)) !== "directory")
-				page = { of: "terminal" };
+				page = { kind: "terminal" };
 		}
 		const workspaceId =
 			this.#openWorkspaceAt(entry.place)?.id ??
 			(await this.#openClosedPlace(entry.place, progress));
 		await this.#ports.dispatch({
-			type: "select_context",
+			kind: "select_context",
 			context: { kind: "workspace", workspaceId },
 		});
 		await this.#ports.openPage(workspaceId, page, entry.tab);
 		return [];
 	}
 
-	/**
-	 * Start a closed Agent again in `workspaceId`, resuming its session, with
-	 * the name a person gave it. Refused — never started afresh — when it has
-	 * no session, its profile is gone, or Claude no longer keeps the session.
-	 */
 	async #resumeClosedAgent(
 		workspaceId: WorkspaceId,
 		place: RequestedLocation,
@@ -652,22 +592,23 @@ export class RecentlyClosed {
 		at?: AgentSpot,
 	): Promise<AgentId> {
 		const resumable = closedSession(agent);
-		if (resumable.obstacle !== undefined)
-			throw notStartedAgain(agent, resumable.obstacle);
+		if (resumable.kind === "refused")
+			throw notStartedAgain(agent, resumable.refusal);
 		if (this.#ports.configuredProfile(agent.profile_id) === undefined) {
 			throw notStartedAgain(agent, {
 				kind: "profile_gone",
 				profile: agent.profile_id,
 			});
 		}
-		// Asked of the CLI by the id, whatever its kind (`sessionPresent`).
 		const workspace = this.#ports.model().workspace(workspaceId);
 		if (workspace !== undefined && isFollowedKind(agent.profile_kind)) {
 			const on = await this.#ports.sessionsProfile(place, agent.profile_id);
-			if (!(await sessionPresent(on, workspace.root, resumable.session))) {
+			if (
+				!(await sessionPresent(on, workspace.root, resumable.value.session))
+			) {
 				this.#ports.conversationGone({
 					cli: agent.profile_kind,
-					session: resumable.session,
+					session: resumable.value.session,
 				});
 				throw notStartedAgain(agent, {
 					kind: "session_gone",
@@ -679,19 +620,14 @@ export class RecentlyClosed {
 		const created = await this.#startAgain(
 			workspaceId,
 			agent,
-			resumable.session,
+			resumable.value.session,
 			at,
 		);
-		// A link to the closed one leads to this one from now on.
 		if (agent.agent_id !== undefined)
 			this.#rememberAgentAlias(agent.agent_id, created);
 		return created;
 	}
 
-	/**
-	 * A closed Agent started again in `workspaceId` on its `session`, under the
-	 * name a person gave it: the one it became, once it has started.
-	 */
 	async #startAgain(
 		workspaceId: WorkspaceId,
 		agent: ClosedAgentRecord,
@@ -731,9 +667,8 @@ export class RecentlyClosed {
 	}
 
 	/**
-	 * `from` came back as `to` (`model/recentlyClosed.ts`, `agent_aliases`).
-	 * Saved now rather than with the next close: the person may follow the
-	 * link they reopened it by before anything else is saved.
+	 * Saved now rather than with the next close: the person may follow the link
+	 * they reopened it by before anything else is saved.
 	 */
 	#rememberAgentAlias(from: AgentId, to: AgentId): void {
 		this.#ports

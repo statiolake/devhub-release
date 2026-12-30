@@ -1,17 +1,9 @@
-/**
- * `Reopen in Container` and `shutdownAction`, against a `docker` and a
- * `devcontainer` that are scripts on this machine: a container found, one
- * started, one built after the question (and not built without it), the log
- * written, a failed build naming its log, a linked worktree's mounts, and
- * which containers a close stops.
- */
+/** Against a `docker` and a `devcontainer` that are scripts on this machine. */
 
 import { git } from "../../model/git.testKit.js";
-import { realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { containerAttachment } from "../../model/container.js";
 import { containerBuildLogPath } from "./buildLog.js";
 import { DockerOnMachine } from "./container.js";
@@ -28,11 +20,11 @@ import { LocalRuntime } from "./local.js";
 import { containerCommonDir } from "./worktreeMount.js";
 import { reasonOf } from "../../model/failure.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const A = "a".repeat(64);
 const B = "b".repeat(64);
 
-/** `ps` answers `psall`; `inspect` a file per id; the rest is logged. */
 const DOCKER = (state: string) => `#!/bin/sh
 state='${state}'
 printf 'docker %s\\n' "$*" >> "$state/log"
@@ -47,7 +39,6 @@ esac
 exit 2
 `;
 
-/** `up` makes the container in `built`, says so on stderr, answers on stdout. */
 const DEVCONTAINER = (state: string) => `#!/bin/sh
 state='${state}'
 printf 'devcontainer %s\\n' "$*" >> "$state/log"
@@ -78,7 +69,7 @@ let cli: string;
 const machine = new LocalRuntime();
 
 beforeEach(async () => {
-	state = realpathSync(await mkdtemp(join(tmpdir(), "devhub-devcontainer-")));
+	state = makeTempDir("devhub-devcontainer-");
 	folder = join(state, "app");
 	configFile = join(folder, ".devcontainer", "devcontainer.json");
 	await mkdir(join(folder, ".devcontainer"), { recursive: true });
@@ -88,10 +79,6 @@ beforeEach(async () => {
 	await writeFile(cli, DEVCONTAINER(state), { mode: 0o755 });
 	docker = new DockerOnMachine(machine, join(state, "docker"));
 });
-afterEach(async () => {
-	await rm(state, { recursive: true, force: true });
-});
-
 function inspected(
 	id: string,
 	options: {
@@ -437,8 +424,7 @@ describe("Reopen in Container", () => {
 	it("refuses a build whose container its labels do not name", async () => {
 		await writeFile(join(state, "built-id"), B);
 		await writeFile(join(state, "built.json"), inspected(B));
-		// The CLI answers B; the labels go on naming A (as when it adopted an
-		// older container by its folder label alone).
+		// The CLI answers B; the labels go on naming A.
 		const asking = request({
 			confirmBuild: async () => {
 				await writeFile(join(state, "built-id"), A);
@@ -567,7 +553,7 @@ describe("shutdownAction", () => {
 				ref: { by: "devcontainer", configFile },
 				...(startedId === undefined ? {} : { startedId }),
 			});
-		// Not a dev container the CLI made: no definition says to stop it.
+		// Not one the CLI made: no definition says to stop it.
 		await existing(A);
 		expect(
 			await applyShutdownAction(docker, {

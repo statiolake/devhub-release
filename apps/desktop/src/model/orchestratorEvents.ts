@@ -3,7 +3,7 @@
  * of its timers), and the words one is delivered in (`event_prompt`).
  */
 
-/** The loop's turn that screens one member's escalation (`events.ts`). */
+/** The loop's turn that screens one member's escalation. */
 export const SCREENING_KIND = "devhub.screening";
 
 /** What the line that asks the leader to check a trouble begins with (`Troubles.#askScreening`). */
@@ -16,16 +16,15 @@ export const QUESTION_TAG = "member.question";
 export const ORDER_LINE = "順番:";
 
 export const EVENT_PLACEHOLDER = "{EVENT}";
-/** The same events as JSON: an array of `{ "type": …, …fields }`. */
+/** An array of `{ "type": …, …fields }`. */
 export const EVENT_JSON_PLACEHOLDER = "{EVENT_JSON}";
 
 /** The longest NAME of a `timer.NAME`, and of a `custom.NAME`. */
 export const EVENT_NAME_LENGTH = 40;
 
-/** What a timer's name is, as the settings' refusal says it: `tick`, `review-sweep`. */
+/** As the settings' refusal says it. */
 export const TIMER_NAME = `英数字で始まる、英数字と - と _ の ${String(EVENT_NAME_LENGTH)} 文字までのタイマーの名前`;
 
-/** Whether `name` is `TIMER_NAME`. */
 export function isTimerName(name: string): boolean {
   return (
     name.length <= EVENT_NAME_LENGTH &&
@@ -33,7 +32,7 @@ export function isTimerName(name: string): boolean {
   );
 }
 
-/** An event pattern without the `!` that takes out what it names, and whether it was there. */
+/** `negated`: the `!` that takes out what it names was there. */
 export function readEventPattern(pattern: string): {
   readonly body: string;
   readonly negated: boolean;
@@ -43,8 +42,8 @@ export function readEventPattern(pattern: string): {
 }
 
 /**
- * An event pattern: a type (`gate.check`), a family (`timer.*`), `*`,
- * any of them after `!` to take them out again.
+ * Whether `pattern` is none: a type (`gate.check`), a family (`timer.*`) or
+ * `*`, any of them after `!`.
  */
 export function eventPatternProblem(pattern: string): boolean {
   const { body } = readEventPattern(pattern);
@@ -52,10 +51,9 @@ export function eventPatternProblem(pattern: string): boolean {
 }
 
 /**
- * Whether an event of `type` reaches the orchestrator under `patterns`: the
- * last pattern that matches decides (`!` excludes), and none matching is no.
- * DevHub's own lines (its start, the loop's turns) are not asked of it
- * (`isDevhubs`, `main/orchestrator/events.ts`).
+ * The last pattern that matches decides (`!` excludes), and none matching is
+ * no. DevHub's own lines are not asked of it (`isDevhubs`,
+ * `main/orchestrator/events.ts`).
  */
 export function eventAllowed(
   type: string,
@@ -75,10 +73,7 @@ function patternMatches(pattern: string, type: string): boolean {
   return pattern === type;
 }
 
-/**
- * `template` with every `{EVENT}` replaced by `event`, and every
- * `{EVENT_JSON}` by `json`; one with neither gets the event after it.
- */
+/** One with neither placeholder gets the event after it. */
 export function renderEventPrompt(
   template: string,
   event: string,

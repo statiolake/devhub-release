@@ -1,19 +1,11 @@
 /**
  * What is changed in each Workspace's checkout: the one reader of it.
  *
- * The Sidebar's row asks with every round of its watcher (`read`,
- * `repositoryStatus.ts`), and an Editor that shows a file's changes follows
- * its Workspace's (`follow`): both are told the same reading, whoever asked
- * for it. Nothing is read for an Editor that shows none.
- *
- * Between two rounds a followed checkout is read again when something is
- * known to have happened in it (`touched`): a file an Editor saved or saw
- * change, a listing that changed, git writing its own directory. There is no
- * watch of the whole tree, for the reason `repositoryStatus.ts` gives. Reads
- * never overlap for one checkout, what happens during one is one more after
- * it, and the next begins no sooner than `REST` times what the last took:
- * a repository where `git status` takes seconds is not one git is always
- * running in.
+ * The Sidebar's row asks with every round of its watcher (`read`), and an
+ * Editor that shows a file's changes follows its Workspace's (`follow`): both
+ * are told the same reading, whoever asked for it. There is no watch of the
+ * whole tree, for the reason `repositoryStatus.ts` gives. Reads never overlap
+ * for one checkout, and what happens during one is one more after it.
  */
 
 import type { WorkspaceId } from "../../model/ids.js";
@@ -33,7 +25,10 @@ import {
 
 /** A burst of writes (a build, a checkout) is read once it has settled this long. */
 export const TOUCHED_DEBOUNCE_MS = 250;
-/** A read is followed by a rest of this many times its length. */
+/**
+ * A read is followed by a rest of this many times its length: a repository
+ * where `git status` takes seconds is not one git is always running in.
+ */
 const REST = 4;
 
 /** A Git LFS file's blob: where its content is, never the content. */
@@ -42,7 +37,6 @@ const LFS_POINTER = "version https://git-lfs.github.com/spec/";
 export interface CheckoutChangesDeps {
 	readonly gitCommand: GitCommandOn;
 	readonly workspaces: () => readonly Workspace[];
-	/** The machine a Workspace's folder is on, as git there is asked. */
 	readonly runtimeOf: (workspace: Workspace) => Runtime;
 	/** The Workspace on screen: another's Editor is seen by nobody, and is read once it is come to. */
 	readonly selected: () => WorkspaceId | undefined;
@@ -84,7 +78,6 @@ export class CheckoutChanges {
 		return checkout;
 	}
 
-	/** The checkout of `workspace`, read now and told to who follows it. */
 	async read(command: GitCommand, workspace: Workspace): Promise<GitReading> {
 		const checkout = this.#of(workspace.id);
 		const began = Date.now();
@@ -108,7 +101,7 @@ export class CheckoutChanges {
 		return reading;
 	}
 
-	/** Hear `id`'s changes, now and as they change, until the answer is called. */
+	/** Heard now and as they change, until the answer is called. */
 	follow(id: WorkspaceId, listener: (reading: GitReading) => void): () => void {
 		const checkout = this.#of(id);
 		checkout.listeners.add(listener);
@@ -123,7 +116,7 @@ export class CheckoutChanges {
 		};
 	}
 
-	/** Something happened in `id`'s checkout: read again soon, if anybody shows it. */
+	/** Read again soon, if anybody shows it. */
 	touched(id: WorkspaceId): void {
 		const checkout = this.#checkouts.get(id);
 		if (checkout === undefined || checkout.listeners.size === 0) return;
@@ -142,7 +135,6 @@ export class CheckoutChanges {
 		if (checkout?.stale === true) this.#soon(id, checkout);
 	}
 
-	/** A Workspace that is closed keeps nothing. */
 	keepOnly(ids: ReadonlySet<WorkspaceId>): void {
 		for (const [id, checkout] of this.#checkouts) {
 			if (ids.has(id)) continue;
@@ -163,8 +155,12 @@ export class CheckoutChanges {
 		);
 	}
 
+	#workspace(id: WorkspaceId): Workspace | undefined {
+		return this.deps.workspaces().find((one) => one.id === id);
+	}
+
 	async #again(id: WorkspaceId, checkout: Checkout): Promise<void> {
-		const workspace = this.deps.workspaces().find((one) => one.id === id);
+		const workspace = this.#workspace(id);
 		// Closed, or its machine does not answer: a round reads it once it does.
 		if (
 			workspace === undefined ||
@@ -187,13 +183,13 @@ export class CheckoutChanges {
 		if (checkout.stale && checkout.listeners.size > 0) this.#soon(id, checkout);
 	}
 
-	/** The file `path` of `id`'s Workspace as the index has it, its bytes read as the Editor reads a file's. */
+	/** As the index has it, its bytes read as the Editor reads a file's. */
 	async base(
 		id: WorkspaceId,
 		path: string,
 		decoding: Decoding,
 	): Promise<GitBaseWire> {
-		const workspace = this.deps.workspaces().find((one) => one.id === id);
+		const workspace = this.#workspace(id);
 		if (workspace === undefined)
 			return { kind: "none", reason: "ワークスペースは閉じています" };
 		const { blobs } = this.#of(id);

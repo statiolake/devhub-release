@@ -10,39 +10,37 @@
  * left out. What it throws says what is wrong and never what was given.
  */
 
+import type { ExtensionKey } from "../model/page.js";
 import { isAbsolutePath } from "../model/pathNames.js";
 import { isWhole } from "../model/wholeNumber.js";
 import { finiteNumber } from "../model/jsonValue.js";
 import { isOneOf } from "../model/oneOf.js";
-import { isBrowserTabId } from "../model/browserTabId.js";
 import { pendingId } from "../model/conversation.js";
-import { confirmationId } from "../model/intents.js";
 import type { Flat } from "../model/mutable.js";
 import { isRecord } from "../model/record.js";
 import { isSettingValue, type SettingValue } from "../model/settingLayers.js";
-import type { MachineId } from "../model/machineId.js";
+import { type MachineId, isMachineId } from "../model/machineId.js";
 import {
-	sessionId,
-	agentId,
-	workspaceId,
+	type AgentId,
 	agentProfileId,
+	type ConfirmationId,
+	type EscalationId,
+	type Id,
+	type PageId,
+	type PaneId,
+	readId,
+	sessionId,
+	type SplitId,
+	type TaskId,
+	type TroubleId,
+	type WorkspaceId,
 } from "../model/ids.js";
 import type { RequestedLocation } from "../model/location.js";
-import { isMachineId } from "../model/machineId.js";
-import {
-	escalationId,
-	taskId,
-	type EscalationId,
-	type TaskId,
-	troubleId,
-	type TroubleId,
-} from "../model/orchestrationIds.js";
 import { type NoticeButton, type Wording, wordingIn } from "../model/notice.js";
 
 /** A value a page gave, which is `what`, as it is meant; or a throw. */
 export type Take<T> = (given: unknown, what: string) => T;
 
-/** What a take answers. */
 export type Taken<X> = X extends Take<infer T> ? T : never;
 
 /**
@@ -63,16 +61,11 @@ export class Malformed extends Error {
 	}
 }
 
-/** What a member is given, in order: the name of each and its take. */
 export type NamedTakes<A extends readonly unknown[]> = {
 	readonly [K in keyof A]-?: readonly [name: string, take: Take<A[K]>];
 };
 
-/**
- * What a member hears of what a page gives it.
- *
- * `heard: takes(["agentId", agent], ["on", flag])`
- */
+/** `heard: takes(["agentId", agent], ["on", flag])` */
 export function takes<A extends readonly unknown[]>(
 	...each: NamedTakes<A>
 ): (given: readonly unknown[]) => A {
@@ -93,12 +86,15 @@ export function takes<A extends readonly unknown[]>(
 	};
 }
 
+/** An extension, by its repository. */
+export const extensionKey: Take<ExtensionKey> = (given, what) =>
+	text(given, what) as ExtensionKey;
+
 export const text: Take<string> = (given, what) => {
 	if (typeof given !== "string") throw new Malformed(what, "text");
 	return given;
 };
 
-/** Text, and not an empty one: an id, a name. */
 export const named: Take<string> = (given, what) => {
 	if (text(given, what) === "") throw new Malformed(what, "a name");
 	return given as string;
@@ -115,20 +111,17 @@ export const finite: Take<number> = (given, what) => {
 	return number;
 };
 
-/** How many of something there are, one at least. */
 export const count: Take<number> = (given, what) => {
 	if (!isWhole(given, 1))
 		throw new Malformed(what, "a whole number of 1 or more");
 	return given;
 };
 
-/** The number of something: a task, a list, a tab. */
 export const whole: Take<number> = (given, what) => {
 	if (!Number.isSafeInteger(given)) throw new Malformed(what, "a whole number");
 	return given as number;
 };
 
-/** A whole number from `least` to `most`. */
 export const between = (least: number, most: number): Take<number> =>
 	such(
 		whole,
@@ -139,7 +132,6 @@ export const between = (least: number, most: number): Take<number> =>
 /** What only the page that gave it reads, as it came. */
 export const anything: Take<unknown> = (given) => given;
 
-/** A single value, as a setting has one. */
 export const scalar: Take<SettingValue> = (given, what) => {
 	if (!isSettingValue(given))
 		throw new Malformed(what, "text, a number, true or false");
@@ -151,7 +143,6 @@ export const bytes: Take<Uint8Array> = (given, what) => {
 	return given;
 };
 
-/** One of `values`, which are told in the refusal. */
 export function oneOf<const T extends string | number | boolean>(
 	...values: readonly T[]
 ): Take<T> {
@@ -162,7 +153,7 @@ export function oneOf<const T extends string | number | boolean>(
 	};
 }
 
-/** What the model's own check says it is. `meant`: what that is, in a refusal. */
+/** `meant`: what that is, in a refusal. */
 export function by<T>(
 	is: (given: unknown) => given is T,
 	meant: string,
@@ -173,7 +164,6 @@ export function by<T>(
 	};
 }
 
-/** What `take` answers, where it is such as `is` says. `meant`: what that is, in a refusal. */
 export function such<T, U extends T>(
 	take: Take<T>,
 	is: (taken: T) => taken is U,
@@ -196,14 +186,12 @@ export function such<T>(
 	};
 }
 
-/** A path from a machine's root. */
 export const absolutePath: Take<string> = such(
 	text,
 	isAbsolutePath,
 	"an absolute path",
 );
 
-/** Text of at most `limit` characters. */
 export const upTo = (limit: number): Take<string> =>
 	such(
 		text,
@@ -213,7 +201,7 @@ export const upTo = (limit: number): Take<string> =>
 
 /**
  * What the model's own reading makes of it; one that answers `undefined` or
- * throws refuses it. `meant`: what it is, in a refusal.
+ * throws refuses it.
  */
 export function readBy<T>(
 	read: (given: unknown) => T | undefined,
@@ -231,18 +219,16 @@ export function readBy<T>(
 	};
 }
 
-/** What the model makes of the text (an id), or refuses to. */
 export function made<T>(make: (raw: string) => T, meant: string): Take<T> {
 	const read = readBy((raw) => make(raw as string), meant);
 	return (given, what) => read(text(given, what), what);
 }
 
-/** What `take` answers, or `null`, which says there is none. */
 export function nullable<T>(take: Take<T>): Take<T | null> {
 	return (given, what) => (given === null ? null : take(given, what));
 }
 
-/** What the first of `each` that takes it answers. `meant`: what it is, in a refusal. */
+/** What the first of `each` that takes it answers. */
 export function either<const E extends readonly Take<unknown>[]>(
 	meant: string,
 	...each: E
@@ -265,7 +251,7 @@ export function listOf<T>(take: Take<T>): Take<readonly T[]> {
 	};
 }
 
-/** A take of what may be left out; a record leaves its field out then. */
+/** A record leaves its field out then. */
 interface Optional<T> extends Take<T | undefined> {
 	readonly optional: true;
 }
@@ -283,14 +269,12 @@ type Optionals<S> = {
 	[K in keyof S]: S[K] extends { readonly optional: true } ? K : never;
 }[keyof S];
 
-/** The record its fields' takes make. */
 export type RecordOf<S> = Flat<
 	{ readonly [K in Exclude<keyof S, Optionals<S>>]: Taken<S[K]> } & {
 		readonly [K in Optionals<S>]?: Exclude<Taken<S[K]>, undefined>;
 	}
 >;
 
-/** An object of these fields. */
 export function record<const S extends Shape>(fields: S): Take<RecordOf<S>> {
 	const each = Object.entries(fields);
 	return (given, what) => {
@@ -307,7 +291,7 @@ export function record<const S extends Shape>(fields: S): Take<RecordOf<S>> {
 	};
 }
 
-/** An object of these fields and no other: one more of them refuses it. */
+/** A field that is none of these refuses it. */
 export function exactly<const S extends Shape>(fields: S): Take<RecordOf<S>> {
 	const take = record(fields);
 	return (given, what) => {
@@ -328,7 +312,6 @@ export const recordOf = <T extends object>(fields: {
 	readonly [K in keyof T]-?: Take<T[K]>;
 }): Take<T> => record(fields as unknown as Shape) as Take<T>;
 
-/** An object of any names, each with what `take` answers. */
 export function mapOf<T>(take: Take<T>): Take<Readonly<Record<string, T>>> {
 	return (given, what) => {
 		if (!isRecord(given)) throw new Malformed(what, "an object");
@@ -342,12 +325,11 @@ export function mapOf<T>(take: Take<T>): Take<Readonly<Record<string, T>>> {
 	};
 }
 
-/** The kinds of one thing, each by its own fields beside the one that says which. */
 export type KindsOf<Tag extends string, K> = {
 	[One in keyof K]: Flat<{ [T in Tag]: One } & RecordOf<K[One]>>;
 }[keyof K];
 
-/** One of several kinds of object, told apart by its `tag`; `of`: how each is read (`exactly`: with no field but its own). */
+/** `of`: how each is read (`exactly`: with no field but its own). */
 export function kinds<
 	const Tag extends string,
 	const K extends Readonly<Record<string, Shape>>,
@@ -373,9 +355,8 @@ export function kinds<
 }
 
 /**
- * One of the kinds `T` says, where the model's type is what a page sends:
- * each kind is there with a take for each of its fields, or it does not
- * compile.
+ * As `recordOf`: each kind is there with a take for each of its fields, or it
+ * does not compile.
  */
 export const kindsOf = <
 	T extends { readonly [K in Tag]: string },
@@ -394,10 +375,8 @@ export const kindsOf = <
 ): Take<T> =>
 	kinds(tag, each as unknown as Readonly<Record<string, Shape>>, of) as Take<T>;
 
-/** The words of a notice. */
 export const wording = readBy(wordingIn, "a notice's words");
 
-/** A notice's words, with these fields beside them. */
 export function noticeWith<const S extends Shape>(
 	fields: S,
 ): Take<Wording & RecordOf<S>> {
@@ -405,45 +384,36 @@ export function noticeWith<const S extends Shape>(
 	return (given, what) => ({ ...wording(given, what), ...beside(given, what) });
 }
 
-/** A notice's button. */
 export const noticeButton = recordOf<NoticeButton>({
 	label: text,
 	copies: optional(oneOf(true)),
 });
 
-/** One of DevHub's Agents, by its id. */
-export const agent = made(agentId, "an Agent's id");
+const id = <I extends Id>(whose: string): Take<I> => readBy(readId<I>, whose);
 
-/** An Agent profile, by its id. */
+export const agent = id<AgentId>("an Agent's id");
+
 export const agentProfile = made(agentProfileId, "an Agent profile's id");
 
 /** A question asked before something is ended. */
-export const confirmation = made(confirmationId, "a question's id");
+export const confirmation = id<ConfirmationId>("a question's id");
 
-/** A message held for an Agent. */
 export const pending = made(pendingId, "a held message's id");
 
-/** A tab of a Workspace's browser, by its number. */
-export const browserTabId = such(
-	whole,
-	isBrowserTabId,
-	"a browser tab's number",
-);
+export const page = id<PageId>("a page's id");
 
-/** One of DevHub's Workspaces, by its id. */
-export const workspace = made(workspaceId, "a Workspace's id");
+export const pane = id<PaneId>("a pane's id");
 
-/** An earlier session of an Agent's CLI. */
+export const split = id<SplitId>("a split's id");
+
+export const workspace = id<WorkspaceId>("a Workspace's id");
+
 export const session = made(sessionId, "a session's id");
 
-/** One of the Orchestrator's, by its number: a task (`#N`), an escalation (`!N`), a trouble. */
-export const task: Take<TaskId> = (given, what) => taskId(count(given, what));
-export const escalation: Take<EscalationId> = (given, what) =>
-	escalationId(count(given, what));
-export const trouble: Take<TroubleId> = (given, what) =>
-	troubleId(count(given, what));
+export const task = id<TaskId>("a task's id");
+export const escalation = id<EscalationId>("an escalation's id");
+export const trouble = id<TroubleId>("a trouble's id");
 
-/** A machine DevHub knows, by its key. */
 export const machine: Take<MachineId> = by(isMachineId, "a machine");
 
 /**

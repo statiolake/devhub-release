@@ -9,13 +9,13 @@ import { eachRead } from "../storage/jsonFile.js";
 import { isStringList } from "../../model/record.js";
 import { removeFile } from "../../model/atomicFile.js";
 import {
-	INJECTED_ORIGINS,
+	isInjectedOrigin,
 	pendingId,
 	WAITING,
 	type SentImage,
 	type PendingMessage,
 } from "../../model/conversation.js";
-import { agentIdWritten, type AgentId } from "../../model/ids.js";
+import { type AgentId, readId } from "../../model/ids.js";
 import type { AppModel } from "../../model/appModel.js";
 import { failureText } from "../../model/failure.js";
 import { turnReadable, unfollowedRefusal } from "../../model/turns.js";
@@ -34,17 +34,15 @@ import type { WordsToSay } from "../agent/conversation/heldRecord.js";
 
 interface QueuedInjection extends Pick<WordsToSay, "text" | "origin"> {
 	readonly id: string;
-	/** Paths of the person's pictures with it. */
 	readonly pictures: readonly string[];
 	/** It was being sent as that DevHub ended. */
 	readonly sending: boolean;
 }
 
-/** The texts an Agent is to be told. */
 const TO_TELL = "伝えるために並べていた";
 
 const QUEUED: AgentRecordsKind<readonly QueuedInjection[]> = {
-	id: agentIdWritten,
+	id: readId<AgentId>,
 	written: (id) => id,
 	key: "injections",
 	called: `エージェントに${TO_TELL}内容`,
@@ -62,29 +60,26 @@ const QUEUED: AgentRecordsKind<readonly QueuedInjection[]> = {
 				pictures = [],
 				sending,
 			} = (each ?? {}) as Partial<Record<keyof QueuedInjection, unknown>>;
-			const whose = INJECTED_ORIGINS.find((one) => one === origin);
 			if (
 				typeof id !== "string" ||
 				typeof text !== "string" ||
-				whose === undefined ||
+				!isInjectedOrigin(origin) ||
 				!isStringList(pictures)
 			)
 				throw new RecordRefused(
 					`queued text ${String(index)} of ${agentId} is not an id, words and an origin`,
 				);
-			return { id, text, origin: whose, pictures, sending: sending === true };
+			return { id, text, origin, pictures, sending: sending === true };
 		});
 	},
 };
 
 export interface QueuedInjectionsParts {
-	/** `injections.json`. */
 	readonly path: string;
 	readonly held: AgentRecords<readonly PendingMessage[]>;
 	readonly accounted: () => KeptIds;
 	readonly model: () => AppModel;
 	readonly notices: Notices;
-	/** An Agent as the person knows it. */
 	readonly agentCalled: AppModel["agentCalled"];
 }
 

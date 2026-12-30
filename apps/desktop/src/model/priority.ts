@@ -1,56 +1,38 @@
-/**
- * Task priority (`docs/orchestrator.md`, "Priority: the one order"): every open task has
- * one, a real number, unique among the open tasks. Higher goes first —
- * the run queue (whose agent starts next), the checks that walk the tasks
- * and every list and the graph's roots all read the open tasks in
- * descending priority (`priorityOrder`). Nothing else orders them.
- */
+/** Task priority (`docs/orchestrator.md`, "Priority: the one order"). */
 
-import { taskMark, type TaskId } from "./orchestrationIds.js";
+import type { TaskId } from "./ids.js";
+import { taskMark } from "./orchestrationNumbers.js";
 import { Refusal } from "./refusal.js";
 import type { Task } from "./tasks.js";
 
-/** An open task as priority reads it. */
-export type Prioritized = Pick<Task, "id" | "priority">;
+export type Prioritized = Pick<Task, "id" | "number" | "priority">;
 
-/** Just ahead of an open task, or just behind it. */
-export type BesideTask =
-  | { readonly before: TaskId }
-  | { readonly after: TaskId };
+export type PriorityPlace =
+  | { readonly kind: "value"; readonly value: number }
+  /** Beside an open task, `taskId`. */
+  | { readonly kind: "before"; readonly taskId: TaskId }
+  | { readonly kind: "after"; readonly taskId: TaskId };
 
-/** Where a priority goes: a value, or a place beside an open task. */
-export type PriorityPlace = { readonly value: number } | BesideTask;
+export type BesideTask = Exclude<PriorityPlace, { readonly kind: "value" }>;
 
-/** The task `place` is beside. */
-export function besideWhom(place: BesideTask): TaskId {
-  return "before" in place ? place.before : place.after;
-}
-
-/** A refusal about priority, said to the caller as it is. */
 export class PriorityError extends Refusal {}
 
-/** `3`, `2.5`: a priority as it is shown and typed. */
 export function priorityWords(value: number): string {
   return String(value);
 }
 
-/**
- * The open tasks' ids, highest priority first. A task without one goes
- * last, by id; equal ones (never stored) by id.
- */
+/** A task without one goes last. */
 export function priorityOrder(tasks: readonly Prioritized[]): TaskId[] {
   return [...tasks]
     .sort(
       (a, b) =>
-        (b.priority ?? -Infinity) - (a.priority ?? -Infinity) || a.id - b.id,
+        (b.priority ?? -Infinity) - (a.priority ?? -Infinity) ||
+        a.number - b.number,
     )
     .map((one) => one.id);
 }
 
-/**
- * The priorities that put the open tasks in `order`, highest first; refused
- * unless it names each of them once.
- */
+/** Refused unless `order` names each open task once. */
 export function prioritiesOf(
   tasks: readonly Prioritized[],
   order: readonly TaskId[],
@@ -70,7 +52,6 @@ export function prioritiesOf(
   return priorities;
 }
 
-/** A new task's default: below the lowest open one (0 with none open). */
 export function defaultPriority(tasks: readonly Prioritized[]): number {
   const values = openValues(tasks, undefined);
   return values.length === 0 ? 0 : Math.floor(Math.min(...values)) - 1;
@@ -85,7 +66,6 @@ function openValues(
     .map((one) => one.priority!);
 }
 
-/** A value strictly between `low` and `high` (either may be absent). */
 function between(low: number | undefined, high: number | undefined): number {
   if (low === undefined && high === undefined) return 0;
   if (low === undefined) return Math.floor(high!) - 1;
@@ -100,10 +80,8 @@ function between(low: number | undefined, high: number | undefined): number {
 }
 
 /**
- * The value `place` gives task `id` (`undefined`: a new task), checked:
- * finite, and held by no other open task — refused, naming free values
- * next to it, when it is taken. `before T` is just above T (between it and
- * the next higher), `after T` just below.
+ * `id` is undefined for a new task. A value another open task has is refused,
+ * naming free ones next to it.
  */
 export function resolvePriority(
   tasks: readonly Prioritized[],
@@ -111,7 +89,11 @@ export function resolvePriority(
   place: PriorityPlace,
 ): number {
   const others = openValues(tasks, id).sort((a, b) => a - b);
-  if ("value" in place) {
+  const above = (value: number) =>
+    between(value, others[others.indexOf(value) + 1]);
+  const below = (value: number) =>
+    between(others[others.indexOf(value) - 1], value);
+  if (place.kind === "value") {
     const value = place.value;
     if (!Number.isFinite(value))
       throw new PriorityError(
@@ -119,28 +101,21 @@ export function resolvePriority(
       );
     const holder = tasks.find((one) => one.id !== id && one.priority === value);
     if (holder !== undefined) {
-      const at = others.indexOf(value);
-      const above = between(value, others[at + 1]);
-      const below = between(others[at - 1], value);
       throw new PriorityError(
-        `優先度 ${priorityWords(value)} は ${taskMark(holder.id)} のものです。開いているタスクの優先度は重ねられません。空いているのは ${priorityWords(above)} (${taskMark(holder.id)} のすぐ上) か ${priorityWords(below)} (すぐ下) です。'task new … --priority-before ${String(holder.id)}' か 'task new … --priority-after ${String(holder.id)}' でも置けます。`,
+        `優先度 ${priorityWords(value)} は ${taskMark(holder.number)} のものです。開いているタスクの優先度は重ねられません。空いているのは ${priorityWords(above(value))} (${taskMark(holder.number)} のすぐ上) か ${priorityWords(below(value))} (すぐ下) です。'task new … --priority-before ${String(holder.number)}' か 'task new … --priority-after ${String(holder.number)}' でも置けます。`,
       );
     }
     return value;
   }
-  const anchorId = besideWhom(place);
-  if (anchorId === id)
-    throw new PriorityError(
-      `${taskMark(anchorId)} を自分自身の隣には置けません。ほかの開いているタスクを指定してください。`,
-    );
-  const anchor = tasks.find((one) => one.id === anchorId);
+  const anchor = tasks.find((one) => one.id === place.taskId);
   if (anchor === undefined || anchor.priority === undefined)
     throw new PriorityError(
-      `${taskMark(anchorId)} は開いているタスクではないため、その隣には置けません。開いているタスクは task plan で確かめてください。`,
+      "隣に置く先のタスクは、もう開いていません。開いているタスクは task plan で確かめてください。",
+    );
+  if (anchor.id === id)
+    throw new PriorityError(
+      `${taskMark(anchor.number)} を自分自身の隣には置けません。ほかの開いているタスクを指定してください。`,
     );
   const value = anchor.priority;
-  const at = others.indexOf(value);
-  return "before" in place
-    ? between(value, others[at + 1])
-    : between(others[at - 1], value);
+  return place.kind === "before" ? above(value) : below(value);
 }

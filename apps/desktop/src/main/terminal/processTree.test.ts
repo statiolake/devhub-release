@@ -1,10 +1,3 @@
-/**
- * A tree is read, and stopped, by process: a pid with when it started. A
- * pid alone names whatever process the system gave that number last, so a
- * reap given a tree read before must leave alone a process that is not the
- * one read, even at the same pid.
- */
-
 import { until } from "../../model/waiting.testKit.js";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
@@ -19,9 +12,9 @@ import { pidRunning } from "../ownedProcess.testKit.js";
 const started: ChildProcess[] = [];
 
 /**
- * Each sleeper is the leader of its own process group, and is stopped with
- * the group: a SIGKILL to the shell alone leaves its `sleep` running, adopted
- * by init, for the minute.
+ * A SIGKILL to the shell alone leaves its `sleep` running, adopted by init, for
+ * the minute: so each sleeper leads its own process group and is stopped with
+ * it.
  */
 afterEach(() => {
 	for (const child of started.splice(0)) {
@@ -68,8 +61,7 @@ describe("a process tree, by pid and start", () => {
 		const stopped = sleeper();
 		const [keptRoot] = treeOf(kept.pid!).filter((one) => one.pid === kept.pid);
 		const stoppedTree = treeOf(stopped.pid!);
-		// The same pid, another start: the process the system could have
-		// given that number since the tree was read.
+		// The same pid, another start.
 		const other = { pid: keptRoot!.pid, start: `${keptRoot!.start}0` };
 		execFileSync("/bin/sh", [
 			"-c",

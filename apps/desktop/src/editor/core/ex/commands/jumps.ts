@@ -1,7 +1,7 @@
 /**
- * `:jumps` and `:changes` (`:help :jumps`, `:help :changes`): the lists as
- * their output buffer shows them. `:jumps` also tidies the list, as Vim does, so an
- * entry on a line a later one is on is gone; `:clearjumps` empties it.
+ * `:jumps` and `:changes` (`:help :jumps`, `:help :changes`). `:jumps` also
+ * tidies the list, as Vim does, so an entry on a line a later one is on is
+ * gone.
  */
 
 import {

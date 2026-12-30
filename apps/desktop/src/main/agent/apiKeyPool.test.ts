@@ -41,7 +41,7 @@ describe("ApiKeyPool", () => {
 	it("names each key by its reference, as written", () => {
 		const { pool } = setup([WORK, PERSONAL]);
 		expect(pool.source()).toEqual({
-			scheme: "devhub",
+			kind: "devhub",
 			namespace: "work",
 			name: "anthropic-api-key",
 			uri: WORK,

@@ -40,7 +40,7 @@ describe("since when words wait though nothing goes on", () => {
 		["nothing written waits", { sending: [] }],
 		[
 			"the conversation is taken back",
-			{ state: { phase: "ready", turn: "rewinding" } },
+			{ state: { kind: "ready", turn: "rewinding" } },
 		],
 	] as const)("does not run while %s", (_, more) => {
 		const silence = new Silence();

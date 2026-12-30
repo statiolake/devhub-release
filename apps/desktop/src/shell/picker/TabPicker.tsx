@@ -3,22 +3,11 @@
  * typed every tab and open task too, by their names, gathered by Workspace
  * (a task under its member's, the Orchestrator's while it has none here).
  *
- * `Cmd+Q G`. Stepping (`Cmd+N`, `[`, `Shift+N`) is for the neighbour you can
+ * `open_tab_picker`. Stepping (`next_tab`) is for the neighbour you can
  * see; this is for the one you can name, and past three or four workspaces it
  * is the only one of the two that scales.
  *
- * The same picker as everything else, so `Return` activates and
- * `Command-Shift-Return` mounts an Agent beside its workbench — the two gestures the
- * workspace picker already has, meaning the same two things. On a workspace row
- * that modifier means nothing and is ignored, exactly as it is
- * everywhere else a row has only one way to be taken; the footer says so rather
- * than the rows quietly differing.
- *
- * It opens on where the person most likely wants to be: the Agents that wait
- * for them first (one that asks, then one that finished unseen), then the
- * places they were in, the latest first, then the rest as the Sidebar has
- * them, and last the one they are in. The order is the one it opened with:
- * an Agent that asks meanwhile moves no row under the pointer.
+ * `docs/window-and-pages.md` has the order it opens in, which it keeps.
  */
 
 import { agentsOf, snapshotIn } from "../../ipc/snapshotReading";
@@ -34,19 +23,23 @@ import {
 import { usePicker } from "./PickerContext";
 import { tabTitle, tabPlace } from "../../model/tabNames";
 import { listedAgents, workspacesAsListed } from "../../model/sidebarOrder";
-import { agentOfPage } from "../../model/pageKinds";
+import { pageOf } from "../../model/workspacePages";
+import type { PaneNode } from "../../model/layoutShape";
 import { searchNames } from "../../model/fuzzy";
 import { Glyph } from "../components/sidebar/icons";
 import { StatusMark } from "../components/StatusMark";
 import { ownMark } from "../components/sidebar/status";
 import { rowIdentity } from "../components/sidebar/rowDescription";
-import { panesOfTab, focusedInTab } from "../../model/layoutShape";
+import {
+  panesOfTab,
+  focusedInTab,
+  type PaneOfWorkspace,
+} from "../../model/layoutShape";
 import { treeOf } from "../../ipc/window";
 import { useWindowLayout } from "../window/arrangement";
 import { PageKindGlyph } from "../pane/PaneHandle";
 import { useModel } from "../model/documentModel";
-import type { TaskId } from "../../model/orchestrationIds";
-import type { PaneOfWorkspace } from "../../model/pageId";
+import type { TaskId } from "../../model/ids";
 import { taskView } from "../agents/orchestratorHistory";
 import { shellBridge } from "../window/bridge";
 import { ORCHESTRATOR_NAME } from "../../model/windowTitles";
@@ -57,14 +50,12 @@ export interface TabPickerProps {
   readonly onDismiss: () => void;
 }
 
-/** What a row goes to, so one list can hold every kind. */
 type TabRowTarget =
   | Extract<ContextWire, { kind: "workspace" | "agent" }>
-  /** `pane`: the one with its tab's keys. */
+  /** `paneId`: the one with its tab's keys. */
   | ({ readonly kind: "tab" } & PaneOfWorkspace)
   | { readonly kind: "task"; readonly id: TaskId };
 
-/** One text for each target: what the list tells its rows apart by. */
 function rowId(to: TabRowTarget): string {
   switch (to.kind) {
     case "workspace":
@@ -72,9 +63,9 @@ function rowId(to: TabRowTarget): string {
     case "agent":
       return `agent:${to.agentId}`;
     case "tab":
-      return `tab:${to.workspaceId}/${to.pane}`;
+      return `tab:${to.workspaceId}/${to.paneId}`;
     case "task":
-      return `task:${String(to.id)}`;
+      return `task:${to.id}`;
   }
 }
 
@@ -113,9 +104,7 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
   // Each Workspace's tabs, from where its tree is said (the arrangement).
   const arrangement = useWindowLayout((layout) => layout.arrangement);
   // Before the first projection there is nothing to list. The sheet still
-  // stands — it was asked for — and shows its own "nothing to go to" line.
-  // In the Sidebar's order — Scratch first — which is also the order main
-  // counts entries in (`sidebarWorkspaces`). Scratch is named "Scratch" by main.
+  // stands, since it was asked for.
   const snapshot = snapshotIn(state);
   const workspaces = useMemo(
     () => (snapshot === undefined ? EMPTY : workspacesAsListed(snapshot)),
@@ -126,9 +115,8 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
     order.current = goToOrder(snapshot);
   const scratchWorkspaceId = snapshot?.scratchWorkspaceId;
 
-  // Each row leads with the mark its Sidebar row leads with — Scratch's
-  // terminal, a Workspace's folder or host, an Agent's status — so the
-  // list reads as the Sidebar it lists.
+  // Each row leads with the mark its Sidebar row leads with, so the list reads
+  // as the Sidebar it lists.
   const items = useMemo(() => {
     const rows: TabRow[] = [];
     const row = (to: TabRowTarget, item: Omit<PickerItem, "id">): void => {
@@ -137,8 +125,15 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
     const headings = new Map<string, string>();
     for (const workspace of workspaces) {
       const tree = treeOf(arrangement, workspace.id);
-      const labels = workspace.terminalLabels ?? {};
-      const looks = workspace.pageLooks ?? {};
+      const layout = tree?.layout;
+      const strip = layout?.tabs ?? [];
+      const faces = workspace.faces ?? {};
+      const glyphIn = ({ pageId }: PaneNode) => (
+        <PageKindGlyph
+          glyph={faces[pageId]?.glyph ?? pageOf(tree!, pageId).content.kind}
+        />
+      );
+      const labelIn = ({ pageId }: PaneNode) => faces[pageId]?.label ?? "";
       // Two of one name are told apart by their folders.
       const within = workspaces.some(
         (one) => one !== workspace && one.label === workspace.label,
@@ -147,12 +142,12 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
         : workspace.label;
       headings.set(workspace.id, within);
       const agents = listedAgents(workspace.agents);
-      const tabs = (tree?.tabs ?? []).map((tab, index) => ({
-        name: tabTitle(tab, labels, index),
-        current: index === tree?.active,
+      const tabs = strip.map((tab, index) => ({
+        name: tabTitle(tab, faces, index),
+        current: tab.id === layout?.activeId,
         pages: panesOfTab(tab).map((pane) => ({
-          glyph: <PageKindGlyph of={looks[pane.id] ?? pane.of} />,
-          label: labels[pane.id] ?? "",
+          glyph: glyphIn(pane),
+          label: labelIn(pane),
         })),
       }));
       row(
@@ -169,8 +164,7 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
           // folder (`names`): two worktrees of one repository are two rows
           // whose labels differ by very little.
           names: searchNames([workspace.root, workspace.label]),
-          // What it holds: its tabs, each with the pages it shows.
-          ...(tree === undefined
+          ...(layout === undefined
             ? {}
             : {
                 preview: {
@@ -197,8 +191,6 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
             // Its name and its Workspace's: "claude dev" finds the Claude in
             // devhub.
             names: searchNames([agent.name, workspace.label]),
-            // Named, not drawn still: its status, where it works and what
-            // it is doing.
             preview: {
               kind: "page" as const,
               glyph: <StatusMark {...ownMark(agent)} />,
@@ -212,36 +204,29 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
           },
         );
       }
-      for (const [index, tab] of (tree?.tabs ?? []).entries()) {
+      for (const [index, tab] of strip.entries()) {
         const panes = panesOfTab(tab);
-        const focused = focusedInTab(tab);
-        const [only] = panes;
+        const focused = focusedInTab(tab)!;
+        const { content } = pageOf(tree!, focused.pageId);
         // An Agent alone in its tab is found by its own row.
         if (
           panes.length === 1 &&
-          only !== undefined &&
-          agentOfPage(only, agents) !== undefined
+          content.kind === "agent" &&
+          agents.some((agent) => agent.id === content.agentId)
         )
           continue;
         const { name } = tabs[index]!;
         row(
-          { kind: "tab", workspaceId: workspace.id, pane: tab.focused },
+          { kind: "tab", workspaceId: workspace.id, paneId: tab.focusedId },
           {
             within,
             needsQuery: true,
             label: name,
-            glyph: (
-              <PageKindGlyph
-                of={looks[tab.focused] ?? (focused ?? only)?.of ?? "terminal"}
-              />
-            ),
+            glyph: glyphIn(focused),
             detail: tabPlace(index),
             // Its name and those of the panes in it; not its Workspace's,
             // which is typed to go to the Workspace.
-            names: searchNames([
-              name,
-              ...panes.map((pane) => labels[pane.id] ?? ""),
-            ]),
+            names: searchNames([name, ...panes.map(labelIn)]),
             preview: {
               kind: "tabs" as const,
               title: workspace.label,
@@ -261,8 +246,8 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
           needsQuery: true,
           label: task.title,
           glyph: <Glyph name="orchestrator" />,
-          detail: `タスク ${String(task.id)}`,
-          names: searchNames([task.title, String(task.id)]),
+          detail: `タスク ${String(task.number)}`,
+          names: searchNames([task.title, String(task.number)]),
         },
       );
     }
@@ -273,7 +258,6 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
 
   return (
     <Picker
-      // Each row says what it holds: a Workspace's tabs, an Agent's state.
       preview="rows"
       title="移動"
       question={undefined}
@@ -283,13 +267,13 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
         if (to.kind === "agent" || to.kind === "workspace") {
           void dispatch(goTo(to));
         } else if (to.kind === "tab") {
-          const { workspaceId, pane } = to;
+          const { workspaceId, paneId } = to;
           void dispatch(goTo({ kind: "workspace", workspaceId }))
-            .then(() => shellBridge().paneAct(workspaceId, ["focus", pane]))
+            .then(() => shellBridge().paneAct(workspaceId, ["focus", paneId]))
             .catch(reportFailure);
         } else {
           void dispatch({
-            type: "show_orchestrator_view",
+            kind: "show_orchestrator_view",
             view: taskView(to.id),
             reason: "explicit",
           });

@@ -44,7 +44,7 @@ export function screenDensity(): number {
   return globalThis.devicePixelRatio || 1;
 }
 
-/** How many of the screen's pixels one of `element`'s own is: a zoomed one is drawn at its own density. */
+/** How many of the screen's pixels one of `element`'s own is. */
 export function devicePixels(element: Element): number {
   return screenDensity() * cssZoom(element);
 }
@@ -54,7 +54,7 @@ export function onPixel(length: number, density: number): number {
   return Math.round(length * density) / density;
 }
 
-/** What the document's root says of the CSS property `name` (a token), or "" where there is no document. */
+/** What the document's root says of the CSS property `name` (a token). */
 export function rootProperty(name: string): string {
   if (typeof document === "undefined") return "";
   return getComputedStyle(document.documentElement)

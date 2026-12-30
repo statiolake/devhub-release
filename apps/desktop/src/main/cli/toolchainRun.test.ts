@@ -64,21 +64,24 @@ function connection() {
 	};
 }
 
-const request = (argv: string[]) => ({
-	kind: "toolchain" as const,
-	argv,
-	cwd: "/tmp",
-});
+const runs = (
+	argv: string[],
+	wire: ReturnType<typeof connection>,
+	cwd = "/tmp",
+) =>
+	runToolchain(
+		{ kind: "toolchain", argv, cwd: "/tmp" },
+		{ toolchain: new LocalRuntime(), cwd },
+		wire.fake,
+		channel,
+	);
 
 describe("devhub toolchain, app side", () => {
 	it("keeps stdout and stderr apart and answers the exit status", async () => {
-		const machine = new LocalRuntime();
 		const wire = connection();
-		const code = await runToolchain(
-			request(["/bin/sh", "-c", "echo out; echo err >&2; exit 3"]),
-			{ toolchain: machine, cwd: "/tmp" },
-			wire.fake,
-			channel,
+		const code = await runs(
+			["/bin/sh", "-c", "echo out; echo err >&2; exit 3"],
+			wire,
 		);
 		expect(code).toBe(3);
 		expect(wire.text("stdout")).toBe("out\n");
@@ -87,11 +90,9 @@ describe("devhub toolchain, app side", () => {
 
 	it("passes stdin through to its end, and one word stays one word", async () => {
 		const wire = connection();
-		const running = runToolchain(
-			request(["/bin/sh", "-c", 'cat; printf "%s" "$0"', "a b;$(c)"]),
-			{ toolchain: new LocalRuntime(), cwd: "/tmp" },
-			wire.fake,
-			channel,
+		const running = runs(
+			["/bin/sh", "-c", 'cat; printf "%s" "$0"', "a b;$(c)"],
+			wire,
 		);
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		wire.send(Buffer.from("fed "));
@@ -103,37 +104,22 @@ describe("devhub toolchain, app side", () => {
 
 	it("runs in the directory it was given, with the toolchain's environment", async () => {
 		const wire = connection();
-		await runToolchain(
-			request(["pwd"]),
-			{ toolchain: new LocalRuntime(), cwd: "/usr" },
-			wire.fake,
-			channel,
-		);
+		await runs(["pwd"], wire, "/usr");
 		expect(wire.text("stdout")).toBe("/usr\n");
 	});
 
 	it("ends the program when the command goes away", async () => {
 		const wire = connection();
-		const running = runToolchain(
-			request(["sleep", "30"]),
-			{ toolchain: new LocalRuntime(), cwd: "/tmp" },
-			wire.fake,
-			channel,
-		);
+		const running = runs(["sleep", "30"], wire);
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		wire.close();
 		expect(await running).toBe(128 + 15);
 	});
 
 	it("says a program that is not there", async () => {
-		await expect(
-			runToolchain(
-				request(["/no/such/program"]),
-				{ toolchain: new LocalRuntime(), cwd: "/tmp" },
-				connection().fake,
-				channel,
-			),
-		).rejects.toThrow(/could not be started|unavailable|ENOENT/u);
+		await expect(runs(["/no/such/program"], connection())).rejects.toThrow(
+			/could not be started|unavailable|ENOENT/u,
+		);
 	});
 
 	it("reads a signal as 128 plus its number", () => {

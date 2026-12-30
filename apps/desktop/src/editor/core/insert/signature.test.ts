@@ -1,24 +1,15 @@
-/**
- * Insert `<C-s>`, trigger characters and the label's Markdown.
- */
-
 import { describe, expect, it } from "vitest";
 import type { Feature, SignatureHelp } from "../../../model/languageRequests";
-import {
-  FakeLanguageFeatures,
-  FakeSignature,
-} from "../languageFeatures.testKit";
-import { vim } from "../vim.testKit";
+import { rustVim, FakeSignature } from "../languageFeatures.testKit";
 import { signatureMarkdown } from "./signature";
 
 function setup(provided: readonly Feature[] = ["signatureHelp"]) {
   const signature = new FakeSignature();
-  const features = new FakeLanguageFeatures(new Set(provided));
-  features.triggers = { signatureHelp: ["(", ","] };
-  const v = vim("|", {
+  const { v, features } = rustVim("|", provided, {
     options: { "editor.language": "python" },
-    language: { signature, features },
+    language: { signature },
   });
+  features.triggers = { signatureHelp: ["(", ","] };
   return { v, signature };
 }
 

@@ -1,8 +1,3 @@
-/**
- * An item of a turn (what Codex said, ran, changed or asked of a subagent), read
- * from the protocol's `ThreadItem`.
- */
-
 import { Place } from "../../../../model/place.js";
 import { isJsonObject, type JsonValue } from "../../../../model/jsonValue.js";
 import { dataUrlOf } from "../../../../model/bytes.js";
@@ -139,7 +134,7 @@ export type Item =
 			/** The image itself, base64, when Codex hands it over. */
 			readonly result: string | null;
 			readonly fileId: string | null;
-			/** Why it failed: the kind (`usageLimitExceeded`), when it did. */
+			/** The kind, `usageLimitExceeded` for one. */
 			readonly failure: string | null;
 	  })
 	| Pick<SleepItem & { readonly type: "sleep" }, "type" | "id" | "durationMs">
@@ -259,17 +254,20 @@ function isItemType(type: string): type is ThreadItem["type"] {
 	return Object.hasOwn(ITEM_TYPES, type);
 }
 
+const fieldsIfAny = (value: unknown): UnreadFields =>
+	isJsonObject(value) ? (value as UnreadFields) : {};
+
 /**
- * One item. An item of a type DevHub reads that does not have the shape it
- * reads is `unreadable`, not a mismatch: the rest of the turn, and of a
- * resumed thread's history, still reads.
+ * One that does not have the shape DevHub reads is `unreadable`, not a
+ * mismatch: the rest of the turn, and of a resumed thread's history, still
+ * reads.
  */
 export function item(r: Reader, value: unknown, path: Place): Item {
 	try {
 		return readItem(r, value, path);
 	} catch (error) {
 		if (!(error instanceof ProtocolMismatch)) throw error;
-		const o = isJsonObject(value) ? (value as UnreadFields) : {};
+		const o = fieldsIfAny(value);
 		return {
 			type: "unreadable",
 			itemType: typeof o["type"] === "string" ? o["type"] : "?",
@@ -361,7 +359,6 @@ function readItem(r: Reader, value: unknown, path: Place): Item {
 				).filter((text): text is string => text !== null),
 			};
 		case "collabAgentToolCall": {
-			// A collab tool DevHub does not know is shown as the item it is.
 			const tool = r.known(o, "tool", path, COLLAB_TOOLS, null);
 			if (tool === null)
 				return { type: "other", itemType: type, id, raw: value as JsonValue };
@@ -404,8 +401,7 @@ function readItem(r: Reader, value: unknown, path: Place): Item {
 			};
 		}
 		case "webSearch": {
-			const action = o["action"];
-			const a = isJsonObject(action) ? (action as UnreadFields) : {};
+			const a = fieldsIfAny(o["action"]);
 			return {
 				type,
 				id,
@@ -455,8 +451,8 @@ function readItem(r: Reader, value: unknown, path: Place): Item {
 }
 
 /**
- * An image Codex names by a URL. A data URL is the image's own bytes, which
- * can be sent again; any other is a place.
+ * A data URL is the image's own bytes, which can be sent again; any other is a
+ * place.
  */
 export function imageAt(url: string): ImageRef {
 	const inline = dataUrlOf(url);
@@ -465,6 +461,5 @@ export function imageAt(url: string): ImageRef {
 		: imageOfBytes(inline.mediaType, inline.body);
 }
 
-/** `changes` as the drawn entry and the request card hold them. */
 export const fileDiffs = (changes: readonly CodexFileChange[]): FileDiff[] =>
 	changes.map(({ path, diff }) => ({ path, unifiedDiff: diff }));

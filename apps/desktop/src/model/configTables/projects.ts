@@ -1,15 +1,10 @@
 import { isHomeOrAbsolutePath, HOME_OR_ABSOLUTE_WORDS } from "../homePath.js";
 import { setting, type ConfigTable } from "./declare.js";
 
-/** `[projects]`: where new projects go. */
 export const PROJECTS = {
+  kind: "table",
   name: "projects",
   keys: {
-    /**
-     * An absolute or `~/` path, taken as written (no date tokens). Unset, the
-     * folder is derived from the workspace sources: see
-     * `defaultProjectDirectory` in `main/shell/projects.ts`.
-     */
     directory: setting(
       { type: "string" },
       {

@@ -1,25 +1,19 @@
 /**
- * `window.devhub.terminal`: the page's only way to reach a terminal client.
+ * `window.devhub.terminal`: the page's only way to reach a terminal client,
+ * over the page's port to the pty host (`TERMINAL_PORT_CHANNEL`); attach and
+ * detach are main's.
  *
- * Nothing here decides anything. Each member forwards one request and returns
- * exactly what was answered, refusals included — turning a refusal into a
- * thrown failure is the page client's job, and doing it here as well would
- * give the same condition two shapes.
- *
- * Every client runs in the pty host (`main/ptyHost/`): main hands the page a
- * port to it (`TERMINAL_PORT_CHANNEL`) and says so in the attach's answer,
- * and from then on the client's news arrives on that port and the page's
- * requests go back on it — main is not on the path. Attach and detach are
- * main's.
+ * A refusal is returned as it was answered: turning it into a thrown failure is
+ * the page client's job, and doing it here as well would give the same
+ * condition two shapes.
  *
  * A message for a surface that has already unbound is dropped here, which is
  * the only place that can know it.
  *
- * **When the host ends.** Main says so (`TERMINAL_CALLS.onRestarted`). Each
- * surface whose client was there is handed one last message, `ended` with the
- * reason `host_restarted`, so it shows that it is reconnecting and attaches
- * again; an attach main had not answered yet is answered with that refusal;
- * and a request waiting on the host is answered with it too.
+ * When the host ends, each surface whose client was there is handed one last
+ * message, `ended` with the reason `host_restarted`, so it attaches again; an
+ * attach main had not answered yet, and a request waiting on the host, are
+ * answered with that refusal.
  */
 
 import { ipcRenderer } from "electron";
@@ -37,15 +31,13 @@ import type { ViewRequest, ControlToPage } from "../ipc/terminalControl.js";
 import type { PageToPtyHost, PtyHostToPage } from "../main/ptyHost/protocol.js";
 import { familyBridge, type HostPort } from "./bridge.js";
 
-/** What main answers and says, as it does: the surface's own API is made of it below. */
 const main = familyBridge(TERMINAL_CALLS);
 
 interface Channel {
 	readonly listener: (message: unknown) => void;
-	/** The host generation whose port carries this client, once main has said so. */
+	/** Undefined until main has said so. */
 	hosted: number | undefined;
 	attachmentId: AttachmentId | undefined;
-	/** Its last message has come: nothing more will. */
 	ended: boolean;
 	/** A host that ended while this channel's attach was unanswered. */
 	restartedDuringAttach: number | undefined;
@@ -184,10 +176,14 @@ export const terminalApi: DevhubTerminalApi = {
 			restartedDuringAttach: undefined,
 		};
 		channels.set(channelId, channel);
+		// Another attach may have taken the channel id since.
+		const letGo = () => {
+			if (channels.get(channelId) === channel) channels.delete(channelId);
+		};
 		const reply = await main.attach(channelId, request);
 		const result = reply.result;
 		if (!result.ok) {
-			if (channels.get(channelId) === channel) channels.delete(channelId);
+			letGo();
 			return result;
 		}
 		channel.attachmentId = result.value.attachmentId;
@@ -199,7 +195,7 @@ export const terminalApi: DevhubTerminalApi = {
 				channel.restartedDuringAttach !== undefined &&
 				channel.restartedDuringAttach >= reply.hosted
 			) {
-				if (channels.get(channelId) === channel) channels.delete(channelId);
+				letGo();
 				return restarted();
 			}
 		}

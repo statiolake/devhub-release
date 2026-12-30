@@ -1,26 +1,17 @@
 /**
- * The Orchestrator's board in a test: `window.devhub` with every call it makes
- * to watch, a board to show, the ways to mount it, and what a test puts back
- * after each. Importing it installs them.
+ * The Orchestrator's board in a test. Importing it puts `window.devhub` in
+ * place, and what puts everything back after each test.
  */
 
-/**
- * The Orchestrator's board in a test: `window.devhub` with every call it makes
- * to watch, a board to show, the ways to mount it, and what a test puts back
- * after each. Importing it installs them.
- */
-
+import { anEscalationId, aTaskId } from "../../model/ids.testKit.js";
+import { embedType } from "../../main/agent/conversation/embedFiles";
 import { machineWith } from "../conversation/pathLinks.testKit";
 import { fakeResizeObserver } from "../resizing.testKit";
 import { aTaskAgentWire } from "../../ipc/orchestratorBoard.testKit";
 import { anAgentId } from "../../model/ids.testKit";
 import type { NavigationDirection } from "../../model/navigationHistory";
 import { parseGitHubItemUrl } from "../../model/github";
-import {
-  taskId,
-  escalationId,
-  type TaskId,
-} from "../../model/orchestrationIds";
+import type { TaskId } from "../../model/ids";
 import {
   act,
   cleanup,
@@ -57,9 +48,7 @@ import type {
 } from "../../ipc/appShell.js";
 import type { ShellBridge } from "../../ipc/contract.js";
 
-/** The platform's `field:submit` chord: Command on the Mac, Control off it. */
-
-/** A task's cards from URLs, as the wire carries them: its Issue and pull requests. */
+/** By the URLs of its Issue and pull requests. */
 export function cardsOf(
   urls: readonly string[],
 ): Pick<TaskWire, "issue" | "pulls"> {
@@ -80,12 +69,12 @@ export const sendOrchestratorInstruction = vi.fn<
   ShellBridge["sendOrchestratorInstruction"]
 >(() => Promise.resolve());
 
-/** The files an escalation's thread may draw, by absolute path. */
+/** By absolute path. */
 export const FILES: Record<string, Uint8Array> = {
   "/w/payments/out/shot.png": new Uint8Array([137, 80, 78, 71]),
   "/w/wt/src/auth/login.ts": new Uint8Array(),
   "/w/payments/src/auth/retry.ts": new Uint8Array(),
-  // In no open Workspace: the Orchestrator's own Neovim opens it.
+  // In no open Workspace: the Orchestrator's own opens it.
   "/elsewhere/notes/plan.md": new Uint8Array(),
   "/abs/flow.svg": new TextEncoder().encode(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>',
@@ -98,11 +87,11 @@ const readEscalationEmbed = vi.fn((path: string) =>
   Promise.resolve(
     FILES[path] === undefined
       ? null
-      : { mediaType: "", bytes: FILES[path], signature: "1" },
+      : { mediaType: embedType(path)!, bytes: FILES[path], signature: "1" },
   ),
 );
 
-/** The native menu: dismissed, unless a test says what is chosen. */
+/** Dismissed, unless a test says what is chosen. */
 export const openLink = vi.fn((_url: string) => Promise.resolve());
 
 export const showContextMenu = vi.fn(
@@ -160,21 +149,13 @@ afterEach(() => {
   shedMotion();
 });
 
-/** The board is the plan's diagram, its task nodes buttons: there is no tab to choose. */
-export function toGraph() {
-  // Kept as the tests' name for "looking at the diagram".
-}
-
 export function boardSection(): HTMLElement {
   return screen.getByRole("region", { name: "Orchestrator のボード" });
 }
 
 export const NOW = Date.now();
 
-/**
- * The button of the gate task %1 waits at (`PLAN`); with `standing`, only as
- * long as it says that it stands so.
- */
+/** Task %1's node; with `standing`, only as long as it says that it stands so. */
 export const gateButton = (standing?: "回答待ち") =>
   screen.getByRole("button", {
     name:
@@ -183,11 +164,9 @@ export const gateButton = (standing?: "回答待ち") =>
         : /%1 本番マイグレーションの実行承認: 回答待ち/u,
   });
 
-/** The popover a row, a chip or a task of the board opens, or `null`. */
 export const openPopover = () =>
   document.querySelector<HTMLElement>(".orchestrator-graph-popover");
 
-/** Where a Workspace of these tests is: this Mac. */
 export const LOCAL = { kind: "local" } as const;
 
 export const BOARD: OrchestratorBoardWire = {
@@ -195,7 +174,7 @@ export const BOARD: OrchestratorBoardWire = {
   revision: 1,
   orchestratorAgentId: anAgentId("orch"),
   tasks: [
-    askingTask(taskId(1), {
+    askingTask(aTaskId(1), {
       title: "本番マイグレーションの実行承認",
       agents: [
         aTaskAgentWire({
@@ -208,8 +187,8 @@ export const BOARD: OrchestratorBoardWire = {
       updatedAt: NOW - 120_000,
       escalations: [
         questionWire({
-          id: escalationId(1),
-          taskId: taskId(1),
+          id: anEscalationId(1),
+          taskId: aTaskId(1),
           title: "本番マイグレーションの実行承認",
           question: {
             markdown:
@@ -221,13 +200,13 @@ export const BOARD: OrchestratorBoardWire = {
       ],
     }),
     taskWire({
-      id: taskId(2),
+      id: aTaskId(2),
       title: "リトライ方針",
       updatedAt: NOW - 300_000,
       escalations: [
         questionWire({
-          id: escalationId(2),
-          taskId: taskId(2),
+          id: anEscalationId(2),
+          taskId: aTaskId(2),
           title: "リトライ方針",
           state: "answered",
           question: { markdown: "A or B?", at: NOW - 600_000 },
@@ -238,12 +217,11 @@ export const BOARD: OrchestratorBoardWire = {
   ],
 };
 
-/** What the page reported as failed (`useAgents().reportFailure`). */
 export const reportFailure = vi.fn();
 
 let mover: ((taskId: TaskId) => void) | undefined;
 
-/** Says what moves the mounted pane, as the model does (`orchestratorView`). */
+/** As the model moves it (`orchestratorView`). */
 export function movedBy(move: (taskId: TaskId) => void): void {
   mover = (taskId) => {
     act(mainHasSaid);
@@ -251,15 +229,14 @@ export function movedBy(move: (taskId: TaskId) => void): void {
   };
 }
 
-/** The model moves the pane onto a task's page. */
 export function moveTo(taskId: TaskId): void {
   mover!(taskId);
 }
 
 /**
- * A task's full page, as the person reaches it: a link to its question
- * (`devhub:escalation/N`), which the model turns into a move of the pane.
- * `target` names the task: its node, whose details' head says the number.
+ * By a link to its question (`devhub:escalation/N`), which the model turns into
+ * a move of the pane. `target` is its node, whose details' head says the
+ * number.
  */
 export function openFull(target: HTMLElement): void {
   fireEvent.click(target);
@@ -274,11 +251,10 @@ export function openFull(target: HTMLElement): void {
     key: "Escape",
   });
   act(() => {
-    moveTo(taskId(id));
+    moveTo(aTaskId(id));
   });
 }
 
-/** The page's items in the window's status bar, as the bar would show them. */
 export const BAR_PAGE = "orchestrator-under-test";
 
 export function barItem(id: string): StatusItem {
@@ -329,9 +305,8 @@ export function mount(
 }
 
 /**
- * The board under a model that keeps Back and Forward: the snapshot's
- * `orchestratorView` and `historyEntry` are set by the test as the model
- * would set them, and every intent the pane sends is recorded.
+ * Under a model that keeps Back and Forward: the snapshot's `orchestratorView`
+ * and `historyEntry` are what the test sets.
  */
 export function mountWithModel(board: OrchestratorBoardWire = BOARD) {
   const dispatch = vi.fn().mockResolvedValue(undefined);
@@ -362,7 +337,6 @@ export function mountWithModel(board: OrchestratorBoardWire = BOARD) {
   });
   return {
     dispatch,
-    /** What the pane said, in order. */
     said: () =>
       dispatch.mock.calls
         .map(([intent]) => intent as { type: string })
@@ -371,7 +345,7 @@ export function mountWithModel(board: OrchestratorBoardWire = BOARD) {
             intent.type === "show_orchestrator_view" ||
             intent.type === "leave_orchestrator_view",
         ),
-    /** The model moved the pane (Back, Forward, a link) onto `at`. */
+    /** By Back, Forward or a link. */
     move: (
       next: NonNullable<AppSnapshotWire["orchestratorView"]>["view"],
       arrived: NavigationDirection | "open",
@@ -384,7 +358,7 @@ export function mountWithModel(board: OrchestratorBoardWire = BOARD) {
         rerender(view());
       });
     },
-    /** The pane's own word arrived back as the model's state. */
+    /** The pane's own word arrived back. */
     settle: (
       next: NonNullable<AppSnapshotWire["orchestratorView"]>["view"],
       at: number,
@@ -400,17 +374,16 @@ export function mountWithModel(board: OrchestratorBoardWire = BOARD) {
 }
 
 /**
- * The Orchestrator row selected or not, as `AgentsApp` draws it: the left
- * pane unmounts while another place is shown, and mounts again on return.
+ * As `AgentsApp` draws it: the pane unmounts while another place is shown, and
+ * mounts again on return.
  */
 export function mountScreen(
   board: OrchestratorBoardWire = BOARD,
   workspaces: readonly WorkspaceWire[] = [],
 ) {
   const dispatch = vi.fn().mockResolvedValue(undefined);
-  // One, as the page's own is (`useRaiseFailure`).
+  // One, as the page's own is: not another with each drawing.
   const reportFailure = vi.fn();
-  /** Where main holds the pane, shown or not. */
   let state: OrchestratorViewStateWire | undefined;
   const view = (shown: boolean, now: OrchestratorBoardWire) => (
     <AgentsValueProvider
@@ -439,11 +412,9 @@ export function mountScreen(
   });
   return {
     dispatch,
-    /** Another place is selected. */
     leave: (now: OrchestratorBoardWire = board) => {
       rerender(view(false, now));
     },
-    /** The Orchestrator row again. */
     back: (now: OrchestratorBoardWire = board) => {
       rerender(view(true, now));
     },

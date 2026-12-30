@@ -4,8 +4,8 @@
  * that host's `devhub` is forwarded and nothing else is.
  *
  * Which machine a request is from is the road it came by, and never a word of
- * the request (`docs/decisions/secrets.md`, record 23): a host says only what
- * is about itself. A container has no `devhub`, so no road.
+ * the request (`docs/decisions/secrets.md`, record 23). A container has no
+ * `devhub`, so no road.
  */
 
 import { sha256Hex } from "../../model/sha256.js";
@@ -24,19 +24,17 @@ import { isThisMachine } from "../../model/machineId.js";
 const HASH_LENGTH = 12;
 const socketNamed = (hash: string): string => `${hash}.sock`;
 
-/** The name of `machine`'s socket: short, and the same in every run. */
+/** Short, and the same in every run. */
 function roadName(machine: MachineId): string {
 	return socketNamed(sha256Hex(machine, HASH_LENGTH));
 }
 
 export interface HostRoadsPorts {
-	/** This profile's user-data directory. */
 	readonly userDataPath: string;
 	readonly home: string;
 	readonly start: DevhubStart<ControlHandlers>;
 }
 
-/** The sockets of the ssh hosts, each open from when its host is first asked for. */
 export class HostRoads {
 	readonly #ports: HostRoadsPorts;
 	readonly #open = new Map<MachineId, Promise<ControlServer>>();
@@ -46,7 +44,10 @@ export class HostRoads {
 		this.#ports = ports;
 	}
 
-	/** The path here of the socket `machine`'s requests come to, listening. */
+	/**
+	 * The path here of the socket `machine`'s requests come to, open from when it
+	 * is first asked for.
+	 */
 	async socketOf(machine: MachineId): Promise<string> {
 		if (isThisMachine(machine))
 			throw new Error("this machine's own requests come to the control socket");
@@ -64,7 +65,6 @@ export class HostRoads {
 		}
 	}
 
-	/** Nothing more is taken from any host. */
 	async close(): Promise<void> {
 		this.#closed = true;
 		const servers = await Promise.allSettled(this.#open.values());

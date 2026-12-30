@@ -1,10 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The diagrams frame and the window that holds it hear only each other
- * (`mermaid.ts`, `mermaidAsk.ts`): a message from another window is not
- * the frame's, and the right window speaking from the wrong origin (it was
- * navigated elsewhere) is a fault, in both directions.
- */
 
 import { describe, expect, it, vi } from "vitest";
 import { DIAGRAMS_ORIGIN, SHELL_ORIGIN } from "../../model/origins";

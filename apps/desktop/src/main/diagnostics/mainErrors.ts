@@ -1,22 +1,8 @@
 /**
- * What main did not catch: written down, shown, and the end of the process.
- *
- * An exception nothing in main caught means main's own assumptions have
- * failed, and a program whose assumptions have failed stops rather than paints
- * (`shell/mainFailureRoot.ts`). Electron's default kept main running behind a
- * stack-trace dialog; this takes `uncaughtException` instead, so the person
- * is shown the error in a native box and DevHub exits with status 1
- * (`exitWithError`). The same ending is used for a launch that failed
- * (`main.ts`), a model main could not make its first snapshot of among them
- * (`appController.ts`, `openWindow`), and for a state file DevHub refuses to
- * start on (`StartupRefusal`): DevHub starts and works, or says why it could
- * not and stops.
- *
- * Every uncaught exception goes to main's log, with where in DevHub's life it
- * happened (running, or quitting — `lifecycle.ts`). In a test the harness also
- * names a file, `DEVHUB_TEST_MAIN_ERRORS`, and each one is a JSON line there,
- * as is every unhandled rejection the failure root is handed: the quit test
- * (`test/app/quit-fuzz.mjs`) fails on any line in it.
+ * What main did not catch: written down, shown, and the end of the process
+ * (`docs/process-model.md`, "Quitting"). An exception nothing in main caught
+ * means main's own assumptions have failed, and Electron's default would keep
+ * main running behind a stack-trace dialog.
  */
 
 import { appendFileSync } from "node:fs";
@@ -25,18 +11,20 @@ import { handedOut } from "../secrets/handedOut.js";
 import { flushUnwrittenFiles } from "../storage/unwrittenFiles.js";
 import { Refusal } from "../../model/refusal.js";
 
-/** The file a test reads; unset outside a test. */
+/**
+ * Names the file a test reads, one JSON line an error: the quit test
+ * (`test/app/quit-fuzz.mjs`) fails on any line in it. Unset outside a test.
+ */
 export const MAIN_ERRORS_FILE_VARIABLE = "DEVHUB_TEST_MAIN_ERRORS";
 
 export type MainErrorKind =
 	| "uncaught"
 	| "unhandled-rejection"
-	/** A step of the shutdown that failed (`shell/lifecycle.ts`). */
 	| "shutdown-step";
 
 export interface MainErrorRecord {
 	readonly kind: MainErrorKind;
-	/** Where DevHub was: `running`, `stopping` or `stopped`. */
+	/** `running`, `stopping` or `stopped`. */
 	readonly phase: string;
 	readonly message: string;
 	readonly stack: string | undefined;
@@ -53,7 +41,6 @@ function describe(reason: unknown): Pick<MainErrorRecord, "message" | "stack"> {
 	return { message: String(reason), stack: undefined };
 }
 
-/** Builds the record; exported for its test. */
 export function mainErrorRecord(
 	kind: MainErrorKind,
 	reason: unknown,
@@ -71,16 +58,15 @@ const KIND_SAID: Record<MainErrorKind, string> = {
 
 let phaseOf: () => string = () => "running";
 
-/** Who says where DevHub is in its life (`lifecycle.ts` sets it). */
+/** `lifecycle.ts` sets it. */
 export function setMainErrorPhase(phase: () => string): void {
 	phaseOf = phase;
 }
 
 /**
- * Note one failure main did not catch: in the log always, in the test's file
- * when there is one. A file that cannot be written is said on the log, and
- * the test fails on that line (the test makes the file before the app
- * starts, and fails as well when it is gone at the end).
+ * A file that cannot be written is said on the log, and the test fails on that
+ * line (it makes the file before the app starts, and fails as well when it is
+ * gone at the end).
  */
 export function noteMainError(
 	kind: MainErrorKind,
@@ -101,13 +87,12 @@ export function noteMainError(
 	}
 }
 
-/** How the process is ended; Electron's, or a test's. */
 export interface FatalExit {
 	showErrorBox(title: string, content: string): void;
 	exit(code: number): void;
 }
 
-// Read when called, so this module loads without an app (its test).
+// Read when called, so this module loads without an app.
 const electronExit = (): FatalExit => ({
 	showErrorBox: (title, content) => {
 		electron.dialog.showErrorBox(title, content);
@@ -118,9 +103,9 @@ const electronExit = (): FatalExit => ({
 });
 
 /**
- * A start DevHub refuses rather than fails: a file of the person's it will
- * not take, said in full by whoever refused it — the file and the reason —
- * under its own title. Not a bug, so it is shown without a stack.
+ * A start DevHub refuses rather than fails: a file of the person's it will not
+ * take, said in full by whoever refused it, under its own title. Not a bug, so
+ * it is shown without a stack.
  */
 export class StartupRefusal extends Refusal {
 	constructor(
@@ -134,14 +119,12 @@ export class StartupRefusal extends Refusal {
 }
 
 /**
- * The words of the box: a refusal's own sentence, which is whole without its
- * stack, or the error's own words with it.
+ * The words of the box. A refusal's own sentence is whole without its stack.
  */
 function boxText(reason: unknown): string {
 	return reason instanceof Refusal ? reason.shown : ownWords(reason);
 }
 
-/** The words of the log: the error's own, with its stack when it has one. */
 function ownWords(reason: unknown): string {
 	const { message, stack } = describe(reason);
 	return stack ?? message;
@@ -149,11 +132,9 @@ function ownWords(reason: unknown): string {
 
 let exiting = false;
 /**
- * Show the error and end the process with status 1.
- *
- * The box is native, so it is there before any window exists and after every
- * page is gone. Once: a second failure while the first box is up is the same
- * ending, not a second box.
+ * Show the error and end the process with status 1. The box is native, so it is
+ * there before any window exists and after every page is gone. A second failure
+ * while the first box is up is the same ending, not a second box.
  */
 export function exitWithError(
 	title: string,
@@ -175,23 +156,19 @@ export function exitWithError(
 	}
 }
 
-/** For a test: forget that the process has already been ended. */
 export function forgetExitForTest(): void {
 	exiting = false;
 }
 
-/** The box's title for a launch that did not finish. */
 export const STARTUP_FAILED_TITLE = "DevHub を起動できませんでした";
 
-/** The box's title for a state file DevHub will not start on (`startingState.ts`). */
+/** `startingState.ts`. */
 export const STATE_REFUSED_TITLE =
 	"DevHub の状態ファイルを使用できませんでした";
 
-/** The box's title for an exception nothing in main caught. */
 export const UNCAUGHT_TITLE = "DevHub で予期しないエラーが発生しました";
 
 let installed = false;
-/** Take uncaught exceptions, once per process: note, show, exit. */
 export function installMainErrorExit(
 	on: (
 		event: "uncaughtException",

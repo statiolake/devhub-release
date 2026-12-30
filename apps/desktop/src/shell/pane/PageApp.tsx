@@ -1,31 +1,15 @@
 /**
  * One page of a Workspace's layout tree, drawn: the region laid at the
  * rectangle of the pane holding its live rendering (`windowRegions`,
- * `docs/decisions/layout.md`). What is drawn is the kind's own renderer —
- * a terminal is a terminal surface on its PTY (`pageSurfaceKey`),
- * drawn by the pty host's view of it. The tree's own UI (its strip, seams,
- * placeholders) is `PaneApp.tsx`, under this.
- *
- * The region stays mounted while its page lives, keyed by the page,
- * so choosing a tab, splitting, zooming or moving its pane never attaches
- * it again: one off screen is hidden (and reports no size). A browser
- * pane's region is keyed by its pane (`regionPage`): it draws the pane's
- * chrome, and showing another web tab changes only `page`.
- *
- * # Its contract with main
- *
- * - **reads**, from the document's Model (`model/documentModel.ts`), only
- *   what it draws: of the snapshot its Workspace's name, its pane's title
- *   and its Agent's presentation; of the window's arrangement its layout
- *   tree (the one its region is laid from); the appearance, for a
- *   terminal (its font, margin and theme).
- * - **asks**: `paneAct` (a press on it: `pane focus` on its pane), and the
- *   kind's own channels (a terminal's).
+ * `docs/panes.md`). What is drawn is the kind's own renderer — a
+ * terminal is a terminal surface on its PTY (`pageSurfaceKey`), drawn by the
+ * pty host's view of it. The tree's own UI (its strip, seams, placeholders) is
+ * `PaneApp.tsx`, under this. How long the region stays mounted is
+ * `regionKey`'s: one off screen is hidden, and reports no size.
  */
 
 import { AgentsFrame } from "../agents/AgentsFrame";
-import type { PageId } from "../../model/pageId";
-import type { AgentId, WorkspaceId } from "../../model/ids";
+import { type AgentId, type PageId, type WorkspaceId } from "../../model/ids";
 import { treeOf } from "../../ipc/window";
 import { agentById, workspaceById } from "../../ipc/snapshotReading";
 import { runCommandLine } from "../window/runCommandLine";
@@ -39,9 +23,10 @@ import { documentModel, useModel } from "../model/documentModel";
 import { TerminalSurface } from "../terminal/TerminalSurface";
 import { agentSurfaceKey, pageSurfaceKey } from "../../ipc/terminal";
 import { panesOfTab, tabOnScreen, focusedOf } from "../../model/layoutShape";
-import { lockedAt, receivesBroadcast } from "../../model/layoutTree";
+import { lockedAt } from "../../model/layoutTree";
 import { paneDrawing } from "../../model/layoutRenderings";
-import { type PlacedPage, agentOnPage } from "../../model/pageKinds";
+import { receivesBroadcast } from "../../model/workspacePages";
+import type { PlacedPage } from "../window/slots";
 import { StatusPage, useStatusItems } from "../statusBar/registry";
 import { dropPageProps } from "../pageDrops/registry";
 import {
@@ -54,7 +39,6 @@ import {
   BroadcastGlyph,
   PageKindGlyph,
 } from "./PaneHandle";
-import { Failure } from "../components/shell/SurfaceState";
 import { MachineSilent } from "../components/shell/MachineSilent";
 import { AgentsProvider, useAgentsPart } from "../agents/AgentsContext";
 import { AgentsDevhubLinks } from "../agents/devhubLinks";
@@ -72,7 +56,8 @@ import { BrowserPage } from "../pageHost/BrowserPage";
 export const PageApp = memo(function PageApp({
   visible,
   instance,
-  ...placed
+  workspaceId,
+  page,
 }: PlacedPage & {
   readonly visible: boolean;
   /**
@@ -82,17 +67,15 @@ export const PageApp = memo(function PageApp({
    */
   readonly instance: number | undefined;
 }) {
-  const { workspaceId, of, page } = placed;
+  const { id: pageId, content } = page;
   const bridge = useMemo(() => shellBridge(), []);
-  const agentId = agentOnPage(placed);
   // The page's key: what a drop on it is handed to (`pageDrops/router.ts`).
   const pageKey = useContext(StatusPage);
-  // Where the kind's own renderer draws in this region (`slots.ts`).
   const slot = useCallback(
     (element: HTMLElement | null) => {
-      paneSlot(workspaceId, of, page, element);
+      paneSlot({ workspaceId, page }, element);
     },
-    [workspaceId, of, page],
+    [workspaceId, page],
   );
   const reportFailure = documentModel(bridge).raise;
   const view = useModel(
@@ -104,27 +87,27 @@ export const PageApp = memo(function PageApp({
       // another message, and a region drawn before its page has the
       // keyboard with nothing in it to take a key (a key typed right after
       // a split was lost on it).
-      const layout = treeOf(arrangement, workspaceId);
+      const tree = treeOf(arrangement, workspaceId);
+      const layout = tree?.layout;
       if (workspace === undefined || layout === undefined) return undefined;
-      const pane = paneDrawing(layout, of, page);
+      const pane = paneDrawing(layout, pageId);
       if (pane === undefined) return undefined;
       const tab = tabOnScreen(layout);
       return {
         pane: pane.id,
         focused: visible && focusedOf(layout) === pane.id,
-        leader: of === "agent" && lockedAt(layout, pane.id),
         locked: lockedAt(layout, pane.id),
         alone: tab !== undefined && panesOfTab(tab).length === 1,
         presentation:
-          of === "agent"
-            ? (workspace.agents.find((agent) => agent.id === page)
+          content.kind === "agent"
+            ? (workspace.agents.find((agent) => agent.id === content.agentId)
                 ?.presentation ?? "tui")
             : undefined,
-        title: workspace.terminalLabels?.[pane.id],
+        title: workspace.faces?.[pageId]?.label,
         label: workspace.label,
-        broadcast: of === "terminal" && receivesBroadcast(layout, pane.id),
-        appearance: of === "terminal" ? appearance : undefined,
-        silent: of === "terminal" && workspace.silence !== undefined,
+        broadcast: receivesBroadcast(tree!, pane.id),
+        appearance: content.kind === "terminal" ? appearance : undefined,
+        silent: content.kind === "terminal" && workspace.silence !== undefined,
       };
     },
   );
@@ -137,10 +120,110 @@ export const PageApp = memo(function PageApp({
     if (!focused)
       bridge.paneAct(workspaceId, ["focus", view.pane]).catch(reportFailure);
   };
+  const drawn = () => {
+    switch (content.kind) {
+      case "board":
+        return <BoardPage visible={visible} />;
+      case "leader":
+        return <LeaderPage visible={visible} />;
+      case "agent":
+        return (
+          <AgentPage
+            agentId={content.agentId}
+            visible={visible}
+            presentation={view.presentation ?? "tui"}
+          />
+        );
+      case "extension":
+        return instance === undefined ? null : (
+          <PageHostProvider instance={instance}>
+            <ExtensionPageFrame
+              repository={content.extension}
+              title={view.title ?? content.extension}
+              visible={visible}
+            />
+          </PageHostProvider>
+        );
+      case "group":
+        return instance === undefined ? null : (
+          <PageHostProvider instance={instance}>
+            <GroupChatPage workspaceId={workspaceId} visible={visible} />
+          </PageHostProvider>
+        );
+      case "browser":
+        return instance === undefined ? null : (
+          <PageHostProvider instance={instance}>
+            <BrowserPage
+              tab={pageId}
+              pane={view.pane}
+              focused={focused}
+              slot={slot}
+            />
+          </PageHostProvider>
+        );
+      case "editor":
+        return (
+          <>
+            <div className="pane-page-slot" ref={slot} />
+            <MachineSilent workspaceId={workspaceId} />
+          </>
+        );
+      case "terminal":
+        return (
+          <>
+            <TerminalStatus
+              workspaceId={workspaceId}
+              page={pageId}
+              title={view.title ?? "ターミナル"}
+              broadcast={view.broadcast}
+              stop={() => {
+                bridge
+                  .paneAct(workspaceId, STOP_BROADCASTING)
+                  .catch(reportFailure);
+              }}
+              grant={(grant, on) => {
+                bridge
+                  .paneAct(workspaceId, [
+                    "access",
+                    view.pane,
+                    `--${grant}`,
+                    on ? "on" : "off",
+                  ])
+                  .catch(reportFailure);
+              }}
+              resetGrants={() => {
+                bridge
+                  .paneAct(workspaceId, ["access", view.pane, "--settings"])
+                  .catch(reportFailure);
+              }}
+            />
+            <TerminalSurface
+              surfaceKey={pageSurfaceKey(pageId)}
+              surfaceLabel={view.label}
+              appearance={view.appearance}
+              hideTitle
+              hidden={!visible}
+              silent={view.silent}
+              menu={() =>
+                paneMenu(
+                  {
+                    act: paneActs(bridge, workspaceId, reportFailure),
+                    command: runCommandLine,
+                  },
+                  view.pane,
+                  view,
+                )
+              }
+            />
+            <MachineSilent workspaceId={workspaceId} terminal />
+          </>
+        );
+    }
+  };
   return (
     <div
       className="pane-page"
-      data-of={of}
+      data-of={content.kind}
       data-pane={view.pane}
       data-focused={focused ? "" : undefined}
       {...dropPageProps(pageKey)}
@@ -154,105 +237,7 @@ export const PageApp = memo(function PageApp({
         if (!placingKeyboard()) choose();
       }}
     >
-      {of === "board" ? (
-        <BoardPage visible={visible} />
-      ) : of === "agent" && view.leader ? (
-        <LeaderPage visible={visible} />
-      ) : agentId !== undefined ? (
-        <AgentPage
-          agentId={agentId}
-          visible={visible}
-          presentation={view.presentation ?? "tui"}
-        />
-      ) : placed.of === "page" ? (
-        instance === undefined ? null : (
-          <PageHostProvider instance={instance}>
-            <ExtensionPageFrame
-              repository={placed.page}
-              title={view.title ?? placed.page}
-              visible={visible}
-            />
-          </PageHostProvider>
-        )
-      ) : of === "group" ? (
-        instance === undefined ? null : (
-          <PageHostProvider instance={instance}>
-            <GroupChatPage workspaceId={workspaceId} visible={visible} />
-          </PageHostProvider>
-        )
-      ) : placed.of === "browser" ? (
-        instance === undefined ? null : (
-          <PageHostProvider instance={instance}>
-            <BrowserPage
-              tab={placed.page}
-              pane={view.pane}
-              focused={focused}
-              slot={slot}
-            />
-          </PageHostProvider>
-        )
-      ) : of === "editor" ? (
-        // An Editor window: its Editor moves its frame into this slot.
-        <>
-          <div className="pane-page-slot" ref={slot} />
-          <MachineSilent workspaceId={workspaceId} />
-        </>
-      ) : of === "terminal" ? (
-        <>
-          <TerminalStatus
-            workspaceId={workspaceId}
-            pane={view.pane}
-            title={view.title ?? "ターミナル"}
-            broadcast={view.broadcast}
-            stop={() => {
-              bridge
-                .paneAct(workspaceId, STOP_BROADCASTING)
-                .catch(reportFailure);
-            }}
-            grant={(grant, on) => {
-              bridge
-                .paneAct(workspaceId, [
-                  "access",
-                  view.pane,
-                  `--${grant}`,
-                  on ? "on" : "off",
-                ])
-                .catch(reportFailure);
-            }}
-            resetGrants={() => {
-              bridge
-                .paneAct(workspaceId, ["access", view.pane, "--settings"])
-                .catch(reportFailure);
-            }}
-          />
-          <TerminalSurface
-            surfaceKey={pageSurfaceKey(workspaceId, page)}
-            surfaceLabel={view.label}
-            appearance={view.appearance}
-            hideTitle
-            hidden={!visible}
-            silent={view.silent}
-            menu={() =>
-              paneMenu(
-                {
-                  act: paneActs(bridge, workspaceId, reportFailure),
-                  command: runCommandLine,
-                },
-                view.pane,
-                view,
-              )
-            }
-          />
-          <MachineSilent workspaceId={workspaceId} terminal />
-        </>
-      ) : (
-        // A kind with a pane in the tree and no renderer in the window
-        // yet: said where the person looks, never an empty box.
-        <Failure
-          summary={`${of} はこのウインドウにまだ表示できません。`}
-          technical={`${of} ${page} has no renderer in the window`}
-        />
-      )}
+      {drawn()}
     </div>
   );
 });
@@ -263,11 +248,6 @@ interface AgentPageProps {
   readonly presentation: AgentPresentation;
 }
 
-/**
- * An Agent at its pane: its pane — the terminal or the conversation, its
- * failure, its buttons — the one the Agents' pool draws, holding this Agent
- * alone.
- */
 function AgentPage({ agentId, visible, presentation }: AgentPageProps) {
   return (
     <AgentsProvider>
@@ -288,8 +268,6 @@ function AgentPage({ agentId, visible, presentation }: AgentPageProps) {
 
 function HeldAgent({ agentId, visible, presentation }: AgentPageProps) {
   const holds = useMemo(() => [agentId], [agentId]);
-  // What this Agent may do with its Workspace's browser: its own grants,
-  // on its page whichever presentation it has (`statusBar/agentAccess.tsx`).
   useStatusItems("agent-access", useAgentGrantsItems(agentId, 2));
   return (
     <AgentPane
@@ -301,10 +279,6 @@ function HeldAgent({ agentId, visible, presentation }: AgentPageProps) {
   );
 }
 
-/**
- * The Orchestrator's board, in the first pane of its Workspace's locked
- * tab (`model/agentSeats.ts`).
- */
 function BoardPage({ visible }: { readonly visible: boolean }) {
   return (
     <AgentsProvider>
@@ -317,11 +291,6 @@ function BoardPage({ visible }: { readonly visible: boolean }) {
   );
 }
 
-/**
- * The leader's pane, the locked tab's second: the orchestrator agent's own
- * pane, an ordinary Agent pane, and, while no orchestrator is assigned,
- * Start.
- */
 function LeaderPage({ visible }: { readonly visible: boolean }) {
   return (
     <AgentsProvider>
@@ -338,7 +307,6 @@ function LeaderPage({ visible }: { readonly visible: boolean }) {
 
 function HeldLeader({ visible }: { readonly visible: boolean }) {
   const board = useAgentsPart("board");
-  // The leader and its presentation: nothing else of the snapshot.
   const view = useModel(["snapshot"], ({ snapshot }) => {
     if (snapshot === undefined) return undefined;
     const leader = snapshot.orchestratorAgentId;
@@ -364,15 +332,9 @@ function HeldLeader({ visible }: { readonly visible: boolean }) {
   );
 }
 
-/**
- * A terminal's status items after its mode: its title as its tab says it,
- * and, while its tab broadcasts, the broadcast item, which turns it off;
- * on the right, what this terminal lets Agents do with it (`grant` runs
- * its `pane access` line).
- */
 function TerminalStatus({
   workspaceId,
-  pane,
+  page,
   title,
   broadcast,
   stop,
@@ -380,7 +342,7 @@ function TerminalStatus({
   resetGrants,
 }: {
   readonly workspaceId: WorkspaceId;
-  readonly pane: PageId;
+  readonly page: PageId;
   readonly title: string;
   readonly broadcast: boolean;
   readonly stop: () => void;
@@ -389,7 +351,7 @@ function TerminalStatus({
 }) {
   const access = useTerminalGrantsItems(
     workspaceId,
-    pane,
+    page,
     title,
     grant,
     resetGrants,
@@ -401,7 +363,7 @@ function TerminalStatus({
       id: "terminal.title",
       side: "left",
       order: 1,
-      icon: <PageKindGlyph of="terminal" />,
+      icon: <PageKindGlyph glyph="terminal" />,
       text: title,
       tooltip: `ターミナル: ${title}`,
     },

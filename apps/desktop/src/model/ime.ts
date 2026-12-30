@@ -7,10 +7,13 @@
  * Monaco's for the Editor). Chromium sends an `input` *and* a
  * `compositionend` for one commit, and only the second is acted on; an
  * `input` that inserts text with no composition (a key that arrived as
- * keyCode 229 without one) is a commit of its own.
+ * `IME_KEY_CODE` without one) is a commit of its own.
  */
 
 import type { KeyInput } from "./vimKeys.js";
+
+/** The `keyCode` of a keydown the input method took. */
+export const IME_KEY_CODE = 229;
 
 /**
  * Whether a keydown is the input method's, not a key of the page's: Enter
@@ -24,7 +27,9 @@ export function isImeComposing(
   compositionActive = false,
 ): boolean {
   return (
-    event.isComposing === true || event.keyCode === 229 || compositionActive
+    event.isComposing === true ||
+    event.keyCode === IME_KEY_CODE ||
+    compositionActive
   );
 }
 
@@ -35,23 +40,22 @@ export interface ImeState {
 }
 
 export type ImeEvent =
-  | { readonly type: "compositionstart" }
-  | { readonly type: "compositionupdate"; readonly data: string }
-  | { readonly type: "compositionend"; readonly data: string }
+  | { readonly kind: "compositionstart" }
+  | { readonly kind: "compositionupdate"; readonly data: string }
+  | { readonly kind: "compositionend"; readonly data: string }
   | {
-      readonly type: "input";
+      readonly kind: "input";
       readonly inputType: string;
       readonly data: string | null;
       readonly isComposing: boolean;
     }
   /** The page lost focus or was hidden: a composition in flight is dropped. */
-  | { readonly type: "reset" };
+  | { readonly kind: "reset" };
 
 export interface ImeStep {
   readonly state: ImeState;
   /** Text to give the reader of the keys, once. */
   readonly commit?: string;
-  /** Whether the textarea should be emptied. */
   readonly clear: boolean;
 }
 
@@ -66,7 +70,7 @@ export function imeStep(
   event: ImeEvent,
   { pastes = false }: { readonly pastes?: boolean } = {},
 ): ImeStep {
-  switch (event.type) {
+  switch (event.kind) {
     case "compositionstart":
       return { state: { composing: true, preedit: "" }, clear: false };
     case "compositionupdate":

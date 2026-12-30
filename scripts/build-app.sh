@@ -1,37 +1,9 @@
 #!/usr/bin/env bash
-# Build DevHub.app from a clean clone, in one command.
+# Build DevHub.app from a clean clone, in one command: `pnpm build` at the
+# repository root, and the nightly's build (README.md, "Building the app").
 #
-# This is what `pnpm build` at the repository root runs, and it is the only
-# entry point: the nightly workflow calls it too, so CI and a developer's Mac
-# execute the same steps in the same order. Packaging itself is
-# scripts/package-nightly.py; this satisfies what it needs first.
-#
-#   dist/DevHub.app
-#   dist/DevHub-darwin-arm64.zip
-#
-# It assembles the bundle and stops there: it does not start what it made. A
-# DevHub that starts takes over the machine's tmux socket and the Agents on it,
-# and a person who typed `pnpm build` did not ask for that. Whether the bundle
-# runs is a separate question, asked by `pnpm run smoke`
-# (scripts/smoke_packaged_app.py) and by CI on every bundle it packages.
-#
-# Satisfied automatically:
-#   * the pnpm workspace's node_modules, npm's Electron among them
-#                                            (`pnpm install`)
-#   * DevHub's build                         (`pnpm run build:packages`)
-#   * the speech recogniser's programs the GUI Agent composer dictates with,
-#     in dist/whisper — package-nightly.py runs scripts/build_whisper.py when
-#     it is missing or stale: needs cmake, compiles whisper.cpp with Metal (a
-#     few minutes, once), cached under ~/.cache/devhub/whisper. Without cmake
-#     it stops, naming it. No model is bundled: the app downloads it when the
-#     person turns voice input on. `--without-whisper` packages without it.
-#
-# Refused with a message:
-#   * anything but macOS on Apple Silicon — the bundle runs nowhere else
-#   * the Xcode command line tools — packaging signs and copies the bundle with
-#     `codesign` and `ditto`, and installing them opens a system dialog that is
-#     the user's to answer
-#   * python3 and pnpm
+# The Xcode command line tools are asked for and not installed: installing them
+# opens a system dialog that is the user's to answer.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -52,11 +24,9 @@ apps/desktop/scripts/electron-path.sh >/dev/null
 printf '\n==> DevHub packages\n'
 pnpm run build:packages
 
-# `--no-zip` is ours, not package-nightly.py's: stop at dist/DevHub.app. The
-# CI build uses it — its bundle is tested and thrown away, so the zip
-# would be minutes spent on an archive nobody downloads.
-# The zip's name is package-nightly.py's, the one the nightly release
-# publishes under.
+# `--no-zip` is ours, not package-nightly.py's: stop at dist/DevHub.app. The CI
+# build uses it — its bundle is tested and thrown away, so the zip would be
+# minutes spent on an archive nobody downloads.
 ZIP_ARGS=(--zip)
 PASS=()
 for arg in "$@"; do

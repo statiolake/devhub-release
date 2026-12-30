@@ -1,4 +1,4 @@
-import { taskId } from "../../model/orchestrationIds";
+import { aTaskId } from "../../model/ids.testKit";
 import { describe, expect, it } from "vitest";
 import { EMPTY_BOARD, type TaskWire } from "../../ipc/orchestratorBoard";
 import { summaryCounts } from "./OrchestratorSummary";
@@ -18,8 +18,8 @@ describe("the summary's counts", () => {
   it("count a task that waits or whose cards are not read nowhere: the diagram says those", () => {
     const counts = summaryCounts(
       board([
-        taskWire({ id: taskId(1), state: "unread" }),
-        taskWire({ id: taskId(2), state: "waiting" }),
+        taskWire({ id: aTaskId(1), state: "unread" }),
+        taskWire({ id: aTaskId(2), state: "waiting" }),
       ]),
     );
     expect(counts.map((one) => one.count)).toEqual([0, 0, 0]);

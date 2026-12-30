@@ -1,3 +1,4 @@
+import { ok, refused } from "../result.js";
 import { describe, expect, it } from "vitest";
 import {
   defaultsOf,
@@ -14,6 +15,7 @@ import { SETTINGS_FILE } from "./index.js";
 import { SSH } from "./ssh.js";
 
 const TABLE = {
+  kind: "table",
   name: "t",
   keys: {
     size: setting(
@@ -29,6 +31,7 @@ const TABLE = {
       },
     ),
     inner: {
+      kind: "table",
       keys: {
         open: setting(
           { type: "boolean" },
@@ -41,7 +44,7 @@ const TABLE = {
         ),
       },
     },
-    old: { removed: "なくなりました。" },
+    old: { kind: "removed", removed: "なくなりました。" },
   },
 } as const satisfies ConfigTable;
 
@@ -57,7 +60,7 @@ describe("a declared table", () => {
       "t.inner.open",
     ]);
     expect(retiredKeysOf(TABLE)).toEqual({
-      "t.old": { removed: "なくなりました。" },
+      "t.old": { kind: "removed", removed: "なくなりました。" },
     });
     expect(permissionsOf(TABLE).map(([path]) => path.join("."))).toEqual([
       "t.inner.open",
@@ -83,13 +86,11 @@ describe("a declared table", () => {
   });
 
   it("keeps of a value what the key keeps of it", () => {
-    expect(settledSetting(TABLE.keys.folder, " /a ")).toEqual({ value: "/a" });
-    expect(settledSetting(TABLE.keys.folder, " ")).toEqual({
-      value: undefined,
-    });
-    expect(settledSetting(TABLE.keys.folder, 1)).toEqual({
-      refusal: { code: "invalid_type", hint: "書けるのは文字列です。" },
-    });
+    expect(settledSetting(TABLE.keys.folder, " /a ")).toEqual(ok("/a"));
+    expect(settledSetting(TABLE.keys.folder, " ")).toEqual(ok(undefined));
+    expect(settledSetting(TABLE.keys.folder, 1)).toEqual(
+      refused({ code: "invalid_type", hint: "書けるのは文字列です。" }),
+    );
   });
 
   it("has an entry of a list of things with its keys in the schema's order, however they were written", () => {
@@ -119,7 +120,6 @@ describe("the declared tables", () => {
   it("take their own defaults, examples and permissions' strictest values", () => {
     for (const [path, one] of settings) {
       const key = path.join(".");
-      // What a file has to say has no default: it is refused without it.
       expect(settingValueRefusal(one, one.default), `${key} default`).toEqual(
         one.required === undefined
           ? undefined

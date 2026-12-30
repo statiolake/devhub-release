@@ -1,24 +1,23 @@
 /**
- * That an Agent, a terminal and a window all reach the Workspace's machine.
- *
- * The negative assertion is everywhere else: every existing suite still passes,
- * because nothing about a Workspace on this Mac changed. What those cannot show
- * is the thing this step was for — that a Workspace on a host gets *that host's*
- * tmux server, *that host's* PTY and *that host's* `devhub` command, and that
- * a round about one machine says nothing about the other. A site that kept one
- * adapter for everything would pass every local suite and be exactly the bug
- * the per-machine registry exists to make impossible.
+ * That an Agent, a terminal and a window all reach the Workspace's machine: a
+ * site that kept one adapter for everything would pass every suite on this Mac.
  *
  * Two machines throughout, both fakes, neither of them this one.
  */
 
+import type { PageOf } from "../../model/page.js";
 import { OWNER } from "../terminal/tmux.testKit.js";
 import { anExecResult } from "../runtime/runtime.testKit.js";
 import { loopTurn } from "../../model/waiting.testKit.js";
 import { aPtySpec } from "../pty/ptyServer.testKit.js";
 import { aPtyLaunch } from "../terminal/pty.testKit.js";
 import { remoteProfileTag } from "../runtime/profileTag.js";
-import { aPageId, anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
+import {
+	anAgentId,
+	aWorkspaceId,
+	aPtyId,
+	aPageId,
+} from "../../model/ids.testKit.js";
 import {
 	type MachineId,
 	isThisMachine,
@@ -33,12 +32,7 @@ import { AgentSessions } from "../agent/sessions.js";
 import { tmuxPtyServers } from "../pty/tmux/tmuxPtyServer.js";
 import { AppModel } from "../../model/appModel.js";
 import { AgentProfile } from "../../model/agentProfile.js";
-import {
-	agentId,
-	agentProfileId,
-	workspaceId,
-	type AgentId,
-} from "../../model/ids.js";
+import { agentProfileId, type AgentId } from "../../model/ids.js";
 import { Workspace } from "../../model/workspace.js";
 import { workspaceLocation } from "../../model/location.js";
 import { engineOn } from "../agentEngine/inMain.testKit.js";
@@ -70,10 +64,15 @@ import { wireAgentsWith } from "./agentWiring.testKit.js";
 import { localWorkspace } from "../../model/workspaces.testKit.js";
 import { RecordingRuntime } from "../runtime/recordingRuntime.testKit.js";
 
+const terminalPage = (id: string): PageOf<"terminal"> => ({
+	id: aPageId(id),
+	content: { kind: "terminal", ptyId: aPtyId(`pty-${id}`) },
+});
+
 /**
- * A machine whose every command is refused, with nothing on stderr unless a
- * case says. What is asserted is *which machine was asked*, and a fake that
- * answered tmux's protocol would be a second tmux to keep true.
+ * A machine whose every command is refused: what is asserted is *which machine
+ * was asked*, and a fake that answered tmux's protocol would be a second tmux
+ * to keep true.
  */
 class FakeMachine extends RecordingRuntime {
 	/** What the refusal of every command says on stderr. */
@@ -90,18 +89,12 @@ class FakeMachine extends RecordingRuntime {
 		this.execs.push(request);
 		return Promise.resolve(anExecResult({ code: 1, stderr: this.refusal }));
 	}
-	/**
-	 * By its bare name: every argv this machine is asked to run starts with the
-	 * word `tmux`, so "which machine was asked" is a question the recorded
-	 * requests answer on their own.
-	 */
+	/** By its bare name, so the recorded requests say that tmux was asked for. */
 	override tmuxProgram(): Promise<TmuxProgram> {
 		return Promise.resolve({
 			kind: "resolved" as const,
 			path: "tmux",
-			// A machine DevHub shipped a tmux to has one thing that tmux needs
-			// and the machine cannot supply: the terminfo database that came
-			// with it. This machine's own tmux needs nothing.
+			// A tmux DevHub shipped to a host has its terminfo database beside it.
 			environment: (isThisMachine(this.id)
 				? {}
 				: {
@@ -178,8 +171,6 @@ describe("one tmux adapter per machine", () => {
 		expect(here.machine).toBe("local");
 		expect(there.machine).toBe("ssh:build.example.com");
 		expect(here.streamClient().cwd).toBe("/home/here");
-		// Not this Mac's `$HOME`: the tmux over there starts its sessions in a
-		// directory that only exists over there.
 		expect(there.streamClient().cwd).toBe("/home/there");
 	});
 
@@ -189,23 +180,15 @@ describe("one tmux adapter per machine", () => {
 			runtimes.for(b.id),
 			runtimes.for(b.id),
 		]);
-		// Two adapters for one machine would be two operation gates, so a socket
-		// transition held through one would not exclude an attach through the
-		// other.
 		expect(first).toBe(second);
 		expect(await runtimes.live()).toEqual([first]);
 	});
 
 	/**
-	 * Defect (B): a machine's tmux server ran in *this Mac's* environment.
-	 *
-	 * The adapter was handed `launchEnvironment(process.env)` by
-	 * `appController`, and `ssh.ts` merges what it is given *over* the host's
-	 * login environment — so a host's tmux server came up with a Mac `PATH`
-	 * naming directories that are not there and a Mac `TMPDIR` naming a
-	 * `/var/folders/…` that host has never had. `os.tmpdir()` in a pane then
-	 * answered with it, and `devhub -` and `devhub --wait` on the host both
-	 * failed with ENOENT on a path nothing could create.
+	 * `ssh.ts` merges what it is given *over* the host's login environment: with
+	 * this Mac's, a host's tmux server had a Mac `PATH` and a `TMPDIR` of
+	 * `/var/folders/…`, `os.tmpdir()` in a pane answered with it, and `devhub -`
+	 * and `devhub --wait` there failed with ENOENT.
 	 */
 	it("runs each machine's tmux in that machine's own environment", async () => {
 		const { a, b, runtimes } = machines();
@@ -213,8 +196,6 @@ describe("one tmux adapter per machine", () => {
 		const there = await runtimes.for(b.id);
 
 		expect(here.streamClient().env["PATH"]).toBe("/opt/here/bin:/usr/bin");
-		// Not this Mac's PATH, and not this Mac's TMPDIR either: nothing of the
-		// other machine is in here, because nothing of it was ever offered.
 		// Its own PATH, behind the folder of the `devhub` installed there, and the
 		// terminal's TERM.
 		expect(here.streamClient().env["LANG"]).toBeUndefined();
@@ -226,11 +207,6 @@ describe("one tmux adapter per machine", () => {
 		expect(there.streamClient().env["TERM"]).toBe("xterm-256color");
 	});
 
-	/**
-	 * A server keeps the environment it was started in for its life, and gives
-	 * it to every pane: another machine's PATH or TMPDIR there is a folder that
-	 * is not on this one.
-	 */
 	it("starts each machine's tmux server in that machine's own environment", async () => {
 		const { a, b, runtimes } = machines();
 		const sessions = new AgentSessions(
@@ -256,7 +232,6 @@ describe("one tmux adapter per machine", () => {
 		};
 		const here = await startedIn(a);
 		expect(here?.cwd).toBe("/home/here");
-		// The pane tools are in front of the machine's own PATH.
 		expect(here?.env?.["PATH"]).toBe(
 			"/home/here/.devhub/nvim-bin:/opt/here/bin:/usr/bin",
 		);
@@ -273,18 +248,9 @@ describe("one tmux adapter per machine", () => {
 		expect(there?.env?.["LANG"]).toBe("C.UTF-8");
 	});
 
-	/**
-	 * The directory every pane on a host has in front of its PATH holds the
-	 * `devhub` that reaches DevHub only once it has been installed there, so
-	 * the install comes with the adapter: a host reached for its terminals
-	 * and nothing else (no Agent there) still gets its `devhub`.
-	 */
 	it("installs a host's devhub command before its panes can exist", async () => {
 		const { a, b, installs } = machines();
-		let release: () => void = () => {};
-		const gate = new Promise<void>((resolve) => {
-			release = resolve;
-		});
+		const { promise: gate, resolve: release } = Promise.withResolvers<void>();
 		const runtimes = terminalRuntimes([a, b], async (host) => {
 			installs.push(host.id);
 			await gate;
@@ -295,7 +261,7 @@ describe("one tmux adapter per machine", () => {
 			built = true;
 		});
 		await loopTurn();
-		// This Mac's `devhub` is the person's own: nothing is installed here.
+		// Nothing for this Mac.
 		expect(installs).toEqual(["ssh:build.example.com"]);
 		expect(built).toBe(false);
 		release();
@@ -304,9 +270,7 @@ describe("one tmux adapter per machine", () => {
 	});
 
 	/**
-	 * The machine's stream is opened with what the executable needs: a tmux
-	 * DevHub shipped to a host has its terminfo database beside it, and
-	 * without it refuses with `missing or unsuitable terminal:
+	 * Without it a shipped tmux refuses with `missing or unsuitable terminal:
 	 * xterm-256color`.
 	 */
 	it("tells the stream's client what that machine's tmux needs", async () => {
@@ -333,8 +297,7 @@ describe("a round about one machine", () => {
 		const sessions = new AgentSessions(
 			tmuxPtyServers((machine) => runtimes.for(machine)),
 		);
-		// The answer is a refusal — this fake speaks no tmux — and that is not
-		// what is being asserted. Which machine was asked is.
+		// Refused: this fake speaks no tmux.
 		await expect(sessions.list(b.id)).rejects.toThrow();
 		expect(b.execs.length).toBeGreaterThan(0);
 		expect(a.execs).toHaveLength(0);
@@ -398,7 +361,7 @@ describe("the Agent pane's client", () => {
 					kind: "page",
 					machine: b.id,
 					workspaceId: aWorkspaceId("00000000-0000-4000-8000-0000000000w1"),
-					pageId: aPageId("rabcd1234"),
+					page: terminalPage("rabcd1234"),
 					root: "/srv/api",
 				},
 				surfaceKey: "surface",
@@ -416,13 +379,13 @@ describe("targets carry their machine", () => {
 		const here = pageTarget(
 			THIS_MACHINE,
 			aWorkspaceId("00000000-0000-4000-8000-0000000000w1"),
-			aPageId("r0000000a"),
+			terminalPage("r0000000a"),
 			"/srv/api",
 		);
 		const there = pageTarget(
 			machineOfHost("build.example.com"),
 			aWorkspaceId("00000000-0000-4000-8000-0000000000w1"),
-			aPageId("r0000000a"),
+			terminalPage("r0000000a"),
 			"/srv/api",
 		);
 		expect(sameTarget(here, there)).toBe(false);
@@ -444,15 +407,7 @@ describe("an adapter for a machine with no tmux", () => {
 		});
 		const runtimes = terminalRuntimes([b]);
 		const adapter = await runtimes.for(b.id);
-		// Not a new predicate: the sentence `TmuxProgram`'s `unavailable`
-		// already carried, with the host in it. Only terminals and Agents
-		// refuse — git and worktrees on that host are unaffected.
 		expect(adapter.adapterAvailable).toBe(false);
-		// And the sentence is *kept*, not reduced to the boolean. A close
-		// confirmation for a Workspace on this host used to draw three rows
-		// saying "Could not verify terminal state", which names neither the
-		// host nor what went wrong; the reason is what turns that back into a
-		// fact somebody can act on.
 		expect(adapter.unavailableReason?.message).toBe(
 			"DevHub could not put a tmux on build.example.com: no route to host",
 		);
@@ -465,12 +420,8 @@ describe("what a close confirmation is told about a Workspace's terminals", () =
 		const { a, b, runtimes } = machines();
 		const here = await runtimes.for(a.id);
 		const there = await runtimes.for(b.id);
-		// The close confirmation reads the machine's PTYs (`terminalWiring`'s
-		// `inspect`). The fake refuses every tmux command, so this is the
-		// fail-closed path: a refusal, never an empty answer.
+		// The fake refuses every tmux command.
 		await expect(there.ptyList()).rejects.toBeDefined();
-		// Only that machine was asked. A Workspace on the host must not be
-		// answered for by the tmux on this Mac.
 		expect(b.execs.length).toBeGreaterThan(0);
 		expect(a.execs).toHaveLength(0);
 		expect(here.machine).toBe("local");
@@ -479,10 +430,9 @@ describe("what a close confirmation is told about a Workspace's terminals", () =
 
 /** Two Workspaces, one on each machine, one Agent in each. */
 function twoMachineModel(here: string, there: string): AppModel {
-	const localId = workspaceId("00000000-0000-4000-8000-0000000000c1");
-	const remoteWorkspace = workspaceId("00000000-0000-4000-8000-0000000000c2");
-	// The local one is the model's Scratch — a model is made with one — which
-	// makes no difference to which machine its Agent is on.
+	const localId = aWorkspaceId("00000000-0000-4000-8000-0000000000c1");
+	const remoteWorkspace = aWorkspaceId("00000000-0000-4000-8000-0000000000c2");
+	// The local one is the model's Scratch: a model is made with one.
 	const model = new AppModel(localWorkspace("/projects/widget", localId));
 	model.addWorkspace(
 		new Workspace(
@@ -495,19 +445,19 @@ function twoMachineModel(here: string, there: string): AppModel {
 		),
 	);
 	const profile = mine;
-	addRunningAgent(model, localId, agentId(here), profile);
-	addRunningAgent(model, remoteWorkspace, agentId(there), profile);
+	addRunningAgent(model, localId, anAgentId(here), profile);
+	addRunningAgent(model, remoteWorkspace, anAgentId(there), profile);
 	return model;
 }
 
 describe("a reconcile round is about one machine's Agents", () => {
-	/** A machine's PTY server that has whatever this machine was told to have. */
+	/** A machine's PTY server that runs these Agents. */
 	function serverWith(agentIds: readonly AgentId[]): FakePtyServer {
 		const server = new FakePtyServer();
 		for (const agentId of agentIds)
 			void server.spawn(
 				aPtySpec({
-					id: agentId,
+					id: aPtyId(`pty-${agentId}`),
 					owner: { kind: "agent", agentId },
 					workspaceId: aWorkspaceId("w"),
 					root: "/",
@@ -529,9 +479,6 @@ describe("a reconcile round is about one machine's Agents", () => {
 		});
 
 		const here = await adapter.reconcile(THIS_MACHINE);
-		// The Agent over there is not in this round at all — neither observed
-		// nor exited. A round that judged it against this machine's session
-		// list would have reported a running Agent as ended.
 		expect(here.observations.map((one) => one.agentId)).toEqual([HERE]);
 		expect(here.exited).toEqual([]);
 
@@ -541,19 +488,10 @@ describe("a reconcile round is about one machine's Agents", () => {
 	});
 });
 
-/**
- * What a refused launch is called on the way out.
- *
- * The row a New Agent failed on read "the agent runtime is unavailable" for
- * every launch that ever failed — the adapter flattened whatever the port had
- * said into one diagnostic nothing read, and the wire had nothing left to work
- * from. The port's own word has to reach the caller.
- */
 describe("a launch the Agent port refuses", () => {
 	it("says what the port called it, not that the runtime is missing", async () => {
-		// The Workspace on the host: the launch that failed live was one of
-		// these, and the machine is what made it different.
-		const WORKSPACE = workspaceId("00000000-0000-4000-8000-0000000000c2");
+		// The Workspace on the host.
+		const WORKSPACE = aWorkspaceId("00000000-0000-4000-8000-0000000000c2");
 		const model = twoMachineModel(
 			"00000000-0000-4000-8000-00000000000a",
 			"00000000-0000-4000-8000-00000000000b",
@@ -564,7 +502,7 @@ describe("a launch the Agent port refuses", () => {
 				server.spawn = () => Promise.reject(portFailure("conflict"));
 				return Promise.resolve(server);
 			},
-			model: () => model, // A launch on a host says it is starting once the host answers.
+			model: () => model,
 			machineRuntime: () => machines().b,
 			report: noGuiAgentHere,
 			engine: engineOn(noGuiAgentHere),
@@ -572,7 +510,7 @@ describe("a launch the Agent port refuses", () => {
 
 		const result = await adapter.launch(
 			WORKSPACE,
-			agentId("550e8400-e29b-41d4-a716-4466554400a0"),
+			anAgentId("550e8400-e29b-41d4-a716-4466554400a0"),
 			AgentProfile.create(
 				agentProfileId("shell"),
 				"Shell",
@@ -597,7 +535,7 @@ describe("a launch the Agent port refuses", () => {
 	});
 });
 
-/** Every Agent in these tests is a terminal, so nothing reaches for a host. */
+/** Every Agent here is a terminal. */
 function noGuiAgentHere(): never {
 	throw new Error("a terminal Agent's round asked for a GUI Agent's host");
 }

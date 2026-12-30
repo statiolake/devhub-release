@@ -1,29 +1,12 @@
 /**
  * What DevHub keeps of each CLI session once the Agent that ran it is stopped
  * or closed: the name a person gave the Agent, its metadata
- * (`model/agentMeta.ts`), and the model it ran on.
+ * (`model/agentMeta.ts`), and the model it ran on (`docs/devhub-cli.md`, "An
+ * Agent's metadata"). A new Agent that goes on with the session is given the
+ * name and the pairs back (`givenBack`).
  *
- * A person names an Agent to tell it from the rest, and the conversation it
- * held outlives it: the session is still in the CLI's own store, and the
- * resume lists lead with the name instead of the CLI's title or first prompt.
- * An orchestrating agent tags the agents it starts (`parent=<id>`,
- * `issue=123`) and finds the work again by the pairs (`devhub --tell session
- * list --meta parent=<id>`). A new Agent that goes on with the session
- * (`agent resume`, New Agent's earlier sessions, Reopen Closed, `/resume`) is
- * given both back (`givenBack`).
- *
- * Kept in a file of its own beside `state.json` (`session-meta.json`,
- * `main/agent/conversation/sessionMetaFile.ts`): versioned, replaced whole
- * by a rename, and an entry that does not read is left out, and said, rather
- * than refusing the file (`stateReading.ts`). A session is named by its CLI's
- * kind and its id together: the stores are separate, and nothing stops two
- * ids being spelled the same.
- *
- * A name a person gave stays: it goes only for another a person gives, or as
- * the oldest of more than `SESSION_NAMES_LIMIT`. The rest is bounded: at most
- * `SESSION_META_LIMIT` sessions, the most recently written kept, and none that
- * nothing has written for `SESSION_META_MAX_AGE_MS`. A session of which there
- * is neither has no entry.
+ * A session is named by its CLI's kind and its id together: the stores are
+ * separate, and nothing stops two ids being spelled the same.
  */
 
 import type { Agent } from "./agent.js";
@@ -56,36 +39,32 @@ import {
 } from "./stateReading.js";
 import { DAY_MS } from "./clock.js";
 
-/** A session's id, checked as the one a CLI is started on is. */
 export const cliSession = checked(text, isSessionId, "a session's id");
 
-/** Which CLI a session is of. */
 const sessionNameKind = memberOf(FOLLOWED);
 
-/** How many sessions a person named are remembered. The oldest goes first. */
+/** The oldest goes first. */
 export const SESSION_NAMES_LIMIT = 1000;
-/** How many sessions' metadata is remembered. The least recently written goes first. */
+/** The least recently written goes first. */
 export const SESSION_META_LIMIT = 500;
 /** A session's entry nothing has written for this long is forgotten. */
 export const SESSION_META_MAX_AGE_DAYS = 180;
 export const SESSION_META_MAX_AGE_MS = SESSION_META_MAX_AGE_DAYS * DAY_MS;
 /**
- * The file's version. 2: a session may have a name alone, which a DevHub of
- * version 1 would leave out at its next write. Version 1 reads as it is.
+ * 2: a session may have a name alone, which a DevHub of version 1 would leave
+ * out at its next write. Version 1 reads as it is.
  */
 export const SESSION_META_VERSION = 2;
 
 export interface SessionMetaRecord {
   readonly kind: SessionNameKind;
-  /** Claude's session id, Codex's thread id. */
   readonly session: SessionId;
-  /** The pairs the Agent had. */
   readonly meta: AgentMeta;
-  /** The Agent was under the orchestrator's management (`Agent.managed`). */
+  /** `Agent.managed`. */
   readonly managed?: true;
   /**
-   * The model the Agent ran on over its profile's own (`agentModel.ts`):
-   * what a resume of the session is started on again.
+   * Over its profile's own (`agentModel.ts`): what a resume of the session is
+   * started on again.
    */
   readonly model?: string;
   /** The last name a person gave an Agent on it (`named`), else the label its Agent had. */
@@ -95,7 +74,6 @@ export interface SessionMetaRecord {
   readonly at: number;
 }
 
-/** Whether `record` is of that session: ids are unique in their CLI alone. */
 const isOf = (
   record: Pick<SessionMetaRecord, "kind" | "session">,
   { cli, session }: CliSession,
@@ -107,7 +85,7 @@ const saysMore = (record: SessionMetaRecord): boolean =>
   record.managed === true ||
   record.model !== undefined;
 
-/** Whether a person named the session. The step DevHub calls one of its own sessions by is no name of theirs. */
+/** The step DevHub calls one of its own sessions by is no name of a person's. */
 const isNamed = (record: SessionMetaRecord): boolean =>
   record.named === true && !isOwnSession(record.meta);
 
@@ -182,12 +160,10 @@ export function rememberSessionMeta(
   return boundedSessionMeta(empty ? rest : [next, ...rest], next.at);
 }
 
-/** What an Agent that goes on with a session is given back of it. */
 export interface GivenBack extends Pick<SessionMetaRecord, "name" | "meta"> {
   readonly managed: boolean;
 }
 
-/** Whether `agent` has neither pairs nor the managed flag: only then is it given back a session's (`givenBack`). */
 export function hasNoneOfItsOwn(
   agent: Pick<Agent, "meta" | "managed">,
 ): boolean {
@@ -197,8 +173,7 @@ export function hasNoneOfItsOwn(
 /**
  * What `agent`, gone on with the session `record` is of, is given back: the
  * name when nobody named it itself, the pairs and the managed flag when it has
- * neither (but not the mark of a session DevHub ran for itself, `resumedMeta`).
- * Undefined: nothing.
+ * neither. Undefined: nothing.
  */
 export function givenBack(
   record: SessionMetaRecord | undefined,
@@ -215,7 +190,6 @@ export function givenBack(
   };
 }
 
-/** The entry of `session`, if it has one. */
 export function sessionMetaOf(
   records: readonly SessionMetaRecord[],
   session: CliSession,
@@ -223,7 +197,6 @@ export function sessionMetaOf(
   return records.find((each) => isOf(each, session));
 }
 
-/** Whether two sets of pairs are the same pairs. */
 export function sameMeta(a: AgentMeta, b: AgentMeta): boolean {
   const keys = Object.keys(a);
   return (
@@ -232,7 +205,6 @@ export function sameMeta(a: AgentMeta, b: AgentMeta): boolean {
   );
 }
 
-/** The file's text for `records`. */
 export function encodeSessionMeta(
   records: readonly SessionMetaRecord[],
 ): string {
@@ -257,10 +229,10 @@ export class SessionMetaRefused extends Error {}
 const PAIRS = "エージェントのメタデータ";
 
 /**
- * An Agent's pairs as a file has them, in `state.json` and here: each that
- * reads, up to the limit; undefined for none. A pair that does not read is left
- * out in a state of this process too: it is somebody's note about an Agent, and
- * not something the Agent needs to run.
+ * An Agent's pairs as a file has them, in `state.json` and here; undefined for
+ * none. A pair that does not read is left out in a state of this process too:
+ * it is somebody's note about an Agent, and not something the Agent needs to
+ * run.
  */
 export const readMeta: Read<Record<string, string> | undefined> = (
   where,
@@ -292,7 +264,6 @@ export const readMeta: Read<Record<string, string> | undefined> = (
     () => undefined,
   );
 
-/** A session's name as `state.json` had it (`session_names`). */
 const namedSession = record({
   kind: sessionNameKind,
   session: cliSession,
@@ -360,11 +331,7 @@ const sessionEntry = record({
 
 const sessionEntries = entriesOf(sessionEntry, () => ENTRY);
 
-/**
- * The file's records, bounded at `now`. Throws `SessionMetaRefused` for a
- * file that is not this kind of file (or another version of it); what of an
- * entry does not read is left out, and is in `mends`.
- */
+/** What of an entry does not read is left out, and is in `mends`. */
 export function decodeSessionMeta(
   value: unknown,
   now: number,
@@ -388,7 +355,6 @@ export function decodeSessionMeta(
       });
       continue;
     }
-    // One of which nothing is said is not kept (`boundedSessionMeta`).
     records.set(key, {
       kind,
       session,

@@ -1,17 +1,10 @@
 // @vitest-environment jsdom
 
-/**
- * Where the browsers' pages are seen (`browserPlaces.ts`, rule b): a page
- * covered by anything that floats is never drawn live. It is said
- * `covered` at once, and its place is a plain surface until its own still,
- * taken for that place, is drawn in it; each page side by side has its own.
- */
-
+import type { PageId } from "../../model/ids";
 import { hushed } from "../../model/console.testKit";
 import { HandFrames } from "../frames.testKit";
 import { nextMoment } from "../../model/waiting.testKit";
-import type { BrowserTabId } from "../../model/browserTabId";
-import { aWorkspaceId, aBrowserTabId } from "../../model/ids.testKit";
+import { aPageId, aWorkspaceId } from "../../model/ids.testKit";
 import {
   afterEach,
   beforeAll,
@@ -29,7 +22,7 @@ import { fakeOf } from "../../model/fake.testKit";
 
 const tabOf = (tab: number) => ({
   workspaceId: aWorkspaceId("w"),
-  tab: aBrowserTabId(tab),
+  pageId: aPageId(`tab${String(tab)}`),
 });
 
 const LEFT: LayoutRect = { x: 0, y: 40, width: 400, height: 300 };
@@ -89,10 +82,10 @@ function setUp() {
     focusBrowserPage: () => undefined,
     onBrowserTargetUrl: () => () => undefined,
   });
-  const shown: number[] = [];
+  const shown: PageId[] = [];
   const places = new BrowserPlaces(layer, {
     bridge,
-    shown: ({ tab }) => shown.push(tab),
+    shown: ({ pageId }) => shown.push(pageId),
     floating: () => floating,
   });
   return {
@@ -105,12 +98,8 @@ function setUp() {
       places.place();
       frames.run();
     },
-    still(
-      tab: BrowserTabId,
-      rect: LayoutRect,
-      url = `data:still-${String(tab)}`,
-    ) {
-      hearStill?.({ workspaceId: aWorkspaceId("w"), tab, rect, url });
+    still(pageId: PageId, rect: LayoutRect, url = `data:still-${pageId}`) {
+      hearStill?.({ workspaceId: aWorkspaceId("w"), pageId, rect, url });
     },
     covers: () => [...layer.querySelectorAll<HTMLElement>(".browser-still")],
     last: () => said.at(-1)?.pages ?? [],
@@ -146,7 +135,10 @@ describe("a page that has not come yet", () => {
     // The document's change is heard, and the pages laid at the next frame.
     await nextMoment();
     frames.run();
-    expect([one.places.page(tabOf(1)).shown(), one.shown]).toEqual([true, [1]]);
+    expect([one.places.page(tabOf(1)).shown(), one.shown]).toEqual([
+      true,
+      [aPageId("tab1")],
+    ]);
   });
 });
 
@@ -156,11 +148,17 @@ describe("a covered page", () => {
     one.places.slot(tabOf(1), slotAt(LEFT));
     frames.run();
     expect(one.last()).toEqual([
-      { workspaceId: "w", tab: 1, rect: LEFT, radius: 0, show: "live" },
+      { workspaceId: "w", pageId: "tab1", rect: LEFT, radius: 0, show: "live" },
     ]);
     one.float(true);
     expect(one.last()).toEqual([
-      { workspaceId: "w", tab: 1, rect: LEFT, radius: 0, show: "covered" },
+      {
+        workspaceId: "w",
+        pageId: "tab1",
+        rect: LEFT,
+        radius: 0,
+        show: "covered",
+      },
     ]);
     const [cover] = one.covers();
     expect(cover).toBeDefined();
@@ -173,12 +171,12 @@ describe("a covered page", () => {
     const one = setUp();
     one.places.slot(tabOf(1), slotAt(LEFT));
     one.float(true);
-    one.still(aBrowserTabId(1), RIGHT);
+    one.still(aPageId("tab1"), RIGHT);
     await nextMoment();
     expect(one.covers()[0]?.querySelector("img")).toBeNull();
-    one.still(aBrowserTabId(1), LEFT);
+    one.still(aPageId("tab1"), LEFT);
     await nextMoment();
-    expect(one.covers()[0]?.querySelector("img")?.src).toBe("data:still-1");
+    expect(one.covers()[0]?.querySelector("img")?.src).toBe("data:still-tab1");
   });
 
   it("begins its next cover with its last still, until its own comes, at that size only", async () => {
@@ -190,14 +188,14 @@ describe("a covered page", () => {
     const slot = slotAt(LEFT);
     one.places.slot(tabOf(1), slot);
     one.float(true);
-    one.still(aBrowserTabId(1), LEFT, "data:before");
+    one.still(aPageId("tab1"), LEFT, "data:before");
     await nextMoment();
     one.float(false);
     await gone();
     one.float(true);
     const shown = () => one.covers()[0]?.querySelector("img")?.src;
     expect(shown()).toBe("data:before");
-    one.still(aBrowserTabId(1), LEFT, "data:now");
+    one.still(aPageId("tab1"), LEFT, "data:now");
     await nextMoment();
     expect(shown()).toBe("data:now");
     expect(one.covers()[0]?.querySelectorAll("img")).toHaveLength(1);
@@ -216,11 +214,11 @@ describe("a covered page", () => {
     one.float(true);
     expect(one.last().map((page) => page.show)).toEqual(["covered", "covered"]);
     expect(one.covers()).toHaveLength(2);
-    one.still(aBrowserTabId(2), RIGHT);
+    one.still(aPageId("tab2"), RIGHT);
     await nextMoment();
     const [left, right] = one.covers();
     expect(left?.querySelector("img")).toBeNull();
-    expect(right?.querySelector("img")?.src).toBe("data:still-2");
+    expect(right?.querySelector("img")?.src).toBe("data:still-tab2");
   });
 
   it("is a plain surface again after it left the screen and came back covered", async () => {
@@ -228,7 +226,7 @@ describe("a covered page", () => {
     const slot = slotAt(LEFT);
     one.places.slot(tabOf(1), slot);
     one.float(true);
-    one.still(aBrowserTabId(1), LEFT);
+    one.still(aPageId("tab1"), LEFT);
     await nextMoment();
     one.places.slot(tabOf(1), undefined);
     frames.run();
@@ -247,7 +245,7 @@ describe("a covered page", () => {
     const one = setUp();
     one.places.slot(tabOf(1), slotAt(LEFT));
     one.float(true);
-    one.still(aBrowserTabId(1), LEFT);
+    one.still(aPageId("tab1"), LEFT);
     await nextMoment();
     expect(one.covers()[0]?.querySelector("img")).toBeNull();
     expect(String(said.mock.calls[0]?.[0])).toMatch(/bad picture/u);

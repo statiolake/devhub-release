@@ -1,8 +1,6 @@
 /**
- * What the Editor's chrome says of a window (`docs/editor.md` "The
- * chrome"): its status line — one per window, under its editor in the
- * window's frame at its place (`editorWindows.ts`) — the current one's the
- * whole status bar, with the file's language, indent and line ends.
+ * What the Editor's chrome says of a window (`docs/editor.md` "The chrome:
+ * status lines, command input, messages").
  */
 
 import type { SearchCount } from "../core/search";
@@ -19,24 +17,22 @@ import type { HostsStatus } from "./hostStanding";
 import type { ProgramRefused } from "../../ipc/extensionHost";
 import {
   bufferName,
-  bufferOf,
-  windowOf,
   type BufferEntry,
   type Session,
-  type WindowId,
   isModified,
+  bufferIn,
 } from "../session/model";
+import type { PageId } from "../../model/ids";
 
-/** What a window's engine says about itself, for its status line. */
 export interface WindowState {
   readonly mode: Mode;
   readonly cursors: number;
   /** The primary cursor, 1-based. */
   readonly line: number;
   readonly column: number;
-  /** How many rows it has, where a row is a thing of its own (a list's, the file tree's). */
+  /** Only where a row is a thing of its own (a list's, the file tree's). */
   readonly rows?: number;
-  /** Compared with the disk (`diskDiff.ts`), the side the cursor is on. */
+  /** The side of the comparison with the disk (`diskDiff.ts`) the cursor is on. */
   readonly compared?: "disk" | "editor";
 }
 
@@ -60,29 +56,23 @@ const SAYS: Readonly<Record<DrawnKind, "rows" | "page">> = {
 };
 
 export interface StatusLine {
-  /**
-   * The buffer's name (`src/a.ts`, `[無名]`); a container file's is its
-   * path after the container's name (`api:/usr/lib/x.rs`).
-   */
   readonly name: string;
   readonly modified: boolean;
-  /** What else is true of it, in words: `読み取り専用`, `コンテナ`. */
   readonly flags: readonly string[];
-  /** What stands about its file (`競合`): an item of its own, which brings its answers up. */
+  /**
+   * What stands about its file is an item of its own, which brings its answers
+   * up.
+   */
   readonly file?: FileStatusMark;
-  /** The mode's name (`Normal`, `Insert`, `Visual Line`); none: what it draws has no modes, and its name stands there. */
+  /** Absent when what it draws has no modes: its name stands there. */
   readonly mode?: string;
   /** `3 cursors`, with more than one. */
   readonly cursors?: string;
-  /** Where the caret is: `4 行、2 列` of a text, `3/42` of the rows of a list or of the file tree. */
+  /** `4 行、2 列` of a text, `3/42` of the rows of a list or of the file tree. */
   readonly position?: string;
 }
 
-/**
- * A buffer's name as the window says it, in its path line and its status:
- * the buffer's name; a container file's, its path after the attached
- * container's name (`api:/usr/lib/x.rs`), `container` until it is known.
- */
+/** A buffer's name in its window's path line and its status. */
 export function shownName(
   session: Session,
   entry: BufferEntry,
@@ -93,19 +83,16 @@ export function shownName(
     : bufferName(session, entry);
 }
 
-/** What a window's status line says of it: its buffer, its mode, its cursors. */
 export function statusLine(
   session: Session,
-  window: WindowId,
+  window: PageId,
   state: WindowState,
-  /** The attached container's name (`api`), for a container file's marks; `container` until it is known. */
+  /** `container` until it is known. */
   container?: string,
-  /** What stands about its buffer's file (`BufferFiles.mark`). */
   file?: FileStatusMark,
-  /** How git has its file (`GitMarks.stateOf`): a merge's conflict is said. */
   git?: GitFileState,
 ): StatusLine {
-  const entry = bufferOf(session, windowOf(session, window).buffer);
+  const entry = bufferIn(session, window);
   const kind = isWrittenKind(entry.kind)
     ? "text"
     : isDrawnKind(entry.kind)
@@ -140,13 +127,10 @@ export function statusLine(
 
 /** What is true of a text alone (`isWrittenKind`). */
 export interface TextFacts {
-  /** The language's name (`TypeScript`, `Plain Text`). */
   readonly language: string;
   /** `Spaces: 2` or `Tab Size: 4`. */
   readonly indent: string;
-  /** `UTF-8`. */
   readonly encoding: string;
-  /** `LF` or `CRLF`. */
   readonly eol: string;
 }
 
@@ -156,35 +140,32 @@ export interface StatusNote {
   readonly detail: string;
 }
 
-/** What the status bar's 未信頼 says, and the folder its press asks about (`EditorBridge.askFolderTrust`). */
+/** `folder` is the one its press asks about (`EditorBridge.askFolderTrust`). */
 export type UntrustedStatus = Omit<
   Extract<ProgramRefused, { readonly kind: "untrusted" }>,
   "kind"
 >;
 
-/** What the status bar says besides the current window's `StatusLine` (VS Code's right-hand items). */
+/** VS Code's right-hand items, beside the current window's `StatusLine`. */
 export interface StatusBarFacts extends StatusLine, Partial<TextFacts> {
-  /** `Recording @q` while a macro is recorded. */
   readonly recording?: string;
-  /** While a search is on: the cursor's match among all of them (`activeSearchCount`, the file tree's `searchCount`). */
   readonly search?: SearchCount;
   /** `rust-analyzer: 定義` while a command has waited for it `--wait-after`. */
   readonly waiting?: string;
-  /** Something waits for a folder's trust, and why: the Workspace's own (`null`), or the one the buffer's file is in. */
+  /**
+   * What waits for a folder's trust: the Workspace's own (`null`), or the one
+   * the buffer's file is in.
+   */
   readonly untrusted?: UntrustedStatus;
-  /** A large file (Monaco's large-file mode): what is turned off for it, as VS Code says. */
+  /** What is turned off for a large file, as VS Code says. */
   readonly largeFile?: StatusNote;
-  /** The language servers that take the buffer's language, and their states (`HostsStatus`). */
   readonly servers?: HostsStatus["servers"];
-  /** The server DevHub can add for the language, which has none (`HostsStatus`). */
   readonly addable?: string;
-  /** The buffer's errors and warnings from its servers and extensions, as VS Code counts them. */
   readonly diagnostics?: {
     readonly errors: number;
     readonly warnings: number;
     /** Every severity's count in words: the tooltip. */
     readonly detail: string;
   };
-  /** A Workspace's extension host, or the UI host, disconnected or down. */
   readonly hosts?: HostsStatus["hosts"];
 }

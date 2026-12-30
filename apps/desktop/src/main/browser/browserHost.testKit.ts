@@ -18,7 +18,6 @@ import type { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import type { RegionInstance } from "../shell/regionInstances.js";
 
-/** A Workspace's browser's control, asking on `questions`. */
 export function controlOf(
 	questions: BrowserHostPorts["questions"] = questionsFor().questions,
 ): BrowserControl {
@@ -34,7 +33,15 @@ export const noCredentials = fakeOf<Credentials>("Credentials", {
 	forget: () => undefined,
 });
 
-/** `host` with `browser` as the one of the Workspace `id`. */
+/** Who asks from this Mac, in `/`, and takes no picture. */
+export const fromHere = {
+	local: true,
+	cwd: "/",
+	keepPicture: (): string => {
+		throw new Error("no picture is kept in this test");
+	},
+};
+
 export const holding = (
 	host: BrowserHost,
 	browser: WorkspaceBrowserImpl,
@@ -73,14 +80,13 @@ export function hostFor(
 			window: fakeOf<Electron.BrowserWindow>("BrowserWindow", {
 				isDestroyed: () => true,
 			}),
-			// The document: told where pages are and what is over a page,
-			// which these tests do not read.
+			// Told where pages are and what is over a page, which these tests do not
+			// read.
 			contents: fakeOf<Electron.WebContents>("WebContents", {
 				isDestroyed: () => false,
 				send: () => undefined,
 			}),
 			document: { isDestroyed: () => false, tell: () => undefined },
-			// A page host's instance: what is sent to it, by its Workspace.
 			pageHost: (id: string) => pages.get(id),
 			pageHostInstance: () => {
 				throw new Error("not in this test");

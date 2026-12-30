@@ -1,17 +1,14 @@
 /**
  * The failures a GUI Agent's conversation and the sessions of its CLI end in
- * that DevHub knows by name.
+ * that DevHub knows by name (`NamedFailure`), each drawn with its own title
+ * wherever it ends: a toast, the session picker, a launch. A plain `Error` from
+ * this part of main is for what DevHub did not expect: the app shell's
+ * catch-all title ("DevHub could not finish what it was doing.") is drawn over
+ * its words, so a refusal written for the person is never thrown as one.
  *
- * Each is a `NamedFailure` with its own code, so it is drawn with its own
- * title and the sentence it was raised with as the detail, wherever it ends
- * — a toast, the session picker, a launch. A plain `Error` from this part of
- * main is kept for what DevHub did not expect, which is what the app shell's
- * catch-all title is for; a refusal written for the person thrown as one was
- * drawn as "DevHub could not finish what it was doing." over its own words.
- *
- * Which kind a failure is decides only its title; the words that say what
- * happened are the raiser's, its detail: one sentence, or a `Reason` where
- * whoever asked is told more than the person (what failed the host's link).
+ * The kind decides only the title; what happened is the raiser's to say: one
+ * sentence, or a `Reason` where whoever asked is told more than the person
+ * (what failed the host's link).
  */
 
 import { listed } from "../../../model/cutText.js";

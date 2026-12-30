@@ -11,7 +11,7 @@
 import { hushed } from "../../../../model/console.testKit.js";
 import { sessionId } from "../../../../model/ids.js";
 import { readsTexts } from "../../../runtime/textFile.testKit.js";
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { claudeHistoryLines, claudeHistory, workflowEnds } from "./history.js";
 import { SESSION, FIXTURE, fakeRuntime, CLAUDE } from "../sessions.testKit.js";
 import { readFile } from "node:fs/promises";
@@ -21,18 +21,36 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { ClaudeAdapter } from "./adapter.js";
 
+/** A user's record of a session file, a line. */
+const line = (fields: Record<string, unknown>) =>
+	JSON.stringify({
+		type: "user",
+		message: { role: "user", content: "x" },
+		...fields,
+	});
+
+/** The records history has drawn from a session file, by their uuids. */
+const uuidsOf = (lines: readonly string[]) =>
+	lines.map(
+		(each) => (JSON.parse(each) as { record: { uuid?: string } }).record.uuid,
+	);
+
 describe("a Claude session read back as history", () => {
 	it("is the chain from the last message back, across a compaction, without what nobody wrote", async () => {
 		const lines = claudeHistoryLines(SESSION, await readFile(FIXTURE, "utf8"));
-		const records = lines.map(
-			(line) =>
-				(JSON.parse(line) as { type: string; record: { uuid: string } }).record
-					.uuid,
-		);
 		// Not the meta caveat (u1), the rewound branch (u4, a4), the subagent
 		// (s1), the CLI's note to the model (t1) or the summary (u5); the
 		// boundary (c1) is the compaction, which is drawn.
-		expect(records).toEqual(["u2", "a1", "a2", "u3", "a3", "c1", "u6", "a5"]);
+		expect(uuidsOf(lines)).toEqual([
+			"u2",
+			"a1",
+			"a2",
+			"u3",
+			"a3",
+			"c1",
+			"u6",
+			"a5",
+		]);
 		expect(JSON.parse(lines[0]!)).toEqual({
 			type: "devhub_history",
 			record: {
@@ -58,21 +76,25 @@ describe("a Claude session read back as history", () => {
 				"utf8",
 			),
 		);
-		expect(
-			lines.map(
-				(line) =>
-					(JSON.parse(line) as { record: { uuid: string } }).record.uuid,
-			),
-		).toEqual(["u1", "a1", "c1", "u6", "a6"]);
+		expect(uuidsOf(lines)).toEqual(["u1", "a1", "c1", "u6", "a6"]);
+	});
+
+	it("goes on from the copy above a compaction, not to a rewound branch beside it", () => {
+		const lines = claudeHistoryLines(
+			SESSION,
+			[
+				line({ uuid: "u1", parentUuid: null }),
+				line({ uuid: "a1", parentUuid: "u1" }),
+				line({ uuid: "rewound", parentUuid: "u1" }),
+				line({ uuid: "c1", parentUuid: null, logicalParentUuid: "a1" }),
+				line({ uuid: "a1", parentUuid: "c1" }),
+				line({ uuid: "u2", parentUuid: "a1" }),
+			].join("\n"),
+		);
+		expect(uuidsOf(lines)).toEqual(["u1", "a1", "c1", "a1", "u2"]);
 	});
 
 	it("follows a parent written only after its child, as the CLI's own resume reads the file by uuid, rather than refusing the session", () => {
-		const line = (fields: Record<string, unknown>) =>
-			JSON.stringify({
-				type: "user",
-				message: { role: "user", content: "x" },
-				...fields,
-			});
 		const lines = claudeHistoryLines(
 			SESSION,
 			[
@@ -82,12 +104,7 @@ describe("a Claude session read back as history", () => {
 				line({ uuid: "u4", parentUuid: "u3" }),
 			].join("\n"),
 		);
-		expect(
-			lines.map(
-				(each) =>
-					(JSON.parse(each) as { record: { uuid: string } }).record.uuid,
-			),
-		).toEqual(["u1", "u2", "u3", "u4"]);
+		expect(uuidsOf(lines)).toEqual(["u1", "u2", "u3", "u4"]);
 	});
 
 	it("goes on across a compaction whose logical parent was written after it, under its summary, to the conversation above it in the file", async () => {
@@ -113,12 +130,6 @@ describe("a Claude session read back as history", () => {
 	});
 
 	it("goes on across a compaction whose logical parent is not in the file, to the conversation above it", () => {
-		const line = (fields: Record<string, unknown>) =>
-			JSON.stringify({
-				type: "user",
-				message: { role: "user", content: "x" },
-				...fields,
-			});
 		const lines = claudeHistoryLines(
 			SESSION,
 			[
@@ -134,21 +145,10 @@ describe("a Claude session read back as history", () => {
 				line({ uuid: "u3", parentUuid: "c1" }),
 			].join("\n"),
 		);
-		expect(
-			lines.map(
-				(each) =>
-					(JSON.parse(each) as { record: { uuid: string } }).record.uuid,
-			),
-		).toEqual(["u1", "u2", "c1", "u3"]);
+		expect(uuidsOf(lines)).toEqual(["u1", "u2", "c1", "u3"]);
 	});
 
 	it("reads every record of a chain that loops back once, without a warning, rather than refusing the session", () => {
-		const line = (fields: Record<string, unknown>) =>
-			JSON.stringify({
-				type: "user",
-				message: { role: "user", content: "x" },
-				...fields,
-			});
 		const lines = claudeHistoryLines(
 			SESSION,
 			[
@@ -157,13 +157,8 @@ describe("a Claude session read back as history", () => {
 				line({ uuid: "u3", parentUuid: "u2" }),
 				line({ uuid: "u4", parentUuid: "u3" }),
 			].join("\n"),
-		).map((each) => JSON.parse(each) as { record: Record<string, unknown> });
-		expect(lines.map((each) => each.record["uuid"])).toEqual([
-			"u1",
-			"u2",
-			"u3",
-			"u4",
-		]);
+		);
+		expect(uuidsOf(lines)).toEqual(["u1", "u2", "u3", "u4"]);
 	});
 
 	it("resumes a session too large to read back, saying its history is not drawn, rather than refusing it", async () => {
@@ -204,50 +199,38 @@ describe("a Claude session read back as history", () => {
 	});
 
 	it("reads past lines an unclean end left as NUL bytes or cut short, wherever they are, saying how many and logging their numbers", () => {
-		const line = (fields: Record<string, unknown>) =>
-			JSON.stringify({
-				type: "user",
-				message: { role: "user", content: "x" },
-				...fields,
-			});
-		const warned: string[] = [];
-		const warn = vi
-			.spyOn(console, "warn")
-			.mockImplementation((said: string) => void warned.push(said));
-		try {
-			const lines = claudeHistoryLines(
-				SESSION,
-				[
-					line({ uuid: "u1", parentUuid: null }),
-					// A line cut short, and an unclean end's NUL padding, as the
-					// CLI appends after them when the session goes on.
-					line({ uuid: "u2", parentUuid: "u1" }).slice(0, 30),
-					"\0".repeat(844),
-					line({ uuid: "u3", parentUuid: "u1" }),
-					`{"type":"user","uuid":"u4","parentUuid":"u3","mes`,
-					"\0".repeat(3262),
-				].join("\n"),
-			).map((each) => JSON.parse(each) as { record: Record<string, unknown> });
-			expect(lines.map((each) => each.record["uuid"])).toEqual([
-				undefined,
-				"u1",
-				"u3",
-			]);
-			expect(lines[0]!.record).toEqual({
-				type: "system",
-				subtype: "informational",
-				level: "warning",
-				content:
-					"このセッションのファイルのうち 4 行は壊れていて読めないため (異常終了で NUL バイトになった行や途中で切れた行)、読み飛ばしました。それ以外の会話はそのまま続けられます。",
-			});
-			expect(warned).toHaveLength(1);
-			expect(warned[0]).toContain(SESSION);
-			expect(warned[0]).toContain("line 2, 3, 5, 6 ");
-			expect(warned[0]).not.toContain("\0");
-			expect(warned[0]).not.toContain("u4");
-		} finally {
-			warn.mockRestore();
-		}
+		const warn = hushed("warn");
+		const lines = claudeHistoryLines(
+			SESSION,
+			[
+				line({ uuid: "u1", parentUuid: null }),
+				// A line cut short, and an unclean end's NUL padding, as the
+				// CLI appends after them when the session goes on.
+				line({ uuid: "u2", parentUuid: "u1" }).slice(0, 30),
+				"\0".repeat(844),
+				line({ uuid: "u3", parentUuid: "u1" }),
+				`{"type":"user","uuid":"u4","parentUuid":"u3","mes`,
+				"\0".repeat(3262),
+			].join("\n"),
+		).map((each) => JSON.parse(each) as { record: Record<string, unknown> });
+		expect(lines.map((each) => each.record["uuid"])).toEqual([
+			undefined,
+			"u1",
+			"u3",
+		]);
+		expect(lines[0]!.record).toEqual({
+			type: "system",
+			subtype: "informational",
+			level: "warning",
+			content:
+				"このセッションのファイルのうち 4 行は壊れていて読めないため (異常終了で NUL バイトになった行や途中で切れた行)、読み飛ばしました。それ以外の会話はそのまま続けられます。",
+		});
+		expect(warn).toHaveBeenCalledTimes(1);
+		const warned = String(warn.mock.calls[0]![0]);
+		expect(warned).toContain(SESSION);
+		expect(warned).toContain("line 2, 3, 5, 6 ");
+		expect(warned).not.toContain("\0");
+		expect(warned).not.toContain("u4");
 	});
 
 	it("resumes a session whose file ends in NUL bytes, reading the history before them", async () => {
@@ -263,12 +246,17 @@ describe("a Claude session read back as history", () => {
 			"/work/project",
 			SESSION,
 		);
-		expect(
-			lines.map(
-				(line) =>
-					(JSON.parse(line) as { record: { uuid?: string } }).record.uuid,
-			),
-		).toEqual([undefined, "u2", "a1", "a2", "u3", "a3", "c1", "u6", "a5"]);
+		expect(uuidsOf(lines)).toEqual([
+			undefined,
+			"u2",
+			"a1",
+			"a2",
+			"u3",
+			"a3",
+			"c1",
+			"u6",
+			"a5",
+		]);
 		expect(warn).toHaveBeenCalledTimes(1);
 	});
 });

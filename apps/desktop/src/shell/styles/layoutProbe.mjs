@@ -1,20 +1,28 @@
-// Run by the layout tests (`lineHeight.test.ts`, `autospace.test.ts`) as an
-// Electron main script: loads the page the test wrote — the real
-// stylesheets, and samples (`[data-sample]`), each drawn in two or more
-// variants (`[data-variant]`) — at the device scale factor given, and prints
-// each variant's measured element (`[data-measure]`) as one JSON line: its
-// box, each child's (`parts`), and what scrolls inside it (`innerScrollers`). With LAYOUT_SHOT set, each
-// `[data-shot=NAME]` element is also captured to `$LAYOUT_SHOT-NAME.png`.
-// Each `[data-pixels=NAME]` element is captured too, and its painted
-// pixels — the row through its middle and the column through its middle,
-// each pixel `#rrggbb` — printed as one more JSON line (`PIXELS `).
-// Under each `[data-corners=NAME]`, every shape's corner radii and the
-// rounded shape it stands in are printed as another (`CORNERS `).
-//
+// Run by `layoutPage.testKit.ts` as an Electron main script: loads the page it
+// wrote and prints what it measured, one JSON line for each kind (`LAYOUT `,
+// `PIXELS `, `CORNERS `), in the shapes declared there. With LAYOUT_SHOT set,
+// each `[data-shot=NAME]` element is captured to `$LAYOUT_SHOT-NAME.png`.
 //   electron layoutProbe.mjs <page.html> <scale>
 import { writeFileSync } from "node:fs";
 import process from "node:process";
 import { app, BrowserWindow } from "electron";
+
+/**
+ * What `box` of the page looks like. Asked for before the page has drawn at
+ * the window's size, `capturePage` refuses with `UnknownVizError`: a second
+ * frame begins only when the first is drawn.
+ */
+async function captured(contents, box) {
+  await contents.executeJavaScript(
+    "new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(() => drawn(true))))",
+  );
+  return contents.capturePage({
+    x: Math.floor(box.x),
+    y: Math.floor(box.y),
+    width: Math.ceil(box.width),
+    height: Math.ceil(box.height),
+  });
+}
 
 const [page, scale] = process.argv.slice(-2);
 app.commandLine.appendSwitch("force-device-scale-factor", scale);
@@ -32,8 +40,7 @@ app.whenReady().then(async () => {
           width: el.getBoundingClientRect().width,
           scrollWidth: el.scrollWidth,
           clipped: el.scrollHeight > el.clientHeight + 0.5,
-          // What scrolls inside it, apart from it: each one's class. A text
-          // field scrolling what is typed in it is its own.
+          // A text field scrolling what is typed in it is its own.
           innerScrollers: [...el.querySelectorAll(":not(textarea)")]
             .filter((one) => {
               const y = getComputedStyle(one).overflowY;
@@ -78,12 +85,7 @@ app.whenReady().then(async () => {
       const tall = Math.ceil(Math.max(0, ...boxes.map((b) => b.y + b.height)));
       win.setContentSize(640, Math.max(900, tall));
       for (const box of boxes) {
-        const image = await win.webContents.capturePage({
-          x: Math.floor(box.x),
-          y: Math.floor(box.y),
-          width: Math.ceil(box.width),
-          height: Math.ceil(box.height),
-        });
+        const image = await captured(win.webContents, box);
         writeFileSync(`${shot}-${box.name}.png`, image.toPNG());
       }
     }
@@ -96,12 +98,7 @@ app.whenReady().then(async () => {
     `);
     const pixels = {};
     for (const box of pixelBoxes) {
-      const image = await win.webContents.capturePage({
-        x: Math.floor(box.x),
-        y: Math.floor(box.y),
-        width: Math.ceil(box.width),
-        height: Math.ceil(box.height),
-      });
+      const image = await captured(win.webContents, box);
       const { width, height } = image.getSize();
       const bitmap = image.toBitmap();
       // BGRA, row by row.
@@ -121,9 +118,7 @@ app.whenReady().then(async () => {
     if (pixelBoxes.length > 0) {
       process.stdout.write(`PIXELS ${JSON.stringify(pixels)}\n`);
     }
-    // Under each `[data-corners=NAME]`: every element that has a corner or
-    // a ground, with the rounded, grounded shape it stands in (`outer`)
-    // and how far each of its corners is from that shape's.
+    // Every element that has a corner or a ground.
     const corners = await win.webContents.executeJavaScript(`
       (() => {
         const px = (value) => parseFloat(value) || 0;
@@ -183,7 +178,7 @@ app.whenReady().then(async () => {
                 name: named(outer),
                 radii: radii(ocs),
                 clipped,
-                // Per corner (as radii): the gap across and the gap down.
+                
                 gaps: [[left, top], [right, top], [right, bottom], [left, bottom]],
               };
             }

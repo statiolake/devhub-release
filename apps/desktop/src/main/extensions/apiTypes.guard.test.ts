@@ -13,6 +13,7 @@ import { limitLength } from "../../model/amounts.js";
 import { MIN_MASKED } from "../../model/redactions.js";
 import { IDENTIFY_SOURCE } from "../browser/elementIdentity.js";
 import { MAX_FILE_BYTES } from "../editorHost/files.js";
+import { BADGE_CHARS } from "../../model/pageBadge.js";
 import { MAX_LINK_LENGTH } from "../../model/devhubLink.js";
 
 const TYPES = join(
@@ -20,7 +21,6 @@ const TYPES = join(
 	"../../../../../packages/extension-api/devhub.d.ts",
 );
 
-/** What an element's text is cut to, by the function that runs in the page. */
 const ELEMENT_TEXT = /text\.slice\(0, (\d+)\)/u.exec(IDENTIFY_SOURCE)?.[1];
 
 describe("the figures in the extension API's comments", () => {
@@ -37,6 +37,7 @@ describe("the figures in the extension API's comments", () => {
 			`longer than ${String(MAX_LINK_LENGTH)} characters`,
 			`at most ${String(ELEMENT_TEXT)} characters`,
 			`there, over ${String(MAX_FILE_BYTES / 1024 / 1024)} MiB`,
+			`cut to ${String(BADGE_CHARS)} characters`,
 		]);
 	});
 });

@@ -1,5 +1,3 @@
-/** Which machines a change of the socket leaves on the one before (`terminalSocket.ts`). */
-
 import { describe, expect, it } from "vitest";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { machineOfHost, THIS_MACHINE } from "../../model/machineId.js";

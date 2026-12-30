@@ -1,13 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The settings in the composer's toolbar before and after the session names
- * them: a value the Agent has not named yet is said in words, never blank.
- * A picker is DevHub's own list, not a `<select>` whose menu macOS draws: the
- * closed picker is a line of the composer's words centred in its box, and the
- * open one is DevHub's list rows with a check the size of their words.
- */
-
 import { anAgentProfileId } from "../../model/ids.testKit";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -31,7 +23,7 @@ import {
   settingValue,
 } from "./surface.testKit";
 import { foldedTranscript } from "./transcripts.fixture";
-import { readSheet, rulesOf } from "../../../test/sheet";
+import { readSheet, rulesOf, uncommented } from "../../../test/sheet";
 
 afterEach(cleanup);
 
@@ -41,7 +33,7 @@ const MODELS = [
 ];
 
 function withSession(session: SessionFacts) {
-  return foldedTranscript([{ type: "session", session }]);
+  return foldedTranscript([{ kind: "session", session }]);
 }
 
 const picked = settingValue;
@@ -104,7 +96,7 @@ describe("a session that has not named its settings yet", () => {
     expect(effort()).toHaveAccessibleName(`Effort ${words}`);
     expect(picked(`Effort ${words}`)).toBe("Low");
     unmount();
-    // Nothing in its way: Busy, and no more to say.
+    // Nothing in its way.
     draw({ ...withSession(session), asked: [{ control: "effort" }] });
     expect(effort()).toHaveAttribute("data-busy");
     expect(effort()).toHaveAttribute("title", "Effort: Low");
@@ -230,15 +222,14 @@ describe("an open picker", () => {
     key("Effort", "Enter");
     expect(actions.setSetting).toHaveBeenCalledWith("effort", "low");
     expect(screen.queryByRole("listbox")).toBeNull();
-    // The keyboard stays on the picker, as it did on the platform's.
     expect(settingPicker("Effort")).toHaveFocus();
   });
 
   it("closes on Esc without stopping the running turn", () => {
     const { actions } = draw(
       foldedTranscript([
-        { type: "session", session: THREE },
-        { type: "state", state: { phase: "ready", turn: "running" } },
+        { kind: "session", session: THREE },
+        { kind: "state", state: { kind: "ready", turn: "running" } },
       ]),
     );
     openSetting("Effort");
@@ -262,8 +253,8 @@ describe("an open picker", () => {
     openSetting("モデル");
     const at = (turn: "rewinding" | "none") =>
       foldedTranscript([
-        { type: "session", session: THREE },
-        { type: "state", state: { phase: "ready", turn } },
+        { kind: "session", session: THREE },
+        { kind: "state", state: { kind: "ready", turn } },
       ]);
     redraw(at("rewinding"));
     expect(screen.queryByRole("listbox")).toBeNull();
@@ -290,14 +281,11 @@ describe("an open picker", () => {
       expect(row).toHaveClass("mac-list-row");
       expect(row.firstElementChild).toHaveClass("mac-list-glyph");
     }
-    // The check is the primitive's, drawn for the row that says it is the
-    // chosen one.
     for (const row of rows) {
       expect(row.firstElementChild).toHaveClass("mac-menu-check");
     }
     fireEvent.mouseMove(rows[2]!);
     expect(rows[2]).toHaveAttribute("aria-selected", "true");
-    // The panel is DevHub's list type (`.mac`), as the `/` list's is.
     expect(rows[0]!.closest(".conversation-setting-menu")).toHaveClass("mac");
   });
 });
@@ -319,8 +307,6 @@ describe("how a picker is drawn", () => {
     );
     expect(face?.body).toMatch(/display:\s*inline-flex/);
     expect(face?.body).toMatch(/align-items:\s*center/);
-    // A quiet button of the composer's bar: the small size, said once on
-    // the face; no rule sizes its label or value.
     expect(face?.body).toMatch(/font-size:\s*var\(--text-small\)/);
     for (const part of [
       ".conversation-setting-label",
@@ -330,7 +316,6 @@ describe("how a picker is drawn", () => {
         expect(rule.body, rule.selector).not.toMatch(/font-size/);
       }
     }
-    // The arrow is drawn, centred by the box, not a text glyph on the baseline.
     draw(withSession(THREE));
     expect(
       settingPicker("モデル").querySelector(
@@ -340,10 +325,9 @@ describe("how a picker is drawn", () => {
   });
 
   it("keeps the menu in the composer's bar, in a browser that knows no anchors too", () => {
-    const sheet = readFileSync(
-      join(__dirname, "settingPicker.css"),
-      "utf8",
-    ).replace(/\/\*[\s\S]*?\*\//gu, "");
+    const sheet = uncommented(
+      readFileSync(join(__dirname, "settingPicker.css"), "utf8"),
+    );
     const [everywhere = "", anchored = ""] = sheet.split("@supports");
     // Its place without an anchor: whole, and no wider than the bar.
     const menu = /\.conversation-setting-menu \{([^}]*)\}/u;
@@ -380,8 +364,6 @@ describe("how a picker is drawn", () => {
         expect(rule.body, rule.selector).not.toMatch(/font-size/);
       }
     }
-    // The composer's popups are the one float: none states a ground or a
-    // shadow of its own.
     for (const part of [
       ".conversation-completions",
       ".conversation-setting-menu",
@@ -453,7 +435,6 @@ describe("the defaults for new sessions", () => {
     await act(async () => {});
     const rows = openSetting("Effort");
     expect(marks(rows)).toEqual(["既定にする", "既定", "既定にする"]);
-    // max is a level like any other: DevHub names it on the command line.
     const max = rows[2]!.querySelector("[data-make-default]")!;
     expect(max).not.toHaveAttribute("aria-disabled");
     fireEvent.click(max);

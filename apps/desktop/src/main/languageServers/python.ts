@@ -1,35 +1,23 @@
 /**
- * The Python DevHub delivers, as it delivers Node: a
- * python-build-standalone CPython (`fetch.ts`, `PYTHON`), pinned per target
- * by sha256, downloaded on this machine when a `pkg:pypi` package first needs
- * it, kept as `<root>/python/<sha256>.tar.gz`, and
- *
- * - **here**: unpacked once into `<root>/python/<sha256>/` (in Node,
- *   `archive.ts`); this machine's runs pip (`pip.ts`), and runs a server
- *   when the place is this machine;
- * - **on another place**: delivered by digest to
- *   `~/.devhub-server/python/<sha256>/` (`deliverArchive`), once per place.
- *
- * Its interpreter is `python/bin/python3` under either. The place never
- * reaches the internet for it.
+ * The Python DevHub delivers, as it delivers Node (`docs/language-servers.md`,
+ * "DevHub's Python").
  */
 
 import type { RegistryFeedOptions } from "./registryFeed.js";
-import { sha256Hex } from "../../model/sha256.js";
 import { deliveredDirectory } from "../runtime/machineHome.js";
 import { isThisMachine } from "../../model/machineId.js";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 
 import { replaceDirectory, replaceFile } from "../../model/atomicFile.js";
 import { join, posix } from "node:path";
 import { deliverArchive, type ArchiveKind } from "../extensions/deliver.js";
 import { unpackDownload, writeEntries } from "./archive.js";
 import {
-	download,
-	notWhatWasPublished,
+	downloadPublished,
+	keptDownload,
+	type PublishedFile,
 	type PythonPin,
-	type PythonDownload,
 } from "./fetch.js";
 import type { PackagePlace } from "./packages.js";
 import { cannotInstall } from "./registry.js";
@@ -46,14 +34,14 @@ const KIND: ArchiveKind = {
 	what: "DevHub's Python",
 };
 
-/** The oldest glibc python-build-standalone's builds run on. */
+const tarballName = (build: PythonBuild) => `${build.sha256}.tar.gz`;
+
 const GLIBC_OLDEST: readonly number[] = [2, 17];
 
-export interface PythonBuild extends PythonDownload {
+export interface PythonBuild extends PublishedFile {
 	readonly target: string;
 }
 
-/** The pinned build for `place`, or a refusal naming why there is none. */
 export function pythonBuildFor(
 	pin: PythonPin,
 	place: PlaceTarget,
@@ -98,7 +86,6 @@ export class Pythons {
 		return pythonBuildFor(this.#options.pin, place);
 	}
 
-	/** The build's tarball: kept here, else downloaded and checked against the pin. */
 	tarball(build: PythonBuild): Promise<Uint8Array> {
 		return keptUnlessFailed(this.#tarballs, build.sha256, () =>
 			this.#tarball(build),
@@ -107,20 +94,17 @@ export class Pythons {
 
 	async #tarball(build: PythonBuild): Promise<Uint8Array> {
 		const directory = join(this.#options.root, "python");
-		const path = join(directory, `${build.sha256}.tar.gz`);
-		if (existsSync(path)) {
-			const kept = new Uint8Array(await readFile(path));
-			if (sha256Hex(kept) === build.sha256) return kept;
+		const path = join(directory, tarballName(build));
+		const kept = await keptDownload(path, build.sha256);
+		if (kept !== undefined) return kept;
+		if (existsSync(path))
 			this.#options.log(`${path} is damaged; DevHub's Python is fetched again`);
-		}
-		const bytes = await download(this.#options.fetcher, build.url);
-		const actual = sha256Hex(bytes);
-		if (actual !== build.sha256) {
-			throw notWhatWasPublished(
-				build.url,
+		const bytes = await downloadPublished(
+			this.#options.fetcher,
+			build,
+			(actual) =>
 				`DevHub's Python for ${build.target} (${build.url}) hashes to ${actual}, and DevHub pinned ${build.sha256}: it is refused`,
-			);
-		}
+		);
 		await replaceFile(path, (staged) => writeFile(staged, bytes));
 		this.#options.log(
 			`DevHub's Python ${this.version} for ${build.target} is kept`,
@@ -141,7 +125,7 @@ export class Pythons {
 		if (existsSync(interpreter)) return interpreter;
 		const bytes = await this.tarball(build);
 		await replaceDirectory(directory, (staging) => {
-			writeEntries(staging, unpackDownload(`${build.sha256}.tar.gz`, bytes));
+			writeEntries(staging, unpackDownload(tarballName(build), bytes));
 			if (!existsSync(join(staging, PYTHON_INTERPRETER)))
 				throw new Error(
 					`DevHub's Python for ${build.target} holds no ${PYTHON_INTERPRETER}`,
@@ -150,10 +134,7 @@ export class Pythons {
 		return interpreter;
 	}
 
-	/**
-	 * The interpreter on `place` for `target`: this machine's copy when the
-	 * place is this machine, else the build delivered there by its digest.
-	 */
+	/** The interpreter on `place`, delivered there first. */
 	async on(place: PackagePlace, target: PlaceTarget): Promise<string> {
 		const build = this.build(target);
 		if (isThisMachine(place.id)) return this.here(build);

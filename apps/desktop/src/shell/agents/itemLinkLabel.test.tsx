@@ -1,10 +1,4 @@
 // @vitest-environment jsdom
-/*
- * An item link's label: the one part its underline marks — the title,
- * or the reference as written while no title is known. Everything else in
- * the link (its glyph, the number beside a title, the facts after it) is
- * not the label.
- */
 import { knownItem, pullState } from "../../model/github.testKit";
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";

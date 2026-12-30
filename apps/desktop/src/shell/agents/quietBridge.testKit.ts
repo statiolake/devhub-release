@@ -5,9 +5,9 @@ import { shellBridgeOf } from "../bridge.testKit";
 const quiet = () => () => undefined;
 
 /**
- * The main window's bridge as the board uses it: main tells it nothing (no
- * projection comes, so what reads one, a key's name, has none), no draft has
- * a picture, no path is a file and there is no dictation, but for `own`'s members.
+ * Main tells it nothing (no projection comes, so what reads one, a key's name,
+ * has none), no draft has a picture, no path is a file and there is no
+ * dictation, but for `own`'s members.
  */
 export const boardBridge = (own: Answers<ShellBridge> = {}): ShellBridge =>
   shellBridgeOf({

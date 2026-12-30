@@ -1,5 +1,20 @@
 import type { WorkspaceId } from "./ids.js";
-import { aPageId, aWorkspaceId, aBrowserTabId } from "./ids.testKit.js";
+import {
+  anExtension,
+  aPageId,
+  aPaneId,
+  aSplitId,
+  aWorkspaceId,
+} from "./ids.testKit.js";
+import {
+  aNewPane as t,
+  laidWith,
+  pageOfPane,
+  ptyOfPane,
+  splitIn,
+} from "./layout.testKit.js";
+import type { PageContent } from "./page.js";
+import { NO_PAGES } from "./workspacePages.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
@@ -47,9 +62,12 @@ function state(overrides: Partial<LayoutState> = {}): LayoutState {
   };
 }
 
-/** A Workspace's tree in the window, nothing laid out in it. */
 function tree(editorKey: string): WorkspaceTree {
-  return { editorKey, workspaceId: aWorkspaceId(`ws${editorKey}`) };
+  return {
+    editorKey,
+    workspaceId: aWorkspaceId(`ws${editorKey}`),
+    ...NO_PAGES,
+  };
 }
 
 function input(overrides: Partial<LayoutInput> = {}): LayoutInput {
@@ -61,6 +79,10 @@ function input(overrides: Partial<LayoutInput> = {}): LayoutInput {
     ...overrides,
   };
 }
+
+const EDITOR: PageContent = { kind: "editor" };
+const BROWSER: PageContent = { kind: "browser" };
+const WEB = aPageId("web");
 
 const kinds = (children: ReturnType<typeof windowRegions>) =>
   children.map((child) => child.identity.kind);
@@ -96,13 +118,10 @@ describe("the rectangle the editor is laid into", () => {
   });
 
   it("is a rail's width when the sidebar is collapsed, per chrome", () => {
-    // The page's own `--sidebar-rail-collapsed-width`: a glyph
-    // (`--icon-size`) with one `--space-3` each side of it.
+    // A glyph (`--icon-size`) with one `--space-3` each side of it.
     expect(
       sidebarColumnWidth(state({ sidebar: { width: 248, collapsed: true } })),
     ).toBe(40);
-    // With no bar above it the Sidebar carries the traffic lights, and the
-    // rail may not be narrower than their span.
     expect(
       sidebarColumnWidth(
         state({ sidebar: { width: 248, collapsed: true }, titleBar: "hidden" }),
@@ -113,8 +132,6 @@ describe("the rectangle the editor is laid into", () => {
 
 describe("the child list", () => {
   it("draws the regions in one order, the same whatever is on screen", () => {
-    // The document never moves a region's element (it would reset what
-    // it holds), so the order is by kind and does not follow the screen.
     for (const arrangement of [
       input(),
       input({ picker: true }),
@@ -171,8 +188,6 @@ describe("the child list", () => {
           (child) => child.identity.kind === "tree" && child.visible,
         ),
       ).toHaveLength(0);
-      // The views stay in the list, and stay sized: this is the Agent
-      // covering the editor, not the editor going away.
       expect(
         children.filter((child) => child.identity.kind === "tree"),
       ).toHaveLength(2);
@@ -200,7 +215,7 @@ describe("the child list", () => {
           {
             editorKey: "/a",
             workspaceId: W,
-            layout: single({ id: aPageId("e1"), of: "editor", page: 1 }),
+            ...laidWith(single(t("e1")), { [pageOfPane("e1")]: EDITOR }),
           },
         ],
         editors: [W],
@@ -242,8 +257,6 @@ describe("where the keyboard goes", () => {
   });
 
   it("refuses to put the keys in an Agents view that is not drawn", () => {
-    // The invisible-focus bug, stated as a property: `agents` is only ever
-    // the answer where there is an Agent on screen to type into.
     expect(
       keyboardChild(
         input({
@@ -285,16 +298,6 @@ describe("the Sidebar and the Agents as children of their own", () => {
     });
   });
 
-  /**
-   * With no bar there is still a band, and it is still the window's.
-   *
-   * The traffic lights are drawn over this column in that chrome, and what
-   * the window is dragged by has to be a rectangle the *window's own page*
-   * declares — a drag region is handed to macOS by the window's contents, and
-   * whether one declared inside a child view composes into the same handle is
-   * not a thing this codebase can check. So the band is left out of the
-   * Sidebar's rectangle and the Sidebar starts under it.
-   */
   it("leaves the traffic lights' band to the window's own page", () => {
     expect(
       sidebarRect({ windowSize: WINDOW, state: state({ titleBar: "hidden" }) }),
@@ -360,130 +363,7 @@ describe("the Sidebar and the Agents as children of their own", () => {
       (child) => child.identity.kind === "agents",
     );
     expect(agents?.visible).toBe(false);
-    // The whole content area — the size it will be shown at, so that being
-    // shown is not also a resize.
     expect(agents?.rect).toEqual({ x: 248, y: 32, width: 1192, height: 844 });
-  });
-});
-
-/**
- * A tooltip is placed against the *window*, which is the whole reason it is a
- * child of the window.
- *
- * The Sidebar drew its own until now, against its own box, and the row that
- * most needed one — a glyph on a collapsed rail — was in a box 40 to 76px
- * wide. There was no arithmetic that made a sentence readable in that, so the
- * page refused to draw one at all. These are the assertions that say the
- * refusal is gone: the rectangle may start inside the Sidebar's column and
- * end well outside it, and the only thing it may not leave is the window.
- */
-describe("where a tooltip goes", () => {
-  const size = { width: 300, height: 40 };
-  function placement(
-    overrides: Partial<TooltipPlacement> = {},
-  ): TooltipPlacement {
-    return {
-      anchor: { x: 8, y: 100, width: 36, height: 24 },
-      size,
-      ...overrides,
-    };
-  }
-
-  /**
-   * The rail's case, and the one that could not be drawn before: the anchor
-   * is a glyph in a 40px column and the sentence runs out over the editor.
-   */
-  it("puts a rail's tooltip beside the glyph, out over the editor", () => {
-    const rect = tooltipRect(WINDOW, placement());
-    expect(rect).toEqual({ x: 8 + 36 + 6, y: 100, width: 300, height: 40 });
-    // The assertion that matters: it ends outside the column it started in.
-    expect(rect.x + rect.width).toBeGreaterThan(76);
-  });
-
-  /**
-   * And the expanded column's case is the same case. It used to be under the
-   * row, which in a list of stacked rows is over the *next* row: the answer
-   * to what you just pointed at covering the thing you are pointing at next,
-   * to be dodged before it can be clicked. There is one side now, and it is
-   * the side with an editor on it.
-   */
-  it("puts an expanded row's tooltip beside it too, never under it", () => {
-    const anchor = { x: 0, y: 100, width: 248, height: 26 };
-    expect(tooltipRect(WINDOW, placement({ anchor }))).toEqual({
-      x: 248 + 6,
-      y: 100,
-      width: 300,
-      height: 40,
-    });
-  });
-
-  /**
-   * Flipped to the other side of the anchor rather than squeezed into what
-   * is left. A tooltip is one rectangle with one width; narrowing it to fit
-   * is how a sentence becomes a ribbon, which is the failure this whole view
-   * exists to end.
-   */
-  it("flips to the other side of the anchor at the trailing edge", () => {
-    const anchor = { x: 1300, y: 100, width: 36, height: 24 };
-    const rect = tooltipRect(WINDOW, placement({ anchor }));
-    expect(rect.x).toBe(1300 - 6 - 300);
-    expect(rect.width).toBe(300);
-  });
-
-  /**
-   * The bottom of the column, where a box that hung under the row would have
-   * been off the window. Beside the row there is nothing to flip: the box
-   * starts level with the row's own top and the clamp lifts it until it fits,
-   * which can only ever move it *up*. Nothing is placed below the row it is
-   * about, so nothing lands on the row after it.
-   */
-  it("lifts a tooltip at the bottom edge rather than dropping it below", () => {
-    const anchor = { x: 8, y: 890, width: 36, height: 24 };
-    const rect = tooltipRect(WINDOW, placement({ anchor }));
-    expect(rect.y).toBeLessThanOrEqual(890);
-    expect(rect.y + rect.height).toBeLessThanOrEqual(WINDOW.height);
-    expect(rect.height).toBe(40);
-  });
-
-  /**
-   * A sentence too wide for either side of the row. It does not fall back to
-   * hanging under the row — there is no such side any more — it ends against
-   * the window's trailing edge, still level with the row it is about.
-   */
-  it("clamps a very wide tooltip to the window, still beside the row", () => {
-    const anchor = { x: 0, y: 100, width: 248, height: 26 };
-    const rect = tooltipRect(
-      WINDOW,
-      placement({ anchor, size: { width: WINDOW.width - 20, height: 40 } }),
-    );
-    expect(rect.y).toBe(100);
-    expect(rect.x + rect.width).toBeLessThanOrEqual(WINDOW.width);
-    expect(rect.width).toBe(WINDOW.width - 20);
-  });
-
-  /**
-   * A flip can still land out of bounds when the anchor is itself in the
-   * corner, so the clamp is the last word. Off-window is the one result that
-   * is never readable.
-   */
-  it("is clamped to the window when even the flip does not fit", () => {
-    const rect = tooltipRect(
-      WINDOW,
-      placement({ anchor: { x: 2, y: 890, width: 36, height: 24 } }),
-    );
-    expect(rect.x).toBeGreaterThanOrEqual(4);
-    expect(rect.y).toBeGreaterThanOrEqual(4);
-    expect(rect.x + rect.width).toBeLessThanOrEqual(WINDOW.width);
-    expect(rect.y + rect.height).toBeLessThanOrEqual(WINDOW.height);
-  });
-
-  it("never grows past the window, however long the sentence is", () => {
-    const rect = tooltipRect(
-      WINDOW,
-      placement({ size: { width: 4000, height: 3000 } }),
-    );
-    expect(rect.width).toBe(WINDOW.width);
-    expect(rect.height).toBe(WINDOW.height);
   });
 });
 
@@ -530,18 +410,19 @@ describe("the title bar and the traffic lights", () => {
 describe("a Workspace whose pages are discarded", () => {
   // A terminal, an extension's page right of it, and a browser below.
   const layout = split(
-    split(
-      single({ id: aPageId("t1"), of: "terminal" }),
-      aPageId("t1"),
-      "right",
-      { id: aPageId("p1"), of: "page", page: "owner/review" },
-      { focus: false },
-    ),
-    aPageId("t1"),
+    split(single(t("t1")), aPaneId("t1"), "right", t("p1"), { focus: false }),
+    aPaneId("t1"),
     "down",
-    { id: aPageId("b1"), of: "browser", page: aBrowserTabId(1) },
+    t("b1"),
     { focus: false },
   );
+  const laid = laidWith(layout, {
+    [pageOfPane("p1")]: {
+      kind: "extension",
+      extension: anExtension("owner/review"),
+    },
+    [pageOfPane("b1")]: BROWSER,
+  });
   const of = (
     children: ReturnType<typeof windowRegions>,
     workspaceId: WorkspaceId,
@@ -555,14 +436,16 @@ describe("a Workspace whose pages are discarded", () => {
             one.identity.editorKey === `/${workspaceId}`),
       )
       .map((one) =>
-        one.identity.kind === "page" ? one.identity.of : one.identity.kind,
+        one.identity.kind === "page"
+          ? one.identity.page.content.kind
+          : one.identity.kind,
       );
   const trees = (discarded: boolean): WorkspaceTree[] => [
-    { editorKey: "/a", workspaceId: aWorkspaceId("a"), layout },
+    { editorKey: "/a", workspaceId: aWorkspaceId("a"), ...laid },
     {
       editorKey: "/b",
       workspaceId: aWorkspaceId("b"),
-      layout,
+      ...laid,
       ...(discarded ? { discarded: true as const } : {}),
     },
   ];
@@ -570,9 +453,9 @@ describe("a Workspace whose pages are discarded", () => {
   it("lays none of its tree's regions but its extensions' pages, hidden", () => {
     const children = windowRegions(input({ trees: trees(true) }));
     expect(of(children, aWorkspaceId("a")).sort()).toEqual(
-      ["browser", "page", "terminal", "tree"].sort(),
+      ["browser", "extension", "terminal", "tree"].sort(),
     );
-    expect(of(children, aWorkspaceId("b"))).toEqual(["page"]);
+    expect(of(children, aWorkspaceId("b"))).toEqual(["extension"]);
     const kept = children.find(
       (one) => one.identity.kind === "page" && one.identity.workspaceId === "b",
     );
@@ -587,7 +470,7 @@ describe("a Workspace whose pages are discarded", () => {
       }),
     );
     expect(of(children, aWorkspaceId("b")).sort()).toEqual(
-      ["browser", "page", "terminal", "tree"].sort(),
+      ["browser", "extension", "terminal", "tree"].sort(),
     );
     expect(
       children.find(
@@ -604,7 +487,7 @@ describe("a Workspace whose pages are discarded", () => {
           (one) =>
             one.identity.kind === "page" &&
             one.identity.workspaceId === "b" &&
-            one.identity.of === "page",
+            one.identity.page.content.kind === "extension",
         )
         .map((one) => regionKey(one.identity));
     expect(key(windowRegions(input({ trees: trees(true) })))).toEqual(
@@ -624,16 +507,13 @@ describe("a Workspace whose pages are discarded", () => {
 describe("a Workspace's Editor at its tree's place", () => {
   const W = aWorkspaceId("11111111-1111-4111-8111-111111111111");
   // An Editor window right of a terminal, the keys in it.
-  const layout = split(
-    single({ id: aPageId("t1"), of: "terminal" }),
-    aPageId("t1"),
-    "right",
-    { id: aPageId("e1"), of: "editor", page: 1 },
-    { focus: true },
-  );
+  const layout = split(single(t("t1")), aPaneId("t1"), "right", t("e1"), {
+    focus: true,
+  });
+  const laid = laidWith(layout, { [pageOfPane("e1")]: EDITOR });
   const withEditor = (more: Partial<LayoutInput> = {}): LayoutInput =>
     input({
-      trees: [{ editorKey: "/a", workspaceId: W, layout }],
+      trees: [{ editorKey: "/a", workspaceId: W, ...laid }],
       editors: [W],
       ...more,
     });
@@ -644,17 +524,18 @@ describe("a Workspace's Editor at its tree's place", () => {
     const children = windowRegions(withEditor());
     const tree = children.find((one) => one.identity.kind === "tree")!;
     const window = children.find(
-      (one) => one.identity.kind === "page" && one.identity.of === "editor",
+      (one) =>
+        one.identity.kind === "page" &&
+        one.identity.page.content.kind === "editor",
     );
     expect(window).toEqual({
       identity: {
         kind: "page",
         workspaceId: W,
-        of: "editor",
-        page: 1,
-        pane: "e1",
+        paneId: "e1",
+        page: { id: pageOfPane("e1"), content: EDITOR },
       },
-      rect: treePanes(layout, tree.rect)[0]!.panes.get(aPageId("e1")),
+      rect: treePanes(layout, tree.rect)[0]!.panes.get(aPaneId("e1")),
       visible: true,
     });
     expect(editorOf(children)).toEqual({
@@ -662,7 +543,7 @@ describe("a Workspace's Editor at its tree's place", () => {
       rect: tree.rect,
       visible: true,
     });
-    // Over its windows: what the page draws (a float) is over them.
+    // What the page draws (a float) is over its windows.
     expect(children.indexOf(editorOf(children)!)).toBeGreaterThan(
       children.indexOf(window!),
     );
@@ -680,16 +561,13 @@ describe("a Workspace's Editor at its tree's place", () => {
     expect(keyboardChild(withEditor())).toEqual({
       kind: "page",
       workspaceId: W,
-      of: "editor",
-      page: 1,
-      pane: "e1",
+      paneId: "e1",
+      page: { id: pageOfPane("e1"), content: EDITOR },
     });
   });
 });
 
 describe("the editor area's terminal page", () => {
-  // A terminal page per Workspace whose terminal was shown, in the
-  // editor's rectangle (`docs/terminal-mode.md`).
   const showing = (overrides: Partial<LayoutState> = {}) =>
     input({ state: state(overrides) });
 
@@ -702,7 +580,6 @@ describe("the editor area's terminal page", () => {
       [{ kind: "tree", editorKey: "/a" }, true],
       [{ kind: "tree", editorKey: "/b" }, false],
     ]);
-    // Hidden ones are sized too, so coming back is a move, not a reflow.
     for (const child of terminals) {
       expect(child.rect).toEqual(
         surfaceRect({ windowSize: WINDOW, state: state() }),
@@ -747,9 +624,8 @@ describe("the editor area's terminal page", () => {
 });
 
 /**
- * Compact mode's floating Sidebar (`useSidebarOverlay.ts`): the expanded
- * Sidebar on a card over the content, like a browser's vertical tab bar.
- * Only the Sidebar's region changes for it: it is lifted, never moved.
+ * Compact mode's (`useSidebarOverlay.ts`): the expanded Sidebar on a card over
+ * the content.
  */
 describe("the floating Sidebar", () => {
   const floating = (overrides: Partial<LayoutState> = {}) =>
@@ -766,10 +642,6 @@ describe("the floating Sidebar", () => {
     expect(shadow).toBeGreaterThan(0);
   });
 
-  /**
-   * The rail growing: the same left edge and top as the rail, so nothing in
-   * it moves but its trailing edge.
-   */
   it("widens the Sidebar's view from the rail's own edge: expanded width, shadow", () => {
     expect(sidebarRect({ windowSize: WINDOW, state: floating() })).toEqual({
       x: 0,
@@ -799,9 +671,6 @@ describe("the floating Sidebar", () => {
   });
 
   it("is lifted over the content by its tier, never moved", () => {
-    // Floating, it keeps its place in the order: the document lifts it
-    // (`.region[data-region="sidebar"]`, `--z-sidebar`, `window/document.css`), so
-    // nothing in it is reset when it floats or lands.
     const order = kinds(
       windowRegions(
         input({
@@ -825,11 +694,7 @@ describe("the floating Sidebar", () => {
     }
   });
 
-  /**
-   * Compact mode turned off under the card: the column is docked at once —
-   * the content moves over, once — while the view stays as wide as the card
-   * and over the content until the page says it has landed.
-   */
+  /** Compact mode turned off under the card, until the page says it has landed. */
   it("lands: docked content, the card's view, until the page lets go", () => {
     const landing = state({
       sidebar: { width: 248, collapsed: false, overlay: true },
@@ -858,11 +723,6 @@ describe("the floating Sidebar", () => {
     });
   });
 
-  /**
-   * The page asks this once the pointer has left its document: the card,
-   * the rail included, and the tooltip a row raised hold it; the room the
-   * shadow is drawn in and the rest of the window do not.
-   */
   it("is held by a cursor on the card or on its tooltip, and nowhere else", () => {
     const tooltip: TooltipPlacement = {
       anchor: { x: 8, y: 100, width: 232, height: 26 },
@@ -876,9 +736,9 @@ describe("the floating Sidebar", () => {
       );
     expect(holds(10, 300)).toBe(true);
     expect(holds(247, 300)).toBe(true);
-    // The shadow's room is not the card.
+    // The shadow's room.
     expect(holds(248 + shadow / 2, 300)).toBe(false);
-    // The tooltip, beside the row, is.
+    // The tooltip's box.
     const box = tooltipRect(WINDOW, tooltip, 248);
     expect(box.x).toBeGreaterThan(248);
     expect(holds(box.x + 5, box.y + 5)).toBe(true);
@@ -890,7 +750,7 @@ describe("the floating Sidebar", () => {
       ),
     ).toBe(false);
     expect(holds(800, 300)).toBe(false);
-    // Above the card is the window's band, not the card.
+    // The window's band, above the card.
     expect(holds(10, 10)).toBe(false);
   });
 
@@ -902,12 +762,6 @@ describe("the floating Sidebar", () => {
   });
 });
 
-/**
- * A tooltip is about a row in the Sidebar, and it never stands over the
- * Sidebar's rows: it starts past the column's visible trailing edge — the
- * docked column's, the rail's, or the floating card's — level with the row,
- * and only the window's edge can bring it back.
- */
 describe("a tooltip beside the Sidebar, never over its rows", () => {
   /** An Issue mark half way along a row: 20 wide at x 150, the row at y 140. */
   const mark: TooltipPlacement = {
@@ -941,8 +795,7 @@ describe("a tooltip beside the Sidebar, never over its rows", () => {
   it("starts past the rail, and past its own mark", () => {
     const rail = placed({ width: 248, collapsed: true });
     expect(rail.edge).toBe(40);
-    // The anchor is further right than the rail here; the box is past
-    // whichever is further, so it never covers what it is about.
+    // The mark is further right than the rail here.
     expect(rail.rect.x).toBe(150 + 20 + 6);
     const glyph = tooltipRect(
       WINDOW,
@@ -961,10 +814,21 @@ describe("a tooltip beside the Sidebar, never over its rows", () => {
   it("never flips back over the rows; only the window's edge clamps it", () => {
     const narrow = { width: 420, height: 600 };
     const { rect } = placed({ width: 248, collapsed: false }, narrow);
-    // No room past the column: against the window's edge, not mirrored to
-    // the leading side of the mark.
+    // No room past the column.
     expect(rect.x).toBe(420 - 240 - 4);
     expect(rect.x).toBeGreaterThan(150 - 240);
+  });
+
+  it("ends a box too wide against the window's edge, never larger than it", () => {
+    const at = (size: TooltipPlacement["size"]) =>
+      tooltipRect(WINDOW, { ...mark, size }, 248);
+    const wide = { width: WINDOW.width - 20, height: 40 };
+    expect(at(wide)).toEqual({ x: 16, y: 140, ...wide });
+    expect(at({ width: 4000, height: 3000 })).toEqual({
+      x: 0,
+      y: 0,
+      ...WINDOW,
+    });
   });
 
   it("moves up, and only up, at the foot of the window", () => {
@@ -984,32 +848,34 @@ describe("a tooltip beside the Sidebar, never over its rows", () => {
 describe("a Workspace's tree: its own UI, and each page at its live place", () => {
   // Two terminals side by side on tab 1, a browser on tab 2 also shown,
   // dimmed, at a place on tab 1 under them.
-  const base = split(
-    single({ id: aPageId("t1"), of: "terminal" }),
-    aPageId("t1"),
-    "right",
-    { id: aPageId("t2"), of: "terminal" },
-    { focus: false },
-  );
-  const tabbed = newTab(
-    base,
-    { id: aPageId("p1"), of: "browser", page: aBrowserTabId(1) },
-    false,
-  );
-  const layout = split(
-    tabbed,
-    aPageId("t1"),
-    "down",
-    { id: aPageId("p2"), of: "browser", page: aBrowserTabId(1) },
-    { focus: false },
-  );
+  const web = (pane: string) => ({ id: aPaneId(pane), pageId: WEB });
+  const shown = (pane: string) => ({
+    kind: "page",
+    workspaceId: "wa",
+    paneId: pane,
+    page: {
+      id: pageOfPane(pane),
+      content: { kind: "terminal", ptyId: ptyOfPane(pane) },
+    },
+  });
+  const base = split(single(t("t1")), aPaneId("t1"), "right", t("t2"), {
+    focus: false,
+  });
+  const tabbed = newTab(base, web("p1"), false);
+  const layout = split(tabbed, aPaneId("t1"), "down", web("p2"), {
+    focus: false,
+  });
   const withTree = (
     tree: WorkspaceLayout,
     more: Partial<LayoutInput> = {},
   ): LayoutInput =>
     input({
       trees: [
-        { editorKey: "/a", workspaceId: aWorkspaceId("wa"), layout: tree },
+        {
+          editorKey: "/a",
+          workspaceId: aWorkspaceId("wa"),
+          ...laidWith(tree, { [WEB]: BROWSER }),
+        },
       ],
       ...more,
     });
@@ -1021,38 +887,24 @@ describe("a Workspace's tree: its own UI, and each page at its live place", () =
     const treeRegion = children.find((one) => one.identity.kind === "tree")!;
     expect(treeRegion.visible).toBe(true);
     const places = treePanes(layout, treeRegion.rect);
-    const shown = pages(children);
-    // One region per page: the browser's once, at its live place.
-    expect(shown.map((one) => one.identity)).toEqual([
+    const drawn = pages(children);
+    // The browser's once, at its live place.
+    expect(drawn.map((one) => one.identity)).toEqual([
+      shown("t1"),
+      shown("t2"),
       {
         kind: "page",
         workspaceId: "wa",
-        of: "browser",
-        page: aBrowserTabId(1),
-        pane: "p2",
-      },
-      {
-        kind: "page",
-        workspaceId: "wa",
-        of: "terminal",
-        page: aPageId("t1"),
-        pane: "t1",
-      },
-      {
-        kind: "page",
-        workspaceId: "wa",
-        of: "terminal",
-        page: aPageId("t2"),
-        pane: "t2",
+        paneId: "p2",
+        page: { id: WEB, content: BROWSER },
       },
     ]);
-    const [browser, t1, t2] = shown;
+    const [t1, t2, browser] = drawn;
     // The browser was given its rendering last at p2, on the tab on screen.
-    expect(browser!.rect).toEqual(places[0]!.panes.get(aPageId("p2")));
+    expect(browser!.rect).toEqual(places[0]!.panes.get(aPaneId("p2")));
     expect(browser!.visible).toBe(true);
-    expect(t1!.rect).toEqual(places[0]!.panes.get(aPageId("t1")));
+    expect(t1!.rect).toEqual(places[0]!.panes.get(aPaneId("t1")));
     expect(t1!.rect.y).toBe(treeRegion.rect.y + TAB_STRIP_HEIGHT);
-    // The gap: the inset from the body's edges, and between two panes.
     expect(t1!.rect.x).toBe(treeRegion.rect.x + PANE_INSET);
     expect(t2!.rect.x).toBe(t1!.rect.x + t1!.rect.width + PANE_SEAM);
     expect(t2!.rect.x + t2!.rect.width).toBe(
@@ -1066,34 +918,37 @@ describe("a Workspace's tree: its own UI, and each page at its live place", () =
   });
 
   it("keeps a page on another tab hidden, at its place there", () => {
-    // Shown by no pane of the tab on screen: drawn by its pane on tab 2.
+    // Shown by no pane of the tab on screen.
     const children = windowRegions(withTree(tabbed));
     const treeRect = children.find((one) => one.identity.kind === "tree")!.rect;
     const browser = pages(children).find(
-      (one) => one.identity.kind === "page" && one.identity.of === "browser",
+      (one) =>
+        one.identity.kind === "page" &&
+        one.identity.page.content.kind === "browser",
     )!;
     expect(browser.visible).toBe(false);
     expect(browser.rect).toEqual(
-      treePanes(tabbed, treeRect)[1]!.panes.get(aPageId("p1")),
+      treePanes(tabbed, treeRect)[1]!.panes.get(aPaneId("p1")),
     );
-    // A pane in another tab given it last is no placeholder's rival: the
-    // pane on screen keeps the page.
+    // Given last to a pane in another tab.
     const still = pages(
-      windowRegions(withTree(takeRendering(layout, aPageId("p1")))),
+      windowRegions(withTree(takeRendering(layout, aPaneId("p1")))),
     );
     expect(
       still.find(
-        (one) => one.identity.kind === "page" && one.identity.of === "browser",
+        (one) =>
+          one.identity.kind === "page" &&
+          one.identity.page.content.kind === "browser",
       )!.visible,
     ).toBe(true);
   });
 
   it("shows only the zoomed place's page", () => {
-    const children = windowRegions(withTree(zoom(layout, aPageId("t2"))));
+    const children = windowRegions(withTree(zoom(layout, aPaneId("t2"))));
     const visible = pages(children)
       .filter((one) => one.visible)
-      .map((one) => one.identity.kind === "page" && one.identity.page);
-    expect(visible).toEqual(["t2"]);
+      .map((one) => one.identity.kind === "page" && one.identity.page.id);
+    expect(visible).toEqual([pageOfPane("t2")]);
   });
 
   it("follows a seam being dragged", () => {
@@ -1105,8 +960,7 @@ describe("a Workspace's tree: its own UI, and each page at its live place", () =
       withTree(base, {
         dividing: {
           workspaceId: aWorkspaceId("wa"),
-          tab: 0,
-          path: "",
+          splitId: splitIn(base, 0),
           sizes: [300, room - 300],
         },
       }),
@@ -1119,11 +973,10 @@ describe("a Workspace's tree: its own UI, and each page at its live place", () =
     const room = 1000 - PANE_SEAM;
     const asked = {
       workspaceId: aWorkspaceId("wa"),
-      tab: 0,
-      path: "",
+      splitId: splitIn(base, 0),
       sizes: [880, room - 880],
     };
-    // Nothing is fixed: what was asked for.
+    // Nothing is fixed.
     expect(dividedSizes(base, rect, asked)).toEqual(asked.sizes);
     const [tab] = base.tabs;
     const root = tab!.root;
@@ -1147,32 +1000,21 @@ describe("a Workspace's tree: its own UI, and each page at its live place", () =
     };
     const left = [room - PANE_LEAST_WIDTH, PANE_LEAST_WIDTH];
     expect(dividedSizes(fixed, rect, asked)).toEqual(left);
-    // Laid by them, it stays where it was let go.
+    // Laid by those sizes.
     expect(dividedSizes(fixed, rect, { ...asked, sizes: left })).toEqual(left);
-    // Gone from under the drag: as asked, for main to refuse.
-    expect(dividedSizes(fixed, rect, { ...asked, path: "7" })).toEqual(
-      asked.sizes,
-    );
+    // Gone from under the drag: main refuses it.
+    expect(
+      dividedSizes(fixed, rect, { ...asked, splitId: aSplitId("gone") }),
+    ).toEqual(asked.sizes);
   });
 
   it("gives the keys to the page of the focused place, or to the tree at a placeholder", () => {
-    expect(keyboardChild(withTree(base))).toEqual({
-      kind: "page",
-      workspaceId: "wa",
-      of: "terminal",
-      page: aPageId("t1"),
-      pane: "t1",
+    expect(keyboardChild(withTree(base))).toEqual(shown("t1"));
+    // Two panes of the tab on screen show the browser.
+    const twice = split(layout, aPaneId("t2"), "down", web("p3"), {
+      focus: false,
     });
-    // Two panes of the tab on screen show the browser: the one given it
-    // last draws it, the other is its placeholder.
-    const twice = split(
-      layout,
-      aPageId("t2"),
-      "down",
-      { id: aPageId("p3"), of: "browser", page: aBrowserTabId(1) },
-      { focus: false },
-    );
-    const atPlaceholder = focus(twice, aPageId("p2"));
+    const atPlaceholder = focus(twice, aPaneId("p2"));
     expect(keyboardChild(withTree(atPlaceholder))).toEqual({
       kind: "tree",
       editorKey: "/a",
@@ -1188,18 +1030,20 @@ describe("the status bar", () => {
     keyboard: "editor",
   });
   const size = { width: 1200, height: 800 };
-  const layout = split(
-    single({ id: aPageId("a"), of: "editor", page: 1 }),
-    aPageId("a"),
-    "right",
-    { id: aPageId("t"), of: "terminal" },
-    { focus: true },
-  );
+  const layout = split(single(t("a")), aPaneId("a"), "right", t("t"), {
+    focus: true,
+  });
   const input = (keyboard: LayoutState["keyboard"], picker = false) => ({
     windowSize: size,
     state: { ...state({ kind: "editor", editorKey: "k" }), keyboard },
     picker,
-    trees: [{ editorKey: "k", workspaceId: aWorkspaceId("w"), layout }],
+    trees: [
+      {
+        editorKey: "k",
+        workspaceId: aWorkspaceId("w"),
+        ...laidWith(layout, { [pageOfPane("a")]: EDITOR }),
+      },
+    ],
   });
 
   it("is 24 across the content area, centred between the cards' bottom and the window's, whatever is shown", () => {
@@ -1216,17 +1060,16 @@ describe("the status bar", () => {
         width: content.width,
         height: STATUS_BAR_HEIGHT,
       });
-      // As far under the lowest card (which ends the gap above the
-      // content area's foot) as over the window's edge.
+      // The lowest card ends the gap above the content area's foot.
       const cards = content.y + content.height - PANE_INSET;
       expect(bar.y - cards).toBe(size.height - (bar.y + bar.height));
     }
   });
 
   it("shows the top page of the pane with the keys, and keeps it while the Sidebar or a picker has them", () => {
-    expect(statusPage(input("editor"))).toBe("page:w:terminal:t");
-    expect(statusPage(input("sidebar"))).toBe("page:w:terminal:t");
-    expect(statusPage(input("editor", true))).toBe("page:w:terminal:t");
+    expect(statusPage(input("editor"))).toBe(`page:${pageOfPane("t")}`);
+    expect(statusPage(input("sidebar"))).toBe(`page:${pageOfPane("t")}`);
+    expect(statusPage(input("editor", true))).toBe(`page:${pageOfPane("t")}`);
     expect(
       statusPage({
         windowSize: size,

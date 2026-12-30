@@ -1,14 +1,13 @@
-/** Electron as a window with a page of its own meets it (`pageWindow.ts`), and the page's calls. */
+/** Electron as a window with a page of its own meets it, and the page's calls. */
 
 import { EventEmitter } from "node:events";
 import { beforeEach, vi } from "vitest";
 import { heardIpc } from "../pageIpc.testKit.js";
 import { screen } from "./displays.testKit.js";
 
-/** The session DevHub's pages are in (`pageIpc.ts`). */
 const defaultSession = {};
 
-/** A page of DevHub's at `url`: what its window and the IPC guard ask of it. */
+/** What its window and the IPC guard ask of a page at `url`. */
 export function aPage(url = "") {
 	const mainFrame = { url };
 	return Object.assign(new EventEmitter(), {
@@ -63,7 +62,6 @@ export class FakeWindow extends EventEmitter {
 
 export const windowIpc = heardIpc();
 
-/** For a test's fake `electron`. */
 export const electron = {
 	BrowserWindow: FakeWindow,
 	screen,
@@ -71,7 +69,7 @@ export const electron = {
 	ipcMain: windowIpc.ipc,
 };
 
-/** Every case starts from no window, which is where the app starts, for the file that calls this. */
+/** For the file that calls this: every case starts as the app does. */
 export function eachWithNoWindow(): void {
 	beforeEach(() => {
 		FakeWindow.made.find((one) => !one.destroyed)?.close();

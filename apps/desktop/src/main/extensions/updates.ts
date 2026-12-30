@@ -1,15 +1,15 @@
 /**
- * "v1.3.0 available" in the settings window (`docs/extensions.md`,
- * "Packaging, versions, updates"). Nothing updates by itself: main lists each repository's
- * releases with `gh api` daily and when the settings window opens, and the
- * window's Update button writes `version` ([decision] 5).
+ * Whether a newer release of an extension is there (`docs/extensions.md`,
+ * "Packaging, versions, updates"): said, never taken.
  */
 
+import type { ExtensionKey } from "../../model/page.js";
 import { DAY_MS } from "../../model/clock.js";
 import type { UpdateAsk } from "../../ipc/extensions.js";
 import { failureText } from "../../model/failure.js";
 import { EXTENSION_ASSET, type RunGh } from "./install.js";
 import { programWhy } from "../../model/programSaid.js";
+import { succeeded } from "../../model/endedWords.js";
 
 export type UpdateAnswer =
 	| { readonly kind: "current" }
@@ -48,11 +48,11 @@ export function newestTag(
 
 export async function checkUpdate(
 	gh: RunGh,
-	repository: string,
+	repository: ExtensionKey,
 	installedTag: string,
 ): Promise<UpdateAnswer> {
 	const result = await gh(["api", `repos/${repository}/releases?per_page=30`]);
-	if (result.code !== 0) {
+	if (!succeeded(result)) {
 		return {
 			kind: "unknown",
 			reason: programWhy(result.stderr) || "gh api が失敗しました",
@@ -68,10 +68,6 @@ export async function checkUpdate(
 	return { kind: "available", tag };
 }
 
-/**
- * Asks each repository at most daily, unless told to now (the window
- * opening) or not at all (`known`: the window's first rows).
- */
 export class UpdateChecker {
 	readonly #gh: RunGh;
 	readonly #now: () => number;
@@ -86,7 +82,7 @@ export class UpdateChecker {
 	}
 
 	async check(
-		repository: string,
+		repository: ExtensionKey,
 		installedTag: string,
 		ask: UpdateAsk,
 	): Promise<UpdateAnswer | undefined> {

@@ -1,5 +1,3 @@
-/** The displays a window opens on (`windowPlace.ts`), as Electron's `screen` tells them. */
-
 /** What windows may cover of each display there is, the primary one first. */
 export const displays = {
 	now: [
@@ -7,7 +5,6 @@ export const displays = {
 	] as readonly Electron.Rectangle[],
 };
 
-/** For a test's fake `electron`. */
 export const screen = {
 	getPrimaryDisplay: () => ({ workArea: displays.now[0]! }),
 	getDisplayNearestPoint: ({ x, y }: Electron.Point) => {

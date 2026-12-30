@@ -1,14 +1,8 @@
 // What no Agent works on follows the platform's power saving, and nothing is
-// lost by it (docs/decisions/window.md, 2): DevHub from this checkout on the
-// harness profile (`test/harness/app.mjs`), a conversation streaming and a
-// terminal printing in its window. With another X window focused over it and
-// DevHub's window minimized as a window manager does it (Xvfb has
-// none: `x-minimize.py`), the window's document is throttled (it
-// draws nothing), the terminal's program is not held back, and once the
-// window is seen again it draws at once what came meanwhile: every message
-// of the stream, in order.
-//
-//   scripts/with-xvfb.sh node test/app/background-drawing.mjs   (after the build)
+// lost by it (`docs/decisions/window.md`, 2): with another X window focused
+// over DevHub's and DevHub's minimized, the document is throttled, the
+// terminal's program is not held back, and once the window is seen again it
+// draws at once what came meanwhile.
 import { drawnCount, drawnRate, TRANSCRIPT } from "../harness/onScreen.mjs";
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
@@ -19,34 +13,29 @@ import { trustUnder } from "../harness/app.mjs";
 import { newRun, until, windowOf, xdotool } from "../harness/drive.mjs";
 import { fakeClaudeIn, FAKE_STREAM_PROFILE } from "../harness/profile.mjs";
 
-const run = await newRun("dh-bg-");
+const run = await newRun();
 const { root, paths, port } = run;
 const { check } = run;
 const { drawn } = windowOf(port);
 const here = new URL(".", import.meta.url).pathname;
 appendFileSync(paths.settings, FAKE_STREAM_PROFILE);
 
-// What DevHub runs as `claude` besides the Agent: the harness's fake.
 const bin = fakeClaudeIn(root);
 
 const app = await run.start({
   env: { PATH: `${bin}:${process.env.PATH}` },
-  // The profile's folders trusted, so the Agent starts without asking.
   seed: (userData) => {
     trustUnder(userData, root);
   },
 });
 
-/** A window minimized or restored as a window manager does (`x-minimize.py`). */
+/** As a window manager does it: Xvfb has none (`x-minimize.py`). */
 const minimize = (window, how) =>
   execFileSync("python3", [join(here, "x-minimize.py"), window, how], {
     env: process.env,
   });
 
-/**
- * A document's frames, timer ticks (every 10 ms), what it changed in its
- * DOM, and what it is told of its visibility: counted from the first call.
- */
+/** Timer ticks are every 10 ms; all is counted from the first call. */
 const COUNT = drawnCount(
   "changes: 0",
   `new MutationObserver((records) => { drawn.changes += records.length; })
@@ -58,7 +47,6 @@ try {
   const doc = await drawn();
   const devhub = xdotool("getwindowfocus");
 
-  // A Workspace, its terminal printing, an Agent streaming in it.
   app.cli([paths.workspaceA], paths.workspaceA);
   app.newTab(paths.workspaceA);
   await sleep(3000);
@@ -78,7 +66,6 @@ try {
     `i=0; while :; do i=$((i+1)); echo "line $i"; echo $i > ${join(root, "count.new")}; mv ${join(root, "count.new")} ${join(root, "count")}; sleep 0.02; done`,
     "Enter",
   );
-  // Not waited for: the Agent is told to work, and works on.
   const told = spawn(
     app.cliPath,
     [
@@ -104,7 +91,6 @@ try {
   let said = "";
   told.stdout.on("data", (d) => (said += d));
   told.stderr.on("data", (d) => (said += d));
-  // Its conversation in front, as a person opens it from the Sidebar.
   await until("the Agent's row", () =>
     doc.evaluate(`(() => {
       const row = document.querySelector('button[data-tree-item-id^="agent:"]');
@@ -125,7 +111,7 @@ try {
       `${error.message}; devhub said: ${said}; drawn: ${await doc.evaluate(`document.body.innerText.slice(-800) + ' | transcripts: ' + [...document.querySelectorAll(${JSON.stringify(TRANSCRIPT)})].map((one) => one.getBoundingClientRect().width + ':' + one.textContent.slice(0, 200)).join(' / ')`)}`,
     );
   });
-  /** How many lines the terminal's program has printed: 0 before its first. */
+  /** 0 before its first. */
   const counted = () => {
     let text;
     try {
@@ -158,7 +144,6 @@ try {
   );
 
   await doc.evaluate(COUNT);
-  /** The document's rates over two seconds now. */
   const rate = async () => {
     const before = await doc.evaluate(COUNT);
     const started = Date.now();
@@ -169,7 +154,6 @@ try {
   console.log(`# in front: ${JSON.stringify(front)}`);
   assert.ok(front.frames >= 20, "drawn in front");
 
-  // Another window: an xterm, the person's other app, over DevHub's.
   other = spawn("xterm", ["-geometry", "200x60+0+0", "-e", "sleep", "600"], {
     env: { DISPLAY: process.env.DISPLAY, PATH: process.env.PATH },
     stdio: "ignore",

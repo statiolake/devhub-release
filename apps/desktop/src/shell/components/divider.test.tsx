@@ -1,18 +1,11 @@
 // @vitest-environment jsdom
 
-/**
- * A divider (`Divider.tsx`) and what it follows the pointer by
- * (`window/pointerDrag.ts`): it moves by what the pointer has moved since it
- * took hold, for as long as the pointer is held and whatever else happens in
- * the window meanwhile, and what is drawn when the pointer lets go stays.
- */
-
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { drawnAt } from "../cssZoom.testKit";
 import { Divider } from "./Divider";
-import { pressAt } from "../pointer.testKit.js";
+import { pointerDoes, pressAt } from "../pointer.testKit.js";
 
 beforeAll(() => {
   // jsdom has no pointer capture; a divider only asks for it.
@@ -40,16 +33,8 @@ function drawn(axis: "row" | "column" = "row") {
     press: (more: PointerEventInit = {}) =>
       pressAt(handle, 500, 40, { buttons: 1, ...more }),
     /** The rest of the drag, wherever in the window it is heard. */
-    at: (type: string, more: PointerEventInit = {}) => {
-      act(() => {
-        window.dispatchEvent(
-          new PointerEvent(type, {
-            pointerId: 1,
-            buttons: type === "pointermove" ? 1 : 0,
-            ...more,
-          }),
-        );
-      });
+    at: (type: string, more?: PointerEventInit) => {
+      pointerDoes(window, [type, more]);
     },
   };
 }

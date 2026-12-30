@@ -1,19 +1,11 @@
 /**
- * DevHub's own ssh — the binary in `out/openssh`, not a fake — against a real
- * sshd on this machine (`docs/remote-ssh.md`, "DevHub's own ssh").
+ * DevHub's own ssh against a real sshd on this machine (`docs/remote-ssh.md`,
+ * "DevHub's own ssh"): the only place the pinned binary meets a server before a
+ * person's machine does, so what is missing is a failure, never a skip.
  *
- * The sshd is the operating system's (`/usr/sbin/sshd`: openssh-server, which
- * `scripts/test-local.sh` provisions on Linux; the system's on a Mac), started
- * as whoever runs the tests on a free port of 127.0.0.1, with a host key and
- * an authorized key made here. It is a test fixture, never what DevHub runs.
- * The client is reached through a wrapper that adds `-F <config>`, so the
- * person's `~/.ssh/config` and the system's `ssh_config` are never read; the
- * wrapper is what `SshRuntime` is given, as it would be given `out/openssh/
- * bin/ssh`.
- *
- * No sshd, no bundled ssh, or a test user with no login shell is a failure,
- * never a skip: this is the only place the pinned binary meets a server
- * before a person's Mac does.
+ * The sshd is the operating system's, a fixture and never what DevHub runs. The
+ * client is reached through a wrapper that adds `-F <config>`, so the person's
+ * `~/.ssh/config` and the system's `ssh_config` are never read.
  */
 
 import { FAKE_ENVIRONMENT } from "./sshRuntime.testKit.js";
@@ -21,24 +13,15 @@ import { freePort, listenOnLoopback } from "../loopback.js";
 import { aTmuxRuntime } from "../terminal/tmux.testKit.js";
 import { aPtySpec } from "../pty/ptyServer.testKit.js";
 import { answersVersion, versionAnswer } from "../shell/toolVersion.js";
-import { anAgentId, aWorkspaceId, aPageId } from "../../model/ids.testKit.js";
+import { aPtyId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { accessSync, constants, existsSync } from "node:fs";
-import {
-	chmod,
-	mkdir,
-	mkdtemp,
-	readFile,
-	realpath,
-	rm,
-	writeFile,
-} from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, connect } from "node:net";
 import { networkInterfaces, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NamedFailure } from "../../model/failure.js";
-import { makeSocketDir } from "../../model/scratch.testKit.js";
 import { devhubProduct } from "../product.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, socketName } from "../terminal/ports.js";
@@ -59,6 +42,7 @@ import { TmuxMachineStream } from "../pty/tmux/machineStream.js";
 
 import { bundledTmux } from "../terminal/bundledTmux.js";
 import { anExec } from "./runtime.testKit.js";
+import { makeSocketDir, makeTempDir } from "../../model/temp.testKit.js";
 
 const SSHD = "/usr/sbin/sshd";
 const SSH = bundledSshPath();
@@ -98,9 +82,8 @@ function run(
 }
 
 /**
- * A wrapper that runs DevHub's ssh with `config` as its only configuration,
- * named `ssh` in a directory of its own (so `sshHelperEnvironment` names
- * helpers beside it that are not there: nothing here needs one).
+ * Named `ssh` in a directory of its own, so `sshHelperEnvironment` names
+ * helpers beside it that are not there: nothing here needs one.
  */
 async function client(name: string, config: string): Promise<string> {
 	const directory = join(scratch, name, "bin");
@@ -117,7 +100,6 @@ async function client(name: string, config: string): Promise<string> {
 	return wrapper;
 }
 
-/** The `Host` blocks every client config here starts from. */
 function hosts(extra = ""): string {
 	const common = [
 		"  HostName 127.0.0.1",
@@ -139,7 +121,7 @@ function runtimeOver(
 	wrapper: string,
 	host: string,
 ): { runtime: SshRuntime; controlDirectory: string } {
-	const controlDirectory = join(makeSocketDir("real"), "c");
+	const controlDirectory = join(makeSocketDir(), "c");
 	return {
 		runtime: new SshRuntime({
 			host,
@@ -157,7 +139,6 @@ function exec(runtime: SshRuntime, argv: readonly string[]) {
 
 beforeAll(async () => {
 	forgetSshClients();
-	// Failures, never skips.
 	accessSync(SSH, constants.X_OK);
 	if (!existsSync(SSHD)) {
 		throw new Error(
@@ -172,7 +153,7 @@ beforeAll(async () => {
 				"scripts/test-local.sh provision, which gives the test user /bin/sh",
 		);
 	}
-	scratch = await mkdtemp(join("/tmp", "dh-sshd-"));
+	scratch = makeSocketDir();
 	port = await freePort();
 	bannerPort = await freePort();
 	const keygen = async (file: string) => {
@@ -237,7 +218,6 @@ beforeAll(async () => {
 	sshd.stderr?.on("data", (chunk: Buffer) => {
 		sshdLog += chunk.toString("utf8");
 	});
-	// Up when both ports answer.
 	for (const wanted of [port, bannerPort]) {
 		const started = Date.now();
 		for (;;) {
@@ -261,8 +241,6 @@ beforeAll(async () => {
 afterAll(async () => {
 	sshd?.kill();
 	forgetSshClients();
-	if (scratch !== undefined)
-		await rm(scratch, { recursive: true, force: true });
 });
 
 describe("DevHub's own ssh, against a real sshd", () => {
@@ -353,9 +331,8 @@ describe("DevHub's own ssh, against a real sshd", () => {
 		expect(after.code).toBe(255);
 	}, 60_000);
 
-	// The PTY server on a host (`docs/remote-ssh.md`): its tmux driven over
-	// this ssh, and the machine's stream one control client on an ssh
-	// session's pipes, as `machineWatch.ts` opens it.
+	// The machine's stream is one control client on an ssh session's pipes, as
+	// `machineWatch.ts` opens it.
 	it("runs the PTY server on a host: a PTY spawned, typed to, read, streamed and killed over ssh", async () => {
 		const tmux = bundledTmux();
 		if (tmux === undefined)
@@ -363,7 +340,7 @@ describe("DevHub's own ssh, against a real sshd", () => {
 		const wrapper = await client("pty", hosts());
 		const { runtime: host } = runtimeOver(wrapper, "real");
 		const environment = await host.environment();
-		const root = await realpath(await mkdtemp(join(scratch, "pty-root-")));
+		const root = makeTempDir("pty-root-");
 		const socket = `dhsshpty${String(process.pid)}`;
 		const runtime = aTmuxRuntime(
 			{ home: root, socket, tmux },
@@ -384,7 +361,7 @@ describe("DevHub's own ssh, against a real sshd", () => {
 		try {
 			await server.spawn(
 				aPtySpec({
-					id: anAgentId("rssh00001"),
+					id: aPtyId("rssh00001"),
 					owner: { kind: "terminal" },
 					workspaceId: aWorkspaceId("550e8400-e29b-41d4-a716-446655440000"),
 					root,
@@ -396,7 +373,7 @@ describe("DevHub's own ssh, against a real sshd", () => {
 				}),
 			);
 			const listed = await server.list();
-			expect(listed.map((one) => [one.id, one.kind, one.cwd])).toEqual([
+			expect(listed.map((one) => [one.id, one.owner.kind, one.cwd])).toEqual([
 				["rssh00001", "terminal", root],
 			]);
 
@@ -429,15 +406,16 @@ describe("DevHub's own ssh, against a real sshd", () => {
 					kill: () => child.kill(),
 				},
 				ended: () => undefined,
+				configRefused: () => undefined,
 				anomaly: (text) => anomalies.push(text),
 			});
 			try {
 				let seen = "";
-				const watched = await stream.watch(aPageId("rssh00001"), (event) => {
+				const watched = await stream.watch(aPtyId("rssh00001"), (event) => {
 					if (event.kind === "output")
 						seen += new TextDecoder().decode(event.bytes);
 				});
-				void stream.input(aPageId("rssh00001"), {
+				void stream.input(aPtyId("rssh00001"), {
 					kind: "text",
 					text: "over ssh\r",
 				});
@@ -448,10 +426,10 @@ describe("DevHub's own ssh, against a real sshd", () => {
 					await new Promise((resolve) => setTimeout(resolve, 50));
 				}
 				expect(
-					(await server.text(aPageId("rssh00001"), "screen")).screen,
+					(await server.text(aPtyId("rssh00001"), { kind: "screen" })).screen,
 				).toContain("heard: over ssh");
 				watched.dispose();
-				await server.kill(aPageId("rssh00001"));
+				await server.kill(aPtyId("rssh00001"));
 				expect(await server.list()).toEqual([]);
 				expect(anomalies).toEqual([]);
 			} finally {
@@ -532,8 +510,8 @@ describe("DevHub's own ssh, against a real sshd", () => {
 	}, 30_000);
 
 	it("knows GSSAPI, as the OS's own ssh does, and says nothing of it", async () => {
-		// Q5: linked against the OS's Kerberos on both platforms, so a
-		// distribution's own `GSSAPIAuthentication yes` is an option it knows.
+		// Linked against the OS's Kerberos on both platforms, so a distribution's own
+		// `GSSAPIAuthentication yes` is an option it knows.
 		const wrapper = await client(
 			"gssapi",
 			hosts(
@@ -553,9 +531,8 @@ describe("DevHub's own ssh, against a real sshd", () => {
 
 	it("reads this machine's own ssh_config without a word, on the argv DevHub runs", async () => {
 		// No `-F`: the system's `/etc/ssh/ssh_config` (Ubuntu's sets
-		// GSSAPIAuthentication) and the user's are read, as for a person's
-		// host. Only what reaching this sshd needs is added, as options.
-		const directory = join(makeSocketDir("real-system"), "c");
+		// GSSAPIAuthentication) and the user's are read, as for a person's host.
+		const directory = join(makeSocketDir(), "c");
 		await mkdir(directory, { recursive: true, mode: 0o700 });
 		const reach = [
 			...sshOptionArgv(directory),
@@ -591,11 +568,9 @@ describe("DevHub's own ssh, against a real sshd", () => {
 	}, 30_000);
 
 	it("stops a master an earlier ssh left, and its live session runs on", async () => {
-		// §7: a master made outside DevHub's sweep (no stamp), with a session
-		// open on it. `-O stop` stops the master listening; the session ends
-		// on its own, whole.
+		// A master made outside DevHub's sweep (no stamp), with a session open on it.
 		const wrapper = await client("sweep", hosts());
-		const directory = makeSocketDir("sweep-real");
+		const directory = makeSocketDir();
 		const socket = join(directory, "earlier");
 		const master = await run(wrapper, [
 			"-o",
@@ -626,7 +601,6 @@ describe("DevHub's own ssh, against a real sshd", () => {
 				{},
 			),
 		).toEqual([]);
-		// Nothing new is adopted: the socket is gone at once.
 		expect(existsSync(socket)).toBe(false);
 		const ended = await session;
 		expect(ended.stdout).toBe("survived\n");

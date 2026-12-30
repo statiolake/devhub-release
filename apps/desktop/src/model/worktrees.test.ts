@@ -22,8 +22,7 @@ describe("a worktree's directory", () => {
   });
 
   it("is the Issue's whatever the branch is called", () => {
-    // A branch renamed once the work has a name is still the same work, and
-    // checking it out again must not propose a second folder for it.
+    // Renamed once the work has a name, and checked out again.
     expect(
       worktreeDirectory(
         "/projects/widget",
@@ -37,8 +36,7 @@ describe("a worktree's directory", () => {
   });
 
   it("is the Issue's for a pull request whose branch names the Issue", () => {
-    // Pull request #130 is the work on Issue #128: reviewing it goes back to
-    // the folder the Issue was worked in.
+    // Pull request #130 is the work on Issue #128.
     const pull = { kind: "pull", number: 130 } as const;
     expect(worktreeFolderLabel(pull, "feature/128-short-name")).toBe("128");
     expect(
@@ -55,14 +53,13 @@ describe("a worktree's directory", () => {
   });
 
   it("does not read an Issue's number from its branch", () => {
-    // An Issue is its own number; a linked branch GitHub made for it may
-    // carry another, or none.
+    // A linked branch GitHub made for the Issue may carry another number, or
+    // none.
     expect(worktreeFolderLabel(ISSUE_128, "feature/9-crash")).toBe("128");
   });
 
   it("names a tracker's Issue with its repository, apart from the checkout's own number", () => {
-    // acme/tracker#111 worked on in a clone of widget: `widget_111`
-    // is the folder of widget's own #111.
+    // In a clone of widget, whose own #111 has the folder `widget_111`.
     const tracker = { kind: "issue", number: 111 } as const;
     const branch = "feature/acme/tracker#111-naming";
     expect(worktreeFolderLabel(tracker, branch)).toBe("acme-tracker-111");
@@ -72,7 +69,7 @@ describe("a worktree's directory", () => {
     expect(branchWorktreeDirectory("/projects/widget", branch)).toBe(
       "/projects/widget_acme-tracker-111",
     );
-    // Its pull request in the code repository is reviewed in the same folder.
+    // Its pull request in the code repository.
     expect(worktreeFolderLabel({ kind: "pull", number: 130 }, branch)).toBe(
       "acme-tracker-111",
     );
@@ -90,13 +87,6 @@ describe("a worktree's directory", () => {
   });
 });
 
-/**
- * The one question behind "close": does closing this delete a folder?
- *
- * Both halves of DevHub read it — main to decide what to do, the sidebar to
- * decide what its button says it will do — so the two cannot disagree about
- * what a click is about to destroy.
- */
 describe("whether closing a workspace deletes its worktree", () => {
   it("does not, for a folder git knows nothing about", () => {
     expect(closingDeletesWorktree(undefined, "/projects/widget")).toBe(false);
@@ -104,7 +94,6 @@ describe("whether closing a workspace deletes its worktree", () => {
   });
 
   it("does not, for the repository itself", () => {
-    // Removing the main worktree is not a close, it is losing the repository.
     expect(
       closingDeletesWorktree(
         { mainWorktree: "/projects/widget", worktree: "/projects/widget" },
@@ -123,8 +112,6 @@ describe("whether closing a workspace deletes its worktree", () => {
   });
 
   it("does not, for a folder merely inside a worktree", () => {
-    // `git worktree remove` takes the checkout's root, so removing from a row
-    // three directories down would delete the whole checkout around it.
     expect(
       closingDeletesWorktree(
         { mainWorktree: "/projects/other", worktree: "/projects/widget" },

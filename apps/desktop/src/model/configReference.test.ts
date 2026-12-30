@@ -106,7 +106,6 @@ function contextFor(
   return { path, base };
 }
 
-/** A file with `key` saying `example`; undefined: everything but the key. */
 function documentWith(
   key: string,
   example: string | undefined,
@@ -136,7 +135,6 @@ function documentWith(
   return document;
 }
 
-/** A path the parser checks, in the reference's spelling. */
 function normalized(prefix: string): string {
   const plain = prefix.replace(/\[\d+\]/gu, "[]");
   if (plain.startsWith("themes.")) return "themes.*";
@@ -169,7 +167,6 @@ describe("the /devhub-config reference", () => {
   it("states the real default", () => {
     for (const entry of entries) {
       if (entry.default === undefined) continue;
-      // The one key every file has to say: what is stated is what DevHub writes.
       if (entry.key === "version") {
         expect(() =>
           interpretConfig(documentWith("version", undefined)),
@@ -181,7 +178,6 @@ describe("the /devhub-config reference", () => {
         entry.key,
       ).toEqual(interpretConfig(documentWith(entry.key, undefined)));
     }
-    // Without its table either, for a key of a table that is always there.
     const defaults = defaultConfig();
     for (const { key, default: stated } of entries)
       if (stated !== undefined && !/\[\]|\*/u.test(key))
@@ -208,12 +204,15 @@ describe("the /devhub-config reference", () => {
       for (const key of keys)
         real.add(prefix === "" ? key : `${prefix}.${key}`);
     const text = configSkillText("/x/bin/devhub");
-    // The triggers are names, like a theme's: said in the skill's prose.
     for (const trigger of ACTION_TRIGGERS) expect(text).toContain(trigger);
     const whole = entries
       .filter(({ key }) => {
         const one = declaredAt(SETTINGS_FILE, key.split("."));
-        return one !== undefined && "each" in one && !("schema" in one.each);
+        return (
+          one !== undefined &&
+          one.kind === "named" &&
+          one.each.kind !== "setting"
+        );
       })
       .map(({ key }) => key);
     const undocumented = [...real].filter(
@@ -251,7 +250,6 @@ describe("the /devhub-config reference", () => {
   it("has every permission among its keys, each saying what a value DevHub cannot read gives", () => {
     // A line of the parser's list that names no key the file takes closes
     // nothing: the key it meant would read as its default.
-    // Each line's strictest value, as the notice writes it (`key = value`).
     const strictest = new Set(
       closedPermissions()
         .split("、")
@@ -350,7 +348,6 @@ describe("settings check", () => {
     expect(checkSettingsText("").problem).toBe(
       "version: この DevHub が読めないスキーマバージョンが書かれています。（unsupported_version）",
     );
-    // A bad value is that entry left out, the rest read.
     expect(
       checkSettingsText('version = 4\n[appearance]\nmode = "dim"\n'),
     ).toEqual({
@@ -359,14 +356,12 @@ describe("settings check", () => {
         'appearance.mode: 書けるのは "auto"、"light"、"dark" のいずれかです。（invalid_appearance）',
       ],
     });
-    // A retired key is refused by name, saying why it went and what to do.
     expect(
       checkSettingsText('version = 4\n[general]\neditor = "code"\n')
         .leftOut?.[0],
     ).toMatch(
       /^general\.editor は使われなくなりました。.*このキーは削除してください。（retired_key）$/u,
     );
-    // Not TOML: the file whole, with its line.
     const unread = checkSettingsText("[general\n");
     expect(unread.ok).toBe(false);
     expect(unread.problem).toMatch(

@@ -1,10 +1,16 @@
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
-import { UNCOMMITTED } from "../../model/closeInspection.js";
+import { UNCOMMITTED } from "../../model/workAtRisk.js";
 import { subjectKey } from "../../model/subject.js";
 import { agentOfTask } from "../../model/taskAgents.js";
 import { shortId, agentMark, nameOrId } from "../../model/idNames.js";
-import { eventOf, exhausted, isReached } from "../../model/taskMoment.js";
-import type { AgentId } from "../../model/ids.js";
+import {
+	eventOf,
+	exhausted,
+	isReached,
+	type TaskMoment,
+} from "../../model/taskMoment.js";
+import type { TaskNumber } from "../../model/orchestrationNumbers.js";
+import type { AgentId, TaskId } from "../../model/ids.js";
 import { failureText } from "../../model/failure.js";
 import { escalationRef } from "../../model/raised.js";
 import {
@@ -14,7 +20,7 @@ import {
 	conditionAlone,
 	marksText,
 } from "../../model/condition.js";
-import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
+import { taskMark } from "../../model/orchestrationNumbers.js";
 import { linkName } from "../../model/github.js";
 import { basename } from "node:path";
 import { toldLine } from "../../model/turns.js";
@@ -46,10 +52,9 @@ import {
 	recordOf,
 	type TaskHolder,
 } from "../../model/taskPresence.js";
-import type { TaskMoment } from "../../model/taskMoment.js";
 import { holdWords } from "../../model/wait.js";
 import { judge, type LoopAction } from "../../model/loop.js";
-import { TROUBLE_BUTTONS } from "../../model/troubles.js";
+import { TROUBLE_BUTTONS, CLOSES_THE_REPORT } from "../../model/troubles.js";
 import { placementWords } from "../../model/projectWorkflow.js";
 import { overridingTrouble } from "../../model/forMaster.js";
 import type { DevhubRaise, DevhubRaised } from "../../model/escalationRules.js";
@@ -64,16 +69,17 @@ import type {
 import type { ForkPool } from "./forks.js";
 import type { MemberWords } from "./memberWords.js";
 import type { Members } from "./members.js";
+import { BRANCH_STAYS } from "../../model/verbCards.js";
 
 export interface TaskTellingPorts
 	extends Pick<OrchestratorLoop, "now" | "observe" | "publish"> {
-	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
 		"log" | "agent" | "agents" | "lastWords" | "transcript"
 	>;
 	readonly store: Pick<
 		TaskStore,
+		| "taskMark"
 		| "off"
 		| "orchestratorAgentId"
 		| "raiseByDevhub"
@@ -96,19 +102,16 @@ export interface TaskTellingPorts
 }
 
 /**
- * What is said about a task, to whom, and when it goes further: the event in
- * flight told on its next rung (its member, the leader, the person), and
- * what the leader did not settle raised to the person. Kept here is the
- * words read back for a report on its way, and the leader last seen.
+ * What is said about a task, to whom, and when it goes further
+ * (docs/orchestrator.md, "The ladder").
  */
 export class TaskTelling {
 	constructor(private readonly ports: TaskTellingPorts) {}
 
 	/**
-	 * Whether `row` can go on from where it stands: not while a turn in the
-	 * pool says it (said, and counted, when that turn is over:
-	 * `ForkPool.carries`), nor once it has gone up the ladder to the person
-	 * (`Ledger.raisedAlready`): its escalation is where it is now.
+	 * Not while a turn in the pool says it (counted when that turn is over), nor
+	 * once it has gone up the ladder to the person: its escalation is where it is
+	 * now.
 	 */
 	#goesOn(row: Row): boolean {
 		return (
@@ -116,20 +119,14 @@ export class TaskTelling {
 		);
 	}
 
-	/** The rows of `rows` not told yet by `via` (`rowsUntold`) that can go on. */
 	leaderDue(rows: readonly Row[], via: KindRule["via"]): readonly Row[] {
 		return rowsUntold(rows, via).filter((one) => this.#goesOn(one));
 	}
 
 	/**
-	 * The loop's `tell` (docs/orchestrator.md, "The ladder"): task `task`'s
-	 * event in flight told on its next rung, once — the member (the fact
-	 * alone, a member's run; counted once its CLI took it), the leader (a
-	 * leader turn: the fact for an event that starts with the leader, the
-	 * audit for one the member did not react to; counted once that turn is
-	 * over, `LeaderTurns.#turnOver`), or the master (a blocking trouble on the task,
-	 * by rule). The row is read again here: one gone, or on another rung,
-	 * since the pass decided is not told.
+	 * Task `task`'s event in flight told on its next rung, once. The row is read
+	 * again here: one gone, or on another rung, since the pass decided is not
+	 * told.
 	 */
 	tell(
 		task: Task,
@@ -147,7 +144,7 @@ export class TaskTelling {
 					task,
 					this.#factText(row),
 					action.hold === undefined ? undefined : holdWords(action.hold),
-					// An event the master can mute: how to ask is said with it.
+					// How to ask to mute it is said with it.
 					isRowKind(row.kind) ? row.kind : undefined,
 				);
 				this.ports.memberWords.toMember(
@@ -175,7 +172,7 @@ export class TaskTelling {
 					},
 				);
 				this.ports.host.log(
-					`[event] ${taskMark(task.id)}: ${row.kind} to its member ${shortId(member.agentId)}`,
+					`[event] ${taskMark(task.number)}: ${row.kind} to its member ${shortId(member.agentId)}`,
 				);
 				return;
 			}
@@ -183,13 +180,13 @@ export class TaskTelling {
 				const text = this.#leaderRungText(task, row);
 				const sent = this.ports.events.turn({
 					type: "task.notice",
-					task: { id: task.id, title: task.title },
+					task: { id: task.id, number: task.number, title: task.title },
 					text,
 					conditions: [conditionOf(row)],
 				});
 				if (!sent) return;
 				this.ports.host.log(
-					`[event] ${taskMark(task.id)}: ${row.kind} to the leader${told(row) ? " (it stands after the member's turn on it: the audit)" : ""}`,
+					`[event] ${taskMark(task.number)}: ${row.kind} to the leader${told(row) ? " (it stands after the member's turn on it: the audit)" : ""}`,
 				);
 				return;
 			}
@@ -200,28 +197,22 @@ export class TaskTelling {
 	}
 
 	/**
-	 * What row `row` says: the fact and the one next step
-	 * (docs/orchestrator.md, "A notification is a fact and the one next
-	 * step"). When it was read is no one's business but the audit's
-	 * (`member_ignored`, which says when the member was told).
+	 * The fact and the one next step. When it was read is no one's business but
+	 * the audit's (`member_ignored`).
 	 */
 	#factText(row: Row): string {
 		return row.text;
 	}
 
 	/**
-	 * The leader's rung of row `row` of task `task`: the fact, for an event
-	 * that starts with the leader; for one its member was told and did not
-	 * react to, the audit (`member_ignored`): its fixed sentence, the
-	 * member's notification as it went, and the member since. One whose turn
-	 * was cut (stopped, or its program ended: the machine restarted) ignored
-	 * nothing, and the leader is told so (`member_cut`).
+	 * The fact, for an event that starts with the leader; else the audit
+	 * (`member_ignored`), or that the member's turn was cut (`member_cut`).
 	 */
 	#leaderRungText(task: Task, row: Row): string {
 		const toMember = row.rungs?.find((one) => one.to === "member");
 		if (toMember === undefined)
 			return injected("leader_notice", {
-				TASK: String(task.id),
+				TASK: String(task.number),
 				TITLE: task.title,
 				KIND: row.kind,
 				WHAT: this.#factText(row),
@@ -243,7 +234,7 @@ export class TaskTelling {
 				one.reading.lastTurn?.outcome === "interrupted",
 		);
 		return injected(cut ? "member_cut" : "member_ignored", {
-			TASK: String(task.id),
+			TASK: String(task.number),
 			TITLE: task.title,
 			AT: new Date(toMember.at).toISOString(),
 			TOLD: toldLine(toMember.text),
@@ -252,15 +243,13 @@ export class TaskTelling {
 	}
 
 	/**
-	 * The master's rung of event `row` of task `taskId`: nobody on its
-	 * ladder made it untrue, read fresh — DevHub raises a blocking trouble
-	 * report on the task, by rule (`unsettledEvent`: the event, every rung
-	 * told, the facts DevHub believes). The task's error state: nothing is
-	 * told about it until the person handles the report.
+	 * The master's rung: nobody on its ladder made it untrue, read fresh. The
+	 * task's error state: nothing is told about it until the person handles the
+	 * report.
 	 */
 	#raiseUnsettled(taskId: TaskId, row: Row): void {
-		// Raised with the last words of those it told, read first: not
-		// raised until they are (`#wordsBefore`), so no report goes without.
+		// The last words of those it told are read first (`#wordsBefore`), so no
+		// report goes without.
 		const words = this.#wordsBefore(row);
 		if (words === undefined) return;
 		const task = this.ports.store.task(taskId);
@@ -269,8 +258,8 @@ export class TaskTelling {
 			`読んだ時刻: ${clockTime(this.ports.rereads().readAt(taskId), now)}`,
 			...(task === undefined ? [] : this.#believed(task)),
 		];
-		// The report is the person's to read: the kind, the ids and the exact
-		// times are the journal's.
+		// The report is the person's to read: the kind, the ids and the exact times
+		// are the journal's.
 		this.ports.host.log(
 			`[trouble.unsettled] ${subjectKey(row.subject)}: ${conditionSaid(row)}; told: ${(
 				row.rungs ?? []
@@ -283,11 +272,11 @@ export class TaskTelling {
 		);
 		const names = this.ports.members.agentNames();
 		const condition = conditionAlone(row);
-		// The person's handling of it is another there (`KindRule.reportAgain`):
-		// its 「再試行」 runs the cleanup again (`TaskEndings.retryHeld`).
+		// Its 「再試行」 runs the cleanup again.
 		const held = row.kind === "cleanup_leftovers" && task !== undefined;
 		const said = unsettledEvent(
 			row,
+			task?.number,
 			facts,
 			words,
 			{
@@ -297,7 +286,7 @@ export class TaskTelling {
 					(task === undefined ? undefined : agentOfTask(task, id)?.name),
 			},
 			held
-				? heldReportCan(taskId, task.cleanupHold?.leftovers ?? [])
+				? heldReportCan(task.number, task.cleanupHold?.leftovers ?? [])
 				: undefined,
 		);
 		this.ports.troubles().raiseByDevhub({
@@ -307,18 +296,15 @@ export class TaskTelling {
 			...said,
 			condition,
 		});
-		this.#wordsRead.delete(conditionKey(row));
+		this.forgetWords(row);
 		this.ports.host.log(
-			`[event] ${taskMark(taskId)}: ${row.kind} not settled by the member nor the leader: a trouble raised`,
+			`[event] ${this.ports.store.taskMark(taskId)}: ${row.kind} not settled by the member nor the leader: a trouble raised`,
 		);
 	}
 
 	/**
-	 * The words each agent told on row `row`'s rungs said back, read for the
-	 * master's rung (`lastWordsSection`): kept
-	 * on the rung when its turn was read over (a leader's fork), else read
-	 * from the agent's conversation (`lastWords`). Undefined while a read
-	 * runs — the pass after it raises; one lost with a restart is read again
+	 * The words each agent told on row `row`'s rungs said back. Undefined while a
+	 * read runs — the pass after it raises; one lost with a restart is read again
 	 * by the next pass (level). A read that fails is said, never left out.
 	 */
 	#wordsBefore(row: Row): readonly (ToldWords | undefined)[] | undefined {
@@ -382,7 +368,6 @@ export class TaskTelling {
 		return undefined;
 	}
 
-	/** Each row's told agents' words, read or being read for its master's rung (`#wordsBefore`). */
 	readonly #wordsRead = new Map<
 		string,
 		{
@@ -391,11 +376,7 @@ export class TaskTelling {
 		}
 	>();
 
-	/**
-	 * What DevHub believes of task `task`'s cards, a line each, as last read:
-	 * each card's class and the workflow's reading (where the Issue is, and
-	 * the step it reads in, or why none is decided).
-	 */
+	/** As last read, a line each. */
 	#believed(task: Task): readonly string[] {
 		const cards = this.ports.cards.cardsOf(task);
 		const workflow = cards.workflow;
@@ -413,11 +394,8 @@ export class TaskTelling {
 	}
 
 	/**
-	 * Task `task`'s requests the leader's one turn did not settle — a
-	 * screening with no verdict, a member's question unanswered — at their
-	 * master's rung (`nextRung`): a question goes to the person as the
-	 * question it is (`#forwardExhausted`); a screening is DevHub's to have
-	 * misread, a blocking trouble. The loop's `raise`.
+	 * A question goes to the person as the question it is; a screening with no
+	 * verdict is DevHub's to have misread, a blocking trouble.
 	 */
 	raiseExhausted(moment: TaskMoment): void {
 		const { task } = moment;
@@ -431,10 +409,6 @@ export class TaskTelling {
 		}
 	}
 
-	/**
-	 * The rows of `moment`'s task that `actions` are about to tell someone on: what
-	 * GitHub is read again for first (`CardRereads.freshBefore`).
-	 */
 	rowsTold(moment: TaskMoment, actions: readonly LoopAction[]): readonly Row[] {
 		const event = eventOf(moment);
 		return actions.flatMap((one) =>
@@ -447,22 +421,17 @@ export class TaskTelling {
 	}
 
 	/**
-	 * DevHub's escalation `raise` — a member's live request only the master
-	 * can answer (a CLI's prompt or question, a usage limit, a `browser
-	 * ask`, a question the leader forwards) — shown at once
-	 * (`raiseByDevhub`): nothing while one stands for its condition; else on
-	 * its task, where it outranks any other escalation and waits behind an
-	 * older live request (the store's precedence, `model/forMaster.ts`); about no task, on a tracking task
-	 * made for it. Nothing retreats elsewhere. `level`: a rule that reads its
-	 * condition each pass, raised through the judgment with the member's own
-	 * state set aside (`judge`): not while the person talks with the member,
-	 * nor while the task is otherwise active (the person's answer on
-	 * its way — the same request is never answered twice —, a leader turn
-	 * about it); it raises the pass the task is quiescent if the condition
-	 * still holds then. **Not raised while a trouble stands on its task**
-	 * (`overridingTrouble`, `model/forMaster.ts`: a trouble is stronger, and
-	 * never shown beside one): undefined, raised by its rule's next reading
-	 * once the report is handled.
+	 * DevHub's escalation `raise` — a member's live request (`model/forMaster.ts`)
+	 * — shown at once: nothing while one stands for its condition; else on its
+	 * task, or on a tracking task made for it. Nothing retreats elsewhere.
+	 * `level`: a rule that reads its condition each pass, raised through the
+	 * judgment with the member's own state set aside (`judge`): not while the
+	 * person talks with the member, nor while the task is otherwise active (the
+	 * person's answer on its way — the same request is never answered twice —, a
+	 * leader turn about it); it raises the pass the task is quiescent if the
+	 * condition still holds then. Undefined: a trouble stands on its task
+	 * (`overridingTrouble`); raised by its rule's next reading once the report is
+	 * handled.
 	 */
 	raiseDevhub(raise: DevhubRaise, level = false): DevhubRaised | undefined {
 		const store = this.ports.store;
@@ -487,18 +456,14 @@ export class TaskTelling {
 		if (raised.kind !== "stands") {
 			const tracking = store.task(raised.escalation.taskId)?.tracking === true;
 			this.ports.host.log(
-				`[escalation] DevHub raised ${escalationRef(raised.escalation.id)} (${raised.escalation.kind}, ${taskMark(raised.escalation.taskId)}${tracking ? ", its tracking task" : ""}): ${raise.condition.kind} ${subjectKey(raise.condition.subject)} ${marksText(raise.condition)}`,
+				`[escalation] DevHub raised ${escalationRef(raised.escalation.number)} (${raised.escalation.kind}, ${this.ports.store.taskMark(raised.escalation.taskId)}${tracking ? ", its tracking task" : ""}): ${raise.condition.kind} ${subjectKey(raise.condition.subject)} ${marksText(raise.condition)}`,
 			);
 			this.ports.publish();
 		}
 		return raised;
 	}
 
-	/**
-	 * A member's question the leader's turns did not answer (`question`,
-	 * exhausted; no leader turn about its task runs): its row onto the
-	 * board, by DevHub.
-	 */
+	/** Its row onto the board, by DevHub. */
 	#forwardExhausted(task: Task, notice: Row<"question">): void {
 		this.ports
 			.cliAsks()
@@ -511,10 +476,10 @@ export class TaskTelling {
 	}
 
 	/**
-	 * The leader as a member's question finds it: listed (`live`); assigned
-	 * and not listed yet since DevHub started or since it was assigned
-	 * (`starting`: the question waits for it); none assigned, or listed and
-	 * gone since (`gone`: the board takes the question).
+	 * The leader as a member's question finds it. `starting`: assigned and not
+	 * listed yet since DevHub started or since it was assigned (the question waits
+	 * for it). `gone`: none assigned, or listed and gone since (the board takes
+	 * the question).
 	 */
 	leaderReach(): "live" | "starting" | "gone" {
 		const leader = this.ports.store.orchestratorAgentId;
@@ -523,17 +488,12 @@ export class TaskTelling {
 		return this.#leaderListed === leader ? "gone" : "starting";
 	}
 
-	/**
-	 * The leader last seen listed (`OrchestratorService.#pass`): one not listed since is gone
-	 * only once it was (`leaderReach`). In memory: after a restart, the
-	 * leader is waited for until it is listed.
-	 */
+	/** In memory: after a restart, the leader is waited for until it is listed. */
 	#leaderListed: AgentId | undefined;
 
 	/**
-	 * `agentId`'s transcript, just before the problem, appended to what
-	 * `about` names (`add`: the escalation DevHub raised) once read.
-	 * Not read: said so in it, never left silent.
+	 * Appended to what `about` names once read. Not read: said so in it, never
+	 * left silent.
 	 */
 	attachTranscript(
 		agentId: AgentId,
@@ -570,34 +530,28 @@ export class TaskTelling {
 			);
 	}
 
-	/** The leader `id` is listed: from now on, not listed is gone (`leaderReach`). */
+	/** From now on, not listed is gone (`leaderReach`). */
 	sawLeader(id: AgentId): void {
 		this.#leaderListed = id;
 	}
 
-	/** The words read for row `row`'s report are let go: read again for the next. */
+	/** Read again for the next report. */
 	forgetWords(row: Row): void {
 		this.#wordsRead.delete(conditionKey(row));
 	}
 }
 
-/** A leftover, its worktree by the folder's name alone. */
 function folderNamed({ root, reason }: Leftover): string {
 	return `${basename(root)}: \`${reason}\``;
 }
 
-/**
- * What the person can do on the report a held cleanup stands under: its two
- * buttons, and discarding (`#raiseUnsettled`): neither button discards anything;
- * only the command that says so does (`task cleanup --discard`).
- */
+/** Neither button discards anything. */
 function heldReportCan(
-	taskId: TaskId,
+	task: TaskNumber,
 	leftovers: readonly Leftover[],
 ): readonly string[] {
-	const id = String(taskId);
+	const id = String(task);
 	return [
-		// What they decide about: the worktree by its folder's name.
 		...(leftovers.length === 0
 			? []
 			: [
@@ -605,8 +559,8 @@ function heldReportCan(
 					...leftovers.map((one) => `  - ${folderNamed(one)}`),
 				]),
 		`- 「${TROUBLE_BUTTONS.retry}」: 後片付けをいま試し直す（何も捨てない）。worktree に何も残っていなければ、決まっていたとおりタスクを閉じる（外す）。残っていればまた止まり、この報告がまた上がる。`,
-		`- 「${TROUBLE_BUTTONS.close}」: この報告を閉じるだけ。worktree に作業が残っている限り、すぐにまた上がる。`,
+		`- ${CLOSES_THE_REPORT}worktree に作業が残っている限り、すぐにまた上がる。`,
 		"- 残っている作業をコミットして push するか消せば（メンバーやリーダーに頼む、自分でする）、DevHub が worktree を読み直し、タスクを閉じてこの報告を取り下げる。",
-		`- 残っている作業を捨てて閉じるのは、そう言うコマンドだけ: \`devhub --tell task cleanup ${id} --discard\` (worktree の${UNCOMMITTED}と未追跡のファイルを捨て、worktree を消す。ブランチとそのコミットは残る)。リーダーとの会話で頼んでもよい。`,
+		`- 残っている作業を捨てて閉じるのは、そう言うコマンドだけ: \`devhub --tell task cleanup ${id} --discard\` (worktree の${UNCOMMITTED}と未追跡のファイルを捨て、worktree を消す。${BRANCH_STAYS})。リーダーとの会話で頼んでもよい。`,
 	];
 }

@@ -1,5 +1,3 @@
-/** One set of names, and each sentence's piece made from it. */
-
 import { describe, expect, it } from "vitest";
 import {
   fileManager,

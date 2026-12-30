@@ -1,11 +1,5 @@
-/**
- * What a phone's open of the page transfers: its files compressed, and
- * nothing twice — with what is the person's never kept.
- */
-
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { request, type IncomingHttpHeaders } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -14,6 +8,7 @@ import { PAGE_BUILD, PAGE_SECRET } from "../../ipc/webWire.js";
 import type { WebConversations } from "./webConversations.js";
 import { startWebServer, type WebServer } from "./webServer.js";
 import { WebSessions, webSessionsPath } from "./webSessions.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const SCRIPT = `export const words = ${JSON.stringify("the same words again ".repeat(200))};\n`;
 const PAGE = `<!doctype html>
@@ -30,7 +25,7 @@ let server: WebServer;
 let sessions: WebSessions;
 
 beforeEach(async () => {
-	dir = mkdtempSync(join(tmpdir(), "devhub-web-files-"));
+	dir = makeTempDir("devhub-web-files-");
 	const shellRoot = join(dir, "shell");
 	mkdirSync(join(shellRoot, "assets"), { recursive: true });
 	writeFileSync(join(shellRoot, "web.html"), PAGE);
@@ -55,7 +50,6 @@ beforeEach(async () => {
 
 afterEach(async () => {
 	await server.close();
-	rmSync(dir, { recursive: true, force: true });
 });
 
 /** The answer as it is on the wire: `fetch` would undo the compression. */

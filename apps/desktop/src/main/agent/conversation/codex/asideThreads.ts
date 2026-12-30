@@ -1,13 +1,7 @@
 /**
- * Codex's side questions (`../asideForks.ts`): each is a thread of its own on
- * the Agent's app-server, kept nowhere (`ephemeral`).
- *
- * - `thread/fork` with a read-only sandbox and no approvals: it can read and
- *   search to answer, and can neither change anything nor ask for leave to.
- *   The conversation's instructions are left as they are, so its request
- *   starts as the conversation's does and reads the same prompt cache.
- * - `turn/start` with the question, once the fork is there.
- * - `thread/unsubscribe` once the turn is over.
+ * Codex's side questions (`docs/agent-gui.md`, "A question on the side"). The
+ * conversation's instructions are left as they are on the fork, so its request
+ * starts as the conversation's does and reads the same prompt cache.
  */
 
 import type { ProtocolCall } from "../protocolAdapter.js";
@@ -27,7 +21,6 @@ import {
 } from "./decode.js";
 import { ASIDES_NAME } from "../../../../model/aside.js";
 
-/** What a question is asked with, beside its words. */
 export interface AsideTurn extends Omit<AsideFork, "session"> {
 	readonly thread: string;
 	readonly cwd: string;

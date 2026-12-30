@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * What an input offers: which option a key goes to, and what the list draws
- * of the highlighted one. The keyboard is the input's; the pointer is the
- * list's, and a press on it leaves the keyboard where it was.
- */
-
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
@@ -106,7 +100,6 @@ describe("the list", () => {
     expect(first).toHaveAccessibleDescription("Read a change");
     expect(second).toHaveAttribute("aria-selected", "false");
     expect(second).not.toHaveAccessibleDescription();
-    // One with nothing more to say has nothing under the list.
     rerender(
       <OptionList
         id="offers"

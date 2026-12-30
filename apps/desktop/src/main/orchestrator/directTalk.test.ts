@@ -1,6 +1,5 @@
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { escalationsShown } from "./boardWire.testKit.js";
-import { escalationId } from "../../model/orchestrationIds.js";
 import { tasksIn } from "../../ipc/orchestratorBoard.testKit.js";
 import { answerAbout, answeredNext } from "./eventWords.js";
 import { charterFor } from "./orchestratorCharter.js";
@@ -30,12 +29,11 @@ describe("the person's words", () => {
 			aRaise(task.id, { title: "本番DB" }),
 		);
 		await run.service.answers.give(one.id, "月曜に");
-		// The answer is whole; the main leader carries it, so it gets the
-		// answer there, once: no copy besides;
-		// after the words, as DevHub's, what it does with them.
+		// The main leader carries the answer, so it gets it there, once: no copy
+		// besides.
 		expect(run.sent.map(withoutMemory)).toEqual([
-			`!1 「月曜に」\n${answerAbout({ id: task.id, title: "移行" }, escalationId(1), "本番DB")}`,
-			answeredNext(one.id),
+			`!1 「月曜に」\n${answerAbout(task, one.number, "本番DB")}`,
+			answeredNext(one.number),
 		]);
 		expect(run.store.escalation(one.id)?.leaderTold).toBeDefined();
 		expect(run.store.escalation(one.id)?.leaderCopy).toBeUndefined();
@@ -52,9 +50,9 @@ describe("the person's words", () => {
 		const one = run.service.escalations.raise(
 			aRaise(task.id, { title: "本番DB" }),
 		);
-		expect(run.service.gates.all().map((gate) => gate.id)).toEqual([1]);
+		expect(run.service.gates.all().map((gate) => gate.number)).toEqual([1]);
 		await run.service.answers.give(one.id, "月曜に");
-		expect(run.service.gates.all().map((gate) => gate.id)).toEqual([1]);
+		expect(run.service.gates.all().map((gate) => gate.number)).toEqual([1]);
 		expect(run.sent.join("\n")).not.toContain("ゲート");
 	});
 
@@ -71,8 +69,8 @@ describe("the person's words", () => {
 		await run.service.answers.give(one.id, YES_REPLY, YES_REPLY);
 		await nextMoment();
 		expect(run.sent.map(withoutMemory)).toEqual([
-			`!1 「${YES_REPLY}」\n${answerAbout({ id: task.id, title: "移行" }, escalationId(1), "q")}\n推奨どおり: 推奨どおりに進める`,
-			answeredNext(one.id),
+			`!1 「${YES_REPLY}」\n${answerAbout(task, one.number, "q")}\n推奨どおり: 推奨どおりに進める`,
+			answeredNext(one.number),
 		]);
 	});
 
@@ -100,9 +98,9 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 	// tracking task (a leader turn unseen, say).
 	const ruled = (run: ReturnType<typeof world>) =>
 		escalationsShown(run.service).filter((one) => !onTracking(run, one));
-	const talkOf = (run: ReturnType<typeof world>, id: number) =>
+	const talkOf = (run: ReturnType<typeof world>, number: number) =>
 		tasksIn(run.service.board.wire(), "moving")
-			.find((one) => one.id === id)
+			.find((one) => one.number === number)
 			?.agents.find((one) => one.agentId === WORKER)?.directTalk;
 
 	it("writing to a task's agent starts direct talk: a fact on the agent, the notice before their words, no escalation", async () => {
@@ -114,7 +112,7 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 			true,
 		);
 		expect(run.service.directTalk.personSent(WORKER)).toBe(
-			directEnterMessage(task.id),
+			directEnterMessage(task.number),
 		);
 		for (let i = 0; i < 3; i++) {
 			// Already on: nothing more goes before their words.
@@ -130,7 +128,7 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 		expect(run.service.directTalk.isDirectTalk(OTHER)).toBe(false);
 		// The task's state, not an escalation: 直接会話中, on the agent's entry.
 		expect(run.service.states.all().get(task.id)).toEqual({ kind: "direct" });
-		expect(talkOf(run, task.id)).toEqual(expect.any(Number));
+		expect(talkOf(run, task.number)).toEqual(expect.any(Number));
 	});
 
 	it("switched on from the banner, tells the agent; switched off, the member is told and the leader catches up by direct_talk", async () => {
@@ -138,19 +136,19 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 		const task = taskWithMember(run, { title: "移行" });
 		run.service.directTalk.setDirectTalk(WORKER, true);
 		expect(toldTo(run, WORKER)).toEqual([
-			{ agent: WORKER, text: directEnterMessage(task.id) },
+			{ agent: WORKER, text: directEnterMessage(task.number) },
 		]);
 		expect(ruled(run)).toEqual([]);
 		run.to.length = 0;
 		run.service.directTalk.setDirectTalk(WORKER, false);
 		await nextMoment();
 		expect(run.service.directTalk.isDirectTalk(WORKER)).toBe(false);
-		expect(talkOf(run, task.id)).toBeUndefined();
+		expect(talkOf(run, task.number)).toBeUndefined();
 		// The member is told by the loop (the task's instruction, DevHub's).
 		expect(toldTo(run, WORKER)).toEqual([
 			{
 				agent: WORKER,
-				text: directLeaveMessage(task.id),
+				text: directLeaveMessage(task.number),
 			},
 		]);
 		// The leader catches up by the notice `direct_talk`: a leader turn
@@ -160,7 +158,7 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 		const told = () =>
 			run.sent.filter(
 				(text) =>
-					text.includes(`[task.notice] %${String(task.id)}`) &&
+					text.includes(`[task.notice] %${String(task.number)}`) &&
 					text.includes("direct_talk"),
 			);
 		expect(told()).toEqual([]);
@@ -205,7 +203,7 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 		await nextMoment();
 		const sent = toldTo(run, WORKER);
 		expect(sent.map((one) => one.text).join("\n")).toContain(
-			directLeaveMessage(task.id),
+			directLeaveMessage(task.number),
 		);
 	});
 

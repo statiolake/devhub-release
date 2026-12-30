@@ -1,32 +1,10 @@
 /**
- * The edit applier (`docs/language-servers.md` "The edit applier"):
- * a language server's `WorkspaceEdit` (a rename's, a code action's,
- * `workspace/applyEdit`) carried out on the page's buffers and the
- * Workspace's files.
+ * The edit applier (`docs/language-servers.md` "The edit applier"): a language
+ * server's `WorkspaceEdit` (a rename's, a code action's, `workspace/applyEdit`)
+ * carried out on the page's buffers and the Workspace's files.
  *
- * - **Text edits only: all or nothing** (LSP's `textOnlyTransactional`).
- *   Every file not loaded is loaded first as a hidden buffer; then, with
- *   nothing awaited in between, every step is checked (the text it was
- *   made for is the buffer's: `madeFor`; the ranges;
- *   no two edits overlapping; the buffer may be changed) and only then is
- *   any applied. One refused step refuses the whole edit.
- * - **With file operations: in order, stopping at the first failure**
- *   (LSP's `abort`). Each step is checked when its turn comes; the message
- *   says which steps were carried out before it.
- * - **Each buffer gets one undo step** (`EditTarget.edit`, the reload
- *   path's way: its windows' cursors carried through, marks following the
- *   content change). A command's own buffer (`applyHere`) is edited through
- *   its `ChangeContext`, so its edits are the command's undo step.
- * - **A file not loaded** is loaded as a hidden buffer and left modified,
- *   not written, as VS Code leaves it.
- * - **File operations** go through `EditorFiles` (`create`, `rename`,
- *   `remove`, the file tree's); a rename moves the buffers at or under it,
- *   and is refused onto the path of an unsaved buffer (`unsavedAt`).
- *   `overwrite` removes what is at the target first; `ignoreIfExists` and
- *   `ignoreIfNotExists` skip the operation; a delete without `recursive` of
- *   a folder with entries is refused.
- * - **A container file** (`on: "toolchain"`) refuses the whole edit: the
- *   Editor cannot open one yet.
+ * Text edits only are all or nothing: between checking the steps and applying
+ * them nothing is awaited, so no buffer changes in between.
  */
 
 import { UNSAVED } from "../../model/editorSession";
@@ -63,53 +41,42 @@ import type { EditorController, EditorPagePorts } from "./controller";
 import type { BufferTexts } from "./bufferTexts";
 import type { PageHosts } from "./hosts";
 
-/** A buffer's text as the applier may check and change it. */
 export interface EditedBuffer {
   readonly lines: DocumentLines & Pick<TextBuffer, "getVersionId">;
   /** Why it may not be changed now (loading, read-only, refused), if so. */
   readonly unchangeable?: string;
 }
 
-/** What the applier needs of the controller and main. */
 export interface EditTarget
   extends Pick<EditorController, "session" | "moved"> {
-  /** A loaded buffer's text; `undefined` when it is not loaded. */
+  /** Undefined when it is not loaded. */
   text(buffer: BufferId): EditedBuffer | undefined;
   /**
-   * The buffer of `path`, loaded (a hidden one added when the session has
-   * none), once its file is read: its number, or rejected with why not.
+   * Adds a hidden buffer when the session has none of `path`; rejected with why
+   * the file could not be read.
    */
   load(path: string): Promise<BufferId>;
-  /**
-   * `batches` to `buffer`, in order (each batch's ranges in the text the one
-   * before left, sorted, none overlapping), as one undo step: its windows'
-   * cursors carried through.
-   */
   edit: BufferTexts["edit"];
-  /** The version the hosts have of `buffer` (`PageHosts.version`), if it is sent. */
+  /** Undefined: the hosts were never sent the buffer. */
   readonly version: PageHosts["version"];
-  /** A directory's entries on the Workspace's machine. */
   list: EditorPagePorts["listDirectory"];
   create(path: string): Promise<EditorPathDoneWire>;
   rename: EditorPagePorts["renamePath"];
   remove: EditorPagePorts["removePath"];
 }
 
-/** A command's own buffer (`WorkspaceEdits.apply`'s `here`). */
 export type OwnBuffer = Parameters<WorkspaceEdits["apply"]>[1];
 
-/** An edit refused, in words. */
 class Refused extends Refusal {}
 
-/** A text step resolved to its buffer. */
 interface Resolved {
   readonly step: FileTextEdit;
   readonly buffer: BufferId;
-  /** The step's edits in the buffer's coordinates (`fromDocument`). */
+  /** In the buffer's coordinates (`fromDocument`). */
   readonly edits: readonly TextEdit[];
 }
 
-/** The text (`getVersionId`) an edit's own steps left each buffer they touched with. */
+/** The version an edit's own steps left each buffer they touched with. */
 type LeftTexts = Map<BufferId, number>;
 
 const closedMeanwhile = (path: string) =>
@@ -119,8 +86,7 @@ export class EditApplier {
   constructor(private readonly target: EditTarget) {}
 
   /**
-   * Carry out `edit` on the page's own path (`workspace/applyEdit`): the
-   * failure whole, for the server or the part that asked, or `undefined`
+   * Answers the failure whole, for the server or the part that asked; undefined
    * once every step is carried out.
    */
   async apply(edit: WorkspaceEdit): Promise<string | undefined> {
@@ -136,15 +102,10 @@ export class EditApplier {
   }
 
   /**
-   * Carry out `edit` for a command (`WorkspaceEdits.apply`): `here`'s
-   * edits through its `ChangeContext` now, the other loaded buffers' now
-   * too when every file is loaded and there is no file operation; the rest
-   * is handed to `rest`, which carries it out on the page's path once the
-   * command is over (never inside it: loading a file applies a session
-   * step). The whole edit goes on
-   * the page's path when a file operation names `here`'s file or `here`'s
-   * file has two text steps. An error refuses the whole edit: nothing is
-   * changed, and the person reads why on the command line.
+   * For a command (`WorkspaceEdits.apply`). What `rest` is handed is carried
+   * out once the command is over, never inside it: loading a file applies a
+   * session step. An error refuses the whole edit, and the person reads why on
+   * the command line.
    */
   applyHere(
     edit: WorkspaceEdit,
@@ -194,7 +155,6 @@ export class EditApplier {
     }
   }
 
-  /** Text edits only: every file loaded, every step checked, then all applied. */
   private async transaction(edit: readonly FileTextEdit[]): Promise<void> {
     await Promise.all(
       edit
@@ -206,8 +166,8 @@ export class EditApplier {
       if (one === undefined) throw new Refused(closedMeanwhile(step.file.path));
       return one;
     });
-    // A buffer's later steps are in the text its earlier ones leave: only
-    // its first is checked against the text now.
+    // A buffer's later steps are in the text its earlier ones leave: only its
+    // first is checked against the text now.
     const first = new Set<BufferId>();
     for (const one of resolved) {
       if (first.has(one.buffer)) continue;
@@ -223,7 +183,6 @@ export class EditApplier {
     for (const [buffer, list] of batches) this.target.edit(buffer, list);
   }
 
-  /** File operations among the steps: each in turn, stopping at the first that fails. */
   private async inOrder(edit: WorkspaceEdit): Promise<void> {
     let done = 0;
     const left: LeftTexts = new Map();
@@ -273,20 +232,31 @@ export class EditApplier {
 
   private async operate(op: FileOperation): Promise<void> {
     const t = this.target;
+    // Undefined: the edit leaves what is there, and does nothing.
+    const occupied = async (
+      path: string,
+      option: {
+        readonly overwrite?: boolean;
+        readonly ignoreIfExists?: boolean;
+      },
+      refused: (why: string) => Refused,
+    ): Promise<boolean | undefined> => {
+      if ((await this.stat(path)).kind === "none") return false;
+      if (option.overwrite === true) return true;
+      if (option.ignoreIfExists === true) return undefined;
+      throw refused("既に存在します");
+    };
     const replace = async (path: string) =>
       done(await t.remove(path), `${path} を置き換え`);
     switch (op.kind) {
       case "create": {
-        const at = await this.stat(op.file.path);
-        if (at.kind !== "none") {
-          if (op.overwrite !== true) {
-            if (op.ignoreIfExists === true) return;
-            throw new Refused(
-              `${op.file.path} を作成できません: 既に存在します`,
-            );
-          }
-          await replace(op.file.path);
-        }
+        const there = await occupied(
+          op.file.path,
+          op,
+          (why) => new Refused(`${op.file.path} を作成できません: ${why}`),
+        );
+        if (there === undefined) return;
+        if (there) await replace(op.file.path);
         done(await t.create(op.file.path), `${op.file.path} を作成`);
         return;
       }
@@ -295,16 +265,11 @@ export class EditApplier {
           new Refused(
             `${op.from.path} を ${op.to.path} に名前変更できません: ${why}`,
           );
-        const at = await this.stat(op.to.path);
-        if (at.kind !== "none") {
-          if (op.overwrite !== true) {
-            if (op.ignoreIfExists === true) return;
-            throw notRenamed("既に存在します");
-          }
-        }
+        const there = await occupied(op.to.path, op, notRenamed);
+        if (there === undefined) return;
         const unsaved = unsavedAt(t.session, op.to.path);
         if (unsaved !== undefined) throw notRenamed(unsaved);
-        if (at.kind !== "none") await replace(op.to.path);
+        if (there) await replace(op.to.path);
         done(
           await t.rename(op.from.path, op.to.path),
           `${op.from.path} を ${op.to.path} に名前変更`,
@@ -328,7 +293,7 @@ export class EditApplier {
     }
   }
 
-  /** What is at `path`: nothing, a file, or a folder with its count of entries. */
+  /** `entries` counts what the folder holds. */
   private async stat(
     path: string,
   ): Promise<
@@ -336,7 +301,8 @@ export class EditApplier {
     | { readonly kind: "directory"; readonly entries: number }
   > {
     const parent = await this.target.list(parentPath(path));
-    // Its folder is not there: nor is it. One that did not answer says nothing of it.
+    // Its folder is not there: nor is it. One that did not answer says nothing
+    // of it.
     if (parent.kind === "failed" && parent.unanswered)
       throw new Refused(`${path} があるか確かめられません: ${parent.reason}`);
     const entry =
@@ -351,18 +317,12 @@ export class EditApplier {
     return { kind: "directory", entries: inside.entries.length };
   }
 
-  /** The step's buffer when it is loaded now. */
   private loaded(step: FileTextEdit): Resolved | undefined {
     const buffer = bufferOfFile(this.target.session, step.file);
     if (buffer === undefined) return undefined;
     return this.resolved(step, buffer);
   }
 
-  /**
-   * The step on its loaded buffer, its edits in the buffer's coordinates:
-   * a host edits the file's text, whose final line end the buffer does not
-   * hold (`fromDocument`).
-   */
   private resolved(step: FileTextEdit, buffer: BufferId): Resolved | undefined {
     const text = this.target.text(buffer);
     if (text === undefined) return undefined;
@@ -385,9 +345,9 @@ export class EditApplier {
 
   /**
    * The one rule of every edit: its positions are places in the text it was
-   * made for, so it goes into that text only. That is the version it names
-   * or, naming none, the file on the disk; a later step of one edit is made
-   * for what the steps before it left (`left`).
+   * made for, so it goes into that text only. That is the version it names or,
+   * naming none, the file on the disk; a later step of one edit is made for
+   * what the steps before it left (`left`).
    */
   private madeFor(
     { file: { path }, version }: FileTextEdit,
@@ -418,7 +378,6 @@ export class EditApplier {
       );
   }
 
-  /** A step's buffer, the text it was made for, its ranges and overlaps, as they are now. */
   private check({ step, buffer, edits }: Resolved, left?: LeftTexts): void {
     const path = step.file.path;
     const text = this.target.text(buffer);
@@ -443,7 +402,7 @@ export class EditApplier {
   }
 }
 
-/** The edits by their start, in their order where they start together (LSP's inserts at one place). */
+/** The edits that start together keep their order (LSP's inserts at one place). */
 function sorted(edits: readonly TextEdit[]): TextEdit[] {
   return edits
     .map((edit, index) => ({ edit, index }))
@@ -470,7 +429,7 @@ function refuseContainerFiles(edit: WorkspaceEdit): void {
   }
 }
 
-/** `what` was asked of the machine (`<path> を作成`): refused, with why, when it was not done. */
+/** `what` is what was asked of the machine (`<path> を作成`). */
 function done(result: EditorPathDoneWire, what: string): void {
   if (result.kind !== "done")
     throw new Refused(`${what}できません: ${result.reason}`);

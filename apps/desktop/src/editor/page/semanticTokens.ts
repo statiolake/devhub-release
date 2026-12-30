@@ -1,37 +1,25 @@
 /**
- * Semantic tokens (`docs/language-servers.md` "Semantic tokens"): the
- * page's one full-document provider, and its one range provider for the
- * viewport, for every language, over the buffer's language servers. The legend is DevHub's fixed one (the host re-encodes
- * each server's tokens into it: `SEMANTIC_TOKEN_TYPES`); the colours are the
- * theme's rules for the types and modifiers (`model/themes/monacoTheme.ts`
- * `SEMANTIC_SCOPES`), which Monaco matches as `type.modifier`.
+ * Semantic tokens for Monaco (`docs/language-servers.md` "Semantic tokens"),
+ * over the buffer's language servers: one full-document provider and one range
+ * provider, for every language.
  *
- * - Monaco asks again after each edit (its own debounce) and the servers'
- *   answer follows the text the host has, in order. Keys are never held.
- *   It names the `resultId` it holds, and the answer is the edits from it
- *   when the host still has it: what crosses after a keystroke is the
- *   tokens that moved, not the file's.
- * - The range provider answers the viewport while a buffer's tokens are
- *   not complete (a file just opened); Monaco stops asking it after.
- * - A buffer no server provides tokens for, or Monaco's large-file mode
- *   (`features` answers none for it), gets none: the Monarch colours stay.
- * - `refresh` says Monaco must ask again where the servers' providing
- *   changed (a server started, or registered tokens late).
- * - A server's error is DevHub's notice, said once until that server
- *   answers again (`ServerFailures`): a server that is busy answers the same
- *   error at every edit.
+ * Monaco asks again after each edit (its own debounce), and stops asking for
+ * the range once a buffer's tokens are complete. No key is held for an answer.
  */
 
 import { askServers, type ServersAsked } from "./serverFailures";
 import {
   SEMANTIC_TOKEN_MODIFIERS,
   SEMANTIC_TOKEN_TYPES,
-} from "../../ipc/extensionHost";
+} from "../../model/semanticTokenNames";
 import { monaco } from "../monaco/load";
 import { plainRange } from "../monaco/buffer";
 
 export interface SemanticTokensProvider extends monaco.IDisposable {
-  /** Ask again for the models whose servers now provide tokens, or no longer do. */
+  /**
+   * For the models whose servers now provide tokens, or no longer do (a server
+   * started, or registered them late).
+   */
   refresh(): void;
 }
 
@@ -49,9 +37,6 @@ export function registerSemanticTokens(
     {
       onDidChange: changed.event,
       getLegend: legend,
-      // The resultId Monaco holds is named: the answer is then the edits
-      // from it, a few integers after a keystroke (`semanticTokens.ts` in
-      // the host), which Monaco applies to what it holds.
       provideDocumentSemanticTokens: async (model, lastResultId, token) => {
         const answer = await askServers(
           options,
@@ -79,8 +64,6 @@ export function registerSemanticTokens(
       releaseDocumentSemanticTokens: () => undefined,
     },
   );
-  // The viewport, while the whole is not there yet (a file just opened):
-  // Monaco asks it only until the document's tokens are complete.
   const range = monaco.languages.registerDocumentRangeSemanticTokensProvider(
     "*",
     {

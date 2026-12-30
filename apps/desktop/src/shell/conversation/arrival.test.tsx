@@ -161,7 +161,7 @@ describe("arriving at an Agent that waits", () => {
     const broken: Transcript = {
       ...WAITS,
       state: {
-        phase: "broken",
+        kind: "broken",
         failure: { code: "protocol_mismatch", detail: "" },
       },
     };

@@ -1,24 +1,13 @@
 /**
- * The workspace picker's search.
+ * The workspace picker's search: the sources of `workspace_sources` run for one
+ * query, and what they find streamed, so that the slowest is not waited for.
  *
- * `settings.toml` lists where a workspace can come from: directories to walk, and
- * commands that print paths. This runs those sources for one query and streams
- * what it finds, so the dialog fills in as results arrive rather than waiting
- * for the slowest source.
+ * A source is trusted to name paths and never to be fast: every walk is
+ * depth-bounded and every command has a timeout. One that does not answer is
+ * one source failing, not the search.
  *
- * Two rules keep it from being a hazard. A source is *configured*, so it is
- * trusted to name paths but never to be fast: every walk is depth-bounded and
- * every command has a timeout it cannot exceed. And a run is identified by its
- * operation id, so a stale source finishing after the person typed again cannot
- * put its results into the new list.
- *
- * **A path typed** (`~/work/al`, `/srv/`) is looked up besides: the folders
- * of the directory it is in that begin with its last part, the folder it names,
- * or, where nothing is there, an offer to make it.
- *
- * A source that does not answer is one source failing, not the search: the run
- * ends with what the others found, and with which did not answer and why
- * (`unansweredSources`), for the list to say that it may not be all.
+ * **A path typed** (`~/work/al`, `/srv/`) is looked up besides
+ * (`typedFolders`).
  */
 
 import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
@@ -26,7 +15,7 @@ import { isHiddenFrom } from "../../model/hiddenName.js";
 import { meansAbsent } from "../../model/meansAbsent.js";
 import { byName } from "../../model/nameOrder.js";
 import { SETTINGS_HEADINGS } from "../../model/settingsSections.js";
-import { endedAs, programEnded } from "../../model/endedWords.js";
+import { endedAs, programEnded, succeeded } from "../../model/endedWords.js";
 import { privacyRefusals } from "./privacyRefusals.js";
 import { withPathShortfall } from "./loginEnvironment.js";
 import type { Dirent } from "node:fs";
@@ -69,15 +58,15 @@ import {
 import { limitLength } from "../../model/amounts.js";
 
 /**
- * How many rows a list on screen is given for one query. The rest are counted
- * (`leftOut`), and the list says so: typing more is what reaches them.
+ * For one query. The rest are counted (`leftOut`), and typing more is what
+ * reaches them.
  */
 const MAX_CANDIDATES = 1000;
 
 /**
- * What a run looks for: what the person typed, scored, for a list on screen
- * (`MAX_CANDIDATES`); or every path `takes` says yes to, however many, for a
- * question whose answer would be wrong with one missing.
+ * What the person typed, for a list on screen; or every path `takes` says yes
+ * to, however many, for a question whose answer would be wrong with one
+ * missing.
  */
 export type PickerQuery =
 	| string
@@ -86,31 +75,22 @@ export type PickerQuery =
 interface RunState {
 	readonly searchId: string;
 	sequence: number;
-	/**
-	 * Cancelled when nobody waits for the run. The walk looks at it between
-	 * directories; a command source's program is stopped by it.
-	 */
 	readonly cancel: CancellationToken;
 	candidateCount: number;
-	/** The sources that did not answer, as they failed. */
 	readonly unanswered: Unanswered[];
 	/** The paths a list on screen had no room for, once each. */
 	readonly leftOut: Set<string>;
 }
 
-/** One source that did not answer. */
 interface Unanswered {
-	/** Its place in `workspace_sources`, which is the order they are said in. */
 	readonly rank: number;
-	/** Its id, which is its name in Settings. */
 	readonly id: string;
 	readonly reason: Reason;
 }
 
 /**
- * That sources did not answer, said once for every reader of a search: a list
- * is not all there is, and "none was found" is not known. Undefined when they
- * all answered.
+ * One sentence for every reader of a search: a list is not all there is, and
+ * "none was found" is not known.
  */
 function unansweredSources(
 	unanswered: readonly Unanswered[],
@@ -125,18 +105,14 @@ function unansweredSources(
 
 export type PickerEmit = (event: WorkspacePickerEvent) => void;
 
-/** One picker run. Cancel it by calling the returned function. */
 export function startWorkspacePicker(
 	config: Config,
 	query: PickerQuery,
 	searchId: string,
 	emit: PickerEmit,
 	/**
-	 * What day it is, for the sources that name one.
-	 *
-	 * A parameter so a test can say. It is read once per run rather than once
-	 * per source, so a search that starts a second before midnight offers one
-	 * day's folder and not two.
+	 * Read once per run and not once per source, so that a search that starts a
+	 * second before midnight offers one day's folder and not two.
 	 */
 	now: () => Date = () => new Date(),
 ): () => void {
@@ -159,10 +135,9 @@ export function startWorkspacePicker(
 	});
 
 	const home = homedir();
-	/** What a folder is found by: its path, and that path as a person writes it. */
+	/** A folder is found by its path, and by that path as a person writes it. */
 	const namesOf = (path: string) =>
 		searchNames([path, abbreviateHome(path, home)]);
-	/** How well `path` is what is looked for, or nothing when it is not. */
 	const scoreOf = (path: string): number | undefined =>
 		typeof query === "string"
 			? matchNames(query, namesOf(path), { path: true })?.score
@@ -170,7 +145,7 @@ export function startWorkspacePicker(
 				? 0
 				: undefined;
 
-	/** Every path some source has offered: none of them is left out. */
+	/** Offered by any source: none of them is left out. */
 	const offered = new Set<string>();
 	const offerFrom = (sourceId: string, sourceRank: number) => {
 		const seen = new Set<string>();
@@ -238,7 +213,6 @@ export function startWorkspacePicker(
 		});
 	};
 
-	/** The folders the path typed names. */
 	const lookUpTyped = async (typed: string): Promise<void> => {
 		const { folders, missing } = await typedFolders(typed, home);
 		for (const path of missing === undefined
@@ -268,8 +242,6 @@ export function startWorkspacePicker(
 	};
 	const typed = typeof query === "string" ? query.trim() : "";
 
-	// `map` hands `runSource` each source's index, which *is* its rank: the
-	// order of `workspace_sources` is the order the person wrote in Settings.
 	void Promise.all([
 		...(isHomeOrAbsolutePath(typed)
 			? [
@@ -304,10 +276,6 @@ export function startWorkspacePicker(
 	};
 }
 
-/**
- * Whether a folder a source names (its root, today's folder) is one. One
- * macOS refuses is said besides (`privacyRefusals.ts`): the person named it.
- */
 async function isDirectory(path: string): Promise<boolean> {
 	try {
 		return (await stat(path)).isDirectory();
@@ -317,14 +285,13 @@ async function isDirectory(path: string): Promise<boolean> {
 	}
 }
 
-/** The most folders of a directory a typed path lists. */
+/** Of a directory a typed path lists. */
 const MAX_TYPED = 200;
 
 /**
- * What a path typed stands for, `home` being what its `~` is: the folders in
- * its directory whose names begin with its last part (a hidden one only when a
- * dot is typed), the folder it names first; and, where nothing is there by
- * that name, that path, to be made. A file's path is neither.
+ * The folders in its directory whose names begin with its last part, the one it
+ * names first; and, where nothing is there by that name, that path, to be made.
+ * A file's path is neither.
  */
 async function typedFolders(
 	typed: string,
@@ -349,8 +316,7 @@ async function typedFolders(
 	try {
 		entries = await readdir(directory, { withFileTypes: true });
 	} catch (error: unknown) {
-		// A directory that is not there has no folders; one that cannot be read
-		// is said.
+		// A directory that is not there has no folders.
 		if (!meansAbsent(error)) {
 			privacyRefusals.saw("workspace_picker", error, directory);
 			throw error;
@@ -372,19 +338,13 @@ async function typedFolders(
 	return { folders, missing: there === undefined ? named : undefined };
 }
 
-/** Offers one folder. Awaited, so a source's rows arrive in its own order. */
 type Offer = (path: string, label: string, missing?: boolean) => Promise<void>;
 
 /**
- * What kind of git checkout a folder is, or `undefined` when it is none.
- *
- * A `.git` directory is a repository's. A `.git` file is a worktree's where
- * it names a worktree's record (`readWorktreeFolder`), else a repository's
- * whose git directory is elsewhere: a submodule. Neither needs git itself to
- * be run, and the folder is on this machine, so a file is read and no more.
- * The one reading of a folder's
- * kind, for both questions asked of it: whether a filesystem source's `kinds`
- * take it, and whether the row it becomes is a worktree.
+ * Without git: the folder is on this machine, and its `.git` says it. A
+ * directory is a repository's. A file is a worktree's where it names a
+ * worktree's record, else a repository's whose git directory is elsewhere, a
+ * submodule.
  */
 async function gitCheckout(
 	path: string,
@@ -400,7 +360,6 @@ async function gitCheckout(
 	}
 }
 
-/** Whether the folder a row is of is a worktree; one that is not there yet (`missing`) is no checkout of anything. */
 async function isWorktree(path: string, missing: boolean): Promise<boolean> {
 	return !missing && (await gitCheckout(path)) === "git_worktree";
 }
@@ -415,19 +374,10 @@ async function matchesKind(
 }
 
 /**
- * The one folder a date source names, today.
+ * No walk and no program (`model/dateTemplate.ts` says why).
  *
- * There is no walk and no program: the template says which folder, and the
- * clock says which day. That is the whole reason this kind of source exists —
- * "today's workspace" used to be an external command, which meant the default
- * configuration only worked on a machine that already had that command
- * installed, and a default has to mean something on a computer that has just
- * run DevHub for the first time.
- *
- * A folder that is not there yet is offered anyway when the source says so,
- * marked as missing. That is not an oversight to be tidied: the moment a person
- * wants today's folder is the moment before anything has made it, and a source
- * that went quiet exactly then would be quiet on every day that matters.
+ * A folder that is not there yet is offered when the source says so: the moment
+ * a person wants today's folder is the moment before anything has made it.
  */
 async function runDateSource(
 	source: DateSource,
@@ -458,10 +408,8 @@ async function walkFilesystemSource(
 		try {
 			entries = await readdir(directory, { withFileTypes: true });
 		} catch (error: unknown) {
-			// A folder the walk only passes through on its way, and cannot read,
-			// is passed by: it is not the person's to be told about. The root is:
-			// they named it, and without it the source has no answer. What macOS
-			// refuses there is a notice too (`privacyRefusals.ts`).
+			// A folder the walk only passes through, and cannot read, is passed by. The
+			// root the person named, and without it the source has no answer.
 			if (directory !== root) return;
 			privacyRefusals.saw("workspace_picker", error, directory);
 			const why = reasonOf(error);
@@ -508,7 +456,7 @@ async function runCommandSource(
 	}).catch((failure: unknown) => {
 		throw commandNotRun(command, source.timeout_ms, failure);
 	});
-	if (ended.code !== 0) {
+	if (!succeeded(ended)) {
 		const said = programWhy(ended.stderr);
 		throw new Refusal(
 			`${command} ended (${endedAs(ended)})${said === "" ? "" : ` (${said})`}`,
@@ -522,7 +470,6 @@ async function runCommandSource(
 	}
 }
 
-/** Why a source's command did not run to its end, as part of the list's sentence. */
 function commandNotRun(
 	command: string,
 	timeoutMs: number,
@@ -552,32 +499,14 @@ function commandNotRun(
 }
 
 /**
- * Every folder a workspace could be created *beside*, from the same sources.
- *
- * The list a clone is given to choose from, and it is derived rather than
- * configured: the folders a person keeps projects in are the parents of the
- * projects the picker already finds. `~/dev/github/devhub` is a workspace, so
- * `~/dev/github` is somewhere a repository goes. Nobody has to write the second
- * list down, and it cannot drift from the first.
- *
- * One search of every source, for every path, gathered rather than streamed:
- * this answers a modal question that is not re-asked as the person types —
- * `Picker` filters what it is given locally — so a single call is the whole of
- * it. The order is the sources' own (see `sourceRank`), and a parent named by
- * two sources keeps the place the earlier one gave it.
+ * Every folder a clone could go into: the parents of the projects the sources
+ * find, so that nobody has to configure a second list, and it cannot drift from
+ * the first. They are in the sources' own order, and a parent named by two
+ * keeps the earlier place.
  */
 export function collectParentDirectories(
 	config: Config,
-	/**
-	 * Ends the walk, and kills any command source still running.
-	 *
-	 * This answers a question somebody is looking at — the folder list the clone
-	 * sheet draws — so it is abandonable for the same reason every other lookup
-	 * is: a source configured to run something slow must not keep the sheet on
-	 * "Searching…" after the person has gone.
-	 */
 	cancel?: CancellationToken,
-	now: () => Date = () => new Date(),
 ): Promise<FoundFolders> {
 	return new Promise((resolve, reject) => {
 		const found: Pick<
@@ -594,11 +523,8 @@ export function collectParentDirectories(
 					return;
 				}
 				if (event.kind === "cancelled") {
-					// A cancelled walk never answers. The parents found so far are a
-					// prefix of the real list and nothing marks them as one, so
-					// resolving with them would hand the sheet a short list that
-					// looks complete — the same confusion a cancelled clone lookup
-					// would cause by answering "no clones".
+					// The parents found so far are a prefix of the real list and nothing marks
+					// them as one: the sheet would show a short list that looks complete.
 					reject(portFailure("cancelled"));
 					return;
 				}
@@ -612,16 +538,14 @@ export function collectParentDirectories(
 				const seen = new Set<string>();
 				for (const candidate of ordered) {
 					const parent = dirname(candidate.path);
-					// `dirname("/")` is `"/"`. A workspace at the root has no folder
-					// above it to clone into, and offering the root as one is offering
-					// somewhere nobody can write.
+					// The root's parent is itself: a Workspace at the root has no folder above
+					// it to clone into.
 					if (parent === candidate.path || seen.has(parent)) continue;
 					seen.add(parent);
 					parents.push(parent);
 				}
 				resolve({ folders: parents, unanswered: event.unanswered });
 			},
-			now,
 		);
 		cancel?.onCancelled(stop);
 	});

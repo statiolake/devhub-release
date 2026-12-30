@@ -3,42 +3,20 @@ import { linesOf } from "./buffer";
 import { StringBuffer } from "./stringBuffer";
 import { vim, type Vim } from "./vim.testKit";
 import { cursorsThrough, reload, reloadEdits } from "./reload";
+import { oneCaret, placesOf } from "./types";
 
-/** What `text` becomes with `edits` applied (through a buffer). */
 function applied(text: string, next: string): string {
   const buffer = new StringBuffer(text);
   const edits = reloadEdits(buffer, next);
-  buffer.pushEditOperations(
-    {
-      cursors: [
-        {
-          head: { lineNumber: 1, column: 1 },
-          anchor: { lineNumber: 1, column: 1 },
-        },
-      ],
-      primary: 0,
-    },
-    edits,
-    () => ({
-      cursors: [
-        {
-          head: { lineNumber: 1, column: 1 },
-          anchor: { lineNumber: 1, column: 1 },
-        },
-      ],
-      primary: 0,
-    }),
+  buffer.pushEditOperations(oneCaret({ lineNumber: 1, column: 1 }), edits, () =>
+    oneCaret({ lineNumber: 1, column: 1 }),
   );
   return buffer.getValue();
 }
 
 /** The page's reload, on the harness: the text, then the engine's cursors carried through. */
 function reloaded(v: Vim, text: string): Vim {
-  const before = v.engine.cursors;
-  const places = {
-    cursors: before.cursors.map((c) => ({ head: c.head, anchor: c.anchor })),
-    primary: before.primary,
-  };
+  const places = placesOf(v.engine.cursors);
   const edits = reload(v.buffer, text, places);
   v.engine.handleViewCursors(cursorsThrough(places, edits));
   return v;

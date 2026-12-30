@@ -7,15 +7,13 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 const channels = ipcRenderer.sendSync("focus-test:channels");
 
-// What main said in one turn, as the real preload hands it on
-// (`preload/shell.ts`): each part to its channel's listeners, in order.
+// As the real preload hands it on (`preload/shell.ts`).
 ipcRenderer.on(channels.documentBatch, (event, held) => {
   for (const [channel, args] of held) ipcRenderer.emit(channel, event, ...args);
 });
 
 contextBridge.exposeInMainWorld("devhub", {
-  // Something that stands (a `state` of `src/ipc/calls.ts`): the page listens
-  // and says so, and main tells it on the same channel, then and at each change.
+  // A `state` of `src/ipc/calls.ts`.
   onPlaceKeyboard(listener) {
     const on = (_event, placement) => listener(placement);
     ipcRenderer.on(channels.onPlaceKeyboard, on);

@@ -4,14 +4,16 @@
  * phone's. What a command of an Agent's does is not here (`devhub --tell`).
  */
 
-import {
-	type TaskId,
-	type EscalationId,
-	type TroubleId,
-} from "../model/orchestrationIds.js";
+import type { ExtensionKey } from "../model/page.js";
+import type {
+	AgentId,
+	EscalationId,
+	TaskId,
+	TroubleId,
+	WorkspaceId,
+} from "../model/ids.js";
 import { isTroubleButton, type TroubleButton } from "../model/troubles.js";
 import type { ConversationEvent } from "../model/conversation.js";
-import type { AgentId, WorkspaceId } from "../model/ids.js";
 import { isForkKey } from "../model/forkWait.js";
 import { isAgentGrant } from "../model/grants.js";
 import {
@@ -25,33 +27,31 @@ import {
 	agent,
 	by,
 	bytes,
-	either,
+	escalation,
+	extensionKey,
 	flag,
+	kindsOf,
 	listOf,
 	optional,
 	record,
 	such,
-	type Take,
 	type Taken,
 	takes,
-	text,
-	upTo,
 	task,
-	escalation,
+	text,
 	trouble,
+	upTo,
 	workspace,
 } from "./takes.js";
 
-/** Just ahead of an open task, or just behind it. */
-const besideTask: Take<BesideTask> = either(
-	"a place beside a task",
-	record({ before: task }),
-	record({ after: task }),
-);
+const besideTask = kindsOf<BesideTask, "kind">("kind", {
+	before: { taskId: task },
+	after: { taskId: task },
+});
 
 /**
- * A task's ended agent's conversation (`readEndedConversation`): its events,
- * folded as a live one's are, or why DevHub cannot read it without its CLI.
+ * Its events, folded as a live one's are, or why DevHub cannot read it without
+ * its CLI.
  */
 export type EndedConversationWire =
 	| {
@@ -60,28 +60,20 @@ export type EndedConversationWire =
 	  }
 	| { readonly kind: "unreadable"; readonly reason: string };
 
-/**
- * A picture the person attached to their words (an instruction, an answer):
- * its name and its own bytes, kept once in main (`personPictures.ts`). On
- * the phone's wire the bytes travel as `{ "$bytes": … }` (`webWire.ts`).
- */
+/** Its name and its own bytes, kept once in main (`personPictures.ts`). */
 export type PictureUpload = Taken<typeof picture>;
 const picture = record({ name: text, bytes });
 
-/** One grant of one of a Workspace's Agents, changed by the person. */
 const accessChange = record({
 	agentId: agent,
 	grant: by(isAgentGrant, "a grant of an Agent's"),
 	on: flag,
 });
 
-/** A delivery's fork, by its key. */
 const fork = such(text, isForkKey, "a fork's key");
 
-/** What the person tells the Orchestrator. */
 const words = upTo(REQUEST_LIMIT);
 
-/** What the Orchestrator screen does, and its row's and its Agents' own acts. */
 export const ORCHESTRATOR_CALLS = family("orchestrator", {
 	/**
 	 * The person's answer to an escalation. **The only way an answer is
@@ -104,9 +96,8 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 		phone: "acts",
 	}),
 	/**
-	 * The person's handling of a trouble (one of the buttons it offers,
-	 * `troubleButtons`, done in main; their words go by the task's bar):
-	 * `Troubles.handleTrouble`.
+	 * One of the buttons it offers (`troubleButtons`), done in main; the person's
+	 * words go by the task's bar.
 	 */
 	handleTrouble: call<(id: TroubleId, how: TroubleButton) => void>({
 		heard: takes(
@@ -116,19 +107,15 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 		phone: "acts",
 	}),
 	/**
-	 * A task's stopped agent clicked (再開できる): brought back on its
-	 * conversation, by the path `agent resume <id>` takes, and jumped to.
-	 * The person's own act: never refused for the run queue, and it counts.
-	 * Resolves with the agent now running it.
+	 * A task's stopped agent clicked (再開できる): brought back on its conversation,
+	 * by the path `agent resume <id>` takes, and jumped to. Resolves with the
+	 * agent now running it.
 	 */
 	resumeAgent: call<(agentId: AgentId) => string | undefined>({
 		heard: takes(["agentId", agent]),
 		phone: "acts",
 	}),
-	/**
-	 * Direct talk on or off for an agent the orchestrator manages, from its
-	 * pane's switch: the person's own act.
-	 */
+	/** From its pane's switch: the person's own act. */
 	setAgentDirect: call<(agentId: AgentId, on: boolean) => void>({
 		heard: takes(["agentId", agent], ["on", flag]),
 		phone: "acts",
@@ -154,8 +141,8 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 		phone: "acts",
 	}),
 	/**
-	 * A task's ended agent's conversation, read from its stored session
-	 * without starting its CLI; sending needs `resumeAgent`.
+	 * Read from its stored session without starting its CLI; sending needs
+	 * `resumeAgent`.
 	 */
 	readEndedConversation: call<(agentId: AgentId) => EndedConversationWire>({
 		heard: takes(["agentId", agent]),
@@ -164,16 +151,14 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 	/** Start the orchestrator from `[orchestrator]`, as the board's button does. */
 	startOrchestrator: call<() => void>({ heard: nothing, phone: "acts" }),
 	/**
-	 * The Orchestrator row's メインリーダーを再起動 (`clean` false: its
-	 * session again, the same conversation) and
-	 * メインリーダーをクリーン再起動 (true: asked first, then a new
-	 * session, `devhub.init` delivered). See `main/orchestrator/restart.ts`.
+	 * The Orchestrator row's 「Orchestrator を再起動」 (`clean` false) and
+	 * 「Orchestrator をクリーン再起動…」 (true): `main/orchestrator/restart.ts`
+	 * says what each does.
 	 */
 	restartOrchestrator: call<(clean: boolean) => void>({
 		heard: takes(["clean", flag]),
 		phone: "acts",
 	}),
-	/** Full, saving or off (`main/orchestrator/mode.ts`): the person's choice. */
 	setOrchestratorMode: call<(mode: OrchestratorMode) => void>({
 		heard: takes(["mode", by(isOrchestratorMode, "full, saving or off")]),
 		phone: "acts",
@@ -193,41 +178,33 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 		phone: "acts",
 	}),
 	/**
-	 * 取り消し: drop a waiting delivery, or a failed one held — logged as
-	 * `dropped` (`person`). The person's own words are asked about first,
-	 * in a native dialog.
+	 * 取り消し: drop a waiting delivery, or a failed one held. The person's own
+	 * words are asked about first, in a native dialog.
 	 */
 	dropOrchestratorFork: call<(key: string) => void>({
 		heard: takes(["key", fork]),
 		phone: "acts",
 	}),
-	/** Move a graph task above or below another open task in the plan order. */
 	moveOrchestratorTask: call<(task: TaskId, place: BesideTask) => void>({
 		heard: takes(["task", task], ["place", besideTask]),
 		phone: "acts",
 	}),
-	/**
-	 * A node's pin (`TaskWire.pinned`): its deliveries and its start go as
-	 * in full whatever the mode, past every cap, and count toward them.
-	 */
 	setOrchestratorTaskPinned: call<(task: TaskId, pinned: boolean) => void>({
 		heard: takes(["task", task], ["pinned", flag]),
 		phone: "acts",
 	}),
 	/**
 	 * The worktrees 「タスクとワークツリーを削除」 would remove with the task
-	 * (`main/orchestrator/taskDeletion.ts`): offered on its right-click only when
-	 * there is one.
+	 * (`main/orchestrator/taskDeletion.ts`).
 	 */
 	orchestratorTaskWorktrees: call<(task: TaskId) => readonly string[]>({
 		heard: takes(["task", task]),
 		phone: "reads",
 	}),
 	/**
-	 * 「タスクを削除」 / 「タスクとワークツリーを削除」 (`delete_task`,
-	 * `delete_task_and_worktree`): main asks first, on the desktop, then
-	 * stops its agents, drops the task and removes its worktrees when
-	 * `worktree`. Settles when done or cancelled; a failure rejects, in words.
+	 * 「タスクを削除」 / 「タスクとワークツリーを削除」 (`delete_task`, `delete_task_and_worktree`;
+	 * docs/orchestrator.md, "Deleting a task"). Settles when done or cancelled;
+	 * a failure rejects, in words.
 	 */
 	deleteOrchestratorTask: call<(task: TaskId, worktree: boolean) => void>({
 		heard: takes(["task", task], ["worktree", flag]),
@@ -238,8 +215,10 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 	 * area: main builds the task's context and runs the entry's subcommand
 	 * (`model/taskCommands.ts`); one not offered on it is refused.
 	 */
-	runTaskCommand: call<(task: TaskId, repository: string, id: string) => void>({
-		heard: takes(["task", task], ["repository", text], ["id", text]),
+	runTaskCommand: call<
+		(task: TaskId, repository: ExtensionKey, id: string) => void
+	>({
+		heard: takes(["task", task], ["repository", extensionKey], ["id", text]),
 		phone: "acts",
 	}),
 	/** The board's +: a 待機 task from the person's words, sent to the orchestrator. */
@@ -251,9 +230,8 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 		phone: "acts",
 	}),
 	/**
-	 * A task's popover: the person's instruction about the task, in their
-	 * words and pictures: the task's `instruction`, sent by the loop to its
-	 * member, logged as their decision.
+	 * From the task's popover: sent by the loop to its member
+	 * (`Task.instruction`), logged as the person's decision.
 	 */
 	sendOrchestratorInstruction: call<
 		(task: TaskId, text: string, pictures?: readonly PictureUpload[]) => void
@@ -265,7 +243,7 @@ export const ORCHESTRATOR_CALLS = family("orchestrator", {
 		),
 		phone: "acts",
 	}),
-	/** `Cmd+Q +` / the palette: open the board's request composer. */
+	/** `orchestrator_request` / the palette: open the board's request composer. */
 	onOpenOrchestratorRequest: push<undefined>(),
 	/**
 	 * The person's edit of the leader's memory (the board's `memory`): its

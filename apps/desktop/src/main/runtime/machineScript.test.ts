@@ -1,21 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { EVERY_PROCESS_FUNCTION } from "./machineScript.js";
 import { shellProgram } from "../../model/scratch.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("every process of a machine", () => {
 	let bin: string;
 
 	beforeEach(() => {
-		bin = mkdtempSync(join(tmpdir(), "devhub-ps-"));
+		bin = makeTempDir("devhub-ps-");
 	});
-	afterEach(() => {
-		rmSync(bin, { recursive: true, force: true });
-	});
-
 	/** What the function runs where `ps --help` says `help`. */
 	function asked(help: string): string {
 		shellProgram(

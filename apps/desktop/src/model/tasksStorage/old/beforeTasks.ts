@@ -1,8 +1,7 @@
 /**
- * The one-time conversion of the orchestrator's files from before tasks
- * (described in `docs/orchestrator.md` before its rewrite): the escalations
- * (threads with lanes), the work records and the person's
- * requests become tasks and escalations (`model/tasks.ts`).
+ * The one-time conversion of the orchestrator's files from before tasks: the
+ * escalations (threads with lanes), the work records and the person's requests
+ * become tasks and escalations (`model/tasks.ts`).
  *
  * - **Each escalation** becomes task #(its id), keeping its title, links,
  *   labels and agents (its rank is dropped):
@@ -35,17 +34,16 @@ import { finiteNumber } from "../../jsonValue.js";
 import { firstSaid } from "../../cutText.js";
 import { isRecord, stringsIn, listIn } from "../../record.js";
 import type { ClosedTask } from "../../archive.js";
-import { withoutEnded } from "../archive.js";
-import { type SetAside } from "../unnumbered.js";
-import { setAsideAs } from "../unnumbered.js";
-import { badNumber } from "../unnumbered.js";
+import { withoutEnded } from "./ended.js";
+import { idsByNumber } from "./byIds.js";
+import { type SetAside, setAsideAs, badNumber } from "../setAside.js";
 import {
-  isSessionId,
-  type SessionId,
-  agentIdWritten,
   type AgentId,
+  type SessionId,
+  isSessionId,
+  readId,
 } from "../../ids.js";
-import { escalationId, isNumbered, taskId } from "../../orchestrationIds.js";
+import { isNumbered } from "../../orchestrationNumbers.js";
 import { basename, join } from "node:path";
 import {
   checkLinks,
@@ -79,7 +77,6 @@ interface LeftOut extends SetAside {
   readonly of: keyof OldFiles;
 }
 
-/** What a question nobody answered before the thread went on is withdrawn with. */
 const UNANSWERED = "移行: 回答なしで先に進んだ質問";
 
 /** A task as this makes it: one closed says when, and its note, until it is set apart (`withoutEnded`). */
@@ -155,7 +152,7 @@ const isAnswer = (entry: OldEntry) =>
 
 function workAgent(value: unknown): TaskAgent | undefined {
   if (!isRecord(value)) return undefined;
-  const agentId = agentIdWritten(value["agentId"]);
+  const agentId = readId<AgentId>(value["agentId"]);
   if (agentId === undefined) return undefined;
   const presentation = value["presentation"];
   const text = (key: string) =>
@@ -191,18 +188,20 @@ function workAgent(value: unknown): TaskAgent | undefined {
  * to that version and on from there, so it carries the kind it had then (read
  * as what it is now by `retiredKind`: a stepless `question`).
  */
-type V1Escalation = Omit<Escalation, "kind"> & { readonly kind: "proceed" };
+type V1Escalation = Omit<Escalation, "id" | "number" | "taskId" | "kind"> & {
+  readonly id: number;
+  readonly taskId: number;
+  readonly kind: "proceed";
+};
 
-/** The new file, from whichever of the old ones there were. */
 export function migrateOldFiles(
   old: OldFiles,
   now: number,
 ): ToldTasks & {
-  /** The tasks that were closed: the archive's (`withoutEnded`). */
   readonly ended: readonly ClosedTask[];
-  /** Each record that became nothing, set aside by itself. */
   readonly left: readonly LeftOut[];
 } {
+  const idOf = idsByNumber();
   const tasks = new Map<number, MadeTask>();
   const escalations: V1Escalation[] = [];
   const oldEscalations = isRecord(old.escalations)
@@ -212,7 +211,7 @@ export function migrateOldFiles(
     ? str(old.escalations["orchestratorAgentId"])
     : undefined;
   let nextEscalation = isRecord(old.escalations)
-    ? nextNumber(old.escalations["next"], 0)
+    ? nextNumber(old.escalations["next"], [])
     : 1;
   const left: LeftOut[] = [];
   const leave = (
@@ -241,9 +240,7 @@ export function migrateOldFiles(
       boundAt: at,
     };
 
-  // The earlier questions of a thread, numbered once every old id is known.
   const earlier: Omit<V1Escalation, "id">[] = [];
-  // 1. The escalations: a task each, under the same number.
   for (const value of oldEscalations) {
     const leaveIt = (why: string) => {
       leave("escalations", value, "エスカレーション", why);
@@ -278,11 +275,11 @@ export function migrateOldFiles(
             : "in_progress";
     const linked = safeLinks(listIn(value["links"]), value["linkLabels"]);
     const agents = listIn(value["agents"])
-      .map(agentIdWritten)
+      .map(readId<AgentId>)
       .filter((one) => one !== undefined)
       .map((agentId) => agentEntry(agentId, createdAt));
     tasks.set(id, {
-      id: taskId(id),
+      id: id,
       title: title.slice(0, TITLE_LIMIT),
       status: state === "waiting" ? "waiting" : "in_progress",
       ...(state === "waiting" && last.markdown.trim() !== ""
@@ -304,7 +301,6 @@ export function migrateOldFiles(
             },
           }),
     });
-    // Its latest question, and the person's answer after it.
     const asked = entries.findLastIndex(isQuestion);
     if (asked < 0) continue;
     const question = entries[asked]!;
@@ -318,7 +314,6 @@ export function migrateOldFiles(
     };
     const options = optionsOf(question);
     const option = options?.find((one) => one === answer?.markdown.trim());
-    // The earlier questions, each with the answer given before the next.
     entries.slice(0, asked).forEach((one, index) => {
       if (!isQuestion(one) || one.markdown.trim() === "") return;
       const next = entries.findIndex(
@@ -328,7 +323,7 @@ export function migrateOldFiles(
       const choices = optionsOf(one);
       const chosen = choices?.find((pick) => pick === reply?.markdown.trim());
       earlier.push({
-        taskId: taskId(id),
+        taskId: id,
         title: title.slice(0, TITLE_LIMIT),
         question: {
           markdown: one.markdown,
@@ -357,8 +352,8 @@ export function migrateOldFiles(
       });
     });
     escalations.push({
-      id: escalationId(id),
-      taskId: taskId(id),
+      id: id,
+      taskId: id,
       title: title.slice(0, TITLE_LIMIT),
       question: {
         markdown: question.markdown.trim() === "" ? title : question.markdown,
@@ -392,7 +387,7 @@ export function migrateOldFiles(
     nextEscalation = Math.max(nextEscalation, id + 1);
   }
   for (const one of earlier.sort((a, b) => a.question.at - b.question.at))
-    escalations.push({ id: escalationId(nextEscalation++), ...one });
+    escalations.push({ id: nextEscalation++, ...one });
 
   let nextTask = Math.max(0, ...tasks.keys()) + 1;
   const made = (task: Omit<MadeTask, "id">): MadeTask => {
@@ -402,7 +397,6 @@ export function migrateOldFiles(
     return one;
   };
 
-  // 2. The person's requests.
   const requests = isRecord(old.requests)
     ? listIn(old.requests["requests"])
     : [];
@@ -475,7 +469,6 @@ export function migrateOldFiles(
     ].slice(-TASK_AGENTS_MAX),
   });
 
-  // 3. The work records.
   for (const record of records) {
     const work = isRecord(record) ? record : {};
     const subject = str(work["subject"]) ?? "";
@@ -544,7 +537,6 @@ export function migrateOldFiles(
     });
   }
 
-  // 4. One open task per agent: the newest it is on.
   const claimed = new Set<AgentId>();
   for (const task of [...tasks.values()].sort((a, b) => b.id - a.id)) {
     if (task.done !== undefined) continue;
@@ -568,8 +560,9 @@ export function migrateOldFiles(
       ),
     },
     now,
+    idOf,
   );
-  const converted = migrateTasksV1(value, now);
+  const converted = migrateTasksV1(value, now, idOf);
   return {
     file: converted.file,
     ended,
@@ -578,7 +571,6 @@ export function migrateOldFiles(
   };
 }
 
-/** The files of the design before tasks, by what `migrateOldFiles` calls them. */
 export const OLD_FILES: Readonly<Record<keyof OldFiles, string>> = {
   escalations: "escalations.json",
   work: "orchestrator-work.json",
@@ -586,8 +578,7 @@ export const OLD_FILES: Readonly<Record<keyof OldFiles, string>> = {
 };
 
 /**
- * `agent keep`'s file, the memos' and the priorities': nothing reads them
- * now; moved aside with the rest, each said.
+ * `agent keep`'s file, the memos' and the priorities': nothing reads them now.
  */
 const RETIRED_FILES = [
   "orchestrator-memos.json",
@@ -621,7 +612,6 @@ export function convertOldFiles(
 ): ToldTasks | undefined {
   const old: Record<string, unknown> = {};
   const found: string[] = [];
-  /** The files that do not read, whole, and why. */
   const unread = new Map<string, string>();
   for (const [key, name] of Object.entries(OLD_FILES)) {
     const at = join(folder, name);

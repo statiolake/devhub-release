@@ -1,14 +1,6 @@
 /**
- * The PTY server on a real tmux (the bundled one, on a socket of the
- * test's own): both halves of the port. The commands (`TmuxPtyServer`):
- * a PTY spawned, listed, typed into every way the port says, sized,
- * signalled, read and ended. The stream (`TmuxMachineStream`, one control
- * client): a watch that starts from an exact snapshot and goes on with the
- * output, input with no round trip through main, and a PTY's end known the
- * moment it comes. And an Agent that runs across a DevHub upgrade — its
- * `ag-` session from the build before, with an owner or from before owners
- * — moved into the PTY session as a window, its pid and its conversation
- * kept.
+ * Both halves of the port on a real tmux (the bundled one, on a socket of the
+ * test's own), and an Agent that runs across a DevHub upgrade.
  */
 
 import {
@@ -17,21 +9,19 @@ import {
   OWNER,
 } from "../../../src/main/terminal/tmux.testKit";
 import { untilIs } from "../../../src/model/waiting.testKit";
-import type { PageId } from "../../../src/model/pageId";
-import type { WorkspaceId, AgentId } from "../../../src/model/ids";
+import { type PtyId, type WorkspaceId } from "../../../src/model/ids";
 import { lacksLinux, needs } from "../../../src/model/needs.testKit";
 import {
   anAgentId,
   aWorkspaceId,
-  aPageId,
+  aPtyId,
+  aPtyNamed,
 } from "../../../src/model/ids.testKit";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { errorWire } from "../../../src/model/failure";
-import { scratchDirectory } from "../../terminal/scratch";
 import { lacksTmux, TMUX, killTmuxServer } from "../../tmuxSockets";
 import {
   activityCounters,
@@ -55,6 +45,7 @@ import {
 } from "../../../src/main/pty/tmux/serverConfig";
 import { takeIn } from "../../../src/main/pane/pageAgreement";
 import { paneIdsOf } from "../../../src/model/layoutShape";
+import { newPage, NO_PAGES, pageIn } from "../../../src/model/workspacePages";
 import { describePtyServer } from "../../../src/main/pty/ptyServer.suite";
 import { TmuxPtyServer } from "../../../src/main/pty/tmux/tmuxPtyServer";
 import { containerTerminalArgv } from "../../../src/main/terminal/containerTerminal";
@@ -65,25 +56,25 @@ import { PtyView } from "../../../src/main/ptyHost/ptyView";
 import { selectedText, type Rows } from "../../../src/model/terminalSelection";
 import type { ControlToPage } from "../../../src/ipc/terminalControl";
 import {
-  LibGhosttyVt,
+  type LibGhosttyVt,
   type VtPane,
 } from "../../../src/main/ptyHost/vt/libghosttyVt";
+import { vendoredEngine } from "../../../src/main/ptyHost/vt/libghosttyVt.testKit";
 import {
   isTerminal,
   type PtyEvent,
   type PtyServer,
   type PtySnapshot,
+  type PtyInfo,
   type PtySpec,
 } from "../../../src/main/pty/ptyServer";
 import { THIS_MACHINE } from "../../../src/model/machineId";
+import { makeTempDir } from "../../../src/model/temp.testKit";
 
-const VT_WASM = fileURLToPath(
-  new URL("../../../vendor/libghostty-vt/ghostty-vt.wasm", import.meta.url),
-);
 const WORKSPACE = aWorkspaceId("00000000-0000-4000-8000-0000000000e1");
-const AGENT = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaae1");
-const SECOND = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaae2");
-/** An Agent's CLI stand-in: it answers every line, so a conversation shows. */
+const AGENT = aPtyId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaae1");
+const SECOND = aPtyId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaae2");
+/** It answers every line, so a conversation shows. */
 const ECHOING = {
   file: "/bin/sh",
   args: ["-c", 'while IFS= read -r line; do echo "heard: $line"; done'],
@@ -123,7 +114,7 @@ const SH_RUNS_AS = execFileSync(
 
 function place(label: string) {
   sequence += 1;
-  const home = realpathSync(scratchDirectory(`pty-${label}`));
+  const home = makeTempDir(`pty-${label}-`);
   mkdirSync(join(home, "work"), { recursive: true });
   const socket = socketName(`dhpty${String(process.pid)}${String(sequence)}`);
   sockets.push(socket);
@@ -132,7 +123,6 @@ function place(label: string) {
 
 type Place = ReturnType<typeof place>;
 
-/** One DevHub's runtime on that server: a launch of DevHub, as it starts. */
 const runtimeOn = (
   where: Place,
   given: Partial<TmuxTerminalRuntimeOptions> = {},
@@ -150,8 +140,8 @@ const runtimeOn = (
 
 function agent(where: Place, id = AGENT, keepAfterExit = false): PtySpec {
   return {
-    id: anAgentId(id),
-    owner: { kind: "agent", agentId: id },
+    id,
+    owner: { kind: "agent", agentId: anAgentId(id) },
     workspaceId: WORKSPACE,
     root: where.root,
     command: ECHOING,
@@ -159,7 +149,7 @@ function agent(where: Place, id = AGENT, keepAfterExit = false): PtySpec {
   };
 }
 
-/** tmux, outside DevHub: what an older build, or a person, did. */
+/** What an older build, or a person, did. */
 async function tmux(where: Place, args: readonly string[]): Promise<string> {
   const output = await runtimeOn(where).client.run(
     socketName(where.socket),
@@ -173,9 +163,8 @@ async function tmux(where: Place, args: readonly string[]): Promise<string> {
 }
 
 /**
- * The server a build before the PTY session left running: DevHub's marker
- * on it, its bootstrap's Scratch session (with the owner of that build, none
- * from a build before owners), and no PTY session yet.
+ * As a build before the PTY session left it, with its bootstrap's Scratch
+ * session. A build from before owners marks none.
  */
 async function olderServer(
   where: Place,
@@ -209,9 +198,8 @@ async function olderServer(
 }
 
 /**
- * An Agent's session as the build before the PTY session made it: `ag-<id>`,
- * one pane running the Agent's CLI, its marker tuple, and its owner (none
- * from a build before owners).
+ * As the build before the PTY session made it. A build from before owners marks
+ * none.
  */
 async function legacyAgent(
   where: Place,
@@ -242,10 +230,8 @@ async function legacyAgent(
 }
 
 /**
- * A Workspace's terminal as the build before step 3 made it: its `ws-`
- * session, laid out by tmux — the first window split left|right, the right
- * half top/bottom; a second window of one pane, on screen — each pane a
- * shell, with the session's marker tuple and owner.
+ * As the build before step 3 made it. `split`: the first window left|right, its
+ * right half top/bottom, and a second window of one pane, on screen.
  */
 async function legacyTerminal(
   where: Place,
@@ -313,18 +299,19 @@ async function legacyTerminal(
 }
 
 const screenOf = async (server: PtyServer, id = AGENT) =>
-  (await server.text(id, "screen")).screen;
+  (await server.text(id, { kind: "screen" })).screen;
 
 const pidOf = async (server: PtyServer, id = AGENT) =>
   (await server.list()).find((one) => one.id === id)?.pid;
 
 const RETURN = "<CR>";
 
-/**
- * The machine's stream: one control client on the PTY session, on the argv
- * DevHub's own watch uses (`machineWatch.ts`).
- */
-function streamOn(where: Place, anomalies: string[] = []) {
+/** On the argv DevHub's own watch uses (`machineWatch.ts`). */
+function streamOn(
+  where: Place,
+  anomalies: string[] = [],
+  refused: string[] = [],
+) {
   const child = spawn(
     TMUX as string,
     [...controlArgv(runtimeOn(where).streamClient().args)],
@@ -358,13 +345,13 @@ function streamOn(where: Place, anomalies: string[] = []) {
       ended = reason;
     },
     anomaly: (text) => anomalies.push(text),
+    configRefused: (line) => refused.push(line),
   });
   return { stream, ended: () => ended };
 }
 
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
-/** An engine as a view has it: started from a snapshot. */
 function engineOf(vt: LibGhosttyVt, snapshot: PtySnapshot): VtPane {
   const engine = vt.open(snapshot.cols, snapshot.rows, 2000);
   engine.write(snapshot.vt);
@@ -385,7 +372,7 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
     expect(listed.map((one) => [one.id, one.workspaceId])).toEqual([
       [AGENT, WORKSPACE],
     ]);
-    // Text is typed as it reads; a trailing `;` is text, not tmux's.
+    // A trailing `;` is text, not tmux's.
     await server.input(AGENT, { kind: "text", text: "one;" });
     await server.input(AGENT, { kind: "keys", keys: [RETURN] });
     await untilIs(
@@ -413,10 +400,9 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
     expect((await server.list()).map((one) => [one.cols, one.rows])).toEqual([
       [100, 30],
     ]);
-    // The last lines, as text.
-    expect((await server.text(AGENT, { lines: 50 })).screen).toContain(
-      "heard: two",
-    );
+    expect(
+      (await server.text(AGENT, { kind: "lines", lines: 50 })).screen,
+    ).toContain("heard: two");
     const pid = await pidOf(server);
     expect(pid).toBeGreaterThan(1);
     await server.signal(AGENT, "INT");
@@ -468,7 +454,7 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
     const where = place("activity");
     const server = new TmuxPtyServer(runtimeOn(where));
     await server.spawn({
-      id: anAgentId("rterm0001"),
+      id: aPtyNamed("rterm0001"),
       owner: { kind: "terminal" },
       workspaceId: WORKSPACE,
       root: where.root,
@@ -478,19 +464,25 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
     });
     const terminalOf = async () =>
       (await server.list(undefined, true)).find(
-        (one) => one.id === "rterm0001",
+        (one) => one.id === aPtyNamed("rterm0001"),
       );
     const before = await untilIs(
       "the terminal's cat in front",
       terminalOf,
       (one) => one?.command === "cat",
     );
-    expect(before).toMatchObject({ kind: "terminal", workspaceId: WORKSPACE });
+    expect(before).toMatchObject({
+      owner: { kind: "terminal" },
+      workspaceId: WORKSPACE,
+    });
     expect(before?.written).toMatch(/^\d+:\d+:\d+$/u);
     const tracker = new PaneActivityTracker();
     const now = Date.now();
     tracker.observe([before!].filter(isTerminal), now, 5);
-    await server.input(aPageId("rterm0001"), { kind: "text", text: "hello\r" });
+    await server.input(aPtyNamed("rterm0001"), {
+      kind: "text",
+      text: "hello\r",
+    });
     const after = await untilIs(
       "the mark moved by the output",
       terminalOf,
@@ -500,44 +492,44 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
       [
         {
           workspaceId: WORKSPACE,
-          id: "rterm0001",
+          id: aPtyNamed("rterm0001"),
           running: true,
           program: "cat",
         },
       ],
     );
-    await server.kill(aPageId("rterm0001"));
+    await server.kill(aPtyNamed("rterm0001"));
   });
 
   it("knows a terminal started as the login shell by its shell's name, and what runs in front of it", async () => {
     const where = place("shell");
     const server = new TmuxPtyServer(runtimeOn(where));
     await server.spawn({
-      id: anAgentId("rshell001"),
+      id: aPtyNamed("rshell001"),
       owner: { kind: "terminal" },
       workspaceId: WORKSPACE,
       root: where.root,
       keepAfterExit: false,
     });
-    const of = async (id: string) =>
+    const of = async (id: PtyId) =>
       (await server.list()).find((one) => one.id === id);
     const shell = await untilIs(
       "the login shell in front",
-      () => of("rshell001"),
+      () => of(aPtyNamed("rshell001")),
       (one) => one !== undefined && one.command === one.shell,
     );
     expect(shell?.shell).toMatch(/^[a-z]+$/u);
-    await server.input(aPageId("rshell001"), {
+    await server.input(aPtyNamed("rshell001"), {
       kind: "text",
       text: "exec sleep 30\r",
     });
     const busy = await untilIs(
       "sleep in front",
-      () => of("rshell001"),
+      () => of(aPtyNamed("rshell001")),
       (one) => one?.command === "sleep",
     );
     expect(busy?.shell).toBe(shell?.shell);
-    await server.kill(aPageId("rshell001"));
+    await server.kill(aPtyNamed("rshell001"));
   });
 
   it("starts a terminal's shell as the one named in the settings, and says in it where the machine has none by that name", async () => {
@@ -548,34 +540,33 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
     });
     let shell = mine;
     const server = new TmuxPtyServer(runtimeOn(where, { shell: () => shell }));
-    const start = (id: string) =>
+    const start = (id: PtyId) =>
       server.spawn({
-        id: anAgentId(id),
+        id,
         owner: { kind: "terminal" },
         workspaceId: WORKSPACE,
         root: where.root,
         size: { cols: 200, rows: 24 },
         keepAfterExit: false,
       });
-    const screen = async (id: PageId) =>
-      (await server.text(id, "screen")).screen;
-    await start("rnamed001");
+    const screen = async (id: PtyId) =>
+      (await server.text(id, { kind: "screen" })).screen;
+    await start(aPtyNamed("rnamed001"));
     await untilIs(
       "the shell named",
-      () => screen(aPageId("rnamed001")),
+      () => screen(aPtyNamed("rnamed001")),
       (seen) => seen.includes(`mine: ${mine} -l`),
     );
     expect((await server.list())[0]?.shell).toBe("ownsh");
-    // The next terminal is what the settings say then.
     shell = "/nowhere/bin/fish";
-    await start("rnamed002");
+    await start(aPtyNamed("rnamed002"));
     await untilIs(
       "the shell missing, said",
-      () => screen(aPageId("rnamed002")),
+      () => screen(aPtyNamed("rnamed002")),
       (seen) => seen.includes("設定のシェル /nowhere/bin/fish が見つからない"),
     );
-    await server.kill(aPageId("rnamed001"));
-    await server.kill(aPageId("rnamed002"));
+    await server.kill(aPtyNamed("rnamed001"));
+    await server.kill(aPtyNamed("rnamed002"));
   });
 
   it("says what runs in front of a terminal: nothing at a prompt, its own shell's or one inside it, and a script by its name", async () => {
@@ -584,7 +575,7 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
     const script = join(where.home, "deploy.sh");
     writeFileSync(script, "#!/bin/sh\nread -r line\n", { mode: 0o755 });
     await server.spawn({
-      id: anAgentId("rfront001"),
+      id: aPtyNamed("rfront001"),
       owner: { kind: "terminal" },
       workspaceId: WORKSPACE,
       root: where.root,
@@ -592,7 +583,7 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
     });
     const front = async () => (await server.list(undefined, true))[0]?.front;
     const type = (text: string) =>
-      server.input(aPageId("rfront001"), { kind: "text", text: `${text}\r` });
+      server.input(aPtyNamed("rfront001"), { kind: "text", text: `${text}\r` });
     const says = (argv: RegExp, what: string) =>
       untilIs(what, front, (one) => argv.test(one?.argv ?? ""));
     expect(
@@ -606,17 +597,18 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
     expect((await says(/deploy\.sh/u, "the script"))?.running).toBe(
       "deploy.sh",
     );
-    // Its line read, the script ends and the prompt is back.
     await type("done");
     expect((await says(/sh -i$/u, "the prompt again"))?.running).toBe(
       undefined,
     );
-    // Stopped with Ctrl-Z it waits behind the prompt; one that runs on in the
-    // background does not count.
+    // One that runs on in the background does not count.
     await type("sleep 41 &");
     await type("sleep 42");
     await says(/^sleep 42$/u, "the sleep in front");
-    await server.input(aPageId("rfront001"), { kind: "keys", keys: ["<C-z>"] });
+    await server.input(aPtyNamed("rfront001"), {
+      kind: "keys",
+      keys: ["<C-z>"],
+    });
     const stopped = await untilIs(
       "the stopped sleep",
       front,
@@ -630,9 +622,9 @@ describe("the PTY server on tmux", needs(lacksTmux), () => {
       (one) => one?.running === undefined && /sh -i$/u.test(one?.argv ?? ""),
     );
     expect(quiet?.stopped).toBeUndefined();
-    // Listed with no such question, it says nothing of it.
+    // Not asked what is in front.
     expect((await server.list())[0]?.front).toBeUndefined();
-    await server.kill(aPageId("rfront001"));
+    await server.kill(aPtyNamed("rfront001"));
   });
 
   it(
@@ -681,7 +673,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
         "/workspace",
       );
       await server.spawn({
-        id: anAgentId("rcont0001"),
+        id: aPtyNamed("rcont0001"),
         owner: { kind: "terminal" },
         workspaceId: WORKSPACE,
         root: where.root,
@@ -697,7 +689,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       );
       expect(shell?.front?.running).toBeUndefined();
       expect(shell?.command).toMatch(/sh$/u);
-      await server.input(aPageId("rcont0001"), {
+      await server.input(aPtyNamed("rcont0001"), {
         kind: "text",
         text: "sleep 30\r",
       });
@@ -708,13 +700,14 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       );
       expect(busy?.front?.argv).toBe("sleep 30");
       expect(busy?.command).toBe("sleep");
-      // A DevHub started later asks the container by what the window keeps.
+      // A DevHub started later has only what the window keeps to ask the
+      // container by.
       const [later] = await new TmuxPtyServer(runtimeOn(where)).list(
         undefined,
         true,
       );
       expect(later?.front?.argv).toBe("sleep 30");
-      await server.input(aPageId("rcont0001"), {
+      await server.input(aPtyNamed("rcont0001"), {
         kind: "keys",
         keys: ["<C-z>"],
       });
@@ -727,9 +720,9 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
         running: "sleep",
         stopped: "sleep 30",
       });
-      // Not answered: what runs there is not known, and is not thrown away.
+      // The container answers no more.
       writeFileSync(gone, "");
-      await server.input(aPageId("rcont0001"), { kind: "text", text: "\r" });
+      await server.input(aPtyNamed("rcont0001"), { kind: "text", text: "\r" });
       const unknown = await untilIs(
         "the launcher in front",
         listed,
@@ -737,7 +730,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
           one?.front?.running !== undefined && one.front.running !== "sleep",
       );
       expect(unknown?.front?.running).toBeDefined();
-      await server.kill(aPageId("rcont0001"));
+      await server.kill(aPtyNamed("rcont0001"));
     },
   );
 
@@ -764,7 +757,6 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     );
     expect(runtime.server.streamLost(reason!)).toBe(true);
     expect(said).toEqual([expect.stringMatching(/ended unexpectedly/)]);
-    // An end DevHub made is not a loss.
     expect(runtime.server.streamLost("detached")).toBe(false);
   });
 
@@ -790,10 +782,8 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     const { stream, ended } = streamOn(where, anomalies);
     const events: PtyEvent[] = [];
     const watched = await stream.watch(AGENT, (event) => events.push(event));
-    // Before the watch: in the snapshot, and only there.
     expect(text(watched.snapshot.vt)).toContain("heard: before");
-    // What its tab is called by comes with the screen: the program in front
-    // and its folder (`model/pageLabel.ts`).
+    // What its tab is called by (`model/pageLabel.ts`).
     expect(watched.snapshot.facts).toMatchObject({
       command: SH_RUNS_AS,
       cwd: where.root,
@@ -815,15 +805,13 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     );
     expect(output()).not.toContain("heard: before");
 
-    // What reaches nobody says why; a NUL is refused in words of its own.
     await expect(
-      stream.input(aPageId("rnosuch01"), { kind: "text", text: "lost" }),
+      stream.input(aPtyNamed("rnosuch01"), { kind: "text", text: "lost" }),
     ).rejects.toThrow(/no PTY rnosuch01 is running/u);
     await expect(
       stream.input(AGENT, { kind: "paste", text: "a\0b" }),
     ).rejects.toThrow(/NUL/u);
 
-    // A PTY kept after its program: its end, with its status, as it comes.
     const ends: PtyEvent[] = [];
     const second = await stream.watch(SECOND, (event) => ends.push(event));
     const typed = Date.now();
@@ -838,7 +826,6 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       id: SECOND,
       exit: { code: 7, signal: null },
     });
-    // Its bell before it, as it rang.
     expect(ends.filter((event) => event.kind !== "output")).toEqual([
       { kind: "bell", id: SECOND },
       exited,
@@ -849,24 +836,23 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     expect(
       (await server.list()).find((one) => one.id === SECOND)?.exited,
     ).toEqual({ code: 7, signal: null });
-    // Its screen is what its program wrote: the server adds no line of its
-    // own about the end (`term run` reads the screen as the output).
+    // `term run` reads the screen as the output.
     expect(text((await server.snapshot(SECOND)).vt)).not.toMatch(
       /Pane is dead/u,
     );
     second.dispose();
 
-    // One that goes with its program: its window closing is its end.
+    // One not kept: its window closing is its end.
     await server.kill(AGENT);
     await untilIs(
       "the end of the one not kept",
       () => Promise.resolve(events.find((event) => event.kind === "exited")),
       (event) => event !== undefined,
     );
-    // Typed as it ended: nobody to reach, and nothing to say.
+    // Nobody to reach, and nothing to say.
     await stream.input(AGENT, { kind: "text", text: "late" });
     watched.dispose();
-    // The last PTY gone takes the session with it, and the stream ends.
+    // The last PTY gone takes the session with it.
     await server.kill(SECOND);
     await untilIs(
       "the stream's end with its session",
@@ -876,16 +862,202 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     expect(anomalies).toEqual([]);
   });
 
+  it("takes what is typed to its program whatever mode another client put its pane in, on both halves", async () => {
+    const where = place("other-client");
+    const server = new TmuxPtyServer(runtimeOn(where));
+    await server.spawn(agent(where));
+    const anomalies: string[] = [];
+    const { stream } = streamOn(where, anomalies);
+    await stream.started;
+    const heard = (what: string) =>
+      untilIs(
+        what,
+        () => screenOf(server),
+        (screen) => screen.includes(`heard: ${what}`),
+      );
+    // In copy mode `t` opens tmux's prompt, which would hold up the client
+    // that sent it.
+    for (const [via, what] of [
+      [server, "text by command"],
+      [stream, "text by stream"],
+    ] as const) {
+      await tmux(where, ["copy-mode", "-t", `=${PTY_SESSION}:`]);
+      await via.input(AGENT, { kind: "text", text: `${what}\r` });
+      await heard(what);
+    }
+    await tmux(where, ["copy-mode", "-t", `=${PTY_SESSION}:`]);
+    const later = streamOn(where, anomalies).stream;
+    await later.input(AGENT, { kind: "text", text: "text by a later one\r" });
+    await heard("text by a later one");
+    // Data to the last character, `~` first too.
+    await stream.input(AGENT, { kind: "paste", text: "~/a;" });
+    await stream.input(AGENT, { kind: "keys", keys: [RETURN] });
+    await heard("~/a;");
+    expect(anomalies).toEqual([]);
+    await server.kill(AGENT);
+  });
+
+  it("lists every PTY, and acts on it, while another client has split its window or linked it elsewhere", async () => {
+    const where = place("split");
+    const server = new TmuxPtyServer(runtimeOn(where));
+    await server.spawn(agent(where));
+    await server.spawn(agent(where, SECOND));
+    const pid = await pidOf(server);
+    // Left as the current pane, which a bare window target is.
+    await tmux(where, [
+      ...["split-window", "-t", `=${PTY_SESSION}:=${AGENT}`],
+      "sleep 600",
+    ]);
+    await tmux(where, ["new-session", "-d", "-s", "theirs", "sleep 600"]);
+    await tmux(where, [
+      ...["link-window", "-s", `=${PTY_SESSION}:=${SECOND}`],
+      ...["-t", "=theirs:"],
+    ]);
+    expect((await server.list()).map((one) => one.id).sort()).toEqual(
+      [AGENT, SECOND].sort(),
+    );
+    expect(await pidOf(server)).toBe(pid);
+
+    await server.respawn(agent(where));
+    const again = await pidOf(server);
+    expect(again).not.toBe(pid);
+    await server.input(AGENT, { kind: "text", text: "still\r" });
+    await untilIs(
+      "the restarted Agent's own pane",
+      () => screenOf(server),
+      (screen) => screen.includes("heard: still"),
+    );
+
+    // Ended, and what was split off does not stand in for it.
+    await server.kill(AGENT);
+    expect((await server.list()).map((one) => one.id)).toEqual([SECOND]);
+    await server.kill(SECOND);
+    expect(await server.list()).toEqual([]);
+  });
+
+  it("goes on showing what another client split off once the PTY's own pane has ended", async () => {
+    const where = place("split-left");
+    const server = new TmuxPtyServer(runtimeOn(where));
+    await server.spawn(agent(where));
+    const { stream } = streamOn(where);
+    const heard: PtyEvent[] = [];
+    await stream.watch(AGENT, (event) => heard.push(event));
+    const pane = (
+      await tmux(where, [
+        ...["split-window", "-P", "-F", "#{pane_id}"],
+        ...["-t", `=${PTY_SESSION}:=${AGENT}`, "--"],
+        ...[ECHOING.file, ...ECHOING.args],
+      ])
+    ).trim();
+    process.kill((await pidOf(server))!, "SIGKILL");
+    await untilIs(
+      "word that it is to be read anew",
+      () => Promise.resolve(heard),
+      (events) => events.some((event) => event.kind === "resync"),
+    );
+    await stream.input(AGENT, { kind: "text", text: "beside\r" });
+    await untilIs(
+      "what was typed, in the pane left",
+      () => tmux(where, ["capture-pane", "-p", "-t", pane]),
+      (screen) => screen.includes("heard: beside"),
+    );
+    await server.kill(AGENT);
+  });
+
+  it("lists every PTY though one is in a folder with a separator in its name", async () => {
+    const where = place("separator");
+    const server = new TmuxPtyServer(runtimeOn(where));
+    await server.spawn(agent(where));
+    const odd = join(where.root, "a\u001eb\u001fc");
+    mkdirSync(odd);
+    await server.spawn({ ...agent(where, SECOND), root: odd });
+    const listed = await server.list();
+    expect(listed.map((one) => one.id).sort()).toEqual([AGENT, SECOND].sort());
+    const { cwd, context } = listed.find((one) => one.id === SECOND)!;
+    expect([cwd, context]).toEqual([join(where.root, "a?b?c"), undefined]);
+    await server.kill(AGENT);
+    await server.kill(SECOND);
+  });
+
+  it("has one session for its PTYs, on its stream, though another client renames it", async () => {
+    const where = place("renamed");
+    const server = new TmuxPtyServer(runtimeOn(where));
+    await server.spawn(agent(where));
+    const { stream } = streamOn(where);
+    await stream.started;
+    await tmux(where, ["rename-session", "-t", `=${PTY_SESSION}`, "mine"]);
+    await server.spawn(agent(where, SECOND));
+    expect(
+      (await tmux(where, ["list-sessions", "-F", "#{session_name}"])).trim(),
+    ).toBe(PTY_SESSION);
+    const { snapshot } = await stream.watch(SECOND, () => undefined);
+    expect(snapshot.cols).toBeGreaterThan(0);
+    // One of another name is the person's to name.
+    await tmux(where, ["new-session", "-d", "-s", "theirs", "sleep 600"]);
+    await tmux(where, ["rename-session", "-t", "=theirs", "other"]);
+    expect(
+      (await tmux(where, ["list-sessions", "-F", "#{session_name}"]))
+        .trim()
+        .split("\n")
+        .sort(),
+    ).toEqual([PTY_SESSION, "other"].sort());
+    await server.kill(AGENT);
+    await server.kill(SECOND);
+  });
+
+  it("hears on the machine's stream what tmux refused of a configuration before it", async () => {
+    const where = place("config-error-stream");
+    const config = join(where.home, "startup.conf");
+    writeFileSync(config, "set -s exit-empty off\nset -g nosuch 1\n");
+    for (const args of [
+      ["-f", config, "start-server"],
+      ["new-session", "-d", "-s", PTY_SESSION, "sleep 600"],
+    ])
+      execFileSync(TMUX as string, ["-L", where.socket, ...args]);
+    const refused: string[] = [];
+    await streamOn(where, [], refused).stream.started;
+    expect(refused).toEqual([`${config}:2: invalid option: nosuch`]);
+  });
+
+  it("says once, with tmux's words on screen alone, what tmux refused of a configuration nobody waited for", async () => {
+    const where = place("config-error");
+    const said: { message: string; shown: string }[] = [];
+    const runtime = runtimeOn(where, {
+      reportAnomaly: (failure) => {
+        said.push(failure as (typeof said)[number]);
+      },
+    });
+    const server = new TmuxPtyServer(runtime);
+    // A server marked as DevHub's, whose configuration has one more line.
+    const config = join(where.home, "startup.conf");
+    writeFileSync(
+      config,
+      `set -s exit-empty off ; set -g ${PROTOCOL_OPTION} ${PROTOCOL_VALUE}\nset -g nosuch 1\n`,
+    );
+    execFileSync(TMUX as string, [
+      ...["-f", config, "-L", where.socket, "start-server"],
+    ]);
+    // By the client that states DevHub's environment to it.
+    const line = `${config}:2: invalid option: nosuch`;
+    await server.spawn(agent(where));
+    expect(said).toHaveLength(1);
+    expect(said[0]!.shown).toContain(line);
+    runtime.server.configRefused(line);
+    expect(said).toHaveLength(1);
+    expect(said[0]!.message).not.toContain(where.home);
+    await server.kill(AGENT);
+  });
+
   it("keeps a terminal whose program ended at once, with its last words and how it ended, and one that ends later goes with it", async () => {
     const where = place("at-once");
     const server = new TmuxPtyServer(runtimeOn(where));
     const terminal = (
-      id: string,
+      id: PtyId,
       file: string,
       args: string[],
       keepAfterExit = false,
     ): PtySpec => ({
-      id: anAgentId(id),
+      id,
       owner: { kind: "terminal" },
       workspaceId: WORKSPACE,
       root: where.root,
@@ -893,7 +1065,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       keepAfterExit,
     });
     // Up before the stream, and there after every other has gone.
-    await server.spawn(terminal("rstays001", "/bin/cat", []));
+    await server.spawn(terminal(aPtyNamed("rstays001"), "/bin/cat", []));
     const anomalies: string[] = [];
     const { stream } = streamOn(where, anomalies);
     const ends: PtyEvent[] = [];
@@ -902,76 +1074,87 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     });
     await stream.started;
     await server.spawn(
-      terminal("rwords001", "/bin/sh", ["-c", "echo last words; exit 3"]),
+      terminal(aPtyNamed("rwords001"), "/bin/sh", [
+        "-c",
+        "echo last words; exit 3",
+      ]),
     );
-    await server.spawn(terminal("rnowhere1", "/nowhere/tool", []));
+    await server.spawn(terminal(aPtyNamed("rnowhere1"), "/nowhere/tool", []));
     await server.spawn(
-      terminal("rkept0001", "/bin/sh", ["-c", "echo mine; exit 4"], true),
+      terminal(
+        aPtyNamed("rkept0001"),
+        "/bin/sh",
+        ["-c", "echo mine; exit 4"],
+        true,
+      ),
     );
-    await server.spawn(terminal("rkilled01", "/bin/sh", ["-c", "kill -9 $$"]));
-    // Closed before it has started for long: nothing is said of it later.
-    await server.spawn(terminal("rclosed01", "/bin/cat", []));
-    await server.kill(aPageId("rclosed01"));
-    await server.spawn(terminal("rlater001", "/bin/sh", ["-c", "sleep 4"]));
+    await server.spawn(
+      terminal(aPtyNamed("rkilled01"), "/bin/sh", ["-c", "kill -9 $$"]),
+    );
+    // Closed before it has started for long.
+    await server.spawn(terminal(aPtyNamed("rclosed01"), "/bin/cat", []));
+    await server.kill(aPtyNamed("rclosed01"));
+    await server.spawn(
+      terminal(aPtyNamed("rlater001"), "/bin/sh", ["-c", "sleep 4"]),
+    );
 
     const listed = async () =>
       new Map((await server.list()).map((one) => [one.id, one.exited]));
     const later = await untilIs(
       "the terminal that ended later gone with its program",
       listed,
-      (seen) => !seen.has(aPageId("rlater001")),
+      (seen) => !seen.has(aPtyNamed("rlater001")),
     );
     expect(later).toEqual(
       new Map([
-        ["rstays001", undefined],
-        ["rwords001", { code: 3, signal: null }],
-        ["rnowhere1", { code: 127, signal: null }],
-        ["rkept0001", { code: 4, signal: null }],
-        ["rkilled01", { code: null, signal: "SIGKILL" }],
+        [aPtyNamed("rstays001"), undefined],
+        [aPtyNamed("rwords001"), { code: 3, signal: null }],
+        [aPtyNamed("rnowhere1"), { code: 127, signal: null }],
+        [aPtyNamed("rkept0001"), { code: 4, signal: null }],
+        [aPtyNamed("rkilled01"), { code: null, signal: "SIGKILL" }],
       ]),
     );
-    // The screen is the program's, its first row where it wrote it; how it
-    // ended is in the picture of it.
-    const screen = async (id: PageId) =>
-      (await server.text(id, "screen")).screen.trimEnd();
-    const picture = async (id: PageId) =>
+    // How it ended is in the picture, not in the screen.
+    const screen = async (id: PtyId) =>
+      (await server.text(id, { kind: "screen" })).screen.trimEnd();
+    const picture = async (id: PtyId) =>
       new TextDecoder().decode((await server.snapshot(id)).vt);
-    expect(await screen(aPageId("rwords001"))).toBe("last words");
-    expect(await picture(aPageId("rwords001"))).toContain(
+    expect(await screen(aPtyNamed("rwords001"))).toBe("last words");
+    expect(await picture(aPtyNamed("rwords001"))).toContain(
       "終了しました（終了コード 3）",
     );
-    expect(await screen(aPageId("rnowhere1"))).toContain("/nowhere/tool");
-    expect(await picture(aPageId("rnowhere1"))).toContain(
+    expect(await screen(aPtyNamed("rnowhere1"))).toContain("/nowhere/tool");
+    expect(await picture(aPtyNamed("rnowhere1"))).toContain(
       "終了しました（終了コード 127）",
     );
-    expect(await screen(aPageId("rkilled01"))).toBe("");
-    expect(await picture(aPageId("rkilled01"))).toContain(
+    expect(await screen(aPtyNamed("rkilled01"))).toBe("");
+    expect(await picture(aPtyNamed("rkilled01"))).toContain(
       "終了しました（シグナル SIGKILL）",
     );
-    expect(await screen(aPageId("rkept0001"))).toBe("mine");
-    expect(await picture(aPageId("rkept0001"))).toContain(
+    expect(await screen(aPtyNamed("rkept0001"))).toBe("mine");
+    expect(await picture(aPtyNamed("rkept0001"))).toContain(
       "終了しました（終了コード 4）",
     );
     expect(ends).toContainEqual({
       kind: "exited",
-      id: "rwords001",
+      id: aPtyNamed("rwords001"),
       exit: { code: 3, signal: null },
     });
     expect(anomalies).toEqual([]);
-    await server.kill(aPageId("rwords001"));
-    expect((await listed()).has(aPageId("rwords001"))).toBe(false);
+    await server.kill(aPtyNamed("rwords001"));
+    expect((await listed()).has(aPtyNamed("rwords001"))).toBe(false);
   });
 
   it("closes a shell that ended with 0 however soon, and keeps one that failed", async () => {
     const where = place("shell-at-once");
     const shell = join(where.root, "shell");
     const server = new TmuxPtyServer(runtimeOn(where, { shell: () => shell }));
-    const start = (id: string, ends: number, given: Partial<PtySpec> = {}) => {
+    const start = (id: PtyId, ends: number, given: Partial<PtySpec> = {}) => {
       writeFileSync(shell, `#!/bin/sh\nexit ${String(ends)}\n`, {
         mode: 0o755,
       });
       return server.spawn({
-        id: anAgentId(id),
+        id,
         owner: { kind: "terminal" },
         workspaceId: WORKSPACE,
         root: where.root,
@@ -990,23 +1173,22 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
           seen.size === count &&
           [...seen.values()].every((exit) => exit !== undefined),
       );
-    // The person's own act: nothing to read.
-    await start("rshell000", 0);
+    await start(aPtyNamed("rshell000"), 0);
     await ended(0);
-    await start("rshell005", 5);
+    await start(aPtyNamed("rshell005"), 5);
     await ended(1);
     // A container's shell is run by a command, and is a shell all the same.
-    await start("rinside00", 0, {
+    await start(aPtyNamed("rinside00"), 0, {
       command,
       context: { docker: "docker", containerId: "c1", mark: "m1" },
     });
     await ended(1);
     // A program that was given has its output to read.
-    await start("rgiven000", 0, { command });
+    await start(aPtyNamed("rgiven000"), 0, { command });
     expect(await ended(2)).toEqual(
       new Map([
-        ["rshell005", { code: 5, signal: null }],
-        ["rgiven000", { code: 0, signal: null }],
+        [aPtyNamed("rshell005"), { code: 5, signal: null }],
+        [aPtyNamed("rgiven000"), { code: 0, signal: null }],
       ]),
     );
   });
@@ -1014,8 +1196,8 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
   it("keeps the same history in an engine fed the output as in a snapshot after it, once the screen is cleared", async () => {
     const where = place("stream-clear");
     const server = new TmuxPtyServer(runtimeOn(where));
-    // Once it is watched: a line, the clear a shell writes for Ctrl+L, a line,
-    // and ED 2 where the cursor stands.
+    // The first clear is what a shell writes for Ctrl+L, the second ED 2 where
+    // the cursor stands.
     await server.spawn({
       ...agent(where),
       command: {
@@ -1027,7 +1209,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
         env: {},
       },
     });
-    const vt = await LibGhosttyVt.load(readFileSync(VT_WASM));
+    const vt = await vendoredEngine();
     const rowsOf = (engine: VtPane) =>
       Array.from({ length: engine.screenRows }, (_, y) =>
         engine.screenRow(y)?.cells.join("").trimEnd(),
@@ -1077,8 +1259,8 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       },
       size: { cols: 20, rows: 6 },
     });
-    const vt = await LibGhosttyVt.load(readFileSync(VT_WASM));
-    /** Every row: its text, whether it goes on in the next, and its colours. */
+    const vt = await vendoredEngine();
+    /** Its text, whether it goes on in the next, and its colours. */
     const rowsOf = (engine: VtPane) => {
       const all = Array.from({ length: engine.screenRows }, (_, y) =>
         engine.screenRow(y),
@@ -1141,11 +1323,11 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       },
       size: { cols: 20, rows: 8 },
     });
-    const vt = await LibGhosttyVt.load(readFileSync(VT_WASM));
+    const vt = await vendoredEngine();
     const { stream } = streamOn(where);
     await untilIs(
       "the lines",
-      () => server.text(AGENT, "screen"),
+      () => server.text(AGENT, { kind: "screen" }),
       ({ screen }) => screen.includes("last"),
     );
     for (const cols of [20, 13, 8, 31, 7, 80, 9, 10, 11, 12]) {
@@ -1181,7 +1363,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       );
       // The lines as tmux itself reads them: it forgets some wraps as it
       // fits wide characters again and again.
-      const { screen } = await server.text(AGENT, "all");
+      const { screen } = await server.text(AGENT, { kind: "all" });
       const lines = screen.trimEnd().split("\n");
       expect([cols, text.trimEnd().split("\n")]).toEqual([
         cols,
@@ -1209,14 +1391,14 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     const { stream } = streamOn(where);
     await untilIs(
       "the line",
-      () => server.text(AGENT, "screen"),
+      () => server.text(AGENT, { kind: "screen" }),
       ({ screen }) => screen.includes("last"),
     );
     for (const cols of [40, 80, 41, 30, 31, 120, 80]) {
       const first = await stream.watch(AGENT, () => undefined);
       await stream.resize(AGENT, { cols, rows: 24 });
       first.dispose();
-      const { screen } = await server.text(AGENT, "all");
+      const { screen } = await server.text(AGENT, { kind: "all" });
       expect([cols, screen.split("\n")[0]]).toEqual([cols, line]);
       // One cell for the x, two for each of the others.
       const rows = (
@@ -1249,11 +1431,11 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
         env: {},
       },
     });
-    const vt = await LibGhosttyVt.load(readFileSync(VT_WASM));
+    const vt = await vendoredEngine();
     const { stream } = streamOn(where);
     await untilIs(
       "the program",
-      () => server.text(AGENT, "screen"),
+      () => server.text(AGENT, { kind: "screen" }),
       ({ screen }) => screen.includes("ready"),
     );
     const MODES = [7, 25, 1000, 1002, 1003, 1005, 1006];
@@ -1270,7 +1452,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       await stream.input(AGENT, { kind: "keys", keys: [RETURN] });
       await untilIs(
         done,
-        () => server.text(AGENT, "screen"),
+        () => server.text(AGENT, { kind: "screen" }),
         ({ screen }) => screen.includes(done),
       );
       const { snapshot, dispose } = await stream.watch(AGENT, () => undefined);
@@ -1341,9 +1523,9 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     const runtime = runtimeOn(where, { historyLines: () => lines });
     const server = new TmuxPtyServer(runtime);
     let stream: ReturnType<typeof streamOn>["stream"] | undefined;
-    const made = async (id: AgentId) => {
+    const made = async (id: PtyId) => {
       await server.spawn({
-        id: anAgentId(id),
+        id,
         owner: { kind: "terminal" },
         workspaceId: WORKSPACE,
         root: where.root,
@@ -1366,40 +1548,40 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       watched.dispose();
       return watched.snapshot;
     };
-    // The first makes the session, the second a window in it: told alike.
-    const first = await made(anAgentId("rhist0001"));
+    // The first makes the session, the second a window in it.
+    const first = await made(aPtyNamed("rhist0001"));
     expect(first.historyLimit).toBe(3000);
     expect(first.history).toBeGreaterThan(2500);
     expect(text(first.vt)).toMatch(/^1\b/u);
-    // Changed: the open one has it as it is told, and one made after.
     lines = 100;
     await runtime.publishSettings();
-    const shortened = await server.snapshot(aPageId("rhist0001"));
+    const shortened = await server.snapshot(aPtyNamed("rhist0001"));
     expect(shortened.historyLimit).toBe(100);
     expect(shortened.history).toBeLessThanOrEqual(100);
     expect(text(shortened.vt)).toContain("2600");
     // One not told of it (a machine that did not answer) has it with the next.
     lines = 3000;
-    const second = await made(anAgentId("rhist0002"));
+    const second = await made(aPtyNamed("rhist0002"));
     expect(second.historyLimit).toBe(3000);
     expect(second.history).toBeGreaterThan(2500);
-    expect((await server.snapshot(aPageId("rhist0001"))).historyLimit).toBe(
+    expect((await server.snapshot(aPtyNamed("rhist0001"))).historyLimit).toBe(
       3000,
     );
-    for (const id of ["rhist0001", "rhist0002"]) await server.kill(aPageId(id));
+    for (const id of [aPtyNamed("rhist0001"), aPtyNamed("rhist0002")])
+      await server.kill(id);
   });
 
   it("gives a program the mouse through its view, as it asked: less scrolls on the wheel, vim's cursor goes where it is clicked", async () => {
     const where = place("mouse");
     const server = new TmuxPtyServer(runtimeOn(where));
-    const vt = await LibGhosttyVt.load(readFileSync(VT_WASM));
+    const vt = await vendoredEngine();
     const file = join(where.root, "lines.txt");
     writeFileSync(
       file,
       Array.from({ length: 200 }, (_, i) => `line ${String(i + 1)}`).join("\n"),
     );
-    const terminal = (id: string, file: string, args: string[]): PtySpec => ({
-      id: anAgentId(id),
+    const terminal = (id: PtyId, file: string, args: string[]): PtySpec => ({
+      id,
       owner: { kind: "terminal" },
       workspaceId: WORKSPACE,
       root: where.root,
@@ -1407,11 +1589,11 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       size: { cols: 80, rows: 24 },
       keepAfterExit: false,
     });
-    const line = async (id: PageId, at: number) =>
-      (await server.text(id, "screen")).screen.split("\n")[at] ?? "";
+    const line = async (id: PtyId, at: number) =>
+      (await server.text(id, { kind: "screen" })).screen.split("\n")[at] ?? "";
     const pointer = { shift: false, alt: false, ctrl: false };
-    /** The program's screen up, and a view of it: what the page tells of the mouse. */
-    const shown = async (id: PageId, program: string, args: string[]) => {
+    /** What the page tells the view of the mouse goes to the program. */
+    const shown = async (id: PtyId, program: string, args: string[]) => {
       await server.spawn(terminal(id, program, [...args, file]));
       await untilIs(
         "the file's top",
@@ -1436,19 +1618,18 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       return view;
     };
 
-    // One that takes the mouse, and one that does not.
     for (const [id, args] of [
-      ["rless0001", ["--mouse"]],
-      ["rless0002", []],
+      [aPtyNamed("rless0001"), ["--mouse"]],
+      [aPtyNamed("rless0002"), []],
     ] as const) {
-      const less = await shown(aPageId(id), "/usr/bin/less", [...args]);
+      const less = await shown(id, "/usr/bin/less", [...args]);
       less.receive({
         kind: "mouse",
         input: { ...pointer, x: 5, y: 5, action: "wheel-down", times: 3 },
       });
       await untilIs(
         "less scrolled by the wheel",
-        () => line(aPageId(id), 0),
+        () => line(id, 0),
         (first) => first !== "line 1" && /^line \d+$/u.test(first),
       );
       less.stop();
@@ -1456,10 +1637,10 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
 
     // The reports of today, and those before SGR's.
     for (const [id, reports] of [
-      ["rvim00001", "sgr"],
-      ["rvim00002", "xterm2"],
+      [aPtyNamed("rvim00001"), "sgr"],
+      [aPtyNamed("rvim00002"), "xterm2"],
     ] as const) {
-      const vim = await shown(aPageId(id), "/usr/bin/vim", [
+      const vim = await shown(id, "/usr/bin/vim", [
         "-u",
         "NONE",
         "-N",
@@ -1472,17 +1653,22 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
           kind: "mouse",
           input: { ...pointer, x: 3, y: 10, action, button: 0 },
         });
-      // Typed at once: it comes after the click, never before.
+      // It comes after the click, never before.
       vim.receive({ kind: "text", text: "iX\u001b" });
       await untilIs(
         "the X typed where the click put vim's cursor",
-        () => line(aPageId(id), 10),
+        () => line(id, 10),
         (clicked) => clicked === "linXe 11",
       );
       vim.stop();
     }
-    for (const id of ["rless0001", "rless0002", "rvim00001", "rvim00002"])
-      await server.kill(aPageId(id));
+    for (const id of [
+      aPtyNamed("rless0001"),
+      aPtyNamed("rless0002"),
+      aPtyNamed("rvim00001"),
+      aPtyNamed("rvim00002"),
+    ])
+      await server.kill(id);
   });
 
   it("takes a program's OSC 52 copy to the clipboard, as the stream's event", async () => {
@@ -1551,7 +1737,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
 
     const listed = await server.list();
     expect(listed.map((one) => one.id).sort()).toEqual([AGENT, SECOND].sort());
-    expect((await server.text(AGENT, "screen")).screen).toContain(
+    expect((await server.text(AGENT, { kind: "screen" })).screen).toContain(
       "heard: remember this",
     );
     expect(await pidOf(server)).toBe(pid);
@@ -1587,7 +1773,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     ).trim();
     const ids = async () => (await server.list()).map((one) => one.id).sort();
     expect(await ids()).toEqual([SECOND]);
-    // Left alone, nothing moved: the listing is not read a third time.
+    // Nothing moved, so the listing is not read a third time.
     const looks = () =>
       activityCounters
         .read()
@@ -1641,7 +1827,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     expect(before).toHaveLength(5);
 
     const listed = await server.list();
-    const terminals = listed.filter((one) => one.kind === "terminal");
+    const terminals = listed.filter((one) => one.owner.kind === "terminal");
     expect(
       terminals.flatMap((one) => one.pid ?? []).sort((a, b) => a - b),
     ).toEqual(before);
@@ -1653,12 +1839,21 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     expect(sessions).not.toContain("ws-");
 
     const mine = terminals.filter((one) => one.workspaceId === WORKSPACE);
-    const layout = takeIn(undefined, "terminal", mine)!;
-    // Each was the person's login shell: its own shell is known.
+    // As the terminals' own pages say them (`terminalPages.ts`).
+    const strays = (ptys: readonly PtyInfo[]) =>
+      ptys.map(({ id, adopted }) => ({
+        page:
+          adopted?.pages.find((one) => one.content.ptyId === id) ??
+          newPage({ kind: "terminal", ptyId: id }),
+        ...(adopted === undefined ? {} : { adopted }),
+      }));
+    const pages = takeIn(NO_PAGES, strays(mine));
+    const layout = pages.layout!;
+    // Each was the person's login shell.
     expect(mine.every((one) => one.shell !== undefined)).toBe(true);
     expect(layout.tabs).toHaveLength(2);
     // The second window was the one on screen.
-    expect(layout.active).toBe(1);
+    expect(layout.activeId).toBe(layout.tabs[1]!.id);
     const split = layout.tabs[0]!.root;
     expect(split).toMatchObject({
       kind: "split",
@@ -1671,29 +1866,28 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     expect(paneIdsOf(split)).toHaveLength(3);
     expect(paneIdsOf(layout.tabs[1]!.root)).toHaveLength(1);
     const theirs = takeIn(
-      undefined,
-      "terminal",
-      terminals.filter((one) => one.workspaceId === OTHER),
-    )!;
+      NO_PAGES,
+      strays(terminals.filter((one) => one.workspaceId === OTHER)),
+    ).layout!;
     expect(theirs.tabs).toHaveLength(1);
 
-    // A moved pane is a PTY like any other: it takes keys and is read.
-    const id = paneIdsOf(layout.tabs[1]!.root)[0]!;
+    const { content } = pageIn(pages, paneIdsOf(layout.tabs[1]!.root)[0]!)!;
+    if (content.kind !== "terminal") throw new Error("no terminal there");
+    const id = content.ptyId;
     await server.input(id, { kind: "text", text: "echo moved-$((2+3))\r" });
     await untilIs(
       "the moved shell answering",
-      async () => (await server.text(id, "screen")).screen,
+      async () => (await server.text(id, { kind: "screen" })).screen,
       (screen) => screen.includes("moved-5"),
     );
-    // What a `devhub` run in it has as its controlling terminal is the
-    // terminal the listing gives the PTY: `self` finds the moved pane,
-    // which no variable of DevHub's names.
+    // `self` finds the pane a `devhub` runs in by its controlling terminal: no
+    // variable of DevHub's names a moved one.
     await server.input(id, { kind: "text", text: "echo at-$(tty)\r" });
     const tty = (await server.list()).find((one) => one.id === id)!.tty;
     expect(tty).toMatch(/^\/dev\//);
     await untilIs(
       "the moved shell naming its terminal",
-      async () => (await server.text(id, "screen")).screen,
+      async () => (await server.text(id, { kind: "screen" })).screen,
       (screen) => screen.includes(`at-${tty}`),
     );
   });
@@ -1701,7 +1895,6 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
   it("keeps an Agent running across a DevHub upgrade from before owners: adopted, moved, its pid and its conversation kept", async () => {
     const where = place("upgrade");
     await olderServer(where, undefined);
-    // The older DevHub knew no owners, and no PTY session.
     await legacyAgent(where, AGENT, undefined);
     await tmux(where, [
       "send-keys",
@@ -1723,8 +1916,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       ).trim(),
     );
 
-    // DevHub quits and the new build starts: a new runtime on the same
-    // server, whose startup sweep runs with a model that names the Agent.
+    // DevHub quits and the new build starts on the same server.
     const upgraded = runtimeOn(where);
     const sweeper = new SessionSweeper({
       adapterFor: async () => upgraded.owned,
@@ -1735,7 +1927,7 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       }),
       accounted: () => ({
         workspaces: new Set([WORKSPACE]),
-        agents: new Set([AGENT]),
+        agents: new Set([anAgentId(AGENT)]),
         whole: true,
       }),
       opensQuietly: async () => true,
@@ -1758,23 +1950,21 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     expect((await after.list()).map((one) => one.id)).toEqual([AGENT]);
     expect(await pidOf(after)).toBe(pid);
     expect(await screenOf(after)).toContain("heard: remember this");
-    // No PTY session before: the Agent's own session became it; the
-    // Scratch waits for the person.
+    // The Agent's own session became the PTY session; the Scratch waits for the
+    // person.
     const sessions = (
       await tmux(where, ["list-sessions", "-F", "#{session_name}"])
     )
       .trim()
       .split("\n");
     expect(sessions.sort()).toEqual([PTY_SESSION, SCRATCH_SESSION].sort());
-    // And it goes on talking.
     await after.input(AGENT, { kind: "paste", text: "and this\n" });
     await untilIs(
       "a turn after the upgrade",
       () => screenOf(after),
       (screen) => screen.includes("heard: and this"),
     );
-    // Adopted: it is this DevHub's now, so its own sweep may end it once
-    // the Agent is gone from the model.
+    // Its own sweep may end it once the Agent is gone from the model.
     expect(
       (await upgraded.owned.markedSessions()).find(
         (one) => one.record.kind === "pty" && one.record.ptyId === AGENT,

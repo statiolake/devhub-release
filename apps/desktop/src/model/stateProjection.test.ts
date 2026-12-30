@@ -1,6 +1,6 @@
+import { aWorkspaceId } from "./ids.testKit.js";
 import { OPENING_CUT_SHORT } from "./workspaceOpeningWords.js";
-import { readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { codex, addRunningAgent } from "./agents.testKit.js";
 import { AppModel } from "./appModel.js";
@@ -9,7 +9,7 @@ import { AGENT_STATUSES } from "./agentStatus.js";
 import type { AgentAsk } from "./agentLaunch.js";
 import { type WorkspaceAsk, Workspace } from "./workspace.js";
 import { AgentProfile } from "./agentProfile.js";
-import { agentProfileId, workspaceId, sessionId, type AgentId } from "./ids.js";
+import { agentProfileId, sessionId, type AgentId } from "./ids.js";
 import { containerAttachment } from "./container.js";
 import { workspaceLocation } from "./location.js";
 import { applySnapshot, hydrateModel } from "./stateProjection.js";
@@ -20,9 +20,8 @@ import {
   validateState,
 } from "./stateRecord.js";
 import { startState } from "./snapshotKeys.js";
-import { JsonStateStore } from "../main/storage/stateStore.js";
 import { oldState } from "../main/storage/written.testKit.js";
-import { makeScratchDir, removeScratchDir } from "./scratch.testKit.js";
+import { scratchStateFile } from "./stateFile.testKit.js";
 import {
   today,
   WS_A,
@@ -35,6 +34,8 @@ import {
 } from "./state.testKit.js";
 import { machineOfHost } from "./machineId.js";
 import { wrong } from "./fake.testKit.js";
+
+const stateFile = scratchStateFile();
 
 describe("projection", () => {
   it("round-trips a populated model through records", () => {
@@ -83,10 +84,6 @@ describe("projection", () => {
     expect(restored.snapshot().workspaces[0].agents[0].unread).toBe("idle");
   });
 
-  /**
-   * Whether a person gave an Agent its name is kept, because it decides what
-   * the Agent's row leads with.
-   */
   it("round-trips a name a person gave an Agent as theirs", () => {
     const model = populatedModel();
     model.renameAgent(AG_A, "Investigator");
@@ -100,8 +97,6 @@ describe("projection", () => {
     expect(agent.named).toBe(true);
   });
 
-  // An Agent's own key/value pairs (`agentMeta.ts`) are something somebody
-  // said about it, and stay said across a restart.
   it("round-trips an Agent's metadata, and leaves out a pair it cannot keep", async () => {
     const model = populatedModel();
     model.setAgentMeta(AG_A, "role", "reviewer");
@@ -111,11 +106,7 @@ describe("projection", () => {
       role: "reviewer",
       parent: "550e8400-e29b-41d4-a716-4466554400ff",
     });
-    // Through the file: what is written is what is read, and a pair DevHub
-    // would not have written is dropped rather than the file refused.
-    const directory = makeScratchDir("state");
-    const path = join(directory, "state.json");
-    const store = new JsonStateStore(path);
+    const store = stateFile.store();
     await store.saveState(state);
     expect(
       hydrateModel((await store.loadState()).state, today()).snapshot()
@@ -124,7 +115,7 @@ describe("projection", () => {
       role: "reviewer",
       parent: "550e8400-e29b-41d4-a716-4466554400ff",
     });
-    const document = JSON.parse(await readFile(path, "utf8")) as {
+    const document = JSON.parse(await readFile(stateFile.path, "utf8")) as {
       workspaces: { agents: Record<string, unknown>[] }[];
     };
     document.workspaces[0]!.agents[0]!["meta"] = {
@@ -132,14 +123,11 @@ describe("projection", () => {
       "9bad": "x",
       note: 7,
     };
-    await writeFile(path, JSON.stringify(document), { mode: 0o600 });
-    const load = await store.loadState();
+    const load = await stateFile.loadedFrom(document);
     expect(load.metadata.origin).toBe("primary");
     expect(
       hydrateModel(load.state, today()).snapshot().workspaces[0].agents[0].meta,
     ).toEqual({ role: "reviewer" });
-    removeScratchDir(directory);
-    // And none is written as nothing at all.
     expect(
       "meta" in
         stateFromSnapshot(populatedModel().snapshot()).workspaces[0].agents[0],
@@ -158,8 +146,8 @@ describe("projection", () => {
     expect(
       hydrateModel(state, today()).snapshot().workspaces[0].agents[1].managed,
     ).toBe(true);
-    // A terminal kept managed from before reads as kept: taking it out is
-    // `OrchestratorFeed`'s, said (`releaseTerminalAgents`).
+    // A terminal kept managed by an older DevHub:
+    // `OrchestratorFeed.releaseTerminalAgents` takes it out, not this.
     const kept = structuredClone(state);
     kept.workspaces[0].agents[0].managed = true;
     expect(
@@ -192,7 +180,6 @@ describe("projection", () => {
     const restored = hydrateModel(state, today());
     expect(restored.agent(AG_B)?.profile.chosenModel).toBe("haiku");
     expect(restored.agent(AG_A)?.profile.chosenModel).toBeUndefined();
-    // A chosen model the arguments do not start it on is not this code's.
     expect(() =>
       validateState({
         ...state,
@@ -295,7 +282,6 @@ describe("projection", () => {
       "profile_secret_env" in
         state.workspaces[0].agents.find((one) => one.agent_id === AG_A)!,
     ).toBe(false);
-    // The snapshot's, not the profile's as it is configured now.
     const restored = hydrateModel(state, today());
     expect([...restored.agent(AG_B)!.profile.secretEnv]).toEqual([
       ["CURSOR_API_KEY", "devhub://local/cursor-api-key"],
@@ -319,16 +305,13 @@ describe("projection", () => {
   });
 
   it("drops the provenance key an earlier DevHub wrote", async () => {
-    const directory = makeScratchDir("state");
-    const path = join(directory, "state.json");
-    const store = new JsonStateStore(path);
+    const store = stateFile.store();
     await store.saveState(stateFromSnapshot(populatedModel().snapshot()));
-    const document = JSON.parse(await readFile(path, "utf8")) as {
+    const document = JSON.parse(await readFile(stateFile.path, "utf8")) as {
       workspaces: Record<string, unknown>[];
     };
     document.workspaces[1]!["opened_by"] = "orchestrator";
-    await writeFile(path, JSON.stringify(document), { mode: 0o600 });
-    const load = await store.loadState();
+    const load = await stateFile.loadedFrom(document);
     expect(load.metadata.origin).toBe("primary");
     expect("opened_by" in load.state.workspaces[1]!).toBe(false);
     expect(
@@ -336,7 +319,6 @@ describe("projection", () => {
         .snapshot()
         .workspaces.map((workspace) => workspace.managed),
     ).toEqual([false, false]);
-    removeScratchDir(directory);
   });
 
   it("writes an Agent DevHub labelled as not named, and loads it so", () => {
@@ -382,24 +364,17 @@ describe("projection", () => {
     model.selectContext({ kind: "agent", agentId: AG_A });
     model.selectContext({ kind: "workspace", workspaceId: WS_B });
     const state = stateFromSnapshot(model.snapshot());
-    // An Agent this workspace does not have: the same shape as an id whose
-    // Agent was removed while DevHub was not running.
+    // An id whose Agent was removed while DevHub was not running.
     state.workspaces[0].last_agent_id = AG_B;
     expect(hydrateModel(state, today()).lastAgentIn(WS_A)).toBeUndefined();
   });
 
   it("writes nothing down about which Issue a workspace is for", () => {
-    // A record cannot follow a checkout, so there is no record: the branch that
-    // is checked out is the link, read fresh on every poll. See
-    // `issueFromBranch` and `RepositoryStatusWatcher`.
     const state = stateFromSnapshot(populatedModel().snapshot());
     expect(state.workspaces[0]).not.toHaveProperty("issue_url");
   });
 
   it("ignores the Issue an older DevHub wrote down", () => {
-    // Files written before the link moved to the branch still carry the key.
-    // It is not read and not validated, so it neither refuses the file nor
-    // survives into the next one.
     const state = stateFromSnapshot(populatedModel().snapshot());
     Object.assign(state.workspaces[0], {
       issue_url: "https://example.com/not-an-issue",
@@ -421,8 +396,6 @@ describe("an Agent's close, across a restart", () => {
     { kind: "stop_failed", diagnostic: "cleanup_failed" },
     { kind: "running" },
   ])("starts idle, whatever a file says of it: %o", async (control_state) => {
-    const directory = makeScratchDir("state");
-    const path = join(directory, "state.json");
     const agent = {
       agent_id: AG_A,
       workspace_id: WS_A,
@@ -448,31 +421,24 @@ describe("an Agent's close, across a restart", () => {
         },
       ],
     };
-    await writeFile(path, JSON.stringify(written), { mode: 0o600 });
-    const load = await new JsonStateStore(path).loadState();
+    const load = await stateFile.loadedFrom(written);
     expect(load.metadata.corruptionDetail).toBeUndefined();
     const model = hydrateModel(load.state, today());
-    // The file's word on what it was doing is not taken for a reading.
     expect(model.agent(AG_A)?.status).toBe("unknown");
-    // It is given work, and it can be closed.
     expect(model.agent(AG_A)?.close).toEqual({ kind: "idle" });
     model.beginAgentClose(AG_A);
     expect(model.agent(AG_A)?.close).toEqual({ kind: "running" });
-    // And what is written of one that is being closed says nothing of it.
     expect(
       stateFromSnapshot(model.snapshot()).workspaces[0].agents[0],
     ).not.toHaveProperty("control_state");
-    removeScratchDir(directory);
   });
 });
 
 describe("Scratch across a restart", () => {
   it("brings yesterday's Scratch back as an ordinary row, with its Agents, and makes today's", () => {
-    // A state file written yesterday: Scratch was `/dev/a` and had an Agent.
     const yesterday = populatedModel();
     yesterday.selectContext({ kind: "workspace", workspaceId: WS_A });
     const state = stateFromSnapshot(yesterday.snapshot());
-    // The selection was on Scratch, so the file says so by saying nothing.
     expect(state.navigation).toEqual({});
     const model = hydrateModel(state, today("/dev/daily/20260924"));
     const snapshot = model.snapshot();
@@ -483,7 +449,6 @@ describe("Scratch across a restart", () => {
     ]);
     expect(snapshot.workspaces[1].id).toBe(WS_A);
     expect(snapshot.workspaces[1].agents.map((a) => a.id)).toEqual([AG_A]);
-    // Being on Scratch comes back as today's Scratch.
     expect(snapshot.selection.context).toEqual({
       kind: "workspace",
       workspaceId: snapshot.scratchWorkspaceId,
@@ -491,7 +456,6 @@ describe("Scratch across a restart", () => {
   });
 
   it("makes Scratch the folder the setting it launches on gives, not the one the file was written under", () => {
-    // The same day, and a file written while `daily` named another folder.
     const before = new AppModel(today("/dev/junk/20260925"));
     const state = stateFromSnapshot(before.snapshot());
     const model = hydrateModel(state, today("/dev/workspace/daily/2026/0925"));
@@ -538,10 +502,7 @@ describe("an Agent that has not started, across a restart", () => {
   }
 
   it("comes back in its place, not started, with what it was asked for with", async () => {
-    const store = new JsonStateStore(
-      join(makeScratchDir("state"), "state.json"),
-    );
-    // Under way, and failed for a reason of that time: neither runs.
+    const store = stateFile.store();
     for (const failed of [false, true]) {
       const model = asked();
       if (failed)
@@ -569,7 +530,6 @@ describe("an Agent that has not started, across a restart", () => {
         failure: { code: "not_started" },
         ask: { ...ask, earlierRun: true },
       });
-      // And again, untouched, over the next restart.
       expect(stateFromSnapshot(back.snapshot()).workspaces).toEqual(
         state.workspaces,
       );
@@ -592,7 +552,6 @@ describe("an Agent that has not started, across a restart", () => {
     );
     const state = stateFromSnapshot(asked({}, refused).snapshot());
     expect(JSON.stringify(state)).not.toContain(KEY);
-    // The profile may be gone from the settings by then: its row stands.
     const back = hydrateModel(state, today());
     expect(back.agent(AG_B)).toMatchObject({
       launch: { kind: "failed" },
@@ -602,9 +561,7 @@ describe("an Agent that has not started, across a restart", () => {
 
   it("is left out, with its pane and the selection on it, when it only passes", () => {
     for (const changed of [
-      // A program asked, and is told how it ends.
       { stays: false },
-      // No launch takes these, and no file keeps them.
       { extraArgs: ["--api-key", KEY] },
     ]) {
       const state = stateFromSnapshot(asked(changed).snapshot());
@@ -627,7 +584,7 @@ describe("an Agent that has not started, across a restart", () => {
 });
 
 describe("a Workspace that is not open, across a restart", () => {
-  const id = workspaceId("550e8400-e29b-41d4-a716-4466554400b7");
+  const id = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400b7");
   const asked = (ask: WorkspaceAsk) => {
     const model = populatedModel();
     model.addWorkspace(
@@ -667,14 +624,12 @@ describe("a Workspace that is not open, across a restart", () => {
     const row = back.workspace(id)!;
     expect(row.state).toEqual({ kind: "failed", detail: "no such folder" });
     expect(row.opened).toBe(false);
-    // The fetch it began with is not the next try's.
     const { origin: _origin, ...kept } = worktree;
     expect(row.ask).toEqual({ worktree: kept, stays: true });
     expect(row.agents.map((one) => [one.id, one.launch?.kind])).toEqual([
       [AG_B, "failed"],
     ]);
     expect(back.selection.context).toEqual({ kind: "agent", agentId: AG_B });
-    // Again: once open, it is as any other.
     back.workspaceOpened(id, row.location);
     expect(restarted(back).workspace(id)?.opened).toBe(true);
   });
@@ -761,9 +716,8 @@ describe("the state the model is written as", () => {
   });
 
   it("carries every field the model owns, not only the ones it used to", () => {
-    // `applySnapshot` merges the live model over the stored document, and a
-    // field it forgets is a setting that changes on screen and is gone at the
-    // next launch — which is what happened to a divider's place once.
+    // A field `applySnapshot` forgets is a setting that is gone at the next
+    // launch.
     const model = populatedModel();
     model.setSidebarWidth(321);
     const merged = applySnapshot(freshState(), model.snapshot());
@@ -771,103 +725,77 @@ describe("the state the model is written as", () => {
   });
 });
 
-/**
- * What a refusal to project a state file blames.
- *
- * Projection used to be six `try { ... } catch { return fail("STATE_INVALID") }`
- * blocks with the cause thrown away, so a record the domain refused, a value
- * that slipped past the decoder and a programming error inside `AppModel` all
- * came out identically — as "your file is corrupt", which quarantines the
- * person's session and blames the file for a bug in the code.
- */
 describe("projecting a state file that will not project", () => {
-  // A file that parses and that the domain refuses used to start an empty
-  // model beside it: the first save wrote that model over it, after copying
-  // it to `.bak`, and the second wrote it over the `.bak`.
   it.each([
     ["of this version", STATE_SCHEMA_VERSION],
     ["of an earlier one", 13],
   ])(
     "is refused before anything is written: a file %s stays byte for byte, with no backup",
     async (_what, version) => {
-      const directory = makeScratchDir("state-refused");
-      try {
-        const path = join(directory, "state.json");
-        const state = stateFromSnapshot(populatedModel().snapshot());
-        // Each field reads, and no profile of this kind is bare.
-        state.workspaces[0].agents[0].profile_kind = "custom";
-        state.workspaces[0].agents[0].profile_bare = true;
-        const text = `${JSON.stringify({ ...state, schema_version: version }, undefined, 2)}\n`;
-        await writeFile(path, text, { mode: 0o600 });
-        const store = new JsonStateStore(path);
-        const load = await store.loadState();
-        // It parses, so it is not set aside: it is the file DevHub refuses.
-        expect(load.metadata.origin).toBe("primary");
-        const refusal: unknown = await startState(
-          store,
-          load.state,
-          undefined,
-          (moved) => hydrateModel(moved, today()),
-        ).catch((error: unknown) => error);
-        expect(refusal).toBeInstanceOf(StateError);
-        expect((refusal as StateError).describe(path)).toContain(
-          state.workspaces[0].agents[0].agent_id,
-        );
-        expect(await readFile(path, "utf8")).toBe(text);
-        expect(await readdir(directory)).toEqual(["state.json"]);
-      } finally {
-        removeScratchDir(directory);
-      }
+      const state = stateFromSnapshot(populatedModel().snapshot());
+      // Each field reads, and no profile of this kind is bare.
+      state.workspaces[0].agents[0].profile_kind = "custom";
+      state.workspaces[0].agents[0].profile_bare = true;
+      const text = `${JSON.stringify({ ...state, schema_version: version }, undefined, 2)}\n`;
+      await stateFile.write(text);
+      const store = stateFile.store();
+      const load = await store.loadState();
+      expect(load.metadata.origin).toBe("primary");
+      const refusal: unknown = await startState(
+        store,
+        load.state,
+        undefined,
+        (moved) => hydrateModel(moved, today()),
+      ).catch((error: unknown) => error);
+      expect(refusal).toBeInstanceOf(StateError);
+      expect((refusal as StateError).describe(stateFile.path)).toContain(
+        state.workspaces[0].agents[0].agent_id,
+      );
+      expect(await readFile(stateFile.path, "utf8")).toBe(text);
+      expect(await readdir(stateFile.directory)).toEqual(["state.json"]);
     },
   );
 
   it("leaves out one Agent the domain refuses, keeps the file as it was, private, and starts with the rest", async () => {
-    const directory = makeScratchDir("state-left-out");
-    try {
-      const path = join(directory, "state.json");
-      const state = stateFromSnapshot(populatedModel().snapshot());
-      const bad = state.workspaces[0].agents[0];
-      state.workspaces[0].agents.push({ ...bad, agent_id: AG_B, ordinal: 2 });
-      bad.profile_kind = "custom";
-      bad.profile_bare = true;
-      const text = JSON.stringify(state);
-      await writeFile(path, text, { mode: 0o600 });
-      const store = new JsonStateStore(path);
-      const load = await store.loadState();
-      expect(load.metadata.mended).toBeUndefined();
-      let metadata = load.metadata;
-      const { projected } = await startState(
-        store,
-        load.state,
-        undefined,
-        async (moved) => {
-          const mends: Mend[] = [];
-          const model = hydrateModel(moved, today(), mends);
-          metadata = await store.mended(load.metadata, mends);
-          return model;
-        },
-      );
-      expect(projected.agent(AG_A)).toBeUndefined();
-      expect(projected.agent(AG_B)).toBeDefined();
-      const kept = `${path}.corrupt`;
-      expect(metadata.setAside).toEqual([kept]);
-      expect(metadata.mended?.file).toBe(kept);
-      expect(metadata.mended?.mends.map((one) => one.how)).toEqual(["out"]);
-      expect(metadata.mended?.mends[0]?.reason).toContain(AG_A);
-      expect(await readFile(kept, "utf8")).toBe(text);
-      expect((await stat(kept)).mode & 0o777).toBe(0o600);
-      // What was written has the rest, and no backup was made of the other.
-      const again = await new JsonStateStore(path).loadState();
-      expect(
-        again.state.workspaces[0].agents.map((one) => one.agent_id),
-      ).toEqual([AG_B]);
-      expect((await readdir(directory)).sort()).toEqual([
-        "state.json",
-        "state.json.corrupt",
-      ]);
-    } finally {
-      removeScratchDir(directory);
-    }
+    const state = stateFromSnapshot(populatedModel().snapshot());
+    const bad = state.workspaces[0].agents[0];
+    state.workspaces[0].agents.push({ ...bad, agent_id: AG_B, ordinal: 2 });
+    bad.profile_kind = "custom";
+    bad.profile_bare = true;
+    const text = JSON.stringify(state);
+    await stateFile.write(text);
+    const store = stateFile.store();
+    const load = await store.loadState();
+    expect(load.metadata.mended).toBeUndefined();
+    let metadata = load.metadata;
+    const { projected } = await startState(
+      store,
+      load.state,
+      undefined,
+      async (moved) => {
+        const mends: Mend[] = [];
+        const model = hydrateModel(moved, today(), mends);
+        metadata = await store.mended(load.metadata, mends);
+        return model;
+      },
+    );
+    expect(projected.agent(AG_A)).toBeUndefined();
+    expect(projected.agent(AG_B)).toBeDefined();
+    const kept = `${stateFile.path}.corrupt`;
+    expect(metadata.setAside).toEqual([kept]);
+    expect(metadata.mended?.file).toBe(kept);
+    expect(metadata.mended?.mends.map((one) => one.how)).toEqual(["out"]);
+    expect(metadata.mended?.mends[0]?.reason).toContain(AG_A);
+    expect(await readFile(kept, "utf8")).toBe(text);
+    expect((await stat(kept)).mode & 0o777).toBe(0o600);
+    const again = await stateFile.store().loadState();
+    expect(again.state.workspaces[0].agents.map((one) => one.agent_id)).toEqual(
+      [AG_B],
+    );
+    expect((await readdir(stateFile.directory)).sort()).toEqual([
+      "state.json",
+      "state.json.corrupt",
+    ]);
   });
 
   it("names the record and the reason when the document is at fault", () => {
@@ -888,20 +816,11 @@ describe("projecting a state file that will not project", () => {
 
   it("lets a bug in the projection itself through, uncaught", () => {
     const state = stateFromSnapshot(populatedModel().snapshot());
-    // Not a Workspace. A caller that hands this over has a bug, and a bug is a
-    // crash with the cause attached — not a state file declared corrupt and
-    // moved out of the way.
     const notToday = wrong<Workspace>(undefined);
     expect(() => hydrateModel(state, notToday)).toThrow(TypeError);
   });
 });
 
-/**
- * A version-4 record has no `location`: every Workspace a version-4 DevHub
- * could hold was a folder on this machine (`migrateToVersion23`). A version-4
- * build reading a later file would find a `canonical_path` naming a directory
- * on a machine it has never heard of, and refuses it by its number.
- */
 describe("a Workspace's place across a restart", () => {
   const WS_C = "33333333-3333-4333-8333-333333333333";
 
@@ -917,11 +836,9 @@ describe("a Workspace's place across a restart", () => {
         }),
       ),
     );
-    // The same path on a second machine: two Workspaces, and the file has to
-    // keep them apart or one of them does not come back.
     model.addWorkspace(
       new Workspace(
-        workspaceId(WS_C),
+        aWorkspaceId(WS_C),
         workspaceLocation({
           kind: "ssh",
           host: "staging.example.com",
@@ -959,13 +876,7 @@ describe("a Workspace's place across a restart", () => {
         agents: [],
       },
     ];
-    // Written without `location` at all — the shape a version-4 DevHub wrote —
-    // and read back through the store, which is the only path a real file
-    // takes.
-    const directory = makeScratchDir("state");
-    const path = join(directory, "state.json");
-    await writeFile(path, JSON.stringify(document), { mode: 0o600 });
-    const loaded = (await new JsonStateStore(path).loadState()).state;
+    const loaded = (await stateFile.loadedFrom(document)).state;
     expect(loaded.schema_version).toBe(STATE_SCHEMA_VERSION);
     expect(loaded.workspaces[0]!.location).toEqual({ kind: "local" });
     expect(
@@ -974,18 +885,8 @@ describe("a Workspace's place across a restart", () => {
       kind: "local",
       path: "/dev/a",
     });
-    removeScratchDir(directory);
   });
 
-  /**
-   * Version 6's whole story is one absent key, run the other way.
-   *
-   * A version-5 file has no `session_machines`, and the empty list is not a
-   * gap: the sweep asks the persisted set *and* every machine a Workspace is
-   * on, so a v5 file's machines are exactly the ones its Workspaces name. The
-   * bump is for the other direction — a version-5 build would drop the list on
-   * its next save, and the machines in it would stop being swept.
-   */
   it("loads a version-5 file with no machines remembered, and writes them back", async () => {
     const document = oldState("fresh", 5);
     document.workspaces = [
@@ -998,31 +899,25 @@ describe("a Workspace's place across a restart", () => {
         agents: [],
       },
     ];
-    const directory = makeScratchDir("state");
-    const path = join(directory, "state.json");
     delete document["session_machines"];
-    await writeFile(path, JSON.stringify(document), { mode: 0o600 });
+    await stateFile.write(JSON.stringify(document));
 
-    const store = new JsonStateStore(path);
+    const store = stateFile.store();
     const load = await store.loadState();
     expect(load.state.schema_version).toBe(STATE_SCHEMA_VERSION);
     expect(load.state.session_machines).toEqual([]);
 
-    // And the key is a plain list of machine ids once something writes one.
     load.state.session_machines = [machineOfHost("build.example.com")];
     await store.saveState(load.state);
-    const again = await new JsonStateStore(path).loadState();
+    const again = await stateFile.store().loadState();
     expect(again.state.session_machines).toEqual(["ssh:build.example.com"]);
 
-    // A name that spells no machine is left out and said, and the rest are kept.
     const garbled = {
       ...again.state,
       session_machines: ["not a machine", "local"],
     };
-    await writeFile(path, JSON.stringify(garbled), { mode: 0o600 });
-    const rest = await new JsonStateStore(path).loadState();
+    const rest = await stateFile.loadedFrom(garbled);
     expect(rest.state.session_machines).toEqual(["local"]);
-    // Which one, and why, goes to the person's notice of it.
     expect(rest.metadata.mended?.mends).toEqual([
       expect.objectContaining({
         how: "out",
@@ -1030,7 +925,6 @@ describe("a Workspace's place across a restart", () => {
         reason: expect.stringContaining("not a machine") as unknown,
       }),
     ]);
-    removeScratchDir(directory);
   });
 
   it("refuses a host that could not survive being a URI authority", () => {
@@ -1052,9 +946,6 @@ describe("a Workspace's place across a restart", () => {
 
   it("keeps two machines' identical paths as two records", () => {
     const state = stateFromSnapshot(remoteModel().snapshot());
-    // The uniqueness rule is about the place, not the path: this used to be a
-    // set of canonical paths, and the second remote Workspace would have been
-    // refused as a duplicate of the first.
     expect(() => {
       validateState(state);
     }).not.toThrow();
@@ -1087,17 +978,15 @@ describe("a Workspace's container across a restart", () => {
       ).toBe(false);
       expect(model.workspace(WS_B)?.setContainer(attachment)).toBe(true);
       expect(model.workspace(WS_B)?.setContainer(attachment)).toBe(false);
-      const directory = makeScratchDir("state");
-      const store = new JsonStateStore(join(directory, "state.json"));
+      const store = stateFile.store();
       await store.saveState(stateFromSnapshot(model.snapshot()));
-      const written = JSON.parse(
-        await readFile(join(directory, "state.json"), "utf8"),
-      ) as { workspaces: Record<string, unknown>[] };
+      const written = JSON.parse(await readFile(stateFile.path, "utf8")) as {
+        workspaces: Record<string, unknown>[];
+      };
       expect(written.workspaces[1]?.["container"]).toMatchObject({
         ref: { by: attachment.ref.by },
       });
       const load = await store.loadState();
-      removeScratchDir(directory);
       expect(load.metadata.origin).toBe("primary");
       const restored = hydrateModel(load.state, today()).snapshot();
       expect(restored.workspaces[1]?.container).toEqual(attachment);
@@ -1123,11 +1012,7 @@ describe("a Workspace's container across a restart", () => {
 
   it("loads a version-13 file, which has no container anywhere", async () => {
     const document = oldState("populated", 13);
-    const directory = makeScratchDir("state");
-    const path = join(directory, "state.json");
-    await writeFile(path, JSON.stringify(document), { mode: 0o600 });
-    const load = await new JsonStateStore(path).loadState();
-    removeScratchDir(directory);
+    const load = await stateFile.loadedFrom(document);
     expect(load.metadata.origin).toBe("primary");
     expect(load.metadata.migrated).toBe(true);
     expect(load.state.schema_version).toBe(STATE_SCHEMA_VERSION);
@@ -1139,17 +1024,12 @@ describe("a Workspace's container across a restart", () => {
   });
 
   it("refuses a file from a DevHub newer than this one, as newer and not corrupt", async () => {
-    // What a version-13 DevHub does with this build's files, one version on.
     const document = freshDocument();
     document["schema_version"] = STATE_SCHEMA_VERSION + 1;
-    const directory = makeScratchDir("state");
-    const path = join(directory, "state.json");
-    await writeFile(path, JSON.stringify(document), { mode: 0o600 });
-    const error = await new JsonStateStore(path).loadState().then(
+    const error = await stateFile.loadedFrom(document).then(
       () => undefined,
       (failure: unknown) => failure,
     );
-    removeScratchDir(directory);
     expect(error).toBeInstanceOf(StateError);
     expect((error as StateError).code).toBe("STATE_NEWER_VERSION");
   });
@@ -1173,11 +1053,9 @@ describe("a pinned Workspace across a restart", () => {
     const model = populatedModel();
     model.workspace(WS_A)?.setPinned(false);
     model.workspace(WS_B)?.setPinned(true);
-    const directory = makeScratchDir("state");
-    const store = new JsonStateStore(join(directory, "state.json"));
+    const store = stateFile.store();
     await store.saveState(stateFromSnapshot(model.snapshot()));
     const load = await store.loadState();
-    removeScratchDir(directory);
     expect(
       hydrateModel(load.state, today())
         .snapshot()
@@ -1190,30 +1068,21 @@ describe("what the right area left in a state file: its pages are panes of their
   it.each(["review", "page:alice/review-relay", "browser"])(
     "reads a Workspace's %s tab as nothing",
     async (tab) => {
-      const directory = makeScratchDir("state");
-      const path = join(directory, "state.json");
       const state = oldState("populated");
       state.workspaces[1]!["side_tab"] = tab;
-      await writeFile(path, JSON.stringify(state), { mode: 0o600 });
-      const load = await new JsonStateStore(path).loadState();
-      removeScratchDir(directory);
+      const load = await stateFile.loadedFrom(state);
       expect(load.state.workspaces[1]).not.toHaveProperty("side_tab");
     },
   );
 
   it("reads the window's dividers without the area's, and the Orchestrator board's share back", async () => {
-    const directory = makeScratchDir("state");
-    const path = join(directory, "state.json");
     const state = oldState("populated");
     state["split"] = {
       side_shown: true,
       side_share: 0.3,
       board_share: 0.6,
     };
-    await writeFile(path, JSON.stringify(state), { mode: 0o600 });
-    const load = await new JsonStateStore(path).loadState();
-    removeScratchDir(directory);
-    // Every divider an older file has is left unread.
+    const load = await stateFile.loadedFrom(state);
     expect(load.state).not.toHaveProperty("split");
   });
 });

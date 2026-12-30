@@ -1,14 +1,6 @@
 /**
- * Why Claude's API cannot be used now: the one ladder everything about it goes
- * by, whichever rung stands first (`docs/claude-billing.md`). Whether an Agent
- * may start on the API, whether one on it has to leave, what the person is
- * told, and what the Usage popup says are read off the same rung.
- *
- * Two questions are asked of it, and they differ on purpose. Any rung keeps an
- * Agent from starting on the API. One that runs on it has the key already, and
- * is taken off only by a rung that ends its use (`apiLeave`), whatever rung
- * stands before it: not by a key that cannot be read again just now, nor by
- * a spend that is whole in moments.
+ * Why Claude's API cannot be used now, as one ladder whose first rung that
+ * stands is the reason (`docs/claude-billing.md`, "Why the API is not used").
  */
 
 import type { SecretRef } from "../../model/secretRef.js";
@@ -36,7 +28,6 @@ export type ApiBar = {
 				| "key-missing"
 				/** It could not be told, or read. */
 				| "key-unread";
-			/** What the person does about it. */
 			readonly remedy: KeyRemedy;
 	  }
 	| {
@@ -108,7 +99,7 @@ function keyBar(
 					shown: "使える API キーがありません",
 				},
 			};
-		return remedy.hint === undefined
+		return remedy.kind === "register"
 			? {
 					kind: "key-missing",
 					remedy,
@@ -121,7 +112,7 @@ function keyBar(
 					kind: "key-unread",
 					remedy,
 					why: {
-						message: `the API key at ${source.uri} cannot be read: ${remedy.hint}`,
+						message: `the API key at ${source.uri} cannot be read: ${remedy.words}`,
 						shown: "API キーを読めません",
 					},
 				};
@@ -129,7 +120,6 @@ function keyBar(
 	return undefined;
 }
 
-/** Whether `bar` takes an Agent that runs on the API off it. */
 function takesOff(bar: ApiBar): boolean {
 	switch (bar.kind) {
 		case "off":

@@ -37,24 +37,22 @@ import type { Operations } from "./operations.js";
 import type { GuiConversations } from "./agentConversations.js";
 
 export interface FailureAnswersPorts {
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	readonly services: LateServices;
 	readonly notices: Notices;
 	readonly machines: Pick<MachineReach, "reach">;
 	readonly openings: Pick<WorkspaceOpenings, "again">;
 	readonly closeQuestions: Pick<CloseQuestions, "closeAgent" | "restartAgent">;
-	/** The same restart for whoever cannot be asked (`AnsweredCloses`). */
+	/** For whoever cannot be asked. */
 	readonly closes: Pick<AnsweredCloses, "restartAgent">;
 	readonly dispatch: Operations["dispatch"];
-	/** An intent of DevHub's own, nobody waiting for it. */
 	readonly dispatchOwn: Operations["dispatchOwn"];
-	/** The session an Agent is in, or else the one DevHub has on record. */
 	readonly session: GuiConversations["session"];
 	readonly terminals: CliTerminals;
 }
 
-/** What is done when a failure's button is pressed. */
+const ON_NO_MACHINE = "のワークスペースは、DevHub の知るマシンにありません。";
+
 export class FailureAnswers {
 	readonly #ports: FailureAnswersPorts;
 
@@ -62,7 +60,6 @@ export class FailureAnswers {
 		this.#ports = ports;
 	}
 
-	/** The commands carried out here (`chords.ts`): rows of the keys' table. */
 	readonly commandActs = {
 		"open-cli-in-terminal": ({ agentId }) => this.openCliInTerminal(agentId),
 		"retry-workspace": ({ workspaceId }) => this.retryWorkspace(workspaceId),
@@ -70,7 +67,7 @@ export class FailureAnswers {
 			return pickFolder().then((path) => {
 				if (path !== undefined)
 					this.#ports.dispatchOwn({
-						type: "locate_workspace",
+						kind: "locate_workspace",
 						workspaceId: workspaceId,
 						path: requestedPath(path),
 					});
@@ -79,11 +76,10 @@ export class FailureAnswers {
 	} satisfies Partial<ChordEffects>;
 
 	/**
-	 * A remedy pressed on an Agent's failure notice, in its page
-	 * (`model/agentFailureNotice.ts`): carried out when the failure the
-	 * Agent has now still offers it. A press that crossed the failure's
-	 * end, or its change to another, does nothing: what it answered is
-	 * gone. Its own failure rejects, said by the page that pressed it.
+	 * A remedy pressed on an Agent's failure notice, in its page. A press that
+	 * crossed the failure's end, or its change to another, does nothing: what it
+	 * answered is gone. Rejects with its own failure, said by the page that
+	 * pressed it.
 	 */
 	async answer(agentId: AgentId, remedy: AgentFailureRemedy): Promise<void> {
 		const agent = this.#ports.model().agent(agentId);
@@ -109,7 +105,7 @@ export class FailureAnswers {
 				await this.startAgain(id);
 				return;
 			case "close":
-				// Asked first where something is lost, as its row's close is.
+				// Asked first where something is lost.
 				await this.#ports.closeQuestions.closeAgent(id);
 				return;
 			case "restart":
@@ -124,7 +120,7 @@ export class FailureAnswers {
 		}
 	}
 
-	/** Its failure's 「再試行」, whichever it is now; nothing where it offers none. */
+	/** Its failure's 「再試行」, whichever it is now. */
 	async again(agentId: AgentId): Promise<void> {
 		const agent = this.#ports.model().agent(agentId);
 		if (agent?.failure === undefined) return;
@@ -134,11 +130,9 @@ export class FailureAnswers {
 
 	/**
 	 * A stopped member's 「再試行」 (`MemberStops.retryStop`): what its failure's
-	 * notice would do, and nothing that would refuse. Where the notice asks
-	 * before a restart this does not: a stopped CLI runs nothing, and DevHub
-	 * itself presses this one once a network is back. Its turn that failed is
-	 * gone on with by the restart (`AgentConversation.restart`). Rejects with
-	 * why it could not.
+	 * notice would do. Where the notice asks before a restart this does not: a
+	 * stopped CLI runs nothing, and DevHub itself presses this one once a network
+	 * is back. Rejects with why it could not.
 	 */
 	async retryStopped(agentId: AgentId): Promise<void> {
 		const agent = openAgent(this.#ports.model(), agentId);
@@ -150,11 +144,10 @@ export class FailureAnswers {
 	}
 
 	/**
-	 * Retry on the notice of an Agent whose machine is held for a Tailscale
-	 * sign-in that failed, or whose start failed there
-	 * (`model/agentFailureNotice.ts`): it signs in again where the last sign-in
-	 * did not finish, starts again an Agent whose start failed, and asks the
-	 * machine again — and the round it ends with says what stands now.
+	 * For an Agent whose machine is held for a Tailscale sign-in that failed, or
+	 * whose start failed there: the machine is asked again, which signs in again
+	 * where the last sign-in did not finish, and the round it ends with says what
+	 * stands now.
 	 */
 	async startAgain(agentId: AgentId): Promise<void> {
 		const workspace = this.#ports.model().workspaceForAgent(agentId);
@@ -163,8 +156,8 @@ export class FailureAnswers {
 		if (machine === undefined)
 			throw namedFailure(
 				new Refusal(
-					`${agentId} のワークスペースは DevHub の知るマシンにありません。`,
-					"このエージェントのワークスペースは、DevHub の知るマシンにありません。",
+					`${agentId} ${ON_NO_MACHINE}`,
+					`このエージェント${ON_NO_MACHINE}`,
 				),
 			);
 		// Not awaited: it may wait on the person signing in, which the
@@ -176,21 +169,20 @@ export class FailureAnswers {
 		}
 		this.#ports.services.agents.retryStart(agentId);
 		if (this.#ports.model().agent(agentId)?.launch?.kind === "failed") {
-			// How it goes is said on the Agent, where the person pressed.
-			this.#ports.dispatchOwn({ type: "retry_agent_launch", agentId });
+			this.#ports.dispatchOwn({ kind: "retry_agent_launch", agentId });
 			return;
 		}
 		await this.#ports.dispatch({
-			type: "reconcile_agent",
+			kind: "reconcile_agent",
 			agentId,
 		});
 	}
 
 	/**
-	 * `machine` is connected again: its Agents whose conversations DevHub had
-	 * given up following for want of it are followed again, as their
-	 * notice's 「再試行」 does. A link lost for a few minutes is given up on
-	 * (`HostGaveUp`), and a machine can be away for longer than that.
+	 * `machine` is connected again: its Agents whose conversations DevHub gave up
+	 * following for want of it are followed again. A link lost for a few minutes
+	 * is given up on (`HostGaveUp`), and a machine can be away for longer than
+	 * that.
 	 */
 	followAgainOn(machine: MachineId): void {
 		for (const workspace of this.#ports.model().workspaces) {
@@ -207,9 +199,8 @@ export class FailureAnswers {
 	}
 
 	/**
-	 * The Agent's own CLI on its conversation, typed into a plain terminal and
-	 * left for the person to run (`agentCliTerminal.ts`): the row menu's, the
-	 * command's and a failure's. The Agent is left as it is.
+	 * `openCliTerminal`, for the row's menu, the command and a failure. The Agent
+	 * is left as it is.
 	 */
 	async openCliInTerminal(id: AgentId): Promise<void> {
 		const place = this.#cliPlace(id);
@@ -220,7 +211,6 @@ export class FailureAnswers {
 		this.#ports.notices.report({ level: "info", ...said });
 	}
 
-	/** An Agent's CLI and where it runs, for a terminal worked by hand (`agentCliTerminal.ts`). */
 	#cliPlace(id: AgentId): AgentCliPlace {
 		const place = this.#ports.model().agentPlace(id);
 		if (place === undefined)
@@ -243,14 +233,10 @@ export class FailureAnswers {
 		};
 	}
 
-	/**
-	 * The person asks for a Workspace again: its machine, when that does not
-	 * answer, and then its folder, when that was not there.
-	 */
 	async retryWorkspace(workspaceId: WorkspaceId): Promise<void> {
 		const machine = machineOf(this.#ports.model(), workspaceId);
 		if (this.#ports.model().workspace(workspaceId)?.state.kind === "failed") {
-			// Its opening waits for the machine, and says on its row that it does.
+			// Its opening waits for the machine, and says so on its row.
 			if (machine !== undefined) void this.#ports.machines.reach(machine);
 			this.#ports.openings.again(workspaceId);
 			return;
@@ -260,6 +246,6 @@ export class FailureAnswers {
 		if (
 			this.#ports.model().workspace(workspaceId)?.state.kind === "unavailable"
 		)
-			this.#ports.dispatchOwn({ type: "retry_workspace", workspaceId });
+			this.#ports.dispatchOwn({ kind: "retry_workspace", workspaceId });
 	}
 }

@@ -26,7 +26,6 @@ const WORDS = [
   ["ENFILE", []],
   ["ETIMEDOUT", []],
 ] as const satisfies readonly (readonly [string, readonly string[]])[];
-/** An errno DevHub knows. */
 export type Errno = (typeof WORDS)[number][0];
 /** The errnos that are about the file or its disk whoever says so. */
 const SURE: ReadonlySet<Errno> = new Set<Errno>([
@@ -38,15 +37,11 @@ const SURE: ReadonlySet<Errno> = new Set<Errno>([
 ]);
 
 /**
- * The errno behind a POSIX tool's complaint.
- *
  * `stat`, `ls` and `head` all print `strerror` at the end of their message, on
- * GNU and on BSD alike — the two differ in what comes *before* it (`ls: cannot
- * access 'p': …` against `ls: p: …`), which is exactly the part this does not
- * read. So there is one table rather than one per platform, and a message it
+ * GNU and on BSD alike: the two differ in what comes *before* it (`ls: cannot
+ * access 'p': …` against `ls: p: …`), which this does not read. A message it
  * does not recognise keeps its own words instead of being rounded to the
- * nearest errno: `RuntimeFileError` carries "could not look", and a wrong errno
- * is worse than an unfamiliar sentence.
+ * nearest errno: a wrong errno is worse than an unfamiliar sentence.
  */
 export function errnoFromMessage(message: string): Errno | undefined {
   return WORDS.find((row) => isSaid(row, message))?.[0];

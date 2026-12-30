@@ -1,13 +1,10 @@
-import { closedUndone, type NamedItem } from "../../model/github";
+import { closedUndone, isItemRead, type NamedItem } from "../../model/github";
 import type { GlyphName } from "./sidebar/icons";
 
 /**
- * Which mark an item wears, by what became of it.
- *
- * Each GitHub's own drawing — there is no state here that has to be told from
- * another by colour, which is what lets the whole column go grey at rest. See
- * `icons.tsx`. An Issue closed with its work not done wears GitHub's slash;
- * one not read, the mark of its kind.
+ * Each mark is GitHub's own drawing, and no state has to be told from another
+ * by colour, which lets the whole column go grey at rest. An item not read
+ * wears the mark of its kind.
  */
 export function itemGlyph(item: NamedItem): GlyphName {
   if (item.kind === "issue")
@@ -29,7 +26,6 @@ export function itemGlyph(item: NamedItem): GlyphName {
   }
 }
 
-/** An item's mark in a link. */
 export interface ItemLinkMark {
   readonly glyph: GlyphName;
   /** Its state is known: one not read is quiet there. */
@@ -37,5 +33,5 @@ export interface ItemLinkMark {
 }
 
 export function itemLinkMark(item: NamedItem): ItemLinkMark {
-  return { glyph: itemGlyph(item), read: item.state !== undefined };
+  return { glyph: itemGlyph(item), read: isItemRead(item) };
 }

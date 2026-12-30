@@ -1,7 +1,6 @@
 /**
- * The diagrams frame's page (`mermaid-frame.html`): Mermaid's drawings, made
- * in a process of their own for the window's conversations (`mermaid.ts`).
- * It answers the window that holds it, and nothing else.
+ * The diagrams frame's page (`mermaid-frame.html`), which `mermaid.ts` makes
+ * and asks.
  */
 
 import type { MermaidAnswer } from "./mermaid";

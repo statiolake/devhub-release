@@ -1,14 +1,6 @@
 import type { FileKind } from "../runtime/runtime.js";
-import {
-	mkdirSync,
-	mkdtempSync,
-	rmSync,
-	symlinkSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { realpathSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
 	folderNotTrusted,
@@ -19,6 +11,7 @@ import {
 	outsideFolder,
 	type FileInBrowserPorts,
 } from "./fileInBrowser.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 /** Paths as the fake file system resolves them: a link, `..`, the rest as they are. */
 const LINKS: Record<string, string> = {
@@ -94,7 +87,6 @@ describe("a local HTML file opened in a browser", () => {
 			const p = ports("file", { trusted: false });
 			const refusal = openFileInBrowser("/w/out/report.html", where, true, p);
 			await expect(refusal).rejects.toThrow(folderNotTrusted("/w"));
-			// A refusal named as one, not an unexpected failure.
 			await expect(refusal).rejects.toMatchObject({
 				wire: { code: "file_not_opened" },
 			});
@@ -141,7 +133,7 @@ describe("a local HTML file opened in a browser", () => {
 	});
 
 	it("resolves symlinks on the real file system before deciding", async () => {
-		const base = realpathSync(mkdtempSync(join(tmpdir(), "file-in-browser-")));
+		const base = makeTempDir("file-in-browser-");
 		try {
 			const folder = join(base, "work");
 			mkdirSync(folder);

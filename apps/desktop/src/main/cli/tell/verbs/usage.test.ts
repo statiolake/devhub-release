@@ -1,7 +1,3 @@
-/**
- * `devhub --tell usage`.
- */
-
 import { describe, expect, it } from "vitest";
 import { coordinator, setup, viaSocket } from "../service.testKit.js";
 
@@ -74,7 +70,6 @@ describe("devhub --tell usage --by", () => {
 		expect(answer.data).toMatchObject({ schema: 1, cache: "weighted" });
 		await viaSocket(service, ["usage", "--by", "task"], coordinator);
 		expect(ports.tokenQueries[1]).toEqual({ range: "window5h", by: "task" });
-		// The limits are still what `usage` alone says.
 		await viaSocket(service, ["usage"], coordinator);
 		expect(ports.tokenQueries).toHaveLength(2);
 	});

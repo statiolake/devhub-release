@@ -1,15 +1,3 @@
-/**
- * The files of the Editor a part reaches (`docs/extensions.md`, "The Editor
- * API"): the one question every member asks that takes a file or gives one.
- * They are the files of its Workspace's folder, and for a container's part
- * those of the folders its container mounts, by where each file really is on
- * the Workspace's machine; main answers it, which has that machine's file
- * system (`main/extensions/partFiles.ts`).
- *
- * A buffer the person opened from anywhere else is theirs alone: no member
- * lists it, reads it, changes it or tells of it.
- */
-
 import type { WorkspaceId } from "../../model/ids.js";
 import { refused } from "../../ipc/extensionHost.js";
 import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
@@ -18,14 +6,13 @@ import type { Caller } from "../../ipc/extensionAccess.js";
 import { isAbsolutePath } from "../../model/pathNames.js";
 
 /**
- * How long an answer about a file coming out is kept. A buffer's changes and
- * the cursor's moves each ask, and the answer may be an ssh round trip away;
- * a link that is pointed elsewhere is noticed this much later.
+ * How long an answer about a file coming out is kept: a link that is pointed
+ * elsewhere is noticed this much later.
  */
 const KEPT_MS = 2_000;
 
 export interface PartFilesPorts {
-  /** Main's answer for each of `files`, in order (`ext/files`). */
+  /** `ext/files`: the answers in the order of `files`. */
   ask(
     workspace: WorkspaceId,
     role: PartRole,
@@ -49,14 +36,11 @@ export class PartFiles {
     this.#ports = ports;
   }
 
-  /** `file`, as `caller` names it, by its name on the machine; refused when it is beyond the part's reach. */
   async inward(
     caller: Pick<Caller, "role">,
     workspace: WorkspaceId,
     file: string,
   ): Promise<string> {
-    // A relative name would be read against the session's root on the page
-    // and against another directory on the disk.
     if (!isAbsolutePath(file))
       throw refused(`${file} is not an absolute path: name a file whole`);
     const [found] = await this.#ports.ask(

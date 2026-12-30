@@ -1,12 +1,7 @@
 /**
- * What the composer offers after a `/` or a `$`, and what it walks with ↑ and ↓.
- *
- * Both are readings of what the page already has. The commands are the
- * Agent's own (`SessionFacts.commands`), each with the character it is typed
- * after (`trigger`), ranked by the scorer every picker in
- * DevHub uses; the history is the person's own messages in this Agent's
- * transcript. Neither is stored anywhere else, so neither can disagree with
- * the conversation it belongs to.
+ * What the composer offers after a `/` or a `$`, and what it walks with ↑ and
+ * ↓: both read off what the page already has and stored nowhere else, so
+ * neither can disagree with the conversation it belongs to.
  */
 
 import type { TextSpan } from "../../model/textParts";
@@ -20,7 +15,6 @@ import {
 } from "../../model/conversation";
 import type { CaretText } from "../../model/draft";
 
-/** A trigger and the command's or skill's name after it, known or not: up to where the name ends. */
 export interface NameToken extends TextSpan {
   readonly trigger: SlashCommand["trigger"];
   readonly name: string;
@@ -43,9 +37,8 @@ function opensCommand(before: string): boolean {
 }
 
 /**
- * Every name in `text`, in order: a `/` where a command can start
- * (`opensCommand`), a `$` at the start or after whitespace, and what follows it
- * up to whitespace, a `/` or `$`, or Japanese text.
+ * Every name in `text`, in order. A `$` begins one at the start or after
+ * whitespace only.
  */
 export function nameTokens(text: string): readonly NameToken[] {
   return [...text.matchAll(/[/$]/gu)].flatMap(({ 0: found, index: start }) => {
@@ -72,8 +65,8 @@ export function mayStandAt(
 }
 
 /**
- * The name being typed at the caret (default: the end), or `undefined` when
- * the composer is not typing one.
+ * The name being typed at the caret, or `undefined` when the composer is not
+ * typing one.
  */
 export function completionQuery(
   text: string,
@@ -84,10 +77,8 @@ export function completionQuery(
 }
 
 /**
- * The text with the name being typed (a command's, a member's) replaced by the
- * chosen `word` and a space
- * after it (unless one follows), so the next word can follow; and where the
- * caret goes. Only the token at the caret is replaced.
+ * The name being typed (a command's, a member's) replaced by the chosen `word`,
+ * with a space after it so the next word can follow, and where the caret goes.
  */
 export function completed(
   text: string,
@@ -103,7 +94,7 @@ export function completed(
   };
 }
 
-/** The commands typed after `query`'s trigger that match its name, best first (`bestFirst`); all in the Agent's order while no name is typed. */
+/** All in the Agent's order while no name is typed. */
 export function completions(
   commands: readonly SlashCommand[],
   query: NameToken,
@@ -118,14 +109,13 @@ export function completions(
 }
 
 /**
- * What the person has said to this Agent, newest first, each message once
- * however often it was repeated in a row. A template's injection and a
- * subagent's prompt are not the person's, and are not here.
+ * What the person has said to this Agent, oldest first, each message once
+ * however often it was repeated in a row.
  */
 export function inputHistory(transcript: Transcript): readonly string[] {
   const history: string[] = [];
-  for (let index = transcript.entries.length - 1; index >= 0; index -= 1) {
-    const text = personText(transcript.entries[index]!);
+  for (const entry of transcript.entries) {
+    const text = personText(entry);
     if (text === undefined || text === history[history.length - 1]) continue;
     history.push(text);
   }

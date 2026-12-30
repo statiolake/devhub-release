@@ -1,26 +1,10 @@
 /*
- * DevHub sets Japanese the usual way, everywhere (the person: 「すべての css
- * で…日本語と英語の隙間を入れる設定入れて」), and keeps the characters where
- * they are wherever a space would move a column, a caret or a path.
+ * DevHub sets Japanese the usual way, everywhere (`docs/design-language.md`,
+ * "Type and icons"), and keeps the characters where they are wherever a space
+ * would move a column, a caret or a path. Inside code only a rule that sets the
+ * UI face back turns it on again.
  *
- * The root turns on `text-autospace` (the space between CJK and Latin letters
- * or digits) and `text-spacing-trim: trim-start` (full-width punctuation
- * trimmed where two meet and at a line's start): `tokens.css` on every page
- * that loads it, and the Settings and Task Manager windows' own roots. A
- * button inherits it (a control does not, unless told). It is turned off —
- * `no-autospace` and `space-all` — by:
- *
- * - every rule that sets a monospace face (`--font-mono`), and the
- *   browser's `code, kbd, pre, samp`: code blocks, inline code, diffs,
- *   command output, the permission prompt's command;
- * - paths and URLs drawn as text or links.
- *
- * Inside code it is turned on again, both as the root does, only by a rule
- * that sets the UI face (`--font-ui`) back: a title in a menu of code reads
- * as the UI's text does.
- *
- * Whether the spacing is actually drawn is `autospace.test.ts`'s, in
- * DevHub's Electron.
+ * Whether the spacing is drawn is `autospace.test.ts`'s.
  */
 
 import { readFileSync } from "node:fs";
@@ -43,23 +27,21 @@ const TYPESETTING =
   /text-autospace:\s*normal;[\s\S]*text-spacing-trim:\s*trim-start;/;
 const OFF =
   /text-autospace:\s*no-autospace;[\s\S]*text-spacing-trim:\s*space-all;/;
-// The UI face, set back inside code.
 const UI_FACE = /font-family:\s*var\(--font-ui\)/;
 const INHERITED =
   /text-autospace:\s*inherit;[\s\S]*text-spacing-trim:\s*inherit;/;
 
-// A monospace face — perhaps behind the grid's icon font (its
-// `unicode-range` is the Nerd Font icons only) — in `font-family` or `font`.
+// Perhaps behind the grid's icon font, whose `unicode-range` is the Nerd Font
+// icons only.
 const MONO_FACE =
   /(?:font-family:\s*(?:"DevHub Nerd Symbols",\s*)?|(?<![-\w])font:[^;]*)var\(--font-mono\)/;
 
-// A rule whose subject is `code`, `kbd`, `pre` or `samp`: the browser's own
-// rule for them (`tokens.css`) already turns it off, whatever face this one
-// sets.
+// The browser's own rule for these (`tokens.css`) already turns it off,
+// whatever face a rule sets them in.
 const CODE_ELEMENT = /(?:^|[\s>+~])(?:code|kbd|pre|samp)(?:[:[.][^,]*)?$/;
 
-// The one root: every window's entry loads `tokens.css` (`lineHeight.test.ts`
-// holds them to it), so no window restates it.
+// Every window's entry loads it (`lineHeight.test.ts` holds them to it), so no
+// window restates it.
 const ROOTS = [{ file: "shell/styles/tokens.css", selector: ":root" }] as const;
 
 describe("text spacing", () => {

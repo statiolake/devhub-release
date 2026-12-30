@@ -1,24 +1,8 @@
 /**
  * The buffers' files (`docs/editor.md` "Files on the Workspace's machine"):
- * read into their models, written from them, followed on the disk, and what
- * is said when that fails. The rules are `files.ts`'s, which touches no
- * model; the session and the windows are the controller's
- * (`controller.ts`), which gives this what it needs of them
- * (`BufferFilesTarget`).
- *
- * A file buffer's model starts empty and takes the file's text when main's
- * read answers (a new model, `retext`, so its undo starts there), and its
- * windows get new engines at the session's cursors. `writeBuffer` sends the
- * text with the hash it was read at; a change on disk is carried out by the
- * external-change policy (`externalChange`): a reload as one undo step
- * with every window's cursors carried through, W12's conflict, E211.
- * Main is told the files to follow and the modified buffers' names.
- *
- * `writeFile` (`:w {file}`, `:w >>`, `:[range]w`, `:sav`) reads the
- * target first (`E13` when it is there and not forced; an append is its
- * text and the lines, written at the hash read) and only `rename` makes
- * the buffer that file, saved; `readFileInto` (`:r`) inserts the file's
- * lines as one undo step, the cursors on the first of each.
+ * read into their models, written from them, followed on the disk, and what is
+ * said when that fails. The rules are `files.ts`'s, which touches no model; the
+ * session and the windows are the controller's.
  */
 
 import type { BufferId } from "../core/types";
@@ -65,10 +49,10 @@ import {
   type SessionEffect,
   type SessionStep,
   type WaitingCommand,
-  type WindowId,
   isModified,
   isShown,
 } from "../session/model";
+import type { PageId } from "../../model/ids";
 import { goOn, waitsOn } from "../session/afterWrites";
 import { unsavedWords } from "../../model/editorSession";
 import type { BufferTextsTarget } from "./bufferTexts";
@@ -107,7 +91,7 @@ import {
   hearRead,
 } from "./files";
 import { textClass, type Loaded, type TextVersion } from "./loaded";
-import type { Notice, NoticeAction } from "../../model/notice";
+import { drawnLine, type Notice, type NoticeAction } from "../../model/notice";
 import { megabytes } from "../../model/amounts";
 import { splitLines } from "../../model/lineDiff";
 import { Refusal } from "../../model/refusal";
@@ -128,13 +112,15 @@ const OPEN_ANYWAY = "それでも開く";
 const ANOTHER_DETAIL =
   "このファイルは別のバッファで開かれています。そのバッファを閉じてから、もう一度保存してください。";
 
-/** Something that stands about a buffer's file until it is over: what is said of it, and its word in the status bar. */
+/**
+ * Something that stands about a buffer's file until it is over; `mark`: its
+ * word in the status bar.
+ */
 export interface FileFact {
   readonly notice: PageNotice;
   readonly mark?: string;
 }
 
-/** A buffer's facts as its windows' status item (`BufferFiles.mark`). */
 export interface FileStatusMark {
   readonly text: string;
   readonly detail: string;
@@ -147,7 +133,6 @@ interface Save {
   readonly file: FileState;
   readonly request: Omit<Parameters<EditorPagePorts["writeFile"]>[0], "hash">;
   readonly name: string;
-  /** The text, among those its buffer has had. */
   readonly version: TextVersion;
 }
 
@@ -158,7 +143,6 @@ interface NextSave {
   readonly begun: (landed: Promise<boolean>) => void;
 }
 
-/** What the buffers' files need of the controller (`EditorController.filesTarget`). */
 export interface BufferFilesTarget
   extends BufferTextsTarget,
     Pick<
@@ -180,15 +164,11 @@ export interface BufferFilesTarget
     | "tellModified"
     | "declareNotices"
   >;
-  /** Whether `window` is drawn in its place, whose page says its notices. */
   readonly drawn: EditorWindows["drawn"];
   /** Whether the person can see `window`: its tab and its Workspace in front. */
-  inView(window: WindowId): boolean;
-  /** The current window's buffer. */
+  inView(window: PageId): boolean;
   currentBuffer(): BufferId | undefined;
-  /** The session changed with no effect to carry out. */
   readonly update: SessionStore["update"];
-  /** Hot exit: `loaded`'s kept text back on what was read of its file; false when it has none. */
   readonly restoreKept: EditorPersistence["restoreKept"];
   /** `step` carried out, which forgets `buffer` for `into`: a place it was opened at is the other's. */
   join(buffer: BufferId, into: BufferId, step: SessionStep): void;
@@ -196,21 +176,22 @@ export interface BufferFilesTarget
   /** `buffer` beside its file, which changed under it (`diskDiff.ts`). */
   compare(buffer: BufferId): void;
   readonly nameOf: EditorController["nameOf"];
-  /** A buffer's file was written: the language hosts hear of it. */
   readonly saved: PageHosts["saved"];
   /** What a read, a write or the disk changed, carried out as after a command. */
   afterFiles(): void;
 }
 
-/** A command that would lose a buffer's unsaved changes, and what may be answered (`BufferFiles.askUnsaved`). */
 export interface UnsavedAsk {
   /** The window the command was given in, and the buffer it showed. */
-  readonly window: WindowId;
+  readonly window: PageId;
   readonly shown: BufferId;
   readonly actions: NonNullable<PageNotice["actions"]>;
 }
 
-/** `buffer`'s text and its file's on disk are at odds, the file being `diskHash` there; or no more (undefined). */
+/**
+ * `buffer`'s text and its file's on disk are at odds, the file being `diskHash`
+ * there; or no more.
+ */
 export function conflicts(
   editor: Pick<BufferFilesTarget, "update">,
   buffer: BufferId,
@@ -240,7 +221,7 @@ export function fileGone(
 }
 
 export class BufferFiles {
-  /** The writes of a buffer's text under way, to its own file or another: what lets go of the text waits for them (`givenAfter`). */
+  /** The writes of a buffer's text under way, to its own file or another. */
   private readonly inflight = new Map<Promise<boolean>, BufferId>();
   /**
    * The buffers a `:w` of is under way, each with the one that waits for it to
@@ -250,29 +231,24 @@ export class BufferFiles {
   /** Who waits for a buffer's file to be read (`EditTarget.load`). */
   private readonly reads = new Map<BufferId, ReadWaiter[]>();
   /**
-   * The reads and writes that failed, by their key (`readKey`, `writeKey`):
-   * facts of their buffer until it is read or written, said with the
-   * buffer's other file facts (`syncFileNotices`).
+   * The reads and writes that failed, by their key (`readKey`, `writeKey`),
+   * until the buffer is read or written.
    */
   private readonly fileFailures = new Map<
     string,
     { readonly buffer: BufferId; readonly notice: PageNotice }
   >();
-  /**
-   * The closes that unsaved changes stopped (`askUnsaved`), by the buffer
-   * that stops each.
-   */
+  /** The closes that unsaved changes stopped, by the buffer that stops each. */
   private readonly unsavedAsks = new Map<BufferId, UnsavedAsk>();
-  /** The buffers' facts as last read (`syncFileNotices`). */
   private facts: ReadonlyMap<BufferId, readonly FileFact[]> = new Map();
   /** Of each fact that holds, by its key: whether it began unseen, and whether the person put it aside. */
   private readonly standing = new Map<
     string,
     { readonly unseen: boolean; aside: boolean }
   >();
-  /** What each window's page notices last said (`syncFileNotices`), and the set itself. */
+  /** What each window's page notices last said. */
   private readonly fileNoticesSaid = new Map<
-    WindowId,
+    PageId,
     { readonly words: string; readonly notices: readonly PageNotice[] }
   >();
   private readonly watched: Told<FileRef>;
@@ -288,28 +264,22 @@ export class BufferFiles {
     this.bindOptions(this.editor.options);
   }
 
-  /** The settings that are facts of a buffer's file: read of it, and what it is next written in. */
   private bindOptions(options: OptionStore): void {
-    // `bomb`: the file's, as it was read (`FileState.bom`).
+    const fileOf = (buffer: { readonly id: BufferId }) =>
+      this.editor.texts.models.get(buffer.id)?.file ?? NO_FILE;
     options.provide(
       "editor.bom",
       (buffer) => this.editor.texts.models.get(buffer.id)?.file?.bom,
     );
-    // `editor.encoding`: the file's, as it was read (`FileState.encoding`);
-    // `:set editor.encoding shift_jis` changes what it is next written in.
     options.bind("editor.encoding", {
-      get: (buffer) =>
-        (this.editor.texts.models.get(buffer.id)?.file ?? NO_FILE).encoding,
+      get: (buffer) => fileOf(buffer).encoding,
       set: (buffer, value) => {
         const loaded = this.editor.texts.models.get(buffer.id);
         const file = loaded?.file;
         if (loaded === undefined || file === undefined)
           return `editor.encoding ${IS_FILES_OWN}`;
-        // Another encoding is a change the file does not have yet: the
-        // buffer is modified until it is written (`:up`, a quit, hot exit).
         if (file.encoding !== value) loaded.unsaved();
         file.encoding = value as TextEncoding;
-        // A legacy encoding has no BOM to write.
         if (!takesBom(file.encoding)) file.bom = false;
         // The person chose: the fallback's choice is no longer to be said.
         if (file.ambiguous !== undefined) {
@@ -320,11 +290,8 @@ export class BufferFiles {
         return undefined;
       },
     });
-    // `editor.end_of_line`: the file's, as it was read (`FileState.eol`); `:set editor.end_of_line false`
-    // changes how it is written, as in Vim.
     options.bind("editor.end_of_line", {
-      get: (buffer) =>
-        (this.editor.texts.models.get(buffer.id)?.file ?? NO_FILE).eol,
+      get: (buffer) => fileOf(buffer).eol,
       set: (buffer, value) => {
         const loaded = this.editor.texts.models.get(buffer.id);
         const file = loaded?.file;
@@ -332,7 +299,6 @@ export class BufferFiles {
           return `editor.end_of_line ${IS_FILES_OWN}`;
         const was = this.written(loaded, file);
         file.eol = value as boolean;
-        // As another encoding: a change the file does not have yet.
         if (this.written(loaded, file) !== was) loaded.unsaved();
         this.editor.statusChanged();
         return undefined;
@@ -340,7 +306,6 @@ export class BufferFiles {
     });
   }
 
-  /** A file buffer's file: on the machine, or a container file. */
   fileOf(buffer: BufferId): FileRef {
     const file = bufferOf(this.editor.session, buffer).file;
     if (file === undefined)
@@ -353,7 +318,6 @@ export class BufferFiles {
     return this.editor.texts.models.get(loaded.number) === loaded;
   }
 
-  /** A file's text from main, or that it could not be read (`failedRead`). */
   private read(
     file: FileRef,
     encoding: TextEncoding | undefined,
@@ -364,7 +328,6 @@ export class BufferFiles {
       .catch(failedRead);
   }
 
-  /** `read` of a file whatever its size. */
   private async readWhole(
     file: FileRef,
     encoding?: TextEncoding,
@@ -376,11 +339,8 @@ export class BufferFiles {
   }
 
   /**
-   * Read a file buffer's text into its new model. One past the large-file
-   * confirmation limit (VS Code's: `CONFIRM_REMOTE_BYTES` on another machine) is
-   * read once the person says so in the quick pick, as VS Code's "Open
-   * Anyway"; the buffer is loading meanwhile, so what is typed waits. How
-   * long the read may take is main's (`runtime.readFile`).
+   * Reads a file buffer's text into its new model. How long the read may take
+   * is main's (`runtime.readFile`).
    */
   readFile(loaded: Loaded, large = false, encoding?: TextEncoding): void {
     const file = this.fileOf(loaded.number);
@@ -392,15 +352,18 @@ export class BufferFiles {
     });
   }
 
-  /** Read the file of a buffer that was not opened as at first: its windows wait for it again. */
+  /** A failed read before it no longer holds. */
+  private readBack(buffer: BufferId): void {
+    if (this.fileFailures.delete(readKey(buffer))) this.syncFileNotices();
+  }
+
   private readAnew(
     loaded: Loaded,
     file: FileState,
     encoding?: TextEncoding,
   ): void {
     file.status = { kind: "loading" };
-    if (this.fileFailures.delete(readKey(loaded.number)))
-      this.syncFileNotices();
+    this.readBack(loaded.number);
     this.editor.update((now) =>
       updateBuffer(now, loaded.number, { readOnly: undefined }),
     );
@@ -408,7 +371,6 @@ export class BufferFiles {
     this.readFile(loaded, true, encoding);
   }
 
-  /** Why buffer `buffer`'s file was not opened, while it is not. */
   unopened(buffer: BufferId): UnopenedFile | undefined {
     const status = this.editor.texts.models.get(buffer)?.file?.status;
     if (status?.kind !== "refused") return undefined;
@@ -427,7 +389,6 @@ export class BufferFiles {
     );
   }
 
-  /** A large file: open it anyway, or not (it is then refused, read-only, as a file that is too large). */
   private async askLarge(loaded: Loaded, bytes: number): Promise<void> {
     const name = this.editor.nameOf(loaded.number);
     const size = megabytes(bytes);
@@ -438,7 +399,6 @@ export class BufferFiles {
     const title = `${name} はとても大きなファイルです（${size}）`;
     const answer = await this.editor.ports.ask({
       title,
-      // What is drawn is the question, its first line the heading.
       question: `${title}\nファイル全体を接続経由で読み込みます。大きなファイルでは一部の機能をオフにします。`,
       rows: [
         { label: OPEN_ANYWAY, english: "Open Anyway" },
@@ -465,15 +425,12 @@ export class BufferFiles {
   private takeRead(
     loaded: Loaded,
     read: Exclude<EditorFileReadWire, { readonly kind: "large" }>,
-    /** What reads a refused one again. */
     again = read.kind === "refused" && read.failed ? RETRY_LABEL : undefined,
   ): void {
     const file = loaded.file;
     if (!file) return;
-    // A read that came back: a failed one before it no longer holds (one
-    // that failed again says so anew, `sayRefused`).
-    if (this.fileFailures.delete(readKey(loaded.number)))
-      this.syncFileNotices();
+    // One that failed again says so anew (`sayRefused`).
+    this.readBack(loaded.number);
     if (read.kind === "text" && !this.editor.keeps(loaded.number)) {
       const joined = joinBuffer(this.editor.session, loaded.number, read.real);
       if (joined !== undefined) {
@@ -515,7 +472,6 @@ export class BufferFiles {
     this.editor.afterFiles();
   }
 
-  /** `loaded`'s file was read: its text (`takeText`), and where the file is. */
   private taken(loaded: Loaded, file: FileState, read: ReadText): string {
     const { number } = loaded;
     const { real, links } = bufferOf(this.editor.session, number);
@@ -530,13 +486,21 @@ export class BufferFiles {
     return takeText(file, read);
   }
 
-  /** `loaded` is the file of another buffer (`joinBuffer`): who waits for its read waits for the other's. */
+  private takeWaiting(buffer: BufferId): readonly ReadWaiter[] {
+    const waiting = this.reads.get(buffer) ?? [];
+    this.reads.delete(buffer);
+    return waiting;
+  }
+
+  /**
+   * `loaded` is the file of another buffer: who waits for its read waits for
+   * the other's.
+   */
   private join(
     loaded: Loaded,
     { step, into }: NonNullable<ReturnType<typeof joinBuffer>>,
   ): void {
-    const waiting = this.reads.get(loaded.number) ?? [];
-    this.reads.delete(loaded.number);
+    const waiting = this.takeWaiting(loaded.number);
     this.editor.join(loaded.number, into, step);
     void this.whenRead(into).then(() => {
       const file = this.editor.texts.models.get(into)?.file;
@@ -544,15 +508,11 @@ export class BufferFiles {
     });
   }
 
-  /** Whoever waits for `loaded`'s read (`EditTarget.load`) hears how it went. */
   private readDone(loaded: Loaded): void {
-    const waiting = this.reads.get(loaded.number);
-    if (waiting === undefined) return;
-    this.reads.delete(loaded.number);
-    for (const one of waiting) hearRead(loaded.file, one);
+    for (const one of this.takeWaiting(loaded.number))
+      hearRead(loaded.file, one);
   }
 
-  /** `one` hears how the read of buffer `buffer`'s file went, once it is read (or the buffer unloaded). */
   awaitRead(buffer: BufferId, one: ReadWaiter): void {
     const waiting = this.reads.get(buffer) ?? [];
     waiting.push(one);
@@ -561,9 +521,9 @@ export class BufferFiles {
 
   /**
    * Settled once buffer `buffer`'s file is read (or refused, or the buffer
-   * unloaded): at once for a buffer with no read under way. Something said
-   * at a window's cursor waits for it (`drops.ts`): the text arriving would
-   * close a float opened before.
+   * unloaded): at once for a buffer with no read under way. What is said at a
+   * window's cursor waits for it: the text arriving would close a float opened
+   * before.
    */
   whenRead(buffer: BufferId): Promise<void> {
     const loaded = this.editor.texts.models.get(buffer);
@@ -578,20 +538,15 @@ export class BufferFiles {
     });
   }
 
-  /** Buffer `buffer` was unloaded: whoever waits for its read hears so. */
   unloaded(buffer: BufferId): void {
-    for (const one of this.reads.get(buffer) ?? [])
+    for (const one of this.takeWaiting(buffer))
       one.reject(new Refusal("読み終わる前にバッファが閉じられました"));
-    this.reads.delete(buffer);
   }
 
   /**
-   * A file that was not opened: refused for what it is (a directory,
-   * binary, too large) is a reply to opening it, DevHub's notice; a read
-   * that itself failed (the machine, the connection) of a buffer is a fact
-   * of that buffer (`readKey`) until it is read, with 再試行: its page's
-   * notice (`syncFileNotices`), but where a window that never got the file
-   * says it in its place (`unopened`).
+   * A file that was not opened. Refused for what it is, it is a reply to
+   * opening it: DevHub's notice. A read that itself failed is a fact of its
+   * buffer until it is read.
    */
   private sayRefused(
     name: string,
@@ -621,11 +576,6 @@ export class BufferFiles {
     this.editor.report(unopenedOf(name, read));
   }
 
-  /**
-   * How a read takes a file's bytes as text (`Decoding`): in
-   * `encoding` (`:reopen`), else in the encoding found, with
-   * `editor.fallback_encoding` when Shift_JIS and EUC-JP both read it.
-   */
   decoding(encoding?: TextEncoding): Decoding {
     return {
       fallback: this.editor.options.getGlobal(
@@ -635,7 +585,6 @@ export class BufferFiles {
     };
   }
 
-  /** The text `:w` writes of `loaded` (`writtenText`: `editor.end_of_line`, `editor.fix_end_of_line`). */
   written(loaded: Loaded, file: FileState): string {
     return writtenText(
       loaded.model.getValue(),
@@ -648,7 +597,10 @@ export class BufferFiles {
     );
   }
 
-  /** Whether `:w` of buffer `buffer` would leave its last line ended (`written`): not of an empty file, nor of one read without that it leaves so. */
+  /**
+   * Not of an empty file, nor of one read without a last line end that `:w`
+   * leaves so.
+   */
   finalLineEnd(buffer: BufferId): boolean {
     const loaded = this.editor.texts.models.get(buffer);
     return (
@@ -657,7 +609,7 @@ export class BufferFiles {
     );
   }
 
-  /** Whether the buffer's file may be written; why not is said. */
+  /** Why not is said. */
   private writable(buffer: BufferId, file: FileState): boolean {
     const why = unwritable(file);
     if (why !== undefined)
@@ -669,9 +621,8 @@ export class BufferFiles {
   }
 
   /**
-   * `:w[!]`: the text to main, checked against the hash it was read at. One at
-   * a time per buffer: one more while another is under way is written once that
-   * has landed, over what it left, and takes the place of one waiting already.
+   * `:w[!]`: one more while another is under way takes the place of one waiting
+   * already.
    */
   private writeFile(buffer: BufferId, force: boolean): Promise<boolean> {
     const loaded = this.editor.texts.models.get(buffer);
@@ -716,8 +667,8 @@ export class BufferFiles {
     const { loaded, version } = save;
     const { text, force } = save.request;
     const { file } = save;
-    // Whether the buffer still is of the file this was asked of: `:sav` makes
-    // it of another, which has a later text than this.
+    // `:sav` makes the buffer of another file, which has a later text than
+    // this.
     const its = () => this.still(loaded) && loaded.file === file;
     // One that waited its turn writes the text of when it was asked for, to
     // where its file is by now (a rename).
@@ -767,7 +718,7 @@ export class BufferFiles {
           this.askAgain(buffer);
           const changed = changedNotice(name);
           if (this.editor.currentBuffer() === buffer)
-            this.editor.sayCannot(`${changed.summary}。${changed.detail}`);
+            this.editor.sayCannot(drawnLine(changed));
           else this.editor.report(changed);
           break;
         }
@@ -797,7 +748,7 @@ export class BufferFiles {
     return this.writtenByMain({ ...request, hash: file.base }).then(done);
   }
 
-  /** What became of `request`, written by main: one main refuses failed too. */
+  /** One main refuses failed too. */
   private writtenByMain(
     request: Parameters<EditorPagePorts["writeFile"]>[0],
   ): Promise<EditorFileWrittenWire> {
@@ -807,12 +758,10 @@ export class BufferFiles {
     }));
   }
 
-  /** `:w[!]` of `buffer` to its own file (`writeFile`), under way until it lands. */
   writeOwn(buffer: BufferId, force: boolean): Promise<boolean> {
     return this.tracked(buffer, this.writeFile(buffer, force));
   }
 
-  /** Note `write` as under way for `buffer` until it lands. */
   private tracked(buffer: BufferId, write: Promise<boolean>): Promise<boolean> {
     this.inflight.set(write, buffer);
     void write.finally(() => {
@@ -830,9 +779,9 @@ export class BufferFiles {
   }
 
   /**
-   * A command that waits for the writes under way (`WaitingCommand`): once
-   * those of its buffers have all landed, given on the session as it is then
-   * (`goOn`). A write that failed has said so, and nothing is let go of.
+   * Gives `then` once the writes under way of its buffers have all landed, on
+   * the session as it is then (`goOn`). A write that failed has said so, and
+   * nothing is let go of.
    */
   givenAfter(then: WaitingCommand): void {
     const on = waitsOn(this.editor.session, then);
@@ -846,10 +795,7 @@ export class BufferFiles {
     });
   }
 
-  /**
-   * `:e!`: the file's text again, as one undo step; the buffer's
-   * changes stay one `u` away. `encoding` (`:reopen`): read in it.
-   */
+  /** `:e!`, and `:reopen` in `encoding`. */
   readFileAgain(buffer: BufferId, encoding?: TextEncoding): void {
     const loaded = this.editor.texts.models.get(buffer);
     const file = loaded?.file;
@@ -857,7 +803,6 @@ export class BufferFiles {
       this.editor.stepFailed(vimError.noFileName);
       return;
     }
-    // It is being read already.
     if (loaded.beingRead) return;
     if (file.status.kind === "refused") {
       this.readAnew(loaded, file, encoding);
@@ -867,8 +812,7 @@ export class BufferFiles {
     // A loaded buffer was opened already, large or not.
     void this.readWhole(this.fileOf(buffer), encoding).then((read) => {
       if (!this.still(loaded)) return;
-      // As `takeRead`: the read came back, so the failed one before it is over.
-      if (this.fileFailures.delete(readKey(buffer))) this.syncFileNotices();
+      this.readBack(buffer);
       if (read.kind === "absent") {
         fileGone(this.editor, loaded, file);
       } else if (read.kind === "refused") {
@@ -880,12 +824,10 @@ export class BufferFiles {
     });
   }
 
-  /** The buffer's text over the file's, whatever is there (`:w!`). */
   overwrite(buffer: BufferId): void {
     void this.writeOwn(buffer, true);
   }
 
-  /** What ends a conflict of `buffer`: the file's text, or the buffer's. */
   conflictAnswers(buffer: BufferId): readonly NoticeAction[] {
     return [
       {
@@ -903,14 +845,14 @@ export class BufferFiles {
     ];
   }
 
-  /** Which text of the disk's `buffer` is in conflict with; none: it is in none. */
+  /** Undefined: it is in none. */
   conflictOf(buffer: BufferId): string | undefined {
     return this.editor.session.buffers.get(buffer)?.conflict?.diskHash;
   }
 
   /**
-   * `buffer`'s file as it is now, as the buffer would hold it, which is left
-   * as it is; none, said, when there is no text to be had.
+   * `buffer`'s file as it is now, as the buffer would hold it, which is left as
+   * it is; none, said, when there is no text to be had.
    */
   async diskText(buffer: BufferId): Promise<string | undefined> {
     const encoding = this.editor.texts.models.get(buffer)?.file?.encoding;
@@ -930,7 +872,6 @@ export class BufferFiles {
     return undefined;
   }
 
-  /** A followed file changed on disk: the external-change policy (`files.ts`). */
   fileChanged(change: EditorFileChangeWire): void {
     for (const loaded of [...this.editor.texts.models.values()]) {
       const file = loaded.file;
@@ -967,13 +908,10 @@ export class BufferFiles {
   }
 
   /**
-   * Whether `text` takes a new model rather than the least edits to this
-   * one: only when it crosses Monaco's large-file threshold, either way
-   * (the mode is decided when Monaco makes a model: `isTooLargeForTokenization`),
-   * and the buffer has its saved text (unmodified), so its undo has nothing
-   * of the person's to lose. Otherwise the reload is the least edits, one
-   * undo step, cursors and marks kept; a modified buffer's changes stay one
-   * `u` away.
+   * Whether `text` takes a new model rather than the least edits to this one
+   * (`docs/editor.md` "Large files"): Monaco decides its large-file mode when
+   * it makes a model (`isTooLargeForTokenization`), and an unmodified buffer's
+   * undo has nothing of the person's to lose.
    */
   private retextInstead(loaded: Loaded, text: string): boolean {
     if (loaded.modified) return false;
@@ -981,9 +919,8 @@ export class BufferFiles {
   }
 
   /**
-   * The windows on `loaded` wrap as a text of `text`'s size is wrapped
-   * (`wrappingFor`), before the text becomes it: a buffer grown past the
-   * DOM's measure is wrapped by count, so its new lines are not measured.
+   * The windows on `loaded` wrap as a text of `text`'s size is wrapped, before
+   * the text becomes it, so that its new lines are not measured.
    */
   private wrapFor(loaded: Loaded, text: string): void {
     const want = textClass(text) === "advanced" ? "advanced" : "simple";
@@ -995,19 +932,16 @@ export class BufferFiles {
         m.editor.updateOptions({ wrappingStrategy: want });
   }
 
-  /** `loaded`'s text becomes `text` (`BufferTexts.become`), its windows wrapped for it first. */
   private become(loaded: Loaded, text: string) {
     this.wrapFor(loaded, text);
     return this.editor.texts.become(loaded, text);
   }
 
-  /** The disk's text over the buffer's: nothing is left to conflict with. */
   private reload(loaded: Loaded, file: FileState, read: ReadText): void {
     this.reloadText(loaded, this.taken(loaded, file, read));
     conflicts(this.editor, loaded.number, undefined);
   }
 
-  /** A file's new text (`become`), the buffer unmodified at it. */
   private reloadText(loaded: Loaded, text: string): void {
     if (this.retextInstead(loaded, text)) {
       this.editor.texts.retext(loaded, text);
@@ -1024,12 +958,9 @@ export class BufferFiles {
   }
 
   /**
-   * `:w {file}`, `:w >>`, `:[range]w`, `:sav`: the lines to `path`.
-   * The file is read first: one that is there is not overwritten without
-   * `force` (E13). An append is the file's text and the lines, so the file is
-   * read however large it is, and written only over what was read, `!` or not
-   * (E949 when it changed meanwhile). Only `rename` makes
-   * the buffer that file and saved; otherwise the buffer is left as it is.
+   * `:w {file}`, `:w >>`, `:[range]w`, `:sav`: the lines to `path`. The file is
+   * read first: one that is there is not overwritten without `force`. Without
+   * `rename` the buffer is left as it is.
    */
   writeElsewhere(e: Extract<SessionEffect, { type: "writeFile" }>): void {
     void this.tracked(e.buffer, this.elsewhere(e));
@@ -1040,7 +971,7 @@ export class BufferFiles {
   ): Promise<boolean> {
     const loaded = this.editor.texts.models.get(e.buffer);
     if (!loaded) return Promise.resolve(false);
-    // What stands in for a file that is not read is not its text.
+    // Its model may be a stand-in (`Loaded.textAbsent`).
     if (loaded.file !== undefined && !this.writable(e.buffer, loaded.file))
       return Promise.resolve(false);
     const text = rangeText(
@@ -1156,13 +1087,11 @@ export class BufferFiles {
     });
   }
 
-  /** `:w {file}` onto a file that is there: asked, as Save As asks (上書き). */
   private existsNotice(
     name: string,
     e: Extract<SessionEffect, { type: "writeFile" }>,
   ): Notice {
     return {
-      // A question with its answer, not a failure.
       level: "info",
       summary: `${name} は既にあります。`,
       actions: [
@@ -1176,7 +1105,7 @@ export class BufferFiles {
     };
   }
 
-  /** `:r {file}`: its lines below each line of `after`, one undo step, the cursors on the first of each. */
+  /** `:r {file}`: its lines below each line of `after`, one undo step. */
   readInto(e: Extract<SessionEffect, { type: "readFileInto" }>): void {
     const loaded = this.editor.texts.models.get(e.buffer);
     if (!loaded) return;
@@ -1197,14 +1126,10 @@ export class BufferFiles {
           );
           const text = inserted.lines.join(loaded.model.getEOL());
           if (!isLargeModel(loaded.model) && textClass(text) === "large") {
-            // Past Monaco's large-file threshold: a new model, in its
-            // large-file mode. Its undo starts here (`u` cannot go back
-            // across it), and it is modified until written.
             this.editor.texts.retext(loaded, text);
             loaded.unsaved();
             // Said once its windows are on the new model.
             this.editor.afterFiles();
-            // What the screen does not show: undo stops here.
             this.editor.say(
               `「${name}」は大きなファイルになりました。ここより前の変更は元に戻せません。`,
             );
@@ -1237,7 +1162,6 @@ export class BufferFiles {
     });
   }
 
-  /** Tell main which files to follow and which buffers are modified. */
   tellMain(): void {
     const s = this.editor.session;
     const files = new Map<string, FileRef>();
@@ -1261,21 +1185,8 @@ export class BufferFiles {
   }
 
   /**
-   * What stands about the buffers' files (`files.ts`), each while it holds: a
-   * conflict (the file changed on disk and the buffer too, with 差分を見る,
-   * 再読み込み and 上書き保存), a file gone from disk (with 保存, which writes it back),
-   * a close its unsaved changes stopped (`askUnsaved`), and a read or a write
-   * that failed (said where it failed, with 再試行) until the buffer is read
-   * or written. A buffer unloaded takes its facts
-   * with it.
-   *
-   * It is said where the file is: over the text of every window that shows
-   * it (`asks`, `FileAsks.tsx`), until it no longer holds; put aside there,
-   * its mark in the status bar brings it back (`mark`). One that began
-   * where the person could not see it (a tab behind, a buffer no window
-   * shows) is a page notice as well (`docs/page-notices.md`), of a window
-   * that shows it, else of the Editor's current one: the page the person
-   * reaches it from. With no window drawn they wait for one.
+   * Reads the facts of the buffers' files again and declares those that began
+   * unseen as page notices (`docs/editor.md` "Feedback").
    */
   syncFileNotices(): void {
     const facts = this.fileFacts();
@@ -1287,7 +1198,7 @@ export class BufferFiles {
     );
     const home = windows.find((one) => one.id === s.current) ?? windows[0];
     const holding = new Set<string>();
-    const now = new Map<WindowId, PageNotice[]>();
+    const now = new Map<PageId, PageNotice[]>();
     for (const [buffer, list] of facts) {
       const showing = windows.filter((one) => one.buffer === buffer);
       const at = (showing[0] ?? home)?.id;
@@ -1326,7 +1237,6 @@ export class BufferFiles {
     }
   }
 
-  /** Every buffer's facts now. */
   private fileFacts(): ReadonlyMap<BufferId, readonly FileFact[]> {
     const s = this.editor.session;
     const facts = new Map<BufferId, FileFact[]>();
@@ -1402,8 +1312,7 @@ export class BufferFiles {
             this.syncFileNotices();
           },
         });
-      // A failed read or write holds while its buffer is loaded, until the
-      // buffer is read (`takeRead`, `readFileAgain`) or written.
+      // A failed read or write holds while its buffer is loaded.
       holding.add(readKey(n));
       holding.add(writeKey(n));
     }
@@ -1419,7 +1328,6 @@ export class BufferFiles {
       }
       say(n, {
         key: unsavedKey(n),
-        // Nothing failed: a choice only the person can make.
         level: "info",
         summary: unsavedWords(bufferName(s, entry)),
         actions: ask.actions,
@@ -1432,7 +1340,6 @@ export class BufferFiles {
     }
     for (const [key, failure] of [...this.fileFailures]) {
       if (!holding.has(key)) this.fileFailures.delete(key);
-      // A window that never got the file says so in its place (`unopened`).
       else if (
         key !== readKey(failure.buffer) ||
         this.unopened(failure.buffer) === undefined ||
@@ -1447,11 +1354,6 @@ export class BufferFiles {
     return facts;
   }
 
-  /**
-   * The unsaved-changes question: a fact of `buffer` for as long as it has
-   * those changes and the window the command was given in shows what it
-   * showed. Saved, read again (`:e!`), undone or closed, it goes.
-   */
   askUnsaved(buffer: BufferId, ask: UnsavedAsk): void {
     // Asked anew: it is seen, or not, from where the person is now.
     this.standing.delete(unsavedKey(buffer));
@@ -1460,7 +1362,6 @@ export class BufferFiles {
     this.editor.statusChanged();
   }
 
-  /** What `buffer`'s windows say over its text: its facts, but those put aside. */
   asks(buffer: BufferId): readonly PageNotice[] {
     return (this.facts.get(buffer) ?? [])
       .filter(({ notice }) => this.standing.get(notice.key)?.aside !== true)
@@ -1476,7 +1377,6 @@ export class BufferFiles {
       }));
   }
 
-  /** What stands about `buffer`'s file, for its status item: in a word, in full, and brought back over the text. */
   mark(buffer: BufferId): FileStatusMark | undefined {
     const marked = (this.facts.get(buffer) ?? []).filter(
       (one) => one.mark !== undefined,
@@ -1491,7 +1391,6 @@ export class BufferFiles {
     };
   }
 
-  /** What was put aside of `buffer`'s file is over its text again. */
   private askAgain(buffer: BufferId): void {
     for (const { notice } of this.facts.get(buffer) ?? []) {
       const stands = this.standing.get(notice.key);
@@ -1500,12 +1399,11 @@ export class BufferFiles {
     this.editor.statusChanged();
   }
 
-  /** Every buffer's facts as last read (the probe's). */
+  /** For the probe. */
   allFacts(): ReadonlyMap<BufferId, readonly FileFact[]> {
     return this.facts;
   }
 
-  /** The Editor stopping: its windows' page notices go with it. */
   endFileNotices(): void {
     for (const window of [...this.fileNoticesSaid.keys()])
       this.editor.ports.declareNotices(window, []);

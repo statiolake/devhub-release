@@ -19,6 +19,7 @@ import {
 	PTY_MARKED_FILTER,
 	PTY_WINDOW_FORMAT,
 	type PtyWindow,
+	type OlderMark,
 	ptyWindowsFrom,
 } from "./ptyWindows.js";
 import type { TmuxOutput } from "./tmuxClient.js";
@@ -30,35 +31,35 @@ import {
 	sessionsFrom,
 } from "./tmuxSessions.js";
 
-/** What is on a server of DevHub's. */
 export interface ServerLook {
-	/** Its pid, which tells this server from a later one; "" with no server. */
-	readonly serverPid: string;
+	/** Its pid, which tells this server from a later one; none with no server. */
+	readonly serverPid: string | undefined;
 	readonly sessions: readonly SessionInfo[];
-	/** Every client's pid: DevHub's machine streams, an older build's views. */
+	/** Their pids. */
 	readonly clients: readonly number[];
 	/** Every window of `devhub-pty`, whoever's. */
 	readonly windows: readonly PtyWindow[];
+	/** `PtyListing`. */
+	readonly older: readonly OlderMark[];
+	readonly unread: readonly string[];
 }
 
-/** No server: nothing is on it. */
 export const NO_SERVER: ServerLook = {
-	serverPid: "",
+	serverPid: undefined,
 	sessions: [],
 	clients: [],
 	windows: [],
+	older: [],
+	unread: [],
 };
 
-/** Whether a server answered this look. */
 export const serverRuns = (look: Pick<ServerLook, "serverPid">): boolean =>
-	look.serverPid !== NO_SERVER.serverPid;
+	look.serverPid !== undefined;
 
 /**
- * The server's protocol marker and its pid.
- *
- * `display-message -p` rather than `show-options -gqv`: the option is
- * reachable from a format, and a format puts the answer in the same record
- * stream as the listings that follow it in the same client.
+ * The server's protocol marker and its pid. `display-message -p` rather than
+ * `show-options -gqv`: the answer is then in the same record stream as the
+ * listings that follow it in the same client.
  */
 const MARKER_FORMAT =
 	[SERVER_LOOK_RECORD, `#{${PROTOCOL_OPTION}}`, "#{pid}"].join(
@@ -78,7 +79,6 @@ const CLIENT_FORMAT = "#{client_pid}" + RECORD_SEPARATOR;
  */
 export const LISTED_RECORD = "listed";
 
-/** The commands that print it. */
 export const SAY_LISTED = [
 	"display-message",
 	"-p",
@@ -86,9 +86,8 @@ export const SAY_LISTED = [
 ];
 
 /**
- * Look at the server: "wrong" for one that is not DevHub's, which nothing is
- * read of. The marker is read first in the queue, so what follows it is that
- * server's.
+ * "wrong": a server that is not DevHub's, which nothing is read of. The marker
+ * is read first in the queue, so what follows it is that server's.
  */
 export async function lookAtServer(
 	at: ServerCalls,
@@ -108,7 +107,6 @@ export async function lookAtServer(
 	);
 }
 
-/** What `lookAtServer`'s queue answered, in the order it was asked. */
 export function readServerLook(
 	output: Pick<TmuxOutput, "success" | "stdout" | "noServer" | "refusal">,
 ): ServerLook | "wrong" {
@@ -123,7 +121,7 @@ export function readServerLook(
 	if (marker === undefined || marker[0] !== SERVER_LOOK_RECORD)
 		throw shapeFailure("no marker where the marker record should be");
 	if (marker[1] !== PROTOCOL_VALUE) return "wrong";
-	const serverPid = marker[2] ?? "";
+	const serverPid = marker[2];
 	let index = 1;
 	const take = (): readonly string[] => {
 		const end = records.indexOf(LISTED_RECORD, index);
@@ -146,8 +144,8 @@ export function readServerLook(
 			throw shapeFailure("a client that is not a number");
 		return Number(record);
 	});
-	const windows = ptyWindowsFrom(take());
+	const { windows, older, unread } = ptyWindowsFrom(take());
 	if (index !== records.length)
 		throw shapeFailure("nothing after the listing of every PTY window");
-	return { serverPid, sessions, clients, windows };
+	return { serverPid, sessions, clients, windows, older, unread };
 }

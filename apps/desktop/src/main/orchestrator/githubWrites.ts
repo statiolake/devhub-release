@@ -1,15 +1,12 @@
 /**
- * What DevHub writes to GitHub for the Orchestrator, each a write of its
- * own asked for by name: an Issue's "blocked by" (the sync of the plan's
- * dependencies, `model/issueDependencies.ts`) and a workflow's Project
- * placement. With REST, a budget apart from GraphQL's
- * (`docs/orchestrator.md`, "What DevHub reads from GitHub"). Reading back
- * what was written is the reader's (`githubItems.ts`).
+ * What DevHub writes to GitHub for the Orchestrator (`docs/orchestrator.md`,
+ * "What DevHub reads from GitHub"). Reading back what was written is the
+ * reader's (`githubItems.ts`).
  */
 
 import { tokenOf } from "../shell/ghCli.js";
 import { type IssueReference, issueUrl, loginKey } from "../../model/github.js";
-import { asRecord, listIn } from "../../model/record.js";
+import { asRecord, listIn, asString } from "../../model/record.js";
 import { reasonOf } from "../../model/failure.js";
 import { parseProjectRef } from "../../model/projectRef.js";
 import { STATUS_FIELD } from "../../model/projectStatus.js";
@@ -22,36 +19,29 @@ import {
 } from "../shell/githubRest.js";
 import { GITHUB_PAGE } from "../shell/githubHttp.js";
 import type { GitHubSourcePorts } from "./githubItems.js";
-import { login, nodes, str } from "./githubReading.js";
+import { login, nodes } from "./githubReading.js";
 import { graphQlRefusal } from "../shell/githubGraphQl.js";
 
-/** What a write goes through: the token, REST, and one GraphQL read before it. */
 export type GitHubWritePorts = Pick<
 	GitHubSourcePorts,
 	"token" | "rest" | "post"
 >;
 
-/** One "blocked by" relation to put on GitHub or take off. */
 export interface BlockedByWrite {
 	readonly kind: "add" | "remove";
 	readonly blocked: IssueReference;
 	readonly blocker: IssueReference;
 }
 
-/** A write GitHub refused: which of those asked, and why. */
 export interface RefusedWrite {
 	readonly at: number;
 	readonly reason: Reason;
 }
 
 /**
- * GitHub's "blocked by" relations written, with REST (`POST` / `DELETE
- * /repos/{o}/{r}/issues/{n}/dependencies/blocked_by`), one request a
- * change, after the blocker's REST id (`GET …/issues/{n}`, conditional);
- * the dependency sync's own writes (`OrchestratorService`, "Dependencies
- * and GitHub's blocked-by"), rate-limited there. Refused whole, thrown,
- * when none can be sent (no REST client, no token); otherwise each
- * change GitHub refused, or that could not be sent, with its words.
+ * Refused whole, thrown, when none can be sent (no REST client, no token);
+ * otherwise each change GitHub refused, or that could not be sent, with its
+ * words.
  */
 export async function writeBlockedBy(
 	ports: GitHubWritePorts,
@@ -64,8 +54,8 @@ export async function writeBlockedBy(
 	for (const [at, change] of changes.entries()) {
 		try {
 			const read = await rest.get(itemPath("issues", change.blocker), token);
-			const id = asRecord(read.body)?.["id"];
-			if (typeof id !== "number")
+			const id = idOf(asRecord(read.body));
+			if (id === undefined)
 				throw new Refusal(
 					`GitHub が ${issueUrl(change.blocker)} の ID を返しませんでした。`,
 				);
@@ -80,7 +70,11 @@ export async function writeBlockedBy(
 	return refused;
 }
 
-/** The logins of `accounts`, each by the key two spellings of one share. */
+function idOf(one: ReturnType<typeof asRecord>): number | undefined {
+	const id = one?.["id"];
+	return typeof id === "number" ? id : undefined;
+}
+
 function byLoginKey(accounts: readonly unknown[]): Map<string, string> {
 	return new Map(
 		accounts.flatMap((one) => {
@@ -102,9 +96,8 @@ export async function placeWorkflow(
 		throw new Refusal(`${project} は GitHub の Project ではありません。`);
 	const rest = ports.rest;
 	const token = tokenOf(await ports.token());
-	// The verification is one GraphQL read: REST cannot list an Issue's
-	// Project items (only a Project's), nor say a Project owner's kind
-	// without a 404 to tell it.
+	// The verification is one GraphQL read (`docs/orchestrator.md` says why not
+	// REST).
 	const answer = await ports.post(
 		{
 			query: `query($issue:URI!, $owner:String!, $number:Int!){
@@ -131,10 +124,10 @@ export async function placeWorkflow(
 	if (answer.errors?.length) throw graphQlRefusal(answer.errors);
 	const initial = asRecord(answer.data);
 	const viewerRecord = asRecord(initial?.["viewer"]);
-	const viewer = str(viewerRecord?.["id"]);
+	const viewer = asString(viewerRecord?.["id"]);
 	const me = login(viewerRecord);
 	const issue = asRecord(initial?.["issue"]);
-	const issueId = str(issue?.["id"]);
+	const issueId = asString(issue?.["id"]);
 	const owner = asRecord(initial?.["owner"]);
 	const ownerKind: ProjectOwnerKind | undefined =
 		owner?.["__typename"] === "Organization"
@@ -143,7 +136,7 @@ export async function placeWorkflow(
 				? "users"
 				: undefined;
 	const board = asRecord(owner?.["projectV2"]);
-	const projectId = str(board?.["id"]);
+	const projectId = asString(board?.["id"]);
 	if (
 		issueId === undefined ||
 		issue?.["state"] !== "OPEN" ||
@@ -165,7 +158,7 @@ export async function placeWorkflow(
 		throw new Refusal("Issue の担当者を確認できませんでした。");
 	const items = asRecord(issue["projectItems"]);
 	const existing = nodes(items).find(
-		(one) => str(asRecord(one["project"])?.["id"]) === projectId,
+		(one) => asString(asRecord(one["project"])?.["id"]) === projectId,
 	);
 	if (
 		existing === undefined &&
@@ -173,7 +166,7 @@ export async function placeWorkflow(
 	)
 		throw new Refusal("Issue が Project に入っているか確認できませんでした。");
 	const status = asRecord(existing?.["status"]);
-	const lane = str(status?.["name"]) ?? null;
+	const lane = asString(status?.["name"]) ?? null;
 	if (
 		(existing !== undefined) !== change.onProject ||
 		lane !== change.expected.lane ||
@@ -183,7 +176,7 @@ export async function placeWorkflow(
 		throw new Refusal(
 			"更新する前に、GitHub で Issue の担当者か列が変わっていました。",
 		);
-	if (assigned.some((one) => str(one["id"]) !== viewer)) {
+	if (assigned.some((one) => asString(one["id"]) !== viewer)) {
 		throw new Refusal("この Issue はほかの人に割り当てられています。");
 	}
 	const wantedLane = change.entry.lane;
@@ -191,8 +184,7 @@ export async function placeWorkflow(
 		change.entry.assign_to_me === true ? [me] : [...byLogin.values()];
 	const additions = wanted.filter((name) => !byLogin.has(loginKey(name)));
 	const boardPath = projectPath(ownerKind, ref);
-	// The Status field and its option, as REST numbers them: REST's own
-	// ids for REST's own write.
+	// As REST numbers them: REST's own ids for REST's own write.
 	let fieldId: number | undefined;
 	let optionId: string | undefined;
 	if (wantedLane !== undefined && wantedLane !== lane) {
@@ -207,18 +199,19 @@ export async function placeWorkflow(
 					one?.["name"] === STATUS_FIELD &&
 					one["data_type"] === "single_select",
 			);
-		fieldId = typeof field?.["id"] === "number" ? field["id"] : undefined;
+		fieldId = idOf(field);
 		const options = Array.isArray(field?.["options"])
 			? (field["options"] as unknown[]).map(asRecord)
 			: [];
 		const named = options.filter((one) => {
 			const name = one?.["name"];
 			return (
-				(typeof name === "string" ? name : str(asRecord(name)?.["raw"])) ===
-				wantedLane
+				(typeof name === "string"
+					? name
+					: asString(asRecord(name)?.["raw"])) === wantedLane
 			);
 		});
-		optionId = named.length === 1 ? str(named[0]?.["id"]) : undefined;
+		optionId = named.length === 1 ? asString(named[0]?.["id"]) : undefined;
 		if (fieldId === undefined || optionId === undefined)
 			throw new Refusal(
 				`${project} の Status に「${String(wantedLane)}」がないか、2 つ以上あります。`,
@@ -237,7 +230,7 @@ export async function placeWorkflow(
 				number: target.number,
 			}),
 		);
-		item = typeof added?.["id"] === "number" ? added["id"] : undefined;
+		item = idOf(added);
 	}
 	if (
 		item === undefined ||
@@ -252,15 +245,15 @@ export async function placeWorkflow(
 		);
 		// GraphQL's database id taken for REST's item id: the answer says
 		// whether it was the same item.
-		const node = str(patched?.["node_id"]);
-		const known = str(existing?.["id"]);
+		const node = asString(patched?.["node_id"]);
+		const known = asString(existing?.["id"]);
 		if (node !== undefined && known !== undefined && node !== known)
 			throw new Refusal(
 				`GitHub が、この Issue のもの (${known}) ではない Project の項目 (${node}) を動かしました。`,
 			);
 	}
-	// REST assigns by login and silently leaves out whom it will not
-	// assign: its answer is checked, never trusted.
+	// Its answer is checked, never trusted: REST leaves out whom it will not
+	// assign.
 	if (additions.length > 0) {
 		const after = asRecord(
 			await rest.write(

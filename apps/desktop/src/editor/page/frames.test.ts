@@ -8,7 +8,7 @@ import { addList, updateBuffer } from "../session/buffers";
 import { setModified } from "../session/session.testKit";
 import { addEntry } from "../session/model";
 import { openPath } from "../session/open";
-import { oneWindow } from "../core/tree.testKit";
+import { oneWindow, aWindow } from "../core/tree.testKit";
 import { statusItems } from "./Chrome";
 import { statusLine } from "./frames";
 
@@ -20,12 +20,12 @@ describe("a container file's marks", () => {
       file: { on: "toolchain", path: "/usr/lib/rustlib/src/lib.rs" },
     }).session;
     const state = { mode: "normal", cursors: 1, line: 1, column: 1 } as const;
-    expect(statusLine(s, 1, state, "api")).toMatchObject({
+    expect(statusLine(s, aWindow(1), state, "api")).toMatchObject({
       name: "api:/usr/lib/rustlib/src/lib.rs",
       flags: ["コンテナ"],
     });
     // Before main has said the container's name.
-    expect(statusLine(s, 1, state).name).toBe(
+    expect(statusLine(s, aWindow(1), state).name).toBe(
       "container:/usr/lib/rustlib/src/lib.rs",
     );
   });
@@ -38,7 +38,7 @@ describe("the status bar's 未信頼", () => {
     for (const folder of [null, "/home/user/lib"]) {
       const item = statusItems(
         {
-          ...statusLine(start(), 1, {
+          ...statusLine(start(), aWindow(1), {
             mode: "normal",
             cursors: 1,
             line: 1,
@@ -64,7 +64,12 @@ describe("a window's status", () => {
   it("says the name, modified, the flags in words, the mode, the cursors and the position", () => {
     const s = setModified(start(), 1, true);
     expect(
-      statusLine(s, 1, { mode: "insert", cursors: 3, line: 4, column: 2 }),
+      statusLine(s, aWindow(1), {
+        mode: "insert",
+        cursors: 3,
+        line: 4,
+        column: 2,
+      }),
     ).toEqual({
       name: "[無名]",
       modified: true,
@@ -74,7 +79,7 @@ describe("a window's status", () => {
       position: "4 行、2 列",
     });
     expect(
-      statusLine(start(), 1, {
+      statusLine(start(), aWindow(1), {
         mode: "visualLine",
         cursors: 1,
         line: 1,
@@ -93,7 +98,7 @@ describe("a window's status", () => {
     const s = updateBuffer(start(), 1, { readOnly: true });
     const state = { mode: "normal", cursors: 1, line: 1, column: 1 } as const;
     const press = vi.fn();
-    const line = statusLine(s, 1, state, undefined, {
+    const line = statusLine(s, aWindow(1), state, undefined, {
       text: "競合",
       detail: "a.txt がディスク上で変更されました",
       press,
@@ -123,7 +128,6 @@ describe("what is not a text", () => {
     rows: 40,
   } as const;
 
-  /** The session with its one window on `buffer`. */
   const showing = ({ session, buffer }: ReturnType<typeof addList>) => ({
     ...session,
     windows: new Map(
@@ -133,7 +137,7 @@ describe("what is not a text", () => {
 
   it("a list says its mode and its line of how many, not that it is read-only", () => {
     const list = addList(start(), { title: "診断", text: "a\nb" });
-    expect(ids(statusLine(showing(list), 1, at))).toEqual([
+    expect(ids(statusLine(showing(list), aWindow(1), at))).toEqual([
       "editor.mode ノーマル",
       "editor.position 3/40",
     ]);
@@ -141,26 +145,29 @@ describe("what is not a text", () => {
 
   it("a Markdown preview says its name and nothing of the editor under it", () => {
     const session = start();
-    const preview = addEntry(session, { kind: "preview", previewOf: 1 });
-    expect(ids(statusLine(showing(preview), 1, { ...at, rows: 1 }))).toEqual([
-      "editor.page Markdown プレビュー",
-    ]);
+    const preview = addEntry(session, {
+      kind: "preview",
+      previewOf: aWindow(1),
+    });
+    expect(
+      ids(statusLine(showing(preview), aWindow(1), { ...at, rows: 1 })),
+    ).toEqual(["editor.page Markdown プレビュー"]);
   });
 
   it("the LSP trace says its name and nothing of the editor under it", () => {
     const shown = showing(withOwnBuffer(start(), "lspTrace"));
-    expect(ids(statusLine(shown, 1, { ...at, rows: 1 }))).toEqual([
+    expect(ids(statusLine(shown, aWindow(1), { ...at, rows: 1 }))).toEqual([
       "editor.page LSP トレース",
     ]);
   });
 
   it("the file tree says what it is and its row, and has no mode; none while it is empty", () => {
     const shown = showing(withOwnBuffer(start(), "files"));
-    expect(ids(statusLine(shown, 1, at))).toEqual([
+    expect(ids(statusLine(shown, aWindow(1), at))).toEqual([
       "editor.page ファイルツリー",
       "editor.position 3/40",
     ]);
-    expect(ids(statusLine(shown, 1, { ...at, rows: 0 }))).toEqual([
+    expect(ids(statusLine(shown, aWindow(1), { ...at, rows: 0 }))).toEqual([
       "editor.page ファイルツリー",
     ]);
   });

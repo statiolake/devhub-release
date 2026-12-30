@@ -1,10 +1,4 @@
-/**
- * The one switch, and the fact that it is the only one.
- */
-
 import { aPtyLaunch } from "../terminal/pty.testKit.js";
-import { deliveredDirectory } from "./machineHome.js";
-import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import {
 	afterAll,
@@ -15,7 +9,6 @@ import {
 	it,
 	vi,
 } from "vitest";
-import { makeSocketDir } from "../../model/scratch.testKit.js";
 import { containerAttachment } from "../../model/container.js";
 import { workspaceLocation } from "../../model/location.js";
 import {
@@ -33,92 +26,41 @@ import { PortFailure } from "../terminal/ports.js";
 import { IDENTITY_PATH_MAP } from "./pathMap.js";
 import { containerToolchainId } from "./runtime.js";
 import { SshRuntime } from "./ssh.js";
-import { type ToolDelivery } from "./toolDelivery.js";
+import { noDelivery } from "./toolDelivery.testKit.js";
 import { machineOfHost } from "../../model/machineId.js";
+import { makeSocketDir } from "../../model/temp.testKit.js";
 
-/** The profile of a DevHub with none of its tools. */
 function installProfile(
 	given: Partial<Parameters<typeof setRuntimeProfile>[0]> = {},
 ) {
 	return setRuntimeProfile({
-		userDataDirectory: userDataDirectory,
+		userDataDirectory,
 		home: homedir(),
-		tmux: NO_TMUX,
-		bash: NO_BASH,
-		devhub: NO_DEVHUB,
-		rg: NO_RG,
-		node: NO_NODE,
+		tmux: noDelivery("tmux"),
+		bash: noDelivery("bash"),
+		devhub: noDelivery("devhub"),
+		rg: noDelivery("rg"),
+		node: noDelivery("node"),
 		ssh: NO_SSH,
 		...given,
 	});
 }
 
-/**
- * A tmux nobody asks for.
- *
- * Nothing in this file reaches a host, so nothing installs a tmux — and a
- * delivery that refuses is how a test that started to would say so instead of
- * quietly downloading two megabytes.
- */
-const NO_TMUX: ToolDelivery = {
-	tool: "tmux",
-	version: "0",
-	directory: deliveredDirectory("tmux"),
-	tarball: () => Promise.reject(new Error("no tarball in this test")),
-};
-
-const NO_BASH: ToolDelivery = {
-	...NO_TMUX,
-	tool: "bash",
-	directory: deliveredDirectory("bash"),
-};
-
-const NO_RG: ToolDelivery = {
-	...NO_TMUX,
-	tool: "rg",
-	directory: deliveredDirectory("rg"),
-};
-
-const NO_NODE: ToolDelivery = {
-	...NO_TMUX,
-	tool: "node",
-	directory: deliveredDirectory("node"),
-};
-
-/**
- * An ssh that is not there: what a build without `out/openssh` has. Nothing
- * here reaches a host but the one case that asks what such a build says.
- */
+/** What a build without `out/openssh` has. */
 const NO_SSH = {
 	path: "/nonexistent/devhub-ssh-in-this-test/bin/ssh",
 	version: "0.0p0",
 	build: "0",
 } as const;
 
-const NO_DEVHUB: ToolDelivery = {
-	...NO_TMUX,
-	tool: "devhub",
-	directory: deliveredDirectory("devhub"),
-};
-
-/**
- * A socket directory, because the profile puts control sockets under it.
- * Naming the profile's two directories is the point of the seam — a test gets
- * the real arithmetic, not a stub of it.
- */
 let userDataDirectory: string;
 
-function setProfile(): void {
-	installProfile();
-}
-
 beforeAll(async () => {
-	userDataDirectory = makeSocketDir("profile");
-	setProfile();
+	userDataDirectory = makeSocketDir();
+	installProfile();
 });
 afterAll(async () => {
 	forgetRuntimeProfile();
-	await rm(userDataDirectory, { recursive: true, force: true });
 });
 
 describe("runtimeFor", () => {
@@ -132,9 +74,6 @@ describe("runtimeFor", () => {
 	});
 
 	it("gives every Workspace on one host the same runtime", () => {
-		// Not an optimisation: a second runtime for one host would be a second
-		// multiplexed connection, a second `$HOME` and a `devhub --metrics` that
-		// reported half the truth twice.
 		const one = runtimeFor(
 			workspaceLocation({ kind: "ssh", host: "build-box", path: "/srv/a" }),
 		);
@@ -151,9 +90,8 @@ describe("runtimeFor", () => {
 	});
 
 	it("gives a remote runtime the profile's ssh, and no other", async () => {
-		// The profile's ssh is missing here, and an ssh is on the PATH of any
-		// machine this runs on: the runtime says the build has none rather than
-		// running that one.
+		// An ssh is on the PATH of any machine this runs on: the runtime says the
+		// build has none rather than running that one.
 		const location = workspaceLocation({
 			kind: "ssh",
 			host: "no-ssh-box",
@@ -167,9 +105,6 @@ describe("runtimeFor", () => {
 	});
 
 	it("refuses a remote Workspace before it has been told which profile", () => {
-		// The local arm never waits for one — this machine is where main is
-		// running. The remote arm does, and a control socket under a directory
-		// nobody chose is a master a second DevHub would find and adopt.
 		forgetRuntimeProfile();
 		expect(() =>
 			runtimeFor(
@@ -221,7 +156,7 @@ describe("a host's runtime let go of", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
 		forgetRuntimeProfile();
-		setProfile();
+		installProfile();
 	});
 
 	it("has the next one begin where it has ended", async () => {
@@ -279,8 +214,7 @@ describe("toolchainFor", () => {
 	});
 
 	it("never answers a container with its machine", async () => {
-		// No such container (or no docker at all) on this machine: refused,
-		// never the machine's runtime instead (container.test.ts has the rest).
+		// No such container, or no docker at all, on this machine.
 		await expect(
 			toolchainFor({
 				location: workspaceLocation({ kind: "local", path: "/projects/api" }),

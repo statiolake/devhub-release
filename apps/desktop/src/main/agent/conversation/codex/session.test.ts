@@ -1,7 +1,11 @@
-/** What a Codex thread runs with, as the session header shows it. */
-
 import { describe, expect, it } from "vitest";
-import { fixture, Harness, MAIN, OPTIONS } from "./adapter.testKit.js";
+import {
+	askingForThread,
+	fixture,
+	Harness,
+	MAIN,
+	OPTIONS,
+} from "./adapter.testKit.js";
 
 describe("the thread's model, against the models model/list names", () => {
 	function model(name: string, hidden: boolean, efforts: readonly string[]) {
@@ -35,13 +39,8 @@ describe("the thread's model, against the models model/list names", () => {
 
 	/** A resumed thread on `thread`, its handshake answered up to `model/list`. */
 	function resumedOn(thread: string): Harness {
-		const harness = new Harness({ ...OPTIONS, resumeThreadId: MAIN });
-		harness.start();
-		const [initialize, account, start] = fixture(
-			"handshake.handwritten.ndjson",
-		);
-		harness.receive(initialize!);
-		harness.receive(account!);
+		const harness = askingForThread({ ...OPTIONS, resumeThreadId: MAIN });
+		const start = fixture("handshake.handwritten.ndjson")[2];
 		const opened = JSON.parse(start!) as {
 			result: { model: string; reasoningEffort: string | null };
 		};

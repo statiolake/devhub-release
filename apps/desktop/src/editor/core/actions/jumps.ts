@@ -1,18 +1,6 @@
 /**
  * The jump list and the change list by key (`:help CTRL-O`, `:help g;`;
- * the model is `core/jumps.ts`).
- *
- * - A jump (a motion with `jump: true`, `ctx.markJump()`) puts where the
- *   primary was on the window's jump list (`setpcmark`). `CTRL-O` goes
- *   `count` entries back, `CTRL-I` / `<Tab>` forward. They are actions, not
- *   motions, because an entry may be in another buffer: the window then
- *   shows it through the session (`editBuffer`), starting at the entry
- *   (`cursorsByBuffer`).
- * - Every change is noted on its buffer's change list; `g;` goes `count`
- *   changes back and `g,` forward, as motions (`dg;` works).
- *
- * Both lists follow edits. With N cursors the primary is what is recorded
- * and where the move goes: one cursor is left.
+ * `docs/editor.md` "Marks, jumps, macros"). The model is `core/jumps.ts`.
  */
 
 import { primaryOf, isTyping } from "../types";
@@ -36,7 +24,6 @@ import { rangeEnd } from "../types";
 
 // ---- the hooks ----------------------------------------------------------------
 
-/** A jump puts where it came from on the list (and the list is at its end). */
 export const recordJumpList = defineHook({
   id: "jumps.record",
   on: "jump",
@@ -49,9 +36,9 @@ export const recordJumpList = defineHook({
 });
 
 /**
- * Where the change is now, as Vim has it: where the first of a command's
- * edits starts, and at the last character typed. Of the edits of several
- * cursors, or of what is typed, it is the one nearest the primary cursor.
+ * Where the change is now (`docs/editor.md` "Marks, jumps, macros"). Of the
+ * edits of several cursors, or of what is typed, it is the one nearest the
+ * primary cursor.
  */
 function changedAt(
   ctx: HookContext,
@@ -84,7 +71,6 @@ function changedAt(
     : start;
 }
 
-/** Both lists follow the edits, and the change is noted. */
 export const followChanges = defineHook({
   id: "jumps.followChanges",
   on: "bufferChange",
@@ -130,7 +116,6 @@ export const startInsertStep = defineHook({
 
 // ---- CTRL-O CTRL-I -----------------------------------------------------------------
 
-/** Go to `entry`: in this buffer by the cursor, in another through the session. */
 function goTo(ctx: ChangeContext, entry: BufferPlace): void {
   if (entry.buffer === ctx.buffer.id) {
     const pos = clampPos(ctx.buffer, entry.pos, "normal");

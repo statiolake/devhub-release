@@ -1,6 +1,6 @@
 /**
- * What ships imports no test support (`testSupport.testKit.ts`): a fake or a
- * fixture that DevHub's own code reached would be built into the app.
+ * A fake or a fixture that DevHub's own code reached would be built into the
+ * app.
  */
 
 import { describe, expect, it } from "vitest";

@@ -129,7 +129,6 @@ describe("placing the kept buffers", () => {
       "one\n",
       "two\n",
     ]);
-    // A file has one buffer: the second text is a new one's, of no file.
     expect(
       [...placed.keys()].map((n) => step.session.buffers.get(n)?.file),
     ).toEqual([machineFile("/work/a"), undefined]);

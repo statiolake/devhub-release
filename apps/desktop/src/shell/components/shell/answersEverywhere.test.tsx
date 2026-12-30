@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * No surface lays out its own answers (`docs/design-language.md`, "The order
- * of answers"): each one that asks draws its row with `AnswerRow`, by role.
- * The source of each is checked for it, and the surfaces that take their
- * answers as data are drawn and their order read.
+ * The source of each surface that asks is checked for `AnswerRow`, and those
+ * that take their answers as data are drawn and their order read.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -19,7 +17,7 @@ import { Empty } from "./SurfaceState";
 const SRC = join(__dirname, "..", "..", "..");
 const source = (path: string) => readFileSync(join(SRC, path), "utf8");
 
-/** Every surface that asks, and the row's class it must not draw itself. */
+/** `row`: its row's class, which it must not draw itself. */
 const ASKING: readonly (readonly [file: string, row?: string])[] = [
   ["shell/components/shell/Dialog.tsx", "mac-dialog-actions"],
   ["shell/conversation/RequestCard.tsx"],
@@ -59,7 +57,6 @@ describe("the order of answers, everywhere DevHub asks", () => {
     it(`${file} draws its answers with the one row`, () => {
       const text = source(file);
       expect(text).toMatch(/<AnswerRow\b/u);
-      // Its row's class is on `AnswerRow`, never on an element of its own.
       if (row !== undefined)
         expect(text).not.toMatch(
           new RegExp(

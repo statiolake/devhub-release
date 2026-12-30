@@ -1,16 +1,7 @@
 /**
- * A `ui` part's Worker (`docs/extensions.md`, "Hosts and the one
- * RPC"): no Node, no network, its one way out the runner page's relay of its
- * port to the broker. It answers the broker as a part's process does
- * (`extensionHost/parts/runner.ts`): `part/activate` with the context
- * (`context.ts`, the same module), another part's `part/call`, a
- * subscription's `part/event`, and `part/stop` (`deactivate`, then the
- * page ends it, as it does when `deactivate` takes too long).
- *
- * `@devhub/api` and `std/exec`, `std/log` and `std/pages` are provided here,
- * bundled with this file: the std a part runs with is the DevHub it runs
- * in. `std/watch` is a `machine` or `toolchain` part's (it needs Node), so
- * it is refused by name.
+ * A `ui` part's Worker (`docs/extensions.md`, "The `ui` part runner"): it
+ * answers the broker as a part's process does
+ * (`extensionHost/parts/runner.ts`).
  */
 
 import { failureText } from "../model/failure.js";
@@ -36,7 +27,7 @@ import {
 } from "./moduleSource.js";
 import type { FromWorker, ToWorker, UiPartStart } from "./protocol.js";
 
-/** The modules a `ui` part may import from DevHub, by specifier. */
+/** `std/watch` needs Node, so it is not here. */
 export const UI_PROVIDED_MODULES: Readonly<Record<string, object>> = {
   "@devhub/api": api,
   "@devhub/api/std/exec": stdExec,
@@ -63,7 +54,6 @@ function blobUrl(source: string): string {
   return URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
 }
 
-/** The part's bundle, imported as a module (`moduleSource.ts`). */
 async function loadPart(start: UiPartStart): Promise<Partial<PartModule>> {
   let module: string;
   if (start.format === "commonjs") {
@@ -106,7 +96,7 @@ function run(start: UiPartStart, first: readonly ToWorker[]): void {
       post: (data) =>
         scope.postMessage({ kind: "rpc", data: data as JsonValue }),
       listen: (onMessage) => listeners.push(onMessage),
-      // The page ends the Worker; the port is the page's to close.
+      // The page closes the port, and ends the Worker.
       close: () => scope.postMessage({ kind: "stopped" }),
     },
     {
@@ -165,7 +155,7 @@ scope.addEventListener("unhandledrejection", ({ reason }) => {
   });
 });
 
-/** Until `start`: what came before it is kept for it. */
+/** What came before `start`, kept for it. */
 const early: ToWorker[] = [];
 let started = false;
 scope.addEventListener("message", ({ data }) => {

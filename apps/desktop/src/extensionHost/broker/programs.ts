@@ -1,16 +1,9 @@
 /**
- * Where a part may start a program (`docs/extensions.md`, "Capabilities"):
- * the one rule of every member that starts one (`workspace.terminal.run`,
- * `layout.pane`'s words with a command or an Agent).
- *
- * `terminal` lets a part start a program where the part itself runs. A
- * program anywhere else is `host.exec`'s: a part on this Mac has the run of
- * it, while a remote part (an ssh host's, a container's) needs the per-host
- * grant, and names a program its manifest declares there. Where a part runs
- * is what the broker knows from its port (`Caller.place`), never what it says.
+ * Where a part may start a program (`docs/extensions.md`, "Capabilities"): the
+ * one rule of every member that starts one.
  */
 
-import { workspaceIdWritten, type WorkspaceId } from "../../model/ids.js";
+import { type WorkspaceId, readId } from "../../model/ids.js";
 import { refused } from "../../ipc/extensionHost.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import {
@@ -31,7 +24,6 @@ type ProgramsBroker = Pick<
   "authorize" | "workspace" | "paneLine"
 >;
 
-/** Where a program is started: a Workspace's machine or its toolchain. */
 interface StartIn {
   /** By its id, or as a pane line names it. */
   readonly workspace: string;
@@ -41,7 +33,6 @@ interface StartIn {
 const inContainer = (place: PartPlace): boolean =>
   place.kind === "remote" && place.container === true;
 
-/** Whether `start` is in the place `caller` runs in. */
 async function inOwnPlace(
   broker: ProgramsBroker,
   caller: Caller,
@@ -52,18 +43,17 @@ async function inOwnPlace(
   // A container's part: its own container, and no other Workspace's.
   if (inContainer(place))
     return start.workspace === caller.workspace && start.in === "toolchain";
-  // An ssh host's: that host, whichever of its Workspaces.
+  // An ssh host's: that host, whichever of its Workspaces names it, and its own
+  // Workspace's container. Another Workspace's `toolchain` may be a container.
   if (start.workspace === caller.workspace) return true;
-  const workspace = workspaceIdWritten(start.workspace);
+  if (start.in === "toolchain") return false;
+  const workspace = readId<WorkspaceId>(start.workspace);
   if (workspace === undefined) return false;
   const { machine } = await broker.workspace(workspace);
   return isOnMachine(place, machine);
 }
 
-/**
- * Throws the refusal when `caller` may not start `program` in `start`;
- * `program` is `undefined` for an Agent, which no manifest declares.
- */
+/** `program` is `undefined` for an Agent, which no manifest declares. */
 async function mayStart(
   broker: ProgramsBroker,
   caller: Caller,
@@ -72,7 +62,11 @@ async function mayStart(
   program: string | undefined,
 ): Promise<void> {
   if (await inOwnPlace(broker, caller, start)) return;
-  const what = `${member}, outside the ${inContainer(caller.place) ? "container" : "host"} the part runs in,`;
+  const whose = start.workspace === caller.workspace ? "its own" : "another";
+  const own = inContainer(caller.place)
+    ? "the container the part runs in"
+    : "the host the part runs in and its own Workspace's container";
+  const what = `${member} in ${whose} Workspace's ${start.in}, outside ${own},`;
   const refusal = capabilityRefusal(caller, what, "host.exec");
   if (refusal !== undefined) throw refusal;
   const { manifest } = caller.extension;
@@ -86,10 +80,9 @@ async function mayStart(
 }
 
 /**
- * `workspace.terminal.run`'s arguments as main takes them: `in` is where the
- * part runs unless it says, and `container` for a container's part in its
- * own, so that a container detached meanwhile is a refusal and never the
- * machine.
+ * The arguments as main takes them. A container's part's own is `container`
+ * rather than `toolchain`: a container detached meanwhile is then a refusal,
+ * never the machine.
  */
 export async function terminalRunArgs(
   broker: ProgramsBroker,
@@ -129,11 +122,8 @@ export async function terminalRunArgs(
 }
 
 /**
- * Throws the refusal when `caller` may not start what this `pane` line
- * would: that needs `terminal`, in the place the part may start a program.
- * What the line would do is main's to read (`ext/paneLine`), and which
- * Workspace it may be about main's to judge as it answers the member; one
- * that does not read is main's to refuse.
+ * Which Workspace the line may be about, main judges as it answers the member;
+ * and a line that does not read (`null`), main refuses.
  */
 export async function authorizePaneLine(
   broker: ProgramsBroker,

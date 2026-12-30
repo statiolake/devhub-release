@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The Orchestrator row is its Workspace's row, as Scratch's is Scratch's:
- * the orchestrator's folder is not an ordinary row, and the agents there
- * other than the orchestrator are drawn under the Orchestrator row.
- */
-
 import type { WorkspaceId } from "../../../model/ids";
 import { EMPTY_BOARD } from "../../../ipc/orchestratorBoard";
 import { bareSnapshot } from "../../snapshot.fixture";
@@ -25,7 +19,6 @@ import { mount } from "./mount.testKit";
 import { sidebarBridge } from "./mount.testKit.js";
 import type { AgentStatus } from "../../../model/agentStatus.js";
 
-/** The board of an Orchestrator whose Agent is `orch`. */
 const LEADING = { ...EMPTY_BOARD, orchestratorAgentId: anAgentId("orch") };
 
 const showContextMenu = vi.fn(() => Promise.resolve("show-editor"));
@@ -107,7 +100,6 @@ describe("the Orchestrator row's Workspace", () => {
     const group = within(row).getByRole("group", {
       name: "Orchestrator の作業",
     });
-    // Both helpers stand in one column, with no headings by status.
     expect(group.querySelector("[data-lane]")).toBeNull();
     const children = [
       ...group.querySelectorAll<HTMLElement>("[role=treeitem][aria-level='2']"),
@@ -123,7 +115,6 @@ describe("the Orchestrator row's Workspace", () => {
     expect(
       within(group).getByRole("button", { name: /^reviewer/u }),
     ).toBeVisible();
-    // Scratch still lists its own.
     expect(
       within(
         screen.getByRole("group", { name: "Scratch のエージェント" }),
@@ -140,7 +131,7 @@ describe("the Orchestrator row's Workspace", () => {
       within(group).getByRole("button", { name: /^researcher/u }),
     );
     expect(dispatch).toHaveBeenCalledWith({
-      type: "select_context",
+      kind: "select_context",
       context: { kind: "agent", agentId: "researcher" },
     });
   });
@@ -174,7 +165,7 @@ describe("the Orchestrator row's Workspace", () => {
       }),
     );
     expect(dispatch).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: "show_orchestrator_view" }),
+      expect.objectContaining({ kind: "show_orchestrator_view" }),
     );
   });
 

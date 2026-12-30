@@ -11,34 +11,33 @@ import { isTestSupport } from "./testSupport.testKit.js";
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** Every TypeScript file under `src`, by its path from there. */
+/** By their paths from `src`. */
 export function sourceFiles(): string[] {
   return readdirSync(SRC, { recursive: true, encoding: "utf8" })
     .map((path) => path.split(sep).join("/"))
     .filter((path) => /\.[cm]?tsx?$/u.test(path));
 }
 
-/** A source and its words, `path` from `src`. */
+/** `path` from `src`. */
 export interface Source {
   readonly path: string;
   readonly text: string;
 }
 
-/** Every source that ships, read. */
 export function shippedSources(): readonly Source[] {
   return sourceFiles()
     .filter((path) => !isTestSupport(path))
     .map((path) => ({ path, text: readFileSync(join(SRC, path), "utf8") }));
 }
 
-/** The code without its comments, which may name anything they like. */
+/** A comment may name anything it likes. */
 export function withoutComments(text: string): string {
   return text
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
 }
 
-/** The source parsed. Dear: a guard parses only the files its words may be in. */
+/** Dear: a guard parses only the files its words may be in. */
 export function treeOf({ path, text }: Source): ts.SourceFile {
   return ts.createSourceFile(
     path,
@@ -124,7 +123,10 @@ export function staticImports(
   );
 }
 
-/** What the source at `path` imports by a relative path, each as its path from `src`. */
+/**
+ * What the source at `path` imports by a relative path, each as its path from
+ * `src`.
+ */
 export function relativeImports(path: string): string[] {
   const text = readFileSync(join(SRC, path), "utf8");
   return [...text.matchAll(/\b(?:from|import)\s*\(?\s*["'](\.[^"'?]*)/gu)].map(

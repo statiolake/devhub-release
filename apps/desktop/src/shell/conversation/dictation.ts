@@ -1,42 +1,14 @@
 /**
- * Dictation into the composer: what is recorded, how it is sent, and where
- * the words land.
+ * Dictation into the composer (docs/agent-gui.md, "Voice input"): what is
+ * recorded, how it is sent, and where the words land.
  *
- * The microphone button (or ⌘⇧M) starts a recording; the same button or key
- * ends it. While it records, the audio streams to main a few times a second
- * and main transcribes it as it comes, on this Mac, with the bundled
- * whisper.cpp kept loaded (`ipc/voice.ts`, `main/voice/dictationStream.ts`).
- * While it records the button is red and pulses with the level of what it
- * hears, so it is plain the microphone is open; after it ends, while main
- * finishes the last words, the button waits.
- *
- * The words come in two kinds. What the person said before their last pause
- * is committed: it goes into the composer as soon as main has it, and does
- * not change. What they are saying now is tentative: it is shown, lighter,
- * under the composer, rewritten as it is heard, and goes in when they pause
- * or stop. Esc throws away what is not committed yet and ends the recording.
- *
- * The committed words go where the caret was when the recording started —
- * over the selection, if there was one — each phrase after the last, with a
- * space put in at either seam where Latin text meets Latin text
- * (`model/spokenText.ts`). Typing elsewhere in the composer meanwhile is
- * kept: the place the next phrase goes moves with the text around it
- * (`shiftAnchor`). They are not sent: dictation fills the composer, the
- * person reads it, and ⌘Return sends as it always does.
- *
- * Which language Whisper listens for is the small label beside the button:
- * 日本語 (the default), English or Auto, chosen by clicking it and kept for
- * this Mac (`localStorage`, a per-viewer convenience). Naming the language
- * spares Whisper guessing it, which a short utterance gets wrong; Auto is for
- * a person who dictates whole messages in either (`ipc/voice.ts`).
- *
- * This module is the part with no browser in it; `useDictation.ts` is the
- * part with the microphone.
+ * This module is the part with no browser in it; `useDictation.ts` is the part
+ * with the microphone.
  */
 
 import type { TextSpan } from "../../model/textParts";
 import { clamp } from "../../model/clamp";
-import { VOICE_SAMPLE_RATE } from "../../ipc/voice";
+import { VOICE_SAMPLE_BYTES, VOICE_SAMPLE_RATE } from "../../ipc/voice";
 import {
   DEFAULT_VOICE_LANGUAGE,
   VOICE_LANGUAGES,
@@ -90,12 +62,12 @@ export function dictationFailure(
 
 /** Float samples in [-1, 1] as 16-bit little-endian PCM bytes, clipped. */
 export function pcm16(samples: Float32Array): Uint8Array {
-  const bytes = new Uint8Array(samples.length * 2);
+  const bytes = new Uint8Array(samples.length * VOICE_SAMPLE_BYTES);
   const view = new DataView(bytes.buffer);
   for (let i = 0; i < samples.length; i++) {
     const clipped = clamp(samples[i]!, -1, 1);
     view.setInt16(
-      i * 2,
+      i * VOICE_SAMPLE_BYTES,
       Math.round(clipped < 0 ? clipped * 0x8000 : clipped * 0x7fff),
       true,
     );
@@ -104,9 +76,9 @@ export function pcm16(samples: Float32Array): Uint8Array {
 }
 
 /**
- * `downsample` for a recording that arrives in pieces: what does not fill a
- * whole output sample is kept for the next piece, so the pieces join with
- * no click and no drift.
+ * Brings a recording that arrives in pieces down to `toRate`: what does not
+ * fill a whole output sample is kept for the next piece, so the pieces join
+ * with no click and no drift.
  */
 export class StreamingDownsampler {
   /** Input samples not yet averaged into an output sample. */
@@ -127,17 +99,19 @@ export class StreamingDownsampler {
     if (this.fromRate === this.toRate) return samples;
     const input = concatenate([this.carry, samples]);
     const ratio = this.fromRate / this.toRate;
+    /** Where in `input` output sample `n`'s box begins. */
+    const boxFrom = (n: number) => Math.floor(n * ratio) - this.consumed;
     const out: number[] = [];
     for (;;) {
-      const start = Math.floor(this.made * ratio) - this.consumed;
-      const end = Math.floor((this.made + 1) * ratio) - this.consumed;
+      const start = boxFrom(this.made);
+      const end = boxFrom(this.made + 1);
       if (end > input.length) break;
       let sum = 0;
       for (let j = start; j < end; j++) sum += input[j]!;
       out.push(end > start ? sum / (end - start) : 0);
       this.made++;
     }
-    const keepFrom = Math.floor(this.made * ratio) - this.consumed;
+    const keepFrom = boxFrom(this.made);
     this.carry = input.slice(keepFrom);
     this.consumed += keepFrom;
     return Float32Array.from(out);
@@ -189,7 +163,6 @@ export function placeDictation(
   };
 }
 
-/** Chunks as they were recorded, as one array. */
 export function concatenate(chunks: readonly Float32Array[]): Float32Array {
   const out = new Float32Array(
     chunks.reduce((total, chunk) => total + chunk.length, 0),
@@ -225,7 +198,6 @@ export function insertDictation(
   };
 }
 
-/** The language after `language`, for the label that cycles through them. */
 export function nextLanguage(language: VoiceLanguage): VoiceLanguage {
   const index = VOICE_LANGUAGES.indexOf(language);
   return VOICE_LANGUAGES[ringPlace(index + 1, VOICE_LANGUAGES.length)]!;
@@ -239,7 +211,7 @@ export const LANGUAGE_LABELS: Readonly<Record<VoiceLanguage, string>> = {
 
 const LANGUAGE_KEY = "devhub.dictation.language";
 
-/** The language chosen on this Mac, or the default (日本語). Storage may be unavailable; that is the default too. */
+/** The default too where storage is not available. */
 export function savedLanguage(
   storage: Pick<Storage, "getItem"> | undefined,
 ): VoiceLanguage {
@@ -266,7 +238,6 @@ export function saveLanguage(
 
 export const DICTATION_UNAVAILABLE_TITLE = "音声入力は使えません。";
 
-/** Pressing the microphone where there is no recogniser: why, said aloud. */
 export function dictationUnavailable(reason: string): AppError {
   return operationFailed(DICTATION_UNAVAILABLE_TITLE, reason);
 }

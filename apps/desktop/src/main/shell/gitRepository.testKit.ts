@@ -1,13 +1,11 @@
-/** A real repository for each test, and the git the tests ask it with. */
-
 import { GIT_ENVIRONMENT } from "../../model/git.testKit.js";
-import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach } from "vitest";
+import { beforeEach } from "vitest";
 import { localRuntime } from "../runtime/registry.js";
 import { runGit, type GitCommand, type GitTrust } from "./git.js";
 import type { Runtime } from "../runtime/runtime.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 /** The git these tests run: nobody's own identity, configuration or hooks. */
 export const command: GitCommand = {
@@ -28,28 +26,26 @@ export const TRUSTING: GitTrust = {
 	held: () => undefined,
 };
 
-/** This test's own directory. */
+export const ISSUE_128 = { kind: "issue", number: 128 } as const;
+
 export let parent: string;
 /** A repository in it, `widget`, with one commit on `main`. */
 export let repository: string;
 
-/** Each test of this file is given a repository of its own (`parent`, `repository`), removed after it. */
+/**
+ * Each test of this file gets its own `parent` and `repository`, removed after
+ * it.
+ */
 export function eachWithARepository(): void {
 	beforeEach(async () => {
-		// git answers with real paths, so the test measures from one too: on a
-		// Mac `/tmp` is a symlink, and a fixture that kept the link would compare a
-		// path against the same path spelled differently.
-		parent = await realpath(await mkdtemp(join(tmpdir(), "devhub-git-")));
+		// git answers with real paths, and on a Mac `/tmp` is a symlink.
+		parent = makeTempDir("devhub-git-");
 		repository = join(parent, "widget");
 		await mkdir(repository);
 		await runGit(command, ["init", "-b", "main", repository]);
 		await writeFile(join(repository, "README"), "widget\n");
 		await runGit(command, ["add", "README"], { cwd: repository });
 		await runGit(command, ["commit", "-m", "first"], { cwd: repository });
-	});
-
-	afterEach(async () => {
-		await rm(parent, { recursive: true, force: true });
 	});
 }
 

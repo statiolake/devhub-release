@@ -1,8 +1,3 @@
-/**
- * `devhub --tell command list|run|focus|notify`: the window acted on from a
- * command line, which opens no picker in it.
- */
-
 import { describe, expect, it } from "vitest";
 import { COMMANDS } from "../../../../model/commands.js";
 import {
@@ -23,7 +18,7 @@ describe("command list, run, focus and notify", () => {
 			undefined,
 		);
 		expect(ports.calls).toEqual(["run refresh_repositories"]);
-		// One that moves the window's selection is not a command line's to run.
+		// One that moves the window's selection.
 		await expect(
 			service.run({ verb: "run", command: "next_agent" }, undefined),
 		).rejects.toThrow(/DevHub のウインドウの表示やキーボードの位置を変える/u);
@@ -39,8 +34,8 @@ describe("command list, run, focus and notify", () => {
 		await service.run({ verb: "focus", target: "scratch" }, undefined);
 		await service.run({ verb: "notify", text: "done" }, undefined);
 		expect(ports.calls).toEqual([
-			"focus-agent bbbb2222-0000",
-			"focus-workspace scratch-id",
+			"focus-agent bbbb2222-0000-4000-8000-000000000000",
+			"focus-workspace f0000000-0000-4000-8000-00000000005c",
 			"notify done",
 		]);
 	});
@@ -101,14 +96,13 @@ describe("no --tell call opens a picker", () => {
 			viaSocket(service, ["run", "migrate_secrets"], coordinator),
 		).rejects.toThrow(/マスター本人が.*secrets migrate を実行/u);
 		expect(ports.calls.filter((call) => call.startsWith("run "))).toEqual([]);
-		// One that neither asks nor moves anything still runs.
 		await viaSocket(service, ["run", "refresh_repositories"], coordinator);
 		expect(ports.calls).toContain("run refresh_repositories");
 	});
 
 	it("knows every command-line command that asks in the window", () => {
-		// The commands whose chord opens a sheet or a confirmation: a new one
-		// of those has to be added to the refusals, or `run` would open it.
+		// The commands whose chord opens a sheet or a confirmation: a new one of
+		// those has to be added to the refusals, or `run` would open it.
 		const asking = [
 			"add_workspace",
 			"add_agent",

@@ -1,23 +1,16 @@
 /**
- * Saying something to one subagent, from where its work is drawn.
+ * Saying something to one subagent, from where its work is drawn
+ * (docs/agent-gui.md, "Messaging a subagent").
  *
- * Offered on a subagent whose `spawns.takesMessages` is true: the adapter
- * says so from what its CLI offers (a Codex thread app-server says takes
- * direct input); and on an Agent shown in this conversation, which takes
- * messages as every Agent does. The words go to that subagent, not to the
- * Agent that started it — into its running turn, or starting one — and come
- * back like everything else, as its transcript. Its keys are the composer's
- * (`messageKeys.ts`): Return is a new line and ⌘Return sends.
- *
- * The text is cleared only once main has it; a send that fails is handed to
- * the page's root and the text stays. Not sent, it is main's to keep over a
- * pane closed and a restart (`usePartDraft`).
+ * The text is cleared only once main has it; a send that fails is handed to the
+ * page's root and the text stays. Not sent, it is main's to keep over a pane
+ * closed and a restart (`usePartDraft`).
  */
 
 import { named } from "../components/named";
 import { withKeys } from "../../model/keyNotation";
 import { useLayoutEffect, useRef, useState } from "react";
-import type { ToolEntry } from "../../model/conversation";
+import type { SubagentInfo, ToolEntry } from "../../model/conversation";
 import {
   brought,
   unlessSent,
@@ -31,6 +24,13 @@ import { SendIcon } from "./icons";
 import { useMessageKeys } from "./messageKeys";
 import { usePartDraft } from "./partDraft";
 import { submitKeys } from "../../editor/page/personKeymap";
+
+/** What a subagent was asked; nothing where its CLI does not say. */
+export function SubagentPrompt({ prompt }: Pick<SubagentInfo, "prompt">) {
+  return prompt ? (
+    <div className="conversation-subagent-prompt">{prompt}</div>
+  ) : null;
+}
 
 /** A vendor's subagent's box, where its CLI takes messages for it. */
 export function SubagentMessage({
@@ -55,7 +55,6 @@ export function SubagentMessage({
   );
 }
 
-/** Words written to one part of a conversation, and where they go. */
 interface PartMessage {
   /** Which of the conversation's drafts its words are. */
   readonly part: DraftPart;

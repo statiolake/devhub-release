@@ -1,8 +1,4 @@
-/**
- * What was last searched for with a find bar: the words any bar opens with
- * next, whichever page it is over, as a browser's does. They stand in its
- * field, selected, and are searched once the person asks (`FindBar`).
- */
+/** What was last searched for with a find bar, whichever page it was over. */
 
 import { NOTHING_SEARCHED, type Search } from "../../model/find";
 

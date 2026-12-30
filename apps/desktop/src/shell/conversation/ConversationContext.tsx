@@ -1,19 +1,10 @@
 /**
- * What a drawn conversation can ask of the page it is on.
+ * What a drawn conversation can ask of the page it is on, already bound to its
+ * one Agent.
  *
- * The surface draws a Transcript and nothing else, so everything it does
- * besides drawing — put text on the clipboard, open a link, say something to
- * the Agent, answer it, stop it, change its settings — is a call it makes
- * through here, already bound to its one Agent. The Agents page supplies the
- * bridge-backed calls; a test supplies its own and watches them.
- *
- * Every call resolves when it has been done and rejects when it has not.
- * Nothing here returns what the Agent does about it: that arrives, like
- * everything else the Agent says, as the Transcript.
- *
- * `reportFailure` is the page's root. A call that fails is handed there and
- * nowhere else: the surface has no failure display of its own, so a copy that
- * did not happen is reported the way every other failure on the page is.
+ * Every call settles as `ipc/conversation.ts` says. Nothing here returns what
+ * the Agent does about it: that arrives, like everything else the Agent says,
+ * as the Transcript.
  */
 
 import type { FilePlace } from "../../model/editorFileAt";
@@ -52,43 +43,24 @@ export const NO_PICTURES: PicturePlace = {
 
 export interface ConversationActions extends AgentAsks {
   readonly writeClipboard: (text: string) => Promise<void>;
-  /**
-   * Put a PNG on the clipboard, through main: a diagram's "Copy image". Called
-   * at the press, with the picture still being drawn, as are the two below
-   * with what they wait for (`CopyMaking`).
-   */
   readonly writeClipboardImage: (png: CopyMaking<Uint8Array>) => Promise<void>;
-  /**
-   * Text with its HTML rendering beside it: a Markdown preview's copy, and one
-   * of a part of the conversation still being drawn (`copyAcross.ts`).
-   */
   readonly writeClipboardRich: (
     content: CopyMaking<RichClipboard>,
   ) => Promise<void>;
-  /** Ask where, and print a Marp deck there as a PDF (`saveSlidesPdf`). */
   readonly saveSlidesPdf: (request: SlidesPdf) => Promise<string | undefined>;
-  /** Ask where, and write slides there as PNGs (`saveSlideImages`). */
   readonly saveSlideImages: (
     request: SlideImages,
   ) => Promise<readonly string[]>;
-  /**
-   * The bytes of a picture from the web, for a copy or a file of it: the page
-   * draws one of another origin and may not read it.
-   */
   readonly readWebPicture: (url: string) => Promise<PictureBytes>;
   /**
-   * Put a native context menu up at `at` (this page's coordinates) and
-   * resolve to the id chosen, or `undefined`: a right-click on a diagram.
+   * `at` is in this page's coordinates. Resolves to the id chosen, or
+   * `undefined`.
    */
   readonly showContextMenu: (
     request: ContextMenu,
   ) => Promise<string | undefined>;
   /** `where` as `bridge.openLink`: none is 内蔵ブラウザで開く (a click). */
   readonly openLink: (url: string, where?: BrowserOpener) => Promise<void>;
-  /**
-   * A link's menu's Copy Link or Copy Path (`linkMenu.ts`): `text` on the
-   * clipboard, through main, which says so in a short notice.
-   */
   readonly copyText: (text: CopyMaking<string>) => Promise<void>;
   /**
    * Say something to the Agent as the person. The message is in the
@@ -104,29 +76,17 @@ export interface ConversationActions extends AgentAsks {
     left: DraftLeft,
   ) => Promise<void>;
   /**
-   * Ask the Agent's CLI to set, pause, resume or clear its goal, at once
-   * (`model/goal.ts`). One typed is in the conversation as its `/goal` line,
-   * being sent, until the CLI is asked; a button's is not. The goal as the CLI
-   * then holds it arrives as `Transcript.goal`.
+   * One typed is in the conversation as its `/goal` line, being sent, until the
+   * CLI is asked; a button's is not.
    */
   readonly goal: (
     request: GoalRequest,
     how: "typed" | "pressed",
   ) => Promise<void>;
-  /**
-   * Which settings DevHub runs on (`AppSnapshotWire.settingsRevision`): what
-   * follows from them (`cliDefaults`, `profileChoices`) is asked again when it
-   * moves. Absent where nothing of theirs is asked.
-   */
+  /** Absent where nothing that follows from the settings is asked. */
   readonly settingsRevision?: string | undefined;
-  /** Open the picker of earlier sessions this Agent can go on with (`/resume`). */
   readonly openResume: () => void;
-  /** Open the MCP panel: the Agent's MCP servers and what can be done about each (`/mcp`). */
   readonly openMcp: () => void;
-  /**
-   * Stop the Agent's CLI and start it again on its session (`/restart`),
-   * asked about first on the confirmation sheet when the Agent is not idle.
-   */
   readonly restart: () => Promise<void>;
   /**
    * Where main has what is written in `part` of the conversation and not
@@ -134,47 +94,28 @@ export interface ConversationActions extends AgentAsks {
    * changed ahead of it, which an attach hands back.
    */
   readonly draft: (part?: DraftPart) => DraftPlace;
-  /** Where the composer's pictures are kept with its words. */
   readonly draftPictures: PicturePlace;
   /**
    * Why no file it embeds can be read any more: said in place of each that
    * is not drawn. Absent while they can be.
    */
   readonly filesGone?: string;
-  /**
-   * Open a file on the Agent's machine in the editor — the open Workspace's
-   * that contains it, else the Agent's own — at `range`.
-   */
   readonly openFile: (
     path: string,
     range: FilePlace | undefined,
   ) => Promise<void>;
-  /**
-   * The same file opened over the conversation's own pane, to glance at
-   * (Alt+click): closing it shows the conversation again. Absent where the
-   * conversation is not in a pane.
-   */
   readonly glanceFile?: (
     path: string,
     range: FilePlace | undefined,
   ) => Promise<void>;
-  /**
-   * A web page opened over the conversation's own pane, in a browser view,
-   * to glance at (Alt+click). Absent where the conversation is not in a pane.
-   */
   readonly glanceLink?: (url: string) => Promise<void>;
   /**
-   * Open an HTML file it links in DevHub's built-in browser or the system
-   * browser (`model/fileOpeners.ts`): given only where the conversation's
-   * files are on this Mac, so a file link offers the browsers only there.
+   * Given only where the conversation's files are on this Mac, so a file link
+   * offers the browsers only there.
    */
   readonly openFileIn?: OpenFileIn;
   readonly reportFailure: (error: unknown) => void;
-  /**
-   * Dictation (`dictation.ts`): the microphone permission and the bundled
-   * recogniser. Absent where there is neither — a test that does not ask for
-   * it — and the composer then draws no microphone.
-   */
+  /** Absent: the composer draws no microphone. */
   readonly voice?: VoiceApi;
 }
 
@@ -212,10 +153,6 @@ export function useStandingRequests(): boolean {
   return useContext(StandingRequestsContext);
 }
 
-/**
- * Put the keyboard in this surface's composer: where Esc from a request card
- * goes, and where the surface puts it when it is shown.
- */
 const FocusComposerContext = createContext<(() => void) | undefined>(undefined);
 
 export const FocusComposerProvider = FocusComposerContext.Provider;
@@ -225,15 +162,10 @@ export function useFocusComposer(): () => void {
 }
 
 /**
- * The keyboard going from an answered request card to the next one: the
- * card that held it, once its request is gone, hands it to another card of
- * the surface, or — when none is drawn yet, as the Agent asks its next
- * question only after the answer lets it go on — to the composer, so that
- * what is typed is never typed into nothing, and on from there to the next
- * card drawn, provided the person did nothing with the keyboard meanwhile
- * (`RequestCard.tsx`). A card answered with the pointer hands it to no card
- * (`write`): the person is not answering from the keyboard, so what they type
- * next is a message.
+ * The keyboard going from an answered request card to the next one
+ * (`docs/agent-gui.md`, "Questions the Agent asks"). Mostly none is drawn yet,
+ * as the Agent asks its next question only after the answer lets it go on: the
+ * composer has it meanwhile, so that what is typed is never typed into nothing.
  */
 export interface RequestHandover {
   /** The surface's root, where its cards are found. */
@@ -251,13 +183,10 @@ export interface RequestHandover {
    * keyboard: whether the composer has it.
    */
   readonly write: () => boolean;
-  /** The composer's keys are its own again, wherever the focus is. */
   readonly release: () => void;
-  /** Whether `card` has the keyboard (`cardHold.ts`). */
   readonly has: CardHold["has"];
-  /** What was last done here was done with the pointer, not with a key. */
   readonly pointed: () => boolean;
-  /** The person just arrived at this conversation and its card: no key of theirs is an answer yet (`requestKeys.ts`). */
+  /** The person just arrived at this conversation and its card. */
   readonly early: () => boolean;
 }
 
@@ -271,11 +200,6 @@ export function useRequestHandover(): RequestHandover {
   return useWithin(RequestHandoverContext, "a request card");
 }
 
-/**
- * Rewinding to before one of the person's messages: which messages can be
- * rewound to now (`rewindTargets`), and how to do it. A rewind that is done
- * puts the message's words back in the composer.
- */
 export interface RewindMessage {
   readonly targets: ReadonlySet<EntryId>;
   readonly rewind: (entry: UserEntry) => Promise<void>;
@@ -292,8 +216,8 @@ export function useRewindMessage(): RewindMessage {
 }
 
 /**
- * Copying an answer: the pieces a turn's answer ends with (`turnAnswers`),
- * which have the button, and the whole answer's Markdown as it is now.
+ * Copying an answer: the pieces of it that have the button, and the whole
+ * answer's Markdown as it is now.
  */
 export interface AnswerCopying {
   readonly ends: ReadonlySet<EntryId>;
@@ -312,10 +236,7 @@ export function useAnswerCopies(): AnswerCopying {
   return useContext(AnswerCopiesContext);
 }
 
-/**
- * Going on with a turn that was cut or failed: the turn end that offers it
- * now (`goesOnFrom`), and how. Undefined: none does.
- */
+/** Undefined: no turn's end offers to go on now. */
 export interface GoOn {
   readonly from: EntryId;
   readonly goOn: () => void;

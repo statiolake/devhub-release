@@ -1,29 +1,14 @@
 /**
- * Making cursors (`docs/editor.md` "Multiple cursors"; Vim has none of
- * these keys): `gb` `gB`, and VS Code's chords by platform: on the Mac
- * `<D-d>` `<D-S-l>` `<D-M-Down>` `<D-M-Up>`; on Windows and Linux
- * `<C-S-l>`, and `<C-M-Down>` `<C-M-Up>` on Windows, `<M-S-Down>`
- * `<M-S-Up>` on Linux (whose desktops take Control-Alt and an arrow). VS
- * Code's `<C-d>` is Vim's half page down there: `gb` is the key.
- * (`<Esc>` collapsing is the engine's; Alt+click is the page's mouse.)
+ * Making cursors (`docs/editor.md` "Multiple cursors"). `<Esc>` collapsing is
+ * the engine's; Alt+click is the page's mouse.
  *
- * - `gb` adds a cursor at the next match of the word under the primary
- *   cursor (the keyword under or after it, else the run of non-blanks, as
- *   `*` takes it), as a whole word. In visual mode it is the primary's
- *   selected text instead, as typed (a selection of `fo` finds the `fo` of
- *   `foobar`); a selection over several lines, or a block, fails. The new
- *   cursor is the primary, and sits at the same place in its match as the
- *   primary does in its own (a selection has the same shape). The search
- *   goes forward from the primary's match, around the end of the buffer,
- *   and skips the matches that already hold a cursor. It fails when none is
- *   left. A count adds that many cursors.
- * - `gB` adds a cursor at every match that holds none; the primary stays.
- * - `addCursorBelow` `addCursorAbove` add a cursor on the line below the lowest
- *   cursor / above the highest, at the primary's curswant. The new cursor is
- *   the primary. A count adds that many lines; it fails with none to add.
+ * The word is taken as `*` takes it. The cursor added is the primary, and sits
+ * at the same place in its match as the primary did in its own. The search goes
+ * on from the primary's match, around the end of the buffer, past the matches
+ * that hold a cursor.
  */
 
-import { posKey } from "../types";
+import { posKey, rangeStart } from "../types";
 import { vimError } from "../../../model/vimErrors";
 import type { ChangeContext, AfterChange } from "../context";
 import { offMac, onMac } from "../entryKeys";
@@ -33,17 +18,18 @@ import { keywordAt, wordPattern } from "../text";
 import type { Cursor, Pos } from "../types";
 import { primaryOf, comparePos, order } from "../types";
 import { ringPlace } from "../../../model/ringPlace";
+import { hasLine } from "../buffer";
+import { matchesIn } from "../search";
+import { allLines } from "../lineSpans";
 
-/** What the cursors are looking for, and where it was found. */
 interface Target {
   readonly text: string;
   /** The text is a keyword word, which only matches as a whole word. */
   readonly whole: boolean;
-  /** Where it was found: the first character of its match. */
+  /** The first character of its match. */
   readonly at: Pos;
 }
 
-/** What `gb` looks for: the word under the primary, or its selected text. */
 function targetOf(ctx: ChangeContext): Target | undefined {
   const primary = primaryOf(ctx.cursors);
   const selection = primarySelection(ctx);
@@ -69,14 +55,13 @@ function targetOf(ctx: ChangeContext): Target | undefined {
   };
 }
 
-/** Every match of the target, in buffer order (the start of each). */
 function matchesOf(ctx: ChangeContext, target: Target): Pos[] {
-  const found: Pos[] = [];
-  const pattern = new RegExp(wordPattern(target.text, target.whole), "gu");
-  for (let l = 1; l <= ctx.buffer.getLineCount(); l++)
-    for (const { index } of ctx.buffer.getLineContent(l).matchAll(pattern))
-      found.push({ lineNumber: l, column: index + 1 });
-  return found;
+  const pattern = wordPattern(target.text, target.whole);
+  return matchesIn(
+    ctx.buffer,
+    { pattern, matchCase: true },
+    allLines(ctx.buffer),
+  ).map(rangeStart);
 }
 
 const place = (c: Cursor): AfterChange => ({
@@ -85,7 +70,6 @@ const place = (c: Cursor): AfterChange => ({
   wantX: c.wantX,
 });
 
-/** The cursor of the primary, moved from the target's match to `match`. */
 function cursorAt(primary: Cursor, target: Target, match: Pos): AfterChange {
   const dLine = match.lineNumber - target.at.lineNumber;
   const dCol = match.column - target.at.column;
@@ -99,7 +83,6 @@ function cursorAt(primary: Cursor, target: Target, match: Pos): AfterChange {
   return { head: fix(primary.head), anchor: fix(primary.anchor) };
 }
 
-/** Whether a cursor of the set is already on the match at `at`. */
 function holds(ctx: ChangeContext, target: Target, at: Pos): boolean {
   return ctx.cursors.cursors.some((c) => {
     const [p] = order(c.anchor, c.head);
@@ -122,11 +105,14 @@ function addMatch(ctx: ChangeContext, count: number, all: boolean): void {
   const places: AfterChange[] = ctx.cursors.cursors.map(place);
   const taken = new Set<string>();
   const free = (m: Pos) => !holds(ctx, target, m) && !taken.has(posKey(m));
+  const take = (m: Pos) => {
+    taken.add(posKey(m));
+    places.push(cursorAt(primary, target, m));
+  };
   if (all) {
     for (const m of matches) {
       if (!free(m)) continue;
-      taken.add(posKey(m));
-      places.push(cursorAt(primary, target, m));
+      take(m);
     }
     if (places.length === ctx.cursors.cursors.length) {
       ctx.fail();
@@ -142,8 +128,7 @@ function addMatch(ctx: ChangeContext, count: number, all: boolean): void {
   for (let step = 1; step <= matches.length && added < count; step++) {
     const m = matches[ringPlace(from + step, matches.length)];
     if (!free(m)) continue;
-    taken.add(posKey(m));
-    places.push(cursorAt(primary, target, m));
+    take(m);
     added++;
   }
   if (added === 0) {
@@ -181,7 +166,7 @@ function addLines(ctx: ChangeContext, count: number, down: boolean): void {
   const lines: number[] = [];
   for (let i = 1; i <= count; i++) {
     const l = edge + (down ? i : -i);
-    if (l < 1 || l > ctx.buffer.getLineCount()) break;
+    if (!hasLine(ctx.buffer, l)) break;
     lines.push(l);
   }
   if (lines.length === 0) {

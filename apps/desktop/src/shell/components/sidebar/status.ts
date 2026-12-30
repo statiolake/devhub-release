@@ -18,10 +18,9 @@ import {
 } from "../StatusMark";
 
 /**
- * An Agent's one mark and its word. An Agent whose task is stopped on a
- * trouble (`troubleStopped`, off the board) shows that, as its task's node
- * does in the Orchestrator: nothing moves until the report is answered,
- * whatever the Agent itself is doing.
+ * An Agent's one mark and its word: the trouble its task is stopped on
+ * (`troubleStopped`) before whatever the Agent itself is doing, since nothing
+ * moves until the report is answered.
  */
 export function agentMark(
   agent: Pick<AgentWire, "id" | "drawn" | "launch" | "failure">,
@@ -34,7 +33,7 @@ export function agentMark(
 
 /**
  * An Agent's mark by itself, no task asked about: its launch while it has not
- * started (Busy: the spinner in the mark's place), then its status.
+ * started, then its status.
  */
 export function ownMark(
   agent: Pick<AgentWire, "drawn" | "launch" | "failure">,
@@ -55,15 +54,13 @@ export function ownMark(
   }
 }
 
-/** `words` of what `agent`'s mark shows, with "unread" after them where the mark draws it. */
 export function withUnread(words: string, agent: AgentMark): string {
   return unreadShows(agent) ? `${words}、未読` : words;
 }
 
 /**
- * What an Agent's mark says: its status, "unread" with it when that is
- * what the mark draws (`unreadShows`), and whose
- * it is where it is not an Agent's own row ("ターミナル: 処理中").
+ * What an Agent's mark says, and whose it is where it is not an Agent's own row
+ * ("ターミナル: 処理中").
  */
 export function agentWord(agent: AgentMark, subject?: string): string {
   const said = withUnread(agentStatusWord(agent.status), agent);

@@ -1,12 +1,8 @@
-/** What the page shows while it has nothing of DevHub's: how to sign a phone in, that it is connecting, or why it cannot start. */
-
 import { SETTINGS_HEADINGS, SHOW_QR_LABEL } from "../model/settingsSections";
 import { Waiting } from "../shell/components/shell/SurfaceState";
 import { RETRY_LABEL } from "../model/noticeWords";
 import { settingsPath } from "../model/menuPath";
 import { CONNECTING } from "./linkWords";
-
-/** What the page shows while no phone is signed in: how to sign one in. */
 
 export function SignIn({ message }: { readonly message: string }) {
   return (
@@ -25,7 +21,6 @@ export function SignIn({ message }: { readonly message: string }) {
   );
 }
 
-/** What the page shows from its first moment until it has something of DevHub's to show. */
 export function Connecting() {
   return (
     <main className="web-signin">
@@ -36,8 +31,7 @@ export function Connecting() {
 }
 
 /**
- * The page could not start (`pageStart.ts`): said, with the way back. Never
- * an empty page — on a phone in dark mode that is a black screen that says
+ * Never an empty page: on a phone in dark mode that is a black screen that says
  * nothing.
  */
 export function CannotStart({

@@ -1,26 +1,7 @@
 /**
- * A `pkg:pypi` language server, installed on this machine for
- * the place it runs on, then delivered like any package:
- *
- * - **pip** is the one inside DevHub's Python for this machine (`python.ts`),
- *   run here as `python3 -I -m pip install --isolated` (no person's
- *   `pip.conf`, no `PIP_*`, no user site), into `<package>/site`
- *   (`--target`), with `--report` for the lock.
- * - **Wheels only** (`--only-binary=:all:`): a source distribution is built
- *   by running its own build, which DevHub does not run, and a build here
- *   would be for this machine, not the place. A package with no wheel for
- *   the place is refused, saying so.
- * - **For the place**: a place whose target is not this machine's is given
- *   its own wheels by pip's `--platform` tags (`manylinux_2_<n>` up to its
- *   glibc, `musllinux_1_<n>`, `macosx_…`), `--python-version`,
- *   `--implementation cp` and `--abi`; the same target installs as pip
- *   would for itself.
- * - **The bins** (mason's `pypi:<script>` and `pyvenv:<module>`): pip's
- *   scripts name this machine's interpreter in their `#!`, so DevHub writes
- *   its own launcher per bin, `devhub-bin/<name>.py`, run by the place's
- *   DevHub Python with `-I`: a console script's entry point, a module run
- *   as `__main__`, or a Python script pip placed. A script that is a
- *   program (ruff's binary in its wheel's scripts) runs as itself.
+ * A `pkg:pypi` language server, installed on this machine for the place it runs
+ * on by the pip inside DevHub's Python (`docs/language-servers.md`, "DevHub's
+ * Python").
  */
 
 import { numbersAtLeast } from "../../model/versions.js";
@@ -36,18 +17,21 @@ import { join } from "node:path";
 import { byUrl, type LockedArtifact } from "./lock.js";
 import { cannotInstall, runInstaller, installFailed } from "./registry.js";
 import { placeTargetName, type PlaceTarget } from "./target.js";
+import type { PackageBin } from "./packages.js";
+import { succeeded } from "../../model/endedWords.js";
 
-/** How pip is run here. */
 export interface PipProgram {
 	/** This machine's DevHub Python. */
 	readonly python: string;
-	/** Its version (`3.13.18`): `--python-version` for another target. */
+	/** The Python's, not pip's (`3.13.18`). */
 	readonly version: string;
-	/** pip's index (`--index-url`). */
 	readonly index: string;
 }
 
-/** pip's names for wheels a place runs, or `[]` for this machine's own. */
+/**
+ * The flags that name the wheels `place` runs to pip; none where it runs this
+ * machine's own.
+ */
 export function pipPlatform(
 	place: PlaceTarget,
 	here: PlaceTarget,
@@ -108,7 +92,6 @@ export function pipPlatform(
 	];
 }
 
-/** pip, run to its end. */
 const run = (python: string, args: readonly string[], cwd: string) =>
 	runInstaller({
 		file: python,
@@ -118,10 +101,6 @@ const run = (python: string, args: readonly string[], cwd: string) =>
 		env: { PIP_CONFIG_FILE: "/dev/null" },
 	});
 
-/**
- * `pip install` of `specs` into `<directory>/site` for `place`, wheels only;
- * what it installed, from its report: each wheel's URL and sha256.
- */
 export async function pipInstall(
 	pip: PipProgram,
 	directory: string,
@@ -157,7 +136,7 @@ export async function pipInstall(
 		],
 		directory,
 	);
-	if (code !== 0) {
+	if (!succeeded({ code })) {
 		const lines = output.trim().split("\n");
 		const missing =
 			lines.find((line) =>
@@ -178,7 +157,6 @@ export async function pipInstall(
 	return pipArtifacts(report);
 }
 
-/** What pip installed, from `--report`: each download's URL and sha256. */
 export function pipArtifacts(report: string): LockedArtifact[] {
 	const parsed = JSON.parse(readFileSync(report, "utf8")) as {
 		install?: {
@@ -197,7 +175,7 @@ export function pipArtifacts(report: string): LockedArtifact[] {
 		.sort(byUrl);
 }
 
-/** `console_scripts` of every distribution in `site`: name → `module:attr`. */
+/** By name, as `module:attribute`. */
 export function consoleScripts(site: string): Record<string, string> {
 	const out: Record<string, string> = {};
 	if (!existsSync(site)) return out;
@@ -228,13 +206,7 @@ _site = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _site)
 site.addsitedir(_site)
 `;
-import type { PackageBin } from "./packages.js";
 
-/**
- * `pypi:<script>` or `pyvenv:<module>` in `directory` (`site/` holding
- * what pip installed): a launcher DevHub writes into `devhub-bin/`, or a
- * program pip placed in `site/bin/`, run as itself.
- */
 export function pythonBin(
 	directory: string,
 	packageName: string,

@@ -1,9 +1,3 @@
-/**
- * The terminal wire contract: attach, detach, control and their refusals.
- *
- * The requests and the receipt are the fixture's beside this file.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   TERMINAL_CALLS,
@@ -16,7 +10,7 @@ const ID = "0b7c8e2a-4f1d-4c3e-9a6b-2d5e8f1a3c4b";
 const { attach, detach } = fixture.requests;
 const { schemaVersion: _version, ...identity } = detach;
 
-/** What is no surface's key, no size, and so on: refused wherever it is given. */
+/** Refused wherever it is given. */
 const NO_SURFACE = [
   "",
   7,
@@ -32,7 +26,7 @@ const NO_SURFACE = [
   `page:${"x".repeat(300)}`,
   "/var/folders/session",
   "workspace terminal",
-  // The Workspace's one terminal before its layout of PTYs: gone.
+  // The Workspace's one terminal, from a build before its layout of PTYs.
   `workspace-terminal:${ID}`,
   "agent:not-a-uuid",
   `page:${ID}:rabcd1234\0`,

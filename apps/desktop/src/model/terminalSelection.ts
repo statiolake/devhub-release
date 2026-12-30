@@ -31,6 +31,24 @@ export interface CellRange {
   readonly end: Cell;
 }
 
+/**
+ * `cell`, `rows` rows further down (negative: up). A cell of the screen by the
+ * screen's first row (`VtFrame.top`) is the engine's, and back by as many.
+ */
+export const cellBelow = ({ x, y }: Cell, rows: number): Cell => ({
+  x,
+  y: y + rows,
+});
+
+/** The same, of a range. */
+export const rangeBelow = (
+  { start, end }: CellRange,
+  rows: number,
+): CellRange => ({
+  start: cellBelow(start, rows),
+  end: cellBelow(end, rows),
+});
+
 /** `cell`, or the nearest one of a grid that size. */
 export function cellIn(cell: Cell, { width, height }: Size): Cell {
   return {
@@ -50,7 +68,6 @@ export interface Selection {
   readonly unit: Unit;
 }
 
-/** The rows a selection is over: the screen the page draws, or every row the engine keeps. */
 export interface Rows {
   readonly width: number;
   readonly height: number;
@@ -99,7 +116,6 @@ function kindOf(text: string): Kind {
 export const before = (a: Cell, b: Cell) =>
   a.y < b.y || (a.y === b.y && a.x < b.x);
 
-/** Whether `a` and `b` are one place. */
 export const sameCell = (a: Cell, b: Cell) => a.x === b.x && a.y === b.y;
 
 /** The cell a wide character's right half belongs to: its left half. */
@@ -135,11 +151,15 @@ function previous(rows: Rows, at: Cell): Cell | undefined {
     : undefined;
 }
 
+const whole = (rows: Rows, start: Cell, end: Cell): CellRange => ({
+  start: head(rows, start),
+  end: lastCell(rows, end),
+});
+
 /**
- * The word at a cell, both ends inclusive: a run of word characters, of
- * blanks, or one boundary character (`(`, `|`, `:`…), as Ghostty takes
- * it. A wide character is one character of its run; a word goes on across
- * a soft wrap.
+ * The word at a cell: a run of word characters, of blanks, or one boundary
+ * character (`(`, `|`, `:`…), as Ghostty takes it. It goes on across a soft
+ * wrap.
  */
 export function wordAt(rows: Rows, at: Cell): CellRange {
   const start0 = head(rows, at);
@@ -160,7 +180,7 @@ export function wordAt(rows: Rows, at: Cell): CellRange {
   let end = lastCell(rows, start0);
   for (let n = next(rows, end); n !== undefined && same(n); n = next(rows, n))
     end = n;
-  return { start: head(rows, start), end: lastCell(rows, end) };
+  return whole(rows, start, end);
 }
 
 /** The first row of the line row `y` is in: a soft wrap goes on with the row above. */
@@ -170,7 +190,6 @@ export function lineTop(rows: Rows, y: number): number {
   return top;
 }
 
-/** The last row of the line row `y` is in. */
 export function lineBottom(rows: Rows, y: number): number {
   let bottom = y;
   while (bottom + 1 < rows.height && rows.wrapped(bottom)) bottom++;
@@ -186,11 +205,9 @@ export function lineAt(rows: Rows, y: number): CellRange {
 }
 
 /**
- * Where a selection starts and ends, both inclusive, in reading order: a
- * drag's cells (a wide character whole at either end), or the words or
- * lines its ends are in. An end beyond the rows is taken at their edge
- * (the first cell above them, the last below); undefined when the whole
- * selection is beyond them.
+ * Where a selection starts and ends: a drag's cells, or the words or lines its
+ * ends are in. An end beyond the rows is taken at their edge; undefined when
+ * the whole selection is beyond them.
  */
 export function selectionRange(
   selection: Selection,
@@ -208,7 +225,7 @@ export function selectionRange(
       : { x: x(b), y: b.y };
   switch (selection.unit) {
     case "cell":
-      return { start: head(rows, a), end: lastCell(rows, b) };
+      return whole(rows, a, b);
     case "word":
       return { start: wordAt(rows, a).start, end: wordAt(rows, b).end };
     case "line":
@@ -216,7 +233,6 @@ export function selectionRange(
   }
 }
 
-/** A range's cells row by row. */
 export function* rowsOfRange(
   range: CellRange,
   width: number,
@@ -231,15 +247,13 @@ export function* rowsOfRange(
 }
 
 /**
- * The selection's text, as a terminal copies it: each wide character once,
- * a soft-wrapped row joined to the next, every line with its trailing
- * blanks dropped.
+ * The selection's text, as a terminal copies it (`docs/terminal-mode.md`, "The
+ * mouse: selection and links").
  */
 export function selectedText(selection: Selection, rows: Rows): string {
   const range = selectionRange(selection, rows);
   if (range === undefined) return "";
   let text = "";
-  /** The line so far: the rows a wrap joined. */
   let line = "";
   for (const { row: y, col0, col1 } of rowsOfRange(range, rows.width)) {
     for (let x = col0; x < col1; x++) line += textAt(rows, x, y);

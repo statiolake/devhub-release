@@ -2,13 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
 	ControlParser,
 	tmuxCommandLine,
-	layoutPanes,
 	quoteArg,
 	quoteData,
 	unescapeOutput,
 	type ControlEvent,
 } from "./tmuxControl.js";
-import { parseLayout } from "../../../model/tmuxWindowLayout.js";
 
 const enc = (text: string) => new TextEncoder().encode(text);
 const dec = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -90,6 +88,27 @@ describe("tmux control mode", () => {
 		]);
 	});
 
+	it("reads what a configuration was refused where attaching says it, in its own block, and not in an answer that has the word", () => {
+		expect(
+			parse(
+				"%begin 1 10 0\n%config-error a.conf:2: invalid option: x\n%end 1 10 0\n",
+				"%config-error b.conf:1: syntax error\n",
+				"%begin 1 11 1\n%config-error shown\n%end 1 11 1\n",
+			),
+		).toEqual([
+			{ type: "config-error", line: "a.conf:2: invalid option: x" },
+			{ type: "reply", number: 10, own: false, ok: true, lines: [] },
+			{ type: "config-error", line: "b.conf:1: syntax error" },
+			{
+				type: "reply",
+				number: 11,
+				own: true,
+				ok: true,
+				lines: ["%config-error shown"],
+			},
+		]);
+	});
+
 	it("collects a command's answer, says whose it was and whether it failed", () => {
 		const events = parse(
 			"%begin 1 289 0\n%end 1 289 0\n",
@@ -115,45 +134,20 @@ describe("tmux control mode", () => {
 		]);
 	});
 
-	it("reads notifications", () => {
-		const events = parse(
-			"%layout-change @0 a87d,100x30,0,0,0 a87d,100x30,0,0,0 *Z\n",
-			"%window-renamed @0 my zsh\n%window-pane-changed @0 %4\n%session-changed $1 ws-abc\n",
-			"%session-window-changed $1 @2\n%pause %4\n%continue %4\n%pane-mode-changed %4\n%exit detached\n%nonsense here\n",
-		);
-		expect(events).toEqual([
-			{
-				type: "layout-change",
-				window: 0,
-				layout: { kind: "pane", pane: 0, width: 100, height: 30, x: 0, y: 0 },
-				visible: { kind: "pane", pane: 0, width: 100, height: 30, x: 0, y: 0 },
-				flags: "*Z",
-			},
-			{ type: "window-renamed", window: 0, name: "my zsh" },
-			{ type: "window-pane-changed", window: 0, pane: 4 },
-			{ type: "session-changed", session: 1, name: "ws-abc" },
-			{ type: "session-window-changed", session: 1, window: 2 },
-			{ type: "pause", pane: 4 },
-			{ type: "continue", pane: 4 },
-			{ type: "pane-mode-changed", pane: 4 },
-			{ type: "exit", reason: "detached" },
-			{ type: "other", line: "%nonsense here" },
-		]);
-	});
-
-	it("parses nested layouts", () => {
-		const layout = parseLayout(
-			"6b8b,100x30,0,0{50x30,0,0,0,49x30,51,0[49x15,51,0,1,49x14,51,16,2]}",
-		);
-		expect(layout.kind).toBe("row");
+	it("reads notifications, and hands on whole the ones it has no reading of", () => {
 		expect(
-			layoutPanes(layout).map((p) => [p.pane, p.x, p.y, p.width, p.height]),
+			parse(
+				"%window-add @3\n%unlinked-window-close @4\n%pause %4\n",
+				"%message devhub-pty-bell a b\n%exit detached\n%window-renamed @0 my zsh\n",
+			),
 		).toEqual([
-			[0, 0, 0, 50, 30],
-			[1, 51, 0, 49, 15],
-			[2, 51, 16, 49, 14],
+			{ type: "window-add", window: 3 },
+			{ type: "unlinked-window-close", window: 4 },
+			{ type: "pause", pane: 4 },
+			{ type: "message", text: "devhub-pty-bell a b" },
+			{ type: "exit", reason: "detached" },
+			{ type: "other", line: "%window-renamed @0 my zsh" },
 		]);
-		expect(() => parseLayout("6b8b,100x30,0,0{50x30")).toThrow();
 	});
 
 	it("quotes command arguments", () => {
@@ -162,11 +156,9 @@ describe("tmux control mode", () => {
 		expect(quoteArg("it's here")).toBe(`'it'\\''s here'`);
 		expect(quoteArg("#{pane_id}")).toBe("'#{pane_id}'");
 		expect(quoteArg(";")).toBe("';'");
-		// tmux expands `$NAME` in an unquoted word; a bare `$` is a syntax error.
 		expect(quoteArg("$")).toBe("'$'");
 		expect(quoteArg("M-$")).toBe("'M-$'");
 		expect(quoteArg("$HOME")).toBe("'$HOME'");
-		// A word that begins with `%` is one of its directives (`%if`), but for an id.
 		expect(quoteArg("%")).toBe("%");
 		expect(quoteArg("%-")).toBe("'%-'");
 		expect(quoteArg("%1a")).toBe("'%1a'");
@@ -181,9 +173,9 @@ describe("tmux control mode", () => {
 		expect(quoteData("a\nb")).toBe('"a\\nb"');
 		expect(quoteData('$HOME "x" \\')).toBe('"\\$HOME \\"x\\" \\\\"');
 		expect(quoteData("\r\t\x1b[200~\x01\x7f\0")).toBe(
-			'"\\r\\t\\e[200~\\001\\177"',
+			'"\\r\\t\\e[200\\~\\001\\177"',
 		);
-		expect(quoteData("日本 #{x} ~;")).toBe('"日本 #{x} ~;"');
+		expect(quoteData("日本 #{x} ~;")).toBe('"日本 #{x} \\~;"');
 		expect(quoteData("a\nb\r")).not.toMatch(/[\r\n]/);
 	});
 });

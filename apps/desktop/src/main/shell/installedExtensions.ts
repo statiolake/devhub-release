@@ -2,11 +2,6 @@
  * What installs the extensions the settings name and what runs them, over the
  * one lock both share, and the person's own commands beside them
  * (`userCommands.ts`).
- *
- * Nothing is installed, updated or asked about at start: Settings ▸ Extensions
- * lists each configured extension with its Install, Allow and Retry (and opens
- * itself when they differ from the settings, `checkExtensionsAtStart`), and a
- * press there is the only way one starts to run.
  */
 
 import { join } from "node:path";
@@ -51,8 +46,6 @@ export function openInstalledExtensions(
 			join(userDataPath, USER_DATA_FILES.extensionsLock),
 		));
 	const config = () => settings.config.extensions;
-	// The person's commands, held as settings.toml is: a change made outside
-	// DevHub waits for the person's answer, with its diff.
 	const commandsFile = heldSettingsFile(notices, {
 		file: join(activeProfile().configDirectory, USER_COMMANDS_FILE),
 		diff: programChanges,

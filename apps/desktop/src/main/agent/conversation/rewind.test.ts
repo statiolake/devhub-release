@@ -1,47 +1,30 @@
 /**
- * Rewinding to before an earlier message, end to end on this machine: the
- * real host, the fake agent playing a Claude that is started again at the cut
- * (`claude-rewind.*.ndjson`), the real Claude adapter and conversation — and
+ * The real host, the fake agent playing a Claude that is started again at the
+ * cut (`claude-rewind.*.ndjson`), the real Claude adapter and conversation, and
  * a second DevHub attaching to what the first left.
  */
 
-import { anAgentId } from "../../../model/ids.testKit.js";
 import { conversationWith } from "./ports.testKit.js";
 import { reapHostGroups, spawnHostGroup } from "./hostGroups.testKit.js";
-import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { rewindTargets } from "../../../model/conversationReadings.js";
 import { LocalRuntime } from "../../runtime/local.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
-import type { AgentConversation } from "./conversation.js";
-import { agentStateDirectory } from "./hostCommand.js";
 import { HostLink } from "./hostLink.js";
 import { turnsEnded, idle, until } from "./conversation.testKit.js";
 import {
 	FAKE_AGENT,
-	scratchHome,
-	removeScratch,
+	said,
+	scratchAgent,
 	hostedCli,
 	hostedOn,
 	readsBackSame,
 } from "./hostedAgent.testKit.js";
 
-function stateDirectory(): string {
-	const home = scratchHome("devhub-edit-");
-	const directory = agentStateDirectory(
-		home,
-		"0123456789ab",
-		anAgentId("00000000-0000-4000-8000-0000000000e2"),
-	);
-	mkdirSync(directory, { recursive: true });
-	return directory;
-}
-
 afterEach(() => {
 	reapHostGroups();
-	removeScratch();
 });
 
 describe("rewinding through a real host", () => {
@@ -50,9 +33,8 @@ describe("rewinding through a real host", () => {
 	);
 
 	it("starts the fake Claude again at the cut before an earlier message, drops every turn from it on, and a new DevHub replays to the same", async () => {
-		const directory = stateDirectory();
-		// A resumed launch: its record already picks
-		// a session, which the rewind's must replace rather than follow.
+		const { directory } = scratchAgent("devhub-edit-");
+		// A resumed launch: its argv already picks a session.
 		const profile = {
 			kind: "claude",
 			command: "/bin/sh",
@@ -70,19 +52,6 @@ describe("rewinding through a real host", () => {
 				),
 			},
 		});
-
-		const texts = (conversation: AgentConversation) =>
-			conversation
-				.reading()
-				.transcript.entries.flatMap((entry) =>
-					entry.kind === "user"
-						? [`> ${entry.text}`]
-						: entry.kind === "assistant"
-							? entry.blocks.map((block) =>
-									block.kind === "text" ? `< ${block.markdown}` : "",
-								)
-							: [],
-				);
 
 		const hosted = (link: HostLink) => hostedOn(link, profile);
 		const conversation = conversationWith({
@@ -105,11 +74,14 @@ describe("rewinding through a real host", () => {
 		).toEqual(["Say one", "Say two", "Say three"]);
 
 		expect(await conversation.rewind(targets[1]!)).toBe("rewound");
-		expect(texts(conversation)).toEqual(["> Say one", "< One."]);
+		expect(said(conversation.reading().transcript)).toEqual([
+			"> Say one",
+			"< One.",
+		]);
 		await until(conversation, idle);
 		await conversation.submit("Say four", []);
 		await until(conversation, turnsEnded(2));
-		expect(texts(conversation)).toEqual([
+		expect(said(conversation.reading().transcript)).toEqual([
 			"> Say one",
 			"< One.",
 			"> Say four",

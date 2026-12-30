@@ -18,9 +18,8 @@
  * whenever they may have moved, and the board keeps one notice per key.
  */
 
-import type { BrowserTabId } from "../../model/browserTabId.js";
+import type { PageId, WorkspaceId } from "../../model/ids.js";
 import { TAKE_OVER_LABEL } from "../../model/noticeWords.js";
-import type { WorkspaceId } from "../../model/ids.js";
 import type { ConditionNotice } from "../shell/noticeBoard.js";
 
 /** One Workspace's browser, as far as the condition reads it. */
@@ -29,7 +28,7 @@ export interface OperatedBrowser {
 	/** Its name, as the Sidebar says it. */
 	readonly label: string;
 	/** The tabs Agents operate, in the order they are in its strip. */
-	readonly operated: readonly BrowserTabId[];
+	readonly operated: readonly PageId[];
 }
 
 /** The key of a browser's notice: its Workspace's. */
@@ -40,18 +39,16 @@ export function operatedBrowserKey(workspaceId: WorkspaceId): string {
 export function operatedBrowserNotices(facts: {
 	readonly browsers: readonly OperatedBrowser[];
 	/** Whether a pane on screen shows the tab now. */
-	readonly shown: (workspaceId: WorkspaceId, tab: BrowserTabId) => boolean;
+	readonly shown: (pageId: PageId) => boolean;
 	/** Bring the tab on screen: its Workspace, its pane, its web tab. */
-	readonly open: (workspaceId: WorkspaceId, tab: BrowserTabId) => void;
+	readonly open: (workspaceId: WorkspaceId, tab: PageId) => void;
 	/** The person takes the Workspace's browser over (`BrowserHost.takeOver`). */
 	readonly takeOver: (workspaceId: WorkspaceId) => void;
 }): ConditionNotice[] {
 	return facts.browsers.flatMap((browser) => {
 		const first = browser.operated[0];
 		if (first === undefined) return [];
-		const unseen = browser.operated.find(
-			(tab) => !facts.shown(browser.workspaceId, tab),
-		);
+		const unseen = browser.operated.find((tab) => !facts.shown(tab));
 		const tab = unseen ?? first;
 		return [
 			{

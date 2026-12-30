@@ -55,10 +55,11 @@
 import type { PageAddress } from "../../model/browserStates.js";
 import { clamp } from "../../model/clamp.js";
 import {
-	browserTabAfter,
-	type BrowserTabId,
-} from "../../model/browserTabId.js";
-import type { AgentId, WorkspaceId } from "../../model/ids.js";
+	type AgentId,
+	mintId,
+	type PageId,
+	type WorkspaceId,
+} from "../../model/ids.js";
 import type { TabViews } from "./tabViews.js";
 import type { DrawnPin } from "../../model/pinMark.js";
 import { webAddress, isFileUrl } from "../../model/outsideLinks.js";
@@ -103,6 +104,7 @@ import {
 	type BrowserTab,
 	type FileInputRequest,
 	hasPage,
+	inAPane,
 } from "./types.js";
 import { electron } from "../electron.js";
 import { openOutside } from "../shell/systemHandoff.js";
@@ -115,17 +117,17 @@ import {
 import { filesToHand, type PageFile, SENT_NOTHING } from "./pageFile.js";
 import type { CursorState } from "../../ipc/pageOverlay.js";
 import { trailOf, type BrowserTrail } from "../../model/browserTrail.js";
-import { keptPages, type KeptTabs } from "./browserFile.js";
+import type { KeptTabs } from "./browserFile.js";
 import { Refusal } from "../../model/refusal.js";
 import type { ZoomStep } from "../../model/terminalZoom.js";
 
 export interface WorkspaceBrowserOptions extends TabContainersPorts {
 	readonly workspaceId: WorkspaceId;
 	/**
-	 * The id its first new tab takes: past the ids of the tabs kept from the
-	 * last run, which are made again with theirs.
+	 * Its first new tab's number: past those of the tabs kept from the last
+	 * run, which are made again with theirs.
 	 */
-	readonly firstId?: BrowserTabId;
+	readonly firstNumber?: number;
 	readonly audit: AuditLog;
 	/** Where tabs' pages are made and ended: views of DevHub's window (`tabViews.ts`). */
 	readonly pages: Pick<TabViews, "make" | "end" | "preferences">;
@@ -371,7 +373,7 @@ export class WorkspaceBrowserImpl {
 	private readonly options: WorkspaceBrowserOptions;
 	private readonly tabList: Tab[] = [];
 	private active: Tab | undefined;
-	private nextId = browserTabAfter(0);
+	private nextNumber: number;
 	private readonly added = new Listeners<(tab: BrowserTab) => void>();
 	private readonly closed = new Listeners<(tab: BrowserTab) => void>();
 	/** The downloads of its tabs (`downloadList.ts`). */
@@ -381,11 +383,11 @@ export class WorkspaceBrowserImpl {
 	/** What its tabs are in (`tabContainers.ts`). */
 	readonly containers: TabContainers;
 	/** The file chooser each tab's page holds open for an Agent, by tab. */
-	private readonly choosers = new Map<BrowserTabId, BrowserFileChooser>();
+	private readonly choosers = new Map<PageId, BrowserFileChooser>();
 
 	constructor(options: WorkspaceBrowserOptions) {
 		this.workspaceId = options.workspaceId;
-		this.nextId = options.firstId ?? browserTabAfter(0);
+		this.nextNumber = options.firstNumber ?? 1;
 		this.audit = options.audit;
 		this.options = options;
 		this.downloads = new DownloadList(() => {
@@ -477,7 +479,7 @@ export class WorkspaceBrowserImpl {
 	}
 
 	/** The tab with this number, a popup's window too; undefined: it is closed. */
-	tab(id: BrowserTabId): BrowserTab | undefined {
+	tab(id: PageId): BrowserTab | undefined {
 		return this.tabList.find((one) => one.id === id);
 	}
 
@@ -511,19 +513,18 @@ export class WorkspaceBrowserImpl {
 	 * (`openOrActivate`).
 	 */
 	reopen(kept: KeptTabs): void {
-		const made = keptPages(kept).map(
-			({ url, id, title, trail }, index) =>
-				this.make({
-					container: FULL_SESSION,
-					disposition: "background",
-					id,
-					at: index,
-					url,
-					kept: { url, title, trail },
-				}).tab,
-		);
-		const front = made[kept.front];
-		if (front !== undefined) this.activate(front.id);
+		kept.tabs.forEach(({ id, number, ...page }, at) => {
+			this.make({
+				container: FULL_SESSION,
+				disposition: "background",
+				id,
+				number,
+				at,
+				url: page.url,
+				kept: page,
+			});
+		});
+		if (kept.frontId !== undefined) this.activate(kept.frontId);
 	}
 
 	/**
@@ -539,6 +540,7 @@ export class WorkspaceBrowserImpl {
 			readonly incognito?: boolean;
 			readonly container?: BrowserContainer;
 			readonly until?: OpenedWhen;
+			readonly id?: PageId;
 			/** The Back and Forward it has, `url` where it is on them. */
 			readonly trail?: BrowserTrail | undefined;
 		} = {},
@@ -548,6 +550,7 @@ export class WorkspaceBrowserImpl {
 			disposition: options.disposition ?? "foreground",
 			person: options.person === true,
 			url,
+			...(options.id === undefined ? {} : { id: options.id }),
 			trail: options.trail,
 		});
 		if ((options.until ?? "loaded") === "loaded") await loaded;
@@ -652,7 +655,7 @@ export class WorkspaceBrowserImpl {
 
 	/**
 	 * An Agent ended: its containers go, every tab in them closed and what
-	 * they held wiped (`closeTab`, a secret container goes with its last tab).
+	 * they held wiped (`forget`, a secret container goes with its last tab).
 	 */
 	closeOwned(agentId: AgentId): void {
 		for (const tab of [...this.tabList])
@@ -698,16 +701,18 @@ export class WorkspaceBrowserImpl {
 			readonly disposition: TabDisposition;
 			readonly person?: boolean;
 			readonly opener?: Tab;
-			/** Its id and its index in the strip, when it had them (`reopen`). */
-			readonly id?: BrowserTabId;
+			readonly id?: PageId;
+			/** Its number and its index in the strip, when it had them (`reopen`). */
+			readonly number?: number;
 			readonly at?: number;
 			/** Kept from the last run: its page as kept, not loaded. */
 			readonly kept?: NonNullable<BrowserTab["unloaded"]>;
 		},
 	): Made {
 		const { partition } = this.containers.profileOf(how.container);
-		const id = how.id ?? this.nextId;
-		if (id >= this.nextId) this.nextId = browserTabAfter(id);
+		const id = how.id ?? mintId<PageId>();
+		const number = how.number ?? this.nextNumber;
+		this.nextNumber = Math.max(this.nextNumber, number + 1);
 		const zoom = this.options.zoomFor(how.container, how.url);
 		const contents = this.options.pages.make(partition);
 		// One that closed meanwhile opened nothing that is still there.
@@ -717,6 +722,7 @@ export class WorkspaceBrowserImpl {
 				: undefined;
 		const tab: Tab = {
 			id,
+			number,
 			contents,
 			mux: muxOf(contents, how.container),
 			container: how.container,
@@ -725,7 +731,7 @@ export class WorkspaceBrowserImpl {
 		};
 		// Made by DevHub, never by Chromium for the page that asked: neither
 		// holds the other's window, so it is in no group but its own.
-		tab.mux.guard.made(id);
+		tab.mux.guard.made(number);
 		this.place(tab, opener, how.at);
 		if (how.disposition === "foreground" || this.active === undefined) {
 			this.active = tab;
@@ -890,17 +896,17 @@ export class WorkspaceBrowserImpl {
 	 */
 	private adoptPopup(window: Electron.BrowserWindow, opener: Tab): void {
 		const contents = window.webContents;
-		const id = this.nextId;
-		this.nextId = browserTabAfter(id);
+		const number = this.nextNumber++;
 		const tab: Tab = {
-			id,
+			id: mintId<PageId>(),
+			number,
 			contents,
 			mux: muxOf(contents, opener.container),
 			container: opener.container,
 			openerId: opener.id,
 			popupWindow: window,
 		};
-		tab.mux.guard.made(id, opener.mux.guard);
+		tab.mux.guard.made(number, opener.mux.guard);
 		this.place(tab, opener);
 		this.added.tell(tab);
 		this.options.changed();
@@ -1135,7 +1141,7 @@ export class WorkspaceBrowserImpl {
 		});
 		contents.on("render-process-gone", (_event, details) => {
 			console.error(
-				`[devhub] browser: tab ${String(tab.id)}'s page went (${details.reason}, exit code ${String(details.exitCode)}).`,
+				`[devhub] browser: tab ${String(tab.number)}'s page went (${details.reason}, exit code ${String(details.exitCode)}).`,
 			);
 			tab.mux.pageGone(details.reason);
 			this.setProblem(tab, { kind: "crashed", reason: details.reason });
@@ -1212,7 +1218,7 @@ export class WorkspaceBrowserImpl {
 		// Every link out of a page is on the log with its road and its page
 		// (`docs/browser.md`, "Handed to the system"), the refused included.
 		console.log(
-			`[devhub] browser: tab ${String(tab.id)} (contents ${tab.contents.isDestroyed() ? "gone" : `${String(tab.contents.id)}, ${tab.contents.getURL()}`}) goes to ${url} by ${road}: ${operated ? "refused, an Agent follows the page" : "asked"}`,
+			`[devhub] browser: tab ${String(tab.number)} (contents ${tab.contents.isDestroyed() ? "gone" : `${String(tab.contents.id)}, ${tab.contents.getURL()}`}) goes to ${url} by ${road}: ${operated ? "refused, an Agent follows the page" : "asked"}`,
 		);
 		if (tab.awaitingFirstPage === true) this.closeTab(tab.id);
 		if (!operated) this.options.external(url, tab);
@@ -1258,7 +1264,7 @@ export class WorkspaceBrowserImpl {
 		this.options.changed();
 	}
 
-	activate(id: BrowserTabId): void {
+	activate(id: PageId): void {
 		const tab = this.tab(id);
 		// A popup's window is never in the page's place.
 		if (tab === undefined || tab.popupWindow !== undefined) return;
@@ -1361,33 +1367,22 @@ export class WorkspaceBrowserImpl {
 	}
 
 	/** Close a tab: it leaves the strip, and its page ends. */
-	closeTab(id: BrowserTabId): void {
+	closeTab(id: PageId): void {
 		const tab = this.tab(id);
 		if (tab === undefined) return;
-		const session = tab.contents.isDestroyed()
-			? undefined
-			: tab.contents.session;
-		this.forget(tab);
-		if (tab.popupWindow !== undefined) {
-			if (!tab.popupWindow.isDestroyed()) tab.popupWindow.destroy();
-		} else this.options.pages.end(tab.contents);
-		// One that is not kept goes with its last tab.
-		if (
-			!keeps(tab.container) &&
-			session !== undefined &&
-			!this.tabList.some((one) => one.container === tab.container)
-		) {
-			this.containers.release(tab.container);
-			void session.clearStorageData().catch(() => undefined);
-			void session.clearCache().catch(() => undefined);
-		}
+		this.forget(tab, () => {
+			if (tab.popupWindow !== undefined) {
+				if (!tab.popupWindow.isDestroyed()) tab.popupWindow.destroy();
+			} else this.options.pages.end(tab.contents);
+		});
 	}
 
 	/**
 	 * A tab is gone — closed by the person or an Agent, or its page closed
-	 * itself. The tab beside it comes in front.
+	 * itself. The tab beside it comes in front, and a container that is not kept
+	 * goes with its last tab. `endPage`: for a page that has not ended by itself.
 	 */
-	private forget(tab: Tab): void {
+	private forget(tab: Tab, endPage: () => void = () => undefined): void {
 		const index = this.tabList.indexOf(tab);
 		if (index < 0) return;
 		this.tabList.splice(index, 1);
@@ -1396,14 +1391,32 @@ export class WorkspaceBrowserImpl {
 		if (wasActive) {
 			// The tab beside it: the next one, else the one before (a popup's
 			// window is never in the page's place).
-			const page = (one: Tab): boolean => one.popupWindow === undefined;
 			this.active =
-				this.tabList.slice(index).find(page) ??
-				this.tabList.slice(0, index).findLast(page);
+				this.tabList.slice(index).find(inAPane) ??
+				this.tabList.slice(0, index).findLast(inAPane);
 			this.placeOverlay();
 		}
 		this.closed.tell(tab);
 		this.options.changed();
+		// Ended before the wipe: a page still there could write again after it.
+		endPage();
+		if (
+			!keeps(tab.container) &&
+			!this.tabList.some((one) => one.container === tab.container)
+		)
+			this.wipe(tab.container);
+	}
+
+	private wipe(container: BrowserContainer): void {
+		const { session } = this.containers.profileOf(container);
+		this.containers.release(container);
+		void Promise.all([session.clearStorageData(), session.clearCache()]).catch(
+			(error: unknown) => {
+				console.error(
+					`[devhub] browser: container ${String(container.number)} lost its last tab, but what its pages left was not wiped; it stays in memory until DevHub quits: ${failureText(error)}`,
+				);
+			},
+		);
 	}
 
 	/** `tab`, out of the strip, is followed no more, and what waited on its page is told so. */
@@ -1471,6 +1484,7 @@ export class WorkspaceBrowserImpl {
 			container: own.container,
 			disposition: "background",
 			id: own.id,
+			number: own.number,
 			at,
 			url: kept.url,
 			kept,
@@ -1488,7 +1502,7 @@ export class WorkspaceBrowserImpl {
 	}
 
 	/** Move a tab to `index` in the strip: the person's drag, or the keys. */
-	move(id: BrowserTabId, index: number): void {
+	move(id: PageId, index: number): void {
 		const from = this.tabList.findIndex((one) => one.id === id);
 		if (from < 0) return;
 		const [tab] = this.tabList.splice(from, 1);
@@ -1630,7 +1644,7 @@ export class WorkspaceBrowserImpl {
 				const { contents } = tab;
 				const { url } = this.shownPage(tab);
 				return {
-					id: tab.id,
+					number: tab.number,
 					contents,
 					guard: tab.mux.guard,
 					origins: () => originsOf(contents),

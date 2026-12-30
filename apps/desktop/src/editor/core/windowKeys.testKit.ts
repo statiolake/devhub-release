@@ -1,9 +1,6 @@
 /**
  * Vim's own keys for the window and tab actions: the Editor binds none by
- * default (`docs/keybindings.md`, "The prefix"), so a test that types
- * `<C-w>s` or `gt` takes these entries, each the action with Vim's keys
- * (`VimOptions.entries`, `Registry.with`), as a person's binding gives an
- * action a key.
+ * default (`docs/keybindings.md` "The prefix").
  */
 
 import { definitionSplit } from "./actions/definition";

@@ -1,8 +1,4 @@
-/**
- * A `ui` part's bundle made a module its Worker imports: the
- * `@devhub/api` specifiers rewritten, CommonJS wrapped. Imported here from
- * `data:` URLs, as the Worker imports from `blob:` ones.
- */
+/** Imported here from `data:` URLs, as the Worker imports from `blob:` ones. */
 
 import { afterEach, describe, expect, it } from "vitest";
 import { PROVIDED_REGISTRY } from "../extensionHost/parts/provided.js";

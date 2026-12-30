@@ -1,9 +1,3 @@
-/**
- * The page's one conversion of a failure: a refusal, main's as it crosses IPC
- * inside an `Error`'s message or the page's own, is shown in its words for
- * the person; what nobody worded is one sentence, its own words kept apart.
- */
-
 import { anAppError } from "../model/appError.testKit";
 import { describe, expect, it } from "vitest";
 import type { AppError } from "../model/appError";

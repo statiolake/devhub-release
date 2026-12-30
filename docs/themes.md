@@ -24,12 +24,10 @@ macOS). A name matches exactly, else ignoring case. A name no theme has is said
 once (a notice) and DevHub's own theme is worn for that half. The default is
 `light:DevHub Light,dark:DevHub Dark`.
 
-A change to the file applies at once: the window, the terminals and the
-Editor are recoloured live. **テーマ: プレビュー…** (the command line, or
-Settings ▸ 一般 ▸ 外観, 「テーマをプレビュー…」) lists every theme and wears
-the one under the cursor while the list is open; Return keeps it for the
-session and Escape goes back. It writes nothing: `settings.toml` stays the
-source of truth, and the next save, Reload or restart wears what it says.
+A change to the file applies at once: the window, the terminals and the Editor
+are recoloured live. **テーマ: プレビュー…** (the command line, or Settings ▸ 一般 ▸ 外観,
+「テーマをプレビュー…」) tries one on without writing it down
+([window-and-pages.md](window-and-pages.md), "テーマ: プレビュー…").
 
 ## Built in
 
@@ -87,48 +85,28 @@ does not know, a missing `background`, `foreground` or `palette`, or a name
 
 **The window and pages** (`shellPaletteOfTheme`):
 
-| Token       | From                                                                                                                                                 |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `surface`   | the background: content sits on the same ground as the terminal beside it                                                                            |
-| `chrome`    | the background 0.03 darker in OKLCH lightness (lighter on a ground already near black): the Sidebar and title band, a frame rather than a second hue |
-| `canvas`    | the same as `chrome`                                                                                                                                 |
-| `ink`       | the foreground                                                                                                                                       |
-| `accent`    | blue — ANSI 4, or 12 when it reads better — lifted to 4.5:1 on the ground if it must be, since the accent is mostly read as ink                      |
-| `accentInk` | whichever of the background and the foreground holds more contrast on the accent                                                                     |
+| Token       | From                                                                                                                                                                              |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `surface`   | the background: content sits on the same ground as the terminal beside it                                                                                                         |
+| `chrome`    | the background 0.04 darker in OKLCH lightness (lighter on a ground already near black, where darker would not show): the Sidebar and title band, a frame rather than a second hue |
+| `ink`       | the foreground                                                                                                                                                                    |
+| `accent`    | blue — ANSI 4, or 12 when it reads better — lifted to 4.5:1 on the ground if it must be, since the accent is mostly read as ink                                                   |
+| `accentInk` | whichever of the background and the foreground holds more contrast on the accent                                                                                                  |
 
 Everything else (hairlines, washes, raised and sunken surfaces, status
 colours) is derived from those in `tokens.css`.
 
 **The terminals**: the theme's colours as they are.
 
-**The programs in the terminals**: the theme is published to them
-(`DEVHUB_THEME`, `DEVHUB_FZF_COLORS`, `~/.local/state/devhub/theme.json`;
-[window-and-pages.md](window-and-pages.md), "Terminal
-programs").
-
 **The Editor**: VS Code's workbench colours and TextMate token colours
 made from the theme (`model/themes/editorRoles.ts`), below.
 
 ## Programs in the terminal follow the theme
 
-Every program in a DevHub terminal can see the theme, with no DevHub-specific
-support: DevHub names no editor and no colorscheme.
-
-- **Environment**, for terminals started after a change: stated in each DevHub
-  tmux server's global environment (`set-environment -g`): `DEVHUB_THEME`
-  (name), `DEVHUB_THEME_KIND` and `DEVHUB_THEME_BACKGROUND` (`dark`/`light`),
-  `DEVHUB_THEME_COLORS`, `DEVHUB_FZF_COLORS`, and `DEVHUB_THEME_FILE`.
-- **File**, for programs already running: `DEVHUB_THEME_FILE`
-  (`$XDG_STATE_HOME/devhub/theme.json`) holds one JSON object
-  (`version: 2`, `name`, `kind`, `background`, `temporary`, `colors` with
-  `background`, `foreground`, `ansi[0..15]`, ..., and `fzf`). It is rewritten
-  whole on every change by writing beside it and renaming into place, so it
-  is never half-written but its inode changes: **watch the directory (or
-  re-arm after each event), not the file's inode**.
-
-The exact variables and fields are in [window-and-pages.md](window-and-pages.md),
-"Terminal programs". Nerd Font icons draw in every pane: the grid puts its
-bundled Symbols font first in every font stack and fits each icon to its cell.
+It is told by environment variables and a file, with no DevHub-specific
+support: [window-and-pages.md](window-and-pages.md), "Terminal programs". Nerd
+Font icons draw in every pane: the grid puts its bundled Symbols font first in
+every font stack and fits each icon to its cell.
 
 ## The Editor's colours
 
@@ -186,7 +164,3 @@ hue the normal ANSI colour is taken when it reads, else the bright one. A slot
 with no hue in a theme whose others have one, or a copy of an earlier slot, is given its canonical hue at the
 theme's typical lightness and chroma. A theme that is grey throughout stays
 grey, and keywords are told by weight instead.
-
-An editor run in a terminal wears its own colours; the theme reaches it only as
-it reaches any program there (the `DEVHUB_THEME*` variables and `theme.json`,
-above).

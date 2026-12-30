@@ -1,71 +1,26 @@
 /**
- * What an Agent has done to a tab's document, for the fill of a secret
- * (`docs/secrets.md`, "Logins in the browser"): one per tab, on its
- * `DebuggerMux`, so both roads (the CLI's verbs and a CDP connection) and
- * every Agent meet the same facts.
+ * What an Agent has done to a tab's document, and what DevHub filled into it:
+ * whether the next fill may go in, and what an Agent may still do and hear
+ * there (`docs/secrets.md`, "Logins in the browser"). One for each tab, on its
+ * `DebuggerMux`, so both roads (the CLI's verbs and a CDP connection) and every
+ * Agent meet the same facts.
  *
- * **Touched.** A secret written into a page an Agent has a hand in could be
- * copied anywhere from there, so a fill goes unasked only into a document
- * nothing of an Agent's is in, of a site it left nothing with. What each command does to a document is a table
- * (`pageMethods.ts`, `MethodEffect`); one nobody has read counts as writing. A
- * document is _touched_, and a fill into it refused (`touchedRefusal`):
- *
- * - by a command that writes to it, until it goes;
- * - by one that stays on in the tab (`STAYS_ON`), and so is each document
- *   that starts while it is on, for good: turning it off cleans only the
- *   documents after. A refused fill takes it off, so that a reload is clean;
- *   A script for new documents with nothing in it runs nothing, and is none
- *   of these (Playwright makes its own world by one, in every page).
- *
- * **The site.** Whatever touches a document may have left something with its
- * site that its next documents are made from: a service worker, a cache one
- * serves from, a cookie, storage the site turns into markup. No reload takes
- * that away, and nothing says whether it is there. So the site of every
- * document an Agent touched is remembered (`SiteTouches`), for every tab of
- * the profile, as long as the profile keeps what sites store. A clean document
- * of such a site is not refused: the person is asked at each fill
- * (`DocumentTouch.asks`; `loginFill.ts`).
- *
- * **The group.** A page that opened another, or was opened by it, may hold the
- * other's window and read its document. So both questions, whether a document
- * is clean and whether it is locked, are asked of a tab's whole group
- * (`PageGroup`): the tab, its opener, and all opened from any of them, as long
- * as each is there. What touched a document may have reached into the others',
- * so as that document goes, its touch is handed to theirs. A refused fill
- * says which tab stands in the way; a page opened by its address in a tab of
- * its own is in no group but its own.
- *
- * Only what an Agent names is heard here (`agentCommand`): DevHub's own
- * fixed verbs (a snapshot, a click, `type`'s select-all) call functions in
- * the page too, and touch nothing.
- *
- * **Locked.** From a fill until the document goes (a main-frame navigation
- * to a new document, or the tab closing), every command an Agent names is
- * refused (`lockedRefusal`): its free JavaScript and raw CDP. DevHub's fixed
- * verbs still work, and give nothing of the fields either (`filledPage.ts`).
- * The fields filled are kept, for the screenshot rule (a filled field shown as text cannot be masked in an image). And no client
- * is told what the page says meanwhile (`told`): only that a document, a
- * frame or a target went or came (`TOLD_WHILE_LOCKED`), whatever it had
- * turned on before. What is held back is dropped, not told later; a command
- * sent before the fill and answered after it answers nothing (`fills`).
- *
- * The document is counted by the main frame's `Page.frameNavigated`, so the
- * mux keeps the Page domain on once an Agent's command or a fill has been
- * heard (`DebuggerMux.watchDocuments`). A navigation that was not heard
- * keeps the document as it was: stricter, never looser.
- *
- * Pure, but for what it takes off a tab (`takeOff`), through that tab's mux.
+ * A secret written into a page an Agent has a hand in could be copied anywhere
+ * from there, so a fill goes unasked only into a document nothing of an Agent's
+ * is in, of a site it left nothing with. Only what an Agent names is heard
+ * (`agentCommand`): DevHub's own fixed verbs (a snapshot, a click, `type`'s
+ * select-all) call functions in the page too, and touch nothing.
  */
 
 import { sameJson } from "../../model/jsonValue.js";
-import type { BrowserTabId } from "../../model/browserTabId.js";
 import { isRecord } from "../../model/record.js";
 import { type MethodEffect, effectOf } from "./pageMethods.js";
 import {
 	CERTIFICATES_KEPT,
+	HANDS_OFF,
 	NotAllowed,
-	REFUSED_ON_FILLED,
 	WORKS_ON_FILLED,
+	LOCKED_UNTIL,
 } from "./policy.js";
 import { recordedTime, timeOfDay } from "../../model/clockTime.js";
 import { EVERY_SITE, siteOf } from "../../model/site.js";
@@ -74,20 +29,17 @@ import { type NavigatedFrame, isMainFrame } from "./pageLog.js";
 import { cookieHost } from "./cookieShapes.js";
 import { ASKED_VALUES } from "../secrets/credentials.js";
 
-/** What makes a page a secret was filled into whole again. */
 export const UNLOCKED_BY =
 	"別のページに移る (devhub --tell browser navigate <url>) か、フォームを送るなどしてページが変わると、また使えます。";
 
-/** Something an Agent left on in a tab: what it is called, and what takes it off. */
 interface StaysOn {
-	/** What the Agent did, to go before 「ため」. */
+	/** To go before 「ため」. */
 	readonly did: string;
-	/** What DevHub takes off. */
+	/** As the Agent is told it was taken off. */
 	readonly thing: string;
 	readonly ends: End;
 }
 
-/** The commands that take off what stays on. */
 export type EndMethod =
 	| "Page.removeScriptToEvaluateOnNewDocument"
 	| "Page.setBypassCSP"
@@ -110,9 +62,8 @@ interface End {
 }
 
 /**
- * Whether what refused to come off is off all the same. A script taken off as
- * one page comes in place of another is gone from both, and Chromium answers
- * that it is not found, then and every time after.
+ * A script taken off as one page comes in place of another is gone from both,
+ * and Chromium answers that it is not found, then and every time after.
  */
 function isGone(method: EndMethod, error: unknown): boolean {
 	return (
@@ -121,7 +72,6 @@ function isGone(method: EndMethod, error: unknown): boolean {
 	);
 }
 
-/** A command, taken off by itself said neutrally or by its counterpart. */
 function staysOn(
 	did: string,
 	thing: string,
@@ -144,9 +94,9 @@ const USER_AGENT = staysOn(
 );
 
 /**
- * What stays on, by the command that turns it on: all that the table says
- * `lasts`. A script for new documents is taken off by the identifier its
- * answer gives; until then there is nothing to take off.
+ * By the command that turns it on: all that `pageMethods.ts` says `lasts`. A
+ * script for new documents is taken off by the identifier its answer gives;
+ * until then there is nothing to take off.
  */
 export const STAYS_ON: Readonly<
 	Record<
@@ -253,16 +203,17 @@ export const STAYS_ON: Readonly<
 
 const NEW_SCRIPT = "新しいページで動くスクリプトを入れた";
 
-/** A command of an Agent's sent to the page and not answered yet: in which of the tab's sessions (`""`: the page's own), and its touch. */
+/**
+ * A command of an Agent's sent and not answered yet. `session`: one of the
+ * tab's, `""` for the page's own.
+ */
 interface UnderWay {
 	readonly session: string;
 	readonly touch: DocumentTouch;
 }
 
-/** One that is on. */
 export interface StandingDocument extends StaysOn, UnderWay {}
 
-/** Whether a command, as sent, is what `end` says. */
 function isEnd(
 	end: End,
 	method: string,
@@ -277,8 +228,8 @@ function isEnd(
 }
 
 /**
- * A site an Agent touched: its first touch, and the origins of it touched.
- * What is stored is of one origin each, so clearing the site needs them.
+ * Its first touch, and the origins of it touched: what is stored is of one
+ * origin each, so clearing the site needs them.
  */
 export interface TouchedSite extends Pick<DocumentTouch, "what" | "at"> {
 	readonly origins: readonly string[];
@@ -298,15 +249,16 @@ export interface TouchedSites {
 	touchesCleared(): void;
 }
 
-/** What is said to have touched a site while no record says whether anything did (`TouchedSites.touchesUnread`). */
+/**
+ * Stands for what touched a site, while no record says whether anything did
+ * (`TouchedSites.touchesUnread`).
+ */
 const UNREAD = "unread";
 
 /**
- * The sites Agents touched a document of, or wrote a cookie or storage of:
- * one record for each browser profile, whose cookies, storage and workers
- * every tab in it shares. It lasts as long as the profile does, a kept one's
- * over restarts (`rememberedIn`), or until the person clears the site's data
- * (`siteData.ts`).
+ * The sites Agents touched a document of, or wrote a cookie or storage of
+ * (`docs/secrets.md`, "A site an Agent touched"): one record for each browser
+ * profile, whose cookies, storage and workers every tab in it shares.
  */
 export class SiteTouches {
 	readonly #sites = new Map<string, TouchedSite>();
@@ -314,7 +266,10 @@ export class SiteTouches {
 	readonly #times = new Map<string, number>();
 	#kept: TouchedSites | undefined;
 
-	/** The profile is kept: what `kept` remembers of it counts, and what comes is kept there. */
+	/**
+	 * For a kept profile: what `kept` remembers of it counts, and what comes is
+	 * kept there.
+	 */
 	rememberedIn(kept: TouchedSites): void {
 		this.#kept = kept;
 		for (const [name, touched] of Object.entries(kept.touchedSites())) {
@@ -346,7 +301,6 @@ export class SiteTouches {
 		}
 	}
 
-	/** The site `place` is of, where an Agent touched it. */
 	of(place: string): TouchedSite | undefined {
 		return this.#sites.get(siteAt(place));
 	}
@@ -365,15 +319,15 @@ export class SiteTouches {
 
 	/**
 	 * What any site of the profile is taken for once its record did not read.
-	 * Clearing a site ends it for none: which of its origins hold something is
-	 * not known either. Clearing all of the profile's ends it.
+	 * Clearing a site ends it for none: which of its origins hold something is not
+	 * known either.
 	 */
 	unread(): DocumentTouch | undefined {
 		const at = this.#kept?.touchesUnread();
 		return at === undefined ? undefined : { what: UNREAD, at };
 	}
 
-	/** Of `site`, which may be `EVERY_SITE`. */
+	/** `site` may be `EVERY_SITE`. */
 	times(site: string): number {
 		if (site !== EVERY_SITE) return this.#times.get(site) ?? 0;
 		return [...this.#times.values()].reduce((sum, one) => sum + one, 0);
@@ -381,8 +335,8 @@ export class SiteTouches {
 
 	/**
 	 * All the site keeps was cleared, or all the profile does (`EVERY_SITE`):
-	 * nothing there is an Agent's any more, unless one touched it since it was
-	 * touched `times` (false).
+	 * nothing there is an Agent's any more, unless one touched it since `times`
+	 * was read (false).
 	 */
 	cleared(site: string, times: number): boolean {
 		if (this.times(site) !== times) return false;
@@ -409,8 +363,8 @@ export class SiteTouches {
 const PROFILES = new WeakMap<object, SiteTouches>();
 
 /**
- * What a command does to the document, as sent: a script for new documents
- * with nothing in it, and turning off what would stay on, leave it as it is.
+ * A script for new documents with nothing in it, and turning off what would
+ * stay on, leave the document as it is.
  */
 function effectAsSent(
 	method: string,
@@ -427,7 +381,7 @@ function effectAsSent(
 		: effectOf(method);
 }
 
-/** The one of `profile` (its Electron session). */
+/** `profile`: its Electron session. */
 export function siteTouches(profile: object): SiteTouches {
 	let touches = PROFILES.get(profile);
 	if (touches === undefined) {
@@ -437,7 +391,7 @@ export function siteTouches(profile: object): SiteTouches {
 	return touches;
 }
 
-/** A web address's origin; `""`: it has none. */
+/** `""`: it has none. */
 function originOf(url: unknown): string {
 	if (typeof url !== "string") return "";
 	// A storage key is an origin, with what partitions it after `^`; a
@@ -447,7 +401,7 @@ function originOf(url: unknown): string {
 	return URL.canParse(origin) ? origin : "";
 }
 
-/** The site of an origin, or of a cookie's host. */
+/** `place`: an origin, or a cookie's host. */
 export function siteAt(place: string): string {
 	return siteOf(URL.canParse(place) ? new URL(place).hostname : place);
 }
@@ -469,12 +423,11 @@ export function sitesNamed(
 	});
 }
 
-/** The page a guard is of. */
 export interface GuardedPage {
 	url(): string;
-	/** The sites of its profile an Agent touched. */
+	/** Of its profile. */
 	readonly sites: SiteTouches;
-	/** The origins of its documents, its frames' too. */
+	/** Of its documents, its frames' too. */
 	origins(): readonly string[];
 	/** The hosts its profile has cookies of. */
 	cookieHosts(): Promise<readonly string[]>;
@@ -505,7 +458,6 @@ const TOLD_WHILE_LOCKED: ReadonlySet<string> = new Set([
 	"Target.detachedFromTarget",
 ]);
 
-/** The main frame shows a new document. */
 function isNewDocument(
 	method: string,
 	params: Readonly<Record<string, unknown>>,
@@ -516,7 +468,7 @@ function isNewDocument(
 	);
 }
 
-/** What touched a document: the method (or verb) and when. */
+/** `what`: the method, or the verb. */
 export interface DocumentTouch {
 	readonly what: string;
 	readonly at: number;
@@ -530,13 +482,12 @@ export interface DocumentTouch {
 	 * touched, or `EVERY_SITE`, where any may be (`SiteTouches.unread`).
 	 */
 	readonly clears?: string;
-	/** The other tab of the group whose document it touched, by id. */
-	readonly tab?: BrowserTabId;
+	/** The other tab of the group whose document it touched. */
+	readonly tab?: number;
 	/** It was in a page beside this one, gone now, that may have reached this one. */
 	readonly beside?: true;
 }
 
-/** A command refused on a locked page: said to the Agent as is. */
 export class LockedPage extends NotAllowed {
 	/** `where`: `DocumentGuard.where`. */
 	constructor(where = "") {
@@ -546,10 +497,10 @@ export class LockedPage extends NotAllowed {
 }
 
 export function lockedRefusal(): string {
-	return `このタブにはシークレットを入力したため、このページが変わるまで ${REFUSED_ON_FILLED}は使えません。${WORKS_ON_FILLED} は使えます (snapshot は欄の値を伏せ、take-screenshot は入力した値が画面に見えていないときだけ)。${UNLOCKED_BY}`;
+	return `このタブにはシークレットを入力したため、${LOCKED_UNTIL}。${WORKS_ON_FILLED} は使えます (snapshot は欄の値を伏せ、take-screenshot は入力した値が画面に見えていないときだけ)。${UNLOCKED_BY}`;
 }
 
-/** What the Agent did, to go before 「ため」 or 「ことがある」. */
+/** To go before 「ため」 or 「ことがある」. */
 function didWords({ what }: DocumentTouch): string {
 	if (what === "Page.addScriptToEvaluateOnNewDocument") return NEW_SCRIPT;
 	const on = STAYS_ON[what]?.({});
@@ -573,23 +524,29 @@ function didWords({ what }: DocumentTouch): string {
 	}
 }
 
-/** The record of the sites Agents have touched, as the person is told of it. */
 export const TOUCHED_SITES = "エージェントが手を入れたサイトの記録";
 
-/** Why the person is asked although the document is clean (`asks`): a clause, for the question and what the Agent is told. */
+/**
+ * For a clean document (`asks`): a clause, for the question and what the Agent
+ * is told.
+ */
 export function askedFor(touch: DocumentTouch): string {
 	if (touch.what === UNREAD)
 		return `${TOUCHED_SITES}を DevHub が読めなくなった (${recordedTime(touch.at)}) ため、このサイトに手を入れていないとは確かめられない`;
 	return `${touch.beside === true ? "このページとつながっていたページ" : "このサイト"}では、エージェントが${didWords(touch)}ことがある (${touch.what}, ${recordedTime(touch.at)})`;
 }
 
-/** What an Agent types, or a script calls, to have DevHub fill something in. */
 export type FillVerb = "fill-login" | "fill-login --otp" | "fill-secret";
 
+/** After what is to be loaded again. */
+const fillAnew = (verb: FillVerb): string =>
+	`読み込み直してから、${HANDS_OFF}、もう一度 ${verb} してください`;
+
+const TIED_PAGES_READ = "つながっているページは、入力した値を読めるため";
+
 /**
- * Why a fill is refused in a touched document, and how it becomes clean.
- * `removed`: what DevHub has just taken off the tab, so that a reload is
- * clean; `left`: what it could not, with why.
+ * `removed`: what DevHub has just taken off the tab, so that a reload is clean;
+ * `left`: what it could not, with why.
  */
 export function touchedRefusal(
 	touch: DocumentTouch,
@@ -610,14 +567,18 @@ export function touchedRefusal(
 			? ""
 			: ` 外せなかったもの: ${left.join("、")}。残っているあいだは、読み込み直しても入力しません。このタブを閉じて、新しいタブで開いてください。`;
 	if (beside)
-		return `このページとつながっているタブ (タブ ${String(touch.tab)}。このページを開いたか、このページから開かれた) でエージェントが${what}ため ${by}、${value}を入力しません (つながっているページは、入力した値を読めるため)。${cleared}そのタブを読み込み直し、続けてこのタブも読み込み直してから、evaluate も CDP も使わずに、もう一度 ${verb} してください (マスターに確かめます)。読み込み直せないページなら、ログインのページを、リンクやポップアップからではなく \`devhub --tell browser tabs new <url>\` で独立したタブに開き、そのタブで evaluate も CDP も使わずに、もう一度 ${verb} してください。`;
-	return `${touch.beside === true ? "このページとつながっていたページで" : "このページでは"}エージェントが${what}ため ${by}、${value}を入力しません (入力した値をそこから読まれないため)。${cleared}${still}\`devhub --tell browser navigate <url>\` で読み込み直してから、evaluate も CDP も使わずに、もう一度 ${verb} してください。`;
+		return `このページとつながっているタブ (タブ ${String(touch.tab)}。このページを開いたか、このページから開かれた) でエージェントが${what}ため ${by}、${value}を入力しません (${TIED_PAGES_READ})。${cleared}そのタブを読み込み直し、続けてこのタブも${fillAnew(verb)} (マスターに確かめます)。読み込み直せないページなら、ログインのページを、リンクやポップアップからではなく \`devhub --tell browser tabs new <url>\` で独立したタブに開き、そのタブで ${HANDS_OFF}、もう一度 ${verb} してください。`;
+	return `${touch.beside === true ? "このページとつながっていたページで" : "このページでは"}エージェントが${what}ため ${by}、${value}を入力しません (入力した値をそこから読まれないため)。${cleared}${still}\`devhub --tell browser navigate <url>\` で${fillAnew(verb)}。`;
 }
 
-/** Tabs whose pages may hold one another's window. */
+/**
+ * Tabs whose pages may hold one another's window, and read the document in it:
+ * a tab, its opener, and all opened from any of them, as long as each is there.
+ * So a touch and a lock of one count for all.
+ */
 class PageGroup {
 	readonly guards = new Set<DocumentGuard>();
-	/** The fills into any of them, counted: also those of a tab that is gone. */
+	/** Into any of them, counted: also those of a tab that is gone. */
 	fills = 0;
 	/**
 	 * What touched a page beside one that has gone too. Nothing of an Agent's
@@ -627,7 +588,6 @@ class PageGroup {
 	doubt: DocumentTouch | undefined;
 }
 
-/** The tab a guard is on, as it is asked through its mux. */
 interface GuardedTab {
 	devhub(
 		method: EndMethod,
@@ -640,8 +600,13 @@ interface GuardedTab {
 export class DocumentGuard {
 	#group = new PageGroup();
 	#through: GuardedTab | undefined;
-	#tab: BrowserTabId | undefined;
-	/** The main frame's documents, counted. */
+	#tab: number | undefined;
+	/**
+	 * The main frame's documents, counted by its `Page.frameNavigated`: the mux
+	 * keeps the Page domain on for that (`DebuggerMux.watchDocuments`). A
+	 * navigation that was not heard keeps the document as it was: stricter, never
+	 * looser.
+	 */
 	#document = 0;
 	/** What touched this document first. */
 	#touch: DocumentTouch | undefined;
@@ -649,9 +614,12 @@ export class DocumentGuard {
 	#beside: DocumentTouch | undefined;
 	/** What first touched any document of the tab. */
 	#wrote: DocumentTouch | undefined;
-	/** What Agents left on in the tab, by session and what takes it off. */
+	/** What Agents left on, by session and what takes it off. */
 	readonly #standing = new Map<string, StandingDocument>();
-	/** What Agents sent and no answer has come to: a document that starts meanwhile may be the one it runs in. */
+	/**
+	 * No answer has come to them: a document that starts meanwhile may be the one
+	 * it runs in.
+	 */
 	readonly #underWay = new Set<UnderWay>();
 	/** The origins of what each child session (a frame of another site, a worker) has shown. */
 	readonly #children = new Map<string, Set<string>>();
@@ -680,23 +648,21 @@ export class DocumentGuard {
 		this.#group.guards.add(this);
 	}
 
-	/** The mux it is on (`DebuggerMux`). */
 	on(through: GuardedTab): void {
 		this.#through = through;
 	}
 
 	/**
-	 * Its tab was made: its id, and the guard of the tab whose window it holds
-	 * (`window.opener`: a popup Chromium made), whose group it is in.
+	 * `opener`: the guard of the tab whose window it holds (`window.opener`: a
+	 * popup Chromium made), whose group it is in.
 	 */
-	made(tab: BrowserTabId, opener?: DocumentGuard): void {
+	made(tab: number, opener?: DocumentGuard): void {
 		this.#tab = tab;
 		if (opener === undefined) return;
 		this.#group = opener.#group;
 		this.#group.guards.add(this);
 	}
 
-	/** Its tab is gone. */
 	gone(): void {
 		this.#handOver();
 		this.#group.guards.delete(this);
@@ -740,12 +706,12 @@ export class DocumentGuard {
 		this.#group.doubt = undefined;
 	}
 
-	/** Every tab's documents of the group are counted from now on. */
+	/** Every tab's of the group, from now on. */
 	async watched(): Promise<void> {
 		for (const one of this.#group.guards) await one.#through?.watchDocuments();
 	}
 
-	/** Every event of the page's own session, as the mux hears it. */
+	/** Every event, as the mux hears it. */
 	hear(
 		method: string,
 		params: Readonly<Record<string, unknown>>,
@@ -834,7 +800,7 @@ export class DocumentGuard {
 		return { ...params, request };
 	}
 
-	/** The document now, by count: a fill checks it has not changed while the person was asked. */
+	/** By count: a fill checks it has not changed while the person was asked. */
 	document(): number {
 		return this.#document;
 	}
@@ -975,7 +941,6 @@ export class DocumentGuard {
 		);
 	}
 
-	/** The touch of what is on still. */
 	#lasting(): DocumentTouch | undefined {
 		return this.#standing.values().next().value?.touch;
 	}
@@ -1020,7 +985,7 @@ export class DocumentGuard {
 		return unread && { ...unread, asks: true, clears: EVERY_SITE };
 	}
 
-	/** What touched this very document, or may have from one beside it. */
+	/** Of this very document, or what may have reached it from one beside it. */
 	#touches(): DocumentTouch | undefined {
 		return (
 			this.#lasting() ??
@@ -1032,10 +997,9 @@ export class DocumentGuard {
 	}
 
 	/**
-	 * Take off what Agents left on in the group's tabs, each through its own
-	 * tab: the next documents are clean of it. Those there now stay touched:
-	 * what it did there is done. Answers what was taken off, and what was not,
-	 * with why.
+	 * What Agents left on in the group's tabs, each through its own tab: the next
+	 * documents are clean of it. Those there now stay touched: what it did there
+	 * is done. `left`: what would not come off, with why.
 	 */
 	async takeOff(): Promise<{
 		readonly removed: readonly string[];
@@ -1064,36 +1028,37 @@ export class DocumentGuard {
 		return { removed, left };
 	}
 
-	/** A secret was filled into `fields` of this document: locked until it goes. */
 	lock(fields: readonly number[]): void {
 		this.#group.fills += 1;
 		this.#filled = [...(this.#filled ?? []), ...fields];
 	}
 
-	/** Whether this document or one of its group's holds a secret DevHub filled in. */
+	/** By this document or one of its group's. */
 	locked(): boolean {
 		return this.#lockedBy() !== undefined;
 	}
 
-	/** The guard of the filled document: this one's first. */
+	/** This one's first. */
 	#lockedBy(): DocumentGuard | undefined {
 		return [this, ...this.#others()].find((one) => one.#filled !== undefined);
 	}
 
-	/** What a refusal of a locked page adds where the secret is in another tab: which, and until when. */
+	/** For a refusal, where the secret is in another tab: which, and until when. */
 	where(): string {
 		const by = this.#lockedBy();
 		return by === undefined || by === this
 			? ""
-			: ` 入力したのは、このタブとつながっているタブ ${String(by.#tab)} のページです (つながっているページは値を読めるため、このタブでも同じです)。そのタブが別のページに移るか閉じると、また使えます。`;
+			: ` 入力したのは、このタブとつながっているタブ ${String(by.#tab)} のページです (${TIED_PAGES_READ}、このタブでも同じです)。そのタブが別のページに移るか閉じると、また使えます。`;
 	}
 
-	/** The refusal of a command an Agent names. */
 	lockedPage(): LockedPage {
 		return new LockedPage(this.where());
 	}
 
-	/** The fields of this document DevHub filled a secret into; nothing where some are not known. */
+	/**
+	 * The fields of this document DevHub filled a secret into, for
+	 * `screenshotRefusal`. Undefined where some are not known.
+	 */
 	filled(): readonly number[] | undefined {
 		return this.#unknown ? undefined : (this.#filled ?? []);
 	}

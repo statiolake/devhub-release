@@ -1,16 +1,14 @@
 /**
- * What a command does (`chordHost.ts`), where a row is more than one call:
- * what is asked before it, what is said of its failure, and what a command is
- * resolved by. Which command a key is `chords.test.ts`'s, how one is run
- * `keyboardInput.test.ts`'s; a family of commands is tested with the class
- * whose `commandActs` they are.
+ * What a command does (`chordHost.ts`), where a row is more than one call: what
+ * is asked before it, what is said of its failure, and what a command is
+ * resolved by. A family of commands is tested with the class whose
+ * `commandActs` they are.
  */
 
 import { anAgentId } from "../../model/ids.testKit.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { browserWith } from "../../model/browserChrome.testKit.js";
 import { codex } from "../../model/agents.testKit.js";
-import { agentId } from "../../model/ids.js";
 import type { AppModel } from "../../model/appModel.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
 import type { ChordHostParts } from "./chordHost.js";
@@ -31,18 +29,15 @@ vi.mock("./shellWindow.js", async (original) => ({
 const { chordHost } = await import("./chordHost.js");
 
 const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
-/** Scratch alone, and selected. */
 const ON_SCRATCH = scratchModel();
 const W = ON_SCRATCH.scratchWorkspaceId;
-/** The same with an Agent in it, on screen. */
 const ON_AGENT = (() => {
-	const model = modelWithAgent(agentId(AGENT), codex);
+	const model = modelWithAgent(anAgentId(AGENT), codex);
 	model.selectContext({ kind: "agent", agentId: AGENT });
 	return model;
 })();
 const BROWSER = browserWith();
 
-/** The host over parts that write down what is asked of them, in order. */
 function world(
 	given: { readonly orchestrator?: object } = {},
 	model: AppModel = ON_SCRATCH,
@@ -143,7 +138,7 @@ describe("the text's zoom", () => {
 		const { host, did } = world();
 		expect(host.terminalZoom("in")).toBe(true);
 		expect(did).toEqual([
-			'dispatchOwn {"type":"terminal_zoom","direction":"in"}',
+			'dispatchOwn {"kind":"terminal_zoom","direction":"in"}',
 			"publishAppearance",
 		]);
 	});

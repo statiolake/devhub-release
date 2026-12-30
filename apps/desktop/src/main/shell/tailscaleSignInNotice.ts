@@ -1,15 +1,8 @@
 /**
- * A machine's Tailscale sign-in, as the notice a person answers.
- *
- * The fact is the runtime's (`Runtime.tailscaleSignIn`,
- * `runtime/tailscaleCheck.ts`); this is only how it is said, and which
- * buttons go with it. One notice per machine, keyed by the machine, so two
- * Workspaces on one host are one notice — and the runtime already holds one
- * sign-in per host, so there is only ever one to say. A sign-in waiting is
- * a notice bound to its condition (`NoticeBoard.conditions`): on screen
- * exactly while it waits, since the person is the one it is waiting for,
- * and a notice put away would be a connection waiting in silence. One that
- * failed is a fact, said once and kept in the history.
+ * A machine's Tailscale sign-in (`runtime/tailscaleCheck.ts`), as the notice a
+ * person answers. A sign-in waiting is on screen exactly while it waits: put
+ * away, it would be a connection waiting in silence. One that failed is a fact,
+ * said once and kept in the history.
  */
 
 import { endTo } from "../../model/cutText.js";
@@ -29,9 +22,8 @@ import {
 } from "../../model/withoutLinks.js";
 
 /**
- * The notice's key: one per machine and state. Per state, because the
- * sign-in failing after the person put the waiting notice away is news, a
- * toast of its own, with its Sign In Again.
+ * One per machine and state: the sign-in failing after the person put the
+ * waiting notice away is news, a toast of its own.
  */
 export function tailscaleSignInKey(
 	machine: MachineId,
@@ -40,14 +32,12 @@ export function tailscaleSignInKey(
 	return `tailscale-sign-in-${kind}:${machine}`;
 }
 
-/** What a sign-in's buttons do to the machine that holds it. */
 export interface SignInButtons {
 	readonly open: () => void;
 	readonly cancel: () => void;
 	readonly retry: () => void;
 }
 
-/** A sign-in's notice: bound to its waiting, or the fact of its failure. */
 export type SignInNotice =
 	| { readonly bound: true; readonly notice: ConditionNotice }
 	| { readonly bound: false; readonly notice: FactNotice };
@@ -60,20 +50,18 @@ export function tailscaleSignInNotice(
 	const key = tailscaleSignInKey(machine, signIn.kind);
 	switch (signIn.kind) {
 		case "waiting": {
-			// The page the button opens, by name, as the address bar would say
-			// it — and said outright when it is not Tailscale's own.
+			// By name, as the address bar would say it.
 			const host =
 				signIn.url === undefined ? undefined : new URL(signIn.url).host;
 			const to = host === undefined ? undefined : buttonHost(host);
-			// The warning names the host whole: it is the place to read it.
+			// The host whole: this is the place to read it.
 			const elsewhere =
 				signIn.url === undefined || isTailscaleHost(signIn.url)
 					? ""
 					: `サインインページは ${TAILSCALE_DOMAIN} ではなく ${host ?? ""} にあります。` +
 						`自分のコントロールサーバーである場合だけ開いてください。`;
-			// Tailscale's own words are the program's: they are the detail only
-			// when no link could be read from them, and they are all there is
-			// to go on.
+			// The program's own words are the detail only when no link could be read
+			// from them, and they are all there is to go on.
 			const said =
 				signIn.url === undefined
 					? `サインインのリンクを読み込めませんでした。Tailscale の表示は次のとおりです。\n${withoutLinks(signIn.said, { bare: false })}`
@@ -89,8 +77,7 @@ export function tailscaleSignInNotice(
 				bound: true,
 				notice: {
 					key,
-					// Nothing failed: the machine waits on the person, and the
-					// notice with it.
+					// Nothing failed: the machine waits on the person.
 					level: "info",
 					summary:
 						signIn.withinSeconds === undefined
@@ -121,40 +108,34 @@ export function tailscaleSignInNotice(
 	}
 }
 
-/** What of a machine the notices read and act on. */
 export type SignInHolder = Pick<
 	Runtime,
 	"id" | "tailscaleSignIn" | "cancelTailscaleSignIn" | "retryTailscaleSignIn"
 >;
 
 export interface TailscaleSignInNoticesOptions {
-	/** Every machine there is now; one let go of is not among them. */
 	readonly holders: () => readonly SignInHolder[];
-	/** The sign-ins that did not finish, standing until each is over (`NoticeBoard.standing`). */
+	/** Each stands until it is over. */
 	readonly failed: (notices: readonly FactNotice[]) => void;
-	/** The sign-ins waiting now, each bound to its waiting (`NoticeBoard.conditions`). */
 	readonly waiting: (notices: readonly ConditionNotice[]) => void;
-	/** Put a failed sign-in's toast back on screen. */
 	readonly again: (key: string) => void;
 	readonly openExternal: (url: string) => Promise<void>;
 	/**
-	 * A machine whose sign-in stands: what else says it is not answering
-	 * says the same thing worse, and is to go (`MachineReach`).
+	 * A machine whose sign-in stands: what else says it is not answering says the
+	 * same thing worse, and is to go (`MachineReach`).
 	 */
 	readonly standing: (machine: MachineId) => void;
 	/**
-	 * Sign In Again could not reach the machine. Its notice is gone and no
-	 * latch takes its place, so the press is answered here — as the
-	 * machine's "not answering" — or it would have been answered by nothing.
+	 * Sign In Again could not reach the machine. Its notice is gone and no latch
+	 * takes its place, so without this nothing would answer the press.
 	 */
 	readonly unreachable: (machine: MachineId, failure: unknown) => void;
 }
 
 /**
- * Every machine's Tailscale sign-in, onto the notices, and the notices'
- * buttons back onto the machines. Reconciled whole from the machines each
- * time one of them moves, so a notice stands exactly as long as its sign-in
- * does — a machine let go of included, which is no longer among them.
+ * Every machine's Tailscale sign-in, onto the notices. Reconciled whole from
+ * the machines each time one of them moves, so a notice stands exactly as long
+ * as its sign-in does; a machine let go of is no longer among them.
  */
 export class TailscaleSignInNotices {
 	readonly #options: TailscaleSignInNoticesOptions;
@@ -183,34 +164,29 @@ export class TailscaleSignInNotices {
 	}
 
 	/**
-	 * The person went to `machine` — opened a Workspace on it, or chose one
-	 * — while its sign-in failed: its toast comes back on screen if it had
-	 * been put away, because this is the person arriving where it is the
-	 * answer. One waiting is on screen while it waits.
+	 * The person went to `machine`, opening or choosing a Workspace on it: a
+	 * failed sign-in's toast they had put away is the answer there, and comes
+	 * back.
 	 */
 	again(machine: MachineId): void {
-		const signIn = this.#options
-			.holders()
-			.find((each) => each.id === machine)
-			?.tailscaleSignIn();
+		const signIn = this.#signIn(machine);
 		if (signIn === undefined) return;
 		this.#options.again(tailscaleSignInKey(machine, signIn.kind));
 	}
 
-	/** Whether `machine` has a sign-in standing: waiting, or not finished. */
+	/** Waiting, or not finished. */
 	stands(machine: MachineId): boolean {
-		return (
-			this.#options
-				.holders()
-				.find((each) => each.id === machine)
-				?.tailscaleSignIn() !== undefined
-		);
+		return this.#signIn(machine) !== undefined;
 	}
 
-	/**
-	 * The buttons, on the machine that holds the sign-in: the link Open
-	 * opens is read from it when pressed, never kept in the notice.
-	 */
+	#signIn(machine: MachineId) {
+		return this.#options
+			.holders()
+			.find((each) => each.id === machine)
+			?.tailscaleSignIn();
+	}
+
+	/** The link is read when the button is pressed, never kept in the notice. */
 	#buttons(holder: SignInHolder): SignInButtons {
 		return {
 			open: () => {
@@ -228,21 +204,19 @@ export class TailscaleSignInNotices {
 	}
 }
 
-/** The longest host a button names before it is cut. */
 const BUTTON_HOST_CHARS = 40;
 
 /**
- * The page's host, port and all, as a button can hold it: its end kept,
- * because the end is what a host is — `login.tailscale.com.…evil.example`
- * cut at its start would read as Tailscale's.
+ * Its end kept, because the end is what a host is:
+ * `login.tailscale.com.…evil.example` cut there would read as Tailscale's.
  */
 function buttonHost(host: string): string {
 	return endTo(host, BUTTON_HOST_CHARS);
 }
 
 /**
- * The link Open Sign-In opens: the runtime's own, whole — never the
- * reading's, which has it cut to its host — and only an `https:` one.
+ * The runtime's own link, whole (the reading's is cut to its host), and only an
+ * `https:` one.
  */
 export function signInPageToOpen(
 	runtime: Pick<SignInHolder, "tailscaleSignIn">,
@@ -252,10 +226,7 @@ export function signInPageToOpen(
 	return url?.startsWith("https://") === true ? url : undefined;
 }
 
-/**
- * Open the sign-in page in the browser, saying so when it cannot: an error
- * from the browser may quote the link, which the log has cut to its host.
- */
+/** An error from the browser may quote the link: the log has it cut to its host. */
 export function openSignInPage(
 	machine: MachineId,
 	runtime: Pick<SignInHolder, "tailscaleSignIn">,

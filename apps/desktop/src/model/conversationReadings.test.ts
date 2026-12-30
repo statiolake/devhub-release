@@ -1,5 +1,3 @@
-/** What is read off a conversation of its Agent. */
-
 import { sessionId, type SessionId } from "./ids.js";
 import { describe, it, expect } from "vitest";
 import {
@@ -56,31 +54,26 @@ describe("the turn lifecycle, read as a status", () => {
 
   it("is waiting while a request is pending, even mid-turn", () => {
     const waiting = fold(READY, RUNNING, tool("t1"), {
-      type: "request-opened",
+      kind: "request-opened",
       request: permission("p1", "t1"),
     });
     expect(conversationStatus(waiting)).toBe("waiting");
     const resumed = applyEvent(waiting, {
-      type: "request-closed",
+      kind: "request-closed",
       request: requestId("p1"),
     });
     expect(conversationStatus(resumed)).toBe("working");
   });
 
-  // Working is the turn's alone: the adapter runs a turn from the write of
-  // a message until the CLI ends the turn that answers it, so what is drawn
-  // as sending says nothing of it. DevHub's own hold on the person's words
-  // (a message open to change, or whose write failed) waits on the person:
-  // stopping the CLI — a stop, a continue — would lose it, so it is not idle.
   it("is working only while a turn runs, whatever is drawn as sending, and waiting while a message is held at the prompt", () => {
     const sending = fold(READY, {
-      type: "sending",
+      kind: "sending",
       sending: [aSendingMessage({ id: "s1", text: "go", origin: "person" })],
     });
     expect(conversationStatus(sending)).toBe("idle");
     expect(conversationStatus(applyEvent(sending, RUNNING))).toBe("working");
     const held = fold(READY, {
-      type: "pending",
+      kind: "pending",
       pending: [
         aPendingMessage({
           id: pendingId("held:1"),
@@ -91,14 +84,14 @@ describe("the turn lifecycle, read as a status", () => {
     });
     expect(conversationStatus(held)).toBe("waiting");
     expect(
-      conversationStatus(applyEvent(held, { type: "pending", pending: [] })),
+      conversationStatus(applyEvent(held, { kind: "pending", pending: [] })),
     ).toBe("idle");
   });
 
   it("is working while the message that starts the next turn is on its way, and upkeep when that message only compacts", () => {
     const going = (text: string) =>
       fold(READY, {
-        type: "pending",
+        kind: "pending",
         pending: [
           aPendingMessage({
             id: pendingId("held:1"),
@@ -112,18 +105,16 @@ describe("the turn lifecycle, read as a status", () => {
     expect(isMaintenanceTurn(going("/compact"))).toBe(true);
   });
 
-  // A compaction is part of the turn that runs it: shown while the turn
-  // runs, and gone with the turn however the turn ends.
   it("is compacting only while a turn runs, and not after the turn ends or the CLI starts again", () => {
     const COMPACTING: ConversationEvent = {
-      type: "compacting",
+      kind: "compacting",
       compacting: true,
     };
     const compacting = fold(READY, RUNNING, COMPACTING);
     expect(compacting.compacting).toBe(true);
     expect(conversationStatus(compacting)).toBe("working");
     expect(applyEvent(compacting, READY).compacting).toBe(false);
-    expect(applyEvent(compacting, { type: "restarted" }).compacting).toBe(
+    expect(applyEvent(compacting, { kind: "restarted" }).compacting).toBe(
       false,
     );
     expect(() => fold(READY, COMPACTING)).toThrow(
@@ -133,17 +124,17 @@ describe("the turn lifecycle, read as a status", () => {
 
   it("says what the CLI was asked and has not done, until that CLI is gone", () => {
     const asked = fold(READY, RUNNING, {
-      type: "asked",
+      kind: "asked",
       asked: [{ control: "stop" }],
     });
     expect(asked.asked).toEqual([{ control: "stop" }]);
     expect(applyEvent(asked, READY).asked).toEqual([{ control: "stop" }]);
-    expect(applyEvent(asked, { type: "asked", asked: [] }).asked).toEqual([]);
-    expect(applyEvent(asked, { type: "restarted" }).asked).toEqual([]);
+    expect(applyEvent(asked, { kind: "asked", asked: [] }).asked).toEqual([]);
+    expect(applyEvent(asked, { kind: "restarted" }).asked).toEqual([]);
     expect(
       applyEvent(asked, {
-        type: "state",
-        state: { phase: "broken", failure: { code: "refused", detail: "x" } },
+        kind: "state",
+        state: { kind: "broken", failure: { code: "refused", detail: "x" } },
       }).asked,
     ).toEqual([]);
   });
@@ -176,15 +167,15 @@ describe("the turn lifecycle, read as a status", () => {
 
   it("is not ended by a turn-end entry alone: the state says when the turn ends", () => {
     const ended = fold(READY, RUNNING, turnEnd("e1", "completed"));
-    expect(ended.state).toEqual({ phase: "ready", turn: "running" });
+    expect(ended.state).toEqual({ kind: "ready", turn: "running" });
     expect(conversationStatus(ended)).toBe("working");
   });
 
   it("is error once broken, and the transcript up to there stays readable", () => {
     const broken = fold(READY, user("u1", "go"), RUNNING, {
-      type: "state",
+      kind: "state",
       state: {
-        phase: "broken",
+        kind: "broken",
         failure: {
           code: "protocol_mismatch",
           detail: "assistant.message.content: expected an array",
@@ -193,7 +184,7 @@ describe("the turn lifecycle, read as a status", () => {
     });
     expect(conversationStatus(broken)).toBe("error");
     expect(broken.state).toMatchObject({
-      phase: "broken",
+      kind: "broken",
       failure: { code: "protocol_mismatch" },
     });
     expect(broken.entries.map((each) => each.id)).toEqual(["u1"]);
@@ -220,7 +211,7 @@ describe("an Agent whose turn is over with tasks working in the background", () 
     expect(
       conversationStatus(
         applyEvent(beside, {
-          type: "request-opened",
+          kind: "request-opened",
           request: permission("p1", "t1"),
         }),
       ),
@@ -228,7 +219,7 @@ describe("an Agent whose turn is over with tasks working in the background", () 
     expect(
       conversationStatus(
         applyEvent(beside, {
-          type: "pending",
+          kind: "pending",
           pending: [
             aPendingMessage({
               id: pendingId("held:1"),
@@ -256,7 +247,6 @@ describe("an Agent whose turn is over with tasks working in the background", () 
   it("says what works in the background as its activity: the one task, or how many", () => {
     const one = fold(READY, tool("t1"), running(shell("b1", "t1")));
     expect(conversationActivity(one)).toBe("run b1");
-    // Only its end is known: never said to run.
     expect(
       conversationActivity(
         applyEvent(one, running({ ...shell("b1", "t1"), ended: true })),
@@ -267,7 +257,6 @@ describe("an Agent whose turn is over with tasks working in the background", () 
       running(shell("b1", "t1"), shell("b2", undefined)),
     );
     expect(conversationActivity(two)).toBe("バックグラウンドタスク 2 件");
-    // Mid-turn the activity is the turn's own.
     expect(
       conversationActivity(
         applyEvents(two, [
@@ -324,14 +313,14 @@ describe("the activity of a turn", () => {
 
 describe("which context a message lands in", () => {
   const compactCommand = (id: string): ConversationEvent => ({
-    type: "entry",
+    kind: "entry",
     entry: aCommandEntry({ id: entryId(id), line: "/compact" }),
   });
   const compaction = (
     id: string,
     parent: string | null = null,
   ): ConversationEvent => ({
-    type: "entry",
+    kind: "entry",
     entry: aCompactionEntry({
       id: entryId(id),
       parent: parent === null ? null : entryId(parent),
@@ -340,7 +329,7 @@ describe("which context a message lands in", () => {
     }),
   });
   const session = (sessionId: SessionId): ConversationEvent => ({
-    type: "session",
+    kind: "session",
     session: { ...EMPTY_TRANSCRIPT.session, sessionId },
   });
   const worked = fold(
@@ -413,8 +402,8 @@ describe("which context a message lands in", () => {
 describe("the CLI started again on its session", () => {
   it("is working for the spinner, and no work for a watcher of work", () => {
     const restarting = fold(READY, user("u1", "first"), {
-      type: "state",
-      state: { phase: "ready", turn: "rewinding" },
+      kind: "state",
+      state: { kind: "ready", turn: "rewinding" },
     });
     expect(conversationStatus(restarting)).toBe("working");
     expect(isMaintenanceTurn(restarting)).toBe(true);
@@ -475,7 +464,6 @@ describe("a conversation a usage limit stopped", () => {
       entry: entryId("t1"),
       resetsAt: LIMITED.resetsAt,
     });
-    // A turn that failed for any other reason is not a limit.
     expect(
       limitStop(
         fold(READY, user("u1", "go"), RUNNING, turnEnd("t1", "failed"), READY),
@@ -501,7 +489,6 @@ describe("a conversation a usage limit stopped", () => {
         new Date(2026, 11, 6, 6, 0).getTime(),
       ),
     ).toBe(new Date(2026, 11, 7, 5, 18).getTime());
-    // The readout's used-up window, when it has one, before the words.
     const window = {
       window: "5h",
       durationMinutes: 300,
@@ -511,11 +498,9 @@ describe("a conversation a usage limit stopped", () => {
     expect(
       limitResetAt({ resetsAt: undefined, detail: words }, [window], now),
     ).toBe(at518 + 60_000);
-    // The CLI's own reading first.
     expect(limitResetAt({ resetsAt: 42, detail: words }, [window], now)).toBe(
       42,
     );
-    // Claude Code's words.
     expect(usageLimitSaid("Claude AI usage limit reached|1760000000")).toEqual({
       reset: { kind: "at", at: 1_760_000_000_000 },
     });
@@ -547,21 +532,21 @@ describe("a conversation a usage limit stopped", () => {
       [
         "a restart of its CLI",
         {
-          type: "entry",
+          kind: "entry",
           entry: aNoticeEntry({ id: entryId("n1") }),
         },
       ],
       [
         "a message written and not taken",
         {
-          type: "sending",
+          kind: "sending",
           sending: [aSendingMessage({ id: "s1", text: "x", origin: "person" })],
         },
       ],
       [
         "a message DevHub holds",
         {
-          type: "pending",
+          kind: "pending",
           pending: [
             aPendingMessage({
               id: pendingId("held:1"),
@@ -573,7 +558,7 @@ describe("a conversation a usage limit stopped", () => {
       ],
       [
         "another session",
-        { type: "session-switched", session: sessionId("other") },
+        { kind: "session-switched", session: sessionId("other") },
       ],
     ];
     for (const [what, event] of moved)
@@ -582,13 +567,13 @@ describe("a conversation a usage limit stopped", () => {
 
   it("is what DevHub will do about it, replaced whole and its own", () => {
     const shown = applyEvent(fold(...stopped), {
-      type: "limit-resume",
+      kind: "limit-resume",
       resume: { kind: "scheduled", at: 5 },
     });
     expect(shown.limitResume).toEqual({ kind: "scheduled", at: 5 });
     expect(limitStop(shown)).toEqual(limitStop(fold(...stopped)));
     expect(
-      applyEvent(shown, { type: "limit-resume", resume: undefined })
+      applyEvent(shown, { kind: "limit-resume", resume: undefined })
         .limitResume,
     ).toBeUndefined();
   });
@@ -633,7 +618,6 @@ describe("a conversation a usage limit stopped", () => {
       ),
     ).toBeUndefined();
     expect(usedUpReset(undefined, undefined)).toBeUndefined();
-    // One that has started again since stops nothing.
     expect(
       usedUpReset(
         [
@@ -653,7 +637,7 @@ describe("a conversation a usage limit stopped", () => {
 describe("what the Agent is doing, from a plan a call set", () => {
   it("is the step under way of the latest plan when no call runs", () => {
     const transcript = applyEvents(EMPTY_TRANSCRIPT, [
-      { type: "state", state: { phase: "ready", turn: "running" } },
+      { kind: "state", state: { kind: "ready", turn: "running" } },
       tool("t1", {
         status: "succeeded",
         plan: [
@@ -666,7 +650,6 @@ describe("what the Agent is doing, from a plan a call set", () => {
   });
 });
 
-// An orchestrated member's question declined.
 describe("declining a question request with words", () => {
   const question = {
     id: "方式",

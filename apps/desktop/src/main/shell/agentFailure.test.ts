@@ -1,16 +1,7 @@
-/**
- * Who a refusal is about, and what it is called.
- *
- * The rule under test: a failure is shown at its subject. So
- * what is pinned here is the subject each raising site names and the code each
- * kind of port refusal gets — the two decisions that used to be one answer for
- * everything, and the two that a renderer must never be left to guess at.
- */
-
+import { anAgentId } from "../../model/ids.testKit.js";
 import { agentRefusal } from "../../model/requestRefusals.js";
 import { machineOfHost } from "../../model/machineId.js";
 import { describe, expect, it } from "vitest";
-import { agentId as parseAgentId } from "../../model/ids.js";
 import { SecretMissing, SecretRefused } from "../secrets/resolver.js";
 import { portFailure } from "../terminal/ports.js";
 import { agentSubject, portRefusal, refusalWire } from "./agentFailure.js";
@@ -19,11 +10,9 @@ import { errorWire, errorWireAt } from "../../model/failure.js";
 import { bothRead, Declined } from "../../model/refusal.js";
 import { agentFailureSummary } from "../../model/agentFailureWords.js";
 
-const AGENT = parseAgentId("550e8400-e29b-41d4-a716-4466554400a0");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 
 describe("what a port refusal is called", () => {
-	// Four things to do next, so four codes. Reading them as one is what sent
-	// people to look at a tmux that was answering perfectly.
 	it.each([
 		["unavailable", "agent_runtime_unavailable"],
 		["incompatible", "agent_runtime_unavailable"],
@@ -116,11 +105,6 @@ describe("a launch that cannot resume the session it was asked to", () => {
 	});
 });
 
-/**
- * A session that could not be resumed was refused under "The native app shell is
- * unavailable.": a refusal DevHub words itself went through the one
- * conversion as an unknown failure. It is drawn as itself, wherever it ends.
- */
 describe("a session DevHub cannot go on with, on the wire", () => {
 	it("is its own code and title, with the reason as the detail, not the app shell's catch-all", () => {
 		const wire = errorWire(
@@ -148,9 +132,6 @@ describe("who a refusal is about", () => {
 	});
 
 	it("is the app, when the failure is about every Agent there is", () => {
-		// A sweep that could not run is the runtime unreachable for everything,
-		// which has no single pane to stand in — the one case that is still an
-		// app-wide alert.
 		expect(agentSubject(undefined, { code: "tmux_command_failed" })).toEqual({
 			subject: "app",
 			code: "agent_runtime_unavailable",
@@ -166,13 +147,8 @@ describe("who a refusal is about", () => {
 });
 
 /**
- * That the name the port chose is the name the person is shown.
- *
- * Live on a host, a New Agent that hit a session conflict arrived as
- * `{"code":"agent_runtime_unavailable","detail":"terminal runtime conflict"}`:
- * `portRefusal` was never consulted on the launch path, and the wire had
- * nothing to turn "the agent port failed" into but the runtime being
- * unavailable. Two hops, and the code has to survive both.
+ * That the name the port chose is the name the person is shown, over both hops:
+ * `portRefusal` on the launch path, and the wire.
  */
 describe("the code a refused launch reaches the wire with", () => {
 	it("is the one the port chose, not the port's own name", () => {
@@ -191,8 +167,6 @@ describe("the code a refused launch reaches the wire with", () => {
 });
 
 describe("the words a refused operation is answered in", () => {
-	// The same words its subject was drawn with, so the request waiting on it
-	// — the page, or `devhub` printing it — never reads another sentence.
 	it("are the app notice's own for an app-wide refusal", () => {
 		expect(
 			refusalWire({

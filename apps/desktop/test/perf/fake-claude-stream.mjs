@@ -1,10 +1,7 @@
 #!/usr/bin/env node
-// A stand-in Claude CLI in stream-json mode that streams at Claude's real
-// rate for as long as it runs, for the main-process load harness
-// (`load.mjs`). Each message it is sent starts work that never ends: a
-// paragraph grown by a text delta every STEP ms (about 50 a second), a tool
-// call with its input streamed, the whole assistant message, the tool's
-// result, and every few rounds a turn's result — then again.
+// A stand-in Claude CLI in stream-json mode that streams at Claude's real rate
+// for as long as it runs, for the main-process load harness (`load.mjs`): a
+// message starts work that never ends.
 import { spoken, STEP } from "./streamPace.mjs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { claudeWire, usageOf } from "../harness/claudeWire.mjs";

@@ -1,18 +1,15 @@
 // @vitest-environment jsdom
 /**
- * Engine scrolls animate, and the view reports the window where the
- * animation ends (`view.ts`, `viewGeometry.ts`), on a real Monaco editor
- * under jsdom. jsdom measures nothing, so the engine's own keys are
- * `core/actions/scroll.test.ts`' (over a view that animates the same way),
- * and the frames, with the caret on its text in each, are the Electron
- * test's (`test/editor/`).
+ * On a real Monaco editor under jsdom, which measures nothing: the engine's own
+ * keys are `core/actions/scroll.test.ts`' (over a view that animates the same
+ * way), and the frames, with the caret on its text in each, the Electron test's
+ * (`test/editor/`).
  */
 
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { describeView } from "../core/view.suite";
-import { monacoUnderJsdom } from "./jsdom.testKit";
+import { editorUnderJsdom, monacoUnderJsdom } from "./jsdom.testKit";
 import { monaco } from "./load";
-import { editorOptions } from "./options";
 import { MonacoView } from "./view";
 
 const ROW = 20;
@@ -30,22 +27,18 @@ function viewOn(
   options: { readonly smoothScrolling: boolean },
   language?: string,
 ) {
-  const host = document.createElement("div");
-  document.body.append(host);
-  const model = monaco.editor.createModel(text, language);
-  const editor = monaco.editor.create(host, {
-    ...editorOptions(model),
-    // jsdom measures no text: wrapped by Monaco's count.
-    wrappingStrategy: "simple",
-    wordWrap: "off",
-    model,
-    dimension: { width: 400, height: 10 * ROW },
-    lineHeight: ROW,
-    ...options,
-  });
-  made.push(editor, model, { dispose: () => host.remove() });
-  const view = new MonacoView(editor);
-  return { editor, model, view };
+  const one = editorUnderJsdom(
+    text,
+    {
+      dimension: { width: 400, height: 10 * ROW },
+      lineHeight: ROW,
+      ...options,
+    },
+    language,
+  );
+  made.push(one);
+  const { editor, model } = one;
+  return { editor, model, view: new MonacoView(editor) };
 }
 
 /** The same on 200 numbered lines. */
@@ -96,7 +89,7 @@ it("opens a pair of brackets with indents of the indent width, whatever the tab 
 });
 
 describe("Enter, where the lines it made are written again", () => {
-  /** Enter at the end of `line`, a tab 8 wide and an indent 4. */
+  /** With a tab 8 wide and an indent of 4. */
   function entered(line: string, column: number) {
     const { model, view } = viewOn(line, { smoothScrolling: false }, "json");
     model.updateOptions({ tabSize: 8, indentSize: 4, insertSpaces: false });
@@ -124,7 +117,6 @@ describe("Enter, where the lines it made are written again", () => {
   });
 });
 
-/** Until Monaco's animation is over. */
 async function settled(editor: monaco.editor.ICodeEditor): Promise<void> {
   const deadline = Date.now() + 2000;
   for (;;) {

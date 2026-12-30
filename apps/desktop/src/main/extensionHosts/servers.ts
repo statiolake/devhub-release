@@ -5,6 +5,7 @@
  * by main's `#configuration` in `hosts.ts`.
  */
 
+import type { ExtensionKey } from "../../model/page.js";
 import { WORKSPACE_SIDES } from "../../model/workspaceFile.js";
 import { orLate } from "../orLate.js";
 import { type Reason } from "../../model/refusal.js";
@@ -107,7 +108,7 @@ export async function languageServersWire(
 /** What `partServersWire` needs of the extensions (`HostsExtensions`'s). */
 export interface PartServerSource {
 	config(): BrokerConfig;
-	deliver(repository: string, place: ToolchainRuntime): Promise<string>;
+	deliver(repository: ExtensionKey, place: ToolchainRuntime): Promise<string>;
 }
 
 /**
@@ -328,7 +329,7 @@ const SAME_NAME = "同じ名前の言語サーバーがほかにあります";
 
 /** That a declared server is not run, and why. */
 function notRun(
-	extension: { readonly repository: string },
+	extension: { readonly repository: ExtensionKey },
 	server: { readonly id: string },
 	why: string,
 ): string {
@@ -399,7 +400,7 @@ async function nodeFor(
  */
 function gate(
 	extension: string,
-	repository: string,
+	repository: ExtensionKey,
 	server: ServerDeclaration,
 ): Pick<LspServerInfo, "enabledBy" | "statusCommand" | "statusPage"> {
 	return {

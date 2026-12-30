@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Whether a pane has the keys (`paneKeys.ts`): one answer, read by a
- * terminal's cursor and the Editor's caret alike.
- */
-
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hasKeys, KEYS_ATTRIBUTE, markKeys, watchKeys } from "./paneKeys";

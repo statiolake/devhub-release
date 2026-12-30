@@ -1,22 +1,15 @@
 /**
- * Left, right, up and down (`:help left-right-motions`, `:help up-down-motions`):
- * `h` `l` `<Left>` `<Right>` `<BS>` `<Space>` by graphemes, `j` `k`
- * `<Down>` `<Up>` by lines.
+ * Left, right, up and down (`:help left-right-motions`, `:help
+ * up-down-motions`).
  *
- * Left and right wrap to the neighbouring line where `editor.which_wrap` says so
- * (`options/whichwrap.ts`: `<BS>` `b`, `<Space>` `s`, `h`, `l`, `<Left>` `<`,
- * `<Right>` `>`). A step that moves nowhere fails, but the count only has to
- * move once: `5l` three characters from the end goes there. After `c` it never
+ * A step left or right that moves nowhere fails, but the count only has to move
+ * once: `5l` three characters from the end goes there. After `c` it never
  * fails: `cl` on an empty line (and `s`, which is it) and `ch` at a line start
  * delete nothing and insert.
  *
- * Up and down keep curswant, a pixel x: the cursor goes to the line's
- * first screen row, at the position nearest to that x (`View.positionAtX`),
- * or to the line end after `$` (`wantX: "eol"`). They fail on the first and
- * last line only; a count past them goes as far as there is. A closed fold
- * is one line to them (`closedFold.ts`): the cursor stops on its first line
- * and the next step leaves it. An operator takes all its lines, as it does
- * for every linewise target (`commandTargets.ts`).
+ * Up and down go to the line's first screen row, at curswant (`docs/editor.md`
+ * "Cursors"). They fail on the first and last line only; a count past them goes
+ * as far as there is. A closed fold is one line to them (`closedFold.ts`).
  */
 
 import { lineEnd } from "../buffer";
@@ -35,11 +28,10 @@ function deletes(ctx: MotionContext): boolean {
 }
 
 /**
- * `count` graphemes left, wrapping to the line above when `wrap`;
- * `undefined` if it did not move. After `d` or `c` a wrap lands past the
- * line above's last character, and the motion's end is exempt from
- * `:help exclusive-linewise`, so `d<BS>` at a line start deletes the line
- * break (Vim's `nv_left`).
+ * `undefined` if it did not move. After `d` or `c` a wrap lands past the line
+ * above's last character, and the motion's end is exempt from `:help
+ * exclusive-linewise`, so `d<BS>` at a line start deletes the line break (Vim's
+ * `nv_left`).
  */
 export function stepLeft(
   ctx: MotionContext,
@@ -74,9 +66,8 @@ export function stepLeft(
 }
 
 /**
- * `count` graphemes right, wrapping to the line below when `wrap`;
- * `undefined` if it did not move. After an operator and in visual mode the
- * line end counts as a position (`dl` on the last character deletes it).
+ * `undefined` if it did not move. After an operator and in visual mode the line
+ * end counts as a position (`dl` on the last character deletes it).
  */
 export function stepRight(
   ctx: MotionContext,
@@ -107,7 +98,6 @@ export function stepRight(
     : undefined;
 }
 
-/** Line `lineNumber` at curswant: its first screen row's position nearest to the x, or the line end. */
 export function positionOnLine(
   ctx: MotionContext,
   lineNumber: number,
@@ -119,7 +109,6 @@ export function positionOnLine(
   return positionAtWantX(ctx.view, lineNumber, wantX);
 }
 
-/** `lineStep` from the cursor, at its curswant. */
 export function lineDelta(
   ctx: MotionContext,
   cursor: Cursor,

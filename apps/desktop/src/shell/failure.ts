@@ -1,16 +1,7 @@
 /**
- * The one place an unknown failure becomes something the shell can show.
- *
- * Everything that can fail — a rejected request to main, a push that arrived
- * malformed, a surface that would not start — arrives here and leaves as an
- * `AppError`, so no caller has to decide what a failure looks like. What
- * it says is decided where main's failures are (`model/failure.ts`): a page
- * and main word one failure alike, on the desktop and on the phone.
- *
- * What a page declines or could not do for a reason of its own it throws as a
- * `Refusal` (`model/refusal.ts`), as main does; one that needs a title or
- * buttons of its own is `operationFailed`. Any other error is the program's,
- * and the person is not drawn its words.
+ * The one place an unknown failure becomes something the shell can show, an
+ * `AppError`. What it says is decided where main's failures are
+ * (`model/failure.ts`).
  */
 
 import { Listeners } from "../model/listeners";
@@ -56,12 +47,10 @@ export function operationFailed(
   };
 }
 
-/** A file the page was asked to open that is not there, as main says it. */
 export function fileNotFoundError(path: string, detail = ""): AppError {
   return fileNotFound(path, detail).wire;
 }
 
-/** Any failure as the shell shows it. */
 export function toAppError(error: unknown): AppError {
   return wireIn(error) ?? errorWire(error);
 }
@@ -81,9 +70,8 @@ export function raise(
 /**
  * A page that stopped because one of its own components threw.
  *
- * Not `toAppError`'s catch-all: that one answers something that was asked.
- * A component that threw is a bug in this page, and its title says so. A
- * failure that carries its own words still says them.
+ * Not `toAppError`'s catch-all: that one answers something that was asked. A
+ * component that threw is a bug in this page, and its title says so.
  */
 export const PAGE_CRASH_SUMMARY = "このページでエラーが発生しました。";
 
@@ -139,7 +127,6 @@ export function failureNotice(error: unknown, summary?: string): Wording {
       };
 }
 
-/** What heads a failure whose detail is drawn under it (`failureTitle`), of any thrown value. */
 export function failureHeadline(error: unknown): string {
   return failureTitle(toAppError(error));
 }
@@ -156,12 +143,9 @@ export function worded<T>(asked: Promise<T>): Promise<T> {
 }
 
 /**
- * The root handler.
- *
- * Nothing in the App Shell catches its own errors to explain them. A render
- * that threw, a rejected promise nobody awaited, an event handler that blew up
- * — all of it arrives here, and the shell draws it in the one place it draws
- * every other failure. Installed once, from the page's entry point.
+ * Nothing in the App Shell catches its own errors to explain them: a rejected
+ * promise nobody awaited, an event handler that blew up — all of it arrives
+ * here.
  */
 type UnhandledListener = (error: AppError) => void;
 

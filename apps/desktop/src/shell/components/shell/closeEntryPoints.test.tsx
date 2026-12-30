@@ -1,21 +1,10 @@
 // @vitest-environment jsdom
 
 /**
- * Every control that closes a Workspace asks for the same thing.
- *
- * There used to be four ways in and they did not agree. The Sidebar's button
- * called main's one close, but read `closing-failed` first and dispatched a
- * different intent for it. The Unavailable pane's "Close" dispatched the raw
- * lifecycle intent, going around the worktree rule entirely — so closing an
- * unavailable worktree from the Sidebar deleted the folder and closing the
- * same workspace from the surface pane did not — and its failed-close action
- * was a fourth entry again. File ▸ Close Workspace went straight to the model
- * in main for the same reason.
- *
- * The rule these pin: the page never dispatches a lifecycle intent for a
- * close. It calls `closeWorkspace(workspaceId)`, whatever state the row is in,
- * and main decides everything else — whether the workspace is a worktree,
- * whether this is a first attempt or a retry, and what has to be asked first.
+ * Whatever state the row is in, a control calls `closeWorkspace(workspaceId)`,
+ * and main decides everything else: whether the workspace is a worktree,
+ * whether this is a retry, and what has to be asked first. A control with a way
+ * of its own would go around the worktree rule.
  */
 
 import { bareSnapshot } from "../../snapshot.fixture";
@@ -59,7 +48,6 @@ const UNAVAILABLE: Row = {
   close: { kind: "idle" },
 };
 
-/** The two facts a workspace row is drawn from. See `WorkspaceWire`. */
 interface Row {
   readonly state: WorkspaceStateWire;
   readonly close: CloseWire;
@@ -83,13 +71,9 @@ function snapshotWith(row: Row): AppSnapshotWire {
 }
 
 /**
- * The two controls, mounted against one context so they cannot differ.
- *
- * The surface half renders `Unavailable` rather than the whole viewport: the
- * viewport measures a rectangle for a native workbench view and builds
- * terminals, none of which jsdom has, and this is a test about which call a
- * button makes. What the viewport hands it is `closeWorkspace`, main's one
- * close — the same function the Sidebar is given here.
+ * The surface half renders `Unavailable` rather than the whole viewport, which
+ * measures a rectangle for a native workbench view and builds terminals, none
+ * of which jsdom has.
  */
 function mount(where: "sidebar" | "surface", row: Row) {
   const closeWorkspace = vi.fn();
@@ -107,10 +91,6 @@ function mount(where: "sidebar" | "surface", row: Row) {
     board: undefined,
     state: { status: "ready", snapshot: snapshotWith(row) },
   };
-  // Two pages, one close. The row is drawn on the `sidebar` view and the
-  // surface state on the window's own page, so the two are given the same
-  // `closeWorkspace` here for the same reason main gives them the same
-  // channel: "close this" has to mean one thing wherever it is asked.
   render(
     <ShellPageContext.Provider
       value={fakeOf<ShellPageValue>("ShellPageValue", value)}
@@ -132,15 +112,11 @@ function mount(where: "sidebar" | "surface", row: Row) {
       </SidebarContext.Provider>
     </ShellPageContext.Provider>,
   );
-  // The dispatch comes back beside the close because "the page sent a
-  // lifecycle intent instead" is the bug being pinned rather than an
-  // implementation detail. There is one sink now: the Sidebar used to have a
-  // second dispatch of its own, threaded in as a prop, and a control reaching
-  // for it was a close nobody watched.
+  // The dispatch comes back beside the close because a control that sent a
+  // lifecycle intent instead is the bug being pinned.
   return { closeWorkspace, dispatch };
 }
 
-/** Every close a control could have asked for, however it asked. */
 function closesAsked(mounted: ReturnType<typeof mount>): unknown[] {
   return [...mounted.closeWorkspace.mock.calls, ...mounted.dispatch.mock.calls];
 }

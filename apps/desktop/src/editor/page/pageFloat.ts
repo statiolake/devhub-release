@@ -1,102 +1,89 @@
 /**
- * The page's one float (`docs/language-servers.md` "Floats"): `K`'s hover, a
- * diagnostic, signature help, what a key could not do. It sits at a position
- * of the current window and is unfocused at first: the editor keeps the keys.
- * It goes by itself when that window changes, its buffer is edited, its
- * cursor moves or it scrolls elsewhere, and on `<Esc>`; else it stays at its
- * text, wherever its window is moved, resized or zoomed to (`follow`). What a
- * key could not do goes too once the buffer stands otherwise to its file: a
- * save refused is no longer so when its notice's button has saved.
- * Focused, a key it has no use for is the text's (`pass`). One a command opens is there once the
- * command is done, where its cursor ended (`]d`'s). How it is drawn is `Float.tsx`.
+ * The page's one float (`docs/language-servers.md` "Floats").
+ *
+ * What a key could not do goes too once the buffer stands otherwise to its
+ * file: a save refused is no longer so when its notice's button has saved.
  */
 
 import type { LayoutRect } from "../../model/geometry";
 import { plainMarkdown } from "../../model/markdownCode";
 import type { FloatAsk, FloatAbout } from "../core/languageFeatures";
-import { primaryOf, comparePos, type Key, type Pos } from "../core/types";
+import { primaryOf, posEquals, type Key, type Pos } from "../core/types";
 import { monaco } from "../monaco/load";
-import { isModified, type WindowId } from "../session/model";
+import { isModified } from "../session/model";
+import type { PageId } from "../../model/ids";
 import type { Mounted, EditorWindows } from "./editorWindows";
 import type { FloatPart } from "./floatParts";
 import type { EditorController } from "./controller";
 import type { PageChromeTarget } from "./pageChrome";
 
-/** What opens a float (`PageFloat.open`). */
 export interface FloatRequest extends Omit<FloatAsk, "markdown"> {
   readonly parts: readonly FloatPart[];
-  /** What a key could not do (`sayAtCursor`), as the buffer stood to its file. */
+  /** It says what a key could not do (`sayAtCursor`). */
   readonly cannot?: true;
 }
 
-/** An open float as the page draws it. */
 export interface FloatShown
   extends Required<Pick<FloatRequest, "parts" | "prefer">> {
   /** The text cell it is about, in the page's pixels. */
   readonly anchor: LayoutRect;
-  /** Where its window's text begins, in the page's pixels: under the window's path. */
+  /**
+   * Where its window's text begins, under the window's path, in the page's
+   * pixels.
+   */
   readonly top: number;
   readonly focused: boolean;
 }
 
 /**
- * Where a float may go: the page, from the top of its own window's text
- * down. A line with no room over it has its float under it; the float never
- * stands over the window's path.
+ * From the top of its own window's text down: the float never stands over the
+ * window's path.
  */
 export function floatArea(page: LayoutRect, shown: FloatShown): LayoutRect {
   const y = Math.max(page.y, shown.top);
   return { ...page, y, height: Math.max(0, page.y + page.height - y) };
 }
 
-/** The open float: where it was opened and what closes it. */
 interface OpenFloat {
   readonly request: FloatRequest;
   readonly m: Mounted;
-  /** What the window was when it opened: an edit or a move of the cursor closes it. */
+  /** Of its window's text and cursor when it opened. */
   readonly version: number;
   readonly head: Pos;
-  /** Where its window was scrolling to when it opened: a scroll to anywhere else closes it. */
+  /** Where its window was scrolling to when it opened. */
   readonly scrollTo: number;
-  /** How its buffer stood to its file, for what a key could not do: another standing closes it. */
+  /**
+   * Of what a key could not do only: how its buffer stood to its file when it
+   * opened.
+   */
   readonly standing: string | undefined;
   focused: boolean;
   readonly scroll: monaco.IDisposable;
 }
 
-/** What the float needs of the controller (`EditorController.floatTarget`). */
 export interface PageFloatTarget
   extends Pick<EditorController, "session" | "current" | "focus"> {
-  readonly mounted: ReadonlyMap<WindowId, Mounted>;
+  readonly mounted: ReadonlyMap<PageId, Mounted>;
   /** A command runs: its cursors and scroll are not yet where they will be. */
   readonly running: boolean;
-  /** Whether `window` is drawn in its place. */
   readonly drawn: EditorWindows["drawn"];
-  /** Where `element` is in the page, in its pixels. */
   readonly rectIn: PageChromeTarget["rectIn"];
   changed(): void;
-  /** The float is elsewhere in the page: drawn again. */
   redraw(): void;
-  /** Keys typed in the float that are the text's. */
   type(keys: readonly Key[]): void;
 }
 
 export class PageFloat {
   private now: OpenFloat | undefined;
-  /** What the running command opens, once it is done (`check`). */
+  /** What the running command opens once it is done. */
   private asked: Pick<OpenFloat, "m" | "request"> | undefined;
 
   constructor(private readonly editor: PageFloatTarget) {}
 
-  /** Whether an open float has the keys. */
   get focused(): boolean {
     return this.now?.focused === true;
   }
 
-  /**
-   * Open a float at a position of the current window, unfocused, in place
-   * of an open one.
-   */
   open(request: FloatRequest): void {
     this.close();
     const m = this.editor.current();
@@ -134,7 +121,6 @@ export class PageFloat {
     this.follow(this.now, JSON.stringify(this.shown()?.anchor));
   }
 
-  /** Whether `m`'s buffer has changes, and whether they are in conflict with the disk's. */
   private standing({ buffer }: Mounted): string {
     const entry = this.editor.session.buffers.get(buffer);
     return JSON.stringify([
@@ -144,10 +130,10 @@ export class PageFloat {
   }
 
   /**
-   * Each frame while it is open: it is drawn where its text is now. A pane
-   * that glides to its place, is zoomed, resized or moved, and the scroll
-   * that is still bringing the text all move it, and no event tells of every
-   * one of them. Text no longer in its window takes it along: it closes.
+   * Looks each frame while the float is open: a pane that glides to its place,
+   * is zoomed, resized or moved, and the scroll that is still bringing the text
+   * all move it, and no event tells of every one of them. Text no longer in its
+   * window takes it along: it closes.
    */
   private follow(open: OpenFloat, was: string | undefined): void {
     const view = open.m.host.ownerDocument.defaultView;
@@ -175,7 +161,6 @@ export class PageFloat {
     });
   }
 
-  /** What a key could not do, said at `m`'s cursor, as VS Code says "No definition found". */
   sayAtCursor(m: Mounted, text: string): void {
     if (this.editor.session.current !== m.window) return;
     const set = m.engine.cursors;
@@ -189,8 +174,8 @@ export class PageFloat {
   }
 
   /**
-   * Give the open float the keys: `K` again, only one of `about`; a press in
-   * it, whatever it is. False when it is not one, or none is open.
+   * Only a float of one of `about` (`K` again), or whatever it is (a press in
+   * it). False when it is not one, or none is open.
    */
   focus(about?: readonly FloatAbout[]): boolean {
     const open = this.now;
@@ -203,7 +188,6 @@ export class PageFloat {
     return true;
   }
 
-  /** Close the float, if one is open; the keys go back to the editor. */
   close(): void {
     this.asked = undefined;
     const open = this.now;
@@ -214,16 +198,14 @@ export class PageFloat {
     if (open.focused) this.editor.focus();
   }
 
-  /** Keys the focused float has no use for: it goes, and they are typed in the text. */
   pass(keys: readonly Key[]): void {
     this.close();
     this.editor.type(keys);
   }
 
   /**
-   * After a command: the float it asked for opens; one there before stays
-   * only while its window, text and cursor are as they were (and, of what a
-   * key could not do, how the buffer stands to its file).
+   * After a command: the float it asked for opens; one there before stays only
+   * while its window, text and cursor are as they were.
    */
   check(): void {
     const { asked } = this;
@@ -244,12 +226,12 @@ export class PageFloat {
         open.standing !== this.standing(open.m)) ||
       (open.request.follows !== true &&
         (open.m.model.getVersionId() !== open.version ||
-          comparePos(head, open.head) !== 0))
+          !posEquals(head, open.head)))
     )
       this.close();
   }
 
-  /** The open float with its anchor in the page, or none when its window is not drawn. */
+  /** None when its window is not drawn. */
   shown(): FloatShown | undefined {
     const open = this.now;
     if (open === undefined || !this.editor.drawn(open.m.window))

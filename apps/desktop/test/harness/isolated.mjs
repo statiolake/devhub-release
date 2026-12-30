@@ -11,19 +11,19 @@ import { pathToFileURL } from "node:url";
 import { PROFILE_ENVIRONMENT_VARIABLE } from "../../src/model/profile.ts";
 import { APP, passes } from "./passed.mjs";
 
-/** The directories of a run whose everything is under `root`. */
 export function isolatedPaths(root) {
   return {
     home: join(root, "home"),
     config: join(root, "config"),
     state: join(root, "state"),
     tmux: join(root, "tmux"),
+    temp: root,
   };
 }
 
 /**
- * The environment of a DevHub of `profile` in `paths`. The profile names its
- * tmux socket and its data directories (`model/profile.ts`).
+ * The profile names the tmux socket and the data directories
+ * (`model/profile.ts`).
  */
 export function isolatedEnvironment(paths, profile, source = process.env) {
   const env = {};
@@ -37,6 +37,7 @@ export function isolatedEnvironment(paths, profile, source = process.env) {
     XDG_DATA_HOME: join(paths.home, ".local", "share"),
     XDG_CACHE_HOME: join(paths.home, ".cache"),
     TMUX_TMPDIR: paths.tmux,
+    TMPDIR: paths.temp,
     [PROFILE_ENVIRONMENT_VARIABLE]: profile,
   });
 }

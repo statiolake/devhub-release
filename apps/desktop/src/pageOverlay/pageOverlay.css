@@ -1,14 +1,13 @@
 /*
- * A browser page's overlay (`PageOverlayApp.tsx`): DevHub's own view over a
- * page an Agent operates (`main/browser/tabViews.ts`, rule e). Its ground is
- * clear — nothing paints the body — so only what it draws is seen over the
- * page. The note and its button are the pane's (`pageHost.css`).
+ * A browser page's overlay (`PageOverlayApp.tsx`). Its ground is clear —
+ * nothing paints the body — so only what it draws is seen over the page. The
+ * note and its button are the pane's (`pageHost.css`).
  */
 
-/* The guard: the whole overlay takes every press, scroll and drag, so the
-   page hears none. Nothing of it is drawn over the page until the person
-   reaches for it; then, at its foot, who has it and the take-over, as a
-   float that arrives in place. */
+/*
+ * The guard: nothing of it is drawn over the page until the person reaches for
+ * it; then its note, at its foot, as a float that arrives in place.
+ */
 .browser-guard {
   position: absolute;
   inset: 0;
@@ -32,9 +31,10 @@
   opacity: 1;
 }
 
-/* The Agent's cursor and the comment pins, under the guard's note: they
-   take no input of their own. The colours are the cursor's own, not the
-   theme's: it reads on any page. */
+/*
+ * Under the guard's note. The colours are the cursor's own, not the theme's: it
+ * reads on any page.
+ */
 .browser-overlay {
   position: absolute;
   inset: 0;
@@ -54,7 +54,6 @@
 .browser-agent-cursor {
   left: 0;
   top: 0;
-  /* The drawing states its own size (`PageOverlayApp.tsx`). */
   line-height: 0;
   transition-property: transform;
   transition-timing-function: var(--ease-standard);

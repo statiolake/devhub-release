@@ -1,13 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * A page's notices (`registry.ts`): the page declares its whole set by
- * key, and the document tells it whole through its bridge. The same key
- * updates in place, a key no longer declared is resolved, a press runs the
- * page's latest closure, and a notice with nowhere to be said throws or is
- * reported rather than vanishing.
- */
-
 import { hushed } from "../../model/console.testKit";
 import { loopTurn } from "../../model/waiting.testKit";
 import "@testing-library/jest-dom/vitest";
@@ -43,7 +35,7 @@ afterEach(() => {
   resetPageNotices();
 });
 
-/** A document's bridge: what it was told, and a press from where it was said. */
+/** What the document told, and a press from where it was said. */
 function outlet() {
   const told: (readonly PageNoticeSaidWire[])[] = [];
   let pressed: ((press: PageNoticePressWire) => void) | undefined;
@@ -283,7 +275,6 @@ describe("a page's notices", () => {
     expect(latest).toHaveBeenCalledTimes(1);
     said.press({ page: "page:w:agent:a", key: "k", press: "close" });
     expect(close).toHaveBeenCalledTimes(1);
-    // A press on a notice resolved since answers nothing.
     said.press({ page: "page:w:agent:a", key: "gone", press: 0 });
     expect(latest).toHaveBeenCalledTimes(1);
   });

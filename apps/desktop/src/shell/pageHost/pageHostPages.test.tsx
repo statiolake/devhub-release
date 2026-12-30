@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 
-/**
- * An extension's page at its place in a Workspace's tree: opened while
- * placed, drawn by the Editor's page renderer and given the keys while its
- * place is on screen.
- */
-
-import type { PageId } from "../../model/pageId";
-import { aWorkspaceId, aPageId } from "../../model/ids.testKit";
+import type { ChildIdentity } from "../../model/windowLayout";
+import {
+  aWorkspaceId,
+  aPageId,
+  anExtension,
+  aPaneId,
+} from "../../model/ids.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
   act as react,
@@ -29,6 +28,8 @@ import {
   resetKeyboardForTests,
 } from "../window/keyboard";
 import { fakeOf } from "../../model/fake.testKit";
+import { usePageMarks } from "../pageMarks";
+import { StatusPage } from "../statusBar/registry";
 
 let started = 0;
 /** Main's word of the UI host, as the area hears it. */
@@ -79,7 +80,11 @@ afterEach(cleanup);
 describe("an extension's page in a pane", () => {
   it("is open while placed, starting the extension, and closed when its place goes", () => {
     const drawn = draw(
-      <ExtensionPageFrame repository="me/lazy" title="Lazy" visible={false} />,
+      <ExtensionPageFrame
+        repository={anExtension("me/lazy")}
+        title="Lazy"
+        visible={false}
+      />,
     );
     expect(started).toBe(1);
     const page = pageHostSurface(AREA).pages.get("me/lazy");
@@ -88,7 +93,11 @@ describe("an extension's page in a pane", () => {
     expect(page?.shown).toBe(false);
     expect(document.querySelector(".page-host-page")).toBeNull();
     drawn.rerender(
-      <ExtensionPageFrame repository="me/lazy" title="Lazy" visible />,
+      <ExtensionPageFrame
+        repository={anExtension("me/lazy")}
+        title="Lazy"
+        visible
+      />,
     );
     expect(page?.shown).toBe(true);
     const host = document.querySelector(".page-host-page");
@@ -96,12 +105,20 @@ describe("an extension's page in a pane", () => {
     // Off screen and back: the same element, so a frame in it is not loaded
     // again.
     drawn.rerender(
-      <ExtensionPageFrame repository="me/lazy" title="Lazy" visible={false} />,
+      <ExtensionPageFrame
+        repository={anExtension("me/lazy")}
+        title="Lazy"
+        visible={false}
+      />,
     );
     expect(page?.shown).toBe(false);
     expect(document.querySelector(".page-host-page")).toBe(host);
     drawn.rerender(
-      <ExtensionPageFrame repository="me/lazy" title="Lazy" visible />,
+      <ExtensionPageFrame
+        repository={anExtension("me/lazy")}
+        title="Lazy"
+        visible
+      />,
     );
     expect(page?.shown).toBe(true);
     expect(document.querySelector(".page-host-page")).toBe(host);
@@ -109,14 +126,57 @@ describe("an extension's page in a pane", () => {
     expect(pageHostSurface(AREA).pages.has("me/lazy")).toBe(false);
   });
 
+  it("wears its badge under its place's key until its part or its place is gone", () => {
+    let marks: ReturnType<typeof usePageMarks> = new Map();
+    function Marks() {
+      marks = usePageMarks();
+      return null;
+    }
+    const badge = () => marks.get("the-place")?.badge;
+    const watching = render(<Marks />);
+    const drawn = draw(
+      <StatusPage.Provider value="the-place">
+        <ExtensionPageFrame
+          repository={anExtension("me/worn")}
+          title="Worn"
+          visible={false}
+        />
+      </StatusPage.Provider>,
+    );
+    const page = pageHostSurface(AREA).pages.get("me/worn")!;
+    const wear = (text: string | undefined) => {
+      react(() => {
+        page.setBadge(text);
+      });
+    };
+    wear("3");
+    expect(badge()).toBe("3");
+    wear(undefined);
+    expect(badge()).toBeUndefined();
+    wear("<b>x</b>");
+    expect(badge()).toBe("<b>x</b>");
+    react(() => {
+      page.failed({ detail: "終了しました" });
+    });
+    expect(badge()).toBeUndefined();
+    wear("4");
+    drawn.unmount();
+    expect(marks.has("the-place")).toBe(false);
+    watching.unmount();
+  });
+
   it("drawn in a second place under an id of its own (a status item's card), is a page of its own: closing it leaves the pane's open", () => {
     const pane = draw(
-      <ExtensionPageFrame repository="me/two" title="Two" visible={false} />,
+      <ExtensionPageFrame
+        repository={anExtension("me/two")}
+        title="Two"
+        visible={false}
+      />,
     );
     const card = render(
       <InArea>
         <ExtensionPageFrame
-          repository="me/two"
+          repository={anExtension("me/two")}
           id="status:me/two"
           title="Two"
           visible
@@ -133,7 +193,13 @@ describe("an extension's page in a pane", () => {
   });
 
   it("whose UI host is down says why instead of waiting, and 再試行 asks for the host and waits again", () => {
-    draw(<ExtensionPageFrame repository="me/down" title="Down" visible />);
+    draw(
+      <ExtensionPageFrame
+        repository={anExtension("me/down")}
+        title="Down"
+        visible
+      />,
+    );
     expect(screen.getByRole("status")).toHaveTextContent("Down を起動中…");
     react(() => {
       hostState({ roles: ["ui"], state: "down", message: "終了しました" });
@@ -147,7 +213,13 @@ describe("an extension's page in a pane", () => {
   });
 
   it("on screen: drawn, shown, and its keys the page's", () => {
-    draw(<ExtensionPageFrame repository="me/pager" title="Pager" visible />);
+    draw(
+      <ExtensionPageFrame
+        repository={anExtension("me/pager")}
+        title="Pager"
+        visible
+      />,
+    );
     const page = pageHostSurface(AREA).pages.get("me/pager")!;
     expect(page.shown).toBe(true);
     expect(screen.getByRole("status")).toHaveTextContent("Pager を起動中…");
@@ -177,7 +249,13 @@ describe("an extension's page in a pane", () => {
   it("marks what its keys act on only while it has them, and a press of its button brings them", () => {
     const other = document.createElement("textarea");
     document.body.append(other);
-    draw(<ExtensionPageFrame repository="me/bar" title="Bar" visible />);
+    draw(
+      <ExtensionPageFrame
+        repository={anExtension("me/bar")}
+        title="Bar"
+        visible
+      />,
+    );
     react(() => {
       pageHostSurface(AREA)
         .pages.get("me/bar")!
@@ -206,29 +284,34 @@ describe("an extension's page in a pane", () => {
     const other = document.createElement("div");
     other.append(field);
     document.body.append(other);
-    const pane = (page: PageId) =>
-      ({
-        kind: "page",
-        workspaceId: aWorkspaceId("w"),
-        of: "page",
-        page,
-        pane: page,
-      }) as const;
+    const pane = (name: string): ChildIdentity => ({
+      kind: "page",
+      workspaceId: aWorkspaceId("w"),
+      paneId: aPaneId(`pane-${name}`),
+      page: {
+        id: aPageId(name),
+        content: { kind: "extension", extension: anExtension(`me/${name}`) },
+      },
+    });
     const drawn = draw(
       <ExtensionPageFrame
-        repository="me/pager"
+        repository={anExtension("me/pager")}
         title="Pager"
         visible={false}
       />,
     );
-    registerRegion(pane(aPageId("1")), other);
-    registerRegion(pane(aPageId("2")), drawn.container);
-    place({ identity: pane(aPageId("1")), sequence: 1 });
+    registerRegion(pane("other"), other);
+    registerRegion(pane("pager"), drawn.container);
+    place({ identity: pane("other"), sequence: 1 });
     drawn.rerender(
-      <ExtensionPageFrame repository="me/pager" title="Pager" visible />,
+      <ExtensionPageFrame
+        repository={anExtension("me/pager")}
+        title="Pager"
+        visible
+      />,
     );
     expect(field).toHaveFocus();
-    place({ identity: pane(aPageId("2")), sequence: 2 });
+    place({ identity: pane("pager"), sequence: 2 });
     expect(document.querySelector(".page-host-page")).toHaveFocus();
     resetKeyboardForTests();
     other.remove();
@@ -238,10 +321,18 @@ describe("an extension's page in a pane", () => {
     draw(
       <>
         <div id="one">
-          <ExtensionPageFrame repository="me/one" title="One" visible />
+          <ExtensionPageFrame
+            repository={anExtension("me/one")}
+            title="One"
+            visible
+          />
         </div>
         <div id="two">
-          <ExtensionPageFrame repository="me/two" title="Two" visible />
+          <ExtensionPageFrame
+            repository={anExtension("me/two")}
+            title="Two"
+            visible
+          />
         </div>
       </>,
     );
@@ -262,7 +353,13 @@ describe("an extension's page in a pane", () => {
       asked.push(request);
       return Promise.resolve(-1);
     };
-    draw(<ExtensionPageFrame repository="me/pager" title="Pager" visible />);
+    draw(
+      <ExtensionPageFrame
+        repository={anExtension("me/pager")}
+        title="Pager"
+        visible
+      />,
+    );
     const page = pageHostSurface(AREA).pages.get("me/pager")!;
     react(() => {
       page.rendered([
@@ -319,7 +416,13 @@ describe("an extension's page in a pane", () => {
     surface.event = (_page, event) => events.push(event);
     // There is no UI host here: the part at the other end hears all the same.
     surface.hears = () => true;
-    draw(<ExtensionPageFrame repository="me/pager" title="Pager" visible />);
+    draw(
+      <ExtensionPageFrame
+        repository={anExtension("me/pager")}
+        title="Pager"
+        visible
+      />,
+    );
     const page = pageHostSurface(AREA).pages.get("me/pager")!;
     react(() => {
       page.rendered([

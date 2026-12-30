@@ -1,6 +1,6 @@
+import { aTaskId, aTaskNumber } from "./ids.testKit.js";
 import { itemAt, knownItem } from "./github.testKit.js";
 import { linkName, type KnownItem, linkId } from "./github.js";
-import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
   cardClassOf,
@@ -18,7 +18,8 @@ const P = (n: number) => `https://github.com/acme/app/pull/${String(n)}`;
 
 const made = (issue: string | undefined) =>
   createTask(
-    taskId(1),
+    aTaskId(1),
+    aTaskNumber(1),
     { title: "x", ...(issue === undefined ? {} : { issue: itemAt(issue) }) },
     0,
   );
@@ -32,7 +33,6 @@ describe("a task's card tree", () => {
     expect(tree.issue).toBe(I(1));
     expect(tree.prs).toEqual([P(10), P(20)].map(linkId));
     expect(tree.cards).toEqual([I(1), P(10), P(20)].map(linkId));
-    // Only the Issue is judged.
     expect(tree.roots).toEqual([I(1)]);
   });
 
@@ -45,7 +45,12 @@ describe("a task's card tree", () => {
   });
 
   it("gets its pull requests from syncPulls and task link, and never an Issue later", () => {
-    const task = createTask(taskId(1), { title: "x", issue: itemAt(I(1)) }, 0);
+    const task = createTask(
+      aTaskId(1),
+      aTaskNumber(1),
+      { title: "x", issue: itemAt(I(1)) },
+      0,
+    );
     const synced = syncPulls(task, [itemAt(P(10)), itemAt(P(10))], 1);
     expect(synced.pulls).toEqual([itemAt(P(10))]);
     expect(synced.premiseRev).toBe(task.premiseRev + 1);
@@ -56,12 +61,12 @@ describe("a task's card tree", () => {
     expect(() => checkPullUrl(I(2))).toThrow(
       /GitHub の pull request の URL ではありません/u,
     );
-    const bare = createTask(taskId(2), { title: "y" }, 0);
+    const bare = createTask(aTaskId(2), aTaskNumber(2), { title: "y" }, 0);
     expect(() => linkPull(bare, itemAt(P(10)), 1)).toThrow(
       /には Issue がない/u,
     );
     expect(() => syncPulls(bare, [itemAt(P(10))], 1)).toThrow(
-      /には Issue がありません/u,
+      /には Issue がないので/u,
     );
   });
 });
@@ -77,8 +82,6 @@ describe("card classes, and the task's state from them", () => {
       "closed",
     );
     expect(cardClassOf(card({ lane: "Blocked" }))).toBe("workable");
-    // A card's facts carry no assignment: someone else's open Issue is
-    // workable until a workflow state says otherwise.
     expect(
       cardClassOf({
         ...card({}),
@@ -97,18 +100,15 @@ describe("card classes, and the task's state from them", () => {
     expect(cardsStateOf(["closed", undefined])).toEqual({ kind: "unknown" });
     expect(cardsStateOf(["workable", undefined])).toEqual({ kind: "workable" });
     expect(cardsStateOf([])).toEqual({ kind: "none" });
-    // Every card closed is no hold: the task is driven toward Done.
     expect(cardsStateOf(["closed", "closed"])).toEqual({ kind: "closed" });
   });
 
   it("makes a held or blocked task 待機 with its reason, and leaves a task with no cards as it was", () => {
-    // The loop's `is_waiting()`: the cards' hold, when they hold it.
     const of = (cards: CardsState) =>
       taskStateWords(taskStateOf(taskMoment({ cards })));
     const alone = taskStateWords(taskStateOf(taskMoment()));
     for (const kind of ["none", "workable", "closed"] as const)
       expect(of({ kind })).toBe(alone);
-    // A hold is a paused workflow state's, said by the state's own name.
     expect(of({ kind: "held", state: "レビュー中" })).toBe("待機 (レビュー中)");
     expect(of({ kind: "blocked" })).toBe("待機 (ブロック中)");
   });

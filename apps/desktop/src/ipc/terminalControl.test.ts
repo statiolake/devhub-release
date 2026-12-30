@@ -3,7 +3,7 @@ import { controlArgv } from "../main/terminal/attachments.js";
 import { PAGE_SURFACE_PREFIX } from "./terminal.js";
 import { validateControlRequest } from "./terminalControl.js";
 
-const SURFACE = `${PAGE_SURFACE_PREFIX}0b7c8e2a-4f1d-4c3e-9a6b-2d5e8f1a3c4b:rabcd1234`;
+const SURFACE = `${PAGE_SURFACE_PREFIX}0b7c8e2a-4f1d-4c3e-9a6b-2d5e8f1a3c4b`;
 const identity = {
 	surfaceKey: SURFACE,
 	attachmentId: "0123456789abcdef0123456789abcdef",

@@ -207,7 +207,6 @@ describe("a control with arrows of its own", () => {
   });
 });
 
-/** A key pressed, alone unless said. */
 const pressed = (key: string, more: KeyboardEventInit = {}) =>
   new KeyboardEvent("keydown", { key, ...more });
 

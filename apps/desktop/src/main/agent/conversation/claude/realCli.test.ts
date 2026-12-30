@@ -4,21 +4,17 @@
  * the API. It costs a few haiku requests, so CI and `pnpm test:local` skip
  * it.
  *
- * It pins the AskUserQuestion decline: the person declines with the text
- * form left empty, and the next turn must still reach the API. An empty deny
- * message used to leave an `is_error` tool_result with empty content in the
- * session, which the API refused with a 400 on every later request.
+ * It pins the AskUserQuestion decline: the person declines with the text form
+ * left empty, and the next turn must still reach the API.
  */
 
 import { needs } from "../../../../model/needs.testKit.js";
 import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CLAUDE_STRUCTURED_FLAGS } from "./argv.js";
 import { ClaudeAdapter } from "./adapter.js";
 import { aSend } from "../commands.testKit.js";
+import { makeTempDir } from "../../../../model/temp.testKit.js";
 
 const CLAUDE = process.env.DEVHUB_REAL_CLAUDE;
 
@@ -32,7 +28,7 @@ describe(
 	() => {
 		it("goes on after the person declines AskUserQuestion without words", async () => {
 			const adapter = new ClaudeAdapter("real");
-			const cwd = mkdtempSync(join(tmpdir(), "devhub-real-claude-"));
+			const cwd = makeTempDir("devhub-real-claude-");
 			const child = spawn(
 				CLAUDE!,
 				[...CLAUDE_STRUCTURED_FLAGS, "--model", "haiku"],

@@ -1,7 +1,6 @@
 /* ---- the command line: one place for every line (`lineLayer.ts`) ----------
-   The top of the window, where its sheets drop, over everything, a notice
-   too, with nothing dimmed: what a line previews (`:s`, a search's
-   matches) stays in sight. Whatever opened it, it is here. */
+   Over everything, a notice too, with nothing dimmed: what a line previews
+   (`:s`, a search's matches) stays in sight. */
 
 .devhub-command-line-layer {
   position: fixed;
@@ -20,9 +19,7 @@
 }
 
 /* The line is the picker (`docs/design-language.md`, "Picker and command
-   line"): the float is the field and the list, every picker's one width
-   (`--picker-width`) whatever is typed; a command's meaning is the completion menu's details, beside the
-   menu. No box and no edge inside it. */
+   line"). */
 .devhub-editor-cmdline {
   position: relative;
   display: flex;
@@ -38,8 +35,8 @@
   align-items: center;
   gap: var(--space-2);
   min-height: var(--row-height-double);
-  /* The picker's input: on the gutter, the prompt in the 16 column, so the
-     line starts on the rows' label line (40). */
+  /* The prompt in the 16 column, so the line starts on the rows' label line
+     (40). */
   padding: 0 var(--gutter);
 }
 
@@ -53,8 +50,7 @@
   color: var(--tertiary);
 }
 
-/* The line: one line of the Editor's own component (`lineEditor.ts`), as
-   high as one of its lines. */
+/* One line of the Editor's own component (`lineEditor.ts`). */
 .devhub-editor-cmdline-line {
   flex: 1;
   min-width: 0;
@@ -66,10 +62,9 @@
   --vscode-editorGutter-background: var(--raised);
 }
 
-/* The completion menu hangs under the line's own line, inside the field:
-   it is dropped below the field (`--cmdline-menu-drop`, measured by
-   `CommandLine.tsx`) and `--space-1` clear of it, so its rounded surface
-   never touches the line's. Its details follow it (`fitDetails`). */
+/* The completion menu is dropped below the field (`--cmdline-menu-drop`,
+   measured by `CommandLine.tsx`), so its rounded surface never touches the
+   line's. Its details follow it (`fitDetails`). */
 .devhub-editor-cmdline .monaco-editor .suggest-widget {
   margin-top: calc(var(--cmdline-menu-drop, 0px) + var(--space-1));
 }
@@ -92,8 +87,7 @@
   color: var(--severity-error);
 }
 
-/* Why the line typed failed, under the field: said in the float, with the
-   error's mark before it and no edge of its own. */
+/* Why the line typed failed, under the field. */
 .devhub-editor-cmdline-note {
   padding: var(--space-2) var(--gutter);
   font-size: var(--text-small);
@@ -122,8 +116,6 @@
   list-style: none;
 }
 
-/* A row is the one row (`.mac-list-row`): the line in the code role, what
-   the command does beside it, its key at the end. */
 .devhub-editor-cmdline-row {
   display: flex;
   align-items: center;

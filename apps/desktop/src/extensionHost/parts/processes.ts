@@ -1,29 +1,6 @@
 /**
- * A machine or toolchain host's parts (`docs/extensions.md`,
- * "Activation and processes"): one process per part instance, the host
- * program run with `--part` by the place's Node under the part's seat belt
- * (`flags.ts`), over Node IPC.
- *
- * - **Its environment is the host's**: main starts a host in the place's
- *   login environment (`environment()`), so a part, and what it runs with
- *   `std/exec`, has the login one too. On this Mac the Node is Electron's,
- *   so `ELECTRON_RUN_AS_NODE=1` is set for the part alone; the part takes it
- *   out of its own environment at once (`runner.ts`), as the host does.
- * - **Every message goes to the broker**: a part's `ext/*` and `part/call`
- *   are sent on the host's port to the UI host with the part's extension and
- *   role put in by the host, never taken from the part.
- * - **A crash** (a process that ends without being stopped) is told to the
- *   broker (`part/exited`) with its last lines of output; the broker applies
- *   the restart rule.
- * - **Stop**: `deactivate`, then the process is killed 5 s later if it has
- *   not ended. A host that ends stops every part first (`stopAll`), and a
- *   part whose host is gone (its IPC channel closed) ends itself.
- * - **Its paths are canonical** on its machine (`placed`): the host program,
- *   the extension's directory, its `main`, the folder and `${git}`. Node's
- *   permission model refuses the part a `readlink` of a link above what it
- *   was granted, and loading a module reads its path's links: a home behind
- *   a symlink (`/home` → `/var/home`, or a Mac's `/var` → `/private/var`)
- *   would end every part before its `activate`.
+ * A machine or toolchain host's parts (`docs/extensions.md`, "Activation and
+ * processes"). The broker applies the restart rule.
  */
 
 import { stderrEnd } from "../../model/programSaid.js";
@@ -68,7 +45,13 @@ function canonical(path: string): string {
   }
 }
 
-/** The part's paths as its machine resolves them (see the top). */
+/**
+ * The part's paths without links, as every path given to it is: Node's
+ * permission model refuses the part a `readlink` of a link above what it was
+ * granted, and loading a module reads its path's links, so a home behind a
+ * symlink (`/home` → `/var/home`, or a Mac's `/var` → `/private/var`) would end
+ * every part before its `activate`.
+ */
 function placed(init: PartInit): PartInit {
   return {
     ...init,
@@ -104,7 +87,7 @@ export function ipcChannel(end: {
 }
 
 export interface PartProcessesOptions {
-  /** The host program (`process.argv[1]`): a part is it run with `--part`. */
+  /** `process.argv[1]`. */
   readonly hostProgram: string;
   /** The place's Node (`process.execPath`). */
   readonly execPath: string;
@@ -131,7 +114,6 @@ export class PartProcesses {
     this.#options = options;
   }
 
-  /** The host's port to the UI host: the broker's messages to its parts. */
   attachBroker(broker: RpcPeer): void {
     this.#broker = broker;
     broker.handle("part/start", (params) => this.start(params));
@@ -145,23 +127,22 @@ export class PartProcesses {
     });
   }
 
-  /** Start a part's process and run its `activate`. */
   async start(params: PartStartParams): Promise<null> {
     const { node } = params;
     const init = placed(params.init);
+    const name = partOf(init.role, init.extension.name);
+    const root = init.root ?? init.extension.directory;
     const hostProgram = canonical(this.#options.hostProgram);
     const address: PartAddress = {
       repository: init.extension.repository,
       role: init.role,
     };
     if (this.#parts.has(partKey(address))) {
-      throw refused(
-        `${partOf(init.role, init.extension.name)} is already running here`,
-      );
+      throw refused(`${name} is already running here`);
     }
     const execArgv = permissionArguments(node, {
       extension: init.extension.directory,
-      root: init.root ?? init.extension.directory,
+      root,
       hostProgram: dirname(hostProgram),
       git:
         init.root !== undefined && node.fs.read.includes(GIT_DIRECTORIES)
@@ -174,13 +155,12 @@ export class PartProcesses {
       execPath: this.#options.execPath,
       execArgv,
       env,
-      cwd: init.root ?? init.extension.directory,
+      cwd: root,
       stdio: ["ignore", "pipe", "pipe", "ipc"],
       // A process group of its own: the host's group is ended with
       // SIGTERM when DevHub lets go of it (`streamRun.ts`), and the part
-      // is stopped by its host (`deactivate`, then the kill) rather than
-      // by that signal. A host that is gone closes its IPC channel, which
-      // ends the part (`runner.ts`).
+      // is stopped by its host (`deactivate`, then the kill) rather than by
+      // that signal.
       detached: true,
       serialization: "json",
     });
@@ -191,7 +171,7 @@ export class PartProcesses {
     child.stdout?.setEncoding("utf8").on("data", keep);
     child.stderr?.setEncoding("utf8").on("data", keep);
     const rpc = new RpcPeer(ipcChannel(child), {
-      name: partOf(init.role, init.extension.name),
+      name,
       anomaly: (text) => this.#options.log("warn", text),
       timeoutMs: PART_CALL_TIMEOUT_MS,
     });
@@ -216,7 +196,7 @@ export class PartProcesses {
       child.on("error", (error) => {
         this.#options.log(
           "error",
-          `${partOf(init.role, init.extension.name)} could not be ${child.pid === undefined ? "started" : "reached"}: ${failureText(error)}`,
+          `${name} could not be ${child.pid === undefined ? "started" : "reached"}: ${failureText(error)}`,
         );
         // A fork that never ran opens no channel and never exits (its
         // program or its folder is gone): over now, so its activation fails
@@ -242,13 +222,12 @@ export class PartProcesses {
       running.stopping = true;
       child.kill("SIGKILL");
       throw refused(
-        `${partOf(init.role, init.extension.name)} did not activate: ${failureText(failure)}${lastSaid(output)}`,
+        `${name} did not activate: ${failureText(failure)}${lastSaid(output)}`,
       );
     }
     return null;
   }
 
-  /** `deactivate`, then the process killed 5 s later if it is still there. */
   async stop(address: PartAddress): Promise<null> {
     const running = this.#parts.get(partKey(address));
     if (running === undefined) return null;
@@ -256,7 +235,6 @@ export class PartProcesses {
     return null;
   }
 
-  /** Every part stops: the host is ending. */
   async stopAll(): Promise<void> {
     await Promise.all(
       [...this.#parts.values()].map((running) => this.#stop(running)),
@@ -301,7 +279,10 @@ export class PartProcesses {
     return this.#target(params).rpc.request("part/event", params);
   }
 
-  /** A part's own messages, to the broker with its address put in. */
+  /**
+   * A part's own messages, to the broker with its address put in here, never
+   * taken from the part.
+   */
   #relay(running: Running): void {
     const { rpc, address } = running;
     const broker = (): RpcPeer => {

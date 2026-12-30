@@ -1,9 +1,6 @@
 import { NOT_A_MEMBER } from "../../../../model/group.js";
 import { sessionId } from "../../../../model/ids.js";
 import { agentAs } from "../../../../model/agents.testKit.js";
-/**
- * `devhub --tell group ask|show` (`docs/group-chat.md`).
- */
 
 import { aWorkspaceId, anAgentId } from "../../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
@@ -16,11 +13,13 @@ import { parsePaneOrigin } from "../../../../model/paneOrigin.js";
 import { agent, workspace, coordinator, setup } from "../service.testKit.js";
 
 describe("the group chat from the command line (docs/group-chat.md)", () => {
-	const A = anAgentId("aaaa1111-0000");
+	const A = anAgentId("aaaa1111-0000-4000-8000-000000000000");
 
-	const B = anAgentId("dddd4444-0000");
+	const B = anAgentId("dddd4444-0000-4000-8000-000000000000");
 
-	const asA = parsePaneOrigin(`local\tw1\t${A}`);
+	const asA = parsePaneOrigin(
+		`local\tf0000000-0000-4000-8000-000000000001\t${A}`,
+	);
 
 	function grouped() {
 		const { service, ports, conversation } = setup();
@@ -38,7 +37,7 @@ describe("the group chat from the command line (docs/group-chat.md)", () => {
 						agentAs({
 							id,
 							name: id,
-							workspaceId: aWorkspaceId("w1"),
+							workspaceId: aWorkspaceId("f0000000-0000-4000-8000-000000000001"),
 							status: "idle",
 							kind: id === A ? "claude" : "codex",
 							modelContext: { session: sessionId("s"), compactions: 0 },
@@ -65,10 +64,10 @@ describe("the group chat from the command line (docs/group-chat.md)", () => {
 				groups.sendRefusal(callerId, targetId),
 			wire: (workspaceId) => groups.wire(workspaceId),
 		};
-		groups.join(aWorkspaceId("w1"), A);
-		groups.join(aWorkspaceId("w1"), B);
+		groups.join(aWorkspaceId("f0000000-0000-4000-8000-000000000001"), A);
+		groups.join(aWorkspaceId("f0000000-0000-4000-8000-000000000001"), B);
 		const [ha, hb] = groups
-			.state(aWorkspaceId("w1"))
+			.state(aWorkspaceId("f0000000-0000-4000-8000-000000000001"))
 			.members.map((one) => one.handle);
 		return {
 			service,
@@ -106,7 +105,10 @@ describe("the group chat from the command line (docs/group-chat.md)", () => {
 		await expect(
 			service.run({ verb: "group-ask", handles: [hb] }, coordinator),
 		).rejects.toThrow(NOT_A_MEMBER);
-		groups.send(aWorkspaceId("w1"), `@${ha} 設計を見て`);
+		groups.send(
+			aWorkspaceId("f0000000-0000-4000-8000-000000000001"),
+			`@${ha} 設計を見て`,
+		);
 		delivered[0]!({ kind: "written", written: 1 });
 		const answer = await service.run({ verb: "group-ask", handles: [hb] }, asA);
 		expect(answer.message).toContain(

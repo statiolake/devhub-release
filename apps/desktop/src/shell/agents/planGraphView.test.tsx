@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 
-/**
- * The plan's diagram: its nodes and what each says, the lines, the counts over
- * it, and moving through it by the pointer and the keyboard.
- */
-
-import { lessMotion } from "../motion.testKit";
+import { nodeKey } from "../../model/plan";
+import { lessMotion, wearMotion } from "../motion.testKit";
 import { HandFrames } from "../frames.testKit";
 import { needs } from "../../model/needs.testKit";
-import { anAgentId, anAgentProfileId } from "../../model/ids.testKit";
-import { gateId, taskId } from "../../model/orchestrationIds";
+import {
+  anAgentId,
+  anAgentProfileId,
+  aTaskId,
+  aNode,
+  aMarkedNode,
+} from "../../model/ids.testKit";
 import {
   regrouped,
   tasksIn,
@@ -45,15 +46,13 @@ import {
   mount,
   moveOrchestratorTask,
   openFull,
-  toGraph,
   gateButton,
+  openPopover,
 } from "./orchestratorBoard.testKit";
 import { PLAN } from "./orchestratorPlan.testKit";
 import { readSheet } from "../../../test/sheet";
 import { THIS_MACHINE } from "../../model/machineId";
-import { openPopover } from "./orchestratorBoard.testKit";
 
-/** A press on the item in the bar. */
 function pressBarItem(id: string): void {
   act(() => {
     barItem(id).press?.();
@@ -66,7 +65,7 @@ describe("the グラフ tab", () => {
       ...PLAN,
       plan: {
         ...PLAN.plan,
-        run: { running: [], limit: 5, order: [1].map(taskId) },
+        run: { running: [], limit: 5, order: [1].map(aTaskId) },
       },
     });
     expect(barItem("orchestrator.answer")).toMatchObject({
@@ -76,34 +75,21 @@ describe("the グラフ tab", () => {
     pressBarItem("orchestrator.answer");
     const first = gateButton();
     expect(first).toHaveFocus();
-    // The only one: pressed again, the same node.
     pressBarItem("orchestrator.answer");
     expect(first).toHaveFocus();
-    // A zero says so in its tooltip and goes nowhere.
     expect(barItem("orchestrator.processing").tooltip).toContain("いまはなし");
     pressBarItem("orchestrator.processing");
     expect(first).toHaveFocus();
   });
 
   /*
-   * The pane laid out as a 400x300 scroll box, the counts bar over its top
-   * 40px, and the node awaiting an answer 1000px down the diagram: off
-   * screen below. Its middle comes to the middle of what the pane shows
-   * under the bar at scrollTop 1030 - (40 + 300) / 2 = 860.
+   * The pane is a 400x300 scroll box, and the node awaiting an answer 1000px
+   * down the diagram, off screen below: its middle is at the pane's at
+   * scrollTop 1030 - 300 / 2 = 880.
    */
   function paneOverAnswerBelow() {
     const box = (left: number, top: number, width: number, height: number) =>
-      ({
-        left,
-        top,
-        right: left + width,
-        bottom: top + height,
-        width,
-        height,
-        x: left,
-        y: top,
-        toJSON: () => ({}),
-      }) as DOMRect;
+      new DOMRect(left, top, width, height);
     const graph = () =>
       document.querySelector<HTMLElement>(".orchestrator-graph")!;
     const spies: { mockRestore: () => void }[] = [];
@@ -113,8 +99,6 @@ describe("the グラフ tab", () => {
         .mockImplementation(function (this: Element) {
           if (this.classList.contains("orchestrator-graph"))
             return box(0, 0, 400, 300);
-          if (this.classList.contains("orchestrator-summary"))
-            return box(0, 0, 400, 40);
           if (
             this.classList.contains("orchestrator-node") &&
             this.getAttribute("data-state") === "answer"
@@ -133,7 +117,6 @@ describe("the グラフ tab", () => {
       spies.push(
         vi
           .spyOn(HTMLElement.prototype, name as keyof typeof sizes, "get")
-          // Only the pane has a size; the rest are not laid out.
           .mockImplementation(function (this: HTMLElement) {
             return this.classList.contains("orchestrator-graph") ? value : 0;
           }),
@@ -163,12 +146,11 @@ describe("the グラフ tab", () => {
         ...PLAN,
         plan: {
           ...PLAN.plan,
-          run: { running: [], limit: 5, order: [1].map(taskId) },
+          run: { running: [], limit: 5, order: [1].map(aTaskId) },
         },
       });
       const node = gateButton();
       pressBarItem("orchestrator.answer");
-      // The keys at once; the scroll not yet: it glides.
       expect(node).toHaveFocus();
       expect(laid.graph().scrollTop).toBe(0);
       expect(node).not.toHaveAttribute("data-beat");
@@ -176,15 +158,12 @@ describe("the グラフ tab", () => {
       laid.frames.run(1100);
       const midway = laid.graph().scrollTop;
       expect(midway).toBeGreaterThan(0);
-      // (The node's middle at the pane's: the counts take no band from it.)
       expect(midway).toBeLessThan(880);
       expect(node).not.toHaveAttribute("data-beat");
-      // Landed exactly, and only then the beat.
       laid.frames.run(2000);
       expect(laid.graph().scrollTop).toBe(880);
       expect(laid.frames.asked).toBe(0);
       expect(node).toHaveAttribute("data-beat");
-      // The swell's end is not the beat's: the light's is.
       ended(node, "orchestrator-node-arrive");
       expect(node).toHaveAttribute("data-beat");
       ended(node, "orchestrator-node-arrive-light");
@@ -192,6 +171,45 @@ describe("the グラフ tab", () => {
     } finally {
       laid.restore();
     }
+  });
+
+  it("glides on the curve of what moves from one place to another, never past the node", () => {
+    lessMotion(false);
+    wearMotion("--ease-standard", "--motion-slow");
+    const laid = paneOverAnswerBelow();
+    try {
+      mount({
+        ...PLAN,
+        plan: {
+          ...PLAN.plan,
+          run: { running: [], limit: 5, order: [1].map(aTaskId) },
+        },
+      });
+      pressBarItem("orchestrator.answer");
+      // 880px take 240 + 880 / 8 = 350ms.
+      const places = [0, 35, 70, 105, 140, 175, 245, 315, 349].map((ms) => {
+        laid.frames.run(1000 + ms);
+        return laid.graph().scrollTop;
+      });
+      expect(places).toEqual([...places].sort((a, b) => a - b));
+      expect(places.at(-1)).toBeLessThan(880);
+      // Half way through its time it has gone 88% of its way.
+      expect(places[5]! / 880).toBeCloseTo(0.88, 1);
+      laid.frames.run(1350);
+      expect(laid.graph().scrollTop).toBe(880);
+    } finally {
+      laid.restore();
+    }
+  });
+
+  it("swells to its beat fast and settles back slower, once", () => {
+    const css = readSheet(join(__dirname, "orchestrator.css"));
+    expect(css).toMatch(
+      /\.orchestrator-node\[data-beat\] \{[^}]*orchestrator-node-arrive calc\([^;]*?\)\)?\s+var\(--ease-enter\),/u,
+    );
+    expect(css).toMatch(
+      /@keyframes orchestrator-node-arrive \{\s*0% \{\s*transform: scale\(1\);\s*\}\s*35% \{\s*transform: scale\(1\.12\);\s*animation-timing-function: var\(--ease-standard\);\s*\}\s*100% \{\s*transform: scale\(1\);/u,
+    );
   });
 
   it("lets go of the glide when the person scrolls the diagram", () => {
@@ -202,7 +220,7 @@ describe("the グラフ tab", () => {
         ...PLAN,
         plan: {
           ...PLAN.plan,
-          run: { running: [], limit: 5, order: [1].map(taskId) },
+          run: { running: [], limit: 5, order: [1].map(aTaskId) },
         },
       });
       pressBarItem("orchestrator.answer");
@@ -226,7 +244,7 @@ describe("the グラフ tab", () => {
         ...PLAN,
         plan: {
           ...PLAN.plan,
-          run: { running: [], limit: 5, order: [1].map(taskId) },
+          run: { running: [], limit: 5, order: [1].map(aTaskId) },
         },
       });
       const node = gateButton();
@@ -250,7 +268,6 @@ describe("the グラフ tab", () => {
     expect(beat).toMatch(
       /orchestrator-node-arrive calc\(640ms \* var\(--motion-travel\)\)/u,
     );
-    // The light is how the node is found, and moves nothing.
     expect(beat).toMatch(/orchestrator-node-arrive-light 1200ms /u);
   });
 
@@ -260,14 +277,13 @@ describe("the グラフ tab", () => {
       plan: {
         ...PLAN.plan,
         run: {
-          running: [taskId(2)],
-          accepted: [taskId(5)],
+          running: [aTaskId(2)],
+          accepted: [aTaskId(5)],
           limit: 5,
-          order: [1, 2, 3].map(taskId),
+          order: [1, 2, 3].map(aTaskId),
         },
       },
     });
-    toGraph();
     const groups = statusItems(BAR_PAGE)
       .filter(
         (one) => one.id.startsWith("orchestrator.") && one.side === "left",
@@ -277,15 +293,7 @@ describe("the グラフ tab", () => {
           ? one.text
           : `${one.text ?? ""} ${String(one.count)}`,
       );
-    // Whose move it is, and no more: what only waits (待機, 読込中, ゲート,
-    // 放置) is not counted in the bar.
-    expect(groups).toEqual([
-      "回答待ち 1",
-      // run_background's counts, globally: no task's own state says it waits.
-      // What is queued beside is the tooltip's.
-      "メンバー 1/5",
-      "リーダー 1",
-    ]);
+    expect(groups).toEqual(["回答待ち 1", "メンバー 1/5", "リーダー 1"]);
     expect(groups.join(" ")).not.toMatch(/待機|読込中|ゲート|放置/u);
   });
 
@@ -295,16 +303,13 @@ describe("the グラフ tab", () => {
       plan: {
         ...PLAN.plan,
         run: {
-          running: [taskId(2)],
+          running: [aTaskId(2)],
           limit: 5,
-          order: [1, 2, 3].map(taskId),
+          order: [1, 2, 3].map(aTaskId),
           checks: { running: 1, limit: 3, waiting: 4 },
         },
       },
     });
-    toGraph();
-    // One item for the leader: its handlers of their cap; how many
-    // deliveries wait is in the tooltip.
     expect(barItem("orchestrator.checking").text).toBe("リーダー 1/3");
     expect(barItem("orchestrator.checking").tooltip).toContain(
       "キュー待ち 4 件",
@@ -316,19 +321,15 @@ describe("the グラフ tab", () => {
 
   it("draws the plan: the roots on top, lines to what waits on them, each node's state, and nothing of a deadline", () => {
     mount(PLAN);
-    toGraph();
     const node = (name: RegExp) => screen.getByRole("button", { name });
     expect(node(/%1 本番マイグレーションの実行承認: 回答待ち/u)).toBeVisible();
     expect(node(/%2 リトライ方針: 確認中/u)).toBeVisible();
-    // Its state and no more: a deadline's risk is the leader's data, said
-    // by no word, no attribute and no edge.
     const release = node(/%3 リリース: 待機/u);
     expect(release).toHaveTextContent("待機");
     expect(release).not.toHaveAttribute("data-risk");
     expect(release).not.toHaveAttribute("data-stalled");
     expect(release.getAttribute("aria-label")).not.toMatch(/間に合わない/u);
     expect(release.querySelector(".mac-flag")).toBeNull();
-    // A gate is not a place to go: a group, saying who satisfies it.
     const gate = screen.getByRole("button", {
       name: /ゲート 1 #9 が変わったら: ゲート/u,
     });
@@ -338,7 +339,6 @@ describe("the グラフ tab", () => {
     expect(
       document.querySelectorAll(".orchestrator-graph-edges > path"),
     ).toHaveLength(2);
-    // Done work is gone from it.
     expect(screen.queryByText("終わった件")).toBeNull();
   });
 
@@ -348,7 +348,7 @@ describe("the グラフ tab", () => {
       tasks: regrouped(BOARD, {
         waiting: [
           taskWire({
-            id: taskId(3),
+            id: aTaskId(3),
             title: "リリース",
             state: "waiting",
             plan: { after: [] },
@@ -359,7 +359,6 @@ describe("the グラフ tab", () => {
     });
     const open = (board: OrchestratorBoardWire) => {
       mount(board);
-      toGraph();
       fireEvent.click(screen.getByRole("button", { name: /%3 リリース/u }));
       return screen.getByRole("dialog", { name: /%3 リリース/u });
     };
@@ -389,7 +388,6 @@ describe("the グラフ tab", () => {
         ).toHaveTextContent(`工程: ${step}`);
         const said = node.querySelector(".orchestrator-node-step");
         expect(said).toHaveTextContent(step);
-        // After the state's word, on the head's one line.
         expect(
           said?.previousElementSibling?.classList.contains("mac-status"),
         ).toBe(true);
@@ -419,13 +417,13 @@ describe("the グラフ tab", () => {
         tasks: regrouped(BOARD, {
           moving: [
             taskWire({
-              id: taskId(2),
+              id: aTaskId(2),
               title: "ログインの 500 を直す",
               state: "processing",
               agents: [agent("a2", "working")],
             }),
             taskWire({
-              id: taskId(3),
+              id: aTaskId(3),
               title: "CSV の出力を速くする",
               state: "processing",
               queued: true,
@@ -433,7 +431,6 @@ describe("the グラフ tab", () => {
           ],
         }),
       });
-      toGraph();
       const canvas = document
         .querySelector(".orchestrator-graph-canvas")!
         .cloneNode(true) as HTMLElement;
@@ -489,16 +486,15 @@ describe("the グラフ tab", () => {
       tasks: regrouped(BOARD, {
         moving: [
           taskWire({
-            id: taskId(2),
+            id: aTaskId(2),
             title: "担当あり",
             memberAgentId: anAgentId("a1"),
             agents,
           }),
-          taskWire({ id: taskId(3), title: "担当なし", agents }),
+          taskWire({ id: aTaskId(3), title: "担当なし", agents }),
         ],
       }),
     });
-    toGraph();
     const named = (name: RegExp) =>
       screen.getByRole("button", { name }).querySelector(".mac-place-chip-name")
         ?.textContent;
@@ -506,26 +502,22 @@ describe("the グラフ tab", () => {
     expect(named(/担当なし/u)).toBeUndefined();
   });
 
-  it("shows no flag for a deadline's risk or a void gate: the node says its state alone", () => {
+  it("shows no flag for a deadline's risk: the node says its state alone", () => {
     const stalled = {
       ...tasksIn(PLAN, "waiting")[0]!,
       state: { kind: "processing" as const },
       plan: {
         ...tasksIn(PLAN, "waiting")[0]!.plan,
         risk: "late" as const,
-        voidGates: [gateId(5)],
       },
     };
     mount({ ...PLAN, tasks: regrouped(PLAN, { waiting: [stalled] }) });
-    toGraph();
     const node = screen.getByRole("button", { name: /%3 リリース/u });
-    // Its state, never a place in a queue; deadlines and what is derived
-    // from them are the leader's data, drawn nowhere.
     expect(node.querySelectorAll(".mac-flag")).toHaveLength(0);
     expect(node.querySelector(".mac-status")).toHaveTextContent(/^進行中$/u);
     expect(node).toHaveAccessibleName(/リリース: 進行中$/u);
     expect(node).not.toHaveAttribute("data-risk");
-    expect(node).not.toHaveTextContent(/間に合わない|無効|\+\d/u);
+    expect(node).not.toHaveTextContent(/間に合わない|\+\d/u);
   });
 
   it("never marks a task that runs Queued though words wait for its member; its popover has no instruction row", () => {
@@ -538,11 +530,8 @@ describe("the グラフ tab", () => {
       ...PLAN,
       tasks: regrouped(PLAN, { waiting: [], moving: [given] }),
     });
-    toGraph();
     fireEvent.click(screen.getByRole("button", { name: /%3 リリース/u }));
     const popover = screen.getByRole("dialog", { name: /%3 リリース/u });
-    // The words given are the member's to read: no row repeats them here,
-    // and the state is the node's to say.
     expect(popover).not.toHaveTextContent(/指示リリースする|リリースする/u);
     expect(popover.querySelector(".orchestrator-popover-status")).toBeNull();
     const node = screen.getByRole("button", { name: /%3 リリース/u });
@@ -561,12 +550,11 @@ describe("the グラフ tab", () => {
     "says why a task waits wherever its state is: %s",
     (why, reason) => {
       const waits = taskWire({
-        id: taskId(3),
+        id: aTaskId(3),
         title: "止めてある",
         state: { kind: "waiting", on: reason },
       });
       mount({ ...PLAN, tasks: regrouped(PLAN, { waiting: [waits] }) });
-      toGraph();
       const node = screen.getByRole("button", { name: /^%3 止めてある/u });
       expect(
         within(node).getByRole("img", { name: new RegExp(`: ${why}$`, "u") }),
@@ -591,7 +579,6 @@ describe("the グラフ tab", () => {
         ...PLAN,
         tasks: regrouped(PLAN, { waiting: [task] }),
       });
-      toGraph();
       openFull(screen.getByRole("button", { name: /^%3 リリース/u }));
       const head = document.querySelector<HTMLElement>(
         ".orchestrator-task-state",
@@ -615,7 +602,7 @@ describe("the グラフ tab", () => {
     const next = Date.now() + 5 * 60_000;
     const at = clockTime(next, Date.now());
     const failing = taskWire({
-      id: taskId(3),
+      id: aTaskId(3),
       title: "片付かない",
       state: "waiting",
       retry: {
@@ -630,11 +617,11 @@ describe("the グラフ tab", () => {
         next,
       },
       plan: {
-        after: [aPlanNodeWire({ kind: "gate", short: "#9" })],
+        after: [aPlanNodeWire({ short: "#9" })],
       },
     });
     const fine = taskWire({
-      id: taskId(2),
+      id: aTaskId(2),
       title: "動いている",
       state: "processing",
     });
@@ -642,7 +629,6 @@ describe("the グラフ tab", () => {
       ...PLAN,
       tasks: regrouped(PLAN, { waiting: [failing], moving: [fine] }),
     });
-    toGraph();
     const nodeOf = (name: RegExp) => screen.getByRole("button", { name });
     const node = nodeOf(/^%3 片付かない/u);
     const flags = [...node.querySelectorAll(".mac-flag")];
@@ -654,14 +640,12 @@ describe("the グラフ tab", () => {
     expect(
       nodeOf(/^%2 動いている/u).querySelectorAll(".mac-flag"),
     ).toHaveLength(0);
-    // A gate's list of what waits on it: marked there too.
     fireEvent.click(screen.getByRole("button", { name: /^ゲート 1 /u }));
     const popover = screen.getByRole("dialog", { name: /^ゲート 1 /u });
-    expect(popover.querySelector('[data-move="t3"]')).toHaveTextContent(
-      `再試行 ${at}`,
-    );
+    expect(
+      popover.querySelector(`[data-move="${nodeKey(aNode("t3"))}"]`),
+    ).toHaveTextContent(`再試行 ${at}`);
     fireEvent.keyDown(popover, { key: "Escape" });
-    // Its page: the whole line, the machine's own words in it.
     openFull(nodeOf(/^%3 片付かない/u));
     expect(document.querySelector('[data-retry="cleanup"]')).toHaveTextContent(
       `${at} にまた試します: worktree を消せない: 権限がありません`,
@@ -679,7 +663,7 @@ describe("the グラフ tab", () => {
     (shown) => {
       const at = Date.now();
       const held = taskWire({
-        id: taskId(3),
+        id: aTaskId(3),
         title: "伝わっていない",
         ...shown,
         retry: {
@@ -693,7 +677,6 @@ describe("the グラフ tab", () => {
         },
       });
       mount({ ...PLAN, tasks: regrouped(PLAN, { waiting: [held] }) });
-      toGraph();
       const node = screen.getByRole("button", { name: /^%3 伝わっていない/u });
       expect(
         [...node.querySelectorAll(".mac-flag")].map((one) => one.textContent),
@@ -714,34 +697,31 @@ describe("the グラフ tab", () => {
 
   it("marks a task 処理中 held for a run slot Queued beside its state — its node (its one flag), its neighbours' lists, its view — and one that runs not", () => {
     const running = taskWire({
-      id: taskId(2),
+      id: aTaskId(2),
       title: "動いている",
       state: "processing",
     });
     const queued = taskWire({
-      id: taskId(3),
+      id: aTaskId(3),
       title: "枠待ち",
       state: "processing",
       queued: true,
       plan: {
-        after: [aPlanNodeWire({ kind: "gate", short: "#9" })],
+        after: [aPlanNodeWire({ short: "#9" })],
       },
     });
     mount({
       ...PLAN,
       tasks: regrouped(PLAN, { waiting: [], moving: [running, queued] }),
     });
-    toGraph();
     const nodeOf = (name: RegExp) => screen.getByRole("button", { name });
     const queuedNode = nodeOf(/^%3 枠待ち/u);
     const runningNode = nodeOf(/^%2 動いている/u);
-    // The node: its state still In progress, said quietly, and the mark.
     expect(queuedNode).toHaveAttribute("data-state", "processing");
     expect(queuedNode).toHaveAttribute("data-queued", "true");
     expect(queuedNode.querySelector(".mac-status")).toHaveTextContent(
       /^進行中$/u,
     );
-    // The one flag a node has.
     expect(
       [...queuedNode.querySelectorAll(".mac-flag")].map(
         (one) => one.textContent,
@@ -751,7 +731,6 @@ describe("the グラフ tab", () => {
     expect(runningNode).not.toHaveAttribute("data-queued");
     expect(runningNode).not.toHaveTextContent(/Queued/u);
     expect(runningNode).toHaveAccessibleName(/動いている: 進行中$/u);
-    // Its popover has no flags line: the node says it.
     fireEvent.click(queuedNode);
     let popover = screen.getByRole("dialog", { name: /%3 枠待ち/u });
     expect(popover.querySelector(".orchestrator-popover-flags")).toBeNull();
@@ -759,18 +738,15 @@ describe("the グラフ tab", () => {
     fireEvent.click(runningNode);
     popover = screen.getByRole("dialog", { name: /%2 動いている/u });
     expect(popover).not.toHaveTextContent(/Queued|キュー待ち/u);
-    // A gate's list of what waits on it: %3 marked there too.
     fireEvent.click(screen.getByRole("button", { name: /^ゲート 1 /u }));
     popover = screen.getByRole("dialog", { name: /^ゲート 1 /u });
-    expect(popover.querySelector('[data-move="t3"]')).toHaveTextContent(
-      /枠待ち（%3） 進行中 キュー待ち/u,
-    );
+    expect(
+      popover.querySelector(`[data-move="${nodeKey(aNode("t3"))}"]`),
+    ).toHaveTextContent(/枠待ち（%3） 進行中 キュー待ち/u);
     fireEvent.keyDown(popover, { key: "Escape" });
-    // Its view: the state as its node says it, quiet, and the flag beside it.
     openFull(nodeOf(/^%3 枠待ち/u));
     const head = document.querySelector(".orchestrator-task-state")!;
     expect(head).toHaveAttribute("data-queued", "true");
-    // Still 進行中 in words; its mark is the held one, so nothing turns.
     expect(head.querySelector(".mac-status")).toHaveAttribute(
       "data-status",
       "held",
@@ -785,7 +761,6 @@ describe("the グラフ tab", () => {
 
   it("draws every node at the one width the layout plans with", () => {
     mount(PLAN);
-    toGraph();
     const nodes = [
       ...document.querySelectorAll<HTMLElement>(
         ".orchestrator-node, .orchestrator-node-slot",
@@ -800,9 +775,8 @@ describe("the グラフ tab", () => {
     const top = (order: number[]) => {
       mount({
         ...PLAN,
-        plan: { ...PLAN.plan, run: { ...run, order: order.map(taskId) } },
+        plan: { ...PLAN.plan, run: { ...run, order: order.map(aTaskId) } },
       });
-      toGraph();
       // A task's node is placed by the slot it shares with its pin.
       const y = (name: RegExp) =>
         parseFloat(
@@ -823,10 +797,9 @@ describe("the グラフ tab", () => {
       ...PLAN,
       plan: {
         ...PLAN.plan,
-        run: { order: [1, 2, 3].map(taskId), running: [], limit: 5 },
+        run: { order: [1, 2, 3].map(aTaskId), running: [], limit: 5 },
       },
     });
-    toGraph();
     const root = screen.getByRole("button", { name: /%2 リトライ方針/u });
     const dependent = screen.getByRole("button", { name: /%3 リリース/u });
     const gate = screen.getByRole("button", { name: /^ゲート 1 /u });
@@ -846,31 +819,27 @@ describe("the グラフ tab", () => {
 
   it("opens a gate once for a key held down", () => {
     mount(PLAN);
-    toGraph();
     const gate = screen.getByRole("button", { name: /^ゲート 1 /u });
     fireEvent.keyDown(gate, { key: "Enter" });
     fireEvent.keyDown(gate, { key: "Enter", repeat: true });
-    // Held down, it is one press.
     expect(gate).toHaveAttribute("aria-expanded", "true");
   });
 
   it("draws out a node's lines in and out while it is pointed at or focused", () => {
     mount(PLAN);
-    toGraph();
     const lines = () =>
       [...document.querySelectorAll(".orchestrator-graph-edges > path")].map(
         (one) => one.getAttribute("data-lit"),
       );
     expect(lines()).toEqual([null, null]);
     const gate = screen.getByRole("button", { name: /^ゲート 1 /u });
-    // The keyboard reaches a gate as well as a task.
     fireEvent.focus(gate);
     expect(lines().sort()).toEqual(["false", "true"]);
     fireEvent.blur(gate);
     expect(lines()).toEqual([null, null]);
     fireEvent.mouseEnter(screen.getByRole("button", { name: /%3 リリース/u }));
     expect(lines()).toEqual(["true", "true"]);
-    // Each line ends in an arrowhead, entering #3 at a point of its own.
+    // Each line enters #3 at a point of its own.
     const ends = [
       ...document.querySelectorAll(".orchestrator-graph-edges > path"),
     ].map((one) => /(\S+)$/u.exec(one.getAttribute("d")!)![1]);
@@ -895,9 +864,12 @@ describe("the plan's two rules for a node and its popover", () => {
   it("has exactly one composer in a popover, with a question and without one", () => {
     lessMotion();
     mount(BOARD);
-    toGraph();
-    const asked = document.querySelector<HTMLElement>('[data-task-id="1"]')!;
-    const plain = document.querySelector<HTMLElement>('[data-task-id="2"]')!;
+    const asked = document.querySelector<HTMLElement>(
+      `[data-task-id="${aTaskId(1)}"]`,
+    )!;
+    const plain = document.querySelector<HTMLElement>(
+      `[data-task-id="${aTaskId(2)}"]`,
+    )!;
     for (const node of [asked, plain]) {
       const popover = popoverOf(node);
       expect(
@@ -920,13 +892,15 @@ describe("the plan's two rules for a node and its popover", () => {
             plan: {
               ...first.plan,
               deadline: { at: NOW + 12 * 3_600_000, setAt: NOW, weight0: 1 },
-              latestFinish: { at: NOW + 12 * 3_600_000, from: first.id },
+              latestFinish: {
+                at: NOW + 12 * 3_600_000,
+                from: aMarkedNode("t1"),
+              },
             },
           },
         ],
       }),
     });
-    toGraph();
     const node = document.querySelector<HTMLElement>(
       `[data-task-id="${String(first.id)}"]`,
     )!;
@@ -945,7 +919,6 @@ describe("the board with no open task", () => {
     expect(
       screen.getByText("未完了のタスクはありません").closest(".mac-empty"),
     ).toHaveAttribute("role", "status");
-    // The way to put something on it.
     expect(
       screen.getByRole("button", { name: "新しいリクエスト…" }),
     ).toBeTruthy();

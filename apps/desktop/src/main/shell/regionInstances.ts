@@ -1,22 +1,12 @@
 /**
- * The regions of the window's document main keeps state for per Workspace —
- * a page host (`pageHost`) and an Editor — each as an instance with an id of
- * its own (`RegionInstanceWire`).
+ * The regions of the window's document main keeps state for per Workspace — a
+ * page host (`pageHost`) and an Editor — each as an instance with an id of its
+ * own (`docs/window-and-pages.md`, "One bridge, typed from the contract").
  *
- * The window is one document, so the page that asks is the same web
- * contents for every region in it: `event.sender` no longer says which
- * Workspace's Editor saved its session. The instance does. Main makes one
- * when it decides the region exists (`sync`), the document mounts the
- * region for it, and every request of that region carries its id, every
- * push to it is addressed to it. Main ends it when it decides the region
- * goes, and ends every one when the document starts over (a reload, a crash):
- * what main kept for a Workspace (its Editor's buffers in hot exit, its
- * browser's tabs) is kept by Workspace, and the document mounted again gets
- * new instances of the same Workspaces.
- *
- * An instance has the few members of a web contents its owners used —
- * `id`, `send`, `isDestroyed`, `once("destroyed")` — so what was keyed by
- * a page is keyed by an instance without being written again.
+ * The window is one document, so `event.sender` does not say which Workspace's
+ * Editor saved its session: the instance does. What main keeps for a Workspace
+ * (its Editor's buffers in hot exit, its browser's tabs) is kept by Workspace,
+ * and outlives the instance.
  */
 
 import type { WorkspaceId } from "../../model/ids.js";
@@ -26,10 +16,8 @@ import type { StateOutbox } from "../pageStates.js";
 import type { DocumentTarget } from "./documentOutbox.js";
 
 /**
- * A request or message of a region main has ended (its Workspace closed, or
- * the document started over), sent before the document heard: late, not
- * wrong. It is not served (`pageIpc.ts`): the region that asked is going.
- * A region main never made is another matter, a bug, and is a failure.
+ * A request or message of a region main has ended, sent before the document
+ * heard: late, not wrong.
  */
 export class RegionGone extends Error {
 	constructor(
@@ -41,7 +29,6 @@ export class RegionGone extends Error {
 	}
 }
 
-/** The document its regions are told through. */
 export type RegionDocument = DocumentTarget & StateOutbox;
 
 export class RegionInstance implements StateOutbox {
@@ -55,28 +42,23 @@ export class RegionInstance implements StateOutbox {
 		private readonly contents: () => RegionDocument | undefined,
 	) {}
 
-	/** The document, while this instance is in it. */
 	private shown(): RegionDocument | undefined {
 		const contents = this.ended ? undefined : this.contents();
 		return contents?.isDestroyed() === false ? contents : undefined;
 	}
 
-	/** A push to this instance alone: its id first, then the payload. */
 	send(channel: string, ...args: unknown[]): void {
 		this.shown()?.send(channel, this.id, ...args);
 	}
 
-	/** What its family pushes (`ipc/calls.ts`), to this instance alone. */
 	tell<T>(push: Pushed<T>, value: NoInfer<T>): void {
 		this.send(push.channel, value);
 	}
 
-	/** A state of its family (`pageStates.ts`), as this instance's stands when the turn ends. */
 	state(channel: string, read: () => unknown): void {
 		this.shown()?.state(channel, read, this.id);
 	}
 
-	/** Its end of the extension hosts' mesh (`ExtensionHostEndWire`). */
 	postPort(end: unknown, port: Electron.MessagePortMain): void {
 		this.shown()?.postMessage(
 			EXTENSION_HOST_PORT_CHANNEL,
@@ -97,7 +79,6 @@ export class RegionInstance implements StateOutbox {
 		this.endings.push(listener);
 	}
 
-	/** Main decided this region goes, or the document started over. */
 	end(): void {
 		if (this.ended) return;
 		this.ended = true;
@@ -105,7 +86,6 @@ export class RegionInstance implements StateOutbox {
 	}
 }
 
-/** Every instance of the window's regions, by id and by Workspace. */
 export class RegionInstances {
 	private next = 1;
 	private readonly all = new Map<number, RegionInstance>();
@@ -114,11 +94,7 @@ export class RegionInstances {
 
 	constructor(private readonly contents: () => RegionDocument | undefined) {}
 
-	/**
-	 * Make an instance for every Workspace of `kind` in `workspaceIds` that
-	 * has none, and end the ones whose Workspace is not among them. Whether
-	 * anything changed.
-	 */
+	/** Whether anything changed. */
 	sync(kind: RegionKind, workspaceIds: readonly WorkspaceId[]): boolean {
 		const wanted = new Set(workspaceIds);
 		let changed = false;
@@ -140,10 +116,6 @@ export class RegionInstances {
 		return changed;
 	}
 
-	/**
-	 * The document started over: every instance ends, and each Workspace
-	 * that had one gets a new one, for the document mounted again.
-	 */
 	restart(): void {
 		const kept = [...this.all.values()];
 		for (const one of kept) this.retire(one);
@@ -161,10 +133,6 @@ export class RegionInstances {
 		one.end();
 	}
 
-	/**
-	 * The instance a request named. One main ended is `RegionGone` (late);
-	 * one main never made, or of another kind, is a bug.
-	 */
 	get(id: unknown, kind: RegionKind): RegionInstance {
 		const one = typeof id === "number" ? this.all.get(id) : undefined;
 		if (one !== undefined && one.kind === kind) return one;

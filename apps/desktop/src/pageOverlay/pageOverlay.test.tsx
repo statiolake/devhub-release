@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * What a page's overlay draws and says (`PageOverlayApp.tsx`): the guard
- * over a page an Agent operates, naming who; the person's moves and the
- * take-over said to main; the cursor's arrival said once it is drawn.
- */
-
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -22,6 +16,7 @@ import type {
 } from "../ipc/pageOverlay";
 import { PageOverlayApp } from "./PageOverlayApp";
 import { pinMark } from "../model/pinMark";
+import { hoverAt } from "../shell/pointer.testKit";
 import type { ShellPageBridge } from "../ipc/contract";
 
 beforeAll(() => {
@@ -58,18 +53,6 @@ function client() {
   };
 }
 
-/**
- * A pointer move at a place. jsdom's `PointerEvent` drops the coordinates, so
- * it is a `MouseEvent` named `pointermove`: the name is what React listens
- * for, the coordinates what the guard measures.
- */
-function move(element: Element, x: number, y: number) {
-  fireEvent(
-    element,
-    new MouseEvent("pointermove", { bubbles: true, clientX: x, clientY: y }),
-  );
-}
-
 describe("a page's overlay", () => {
   it("says it listens, then draws the guard naming who operates the page", () => {
     const one = client();
@@ -86,10 +69,10 @@ describe("a page's overlay", () => {
     const { container } = render(<PageOverlayApp client={one.api} />);
     one.draw({ over: { kind: "guard", actor: "claude 1" }, pins: [] });
     const guard = container.querySelector(".browser-guard")!;
-    move(guard, 100, 100);
-    move(guard, 101, 101);
+    hoverAt(guard, 100, 100);
+    hoverAt(guard, 101, 101);
     expect(one.acts.filter((a) => a.kind === "person-moved")).toHaveLength(0);
-    move(guard, 120, 100);
+    hoverAt(guard, 120, 100);
     expect(one.acts.filter((a) => a.kind === "person-moved")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: /引き継ぐ/u }));
     expect(one.acts.at(-1)).toEqual({ kind: "take-over" });
@@ -133,7 +116,6 @@ describe("a page's overlay", () => {
     expect(drawn).toHaveTextContent("3");
     expect(drawn.style.left).toBe(`${String(mark.x)}px`);
     expect(drawn.style.width).toBe(`${String(mark.width)}px`);
-    // The drawing is moved so the mark is in its box, at the box's corner.
     const layer = container.querySelector<HTMLElement>(".browser-overlay")!;
     expect(layer.style.transform).toBe(
       `translate(${String(2 - mark.x)}px, ${String(2 - mark.y)}px)`,

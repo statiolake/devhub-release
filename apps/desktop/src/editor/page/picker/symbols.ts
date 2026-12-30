@@ -1,9 +1,6 @@
 /**
  * `gO`'s rows (`docs/language-servers.md` "Features, keys and how each is
- * drawn"): a buffer's symbols as VS Code's Go to Symbol lists them, in
- * document order, a nested symbol after its container with the container's
- * name beside it. The picker (`pickers.ts` `showSymbols`) ranks them by
- * name with the fuzzy matcher; `<CR>` opens the file at the symbol's name.
+ * drawn").
  */
 
 import type { DocumentSymbol } from "../../../model/languageRequests";
@@ -11,7 +8,10 @@ import type { FoundItem } from "./model";
 
 type SymbolItem = Extract<FoundItem, { kind: "symbol" }>;
 
-/** The symbols and their children as rows, a container first, in the order they came. */
+/**
+ * In the order they came, a container before its children, whose `container`
+ * names all of theirs (`S.f`).
+ */
 export function symbolItems(
   symbols: readonly DocumentSymbol[],
   path: string,

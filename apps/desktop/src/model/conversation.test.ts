@@ -1,13 +1,3 @@
-/**
- * The one fold of a conversation.
- *
- * main and the page both build a Transcript by folding events with
- * `applyEvent`, so what these tests pin is what both of them see: a stream
- * that grows and finalizes, a tool call that runs and ends, subagent entries
- * hanging off the call that started them, requests that open and close — and
- * the events that cannot be true, refused where they land instead of drawn.
- */
-
 import { describe, it, expect } from "vitest";
 import {
   EMPTY_TRANSCRIPT,
@@ -15,13 +5,22 @@ import {
   type ConversationEvent,
   workState,
   attachedImages,
+  commandPrinted,
 } from "./conversation.js";
 import { conversationStatus } from "./conversationReadings.js";
 import { tool } from "./conversation.testKit.js";
 
+describe("what a command printed", () => {
+  it("is nothing when it ended with nothing printed, as when it has not ended", () => {
+    expect(commandPrinted({ output: undefined })).toBeUndefined();
+    expect(commandPrinted({ output: "" })).toBeUndefined();
+    expect(commandPrinted({ output: "set" })).toBe("set");
+  });
+});
+
 describe("an empty conversation", () => {
   it("is connecting, says nothing and knows nothing about its session", () => {
-    expect(EMPTY_TRANSCRIPT.state).toEqual({ phase: "connecting" });
+    expect(EMPTY_TRANSCRIPT.state).toEqual({ kind: "connecting" });
     expect(EMPTY_TRANSCRIPT.entries).toEqual([]);
     expect(EMPTY_TRANSCRIPT.requests).toEqual([]);
     expect(EMPTY_TRANSCRIPT.usage).toBeUndefined();
@@ -33,7 +32,7 @@ describe("an empty conversation", () => {
 
 describe("how a call's work is going", () => {
   const call = (fields: Partial<ToolEntry>): ToolEntry =>
-    (tool("t1", fields) as Extract<ConversationEvent, { type: "entry" }>)
+    (tool("t1", fields) as Extract<ConversationEvent, { kind: "entry" }>)
       .entry as ToolEntry;
   const subagent = (state: NonNullable<ToolEntry["spawns"]>["state"]) => ({
     label: "survey",
@@ -100,7 +99,7 @@ describe("attached images", () => {
         },
       ]),
     ).toThrow(
-      "attached image 0 is not the own bytes of an image a CLI takes (PNG, JPEG, GIF, WebP)",
+      "attached image 0 is not the own bytes of an image a CLI takes (PNG、JPEG、GIF、WebP)",
     );
     expect(() =>
       attachedImages([

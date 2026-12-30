@@ -1,8 +1,10 @@
 # A long conversation: decision records
 
-Why a conversation of any length opens on its end at once, with all of it in
-the document. How the transcript is drawn is in `entryChunks.tsx` and
-`chunkFilling.ts` (`apps/desktop/src/shell/conversation/`). How a record is kept: [README](../README.md#decision-records).
+Why a conversation of any length opens on its end at once, with all of it in the
+document. How the transcript is drawn is at the top of `entryChunks.tsx`,
+`chunkFilling.ts`, `prepareAhead.ts` and `copyAcross.ts`
+(`apps/desktop/src/shell/conversation/`). How a record is kept:
+[README](../README.md#decision-records).
 
 ## 1. The end first, the rest behind it (2026-12)
 
@@ -12,20 +14,15 @@ The whole transcript stays in the document (`docs/decisions/processes.md`,
 record 3). What changes is when its entries are put there:
 
 1. **Every chunk stands from the first frame**, keeping its room; its entries
-   come later (`data-unfilled` until then). A chunk never laid out is taken to
-   be as tall as the ones the view opened on, entry for entry.
-2. **First what the view opens on**: the last two chunks, and with a kept
-   place its chunk and the two beside it. Then what the view comes near, as
-   soon as it does. Then the rest from the end up, one chunk a frame for the
-   whole document, each in a task of its own.
-3. **An answer is put in formatted.** A chunk's Markdown trees are asked for
-   ahead and it is filled once they are made. What the view opens on waits
-   `--wait-after` for them at most, and is then drawn as its source.
+   come later.
+2. **First what the view opens on**, then what the view comes near, then the
+   rest from the end up, one chunk a frame for the whole document.
+3. **An answer is put in formatted**: its chunk is filled once its Markdown
+   trees are made, or drawn as its source where that would keep the person
+   waiting.
 4. **Hidden, a conversation fills nothing**, and nothing before it is first
    shown.
-5. **What needs an entry that is not there has it put there**: a jump, its
-   chunk; a copy whose selection runs across an unfilled chunk, all of them.
-   Find says it is still counting (`…`) until the last chunk is filled.
+5. **What needs an entry that is not there has it put there**: a jump, a copy.
 
 ### Why
 
@@ -69,7 +66,8 @@ record 3). What changes is when its entries are put there:
 
 ### What it leaves
 
-- A subagent's own list is still drawn whole when it is opened.
+- A subagent's own list is still drawn whole when it is opened (in its own
+  pane no more: record 3).
 - The scroll's length is an estimate until each chunk has been on view: with
   the measured transcripts within 2% of what it came to.
 
@@ -79,11 +77,9 @@ Adds to record 1, points 3 and 5.
 
 ### What was decided
 
-1. **What is jumped to is put in formatted too**: its chunk's trees are waited
-   for, `--wait-after` at most, and the view goes there then. The last jump
-   asked for is the one made.
-2. **The scroll is not held on a chunk in the layout that fills it**
-   (`data-filled-now`), as it is not while the chunk is unfilled.
+1. **What is jumped to is put in formatted too**, and the view goes there then.
+2. **The scroll is not held on a chunk in the layout that fills it**, as it is
+   not while the chunk is unfilled.
 3. **An unfilled chunk is named by the first entry that will be drawn in it**,
    not by the entry it starts with: a completed turn's end draws nothing, and
    a place kept in a chunk named by one could not be put back.
@@ -103,6 +99,7 @@ Adds to record 1, points 3 and 5.
 
 - **A copy cannot wait.** One made across chunks not filled yet has all of
   the words, but the answers in those chunks as their Markdown source.
+  (Overturned by record 3.)
 
 ## 3. What can be shown next is formatted while the page is idle, a copy waits for what it runs across, and a subagent's list is filled the same way (2026-12)
 
@@ -112,32 +109,19 @@ drawn whole either, which record 1 left.
 
 ### What was decided
 
-1. **The answers a conversation would open on are formatted ahead**
-   (`prepareAhead.ts`), for the conversations whose panes are in the document
-   and not on view: the other tabs and panes of the Workspace on view first,
-   then those of the Workspaces kept live (`main/shell/livePages.ts`). Those
-   are the ones a single act can show. "What it opens on" is what the filling
-   puts in first (`openingAnswers`): the last two chunks and what is around a
-   kept place, more than one screen, because the opening waits for all of it.
-2. **Only while the page is idle.** Half a second without a key, a press, a
-   turned wheel or an event of any conversation, then one answer at a time, in
-   a render worker, each when the browser says it has nothing else to do. Any
-   of those ends it at once: the one answer under way is finished, and nothing
-   more is asked for.
+1. **The answers a conversation would open on are formatted ahead**, for the
+   conversations a single act can show: more than one screen of each, because
+   the opening waits for all of it.
+2. **Only while the page is idle**, one answer at a time.
 3. **Only the formatting.** Nothing is drawn or laid out, no code is coloured,
    and nothing is asked of an Agent: it is read from what the page holds of the
    conversation already, so a sleeping one sleeps on.
-4. **Bounded.** A conversation is gone through once for each time it changed,
-   and all of them together have 1,000 answers at most (`AHEAD_TREES`), half
-   of what the render service keeps, so what is on view is not pushed out.
+4. **Bounded** to half of what the render service keeps (then 1,000 answers), so
+   what is on view is not pushed out.
 5. **A copy across parts not in the document, or answers still drawn as their
-   source, has them drawn first**, formatted, from the end up, for
-   `--wait-after` at most (`copyAcross.ts`). What is there then is copied, and
-   a notice says what it lacks: the parts left out, the answers that are still
-   Markdown source.
-6. **A subagent's own pane, beside the conversation or filling it, is filled
-   by the same code** (`ChunkedEntries`), and a jump into it has its part drawn
-   first.
+   source, has them drawn first**, for as long as a wait goes unsaid, and a
+   notice says what it lacks then.
+6. **A subagent's own pane is filled by the same code.**
 
 ### Why
 

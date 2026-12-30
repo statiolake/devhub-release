@@ -1,18 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The SSH rows in the workspace picker, and where taking one goes.
- *
- * They are in the *same* list as the folders the local sources found, because
- * to the person opening one it is the same question — "which workspace should
- * this window open" — and two lists would be two places to look for one
- * answer.
- *
- * Nothing here connects to anything, and that is the property most worth
- * holding on to: the picker asks two questions and hands the answers to main,
- * so a machine that is asleep costs a person nothing until they choose it.
- */
-
 import { nextMoment } from "../../../model/waiting.testKit";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -65,9 +52,7 @@ describe("the SSH rows in the workspace picker", () => {
 
   it("shows what is behind an alias, which is why an alias is readable at all", async () => {
     mount();
-    // Six aliases in a list are six words that mean nothing without this. It
-    // is shown and never sent: `ssh` resolves the alias, and DevHub resolving
-    // it too would be a second answer that can disagree.
+    // The alias is what is sent (`model/sshConfig.ts` says why).
     expect(
       await screen.findByText("deploy@build.example.com"),
     ).toBeInTheDocument();
@@ -79,8 +64,6 @@ describe("the SSH rows in the workspace picker", () => {
     expect(
       await screen.findByText("絶対パス（build 上のパス）"),
     ).toBeInTheDocument();
-    // Typed rather than browsed: listing the machine's directories needs the
-    // connection this is on the way to making.
     expect(
       screen.getByText("このフォルダをワークスペースとして開く"),
     ).toBeInTheDocument();
@@ -104,9 +87,6 @@ describe("the SSH rows in the workspace picker", () => {
   });
 
   it("hands an open that failed to the failure surface, and still closes", async () => {
-    // Main refuses an open it has already drawn (`reported`), and
-    // `reportFailure` is what tells the two apart; left unhandled, the
-    // refusal was an "Uncaught (in promise)" and nothing else.
     const refusal = new Error("build did not answer");
     const unhandled = vi.fn();
     process.on("unhandledRejection", unhandled);
@@ -144,8 +124,6 @@ describe("the SSH rows in the workspace picker", () => {
   });
 
   it("says the config named nothing, rather than hiding the door", async () => {
-    // A machine with no SSH config still gets `SSH: Connect…`: not having
-    // written a config down is not the same as not having a machine.
     mount([]);
     expect(await screen.findByText("SSH: 接続…")).toBeInTheDocument();
     expect(screen.queryByText("SSH: build")).not.toBeInTheDocument();

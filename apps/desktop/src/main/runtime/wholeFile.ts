@@ -1,8 +1,6 @@
 /**
- * A whole file, read or saved in one act on its machine: what is asked, what
- * is answered, and the act on this machine (`Runtime.readFile`,
- * `Runtime.saveFile`). On another machine the same act is one script
- * (`wholeFileScripts.ts`), and both answer in these words.
+ * A whole file, read or saved in one act: on this machine here, on another by
+ * one script (`wholeFileScripts.ts`), and both answer in these words.
  *
  * The script would do on this machine too, and does while its disk is silent
  * (`fileThreads.ts`). The act here without a process is kept for its speed.
@@ -26,8 +24,8 @@
  * A save writes into the file that is there. Its mode, owner, links and
  * attributes stay as they are, a link is written through, and a file in a
  * folder DevHub may not write to can still be saved. Replacing it by a rename
- * would lose each of those, so there is no point at which the old text and
- * the new swap at once: a disk that fills half way leaves half a file.
+ * would lose each of those, so there is no point at which the old text and the
+ * new swap at once: a disk that fills half way leaves half a file.
  */
 
 import { isTaken } from "../../model/isMissing.js";
@@ -49,38 +47,35 @@ import type { UnderWay } from "./fileThreads.js";
 import type { FileKind } from "./runtime.js";
 
 /**
- * How long a file's machine may take over a look at it before it answers: a
- * version is the hash of the whole file. The same for every machine, this one
- * included.
+ * Of a look at a file before its machine answers: a version is the hash of the
+ * whole file. The same for every machine, this one included.
  */
 export const FILE_LOOK_TIMEOUT_MS = 60_000;
 
-/**
- * How long the bytes of a file may take to cross: two minutes, or 128 KiB/s
- * for a large one.
- */
+/** What a small file is given, or the slowest pace a large one may come at. */
 export function transferTimeoutMs(bytes: number): number {
 	return Math.max(120_000, Math.ceil(bytes / (128 * 1024)) * 1000);
 }
 
-/** Whichever version is there. */
 export const ANY_VERSION = "*";
 
-/** What a read asks. */
 export interface FileAsk {
-	/** A file of more bytes is said to be `large`, and none of it is sent. */
+	/** A file of more bytes is `large`, and none of it is sent. */
 	readonly atMost: number;
 	/**
-	 * The version the asker has: the file at it is said to be the `same`, and
-	 * not sent. `ANY_VERSION`: never sent, only its version said.
+	 * The version the asker has: the file at it is the `same`, and not sent.
+	 * `ANY_VERSION`: never sent, only its version said.
 	 */
 	readonly unless?: string;
 }
 
-/** Not a file with bytes to read or replace. A device or a pipe is `special`: reading one may never end. */
+/** A device or a pipe is `special`: reading one may never end. */
 type NotAFile = { readonly kind: "directory" } | { readonly kind: "special" };
 
-/** The machine cannot do it, and nothing was changed: why and what to do, for the person. */
+/**
+ * The machine cannot, and nothing was changed: why and what to do, for the
+ * person.
+ */
 interface CannotDo {
 	readonly kind: "refused";
 	readonly reason: string;
@@ -98,8 +93,8 @@ export type FileFound =
 			readonly bytes: Buffer;
 			/**
 			 * The file's own path, where that is not the path asked: a link was
-			 * followed, or this Mac's disk has the name in another case (which only
-			 * its own `realpath` tells, not another machine's shell).
+			 * followed, or this Mac's disk has the name in another case (which only its
+			 * own `realpath` tells, not another machine's shell).
 			 */
 			readonly real?: string;
 	  }
@@ -111,28 +106,23 @@ export type FileSaved =
 	| {
 			readonly kind: "written";
 			readonly version: string;
-			/** Nothing was at the path before. */
 			readonly created: boolean;
 	  }
 	/** What is there is not the version the save was to replace: nothing was written. */
 	| { readonly kind: "changed" }
 	| NotAFile
 	| CannotDo
-	/**
-	 * The connection failed before the machine answered: the file is as it
-	 * was, or saved whole. The same save can be asked again.
-	 */
+	/** The file is as it was, or saved whole. The same save can be asked again. */
 	| { readonly kind: "unanswered"; readonly reason: string };
 
-/** The version a file of these bytes has. */
 export function versionOf(bytes: Uint8Array): string {
 	return sha256Hex(bytes);
 }
 
-/** How much of a file is hashed at a time: main's thread carries the keys. */
+/** main's thread carries the keys. */
 const HASH_CHUNK = 256 * 1024;
 
-/** The version of an open file, its position left where it was. */
+/** The file's position is left where it was. */
 async function versionAt(file: FileHandle): Promise<string> {
 	const hash = createHash("sha256");
 	const chunk = Buffer.allocUnsafe(HASH_CHUNK);
@@ -155,7 +145,7 @@ async function kindHere(path: string): Promise<FileKind | NotAFile["kind"]> {
 	}
 }
 
-/** Whether two looks at a file saw one file, unwritten between them. */
+/** Between two looks at one file. */
 function untouched(before: BigIntStats, after: BigIntStats): boolean {
 	return (
 		before.dev === after.dev &&
@@ -165,7 +155,6 @@ function untouched(before: BigIntStats, after: BigIntStats): boolean {
 	);
 }
 
-/** `Runtime.readFile` on this machine, begun within `FILE_LOOK_TIMEOUT_MS`. */
 export async function readHere(
 	path: string,
 	ask: FileAsk,
@@ -199,10 +188,9 @@ export async function readHere(
 }
 
 /**
- * `Runtime.saveFile` on this machine: checked and written through one
- * descriptor, so the file written is the file that was checked. Let go
- * before it has begun to write, it writes nothing; after that it goes on to
- * its end, since half a file is worse than a late one.
+ * Checked and written through one descriptor, so the file written is the file
+ * that was checked. Let go before it has begun to write, it writes nothing;
+ * after that it goes on to its end, since half a file is worse than a late one.
  */
 export async function saveHere(
 	path: string,
@@ -248,7 +236,7 @@ export async function saveHere(
 	return { kind: "written", version, created: false };
 }
 
-/** A save where nothing was: only while the name is still free, unless `over` is any version. */
+/** Only while the name is still free, unless `over` is any version. */
 async function createHere(
 	path: string,
 	bytes: Uint8Array,

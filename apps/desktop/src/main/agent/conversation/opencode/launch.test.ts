@@ -1,18 +1,14 @@
 /**
- * How an OpenCode Agent is started on a session: the terminal's own
- * `--session`, `acp` (which takes none) for a GUI Agent, and a rewind's cut,
- * which `OPENCODE_FORK_SCRIPT` makes with OpenCode's server before `acp`
- * starts — run here against stand-ins for `opencode` and `curl` that answer
- * as opencode 1.19.6's server did (`fixtures/README.md`).
+ * `OPENCODE_FORK_SCRIPT` is run against stand-ins for `opencode` and `curl`
+ * that answer as opencode 1.19.6's server did (`fixtures/README.md`).
  */
 
 import { sessionId } from "../../../../model/ids.js";
 import { execFile } from "node:child_process";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { guiAgentCli } from "../hostCommand.js";
 import { resumeArgs, resumedSession, withSession } from "../sessionArgs.js";
 import {
@@ -20,6 +16,7 @@ import {
 	OPENCODE_FORK_ARG,
 	OPENCODE_FORK_SCRIPT,
 } from "./launch.js";
+import { makeTempDir } from "../../../../model/temp.testKit.js";
 
 const run = promisify(execFile);
 
@@ -38,7 +35,6 @@ describe("an OpenCode Agent's session on its command line", () => {
 		);
 		expect(args).toEqual(["--pure", "--session", "ses_A1"]);
 		expect(resumedSession({ kind: "opencode", args })).toBe("ses_A1");
-		// One session at a time: an older pick is taken out.
 		expect(
 			withSession(
 				{
@@ -92,8 +88,7 @@ describe("the cut of a rewind (OPENCODE_FORK_SCRIPT)", () => {
 	let dir: string;
 
 	beforeEach(async () => {
-		dir = await mkdtemp(join(tmpdir(), "devhub-opencode-fork-"));
-		// `opencode serve` says where it listens and stays up; `acp` says what it was given.
+		dir = makeTempDir("devhub-opencode-fork-");
 		await writeFile(
 			join(dir, "opencode"),
 			`#!/bin/sh
@@ -103,7 +98,7 @@ acp) shift; echo "acp $*" ;;
 esac
 `,
 		);
-		// The server's answers, as opencode 1.19.6 gave them; every call recorded.
+		// The server's answers, as opencode 1.19.6 gave them.
 		await writeFile(
 			join(dir, "curl"),
 			`#!/bin/sh
@@ -118,10 +113,6 @@ esac
 		);
 		await chmod(join(dir, "opencode"), 0o755);
 		await chmod(join(dir, "curl"), 0o755);
-	});
-
-	afterEach(async () => {
-		await rm(dir, { recursive: true, force: true });
 	});
 
 	async function cut(message: string): Promise<string[]> {
@@ -148,7 +139,6 @@ esac
 		]);
 		const calls = await readFile(join(dir, "calls"), "utf8");
 		expect(calls).toContain('{"messageID":"msg_U1"}');
-		// The server's password is its own, and never in an argv.
 		const password = await readFile(join(dir, "password"), "utf8");
 		expect(password).toMatch(/^[0-9a-f]{32}$/);
 		expect(calls).not.toContain(password);

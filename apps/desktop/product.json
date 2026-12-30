@@ -70,5 +70,5 @@
     }
   },
   "darwinBundleIdentifier": "net.statiolake.devhub",
-  "darwinMinimumVersion": "12.0"
+  "darwinMinimumVersion": "13.0"
 }

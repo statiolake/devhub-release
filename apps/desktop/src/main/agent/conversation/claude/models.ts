@@ -1,8 +1,3 @@
-/**
- * What Claude Code's models are called: which of the handshake's choices a name
- * is, how a choice reads, and how a switch between two is said.
- */
-
 import type { ClaudeLine, InitializeFacts } from "./decode.js";
 import {
 	NOTICE_WORDS,
@@ -34,11 +29,8 @@ export function listedAs(
 }
 
 /**
- * How a model choice reads, in the picker's list and as its current value
- * alike: the full model name the session would report for it, and the value
- * `/model` is given for it when that is another name (`opus`, `default`),
- * so two choices that resolve to the same model today still read apart. The
- * CLI's own display name goes beside it (`detail`).
+ * The value `/model` is given for the choice goes beside the full model name,
+ * so two choices that resolve to the same model today still read apart.
  */
 export function modelChoice(
 	value: string,
@@ -73,7 +65,7 @@ const DECLINES: Readonly<Record<string, string>> = {
 	consent: "the usage it needs could not be enabled",
 };
 
-/** A model switch, said as which model the conversation went from and to, why, and for how long. */
+/** For the notice's detail; the words the person reads are `switchWords`. */
 export function switchSentence(
 	line: Extract<ClaudeLine, { type: "model_switch" }>,
 ): string {
@@ -100,7 +92,6 @@ export function switchSentence(
 	}
 }
 
-/** A model switch, as the person reads it; why is the detail's (`switchSentence`). */
 export function switchWords(
 	line: Extract<ClaudeLine, { type: "model_switch" }>,
 ): NoticeLine {

@@ -1,31 +1,29 @@
 /**
- * `browser.json`: what of the Workspaces' browsers is kept across a restart —
- * the full-session tabs, what the person allowed each site for good, the
- * zoomed sites, the sites an Agent touched, and the comments waiting to be
- * sent. Nothing of a secret
- * container is ever in it (`docs/browser.md`).
+ * `browser.json`: what of the Workspaces' browsers is kept across a restart.
+ * Nothing of a secret container is ever in it (`docs/browser.md`).
  */
 
 import { sameJson } from "../../model/jsonValue.js";
 import { cutTo } from "../../model/cutText.js";
 import {
-	isBrowserTabId,
-	type BrowserTabId,
-	browserTabAfter,
-} from "../../model/browserTabId.js";
-import { workspaceIdWritten, type WorkspaceId } from "../../model/ids.js";
+	mintId,
+	type PageId,
+	type WorkspaceId,
+	readId,
+} from "../../model/ids.js";
+import { isWhole } from "../../model/wholeNumber.js";
 import { isRecord, stringsIn, listIn } from "../../model/record.js";
-import type { KeptPermission } from "../../model/sitePermissions.js";
+import {
+	type KeptPermission,
+	CAMERA_PERMISSION,
+	MICROPHONE_PERMISSION,
+} from "../../model/sitePermissions.js";
 import { type NamingFile, namingFile } from "../storage/namedFiles.js";
 import { Listeners } from "../../model/listeners.js";
 import type { FileSaid } from "../storage/fileSaid.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { readTrail, type BrowserTrail } from "../../model/browserTrail.js";
-import {
-	CAMERA_PERMISSION,
-	MICROPHONE_PERMISSION,
-} from "../../model/sitePermissions.js";
+import { readTrail } from "../../model/browserTrail.js";
 import { KeptFile } from "../storage/keptFile.js";
 import {
 	type LeaveOut,
@@ -49,132 +47,129 @@ import {
 } from "./documentGuard.js";
 import { STATE_FILES } from "../storage/recordFiles.js";
 import type { BrowserTab, KeptPage } from "./types.js";
+import { jsonFileText } from "../../model/jsonFileText.js";
 
 interface Stored {
 	permissions?: Record<string, Record<string, boolean>>;
-	/** Each Workspace's full-session tabs, to open again after a restart (`KeptTabs`). */
+	/** By Workspace. */
 	tabs?: Record<string, KeptTabs>;
-	/**
-	 * Each Workspace's zoomed sites in the full session (`zoom.ts`): DevHub's,
-	 * per Workspace, never Chromium's zoom per host, which the one profile
-	 * shares between them. A secret container's is never kept.
-	 */
+	/** By Workspace, of the full session (`zoom.ts`). */
 	zoom?: KeptZoom;
-	/** Each Workspace's comments on pages, waiting to be sent (`comments.ts`): the full session's only. */
+	/** By Workspace, waiting to be sent. */
 	comments?: Record<string, BrowserComment[]>;
-	/** The sites an Agent touched in the full session (`SiteTouches`). */
+	/** By site. */
 	touchedSites?: Record<string, TouchedSite>;
 	/** When `touchedSites` was found not to read (`TouchedSites.touchesUnread`). */
 	touchesUnread?: number;
 }
 
+/** A page of the full session. */
+export interface KeptTab extends KeptPage, Pick<BrowserTab, "id" | "number"> {}
+
 /**
- * A Workspace's tabs as they are kept across a restart: the full-session
- * container's pages, in the strip's order, and which was in front. A secret
- * container's tab is never kept — nothing of a secret container is
- * (`docs/browser.md`). Made again in that Workspace's browser, and no
- * other's, the first time it is made, each tab not loaded until it is
+ * Made again the first time their browser is, each not loaded until it is
  * shown or an Agent reaches it (`BrowserTab.unloaded`).
  */
 export interface KeptTabs {
-	readonly urls: readonly string[];
-	/**
-	 * Each one's tab id, by `urls`' order: it is made again with it, so a
-	 * pane that showed it shows it again (`browserPages.ts`).
-	 */
-	readonly ids: readonly BrowserTabId[];
-	/**
-	 * Each one's title, by `urls`' order: the strip names a tab by it while
-	 * it is not loaded. `""` when it had none (or the file kept none).
-	 */
-	readonly titles: readonly string[];
-	/** Each one's Back and Forward, by `urls`' order; null when it had none. */
-	readonly trails: readonly (BrowserTrail | null)[];
-	/** The index in `urls` of the tab in front; -1 when that was a secret one. */
-	readonly front: number;
+	/** In the strip's order. */
+	readonly tabs: readonly KeptTab[];
+	/** Absent: the tab in front was a secret one. */
+	readonly frontId?: PageId;
 }
 
-/** Each kept tab by itself, in order. */
-export function keptPages({
-	urls,
-	ids,
-	titles,
-	trails,
-}: KeptTabs): readonly (KeptPage & Pick<BrowserTab, "id">)[] {
-	return urls.map((url, index) => ({
-		url,
-		id: ids[index]!,
-		title: titles[index] ?? "",
-		trail: trails[index] ?? undefined,
-	}));
-}
-
-/** What of a browser's tabs is kept: its full-session pages, in order. A blank tab has none. */
+/** A blank tab is not kept. */
 export function keptTabs(
-	tabs: readonly (KeptPage &
-		Pick<BrowserTab, "id" | "container"> & { readonly front: boolean })[],
+	tabs: readonly (KeptTab &
+		Pick<BrowserTab, "container"> & { readonly front: boolean })[],
 ): KeptTabs {
 	const kept = tabs.filter(
 		(tab) => keeps(tab.container) && opensInTheBrowser(tab.url),
 	);
+	const front = kept.find((tab) => tab.front);
 	return {
-		urls: kept.map((tab) => tab.url),
-		ids: kept.map((tab) => tab.id),
-		titles: kept.map((tab) => tab.title),
-		trails: kept.map((tab) => tab.trail ?? null),
-		front: kept.findIndex((tab) => tab.front),
+		tabs: kept.map(({ id, number, url, title, trail }) => ({
+			id,
+			number,
+			url,
+			title,
+			...(trail === undefined ? {} : { trail }),
+		})),
+		...(front === undefined ? {} : { frontId: front.id }),
 	};
 }
 
-/** A `KeptTabs` read back from the file. */
-function readKept(value: unknown): KeptTabs {
-	const wrong = () =>
-		new JsonShapeRefused("it is not the tabs' addresses and the one in front");
-	if (!isRecord(value)) throw wrong();
-	const { urls, ids, titles, trails, front } = value as {
-		urls?: unknown;
-		ids?: unknown;
-		titles?: unknown;
-		trails?: unknown;
-		front?: unknown;
-	};
-	if (!Array.isArray(urls) || typeof front !== "number") throw wrong();
-	// Each page with its id; one kept with none (or one already taken) is
-	// given the next free one.
-	const given = listIn(ids);
-	const named = listIn(titles);
-	const behind = listIn(trails);
-	const taken = new Set<BrowserTabId>();
-	const pages: {
-		url: string;
-		id: BrowserTabId | undefined;
-		title: string;
-		trail: BrowserTrail | null;
-	}[] = [];
-	urls.forEach((url, index) => {
-		if (typeof url !== "string" || !opensInTheBrowser(url)) return;
-		const title = named[index];
-		const id = given[index];
-		const usable = isBrowserTabId(id) && !taken.has(id);
-		if (usable) taken.add(id);
-		pages.push({
+const notTabs = () =>
+	new JsonShapeRefused("it is not the tabs' addresses and the one in front");
+
+function readKeptPage(of: Readonly<Record<string, unknown>>): KeptPage[] {
+	const { url, title } = of;
+	if (typeof url !== "string" || !opensInTheBrowser(url)) return [];
+	const trail = readTrail(of["trail"]);
+	return [
+		{
 			url,
-			id: usable ? id : undefined,
 			title: typeof title === "string" ? title : "",
-			trail: readTrail(behind[index]) ?? null,
-		});
+			...(trail === undefined ? {} : { trail }),
+		},
+	];
+}
+
+/** Each with a number of its own: one that has none, or one taken, is given the next. */
+function numbered(
+	pages: readonly (KeptPage & {
+		readonly id: PageId;
+		readonly number: unknown;
+	})[],
+): readonly KeptTab[] {
+	const taken = new Set<number>();
+	const own = pages.map(({ number }) => {
+		if (!isWhole(number, 1) || taken.has(number)) return undefined;
+		taken.add(number);
+		return number;
 	});
 	let last = Math.max(0, ...taken);
-	return {
-		urls: pages.map((page) => page.url),
-		ids: pages.map((page) => page.id ?? browserTabAfter(last++)),
-		titles: pages.map((page) => page.title),
-		trails: pages.map((page) => page.trail),
-		front: front < pages.length ? front : -1,
-	};
+	return pages.map((page, at) => ({ ...page, number: own[at] ?? ++last }));
 }
 
-/** What they said for good, seen and taken back. */
+function readKept(value: unknown): KeptTabs {
+	if (!isRecord(value)) throw notTabs();
+	const { tabs, frontId } = value;
+	if (!Array.isArray(tabs)) return readKeptByNumber(value);
+	const read = numbered(
+		tabs.filter(isRecord).flatMap((tab) =>
+			readKeptPage(tab).map((page) => ({
+				...page,
+				id: readId<PageId>(tab["id"]) ?? mintId<PageId>(),
+				number: tab["number"],
+			})),
+		),
+	);
+	const front = read.find(({ id }) => id === frontId);
+	return { tabs: read, ...(front === undefined ? {} : { frontId: front.id }) };
+}
+
+/** As a DevHub that knew a tab by its number alone kept them: a list for each field. */
+function readKeptByNumber(value: Readonly<Record<string, unknown>>): KeptTabs {
+	const { urls, front } = value;
+	if (!Array.isArray(urls) || typeof front !== "number") throw notTabs();
+	const numbers = listIn(value["ids"]);
+	const titles = listIn(value["titles"]);
+	const trails = listIn(value["trails"]);
+	let frontId: PageId | undefined;
+	const tabs = numbered(
+		urls.flatMap((url: unknown, at) =>
+			readKeptPage({ url, title: titles[at], trail: trails[at] }).map(
+				(page) => {
+					const id = mintId<PageId>();
+					if (at === front) frontId = id;
+					return { ...page, id, number: numbers[at] };
+				},
+			),
+		),
+	);
+	return { tabs, ...(frontId === undefined ? {} : { frontId }) };
+}
+
 export type SitePermissions = Pick<
 	BrowserFile,
 	"permissions" | "forgetPermission" | "onPermissionsChanged"
@@ -184,7 +179,6 @@ const EMPTY: Stored = {};
 
 export class BrowserFile implements TouchedSites {
 	private readonly listeners = new Listeners<() => void>();
-	/** Written once in a while, whatever the changes since. */
 	private readonly file: KeptFile<Stored>;
 
 	private readonly path: string;
@@ -205,10 +199,13 @@ export class BrowserFile implements TouchedSites {
 					throw new JsonShapeRefused(error.message);
 				}
 			},
-			text: (stored) => `${JSON.stringify(stored, null, 2)}\n`,
+			text: jsonFileText,
 			lost: `ブラウザのサイトの許可、残したタブ、ズーム、${TOUCHED_SITES}は空から始めます。どのサイトにも手を入れたかもしれないものとして、ログイン情報の入力は毎回確かめます`,
 		});
 		this.read = namingFile(this.path, there, this.refused);
+		// The ids are said in the state's file, so they are kept as they are given.
+		if (Object.keys(this.stored.tabs ?? {}).length > 0)
+			this.file.changedAtOnce();
 		// Set aside whole: what it said of the sites went with it.
 		if (this.refused !== undefined && this.file.value === EMPTY) {
 			this.file.value = { touchesUnread: Date.now() };
@@ -216,7 +213,6 @@ export class BrowserFile implements TouchedSites {
 		}
 	}
 
-	/** Why the file was set aside at start, never written over, for the person. */
 	get refused(): FileSaid | undefined {
 		return this.file.refused;
 	}
@@ -230,7 +226,6 @@ export class BrowserFile implements TouchedSites {
 		this.file.changed();
 	}
 
-	/** The tabs a Workspace's browser had, to be made again. */
 	tabs(workspaceId: WorkspaceId): KeptTabs | undefined {
 		return this.stored.tabs?.[workspaceId];
 	}
@@ -243,7 +238,7 @@ export class BrowserFile implements TouchedSites {
 		});
 	}
 
-	/** What the person said for good of `site` and `permission`; undefined: nothing. */
+	/** What the person said for good; undefined: nothing. */
 	permission(site: string, permission: string): boolean | undefined {
 		return this.stored.permissions?.[site]?.[permission];
 	}
@@ -255,7 +250,6 @@ export class BrowserFile implements TouchedSites {
 		});
 	}
 
-	/** Every answer for good, by site. */
 	permissions(): readonly KeptPermission[] {
 		return Object.entries(this.stored.permissions ?? {}).flatMap(
 			([site, answers]) =>
@@ -267,7 +261,7 @@ export class BrowserFile implements TouchedSites {
 		);
 	}
 
-	/** Taken back: the site is asked about again. */
+	/** The site is asked about again. */
 	forgetPermission(site: string, permission: string): void {
 		const { [permission]: _gone, ...rest } =
 			this.stored.permissions?.[site] ?? {};
@@ -293,7 +287,7 @@ export class BrowserFile implements TouchedSites {
 		this.listeners.tell();
 	}
 
-	/** The factor of `site` in a Workspace's full session; undefined: 1. */
+	/** In the full session; undefined: 1. */
 	zoom(workspaceId: WorkspaceId, site: string): number | undefined {
 		return this.stored.zoom?.[workspaceId]?.[site];
 	}
@@ -308,11 +302,10 @@ export class BrowserFile implements TouchedSites {
 		this.change({ ...this.stored, zoom });
 	}
 
-	/** Each Workspace's comments waiting to be sent. */
 	comments(): ReadonlyMap<WorkspaceId, readonly BrowserComment[]> {
 		return new Map(
 			Object.entries(this.stored.comments ?? {}).flatMap(([id, comments]) => {
-				const workspaceId = workspaceIdWritten(id);
+				const workspaceId = readId<WorkspaceId>(id);
 				return workspaceId === undefined ? [] : [[workspaceId, comments]];
 			}),
 		);
@@ -361,11 +354,10 @@ export class BrowserFile implements TouchedSites {
 			[
 				...Object.keys(this.stored.tabs ?? {}),
 				...Object.keys(this.stored.zoom ?? {}),
-			].flatMap((id) => workspaceIdWritten(id) ?? []),
+			].flatMap((id) => readId<WorkspaceId>(id) ?? []),
 		);
 	}
 
-	/** A Workspace closed: what was kept of its tabs, and its zoom, goes too. */
 	forget(workspaceId: WorkspaceId): void {
 		if (!this.workspaces().has(workspaceId)) return;
 		const tabs = { ...this.stored.tabs };
@@ -425,15 +417,14 @@ function readTouched(kept: object): Record<string, TouchedSite> {
 	);
 }
 
-/** What `browser.json` keeps, read: what is not kept any more is dropped, and what does not read is left out. */
 function decodeStored(
 	value: unknown,
 	userData: string,
 	leaveOut: LeaveOut,
 ): Stored {
 	if (!isRecord(value)) throw new JsonShapeRefused("it is not an object");
-	// Only what is kept: an old `agentsOn` is dropped, since Agents'
-	// grants are per Agent and kept for the run only.
+	// Only what is kept: whatever else the file holds is dropped. An Agent's
+	// grant is never read from it: grants last the run only.
 	const { permissions, tabs, zoom, comments, touchedSites, touchesUnread } =
 		value as Readonly<Record<string, unknown>>;
 	const bySite = (kept: unknown, what: string): object | undefined => {

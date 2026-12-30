@@ -1,17 +1,13 @@
 /**
- * Where the keyboard is after a press in the Sidebar, in a real window with
- * real focus.
+ * Where the keyboard is after a press in the Sidebar.
  *
- * The window is DevHub's own `ShellWindow`, built as it ships; its document
- * is a stand-in (a Sidebar with a row and empty space under it, an Agent with
- * a composer) running the document's real keyboard rules
- * (`shell/window/keyboard.ts`, `test/shellFocus/page.ts`), because what is
- * under test is where the keys go: main's placement, and the document's
+ * The window is DevHub's own `ShellWindow`, built as it ships; its document is
+ * a stand-in (`page.ts`) running the document's real keyboard rules, because
+ * what is under test is where the keys go: main's placement, and the document's
  * following of it.
  *
- * The presses are input events sent to the window's contents, which is what
- * a person's press is to Chromium. Before the fix only a row's own click
- * asked for the keys back; a press beside a row left them in the Sidebar.
+ * The presses are input events sent to the window's contents, which is what a
+ * person's press is to Chromium.
  */
 
 import { sendKey, sendMouse, sendPress } from "../harness/input.mjs";
@@ -36,7 +32,6 @@ const BASE = {
 const ON_AGENT = { ...BASE, surface: { kind: "agent" }, keyboard: "agents" };
 const IN_SIDEBAR = { ...BASE, surface: { kind: "agent" }, keyboard: "sidebar" };
 
-/** Which region holds the keyboard, as the document sees it. */
 const holder = (shell) =>
   shell.window.webContents.executeJavaScript(`(() => {
     const a = document.activeElement;
@@ -54,7 +49,6 @@ async function main() {
   const { DOCUMENT_BATCH_CHANNEL, WINDOW_CALLS } = await import(
     new URL("ipc/window.js", OUT).href
   );
-  // The stand-in preload crosses on the document's own channels.
   ipcMain.on("focus-test:channels", (event) => {
     event.returnValue = {
       documentBatch: DOCUMENT_BATCH_CHANNEL,
@@ -67,7 +61,7 @@ async function main() {
     undefined,
     "hidden",
   );
-  // What main answers the document of its keyboard (`windowCalls.ts`).
+  // As `windowCalls.ts` answers.
   const placement = new PageState(
     WINDOW_CALLS.onPlaceKeyboard.channel,
     () => shell.keyboardAsked(),
@@ -109,10 +103,8 @@ async function main() {
     }, true);
     document.addEventListener("mouseup", () => { released += 1; }, true); 0`);
   await sendPress(contents, { x: 60, y: 200 });
-  // The Agent held the keys before the press too, so the keys on the
-  // Agent say nothing until the press has arrived: the input events and
-  // this script reach the document by separate ways, and a check made
-  // before the press was handled passed on the state before it.
+  // The Agent held the keys before the press too, so its having them says
+  // nothing until the press has arrived.
   await until(
     "the press reached the document",
     async () => (await contents.executeJavaScript("released")) === 1,
@@ -139,7 +131,7 @@ async function main() {
     async () => (await holder(shell)) === "sidebar",
   );
   await sendPress(contents, { x: 60, y: 15 });
-  // Once the press has arrived, time for a hand-back if there were one.
+  // Time for a hand-back if there were one.
   await until(
     "the press reached the document",
     async () => (await contents.executeJavaScript("released")) === 2,
@@ -148,8 +140,8 @@ async function main() {
   assert.equal(await holder(shell), "sidebar");
   console.log("ok - a press while the Sidebar was asked for keeps it there");
 
-  // What a press on something dragged by comes to: the browser's own click,
-  // when it comes and whether it does, for the mouse and for a finger.
+  // The browser's own click after a press on something dragged by: when it
+  // comes and whether it does.
   const heardOf = async (press) => {
     await contents.executeJavaScript("heard.length = 0");
     await press();

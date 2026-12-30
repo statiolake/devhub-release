@@ -1,26 +1,19 @@
 /**
  * The menu a right-click in a window opens (`docs/editor.md`, "The mouse").
  *
- * A native menu, put up by main (`showContextMenu`), as the Sidebar's rows
- * and the conversations' links have: drawn by DevHub, above every view.
- * Each item is an act the Editor has (its entry's title, and the keys bound
- * to it now, `menuKeys.ts`), run by its name, never by the keys a person may
- * have given to something else; one that could not work is shown greyed:
- *
+ * Each item is run by its name, never by the keys a person may have given to
+ * something else:
  * - The clipboard's and すべて選択: by the acts' own keys (`ACT_KEYS`), which
- *   every mode has an entry of its own for (`core/actions/gui.ts`). Cutting
- *   and pasting are greyed in a read-only buffer.
+ *   every mode has an entry of its own for (`core/actions/gui.ts`).
  * - The language server's, the diagnostics': as the command line names them
- *   (`:action:<id>`), greyed when no server of the buffer provides the
- *   feature. Insert mode runs them as `CTRL-O` does; visual mode is left
- *   first (`<Esc>`) unless the act is of visual mode too (a code action, on
- *   the selection).
+ *   (`:action:<id>`). Insert mode runs them as `CTRL-O` does; visual mode is
+ *   left first (`<Esc>`) unless the act is of visual mode too (a code action,
+ *   on the selection).
  * - The Workspace's diagnostics are every server's, so never greyed.
  *
- * The seam for an extension's entries (a context menu is a
- * contribution point DevHub hosts) is `extra`: they would come after a
- * separator, each acting through a command. The manifest has no such
- * contribution yet, so the page passes none.
+ * The seam for an extension's entries (a context menu is a contribution point
+ * DevHub hosts) is `extra`, each acting through a command. The manifest has no
+ * such contribution yet, so the page passes none.
  */
 
 import type { NamedEntryKind } from "../core/entryKeys";
@@ -37,14 +30,10 @@ import { isTyping, isVisual, type Key, type Mode } from "../core/types";
 import { menuLabel } from "./menuKeys";
 import type { LanguageFeatures } from "../core/languageFeatures";
 
-/** What decides which items can be chosen, and the keys shown on them. */
 export interface EditMenuFacts {
   readonly mode: Mode;
-  /** The buffer may be changed (not a read-only one). */
   readonly modifiable: boolean;
-  /** A language server of the buffer provides `feature`. */
   readonly provides: LanguageFeatures["provides"];
-  /** The keys that run an entry now (`EditorController.keysOf`). */
   readonly keysOf: (kind: NamedEntryKind, id: string) => readonly string[];
 }
 
@@ -55,7 +44,6 @@ export interface EditMenuItem
   readonly enabled: boolean;
 }
 
-/** The keys that run `entry` by its name from `mode`. */
 function byName(mode: Mode, entry: ActionEntry): readonly Key[] {
   const line = typedLine(`action:${entry.id}`);
   if (isTyping(mode)) return ["<C-o>", ...line];
@@ -64,7 +52,7 @@ function byName(mode: Mode, entry: ActionEntry): readonly Key[] {
   return line;
 }
 
-/** The items, in order. `extra`: an extension's, after a separator. */
+/** `extra`: an extension's, after a separator. */
 export function editMenu(
   facts: EditMenuFacts,
   extra: readonly EditMenuItem[] = [],

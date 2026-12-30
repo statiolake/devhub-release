@@ -1,13 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * A Workspace that is on its way out, as the Sidebar draws it.
- *
- * `closing` is a state the model refuses operations in, so the row's job is to
- * stop offering them — before somebody clicks one and is told no. These tests
- * are about that: what a closing row will not let you do, and how it leaves.
- */
-
 import { bareSnapshot } from "../../snapshot.fixture";
 import type { WorkspaceRepositories } from "../../../model/workspaceRepository";
 import "@testing-library/jest-dom/vitest";
@@ -17,7 +9,12 @@ import type { AppSnapshotWire, CloseWire } from "../../../ipc/appShell";
 import { motionMs } from "../../motion";
 import { shedMotion, wearMotion } from "../../motion.testKit";
 import { workspaceRow, scratchWorkspace } from "../../../ipc/appShell.testKit";
-import { sidebarBridge, sidebarValue, SidebarOf } from "./mount.testKit.js";
+import {
+  controlsIn,
+  sidebarBridge,
+  sidebarValue,
+  SidebarOf,
+} from "./mount.testKit.js";
 import { aWorkspaceId } from "../../../model/ids.testKit.js";
 
 window.devhub = sidebarBridge();
@@ -33,9 +30,8 @@ const CLOSING: CloseWire = { kind: "running" };
 function workspace(close: CloseWire) {
   return workspaceRow("w-1", "widget", {
     close,
-    // The model says a Workspace whose close is running cannot take a new
-    // Agent. The row is given the truthful projection so the test exercises
-    // the real pairing.
+    // The truthful projection: a Workspace whose close is running cannot take a
+    // new Agent.
     canCreateAgent: close.kind !== "running",
   });
 }
@@ -46,8 +42,8 @@ function snapshotWith(state: CloseWire): AppSnapshotWire {
 
 const EMPTY: AppSnapshotWire = bareSnapshot({ revision: 2 });
 
-// A worktree, so the row offers the destructive control that a closing row
-// most needs to withdraw.
+// A worktree, so the row offers the destructive control that a closing row most
+// needs to withdraw.
 const WORKTREE: WorkspaceRepositories = {
   workspaces: [
     {
@@ -68,6 +64,9 @@ function mount(snapshot: AppSnapshotWire) {
 }
 
 describe("a closing workspace row", () => {
+  const controls = () =>
+    controlsIn(document.querySelector(".workspace-row:not(.is-scratch)"));
+
   it("is not selectable", () => {
     mount(snapshotWith(CLOSING));
     expect(
@@ -77,25 +76,16 @@ describe("a closing workspace row", () => {
 
   it("offers no close, no remove and no new agent", () => {
     mount(snapshotWith(CLOSING));
-    expect(screen.queryByRole("button", { name: / を閉じる$/ })).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: /^Remove the worktree/ }),
-    ).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: /^widget にエージェントを作成/ }),
-    ).toBeNull();
+    expect(controls()).toEqual(["widget ワークスペース"]);
   });
 
   it("still offers all of them while it is merely open", () => {
-    // The negatives above are only worth anything if the controls are there to
-    // be withdrawn in the first place.
     mount(snapshotWith(IDLE));
-    expect(
-      screen.getByRole("button", { name: / を閉じる$/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /^widget にエージェントを作成/ }),
-    ).toBeInTheDocument();
+    expect(controls()).toEqual([
+      "widget ワークスペース",
+      "widget にエージェントを作成",
+      "ワークツリー widget を閉じる",
+    ]);
   });
 
   it("says it is busy, and is not italic about it", () => {
@@ -124,13 +114,10 @@ describe("the row's exit", () => {
     act(() => {
       rerender(EMPTY);
     });
-    // The Workspace is gone from the snapshot; the ghost is what is left.
     const ghost = document.querySelector(".sidebar-tree-item.is-exiting");
     expect(ghost).not.toBeNull();
     expect(ghost).toHaveTextContent("widget");
-    // Not a tree item: it answers nothing, so nothing should land on it.
     expect(ghost).toHaveAttribute("aria-hidden", "true");
-    // The empty state does not appear underneath it.
     expect(
       screen.queryByText("開いているワークスペースはありません"),
     ).toBeNull();
@@ -145,8 +132,6 @@ describe("the row's exit", () => {
   });
 
   it("does not haunt a row that left without closing", () => {
-    // Anything other than a close — a restore, a snapshot replaced wholesale —
-    // must not play an exit animation for every row it drops.
     const { rerender } = mount(snapshotWith(IDLE));
     act(() => {
       rerender(EMPTY);
@@ -155,9 +140,7 @@ describe("the row's exit", () => {
   });
 
   it("survives a further snapshot arriving mid-fade", () => {
-    // The regression this is here for: the removal timer used to be cancelled
-    // by the next snapshot, and since that snapshot had nothing new leaving,
-    // no replacement was scheduled and the ghost stayed for good.
+    // The next snapshot has nothing new leaving.
     const { rerender } = mount(snapshotWith(CLOSING));
     act(() => {
       rerender(EMPTY);

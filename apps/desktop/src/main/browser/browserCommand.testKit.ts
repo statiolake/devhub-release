@@ -1,5 +1,3 @@
-/** What `devhub --tell browser …` asks of the browser, read as the app reads it. */
-
 import { tellFromWords } from "../cli/tell/request.js";
 import { toBrowser, type BrowserCommand } from "./verbs.js";
 
@@ -7,7 +5,7 @@ import { toBrowser, type BrowserCommand } from "./verbs.js";
 export function browserCommand(
 	words: readonly string[],
 	stdin?: string,
-	/** The files the command read, by path: their text. */
+	/** By path: their text. */
 	files: Readonly<Record<string, string>> = {},
 ): BrowserCommand {
 	const read = tellFromWords(

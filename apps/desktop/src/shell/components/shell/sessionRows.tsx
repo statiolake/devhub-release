@@ -1,12 +1,7 @@
 /**
- * An earlier session of an Agent's CLI, as a row and as a preview.
- *
- * Two sheets list sessions — the agent picker, whose past-session rows sit
- * under its "New … Session" rows, and `/resume` inside a GUI Agent — and a
- * session is the same thing in both: its title, when it last changed and on
- * which branch, and beside the list how it ended. So what a row says and how
- * its preview is read and drawn are written here, once, and a session cannot
- * read one way in one sheet and another way in the other.
+ * An earlier session of an Agent's CLI, as a row and as a preview: for the
+ * agent picker and for `/resume` inside a GUI Agent, so that a session reads
+ * the same in both.
  */
 
 import type {
@@ -14,11 +9,11 @@ import type {
   SessionWorktree,
   PreviewLine,
 } from "../../../model/pastSession";
-import { RETRY_LABEL, GO_TO_OPEN_AGENT } from "../../../model/noticeWords";
+import { GO_TO_OPEN_AGENT } from "../../../model/noticeWords";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { failureWords } from "../../failure";
 import type { ReadingOf } from "../../useReading";
-import { Failure, Waiting } from "./SurfaceState";
+import { Failure, readAgain, Waiting } from "./SurfaceState";
 import { searchNames } from "../../../model/fuzzy";
 import { branchOfSession, sessionListed } from "../../../model/pastSession";
 import type { PickerItem } from "./Picker";
@@ -26,13 +21,12 @@ import { SETTLED_MS } from "../../../model/hand";
 import { agoWords } from "../../../model/clockTime";
 import { baseName } from "../../../model/pathNames";
 
-/** How long the pointer or the arrows rest on a row before its preview is read. */
 const PREVIEW_DELAY_MS = SETTLED_MS;
 
 /**
- * A session as a row of a list, under the id that list knows it by. It is
- * found by what it says, by the CLI's own title where the row leads with the
- * Agent's name, and by its folder where that is not the list's own.
+ * A session as a row of a list. It is found by what it says, by the CLI's own
+ * title where the row leads with the Agent's name, and by its folder where that
+ * is not the list's own.
  */
 export function sessionItem(
   session: PastSession,
@@ -66,10 +60,6 @@ export function sessionItem(
   };
 }
 
-/**
- * A session row's second line: that an open Agent is on it, when it last changed, relative to `now`, and
- * the branch it was on — and where it ran, for a list that spans directories.
- */
 function sessionDetail(
   session: PastSession,
   now: number,
@@ -93,9 +83,8 @@ function sessionDetail(
 }
 
 /**
- * Which other worktree a session ran in, as its row says it: the branch and
- * the folder — and, when the folder is gone, that choosing the row makes the
- * worktree again.
+ * Which other worktree a session ran in; when its folder is gone, choosing the
+ * row makes the worktree again.
  */
 export function sessionWorktreeLabel(worktree: SessionWorktree): string {
   const folder = baseName(worktree.path);
@@ -105,25 +94,21 @@ export function sessionWorktreeLabel(worktree: SessionWorktree): string {
     : `${branch}（ワークツリー ${folder}、削除済み — 再作成）`;
 }
 
-/** How a session ended, as far as it is read. */
 interface Preview {
-  /** The session (`PreviewTarget.key`). */
+  /** Its `PreviewTarget.key`. */
   readonly key: string;
   readonly reading: ReadingOf<readonly PreviewLine[]>;
 }
 
-/** The session a sheet's selection is on, and how to read how it ended. */
 export interface PreviewTarget {
   /** Which session this is, among everything the sheet lists. */
   readonly key: string;
   /** The CLI's name, for what the preview says about its sessions ("Claude"). */
   readonly cli: string;
-  /** The directory the listing said it ran in. */
   readonly cwd: string | undefined;
   readonly read: (cwd: string) => Promise<readonly PreviewLine[]>;
 }
 
-/** The Picker's active row, and which of `targets` it is. */
 export function useActiveItem<T>(targets: ReadonlyMap<string, T>) {
   const [activeId, setActiveId] = useState<string>();
   const onActiveChange = useCallback((item: PickerItem | undefined) => {
@@ -134,10 +119,9 @@ export function useActiveItem<T>(targets: ReadonlyMap<string, T>) {
 }
 
 /**
- * The preview of the session the person is on: read after they rest on it,
- * once per session for as long as the sheet stands. A preview that failed is
- * not kept: it is read again when the row is chosen again, or from where it
- * says so.
+ * The preview of the session the person is on: read after they rest on it, once
+ * per session for as long as the sheet stands. One that failed is read again
+ * when the row is chosen again, or from where it says so.
  */
 export function useSessionPreview(
   target: PreviewTarget | undefined,
@@ -207,7 +191,6 @@ export function useSessionPreview(
   return shown?.key === key ? shown : undefined;
 }
 
-/** How the session the person is on ended, beside the list. */
 export function SessionPreview({
   preview,
   empty,
@@ -227,18 +210,16 @@ export function SessionPreview({
   switch (reading.kind) {
     case "reading":
       return <Waiting key={key} label="セッションの終わりを読み込み中…" />;
-    case "failed":
+    case "failed": {
+      const again = readAgain(reading);
       return (
         <Failure
           summary="セッションの終わりを読み込めません"
           detail={reading.failure}
-          actions={
-            reading.again && {
-              quiet: { label: RETRY_LABEL, run: reading.again },
-            }
-          }
+          actions={again && { quiet: again }}
         />
       );
+    }
     case "read":
       return reading.answer.length === 0 ? (
         <p className="session-preview-empty mac-caption">

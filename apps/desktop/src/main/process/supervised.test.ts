@@ -1,8 +1,3 @@
-/**
- * The supervisor of the helper processes on fake processes: what counts as a
- * death, which death is the last, and what its client hears of each.
- */
-
 import { describe, expect, it } from "vitest";
 import {
 	SupervisedProcess,
@@ -44,7 +39,7 @@ function world(
 	const processes: FakeProcess[] = [];
 	const heard: string[] = [];
 	const lines: string[] = [];
-	/** What the client was told, in order: ends, then what followed. */
+	/** In order: ends, then what followed. */
 	const events: (ProcessEnd | "restarted" | "gave up")[] = [];
 	let at = 0;
 	const supervised = new SupervisedProcess<string, string>({
@@ -69,7 +64,6 @@ function world(
 		heard,
 		lines,
 		events,
-		/** The one running dies. */
 		die: (code = 1) => {
 			processes.at(-1)!.exit(code);
 		},
@@ -135,7 +129,6 @@ describe("a helper process that dies", () => {
 		work = false;
 		w.die();
 		expect(w.processes).toHaveLength(2);
-		// Whoever hears of the restart finds the new one, if there is one.
 		expect(running).toEqual([w.processes[1], undefined]);
 	});
 
@@ -190,7 +183,6 @@ describe("a helper process that is asked to end", () => {
 		for (let restart = 0; restart < 5; restart += 1) {
 			w.supervised.ensure();
 			w.supervised.restart();
-			// Its own exit, once killed.
 			w.die(15);
 		}
 		expect(w.processes.map((process) => process.killed)).toEqual([

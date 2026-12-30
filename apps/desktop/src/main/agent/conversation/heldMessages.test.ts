@@ -1,8 +1,3 @@
-/**
- * The held messages' file: read back as written, and refused out loud when
- * it does not read as held messages.
- */
-
 import { hushed } from "../../../model/console.testKit.js";
 import { anAgentId } from "../../../model/ids.testKit.js";
 import {
@@ -17,23 +12,19 @@ import {
 	type PendingMessage,
 	type WaitingState,
 } from "../../../model/conversation.js";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../../model/scratch.testKit.js";
 import { AgentRecords } from "./agentRecords.js";
 import { HELD_RECORDS, MAYBE_SENT, survives } from "./heldMessages.js";
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
 const AGENT = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1");
 
 describe("the held messages' file", () => {
 	let scratch: string;
 	beforeEach(() => {
-		scratch = makeScratchDir("held");
+		scratch = makeTempDir("held-");
 	});
 	afterEach(() => {
 		vi.restoreAllMocks();
-		removeScratchDir(scratch);
 	});
 	const load = () =>
 		AgentRecords.load(

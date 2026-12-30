@@ -1,7 +1,6 @@
 /**
  * An Agent or a Workspace named by its id that is not open any more: the
- * refusal every place that looks one up makes, naming it to an Agent and the
- * log, and saying it of what is on the screen to the person.
+ * refusal every place that looks one up makes.
  */
 import type { AgentId, WorkspaceId } from "./ids.js";
 import { Refusal } from "./refusal.js";
@@ -21,7 +20,7 @@ export class WorkspaceNotOpen extends Refusal {
    * `undone`: what was not done for it, a whole clause (`… を書き込みませんでした`).
    */
   constructor(
-    /** The one asked for; undefined: none was named. */
+    /** Undefined: none was named. */
     workspaceId: WorkspaceId | undefined,
     { of, undone }: { readonly of?: string; readonly undone?: string } = {},
   ) {

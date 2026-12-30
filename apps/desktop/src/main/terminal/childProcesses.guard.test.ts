@@ -2,11 +2,9 @@
  * What starts a program itself, in main's code. `spawn` holds the thread that
  * calls it, and main's is the one every key passes through
  * (docs/process-model.md), so a program run to its end is `runToEnd`
- * (`programRun.ts`) or a `Runtime`'s command, and a stream is
- * `openByteStream`: the process host starts them. A file that imports
- * `child_process`, or calls what starts a program in the process it is in
- * (`spawnWithOwner`, `spawnPiped`), has its reason here, and an entry no
- * longer needed fails too.
+ * (`programRun.ts`) or a `Runtime`'s command, and a stream is `openByteStream`:
+ * the process host starts them. A file that does it otherwise has its reason
+ * here, and an entry no longer needed fails too.
  */
 
 import { readFileSync } from "node:fs";

@@ -1,8 +1,6 @@
 /**
- * What a button that can be busy holds: its own label or glyph and the
- * spinner in one box. The button says `data-busy` while it works, and the
- * two cross-fade (`macos.css`, `.mac-button-glyph`); its width never
- * changes, and its words stay what it does.
+ * What a button that can be busy holds. The button says `data-busy` while it
+ * works, and the two cross-fade (`macos.css`, `.mac-button-glyph`).
  */
 
 import type { ReactNode } from "react";

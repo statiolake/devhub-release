@@ -1,7 +1,6 @@
 /**
- * What main answers the engine about one conversation: where its host is,
- * what its CLI starts with, what is kept of it, a command on its machine
- * (`EngineQuestion`). `client.ts` carries the question and the answer.
+ * What main answers the engine about one conversation (`EngineQuestion`).
+ * `client.ts` carries the question and the answer.
  */
 
 import type { CodexNow } from "../agent/conversation/agentAdapter.js";
@@ -27,37 +26,28 @@ import type {
 	PreparedHost,
 } from "./protocol.js";
 
-/** What main answers for one conversation when the engine asks. */
 export interface ConversationServices {
-	/** Where the host of an Agent on this machine is, and what its CLI is. */
 	prepareHost(): Promise<PreparedHost>;
-	/** A host started in the place of that one (`ReplaceHost`). */
 	replaceHost: ReplaceHost;
-	/** The CLI its host starts now on the session these arguments pick (`cli`), at each start. */
 	cli(session: readonly string[]): Promise<RestartedCli>;
-	/** Its host started that CLI in place of the one it ran. */
 	cliStarted(): void;
-	/** Whether what it runs on may be asked for more now. */
 	readonly mayWrite: MayWrite;
 	/** The host of an Agent on another machine, which main reaches. */
 	host(): ConversationHost;
-	/** That host's machine and state directory: what its journal is followed on. */
+	/** That host's machine and state directory. */
 	journal(): Promise<{
 		readonly runtime: HostRuntime;
 		readonly directory: string;
 	}>;
-	/** Whether `quick_text` can judge a goal now, and one such question (`GoalJudge`). */
 	readonly goalJudge: GoalJudge;
-	/** What Codex's adapter asks for, now. */
 	codex(): CodexNow | undefined;
-	/** How a side question is answered from a fork of its session. */
 	readonly asides: AsidePorts;
 }
 
 /** A command overflowed a cap under `overflow: "fail"`, which the engine words. */
 class Overflowed extends Error {}
 
-/** The answer to `question`; `held`: what is held for the Agent; `host`: the host of an Agent on another machine. */
+/** `held`, `host`: the Agent's; `host` is that of one on another machine. */
 export async function answerQuestion(
 	question: EngineQuestion,
 	services: ConversationServices,
@@ -105,7 +95,6 @@ export async function answerQuestion(
 	return await callOn(host(), question.method, question.args);
 }
 
-/** A command on an Agent's machine, for the engine, answered as data. */
 async function execFor(
 	runtime: HostRuntime,
 	question: Extract<EngineQuestion, { kind: "exec" }>,

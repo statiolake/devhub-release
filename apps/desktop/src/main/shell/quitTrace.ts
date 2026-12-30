@@ -1,35 +1,24 @@
 /**
  * Every way DevHub's main process can end, said in the log before it happens.
  *
- * A quit leaves exit status 0 and no crash report, so the log is the only
- * place that can say *why*. `app.quit()` has several callers (the menu, the
- * coordinator's `detach`, the updater, a restart), and the one `before-quit`
- * handler they all end in cannot tell them apart. And one way out has no caller
- * at all: Electron answers SIGHUP, SIGINT and SIGTERM by quitting the
- * application gracefully, and a graceful quit is an exit status of 0.
+ * A quit leaves exit status 0 and no crash report, so the log is the only place
+ * that can say *why*, and the one `before-quit` handler all its callers end in
+ * (the menu, the coordinator's `detach`, the updater, a restart) cannot tell
+ * them apart. So this is installed first thing in the main process
+ * (`shimEntry.ts`).
  *
- * So, installed first thing in the main process (`shimEntry.ts`):
- *
- *   - `app.quit()` and `app.exit()` say they were called, and by whom — the
- *     frames of the caller, which is the one fact a log line written later
- *     in `before-quit` can no longer know.
- *   - SIGHUP is answered by DevHub, not Electron, and the answer is to stay
- *     up. DevHub is a GUI application; it has no terminal to hang up, and
- *     Electron takes a SIGHUP as a request to quit. A main process that says
- *     what happened is better than one that vanishes with status 0 and
- *     leaves no trace.
- *   - SIGINT and SIGTERM still quit — a `kill`, `launchctl`, a Ctrl-C on
- *     `dev.sh` mean it — but they say so first.
+ * Electron answers SIGHUP, SIGINT and SIGTERM by quitting gracefully, with
+ * status 0. SIGHUP is answered here instead, by staying up: a GUI application
+ * has no terminal to hang up. SIGINT and SIGTERM still quit: a `kill`,
+ * `launchctl`, a Ctrl-C on `dev.sh` mean it.
  */
 
-/** The part of Electron's `app` this wraps. */
 export interface QuittableApp {
 	quit(): void;
 	exit(exitCode?: number): void;
 	once(event: "ready", listener: () => void): unknown;
 }
 
-/** The part of `process` this listens on. */
 export interface SignalSource {
 	on(
 		signal: NodeJS.Signals,
@@ -41,7 +30,6 @@ export interface SignalSource {
 	): unknown;
 }
 
-/** The frames that called the wrapper, without the wrapper's own. */
 export function callerOf(stack: string | undefined): string {
 	const frames = (stack ?? "")
 		.split("\n")
@@ -53,11 +41,7 @@ export function callerOf(stack: string | undefined): string {
 }
 
 let installed = false;
-/**
- * Wrap `app.quit` / `app.exit` and answer the shutdown signals. Once per
- * process: a second call is a no-op, so a module loaded twice does not log
- * every quit twice.
- */
+/** Once per process, so a module loaded twice does not log every quit twice. */
 export function installQuitTrace(
 	app: QuittableApp,
 	signals: SignalSource,
@@ -117,7 +101,6 @@ export function installQuitTrace(
 	});
 }
 
-/** For tests: forget that the trace was installed. */
 export function resetQuitTraceForTests(): void {
 	installed = false;
 }

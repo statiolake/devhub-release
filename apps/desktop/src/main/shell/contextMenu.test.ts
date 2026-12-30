@@ -1,9 +1,6 @@
 /**
- * A context menu is what the page asked for, at the point it was asked for.
- *
  * The template is pure, so what reaches macOS is compared here without a menu
- * on screen; the popup is driven through a fake `Menu`, so the one rule it
- * has — a click answers, a dismissal answers nothing — is pinned too.
+ * on screen; the popup is driven through a fake `Menu`.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";

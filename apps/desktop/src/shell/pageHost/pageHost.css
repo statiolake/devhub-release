@@ -1,23 +1,8 @@
 /*
- * A Workspace's pages as panes: a browser tab's pane — its toolbar and what
- * the browser says (`BrowserPage.tsx`) — the group chat
- * (`GroupPage.tsx`) and an extension's page (`PageHostPages.tsx`). A tab's page
- * is a view main lays over the document at the page slot its pane leaves
- * (`.browser-page-slot`, `browserPlaces.ts`); so the chrome is the top
- * of the pane and the rest is only ever an empty state.
- *
- * Drawn from the tokens alone. While an Agent operates the page, the
- * toolbar takes the accent and the page takes none of the person's pointer
- * (its overlay's guard, `pageOverlay/`); while it waits for the person, the
- * waiting colour.
- * Nothing is drawn round the page itself.
+ * A Workspace's pages as panes: a browser tab's (`BrowserPage.tsx`), the group
+ * chat (`GroupPage.tsx`) and an extension's page (`PageHostPages.tsx`).
  */
 
-/* A browser tab's pane. Its page is seen here: its view is over the
-   slot (`browserPlaces.ts`), the pane's own ground under it. What the slot
-   holds instead of a page — a page that shows nothing — is drawn on the
-   ground, its view hidden. The pins' amber marks a comment as over the
-   page, and is not the Agent's accent. */
 .browser-pane {
   /* The chrome's ground, and the line where it ends and the page begins. */
   --browser-ground: var(--surface);
@@ -80,10 +65,11 @@
   pointer-events: auto;
 }
 
-/* The pane's chrome: its toolbar, the browser's notes and the comments,
-   above the page. */
 .browser-chrome {
   flex: none;
+  /* Room for the one hairline where the page begins (what is under it is
+     foreign content), which the slot draws. */
+  border-bottom: var(--hairline) solid transparent;
   background: var(--browser-ground);
 }
 
@@ -100,8 +86,7 @@
   flex: none;
 }
 
-/* New tab: one split button, [+] and the chevron for the other kinds,
-   drawn as one control — the halves touch, and only the outer corners are
+/* Drawn as one control: the halves touch, and only the outer corners are
    round. */
 .browser-new-split {
   display: inline-flex;
@@ -137,16 +122,8 @@
   margin: 0 var(--inset);
 }
 
-/* The chrome's foot: room for the one hairline where the page begins (what
-   is under it is foreign content), which the slot draws. */
-.browser-chrome {
-  border-bottom: var(--hairline) solid transparent;
-}
-
-/* The address is the one field (`.mac-field`), filling the room, 8 from
-   its neighbours. It gives way first, to its text's least (80, with its
-   padding a tab's 96); then the rest leaves, one at a time (`LEAVES`,
-   `BrowserToolbar.tsx`). */
+/* The address gives way first, to its text's least; then the rest leaves, one
+   at a time (`LEAVES`, `BrowserToolbar.tsx`). */
 .browser-address {
   display: flex;
   min-width: min-content;
@@ -162,8 +139,7 @@
   flex: 1;
 }
 
-/* An operated page's address waits for the take-over: disabled, as the
-   field it is in (`fields.css`). */
+/* As the field it is in (`fields.css`). */
 .browser-address input:disabled {
   color: var(--tertiary);
 }
@@ -213,7 +189,6 @@
   white-space: nowrap;
 }
 
-/* The new tab button at the toolbar's end. */
 .browser-toolbar-end {
   display: inline-flex;
   flex: none;
@@ -221,8 +196,8 @@
   gap: var(--space-1);
 }
 
-/* An Agent operating the page: the whole header takes the accent — tabs and toolbar,
-   one ground still — and the toolbar names it. */
+/* An Agent operating the page: the whole chrome takes the accent, tabs and
+   toolbar, one ground still. */
 .browser-pane[data-state="operated"] {
   --browser-ground: color-mix(
     in srgb,
@@ -267,9 +242,8 @@
   background: var(--surface);
 }
 
-/* A question (`Question`): a float over the top of the page, which stays
-   where it is under it. Its answers stand after its words, or under them
-   where that would leave the words a narrow column. */
+/* A site's question, or a dialog's. Its answers stand after its words, or under
+   them where that would leave the words a narrow column. */
 .browser-question {
   flex-wrap: wrap;
   position: absolute;
@@ -308,15 +282,13 @@
   visibility: hidden;
 }
 
-/* A float of the window's: its tier is in the float layer
-   (`window/floats.ts`), and nowhere else. */
 :where(#floats) .browser-question {
   z-index: var(--z-pane-popover);
 }
 
-/* The link a question is about (`Question`): all of it, the scheme and
-   host first, wrapped anywhere — a link is one unbroken word — and, past a
-   few lines, scrolled to; the question keeps its width and its answers. */
+/* The link a question is about: all of it, the scheme and host first, wrapped
+   anywhere (a link is one unbroken word) and, past a few lines, scrolled to;
+   the question keeps its width and its answers. */
 .browser-question-url {
   display: block;
   max-height: calc(4 * var(--leading));
@@ -356,8 +328,7 @@
   font-size: var(--text-small);
 }
 
-/* The words of a declined ask (`Notes`): the one field under the toolbar,
-   its answers after it. */
+/* The one field under the toolbar, its answers after it (`WordsForm`). */
 .browser-note-form {
   gap: var(--space-1);
 }
@@ -369,7 +340,6 @@
 
 /* ------------------------------------------------- comments on the page */
 
-/* The element picker's button, while picking: on. */
 .browser-icon[aria-pressed="true"] {
   background: color-mix(
     in srgb,
@@ -379,8 +349,6 @@
   color: var(--primary);
 }
 
-/* Under the toolbar, in DevHub's chrome (the page is seen below it): what
-   picking says, the comments, Send (`--over-page-pin`). */
 .browser-comments {
   border-bottom: var(--hairline) solid var(--line);
   background: var(--surface);
@@ -453,8 +421,8 @@
   font-weight: var(--weight-semibold);
 }
 
-.browser-comment[data-where="elsewhere"] .browser-comment-pin,
-.browser-comment[data-where="detached"] .browser-comment-pin {
+/* A comment with no pin on the page in front. */
+.browser-comment:not([data-where="here"]) .browser-comment-pin {
   background: var(--wash-strong);
   color: var(--secondary);
 }
@@ -504,7 +472,6 @@
   color: var(--severity-error);
 }
 
-/* A comment's words: a field of two lines and more, in a list. */
 .browser-comment-field {
   width: 100%;
   min-height: var(--row-height-double);
@@ -522,8 +489,7 @@
   height: var(--icon-size-small);
 }
 
-/* An extension's page in its pane (`editor/page/extensionPage/page.css`):
-   drawn from the tokens. */
+/* An extension's page in its pane (`editor/page/extensionPage/page.css`). */
 .page-host-page {
   position: relative;
   flex: 1 1 auto;
@@ -651,8 +617,7 @@
   text-align: center;
 }
 
-/* The find bar over a page is a row of the chrome: a float over the page
-   would make it a still. */
+/* A row of the chrome (`docs/browser.md`, "Find in a page"). */
 .browser-chrome > .find-bar {
   position: static;
   width: max-content;

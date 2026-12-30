@@ -2,35 +2,29 @@
  * The user's login-shell environment, resolved once at startup.
  *
  * A DevHub launched from Finder, the Dock or `open` is a child of `launchd`,
- * and `launchd` hands it a PATH of `/usr/bin:/bin:/usr/sbin:/sbin` and nothing
- * else. Everything a developer actually installed — Homebrew's `/opt/homebrew/
- * bin`, a version manager's shims, `~/.local/bin` — lives only in the
- * environment their login shell builds, and the app never sees it. A run
- * started from a terminal inherits that environment for free, which is exactly
- * why the gap is invisible in development and total in a packaged build.
+ * which hands it a PATH of `/usr/bin:/bin:/usr/sbin:/sbin` and nothing else.
+ * Everything a developer actually installed (Homebrew's `/opt/homebrew/bin`, a
+ * version manager's shims, `~/.local/bin`) lives only in the environment their
+ * login shell builds. A run started from a terminal inherits it, which is why
+ * the gap is invisible in development and total in a packaged build.
  *
- * So DevHub asks the login shell what its environment is, the way VS Code does
- * (`vscode/src/vs/platform/shell/node/shellEnv.ts`): spawn the shell as a login
- * shell running one command, have that command print `process.env` as JSON
- * between a random marker, and parse what comes back. Electron's own binary is
- * the printer — `ELECTRON_RUN_AS_NODE=1` makes it a Node — so there is no
- * dependency on a `node` being installed, which is the very thing in doubt.
+ * So DevHub asks the login shell, the way VS Code does
+ * (`vscode/src/vs/platform/shell/node/shellEnv.ts`): spawn it as a login shell
+ * running one command, which prints `process.env` as JSON between a random
+ * marker. Electron's own binary is the printer (`ELECTRON_RUN_AS_NODE=1`), so
+ * there is no dependency on a `node` being installed, which is the very thing
+ * in doubt.
  *
  * Two deliberate differences from upstream:
- *
- *  - VS Code skips the import when it was launched from its CLI. DevHub does
- *    not. Whether to import is the user's setting (`import_login_environment`),
- *    and one rule that does not change with how the app was started is the only
- *    way a developer run reproduces what a packaged run does.
- *  - A failure is a *value*, not a silent empty result. "Your terminals have no
- *    Homebrew on PATH because your shell profile errors out" is a sentence
- *    somebody must be able to read; see `LoginEnvironment`.
+ * - VS Code skips the import when it was launched from its CLI. DevHub does
+ *   not: one rule that does not change with how the app was started is the only
+ *   way a developer run reproduces what a packaged run does.
+ * - A failure is a *value* (`LoginEnvironment`), not a silent empty result.
  *
  * The answer lands in `process.env` (`adoptLoginEnvironment`) rather than in a
- * value passed around. What DevHub spawns by itself — terminals, Agents, `git` —
- * is handed an environment, but Electron's own children (the extension hosts,
- * the pty host, the process host) descend from `process.env`. One import, into
- * the one environment they all descend from, is what makes the two agree.
+ * value passed around: Electron's own children (the extension hosts, the pty
+ * host, the process host) descend from `process.env`, and must agree with what
+ * DevHub spawns by itself.
  */
 
 import { isRecord } from "../../model/record.js";
@@ -44,21 +38,16 @@ import type { Reason } from "../../model/refusal.js";
 import { endGroup, spawnWithOwner } from "../terminal/endsWithOwner.js";
 import { limitLength } from "../../model/amounts.js";
 
-/** How long the login shell gets before DevHub stops waiting for it. */
 export const LOGIN_ENVIRONMENT_TIMEOUT_MS = 10_000;
 
 /**
- * What became of the import, kept so it can be shown rather than guessed at.
- *
- * `failed` is the case that matters: DevHub carries on with the environment it
- * was started with, which is a working app with a crippled PATH, and the only
- * thing standing between that and an unexplainable bug report is that this
- * state is recorded and displayed.
+ * What became of the import. `failed`: DevHub carries on with the environment
+ * it was started with, a working app with a crippled PATH, and that is said
+ * (`loginEnvironmentSaid`).
  */
 export type LoginEnvironment =
 	| {
 			readonly kind: "imported";
-			/** The login shell that produced it, for the status line. */
 			readonly shell: string;
 			readonly variables: Readonly<Record<string, string>>;
 	  }
@@ -72,50 +61,31 @@ export type LoginEnvironment =
 	  };
 
 export interface LoginEnvironmentOptions {
-	/** The `[general] import_login_environment` setting. */
 	readonly enabled: boolean;
 	/** Overridden only by tests. */
 	readonly processEnvironment?: Readonly<Record<string, string | undefined>>;
 	readonly platform?: NodeJS.Platform;
 	readonly execPath?: string;
 	readonly timeoutMs?: number;
-	/** Aborts as DevHub quits (`lifecycle.ts`): the shell is ended, and not waited for. */
+	/** The shell is ended as DevHub quits, and not waited for. */
 	readonly quit?: AbortSignal;
 }
 
 /**
  * The variables that describe *DevHub's own process*, never the user's session.
+ * A `.zshrc` that sees `VSCODE_DEV` reasonably concludes it is running inside
+ * VS Code's integrated terminal and behaves accordingly: invoking the real
+ * `code` CLI, changing its prompt, skipping its own setup.
  *
- * A checkout's DevHub is started with `NODE_ENV=development` and
- * `ELECTRON_ENABLE_LOGGING=1`, Electron and Chromium add more of their own
- * (`ELECTRON_RUN_AS_NODE` on a child that was a Node printer,
- * `CHROME_DESKTOP`), DevHub itself exports `DEVHUB_*` to reach its own
- * helpers, and one started from a terminal of VS Code's has its `VSCODE_*`.
- *
- * Every one of those is a *true statement about this process* and a *false
- * statement about the shell the user is about to type into*. A `.zshrc` that
- * sees `VSCODE_DEV` reasonably concludes it is running inside VS Code's
- * integrated terminal and behaves accordingly — invoking the real `code` CLI,
- * changing its prompt, skipping its own setup. The user's shell is not wrong to
- * believe what the environment tells it; the environment is wrong.
- *
- * So they are removed by prefix rather than by name. A list of names is a list
- * of the variables that happened to break something once, and the next
- * `VSCODE_`-something to appear would have to break something again before
- * anybody added it. The families are the rule, stated once:
- *
- *  - `VSCODE_*` — the editor DevHub was started from, its IPC hooks.
- *  - `ELECTRON_*` — the runtime's, including `ELECTRON_RUN_AS_NODE`, which
- *    would make every shell DevHub starts believe it is a Node process.
- *  - `CHROME_*` — Chromium's, which Electron sets on the app's behalf.
- *  - `DEVHUB_*` — DevHub's own, the control socket among them.
- *  - `NODE_ENV` — `development` is a fact about this build, not about the
- *    user's tools, several of which change behaviour on it.
- *
- * The packaged app sets fewer of these than `dev.sh` does. That is not a
- * separate case: the rule removes whatever is present, so a packaged run and a
- * source run hand a terminal the same environment, which is the only way a
- * developer run reproduces what a user gets.
+ * They are removed by prefix rather than by name: a list of names is a list of
+ * the variables that happened to break something once.
+ * - `VSCODE_*`: the editor DevHub was started from, its IPC hooks.
+ * - `ELECTRON_*`: the runtime's, including `ELECTRON_RUN_AS_NODE`, which would
+ *   make every shell DevHub starts believe it is a Node process.
+ * - `CHROME_*`: Chromium's, which Electron sets on the app's behalf.
+ * - `DEVHUB_*`: DevHub's own, the control socket among them.
+ * - `NODE_ENV`: `development` is a fact about this build, not about the user's
+ *   tools, several of which change behaviour on it.
  */
 const DEVHUB_RUNTIME_PREFIXES = [
 	"VSCODE_",
@@ -137,14 +107,10 @@ function isDevHubRuntimeVariable(name: string): boolean {
  * The process environment with DevHub's own runtime taken out of it.
  *
  * Asking the shell and launching a child both go through here, and they must:
- * the login shell is a *child of DevHub*, so asking it for its environment from
- * DevHub's own environment gets DevHub's own environment back. A profile does not
- * delete `VSCODE_DEV`; it inherits it, reacts to it, and prints it out again.
- *
- * Asked from a clean environment, the shell answers the question that was
- * actually meant: what does this user's login shell build? Whatever comes back
- * is then genuinely theirs, including a `VSCODE_`-something they set on
- * purpose, and needs no second rule to protect it.
+ * the login shell is a *child of DevHub*, so a profile asked from DevHub's own
+ * environment inherits `VSCODE_DEV`, reacts to it, and prints it out again.
+ * Asked from a clean one, whatever comes back is genuinely the user's,
+ * including a `VSCODE_`-something they set on purpose.
  */
 export function withoutDevHubRuntime(
 	environment: Readonly<Record<string, string | undefined>>,
@@ -158,23 +124,12 @@ export function withoutDevHubRuntime(
 }
 
 /**
- * Put the login shell's environment into DevHub's own process.
+ * Put the login shell's environment into DevHub's own process (the header says
+ * why there).
  *
- * This is the import, and it happens once: `process.env` is what every process
- * DevHub does not spawn itself descends from, so writing it here is what gets
- * the user's PATH to the extension host and to the `git` an extension runs.
- * Everything else in this file reads the result rather than the login value —
- * `launchEnvironment` included. Called by `establishChildEnvironment`.
- *
- * DevHub's own runtime layer is never written over. `DEVHUB_*`, `ELECTRON_*`,
- * `NODE_ENV` and their families are true statements about *this running
- * process*, and a profile that exports one of them is describing another;
- * letting the import win there would flip a source build into production
- * halfway through startup.
- * That is the same rule `launchEnvironment` applies from the other side, and
- * the only one either of them has: the families in `DEVHUB_RUNTIME_PREFIXES`
- * belong to DevHub's runtime and to nothing else — in this process they stay
- * as they are, in a child they go.
+ * DevHub's own runtime layer is never written over: a profile that exports one
+ * of those is describing another process, and letting the import win would flip
+ * a source build into production halfway through startup.
  */
 export function adoptLoginEnvironment(
 	target: Record<string, string | undefined>,
@@ -188,21 +143,10 @@ export function adoptLoginEnvironment(
 }
 
 /**
- * The environment the children DevHub spawns itself are launched with.
- *
- * The login shell's values are not laid over anything here: they are already
- * *in* the process environment, put there by `adoptLoginEnvironment`, which is
- * the whole point of importing into the process rather than into a value only
- * some callers hold. A terminal, an Agent and the extension host read one
- * environment, so what DevHub can find and what a shell inside it can find
- * cannot disagree.
- *
- * What is left to do is the one thing a child must not inherit: the variables
- * that describe DevHub's own process. A `.zshrc` that sees `VSCODE_DEV`
- * reasonably concludes it is running inside VS Code's integrated terminal and
- * behaves accordingly. A variable only the launch context has — the user-data
- * dir, `XDG_CONFIG_HOME` — survives, because the rule is about the families,
- * not about where a value came from.
+ * The environment the children DevHub spawns itself are launched with: this
+ * process's, the login shell's values in it already, without the variables that
+ * describe DevHub's own process. A variable only the launch context has (the
+ * user-data dir, `XDG_CONFIG_HOME`) survives.
  */
 export function launchEnvironment(
 	processEnvironment: Readonly<Record<string, string | undefined>>,
@@ -211,10 +155,9 @@ export function launchEnvironment(
 }
 
 /**
- * The import's answer and the environment it produced, once the start
- * has them (`establishChildEnvironment`). Module state because the question
- * "what environment does a child of DevHub get?" has one answer for the whole
- * process, and a value handed around is a value somebody captures too early.
+ * Module state because the question "what environment does a child of DevHub
+ * get?" has one answer for the whole process, and a value handed around is a
+ * value somebody captures too early.
  */
 let established:
 	| {
@@ -225,7 +168,6 @@ let established:
 let made = handover();
 let earlyReadSaid = false;
 
-/** The environment to come, and the one hand that gives it. */
 function handover() {
 	let give!: (environment: Readonly<Record<string, string>>) => void;
 	const promise = new Promise<Readonly<Record<string, string>>>((resolve) => {
@@ -236,10 +178,7 @@ function handover() {
 
 /**
  * Adopt the login environment into this process and fix the environment every
- * child DevHub starts on this machine gets: once, at the start's step of it
- * (`AppController.adoptEnvironment`). Everything that starts a program reads the
- * result through `childEnvironment`, which is what keeps a launch from the Dock or a desktop
- * launcher from handing one tool the person's PATH and another launchd's.
+ * child DevHub starts on this machine gets: once, at the start's step of it.
  */
 export function establishChildEnvironment(
 	login: LoginEnvironment,
@@ -255,23 +194,17 @@ export function establishChildEnvironment(
 }
 
 /**
- * The environment a program DevHub starts on this machine runs in: the login
- * shell's (`establishChildEnvironment`), DevHub's own runtime variables taken
- * out. The one source of it — a spawn does not read `process.env` itself
+ * The environment a program DevHub starts on this machine runs in. The one
+ * source of it: a spawn does not read `process.env` itself
  * (`childEnvironment.test.ts` holds every other read to a reason).
  *
- * Read before the import landed — or in a process that never imports, such as
- * a helper started with main's environment — it is the environment as it is
- * now, never kept: a caller in main that asks that early gets the launcher's
- * PATH this once, and the next read gets the person's. In main that is also
- * said, once, with where it was asked from, because a read that early is a
- * startup ordering to fix.
+ * Read before the import landed, or in a process that never imports (a helper
+ * started with main's environment), it is the environment as it is now, never
+ * kept. In main that is also said, once, with where it was asked from, because
+ * a read that early is a startup ordering to fix.
  */
 export function childEnvironment(): Readonly<Record<string, string>> {
 	if (established !== undefined) return established.environment;
-	// Said in Electron's main process only: a helper process (the conversation
-	// engine, say) has no import of its own to wait for — it was started with
-	// main's environment after it — and a test has none at all.
 	if (!earlyReadSaid && !childEnvironmentThere()) {
 		earlyReadSaid = true;
 		console.warn(
@@ -295,8 +228,7 @@ export function childEnvironmentThere(): boolean {
 
 /**
  * `childEnvironment` once it is there, for a program that may be asked for
- * while the login shell is still asked: it starts then. Only main imports, so
- * nowhere else is it waited for.
+ * while the login shell is still asked: it starts then.
  */
 export function childEnvironmentMade(): Promise<
 	Readonly<Record<string, string>>
@@ -306,7 +238,7 @@ export function childEnvironmentMade(): Promise<
 		: made.promise;
 }
 
-/** What became of the import, once it has been asked; `undefined` before. */
+/** `undefined` before it has been asked. */
 export function establishedLoginEnvironment(): LoginEnvironment | undefined {
 	return established?.login;
 }
@@ -314,8 +246,7 @@ export function establishedLoginEnvironment(): LoginEnvironment | undefined {
 /**
  * That something is "not on DevHub's PATH" (each sentence with no full stop),
  * with why the PATH may be short when the import failed or is off: the two are
- * one fact, so they are said together. Unchanged when the import happened (the
- * program is simply not where the login shell looks) or has not been asked yet.
+ * one fact, so they are said together.
  */
 export function withPathShortfall(missing: Reason): Reason {
 	const login = established?.login;
@@ -332,7 +263,6 @@ export function withPathShortfall(missing: Reason): Reason {
 	};
 }
 
-/** Forget the established environment: tests only. */
 export function resetChildEnvironmentForTests(): void {
 	established = undefined;
 	made = handover();
@@ -349,11 +279,9 @@ const ALL_IT_RUNS = {
 /**
  * What became of the import, in a sentence.
  *
- * Shown as the status line under the Settings option, and — when the import
- * failed — folded into the message a runtime lookup fails with, because a
- * short PATH and an import that did not happen are the same fact twice. So it
- * has to read in both places, which is why it names the consequence rather
- * than the setting.
+ * It has to read in two places, under the Settings option and inside the
+ * message a lookup fails with (`withPathShortfall`), which is why it names the
+ * consequence rather than the setting.
  */
 export function loginEnvironmentSaid(login: LoginEnvironment): Reason {
 	switch (login.kind) {
@@ -382,9 +310,9 @@ export function loginEnvironmentSaid(login: LoginEnvironment): Reason {
 }
 
 /**
- * The login shell to ask. `SHELL` is what the user's account is configured
- * with; there is no second guess, because a wrong guess would import somebody
- * else's environment and be worse than importing none.
+ * `SHELL` is what the user's account is configured with; there is no second
+ * guess, because a wrong one would import somebody else's environment and be
+ * worse than importing none.
  */
 function loginShell(
 	environment: Readonly<Record<string, string | undefined>>,
@@ -394,9 +322,8 @@ function loginShell(
 }
 
 /**
- * The command line that prints the environment, per shell family. Taken from
- * VS Code's `doResolveUnixShellEnv`, which is where the non-POSIX cases were
- * learned the hard way.
+ * The command line that prints the environment, per shell family. The non-POSIX
+ * cases are from VS Code's `doResolveUnixShellEnv`.
  */
 function printerCommand(
 	shell: string,
@@ -463,7 +390,10 @@ function notStarted(shell: string, error: unknown): Reason {
 	};
 }
 
-/** What the program that prints the shell's environment is started with. */
+/**
+ * What the printer is started with. It describes how the environment was read,
+ * so `variablesOf` drops it.
+ */
 const PRINTER_VARIABLES = {
 	ELECTRON_RUN_AS_NODE: "1",
 	ELECTRON_NO_ATTACH_CONSOLE: "1",
@@ -479,9 +409,6 @@ function readShellEnvironment(
 ): Promise<LoginEnvironment> {
 	const mark = randomUUID().replaceAll("-", "").slice(0, 12);
 	const { command, args } = printerCommand(shell, execPath, mark);
-	// Clean first, then what the printer itself needs. `variablesOf` drops
-	// it again on the way back, so the shell is asked from — and
-	// answers about — an environment with nothing of DevHub's in it.
 	const environment = {
 		...withoutDevHubRuntime(processEnvironment),
 		...PRINTER_VARIABLES,
@@ -502,8 +429,6 @@ function readShellEnvironment(
 				"ignore",
 			);
 		} catch (error) {
-			// The shell named by SHELL is not something this machine can run.
-			// There is no second shell to try: see `loginShell`.
 			failed(notStarted(shell, error));
 			return;
 		}
@@ -516,9 +441,8 @@ function readShellEnvironment(
 			resolve(value);
 		};
 		/**
-		 * Not waited for any more: ended, with what its profile was running —
-		 * its whole group (`detached`), and by SIGKILL, since an interactive
-		 * shell ignores SIGTERM.
+		 * Not waited for any more: ended with its whole group, what its profile was
+		 * running, and by SIGKILL, since an interactive shell ignores SIGTERM.
 		 */
 		const giveUp = (reason: Reason): void => {
 			endGroup(child);
@@ -539,8 +463,8 @@ function readShellEnvironment(
 		quit?.addEventListener("abort", quitAsked, { once: true });
 		const chunks: Buffer[] = [];
 		child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
-		// stderr is drained rather than read: a profile that prints warnings is
-		// normal, and its text is the user's, not a diagnostic DevHub may keep.
+		// Drained rather than read: a profile that prints warnings is normal, and its
+		// text is the user's, not a diagnostic DevHub may keep.
 		child.stderr.resume();
 		child.on("error", (error) => {
 			finish({
@@ -595,11 +519,6 @@ function readShellEnvironment(
 	});
 }
 
-/**
- * The variables DevHub keeps. What the printer itself was started with is dropped:
- * they describe how the environment was read, and passing them to a terminal
- * would make every shell DevHub starts believe it is a Node process.
- */
 function variablesOf(parsed: unknown): Readonly<Record<string, string>> {
 	const variables: Record<string, string> = {};
 	if (!isRecord(parsed)) return variables;

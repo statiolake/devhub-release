@@ -18,8 +18,7 @@ export const OWNER = "0123456789abcdef0123456789abcdef";
 export const OTHER_OWNER = "fedcba9876543210fedcba9876543210";
 
 /**
- * The runtime on the server at `at.socket`, by the tmux at `at.tmux`. What it
- * writes stays under `at.home`, never in the OS's temporary directory.
+ * What it writes stays under `at.home`, never in the OS's temporary directory.
  */
 export function aTmuxRuntime(
 	at: {
@@ -44,7 +43,6 @@ export function aTmuxRuntime(
 	});
 }
 
-/** What a session of DevHub's says it is, on its server (`tmuxSessions.ts`). */
 export interface SessionMarks {
 	readonly context: string;
 	readonly workspaceId: string;
@@ -55,7 +53,6 @@ export interface SessionMarks {
 	readonly owner?: string | undefined;
 }
 
-/** The tmux command that marks `session` so. */
 export const marking = (session: string, marks: SessionMarks): string[] =>
 	(
 		[

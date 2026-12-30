@@ -1,8 +1,3 @@
-/**
- * The usage windows of a Claude plan: every one by the key Claude names it by,
- * and the reading of `get_usage` that says how full each is.
- */
-
 import { Place } from "../../../../model/place.js";
 import type { JsonObject, JsonValue } from "../../../../model/jsonValue.js";
 import { Fields } from "./fields.js";
@@ -19,11 +14,11 @@ import {
 
 /**
  * Every window Claude names by a key — the stream's `unifiedWindows` and
- * `rateLimitType`, `get_usage`'s `rate_limits` — with its length, as the
- * Agent SDK's types (`SDKRateLimitInfo`, `SDKControlGetUsageResponse`) and
- * the CLI's schema describe it, in the order DevHub shows them: the
- * five-hour session window, the account's week, then the weeks that count
- * one model's or one surface's use. The one table both decoders read.
+ * `rateLimitType`, `get_usage`'s `rate_limits` — with its length, as the Agent
+ * SDK's types (`SDKRateLimitInfo`, `SDKControlGetUsageResponse`) and the CLI's
+ * schema describe it, in the order DevHub shows them: the five-hour session
+ * window, the account's week, then the weeks that count one model's or one
+ * surface's use.
  *
  * One with no `of` counts every use of the plan, so a full one stops every
  * Agent. A per-model week full stops only that model.
@@ -48,7 +43,7 @@ const CLAUDE_WINDOWS: Readonly<Record<string, PlanLimitWindow>> = {
 
 const CLAUDE_WINDOW_KEYS = Object.keys(CLAUDE_WINDOWS);
 
-/** Keyed windows in the table's order, any key it does not know after them as given. */
+/** Any key the table does not know comes after them, as given. */
 export function inWindowOrder<T>(
 	entries: readonly (readonly [string, T])[],
 ): (readonly [string, T])[] {
@@ -60,8 +55,8 @@ export function inWindowOrder<T>(
 }
 
 /**
- * Which window Claude's key names (`usageWindow`): one not in the table is
- * known by its key alone, so it is never taken for the account's own.
+ * A key not in the table is known by its key alone, so it is never taken for
+ * the account's own.
  */
 export function claudeWindow(key: string): PlanLimitWindow {
 	return (
@@ -73,18 +68,12 @@ export function claudeWindow(key: string): PlanLimitWindow {
  * The payload of the CLI's success response to `get_usage`
  * (`SDKControlGetUsageResponse`, marked experimental by the SDK).
  *
- * `rate_limits_available: false` is a sign-in with no plan limits — an API
- * key, Bedrock — and says so. Otherwise every window the types name is read
- * — the table's keys, and `model_scoped`'s per-model weeks named by their
- * `display_name` — and none is required: a plan without a five-hour limit
- * (Ultra) answers with the windows it has. A window that is null, or whose
- * `utilization` is null, is one the plan does not have or has not started:
- * not reported, as the CLI's own `/usage` leaves it out. The rest are read
- * strictly, because the request is experimental: a shape other than the one
- * decoded here is a mismatch that says where, never a guess. Other keys of
- * `rate_limits` (the endpoint's body is passed through: `limits`, …) are not
- * read. Unlike the stream's event, utilization is already 0–100 here and the
- * reset an ISO time.
+ * No window is required: a plan without a five-hour limit (Ultra) answers with
+ * the windows it has. They are read strictly, because the request is
+ * experimental: a shape other than the one decoded here is a mismatch that says
+ * where, never a guess. Other keys of `rate_limits` (the endpoint's body is
+ * passed through: `limits`, …) are not read. Unlike the stream's event,
+ * utilization is already 0–100 here and the reset an ISO time.
  */
 export function decodeUsage(
 	payload: JsonObject | undefined,

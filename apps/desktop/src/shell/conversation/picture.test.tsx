@@ -2,10 +2,9 @@
 
 /**
  * A picture takes its room before it is decoded (docs/motion.md, "Reserved
- * space for late content"): its size read off its header, or a box of a
- * fixed shape that its picture can only deepen. jsdom lays nothing out, so
- * this holds what decides the box: the size on the element, or the box's
- * shape, the same before and after the picture arrives.
+ * space for late content"). jsdom lays nothing out, so this holds what decides
+ * the box: the size on the element, or the box's shape, the same before and
+ * after the picture arrives.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -186,9 +185,8 @@ describe("a picture's room", () => {
     expect(Number(reading)).toBe(BOX_RATIO);
     rerender(<Picture src={dataUrl("image/png", PNG)} alt="plot" boxed />);
     expect(container.querySelector(".conversation-picture-box")).toBe(box);
-    // 640×480 is the box's own shape: arriving changes nothing.
+    // 640×480 is the box's own shape.
     expect((box as HTMLElement).style.aspectRatio).toBe(reading);
-    // A wider one is drawn inside it, the box as it was.
     rerender(<Picture src={dataUrl("image/jpeg", JPEG)} alt="plot" boxed />);
     expect((box as HTMLElement).style.aspectRatio).toBe(reading);
   });

@@ -1,26 +1,8 @@
 /**
- * The Workspaces' group chats (`docs/group-chat.md`): the rules are the
- * model's (`model/group.ts`); this holds each Workspace's group, keeps it
- * (`groupStore.ts`), feeds the reducer the agents' facts, and carries its
- * one output — a member's group turn — as words held for it:
- *
- * - **Delivery**: the floor's message (`catchUp`) is queued with origin
- *   `group`, never interrupting, so it waits for the member to be at its
- *   prompt (`working` or `waiting`: nothing is sent). Nothing else is ever
- *   sent to catch a member up: what it did not hear rides on its next turn.
- * - **Answered** is read off the member's conversation, as a fork's turn
- *   is: the facts reached the write's receipt, the member is neither at
- *   work nor asking nor still sending, and a turn ended after the group's
- *   message (`turnWordsAfter`): its last words are the 発言.
- * - **Failed**: the queue settled it unsent, the message was dropped, the
- *   turn was interrupted or failed, or nothing took it for
- *   `SILENT_TURN_MS`. Each is a log line and a notice; the floor moves on
- *   and the member's cursor stays.
- * - **After a restart** the turn in flight is read from the member's
- *   conversation by its last `group` message and the range its header
- *   carries: ended, the 発言 is logged once; running, the group waits;
- *   never arrived (it was still queued), it is sent once; written and not
- *   found, DevHub cannot tell, so it is not sent again and the log says so.
+ * The Workspaces' group chats (`docs/group-chat.md`): the rules are the model's
+ * (`model/group.ts`); this holds each Workspace's group, keeps it
+ * (`groupStore.ts`), feeds the reducer the agents' facts, and carries its one
+ * output, a member's group turn, as words held for it.
  */
 
 import { contextText } from "../../model/modelContext.js";
@@ -32,6 +14,7 @@ import { failureText } from "../../model/failure.js";
 import type { Wording } from "../../model/notice.js";
 import {
 	catchUp,
+	drawnOrder,
 	emptyGroup,
 	groupStep,
 	GroupRefused,
@@ -45,6 +28,7 @@ import {
 	handleOf,
 	GROUP_IS_EMPTY,
 	NOT_A_MEMBER,
+	maySkip,
 } from "../../model/group.js";
 import {
 	type Transcript,
@@ -53,7 +37,12 @@ import {
 	originOf,
 } from "../../model/conversation.js";
 import { readBack } from "../../model/agentReading.js";
-import { turnReadable, turnWordsAfter, noAnswer } from "../../model/turns.js";
+import {
+	turnReadable,
+	turnWordsAfter,
+	noAnswer,
+	TURNS_UNREAD,
+} from "../../model/turns.js";
 import { silentTooLong, type NetworkRead } from "../../model/memberState.js";
 import type { WordsOutcome } from "../agent/conversation/heldRecord.js";
 import type { GroupStore } from "./groupStore.js";
@@ -63,65 +52,63 @@ import { agentAtWork } from "../../model/agentStatus.js";
 import type { GroupChatPages } from "../shell/groupChatPages.js";
 
 export interface GroupPorts {
-	/** The open Agents. */
 	readonly agents: () => readonly Agent[];
-	/** The orchestrator's (`orchestratorOwns`): in its Workspace, or managed by it. */
+	/** `orchestratorOwns`. */
 	readonly orchestrators: (agent: Agent) => boolean;
 	readonly network: NetworkRead;
-	/** The Workspace's name; undefined: it is not open. */
+	/** Undefined: the Workspace is not open. */
 	readonly workspaceName: (workspaceId: WorkspaceId) => string | undefined;
-	/** The member's conversation as it stands. */
 	readonly transcript: (agentId: AgentId) => Promise<Transcript>;
-	/**
-	 * Queue `text` for the agent with origin `group`, never interrupting:
-	 * the injection's id. `delivered` is told once what became of it.
-	 */
+	/** Never interrupting. `delivered` is told once what became of it. */
 	readonly queue: (
 		agentId: AgentId,
 		text: string,
 		delivered: (result: WordsOutcome) => void,
 	) => PendingId;
-	/** Take a queued message back (a skip, a member that left). */
+	/** Take a queued message back. */
 	readonly withdraw: (agentId: AgentId, injectionId: PendingId) => void;
-	/** Something failed, for the person's notice. */
 	readonly failed: (said: Wording) => void;
-	/** The group of `workspaceId` moved: its page is told. */
 	readonly changed: GroupChatPages["publish"];
-	/** `[agents] group_budget`: a new group's control starts there. */
+	/** `[agents] group_budget`: what a new group starts with. */
 	readonly budget: () => number;
-	/** The draw of an order with no mention: in [0, 1). */
+	/** The draw of a `@全員`'s order: in [0, 1). */
 	readonly random?: () => number;
 	readonly now?: () => number;
 	/** Runs `run` every `ms`, until the function returned is called. */
 	readonly every?: (ms: number, run: () => void) => () => void;
 }
 
-/** Agents who joined together (`GroupService.joinTogether`), while the group is as that left it. */
+/**
+ * Agents who joined together (`GroupService.joinTogether`), while the group is
+ * as that left it.
+ */
 export interface Joining {
 	/**
-	 * Take them out as if they had never joined: the group is as it was, its
-	 * log without a line of it, so no member is ever told. Only while nothing
-	 * else has happened in the group since; it answers whether it did.
+	 * Take them out as if they had never joined, the log without a line of it, so
+	 * no member is ever told. Only while nothing else has happened in the group
+	 * since; it answers whether it did.
 	 */
 	readonly takeOut: () => boolean;
-	/** Run `run` once the group has moved on from it (their being taken out too); at once if it has already. */
+	/**
+	 * Their being taken out moves it on too. At once if the group has moved on
+	 * already.
+	 */
 	readonly onceMoved: (run: () => void) => void;
 }
 
-/** How often a turn in flight is read again while nothing else moves. */
+/** While nothing else moves. */
 export const GROUP_TURN_EVERY_MS = 2_000;
 
-/** Why the Orchestrator's agents are in no group, in its members' list and on its row alike. */
+/** In a group's list of who may join and on the Orchestrator's row alike. */
 const NOT_THE_ORCHESTRATORS =
 	"Orchestrator のエージェント (Orchestrator とそのワークスペースのエージェント、管理下のエージェント) はグループに入れません。";
 
-/** Why `show_group` opens no group on the Orchestrator's row, and where one is opened. */
 export const NO_GROUP_ON_THE_ORCHESTRATORS_ROW = `Orchestrator の行ではグループを開けません: ${NOT_THE_ORCHESTRATORS}サイドバーでほかのワークスペースの行を右クリックして「${commandTitle("show_group")}」を選ぶか、そのワークスペースを選んでから「${commandTitle("show_group")}」を実行してください。`;
 
-/** Why an agent cannot join a group; undefined: it can. */
+/** Undefined: it can. */
 function joinRefusal(agent: Agent, orchestrators: boolean): string | undefined {
 	if (!turnReadable(agent))
-		return "ターミナル (TUI) のエージェントはグループに入れません: DevHub はそのターンを読めないため、発言を受け取れません。GUI エージェントとして開いてください。";
+		return `ターミナル (TUI) のエージェントはグループに入れません: ${TURNS_UNREAD}、発言を受け取れません。GUI エージェントとして開いてください。`;
 	if (orchestrators) return NOT_THE_ORCHESTRATORS;
 	return undefined;
 }
@@ -135,7 +122,7 @@ interface Flight {
 export class GroupService {
 	/** Written by `#put` alone. */
 	readonly #groups = new Map<WorkspaceId, GroupState>();
-	/** What waits for a Workspace's group to move on (`Joining.onceMoved`). */
+	/** `Joining.onceMoved`. */
 	readonly #onceMoved = new Map<WorkspaceId, () => void>();
 	readonly #flights = new Map<WorkspaceId, Flight>();
 	/** Floors read back from the store, not yet found in their conversation. */
@@ -161,7 +148,7 @@ export class GroupService {
 		return this.ports.now?.() ?? Date.now();
 	}
 
-	/** The group of `workspaceId` is now `state`, or (undefined) there is none. */
+	/** Undefined: there is no group. */
 	#put(workspaceId: WorkspaceId, state: GroupState | undefined): void {
 		if (state === undefined) this.#groups.delete(workspaceId);
 		else this.#groups.set(workspaceId, state);
@@ -170,12 +157,10 @@ export class GroupService {
 		moved?.();
 	}
 
-	/** The group of `workspaceId`, empty when it has none. */
 	state(workspaceId: WorkspaceId): GroupState {
 		return this.#groups.get(workspaceId) ?? emptyGroup(this.ports.budget());
 	}
 
-	/** The Workspace whose group `agentId` is a member of. */
 	groupOf(agentId: AgentId): WorkspaceId | undefined {
 		for (const [workspaceId, state] of this.#groups)
 			if (state.members.some((one) => one.agentId === agentId))
@@ -183,10 +168,7 @@ export class GroupService {
 		return undefined;
 	}
 
-	/**
-	 * One step of the group: kept, its log appended, its turn handed out or
-	 * taken back, its page told. Refused (`GroupRefused`): nothing changed.
-	 */
+	/** Refused (`GroupRefused`): nothing changed. */
 	#step(workspaceId: WorkspaceId, input: GroupInput): GroupStep {
 		const before = this.state(workspaceId);
 		const step = groupStep(before, input, this.#now());
@@ -209,7 +191,6 @@ export class GroupService {
 		return step;
 	}
 
-	/** Hand the floor's turn out: its message, queued for its member. */
 	#deliver(workspaceId: WorkspaceId, floor: GroupFloor): void {
 		const agent = this.ports.agents().find((one) => one.id === floor.agentId);
 		const state = this.state(workspaceId);
@@ -237,7 +218,6 @@ export class GroupService {
 		this.#flights.set(workspaceId, { floor, injection });
 	}
 
-	/** What became of the floor's message. */
 	#settled(
 		workspaceId: WorkspaceId,
 		floor: GroupFloor,
@@ -261,7 +241,6 @@ export class GroupService {
 		);
 	}
 
-	/** The floor's turn failed: a log line, and a notice. */
 	#fail(workspaceId: WorkspaceId, floor: GroupFloor, why: string): void {
 		const state = this.state(workspaceId);
 		if (state.floor?.agentId !== floor.agentId) return;
@@ -274,7 +253,6 @@ export class GroupService {
 		this.#turnFailed(handle, why);
 	}
 
-	/** While a turn is in flight, read again every so often. */
 	#tick(): void {
 		const flying = [...this.#groups.values()].some(
 			(one) => one.floor !== undefined,
@@ -289,11 +267,6 @@ export class GroupService {
 		}
 	}
 
-	/**
-	 * Read the agents as they stand: a member whose agent went, or became
-	 * the orchestrator's, leaves; a Workspace gone takes its group; the turn
-	 * in flight is read off its member.
-	 */
 	observe(): void {
 		const agents = new Map(this.ports.agents().map((one) => [one.id, one]));
 		for (const [workspaceId, state] of [...this.#groups]) {
@@ -336,7 +309,6 @@ export class GroupService {
 		});
 	}
 
-	/** The floor's turn, read off its member now. */
 	#watch(workspaceId: WorkspaceId, agents: ReadonlyMap<AgentId, Agent>): void {
 		const floor = this.state(workspaceId).floor;
 		if (floor === undefined || this.#reading.has(workspaceId)) return;
@@ -344,8 +316,8 @@ export class GroupService {
 		if (agent === undefined) return;
 		const restored = this.#restored.has(workspaceId);
 		if (!restored && floor.stage === "queued") return;
-		// Not `agentAtTurn`: what a turn left running in the background is that
-		// too, and holds no floor.
+		// Not `agentAtTurn`: what a turn left running in the background is that too,
+		// and holds no floor.
 		const busy =
 			agent.status === "working" || agent.status === "waiting" || agent.sending;
 		if (!restored && floor.stage === "written") {
@@ -388,14 +360,13 @@ export class GroupService {
 			});
 	}
 
-	/** What the member's conversation says of the floor's turn. */
 	#read(
 		workspaceId: WorkspaceId,
 		floor: GroupFloor,
 		transcript: Transcript,
 		restored: boolean,
 	): void {
-		if (transcript.state.phase === "connecting") return;
+		if (transcript.state.kind === "connecting") return;
 		const { entries } = transcript;
 		const at = entries.findLastIndex(
 			(entry) => isTold(entry) && entry.origin === "group",
@@ -404,8 +375,8 @@ export class GroupService {
 		const ours =
 			message?.kind === "user" && headerRange(message.text)?.to === floor.upTo;
 		if (!ours || message?.kind !== "user") {
-			// Not in its conversation yet: still on its way, or held again since
-			// its CLI refused it.
+			// Not in its conversation yet: still on its way, or held again since its CLI
+			// refused it.
 			if (
 				transcript.sending.some((one) => one.origin === "group") ||
 				transcript.pending.some((one) => originOf(one) === "group")
@@ -414,7 +385,6 @@ export class GroupService {
 			if (restored) {
 				this.#restored.delete(workspaceId);
 				if (floor.stage === "queued") {
-					// It never arrived: sent once.
 					this.#deliver(workspaceId, floor);
 					return;
 				}
@@ -456,13 +426,9 @@ export class GroupService {
 		});
 	}
 
-	// ------------------------------------------------------------ the person
-
 	/**
-	 * The person's message: to the members it `@mentions`, in the order
-	 * mentioned, or for `@全員` to every member in an order drawn now
-	 * (recorded with it); with no mention, to nobody: said and no more. A
-	 * mention of no member sends nothing: it is logged and refused.
+	 * The person's message, to the members it `@mentions`. A mention of no member
+	 * sends nothing: it is logged and refused.
 	 */
 	send(workspaceId: WorkspaceId, text: string): void {
 		const state = this.state(workspaceId);
@@ -478,21 +444,13 @@ export class GroupService {
 			kind: "person",
 			text,
 			order: everyone
-				? this.#draw(state.members.map((one) => one.agentId))
+				? drawnOrder(
+						state.members.map((one) => one.agentId),
+						this.ports.random,
+					)
 				: agentIds,
 			drawn: everyone,
 		});
-	}
-
-	/** A random order of `ids` (Fisher–Yates on the ports' source). */
-	#draw(ids: readonly AgentId[]): readonly AgentId[] {
-		const random = this.ports.random ?? Math.random;
-		const order = [...ids];
-		for (let index = order.length - 1; index > 0; index -= 1) {
-			const other = Math.floor(random() * (index + 1));
-			[order[index], order[other]] = [order[other]!, order[index]!];
-		}
-		return order;
 	}
 
 	join(workspaceId: WorkspaceId, agentId: AgentId): void {
@@ -510,7 +468,7 @@ export class GroupService {
 		});
 	}
 
-	/** The Agent as it joins; refused (`GroupRefused`) when it may not. */
+	/** Refused (`GroupRefused`) when it may not join. */
 	#joiner(workspaceId: WorkspaceId, agentId: AgentId): Agent {
 		const agent = this.ports.agents().find((one) => one.id === agentId);
 		if (agent === undefined || agent.workspaceId !== workspaceId)
@@ -522,10 +480,7 @@ export class GroupService {
 		return agent;
 	}
 
-	/**
-	 * Every one of `agentIds` joins, or, when one may not, none does. What
-	 * takes them out again is the answer's.
-	 */
+	/** Every one of `agentIds` joins, or, when one may not, none does. */
 	joinTogether(
 		workspaceId: WorkspaceId,
 		agentIds: readonly AgentId[],
@@ -575,14 +530,11 @@ export class GroupService {
 		this.#step(workspaceId, { kind: "budget", budget });
 	}
 
-	/** The group's tab is on screen: what came is read. */
 	read(workspaceId: WorkspaceId): void {
 		if (this.#unread.delete(workspaceId)) this.ports.changed(workspaceId);
 	}
 
-	// ------------------------------------------------------------ the members
-
-	/** `devhub --tell group ask`: the answer, one line per handle. Refused: `GroupRefused`. */
+	/** `devhub --tell group ask`: the answer, one line per handle. */
 	ask(callerId: AgentId | undefined, handles: readonly string[]): string {
 		const workspaceId =
 			callerId === undefined ? undefined : this.groupOf(callerId);
@@ -592,9 +544,9 @@ export class GroupService {
 	}
 
 	/**
-	 * Why `callerId` may not `agent send` to `targetId`: both are members of
-	 * one group, where the floor is handed over with `group ask` (so nobody
-	 * talks past the budget). Undefined: it may.
+	 * Why `callerId` may not `agent send` to `targetId`: both are members of one
+	 * group, where the floor is handed over with `group ask`, so nobody talks past
+	 * the budget. Undefined: it may.
 	 */
 	sendRefusal(
 		callerId: AgentId | undefined,
@@ -607,7 +559,7 @@ export class GroupService {
 		return "そのエージェントとは同じグループのメンバーなので、話すのはグループを通してください。何も送っていません。グループの番の最後のテキストが、全員への発言になります。返事が要るなら、番の中で `devhub --tell group ask <handle>` で指名してください。`agent read` と `agent wait` は使えます。";
 	}
 
-	/** The page's (and `group show`'s) account of the group. */
+	/** For the page and `group show`. */
 	wire(workspaceId: WorkspaceId): GroupWire {
 		const state = this.state(workspaceId);
 		const agents = this.ports.agents();
@@ -656,7 +608,7 @@ export class GroupService {
 										: floorAgent?.status === "waiting"
 											? "asking"
 											: "waiting",
-							skippable: floor.stage === "queued",
+							skippable: maySkip(floor),
 						},
 					}),
 			queue: state.queue.map((due) => handle(due.agentId)),

@@ -1,8 +1,3 @@
-/**
- * A read of this machine's files (`fileThreads.ts`): its limit, and what a
- * disk that does not answer may take of Node's file threads.
- */
-
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makeTempDir } from "../../model/temp.testKit.js";
@@ -124,7 +119,6 @@ describe("the threads reads have", () => {
 				await threads.run(5_000, here, () => Promise.resolve("command")),
 			).toBe("command");
 		expect(here).not.toHaveBeenCalled();
-		// The disk answers one: its thread is free, and reads are done here again.
 		first!.disk.answer("late");
 		await vi.advanceTimersByTimeAsync(0);
 		expect(

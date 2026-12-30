@@ -22,12 +22,11 @@ import { agentOf, type KindReadings } from "./conditions.js";
 import { ForkPool } from "./forks.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 
-/** How often a leader's session at work is read. */
+/** Of a leader's session at work. */
 const LOOK_MS = BACKGROUND_WAIT_MS / 2;
 
 export interface LeaderWaitsPorts
 	extends Pick<OrchestratorLoop, "now" | "leader"> {
-	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
 		"log" | "runningWork" | "stopWork"
@@ -39,25 +38,23 @@ export interface LeaderWaitsPorts
 	readonly troubles: () => Troubles;
 }
 
-/** One leader's session watched. */
 interface Look {
 	readonly work: SessionWork;
-	/** When it was last read. */
 	at: number;
 	reading: boolean;
 }
 
 /**
- * The orchestrator's side running something long (`backgroundWait.ts`):
- * stopped and told why, then reported if it runs on.
+ * The orchestrator's side running something long (`docs/orchestrator.md`,
+ * "Waiting on background work").
  */
 export class LeaderWaits {
 	constructor(private readonly ports: LeaderWaitsPorts) {}
 
-	/** The leaders' sessions that run something now. */
+	/** Those that run something now. */
 	readonly #looks = new Map<AgentId, Look>();
 
-	/** A leader's session running on what DevHub stopped (`Conditions`): raised by the look that found it. */
+	/** Raised by the look that found it. */
 	readonly kinds: KindReadings<"leader_wait"> = {
 		leader_wait: {
 			sessions: true,
@@ -71,10 +68,8 @@ export class LeaderWaits {
 	};
 
 	/**
-	 * The router or reviewer, and every running leader turn, read while it
-	 * runs something: `working`, or its turn over with background work listed
-	 * (`background`). One at its prompt, waiting on the person, or in direct
-	 * talk with them, is left alone.
+	 * The router or reviewer, and every running leader turn, read while it runs
+	 * something.
 	 */
 	watch(agents: readonly Agent[], now: number): void {
 		if (this.ports.network.away) return;
@@ -148,10 +143,12 @@ export class LeaderWaits {
 		}
 	}
 
-	/** The 困りごと on session `id`, whose stopped work runs on; a leader turn already over is closed with it. */
+	/**
+	 * The stopped work of session `id` runs on; a leader turn already over is
+	 * closed with it.
+	 */
 	#report(id: AgentId, works: readonly RunningWork[]): void {
 		const raised = this.ports.troubles().raiseByDevhub({
-			taskId: 0,
 			blocking: false,
 			origin: "devhub",
 			condition: agentCondition("leader_wait", id, id),
@@ -169,7 +166,6 @@ export class LeaderWaits {
 		);
 	}
 
-	/** When the next look at each session comes due (`DuePart`). */
 	moments(): readonly number[] {
 		return [...this.#looks.values()].map((one) => one.at + LOOK_MS);
 	}

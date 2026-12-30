@@ -1,12 +1,9 @@
 /**
- * Main's half of Settings → Phone (`ipc/web.ts`): the QR code a phone
- * reads to sign in to the page for a phone, and signing every phone out.
+ * Main's half of Settings → Phone (`ipc/web.ts`).
  *
- * Only the Settings window is answered — a code is shown on this machine,
- * to whoever is at it, and never made through the page (`webSessions.ts`).
- * The code goes in the address's fragment (`#signin=…`), which a browser
- * does not send in a request, so no proxy or log in front of DevHub sees it;
- * the page reads it and redeems it once.
+ * Only the Settings window is answered: a code is shown on this machine, to
+ * whoever is at it. It goes in the address's fragment (`SIGN_IN_FRAGMENT`), so
+ * no proxy or log in front of DevHub sees it.
  */
 
 import { SETTINGS_FILE_NAME } from "../../model/workspaceSettings.js";
@@ -41,14 +38,14 @@ import { LOOPBACK } from "../loopback.js";
 
 const NOT_FROM_A_PHONE = "スマートフォンからは開けません。";
 
-/** What Settings → Phone is drawn from, as DevHub runs now (`phonePage.ts`). */
+/** What Settings → Phone is drawn from, as DevHub runs now. */
 export interface WebSignInState {
 	readonly config: WebConfig;
 	/** Why the file's `[web] host` was refused, when it was (`model/webHost.ts`). */
 	readonly hostRefused?: string;
 	/** Where it answers while it is on, by the settings and the machine's addresses now. */
 	readonly addresses: readonly string[];
-	/** Where the server answers, while it runs. */
+	/** While it runs. */
 	readonly listening?: WebListening;
 	readonly sessions: WebSessions;
 	/** Why it is not served as the settings say. */
@@ -60,7 +57,6 @@ function answering({ listening }: WebSignInState): WebListening | undefined {
 	return listening?.addresses.length === 0 ? undefined : listening;
 }
 
-/** The addresses that could not be listened on, a sentence each. */
 function failureWords(listening: WebListening | undefined): string[] {
 	return (listening?.failures ?? []).map(
 		({ address, reason }) =>
@@ -76,7 +72,9 @@ function notRunning(state: WebSignInState): string {
 	);
 }
 
-/** What the page opens while it is on: where it answers, and who gets in. */
+/** What connecting to Tailscale does while only this machine is listened on, as far as its verb. */
+const LISTENS_THERE_TOO = `Tailscale を起動して接続すると、${timeLength(RECHECK_MS)}以内にそのアドレスでも待ち受け`;
+
 export function opensWords({
 	config,
 	addresses,
@@ -90,17 +88,19 @@ export function opensWords({
 	const tailscale = at((address) => !isLoopback(address));
 	const where =
 		tailscale === ""
-			? `このマシンの中（${here}）だけで待ち受ける。${config.host === undefined ? "Tailscale に接続すると、そのアドレスでも待ち受ける。" : ""}`
+			? `このマシンの中（${here}）だけで待ち受ける。${config.host === undefined ? `${LISTENS_THERE_TOO}る。` : ""}`
 			: here === ""
 				? `Tailscale（${tailscale}）だけで待ち受ける。`
 				: `このマシンの中（${here}）と Tailscale（${tailscale}）だけで待ち受ける。`;
 	return `${where}使うには、ここに出す QR コードでのサインインが必要。`;
 }
 
+const HERE_ONLY = "このマシンの中でだけ待ち受けています";
+
 /**
- * The address the code opens: `[web] url`, or the server's own, a Tailscale
- * one before the loopback; with a warning when a phone could not open it, or
- * when the `[web] host` in the file is refused.
+ * `[web] url`, or the server's own, a Tailscale one before the loopback; with a
+ * warning when a phone could not open it, or when the `[web] host` in the file
+ * is refused.
  */
 export function pageAddress(
 	config: WebConfig,
@@ -115,7 +115,7 @@ export function pageAddress(
 		config.url?.replace(/\/+$/, "") ??
 		`http://${withPort(own, listening.port)}`;
 	if (hostRefused !== undefined) {
-		// Behind `tailscale serve` the loopback is reached from a phone all the same.
+		// The `[web] url` may be `tailscale serve`'s (below).
 		return {
 			url,
 			warning:
@@ -143,18 +143,17 @@ export function pageAddress(
 	if (config.host !== undefined) {
 		return {
 			url,
-			warning: `${NOT_FROM_A_PHONE}${SETTINGS_FILE_NAME} の [web] host が "${config.host}" なので、このマシンの中でだけ待ち受けています。host の行を消して設定を再読み込みすると、Tailscale のアドレスでも待ち受けます。tailscale serve を使うなら、[web] url にその https のアドレスを設定してください。`,
+			warning: `${NOT_FROM_A_PHONE}${SETTINGS_FILE_NAME} の [web] host が "${config.host}" なので、${HERE_ONLY}。host の行を消して設定を再読み込みすると、Tailscale のアドレスでも待ち受けます。tailscale serve を使うなら、[web] url にその https のアドレスを設定してください。`,
 		};
 	}
 	// One found and not listened on is said as that failure.
 	if (onTailscale) return { url, warning: NOT_FROM_A_PHONE };
 	return {
 		url,
-		warning: `${NOT_FROM_A_PHONE}このマシンに Tailscale のアドレスがないので、このマシンの中でだけ待ち受けています。Tailscale を起動して接続すると、${timeLength(RECHECK_MS)}以内にそのアドレスでも待ち受けます。`,
+		warning: `${NOT_FROM_A_PHONE}このマシンに Tailscale のアドレスがないので、${HERE_ONLY}。${LISTENS_THERE_TOO}ます。`,
 	};
 }
 
-/** What there is to say, one sentence after another. */
 function together(
 	...said: readonly (string | undefined)[]
 ): string | undefined {
@@ -162,7 +161,6 @@ function together(
 	return there.length === 0 ? undefined : there.join(" ");
 }
 
-/** The QR code of `text`, a row of modules per string (`1` dark). */
 export function qrModules(text: string): string[] {
 	const code = qrcode(0, "M");
 	code.addData(text, "Byte");
@@ -225,7 +223,6 @@ export function showCode(state: WebSignInState): WebCodeWire {
 	return { url, page: address.url, expiresAt, modules: qrModules(url) };
 }
 
-/** Every phone signed out, or why that is not kept. */
 function signOutAll(sessions: WebSessions): void {
 	try {
 		sessions.endAll();

@@ -1,28 +1,11 @@
-/**
- * `g.` through the fake ports.
- */
-
 import { nextMoment } from "../../../model/waiting.testKit";
 import { describe, expect, it } from "vitest";
 import type { CodeAction } from "../../../model/languageRequests";
-import { withEdits, FakePrompts } from "../languageFeatures.testKit";
-
-const edit = (text: string): CodeAction["edit"] => [
-  {
-    file: { on: "machine", path: "/w/a.rs" },
-    edits: [
-      {
-        range: {
-          startLineNumber: 1,
-          startColumn: 1,
-          endLineNumber: 1,
-          endColumn: 4,
-        },
-        text,
-      },
-    ],
-  },
-];
+import {
+  firstWordEdit,
+  withEdits,
+  FakePrompts,
+} from "../languageFeatures.testKit";
 
 function choose(prompts: FakePrompts, index: number | undefined) {
   const q = prompts.asked.at(-1);
@@ -43,8 +26,13 @@ describe("g.", () => {
       },
     });
     const actions: CodeAction[] = [
-      { title: "Extract", kind: "refactor.extract", edit: edit("x") },
-      { title: "Fix", kind: "quickfix", preferred: true, edit: edit("baz") },
+      { title: "Extract", kind: "refactor.extract", edit: firstWordEdit("x") },
+      {
+        title: "Fix",
+        kind: "quickfix",
+        preferred: true,
+        edit: firstWordEdit("baz"),
+      },
       { title: "Nope", disabled: "not here" },
     ];
     features.requests[0].resolve(actions);
@@ -111,7 +99,7 @@ describe("g.", () => {
       {
         title: "Both",
         server: "s",
-        edit: edit("a"),
+        edit: firstWordEdit("a"),
         command: { title: "c", command: "c" },
       },
     ]);
@@ -158,7 +146,9 @@ describe("g.", () => {
   it("a cancel, a disabled choice and no actions do nothing", async () => {
     const a = withEdits("fo|o");
     a.v.keys("g.");
-    a.features.requests[0].resolve([{ title: "Fix", edit: edit("x") }]);
+    a.features.requests[0].resolve([
+      { title: "Fix", edit: firstWordEdit("x") },
+    ]);
     await nextMoment();
     choose(a.prompts, undefined);
     await nextMoment();
@@ -175,7 +165,9 @@ describe("g.", () => {
   it("the applier's refusal and a server's error are the command's", async () => {
     const a = withEdits("fo|o");
     a.v.keys("g.");
-    a.features.requests[0].resolve([{ title: "Fix", edit: edit("x") }]);
+    a.features.requests[0].resolve([
+      { title: "Fix", edit: firstWordEdit("x") },
+    ]);
     await nextMoment();
     a.edits.refuse = "version moved";
     choose(a.prompts, 0);

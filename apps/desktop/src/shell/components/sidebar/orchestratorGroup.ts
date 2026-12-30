@@ -1,9 +1,3 @@
-/**
- * The state of the Orchestrator row's group that is the Sidebar's own: when
- * a lane change may move a row. The group itself is always shown: it does
- * not fold (the person: 「トグル式…を廃止して常時表示にしたい」).
- */
-
 import { useEffect, useRef, useState } from "react";
 import {
   heldArrangement,
@@ -11,51 +5,36 @@ import {
   type Arrangement,
 } from "./orchestratorLanes";
 
-/**
- * How long a change has to stand before a row moves for it. An agent that
- * has just started reads idle, then needs action, then working within a
- * fraction of a second, and a Workspace the orchestrator opens is followed
- * by its agent a moment later: none of that is a move worth drawing. What
- * stands for this long is.
- */
+/** How long a change has to stand before a row moves for it. */
 export const SETTLE_MS = 600;
 
 function arrangementKey(arrangement: Arrangement): string {
   return [...arrangement].map(([key, lane]) => `${key}=${lane}`).join("|");
 }
 
-/** `steady` without what `live` no longer has. */
 function withoutGone(steady: Arrangement, live: Arrangement): Arrangement {
   if ([...steady.keys()].every((key) => live.has(key))) return steady;
   return new Map([...steady].filter(([key]) => live.has(key)));
 }
 
 /**
- * How long the pointer rests in the group before a change it is holding back
- * is drawn: long enough that a hand on its way to a row is not overtaken,
- * short enough that a pointer left lying there does not hide a change.
+ * How long the pointer rests in the group before a change it is holding back is
+ * drawn.
  */
 export const POINTER_IDLE_MS = 1500;
 
 /**
- * A lane change, and a new item, wait while the pointer is in the group.
- *
- * The rule: a change that would move rows under the Orchestrator row — a
- * lane change, a new item — is drawn once it has stood for `SETTLE_MS`,
- * unless the pointer is inside the group and in use — moved within
- * the last `POINTER_IDLE_MS`, or a button held down. Then what is drawn is
- * what was drawn (each item in the lane it stood in, an item not drawn yet
- * not drawn), with every row's own content live; the change lands when the
- * pointer leaves the group, or rests for `POINTER_IDLE_MS` with no button
- * down. An item that has gone is never held: there is nothing to draw.
- * The keyboard does not hold anything back — focus follows the moved row by
- * its id (`Sidebar`'s roving tab stop) — and neither does Reduce Motion.
+ * What the Orchestrator row's group draws of `live`: a lane change, and a new
+ * item, wait until they stand and while the pointer is using the group
+ * (`docs/orchestrator.md`, "The orchestrator's work in the Sidebar"). An item
+ * that has gone is never held. The keyboard holds nothing back: focus follows
+ * the moved row by its id.
  */
 export function useSettledArrangement(
   live: Arrangement,
   /**
-   * Whether the board has been read. Until it has, every item's lane is a
-   * guess, and the first reading is drawn at once rather than waited for.
+   * Whether the board has been read: until it has, every item's lane is a
+   * guess, and the first reading is drawn at once.
    */
   ready = true,
 ): {
@@ -69,8 +48,6 @@ export function useSettledArrangement(
     readonly onPointerCancel: () => void;
   };
 } {
-  // The arrangement once it has stood for `SETTLE_MS`. An item that has
-  // gone leaves at once.
   const [steady, setSteady] = useState<Arrangement>(live);
   const latest = useRef(live);
   const liveKey = arrangementKey(live);

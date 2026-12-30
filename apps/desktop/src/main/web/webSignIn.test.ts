@@ -1,16 +1,23 @@
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
+import { WEB_SIGN_IN_CALLS } from "../../ipc/web.js";
+import { beforeEach, describe, expect, it } from "vitest";
 import { WEB_HOST_CLOSED, webHostRefusal } from "../../model/webHost.js";
 import { LOOPBACK } from "../loopback.js";
 import { WebSessions } from "./webSessions.js";
 import { opensWords, pageAddress, webStatus } from "./webSignIn.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 it("listens on this machine alone at the address every such server has", () => {
 	expect(WEB_HOST_CLOSED).toBe(LOOPBACK);
+});
+
+it("shows a code to the Settings window alone", () => {
+	for (const call of [
+		WEB_SIGN_IN_CALLS.showCode,
+		WEB_SIGN_IN_CALLS.signOutAll,
+		WEB_SIGN_IN_CALLS.onStatus,
+	])
+		expect(call.asker).toBe("settings");
 });
 
 describe("a refused `[web] host`, in Settings → Phone", () => {
@@ -63,7 +70,7 @@ describe("what stands beside the switch in Settings → Phone", () => {
 
 	it("says when it is this machine alone, and what would add Tailscale", () => {
 		expect(opensWords({ config, addresses: ["127.0.0.1"] })).toBe(
-			`このマシンの中（127.0.0.1:8787）だけで待ち受ける。Tailscale に接続すると、そのアドレスでも待ち受ける。${signIn}`,
+			`このマシンの中（127.0.0.1:8787）だけで待ち受ける。Tailscale を起動して接続すると、5 秒以内にそのアドレスでも待ち受ける。${signIn}`,
 		);
 		expect(
 			opensWords({
@@ -76,12 +83,8 @@ describe("what stands beside the switch in Settings → Phone", () => {
 	describe("while it is off", () => {
 		let directory: string;
 		beforeEach(() => {
-			directory = makeScratchDir("web-sign-in");
+			directory = makeTempDir("web-sign-in-");
 		});
-		afterEach(() => {
-			removeScratchDir(directory);
-		});
-
 		it("says what it would open, and a refused `[web] host`", () => {
 			const hostRefused = webHostRefusal("0.0.0.0");
 			expect(

@@ -1,16 +1,11 @@
-/**
- * A PTY's command as the script its pane runs (`terminal/launchScripts.ts`).
- */
-
 import { execFileSync, spawnSync } from "node:child_process";
 import { writeFileSync, existsSync, chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, it, expect } from "vitest";
+import { describe, it, expect } from "vitest";
 import { launchScriptText } from "../../src/main/terminal/launchScripts";
-import { scratchHomes } from "./scratch";
+import { makeTempDir } from "../../src/model/temp.testKit";
 
-const { home, remove } = scratchHomes("tmux-unit");
-afterEach(remove);
+const home = () => makeTempDir("tmux-unit-");
 
 describe("a session command with no arguments", () => {
   it("is a line for the pane's shell, as tmux runs one", () => {
@@ -85,7 +80,7 @@ describe("a launch script that cannot remove itself", () => {
 describe("a launch script with secrets", () => {
   const VALUE = "sk-test-DEVHUB-secret-value";
 
-  /** The script for a command that prints `$KEY_VAR`, and where it printed. */
+  /** For a command that prints `$KEY_VAR`. */
   function launch(path: string) {
     const directory = home();
     const script = join(directory, "launch");

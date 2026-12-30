@@ -42,22 +42,19 @@ describe("what the system asks for before DevHub is ready", () => {
 	it("runs one open at a time, so two files cannot race for the selection", async () => {
 		const opens = new EarlyOpens();
 		const events: string[] = [];
-		let releaseFirst = (): void => {};
-		const first = new Promise<void>((resolve) => {
-			releaseFirst = resolve;
-		});
+		const first = Promise.withResolvers<void>();
 		opens.offer("/tmp/one.md");
 		opens.offer("/tmp/two.md");
 
 		opens.answerWith(async (path) => {
 			events.push(`start ${path}`);
-			if (path === "/tmp/one.md") await first;
+			if (path === "/tmp/one.md") await first.promise;
 			events.push(`done ${path}`);
 		}, vi.fn());
 		await turns();
 
 		expect(events).toEqual(["start /tmp/one.md"]);
-		releaseFirst();
+		first.resolve();
 		await turns();
 		expect(events).toEqual([
 			"start /tmp/one.md",
@@ -95,7 +92,6 @@ describe("what the system asks for before DevHub is ready", () => {
 	});
 });
 
-/** Let every chained promise the queue made run to its end. */
 async function turns(): Promise<void> {
 	for (let turn = 0; turn < 20; turn++) await Promise.resolve();
 }

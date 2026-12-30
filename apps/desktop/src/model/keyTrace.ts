@@ -14,6 +14,7 @@
 
 import { timeOfDay } from "./clockTime.js";
 import { cutTo } from "./cutText.js";
+import { typesCharacter } from "./keyPress.js";
 import { Ring } from "./perfRecord.js";
 
 export interface KeyTraceEntry {
@@ -45,16 +46,14 @@ export class KeyTrace {
 }
 
 /**
- * A key's name as the trace keeps it: named keys and chords as they are
- * (`<C-a>`, `<M-x>`, `<CR>`, `F5`), a single printable character as
- * `printable` — which key it was is not kept, that it was typed is.
+ * A single printable character is `printable`: which key it was is not kept,
+ * that it was typed is.
  */
 export function traceKeyName(name: string): string {
-  if ([...name].length === 1) return "printable";
+  if (typesCharacter(name)) return "printable";
   return name;
 }
 
-/** Several rings' entries, merged by time, one line each. */
 export function formatKeyTrace(entries: readonly KeyTraceEntry[]): string {
   return [...entries]
     .sort((a, b) => a.t - b.t)

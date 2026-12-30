@@ -1,16 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * Assigning an Issue, as the person walks it.
- *
- * The flow's value is in what it *asks*, what it does between the questions,
- * and what it finally sends, so that is what these check: the folder made —
- * and not opened — before the agent is asked about, the agent question listing
- * that folder's sessions by its path, the folder opened only with the agent, a
- * URL that is not an Issue URL, a folder that could not be made, and Escape
- * coming back to a question that has already been answered.
- */
-
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -26,7 +15,6 @@ import { hostPlatform } from "../../model/keyNotation";
 import { aPickerValue, pastSessions } from "./pickerValue.testKit";
 import { aProfileWire } from "../../ipc/appShell.testKit";
 
-/** The platform's chord for the alternate choice (`picker:alternate`): Command on the Mac, Control off it. */
 const MAC = hostPlatform() === "mac";
 
 afterEach(cleanup);
@@ -34,11 +22,7 @@ afterEach(cleanup);
 const ISSUE = "https://github.com/example/widget/issues/128";
 const PULL_REQUEST = "https://github.com/example/widget/pull/128";
 
-/**
- * Main's half of the folder step, as far as the flow can tell: the worktree
- * for the work's branch lands where `worktreeDirectory` says, and the answer is that
- * folder on its machine. Nothing is opened, so there is no outcome to apply.
- */
+/** Main's half of the folder step, as far as the flow can tell. */
 function preparedFolder() {
   return vi.fn((request: IssueFolderRequest) => {
     return Promise.resolve(
@@ -56,13 +40,16 @@ function preparedFolder() {
   });
 }
 
+/** A search that finds no clone of the repository. */
+const noClone = () =>
+  vi.fn().mockResolvedValue({ repositories: [], unanswered: undefined });
+
 function mount(overrides: Partial<PickerValue> = {}) {
   const assignIssue = vi.fn().mockResolvedValue(undefined);
   const prepareIssueFolder = preparedFolder();
   // The page's own way to open or select anything. The flow must not reach
   // for it: the folder is opened by `assignIssue`, with the agent.
   const dispatch = vi.fn().mockResolvedValue(undefined);
-  // One repository, checked out in one place: the shape most of these walk.
   const findIssueRepositories = vi.fn().mockResolvedValue({
     repositories: [
       {
@@ -73,10 +60,9 @@ function mount(overrides: Partial<PickerValue> = {}) {
     unanswered: undefined,
   });
   const cloneRepository = vi.fn().mockResolvedValue("/projects/widget");
-  // Nothing has a branch yet: the shape most of these walk, where the flow
-  // offers `feature/128-wip` and the root checkout.
+  // Nothing has a branch yet, so the flow offers `feature/128-wip` and the root
+  // checkout.
   const assignmentBranch = vi.fn().mockResolvedValue({ reachable: false });
-  // `origin` fetched, once, before the branch is asked about.
   const fetchForAssignment = vi.fn().mockResolvedValue("fetched");
   const onDismiss = vi.fn();
   const value = aPickerValue({
@@ -109,11 +95,9 @@ function mount(overrides: Partial<PickerValue> = {}) {
     }),
     assignmentBranch,
     fetchForAssignment,
-    // No earlier sessions unless a test says so.
     listAgentSessions: vi.fn().mockResolvedValue([]),
     missingAgentClis: vi.fn().mockResolvedValue({}),
     previewAgentSession: vi.fn().mockResolvedValue([]),
-    // The URL step's rows are the person's own actions.
     agentActions: vi.fn().mockResolvedValue([
       { id: "implement", displayName: "Work on it", trigger: "issue" },
       // A workspace button's action, in the same list. It is not an answer to
@@ -122,12 +106,17 @@ function mount(overrides: Partial<PickerValue> = {}) {
     ]),
     ...overrides,
   });
-  render(
-    <PickerContext.Provider value={value}>
+  const drawn = (given: PickerValue) => (
+    <PickerContext.Provider value={given}>
       <IssueAssignmentPicker onDismiss={onDismiss} />
-    </PickerContext.Provider>,
+    </PickerContext.Provider>
   );
+  const view = render(drawn(value));
   return {
+    /** The flow drawn again, with the context changed. */
+    rerender: (next: Partial<PickerValue>) => {
+      view.rerender(drawn({ ...value, ...next }));
+    },
     assignIssue,
     dispatch,
     prepareIssueFolder: value.prepareIssueFolder as ReturnType<
@@ -141,68 +130,47 @@ function mount(overrides: Partial<PickerValue> = {}) {
   };
 }
 
-/** The same, for a test that has to change the context after mounting. */
-function mountFor(agentProfiles: PickerValue["agentProfiles"]) {
-  const value = aPickerValue({
-    agentProfiles,
-    findIssueRepositories: vi.fn().mockResolvedValue({
-      repositories: [
-        {
-          place: { kind: "local", path: "/projects/widget" },
-          worktrees: [],
-        },
-      ],
-      unanswered: undefined,
-    }),
-    listAgentSessions: vi.fn().mockResolvedValue([]),
-    missingAgentClis: vi.fn().mockResolvedValue({}),
-    previewAgentSession: vi.fn().mockResolvedValue([]),
-    cloneRepository: vi.fn().mockResolvedValue("/projects/widget"),
-    prepareIssueFolder: preparedFolder(),
-    assignIssue: vi.fn().mockResolvedValue(undefined),
-    projectDefaultDirectory: vi.fn().mockResolvedValue("/projects"),
-    cloneParentDirectories: vi
-      .fn()
-      .mockResolvedValue({ folders: [], unanswered: undefined }),
-    assignmentBranch: vi.fn().mockResolvedValue({ reachable: false }),
-    fetchForAssignment: vi.fn().mockResolvedValue("fetched"),
-    agentActions: vi.fn().mockResolvedValue([
-      { id: "implement", displayName: "Work on it", trigger: "issue" },
-      // A workspace button's action, in the same list. It is not an answer to
-      // "what should the agent do with this Issue", so it must not be a row.
-      { id: "commit_changes", displayName: "Commit", trigger: "commit" },
-    ]),
-  });
-  const view = render(
-    <PickerContext.Provider value={value}>
-      <IssueAssignmentPicker onDismiss={vi.fn()} />
-    </PickerContext.Provider>,
-  );
-  return {
-    value,
-    rerender: (next: PickerValue) => {
-      view.rerender(
-        <PickerContext.Provider value={next}>
-          <IssueAssignmentPicker onDismiss={vi.fn()} />
-        </PickerContext.Provider>,
-      );
-    },
-  };
-}
-
 /**
  * Take the row that names something, rather than the pinned action.
  *
- * With nothing typed the picker leads with its pinned rows — "Clone…" here —
- * because that is the menu of what one can do. Choosing a clone that exists is
- * choosing a row, so the test chooses it the way a person would.
+ * With nothing typed the picker leads with its pinned rows ("Clone…" here), so
+ * Return would take one of those.
  */
 async function choose(dialogName: RegExp, rowName: string | RegExp) {
   await screen.findByRole("dialog", { name: dialogName });
-  // Found, not got: a sheet can be up before all of its rows are — the Agent
-  // question fills in the folder's earlier sessions after it opens — and a
-  // person clicks the row once it is there, not the moment the sheet is.
+  // Found, not got: a sheet can be up before all of its rows are.
   fireEvent.click(await screen.findByRole("option", { name: rowName }));
+}
+
+/** The branch question answered with a new branch in a worktree of its own. */
+const chooseNewWorktree = () =>
+  choose(
+    /example\/widget#128 の作業場所/u,
+    /feature\/128-wip を新しいワークツリーに作成/u,
+  );
+
+/** The branch question answered with the root checkout as it is. */
+const chooseRoot = () =>
+  choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
+
+/** A folder nobody offered is typed, and the clone is made in it. */
+async function clonesIntoTyped(
+  cloneRepository: ReturnType<typeof mount>["cloneRepository"],
+) {
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: "/elsewhere/scratch" },
+  });
+  fireEvent.click(
+    screen.getByRole("option", { name: /上に入力したフォルダにクローン/u }),
+  );
+  await chooseRoot();
+  await vi.waitFor(() => {
+    expect(cloneRepository).toHaveBeenCalledWith(
+      "https://github.com/example/widget.git",
+      "/elsewhere/scratch",
+      expect.any(AbortSignal),
+    );
+  });
 }
 
 async function answer(
@@ -240,23 +208,15 @@ function refusal(summary: string): Error {
 
 describe("assigning an Issue", () => {
   it("makes the folder, asks which agent, then opens it with the agent and the Issue", async () => {
-    // The Issue, which folder, and the agent. The repository is not asked
-    // because there is exactly one clone, and the Issue has no branch of its
-    // own: DevHub offers `feature/128-wip` and the agent is told to rename it.
+    // The repository is not asked because there is exactly one clone.
     const { prepareIssueFolder, assignIssue, dispatch } = mount();
 
     await answer("Issue をアサイン", ISSUE);
-    await choose(
-      /example\/widget#128 の作業場所/u,
-      /feature\/128-wip を新しいワークツリーに作成/u,
-    );
+    await chooseNewWorktree();
     await screen.findByRole("dialog", {
       name: /example\/widget#128 のエージェント/u,
     });
 
-    // The folder is made before the agent is asked about — and only made:
-    // nothing opens or selects a Workspace while the question is up, so no
-    // editor starts behind it and the keyboard stays in it.
     expect(prepareIssueFolder).toHaveBeenCalledWith(
       {
         item: itemAt(ISSUE),
@@ -271,8 +231,6 @@ describe("assigning an Issue", () => {
 
     await answer(/example\/widget#128 のエージェント/u);
 
-    // Choosing the agent is what opens the folder: the worktree, by its path
-    // on its machine, with the agent and the Issue's action to queue for it.
     await vi.waitFor(() => {
       expect(assignIssue).toHaveBeenCalledWith({
         item: itemAt(ISSUE),
@@ -289,14 +247,10 @@ describe("assigning an Issue", () => {
     const { assignIssue, prepareIssueFolder, dispatch } = mount();
 
     await answer("Issue をアサイン", ISSUE);
-    await choose(
-      /example\/widget#128 の作業場所/u,
-      /feature\/128-wip を新しいワークツリーに作成/u,
-    );
+    await chooseNewWorktree();
     await screen.findByRole("dialog", {
       name: /example\/widget#128 のエージェント/u,
     });
-    // After the New rows, so the first row, and Return, are unchanged.
     const rows = await screen.findAllByRole("option");
     expect(rows[0]).toHaveTextContent(/Claude/u);
     expect(rows[2]).toHaveTextContent(/エディタだけを開く/u);
@@ -321,7 +275,7 @@ describe("assigning an Issue", () => {
     mount();
 
     await answer("Issue をアサイン", ISSUE);
-    await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
+    await chooseRoot();
 
     const dialog = await screen.findByRole("dialog", {
       name: /example\/widget#128 のエージェント/u,
@@ -337,10 +291,7 @@ describe("assigning an Issue", () => {
     const { assignIssue } = mount();
 
     await answer("Issue をアサイン", ISSUE);
-    await choose(
-      /example\/widget#128 の作業場所/u,
-      /feature\/128-wip を新しいワークツリーに作成/u,
-    );
+    await chooseNewWorktree();
     const dialog = await screen.findByRole("dialog", {
       name: /example\/widget#128 のエージェント/u,
     });
@@ -385,7 +336,7 @@ describe("assigning an Issue", () => {
 
     await answer("Issue をアサイン", ISSUE);
     await choose(/どの example\/widget/u, /\/other\/widget/u);
-    await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
+    await chooseRoot();
 
     await vi.waitFor(() => {
       expect(prepareIssueFolder).toHaveBeenCalledWith(
@@ -400,9 +351,6 @@ describe("assigning an Issue", () => {
   });
 
   it("opens the worktree a branch is already checked out in, where it is", async () => {
-    // A pull request whose branch is already checked out somewhere. git gives
-    // one branch one worktree, so the honest offer is the folder the work is
-    // already in — opening it, not making a second one git would refuse.
     const { prepareIssueFolder } = mount({
       assignmentBranch: vi.fn().mockResolvedValue({
         branch: "alice/fix-the-crash",
@@ -433,9 +381,6 @@ describe("assigning an Issue", () => {
   });
 
   it("keeps the machine on every step once the clone is on one", async () => {
-    // A repository on a host. Every git question after this is asked of that
-    // host, and the worktree the flow makes is beside the repository — on the
-    // host, because a worktree of a remote repository cannot be anywhere else.
     const place = {
       kind: "ssh",
       host: "build.example.com",
@@ -457,7 +402,7 @@ describe("assigning an Issue", () => {
       listAgentSessions,
     });
     await answer("Issue をアサイン", ISSUE);
-    await choose(/の作業場所/u, /feature\/128-wip を新しいワークツリーに作成/u);
+    await chooseNewWorktree();
     await screen.findByRole("dialog", { name: /のエージェント/u });
 
     expect(prepareIssueFolder).toHaveBeenCalledWith(
@@ -469,8 +414,7 @@ describe("assigning an Issue", () => {
       place,
       expect.any(AbortSignal),
     );
-    // And the sessions are read on that host, in the worktree: by the agent
-    // step once it is shown, so not necessarily yet as it appears.
+    // By the agent step once it is shown, so not necessarily yet as it appears.
     await vi.waitFor(() => {
       expect(listAgentSessions).toHaveBeenCalledWith(
         { ...place, path: "/srv/widget_128" },
@@ -480,8 +424,6 @@ describe("assigning an Issue", () => {
   });
 
   it("stops before the branch question for a fork's branch this clone cannot reach", async () => {
-    // DevHub will not add a remote on somebody's behalf, and a pull request is
-    // work on its head and nothing else, so there is nothing to ask.
     mount({
       assignmentBranch: vi.fn().mockResolvedValue({
         branch: "patch-1",
@@ -502,7 +444,6 @@ describe("assigning an Issue", () => {
   });
 
   it("stops before the branch question for a merged pull request whose branch was deleted", async () => {
-    // Merged into master, its head deleted, and no wip branch.
     const { prepareIssueFolder } = mount({
       assignmentBranch: vi.fn().mockResolvedValue({
         branch: "claude/auto-detect-container-ports",
@@ -547,7 +488,6 @@ describe("assigning an Issue", () => {
   });
 
   it("offers a new branch, and says nothing is missing, for an Issue with no branch anywhere", async () => {
-    // A master-only repository and Issue #3, whose branch main says is nowhere.
     mount({
       assignmentBranch: vi.fn().mockResolvedValue({
         branch: "feature/3-wip",
@@ -563,8 +503,6 @@ describe("assigning an Issue", () => {
 
     expect(screen.queryByText(/no longer exists|on neither/u)).toBeNull();
     expect(screen.queryByText("選択できるものはありません。")).toBeNull();
-    // The rows that cut a branch come last, so Return on the sheet as it
-    // opens takes the one that does not.
     expect(rowTitles()).toEqual([
       "ルートのチェックアウトをそのまま開く",
       "feature/3-wip を新しいワークツリーに作成",
@@ -612,12 +550,10 @@ describe("assigning an Issue", () => {
   });
 
   it("makes no branch when the work stays in the root checkout", async () => {
-    // Which also means it is linked to no Issue unless the branch already
-    // happens to name one — see the branch-only linking rule.
     const { prepareIssueFolder, assignIssue } = mount();
 
     await answer("Issue をアサイン", ISSUE);
-    await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
+    await chooseRoot();
     await answer(/のエージェント/u);
 
     expect(prepareIssueFolder).toHaveBeenCalledWith(
@@ -638,26 +574,23 @@ describe("assigning an Issue", () => {
   });
 
   it("offers the profiles that arrived after the flow started", async () => {
-    // The profiles are a projection: at the moment the sheet mounts there are
-    // none, and they land a beat later. The flow is built once and walked over
-    // several seconds, so a step that closed over the value asked "which
-    // agent?" over an empty list and answered "profiles are unavailable" —
-    // true at mount, false by the time anyone read it.
+    // The profiles are a projection that lands after the sheet mounts, while
+    // the flow is built once and walked over several seconds: a step must not
+    // close over the value it was built with.
     const empty: PickerValue["agentProfiles"] = {
       availability: "unavailable",
       profiles: [],
     };
-    const { rerender, value } = mountFor(empty);
+    const { rerender } = mount({ agentProfiles: empty });
 
     rerender({
-      ...value,
       agentProfiles: {
         availability: "available",
         profiles: [aProfileWire("claude", "Claude")],
       },
     });
     await answer("Issue をアサイン", ISSUE);
-    await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
+    await chooseRoot();
 
     expect(
       await screen.findByRole("option", {
@@ -676,16 +609,10 @@ describe("assigning an Issue", () => {
         "GitHub の Issue またはプルリクエストの URL ではありません。",
       ),
     ).toBeInTheDocument();
-    // The typing survives, because retyping a URL is the one thing a person
-    // who mistyped a URL should not have to do.
     expect(screen.getByRole("textbox")).toHaveValue("https://example.com/nope");
   });
 
   it("asks for the Issue once, and shows the shape of one", async () => {
-    // The heading asks the question. The placeholder is the only thing on the
-    // sheet that is not the question — an example, showing where the number
-    // goes — and the caption that used to say "Paste an Issue URL" under a
-    // heading already saying so is gone.
     mount();
 
     const field = await screen.findByRole("textbox");
@@ -698,9 +625,6 @@ describe("assigning an Issue", () => {
   });
 
   it("makes a pull request's worktree on the branch it is asking to merge", async () => {
-    // An Issue has no branch yet, so DevHub makes one. A pull request *is* a
-    // branch, and it is the one being reviewed — a new `feature/128-wip` beside
-    // it would be an empty worktree under a name promising somebody's work.
     const assignmentBranch = vi
       .fn()
       .mockResolvedValue({ branch: "alice/fix-the-crash", reachable: true });
@@ -733,9 +657,6 @@ describe("assigning an Issue", () => {
   });
 
   it("says what each row does and where, in the folder names it will use", async () => {
-    // "A worktree of its own, beside widget" left the person to guess whether
-    // an existing folder was meant, and which. Each row now says whether it
-    // creates or opens, and names the folder.
     mount({
       assignmentBranch: vi.fn().mockResolvedValue({
         branch: "alice/fix-the-crash",
@@ -829,10 +750,8 @@ describe("assigning an Issue", () => {
   });
 
   it("names a pull request's new worktree by the Issue its branch is for", async () => {
-    // A case seen in use: the branch was renamed from `feature/128-wip` once
-    // the work had a name, and checking it out again for review proposed a
-    // folder named after the new branch. The folder is the Issue's, so the
-    // pull request lands where the Issue's worktree does.
+    // The branch is renamed from `feature/128-wip` once the work has a name;
+    // the folder is still the Issue's.
     mount({
       assignmentBranch: vi.fn().mockResolvedValue({
         branch: "feature/128-short-name",
@@ -854,11 +773,8 @@ describe("assigning an Issue", () => {
   });
 
   it("names an existing worktree by its folder, and offers no second row for the same branch", async () => {
-    // A case seen in use: an earlier `feature/128-wip` worktree, found by the
-    // Issue's number, in the folder an earlier DevHub named after the branch.
-    // git says where the branch is, so that folder is offered whatever it is
-    // called. Opening it is the answer; "New worktree: feature/128-wip" beside
-    // it would open the same folder while claiming to create one.
+    // An earlier worktree, found by the Issue's number, in a folder named after
+    // its branch: offered whatever it is called.
     mount({
       assignmentBranch: vi.fn().mockResolvedValue({
         branch: "feature/128-wip",
@@ -899,11 +815,6 @@ describe("assigning an Issue", () => {
   });
 
   it("orders the five answers: the existing ones, worktree first, then the new branches", async () => {
-    // Read top to bottom that is the order the decision is considered in, and
-    // the branch this work already has leads, because a person whose Issue has a
-    // branch has decided what to work on and it is not a new branch — so it is
-    // also what Return takes on a sheet nobody has typed into. The two rows
-    // that cut a branch trail the rest, so Return never takes one by default.
     mount({
       assignmentBranch: vi
         .fn()
@@ -920,9 +831,6 @@ describe("assigning an Issue", () => {
       "feature/128-wip を新しいワークツリーに作成",
       "feature/128-wip をルートのチェックアウトに作成",
     ]);
-    // Every row is an answer rather than a name to search among, so they are
-    // all pinned and typing narrows nothing away: there is no list here that a
-    // query could leave empty.
     fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "nothing-like-this" },
     });
@@ -930,14 +838,8 @@ describe("assigning an Issue", () => {
   });
 
   it("says why a clone is being asked about when nobody asked for one", async () => {
-    // The sheet the complaint was about. A flow that started at "assign this
-    // Issue" puts up a list of folders, and without this the person has to
-    // work out from the rows alone that the repository was not found and that
-    // they are being asked where a clone should go.
     mount({
-      findIssueRepositories: vi
-        .fn()
-        .mockResolvedValue({ repositories: [], unanswered: undefined }),
+      findIssueRepositories: noClone(),
     });
 
     await answer("Issue をアサイン", ISSUE);
@@ -977,21 +879,15 @@ describe("assigning an Issue", () => {
   });
 
   it("takes Escape back to the question before, opening no Workspace", async () => {
-    // Declining to start an agent opens nothing: the folder became a
-    // Workspace only with an agent. The worktree made for it stays on disk —
-    // nothing asks main to take it back — and nothing is started or selected.
     const { prepareIssueFolder, assignIssue, dispatch } = mount();
 
     await answer("Issue をアサイン", ISSUE);
-    await choose(/の作業場所/u, /feature\/128-wip を新しいワークツリーに作成/u);
-    // Escape from the agent question goes back to where to work.
+    await chooseNewWorktree();
     fireEvent.keyDown(
       await screen.findByRole("dialog", { name: /のエージェント/u }),
       { key: "Escape" },
     );
-    // Escape from the question *after* the repository step, which decided for
-    // itself and asked nothing. It must reach the Issue question rather than
-    // the step that would only decide the same way again.
+    // The repository step before this one asked nothing: Escape goes past it.
     fireEvent.keyDown(
       await screen.findByRole("dialog", { name: /の作業場所/u }),
       {
@@ -1020,7 +916,7 @@ describe("assigning an Issue", () => {
     });
 
     await answer("Issue をアサイン", ISSUE);
-    await choose(/の作業場所/u, /feature\/128-wip を新しいワークツリーに作成/u);
+    await chooseNewWorktree();
 
     // The branch question again, redrawn with the reason under it.
     expect(
@@ -1043,7 +939,7 @@ describe("assigning an Issue", () => {
     mount({ assignIssue });
 
     await answer("Issue をアサイン", ISSUE);
-    await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
+    await chooseRoot();
     await answer(/のエージェント/u);
 
     // The agent question again, redrawn with the reason under it.
@@ -1056,9 +952,6 @@ describe("assigning an Issue", () => {
   });
 
   it("fetches origin once, before the branch is read, and hands the result on", async () => {
-    // The user's own order: fetch first, then every question that depends on
-    // what the remote has — the branch reading, the folder step — reads the
-    // refs it left and fetches nothing more.
     const order: string[] = [];
     const fetchForAssignment = vi.fn(() => {
       order.push("fetch");
@@ -1074,10 +967,7 @@ describe("assigning an Issue", () => {
     });
 
     await answer("Issue をアサイン", ISSUE);
-    await choose(
-      /example\/widget#128 の作業場所/u,
-      /feature\/128-wip を新しいワークツリーに作成/u,
-    );
+    await chooseNewWorktree();
     await screen.findByRole("dialog", { name: /のエージェント/u });
 
     expect(order).toEqual(["fetch", "branch"]);
@@ -1093,8 +983,6 @@ describe("assigning an Issue", () => {
   });
 
   it("does not fetch again when the branch question is asked again", async () => {
-    // A folder in the way brings the branch question back; the fetch the flow
-    // began with still stands.
     const fetchForAssignment = vi.fn().mockResolvedValue("fetched");
     const prepareIssueFolder = vi
       .fn()
@@ -1106,23 +994,14 @@ describe("assigning an Issue", () => {
     });
 
     await answer("Issue をアサイン", ISSUE);
-    await choose(
-      /example\/widget#128 の作業場所/u,
-      /feature\/128-wip を新しいワークツリーに作成/u,
-    );
+    await chooseNewWorktree();
     await screen.findByText("/projects/widget_128 already exists.");
-    await choose(
-      /example\/widget#128 の作業場所/u,
-      /feature\/128-wip を新しいワークツリーに作成/u,
-    );
+    await chooseNewWorktree();
     await screen.findByRole("dialog", { name: /のエージェント/u });
     expect(fetchForAssignment).toHaveBeenCalledTimes(1);
   });
 
   it("stops on a fetch that failed, with git's reason, before any branch is read", async () => {
-    // The fetch failing is not the end of the flow and not a silent fallback:
-    // the reason is shown before the branch question, and going on from what
-    // is on disk is a decision the person makes once, in words.
     const failure = Object.assign(new Error("fetch"), {
       code: "git_fetch_failed",
       summary: "最新の変更を取得できませんでした: Could not read origin.",
@@ -1148,13 +1027,9 @@ describe("assigning an Issue", () => {
       /リモートに接続できませんでした/u,
       /このマシンのコピーから始める/u,
     );
-    await choose(
-      /example\/widget#128 の作業場所/u,
-      /feature\/128-wip を新しいワークツリーに作成/u,
-    );
+    await chooseNewWorktree();
 
     await screen.findByRole("dialog", { name: /のエージェント/u });
-    // Once: going on from the copy on disk is not a second attempt.
     expect(fetchForAssignment).toHaveBeenCalledTimes(1);
     expect(prepareIssueFolder).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -1171,10 +1046,7 @@ describe("assigning an Issue", () => {
     const { assignIssue } = mount();
 
     await answer("Issue をアサイン", ISSUE);
-    await choose(
-      /example\/widget#128 の作業場所/u,
-      /feature\/128-wip を新しいワークツリーに作成/u,
-    );
+    await chooseNewWorktree();
     await screen.findByRole("dialog", { name: /のエージェント/u });
     expect(screen.queryByRole("textbox", { name: "名前" })).toBeNull();
     await answer(/example\/widget#128 のエージェント/u);
@@ -1187,19 +1059,12 @@ describe("assigning an Issue", () => {
 
   it("clones when there is no clone to work in", async () => {
     const { cloneRepository, prepareIssueFolder } = mount({
-      findIssueRepositories: vi
-        .fn()
-        .mockResolvedValue({ repositories: [], unanswered: undefined }),
+      findIssueRepositories: noClone(),
     });
 
     await answer("Issue をアサイン", ISSUE);
-    // Nothing was found, so the repository question has no answers to put and
-    // is skipped: cloning is where the flow goes. The folders offered are the
-    // parents of everything the workspace sources find.
     await choose(/example\/widget をクローン/u, /\/code\/github/u);
-    // A fresh clone is checked out in one place, and that place plus a new
-    // worktree is the same location question everybody else gets.
-    await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
+    await chooseRoot();
 
     await vi.waitFor(() => {
       expect(cloneRepository).toHaveBeenCalledWith(
@@ -1214,39 +1079,16 @@ describe("assigning an Issue", () => {
   });
 
   it("clones into a folder no source knows about, when one is typed", async () => {
-    // The escape hatch, and the whole of what is left of the field this
-    // replaced: a path nobody offered, typed, and taken by the pinned row.
     const { cloneRepository } = mount({
-      findIssueRepositories: vi
-        .fn()
-        .mockResolvedValue({ repositories: [], unanswered: undefined }),
+      findIssueRepositories: noClone(),
     });
 
     await answer("Issue をアサイン", ISSUE);
     await screen.findByRole("dialog", { name: /example\/widget をクローン/u });
-    fireEvent.change(screen.getByRole("textbox"), {
-      target: { value: "/elsewhere/scratch" },
-    });
-    fireEvent.click(
-      screen.getByRole("option", { name: /上に入力したフォルダにクローン/u }),
-    );
-    await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
-
-    await vi.waitFor(() => {
-      expect(cloneRepository).toHaveBeenCalledWith(
-        "https://github.com/example/widget.git",
-        "/elsewhere/scratch",
-        expect.any(AbortSignal),
-      );
-    });
+    await clonesIntoTyped(cloneRepository);
   });
 
   it("turns a lookup that failed into a question, not another lookup", async () => {
-    // The runner re-runs a step that failed, and this step begins with the
-    // lookup — so a failure handed straight back starts a second lookup, and a
-    // third. The person watches a spinner that reports nothing however long
-    // they wait, which is the original complaint arrived at from the other
-    // side. The refusal has to become something answerable.
     const findIssueRepositories = vi
       .fn()
       .mockRejectedValue(
@@ -1259,30 +1101,21 @@ describe("assigning an Issue", () => {
     const sheet = await screen.findByRole("dialog", {
       name: /example\/widget を探しています/u,
     });
-    // The words main refused with, drawn where the person is looking.
     expect(sheet).toHaveTextContent(/could not be found within 20s/u);
-    // And rows to act on, rather than a spinner that keeps its own counsel.
     expect(screen.getByRole("option", { name: /もう一度探す/u })).toBeVisible();
     expect(screen.getByRole("option", { name: /クローン/u })).toBeVisible();
 
-    // One lookup, not a stream of them.
     expect(findIssueRepositories).toHaveBeenCalledTimes(1);
   });
 
   it("asks for the folder anyway when the walk that lists them did not finish", async () => {
-    // The folder step's first act is slow too, so it had the same two bugs: no
-    // refusal in the sheet, and re-running the step would restart the walk. A
-    // walk that did not finish loses the rows and not the question — the folder
-    // can still be typed, and the pinned row has always taken it.
     const cloneParentDirectories = vi
       .fn()
       .mockRejectedValue(
         refusal("クローン先の候補フォルダ could not be found within 20s."),
       );
     const { cloneRepository } = mount({
-      findIssueRepositories: vi
-        .fn()
-        .mockResolvedValue({ repositories: [], unanswered: undefined }),
+      findIssueRepositories: noClone(),
       cloneParentDirectories,
     });
 
@@ -1292,37 +1125,16 @@ describe("assigning an Issue", () => {
       name: /example\/widget をクローン/u,
     });
     expect(sheet).toHaveTextContent(/could not be found within 20s/u);
-    // One walk, not a stream of them.
     expect(cloneParentDirectories).toHaveBeenCalledTimes(1);
 
-    // And the question still works: a typed folder is taken by the pinned row.
-    fireEvent.change(screen.getByRole("textbox"), {
-      target: { value: "/elsewhere/scratch" },
-    });
-    fireEvent.click(
-      screen.getByRole("option", { name: /上に入力したフォルダにクローン/u }),
-    );
-    await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
-    await vi.waitFor(() => {
-      expect(cloneRepository).toHaveBeenCalledWith(
-        "https://github.com/example/widget.git",
-        "/elsewhere/scratch",
-        expect.any(AbortSignal),
-      );
-    });
+    await clonesIntoTyped(cloneRepository);
   });
 
   it("aborts the lookup's signal when the person escapes the spinner", async () => {
-    // The end of "spins forever, and then nothing can be cancelled". Escape on
-    // the working panel has to reach the lookup itself, not only the spinner
-    // drawn over it, or the `gh` main started outlives the question by up to a
-    // whole deadline.
     let signal: AbortSignal | undefined;
     const findIssueRepositories = vi.fn(
       (_item: GitHubItem, given?: AbortSignal) => {
         signal = given;
-        // Never settles: the state being tested is the one where the lookup
-        // does not come back on its own.
         return new Promise<never>(() => {});
       },
     );
@@ -1337,14 +1149,13 @@ describe("assigning an Issue", () => {
 
     fireEvent.keyDown(working, { key: "Escape" });
 
-    // The signal is what PickerContext turns into `cancelPickerLookup`, so
-    // this is the renderer's whole half of killing the child.
+    // `PickerContext.tsx` turns the signal into `cancelPickerLookup`.
     await vi.waitFor(() => {
       expect(signal?.aborted).toBe(true);
     });
 
-    // And it goes back to the question before it rather than re-running the
-    // step, which would start the very lookup the person just escaped.
+    // Back to the question before, not the step again: that would start the
+    // lookup the person just escaped.
     expect(
       await screen.findByRole("dialog", { name: "Issue をアサイン" }),
     ).toBeVisible();
@@ -1354,8 +1165,6 @@ describe("assigning an Issue", () => {
 
 describe("going on with an earlier session", () => {
   it("offers the sessions of the folder the work is in, and resumes the one taken before the Issue is said", async () => {
-    // Review comments on a pull request whose branch is already checked out:
-    // the session that wrote it is there, and is what the person goes on with.
     const checkout = {
       kind: "local",
       path: "/projects/widget_alice_fix-the-crash",
@@ -1379,8 +1188,6 @@ describe("going on with an earlier session", () => {
     await choose(/の作業場所/u, /をそのワークツリーで開く/u);
     await choose(/のエージェント/u, /^Claude セッション: Fix the crash/u);
 
-    // Listed where the Agent will run — the folder, by its path, before it is
-    // opened as anything — not the repository's root.
     expect(listAgentSessions).toHaveBeenCalledWith(checkout, "claude");
     await vi.waitFor(() => {
       expect(assignIssue).toHaveBeenCalledWith({
@@ -1403,7 +1210,7 @@ describe("going on with an earlier session", () => {
     mount({ listAgentSessions });
 
     await answer("Issue をアサイン", ISSUE);
-    await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
+    await chooseRoot();
 
     expect(
       await screen.findByRole("option", {
@@ -1417,13 +1224,11 @@ describe("going on with an earlier session", () => {
   });
 
   it("offers only New rows in a worktree just made, which has had no session", async () => {
-    // Nothing special-cased: the new folder is listed like any other, and a
-    // folder nobody has worked in lists nothing.
     const listAgentSessions = vi.fn().mockResolvedValue([]);
     mount({ listAgentSessions });
 
     await answer("Issue をアサイン", ISSUE);
-    await choose(/の作業場所/u, /feature\/128-wip を新しいワークツリーに作成/u);
+    await chooseNewWorktree();
     await screen.findByRole("dialog", { name: /のエージェント/u });
 
     await vi.waitFor(() => {

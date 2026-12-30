@@ -1,9 +1,7 @@
 /**
  * The half of the sign-in the page keeps itself (`docs/web-ui.md`,
- * "Authentication and exposure"). A browser sends the other half, the cookie,
- * to every server on the machine, whichever its port; what a page keeps in
- * `localStorage` is its own origin's, port included, and is sent only where
- * the page sends it: in a header (`PAGE_SECRET`), never an address.
+ * "Authentication and exposure"): in `localStorage`, its own origin's, and sent
+ * in a header alone (`PAGE_SECRET`), never an address.
  */
 
 const KEPT_AS = "devhub.sign-in";

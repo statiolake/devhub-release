@@ -1,39 +1,17 @@
 #!/usr/bin/env python3
-"""What one tool's build is, as data, and the only code that performs it.
+"""What one tool's build is, as data, and the only code that performs it:
+`docs/bundled-binaries.md`, "Where they come from", which also says what a
+tool's key is the digest of.
 
-tmux, bash and OpenSSH each have a build script (`build_tmux.py`,
-`build_bash.py`, `build_openssh.py`) that builds nothing: its
-`recipe(target)` returns a `Recipe`, which states every file the build
-starts from (by sha256, or as text), the environment, every command in order,
-what goes in the tarball and what is checked first. `perform` runs a recipe,
-and there is nothing else that builds a tool.
+For the key to hold everything that is run, `perform` is given the recipe and a
+`Machine` and nothing else, and this file imports the standard library alone and
+never reads the environment itself. A recipe holds no path of this machine and
+nothing asked of it: places are written `{src}`, `{prefix}`, ... (`PLACES`, and
+`{jobs}`) and are filled in as it is performed.
 
-## The key
-
-A built tool is kept under its key (`key`), the digest of
-
-- the recipe, whole: every field of every step;
-- this file, which performs it (packing and checking included), without its
-  comments and docstrings (`code_of`);
-- what the recipe is performed in, which `build_tools.py` adds: for Linux, the
-  container's Dockerfile, without its comments.
-
-So a step cannot be run and be missing from the key: `perform` is given the
-recipe and a `Machine` and nothing else, and it reads its commands, its files
-and its environment from the recipe, which is what the digest is made of. And
-nothing that is not run is in the key: a comment, how a file is downloaded,
-how builds are run side by side, what they print. `build_recipe_test.py`
-holds both ends: every field moves the key, a comment does not, a file or a
-variable the recipe does not name never reaches a command, and this file
-imports the standard library alone and never reads the environment itself.
-
-A recipe is the same on every machine: a Mac names the build a Linux runner
-made. So it holds no path of this machine and nothing asked of it. Places are
-written `{src}`, `{prefix}`, ... (`PLACES`, and `{jobs}`), and are filled in as it
-is performed.
-
-What may differ between two machines building one recipe is `Machine`, and
-the compiler and the OS packages it finds there; those were never in the key.
+The compiler and the OS packages a machine has are not in the key: a new Xcode
+builds nothing again. The answers of configure that are kept (`Configure`) do
+depend on them.
 """
 
 from __future__ import annotations
@@ -48,15 +26,14 @@ import shutil
 import subprocess
 import tarfile
 import tokenize
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Callable, Optional, TextIO
 
 # Where a recipe is performed, each a directory of the tool's own, empty when
-# the build starts: an object, a header or a library of an earlier build is
-# never there to be taken for this one's.
+# the build starts:
 #
 #   pinned  the recipe's `pins`, each checked against its sha256
 #   files   the recipe's `files`
@@ -100,7 +77,6 @@ class Machine:
 
 @dataclass(frozen=True)
 class Unpack:
-	"""One pinned archive, unpacked into `{src}`."""
 
 	package: str
 	archive: str
@@ -113,7 +89,6 @@ class Unpack:
 
 @dataclass(frozen=True)
 class Replace:
-	"""`old` in one file, which must be there exactly once, becomes `new`."""
 
 	package: str
 	file: str
@@ -134,7 +109,6 @@ class Replace:
 
 @dataclass(frozen=True)
 class Run:
-	"""One command."""
 
 	package: str
 	phase: str
@@ -157,21 +131,11 @@ class Run:
 
 @dataclass(frozen=True)
 class Configure:
-	"""A `./configure`, given the answers it found last time when they still hold.
+	"""A `./configure`, given the answers it found last time when they still hold
+	(`docs/bundled-binaries.md`, "configure's answers are kept").
 
-	An autoconf configure keeps its answers in a cache file (`--cache-file`)
-	and takes them from there the next time. They are kept under the digest of
-	everything that decides them: the configure script, its arguments, its
-	environment, the machine's PATH and SDK, the toolchain
-	(`toolchain_identity`), and every step of the recipe before this one,
-	because a configure asks about the libraries built before it into the
-	prefix (OpenSSH's about LibreSSL's): a LibreSSL built another way leaves
-	OpenSSH's configure as it was and may change its answers. So they are
-	reused only where asking again would give the same answers. A configure
-	that fails on kept answers is run again without them, and they are dropped.
-
-	A configure that is not autoconf's (zlib's, which refuses an option it
-	does not know) is run as it is.
+	A configure that is not autoconf's (zlib's, which refuses an option it does not
+	know) is run as it is.
 	"""
 
 	package: str
@@ -184,10 +148,14 @@ class Configure:
 		script = (tree / "configure").read_bytes()
 		store = build.machine.answers
 		# GNU's autoconf says "GNU Autoconf"; ncurses' own (Thomas Dickey's) says "Autoconf".
-		if store is None or re.search(rb"Generated by (GNU )?Autoconf", script) is None:
+		if re.search(rb"Generated by (GNU )?Autoconf", script) is None:
 			build.run(self.argv, self.cwd)
 			return
-		environment = build.environment()
+		missing = functions_too_new(build, script.decode("utf-8", "replace"))
+		if store is None:
+			build.run(self.argv, self.cwd, missing)
+			return
+		environment = build.environment(missing)
 		asked = [
 			build.history.hexdigest(),
 			hashlib.sha256(script).hexdigest(),
@@ -203,14 +171,14 @@ class Configure:
 			build.say(f"  (configure's answers from {kept})")
 			shutil.copyfile(kept, local)
 			try:
-				build.run(argv, self.cwd)
+				build.run(argv, self.cwd, missing)
 			except BuildFailed:
 				build.say(f"  configure failed on the answers in {kept}; asking again without them")
 				kept.unlink(missing_ok=True)
 				local.unlink(missing_ok=True)
-				build.run(argv, self.cwd)
+				build.run(argv, self.cwd, missing)
 		else:
-			build.run(argv, self.cwd)
+			build.run(argv, self.cwd, missing)
 		if local.is_file():
 			store.mkdir(parents=True, exist_ok=True)
 			partial = kept.with_suffix(".part")
@@ -220,11 +188,6 @@ class Configure:
 
 @dataclass(frozen=True)
 class Static:
-	"""Refuse a Linux binary `file` does not call statically linked.
-
-	What is caught is a build that linked against the machine it was built on:
-	a failure that shows up weeks later, on someone else's host.
-	"""
 
 	file: str
 	phase: str = "check"
@@ -242,11 +205,8 @@ class Static:
 
 @dataclass(frozen=True)
 class SystemOnly:
-	"""Refuse a macOS binary that loads a library from outside the OS.
-
-	macOS has no static libc, so its binaries are dynamic; but a Homebrew
-	`libevent` found by a configure would make a tmux that works on the Mac
-	that built it and on no other.
+	"""Refuse a macOS binary that loads a library from outside the OS: a Homebrew
+	`libevent` found by a configure, say.
 	"""
 
 	file: str
@@ -263,8 +223,54 @@ class SystemOnly:
 
 
 @dataclass(frozen=True)
+class OldestMacos:
+	"""Refuse a macOS binary that imports what the oldest macOS it is built for does not have.
+
+	The linker takes a function from the SDK of the machine that builds,
+	whatever the oldest macOS is. Declared by the SDK's header, a newer one is
+	imported weakly: on an older macOS its address is null and the call ends
+	the program. Declared by the source itself, it is imported as any other,
+	and the program does not start there.
+
+	A weak import is refused whether or not the headers asked say since when
+	it is: the compiler makes one only of what is newer, or what the source
+	marks weak itself, and none of the C programs built here has a reason to.
+	"""
+
+	file: str
+	phase: str = "check"
+
+	def perform(self, build: Build) -> None:
+		imports = macos_imports(build.ask("nm", "-m", "-u", str(build.place(self.file))))
+		if not imports:
+			raise BuildFailed(
+				f"`nm -m -u` lists no import of {self.file} that this check can read, and every macOS program has "
+				"some: what nm prints has changed. Mend `macos_imports` in scripts/build_recipe.py."
+			)
+		oldest = build.recipe.environment["MACOSX_DEPLOYMENT_TARGET"]
+		newer = build.newer_than_oldest_macos(imports)
+		found = [
+			f"{name} ({f'from macOS {newer[name]}' if name in newer else 'the headers asked do not say from which macOS'}"
+			f"{', weak: null where it is missing' if weak else ''})"
+			for name, weak in sorted(imports.items())
+			if weak or name in newer
+		]
+		if found:
+			raise BuildFailed(
+				f"{self.file} is built for macOS {oldest} and imports what that macOS may not have:\n  "
+				+ "\n  ".join(found)
+				+ "\nThere the program would crash at the call, or not start. Its configure found the function in this "
+				"machine's SDK by a question whose answer has a name `functions_too_new` (scripts/build_recipe.py) does "
+				"not know. Find that name in the package's configure (`grep _cv_ configure | grep <function>`), state "
+				"the answer that says the function is missing in the recipe's `environment` for darwin, as "
+				"build_bash.py states `bash_cv_termcap_lib`, and build again. Where the source asks no configure, "
+				"patch it."
+			)
+		build.say(f"  {self.file}: {len(imports)} imports, none newer than macOS {oldest}, none weak")
+
+
+@dataclass(frozen=True)
 class Loads:
-	"""Refuse a Linux binary that loads a library, or needs a glibc, the recipe does not name."""
 
 	file: str
 	# Patterns of the sonames it may load (`ldd` lists what those load in turn, too).
@@ -298,7 +304,6 @@ class Loads:
 
 @dataclass(frozen=True)
 class Baseline:
-	"""Refuse a Linux binary holding an instruction a baseline CPU lacks (SIGILL)."""
 
 	file: str
 	# As `platform.machine()` says it: x86_64 or aarch64.
@@ -354,7 +359,6 @@ class Entry:
 
 @dataclass(frozen=True)
 class Recipe:
-	"""Everything that is done to build one tool for one target."""
 
 	tool: str
 	target: str
@@ -366,17 +370,14 @@ class Recipe:
 	# The variables of every command, beside `INHERITED`.
 	environment: Mapping[str, str]
 	steps: tuple
-	# {name in the tarball: what it is}
 	contents: Mapping[str, Entry]
 	# Run on `{stage}`, before it is packed.
 	checks: tuple
 
 	@property
 	def top(self) -> str:
-		"""The single directory inside the tarball.
-
-		One, so that the install can unpack with `tar --strip-components 1` into
-		`~/.devhub-server/<tool>/<version>/` and know what it got.
+		"""One directory, so that the install can move it into place as
+		`~/.devhub-server/<tool>/<version>/`.
 		"""
 		return f"devhub-{self.tool}-{self.target}"
 
@@ -386,7 +387,6 @@ class Recipe:
 
 
 class Build:
-	"""One recipe being performed on one machine: what a step is given to work with."""
 
 	def __init__(self, recipe: Recipe, machine: Machine) -> None:
 		self.recipe = recipe
@@ -397,7 +397,6 @@ class Build:
 		self.history = hashlib.sha256()
 
 	def expand(self, text: str) -> str:
-		"""`text` with every `{place}` filled in; one that is no place is a mistake in the recipe."""
 		return re.sub(r"\{(\w+)\}", lambda match: self.values[match[1]], text)
 
 	def place(self, text: str) -> Path:
@@ -407,7 +406,6 @@ class Build:
 		print(line, file=self.machine.log, flush=True)
 
 	def environment(self, more: Mapping[str, str] = {}) -> dict[str, str]:
-		"""All a command is given: the machine's `INHERITED`, and the recipe's own."""
 		inherited = {name: self.machine.variables[name] for name in INHERITED if name in self.machine.variables}
 		stated = {name: self.expand(value) for name, value in {**self.recipe.environment, **more}.items()}
 		return {**inherited, **stated}
@@ -433,7 +431,6 @@ class Build:
 			raise BuildFailed(f"`{' '.join(argv)}` in {cwd} ended with {ran.returncode}")
 
 	def ask(self, *argv: str) -> str:
-		"""What one of the machine's programs prints about a binary that was built."""
 		ran = subprocess.run(
 			argv, env=self.environment(), stdin=subprocess.DEVNULL, capture_output=True, text=True
 		)
@@ -441,12 +438,35 @@ class Build:
 			raise BuildFailed(f"`{' '.join(argv)}` ended with {ran.returncode}: {ran.stderr.strip()}")
 		return ran.stdout
 
-	def toolchain_identity(self) -> list[str]:
-		"""What else decides a configure's answers: the compiler, the OS and its packages.
+	def newer_than_oldest_macos(self, names: Iterable[str]) -> dict[str, str]:
+		"""{name: the macOS it came with} of those of `names` the oldest macOS lacks.
 
-		So a new compiler, a macOS update or a changed package set asks every
-		question again.
+		The compiler says it, from the SDK's own headers: each name is used in
+		a function of its own, and it warns of each that is newer than
+		`MACOSX_DEPLOYMENT_TARGET`. A name that is nothing in C, or not in these
+		headers, is an error in its own function alone.
 		"""
+		said = self.compiler_says(availability_question(names, self.recipe.environment["MACOSX_DEPLOYMENT_TARGET"]))
+		newer = dict(re.findall(r"'(\w+)' is only available on macOS ([0-9.]+) or newer", said))
+		if newer.pop(NEWER, None) is None:
+			raise BuildFailed(
+				"the C compiler did not say that a function newer than the oldest macOS is newer, so which "
+				"functions that macOS lacks cannot be known. It must be Apple's clang (`cc --version`); if it is, "
+				"what it prints has changed: mend `newer_than_oldest_macos` in scripts/build_recipe.py. It said:\n"
+				+ said[:2000]
+			)
+		return newer
+
+	def compiler_says(self, source: str) -> str:
+		"""What the recipe's compiler prints about a C source, which may have errors."""
+		environment = self.environment()
+		command = (
+			environment["CC"], "-fsyntax-only", "-ferror-limit=0", "-fno-caret-diagnostics",
+			"-Wunguarded-availability-new", "-x", "c", "-",
+		)
+		return subprocess.run(command, env=environment, input=source, capture_output=True, text=True).stderr
+
+	def toolchain_identity(self) -> list[str]:
 		environment = self.environment()
 		parts = [platform.platform(), platform.machine()]
 		for command in (
@@ -466,7 +486,6 @@ class Build:
 
 
 def perform(recipe: Recipe, machine: Machine) -> Path:
-	"""Build `recipe` from nothing but itself, and return its tarball."""
 	build = Build(recipe, machine)
 	with machine.step(recipe.tool, "prepare"):
 		for name in PLACES:
@@ -494,11 +513,9 @@ def perform(recipe: Recipe, machine: Machine) -> Path:
 
 
 def stage(build: Build) -> None:
-	"""Lay out what the tarball holds, each file with the mode the recipe gives it.
-
-	The mode matters: Python's tarfile carries the mode of the file it read,
-	and a tmux that arrives without its executable bit is an install that fails
-	on the machine rather than here.
+	"""Python's tarfile carries the mode of the file it read, and a tmux that
+	arrives without its executable bit is an install that fails on the machine
+	rather than here: so each file is given the recipe's.
 	"""
 	for name, entry in build.recipe.contents.items():
 		source = build.place(entry.source)
@@ -514,13 +531,6 @@ def stage(build: Build) -> None:
 
 
 def refuse_machine_paths(build: Build) -> None:
-	"""Refuse a tarball any file of which names a directory of the machine it was built on.
-
-	Such a path says on every machine who built the file and where. And where
-	a program looks for a configuration or a database there, it reads whatever
-	somebody has put at that path. It is asked of every file of every recipe,
-	here, so that no recipe can leave it out.
-	"""
 	work = build.machine.work
 	own = {str(work), str(work.resolve())}
 	home = build.machine.variables.get("HOME", "").rstrip("/")
@@ -548,14 +558,12 @@ def refuse_machine_paths(build: Build) -> None:
 
 
 def without_owner(member: tarfile.TarInfo) -> tarfile.TarInfo:
-	"""A tarball's entry without the account it was packed by, which `tarfile` puts in each by name."""
 	member.uid = member.gid = 0
 	member.uname = member.gname = ""
 	return member
 
 
 def pack(build: Build) -> Path:
-	"""Gzip the staged tree under its single top-level directory, and read it back."""
 	recipe, machine = build.recipe, build.machine
 	machine.out.mkdir(parents=True, exist_ok=True)
 	tarball = machine.out / recipe.tarball
@@ -568,13 +576,9 @@ def pack(build: Build) -> Path:
 
 
 def check_tarball(tarball: Path, recipe: Recipe) -> None:
-	"""Read a tarball back and refuse one that is not what the recipe packs.
-
-	The install unpacks with `tar --strip-components 1` and runs
-	`<dir>/bin/<tool>`. Every one of those is a name, and a name is exactly the
-	kind of thing that is easy to change here and impossible to notice until a
-	host reports that a file it will not identify is missing. So a tarball is
-	opened after it is written, and again whenever it is taken from the cache.
+	"""A name in a tarball is easy to change here and impossible to notice until a
+	host says a file is missing. So a tarball is read back after it is written,
+	and again whenever it is taken from the cache.
 	"""
 	with tarfile.open(tarball) as archive:
 		members = {member.name: member for member in archive.getmembers()}
@@ -627,7 +631,6 @@ def safe_extractall(tar: tarfile.TarFile, into: Path) -> None:
 
 
 def foreign_libraries(ldd_output: str, allowed: tuple[str, ...]) -> list[str]:
-	"""The libraries `ldd` lists whose soname no pattern of `allowed` matches."""
 	foreign = []
 	for line in ldd_output.splitlines():
 		name = Path(line.strip().split(" ", 1)[0]).name
@@ -637,13 +640,75 @@ def foreign_libraries(ldd_output: str, allowed: tuple[str, ...]) -> list[str]:
 
 
 def libraries_outside_macos(otool_output: str) -> list[str]:
-	"""The dylibs `otool -L` lists that a stock macOS does not have.
-
-	`/System/Library`, not `/System`: the person's own files are under
+	"""`/System/Library`, not `/System`: the person's own files are under
 	`/System/Volumes/Data`, too.
 	"""
 	listed = [line.strip().split(" ", 1)[0] for line in otool_output.splitlines()[1:]]
 	return [name for name in listed if name and not name.startswith(("/usr/lib/", "/System/Library/"))]
+
+
+# The headers a function of macOS is looked for in. One this SDK lacks is left
+# out; a function of a header not here is still refused when it is weak
+# (`OldestMacos`).
+MACOS_HEADERS = """
+	aio.h arpa/inet.h copyfile.h ctype.h dirent.h dlfcn.h err.h errno.h execinfo.h fcntl.h fnmatch.h fts.h
+	getopt.h glob.h grp.h ifaddrs.h inttypes.h langinfo.h libgen.h libproc.h limits.h locale.h mach/mach.h
+	mach/mach_time.h malloc/malloc.h math.h net/if.h netdb.h netinet/in.h poll.h pthread.h pwd.h readpassphrase.h
+	regex.h sched.h search.h semaphore.h setjmp.h signal.h spawn.h stdio.h stdlib.h string.h strings.h
+	sys/clonefile.h sys/event.h sys/file.h sys/ioctl.h sys/mman.h sys/mount.h sys/param.h sys/random.h
+	sys/resource.h sys/select.h sys/socket.h sys/stat.h sys/statvfs.h sys/sysctl.h sys/time.h sys/times.h
+	sys/types.h sys/uio.h sys/un.h sys/utsname.h sys/wait.h sys/xattr.h syslog.h termios.h time.h uchar.h
+	unistd.h util.h utime.h utmpx.h vis.h wchar.h wctype.h wordexp.h xlocale.h
+""".split()
+
+# A function of the question's own, one step newer than the oldest macOS: a
+# compiler that says nothing of it was not asked, or did not hear, what the
+# oldest macOS is.
+NEWER = "devhub_newer_than_the_oldest_macos"
+
+
+def availability_question(names: Iterable[str], oldest: str) -> str:
+	major, minor, patch = (*map(int, oldest.split(".")), 0, 0)[:3]
+	lines = [f"#if __has_include(<{header}>)\n#include <{header}>\n#endif" for header in MACOS_HEADERS]
+	lines.append(f"void {NEWER}(void) __attribute__((availability(macos,introduced={major}.{minor}.{patch + 1})));")
+	lines += [
+		f"void devhub_asks_{number}(void) {{ (void)&{name}; }}"
+		for number, name in enumerate(sorted({NEWER, *names}))
+	]
+	return "\n".join(lines) + "\n"
+
+
+def functions_too_new(build: Build, script: str) -> dict[str, str]:
+	"""The answers that tell an autoconf configure that what the oldest macOS lacks is missing.
+
+	Left to ask, it declares the function itself and links, or calls it and runs, and both work
+	against the SDK and the macOS of the machine that builds. No flag mends that: the function so
+	declared is neither marked newer (`-Werror=unguarded-availability-new`) nor imported weakly
+	(`-no_weak_imports`).
+
+	Every word of the script is asked about, so it does not matter how this autoconf writes its
+	list of functions. The answers are autoconf's own `ac_cv_func_<name>`, and any other
+	package's `_cv_func_<name>` or `_cv_func_<name>_works` in the script (bash's strchrnul).
+	"""
+	if "MACOSX_DEPLOYMENT_TARGET" not in build.recipe.environment:
+		return {}
+	words = set(re.findall(r"\b[A-Za-z_]\w*", script))
+	named = {word: match[1] for word in words if (match := re.fullmatch(r"[a-z]+_cv_func_(\w+?)(?:_works)?", word))}
+	newer = build.newer_than_oldest_macos(words | set(named.values()))
+	missing = {f"ac_cv_func_{name}": "no" for name in newer}
+	missing.update({word: "no" for word, name in named.items() if name in newer})
+	for name, version in sorted(newer.items()):
+		build.say(f"  {name} is of macOS {version}: configure is told it is missing")
+	return dict(sorted(missing.items()))
+
+
+def macos_imports(nm_output: str) -> dict[str, bool]:
+	"""{C name: whether it is weak} of what `nm -m -u` lists.
+
+	Without the variant some have in the symbol (`realpath$DARWIN_EXTSN`).
+	"""
+	listed = re.findall(r"^\s*\(undefined[^)]*\) (weak )?external (?:\[[^\]]*\] )*_(\w+)", nm_output, re.MULTILINE)
+	return {name: any(weak for weak, other in listed if other == name) for _, name in listed}
 
 
 # x86-64: any instruction on a ymm/zmm register or an AVX-512 mask register;
@@ -662,10 +727,7 @@ _A64 = re.compile(
 
 
 def baseline_violations(disassembly: str, machine: str) -> list[str]:
-	"""Instruction lines a baseline CPU cannot run.
-
-	`disassembly` is `objdump -d --no-show-raw-insn` output (`addr:<TAB>insn`).
-	"""
+	"""`disassembly` is `objdump -d --no-show-raw-insn` output (`addr:<TAB>insn`)."""
 	found = []
 	for line in disassembly.splitlines():
 		_, sep, text = line.partition(":\t")
@@ -686,11 +748,8 @@ def baseline_violations(disassembly: str, machine: str) -> list[str]:
 	return found
 
 
-# --- the key -----------------------------------------------------------------
-
 
 def plain(value: object) -> object:
-	"""`value` as JSON can say it, a dataclass as its name and every one of its fields."""
 	if is_dataclass(value) and not isinstance(value, type):
 		return {"is": type(value).__name__, **{one.name: plain(getattr(value, one.name)) for one in fields(value)}}
 	if isinstance(value, Mapping):
@@ -703,7 +762,6 @@ def plain(value: object) -> object:
 
 
 def digest(value: object) -> str:
-	"""20 hex digits of a value, the same on every machine and every Python."""
 	return hashlib.sha256(json.dumps(plain(value), sort_keys=True).encode()).hexdigest()[:20]
 
 
@@ -747,8 +805,7 @@ def code_of(path: Path) -> str:
 
 
 def key(recipe: Recipe, root: Optional[str]) -> str:
-	"""The name of what `perform` makes of `recipe`: see the top of this file.
-
-	`root` is the text of what the recipe is performed in, for a target that has one.
+	"""`root` is the text of what the recipe is performed in, for a target that has
+	one.
 	"""
 	return digest([recipe, code_of(Path(__file__)), root])

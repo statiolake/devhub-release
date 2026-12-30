@@ -6,10 +6,15 @@
  */
 
 import type { FilePlace } from "../model/editorFileAt.js";
-import type { ClosedLink, ClosedKind } from "../model/archive.js";
+import type { BoardRef, ClosedLink } from "../model/archive.js";
 import { type BrowserOpener, isBrowserOpener } from "../model/fileOpeners.js";
 import type { IssueReference, GitHubItemKind } from "../model/github.js";
 import { SessionId, type WorkspaceId, type AgentId } from "../model/ids.js";
+import {
+	type EscalationNumber,
+	isNumbered,
+	type TaskNumber,
+} from "../model/orchestrationNumbers.js";
 import { spelledAsGitHub } from "../model/issueReferences.js";
 import { call, family } from "./calls.js";
 import type { CopyMaking } from "./clipboard.js";
@@ -19,7 +24,7 @@ import {
 	by,
 	flag,
 	listOf,
-	oneOf,
+	kindsOf,
 	optional,
 	record,
 	such,
@@ -27,7 +32,6 @@ import {
 	type Taken,
 	takes,
 	text,
-	count,
 	whole,
 	workspace,
 	agent,
@@ -55,6 +59,14 @@ const linkTarget = such(
  * Agent is shown beside it when it is open there.
  */
 export type LinkTarget = Taken<typeof linkTarget>;
+
+const numbered = <N extends number>() =>
+	by((raw: unknown): raw is N => isNumbered(raw), "a number on the board");
+
+const boardRef = kindsOf<BoardRef, "kind">("kind", {
+	task: { number: numbered<TaskNumber>() },
+	escalation: { number: numbered<EscalationNumber>() },
+});
 
 const reference: Take<IssueReference> = such(
 	record({ owner: text, repository: text, number: whole }),
@@ -140,27 +152,33 @@ export const LINK_CALLS = family("links", {
 		phone: "reads",
 	}),
 	/**
-	 * Task or escalation `id`, closed: what a link to it shows instead of
-	 * nothing. `null`: it is open, or there never was one.
+	 * `DevhubLinks.agentNow`, asked where `name` names no open Agent; `null`:
+	 * none.
 	 */
-	devhubClosed: call<(kind: ClosedKind, id: number) => ClosedLink | null>({
-		heard: takes(["kind", oneOf("task", "escalation")], ["id", count]),
+	devhubAgentNow: call<(name: string) => AgentId | null>({
+		heard: takes(["name", text]),
 		phone: "reads",
 	}),
 	/**
-	 * Which of GitHub's numbered things `items` are, in order, so a reference
-	 * drawn as a link says, and opens, the one it is
-	 * (`shell/conversation/itemKinds.ts`). Rejects, with GitHub's reason, when
-	 * GitHub refused other than with "no such number".
+	 * Task or escalation `id`, closed: what a link to it shows instead of
+	 * nothing. `null`: it is open, or there never was one.
+	 */
+	devhubClosed: call<(ref: BoardRef) => ClosedLink | null>({
+		heard: takes(["ref", boardRef]),
+		phone: "reads",
+	}),
+	/**
+	 * What each of `items` is, in order (`shell/conversation/itemKinds.ts`).
+	 * Rejects, with GitHub's reason, when GitHub refused other than with "no such
+	 * number".
 	 */
 	resolveItemKinds: call<
 		(items: readonly IssueReference[]) => readonly ItemKindWire[]
 	>({ heard: takes(["items", listOf(reference)]), phone: "reads" }),
 	/**
-	 * Copy Link / Copy Markdown Link, of a row's menu and of a `devhub:`
-	 * chip's (`shell/conversation/linkMenu.ts`): the link on this Mac's
-	 * clipboard, canonical or as `[name](devhub:…)`, and a short notice saying
-	 * so. Main writes it and names the place, as `Cmd+Q Y` does for the
+	 * Copy Link / Copy Markdown Link, of a row's menu and of a `devhub:` chip's
+	 * (`shell/conversation/linkMenu.ts`): the link canonical, or as Markdown with
+	 * the place's name, which main knows. What `copy_link` does for the
 	 * selection.
 	 */
 	copyDevhubLink: call<(link: string, markdown: boolean) => void>({

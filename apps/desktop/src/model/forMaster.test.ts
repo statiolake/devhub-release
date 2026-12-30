@@ -1,11 +1,17 @@
+import { written } from "./tasksStorage/stored.testKit.js";
 import { SOME_MARKS } from "./condition.testKit.js";
 import { taskCondition } from "./condition.js";
 import { requestId } from "./conversation.js";
 import { taskSubject } from "./subject.js";
-import { tasksJson, TASKS_FILE_VERSION } from "./tasksStorage/current/file.js";
-import { anAgentId } from "./ids.testKit.js";
-import type { AgentId } from "./ids.js";
-import { troubleId, taskId, type TaskId } from "./orchestrationIds.js";
+import {
+  anAgentId,
+  aTaskId,
+  aTroubleId,
+  aTroubleNumber,
+  numberOf,
+  aNumberedAgentId,
+} from "./ids.testKit.js";
+import type { AgentId, TaskId } from "./ids.js";
 import { describe, expect, it } from "vitest";
 import type { Trouble } from "./troubles.js";
 import {
@@ -49,7 +55,7 @@ function shownOn(
     file,
     {
       taskId,
-      title: `q on ${String(taskId)}`,
+      title: `q on ${String(numberOf(taskId))}`,
       markdown: "本文",
       origin: "leader",
       kind,
@@ -63,13 +69,32 @@ function shownOn(
   return promoteDraft(raised.file, raised.escalation.id, 11);
 }
 
+/** A member's question on task 1, in the leader's screening. */
+function inScreening() {
+  const raised = raiseEscalation(
+    fileWith(1),
+    {
+      taskId: aTaskId(1),
+      title: "q",
+      markdown: "本文",
+      origin: "member",
+      kind: "question",
+      raisedBy: anAgentId("w"),
+      screening: {},
+    },
+    10,
+  );
+  return promoteDraft(raised.file, raised.escalation.id, 11);
+}
+
 function report(
   id: number,
   taskId: TaskId,
   patch: Partial<Trouble> = {},
 ): Trouble {
   return {
-    id: troubleId(id),
+    id: aTroubleId(id),
+    number: aTroubleNumber(id),
     taskId,
     blocking: true,
     origin: "member",
@@ -87,11 +112,11 @@ describe("what stands on a task for the master (`forMaster`): at most one thing 
         const stands = whatStands(
           Array.from({ length: escalations }, (_, index) => index),
           Array.from({ length: troubles }, (_, index) =>
-            report(index + 1, taskId(1)),
+            report(index + 1, aTaskId(1)),
           ),
         );
         expect(stands.troubles).toEqual(
-          troubles > 0 ? [report(1, taskId(1))] : [],
+          troubles > 0 ? [report(1, aTaskId(1))] : [],
         );
         expect(stands.escalations).toEqual(
           troubles > 0 || escalations === 0 ? [] : [0],
@@ -103,8 +128,8 @@ describe("what stands on a task for the master (`forMaster`): at most one thing 
   });
 
   it("is no trouble the person said they know of: what it held back stands", () => {
-    const seen = report(1, taskId(1), { seen: { at: 1 } });
-    const unseen = report(2, taskId(1));
+    const seen = report(1, aTaskId(1), { seen: { at: 1 } });
+    const unseen = report(2, aTaskId(1));
     expect(whatStands([7], [seen])).toEqual({
       troubles: [],
       escalations: [7],
@@ -116,14 +141,14 @@ describe("what stands on a task for the master (`forMaster`): at most one thing 
   });
 
   it("of two open reports on a task the older stands and the later waits; the earlier handled, the later stands", () => {
-    const later = report(9, taskId(1));
-    const earlier = report(4, taskId(1));
-    expect(forMaster(taskId(1), [], [later, earlier]).troubles).toEqual([
+    const later = report(9, aTaskId(1));
+    const earlier = report(4, aTaskId(1));
+    expect(forMaster(aTaskId(1), [], [later, earlier]).troubles).toEqual([
       earlier,
     ]);
     expect(
       forMaster(
-        taskId(1),
+        aTaskId(1),
         [],
         [later, { ...earlier, handled: { at: 30, how: "close" } }],
       ).troubles,
@@ -131,31 +156,31 @@ describe("what stands on a task for the master (`forMaster`): at most one thing 
   });
 
   it("reads a task's own: its open reports (blocking on it, or a separate one on its own task) — never one handled, nor a separate one about it from its own task", () => {
-    const { file, escalation } = shownOn(fileWith(2), taskId(1));
-    expect(forMaster(taskId(1), file.escalations, []).escalations).toEqual([
+    const { file, escalation } = shownOn(fileWith(2), aTaskId(1));
+    expect(forMaster(aTaskId(1), file.escalations, []).escalations).toEqual([
       escalation,
     ]);
-    // A separate report lives on its own task (2), naming task 1: task 1's
-    // escalation stands; task 2 has the report.
-    const separate = report(1, taskId(2), {
+    // A separate report lives on its own task (2), naming task 1.
+    const separate = report(1, aTaskId(2), {
       blocking: false,
-      about: taskId(1),
+      aboutId: aTaskId(1),
     });
-    expect(forMaster(taskId(1), file.escalations, [separate])).toEqual({
+    expect(forMaster(aTaskId(1), file.escalations, [separate])).toEqual({
       troubles: [],
       escalations: [escalation],
     });
-    expect(forMaster(taskId(2), file.escalations, [separate]).troubles).toEqual(
-      [separate],
-    );
-    // Handled, it stands no more.
-    const handled = report(2, taskId(1), { handled: { at: 20, how: "close" } });
     expect(
-      forMaster(taskId(1), file.escalations, [handled]).escalations,
+      forMaster(aTaskId(2), file.escalations, [separate]).troubles,
+    ).toEqual([separate]);
+    const handled = report(2, aTaskId(1), {
+      handled: { at: 20, how: "close" },
+    });
+    expect(
+      forMaster(aTaskId(1), file.escalations, [handled]).escalations,
     ).toEqual([escalation]);
     // Blocking on task 1: the report alone.
-    const blocking = report(3, taskId(1));
-    expect(forMaster(taskId(1), file.escalations, [blocking])).toEqual({
+    const blocking = report(3, aTaskId(1));
+    expect(forMaster(aTaskId(1), file.escalations, [blocking])).toEqual({
       troubles: [blocking],
       escalations: [],
     });
@@ -170,25 +195,28 @@ describe("the precedence rule (`overrideOf`): what is shown gives way to somethi
       "done",
       "suppress_event",
     ] as const) {
-      const { escalation } = shownOn(fileWith(1), taskId(1), kind);
+      const { escalation } = shownOn(fileWith(1), aTaskId(1), kind);
       expect(
         overrideOf(escalation, {
           escalations: [escalation],
-          troubles: [report(7, taskId(1))],
+          troubles: [report(7, aTaskId(1))],
           running: false,
         }),
-      ).toEqual({ by: "held", under: { kind: "trouble", id: 7 } });
+      ).toEqual({
+        kind: "held",
+        under: { kind: "trouble", id: aTroubleId(7) },
+      });
       // Running withdraws what it withdraws, a report or not.
       expect(
         overrideOf(escalation, {
           escalations: [escalation],
-          troubles: [report(7, taskId(1))],
+          troubles: [report(7, aTaskId(1))],
           running: true,
         }),
       ).toEqual(
         kind === "suppress_event"
-          ? { by: "held", under: { kind: "trouble", id: 7 } }
-          : { by: "running" },
+          ? { kind: "held", under: { kind: "trouble", id: aTroubleId(7) } }
+          : { kind: "running" },
       );
       expect(
         overrideOf(escalation, {
@@ -196,7 +224,7 @@ describe("the precedence rule (`overrideOf`): what is shown gives way to somethi
           troubles: [],
           running: true,
         }),
-      ).toEqual(kind === "suppress_event" ? undefined : { by: "running" });
+      ).toEqual(kind === "suppress_event" ? undefined : { kind: "running" });
       expect(
         overrideOf(escalation, {
           escalations: [escalation],
@@ -204,13 +232,12 @@ describe("the precedence rule (`overrideOf`): what is shown gives way to somethi
           running: false,
         }),
       ).toBe(undefined);
-      // A report on another task, or handled, overrides nothing here.
       expect(
         overrideOf(escalation, {
           escalations: [escalation],
           troubles: [
-            report(8, taskId(2)),
-            report(9, taskId(1), { handled: { at: 20, how: "retry" } }),
+            report(8, aTaskId(2)),
+            report(9, aTaskId(1), { handled: { at: 20, how: "retry" } }),
           ],
           running: false,
         }),
@@ -219,24 +246,24 @@ describe("the precedence rule (`overrideOf`): what is shown gives way to somethi
       // would have shown.
       const held = holdEscalation(
         escalation,
-        { kind: "trouble", id: troubleId(7) },
+        { kind: "trouble", id: aTroubleId(7) },
         30,
       );
       expect(isHeld(held)).toBe(true);
       expect(
         overrideOf(held, {
           escalations: [held],
-          troubles: [report(7, taskId(1))],
+          troubles: [report(7, aTaskId(1))],
           running: false,
         }),
       ).toBe(undefined);
       expect(
         overrideOf(held, {
           escalations: [held],
-          troubles: [report(7, taskId(1))],
+          troubles: [report(7, aTaskId(1))],
           running: true,
         }),
-      ).toEqual(kind === "suppress_event" ? undefined : { by: "running" });
+      ).toEqual(kind === "suppress_event" ? undefined : { kind: "running" });
     }
     // DevHub's live requests (a prompt, a browser ask) too.
     for (const kind of [
@@ -247,57 +274,47 @@ describe("the precedence rule (`overrideOf`): what is shown gives way to somethi
       const raised = raiseByDevhub(
         fileWith(1),
         {
-          taskId: taskId(1),
-          condition: taskCondition(kind, taskId(1), SOME_MARKS[kind]),
+          taskId: aTaskId(1),
+          condition: taskCondition(kind, aTaskId(1), SOME_MARKS[kind]),
           title: "DevHub",
           markdown: "待っている",
         },
-        taskId(1),
+        aTaskId(1),
         20,
       ).raised.escalation;
       expect(
         overrideOf(raised, {
           escalations: [raised],
-          troubles: [report(7, taskId(1))],
+          troubles: [report(7, aTaskId(1))],
           running: false,
         }),
-      ).toEqual({ by: "held", under: { kind: "trouble", id: 7 } });
+      ).toEqual({
+        kind: "held",
+        under: { kind: "trouble", id: aTroubleId(7) },
+      });
     }
     expect(RUNNING_NOTE).toBe("メンバーが動き出したので取り下げ");
   });
 
   it("one in the leader's screening is held too, and comes back to screening by the draft's promotion; released, it comes back to the board as released", () => {
-    const raised = raiseEscalation(
-      fileWith(1),
-      {
-        taskId: taskId(1),
-        title: "q",
-        markdown: "本文",
-        origin: "member",
-        kind: "question",
-        raisedBy: anAgentId("w"),
-        screening: {},
-      },
-      10,
-    );
-    const screening = promoteDraft(raised.file, raised.escalation.id, 11);
+    const screening = inScreening();
     expect(escalationState(screening.escalation)).toBe("screening");
     expect(
       overrideOf(screening.escalation, {
         escalations: [screening.escalation],
-        troubles: [report(7, taskId(1))],
+        troubles: [report(7, aTaskId(1))],
         running: false,
       }),
-    ).toEqual({ by: "held", under: { kind: "trouble", id: 7 } });
+    ).toEqual({ kind: "held", under: { kind: "trouble", id: aTroubleId(7) } });
     expect(
       overrideOf(screening.escalation, {
         escalations: [screening.escalation],
         troubles: [],
         running: true,
       }),
-    ).toEqual({ by: "running" });
+    ).toEqual({ kind: "running" });
     const heldFile = applyPrecedence(
-      { ...screening.file, troubles: [report(7, taskId(1))] },
+      { ...screening.file, troubles: [report(7, aTaskId(1))] },
       40,
     ).file;
     const held = heldFile.escalations[0]!;
@@ -305,17 +322,15 @@ describe("the precedence rule (`overrideOf`): what is shown gives way to somethi
     expect(
       escalationState(promoteDraft(heldFile, held.id, 50).escalation),
     ).toBe("screening");
-    // Not amended while held: the person may have read it.
     expect(() =>
       editDraft(heldFile, held.id, undefined, { title: "x" }),
-    ).toThrow(/いまは trouble 7 の下で待っている/u);
-    // A second raise is never refused: it is another draft beside it.
+    ).toThrow(/いまは困りごとの下で待っている/u);
     expect(
       escalationState(
         raiseEscalation(
           heldFile,
           {
-            taskId: taskId(1),
+            taskId: aTaskId(1),
             title: "q2",
             markdown: "本文",
             origin: "leader",
@@ -335,17 +350,17 @@ describe("the precedence rule (`overrideOf`): what is shown gives way to somethi
     expect(
       overrideOf(released.escalation, {
         escalations: [released.escalation],
-        troubles: [report(7, taskId(1))],
+        troubles: [report(7, aTaskId(1))],
         running: false,
       }),
-    ).toEqual({ by: "held", under: { kind: "trouble", id: 7 } });
+    ).toEqual({ kind: "held", under: { kind: "trouble", id: aTroubleId(7) } });
     const back = promoteDraft(
       {
         ...released.file,
         escalations: [
           holdEscalation(
             released.escalation,
-            { kind: "trouble", id: troubleId(7) },
+            { kind: "trouble", id: aTroubleId(7) },
             41,
           ),
         ],
@@ -358,21 +373,21 @@ describe("the precedence rule (`overrideOf`): what is shown gives way to somethi
   });
 
   it("DevHub's raise on a task where a trouble stands is never made beside it: a DevHub bug, thrown (its caller holds it)", () => {
-    const file = { ...fileWith(1), troubles: [report(1, taskId(1))] };
+    const file = { ...fileWith(1), troubles: [report(1, aTaskId(1))] };
     expect(() =>
       raiseByDevhub(
         file,
         {
-          taskId: taskId(1),
+          taskId: aTaskId(1),
           condition: {
-            subject: taskSubject(taskId(1)),
+            subject: taskSubject(aTaskId(1)),
             kind: "permission",
             marks: { agentId: anAgentId("a"), request: requestId("r1") },
           },
           title: "DevHub",
           markdown: "待っている",
         },
-        taskId(1),
+        aTaskId(1),
         20,
       ),
     ).toThrow(/DevHub bug: .*trouble 1 stands: never both/u);
@@ -381,49 +396,42 @@ describe("the precedence rule (`overrideOf`): what is shown gives way to somethi
 
 describe("stored with both on one task (before the rule of one)", () => {
   const both = (): TasksFile => {
-    const first = shownOn(fileWith(3), taskId(1));
-    const second = shownOn(first.file, taskId(2));
+    const first = shownOn(fileWith(3), aTaskId(1));
+    const second = shownOn(first.file, aTaskId(2));
     return {
       ...second.file,
       troubles: [
-        report(1, taskId(1)),
+        report(1, aTaskId(1)),
         // Separate, on task 3, about task 2: task 2's escalation stands.
-        report(2, taskId(3), { blocking: false, about: taskId(2) }),
+        report(2, aTaskId(3), { blocking: false, aboutId: aTaskId(2) }),
       ],
-      nextTrouble: 3,
+      nextNumbers: { ...second.file.nextNumbers, trouble: 3 },
     };
   };
 
-  it("is normalised once on load: the escalation shown beside a report put back to its task's draft (held, never withdrawn), said in a line; the rest as it was", () => {
-    const { file, said, from } = readTasksFile(
-      JSON.parse(JSON.stringify(tasksJson(both()))),
-      99,
-    );
-    const one = file.escalations.find((each) => each.taskId === 1)!;
+  it("is normalised once: the escalation shown beside a report put back to its task's draft (held, never withdrawn), said in a line; the rest as it was", () => {
+    const { file, said } = applyPrecedence(both(), 99);
+    const one = file.escalations.find((each) => each.taskId === aTaskId(1))!;
     expect(one.withdrawn).toBeUndefined();
     expect(one.draft).toEqual({
-      held: { at: 99, under: { kind: "trouble", id: 1 } },
+      held: { at: 99, under: { kind: "trouble", id: aTroubleId(1) } },
     });
     expect(file.escalations.filter(isOpen).map((each) => each.taskId)).toEqual([
-      2,
+      aTaskId(2),
     ]);
     expect(said).toEqual([
-      `!${String(one.id)}「q on 1」 (approval) on %1 was put back to its task's draft: trouble 1 stands on that task, and a task shows one thing at a time; it is shown again once that is over.`,
+      `!${String(one.number)}「q on 1」 (approval) on %1 was put back to its task's draft: trouble 1 stands on that task, and a task shows one thing at a time; it is shown again once that is over.`,
     ]);
-    expect(from).toBe(TASKS_FILE_VERSION);
     for (const task of [1, 2, 3])
       expect(
-        forMaster(taskId(task), file.escalations, file.troubles).troubles
+        forMaster(aTaskId(task), file.escalations, file.troubles).troubles
           .length > 0 &&
           file.escalations.some(
-            (each) => each.taskId === task && isPending(each),
+            (each) => each.taskId === aTaskId(task) && isPending(each),
           ),
       ).toBe(false);
     // Read back again (its held draft round-trips), nothing more is said.
-    const again = readTasksFile(
-      JSON.parse(JSON.stringify(tasksJson(file))),
-      100,
-    );
+    const again = readTasksFile(written(file), 100);
     expect(again.said).toEqual([]);
     expect(again.file.escalations).toEqual(file.escalations);
   });
@@ -463,7 +471,6 @@ function liveOn(
   return { file: next, escalation: raised.escalation };
 }
 
-/** The pending escalations and open reports on each task of `file`: never more than one. */
 function standingCounts(file: TasksFile): readonly number[] {
   return file.tasks.map(
     (task) =>
@@ -487,12 +494,11 @@ describe("the order on a task (`PRECEDENCE`): a trouble, a member's live request
       "done",
       "suppress_event",
     ] as const) {
-      const shown = shownOn(fileWith(1), taskId(1), kind);
-      const live = liveOn(shown.file, taskId(1), anAgentId("a1"));
+      const shown = shownOn(fileWith(1), aTaskId(1), kind);
+      const live = liveOn(shown.file, aTaskId(1), anAgentId("a1"));
       expect(isLiveRequest(live.escalation)).toBe(true);
       expect(isLiveRequest(shown.escalation)).toBe(false);
-      // What `raiseByDevhub` wrote has both pending; the precedence (every
-      // write of the store) leaves one.
+      // `raiseByDevhub` leaves both pending.
       const { file, said } = applyPrecedence(live.file, 21);
       expect(standingCounts(file)).toEqual([1]);
       const ask = file.escalations.find(
@@ -502,9 +508,9 @@ describe("the order on a task (`PRECEDENCE`): a trouble, a member's live request
         held: { at: 21, under: { kind: "escalation", id: live.escalation.id } },
       });
       expect(said).toEqual([
-        `!${String(ask.id)}「q on 1」 (${kind}) on %1 was put back to its task's draft: !${String(live.escalation.id)} stands on that task, and a task shows one thing at a time; it is shown again once that is over.`,
+        `!${String(ask.number)}「q on 1」 (${kind}) on %1 was put back to its task's draft: !${String(live.escalation.number)} stands on that task, and a task shows one thing at a time; it is shown again once that is over.`,
       ]);
-      expect(forMaster(taskId(1), file.escalations, []).escalations).toEqual([
+      expect(forMaster(aTaskId(1), file.escalations, []).escalations).toEqual([
         live.escalation,
       ]);
       expect(
@@ -514,7 +520,7 @@ describe("the order on a task (`PRECEDENCE`): a trouble, a member's live request
           running: false,
         }),
       ).toEqual({
-        by: "held",
+        kind: "held",
         under: { kind: "escalation", id: live.escalation.id },
       });
       expect(
@@ -524,39 +530,37 @@ describe("the order on a task (`PRECEDENCE`): a trouble, a member's live request
           running: false,
         }),
       ).toBe(undefined);
-      // Held under it, not amended, named.
       expect(() => editDraft(file, ask.id, undefined, { title: "x" })).toThrow(
-        new RegExp(
-          `いまは !${String(live.escalation.id)} の下で待っている`,
-          "u",
-        ),
+        /いまは別のエスカレーションの下で待っている/u,
       );
       // A trouble outranks the live request in turn: it is held under
       // the report, the ask stays held.
       const reported = applyPrecedence(
-        { ...file, troubles: [report(1, taskId(1))] },
+        { ...file, troubles: [report(1, aTaskId(1))] },
         30,
       ).file;
       expect(standingCounts(reported)).toEqual([1]);
       expect(
         reported.escalations.find((one) => one.id === live.escalation.id)
           ?.draft,
-      ).toEqual({ held: { at: 30, under: { kind: "trouble", id: 1 } } });
+      ).toEqual({
+        held: { at: 30, under: { kind: "trouble", id: aTroubleId(1) } },
+      });
     }
   });
 
   it("a live request raised where an older one is shown waits held under it; of the drafts, the live request comes back before the ask", () => {
-    const shown = shownOn(fileWith(1), taskId(1));
-    const first = liveOn(shown.file, taskId(1), anAgentId("a1"), 20);
+    const shown = shownOn(fileWith(1), aTaskId(1));
+    const first = liveOn(shown.file, aTaskId(1), anAgentId("a1"), 20);
     const second = liveOn(
       applyPrecedence(first.file, 20).file,
-      taskId(1),
+      aTaskId(1),
       anAgentId("a2"),
       25,
     );
     const { file } = applyPrecedence(second.file, 25);
     expect(standingCounts(file)).toEqual([1]);
-    expect(forMaster(taskId(1), file.escalations, []).escalations[0]?.id).toBe(
+    expect(forMaster(aTaskId(1), file.escalations, []).escalations[0]?.id).toBe(
       first.escalation.id,
     );
     const held = file.escalations.find(
@@ -565,17 +569,16 @@ describe("the order on a task (`PRECEDENCE`): a trouble, a member's live request
     expect(held.draft).toEqual({
       held: { at: 25, under: { kind: "escalation", id: first.escalation.id } },
     });
-    // Its condition still stands: not raised twice.
     expect(
       raiseByDevhub(
         file,
         {
-          taskId: taskId(1),
+          taskId: aTaskId(1),
           condition: second.escalation.condition!,
           title: "again",
           markdown: "again",
         },
-        taskId(1),
+        aTaskId(1),
         26,
       ).raised.kind,
     ).toBe("stands");
@@ -590,21 +593,8 @@ describe("the order on a task (`PRECEDENCE`): a trouble, a member's live request
   });
 
   it("an ask in the leader's screening is held under a live request as under a report, and comes back to screening", () => {
-    const raised = raiseEscalation(
-      fileWith(1),
-      {
-        taskId: taskId(1),
-        title: "q",
-        markdown: "本文",
-        origin: "member",
-        kind: "question",
-        raisedBy: anAgentId("w"),
-        screening: {},
-      },
-      10,
-    );
-    const screening = promoteDraft(raised.file, raised.escalation.id, 11);
-    const live = liveOn(screening.file, taskId(1), anAgentId("w"));
+    const screening = inScreening();
+    const live = liveOn(screening.file, aTaskId(1), anAgentId("w"));
     const { file } = applyPrecedence(live.file, 21);
     const held = file.escalations.find(
       (one) => one.id === screening.escalation.id,
@@ -628,13 +618,10 @@ describe("the order on a task (`PRECEDENCE`): a trouble, a member's live request
 });
 
 describe("stored with two escalations shown on one task (before the rule of one)", () => {
-  it("is normalised once on load: the outranked one held under the one that stands, said; read again, nothing more", () => {
-    const shown = shownOn(fileWith(1), taskId(1));
-    const live = liveOn(shown.file, taskId(1), anAgentId("a1"));
-    const { file, said } = readTasksFile(
-      JSON.parse(JSON.stringify(tasksJson(live.file))),
-      99,
-    );
+  it("is normalised once: the outranked one held under the one that stands, said; read again, nothing more", () => {
+    const shown = shownOn(fileWith(1), aTaskId(1));
+    const live = liveOn(shown.file, aTaskId(1), aNumberedAgentId(1));
+    const { file, said } = applyPrecedence(live.file, 99);
     expect(standingCounts(file)).toEqual([1]);
     expect(
       file.escalations.find((one) => one.id === shown.escalation.id)?.draft,
@@ -642,10 +629,7 @@ describe("stored with two escalations shown on one task (before the rule of one)
       held: { at: 99, under: { kind: "escalation", id: live.escalation.id } },
     });
     expect(said).toHaveLength(1);
-    const again = readTasksFile(
-      JSON.parse(JSON.stringify(tasksJson(file))),
-      100,
-    );
+    const again = readTasksFile(written(file), 100);
     expect(again.said).toEqual([]);
     expect(again.file.escalations).toEqual(file.escalations);
   });

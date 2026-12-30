@@ -1,20 +1,7 @@
 /**
- * The two chromes, as the page sees them.
- *
- * The window is the same window in both — `titleBarStyle: "hiddenInset"`, a
- * transparent native bar with the traffic lights inset — so `appearance
- * .title_bar` is acted on *here* and nowhere else. With `shown` DevHub draws
- * its own bar across the top of the window and the Sidebar owes the window
- * nothing; with `hidden` there is no bar and the Sidebar keeps the lights'
- * band clear itself, with a rail wide enough to hold them.
- *
- * The band the lights sit in belongs to the *window's own document* in both,
- * and that is the one thing the two chromes are not free to differ about. So
- * with `shown` the band is the bar and with `hidden` it is
- * `.window-drag-strip`, and the Sidebar's region starts under it either way.
- *
- * This is the test that the two answers stay two answers, and that neither of
- * them is "the other one with a rule missing".
+ * The two chromes (`appearance.title_bar`), as the page's stylesheets draw
+ * them: two answers that stay two answers, and neither of them "the other one
+ * with a rule missing".
  */
 
 import { titleBarShown } from "./appearance";
@@ -22,8 +9,6 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { readSheet } from "../../test/sheet";
 
-// Vitest runs from the package root, and the stylesheets are files, not
-// modules a test can import.
 const shell = readSheet("src/shell/styles/shell.css");
 const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
 const appShell = readFileSync("src/shell/AppShell.tsx", "utf8");
@@ -38,17 +23,14 @@ function declared(selector: string, property: string): string | undefined {
 
 describe("the window's two chromes", () => {
   it("is stamped on the root, and is a bar DevHub draws when nothing says otherwise", () => {
-    // The workbench's view model reads it, `shown` by default, and the root
-    // wears what it read.
     expect(appShell).toContain("titleBar: titleBarShown(");
     expect(titleBarShown({})).toBe("shown");
     expect(appShell).toContain("data-title-bar={view.titleBar}");
   });
 
   it("puts the bar above both the Sidebar and the content area", () => {
-    // Order in the flow *is* the geometry: `.app-shell` is a column, so a bar
-    // written before `.app-shell-content` is a bar the Sidebar and the
-    // workbench hole both start below. Nothing measures or offsets anything.
+    // Order in the flow *is* the geometry: nothing measures or offsets
+    // anything.
     expect(appShell.indexOf("<TitleBar")).toBeGreaterThan(0);
     expect(appShell.indexOf("<TitleBar")).toBeLessThan(
       appShell.indexOf('<div className="app-shell-content">'),
@@ -68,10 +50,9 @@ describe("the window's two chromes", () => {
   });
 
   it("gives the bar the height the lights are placed for, and the room they take", () => {
-    // Both are the window's, and main places the lights from the first: so the
-    // page is told them as it is served and never keeps a copy. A declaration
-    // here would be a second bar height the lights were not centred in. (The
-    // numbers are asserted where they are owned: `windowLayout.test.ts`.)
+    // Main places the lights by them and serves both with the page: a
+    // declaration here would be a second bar height the lights were not centred
+    // in.
     expect(tokens).not.toMatch(/--titlebar-height:/);
     expect(tokens).not.toMatch(/--traffic-light-span:/);
     expect(shell).toContain("height: var(--titlebar-bar);");
@@ -93,7 +74,6 @@ describe("the window's two chromes", () => {
     expect(shell).toMatch(
       /\.title-bar-name \{[^}]*min-width: 0;[^}]*overflow: hidden;/s,
     );
-    // What gives way ends in an ellipsis.
     expect(shell).toMatch(
       /\.title-bar-name-head,\s*\.title-bar-name-tail \{[^}]*overflow: hidden;[^}]*min-width: 0;[^}]*text-overflow: ellipsis;/s,
     );
@@ -115,17 +95,13 @@ describe("the window's two chromes", () => {
   });
 
   it("takes the bar out of the page entirely in the other chrome", () => {
-    // Not a bar of zero height: a control nobody can see and everybody can tab
-    // to is worse than no control.
     expect(shell).toContain(`.app-shell[data-title-bar="hidden"] .title-bar {
   display: none;
 }`);
   });
 
   it("gives the bar the Sidebar's surface, by the Sidebar's own rule", () => {
-    // Written the same way, so the two cannot come apart: transparent over the
-    // window's material, painted `--chrome` when there is no material to show.
-    // A colour of its own would be a seam in whichever case it did not match.
+    // Written the same way, so the two cannot come apart.
     expect(shell).toMatch(/\.title-bar \{[^}]*background: transparent;/s);
     expect(shell).toContain(`:root[data-window-material="none"] .title-bar {
   background: var(--chrome);
@@ -138,9 +114,6 @@ describe("the window's two chromes", () => {
   });
 
   it("draws no line under the bar: the window is one chrome with cards on it", () => {
-    // The bar, the Sidebar and the strip are one surface; what is content is
-    // a card on it, drawn by the step between the two grounds
-    // (`docs/design-language.md`, "Title bar": no line under it).
     expect(shell).not.toMatch(
       /\.app-shell-content \.surface \{[^}]*border-top:/s,
     );
@@ -150,8 +123,7 @@ describe("the window's two chromes", () => {
   });
 
   it("collapses the Sidebar to its glyph column with a bar, and to the lights without one", () => {
-    // The margin is a token, not a number, so what is asserted is the
-    // arithmetic it stands for: a glyph with a step on each side.
+    // A glyph with a step on each side.
     const step = Number(/--space-3: (\d+)px;/.exec(tokens)?.[1]);
     const glyph = Number(/--icon-size: (\d+)px;/.exec(tokens)?.[1]);
     expect([step, glyph]).toEqual([12, 16]);
@@ -162,8 +134,6 @@ describe("the window's two chromes", () => {
         "--sidebar-rail-collapsed-width",
       ),
     ).toBe("calc(var(--icon-size) + 2 * var(--space-3))");
-    // The rail with no bar is the lights' span, said once at the root and read
-    // here rather than written out a second time.
     expect(
       declared(
         '.app-shell[data-title-bar="hidden"]',
@@ -173,24 +143,12 @@ describe("the window's two chromes", () => {
   });
 
   it("leaves the rail reading one token, whichever chrome it is in", () => {
-    // The rail does not know which chrome it is in: the mode is answered once,
-    // in tokens.css, and every rule that follows reads a token.
     expect(shell).toContain(`.sidebar[data-collapsed="true"] {
   width: var(--sidebar-rail-collapsed-width);
   flex-basis: var(--sidebar-rail-collapsed-width);
 }`);
   });
 
-  /**
-   * The handle is the window's page's in both chromes, and the Sidebar's in
-   * neither.
-   *
-   * It used to be `-webkit-app-region: drag` on the Sidebar pane with an
-   * opt-out for everything in it that does something — a rule the next control
-   * added to the Sidebar would have had to remember, and one that also carried
-   * "a scrollbar inside a drag rectangle moves the window". Both are gone: the
-   * one drag region is the band, and nothing in the Sidebar is in it.
-   */
   it("keeps the drag region on the window's own page, in both chromes", () => {
     expect(shell).toContain(
       `.app-shell[data-title-bar="hidden"] .window-drag-strip {`,
@@ -199,7 +157,6 @@ describe("the window's two chromes", () => {
       /\.app-shell\[data-title-bar="hidden"\] \.window-drag-strip \{[^}]*-webkit-app-region: drag;/s,
     );
     expect(appShell).toContain('<div className="window-drag-strip"');
-    // Nothing in the Sidebar declares one, in either chrome.
     expect(shell).not.toMatch(
       /\.sidebar[^{]*\{[^}]*-webkit-app-region: drag;/s,
     );

@@ -1,6 +1,3 @@
-/* Under the composer's box: what works in the background, and how full the
-   context is. */
-
 /* Under the composer's box: a row with what works in the background and
    the context readout, and under that row, across the composer's whole
    width, the list of background tasks once it is opened. */
@@ -20,21 +17,16 @@
   gap: var(--space-3);
 }
 
-/* Why what was asked of the session with the composer's controls could not
-   be asked (`ConversationSurface`), under the composer that asked. */
 .conversation-not-done {
   padding: 0 var(--space-3);
   margin: var(--space-1) 0 0;
 }
 
-/* Direct talk, under the composer (`ConversationPane`): it comes and goes
-   with the state, fading in. */
+/* Direct talk, under the composer (`ConversationPane`). */
 .conversation-direct {
   animation: mac-fade-in var(--motion-fast) var(--ease-standard);
 }
 
-/* What the Agent has working in the background: the CLI footer's quiet line,
-   opened into a list whose each line goes to what started it. */
 .conversation-background-toggle {
   display: flex;
   min-width: 0;
@@ -102,7 +94,6 @@
   text-align: left;
 }
 
-/* A task's line, and at its right end its Stop. */
 .conversation-background-row {
   display: flex;
   align-items: center;
@@ -157,8 +148,6 @@
   text-align: right;
 }
 
-/* How full the context is, beside it: quiet type and a thin meter, coloured
-   only near the end, in the usage ink (`usageLimits.css`, `--usage-ink`). */
 .conversation-context {
   display: flex;
   align-items: center;

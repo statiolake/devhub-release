@@ -1,44 +1,28 @@
 /**
- * `TextBuffer`: the only way the engine reads or changes text.
- *
- * It is a slice of Monaco's `ITextModel`, with the same names and the same
- * semantics (`docs/editor.md` "Text and positions"): there is no text buffer
- * of DevHub's own. `MonacoBuffer` passes it through to the model;
- * `StringBuffer` (`stringBuffer.ts`) is the vitest double. One contract
- * suite (`bufferContract.suite.ts`) runs against both, and what it checks is
- * what this interface promises:
- *
- * - **Edits.** `pushEditOperations` applies its edits as one batch, every
- *   range in the coordinates before any of them. Two ranges may touch (two
- *   inserts at one position land in the order given) but not overlap. An edit
- *   whose range is not a valid range of the buffer (a line or column out of
- *   bounds, an end before its start, a column inside a surrogate pair), or
- *   edits that overlap, throw and change nothing: Monaco would clamp them,
- *   and a clamped edit is a bug hidden. Inserted line ends become the
- *   buffer's EOL.
- * - **Versions.** A batch that changes text raises `getVersionId()` by one
- *   and sets the alternative version id to it. A batch whose every edit is
- *   an empty insert changes nothing at all: no version, no event and no undo
- *   group (`cursorsAfter` is still called, each inverse edit the same empty
- *   range). Monaco would push an undo element for it, whose cursors an undo
- *   could not report (no content event carries them), so `MonacoBuffer` does
- *   not pass such a batch on. Undo and redo raise the version id too,
- *   but set the alternative version id back to what it was at that point, so
- *   "equal to the saved one again" means "not modified".
+ * `TextBuffer`: the only way the engine reads or changes text (`docs/editor.md`
+ * "Text and positions"). One contract suite (`bufferContract.suite.ts`) holds
+ * both buffers to what it promises:
+ * - **Edits.** Two ranges of a batch may touch (two inserts at one position
+ *   land in the order given) but not overlap. An edit whose range is not a
+ *   valid range of the buffer (a line or column out of bounds, an end before
+ *   its start, a column inside a surrogate pair), or edits that overlap, throw
+ *   and change nothing: Monaco would clamp them, and a clamped edit is a bug
+ *   hidden. Inserted line ends become the buffer's EOL.
+ * - **Versions.** A batch that changes text raises `getVersionId()` by one and
+ *   sets the alternative version id to it. A batch whose every edit is an empty
+ *   insert changes nothing at all: no version, no event and no undo group
+ *   (`cursorsAfter` is still called, each inverse edit the same empty range).
+ *   Undo and redo raise the version id too, but not the alternative one.
  * - **Undo groups.** Every batch since the last `pushStackElement` is one
  *   group, the first batch's `before` its cursors before, the last batch's
- *   `cursorsAfter` result its cursors after. `undo` closes the open group,
- *   undoes one group and returns its cursors before; `redo` redoes one and
- *   returns its cursors after; each returns `undefined` with nothing to undo
- *   or redo and changes nothing. A batch after an undo drops the redo stack
- *   and starts a new group.
- * - **Cursors.** Every `CursorPlaces` given or returned is in normal form
- *   (`types.ts`); one that is not throws.
+ *   `cursorsAfter` result its cursors after. A batch after an undo drops the
+ *   redo stack and starts a new group.
+ * - **Cursors.** Every `CursorPlaces` given or returned is in normal form;
+ *   one that is not throws.
  * - **Events.** One `ContentChange` per batch that changes text, and one per
  *   undo or redo that does. A batch's is fired after `cursorsAfter` has
  *   returned (Monaco defers it), so a listener sees the batch whole.
- * - **Options.** Monaco's: tab size 4, indent size 4, spaces; the indent
- *   size follows the tab size until it is set itself.
+ * - **Options.** Monaco's: tab size 4, indent size 4, spaces.
  */
 
 import { clamp } from "../../model/clamp";
@@ -54,20 +38,23 @@ import {
   isIndexOf,
 } from "./types";
 import { withoutFinalLineEnd } from "./text";
-import { comparePos, range as fromTo, rangeEnd, rangeStart } from "./types";
+import {
+  comparePos,
+  posEquals,
+  range as fromTo,
+  rangeEnd,
+  rangeStart,
+} from "./types";
 
 /** What ends a line of a buffer, as Monaco's model reads it. */
 export const LINE_BREAK = /\r\n|\r|\n/gu;
 
-/** A text's lines, as a buffer holds them. */
 export function linesOf(text: string): string[] {
   return text.split(LINE_BREAK);
 }
 
-/** Which way a buffer goes through its history. */
 export type HistoryWay = "undo" | "redo";
 
-/** The model's indent options (`:set editor.tab_width / editor.indent_width / editor.insert_spaces`). */
 export interface IndentOptions extends Indentation {
   readonly tabSize: number;
 }
@@ -106,7 +93,6 @@ export interface TextBuffer {
   getAlternativeVersionId(): number;
   getLineCount(): number;
   getLineContent(lineNumber: number): string;
-  /** The line's length plus one. */
   getLineMaxColumn(lineNumber: number): number;
   /** The text of a valid range, line ends as the buffer's EOL. */
   getValueInRange(range: Range): string;
@@ -120,16 +106,21 @@ export interface TextBuffer {
    * of them, applied as one batch. `cursorsAfter` is given the inverse edits
    * (each range in the coordinates after the batch, its text the text it
    * replaced; in the order of `edits` when no two ranges touch, otherwise in
-   * buffer order) and returns the cursors after.
+   * buffer order; of a thousand edits or more, one: Monaco's
+   * `_reduceOperations`) and returns the cursors after.
    */
   pushEditOperations(
     before: CursorPlaces,
     edits: readonly TextEdit[],
     cursorsAfter: (inverse: readonly TextEdit[]) => CursorPlaces,
   ): void;
-  /** Close the current undo group. */
   pushStackElement(): void;
-  /** Undo one group: the cursors it was made from, or `undefined` with nothing to undo. */
+  /**
+   * What is typed next goes on in the open undo group: Monaco's typing
+   * closes no group before it.
+   */
+  joinTyping(): void;
+  /** Close the open group and undo one group: the cursors it was made from, or `undefined` with nothing to undo and nothing changed. */
   undo(): CursorPlaces | undefined;
   /** Redo one group: the cursors after it, or `undefined` with nothing to redo. */
   redo(): CursorPlaces | undefined;
@@ -138,18 +129,14 @@ export interface TextBuffer {
 
 // ---- the checks both buffers make -------------------------------------------
 
-/** What a buffer needs to check positions against. */
 export type Lines = Pick<TextBuffer, "getLineCount" | "getLineContent">;
 
-/** Lines and the line end they are ended by. */
 export type DocumentLines = Lines & Pick<TextBuffer, "getEOL">;
 
-/** The end of a line: after its last character. */
 export function lineEnd(lines: Lines, lineNumber: number): Pos {
   return { lineNumber, column: lines.getLineContent(lineNumber).length + 1 };
 }
 
-/** `line`, or the first or the last line where it is outside. */
 export function lineWithin(lines: Lines, line: number): number {
   return clamp(line, 1, lines.getLineCount());
 }
@@ -172,7 +159,7 @@ export function fromDocument(
 ): readonly TextEdit[] {
   const end = lineEnd(lines, lines.getLineCount());
   const past = { lineNumber: end.lineNumber + 1, column: 1 };
-  const isPast = (p: Pos) => comparePos(p, past) === 0;
+  const isPast = (p: Pos) => posEquals(p, past);
   const inBuffer = ({ range, text }: TextEdit): TextEdit => {
     if (!isPast(rangeEnd(range))) return { range, text };
     const start = rangeStart(range);
@@ -202,7 +189,7 @@ export function fromDocument(
     if (
       !isPast(rangeEnd(after.range)) ||
       (after.text !== "" && !isPast(start)) ||
-      comparePos(rangeEnd(before.range), start) !== 0
+      !posEquals(rangeEnd(before.range), start)
     )
       break;
     sorted.splice(-2, 2, {
@@ -213,13 +200,18 @@ export function fromDocument(
   return sorted.map(inBuffer);
 }
 
+export const hasLine = (
+  lines: Pick<Lines, "getLineCount">,
+  lineNumber: number,
+): boolean => lineNumber >= 1 && lineNumber <= lines.getLineCount();
+
 /** Why `p` is not a position of `lines`, or `undefined` when it is one. */
 export function invalidPos(lines: Lines, p: Pos): string | undefined {
   const { lineNumber, column } = p;
   if (!Number.isInteger(lineNumber) || !Number.isInteger(column)) {
     return `${String(lineNumber)}:${String(column)} is not a position`;
   }
-  if (lineNumber < 1 || lineNumber > lines.getLineCount()) {
+  if (!hasLine(lines, lineNumber)) {
     return `line ${String(lineNumber)} is not in 1..${String(lines.getLineCount())}`;
   }
   const text = lines.getLineContent(lineNumber);

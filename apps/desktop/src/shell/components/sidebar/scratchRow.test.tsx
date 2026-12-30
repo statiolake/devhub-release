@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * Scratch is today's daily folder, and the Sidebar draws it as the Workspace
- * it is: the first row of the tree, under the name "Scratch" and the terminal
- * mark, with its Agents under it and its folder in its tooltip. Yesterday's
- * folder is not Scratch any more, and is drawn like any other Workspace.
+ * Scratch as the Sidebar draws it, and yesterday's folder, which is not Scratch
+ * any more.
  */
 
 import { tooltipLinesOf } from "../../tooltip/lines.testKit";
@@ -32,7 +30,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-/** Yesterday's folder: the Workspace Scratch was until midnight. */
+/** The Workspace Scratch was until midnight. */
 const YESTERDAY = workspaceRow("w-yesterday", "20260922", {
   ...rootedAt("/home/example/junk/20260922", "~/junk/20260922"),
   agents: [agentRow("a-old", aWorkspaceId("w-yesterday"))],
@@ -144,7 +142,7 @@ describe("yesterday's folder", () => {
   it("stops being Scratch the moment the snapshot names another", () => {
     mount(snapshot(aWorkspaceId("w-yesterday")));
     const rows = treeItems();
-    // First, with the terminal, and without a close — whatever it is called.
+    // Whatever it is called.
     expect(rows[0].querySelector(".row-label")).toHaveTextContent(/^20260922$/);
     expect(rows[0].querySelector(".row-head .row-glyph svg")).toHaveAttribute(
       "data-glyph",

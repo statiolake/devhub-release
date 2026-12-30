@@ -17,7 +17,7 @@ decision records
   document text, which the Editor already sends over the RPC, and the
   network to GitHub, which the Mac has. Placed on the Mac:
   - the sign-in exists once, on the Mac, and no token goes to an SSH host
-    or a container ([Third-party credentials](extensions.md#third-party-credentials));
+    or a container;
   - a container needs no network to GitHub, and an SSH host no Node for
     it;
   - the part itself stays a sandboxed Worker: the server is declared in
@@ -49,68 +49,51 @@ decision records
   only.
 - **Initialize.** `initializationOptions.editorInfo` and
   `editorPluginInfo` name DevHub and the extension honestly, never VS
-  Code or copilot.vim.
-  - The proxy and enterprise URI go in `workspace/didChangeConfiguration`,
-    from the extension's settings.
-  - `textDocument/didFocus` goes when the current window's buffer changes.
+  Code or copilot.vim: `{ name: "DevHub", version: "${devhub.version}" }` and
+  `{ name: "copilot.devhub", version: "${extension.version}" }`, a server's
+  options in the manifest
+  ([What an extension is](extensions.md#what-an-extension-is)).
+  `http.proxyStrictSSL` is in the base settings; the part's `send` hook adds
+  `http.proxy` and `github-enterprise.uri` from the extension's settings, and
+  the part sends `workspace/didChangeConfiguration` again when they change.
+- **`textDocument/didFocus`** goes when the current window's buffer changes
+  (`onDidChangeActive`).
 - **Sign-in.** `signIn` returns `userCode` and the command
-  `github.copilot.finishDeviceFlow`. The page shows the code (`y` copies
-  it) and a Sign in button that runs the command
-  (`workspace/executeCommand`). The server's `window/showDocument` opens
-  the browser (without it, the README says, the server opens the URL
-  natively, `/usr/bin/open` on macOS, which also works on this Mac). Sign
-  out is `signOut`.
+  `github.copilot.finishDeviceFlow`. The code is put on the clipboard and
+  shown on the extension's page (`y` copies it), with a Sign in button that
+  runs the command (`workspace/executeCommand`; `:Copilot signin` does not
+  await it, which would hold the Editor's keys). The server's
+  `window/showDocument` opens GitHub's page in the Workspace's browser
+  ([What the client does](language-servers.md#what-the-client-does)); without
+  it, the README says, the server opens the URL natively. Sign out is
+  `signOut`. Before the first document opens the server is not running and a
+  sign-in is refused, said.
 - **Status.** `didChangeStatus` (`Normal`, `Error`, `Warning`,
-  `Inactive`, `busy`, and an optional `command`) is a status item and the
-  page. `window/showMessageRequest` is answered, since the README calls it
-  "essential … for account and billing".
+  `Inactive`, `busy`, and an optional `command`) becomes the server's word in
+  the status bar (`setStatus`; `Error` withholds its features; busy, it is
+  `copilot: working`, tone `info`), and its page, which `:Copilot` opens, hangs
+  in a card over that word (`statusPage`):
+  [A server's word in the status bar](extensions.md#a-servers-word-in-the-status-bar).
+  While it works the page and `:Copilot status` say `(working)`.
+  `window/showMessageRequest`, which the README calls "essential … for account
+  and billing", is answered by DevHub (`lsp/ask`).
 - **Ghost text** is DevHub's
   ([Ghost text](language-servers.md#ghost-text-monacos-inline-completions)): an item's `command`
   runs in the server once it is accepted (acceptance telemetry, per the
-  README). The part tells the server what the README asks for beside it:
+  README). The part tells the server what the README asks for beside it, from
+  `LSP_INLINE_EVENTS`:
   `didShowCompletion` when an item is shown, and
   `didPartiallyAcceptCompletion` when a word of it is accepted, with
-  `acceptedLength` from the start of `insertText`. Next Edit Suggestions and
-  panel completions are not built.
+  `acceptedLength` from the start of `insertText`. Not built: Next Edit
+  Suggestions, panel completions, and `debounce_ms` (the page's debounce stays
+  75 ms).
 - **Settings and commands.** `copilot.enabled` (global, language,
-  buffer) gates the server per document ([Serving per
-  document](language-servers.md#serving-per-document)); `:Copilot enable|disable|toggle`
+  buffer) gates the server per document (`enabledBy`, [Serving per
+  document](language-servers.md#serving-per-document)), and the extension holds
+  no on/off of its own. `:Copilot enable|disable|toggle`
   set it globally, `--language` for the current buffer's language, and
   `:setbuffer copilot.enabled false` for one buffer. `:Copilot
 status|signin|signout` do what they say.
-- **The token.** The server keeps its own sign-in, the stated exception.
-  The README documents neither where it keeps the token nor a way to
-  supply one, so no path is named here, and DevHub never reads it.
-
-What it uses of the API is any extension's:
-
-- **A server's options in the manifest** (`initializationOptions`,
-  `settings`, `${devhub.version}`, `${extension.version}`: the manifest's
-  notes in [What an extension is](extensions.md#what-an-extension-is)). Copilot's: `editorInfo { name: "DevHub", version:
-"${devhub.version}" }`, `editorPluginInfo { name: "copilot.devhub",
-version: "${extension.version}" }`; `http.proxyStrictSSL` as the base
-  settings, the part's `send` hook adding `http.proxy` and
-  `github-enterprise.uri` from its settings, and the part sending
-  `workspace/didChangeConfiguration` again when they change.
-- **A web page a server shows** opens in the Workspace's browser
-  (`window/showDocument` in [What the client does](language-servers.md#what-the-client-does)):
-  Copilot's sign-in page.
-- **Its word in the status bar** (`setStatus`), and its page in a card
-  over it (`statusPage`):
-  [A server's word in the status bar](extensions.md#a-servers-word-in-the-status-bar).
-
-The part: `didChangeStatus` → `setStatus` (`Error` withholds), sign-in by
-`signIn` and `workspace/executeCommand` of its command (the code on the
-clipboard and on the page, the command not awaited by `:Copilot signin`,
-which would hold the Editor's keys), `signOut`, `didFocus` from
-`onDidChangeActive`, `didShowCompletion`/`didPartiallyAcceptCompletion`
-from `LSP_INLINE_EVENTS`, its page (`:Copilot`). `showMessageRequest` is
-DevHub's (`lsp/ask`).
-
-Per document: `enabled` is the server's gate (`enabledBy`), with global,
-language and buffer values (`docs/editor.md`, "Settings", its example), and
-the extension holds no on/off of its own. `didChangeStatus`'s `busy` is shown: the part's word on its server
-is `copilot: working` while it works (`setStatus`, tone `info`), and its
-page and `:Copilot status` say `(working)`. Not built: `debounce_ms` (the page's
-debounce stays 75 ms). Before the first document opens the server is not
-running and a sign-in is refused, said.
+- **The token.** The server keeps its own sign-in, the one stated exception
+  ([Third-party credentials](extensions.md#third-party-credentials)). DevHub
+  never reads it.

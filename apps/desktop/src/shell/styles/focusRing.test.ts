@@ -1,23 +1,15 @@
-/*
- * The keyboard's focus, on every page DevHub draws, is on the control's own
- * edge or inside it — never a ring standing off it with a gap between
- * (DevHub's design rule; `docs/orchestrator.md`, "One edge, no rings").
- *
- * One rule in `styles/tokens.css` draws it, with no offset; a stylesheet may
- * draw its own inside the edge (a negative offset) and never outside.
- */
+/* The keyboard's focus mark (`docs/design-language.md`, "States, once"). */
 
 import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { stylesheets } from "../../../test/sheet";
+import { stylesheets, uncommented } from "../../../test/sheet";
 
 const SRC = fileURLToPath(new URL("../../", import.meta.url));
 
-/** Every `outline-offset` a stylesheet sets, comments dropped. */
 function offsets(css: string): readonly string[] {
-  const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const bare = uncommented(css);
   return [...bare.matchAll(/outline-offset:\s*([^;}]+)/g)].map(([, value]) =>
     value!.trim(),
   );
@@ -29,20 +21,18 @@ const DRAWN = [
   ".browser-page-slot::before",
 ];
 
-/** A sheet without the rules of `DRAWN`. */
 function withoutDrawn(css: string): string {
-  return css
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/([^{}]+)\{[^{}]*\}/g, (rule, selector: string) =>
-      DRAWN.includes(selector.trim()) ? "" : rule,
-    );
+  return uncommented(css).replace(
+    /([^{}]+)\{[^{}]*\}/g,
+    (rule, selector: string) => (DRAWN.includes(selector.trim()) ? "" : rule),
+  );
 }
 
 describe("the focus ring", () => {
   it("is drawn by tokens.css on the control's own edge, 2px inward", () => {
     const css = readFileSync(join(SRC, "shell/styles/tokens.css"), "utf8");
     const rule = /(?:^|\})\s*:focus-visible\s*\{([^}]*)\}/.exec(
-      css.replace(/\/\*[\s\S]*?\*\//g, ""),
+      uncommented(css),
     )?.[1];
     expect(rule).toMatch(/outline:\s*var\(--focus-mark\)/);
     expect(offsets(rule ?? "")).toEqual(["var(--focus-mark-offset)"]);

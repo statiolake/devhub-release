@@ -40,23 +40,18 @@ import {
 	type RequestChoice,
 } from "../../../../model/conversation.js";
 
-/**
- * How a request answered by filling something in — questions, an
- * elicitation's form — is answered, and, for questions, how the answer reads
- * back.
- */
 interface FormReply {
 	readonly build: NonNullable<RequestReply["answers"]>;
 	readonly answered: ((result: JsonValue) => AnswerEntry) | undefined;
 }
 
 export interface CodexRequestCard extends RequestAsRead {
+	/** For questions: the person's answer, as the reply DevHub wrote says it. */
 	readonly answered: FormReply["answered"];
 }
 
 function requestCard(
 	subject: PendingRequest["subject"],
-	/** Each choice with what app-server is answered for it. */
 	choices: readonly Choice[],
 	answers: FormReply | undefined,
 ): CodexRequestCard {
@@ -79,7 +74,6 @@ function requestCard(
 
 type Choice = RequestChoice & { readonly result: JsonValue };
 
-/** The two ways to allow a command or a change to files, each with what app-server is answered. */
 const allowing = (
 	decide: (decision: "accept" | "acceptForSession") => JsonValue,
 ): readonly Choice[] => [
@@ -91,7 +85,6 @@ const allowing = (
 	},
 ];
 
-/** The two ways to deny one. */
 const denying = (
 	decide: (decision: "decline" | "cancel") => JsonValue,
 ): readonly Choice[] => [
@@ -101,7 +94,6 @@ const denying = (
 
 export function commandCard(
 	request: CommandApproval,
-	/** The request as Codex sent it. */
 	raw: JsonValue,
 ): CodexRequestCard {
 	const decide = (
@@ -226,7 +218,6 @@ export function permissionsCard(
 
 export function codexQuestionsCard(
 	request: UserInputRequest,
-	/** The entry the person's answers are drawn as, and what it hangs under. */
 	answer: Pick<AnswerEntry, "id" | "parent">,
 ): CodexRequestCard {
 	const questions = request.questions.map(
@@ -276,9 +267,8 @@ export function codexQuestionsCard(
 }
 
 /**
- * An elicitation, answered by the one rule both CLIs' are
- * (`../elicitation.ts`), in app-server's words: remembering an acceptance is
- * `_meta.persist`, as Codex's own terminal UI sends it.
+ * Remembering an acceptance is `_meta.persist`, as Codex's own terminal UI
+ * sends it.
  */
 export function elicitationCard(
 	request: Elicitation,

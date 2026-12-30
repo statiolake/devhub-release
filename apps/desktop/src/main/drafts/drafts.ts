@@ -1,55 +1,18 @@
 /**
- * The keeper of the person's unsent words (`docs/drafts.md`): what is typed
- * into any field of DevHub that is meant for somebody, until it is sent.
+ * The keeper of the person's unsent words, held by main and kept in
+ * `unsent.json` (`docs/drafts.md`).
  *
- * One text for each thing words can be for (`DraftFor`), held by main and
- * kept in `unsent.json` beside `state.json`, so it outlives another tab shown
- * in the field's place, a page let go and a restart of DevHub. The field is
- * the only author: it reports its words as they change (`useDraftReport`,
- * debounced there), and main keeps the last report.
- *
- * The phone's page can be out of touch for a while, and what it says then
- * comes late. So it says with its words the draft they began from, and they
- * are taken only while that is still the draft (`set`): words from the phone
- * never replace what was typed on the desktop since. The phone keeps its own
- * and says so (`web/bridge.ts`).
- *
- * A field takes words before it was told what main has: the answer can wait for
- * a conversation to be read, or never come. What is typed until then is told
- * as such (`begin`), and is kept after what main has, never in its place.
- *
- * What the person sends to an Agent leaves the field, and so the page's
- * report, at once. It stays in the draft's record on disk until the Agent's
- * conversation holds the message on disk itself (`sending`, then `kept` or
- * `notKept`), as the message it is, by its id, apart from what the field still
- * holds: one write. So whenever DevHub is killed its words are in one place:
- * read back, a message the conversation holds is no draft, and one it does not
- * is the draft's words again (`load`). A page that attaches meanwhile is told its draft once that is settled,
- * so it is given no words that are about to be a message, and misses none that
- * will not be.
- *
- * A draft lives as long as what it is for (`there`): a report for what is
- * gone is dropped, and a draft goes with it. What is written to an Agent is for
- * its conversation, which outlives it: closed, the Agent leaves its drafts to
- * the CLI's session, and the Agent that goes on with that has them
- * (`follow`, `reopened`). A closed Workspace leaves its group's to its folder. What the board's drafts are for is
- * the board's to know: those of a task that ended are taken out (`endOf`) and
- * said to the person (`leftUnsent.ts`).
- *
- * The pictures attached to it are kept with it (`draftPictures.ts`): the
- * draft says which, and their bytes are files of their own, not written again
- * with every pause in typing. The page says of each that it was attached or
- * taken away, never which there are: two pages of one draft take nothing from
- * each other.
+ * Each of the page's reports is the whole of what a field holds, and main keeps
+ * the last one. Of pictures it says that one was attached or taken away, never
+ * which there are: two pages of one draft take nothing from each other.
  */
 
 import { HoldCounts } from "../holdCounts.js";
 import { sameJson } from "../../model/jsonValue.js";
 import { named } from "../../model/cutText.js";
 import { type LeaveOut, eachRead } from "../storage/jsonFile.js";
-import type { AgentId, WorkspaceId } from "../../model/ids.js";
+import type { AgentId, EscalationId, WorkspaceId } from "../../model/ids.js";
 import { isRecord } from "../../model/record.js";
-import type { EscalationId } from "../../model/orchestrationIds.js";
 import type { FileSaid } from "../storage/fileSaid.js";
 import { existsSync } from "node:fs";
 import { removeFile } from "../../model/atomicFile.js";
@@ -92,7 +55,6 @@ import {
 import { eachFieldsOwn } from "./oldRequestDrafts.js";
 import type { SessionMetaKeeper } from "../shell/sessionMetaKeeper.js";
 
-/** The drafts, and the folder of the pictures attached to them (`docs/state-files.md`). */
 export const UNSENT_FILE = "unsent.json";
 export const UNSENT_PICTURES = "unsent-pictures";
 
@@ -102,7 +64,6 @@ function textOf(words: unknown, of: DraftFor): string {
 	return words;
 }
 
-/** A draft as main holds it. */
 interface Held {
 	readonly words: string;
 	readonly pictures: readonly KeptPicture[];
@@ -115,19 +76,19 @@ interface Sent extends Held {
 	readonly id: PendingId;
 }
 
-/** A draft with a picture, or with messages on their way. */
+/** What a draft with a picture, or with messages on their way, is kept as. */
 interface WholeRecord extends Held {
 	/** Oldest first; none of it in `words` or `pictures`. */
 	readonly sent?: readonly Sent[];
 }
 
-/** As the file has it: its words alone, where there is nothing else. */
+/** Its words alone, where there is nothing else. */
 type Recorded = string | WholeRecord;
 
 const wholeOf = (record: Recorded): WholeRecord =>
 	typeof record === "string" ? { words: record, pictures: [] } : record;
 
-/** All of a draft's, what is on its way ahead of the rest. */
+/** What is on its way is ahead of the rest. */
 const heldIn = (record: Recorded | undefined): Held => {
 	if (record === undefined) return NOTHING;
 	const { sent = [], words, pictures } = wholeOf(record);
@@ -146,7 +107,7 @@ const recordOf = (
 				? undefined
 				: words;
 
-/** Drafts in one field, the earlier ones first. */
+/** The earlier ones first. */
 const together = (all: readonly Held[]): Held => ({
 	words: draftOf(all.map((one) => one.words)),
 	pictures: all.flatMap((one) => one.pictures),
@@ -205,15 +166,14 @@ function heldOf(value: unknown, of: DraftFor, leaveOut: LeaveOut): Held {
 }
 
 /**
- * The files drafts were in before there was one keeper of them, each with what
- * an id in it was for. One that is there is read once, its words moved, and
- * removed.
+ * The files drafts were in before there was one keeper of them. One that is
+ * there is read once, its words moved, and removed.
  */
 const BEFORE: readonly {
 	readonly file: string;
 	readonly lost: string;
 	readonly kind: "agent" | "group";
-	/** What the drafts were kept by, in what they were for. */
+	/** What an id in the file was of. */
 	readonly by: "agentId" | "workspaceId";
 }[] = [
 	{
@@ -230,27 +190,26 @@ const BEFORE: readonly {
 	},
 ];
 
-/** Whose drafts are kept now. */
 export interface DraftOwners {
 	readonly agents: () => KeptIds;
 	readonly workspaces: () => KeptIds<WorkspaceId>;
-	/** The session the Agent runs, as far as it is known. */
 	readonly sessionOf: SessionMetaKeeper["cliSessionOf"];
-	/** The Agents there are that were started on a session, by id. */
 	readonly startedOn: () => ReadonlyMap<AgentId, CliSession>;
-	/** Whether the Agent's conversation holds the message on disk, as DevHub starts. */
+	/**
+	 * Whether the Agent's conversation holds the message on disk, as DevHub
+	 * starts.
+	 */
 	readonly holds: (agentId: AgentId, message: PendingId) => boolean;
-	/** Where each open Workspace is (`locationKey`), by id. */
+	/** Where each open Workspace is (`locationKey`). */
 	readonly places: () => ReadonlyMap<WorkspaceId, string>;
 }
 
 /**
- * How many drafts of what was closed are kept: those closed last. DevHub is not
- * told when a CLI deletes a conversation of its own, or when a folder is deleted.
+ * Those closed last. DevHub is not told when a CLI deletes a conversation of
+ * its own, or when a folder is deleted.
  */
 export const CLOSED_DRAFTS_KEPT = 500;
 
-/** Which drafts are of something that is there. */
 function there(owners: DraftOwners): KeptIds<DraftFor> {
 	const agents = owners.agents();
 	const workspaces = owners.workspaces();
@@ -270,9 +229,9 @@ type Begun = Required<Pick<DraftLeft, "field" | "words">>;
 interface Leaving {
 	/** What went in them, oldest first. */
 	readonly sent: Map<PendingId, Held>;
-	/** What the page last said of its fields, theirs not in it. */
+	/** What the page last said of its fields, without what went in the messages. */
 	fields: Held;
-	/** What was typed into a field that waits to be told them (`Drafts.begin`): after them. */
+	/** Comes after `fields`, once its field is told them. */
 	begun?: Begun;
 	readonly settled: Promise<void>;
 	readonly settle: () => void;
@@ -282,14 +241,20 @@ export class Drafts {
 	readonly #records: AgentRecords<Recorded, DraftFor>;
 	readonly #pictures: DraftPictures;
 	readonly #leaving = new Map<string, Leaving>();
-	/** By draft, the field that began last before it was told what there was, and that. */
+	/**
+	 * By draft, the field that began last before it was told what there was, and
+	 * that.
+	 */
 	readonly #begun = new Map<
 		string,
 		{ readonly field: string; readonly had: string }
 	>();
 	/** By Agent whose conversation is read, the requests open in it (`asks`). */
 	readonly #asked = new Map<AgentId, ReadonlySet<RequestId>>();
-	/** The messages of this run that their conversations hold or held: said again by a phone, they are no draft. */
+	/**
+	 * The messages of this run that their conversations hold or held: said again
+	 * by a phone, they are no draft.
+	 */
 	readonly #kept = new Set<PendingId>();
 	#changed: (of: DraftFor) => void = () => undefined;
 	#picturesWent: (of: DraftFor) => void = () => undefined;
@@ -299,14 +264,20 @@ export class Drafts {
 		string,
 		Required<Pick<DraftLeft, "from" | "words">>
 	>();
-	/** The board's drafts whose words are being given to whom they are for (`carried`), and by how many. */
+	/**
+	 * The board's drafts whose words are being given to whom they are for
+	 * (`carried`).
+	 */
 	readonly #carried = new HoldCounts<string>();
 	readonly #owners: DraftOwners;
 	/** The session each Agent was started on or was being closed on. */
 	readonly #sessions = new Map<AgentId, CliSession>();
 	/** Where each Workspace of this run is or was. */
 	readonly #places = new Map<WorkspaceId, string>();
-	/** The Agents started on a session that were there already; undefined: none was looked for. */
+	/**
+	 * The Agents started on a session that were there already; undefined: none was
+	 * looked for.
+	 */
 	#seen: Set<AgentId> | undefined;
 
 	private constructor(
@@ -321,11 +292,7 @@ export class Drafts {
 		this.#sweep();
 	}
 
-	/**
-	 * The drafts in `folder`, none when there is no file yet. A file that does
-	 * not read as drafts is moved aside to `<file>.corrupt` and its drafts start
-	 * empty; `refused` says so, for the caller to tell the person.
-	 */
+	/** `AgentRecords.load` of the drafts in `folder`. */
 	static load(
 		folder: string,
 		owners: DraftOwners,
@@ -377,15 +344,18 @@ export class Drafts {
 		};
 	}
 
-	/** The Agent is being closed on `session`: what is written to it goes on with that. */
+	/**
+	 * The Agent is being closed on `session`: what is written to it goes on with
+	 * that.
+	 */
 	closing(agentId: AgentId, session: CliSession): void {
 		this.#sessions.set(agentId, session);
 	}
 
 	/**
 	 * The Agent goes on with `session` now: what was written there when it was
-	 * closed, which is the Agent's from here, ahead of what is written to it.
-	 * Answers what came to its composer.
+	 * closed is the Agent's from here, ahead of what is written to it. Answers
+	 * what came to its composer.
 	 */
 	reopened(agentId: AgentId, session: CliSession): Unsent {
 		let composer = NOTHING;
@@ -399,14 +369,13 @@ export class Drafts {
 		return this.#given({ kind: "agent", agentId }, composer);
 	}
 
-	/** The CLI has the conversation no more: nor is there anything to say in it. */
+	/** The CLI has the conversation no more. */
 	conversationGone(session: CliSession): void {
 		for (const of of this.#records.ids())
 			if (isOfSession(of, session)) this.#records.set(of, undefined);
 		this.#sweep();
 	}
 
-	/** Hear of every draft that changes, from now on. */
 	onChanged(changed: (of: DraftFor) => void): void {
 		this.#changed = changed;
 	}
@@ -416,26 +385,25 @@ export class Drafts {
 		this.#picturesWent = went;
 	}
 
-	/** Hear of each picture that could not be read back, from now on: it is attached no more. */
 	onPictureLost(lost: (label: string, error: unknown) => void): void {
 		this.#pictureLost = lost;
 	}
 
 	/**
-	 * The escalations the person has an unsent answer for, on whichever page
-	 * they wrote it: no command answers or closes one meanwhile.
+	 * The escalations the person has an unsent answer for, on whichever page they
+	 * wrote it.
 	 */
 	answering(): ReadonlySet<EscalationId> {
 		return new Set(
 			this.#records
 				.ids()
-				.flatMap((of) => (of.kind === "escalation" ? [of.escalation] : [])),
+				.flatMap((of) => (of.kind === "escalation" ? [of.escalationId] : [])),
 		);
 	}
 
 	/**
-	 * The Agents something is written to, a request's answer aside: that ends
-	 * with the program that asked, whose waiting a close asks about.
+	 * The Agents something is written to, a request's answer aside: that ends with
+	 * the program that asked, whose waiting a close asks about.
 	 */
 	agentsWritten(): ReadonlySet<AgentId> {
 		return new Set(
@@ -447,19 +415,18 @@ export class Drafts {
 		);
 	}
 
-	/** The Orchestrator's board's. */
 	board(): readonly BoardDraft[] {
-		return this.#records
-			.ids()
-			.filter(isBoardDraft)
-			.map((of) => ({ of, ...this.#given(of, this.#fieldsOf(of)) }));
+		return this.#boardOf(() => true).map((of) => ({
+			of,
+			...this.#given(of, this.#fieldsOf(of)),
+		}));
 	}
 
 	/**
 	 * `act` gives the person's words to whom the board's draft of `its` is for,
-	 * and is what it answers. The draft ends once it did, but for what was
-	 * written since; until then nothing else ends it (`endOf`): a task that ends
-	 * by these very words leaves none unsent.
+	 * and is what it answers. The draft ends once it did, but for what was written
+	 * since; until then nothing else ends it (`endOf`): a task that ends by these
+	 * very words leaves none unsent.
 	 */
 	async carried<T>(
 		its: (of: BoardDraftFor) => boolean,
@@ -484,7 +451,7 @@ export class Drafts {
 		}
 	}
 
-	/** The board's drafts for what is `gone`, taken out: each is here once, for whoever tells the person. */
+	/** The board's drafts for what is `gone`, taken out. */
 	endOf(gone: (of: BoardDraftFor) => boolean): readonly BoardDraft[] {
 		const ended = this.#boardOf(gone).filter(
 			(of) => !this.#carried.has(draftKey(of)),
@@ -509,10 +476,9 @@ export class Drafts {
 	}
 
 	/**
-	 * The requests open in the Agent's conversation are `open` now; undefined:
-	 * it is not read, or is being read again, which says nothing of them. What
-	 * was written for another ends: it was answered, here or elsewhere, or
-	 * withdrawn.
+	 * The requests open in the Agent's conversation are `open` now; undefined: it
+	 * is not read, or is being read again, which says nothing of them. What was
+	 * written for another ends.
 	 */
 	asks(agentId: AgentId, open: readonly RequestId[] | undefined): void {
 		if (open === undefined) {
@@ -525,19 +491,19 @@ export class Drafts {
 				this.#end(of);
 	}
 
-	/** It is for a request that is open no more: what is said of it is late. */
+	/** What is said of one for a request that is open no more is late. */
 	#requestOver(of: DraftFor): boolean {
 		return (
 			"request" in of && this.#asked.get(of.agentId)?.has(of.request) === false
 		);
 	}
 
-	/** The draft, without the words of a message on its way; empty: none. */
+	/** Without the words of a message on its way. */
 	get(of: DraftFor): string {
 		return this.#fieldsOf(of).words;
 	}
 
-	/** Whom `of` names now: itself while it is there, or what came of a closed one. */
+	/** Itself while it is there, or what came of a closed one. */
 	#ownerOf(of: DraftFor) {
 		return there(this.#owners).has(of) ? of : this.#closedAs(of);
 	}
@@ -548,7 +514,7 @@ export class Drafts {
 		);
 	}
 
-	/** `held`, which is in the draft, with its pictures' bytes. */
+	/** `held` is in the draft; its pictures are given with their bytes. */
 	#given(of: DraftFor, { words, pictures }: Held): Unsent {
 		return {
 			words,
@@ -572,25 +538,26 @@ export class Drafts {
 		}
 	}
 
-	/** The draft's words to give a page's field: once no message is on its way. */
+	/**
+	 * To give a page's field: once no message is on its way, so that it is given
+	 * no words that are about to be a message, and misses none that will not be.
+	 */
 	async forPage(of: DraftFor): Promise<string> {
 		await this.#settled(of);
 		return this.get(of);
 	}
 
-	/** Its pictures, in the same way. */
+	/** As `forPage`. */
 	async picturesForPage(of: DraftFor): Promise<readonly DraftPicture[]> {
 		await this.#settled(of);
 		return this.#given(of, this.#fieldsOf(of)).pictures;
 	}
 
-	/** Whether it has neither words nor pictures. */
 	isEmpty(of: DraftFor): boolean {
 		const { words, pictures } = this.#fieldsOf(of);
 		return saysNothing(words, pictures);
 	}
 
-	/** Which pictures its field has. */
 	pictureIds(of: DraftFor): readonly string[] {
 		return this.#fieldsOf(of).pictures.map((one) => one.id);
 	}
@@ -616,7 +583,6 @@ export class Drafts {
 		return undefined;
 	}
 
-	/** The person took it away again. */
 	dropPicture(of: DraftFor, id: string): void {
 		const its = this.#ownerOf(of);
 		if (its === undefined) return;
@@ -630,14 +596,13 @@ export class Drafts {
 		this.#changed(its);
 	}
 
-	/** Every picture of every draft, those of messages on their way too. */
+	/** Those of messages on their way too. */
 	#all(): readonly KeptPicture[] {
 		return this.#records
 			.ids()
 			.flatMap((of) => heldIn(this.#records.get(of)).pictures);
 	}
 
-	/** No file is left of a picture no draft has. */
 	#sweep(): void {
 		this.#pictures.sweep(this.#all());
 	}
@@ -655,9 +620,8 @@ export class Drafts {
 	}
 
 	/**
-	 * The page's fields for it now hold `text`; empty is no draft. Dropped when
-	 * what it is for is not there: a report that arrives after that went away is
-	 * a draft for nothing.
+	 * The page's fields for it now hold `text`; empty is no draft. A report that
+	 * arrives after what it is for went away is a draft for nothing, and dropped.
 	 *
 	 * `from` is the draft `text` began from, when its page may have been out of
 	 * touch: `false`, and nothing is changed, when the draft is another one by
@@ -711,7 +675,7 @@ export class Drafts {
 			);
 			this.#changed(its);
 		} else {
-			// Another's stay, with what this one is told.
+			// Another field's stay, with what this one is told.
 			if (leaving.begun !== undefined && leaving.begun.field !== field)
 				leaving.fields = this.#goneOn(its, leaving.fields, leaving.begun);
 			leaving.begun = { field, words };
@@ -722,7 +686,7 @@ export class Drafts {
 		return begun?.field === field ? begun.had : "";
 	}
 
-	/** `fields` with what a field began with after what they had. */
+	/** What the field began with goes after what `fields` had. */
 	#goneOn(of: DraftFor, fields: Held, { field, words }: Begun): Held {
 		const key = draftKey(of);
 		const before = this.#begun.get(key);
@@ -777,7 +741,7 @@ export class Drafts {
 		this.#write(of, leaving.fields);
 	}
 
-	/** Message `id` is held in the conversation, on disk: it is no draft any more. */
+	/** Message `id` is held in the conversation, on disk. */
 	kept(of: DraftFor, id: PendingId): void {
 		this.#kept.add(id);
 		const left = this.#leave(of, id, (fields) => fields);
@@ -788,7 +752,10 @@ export class Drafts {
 		this.#picturesWent(of);
 	}
 
-	/** Message `id` could not be held: what went in it is ahead of the fields' again, as the page puts them. */
+	/**
+	 * What went in message `id` is ahead of the fields' again, as the page puts
+	 * them.
+	 */
 	notKept(of: DraftFor, id: PendingId): void {
 		this.#leave(of, id, (fields, sent) => together([sent, fields]));
 	}
@@ -846,11 +813,9 @@ export class Drafts {
 	}
 
 	/**
-	 * The Agents and Workspaces there are changed. What was written to an Agent
-	 * that is gone goes on with its conversation, and to a Workspace's group with
-	 * its folder; an Agent started on such a conversation, and a Workspace opened
-	 * on such a folder, is given it before any page draws it; and what is for
-	 * nothing any more is dropped.
+	 * The Agents and Workspaces there are changed. An Agent started on a closed
+	 * conversation, and a Workspace opened on a closed one's folder, is given what
+	 * was written there before any page draws it.
 	 */
 	follow(): void {
 		const here = there(this.#owners);
@@ -892,7 +857,6 @@ export class Drafts {
 
 type Closed = Extract<DraftFor, { readonly kind: "closed" }>;
 
-/** Whether a draft is what a closed Agent left on the conversation `session`. */
 function isOfSession(of: DraftFor, { cli, session }: CliSession): of is Closed {
 	return of.kind === "closed" && of.cli === cli && of.session === session;
 }

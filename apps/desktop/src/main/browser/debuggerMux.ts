@@ -1,36 +1,12 @@
 /**
- * One page's `webContents.debugger`, shared by everyone who drives it.
+ * One page's `webContents.debugger`, shared by everyone who drives it: the
+ * CLI's driver and every CDP connection are clients of its one attachment,
+ * since Chromium refuses a second (`docs/browser.md`, "How Agents drive it: the
+ * CDP endpoint").
  *
- * Chromium allows one debugger client per web contents — a second
- * `attach` is refused ("Debugger is already attached to the target"), measured
- * on this Electron — while the commands of one attachment run concurrently
- * and answer each their own promise. So DevHub attaches once, and the CLI's
- * driver and every CDP connection are clients of this one attachment: each
- * sends through it and hears every event it raises.
- *
- * Every command an Agent names passes `pageMethodAllowed` here, the one
- * place both roads go through, so neither can reach past its page
- * (`policy.ts`). A navigation is held to the web as well
- * (`navigationRefusal`), whichever road sends it.
- *
- * `Runtime.enable` is the one command whose answer depends on who asked
- * first: Chromium reports the page's execution contexts to the attachment
- * when it is enabled, and an attachment already enabled hears nothing new.
- * A client that enables it later — Playwright connecting after the CLI's
- * driver, or two of them attaching to a page as it is made — would never
- * learn the page's main world, or learn it before it can place it, and wait
- * for it for ever. So the mux keeps the contexts it has heard of and tells
- * them to every client but the first that enables Runtime, answered or not
- * yet; and it never forwards `Runtime.disable`, which would take Runtime from
- * the others too.
- *
- * And it holds every client to the page's own JavaScript worlds
- * (`worlds.ts`): a command naming Electron's isolated world — where
- * Electron's bundle and the tab's preload have `ipcRenderer` — or the world
- * the preload borrows `prompt` from, by context, object, call frame, script
- * or name is refused, and that world's contexts, scripts and pauses are
- * never told. A command that names a context makes the mux enable Runtime
- * first, so it is judged against contexts it has heard of, never a guess.
+ * Every command an Agent names is held here to the policy (`policy.ts`) and to
+ * the page's own JavaScript worlds (`worlds.ts`): the one place both roads go
+ * through, so neither can reach past its page.
  */
 
 import { pageGoneWords } from "../../model/browserStates.js";
@@ -68,10 +44,8 @@ export type DebuggerEventListener = (
 	cdpSession: string | undefined,
 ) => void;
 
-/** Whether a command gives the page input. */
 const isInput = (method: string): boolean => method.startsWith("Input.");
 
-/** What the mux needs of a web contents: its debugger, and whether it is gone. */
 export interface DebuggerTarget {
 	readonly debugger: {
 		attach(protocolVersion?: string): void;
@@ -105,17 +79,15 @@ const tabClosed = () => new Refusal("タブは閉じている。");
 export class GateClosed extends NotAllowed {}
 
 export interface MuxClient {
-	/** Send one command, held to the policy. Rejects with `PolicyRefusal` for one it refuses. */
+	/** Held to the policy: a command it refuses rejects with `PolicyRefusal`. */
 	send(
 		method: string,
 		params?: Readonly<Record<string, unknown>>,
 		cdpSession?: string,
 	): Promise<unknown>;
-	/** Stop hearing this page. The attachment ends with the last client. */
 	close(): void;
 }
 
-/** Whether a command is one that refuses on its parameters rather than its name. */
 export function refuseOnParameters(
 	method: string,
 	params: Readonly<Record<string, unknown>>,
@@ -134,12 +106,8 @@ export function refuseOnParameters(
 }
 
 /**
- * What `DebuggerMux.devhub` sends: the comments' commands, with what finding
- * an element's frame and box takes (`pagePoint.ts`), and the fill of a login
- * (`loginFill.ts`): finding and focusing its fields in DevHub's world,
- * inserting the value, and removing what an Agent left on the tab before a
- * document may be filled; and what hands a page the files the person allowed
- * it. Nothing else.
+ * All that `DebuggerMux.devhub` sends: for the person's comments, a login's
+ * fill, and the files the person allowed a page.
  */
 export type DevHubMethod =
 	| LookMethod
@@ -159,10 +127,7 @@ export type DevHubMethod =
 	| "Input.dispatchDragEvent"
 	| EndMethod;
 
-/**
- * What hears an Agent's command before it goes (`DebuggerMux.onAgentCommand`):
- * nothing, or a promise the command waits for.
- */
+/** Nothing, or a promise the command waits for. */
 export type AgentCommandListener = (
 	method: string,
 	params: Readonly<Record<string, unknown>>,
@@ -174,7 +139,7 @@ export class DebuggerMux {
 	private readonly listeners = new Listeners<DebuggerEventListener>();
 	private readonly commandListeners = new Listeners<AgentCommandListener>();
 	private wired = false;
-	/** Input commands an Agent has sent that have not answered yet. */
+	/** An Agent's, sent and not answered yet. */
 	private inputInFlight = 0;
 	/** When the last Agent input answered, for the grace after it. */
 	private lastInputAt = 0;
@@ -184,47 +149,37 @@ export class DebuggerMux {
 	 * settles.
 	 */
 	private readonly runtimeEnabled = new Map<string, Promise<unknown>>();
-	/** Per session, the execution contexts Chromium has reported and not destroyed. */
+	/** Per session: those Chromium has reported and not destroyed. */
 	private readonly contexts = new Map<
 		string,
 		Map<unknown, Record<string, unknown>>
 	>();
-	/** Per session, its children there are (a frame of another site, a worker), as Chromium told each. */
+	/** Per session: a frame of another site, a worker, as Chromium told each. */
 	private readonly children = new Map<
 		string,
 		Map<unknown, Record<string, unknown>>
 	>();
-	/** Which worlds an Agent may reach (`worlds.ts`). */
 	private readonly worlds = new PageWorlds();
-	/** An Agent's presses, pressed in the page (`pagePress.ts`). */
 	private readonly press = new PagePress((method, params, cdpSession) =>
 		this.command(method, params, cdpSession),
 	);
-	/** The commands sent and not yet answered, by how each is refused. */
+	/** Sent and not yet answered, by how each is refused. */
 	private readonly inFlight = new Set<(error: Error) => void>();
 	/** Clients open now: each is an Agent's road to the page. */
 	private clientCount = 0;
-	/** Whether focus emulation was last turned on on the attachment. */
 	private focusEmulated = false;
-	/** Whether file choosers were last intercepted on the attachment. */
 	private choosersHeld = false;
 	private readonly chooserListeners = new Listeners<
 		(chooser: BrowserFileChooser) => void
 	>();
 	/** The attachment is the mux's own (not one it found already made). */
 	private attachedHere = false;
-	/** Whether DevHub turned the Page domain on for this attachment (`watchDocuments`). */
 	private watching = false;
-	/**
-	 * What Agents have done to the tab's document, for a secret's fill
-	 * (`documentGuard.ts`): the CDP endpoint, `browser evaluate` and a
-	 * script's `page.evaluate` tell it, and a fill reads and locks it.
-	 */
 	readonly guard: DocumentGuard;
 
 	/**
-	 * `page` is the page's own `webContents`: what its debugger does not
-	 * keep to the page goes there instead (`guestCommands.ts`).
+	 * `page`: where what its debugger does not keep to the page goes
+	 * (`guestCommands.ts`).
 	 */
 	constructor(
 		target: DebuggerTarget,
@@ -247,7 +202,6 @@ export class DebuggerMux {
 		return this.inputInFlight > 0 || now - this.lastInputAt < 150;
 	}
 
-	/** Send an Agent's command; while it is an input's, the page's input is an Agent's (`agentInputActive`). */
 	private async agentInput<T>(
 		method: string,
 		send: () => Promise<T>,
@@ -263,11 +217,9 @@ export class DebuggerMux {
 	}
 
 	/**
-	 * A client: hears every event it may be told (`DocumentGuard.told`), and
-	 * sends through the policy. `gate`
-	 * answers why an Agent may not act now (the browser is switched off for
-	 * Agents), checked before every command — so a sequence of commands in
-	 * flight stops at the next one when the person switches it off.
+	 * `gate` answers why an Agent may not act now. It is asked before every
+	 * command, so a sequence of them stops at the next one when the person
+	 * switches the browser off.
 	 */
 	open(
 		listener: DebuggerEventListener,
@@ -319,10 +271,8 @@ export class DebuggerMux {
 					}
 					return {};
 				}
-				// Every client is an Agent's road: what it acts on is drawn
-				// (`agentCursor.ts`), as it is sent. An input waits for what the
-				// drawing says it must: the Agent's cursor gliding to where it
-				// acts, so the person sees the press land where the cursor is.
+				// Drawn as it is sent (`agentCursor.ts`). An input waits for the cursor to
+				// be where it acts, so the person sees the press land there.
 				const arrivals: Promise<void>[] = [];
 				this.commandListeners.each((listener) => {
 					const arrival = listener(method, params, cdpSession);
@@ -386,19 +336,16 @@ export class DebuggerMux {
 	}
 
 	/**
-	 * Hear each command an Agent sends, allowed and about to go — whichever
-	 * road it came by — for the cursor that shows where it acts. A promise
-	 * the listener answers holds the command until it settles (the cursor
-	 * arriving where an input acts); it never rejects.
+	 * Allowed and about to go, whichever road it came by. A promise the listener
+	 * answers holds the command until it settles; it never rejects.
 	 */
 	onAgentCommand(listener: AgentCommandListener): () => void {
 		return this.commandListeners.add(listener);
 	}
 
 	/**
-	 * DevHub's own question to the page, outside every Agent's road: what
-	 * the tab's id is, and where an element an Agent acts on is and what it
-	 * is called (the cursor). Not gated, and only ever a read.
+	 * DevHub's own question to the page, outside every Agent's road: not gated,
+	 * and only ever a read.
 	 */
 	async internal(
 		method:
@@ -412,11 +359,7 @@ export class DebuggerMux {
 	}
 
 	/**
-	 * DevHub's own commands for the person's comments on the page
-	 * (`browserComments.ts`): picking an element with Chromium's own
-	 * highlight (`Overlay`, drawn by the compositor, never a node of the
-	 * page's), naming it and finding it again in DevHub's isolated world, and
-	 * a picture of it. Outside every Agent's road: not gated, not drawn by
+	 * DevHub's own commands, outside every Agent's road: not gated, not drawn by
 	 * the cursor, and only these methods.
 	 */
 	async devhub(
@@ -433,10 +376,7 @@ export class DebuggerMux {
 		);
 	}
 
-	/**
-	 * The main frame's documents counted from now (`DocumentGuard.hear`):
-	 * the Page domain on for this attachment, once.
-	 */
+	/** The main frame's documents are counted from now (`DocumentGuard.hear`). */
 	async watchDocuments(): Promise<void> {
 		if (this.watching || this.target.isDestroyed()) return;
 		this.ensureAttached();
@@ -445,43 +385,38 @@ export class DebuggerMux {
 	}
 
 	/**
-	 * Hear a file chooser the page opened while an Agent had it: Chromium
-	 * showed no dialog, and the chooser waits for files
+	 * One the page opened while an Agent had it: it waits for files
 	 * (`DOM.setFileInputFiles`, through `devhub`).
 	 */
 	onFileChooser(listener: (chooser: BrowserFileChooser) => void): () => void {
 		return this.chooserListeners.add(listener);
 	}
 
-	/** Hear the page's events as a client does, without sending as one: DevHub's own. */
+	/** As a client hears them, without sending as one. */
 	listen(listener: DebuggerEventListener): () => void {
 		this.ensureAttached();
 		return this.listeners.add(listener);
 	}
 
 	/**
-	 * The page's renderer went (`render-process-gone`): every command in
-	 * flight is refused. Chromium does not answer them, nor let go of the
-	 * guest's debugger (measured: an Agent's `evaluate` in flight when its
-	 * tab crashed never settled).
+	 * On `render-process-gone`. Chromium does not answer the commands in flight,
+	 * nor let go of the guest's debugger (measured: an Agent's `evaluate` in
+	 * flight when its tab crashed never settled).
 	 */
 	pageGone(reason: string): void {
 		this.abandon(reason);
 	}
 
-	/** Whether an Agent's client is open on the page. */
 	hasClients(): boolean {
 		return this.clientCount > 0;
 	}
 
 	private clientsChanged(): void {
-		// The page has the focus while an Agent's client is open, and is as
-		// the window is once none is.
 		this.emulateFocus();
 		this.holdChoosers();
 	}
 
-	/** Whether the page is there and still held by this debugger: Chromium lets go by itself. */
+	/** Chromium lets go by itself. */
 	private attachedNow(): boolean {
 		return (
 			this.attachedHere &&
@@ -491,11 +426,10 @@ export class DebuggerMux {
 	}
 
 	/**
-	 * A page's file chooser is DevHub's while an Agent's client is open:
-	 * Chromium shows no dialog — nobody driving the page could answer one —
-	 * and tells `Page.fileChooserOpened` instead (`onFileChooser`). The
-	 * person's own click then gets a dialog of DevHub's
-	 * (`WorkspaceBrowserImpl.fileChooser`). With no client, Chromium's own.
+	 * While an Agent's client is open, Chromium tells `Page.fileChooserOpened` and
+	 * opens no chooser of its own (`docs/browser.md`, "Files: downloads and
+	 * uploads"). The person's own click then gets a dialog of DevHub's
+	 * (`WorkspaceBrowserImpl.fileChooser`).
 	 */
 	private holdChoosers(): void {
 		const held = this.hasClients();
@@ -513,7 +447,6 @@ export class DebuggerMux {
 			});
 	}
 
-	/** Focus emulation on while an Agent's client is open, off otherwise. */
 	private emulateFocus(): void {
 		const held = this.hasClients();
 		if (held === this.focusEmulated || !this.attachedNow()) return;
@@ -530,9 +463,8 @@ export class DebuggerMux {
 	}
 
 	/**
-	 * End every client: the tab closed (a popup closes itself once it is
-	 * done). A command in flight is refused, not left waiting on a page that
-	 * will never answer it.
+	 * The tab closed (a popup closes itself once it is done). A command in flight
+	 * is refused, not left waiting on a page that will never answer it.
 	 */
 	dispose(): void {
 		this.guard.gone();
@@ -548,15 +480,8 @@ export class DebuggerMux {
 		if (!this.target.debugger.isAttached()) {
 			this.target.debugger.attach(PROTOCOL_VERSION);
 			this.attachedHere = true;
-			// The page behaves as the focused one while an Agent drives it,
-			// whatever has the OS's focus: DevHub never comes to the front for
-			// an Agent (`docs/browser.md`, "Never in the person's way"), so a
-			// driven page is rarely in the focused window, and one that asks
-			// (`document.hasFocus()`, `:focus`, a `blur` on the window) would
-			// otherwise act as a page in the background. Turned on for every
-			// attachment while an Agent's client is open (`clientsChanged`), a
-			// new one after Chromium let go included, and by no road's client
-			// — a raw CDP client gets it as Playwright would.
+			// A new attachment, after Chromium let go, has neither the focus emulation
+			// (`docs/browser.md`, "Never in the person's way") nor the choosers.
 			this.focusEmulated = false;
 			this.emulateFocus();
 			this.choosersHeld = false;
@@ -564,38 +489,34 @@ export class DebuggerMux {
 		}
 		if (this.wired) return;
 		this.wired = true;
-		this.target.debugger.on("message", (_event, method, params, cdpSession) => {
-			const verdict = this.worlds.event(method, params, cdpSession);
+		this.target.debugger.on("message", (_event, method, params, key) => {
+			// Electron says the page's own session as "".
+			const cdpSession = key === "" ? undefined : key;
+			const verdict = this.worlds.event(method, params, key);
 			if (verdict === "resume") {
 				// A pause in a world that is not the Agent's (the preload's,
 				// Electron's bundle): nobody may act in it, so nobody hears it.
-				void this.command(
-					"Debugger.resume",
-					{},
-					cdpSession.length === 0 ? undefined : cdpSession,
-				).catch(() => undefined);
+				void this.command("Debugger.resume", {}, cdpSession).catch(
+					() => undefined,
+				);
 				return;
 			}
 			if (verdict === "keep") return;
-			this.track(method, params, cdpSession);
-			this.guard.hear(method, params, cdpSession);
+			this.track(method, params, key);
+			this.guard.hear(method, params, key);
 			if (this.guard.locked()) this.goOnUnheard(method, params, cdpSession);
 			if (method === "Page.fileChooserOpened") {
 				const node = params["backendNodeId"];
 				if (typeof node === "number") {
 					const chooser: BrowserFileChooser = {
 						backendNodeId: node,
-						...(cdpSession.length === 0 ? {} : { cdpSession }),
+						...(cdpSession === undefined ? {} : { cdpSession }),
 						multiple: params["mode"] === "selectMultiple",
 					};
 					this.chooserListeners.tell(chooser);
 				}
 			}
-			this.listeners.tell(
-				method,
-				params,
-				cdpSession.length === 0 ? undefined : cdpSession,
-			);
+			this.listeners.tell(method, params, cdpSession);
 		});
 		this.target.debugger.on("detach", () => {
 			// Chromium let go (the page crashed, or DevTools took it): the
@@ -618,9 +539,8 @@ export class DebuggerMux {
 	private goOnUnheard(
 		method: string,
 		params: Record<string, unknown>,
-		cdpSession: string,
+		from: string | undefined,
 	): void {
-		const from = cdpSession.length === 0 ? undefined : cdpSession;
 		const unlessGone = () => undefined;
 		if (method === "Debugger.paused")
 			void this.command("Debugger.resume", {}, from).catch(unlessGone);
@@ -634,7 +554,6 @@ export class DebuggerMux {
 				.catch(unlessGone);
 	}
 
-	/** Keep the execution contexts and the children, for a client that asks for them later. */
 	private track(
 		method: string,
 		params: Record<string, unknown>,
@@ -669,9 +588,8 @@ export class DebuggerMux {
 	}
 
 	/**
-	 * Runtime enabled on the attachment for session `key`, once: every context
-	 * of it has been told when this settles (Chromium tells them before it
-	 * answers).
+	 * Once for each session: every context of it has been told when this settles
+	 * (Chromium tells them before it answers).
 	 */
 	private enableRuntime(
 		key: string,
@@ -689,11 +607,10 @@ export class DebuggerMux {
 	}
 
 	/**
-	 * A command to the debugger, kept until it answers: one in flight when
-	 * the page's renderer goes never answers, and an Agent waiting on it
-	 * would wait for ever. So it is refused then (`pageGone`). One whose page
-	 * closed as it was handled is refused the same way, by that name, as
-	 * Electron answers it ("target closed while handling command").
+	 * Kept until it answers, so that it can be refused where it never would be
+	 * (`pageGone`). One whose page closed as it was handled is refused the same
+	 * way, by that name, as Electron answers it ("target closed while handling
+	 * command").
 	 */
 	private command(
 		method: string,
@@ -716,7 +633,6 @@ export class DebuggerMux {
 		});
 	}
 
-	/** Every command in flight refused: the page went without answering. */
 	private abandon(reason: string): void {
 		const error = went(reason);
 		for (const refuse of [...this.inFlight]) refuse(error);
@@ -735,7 +651,6 @@ export class DebuggerMux {
 	}
 }
 
-/** A command refused because its page went: why, by name. */
 function went(reason: string): Error {
 	return new Refusal(`タブのページは、応答する前に${pageGoneWords(reason)}。`);
 }

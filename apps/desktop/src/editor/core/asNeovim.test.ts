@@ -122,6 +122,38 @@ table(
 );
 
 table(
+  "the amount of a visual selection, for {count}v and `.`: measured in screen cells, before it was changed",
+  [
+    ["|あいう\nabcdef", "vdj0.", "いう\n|cdef"],
+    ["|abcdef\nあいうえ", "vldj0.", "cdef\n|いうえ"],
+    ["|abcdef\nあいうえ", "vlyj01vd", "abcdef\n|いうえ"],
+    ["|\tab\nabcdefghijkl", "vyj01vd", "\tab\n|ijkl"],
+    ["|\tab\n\tcd", "vxj.", "ab\n|cd"],
+    ["|\t\tab\n\t\tcd", "vxj1vd", "\tab\n|\tcd"],
+    ["|abcdefghij\nuv\twxyz", "vlyj02vd", "abcdefghij\n|wxyz"],
+    ["|abcdef\nuv\nxyz", "v2ld1vd", "|\nuv\nxyz"],
+    ["|abcdef\nuv\nxyz", "vly2vd", "|ef\nuv\nxyz"],
+    ["|abcdef\nuv\nxyz", "vly3vd", "|\nuv\nxyz"],
+    [
+      "|あbcd\nあbcd\nuvwxyz\nuvwxyz",
+      "<C-v>jyjj01vd",
+      "あbcd\nあbcd\n|wxyz\nwxyz",
+    ],
+    [
+      "|abcdef\nghijkl\n0123456789\n0123456789",
+      "<C-v>jlyjj02vd",
+      "abcdef\nghijkl\n|456789\n456789",
+    ],
+    ["a|bcd\nab\nuvwxyz\nuvw", "<C-v>j$yjj01vd", "abcd\nab\n|\n"],
+    ["ab|cd\nあいgh\nuvwxyz\nuvwxyz", "vjlyjj01vd", "abcd\nあいgh\n|z"],
+    ["a|bcd\nef\nuv\nxyz", "v$yjj01vd", "abcd\nef\n|xyz"],
+    ["a|bcdef\nuv\nxyz", "v3ldj0.", "af\n|xyz"],
+    ["abcd|ef\nghijkl\nuvwxyz\nuvw\nxyz", "vjdj0.", "abcdl\n|xyz"],
+    ["|uv\nxyz", "4vd", "|xyz"],
+  ],
+);
+
+table(
   "`[ and `] are the first and the last of what changed; after typing `] is past it",
   [
     ["|ab", "axy<Esc>`]", "axy|b"],
@@ -157,3 +189,43 @@ it("`[ and `] of lines deleted are where they were, or on the last line there is
     for (const to of ["`[", "`]"])
       vim("a\n  b\n|c").keys(`${keys}gg${to}`).is("a\n|  b");
 });
+
+table("an operator over a motion that ends on an empty line", [
+  ["foo\n|\nbar", "dv$", "foo\n|\nbar"],
+  ["foo\n|\nbar", "dg_", "foo\n|\nbar"],
+  ["foo\n|\nbar", "dg$", "foo\n|\nbar"],
+  ["foo\n|\nbar", "dVg_", "foo\n|bar"],
+  ["f|oo\n\nbar", "d2$", "|f\nbar"],
+]);
+
+// Of several words over an empty line Neovim's selection goes on to the first
+// letter after it, which its `d2iw` does not take; DevHub's never does.
+table("aw from blanks takes the word after them, which an empty line is", [
+  ["ab cd\n|\n\nef gh", "daw", "ab cd\n|ef gh"],
+  ["ab cd\n|\n\n\nef gh", "daw", "ab cd\n|\nef gh"],
+  ["ab cd\n|\n\n\nef gh", "d2aw", "ab cd\n| gh"],
+  ["ab cd\n|\n\nef gh", "vawd", "ab cd\n|ef gh"],
+  ["ab |cd\n\n\nef gh", "d2aw", "ab| \nef gh"],
+  ["ab |cd\n\n\nef gh", "v3awd", "ab |gh"],
+  ["ab| \n\nef gh", "daw", "a|b\nef gh"],
+  ["ab cd\n|\n  ef gh", "daw", "ab cd\n| gh"],
+  ["ab\n|\n  \n  \n  \n  \ncd ef", "daw", "ab\n| ef"],
+]);
+
+table(":s, :d, :> and :< are jumps, but not inside :g, which is one", [
+  ["a|b\n  cd\nef\ngh", "G:2s/d/y/<CR>``", "ab\n  cy\nef\ng|h"],
+  ["a|b\n  cd\nef\ngh", "G:2><CR>``", "ab\n    cd\nef\ng|h"],
+  ["a|b\n  cd\nef\ngh", "G:2d<CR>``", "ab\nef\ng|h"],
+  ["a|b\n  cd\nef\ngh", "G:2s/zz/y/<CR>``", "a|b\n  cd\nef\ngh"],
+  ["a|b\nab\nef\ngh", "G:g/a/s/b/x/<CR>``", "ax\nax\nef\ng|h"],
+]);
+
+table("a selection made of objects goes on over an empty line", [
+  ["|foo\n\nbar", "viwiwiwd", "|"],
+  ["foo bar\n|\nx", "vkiwd", "|x"],
+  ["foo bar\n|\nx", "vk$iwd", "foo |x"],
+  ["foo bar\n|\nx", "vk$awd", "foo|x"],
+  ["|foo.\n\nBar.", "visisr-", "|----\n\nBar."],
+  ["|foo.\n\nBar.", "visisisd", "|"],
+  ["|foo.\n\nBar.", "v2asd", "|Bar."],
+]);

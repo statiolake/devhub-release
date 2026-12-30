@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 /**
- * Monaco's typing stops, in the Editor's page driven whole
- * (`controller.testKit.ts`): the person's typing has them, and keys they did
- * not type have none (`EngineCore.insert`).
+ * Monaco's typing stops (`EngineCore.insert`), in the Editor's page driven
+ * whole.
  */
 
 import { expect, it } from "vitest";
@@ -31,6 +30,17 @@ async function undos(
 
 it("typed: a step a word", async () => {
   expect(await undos("ione two three<Esc>")).toBeGreaterThan(1);
+});
+
+it("typed after what the command changed: one step with it", async () => {
+  expect(await undos("cwone<Esc>")).toBe(1);
+  expect(await undos("oone<Esc>")).toBe(1);
+  // Only the first stop is left out.
+  expect(await undos("cwone two three<Esc>")).toBeGreaterThan(1);
+  // The step after it has its own.
+  expect(await undos("ccone<Esc>ione<Esc>")).toBe(2);
+  // A key that ends the step ends it here too.
+  expect(await undos("cwone<Left>two<Esc>")).toBe(2);
 });
 
 it("., a macro and :normal: one step", async () => {

@@ -1,6 +1,5 @@
 /* The Markdown preview in its window (`markdownPreview/PreviewWindows.tsx`):
-   the conversation's Markdown in the Editor's colours, over the window's
-   Monaco, which draws nothing of its own there. */
+   the conversation's Markdown in the Editor's colours. */
 .devhub-editor-preview {
   position: absolute;
   inset: 0;

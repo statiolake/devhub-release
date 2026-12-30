@@ -7,7 +7,6 @@ declare global {
   }
 }
 
-/** Everything the window is for, as the preload built it. */
 export function createTaskManagerClient(): TaskManagerApi {
   return preloaded(
     window.devhubTaskManager,

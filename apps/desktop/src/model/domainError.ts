@@ -27,14 +27,10 @@ export enum DomainErrorCode {
   InvalidSmartButtonsOffset = "INVALID_SMART_BUTTONS_OFFSET",
   InvalidMetadata = "INVALID_METADATA",
   InvalidContainer = "INVALID_CONTAINER",
-  /** A terminal Agent put under the orchestrator's management (`Agent.setManaged`). */
   TerminalAgentUnmanageable = "TERMINAL_AGENT_UNMANAGEABLE",
 }
 
-/**
- * A domain operation failure. The code is stable; no provider or user content
- * is ever stored on it.
- */
+/** The code is stable; no provider or user content is ever stored on it. */
 export class DomainError extends Error {
   constructor(readonly code: DomainErrorCode) {
     super(code);

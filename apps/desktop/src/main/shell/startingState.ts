@@ -42,15 +42,13 @@ import { stateMended, stateUnread } from "./stateUnread.js";
 
 export interface StartingState extends StateLoad {
 	readonly store: JsonStateStore;
-	/** What is kept of the CLIs' sessions (`session-meta.json`). */
 	readonly sessionMeta: SessionMetaLoad;
 	readonly model: AppModel;
 	/**
-	 * How the *previous* run ended, captured before this one marks itself
-	 * started: after that the flag describes this run, not the last one.
+	 * Read before this run marks itself started: the flag describes this one from
+	 * then on.
 	 */
 	readonly previousExit: PreviousExit;
-	/** What became of the keys the Agents' snapshots gave. */
 	readonly snapshotKeys: SnapshotKeyReport;
 	/** Why today's Scratch folder could not be made. */
 	readonly scratchFailure: string | undefined;
@@ -59,16 +57,14 @@ export interface StartingState extends StateLoad {
 export async function startingState(
 	userDataPath: string,
 	config: Pick<Config, "agent_profiles" | "scratch">,
-	/** Whether a DevHub ran on this data folder before (`DevhubOwner.before`). */
 	ranBefore = false,
 ): Promise<StartingState> {
 	const stateStore = new JsonStateStore(
 		join(ownDirectory(userDataPath), STATE_FILE),
 		config.agent_profiles.map((profile) => toDomainProfile(profile)),
 	);
-	// Scratch is today's folder, worked out now rather than read from the file:
-	// a file from yesterday names yesterday's folder as an ordinary Workspace,
-	// and today's becomes Scratch.
+	// Worked out now, not read from the file: a file from yesterday names
+	// yesterday's folder.
 	const today = await scratchDay(config.scratch.daily, new Date(), homedir());
 	let load: StateLoad;
 	let sessionMeta: SessionMetaLoad;
@@ -101,11 +97,9 @@ export async function startingState(
 				: state.shutdown.clean
 					? "clean"
 					: "unclean";
-		// Before anything else is written, and written so that neither the file
-		// nor its `.bak` keeps a key an Agent's snapshot gave once it is in the
-		// secret store (`startState`): the store the controller uses too. The
-		// model is the file accepted, and it is accepted before that first
-		// write, so a file DevHub refuses is never written over.
+		// Written so that neither the file nor its `.bak` keeps a key an Agent's
+		// snapshot gave. The model is the file accepted, and it is accepted before
+		// that first write, so a file DevHub refuses is never written over.
 		started = await startState(
 			stateStore,
 			state,
@@ -121,12 +115,10 @@ export async function startingState(
 			},
 		);
 	} catch (error) {
-		// A state file DevHub will not use — newer than this build, not a
-		// private file, one whose Workspaces the domain refuses, one it cannot
-		// write — is the end of this start, with the
-		// file and the reason, and the file as it was. Starting on an empty
-		// model instead is every Workspace gone at the first saves. Anything
-		// else is a trouble in the projection, and goes up as one.
+		// A state file DevHub will not use ends this start and stays as it was
+		// (`docs/state-files.md`, "`state.json`").
+		//
+		// Anything else is a fault of the projection, and goes up as one.
 		if (!(error instanceof StateError)) throw error;
 		throw new StartupRefusal(
 			STATE_REFUSED_TITLE,
@@ -156,14 +148,11 @@ export async function startingState(
 	};
 }
 
-/** What the start met of the state, told to the person. */
 export function sayStartingState(
 	start: StartingState,
 	notices: Pick<Notices, "report">,
 	secrets: Pick<SecretsWiring, "snapshotKeySink" | "store">,
 ): void {
-	// A file that did not read, or not whole, is kept aside (`JsonStateStore`), and there
-	// is exactly one place to say so before there is a page to say it to.
 	for (const notice of [
 		stateUnread(start.metadata, start.store.path),
 		stateMended(
@@ -176,10 +165,7 @@ export function sayStartingState(
 	if (start.scratchFailure !== undefined) {
 		notices.report(noticeAbout("workspace_unavailable", start.scratchFailure));
 	}
-	// What moving the file forward changed without the person, and the keys
-	// moved out of it, in one notice; each Agent held for a key it could not
-	// move, standing on its own. Said once: a second start finds no key in
-	// the file to move. Never the key itself.
+	// Said once: a second start finds no key in the file to move.
 	announceSnapshotKeys(
 		secrets.snapshotKeySink,
 		start.snapshotKeys,

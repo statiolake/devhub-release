@@ -1,30 +1,30 @@
+import { anAgentId, aWorkspaceId } from "./ids.testKit.js";
 import { addRunningAgent, codex } from "./agents.testKit.js";
 import { AppModel, type AppSnapshot } from "./appModel.js";
-import { agentId, workspaceId, type AgentId } from "./ids.js";
+import { type AgentId } from "./ids.js";
 import { Workspace } from "./workspace.js";
 import { freshState, type PersistedAppState } from "./stateRecord.js";
 import { applySnapshot } from "./stateProjection.js";
 import { localWorkspace, scratchModel } from "./workspaces.testKit.js";
 
 /**
- * Today's Scratch, as a launch hands it to `hydrateModel`: a Workspace for
- * the day's folder with an id nobody has used.
+ * Today's Scratch, as a launch hands it to `hydrateModel`.
  *
- * The populated model below is made with `/dev/a` as its Scratch, so a state
- * written from it names that folder and hydrating it with this day finds it
- * — which keeps every record where the rest of this file expects it.
+ * `populatedModel` is made with `/dev/a` as its Scratch, so a state written
+ * from it names that folder and hydrating it with this day finds it, which
+ * keeps every record where the tests expect it.
  */
 const TODAY_PATH = "/dev/a";
 export function today(path: string = TODAY_PATH): Workspace {
   return localWorkspace(path);
 }
 
-export const WS_A = workspaceId("550e8400-e29b-41d4-a716-446655440000");
-export const WS_B = workspaceId("550e8400-e29b-41d4-a716-446655440001");
-export const AG_A = agentId("550e8400-e29b-41d4-a716-4466554400a0");
-export const AG_B = agentId("550e8400-e29b-41d4-a716-4466554400a1");
+export const WS_A = aWorkspaceId("550e8400-e29b-41d4-a716-446655440000");
+export const WS_B = aWorkspaceId("550e8400-e29b-41d4-a716-446655440001");
+export const AG_A = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
+export const AG_B = anAgentId("550e8400-e29b-41d4-a716-4466554400a1");
 
-/** The same state with nothing left in it, which is still a valid state. */
+/** A state with nothing left in it, which is still a valid one. */
 export function emptied(state: PersistedAppState): PersistedAppState {
   return {
     ...state,
@@ -50,7 +50,7 @@ export function stateFromSnapshot(snapshot: AppSnapshot): PersistedAppState {
 export const freshDocument = (): Record<string, unknown> =>
   JSON.parse(JSON.stringify(freshState())) as Record<string, unknown>;
 
-/** A model whose one Agent, `id` of `profile`, runs in its Scratch. */
+/** The model's one Agent runs in its Scratch. */
 export function modelWithAgent(
   id: AgentId,
   profile: Parameters<typeof addRunningAgent>[3],

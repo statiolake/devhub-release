@@ -1,7 +1,7 @@
+import { anAgentId, aWorkspaceId } from "./ids.testKit.js";
 import { codex } from "./agents.testKit.js";
 import { describe, expect, it } from "vitest";
 import { Agent } from "./agent.js";
-import { agentId, workspaceId } from "./ids.js";
 import { DomainErrorCode } from "./domainError.js";
 import { Workspace } from "./workspace.js";
 import { workspaceLocation } from "./location.js";
@@ -16,26 +16,23 @@ describe("workspace lifecycle", () => {
   const profile = codex;
 
   it("can be closed while its folder is missing", () => {
-    // A workspace whose folder is gone is exactly the one a person closes,
-    // so `unavailable` has to be a state a close can start from. The Close
-    // action on the unavailable surface used to fail on this.
+    // A Workspace whose folder is gone is exactly the one a person closes.
     const workspace = new Workspace(
-      workspaceId(UUID_A),
+      aWorkspaceId(UUID_A),
       workspaceLocation({ kind: "local", path: "/dev/project" }),
     );
     workspace.markUnavailable("root_missing");
     expect(workspace.beginClose()).toBe(true);
     expect(workspace.close.kind).toBe("running");
-    // The folder is still missing: the two facts are independent, and neither
-    // overwrites the other any more.
+    // The folder is still missing.
     expect(workspace.state.kind).toBe("unavailable");
   });
 
   it("keeps agents when unavailable but refuses new ones", () => {
-    const owner = workspaceId(UUID_A);
+    const owner = aWorkspaceId(UUID_A);
     const workspace = localWorkspace("/dev/project", owner);
     workspace.addAgent(
-      Agent.create(agentId(UUID_B), owner, profile, 1, "starting"),
+      Agent.create(anAgentId(UUID_B), owner, profile, 1, "starting"),
     );
     workspace.markUnavailable("root_missing");
     expect(workspace.agents).toHaveLength(1);
@@ -43,7 +40,7 @@ describe("workspace lifecycle", () => {
     expect(
       codeOf(() =>
         workspace.addAgent(
-          Agent.create(agentId(UUID_C), owner, profile, 2, "starting"),
+          Agent.create(anAgentId(UUID_C), owner, profile, 2, "starting"),
         ),
       ),
     ).toBe(DomainErrorCode.WorkspaceUnavailable);

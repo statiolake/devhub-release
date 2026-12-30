@@ -30,12 +30,10 @@
  * log (`said`). What is right afterwards (titles, which task the agents
  * belong to, whether one now waits on the other) is the leader's to fix.
  *
- * Idempotent: a file converted has no `links`. Pure. Only the loader
- * (`versions1to5.ts`) calls it; nothing at run time knows of it.
+ * Idempotent: a file converted has no `links`.
  */
 
 import { isRecord, stringsIn } from "../../record.js";
-import { taskId } from "../../orchestrationIds.js";
 import {
   type GitHubItem,
   gitHubItemUrl,
@@ -43,6 +41,8 @@ import {
   parseGitHubItemUrl,
 } from "../../github.js";
 import { TITLE_LIMIT } from "../../escalationChecks.js";
+import { mintId, type TaskId } from "../../ids.js";
+import type { TaskNumber } from "../../orchestrationNumbers.js";
 import { type PlanEdge, taskRef } from "../../plan.js";
 import {
   defaultPriority,
@@ -62,7 +62,6 @@ function pageKey(link: string): string | undefined {
 const isPullKey = (key: string): boolean =>
   parseGitHubItemUrl(key)?.kind === "pull";
 
-/** A stored task's links from before, as read from the file. */
 interface LegacyLinks {
   readonly links: readonly string[];
   readonly labels: number;
@@ -70,7 +69,6 @@ interface LegacyLinks {
   readonly under: ReadonlyMap<string, string>;
 }
 
-/** The tasks of `parsed` (the file as read) that kept links the old way, by id. */
 function legacyOf(parsed: unknown): Map<number, LegacyLinks> {
   const out = new Map<number, LegacyLinks>();
   const tasks = isRecord(parsed) ? parsed["tasks"] : undefined;
@@ -108,17 +106,10 @@ function legacyOf(parsed: unknown): Map<number, LegacyLinks> {
   return out;
 }
 
-/** What the migration did, for the store and the main leader; `said` is for the log: what was converted, then each thing dropped. */
 export interface LinkMigration extends ToldTasks {
-  /** A line per change, for the main leader (`links_changed`). */
   readonly notices: readonly string[];
 }
 
-/**
- * The file (`file`, as `tasksFromJson` read `parsed`) with every task that
- * kept links the old way converted: split into one task per Issue, other
- * links dropped, the pull requests that need GitHub to be placed dropped.
- */
 export function withOneIssuePerTask(
   parsed: unknown,
   file: TasksFile,
@@ -130,13 +121,8 @@ export function withOneIssuePerTask(
   const dropped: string[] = [];
   let tasks = [...file.tasks];
   let edges = [...file.edges];
-  let next = file.nextTask;
+  let next = file.nextNumbers.task;
   const splitTasks: string[] = [];
-  /**
-   * Give `task` its Issue and pull requests: an open task with an Issue
-   * keeps them (the pull-request sync settles them against GitHub); any
-   * other drops them, each said.
-   */
   const settle = (
     task: Task,
     issue: GitHubItem | undefined,
@@ -146,7 +132,7 @@ export function withOneIssuePerTask(
     if (!keeps)
       for (const pr of prs)
         dropped.push(
-          `%${String(task.id)}'s pull request ${gitHubItemUrl(pr)} was dropped: the task has no Issue, and which Issue the pull request closes cannot be read without GitHub; the task starts with no pull requests.`,
+          `%${String(task.number)}'s pull request ${gitHubItemUrl(pr)} was dropped: the task has no Issue, and which Issue the pull request closes cannot be read without GitHub; the task starts with no pull requests.`,
         );
     return {
       ...task,
@@ -155,9 +141,9 @@ export function withOneIssuePerTask(
     };
   };
   for (const original of file.tasks) {
-    const old = legacy.get(original.id);
+    const old = legacy.get(original.number);
     if (old === undefined) continue;
-    const ref = `%${String(original.id)}「${original.title}」`;
+    const ref = `%${String(original.number)}「${original.title}」`;
     const issues: string[] = [];
     const prs: string[] = [];
     const other: string[] = [];
@@ -179,7 +165,7 @@ export function withOneIssuePerTask(
       );
       for (const link of other)
         dropped.push(
-          `%${String(original.id)}'s link ${link} was dropped: a task links only its Issue and that Issue's pull requests.`,
+          `%${String(original.number)}'s link ${link} was dropped: a task links only its Issue and that Issue's pull requests.`,
         );
     }
     if (old.labels > 0) {
@@ -187,11 +173,10 @@ export function withOneIssuePerTask(
         `- ${ref}: リンクのラベルを外した (${String(old.labels)} 件)`,
       );
       dropped.push(
-        `%${String(original.id)}'s ${String(old.labels)} link label(s) were dropped: links have no labels now.`,
+        `%${String(original.number)}'s ${String(old.labels)} link label(s) were dropped: links have no labels now.`,
       );
     }
     const item = (key: string) => items.get(key)!;
-    // The first Issue stays; each further one is a task of its own.
     const keptPrs = prs.filter((pr) => {
       const under = old.under.get(pr);
       return (
@@ -210,13 +195,17 @@ export function withOneIssuePerTask(
     const made: { task: number; issue: string }[] = [];
     let anchor = original.id;
     for (const issue of issues.slice(1)) {
-      const id = taskId(next++);
+      const id = mintId<TaskId>();
+      const number = next++ as TaskNumber;
       const title = [...`${original.title} (${linkName(issue)})`]
         .slice(0, TITLE_LIMIT)
         .join("");
       let priority: number;
       try {
-        priority = resolvePriority(tasks, undefined, { after: anchor });
+        priority = resolvePriority(tasks, undefined, {
+          kind: "after",
+          taskId: anchor,
+        });
       } catch (error: unknown) {
         if (!(error instanceof PriorityError)) throw error;
         priority = defaultPriority(tasks);
@@ -224,6 +213,7 @@ export function withOneIssuePerTask(
       const task = settle(
         {
           id,
+          number,
           title,
           rev: 1,
           premiseRev: 1,
@@ -253,7 +243,7 @@ export function withOneIssuePerTask(
             : [],
       );
       edges = [...edges, ...copied];
-      made.push({ task: id, issue });
+      made.push({ task: number, issue });
     }
     if (made.length > 0) {
       kept = { ...kept, rev: kept.rev + 1, premiseRev: kept.premiseRev + 1 };
@@ -261,7 +251,7 @@ export function withOneIssuePerTask(
         `- ${ref}: ${linkName(issues[0]!)} のまま。${made.map((one) => `%${String(one.task)} に ${linkName(one.issue)}`).join("、")} (分けた側は元の前後関係と期限を写し、優先度は元のすぐ下)`,
       );
       splitTasks.push(
-        `%${String(original.id)} split into ${[original.id, ...made.map((one) => one.task)].map((id) => `%${String(id)}`).join(", ")}`,
+        `%${String(original.number)} split into ${[original.number, ...made.map((one) => one.task)].map((id) => `%${String(id)}`).join(", ")}`,
       );
     }
     tasks = tasks.map((one) =>
@@ -273,7 +263,7 @@ export function withOneIssuePerTask(
       ...file,
       tasks,
       edges,
-      nextTask: next,
+      nextNumbers: { ...file.nextNumbers, task: next },
       ...(notices.length === 0
         ? {}
         : {

@@ -1,23 +1,11 @@
 /**
- * Where a conversation's heavy drawing work is done: Markdown parsed to its
- * tree (KaTeX and DevHub's links included, `markdownHast.ts`) and code
- * coloured (Shiki, `colourCode.ts`). Never on the window's thread while it
- * can be elsewhere: the window's one document draws the terminals, the
- * Editor and every conversation, and a parse there is a key the person typed
- * that waits for it (`docs/decisions/window.md`: three conversations
- * streaming put a terminal's key→paint at p50 117 ms with the parse on the
- * thread, 46 ms with it in workers).
+ * Where a conversation's Markdown is parsed to its tree and its code coloured,
+ * off the window's thread (`docs/window-and-pages.md`, "Nothing heavy on the
+ * document's thread").
  *
- * A pool of two workers (`renderWorker.ts`), each request to the one with
- * less to do; every answer is kept (bounded, oldest out first), so a block
- * drawn again — an answer that finished streaming, a conversation scrolled
- * back to — is drawn from its tree at once. Where no worker can run (vitest's
- * document) the same work is done in place, synchronously, and the drawing
- * is the same.
- *
- * The service is the drawing's to ask (`RenderContext`), not a module's to
- * import: a document of its own — a conversation in a frame of its own one
- * day — brings its own.
+ * Every answer is kept (bounded, oldest out first), so a block drawn again — an
+ * answer that finished streaming, a conversation scrolled back to — is drawn
+ * from its tree at once.
  */
 
 import { ANSWERS_KEPT } from "./answersKept";
@@ -27,7 +15,6 @@ import type { Colouring, GrammarId } from "../highlight";
 import { KeptByKey } from "../../../model/keptByKey";
 import { markdownToHast, type MarkdownMode } from "./markdownHast";
 
-/** What a worker is asked. */
 export type RenderRequest =
   | {
       readonly kind: "markdown";
@@ -40,36 +27,28 @@ export type RenderRequest =
       readonly grammar: GrammarId;
     };
 
-/** A request as it is sent, with the id its answer has. */
 export interface RenderAsk {
   readonly id: number;
   readonly request: RenderRequest;
 }
 
-/** What it answers, by request id. */
 export type RenderAnswer =
   | { readonly id: number; readonly ok: true; readonly value: unknown }
   | { readonly id: number; readonly ok: false; readonly error: string };
 
 export interface RenderService {
-  /** The tree of `source`, now if it is known, else a promise of it. */
   markdown(source: string, mode: MarkdownMode): Root | Promise<Root>;
-  /** `code`'s colouring, now if it is known, else a promise of it. */
   colour(code: string, grammar: GrammarId): Colouring | Promise<Colouring>;
 }
 
-/** What the tree of `source` is kept, and waited for, by. */
 export function markdownKey(source: string, mode: MarkdownMode): string {
   return `${mode}\0${source}`;
 }
 
-/** The same of a colouring. */
 export function colourKey(code: string, grammar: GrammarId): string {
   return `${grammar}\0${code}`;
 }
 
-/** One worker and what it has been asked and not answered. */
-/** What the pool asks of a worker (`renderWorker.ts`). */
 type RenderWorker = Pick<Worker, "postMessage" | "addEventListener">;
 
 interface Lane {
@@ -80,7 +59,6 @@ interface Lane {
   >;
 }
 
-/** The two workers, and the answers kept. */
 export class WorkerRenderService implements RenderService {
   /** The workers asked: one that failed is not. */
   private lanes: readonly Lane[];
@@ -121,7 +99,6 @@ export class WorkerRenderService implements RenderService {
     });
   }
 
-  /** One question to the least busy worker; asked again while in flight, the same promise. */
   private ask<T>(
     key: string,
     request: RenderRequest,
@@ -176,10 +153,7 @@ export class WorkerRenderService implements RenderService {
   }
 }
 
-/**
- * The same work in place, for a document with no workers: Markdown at once;
- * colouring once its grammar has loaded (`colourCode.ts`).
- */
+/** The same work in place, for a document with no workers (vitest's). */
 export class InPlaceRenderService implements RenderService {
   private readonly trees = new KeptByKey<Root>(ANSWERS_KEPT);
   private readonly colourings = new KeptByKey<Colouring>(ANSWERS_KEPT);
@@ -206,7 +180,6 @@ export class InPlaceRenderService implements RenderService {
   }
 }
 
-/** The window's own: its workers, or in place where none can run. */
 export function windowRenderService(): RenderService {
   if (typeof Worker === "undefined") return new InPlaceRenderService();
   return new WorkerRenderService(
@@ -220,7 +193,6 @@ export function windowRenderService(): RenderService {
 
 let shared: RenderService | undefined;
 
-/** One per document, made when first asked. */
 export function documentRenderService(): RenderService {
   shared ??= windowRenderService();
   return shared;

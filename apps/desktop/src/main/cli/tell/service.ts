@@ -1,11 +1,6 @@
 /**
- * The app's answer to `devhub --tell`.
- *
- * The one way in for every command: it asks whether it runs (`mayRun.ts`),
- * hands it to its verb's function (`verbs/`), and
- * masks what comes back. What a verb does is there, phrased against `TellPorts`
- * (`ports.ts`) and shown by `words/`; each answer is given twice, as a sentence
- * for a person and as data for `--json`.
+ * The one way in for every `devhub --tell` command (`docs/devhub-cli.md`,
+ * "Verbs").
  */
 
 import { sendLine } from "./words/agent.js";
@@ -21,7 +16,7 @@ import { workspaceNameAsRead } from "../../../model/workspaceNames.js";
 import { type StartCommand, TellCall, type VerbTable } from "./call.js";
 import type { TellCaller } from "./caller.js";
 import { judged, refuseWhileQuitting } from "./mayRun.js";
-import { commandSubjects } from "./subjects.js";
+import { subjectsOf, typedSubjects } from "./subjects.js";
 import { TellMemory } from "./memory.js";
 import { type TellAnswer, type TellClock, type TellPorts } from "./ports.js";
 import { browserVerbs } from "./verbs/browser.js";
@@ -37,9 +32,9 @@ import { settingsVerbs } from "./verbs/settings.js";
 import { usageVerbs } from "./verbs/usage.js";
 import { windowVerbs } from "./verbs/window.js";
 import {
-	parseMarkedTaskId,
-	type TaskId,
-} from "../../../model/orchestrationIds.js";
+	parseMarkedTaskNumber,
+	type TaskNumber,
+} from "../../../model/orchestrationNumbers.js";
 import { Refusal } from "../../../model/refusal.js";
 import { sessionVerbs } from "./verbs/session.js";
 import { issueVerbs } from "./verbs/issue.js";
@@ -66,7 +61,6 @@ import { memoryVerbs } from "./verbs/memory.js";
 import { orchestratorVerbs } from "./verbs/orchestrator.js";
 import { boardVerbs } from "./verbs/board.js";
 
-/** What answers each verb, a file for each noun (`verbs/`). */
 function nounVerbs(
 	ports: TellPorts,
 	clock: TellClock,
@@ -104,7 +98,6 @@ function nounVerbs(
 	};
 }
 
-/** The words the verbs of the board are typed under. */
 const BOARD_NOUNS: ReadonlySet<string> = new Set([
 	"board",
 	"task",
@@ -112,12 +105,12 @@ const BOARD_NOUNS: ReadonlySet<string> = new Set([
 	"trouble",
 ]);
 
-/** Whether `command` is about what the board keeps, or names a task of it. */
 function ofBoard(command: TellCommand): boolean {
 	return (
 		BOARD_NOUNS.has(nounOf(command.verb) ?? "") ||
-		commandSubjects(command).tasks.length > 0 ||
-		(command.verb === "status" && parseMarkedTaskId(command.ref) !== undefined)
+		typedSubjects(command).tasks.length > 0 ||
+		(command.verb === "status" &&
+			parseMarkedTaskNumber(command.ref) !== undefined)
 	);
 }
 
@@ -130,7 +123,6 @@ export class TellService {
 		this.#verbs = nounVerbs(ports, clock, memory);
 	}
 
-	/** `command`, answered for `caller`. */
 	run(
 		command: TellCommand,
 		caller: TellCaller | undefined,
@@ -138,15 +130,11 @@ export class TellService {
 		return this.carryOut(command, new TellCall(this.ports, caller));
 	}
 
-	/** The task `caller`'s session is for, as DevHub has it now. */
-	taskOf(caller: TellCaller): TaskId | undefined {
-		return new TellCall(this.ports, caller).sessionContext()?.task;
+	taskOf(caller: TellCaller): TaskNumber | undefined {
+		const id = new TellCall(this.ports, caller).sessionContext()?.task;
+		return id && this.ports.orchestrator.marks.taskNumber(id);
 	}
 
-	/**
-	 * A start `run_background` accepted, carried out now its limit allows:
-	 * the same command, with the caller it was asked by.
-	 */
 	runStart(start: StartCommand): Promise<TellAnswer> {
 		return this.carryOut(
 			start.command,
@@ -155,21 +143,17 @@ export class TellService {
 	}
 
 	/**
-	 * The person goes on with a task's stopped Agent, from the board: who runs
-	 * its conversation now, a new one or the one that was on it already.
+	 * The person goes on with a task's stopped Agent, from the board: who runs its
+	 * conversation now, a new one or the one that was on it already.
 	 */
 	async resumeTaskAgent(agentId: AgentId): Promise<AgentId> {
 		const resumed = await this.#goOn(agentId, { guiOnly: false });
 		return resumed.kind === "running" ? resumed.agent.id : resumed.agentId;
 	}
 
-	/**
-	 * The loop goes on with a member that stopped, to tell it something: who it
-	 * is now. Refused where another Agent has its conversation, which was then
-	 * told nothing.
-	 */
+	/** The loop goes on with a member that stopped: who it is now. */
 	async resumeMember({ agentId, ...words }: MemberResume): Promise<AgentId> {
-		// DevHub's own start, as any of its side: in the GUI alone.
+		// DevHub's own start, as any of its side.
 		const resumed = await this.#goOn(agentId, { guiOnly: true });
 		if (resumed.kind === "running")
 			throw new Refusal(
@@ -179,7 +163,7 @@ export class TellService {
 		return resumed.agentId;
 	}
 
-	/** Go on with a task's Agent `agentId` for the person or for DevHub itself: no Agent asks. */
+	/** For the person or for DevHub itself: no Agent asks. */
 	async #goOn(
 		agentId: AgentId,
 		{ guiOnly }: Pick<ResumedBy, "guiOnly">,
@@ -199,7 +183,7 @@ export class TellService {
 						{},
 						{
 							guiOnly,
-							// It stays whose it was, and there is no Agent to hold to its own.
+							// It stays whose it was.
 							manages: false,
 							record: {},
 							mayEnd: () => Promise.resolve(),
@@ -218,8 +202,7 @@ export class TellService {
 		// (`docs/secrets.md`, "Masking").
 		try {
 			const answer = await this.runChecked(command, call);
-			// `secrets askpass`'s answer is the one not masked: it is the value,
-			// printed to ssh's pipe and nowhere else (`docs/secrets.md`, "SSH").
+			// The value itself (`docs/secrets.md`, "SSH").
 			return command.verb === "secrets-askpass"
 				? answer
 				: handedOut.masked(answer);
@@ -244,15 +227,17 @@ export class TellService {
 			await this.ports.askBeyondHost(judgement.beyond);
 		const context = call.background ? undefined : call.sessionContext();
 		const reads = onlyReads(command.verb);
+		// Before it runs: it may close what it names.
+		const subjects = subjectsOf(this.ports, command);
 		call.acting =
 			context === undefined || reads
 				? undefined
 				: {
 						context,
 						also: judgement.also,
-						tasks: commandSubjects(command).tasks,
+						tasks: subjects.tasks,
 					};
-		const needs = cardNeeds(command);
+		const needs = cardNeeds(this.ports, command);
 		if (needs !== undefined)
 			await this.ports.orchestrator.cardReads.readCards({
 				operation: needs.operation,
@@ -265,19 +250,10 @@ export class TellService {
 			? toldLeader(this.ports, call, command, looked)
 			: looked;
 		if (!reads && (call.callerIsFork() || context?.role === "handler"))
-			leaderTurnActed(this.ports, command);
+			leaderTurnActed(this.ports, command, subjects);
 		return answer;
 	}
 
-	/**
-	 * `execute`, with the one rule for refusals that rest on a card's cached
-	 * state (`CardStateRefusal`): refused on what DevHub last read, the
-	 * cards of the tasks the command names are read again from GitHub
-	 * (`fresh`) and the command is judged again, once; that second word
-	 * stands. A refusal of anything else is final at once. Nothing is read
-	 * for a command that is not refused; a card that cannot be read fails
-	 * the command with GitHub's reason (`readCards`).
-	 */
 	private async executeJudged(
 		command: TellCommand,
 		call: TellCall,
@@ -293,7 +269,6 @@ export class TellService {
 				return await this.execute(command, call);
 			}
 		} catch (error: unknown) {
-			// A named wrong turn, final: logged and counted by who chose it.
 			if (error instanceof CardStateRefusal && error.decoy !== undefined)
 				this.ports.orchestrator.decoys.chosen(error.decoy, call.role(), {});
 			throw error;
@@ -301,9 +276,9 @@ export class TellService {
 	}
 
 	/**
-	 * `command`, answered by its verb's entry of the table; judged as it runs, for
-	 * what was waited for since it was typed (the person's leave, GitHub) took a
-	 * while: DevHub may be quitting, or the person talking with the Agent.
+	 * Judged as it runs, for what was waited for since it was typed (the person's
+	 * leave, GitHub) took a while: DevHub may be quitting, or the person talking
+	 * with the Agent.
 	 */
 	private async execute(
 		command: TellCommand,
@@ -319,14 +294,8 @@ export class TellService {
 		return answer(command, call);
 	}
 
-	/** What answers each verb: its noun's file (`verbs/`). */
 	readonly #verbs: VerbTable<TellVerb>;
 
-	/**
-	 * `command` with its `--workspace <w>` as `findWorkspace` is to read it
-	 * (`workspaceNameAsRead`): a folder spelled by a symlink on the way,
-	 * canonical on the machine the asking `devhub` runs on.
-	 */
 	private async withWorkspaceAsRead(
 		call: TellCall,
 		command: TellCommand,

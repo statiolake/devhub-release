@@ -1,8 +1,7 @@
 /**
- * A family declared once, from the page that has it to main's answer: the
- * page's half made in its preload (`familyBridge`), main's by `answerCalls`,
- * joined here by the channel alone, as Electron joins them. What must not
- * compile is held by the typecheck: each `@ts-expect-error` below.
+ * A family, from the page that has it to main's answer: the page's half made in
+ * its preload (`familyBridge`), main's by `answerCalls`, joined here by the
+ * channel alone, as Electron joins them.
  */
 
 import { hushed } from "../model/console.testKit.js";
@@ -36,7 +35,6 @@ const wire = vi.hoisted(() => ({
 	main: new Map<string, (event: unknown, ...given: unknown[]) => unknown>(),
 	/** The page's listener on each channel main pushes on. */
 	page: new Map<string, (event: unknown, ...given: unknown[]) => unknown>(),
-	/** The page that asks. */
 	sender: { id: 1 } as unknown,
 	/** What a page tells main, on its way while this is there; else it is there at once. */
 	toMain: undefined as (() => void)[] | undefined,
@@ -404,7 +402,6 @@ describe("a state", () => {
 		const stopped = vi.fn();
 		bridge.onWord(heard);
 		bridge.onWord(stopped)();
-		// Never before it has been given the way to stop.
 		expect(heard).not.toHaveBeenCalled();
 		await Promise.resolve();
 		await became("three");

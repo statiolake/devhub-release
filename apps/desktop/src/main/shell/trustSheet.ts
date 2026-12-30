@@ -1,27 +1,11 @@
 /**
  * The question whether what an Agent starts in, or the folder whose settings
- * the Editor would read, is trusted, and the sheet the person answers it on.
+ * the Editor would read, is trusted, and the one sheet it is answered on
+ * (`docs/agent-gui.md`, "The question").
  *
  * Each Agent about to start puts a question of its own in the one register
- * (`askTrust`, `questions/questions.ts`), and it stands there for as long as
- * the start waits: who waits for the person's trust is read from the register
- * (`trustAwaited`) and kept nowhere else.
- *
- * All that stand are drawn on one sheet (`TrustSheet`, the picker page's
- * `trust-review`). A question put while the sheet is up joins it as more
- * rows, whatever the person has already checked kept. Agents asking the same
- * thing (one repository, the same configuration) share one row, and one
- * answer settles them all.
- *
- * The answer is the set of rows checked, each repository or folder row with
- * the scope chosen for it (the row alone, or everything under one of its
- * folders above). A row on the sheet they did not check is a no; so is every
- * one when they cancel. A row that joined as they pressed was never seen, and
- * is asked on the next sheet. A sheet that goes any other way was answered by
- * nobody, and every Agent waiting is told that. Nothing starts chosen, and one
- * thing alone is trusted by its own button, which Return is not: a person who
- * presses Return without reading has trusted nothing, and what joins while
- * their hand is on Return can never be trusted by that keypress.
+ * (`askTrust`), and it stands there for as long as the start waits: who waits
+ * is read from the register (`trustAwaited`) and kept nowhere else.
  *
  * What is trusted comes in through `TrustSheet.answer` alone, row by row: the
  * question's word without rows trusts nothing.
@@ -58,7 +42,6 @@ const ONLY_ON_THE_SHEET = answeredInWindow(
 	`「${TRUST_HEADING}」で、信頼するものを選んで`,
 );
 
-/** Put what `request` needs trusted to the person, and wait for what became of it. */
 export async function askTrust(
 	questions: Pick<Questions, "put">,
 	request: TrustRequest,
@@ -71,7 +54,7 @@ export async function askTrust(
 	const what = `${items.map(itemName).join("、")} を信頼するか`;
 	const answer = await questions.put({
 		who: asker.name,
-		...(asker.waits === "agent" ? { about: asker.agentId } : {}),
+		...(asker.kind === "agent" ? { about: asker.agentId } : {}),
 		what,
 		title: TRUST_HEADING,
 		question: what,
@@ -103,7 +86,6 @@ function itemName(item: TrustItem): string {
 		: `MCP サーバー ${item.server.name}`;
 }
 
-/** The question of trust Agent `agentId`'s start waits for now. */
 export function trustAwaited(
 	questions: Pick<Questions, "standing">,
 	agentId: AgentId,
@@ -112,7 +94,7 @@ export function trustAwaited(
 		.standing()
 		.find(
 			({ trust }) =>
-				trust?.asker.waits === "agent" && trust.asker.agentId === agentId,
+				trust?.asker.kind === "agent" && trust.asker.agentId === agentId,
 		);
 }
 
@@ -124,16 +106,13 @@ export interface TrustSheetPorts {
 		Questions,
 		"answer" | "onChanged" | "standing" | "withdraw"
 	>;
-	/** The window's modals. */
 	readonly window: () => Pick<
 		Modals,
 		"openWatched" | "updateModal" | "withdraw"
 	>;
-	/** Who waits for the person's trust is no longer who did. */
 	readonly changed: () => void;
 }
 
-/** The sheet up now: its id on the page, its modal, and the questions on it. */
 interface Up {
 	readonly id: string;
 	readonly modal: string;
@@ -143,9 +122,15 @@ interface Up {
 export class TrustSheet {
 	readonly #ports: TrustSheetPorts;
 	#up: Up | undefined;
-	/** The questions drawn, by id; undefined once an answer took the sheet down, until what stands then is drawn. */
+	/**
+	 * By id; undefined once an answer took the sheet down, until what stands then
+	 * is drawn.
+	 */
 	#drawn: string | undefined = "";
-	/** The questions on the sheet are being settled, one after another. */
+	/**
+	 * The questions on the sheet are being settled, one after another: it is drawn
+	 * after the last.
+	 */
 	#settling = false;
 
 	constructor(ports: TrustSheetPorts) {
@@ -161,7 +146,6 @@ export class TrustSheet {
 			.filter((one): one is TrustQuestion => one.trust !== undefined);
 	}
 
-	/** The sheet is what stands in the register. */
 	#draw(): void {
 		if (this.#settling) return;
 		const asked = this.#asked();
@@ -202,7 +186,6 @@ export class TrustSheet {
 		up?.on.withdraw(up.modal);
 	}
 
-	/** Settle the questions that stand together, then draw what stands. */
 	#settle(one: (question: TrustQuestion) => void): void {
 		this.#settling = true;
 		try {
@@ -214,12 +197,13 @@ export class TrustSheet {
 	}
 
 	/**
-	 * The person's answer: the rows on the sheet as they pressed (`shown`), and
-	 * those they checked. A question none of whose rows was there stays asked,
-	 * on a sheet of its own; one with a row there and a row not is told which
-	 * (`askTrust`). A sheet that is not the one up, a row it does not have, or
-	 * a parent that is not one of the row's folders above, throws: an answer to
-	 * a question nobody asked is not taken as a yes to anything.
+	 * The rows on the sheet as the person pressed (`shown`), and those they
+	 * checked. A question none of whose rows was there stays asked, on a sheet of
+	 * its own; one with a row there and a row not is told which.
+	 *
+	 * A sheet that is not the one up, a row it does not have, or a parent that is
+	 * not one of the row's folders above, throws: an answer to a question nobody
+	 * asked is not taken as a yes to anything.
 	 */
 	answer(
 		sheetId: string,
@@ -258,7 +242,6 @@ export class TrustSheet {
 	}
 }
 
-/** The rows of the questions that stand: one for each thing asked, with who waits on it. */
 function entriesOf(asked: readonly TrustQuestion[]): readonly TrustEntry[] {
 	const entries = new Map<
 		string,
@@ -276,11 +259,10 @@ function entriesOf(asked: readonly TrustQuestion[]): readonly TrustEntry[] {
 			}
 			if (
 				!entry.requesters.some(
-					(one) => one.name === asker.name && one.waits === asker.waits,
+					(one) => one.name === asker.name && one.kind === asker.kind,
 				)
 			)
 				entry.requesters.push(asker);
-			// What is done there for each who waits on it is said.
 			if (
 				entry.item.kind === "unit" &&
 				item.kind === "unit" &&
@@ -299,8 +281,7 @@ function entriesOf(asked: readonly TrustQuestion[]): readonly TrustEntry[] {
 						),
 					],
 				};
-			// A server one waiting Agent cannot start without is required,
-			// whoever else is also waiting on it.
+			// One asker that cannot start without it is enough, whoever else waits.
 			if (
 				entry.item.kind === "mcp-server" &&
 				item.kind === "mcp-server" &&

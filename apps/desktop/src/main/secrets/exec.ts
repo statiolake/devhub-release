@@ -1,41 +1,9 @@
 /**
- * A program an Agent (or the person) runs with secrets
- * (`devhub --tell secrets exec`; `docs/secrets.md`, "Programs";
- * `docs/decisions/secrets.md`, records 1 and 2): every value comes from a
- * reference of `[secrets] for_agents`, goes to the program as a variable
- * (`--env VAR=<reference>`) or on its stdin (`--stdin <reference>`), and
- * never into an argv, where any process of the machine could read it
- * (`ps`).
+ * A program an Agent (or the person) runs with secrets (`docs/secrets.md`,
+ * "Programs").
  *
- * In order, each refusal complete on its own (`CredentialRefused`):
- *
- * 1. An argv that holds a reference is refused: nothing is expanded in it.
- * 2. An Agent without `secrets_for_programs` is refused, the verb still
- *    there and saying how the grant is turned on. A caller that is not an
- *    Agent's terminal needs no grant (it has none to have), but is
- *    approved like any other: who a terminal is cannot be proven.
- * 3. Each reference must be one the person listed in `[secrets]
- *    for_agents` (`Credentials.agentRef`).
- * 4. The person approves this run (`Credentials.approveProgram`): the
- *    window's question naming the Agent, every reference, the whole argv
- *    and the directory, then Touch ID where there is one;
- *    `remember_until_quit` relaxes it.
- * 5. The grant is looked at again (it may have gone while the person was
- *    asked), and only then is each value resolved.
- * 6. The program runs on the machine the caller runs on, in the directory
- *    it ran in, in that machine's login environment, with no terminal (its
- *    output is not a TTY). Each variable is delivered as a launch's are
- *    (`secretLaunch.ts`): a 0600 file of DevHub's own that a few lines of
- *    shell read and delete just before the program starts; whatever the
- *    start leaves is removed after it. The stdin value goes down the
- *    program's stdin pipe.
- * 7. Its stdout and stderr come back as the answer, which `TellService.run`
- *    masks (`handedOut.ts`) as it masks every answer. An output cut
- *    at the cap drops the tail where a value's head could stand unmatched.
- *
- * Every run, approved or refused, is a line of `credentials-audit.jsonl`
- * (`secrets log`), with the argv, the directory and the references, never a
- * value.
+ * A caller that is not an Agent's terminal needs no grant (it has none to
+ * have), but is approved like any other: who a terminal is cannot be proven.
  */
 
 import type { TellAnswer } from "../cli/tell/ports.js";
@@ -49,11 +17,7 @@ import {
 	SECRET_NOT_HANDED,
 	secretsForProgramsRefusal,
 } from "../../model/grants.js";
-import {
-	type SecretRef,
-	holdsReference,
-	ARGV_SEEN,
-} from "../../model/secretRef.js";
+import { type SecretRef, holdsReference } from "../../model/secretRef.js";
 import type { Runtime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
@@ -78,14 +42,12 @@ import {
 import type { SecretValue } from "./secretValue.js";
 import { EXEC_TIMEOUT_MS } from "../../model/verbCards.js";
 
-/** How much of its stdout and stderr is read. */
 export const EXEC_STDOUT_BYTES = 1024 * 1024;
 export const EXEC_STDERR_BYTES = 256 * 1024;
 
 /**
- * What `secrets exec` asks for, as the CLI parsed it: its references are text.
- * Once each is known to be one an Agent may use, it is the `ProgramRequest`
- * everything after goes by.
+ * What the CLI parsed: its references are text. Once each is known to be one an
+ * Agent may use, it is the `ProgramRequest` everything after goes by.
  */
 export interface ExecAsk
 	extends Omit<ProgramRequest, "env" | "stdin" | "machine"> {
@@ -98,29 +60,24 @@ export interface ExecPorts extends HandOutPorts {
 	readonly runtime: Pick<Runtime, "exec" | "names">;
 }
 
-/** What the program did. */
 export interface ExecOutcome extends ProgramRan {
 	readonly command: string;
 	readonly directory: string;
 	readonly via: ApprovedVia;
-	/** Which output was cut at its cap. */
 	readonly cut: readonly OutputStream[];
 }
 
-/** The first word of `argv` that holds a secret reference, if one does. */
 export function argvReference(argv: readonly string[]): string | undefined {
 	return argv.find(holdsReference);
 }
 
-/** What an Agent reads when a word of its argv holds a reference. */
 export function argvReferenceRefusal(word: string): string {
-	return `コマンドの引数 ${JSON.stringify(word)} にシークレットの参照があるため、実行しませんでした。DevHub は引数の中の参照を値に置き換えません: ${ARGV_SEEN} ため、シークレットは引数には入れません。値は --env <VAR>=<参照> で環境変数として、または --stdin <参照> で標準入力として渡し、プログラムにはそこから読ませてください (curl なら、ヘッダーの行全体を保存した参照を --stdin で渡し -H @- で読む)。引数でしか受け取れないプログラムには、secrets exec では渡せません。`;
+	return `コマンドの引数 ${JSON.stringify(word)} にシークレットの参照があるため、実行しませんでした。DevHub は引数の中の参照を値に置き換えません: 引数はマシンのどのプロセスからも見える (ps) ため、シークレットは引数には入れません。値は --env <VAR>=<参照> で環境変数として、または --stdin <参照> で標準入力として渡し、プログラムにはそこから読ませてください (curl なら、ヘッダーの行全体を保存した参照を --stdin で渡し -H @- で読む)。引数でしか受け取れないプログラムには、secrets exec では渡せません。`;
 }
 
 /**
- * Run `ask.argv` with its secrets, after the checks and the person's
- * approval above. Throws a `CredentialRefused` for every refusal; a program
- * that ran comes back whatever its exit code.
+ * Throws a `CredentialRefused` for every refusal; a program that ran comes back
+ * whatever its exit code.
  */
 export async function execWithSecrets(
 	ports: ExecPorts,
@@ -208,13 +165,11 @@ export async function execWithSecrets(
 	});
 }
 
-/** A variable the program is given, with its secret. */
 interface GivenVariable {
 	readonly name: string;
 	readonly value: SecretValue;
 }
 
-/** The program itself: delivered, run, its delivery files gone after. */
 async function run(
 	runtime: Pick<Runtime, "exec" | "names">,
 	request: ProgramRequest,
@@ -248,6 +203,8 @@ async function run(
 				overflow: { kind: "truncate" },
 			},
 		});
+		// The end of a cut output may be a value's beginning, which no mask
+		// matches.
 		const held = Math.max(0, handedOut.longest() - 1);
 		const cut: OutputStream[] = [];
 		const text = (bytes: Buffer, cap: number, which: OutputStream): string => {
@@ -266,16 +223,12 @@ async function run(
 	} finally {
 		request.gone?.removeEventListener("abort", stop);
 		// A start that never read its files (the directory was not there,
-		// the program was stopped first) leaves them: gone now, not in ten
-		// minutes.
+		// the program was stopped first) leaves them: gone now, not after
+		// `EXEC_TIMEOUT_MS`.
 		await dropSecrets(runtime, Object.values(locations));
 	}
 }
 
-/**
- * The answer an Agent reads: what ran, how it was approved, how it ended,
- * and its output. Masked by `TellService.run` on its way out.
- */
 export function execAnswer(outcome: ExecOutcome): TellAnswer {
 	const section = (name: string, text: string) =>
 		text === ""

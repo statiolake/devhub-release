@@ -1,18 +1,16 @@
-/** Past sessions as the command line goes on with them (`tell/sessions.ts`). */
-
 import {
 	aWorkspaceId,
 	anAgentProfileId,
 	aSessionId,
 } from "../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
-import { workspaceId, sessionId } from "../../../model/ids.js";
+import { sessionId } from "../../../model/ids.js";
 import { scratchModel } from "../../../model/workspaces.testKit.js";
 import { tellSessions, type TellSessionsParts } from "./sessions.js";
 import { fakeOf } from "../../../model/fake.testKit.js";
 import { THIS_MACHINE } from "../../../model/machineId.js";
 
-const OPENED = workspaceId("550e8400-e29b-41d4-a716-4466554400c0");
+const OPENED = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400c0");
 
 function world() {
 	const model = scratchModel();

@@ -1,6 +1,5 @@
 /** What DevHub ran in a page and the page threw. */
 
-/** An exception thrown in the page, as Chromium tells of one. */
 export interface ExceptionDetails {
 	readonly text?: string;
 	readonly exception?: { readonly description?: string };
@@ -14,7 +13,6 @@ export function thrownWords(
 	return exception?.description ?? text ?? unsaid;
 }
 
-/** What Chromium answers an evaluation with. */
 export interface EvaluateResult {
 	readonly result: { readonly value?: unknown };
 	readonly exceptionDetails?: ExceptionDetails;

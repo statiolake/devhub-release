@@ -1,4 +1,11 @@
+import {
+  aConfirmationId,
+  anAgentId,
+  anOperationId,
+  aWorkspaceId,
+} from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
+import { thrownBy } from "./failure.testKit.js";
 import { claude, codex, addRunningAgent } from "./agents.testKit.js";
 import { type AppCoordinator, type Effect } from "./coordinator.js";
 import {
@@ -9,9 +16,7 @@ import {
 } from "./workspaces.testKit.js";
 import { AgentProfile } from "./agentProfile.js";
 import {
-  agentId,
   agentProfileId,
-  workspaceId,
   type AgentId,
   type WorkspaceId,
   sessionId,
@@ -30,9 +35,7 @@ import { sidebarWorkspaces } from "./sidebarOrder.js";
 import { type AppErrorCode } from "./appError.js";
 import { InvariantViolation } from "./invariant.js";
 import {
-  confirmationId,
   StaleCompletion,
-  operationId,
   requestedLocation,
   requestedPath,
   type IntentOutcome,
@@ -44,31 +47,29 @@ import {
 import { errorWire, errorWireAt, NamedFailure, withDetail } from "./failure.js";
 import { pageIntent } from "../ipc/appShell.js";
 import type { WorktreeWanted } from "./worktrees.js";
-import { bothRead } from "./refusal.js";
+import { bothRead, type Reason } from "./refusal.js";
 import { THIS_MACHINE, machineOfHost } from "./machineId.js";
 
-/** The person's Codex, started in the first Workspace. */
 const createsCodex = (
   driver: Driver,
-  how: Partial<Extract<UserIntent, { type: "create_agent" }>> = {},
+  how: Partial<Extract<UserIntent, { kind: "create_agent" }>> = {},
 ) =>
   driver.dispatch({
-    type: "create_agent",
+    kind: "create_agent",
     workspaceId: WS_A,
     profileId: agentProfileId("codex"),
     ...how,
   });
 
-/** A window with one folder open: WS_A. */
 function inProject(): Driver {
   const driver = new Driver();
   driver.openFolder("/dev/project");
   return driver;
 }
 
-const WS_A = workspaceId("550e8400-e29b-41d4-a716-446655440000");
-const AG_A = agentId("550e8400-e29b-41d4-a716-4466554400a0");
-const CONFIRM = confirmationId("550e8400-e29b-41d4-a716-4466554400c0");
+const WS_A = aWorkspaceId("550e8400-e29b-41d4-a716-446655440000");
+const AG_A = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
+const CONFIRM = aConfirmationId("550e8400-e29b-41d4-a716-4466554400c0");
 /**
  * A test driver that plays the adapter's part: it collects the effects the
  * coordinator emits and hands back exactly the completion each one asked for.
@@ -94,31 +95,28 @@ class Driver {
   }
 
   dispatch(intent: UserIntent): IntentOutcome {
-    return this.coordinator.dispatchUser(intent, operationId(this.freshId()));
+    return this.coordinator.dispatchUser(intent, anOperationId(this.freshId()));
   }
 
-  /** Every effect emitted since the last time this was called. */
   drainEffects(): Effect[] {
     return this.coordinator
       .take()
       .flatMap((event) => (event.kind === "effect" ? [event.effect] : []));
   }
 
-  /** Every error emitted since the last drain, in order. */
   drainErrors(): NamedFailure[] {
     return this.coordinator
       .take()
       .flatMap((event) => (event.kind === "error" ? [event.error] : []));
   }
 
-  /** Answer one effect with the completion the coordinator is waiting for. */
   answer(effect: Effect, inspection: CloseInspectionInputs = CLEAN_INSPECTION) {
     switch (effect.kind) {
       case "persist_state":
-        return this.accept({ type: "state_persisted", token: effect.token });
+        return this.accept({ kind: "state_persisted", token: effect.token });
       case "resolve_workspace_path":
         return this.accept({
-          type: "workspace_path_resolved",
+          kind: "workspace_path_resolved",
           token: effect.token,
           location: workspaceLocation(
             requestedAtPath(effect.location, effect.location.path),
@@ -126,35 +124,35 @@ class Driver {
         });
       case "resolve_agent_profile":
         return this.accept({
-          type: "profile_resolution_completed",
+          kind: "profile_resolution_completed",
           token: effect.token,
           workspaceId: effect.workspaceId,
           result: { kind: "resolved", profile: codex },
         });
       case "launch_agent":
         return this.accept({
-          type: "agent_launch_completed",
+          kind: "agent_launch_completed",
           token: effect.token,
           agentId: effect.agentId,
           result: { kind: "started", profile: effect.profile },
         });
       case "inspect_workspace":
         return this.accept({
-          type: "workspace_inspection_completed",
+          kind: "workspace_inspection_completed",
           token: effect.token,
           workspaceId: effect.workspaceId,
           inspection,
         });
       case "close_workspace":
         return this.accept({
-          type: "workspace_close_completed",
+          kind: "workspace_close_completed",
           token: effect.token,
           workspaceId: effect.workspaceId,
           result: { kind: "closed" },
         });
       case "close_agent":
         return this.accept({
-          type: "agent_close_completed",
+          kind: "agent_close_completed",
           token: effect.token,
           agentId: effect.agentId,
           result: { kind: "closed" },
@@ -164,11 +162,24 @@ class Driver {
     }
   }
 
+  failLaunch(
+    { token }: Extract<Effect, { kind: "launch_agent" }>,
+    why: { readonly code: AgentFailureCode; readonly reason?: Reason } = {
+      code: "agent_runtime_unavailable",
+    },
+  ): IntentOutcome {
+    return this.accept({
+      kind: "agent_launch_completed",
+      token,
+      agentId: AG_A,
+      result: { kind: "failed", ...why },
+    });
+  }
+
   accept(event: ProviderEvent): IntentOutcome {
     return this.coordinator.acceptProviderEvent(event);
   }
 
-  /** Run every pending effect to completion, in order. */
   settle(inspection: CloseInspectionInputs = CLEAN_INSPECTION): void {
     for (let round = 0; round < 64; round += 1) {
       const effects = this.drainEffects();
@@ -182,7 +193,7 @@ class Driver {
 
   openFolder(path: string): void {
     this.dispatch({
-      type: "open_folder",
+      kind: "open_folder",
       location: requestedLocation({ kind: "local", path }),
     });
     this.settle();
@@ -213,7 +224,7 @@ const rows = (driver: Driver) =>
 describe("dispatch", () => {
   it("answers a pure transition immediately and persists it", () => {
     const driver = new Driver();
-    const outcome = driver.dispatch({ type: "resize_sidebar", width: 300 });
+    const outcome = driver.dispatch({ kind: "resize_sidebar", width: 300 });
     expect(outcome.kind).toBe("updated");
     expect(driver.drainEffects().map((effect) => effect.kind)).toEqual([
       "persist_state",
@@ -222,22 +233,18 @@ describe("dispatch", () => {
 
   it("reports a transition that changed nothing as a noop", () => {
     const driver = new Driver();
-    driver.dispatch({ type: "resize_sidebar", width: 300 });
+    driver.dispatch({ kind: "resize_sidebar", width: 300 });
     driver.settle();
-    const outcome = driver.dispatch({ type: "resize_sidebar", width: 300 });
+    const outcome = driver.dispatch({ kind: "resize_sidebar", width: 300 });
     expect(outcome.kind).toBe("noop");
   });
 
   it("refuses with its model's own refusal named", () => {
     const driver = new Driver();
-    let refused: unknown;
-    try {
-      driver.dispatch({ type: "resize_sidebar", width: 1 });
-    } catch (error) {
-      refused = error;
-    }
-    // The model threw a `DomainError`; what leaves the coordinator is the
-    // named failure `domainRefusal` makes of it, never the bare code.
+    const refused = thrownBy(
+      () => driver.dispatch({ kind: "resize_sidebar", width: 1 }),
+      Error,
+    );
     expect(refused).toBeInstanceOf(NamedFailure);
     expect((refused as NamedFailure).wire.code).toBe("invalid_intent");
   });
@@ -247,12 +254,12 @@ describe("opening a folder", () => {
   it("marks a folder the orchestrator's side added as managed, and only then", () => {
     const driver = new Driver();
     driver.workspaceIds.push(
-      workspaceId("550e8400-e29b-41d4-a716-4466554400a1"),
-      workspaceId("550e8400-e29b-41d4-a716-4466554400a2"),
+      aWorkspaceId("550e8400-e29b-41d4-a716-4466554400a1"),
+      aWorkspaceId("550e8400-e29b-41d4-a716-4466554400a2"),
     );
     const open = (path: string, managed?: true) => {
       driver.dispatch({
-        type: "open_folder",
+        kind: "open_folder",
         location: requestedLocation({ kind: "local", path }),
         focus: "none",
         ...(managed === undefined ? {} : { managed }),
@@ -282,7 +289,7 @@ describe("opening a folder", () => {
         ?.pinned;
     expect(pinned()).toBe(false);
     driver.dispatch({
-      type: "open_folder",
+      kind: "open_folder",
       location: requestedLocation({ kind: "local", path: "/dev/project" }),
       byPerson: true,
     });
@@ -298,12 +305,12 @@ describe("opening a folder", () => {
   it("lists a quiet open the person asked for (devhub --tell from their side) among their rows, and not the orchestrator's", () => {
     const driver = new Driver();
     driver.workspaceIds.push(
-      workspaceId("550e8400-e29b-41d4-a716-4466554400b1"),
-      workspaceId("550e8400-e29b-41d4-a716-4466554400b2"),
+      aWorkspaceId("550e8400-e29b-41d4-a716-4466554400b1"),
+      aWorkspaceId("550e8400-e29b-41d4-a716-4466554400b2"),
     );
     const open = (path: string, who: "person" | "orchestrator") => {
       driver.dispatch({
-        type: "open_folder",
+        kind: "open_folder",
         location: requestedLocation({ kind: "local", path }),
         focus: "none",
         ...(who === "person" ? { byPerson: true } : { managed: true }),
@@ -324,7 +331,7 @@ describe("opening a folder", () => {
   it("resolves the folder and adds the workspace", () => {
     const driver = new Driver();
     const outcome = driver.dispatch({
-      type: "open_folder",
+      kind: "open_folder",
       location: requestedLocation({ kind: "local", path: "/dev/project" }),
     });
     expect(outcome.kind).toBe("deferred");
@@ -336,16 +343,6 @@ describe("opening a folder", () => {
     ]);
   });
 
-  /**
-   * Opening a folder is choosing it, whether or not it was open already.
-   *
-   * Only the second half used to be true in here. A new folder was added and
-   * left unselected, and what put the person in it was its workbench
-   * reporting its own folder back as a second `open_folder` — which found the
-   * Workspace that now existed and selected that. When a workbench DevHub
-   * builds stopped reporting itself (so that midnight's Scratch would not
-   * pull anybody off what they were in), `Cmd+Q F` stopped arriving anywhere.
-   */
   it("selects a folder it has just added, as it selects one that was open", () => {
     const driver = inProject();
     expect(driver.coordinator.snapshot().selection.context).toEqual({
@@ -357,7 +354,7 @@ describe("opening a folder", () => {
   it("selects the existing workspace when the same folder is opened again", () => {
     const driver = inProject();
     driver.dispatch({
-      type: "select_context",
+      kind: "select_context",
       context: {
         kind: "workspace",
         workspaceId: driver.coordinator.model.scratchWorkspaceId,
@@ -375,8 +372,9 @@ describe("opening a folder", () => {
 
 /**
  * Back and Forward over the ways of going somewhere the coordinator carries:
- * an explicit one (`Cmd+Q F`'s picker, a click on a Sidebar row, the command
- * line's `focus`) is a place at once; a selection passing through is not.
+ * an explicit one (`add_workspace`'s picker, a click on a Sidebar row, the
+ * command line's `focus`) is a place at once; a selection passing through is
+ * not.
  */
 describe("explicit destinations, for Back and Forward", () => {
   const PROJECT = { kind: "workspace", workspaceId: WS_A } as const;
@@ -391,7 +389,7 @@ describe("explicit destinations, for Back and Forward", () => {
     reason?: "explicit",
   ) => {
     driver.dispatch({
-      type: "select_context",
+      kind: "select_context",
       context,
       ...(reason === undefined ? {} : { reason }),
     });
@@ -399,14 +397,14 @@ describe("explicit destinations, for Back and Forward", () => {
   };
   const openExplicitly = (driver: Driver, path: string) => {
     driver.dispatch({
-      type: "open_folder",
+      kind: "open_folder",
       location: requestedLocation({ kind: "local", path }),
       reason: "explicit",
     });
     driver.settle();
   };
   const back = (driver: Driver) => {
-    driver.dispatch({ type: "navigate_history", direction: "back" });
+    driver.dispatch({ kind: "navigate_history", direction: "back" });
     driver.settle();
     return driver.coordinator.snapshot().selection.context;
   };
@@ -436,7 +434,8 @@ describe("explicit destinations, for Back and Forward", () => {
   it("records a selection that says it is explicit, and not one passing through", () => {
     const driver = inProject();
     select(driver, scratch(driver));
-    // Passing through (`Cmd+Q N`/`P`): no entry, so nowhere behind Scratch.
+    // Passing through (`next_tab`/`previous_tab`): no entry, so nowhere behind
+    // Scratch.
     select(driver, PROJECT);
     select(driver, scratch(driver));
     expect(driver.coordinator.snapshot().history.canGoBack).toBe(false);
@@ -448,15 +447,10 @@ describe("explicit destinations, for Back and Forward", () => {
 });
 
 describe("opening a folder on another machine", () => {
-  // An ssh open used to skip resolution and become a Workspace with the path
-  // as typed. On a host whose `$HOME` is a symlink — `/home/x` canonically
-  // `/volume1/home/x` — that root is not the folder's own name there, and
-  // every tmux session DevHub tried to create on the host was refused as a
-  // conflict: no Agent could start, and no workspace terminal either.
   it("resolves the path on the machine it is on, host and all", () => {
     const driver = new Driver();
     driver.dispatch({
-      type: "open_folder",
+      kind: "open_folder",
       location: requestedLocation({
         kind: "ssh",
         host: "build.example.com",
@@ -471,8 +465,6 @@ describe("opening a folder on another machine", () => {
     if (effect?.kind !== "resolve_workspace_path") {
       throw new Error("unexpected");
     }
-    // The machine travels with the path, so the adapter asks that host rather
-    // than this Mac about a folder this Mac has never had.
     expect(effect.location).toEqual({
       kind: "ssh",
       host: "build.example.com",
@@ -483,7 +475,7 @@ describe("opening a folder on another machine", () => {
   it("adds it as a Workspace like any other, and keeps the machine", () => {
     const driver = new Driver();
     driver.dispatch({
-      type: "open_folder",
+      kind: "open_folder",
       location: requestedLocation({
         kind: "ssh",
         host: "build.example.com",
@@ -498,23 +490,18 @@ describe("opening a folder on another machine", () => {
       path: "/srv/api",
     });
     expect(workspace?.key).toBe("ssh://build.example.com/srv/api");
-    // An Agent is a process and a process runs where the folder is — which is
-    // now a machine DevHub has a runtime for either way, so the row offers one.
     expect(workspace?.canCreateAgent).toBe(true);
   });
 
   it("keeps a second machine's identical path as a second Workspace", () => {
-    // The identity of a place is the machine and the path together. Keyed on
-    // the path, the second open would have selected the first row instead of
-    // adding one.
     const driver = new Driver();
     driver.workspaceIds.push(
       WS_A,
-      workspaceId("550e8400-e29b-41d4-a716-4466554400b1"),
+      aWorkspaceId("550e8400-e29b-41d4-a716-4466554400b1"),
     );
     for (const host of ["build.example.com", "staging.example.com"]) {
       driver.dispatch({
-        type: "open_folder",
+        kind: "open_folder",
         location: requestedLocation({ kind: "ssh", host, path: "/srv/api" }),
       });
       driver.settle();
@@ -529,13 +516,13 @@ describe("a Workspace on another machine, from the ask until it is open", () => 
     host: "build.example.com",
     path: "/srv/api",
   });
-  const WS_B = workspaceId("550e8400-e29b-41d4-a716-4466554400b1");
+  const WS_B = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400b1");
   const asked = (
     driver: Driver,
-    more: Partial<Extract<UserIntent, { type: "open_folder" }>> = {},
+    more: Partial<Extract<UserIntent, { kind: "open_folder" }>> = {},
   ) => {
     const outcome = driver.dispatch({
-      type: "open_folder",
+      kind: "open_folder",
       location: SSH,
       ...more,
     });
@@ -544,10 +531,9 @@ describe("a Workspace on another machine, from the ask until it is open", () => 
       .find((one) => one.kind === "resolve_workspace_path");
     return { outcome, effect };
   };
-  /** An Agent asked for there: its profile is the settings', known at once. */
   const agentIn = (driver: Driver, workspaceId: WorkspaceId) => {
     driver.dispatch({
-      type: "create_agent",
+      kind: "create_agent",
       workspaceId,
       profileId: agentProfileId("codex"),
     });
@@ -561,7 +547,7 @@ describe("a Workspace on another machine, from the ask until it is open", () => 
     if (effect?.kind !== "resolve_workspace_path") throw new Error("no effect");
     try {
       driver.accept({
-        type: "workspace_path_unresolved",
+        kind: "workspace_path_unresolved",
         token: effect.token,
         failure: withDetail(
           errorWireAt("workspace_unavailable"),
@@ -618,7 +604,7 @@ describe("a Workspace on another machine, from the ask until it is open", () => 
     expect(rows(driver)).toMatchObject([
       { state: { kind: "failed", detail: "no such folder" } },
     ]);
-    driver.dispatch({ type: "retry_workspace", workspaceId: WS_A });
+    driver.dispatch({ kind: "retry_workspace", workspaceId: WS_A });
     expect(rows(driver)).toMatchObject([{ state: { kind: "under_way" } }]);
     driver.settle();
     expect(rows(driver)).toMatchObject([{ state: { kind: "available" } }]);
@@ -639,7 +625,7 @@ describe("a Workspace on another machine, from the ask until it is open", () => 
     agentIn(driver, WS_A);
     expect(
       driver.dispatch({
-        type: "request_close_workspace",
+        kind: "request_close_workspace",
         workspaceId: WS_A,
         worktree: "keep",
       }).kind,
@@ -687,7 +673,7 @@ describe("a Workspace on another machine, from the ask until it is open", () => 
     if (effect?.kind !== "resolve_workspace_path") throw new Error("no effect");
     expect(
       driver.accept({
-        type: "workspace_path_resolved",
+        kind: "workspace_path_resolved",
         token: effect.token,
         location: workspaceLocation(SSH),
       }),
@@ -715,10 +701,10 @@ describe("a Workspace whose worktree is made first", () => {
   const asked = (
     driver: Driver,
     worktree = TOPIC,
-    more: Partial<Extract<UserIntent, { type: "open_folder" }>> = {},
+    more: Partial<Extract<UserIntent, { kind: "open_folder" }>> = {},
   ) => {
     driver.dispatch({
-      type: "open_folder",
+      kind: "open_folder",
       location: LOCATION,
       worktree,
       ...more,
@@ -737,7 +723,7 @@ describe("a Workspace whose worktree is made first", () => {
     ]);
     const say = (step?: "waiting_for_git") =>
       driver.dispatch({
-        type: "workspace_opening_step",
+        kind: "workspace_opening_step",
         workspaceId: WS_A,
         ...(step === undefined ? {} : { step }),
       });
@@ -763,14 +749,14 @@ describe("a Workspace whose worktree is made first", () => {
     if (effect?.kind !== "resolve_workspace_path") throw new Error("no effect");
     expect(() =>
       driver.accept({
-        type: "workspace_path_unresolved",
+        kind: "workspace_path_unresolved",
         token: effect.token,
         failure: errorWireAt("workspace_unavailable"),
         reason: "not now",
       }),
     ).toThrow(NamedFailure);
     driver.drainEffects();
-    driver.dispatch({ type: "retry_workspace", workspaceId: WS_A });
+    driver.dispatch({ kind: "retry_workspace", workspaceId: WS_A });
     expect(rows(driver)[0]?.state).toEqual({ kind: "under_way" });
     expect(driver.drainEffects()).toContainEqual(
       expect.objectContaining({
@@ -794,18 +780,17 @@ describe("a Workspace whose worktree is made first", () => {
       errorWireAt("git_fetch_failed"),
       "the fetch failed",
     );
-    let refusal: unknown;
-    try {
-      driver.accept({
-        type: "workspace_path_unresolved",
-        token: effect.token,
-        failure,
-        reason: "the fetch failed",
-        askerSays: true,
-      });
-    } catch (error) {
-      refusal = error;
-    }
+    const refusal = thrownBy(
+      () =>
+        driver.accept({
+          kind: "workspace_path_unresolved",
+          token: effect.token,
+          failure,
+          reason: "the fetch failed",
+          askerSays: true,
+        }),
+      Error,
+    );
     expect(errorWire(refusal)).toEqual(failure);
     expect(rows(driver)).toEqual([]);
   });
@@ -826,7 +811,6 @@ describe("a Workspace whose worktree is made first", () => {
       worktree: { branch: "topic-2" },
     });
     expect(rows(other)).toHaveLength(1);
-    // The same one asked for twice is asked for once.
     expect(asked(other)).toBeUndefined();
   });
 });
@@ -835,7 +819,7 @@ describe("tokens", () => {
   it("rejects a completion for a superseded generation", () => {
     const driver = new Driver();
     driver.dispatch({
-      type: "open_folder",
+      kind: "open_folder",
       location: requestedLocation({ kind: "local", path: "/dev/project" }),
     });
     const [effect] = driver.drainEffects();
@@ -847,7 +831,7 @@ describe("tokens", () => {
     expect(
       errorCode(() =>
         driver.accept({
-          type: "workspace_path_resolved",
+          kind: "workspace_path_resolved",
           token: stale,
           location: workspaceLocation({
             kind: "local",
@@ -861,7 +845,7 @@ describe("tokens", () => {
   it("says where a Workspace's folder went, once the person located it", () => {
     const driver = new Driver();
     driver.dispatch({
-      type: "open_folder",
+      kind: "open_folder",
       location: requestedLocation({ kind: "local", path: "/dev/project" }),
     });
     driver.settle();
@@ -869,12 +853,12 @@ describe("tokens", () => {
       .snapshot()
       .workspaces.find(({ location }) => location.path === "/dev/project")!.id;
     driver.dispatch({
-      type: "workspace_root_unreadable",
+      kind: "workspace_root_unreadable",
       workspaceId: id,
       reason: "root_missing",
     });
     driver.dispatch({
-      type: "locate_workspace",
+      kind: "locate_workspace",
       workspaceId: id,
       path: requestedPath("/dev/moved"),
     });
@@ -891,9 +875,9 @@ describe("tokens", () => {
     expect(
       errorCode(() =>
         driver.accept({
-          type: "state_persisted",
+          kind: "state_persisted",
           token: {
-            operationId: operationId("550e8400-e29b-41d4-a716-4466554400ff"),
+            operationId: anOperationId("550e8400-e29b-41d4-a716-4466554400ff"),
             generation: 1,
           },
         }),
@@ -902,24 +886,19 @@ describe("tokens", () => {
   });
 });
 
-/** The close request every test sends; a plain Workspace keeps its folder. */
 function closeIntent(
   worktree: WorktreeDisposition = "keep",
   byPerson?: true,
 ): UserIntent {
   return {
-    type: "request_close_workspace",
+    kind: "request_close_workspace",
     workspaceId: WS_A,
     worktree,
     ...(byPerson === undefined ? {} : { byPerson }),
   };
 }
 
-/**
- * A driver that has opened a workspace and asked to close it, stopped at the
- * `close_workspace` effect — that is, with every question answered and no step
- * yet run.
- */
+/** Every question answered and no step yet run. */
 function atTheFirstStep(): {
   driver: Driver;
   effect: Extract<Effect, { kind: "close_workspace" }>;
@@ -955,8 +934,8 @@ describe("closing a workspace", () => {
   });
 
   it("closes a Workspace both hold when the close is not the person's in the window", () => {
-    // `devhub --tell workspace close` and the orchestrator's auto-close
-    // close it, as they always have: they are not the person letting go.
+    // `devhub --tell workspace close` and the orchestrator's auto-close: they
+    // are not the person letting go.
     const driver = inProject();
     const held = driver.coordinator.model.workspace(WS_A)!;
     held.setManaged(true);
@@ -974,8 +953,6 @@ describe("closing a workspace", () => {
   });
 
   it("asks everything before it does anything", () => {
-    // The whole of rule one. Between the request and the answer there is
-    // exactly one effect — the question — and no step has run.
     const driver = inProject();
     driver.dispatch(closeIntent());
     expect(driver.drainEffects().map((effect) => effect.kind)).toEqual([
@@ -984,10 +961,6 @@ describe("closing a workspace", () => {
   });
 
   it("runs the steps as one act, not one save at a time", () => {
-    // A close used to be four effects with a save between each, and the file
-    // it wrote between them was a midpoint somebody could resume from. There
-    // is one effect now, and the only save is the one that makes the close
-    // final.
     const { driver, effect } = atTheFirstStep();
     expect(driver.drainEffects()).toHaveLength(0);
     driver.answer(effect);
@@ -997,8 +970,6 @@ describe("closing a workspace", () => {
   });
 
   it("carries the answer about the folder into the close", () => {
-    // The folder question is asked before the close is requested, so what
-    // reaches the environment is the decision, not a question to raise.
     const driver = inProject();
     driver.dispatch(closeIntent("remove-anyway"));
     driver.answer(driver.drainEffects()[0]);
@@ -1012,20 +983,19 @@ describe("closing a workspace", () => {
     const driver = inProject();
     driver.dispatch(closeIntent("remove"));
     const inspect = driver.drainEffects()[0];
-    if (inspect.kind !== "inspect_workspace") throw new Error("unexpected");
-    // What goes with the folder is read for what is done with it.
-    expect(inspect.worktree).toBe("remove");
-    const required = driver.accept({
-      type: "workspace_inspection_completed",
-      token: inspect.token,
-      workspaceId: WS_A,
-      inspection: { ...CLEAN_INSPECTION, looseCommits: busy(2) },
+    expect(inspect).toMatchObject({
+      kind: "inspect_workspace",
+      worktree: "remove",
+    });
+    const required = driver.answer(inspect, {
+      ...CLEAN_INSPECTION,
+      looseCommits: busy(2),
     });
     expect(required?.kind).toBe("confirmation_required");
     expect(driver.drainEffects()).toHaveLength(0);
 
     driver.dispatch({
-      type: "confirm_close_workspace",
+      kind: "confirm_close_workspace",
       confirmationId: CONFIRM,
     });
     const close = driver.drainEffects()[0];
@@ -1038,25 +1008,17 @@ describe("closing a workspace", () => {
     const driver = inProject();
     driver.dispatch(closeIntent());
 
-    const inspect = driver.drainEffects()[0];
-    if (inspect.kind !== "inspect_workspace") throw new Error("unexpected");
-    const required = driver.accept({
-      type: "workspace_inspection_completed",
-      token: inspect.token,
-      workspaceId: WS_A,
-      inspection: {
-        ...CLEAN_INSPECTION,
-        unsavedEditors: unsavedEditors(["main.ts"]),
-      },
+    const required = driver.answer(driver.drainEffects()[0], {
+      ...CLEAN_INSPECTION,
+      unsavedEditors: unsavedEditors(["main.ts"]),
     });
-    expect(required.kind).toBe("confirmation_required");
-    if (required.kind !== "confirmation_required") return;
+    if (required?.kind !== "confirmation_required")
+      throw new Error("it did not ask");
     expect(required.purpose.kind).toBe("workspace_close");
-    // The question is on screen and nothing has been closed.
     expect(driver.drainEffects()).toHaveLength(0);
 
     driver.dispatch({
-      type: "confirm_close_workspace",
+      kind: "confirm_close_workspace",
       confirmationId: CONFIRM,
     });
     driver.settle();
@@ -1066,23 +1028,16 @@ describe("closing a workspace", () => {
   it("refuses a confirmed close, stopping nothing, once the Workspace is the Orchestrator's", () => {
     const driver = inProject();
     driver.dispatch(closeIntent());
-    const inspect = driver.drainEffects()[0];
-    if (inspect?.kind !== "inspect_workspace") throw new Error("unexpected");
-    driver.accept({
-      type: "workspace_inspection_completed",
-      token: inspect.token,
-      workspaceId: WS_A,
-      inspection: {
-        ...CLEAN_INSPECTION,
-        unsavedEditors: unsavedEditors(["main.ts"]),
-      },
+    driver.answer(driver.drainEffects()[0], {
+      ...CLEAN_INSPECTION,
+      unsavedEditors: unsavedEditors(["main.ts"]),
     });
     const { root } = driver.coordinator.model.workspace(WS_A)!;
-    driver.dispatch({ type: "orchestrator_root_resolved", root });
+    driver.dispatch({ kind: "orchestrator_root_resolved", root });
     driver.drainEffects();
     expect(() =>
       driver.dispatch({
-        type: "confirm_close_workspace",
+        kind: "confirm_close_workspace",
         confirmationId: CONFIRM,
       }),
     ).toThrow(NamedFailure);
@@ -1091,30 +1046,18 @@ describe("closing a workspace", () => {
 
   for (const worktree of ["remove", "remove-anyway"] as const) {
     it(`asks about unsaved editors before a "${worktree}" close touches the worktree`, () => {
-      // A clean worktree is removed without a question of its own, and a
-      // dirty one has had its three-way sheet answered; either way, the
-      // unsaved editors are still asked about, and nothing — the worktree
-      // above all — is acted on until that is answered.
       const driver = inProject();
       driver.dispatch(closeIntent(worktree));
-      const inspect = driver.drainEffects()[0];
-      if (inspect.kind !== "inspect_workspace") throw new Error("unexpected");
-      const required = driver.accept({
-        type: "workspace_inspection_completed",
-        token: inspect.token,
-        workspaceId: WS_A,
-        inspection: {
-          ...CLEAN_INSPECTION,
-          unsavedEditors: unsavedEditors(["Untitled-1"]),
-        },
+      const required = driver.answer(driver.drainEffects()[0], {
+        ...CLEAN_INSPECTION,
+        unsavedEditors: unsavedEditors(["Untitled-1"]),
       });
       expect(required?.kind).toBe("confirmation_required");
-      // Cancel is this question never being answered: no step has run.
       expect(driver.drainEffects()).toHaveLength(0);
       expect(driver.coordinator.snapshot().workspaces).toHaveLength(2);
 
       driver.dispatch({
-        type: "confirm_close_workspace",
+        kind: "confirm_close_workspace",
         confirmationId: CONFIRM,
       });
       const close = driver.drainEffects()[0];
@@ -1127,16 +1070,9 @@ describe("closing a workspace", () => {
     it(`tells the question that the close will "${worktree}" the worktree`, () => {
       const driver = inProject();
       driver.dispatch(closeIntent(worktree));
-      const inspect = driver.drainEffects()[0];
-      if (inspect.kind !== "inspect_workspace") throw new Error("unexpected");
-      const required = driver.accept({
-        type: "workspace_inspection_completed",
-        token: inspect.token,
-        workspaceId: WS_A,
-        inspection: {
-          ...CLEAN_INSPECTION,
-          unsavedEditors: unsavedEditors(["Untitled-1"]),
-        },
+      const required = driver.answer(driver.drainEffects()[0], {
+        ...CLEAN_INSPECTION,
+        unsavedEditors: unsavedEditors(["Untitled-1"]),
       });
       if (required?.kind !== "confirmation_required") {
         throw new Error("unexpected");
@@ -1154,18 +1090,14 @@ describe("closing a workspace", () => {
     driver.dispatch(closeIntent());
     // Being inspected.
     expect(driver.coordinator.closeUnderway(WS_A)).toBe(true);
-    const inspect = driver.drainEffects()[0];
-    if (inspect.kind !== "inspect_workspace") throw new Error("unexpected");
-    driver.accept({
-      type: "workspace_inspection_completed",
-      token: inspect.token,
-      workspaceId: WS_A,
-      inspection: { ...CLEAN_INSPECTION, agents: busy(1) },
+    driver.answer(driver.drainEffects()[0], {
+      ...CLEAN_INSPECTION,
+      agents: busy(1),
     });
     // The question is the person's now: nothing is under way until they answer.
     expect(driver.coordinator.closeUnderway(WS_A)).toBe(false);
     driver.dispatch({
-      type: "confirm_close_workspace",
+      kind: "confirm_close_workspace",
       confirmationId: CONFIRM,
     });
     expect(driver.coordinator.closeUnderway(WS_A)).toBe(true);
@@ -1176,16 +1108,11 @@ describe("closing a workspace", () => {
   it("changes nothing when the question is left unanswered", () => {
     const driver = inProject();
     driver.dispatch(closeIntent());
-    const inspect = driver.drainEffects()[0];
-    if (inspect.kind !== "inspect_workspace") throw new Error("unexpected");
-    driver.accept({
-      type: "workspace_inspection_completed",
-      token: inspect.token,
-      workspaceId: WS_A,
-      inspection: { ...CLEAN_INSPECTION, agents: busy(1) },
+    driver.answer(driver.drainEffects()[0], {
+      ...CLEAN_INSPECTION,
+      agents: busy(1),
     });
-    // Cancel is the sheet closing itself: the confirmation is simply never
-    // answered. The Workspace is exactly where it was, and no step has run.
+    // Cancel is the confirmation never being answered.
     expect(driver.drainEffects()).toHaveLength(0);
     const workspace = driver.coordinator.snapshot().workspaces[1];
     expect(workspace).toBeDefined();
@@ -1193,9 +1120,6 @@ describe("closing a workspace", () => {
   });
 
   it("closes a workspace whose Agents are all idle, and stops them with it", () => {
-    // What the inspection reports is `agentsInspection`'s answer, and idle
-    // Agents are not a reason to ask anything. Nothing is asked, and the
-    // close takes them with it.
     const driver = inProject();
     createsCodex(driver);
     driver.settle();
@@ -1207,9 +1131,7 @@ describe("closing a workspace", () => {
   });
 
   it("closes a workspace whose Agent was killed from outside", () => {
-    // The Agents step reports success because its session is already gone —
-    // which is the state it was trying to reach. The row, and the Agent on
-    // it, go with the close: "already gone" is not a reason to stop.
+    // The Agents step reports success because its session is already gone.
     const driver = inProject();
     createsCodex(driver);
     driver.settle();
@@ -1218,7 +1140,7 @@ describe("closing a workspace", () => {
     const close = driver.drainEffects()[0];
     if (close?.kind !== "close_workspace") throw new Error("unexpected");
     driver.accept({
-      type: "workspace_close_completed",
+      kind: "workspace_close_completed",
       token: close.token,
       workspaceId: WS_A,
       result: { kind: "closed" },
@@ -1234,11 +1156,60 @@ describe("closing a workspace", () => {
     );
   });
 
+  it("asks what to do about the person's close that failed, and the answer closes by force", () => {
+    const driver = inProject();
+    driver.settle();
+    driver.dispatch({
+      kind: "request_close_workspace",
+      workspaceId: WS_A,
+      worktree: "keep",
+      byPerson: true,
+    });
+    driver.answer(driver.drainEffects()[0]);
+    const close = driver.drainEffects()[0];
+    if (close?.kind !== "close_workspace") throw new Error("unexpected");
+    expect(close.force).toBe(false);
+    driver.drainErrors();
+    const asked = driver.accept({
+      kind: "workspace_close_completed",
+      token: close.token,
+      workspaceId: WS_A,
+      result: {
+        kind: "failed",
+        step: "terminal",
+        diagnostic: "close_terminal_unknown",
+      },
+    });
+    expect(asked).toMatchObject({
+      kind: "confirmation_required",
+      purpose: {
+        kind: "workspace_close",
+        worktree: "keep",
+        failed: expect.stringContaining(
+          "ターミナルの状態を確認できませんでした。",
+        ) as unknown,
+      },
+    });
+    // The question says it.
+    expect(driver.drainErrors()).toEqual([]);
+    driver.dispatch({
+      kind: "confirm_close_workspace",
+      confirmationId: CONFIRM,
+    });
+    const forced = driver
+      .drainEffects()
+      .filter((effect) => effect.kind === "close_workspace");
+    expect(forced).toMatchObject([{ force: true, worktree: "keep" }]);
+    for (const effect of forced) driver.answer(effect);
+    driver.settle();
+    expect(driver.coordinator.snapshot().workspaces).toHaveLength(1);
+  });
+
   it("names the step and the cause when one fails, and keeps the row", () => {
     const { driver, effect } = atTheFirstStep();
     driver.drainErrors();
     driver.accept({
-      type: "workspace_close_completed",
+      kind: "workspace_close_completed",
       token: effect.token,
       workspaceId: WS_A,
       result: {
@@ -1255,12 +1226,7 @@ describe("closing a workspace", () => {
       step: "agents",
       diagnostic: "close_agents_unknown",
     });
-    // Open, not a third state: the folder is there and the Workspace is in
-    // the list. Only the close has anything to say.
     expect(workspace.state).toEqual({ kind: "available" });
-    // Not a port that would not answer. It used to be raised as one, and the
-    // page drew "the native app shell is unavailable" over a workspace whose
-    // agents simply could not be confirmed stopped.
     const errors = driver.drainErrors();
     expect(errors).toHaveLength(1);
     expect(errors[0].wire.code).toBe("workspace_close_failed");
@@ -1271,11 +1237,9 @@ describe("closing a workspace", () => {
   });
 
   it("succeeds on the next attempt once the cause is gone", () => {
-    // Nothing is resumed and nothing is remembered: the same close runs the
-    // same steps, and the ones that finished last time find themselves done.
     const { driver, effect } = atTheFirstStep();
     driver.accept({
-      type: "workspace_close_completed",
+      kind: "workspace_close_completed",
       token: effect.token,
       workspaceId: WS_A,
       result: {
@@ -1295,7 +1259,7 @@ describe("closing a workspace", () => {
   it("clears a previous failure when the next close starts", () => {
     const { driver, effect } = atTheFirstStep();
     driver.accept({
-      type: "workspace_close_completed",
+      kind: "workspace_close_completed",
       token: effect.token,
       workspaceId: WS_A,
       result: {
@@ -1317,7 +1281,7 @@ describe("closing a workspace", () => {
     expect(
       errorCode(() =>
         driver.dispatch({
-          type: "confirm_close_workspace",
+          kind: "confirm_close_workspace",
           confirmationId: CONFIRM,
         }),
       ),
@@ -1360,10 +1324,9 @@ describe("launching an agent", () => {
     const workspace = driver.coordinator.snapshot().workspaces[1];
     expect(workspace?.agents[0]?.meta).toEqual({ purpose: "delivery" });
     // One of DevHub's own from the start: it never had a tab.
-    expect(workspace?.terminalLayout).toBeUndefined();
+    expect(workspace?.layout).toBeUndefined();
   });
 
-  /** An Agent asked for in WS_A, up to its launch. */
   function launching(focus?: "none") {
     const driver = inProject();
     createsCodex(driver, { ...(focus === undefined ? {} : { focus }) });
@@ -1387,7 +1350,7 @@ describe("launching an agent", () => {
       blank: true,
     });
     driver.dispatch({
-      type: "agent_launch_step",
+      kind: "agent_launch_step",
       agentId: AG_A,
       step: "connecting",
     });
@@ -1403,21 +1366,14 @@ describe("launching an agent", () => {
 
   it("keeps an Agent the person asked for when its launch fails, saying why", () => {
     const { driver, launch, agent } = launching();
-    let refusal: unknown;
-    try {
-      driver.accept({
-        type: "agent_launch_completed",
-        token: launch.token,
-        agentId: AG_A,
-        result: {
-          kind: "failed",
+    const refusal = thrownBy(
+      () =>
+        driver.failLaunch(launch, {
           code: "agent_runtime_unavailable",
           reason: bothRead("tmux did not start."),
-        },
-      });
-    } catch (error) {
-      refusal = error;
-    }
+        }),
+      Error,
+    );
     expect(agent()?.launch).toEqual({ kind: "failed" });
     expect(agent()?.failure).toMatchObject({
       code: "agent_runtime_unavailable",
@@ -1436,17 +1392,10 @@ describe("launching an agent", () => {
 
   it("launches one that failed again, on its profile as it is now, and once", () => {
     const { driver, launch, agent } = launching();
-    const retry = { type: "retry_agent_launch", agentId: AG_A } as const;
+    const retry = { kind: "retry_agent_launch", agentId: AG_A } as const;
     // Under way: there is nothing to try again.
     expect(driver.dispatch(retry).kind).toBe("noop");
-    expect(() =>
-      driver.accept({
-        type: "agent_launch_completed",
-        token: launch.token,
-        agentId: AG_A,
-        result: { kind: "failed", code: "agent_runtime_unavailable" },
-      }),
-    ).toThrow(NamedFailure);
+    expect(() => driver.failLaunch(launch)).toThrow(NamedFailure);
     driver.drainEffects();
     expect(driver.dispatch(retry).kind).toBe("deferred");
     expect(agent()?.launch).toMatchObject({ kind: "under_way" });
@@ -1463,14 +1412,7 @@ describe("launching an agent", () => {
   it("saves one that failed, which stays without ever having started", () => {
     const { driver, launch } = launching();
     driver.drainEffects();
-    expect(() =>
-      driver.accept({
-        type: "agent_launch_completed",
-        token: launch.token,
-        agentId: AG_A,
-        result: { kind: "failed", code: "agent_runtime_unavailable" },
-      }),
-    ).toThrow(NamedFailure);
+    expect(() => driver.failLaunch(launch)).toThrow(NamedFailure);
     expect(driver.drainEffects().map((one) => one.kind)).toEqual([
       "persist_state",
     ]);
@@ -1496,7 +1438,7 @@ describe("launching an agent", () => {
       failure: { code: "not_started" },
     });
     expect(
-      driver.dispatch({ type: "retry_agent_launch", agentId: AG_A }).kind,
+      driver.dispatch({ kind: "retry_agent_launch", agentId: AG_A }).kind,
     ).toBe("deferred");
     // Tried in this run, it is under way: how that ends is this run's to say.
     expect(agent()?.failure).toBeUndefined();
@@ -1518,7 +1460,7 @@ describe("launching an agent", () => {
     const { driver, launch } = launching();
     // Nothing it is doing is cut off, so nothing is asked.
     expect(
-      driver.dispatch({ type: "request_close_agent", agentId: AG_A }).kind,
+      driver.dispatch({ kind: "request_close_agent", agentId: AG_A }).kind,
     ).toBe("deferred");
     const stop = driver
       .drainEffects()
@@ -1526,17 +1468,16 @@ describe("launching an agent", () => {
     if (stop === undefined) throw new Error("unexpected");
     driver.answer(stop);
     expect(driver.coordinator.snapshot().workspaces[1].agents).toEqual([]);
-    let refusal: unknown;
-    try {
-      driver.accept({
-        type: "agent_launch_completed",
-        token: launch.token,
-        agentId: AG_A,
-        result: { kind: "closed" },
-      });
-    } catch (error) {
-      refusal = error;
-    }
+    const refusal = thrownBy(
+      () =>
+        driver.accept({
+          kind: "agent_launch_completed",
+          token: launch.token,
+          agentId: AG_A,
+          result: { kind: "closed" },
+        }),
+      Error,
+    );
     expect(errorWire(refusal)).toMatchObject({
       code: "request_refused",
       reported: true,
@@ -1552,14 +1493,7 @@ describe("launching an agent", () => {
       agentId: AG_A,
     });
     expect(driver.coordinator.hasOwnTime(id)).toBe(true);
-    expect(() =>
-      driver.accept({
-        type: "agent_launch_completed",
-        token: launch.token,
-        agentId: AG_A,
-        result: { kind: "failed", code: "agent_runtime_unavailable" },
-      }),
-    ).toThrow(NamedFailure);
+    expect(() => driver.failLaunch(launch)).toThrow(NamedFailure);
     expect(agent()?.launch).toEqual({ kind: "failed" });
   });
 
@@ -1571,17 +1505,7 @@ describe("launching an agent", () => {
     for (const kept of [true, false]) {
       const { driver, launch, agent } = launching("none");
       if (kept) driver.coordinator.launchAnswered(AG_A);
-      let refusal: unknown;
-      try {
-        driver.accept({
-          type: "agent_launch_completed",
-          token: launch.token,
-          agentId: AG_A,
-          result: { kind: "failed", ...failure },
-        });
-      } catch (error) {
-        refusal = error;
-      }
+      const refusal = thrownBy(() => driver.failLaunch(launch, failure), Error);
       expect(errorWire(refusal)).toMatchObject({
         code: "request_refused",
         detail: failure.reason.shown,
@@ -1593,16 +1517,9 @@ describe("launching an agent", () => {
 
   it("leaves no Agent of a launch a program asked for, and ends what there is of it", () => {
     const { driver, launch } = launching("none");
-    expect(
-      errorCode(() =>
-        driver.accept({
-          type: "agent_launch_completed",
-          token: launch.token,
-          agentId: AG_A,
-          result: { kind: "failed", code: "agent_runtime_unavailable" },
-        }),
-      ),
-    ).toBe("agent_runtime_unavailable");
+    expect(errorCode(() => driver.failLaunch(launch))).toBe(
+      "agent_runtime_unavailable",
+    );
     expect(driver.coordinator.snapshot().workspaces[1].agents).toHaveLength(0);
     expect(driver.drainEffects()).toContainEqual(
       expect.objectContaining({ kind: "close_agent", agentId: AG_A }),
@@ -1622,24 +1539,20 @@ describe("an operation a port could not carry out", () => {
     const resolve = driver.drainEffects()[0];
     if (resolve?.kind !== "resolve_agent_profile")
       throw new Error("unexpected");
-    let refusal: unknown;
-    try {
-      driver.accept({
-        type: "operation_failed",
-        token: resolve.token,
-        failure: REPORTED,
-      });
-    } catch (error) {
-      refusal = error;
-    }
-    // In the words it was drawn in at its subject.
+    const refusal = thrownBy(
+      () =>
+        driver.accept({
+          kind: "operation_failed",
+          token: resolve.token,
+          failure: REPORTED,
+        }),
+      Error,
+    );
     expect(errorWire(refusal)).toEqual(REPORTED);
   });
 });
 
 describe("a refusal the coordinator throws", () => {
-  // Whoever catches the throw decides where it is drawn. Emitting it as well
-  // was a second route: main drew the event and the catch drew the throw.
   it("is not also emitted as an error event", () => {
     const driver = inProject();
     createsCodex(driver);
@@ -1648,7 +1561,7 @@ describe("a refusal the coordinator throws", () => {
       throw new Error("unexpected");
     expect(() =>
       driver.accept({
-        type: "profile_resolution_completed",
+        kind: "profile_resolution_completed",
         token: resolve.token,
         workspaceId: WS_A,
         result: {
@@ -1659,7 +1572,7 @@ describe("a refusal the coordinator throws", () => {
       }),
     ).toThrow(NamedFailure);
     expect(() =>
-      driver.dispatch({ type: "request_close_agent", agentId: AG_A }),
+      driver.dispatch({ kind: "request_close_agent", agentId: AG_A }),
     ).toThrow(NamedFailure);
     expect(driver.drainErrors()).toEqual([]);
   });
@@ -1672,21 +1585,20 @@ describe("a profile that could not be resolved", () => {
     const resolve = driver.drainEffects()[0];
     if (resolve?.kind !== "resolve_agent_profile")
       throw new Error("unexpected");
-    let refusal: unknown;
-    try {
-      driver.accept({
-        type: "profile_resolution_completed",
-        token: resolve.token,
-        workspaceId: WS_A,
-        result: {
-          kind: "failed",
-          code: "agent_profile_unavailable",
-          reason: bothRead("codex was not found in /usr/bin:/bin."),
-        },
-      });
-    } catch (error) {
-      refusal = error;
-    }
+    const refusal = thrownBy(
+      () =>
+        driver.accept({
+          kind: "profile_resolution_completed",
+          token: resolve.token,
+          workspaceId: WS_A,
+          result: {
+            kind: "failed",
+            code: "agent_profile_unavailable",
+            reason: bothRead("codex was not found in /usr/bin:/bin."),
+          },
+        }),
+      Error,
+    );
     expect(errorWire(refusal)).toMatchObject({
       code: "agent_profile_unavailable",
       summary: "このプロファイルからエージェントを起動できませんでした。",
@@ -1695,8 +1607,6 @@ describe("a profile that could not be resolved", () => {
     expect(driver.coordinator.model.workspace(WS_A)?.canCreateAgent).toBe(true);
     createsCodex(driver);
     expect(driver.drainEffects()[0]?.kind).toBe("resolve_agent_profile");
-    // A model chosen for the launch goes to main with the profile, which
-    // puts it in the snapshot's arguments (`agentModel.ts`).
     createsCodex(driver, { model: { name: "haiku", chosen: true } });
     const chosen = driver.drainEffects()[0];
     if (chosen?.kind !== "resolve_agent_profile") throw new Error("unexpected");
@@ -1705,7 +1615,6 @@ describe("a profile that could not be resolved", () => {
 });
 
 describe("restarting an Agent's session", () => {
-  /** A `presentation` Agent AG_A in WS_A, read as `status`, asked to restart. */
   function restarting(
     status: "idle" | "working" | "background" | "waiting" | "error" | "unknown",
     failure?: AgentFailureCode,
@@ -1722,7 +1631,7 @@ describe("restarting an Agent's session", () => {
     );
     return {
       driver,
-      asked: () => driver.dispatch({ type: "restart_agent", agentId: AG_A }),
+      asked: () => driver.dispatch({ kind: "restart_agent", agentId: AG_A }),
     };
   }
 
@@ -1736,7 +1645,7 @@ describe("restarting an Agent's session", () => {
     expect(restart.agentId).toBe(AG_A);
     expect(
       driver.accept({
-        type: "agent_restart_completed",
+        kind: "agent_restart_completed",
         token: restart.token,
         agentId: AG_A,
       }),
@@ -1754,16 +1663,13 @@ describe("restarting an Agent's session", () => {
     });
     expect(() =>
       driver.dispatch({
-        type: "confirm_restart_agent",
+        kind: "confirm_restart_agent",
         confirmationId: CONFIRM,
       }),
     ).toThrow(NamedFailure);
     expect(driver.drainEffects()).toEqual([]);
   });
 
-  // A restart stops the CLI where it stands, as a stop does: the turn it is
-  // in, the question it is holding, the subagents and background tasks it
-  // started all stop with it. So it is asked about exactly when a stop is.
   for (const status of [
     "working",
     "background",
@@ -1786,8 +1692,8 @@ describe("restarting an Agent's session", () => {
     const { driver } = restarting("idle");
     const { model } = driver.coordinator;
     const close = () =>
-      driver.dispatch({ type: "request_close_agent", agentId: AG_A }).kind;
-    driver.dispatch({ type: "agents_written", agentIds: new Set([AG_A]) });
+      driver.dispatch({ kind: "request_close_agent", agentId: AG_A }).kind;
+    driver.dispatch({ kind: "agents_written", agentIds: new Set([AG_A]) });
     expect(model.agent(AG_A)!.draftEnds).toBe(true);
     expect(close()).toBe("confirmation_required");
     model.setAgentSession(AG_A, sessionId("s1"));
@@ -1805,7 +1711,7 @@ describe("restarting an Agent's session", () => {
       const agent = driver.coordinator.model.agent(AG_A)!;
       agent.observe({ ...agent.reading, ...ahead });
       expect(
-        driver.dispatch({ type: "request_close_agent", agentId: AG_A }),
+        driver.dispatch({ kind: "request_close_agent", agentId: AG_A }),
       ).toMatchObject({
         kind: "confirmation_required",
         purpose: { kind: "agent_close", agentId: AG_A },
@@ -1821,12 +1727,12 @@ describe("restarting an Agent's session", () => {
     expect(
       errorCode(() =>
         driver.dispatch({
-          type: "confirm_close_agent",
+          kind: "confirm_close_agent",
           confirmationId: CONFIRM,
         }),
       ),
     ).toBe("invalid_intent");
-    driver.dispatch({ type: "confirm_restart_agent", confirmationId: CONFIRM });
+    driver.dispatch({ kind: "confirm_restart_agent", confirmationId: CONFIRM });
     expect(driver.drainEffects()).toMatchObject([
       { kind: "restart_agent", agentId: AG_A },
     ]);
@@ -1835,13 +1741,13 @@ describe("restarting an Agent's session", () => {
   it("lets go of its question when the Agent it is about exits", () => {
     const { driver, asked } = restarting("working");
     asked();
-    driver.dispatch({ type: "reconcile_agents", machine: THIS_MACHINE });
+    driver.dispatch({ kind: "reconcile_agents", machine: THIS_MACHINE });
     const round = driver
       .drainEffects()
       .find((effect) => effect.kind === "reconcile_agents");
     if (round?.kind !== "reconcile_agents") throw new Error("unexpected");
     driver.accept({
-      type: "agents_reconciled",
+      kind: "agents_reconciled",
       token: round.token,
       reconciliation: { observations: [], exited: [AG_A] },
     });
@@ -1849,17 +1755,13 @@ describe("restarting an Agent's session", () => {
     expect(
       errorCode(() =>
         driver.dispatch({
-          type: "confirm_restart_agent",
+          kind: "confirm_restart_agent",
           confirmationId: CONFIRM,
         }),
       ),
     ).toBe("invalid_intent");
   });
 
-  // A switch of profile is the same restart from another profile of the
-  // same CLI: the Agent, its pane and its
-  // conversation stay; the model holds the profile before the CLI is
-  // started again, and writes it down once the CLI runs.
   it("switches an idle Agent's profile as its restart starts, and writes it down once done", () => {
     const { driver } = restarting("idle");
     const work = AgentProfile.create(
@@ -1869,7 +1771,7 @@ describe("restarting an Agent's session", () => {
       "codex",
     );
     expect(
-      driver.dispatch({ type: "restart_agent", agentId: AG_A, profile: work }),
+      driver.dispatch({ kind: "restart_agent", agentId: AG_A, profile: work }),
     ).toMatchObject({ kind: "deferred" });
     const agent = driver.coordinator.model.agent(AG_A)!;
     expect(agent.profile.id).toBe("codex-work");
@@ -1880,7 +1782,7 @@ describe("restarting an Agent's session", () => {
     if (restart.kind !== "restart_agent") throw new Error("unexpected");
     expect(
       driver.accept({
-        type: "agent_restart_completed",
+        kind: "agent_restart_completed",
         token: restart.token,
         agentId: AG_A,
       }),
@@ -1900,13 +1802,13 @@ describe("restarting an Agent's session", () => {
       "codex",
     );
     expect(
-      driver.dispatch({ type: "restart_agent", agentId: AG_A, profile: work }),
+      driver.dispatch({ kind: "restart_agent", agentId: AG_A, profile: work }),
     ).toMatchObject({
       kind: "confirmation_required",
       purpose: { kind: "agent_restart", agentId: AG_A },
     });
     expect(driver.coordinator.model.agent(AG_A)?.profile.id).toBe("codex");
-    driver.dispatch({ type: "confirm_restart_agent", confirmationId: CONFIRM });
+    driver.dispatch({ kind: "confirm_restart_agent", confirmationId: CONFIRM });
     expect(driver.coordinator.model.agent(AG_A)?.profile.id).toBe("codex-work");
     expect(driver.drainEffects()).toMatchObject([
       { kind: "restart_agent", agentId: AG_A },
@@ -1917,7 +1819,7 @@ describe("restarting an Agent's session", () => {
     const { driver } = restarting("idle");
     expect(() =>
       driver.dispatch({
-        type: "restart_agent",
+        kind: "restart_agent",
         agentId: AG_A,
         profile: claude,
       }),
@@ -1936,21 +1838,21 @@ describe("restarting an Agent's session", () => {
     addRunningAgent(driver.coordinator.model, WS_A, AG_A, mine);
     driver.coordinator.model.setAgentStatus(AG_A, "unknown", undefined);
     expect(
-      driver.dispatch({ type: "restart_agent", agentId: AG_A }),
+      driver.dispatch({ kind: "restart_agent", agentId: AG_A }),
     ).toMatchObject({
       kind: "confirmation_required",
       purpose: { kind: "agent_restart", agentId: AG_A },
     });
     driver.drainEffects();
-    driver.dispatch({ type: "confirm_restart_agent", confirmationId: CONFIRM });
+    driver.dispatch({ kind: "confirm_restart_agent", confirmationId: CONFIRM });
     expect(driver.drainEffects()).toMatchObject([
       { kind: "restart_agent", agentId: AG_A },
     ]);
   });
 
-  // A case seen in use: the CLI said it was signed out, the person signed in
-  // in a terminal, and Restart Session (or the pane's Try again) is the way
-  // on. The CLI takes no turn and runs nothing, so nothing is asked.
+  // The CLI said it was signed out, the person signed in in a terminal, and
+  // Restart Session (or the pane's Try again) is the way on. The CLI takes no
+  // turn and runs nothing, so nothing is asked.
   for (const failure of [
     "conversation_not_signed_in",
     "conversation_refused",
@@ -1969,12 +1871,7 @@ describe("restarting an Agent's session", () => {
       "error",
       "conversation_protocol_mismatch",
     );
-    let refusal: unknown;
-    try {
-      asked();
-    } catch (error) {
-      refusal = error;
-    }
+    const refusal = thrownBy(asked, Error);
     expect(refusal).toBeInstanceOf(NamedFailure);
     expect((refusal as NamedFailure).wire.detail).toMatch(
       /再起動しても同じところで止まります/,
@@ -1991,7 +1888,7 @@ describe("a launch the Agent port refused", () => {
   } {
     const driver = inProject();
     driver.dispatch({
-      type: "create_agent",
+      kind: "create_agent",
       workspaceId: WS_A,
       profileId: profile.id,
     });
@@ -1999,7 +1896,7 @@ describe("a launch the Agent port refused", () => {
     if (resolve?.kind !== "resolve_agent_profile")
       throw new Error("unexpected");
     driver.accept({
-      type: "profile_resolution_completed",
+      kind: "profile_resolution_completed",
       token: resolve.token,
       workspaceId: WS_A,
       result: { kind: "resolved", profile },
@@ -2017,21 +1914,14 @@ describe("a launch the Agent port refused", () => {
     const { driver, next } = requested(codex);
     const launch = launched(next);
     if (launch.kind !== "launch_agent") throw new Error("unexpected");
-    let refusal: unknown;
-    try {
-      driver.accept({
-        type: "agent_launch_completed",
-        token: launch.token,
-        agentId: AG_A,
-        result: {
-          kind: "failed",
+    const refusal = thrownBy(
+      () =>
+        driver.failLaunch(launch, {
           code: "agent_profile_unavailable",
           reason: bothRead("GUI mode is not available yet."),
-        },
-      });
-    } catch (error) {
-      refusal = error;
-    }
+        }),
+      Error,
+    );
     const wire = errorWire(refusal);
     expect(wire.code).toBe("agent_profile_unavailable");
     expect(wire.detail).toBe("GUI mode is not available yet.");
@@ -2045,7 +1935,6 @@ describe("a launch the Agent port refused", () => {
 });
 
 describe("stopping an agent", () => {
-  /** A driver with one Agent in one workspace, reported as `status`. */
   function withAgent(
     status: "idle" | "working" | "background" | "unknown",
   ): Driver {
@@ -2053,7 +1942,7 @@ describe("stopping an agent", () => {
     createsCodex(driver);
     driver.settle();
     if (status !== "unknown") {
-      driver.dispatch({ type: "reconcile_agents", machine: THIS_MACHINE });
+      driver.dispatch({ kind: "reconcile_agents", machine: THIS_MACHINE });
       const effect = driver
         .drainEffects()
         .find((candidate) => candidate.kind === "reconcile_agents");
@@ -2061,7 +1950,7 @@ describe("stopping an agent", () => {
         throw new Error("the coordinator did not ask for a reconcile");
       }
       driver.accept({
-        type: "agents_reconciled",
+        kind: "agents_reconciled",
         token: effect.token,
         reconciliation: {
           observations: [
@@ -2084,7 +1973,7 @@ describe("stopping an agent", () => {
   it("stops an idle Agent where it stands, with no question", () => {
     const driver = withAgent("idle");
     const outcome = driver.dispatch({
-      type: "request_close_agent",
+      kind: "request_close_agent",
       agentId: AG_A,
     });
     expect(outcome.kind).not.toBe("confirmation_required");
@@ -2102,21 +1991,18 @@ describe("stopping an agent", () => {
   it("asks before stopping an Agent that is working", () => {
     const driver = withAgent("working");
     const required = driver.dispatch({
-      type: "request_close_agent",
+      kind: "request_close_agent",
       agentId: AG_A,
     });
     expect(required.kind).toBe("confirmation_required");
     expect(driver.drainEffects()).toEqual([]);
-    // Cancelling is not answering: the Agent is still there.
     expect(driver.coordinator.snapshot().workspaces[1].agents).toHaveLength(1);
   });
 
-  // Its turn is over, but stopping it stops the commands and subagents it
-  // left working in the background.
   it("asks before stopping an Agent whose background tasks are still working", () => {
     const driver = withAgent("background");
     expect(
-      driver.dispatch({ type: "request_close_agent", agentId: AG_A }).kind,
+      driver.dispatch({ kind: "request_close_agent", agentId: AG_A }).kind,
     ).toBe("confirmation_required");
     expect(driver.drainEffects()).toEqual([]);
   });
@@ -2124,7 +2010,7 @@ describe("stopping an agent", () => {
   it("asks about an Agent nobody has read, because not knowing is not idle", () => {
     const driver = withAgent("unknown");
     expect(
-      driver.dispatch({ type: "request_close_agent", agentId: AG_A }).kind,
+      driver.dispatch({ kind: "request_close_agent", agentId: AG_A }).kind,
     ).toBe("confirmation_required");
     expect(driver.drainEffects()).toEqual([]);
   });
@@ -2135,43 +2021,46 @@ describe("stopping an agent", () => {
     driver.settle();
 
     const required = driver.dispatch({
-      type: "request_close_agent",
+      kind: "request_close_agent",
       agentId: AG_A,
     });
     expect(required.kind).toBe("confirmation_required");
 
-    driver.dispatch({ type: "confirm_close_agent", confirmationId: CONFIRM });
+    driver.dispatch({ kind: "confirm_close_agent", confirmationId: CONFIRM });
     driver.settle();
     expect(driver.coordinator.snapshot().workspaces[1].agents).toHaveLength(0);
   });
 
-  it("keeps an Agent whose close failed, to be closed again, and refuses it in the port's own words", () => {
+  it("keeps an Agent whose close failed, to be closed again, and refuses one nobody can be asked about in the port's own words", () => {
     const driver = inProject();
     createsCodex(driver);
     driver.settle();
-    driver.dispatch({ type: "request_close_agent", agentId: AG_A });
-    driver.dispatch({ type: "confirm_close_agent", confirmationId: CONFIRM });
+    driver.dispatch({
+      kind: "request_close_agent",
+      agentId: AG_A,
+      unasked: true,
+    });
+    driver.dispatch({ kind: "confirm_close_agent", confirmationId: CONFIRM });
     const stop = driver
       .drainEffects()
       .find((effect) => effect.kind === "close_agent");
     if (!stop || stop.kind !== "close_agent") throw new Error("unexpected");
-    let refusal: unknown;
-    try {
-      driver.accept({
-        type: "agent_close_completed",
-        token: stop.token,
-        agentId: AG_A,
-        result: {
-          kind: "failed",
-          code: "tmux_command_timed_out",
-          reason: bothRead(
-            "tmux did not answer kill-session within 5 seconds.",
-          ),
-        },
-      });
-    } catch (error) {
-      refusal = error;
-    }
+    const refusal = thrownBy(
+      () =>
+        driver.accept({
+          kind: "agent_close_completed",
+          token: stop.token,
+          agentId: AG_A,
+          result: {
+            kind: "failed",
+            code: "tmux_command_timed_out",
+            reason: bothRead(
+              "tmux did not answer kill-session within 5 seconds.",
+            ),
+          },
+        }),
+      Error,
+    );
     expect(errorWire(refusal)).toMatchObject({
       code: "tmux_command_timed_out",
       detail: "tmux did not answer kill-session within 5 seconds.",
@@ -2183,23 +2072,58 @@ describe("stopping an agent", () => {
       diagnostic: "cleanup_failed",
       detail: "tmux did not answer kill-session within 5 seconds.",
     });
-    // The same close, asked for again.
-    driver.dispatch({ type: "request_close_agent", agentId: AG_A });
-    driver.dispatch({ type: "confirm_close_agent", confirmationId: CONFIRM });
+    driver.dispatch({ kind: "request_close_agent", agentId: AG_A });
+    driver.dispatch({ kind: "confirm_close_agent", confirmationId: CONFIRM });
+    driver.settle();
+    expect(driver.coordinator.snapshot().workspaces[1].agents).toHaveLength(0);
+  });
+
+  it("asks what to do about the person's close that failed, and the answer closes by force", () => {
+    const driver = withAgent("idle");
+    driver.dispatch({ kind: "request_close_agent", agentId: AG_A });
+    const stop = driver
+      .drainEffects()
+      .find((effect) => effect.kind === "close_agent");
+    if (stop?.kind !== "close_agent") throw new Error("unexpected");
+    expect(stop.force).toBe(false);
+    const asked = driver.accept({
+      kind: "agent_close_completed",
+      token: stop.token,
+      agentId: AG_A,
+      result: {
+        kind: "failed",
+        code: "tmux_command_failed",
+        reason: bothRead("example.com に接続できません。"),
+      },
+    });
+    expect(asked).toMatchObject({
+      kind: "confirmation_required",
+      purpose: {
+        kind: "agent_close",
+        agentId: AG_A,
+        failed: expect.stringContaining(
+          "example.com に接続できません。",
+        ) as unknown,
+      },
+    });
+    driver.dispatch({ kind: "confirm_close_agent", confirmationId: CONFIRM });
+    const forced = driver
+      .drainEffects()
+      .filter((effect) => effect.kind === "close_agent");
+    expect(forced).toMatchObject([{ force: true }]);
+    for (const effect of forced) driver.answer(effect);
     driver.settle();
     expect(driver.coordinator.snapshot().workspaces[1].agents).toHaveLength(0);
   });
 
   it("refuses a second close while one runs, and keeps the one that runs", () => {
     const driver = withAgent("idle");
-    driver.dispatch({ type: "request_close_agent", agentId: AG_A });
+    driver.dispatch({ kind: "request_close_agent", agentId: AG_A });
     const close = driver.drainEffects();
-    let refusal: unknown;
-    try {
-      driver.dispatch({ type: "request_close_agent", agentId: AG_A });
-    } catch (error) {
-      refusal = error;
-    }
+    const refusal = thrownBy(
+      () => driver.dispatch({ kind: "request_close_agent", agentId: AG_A }),
+      Error,
+    );
     expect(errorWire(refusal)).toMatchObject({ code: "request_refused" });
     expect(driver.drainEffects()).toEqual([]);
     for (const effect of close) driver.answer(effect);
@@ -2220,21 +2144,20 @@ describe("an Agent that went while its launch was under way", () => {
       .drainEffects()
       .find((effect) => effect.kind === "close_agent");
     if (terminate?.kind !== "close_agent") throw new Error("unexpected");
-    let refusal: unknown;
-    try {
-      driver.accept({
-        type: "agent_close_completed",
-        token: terminate.token,
-        agentId: AG_A,
-        result: {
-          kind: "failed",
-          code: "tmux_command_failed",
-          reason: bothRead("tmux kill-session exited with status 1."),
-        },
-      });
-    } catch (error) {
-      refusal = error;
-    }
+    const refusal = thrownBy(
+      () =>
+        driver.accept({
+          kind: "agent_close_completed",
+          token: terminate.token,
+          agentId: AG_A,
+          result: {
+            kind: "failed",
+            code: "tmux_command_failed",
+            reason: bothRead("tmux kill-session exited with status 1."),
+          },
+        }),
+      Error,
+    );
     expect(errorWire(refusal)).toMatchObject({
       code: "tmux_command_failed",
       detail: "tmux kill-session exited with status 1.",
@@ -2242,27 +2165,19 @@ describe("an Agent that went while its launch was under way", () => {
   });
 });
 
-/**
- * A completion for a close this coordinator is not running.
- *
- * There is no separate bookkeeping to go missing any more — the pending
- * operation *is* the record — so this is what a stale or fabricated completion
- * meets. It used to invent "nothing has been closed yet" for a missing cleanup
- * entry, which on the failed path erased the count of Agents already stopped
- * and on the success path restarted the close from the beginning.
- */
+/** The pending operation *is* the record of a close. */
 describe("a close completion nobody is waiting for", () => {
   it("is a broken invariant, and says so instead of inventing one", () => {
     const { driver, effect } = atTheFirstStep();
     driver.accept({
-      type: "workspace_close_completed",
+      kind: "workspace_close_completed",
       token: effect.token,
       workspaceId: WS_A,
       result: { kind: "closed" },
     });
     expect(() =>
       driver.accept({
-        type: "workspace_close_completed",
+        kind: "workspace_close_completed",
         token: effect.token,
         workspaceId: WS_A,
         result: { kind: "closed" },
@@ -2274,11 +2189,11 @@ describe("a close completion nobody is waiting for", () => {
 describe("persistence", () => {
   it("reports a failed save as degraded rather than losing it", () => {
     const driver = new Driver();
-    driver.dispatch({ type: "resize_sidebar", width: 300 });
+    driver.dispatch({ kind: "resize_sidebar", width: 300 });
     const persist = driver.drainEffects()[0];
     if (persist.kind !== "persist_state") throw new Error("unexpected");
     const outcome = driver.accept({
-      type: "state_persistence_failed",
+      kind: "state_persistence_failed",
       token: persist.token,
       reason: "/state.json: permission was denied (EACCES)",
     });
@@ -2287,11 +2202,11 @@ describe("persistence", () => {
 
   it("says which file could not be saved and why", () => {
     const driver = new Driver();
-    driver.dispatch({ type: "resize_sidebar", width: 300 });
+    driver.dispatch({ kind: "resize_sidebar", width: 300 });
     const persist = driver.drainEffects()[0];
     if (persist.kind !== "persist_state") throw new Error("unexpected");
     driver.accept({
-      type: "state_persistence_failed",
+      kind: "state_persistence_failed",
       token: persist.token,
       reason: "/state.json: permission was denied (EACCES)",
     });
@@ -2309,11 +2224,10 @@ describe("persistence", () => {
 describe("what was emitted", () => {
   it("is handed over once, in the order it was emitted", () => {
     const { coordinator } = new Driver();
-    // The snapshot a coordinator starts with.
     expect(coordinator.take().map((event) => event.kind)).toEqual(["snapshot"]);
     coordinator.dispatchUser(
-      { type: "resize_sidebar", width: 300 },
-      operationId("550e8400-e29b-41d4-a716-4466554400f1"),
+      { kind: "resize_sidebar", width: 300 },
+      anOperationId("550e8400-e29b-41d4-a716-4466554400f1"),
     );
     expect(coordinator.take().map((event) => event.kind)).toEqual([
       "snapshot",
@@ -2326,27 +2240,19 @@ describe("what was emitted", () => {
 describe("detaching", () => {
   it("emits one detach effect and answers every later intent as detached", () => {
     const driver = new Driver();
-    driver.dispatch({ type: "quit" });
+    driver.dispatch({ kind: "quit" });
     expect(driver.drainEffects()).toEqual([{ kind: "detach", reason: "quit" }]);
-    const outcome = driver.dispatch({ type: "resize_sidebar", width: 300 });
+    const outcome = driver.dispatch({ kind: "resize_sidebar", width: 300 });
     expect(outcome.kind).toBe("detached");
     expect(driver.drainEffects()).toEqual([]);
   });
 });
 
-/**
- * A close that failed is the same close, asked for again.
- *
- * Nothing is resumed: there is no persisted midpoint and no memory of which
- * steps ran, because every step is idempotent and repeating one that finished
- * finds it done. The intent is the one the Sidebar's button sends the first
- * time, word for word.
- */
 describe("closing again after a close that failed", () => {
   it("starts from the beginning and finishes", () => {
     const { driver, effect } = atTheFirstStep();
     driver.accept({
-      type: "workspace_close_completed",
+      kind: "workspace_close_completed",
       token: effect.token,
       workspaceId: WS_A,
       result: {
@@ -2361,8 +2267,6 @@ describe("closing again after a close that failed", () => {
     );
 
     driver.dispatch(closeIntent());
-    // The same question first, then the same one act: a second attempt is not
-    // a different shape of close.
     const again = driver.drainEffects();
     expect(again.map((one) => one.kind)).toEqual(["inspect_workspace"]);
     for (const effect of again) driver.answer(effect);
@@ -2381,14 +2285,14 @@ describe("reconciling agents", () => {
 
   it("asks the provider about every agent at once", () => {
     const driver = withAgent();
-    driver.dispatch({ type: "reconcile_agents", machine: THIS_MACHINE });
+    driver.dispatch({ kind: "reconcile_agents", machine: THIS_MACHINE });
     expect(driver.drainEffects().map((effect) => effect.kind)).toEqual([
       "reconcile_agents",
     ]);
   });
 
   function reconcileToken(driver: Driver): OperationToken {
-    driver.dispatch({ type: "reconcile_agents", machine: THIS_MACHINE });
+    driver.dispatch({ kind: "reconcile_agents", machine: THIS_MACHINE });
     const effect = driver.drainEffects()[0];
     if (effect.kind !== "reconcile_agents") {
       throw new Error("the coordinator did not ask for a reconcile");
@@ -2398,14 +2302,12 @@ describe("reconciling agents", () => {
 
   it("keeps two machines' rounds apart, so neither is stale on arrival", () => {
     // Two machines reconcile on two cadences over two tmux servers, so their
-    // rounds overlap by design. With one slot for "the reconcile in flight",
-    // whichever started second invalidated the first, and the first machine's
-    // answer came back as a stale completion for ever.
+    // rounds overlap by design.
     const driver = withAgent();
-    driver.dispatch({ type: "reconcile_agents", machine: THIS_MACHINE });
+    driver.dispatch({ kind: "reconcile_agents", machine: THIS_MACHINE });
     const first = driver.drainEffects()[0];
     driver.dispatch({
-      type: "reconcile_agents",
+      kind: "reconcile_agents",
       machine: machineOfHost("build.example.com"),
     });
     const second = driver.drainEffects()[0];
@@ -2417,15 +2319,13 @@ describe("reconciling agents", () => {
     }
     const empty = { observations: [], exited: [] };
     driver.accept({
-      type: "agents_reconciled",
+      kind: "agents_reconciled",
       token: second.token,
       reconciliation: empty,
     });
-    // The first machine's round is still the live one for *its* machine, and
-    // its answer lands rather than being thrown away.
     expect(() =>
       driver.accept({
-        type: "agents_reconciled",
+        kind: "agents_reconciled",
         token: first.token,
         reconciliation: empty,
       }),
@@ -2436,7 +2336,7 @@ describe("reconciling agents", () => {
     const driver = withAgent();
     const token = reconcileToken(driver);
     driver.accept({
-      type: "agents_reconciled",
+      kind: "agents_reconciled",
       token,
       reconciliation: {
         observations: [
@@ -2458,7 +2358,7 @@ describe("reconciling agents", () => {
   it("carries what the Agent says it is doing onto its row", () => {
     const driver = withAgent();
     const said = (activity: string | undefined): string | undefined => {
-      driver.dispatch({ type: "reconcile_agents", machine: THIS_MACHINE });
+      driver.dispatch({ kind: "reconcile_agents", machine: THIS_MACHINE });
       const effect = driver
         .drainEffects()
         .find((candidate) => candidate.kind === "reconcile_agents");
@@ -2467,7 +2367,7 @@ describe("reconciling agents", () => {
       }
       const token = effect.token;
       driver.accept({
-        type: "agents_reconciled",
+        kind: "agents_reconciled",
         token,
         reconciliation: {
           observations: [
@@ -2487,8 +2387,7 @@ describe("reconciling agents", () => {
     expect(said("Reading agentReconciler.ts")).toBe(
       "Reading agentReconciler.ts",
     );
-    // And a round that reports nothing takes the word away rather than
-    // leaving the row saying something the Agent has stopped saying.
+    // A round that reports nothing takes the word away.
     expect(said(undefined)).toBeUndefined();
   });
 
@@ -2496,7 +2395,7 @@ describe("reconciling agents", () => {
     const driver = withAgent();
     const token = reconcileToken(driver);
     driver.accept({
-      type: "agents_reconciled",
+      kind: "agents_reconciled",
       token,
       reconciliation: { observations: [], exited: [AG_A] },
     });
@@ -2506,7 +2405,7 @@ describe("reconciling agents", () => {
   it("announces a round it superseded, so nothing waits on the answer", () => {
     const driver = withAgent();
     const superseded = reconcileToken(driver);
-    driver.dispatch({ type: "reconcile_agents", machine: THIS_MACHINE });
+    driver.dispatch({ kind: "reconcile_agents", machine: THIS_MACHINE });
     expect(driver.coordinator.take()).toContainEqual({
       kind: "operation_completed",
       token: superseded,
@@ -2515,42 +2414,36 @@ describe("reconciling agents", () => {
 });
 
 describe("the window coming and going", () => {
-  /**
-   * Focus is a fact only main can see, so it arrives as an intent like every
-   * other one — and it has to reach the model, because "is anybody looking at
-   * this Agent" is half of whether a finished Agent is owed a look.
-   */
   it("carries the window's focus into the model", () => {
     const driver = new Driver();
     expect(driver.coordinator.model.windowFocused).toBe(true);
 
     const away = driver.dispatch({
-      type: "window_focus_changed",
+      kind: "window_focus_changed",
       focused: false,
     });
     expect(away.kind).toBe("updated");
     expect(driver.coordinator.model.windowFocused).toBe(false);
 
-    // Saying the same thing twice moves nothing, and must not look like a
-    // change: it is raised on every window event there is.
+    // It is raised on every window event there is.
     expect(
-      driver.dispatch({ type: "window_focus_changed", focused: false }).kind,
+      driver.dispatch({ kind: "window_focus_changed", focused: false }).kind,
     ).toBe("noop");
 
-    driver.dispatch({ type: "window_focus_changed", focused: true });
+    driver.dispatch({ kind: "window_focus_changed", focused: true });
     expect(driver.coordinator.model.windowFocused).toBe(true);
   });
 });
 
 describe("Scratch, today's daily folder", () => {
   const TOMORROW = "/scratch-test/junk/20260924";
-  const WS_DAY = workspaceId("550e8400-e29b-41d4-a716-4466554400d0");
+  const WS_DAY = aWorkspaceId("550e8400-e29b-41d4-a716-4466554400d0");
 
   it("makes the adopted day's folder Scratch and persists it", () => {
     const driver = new Driver();
     const yesterday = driver.coordinator.model.scratchWorkspaceId;
     const outcome = driver.dispatch({
-      type: "adopt_scratch_day",
+      kind: "adopt_scratch_day",
       workspaceId: WS_DAY,
       location: workspaceLocation({ kind: "local", path: TOMORROW }),
     });
@@ -2569,7 +2462,7 @@ describe("Scratch, today's daily folder", () => {
   it("does nothing when the day is the one Scratch already is", () => {
     const driver = new Driver();
     const outcome = driver.dispatch({
-      type: "adopt_scratch_day",
+      kind: "adopt_scratch_day",
       workspaceId: WS_DAY,
       location: workspaceLocation({ kind: "local", path: SCRATCH_PATH }),
     });
@@ -2580,16 +2473,15 @@ describe("Scratch, today's daily folder", () => {
   it("refuses to close today's Scratch", () => {
     const driver = new Driver();
     const scratch = driver.coordinator.model.scratchWorkspaceId;
-    let caught: unknown;
-    try {
-      driver.dispatch({
-        type: "request_close_workspace",
-        workspaceId: scratch,
-        worktree: "keep",
-      });
-    } catch (error) {
-      caught = error;
-    }
+    const caught = thrownBy(
+      () =>
+        driver.dispatch({
+          kind: "request_close_workspace",
+          workspaceId: scratch,
+          worktree: "keep",
+        }),
+      Error,
+    );
     expect(caught).toBeInstanceOf(NamedFailure);
     expect((caught as NamedFailure).wire.code).toBe("request_refused");
     expect(driver.coordinator.model.workspace(scratch)).toBeDefined();
@@ -2597,7 +2489,7 @@ describe("Scratch, today's daily folder", () => {
 
   it("answers a new window with no folder by selecting Scratch", () => {
     const driver = inProject();
-    driver.dispatch({ type: "new_window" });
+    driver.dispatch({ kind: "new_window" });
     expect(driver.coordinator.snapshot().selection.context).toEqual({
       kind: "workspace",
       workspaceId: driver.coordinator.model.scratchWorkspaceId,
@@ -2618,17 +2510,17 @@ describe("where a close lands", () => {
   // They are opened charlie first on purpose: the order folders were opened
   // in is not the order anybody sees, and a successor read off that order
   // lands somewhere nobody expected.
-  const S1 = agentId("00000000-0000-4000-8000-0000000000f1");
-  const S2 = agentId("00000000-0000-4000-8000-0000000000f2");
-  const A1 = agentId("00000000-0000-4000-8000-0000000000a1");
-  const A2 = agentId("00000000-0000-4000-8000-0000000000a2");
-  const A3 = agentId("00000000-0000-4000-8000-0000000000a3");
-  const B1 = agentId("00000000-0000-4000-8000-0000000000b1");
-  const C1 = agentId("00000000-0000-4000-8000-0000000000c1");
-  const C2 = agentId("00000000-0000-4000-8000-0000000000c2");
-  const ALPHA = workspaceId("00000000-0000-4000-8000-00000000000a");
-  const BRAVO = workspaceId("00000000-0000-4000-8000-00000000000b");
-  const CHARLIE = workspaceId("00000000-0000-4000-8000-00000000000c");
+  const S1 = anAgentId("00000000-0000-4000-8000-0000000000f1");
+  const S2 = anAgentId("00000000-0000-4000-8000-0000000000f2");
+  const A1 = anAgentId("00000000-0000-4000-8000-0000000000a1");
+  const A2 = anAgentId("00000000-0000-4000-8000-0000000000a2");
+  const A3 = anAgentId("00000000-0000-4000-8000-0000000000a3");
+  const B1 = anAgentId("00000000-0000-4000-8000-0000000000b1");
+  const C1 = anAgentId("00000000-0000-4000-8000-0000000000c1");
+  const C2 = anAgentId("00000000-0000-4000-8000-0000000000c2");
+  const ALPHA = aWorkspaceId("00000000-0000-4000-8000-00000000000a");
+  const BRAVO = aWorkspaceId("00000000-0000-4000-8000-00000000000b");
+  const CHARLIE = aWorkspaceId("00000000-0000-4000-8000-00000000000c");
 
   function arranged(): Driver {
     const model = scratchModel();
@@ -2654,7 +2546,7 @@ describe("where a close lands", () => {
   }
 
   function select(driver: Driver, context: NavigationContext): void {
-    driver.dispatch({ type: "select_context", context });
+    driver.dispatch({ kind: "select_context", context });
     driver.settle();
   }
 
@@ -2672,13 +2564,13 @@ describe("where a close lands", () => {
   });
 
   function closeAgent(driver: Driver, id: AgentId): void {
-    driver.dispatch({ type: "request_close_agent", agentId: id });
+    driver.dispatch({ kind: "request_close_agent", agentId: id });
     driver.settle();
   }
 
   function closeWorkspace(driver: Driver, id: WorkspaceId): void {
     driver.dispatch({
-      type: "request_close_workspace",
+      kind: "request_close_workspace",
       workspaceId: id,
       worktree: "keep",
     });
@@ -2728,13 +2620,13 @@ describe("where a close lands", () => {
   it("an Agent that exits on its own is replaced by the same rule", () => {
     const driver = arranged();
     select(driver, agent(A3));
-    driver.dispatch({ type: "reconcile_agents", machine: THIS_MACHINE });
+    driver.dispatch({ kind: "reconcile_agents", machine: THIS_MACHINE });
     const effect = driver
       .drainEffects()
       .find((candidate) => candidate.kind === "reconcile_agents");
     if (effect?.kind !== "reconcile_agents") throw new Error("unexpected");
     driver.accept({
-      type: "agents_reconciled",
+      kind: "agents_reconciled",
       token: effect.token,
       reconciliation: { observations: [], exited: [A3] },
     });
@@ -2775,15 +2667,14 @@ describe("where a close lands", () => {
     driver.coordinator.model.setAgentStatus(A3, "working");
     select(driver, agent(A3));
     const required = driver.dispatch({
-      type: "request_close_agent",
+      kind: "request_close_agent",
       agentId: A3,
     });
     expect(required.kind).toBe("confirmation_required");
-    // Cancel is this question never being answered.
     expect(driver.drainEffects()).toHaveLength(0);
     expect(selected(driver)).toEqual(agent(A3));
 
-    driver.dispatch({ type: "confirm_close_agent", confirmationId: CONFIRM });
+    driver.dispatch({ kind: "confirm_close_agent", confirmationId: CONFIRM });
     driver.settle();
     expect(selected(driver)).toEqual(agent(A2));
   });
@@ -2792,7 +2683,7 @@ describe("where a close lands", () => {
     const driver = arranged();
     select(driver, agent(B1));
     driver.dispatch({
-      type: "request_close_workspace",
+      kind: "request_close_workspace",
       workspaceId: BRAVO,
       worktree: "keep",
     });
@@ -2807,7 +2698,7 @@ describe("where a close lands", () => {
     expect(selected(driver)).toEqual(agent(B1));
 
     driver.dispatch({
-      type: "confirm_close_workspace",
+      kind: "confirm_close_workspace",
       confirmationId: CONFIRM,
     });
     driver.settle();
@@ -2819,7 +2710,7 @@ describe("a launch that resumes a session", () => {
   it("asks main for the profile with the session to resume, by id alone", () => {
     const driver = inProject();
     driver.dispatch({
-      type: "create_agent",
+      kind: "create_agent",
       workspaceId: WS_A,
       profileId: agentProfileId("claude"),
       resume: sessionId("session-1"),
@@ -2835,7 +2726,7 @@ describe("a launch that resumes a session", () => {
     const request = (resume: unknown) =>
       pageIntent(
         {
-          type: "create_agent",
+          kind: "create_agent",
           workspaceId: WS_A,
           profileId: "codex",
           resume,
@@ -2843,7 +2734,7 @@ describe("a launch that resumes a session", () => {
         "intent",
       );
     expect(request("0199a1b2-thread")).toMatchObject({
-      type: "create_agent",
+      kind: "create_agent",
       resume: "0199a1b2-thread",
     });
     // It goes onto a command line as one argument of its own, so nothing that
@@ -2854,13 +2745,28 @@ describe("a launch that resumes a session", () => {
     expect(() => request("a b")).toThrow(/fault of DevHub's own/u);
     expect(() => request(7)).toThrow(/fault of DevHub's own/u);
   });
+
+  it("takes no Agent's pairs off the wire: they say whose an Agent is", () => {
+    expect(
+      pageIntent(
+        {
+          kind: "create_agent",
+          workspaceId: WS_A,
+          profileId: "codex",
+          meta: { purpose: "delivery" },
+        },
+        "intent",
+      ),
+    ).not.toHaveProperty("meta");
+    expect(() =>
+      pageIntent(
+        { kind: "set_agent_meta", agentId: AG_A, key: "parent" },
+        "intent",
+      ),
+    ).toThrow(/fault of DevHub's own/u);
+  });
 });
 
-/**
- * `devhub --tell` makes things without going there: `focus: "none"` on
- * `open_folder` and `create_agent` leaves the selection — and so what the
- * window shows and where the keyboard is — where the person left it.
- */
 describe("making things from the command line, without going there", () => {
   const selected = (driver: Driver) => driver.coordinator.snapshot().selection;
 
@@ -2868,7 +2774,7 @@ describe("making things from the command line, without going there", () => {
     const driver = new Driver();
     const before = selected(driver);
     driver.dispatch({
-      type: "open_folder",
+      kind: "open_folder",
       location: requestedLocation({ kind: "local", path: "/dev/project" }),
       focus: "none",
     });
@@ -2877,7 +2783,7 @@ describe("making things from the command line, without going there", () => {
     expect(selected(driver)).toEqual(before);
     // An open one asked for again quietly is not selected either.
     driver.dispatch({
-      type: "open_folder",
+      kind: "open_folder",
       location: requestedLocation({ kind: "local", path: "/dev/project" }),
       focus: "none",
     });
@@ -2898,7 +2804,6 @@ describe("making things from the command line, without going there", () => {
     driver.settle();
     expect(driver.coordinator.snapshot().workspaces[1].agents).toHaveLength(1);
     expect(selected(driver)).toEqual(before);
-    // The window's own start goes to the Agent it made.
     const window = inProject();
     createsCodex(window);
     window.settle();

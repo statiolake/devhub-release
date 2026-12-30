@@ -1,7 +1,6 @@
 /**
- * Where a dropped pane starts from (`docs/design-language.md`, "Motion":
- * "The pane is dropped": it travels from what stood beside the pointer to
- * its place).
+ * Where a dropped pane starts from (`docs/pane-motion.md`, "What each
+ * change does").
  *
  * A drop is a command: the layout it makes comes back from main as any
  * other change does, and the panes are moved there by the one motion
@@ -11,7 +10,7 @@
  * takes it, once, as where that pane is seen.
  */
 
-import type { PageId } from "../../model/pageId";
+import { type PaneId } from "../../model/ids";
 import type { Edges } from "../../model/geometry";
 
 /**
@@ -22,7 +21,7 @@ import type { Edges } from "../../model/geometry";
 export const DROP_SETTLE_MS = 1000;
 
 interface DropOrigin {
-  readonly pane: PageId;
+  readonly pane: PaneId;
   readonly rect: Edges;
   readonly at: number;
 }
@@ -30,7 +29,7 @@ interface DropOrigin {
 let noted: DropOrigin | undefined;
 
 /** The drag of `pane` ended in a drop, its name last at `rect` (the window's). */
-export function noteDropOrigin(pane: PageId, rect: Edges, now: number): void {
+export function noteDropOrigin(pane: PaneId, rect: Edges, now: number): void {
   noted = { pane, rect, at: now };
 }
 

@@ -10,7 +10,7 @@ import type { Task } from "../../model/tasks.js";
 import { Plan, taskRef } from "../../model/plan.js";
 import { aTask } from "../../model/taskMoment.testKit.js";
 import { cardsRead, inWorkflow, NOTHING } from "./invariant.testKit.js";
-import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
+import { anAgentId, aTaskId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { itemAt, knownItem, pullState } from "../../model/github.testKit.js";
 import {
 	linkedItem,
@@ -19,7 +19,6 @@ import {
 	inPopulation,
 } from "../../model/github.js";
 import { subjectOf, turnSubjectKey } from "./events.js";
-import { taskId } from "../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
 	findItem,
@@ -59,16 +58,16 @@ function agent(overrides: Partial<AgentSaid> = {}): Agent {
 
 function task(overrides: Partial<Task> = {}): Task {
 	return aTask({
-		id: taskId(7),
+		id: aTaskId(7),
 		title: "API整理",
 		issue: itemAt(URL),
 		agents: [{ ...aTask().agents[0]!, agentId: AGENT }],
-		member: AGENT,
+		memberId: AGENT,
 		...overrides,
 	});
 }
 
-/** Its cards blocked: by a workflow state of `work`, when one is given. */
+/** By a workflow state of `work`, when one is given. */
 const blocked =
 	(work?: "waiting" | "deferred"): InvariantInput["cardsOf"] =>
 	(one) =>
@@ -141,14 +140,14 @@ describe("the invariant, about tasks", () => {
 			tasks: [task()],
 			cardsOf: blocked(),
 		});
-		expect(reading.agents.get(AGENT)).toEqual({ task: 7 });
+		expect(reading.agents.get(AGENT)).toEqual({ task: aTaskId(7) });
 		expect(reading.agents.get(anAgentId("zz-9"))).toMatchObject({
 			needs: { type: "agent.untasked" },
 		});
-		expect(reading.leader.get(taskId(7))).toMatchObject({
+		expect(reading.leader.get(aTaskId(7))).toMatchObject({
 			reasons: ["wait_unrecorded"],
 		});
-		expect(findItem(reading, "acme/app#123")?.tasks).toEqual([7]);
+		expect(findItem(reading, "acme/app#123")?.tasks).toEqual([aTaskId(7)]);
 		expect(inPopulation(findItem(reading, URL)!.item)).toBe(true);
 	});
 
@@ -163,7 +162,7 @@ describe("the invariant, about tasks", () => {
 		const watch = new InvariantWatch({ now: () => 0 });
 		watch.observe(reading);
 		expect(watch.reading.needsAction).toEqual([]);
-		const leader = reading.leader.get(taskId(7))!;
+		const leader = reading.leader.get(aTaskId(7))!;
 		expect(leader.reasons).toEqual(["wait_unrecorded"]);
 		expect(leader.onset).toContain("待つものが記録されていません");
 		// The fact alone: what to do is the leader's charter's.
@@ -180,16 +179,16 @@ describe("the invariant, about tasks", () => {
 				tasks: [task()],
 				cardsOf: blocked("waiting"),
 				...over,
-			}).leader.get(taskId(7))?.reasons ?? [];
+			}).leader.get(aTaskId(7))?.reasons ?? [];
 		expect(reasons({})).toEqual(["wait_unrecorded"]);
 		expect(reasons({ cardsOf: blocked("deferred") })).toEqual([]);
 		expect(reasons({ working: () => true })).toEqual([]);
 		expect(reasons({ cardsReady: false })).toEqual([]);
-		const before = { ...task(), id: taskId(6) };
+		const before = { ...task(), id: aTaskId(6) };
 		const plan = new Plan({
 			tasks: [before, task()],
 			gates: [],
-			edges: [{ from: taskRef(before.id), to: taskRef(taskId(7)) }],
+			edges: [{ from: taskRef(before.id), to: taskRef(aTaskId(7)) }],
 		});
 		expect(reasons({ plan })).toEqual([]);
 	});
@@ -206,7 +205,7 @@ describe("the invariant, about tasks", () => {
 						workflow: inWorkflow({ kind: "unmatched" }),
 					}),
 				...over,
-			}).leader.get(taskId(7));
+			}).leader.get(aTaskId(7));
 		expect(reading({})).toMatchObject({
 			reasons: ["workflow_unmatched"],
 			detail: "(レーン Todo、担当者 なし)",
@@ -221,9 +220,9 @@ describe("the invariant, about tasks", () => {
 			items: [],
 			agents: [agent({ id: anAgentId("zz-9") })],
 			tasks: [task()],
-			starting: new Map([[anAgentId("zz-9"), taskId(7)]]),
+			starting: new Map([[anAgentId("zz-9"), aTaskId(7)]]),
 		});
-		expect(reading.agents.get(anAgentId("zz-9"))).toEqual({ task: 7 });
+		expect(reading.agents.get(anAgentId("zz-9"))).toEqual({ task: aTaskId(7) });
 	});
 
 	it("exempts agent.untasked while the agent is an open escalation's contact", () => {
@@ -243,7 +242,7 @@ describe("the invariant, about tasks", () => {
 	});
 });
 
-/** A task with its agent's pull request, as the reading reads it. */
+/** Its agent's, as the reading reads it. */
 function withPull(
 	pull: Parameters<typeof pullState>[0],
 	overrides: Partial<Task> = {},
@@ -263,19 +262,19 @@ function withPull(
 }
 
 const observed = (reading: ReturnType<typeof readInvariant>) =>
-	(reading.observations.get(taskId(7))?.seen ?? []).map((one) => [
+	(reading.observations.get(aTaskId(7))?.seen ?? []).map((one) => [
 		`${subjectKey(one.subject)}: ${conditionSaid(one)}`,
 		one.count,
 	]);
 
 describe("what a task's rules could not read now: unread is not false", () => {
 	const ISSUE_KEY = linkId("https://github.com/acme/app/issues/123");
-	/** What a row is marked with of it: its id. */
+	/** What a row is marked with of it. */
 	const PR_KEY = linkId("https://github.com/acme/app/issues/9");
 	const unreadOf = (input: InvariantInput) =>
-		readInvariant(input).observations.get(taskId(7))!.notRead;
+		readInvariant(input).observations.get(aTaskId(7))!.notRead;
 	const row = <K extends RowKind>(kind: K, marks: MarksOf[K]) =>
-		conditionOn(taskSubject(taskId(7)), kind, marks);
+		conditionOn(taskSubject(aTaskId(7)), kind, marks);
 	const pullItem = (over: Partial<KnownItem> = {}): KnownItem =>
 		knownItem(PR, {
 			title: "fix",
@@ -382,7 +381,7 @@ describe("what a task's rules could not read now: unread is not false", () => {
 				items,
 				agents: [],
 				tasks: [task({ pulls: [itemAt(PR)] })],
-			}).observations.get(taskId(7))!;
+			}).observations.get(aTaskId(7))!;
 			return {
 				seen: reading.seen.filter((one) => one.kind === "cards_closed"),
 				notRead: reading.notRead,
@@ -482,7 +481,7 @@ describe("a task's observations: what its member must hear (its rows to the memb
 			observed(readInvariant(withPull({ checks: "failing", head: "abc1234" }))),
 		).toEqual([
 			[
-				"task 7: ci_failing https://github.com/acme/app/issues/9@abc1234",
+				`task ${aTaskId(7)}: ci_failing https://github.com/acme/app/issues/9@abc1234`,
 				undefined,
 			],
 		]);
@@ -500,7 +499,10 @@ describe("a task's observations: what its member must hear (its rows to the memb
 		expect(
 			observed(readInvariant(withPull({ unresolved: 3, awaiting: 2 }))),
 		).toEqual([
-			["task 7: review_comments https://github.com/acme/app/issues/9", 2],
+			[
+				`task ${aTaskId(7)}: review_comments https://github.com/acme/app/issues/9`,
+				2,
+			],
 		]);
 		// Every thread answered by us: nothing waits on us.
 		expect(
@@ -527,11 +529,11 @@ describe("a task's observations: what its member must hear (its rows to the memb
 		});
 		expect(observed(reading)).toEqual([
 			[
-				`task 7: pr_under_closed_issue https://github.com/acme/app/issues/5 ${URL}`,
+				`task ${aTaskId(7)}: pr_under_closed_issue https://github.com/acme/app/issues/5 ${URL}`,
 				undefined,
 			],
 		]);
-		expect(reading.observations.get(taskId(7))?.seen[0]?.text).toContain(
+		expect(reading.observations.get(aTaskId(7))?.seen[0]?.text).toContain(
 			"acme/app#5",
 		);
 	});
@@ -550,10 +552,10 @@ describe("a task's observations: what its member must hear (its rows to the memb
 				],
 				agents: [],
 				tasks: [task()],
-			}).observations.get(taskId(7))!.seen;
+			}).observations.get(aTaskId(7))!.seen;
 		expect(commented(false)).toEqual([
 			expect.objectContaining({
-				subject: { kind: "task", id: 7 },
+				subject: { kind: "task", id: aTaskId(7) },
 				kind: "comment",
 				marks: "https://github.com/acme/app/issues/123",
 				count: 4,
@@ -568,7 +570,7 @@ describe("a task's observations: what its member must hear (its rows to the memb
 
 describe("GitHub on a task's cards goes to its member, with what to do next", () => {
 	const texts = (input: InvariantInput, kind: string) =>
-		(readInvariant(input).observations.get(taskId(7))?.seen ?? [])
+		(readInvariant(input).observations.get(aTaskId(7))?.seen ?? [])
 			.filter((one) => one.kind === kind)
 			.map((one) => [marksText(one), one.text]);
 
@@ -674,7 +676,7 @@ describe("GitHub on a task's cards goes to its member, with what to do next", ()
 			],
 			agents: [agent({ status: "idle" })],
 			tasks: [task()],
-		}).observations.get(taskId(7))!.seen;
+		}).observations.get(aTaskId(7))!.seen;
 		expect(seen.filter((one) => one.kind === "comment")).toEqual([
 			expect.objectContaining({
 				quiet: true,
@@ -701,10 +703,10 @@ describe("GitHub on a task's cards goes to its member, with what to do next", ()
 			],
 			agents: [],
 			tasks: [task({ pulls: [itemAt(PR)] })],
-		}).observations.get(taskId(7))!.notRead;
+		}).observations.get(aTaskId(7))!.notRead;
 		for (const kind of ["review_approved", "changes_requested"] as const)
 			expect(
-				notRead({ subject: taskSubject(taskId(7)), kind, marks: linkId(PR) }),
+				notRead({ subject: taskSubject(aTaskId(7)), kind, marks: linkId(PR) }),
 				kind,
 			).toBe(true);
 	});

@@ -1,8 +1,3 @@
-/**
- * The settings the Editor pages resolve with (`editorSettings.ts`): their
- * layers, what is set for this run, and what is written to a file.
- */
-
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { extensionSettingDeclarations } from "../../model/extensions/extensionSettings.js";
@@ -12,7 +7,6 @@ import { Refusal } from "../../model/refusal.js";
 import { EditorSettings, type EditorSettingsPorts } from "./editorSettings.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
-/** An extension with one setting, which a language may have its own value of. */
 const COPILOT = fakeOf<ExtensionManifest>("ExtensionManifest", {
 	name: "copilot",
 	settings: {
@@ -175,7 +169,6 @@ describe("the files' layer", () => {
 		const { settings, did } = world();
 		settings.read(null, { copilot: { enabled: true } });
 		settings.read(aWorkspaceId("w-1"), { copilot: { enabled: false } });
-		// Read again and the same: nobody is told.
 		settings.read(aWorkspaceId("w-1"), { copilot: { enabled: false } });
 		expect(did).toEqual(["pages", "pages"]);
 		const wire = settings.wire();

@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-/** The board's unsent words over a restart (`boardDrafts.ts`, `docs/drafts.md`). */
-
-// @vitest-environment jsdom
-/** The board's unsent words over a restart (`boardDrafts.ts`, `docs/drafts.md`). */
+/** The board's unsent words over a restart (`docs/drafts.md`). */
 
 import "@testing-library/jest-dom/vitest";
 import {

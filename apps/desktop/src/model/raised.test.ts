@@ -1,10 +1,21 @@
-import { escalationId, troubleId } from "./orchestrationIds.js";
+import { anEscalationNumber, aTroubleNumber } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
-import { type Raised, raisedMark, raisedRef, readRaised } from "./raised.js";
+import {
+  type RaisedLabel,
+  raisedMark,
+  raisedRef,
+  readRaised,
+} from "./raised.js";
 
 describe("a reference to an escalation or a trouble", () => {
-  const ESCALATION: Raised = { kind: "escalation", id: escalationId(12) };
-  const TROUBLE: Raised = { kind: "trouble", id: troubleId(12) };
+  const ESCALATION: RaisedLabel = {
+    kind: "escalation",
+    number: anEscalationNumber(12),
+  };
+  const TROUBLE: RaisedLabel = {
+    kind: "trouble",
+    number: aTroubleNumber(12),
+  };
 
   it("is spelled one way for the program, one for the person", () => {
     expect([ESCALATION, TROUBLE].map(raisedRef)).toEqual(["!12", "trouble 12"]);

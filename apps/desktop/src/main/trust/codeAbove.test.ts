@@ -1,23 +1,17 @@
+import { anExecResult } from "../runtime/runtime.testKit.js";
 import type { GuiAgentKind } from "../../model/agentProfile.js";
 import { git } from "../../model/git.testKit.js";
 import { execFileSync } from "node:child_process";
-import {
-	mkdirSync,
-	mkdtempSync,
-	realpathSync,
-	rmSync,
-	symlinkSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LocalRuntime } from "../runtime/local.js";
 import { codeAbove, runsInOpencodeConfig } from "./codeAbove.js";
 import { discoverMcpServers } from "./mcpServers.js";
 import { lookAtProject } from "./projectFiles.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
-/** On this disk: `<base>/home/work/top/own`, where the Agent starts in `own`. */
+/** `<base>/home/work/top/own`, on this disk. */
 describe("codeAbove", () => {
 	let base: string;
 	const runtime = new LocalRuntime();
@@ -51,10 +45,9 @@ describe("codeAbove", () => {
 		);
 
 	beforeEach(() => {
-		base = realpathSync(mkdtempSync(join(tmpdir(), "code-above-")));
+		base = makeTempDir("code-above-");
 		mkdirSync(at("home/work/top/own"), { recursive: true });
 	});
-	afterEach(() => rmSync(base, { recursive: true, force: true }));
 
 	it("finds what Claude's commands, skills, agents and workflows above run, not its settings or prompts", async () => {
 		put("home/work/.claude/commands/a/deploy.md", "Say !`make deploy` now");
@@ -84,6 +77,40 @@ describe("codeAbove", () => {
 		]);
 		expect(await look("claude", "home/work/top/own")).toEqual([]);
 		expect(await look("codex")).toEqual([]);
+	});
+
+	it("says of a frontmatter whose keys are escaped that it cannot be read", async () => {
+		put("home/work/.claude/agents/g.md", '---\n"ho\\u006fks": {}\n---\nhi');
+		expect(await look("claude")).toEqual([
+			"home/work home/work/.claude/agents/g.md フロントマターの読めない項目",
+		]);
+	});
+
+	it("fails for a folder above that cannot be listed whole", async () => {
+		put("home/work/.opencode/plugin/x.js", "code");
+		symlinkSync(
+			at("home/work/.opencode/plugin"),
+			at("home/work/.opencode/plugin/loop"),
+		);
+		await expect(from("opencode")).rejects.toThrow(
+			"home/work/.opencode/plugin was not read whole",
+		);
+	});
+
+	it.each([
+		["is cut short", "text\0/w\0.mcp.json\0/w/.mcp.json", "cut short"],
+		["ends before `end`", "", "cut short"],
+		[
+			"is of a file that grew or shrank as it was read",
+			"text\0/w\0.mcp.json\0/w/.mcp.json\x002\0{}more\0end\0",
+			"/w/.mcp.json was written while it was read",
+		],
+	])("takes no answer that %s", async (_what, stdout, why) => {
+		const exec = vi
+			.spyOn(runtime, "exec")
+			.mockResolvedValue(anExecResult({ stdout }));
+		await expect(from("claude")).rejects.toThrow(why);
+		exec.mockRestore();
 	});
 
 	it("finds opencode's plugins, tools, commands and skills up to `/`, through links, but for the home folder's own", async () => {

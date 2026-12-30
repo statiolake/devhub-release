@@ -1,5 +1,3 @@
-/** `agent child`: an Agent's own helper, asked for with nothing but words. */
-
 import { anAgentId } from "../../../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { ownSessionMeta } from "../../../../model/ownSessions.js";

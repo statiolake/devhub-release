@@ -1,9 +1,3 @@
-/**
- * Making cursors: `gb` `gB` `<D-d>` `<D-S-l>` `<D-M-Down>` `<D-M-Up>` and
- * the `<Esc>` that takes them back (the engine's). A command that fails
- * leaves the cursors as they were.
- */
-
 import { describe, it } from "vitest";
 import { vim } from "../vim.testKit";
 

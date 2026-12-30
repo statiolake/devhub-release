@@ -1,7 +1,6 @@
 /**
- * The Editor's glyphs, for the file tree and the pickers: a neutral set in
- * the line of VS Code's codicons (its Minimal file icon theme), one ink, 16 px on a 16 px grid. No colour per file
- * type: the name says what a file is.
+ * The Editor's glyphs, for the file tree and the pickers: a neutral set in the
+ * line of VS Code's codicons (its Minimal file icon theme), one ink.
  */
 
 import {

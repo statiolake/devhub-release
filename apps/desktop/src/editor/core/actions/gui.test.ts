@@ -1,9 +1,5 @@
-/**
- * The GUI keys (`docs/editor.md` "GUI keys the editor owns"). `y` and the ex
- * command `write` are stand-ins under their ids.
- */
+/** The ex command `write` is a stand-in under its id. */
 
-import { yank } from "../yank.testKit";
 import { describe, expect, it } from "vitest";
 import { defineEx } from "../registry";
 import { vimWithVimKeys as harness } from "../vimKeys.testKit";
@@ -16,16 +12,12 @@ const write = defineEx({
   abbreviation: "w",
   bang: true,
   run(ctx) {
-    written.push(
-      Array.from({ length: ctx.buffer.getLineCount() }, (_, i) =>
-        ctx.buffer.getLineContent(i + 1),
-      ).join("\n"),
-    );
+    written.push(ctx.buffer.getValue());
   },
 });
 
 const vim = (text: string, options: Parameters<typeof harness>[1] = {}) =>
-  harness(text, { entries: [yank, write], ...options });
+  harness(text, { entries: [write], ...options });
 
 describe("<D-v>", () => {
   it("pastes before the cursor in normal mode, as one undo step", () => {

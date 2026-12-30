@@ -1,26 +1,12 @@
-/**
- * `K` through the fake port and the fake float.
- */
-
 import { nextMoment } from "../../../model/waiting.testKit";
 import { aDiagnostic } from "../../../model/languageRequests.testKit";
 import { describe, expect, it } from "vitest";
 import type { Diagnostic, Feature } from "../../../model/languageRequests";
-import {
-  FakeFloats,
-  FakeLanguageFeatures,
-  fakeLanguages,
-} from "../languageFeatures.testKit";
-import { vim } from "../vim.testKit";
+import { FakeFloats, rustVim } from "../languageFeatures.testKit";
 
 function setup(notation: string, provided: Feature[]) {
-  const features = new FakeLanguageFeatures(new Set(provided), "fake-ls");
   const floats = new FakeFloats();
-  const v = vim(notation, {
-    language: { languages: fakeLanguages, features, floats },
-    options: { "editor.language": "rust" },
-  });
-  return { v, features, floats };
+  return { ...rustVim(notation, provided, { language: { floats } }), floats };
 }
 
 describe("K", () => {

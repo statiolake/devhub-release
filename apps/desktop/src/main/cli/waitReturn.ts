@@ -1,82 +1,42 @@
 /**
  * Where a `--wait` open came from, so that closing it can go back there.
  *
- * `devhub --wait <file>` is a modal editing session. Something — usually `git
- * commit` from a DevHub terminal — hands the person a file, they deal with it,
- * they close it, and the thing that was interrupted carries on. Everything
- * about that is already true except the last step: the open moved the
- * selection to the workspace holding the file, and closing the editor left it
- * there, so a commit written from workspace A's terminal ended with the person
- * looking at workspace B and no way back but the sidebar.
+ * `devhub --wait <file>` hands the person a file (`git commit` from a DevHub
+ * terminal, usually), and the open moves the selection to the Workspace that
+ * holds it. The open pushes, the end of the wait pops, keyed by the wait
+ * marker: one marker, one push, one pop.
  *
- * So the open pushes and the close pops, and this is the stack. It is keyed by
- * the wait marker because the marker *is* the session: it is made before the
- * open, named in the open, deleted by the workbench when the editor closes,
- * and it is what the CLI is watching. One marker, one push, one pop.
- *
- * # What is pushed
- *
- * Two selections, not one: the selection *before* the open, which is where the
- * pop wants to go, and the selection the open *produced*, which is what makes
- * the pop safe. A selection is a `NavigationContext`, and that is the whole of what DevHub's model knows about "where you are" — which
- * tab a workbench has open is the workbench's business and it keeps it across
- * a selection change on its own.
- *
- * # When it is popped
- *
- * When the CLI's wait ends, and only then. The CLI already owns the question
- * "is this wait over?" — it polls the marker (`cli/wait.go`) — so it tells the
- * app rather than the app growing a second watcher that could answer the same
- * question differently. A wait that ends because DevHub itself went away pops
- * nothing, because there is no app left to pop in.
- *
- * # The exact-record rule
- *
- * The pop restores the earlier selection **only if the selection right now is
- * still exactly the one the open produced.** If the person has since clicked
- * another workspace, opened an Agent, or run a second `devhub`, then where
- * they are is where they chose to be, and yanking them back to a workspace
- * they left on purpose is worse than not going back at all. A record whose
- * produced selection no longer stands is dropped, silently and by design: the
- * wait is over either way, and nothing is owed.
- *
- * That check is here. The other half — whether the workspace or Agent being
- * returned *to* still exists — is asked of the model by the caller, because
- * only the model can answer it. When it is gone, nothing is restored: the
- * model already moved the selection by its own rule when the thing was removed
- * (see `AppModel.closeWorkspace`), and a second rule for this one case would
- * be a rule nobody else follows.
+ * It restores the earlier selection only if the selection now is still exactly
+ * the one the open produced: a person who has gone elsewhere since chose where
+ * they are. Whether what is gone back to still exists is the caller's to ask of
+ * the model; when it does not, nothing is restored, for the model has moved the
+ * selection by its own rule (`AppModel.closeWorkspace`).
  */
 
-import type { PaneWait } from "../pane/paneWaits.js";
+import type { PageWait } from "../pane/pageWaits.js";
 import {
 	sameSelection,
 	type NavigationSelection,
 } from "../../model/appModel.js";
 
 interface WaitSelectionRecord {
-	/** Where the person was when the `--wait` open arrived. */
 	readonly before: NavigationSelection;
-	/** Where the open put them, and what the pop is checked against. */
+	/** What the pop is checked against. */
 	readonly produced: NavigationSelection;
 }
 
-/** Who waits, as one word. */
-const keyOf = ({ machine, marker }: PaneWait): string =>
+const keyOf = ({ machine, marker }: PageWait): string =>
 	`${machine}\0${marker}`;
 
 export class WaitSelectionReturns {
 	private readonly records = new Map<string, WaitSelectionRecord>();
 
 	/**
-	 * Remember where a `--wait` open came from, and where it went.
-	 *
-	 * Every `--wait` is recorded, including one that moved nothing. It
-	 * restores nothing when it ends, but it is a wait in flight while it
-	 * lasts, and the rule below counts them.
+	 * Every `--wait` is recorded, one that moved nothing too: `take` counts the
+	 * waits in flight.
 	 */
 	push(
-		wait: PaneWait,
+		wait: PageWait,
 		before: NavigationSelection,
 		produced: NavigationSelection,
 	): void {
@@ -84,36 +44,30 @@ export class WaitSelectionReturns {
 	}
 
 	/**
-	 * The selection to go back to now that this wait has ended, or nothing.
-	 *
-	 * Nothing, when this marker was never recorded — a wait that changed no
-	 * selection, or one from a DevHub that has since restarted — and nothing
-	 * when the selection has moved on since the open, which is the exact-record
-	 * rule above. The record is dropped whichever answer it gives: the wait is
-	 * over, and a record kept past its wait would fire on somebody else's.
+	 * The selection to go back to now that this wait has ended. Undefined for a
+	 * marker never recorded too: its wait began before DevHub restarted. The
+	 * record goes whatever the answer: kept past its wait, it would fire on
+	 * somebody else's.
 	 */
 	take(
-		wait: PaneWait,
+		wait: PageWait,
 		current: NavigationSelection,
 	): NavigationSelection | undefined {
 		const key = keyOf(wait);
 		const record = this.records.get(key);
 		if (record === undefined) return undefined;
-		// A `Map` keeps the order things were put into it, so "a wait that began
-		// after this one and has not ended" is a question this can answer
-		// without a second structure that could disagree about the order.
+		// A `Map` keeps the order things were put into it: the last key is the wait
+		// begun last.
 		const inFlight = [...this.records.keys()];
 		const laterWaitStands = inFlight.indexOf(key) < inFlight.length - 1;
 		this.records.delete(key);
-		// A wait that arranged nothing has nothing to put back. Asked here
-		// rather than refused at `push`, so that it is still a wait in flight
-		// for the rule above while it lasts.
+		// A wait that moved nothing has nothing to put back.
 		if (sameSelection(record.before, record.produced)) return undefined;
 		if (laterWaitStands) return undefined;
 		return sameSelection(record.produced, current) ? record.before : undefined;
 	}
 
-	/** How many waits are being remembered. For tests, and for nothing else. */
+	/** For tests alone. */
 	get size(): number {
 		return this.records.size;
 	}

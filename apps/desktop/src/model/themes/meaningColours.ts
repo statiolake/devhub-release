@@ -1,15 +1,6 @@
 /**
  * The colours that mean one thing wherever they are drawn
- * (`docs/design-language.md`, "Colour"): an Agent's four statuses, a pinned
- * task, the tie between two bound panes, and the six tab groups.
- *
- * Their hues are DevHub's and no theme's. A hue here is a meaning (green is
- * idle and open, purple is done and merged), and a terminal palette does not
- * keep its slots to their names: a theme whose green is a teal would draw
- * idle and waiting in one colour. What a theme gives is the tone: each is
- * made as quiet as the theme's own colours are, and is moved in lightness
- * until it reads on the theme's ground. So in DevHub's own two themes they
- * are exactly the colours written here.
+ * (`docs/design-language.md`, "Colour"), in the theme being worn.
  */
 
 import { clamp } from "../clamp.js";
@@ -42,12 +33,7 @@ export const MEANING_COLOURS = {
 
 export type MeaningName = keyof typeof MEANING_COLOURS;
 
-/**
- * The tab groups: five quiet hues a sixth of the wheel apart or more, and a
- * grey. Every other hue is a step lighter and the grey is between, so two
- * groups side by side differ in lightness as well as in hue, which is what
- * is left of a hue to an eye that does not tell red from green.
- */
+/** Five quiet hues a sixth of the wheel apart or more, and a grey. */
 export const GROUP_COLOURS: readonly Pair[] = [
   ["#7b6b99", "#d1c0f4"],
   ["#255c62", "#79b0b6"],
@@ -57,7 +43,6 @@ export const GROUP_COLOURS: readonly Pair[] = [
   ["#5b646f", "#afb9c3"],
 ];
 
-/** A status is read as a mark and as a word; a mark alone needs less. */
 const MARK = 3;
 const RATIO: Readonly<Record<MeaningName, number>> = {
   working: TEXT_CONTRAST,
@@ -76,7 +61,6 @@ function strength(theme: Theme): number {
   return hues.reduce((sum, c) => sum + c, 0) / hues.length;
 }
 
-/** The colours of `theme`: DevHub's hues at the theme's tone, readable on its ground. */
 export function meaningColoursOf(theme: Theme): MeaningColours {
   const ground = theme.background;
   const side = isDark(ground) ? 1 : 0;
@@ -108,12 +92,12 @@ export function meaningColoursOf(theme: Theme): MeaningColours {
 }
 
 /**
- * The six groups on `ground`. A group's chip carries its name in the
- * ground's colour, so each reads as text does. They are moved in lightness
- * together, by the one step that brings the weakest of them there, so
- * what tells one from another is kept; and only as far as all six are
- * still colours, on a ground in the middle that nothing reads well on.
- * They are quiet as they are, and are not toned.
+ * The six groups on `ground`. A group's chip carries its name in the ground's
+ * colour, so each reads as text does. They are moved in lightness together, by
+ * the one step that brings the weakest of them there, so what tells one from
+ * another is kept; and only as far as all six are still colours: past that they
+ * are one white, on a ground in the middle that nothing reads well on. They are
+ * quiet as they are, and are not toned.
  */
 function groupColours(ground: string, side: 0 | 1): string[] {
   // Towards whichever end of lightness the ground is further from: a ground
@@ -124,7 +108,6 @@ function groupColours(ground: string, side: 0 | 1): string[] {
   for (let step = 1; step <= 50; step += 1) {
     if (moved.every((one) => contrast(one, ground) >= TEXT_CONTRAST)) break;
     const lightness = own.map((lch) => lch.l + (away * step) / 100);
-    // As far as all six are still colours: past that they are one white.
     if (lightness.some((l) => l > 0.95 || l < 0.15)) break;
     moved = own.map((lch, index) =>
       hexOfOklch({ ...lch, l: lightness[index]! }),

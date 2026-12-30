@@ -52,12 +52,12 @@ What follows the rule in code:
   cursor, the IME's preedit, then the surface's state (a failure, a
   restart). A guard test holds the order and fails on a numeric z-index in
   the surface's CSS.
-- Panes and boundaries are the layout's (`docs/decisions/layout.md`): a
+- Panes and boundaries are the layout's (`docs/panes.md`): a
   terminal surface draws one terminal, and the splits and tabs around it
   are DevHub's own elements, never cells.
-- Every grid is an opaque canvas (`alpha: false`): its text is set with
-  subpixel smoothing on macOS. The scroll ghost holds a copy of an opaque
-  canvas's pixels, already rasterised, so no text is set on it.
+- Every grid is an opaque canvas (`alpha: false`; `docs/terminal-mode.md` says
+  why). The scroll ghost holds a copy of an opaque canvas's pixels, already
+  rasterised, so no text is set on it.
 - The cursor (`grid/cursorInk.ts`): a shape over the text, never a carrier
   of it. Its element holds its ground and its _ink_, an opaque canvas of
   the grid's own cells around it painted by the grid's painter in the
@@ -80,8 +80,7 @@ What follows the rule in code:
 
 ## One stacking order
 
-Everything DevHub draws stacks in one order, lowest first. It is declared
-once and nothing outside the declaration picks a z.
+Everything DevHub draws stacks in one order, lowest first.
 
 The window stacks in **layers**: the panes, then the status bar, then the
 Sidebar, then the window's own notices, modal and tooltip. A popup is in the
@@ -118,16 +117,10 @@ Editor's hover) is over the status bar or the Sidebar.
   Sidebar draws is in the Sidebar's layer. `window/stacking.test.ts` holds
   the regions, the popups and the layers' order to this.
 - **A browser's page is a native view** over the whole document
-  (`main/browser/tabViews.ts`): nothing the document draws can be seen over
-  it. The same order holds by one rule: while anything is shown in the
-  float layer (`window/floats.ts`: a pane's float, the status bar's card, a
-  sheet) or the Sidebar is lifted over the content, every page on screen is
-  covered: its view hidden at once, whether or not its still has come, and
-  its place drawn in the document as its still, or as a plain surface until
-  then (`pageHost/browserPlaces.ts`, `tabViews.ts` rule f), and so under
+  (`main/browser/tabViews.ts`): nothing the document draws can be seen over it.
+  The same order holds because the document draws a still in the page's place
+  while anything is over it (`docs/browser.md`, "Floats and the pages"), under
   every layer.
-  A site's question is a float of its pane, at `--z-pane-popover`: under the
-  status bar's card and the floating Sidebar, as any pane's popup is.
 - **A popover under the floating Sidebar stays open where it is.** The card
   is transient, summoned by the pointer; moving the popover would make it
   jump twice for a glance at the Sidebar. A click in the card is the

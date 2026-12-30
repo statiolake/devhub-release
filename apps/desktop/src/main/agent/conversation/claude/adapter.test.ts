@@ -1,14 +1,11 @@
 /**
- * Claude's stream-json, read into the normalized conversation and written
- * back from DevHub's commands.
- *
- * The two fixtures are whole turns in the order the lines happened; the rest
- * are single lines around a state built from them. The fixtures are
- * hand-written from the documented shapes (their headers say so) until stage
- * 0 puts captures of a real CLI beside them.
+ * The two hand-written fixtures are whole turns in the order the lines
+ * happened, from the documented shapes (their headers say so); the rest are
+ * single lines around a state built from them. The real session is the
+ * capture's, below.
  */
 
-import { hushed } from "../../../../model/console.testKit.js";
+import { loggedBy } from "../../../../model/console.testKit.js";
 import { sessionId } from "../../../../model/ids.js";
 import { describe, expect, it } from "vitest";
 import { join } from "node:path";
@@ -70,16 +67,16 @@ describe("the handshake", () => {
 
 	it("is connecting until the CLI says it is up", () => {
 		const adapter = new ClaudeAdapter("boot");
-		expect(adapter.transcript.state).toEqual({ phase: "connecting" });
+		expect(adapter.transcript.state).toEqual({ kind: "connecting" });
 		adapter.received(init());
-		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(adapter.transcript.state).toEqual({ kind: "ready", turn: "none" });
 	});
 
 	it("is ready on the initialize response too, whichever comes first", () => {
 		const fresh = new ClaudeAdapter("boot");
 		for (const line of fresh.opening()) fresh.sent(line);
 		fresh.received(controlAnswer("boot:1", { commands: [], models: [] }));
-		expect(fresh.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(fresh.transcript.state).toEqual({ kind: "ready", turn: "none" });
 	});
 
 	it("says which of what the CLI lists are its built-in commands", () => {
@@ -190,7 +187,6 @@ describe("context usage", () => {
 				output_tokens: 90,
 			}),
 		);
-		// Known as soon as the message is: before the turn has ended.
 		expect(adapter.transcript.usage?.contextTokens).toBe(21_100);
 		expect(adapter.transcript.usage?.contextWindow).toBeUndefined();
 		adapter.received(
@@ -386,22 +382,17 @@ describe("a turn's end the transcript refuses", () => {
 		const fold = adapter.fold;
 		const apply = fold.apply.bind(fold);
 		fold.apply = (event) => {
-			if (event.type === "entry" && event.entry.kind === "turn-end") {
+			if (event.kind === "entry" && event.entry.kind === "turn-end") {
 				fold.apply = apply;
 				throw new TranscriptInvariantError("a test's refused end");
 			}
 			apply(event);
 		};
-		const warned = hushed("warn");
-		let logged: string[];
-		try {
+		const logged = loggedBy("warn", () => {
 			adapter.received(
 				result({ subtype: "error_during_execution", is_error: true }),
 			);
-		} finally {
-			logged = warned.mock.calls.map((call) => String(call[0]));
-			warned.mockRestore();
-		}
+		});
 		expect(logged).toEqual([expect.stringMatching(/a test's refused end/u)]);
 		expect(
 			adapter.transcript.entries.some((each) => each.kind === "turn-end"),
@@ -584,7 +575,7 @@ describe("the end of a turn", () => {
 			detail: expect.stringContaining("rate_limit"),
 		});
 		expect(adapter.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "running",
 		});
 	});
@@ -613,7 +604,7 @@ describe("a message whose pictures are too much for the API", () => {
 			outcome: "failed",
 			detail: words,
 		});
-		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(adapter.transcript.state).toEqual({ kind: "ready", turn: "none" });
 	});
 });
 
@@ -636,14 +627,13 @@ describe("a CLI that cannot work", () => {
 			}),
 		);
 		expect(adapter.transcript.state).toEqual({
-			phase: "broken",
+			kind: "broken",
 			failure: {
 				code: "not_signed_in",
 				detail:
 					"claude 2.1.0 の応答: “Invalid API key · Please run /login”。このエージェントのマシンのターミナルで `claude auth login` (claude の中なら `/login`) を実行してサインインし、もう一度試してください。",
 			},
 		});
-		// What the CLI said is still in the transcript, in its own words.
 		expect(
 			adapter.transcript.entries.find((entry) => entry.kind === "assistant"),
 		).toMatchObject({
@@ -666,7 +656,7 @@ describe("a CLI that cannot work", () => {
 			);
 			adapter.received(result({ is_error: true, result: words }));
 			expect(adapter.transcript.state).toMatchObject({
-				phase: "broken",
+				kind: "broken",
 				failure: {
 					code: "not_signed_in",
 					detail: expect.stringContaining("claude auth login") as string,
@@ -685,7 +675,7 @@ describe("a CLI that cannot work", () => {
 				{ error: "server_error" },
 			),
 		);
-		expect(adapter.transcript.state.phase).toBe("ready");
+		expect(adapter.transcript.state.kind).toBe("ready");
 	});
 
 	it("goes on after a restart once signed out: the new CLI's start lifts the stop and is greeted afresh", () => {
@@ -701,7 +691,7 @@ describe("a CLI that cannot work", () => {
 		adapter.received(
 			result({ is_error: true, result: "OAuth token has expired" }),
 		);
-		expect(adapter.transcript.state.phase).toBe("broken");
+		expect(adapter.transcript.state.kind).toBe("broken");
 		expect(adapter.restart()).toEqual({
 			kind: "restart",
 			session: ["--resume", SESSION],
@@ -709,7 +699,7 @@ describe("a CLI that cannot work", () => {
 		});
 		const step = adapter.received(RESTART_MARK);
 		expect(adapter.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "rewinding",
 		});
 		expect(step.replies.map((line) => JSON.parse(line))).toMatchObject([
@@ -720,7 +710,7 @@ describe("a CLI that cannot work", () => {
 		adapter.received(
 			controlAnswer(initialize.request_id, { commands: [], models: [] }),
 		);
-		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(adapter.transcript.state).toEqual({ kind: "ready", turn: "none" });
 	});
 
 	it("refused the conversation when it refuses the handshake", () => {
@@ -737,7 +727,7 @@ describe("a CLI that cannot work", () => {
 			}),
 		);
 		expect(adapter.transcript.state).toEqual({
-			phase: "broken",
+			kind: "broken",
 			failure: {
 				code: "refused",
 				detail: "claude refused the handshake: unsupported protocol",
@@ -837,7 +827,7 @@ describe("the captured session", () => {
 
 	it("plays through to an idle conversation, with every turn completed and nothing it does not know", () => {
 		const { transcript } = played();
-		expect(transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(transcript.state).toEqual({ kind: "ready", turn: "none" });
 		expect(
 			transcript.entries
 				.filter((entry) => entry.kind === "turn-end")
@@ -896,8 +886,7 @@ describe("the captured session", () => {
 			status: "running",
 		});
 		expect(request?.choices.map((choice) => choice.id)).toContain("allow");
-		// The turn that started it has already ended; the request is still owed an answer.
-		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(adapter.transcript.state).toEqual({ kind: "ready", turn: "none" });
 		expect(conversationStatus(adapter.transcript)).toBe("waiting");
 
 		play(adapter, lines.slice(asked + 1));
@@ -921,7 +910,7 @@ describe("the captured session", () => {
 		const adapter = new ClaudeAdapter("replay");
 		play(adapter, lines.slice(0, own + 1));
 		expect(adapter.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "running",
 		});
 	});
@@ -958,7 +947,7 @@ describe("the captured session", () => {
 
 	it("knows the mode from the handshake, before the first turn names it", () => {
 		const { transcript } = played(2);
-		expect(transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(transcript.state).toEqual({ kind: "ready", turn: "none" });
 		expect(transcript.session.mode.current).toBe("default");
 	});
 
@@ -1112,7 +1101,7 @@ describe("a usage limit", () => {
 		adapter.received(
 			result({ is_error: true, result: "You've hit your limit" }),
 		);
-		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(adapter.transcript.state).toEqual({ kind: "ready", turn: "none" });
 		expect(
 			adapter.transcript.entries.some(
 				(each) =>
@@ -1366,13 +1355,13 @@ describe("going on with another session (/resume)", () => {
 		const [switched, ...past] = plan.mark;
 		const step = adapter.received(switched!);
 		expect(step.events).toContainEqual({
-			type: "session-switched",
+			kind: "session-switched",
 			session: OTHER,
 		});
 		expect(adapter.transcript.entries).toEqual([]);
 		expect(adapter.transcript.session.sessionId).toBe(OTHER);
 		expect(adapter.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "rewinding",
 		});
 		expect(step.replies.map((line) => JSON.parse(line))).toEqual([
@@ -1393,7 +1382,7 @@ describe("going on with another session (/resume)", () => {
 				models: [],
 			}),
 		);
-		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(adapter.transcript.state).toEqual({ kind: "ready", turn: "none" });
 		// The other session's past is where an edit cuts now.
 		expect(
 			adapter.transcript.entries.some((each) => each.id === "user:u1"),
@@ -1427,7 +1416,7 @@ describe("restarting the session", () => {
 		});
 		// Nothing changes until the host puts the mark in the journal.
 		expect(adapter.transcript.state).toEqual({
-			phase: "ready",
+			kind: "ready",
 			turn: "running",
 		});
 	});
@@ -1469,7 +1458,7 @@ describe("restarting the session", () => {
 	it("keeps the conversation, stops what the CLI had going greets the new CLI, and says it once that is ready", () => {
 		const adapter = askingForBash();
 		const step = adapter.received(RESTART_MARK);
-		expect(step.events).toContainEqual({ type: "restarted" });
+		expect(step.events).toContainEqual({ kind: "restarted" });
 		const { transcript } = adapter;
 		expect(entry(adapter, "user:u-go")).toMatchObject({ text: "go" });
 		expect((entry(adapter, "tool:toolu_1") as ToolEntry).status).toBe(
@@ -1479,7 +1468,7 @@ describe("restarting the session", () => {
 		// It is not said to be started again before it is.
 		expect(transcript.entries.at(-1)).toMatchObject({ kind: "tool" });
 		expect(transcript.session.sessionId).toBe(SESSION);
-		expect(transcript.state).toEqual({ phase: "ready", turn: "rewinding" });
+		expect(transcript.state).toEqual({ kind: "ready", turn: "rewinding" });
 		expect(step.replies.map((line) => JSON.parse(line))).toEqual([
 			{
 				type: "control_request",
@@ -1489,13 +1478,12 @@ describe("restarting the session", () => {
 		]);
 		for (const line of step.replies) adapter.sent(line);
 		adapter.received(controlAnswer("boot:1", { commands: [], models: [] }));
-		expect(adapter.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(adapter.transcript.state).toEqual({ kind: "ready", turn: "none" });
 		expect(adapter.transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",
 			level: "info",
 			text: NOTICE_WORDS.restarted().text,
 		});
-		// The new CLI offers the commands again, DevHub's own with them.
 		expect(
 			adapter.transcript.session.commands.find(
 				(command) => command.name === "restart",

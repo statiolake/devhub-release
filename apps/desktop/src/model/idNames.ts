@@ -4,13 +4,10 @@
  * and what DevHub remembers. Pure.
  */
 
-/** The fewest first characters of an id that name it. */
 export const ID_PREFIX_MIN = 4;
 
-/** How many first characters an id is said in, where it is said short. */
 const SHORT_ID = 8;
 
-/** An id said short: what `named` takes for it. */
 export function shortId(id: string): string {
   return id.slice(0, SHORT_ID);
 }
@@ -20,17 +17,16 @@ export function nameAndId(name: string, id: string): string {
   return `${name} (${id})`;
 }
 
-/** What an Agent is called where its name may not be known: its name, else its id said short. */
+/** What an Agent is called where its name may not be known. */
 export function nameOrId(name: string | undefined, id: string): string {
   return name ?? shortId(id);
 }
 
-/** Its name, its id said short after it: `Sora (1a2b3c4d)`. */
 export function nameAndShortId(name: string, id: string): string {
   return `${name} (${shortId(id)})`;
 }
 
-/** `agent=1a2b3c4d`, and `(its name)` after it where given: an Agent as the log and what an Agent reads name it. */
+/** An Agent as the log and what an Agent reads name it. */
 export function agentMark(id: string, name?: string): string {
   return `agent=${shortId(id)}${name === undefined ? "" : ` (${name})`}`;
 }
@@ -40,7 +36,6 @@ export function isIdSpelled(text: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9-]*$/u.test(text);
 }
 
-/** Whether `text` can be an Agent's id, or the first characters of one. */
 export function isIdOrPrefix(text: string): boolean {
   return text.length >= ID_PREFIX_MIN && text.length <= 64 && isIdSpelled(text);
 }

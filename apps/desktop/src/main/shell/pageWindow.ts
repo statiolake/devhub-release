@@ -1,18 +1,8 @@
 /**
  * A window of its own with one page of DevHub's in it: Settings, the Task
  * Manager, the Token Manager (`docs/window-and-pages.md`). Each is one of a
- * kind, with its own entry and preload, and says here what is its own: its
- * page, its names, its size, and what goes with its page. What it answers its
- * page is its own file's.
- *
- * The rest is the same for every one:
- *
- * - its command opens it, brings it forward when it is behind, and closes it
- *   when it is the window in front (`toggle`);
- * - it opens where it last was in this run (`windowPlace.ts`);
- * - it appears with its page's first paint, wears the theme and follows it;
- * - its page is loaded again when its renderer goes, which is said
- *   (`pageRecovery.ts`).
+ * kind, and says here what is its own; what it answers its page is its own
+ * file's. The rest is the same for every one, and is here.
  */
 
 import { electron } from "../electron.js";
@@ -27,23 +17,19 @@ import { shellThemeIfInstalled } from "./shellTheme.js";
 import { WindowPlace } from "./windowPlace.js";
 import { PAGE_CONFINES } from "../pageConfines.js";
 import { toFront } from "../onWindowSeen.js";
+import type { Size } from "../../model/geometry.js";
 
-export interface PageWindowKind {
+export interface PageWindowKind extends Size {
 	/** Its page's entry (`<page>.html`), and what the log calls it. */
 	readonly page: string;
-	/** The window's title (`WINDOW_TITLES`). */
 	readonly title: string;
 	/** What the Task Manager calls its page's process. */
 	readonly label: string;
-	readonly width: number;
-	readonly height: number;
 	readonly minWidth: number;
 	readonly minHeight: number;
-	/** Its page starts loading, the first time or again. */
+	/** Its page starts to load, the first time or again. */
 	readonly loading?: () => void;
-	/** The person came to the window. */
 	readonly focused?: () => void;
-	/** The window is closed. */
 	readonly closed?: () => void;
 }
 
@@ -74,14 +60,13 @@ export class PageWindow {
 		return this.#open()?.webContents;
 	}
 
-	/** Whether it is the window with the keys. */
 	isFocused(): boolean {
 		return this.#open()?.isFocused() === true;
 	}
 
 	/**
-	 * What its command does. In front it is closed, and not merely when it is
-	 * open: with another window in front this is somebody asking for it, and
+	 * What its command does. It is closed when it is in front, and not merely when
+	 * it is open: with another window in front this is somebody asking for it, and
 	 * closing the window they cannot see would look like nothing at all.
 	 */
 	toggle(preloadPath: string): void {
@@ -89,7 +74,10 @@ export class PageWindow {
 		else this.show(preloadPath);
 	}
 
-	/** Bring it forward, or make it, its page opened at `fragment`. */
+	/**
+	 * Its page is opened at `fragment` where the window is made, and stays where
+	 * it is in one that is open.
+	 */
 	show(preloadPath: string, fragment?: string): void {
 		const window = this.#open();
 		if (window === undefined) {
@@ -103,7 +91,10 @@ export class PageWindow {
 		this.#open()?.close();
 	}
 
-	/** Close it, and wait until its page has let it (what it saves first is its own). */
+	/**
+	 * Close it, and wait until its page has let it (what it saves first is its
+	 * own).
+	 */
 	async closed(): Promise<void> {
 		const window = this.#open();
 		if (window === undefined) return;
@@ -114,17 +105,15 @@ export class PageWindow {
 		await gone;
 	}
 
-	/** Gone at once, whatever its page would do first. */
+	/** Closed at once: its page is not asked. */
 	end(): void {
 		this.#open()?.destroy();
 	}
 
-	/** Tell its page something, while it is open. */
 	tell<T>(push: Pushed<T>, payload: NoInfer<T>): void {
 		this.contents()?.send(push.channel, payload);
 	}
 
-	/** The theme changed: the window's ground follows. */
 	applyPalette(palette: ShellPalette): void {
 		this.#open()?.setBackgroundColor(palette.chrome);
 	}
@@ -138,9 +127,9 @@ export class PageWindow {
 			title,
 			titleBarStyle: "hiddenInset",
 			...menuBarOptions(),
-			// The ground the page paints (`windowBackground.css`), so a reload or
-			// a resize the page has not caught up with shows the theme's colour
-			// rather than Electron's white.
+			// The ground the page paints (`windowBackground.css`), so a reload or a
+			// resize the page has not caught up with shows the theme's colour rather
+			// than Electron's white.
 			backgroundColor: shellThemeIfInstalled()?.palette().chrome,
 			show: false,
 			webPreferences: {
@@ -168,7 +157,7 @@ export class PageWindow {
 	}
 }
 
-/** Every such window, open or not. */
+/** Every kind DevHub has, open or not. */
 export function pageWindows(): readonly PageWindow[] {
 	return kinds;
 }

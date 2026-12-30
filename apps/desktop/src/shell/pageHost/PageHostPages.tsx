@@ -1,6 +1,6 @@
 /**
  * The extensions' pages, each a page of a Workspace's tree
- * (`main/pane/extensionPages.ts`, `docs/decisions/layout.md`). They are
+ * (`main/pane/extensionPages.ts`, `docs/panes.md`). They are
  * drawn here, by the Editor's renderer (`editor/page/extensionPage`), on
  * the Workspace's own port to the UI host's broker (`startPageHostPages`): a
  * page is opened when its place is first drawn, and stays open while it
@@ -10,16 +10,16 @@
  * does: a web frame keeps its document, and with it its scroll, its folds and
  * its selection.
  *
- * Keys: the page's, all of them but `Cmd+Q` chords (main's) — there is no
- * Editor around it, so `CTRL-W`, `:` and `q` are free for its actions.
- * They are taken in the capture phase, so a view's Monaco, which a
- * click focuses, never hears one; a `PAGE_INPUT` field and the command
- * line (`LINE_EDITOR`) keep their own.
+ * Keys: the page's, all of them but `Cmd+Q` chords (main's). They are taken in
+ * the capture phase, so a view's Monaco, which a click focuses, never hears
+ * one; a `PAGE_INPUT` field and the command line (`LINE_EDITOR`) keep their
+ * own.
  */
 
+import type { ExtensionKey } from "../../model/page";
 import { keyedPage } from "../window/pageAbout";
 import type { WorkspaceId } from "../../model/ids";
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useContext, useEffect, useReducer, useRef, useState } from "react";
 import { RpcPeer, UI_HOST_LABEL } from "../../ipc/extensionHost";
 import { onExtensionHostEnd } from "../../editor/page/hosts";
 import { readKey } from "../../editor/monaco/keys";
@@ -39,10 +39,11 @@ import { documentCommands } from "../window/documentCommands";
 import { mayTakeFocus } from "../window/keyboard";
 import { watchKeys } from "../window/paneKeys";
 import { StatusPage } from "../statusBar/registry";
+import { markPage } from "../pageMarks";
 import { dropPageProps } from "../pageDrops/registry";
 import { Waiting } from "../components/shell/SurfaceState";
 
-/** Each Workspace's surface, by its region instance: made on first use. */
+/** Each Workspace's surface, by its region instance. */
 const surfaces = new Map<number, PageSurface>();
 
 /** A page host's surface: made, and its port asked for, on first use. */
@@ -100,10 +101,7 @@ interface PageHostPageProps {
 }
 
 /**
- * An extension's page at its place in a Workspace's tree
- * (`main/pane/extensionPages.ts`): opened on the Workspace's port when it is
- * first drawn and kept open while it is placed, shown while its place is
- * on screen, and given the keys as a tab's page is.
+ * An extension's page at its place in a Workspace's tree.
  *
  * `id` is the page's on the port, its repository unless said: a page
  * drawn in two places at once (its pane, and the card over a status item,
@@ -116,19 +114,29 @@ export function ExtensionPageFrame({
   title,
   visible,
 }: Omit<PageHostPageProps, "id"> & {
-  readonly repository: string;
+  readonly repository: ExtensionKey;
   readonly id?: string;
 }) {
   const region = usePageHost();
   const surface = pageHostSurface(region);
+  const place = useContext(StatusPage);
   const [, opened] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
-    surface.open(id, repository);
+    const page = surface.open(id, repository);
     opened();
+    const mark = () => {
+      const { badge } = page;
+      if (place !== undefined)
+        markPage(place, badge === undefined ? undefined : { badge });
+    };
+    mark();
+    const unmark = page.subscribe(mark);
     return () => {
+      unmark();
+      if (place !== undefined) markPage(place, undefined);
       surface.close(id);
     };
-  }, [surface, id, repository]);
+  }, [surface, id, repository, place]);
   // Not before it is first shown: a page restored and not looked at yet
   // loads no frame.
   const [drawn, draw] = useState(visible);
@@ -150,7 +158,7 @@ export function StatusPageCard({
   title,
 }: {
   readonly workspaceId: WorkspaceId;
-  readonly repository: string;
+  readonly repository: ExtensionKey;
   readonly title: string;
 }) {
   // The Workspace's port: main makes it once the Workspace's tree is shown,
@@ -239,7 +247,6 @@ function PageHostPage({ id, title, visible }: PageHostPageProps) {
           own.focus();
       }}
       onKeyDownCapture={(event) => {
-        // A page's field and a code view's `/` `?` line keep their keys.
         if (keysAreItsOwn(event.target)) return;
         const read = readKey(event.nativeEvent, false);
         if (read.kind !== "key") return;

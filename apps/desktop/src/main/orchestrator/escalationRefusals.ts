@@ -1,11 +1,8 @@
 /**
  * The refusals of an Agent's escalation body that breaks a rule of
- * `model/escalationVisuals.ts`: one with no visual, and one whose
- * attachments the body does not place. They are the Agent's to read (the
- * `devhub` CLI's answer to `escalation new`, `task done`, `escalation edit
- * --body`), so they name its CLI: how to take a screenshot, `--attach`,
- * `NO_VISUAL_FLAG`. What a figure is for is said in `model/figureGuide.ts`.
- * Nothing here is drawn for the person.
+ * `model/escalationVisuals.ts`. They are the Agent's to read (the `devhub`
+ * CLI's answer to `escalation new`, `task done`, `escalation edit --body`), so
+ * they name its CLI. Nothing here is drawn for the person.
  */
 
 import {
@@ -19,10 +16,8 @@ import {
 import { pictureReference } from "../../model/escalationVisuals.js";
 
 /**
- * The refusal of `command`'s body with no visual, complete on its own: what
- * is missing, what counts (a body whose only figure is one that does not
- * count reads why), what a figure is for, which form this question asks for,
- * how a picture is placed, and when the choice of none is right.
+ * The refusal of `command`'s body with no visual, complete on its own. A body
+ * whose only figure is one that does not count reads here why.
  */
 export function noVisualRefusal(command: string): string {
 	return [

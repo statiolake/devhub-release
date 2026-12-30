@@ -1,10 +1,10 @@
 /**
- * The page and its files over a phone's network: each is compressed once and
- * kept, and an open after the first transfers what changed.
+ * The page and its files over a phone's network (`docs/web-ui.md`,
+ * "Authentication and exposure").
  *
- * Only what is the same for whoever asks comes through here. The page and
- * its files hold no data of the person's and nothing of the request, so they
- * may be kept by a browser; what `/api/` answers is not (`webServer.ts`).
+ * Only what is the same for whoever asks comes through here, with nothing of
+ * the person's nor of the request in it, for a browser keeps it. What `/api/`
+ * answers does not (`webServer.ts`).
  */
 
 import { createHash } from "node:crypto";
@@ -27,10 +27,7 @@ export interface WebFileRequest {
 	readonly ifNoneMatch: string | undefined;
 }
 
-/**
- * A file the build named by its content (Vite's `[name]-[hash].ext`): under
- * its name it never changes, so a browser that has it never asks again.
- */
+/** Vite's `[name]-[hash].ext`: under its name such a file never changes. */
 const NAMED_BY_CONTENT = /-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/;
 
 /** Compressed by what they are; a second pass costs time and saves nothing. */
@@ -49,7 +46,6 @@ export class WebFiles {
 		{ readonly digest: string; readonly zipped: Promise<Buffer | undefined> }
 	>();
 
-	/** The answer for `name`, which is `bytes` now. */
 	async answer(
 		name: string,
 		bytes: Buffer,
@@ -61,9 +57,8 @@ export class WebFiles {
 			kept = { digest, zipped: compressed(name, bytes) };
 			this.#kept.set(name, kept);
 		}
-		// The one encoding offered: a browser asks for a better one only over
-		// https, and the page is as often served without it, on the tailnet's
-		// own encryption.
+		// `gzip` alone: brotli is asked for over https only (`webEncoding.ts`), and
+		// the page is as often served without it, on the tailnet's own encryption.
 		const zipped =
 			encodingOf(request.acceptEncoding, ["gzip"]) === undefined
 				? undefined

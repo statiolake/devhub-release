@@ -57,7 +57,7 @@ describe("model/", () => {
  * others find what it exports not there yet: a page or a process may end as it
  * loads, by an import added far from it.
  */
-function rings(from: (path: string) => boolean): string[] {
+function rings(): string[] {
   const sources = new Map(shippedSources().map((each) => [each.path, each]));
   const done = new Set<string>();
   const found: string[] = [];
@@ -74,15 +74,13 @@ function rings(from: (path: string) => boolean): string[] {
       walk(next, [...way, path]);
     done.add(path);
   };
-  for (const path of sources.keys()) if (from(path)) walk(path, []);
+  for (const path of sources.keys()) walk(path, []);
   return found;
 }
 
-describe("model/, ipc/, editor/, main/ and shell/", () => {
-  it("load in one order: no two of their modules load each other, however far round", () => {
-    expect(
-      rings((path) => /^(?:model|ipc|editor|main|shell)\//u.test(path)),
-    ).toEqual([]);
+describe("the modules of src", () => {
+  it("load in one order: no two of them load each other, however far round", () => {
+    expect(rings()).toEqual([]);
   });
 });
 

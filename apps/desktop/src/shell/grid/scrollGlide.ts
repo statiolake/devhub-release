@@ -1,29 +1,12 @@
 /**
- * The terminal's view gliding to its new place after it scrolled — its
- * history moved by the wheel, a key or the scrollback mode — and resting
- * where the wheel left it, a row or not: only what was drawn is shown.
+ * The terminal's view gliding to its new place after it scrolled: its history
+ * moved by the wheel, a key or the scrollback mode (`docs/motion.md`,
+ * "Scrolling").
  *
- * The view has a *display position* `off`, in pixels from the grid as it is
- * now (down positive). When the grid's view moves by some rows, what was
- * on screen is kept as a snapshot (the *ghost*, `GridPainter`'s canvas of
- * the grid as it was displayed); everything is then measured from the new
- * view, so the display stands where it was, the new grid moved back by the
- * rows it scrolled with the ghost beside it, and the display goes to its
- * *rest*: 0, the grid's first row, for a key's scroll; the place in the
- * history the wheel put it at, in pixels, for the wheel's (`hold`: kept on
- * that text as the grid moves). It glides there (`GLIDE_MS`, fastest
- * first: `../landing.ts`'s `glideOn`, taken on at the speed it has), or,
- * following a trackpad (`follow`), is there at once: the person's own hand.
- * Rows under the screen that are drawn (`below`,
- * `GridView.below`) are shown as the display rests between rows; the display
- * never stands where neither the grid nor the snapshot drew. The snapshot is
- * the only thing drawn besides the grid: rows neither covers are the grid's
- * ground, never anything fetched. A jump further than the screen is tall is
- * drawn as one screen's slide: the snapshot right beside the new grid, the
- * two sliding through exactly one screen's height.
+ * Everything is measured from the new view, the ghost beside the new grid. Rows
+ * neither covers are the grid's ground, never anything fetched.
  *
- * This file is the arithmetic, pure and unit-tested; the painter keeps the
- * ghost and draws.
+ * This file is the arithmetic; the painter keeps the ghost and draws.
  */
 
 import { clamp } from "../../model/clamp";
@@ -38,17 +21,12 @@ import {
   type Landing,
 } from "../landing";
 
-/**
- * How long a view glides to rest: VS Code's smooth wheel scroll is 125 ms.
- * On the ease-out cubic it is half way in 25 ms and 90% in 65.
- */
+/** How long a view glides to rest: VS Code's smooth wheel scroll is 125 ms. */
 export const GLIDE_MS = 120;
 
 /** The display, in pixels from the grid as it is (down positive). */
 export interface ScrollView {
-  /** Where the display is. */
   off: number;
-  /** Where it goes to rest. */
   rest: number;
   /**
    * The rest is a place in the history (the wheel's), kept on its text as
@@ -58,9 +36,7 @@ export interface ScrollView {
   hold: boolean;
   /** The display is at its rest, never gliding: a trackpad's pixels. */
   follow: boolean;
-  /** The snapshot's place, when there is one. */
   ghost: number | undefined;
-  /** The display's glide to rest. */
   glide: Landing | undefined;
   /** How fast the display moves (px/ms, smoothed over frames), and where it was last frame. */
   vel: number;
@@ -85,7 +61,6 @@ export function isActive(view: ScrollView): boolean {
   return view.off !== 0 || view.rest !== 0 || view.glide !== undefined;
 }
 
-/** Whether a view's display is still moving on its own. */
 export function isGliding(view: ScrollView): boolean {
   return view.glide !== undefined;
 }
@@ -108,12 +83,10 @@ export function drawnRange(view: ScrollView, below: number): RowRange {
     : { lo: Math.min(0, g), hi: Math.max(0, below, g) };
 }
 
-/** `v`, or the end of `range` it is past. */
 export function clampTo(v: number, range: RowRange): number {
   return clamp(v, range.lo, range.hi);
 }
 
-/** Where the display is at `now`, and how fast it goes. */
 function at(view: ScrollView, now: number): Going {
   if (!view.glide) return { pos: view.off, vel: view.vel };
   return landingAt(view.glide, now);
@@ -121,10 +94,7 @@ function at(view: ScrollView, now: number): Going {
 
 /**
  * The grid's view moved `rows` rows (down positive). The caller has just
- * taken the snapshot of the display as it is (at `off`); everything is now
- * measured from the new view, and the display goes on to its rest from
- * where it is, at the speed it has, over `glideMs` (at once with 0, or
- * when it follows).
+ * taken the snapshot of the display as it was drawn (at `off`).
  */
 export function shiftView(
   view: ScrollView,
@@ -136,9 +106,9 @@ export function shiftView(
 ): void {
   const { pos, vel } = at(view, now);
   let d = rows * rowHeight;
-  // The snapshot is of the display as it was drawn (`off`).
   let ghost = view.off - d;
-  // Never further than one screen from the new one.
+  // A jump further than the screen is tall is drawn as one screen's slide:
+  // the snapshot right beside the new grid.
   const cap = Math.max(rowHeight, textHeight);
   if (Math.abs(ghost) > cap) {
     const c = ghost - Math.sign(ghost) * cap;
@@ -159,9 +129,8 @@ export function shiftView(
 }
 
 /**
- * The display's new rest (`hold`: a place in the history), from where it
- * is: there at once when it follows (or with `glideMs` 0), else gliding
- * there at the speed it has.
+ * The display's new rest (`hold`: a place in the history), from where it is:
+ * there at once when it follows, else gliding there at the speed it has.
  */
 export function aim(
   view: ScrollView,
@@ -184,7 +153,6 @@ export function aim(
   else glideTo(view, now, vel, glideMs);
 }
 
-/** The display goes to rest on the grid's first row, wherever the grid goes. */
 export function toRow(view: ScrollView, now: number, glideMs = GLIDE_MS): void {
   const { pos, vel } = at(view, now);
   view.rest = 0;
@@ -195,7 +163,6 @@ export function toRow(view: ScrollView, now: number, glideMs = GLIDE_MS): void {
   glideTo(view, now, vel, glideMs);
 }
 
-/** The display's glide to rest, from where it is at the speed it has. */
 function glideTo(view: ScrollView, now: number, vel: number, ms: number): void {
   if (view.glide && view.glide.to === view.rest) return;
   if (ms <= 0 || Math.abs(view.off - view.rest) < 0.01) {
@@ -211,11 +178,7 @@ function glideTo(view: ScrollView, now: number, vel: number, ms: number): void {
   view.off = landingAt(glide, now).pos;
 }
 
-/**
- * One frame: where the display is now, inside what is drawn (`below`:
- * pixels of rows drawn under the screen). The display is snapped to
- * device pixels (`dpr`), so text stays crisp.
- */
+/** One frame: the display is snapped to device pixels (`dpr`), so text stays crisp. */
 export function stepGlide(
   view: ScrollView,
   now: number,

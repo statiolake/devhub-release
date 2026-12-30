@@ -1,17 +1,23 @@
+import {
+	storedEscalation,
+	storedFile,
+	storedTask,
+} from "../../model/tasksStorage/stored.testKit.js";
+import {
+	anEscalationId,
+	aTaskId,
+	aTaskNumber,
+	anEscalationNumber,
+} from "../../model/ids.testKit.js";
 import { requestId } from "../../model/conversation.js";
 import { conditionOn } from "../../model/condition.js";
 import { DEVHUB_SUBJECT, taskSubject } from "../../model/subject.js";
-import {
-	taskId,
-	escalationId,
-	type TaskId,
-} from "../../model/orchestrationIds.js";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import type { TaskId } from "../../model/ids.js";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { TaskStore } from "./taskStore.js";
-import { TASKS_FILE } from "../../model/tasksFile.js";
-import { EMPTY_TASKS } from "../../model/tasksFile.js";
+import { TASKS_FILE, EMPTY_TASKS } from "../../model/tasksFile.js";
 import { TASK_CLOSED_NOTE } from "../../model/escalations.js";
 import { folder } from "./taskStore.testKit.js";
 import { wrong } from "../../model/fake.testKit.js";
@@ -92,7 +98,8 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 
 	it("never stores one on no task: a DevHub bug, thrown, the store unchanged", () => {
 		const task = {
-			id: taskId(1),
+			id: aTaskId(1),
+			number: aTaskNumber(1),
 			title: "A",
 			rev: 1,
 			premiseRev: 1,
@@ -102,7 +109,8 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 			updatedAt: 0,
 		};
 		const one = {
-			id: 1,
+			id: anEscalationId(1),
+			number: anEscalationNumber(1),
 			title: "タスクなし",
 			question: { markdown: "x", at: 0 },
 			links: [],
@@ -113,8 +121,11 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 		expect(() =>
 			TaskStore.inMemory({
 				...EMPTY_TASKS,
-				nextTask: taskId(2),
-				nextEscalation: escalationId(2),
+				nextNumbers: {
+					...EMPTY_TASKS.nextNumbers,
+					task: aTaskNumber(2),
+					escalation: anEscalationNumber(2),
+				},
 				tasks: [task],
 				escalations: [wrong(one)],
 			}).createTask({ title: "B" }, 1),
@@ -122,90 +133,77 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 	});
 
 	it("converts a version-7 file once: an open one about no task gets a tracking task, a closed one goes, one open on a task gone is withdrawn, each said", () => {
-		const dir = folder();
-		const { store } = TaskStore.load(dir);
-		const open = store.createTask({ title: "open" }, 1);
-		store.raise(
-			{
-				taskId: open.id,
-				title: "q",
-				markdown: "b",
-				origin: "leader",
-				kind: "question",
-				recommendation: { text: "r", reversible: true },
-			},
-			2,
-		);
-		store.flush();
-		const path = join(dir, TASKS_FILE);
-		const file = JSON.parse(readFileSync(path, "utf8")) as Record<
-			string,
-			unknown
-		>;
-		const base = (file["escalations"] as Record<string, unknown>[])[0]!;
-		const { taskId: _taskId, draft: _draft, ...untasked } = base;
-		void _taskId;
-		void _draft;
 		const answer = { markdown: "はい", at: 5 };
-		file["version"] = 7;
-		file["nextEscalation"] = 5;
-		file["escalations"] = [
-			{ ...base, answer, draft: undefined },
-			{
-				...untasked,
-				id: 2,
-				title: "DevHub の不具合: 壊れた",
-				kind: "devhub_bug",
-				origin: "devhub",
-				recommendation: undefined,
-				question: { markdown: "x", at: 2, options: ["リトライ"] },
-				condition: { subject: "devhub", kind: "devhub_bug", marks: "x" },
-			},
-			{ ...untasked, id: 3, title: "閉じた", answer },
-			{ ...untasked, id: 4, title: "消えたタスク", taskId: 99 },
-		];
-		// The leader's answer names the one about no task: named on its
-		// tracking task now.
-		(file["tasks"] as Record<string, unknown>[])[0]!["escalationAnswers"] = [
-			{
-				escalation: 1,
-				at: 5,
-				title: "q",
-				answers: [{ text: "はい" }],
-				others: [
-					{ id: 2, title: "DevHub の不具合: 壊れた" },
-					{ id: 3, title: "閉じた" },
+		const { taskId: _on, ...untasked } = storedEscalation(1, 1);
+		const dir = folder({
+			[TASKS_FILE]: storedFile(7, {
+				nextEscalation: 5,
+				escalations: [
+					storedEscalation(1, 1, { answer }),
+					{
+						...untasked,
+						id: 2,
+						title: "DevHub の不具合: 壊れた",
+						kind: "devhub_bug",
+						origin: "devhub",
+						recommendation: undefined,
+						question: { markdown: "x", at: 2, options: ["リトライ"] },
+						condition: { subject: "devhub", kind: "devhub_bug", marks: "x" },
+					},
+					{ ...untasked, id: 3, title: "閉じた", answer },
+					storedEscalation(4, 99, { title: "消えたタスク" }),
 				],
-			},
-		];
-		writeFileSync(path, JSON.stringify(file));
+				tasks: [
+					storedTask(1, {
+						title: "open",
+						// The leader's answer names the one about no task: named on
+						// its tracking task now.
+						escalationAnswers: [
+							{
+								escalation: 1,
+								at: 5,
+								title: "q",
+								answers: [{ text: "はい" }],
+								others: [
+									{ id: 2, title: "DevHub の不具合: 壊れた" },
+									{ id: 3, title: "閉じた" },
+								],
+							},
+						],
+					}),
+				],
+			}),
+		});
+		const path = join(dir, TASKS_FILE);
 		const loaded = TaskStore.load(dir, undefined, 10);
 		expect(loaded.refused).toBeUndefined();
 		const now = loaded.store;
 		// Version 9: DevHub's bug (!2) is a trouble, separate on its
 		// tracking task.
-		expect(now.escalation(escalationId(2))).toBeUndefined();
+		expect(now.escalations().map((one) => one.number)).not.toContain(2);
 		const [tracked] = now.troubles();
 		expect(tracked).toMatchObject({
 			blocking: false,
 			origin: "devhub",
 			title: "DevHub の不具合: 壊れた",
 		});
-		expect(now.requireTask(tracked!.taskId as TaskId)).toMatchObject({
+		expect(now.requireTask(tracked!.taskId!)).toMatchObject({
 			tracking: true,
 			title: "DevHub の不具合: 壊れた を追跡",
 		});
-		expect(now.escalation(escalationId(3))).toBeUndefined();
-		expect(now.escalation(escalationId(4))?.withdrawn).toEqual({
+		expect(now.escalations().map((one) => one.number)).not.toContain(3);
+		expect(now.escalationCalled(anEscalationNumber(4)).withdrawn).toEqual({
 			at: 10,
 			note: TASK_CLOSED_NOTE,
 		});
 		// The answer named it on its tracking task (version 8); no
 		// escalation now, it names it no more (version 9).
-		expect(now.requireTask(open.id).escalationAnswers?.[0]?.others).toEqual([]);
+		expect(
+			now.taskCalled(aTaskNumber(1)).escalationAnswers?.[0]?.others,
+		).toEqual([]);
 		const said = loaded.migrated?.join(" ") ?? "";
 		expect(said).toContain(
-			`!2 「DevHub の不具合: 壊れた」 was open about no task: it is on its tracking task %${String(tracked!.taskId)}`,
+			`!2 「DevHub の不具合: 壊れた」 was open about no task: it is on its tracking task ${now.taskMark(tracked!.taskId!)}`,
 		);
 		expect(said).toContain(
 			`answer for the leader named !2, no escalation now: left out of what it names.`,
@@ -222,78 +220,60 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 	});
 
 	it("converts a version-8 file once: a row said is told on its first responder's rung, rows and escalations of what is gone are dropped, an open DevHub bug is a trouble, each said", () => {
-		const dir = folder();
-		const { store } = TaskStore.load(dir);
-		const open = store.createTask({ title: "open" }, 1);
-		store.raise(
-			{
-				taskId: open.id,
-				title: "q",
-				markdown: "b",
-				origin: "leader",
-				kind: "question",
-				recommendation: { text: "r", reversible: true },
-			},
-			2,
-		);
-		store.flush();
+		const dir = folder({
+			[TASKS_FILE]: storedFile(8, {
+				nextEscalation: 4,
+				escalations: [
+					// Stored under the kind it had then: read as what it is now.
+					storedEscalation(1, 1, { kind: "proceed" }),
+					storedEscalation(2, 1, {
+						title: "DevHub が CI を読み違えた",
+						kind: "devhub_bug",
+						recommendation: undefined,
+					}),
+					storedEscalation(3, 1, {
+						title: "カードを読めない",
+						kind: "observed",
+						origin: "devhub",
+						recommendation: undefined,
+						condition: {
+							subject: "task 1",
+							kind: "github_unread",
+							marks: "cards",
+						},
+					}),
+				],
+				standings: [
+					{
+						subject: "task 1",
+						kind: "ci_failing",
+						marks: "pr1@abc",
+						text: "CI が落ちている",
+						at: 3,
+						given: 1,
+					},
+					{
+						subject: "task 1",
+						kind: "stalled",
+						marks: "fp",
+						text: "止まっている",
+						at: 3,
+						given: 2,
+					},
+				],
+				tasks: [
+					storedTask(1, {
+						title: "open",
+						nag: { count: 1, fingerprint: "fp" },
+					}),
+				],
+			}),
+		});
 		const path = join(dir, TASKS_FILE);
-		const file = JSON.parse(readFileSync(path, "utf8")) as Record<
-			string,
-			unknown
-		>;
-		const base = (file["escalations"] as Record<string, unknown>[])[0]!;
-		const subject = `task ${String(open.id)}`;
-		file["version"] = 8;
-		file["nextEscalation"] = 4;
-		file["escalations"] = [
-			// Stored under the kind it had then: read as what it is now.
-			{ ...base, kind: "proceed", draft: undefined },
-			{
-				...base,
-				id: 2,
-				draft: undefined,
-				title: "DevHub が CI を読み違えた",
-				kind: "devhub_bug",
-				recommendation: undefined,
-			},
-			{
-				...base,
-				id: 3,
-				draft: undefined,
-				title: "カードを読めない",
-				kind: "observed",
-				origin: "devhub",
-				recommendation: undefined,
-				condition: { subject, kind: "github_unread", marks: "cards" },
-			},
-		];
-		file["standings"] = [
-			{
-				subject,
-				kind: "ci_failing",
-				marks: "pr1@abc",
-				text: "CI が落ちている",
-				at: 3,
-				given: 1,
-			},
-			{
-				subject,
-				kind: "stalled",
-				marks: "fp",
-				text: "止まっている",
-				at: 3,
-				given: 2,
-			},
-		];
-		(file["tasks"] as Record<string, unknown>[])[0]!["nag"] = {
-			count: 1,
-			fingerprint: "fp",
-		};
-		writeFileSync(path, JSON.stringify(file));
 		const loaded = TaskStore.load(dir, undefined, 10);
 		expect(loaded.refused).toBeUndefined();
 		const now = loaded.store;
+		const open = now.taskCalled(aTaskNumber(1));
 		expect(now.rows()).toEqual([
 			{
 				subject: taskSubject(open.id),
@@ -304,32 +284,32 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 				rungs: [{ to: "member", at: 3, text: "CI が落ちている" }],
 			},
 		]);
-		expect(now.escalation(escalationId(1))?.kind).toBe("question");
-		expect(now.escalation(escalationId(2))).toBeUndefined();
-		expect(now.escalation(escalationId(3))).toBeUndefined();
+		expect(now.escalationCalled(anEscalationNumber(1)).kind).toBe("question");
+		expect(now.escalations().map((one) => one.number)).not.toContain(2);
+		expect(now.escalations().map((one) => one.number)).not.toContain(3);
 		expect(now.troubles()).toEqual([
 			expect.objectContaining({
-				id: 1,
+				number: 1,
 				taskId: open.id,
 				blocking: true,
 				origin: "leader",
 				title: "DevHub が CI を読み違えた",
 			}),
 		]);
-		expect(now.requireTask(open.id)).not.toHaveProperty("nag");
+		expect(open).not.toHaveProperty("nag");
 		const said = loaded.migrated?.join(" ") ?? "";
-		expect(said).toContain("converted to version 11");
+		expect(said).toContain("converted to version 12");
 		expect(said).toContain(
-			`a ci_failing row (${subject}) said 1 time(s): its member's rung is told.`,
+			`a ci_failing row (task 1) said 1 time(s): its member's rung is told.`,
 		);
 		expect(said).toContain("a stalled row (");
 		expect(said).toContain(
-			`!2 「DevHub が CI を読み違えた」, an open DevHub bug, is bug 1 now (leader, blocking %${String(open.id)}).`,
+			`!2 「DevHub が CI を読み違えた」, an open DevHub bug, is bug 1 now (leader, blocking %${String(open.number)}).`,
 		);
 		expect(said).toContain(
 			"!3 「カードを読めない」 (github_unread) was dropped",
 		);
-		expect(said).toContain(`%${String(open.id)}'s nag was dropped`);
+		expect(said).toContain(`%${String(open.number)}'s nag was dropped`);
 		expect(existsSync(`${path}.v8.migrated`)).toBe(true);
 		expect(TaskStore.load(dir).migrated).toBeUndefined();
 	});

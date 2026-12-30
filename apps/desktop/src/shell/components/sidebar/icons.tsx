@@ -1,39 +1,18 @@
 /**
- * Every mark the Sidebar draws, in one place, on one grid.
+ * Every mark the Sidebar draws, on one grid, so that a column of them reads as
+ * one:
+ * - A 16-unit box, with the drawing inside the 12 units from 2 to 14: the same
+ *   optical size whatever the silhouette, and a straight leading edge.
+ * - Stroked, at one weight (`.sidebar-glyph` in `sidebarRow.css`).
+ *   `.glyph-fill` is the exception: a dot, which as an outline at this size
+ *   closes to a smudge, and the six Octicons below.
+ * - In `currentcolor`: what a mark means by its colour is said by the element
+ *   that holds it.
  *
- * A mark drawn where it is needed chooses its own box and its own fill/stroke
- * convention, and nothing makes two of them look alike. A column of marks that
- * do not agree on how thick a line is does not read as a column.
- *
- * So there is one grid and one convention here, and it is the whole of what a
- * Sidebar mark may be:
- *
- *   - A 16-unit box, with the drawing inside the 12 units from 2 to 14. Every
- *     glyph therefore has the same optical size, whatever its silhouette, and
- *     the column has a straight leading edge.
- *   - Stroked, never filled: `fill: none`, `stroke: currentcolor`, round caps
- *     and joins, and one weight, 1.5 of the box's units (`.sidebar-glyph` in
- *     `sidebarRow.css`). `.glyph-fill` is
- *     the exception, and it covers two cases: the marks that are a dot — a dot
- *     cannot be drawn as an outline at this size without closing to a smudge —
- *     and the six Octicons below.
- *   - Colour is `currentcolor`, always. What a mark means by its colour is
- *     said by the element that holds it, never here.
- *
- * The drawings are DevHub's own, with one deliberate set of borrowings. The
- * marks that say what *DevHub* is — a workspace, a worktree, a terminal, an
- * Agent's status — are drawn here and not taken from codicons or
- * Octicons: both families are drawn for a 16-pixel box with interior detail
- * sized for it, and the Sidebar draws a status at twelve, where a stroked arc
- * of theirs is a hairline crescent.
- *
- * The marks that say what *GitHub* says — the Issue and pull-request states —
- * are GitHub's, verbatim and filled. They survive the size because a filled
- * silhouette does, and their whole job is recognition rather than description.
- * The block below carries the argument and the licence.
- *
- * To change how the Sidebar looks, change this file. Nothing else draws, but
- * the signs every surface shares (`../signs.tsx`).
+ * The marks that say what *DevHub* is are drawn here and not taken from
+ * codicons or Octicons: both families are drawn for a 16-pixel box with
+ * interior detail sized for it, and the Sidebar draws a status at twelve, where
+ * a stroked arc of theirs is a hairline crescent.
  */
 
 import {
@@ -51,9 +30,7 @@ export type GlyphName =
   | "terminal"
   | "plus"
   | "close"
-  | "trash"
   | "repository"
-  | "worktree"
   | "remote"
   | "issueOpen"
   | "issueClosed"
@@ -77,39 +54,12 @@ export type GlyphName =
   | "orchestratorNeedsAction";
 
 const GLYPHS: Record<GlyphName, ReactNode> = {
-  /* Removing a worktree. A bin rather than an X, because the two things a row
-     can do to itself are not alike: closing puts a workspace away, and this
-     deletes a folder. A shape that says which is the difference between a
-     mis-click you shrug at and one you cannot undo. */
-  trash: (
-    <path d="M2.86 4.57h10.28M6.29 4.57V3.43c0-.32.25-.57.57-.57h2.28c.32 0 .58.25.58.57v1.14M4 4.57l.57 7.72c.02.3.27.53.57.53h5.72c.3 0 .55-.23.57-.53l.57-7.72" />
-  ),
-
-  /* ------------------------------------------------- what a row is made of
-   *
-   * Three marks share the leading column, and a row is identified by which of
-   * them starts it: a plain folder, a repository, and a worktree of one. They
-   * have to be told apart at sixteen pixels, in one glance, in a column where
-   * they sit directly above one another — so they are three different
-   * silhouettes rather than one silhouette with a detail added to it.
-   *
-   * The repository is not an open book, the mark GitHub draws: a book at this
-   * size is a rectangle with a seam down it, and a folder is a rectangle, so
-   * one interior stroke would carry the whole distinction.
+  /*
+   * A box, seen as a solid: the one closed convex silhouette in the set. Not
+   * an open book, the mark GitHub draws: at this size it is a rectangle with a
+   * seam down it, and a folder is a rectangle. Not a commit graph, which is
+   * mostly the same strokes as `pullRequest`.
    */
-
-  /* A repository: a box, seen as a solid. It has the mass a folder has — this
-     is the same column, and a mark that reads as lighter than its neighbours
-     reads as less important than them — and it is the one closed convex
-     silhouette in the set, so the difference from a folder is the outline
-     itself rather than anything drawn inside it. The three interior edges meet
-     at the centre at 120°, which is what makes it read as a solid instantly
-     and not as a hexagon.
-
-     The alternative, kept here because it was close: a commit graph — a trunk
-     with two nodes and a branch leaving it. It says "repository" at least as
-     well, and it was dropped because at this size it is mostly the same
-     strokes as `pullRequest` two lines further down the same row. */
   repository: (
     <>
       <path d="M8 2.6 13.4 5.5v5L8 13.4 2.6 10.5v-5Z" />
@@ -117,47 +67,32 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
     </>
   ),
 
-  /* A worktree: the repository, checked out a second time. So it is two of the
-     same shape, one behind the other — the mark everything else uses for a
-     copy, which is exactly what a worktree is.
-
-     The one behind is drawn as three sides rather than a whole square, so the
-     two outlines never cross. A crossing is four line-ends meeting inside two
-     pixels, and at this size that is a blot. */
-  worktree: (
-    <>
-      <path d="M10 6V3.8c0-.66-.54-1.2-1.2-1.2H3.8c-.66 0-1.2.54-1.2 1.2v5c0 .66.54 1.2 1.2 1.2H6" />
-      <path d="M7.2 6h5c.66 0 1.2.54 1.2 1.2v5c0 .66-.54 1.2-1.2 1.2h-5A1.2 1.2 0 0 1 6 12.2v-5C6 6.54 6.54 6 7.2 6Z" />
-    </>
-  ),
-
-  /* A Workspace that is only a folder: an outline like the rest, for a solid
-     or tinted one would be the one block in a column of lines. */
+  /*
+   * An outline like the rest: a solid or tinted one would be the one block in a
+   * column of lines.
+   */
   folder: (
     <path d="M1.71 4a1.14 1.14 0 0 1 1.15-1.14h3.43l1.6 1.83h5.26a1.14 1.14 0 0 1 1.14 1.14v6.17a1.14 1.14 0 0 1-1.14 1.14H2.86a1.14 1.14 0 0 1-1.15-1.14z" />
   ),
 
-  /* A folder on another machine. Two stacked slabs — the shape everything from
-     a rack unit to a disk icon has used for forty years — rather than a folder
-     with a badge on it, because this column is scanned and not read: a row on
-     another machine has to be tellable from a row on this one at a glance, and
-     a badge at this size is a smudge. Drawn in the same live area as
-     `folder` so the leading column does not move. */
+  /*
+   * A folder on another machine: two stacked slabs rather than a folder with a
+   * badge, which at this size is a smudge.
+   */
   remote: (
     <path d="M2.29 3.43h11.42v3.43H2.29zM2.29 9.14h11.42v3.43H2.29zM4.57 5.14h.01M4.57 10.86h.01" />
   ),
 
-  /* Scratch: a shell prompt. As wide as the shared live area: a narrower
-     one starts its row visibly further in than the rows under it. */
+  /*
+   * Scratch: a shell prompt, as wide as the shared live area: a narrower one
+   * starts its row visibly further in than the rows under it.
+   */
   terminal: <path d="M2.5 4.5 6.5 8l-4 3.5M8.75 11.5h4.75" />,
 
   plus: PLUS_SIGN,
 
   orchestrator: ORCHESTRATOR_SIGN,
 
-  /* What the orchestration says of an Agent, after its words: bound to a
-     待機 task (an hourglass), and needing action (a warning: its task is
-     処理中 with nobody moving it, or it has no task). */
   orchestratorWaiting: (
     <path d="M4.5 2.6h7M4.5 13.4h7M5.4 2.6c0 3.1 5.2 3.3 5.2 5.4s-5.2 2.3-5.2 5.4M10.6 2.6c0 3.1-5.2 3.3-5.2 5.4s5.2 2.3 5.2 5.4" />
   ),
@@ -171,29 +106,17 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
 
   close: CLOSE_SIGN,
 
-  /* --------------------------------------------- what GitHub says, in
-   * GitHub's own marks
+  /*
+   * What GitHub says is in GitHub's own Octicons, at the 16-unit size they are
+   * drawn for, path data verbatim from `@primer/octicons` v19 (MIT, GitHub
+   * Inc.; `distribution/licenses/Octicons-MIT.txt`, the copy that ships inside
+   * the bundle): somebody who reads GitHub all day knows these silhouettes, and
+   * a redrawn approximation would have to be learned.
    *
-   * Six of the marks in this file are not DevHub's drawings. The Issue and
-   * pull-request states are GitHub's own Octicons, at the 16-unit size they
-   * are drawn for, path data verbatim from `@primer/octicons` v19 (MIT,
-   * GitHub Inc. — `distribution/licenses/Octicons-MIT.txt`, the copy that
-   * ships inside the bundle).
-   *
-   * They are the one exception to the stroked convention above, and the
-   * exception is the point of them. These marks do not say anything about
-   * DevHub — they say what GitHub says about this Issue and this pull request,
-   * and somebody who reads GitHub all day knows these silhouettes cold. A
-   * redrawn approximation of a mark whose entire job is recognition is a mark
-   * that has to be learned a second time.
-   *
-   * So they are filled rather than stroked (`glyph-fill`, the same class the
-   * dots use), and the four pull-request states are four drawings rather than
-   * two-plus-colour. That second part is what lets the colour go away at rest
-   * — see `.row-link-button` in `sidebarRow.css`. A column whose state is carried
-   * only by colour cannot be greyed without losing the state; one whose state
-   * is carried by shape can, and then the only colour left in the Sidebar at
-   * rest is an Agent's status, which is the one thing worth a glance. */
+   * The pull request's states are four drawings rather than two and a colour,
+   * so that the colour can go at rest (`.row-link-button` in `sidebarRow.css`)
+   * without losing the state.
+   */
 
   issueOpen: (
     <g className="glyph-fill">
@@ -209,8 +132,7 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
     </g>
   ),
 
-  /* Closed and not done — not planned, or a duplicate: GitHub's skipped
-     mark, the open ring struck through, drawn grey. */
+  /* Closed and not done (`closedUndone`): GitHub's skipped mark. */
   issueNotPlanned: (
     <g className="glyph-fill">
       <path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm9.78-2.22-5.5 5.5a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734l5.5-5.5a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042Z" />
@@ -241,31 +163,28 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
     </g>
   ),
 
-  /* A review conversation nobody has resolved: somebody said something in the
-     pull request and is waiting on an answer. Drawn outlined in a tooltip line;
-     the pull request mark's badge fills it (`.row-mark-badge` in
-     `sidebarRow.css`), because an outline at the badge's size is a smudge. */
+  /*
+   * A review conversation nobody has resolved. The pull request mark's badge
+   * fills it (`.row-mark-badge` in `sidebarRow.css`): an outline at the badge's
+   * size is a smudge.
+   */
   conversation: (
     <path d="M4 3.5h8a1.75 1.75 0 0 1 1.75 1.75v3.5A1.75 1.75 0 0 1 12 10.5H7.2L4 13v-2.5A1.75 1.75 0 0 1 2.25 8.75v-3.5A1.75 1.75 0 0 1 4 3.5Z" />
   ),
 
-  /* A pull request's CI, in the three verdicts GitHub's rollup comes to:
-     GitHub's own three marks for them — a check, a cross, a dot — on the
-     shared grid.
-
-     Drawn outlined in a tooltip line. As the pull request mark's badge they
-     are drawn heavier (`.row-mark-badge` in `sidebarRow.css`), because a stroke at
-     the badge's size in the glyph's own weight is about a pixel. The dot is
-     filled either way: an outlined dot is a ring. */
+  /*
+   * A pull request's CI, in GitHub's own three marks. As the pull request
+   * mark's badge they are drawn heavier (`.row-mark-badge` in
+   * `sidebarRow.css`). The dot is filled: an outlined one is a ring.
+   */
   checksPassing: CHECK_SIGN,
   checksFailing: <path d="M4.75 4.75l6.5 6.5M11.25 4.75l-6.5 6.5" />,
   checksPending: <circle className="glyph-fill" cx="8" cy="8" r="4" />,
 
-  /* Opening an Issue, as an *act* rather than a state (the Sidebar's New
-     from Issue): DevHub's drawing and not the Octicon above, because an
-     Octicon reports what GitHub already says about something that exists and
-     this asks an Agent to make one. Same grid and weight as the rest here: a
-     ring with a dot in it. */
+  /*
+   * Opening an Issue, an *act*: not the Octicon above, which reports what
+   * GitHub says of something that exists.
+   */
   openIssue: (
     <>
       <circle cx="8" cy="8" r="5.25" />
@@ -273,14 +192,15 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
     </>
   ),
 
-  /* A loop: what comes round again. */
   loop: (
     <path d="M3 7.5V7a2.5 2.5 0 0 1 2.5-2.5H13M10.75 2.25 13 4.5l-2.25 2.25M13 8.5V9a2.5 2.5 0 0 1-2.5 2.5H3M5.25 13.75 3 11.5l2.25-2.25" />
   ),
 
-  /* Something about a row that went wrong and is no Agent's or task's state
-     (`StatusMark` has those): its repository cannot be read, its close failed.
-     Not a cross, which beside a row's own would be another close button. */
+  /*
+   * Something about a row that went wrong and is no Agent's or task's state
+   * (`StatusMark` has those): its repository cannot be read, its close failed.
+   * Not a cross, which beside a row's own would be another close button.
+   */
   warning: (
     <>
       <path d="M8 2.9 14.1 13.1H1.9Z" />
@@ -289,14 +209,11 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
     </>
   ),
 
-  /* A copy that landed, in the copy button's place. */
   copied: CHECK_SIGN,
 
-  /* ----------------------------------------------- what a row is working on
-   *
-   * Drawn for the tooltip rather than for a row: the tooltip lists a row's
-   * facts one per line, each one recognised by the mark in front of it, and
-   * no row draws the branch. GitHub's own `git-branch`, on the shared grid at the shared weight.
+  /*
+   * For the tooltip: no row draws the branch. GitHub's own `git-branch`, on the
+   * shared grid at the shared weight.
    */
   branch: (
     <>
@@ -308,11 +225,9 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
     </>
   ),
 
-  /* The box's quiet button beside a path. */
   copy: COPY_SIGN,
 
-  /* A GitHub Project: a board, three lanes of cards in a frame. Drawn for the
-     tooltip's Projects line, on the shared box and stroke like the rest. */
+  /* A GitHub Project: a board, three lanes of cards in a frame. */
   project: (
     <>
       <path d="M3.8 2.6h8.4c.66 0 1.2.54 1.2 1.2v8.4c0 .66-.54 1.2-1.2 1.2H3.8c-.66 0-1.2-.54-1.2-1.2V3.8c0-.66.54-1.2 1.2-1.2Z" />
@@ -323,19 +238,13 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
 
 export interface GlyphProps {
   readonly name: GlyphName;
-  /** Extra classes for the `svg` itself — how a caller animates or sizes it. */
   readonly className?: string;
 }
 
 /**
- * One Sidebar mark. The `svg` carries `sidebar-glyph`, which is where the
- * shared box, weight and colour rules live; everything a caller wants on top
- * of that goes in `className`.
- *
- * `data-glyph` names which mark it is. A glyph is `aria-hidden` — what it says
- * is said in the label of whatever holds it — so it is otherwise invisible to
- * anything reading the rendered row, and *which* mark a row starts with is
- * exactly the fact the three Workspace kinds are told apart by.
+ * `data-glyph` names which mark it is, for anything reading the rendered row: a
+ * glyph is `aria-hidden`, because what it says is said in the label of whatever
+ * holds it.
  */
 export function Glyph({ name, className }: GlyphProps) {
   return (

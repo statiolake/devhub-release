@@ -1,6 +1,6 @@
 /** What a page is told of the screen and the person's wishes (`matchMedia`), as a test says them. */
 
-/** `matchMedia` where those of the queries `holds` says hold do, and none changes. */
+/** None of them changes. */
 export function mediaWhere(
   holds: (query: string) => boolean,
 ): typeof window.matchMedia {

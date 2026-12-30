@@ -1,7 +1,7 @@
 import { extname } from "node:path";
 import { PICTURE_TYPES } from "../model/pictures.js";
 
-/** What a file is served as, by its extension: one table for every scheme DevHub answers and the browser's local files. */
+/** One table for every scheme DevHub answers and the browser's local files. */
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
 	".html": "text/html; charset=utf-8",
 	".htm": "text/html; charset=utf-8",
@@ -29,10 +29,8 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
 	".pdf": "application/pdf",
 };
 
-/** What `path` is served as; undefined: no type is known for its extension. */
 export const contentTypeOf = (path: string): string | undefined =>
 	CONTENT_TYPES[extname(path).toLowerCase()];
 
-/** The type `path` is served with where any file is: bytes, when its own is not known. */
 export const servedTypeOf = (path: string): string =>
 	contentTypeOf(path) ?? "application/octet-stream";

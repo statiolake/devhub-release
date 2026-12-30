@@ -1,6 +1,6 @@
 /**
- * The keymap's tables (`registry.ts`, "The keymap"): made from the entries
- * and checked, and looked up. One per mode, and what follows each operator.
+ * The keymap's tables (`registry.ts`, "The keymap"): made from the entries and
+ * checked, and looked up.
  */
 
 import { beginningsOf, sequenceId } from "../../model/keySequence";
@@ -27,7 +27,6 @@ interface Candidate {
 }
 
 export class KeymapTable {
-  /** What is bound on each sequence of keys, by its `sequenceId`. */
   readonly bindings = new Map<
     string,
     { readonly keys: readonly Key[]; readonly list: Candidate[] }
@@ -50,7 +49,6 @@ export class KeymapTable {
     }
   }
 
-  /** What is bound on exactly `keys` goes; whether anything was. */
   remove(keys: readonly Key[]): boolean {
     if (!this.bindings.delete(sequenceId(keys))) return false;
     this.prefixes.clear();
@@ -66,6 +64,11 @@ export class KeymapTable {
       if (bound) return bound.list[0].source;
     }
     return undefined;
+  }
+
+  /** What cannot be told from `keys` while both tables are looked up: a binding that begins them, or that they begin. */
+  clash(keys: readonly Key[]): string | undefined {
+    return this.shorter(keys) ?? this.prefixes.get(sequenceId(keys));
   }
 
   clone(): KeymapTable {
@@ -159,7 +162,6 @@ export function lookupIn(
   return { kind: "none" };
 }
 
-/** An entry that keys are bound to. */
 export type KeyedEntry = Exclude<Entry, KeylessEntry>;
 
 /**
@@ -193,10 +195,8 @@ export function bindingOf(entry: KeyedEntry): BoundTo {
   }
 }
 
-/** Where a text object on keys of its own stands (`gn`), not after `i` / `a`. */
 export const BARE_MODES: readonly KeymapMode[] = ["operator", "visual"];
 
-/** The keymap's modes an entry's keys are bound in (`buildKeymap`). */
 export function entryModes(entry: Entry): readonly KeymapMode[] {
   switch (entry.kind) {
     case "motion":
@@ -225,7 +225,6 @@ function parseEntryKeys(entry: EntryRef, notation: string): Key[] {
   return keys;
 }
 
-/** The keymap of `entries` on `platform`, checked (`registry.ts`, "The keymap"). */
 export function buildTables(
   entries: readonly Entry[],
   platform: Platform,
@@ -246,10 +245,9 @@ export function buildTables(
     if (isKeyless(entry)) continue;
     const source = entryName(entry);
     for (const one of entry.keys) {
-      // Every key is checked, whatever platform it is for.
+      // Every key and its modes are checked, whatever platform it is for.
       const keys = parseEntryKeys(entry, keyNotation(one));
       const only = typeof one === "string" ? undefined : one.in;
-      // Every key's modes are checked too, whatever platform it is for.
       const strange = only?.filter((m) => !entryModes(entry).includes(m));
       if (strange !== undefined && strange.length > 0) {
         throw new Error(
@@ -259,9 +257,13 @@ export function buildTables(
       const here = (mode: KeymapMode) =>
         only === undefined || only.includes(mode);
       if (typeof one !== "string" && !appliesOn(one.on, platform)) continue;
+      const candidateOf = (binding: BoundTo) => ({
+        binding,
+        when: entry.when,
+        source,
+      });
       const add = (mode: KeymapMode, binding: BoundTo) => {
-        if (here(mode))
-          table(mode).add(keys, { binding, when: entry.when, source });
+        if (here(mode)) table(mode).add(keys, candidateOf(binding));
       };
       const binding = bindingOf(entry);
       /** In normal mode, once every operator's keys are known (below). */
@@ -269,7 +271,7 @@ export function buildTables(
         if (here("normal"))
           later.push({
             keys,
-            candidate: { binding, when: entry.when, source },
+            candidate: candidateOf(binding),
             entry,
           });
       };
@@ -342,7 +344,6 @@ export function buildTables(
       extrasOf(prefix.id).add(keys.slice(prefix.keys.length), candidate);
     else table("normal").add(keys, candidate);
   }
-  // Each operator's own keys again: its linewise target.
   for (const op of operatorKeys.values()) {
     const line: Candidate = {
       binding: { kind: "operatorLine" },
@@ -377,7 +378,6 @@ export function buildTables(
   return { modes: tables, extras };
 }
 
-/** Every table by name: the modes', then what follows each operator. */
 export function namedTables({
   modes,
   extras,

@@ -1,57 +1,16 @@
 /**
- * The command line's interpreter (`docs/keybindings.md` "The command
- * line"): one grammar for every command DevHub runs by name, typed on the
- * command line or named by a key binding.
- *
- * **One declaration per command** (`CommandDeclaration`): its name, title,
- * what it needs, whether it takes a range, and either the set of its
- * signatures (overloads, each plain data: positionals and flags with
- * schemas, `model/schema.ts`), or that it interprets its own line
- * (`ownLine`: Vim's `:s`, `:g`, `:normal`, the Editor's ex commands).
- * Signatures may be derived from a registry (one `set` signature per
- * setting), never written twice. Reading, refusing, completing and help
- * all come from the declaration.
- *
- * **Reading a line** (`readLine`):
- *
- * 1. Blanks and `:` before the command are skipped. A command declared
- *    `range` may be preceded by a range of Vim's addresses. The name is a
- *    declared name, or a prefix of one at least its `abbreviation` (Vim's
- *    rule). Range and name are read as the Editor reads them
- *    (`lineHead.ts`). Only an `ownLine` command's name
- *    may run into its text (`:s/a/b/`, `:w!`), and it gets the rest of the
- *    line as typed.
- * 2. **The declaration reads the line** (`walk`): each signature takes what
- *    is next, one part after another. A part shaped as an option
- *    (`argumentWords.ts`: `-s`, `--name`, `--name=value`) is one, in any
- *    place; `--` ends them, and `--help` or `-h` before it asks for help.
- *    Every other part is a value, and the declared type of the parameter or
- *    the flag it is for says how it is written, never what it looks like: a
- *    list or an object is JSON, read to where it balances; anything else is
- *    a word (`true`, `4`, `crlf`, `[x]`), or a quoted string (`'…'`
- *    literal, `"…"` with `\"` and `\\`; always a string).
- * 3. **Resolution**: a word is coerced to the schema it meets (`4` to a
- *    number, `crlf` to the enum it spells, any word to a string), a quoted
- *    string is only a string. A flag that takes a value takes
- *    `--name=value` or the part after it, whatever that looks like. A flag
- *    is given once, but one declared `many`: given again it is refused,
- *    since nothing says which of the two is meant. Exactly
- *    one signature must accept: none, and the error is the nearest
- *    signature's (what was expected where); more than one, and the line is
- *    ambiguous, naming them. No signature has precedence and no position
- *    decides alone.
+ * The command line's interpreter (`docs/keybindings.md` "The command line"):
+ * one grammar for every command DevHub runs by name, typed on the command line
+ * or named by a key binding. Its range and its name are read as the Editor
+ * reads them (`lineHead.ts`).
  *
  * What is wrong with a line is data (`Problem`); its words are the asker's.
- * This file's are the command line's (`said`), which says the first of
- * them; `devhub --tell`'s verbs, one signature each, are read by the same
- * walk (`takeArgs`) and refused in `--tell`'s own words
- * (`main/cli/tell/line.ts`).
- *
- * Arguments given apart (a binding's `args`, the words of `devhub --tell`)
- * are read by the same signatures (`readArgs`). Each is one part and is
- * taken as it is written: the line's quoting is the line's. Pure.
+ * This file's are the command line's (`said`), which says the first of them;
+ * `devhub --tell`'s verbs, one signature each, are read by the same walk
+ * (`takeArgs`) and refused in `--tell`'s own words (`main/cli/tell/line.ts`).
  */
 
+import { ok, refused, type Result } from "./result.js";
 import type { TextSpan } from "./textParts.js";
 import { othersWords } from "./cutText.js";
 import {
@@ -79,6 +38,7 @@ import {
   namedBy,
   type NamedCommand,
   readLineHead,
+  shortestName,
 } from "./lineHead.js";
 import { noSuchCommand } from "./noSuchCommand.js";
 import {
@@ -89,7 +49,6 @@ import {
   nothingTyped,
 } from "./picker.js";
 
-/** What a line with no command in it is refused with. */
 const NO_COMMAND = "コマンドがありません";
 
 export type { CandidateSource } from "./schema.js";
@@ -118,7 +77,6 @@ export interface FlagParameter {
   readonly many?: boolean;
 }
 
-/** One overload: plain data. */
 export interface Signature {
   readonly positionals?: readonly Parameter[];
   readonly flags?: readonly FlagParameter[];
@@ -140,7 +98,6 @@ export interface CommandDeclaration extends NamedCommand {
   readonly keys?: readonly string[];
   /** Whose it is: DevHub's (`nothing`), the Editor's, or its file tree's. */
   readonly needs: "nothing" | "editor" | "tree";
-  /** It may be preceded by a range of lines. */
   readonly range?: boolean;
   /** It interprets its own line (Vim's ex commands): no signatures. */
   readonly ownLine?: boolean;
@@ -162,7 +119,6 @@ export interface CommandDeclaration extends NamedCommand {
   readonly reason?: string;
 }
 
-/** A `pane` line an Editor's command stands for where there is no Editor. */
 export interface PaneLine {
   /** The words after `pane`. */
   readonly words: readonly string[];
@@ -170,12 +126,10 @@ export interface PaneLine {
   readonly force?: true;
 }
 
-/** The commands a line can name. */
 export interface CommandTable {
   all(): readonly CommandDeclaration[];
 }
 
-/** A line, read. */
 export interface Invocation {
   readonly command: CommandDeclaration;
   /** The signature that accepted it (none for an `ownLine` command). */
@@ -185,7 +139,7 @@ export interface Invocation {
   readonly flags: Readonly<Record<string, unknown>>;
   /** Each positional's value by name (a `many` one's: a list). */
   readonly arguments: Readonly<Record<string, unknown>>;
-  /** Its `stdin` parameter was given as `-`: its text is what is piped in. */
+  /** Its `stdin` parameter was given as `-`. */
   readonly stdin?: true;
   /** The line after the name, as typed (what an `ownLine` command reads). */
   readonly text: string;
@@ -206,7 +160,6 @@ export type ReadResult =
 /** A name that is a word of its own: `show_page:o/r`, `ext:o/r:x`, `files:copy`. */
 const NAME_WORD = /^[^\s]+/u;
 
-/** How a line begins, over the table. */
 interface Head
   extends Pick<
     LineHead<CommandDeclaration>,
@@ -216,11 +169,9 @@ interface Head
   readonly range: string | undefined;
   /** Up to here a name is still being typed: `:key` may become one, though `:k` reads it. */
   readonly nameTo: number;
-  /** Why no command is named: no such one, more than one, a range that is none. */
   readonly refused?: string;
 }
 
-/** The range and the name at the start of `line`. */
 export function readHead(table: CommandTable, line: string): Head {
   const all = table.all();
   const { machine, rangeText, nameStart, error, ...named } = readLineHead(
@@ -291,7 +242,6 @@ interface Option extends TextSpan {
   readonly assigned: boolean;
 }
 
-/** A value, taken as its schema writes one. */
 export interface Value extends TextSpan {
   readonly read: Checked;
   /** As a message quotes it. */
@@ -303,19 +253,15 @@ export interface Value extends TextSpan {
  * says what a value is before `value` is asked for one of a schema.
  */
 interface Parts {
-  /** Where they end. */
   readonly end: number;
   /** Whether a `--` was taken: what is next is a value, whatever it looks like. */
   readonly optionsOver: boolean;
-  /** Whether nothing is left. */
   over(): boolean;
   /** The next part, taken when it is an option; a `--` before it is taken too. */
   option(): Option | undefined;
-  /** The next part, taken as a value of `schema`. */
   value(schema: Schema): Value;
 }
 
-/** Arguments given apart: each is one part, as it is written. */
 class ArgumentParts implements Parts {
   readonly end: number;
   optionsOver = false;
@@ -430,7 +376,6 @@ function optionAt(line: string, i: number): string | undefined {
   return optionShaped(word) || head === END_OF_OPTIONS ? head : undefined;
 }
 
-/** Whether the line asks for help from `from` on, as words given apart do (`asksForHelp`). */
 function lineAsksForHelp(line: string, from: number): boolean {
   const words: string[] = [];
   for (let i = afterBlanks(line, from); i < line.length; ) {
@@ -441,23 +386,21 @@ function lineAsksForHelp(line: string, from: number): boolean {
   return asksForHelp(words);
 }
 
-const unclosed = (quote: string | undefined) => ({
-  error: `${quote ?? ""} が閉じていません`,
-});
+const unclosed = (quote: string | undefined) =>
+  refused({ reason: `${quote ?? ""} が閉じていません` });
 
-/** The value at `i` of the line, written as `schema` is. */
 function valueAt(line: string, i: number, schema: Schema): Value {
   if (isStructured(schema) && (line[i] === "{" || line[i] === "[")) {
     const end = jsonEnd(line, i);
-    if (typeof end !== "number")
+    if (end.kind === "refused")
       return {
         read: end,
         text: line.slice(i),
         start: i,
         end: line.length,
       };
-    const text = line.slice(i, end);
-    return { read: coerceWord(schema, text), text, start: i, end };
+    const text = line.slice(i, end.value);
+    return { read: coerceWord(schema, text), text, start: i, end: end.value };
   }
   const word = wordAt(line, i);
   return {
@@ -474,18 +417,22 @@ function valueAt(line: string, i: number, schema: Schema): Value {
 }
 
 /** Where the JSON value at `i` ends (it starts with `{` or `[`): where it balances. */
-function jsonEnd(line: string, i: number): number | { error: string } {
+function jsonEnd(
+  line: string,
+  i: number,
+): Result<number, { readonly reason: string }> {
   let depth = 0;
   for (let j = i; j < line.length; j++) {
     const c = line[j];
     if (c === '"') {
       j++;
       while (j < line.length && line[j] !== '"') j += line[j] === "\\" ? 2 : 1;
-      if (j >= line.length) return { error: "JSON の文字列が閉じていません" };
+      if (j >= line.length)
+        return refused({ reason: "JSON の文字列が閉じていません" });
     } else if (c === "{" || c === "[") depth++;
     else if (c === "}" || c === "]") {
       depth--;
-      if (depth === 0) return j + 1;
+      if (depth === 0) return ok(j + 1);
     }
   }
   return unclosed(line[i]);
@@ -544,9 +491,7 @@ function signaturesOf(command: CommandDeclaration): readonly Signature[] {
   return command.signatures ?? NO_ARGUMENTS;
 }
 
-/** What is wrong with what a signature was given, and where; its words are the asker's. */
 export type Problem = {
-  /** Where in the line it is (which argument, where they are given apart). */
   readonly at: number;
   /** How many arguments were taken before the first problem there is. */
   readonly progress: number;
@@ -558,13 +503,9 @@ export type Problem = {
       /** The parameter a text there would have been. */
       readonly next: Parameter | undefined;
     }
-  /** A switch, given `=value`. */
   | { readonly kind: "takes-no-value"; readonly flag: FlagParameter }
-  /** Nothing stands after a flag that takes a value. */
   | { readonly kind: "wants-value"; readonly flag: FlagParameter }
-  /** A flag that is given once, given again. */
   | { readonly kind: "given-twice"; readonly flag: FlagParameter }
-  /** What stands there is no value of the parameter's or the flag's type. */
   | {
       readonly kind: "wrong-value";
       /** The parameter's name, or `--name`. */
@@ -573,7 +514,6 @@ export type Problem = {
       readonly value: Value;
       readonly reason: string;
     }
-  /** Past the last parameter. */
   | { readonly kind: "too-many"; readonly value: Value }
   | { readonly kind: "missing"; readonly parameter: Parameter }
 );
@@ -587,16 +527,13 @@ export interface GivenArguments {
   readonly flags: ReadonlyMap<string, readonly Value[]>;
   /** The values that are no flag's, in order, past the last parameter too. */
   readonly positionals: readonly Value[];
-  /** The `stdin` parameter was given as `-`: its text is what is piped in. */
   readonly stdin: boolean;
   readonly problems: readonly Problem[];
 }
 
 /** Where a signature stands at the part being typed, for completion. */
 interface Place {
-  /** Where that part starts. */
   readonly start: number;
-  /** A flag whose value it is. */
   readonly flagValue?: FlagParameter;
   /** The positional it is, when it is no flag. */
   readonly next?: Parameter;
@@ -643,15 +580,14 @@ function walk(
   };
   const typing = (part: { readonly end: number }) =>
     partial && part.end === parts.end;
-  /** The value taken, or what is wrong with it. */
   const judge = (name: string, schema: Schema, value: Value) => {
-    if ("error" in value.read)
+    if (value.read.kind === "refused")
       wrong({
         kind: "wrong-value",
         name,
         schema,
         value,
-        reason: value.read.error,
+        reason: value.read.refusal.reason,
         at: value.start,
       });
     else taken++;
@@ -734,7 +670,6 @@ export function takeArgs(
   return walk(signature, new ArgumentParts(args), false).given;
 }
 
-/** Why a flag given again is refused, for whoever reads a line by these signatures. */
 export function givenTwice(flag: FlagParameter): string {
   return moreThanOnce(
     `--${flag.name}`,
@@ -742,19 +677,16 @@ export function givenTwice(flag: FlagParameter): string {
   );
 }
 
-/** What is given again where it goes once. */
 export function moreThanOnce(given: string, why = ""): string {
   return `${given} が 2 回以上あります。${why}1 回にしてください`;
 }
 
-/** What a parameter that was not given takes: what it is said to be, where its type says only that it is text. */
 function wantedOf({ schema }: Parameter): string {
   return schema.type === "string" && schema.candidates === undefined
     ? (schema.description ?? describeSchema(schema))
     : describeSchema(schema);
 }
 
-/** A problem, in the command line's words. */
 function said(
   command: CommandDeclaration,
   signature: Signature,
@@ -798,12 +730,14 @@ function said(
   }
 }
 
-/** One line per signature, as help and an ambiguity say it. */
+const startOf = (command: CommandDeclaration): string =>
+  command.range === true ? ":[range]" : ":";
+
 export function signatureText(
   command: CommandDeclaration,
   signature: Signature,
 ): string {
-  const parts = [`:${command.range === true ? "[range]" : ""}${command.name}`];
+  const parts = [`${startOf(command)}${command.name}`];
   for (const p of signature.positionals ?? []) {
     const what =
       p.schema.type === "literal"
@@ -825,7 +759,6 @@ export function signatureText(
 
 /** The most words a refusal names in full: every action of a command, never every setting's key. */
 const LISTED_WHOLE = 24;
-/** How many it names of more than that. */
 const LISTED = 4;
 
 function listed(items: readonly string[]): string {
@@ -907,7 +840,6 @@ function resolve(
   };
 }
 
-/** What a signature that accepts was given, by name: one value, or a list for `many`. */
 function byName({
   signature,
   given,
@@ -935,7 +867,6 @@ function byName({
   return { flags, arguments: args };
 }
 
-/** A typed line, read. */
 export function readLine(table: CommandTable, line: string): ReadResult {
   const head = readHead(table, line);
   if (head.command === undefined)
@@ -967,7 +898,6 @@ export function readLine(table: CommandTable, line: string): ReadResult {
   });
 }
 
-/** Output of more than one line. */
 export interface CommandOutput {
   /** The command (`:ls`); a message no command named is `メッセージ`'s. */
   readonly command: string;
@@ -975,10 +905,8 @@ export interface CommandOutput {
 }
 
 /**
- * What a line DevHub ran says back, nothing when it ran: refused, with why
- * (the line opens again with it), or a command's usage (`--help`), the
- * output of `:{name} --help`. Where it shows is where the line was opened
- * (`docs/keybindings.md` "Where it is typed").
+ * What a line DevHub ran says back, nothing when it ran. Where it shows is
+ * where the line was opened (`docs/keybindings.md` "Where it is typed").
  */
 export type LineAnswer =
   | { readonly kind: "refused"; readonly reason: string }
@@ -986,13 +914,10 @@ export type LineAnswer =
 
 /**
  * Who runs a typed line: what its head names decides, the same wherever the
- * line was typed. A command that needs no Editor is DevHub's, and main runs
- * it through the path its key takes; one of the file tree's (`files:<id>`)
- * is the tree's, as read. Any other line is the Editor's: the
- * Editor it was typed in reads it (an ex command, a range alone, `:!`),
- * and where there is no Editor it is refused, saying why — but a command
- * that is every pane's (`CommandDeclaration.pane`), which DevHub runs
- * there as its `pane` line (`line`), on the focused pane.
+ * line was typed. A line that names no command of DevHub's or of the file
+ * tree's is the Editor's, which reads it itself (an ex command, a range alone,
+ * `:!`). `line`: the `pane` line DevHub runs in its place, for a command that
+ * is every pane's (`CommandDeclaration.pane`).
  */
 export type LineRunner =
   | { readonly kind: "devhub"; readonly line?: string }
@@ -1003,6 +928,8 @@ export type LineRunner =
       readonly read: ReadResult;
     }
   | Extract<LineAnswer, { kind: "refused" }>;
+
+const NO_EDITOR_HERE = "ここにエディタはありません";
 
 export function whoRuns(
   table: CommandTable,
@@ -1023,7 +950,7 @@ export function whoRuns(
     if (head.range !== undefined || (rest !== "" && !forced))
       return {
         kind: "refused",
-        reason: `${command.name} の範囲と引数はエディタのものです: ここにエディタはありません`,
+        reason: `${command.name} の範囲と引数はエディタのものです: ${NO_EDITOR_HERE}`,
       };
     return {
       kind: "devhub",
@@ -1058,9 +985,8 @@ export function lineRuns(
   return who.kind === "editor" && reads?.(line) === true;
 }
 
-/** Why an Editor's command is refused where there is no Editor. */
 export function needsAnEditor(name: string): string {
-  return `${name} はエディタのコマンドです: ここにエディタはありません`;
+  return `${name} はエディタのコマンドです: ${NO_EDITOR_HERE}`;
 }
 
 function readParts(
@@ -1095,11 +1021,10 @@ function run(
 }
 
 /**
- * Arguments given apart (a key binding's `args`, the words of
- * `devhub --tell`, an extension's), read against their command as a line
- * is, but for the quoting: each is one part, and what it says is taken as
- * it is written, blanks, quotes and brackets and all. A refusal's `at` is
- * the argument it is about. An `ownLine` command gets them joined by blanks.
+ * Arguments given apart (a key binding's `args`, the words of `devhub --tell`,
+ * an extension's), read against their command as a line is, but for the
+ * quoting. A refusal's `at` is the argument it is about. An `ownLine` command
+ * gets them joined by blanks.
  */
 export function readArgs(
   command: CommandDeclaration,
@@ -1114,7 +1039,6 @@ export function readArgs(
 
 // ---- help -------------------------------------------------------------------------
 
-/** The keys that reach a command, as the machine's own keyboard names them. */
 function keysLine(
   command: CommandDeclaration,
   mark: (keys: string) => string,
@@ -1126,29 +1050,38 @@ function keysLine(
       ];
 }
 
-/** What a command is: what it does and the keys that reach it, from its declaration. */
+/**
+ * A command's English name where it says more than its title does: a title
+ * already in English says it once.
+ */
+export function englishBeside({
+  title,
+  english,
+}: {
+  readonly title?: string;
+  readonly english?: string;
+}): string | undefined {
+  return english === title ? undefined : english;
+}
+
+const doingLines = (command: CommandDeclaration): readonly string[] =>
+  [command.title, englishBeside(command)].filter((one) => one !== undefined);
+
 function aboutLines(command: CommandDeclaration): readonly string[] {
-  return [
-    ...(command.title === undefined ? [] : [command.title]),
-    ...(command.english === undefined ? [] : [command.english]),
-    ...keysLine(command, (keys) => keys),
-  ];
+  return [...doingLines(command), ...keysLine(command, (keys) => keys)];
 }
 
 /** `tabN[ext]`: the name with what may be left out in brackets, as Vim's help writes it. */
 function abbreviated(command: CommandDeclaration): string {
-  const short = command.abbreviation;
-  return short === undefined || short === command.name
+  const short = shortestName(command);
+  return short === command.name
     ? command.name
     : `${short}[${command.name.slice(short.length)}]`;
 }
 
-/** How it is typed: one line per signature, or an own line's one. */
 function usageLines(command: CommandDeclaration): readonly string[] {
   if (command.ownLine === true)
-    return [
-      `:${command.range === true ? "[range]" : ""}${abbreviated(command)} …`,
-    ];
+    return [`${startOf(command)}${abbreviated(command)} …`];
   const lines: string[] = [];
   for (const signature of signaturesOf(command)) {
     lines.push(
@@ -1167,22 +1100,21 @@ function usageLines(command: CommandDeclaration): readonly string[] {
   return lines;
 }
 
-/** A command's help (`--help`): what it is, then its usage, from its declaration. */
 export function helpText(command: CommandDeclaration): string {
   return [...aboutLines(command), ...usageLines(command)].join("\n");
 }
 
 /**
- * The same help as completion's details: its usage, the details panel's
- * code line (as an LSP item's `detail` is its signature) ...
+ * A command's usage, as the code line of the menu's details (an LSP item's
+ * `detail` is its signature).
  */
 export function helpUsage(command: CommandDeclaration): string {
   return usageLines(command).join("\n");
 }
 
 /**
- * ... and, under it, what it does, where it belongs and the keys that reach
- * it (Markdown, as an LSP item's documentation), in the UI's type.
+ * What stands under `helpUsage` in the menu's details, as an LSP item's
+ * documentation (Markdown).
  */
 export function helpMarkdown(command: CommandDeclaration): string {
   const facts = [
@@ -1190,8 +1122,7 @@ export function helpMarkdown(command: CommandDeclaration): string {
     ...keysLine(command, (keys) => `\`${keys}\``),
   ];
   return [
-    ...(command.title === undefined ? [] : [command.title]),
-    ...(command.english === undefined ? [] : [command.english]),
+    ...doingLines(command),
     ...(facts.length === 0 ? [] : [facts.join(" · ")]),
     ...(command.reason === undefined
       ? []
@@ -1202,16 +1133,13 @@ export function helpMarkdown(command: CommandDeclaration): string {
 // ---- completion -------------------------------------------------------------------
 
 export interface LineCompletion {
-  /** What replaces the part being typed. */
   readonly insert: string;
-  /** What the row reads: what it inserts (a command's name), as an Editor completion's label. */
   readonly label: string;
   /** What typing is matched against (none: the label): a command's name and its words. */
   readonly names?: readonly string[];
   /**
-   * What it is, as LSP names a completion's kind (`function`, `property`,
-   * `enummember`, `field`, `keyword`, `file`, `folder`, ...): the menu's
-   * icon, as an Editor completion's.
+   * What it is, as LSP names a completion's kind (`function`, `enummember`,
+   * `folder`, …): the menu's icon.
    */
   readonly kind?: string;
   /**
@@ -1224,10 +1152,6 @@ export interface LineCompletion {
   readonly signature?: string;
   /** What it does or means, at length (Markdown): the details panel under the signature. */
   readonly description?: string;
-  /**
-   * It is offered but cannot be taken now: the menu draws it disabled,
-   * moving passes over it and accepting it types nothing.
-   */
   readonly disabled?: true;
 }
 
@@ -1236,7 +1160,6 @@ export interface Completions extends LineOffer {
   readonly to: number;
 }
 
-/** Nothing to offer at `caret`. */
 export const noCompletions = (caret: number): Completions => ({
   from: caret,
   to: caret,
@@ -1255,7 +1178,6 @@ const OF_COMPLETIONS: ListReader<LineCompletion> = {
   name: (item) => item.label,
 };
 
-/** The items `typed` matches, each once, best first (`bestFirst`). */
 function ranked(
   items: readonly LineCompletion[],
   typed: string,
@@ -1268,13 +1190,6 @@ function ranked(
   );
 }
 
-/**
- * The commands, as they are completed. A row is an Editor completion's: its name as
- * inserted, then what it does (its title) small and dim at the right; its
- * usage and help (where it belongs, its keys) in the details beside the
- * menu. Matched by its names (`searchNames`): its name, the shortest it may
- * be typed as, what it does, the same in English, and where it belongs.
- */
 function commandItems(table: CommandTable): readonly LineCompletion[] {
   return table.all().map((c): LineCompletion => {
     const description = helpMarkdown(c);
@@ -1299,13 +1214,9 @@ function commandItems(table: CommandTable): readonly LineCompletion[] {
 
 /** A row under the command line: a line it can be (`docs/keybindings.md` "The command line"). */
 export interface LineRow {
-  /** The line, whole. */
   readonly line: string;
-  /** What the command it is does, when it is one alone. */
   readonly title?: string;
-  /** The first of the keys that reach it. */
   readonly keys?: string;
-  /** The command would do nothing here now. */
   readonly disabled?: true;
 }
 
@@ -1313,12 +1224,10 @@ export interface LineRow {
 const MAX_ROWS = 100;
 
 /**
- * The rows under a `:` line as `typed` stands in it: with nothing typed the
- * lines typed before that run here (`history`, oldest first, those that
- * `lineRuns`), newest first, each once. Then
- * the ones it matches and, while a command's name is being typed, the
- * commands it matches, in one ranking; of two alike, a line run before
- * leads, the newer first.
+ * The rows under a `:` line as `typed` stands in it (`docs/keybindings.md`
+ * "Where it is typed"). `history`: oldest first, those that run here
+ * (`lineRuns`). Of two that match alike, a line run before leads, the newer
+ * first.
  */
 export function lineRows(
   history: readonly string[],
@@ -1411,7 +1320,6 @@ function valueItems(
   }));
 }
 
-/** An object literal being typed: the keys its schema declares that are not there yet. */
 function keyItems(
   schema: Schema,
   partial: string,
@@ -1436,11 +1344,8 @@ function keyItems(
 }
 
 /**
- * What completes the part at `caret`: a command's name (fuzzy, by name
- * and title), or the union of what every signature still consistent with
- * what is before the part expects there: a flag, a flag's value, the
- * next positional's literal, enumeration, boolean or set, or a key of the
- * object literal being typed.
+ * What completes the part at `caret`: a command's name, or the union of what
+ * every signature still consistent with what is before the part expects there.
  */
 export function complete(
   table: CommandTable,
@@ -1480,13 +1385,11 @@ export function complete(
   };
 }
 
-/** What the text from `from` on may be completed to. */
 interface LineOffer {
   readonly from: number;
   readonly items: readonly LineCompletion[];
 }
 
-/** What one signature expects where it stands, and what of the line that replaces. */
 function offered(
   signature: Signature,
   place: Place,
@@ -1526,7 +1429,6 @@ function offered(
   );
 }
 
-/** What completes a value of `schema` typed from `start`: its words, or an object's keys. */
 function valueOffered(
   schema: Schema | undefined,
   before: string,
@@ -1540,4 +1442,10 @@ function valueOffered(
     return { from: start + offset, items };
   }
   return { from: start, items: valueItems(schema, typed, candidates) };
+}
+
+/** The words a command is given: the line after its name, split at blanks. */
+export function lineWords(text: string): readonly string[] {
+  const trimmed = text.trim();
+  return trimmed === "" ? [] : trimmed.split(/\s+/u);
 }

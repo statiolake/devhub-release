@@ -1,13 +1,7 @@
 /**
- * DevHub's secrets, put together (`docs/secrets.md`): the store and the one
- * place a reference is read, the logins an Agent's browser fills, the SSH
- * keys and the askpass, the page the person registers them on, the move of
- * the old forms, and the one call for a change of any of them, `changed`.
- * What each does is its own (`main/secrets/`); here is what they are given of
- * the rest of DevHub, and who is told.
- *
- * Where a question about a secret is drawn is the controller's, which has
- * the Agents' conversations and the notices (`questions`).
+ * DevHub's secrets, put together (`docs/secrets.md`): what each part of
+ * `main/secrets/` is given of the rest of DevHub, and who is told of a change
+ * (`changed`).
  */
 
 import { Listeners } from "../../model/listeners.js";
@@ -68,34 +62,24 @@ import type { BrowserAgents } from "../browser/browserAgents.js";
 import type { TerminalWiring } from "./terminalWiring.js";
 
 export interface SecretsWiringPorts {
-	/** Where DevHub's state is: `state.json`'s folder. */
 	readonly stateFolder: string;
-	/** This profile's user-data directory. */
 	readonly userDataPath: string;
 	readonly config: () => Config;
-	/** The settings' file: the keys of `[claude]` are written there, and `secrets migrate` rewrites it. */
 	readonly settings: RunningSettings;
-	/** Which keys the Agents' snapshots name now. */
 	readonly snapshotKeys: () => SnapshotKeysKept;
-	/** This run began from the last state saved (`LoadMetadata.setAside`). */
 	readonly stateWhole: boolean;
-	/** The environment programs start with, the login shell's. */
 	readonly launchEnvironment: typeof childEnvironment;
-	/** The model as it is when asked: the open Agents, by profile and by id. */
 	readonly model: () => AppModel;
 	readonly notices: Notices;
-	/** The one register of what the person is asked. */
 	readonly questions: Questions;
-	/** It changed: those about a secret may have (`SecretsWiring.questions`). */
 	readonly questionsChanged: () => void;
-	/** What Agent `agentId` may do now; nothing before the browsers are there. */
+	/** None before the browsers are there. */
 	readonly grants: BrowserAgents["grants"];
-	/** The PTYs of this machine now. */
 	readonly localPtys: TerminalWiring["localPtys"];
 	readonly openLink: (url: string) => Promise<void>;
 }
 
-/** Each part is made at its first use, and once. */
+/** Each part is made at its first use, once. */
 export class SecretsWiring {
 	readonly #ports: SecretsWiringPorts;
 	#store: StoreToMove | undefined;
@@ -105,16 +89,19 @@ export class SecretsWiring {
 	#desk: SecretDesk | undefined;
 	#credentials: Credentials | undefined;
 	#ssh: SshSecrets | undefined;
-	/** Who else is told of a changed secret, in the order they asked. */
 	readonly #listeners = new Listeners<() => void>();
-	/** The keys nothing reads that a standing notice says now. */
+	/** What a standing notice says now. */
 	#unreadKeys: ReadonlySet<string> = new Set();
+
+	readonly #sources = () => this.#ports.config().credentials.sources;
+	readonly #fileSaid = (why: Parameters<Notices["fileSaid"]>[0]): void => {
+		this.#ports.notices.fileSaid(why);
+	};
 
 	constructor(ports: SecretsWiringPorts) {
 		this.#ports = ports;
 	}
 
-	/** The commands carried out here (`chords.ts`): rows of the keys' table. */
 	readonly commandActs = {
 		register_secret: () => {
 			this.desk.registerNew();
@@ -137,7 +124,6 @@ export class SecretsWiring {
 		},
 	} satisfies Partial<ChordEffects>;
 
-	/** DevHub's secret store (`secrets/secretStore.ts`): the Keychain on macOS, 0600 files beside the state elsewhere. */
 	get store(): SecretStore {
 		return this.#stored();
 	}
@@ -147,16 +133,12 @@ export class SecretsWiring {
 		return this.#store;
 	}
 
-	/**
-	 * The one place a secret reference is read (`secrets/resolver.ts`): every
-	 * program's `secret_env`, the API key, an extension's slot.
-	 */
+	/** The one place a secret reference is read. */
 	get resolver(): SecretResolver {
 		this.#resolver ??= new SecretResolver({
 			store: this.store,
 			rememberUntilQuit: () => this.#ports.config().secrets.remember_until_quit,
-			// The person's `op`, looked up as their git is: `[runtimes] op` on
-			// the login PATH, at each use (a setting changed is used at once).
+			// At each use, so a setting changed is used at once.
 			op: new OpSource({
 				program: () =>
 					resolveExecutable(
@@ -174,7 +156,6 @@ export class SecretsWiring {
 		return this.#resolver;
 	}
 
-	/** When each secret was last read for use (`secrets/secretUsed.ts`). */
 	private get used(): SecretUsed {
 		if (this.#used === undefined) {
 			this.#used = new SecretUsed(
@@ -185,23 +166,15 @@ export class SecretsWiring {
 		return this.#used;
 	}
 
-	/** The SSH key passphrases the person had DevHub remember (`secrets/ssh/passphrases.ts`). */
 	private get passphrases(): PassphraseBook {
 		this.#passphrases ??= new PassphraseBook(
 			join(this.#ports.stateFolder, STATE_FILES.sshPassphrases),
 			this.store,
-			(why) => {
-				this.#ports.notices.fileSaid(why);
-			},
+			this.#fileSaid,
 		);
 		return this.#passphrases;
 	}
 
-	/**
-	 * Where the person registers, replaces and removes what DevHub remembers,
-	 * and where everything that finds a secret missing leads
-	 * (`secrets/secretDesk.ts`).
-	 */
 	get desk(): SecretDesk {
 		this.#desk ??= new SecretDesk({
 			store: this.store,
@@ -209,7 +182,6 @@ export class SecretsWiring {
 			passphrases: this.passphrases,
 			used: this.used,
 			uses: () => {
-				// A setting and a profile take nothing but a reference.
 				const named = secretUsesOf(this.#ports.config()).map(
 					({ ref, use }) => ({ ref: secretRef(ref), use }),
 				);
@@ -230,10 +202,9 @@ export class SecretsWiring {
 				);
 				return [...named, ...agents];
 			},
-			sources: () => this.#ports.config().credentials.sources,
+			sources: this.#sources,
 			loginNamespace: () =>
-				keptLoginNamespace(this.#ports.config().credentials.sources) ??
-				LOGINS_NAMESPACE,
+				keptLoginNamespace(this.#sources()) ?? LOGINS_NAMESPACE,
 			claudeKeys: () => this.#ports.config().claude.api_keys,
 			setClaudeKeys: async (api_keys) => {
 				await this.#ports.settings.change((config) =>
@@ -265,21 +236,13 @@ export class SecretsWiring {
 		return this.#desk;
 	}
 
-	/**
-	 * Logins an Agent's browser fills (`secrets/credentials.ts`): DevHub's
-	 * own entries in `logins.json`, their passwords in the store, each fill
-	 * approved by the person in the window (then Touch ID where there is
-	 * one), logged in `credentials-audit.jsonl`.
-	 */
 	get credentials(): Credentials {
 		const state = this.#ports.stateFolder;
 		if (this.#credentials !== undefined) return this.#credentials;
 		this.#credentials = new Credentials({
-			book: new LoginBook(join(state, STATE_FILES.logins), (why) => {
-				this.#ports.notices.fileSaid(why);
-			}),
+			book: new LoginBook(join(state, STATE_FILES.logins), this.#fileSaid),
 			resolver: this.resolver,
-			sources: () => this.#ports.config().credentials.sources,
+			sources: this.#sources,
 			forAgents: () => this.#ports.config().secrets.for_agents,
 			questions: this.#ports.questions,
 			approver: {
@@ -305,18 +268,6 @@ export class SecretsWiring {
 		return this.#credentials;
 	}
 
-	/**
-	 * DevHub's SSH secrets (`secrets/ssh/sshSecrets.ts`): `[[ssh.keys]]` in
-	 * its own ssh-agent, a socket per Agent and one for its own ssh, passed
-	 * through to the person's agent (`SSH_AUTH_SOCK` as the login gave it;
-	 * for its own ssh, the host's `IdentityAgent` in ssh_config);
-	 * and the askpass every question of ssh's comes to (docs/secrets.md,
-	 * "SSH"): a password, a server's own question and a new host's key are
-	 * answered with a remembered login or what the person says, a key's
-	 * passphrase opens the key in DevHub's agent and is never the answer,
-	 * and anything else is refused.
-	 * Made when first asked for.
-	 */
 	get ssh(): SshSecrets {
 		if (this.#ssh === undefined) {
 			const home = homedir();
@@ -324,7 +275,7 @@ export class SecretsWiring {
 			this.#ssh = new SshSecrets({
 				credentials: this.credentials,
 				keys: () => this.#ports.config().ssh.keys,
-				sources: () => this.#ports.config().credentials.sources,
+				sources: this.#sources,
 				grants: (agentId) => this.#ports.grants(agentId),
 				toggle: grantToggleName,
 				agent: (agentId) => {
@@ -343,7 +294,7 @@ export class SecretsWiring {
 					return socket === undefined || socket === "" ? undefined : socket;
 				},
 				launchVariable: (name) => this.#ports.launchEnvironment()[name],
-				// PTYs that cannot be read are `unknown`, in `readPeer`.
+				// PTYs that cannot be read are `unknown` (`readPeer`).
 				root: async (owner) =>
 					socketRoots(
 						owner,
@@ -393,19 +344,14 @@ export class SecretsWiring {
 		return this.#ssh;
 	}
 
-	/** Every reference the settings make, with where. */
 	references(): ReturnType<typeof secretReferencesOf> {
 		return secretReferencesOf(this.#ports.config());
 	}
 
-	/**
-	 * `secrets migrate` (`secrets/migrate.ts`): the store's and the settings
-	 * file's old forms moved to references, the settings read again after.
-	 */
 	async migrate(): Promise<MigrationReport> {
 		let from = "";
-		// Checked before anything is moved, and again at the read the rewrite
-		// is made from.
+		// Checked before anything is moved, and again at the read the rewrite is made
+		// from.
 		const read = async (): Promise<string | undefined> => {
 			const text = await this.#ports.settings.textToRewrite();
 			from = text ?? "";
@@ -420,18 +366,17 @@ export class SecretsWiring {
 		return report;
 	}
 
-	/** A secret changed, and nothing here uses what it was any more: look again. */
+	/** Told once nothing here uses what the secret was any more. */
 	onChanged(listener: () => void): () => void {
 		return this.#listeners.add(listener);
 	}
 
 	/**
-	 * A secret was registered, replaced or removed (the Settings page, a
-	 * remembered answer, `secrets set|delete`). What is kept of it is
-	 * forgotten first, so whoever is told (`onChanged`) reads what is there
-	 * now; then the page and the notices of a missing one follow. The parts
-	 * here are told by name and do not subscribe: each is made at its first
-	 * use, which would be its place in the order.
+	 * A secret was registered, replaced or removed. What is kept of it is
+	 * forgotten first, so whoever is told reads what is there now; then the page
+	 * and the notices of a missing one follow. The parts here are told by name and
+	 * do not subscribe: each is made at its first use, which would be its place in
+	 * the order.
 	 */
 	changed(): void {
 		this.#forget();
@@ -442,13 +387,11 @@ export class SecretsWiring {
 		void this.sweepSnapshots();
 	}
 
-	/** Where a start's words on snapshot keys go (`snapshotKeys.ts`). */
 	readonly snapshotKeySink: SnapshotKeySink = {
 		migrated: (text) =>
 			this.#ports.notices.report(noticeAbout("state_migrated", text)),
 		condition: (source, text) => {
-			// A key held back or one nothing reads: the module's words name
-			// commands and ids, so they are the technical detail.
+			// The words name commands and ids: they are the technical detail.
 			this.#ports.notices.stands(source, text, {
 				kind: "snapshot-key",
 				summary:
@@ -465,13 +408,11 @@ export class SecretsWiring {
 	};
 
 	/**
-	 * Remove the secret store's names for snapshot keys nothing names any
-	 * more, and say the ones kept that nothing reads (`sweepSnapshotSecrets`):
-	 * at the start, after a `secrets set|delete`, and when the settings
-	 * change. A store that cannot be listed is said in the log. Not while the
-	 * settings DevHub runs on are not the file's: one it refuses, in whole or
-	 * in part, or one that waits for the person, may name a key they do not.
-	 * Nor in a run whose state is not the last one saved, for the same reason.
+	 * `sweepSnapshotSecrets`, at the start, after a change of a secret and of the
+	 * settings. Not while the settings in use are not the file's: one DevHub
+	 * refuses, in whole or in part, or one that waits for the person, may name a
+	 * key they do not. Nor in a run whose state is not the last one saved, for the
+	 * same reason.
 	 */
 	async sweepSnapshots(): Promise<void> {
 		if (!this.#ports.stateWhole) {
@@ -502,7 +443,7 @@ export class SecretsWiring {
 		}
 	}
 
-	/** The questions about a secret that stand now: none before anything could ask one. */
+	/** None before anything could ask one. */
 	questions(): readonly CredentialQuestion[] {
 		return this.#credentials?.questions() ?? [];
 	}
@@ -514,16 +455,15 @@ export class SecretsWiring {
 		this.#ssh?.forget();
 	}
 
-	/** The settings changed. */
 	settingsChanged(): void {
-		// `[secrets] remember_until_quit` may have: nothing kept is used again.
+		// `[secrets] remember_until_quit` may have changed.
 		this.#forget();
 		void this.sweepSnapshots();
 	}
 
 	/**
-	 * DevHub quits: the Agents' ssh-agent sockets go. Each listens again at
-	 * the next start (`SshSecrets.resume`).
+	 * Each socket of the Agents' ssh-agent listens again at the next start
+	 * (`SshSecrets.resume`).
 	 */
 	close(): void {
 		this.#ssh?.close();

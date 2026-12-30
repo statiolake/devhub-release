@@ -1,8 +1,7 @@
 /**
- * The window's one status bar (`docs/design-language.md`, "Status bar"):
- * on the chrome at the window's bottom, across the pane area, always
- * there at one height. It draws the items the page with the keys
- * registered (`registry.ts`) and nothing of its own.
+ * The window's one status bar (`docs/design-language.md`, "Status bar"). It
+ * draws the items the page with the keys registered (`registry.ts`) and nothing
+ * of its own.
  */
 
 import { clamp } from "../../model/clamp";
@@ -42,7 +41,6 @@ import {
 import { keptClear } from "../toasts/clearPlaces";
 import "./statusBar.css";
 
-/** The left items from the left edge, the right items towards the right edge. */
 export function ordered(items: readonly StatusItem[]): {
   readonly left: readonly StatusItem[];
   readonly right: readonly StatusItem[];
@@ -59,8 +57,9 @@ export function ordered(items: readonly StatusItem[]): {
 }
 
 /**
- * Short of room an item leaves whole: the last of the left, then the first
- * of the right, alternately; the first of the left never leaves.
+ * Short of room `dropped` items leave whole, in the order
+ * `docs/design-language.md` gives ("Status bar"); the first of the left never
+ * leaves.
  */
 export function fitted(
   all: ReturnType<typeof ordered>,
@@ -78,7 +77,6 @@ export function fitted(
   return { left, right };
 }
 
-/** Where a card hangs (`StatusBar`): see `cardPlace` and `fittedPlace`. */
 export interface CardPlace {
   readonly id: string;
   readonly edge: StatusItem["side"];
@@ -89,11 +87,8 @@ export interface CardPlace {
 }
 
 /**
- * A card hangs from its item's edge on the side of the bar the item is on
- * (an item right of the bar's middle: the card's right edge on the item's
- * right edge, growing leftwards; left of it: the other way), and its tail
- * points at the item's middle. A card wider than the room on that side
- * gives way (`fittedPlace`).
+ * From its item's edge, on the side of the bar the item is on
+ * (`docs/design-language.md`, "Status bar").
  */
 export function cardPlace(
   id: string,
@@ -113,13 +108,8 @@ export function cardPlace(
 }
 
 /**
- * The place of a card `width` wide that hangs at `place`, inside a bar
- * `bar` wide between its insets: a card with less room from its item's
- * edge to the bar's far inset than it is wide moves along the bar, towards
- * the edge it hangs from, only as far as it must to be whole inside the
- * bar. Its tail stays over its item's middle. The card is never wider than
- * the bar between its insets (`.status-bar-card`), so there is always such
- * a place.
+ * The place of a card `width` wide that hangs at `place`, in a bar `bar` wide
+ * between its insets: moved along the bar only as far as it must to be whole.
  */
 export function fittedPlace(
   place: CardPlace,
@@ -144,17 +134,17 @@ export function StatusBar({
   back,
 }: {
   readonly rect: LayoutRect;
-  /** The page whose items are shown: the one that has, or gets back, the keys. */
+  /** The page that has, or gets back, the keys. */
   readonly page: string | undefined;
-  /** Escape: the keys go back to the pane. */
+  /** The keys go back to the pane. */
   readonly back: () => void;
 }) {
   const items = useSyncExternalStore(watchStatus, () => statusItems(page));
   const hint = useSyncExternalStore(watchStatus, statusHint);
   const all = ordered(items);
   const element = useRef<HTMLDivElement>(null);
-  // The bar's box, which its card hangs from: the card is a float of the
-  // window's, drawn in the float layer over this box (`window/floats.ts`).
+  // The card is a float of the window's, drawn in the float layer over this box
+  // (`window/floats.ts`).
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
   const barRef = useCallback((own: HTMLDivElement | null) => {
     element.current = own;
@@ -175,8 +165,8 @@ export function StatusBar({
     measured,
   );
   const shown = fitted(all, dropped);
-  // The page changed: the items it showed stay for their leaving, drawn
-  // once more as they were; with motion off they are gone at once.
+  // The page changed: the items it showed stay for their leaving, drawn once
+  // more as they were.
   const drawn = useRef({ page, shown });
   const [was, setWas] = useState<{
     readonly page: string;
@@ -192,18 +182,15 @@ export function StatusBar({
         : { page: old.page ?? "", shown: old.shown },
     );
   } else drawn.current = { page, shown };
-  // The one card open: its item's id, the edge of the bar it hangs from
-  // (its item's side of the bar's middle), how far in its edge is, and
-  // where its tail points, from that same edge: the item's middle.
   const [card, setCard] = useState<CardPlace>();
   const open = items.find((one) => one.id === card?.id && one.card);
   const cardElement = useRef<HTMLDivElement>(null);
   // Where the keys were when the card opened: where they go back.
   const before = useRef<(() => void) | undefined>(undefined);
   /**
-   * The card closed. By the keys or its item (`giveBack`), the keys go
-   * back where they were before it opened (or to the pane); by a press or
-   * the keys going elsewhere, they stay where the person put them.
+   * By the keys or its item (`giveBack`), the keys go back where they were
+   * before the card opened (or to the pane); else they stay where the person
+   * put them.
    */
   const close = (giveBack: boolean) => {
     setCard(undefined);
@@ -229,8 +216,8 @@ export function StatusBar({
     setCard(cardPlace(item.id, own, target));
   };
   const openId = open?.id;
-  // The keys go into the card as it opens: to its first control, or to the
-  // card itself; a page in it takes them as it is drawn.
+  // To the card's first control, or to the card itself; a page in it takes the
+  // keys as it is drawn.
   const drawnCard = useLingeringOne(
     open === undefined || card === undefined ? undefined : { open, card },
   );
@@ -241,12 +228,10 @@ export function StatusBar({
     if (own === null || own.contains(document.activeElement)) return;
     (tabStops(own)[0] ?? own).focus();
   }, [openId, slot]);
-  // The card is placed again by what is drawn: by its own width, known
-  // only once it is drawn (a card wider than the room on its item's side
-  // gives way along the bar), and by where its item is then (the bar
-  // resized, an item changed its width, what the card holds changed). The
-  // place depends on neither the card's place nor its own result, so it
-  // is settled in one more drawing, before anything is seen.
+  // The card is placed again by its own width, known only once it is drawn, and
+  // by where its item is then. The place depends on neither the card's place
+  // nor its own result, so it is settled in one more drawing, before anything
+  // is seen.
   useLayoutEffect(() => {
     const own = element.current;
     const drawn = cardElement.current;
@@ -261,7 +246,6 @@ export function StatusBar({
       cardPlace(card.id, own, item),
       drawn.offsetWidth,
       own.getBoundingClientRect().width,
-      // The bar's inset is its own padding (`.status-bar`).
       Number.parseFloat(getComputedStyle(own).paddingLeft) || 0,
     );
     if (
@@ -271,7 +255,7 @@ export function StatusBar({
     )
       setCard(next);
   }, [card, slot, open, measured, dropped]);
-  // Its item gone (the page changed, the item left): the card goes too.
+  // Its item gone (the page changed, the item left), the card goes too.
   const gone = card !== undefined && openId === undefined;
   useEffect(() => {
     if (!gone) return;
@@ -291,9 +275,8 @@ export function StatusBar({
   );
   useEffect(() => {
     if (openId === undefined) return undefined;
-    // The keys going anywhere outside the bar and its card close it: a
-    // press that no pointer event of this document hears (in a browser's
-    // page, in a web frame of another pane) still moves them.
+    // A press that no pointer event of this document hears (in a browser's
+    // page, in a web frame of another pane) still moves the keys.
     const left = (event: FocusEvent) => {
       if (
         !isWithin(element.current, event.target) &&
@@ -320,8 +303,8 @@ export function StatusBar({
       data-page={page}
       style={placedAt(rect)}
       onKeyDown={keys}
-      // A press leaves the keys where they are (a card's text is selected
-      // and its links pressed as anywhere).
+      // A press leaves the keys where they are, but in a card, whose text is
+      // selected and links pressed as anywhere.
       onMouseDown={(event) => {
         if (
           event.target instanceof Element &&
@@ -349,8 +332,7 @@ export function StatusBar({
                   "--status-card-tail": `${String(drawnCard.item.card.tail)}px`,
                 } as CSSProperties
               }
-              // Escape is the card's before anything in it hears it, a page's
-              // keys included: it closes the card, and the keys go back.
+              // Before anything in the card hears it, a page's keys included.
               onKeyDownCapture={(event) => {
                 if (leavesBy(event)) close(true);
               }}
@@ -386,12 +368,6 @@ export function StatusBar({
   );
 }
 
-/**
- * Where the link under the pointer leads, in the room between the two
- * sides: no item moves for it. Short of room it is cut in its middle, so
- * the scheme and host and the destination's end stay read. It is for the
- * eye: a screen reader reads the link itself.
- */
 function Hint({ to }: { readonly to: string }) {
   const { lead, middle, tail } = hintParts(to);
   return (
@@ -403,7 +379,7 @@ function Hint({ to }: { readonly to: string }) {
   );
 }
 
-/** The items of one side, in their order; `open`: the one whose card is up. */
+/** `open`: the one whose card is up. */
 function Items({
   of,
   pressed,
@@ -438,7 +414,6 @@ function Item({
       />
     );
     if (item.icon === undefined) return set;
-    // Named by its glyph where a page shows more than one set.
     return (
       <span className="status-bar-item status-bar-set">
         <StatusGlyph item={item} place="status-bar" />

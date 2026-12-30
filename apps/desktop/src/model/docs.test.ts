@@ -5,6 +5,7 @@
  * scope, grant or command than the code has.
  */
 
+import { SECRET_VARIABLE_NAMES } from "./profileSecrets.js";
 import { STATE_FILE } from "./stateFile.js";
 import { posix } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -64,7 +65,9 @@ describe("a manifest in docs/extensions.md", () => {
   it("is one DevHub takes, with no key it does not read", () => {
     const example = /```json\n(.*?)```/su.exec(section)?.[1] ?? "";
     const result = parseManifest(example);
-    expect(result.ok ? result.unread : result.problems).toEqual([]);
+    expect(result.kind === "ok" ? result.value.unread : result.refusal).toEqual(
+      [],
+    );
   });
 
   it("is told of every key the declaration has", () => {
@@ -141,15 +144,17 @@ describe("the documents' tables", () => {
     ).toContain(`- \`${STATE_FILE}\` (`);
   });
 
-  it("name every trigger of an action, its variables and what ships for it (README.md)", () => {
+  it("name every trigger of an action, its variables and what ships for it (docs/agent-gui.md)", () => {
     expect(
-      table("README.md", "### Agent actions and Smart Buttons", "Trigger").map(
-        ([trigger = "", , variables = "", ships]) => [
-          coded(trigger),
-          coded(variables),
-          ships,
-        ],
-      ),
+      table(
+        "docs/agent-gui.md",
+        "## Agent actions and Smart Buttons",
+        "Trigger",
+      ).map(([trigger = "", , variables = "", ships]) => [
+        coded(trigger),
+        coded(variables),
+        ships,
+      ]),
     ).toEqual(
       ACTION_TRIGGERS.map((trigger) => [
         [trigger],
@@ -288,11 +293,9 @@ const ELSEWHERE: Readonly<Record<string, readonly string[]>> = {
     "templates/goals/continuation.md",
   ],
   "a file DevHub writes": [
-    "devhub/agent-skill/.claude/skills/devhub-config/SKILL.md",
     "extensions/lock.json",
     "language-servers/lock.json",
     "language-servers/registry/current.json",
-    "out/host-tools/manifest.json",
     "registry/current.json",
   ],
   "an example": ["apps/x/y.ts", "src/a.ts"],
@@ -308,6 +311,10 @@ const ELSEWHERE: Readonly<Record<string, readonly string[]>> = {
 describe("a name of the code in a document", () => {
   const files = trackedFiles();
   const elsewhere = Object.values(ELSEWHERE).flat();
+  /** The key rule's exceptions, which the code has as a word and an ending. */
+  const notKeys = Object.entries(SECRET_VARIABLE_NAMES.endings).flatMap(
+    ([ending, before]) => before.map((word) => `${word}_${ending}`),
+  );
 
   /** A file by its path, or by the end of it, and a constant; a folder that begins with a dot is somebody's project's. */
   const FILE =
@@ -363,7 +370,7 @@ describe("a name of the code in a document", () => {
               !ends.has(posix.join(posix.dirname(document), name))
             : !constants.has(name),
         )
-        .filter(({ name }) => !elsewhere.includes(name))
+        .filter(({ name }) => ![...elsewhere, ...notKeys].includes(name))
         .map(({ document, at, name }) => `${document}:${String(at)}: ${name}`),
     ).toEqual([]);
     // The names are found at all.

@@ -1,32 +1,4 @@
-/**
- * A part talks to its own servers (`languages`; `docs/language-servers.md`,
- * "A part talks to its own servers"). The broker
- * has checked the capability; what is here is the rest:
- *
- * - **Whose server.** Only one the calling part's own manifest entry
- *   declares (`parts.<role>.servers`, by `id`). The server runs in the host
- *   that runs the part (a part's servers are given to the host of its
- *   role), so that host is where a message goes, and that host checks
- *   again that the server is the extension's. A `ui` part's servers are
- *   the UI host's own, DevHub's rather than a Workspace's: its
- *   messages go to this process's LSP client over an in-process port
- *   (`attachUi`), the same wire.
- * - **What the host is told.** Which methods the parts hear (`onNotification`),
- *   answer (`onRequest`) and hook (`middleware`) of each server, the whole
- *   set each time a subscription comes or goes (`lsp/part/hooks`).
- * - **What the host asks.** The server's notification and request, and a
- *   hooked message, to the subscriptions of the parts in that Workspace;
- *   hooks run one after another, in the order they were set.
- * - **Its launch**: before each start of a part's server
- *   the host asks (`lsp/part/launch`); the declaring part is started first
- *   (its `activate` run), then each `resolveLaunch` hook is given the
- *   launch as the one before left it and returns another or nothing.
- * - **A part's word on its server** (`setStatus`) and the notifications
- *   it deliberately does not hear, each with why (`ignoreNotifications`):
- *   held here per part and sent with its hooks, so a part that ends takes
- *   them with it (`ended`).
- */
-
+import type { ExtensionKey } from "../../model/page.js";
 import { isOneOf } from "../../model/oneOf.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import { stringsIn } from "../../model/record.js";
@@ -68,18 +40,14 @@ const HOOK_MEMBERS = [
   "languages.resolveLaunch",
 ] as const satisfies readonly ApiMemberName[];
 
-/** What the languages need of the broker. */
 export interface LanguagesBroker extends MemberServices {
-  /** The port of the host serving `role` in `workspace` (its parts' servers run there), if connected. */
+  /** By the role it serves, whatever parts it runs. */
   hostServing(role: PartRole, workspace: WorkspaceId): RpcPeer | undefined;
-  /** The port of the host running `part`, if it is connected. */
   hostOf(part: PlacedPart): RpcPeer | undefined;
-  extension(repository: string): BrokerExtension | undefined;
-  /** The part running, started if need be (its `activate` run). */
+  extension(repository: ExtensionKey): BrokerExtension | undefined;
   ensure(part: PlacedPart): Promise<unknown>;
 }
 
-/** What a `resolveLaunch` hook returned, checked: a new argv, environment, or both. */
 function launchOf(answer: JsonValue, server: string): ServerLaunchOverride {
   const bad = (why: string): RpcError =>
     refused(`the launch of ${server} a part resolved ${why}`);
@@ -110,7 +78,15 @@ function launchOf(answer: JsonValue, server: string): ServerLaunchOverride {
   return out;
 }
 
-/** A part's status as it sent it (`ServerStatus`, or `null`), checked. */
+const TONES = Object.keys({
+  info: true,
+  warning: true,
+  error: true,
+} satisfies Record<
+  LspServerStatus["tone"],
+  true
+>) as readonly LspServerStatus["tone"][];
+
 function statusOf(value: JsonValue | undefined): LspServerStatus | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== "object" || Array.isArray(value))
@@ -118,13 +94,8 @@ function statusOf(value: JsonValue | undefined): LspServerStatus | null {
   const { text, tone, detail, serving } = value as JsonObject;
   if (typeof text !== "string" || text.trim() === "")
     throw refused("a status has a text");
-  if (
-    tone !== undefined &&
-    tone !== "info" &&
-    tone !== "warning" &&
-    tone !== "error"
-  )
-    throw refused("a status's tone is info, warning or error");
+  if (tone !== undefined && !isOneOf(TONES, tone))
+    throw refused(`a status's tone is one of ${TONES.join(", ")}`);
   if (detail !== undefined && typeof detail !== "string")
     throw refused("a status's detail is text");
   if (serving !== undefined && typeof serving !== "boolean")
@@ -137,7 +108,6 @@ function statusOf(value: JsonValue | undefined): LspServerStatus | null {
   };
 }
 
-/** The notifications a part does not hear, as it sent them (method → why), checked. */
 function ignoredOf(value: JsonValue | undefined): { [method: string]: string } {
   if (!isJsonObject(value))
     throw refused("ignoreNotifications takes an object of methods to reasons");
@@ -151,17 +121,18 @@ function ignoredOf(value: JsonValue | undefined): { [method: string]: string } {
   return out;
 }
 
-/** Whose server: a part (repository, role, Workspace) and its server. */
 type ServerOwner = PlacedPart & PartServer;
 
-/** Whether a part subscribed `one` for its own server, `owner`. */
+function hookedMethods(one: SubscriptionView, hook: string): string[] {
+  return stringsIn(one.args[2]).includes(hook) ? stringsIn(one.args[1]) : [];
+}
+
 function isHookOf(owner: ServerOwner, one: SubscriptionView): boolean {
   return (
     placedPartKey(one) === placedPartKey(owner) && one.args[0] === owner.server
   );
 }
 
-/** What `caller`, a part, says is of its own server. */
 function ownerOf(
   { extension: { repository }, role, workspace }: Caller,
   server: string,
@@ -175,7 +146,6 @@ function serverKey(owner: ServerOwner): string {
 
 export class BrokerLanguages {
   readonly #broker: LanguagesBroker;
-  /** The UI host's own LSP client: the `ui` parts' servers. */
   #ui: RpcPeer | undefined;
   /** What each part says of its servers (`languages.setStatus`), by `serverKey`. */
   readonly #statuses = new Map<
@@ -264,11 +234,10 @@ export class BrokerLanguages {
     }
   }
 
-  /** A host's port: what its parts' servers send to the parts. */
   attachHost(
     rpc: RpcPeer,
     workspace: WorkspaceId,
-    started: (repository: string, role: PartRole) => boolean,
+    started: (repository: ExtensionKey, role: PartRole) => boolean,
   ): void {
     this.#listen(rpc, workspace, (repository, role) =>
       role === "ui" ? false : started(repository, role),
@@ -276,9 +245,8 @@ export class BrokerLanguages {
   }
 
   /**
-   * The UI host's own LSP client, on an in-process port: what the
-   * `ui` parts' servers send to them. Those servers are DevHub's, so a
-   * subscription's Workspace is `null`, as a `ui` part's is.
+   * The Workspace of a subscription to its servers is `null`, as a `ui` part's
+   * is.
    */
   attachUi(rpc: RpcPeer): void {
     this.#ui = rpc;
@@ -291,7 +259,7 @@ export class BrokerLanguages {
   #listen(
     rpc: RpcPeer,
     workspace: WorkspaceId | null,
-    started: (repository: string, role: PartRole) => boolean,
+    started: (repository: ExtensionKey, role: PartRole) => boolean,
   ): void {
     const roleOf = (message: PartServer): PartRole => {
       const role = this.#declaring(message.repository, message.server);
@@ -313,6 +281,14 @@ export class BrokerLanguages {
           },
           subscription,
         );
+    const hears = (
+      message: PartServer & { readonly method: string },
+      role: PartRole,
+    ) => {
+      const its = ours(message, role);
+      return (one: SubscriptionView): boolean =>
+        its(one) && one.args[1] === message.method;
+    };
     rpc.on("lsp/part/notification", (message) => {
       let role: PartRole;
       try {
@@ -323,7 +299,7 @@ export class BrokerLanguages {
       this.#broker.publish(
         "languages.onNotification",
         [message.params],
-        (one) => ours(message, role)(one) && one.args[1] === message.method,
+        hears(message, role),
       );
     });
     rpc.handle("lsp/part/asked", (message) => {
@@ -332,7 +308,7 @@ export class BrokerLanguages {
         "languages.onRequest",
         "languages.serverRequest",
         [message.params],
-        (one) => ours(message, role)(one) && one.args[1] === message.method,
+        hears(message, role),
         `${message.method} of ${message.server}`,
       );
     });
@@ -342,8 +318,7 @@ export class BrokerLanguages {
         "languages.middleware",
         (one) =>
           ours(message, role)(one) &&
-          stringsIn(one.args[1]).includes(message.method) &&
-          stringsIn(one.args[2]).includes(message.hook),
+          hookedMethods(one, message.hook).includes(message.method),
       );
       let value = message.params;
       for (const hook of hooks) {
@@ -364,8 +339,7 @@ export class BrokerLanguages {
         throw refused(
           `the host asked the launch of ${asked.server} of ${asked.repository}, which no part it serves declares`,
         );
-      // A ui part's server is DevHub's, for every Workspace: its launch is
-      // DevHub's (`resolveLaunch` is refused to a ui part).
+      // Its server serves every Workspace: its launch is DevHub's.
       if (workspace === null) return null;
       await this.#broker.ensure({
         repository: asked.repository,
@@ -394,10 +368,6 @@ export class BrokerLanguages {
     });
   }
 
-  /**
-   * A subscription of `languages` came or went: its server's whole set to
-   * its host again.
-   */
   changed(subscription: SubscriptionView & { member: string }): void {
     if (
       !isOneOf(HOOK_MEMBERS, subscription.member) ||
@@ -408,7 +378,6 @@ export class BrokerLanguages {
     this.#push({ repository, role, workspace, server: subscription.args[0] });
   }
 
-  /** A part ended (stopped, crashed, its port gone): what it said of its servers goes. */
   ended(ended: PlacedPart): void {
     const part = placedPartKey(ended);
     for (const held of [this.#statuses, this.#ignored])
@@ -419,7 +388,6 @@ export class BrokerLanguages {
       }
   }
 
-  /** What a part says of its own server is kept while it says something, and sent to where the server runs. */
   #said<Said extends object>(
     kept: Map<string, Said & { readonly owner: ServerOwner }>,
     owner: ServerOwner,
@@ -432,8 +400,7 @@ export class BrokerLanguages {
 
   #push(owner: ServerOwner): void {
     const { repository, role, workspace, server } = owner;
-    // By the role it serves, not the parts it runs: a part that ended
-    // takes its hooks with it, told to the host it ran on.
+    // A part that ended takes its hooks with it, told to the host it ran on.
     const host =
       workspace === null ? this.#ui : this.#broker.hostServing(role, workspace);
     if (!isOpen(host)) return;
@@ -444,9 +411,7 @@ export class BrokerLanguages {
         of(member).flatMap((one) =>
           hook === undefined
             ? stringsIn([one.args[1] ?? null])
-            : stringsIn(one.args[2]).includes(hook)
-              ? stringsIn(one.args[1])
-              : [],
+            : hookedMethods(one, hook),
         ),
       ),
     ];
@@ -462,8 +427,7 @@ export class BrokerLanguages {
     });
   }
 
-  /** The role whose part of `repository` declares `server`. */
-  #declaring(repository: string, server: string): PartRole | undefined {
+  #declaring(repository: ExtensionKey, server: string): PartRole | undefined {
     const manifest = this.#broker.extension(repository)?.manifest;
     if (manifest === undefined) return undefined;
     return PART_ROLES.find((role) =>
@@ -471,7 +435,6 @@ export class BrokerLanguages {
     );
   }
 
-  /** The host of the caller's part, once `server` is the part's own. */
   #host(caller: Caller, server: JsonValue | undefined): RpcPeer {
     if (typeof server !== "string")
       throw refused("a server is named by its id");

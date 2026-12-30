@@ -1,24 +1,6 @@
 // @vitest-environment jsdom
 
-/**
- * What a row's button does with the answer main gives it.
- *
- * Every control in this column raises an intent, and an intent has an
- * *outcome*: a snapshot to apply, a question to put on the modal layer, or a
- * failure to hand back. The page's model client is the one thing that knows
- * what to do with each of them — the Model's `dispatch` in `shell/model/documentModel.ts`
- * — so a control that reaches past it for the raw bridge throws all three
- * away.
- *
- * That is not a theoretical loss. Stopping a busy Agent is answered with
- * `confirmation_required`, and main's half of it is a one-shot confirmation
- * waiting to be answered. Dropped here, the question is never asked, the
- * confirmation is stranded in main, and the button does nothing at all —
- * silently, because there is no failure either. Reproduced on an isolated
- * instance before this test existed: the row's Stop button left the tmux
- * session running and put no sheet on the picker page, while the same stop
- * through `Cmd+Q X` — which main raises the sheet for itself — worked.
- */
+/** A row's button raises its intent through the page (`useSidebarDispatch`). */
 
 import { aWorkspaceId, anAgentId } from "../../model/ids.testKit";
 import { bareSnapshot } from "../snapshot.fixture";
@@ -79,7 +61,6 @@ const PROFILES: AgentProfilesWire = {
   profiles: [],
 };
 
-/** What main answers a stop with while the Agent is doing something. */
 const CONFIRMATION_REQUIRED = confirmationRequired(
   CONFIRMATION_ID,
   AGENT_ID,
@@ -128,8 +109,6 @@ describe("a row's Stop button, on an Agent that is doing something", () => {
         agentId: AGENT_ID,
       });
     });
-    // The outcome is a question nobody has been asked yet. Dropping it is a
-    // button that does nothing and says nothing.
     await waitFor(() => {
       expect(openModal).toHaveBeenCalledWith({
         kind: "close-confirmation",

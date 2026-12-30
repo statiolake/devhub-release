@@ -1,11 +1,7 @@
 /**
  * The orchestrator's own Agent and its folder: which Agent it is, started and
  * restarted from the window and the command line; the folder it runs in, or
- * would; and that folder's Workspace, which is the Orchestrator row's, opened
- * when the row is shown or a file is to be opened in it.
- *
- * What the orchestrator does is `OrchestratorService`'s, and what a restart
- * takes along `orchestrator/restart.ts`'s.
+ * would; and that folder's Workspace, which is the Orchestrator row's.
  */
 
 import type { FilePlace } from "../../model/editorFileAt.js";
@@ -44,10 +40,8 @@ import { RUNG_WORDS } from "../../model/row.js";
 
 export interface OrchestratorHomePorts {
 	readonly services: LateServices;
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	readonly config: () => Config;
-	/** An intent of DevHub's own, applied to the model and carried out. */
 	readonly apply: Operations["apply"];
 	readonly questions: Pick<Questions, "act" | "pick">;
 	readonly notices: Notices;
@@ -62,9 +56,7 @@ export interface OrchestratorHomePorts {
 		/** Told its id before it is launched. */
 		asked: (id: AgentId) => void,
 	) => Promise<AgentId>;
-	/** The service sees the Agents as they are now. */
 	readonly syncOrchestrator: () => void;
-	/** The file `path` names on `machine`; throws when it cannot be read. */
 	readonly checkLinked: LinkedFiles["checkLinked"];
 	readonly showInEditor: CliOpens["showInEditor"];
 	readonly publishLayoutState: () => void;
@@ -73,18 +65,16 @@ export interface OrchestratorHomePorts {
 export class OrchestratorHome {
 	readonly #ports: OrchestratorHomePorts;
 	/**
-	 * The agent `start` is making, from its ask: it is launched
-	 * with the orchestrator's skill before the row is assigned to it.
+	 * The agent `start` is making: it is launched with the orchestrator's skill
+	 * before the row is assigned to it.
 	 */
 	#starting: AgentId | undefined;
 	/**
-	 * While `start` runs: the folder it opens, so the Workspace
-	 * it opens there is the Orchestrator row's from the start, whatever
-	 * `[orchestrator] root` says (`#rootPath`).
+	 * While `start` runs: the folder it opens, so the Workspace it opens there is
+	 * the Orchestrator row's from the start, whatever `[orchestrator] root` says.
 	 */
 	#startingRoot: string | undefined;
 	#rootSyncing = false;
-	/** `#rootPath`'s last answer, by what it was asked about. */
 	#rootCache: { readonly from: string; readonly path: string } | undefined;
 	/** The folder a clean restart starts the new orchestrator in. */
 	#restartRoot: string | undefined;
@@ -97,7 +87,7 @@ export class OrchestratorHome {
 		this.#ports = ports;
 	}
 
-	/** Whether `agentId` is (or is being started as) the orchestrator agent. */
+	/** One being started as the orchestrator counts already. */
 	isOrchestratorAgent(agentId: AgentId): boolean {
 		return (
 			agentId === this.#ports.services.orchestrator.orchestratorAgentId ||
@@ -106,8 +96,8 @@ export class OrchestratorHome {
 	}
 
 	/**
-	 * The orchestrator's folder on this Mac: the running orchestrator's
-	 * Workspace, else `[orchestrator] root` — the folder it would start in.
+	 * On this Mac: the running orchestrator's Workspace, else the folder one would
+	 * start in.
 	 */
 	folder(): string {
 		const agentId = this.#ports.services.orchestrator.orchestratorAgentId;
@@ -118,16 +108,14 @@ export class OrchestratorHome {
 		return workspace?.root ?? this.#settingsFolder();
 	}
 
-	/** `[orchestrator] root`: the folder one starts in. */
 	#settingsFolder(): string {
 		return expandHome(this.#ports.config().orchestrator.root, homedir());
 	}
 
 	/**
 	 * The folder whose open Workspace is the Orchestrator row's while no
-	 * orchestrator agent is assigned (`AppModel.orchestratorWorkspaceId`): the
-	 * one an orchestrator is being started in, else `[orchestrator] root`,
-	 * expanded and with its symlinks resolved as a Workspace's root is.
+	 * orchestrator agent is assigned (`AppModel.orchestratorWorkspaceId`), with
+	 * its symlinks resolved as a Workspace's root is.
 	 */
 	#rootPath(): string {
 		const from = this.#startingRoot ?? this.#settingsFolder();
@@ -143,7 +131,10 @@ export class OrchestratorHome {
 		return this.#rootCache.path;
 	}
 
-	/** The model's orchestrator root follows `#rootPath`. */
+	/**
+	 * The model's orchestrator root follows the settings, and the folder one is
+	 * being started in.
+	 */
 	syncRoot(): void {
 		if (this.#rootSyncing) return;
 		if (this.#ports.model().orchestratorRoot === this.#rootPath()) return;
@@ -153,27 +144,30 @@ export class OrchestratorHome {
 			this.#rootSyncing = false;
 			const root = this.#rootPath();
 			if (this.#ports.model().orchestratorRoot === root) return;
-			this.#ports.apply({ type: "orchestrator_root_resolved", root });
+			this.#ports.apply({ kind: "orchestrator_root_resolved", root });
 		});
 	}
 
-	/** `start` as the settings have it, for who names nothing: the Start button and its command. */
+	/**
+	 * As the settings have it, for who names nothing: the Start button and its
+	 * command.
+	 */
 	async startAsSet(): Promise<void> {
 		const settings = this.#ports.config().orchestrator;
 		await this.start({
 			root: settings.root,
 			prompt: undefined,
-			// The window's Start makes the folder (the default root
-			// included); a command line's --root has to exist already.
+			// A command line's --root has to exist already; the window's Start makes the
+			// folder, the default root included.
 			createRoot: true,
 		});
 	}
 
 	/**
 	 * Start the orchestrator: `root` opened as a Workspace (in the Sidebar,
-	 * nothing selected), an agent of `profile` started in it unfocused, marked
-	 * `role=orchestrator`, assigned to the row, and told it has started
-	 * (`init`, or `prompt` when one is given). Refused while one is running.
+	 * nothing selected), an agent started in it unfocused, assigned to the row,
+	 * and told it has started (`init`, or `prompt` when one is given). Refused
+	 * while one is running.
 	 */
 	async start(request: {
 		readonly root: string;
@@ -191,15 +185,11 @@ export class OrchestratorHome {
 		const root = ensureOrchestratorRoot(request.root, {
 			create: request.createRoot === true,
 		});
-		// The Workspace opened there is the Orchestrator row's, never an
-		// ordinary row, even before its agent is assigned: the model is told
-		// the folder first, the window's Start having just made it.
 		this.#startingRoot = root;
 		this.#rootCache = undefined;
 		this.syncRoot();
 		try {
 			const workspaceId = await this.#open(root);
-			// Always Claude Code, on `[orchestrator] model` / `effort` / `env`.
 			const agentId = await this.#ports.startAgent(
 				workspaceId,
 				{ profile: ORCHESTRATOR_LAUNCH_ID },
@@ -222,9 +212,7 @@ export class OrchestratorHome {
 
 	/**
 	 * The Orchestrator row's 再起動 / クリーン再起動 and the command line's
-	 * (`orchestrator/restart.ts`): Restart Session on it, or — asked first —
-	 * its close and a fresh one in its folder, `init` delivered. The handlers
-	 * at work wait again for the restarted one either way.
+	 * (`orchestrator/restart.ts`).
 	 */
 	async restart(clean: boolean): Promise<void> {
 		const act = this.#ports.questions.act();
@@ -247,7 +235,6 @@ export class OrchestratorHome {
 							word: "restart",
 							label: "クリーン再起動",
 							english: "Clean Restart",
-							// The conversation's history does not come back.
 							destroys: true,
 						},
 					],
@@ -269,11 +256,8 @@ export class OrchestratorHome {
 	}
 
 	/**
-	 * The Orchestrator row with no Workspace open at its folder: one is
-	 * opened for it, unselected (`#openWorkspace`), and the row
-	 * is that Workspace's locked tab once it is there
-	 * (`model/agentSeats.ts`). Until then the board and Start are
-	 * drawn alone.
+	 * The Orchestrator row with no Workspace open at its folder: one is opened for
+	 * it.
 	 */
 	wantWorkspace(): void {
 		if (!boardAlone(this.#ports.model())) {
@@ -284,11 +268,9 @@ export class OrchestratorHome {
 	}
 
 	/**
-	 * The Orchestrator row's Workspace, opened (unselected) at the
-	 * orchestrator's folder when none is open — the folder made if it is the
-	 * setting's and missing, as the window's Start makes it. It is the
-	 * Workspace the row is anyway (`AppModel.orchestratorWorkspaceId`), so its
-	 * terminals are the orchestrator's own and live as long as their PTYs do.
+	 * The Orchestrator row's Workspace, opened (unselected) at the orchestrator's
+	 * folder when none is open. The folder is made if it is missing, as the
+	 * window's Start makes it.
 	 */
 	async #openWorkspace(): Promise<WorkspaceId> {
 		const model = this.#ports.model();
@@ -317,7 +299,7 @@ export class OrchestratorHome {
 		}
 	}
 
-	/** Its folder's Workspace, DevHub's own open: nobody is taken there. */
+	/** DevHub's own open: nobody is taken there. */
 	async #open(root: string): Promise<WorkspaceId> {
 		const asked = await this.#ports.openFolder({
 			location: requestedLocation({ kind: "local", path: root }),
@@ -329,9 +311,8 @@ export class OrchestratorHome {
 
 	/**
 	 * A file an escalation names that no open Workspace holds: opened in the
-	 * Editor of the Orchestrator row's Workspace, opened first (unselected)
-	 * when there is none, on its board (`showOrchestratorEditor`), as a deliberate
-	 * move (a place in Back and Forward at once). On this Mac only: an escalation's paths are
+	 * Editor of the Orchestrator row's Workspace, as a deliberate move (a place in
+	 * Back and Forward at once). On this Mac only: an escalation's paths are
 	 * resolved here.
 	 */
 	async openFile(path: string, range: FilePlace | undefined): Promise<void> {

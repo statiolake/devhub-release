@@ -1,15 +1,6 @@
 /**
  * `<root>/lock.json`: what each language-server package was installed from
- * (`docs/language-servers.md`, "Language servers from mason-registry").
- * mason-registry states few checksums, so DevHub records its own at the
- * first install: per package, the version installed, and per target each
- * artifact's URL with its sha256 (an npm package's tarballs with npm's own
- * `integrity`). An artifact that hashes otherwise for the same version is
- * refused; so is a lock that cannot be read (never replaced by an empty
- * one). The version kept is the one a server uses when its settings name
- * none, so mason-registry's latest release moving (`registryFeed.ts`) never
- * updates a server: an update is the person writing `version`. Each entry
- * also says which registry release's recipe installed it (`registry`).
+ * (`docs/language-servers.md`, "Integrity: the lock").
  */
 
 import { byCodeUnit } from "../../model/nameOrder.js";
@@ -17,15 +8,14 @@ import { isRecord } from "../../model/record.js";
 import { JsonShapeRefused } from "../storage/jsonFile.js";
 import { PinnedFile } from "../storage/pinnedFile.js";
 import { Refusal } from "../../model/refusal.js";
+import { jsonFileText } from "../../model/jsonFileText.js";
 
-/** One downloaded artifact. */
 export interface LockedArtifact {
 	readonly url: string;
 	/** sha256, hex; or an npm `integrity` (`sha512-…`). */
 	readonly digest: string;
 }
 
-/** By URL, as the lock lists them. */
 export const byUrl = (a: LockedArtifact, b: LockedArtifact): number =>
 	byCodeUnit(a.url, b.url);
 
@@ -34,7 +24,7 @@ export interface PackageLockEntry {
 	readonly version: string;
 	/** The purl it was installed from, without the version. */
 	readonly source: string;
-	/** By target (`linux_x64_gnu`): the artifacts, by URL. */
+	/** By target (`linux_x64_gnu`), by URL. */
 	readonly targets: Readonly<Record<string, readonly LockedArtifact[]>>;
 	/** The mason-registry release (its tag) of the last install. */
 	readonly registry: string;
@@ -49,7 +39,11 @@ export class PackageLock {
 			nameOf: (entry) => entry.package,
 			decode: decodeEntries,
 			text: (entries) =>
-				`${JSON.stringify({ packages: entries.toSorted((a, b) => byCodeUnit(a.package, b.package)) }, null, 2)}\n`,
+				jsonFileText({
+					packages: entries.toSorted((a, b) =>
+						byCodeUnit(a.package, b.package),
+					),
+				}),
 			refuse: ({ why, shown, todo, shownTodo }) =>
 				new Refusal(
 					`${path} cannot be read (${why}): ${todo}; until then DevHub installs no language server over it`,
@@ -63,9 +57,8 @@ export class PackageLock {
 	}
 
 	/**
-	 * Check `artifacts` against what `name` at `version` for `target` was
-	 * locked to, throwing for an artifact whose digest differs, then record
-	 * them (new URLs added). Another version replaces the package's entry.
+	 * Throws for an artifact that differs from the locked one. Another version
+	 * replaces the package's entry.
 	 */
 	verifyAndRecord(
 		name: string,
@@ -104,7 +97,7 @@ export class PackageLock {
 	}
 }
 
-/** Each entry checked in what is decided by it: whose it is, its version, and every artifact's digest. */
+/** Each entry is checked in what is decided by it. */
 function decodeEntries(value: unknown): readonly PackageLockEntry[] {
 	const entries = (value as { packages?: unknown } | null)?.packages;
 	if (!Array.isArray(entries))

@@ -1,14 +1,10 @@
 /**
- * `window.devhub.conversation`: the Agents page's way to a GUI Agent's
- * conversation. See `ipc/conversation.ts`.
- *
- * Events arrive for the whole page and are handed to the attachment of the
- * Agent they name. An event for an Agent this page has not attached is
- * dropped here, which is the only place that can know it.
- *
- * A conversation is attached over the page's port to the conversation engine
- * (`CONVERSATION_PORT_CHANNEL`): its snapshot and its events come from there,
+ * `window.devhub.conversation` (`ipc/conversation.ts`): a conversation's
+ * snapshot and events come over the page's port to the conversation engine,
  * never through main.
+ *
+ * An event for an Agent this page has not attached is dropped here, which is
+ * the only place that can know it.
  */
 
 import type { AgentId } from "../model/ids.js";
@@ -39,7 +35,6 @@ const deliver = (batch: ConversationEventBatch) => {
 	}
 };
 
-/** The page's port to the engine of `generation`, once main has handed one out. */
 let engine: HostPort | undefined;
 const portWaiters: (() => void)[] = [];
 const attaching = new Map<
@@ -87,7 +82,7 @@ stream.restarted(() => {
 	for (const restarted of [...restarts.values()]) restarted();
 });
 
-/** The port to the engine of `generation` or a later one, waited for if main's message is still on its way. */
+/** Waited for if main's message is still on its way. */
 async function portOf(generation: number): Promise<MessagePort> {
 	while (engine === undefined || engine.generation < generation) {
 		await new Promise<void>((resolve) => portWaiters.push(resolve));
@@ -99,7 +94,6 @@ function toEngine(port: MessagePort, message: PageToEngine): void {
 	port.postMessage(message);
 }
 
-/** The snapshot of a conversation the engine runs, asked of the engine. */
 async function engineSnapshot(
 	agentId: AgentId,
 	generation: number,

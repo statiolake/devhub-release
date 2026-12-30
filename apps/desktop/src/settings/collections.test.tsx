@@ -1,20 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The two collections, as list and inspector.
- *
- * What is asserted is the shape rather than the pixels: one entry is selected
- * at a time, the inspector is that entry's, the arrows move the selection, `+`
- * appends and selects what it appended, `−` removes the selected one and
- * nothing else, and a collection with nothing in it says so instead of showing
- * an empty form.
- *
- * Also here: the combination the config refuses cannot be reached. The old
- * three-checkbox "Match" control could be ticked into `["directory",
- * "git_repository"]`, which saves and comes back refused; the popup that
- * replaced it has no such position.
- */
-
 import { anAgentProfileId } from "../model/ids.testKit";
 import { aConfiguredAgentProfile } from "../model/configTables/agentProfiles.testKit";
 import { aFilesystemSource } from "../model/configTables/workspaceSources.testKit";
@@ -36,7 +21,6 @@ import {
 } from "./settings.testKit";
 import { installRoleKeys } from "../shell/accessibility/roleKeys";
 
-// As the page's document has them.
 installRoleKeys(document);
 
 afterEach(cleanup);
@@ -56,7 +40,6 @@ const SOURCES: Config["workspace_sources"] = [
   },
 ];
 
-/** The same list with a date source after it, for the tests about that form. */
 const WITH_DATED: Config["workspace_sources"] = [
   ...SOURCES,
   {
@@ -77,8 +60,7 @@ async function open(
   return { saves, resets };
 }
 
-// Scoped to the source list: a popup button's `<option>` elements carry the
-// same role, and the window has several of those.
+// Scoped to the list: a popup button's `<option>` elements carry the same role.
 const list = () => screen.getByRole("listbox");
 const options = () => within(list()).queryAllByRole("option");
 const selected = () =>
@@ -93,8 +75,6 @@ describe("a collection of workspace sources", () => {
     expect(screen.getByLabelText("ワークスペースのソースの識別子")).toHaveValue(
       "personal",
     );
-    // The other entry's fields are not on screen at all — that is the whole
-    // difference from the stacked forms this replaced.
     expect(
       screen.queryByLabelText("コマンドのタイムアウト"),
     ).not.toBeInTheDocument();
@@ -151,8 +131,6 @@ describe("a collection of workspace sources", () => {
   });
 
   it("shows a date source as its own form, and saves what is typed there", async () => {
-    // A third kind of source, not a folder source with the depth fields
-    // hidden: what it needs is a template and one switch.
     const { saves } = await open(
       "ワークスペース",
       testConfig({ workspace_sources: WITH_DATED }),
@@ -270,7 +248,6 @@ describe("a collection of workspace sources", () => {
     expect(
       screen.queryByLabelText("ワークスペースのソースの識別子"),
     ).not.toBeInTheDocument();
-    // The empty state carries the one action that resolves it.
     expect(
       screen.getAllByRole("button", { name: "ソースを追加" }).length,
     ).toBeGreaterThan(0);
@@ -285,9 +262,8 @@ describe("a collection of workspace sources", () => {
     fireEvent.click(screen.getByRole("button", { name: "名前を追加" }));
     const blank = screen.getByLabelText("除外する名前（追加）");
 
-    // Appending "" to the list would ask DevHub to accept an empty exclusion:
-    // refused, with a notice about a value nobody had typed, before the person
-    // reached the keyboard.
+    // An empty exclusion would be refused, with a notice about a value nobody
+    // had typed.
     await new Promise((resolve) => setTimeout(resolve, TEST_SAVE_QUIET_MS));
     expect(saves).toEqual([]);
 
@@ -480,7 +456,6 @@ describe("a collection of agent profiles", () => {
     expect(screen.getByLabelText("環境変数 1 の名前")).toBe(name);
   });
 
-  // Nothing chooses a terminal or a GUI.
   it("offers no choice of how a profile's agents are shown, in the profile or app-wide", async () => {
     await open("エージェント", testConfig({ agent_profiles: PROFILES }));
     expect(screen.queryByLabelText("エージェントの表示方法")).toBeNull();
@@ -497,7 +472,7 @@ describe("a collection of agent profiles", () => {
     await open("エージェント", testConfig({ agent_profiles: PROFILES }));
     expect(
       screen.getByText(
-        "DevHub が状態を読み取る方法を決める。その他（custom）はターミナルで、それ以外は GUI で起動する。",
+        "DevHub が状態を読み取る方法を決める。その他のコマンド（custom）はターミナルで、それ以外は GUI で起動する。",
       ),
     ).toBeInTheDocument();
   });
@@ -623,7 +598,6 @@ describe("a collection of agent profiles", () => {
   });
 });
 
-/** A configuration with two triggers in it, so the tree has two branches. */
 function withCommitAction(): Config {
   const base = testConfig({});
   return {
@@ -738,9 +712,6 @@ describe("the boards the Orchestrator watches", () => {
 
 describe("the actions an agent is sent", () => {
   it("lists the person's own actions, and lets them add and remove one", async () => {
-    // The membership *is* theirs now: every action has the same trigger — the
-    // Issue flow asks which one to start with — so an action somebody adds has
-    // somewhere to be chosen from, which is what a fixed set could not offer.
     const { saves } = await open("アクション", testConfig({}));
 
     expect(selected()).toHaveTextContent("Issue に取り組む");
@@ -749,8 +720,6 @@ describe("the actions an agent is sent", () => {
     await vi.waitFor(() => {
       expect(saves.at(-1)?.agent_actions).toHaveLength(2);
     });
-    // Generated, not typed: an id is what the file keys the table on, so it is
-    // chosen once here and never again.
     expect(saves.at(-1)?.agent_actions[1]?.id).toMatch(
       /^action-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
     );
@@ -783,11 +752,9 @@ describe("the actions an agent is sent", () => {
     const { saves } = await open("アクション", testConfig({}));
     const up = () => screen.getByRole("button", { name: "上に移動" });
     const down = () => screen.getByRole("button", { name: "下に移動" });
-    // The only one of its group.
     expect(up()).toBeDisabled();
     expect(down()).toBeDisabled();
 
-    // A second in the group, under the first, and selected.
     fireEvent.click(screen.getByRole("button", { name: "アクションを追加" }));
     expect(up()).toBeEnabled();
     expect(down()).toBeDisabled();
@@ -832,11 +799,6 @@ describe("the actions an agent is sent", () => {
     });
   });
 
-  /**
-   * The tree. What fires an action is spelled in the file now rather than
-   * guessed from its id, so "which button is this?" is a question the list can
-   * answer — and it answers it once per group instead of once per row.
-   */
   it("groups the actions under what fires them", async () => {
     await open("アクション", withCommitAction());
     const headings = within(list())
@@ -847,14 +809,11 @@ describe("the actions an agent is sent", () => {
 
   it("adds a new action under the trigger that is selected", async () => {
     const { saves } = await open("アクション", withCommitAction());
-    // The commit action, which is the second row of the tree.
     fireEvent.click(options()[1] as HTMLElement);
     fireEvent.click(screen.getByRole("button", { name: "アクションを追加" }));
     await vi.waitFor(() => {
       expect(saves.at(-1)?.agent_actions).toHaveLength(3);
     });
-    // Beside the one it was added next to, not at the end of a list whose
-    // order spans four triggers.
     expect(saves.at(-1)?.agent_actions[2]?.trigger).toBe("commit");
   });
 
@@ -883,7 +842,7 @@ describe("the actions an agent is sent", () => {
     await vi.waitFor(() => {
       expect(saves.at(-1)?.agent_actions[1]?.button).toBe(false);
     });
-    // Still there, and still offered: the Agent actions sheet lists it.
+    // Still offered: the Agent actions sheet lists it.
     expect(saves.at(-1)?.agent_actions[1]?.enabled).toBe(true);
   });
 
@@ -893,13 +852,8 @@ describe("the actions an agent is sent", () => {
   });
 
   /**
-   * A reset is not a save the page composes: the defaults live in the model,
-   * which this page has never read. So it names the settings and main writes them.
-   *
-   * The way it asks is the way this application asks everything — a `Picker`
-   * with as many rows as there are answers and the safe one first, so the row
-   * Return takes is the one that keeps what is there. It used to be a pair of
-   * push buttons with the destructive one on the right.
+   * A reset is not a save the page composes: main writes the defaults, which
+   * this page never reads.
    */
   it("asks before resetting the screen, and then asks main to do it", async () => {
     const { resets, saves } = await open("アクション", testConfig({}));
@@ -909,7 +863,6 @@ describe("the actions an agent is sent", () => {
       }),
     );
     const question = await screen.findByRole("alertdialog");
-    // The answer that changes nothing is the one under Return: the last.
     expect(within(question).getAllByRole("button").at(-1)).toHaveAccessibleName(
       /この設定のままにする/u,
     );
@@ -939,9 +892,10 @@ describe("the actions an agent is sent", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  /* The link reads the same on every screen; what it is *about* is in its
-     accessible name, because "Reset to defaults" alone does not say which
-     defaults and a screen reader has no heading beside it to borrow from. */
+  /*
+   * "Reset to defaults" alone does not say which defaults, and a screen reader
+   * has no heading beside it to borrow from.
+   */
   it("offers the same link, named for its screen, on a form screen too", async () => {
     await open("一般", testConfig({}));
     const link = screen.getByRole("button", {
@@ -980,7 +934,7 @@ describe("the actions an agent is sent", () => {
       const rows = resets[0]!;
       expect(rows.length).toBeGreaterThan(0);
       expect(new Set(rows).size).toBe(rows.length);
-      // Settings there are, which a reset can give a default.
+      // Each names a setting there is.
       const defaults = defaultConfig();
       expect(
         rows.reduce(
@@ -1002,8 +956,8 @@ describe("the actions an agent is sent", () => {
         );
         expect(rows).not.toContain("terminal.history_lines");
       }
-      // Not `appearance`, whose rows are on 一般, nor the socket, which has
-      // its own question.
+      // Not `appearance`, whose rows are on 一般, nor the socket, which has its
+      // own question.
       if (tab === "ターミナル")
         expect([...rows].sort()).toEqual([
           "runtimes.tmux_args",
@@ -1017,13 +971,6 @@ describe("the actions an agent is sent", () => {
     },
   );
 
-  /**
-   * The identifier is DevHub's, not the person's. It used to be a field on
-   * this screen, and changing it wrote a second table under the new key while
-   * the old one stayed — one action became two on the next read. The display
-   * name is the only name there is to change, so there is nothing here to
-   * change the id with and no save can carry a different one.
-   */
   it("does not offer the identifier, and never changes one", async () => {
     const { saves } = await open(
       "アクション",

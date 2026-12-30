@@ -18,7 +18,6 @@ import {
 } from "../../model/github.js";
 import { GITHUB_PAGE, GitHubUnavailable } from "./githubHttp.js";
 
-/** The head commit and GitHub's verdict on it. */
 export const HEAD_COMMIT = `commits(last:1){ nodes{ commit{ oid statusCheckRollup{
       state
       contexts{ totalCount checkRunCountsByState{ state count } statusContextCountsByState{ state count } }
@@ -33,15 +32,12 @@ export const PULL_SUMMARY = `reviewDecision
     reviewThreads(first:${String(GITHUB_PAGE)}){ totalCount nodes{ isResolved } }
     ${HEAD_COMMIT}`;
 
-/** How many Projects an item's lanes are read on. */
 const MAX_ITEM_PROJECTS = 20;
 
-/** What `boardsOf` reads: the Projects an item is on, an archived card left out. */
 export const BOARDS = `projectItems(first:${String(MAX_ITEM_PROJECTS)}, includeArchived:false){ pageInfo{ hasNextPage } nodes{
         status: fieldValueByName(name:"${STATUS_FIELD}"){ ... on ProjectV2ItemFieldSingleSelectValue{ name color } }
         project{ number title owner{ ... on Organization{ login } ... on User{ login } } } } }`;
 
-/** A pull request node as `PULL_SUMMARY` answers it. */
 interface GraphQlPull {
 	/** `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or null. */
 	readonly reviewDecision?: string | null;
@@ -93,7 +89,6 @@ export function pullSummaryOf(pull: unknown, where: string): PullSummary {
 	};
 }
 
-/** GitHub's review decision in the row's words; nothing when it has none. */
 function reviewOf(
 	decision: string | null | undefined,
 ): Pick<PullSummary, "review"> {
@@ -112,10 +107,6 @@ function reviewOf(
 /**
  * How many of a pull request's review threads are still open, from the page of
  * them the query read.
- *
- * A pull request GitHub answered without the threads it was asked for is a
- * failure and not a zero: nought is a claim that nobody is waiting, and the
- * answer did not say that.
  */
 function conversationCount(node: GraphQlPull, where: string): Conversations {
 	const threads = node.reviewThreads;
@@ -136,11 +127,6 @@ function conversationCount(node: GraphQlPull, where: string): Conversations {
 	};
 }
 
-/**
- * The rollup's own verdict, as one of the three `Checks` says: something
- * failed, something has not finished or not started, or all that reported
- * passed.
- */
 const CHECK_VERDICT: Readonly<Record<string, Checks["state"]>> = {
 	SUCCESS: "passing",
 	FAILURE: "failing",
@@ -172,12 +158,9 @@ const CHECK_COUNTED_AS: Readonly<
 };
 
 /**
- * What the pull request's CI says, from the rollup on its head commit.
- *
- * A pull request answered without its commits is a failure, as one without its
- * threads is: "no checks" is a claim, and the answer did not make it. A rollup
- * GitHub answered with a verdict this does not know is a failure too — a
- * verdict drawn as some other verdict would be a badge that lies.
+ * What the pull request's CI says, from the rollup on its head commit. A
+ * verdict DevHub does not know is a failure: drawn as some other verdict, it
+ * would be a badge that lies.
  */
 function checkSummary(node: GraphQlPull, where: string): Checks | undefined {
 	const rollup = node.commits?.nodes[0]?.commit?.statusCheckRollup;
@@ -213,7 +196,6 @@ function checkSummary(node: GraphQlPull, where: string): Checks | undefined {
 	};
 }
 
-/** An item node's Projects as `BOARDS` answers them. */
 interface GraphQlBoards {
 	readonly pageInfo?: { readonly hasNextPage?: boolean } | null;
 	readonly nodes?:
@@ -279,7 +261,6 @@ interface SaidSummary {
 	readonly draft: unknown;
 	/** Whether it was merged, where `state` does not say. */
 	readonly merged: boolean;
-	/** `not_planned`, `NOT_PLANNED`. */
 	readonly stateReason: unknown;
 }
 
@@ -328,7 +309,7 @@ export function restSummaryOf(body: unknown): ItemSummary | undefined {
 	});
 }
 
-/** The fields of an item's node `nodeSummaryOf` reads: `id title state`, `isDraft` of a pull request, `stateReason` of an Issue. */
+/** How an item stands, as its GraphQL node says it; a query for it asks the fields read here. */
 export function nodeSummaryOf(node: unknown): ItemSummary | undefined {
 	const item = node as Readonly<Record<string, unknown>> | null;
 	return summaryOf({

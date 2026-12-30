@@ -1,7 +1,3 @@
-/**
- * `devhub --tell profile list`.
- */
-
 import { agentProfileId } from "../../../../model/ids.js";
 import { describe, expect, it } from "vitest";
 import { coordinator, setup, viaSocket } from "../service.testKit.js";
@@ -70,7 +66,6 @@ describe("profile list", () => {
 		expect(lines[1]).toMatch(
 			/^ {2}left: 5-hour 4% \(\d\d:\d\d にリセット\), 7-day 61%。いまは使えません: 5-hour 96% \(\d\d:\d\d まで\)$/u,
 		);
-		// At its limit now: no member may start on it until the reset.
 		expect(lines[2]).toMatch(
 			/^ {2}member: no — 上限です: 5-hour 96% \(\d\d:\d\d まで\)$/u,
 		);
@@ -158,7 +153,8 @@ describe("profile list", () => {
 				},
 			],
 		});
-		// Asked on the machine of the caller's workspace.
-		expect(ports.calls).toContain("profile-problem claude scratch-id");
+		expect(ports.calls).toContain(
+			"profile-problem claude f0000000-0000-4000-8000-00000000005c",
+		);
 	});
 });

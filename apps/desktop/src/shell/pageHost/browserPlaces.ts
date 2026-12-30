@@ -15,22 +15,18 @@
  *     covered page is never live.** While anything floats
  *     (`window/floats.ts`: something shown in the float layer, or the
  *     Sidebar lifted over the content), every page on screen is `covered`:
- *     main hides its view at once, whether or not a still of it exists,
- *     and takes the still and sends it (`onBrowserStill`,
- *     `main/browser/tabViews.ts` rule f). Its place in this layer, under
+ *     main hides its view at once and sends its still once it has one
+ *     (`main/browser/tabViews.ts`, rule f). Its place in this layer, under
  *     every region, is its cover: a plain surface of the page's canvas
  *     (`--browser-canvas`) at once, or the page's last still if that was of
- *     this size, and its own still in it once it is drawn, so
- *     what floats is seen over it either way. Each page has its own cover
- *     and its own still, side by side or alone; a page that moves, or
- *     leaves the screen and comes back, has its still taken again. Heard
- *     in the task that drew the float, before its frame. The notices stand
- *     beside the pages instead (`pagePlacesNow`), so the pages stay live.
+ *     this size (a still is never scaled), and its own still in it once it
+ *     is drawn, so what floats is seen over it either way. Each page has
+ *     its own cover and its own still, side by side or alone; a page that
+ *     moves, or leaves the screen and comes back, has its still taken again.
  *     Once nothing floats, the page is live again and its cover goes a
  *     moment later, under the view that came back.
  * (c) **The keys go to a page through main** (`page`, `focusBrowserPage`):
- *     the document cannot focus a view. Which page holds them is main's to
- *     say (`onBrowserPageFocus`, `window/keyboard.ts`). A page that has not
+ *     the document cannot focus a view (`window/keyboard.ts`). A page that has not
  *     come yet (`data-awaited` on its slot) is not on screen for them: they
  *     are its as it comes.
  *
@@ -39,6 +35,7 @@
  * page slot transparent (`data-page-host-page`).
  */
 
+import type { PageId } from "../../model/ids";
 import { sameJson } from "../../model/jsonValue";
 import { oncePerFrame } from "../oncePerFrame";
 import { failureText } from "../../model/failure";
@@ -89,20 +86,14 @@ export interface BrowserPageHandle {
   focus(): void;
 }
 
-/**
- * Where the browsers' pages are on screen now, as last measured: what the
- * notices read to stand beside them rather than over one
- * (`toasts/besidePages.ts`).
- */
+/** Where the browsers' pages are on screen now, as last measured (`toasts/besidePages.ts`). */
 let pagePlaces: readonly LayoutRect[] = [];
 const pagePlacesHeard = new Listeners<() => void>();
 
-/** The pages' places on screen now (`pagePlaces`). */
 export function pagePlacesNow(): readonly LayoutRect[] {
   return pagePlaces;
 }
 
-/** Hear the pages' places move. */
 export function onPagePlaces(listener: () => void): () => void {
   return pagePlacesHeard.add(listener);
 }
@@ -116,11 +107,9 @@ function setPagePlaces(next: readonly LayoutRect[]): void {
 /** How long a page's cover stays under it once it is live again: its view's first frame. */
 export const STILL_LINGER_MS = 150;
 
-function key({ workspaceId, tab }: BrowserTabRef): string {
-  return `${workspaceId}\n${String(tab)}`;
-}
+const key = ({ pageId }: BrowserTabRef): PageId => pageId;
 
-/** A covered page's place in the layer: a plain surface, its still in it once drawn. */
+/** A covered page's place in the layer (rule b). */
 interface Cover {
   readonly element: HTMLElement;
   rect: LayoutRect;
@@ -299,8 +288,7 @@ export class BrowserPlaces {
 
   /**
    * Rule (b): a covered page's cover at its place, at once. One that moved
-   * has its last still until the one taken for its new place comes, and one
-   * of another size is the plain surface again: a still is never scaled.
+   * has its last still until the one taken for its new place comes.
    */
   private cover(id: string, rect: LayoutRect): void {
     const was = this.covers.get(id);
@@ -361,7 +349,7 @@ export class BrowserPlaces {
       (error: unknown) => {
         // Said, not hidden: the page stays the plain surface while covered.
         console.error(
-          `[devhub] browser: tab ${String(wire.tab)}'s still could not be drawn (${failureText(error)}); its place stays a plain surface until the page is live again.`,
+          `[devhub] browser: tab ${wire.pageId}'s still could not be drawn (${failureText(error)}); its place stays a plain surface until the page is live again.`,
         );
       },
     );

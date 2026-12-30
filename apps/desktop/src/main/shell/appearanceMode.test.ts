@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AppearanceMode } from "./appearanceMode.js";
 
-/** A writer standing in for `nativeTheme.themeSource`, and what it was told. */
 function themeSourceWriter(): {
 	write: (value: unknown) => void;
 	written: string[];
@@ -17,8 +16,7 @@ function themeSourceWriter(): {
 
 describe("the appearance DevHub runs in", () => {
 	it("starts by reporting the OS, before any config has been read", () => {
-		// `auto` is the default, and until the config is read it is also the only
-		// honest answer: DevHub has not been told to overrule anything yet.
+		// Until the config is read, DevHub has not been told to overrule anything.
 		const mode = new AppearanceMode();
 		const writer = themeSourceWriter();
 		mode.own(writer.write);
@@ -33,8 +31,6 @@ describe("the appearance DevHub runs in", () => {
 		mode.apply("dark");
 		mode.apply("light");
 		mode.apply("auto");
-		// 'system' is the value that makes Electron report the real OS, so it is
-		// what `auto` has to mean — anything else would pin the appearance.
 		expect(writer.written).toEqual(["system", "dark", "light", "system"]);
 	});
 
@@ -48,9 +44,8 @@ describe("the appearance DevHub runs in", () => {
 	});
 
 	it("applies the config it was given the moment it takes ownership", () => {
-		// Ordering insurance: nothing in the types says ownership comes before
-		// the config is read, and an appearance that were silently dropped
-		// because it arrived early would be invisible.
+		// Nothing in the types says ownership comes before the config is read, and an
+		// appearance dropped because it arrived early would be invisible.
 		const mode = new AppearanceMode();
 		mode.apply("dark");
 		const writer = themeSourceWriter();
@@ -59,8 +54,6 @@ describe("the appearance DevHub runs in", () => {
 	});
 
 	it("writes Electron's nativeTheme.themeSource once it owns it", () => {
-		// Owning nothing, `mode = "dark"` reached no one: Electron went on
-		// reporting a light OS, and the light half of the theme was worn.
 		const nativeTheme: { themeSource: "system" | "light" | "dark" } = {
 			themeSource: "system",
 		};
@@ -76,7 +69,6 @@ describe("the appearance DevHub runs in", () => {
 	});
 
 	it("refuses a second owner", () => {
-		// One process, one `themeSource`, one writer.
 		const mode = new AppearanceMode();
 		mode.own(themeSourceWriter().write);
 		expect(() => mode.own(themeSourceWriter().write)).toThrow(

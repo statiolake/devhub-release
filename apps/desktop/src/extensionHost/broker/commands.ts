@@ -1,9 +1,4 @@
-/**
- * An extension's subcommands (`commands.register`): run and completed by
- * `:{Ex} id args…`, a palette entry, a task's or the file tree's, each in the
- * part that registers them, started if need be.
- */
-
+import type { ExtensionKey } from "../../model/page.js";
 import type { RegisteredCommand } from "../../model/registeredCommand.js";
 import { byCodeUnit } from "../../model/nameOrder.js";
 import type { WorkspaceId } from "../../model/ids.js";
@@ -29,26 +24,20 @@ import {
 import type { PartFiles } from "./partFiles.js";
 import type { SubscriptionView, MemberServices } from "./subscriptions.js";
 
-/** What the commands need of the broker. */
 export interface CommandsBroker
   extends Pick<MemberServices, "serve" | "ask" | "subscriptionsOf"> {
   /** Once main has said what may run. */
   readonly ready: Promise<void>;
-  /** The extensions configured and enabled. */
   extensions(): Iterable<BrokerExtension>;
-  /** One of them (refused otherwise). */
-  extension(repository: string): BrokerExtension;
-  /** Its part running for `workspace`, started if need be. */
+  /** Refused when it is none of the enabled ones. */
+  extension(repository: ExtensionKey): BrokerExtension;
   start(part: PartAddress, workspace: WorkspaceId): Promise<void>;
-  /** A Workspace's facts, from main. */
   workspace(workspace: WorkspaceId): Promise<OpenWorkspaceInfo>;
   readonly files: PartFiles;
 }
 
-/** Which subscriptions are some part's commands for a Workspace. */
 type Takes = (subscription: SubscriptionView) => boolean;
 
-/** The one of those `mine` takes that registers the command `id`. */
 function isCommand(mine: Takes, id: string | undefined): Takes {
   return (s) => mine(s) && s.args[0] === id;
 }
@@ -61,7 +50,6 @@ export class BrokerCommands {
     ports.serve("commands.register", () => null);
   }
 
-  /** The enabled extensions' commands: palette entries, and an Editor extension's ex command. */
   list(): { readonly commands: readonly ExtensionCommandWire[] } {
     return {
       commands: [...this.#ports.extensions()].flatMap(
@@ -73,7 +61,7 @@ export class BrokerCommands {
   /** The part that registers an extension's subcommands, started if need be. */
   async #commandPart(
     workspace: WorkspaceId,
-    repository: string,
+    repository: ExtensionKey,
   ): Promise<{ extension: BrokerExtension; part: PartAddress }> {
     await this.#ports.ready;
     const extension = this.#ports.extension(repository);
@@ -90,10 +78,9 @@ export class BrokerCommands {
     return (s) => partKey(s) === partKey(part) && hears(s, workspace);
   }
 
-  /** `:{Ex} id args…`: its part started (the first command activates it), then `commands.run`. */
   async run(
     workspace: WorkspaceId,
-    repository: string,
+    repository: ExtensionKey,
     words: readonly string[],
     context?: CommandContext,
   ): Promise<null> {
@@ -114,8 +101,6 @@ export class BrokerCommands {
         `${name} has no subcommand ${id}${known.length === 0 ? "" : ` (${known.join(", ")})`}`,
       );
     }
-    // A context is a task entry's task, or a file tree entry's paths: only
-    // for an entry of that kind.
     if (context !== undefined) {
       const [kind, entries] =
         "task" in context
@@ -140,7 +125,6 @@ export class BrokerCommands {
               `${name} ${id}`,
             ),
           };
-    // `run(args, context)`: the words after the id, and an entry's context.
     await this.#ports.ask(
       "commands.register",
       "commands.run",
@@ -152,9 +136,8 @@ export class BrokerCommands {
   }
 
   /**
-   * The file tree's rows an entry was chosen on, in the part's place; refused
-   * when one is beyond its reach. A tree that shows more than the part reaches
-   * is, to the part, the Workspace's folder.
+   * The rows an entry was chosen on, as the part names them. A tree that shows
+   * more than the part reaches is, to the part, the Workspace's folder.
    */
   async #treeFor(
     role: PartRole,
@@ -178,13 +161,12 @@ export class BrokerCommands {
   }
 
   /**
-   * Which subscriptions are the commands of `repository`'s part for
-   * `workspace`, once it runs; undefined for one with nothing approved for its
-   * role, which registers and completes nothing.
+   * Undefined for a part with nothing approved for its role, which is not
+   * started to register or complete anything.
    */
   async #registering(
     workspace: WorkspaceId,
-    repository: string,
+    repository: ExtensionKey,
   ): Promise<Takes | undefined> {
     const { manifest, approved } = this.#ports.extension(repository);
     const part = manifest.command?.part;
@@ -193,7 +175,6 @@ export class BrokerCommands {
     return this.#registered(running.part, workspace);
   }
 
-  /** The ids of the commands among the subscriptions `mine` takes, in order. */
   #ids(mine: Takes): readonly string[] {
     return this.#ports
       .subscriptionsOf("commands.register", mine)
@@ -201,10 +182,9 @@ export class BrokerCommands {
       .sort();
   }
 
-  /** The commands `repository`'s part registers for `workspace`, by id, each with the title it gives. */
   async registered(
     workspace: WorkspaceId,
-    repository: string,
+    repository: ExtensionKey,
   ): Promise<readonly RegisteredCommand[]> {
     const mine = await this.#registering(workspace, repository);
     if (mine === undefined) return [];
@@ -220,10 +200,9 @@ export class BrokerCommands {
       .sort((a, b) => byCodeUnit(a.id, b.id));
   }
 
-  /** Tab on the word after `words` of `:{Ex}`: none before it, the ids of its subcommands; else the part's `complete` for the id's arguments typed so far. */
   async complete(
     workspace: WorkspaceId,
-    repository: string,
+    repository: ExtensionKey,
     words: readonly string[],
   ): Promise<{ readonly candidates: readonly string[] }> {
     const mine = await this.#registering(workspace, repository);

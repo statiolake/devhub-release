@@ -1,17 +1,7 @@
 /**
- * Reading transcripts on a machine: which there are, and the bytes of each
- * from where the index left off.
- *
- * Through the machine's `Runtime`, so an SSH host's are read the way every
- * other file of the host is — two small `sh` scripts over the connection
- * DevHub already has, never a copy of a whole file:
- *
- * - **list**: every transcript under the CLI's folder written to in the
- *   retention (`find -mtime`), with its size and modification time;
- * - **read**: for each file asked for, its bytes from an offset, at most so
- *   many (`tail -c +N | head -c M`), each after a record separator (0x1E) and
- *   its path. JSON never has a raw 0x1E in it (a control character is
- *   escaped in a string), so the separator cannot be inside a file's lines.
+ * Reading transcripts on a machine through its `Runtime`: two small `sh`
+ * scripts over the connection DevHub already has, never a copy of a whole file
+ * (`docs/token-manager.md`, "Incremental, and cheap to restart").
  */
 
 import { machineScript, statOf, whyFailed } from "../runtime/machineScript.js";
@@ -30,8 +20,8 @@ import type { ExecOverflow, Runtime } from "../runtime/runtime.js";
 import { Refusal } from "../../model/refusal.js";
 import type { TokenSourceState } from "../../model/tokenUsage.js";
 import { STDERR_KEPT } from "../../model/programSaid.js";
+import { succeeded } from "../../model/endedWords.js";
 
-/** One CLI's folder on one machine: Claude's config dir, `CODEX_HOME`. */
 export type TranscriptRoot = Pick<TokenSourceState, "machine" | "cli" | "root">;
 
 export interface ListedFile {
@@ -84,7 +74,6 @@ const where = (root: TranscriptRoot) =>
 			}
 		: { folder: codexThreads(root.root), names: ["-name", CODEX_ROLLOUTS] };
 
-/** `size mtime path` lines, as the list script prints them. */
 export function parseListing(output: string): ListedFile[] {
 	const files: ListedFile[] = [];
 	for (const line of output.split("\n")) {
@@ -99,7 +88,6 @@ export function parseListing(output: string): ListedFile[] {
 	return files;
 }
 
-/** The read script's output, by path. */
 export function parseReads(output: Buffer): Map<string, Buffer> {
 	const reads = new Map<string, Buffer>();
 	let at = output.indexOf(0x1e);
@@ -117,7 +105,6 @@ export function parseReads(output: Buffer): Map<string, Buffer> {
 	return reads;
 }
 
-/** How much one `read` answers with, at most. */
 export const READ_BUDGET_BYTES = 24 * 1024 * 1024;
 
 export function runtimeTranscriptMachine(runtime: Runtime): TranscriptMachine {
@@ -137,7 +124,7 @@ export function runtimeTranscriptMachine(runtime: Runtime): TranscriptMachine {
 				overflow,
 			},
 		});
-		if (answer.code !== 0) throw new Error(whyFailed(answer));
+		if (!succeeded(answer)) throw new Error(whyFailed(answer));
 		return answer.stdout;
 	};
 	return {

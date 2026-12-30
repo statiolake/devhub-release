@@ -8,9 +8,10 @@
 import { imeEventOf } from "../../surfaces/imeEvents";
 import { placeCommandOf } from "../../../editor/page/personKeymap";
 import { traceKeyName } from "../../../model/keyTrace";
-import { isImeComposing, type ImeEvent } from "../../../model/ime";
+import type { ImeEvent } from "../../../model/ime";
 import { pageKeyTrace } from "../../keyTrace";
-import { layoutMapSource } from "../../surfaces/baseKeys";
+import { layoutMapSource, US_ONLY } from "../../surfaces/baseKeys";
+import { readKey } from "../../../model/vimKeys";
 import { TerminalKeys } from "./controlKeys";
 import type { LiveProps } from "./display";
 import type { TerminalMarks } from "./marks";
@@ -71,15 +72,12 @@ export class TerminalKeyboard {
     void this.#terminalKeys.layout.loadLayout(layoutMapSource());
   }
 
-  // Keys: by name, encoded as a terminal encodes them. Option as Meta, by
-  // the physical key; a Meta dead key's composition kept from the
-  // program (`TerminalKeys`).
   readonly #onKeyDown = (event: KeyboardEvent): void => {
-    // The scrollback mode takes every key: none reaches the program.
     if (this.#marks.inScrollMode) {
       event.preventDefault();
-      if (isImeComposing(event) || event.metaKey || event.altKey) return;
-      this.#marks.scrollModeKey(event);
+      // No key of the mode's has Option or Alt: a chord with it is itself.
+      const read = readKey(event, true, US_ONLY);
+      if (read.kind === "key") this.#marks.scrollModeKey(read.key);
       return;
     }
     // DevHub's own keys on a terminal's screen (`model/pagePlaces.ts`,
@@ -101,7 +99,6 @@ export class TerminalKeyboard {
     // move the focus).
     event.preventDefault();
     if (!this.#port.send({ kind: "keys", keys: [key] })) return;
-    // A key for the program puts DevHub's selection away.
     if (this.#marks.selection !== undefined) this.#marks.select(undefined);
     this.#preedit.keySent();
   };
@@ -117,37 +114,32 @@ export class TerminalKeyboard {
     );
   }
 
-  // Text the keydown did not take: an IME's commit, a dead key's
-  // character. While an IME composes, its preedit is drawn at the cursor,
-  // cell by cell as the terminal will hold it, and nothing reaches the
-  // program; the commit is sent once (`model/ime.ts`).
+  // Text the keydown did not take.
   #onIme(event: ImeEvent): void {
-    if (event.type !== "input" && event.type !== "compositionupdate")
+    if (event.kind !== "input" && event.kind !== "compositionupdate")
       pageKeyTrace.add(
         "page",
-        `terminal ${event.type}${this.#preedit.ime.composing ? " (was composing)" : ""}`,
+        `terminal ${event.kind}${this.#preedit.ime.composing ? " (was composing)" : ""}`,
       );
-    if (event.type !== "reset" && this.#terminalKeys.drops(event.type)) {
-      // A Meta key's composition: nothing of it is drawn or sent, and the
-      // textarea is emptied once it is over, which drops the mark.
-      if (event.type === "compositionend") {
+    if (event.kind !== "reset" && this.#terminalKeys.drops(event.kind)) {
+      // Emptied once the composition is over, which drops the mark.
+      if (event.kind === "compositionend") {
         setTimeout(() => {
           if (!this.#terminalKeys.dropping) this.#input.value = "";
         }, 0);
       }
       return;
     }
-    if (event.type === "reset") this.#terminalKeys.reset();
+    if (event.kind === "reset") this.#terminalKeys.reset();
     // The scrollback mode takes no text (`marks.ts`): what was being composed
     // as it began is let go, not sent.
-    this.#preedit.event(this.#marks.inScrollMode ? { type: "reset" } : event);
+    this.#preedit.event(this.#marks.inScrollMode ? { kind: "reset" } : event);
   }
 
   readonly #onPaste = (event: ClipboardEvent): void => {
     const text = event.clipboardData?.getData("text/plain") ?? "";
     event.preventDefault();
     if (text.length === 0) return;
-    // Pasted as a terminal pastes: bracketed when the program asked.
     this.#port.send({ kind: "paste", text });
   };
 }

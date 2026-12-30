@@ -60,13 +60,9 @@ import { settingsPath } from "../../model/menuPath.js";
 import { isThisMachine } from "../../model/machineId.js";
 
 /**
- * How long `--metrics` waits for tmux to list its clients.
- *
- * A reading is something a person takes while wondering what DevHub is doing,
- * so it must come back even when tmux is the thing that is wedged. Short, and
- * the failure is a failure — a reading that quietly left the client count out
- * would read as "no clients", which is the answer this number exists to
- * distinguish from.
+ * How long `--metrics` waits for tmux to list its clients: a reading must come
+ * back even when tmux is the thing that is wedged. A list that did not come
+ * fails the reading, for without it the reading would say "no clients".
  */
 const METRICS_CLIENT_TIMEOUT_MS = 2_000;
 
@@ -79,30 +75,22 @@ const GIVES_ARGUMENTS: PersonGives = {
 };
 
 export interface CliRequestsPorts {
-	/** The settings DevHub is running on, now. */
 	readonly config: () => Config;
 	readonly model: () => AppModel;
 	readonly services: LateServices;
-	/** The Agents asked for (`askedAgent.ts`). */
 	readonly askedAgents: () => Pick<AskedAgents, "ask">;
-	/** Who runs a `devhub`, and what an Agent's start is asked of (`tell/cliTell.ts`). */
 	readonly cliTell: () => Pick<CliTell, "caller" | "run">;
-	/** The wait for a Workspace's panes (`panesWait.ts`). */
 	readonly panes: () => Pick<Panes, "free">;
-	/** The `devhub` command each machine's terminals are given. */
 	readonly commands: DevhubCommands;
 	readonly repositoryStatus: () => RepositoryStatusWatcher;
 	readonly notices: Notices;
-	/** DevHub in front of whatever the person was looking at. */
 	readonly bringToFront: () => void;
 }
 
-/** The start `devhub --agent` is, as an Agent types it. */
 function agentNewLine(profile: string): string {
 	return `devhub --tell agent new --workspace <w> --profile ${profile} --unmanaged`;
 }
 
-/** The `devhub` command's small requests, answered by the running app. */
 export class CliRequests
 	implements
 		Pick<
@@ -121,18 +109,10 @@ export class CliRequests
 		this.#ports = ports;
 	}
 
-	/**
-	 * `devhub clipboard copy`, from this Mac or a host, and the pane shims
-	 * that run it (`docs/clipboard.md`).
-	 */
 	clipboardWrite(text: string): Promise<void> {
 		return putClipboardText(text);
 	}
 
-	/**
-	 * `devhub clipboard paste`: for a host (`machine`) only while `[terminal]
-	 * remote_clipboard_read` is on.
-	 */
 	async clipboardRead(machine: MachineId): Promise<string> {
 		if (
 			!isThisMachine(machine) &&
@@ -148,12 +128,8 @@ export class CliRequests
 	}
 
 	/**
-	 * `devhub --version`.
-	 *
-	 * Two facts, one per line. They come from the running app rather than
-	 * from the launcher, because a version read anywhere else is the version
-	 * of something else. A source checkout has no commit and says so instead
-	 * of printing a blank line.
+	 * Read from the running app rather than from the launcher, because a version
+	 * read anywhere else is the version of something else.
 	 */
 	version(): Promise<string> {
 		const { commit } = devhubProduct();
@@ -166,21 +142,8 @@ export class CliRequests
 		);
 	}
 
-	/**
-	 * `devhub --metrics`.
-	 *
-	 * The reading is taken here because this is the only object that has both
-	 * halves of it: Electron's per-process CPU, which names a page's
-	 * renderer nothing but "renderer", and the model's idea of which workspace
-	 * each view is showing. A reading assembled anywhere else would have to
-	 * guess at one of the two.
-	 *
-	 * It reports; it changes nothing and it resets nothing. Two readings a
-	 * known time apart are a rate, and that stays true however many people
-	 * take one.
-	 */
+	/** Taken here: this object has both halves the reading joins (`diagnostics/metrics.ts`). */
 	async metrics(): Promise<string> {
-		// The window's one document: every region DevHub draws is in it.
 		const document = shellWindow().window.webContents;
 		const views = [
 			{
@@ -229,18 +192,11 @@ export class CliRequests
 	}
 
 	/**
-	 * `devhub --agent <profile> -- <args>`.
-	 *
-	 * The Workspace comes from the *current directory*, by the same ancestor
-	 * walk a file uses. An Agent runs in a Workspace — it has a root, a
-	 * terminal and a lifetime that belong to one — so a directory that is in no
-	 * open Workspace is refused rather than quietly attached to something else.
-	 *
-	 * An Agent that runs it starts one as `agent new` does, by that verb: the
-	 * same caller, the same rules, the same record of whose it is. Anybody
-	 * else's is the window's New Agent. `args` go to the vendor's CLI and may
-	 * be what lets it do more, so they are taken only from who is known to be
-	 * the person (`model/personGives.ts`).
+	 * `devhub --agent <profile> -- <args>`, in the Workspace that contains the
+	 * *current directory*, by the same ancestor walk a file uses; who may start
+	 * what is `docs/devhub-cli.md`'s ("Starting an Agent has one rule"). `args`
+	 * may be what lets the vendor's CLI do more, so they are taken only from who
+	 * is known to be the person (`model/personGives.ts`).
 	 */
 	async addAgent(
 		request: Extract<ControlRequest, { kind: "add-agent" }>,
@@ -262,16 +218,12 @@ export class CliRequests
 			);
 		if (args.length > 0 && !provesPerson(caller.proof))
 			throw new Refusal(notThePersonsRefusal(GIVES_ARGUMENTS, caller.proof));
-		// The profile is checked here rather than left to the resolver, because
-		// a name that is not in the config is a typo on a command line, not an
-		// operation that failed — and the person needs to be told which names
-		// there are, not that an operation could not be completed.
+		// Here rather than in the resolver: a name that is not in the config is a
+		// typo on a command line, and the person needs to be told which names there
+		// are.
 		const config = this.#ports.config();
 		if (settingsProfile(config, profileId) === undefined)
 			throw new Refusal(noSuchProfileWords(profileId, config.agent_profiles));
-		// The directory it was run in is one of the machine that asks: a
-		// Workspace elsewhere whose root spells the same thing is a different
-		// folder entirely.
 		const here = await canonicalise(runtimeById(machine), cwd);
 		const root = workspaceRootFor(
 			here.path,
@@ -308,29 +260,16 @@ export class CliRequests
 				workspaceId: workspace.id,
 				profileId: agentProfileId(profileId),
 				extraArgs: args,
-				// `devhub agent` has no modifier to hold, so it gets the plain
-				// arrangement: the Agent, on its own, which is what the person who
-				// typed the command asked to see.
 			},
 			undefined,
 			undefined,
 			asker.held,
 		);
-		// Asking for an Agent selects it, so there is nothing left for this to
-		// choose; how it starts is said in its pane.
 		this.#ports.bringToFront();
 		await agent.started;
 		return `${this.#ports.model().agentCalled(agent.id)} が ${root} のワークスペースで動いています。`;
 	}
 
-	/**
-	 * `devhub toolchain -- <cmd>` (`cli/toolchainRun.ts`): the command's
-	 * Workspace is the one that contains its current directory on the machine
-	 * it runs on, by the ancestor walk a file uses; outside every Workspace is
-	 * refused. The directory is then named as the Workspace's toolchain names
-	 * it (the container's, when one is attached), and one it does not see is
-	 * refused rather than run in the wrong place.
-	 */
 	async toolchain(
 		request: Extract<ControlRequest, { kind: "toolchain" }>,
 		connection: ToolchainConnection,

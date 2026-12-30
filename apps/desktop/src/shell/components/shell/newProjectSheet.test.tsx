@@ -1,15 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * New Project: a question with nothing to pick from, asked as a picker anyway.
- *
- * It was an alert with a text field, which is a second kind of sheet with its
- * own keyboard rules for no reason but history. What is checked here is that it
- * behaves like every other question DevHub asks — Return takes the pinned row,
- * Escape leaves, a refusal keeps the sheet with what was typed — and that the
- * field starts where the person had already got to.
- */
-
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -85,8 +75,6 @@ describe("the new project sheet", () => {
   });
 
   it("keeps the name typed in the picker that asked for this sheet", async () => {
-    // Somebody typed a name, found no workspace by it, and took "New
-    // Project…". The name is the one thing they have already said.
     mount("widget");
     await vi.waitFor(() => {
       expect(field()).toHaveValue("/projects/widget");
@@ -94,9 +82,8 @@ describe("the new project sheet", () => {
   });
 
   it("carries a typed path through untouched", async () => {
-    // What was typed is not transformed on the way in. A name becomes the name
-    // of a folder where projects go; a path that already says where it wants to
-    // be is left exactly as it was typed.
+    // A name becomes the name of a folder where projects go; a path that
+    // already says where it wants to be is left as it was typed.
     mount("/tmp/somewhere/else");
     await vi.waitFor(() => {
       expect(field()).toHaveValue("/tmp/somewhere/else");
@@ -133,9 +120,7 @@ describe("the new project sheet", () => {
     expect(
       await screen.findByText("/projects/widget already exists."),
     ).toBeVisible();
-    // And the sheet answers the keyboard again, with the path still there to
-    // be edited — a picker locks itself on the row it took, so re-asking is
-    // what unlocks it.
+    // The picker locked itself on the row it took: asking again unlocks it.
     expect(field()).toHaveValue("/projects/widget");
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
     expect(createProject).toHaveBeenCalledTimes(2);

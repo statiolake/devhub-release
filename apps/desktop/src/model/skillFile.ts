@@ -1,14 +1,13 @@
 import type { AgentProfile } from "./agentProfile.js";
 
-/** The skill every Agent is given that knows DevHub's settings. */
 export const CONFIG_SKILL_NAME = "devhub-config";
 
-/** The skill the orchestrator alone is given. */
+/** The orchestrator alone is given it. */
 export const ORCHESTRATOR_SKILL_NAME = "devhub-orchestrator";
 
 /**
- * Where skill `name`'s SKILL.md is under a skill root (what Claude's
- * `--add-dir=` names), on this machine and on a host.
+ * Under a skill root, what Claude's `--add-dir=` names; on this machine and on
+ * a host.
  */
 export function skillFileIn(root: string, name: string): string {
   return `${root}/.claude/skills/${name}/SKILL.md`;
@@ -28,7 +27,7 @@ export function skillsArgumentFor(
     : undefined;
 }
 
-/** The argument that has Claude Code load the skills under `root`. */
+/** The `=` form: a bare `--add-dir` takes every directory after it. */
 function skillsArgument(root: string): string {
   return `--add-dir=${root}`;
 }

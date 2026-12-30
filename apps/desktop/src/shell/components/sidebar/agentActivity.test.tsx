@@ -1,30 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * How an Agent's row is laid out: what leads it, what follows on the same line,
- * and where its one mark is.
- *
- * The word that leads is the Agent's own — the title its program set — at the
- * size a row's name is set in, because the Agents under one Workspace are told
- * apart by what each is doing and not by being called "Claude" and "Codex".
- * What follows it, dimmed, is what tells two of them apart when the doing does
- * not: the ordinal, or a name somebody gave it. The bare kind word is dropped,
- * because it is the one fact on the row that nobody needs — it is what you
- * chose when you started the Agent, and there is a status mark in front of it.
- *
- * An Agent somebody named is the other way round: the name they gave it is
- * the word they will scan the column for, so it leads, and what the Agent is
- * doing follows it, dimmed. DevHub's own labels never count as a name somebody
- * gave — see `named` on the wire.
- *
- * An Agent that has said nothing leads with its name instead, because the line
- * is never empty.
- *
- * One mark, and it is the status. Unread is drawn *by* that mark and only when
- * the Agent is idle — see `unreadShows` — because an Agent that is working,
- * waiting or in error is already asking to be looked at.
- */
-
 import { tooltipLinesOf } from "../../tooltip/lines.testKit";
 import { aWorkspaceId } from "../../../model/ids.testKit";
 import { bareSnapshot } from "../../snapshot.fixture";
@@ -46,7 +21,7 @@ import {
 } from "../../../ipc/appShell.testKit";
 import { sidebarBridge, sidebarValue, SidebarOf } from "./mount.testKit.js";
 
-/** The kind word a row drops, as the row learns it: from the profile its Agent was started from. */
+/** The kind word a row drops is its profile's name. */
 const withClaude = () =>
   sidebarValue({
     agentProfiles: {
@@ -96,13 +71,11 @@ function mount(
   );
 }
 
-/** The same row, with a name and a status of the test's choosing. */
 function mountNamed(
   displayName: string,
   activity: string | undefined,
   status: AgentStatus = "working",
   unread: AgentStatus | undefined = undefined,
-  /** Whether a person gave it `displayName`, rather than DevHub. */
   named = false,
 ): void {
   const value = withClaude();
@@ -122,7 +95,6 @@ function mountNamed(
   render(<SidebarOf value={value} snapshot={withAgent} />);
 }
 
-/** The same row, for an Agent a person gave `displayName` to. */
 function mountGivenName(
   displayName: string,
   activity: string | undefined,
@@ -131,7 +103,7 @@ function mountGivenName(
   mountNamed(displayName, activity, status, undefined, true);
 }
 
-/** An Agent that is idle, which is the one state unread is drawn in. */
+/** Idle is the one state unread is drawn in. */
 function mountIdle(unread: AgentStatus | undefined): void {
   mountNamed("Claude 1", undefined, "idle", unread);
 }
@@ -152,7 +124,6 @@ function agentLines(): {
   };
 }
 
-/** Which state the row's one status mark says (`StatusMark`). */
 function statusGlyph(): string | null | undefined {
   return document
     .querySelector(".agent-row .mac-status")
@@ -179,19 +150,10 @@ describe("what an Agent's row leads with", () => {
 
   it("leads with its name when the Agent has said nothing", () => {
     mount(undefined);
-    // Nothing after it: the name is the leading word, and repeating it would
-    // be the row saying one thing twice.
     expect(agentLines()).toEqual({ leading: "Claude 1", after: undefined });
   });
 });
 
-/**
- * A name somebody gave an Agent leads its row.
- *
- * It was given to tell this Agent from the rest, so it is the word a person
- * scans the column for; what the Agent is doing is still on the row, after it
- * and dimmed, where the name used to be.
- */
 describe("what a row leads with when somebody named the Agent", () => {
   it("leads with the name, and puts what it is doing after it", () => {
     mountGivenName("Investigator", "Reading the reconciler");
@@ -206,12 +168,7 @@ describe("what a row leads with when somebody named the Agent", () => {
     expect(agentLines()).toEqual({ leading: "Investigator", after: undefined });
   });
 
-  /**
-   * Named is a fact about who chose the words, not about the words. A person
-   * who renamed an Agent "Claude" chose that, so it leads like any other
-   * name — and is not dropped as the kind word, which is DevHub's rule for
-   * DevHub's own label.
-   */
+  /** A person who renamed an Agent "Claude" chose that. */
   it("keeps a given name that happens to be the kind word", () => {
     mountGivenName("Claude", "Reading the reconciler");
     expect(agentLines()).toEqual({
@@ -220,7 +177,6 @@ describe("what a row leads with when somebody named the Agent", () => {
     });
   });
 
-  /** Whoever gave the name: a row is found by it. */
   it("leads with the name DevHub gave, too", () => {
     mountNamed("Claude 2", "Reading the reconciler");
     expect(agentLines()).toEqual({
@@ -239,10 +195,6 @@ describe("what a row leads with when somebody named the Agent", () => {
     expect(name).toContain("Reading the reconciler");
   });
 
-  /**
-   * The tooltip leads the way the row does, and carries the second thing too:
-   * on the rail it is the only place left to read what a named Agent is doing.
-   */
   it("leads the tooltip with the name, and what it is doing after it", () => {
     mountGivenName("Investigator", "Reading the reconciler");
     expect(agentTooltip()).toEqual([
@@ -257,20 +209,10 @@ describe("what a row leads with when somebody named the Agent", () => {
   });
 });
 
-/** The lines the Agent row hands the tooltip page.
- *
- * Off the row, which is what the tooltip is about and what the pointer is on
- * in both states — and in the rail it is the only element that has a box to be
- * beside, because there an Agent's select button holds nothing at all.
- */
 function agentTooltip(): unknown {
   return tooltipLinesOf(document.querySelector(".agent-row"));
 }
 
-/**
- * An Agent's tooltip is short, where a Workspace's is a list: what the rail
- * cuts off, its name and what it is doing, and what its row has no room to say.
- */
 describe("what an Agent's tooltip says", () => {
   it("is the row's mark and name, and what it is doing", () => {
     mount("Reading the reconciler");
@@ -285,17 +227,11 @@ describe("what an Agent's tooltip says", () => {
     expect(agentTooltip()).toEqual([{ status: "idle", text: "Claude 1" }]);
   });
 
-  /** The unread mark is the row's mark, so it is the tooltip's mark too. */
   it("wears the unread mark and its colour when the row does", () => {
     mountIdle("waiting");
     expect(agentTooltip()).toEqual([{ status: "unread", text: "Claude 1" }]);
   });
 
-  /**
-   * And the reader keeps everything. The box is cut down because the person
-   * reading it can see the mark and the row; a screen reader can see neither,
-   * so the accessible name is still the whole list of facts in words.
-   */
   it("leaves the row's accessible name whole", () => {
     mountNamed("Claude 1", "Reading the reconciler", "waiting");
     const name =
@@ -308,14 +244,6 @@ describe("what an Agent's tooltip says", () => {
   });
 });
 
-/**
- * Where an Agent's mark is: the one leading column every row has, before any
- * depth, so that every Agent's status is at the same x as its Workspace's
- * folder and as every other status in the list. The marks used to sit after
- * the indent, which stepped them right as the tree went deeper and left no
- * column to run an eye down; then they sat in a gutter of their own in front
- * of the glyph column, which was two leading columns to say one thing.
- */
 describe("the column an Agent's status is in", () => {
   it("is the row's one icon column, outside the row's own button", () => {
     mount("Reading the reconciler");
@@ -326,10 +254,6 @@ describe("the column an Agent's status is in", () => {
     ).toBeNull();
   });
 
-  /** The same column on a Workspace row, with that row's own mark in it. One
-      column and one mark per row is what makes the collapse to the rail a
-      subtraction: the indent and the words come off, the icon does not
-      move. */
   it("is the column a Workspace draws its folder in", () => {
     mount("Reading the reconciler");
     const glyph = document.querySelector(
@@ -342,32 +266,17 @@ describe("the column an Agent's status is in", () => {
 });
 
 describe("how an Agent says it has not been read", () => {
-  /**
-   * One mark, not two. The dot used to sit in the row's leading rail beside
-   * the status glyph, which is two marks about one Agent in a column sixteen
-   * pixels wide — and the second one only ever added anything in one case.
-   */
   it("is the status mark itself when the Agent finished while nobody looked", () => {
     mountIdle("idle");
     expect(statusGlyph()).toBe("unread");
     expect(document.querySelectorAll(".agent-row .mac-status")).toHaveLength(1);
   });
 
-  /**
-   * The case the second mark was for, and the reason it is gone: an Agent that
-   * is waiting is already asking to be looked at, in its own colour, and a dot
-   * beside it only said "and also look at it".
-   */
   it("leaves a busy Agent's own mark alone, unread or not", () => {
     mount("Reading the reconciler", "waiting");
     expect(statusGlyph()).toBe("working");
   });
 
-  /**
-   * Unread says nothing will move until you act, and an Agent with background
-   * tasks still working is still moving: one already unread wears its own
-   * background mark until it comes to rest.
-   */
   it("leaves an Agent working in the background its own mark, unread or not", () => {
     mountNamed("Claude 1", undefined, "background", "idle");
     expect(statusGlyph()).toBe("background");
@@ -382,7 +291,6 @@ describe("how an Agent says it has not been read", () => {
     expect(statusGlyph()).toBe("idle");
   });
 
-  /** And says so, for the reader who cannot see which mark it is. */
   it("says unread in the mark's own label, and only then", () => {
     mountIdle("waiting");
     expect(document.querySelector(".agent-row .mac-status")).toHaveAttribute(
@@ -398,14 +306,6 @@ describe("how an Agent says it has not been read", () => {
   });
 });
 
-/**
- * A stop that failed says why.
- *
- * DevHub computes a diagnostic when a stop fails and used to keep it: the tag
- * alone crossed the wire, so the row could say the Agent would not stop and
- * never why. The reason now crosses with the state that carries it, and the
- * row states it in the same vocabulary every other reason is stated in.
- */
 describe("an Agent that would not stop", () => {
   it("says why on the row, not merely that the stop failed", () => {
     mount(undefined, undefined, {
@@ -416,7 +316,6 @@ describe("an Agent that would not stop", () => {
     expect(agentLines().after).toContain(
       closeDiagnosticLabel("close_agents_unknown"),
     );
-    expect(agentLines().after).not.toBe("Stop failed");
   });
 
   it("says in the row's tooltip that the stop is a retry, and nothing on a first stop", () => {
@@ -431,7 +330,6 @@ describe("an Agent that would not stop", () => {
       step: "agents",
       diagnostic: "close_agents_unknown",
     });
-    // The stop button has no hover of its own; the row's tooltip says it.
     expect(
       screen.getByRole("button", { name: /^「.*」を閉じる$/ }),
     ).not.toHaveAttribute("data-tooltip");
@@ -462,12 +360,6 @@ describe("an Agent that would not stop", () => {
   });
 });
 
-/**
- * An Agent under the orchestrator's management that stands among the person's
- * own rows, in direct talk with them, is told apart by its whole
- * row — a pale wash of the accent (`.agent-row.is-managed`) — not by a mark
- * after its words; the tooltip still says it in words.
- */
 describe("an Agent the orchestrator manages", () => {
   function mountManaged(managed: boolean): void {
     const value = withClaude();
@@ -505,10 +397,6 @@ describe("an Agent the orchestrator manages", () => {
   });
 });
 
-/**
- * An Agent whose idle CLI DevHub stopped is still the Agent it was: its name and
- * its words stay; its mark is quieter.
- */
 describe("an Agent that is asleep", () => {
   function mountAsleep(asleep: boolean, turnCut = false, loops = false): void {
     const value = withClaude();

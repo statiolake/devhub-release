@@ -1,16 +1,10 @@
 /**
- * Words written for the person travel in a `Refusal` or a `NamedFailure`
- * (`docs/window-and-pages.md`, "Whose words a failure is"): any other error's
- * message is taken for the program's own and is not drawn, so a sentence in
- * Japanese put in one would be lost on its way to who it was written for.
+ * What a source gives away of `docs/window-and-pages.md`, "Whose words a
+ * failure is": Japanese in a plain error would never be drawn, and another's
+ * words come through `programSaid`.
  *
- * Read from the source alone, so a sentence that comes from a call or a
- * variable (`new Error(why)`) is not seen here: whoever answers a sentence
- * throws it as a `Refusal`.
- *
- * Another's words in one (a program's stderr, an exception of a page's
- * script) come through `programSaid`: read from the source alone too, a file
- * at a time (`quotedRaw`).
+ * A sentence that comes from a call or a variable (`new Error(why)`) is not
+ * seen here.
  */
 
 import { hasJapanese } from "./japaneseText.js";
@@ -133,7 +127,6 @@ function enclosingClass(node: ts.Node): ts.ClassLikeDeclaration | undefined {
   return at;
 }
 
-/** What holds another's words as they came: a program's stderr, an exception of a page's script. */
 const RAW = new Set(["stderr", "stderrTail", "exceptionDetails", "errorText"]);
 /** What gives such words back as they are, or a part of them. */
 const PASSES = new Set(["saidWhy", "withoutLinks", "String", "stringify"]);
@@ -153,8 +146,8 @@ const REASONS = new Set(["reason", "shown", "message", "technical", "detail"]);
 
 /**
  * Every failure of DevHub's own in `sources` that quotes another's words as
- * they came, by where it is. Followed inside a file: through its variables
- * and what its functions return, not from one file to another.
+ * they came. Followed inside a file: through its variables and what its
+ * functions return, not from one file to another.
  */
 function quotedRaw(sources: readonly Source[]): string[] {
   const own = classesFrom(sources, [...WORDED]);

@@ -1,15 +1,15 @@
 /**
- * Where each terminal pane's shell last was (`PaneContext`): what a new shell
- * in its place is opened in when its PTY went with the machine while DevHub
- * was not running (`TreeLayout`, `PageKindPort.again`). The PTY server says it
- * while the terminal runs and nobody can once it is gone, so it is kept in a
- * file of its own beside the state, which follows (`storage/keptFile.ts`).
+ * Where each terminal pane's shell last was: what a new shell in its place is
+ * opened in when its PTY went with the machine (`PageKindPort.again`). The PTY
+ * server says it while the terminal runs and nobody can once it is gone, so it
+ * is kept in a file of its own beside the state, which follows
+ * (`storage/keptFile.ts`).
  */
 
-import { ptyIdWritten, type PtyId } from "../../model/ptyId.js";
-import type { PageId } from "../../model/pageId.js";
+import { type PtyId, readId } from "../../model/ids.js";
 import { isRecord } from "../../model/record.js";
 import type { FileSaid } from "../storage/fileSaid.js";
+import { OLDER_MARK } from "../pty/ptyServer.js";
 import { KeptFile } from "../storage/keptFile.js";
 import {
 	eachRead,
@@ -19,7 +19,7 @@ import {
 import { named } from "../../model/cutText.js";
 import type { PaneContext } from "./ports.js";
 
-/** How long a change waits for others: a `cd` is followed by more. */
+/** A `cd` is followed by more. */
 const FOLLOWS_MS = 1_000;
 
 export class TerminalPlaces {
@@ -35,32 +35,30 @@ export class TerminalPlaces {
 		});
 	}
 
-	/** Why the file could not be read, for the person to be told. */
 	get refused(): FileSaid | undefined {
 		return this.#places.refused;
 	}
 
-	of(pane: PageId): PaneContext | undefined {
-		return this.#places.value.get(pane);
+	of(ptyId: PtyId): PaneContext | undefined {
+		return this.#places.value.get(ptyId);
 	}
 
-	/** The PTY server read terminal `pane` there. */
-	seen(pane: PtyId, place: PaneContext): void {
-		const before = this.#places.value.get(pane);
+	seen(ptyId: PtyId, place: PaneContext): void {
+		const before = this.#places.value.get(ptyId);
 		if (
 			before !== undefined &&
 			before.cwd === place.cwd &&
 			before.container === place.container
 		)
 			return;
-		this.#places.value.set(pane, place);
+		this.#places.value.set(ptyId, place);
 		this.#places.changed();
 	}
 
 	/**
 	 * What runs in front of a PTY is in `cwd` now, a folder of its machine. A
-	 * container's shell has none there: that it is the container's stays. A
-	 * PTY never `seen` is no terminal pane's (an Agent's).
+	 * container's shell has none there: that it is the container's stays. A PTY
+	 * never `seen` is no terminal pane's (an Agent's).
 	 */
 	moved(pty: PtyId, cwd: string): void {
 		const before = this.#places.value.get(pty);
@@ -68,7 +66,7 @@ export class TerminalPlaces {
 		this.seen(pty, { cwd });
 	}
 
-	/** The panes the trees hold now: the rest are forgotten. */
+	/** Those the trees hold now. */
 	keepOnly(held: ReadonlySet<PtyId>): void {
 		let changed = false;
 		for (const pane of this.#places.value.keys())
@@ -87,11 +85,13 @@ function decodePlaces(
 		);
 	return new Map(
 		eachRead(
-			Object.entries(value),
+			// One marked before ids were UUIDs is taken in under a new id
+			// (`OlderSessions`), and seen again where it is.
+			Object.entries(value).filter(([mark]) => !OLDER_MARK.test(mark)),
 			leaveOut,
 			([mark]) => `ターミナル ${named(mark)} の場所`,
 			([mark, place]) => {
-				const id = ptyIdWritten(mark);
+				const id = readId<PtyId>(mark);
 				const { cwd, container } = (place ?? {}) as Record<string, unknown>;
 				if (
 					id === undefined ||

@@ -2,7 +2,6 @@ import { linesSelected } from "../../model/editorFileAt";
 import { describe, expect, it } from "vitest";
 import { linkSpans, pathOfHref } from "./textLinks";
 
-/** Each path span as the text it covers, the path it names and where in the file. */
 function found(text: string) {
   return linkSpans(text).flatMap((span) =>
     span.kind === "path"
@@ -17,7 +16,6 @@ function found(text: string) {
   );
 }
 
-/** Every span as the text it covers and what it is. */
 function spans(text: string) {
   return linkSpans(text).map((span) => {
     const shown = text.slice(span.start, span.end);
@@ -69,11 +67,10 @@ describe("linkSpans: references", () => {
 
   it("does not run one on from an entity or another hash, and reads a word before it as a repository's name", () => {
     expect(spans("PR#12 a.ts#12 &#12; ##12 #12a #0 #1.5x x@#9")).toEqual([
-      // Spelled as `repo#12`: links only when a clone of that name is known
-      // (`model/issueReferences.ts`).
+      // Spelled as `repo#12`: whether a clone of that name is known is
+      // `model/issueReferences.ts`'s.
       { issue: "PR#12", text: "PR#12" },
       { issue: "a.ts#12", text: "a.ts#12" },
-      // `#1.5x`: the number ends at the full stop.
       { issue: "#1", text: "#1" },
     ]);
   });
@@ -198,12 +195,10 @@ describe("linkSpans: paths", () => {
       "src/a.ts",
       "src/b.ts",
     ]);
-    // A Windows separator is not a path's.
     expect(found("src\\a.ts")).toEqual([]);
   });
 
   it("does not take a path with a space in it for one", () => {
-    // A path is one word: this is two, and neither is the file.
     expect(found("/work/my notes/a.md").map((span) => span.path)).toEqual([
       "/work/my",
       "notes/a.md",
@@ -269,7 +264,7 @@ describe("%N and !N", () => {
     linkSpans(text, { sigils: true }).flatMap((span) =>
       span.kind === "task" || span.kind === "escalation"
         ? [
-            `${span.kind}:${String(span.id)}:${text.slice(span.start, span.end)}`,
+            `${span.kind}:${String(span.number)}:${text.slice(span.start, span.end)}`,
           ]
         : [],
     );

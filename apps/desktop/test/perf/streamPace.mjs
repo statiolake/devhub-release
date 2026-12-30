@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 /** Between two deltas, in milliseconds: about 50 a second, as the CLIs do. */
 export const STEP = Number(process.env.FAKE_STEP_MS ?? "20");
 
-/** A message of 60 words, `word(i)` each, in paragraphs of twelve: a piece every `STEP`. */
+/** 60 words, `word(i)` each, in paragraphs of twelve. */
 export async function* spoken(word) {
   for (let i = 0; i < 60; i++) {
     await sleep(STEP);

@@ -1,11 +1,8 @@
 // @vitest-environment jsdom
 /**
- * What the command line offers and what it runs are one table
- * (`docs/keybindings.md` "The command line"), the Editor's side: in an
- * Editor and where there is none (a terminal, a browser, an Agent pane),
- * every name offered, and every line typed before that is offered again,
- * is one that runs there. What DevHub's do with each in view is
- * `main/shell/commandLineOffers.test.ts`'s.
+ * The Editor's side of the command line's one table (`docs/keybindings.md` "The
+ * command line"), in an Editor and where there is none. What DevHub's commands
+ * do with each in view is `main/shell/commandLineOffers.test.ts`'s.
  */
 
 import { describe, expect, it } from "vitest";

@@ -1,41 +1,15 @@
 /**
  * DevHub's own keeper of an Agent's goal, for a CLI that has none
- * (`GoalControls.by` "devhub"; `docs/agent-gui.md`, "A goal"). Claude's and
- * Codex's goals are their CLIs' and never come here.
+ * (`GoalControls.by` "devhub"): when it is judged, what it may stand at and
+ * what ends it are in `docs/agent-gui.md`, "A goal".
  *
- * After each turn that completed, with nothing else going on, one
- * `quick_text` question judges whether the objective is met
- * (`goalPrompt`, `quickAsk.ts`). Not met, the Agent is sent back to work with
- * the reason, by the conversation's one send.
- *
- * # It always ends
- *
- * One rule (`look`), judged again after everything that happens: while the goal is
- * active, a turn is running, a check is out or due again at a time
- * (`RETRIES_MS`: one that failed), the keeper's own message is on its way, or
- * a message of the person's is ahead of it. Anything else — a turn that
- * failed, was stopped or was cut, a check that failed each time, a limit
- * reached — leaves the goal in a status that is not active, with why. So
- * there is no goal that reads as being worked toward and is not.
- *
- * # What it goes by
- *
- * The conversation is the account. `#marker` is its last message or turn's
- * end, and `GoalRecord.seen` the one the keeper has dealt with: a turn's end
- * past it is to be judged; still at it, the keeper's message is what comes
- * next; a message past it with the Agent idle is a turn that was cut. A
- * verdict is recorded before anything is sent on it, so a DevHub that
- * restarts asks again for a check that was out, sends a message it had not
- * sent, and never sends one twice.
- *
- * # Records
- *
- * Every change is one whole `GoalRecord`, a line of DevHub's own in the
- * journal. They are numbered: one read back that is not newer than what is
- * held changes nothing. A replay takes them (`restore`) and judges nothing
- * until the past has been read (`KeeperPorts.live`).
+ * It goes by the conversation. `goalMarker` is its last message or turn's end,
+ * and `KeptGoal.seen` the one the keeper has dealt with: a turn's end past it
+ * is to be judged; still at it, the keeper's message is what comes next; a
+ * message past it with the Agent idle is a turn that was cut.
  */
 
+import { tokensSpent } from "../../../model/usage.js";
 import { ofThisTurn } from "../../../model/conversationReadings.js";
 import {
 	PROGRAM_GONE_WHY,
@@ -60,6 +34,7 @@ import {
 	goalOver,
 	goalGoesOn,
 	hasItWork,
+	GOAL_LOOKED_AT,
 } from "../../../model/goal.js";
 import {
 	GOAL_REASON_CHARS,
@@ -80,8 +55,8 @@ import type { OwnLine } from "./ownLines.js";
 export const SILENT_CHECKS = 3;
 
 /**
- * How long after each failure in a row of a turn's check it is asked for
- * again; one more ends it. The Agent is sent nothing meanwhile.
+ * How long after each failure in a row of a turn's check it is asked for again;
+ * one more ends it.
  */
 export const RETRIES_MS: readonly number[] = [60_000, 5 * 60_000, 15 * 60_000];
 
@@ -94,7 +69,7 @@ interface KeptGoal {
 	readonly status: Exclude<GoalStatus, "checking" | "check-waiting">;
 	/** Whether the Agent has been given the objective since it was set or gone on with. */
 	readonly told: boolean;
-	/** The last message or turn's end dealt with (`goalMarker`). */
+	/** The mark dealt with last. */
 	readonly seen: GoalMark;
 	/** Checks that found it unmet. */
 	readonly checks: number;
@@ -103,7 +78,7 @@ interface KeptGoal {
 	/** What the turns since it was set spent, as their ends reported; undefined: none did. */
 	readonly tokensUsed: number | undefined;
 	readonly tokenBudget: number | undefined;
-	/** The last message or turn's end when it was set: its spending is what comes after. */
+	/** The mark when it was set: its spending is what comes after. */
 	readonly since: GoalMark;
 	/** What it had spent when the Agent it was set on was closed: its turns' ends are not in this journal. */
 	readonly spentBefore?: number | undefined;
@@ -136,17 +111,14 @@ export interface GoalJudge {
 	readonly ask: (prompt: string) => Promise<string>;
 }
 
-/** The words that give the Agent its goal, first and when it is gone on with. */
 export function goalOpening(objective: string): string {
-	return `次の目標に取り組んでください。ターンが終わるたびに DevHub が達成したかを確認し、まだなら続きを頼みます。\n\n目標: ${objective}`;
+	return `次の目標に取り組んでください。${GOAL_LOOKED_AT}し、まだなら続きを頼みます。\n\n目標: ${objective}`;
 }
 
-/** The words that send it back to work after a check found the goal unmet. */
 export function goalContinuation(reason: string): string {
 	return `目標はまだ達成されていません: ${withoutStop(reason.trimEnd())}。続けてください。`;
 }
 
-/** The conversation's last top-level message or turn's end; `start`: none yet. */
 export function goalMarker(transcript: Transcript): {
 	readonly id: Exclude<GoalMark, typeof CLOSED>;
 	readonly end: TurnEndEntry | undefined;
@@ -162,33 +134,23 @@ export function goalMarker(transcript: Transcript): {
 	return { id: "start", end: undefined, at: -1 };
 }
 
-/** Whether the turn that ended at `at` called a tool. */
 function calledTool(transcript: Transcript, at: number): boolean {
 	return [...ofThisTurn(transcript, at)].some((entry) => entry.kind === "tool");
 }
 
-/** What a turn spent, by its own report: a goal's tokens leave out what the cache gave. */
-function spentIn(end: TurnEndEntry): number | undefined {
-	const { inputTokens, outputTokens } = end.usage ?? {};
-	return inputTokens === undefined && outputTokens === undefined
-		? undefined
-		: (inputTokens ?? 0) + (outputTokens ?? 0);
-}
-
-/** What the turns that ended since the entry `since` spent; undefined: none reported any. */
+/** Undefined: none reported any. */
 function spentSince(transcript: Transcript, since: string): number | undefined {
 	let spent: number | undefined;
 	for (let index = transcript.entries.length - 1; index >= 0; index -= 1) {
 		const entry = transcript.entries[index]!;
 		if (entry.id === since) break;
 		if (entry.kind !== "turn-end") continue;
-		const one = spentIn(entry);
+		const one = tokensSpent(entry.usage);
 		if (one !== undefined) spent = (spent ?? 0) + one;
 	}
 	return spent;
 }
 
-/** Two of them together; undefined: neither was reported. */
 function added(
 	before: number | undefined,
 	since: number | undefined,
@@ -225,9 +187,7 @@ function sendDue(
 export class GoalKeeper extends RecordKeeper<KeptGoal> {
 	protected readonly origin = "goal";
 	protected readonly shows = "goal";
-	/** The check that is out: on which turn's end. */
 	#check: { readonly end: EntryId } | undefined;
-	/** Set while a check that failed is due again. */
 	readonly #retry: DueTimer;
 
 	constructor(
@@ -244,8 +204,7 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 	}
 
 	/**
-	 * It for the Agent opened again on its session: not worked toward till
-	 * somebody resumes it, and then given to it again. What it has spent is
+	 * It for the Agent opened again on its session, paused. What it has spent is
 	 * carried as a number, the turns that spent it being another journal's.
 	 */
 	get reopened(): GoalRecord | undefined {
@@ -274,19 +233,13 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 		return { type: "devhub_goal", record: { n, goal } };
 	}
 
-	/** A record of the journal's, as it is read. */
 	restore(record: GoalRecord): void {
 		this.read(record.n, record.goal);
 	}
 
-	/**
-	 * What the person asks of the goal. Refused, with what to do instead,
-	 * when it cannot be: a goal is never set or gone on with that nothing
-	 * could check.
-	 */
 	async request(request: GoalRequest): Promise<void> {
 		if (hasItWork(request)) {
-			if (request.action === "resume") this.#resumable();
+			if (request.kind === "resume") this.#resumable();
 			await this.judge.ready().catch((failure: unknown) => {
 				throw new ConversationRefused(
 					reasonIn(
@@ -300,7 +253,7 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 				);
 			});
 		}
-		switch (request.action) {
+		switch (request.kind) {
 			case "set": {
 				const at = goalMarker(this.ports.transcript()).id;
 				this.#dropCheck();
@@ -376,18 +329,13 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 		return goal;
 	}
 
-	/** Nothing goes on by itself then, the goal included, read back as much as now. */
 	override programGone(): void {
 		this.#pause(PROGRAM_GONE_WHY);
 	}
 
-	/**
-	 * The one rule (see "It always ends"), after `events`, all of what one line
-	 * came to, or anything else that may have changed what decides it.
-	 */
 	look(events: readonly ConversationEvent[] = []): void {
 		let goal = this.value;
-		if (goal === undefined || !this.followed || !this.ports.live()) return;
+		if (goal === undefined || !this.judges) return;
 		const transcript = this.ports.transcript();
 		const { state } = transcript;
 		const running = turnOf(state) === "running";
@@ -396,11 +344,11 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 			return;
 		}
 		if (goal.status !== "active") return;
-		if (events.some(({ type }) => type === "rewound"))
+		if (events.some(({ kind: type }) => type === "rewound"))
 			return this.#pause("会話を巻き戻したため");
-		if (events.some(({ type }) => type === "session-switched"))
+		if (events.some(({ kind: type }) => type === "session-switched"))
 			return this.#pause("別のセッションに移ったため");
-		if (state.phase === "broken")
+		if (state.kind === "broken")
 			return this.#pause(`会話が止まったため (${state.failure.detail})`);
 		const next = firstAgreed(transcript.pending);
 		if (next !== undefined && standsHeld(next))
@@ -464,7 +412,7 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 					: `ターンが失敗したため${failed === undefined ? "" : ` (${failed})`}`,
 			);
 		}
-		if (goal.tokenBudget !== undefined && spentIn(end) === undefined)
+		if (goal.tokenBudget !== undefined && tokensSpent(end.usage) === undefined)
 			return this.#pause(
 				"エージェントが使ったトークン数を報告せず、上限を守れないため",
 			);
@@ -575,7 +523,6 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 			.finally(() => this.look());
 	}
 
-	/** Whether its message is still what comes next. */
 	get isDue(): boolean {
 		return (
 			this.value?.status === "active" &&
@@ -635,7 +582,7 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 		if (goal?.retry === undefined) this.#retry.disarm();
 		const waiting = this.#check === undefined ? goal?.retry : undefined;
 		this.ports.show({
-			type: "goal",
+			kind: "goal",
 			goal:
 				goal === undefined
 					? undefined

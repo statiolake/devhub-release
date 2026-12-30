@@ -5,14 +5,13 @@
  * a page has started (`keptWindows`, `editorSession.ts`).
  *
  * Reading checks everything and keeps what is sound: a window whose buffer
- * is gone is dropped. A session of an older DevHub keeps its buffers and
- * windows; the tab pages it laid them out in are not read (the tree takes
- * in a window it has no place for as a tab of its own). Junk is never an
- * error.
+ * is gone is dropped. Junk is never an error.
  */
 
 import type { CursorPlaces } from "./cursorPlaces.js";
-import type { BufferId, WindowId } from "./editorIds.js";
+import type { BufferId } from "./editorIds.js";
+import { isId, mintId, type PageId } from "./ids.js";
+import { jsonIn } from "./jsonValue.js";
 import { isWhole } from "./wholeNumber.js";
 import type { Pos } from "../../../../packages/extension-api/devhub.js";
 import { pathMoved } from "./pathWithin.js";
@@ -52,36 +51,60 @@ export function fileOfStored(stored: {
 }
 
 /**
- * 3: no tab pages (the layout tree places the windows). 2: a container
- * file's buffer says so (`on`). Versions 1 and 2 are read, their tab pages
- * left; an older DevHub starts afresh from a version-3 one.
+ * 4: a window's id is its page's, and it has a number. 3: no tab pages (the
+ * layout tree places the windows). 2: a container file's buffer says so (`on`).
  */
-export const EDITOR_SESSION_VERSION = 3;
+export const EDITOR_SESSION_VERSION = 4;
 
-/** How a list buffer of an extension's is drawn; the session file does not keep it. */
-export interface ListDrawn {
-  readonly language?: string;
-  readonly follow?: boolean;
+/**
+ * A session of an older DevHub, each window with an id made for it; undefined
+ * for one that needs none. Main does it once, as it reads what is kept, and
+ * writes it: read twice, a window would be two pages.
+ */
+export function windowsGivenIds(raw: string): string | undefined {
+  const session = jsonIn(raw);
+  if (
+    !isRecord(session) ||
+    !isWhole(session.version, 1) ||
+    session.version >= EDITOR_SESSION_VERSION
+  )
+    return undefined;
+  const ids = new Map<unknown, PageId>();
+  const windows = listIn(session.windows).flatMap((one) => {
+    if (!isRecord(one) || ids.has(one.id)) return [];
+    const id = mintId<PageId>();
+    ids.set(one.id, id);
+    return [{ ...one, id, number: one.id }];
+  });
+  return JSON.stringify({
+    version: EDITOR_SESSION_VERSION,
+    next: session.next,
+    windows,
+    buffers: listIn(session.buffers).map((one) =>
+      isRecord(one) && one.previewOf !== undefined
+        ? { ...one, previewOf: ids.get(one.previewOf) }
+        : one,
+    ),
+  });
 }
 
-/** A list buffer's own text, as it is shown and kept. */
 export interface StoredList {
   readonly title: string;
   readonly text: string;
-  /** A command's output buffer (`editor/session/output.ts`): the command that made it (`:ls`, `:lsp info`), one buffer per command, its text replaced at each run. */
+  /**
+   * The command whose output it is (`:ls`, `:lsp info`): one buffer per
+   * command, its text replaced at each run.
+   */
   readonly output?: string;
   /** An output about one buffer (`:lsp info`'s): that buffer, whose state it follows. */
   readonly about?: number;
 }
 
 /**
- * What a buffer of the Editor is. `list`: of no file, its text made with it,
- * read-only, shown by its title. `preview`: the Markdown preview
- * (`docs/editor.md` "Markdown preview"), read-only, drawn by the page from the
- * window it is bound to (`previewOf`). `lspTrace`: the LSP trace
- * (`docs/language-servers.md` "The LSP trace"), read-only, drawn by the page
- * from the hosts' records. `files`: the file tree (`editor/page/fileTree/`), drawn by
- * the page.
+ * `list`: of no file, its text made with it, read-only, shown by its title.
+ * `preview` (`docs/editor.md`, "Markdown preview"), `lspTrace`
+ * (`docs/language-servers.md`, "The LSP trace") and `files` (the file tree) are
+ * drawn by the page.
  */
 export type BufferKind = (typeof BUFFER_KINDS)[number];
 
@@ -94,7 +117,7 @@ const BUFFER_KINDS = [
   "files",
 ] as const;
 
-/** A buffer whose text is the person's: a list's is the session's own, and the preview, the LSP trace and the file tree have none. */
+/** Its text is the person's. */
 export type WrittenKind = Extract<BufferKind, "file" | "untitled">;
 
 export function isWrittenKind(kind: BufferKind): kind is WrittenKind {
@@ -111,11 +134,7 @@ export function isDrawnKind(kind: BufferKind): kind is DrawnKind {
 export interface StoredBuffer {
   readonly number: number;
   readonly kind: BufferKind;
-  /**
-   * A `file`'s, its path normalised (`normalisePath`), and no other's. A
-   * container file (`container-workspaces.md` "Path mapping") is read, written
-   * and polled through the Workspace's toolchain.
-   */
+  /** A `file`'s, and no other's, its path normalised (`normalisePath`). */
   readonly file?: FileRef;
   /** In the buffer list (`:ls`); `:bd` unlists. */
   readonly listed: boolean;
@@ -123,14 +142,15 @@ export interface StoredBuffer {
   readonly lastCursor?: Pos;
   readonly list?: StoredList;
   /**
-   * A `preview`: the Editor window it is bound to, whose Markdown buffer
-   * it draws (`session/preview.ts`). It belongs to no buffer.
+   * A `preview`'s: the Editor window whose Markdown buffer it draws. It belongs
+   * to no buffer.
    */
-  readonly previewOf?: WindowId;
+  readonly previewOf?: PageId;
 }
 
 export interface StoredWindow {
-  readonly id: WindowId;
+  readonly id: PageId;
+  readonly number: number;
   readonly buffer: BufferId;
   readonly alternate?: BufferId;
   readonly cursors: readonly {
@@ -140,10 +160,10 @@ export interface StoredWindow {
 }
 
 export interface StoredSession {
-  /** The numbers the next buffer and window get. */
   readonly next: {
     readonly buffer: BufferId;
-    readonly window: WindowId;
+    /** Its number. */
+    readonly window: number;
   };
   readonly buffers: readonly StoredBuffer[];
   readonly windows: readonly StoredWindow[];
@@ -197,14 +217,13 @@ function asPlaces(v: unknown): CursorPlaces | undefined {
   return { cursors, primary };
 }
 
-/** `file` once the folder it may be in went from `from` to `to`: a container's own paths stay. */
+/** A container's own paths stay. */
 export function fileMoved(file: FileRef, from: string, to: string): FileRef {
   const path =
     file.on === "machine" ? pathMoved(file.path, from, to) : undefined;
   return path === undefined ? file : machineFile(path);
 }
 
-/** The session `raw` holds, its files where they are once its folder went from `from` to `to`. */
 export function storedMoved(raw: string, from: string, to: string): string {
   const session = readStored(raw);
   if (session === undefined) return raw;
@@ -218,20 +237,10 @@ export function storedMoved(raw: string, from: string, to: string): string {
   });
 }
 
-/** The session `raw` holds; undefined when there is none, or it is no session. */
+/** Undefined when there is none, or it is no session. */
 export function readStored(raw: string | undefined): StoredSession | undefined {
-  let parsed: unknown;
-  try {
-    parsed = raw === undefined ? undefined : JSON.parse(raw);
-  } catch {
-    return undefined;
-  }
-  if (
-    !isRecord(parsed) ||
-    (parsed.version !== EDITOR_SESSION_VERSION &&
-      parsed.version !== 2 &&
-      parsed.version !== 1)
-  )
+  const parsed = raw === undefined ? undefined : jsonIn(raw);
+  if (!isRecord(parsed) || parsed.version !== EDITOR_SESSION_VERSION)
     return undefined;
   const n = parsed.next;
   if (!isRecord(n) || !isWhole(n.buffer, 1) || !isWhole(n.window, 1))
@@ -255,14 +264,15 @@ export function readStored(raw: string | undefined): StoredSession | undefined {
       listed: b.listed !== false,
       ...(lastCursor ? { lastCursor } : {}),
       ...(list ? { list } : {}),
-      ...(kind === "preview" && isWhole(b.previewOf, 1)
+      ...(kind === "preview" && isId<PageId>(b.previewOf)
         ? { previewOf: b.previewOf }
         : {}),
     });
   }
-  const windows = new Map<number, StoredWindow>();
+  const windows = new Map<PageId, StoredWindow>();
   for (const w of listIn(parsed.windows)) {
-    if (!isRecord(w) || !isWhole(w.id, 1) || windows.has(w.id)) continue;
+    if (!isRecord(w) || !isId<PageId>(w.id) || windows.has(w.id)) continue;
+    if (!isWhole(w.number, 1)) continue;
     if (!isWhole(w.buffer, 1) || !buffers.has(w.buffer)) continue;
     const cursors = new Map<number, CursorPlaces>();
     for (const c of listIn(w.cursors)) {
@@ -278,6 +288,7 @@ export function readStored(raw: string | undefined): StoredSession | undefined {
     }
     windows.set(w.id, {
       id: w.id,
+      number: w.number,
       buffer: w.buffer,
       ...(isWhole(w.alternate, 1) && buffers.has(w.alternate)
         ? { alternate: w.alternate }
@@ -288,7 +299,10 @@ export function readStored(raw: string | undefined): StoredSession | undefined {
   return {
     next: {
       buffer: Math.max(n.buffer, ...[...buffers.keys()].map((b) => b + 1)),
-      window: Math.max(n.window, ...[...windows.keys()].map((w) => w + 1)),
+      window: Math.max(
+        n.window,
+        ...[...windows.values()].map((w) => w.number + 1),
+      ),
     },
     buffers: [...buffers.values()],
     windows: [...windows.values()],

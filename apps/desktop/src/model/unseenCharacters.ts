@@ -1,10 +1,4 @@
 /**
- * The characters a person does not see in a line, for everyone who asks: the
- * words another program or machine wrote (`unseenAs`) and the Editor's marks
- * (`isNotDrawn`, `editor/monaco/invisibles.ts`).
- */
-
-/**
  * Those drawn as nothing at all: joiners, direction marks, the blank
  * "letters", tag characters, Unicode's own line breaks and annotation marks.
  * A variation selector is not one: it shows, in the character before it.
@@ -22,7 +16,6 @@ const UNSEEN = new RegExp(
   "gu",
 );
 
-/** Whether the character `one` is drawn as nothing at all. */
 export function isNotDrawn(one: string): boolean {
   return ONE_NOT_DRAWN.test(one);
 }
@@ -30,4 +23,12 @@ export function isNotDrawn(one: string): boolean {
 /** `text` with `put` in place of each character that is not seen. */
 export function unseenAs(text: string, put: (one: string) => string): string {
   return text.replace(UNSEEN, put);
+}
+
+/** Each of them spelled, as `\u{202e}`: what somebody else wrote, read as it is. */
+export function unseenSpelled(text: string): string {
+  return unseenAs(
+    text,
+    (one) => `\\u{${one.codePointAt(0)?.toString(16) ?? ""}}`,
+  );
 }

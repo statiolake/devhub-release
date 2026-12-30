@@ -1,8 +1,7 @@
 /**
  * The dispatcher for tests, on a mode of its own: what the service's
- * `OrchestratorModeControl` is to the real one (the dispatcher keeps no
- * copy of the mode). `setMode` moves it and tells the dispatcher, as the
- * service's mode change does; `pause` and `resume` are off and full.
+ * `OrchestratorModeControl` is to the real one. `pause` and `resume` are off
+ * and full.
  */
 
 import { type AgentId } from "../../model/ids.js";
@@ -20,7 +19,7 @@ export type TestDispatcher = EventDispatcher & {
 export function dispatcherIn(
 	delivery: Partial<Omit<EventDelivery, "mode">> & {
 		readonly mode?: OrchestratorMode;
-		/** Each message as the router would take it, with no pool (`forward` absent). */
+		/** As the router would take it, with no pool (`forward` absent). */
 		readonly deliver: (agentId: AgentId, text: string) => void;
 	},
 ): TestDispatcher {
@@ -28,7 +27,7 @@ export function dispatcherIn(
 	const { deliver, ...rest } = delivery;
 	const dispatcher = new EventDispatcher({
 		orchestrator: () => anAgentId("orch"),
-		// Every event, said in its own words alone.
+		// In its own words alone.
 		settings: () => ({
 			event_prompt: EVENT_PLACEHOLDER,
 			init_prompt: undefined,
@@ -40,7 +39,7 @@ export function dispatcherIn(
 		log: () => undefined,
 		now: Date.now,
 		...rest,
-		// No pool: the router carries every delivery, each message sent.
+		// No pool: the router carries every delivery.
 		forward:
 			delivery.forward ??
 			((agentId, texts) => {

@@ -17,7 +17,6 @@ import {
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 
-/** Why the lines of `text` are refused, one of each that is. */
 async function refusals(text: string): Promise<string[]> {
 	const found = await Promise.all(writtenLines(text).map(refusalOf));
 	return found.filter((one) => one !== undefined);
@@ -57,7 +56,6 @@ describe("the lines DevHub writes for whoever runs them", () => {
 						refused.push(`${path}:${String(at)} ${line} — ${why}`);
 				}
 		expect(refused).toEqual([]);
-		// The documents are read at all.
 		expect(read).toBeGreaterThan(500);
 	}, 60_000);
 
@@ -101,7 +99,6 @@ describe("the lines DevHub writes for whoever runs them", () => {
 		expect(await refusals(`${assign} で始める`)).toEqual([
 			expect.stringContaining("--managed か --unmanaged を付けてください"),
 		]);
-		// Either of `a|b` is one to type.
 		expect(
 			await refusals(
 				"agent new --workspace <w> --name <n> --profile <p> --managed|--unmanaged を使う",

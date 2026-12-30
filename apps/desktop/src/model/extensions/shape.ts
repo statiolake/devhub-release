@@ -1,12 +1,10 @@
 /**
  * What JSON of an extension's looks like, declared: a shape says its value's
- * type and reads it, telling every problem with its path. The manifest
- * (`manifestShape.ts`) and the `hosts` table (`capabilities.ts`) are such
- * declarations; their types are `ShapeOf` them.
+ * type and reads it, telling every problem with its path.
  *
- * It is not the settings' declaration (`configTables/declare.ts`), which
- * also knows a TOML file's keys, their reference and their rows, and refuses
- * a value where this one says all that is wrong with a file at once.
+ * It is not the settings' declaration (`configTables/declare.ts`), which also
+ * knows a TOML file's keys, their reference and their rows, and refuses a value
+ * where this one says all that is wrong with a file at once.
  */
 
 import { Place } from "../place.js";
@@ -18,7 +16,7 @@ import { joined } from "../japaneseSpacing.js";
 export interface ManifestProblem {
   readonly path: string;
   readonly message: string;
-  /** The extension API it is written for, when that is not this DevHub's. */
+  /** The one it is written for, when that is not this DevHub's. */
   readonly api?: number;
 }
 
@@ -26,10 +24,10 @@ export interface ManifestProblem {
 export class Findings {
   readonly problems: ManifestProblem[] = [];
   readonly #refused: Place[] = [];
-  /** Keys that nothing reads any more (`retired`): no reason to refuse. */
+  /** What nothing reads any more: no reason to refuse. */
   readonly unread: ManifestProblem[] = [];
 
-  /** Whether something at `path` or under it was refused: what is left of it says nothing of what it lacks. */
+  /** At `path` or under it: what is left of it says nothing of what it lacks. */
   refused(path: Place): boolean {
     return this.#refused.some((one) => one.isIn(path));
   }
@@ -45,6 +43,7 @@ export class Findings {
 }
 
 export interface Shape<T> {
+  readonly kind: "shape";
   /**
    * `value` read; `undefined` when nothing of it could be. Where `found` was
    * told a problem, what is given lacks what was refused (`Partly`).
@@ -54,7 +53,6 @@ export interface Shape<T> {
 
 export type ShapeOf<S> = S extends Shape<infer T> ? T : never;
 
-/** What was read of a `T` with problems in it: anything may be missing. */
 export type Partly<T> = T extends readonly (infer E)[]
   ? readonly Partly<E>[]
   : T extends object
@@ -68,6 +66,7 @@ export function text(
   why?: (text: string) => string | undefined,
 ): Shape<string> {
   return {
+    kind: "shape",
     read(value, path, found) {
       if (typeof value !== "string" || value === "") {
         found.refuse(path, "空でない文字列にしてください");
@@ -81,7 +80,6 @@ export function text(
   };
 }
 
-/** Why a value is refused: it is not `what` it is to be, or was in the list already. */
 export const mustBe = (what: string): string => joined(what, "にしてください");
 export const saidTwice = (value: string): string =>
   `"${value}" が重複しています`;
@@ -97,6 +95,7 @@ export function textOf<T extends string>(
   why: (text: string) => string,
 ): Shape<T> {
   return {
+    kind: "shape",
     read(value, path, found) {
       const one = text().read(value, path, found);
       if (one === undefined || is(one)) return one;
@@ -112,6 +111,7 @@ export function oneOf<W extends string>(
   what: string = words.join(" か "),
 ): Shape<W> {
   return {
+    kind: "shape",
     read(value, path, found) {
       const word = words.find((one) => one === value);
       if (word === undefined) found.refuse(path, mustBe(what));
@@ -121,6 +121,7 @@ export function oneOf<W extends string>(
 }
 
 export const flag: Shape<boolean> = {
+  kind: "shape",
   read(value, path, found) {
     if (typeof value === "boolean") return value;
     found.refuse(path, mustBe("true か false"));
@@ -130,10 +131,10 @@ export const flag: Shape<boolean> = {
 
 /** A flag whose `false` is the same as leaving it out. */
 export const mark: Shape<true> = {
+  kind: "shape",
   read: (value, path, found) => flag.read(value, path, found) || undefined,
 };
 
-/** An object of JSON, whose strings `why` may refuse. */
 export function json(
   why: (text: string) => string | undefined,
 ): Shape<JsonObject> {
@@ -170,6 +171,7 @@ export function json(
     return out;
   };
   return {
+    kind: "shape",
     read(value, path, found) {
       const object = objectAt(value, path, found);
       return object && entries(object, path, found);
@@ -179,9 +181,9 @@ export function json(
 
 // ---- lists -------------------------------------------------------------------
 
-/** A list of texts, none twice. */
 export function texts<T extends string>(one: Shape<T>): Shape<readonly T[]> {
   return {
+    kind: "shape",
     read(value, path, found) {
       if (!Array.isArray(value)) {
         found.refuse(path, "文字列のリストにしてください");
@@ -206,6 +208,7 @@ export function listOf<T extends object>(
   one: Shape<T>,
 ): Shape<readonly T[]> {
   return {
+    kind: "shape",
     read(value, path, found) {
       if (!Array.isArray(value)) {
         found.refuse(path, joined(what, "のリストにしてください"));
@@ -233,41 +236,47 @@ function objectAt(
   return undefined;
 }
 
-/** A key that may be left out, and then is not there; `never`: why this object may not have it at all. */
+/** `never`: why this object may not have it at all. */
 export interface Optional<T> {
+  readonly kind: "optional";
   readonly optional: Shape<T>;
   readonly never?: string;
 }
 
-/** A key that may be left out, and is then `absent`. */
+/** Left out, it is `absent`. */
 export interface Defaulted<T> {
+  readonly kind: "defaulted";
   readonly shape: Shape<T>;
   readonly absent: T;
 }
 
 /** A key DevHub no longer takes: refused, saying `gone`. */
 export interface Gone {
+  readonly kind: "gone";
   readonly gone: string;
 }
 
 /** A key nothing reads any more, which what is already published still has: it is said (`unread`), not refused. */
 export interface Retired {
+  readonly kind: "retired";
   readonly retired: true;
 }
 
 export const optional = <T>(shape: Shape<T>, never?: string): Optional<T> => ({
   optional: shape,
   ...(never === undefined ? {} : { never }),
+  kind: "optional",
 });
 
 export const or = <T>(shape: Shape<T>, absent: T): Defaulted<T> => ({
+  kind: "defaulted",
   shape,
   absent,
 });
 
-export const gone = (why: string): Gone => ({ gone: why });
+export const gone = (why: string): Gone => ({ kind: "gone", gone: why });
 
-export const retired: Retired = { retired: true };
+export const retired: Retired = { kind: "retired", retired: true };
 
 /** A record's keys: a bare shape is one it must have. */
 type Fields = Readonly<
@@ -287,14 +296,14 @@ type RecordOf<F extends Fields> = {
     : never]?: F[K] extends Optional<infer T> ? T : never;
 };
 
-/** An object of these keys and no other. */
 export function record<const F extends Fields>(
   fields: F,
 ): Shape<RecordOf<F>> & { readonly keys: readonly string[] } {
   const keys = Object.keys(fields).filter(
-    (key) => !("gone" in fields[key]!) && !("retired" in fields[key]!),
+    (key) => fields[key]!.kind !== "gone" && fields[key]!.kind !== "retired",
   );
   return {
+    kind: "shape",
     keys,
     read(value, path, found) {
       const object = objectAt(value, path, found);
@@ -312,14 +321,14 @@ export function record<const F extends Fields>(
         const put = (read: unknown): void => {
           if (read !== undefined) out[key] = read;
         };
-        if ("read" in field) put(field.read(own, at, found));
-        else if ("shape" in field)
+        if (field.kind === "shape") put(field.read(own, at, found));
+        else if (field.kind === "defaulted")
           put(
             own === undefined ? field.absent : field.shape.read(own, at, found),
           );
         else if (own === undefined) continue;
-        else if ("gone" in field) found.refuse(at, field.gone);
-        else if ("retired" in field)
+        else if (field.kind === "gone") found.refuse(at, field.gone);
+        else if (field.kind === "retired")
           found.unread.push({
             path: at.toString(),
             message:
@@ -340,6 +349,7 @@ export function byName<T>(
   spelled: (name: string) => string = (name) => name,
 ): Shape<Readonly<Record<string, T>>> {
   return {
+    kind: "shape",
     read(value, path, found) {
       const object = objectAt(value, path, found);
       if (object === undefined) return undefined;
@@ -361,12 +371,13 @@ export function byName<T>(
 
 // ---- of a shape, another -----------------------------------------------------
 
-/** `shape` with one rule more on its whole value: `why` it is refused. */
+/** One rule more on the whole value: `why` it is refused. */
 export function where<T>(
   shape: Shape<T>,
   why: (value: T) => string | undefined,
 ): Shape<T> {
   return {
+    kind: "shape",
     read(value, path, found) {
       const read = shape.read(value, path, found);
       const refused = read === undefined ? undefined : why(read);
@@ -377,12 +388,13 @@ export function where<T>(
   };
 }
 
-/** What `shape` reads, made into what DevHub holds; `undefined` where it cannot be, which `make` says. */
+/** `undefined` where it cannot be, which `make` says. */
 export function made<T, U>(
   shape: Shape<T>,
   make: (read: Partly<T>, path: Place, found: Findings) => U | undefined,
 ): Shape<U> {
   return {
+    kind: "shape",
     read(value, path, found) {
       const read = shape.read(value, path, found);
       return read === undefined

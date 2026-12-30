@@ -1,8 +1,3 @@
-/**
- * What DevHub asks about is all a project's file says of a server: the CLI
- * reads the file itself, so nothing in it may be left unsaid.
- */
-
 import type { GuiAgentKind } from "../../model/agentProfile.js";
 import { describe, expect, it } from "vitest";
 import { mcpIdentity, type McpProbe } from "./mcpIdentity.js";
@@ -117,6 +112,27 @@ describe("a field DevHub does not know", () => {
 		expect(
 			one("codex", '[mcp_servers.a]\ncommand = "x"\nenv_vars = ["A"]\n').also,
 		).toEqual([["env_vars", ["A"]]]);
+	});
+});
+
+it("sends an address of Codex's the variables its headers are taken from", () => {
+	expect(
+		one(
+			"codex",
+			`[mcp_servers.a]
+url = "https://example.com"
+bearer_token_env_var = "T"
+http_headers = { A = "1" }
+env_http_headers = { B = "V" }
+`,
+		),
+	).toMatchObject({
+		headers: [
+			["A", "1"],
+			["B", "$V"],
+			["Authorization", "$T"],
+		],
+		also: [],
 	});
 });
 

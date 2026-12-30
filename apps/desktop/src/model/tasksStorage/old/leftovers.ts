@@ -4,23 +4,27 @@
  */
 
 import { isRecord, stringsIn, recordsIn, listIn } from "../../record.js";
-import { isNumbered, type GateId, gateId } from "../../orchestrationIds.js";
+import type { TaskId } from "../../ids.js";
+import { isNumbered, taskMark } from "../../orchestrationNumbers.js";
 import { screenedKind } from "../../escalationKinds.js";
 import { onTheBoard } from "../../escalationRules.js";
 import { escalationState } from "../../escalations.js";
 import { unreleased } from "../../screening.js";
 import { termWords } from "../../gateTerms.js";
 import { withoutGate } from "../../gateRules.js";
-import { gateRef, isTaskRef } from "../../plan.js";
 import { withOneOffs } from "../../row.js";
 import {
   type TasksFile,
   escalationsTold,
   type ToldTasks,
 } from "../../tasksFile.js";
-import { gateTermFrom, edgeFrom } from "../current/plan.js";
+import { gateTermFrom } from "../current/plan.js";
 import { eachOf, itemRef, type Stored, type ToldStored } from "./values.js";
+import { nodeThen } from "./byIds.js";
 import { withGuessedSatisfier } from "./versions1to5.js";
+
+const markIn = (file: TasksFile, id: TaskId): string =>
+  taskMark(file.tasks.find((one) => one.id === id)!.number);
 
 /** A task's keys an older build kept that nothing reads now, and what each was. */
 const RETIRED_TASK_KEYS: Readonly<Record<string, string>> = {
@@ -33,8 +37,7 @@ const RETIRED_TASK_KEYS: Readonly<Record<string, string>> = {
 
 /**
  * Stored bug report `one` with a handling of 「直した・読み直して」 (`reread`,
- * gone) as what it did: `retry` on a report raised on an event, else
- * `close`; said in `said`. Any other report as it is.
+ * gone) as what it did: `retry` on a report raised on an event, else `close`.
  */
 function rereadConverted(
   one: Record<string, unknown>,
@@ -49,17 +52,15 @@ function rereadConverted(
   return { ...one, handled: { ...handled, how } };
 }
 
-/** What taking a leftover out had to say, gathered over the steps. */
 interface Told {
   /** A line for the log each: the file is copied aside and written again. */
   readonly said: string[];
   /** A line for the main leader each, by the one-off row it goes on. */
   readonly notices: Record<"links_changed" | "gate_removed", string[]>;
   /** The gates to take off the plan once the file is read. */
-  readonly gates: GateId[];
+  readonly gates: number[];
 }
 
-/** What only a conversion or an older build wrote, a step each. */
 const LEFTOVERS: readonly ((value: Stored, told: Told) => Stored)[] = [
   withoutLinkChecks,
   withoutRetiredKeys,
@@ -69,11 +70,6 @@ const LEFTOVERS: readonly ((value: Stored, told: Told) => Stored)[] = [
   withoutMastersRungs,
 ];
 
-/**
- * The tasks file `value`, of any version, without its leftovers
- * (`LEFTOVERS`), and what is left to do and say about them once it is read
- * (`withLeftoversTold`).
- */
 export function withoutLeftovers(value: Stored): {
   readonly value: Stored;
   readonly told: Told;
@@ -89,13 +85,14 @@ export function withoutLeftovers(value: Stored): {
   };
 }
 
-/** `file` with the gates the leftovers named taken off, and the main leader's lines on its rows. */
 export function withLeftoversTold(
   file: TasksFile,
   { gates, notices }: Told,
   now: number,
 ): TasksFile {
-  let out = gates.reduce((one, id) => withoutGate(one, id, now), file);
+  let out = file.gates
+    .filter((gate) => gates.includes(gate.number))
+    .reduce((one, gate) => withoutGate(one, gate.id, now), file);
   for (const kind of ["links_changed", "gate_removed"] as const)
     if (notices[kind].length > 0)
       out = {
@@ -107,11 +104,9 @@ export function withLeftoversTold(
 
 /**
  * The pull requests waiting on a link check (`linkChecks`: from before one
- * controlling Issue; written from version 6 on), dropped. An open task with
- * an Issue keeps its pull requests, settled against GitHub by the ordinary
- * pull-request sync; a task with no Issue held none meanwhile, so the
- * check's are dropped, each said and the main leader told. The key present
- * at all is said, an empty list too.
+ * controlling Issue; written from version 6 on), dropped. An open task with an
+ * Issue keeps its pull requests; a task with no Issue held none meanwhile, so
+ * the check's are dropped, each said and the main leader told.
  */
 function withoutLinkChecks(value: Stored, { said, notices }: Told): Stored {
   if (!("linkChecks" in value)) return value;
@@ -158,7 +153,6 @@ function withoutLinkChecks(value: Stored, { said, notices }: Told): Stored {
   return rest;
 }
 
-/** A task's keys nothing reads now (`RETIRED_TASK_KEYS`), dropped, a line each. */
 function withoutRetiredKeys(value: Stored, { said }: Told): Stored {
   return eachOf(value, "tasks", (one) => {
     const kept: Stored = { ...one };
@@ -242,7 +236,6 @@ function withoutGoneGates(value: Stored, told: Told): Stored {
     told.said.push(line);
     told.notices.gate_removed.push(line);
   };
-  // A gate met was kept to version 5; none is since.
   const met = Number(value["version"]) <= 5;
   const waits = eachOf(value, "tasks", (one) => {
     if (gone(one["until"]) === undefined) return one;
@@ -256,11 +249,11 @@ function withoutGoneGates(value: Stored, told: Told): Stored {
   return eachOf(waits, "gates", (one) => {
     if (gone(one["conditions"]) === undefined) return one;
     if (!(met && isRecord(one["satisfied"])) && isNumbered(one["id"])) {
-      const id = gateId(one["id"]);
-      const held = listIn(value["edges"]).flatMap((edge) => {
-        const { from, to } = edgeFrom(edge) ?? {};
-        return from === gateRef(id) && to !== undefined && isTaskRef(to)
-          ? [`%${String(to.id)}`]
+      const id = one["id"];
+      const held = recordsIn(value["edges"]).flatMap((edge) => {
+        const to = nodeThen(edge["to"]);
+        return edge["from"] === `g${String(id)}` && to?.kind === "task"
+          ? [`%${String(to.number)}`]
           : [];
       });
       takenOff(
@@ -329,11 +322,6 @@ function withoutMastersRungs(value: Stored, { said }: Told): Stored {
   });
 }
 
-/**
- * Whether stored ledger row `one` was left told on the master's rung by
- * its trouble's 「閉じる」 (as it once did): no rung of
- * the master's is recorded any more (`RungTold`).
- */
 function closedOnMastersRung(one: Stored): boolean {
   return (
     Array.isArray(one["rungs"]) &&
@@ -342,10 +330,9 @@ function closedOnMastersRung(one: Stored): boolean {
 }
 
 /**
- * The tasks file `value`, of any version, with each escalation DevHub raised
- * on a member's stop before a stop was a trouble (`RETIRED_STOP_CONDITIONS`)
- * withdrawn while open, each said: the pass raises the stop as a trouble if
- * it still reads.
+ * The tasks file `value`, of any version, with each escalation raised on one of
+ * `RETIRED_STOP_CONDITIONS` withdrawn while open, each said: the pass raises
+ * the stop as a trouble if it still reads.
  */
 export function retireStopEscalations(value: Stored, now: number): ToldStored {
   const said: string[] = [];
@@ -382,7 +369,7 @@ export function unscreenApprovals(file: TasksFile): ToldTasks {
   const escalations = file.escalations.map((one) => {
     if (!unreleased(one) || screenedKind(one.kind)) return one;
     said.push(
-      `!${String(one.id)}「${one.title}」 on %${String(one.taskId)} (a step's approval held for screening) was put on the board: a step's approval goes straight to the master now.`,
+      `!${String(one.number)}「${one.title}」 on ${markIn(file, one.taskId)} (a step's approval held for screening) was put on the board: a step's approval goes straight to the master now.`,
     );
     const { screening: _screening, screener: _screener, ...rest } = one;
     void _screening;
@@ -413,7 +400,7 @@ export function screenLeaderDrafts(file: TasksFile): ToldTasks {
     )
       return one;
     said.push(
-      `!${String(one.id)}「${one.title}」 on %${String(one.taskId)} (the leader's draft) is held for screening once shown: every agent's escalation is screened on its way up now.`,
+      `!${String(one.number)}「${one.title}」 on ${markIn(file, one.taskId)} (the leader's draft) is held for screening once shown: every agent's escalation is screened on its way up now.`,
     );
     return { ...one, screening: {} };
   });
@@ -421,16 +408,13 @@ export function screenLeaderDrafts(file: TasksFile): ToldTasks {
 }
 
 /**
- * The conditions DevHub raised a member's stop on as an escalation before
- * a stop was a trouble (`sign_in`, `member_failed`): one still open on
- * load is withdrawn (`retireStopEscalations`), and the pass raises the
- * stop as a trouble if it still reads.
+ * The conditions DevHub raised a member's stop on as an escalation before a
+ * stop was a trouble.
  */
 export const RETIRED_STOP_CONDITIONS: readonly string[] = [
   "sign_in",
   "member_failed",
 ];
 
-/** The note on a member's stop escalation withdrawn on load. */
 export const RETIRED_STOP_NOTE =
   "メンバーの停止は困りごとで上がるようになったので取り下げ (止まったままなら困りごととして上がる)";

@@ -1,4 +1,4 @@
-import { aPageId } from "./ids.testKit.js";
+import { aPaneId } from "./ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
   AGENT_GRANTS,
@@ -6,6 +6,7 @@ import {
   PHONE_BROWSER_GRANTS,
   browserReach,
   askAgentsRefusal,
+  mayAskAside,
   browserRefusal,
   EACH_FILL,
   EACH_HANDED,
@@ -85,7 +86,7 @@ describe("an Agent's browser grants", () => {
       count: AGENT_GRANTS.length,
     });
     expect(grantsSummary(["read", "type"])).toEqual({ text: "許可", count: 2 });
-    // The listing an Agent reads keeps every word.
+    // The listing an Agent reads.
     expect(grantsWord(AGENT_GRANTS)).toBe(
       "Full・プライベート・送信・受信・ログイン・シークレット・SSH・横の質問",
     );
@@ -134,7 +135,7 @@ describe("every refusal for want of a grant", () => {
     ["secrets", secretsForProgramsRefusal("alice", "A=devhub://a/b", toggle)],
     ["ssh", sshRefusal("alice", "鍵での署名", toggle)],
     ["another Agent", askAgentsRefusal("alice", "bob", toggle)],
-    ["a terminal", terminalGrantRefusal(aPageId("r7"), "zsh", "type")],
+    ["a terminal", terminalGrantRefusal(aPaneId("r7"), "zsh", "type")],
     ["a new terminal", newTerminalRefusal()],
   ])(
     "%s: whose word it is, once and no way round, the words to pass on, and what to do without",
@@ -221,7 +222,6 @@ describe("the grant to pass secrets to programs", () => {
     );
     expect(text).toContain("ステータスバー右の許可の項目");
     expect(text).toContain("toggle secrets_for_programs");
-    // The words passed on are the person's: the UI, never a CLI form.
     expect(text).not.toMatch(/devhub (?:--)?[a-z]{2,}/u);
     expect(text).toContain(`許可されても、${EACH_HANDED}。`);
     expect(text).toContain("繰り返さず");
@@ -296,6 +296,14 @@ describe("the grant to ask another Agent on the side", () => {
     expect(isCommandId(grantCommand("ask_agents"))).toBe(true);
     expect(programReach(["ask_agents"])).toContain("agent ask");
     expect(browserReach(["private", "ask_agents"])).not.toContain("agent ask");
+  });
+
+  it("is needed by whoever is neither the person nor the leader of the one asked", () => {
+    expect(mayAskAside("person", false, [])).toBe(true);
+    expect(mayAskAside("leader", true, [])).toBe(true);
+    expect(mayAskAside("leader", false, [])).toBe(false);
+    expect(mayAskAside("agent", true, ["private"])).toBe(false);
+    expect(mayAskAside("agent", false, ["ask_agents"])).toBe(true);
   });
 
   it("is refused with who was not asked, the words to pass on, and what needs no grant", () => {

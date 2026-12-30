@@ -1,43 +1,15 @@
 /**
- * Automatic actions: a Smart Button an Agent presses for itself.
+ * Automatic actions: a Smart Button an Agent presses for itself
+ * (`docs/agent-gui.md`, "Automatic actions", says when each is sent).
  *
- * A Smart Button is offered while its trigger's condition holds and the Agent
- * is idle (`smartButtonTriggers`). A person may tick one of them as automatic
- * for one Agent, and from then on the moment that button would appear is the
- * moment its action is sent — review comments arriving on the pull request
- * are answered without anybody pressing "Address review comments".
+ * Which are on is the Agent's (`Agent.automaticActions`) and not the settings
+ * file's: it is a standing instruction to one Agent about one piece of work.
  *
- * **Which.** Only the triggers that stand for something happening to the work
- * from outside, or for a step that follows every turn the same way:
- * `AUTOMATIC_TRIGGERS`. Opening a pull request and readying a draft are
- * decisions about when the work is done, and a branch is without a pull
- * request from its first commit, so firing those on their condition would make
- * the decision for the person the moment it could be made.
- *
- * **Per Agent, for this run of DevHub, off by default.** It is a standing
- * instruction to one Agent about one piece of work, so it lives on the Agent
- * (`Agent.automaticActions`) and not in the settings file; and it is not
- * restored after DevHub restarts, so an Agent never starts acting on its own
- * without somebody having said so since.
- *
- * **Once per event, not once per poll.** The condition is a state, and a
- * state goes on holding: the review threads stay unresolved after the Agent
- * has answered them, CI stays red until the next run has finished. Firing
- * whenever the condition held and the Agent was idle would send the same
- * sentence after every turn, for ever. So each trigger's condition is read as
- * a sequence of events — an *episode* begins each time it starts to hold, and
- * for review comments a rise in the count of unresolved threads is a new
- * event within one — and each event is acted on once. Ticking the
- * box while the condition already holds counts as such an event: it is sent
- * once, as soon as the Agent is free (so is an Agent that comes back with the
- * box ticked and its condition holding). An event a person already answered
- * by pressing the button is not sent.
- *
- * Nothing is sent to an Agent that is not idle or that already has something
- * waiting for it: the event is kept, and sent once the Agent is free. One
- * trigger at a time, in `ACTION_TRIGGERS` order, so the next one is decided
- * on the repository as the first left it — committing is what makes there be
- * something to push.
+ * Each is sent once per event, not once per poll, because the condition goes on
+ * holding: the review threads stay unresolved after the Agent has answered
+ * them, CI stays red until the next run has finished. Firing whenever it held
+ * and the Agent was idle would send the same sentence after every turn, for
+ * ever.
  */
 
 import type { ConfiguredAgentAction } from "./configTables/agentActions.js";
@@ -51,7 +23,14 @@ import {
 } from "./agentActions.js";
 import { isOneOf } from "./oneOf.js";
 
-/** The triggers an action may be automatic for. See the module comment. */
+/**
+ * Only the triggers that stand for something happening to the work from
+ * outside, or for a step that follows every turn the same way. Opening a pull
+ * request and readying a draft are decisions about when the work is done, and a
+ * branch is without a pull request from its first commit, so firing those on
+ * their condition would make the decision for the person the moment it could be
+ * made.
+ */
 export const AUTOMATIC_TRIGGERS = [
   "commit",
   "push",
@@ -67,19 +46,16 @@ export function isAutomaticTrigger(
   return isOneOf(AUTOMATIC_TRIGGERS, trigger);
 }
 
-/** An Agent, and what its Workspace's repository stands at. */
 export interface AgentAtRepository {
   readonly agent: Agent;
   readonly repository: SmartButtonRepository | undefined;
 }
 
-/** An action as far as firing it goes. */
 export type AutomaticActionChoice = Pick<
   ConfiguredAgentAction,
   "id" | "trigger"
 >;
 
-/** One action to send to one Agent, now. */
 export interface AutomaticFiring {
   readonly agentId: AgentId;
   readonly actionId: string;
@@ -102,11 +78,9 @@ export class AutomaticActions {
   readonly #ticked = new Map<AgentId, ReadonlySet<string>>();
 
   /**
-   * Read every Agent's repository again, and say what to send.
-   *
-   * Called whenever what it reads may have moved — an Agent's status, the
-   * repository status, a box ticked — and cheap enough to be called more
-   * often than that: it remembers, and says each event once.
+   * Read every Agent's repository again, and say what to send. Cheap enough to
+   * be called more often than what it reads has moved: it remembers, and says
+   * each event once.
    */
   observe(
     agents: readonly AgentAtRepository[],
@@ -161,8 +135,8 @@ export class AutomaticActions {
   }
 
   /**
-   * A person sent this trigger's action themselves: the event standing now
-   * has been answered, and is not sent again on its own.
+   * A person sent this trigger's action themselves: the event standing now has
+   * been answered.
    */
   answered(agentId: AgentId, trigger: AgentActionTrigger): void {
     if (!isAutomaticTrigger(trigger)) return;
@@ -170,16 +144,18 @@ export class AutomaticActions {
     if (state.holding) state.handled = eventKey(trigger, state);
   }
 
-  /** Each automatic trigger's current event for this Agent, if it holds. */
+  /**
+   * Each automatic trigger's current event for this Agent (`eventKey`), if it
+   * holds.
+   */
   #advance({
     agent,
     repository,
   }: AgentAtRepository): ReadonlyMap<AgentActionTrigger, string> {
     const keys = new Map<AgentActionTrigger, string>();
-    // Nothing read about the repository yet, or not any more: no news either
-    // way, so every condition stays where it was. Reading it as "nothing
-    // holds" would end each episode, and the next reading would begin another
-    // and send its action again.
+    // Nothing read about the repository yet, or not any more. Reading it as
+    // "nothing holds" would end each episode, and the next reading would begin
+    // another and send its action again.
     if (repository === undefined) {
       for (const trigger of AUTOMATIC_TRIGGERS) {
         const state = this.#state(agent.id, trigger);
@@ -187,8 +163,8 @@ export class AutomaticActions {
       }
       return keys;
     }
-    // The condition as a button would be drawn for it, whatever the Agent is
-    // doing: an event that happens while it works is sent once it is idle.
+    // "idle" whatever the Agent is doing: an event that happens while it works
+    // is sent once it is idle.
     const holding = new Set(smartButtonTriggers("idle", repository));
     const pullRequest = repository.pullRequest?.number;
     for (const trigger of AUTOMATIC_TRIGGERS) {
@@ -244,10 +220,9 @@ export class AutomaticActions {
 }
 
 /**
- * Which event a holding condition is: its episode, and for review comments
- * how many threads were unresolved at most — so more comments arriving on a
- * pull request that already had some is news, and threads being resolved is
- * not.
+ * Which event a holding condition is: its episode, and for review comments the
+ * most threads that were unresolved in it, so threads being resolved is no
+ * news.
  */
 function eventKey(trigger: AgentActionTrigger, state: TriggerState): string {
   return trigger === "unresolved_review_comments"

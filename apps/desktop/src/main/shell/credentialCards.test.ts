@@ -1,13 +1,11 @@
 /**
- * Where a question about a secret is drawn (`credentialCards.ts`): in its
- * asker's conversation when that is a GUI Agent, else as a notice; and that
- * a change of other questions draws nothing again. What is asked and what an
- * answer does is `secrets/credentials.test.ts`'s.
+ * Where a question about a secret is drawn (`credentialCards.ts`). What is
+ * asked and what an answer does is `secrets/credentials.test.ts`'s.
  */
 
 import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
-import { agentId, type AgentId } from "../../model/ids.js";
+import { type AgentId } from "../../model/ids.js";
 import { claude, addRunningAgent } from "../../model/agents.testKit.js";
 import {
 	localWorkspace,
@@ -21,8 +19,8 @@ import {
 import { quietNotices } from "./notices.testKit.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400b1");
-const OTHER = agentId("550e8400-e29b-41d4-a716-4466554400b2");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400b1");
+const OTHER = anAgentId("550e8400-e29b-41d4-a716-4466554400b2");
 
 const question = (
 	id: string,

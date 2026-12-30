@@ -1,20 +1,15 @@
 /**
  * `devhub --tell usage`: each CLI's plan limits, as the Sidebar's readout has
- * them (`main/shell/usageLimits.ts`), with how old they are. It only reads
- * the readout: what the background readers (`usageReaders.ts`) and the GUI
- * Agents last said. It never makes a read of its own.
+ * them (`main/shell/usageLimits.ts`), with how old they are. It never makes a
+ * read of its own.
  *
  * Text is one line per CLI:
  *
  *     claude: 5-hour 16% resets 19:20, 7-day 39% resets 11-08 10:00 · read 14:02 by an Agent (2m ago)
  *     codex: no plan limits · read 14:01 (3m ago)
  *
- * Claude's line also carries the plan's extra usage this month, from its
- * usage endpoint, when the account has it:
- * `extra usage $12.40 / $100.00 ($87.60 left)`.
- *
  * `--json` is `UsageJson`: every field always there, `null` for what is not
- * known.
+ * known, times in ISO 8601.
  */
 
 import { iso } from "./words/time.js";
@@ -29,9 +24,11 @@ import {
 	extraUsageRemaining,
 	usageShareWords,
 	windowAt,
+	type UsageWindow,
 } from "../../../model/usage.js";
 import type { UsageReport } from "../../shell/usageLimits.js";
-import { clockAt, excerpt } from "../../orchestrator/eventWords.js";
+import { lineTo } from "../../../model/cutText.js";
+import { clockAt } from "../../orchestrator/eventWords.js";
 
 export interface UsageWindowJson {
 	/** `5-hour`, `7-day`, or the CLI's own name for it. */
@@ -39,11 +36,9 @@ export interface UsageWindowJson {
 	readonly durationMinutes: number | null;
 	/** 0–100, as last read. */
 	readonly usedPercent: number | null;
-	/** ISO 8601. */
 	readonly resetsAt: string | null;
-	/** Its reset has passed: the window has started again since this reading. */
+	/** Its reset has passed. */
 	readonly reset: boolean;
-	/** When this reading was last taken or confirmed (ISO 8601). */
 	readonly seenAt: string | null;
 	readonly ageSeconds: number | null;
 }
@@ -57,17 +52,14 @@ export interface UsageCliJson {
 	 */
 	readonly plan: "limits" | "no_plan_limits" | null;
 	readonly windows: readonly UsageWindowJson[];
-	/** When the limits were last read (ISO 8601): by DevHub's reader, or a live GUI Agent's report. */
 	readonly lastReadAt: string | null;
-	/** What read them then: `reader` or `agent`; null: nothing yet. */
+	/** What read them then: DevHub's reader, or a live GUI Agent's report. */
 	readonly lastReadBy: NonNullable<CliLimits["read"]>["by"] | null;
 	/** Since the newest of `lastReadAt` and the windows' `seenAt`. */
 	readonly ageSeconds: number | null;
-	/** The reader's latest attempt, when that gave nothing: when, and why. */
 	readonly problem: { readonly at: string; readonly text: string } | null;
-	/** `no_plan_limits`, or `cli_not_found`: the command is not on this machine. */
 	readonly note: NonNullable<CliLimits["note"]> | null;
-	/** Claude's extra usage this month (minor units of `currency`); null: none said. */
+	/** Claude's this month, in minor units of `currency`; null: none said. */
 	readonly extraUsage: {
 		readonly enabled: boolean;
 		readonly monthlyLimit: number | null;
@@ -80,7 +72,6 @@ export interface UsageCliJson {
 
 export interface UsageJson {
 	readonly schema: 1;
-	/** When this answer was made (ISO 8601). */
 	readonly at: string;
 	readonly clis: readonly UsageCliJson[];
 	/**
@@ -100,6 +91,12 @@ function percent(used: number | undefined): string {
 	return used === undefined ? "?%" : usageShareWords(used);
 }
 
+function windowsOf<W extends UsageWindow>(
+	reading: ReturnType<typeof planReading<W>>,
+): readonly W[] {
+	return reading?.kind === "windows" ? reading.windows : [];
+}
+
 export function usageJson(report: UsageReport, now: number): UsageJson {
 	return {
 		schema: 1,
@@ -112,7 +109,7 @@ export function usageJson(report: UsageReport, now: number): UsageJson {
 					: { registered: report.claudeApiKey === "registered" },
 		clis: report.clis.map((one) => {
 			const reading = planReading(one);
-			const windows = reading?.kind === "windows" ? reading.windows : [];
+			const windows = windowsOf(reading);
 			const newest = Math.max(
 				one.read?.at ?? -Infinity,
 				...windows.map((window) => window.seenAt ?? -Infinity),
@@ -156,7 +153,6 @@ export function usageJson(report: UsageReport, now: number): UsageJson {
 	};
 }
 
-/** `extra usage $12.40 / $100.00 ($87.60 left)`, `extra usage off ($0.00 used)`. */
 function extraText(extra: ReadExtraUsage): string {
 	const used =
 		extra.used === undefined ? "?" : formatBilled(extra.used, extra.currency);
@@ -168,19 +164,17 @@ function extraText(extra: ReadExtraUsage): string {
 	return `extra usage ${used} / ${formatBilled(extra.monthlyLimit, extra.currency)}${left === undefined ? "" : ` (${formatBilled(left, extra.currency)} left)`}`;
 }
 
-/** One line per CLI. */
 export function usageText(report: UsageReport, now: number): string {
 	const lines = report.clis.map((one) => {
 		const reading = planReading(one);
-		const windows = (reading?.kind === "windows" ? reading.windows : []).map(
-			(window) =>
-				window.resetsAt !== undefined && windowAt(window, now).reset
-					? `${window.window} reset ${clockAt(window.resetsAt, now)} (was ${percent(window.usedPercent)})`
-					: `${window.window} ${percent(window.usedPercent)}${
-							window.resetsAt === undefined
-								? ""
-								: ` resets ${clockAt(window.resetsAt, now)}`
-						}`,
+		const windows = windowsOf(reading).map((window) =>
+			window.resetsAt !== undefined && windowAt(window, now).reset
+				? `${window.window} reset ${clockAt(window.resetsAt, now)} (was ${percent(window.usedPercent)})`
+				: `${window.window} ${percent(window.usedPercent)}${
+						window.resetsAt === undefined
+							? ""
+							: ` resets ${clockAt(window.resetsAt, now)}`
+					}`,
 		);
 		const what =
 			windows.length > 0
@@ -203,7 +197,7 @@ export function usageText(report: UsageReport, now: number): string {
 					]),
 			...(one.problem === undefined
 				? []
-				: [`last attempt: ${excerpt(one.problem.text, 160)}`]),
+				: [`last attempt: ${lineTo(one.problem.text, 160)}`]),
 		];
 		return parts.join(" · ");
 	});

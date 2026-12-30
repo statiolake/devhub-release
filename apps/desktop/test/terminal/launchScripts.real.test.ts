@@ -1,9 +1,3 @@
-/**
- * A PTY's command against a real tmux (`terminal/launchScripts.ts`): whatever
- * its size, run as given; its script gone whether or not the pane started; and
- * its secrets in no argv.
- */
-
 import { overriding } from "../../src/model/overriding.testKit";
 import { anAgentId, aWorkspaceId } from "../../src/model/ids.testKit";
 import { needs } from "../../src/model/needs.testKit";
@@ -50,12 +44,8 @@ describe(
   { timeout: 30_000, ...needs(lacksTmux) },
   () => {
     /**
-     * A command far over tmux's command line: a prompt over 64 KiB inline,
-     * as a leader's charter was in `--append-system-prompt` (now a file), and
-     * tmux takes at most `TMUX_COMMAND_LIMIT` bytes. The leader's
-     * `new-session` was refused as `command too long`; the command now
-     * reaches the pane as a script, byte for byte, from a launch or a
-     * respawn, as the pane's own process, and leaves nothing on disk.
+     * The prompt alone is over 64 KiB, and tmux takes at most
+     * `TMUX_COMMAND_LIMIT` bytes.
      */
     it("starts and restarts a command far over tmux's command limit", async () => {
       const test = fixture("agent-long", undefined, { counting: true });
@@ -75,7 +65,6 @@ describe(
         expect(Buffer.byteLength(prompt)).toBeGreaterThan(64 * 1024);
         return ["--model", round, "--append-system-prompt", prompt];
       };
-      // The pane's command prints its pid and every argument it was given.
       const command = (args: readonly string[]) => ({
         file: "/bin/sh",
         args: [
@@ -121,15 +110,8 @@ describe(
     });
 
     /**
-     * A `new-session` tmux refused for anything but the name being taken is
-     * tmux's refusal, in its words — not "the session DevHub needs is not the
-     * one that is there" — and its script is not left behind.
-     */
-    /**
-     * A command with no arguments is a line for the pane's shell, as tmux
-     * itself runs one (`$SHELL -c`), so a profile's `command = "x --flag"`,
-     * `~/bin/x` or `$HOME/bin/x` means what it always meant. The shell is the
-     * server's `default-shell`, here a marker that notes how it was asked.
+     * As tmux itself runs one (`launchScripts.ts`). The server's
+     * `default-shell` here is a marker that notes how it was asked.
      */
     it("runs a command with no arguments through the pane's default-shell", async () => {
       const test = fixture("agent-shell-line");
@@ -167,11 +149,7 @@ describe(
       expect(launchFiles(test.home)).toEqual([]);
     });
 
-    /**
-     * One argument past what `exec` takes (`EXEC_ARGUMENT_LIMIT`) is refused
-     * before anything is written or started, by its size: in a pane it would
-     * die as `Argument list too long` with nobody told.
-     */
+    /** In a pane it would die as `Argument list too long` with nobody told. */
     it("refuses an argument too long to exec, before tmux", async () => {
       const test = fixture("agent-arg-long", undefined, { counting: true });
       await expect(
@@ -204,7 +182,7 @@ describe(
       expect(launchFiles(test.home)).toEqual([]);
     });
 
-    /** A tmux that answers some commands itself and is tmux for the rest. */
+    /** Answers some commands itself and is tmux for the rest. */
     function scriptedTmux(cases: string): (home: string) => string {
       return (home) => {
         const path = join(home, "scripted-tmux");
@@ -232,10 +210,7 @@ describe(
       };
     }
 
-    /**
-     * A create that timed out after tmux made the session: the pane has the
-     * script, so DevHub leaves it to the pane — which removes it and runs.
-     */
+    /** Timed out after tmux made the session, so the pane has the script. */
     it("leaves a script to a pane that has it when a create times out", async () => {
       const test = fixture("agent-timeout", undefined, {
         timeoutMs: 2_000,
@@ -256,9 +231,8 @@ describe(
     });
 
     /**
-     * tmux refused, and DevHub cannot read back whether the session is
-     * there: tmux's own words are still what it says, and the script is
-     * left for the sweep rather than guessed about.
+     * Whether the session is there cannot be read back, so the script is left
+     * for the sweep rather than guessed about.
      */
     it("keeps tmux's words when the read after a refused create fails too", async () => {
       const test = fixture("agent-refused-unread", undefined, {
@@ -278,7 +252,6 @@ describe(
       expect(launchFiles(test.home)).toHaveLength(1);
     });
 
-    /** A respawn tmux refused left the pane as it was: its script goes. */
     it("removes the script of a respawn tmux refused", async () => {
       const test = fixture("agent-respawn-refused", undefined, {
         tmux: scriptedTmux(
@@ -296,10 +269,7 @@ describe(
       expect(launchFiles(test.home)).toEqual([]);
     });
 
-    /**
-     * A crash's leftovers: this DevHub's scripts over a minute old go before
-     * its first launch; a fresh one, and another DevHub's, stay.
-     */
+    /** A crash's leftovers are this DevHub's own scripts over a minute old. */
     it("sweeps its own stale launch scripts before the first launch", async () => {
       const test = fixture("agent-sweep");
       const stale = join(test.home, "devhub-launch-local-1-aaaaaaaaaaaa");
@@ -319,7 +289,6 @@ describe(
       expect(existsSync(other)).toBe(true);
     });
 
-    /** A sweep that could not run is said, and the launch goes on. */
     it("reports a sweep it could not run", async () => {
       const reported: string[] = [];
       const here = localRuntime();
@@ -342,11 +311,7 @@ describe(
       ]);
     });
 
-    /**
-     * What `TMUX_COMMAND_LIMIT` guards: a variable of the session's too long
-     * for any tmux command is refused by DevHub, by size, and tmux never
-     * sees it.
-     */
+    /** Here the length is a variable's, which is on tmux's own command line. */
     it("refuses a session environment too long for tmux, before tmux", async () => {
       const test = fixture("agent-env-long", undefined, { counting: true });
       const target = {
@@ -377,10 +342,8 @@ describe(
     });
 
     /**
-     * A profile's secret reaches the program as its variable, read by the
-     * launch script from where the store keeps it, and nowhere on the way:
-     * not in any tmux argv, not in the session's environment, not in a file
-     * DevHub leaves.
+     * Read by the launch script from where the store keeps it, and left in no
+     * file of DevHub's.
      */
     it("gives an Agent its secrets from the store, in no argv and no session variable", async () => {
       const test = fixture("agentsecret", undefined, { counting: true });

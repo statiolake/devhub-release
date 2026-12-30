@@ -43,7 +43,6 @@ describe("a linked file's check, over a channel that went stale", () => {
 					"/work/app/src/a.ts を確認できませんでした: the connection to build-box が応答しませんでした",
 			},
 		});
-		// Even its errno-like words (an ssh socket's "No such file") are not the file's.
 		expect(JSON.stringify(failed)).not.toContain("file_not_found");
 		state.alive = true;
 		await expect(
@@ -53,7 +52,6 @@ describe("a linked file's check, over a channel that went stale", () => {
 				"the connection to build-box",
 			),
 		).resolves.toMatchObject({ kind: "file", path: "/work/app/src/a.ts" });
-		// And one truly not there is "not there", as before.
 		await expect(
 			checkLinkedFile(host, "/work/app/src/gone.ts", "x"),
 		).resolves.toMatchObject({ kind: "absent" });

@@ -4,11 +4,6 @@
   102 /Applications/DevHub.app/Contents/Frameworks/DevHub Helper.app/Contents/MacOS/DevHub Helper --type=utility --utility-sub-type=network.mojom.NetworkService
   110 /Applications/DevHub.app/Contents/Frameworks/DevHub Helper (Renderer).app/Contents/MacOS/DevHub Helper (Renderer) --type=renderer
   111 /Applications/DevHub.app/Contents/Frameworks/DevHub Helper (Renderer).app/Contents/MacOS/DevHub Helper (Renderer) --type=renderer
-  120 /Applications/DevHub.app/Contents/Frameworks/DevHub Helper (Renderer).app/Contents/MacOS/DevHub Helper (Renderer) --type=renderer
-  121 /Applications/DevHub.app/Contents/Frameworks/DevHub Helper (Plugin).app/Contents/MacOS/DevHub Helper (Plugin) --type=utility --utility-sub-type=node.mojom.NodeService
-  122 /Users/me/Library/Application Support/DevHub/extensions/rust-lang.rust-analyzer-0.3.2/server/rust-analyzer
-  123 /Users/me/.rustup/toolchains/stable/libexec/rust-analyzer-proc-macro-srv
-  124 /Applications/DevHub.app/Contents/Frameworks/DevHub Helper (Plugin).app/Contents/MacOS/DevHub Helper (Plugin) --max-old-space-size=3072 /Applications/DevHub.app/Contents/Resources/app/extensions/node_modules/typescript/lib/tsserver.js --serverMode partialSemantic
   130 /Applications/DevHub.app/Contents/Frameworks/DevHub Helper.app/Contents/MacOS/DevHub Helper --type=utility --utility-sub-type=node.mojom.NodeService
   131 tmux -L devhub -C attach-session -t devhub-pty
   140 git status --porcelain=v2
@@ -18,6 +13,5 @@
   202 nvim --listen /tmp/devhub-nvim.sock
   210 claude --resume 1234
   211 node /Users/me/mcp/server.mjs
-  220 -zsh
   230 -zsh
   300 /Applications/Safari.app/Contents/MacOS/Safari

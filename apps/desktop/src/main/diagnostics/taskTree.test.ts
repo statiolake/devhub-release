@@ -1,10 +1,4 @@
-/**
- * Every process attributed to the thing a person thinks in, from one `ps`
- * snapshot of a Mac running DevHub — the fixture beside this file — and the
- * sums that make a Workspace's total.
- */
-
-import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
+import { anAgentId, aPtyId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { TaskRowWire } from "../../ipc/taskManager.js";
@@ -17,37 +11,17 @@ import {
 } from "./taskTree.js";
 import type { PtyInfo } from "../pty/ptyServer.js";
 
-/**
- * A VS Code workbench's renderer, extension hosts and what they started
- * (120–125) are in the fixtures, from when a Workspace had one. Nothing in
- * DevHub runs them now, so they are left out of every reading here.
- */
-const WORKBENCH_PIDS = new Set([120, 121, 122, 123, 124, 125]);
-/**
- * An Agent's own terminal's shell (220), from when an Agent had one: the
- * page host shows its Workspace's terminal now, so it is left out too.
- */
-const AGENT_TERMINAL_PIDS = new Set([220]);
-const withoutWorkbench = <T extends { readonly pid: number }>(
-	rows: readonly T[],
-): T[] =>
-	rows.filter(
-		(row) => !WORKBENCH_PIDS.has(row.pid) && !AGENT_TERMINAL_PIDS.has(row.pid),
-	);
-
 const fixture = (name: string): string =>
 	readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 
-const processes = withoutWorkbench(
-	parseProcessTables(
-		fixture("ps-darwin-numbers.txt"),
-		fixture("ps-darwin-running.txt"),
-	),
+const processes = parseProcessTables(
+	fixture("ps-darwin-numbers.txt"),
+	fixture("ps-darwin-running.txt"),
 );
 
-/** A PTY as the listing has it: only who it is and its pid matter here. */
+/** Only who it is and its pid matter here. */
 function pty(
-	one: Pick<PtyInfo, "id" | "kind" | "workspaceId" | "pid">,
+	one: Pick<PtyInfo, "id" | "owner" | "workspaceId" | "pid">,
 ): PtyInfo {
 	return {
 		...one,
@@ -99,14 +73,14 @@ const input: TaskTreeInput = {
 		clients: [131, 150],
 		ptys: [
 			pty({
-				id: anAgentId("rterm0001"),
-				kind: "terminal",
+				id: aPtyId("rterm0001"),
+				owner: { kind: "terminal" },
 				workspaceId: aWorkspaceId("w1"),
 				pid: 201,
 			}),
 			pty({
-				id: anAgentId("a1"),
-				kind: "agent",
+				id: aPtyId("pty-a1"),
+				owner: { kind: "agent", agentId: anAgentId("a1") },
 				workspaceId: aWorkspaceId("w1"),
 				pid: 210,
 			}),
@@ -202,8 +176,7 @@ describe("attributing processes", () => {
 		for (const pid of [100, 101, 110, 130, 131, 150, 200]) {
 			expect(killable(pid), String(pid)).toBe(false);
 		}
-		// What main may end is what a row offers it on: a process of the
-		// machine with no row (1, 300) is not.
+		// A process of the machine with no row (1, 300) is not endable.
 		expect([...endable.keys()].filter((pid) => !killable(pid))).toEqual([]);
 		expect(endable.has(1) || endable.has(300)).toBe(false);
 	});
@@ -281,18 +254,13 @@ describe("a GUI Agent, and what is not DevHub's cost", () => {
 	// The two-run fixture: 140 a GUI Agent's journal stream (with its tail, watchdog and
 	// sleep) for the host 210 runs in the Agent's pane; 150 a zombie, 151 a
 	// `(vm_stat)` already ending, 152 this reading's own `ps`.
-	const twoRuns = withoutWorkbench(
-		parseProcessTables(
-			readFileSync(
-				new URL("./fixtures/ps-stat-darwin.txt", import.meta.url),
-				"utf8",
-			),
-			readFileSync(
-				new URL("./fixtures/ps-args-darwin.txt", import.meta.url),
-				"utf8",
-			),
-		),
-	);
+	// A VS Code workbench's processes are in this fixture for another test;
+	// nothing in DevHub runs them.
+	const workbench = new Set([120, 121, 122, 124, 125]);
+	const twoRuns = parseProcessTables(
+		fixture("ps-stat-darwin.txt"),
+		fixture("ps-args-darwin.txt"),
+	).filter((row) => !workbench.has(row.pid));
 	const { table: gui } = buildTaskTree({
 		takenAt: 0,
 		processes: twoRuns,
@@ -313,8 +281,8 @@ describe("a GUI Agent, and what is not DevHub's cost", () => {
 			clients: [],
 			ptys: [
 				pty({
-					id: anAgentId("a1"),
-					kind: "agent-host",
+					id: aPtyId("pty-a1"),
+					owner: { kind: "agent-host", agentId: anAgentId("a1") },
 					workspaceId: aWorkspaceId("w1"),
 					pid: 210,
 				}),
@@ -376,7 +344,6 @@ describe("a GUI Agent, and what is not DevHub's cost", () => {
 			memoryBytes: 50000 * KIB,
 			residentBytes: 50000 * KIB,
 		});
-		// Summed over the subtree, each figure on its own.
 		expect(find(gui.rows, "pid:212")).toMatchObject({
 			memoryBytes: (900 + 1200) * 1024 ** 2 + 50000 * KIB,
 			residentBytes: (100 + 5) * 1024 ** 2 + 50000 * KIB,

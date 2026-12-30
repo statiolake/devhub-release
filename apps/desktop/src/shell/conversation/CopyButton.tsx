@@ -9,27 +9,24 @@ import { CheckIcon, CopyIcon } from "./icons";
 export const COPY_ANSWER = "回答をコピー";
 
 /**
- * Put one piece of the transcript on the clipboard: an answer's Markdown
- * source, one code block's contents, or a diagram as a picture.
- *
- * Through the page's `writeClipboard`, not `navigator.clipboard`: the browser
- * API is gated on the document having focus, and the Agents view does not
- * always have it at the moment of a click from another view's keyboard.
+ * Put one piece of the transcript on the clipboard, through the page's
+ * `writeClipboard`, not `navigator.clipboard` (`main/shell/clipboardImage.ts`
+ * says why).
  *
  * An icon and nothing else: what it does is its tooltip and its accessible
- * name. Once the write has resolved the icon becomes a check for a moment,
- * and "Copied" is said to assistive technology (and in the tooltip).
+ * name.
  */
 export const CopyButton = memo(function CopyButton({
   text,
   copy,
   label,
 }: {
-  /** Text, through `writeClipboard`… */
   readonly text?: string;
-  /** …or a write of its own: a diagram's picture (`writeClipboardImage`). */
+  /**
+   * In place of `text`, a write of its own: a diagram's picture
+   * (`writeClipboardImage`).
+   */
   readonly copy?: () => Promise<void>;
-  /** What is being copied, for the accessible name: "Copy answer". */
   readonly label: string;
 }) {
   const { writeClipboard, reportFailure } = useConversationActions();

@@ -1,15 +1,15 @@
-/**
- * What is shown in a Workspace (`pagesShown.ts`): a page a chord, a link or an
- * extension's key asked for that did not open is said, and 「再試行」 shows it
- * again; a page asked for with the keys has them, the Workspace in view.
- */
-
+import type { Page } from "../../model/page.js";
+import {
+	newPage,
+	openPage,
+	type WorkspacePages,
+} from "../../model/workspacePages.js";
+import { single } from "../../model/layoutTree.js";
+import { aNewPane, laidWith, pageOfPane } from "../../model/layout.testKit.js";
+import { anExtension, aPageId, anAgentId } from "../../model/ids.testKit.js";
 import { nextMoment } from "../../model/waiting.testKit.js";
-import { aPageId } from "../../model/ids.testKit.js";
-import type { PageId } from "../../model/pageId.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { UserIntent } from "../../model/intents.js";
-import type { LayoutTab, WorkspaceLayout } from "../../model/layoutShape.js";
 import {
 	localWorkspace,
 	scratchModel,
@@ -21,6 +21,8 @@ import type { BoardNotice } from "./noticeBoard.js";
 import { retried, noticesInto } from "./notices.testKit.js";
 import { PagesShown, type PagesShownPorts } from "./pagesShown.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+
+const TAB3: Page = { id: aPageId("tab3"), content: { kind: "browser" } };
 
 function world() {
 	const model = scratchModel();
@@ -62,13 +64,13 @@ beforeEach(() => {
 describe("a page shown", () => {
 	it("with the keys: the Workspace comes into view, and the keyboard goes there", async () => {
 		const { pages, workspace, dispatched, show, placed } = world();
-		await pages.pageInPane(workspace.id, "browser", "3", true);
-		expect(show).toHaveBeenCalledWith(workspace.id, "browser", "3", {
+		await pages.pageInPane(workspace.id, TAB3, true);
+		expect(show).toHaveBeenCalledWith(workspace.id, TAB3, {
 			focus: true,
 		});
 		expect(dispatched).toEqual([
 			{
-				type: "select_context",
+				kind: "select_context",
 				context: { kind: "workspace", workspaceId: workspace.id },
 				reason: "explicit",
 			},
@@ -78,29 +80,24 @@ describe("a page shown", () => {
 
 	it("without them: nothing is selected and no keyboard moves", async () => {
 		const { pages, workspace, dispatched, placed } = world();
-		await pages.pageInPane(workspace.id, "browser", "3", false);
+		await pages.pageInPane(workspace.id, TAB3, false);
 		expect(dispatched).toEqual([]);
 		expect(placed).not.toHaveBeenCalled();
 	});
 });
 
 describe("a page shown for now", () => {
-	const pane = (id: PageId, of: "agent" | "group"): LayoutTab => ({
-		root: { kind: "pane", id, of },
-		focused: id,
+	const was = laidWith(single(aNewPane("a")), {
+		[pageOfPane("a")]: { kind: "agent", agentId: anAgentId("agent") },
 	});
-	const was: WorkspaceLayout = {
-		tabs: [pane(aPageId("a"), "agent")],
-		active: 0,
-	};
-	const shown: WorkspaceLayout = {
-		tabs: [pane(aPageId("a"), "agent"), pane(aPageId("g"), "group")],
-		active: 1,
-	};
+	const shown = openPage(was, newPage({ kind: "group" }), {
+		kind: "tab",
+		focus: true,
+	}).now;
 
 	function forNow(inSidebar: boolean) {
 		const world_ = world();
-		let layout = was;
+		let standing = was;
 		const putBack = vi.fn(() => Promise.resolve());
 		const inTheSidebar = vi.fn();
 		const pages = new PagesShown({
@@ -113,7 +110,7 @@ describe("a page shown for now", () => {
 			layout: () =>
 				fakeOf<TreeLayout>("TreeLayout", {
 					settled: () => Promise.resolve(),
-					current: () => layout,
+					pages: () => standing,
 					putBack,
 				}),
 			dispatch: (intent) => {
@@ -125,7 +122,7 @@ describe("a page shown for now", () => {
 			},
 		} as Partial<PagesShownPorts> as PagesShownPorts);
 		vi.spyOn(pages, "showWorkspacePage").mockImplementation(() => {
-			layout = shown;
+			standing = shown;
 			world_.model.selectContext({
 				kind: "workspace",
 				workspaceId: world_.workspace.id,
@@ -137,8 +134,8 @@ describe("a page shown for now", () => {
 			pages,
 			putBack,
 			inTheSidebar,
-			setLayout: (next: WorkspaceLayout) => {
-				layout = next;
+			setPages: (next: WorkspacePages) => {
+				standing = next;
 			},
 		};
 	}
@@ -150,7 +147,7 @@ describe("a page shown for now", () => {
 		const back = await pages.showWorkspacePageForNow(workspace.id, "group");
 		await back();
 		expect(putBack).toHaveBeenCalledWith(workspace.id, shown, was);
-		expect(dispatched).toEqual([{ type: "select_context", context: from }]);
+		expect(dispatched).toEqual([{ kind: "select_context", context: from }]);
 		expect(placed).toHaveBeenCalledOnce();
 	});
 
@@ -163,10 +160,13 @@ describe("a page shown for now", () => {
 	});
 
 	it("leaves the person where they have gone since", async () => {
-		const { pages, workspace, dispatched, placed, putBack, setLayout } =
+		const { pages, workspace, dispatched, placed, putBack, setPages } =
 			forNow(false);
 		const back = await pages.showWorkspacePageForNow(workspace.id, "group");
-		setLayout({ ...shown, active: 0 });
+		setPages({
+			...shown,
+			layout: { ...shown.layout!, activeId: was.layout!.activeId },
+		});
 		await back();
 		expect(putBack).toHaveBeenCalledOnce();
 		expect(dispatched).toEqual([]);
@@ -236,7 +236,7 @@ describe("a page that did not open", () => {
 			.spyOn(pages, "pageShown")
 			.mockRejectedValueOnce(new Error("its frame did not load"))
 			.mockResolvedValue(undefined);
-		pages.showPage(workspace.id, "acme/charts");
+		pages.showPage(workspace.id, anExtension("acme/charts"));
 		await nextMoment();
 		retried(noted[0]);
 		await nextMoment();

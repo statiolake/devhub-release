@@ -1,6 +1,6 @@
 /**
- * What stands in the Orchestrator's place while it is not running, and
- * starts it.
+ * What stands in the Orchestrator's place while it is not running, and starts
+ * it.
  */
 
 import { ORCHESTRATOR_STOPPED } from "../../model/orchestratorModes";
@@ -11,7 +11,6 @@ import { useState } from "react";
 import { Empty } from "../components/shell/SurfaceState";
 import { commandLineRun } from "../window/runCommandLine";
 
-/** Where the orchestrator's pane goes while none is assigned. */
 export function OrchestratorStart({
   board,
 }: {
@@ -32,7 +31,7 @@ export function OrchestratorStart({
             busy: starting,
             run: () => {
               setStarting(true);
-              // Its command, waited for: it settles once it has started.
+              // It settles once it has started.
               commandLineRun("orchestrator_start")
                 .catch(reportFailure)
                 .finally(() => {

@@ -1,7 +1,6 @@
 /**
- * Who used how many tokens, as the Token Manager window and `devhub --tell
- * usage --by …` say it: the requests are `main/tokenUsage/`'s, and what it knows
- * of this DevHub (its Agents, Workspaces, tasks and plan windows) is here.
+ * What the token reports (`main/tokenUsage/`) know of this DevHub: its Agents,
+ * Workspaces, tasks and plan windows.
  */
 
 import type { TokenQuery, TokenReport } from "../../model/tokenUsage.js";
@@ -36,21 +35,14 @@ import type { Notices } from "./notices.js";
 import type { OpenSessions } from "./openSessions.js";
 
 export interface TokenReportsPorts {
-	/** This profile's user-data directory: where the requests are kept. */
 	readonly userDataPath: string;
-	/** The folder of the state file. */
 	readonly stateFolder: () => string;
 	readonly config: () => Config;
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
-	/** What DevHub runs from its start on: a report asked before is refused in words. */
 	readonly services: LateServices;
-	/** The plans' windows, and what the API key spent. */
 	readonly usage: Pick<UsageReadout, "limits" | "spend">;
-	/** The CLI session an Agent runs; undefined: not yet. */
 	readonly sessionNow: OpenSessions["now"];
 	readonly notices: Pick<Notices, "fileSaid">;
-	/** What DevHub wrote down of the Agent that ran a session. */
 	readonly recordOf: SessionMetaFile["of"];
 }
 
@@ -61,7 +53,6 @@ export class TokenReports {
 		this.#ports = ports;
 	}
 
-	/** Start reading who used how many tokens, and give what a report is asked of (`Services.tokenUsage`). */
 	start(): TokenUsage {
 		return startTokenUsage({
 			fileSaid: (said) => {
@@ -84,7 +75,10 @@ export class TokenReports {
 		});
 	}
 
-	/** An Agent whose CLI's tokens are counted, and who it is; undefined: it is none, or closed. */
+	/**
+	 * Undefined for one whose CLI's tokens are not counted, and for one that is
+	 * closed.
+	 */
 	#counted(agentId: AgentId) {
 		const model = this.#ports.model();
 		const place = model.agentPlace(agentId);
@@ -102,9 +96,8 @@ export class TokenReports {
 	}
 
 	/**
-	 * An Agent's CLI was answered: each request is kept at once, wherever it
-	 * runs. What is heard of an Agent closed meanwhile is left to its
-	 * transcript.
+	 * Kept at once, wherever the Agent runs. What is heard of an Agent closed
+	 * meanwhile is left to its transcript.
 	 */
 	heard(agentId: AgentId, requests: readonly LiveRequest[]): void {
 		const agent = this.#counted(agentId);
@@ -122,7 +115,7 @@ export class TokenReports {
 		);
 	}
 
-	/** A side question was answered beside an Agent's CLI (`AgentBillingPorts.asideUsed`): in no transcript. */
+	/** A side question is in no transcript. */
 	async asideUsed(
 		agentId: AgentId,
 		used: Omit<UsedTokens, "at">,
@@ -158,10 +151,6 @@ export class TokenReports {
 		if (uses.some(({ api }) => api)) this.#ports.usage.spend.used();
 	}
 
-	/**
-	 * Who used how many tokens (`main/tokenUsage/`): the Token Manager
-	 * window, and `devhub --tell usage --by …`.
-	 */
 	async report(
 		query: TokenQuery,
 		options?: ReportOptions,
@@ -169,9 +158,8 @@ export class TokenReports {
 		return this.#ports.services.tokenUsage.report(query, options);
 	}
 
-	/** What a token report needs of the app besides the requests. */
 	#context(): TokenReportContext {
-		// The open tasks: DevHub keeps no other.
+		// DevHub keeps no other than the open ones.
 		const tasks = this.#ports.services.tasks.tasks();
 		const orchestrator = this.#ports.services.orchestrator.orchestratorAgentId;
 		const model = this.#ports.model();

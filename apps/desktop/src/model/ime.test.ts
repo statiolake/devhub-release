@@ -1,23 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { IME_IDLE, imeStep, type ImeEvent, type ImeState } from "./ime.js";
 
-/** Run events from idle; every commit, in order. */
-function commits(events: readonly ImeEvent[]): string[] {
-  let state: ImeState = IME_IDLE;
-  const out: string[] = [];
-  for (const e of events) {
-    const step = imeStep(state, e);
-    state = step.state;
-    if (step.commit !== undefined) out.push(step.commit);
-  }
-  return out;
-}
-
 const input = (
   inputType: string,
   data: string | null,
   isComposing = false,
-): ImeEvent => ({ type: "input", inputType, data, isComposing });
+): ImeEvent => ({ kind: "input", inputType, data, isComposing });
 
 function run(events: readonly ImeEvent[]): {
   commits: string[];
@@ -36,16 +24,18 @@ function run(events: readonly ImeEvent[]): {
   return { commits, state, preedits };
 }
 
+const commits = (events: readonly ImeEvent[]) => run(events).commits;
+
 describe("the commit-once rule", () => {
   it("a composition commits once, at compositionend (Chromium's order)", () => {
     expect(
       commits([
-        { type: "compositionstart" },
+        { kind: "compositionstart" },
         input("insertCompositionText", "に", true),
         input("insertCompositionText", "日本", true),
         // Chromium's input for the commit itself, still composing
         input("insertCompositionText", "日本", true),
-        { type: "compositionend", data: "日本" },
+        { kind: "compositionend", data: "日本" },
       ]),
     ).toEqual(["日本"]);
   });
@@ -53,8 +43,8 @@ describe("the commit-once rule", () => {
   it("the input after compositionend as Safari spells it is no second commit", () => {
     expect(
       commits([
-        { type: "compositionstart" },
-        { type: "compositionend", data: "é" },
+        { kind: "compositionstart" },
+        { kind: "compositionend", data: "é" },
         input("insertFromComposition", "é"),
       ]),
     ).toEqual(["é"]);
@@ -62,15 +52,15 @@ describe("the commit-once rule", () => {
 
   it("an input while composing is the composition's", () => {
     expect(
-      commits([{ type: "compositionstart" }, input("insertText", "x")]),
+      commits([{ kind: "compositionstart" }, input("insertText", "x")]),
     ).toEqual([]);
   });
 
   it("an empty compositionend (cancelled) commits nothing", () => {
     expect(
       commits([
-        { type: "compositionstart" },
-        { type: "compositionend", data: "" },
+        { kind: "compositionstart" },
+        { kind: "compositionend", data: "" },
       ]),
     ).toEqual([]);
   });
@@ -88,8 +78,8 @@ describe("the commit-once rule", () => {
   it("a reset drops the composition in flight", () => {
     expect(
       commits([
-        { type: "compositionstart" },
-        { type: "reset" },
+        { kind: "compositionstart" },
+        { kind: "reset" },
         input("insertText", "b"),
       ]),
     ).toEqual(["b"]);
@@ -97,30 +87,30 @@ describe("the commit-once rule", () => {
 
   it("shows a Japanese preedit and sends only the committed text, once", () => {
     const { commits, preedits, state } = run([
-      { type: "compositionstart" },
-      { type: "compositionupdate", data: "に" },
+      { kind: "compositionstart" },
+      { kind: "compositionupdate", data: "に" },
       {
-        type: "input",
+        kind: "input",
         inputType: "insertCompositionText",
         data: "に",
         isComposing: true,
       },
-      { type: "compositionupdate", data: "にほんご" },
+      { kind: "compositionupdate", data: "にほんご" },
       {
-        type: "input",
+        kind: "input",
         inputType: "insertCompositionText",
         data: "にほんご",
         isComposing: true,
       },
-      { type: "compositionupdate", data: "日本語" },
-      // Chromium's own input for the commit, then the end: one commit.
+      { kind: "compositionupdate", data: "日本語" },
+      // Chromium's own input for the commit.
       {
-        type: "input",
+        kind: "input",
         inputType: "insertFromComposition",
         data: "日本語",
         isComposing: true,
       },
-      { type: "compositionend", data: "日本語" },
+      { kind: "compositionend", data: "日本語" },
     ]);
     expect(commits).toEqual(["日本語"]);
     expect(preedits).toContain("にほんご");

@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * DevHub's own question about a secret, as a card in the asking Agent's
- * conversation: its rows are the answers, what is typed goes with the
- * answer and nowhere else, and a refusal takes nothing typed.
- */
-
 import type { CredentialAnswer } from "../../ipc/secretQuestions";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";

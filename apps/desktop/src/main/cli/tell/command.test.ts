@@ -1,4 +1,5 @@
-import { aNode } from "../../../model/ids.testKit.js";
+import type { TypedNode } from "../../../model/tellArguments.js";
+import { aTaskNumber, aGateNumber } from "../../../model/ids.testKit.js";
 import { itemAt } from "../../../model/github.testKit.js";
 import { describe, expect, it } from "vitest";
 import { TEXT_RULE } from "../../../model/tellArguments.js";
@@ -39,6 +40,15 @@ const raise = (...extra: string[]) => [
 	...extra,
 ];
 
+const typedTask = (number: number): TypedNode => ({
+	kind: "task",
+	number: aTaskNumber(number),
+});
+const typedGate = (number: number): TypedNode => ({
+	kind: "gate",
+	number: aGateNumber(number),
+});
+
 describe("devhub --tell's arguments", () => {
 	it("reads help, and nothing, as help", () => {
 		expect(told()).toEqual({ verb: "help" });
@@ -53,7 +63,6 @@ describe("devhub --tell's arguments", () => {
 		expect(TELL_USAGE).not.toMatch(/review (done|verdict)/u);
 	});
 
-	// Trouble is written like every noun with records.
 	it("reads trouble new, list and show; a bare title is refused with what to write", () => {
 		expect(
 			told(
@@ -90,7 +99,7 @@ describe("devhub --tell's arguments", () => {
 			body: "b",
 			blocking: false,
 		});
-		// Nothing is filled in: the body and the task (or --no-task) are said.
+		// Nothing is filled in.
 		expect(
 			refusal("trouble", "new", "--title", "Wrong pane", "--task", "2"),
 		).toMatch(/--body が要ります/u);
@@ -122,7 +131,6 @@ describe("devhub --tell's arguments", () => {
 				"--blocking",
 			),
 		).toMatch(/--blocking/u);
-		// sure is gone: the gate is made at once.
 		expect(refusal("sure", "0000")).toMatch(/task gate remove/u);
 		expect(told("trouble", "list")).toEqual({ verb: "trouble-list" });
 		expect(told("trouble", "list", "--task", "%2")).toEqual({
@@ -134,7 +142,6 @@ describe("devhub --tell's arguments", () => {
 			id: 3,
 		});
 		expect(refusal("trouble", "show", "x")).toContain("trouble list");
-		// The leader's memory.
 		expect(told("memory", "show")).toEqual({ verb: "memory-show" });
 		expect(told("memory", "edit", "2", "--text", "L")).toEqual({
 			verb: "memory-edit",
@@ -153,8 +160,7 @@ describe("devhub --tell's arguments", () => {
 			expect(said).toContain("trouble new --title <t> --body");
 			expect(said).toContain("trouble list");
 		}
-		// The bug report is the 困りごと: `bug` is refused by name, with the
-		// new form, whatever followed it.
+		// Whatever followed it.
 		for (const words of [
 			["bug", "new", "W", "--body", "b", "--no-task"],
 			["bug", "list"],
@@ -166,7 +172,6 @@ describe("devhub --tell's arguments", () => {
 			);
 			expect(said).toContain("devhub --tell trouble new --title <t>");
 		}
-		// Each list's help names the other.
 		const line = (start: string) =>
 			TELL_USAGE.split("\n").findIndex((l) => l.trimStart().startsWith(start));
 		const after = (start: string) =>
@@ -242,9 +247,9 @@ describe("devhub --tell's arguments", () => {
 		])
 			expect(refusal(gone)).toContain("は --tell のサブコマンドではありません");
 		expect(refusal("agent", "status", "a1")).toContain("agent のあとには list");
-		expect(refusal("workspace", "status", "w1")).toContain(
-			"workspace のあとには list",
-		);
+		expect(
+			refusal("workspace", "status", "f0000000-0000-4000-8000-000000000001"),
+		).toContain("workspace のあとには list");
 		expect(refusal("profile", "show")).toContain("profile のあとには list");
 		expect(refusal("command", "show")).toContain("command のあとには list");
 		expect(refusal("session", "show")).toContain(
@@ -305,19 +310,25 @@ describe("devhub --tell's arguments", () => {
 			terminals: "close",
 			discardUnsaved: true,
 		});
-		expect(told("workspace", "close", "w1")).toEqual({
+		expect(
+			told("workspace", "close", "f0000000-0000-4000-8000-000000000001"),
+		).toEqual({
 			verb: "workspace-close",
-			workspace: "w1",
+			workspace: "f0000000-0000-4000-8000-000000000001",
 			discardUnsaved: false,
 		});
-		expect(told("workspace", "show", "w1")).toEqual({
+		expect(
+			told("workspace", "show", "f0000000-0000-4000-8000-000000000001"),
+		).toEqual({
 			verb: "workspace-show",
-			workspace: "w1",
+			workspace: "f0000000-0000-4000-8000-000000000001",
 		});
 		expect(refusal("workspace", "show")).toBe("<w> を付けてください。");
-		expect(told("workspace", "manage", "w1")).toEqual({
+		expect(
+			told("workspace", "manage", "f0000000-0000-4000-8000-000000000001"),
+		).toEqual({
 			verb: "workspace-manage",
-			workspace: "w1",
+			workspace: "f0000000-0000-4000-8000-000000000001",
 		});
 		expect(refusal("workspace", "manage")).toBe("<w> を付けてください。");
 	});
@@ -335,7 +346,7 @@ describe("devhub --tell's arguments", () => {
 				"agent",
 				"new",
 				"--workspace",
-				"w1",
+				"f0000000-0000-4000-8000-000000000001",
 				"--profile",
 				"claude",
 				"--name",
@@ -345,15 +356,13 @@ describe("devhub --tell's arguments", () => {
 			),
 		).toEqual({
 			verb: "agent-new",
-			workspace: "w1",
+			workspace: "f0000000-0000-4000-8000-000000000001",
 			profile: "claude",
 			name: "API fix",
 			prompt: "fix it",
 		});
 	});
 
-	// DevHub decides GUI or TUI by the
-	// profile's kind; the flags that chose it are refused, saying so.
 	it("refuses --gui and --tui wherever an agent starts, saying DevHub decides it", () => {
 		for (const flag of ["--gui", "--tui"] as const)
 			for (const line of [
@@ -465,7 +474,6 @@ describe("devhub --tell's arguments", () => {
 		expect(refusal("task", "deadline", "3", "2026-11-10 (金)")).toMatch(
 			/ISO の日時/u,
 		);
-		// A list of nodes that names none.
 		for (const none of ["", " ", ","]) {
 			expect(refusal("task", "new", "--title", "t", "--after", none)).toMatch(
 				/^--after には計画のノード/u,
@@ -475,7 +483,7 @@ describe("devhub --tell's arguments", () => {
 			);
 		}
 		expect(told("task", "after", "3", "4,", "5")).toMatchObject({
-			refs: [aNode("t4"), aNode("t5")],
+			refs: [typedTask(4), typedTask(5)],
 		});
 		// A second way to say the prompt, whose words one of the two lost.
 		expect(
@@ -502,7 +510,6 @@ describe("devhub --tell's arguments", () => {
 			session: "task=3",
 			model: "opus",
 		});
-		// Absent: nothing said, so a resume keeps the model it ran on.
 		expect(told("agent", "resume", "task=3")).toEqual({
 			verb: "agent-resume",
 			session: "task=3",
@@ -601,7 +608,7 @@ describe("devhub --tell's arguments", () => {
 		expect(told("agent", "read", "a1", "--last", "5", "--since", "e9")).toEqual(
 			{ verb: "agent-read", agent: "a1", last: 5, since: "e9" },
 		);
-		// An option's shape is refused in the words, and taken after --.
+		// The shape of an option is taken after `--`.
 		expect(
 			parseTellArguments([
 				"agent",
@@ -616,8 +623,6 @@ describe("devhub --tell's arguments", () => {
 			kind: "invalid",
 			message: "--also はここでは使えないオプションです。",
 		});
-		// Text is a flag's value, never
-		// positional words (`TEXT_RULE`), as in every verb.
 		for (const words of [
 			["agent", "send", "a1", "please"],
 			["agent", "send", "a1", "--", "please"],
@@ -637,8 +642,6 @@ describe("devhub --tell's arguments", () => {
 			verb: "agent-interrupt",
 			agent: "a1",
 		});
-		// A goal: its objective is text, like every verb's; pause, resume
-		// and clear are words of their own and take none.
 		expect(
 			told("agent", "goal", "a1", "--text", "-", "--budget", "50000"),
 		).toEqual({
@@ -658,7 +661,7 @@ describe("devhub --tell's arguments", () => {
 			"pause",
 		);
 		expect(refusal("agent", "goal", "a1", "ship", "it")).toContain("--text");
-		// A loop: as a goal, its Agent left out for the asker's own.
+		// The Agent left out is the asker's own.
 		expect(
 			told("agent", "loop", "--every", "45m", "--times", "1", "--text", "x"),
 		).toEqual({
@@ -822,7 +825,6 @@ describe("devhub --tell's orchestration commands", () => {
 			verb: "agent-restart",
 			agent: "A1",
 		});
-		// The switch of profile is the same restart, from a profile.
 		expect(told("agent", "restart", "A1", "--profile", "claude-work")).toEqual({
 			verb: "agent-restart",
 			agent: "A1",
@@ -869,7 +871,6 @@ describe("devhub --tell's orchestration commands", () => {
 			until: "idle",
 			timeoutSeconds: 30,
 		});
-		// One agent, as before.
 		expect(told("agent", "wait", "A1")).toMatchObject({ verb: "agent-wait" });
 		expect(refusal("agent", "wait", "--any", "--all")).toMatch(
 			/一緒に使えません/,
@@ -905,11 +906,19 @@ describe("devhub --tell's orchestration commands", () => {
 			limit: 5,
 		});
 		expect(
-			told("agent", "resume", "7f3a", "--workspace", "w1", "--name", "API"),
+			told(
+				"agent",
+				"resume",
+				"7f3a",
+				"--workspace",
+				"f0000000-0000-4000-8000-000000000001",
+				"--name",
+				"API",
+			),
 		).toEqual({
 			verb: "agent-resume",
 			session: "7f3a",
-			workspace: "w1",
+			workspace: "f0000000-0000-4000-8000-000000000001",
 			name: "API",
 		});
 		expect(refusal("agent", "resume")).toMatch(/<session\|agent\|subject>/);
@@ -965,62 +974,17 @@ describe("devhub --tell link", () => {
 	});
 
 	it("rejects --after for an escalation", () => {
-		expect(
-			parseTellArguments([
-				"escalation",
-				"new",
-				"--task",
-				"2",
-				"--title",
-				"報告",
-				"--body",
-				"検証を依頼",
-				"--after",
-				"1",
-			]),
-		).toMatchObject({
-			kind: "invalid",
-			message: expect.stringContaining("--after"),
-		});
+		expect(refusal(...raise("--after", "1"))).toContain("--after");
 	});
 
 	it("refuses --replaces on escalation new, saying it is gone and what replaces it", () => {
-		expect(
-			parseTellArguments([
-				"escalation",
-				"new",
-				"--task",
-				"2",
-				"--title",
-				"t",
-				"--body",
-				"b",
-				"--replaces",
-				"esc=4",
-			]),
-		).toMatchObject({
-			kind: "invalid",
-			message: expect.stringMatching(
-				/^--replaces はなくなりました。.*escalation edit <id>.*escalation reraise <id>/u,
-			),
-		});
+		expect(refusal(...raise("--replaces", "esc=4"))).toMatch(
+			/^--replaces はなくなりました。.*escalation edit <id>.*escalation reraise <id>/u,
+		);
 	});
 
 	it("takes --link on escalation new, and makes a link to a task", () => {
-		expect(
-			told(
-				"escalation",
-				"new",
-				"--task",
-				"2",
-				"--title",
-				"t",
-				"--body",
-				"b",
-				"--link",
-				"devhub:orchestrator",
-			),
-		).toEqual({
+		expect(told(...raise("--link", "devhub:orchestrator"))).toEqual({
 			verb: "escalation-new",
 			kind: "question",
 			task: 2,
@@ -1063,13 +1027,12 @@ describe("devhub --tell task", () => {
 			verb: "task-new",
 			title: "t",
 			issue: itemAt("https://github.com/o/r/issues/1"),
-			after: [aNode("t1"), aNode("g2")],
-			before: [aNode("t5")],
+			after: [typedTask(1), typedGate(2)],
+			before: [typedTask(5)],
 			deadline: Date.parse("2026-11-20T18:00"),
 			estimate: "L",
 			scope: ["src/a", "docs/x.md"],
 		});
-		// An integration is an ordinary task: no --integrates, no task conflict.
 		expect(refusal("task", "new", "--title", "t", "--integrates", "1,2")).toBe(
 			"--integrates はここでは使えないオプションです。",
 		);
@@ -1111,7 +1074,7 @@ describe("devhub --tell task", () => {
 		expect(refusal("escalation", "edit", "4")).toMatch(
 			/^escalation edit には --title <t>、--body <text>\|- \(出る前の自分の下書きだけ.*--agent <id>/u,
 		);
-		// The forks: listed, and dropped — the person's words only by key.
+		// The person's words are dropped only by key.
 		expect(told("orchestrator", "forks", "--json")).toEqual({
 			verb: "orchestrator-forks",
 			json: true,
@@ -1133,20 +1096,17 @@ describe("devhub --tell task", () => {
 		expect(refusal("orchestrator", "forks", "drop")).toMatch(
 			/^orchestrator forks drop には/u,
 		);
-		// No state is acknowledged: it holds until it is settled.
 		expect(refusal("state", "ack", "task=1")).not.toBe("");
-		// No manual status: it is the plan's.
 		expect(refusal("task", "new", "--title", "t", "--status", "waiting")).toBe(
 			"--status はここでは使えないオプションです。",
 		);
-		// A priority is a number, never a word.
 		expect(refusal("task", "new", "--title", "t", "--priority", "high")).toBe(
 			'優先度は数です (大きいほど先)。"high" は使えません。',
 		);
 		expect(
 			told("task", "new", "--title", "t", "--priority", "1.5"),
 		).toMatchObject({
-			priority: { value: 1.5 },
+			priority: { kind: "value", value: 1.5 },
 		});
 		expect(refusal("task", "edit", "3", "--priority-note", "x")).toBe(
 			"--priority-note はここでは使えないオプションです。",
@@ -1154,7 +1114,7 @@ describe("devhub --tell task", () => {
 		expect(told("task", "after", "3", "1,g2")).toEqual({
 			verb: "task-after",
 			id: 3,
-			refs: [aNode("t1"), aNode("g2")],
+			refs: [typedTask(1), typedGate(2)],
 		});
 		expect(told("task", "deps", "set", "%3=1,4", "5=")).toEqual({
 			verb: "task-deps-set",
@@ -1173,7 +1133,7 @@ describe("devhub --tell task", () => {
 		expect(told("task", "before", "3", "4", "--remove")).toEqual({
 			verb: "task-before",
 			id: 3,
-			refs: [aNode("t4")],
+			refs: [typedTask(4)],
 			remove: true,
 		});
 		expect(told("task", "deadline", "3", "2026-11-10")).toEqual({
@@ -1265,7 +1225,6 @@ describe("devhub --tell task", () => {
 		expect(refusal("task", "after", "3", "x")).toMatch(/計画のノード/u);
 		expect(refusal("task", "new")).toMatch(/--title を付けてください/u);
 		expect(refusal("task", "link", "3")).toMatch(/<task> <pull request>/u);
-		// One controlling Issue: what set or placed other links is refused by name.
 		expect(
 			refusal("task", "new", "--title", "t", "--link", "https://x.test/"),
 		).toMatch(/^task new --link はなくなりました。.*--issue <Issue の URL>/u);
@@ -1352,39 +1311,16 @@ describe("devhub --tell task", () => {
 			["--action", "deadline:2=2026-12-04"],
 			["--branch", "b@1234567"],
 		])
-			expect(
-				refusal(
-					"escalation",
-					"new",
-					"--task",
-					"2",
-					"--title",
-					"t",
-					"--body",
-					"b",
-					...flags,
-				),
-				flags[0],
-			).toMatch(
+			expect(refusal(...raise(...flags)), flags[0]).toMatch(
 				new RegExp(
 					`${flags[0]!} は escalation new からなくなりました.*種類を名前で選びません: マスターに聞くことは escalation new --task N --title T`,
 					"u",
 				),
 			);
-		// --to-master is a decoy: answered, not refused as unknown.
-		expect(
-			told(
-				"escalation",
-				"new",
-				"--task",
-				"2",
-				"--title",
-				"t",
-				"--body",
-				"b",
-				"--to-master",
-			),
-		).toEqual({ verb: "decoy", name: "to_master" });
+		expect(told(...raise("--to-master"))).toEqual({
+			verb: "decoy",
+			name: "to_master",
+		});
 		expect(told("agent", "wait-background")).toEqual({
 			verb: "decoy",
 			name: "wait_background",
@@ -1397,7 +1333,7 @@ describe("devhub --tell task", () => {
 		).toEqual({
 			verb: "escalation-screen",
 			id: 4,
-			verdict: "release",
+			kind: "release",
 			reason: "r",
 		});
 		expect(
@@ -1414,7 +1350,7 @@ describe("devhub --tell task", () => {
 		).toEqual({
 			verb: "escalation-screen",
 			id: 4,
-			verdict: "answer",
+			kind: "answer",
 			text: "先にテストを",
 			reason: "r",
 		});
@@ -1437,7 +1373,6 @@ describe("devhub --tell task", () => {
 				"r",
 			),
 		).toMatch(/--as はなくなりました。種類はメンバーが選び/u);
-		// Sending back is the screener's: the leader answers for the master.
 		for (const gone of ["return", "send-back"])
 			expect(
 				refusal("escalation", "screen", "4", gone, "--reason", "r"),
@@ -1482,7 +1417,6 @@ describe("devhub --tell task", () => {
 			kind: "suppress_event",
 			suppress: { event: "ci_failing", pr: PR },
 		});
-		// Any event of the task: the master judges whether muting it is right.
 		expect(
 			told(...raise("--event", "review_comments", "--pr", PR)),
 		).toMatchObject({
@@ -1524,9 +1458,8 @@ describe("devhub --tell task", () => {
 		expect(told(...raise("--event", "no_progress"))).toMatchObject({
 			kind: "suppress_event",
 		});
-		// An approval's or a mute's buttons are by rule: --option on one is
-		// passed on, and DevHub refuses it together with what else needs the
-		// task, such as the contact.
+		// Passed on: DevHub refuses it together with what else needs the task, such
+		// as the contact.
 		expect(
 			told(...raise("--event", "no_progress", "--option", "a")),
 		).toMatchObject({ kind: "suppress_event", options: ["a"] });
@@ -1565,15 +1498,12 @@ describe("devhub --tell task", () => {
 			verb: "escalation-list",
 			cause: "gate.check",
 		});
-		// Gone: DevHub closes a task's questions itself on the person's words.
 		expect(refusal("escalation", "resolve", "4")).toMatch(
 			/escalation resolve はなくなりました。開いている問いは答えか .*withdraw/u,
 		);
 	});
 });
 
-// --meta where it is no flag says where it
-// goes, and that task new needs none.
 describe("a misplaced --meta", () => {
 	it("says which commands take it, and that the parent is DevHub's", () => {
 		const said = refusal(
@@ -1615,8 +1545,8 @@ describe("devhub --tell task gate", () => {
 			),
 		).toEqual({
 			verb: "task-gate-new",
-			before: [aNode("t3")],
-			after: [aNode("t2")],
+			before: [typedTask(3)],
+			after: [typedTask(2)],
 			until: [
 				{ kind: "external", what: "Bob の返事" },
 				{
@@ -1638,7 +1568,6 @@ describe("devhub --tell task gate", () => {
 			id: 3,
 			by: "task=4",
 		});
-		// The conditions too, given whole.
 		expect(
 			told(
 				"task",
@@ -1664,8 +1593,6 @@ describe("devhub --tell task gate", () => {
 		expect(
 			refusal("task", "gate", "edit", "g3", "--until", "lane-left:#1"),
 		).toMatch(/lane-left: はなくなりました/u);
-		// How often a gate DevHub cannot check is asked is not the
-		// orchestrator's: --check-every is no flag of either.
 		expect(
 			refusal(
 				"task",
@@ -1684,7 +1611,6 @@ describe("devhub --tell task gate", () => {
 		expect(
 			refusal("task", "gate", "edit", "g3", "--check-every", "45m"),
 		).toMatch(/--check-every/u);
-		// Checked and not met yet: what was checked is required.
 		expect(
 			told("task", "gate", "wait", "g3", "--note", "Slack: まだ返事なし"),
 		).toEqual({ verb: "task-gate-wait", id: 3, note: "Slack: まだ返事なし" });
@@ -1697,8 +1623,6 @@ describe("devhub --tell task gate", () => {
 		});
 	});
 
-	// A refused --expect says which forms it
-	// takes, with examples, on new and on edit alike.
 	it("says which forms --expect takes when it refuses one, on new and on edit", () => {
 		const forms = [
 			["task", "gate", "edit", "g3"],
@@ -1715,14 +1639,12 @@ describe("devhub --tell task gate", () => {
 			],
 		];
 		for (const head of forms) {
-			// A date and a time split by a space, unquoted: the time is not
-			// "extra", it is half of the date.
+			// Half of the date, not an extra word.
 			const split = refusal(...head, "--expect", "2026-12-20", "18:00");
 			expect(split).toMatch(
 				/--expect の日時が空白で 2 つに分かれています \("2026-12-20" と "18:00"\)/u,
 			);
 			expect(split).toContain("--expect 2026-12-20T18:00");
-			// A form it does not take: both forms, with examples.
 			for (const span of ["1h30m", "1.5h"])
 				expect(parseTellArguments([...head, "--expect", span])).toMatchObject({
 					kind: "tell",
@@ -1739,7 +1661,6 @@ describe("devhub --tell task gate", () => {
 				expect(said).toMatch(/日時 \(2026-12-20T18:00、2026-12-20\)/u);
 			}
 		}
-		// The same split in a time: condition.
 		expect(
 			refusal(
 				"task",
@@ -1769,9 +1690,6 @@ describe("devhub --tell task gate", () => {
 		expect(gate("--until", "lane-left:#12")).toMatch(
 			/lane-left: はなくなりました/u,
 		);
-		expect(gate("--until", "changed:#12")).toMatch(
-			/は Issue でも PR でもありません/u,
-		);
 		expect(gate("--until", "cmd:true every=10s")).toMatch(
 			/cmd: はなくなりました/u,
 		);
@@ -1797,13 +1715,13 @@ describe("devhub --tell agent resume by task", () => {
 });
 
 /**
- * Each command's lines in the help: its words (`task done`) and its
- * synopsis — the left column, wrapped lines included.
+ * Each command's words (`task done`) and its left column in the help, wrapped
+ * lines included.
  */
 function helpSynopses(): readonly { words: string[]; synopsis: string }[] {
 	const all: { words: string[]; synopsis: string }[] = [];
-	// A section's heading (unindented) ends the command before it: what
-	// follows it before the next command (a section's examples) is not its.
+	// What follows a section's heading (unindented), such as its examples, is not
+	// the command's before it.
 	let current: { words: string[]; synopsis: string } | undefined;
 	for (const line of TELL_USAGE.split("\n")) {
 		if (/^\S/u.test(line)) {
@@ -1875,7 +1793,6 @@ describe("the help, the parser and the refusals agree", () => {
 		const one = said("escalation", "reraise", "3", "--help");
 		expect(one).toMatch(/^ {2}escalation reraise <id>/u);
 		expect(one).not.toMatch(/^ {2}escalation new/mu);
-		// Wherever it stands, and whatever goes before the command.
 		expect(said("--json", "-h", "escalation", "reraise")).toBe(one);
 		const noun = said("escalation", "--help");
 		expect(noun).toContain("escalation reraise <id>");
@@ -1884,7 +1801,6 @@ describe("the help, the parser and the refusals agree", () => {
 		expect(said("--as", "x", "escalation", "reraise", "--help")).toBe(one);
 		expect(said("--help")).toBe(TELL_USAGE);
 		expect(said("no-such-command", "--help")).toBe(TELL_USAGE);
-		// Every command has something of its own said.
 		for (const { spelled } of Object.values(VERB_CARDS))
 			if (spelled !== "help")
 				expect(said(...spelled.split(" "), "--help"), spelled).not.toBe(
@@ -1907,7 +1823,6 @@ describe("the help, the parser and the refusals agree", () => {
 						taken.push(argv.join(" "));
 				}
 		expect(taken).toEqual([]);
-		// A flag's value is text, whatever it looks like.
 		expect(told("agent", "send", "a1", "--text", "-v を付けて")).toMatchObject({
 			verb: "agent-send",
 			text: "-v を付けて",
@@ -2064,7 +1979,6 @@ describe("secrets askpass", () => {
 			verb: "secrets-askpass",
 			prompt: "alice@build.example.com's password: ",
 		});
-		// ssh runs it with the prompt alone, no `--`.
 		expect(
 			told(
 				"secrets",

@@ -1,8 +1,4 @@
-/**
- * Where DevHub's terminal sessions live: the tmux it runs, its socket and the
- * flags of its client. How an agent's pane is drawn is General's.
- */
-
+import { SOCKET_MOVES_SESSIONS } from "../model/socketPreflight";
 import { AskButton } from "../shell/components/AskButton";
 import { TMUX_OPTIONS, TMUX_SOCKET } from "../model/settingsSections";
 import type { ConfiguredProgram } from "../model/configuredProgram";
@@ -13,7 +9,6 @@ import { ResolvedValue } from "./ResolvedValue";
 import { settingRows, textProblem, type SettingsPartProps } from "./SettingRow";
 import { Form, Group, ResetLink, Row, TextField } from "./controls";
 
-/** The button that moves DevHub to another socket. */
 const MOVE_SOCKET = "変更…";
 
 export function TerminalSection({
@@ -29,7 +24,6 @@ export function TerminalSection({
   readonly onSocketDraft: (next: string) => void;
   readonly onSocketChange: () => Promise<unknown>;
   readonly effectiveSocket: string;
-  /** What the shell comes to on this machine. */
   readonly shell: ConfiguredProgram;
 }) {
   const socketProblem = (name: string) =>
@@ -52,20 +46,14 @@ export function TerminalSection({
     <Form
       reset={
         <ResetLink
-          keeps={`tmux のソケットだけはそのままです。ソケットの「${MOVE_SOCKET}」で変えます。`}
+          keeps={`tmux のソケットだけはそのままです。${TMUX_SOCKET}の「${MOVE_SOCKET}」で変えます。`}
         />
       }
     >
-      {/*
-        The one setting in this window that is a decision rather than a value.
-        Everything above applies where it is typed; DevHub's live sessions are
-        on this socket, so moving to another one moves them — the field holds
-        what is being asked for, and the button (with the ellipsis a Mac uses to
-        say "this will ask first") is what actually moves them.
-      */}
+      {/* The field holds what is being asked for, and the button (with the ellipsis a Mac uses to say "this will ask first") is what moves DevHub's live sessions. */}
       <Group
         heading="tmux"
-        note="ソケットを変えると、そこにある DevHub のセッションを閉じる。"
+        note={`ソケットを変えると、${SOCKET_MOVES_SESSIONS}。`}
       >
         <Row
           label={TMUX_SOCKET}

@@ -1,11 +1,6 @@
 /**
- * Every page is served already knowing the window's chrome geometry.
- *
- * The title bar's height and the lights' span are main.s (`model/windowLayout.ts`),
- * and the page's stylesheets read them without declaring them — so a page
- * served without them is a page with a bar of no height. That is why the
- * geometry is written whether or not there is a palette, and why a page this
- * cannot write into is refused rather than served as it is.
+ * A page served without the window's chrome geometry is a page with a bar of no
+ * height.
  */
 
 import { contentTypeOf } from "../contentTypes.js";
@@ -36,7 +31,6 @@ describe("the page as it is served", () => {
 			expect(chromeStyleSheet()).toContain(`${name}: ${value};`);
 		}
 		expect(html).toContain(chromeStyleSheet());
-		// No theme, so no painted chrome either.
 		expect(html).not.toContain("devhub-palette");
 		expect(html).not.toContain("data-window-material");
 	});
@@ -65,8 +59,8 @@ describe("the page as it is served", () => {
 });
 
 describe("the files a page loads", () => {
-	// A stylesheet's `url(...)` the scheme has no type for is refused, and
-	// what it draws is not there (the spinner was a mask of nothing).
+	// A file the scheme has no type for is refused, and what it draws is not
+	// there.
 	it("has a content type for every file a stylesheet of the shell loads", () => {
 		const sheets = (dir: string): string[] =>
 			readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>

@@ -1,20 +1,14 @@
 #!/usr/bin/env bash
-# Decide whether tonight's nightly has anything new to package.
-#
-# Each nightly is a release of its own, and the newest is the repository's
-# latest release (nightly.yml). Rebuilding a commit the latest nightly was
-# already built from produces an equivalent app under a new tag and spends two
-# hours of a macOS runner. So: build when the commit being packaged is not the
-# commit the latest release was cut from, and when there is no latest release
-# or it is not a nightly.
+# Decide whether tonight's nightly has anything new to package: rebuilding a
+# commit the latest nightly was already built from makes an equivalent app under
+# a new tag and spends two hours of a macOS runner.
 #
 #   GITHUB_REPOSITORY=<owner>/<repo> scripts/nightly-build-needed.sh <sha>
 #
-# Prints `needed=true|false` and `reason=<sentence>` on stdout, and appends the
-# same lines to $GITHUB_OUTPUT when the workflow set one. Run it by hand against
-# any sha to see what the schedule would decide.
-#
-# Needs `gh` authenticated against the repository (GH_TOKEN in the workflow).
+# Prints `needed=true|false` and `reason=<sentence>`, and appends the same lines
+# to $GITHUB_OUTPUT when the workflow set one. Run it by hand against any sha to
+# see what the schedule would decide. Needs `gh` authenticated against the
+# repository.
 set -euo pipefail
 
 if [ "$#" -ne 1 ]; then
@@ -53,9 +47,8 @@ nightly-*) ;;
 *) decide true "$REPO's latest release, $LATEST, is not a nightly" ;;
 esac
 
-# What the latest nightly was built from. `gh release create --target <sha>`
-# writes a lightweight tag, so the tag ref points straight at the commit. An
-# immutable release's tag cannot move.
+# `gh release create --target <sha>` writes a lightweight tag, so the tag ref
+# points straight at the commit.
 RELEASED="$(gh api "repos/$REPO/git/ref/tags/$LATEST" --jq '.object.sha')"
 
 if [ "$RELEASED" = "$SHA" ]; then

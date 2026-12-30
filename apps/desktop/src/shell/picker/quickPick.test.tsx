@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * A program's question in the quick pick: the heading band is the question
- * itself, an input is the field alone, and nothing under the list but what
- * the keyboard already does.
- */
-
 import { aWorkspaceId, anAgentProfileId } from "../../model/ids.testKit";
 import { sessionId } from "../../model/ids";
 import "@testing-library/jest-dom/vitest";
@@ -18,7 +12,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PAGE_KINDS } from "../../model/pageKinds";
+import { PAGE_KINDS } from "../../model/page";
 import { QuickPick } from "./QuickPick";
 import type { EditorSearchEventWire } from "../../ipc/editorFiles";
 import type { ShellBridge } from "../../ipc/contract";

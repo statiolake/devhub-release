@@ -1,4 +1,3 @@
-/** Whether two lists have the same in the same order, one of each by `same`. */
 export function sameList<T>(
   left: readonly T[],
   right: readonly T[],

@@ -2,7 +2,6 @@
 
 import { vi } from "vitest";
 
-/** One answer, for a `fetch` that gives several. */
 export function reply(
 	status: number,
 	body: unknown,
@@ -16,7 +15,7 @@ export function reply(
 	};
 }
 
-/** The one answer of a GitHub asked once or more: `fetch` in the test gives it. */
+/** A GitHub with one answer, given by the test's `fetch`. */
 export function answers(body: unknown, headers: Record<string, string> = {}) {
 	const fetchMock = vi.fn().mockResolvedValue(reply(200, body, headers));
 	vi.stubGlobal("fetch", fetchMock);

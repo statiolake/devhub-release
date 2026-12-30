@@ -1,25 +1,18 @@
-import {
-	existsSync,
-	mkdtempSync,
-	readFileSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorSessions, sessionKey } from "./session.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("the Editor's sessions", () => {
 	let dir: string;
 	beforeEach(() => {
-		dir = mkdtempSync(join(tmpdir(), "devhub-editor-sessions-"));
+		dir = makeTempDir("devhub-editor-sessions-");
 		vi.useFakeTimers();
 	});
 	afterEach(() => {
 		vi.useRealTimers();
-		rmSync(dir, { recursive: true, force: true });
 	});
 
 	const file = () => join(dir, "editor-sessions.json");

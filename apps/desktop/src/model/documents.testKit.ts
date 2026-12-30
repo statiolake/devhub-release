@@ -11,7 +11,6 @@ import { fileURLToPath } from "node:url";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "../../../..");
 
-/** Every file git tracks and that is there, by its path from the top. */
 export function trackedFiles(): readonly string[] {
   return execFileSync("git", ["ls-files", "-z"], {
     cwd: REPO,
@@ -23,8 +22,8 @@ export function trackedFiles(): readonly string[] {
 }
 
 /**
- * Whether `path` is a document that says what is: a decision record says
- * what was so when it was written, and is not written over.
+ * A decision record is none: it says what was so when it was written, and is
+ * not written over.
  */
 export function isDocument(path: string): boolean {
   return (
@@ -33,12 +32,10 @@ export function isDocument(path: string): boolean {
   );
 }
 
-/** What the file at `path` says. */
 export function textAt(path: string): string {
   return readFileSync(join(REPO, path), "utf8");
 }
 
-/** The document at `path` from the line `heading` on. */
 export function under(path: string, heading: string): string {
   const text = textAt(path);
   const at = text.indexOf(`\n${heading}\n`);
@@ -46,7 +43,7 @@ export function under(path: string, heading: string): string {
   return text.slice(at + 1);
 }
 
-/** The rows, by cell, of the first table under `heading` whose columns begin with `columns`. */
+/** The first table under `heading` whose columns begin with `columns`, by cell. */
 export function table(
   path: string,
   heading: string,
@@ -73,6 +70,5 @@ export function table(
     .map(cells);
 }
 
-/** What a cell has in backquotes. */
 export const coded = (cell: string): string[] =>
   [...cell.matchAll(/`([^`]+)`/gu)].map((match) => match[1]!);

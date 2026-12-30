@@ -1,17 +1,7 @@
-/**
- * The import, end to end over its ports: the person's two choices, only
- * the chosen sites' chosen kinds decrypted and set — cookies into the
- * profile, saved passwords into DevHub's login entries — and one notice
- * saying, each kind apart, what came in, what did not and why, and what
- * Agents may do with it. A password DevHub has already is not offered when it
- * is the same, and replaced only when the person chose that.
- */
-
 import { createCipheriv } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
 	type CookieSiteRow,
 	type ImportChoice,
@@ -38,6 +28,7 @@ import {
 } from "./cookieImport.js";
 import { KeyUnavailable } from "./cookieKeys.js";
 import type { Wording } from "../../model/notice.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const peanuts = chromiumKey("peanuts", LINUX_ITERATIONS);
 const NOW = 1_800_000_000;
@@ -91,13 +82,8 @@ const profile: ChromiumProfile = {
 
 let state = "";
 beforeEach(() => {
-	state = mkdtempSync(join(tmpdir(), "devhub-import-test-"));
+	state = makeTempDir("devhub-import-test-");
 });
-afterEach(() => {
-	rmSync(state, { recursive: true, force: true });
-});
-
-/** DevHub's store, in memory: what was set where. */
 interface MemoryStore {
 	values: Map<string, string>;
 	set(ref: DevhubRef, value: string): Promise<void>;
@@ -243,7 +229,6 @@ describe("an import", () => {
 			"Google Chrome（仕事） から Cookie 2 件（2 サイト）を取り込みました。",
 		);
 		expect(said[0]!.detail).toContain("Full Session");
-		// No value anywhere in what is said.
 		expect(JSON.stringify(said)).not.toContain("s3cret");
 	});
 
@@ -324,7 +309,7 @@ describe("an import", () => {
 		await importFromBrowser(refused.ports);
 		expect(refused.set).toEqual([]);
 		expect(refused.said[0]).toEqual({
-			summary: "Google Chrome（仕事） の Cookie を取り込めませんでした。",
+			summary: "Google Chrome（仕事）: Cookie を取り込めませんでした。",
 			detail: "キーチェーンの「Chrome Safe Storage」を読めませんでした。",
 		});
 		const none = ports([], () => undefined, {
@@ -689,7 +674,7 @@ describe("saved passwords", () => {
 			expect(run.offered).toEqual([]);
 			expect(run.said).toHaveLength(1);
 			expect(run.said[0]).toMatchObject({
-				summary: "Google Chrome（仕事） の パスワードを取り込めませんでした。",
+				summary: "Google Chrome（仕事）: パスワードを取り込めませんでした。",
 			});
 			expect(run.said[0]!.detail).toContain("このファイルを直してください");
 		});
@@ -745,7 +730,7 @@ describe("saved passwords", () => {
 		await importFromBrowser(alone.ports);
 		expect(alone.said).toEqual([
 			{
-				summary: "Google Chrome（仕事） の パスワードを取り込めませんでした。",
+				summary: "Google Chrome（仕事）: パスワードを取り込めませんでした。",
 				detail: "保存先を読めませんでした。",
 			},
 		]);

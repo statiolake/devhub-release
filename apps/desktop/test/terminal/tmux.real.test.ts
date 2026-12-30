@@ -1,11 +1,10 @@
 /**
- * The tmux runtime against a real tmux server.
- *
- * The PTYs as a whole: their one session, what is in front of their PATH and
- * what they cost. Each part's own tests are beside this file.
+ * The tmux runtime against a real tmux server: the PTYs' one session, what is
+ * in front of their PATH and what they cost. Each part's own tests are beside
+ * this file.
  */
 
-import { anAgentId, aWorkspaceId } from "../../src/model/ids.testKit";
+import { aPtyId, anAgentId, aWorkspaceId } from "../../src/model/ids.testKit";
 import { needs } from "../../src/model/needs.testKit";
 import {
   existsSync,
@@ -21,6 +20,7 @@ import { TmuxPtyServer } from "../../src/main/pty/tmux/tmuxPtyServer";
 import { CLIPBOARD_TOOLS } from "../../src/main/terminal/clipboardShims";
 import { lacksTmux, TMUX } from "../tmuxSockets";
 import {
+  SLEEPER,
   tmuxRead,
   stopFixtures,
   fixture,
@@ -40,7 +40,6 @@ import { machineOfHost, THIS_MACHINE } from "../../src/model/machineId";
 
 afterEach(stopFixtures);
 
-// A real server, a real socket: give each case room for the process work.
 describe(
   "the tmux runtime, for real",
   { timeout: 30_000, ...needs(lacksTmux) },
@@ -57,7 +56,7 @@ describe(
           workspaceId: FIRST_PTY.workspaceId,
           root: realpathSync(test.home),
         },
-        { file: "/bin/sh", args: ["-c", "exec sleep 600"], env: {} },
+        SLEEPER,
       );
       const { sessions } = await test.runtime.server.look(
         test.runtime.server.calls(test.socket, test.cancel),
@@ -71,9 +70,8 @@ describe(
     });
 
     it("makes the PTY session once when the first PTYs start at once", async () => {
-      // Three starts on a server that is not there yet: each finds no PTY
-      // session, and the ones that lose the race to make it find it there
-      // and go on as a window of it.
+      // On a server that is not there yet each finds no PTY session, and the
+      // ones that lose the race to make it go on as a window of it.
       const test = fixture("racedsession");
       const ids = ["f5", "f6", "f7"].map(
         (n) => `00000000-0000-4000-8000-0000000000${n}`,
@@ -87,7 +85,7 @@ describe(
               workspaceId: FIRST_PTY.workspaceId,
               root: realpathSync(test.home),
             },
-            { file: "/bin/sh", args: ["-c", "exec sleep 600"], env: {} },
+            SLEEPER,
           ),
         ),
       );
@@ -120,7 +118,7 @@ describe(
         expect(script).toContain("DEVHUB_CONTROL_SOCKET='/sock/control.sock'");
         expect(script).toContain(`clipboard --as ${tool} -- "$@"`);
       }
-      // A terminal's `tmux` is the person's own: an older DevHub's is gone.
+      // A terminal's `tmux` is the person's own.
       expect(existsSync(join(shim, "tmux"))).toBe(false);
 
       let hostShim = "";
@@ -178,29 +176,23 @@ describe(
             workspaceId: FIRST_PTY.workspaceId,
             root: realpathSync(test.home),
           },
-          { file: "/bin/sh", args: ["-c", "exec sleep 600"], env: {} },
+          SLEEPER,
         );
         return test.tmuxRuns() - before;
       };
       await serverUp(test);
-      // A PTY started on a server with one PTY on it costs what one started
-      // on a server with eight does: what a start reads is the listing, in
-      // one client, whatever its length.
+      // What a start reads is the listing, in one client, whatever its length.
       const second = await start(0);
       for (let n = 1; n < 7; n += 1) await start(n);
       expect(await start(7)).toBe(second);
 
-      // And a reconcile round is one client: the whole of what an idle DevHub
-      // spends on tmux.
+      // A reconcile round is the whole of what an idle DevHub spends on tmux.
       const listStart = test.tmuxRuns();
       await listAgents(test.runtime);
       expect(test.tmuxRuns() - listStart).toBe(1);
     });
 
-    /**
-     * Each tmux client is a process here and a round trip on a host: one look
-     * says whose the server is and what is on it, and the act follows it.
-     */
+    /** Each tmux client is a process here and a round trip on a host. */
     it("looks at the server once for each act on a PTY", async () => {
       const test = fixture("costs", undefined, { counting: true });
       const { runtime } = test;
@@ -210,24 +202,19 @@ describe(
         workspaceId: FIRST_PTY.workspaceId,
         root,
       });
-      const sleeper = {
-        file: "/bin/sh",
-        args: ["-c", "exec sleep 600"],
-        env: {},
-      };
       const cost = async (act: () => Promise<unknown>) => {
         const before = test.tmuxRuns();
         await act();
         return test.tmuxRuns() - before;
       };
-      const id = target(1).agentId;
-      const first = await cost(() => launchAgent(runtime, target(0), sleeper));
+      const id = aPtyId(target(1).agentId);
+      const first = await cost(() => launchAgent(runtime, target(0), SLEEPER));
       const costs = {
-        spawn: await cost(() => launchAgent(runtime, target(1), sleeper)),
+        spawn: await cost(() => launchAgent(runtime, target(1), SLEEPER)),
         list: await cost(() => runtime.ptyList()),
-        text: await cost(() => runtime.ptyText(id, "screen", false)),
+        text: await cost(() => runtime.ptyText(id, { kind: "screen" }, false)),
         resize: await cost(() => runtime.ptyResize(id, 90, 30)),
-        respawn: await cost(() => respawnAgent(runtime, target(1), sleeper)),
+        respawn: await cost(() => respawnAgent(runtime, target(1), SLEEPER)),
         settings: await cost(() => runtime.publishSettings()),
         swept: await cost(() => runtime.owned.markedSessions()),
         processes: await cost(() => runtime.ptyProcesses()),
@@ -251,16 +238,11 @@ describe(
 
     it("keeps a root that contains a newline whole", async () => {
       const test = fixture("newline-root");
-      // The listing is delimited by DevHub's own record separator rather than
-      // by tmux's newline, so a path that contains a newline is still one
-      // PTY's and not two half-read ones.
+      // The listing is delimited by DevHub's own record separator, not by
+      // tmux's newline.
       mkdirSync(join(test.home, "two\nlines"), { recursive: true });
       const root = realpathSync(join(test.home, "two\nlines"));
-      await launchAgent(
-        test.runtime,
-        { ...FIRST_PTY, root },
-        { file: "/bin/sh", args: ["-c", "exec sleep 600"], env: {} },
-      );
+      await launchAgent(test.runtime, { ...FIRST_PTY, root }, SLEEPER);
       const listed = await listAgents(test.runtime);
       expect(listed.map((one) => [one.id, one.cwd])).toEqual([
         [FIRST_PTY.agentId, root],
@@ -268,7 +250,6 @@ describe(
     });
 
     it("says what tmux refused when the PTY session cannot be created", async () => {
-      // tmux as it was for the leader: `new-session` refused for its size.
       const test = fixture("agent-refused", undefined, {
         tmux: (home) => {
           const path = join(home, "refusing-tmux");
@@ -301,8 +282,8 @@ describe(
     });
 
     /**
-     * The machine is half of the origin, and it is the half that keeps two
-     * hosts' identical roots apart once a `devhub` on one of them can ask.
+     * The machine keeps two hosts' identical roots apart once a `devhub` on one
+     * of them can ask.
      */
     it("names the machine the PTY is on, not the machine DevHub is on", async () => {
       const test = fixture("origin-remote", undefined, {
@@ -331,16 +312,9 @@ describe(
     });
 
     /**
-     * The `devhub` command on a host, reachable from its panes.
-     *
-     * Read out of a **pane**, and that is the whole point. This used to be
-     * asserted with `show-environment -t`, which agreed with DevHub and with
-     * nothing else: tmux takes a new pane's PATH from the client that created
-     * the session, over the server's environment and over `new-session -e`
-     * alike, so on the host the session environment named the tagged directory
-     * and `command -v devhub` in the pane was empty. The only honest question
-     * is what the process in the pane actually got, so the pane's own command
-     * writes it down.
+     * Read out of a pane, not with `show-environment -t`: the session's
+     * environment can name the directory while `command -v devhub` in the pane
+     * is empty (`tmuxClient.ts`).
      */
     it("puts DevHub's own bin directory in front of a pane's PATH, on a machine that is not this one", async () => {
       const test = fixture("pane-path", undefined, {
@@ -367,16 +341,11 @@ describe(
       expect(path.startsWith("/home/dev/.devhub/terminal/bin-abcdef:")).toBe(
         true,
       );
-      // In *front* of, and not instead of: a pane that can run `devhub` and
-      // not `ls` would be worse than a pane with no `devhub`, and it would be
-      // DevHub that broke it.
+      // In *front* of, and not instead of (`paneTools.ts`).
       expect(path).toContain(process.env.PATH as string);
     });
 
-    /**
-     * On this machine `devhub` is whatever the person installed on their own
-     * PATH, and DevHub does not get to put a second one in front of it.
-     */
+    /** Here `devhub` is whatever the person installed on their own PATH. */
     it("leaves this machine's panes' PATH exactly as the server's", async () => {
       const test = fixture("pane-path-local");
       const written = join(test.home, "pane-path");
@@ -395,20 +364,14 @@ describe(
         },
       );
 
-      // Not "PATH is right" but "PATH was never touched": the pane gets this
-      // machine's own, with nothing of DevHub's in front of it.
       expect(await paneWrote(written)).toBe(process.env.PATH as string);
-      // And the session states no PATH of its own, on either machine: stating
-      // it there is what did not work.
+      // Stated on the session it would not reach the pane.
       expect(
         sessionEnvironment(test.socket, PTY_SESSION, "PATH"),
       ).toBeUndefined();
     });
 
-    /**
-     * The PTY session is not a tmux anybody drives, so it carries no status
-     * bar: a window's size is its PTY's, whole.
-     */
+    /** A window's size is its PTY's, whole. */
     it("turns the status bar off on the PTY session", async () => {
       const test = fixture("agentstatus");
       await serverUp(test);
@@ -425,15 +388,12 @@ const showOption = (
 ): string =>
   tmuxRead(socket, ["show-options", "-t", session, ...args, "status"]).trim();
 
-/**
- * What the session itself says about its status bar — empty when it says
- * nothing, which is how "DevHub declared nothing here" is spelled.
- */
+/** Empty when DevHub declared nothing there. */
 function sessionStatus(socket: string, session: string): string {
   return showOption(socket, session, ["-v"]);
 }
 
-/** What the session ends up with, inherited values included. */
+/** Inherited values included. */
 function effectiveStatus(socket: string, session: string): string {
   return showOption(socket, session, ["-A", "-v"]);
 }
@@ -452,7 +412,7 @@ describe(
           workspaceId: FIRST_PTY.workspaceId,
           root: realpathSync(test.home),
         },
-        { file: "/bin/sh", args: ["-c", "exec sleep 600"], env: {} },
+        SLEEPER,
       );
       const read = await new TmuxPtyServer(test.runtime).processes();
       const tmux = (args: readonly string[]) =>

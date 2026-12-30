@@ -1,9 +1,3 @@
-/**
- * The diff a change to a settings file is asked about with
- * (`docs/decisions/settings-reload.md`): by key, in the file's own names,
- * old → new; a value never shown is named, not shown.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   configChanges,
@@ -228,7 +222,7 @@ describe("the question", () => {
     expect(pendingWords("settings.toml", ["a: 1 → 2"])).toEqual({
       summary:
         "settings.toml が DevHub の外で変更されました。再読み込みしますか?",
-      detail: `a: 1 → 2\n「${RELOAD_LABEL}」を押すまで、DevHub はこれまでの内容で動作します。`,
+      detail: `a: 1 → 2\n「${RELOAD_LABEL}」を押すまで、DevHub はこれまでの内容で動きます。`,
     });
     expect(KEEP_LABEL).not.toBe(RELOAD_LABEL);
   });
@@ -238,7 +232,6 @@ describe("the question", () => {
       { length: PENDING_LINES_SHOWN + 3 },
       (_, index) => `k${String(index)}: 1 → 2`,
     );
-    // Cut short, the answer that applies is not offered (`pendingFits`).
     expect(pendingFits(lines)).toBe(false);
     expect(pendingFits(lines.slice(0, PENDING_LINES_SHOWN))).toBe(true);
     const detail = pendingWords("settings.toml", lines).detail!.split("\n");

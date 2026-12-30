@@ -67,7 +67,7 @@ describe("deriveActivity", () => {
     expect(activityLabel(deriveActivity(t, false)!)).toBe("Bash を実行中…");
   });
   it("is nothing while the past is being read, whatever turn it shows, until a broken conversation stops reading it", () => {
-    const restoring: ConversationEvent = { type: "restoring", restoring: true };
+    const restoring: ConversationEvent = { kind: "restoring", restoring: true };
     const t = foldedTranscript([
       restoring,
       entryEvent(user("u", "hi")),
@@ -78,9 +78,9 @@ describe("deriveActivity", () => {
     const broken = foldedTranscript([
       restoring,
       {
-        type: "state",
+        kind: "state",
         state: {
-          phase: "broken",
+          kind: "broken",
           failure: { code: "protocol_mismatch", detail: "" },
         },
       },
@@ -115,7 +115,6 @@ describe("ActivityLine", () => {
         awaited={undefined}
       />,
     );
-    // Idle, only the line's room is kept: empty, and not announced.
     expect(container.querySelector(".conversation-activity")).toBeNull();
     const slot = container.querySelector(".conversation-activity-slot");
     expect(slot).toBeEmptyDOMElement();

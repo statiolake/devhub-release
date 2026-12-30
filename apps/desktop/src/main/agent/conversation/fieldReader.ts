@@ -111,7 +111,6 @@ export abstract class FieldReader {
 
 export type UnreadFields = Readonly<Record<string, unknown>>;
 
-/** What `value` is, as a mismatch says it. */
 export function describe(value: unknown): string {
 	if (value === null) return "null";
 	if (Array.isArray(value)) return "an array";

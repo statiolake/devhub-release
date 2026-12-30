@@ -1,8 +1,7 @@
 import { aTaskAgent } from "./taskAgents.testKit.js";
-import { sessionId, type SessionId, type AgentId } from "./ids.js";
+import { type AgentId, sessionId, type SessionId, type TaskId } from "./ids.js";
 import type { Agent } from "./agent.js";
-import { anAgentId } from "./ids.testKit.js";
-import { taskId, type TaskId } from "./orchestrationIds.js";
+import { anAgentId, aTaskId } from "./ids.testKit.js";
 import { agentAs, type AgentSaid } from "./agents.testKit.js";
 import type { TaskAgent } from "./taskAgents.js";
 import { describe, expect, it } from "vitest";
@@ -110,10 +109,9 @@ describe("the holder of a task (holderOf)", () => {
         sessions: one.sessions ?? [],
         ...(one.kind === undefined ? {} : { kind: one.kind }),
       })),
-      // The first is the member (`Task.member`).
       ...(agents[0] === undefined
         ? {}
-        : { member: anAgentId(agents[0].agentId) }),
+        : { memberId: anAgentId(agents[0].agentId) }),
     }) as Task;
   const gui = (id: AgentId, more: Partial<AgentSaid> = {}) =>
     agentAs({ ...more, id });
@@ -226,7 +224,7 @@ describe("the open agent of a task's record (openAgentOf)", () => {
     ];
     const alone = { agents: [first] };
     expect(openAgentOf(first, alone, roster, roster)?.id).toBe("next");
-    // Another task's agent now: not this record's.
+    // The agent is another task's now.
     expect(openAgentOf(first, alone, roster, [])).toBeUndefined();
     const both = { agents: [first, named] };
     expect(openAgentOf(first, both, roster, roster)).toBeUndefined();
@@ -247,9 +245,9 @@ describe("the agents a task takes", () => {
   const ids = (agents: readonly Agent[]) => agents.map((one) => one.id);
 
   it("is an agent it names or one going on with its session, a name in another task first, in the roster's order", () => {
-    const first = task(taskId(1), ["gone", "s1"], ["a"]);
-    const second = task(taskId(2), ["named"]);
-    const third = task(taskId(3), ["left", "s3"]);
+    const first = task(aTaskId(1), ["gone", "s1"], ["a"]);
+    const second = task(aTaskId(2), ["named"]);
+    const third = task(aTaskId(3), ["left", "s3"]);
     const tasks = [first, second, third];
     const roster = [
       gui(anAgentId("goes-on"), sessionId("s1")),

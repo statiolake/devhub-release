@@ -1,9 +1,4 @@
-/**
- * Where dictation into a GUI Agent's composer is put together: the bundled
- * recogniser, if this build has one, the model voice input downloads once it
- * is turned on (`voice/voiceSetup.ts`), macOS's microphone permission, and
- * what the pages ask of them (`voice/voiceIpc.ts`).
- */
+/** Where dictation into a GUI Agent's composer is put together. */
 
 import { homedir } from "node:os";
 import { electron } from "../electron.js";
@@ -23,10 +18,9 @@ import { settingsWindow } from "./settingsWindow.js";
 import { shellWindow, shellDocument } from "./shellWindow.js";
 import { abbreviateHome } from "../../model/location.js";
 
-/** What voice input is made of. */
 export interface VoiceParts {
 	readonly userDataPath: string;
-	/** `[voice]`, read as it is when asked and written when it is turned on or off. */
+	/** `[voice]`, written when voice input is turned on or off. */
 	readonly settings: Pick<RunningSettings, "config" | "change">;
 }
 

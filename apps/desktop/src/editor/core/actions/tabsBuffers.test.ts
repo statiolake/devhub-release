@@ -1,11 +1,10 @@
-import { aPageId } from "../../../model/ids.testKit";
-import type { PageId } from "../../../model/pageId";
+import { aTreeTab, aTreePane } from "../../session/treeTabs.testKit";
+import { aPtyId } from "../../../model/ids.testKit";
 import { jumpList } from "../jumps";
 import { VIM_WINDOW_ENTRIES } from "../windowKeys.testKit";
 import { describe, expect, it } from "vitest";
 import { SessionStore } from "../../session/host";
 import { currentBuffer, currentWindow } from "../../session/model";
-import type { TreeTabs } from "../../session/treeTabs";
 import { store, FakeTree, oneWindow } from "../tree.testKit";
 import { vim } from "../vim.testKit";
 
@@ -14,15 +13,12 @@ const shown = (s: SessionStore) => currentBuffer(s.state).number;
 /** Three tabs of the tree, the first on screen. */
 function three(): FakeTree {
   const t = new FakeTree(oneWindow("a"));
-  const tab = (id: PageId) => ({
-    panes: [{ id, of: "terminal" as const, page: id, label: id }],
-    focused: id,
-  });
-  const tabs: TreeTabs = {
-    tabs: [tab(aPageId("%1")), tab(aPageId("%2")), tab(aPageId("%3"))],
+  t.tabs = {
+    tabs: ["%1", "%2", "%3"].map((id) =>
+      aTreeTab(aTreePane(id, { kind: "terminal", ptyId: aPtyId(id) })),
+    ),
     active: 0,
   };
-  t.tabs = tabs;
   return t;
 }
 

@@ -1,34 +1,14 @@
 /**
- * Main's half of dictation (`ipc/voice.ts`): the microphone permission and the
- * recogniser, answered to the window's document and to no other page.
+ * Main's half of dictation (`ipc/voice.ts`; `docs/agent-gui.md`, "Voice
+ * input").
  *
- * A dictation is a session: `begin` opens one, the page streams its audio
- * into it (`audio`, one way), main sends back what it has heard so far
- * (`update`, one way, to the page that began it), and `end` answers the whole
- * of it (`dictationStream.ts`). `cancel`, or the page going away, drops it.
- * The recogniser is `devhub-whisper-server` kept loaded (`whisperServer.ts`),
- * warmed when the page says the microphone is about to be used; a directory
- * with only the CLI is transcribed once, at `end`.
+ * The recogniser's programs are looked for once, at registration.
  *
- * Voice input is off until the person turns it on, and the model is not in
- * the app (`voiceSetup.ts`): until it is on and its model is here, `onStatus`
- * says why not and what a press does (`VoiceStatus.step`), `setUp` is that
- * press, and `warm` and `begin` refuse with the same sentence — nothing is
- * started. The page is told as it changes (a download's progress), and
- * Settings is answered its own family (`VOICE_SETUP_CALLS`).
- *
- * The recogniser's programs are looked for once, at registration. A build
- * without them — `--without-whisper`, or a source run that never ran
- * `scripts/build_whisper.py` — says so there, and the composer shows its
- * microphone as unavailable with that sentence rather than offering a button
- * that fails when pressed.
- *
- * The microphone is macOS's to grant. `askForMediaAccess` shows the system
- * prompt the first time (its words are `NSMicrophoneUsageDescription`, set by
- * `scripts/darwin_bundle.py`) and answers from the person's choice after
- * that; a refusal is theirs to undo in System Settings, so that is what the
- * answer says. Chromium must then let `getUserMedia` through as well, which
- * a permission handler decides: see `microphonePermission.ts`.
+ * macOS shows its microphone prompt (its words are
+ * `NSMicrophoneUsageDescription`, set by `scripts/darwin_bundle.py`) the first
+ * time only, and answers from the person's choice after that; a refusal is
+ * theirs to undo in System Settings, so that is what the answer says. Chromium
+ * must then let `getUserMedia` through as well: `microphonePermission.ts`.
  */
 
 import { documentsHeld } from "../pageDocument.js";
@@ -64,7 +44,6 @@ export const MICROPHONE_SETTINGS_URL = privacyPaneUrl("Microphone");
 
 type WarmTranscriber = Transcriber & { warm?(): Promise<void>; stop?(): void };
 
-/** What the IPC asks of voice input's setup (`VoiceSetup`). */
 export type VoiceGate = Pick<
 	VoiceSetup,
 	| "status"
@@ -79,14 +58,12 @@ export type VoiceGate = Pick<
 	| "cancelDownload"
 >;
 
-/** The recogniser for an install: the server when it has one, else the CLI. */
 export function transcriberFor(install: WhisperInstall): WarmTranscriber {
 	return install.server === undefined
 		? new Whisper(install)
 		: new WhisperServer({ server: install.server, model: install.model });
 }
 
-/** Tell `page` something, while it is there. */
 function tell<T>(
 	page: WebContents | undefined,
 	push: Pushed<T>,
@@ -103,7 +80,7 @@ export function registerVoiceIpc(options: {
 	 * the Orchestrator's).
 	 */
 	readonly page: () => WebContents | undefined;
-	/** The Settings window's page, when it is open: it manages voice input. */
+	/** The Settings window's page, when it is open. */
 	readonly settingsPage: () => WebContents | undefined;
 	readonly programs: WhisperPrograms | undefined;
 	readonly setup: VoiceGate;
@@ -112,7 +89,6 @@ export function registerVoiceIpc(options: {
 	readonly transcriber?: WarmTranscriber;
 }): void {
 	const { setup } = options;
-	/** The recogniser for the model in use, made when it is first wanted. */
 	let current:
 		| { readonly model: string; readonly transcriber: WarmTranscriber }
 		| undefined;
@@ -142,7 +118,7 @@ export function registerVoiceIpc(options: {
 	};
 	const refusal = (): Refusal => {
 		const status = setup.status();
-		return new Refusal(status.available ? NO_RECOGNISER : status.reason);
+		return new Refusal(status.kind === "ready" ? NO_RECOGNISER : status.reason);
 	};
 	const sessions = new Map<number, DictationStream>();
 	let nextSession = 1;
@@ -155,7 +131,6 @@ export function registerVoiceIpc(options: {
 		for (const each of [...sessions.keys()]) drop(each);
 	});
 
-	// Told as it changes: the pages' microphones, and Settings' section.
 	setup.subscribe(() => {
 		// A model turned off or switched gives its GPU memory back now.
 		if (current !== undefined && current.model !== setup.modelPath()) {
@@ -175,8 +150,6 @@ export function registerVoiceIpc(options: {
 			requestMicrophone: async () =>
 				options.microphone.status() === "granted" ||
 				(await options.microphone.ask()),
-			// Answered when the recogniser can take audio, so the page can say it is
-			// still starting; a failure to start is the answer too.
 			warm: async () => {
 				const recogniser = transcriber();
 				if (recogniser === undefined) throw refusal();

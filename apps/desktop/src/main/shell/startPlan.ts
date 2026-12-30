@@ -1,13 +1,7 @@
 /**
  * The start as one ordered list of named steps, as the shutdown is
- * (`lifecycle.ts`). Everything that is said of a step is said on the step: its
- * name is what the startup trace marks once it is over, what a quit that finds
- * it under way says, and what a start that failed there names; and what it
- * opens is what waited for it (`startGate.ts`).
- *
- * What a step makes is handed to every step after it (`Had`), and to none
- * before: that one part is made on another is said by what its step takes, and
- * a step that takes what is made later does not compile.
+ * (`lifecycle.ts`). What a step makes is handed to every step after it, and to
+ * none before (`docs/process-model.md`).
  */
 
 import { stepTrace } from "./startSteps.js";
@@ -19,14 +13,17 @@ import { startGate, type Opened } from "../startGate.js";
 import { startStep } from "./lifecycle.js";
 
 export interface StartStep<Had, Made> {
-	/** What it does, for the person: one word of the trace, so without spaces. */
+	/** For the person, and one word of the trace: no spaces. */
 	readonly name: string;
 	readonly run: (had: Had) => Made | Promise<Made>;
-	/** What is answered and carried out from its end on; the last step's: everything. */
+	/**
+	 * What waited for it (`startGate.ts`), answered and carried out from its end
+	 * on.
+	 */
 	readonly opens?: ((had: Had & Made) => readonly Opened[]) | "everything";
 }
 
-// What it takes is there: checked as it is added (`StartPlan.step`).
+// What it takes is there: `StartPlan.step` checks it.
 type AnyStep = StartStep<never, unknown>;
 
 export class StartPlan<Had> {
@@ -36,24 +33,21 @@ export class StartPlan<Had> {
 		this.#steps = steps;
 	}
 
-	/** A start that begins with nothing made. */
 	static readonly begin: StartPlan<unknown> = new StartPlan<unknown>([]);
 
-	/** And then `step`, on what the steps before it made. */
 	step<Made>(
 		step: StartStep<Had, Made>,
 	): StartPlan<Made extends object ? Had & Made : Had> {
 		return new StartPlan([...this.#steps, step as unknown as AnyStep]);
 	}
 
-	/** The steps' names, in order. */
 	get names(): readonly string[] {
 		return this.#steps.map(({ name }) => name);
 	}
 
 	/**
-	 * Each step in its order. A quit ends it at the step under way
-	 * (`startStep`); a step that fails ends it, said with the step's name.
+	 * A quit ends it at the step under way; a step that fails ends it, said with
+	 * the step's name.
 	 */
 	async carryOut(): Promise<Had> {
 		startGate.begin();
@@ -74,7 +68,7 @@ export class StartPlan<Had> {
 	}
 }
 
-/** What a start failed with at `step`; one DevHub refuses is said whole as it is. */
+/** What DevHub refuses is said whole, as it is. */
 export function failedAt(step: string, cause: unknown): unknown {
 	if (cause instanceof StartupRefusal) return cause;
 	const at = `起動の「${step}」で失敗しました。`;
@@ -85,7 +79,6 @@ export function failedAt(step: string, cause: unknown): unknown {
 			{ cause },
 		);
 	const failed = new Error(`${at}${failureText(cause)}`, { cause });
-	// Where it happened is what whoever mends it reads.
 	if (cause instanceof Error && cause.stack !== undefined)
 		failed.stack = `${at}\n${cause.stack}`;
 	return failed;

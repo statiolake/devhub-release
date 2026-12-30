@@ -1,42 +1,20 @@
 /**
- * An extension page's web frames (`docs/extensions.md`, "Web
- * frames"): `devhub-frame://<token>/<path>`.
+ * An extension page's web frames (`docs/extensions.md`, "Web frames" and "Web
+ * frames: the wire"): `devhub-frame://<token>/<path>`. Main never reads a
+ * frame's file itself: it asks the page that registered the token.
  *
- * A `frame` node is a sandboxed iframe (`sandbox="allow-scripts
- * allow-same-origin allow-forms"`: its origin is its own token's,
- * `devhub-frame://<token>`, never its page's) on the Editor page or a page
- * host. Its page makes a random token, registers it here
- * (`WEB_FRAME_CALLS.register`) and only then loads the iframe. Each file the
- * frame loads comes to this handler, which asks the page that registered the
- * token (`onRead`); the page asks the UI host, which reads the extension's
- * `page/` or asks the part that served the directory, over the port mesh.
- * Main never reads a frame's file itself.
- *
- * Every answer, a refusal included, carries the frame's policy (`frameCsp`):
- * nothing but its own token's files, no network, no nested frame, worker or
- * plugin. A form's `submit` fires for the frame's own script to handle
- * (`allow-forms`; without it the browser fires nothing and the script never
- * learns why), and that is all it does: a form is sent nowhere, its own
- * token included (`form-action 'none'`). An HTML file gets DevHub's frame
- * script first (after its doctype, so the document keeps its mode): the
- * theme's colours as CSS variables, `devhub.post`/`devhub.onMessage`,
- * `<Esc><Esc>` handed back to the page, the focus coming and going said to
- * it, and every error the frame's scripts leave unhandled said to it with
- * its stack; and it takes the theme's changes the page sends (`theme`), so a
- * frame is never in the colours it was opened in. The frame's scripts are of its
- * own origin, so that error is the script's own: in an opaque origin every
- * file the frame loads is another origin's, and the browser hides what such a
- * script throws behind "Script error." (and drops its rejections). A navigation of the frame elsewhere is refused by
- * `sendLinksToTheBrowser` (`staysInItsFrame`, `isFrameOf`).
+ * Every answer, a refusal included, carries the frame's policy (`frameCsp`). A
+ * navigation of the frame elsewhere is refused by `sendLinksToTheBrowser`
+ * (`staysInItsFrame`, `isFrameOf`).
  *
  * `/.devhub/` on every frame's origin is DevHub's own: the UI parts
  * (`docs/extensions.md`, "The UI parts"; `scripts/build-frame-parts.mjs`),
- * answered here and never asked of the page. A frame has them by linking
- * them, under the policy it has anyway.
+ * answered here and never asked of the page.
  */
 
 import { limitLength } from "../../model/amounts.js";
 import { doctypeApart } from "../../model/htmlPolicy.js";
+import { IME_KEY_CODE } from "../../model/ime.js";
 import { MODIFIER_KEYS } from "../../model/vimKeys.js";
 import { servedTypeOf } from "../contentTypes.js";
 import { readFile } from "node:fs/promises";
@@ -57,7 +35,7 @@ import { answerCalls, pageIpc } from "../pageIpc.js";
 import { builtPath } from "./appRoot.js";
 import { PAGE_REQUEST_TIMEOUT_MS } from "../../ipc/extensionHost.js";
 
-/** The scheme's privileges, registered before `ready` (`main.ts`). */
+/** Registered before `ready` (`main.ts`). */
 export const FRAME_SCHEME_PRIVILEGES = {
 	scheme: FRAME_SCHEME,
 	privileges: {
@@ -69,8 +47,8 @@ export const FRAME_SCHEME_PRIVILEGES = {
 } as const;
 
 /**
- * How long a file may take: longer than the page's own wait on the UI host,
- * so the page's reason is the one said.
+ * Longer than the page's own wait on the UI host, so the page's reason is the
+ * one said.
  */
 const READ_TIMEOUT_MS = PAGE_REQUEST_TIMEOUT_MS + 5_000;
 
@@ -81,7 +59,10 @@ const READ_TIMEOUT_MS = PAGE_REQUEST_TIMEOUT_MS + 5_000;
 const PARTS_PATH = ".devhub/";
 const PARTS_DIRECTORY = builtPath("frameParts");
 
-/** A frame's policy: its own token's files and nothing else. */
+/**
+ * Its own token's files and nothing else: no network, no nested frame, worker
+ * or plugin.
+ */
 export function frameCsp(token: string): string {
 	const own = frameOrigin(token);
 	return [
@@ -91,8 +72,7 @@ export function frameCsp(token: string): string {
 		`img-src ${own} data: blob:`,
 		`font-src ${own} data:`,
 		`media-src ${own} data: blob:`,
-		// Its own files only (a visualizer fetches its `.wasm`): DevHub's
-		// bytes over the mesh, not the network.
+		// A visualizer fetches its `.wasm`.
 		`connect-src ${own}`,
 		"frame-src 'none'",
 		"child-src 'none'",
@@ -104,17 +84,13 @@ export function frameCsp(token: string): string {
 }
 
 /**
- * DevHub's frame script, first in each HTML file. Its key listener is on
- * `window` in the capture phase, before any of the frame's own: a second
- * `<Esc>` straight after a first (no other key between) goes back to the
- * page; the first `<Esc>` is the frame's. Its document is hidden while its page
- * is off screen, as a tab's is in a browser (`document.hidden`,
- * `visibilityState`, `visibilitychange`): the engine says it of the window
- * alone. WebRTC is taken away:
- * its traffic is outside the policy. An uncaught error or an unhandled
- * rejection is said to the page (`error`, its stack) once every listener has
- * had it, unless the frame's own listener handled it (`preventDefault`, the
- * web's way to say an error is dealt with).
+ * DevHub's frame script, first in each HTML file (`docs/extensions.md`, "Web
+ * frames"). Its key listener is on `window` in the capture phase, before any of
+ * the frame's own: a second `<Esc>` straight after a first goes back to the
+ * page; the first `<Esc>` is the frame's. The engine says `document.hidden` of
+ * the window alone, so the script says it of the page. WebRTC is taken away:
+ * its traffic is outside the policy. An uncaught error is said once every
+ * listener has had it.
  */
 export const FRAME_SCRIPT = `(() => {
   const parentWindow = window.parent;
@@ -160,6 +136,8 @@ export const FRAME_SCRIPT = `(() => {
   const modifiers = ${JSON.stringify([...MODIFIER_KEYS])};
   let escaped = false;
   window.addEventListener("keydown", (event) => {
+    // An input method's own key (isImeComposing, model/ime.ts): it leaves its words, not the frame.
+    if (event.isComposing || event.keyCode === ${String(IME_KEY_CODE)}) return;
     const plain = !event.metaKey && !event.altKey && !event.shiftKey;
     if (plain && !event.ctrlKey && event.key === "Escape") {
       if (escaped) {
@@ -202,7 +180,6 @@ export const FRAME_SCRIPT = `(() => {
   window.addEventListener("load", () => send({ kind: "ready" }));
 })();`;
 
-/** The frame script and the page's appearance, after the doctype of `html`. */
 export function withFrameScript(html: string, properties: FrameTheme): string {
 	const theme =
 		properties.length === 0
@@ -216,7 +193,7 @@ export function withFrameScript(html: string, properties: FrameTheme): string {
 	return doctype + prelude + rest;
 }
 
-/** Each registered token's page, and the appearance its document starts in. */
+/** By token; `theme` is what its document starts in. */
 const registered = new Map<
 	string,
 	{ readonly page: Electron.WebContents; readonly theme: FrameTheme }
@@ -229,7 +206,6 @@ const waiting = new Map<
 	}
 >();
 let nextRead = 1;
-/** The frames of a page's document go as it ends. */
 const heldBy = documentsHeld((page) => {
 	const { session } = page;
 	return () => {
@@ -240,7 +216,6 @@ const heldBy = documentsHeld((page) => {
 	};
 });
 
-/** Whether `url` is a frame `contents` registered (a navigation it may make). */
 export function isFrameOf(
 	url: string,
 	contents: Electron.WebContents,
@@ -294,7 +269,7 @@ function ask(
 	});
 }
 
-/** `page` lets go of its frame `token`; nothing where the token is another page's. */
+/** Nothing where the token is another page's. */
 function unregister(
 	page: Electron.WebContents,
 	token: string,
@@ -304,8 +279,8 @@ function unregister(
 }
 
 /**
- * A frame gone: its token serves no more, and what its origin stored (its
- * origin is its token's alone, so nothing will read it again) is cleared.
+ * What its origin stored is cleared: the origin is its token's alone, so
+ * nothing will read it again.
  */
 function forget(token: string, session: Electron.Session): void {
 	registered.delete(token);
@@ -318,7 +293,6 @@ function forget(token: string, session: Electron.Session): void {
 		});
 }
 
-/** One of the UI parts' files; what is not one is said with those there are. */
 async function part(token: string, name: string): Promise<Response> {
 	// One directory, no path in it: nothing of the app's beside it is served.
 	if (!/^[\w-]+(?:\.[\w-]+)+$/u.test(name))
@@ -341,14 +315,10 @@ async function part(token: string, name: string): Promise<Response> {
 	}
 }
 
-/**
- * The scheme's handler and the pages' channels.
- */
 export function installWebFrames(): void {
 	const { protocol } = electron;
-	// The Editor page's and a page host's: DevHub's own pages, so behind the
-	// one guard (`pageIpc.ts`) like every other call — a browser tab must
-	// not register a frame token, or the scheme would serve it.
+	// Behind the one guard (`pageIpc.ts`): a browser tab must not register a frame
+	// token, or the scheme would serve it.
 	answerCalls(pageIpc(), WEB_FRAME_CALLS, {
 		register: (page, token, theme) => {
 			if (registered.has(token))

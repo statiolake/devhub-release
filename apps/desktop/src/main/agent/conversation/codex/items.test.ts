@@ -1,5 +1,3 @@
-/** What an image Codex names by a URL is: its own bytes, or a place. */
-
 import { describe, expect, it } from "vitest";
 import { imageAtUrl, imageOfBytes } from "../../../../model/conversation.js";
 import { imageAt } from "./items.js";

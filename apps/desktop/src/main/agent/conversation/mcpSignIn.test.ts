@@ -1,18 +1,13 @@
 /**
- * The MCP sign-in runner against a fake `mcp login`: a shell script that
- * prints an authorization URL whose `redirect_uri` names a localhost port,
- * reads what is typed at its prompt, and ends the way the test says. The
- * machine is a fake too — its terminal a child process over pipes, its
- * forwards a record — so what is checked is what the runner asks of a
- * machine and what it shows, for an Agent on this Mac and on a host alike.
+ * The MCP sign-in runner against a fake `mcp login` on a fake machine, whose
+ * terminal is a child process over pipes and whose forwards are a record.
  */
 
 import { until } from "../../../model/waiting.testKit.js";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import type { McpSignIn } from "../../../model/conversation.js";
 import { portFailure } from "../../terminal/ports.js";
 import type { PtyLaunch, Pty } from "../../terminal/pty.js";
@@ -23,15 +18,15 @@ import {
 	type SignInMachine,
 } from "./mcpSignIn.js";
 import { Refusal } from "../../../model/refusal.js";
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
 const AUTHORIZE =
 	"https://auth.example.com/authorize?response_type=code&client_id=abc" +
 	"&redirect_uri=http%3A%2F%2Flocalhost%3A43117%2Fcallback&state=xyz";
 
 /**
- * `<program> mcp login <server>`, as far as the runner can tell: it says
- * what it was run as and with, prints the URL (in colour, as a CLI does),
- * waits for a line at its prompt, and ends with `$FAKE_EXIT`.
+ * It says what it was run as and with, prints the URL (in colour, as a CLI
+ * does), waits for a line at its prompt, and ends with `$FAKE_EXIT`.
  */
 const FAKE_CLI = `#!/bin/sh
 printf 'args=%s cwd=%s term=%s profile=%s\\n' "$*" "$(pwd)" "$TERM" "$PROFILE_VAR"
@@ -48,17 +43,12 @@ let folder: string;
 
 beforeAll(async () => {
 	// Real, so that the script's `pwd` names it the way it is written here.
-	bin = await realpath(await mkdtemp(join(tmpdir(), "devhub-mcp-login-")));
+	bin = makeTempDir("devhub-mcp-login-");
 	program = join(bin, "fake-cli");
 	folder = join(bin, "workspace");
 	await writeFile(program, FAKE_CLI, { mode: 0o700 });
 	await mkdir(folder);
 });
-afterAll(async () => {
-	await rm(bin, { recursive: true, force: true });
-});
-
-/** A terminal that is a child process over pipes: enough for a script that reads a line. */
 function pipePty(request: PtyLaunch): Pty {
 	const child = spawn(request.file, [...request.args], {
 		cwd: request.cwd,
@@ -94,10 +84,6 @@ interface Machine extends SignInMachine {
 	readonly closed: number[];
 }
 
-/**
- * The Agent's machine: this Mac (`to` undefined, nothing forwarded) or a host
- * (`to` its name), or one whose forward is refused.
- */
 function machine(
 	kind: "local" | "remote" | "refusing",
 	extra: Record<string, string> = {},
@@ -163,7 +149,6 @@ function run(
 	return { run: started, shown, reconnects };
 }
 
-/** Until the command has asked for the redirect URL. */
 const prompted = (shown: readonly McpSignIn[]) =>
 	until("the command prompts", () =>
 		shown.at(-1)?.output.includes("Paste the redirect URL"),

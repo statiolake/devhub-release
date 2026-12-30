@@ -1,14 +1,6 @@
 /**
- * Return on a question, wherever DevHub asks one (a dialog, a card in a
- * conversation, a question over a page): it takes the question's default
- * answer, and so does `field:submit`.
- *
- * - On a control that Return works by itself (a button, a list to choose
- *   from, a disclosure, a link) it is that control's.
- * - In a field of several lines Return is a new line, and only
- *   `field:submit` answers.
- * - Held down since before the question was here, or since what it answered,
- *   it answers nothing, on a button neither: a key answers once.
+ * Return on a question (`docs/design-language.md`, "The order of answers"): a
+ * key held down answers nothing, on a button neither.
  *
  * What the default answer is, and what a surface puts before it (an option
  * Return picks, the first moments a card is on screen), is the surface's.
@@ -22,9 +14,8 @@ import { isImeComposing } from "../../../model/ime";
 const ITS_OWN = "button, select, summary, a[href]";
 
 /**
- * What `event`, pressed with `target` having the keys, does to the question:
- * `answer` takes its default; `held` is taken and does nothing; undefined is
- * no answer, and is left to what has it.
+ * `answer` takes the question's default; `held` is taken and does nothing;
+ * undefined is left to what has `event`, with `target` having the keys.
  */
 export function answerKey(
   event: KeyboardEvent,

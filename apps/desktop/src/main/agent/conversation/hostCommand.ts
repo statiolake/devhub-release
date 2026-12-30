@@ -1,15 +1,12 @@
 /**
- * Where a GUI Agent's host keeps its files, and the session command that
- * starts it.
- *
- * The launch itself is `tmux.launchAgent`, unchanged: a GUI Agent's session is
- * created, marked, listed and killed exactly as a TUI Agent's is. What differs
- * is only the command handed to it, and this is the one place that composes
- * it.
+ * Where a GUI Agent's host keeps its files, and the one place that composes the
+ * session command that starts it. The launch itself is `tmux.launchAgent`: a
+ * GUI Agent's session is created, marked, listed and killed as every Agent's
+ * is.
  */
 
 import { PRIVATE_FILE } from "../../../model/atomicFile.js";
-import { type AgentId, isAgentId } from "../../../model/ids.js";
+import { type AgentId, isId } from "../../../model/ids.js";
 import {
 	type AgentProfile,
 	guiAgentKind,
@@ -42,13 +39,10 @@ import { listsSessions } from "./sessionReading.js";
 import { isIdSpelled } from "../../../model/idNames.js";
 
 /**
- * `<home>/.devhub/agents-<profile tag>`: one DevHub profile's host directories
- * on a machine.
- *
- * Per profile, like the `bin-<tag>` beside it, because two DevHubs — two
- * profiles on this Mac — reach the same home, and each accounts only for its
- * own Agents: a directory shared between them would be one whose every entry
- * the other profile's sweep takes for an Agent nobody has.
+ * Per profile, like the `bin-<tag>` beside it, because two DevHubs (two
+ * profiles on this Mac) reach the same home, and each accounts only for its own
+ * Agents: a directory shared between them would be one whose every entry the
+ * other profile's sweep takes for an Agent nobody has.
  */
 function agentsDirectory(home: string, profileTag: string): string {
 	if (!isProfileTag(profileTag)) {
@@ -60,11 +54,8 @@ function agentsDirectory(home: string, profileTag: string): string {
 }
 
 /**
- * `<home>/.devhub/agents-<profile tag>/<agentId>` on the Agent's machine.
- *
- * Beside `~/.devhub/terminal` and `~/.devhub/tmp`, which DevHub already keeps
- * on a far machine, and built from `Runtime.home()` on this one too, so there
- * is one rule for where a host's files are rather than one per machine.
+ * Built from `Runtime.home()` on this machine too, so there is one rule for
+ * where a host's files are rather than one per machine.
  */
 export function agentStateDirectory(
 	home: string,
@@ -82,7 +73,6 @@ export function agentStateDirectory(
 	return posix.join(agentsDirectory(home, profileTag), agentId);
 }
 
-/** One Agent's host directory on a machine, and the DevHub that made it. */
 export interface HostDirectory {
 	readonly agentId: AgentId;
 	/** Its owner id (`terminal/owner.ts`); undefined: it does not say. */
@@ -98,13 +88,11 @@ export interface AgentHostFiles {
 }
 
 /**
- * Where a host directory says whose it is. The profile tag in its path does
- * not: two Macs whose data folder has one path (the same person's) file
- * theirs in one place on a host.
+ * Where a host directory says whose it is. The profile tag in its path does not
+ * (`docs/agent-gui.md`, "The host, the journal, and restarts").
  */
 const HOST_OWNER = "owner";
 
-/** Say in the new host directory `directory` that it is `owner`'s. */
 export async function markHostOwner(
 	runtime: Pick<Runtime, "saveFile" | "names">,
 	directory: string,
@@ -119,12 +107,8 @@ export async function markHostOwner(
 }
 
 /**
- * Every GUI Agent host directory on a machine, whose each is, and the removal
- * of one.
- *
- * Only a name DevHub could have made is listed: anything else under
- * `agents/` is not a host directory, and DevHub does not remove what it did
- * not make.
+ * Only a name DevHub could have made is listed: DevHub does not remove what it
+ * did not make.
  */
 export async function agentHostFiles(
 	runtime: Runtime,
@@ -137,12 +121,10 @@ export async function agentHostFiles(
 	return {
 		async list() {
 			if ((await runtime.stat(root)) === "absent") return [];
-			// An Agent id DevHub mints is a canonical UUID, and nothing
-			// else here is a host directory of this profile's.
 			const ids = (await runtime.readdir(root))
 				.filter((entry) => entry.directory)
 				.map((entry) => entry.name)
-				.filter(isAgentId);
+				.filter(isId<AgentId>);
 			return Promise.all(
 				ids.map(async (agentId) => {
 					const said = await readText(
@@ -186,22 +168,17 @@ export async function seedJournal(
 }
 
 /**
- * The session command that runs `cli` under the host.
- *
- * `/bin/sh -c <script> devhub-agent-host <state dir> <cli argv…>`: the script
- * rides in argv, so there is nothing to install on any machine, and the CLI's
- * own argv follows it as positional words, so nothing in it is ever
- * re-parsed by a shell. The profile's environment is the session's, as it is
- * for a TUI Agent.
+ * The session command that runs `cli` under the host. The script rides in argv,
+ * so there is nothing to install on any machine, and the CLI's own argv follows
+ * it as positional words, so nothing in it is ever re-parsed by a shell.
  */
 export function hostSessionCommand(
 	stateDirectory: string,
 	cli: AgentSessionCommand,
 	/**
 	 * The files the CLI's secrets are placed in on the host's machine
-	 * (`profileProcess`, under the Agent's slot). The host reads and deletes
-	 * them before each start of its CLI (`SECRET_READER`), and DevHub places
-	 * them again before each, so a restart takes a key put in the store since.
+	 * (`profileProcess`, under the Agent's slot). `main/secrets/secretLaunch.ts`
+	 * says who places and reads them, and when.
 	 */
 	secrets: SecretLocations = {},
 ): AgentSessionCommand {
@@ -218,14 +195,11 @@ export function hostSessionCommand(
 
 /**
  * The CLI a GUI Agent's host runs: `profile`'s command in the structured mode
- * its adapter reads, on the session its record picks — or, given `session`,
- * on the one a rewind or a `/resume` picks in its place (`withSession`), which
- * is the whole argv the host starts it again with. Its environment is the
- * profile's as `profileProcess` made it (`started`), never the profile's own:
- * that is where a key given as plain text is refused.
+ * its adapter reads. Given `session`, it is the whole argv the host starts it
+ * again with, on the session a rewind or a `/resume` picks (`withSession`).
  *
- * Only the GUI kinds (`GUI_AGENT_KINDS`) can be GUI Agents — the domain refuses any other kind
- * a GUI presentation — so reaching another kind here is that rule broken.
+ * Its environment is the one `profileProcess` made (`started`), never the
+ * profile's own: that is where a key given as plain text is refused.
  */
 export function guiAgentCli(
 	profile: Pick<AgentProfile, "kind" | "command" | "args"> &
@@ -261,11 +235,10 @@ export function guiAgentCli(
 		case "cursor":
 			return cursorAcpCommand(cli);
 		case "acp":
-			// Any other ACP agent: the profile's command and arguments are the
-			// whole of how it is started on stdio (`agy acp`), and DevHub adds
-			// nothing to them. A key is never one of them: it is a variable
-			// from the profile's `secret_env`, read by the launch script. The
-			// session is named in the handshake, never on the command line.
+			// Any other ACP agent: the profile's command and arguments are the whole of
+			// how it is started on stdio (`agy acp`), and DevHub adds nothing to them. A
+			// key is a variable from the profile's `secret_env`, and the session is
+			// named in the handshake.
 			return cli;
 	}
 }

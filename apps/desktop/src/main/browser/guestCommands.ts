@@ -3,11 +3,10 @@
  * own `webContents` instead: never sent to the debugger, by any road (the
  * CLI's verbs, a script, a raw CDP client: `DebuggerMux`).
  *
- * A tab's page was a `<webview>` guest in the window's document when this
- * was measured (it is a view over the window now, `tabViews.ts`; the rule
- * is kept until measured otherwise), and two kinds of command sent to a guest's debugger act on the window's document
- * instead (measured, each page-domain method tried on a guest with DevHub's
- * document watched; every other kept to the guest):
+ * Measured on a `<webview>` guest, and kept, as `pagePress.ts` says. Two kinds
+ * of command sent to a guest's debugger act on the window's document instead
+ * (measured, each page-domain method tried on a guest with DevHub's document
+ * watched; every other kept to the guest):
  *
  * - **Keys and text.** Chromium sends a debugger's keyboard commands
  *   (`Input.dispatchKeyEvent`, `Input.insertText`) to the focused widget of
@@ -25,20 +24,23 @@
  * not know.
  */
 
+import { SENDS_THE_FORM_AGAIN } from "../../model/browserAnswerWords.js";
 import type { WebContentsDidStartNavigationEventParams } from "electron";
-import type { Modifier } from "../../model/browserVerbCards.js";
 import { Refusal } from "../../model/refusal.js";
 import { modifiersIn, TYPING_METHODS } from "./keys.js";
-import { electronKeyName } from "../../model/electronKeys.js";
+import { NEW_DOCUMENT_SCRIPTS } from "./policy.js";
+import {
+	ELECTRON_MODIFIERS,
+	electronKeyName,
+} from "../../model/electronKeys.js";
 import { typesCharacter } from "../../model/keyPress.js";
 
-/** The methods that never reach a guest's debugger. */
 export const GUEST_METHODS: ReadonlySet<string> = new Set([
 	...TYPING_METHODS,
 	"Page.reload",
 ]);
 
-/** What this needs of a tab's page: Electron's own input into it, and its reload. */
+/** Electron's own input into a page, and its reload. */
 export interface GuestPage {
 	reload(): void;
 	isLoadingMainFrame(): boolean;
@@ -56,18 +58,10 @@ export interface GuestPage {
 	delete(): void;
 }
 
-/** A command the page's own cannot say: refused, with why. */
+/** One the page's own input cannot say. */
 export class GuestRefusal extends Refusal {}
 
-/** Each modifier as Electron's input events name it. */
-const ELECTRON_MODIFIERS = {
-	Alt: "alt",
-	Control: "control",
-	Meta: "meta",
-	Shift: "shift",
-} as const satisfies Record<Modifier, string>;
-
-/** The editing commands a key event may carry, done by the page's own. */
+/** Those a key event may carry, done by the page's own. */
 const COMMANDS = {
 	selectAll: (page: GuestPage) => {
 		page.selectAll();
@@ -92,7 +86,7 @@ const COMMANDS = {
 	},
 } as const satisfies Record<string, (page: GuestPage) => void>;
 
-/** Electron's key code for a CDP key event, or `undefined` for none it names. */
+/** `undefined` for one it does not name. */
 function keyCodeOf(
 	params: Readonly<Record<string, unknown>>,
 ): string | undefined {
@@ -106,11 +100,7 @@ function keyCodeOf(
 	return electronKeyName(key);
 }
 
-/**
- * The input events one `Input.dispatchKeyEvent` is: a key down (with its
- * text, a `char`, as CDP's `keyDown` is), a raw key down, a `char`, or a
- * key up. Pure, for the tests.
- */
+/** The input events one `Input.dispatchKeyEvent` is. */
 export function keyEvents(
 	params: Readonly<Record<string, unknown>>,
 ): Electron.KeyboardInputEvent[] {
@@ -156,11 +146,11 @@ export function keyEvents(
 }
 
 /**
- * Read the page again, and answer whether it is. A page that is the answer to
- * a form is not: Chromium asks first whether to send the form again, a
- * question Electron does not have, and nothing happens. A page still loading
- * would be loading either way: then the reload has begun once the page goes, or
- * asks to stay, which it is given a moment for.
+ * Answers whether the page is read again. One that is the answer to a form is
+ * not: Chromium asks first whether to send the form again, a question Electron
+ * does not have, and nothing happens. A page still loading would be loading
+ * either way: then the reload has begun once the page goes, or asks to stay,
+ * which it is given a moment for.
  */
 export async function readAgain(
 	page: Pick<
@@ -203,11 +193,9 @@ export async function readAgain(
 /** How long a reload may take to begin: Chromium asks a page whether to stay for 1 s, and goes on. */
 const BEGINS_MS = 2_000;
 
-/** Why an Agent's reload of such a page is refused. */
-export const ANSWERS_A_FORM =
-	"このページはフォームを送信した答えなので、読み込み直していません (読み込み直すと、同じフォームがもう一度送信され、注文や登録が二重になることがあるため)。同じアドレスをフォームなしで開くなら `devhub --tell browser navigate <url>`、フォームをもう一度送るなら、その画面に戻って自分で送信してください。ページが変わっているかを見るだけなら snapshot で足ります。";
+export const ANSWERS_A_FORM = `このページはフォームを送信した答えなので、読み込み直していません (${SENDS_THE_FORM_AGAIN}るため)。同じアドレスをフォームなしで開くなら \`devhub --tell browser navigate <url>\`、フォームをもう一度送るなら、その画面に戻って自分で送信してください。ページが変わっているかを見るだけなら snapshot で足ります。`;
 
-/** Do one of `GUEST_METHODS` with the page's own; CDP's answer, `{}`. */
+/** One of `GUEST_METHODS`; answered as CDP does, `{}`. */
 export async function deliverToGuest(
 	page: GuestPage,
 	method: string,
@@ -216,7 +204,7 @@ export async function deliverToGuest(
 	if (method === "Page.reload") {
 		if (params["scriptToEvaluateOnLoad"] !== undefined)
 			throw new GuestRefusal(
-				"Page.reload の scriptToEvaluateOnLoad は使えない。スクリプトは Page.addScriptToEvaluateOnNewDocument で足す。",
+				`Page.reload の scriptToEvaluateOnLoad は使えない。${NEW_DOCUMENT_SCRIPTS}`,
 			);
 		if (!(await readAgain(page, params["ignoreCache"] === true)))
 			throw new GuestRefusal(ANSWERS_A_FORM);

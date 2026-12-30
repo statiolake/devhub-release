@@ -1,9 +1,3 @@
-/**
- * Visual `J gJ u U r p P * # <C-a> <C-x> g<C-a> g<C-x>` and the operators
- * that already act on selections (`> < = gq ~`), with N cursors too.
- * Visual `@` is in `macro.test.ts`.
- */
-
 import { describe, expect, it } from "vitest";
 import { vim } from "../vim.testKit";
 

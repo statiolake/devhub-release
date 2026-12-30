@@ -1,29 +1,21 @@
-/**
- * An Agent moved to another Claude account (`agent/claudeAccounts.ts`) and
- * then closed: what is read of its session is what it said there, not the
- * copy left in the account it came from. Real files, and the accounts as
- * `AgentBilling` wires them.
- */
+/** Real files, and the accounts as `AgentBilling` wires them. */
 
 import { hushed } from "../../model/console.testKit.js";
-import { anAgentProfileId } from "../../model/ids.testKit.js";
+import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 import {
 	appendFileSync,
 	existsSync,
 	mkdirSync,
-	mkdtempSync,
 	readFileSync,
-	realpathSync,
 	rmSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, sessionId } from "../../model/ids.js";
+import { agentProfileId, sessionId } from "../../model/ids.js";
 import {
 	claudeProjectName,
 	claudeProjects,
@@ -43,14 +35,15 @@ import { localRuntime } from "../runtime/registry.js";
 import { AgentHosts, type AgentHostsOptions } from "./agentHosts.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { billingIn, claudeProfile } from "./agentBilling.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 const SESSION = sessionId("11111111-2222-4333-8444-555555555555");
 
 let dir: string;
 let work: string;
 beforeEach(() => {
-	dir = realpathSync(mkdtempSync(join(tmpdir(), "devhub-moved-")));
+	dir = makeTempDir("devhub-moved-");
 	work = join(dir, "work");
 	mkdirSync(work);
 	hushed("log");
@@ -58,7 +51,6 @@ beforeEach(() => {
 afterEach(() => {
 	installSessionFolders(undefined);
 	vi.restoreAllMocks();
-	rmSync(dir, { recursive: true, force: true });
 });
 
 const profileOf = (id: string) =>
@@ -176,7 +168,7 @@ describe("the session of an Agent moved to another account and closed", () => {
 			SESSION,
 		);
 		expect(existsSync(fileIn("b", again))).toBe(true);
-		// Account a has room again: the Agent opened there starts on it.
+		// Account a has room again.
 		billing.claudeAccounts.reading("a", [
 			{
 				window: "7-day",
@@ -185,7 +177,7 @@ describe("the session of an Agent moved to another account and closed", () => {
 				resetsAt: Date.now() + 3_600_000,
 			},
 		]);
-		const reopened = agentId("550e8400-e29b-41d4-a716-4466554400a1");
+		const reopened = anAgentId("550e8400-e29b-41d4-a716-4466554400a1");
 		expect(
 			billing.claudeLaunchEnv(
 				{ agentId: reopened, profile: anAgentProfileId("a") },

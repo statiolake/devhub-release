@@ -1,7 +1,6 @@
 /**
- * What a browser tab's page is given (`pagePolicy.ts`), and how a page's
- * popup opens. The rules that need a real page — its view laid and
- * hidden, its keys, its debugger and screenshots — are held under Electron
+ * What needs a real page of these rules (its view laid and hidden, its keys,
+ * its debugger and screenshots) is held under Electron
  * (`test/browser/browser-under-electron.mjs`).
  */
 
@@ -29,17 +28,10 @@ describe("a tab's page", () => {
 		});
 	});
 
-	/**
-	 * Electron focuses a web contents on every navigation unless told not
-	 * to, which bypasses the document's focus rules: an Agent driving a tab
-	 * would take the keys from the terminal the person types in.
-	 */
 	it("never takes the keyboard by navigating", () => {
 		expect(guestPreferences(PRELOAD).focusOnNavigation).toBe(false);
 	});
 
-	// Throttled as the platform does it until an Agent holds the page:
-	// `agentHold.ts` lifts it then, and only then.
 	it("follows the platform's power saving until an Agent holds the page", () => {
 		expect(guestPreferences(PRELOAD).backgroundThrottling).toBeUndefined();
 	});

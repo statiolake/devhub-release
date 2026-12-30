@@ -1,25 +1,16 @@
-/** `session-meta.json`: written whole, read back at startup, moved aside when it does not read. */
-
 import { sessionId } from "../../../model/ids.js";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../../model/scratch.testKit.js";
+import { beforeEach, describe, expect, it } from "vitest";
 import { SessionMetaFile } from "./sessionMetaFile.js";
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
 let directory: string;
 let path: string;
 
 beforeEach(() => {
-	directory = makeScratchDir("session-meta");
+	directory = makeTempDir("session-meta-");
 	path = join(directory, "devhub", "session-meta.json");
-});
-
-afterEach(() => {
-	removeScratchDir(directory);
 });
 
 describe("session-meta.json", () => {
@@ -59,7 +50,6 @@ describe("session-meta.json", () => {
 		expect(
 			again.of({ cli: "codex", session: sessionId("c-1") }),
 		).toBeUndefined();
-		// Its metadata gone, the name a person gave stands.
 		again.remember({ kind: "claude", session: sessionId("c-1"), meta: {} });
 		expect(SessionMetaFile.load(path).index.records).toEqual([
 			{

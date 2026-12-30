@@ -1,7 +1,6 @@
 /**
- * Every key `settings.toml` takes, as the `/devhub-config` skill states it
- * (`main/agent/configSkill.ts`): what is declared of each (`SETTINGS_FILE`),
- * in the order the file is written.
+ * Every key `settings.toml` takes, as the `/devhub-config` skill states it, in
+ * the order the file is written.
  */
 
 import {
@@ -23,18 +22,14 @@ export interface ConfigKeyReference {
   /**
    * Its path: `a.b` a key, `a[].b` a key of each entry of the array of tables
    * `[[a]]`, `a.*.b` a key of a table whose name is the person's (a theme, an
-   * action id).
+   * extension).
    */
   readonly key: string;
-  /** Its TOML type and what it may be. */
   readonly type: string;
-  /** What it is without the key, as TOML; absent: unset (what that means is in `means`). */
   readonly default?: string;
-  /** One or two sentences. */
   readonly means: string;
   /** A value it may take, as TOML. */
   readonly example: string;
-  /** True of this machine only (a path, a program): check it after copying the file to another. */
   readonly machine?: true;
 }
 
@@ -46,17 +41,15 @@ export interface ConfigSectionReference extends Section {
 
 export const CONFIG_REFERENCE: readonly ConfigSectionReference[] =
   Object.entries(SETTINGS_FILE.keys).flatMap(([name, part]) =>
-    "schema" in part
+    part.kind === "setting"
       ? [{ header: "(top level)", keys: [settingReference([name], part)] }]
       : sectionsOf({ header: `[${name}]`, ...part }, part, [name]),
   );
 
-/** Every entry, in the order above. */
 export function configKeyReferences(): ConfigKeyReference[] {
   return CONFIG_REFERENCE.flatMap((section) => section.keys);
 }
 
-/** `T` with a header of its own. */
 type Headed<T> = T & Pick<ConfigSectionReference, "header">;
 
 /** The section of `one`, which is at `path`, and after it those of what is in it with a header of its own. */
@@ -87,13 +80,13 @@ function entriesOf(
   apart: (part: Headed<DeclaredKey>, path: KeyPath) => void,
 ): readonly ConfigKeyReference[] {
   if (isRefusedKey(one)) return [];
-  if ("schema" in one) return [settingReference(path, one)];
+  if (one.kind === "setting") return [settingReference(path, one)];
   if ("means" in one && one.means !== undefined)
     return [
       {
         key: keySaid(path),
         type: one.type ?? "table",
-        ...defaultReference("each" in one ? defaultOf(one) : undefined),
+        ...defaultReference(one.kind === "named" ? defaultOf(one) : undefined),
         means: one.means,
         example: renderValue(one.example as TomlValue),
       },
@@ -115,7 +108,6 @@ function keySaid(path: KeyPath): string {
   return path.join(".").replaceAll(`.${ANY_ENTRY}`, ANY_ENTRY);
 }
 
-/** The entry of the setting at `path`. */
 function settingReference(
   path: KeyPath,
   setting: ConfigSetting,
@@ -154,7 +146,6 @@ function valuesCalled({ row }: ConfigSetting): string | undefined {
     : `${called.map(([value, label]) => `${value}: ${label}`).join("、")}。`;
 }
 
-/** What a key is without being there, where that is a value. */
 function defaultReference(value: unknown): { readonly default?: string } {
   return value === undefined
     ? {}

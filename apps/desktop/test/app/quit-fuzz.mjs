@@ -1,6 +1,4 @@
-// Quitting DevHub while it is busy or still starting, at many moments: DevHub from this
-// checkout on the harness profile (`test/harness/app.mjs`: its own HOME, XDG
-// directories, tmux socket and user data, nothing of an enclosing tmux), some
+// Quitting DevHub while it is busy or still starting, at many moments: some
 // work started, and a quit at a moment the seed picks (`docs/process-model.md`,
 // "Quitting"). A run fails on:
 //   - an exception main did not catch, a rejection nobody handled, or a
@@ -42,19 +40,13 @@
 // moment is 0 to 6 s after the work was started (100 ms after a stage of the
 // start), which its generator picks, so a failure is reproduced by its seed:
 // `--first <seed> --seeds 1`. Every failure is printed with its stack; the
-// run exits 1 if there was one. `--keep` keeps every run's directory.
+// run exits 1 if there was one. `--keep` keeps every run's logs.
 import { START_STEPS, stepTrace } from "../../src/main/shell/startSteps.ts";
+import { makeSocketDir, removeTempDirs } from "../../src/model/temp.testKit.ts";
 import { seeded } from "../../src/model/random.testKit.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { execFileSync, spawn } from "node:child_process";
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import minimist from "minimist";
@@ -63,9 +55,15 @@ import {
   isRunning,
   signalProcess,
 } from "../../src/main/ownedProcess.testKit.ts";
-import { startApp, trustUnder } from "../harness/app.mjs";
-import { until, windowOf } from "../harness/drive.mjs";
-import { fakeClaudeIn, makeProfile } from "../harness/profile.mjs";
+import { keptFile, startApp, trustUnder } from "../harness/app.mjs";
+import { keepLogs, until, windowOf } from "../harness/drive.mjs";
+import { built, fakeClaudeIn, makeProfile } from "../harness/profile.mjs";
+
+const { KNOWN_SHELLS } = built("main/terminal/paneActivity");
+const { PTY_SESSION, sessionTarget } = built("main/pty/tmux/names");
+const { PTY_KIND_OPTION } = built("main/terminal/ptyWindows");
+const { STATE_FILE } = built("model/stateFile");
+const { TASKS_FILE } = built("model/tasksFile");
 
 const here = dirname(fileURLToPath(import.meta.url));
 const argv = minimist(process.argv.slice(2), {
@@ -86,39 +84,18 @@ const QUITS = ["term", "int", "twice", "hidden", "cli"];
 const EXIT_WITHIN_MS = 15_000;
 
 /**
- * `devhub <args>` without waiting: a request in flight when the quit comes.
- * `app.outstanding` counts this run's calls not yet answered.
+ * A request in flight when the quit comes. `app.outstanding` counts this run's
+ * calls not yet answered.
  */
-function cliAsync(app, args, cwd) {
+async function cliAsync(app, args, cwd) {
   app.outstanding = (app.outstanding ?? 0) + 1;
-  return new Promise((resolve) => {
-    const child = spawn(app.cliPath, args, {
-      cwd,
-      env: app.cliEnv,
-      timeout: 30_000,
-    });
-    let out = "";
-    let ended = false;
-    const done = (code) => {
-      if (ended) return;
-      ended = true;
-      app.outstanding -= 1;
-      resolve({ args, code, out: out.trim(), endedAt: Date.now() });
-    };
-    child.stdout.on("data", (d) => (out += d));
-    child.stderr.on("data", (d) => (out += d));
-    child.on("error", (error) => {
-      out += String(error);
-      done(-1);
-    });
-    child.on("close", done);
-  });
+  const { code, out, err } = await app.cliEnded(args, cwd);
+  app.outstanding -= 1;
+  return { args, code, out: `${out}${err}`.trim(), endedAt: Date.now() };
 }
 
-/** The fake GitHub, for the orchestrator's GitHub source (its README). */
 async function startFakeGitHub(root, seed) {
   const server = join(here, "..", "fakeGitHub", "server.mjs");
-  // From the seed, as everything else of a run is.
   const port = 18600 + (seed % 1000);
   const child = spawn(process.execPath, [server], {
     cwd: root,
@@ -158,9 +135,8 @@ async function startFakeGitHub(root, seed) {
 }
 
 /**
- * Starts the scenario's work. Resolves once the quit may come — for the
- * Orchestrator, once it is running, so the quit lands in its passes — with
- * the requests still in flight.
+ * Resolves once the quit may come (for the Orchestrator, once it is running, so
+ * the quit lands in its passes) with the requests still in flight.
  */
 async function startWork(scenario, app, paths, next) {
   const tell = (...args) =>
@@ -203,7 +179,6 @@ async function startWork(scenario, app, paths, next) {
       );
       inFlight.push(Promise.resolve(started));
       if (scenario === "github" && started.code === 0) {
-        // The quit lands among the polls: the first is waited for.
         const asked = await githubPolled(app, paths.workspaceA, 20_000);
         inFlight.push(
           Promise.resolve({
@@ -237,13 +212,11 @@ async function startWork(scenario, app, paths, next) {
       break;
     }
     case "terminal": {
-      // A Workspace's terminal, and a burst of output through it (a few
-      // seconds of it: long enough to be under way when the quit comes).
-      // The quit's delay counts from the burst running (`inFlight.ready`): a
-      // quit before it, while DevHub still makes the terminal, has nothing
-      // of the terminal's under way to prove anything about.
-      // The Workspace starts with nothing: its terminal, as the person
-      // starts one, once it is open.
+      // A few seconds of output through a Workspace's terminal: long enough to
+      // be under way when the quit comes. The quit's delay counts from the
+      // burst running (`inFlight.ready`): a quit before it, while DevHub still
+      // makes the terminal, has nothing of the terminal's under way to prove
+      // anything about.
       const opened = cliAsync(app, [paths.workspaceA], paths.workspaceA);
       inFlight.push(opened);
       inFlight.push(
@@ -258,15 +231,12 @@ async function startWork(scenario, app, paths, next) {
       const burst = (async () => {
         await opened;
         for (let i = 0; i < 60; i++) {
-          // The Workspace's terminal: a window of the PTY session, of kind
-          // terminal (an Agent's are its others).
           const pty = ptyWindows(app).find(
             (window) => window.kind === "terminal",
           )?.id;
           if (pty !== undefined) {
-            // Output until the quit, whenever it comes, from one process
-            // (a loop would have the shell in front between its rounds):
-            // the terminal is busy then, and `busyAtQuit` checks it is.
+            // Output until the quit, whenever it comes, from one process (a
+            // loop would have the shell in front between its rounds)
             app.tmux("send-keys", "-t", pty, "seq 1 1000000000", "Enter");
             for (let j = 0; j < 50; j++) {
               const command = app
@@ -278,7 +248,7 @@ async function startWork(scenario, app, paths, next) {
                   "#{pane_current_command}",
                 )
                 .trim();
-              if (!SHELLS.has(command))
+              if (!KNOWN_SHELLS.has(command))
                 return {
                   args: ["burst"],
                   code: 0,
@@ -309,9 +279,8 @@ async function startWork(scenario, app, paths, next) {
     }
     case "cli": {
       inFlight.push(cliAsync(app, [paths.workspaceA], paths.workspaceA));
-      // Four callers asking one after another until the quit is sent, so
-      // requests are under way whenever it comes, not only in the first
-      // half second.
+      // Until the quit is sent, so requests are under way whenever it comes,
+      // not only in the first half second.
       for (let i = 0; i < 4; i++)
         inFlight.push(
           (async () => {
@@ -334,9 +303,8 @@ async function startWork(scenario, app, paths, next) {
 }
 
 /**
- * The stages of a start a quit is sent at, in order (the steps of
- * `bootstrapShell.ts`, as `startupTrace.ts` marks them). Up
- * to the wait for the login shell, the shell is one that does not answer, so
+ * In order (the steps of `bootstrapShell.ts`, as `startupTrace.ts` marks them).
+ * Up to the wait for the login shell, the shell is one that does not answer, so
  * the quit is sure to find DevHub starting, whatever the machine is doing.
  */
 const HELD_STAGES = [
@@ -355,10 +323,9 @@ const LATE_STAGES = [
 ];
 const HELD_REFUSAL = "起動の途中で終了しました";
 
-/** The Workspaces and Agents of `state.json`, by their ids. */
 function rowsKept(userData) {
   const state = JSON.parse(
-    readFileSync(join(userData, "devhub", "state.json"), "utf8"),
+    readFileSync(keptFile(userData, STATE_FILE), "utf8"),
   );
   return state.workspaces
     .flatMap((workspace) => [
@@ -368,10 +335,7 @@ function rowsKept(userData) {
     .sort();
 }
 
-/**
- * A run before the one that is quit: a Workspace opened and an Agent started
- * in it, quit once both are on disk. Its Agent runs on, as after any quit.
- */
+/** Quit once what it made is on disk. Its Agent runs on, as after any quit. */
 async function runBefore(paths, options) {
   const app = await startApp(paths, options);
   try {
@@ -406,9 +370,8 @@ async function runBefore(paths, options) {
 }
 
 /**
- * A login shell that does not answer: bash's profile writes its shell's pid
- * and what it is running to `pids` and waits, deaf to SIGTERM as an
- * interactive shell is.
+ * bash's profile writes its shell's pid and what it is running to `pids` and
+ * waits, deaf to SIGTERM as an interactive shell is.
  */
 function holdLoginShell(paths, pids) {
   writeFileSync(
@@ -424,7 +387,6 @@ function holdLoginShell(paths, pids) {
   );
 }
 
-/** Waits for `stage` of the start on the app's log. */
 async function reached(app, logPath, stage) {
   const deadline = Date.now() + 60_000;
   while (!readFileSync(logPath, "utf8").includes(` ${stage}\n`)) {
@@ -434,7 +396,7 @@ async function reached(app, logPath, stage) {
   }
 }
 
-/** The windows of the app on the screen (Linux; elsewhere nobody can say). */
+/** Linux only: elsewhere nobody can say. */
 function windowsShown(app) {
   if (process.platform !== "linux") return [];
   try {
@@ -450,10 +412,6 @@ function windowsShown(app) {
   }
 }
 
-/**
- * Whether the Orchestrator's GitHub source has read the fake within
- * `withinMs`, as `devhub --tell orchestrator status` says it.
- */
 async function githubPolled(app, cwd, withinMs) {
   const until = Date.now() + withinMs;
   while (Date.now() < until) {
@@ -468,23 +426,17 @@ async function githubPolled(app, cwd, withinMs) {
   return false;
 }
 
-const SHELLS = new Set(["bash", "sh", "zsh", "fish", "dash"]);
-
-/**
- * What was under way at the quit, or undefined: a run that quits an idle
- * app proves nothing. `requests` are the `devhub` requests not yet answered.
- */
+/** `requests` are the `devhub` requests not yet answered. */
 function busyAtQuit(scenario, app, requests) {
   if (requests > 0) return `${requests} request(s) in flight`;
   const windows = ptyWindows(app);
   if (["agents", "orchestrator", "github"].includes(scenario)) {
-    // An Agent is a window of the PTY session, named by its id.
     const agent = windows.find((window) => window.kind !== "terminal");
     return agent === undefined ? undefined : `an Agent running (${agent.name})`;
   }
   if (scenario === "terminal") {
     for (const window of windows.filter((one) => one.kind === "terminal")) {
-      if (!SHELLS.has(window.command))
+      if (!KNOWN_SHELLS.has(window.command))
         return `the terminal running ${window.command}`;
     }
   }
@@ -492,9 +444,8 @@ function busyAtQuit(scenario, app, requests) {
 }
 
 /**
- * The PTY session's windows: one per PTY (`pty/tmux/names.ts`), each with
- * its kind (`@devhub-pty-kind`: agent, agent-host or terminal) and the
- * program in front. None when there is no server or no session.
+ * The PTY session's windows: one per PTY (`pty/tmux/names.ts`). None when there
+ * is no server or no session.
  */
 function ptyWindows(app) {
   let listing = "";
@@ -502,12 +453,12 @@ function ptyWindows(app) {
     listing = app.tmux(
       "list-windows",
       "-t",
-      "=devhub-pty",
+      sessionTarget(PTY_SESSION),
       "-F",
-      "#{window_id}\t#{window_name}\t#{@devhub-pty-kind}\t#{pane_current_command}",
+      `#{window_id}\t#{window_name}\t#{${PTY_KIND_OPTION}}\t#{pane_current_command}`,
     );
   } catch {
-    // no tmux server, or no PTY session yet: nothing runs there
+    // The session is not there (yet): no windows.
   }
   return listing
     .split("\n")
@@ -518,7 +469,6 @@ function ptyWindows(app) {
     });
 }
 
-/** Ask the app to quit the way `how` names. */
 async function quit(how, app, paths) {
   const send = (signal) => {
     if (!signalProcess(app.main, signal))
@@ -532,22 +482,17 @@ async function quit(how, app, paths) {
       send("SIGINT");
       return;
     case "twice":
-      // A second request while the first shutdown runs: Quit pressed again,
-      // or a signal on top of the menu's quit. Back to back, so the second
-      // is answered while the first's shutdown awaits its first write; that
-      // it joined is checked on the log (`joinedAgain`).
+      // Back to back, so the second is answered while the first's shutdown
+      // awaits its first write; that it joined is checked on the log.
       send("SIGTERM");
       send("SIGINT");
       return;
     case "hidden": {
-      // The window's close as a person closes it (it hides), then the quit.
       await closeWindow(app);
       send("SIGTERM");
       return;
     }
     case "cli":
-      // `devhub --tell` in flight, then the quit, as an Agent's request
-      // would be when a person quits.
       void cliAsync(
         app,
         ["--tell", "orchestrator", "status"],
@@ -561,11 +506,11 @@ async function quit(how, app, paths) {
 }
 
 /**
- * Close DevHub's window as a person does, and wait until it has hidden: on
- * Linux the window manager's close (`x-close.py`, Xvfb has none), on macOS
- * the File menu's close (System Events, which needs the Accessibility
- * permission). Not the page's own `window.close()`: Electron destroys the
- * window for that without asking it, so it neither hides nor tests a close.
+ * As a person does: on Linux the window manager's close (`x-close.py`, Xvfb has
+ * none), on macOS the File menu's close (System Events, which needs the
+ * Accessibility permission). Not the page's own `window.close()`: Electron
+ * destroys the window for that without asking it, so it neither hides nor tests
+ * a close.
  */
 async function closeWindow(app) {
   if (process.platform === "linux") {
@@ -589,9 +534,9 @@ async function closeWindow(app) {
 }
 
 /**
- * Waits for the window's first appearance. Its document says "visible" from
- * the start, before the window is shown (at its first paint), so where the
- * display can be asked, the window is to be there too.
+ * The document says "visible" from the start, before the window is shown (at
+ * its first paint), so where the display can be asked, the window is to be
+ * there too.
  */
 async function windowShown(app) {
   await until(
@@ -604,7 +549,6 @@ async function windowShown(app) {
   );
 }
 
-/** Waits for the app's process to end; its exit status, or undefined. */
 function exited(child, withinMs) {
   if (child.exitCode !== null || child.signalCode !== null)
     return Promise.resolve({ code: child.exitCode, signal: child.signalCode });
@@ -617,17 +561,8 @@ function exited(child, withinMs) {
   });
 }
 
-/**
- * Everything under the scratch root trusted, as Settings ▸ Trust would have it
- * after "Everything under …": an Agent there starts without asking.
- */
-function trustRoot(userData, root) {
-  trustUnder(userData, root);
-}
-
-/** The main log's lines from the shutdown on, which must have no ERROR. */
 function mainLog(userData) {
-  const log = join(userData, "logs", "devhub-main.log");
+  const log = built("main/diagnostics/mainLog").mainLogPath(userData);
   return existsSync(log) ? readFileSync(log, "utf8") : undefined;
 }
 
@@ -648,10 +583,8 @@ function shutdownErrors(userData, quits) {
     line.includes("[devhub] the test's error file"),
   );
   for (let i = from; i < lines.length; i++) {
-    // The quit's own warnings are said as warnings on purpose (DevHub
-    // leaves anyway), but each is what this test exists to catch: a
-    // shutdown past its deadline, effects left running, a change to the
-    // model after the state was written.
+    // The quit's own warnings are said as warnings on purpose (DevHub leaves
+    // anyway), but each is what this test exists to catch (the top names them).
     if (/^\S+ WARN \[devhub\] quit: /.test(lines[i])) errors.push(lines[i]);
     if (!/^\S+ ERROR /.test(lines[i])) continue;
     // The stack lines that follow belong to it.
@@ -663,14 +596,13 @@ function shutdownErrors(userData, quits) {
   return errors;
 }
 
-/** What `results` say was made and is not in DevHub's files after the exit. */
 function notKept(userData, results) {
   const read = (name) => {
-    const file = join(userData, "devhub", name);
+    const file = keptFile(userData, name);
     return existsSync(file) ? readFileSync(file, "utf8") : "";
   };
-  const tasks = read("orchestrator-tasks.json");
-  const state = read("state.json");
+  const tasks = read(TASKS_FILE);
+  const state = read(STATE_FILE);
   const lost = [];
   for (const one of results) {
     if (one.code !== 0) continue;
@@ -678,24 +610,20 @@ function notKept(userData, results) {
     if (first === "--tell" && rest[0] === "task" && rest[1] === "new") {
       const title = rest[rest.indexOf("--title") + 1];
       if (!tasks.includes(JSON.stringify(title)))
-        lost.push(
-          `task "${title}" was made, and is not in orchestrator-tasks.json`,
-        );
+        lost.push(`task "${title}" was made, and is not in ${TASKS_FILE}`);
     } else if (one.args.length === 1 && first.startsWith("/")) {
-      // `devhub <folder>`: the Workspace opened.
       if (!state.includes(JSON.stringify(first).slice(1, -1)))
         lost.push(
-          `the Workspace ${first} was opened, and is not in state.json`,
+          `the Workspace ${first} was opened, and is not in ${STATE_FILE}`,
         );
     }
   }
   return lost;
 }
 
-/** `state.json`'s `shutdown.clean`, or why it could not be read. */
 function shutdownClean(userData) {
-  const file = join(userData, "devhub", "state.json");
-  if (!existsSync(file)) return "no state.json";
+  const file = keptFile(userData, STATE_FILE);
+  if (!existsSync(file)) return `no ${STATE_FILE}`;
   try {
     return JSON.parse(readFileSync(file, "utf8")).shutdown?.clean;
   } catch (error) {
@@ -718,10 +646,10 @@ async function runSeed(seed) {
       : undefined;
   const held = stage !== undefined && HELD_STAGES.includes(stage);
   const delay = Math.floor(next() * (stage === undefined ? 6000 : 100));
-  const root = mkdtempSync(join(tmpdir(), "dh-quit-"));
+  const root = makeSocketDir();
   const paths = makeProfile(root);
-  // Made here, empty: the app appends to it, and a file gone at the end is
-  // a failure, not a pass (`diagnostics/mainErrors.ts`).
+  // Made here, empty: the app appends to it, and a file gone at the end is a
+  // failure, not a pass.
   const errorsFile = join(root, "main-errors.jsonl");
   writeFileSync(errorsFile, "");
   const bin = fakeClaudeIn(root);
@@ -736,7 +664,6 @@ async function runSeed(seed) {
     env.PATH = `${join(fake, "bin")}:${env.PATH}`;
     env.NODE_OPTIONS = `--require ${join(fake, "redirect.cjs")}`;
     env.FAKE_GITHUB_URL = github.url;
-    // The Workspace is the repository the Project's issues are in.
     execFileSync("git", ["init", "-q", paths.workspaceA]);
     execFileSync("git", [
       "-C",
@@ -762,7 +689,7 @@ async function runSeed(seed) {
       logPath,
       size: [1000, 700],
       env,
-      seed: (userData) => trustRoot(userData, root),
+      seed: (userData) => trustUnder(userData, root),
     };
     let inFlight = [];
     let kept;
@@ -780,7 +707,6 @@ async function runSeed(seed) {
         starting: true,
       });
       if (stage !== "main:ready") {
-        // Asked as soon as there is a socket to ask on: it waits for the start.
         await reached(app, logPath, stepTrace(START_STEPS.commands));
         inFlight = [
           cliAsync(app, ["--tell", "orchestrator", "status"], paths.workspaceA),
@@ -802,10 +728,8 @@ async function runSeed(seed) {
     const shownAtQuit = held ? windowsShown(app).length : 0;
     let shown = shownAtQuit;
     const quitAt = Date.now();
-    // The `cli` scenario's callers stop asking.
     app.quitSent = true;
     await quit(how, app, paths);
-    // Nothing comes up once a start is quit.
     const watch = held
       ? setInterval(() => {
           shown = Math.max(shown, windowsShown(app).length);
@@ -823,8 +747,6 @@ async function runSeed(seed) {
       failures.push(
         `exited with ${status.code ?? status.signal} ${Date.now() - quitAt} ms after the quit`,
       );
-    // A request answered before the quit must have worked: a scenario whose
-    // work was refused quits an idle app, and proves nothing.
     const settled = await Promise.race([
       Promise.allSettled(inFlight),
       sleep(5000).then(() => []),
@@ -866,19 +788,15 @@ async function runSeed(seed) {
         if (existsSync(file) && isRunning(identifyFromFile(file)))
           failures.push(`${file.split(".").at(-1)} of the login shell runs on`);
     }
-    // What a request was answered as done is on disk after the exit: every
-    // task made (the task store, written through once the Orchestrator is
-    // disposed) and every Workspace opened (`state.json`, written after the
-    // effects under way ended).
+    // The task store is written through once the Orchestrator is disposed,
+    // `state.json` after the effects under way ended.
     if (status !== undefined) failures.push(...notKept(app.userData, results));
-    // The second quit joined the shutdown under way (`answerQuits`).
     if (
       how === "twice" &&
       !/asked again while shutting down/.test(mainLog(app.userData) ?? "")
     )
       failures.push("the second quit did not join the shutdown under way");
-    // The shutdown's purpose: the next launch finds the state written and the
-    // quit a clean one, not a crash to recover from.
+    // Not a crash for the next launch to recover from.
     if (status !== undefined) {
       const clean = shutdownClean(app.userData);
       if (clean !== true)
@@ -907,22 +825,25 @@ async function runSeed(seed) {
       );
     }
   }
-  if (failures.length === 0 && !argv.keep)
-    rmSync(root, { recursive: true, force: true });
-  return { label, failures, root };
+  const kept =
+    failures.length > 0 || argv.keep
+      ? keepLogs(root, `quit-fuzz-${String(seed)}`)
+      : undefined;
+  removeTempDirs();
+  return { label, failures, kept };
 }
 
 let failed = 0;
 const first = Number(argv.first);
 for (let i = 0; i < Number(argv.seeds); i++) {
   const seed = first + i * Number(argv.stride);
-  const { label, failures, root } = await runSeed(seed);
+  const { label, failures, kept } = await runSeed(seed);
   if (failures.length === 0) {
     console.log(`ok   ${label}`);
     continue;
   }
   failed += 1;
-  console.log(`FAIL ${label} (kept in ${root})`);
+  console.log(`FAIL ${label} (its logs: ${kept})`);
   for (const failure of failures)
     console.log(`  ${failure.replaceAll("\n", "\n    ")}`);
 }

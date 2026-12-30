@@ -1,14 +1,11 @@
-/**
- * An Agent's PTY against a real tmux: what it is started with, what is read of
- * it, and how it ends, here and on another machine.
- */
+/** An Agent's PTY against a real tmux, here and on another machine. */
 
 import { OWNER } from "../../src/main/terminal/tmux.testKit.js";
 import { overriding } from "../../src/model/overriding.testKit.js";
 import {
   anAgentId,
   aWorkspaceId,
-  aPageId,
+  aPtyId,
 } from "../../src/model/ids.testKit.js";
 import { needs } from "../../src/model/needs.testKit.js";
 import { machineOfHost } from "../../src/model/machineId.js";
@@ -22,6 +19,7 @@ import { tmuxPtyServers } from "../../src/main/pty/tmux/tmuxPtyServer";
 import { localRuntime } from "../../src/main/runtime/registry";
 import { ptyWindowTarget } from "../../src/main/terminal/ptyWindows";
 import {
+  SLEEPER,
   tmuxRead,
   stopFixtures,
   type Fixture,
@@ -51,16 +49,8 @@ import { pidRunning } from "../../src/main/ownedProcess.testKit.js";
 afterEach(stopFixtures);
 
 /**
- * What DevHub puts on a machine that is not the one it runs on.
- *
- * Live against the NAS, a `New Agent` on an ssh Workspace failed every time
- * with "terminal runtime conflict", and the host's tmux held exactly one
- * session: `scratch`. Two facts in one screenshot — the Agent's session was
- * never created there, and a session that belongs to the app was.
- *
- * The machine here is this one wearing an `ssh:` id, because that id is the
- * whole of what the adapter branches on. A real host would prove the same
- * thing over a slower wire.
+ * The machine here is this one wearing an `ssh:` id, which is the whole of what
+ * the adapter branches on.
  */
 describe(
   "a machine that is not this one",
@@ -77,11 +67,7 @@ describe(
         .split("\n")
         .filter((line) => line.length > 0);
 
-    // Scratch is the app's own terminal and the app runs on one machine. On a
-    // host it is a session nothing will ever attach to, in a directory chosen
-    // here, held for the life of that server.
-    // A server, here or on a host, is the PTY server: the PTY session is
-    // the one session on it.
+    // Scratch is the app's own terminal, and the app runs on one machine.
     it("brings a server up with the PTY session alone on it", async () => {
       const test = remoteFixture("remote-scratch");
       mkdirSync(join(test.home, "api"), { recursive: true });
@@ -89,15 +75,13 @@ describe(
       await launchAgent(
         test.runtime,
         { machine: REMOTE, ...FIRST_PTY, root },
-        { file: "/bin/sh", args: ["-c", "exec sleep 600"], env: {} },
+        SLEEPER,
       );
       expect(sessionNames(test.socket)).toEqual([PTY_SESSION]);
     });
 
-    // The launch creates the PTY and the view finds it. When the launch did
-    // not happen, the view is what reported the trouble — a missing PTY
-    // means the Agent ended — so a create that never ran arrived as a
-    // conflict on a host where nothing was in conflict.
+    // The look a view takes before it shows the Agent must find the PTY the
+    // launch made: a missing one means to it that the Agent ended.
     it("creates an Agent's PTY there, and then finds it to show", async () => {
       const test = remoteFixture("remote-agent");
       mkdirSync(join(test.home, "api"), { recursive: true });
@@ -120,13 +104,10 @@ describe(
         runs: "cli",
       });
 
-      // The server is brought up with the PTY session alone.
       expect(sessionNames(test.socket)).toEqual([PTY_SESSION]);
       expect((await sessions.list(REMOTE)).map((one) => one.agentId)).toEqual([
         agentId,
       ]);
-      // The look a view takes before it shows the Agent, which is what
-      // failed live: it must find the PTY the launch made.
       expect((await test.runtime.ptyList()).map((one) => one.id)).toEqual([
         agentId,
       ]);
@@ -168,23 +149,19 @@ describe(
       };
       expect(await live()).toEqual([...agentIds].sort());
 
-      // An Agent DevHub still knows about whose PTY is gone — a kill from
-      // another terminal, a server restarted underneath it. The listing is
-      // the truth about which PTYs exist, and the only thing that says this
-      // Agent has ended.
+      // Killed from another terminal: the listing is the only thing that says
+      // this Agent has ended.
       tmuxOutside(test.socket, [
         "kill-window",
         "-t",
-        ptyWindowTarget(aPageId(agentIds[1] as string)),
+        ptyWindowTarget(aPtyId(agentIds[1] as string)),
       ]);
       expect(await live()).toEqual([agentIds[0], agentIds[2]].sort());
     });
 
     /**
-     * An Agent belongs to a Workspace, so an Agent's pane is that Workspace's
-     * window — and it is also the Agent's own pane, which is what lets an open
-     * from it land *beside* the Agent. So the origin says both: the window in
-     * the second field, the Agent in the third.
+     * The pane is its Workspace's window and also the Agent's own, so that an
+     * open from it lands beside the Agent.
      */
     it("gives an Agent's PTY its Workspace's window and its own id", async () => {
       const test = fixture("origin-agent");
@@ -209,11 +186,7 @@ describe(
       expect(await paneWrote(origin)).toBe(`local\t${workspaceId}\t${agentId}`);
     });
 
-    /**
-     * The pane's process is the Agent's command itself — where a Continue in
-     * GUI looks for the CLI's session — and it is read with the Agent id the
-     * session carries.
-     */
+    /** Where a Continue in GUI looks for the CLI's session. */
     it("names the pid of an Agent's command, and only for that Agent", async () => {
       const test = fixture("agent-pane-pid");
       const workspaceId = aWorkspaceId("00000000-0000-4000-8000-0000000000a4");
@@ -251,11 +224,7 @@ describe(
     });
 
     /**
-     * Stop takes everything the Agent started with it. tmux's hang-up reaches
-     * the pane's process group; a background process that ignores it (as a
-     * tool's detached shell or an MCP server in a group of its own never even
-     * gets it) outlived the Agent, re-parented to init, holding its memory
-     * for as long as the machine stayed up.
+     * The hang-up reaches the pane's process group alone (`processTree.ts`).
      */
     it("stops what an Agent's command started along with its session, even what ignores the hang-up and SIGTERM", async () => {
       const test = fixture("agent-tree");
@@ -292,13 +261,10 @@ describe(
       expect(pidRunning(child)).toBe(false);
     }, 20_000);
 
-    /**
-     * The program can end by itself while DevHub ends its PTY, and takes the
-     * window with it: the close is done, and what it had started is stopped.
-     */
+    /** The program's end takes the window with it. */
     it.each([
       { when: "before its processes are read", at: "devhub-tree", left: true },
-      { when: "once its window is to go", at: "kill-pane", left: false },
+      { when: "once its window is to go", at: "kill-window", left: false },
     ])(
       "closes an Agent whose program ends $when",
       async ({ at, left }) => {
@@ -312,7 +278,7 @@ describe(
                 tmuxOutside(test.socket, [
                   "kill-window",
                   "-t",
-                  ptyWindowTarget(agentId),
+                  ptyWindowTarget(aPtyId(agentId)),
                 ]);
                 const pid = Number(readFileSync(programFile, "utf8"));
                 for (let tries = 0; tries < 250 && pidRunning(pid); tries += 1)
@@ -363,11 +329,7 @@ describe(
       20_000,
     );
 
-    /**
-     * Restart Session for a terminal Agent: the pane's process is replaced by
-     * the command given, in the same window and pane, with the profile's
-     * variables — and only for the PTY that is this Agent's Workspace's.
-     */
+    /** Restart Session for a terminal Agent. */
     it("respawns an Agent's command in its own pane, keeping the window", async () => {
       const test = fixture("agent-respawn");
       const workspaceId = aWorkspaceId("00000000-0000-4000-8000-0000000000a6");
@@ -386,7 +348,7 @@ describe(
         workspaceId,
       };
       const before = await agentPid(test.runtime, record);
-      const paneBefore = paneId(test.socket, ptyWindowTarget(agentId));
+      const paneBefore = paneId(test.socket, ptyWindowTarget(aPtyId(agentId)));
 
       await respawnAgent(test.runtime, target, {
         file: "/bin/sh",
@@ -402,9 +364,13 @@ describe(
       await expect
         .poll(() => readFileSync(pidFile, "utf8").trim())
         .toBe(`${String(after)} again`);
-      expect(paneId(test.socket, ptyWindowTarget(agentId))).toBe(paneBefore);
+      expect(paneId(test.socket, ptyWindowTarget(aPtyId(agentId)))).toBe(
+        paneBefore,
+      );
       expect(
-        (await listAgents(test.runtime)).filter((one) => one.id === agentId),
+        (await listAgents(test.runtime)).filter(
+          (one) => one.id === aPtyId(agentId),
+        ),
       ).toHaveLength(1);
       await expect(
         respawnAgent(
@@ -419,11 +385,7 @@ describe(
       expect(await agentPid(test.runtime, record)).toBe(after);
     });
 
-    /**
-     * A second start under an id that is running is refused before anything
-     * is made for it — no window, no script: DevHub never takes a PTY over
-     * by its id, and the one running is left as it is.
-     */
+    /** DevHub never takes a PTY over by its id. */
     it("calls an Agent id already running a conflict, before anything is made", async () => {
       const test = fixture("agent-taken");
       const target = {
@@ -450,7 +412,6 @@ describe(
       expect(await listAgents(test.runtime)).toHaveLength(1);
     });
 
-    /** An Agent profile's own variables sit beside the origin, never over it. */
     it("does not let an Agent profile's environment take the origin's name", async () => {
       const test = fixture("origin-agent-env");
       const workspaceId = aWorkspaceId("00000000-0000-4000-8000-0000000000a3");
@@ -474,10 +435,6 @@ describe(
       );
     });
 
-    /**
-     * The property this whole transport exists for: an Agent's session ends
-     * exactly when its command does, and nothing has to be told about it.
-     */
     it("ends an Agent session when the Agent's own command exits", async () => {
       const test = fixture("agentexit");
       const sessions = new AgentSessions(
@@ -491,8 +448,6 @@ describe(
         agentId,
         workspaceId,
         root: test.home,
-        // `sleep` stands in for an agent CLI: a real command, run directly
-        // as the session command, that ends on its own.
         command: { file: "/bin/sh", args: ["-c", "sleep 30"], env: {} },
         runs: "cli",
       });
@@ -501,7 +456,7 @@ describe(
         { agentId, workspaceId, runs: "cli", title: "" },
       ]);
       const window = (await listAgents(test.runtime)).find(
-        (candidate) => candidate.id === agentId,
+        (candidate) => candidate.id === aPtyId(agentId),
       );
       expect(window).toMatchObject({
         owner: OWNER,
@@ -509,19 +464,18 @@ describe(
         kind: "agent",
       });
 
-      // Kill the Agent's process, not its window. tmux takes the window
-      // with it, and the next list is the only signal the row needs. C-c
-      // is a signal only once the command has the pane's terminal as its
-      // own (tmux names it then): typed before, on a loaded machine, it was
-      // input nobody read, and the command ran on.
-      await untilRunning(test.socket, ptyWindowTarget(agentId), [
+      // The Agent's process, not its window. C-c is a signal only once the
+      // command has the pane's terminal as its own (tmux names it then): typed
+      // before, on a loaded machine, it is input nobody reads, and the command
+      // runs on.
+      await untilRunning(test.socket, ptyWindowTarget(aPtyId(agentId)), [
         "sh",
         "sleep",
       ]);
       tmuxOutside(test.socket, [
         "send-keys",
         "-t",
-        ptyWindowTarget(agentId),
+        ptyWindowTarget(aPtyId(agentId)),
         "C-c",
       ]);
       await untilGone(sessions, agentId);
@@ -554,7 +508,6 @@ describe(
       });
       expect(await paneWrote(marker)).toBe("carried");
 
-      // Terminating is the exact-record kill, and it takes the pane with it.
       await sessions.terminate({ machine: THIS_MACHINE, agentId });
       expect(await sessions.list(THIS_MACHINE)).toEqual([]);
     });
@@ -573,7 +526,7 @@ describe(
         agentId,
         workspaceId,
         root: test.home,
-        // Set an OSC 2 title, then stay alive.
+        // An OSC 2 title.
         command: {
           file: "/bin/sh",
           args: ["-c", "printf '\\033]2;a title\\007'; sleep 30"],
@@ -601,12 +554,8 @@ describe(
     });
 
     /**
-     * An Agent's pane starts with nothing in its title.
-     *
-     * The whole of "has this Agent said anything?" rests on this: tmux gives a
-     * new pane the host name, and if that were left there DevHub would have to
-     * guess which titles were the Agent's own. It is blanked at creation, so
-     * an empty title means silence and anything else is the Agent speaking.
+     * tmux gives a new pane the host name, and an empty title has to mean that
+     * the Agent has said nothing.
      */
     it("gives an Agent a blank pane title", async () => {
       const test = fixture("panetitle");
@@ -624,7 +573,7 @@ describe(
         runs: "cli",
       });
 
-      expect(paneTitle(test.socket, ptyWindowTarget(agentId))).toBe("");
+      expect(paneTitle(test.socket, ptyWindowTarget(aPtyId(agentId)))).toBe("");
     });
   },
 );

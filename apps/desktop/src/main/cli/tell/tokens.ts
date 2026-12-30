@@ -1,17 +1,7 @@
 /**
- * `devhub --tell usage --by agent|task|workspace|role|model [--since …]
- * [--until …] [--cache raw|weighted]`: who used how many tokens, as the Task
- * Manager's Tokens tab adds them up (`model/tokenReport.ts`). Any of those
- * flags (or `--tokens`) asks for tokens; `usage` alone is still the plan
- * limits (`usage.ts`).
- *
- * `--since`: `window` (Claude's current 5-hour window, the default), `today`,
- * `week` (Claude's weekly window), `7d`, a duration back from now (`90m`,
- * `12h`, `3d`), or a date and time (`2026-11-12`, `2026-11-12T09:00`).
- *
- * Text is a table, one row per Agent (task, …), heaviest first, its
- * subagents or Agents indented under it, and the total — every request once,
- * not the rows added up. `--json` is `TokensJson`.
+ * `devhub --tell usage --by …` (`docs/token-manager.md`): who used how many
+ * tokens, as the Task Manager's Tokens tab adds them up
+ * (`model/tokenReport.ts`).
  */
 
 import { clamp } from "../../../model/clamp.js";
@@ -55,7 +45,6 @@ const NAMED: Readonly<Record<string, Exclude<TokenRangeKind, "custom">>> = {
 	"7d": "days7",
 };
 
-/** `--since`'s value, or undefined: not one. */
 export function parseSince(value: string): TokenSince | undefined {
 	const named = NAMED[value.toLowerCase()];
 	if (named !== undefined) return { range: named };
@@ -65,7 +54,6 @@ export function parseSince(value: string): TokenSince | undefined {
 	return at === undefined ? undefined : { at };
 }
 
-/** A row as `--json` writes it: its words said. */
 export type TokenRowJson = Omit<TokenRow, "label" | "detail" | "children"> & {
 	readonly label: string;
 	readonly detail?: string;
@@ -80,10 +68,8 @@ export type TokensJson = Omit<TokenReport, "range" | "rows"> & {
 	};
 	readonly rows: readonly TokenRowJson[];
 	readonly schema: 1;
-	/** The view the text was in: what `--cache` said. */
 	readonly cache: TokenView;
 	readonly rangeIso: { readonly from: string; readonly to: string };
-	/** Always: the cost is an estimate at list price. */
 	readonly costNote: string;
 };
 
@@ -136,7 +122,6 @@ function nameOf(row: TokenRow): string {
 	return `${english(row.label)}${row.detail === undefined ? "" : ` (${english(row.detail)})`}${row.kind === "agent" ? models : ""}`;
 }
 
-/** The report as a table. */
 export function tokensText(
 	report: TokenReport,
 	cache: TokenView,

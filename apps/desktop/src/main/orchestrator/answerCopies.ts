@@ -1,11 +1,13 @@
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
-import { escalationRef } from "../../model/raised.js";
-import type { TaskId, EscalationId } from "../../model/orchestrationIds.js";
-import type { Escalation, LeaderCopy } from "../../model/escalations.js";
+import type { TaskId, EscalationId } from "../../model/ids.js";
+import type {
+	Escalation,
+	LeaderCopy,
+	PersonWords,
+} from "../../model/escalations.js";
 import { NetworkWatch } from "./networkWatch.js";
 import type { TaskStore } from "./taskStore.js";
 import { leaderCopyText } from "./eventWords.js";
-import type { PersonWords } from "../../model/escalations.js";
 import { injected } from "../../model/injectedTexts.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { LeaderMemory } from "./leaderMemoryKeeper.js";
@@ -14,45 +16,33 @@ const NOT_READ = "(読めなかった)";
 
 export interface AnswerCopiesPorts
 	extends Pick<OrchestratorLoop, "now" | "leader"> {
-	/** What the service was handed. */
 	readonly host: Pick<OrchestratorServicePorts, "log">;
 	readonly store: Pick<
 		TaskStore,
-		"closed" | "escalation" | "escalations" | "setLeaderCopy" | "setLeaderTold"
+		| "escalationMark"
+		| "escalationNumber"
+		| "taskNumber"
+		| "closed"
+		| "escalation"
+		| "escalations"
+		| "setLeaderCopy"
+		| "setLeaderTold"
 	>;
 	readonly network: NetworkWatch;
 	readonly memory: LeaderMemory;
 }
 
 /**
- * The main leader's copy of the person's answers (`docs/orchestrator.md`,
- * "What reaches the main leader"): each answer reaches it once, and is owed
- * until it does.
+ * The main leader's copy of the person's answers (`docs/orchestrator.md`, "What
+ * reaches the main leader").
  */
 export class AnswerCopies {
 	constructor(private readonly ports: AnswerCopiesPorts) {}
 
 	/**
-	 * The main leader told the master's answer to escalation `id` — the one
-	 * thing DevHub writes into its context on its own (docs/orchestrator.md,
-	 * "What reaches the main leader"; the forks' reports are gone), in one
-	 * message: who acts on the answer (`who`), the screener's summary of the
-	 * escalation, made in the same reply as its verdict
-	 * (`Escalation.summary`), and below it,
-	 * marked as the master's own, their words as they wrote them
-	 * (`answerQuote`) — the question is never read without its answer.
-	 * Never when the main leader has the
-	 * answer already — it carried the delivery itself
-	 * (`leaderHasAnswer`), or the copy went before (a restart, the answer
-	 * said again to another leader turn): each agent gets the answer once
-	 * (`Escalation.leaderTold`). No main
-	 * leader: nothing (the answer is on its task).
-	 *
-	 * **Owed until delivered**: the copy is recorded on the escalation first
-	 * (`Escalation.leaderCopy`, in the tasks file), and cleared the moment
-	 * it is written to the main leader (`#sendLeaderCopy`, which records
-	 * `leaderTold`); one with no main leader to take it is delivered by the
-	 * first pass that has one (`sendOwedCopies`).
+	 * The main leader told the master's answer to escalation `id`: the one thing
+	 * DevHub writes into its context on its own. Owed until delivered
+	 * (`sendOwedCopies`).
 	 */
 	tellAnswered(
 		id: EscalationId,
@@ -65,7 +55,7 @@ export class AnswerCopies {
 		const store = this.ports.store;
 		if (this.#leaderTold(id) !== undefined) {
 			this.ports.host.log(
-				`[devhub] ${escalationRef(id)}: the main leader has the answer already: no copy again`,
+				`[devhub] ${this.ports.store.escalationMark(id)}: the main leader has the answer already: no copy again`,
 			);
 			return;
 		}
@@ -73,7 +63,7 @@ export class AnswerCopies {
 			// Answered, it left the store for the archive already: delivered
 			// from there, with nowhere to keep it owed — the log says so.
 			this.ports.host.log(
-				`[devhub] ${escalationRef(id)}: the answer's copy for the main leader is not kept owed: the escalation is in the archive`,
+				`[devhub] ${this.ports.store.escalationMark(id)}: the answer's copy for the main leader is not kept owed: the escalation is in the archive`,
 			);
 			this.#sendLeaderCopy(id, copy, taskId);
 			return;
@@ -85,44 +75,35 @@ export class AnswerCopies {
 		this.#sendLeaderCopy(id, copy);
 	}
 
-	/**
-	 * When the main leader got the master's answer to escalation `id`
-	 * (`Escalation.leaderTold`): from the store, else from its record in
-	 * the archive. Undefined: not yet.
-	 */
+	/** From the store, else from its record in the archive. Undefined: not yet. */
 	#leaderTold(id: EscalationId): number | undefined {
 		return this.#escalation(id)?.leaderTold;
 	}
 
-	/** Escalation `id`, open or closed; one whose record does not read is not there. */
+	/** Open or closed; one whose record does not read is not there. */
 	#escalation(id: EscalationId): Escalation | undefined {
 		const store = this.ports.store;
 		const open = store.escalation(id);
 		if (open !== undefined) return open;
 		const closed = store.closed({ kind: "escalation", id });
-		return closed?.kind === "escalation" ? closed.was : undefined;
+		return closed?.was;
 	}
 
 	/**
-	 * The main leader carries the answer to escalation `id` itself: it gets
-	 * the answer in that delivery, so no copy goes to it — one owed is
-	 * dropped, and none is sent later (`Escalation.leaderTold`).
+	 * The main leader carries the answer itself: no copy goes to it, and one owed
+	 * is dropped.
 	 */
 	leaderHasAnswer(id: EscalationId): void {
 		const store = this.ports.store;
 		const found = store.escalation(id);
-		if (found === undefined || found.leaderTold !== undefined) return;
-		store.setLeaderTold(id, this.ports.now());
+		if (found === undefined || !store.setLeaderTold(id, this.ports.now()))
+			return;
 		this.ports.host.log(
-			`[devhub] ${escalationRef(id)}: the main leader carries the answer itself: no copy${found.leaderCopy === undefined ? "" : " (the owed one dropped)"}`,
+			`[devhub] ${this.ports.store.escalationMark(id)}: the main leader carries the answer itself: no copy${found.leaderCopy === undefined ? "" : " (the owed one dropped)"}`,
 		);
 	}
 
-	/**
-	 * Every answer's copy the main leader is still owed (`Escalation.leaderCopy`),
-	 * sent: what a restart cut off, or what waited for a main leader. Each
-	 * pass; nothing while there is none.
-	 */
+	/** What a restart cut off, or what waited for a main leader. Each pass. */
 	sendOwedCopies(): void {
 		if (this.ports.leader() === undefined || this.ports.network.away) return;
 		for (const one of this.ports.store.escalations())
@@ -131,15 +112,8 @@ export class AnswerCopies {
 	}
 
 	/**
-	 * Escalation `id`'s answer copy `copy` written to the main leader of the
-	 * moment as one message (`leaderCopyText`), then no longer owed. Its head
-	 * is the screener's summary (`Escalation.summary`); with none (no
-	 * screener, it failed, a record from before it summarised, not a
-	 * member's, the escalation unreadable) the escalation's own title and
-	 * body go in its place, with no preface: the log alone says why (the
-	 * original is the fuller text; the screener only saves the leader's
-	 * context) — never dropped.
-	 * The main leader gone: it stays owed, for the next one.
+	 * With no summary by the screener, the log alone says why. The main leader
+	 * gone: it stays owed, for the next one.
 	 */
 	#sendLeaderCopy(id: EscalationId, copy: LeaderCopy, taskId?: TaskId): void {
 		const store = this.ports.store;
@@ -149,12 +123,15 @@ export class AnswerCopies {
 		const owedNow = store.escalation(id)?.leaderCopy;
 		if (router === undefined) {
 			this.ports.host.log(
-				`[devhub] ${escalationRef(id)}: no main leader to take the answer's copy${owedNow === undefined ? "" : ": kept owed for the next one"}`,
+				`[devhub] ${this.ports.store.escalationMark(id)}: no main leader to take the answer's copy${owedNow === undefined ? "" : ": kept owed for the next one"}`,
 			);
 			return;
 		}
 		const sent = owedNow ?? copy;
-		const task = String(escalation?.taskId ?? taskId ?? "?");
+		const number = store.escalationNumber(id);
+		if (number === undefined) return;
+		const about = escalation?.taskId ?? taskId;
+		const task = String((about && store.taskNumber(about)) ?? "?");
 		const why =
 			escalation === undefined
 				? "エスカレーションを読めなかった"
@@ -167,18 +144,18 @@ export class AnswerCopies {
 							: "スクリーナーの要約が記録にない";
 		if (why !== undefined)
 			this.ports.host.log(
-				`[devhub] ${escalationRef(id)}: no summary for the main leader (${why}): the escalation's own title and body go in its place`,
+				`[devhub] ${this.ports.store.escalationMark(id)}: no summary for the main leader (${why}): the escalation's own title and body go in its place`,
 			);
-		const about =
+		const head =
 			why === undefined
 				? injected("answered_summary", {
-						ID: String(id),
+						ID: String(number),
 						TASK: task,
 						SUMMARY: escalation?.summary ?? "",
 						WHO: sent.who,
 					})
 				: injected("answered_unsummarized", {
-						ID: String(id),
+						ID: String(number),
 						TASK: task,
 						WHO: sent.who,
 						TITLE: escalation?.title ?? NOT_READ,
@@ -187,7 +164,7 @@ export class AnswerCopies {
 		if (store.escalation(id) !== undefined)
 			store.setLeaderTold(id, this.ports.now());
 		this.ports.memory.deliver(router, {
-			text: leaderCopyText(id, about, sent.words),
+			text: leaderCopyText(number, head, sent.words),
 		});
 	}
 }

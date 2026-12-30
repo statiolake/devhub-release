@@ -1,14 +1,10 @@
 /**
- * DevHub's own agent socket for a host is for DevHub's ssh to that host, and
- * nothing else: whether a connection to it is that ssh's (bound to a key
- * known_hosts holds for the host), and which agent of the person's it passes
- * through to. What the host's keys are known under is what `connection` was
- * last told.
- *
- * It is also where a host key's names are looked up for every socket, an
- * Agent's too (`namesOf`, `boundTo`).
+ * Whether a connection to DevHub's own agent socket for a host is DevHub's ssh
+ * to that host, which agent of the person's it passes through to, and, for an
+ * Agent's socket too, the names a host key is known under.
  */
 
+import { STARTED_WITH_AGENT } from "../../../model/sshWords.js";
 import { RETRY_CHANGES_NOTHING } from "../../../model/refusal.js";
 import { grantLabel } from "../../../model/grants.js";
 import { FORWARDED_AGENT, UNBOUND_BY } from "./sshAgent.js";
@@ -21,19 +17,15 @@ import { fingerprint } from "./sshKeys.js";
 import type { SshSecretsPorts } from "./sshSecrets.js";
 import { expandHome } from "../../../model/homePath.js";
 
-/** The use of DevHub's own keys that such a connection gets none of. */
+export const SIGNED_WHEN_APPROVED = "鍵での署名にはマスターの承認が要ります";
+
 const KEYS_UNUSED = "DevHub の鍵 ([[ssh.keys]]) を見せず、読まず、署名もせず";
-/** What a connection on DevHub's own socket that is not DevHub's gets: the person's agent alone. */
-export const KEYS_WITHHELD = `${KEYS_UNUSED}、~/.ssh/config の IdentityAgent のエージェントにもつながず、DevHub を起動したときの SSH_AUTH_SOCK のエージェントの鍵だけを渡しました`;
-/** What an Agent that came to another's socket does instead. */
+export const KEYS_WITHHELD = `${KEYS_UNUSED}、~/.ssh/config の IdentityAgent のエージェントにもつながず、${STARTED_WITH_AGENT} のエージェントの鍵だけを渡しました`;
 export const SSH_ON_YOUR_OWN =
 	"DevHub が設定した自分の SSH_AUTH_SOCK のまま ssh してください";
-/** The same, said to one that came to DevHub's own. */
-export const USE_YOUR_OWN_SOCKET = `エージェントは、${SSH_ON_YOUR_OWN} (鍵での署名には「${grantLabel("ssh")}」の許可と、マスターの承認が要ります)。`;
+export const USE_YOUR_OWN_SOCKET = `エージェントは、${SSH_ON_YOUR_OWN} (「${grantLabel("ssh")}」の許可が要り、${SIGNED_WHEN_APPROVED})。`;
 
-/** Whose socket DevHub's own is, and what an Agent that came to it does instead. */
 export const NOT_YOUR_SOCKET = `このソケットは DevHub が自分で始めた ssh のためのものです。${USE_YOUR_OWN_SOCKET}`;
-/** DevHub's own socket for `host`, in words. */
 export const ownSocketFor = (host: string): string =>
 	`DevHub 自身の ssh が ${host} へつなぐためのソケット`;
 
@@ -42,19 +34,16 @@ type OwnHostsPorts = Pick<
 	"upstream" | "launchVariable" | "directory" | "home" | "knownHostsFiles"
 >;
 
+interface AskedOfHost extends HostKeys {
+	readonly identityAgent: string | undefined;
+}
+
 export class OwnHosts {
 	readonly #ports: OwnHostsPorts;
-	/** `host`'s `IdentityAgent` (`written`) is DevHub's own socket: said, not used. */
+	/** `host`'s `IdentityAgent` is DevHub's own socket: said, not used. */
 	readonly #itself: (host: string, written: string) => void;
-	/**
-	 * For each host DevHub's own ssh goes to, where its host keys are known
-	 * and its `IdentityAgent` (`connection`'s `hostKeys` and
-	 * `identityAgent`), as last asked.
-	 */
-	readonly #hosts = new Map<
-		string,
-		HostKeys & { readonly identityAgent: string | undefined }
-	>();
+	/** By host, as last `asked`. */
+	readonly #hosts = new Map<string, AskedOfHost>();
 
 	constructor(
 		ports: OwnHostsPorts,
@@ -64,11 +53,7 @@ export class OwnHosts {
 		this.#itself = itself;
 	}
 
-	/** What `connection` was asked with for `host`. */
-	asked(
-		host: string,
-		known: HostKeys & { readonly identityAgent: string | undefined },
-	): void {
+	asked(host: string, known: AskedOfHost): void {
 		this.#hosts.set(host, known);
 	}
 
@@ -77,7 +62,6 @@ export class OwnHosts {
 		return this.#identityAgent(written).kind === "path";
 	}
 
-	/** Whether `host`'s own `IdentityAgent` is passed through to. */
 	passesOn(host: string): boolean {
 		return this.names(this.#hosts.get(host)?.identityAgent);
 	}
@@ -89,14 +73,10 @@ export class OwnHosts {
 	}
 
 	/**
-	 * The person's agent `owner`'s connection passes through to: the host's
-	 * `IdentityAgent` (ssh_config's, as `connection` was told it) for
-	 * DevHub's own ssh on a connection bound to its host (the rule that
-	 * shows DevHub's keys there, `unattributed`), and otherwise the
-	 * `SSH_AUTH_SOCK` DevHub started with, as ever: an Agent's socket (whose
-	 * ssh read ssh_config itself), or a program that found DevHub's own.
-	 * `IdentityAgent none` is no agent on a bound connection. Never one of
-	 * DevHub's own sockets: that would ask itself.
+	 * The host's `IdentityAgent` only for a connection that is DevHub's ssh to it
+	 * (`unattributed`); otherwise the `SSH_AUTH_SOCK` DevHub started with (an
+	 * Agent's ssh read ssh_config itself). Never one of DevHub's own sockets:
+	 * that would ask itself.
 	 */
 	upstreamOf(
 		owner: AgentOwner,
@@ -127,9 +107,8 @@ export class OwnHosts {
 	}
 
 	/**
-	 * The names `hostKey` is known under to `owner`'s ssh (`namesOfHostKey`):
-	 * by the files ssh reads for the host (`ssh -G`) on DevHub's own socket,
-	 * and by ssh's default ones where none are known, as on an Agent's.
+	 * By the files ssh reads for the host (`ssh -G`) on DevHub's own socket, by
+	 * ssh's default ones on an Agent's.
 	 */
 	namesOf(
 		owner: AgentOwner,
@@ -147,11 +126,7 @@ export class OwnHosts {
 		);
 	}
 
-	/**
-	 * Which of `names` `owner`'s connection is bound to: it is bound
-	 * (`session-bind`), not forwarded, to a host key known under them. Empty:
-	 * to none.
-	 */
+	/** Which of `names` the connection is proven to be to. */
 	boundTo(
 		owner: AgentOwner,
 		binding: SessionBinding | undefined,
@@ -163,11 +138,9 @@ export class OwnHosts {
 	}
 
 	/**
-	 * Why a connection to DevHub's own socket for `host` is not shown
-	 * DevHub's keys, or undefined: it is bound to one of the host's names
-	 * (`boundTo`). Anything else may be any program of the person's that found the
-	 * socket, so it is not signed for without approval, and fails closed:
-	 * it gets the person's agent alone, as an Agent without the grant does.
+	 * Why a connection to DevHub's own socket for `host` is not shown DevHub's
+	 * keys; undefined: it is bound to the host. Any other may be any program of
+	 * the person's that found the socket, so it fails closed.
 	 */
 	unattributed(
 		host: string,
@@ -190,10 +163,8 @@ export class OwnHosts {
 }
 
 /**
- * What a host's `IdentityAgent` (as `ssh -G` printed it; undefined: none
- * set) names: a socket's path, the `SSH_AUTH_SOCK` DevHub started with
- * (`inherit`: none set, or the word `SSH_AUTH_SOCK`), or no agent (`none`,
- * and a `$NAME` DevHub's environment does not have).
+ * What a host's `IdentityAgent` names, as `ssh -G` printed it. `none` too for a
+ * `$NAME` DevHub's environment does not have.
  */
 export function readIdentityAgent(
 	written: string | undefined,

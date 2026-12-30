@@ -1,8 +1,7 @@
 /**
  * What a session launched now is for, as its `DEVHUB_CONTEXT`
- * (`orchestrator/sessionContext.ts`): the router; an agent being made, what
- * its creator said; a running fork's, from its delivery; else a member, from
- * the open task it is bound to (a relaunch). Else none.
+ * (`orchestrator/sessionContext.ts`). A member's is read off the open task it
+ * is bound to when nobody said one (a relaunch).
  */
 
 import { CONTEXT_VARIABLE } from "./agentEnvironment.js";
@@ -11,6 +10,7 @@ import { type AgentId } from "../../model/ids.js";
 import {
 	formatContext,
 	memberContext,
+	type SessionContext,
 } from "../orchestrator/sessionContext.js";
 import type { AskedAgents } from "./askedAgent.js";
 import type { LateServices } from "./lateServices.js";
@@ -21,7 +21,6 @@ export interface LaunchContextParts {
 	readonly model: () => AppModel;
 	readonly home: Pick<OrchestratorHome, "isOrchestratorAgent">;
 	readonly forks: Pick<OrchestratorForks, "isFork">;
-	/** What an Agent being made was asked for. */
 	readonly asked: Pick<AskedAgents, "contextOf">;
 	readonly services: Pick<LateServices, "orchestrator" | "tasks">;
 }
@@ -31,8 +30,9 @@ export function launchContext(
 	agentId: AgentId,
 ): string | undefined {
 	const { model, home, forks, services } = parts;
-	if (home.isOrchestratorAgent(agentId))
-		return formatContext({ role: "router" });
+	const said = (context: SessionContext) =>
+		formatContext(context, services.orchestrator.marks);
+	if (home.isOrchestratorAgent(agentId)) return said({ role: "router" });
 	const asked =
 		model().agent(agentId)?.launch === undefined
 			? undefined
@@ -40,14 +40,13 @@ export function launchContext(
 	if (forks.isFork(agentId)) {
 		const context =
 			services.orchestrator.leaderTurns.forkContext(agentId) ?? asked;
-		// Every delivery's start says what its fork is for.
 		if (context === undefined)
 			console.warn(
 				`[devhub] orchestrator fork ${agentId} launches with no ${CONTEXT_VARIABLE}: its delivery said none`,
 			);
-		return context === undefined ? undefined : formatContext(context);
+		return context === undefined ? undefined : said(context);
 	}
-	if (asked !== undefined) return formatContext(asked);
+	if (asked !== undefined) return said(asked);
 	const task = services.tasks.taskOfAgent(agentId, model().agents);
-	return task === undefined ? undefined : formatContext(memberContext(task));
+	return task === undefined ? undefined : said(memberContext(task));
 }

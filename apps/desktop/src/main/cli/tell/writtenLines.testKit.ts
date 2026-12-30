@@ -1,5 +1,4 @@
-import type { GitHubItem } from "../../../model/github.js";
-import { parseGitHubItemUrl } from "../../../model/github.js";
+import { type GitHubItem, parseGitHubItemUrl } from "../../../model/github.js";
 import { itemAt } from "../../../model/github.testKit.js";
 /**
  * The `devhub --tell` lines DevHub writes for whoever runs them (the charter,
@@ -28,12 +27,14 @@ import { isOneOf } from "../../../model/oneOf.js";
 import {
 	DECOY_VERDICT,
 	FOR_WHY,
+	LINE_REWRITTEN,
 	MEMBER_WORDS,
 	PROXY_ANSWER,
 	PROXY_RELEASE,
+	TROUBLE_RELEASE,
 } from "../../../model/ruleCards.js";
-import { anAgentId } from "../../../model/ids.testKit.js";
-import type { TaskId } from "../../../model/orchestrationIds.js";
+import { anAgentId, aNumberedPaneId } from "../../../model/ids.testKit.js";
+import type { TaskNumber } from "../../../model/orchestrationNumbers.js";
 import ts from "typescript";
 import { takeArgs } from "../../../model/commandLine.js";
 import { Refusal } from "../../../model/refusal.js";
@@ -61,18 +62,19 @@ const PARTS: ReadonlyMap<string, string> = new Map(
 	Object.entries({
 		DECOY_VERDICT,
 		FOR_WHY,
+		LINE_REWRITTEN,
 		MEMBER_WORDS,
 		PROXY_ANSWER,
 		PROXY_RELEASE,
+		TROUBLE_RELEASE,
 	}),
 );
-/** What a line DevHub writes begins with where it is whole. */
 const TYPED = "devhub --tell ";
 
 const CARDS = (Object.keys(VERB_CARDS) as CardedVerb[])
 	.map((verb): VerbCard => VERB_CARDS[verb])
 	.flatMap((card) =>
-		"takes" in card
+		card.kind === "declared"
 			? [
 					{
 						words: card.spelled.split(" "),
@@ -83,7 +85,7 @@ const CARDS = (Object.keys(VERB_CARDS) as CardedVerb[])
 	)
 	.sort((a, b) => b.words.length - a.words.length);
 
-/** A line of a text, and whether it is written after `devhub --tell`. */
+/** `typed`: it is written after `devhub --tell`. */
 export interface WrittenLine {
 	readonly line: string;
 	readonly typed: boolean;
@@ -111,7 +113,6 @@ function madeText(node: ts.Expression): string | undefined {
 			? undefined
 			: (left ?? PUT_IN) + (right ?? PUT_IN);
 	}
-	// One option or another, as a text writes it.
 	if (ts.isConditionalExpression(node)) {
 		const either = [madeText(node.whenTrue), madeText(node.whenFalse)];
 		return either.every((one) => one?.startsWith("--") === true)
@@ -121,9 +122,7 @@ function madeText(node: ts.Expression): string | undefined {
 	return undefined;
 }
 
-/**
- * Every text of the source `text`, and the line of the file it begins on.
- */
+/** `at`: the line of the file a text begins on. */
 export function textsOf(
 	path: string,
 	text: string,
@@ -148,7 +147,6 @@ export function textsOf(
 
 // --- the texts of a document --------------------------------------------------
 
-/** A block of code, by its fence. */
 const FENCED = /^[ \t]*(```|~~~).*\n([^]*?)^[ \t]*\1[ \t]*$/gmu;
 
 /**
@@ -227,7 +225,6 @@ const BETWEEN = /(?: |\\\n)+(?!#(?: |$)|[/|=]+(?: |$)|&&|->)/uy;
 /** A line whose verb only running it says, or `--help`'s own form: none to read. */
 const UNREAD = new RegExp(`^(?:\\[[^\\]]*\\] )*(?:<|…|${PUT_IN})`, "u");
 
-/** Every line `text` writes. */
 export function writtenLines(text: string): WrittenLine[] {
 	const lines: WrittenLine[] = [];
 	const english = !hasJapanese(text);
@@ -330,6 +327,7 @@ const STANDS_FOR: readonly ((n: number) => string)[] = [
 	// The options it goes on with (`{GO_ON}`).
 	() => "--resume=x",
 	() => "agent=x",
+	() => aNumberedPaneId(1),
 	() => "answer",
 	() => "release",
 	() => "ci_failing",
@@ -357,7 +355,7 @@ function standsFor(word: string): readonly ((n: number) => string)[] {
 	return [() => ISSUE, ...STANDS_FOR];
 }
 
-/** What the word `word` may be, its placeholders filled in and its quotes off. */
+/** The word's readings with its placeholders filled in and its quotes off. */
 function filled(word: string, count: () => number): string[] {
 	const plain = word.replace(/"([^"]*)"|'([^']*)'/gu, (_whole, a, b) =>
 		String(a ?? b),
@@ -372,7 +370,6 @@ function filled(word: string, count: () => number): string[] {
 	];
 }
 
-/** Whether `read` takes what it is given. */
 function takes(read: () => unknown): boolean {
 	try {
 		read();
@@ -457,7 +454,6 @@ function isStarting(command: TellCommand): command is Starting {
 	return isOneOf(STARTING, command.verb);
 }
 
-/** What a command names of the world it is given in, as far as it says. */
 interface Names {
 	readonly verb: Starting["verb"];
 	readonly workspace?: string;
@@ -466,7 +462,7 @@ interface Names {
 	readonly action?: string;
 	readonly url?: string;
 	readonly repo?: string;
-	readonly task?: TaskId;
+	readonly task?: TaskNumber;
 	readonly managed?: boolean;
 }
 
@@ -486,6 +482,12 @@ async function missingOf(command: Starting): Promise<string | undefined> {
 	const workspace = names.workspace ?? "w";
 	const pull = names.url !== undefined && /\/pull\//u.test(names.url);
 	const issue = parseGitHubItemUrl(pull ? ISSUE : (names.url ?? ""));
+	const task = {
+		id: names.task,
+		agents: [],
+		...(issue === undefined ? {} : { issue }),
+		pulls: pull ? [itemAt(names.url!)] : [],
+	};
 	const ports = fakeOf<TellPorts>("TellPorts", {
 		workspaces: () => [
 			{
@@ -528,12 +530,9 @@ async function missingOf(command: Starting): Promise<string | undefined> {
 			memberWords: { runBackground: begun },
 		},
 		taskStore: {
-			task: () => ({
-				id: names.task,
-				agents: [],
-				...(issue === undefined ? {} : { issue }),
-				pulls: pull ? [itemAt(names.url!)] : [],
-			}),
+			tasks: () => [task],
+			taskCalled: () => task,
+			requireTask: () => task,
 			presentItem: (item: GitHubItem) => item,
 		},
 		forks: { isFork: () => false },
@@ -562,7 +561,7 @@ async function missingOf(command: Starting): Promise<string | undefined> {
 	}
 }
 
-/** What a line of these words is refused with; undefined: taken. */
+/** Undefined: a line of these words is taken. */
 async function refusedWith(
 	words: readonly string[],
 ): Promise<string | undefined> {
@@ -571,7 +570,7 @@ async function refusedWith(
 	return isStarting(parsed.command) ? missingOf(parsed.command) : undefined;
 }
 
-/** Why one of `lines` is not taken however it is filled in; undefined: one is. */
+/** Undefined: one of `lines` is taken, in some way of filling it in. */
 async function refusedAll(
 	lines: readonly string[],
 ): Promise<string | undefined> {
@@ -585,7 +584,6 @@ async function refusedAll(
 	return nearest;
 }
 
-/** The options of `words` the verb has none of, for a line that is no whole one. */
 function unknownOptions(words: readonly string[]): string | undefined {
 	const card = cardOf(words);
 	const flags = card?.takes.flags?.map(({ name }) => `--${name}`) ?? [];
@@ -598,7 +596,7 @@ function unknownOptions(words: readonly string[]): string | undefined {
 		: `${card.words.join(" ")} has no ${unknown.join(", ")}`;
 }
 
-/** Why the command line would not take `written` as it stands; undefined: it does. */
+/** Undefined: the command line takes `written` as it stands. */
 export async function refusalOf({
 	line,
 	typed,

@@ -1,19 +1,9 @@
 /**
- * What a browser tab's container is, what may be done in it, and its name —
- * one definition, which every tab holds and every road asks
- * (`docs/browser.md`, "The decisions, in one table").
- *
- * - **The full session** (container 0): DevHub's kept profile, the one the
- *   person signs in with.
- * - **A secret container**: an in-memory profile of its own, nothing of it
- *   kept. It has an owner and a name, `<owner>:<name>`: the person's are
- *   numbered (1, 2, 3 …); an Agent's are in the Agent's own namespace,
- *   named by it, reached by no other Agent, and gone with the Agent.
- * - **A folder's local files**: the in-memory profile 内蔵ブラウザで開く
- *   opened a trusted folder's HTML file in (`main/browser/localFiles.ts`).
- *   It serves that folder's files and no other, and sees no sign-in's
- *   cookies. Numbered among the secret containers (a number names it to an
- *   Agent), but not one: it is that folder's.
+ * What a browser tab's container is, what may be done in it, and its name: one
+ * definition, which every tab holds and every road asks (`docs/browser.md`,
+ * "Containers").
+ * A folder's local files are numbered among the secret containers, but are not
+ * one: they are that folder's.
  */
 
 import type { AgentId } from "./ids.js";
@@ -23,11 +13,12 @@ import { baseName } from "./pathNames.js";
 /** The name an Agent gives the full session where it names a container. */
 export const FULL_SESSION_NAME = "full";
 
-/** How long a name an Agent gives a container of its own may be. */
 const CONTAINER_NAME_MAX = 32;
 
-/** What an Agent may call a container of its own (`isContainerName`), as a refusal says it. */
-export const CONTAINER_NAME_RULE = `コンテナの名前に使えるのは、英字・数字・'.'・'_'・'-' の ${String(CONTAINER_NAME_MAX)} 文字まで。始めは英字か数字にする。${FULL_SESSION_NAME} は ${FULL_SESSION_LABEL} の名前なので使えない。`;
+/** As a refusal says it (`isContainerName`). */
+export const CONTAINER_NAME_SHAPE = `コンテナの名前に使えるのは、英字・数字・'.'・'_'・'-' の ${String(CONTAINER_NAME_MAX)} 文字まで。始めは英字か数字にする。`;
+/** The same, of a container of the Agent's own. */
+export const CONTAINER_NAME_RULE = `${CONTAINER_NAME_SHAPE}${FULL_SESSION_NAME} は ${FULL_SESSION_LABEL} の名前なので使えない。`;
 
 export function isContainerName(name: string): boolean {
   return (
@@ -37,25 +28,25 @@ export function isContainerName(name: string): boolean {
   );
 }
 
-/** A tab's container, held by every tab in it. `number` names it among its browser's. */
 export type BrowserContainer =
   | { readonly kind: "full"; readonly number: 0 }
   | {
       readonly kind: "secret";
       readonly number: number;
-      /** An Agent's: whose, by id, and its name in that Agent's namespace; absent: the person's. */
+      /**
+       * An Agent's, and its name in that Agent's namespace; absent: the
+       * person's.
+       */
       readonly of?: { readonly agent: AgentId; readonly name: string };
     }
   | {
       readonly kind: "local";
       readonly number: number;
-      /** The trusted folder whose files it serves, by real path. */
       readonly folder: string;
     };
 
 export const FULL_SESSION: BrowserContainer = { kind: "full", number: 0 };
 
-/** Whether two of one browser's tabs are in the same container. */
 export const sameContainer = (a: BrowserContainer, b: BrowserContainer) =>
   a.number === b.number;
 
@@ -77,25 +68,20 @@ export function mayIgnoreCertificates(container: BrowserContainer): boolean {
   return container.kind !== "full";
 }
 
-/** Whether a page in it may go to a file: what its profile serves is held to the folder there (`localFiles.ts`). */
+/** That folder's files alone: `main/browser/localFiles.ts` holds it to them. */
 export function servesFiles(container: BrowserContainer): boolean {
   return container.kind === "local";
 }
 
-/**
- * Whether a tab opened beside one of its tabs goes in it: a folder's local
- * files' is for that folder's pages, and a new tab is not one of them.
- */
+/** Whether a tab opened beside one of its tabs goes in it. */
 export function takesNewTabs(container: BrowserContainer): boolean {
   return container.kind !== "local";
 }
 
-/** The Agent whose it is, by id; undefined: the person's. */
 export function ownerOf(container: BrowserContainer): AgentId | undefined {
   return container.kind === "secret" ? container.of?.agent : undefined;
 }
 
-/** Whether it is in Agent `agentId`'s reach, with `grants`. */
 export function inReach(
   container: BrowserContainer,
   agentId: AgentId,
@@ -111,7 +97,6 @@ export function inReach(
   }
 }
 
-/** The name its Agent gave a private container; none for any other. */
 export function givenContainerName(
   container: BrowserContainer,
 ): string | undefined {
@@ -119,8 +104,8 @@ export function givenContainerName(
 }
 
 /**
- * How the strip and the address bar name a container: short, and in full.
- * `owner`: what the Agent whose it is is called now.
+ * How the strip and the address bar name a container. `owner`: what the Agent
+ * whose it is is called now.
  */
 export function containerLabel(
   container: BrowserContainer,

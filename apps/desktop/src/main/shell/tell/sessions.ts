@@ -1,7 +1,6 @@
 /**
  * Past sessions as the command line reaches them (`devhub --tell agent
- * sessions`, `agent resume`): listed, gone on with where nothing is selected
- * or shown, and what was said of one while it ran.
+ * sessions`, `agent resume`).
  */
 
 import type {
@@ -33,23 +32,21 @@ import type { PastSessions } from "../pastSessions.js";
 export interface TellSessionsParts {
 	readonly model: () => AppModel;
 	readonly profiles: Pick<AgentProfiles, "configured">;
-	/** What the CLIs keep of the sessions that ran in a folder. */
 	readonly past: Pick<PastSessions, "listed" | "kept">;
 	readonly meta: Pick<SessionMetaKeeper, "known" | "modelOf" | "set">;
 	readonly folderOpens: Pick<FolderOpens, "ask">;
-	/** How a session is gone on with. */
 	readonly goOn: Pick<WorktreeResume, "resumeUnfocused">;
 }
 
 export interface TellSessions {
-	/** The agent picker's earlier sessions of a profile, for a Workspace. */
+	/** As the agent picker lists them. */
 	pastSessions(
 		workspaceId: WorkspaceId,
 		profileId: AgentProfileId,
 	): Promise<readonly PastSession[]>;
 	/**
-	 * Go on with one in a new GUI Agent, as the picker does: here, or in its
-	 * own worktree (opened, or checked out again). Answers the new Agent's id.
+	 * Go on with one in a new GUI Agent, as the picker does: here, or in its own
+	 * worktree (opened, or checked out again). Answers the new Agent's id.
 	 */
 	resumeSession(
 		workspaceId: WorkspaceId,
@@ -57,53 +54,38 @@ export interface TellSessions {
 		session: PastSession,
 		/** Absent: the model the session ran on, else the profile's. */
 		model?: StartModel,
-		/** As `createAgent`'s. */
 		context?: SessionContext,
-		/** As `createAgent`'s. */
 		held?: AgentStart["held"],
 	): Promise<AgentId>;
 	/**
-	 * The agent picker's listing for `folder`, whether or not a
-	 * Workspace has it open (`here`), or every folder's sessions as the CLIs
-	 * keep them, newest first and bounded by each listing (`everywhere`).
+	 * Of `folder`, whether or not a Workspace has it open (`here`), or of every
+	 * folder, newest first and bounded by each listing (`everywhere`).
 	 */
 	pastSessionsIn(
 		folder: MachineFolder,
 		profileId: AgentProfileId,
 		scope: SessionScope,
 	): Promise<readonly PastSession[]>;
-	/**
-	 * Whether `profileId`'s CLI still keeps `session`, which ran in
-	 * `folder`: asked of the CLI's store by the id (`sessionPresent`),
-	 * whatever a listing of the newest would show.
-	 */
 	readonly sessionPresent: PastSessions["kept"];
-	/**
-	 * What DevHub keeps of `session` of `profileId`'s CLI
-	 * (`session-meta.json`, and the open Agent running it now, if one is).
-	 */
+	/** From `session-meta.json`, and the open Agent running it now, if one is. */
 	knownSession(profileId: AgentProfileId, session: SessionId): KnownSession;
 	/**
-	 * Go on with one in `folder`, opened as a Workspace if it is not open —
-	 * in the Sidebar, unselected, nothing focused — or, for a session of
-	 * another worktree (`session.worktree`), in that worktree of the clone at
-	 * `folder`, opened or checked out again as the picker does.
+	 * In `folder`, opened as a Workspace if it is not open (in the Sidebar,
+	 * unselected, nothing focused), or, for a session of another worktree
+	 * (`session.worktree`), in that worktree of the clone at `folder`.
 	 */
 	resumeSessionIn(
 		folder: MachineFolder,
 		profileId: AgentProfileId,
 		session: PastSession,
-		/** As `resumeSession`'s. */
 		model?: StartModel,
-		/** As `createAgent`'s. */
 		context?: SessionContext,
-		/** As `createAgent`'s. */
 		held?: AgentStart["held"],
 	): Promise<AgentId>;
 	/**
-	 * Set (or, with undefined, remove) one pair of a session no agent runs
-	 * now, checked as an agent's are (`model/sessionMeta.ts`); answers its
-	 * pairs. Refused for a session an agent runs: that is `agent meta`'s.
+	 * Set (or, with undefined, remove) one pair of a session no agent runs now;
+	 * answers its pairs. Refused for a session an agent runs: that is `agent
+	 * meta`'s.
 	 */
 	setSessionMeta(
 		profileId: AgentProfileId,
@@ -120,7 +102,6 @@ export function tellSessions(parts: TellSessionsParts): TellSessions {
 				openWorkspace(parts.model(), workspaceId).location,
 				profileId,
 			),
-		// For a folder no workspace need have open.
 		pastSessionsIn: ({ machine, root }, profileId, scope) =>
 			parts.past.listed(requestedOnMachine(machine, root), profileId, scope),
 		resumeSession: (workspaceId, profileId, session, model, context, held) =>
@@ -140,15 +121,15 @@ export function tellSessions(parts: TellSessionsParts): TellSessions {
 			model,
 			context,
 			held,
-		) =>
-			parts.goOn.resumeUnfocused(
-				requestedOnMachine(machine, root),
-				// An Agent asking, not a person: the folder in the Sidebar,
-				// nothing selected, shown or focused (as `workspace open`).
+		) => {
+			const place = requestedOnMachine(machine, root);
+			return parts.goOn.resumeUnfocused(
+				place,
+				// An Agent asks, not a person: nothing selected, shown or focused.
 				async () =>
 					(
 						await parts.folderOpens.ask({
-							location: requestedLocation(requestedOnMachine(machine, root)),
+							location: requestedLocation(place),
 							to: "nowhere",
 							by: {},
 						})
@@ -158,7 +139,8 @@ export function tellSessions(parts: TellSessionsParts): TellSessions {
 				model,
 				context,
 				held,
-			),
+			);
+		},
 		sessionPresent: (folder, profileId, session) =>
 			parts.past.kept(folder, profileId, session),
 		knownSession: (profileId, session) => {

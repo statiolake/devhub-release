@@ -1,33 +1,14 @@
 /**
- * The keys of a drawn `codeView` or `diffView` (`docs/extensions.md`
- * "Code in a page"): the Editor's engine in its read-only view mode
- * (`core/view/mode.ts`) over the view's Monaco, one engine per side.
- *
- * - The page routes every key of a focused view here (`PageEffect` `view`)
- *   but `<S-Tab>` and, unless the view has two sides, `<Tab>`. The Editor's
- *   copy (its keys for the platform: `<D-c>` on the Mac) copies the
- *   selection as drawn, the mouse's or the visual one (`ViewPort.copy`).
- * - The node's `actions` bind by `checkViewActions`; one taken comes back as
- *   `onAction(name, { node, view })`, the cursor and the visual range in the
- *   view's lines: an inline diff's with both numbers (`MergedLine`), a side
- *   by side diff's with its side and that side's number.
- * - A diff's composer is entered by `i`, `a`, `I` or `A` (changing keys,
- *   free in a view) unless the node's own action takes the key.
- * - Side by side, `<Tab>` moves the keys to the other side.
- * - `/` and `?` wait for a line: `line` says so, and the view draws the
- *   one command line (`CommandLine.tsx`) under it, this engine its target
- *   (`lineContext`): what it finds is shown as it is typed, as in the
- *   Editor's windows (`lineSearch.ts`).
- * - A click or drag moves the engine's cursor or makes its visual selection
- *   (`listenMouse`), the first cursor alone, and gives the view the page's
- *   keys (`ExtensionPage.clickView`).
+ * The keys of a drawn `codeView` or `diffView`: the Editor's engine in its
+ * read-only view mode, one per side (`docs/extensions.md` "A view's keys: the
+ * view mode").
  */
 
 import type { NodeViewProps } from "./surface";
 import { firstHolding } from "../../../model/firstHolding";
 import { sameJson } from "../../../model/jsonValue";
 import { clampPos } from "../../core/cursors";
-import { primaryOf, oneCaret } from "../../core/types";
+import { alone, primaryOf, oneCaret } from "../../core/types";
 import { Listeners } from "../../../model/listeners";
 import type {
   ActionItem,
@@ -79,7 +60,7 @@ import {
 } from "../../core/actions/highlight";
 import type { CmdlineKind } from "../../core/cmdline";
 import type { LineContext, LineNote } from "../CommandLine";
-import { feedbackOf } from "../feedback";
+import { isUnsaid } from "../feedback";
 import { firstSaid } from "../../../model/cutText";
 import {
   previewLineSearch,
@@ -102,6 +83,7 @@ import type { monaco } from "../../monaco/load";
 import { listenMouse } from "../../monaco/mouse";
 import { MonacoView } from "../../monaco/view";
 import type { MergedLine } from "../../../model/lineDiff";
+import { actionOf } from "./activation";
 import type { DiffSide } from "./diffModel";
 import type { Choice } from "./model";
 import type { PageView, ViewStatus, KeyOutcome } from "./surface";
@@ -111,7 +93,10 @@ import { hasComposer } from "./model";
 const COMPOSE = "\u0000compose";
 const COMPOSE_KEYS = ["i", "a", "I", "A"];
 
-/** What `g?` says of the view mode's own keys: each command's first key, as it is bound now. */
+/**
+ * What `g?` says of the view mode's own keys: each command's first key, as it
+ * is bound now.
+ */
 const HELP: readonly (readonly [
   label: string,
   entries: readonly { readonly kind: KeyedKind; readonly id: string }[],
@@ -150,7 +135,6 @@ const HELP: readonly (readonly [
   ["マークとジャンプ", [setMark, markLine, markExact, jumpOlder, jumpNewer]],
 ];
 
-/** One side of a view: its editor, and how its lines are numbered for an action. */
 export interface ViewSide {
   readonly editor: monaco.editor.ICodeEditor;
   /** A side by side diff's side. */
@@ -162,7 +146,6 @@ export interface ViewSide {
 export interface ViewKeysOptions
   extends Pick<NodeViewProps<unknown>, "page" | "region"> {
   readonly sides: readonly ViewSide[];
-  /** The selection's text as drawn (the Editor's copy). */
   readonly selectedText: () => string;
   /** A diff's composer takes the keys. */
   readonly compose?: () => void;
@@ -188,9 +171,8 @@ export class ViewKeys implements PageView {
   #line: CmdlineKind | undefined;
   #version = 0;
   #message: EngineMessage | undefined;
-  /** What the search line finds so far (`3/17`), at its end. */
   #lineNote: LineNote | undefined;
-  /** The view back where it was when the line opened (`<Esc>`). */
+  /** Puts the view back where it was when the line opened (`<Esc>`). */
   #scrollBack: (() => void) | undefined;
   readonly #listeners = new Listeners<() => void>();
   readonly #detach: () => void;
@@ -201,7 +183,7 @@ export class ViewKeys implements PageView {
     this.#detach = options.page.attachView(options.region, this);
   }
 
-  /** The node as drawn now: its actions (re)bind when they changed. */
+  /** The node as drawn now. */
   update(node: CodeViewNode | DiffViewNode): void {
     this.#node = node;
     // The part gave new text (a file read again): each cursor back into it.
@@ -223,7 +205,7 @@ export class ViewKeys implements PageView {
     if (this.#engines.length > 0 && sameJson(actions, this.#actions)) return;
     this.#actions = actions;
     this.#changed();
-    const registry = viewRegistry(builtinRegistry(hostPlatform()), actions);
+    const registry = this.#registry();
     const old = this.#engines;
     this.#engines = this.options.sides.map((side, index) => {
       const before = old[index];
@@ -240,12 +222,7 @@ export class ViewKeys implements PageView {
         keymap: personKeymap(registry),
         commands: this.options.page.commands,
         readOnly: true,
-        cursors: before
-          ? {
-              cursors: [primaryOf(before.engine.cursors)],
-              primary: 0,
-            }
-          : undefined,
+        cursors: before && alone(primaryOf(before.engine.cursors)),
         clipboard: {
           read: () => "",
           write: (text) => {
@@ -267,10 +244,9 @@ export class ViewKeys implements PageView {
         },
       });
       const moved = listenMouse(side.editor, buffer, (places) => {
-        const primary = primaryOf(places);
         this.#focused = index;
         this.#showKeys();
-        engine.handleViewCursors({ cursors: [primary], primary: 0 });
+        engine.handleViewCursors(alone(primaryOf(places)));
         this.options.page.viewMoved();
       });
       // A press in the view gives it the page's keys, as a row's click does.
@@ -297,15 +273,21 @@ export class ViewKeys implements PageView {
     this.options.page.viewMoved();
   }
 
-  // ---- PageView ----------------------------------------------------------------
+  /** None before the node is drawn. */
+  get #withKeys(): SideEngine | undefined {
+    return this.#engines[this.#focused];
+  }
+
+  get #twoSided(): boolean {
+    return this.#engines.length === 2;
+  }
 
   key(key: Key): KeyOutcome {
-    const one = this.#engines[this.#focused] as SideEngine | undefined;
+    const one = this.#withKeys;
     if (one === undefined) return "beep";
     const engine = one.engine;
-    // A view of two sides: `<Tab>` goes to the other one, to what is drawn
-    // beside the cursor.
-    if (!engine.inCommand && key === "<Tab>" && this.#engines.length === 2) {
+    // To what is drawn beside the cursor on the other side.
+    if (!engine.inCommand && key === "<Tab>" && this.#twoSided) {
       const index = this.#focused === 0 ? 1 : 0;
       this.#across(one, this.#engines[index]);
       this.#focus(index);
@@ -318,21 +300,18 @@ export class ViewKeys implements PageView {
   }
 
   does(f: (engine: Engine) => void): KeyOutcome {
-    const one = this.#engines[this.#focused] as SideEngine | undefined;
+    const one = this.#withKeys;
     if (one === undefined) return "beep";
     const { engine } = one;
     f(engine);
-    this.options.page.viewMoved();
-    this.#lineChanged(engine.awaitedLine);
-    this.#messageChanged(engine.message);
+    this.#acted(engine);
     // A command part typed (`m`, `"a`) has not failed, whatever the last did.
     if (engine.inCommand) return "done";
     return engine.lastFailed ? "beep" : "done";
   }
 
-  /** The side with the keys: its cursor, and its search but while the line that says it is open. */
   status(): ViewStatus | undefined {
-    const one = this.#engines[this.#focused] as SideEngine | undefined;
+    const one = this.#withKeys;
     if (one === undefined) return undefined;
     const { cursors } = one.engine;
     const { head } = primaryOf(cursors);
@@ -349,8 +328,6 @@ export class ViewKeys implements PageView {
     };
   }
 
-  // ---- the search line ---------------------------------------------------------------
-
   /** The line the focused engine waits for (`/`, `?`), or none. */
   get line(): CmdlineKind | undefined {
     return this.#line;
@@ -365,36 +342,32 @@ export class ViewKeys implements PageView {
     return this.#listeners.add(listener);
   }
 
-  /** What the search line finds so far, said at its end. */
   get lineNote(): LineNote | undefined {
     return this.#lineNote;
   }
 
-  /**
-   * What the one command line (`CommandLine.tsx`) is opened with here: this
-   * view's engine is what it runs in; `focus` gives the page its keys back.
-   */
+  /** `focus` gives the page its keys back. */
   lineContext(kind: CmdlineKind, focus: () => void): LineContext {
-    const one = this.#engines[this.#focused] as SideEngine | undefined;
+    const one = this.#withKeys;
     if (one === undefined) throw new Error("view keys: a line with no engine");
+    /** What was shown while the line was typed is over. */
+    const ended = (): void => {
+      endIncsearch(this.#highlightHost(one));
+      this.#scrollBack = undefined;
+      this.#setNote(undefined);
+    };
     const target: Parameters<typeof searchLineContext>[0] = {
       handleLine: (text) => {
-        endIncsearch(this.#highlightHost(one));
-        this.#scrollBack = undefined;
-        this.#setNote(undefined);
+        ended();
         one.engine.handleLine(text);
-        this.#lineChanged(one.engine.awaitedLine);
-        this.#messageChanged(one.engine.message);
-        this.options.page.viewMoved();
+        this.#acted(one.engine);
       },
       cancelLine: () => {
-        endIncsearch(this.#highlightHost(one));
-        this.#scrollBack?.();
-        this.#scrollBack = undefined;
-        this.#setNote(undefined);
+        const back = this.#scrollBack;
+        ended();
+        back?.();
         one.engine.cancelLine();
-        this.#lineChanged(one.engine.awaitedLine);
-        this.options.page.viewMoved();
+        this.#acted(one.engine);
       },
       lineOpen: () => one.engine.awaitedLine !== undefined,
       // A view's keys go to the view: none comes to it while its line is open.
@@ -426,14 +399,11 @@ export class ViewKeys implements PageView {
     });
   }
 
-  /** The node's actions as `g?` lists them, the refused with why. */
+  /** As `g?` lists them. */
   choices(): Choice[] {
     const node = this.#node;
     if (node === undefined) return [];
-    const check = checkViewActions(
-      builtinRegistry(hostPlatform()),
-      this.#actions,
-    );
+    const check = this.#checked();
     const label = (name: string) =>
       name === COMPOSE
         ? "コメントを書く"
@@ -451,11 +421,10 @@ export class ViewKeys implements PageView {
           overrides.length > 0
             ? `${action.key}（Vim の ${overrides.join(" ")} を上書き）`
             : action.key,
-        effect: {
-          type: "action",
-          name: action.name,
-          item: this.#item(this.#focused, this.#selection()),
-        },
+        effect: actionOf(
+          action.name,
+          this.#item(this.#focused, this.#selection()),
+        ),
       });
     }
     if (composeKeys.length > 0) {
@@ -469,25 +438,22 @@ export class ViewKeys implements PageView {
         unavailable: why,
       });
     }
-    const registry = viewRegistry(
-      builtinRegistry(hostPlatform()),
-      this.#actions,
-    );
+    const registry = this.#registry();
     for (const [label, entries] of HELP) {
       const keys = entries.flatMap(
         ({ kind, id }) => keysOf(registry, kind, id)[0] ?? [],
       );
       if (keys.length > 0) out.push({ label, detail: keys.join(" ") });
     }
-    if (this.#engines.length === 2) {
+    if (this.#twoSided) {
       out.push({ label: "反対側", detail: "<Tab>" });
     }
     return out;
   }
 
-  /** The node's actions refused on this view, as "`name` (`key`): why". */
+  /** As "`name` (`key`): why". */
   refused(): string[] {
-    return checkViewActions(builtinRegistry(hostPlatform()), this.#actions)
+    return this.#checked()
       .refused.filter((r) => r.action.name !== COMPOSE)
       .map((r) => `${r.action.name}（${r.action.key}）: ${r.reason}`);
   }
@@ -502,9 +468,24 @@ export class ViewKeys implements PageView {
     this.#listeners.clear();
   }
 
-  // ---- inside ----------------------------------------------------------------------
+  #registry() {
+    return viewRegistry(builtinRegistry(hostPlatform()), this.#actions);
+  }
 
-  /** `to`'s cursor on its line drawn beside `from`'s: the sides are laid out line by line, so at the same height. */
+  #checked() {
+    return checkViewActions(builtinRegistry(hostPlatform()), this.#actions);
+  }
+
+  #acted(engine: Engine): void {
+    this.options.page.viewMoved();
+    this.#lineChanged(engine.awaitedLine);
+    this.#messageChanged(engine.message);
+  }
+
+  /**
+   * The sides are laid out line by line: the line beside is the one at the same
+   * height.
+   */
   #across(from: SideEngine, to: SideEngine): void {
     const { cursors } = from.engine;
     const { head } = primaryOf(cursors);
@@ -523,13 +504,11 @@ export class ViewKeys implements PageView {
     );
   }
 
-  /** Whether the page's keys act on this view: its one caret is filled then. */
   setKeys(has: boolean): void {
     this.#keys = has;
     this.#showKeys();
   }
 
-  /** The caret of the side the keys act on is filled; the other's is hollow. */
   #showKeys(): void {
     for (const [index, one] of this.#engines.entries())
       one.view.showKeys(this.#keys && index === this.#focused);
@@ -617,11 +596,8 @@ export class ViewKeys implements PageView {
   }
 
   /**
-   * The engine's last word, when it is a new one, said as the Editor's
-   * windows say theirs (`feedback.ts`): a key that cannot do anything (a
-   * search that found nothing) says nothing; another error is a notice
-   * in its words (a change in the read-only view);
-   * anything else is an info notice (a search that went round).
+   * As the Editor's windows say theirs (`feedback.ts`): a key that cannot do
+   * anything (a search that found nothing) says nothing.
    */
   #messageChanged(message: EngineMessage | undefined): void {
     if (message === this.#message) return;
@@ -631,7 +607,7 @@ export class ViewKeys implements PageView {
       this.options.page.say({ summary: message.text, level: "info" });
       return;
     }
-    if (feedbackOf(errorOf(message), "keys").kind === "none") return;
+    if (isUnsaid(errorOf(message))) return;
     this.options.page.say({
       summary: firstSaid(message.text),
       level: "error",

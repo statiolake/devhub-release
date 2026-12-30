@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * A long conversation opening (`entryChunks.tsx`): its end is drawn first
- * and formatted, the rest behind it with every chunk's room kept, and what
- * needs an entry that is not drawn yet — a jump, a copy, find — has it or
- * says it is not done. A hidden conversation does none of it.
+ * A long conversation opening (`entryChunks.tsx`), and what needs an entry that
+ * is not drawn yet.
  */
 
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
@@ -120,7 +118,6 @@ function long(count: number): ConversationEvent[] {
   ]).flat();
 }
 
-/** Of each chunk, whether its entries are drawn. */
 function chunksDrawn(): boolean[] {
   return [...document.querySelectorAll(`.${CHUNK_CLASS}`)].map(
     (chunk) => chunk.querySelector("[data-entry-id]") !== null,
@@ -171,7 +168,6 @@ describe("a long conversation opening", () => {
     expect(chunksDrawn()).toEqual([false, false, false]);
     view.redraw(foldedTranscript(events), false);
     expect(chunksDrawn()).toEqual([false, true, true]);
-    // Hidden again, it stops where it is, and goes on when shown.
     view.redraw(foldedTranscript(events), true);
     await turn();
     await turn();
@@ -499,7 +495,6 @@ describe("an answer in a conversation opening", () => {
 });
 
 describe("a copy across answers not formatted yet", () => {
-  /** What the clipboard was given, each time. */
   let copies: string[] = [];
   beforeEach(() => {
     copies = [];
@@ -551,7 +546,6 @@ describe("a copy across answers not formatted yet", () => {
     await slow.answerAll();
     await waitFor(() => expect(copies).toHaveLength(1));
     expect(copies[0]).toContain("needle in answer 0");
-    // With nothing selected there is no menu of DevHub's.
     document.getSelection()!.removeAllRanges();
     expect(fireEvent.contextMenu(entry("a99"))).toBe(true);
     expect(actions.showContextMenu).toHaveBeenCalledOnce();

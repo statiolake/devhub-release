@@ -1,14 +1,9 @@
 /**
- * A GUI Agent's pane: its conversation, attached and drawn.
+ * A GUI Agent's pane: its conversation, attached (`useConversation.ts`) and
+ * drawn (`ConversationSurface`).
  *
- * The counterpart of `TerminalSurface`'s attachment. It asks main for the
- * conversation once, folds every event after it with the same fold main
- * folded them with (`TranscriptFold`), and hands the result to
- * `ConversationSurface`, which draws and does nothing else. The calls the
- * surface makes go to the bridge, already bound to this one Agent, and a call
- * that fails goes to the page's root like every other failure on the page. A
- * conversation that cannot be attached is said in its own place, with what
- * attaches it again.
+ * The calls the surface makes go to the bridge, already bound to this one Agent
+ * (`agentCalls.ts`).
  */
 
 import { useMounted } from "../useMounted";
@@ -29,6 +24,7 @@ import type { Stopped } from "../components/shell/AgentStopped";
 import {
   DIRECT_TALK_MODE,
   DIRECT_TALK_STATE,
+  HOLDING_THE_REST,
   HOLDS_THE_REST,
 } from "../../model/directTalk";
 import { ComposerFooterExtra } from "../conversation/BackgroundTasks";
@@ -58,25 +54,24 @@ import {
 } from "./childAgents";
 import { SubagentMessageBox } from "../conversation/SubagentMessage";
 import { useConversation } from "./useConversation";
+import { saysNothing } from "../../model/draft";
 
 /**
- * The conversation's switch for direct talk (`setAgentDirect`), in the
- * window's status bar and the phone's status sheet: its name, and what it
- * does on and off.
+ * The tooltips of the conversation's switch for direct talk (`setAgentDirect`),
+ * in the status bar and the phone's status sheet.
  */
-const DIRECT_TALK_ON_TITLE = `${DIRECT_TALK_MODE}: ${HOLDS_THE_REST}。オフにすると、入力欄の文があればそれを先に送り、保留していた指示を送る。`;
-const DIRECT_TALK_OFF_TITLE = `${DIRECT_TALK_MODE}: 直接入力すると自動でオンになり、Orchestrator からの指示を保留する。`;
+const DIRECT_TALK_ON_TITLE = `${DIRECT_TALK_MODE}: ${HOLDING_THE_REST}。オフにすると、入力欄の文があればそれを先に送り、保留していた指示を送る。`;
+const DIRECT_TALK_OFF_TITLE = `${DIRECT_TALK_MODE}: 直接入力すると自動でオンになり、${HOLDS_THE_REST}する。`;
 
 /**
- * Direct talk said where the person types: under the composer, the one
- * status mark in the accent. The switch
- * itself stays the status bar's.
+ * Said where the person types, under the composer; the switch itself stays the
+ * status bar's.
  */
 const DIRECT_TALK_LINE = (
   <div className="conversation-footer-row conversation-direct">
     <StatusMark
       status="direct"
-      word={`${DIRECT_TALK_STATE}: ${HOLDS_THE_REST}`}
+      word={`${DIRECT_TALK_STATE}: ${HOLDING_THE_REST}`}
       worded
     />
   </div>
@@ -92,11 +87,7 @@ export function ConversationPane({
 }: {
   readonly agent: ConversationAgent;
   readonly hidden: boolean;
-  /**
-   * Its pane is this Agent's page (`AgentPane`'s `page`), in view or not:
-   * it declares its page notices. Another Agent of the pane's pool withdraws
-   * them.
-   */
+  /** Its pane is this Agent's page (`AgentPane`'s `page`), in view or not. */
   readonly ownsNotices: boolean;
   /**
    * The Agents shown in this conversation as its subagents, and what waits
@@ -104,15 +95,13 @@ export function ConversationPane({
    */
   readonly shown?: ShownWork | undefined;
   /**
-   * It is one of those itself, drawn in a subagent's place: a message box
-   * stands where the composer would, and this is what `ConversationSurface`
-   * fills for the conversation around it.
+   * It is one of those itself, drawn in a subagent's place
+   * (`ConversationSurface`'s `inside`).
    */
   readonly inside?: RefObject<(() => void) | undefined>;
   /**
-   * Its Agent has ended while the person reads it there: what this page
-   * holds of it stays, read-only (`conversation/ended.tsx`), and main is
-   * asked nothing more of it.
+   * Its Agent has ended while the person reads it there: what this page holds
+   * of it stays, read-only (`conversation/ended.tsx`).
    */
   readonly ended?: boolean;
 }) {
@@ -248,7 +237,6 @@ export function ConversationPane({
     () => ({ lead: clockLead, shown: !hidden }),
     [clockLead, hidden],
   );
-  // What the composer holds goes first when direct talk ends.
   const composerSend = useRef<ComposerSend>(() => undefined);
   const drawShown = useCallback(
     (
@@ -337,10 +325,8 @@ export function ConversationPane({
       held.partial,
     ],
   );
-  // What the conversation's switches are, in the window's status bar: on
-  // the right, quiet at rest, lit while on. The Workspace's terminal and
-  // browser access stand where those surfaces have the keys, not here
-  // (`statusBar/agentAccess.tsx`).
+  // The Workspace's terminal and browser access stand where those surfaces have
+  // the keys, not here (`statusBar/agentAccess.tsx`).
   const canDirectTalk = orchestration?.canDirectTalk === true;
   const direct = orchestration?.direct === true;
   useStatusItems(`conversation:${agentId}`, [
@@ -353,9 +339,8 @@ export function ConversationPane({
             text: DIRECT_TALK_MODE,
             on: direct,
             tooltip: direct ? DIRECT_TALK_ON_TITLE : DIRECT_TALK_OFF_TITLE,
-            // Off, with words in the composer: they are sent first, while
-            // the talk is still direct, and then the held instructions go —
-            // in that order. A send that fails leaves the talk direct.
+            // The composer's words go first, while the talk is still direct
+            // (`docs/orchestrator.md`).
             press: () => {
               const sent = direct ? composerSend.current() : undefined;
               void (sent ?? Promise.resolve())
@@ -366,10 +351,7 @@ export function ConversationPane({
         ]
       : []),
   ]);
-  // What is wrong with this conversation, or stands about it: its page's
-  // notices (`conversationNotices.ts`), for as long as its pane is its page,
-  // in view or not. One of a pool whose page is another Agent's withdraws
-  // them; its page again, they return as they were, not as new.
+  // Its page's notices (`conversationNotices.ts`, `docs/page-notices.md`).
   const limitResume = transcript.limitResume;
   const credentialCards = useMemo(
     () =>
@@ -383,8 +365,7 @@ export function ConversationPane({
           },
     [credentialQuestions, reportFailure],
   );
-  // Of an Agent shown here too: it has no page of its own to ask on, and one
-  // answer covers every Agent stopped at the limit.
+  // Of an Agent shown here too: it has no page of its own to ask on.
   const stopped = [
     { id: agentId, apiAsk },
     ...(shown?.agents ?? []).map((one) => one.agent),
@@ -432,6 +413,10 @@ export function ConversationPane({
     ),
     ownsNotices,
   );
+  const notResumed = (error: unknown) => {
+    setResuming(false);
+    reportFailure(error);
+  };
   return (
     <>
       <CredentialQuestions.Provider value={credentialCards}>
@@ -441,7 +426,6 @@ export function ConversationPane({
           {surface}
         </ComposerFooterExtra.Provider>
       </CredentialQuestions.Provider>
-      {/* `/mcp`: the Agent's MCP servers, and what can be done about each. */}
       {managingMcp && !hidden ? (
         <McpPanel
           label={label}
@@ -451,8 +435,6 @@ export function ConversationPane({
           onClose={() => setManagingMcp(false)}
         />
       ) : null}
-      {/* `/resume`: the Workspace's earlier sessions, one of which this
-          Agent then goes on with in place of the one it is in. */}
       {resuming && !hidden ? (
         <SessionPicker
           title={RESUME_SESSION_LABEL}
@@ -463,35 +445,23 @@ export function ConversationPane({
           onChoose={(session) => {
             void shellBridge()
               .conversation.resumeSession(agentId, session)
-              .then(
-                ({ words, pictures }) => {
-                  setResuming(false);
-                  if (words !== "" || pictures.length > 0)
-                    setCameBack({
-                      id: `resumed ${session}`,
-                      text: words,
-                      images: [],
-                      pictures,
-                    });
-                },
-                (error: unknown) => {
-                  setResuming(false);
-                  reportFailure(error);
-                },
-              );
+              .then(({ words, pictures }) => {
+                setResuming(false);
+                if (!saysNothing(words, pictures))
+                  setCameBack({
+                    id: `resumed ${session}`,
+                    text: words,
+                    images: [],
+                    pictures,
+                  });
+              }, notResumed);
           }}
           // Another worktree's session goes on there, in a new Agent; this
           // one is left as it is.
           onChooseElsewhere={(session) => {
             void shellBridge()
               .conversation.resumeSessionElsewhere(agentId, session)
-              .then(
-                () => setResuming(false),
-                (error: unknown) => {
-                  setResuming(false);
-                  reportFailure(error);
-                },
-              );
+              .then(() => setResuming(false), notResumed);
           }}
           onCancel={() => setResuming(false)}
         />

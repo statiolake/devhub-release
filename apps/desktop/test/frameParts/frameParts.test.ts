@@ -1,16 +1,13 @@
 /**
- * The UI parts of an extension's web frame, built as the app builds them
- * (`scripts/build-frame-parts.mjs`, which itself fails on a public name
- * with no rule and on a name of DevHub's left in), held to the page that
- * shows them all (`packages/extension-api/examples/parts/`): what is offered is shown
- * there, and what is shown there is offered.
+ * The UI parts of an extension's web frame, built as the app builds them, held to the
+ * page that shows them all (`packages/extension-api/examples/parts/`).
  */
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { makeTempDir } from "../../src/model/temp.testKit";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   CODE_TOKENS,
   PART_CLASSES,
@@ -35,7 +32,7 @@ const ELEMENTS = [
   "dh-splitter",
 ];
 
-/** What a script or an element draws, never written by an author. */
+/** Drawn by a script or an element, never written by an author. */
 const DRAWN = new Set([
   "mac-status",
   "mac-status-marks",
@@ -59,7 +56,7 @@ let js: string;
 const html = readFileSync(join(EXAMPLE, "index.html"), "utf8");
 
 beforeAll(async () => {
-  out = mkdtempSync(join(tmpdir(), "devhub-frame-parts-"));
+  out = makeTempDir("devhub-frame-parts-");
   const built = (await import(
     new URL("../../scripts/build-frame-parts.mjs", import.meta.url).href
   )) as { buildFrameParts: (out: string) => Promise<string> };
@@ -67,10 +64,6 @@ beforeAll(async () => {
   css = readFileSync(join(out, "parts.css"), "utf8");
   js = readFileSync(join(out, "parts.js"), "utf8");
 }, 60_000);
-
-afterAll(() => {
-  rmSync(out, { recursive: true, force: true });
-});
 
 function classesIn(text: string): Set<string> {
   return new Set(

@@ -1,19 +1,15 @@
 /**
  * The Editor's Monaco theme, built from DevHub's theme (`docs/editor.md`
- * "Theme"): the VS Code-shaped colours of `editorRoles.ts` — workbench
- * colours by their VS Code ids, token colours by TextMate scopes — handed
- * to Monaco as a VS Code theme is. The workbench colours go over as they
- * are; each Monarch token takes the rule of the TextMate scope it stands
- * for (`MONARCH_SCOPES`).
+ * "Theme"): the VS Code-shaped colours of `editorRoles.ts`, handed to Monaco as
+ * a VS Code theme is, and the colours of what DevHub draws itself.
  *
- * Pure, and free of `monaco-editor`: the result is structurally Monaco's
- * `IStandaloneThemeData` (the page defines it as is), plus what DevHub draws
- * itself — the block carets and the highlights, as CSS custom properties
- * (`editor/page/editor.css`).
+ * Free of `monaco-editor`: the result is structurally Monaco's
+ * `IStandaloneThemeData`, which the page defines as is.
  */
 
 import { SEVERITY_RANK } from "../languageRequests.js";
-import { contrast, isDark, mix } from "./color.js";
+import type { SemanticTokenName } from "../semanticTokenNames.js";
+import { isDark, mix, tintedUnder } from "./color.js";
 import {
   editorRoles,
   scopeColour,
@@ -39,10 +35,8 @@ export interface MonacoThemeData {
   readonly colors: Readonly<Record<string, string>>;
 }
 
-/** The page's theme: Monaco's, and the colours of what DevHub draws over it. */
 export interface EditorTheme {
   readonly monaco: MonacoThemeData;
-  /** CSS custom properties for `editor.css`, set on the page's root. */
   readonly properties: Readonly<Record<string, string>>;
 }
 
@@ -96,7 +90,10 @@ export const MONARCH_SCOPES: readonly (readonly [string, string])[] = [
  * these wins over the Monarch token under it only where the server says
  * more than the grammar.
  */
-export const SEMANTIC_SCOPES: readonly (readonly [string, string])[] = [
+export const SEMANTIC_SCOPES: readonly (readonly [
+  SemanticTokenName,
+  string,
+])[] = [
   ["class", "entity.name.type"],
   ["enum", "entity.name.type"],
   ["interface", "entity.name.type"],
@@ -110,7 +107,6 @@ export const SEMANTIC_SCOPES: readonly (readonly [string, string])[] = [
   ["macro", "entity.name.function"],
   ["modifier", "storage"],
   ["decorator", "meta.annotation"],
-  // Modifiers: a constant reads as one; the standard library as its kind.
   ["variable.readonly", "constant"],
   ["property.readonly", "constant"],
   ["function.defaultLibrary", "support.function"],
@@ -136,16 +132,14 @@ function tokenRules(roles: EditorRoles): MonacoTokenRule[] {
 
 /** `color` over the ground as strong as still leaves the text readable on it. */
 function behindText(roles: EditorRoles, color: string, start: number): string {
-  const bg = roles.colors["editor.background"];
-  const fg = roles.colors["editor.foreground"];
-  for (let amount = start; amount > 0.1; amount -= 0.05) {
-    const candidate = mix(bg, color, amount);
-    if (contrast(fg, candidate) >= 3) return candidate;
-  }
-  return mix(bg, color, 0.1);
+  return tintedUnder(
+    roles.colors["editor.foreground"],
+    roles.colors["editor.background"],
+    color,
+    { from: start, least: 0.1, step: 0.05, ratio: 3 },
+  );
 }
 
-/** The scope a token the buffer colours stands for. */
 const TOKEN_SCOPES = new Map([...MONARCH_SCOPES, ...SEMANTIC_SCOPES]);
 
 /** A completion's kind in the colour the buffer gives what it names (Atom's
@@ -195,8 +189,8 @@ export function editorTheme(theme: Theme): EditorTheme {
   const bg = c["editor.background"];
   const fg = c["editor.foreground"];
   const clear = "#00000000";
-  // Monaco's widgets' colours as Monaco's theme wants them; `editor.css`
-  // draws them in the design language's tokens over these.
+  // `editor.css` draws Monaco's widgets in the design language's tokens over
+  // these.
   const widget = mix(bg, fg, 0.06);
   const accent = c.focusBorder;
   const selected = mix(widget, accent, 0.28);
@@ -211,7 +205,6 @@ export function editorTheme(theme: Theme): EditorTheme {
       "editorLineNumber.foreground": c["editorLineNumber.foreground"],
       "editorLineNumber.activeForeground":
         c["editorLineNumber.activeForeground"],
-      // The current line is a fill, never a frame.
       "editor.lineHighlightBackground": c["editor.lineHighlightBackground"],
       "editor.lineHighlightBorder": clear,
       "editor.selectionBackground": c["editor.selectionBackground"],
@@ -220,7 +213,6 @@ export function editorTheme(theme: Theme): EditorTheme {
       "editor.wordHighlightBackground": clear,
       "editor.findMatchHighlightBackground":
         c["editor.findMatchHighlightBackground"],
-      // Insert mode's caret is Monaco's.
       "editorCursor.foreground": c["editorCursor.foreground"],
       "editorCursor.background": c["editorCursor.background"],
       "editorWhitespace.foreground": c["editorWhitespace.foreground"],
@@ -229,7 +221,7 @@ export function editorTheme(theme: Theme): EditorTheme {
         c["editorIndentGuide.activeBackground1"],
       "editorBracketMatch.background": c["editorBracketMatch.background"],
       "editorBracketMatch.border": clear,
-      // Focus is the status line's, never a ring (`docs/editor.md`).
+      // Focus is the status line's, never a ring.
       focusBorder: clear,
       "editor.focusedStackFrameHighlightBackground": clear,
       "scrollbar.shadow": clear,
@@ -238,12 +230,10 @@ export function editorTheme(theme: Theme): EditorTheme {
       "scrollbarSlider.activeBackground": `${mix(bg, fg, 0.35)}cc`,
       "editorOverviewRuler.border": clear,
       "widget.shadow": clear,
-      // Markers' squiggles in the theme's roles.
       "editorError.foreground": c["editorError.foreground"],
       "editorWarning.foreground": c["editorWarning.foreground"],
       "editorInfo.foreground": c["editorInfo.foreground"],
       "editorHint.foreground": c["editorHint.foreground"],
-      // The suggest widget and its details.
       "editorWidget.background": widget,
       "editorWidget.foreground": fg,
       "editorWidget.border": c["editorGroup.border"],
@@ -256,8 +246,8 @@ export function editorTheme(theme: Theme): EditorTheme {
       "editorSuggestWidget.focusHighlightForeground": accent,
       "list.hoverBackground": mix(widget, fg, 0.06),
       ...kindColors(roles),
-      // A diff: the side-by-side diff editor's grounds; the inline
-      // view draws the same roles as decorations (the properties below).
+      // The side-by-side diff editor's grounds; the inline view draws the same
+      // roles as decorations (the properties below).
       "diffEditor.insertedLineBackground":
         c["diffEditor.insertedLineBackground"],
       "diffEditor.removedLineBackground": c["diffEditor.removedLineBackground"],
@@ -266,15 +256,13 @@ export function editorTheme(theme: Theme): EditorTheme {
       "diffEditor.removedTextBackground": c["diffEditor.removedTextBackground"],
       "diffEditor.border": c["editorGroup.border"],
       "diffEditor.diagonalFill": clear,
-      // Ghost text: dim, as a comment.
       "editorGhostText.foreground": c["tab.inactiveForeground"],
     },
   };
   return {
     monaco,
     properties: {
-      // DevHub's block carets are drawn behind the text: the cursor colour,
-      // as far toward the ground as keeps the character readable on it.
+      // DevHub's block carets are drawn behind the text.
       "--devhub-editor-caret": behindText(
         roles,
         c["editorCursor.foreground"],

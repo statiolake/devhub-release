@@ -1,28 +1,16 @@
 /**
- * `gc` (`:help commenting`, Neovim 0.10's built-in): toggle the comment of
- * the lines of the targets. `gcc` (and `gcgc`) toggles the cursor's line,
- * `{count}gcc` that many, visual `gc` the selected lines; `.` repeats it.
+ * `gc` (`:help commenting`, Neovim 0.10's built-in). The comment strings are
+ * the language's (`ctx.language`): its line comment, or, for a language with
+ * only a block comment (CSS, Markdown), that block around each line (`/* a
+ * *\/`), as Neovim does with a `commentstring` like `/*%s*\/`.
  *
- * The comment strings are the language's (`ctx.language`: Monaco's
- * language configuration): its line comment, or, for a language with only
- * a block comment (CSS, Markdown), that block around each line
- * (`/* a *\/`), as Neovim does with a `commentstring` like `/*%s*\/`. A
- * language with neither (plain text) fails with an error.
+ * Blank lines are left as they are, and are no reason to comment. A line that
+ * nothing is left of when uncommented becomes empty. A line of two targets (N
+ * cursors) is toggled once, with the first.
  *
- * The lines are uncommented when every line that has text is commented
- * (the comment string first after its indent, one space after it and
- * before a closing one dropped with it); otherwise the lines that have
- * text are all commented, the string and a space put at the smallest
- * indent of them. Blank lines are left as they are, and are no reason to
- * comment: only blank lines is no change. A line that nothing is left of
- * when uncommented becomes empty. Each target is toggled on its own; a line
- * of two targets (N cursors) is toggled once, with the first.
- *
- * The cursor goes to the first line of the target: where `>` leaves it
- * (`startOfLine`) for a linewise one (`gcc`, `gcip`, visual `V`), else to
- * that line's first non-blank. Left out: Neovim's `gc` text object
- * (`dgc`, and `gcgc` uncommenting the comment block around the cursor, as
- * vim-commentary's `gcu`): `gcgc` is `gcc` here.
+ * Left out: Neovim's `gc` text object (`dgc`, and `gcgc` uncommenting the
+ * comment block around the cursor, as vim-commentary's `gcu`): `gcgc` is `gcc`
+ * here.
  */
 
 import { uncoded } from "../../../model/vimErrors";
@@ -35,7 +23,6 @@ import { defineOperator } from "../registry";
 import { indentOf, isBlankLine, withoutTrailingBlanks } from "../text";
 import { firstNonBlankOf, linesOf } from "../targets";
 
-/** The comment that opens (and, for a block comment, closes) a line. */
 interface Parts {
   readonly left: string;
   readonly right: string;
@@ -100,7 +87,6 @@ function toggle(
         close ? close.start : line.length,
       );
       if (isBlankLine(rest)) {
-        // Nothing left of the line: empty, no trailing indent.
         ctx.edit(range(lineNumber, 0, line.length), "");
         return;
       }
@@ -109,7 +95,6 @@ function toggle(
     });
     return;
   }
-  // The smallest indent, by length, of the lines with text.
   const indent = filled
     .map(indentOf)
     .reduce((a, b) => (b.length < a.length ? b : a));

@@ -1,25 +1,10 @@
 /**
- * `J` and `gJ` (`:help J`, `:help gJ`): join `count` lines (at least 2) into
- * the cursor's line.
+ * `J` and `gJ` (`:help J`, `:help gJ`); what goes between two lines is
+ * `joinStep`'s (`textFormat.ts`).
  *
- * - `J` removes the leading blanks of each joined line and puts one space
- *   between the two texts, but none when the joined line is empty or starts
- *   with `)`, when the text before ends in a tab, or ends in a space (it is
- *   kept as the separator), or where a multibyte character meets as
- *   `editor.join_space_at_multibyte` says. With `editor.join_spaces` a `.`
- *   `!` or `?` before the separator gets a second space.
- * - `gJ` joins as the lines are.
- * - With `editor.join_removes_comment_leader`, a joined line's comment
- *   leader goes when the line above ends in a comment (`J` takes its blanks
- *   too). The rules are `textFormat.ts` `joinStep`, `:join`'s too.
- *
- * The cursor goes to where the last line was joined. A count past the end of
- * the buffer joins what is there, but only a count over 2: `J` on the last
- * line fails, as does `2J`. With N cursors, each joins its own lines; lines
- * that would be joined by two cursors are joined once (the cursors then
- * meet). The command fails when it joined nothing at any cursor. Visual `J`
- * (`actions/visualMisc.ts`) joins the lines of its selection through
- * `joinLines`.
+ * A count past the end of the buffer joins what is there, but only a count over
+ * 2: `J` on the last line fails, as does `2J`. Lines that two cursors would
+ * join are joined once, and the cursors meet.
  */
 
 import type { LineSpan } from "../lineSpans";
@@ -36,16 +21,14 @@ interface Join extends LineSpan {
   readonly cursors: number[];
 }
 
-/** Lines to join from `line`: `count` of them (at least 2), for the cursor `cursor`. */
 export interface JoinRequest {
   readonly cursor: number;
   readonly line: number;
   readonly count: number;
-  /** A count past the buffer's end joins what is there, rather than failing. */
   readonly clamp: boolean;
 }
 
-/** The lines each request joins, spans that touch merged; none where `count` is too big. */
+/** The lines each request joins, spans that touch merged. */
 function spans(ctx: ChangeContext, requests: readonly JoinRequest[]): Join[] {
   const lines = ctx.buffer.getLineCount();
   const joins: Join[] = [];
@@ -73,9 +56,8 @@ function spans(ctx: ChangeContext, requests: readonly JoinRequest[]): Join[] {
 }
 
 /**
- * Each of `runs` joined into one line as `J` (`spaces`) or `gJ` does, for
- * `:join` too: the edit at the last join of each. `'[` is at the first join,
- * `']` at the end of the line.
+ * Each of `runs` joined into one line as `J` (`spaces`) or `gJ` does: the edit
+ * at the last join of each.
  */
 export function joinRuns(
   ctx: ChangeContext,
@@ -93,7 +75,7 @@ export function joinRuns(
   return edits.map(({ end }) => end);
 }
 
-/** The lines of `run` joined as `rules` say: the edits at the first join and the last. */
+/** The edits at the first join and the last. */
 function joinRun(
   ctx: Pick<ChangeContext, "buffer" | "edit">,
   run: LineSpan,
@@ -125,10 +107,6 @@ function joinRun(
   return { start: edits[0], end: edits[edits.length - 1] };
 }
 
-/**
- * Join as `J` (`spaces`) or `gJ` does, for each request; fails the command
- * when nothing was joined.
- */
 export function joinLines(
   ctx: ChangeContext,
   requests: readonly JoinRequest[],

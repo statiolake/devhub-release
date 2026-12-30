@@ -1,18 +1,7 @@
 /**
- * An Agent's children: the Agents it starts for a part of its own work
- * (`agent child`), each shown in its conversation as its CLI's own subagents
- * are (`AppModel.parentOf`).
- *
- * A child is one of DevHub's sessions (`orchestrator/ownSessions.ts`), held
- * from its start to its answer: the last words of its conversation once its
- * turn is over, nothing it started works on in the background and nothing is
- * on its way to it (`childReplyOf`). Then it is closed. Its session stays, so
- * its parent goes on with it by asking again (`resume`). It is closed with its
- * parent as well.
- *
- * Its answer goes to the command that asked while that waits, and else to its
- * parent as a message (`tellParent`): the answer of one asked for in the
- * background, and of one whose command was stopped or waited its longest.
+ * An Agent's children: the Agents it starts for a part of its own work (`agent
+ * child`; `docs/agent-gui.md`, "An Agent's children"), from each one's start to
+ * its answer.
  */
 
 import { LONGEST_TIMER_MS } from "../../model/clock.js";
@@ -56,7 +45,6 @@ export interface ChildAgentRequest
 	readonly text: string;
 }
 
-/** What became of a child: its answer, or why there is none. */
 export interface ChildAnswer {
 	readonly name: string;
 	readonly outcome:
@@ -68,7 +56,6 @@ export interface ChildAnswer {
 	readonly profileId?: AgentProfileId;
 }
 
-/** A child at work. */
 export interface Child {
 	readonly id: AgentId;
 	readonly name: string;
@@ -107,7 +94,7 @@ export function childReplyOf(
 	line: string,
 ): ChildAnswer["outcome"] | undefined {
 	const { state, entries } = transcript;
-	if (state.phase !== "broken" && !atRest(transcript)) return undefined;
+	if (state.kind !== "broken" && !atRest(transcript)) return undefined;
 	const asked = entries.findLast((entry): entry is UserEntry =>
 		isToldLine(entry, line),
 	);
@@ -221,7 +208,6 @@ export class ChildAgents {
 		});
 	}
 
-	/** Its answer, once it is over: closed then. */
 	async #ended(
 		id: AgentId,
 		name: string,
@@ -288,7 +274,6 @@ export class ChildAgents {
 	}
 }
 
-/** What a child asked `text` is called, unless it is named: its first line. */
 function nameOf(text: string): string {
 	return lineTo(toldLine(text), NAME_CHARS);
 }

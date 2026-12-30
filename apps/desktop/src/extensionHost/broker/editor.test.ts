@@ -4,7 +4,11 @@
  * in-memory port and a fake main that says which files a part reaches.
  */
 
-import { aWorkspaceId } from "../../model/ids.testKit.js";
+import {
+  anExtension,
+  aWorkspaceId,
+  aNumberedWorkspaceId,
+} from "../../model/ids.testKit.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
 import type { JsonValue } from "../../model/jsonValue.js";
@@ -19,11 +23,26 @@ import { PartFiles } from "./partFiles.js";
 import { channelPair } from "../../ipc/extensionHost.testKit.js";
 import { aCaller } from "../../ipc/extensionBroker.testKit.js";
 
+const W1 = aNumberedWorkspaceId(1);
+const W2 = aNumberedWorkspaceId(2);
+
 const anomaly = (): void => undefined;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 const caller = (role: PartRole, name?: string) =>
-  aCaller(role, role === "ui" ? null : aWorkspaceId("w1"), name);
+  aCaller(role, role === "ui" ? null : W1, name);
+
+const aSubscriber = (
+  role: PartRole,
+  id: string,
+  workspace = W1,
+): SubscriptionView => ({
+  repository: anExtension("me/sample"),
+  role,
+  id,
+  args: [workspace],
+  workspace: aWorkspaceId(workspace),
+});
 
 function world() {
   const services = new Map<string, Service>();
@@ -41,7 +60,6 @@ function world() {
     },
     subscriptionsOf: (_member, filter) => subscriptions.filter(filter),
     page: (workspace) => pages.get(workspace),
-    // Every part reaches /work, which a toolchain names /workspace.
     files: new PartFiles({
       now: () => clock.now,
       ask: (_workspace, role, files, to) => {
@@ -63,7 +81,6 @@ function world() {
       return Promise.resolve({ text: "on disk" });
     },
   });
-  /** An Editor page of `workspace`: its handlers, as `extensionEditor.ts` answers. */
   const page = (workspace: WorkspaceId) => {
     const [pageEnd, brokerEnd] = channelPair();
     const rpc = new RpcPeer(pageEnd, { name: "broker", anomaly });
@@ -146,23 +163,23 @@ describe("a Workspace's editor", () => {
     await expect(
       w.editor.setBufferSetting(
         caller("ui"),
-        aWorkspaceId("w1"),
+        W1,
         "/work/a.rs",
         "sample.enabled",
         false,
       ),
-    ).rejects.toThrow("w1 has no Editor page");
-    const { got } = w.page(aWorkspaceId("w1"));
+    ).rejects.toThrow(`${W1} has no Editor page`);
+    const { got } = w.page(W1);
     await w.editor.setBufferSetting(
       caller("ui"),
-      aWorkspaceId("w1"),
+      W1,
       "/work/a.rs",
       "sample.enabled",
       false,
     );
     await w.editor.setBufferSetting(
       caller("toolchain"),
-      aWorkspaceId("w1"),
+      W1,
       "/workspace/a.rs",
       "sample.enabled",
       null,
@@ -175,13 +192,13 @@ describe("a Workspace's editor", () => {
 
   it("lists, reads and edits through the Editor page, and refuses another version", async () => {
     const { page, call } = world();
-    const { got } = page(aWorkspaceId("w1"));
+    const { got } = page(W1);
     const machine = caller("machine");
-    expect(await call(machine, "workspace.editor.documents", "w1")).toEqual([
+    expect(await call(machine, "workspace.editor.documents", W1)).toEqual([
       { file: "/work/a.rs", languageId: "rust", version: 4, modified: true },
     ]);
     expect(
-      await call(machine, "workspace.editor.read", "w1", "/work/a.rs"),
+      await call(machine, "workspace.editor.read", W1, "/work/a.rs"),
     ).toEqual({
       text: "fn a",
       version: 4,
@@ -198,25 +215,25 @@ describe("a Workspace's editor", () => {
         text: "pub ",
       },
     ];
-    await call(machine, "workspace.editor.edit", "w1", "/work/a.rs", edits, {
+    await call(machine, "workspace.editor.edit", W1, "/work/a.rs", edits, {
       version: 4,
     });
     await expect(
-      call(machine, "workspace.editor.edit", "w1", "/work/a.rs", edits, {
+      call(machine, "workspace.editor.edit", W1, "/work/a.rs", edits, {
         version: 3,
       }),
     ).rejects.toThrow("changed since the edit was made (version 3, now 4)");
     await expect(
-      call(machine, "workspace.editor.edit", "w1", "/work/a.rs", edits, {}),
+      call(machine, "workspace.editor.edit", W1, "/work/a.rs", edits, {}),
     ).rejects.toThrow("needs the version");
     expect(got).toEqual([["edit", "/work/a.rs"]]);
   });
 
   it("names a toolchain part's files in its place: mapped in, mapped out, refused off a mount", async () => {
     const { page, call } = world();
-    const { got } = page(aWorkspaceId("w1"));
+    const { got } = page(W1);
     const toolchain = caller("toolchain");
-    expect(await call(toolchain, "workspace.editor.documents", "w1")).toEqual([
+    expect(await call(toolchain, "workspace.editor.documents", W1)).toEqual([
       {
         file: "/workspace/a.rs",
         languageId: "rust",
@@ -225,78 +242,61 @@ describe("a Workspace's editor", () => {
       },
     ]);
     expect(
-      await call(toolchain, "workspace.editor.read", "w1", "/workspace/a.rs"),
+      await call(toolchain, "workspace.editor.read", W1, "/workspace/a.rs"),
     ).toEqual({ text: "fn a", version: 4, finalLineEnd: false });
-    await call(
-      toolchain,
-      "workspace.editor.edit",
-      "w1",
-      "/workspace/a.rs",
-      [],
-      { version: 4 },
-    );
+    await call(toolchain, "workspace.editor.edit", W1, "/workspace/a.rs", [], {
+      version: 4,
+    });
     expect(got).toEqual([["edit", "/work/a.rs"]]);
     await expect(
-      call(toolchain, "workspace.editor.read", "w1", "/etc/passwd"),
+      call(toolchain, "workspace.editor.read", W1, "/etc/passwd"),
     ).rejects.toThrow("/etc/passwd is beyond this part");
   });
 
   it("with no Editor page: no documents, the disk read by main, an edit and a list refused", async () => {
     const { call, mainAsked } = world();
     const machine = caller("machine");
-    expect(await call(machine, "workspace.editor.documents", "w1")).toEqual([]);
+    expect(await call(machine, "workspace.editor.documents", W1)).toEqual([]);
     expect(
-      await call(machine, "workspace.editor.read", "w1", "/work/c.rs"),
+      await call(machine, "workspace.editor.read", W1, "/work/c.rs"),
     ).toEqual({
       text: "on disk",
     });
-    expect(mainAsked).toEqual([["workspace.editor.read", "w1", "/work/c.rs"]]);
+    expect(mainAsked).toEqual([["workspace.editor.read", W1, "/work/c.rs"]]);
     await expect(
-      call(machine, "workspace.editor.edit", "w1", "/work/c.rs", [], {
+      call(machine, "workspace.editor.edit", W1, "/work/c.rs", [], {
         version: 1,
       }),
-    ).rejects.toThrow("the Editor of w1 is not open");
+    ).rejects.toThrow(`the Editor of ${W1} is not open`);
     await expect(
-      call(machine, "workspace.editor.listBuffer", "w1", "Logs", ""),
-    ).rejects.toThrow("the Editor of w1 is not open");
+      call(machine, "workspace.editor.listBuffer", W1, "Logs", ""),
+    ).rejects.toThrow(`the Editor of ${W1} is not open`);
   });
 
   it.each(["machine", "toolchain"] as const)(
     "reaches no buffer the person opened from outside: a %s part neither opens, reads, edits, marks nor sets one, and hears nothing of it",
     async (role) => {
       const w = world();
-      const { rpc, got } = w.page(aWorkspaceId("w1"));
+      const { rpc, got } = w.page(W1);
       const who = caller(role);
       const outside = "/elsewhere/b.rs";
       for (const [member, ...args] of [
-        ["workspace.editor.open", "w1", outside, { reveal: true }],
-        ["workspace.editor.read", "w1", outside],
-        ["workspace.editor.edit", "w1", outside, [], { version: 4 }],
-        ["decorations.set", "w1", "review", outside, []],
-        ["diagnostics.set", "w1", "lint", outside, []],
+        ["workspace.editor.open", W1, outside, { reveal: true }],
+        ["workspace.editor.read", W1, outside],
+        ["workspace.editor.edit", W1, outside, [], { version: 4 }],
+        ["decorations.set", W1, "review", outside, []],
+        ["diagnostics.set", W1, "lint", outside, []],
       ] as const)
         await expect(w.call(who, member, ...args), member).rejects.toThrow(
           `${outside} is beyond this part`,
         );
       await expect(
-        w.editor.setBufferSetting(
-          who,
-          aWorkspaceId("w1"),
-          outside,
-          "sample.enabled",
-          true,
-        ),
+        w.editor.setBufferSetting(who, W1, outside, "sample.enabled", true),
       ).rejects.toThrow(`${outside} is beyond this part`);
       expect(
-        JSON.stringify(await w.call(who, "workspace.editor.documents", "w1")),
+        JSON.stringify(await w.call(who, "workspace.editor.documents", W1)),
       ).not.toContain("elsewhere");
-      w.subscriptions.push({
-        repository: "me/sample",
-        role,
-        id: "s1",
-        args: ["w1"],
-        workspace: aWorkspaceId("w1"),
-      });
+      w.subscriptions.push(aSubscriber(role, "s1"));
       rpc.notify("editor/changed", { file: outside, version: 2, changes: [] });
       await tick();
       expect(w.published).toEqual([]);
@@ -310,25 +310,19 @@ describe("a Workspace's editor", () => {
     await call(
       caller("toolchain"),
       "workspace.editor.open",
-      "w1",
+      W1,
       "/workspace/a.rs",
       { reveal: true },
     );
     expect(mainAsked).toEqual([
-      ["workspace.editor.open", "w1", "/work/a.rs", { reveal: true }],
+      ["workspace.editor.open", W1, "/work/a.rs", { reveal: true }],
     ]);
   });
 
   it("asks where a buffer is once for the changes that follow each other, and again later", async () => {
     const w = world();
-    const { rpc } = w.page(aWorkspaceId("w1"));
-    w.subscriptions.push({
-      repository: "me/sample",
-      role: "machine",
-      id: "s1",
-      args: ["w1"],
-      workspace: aWorkspaceId("w1"),
-    });
+    const { rpc } = w.page(W1);
+    w.subscriptions.push(aSubscriber("machine", "s1"));
     const change = (version: number) => {
       rpc.notify("editor/changed", {
         file: "/work/a.rs",
@@ -350,16 +344,16 @@ describe("a Workspace's editor", () => {
 
   it("refuses a relative file name", async () => {
     const { page, call } = world();
-    page(aWorkspaceId("w1"));
+    page(W1);
     await expect(
-      call(caller("machine"), "workspace.editor.read", "w1", "src/a.rs"),
+      call(caller("machine"), "workspace.editor.read", W1, "src/a.rs"),
     ).rejects.toThrow("src/a.rs is not an absolute path");
   });
 
   it("reads a file with no buffer from the disk", async () => {
     const { page, call, mainAsked } = world();
-    page(aWorkspaceId("w1"));
-    await call(caller("machine"), "workspace.editor.read", "w1", "/work/z.rs");
+    page(W1);
+    await call(caller("machine"), "workspace.editor.read", W1, "/work/z.rs");
     expect(mainAsked).toHaveLength(1);
   });
 
@@ -377,11 +371,11 @@ describe("a Workspace's editor", () => {
         role: "added",
       },
     ];
-    await call(machine, "decorations.set", "w1", "review", "/work/a.rs", items);
-    await call(machine, "diagnostics.set", "w1", "lint", "/work/a.rs", [
+    await call(machine, "decorations.set", W1, "review", "/work/a.rs", items);
+    await call(machine, "diagnostics.set", W1, "lint", "/work/a.rs", [
       { range: items[0].range, severity: "warning", message: "x" },
     ]);
-    const { got } = page(aWorkspaceId("w1"));
+    const { got } = page(W1);
     await tick();
     expect(got).toEqual([
       [
@@ -393,7 +387,7 @@ describe("a Workspace's editor", () => {
         expect.objectContaining({ name: "lint", file: "/work/a.rs" }),
       ],
     ]);
-    editor.extensionGone("me/sample");
+    editor.extensionGone(anExtension("me/sample"));
     await tick();
     expect(got.slice(2)).toEqual([
       [
@@ -407,15 +401,14 @@ describe("a Workspace's editor", () => {
       ],
       ["diagnostics", expect.objectContaining({ name: "lint", items: [] })],
     ]);
-    // Nothing left to give a page attached after.
-    const again = page(aWorkspaceId("w1"));
+    const again = page(W1);
     await tick();
     expect(again.got).toEqual([]);
   });
 
   it("refuses an edit, a decoration or a diagnostic that is none by its place and field, and keeps what was", async () => {
     const { page, call } = world();
-    const { got } = page(aWorkspaceId("w1"));
+    const { got } = page(W1);
     const machine = caller("machine");
     const range = {
       startLineNumber: 1,
@@ -424,13 +417,13 @@ describe("a Workspace's editor", () => {
       endColumn: 3,
     };
     const edit = (edits: JsonValue) =>
-      call(machine, "workspace.editor.edit", "w1", "/work/a.rs", edits, {
+      call(machine, "workspace.editor.edit", W1, "/work/a.rs", edits, {
         version: 4,
       });
     const decorate = (items: JsonValue) =>
-      call(machine, "decorations.set", "w1", "review", "/work/a.rs", items);
+      call(machine, "decorations.set", W1, "review", "/work/a.rs", items);
     const report = (items: JsonValue) =>
-      call(machine, "diagnostics.set", "w1", "lint", "/work/a.rs", items);
+      call(machine, "diagnostics.set", W1, "lint", "/work/a.rs", items);
     await expect(edit("x")).rejects.toThrow("the edits must be a list");
     await expect(edit([{ range, text: "a" }, { range }])).rejects.toThrow(
       "edits[1].text must be text",
@@ -461,29 +454,11 @@ describe("a Workspace's editor", () => {
   it("tells a change to each subscriber of the Workspace in its place", async () => {
     const { page, published, subscriptions } = world();
     subscriptions.push(
-      {
-        repository: "me/sample",
-        role: "machine",
-        id: "m",
-        args: ["w1"],
-        workspace: aWorkspaceId("w1"),
-      },
-      {
-        repository: "me/sample",
-        role: "toolchain",
-        id: "t",
-        args: ["w1"],
-        workspace: aWorkspaceId("w1"),
-      },
-      {
-        repository: "me/sample",
-        role: "machine",
-        id: "other",
-        args: ["w2"],
-        workspace: aWorkspaceId("w2"),
-      },
+      aSubscriber("machine", "m"),
+      aSubscriber("toolchain", "t"),
+      aSubscriber("machine", "other", W2),
     );
-    const { rpc } = page(aWorkspaceId("w1"));
+    const { rpc } = page(W1);
     const change = {
       file: "/work/a.rs",
       version: 5,
@@ -502,7 +477,6 @@ describe("a Workspace's editor", () => {
     rpc.notify("editor/changed", change);
     rpc.notify("editor/changed", { ...change, file: "/elsewhere/b.rs" });
     await tick();
-    // The change to a file from outside is told to nobody.
     expect(published).toHaveLength(2);
     expect(published).toEqual(
       expect.arrayContaining([
@@ -518,12 +492,12 @@ describe("a Workspace's editor", () => {
 
   it("makes a list buffer the extension appends to and closes; another extension's is refused", async () => {
     const { page, call } = world();
-    const { got } = page(aWorkspaceId("w1"));
+    const { got } = page(W1);
     const machine = caller("machine");
     const id = await call(
       machine,
       "workspace.editor.listBuffer",
-      "w1",
+      W1,
       "Logs",
       "one\n",
       {

@@ -1,10 +1,8 @@
 /**
- * A Workspace by what a command line calls it: its id (or its
- * first characters), its name, its folder, `scratch`, or
- * `orchestrator`. A name spelled as a path (absolute here: `./x`, `../x`
- * and `~/x` are made absolute where they are typed, `expandWorkspacePath`)
- * is only ever a folder, never a name. One reading for every command that takes one
- * (`devhub --tell … --workspace`, `pane`, `term`).
+ * A Workspace by what a command line calls it: its id (or its first
+ * characters), its name, its folder, `scratch`, or `orchestrator`. One spelled
+ * as a path (absolute here: `expandWorkspacePath`) is only ever a folder, never
+ * a name.
  */
 
 import { severalNamed } from "./severalNamed.js";
@@ -18,7 +16,6 @@ import { Refusal } from "./refusal.js";
 import { stripSlashes, isAbsolutePath } from "./pathNames.js";
 import { isAt } from "./location.js";
 
-/** What a Workspace is named by: its own, and what the model says of it. */
 export interface NamedWorkspace
   extends Sent<Workspace, Record<"id" | "root", true>> {
   readonly machine: MachineId;
@@ -28,7 +25,7 @@ export interface NamedWorkspace
   readonly orchestrator?: boolean;
 }
 
-/** Whether it is a row of its own, no folder the person works on: Scratch's, or the Orchestrator's. */
+/** No folder the person works on. */
 export function isOwnRow(
   workspace: Pick<NamedWorkspace, "scratch" | "orchestrator">,
 ): boolean {
@@ -36,9 +33,9 @@ export function isOwnRow(
 }
 
 /**
- * The one Workspace `name` names among `all`; throws, saying why, when it
- * names none or several. A folder is one on `machine` (the asking command's)
- * when that is known: `/srv/app` typed on a host is not this Mac's.
+ * The one Workspace `name` names; throws, saying why, when it names none or
+ * several. A folder is one on `machine` (the asking command's) when that is
+ * known: `/srv/app` typed on a host is not this Mac's.
  */
 export function findWorkspace<W extends NamedWorkspace>(
   all: readonly W[],
@@ -69,9 +66,9 @@ export function findWorkspace<W extends NamedWorkspace>(
         found.map((workspace) => workspace.id).join(", "),
       ),
     );
-  // Spelled as a path: it names that folder, which no Workspace has open.
-  // (`agent new`, `session list` and `agent resume` take such a folder as it
-  // is and never get here; this is a command that acts on an open one.)
+  // A folder no Workspace has open. (`agent new`, `session list` and `agent
+  // resume` take such a folder as it is and never get here; this is a command
+  // that acts on an open one.)
   if (isAbsolutePath(trimmed))
     throw new Refusal(
       `${machine === undefined ? "" : `${machineCalled(namesOfMachine(machine), "で")} `}${trimmed} を開いているワークスペースはありません。これは開いているものに対して働くので、先に開くか (devhub --tell workspace open ${trimmed})、'devhub --tell workspace list' で開いているものを確かめてください。`,
@@ -81,7 +78,6 @@ export function findWorkspace<W extends NamedWorkspace>(
   );
 }
 
-/** Why an asker that names no Workspace has none by default. */
 const NO_DEFAULT = {
   outside: "この devhub は DevHub のターミナルやエージェントの中で動いていない",
   unknown:
@@ -90,9 +86,8 @@ const NO_DEFAULT = {
 } as const;
 
 /**
- * The refusal of a command that names no Workspace, from an asker DevHub
- * knows none for. None is taken in its place, Scratch neither: it is named
- * as any other is.
+ * The refusal of a command that names no Workspace, where DevHub knows none for
+ * the asker. None is taken in its place, Scratch neither.
  */
 export function noDefaultWorkspace(why: keyof typeof NO_DEFAULT): Refusal {
   return new Refusal(
@@ -102,12 +97,10 @@ export function noDefaultWorkspace(why: keyof typeof NO_DEFAULT): Refusal {
 
 /**
  * `name` as `findWorkspace` is to read it. Every Workspace's root is a
- * realpath, so a folder typed by another spelling of it (a symlink on the
- * way: on a Mac, `/var/…` and `/tmp/…` for `/private/…`) names it once
- * made canonical, on the asking command's machine (`canonical`, the
- * machine's `realpath` for as much as exists). Asked only of a name spelled
- * as a path that is no open root as typed: an id, a name, or a root
- * spelled as it is passes through, and the machine is asked nothing.
+ * realpath, so a folder typed by another spelling of it (a symlink on the way:
+ * on a Mac, `/var/…` and `/tmp/…` for `/private/…`) names it once the asking
+ * command's machine made it canonical (`canonical`). The machine is asked
+ * nothing of an id, a name, or an open root as typed.
  */
 export async function workspaceNameAsRead(
   all: readonly NamedWorkspace[],

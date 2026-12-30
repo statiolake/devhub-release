@@ -1,14 +1,13 @@
 /**
- * The Agents of a task, on its record: bound to it, succeeded, let go, which
- * is its member, and what is kept of each to bring it back. Where an Agent
- * of a record stands now, off the open ones, is `taskPresence.ts`.
+ * The Agents of a task, on its record. Where an Agent of a record stands now,
+ * off the open ones, is `taskPresence.ts`.
  *
  * Pure: no clock (every operation is handed `now`), no I/O.
  */
 
 import { sameJson } from "./jsonValue.js";
 import { refuse } from "./escalationChecks.js";
-import { taskMark } from "./orchestrationIds.js";
+import { taskMark } from "./orchestrationNumbers.js";
 import { onlyNamed, shortId } from "./idNames.js";
 import { folderKey } from "./location.js";
 import {
@@ -25,9 +24,8 @@ import { type Task } from "./tasks.js";
 import { HOUR_MS } from "./clock.js";
 
 /**
- * An agent bound to the task, and what it takes to bring it back: kept
- * after it stops and across restarts. The same conversation is the same
- * agent: one that goes on with a recorded session takes its entry's place.
+ * An agent bound to the task, and what it takes to bring it back: kept after it
+ * stops and across restarts.
  */
 export interface TaskAgent {
   readonly agentId: AgentId;
@@ -35,47 +33,37 @@ export interface TaskAgent {
   /** The name was given by a person or the orchestrator (`--name`). */
   readonly named?: boolean;
   readonly profileId?: AgentProfileId;
-  /** The CLI: only Claude's and Codex's sessions are resumed. */
+  /** Its CLI (`AgentProfile.kind`). */
   readonly kind?: string;
   /** The model it ran on over its profile's own (`agentModel.ts`). */
   readonly model?: string;
   /**
-   * The model and effort its session last said it runs on
-   * (`sessionRuns`): what its pill says of it, kept once it has stopped.
+   * The model and effort its session last said it runs on, kept once it has
+   * stopped.
    */
   readonly runs?: SessionRuns;
   readonly presentation?: AgentPresentation;
-  /** `local`, or `ssh:<host>`. */
   readonly machine?: MachineId;
   /** The Workspace's folder it ran in. */
   readonly folder?: string;
   readonly branch?: string;
   /** The CLI sessions it ran, oldest first: the last is the one to resume. */
   readonly sessions: readonly SessionId[];
-  /**
-   * The ids it ran under before `agentId`, oldest first: each resume gives
-   * it a new one. What still runs under one of them is ended before it goes
-   * on (`earlierRuns`). Absent: none.
-   */
+  /** The ids it ran under before `agentId`, oldest first. Absent: none. */
   readonly ranAs?: readonly AgentId[];
   readonly boundAt: number;
   readonly seenAt?: number;
   /** Gone from the window (stopped, closed, its CLI ended) since. */
   readonly stoppedAt?: number;
   /**
-   * The session (the last of `sessions`) its CLI was found no longer to
-   * keep: asked of the CLI's store once when it stopped, and again only
-   * when a resume of it is asked for (`sessionPresent`). The board reads
-   * this record, never the CLI's store (`resumeObstacle.ts`). Dropped when
-   * it runs again.
+   * The session (the last of `sessions`) its CLI was found no longer to keep
+   * (`resumeObstacle.ts` says when that is asked).
    */
   readonly sessionGone?: SessionId;
   /**
-   * Its folder (`folder`), found a file or gone with no one clone to make
-   * it again: asked once when it stopped, and again only when a resume of
-   * it is asked for, which writes what it found (or drops this when the
-   * folder serves). The board reads this record, never the filesystem
-   * (`resumeObstacle.ts`). Dropped when it runs again.
+   * Its folder (`folder`), found a file or gone with no one clone to make it
+   * again. `resumeObstacle.ts` says when that is asked, and why this is what
+   * the board reads.
    */
   readonly folderGone?: FolderObstacle;
   /**
@@ -85,10 +73,7 @@ export interface TaskAgent {
   readonly workedAt?: number;
   /**
    * The person talks with it directly, since then (`docs/orchestrator.md`,
-   * "What is on the task"): set when they start (its pane's switch, or
-   * writing to it), cleared when they end it. Meanwhile the loop delivers
-   * nothing to it and runs no leader turn about its task; its end raises
-   * `direct_talk` to the leader.
+   * "What is on the task").
    */
   readonly directTalk?: number;
 }
@@ -146,7 +131,6 @@ export function earlierRuns(
   return [...new Set(ids)].filter((id) => id !== agentId);
 }
 
-/** What `task` keeps of the agent `agentId`. */
 export function agentOfTask<R extends { readonly agentId: AgentId }>(
   task: { readonly agents: readonly R[] },
   agentId: AgentId | undefined,
@@ -181,9 +165,25 @@ export function agentNow(
   return onlyNamed([...earlierIds(tasks)], typed, ([was]) => was)?.[1];
 }
 
-/** Whether the agent `agentId` is `task`'s member. */
+/**
+ * The session that the agent `typed` names went on to, of `records` that
+ * nobody brings up to date any more, a closed task's, oldest first: by the id
+ * it left with or one it had before (`onlyNamed`). The agent that runs that
+ * session is the same one.
+ */
+export function sessionLeftBy(
+  records: Iterable<TaskAgent>,
+  typed: string,
+): SessionId | undefined {
+  const sessions = new Map<AgentId, SessionId | undefined>();
+  for (const record of records)
+    for (const id of [...(record.ranAs ?? []), record.agentId])
+      sessions.set(id, lastSession(record));
+  return onlyNamed([...sessions], typed, ([id]) => id)?.[1];
+}
+
 export function isMember(task: Task, agentId: AgentId): boolean {
-  return agentId === task.member;
+  return agentId === task.memberId;
 }
 
 /** The CLI session `agent resume` goes on with: the last its record names. */
@@ -193,16 +193,14 @@ export function lastSession<S extends string>(record: {
   return record.sessions.at(-1);
 }
 
-/** The agents of `task` the person is talking with now (`TaskAgent.directTalk`). */
 export function talkedWith(task: Pick<Task, "agents">): readonly TaskAgent[] {
   return task.agents.filter((one) => one.directTalk !== undefined);
 }
 
 /**
- * An agent bound (or bound again: its entry is brought to the end) as the
- * task's member (`Task.member`). The one before stays on the record as
- * what worked on it; that it is not at work any more is the caller's to
- * see to (`memberInTheWay`).
+ * An agent bound as the task's member; bound again, its entry is brought to the
+ * end. That the one before is not at work any more is the caller's to see to
+ * (`memberInTheWay`).
  */
 export function bindAgent(
   task: Task,
@@ -223,23 +221,18 @@ export function bindAgent(
       [...task.agents.filter((one) => one.agentId !== agent.agentId), live],
       agent.agentId,
     ),
-    member: agent.agentId,
+    memberId: agent.agentId,
     updatedAt: now,
   };
 }
-
-/** When a task's Agent asks a child agent, since the task holds no second one. */
-export const WANTS_MORE_HANDS =
-  "別の目や手 (レビュー、調査、並行の作業) が要るなら";
 
 /** The rule of a task's Agents, as each refusal and guide says it. */
 export const ONE_AGENT_PER_TASK = "1 つのタスクのエージェントは 1 体";
 
 /**
- * Why `agentId` (none: an agent not started yet) cannot be `task`'s member
- * now: it has one, and that one is open. A task has one Agent; what another
- * is wanted for is the member's to ask of a child of its own, and another in
- * its place comes once it is stopped. Undefined: nothing is in the way.
+ * Why `agentId` (none: an agent not started yet) cannot be `task`'s member now
+ * (`docs/orchestrator.md`, "The task's member"). Undefined: nothing is in the
+ * way.
  */
 export function memberInTheWay(
   task: Task,
@@ -254,16 +247,14 @@ export function memberInTheWay(
   )
     return undefined;
   const id = shortId(member.agentId);
-  return `${taskMark(task.id)} にはもうエージェントがいます (${member.name}、${id})。${ONE_AGENT_PER_TASK}です。続きや追加の作業は agent send ${id} --text "…" で頼み、${WANTS_MORE_HANDS}、子エージェント (agent child) に頼むようそのエージェントに伝えてください。別のエージェントに替えるときだけ、先に agent stop ${id} で止めます`;
+  return `${taskMark(task.number)} にはもうエージェントがいます (${member.name}、${id})。${ONE_AGENT_PER_TASK}です。続きや追加の作業は agent send ${id} --text "…" で頼み、別の目や手 (レビュー、調査、並行の作業) が要るなら、子エージェント (agent child) に頼むようそのエージェントに伝えてください。別のエージェントに替えるときだけ、先に agent stop ${id} で止めます`;
 }
 
 /**
- * The agent `agentId` going on with the conversation of the task's entry
- * `was` (`agent resume`, a switch of model or profile): the same agent
- * under a new id — the entry takes the new id in its place, its sessions,
- * its history kept, never
- * an entry beside the old one — and it is the task's member. The same as
- * `bindAgent` when `was` is no entry of the task.
+ * The agent `agentId` going on with the conversation of the task's entry `was`
+ * (`agent resume`, a switch of model or profile): the same agent under a new
+ * id, so it takes that entry's place. The same as `bindAgent` when `was` is no
+ * entry of the task.
  */
 export function succeedAgent(
   task: Task,
@@ -287,22 +278,19 @@ export function succeedAgent(
       ),
       entry,
     ],
-    member: agent.agentId,
+    memberId: agent.agentId,
     updatedAt: now,
   };
 }
 
 /**
- * `task`'s entries that are provably an earlier copy of another: stopped,
- * and its conversation (its last session) one a later entry went on with
- * (that entry's sessions hold it) — the same agent superseded by a resume
- * under a new id that was bound beside it instead of in its place. Dropped,
- * its role and its ids (`ranAs`) going to the entry that took its
- * conversation. Anything else is the leader's to close (`task unbind`). The
- * same task when none is.
+ * `task` without the entries that are provably an earlier copy of another
+ * (`docs/orchestrator.md`, "The task's member"), their role and their ids
+ * (`ranAs`) going to the entry that took their conversation. The same task when
+ * none is.
  */
 export function withoutSuperseded(task: Task): Task {
-  let member = task.member;
+  let { memberId } = task;
   const ids = new Map<AgentId, readonly AgentId[]>();
   const agents = task.agents.filter((one, at) => {
     const last = lastSession(one);
@@ -314,7 +302,7 @@ export function withoutSuperseded(task: Task): Task {
           other.agentId !== one.agentId && other.sessions.includes(last),
       );
     if (later === undefined) return true;
-    if (member === one.agentId) member = later.agentId;
+    if (memberId === one.agentId) memberId = later.agentId;
     ids.set(later.agentId, [
       ...(ids.get(later.agentId) ?? []),
       ...(one.ranAs ?? []),
@@ -324,57 +312,60 @@ export function withoutSuperseded(task: Task): Task {
     return false;
   });
   if (agents.length === task.agents.length) return task;
-  const { member: _was, ...rest } = task;
+  const { memberId: _was, ...rest } = task;
   return {
     ...rest,
     agents: agents.map((one) => ({
       ...one,
       ...ranAs(one, one.agentId, ids.get(one.agentId)),
     })),
-    ...(member === undefined ? {} : { member }),
+    ...(memberId === undefined ? {} : { memberId }),
   };
 }
 
-/** The machine `agent` ran on: this one, where its record names none. */
 export function machineRanOn(agent: Pick<TaskAgent, "machine">): MachineId {
   return agent.machine ?? THIS_MACHINE;
 }
 
-/** Whether `agent` ran in that folder. */
+export function placeRan(
+  agent: Pick<TaskAgent, "machine" | "folder">,
+): MachineFolder | undefined {
+  return agent.folder === undefined
+    ? undefined
+    : { machine: machineRanOn(agent), root: agent.folder };
+}
+
 export function ranIn(
   agent: TaskAgent,
   { machine, root }: MachineFolder,
 ): boolean {
+  const ran = placeRan(agent);
   return (
-    agent.folder !== undefined &&
-    folderKey(machineRanOn(agent), agent.folder) === folderKey(machine, root)
+    ran !== undefined &&
+    folderKey(ran.machine, ran.root) === folderKey(machine, root)
   );
 }
 
-/** The task's member and the ones before it (`memberAgentOf`). */
 export interface TaskAgentPick {
   readonly agent: TaskAgent;
-  /** The task's other agents among those it chose from, latest first. */
+  /** The task's other agents, latest first. */
   readonly others: readonly TaskAgent[];
 }
 
-/** An agent as a refusal points at it: the id a command takes, and its name. */
 export function idAndName(agent: Pick<TaskAgent, "agentId" | "name">): string {
   return `${agent.agentId} (${agent.name})`;
 }
 
 /**
- * The one agent a task names when its member is wanted (`agent resume %T`,
- * `agent send %T`, its events, the master's words, a stall's nudge): its
- * member (`Task.member`), never another — none recorded is none.
- * `among` narrows it (the ones open now, for a message): a member it
- * does not allow is none. Undefined: no member, or not allowed.
+ * The one agent a task names when its member is wanted, never another: none
+ * recorded is none. `among` narrows it (the ones open now, for a message): a
+ * member it does not allow is none.
  */
 export function memberAgentOf(
   task: Task,
   among: (agent: TaskAgent) => boolean = () => true,
 ): TaskAgentPick | undefined {
-  const agent = agentOfTask(task, task.member);
+  const agent = agentOfTask(task, task.memberId);
   if (agent === undefined || !among(agent)) return undefined;
   return {
     agent,
@@ -405,7 +396,6 @@ export function withDirectTalk(
   };
 }
 
-/** The entry of `agentId`, with a turn of its work started or ended at `now`. */
 export function markWorked(task: Task, agentId: AgentId, now: number): Task {
   if (agentOfTask(task, agentId) === undefined) return task;
   return {
@@ -423,20 +413,20 @@ export function markWorked(task: Task, agentId: AgentId, now: number): Task {
 export function unbindAgent(task: Task, agentId: AgentId, now: number): Task {
   if (agentOfTask(task, agentId) === undefined)
     refuse(
-      `エージェント ${agentId} は ${taskMark(task.id)} に付いていません。`,
+      `エージェント ${agentId} は ${taskMark(task.number)} に付いていません。`,
     );
-  const { member, ...rest } = task;
+  const { memberId, ...rest } = task;
   return {
     ...rest,
     agents: task.agents.filter((one) => one.agentId !== agentId),
-    ...(member === undefined || member === agentId ? {} : { member }),
+    ...(memberId === undefined || memberId === agentId ? {} : { memberId }),
     updatedAt: now,
   };
 }
 
 /**
- * `tasks` with the agents `ids` on `bound` alone: an agent works on one task
- * at a time, so each leaves every other open task, its member there with it.
+ * `tasks` with the agents `ids` on `bound` alone, each taken off every other
+ * open task.
  */
 export function withAgentsOn(
   tasks: readonly Task[],
@@ -583,28 +573,28 @@ export function observedTask(
       one.sessions.length > 0,
   );
   // The member follows its record to the agent going on with it.
-  const at = task.agents.findIndex((one) => one.agentId === task.member);
+  const at = task.agents.findIndex((one) => one.agentId === task.memberId);
   const member = at < 0 ? undefined : agents[at]!.agentId;
   // Resumed under a new id twice over: one entry per conversation.
   const unique = agents.filter(
     (one, index) =>
       agents.findIndex((other) => other.agentId === one.agentId) === index,
   );
-  const { member: _was, ...rest } = task;
+  const { memberId: _was, ...rest } = task;
   return {
     task: withoutSuperseded({
       ...rest,
       agents: unique,
-      ...(member === undefined ? {} : { member }),
+      ...(member === undefined ? {} : { memberId: member }),
     }),
     stopped,
   };
 }
 
-/** Why task `task` has no agent to bring back or speak to, and what gives it one: no member is recorded (`memberAgentOf`). */
+/** Why `task` has no agent to bring back or speak to, and what gives it one. */
 export function noMemberText(task: Task): string {
-  const mark = taskMark(task.id);
-  const start = `始めてください (agent new --task ${String(task.id)} … / issue assign … --task ${String(task.id)})`;
+  const mark = taskMark(task.number);
+  const start = `始めてください (agent new --task ${String(task.number)} … / issue assign … --task ${String(task.number)})`;
   return task.agents.length === 0
     ? `${mark} にはエージェントがいません。${start}。`
     : `${mark} には担当がいません。前のエージェントを id で再開すると担当になります (agent resume <agent>: ${task.agents.map((one) => `${shortId(one.agentId)} ${one.name}`).join(", ")})。新しいエージェントに任せるなら、${start}。`;

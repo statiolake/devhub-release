@@ -1,9 +1,7 @@
 import type { Location } from "./languageRequests.js";
-/** A whole one of what `model/languageRequests.ts` declares, for the tests that make them. */
 
 import type { Diagnostic, DocumentSymbol } from "./languageRequests.js";
 
-/** A whole `DocumentSymbol`: a test names what its case is about. */
 export const aDocumentSymbol = (
   over: Pick<DocumentSymbol, "range" | "selectionRange"> &
     Partial<DocumentSymbol>,

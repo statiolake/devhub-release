@@ -1,16 +1,12 @@
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
-import { LibGhosttyVt, type VtFrame, type VtPane } from "./libghosttyVt.js";
+import type { LibGhosttyVt, VtFrame, VtPane } from "./libghosttyVt.js";
+import { VENDORED, vendoredEngine } from "./libghosttyVt.testKit.js";
 import { sha256Hex } from "../../../model/sha256.js";
-
-const WASM = fileURLToPath(
-	new URL("../../../../vendor/libghostty-vt/ghostty-vt.wasm", import.meta.url),
-);
 
 let lib: LibGhosttyVt;
 beforeAll(async () => {
-	lib = await LibGhosttyVt.load(readFileSync(WASM));
+	lib = await vendoredEngine();
 });
 
 const enc = (text: string) => new TextEncoder().encode(text);
@@ -123,20 +119,19 @@ describe("libghostty-vt binding", () => {
 		const p = lib.open(80, 5, 1000);
 		for (let i = 0; i < 1500; i++) p.write(enc(`line ${String(i)}\r\n`));
 		// Pruned a page at a time, so somewhat under the limit.
-		expect(p.scrollbackRows).toBeGreaterThanOrEqual(750);
-		expect(p.scrollbackRows).toBeLessThanOrEqual(1100);
+		expect(p.viewport.top).toBeGreaterThanOrEqual(750);
+		expect(p.viewport.top).toBeLessThanOrEqual(1100);
 		p.dispose();
 	});
 });
 
 describe("libghostty-vt binding: its own scrollback", () => {
+	const TEN = Array.from({ length: 10 }, (_, i) => `line ${String(i)}`).join(
+		"\r\n",
+	);
 	it("shows the history when scrolled up, and output where it stands", () => {
 		const p = pane(20, 3);
-		p.write(
-			enc(
-				Array.from({ length: 10 }, (_, i) => `line ${String(i)}`).join("\r\n"),
-			),
-		);
+		p.write(enc(TEN));
 		expect(rowText(p.read(true), 2)).toBe("line 9");
 		const bottom = p.read(true);
 		expect(bottom.back).toBe(0);
@@ -144,8 +139,6 @@ describe("libghostty-vt binding: its own scrollback", () => {
 		const up = p.read(true);
 		expect(rowText(up, 0)).toBe("line 3");
 		expect(rowText(up, 2)).toBe("line 5");
-		// Where the view is, for a view made again to be put back there
-		// (`keptViews.ts`): its first row, and the rows under the screen.
 		expect(up.top).toBe((bottom.top ?? 0) - 4);
 		expect(up.back).toBe(4);
 		p.scroll("bottom");
@@ -173,11 +166,7 @@ describe("libghostty-vt binding: its own scrollback", () => {
 
 	it("reads the rows under the screen and leaves the view where it was", () => {
 		const p = pane(20, 3);
-		p.write(
-			enc(
-				Array.from({ length: 10 }, (_, i) => `line ${String(i)}`).join("\r\n"),
-			),
-		);
+		p.write(enc(TEN));
 		p.read(true);
 		p.scroll(-4);
 		const at = p.viewport;
@@ -188,8 +177,8 @@ describe("libghostty-vt binding: its own scrollback", () => {
 		]);
 		expect(p.viewport).toEqual(at);
 		expect(rowText(p.read(true), 0)).toBe("line 3");
-		// One row up from the bottom: only that row is under it, and the view
-		// comes back up from the bottom it went to.
+		// One row up from the bottom: the view comes back up from the bottom it
+		// went to.
 		p.scroll(3);
 		const one = p.viewport;
 		expect(one.back).toBe(1);
@@ -204,13 +193,13 @@ describe("libghostty-vt binding: its own scrollback", () => {
 });
 
 describe("libghostty-vt binding: a screen cleared whole", () => {
-	/** Every row kept, trailing blanks dropped, and how many are history. */
+	/** Trailing blanks dropped. */
 	const kept = (p: VtPane) => {
 		const rows = Array.from({ length: p.screenRows }, (_, y) =>
 			(p.screenRow(y)?.cells.join("") ?? "").trimEnd(),
 		);
 		while (rows.at(-1) === "") rows.pop();
-		return { history: p.scrollbackRows, rows, cursor: p.cursor };
+		return { history: p.viewport.top, rows, cursor: p.cursor };
 	};
 	const fed = (text: string, size: number) => {
 		const p = lib.open(60, 10, 100);
@@ -302,12 +291,9 @@ describe("libghostty-vt binding: a screen cleared whole", () => {
 describe("the committed module", () => {
 	it("is the build BUILD.json records", async () => {
 		const record = JSON.parse(
-			readFileSync(
-				new URL("../../../../vendor/libghostty-vt/BUILD.json", import.meta.url),
-				"utf8",
-			),
+			readFileSync(new URL("BUILD.json", VENDORED), "utf8"),
 		) as { tag: string; sha256: string; bytes: number };
-		const bytes = readFileSync(WASM);
+		const bytes = readFileSync(new URL("ghostty-vt.wasm", VENDORED));
 		expect(record.tag).toBe("vt-1.0.0");
 		expect(bytes.length).toBe(record.bytes);
 		expect(sha256Hex(bytes)).toBe(record.sha256);
@@ -348,9 +334,8 @@ describe("libghostty-vt binding: links and wraps", () => {
 				[b, "https://example.com/b"],
 			]),
 		);
-		// A row with no link carries none.
 		expect(frame.dirty[1].links).toBeUndefined();
-		// The next frame names the links its rows use again, whatever was sent.
+		// The next frame names them again, whatever was sent.
 		p.write(enc("\r!"));
 		const next = p.read();
 		expect(next.dirty[0].links?.[2]).toBe(a);

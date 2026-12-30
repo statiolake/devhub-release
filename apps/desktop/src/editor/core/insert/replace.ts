@@ -1,23 +1,16 @@
 /**
- * Replace mode (`:help Replace-mode`): `R` enters it, typing overwrites the
- * character under each cursor (appending at a line end), and `<BS>` puts
- * the original back. A count types the replacement that many times
- * (`2Rx<Esc>`), and `.` repeats it, both through the insert log.
+ * Replace mode (`:help Replace-mode`). Every cursor keeps the characters it
+ * overwrote, newest last. `<BS>` (`CTRL-H`) restores the newest one only while
+ * the text before the cursor still ends with what was typed over it; otherwise
+ * it only moves left, as Vim's does before the start of the replace. In the
+ * indent it goes to the indent stop before, as in insert mode. `CTRL-W` and
+ * `CTRL-U` go back so too, over a word or what was typed; at a line's start
+ * they take the break back as `<BS>` does (in Neovim the cursor goes up and the
+ * break stays, an accident).
  *
- * Every cursor keeps the characters it overwrote, newest last. `<BS>`
- * (`CTRL-H`) restores the newest one only while the text before the cursor
- * still ends with what was typed over it; otherwise (before the start of the
- * replacement) it only moves left, as Vim's does before the start of the
- * replace. In the indent it goes to the indent stop before, as in insert
- * mode. `CTRL-W` and `CTRL-U` go back so too, over a word or what was typed;
- * at a line's start they take the break back as `<BS>` does (in Neovim the
- * cursor goes up and the break stays, an accident).
- * `<CR>` breaks the line without overwriting anything, the new line with the
- * indent as insert mode's, and `<BS>` after it joins the line again. An IME
- * commit (`<Commit>`, typed by Monaco before the cursor) overwrites as many
- * characters as it has, each as if typed alone. `<Tab>` overwrites one
- * character with the tab insert mode would type. `<Del>` is insert mode's
- * entry (`insert/basic.ts`).
+ * `<CR>` breaks the line without overwriting anything, and `<BS>` after it
+ * joins the line again. An IME commit (`<Commit>`, typed by Monaco before the
+ * cursor) overwrites as many characters as it has, each as if typed alone.
  */
 
 import { rangeInLine } from "../../../model/rangeInLine";
@@ -34,11 +27,12 @@ import {
   nextGrapheme,
   previousGrapheme,
   wordStartBefore,
+  columnPast,
 } from "../text";
 import { atBufferStart, lineBreakBefore } from "./keys";
 import { toEndOf, toStartOf } from "../change";
+import { roomAt } from "../cursors";
 
-/** What one typed character overwrote. */
 interface Overwritten {
   readonly typed: string;
   /** The text it replaced: `""` where it was appended. */
@@ -65,7 +59,10 @@ export const replaceMode = defineAction({
   },
 });
 
-/** What each cursor overwrote is what `at` makes of what it had, which edits and places the cursor. */
+/**
+ * `at` answers what a cursor has overwritten after it, and edits and places
+ * that cursor.
+ */
 function eachStack(
   ctx: InsertContext,
   at: (
@@ -83,7 +80,6 @@ function eachStack(
   );
 }
 
-/** `textAt` over the character under each cursor. */
 function overwrite(
   ctx: InsertContext,
   textAt: (head: Pos, line: string) => string,
@@ -91,8 +87,7 @@ function overwrite(
   eachStack(ctx, (head, index, stack) => {
     const { lineNumber, column } = head;
     const line = ctx.buffer.getLineContent(lineNumber);
-    const endColumn =
-      column - 1 < line.length ? nextGrapheme(line, column - 1) + 1 : column;
+    const endColumn = columnPast(line, column);
     const typed = textAt(head, line);
     const ref = ctx.edit(rangeInLine(lineNumber, column, endColumn), typed);
     ctx.placeCursor(index, toEndOf(ref));
@@ -121,7 +116,7 @@ export const replaceTab = defineInsertAction({
   },
 });
 
-/** A line break typed in replace mode (Vim's replace stack keeps it, so `<BS>` joins). */
+/** Vim's replace stack keeps a line break typed, so that `<BS>` joins. */
 const LINE_BREAK = "\n";
 
 export const replaceCommit = defineInsertAction({
@@ -131,15 +126,14 @@ export const replaceCommit = defineInsertAction({
   run(ctx) {
     const typed = typedText(ctx.chars[0]);
     eachStack(ctx, (head, index, stack) => {
-      // Monaco has typed the text before the cursor: what follows it, one
-      // character for each typed, is what the text overwrites.
       const { lineNumber, column } = head;
       const line = ctx.buffer.getLineContent(lineNumber);
       const over = [...stack];
+      const room = roomAt(ctx.buffer, ctx.cursors, index).end - 1;
       let end = column - 1;
       for (const g of typed) {
         const from = end;
-        if (end < line.length) end = nextGrapheme(line, end);
+        if (end < room) end = nextGrapheme(line, end);
         over.push({ typed: g, original: line.slice(from, end) });
       }
       const ref = ctx.edit(rangeInLine(lineNumber, column, end + 1), "");
@@ -158,7 +152,8 @@ export const replaceNewline = defineInsertAction({
       const { lineNumber, column } = head;
       const line = ctx.buffer.getLineContent(lineNumber);
       const indent = newLineIndent(ctx, line.slice(0, column - 1));
-      const blanks = indentOf(line.slice(column - 1));
+      const room = roomAt(ctx.buffer, ctx.cursors, index).end;
+      const blanks = indentOf(line.slice(column - 1, room - 1));
       const ref = ctx.edit(
         rangeInLine(lineNumber, column, column + blanks.length),
         LINE_BREAK + indent,
@@ -173,7 +168,6 @@ export const replaceNewline = defineInsertAction({
   },
 });
 
-/** Whether the last thing typed is on the cursor's line. */
 function typedOn(stack: readonly Overwritten[]): boolean {
   const last = stack[stack.length - 1];
   return last !== undefined && last.typed !== LINE_BREAK;
@@ -187,7 +181,8 @@ interface Typed {
 
 /**
  * Each cursor back over its line while `goes` says so of the text before it
- * (at least one character), and by one line break from a line's start: what
+ * (at least one character) and no other cursor is there (`roomAt`), and by
+ * one line break from a line's start: what
  * `R` typed is put back as it was, and what stood before is only passed.
  */
 function back(
@@ -210,6 +205,7 @@ function back(
       return stack.slice(0, -1);
     }
     const start = ctx.buffer.getLineContent(lineNumber).slice(0, column - 1);
+    const room = roomAt(ctx.buffer, ctx.cursors, index).start - 1;
     const left = [...stack];
     const some = typedOn(left);
     let before = start;
@@ -219,7 +215,8 @@ function back(
       if (
         over !== undefined &&
         over.typed !== LINE_BREAK &&
-        before.endsWith(over.typed)
+        before.endsWith(over.typed) &&
+        before.length - over.typed.length >= room
       ) {
         left.pop();
         before = before.slice(0, before.length - over.typed.length);
@@ -230,7 +227,7 @@ function back(
         before = before.slice(0, at);
       }
     } while (
-      before !== "" &&
+      before.length > room &&
       goes(before, start, { some, left: typedOn(left) })
     );
     if (before + after === start) {
@@ -261,7 +258,6 @@ export const replaceBackspace = defineInsertAction({
   },
 });
 
-/** `CTRL-W`: back to the start of the word before, or of what was typed. */
 export const replaceWordBefore = defineInsertAction({
   id: "replaceWordBefore",
   keys: ["<C-w>"],
@@ -277,7 +273,10 @@ export const replaceWordBefore = defineInsertAction({
   },
 });
 
-/** `CTRL-U`: back to the start of what was typed on the line, or, with none, to its indent's end or its start. */
+/**
+ * Back to the start of what was typed on the line, or, with none, to its
+ * indent's end or its start.
+ */
 export const replaceLineBefore = defineInsertAction({
   id: "replaceLineBefore",
   keys: ["<C-u>"],

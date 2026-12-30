@@ -1,12 +1,10 @@
 /**
- * For the layout tests (`lineHeight.test.ts`, `autospace.test.ts`): a page of
- * the real stylesheets and samples, laid out by DevHub's own Electron
- * (`layoutProbe.mjs`), each sample's variants measured.
+ * For the layout tests: a page of the real stylesheets and samples, laid out by
+ * DevHub's own Electron (`layoutProbe.mjs`), each sample's variants measured.
  *
  * The layout needs a display: on Linux without one it runs under
  * `scripts/with-xvfb.sh` when Xvfb is there (never `xvfb-run`, whose Xvfb
- * outlives a run killed at its timeout). Where it cannot run at all,
- * `lacksLayout` says why, and the tests that need it are skipped for it.
+ * outlives a run killed at its timeout).
  */
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -21,10 +19,9 @@ import type { Lack } from "../../model/needs.testKit";
 export const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const APP = join(SRC, "..");
 const REPO = join(APP, "..", "..");
-/** Where a layout test's pages and captures go. */
 export const LAYOUT_DIR = join(REPO, ".spike", "layout");
 
-/** Electron, and how to start it with a display, or undefined: no layout. */
+/** The start of Electron's command line; undefined where it has no display. */
 function electronCommand(): readonly string[] | undefined {
   let electron: string;
   try {
@@ -45,7 +42,6 @@ function electronCommand(): readonly string[] | undefined {
 
 export const layoutCommand = electronCommand();
 
-/** Why a page cannot be laid out here. */
 export const lacksLayout: Lack =
   layoutCommand === undefined
     ? "DevHub's own Electron cannot draw here: `pnpm install` brings it, and on Linux without a display `apt-get install xvfb`."
@@ -58,7 +54,7 @@ export interface Measured {
   readonly clipped: boolean;
   /** What scrolls inside it, apart from it: each one's class. */
   readonly innerScrollers: readonly string[];
-  /** The measured element's line height, in px (0: `normal`). */
+  /** In px; 0 is `normal`. */
   readonly lineHeight: number;
   readonly parentWidth: number;
   /** Each child's box, and how many words it holds. */
@@ -104,9 +100,9 @@ export interface MeasuredSample {
 }
 
 /**
- * Lays out `samples` — each a name and its variants, each variant's HTML
- * holding one `[data-measure]` element — in `sheets` (paths under `src/`) at
- * device scale `scale`, and measures each variant.
+ * Each sample is a name and its variants, each variant's HTML holding one
+ * `[data-measure]` element. `sheets` are paths under `src/`; `scale` is the
+ * device's.
  */
 export async function layOut(
   name: string,
@@ -152,27 +148,21 @@ export async function layOut(
   );
   const [program, ...args] = layoutCommand!;
   // Not spawnSync: a blocked worker misses vitest's own heartbeat.
-  const probe = () =>
-    promisify(execFile)(
-      program!,
-      [...args, join(SRC, "shell/styles/layoutProbe.mjs"), page, scale],
-      {
-        encoding: "utf8",
-        timeout: 60_000,
-        env:
-          shots === undefined
-            ? process.env
-            : { ...process.env, LAYOUT_SHOT: shots },
-      },
-    ).catch((error: { stdout?: string; stderr?: string }) => ({
-      stdout: error.stdout ?? "",
-      stderr: error.stderr ?? failureText(error),
-    }));
-  // Once more when it came back with nothing: under a loaded machine
-  // Electron's GPU process can fail to start (`UnknownVizError`), and the
-  // page is then never drawn.
-  let run = await probe();
-  if (!run.stdout.includes("LAYOUT ")) run = await probe();
+  const run = await promisify(execFile)(
+    program!,
+    [...args, join(SRC, "shell/styles/layoutProbe.mjs"), page, scale],
+    {
+      encoding: "utf8",
+      timeout: 60_000,
+      env:
+        shots === undefined
+          ? process.env
+          : { ...process.env, LAYOUT_SHOT: shots },
+    },
+  ).catch((error: { stdout?: string; stderr?: string }) => ({
+    stdout: error.stdout ?? "",
+    stderr: error.stderr ?? failureText(error),
+  }));
   const line = run.stdout.split("\n").find((one) => one.startsWith("LAYOUT "));
   const painted = run.stdout
     .split("\n")

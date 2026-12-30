@@ -1,22 +1,10 @@
 /**
- * The Orchestrator row's メインリーダーを再起動 and
- * メインリーダーをクリーン再起動, and the command line's commands of the same
- * names (`orchestrator_restart`, `orchestrator_clean_restart`).
- *
- * Both first stop the leader turns at work and put their deliveries back in the
- * queue (`ForkPool.requeueRunning`): no ladder, no failure, nothing lost and
- * nothing sent twice — each goes again, once, from the restarted
- * orchestrator.
- *
- * - **Restart** is Restart Session on the orchestrator agent
- *   (`restart_agent`, as `orchestrator restart` and the agent menu): its CLI
- *   started again with `--resume <its session>`, the same conversation.
- * - **Clean restart** asks first, since the conversation is not kept; then
- *   its close, and a new one started as the window's Start does
- *   (`OrchestratorHome.start`: `devhub.init` delivered, as on a first start). What
- *   waited for a leader turn is kept across the gap (`carryAcrossRestart`). The
- *   plan, tasks, escalations and gates are DevHub's, not the
- *   session's, and are not touched.
+ * 「Orchestrator を再起動」 and 「Orchestrator をクリーン再起動…」
+ * (docs/orchestrator.md, "The row and the screen"). Both first put the
+ * deliveries of the leader turns at work back in the queue
+ * (`ForkPool.requeueRunning`): no ladder, no failure, nothing lost and nothing
+ * sent twice. A clean one keeps what waited for a leader turn across the gap
+ * (`carryAcrossRestart`).
  */
 
 import { standing } from "../standing.js";
@@ -24,19 +12,12 @@ import { type AgentId } from "../../model/ids.js";
 import { Refusal } from "../../model/refusal.js";
 
 export interface OrchestratorRestartPorts {
-	/** The orchestrator agent running now. */
 	readonly agentId: () => AgentId | undefined;
-	/** `LeaderTurns.requeueLeaderTurns`. */
 	readonly requeueLeaderTurns: () => number;
-	/** `LeaderTurns.carryAcrossRestart`. */
 	readonly carryAcrossRestart: () => void;
-	/** The person's yes to discarding the conversation. */
 	readonly confirmClean: () => Promise<boolean>;
-	/** Restart Session on the agent: its CLI again, on its session. */
 	readonly restartSession: (agentId: AgentId) => Promise<void>;
-	/** Close it. */
 	readonly stop: (agentId: AgentId) => Promise<void>;
-	/** Start an orchestrator afresh (init delivered). Its agent id. */
 	readonly start: () => Promise<AgentId>;
 }
 

@@ -4,7 +4,9 @@
  * a value read back from disk.
  */
 
-import { isNumbered } from "./orchestrationIds.js";
+import { type Id, isId } from "./ids.js";
+import { isNumbered } from "./orchestrationNumbers.js";
+import { finiteNumber } from "./jsonValue.js";
 import { isStringList } from "./record.js";
 import { isWebAddress } from "./outsideLinks.js";
 import {
@@ -34,8 +36,6 @@ export function refuse(message: string): never {
   throw new EscalationError(message);
 }
 
-// --- checking ---------------------------------------------------------------
-
 function within(what: string, text: string, limit: number): void {
   if (textLength(text) > limit) refuse(tooLongWords(what, limit));
 }
@@ -46,11 +46,15 @@ function oneLineWithin(what: string, text: string, limit: number): void {
 }
 
 /** The id of a stored record, called `where`. */
-export function checkNumbered(
-  id: unknown,
+/** Its id and the number it is called by, as they are stored; refused where either is none. */
+export function identityFrom<I extends Id, N extends number>(
+  { id, number }: Readonly<Record<string, unknown>>,
   where: string,
-): asserts id is number {
-  if (!isNumbered(id)) refuse(`${where}'s id is not a positive whole number.`);
+): { readonly id: I; readonly number: N } {
+  if (!isId<I>(id)) refuse(`${where}'s id is none.`);
+  if (!isNumbered(number))
+    refuse(`${where}'s number is not a positive whole number.`);
+  return { id, number: number as N };
 }
 
 export function checkTitle(title: string, what = "エスカレーション"): string {
@@ -85,16 +89,15 @@ export function checkOptions(
 }
 
 /**
- * A link: an http(s) URL, or a place inside DevHub (`model/devhubLink.ts`),
- * kept in its canonical spelling. Whether a `devhub:` link's target exists
- * is the command line's to check (`tell/verbs/link.ts`).
+ * Kept in its canonical spelling. Whether a `devhub:` link's target exists is
+ * the command line's to check (`tell/verbs/link.ts`).
  */
 function checkLink(link: string): string {
   if (isDevhubLink(link)) {
     const parsed = parseDevhubLink(link);
-    if (!parsed.ok)
-      refuse(notALink(JSON.stringify(link), parsed.problem).message);
-    return formatDevhubLink(parsed.link);
+    if (parsed.kind === "refused")
+      refuse(notALink(JSON.stringify(link), parsed.refusal).message);
+    return formatDevhubLink(parsed.value);
   }
   let url: URL;
   try {
@@ -123,18 +126,13 @@ export function checkNote(note: string | undefined): string | undefined {
   return trimmed;
 }
 
-/** An escalation's links, and the labels of those that have one. */
 export interface LabelledLinks {
   /** Issues, pull requests, documents: `https://` or `devhub:` links. */
   readonly links: readonly string[];
-  /** What a link is, in a line (`--link URL=LABEL`), by the link as stored. */
+  /** By the link as stored. */
   readonly linkLabels?: Readonly<Record<string, string>>;
 }
 
-/**
- * `links` (checked, kept once each, at most `LINKS_MAX`) and their labels,
- * keyed by the stored spelling; only labels of links in the list are kept.
- */
 export function checkLinks(
   links: readonly string[],
   labels: Readonly<Record<string, string>> | undefined,
@@ -161,9 +159,9 @@ export function checkLinks(
 // --- on disk ------------------------------------------------------------------
 
 export function finiteTime(value: unknown, what: string): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
-    refuse(`${what} is not a time.`);
-  return value;
+  const time = finiteNumber(value);
+  if (time === undefined || time < 0) refuse(`${what} is not a time.`);
+  return time;
 }
 
 export function strings(value: unknown, what: string): readonly string[] {

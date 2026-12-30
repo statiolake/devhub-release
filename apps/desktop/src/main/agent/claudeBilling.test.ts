@@ -421,7 +421,6 @@ describe("Claude's two backends", () => {
 		expect(h.events).toEqual([]);
 		h.billing.observe(h.agent("idle"));
 		await nextMoment();
-		// A restart: the conversation's own `restart()`, `--resume <its session>`.
 		expect(h.events).toEqual(["restart a1 on cli"]);
 		expect(h.billing.onApi(anAgentId("a1"))).toBe(false);
 		expect(
@@ -444,10 +443,8 @@ describe("Claude's two backends", () => {
 	});
 
 	it("keeps an Agent a stop put on the API there until that stop's reset, between turns too, though the reader reads the account's windows below", async () => {
-		// A per-model week (7-day Opus) stops the turn; the account's own
-		// windows, all the reader weighs, read below. Taken back while idle,
-		// the next turn would stop again and be switched again: on the API
-		// only while a turn runs.
+		// A per-model week (7-day Opus) stops the turn; the account's own windows,
+		// all the reader weighs, read below.
 		const h = harness();
 		const resetsAt = h.now() + 3_600_000;
 		h.billing.observe(h.agent("idle", { resetsAt }));
@@ -672,7 +669,7 @@ describe("Claude's two backends", () => {
 		expect(
 			apiKeySource(["devhub://work/anthropic-api-key", "op://Private/A/k"]),
 		).toEqual({
-			scheme: "devhub",
+			kind: "devhub",
 			namespace: "work",
 			name: "anthropic-api-key",
 			uri: "devhub://work/anthropic-api-key",
@@ -1264,7 +1261,7 @@ describe("no API key registered: the key is never given", () => {
 		h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
 		await nextMoment();
 		const ask = h.billing.askOf(anAgentId("a1"));
-		expect(ask?.noKey).toEqual({ register: DEFAULT_API_KEY });
+		expect(ask?.noKey).toEqual({ kind: "register", at: DEFAULT_API_KEY });
 		expect(() => h.billing.answer(anAgentId("a1"), "api")).toThrow(
 			/API キーが登録されていない/u,
 		);
@@ -1325,7 +1322,8 @@ describe("no API key registered: the key is never given", () => {
 		h.settings.unread = "the Keychain is locked";
 		h.billing.observe(h.agent("idle", { resetsAt: h.now() + 60_000 }));
 		expect(h.billing.askOf(anAgentId("a1"))?.noKey).toEqual({
-			hint: "the Keychain is locked",
+			kind: "hint",
+			words: "the Keychain is locked",
 		});
 		expect(() => h.billing.answer(anAgentId("a1"), "api")).toThrow(
 			/API キーを読めないため.*the Keychain is locked/u,

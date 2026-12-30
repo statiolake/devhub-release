@@ -18,7 +18,7 @@ declare module "vitest" {
   }
 }
 
-/** What is missing and what brings it; undefined where it is there. */
+/** Undefined where it is there. */
 export type Lack = string | undefined;
 
 /**
@@ -43,7 +43,7 @@ export function skipFor(
   context.skip(lack);
 }
 
-/** `program` is not on PATH, and what brings it. */
+/** `brings`: what brings it. */
 export function lacksProgram(program: string, brings: string): Lack {
   const found = (process.env["PATH"] ?? "")
     .split(delimiter)
@@ -51,11 +51,9 @@ export function lacksProgram(program: string, brings: string): Lack {
   return found ? undefined : `There is no ${program} on PATH: ${brings}.`;
 }
 
-/** Go, which builds the `devhub` command the test runs. */
 export const lacksGo = (): Lack =>
   lacksProgram("go", "install Go (https://go.dev/dl/)");
 
-/** The machine's own OpenSSH. */
 export const lacksOpenSsh = (program: "ssh" | "ssh-keygen"): Lack =>
   lacksProgram(program, "`apt-get install openssh-client`");
 
@@ -64,7 +62,7 @@ export const lacksLinux = (): Lack =>
     ? undefined
     : "This is not Linux: run the tests on a Linux machine.";
 
-/** A C compiler, for the helpers DevHub builds. */
+/** For the helpers DevHub builds. */
 export const lacksCompiler = (): Lack =>
   lacksProgram(
     "cc",

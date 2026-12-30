@@ -1,9 +1,6 @@
 /**
- * A `codeView` (`docs/extensions.md` "Code in a page"): one
- * read-only model in the Editor's Monaco, Monarch's colouring, the file's
- * line numbers (a range's from its first line), folding off, the marks in
- * the column before the numbers. Its keys are read-only Vim's (
- * `viewKeys.ts`), in the view's own lines (a range's first is line 1).
+ * A `codeView` (`docs/extensions.md` "Code and diff views"). A view's own lines
+ * count from 1, a range's too.
  */
 
 import { useEffect, useRef } from "react";
@@ -12,12 +9,17 @@ import { codeText } from "./diffModel";
 import type { NodeViewProps } from "./surface";
 import {
   drawPart,
+  hasMarks,
   lineIn,
+  marksOf,
+  useMarks,
   ViewLine,
   ViewRefused,
   useOneEditor,
 } from "./viewParts";
 import { fontOptions } from "../../monaco/options";
+
+const numberOf = (n: number, first: number) => String(n + first - 1);
 
 export default function CodeView({
   page,
@@ -28,18 +30,16 @@ export default function CodeView({
   const shown = codeText(node.source.text, node.lines);
   const first = useRef(1);
   first.current = shown.first;
-  const marks = useRef(node.marks ?? []);
-  marks.current = node.marks ?? [];
+  const marks = useMarks(node);
   const { theme, host, editor, keys, decorations } = useOneEditor({
     page,
     region,
     focused,
     marks,
-    lineNumbers: (n) => String(n + first.current - 1),
+    lineNumbers: (n) => numberOf(n, first.current),
     lineOf: (model, mark) => lineIn(model, mark.line - first.current + 1),
   });
 
-  // What the part drew: the text, the language, the numbers, the marks.
   const { text, first: firstLine } = shown;
   useEffect(() => {
     if (editor === undefined || theme === undefined) return;
@@ -47,14 +47,14 @@ export default function CodeView({
     if (model === null) return;
     editor.updateOptions({
       ...fontOptions(theme.font),
-      lineNumbers: (n) => String(n + firstLine - 1),
-      glyphMargin: (node.marks ?? []).length > 0,
+      lineNumbers: (n) => numberOf(n, firstLine),
+      glyphMargin: hasMarks(node),
     });
     decorations.current ??= editor.createDecorationsCollection();
     drawPart(editor, model, decorations.current, {
       text,
       language: node.language,
-      marks: node.marks ?? [],
+      marks: marksOf(node),
       at: (mark) => lineIn(model, mark.line - firstLine + 1),
     });
     keys?.update(node);

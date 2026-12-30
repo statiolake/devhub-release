@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { openEventStream } from "./eventStream";
 
-/** A stream, DevHub's side of it, and what the page heard. */
 function opened(status = 200) {
   let far!: ReadableStreamDefaultController<Uint8Array>;
   const body = new ReadableStream<Uint8Array>({

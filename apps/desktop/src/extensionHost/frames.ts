@@ -1,11 +1,8 @@
 /**
- * A web frame's files (`docs/extensions.md`, "Web frames"),
- * read where they are: by the UI host from an extension's `page/`, or by a
- * `machine` or `toolchain` part's own process from a directory it served
- * (`frames.serve`), under its own `--permission`. Both read through
- * `readConfined`, so a frame's request never leaves the directory it was
- * given: no absolute path, no `..`, no backslash or NUL, and no symbolic
- * link out of it.
+ * A web frame's files (`docs/extensions.md`, "Web frames"), read by the UI host
+ * or by the part's own process that serves them. A frame's request never leaves
+ * the directory it was given: no absolute path, no `..`, no backslash or NUL,
+ * and no symbolic link out of it.
  */
 
 import { bufferOf } from "../model/bytes.js";
@@ -13,14 +10,12 @@ import { readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { isBelow, staysInside } from "../model/pathWithin.js";
 
-/** Why `path` is not a file of the frame's directory, or `undefined`. */
 export function framePathProblem(path: string): string | undefined {
   return staysInside(path)
     ? undefined
     : `"${path}" is not a path inside the frame's directory`;
 }
 
-/** The bytes of `path` under `root`, refused when it would leave `root`. */
 export async function readConfined(
   root: string,
   path: string,
@@ -35,7 +30,6 @@ export async function readConfined(
   return new Uint8Array(await readFile(target));
 }
 
-/** Bytes as the wire carries them. */
 export function frameBase64(bytes: Uint8Array): string {
   return bufferOf(bytes).toString("base64");
 }

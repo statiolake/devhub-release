@@ -11,7 +11,6 @@ describe("a state a page hears once, for whoever listens to it there", () => {
 		state.told("one");
 		state.told("two");
 		state.listen((value) => late.push(value));
-		// Once it has begun, never while it is being given the way to stop.
 		expect(late).toEqual([]);
 		await Promise.resolve();
 		expect(late).toEqual(["two"]);

@@ -18,9 +18,8 @@ import { changeLine } from "./settingsDiff.js";
 import { renderValue, valuesEqual, type TomlValue } from "./tomlValue.js";
 import { itemAt, spelled, startsWith, type TomlPath } from "./tomlPath.js";
 
-/** What a permission that cannot be read becomes. */
-const CLOSED_TO =
-  "許可にあたる設定は、デフォルトではなく、いちばん厳しい値にします";
+export const TO_THE_STRICTEST = "デフォルトではなく、いちばん厳しい値に";
+const CLOSED_TO = `許可にあたる設定は、${TO_THE_STRICTEST}します`;
 
 /** An entry of the file and what a change does to it, said in a line. */
 export interface ChangedEntry {
@@ -28,7 +27,6 @@ export interface ChangedEntry {
   readonly line: string;
 }
 
-/** A key of the file that opens something, by its path. */
 export interface Permission extends PermissionFields<unknown> {
   readonly path: readonly string[];
   closed(written: unknown): TomlValue;
@@ -36,18 +34,11 @@ export interface Permission extends PermissionFields<unknown> {
 
 /**
  * Every key that opens something, as its declaration says (`permission`). One
- * rule for all of them (`docs/decisions/layout.md`, record 2, "A permission
- * that cannot be read is at its strictest"): DevHub's default is for a file
- * that does not have the key. What is there and cannot be read (the key, a
- * table it is in, the file) is read as the strictest value, because what the
- * person wrote may have been less than the default, and DevHub never gives
- * more than the file asked for.
+ * rule for all of them (`docs/secrets.md`, "What the settings permit"): DevHub's default is for a file
+ * that does not have the key, never for a key, a table it is in, or a file that
+ * cannot be read.
  *
- * Everything that follows from a key being a permission is read off this
- * list (`closedEntry`, `closedConfig`, the sentences, the skill's text). A key
- * is one when its value lets someone other than the person do more and its
- * default is more than the least it can mean; `configReference.test.ts` holds
- * each to what its entry says.
+ * `configReference.test.ts` holds each to what its entry says.
  */
 const PERMISSIONS: readonly Permission[] = permissionsOf(SETTINGS_FILE).map(
   ([path, one]) => ({
@@ -62,15 +53,11 @@ export const PERMISSION_KEYS: readonly string[] = PERMISSIONS.map((one) =>
   spelled(one.path),
 );
 
-/**
- * Every permission at its strictest value, as the file would write them:
- * what is said wherever the rule is (the notice, the check, the skill).
- */
+/** Every permission at its strictest value, as the file would write them. */
 export function closedPermissions(): string {
   return closedList(PERMISSIONS);
 }
 
-/** `permissions` at their strictest values, as the file would write them. */
 function closedList(permissions: readonly Permission[]): string {
   return permissions
     .map(
@@ -81,18 +68,10 @@ function closedList(permissions: readonly Permission[]): string {
 
 /**
  * The least the entry at `segments` of `document` can mean, when it opens
- * something: where it is put (`at`), what is put there, and the sentence
- * that says so. One rule at three depths:
- *
- * - a permission, or something in one (an element of its list): the
- *   permission's strictest value;
- * - a table that holds permissions and is not a table (`terminal = 5`): a
- *   table of their strictest values and nothing else;
- * - the document itself (no segment): every permission at its strictest
- *   value (`closedConfig`).
- *
- * Undefined: an entry that opens nothing, which is taken out and reads as
- * its default.
+ * something: where it is put (`at`), what is put there, and the sentence that
+ * says so. It is asked of a permission or something in one, of a table that
+ * holds some, and of the document itself (no segment). Undefined: an entry that
+ * opens nothing, which is taken out and reads as its default.
  */
 export function closedEntry(
   document: unknown,
@@ -130,12 +109,10 @@ export function closedEntry(
 }
 
 /**
- * Those of `permissions` that allow more at DevHub's default than as
- * `stated`, a document of the settings that states every key
- * (`configDocument`), has them. It is asked of what each says its least is
- * (`Permission.closed`): a default that is the least loosens nothing, nor does
- * a list of what is allowed with nothing in it that is not allowed already.
- * Of two other values nothing says which allows more, so it counts as more.
+ * Those of `permissions` that allow more at DevHub's default than as `stated`,
+ * a document that states every key (`configDocument`), has them. Of two values
+ * that are neither the least, nothing says which allows more, so it counts as
+ * more.
  */
 export function loosenedBy(
   permissions: readonly Permission[],
@@ -167,16 +144,13 @@ export function loosenedBy(
   });
 }
 
-/** The permissions of `config` that allow more once they are at DevHub's defaults: what a reset says of them. */
 export function loosenedByReset(config: Config): readonly ChangedEntry[] {
   return loosenedBy(PERMISSIONS, configDocument(config));
 }
 
 /**
- * What DevHub runs on while it has no file it can read: the defaults,
- * with every permission at its strictest value (`PERMISSIONS`). Never the
- * defaults alone: a file that does not read may have asked for less than
- * a default gives.
+ * What DevHub runs on while it has no file it can read: the defaults, with
+ * every permission at its strictest value (`PERMISSIONS`).
  */
 export function closedConfig(): Config {
   return interpretConfig({
@@ -185,21 +159,13 @@ export function closedConfig(): Config {
   });
 }
 
-/** The one exception to running on the defaults: what is a permission. */
+/** The one exception to running on the defaults. */
 export const permissionsClose = (): string =>
   `ただし、${CLOSED_TO}: ${closedPermissions()}`;
 
-/**
- * What the notice of a file that does not read at all says DevHub runs on
- * until one does (`closedConfig`), and what ends it: the file put right
- * and saved, which is read as it is saved. `ends` false leaves that last
- * sentence out, for a refusal that says itself how the file is read again
- * (a link whose target is not there is not read on a save).
- */
 export function closedConfigSaid(ends = true): string {
   return `ファイルが直るまで、DevHub はデフォルトで動作します。${permissionsClose()}。${ends ? "ファイルを直して保存すると、すぐにそのファイルの設定で動作します。" : ""}`;
 }
 
-/** What DevHub runs on while the settings file does not read. */
 export const RUNS_ON_LAST_READ =
   "ファイルは書き換えません。DevHub は最後に読み込めた設定で動き続けます（この起動でまだ読み込めていなければデフォルト）。";

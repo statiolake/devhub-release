@@ -1,8 +1,3 @@
-/**
- * A node of the plan's diagram: a task's, a button with its pin beside it,
- * or a gate's.
- */
-
 import { pressesControl } from "../../model/keyPress";
 import type { ComponentProps, CSSProperties, RefObject } from "react";
 import type { TaskWire } from "../../ipc/orchestratorBoard";
@@ -49,18 +44,15 @@ export function PlanNode({
   movable,
 }: {
   readonly node: GraphNode;
-  /** Its task; a gate has none. */
+  /** A gate has none. */
   readonly task: TaskWire | undefined;
   readonly now: number;
-  /** Its popover is open over the diagram. */
   readonly open: boolean;
-  /** Awaiting an answer: the delay its ripple starts at (`rippleDelay`). */
+  /** Awaiting an answer: `rippleDelay`. */
   readonly ripple: string | undefined;
-  /** The diagram's lines, told when it is pointed at or focused. */
   readonly lines: RefObject<GraphLinesHandle | null>;
-  /** Every node opens its popover: the node again closes it. */
   readonly onToggle: () => void;
-  /** A task's press, and its drag in the priority order (`useGraphPriorityDrag`). */
+  /** A task's (`useGraphPriorityDrag`). */
   readonly drag: ComponentProps<"button"> | undefined;
   /** It has others to be moved among. */
   readonly movable: boolean;
@@ -77,9 +69,8 @@ export function PlanNode({
     <>
       <span className="orchestrator-node-head">
         <span className="orchestrator-node-id">{node.label}</span>
-        {/* Its agents' work states, as the sidebar draws them: seen
-                  here without opening it (the popover's pills jump). At work
-                  is the task's 処理中, drawn once by its state. */}
+        {/* Seen here without opening it. At work is the task's 処理中, drawn
+            once by its state. */}
         {(task?.agents ?? []).map((one) => {
           const status = nodeAgentStatus(one.status, turning);
           return one === main || !one.live || status === undefined ? null : (
@@ -101,8 +92,7 @@ export function PlanNode({
           words={nodeStateWords(node)}
           task={task}
         />
-        {/* Its workflow's step, quiet after the state: it gives
-                  way first where the line is short. */}
+        {/* It gives way first where the line is short. */}
         {workflowStep(task) === undefined ? null : (
           <span
             className="orchestrator-node-step"
@@ -111,8 +101,6 @@ export function PlanNode({
             {workflowStep(task)}
           </span>
         )}
-        {/* The facts beside the state: held for a run slot, tried
-                  again after a failure. */}
         <LingeringList>
           {flags.map((one) => (
             <span key={one.word} className="mac-flag" title={one.title}>
@@ -122,10 +110,9 @@ export function PlanNode({
         </LingeringList>
       </span>
       <span className="orchestrator-node-title">{node.title}</span>
-      {node.kind === "task" ? (
-        // Its main agent, as a pill: not a button in a button (the
-        // popover's pills jump). No date: it is DevHub's own guess. With
-        // none, the title has the line (planGraph.css).
+      {node.ref.kind === "task" ? (
+        // Not a button in a button: the popover's pills jump. With none, the
+        // title has the line (planGraph.css).
         main === undefined ? null : (
           <span className="orchestrator-node-meta">
             <AgentMark
@@ -139,7 +126,6 @@ export function PlanNode({
           {node.by === undefined ? "" : byWords(node.by)}
         </span>
       ) : (
-        // DevHub cannot check it: when it was last checked, and the next.
         <span className="orchestrator-node-meta" data-check="">
           {checkWords(node.check, now, "short")}
         </span>
@@ -161,12 +147,11 @@ export function PlanNode({
         }
       : {}),
   } as CSSProperties;
-  // Pointed at or focused (the keyboard too): its lines drawn out.
   const lit = () => {
-    lines.current?.light(node.ref);
+    lines.current?.light(node.key);
   };
   const unlit = () => {
-    lines.current?.dim(node.ref);
+    lines.current?.dim(node.key);
   };
   const light = {
     onMouseEnter: lit,
@@ -182,30 +167,26 @@ export function PlanNode({
       className="orchestrator-node"
       data-state={node.state}
       style={style}
-      // A gate is not a place to go: its details open over it.
       role="button"
       aria-haspopup="dialog"
       aria-expanded={open}
       aria-label={label}
       title={gateTooltip(node, now)}
       tabIndex={0}
-      data-ref={node.ref}
+      data-ref={node.key}
       {...light}
       onClick={onToggle}
       onKeyDown={(event) => {
-        if (pressesControl(event.key)) {
-          event.preventDefault();
-          // A key held down is one press.
-          if (!event.repeat) onToggle();
-        }
+        const pressed = pressesControl(event);
+        if (pressed === undefined) return;
+        event.preventDefault();
+        if (pressed === "press") onToggle();
       }}
     >
       {body}
     </div>
   ) : (
-    // A task's node and its pin, side by side in one place: a button
-    // holds no other button. The pin shows when it is on, or while
-    // the node is pointed at (as a close button does).
+    // Side by side in one place: a button holds no other button.
     <div
       className="orchestrator-node-slot"
       data-pinned={node.pinned}
@@ -225,7 +206,7 @@ export function PlanNode({
         data-pinned={node.pinned}
         style={style}
         aria-label={label}
-        data-ref={node.ref}
+        data-ref={node.key}
         {...light}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -245,12 +226,7 @@ export function PlanNode({
   );
 }
 
-/**
- * An Agent's status as a node's card draws it. At work while the card's
- * state turns (処理中, `taskStateOf`: a member's run) it is that same fact,
- * so the Agent stands by its glyph and the card has one spinner; every
- * other status is its own mark.
- */
+/** A card has one spinner (`docs/design-language.md`, "Orchestrator plan"). */
 function nodeAgentStatus(
   status: AgentStatus | undefined,
   turning: boolean,

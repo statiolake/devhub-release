@@ -1,16 +1,9 @@
 /**
- * Which host names a host key is known for, from the person's known_hosts
- * files: how a `[[ssh.keys]]` entry's `hosts` meets the host key
- * `session-bind@openssh.com` carries (`sshAgent.ts`). That extension names
- * the host by its key, not by a name, so a name in `hosts` is matched as
- * OpenSSH's own `ssh-add -h` matches one: through the keys known_hosts
- * holds for it.
+ * Which names a host key is known for, as OpenSSH's own `ssh-add -h` has it
+ * (`docs/secrets.md`, "SSH").
  *
- * Which files are read is the connection's (`OwnHosts.namesOf`). A line's
- * names are matched as ssh does: plain names and `[name]:port` (any port), `*` and `?` patterns, `!`
- * negations, and hashed names (`|1|salt|hash`, HMAC-SHA1 of the name, which
- * matches `name` on the default port only). `@cert-authority` lines are not
- * a key of the host and are skipped; a `@revoked` key is never a match.
+ * Names are matched as ssh does, but for the port: `[name]:port` is `name` on
+ * any port, and a hashed name (HMAC-SHA1) matches on the default port only.
  */
 
 import { escapeRegExp } from "../../../model/regExp.js";
@@ -29,7 +22,6 @@ export function knownHostsFiles(home = homedir()): readonly string[] {
 	];
 }
 
-/** One line's key, and the names it is for. */
 interface KnownLine {
 	readonly patterns: string;
 	readonly blob: Buffer;
@@ -51,6 +43,7 @@ function readLines(files: readonly string[]): KnownLine[] {
 			const words = line.split(/\s+/u);
 			let marker: string | undefined;
 			if (words[0]?.startsWith("@") === true) marker = words.shift();
+			// A certificate authority's, not a key of the host.
 			if (marker === "@cert-authority") continue;
 			const [patterns, , key] = words;
 			if (patterns === undefined || key === undefined) continue;
@@ -64,7 +57,6 @@ function readLines(files: readonly string[]): KnownLine[] {
 	return lines;
 }
 
-/** A glob of ssh's (`*`, `?`) as a regular expression. */
 function globOf(pattern: string): RegExp {
 	const escaped = pattern
 		.split("")
@@ -79,12 +71,10 @@ function globOf(pattern: string): RegExp {
 	return new RegExp(`^${escaped}$`, "iu");
 }
 
-/** The host of a pattern, without the port of `[name]:port`. */
 function hostOf(pattern: string): string {
 	return /^\[(.+)\]:\d+$/u.exec(pattern)?.[1] ?? pattern;
 }
 
-/** Whether one known_hosts pattern list names `name`. */
 export function patternsName(patterns: string, name: string): boolean {
 	if (patterns.startsWith("|1|")) {
 		const [, , salt, hash] = patterns.split("|");
@@ -106,10 +96,8 @@ export function patternsName(patterns: string, name: string): boolean {
 }
 
 /**
- * The names `blob` is a known host key under, by `files`: those of `among`,
- * or, without it, those written in the clear (a hashed line names nobody).
- * None when no line has the key, or when one revokes it, whoever that line
- * names.
+ * Those of `among`, or, without it, those written in the clear (a hashed line
+ * names nobody). None when a line revokes the key, whoever that line names.
  */
 export function namesOfHostKey(
 	blob: Buffer,

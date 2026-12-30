@@ -1,8 +1,3 @@
-/**
- * Coloured code: each token in its colour of the light and of the dark theme,
- * which the stylesheet picks from. One with no colour of its own is plain text.
- */
-
 import type { CSSProperties } from "react";
 import type { Token } from "./highlight";
 

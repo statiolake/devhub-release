@@ -22,7 +22,6 @@ const TEXTS = [
   "",
 ];
 
-/** Patterns that stay on a line: searched line by line. */
 const ONE_LINE = [
   "foo",
   "a",
@@ -44,9 +43,9 @@ const ONE_LINE = [
 
 describe("search, line by line", () => {
   it("tells the patterns that may cross a line break", () => {
-    for (const p of ONE_LINE) expect(mayCrossLines(p), p).toBe(false);
+    // `\s`, `[^a]` and the like hold no line break: only a name of it does.
     for (const p of [
-      "a\\nb",
+      ...ONE_LINE,
       "\\s",
       "\\S+",
       "\\W",
@@ -54,13 +53,11 @@ describe("search, line by line", () => {
       "[^a]",
       "[\\s]",
       "[\0-z]",
-      "\\x0a",
-      "\\u000a",
-      "\\cJ",
       "\\p{Cc}",
       "\\P{L}",
-      "a\nb",
     ])
+      expect(mayCrossLines(p), p).toBe(false);
+    for (const p of ["a\\nb", "\\x0a", "\\u000a", "\\cJ", "a\nb"])
       expect(mayCrossLines(p), p).toBe(true);
   });
 

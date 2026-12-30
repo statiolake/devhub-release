@@ -1,24 +1,11 @@
 /**
- * "Close this workspace?", "Stop this agent?" and "Continue this agent in a
- * terminal?", drawn on the modal layer.
+ * The question before a Workspace or an Agent is closed, or an Agent's session
+ * restarted. What it says of a close, and its answers, are
+ * `model/closing.ts`'s.
  *
- * The question is raised by whatever the person clicked in the App Shell page,
- * answered here, and carried out by main. The sheet adopts the confirmation
- * into this page's own model client, so the retry-on-failure and
- * replaced-confirmation rules are the ones the provider already has rather
- * than a second copy of them living in a component.
- *
- * A dialog (`Dialog.tsx`): the answer destroys something, so Return is
- * Cancel's, as Escape is, and the answer is taken by its own button. A
- * Workspace whose unsaved files can all be written has 保存して閉じる beside
- * it, as a pane has, and Return takes that where nothing else is lost.
- *
- * What it says of a close, and its answers, are `model/closing.ts`'s: the
- * same as of a close of panes.
- *
- * A close that fails is not swallowed: the page's root says it
- * (`confirmPending`), and the provider keeps the confirmation, because a
- * failed request has not consumed main's one-shot operation.
+ * The sheet takes the confirmation on into this page's own model client
+ * (`adoptConfirmation`), so an answer that fails and a confirmation main
+ * replaces are the provider's to handle, as for one raised in the page.
  */
 
 import { RESTART_SESSION_LABEL } from "../../model/noticeWords";
@@ -39,6 +26,7 @@ import {
   type Closes,
   closeFacts,
   closeSays,
+  forceSays,
 } from "../../model/closing";
 import { turnReadable } from "../../model/turns";
 import type { ModalRequest } from "../../ipc/modals";
@@ -52,9 +40,7 @@ export type CloseConfirmationRequest = Extract<
   { kind: "close-confirmation" }
 >;
 
-/** The row that does the thing being asked about. */
 const CONFIRM = "devhub:confirm";
-/** The same, with the unsaved files written first. */
 const SAVE = "devhub:save";
 
 export interface CloseConfirmationProps {
@@ -79,10 +65,7 @@ export function CloseConfirmation({
    *
    * Adoption is a state change in the provider, so it cannot be visible in the
    * commit that asks for it: on the frame this sheet mounts there is no
-   * pending confirmation, and reading that as "somebody answered it" made
-   * every confirmation close its own modal the instant it opened — the layer
-   * stayed up for a moment with nothing drawn on it and the question was
-   * gone (`.spike/agents-09-stop-confirmation.png`).
+   * pending confirmation, and that is not "somebody answered it".
    */
   const [taken, setTaken] = useState(false);
 
@@ -107,7 +90,6 @@ export function CloseConfirmation({
   const purpose = pendingConfirmation?.purpose ?? request.purpose;
   const agentId =
     purpose.kind === "workspace_close" ? undefined : purpose.agentId;
-  /** Undefined: not told yet (`snapshotIn`). */
   const snapshot = snapshotIn(state);
   const agent = agentById(snapshot, agentId);
   const agentGone = agentId !== undefined && snapshot !== undefined && !agent;
@@ -130,6 +112,25 @@ export function CloseConfirmation({
       : purpose.kind === "agent_close"
         ? agentCloses(agent)
         : undefined;
+  const failed = purpose.kind === "agent_restart" ? undefined : purpose.failed;
+  if (failed !== undefined)
+    return (
+      <Dialog
+        key={pendingConfirmation?.confirmationId}
+        title={confirmationHeading(purpose, agent?.name)}
+        question={
+          purpose.kind === "workspace_close"
+            ? forceSays("workspace", {
+                removesFolder: purpose.worktree !== "keep",
+              })
+            : forceSays("agent", { removesFolder: false })
+        }
+        problem={failed}
+        answers={{ destructive: { id: CONFIRM, label: CLOSE_ANSWERS.force } }}
+        onChoose={() => void confirmPending()}
+        onCancel={dismissCloseConfirmation}
+      />
+    );
   const says = closes === undefined ? restartSays(agent) : closeSays(closes);
   const facts = closes === undefined ? [] : closeFacts(closes);
   const { saves, close } =
@@ -152,9 +153,6 @@ export function CloseConfirmation({
             ? { default: save, destructive }
             : { alternative: save, destructive }
       }
-      // Answered is over, done or failed: the effect above takes the modal
-      // off screen once the confirmation is gone, and a failure is the
-      // page's root's to say (`confirmPending`).
       onChoose={(id) => void confirmPending(id === SAVE)}
       onCancel={dismissCloseConfirmation}
     >

@@ -1,13 +1,11 @@
-import { anAgentProfileId } from "./ids.testKit.js";
+import { anAgentProfileId, anExtension, aTaskNumber } from "./ids.testKit.js";
 import { aBinding } from "./keybindings.testKit.js";
-import { taskId } from "./orchestrationIds.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { complete, readLine, whoRuns } from "./commandLine.js";
+import { complete, lineWords, readLine, whoRuns } from "./commandLine.js";
 import {
   commandLineEntries,
   commandLineTable,
   exCommand,
-  lineWords,
 } from "./commandLineEntries.js";
 import {
   agentProfileOf,
@@ -30,7 +28,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** One of the person's bindings in `global`. */
 const bound = (keys: string, command: string): Binding =>
   aBinding({
     keys: parseKeys(keys),
@@ -43,7 +40,6 @@ function entries(available: (id: CommandId) => boolean = () => true) {
   return commandLineEntries({ bindings, available });
 }
 
-/** The entries that would do something now: DevHub's others are disabled. */
 function enabledEntries(input: Parameters<typeof commandLineEntries>[0]) {
   return commandLineEntries(input).filter((entry) => entry.disabled !== true);
 }
@@ -117,14 +113,13 @@ describe("the command line's entries", () => {
     });
     expect(agentProfileOf("agent_profile:claude-work")).toBe("claude-work");
     expect(agentProfileOf("restart_agent")).toBeUndefined();
-    // None offered: none named.
     expect(
       entries().some((entry) => entry.name.startsWith("agent_profile:")),
     ).toBe(false);
   });
 
   it("names an extension's page show_page", () => {
-    const show = showPageCommand("me/pager");
+    const show = showPageCommand(anExtension("me/pager"));
     expect(isBoundCommandId(show)).toBe(true);
     expect(pageCommandRepository(show)).toBe("me/pager");
     // `close_page:` is no command: a page is closed as its pane is.
@@ -133,8 +128,8 @@ describe("the command line's entries", () => {
       bindings: [bound("<D-q>x", show)],
       available: () => false,
       pages: [
-        { repository: "me/pager", title: "Pager" },
-        { repository: "me/always", title: "Always" },
+        { repository: anExtension("me/pager"), title: "Pager" },
+        { repository: anExtension("me/always"), title: "Always" },
       ],
     });
     expect(listed.map((e) => [e.name, e.category, e.title, e.keys])).toEqual([
@@ -149,7 +144,7 @@ describe("the command line's entries", () => {
       available: () => false,
       notRunning: [
         {
-          repository: "alice/review-relay",
+          repository: anExtension("alice/review-relay"),
           reason:
             "Review Relay v0.11.0 はインストール済みですが、まだ許可されていません",
         },
@@ -175,7 +170,9 @@ describe("the command line's entries", () => {
     const listed = enabledEntries({
       bindings: [],
       available: () => false,
-      pages: [{ repository: "alice/review-relay", title: "レビュー" }],
+      pages: [
+        { repository: anExtension("alice/review-relay"), title: "レビュー" },
+      ],
     });
     for (const typed of ["レビュー", "review", "show_page"])
       expect(
@@ -188,10 +185,12 @@ describe("the command line's entries", () => {
     const listed = enabledEntries({
       bindings: [],
       available: () => false,
-      pages: [{ repository: "alice/review-relay", title: "レビュー" }],
+      pages: [
+        { repository: anExtension("alice/review-relay"), title: "レビュー" },
+      ],
       extensions: [
         {
-          repository: "alice/review-relay",
+          repository: anExtension("alice/review-relay"),
           title: "Review",
           palette: [{ id: "file", title: "Review: Open Current File" }],
         },
@@ -200,8 +199,6 @@ describe("the command line's entries", () => {
     });
     const rows = complete(commandLineTable(listed), "", 0, () => []).items;
     const row = (insert: string) => rows.find((one) => one.insert === insert);
-    // An Editor completion's row: the name as inserted, the title dim at
-    // the right.
     expect(row("show_page:alice/review-relay")).toMatchObject({
       label: "show_page:alice/review-relay",
       detail: "レビュー",
@@ -210,7 +207,6 @@ describe("the command line's entries", () => {
       label: "ext:alice/review-relay:file",
       detail: "Review: Open Current File",
     });
-    // Untitled: the name alone.
     expect(row("user:bare")?.label).toBe("user:bare");
     expect(row("user:bare")?.detail).toBeUndefined();
   });
@@ -221,7 +217,7 @@ describe("the command line's entries", () => {
       available: () => false,
       extensions: [
         {
-          repository: "me/rev",
+          repository: anExtension("me/rev"),
           title: "Review Relay",
           palette: [{ id: "file", title: "Review: Open Current File" }],
         },
@@ -266,7 +262,6 @@ describe("the command line's entries", () => {
         [],
         false,
       ],
-      // A person's command is titled when its `register` gives one.
       ["user:greet", "commands.ts", undefined, [], true],
       ["user:wave", "commands.ts", "手を振る", [], true],
     ]);
@@ -285,7 +280,10 @@ describe("the command line's entries", () => {
       bindings: [],
       available: () => false,
       notRunning: [
-        { repository: "me/rev", reason: "me/rev のタグが移動しました" },
+        {
+          repository: anExtension("me/rev"),
+          reason: "me/rev のタグが移動しました",
+        },
       ],
     });
     expect(listed.map((e) => e.name)).toEqual([
@@ -299,9 +297,12 @@ describe("the command line's entries", () => {
       bindings,
       available: (id) => id === "open_settings",
       task: {
-        id: taskId(7),
+        number: aTaskNumber(7),
         offers: [
-          { repository: "me/rev", entry: { id: "open", title: "差分を開く" } },
+          {
+            repository: anExtension("me/rev"),
+            entry: { id: "open", title: "差分を開く" },
+          },
         ],
       },
     });
@@ -365,21 +366,16 @@ describe("a line read against the entries", () => {
     const add = complete(table, "add_workspace", 13, () => []).items[0];
     expect(add?.label).toBe("add_workspace");
     expect(add?.detail).toBe("ワークスペースを追加…");
-    // How it is typed (its signatures) as the details' code line; under
-    // it what it does, where it belongs and its keys, from the
-    // declaration: what `--help` says.
     expect(add?.signature).toBe(":add_workspace");
     expect(add?.description).toBe(
       `ワークスペースを追加…\n\nAdd Workspace…\n\nワークスペース · キー: \`${displayKeys("⌘Q f")}\``,
     );
-    // Matched by what it does as well as by name.
     expect(
       complete(table, "ワークスペースを追加", 10, () => []).items[0]?.insert,
     ).toBe("add_workspace");
   });
 
   it("an untitled command has nothing at the right: where it belongs is in its details", () => {
-    // Where it belongs reads alike on row after row: no column of it.
     const greet = complete(table, "user:greet", 10, () => []).items[0];
     expect(greet?.detail).toBeUndefined();
     expect(greet?.description).toBe("commands.ts");
@@ -450,15 +446,12 @@ describe("one table: DevHub's commands and the Editor's", () => {
       complete(table, "setlang", 7, () => []).items.find(
         (i) => i.insert === "setlanguage",
       );
-    // What it does (its `defineEx`'s title) at the right; its usage as the
-    // details' code line, what it does and where it belongs under it.
     expect(item(inEditor)?.detail).toBe("設定を言語で変える");
     expect(item(inEditor)?.kind).toBe("method");
     expect(item(inEditor)?.signature).toBe(":setlanguage …");
     expect(item(inEditor)?.description).toBe(
       "設定を言語で変える\n\nChange a setting for a language\n\nエディタ",
     );
-    // Where there is no Editor it is the same item, disabled.
     expect(item(inSheet)?.description).toBe(
       "設定を言語で変える\n\nChange a setting for a language\n\nエディタ",
     );

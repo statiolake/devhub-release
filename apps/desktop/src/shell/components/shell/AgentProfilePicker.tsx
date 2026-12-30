@@ -1,43 +1,11 @@
 /**
- * "Which agent?", wherever it is asked: a new session of one of the profiles,
- * or an earlier session that ran in the folder the Agent is for.
+ * "Which agent?", wherever it is asked (`docs/agent-gui.md`, "Resuming an
+ * earlier session").
  *
- * Three flows ask it — the sidebar's `+`, which starts an Agent in a Workspace
- * that is already open; Assign Issue, once it has made the Issue's folder
- * (both through `FolderAgentPicker`, in the same words); and the
- * workspace picker's Command gesture, which starts one in the Workspace it is
- * about to open — and they are the same question about the same list. A second
- * copy of it would be a list that could drift, and a person cannot know which
- * of two they are looking at.
- *
- * # The rows
- *
- * "New Agent: Claude", "New Agent: Codex", … — one per profile, first, drawn
- * the moment the sheet opens. Under them the earlier sessions of each profile
- * whose CLI keeps sessions DevHub can list (Claude and Codex), newest first
- * across profiles: those that ran in `sessionsIn` itself and — where the
- * caller can go somewhere else (`onResumedElsewhere`) — those of the other
- * worktrees of its repository, each saying which branch and worktree. A
- * session is its checkout's work, on its branch, so one of another worktree
- * is gone on with *there* (`resumeSessionElsewhere`): that worktree's
- * Workspace, made again when it was removed. A session whose Agent a person
- * named leads with that name. They
- * are read on that folder's machine after the sheet is up, so a slow listing
- * never holds the New rows back: while one is still being read the list ends
- * in a quiet row that says so, and a listing that failed says why in the note,
- * with the New rows still there to take. A session two profiles of one kind
- * both list is offered once, under the first of them.
- *
- * The row the person is on, when it is a session, is previewed beside the list
- * (`sessionRows`), as `/resume` previews it. The column is the caller's
- * declaration (`preview`, passed on as the picker's `PickerPreviewColumn`):
- * `"sessions"` has it from the moment the sheet opens whatever the listings
- * come to say; `"none"` (where no session can be, as for a Workspace not
- * opened yet) has the list alone.
- *
- * A row does not choose between a terminal and a GUI: DevHub launches every
- * Agent as a GUI wherever its profile's kind has one.
- *
+ * The New rows are drawn the moment the sheet opens. The sessions are read on
+ * the folder's machine after that, so a slow listing never holds the New rows
+ * back, and one that failed says why in the note, with the New rows still there
+ * to take.
  */
 
 import type { PickerProps } from "./Picker";
@@ -49,8 +17,7 @@ import {
 import { useCallback, useMemo, useState } from "react";
 import type { AgentProfileWire } from "../../../ipc/appShell";
 import {
-  AGENT_KIND_NAMES,
-  type AgentProfileKind,
+  AGENT_KIND_SAID,
   isFollowedKind,
   newAgentRow,
 } from "../../../model/agentProfile";
@@ -71,9 +38,7 @@ import { useSameShape } from "../../useSameShape";
 import { type ReadingOf, useReading, useReadings } from "../../useReading";
 import { PageKindGlyph } from "../../pane/PaneHandle";
 
-/** What was chosen: the profile and the session it goes on with. */
 export interface AgentChoice extends AgentToStart {
-  /** The earlier session the Agent resumes; absent starts afresh. */
   readonly resume?: SessionId;
 }
 
@@ -84,7 +49,7 @@ export interface AgentProfilePickerProps
    * caller says what its Command gesture does, because only the caller knows.
    */
   readonly hint: string;
-  /** Why the last attempt to start the one chosen did not work: in the hint's place. */
+  /** In the hint's place. */
   readonly failure?: string;
   /**
    * The folder the Agent will run in, whose earlier sessions are offered.
@@ -99,9 +64,8 @@ export interface AgentProfilePickerProps
    */
   readonly onThisMachine: boolean;
   /**
-   * Whether the sheet has the session preview column: declared by the
-   * caller, which knows whether a session can be there, never derived from
-   * `sessionsIn` or from what the listings say (`PickerPreviewColumn`).
+   * Whether the sheet has the session preview column. The caller declares it,
+   * because it knows whether a session can be there.
    */
   readonly preview: "sessions" | "none";
   /**
@@ -119,10 +83,8 @@ export interface AgentProfilePickerProps
   readonly onChoose: (choice: AgentChoice) => void;
 }
 
-/** The row that opens the folder without an agent. */
 const OPEN_EDITOR_ROW = "devhub:open-editor";
 
-/** What a row stands for. */
 interface RowTarget {
   readonly profile: AgentProfileWire;
   readonly session?: PastSession;
@@ -170,11 +132,11 @@ export function AgentProfilePicker({
     const items: PickerItem[] = profiles.map((profile) => {
       const id = `new:${profile.id}`;
       targets.set(id, { profile });
-      const kind = kindLabel(profile.kind);
+      const kind = AGENT_KIND_SAID[profile.kind];
       return {
         id,
         ...newAgentRow(profile.displayName),
-        glyph: <PageKindGlyph of="agent" />,
+        glyph: <PageKindGlyph glyph="agent" />,
         // A profile usually *is* its kind, and "Codex" under "New Codex
         // Session" says nothing twice. The line is for the profiles that
         // differ — a second Claude with its own arguments, or a custom one
@@ -191,7 +153,7 @@ export function AgentProfilePicker({
         id: OPEN_EDITOR_ROW,
         label: "エディタだけを開く",
         english: "Open Editor Only, Without an Agent",
-        glyph: <PageKindGlyph of="editor" />,
+        glyph: <PageKindGlyph glyph="editor" />,
         detail: "エージェントは起動しない",
       });
     }
@@ -215,7 +177,7 @@ export function AgentProfilePicker({
       return {
         ...sessionItem(session, { id, now, cli: profile.displayName }),
         english: `${profile.displayName} Session`,
-        glyph: <PageKindGlyph of="agent" />,
+        glyph: <PageKindGlyph glyph="agent" />,
       };
     });
     items.push(...past);
@@ -286,10 +248,6 @@ export function AgentProfilePicker({
         </>
       }
       onActiveChange={onActiveChange}
-      // The column is the caller's declaration: with sessions, the one the
-      // person is on, there from the first frame, before any listing has
-      // answered, so the sheet does not split when the sessions come; where
-      // no session can be, the list alone.
       preview={
         column === "none"
           ? "none"
@@ -343,10 +301,6 @@ export function AgentProfilePicker({
   );
 }
 
-/**
- * Each resumable profile's sessions in `place`, read once the sheet is up:
- * reading until its listing answers, then what it listed or why it could not.
- */
 function useListings(
   place: RequestedLocation | undefined,
   profiles: readonly AgentProfileWire[],
@@ -374,17 +328,4 @@ function useListings(
       [request, list],
     ),
   );
-}
-
-/**
- * The one line under a profile's row: whose CLI it runs.
- *
- * DevHub reads nothing of what a `custom` profile's command draws, so its
- * status will stay `?` for the life of the Agent. Saying so here is where a
- * person can still change their mind about which profile to start.
- */
-function kindLabel(kind: AgentProfileKind): string {
-  return kind === "custom"
-    ? "自分のコマンド — ターミナルで動き、状態は分かりません"
-    : AGENT_KIND_NAMES[kind];
 }

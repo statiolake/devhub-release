@@ -1,11 +1,6 @@
 /**
- * Which Option presses are Meta, by `[terminal] mac_option_is_meta`.
- *
  * The bytes are xterm's: with its `macOptionIsMeta` on, Option+X is `ESC x`,
- * and off, Option composes. What is DevHub's is the per-key answer to "on or
- * off", and that is what is pinned here — including the two things a Mac
- * keyboard does not tell a letter's keydown: which Option is held. No key is
- * excepted from the setting.
+ * and off, Option composes. DevHub's is which presses are Meta.
  */
 
 import { describe, expect, it } from "vitest";
@@ -75,8 +70,7 @@ describe("Option as Meta in DevHub's terminals", () => {
   it("forgets a side whose keyup went to another window", () => {
     const keys = new OptionKeys();
     keys.isMeta("left", down("AltLeft"));
-    // No keyup: focus left while it was held. The next key without Option
-    // says it is up.
+    // No keyup: focus left while it was held.
     keys.isMeta("left", down("KeyA", false));
     expect(keys.isMeta("left", down("KeyX"))).toBe(false);
   });
@@ -87,7 +81,7 @@ describe("Option as Meta in DevHub's terminals", () => {
       keys.isMeta(setting, down("AltLeft"));
       expect(keys.isMeta(setting, down("IntlYen"))).toBe(setting !== false);
     }
-    // Under "left" the right Option still composes it: the JIS backslash.
+    // The JIS backslash.
     const keys = new OptionKeys();
     keys.isMeta("left", down("AltRight"));
     expect(keys.isMeta("left", down("IntlYen"))).toBe(false);
@@ -106,8 +100,7 @@ describe("Option as Meta in DevHub's terminals", () => {
 
   it("leaves typing without Option alone", () => {
     const keys = new OptionKeys();
-    // No Option: xterm reads the switch only with altKey, so the answer is
-    // the resting one and changes nothing.
+    // xterm reads the switch only with altKey.
     expect(keys.isMeta("left", down("KeyX", false))).toBe(false);
     expect(keys.isMeta(false, down("KeyX", false))).toBe(false);
   });

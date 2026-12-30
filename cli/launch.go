@@ -13,14 +13,15 @@ import (
 
 const (
 	InstallCommandHint = "DevHub のコマンドライン (Cmd+Q :) の「'devhub' コマンドを PATH にインストール」"
+	// What mends a launcher whose command is not one.
+	writeLauncherAnew = InstallCommandHint + " を実行して書き直してください。"
 	// How long the socket of a DevHub this started may take to be there. The
 	// socket is the first thing of a start, so this is the time to a process
 	// of DevHub's; the start itself, once the socket answers, is DevHub's to
 	// give up on (START_LIMIT_MS in devhubStart.ts), and longer.
 	LaunchTimeout = 30 * time.Second
-	// How often the socket is looked at while DevHub starts. A socket file
-	// that is not there yet is a failed connect, which costs nothing, so the
-	// look is often: DevHub is answered within this of being up.
+	// How often the socket is looked at while DevHub starts: often, for a
+	// connect to a socket that is not there yet costs nothing.
 	LaunchPoll = 20 * time.Millisecond
 )
 
@@ -41,14 +42,14 @@ type Launcher struct {
 	Now   func() time.Time
 }
 
-// ParseLaunchCommand reads DEVHUB_LAUNCH_COMMAND, a JSON array of strings.
+// ParseLaunchCommand: raw is a JSON array of strings.
 func ParseLaunchCommand(raw string) ([]string, error) {
 	if raw == "" {
-		return nil, fmt.Errorf("%s が設定されていないので、このランチャーは DevHub の起動のしかたを知りません。%s を実行して書き直してください。", LaunchCommandVariable, InstallCommandHint)
+		return nil, fmt.Errorf("%s が設定されていないので、このランチャーは DevHub の起動のしかたを知りません。%s", LaunchCommandVariable, writeLauncherAnew)
 	}
 	var command []string
 	if err := json.Unmarshal([]byte(raw), &command); err != nil || len(command) == 0 {
-		return nil, fmt.Errorf("%s がコマンドになっていません: %s。%s を実行して書き直してください。", LaunchCommandVariable, raw, InstallCommandHint)
+		return nil, fmt.Errorf("%s がコマンドになっていません: %s。%s", LaunchCommandVariable, raw, writeLauncherAnew)
 	}
 	return command, nil
 }
@@ -62,7 +63,6 @@ func systemLauncher(socketPath string) Launcher {
 	}
 }
 
-// CommandLauncher starts DevHub with the launch command, detached.
 func CommandLauncher(socketPath string, command []string, env []string) Launcher {
 	launcher := systemLauncher(socketPath)
 	joined := strings.Join(command, " ")
@@ -74,12 +74,10 @@ func CommandLauncher(socketPath string, command []string, env []string) Launcher
 	return launcher
 }
 
-// notListening says that no DevHub answers at socketPath.
 func notListening(socketPath string) string {
 	return fmt.Sprintf("DevHub が %s で待ち受けていません。", socketPath)
 }
 
-// noSocketNamed says that nothing here names the DevHub to ask.
 func noSocketNamed() string {
 	return fmt.Sprintf("%s が設定されていないので、ここから届く DevHub がありません。%s を実行して、これを設定するランチャーを書いてください。", ControlSocketVariable, InstallCommandHint)
 }
@@ -142,9 +140,9 @@ func withoutVariable(env []string, name string) []string {
 	return out
 }
 
-// SendOrLaunch sends; if nobody is there, starts DevHub, waits for its
-// socket to answer, and sends again. The socket answers from the first of the
-// start: DevHub itself holds the request until it has started (Session.Held).
+// SendOrLaunch sends; if nobody is there, it starts DevHub and sends again once
+// its socket answers: DevHub itself holds the request until it has started
+// (Session.Held).
 func SendOrLaunch(send func() (Response, error), launcher Launcher) (Response, error) {
 	response, err := send()
 	if !errors.Is(err, ErrNotRunning) {
@@ -156,9 +154,8 @@ func SendOrLaunch(send func() (Response, error), launcher Launcher) (Response, e
 	return send()
 }
 
-// LaunchAndWait starts DevHub and waits for the socket, whichever ends
-// first: a start that failed, or an answer. A start that failed is said as
-// soon as it fails, not at the next poll.
+// LaunchAndWait starts DevHub and waits for the socket to answer. A start that
+// failed is said as soon as it fails, not at the next poll.
 func LaunchAndWait(launcher Launcher) error {
 	if launcher.Waiting != nil {
 		launcher.Waiting()
@@ -188,8 +185,6 @@ func LaunchAndWait(launcher Launcher) error {
 	}
 }
 
-// pauseOrFail waits the poll out, or returns at once with a start that
-// failed meanwhile.
 func pauseOrFail(poll time.Duration, failed <-chan error) error {
 	timer := time.NewTimer(poll)
 	defer timer.Stop()

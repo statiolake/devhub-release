@@ -1,22 +1,18 @@
-/**
- * The token aggregation, end to end on fixture transcripts: Claude's streamed
- * responses (one usage said on every content block), an inline sidechain and
- * a subagent's own file, a synthetic message, 5-minute and 1-hour cache
- * writes, several models, and a Codex rollout with a `token_count` written
- * twice — read whole and in pieces, across a restart, and added up by Agent,
- * task, Workspace, role and model.
- */
+/** The token aggregation, end to end on fixture transcripts. */
 
 import { nothingLeftOut } from "../storage/jsonFile.testKit.js";
 import { flushUnwrittenFiles } from "../storage/unwrittenFiles.js";
 import { anApiCredit } from "../../model/tokenUsage.testKit.js";
 import { aTaskAgent } from "../../model/taskAgents.testKit.js";
 import type { TokenReport } from "../../model/tokenUsage.js";
-import { makeTempDir } from "../../model/temp.testKit.js";
 import { sessionId } from "../../model/ids.js";
 import { workspaceRoot } from "../../model/location.js";
-import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
-import { taskId } from "../../model/orchestrationIds.js";
+import {
+	anAgentId,
+	aTaskId,
+	aTaskNumber,
+	aWorkspaceId,
+} from "../../model/ids.testKit.js";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
@@ -43,10 +39,6 @@ import {
 	type TokenReportInput,
 } from "../../model/tokenReport.js";
 import { claudeUsage, codexUsage } from "../../model/tokenTranscripts.js";
-import {
-	makeScratchDir,
-	removeScratchDir,
-} from "../../model/scratch.testKit.js";
 import { WRITTEN } from "../storage/written.testKit.js";
 import {
 	TokenUsageService,
@@ -54,17 +46,19 @@ import {
 	transcriptOfFile,
 	type TokenSource,
 } from "./tokenUsageService.js";
-import type {
-	ListedFile,
-	ReadRequest,
-	TranscriptMachine,
+import {
+	type ListedFile,
+	type ReadRequest,
+	type TranscriptMachine,
+	parseListing,
+	parseReads,
 } from "./transcriptMachine.js";
-import { parseListing, parseReads } from "./transcriptMachine.js";
 import {
 	type MachineId,
 	THIS_MACHINE,
 	machineOfHost,
 } from "../../model/machineId.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const fixture = (name: string): Buffer =>
 	readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
@@ -81,7 +75,7 @@ const ROLLOUT = `${CODEX}/sessions/2026/11/13/rollout-2026-11-13T08-00-00-${THRE
 /** 2026-11-13T10:00Z: after every fixture request. */
 const NOW = Date.parse("2026-11-13T10:00:00.000Z");
 
-/** A machine whose files are a map, with every read it was asked for. */
+/** Its files are a map, and it keeps every read it was asked for. */
 class FakeMachine implements TranscriptMachine {
 	readonly files = new Map<string, { data: Buffer; mtimeMs: number }>();
 	readonly reads: ReadRequest[] = [];
@@ -478,7 +472,6 @@ describe("the store", () => {
 		expect(machine.reads.map((one) => [one.path, one.offset])).toEqual([
 			[MAIN, size],
 		]);
-		// A restart: read from where it was.
 		machine.reads.length = 0;
 		const again = serviceOn(machine, { store });
 		await again.refresh();
@@ -511,7 +504,6 @@ describe("the store", () => {
 		const whole = await read([]);
 		for (const gone of [[], [MAIN], [SUB], [ROLLOUT], [MAIN, SUB, ROLLOUT]])
 			expect(await read(gone, old)).toEqual(whole);
-		// Without it they are lost: no transcript says them.
 		expect((await read([ROLLOUT])).requests).toBe(whole.requests - 2);
 	});
 
@@ -620,7 +612,7 @@ describe("the store", () => {
 	});
 
 	it("is a private file read again after a restart; one that is none is set aside, and a newer DevHub's left", () => {
-		const directory = makeScratchDir("token-usage");
+		const directory = makeTempDir("token-usage-");
 		const path = join(directory, "token-usage.db");
 		const first = UsageStore.open(path);
 		expect(first.refused).toBeUndefined();
@@ -657,7 +649,6 @@ describe("the store", () => {
 		]);
 		expect([...damaged.store.requests(0, NOW)]).toHaveLength(1);
 		damaged.store.close();
-		removeScratchDir(directory);
 	});
 
 	it("reads an SSH host's folders when a report is due, not at every reading", async () => {
@@ -789,7 +780,8 @@ describe("the report", () => {
 	it("counts toward a task what its Agents used while bound", async () => {
 		const report = await reportBy("task", [
 			{
-				id: taskId(7),
+				id: aTaskId(7),
+				number: aTaskNumber(7),
 				title: "Parser",
 				agents: [
 					aTaskAgent({
@@ -800,7 +792,8 @@ describe("the report", () => {
 				],
 			},
 			{
-				id: taskId(8),
+				id: aTaskId(8),
+				number: aTaskNumber(8),
 				title: "Codex work",
 				agents: [
 					aTaskAgent({
@@ -812,13 +805,13 @@ describe("the report", () => {
 				],
 			},
 		]);
-		expect(row(report, "task:7").totals.requests).toBe(4);
+		expect(row(report, `task:${aTaskId(7)}`).totals.requests).toBe(4);
 		// The binding's session, up to when it stopped.
-		expect(row(report, "task:8").totals.requests).toBe(1);
+		expect(row(report, `task:${aTaskId(8)}`).totals.requests).toBe(1);
 		expect(row(report, "task:none").totals.requests).toBe(3);
-		expect(row(report, "task:7").children.map((one) => one.label)).toEqual([
-			"Builder",
-		]);
+		expect(
+			row(report, `task:${aTaskId(7)}`).children.map((one) => one.label),
+		).toEqual(["Builder"]);
 	});
 
 	it("groups by Workspace, a folder outside DevHub's Agents by the Workspace it is in", async () => {
@@ -865,7 +858,6 @@ describe("DevHub's API spend", () => {
 	it("is summed from what is kept: no report asked for, no Agent seen running", async () => {
 		const costOn = async (billed: Billed) => {
 			const service = serviceOn(machineWithFixtures(), { billed });
-			// What is read so far is nothing.
 			expect(service.apiBilledCost(0, NOW).cost).toBe(0);
 			await service.refresh();
 			return service.apiBilledCost(0, NOW).cost;

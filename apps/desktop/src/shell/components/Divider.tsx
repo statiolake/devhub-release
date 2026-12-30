@@ -1,18 +1,9 @@
 /**
- * The resize handle (`docs/design-language.md`, "The gap"): every boundary
- * that is dragged to resize what lies either side of it — the gap between
- * two panes (`pane/PaneSeam.tsx`), the Sidebar's edge, the subagents'
- * column and the panes in it. Its look is `.mac-sash`'s
- * (`styles/macos.css`); its place and size are the site's.
+ * The resize handle (`docs/design-language.md`, "The gap"). Its look is
+ * `.mac-sash`'s (`styles/macos.css`); its place and size are the site's.
  *
- * It says how far the pointer has gone from where it took hold, never where
- * it is: what is dragged moves by exactly that, from the sizes it had, and
- * does not jump to the pointer at the first move. What is drawn when the
- * pointer lets go stays; a divider that goes while it is dragged (its panes
- * are gone, the layout is another) puts back what it moved.
- *
- * A press on it never moves the keys (`preventDefault`): resizing a pane is
- * not going anywhere.
+ * It says how far the pointer has gone from where it took hold, never where it
+ * is, so what is dragged does not jump to the pointer at the first move.
  */
 
 import type { SplitAxis } from "../../model/layoutShape";
@@ -22,7 +13,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { followSash, useGiveUp } from "../window/pointerDrag";
+import { followSash, useGiveUp, takesHold } from "../window/pointerDrag";
 import { dividerLies, dividerStep } from "./dividerKeys";
 
 /** What one drag does, by the sizes as they were when it took hold. */
@@ -30,8 +21,9 @@ export interface DividerDrag {
   /** The pointer is this many of its own pixels along from where it took hold. */
   readonly to: (delta: number) => void;
   /**
-   * It ended after moving: what is drawn stays (`kept`), or is put back.
-   * A press let go where it was moved nothing, and ends nothing.
+   * It ended after moving: what is drawn stays (`kept`), or is put back (the
+   * divider went while it was dragged). A press let go where it was ends
+   * nothing.
    */
   readonly end?: (kept: boolean) => void;
 }
@@ -55,7 +47,7 @@ export function Divider({
   const [dragging, setDragging] = useState(false);
   const giveUp = useGiveUp();
   const press = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || giveUp.current !== undefined) return;
+    if (!takesHold(event) || giveUp.current !== undefined) return;
     event.preventDefault();
     const drag = take();
     setDragging(true);

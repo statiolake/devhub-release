@@ -1,12 +1,10 @@
 /**
  * How each configured extension stands on this Mac: the one walk from its
- * settings entry over the lock and the unpacked directory to what may run
- * (`docs/extensions.md`, "Packaging, versions, updates"). No network is
- * asked. What Settings ▸ Extensions and the command line show of it
- * (`service.ts`), what the broker may run (`running.ts`) and what an install
- * is held against read it here.
+ * settings entry over the lock and the unpacked directory to what may run. No
+ * network is asked.
  */
 
+import { byExtension, type ExtensionKey } from "../../model/page.js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "../../model/config.js";
@@ -46,17 +44,13 @@ export function keptAsset(directory: string): string {
 	return `${directory}.tgz`;
 }
 
-/** A locked version whose directory and manifest read. */
 export interface InstalledVersion {
 	readonly entry: LockEntry;
-	/** Where its files are on this Mac. */
 	readonly directory: string;
 	readonly manifest: ExtensionManifest;
 }
 
-/** It read back, with what is to be said of its manifest. */
 export interface ReadVersion extends InstalledVersion {
-	/** The keys that nothing reads any more. */
 	readonly unread: readonly ManifestProblem[];
 }
 
@@ -67,7 +61,6 @@ export interface UnreadVersion {
 }
 
 export type Installed =
-	/** Never installed, or another tag is (`installedTag`). */
 	| { readonly state: "not-installed"; readonly installedTag?: string }
 	| UnreadVersion
 	| ({ readonly state: "not-allowed" } & ReadVersion)
@@ -81,7 +74,6 @@ export type Installed =
 			readonly approved: ApprovedCapabilities;
 	  } & ReadVersion);
 
-/** What the lock's `entry` left on this Mac, read back, or why it cannot be. */
 export function readVersion(
 	root: string,
 	entry: LockEntry,
@@ -106,40 +98,38 @@ export function readVersion(
 		};
 	}
 	const read = parseManifest(text);
-	if (read.ok)
+	if (read.kind === "ok")
 		return {
 			entry,
 			directory,
-			manifest: read.manifest,
-			unread: read.unread,
+			manifest: read.value.manifest,
+			unread: read.value.unread,
 		};
-	const api = otherApi(read.problems)?.api;
+	const api = otherApi(read.refusal)?.api;
 	return {
-		// Installing the same version again would not mend another API.
 		state:
 			api === undefined
 				? "damaged"
 				: api < EXTENSION_API_VERSION
 					? "older-api"
 					: "newer-api",
-		problem: manifestRefusal(read.problems, subject),
+		problem: manifestRefusal(read.refusal, subject),
 	};
 }
 
 /**
- * Every extension the settings name, in their order, each with how it
- * stands. One turned off stands as it would alone: it holds nothing against
- * another. Throws when the lock cannot be read.
+ * In the settings' order. One turned off stands as it would alone: it holds
+ * nothing against another. Throws when the lock cannot be read.
  */
 export function installedExtensions(
 	root: string,
 	lock: ExtensionLock,
 	config: Config["extensions"],
-): ReadonlyMap<string, Installed> {
-	const found = new Map<string, Installed>();
+): ReadonlyMap<ExtensionKey, Installed> {
+	const found = new Map<ExtensionKey, Installed>();
 	const running: ReadVersion[] = [];
 	const stands = (
-		repository: string,
+		repository: ExtensionKey,
 		{ version, enabled }: Config["extensions"][string],
 	): Installed => {
 		const entry = lock.get(repository);
@@ -163,7 +153,7 @@ export function installedExtensions(
 		running.push(read);
 		return { state: "installed", approved, ...read };
 	};
-	for (const [repository, configured] of Object.entries(config))
+	for (const [repository, configured] of byExtension(config))
 		found.set(repository, stands(repository, configured));
 	return found;
 }

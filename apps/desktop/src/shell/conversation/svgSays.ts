@@ -14,7 +14,7 @@ export interface SvgSays {
   readonly box: Size | undefined;
 }
 
-/** `attribute`: the root's own, by name. */
+/** `attribute` reads one of the root's own by its name. */
 export function svgSays(
   attribute: (name: string) => string | null | undefined,
 ): SvgSays {

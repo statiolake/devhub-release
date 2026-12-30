@@ -31,13 +31,7 @@ import {
 import type { ViewRequest } from "./terminalControl.js";
 import { truncateDetail } from "../model/failure.js";
 import { Refusal } from "../model/refusal.js";
-import {
-	type AgentId,
-	type WorkspaceId,
-	isWorkspaceId,
-	isAgentId,
-} from "../model/ids.js";
-import { isPageId, type PaneOfWorkspace } from "../model/pageId.js";
+import { type AgentId, type PageId, isId, readId } from "../model/ids.js";
 import { hexText } from "../model/hexText.js";
 
 export const TERMINAL_PROTOCOL_VERSION = 1 as const;
@@ -50,7 +44,6 @@ export const cellsHeld = (room: number): number =>
 const MAX_PIXEL = 10_000;
 export type TerminalErrorCode =
 	| "invalid_request"
-	| "invalid_surface"
 	| "surface_unavailable"
 	| "stale_target"
 	| "wrong_attachment"
@@ -75,7 +68,6 @@ export interface TerminalError {
 
 const ERROR_SUMMARIES: Readonly<Record<TerminalErrorCode, string>> = {
 	invalid_request: "ターミナルへのリクエストが不正です。",
-	invalid_surface: "選択したターミナルの画面が不正です。",
 	surface_unavailable: "選択したターミナルの画面を使用できません。",
 	stale_target: "ターミナルの対象が古くなっています。",
 	wrong_attachment: "このビューはターミナルの接続を所有していません。",
@@ -94,25 +86,19 @@ const ERROR_SUMMARIES: Readonly<Record<TerminalErrorCode, string>> = {
 	internal: "ターミナルのランタイムがリクエストを完了できませんでした。",
 };
 
-/**
- * The one failure type the terminal raises.
- *
- * It is an `Error` so a rejected request keeps a stack on the way to the root
- * handler, and it carries the wire code so the page can render exactly what the
- * main process decided instead of re-deriving a reason from a message.
- */
 export interface TerminalFailureOptions extends ErrorOptions {
 	/**
-	 * A sentence that replaces the code's stock summary on the wire.
+	 * A sentence that replaces the code's stock summary on the wire
+	 * (`PortFailure`).
 	 *
 	 * Only for a failure whose stock words leave out the whole diagnostic — a
 	 * runtime that is unavailable because a *named* executable was not found in
-	 * *named* directories. It is composed from DevHub's own configuration, never
-	 * from provider output; see `PortFailure`.
+	 * *named* directories.
 	 */
 	readonly summary?: string;
 }
 
+/** An `Error`, so a rejected request keeps a stack on the way to the root handler. */
 export class TerminalFailure extends Refusal {
 	readonly code: TerminalErrorCode;
 	readonly summary: string;
@@ -127,7 +113,6 @@ export class TerminalFailure extends Refusal {
 		this.summary = summary;
 	}
 
-	/** The wire projection: the code and the summary, nothing else. */
 	toWire(): TerminalError {
 		return { code: this.code, summary: this.summary };
 	}
@@ -148,19 +133,18 @@ export interface TerminalAttachRequest extends TerminalSize {
 	readonly targetGeneration: 0;
 }
 
-/** A page's attachment to a surface: which, and the exact client it was handed. */
 export interface AttachedView {
 	readonly surfaceKey: string;
 	readonly attachmentId: AttachmentId;
 	readonly targetGeneration: number;
 }
 
-/** An attachment as main and the pty host hold it: the page's view it was given to too. */
+/** As main and the pty host hold it. */
 export type HeldView = Pick<AttachedView, "surfaceKey" | "targetGeneration"> & {
 	readonly viewLabel: string;
 };
 
-/** Whether a request names the very client that is held: another is never inferred. */
+/** The very client that is held: another is never inferred. */
 export function sameView(held: HeldView, asked: HeldView): boolean {
 	return (
 		held.surfaceKey === asked.surfaceKey &&
@@ -174,9 +158,8 @@ export interface TerminalAttachReceipt extends AttachedView {
 }
 
 /**
- * What main answers an attach with: the result, and for a client the pty host
- * runs, the generation of the host whose port carries it. The preload makes a
- * `TerminalResult` of it for the page.
+ * `hosted`: for a client the pty host runs, the generation of the host whose
+ * port carries it.
  */
 export interface TerminalAttachReply {
 	readonly result: TerminalResult<TerminalAttachReceipt>;
@@ -184,91 +167,50 @@ export interface TerminalAttachReply {
 }
 
 /**
- * What a terminal request replies.
- *
- * The wire code is the whole point of the contract's error type, and an
- * exception thrown across `invoke` arrives as a message with no structure. So a
- * refusal travels as a value and is turned back into a thrown failure in
- * exactly one place — the preload — which is the page's root for it.
+ * A refusal travels as a value: neither an exception across `invoke` nor a
+ * custom error class across the context bridge keeps its code, and the code is
+ * the contract.
  */
 export type TerminalResult<T> =
 	| { readonly ok: true; readonly value: T }
 	| { readonly ok: false; readonly error: TerminalError };
 
 /**
- * An Agent's surface.
- *
  * An Agent's terminal is a PTY as a pane is, so it is a key this channel
- * answers about rather than a channel of its own. It is listed here because
- * the grammar is checked at the wire (`terminalSurface`), before anything
- * resolves it: a key it does not know is refused, so a new kind of surface has
- * to be admitted here on purpose and cannot arrive by accident.
+ * answers about rather than a channel of its own. A key the grammar does not
+ * know is refused at the wire (`terminalSurface`), before anything resolves it:
+ * a new kind of surface has to be admitted here on purpose.
  */
 const AGENT_SURFACE_PREFIX = "agent:";
 
 /**
- * A terminal page's surface (`model/layoutTree.ts`): a pane of a
- * Workspace's layout, by the Workspace and the pane's id (its PTY's).
+ * A terminal page, by its id.
  */
 export const PAGE_SURFACE_PREFIX = "page:";
 
-/** The surface key for a Workspace's pane. */
-export function pageSurfaceKey(workspaceId: WorkspaceId, id: string): string {
-	return `${PAGE_SURFACE_PREFIX}${workspaceId}:${id}`;
+export function pageSurfaceKey(pageId: PageId): string {
+	return `${PAGE_SURFACE_PREFIX}${pageId}`;
 }
 
-/**
- * The Workspace and pane a page's surface key names; undefined for another
- * key. A surface's key is a frame's one word for a terminal, read by main
- * where the frame comes in, here and in `agentOfSurface`.
- */
-export function pageOfSurface(surfaceKey: string): PaneOfWorkspace | undefined {
-	if (!surfaceKey.startsWith(PAGE_SURFACE_PREFIX)) return undefined;
-	const [workspaceId, pane, ...rest] = surfaceKey
-		.slice(PAGE_SURFACE_PREFIX.length)
-		.split(":");
-	if (
-		workspaceId === undefined ||
-		pane === undefined ||
-		rest.length > 0 ||
-		!isWorkspaceId(workspaceId) ||
-		!isPageId(pane)
-	)
-		return undefined;
-	return { workspaceId, pane };
+/** Undefined for another key. */
+export function pageOfSurface(surfaceKey: string): PageId | undefined {
+	return surfaceKey.startsWith(PAGE_SURFACE_PREFIX)
+		? readId<PageId>(surfaceKey.slice(PAGE_SURFACE_PREFIX.length))
+		: undefined;
 }
 
-/** The Agent whose surface a key names; undefined for another key. */
 export function agentOfSurface(surfaceKey: string): AgentId | undefined {
 	if (!surfaceKey.startsWith(AGENT_SURFACE_PREFIX)) return undefined;
 	const id = surfaceKey.slice(AGENT_SURFACE_PREFIX.length);
-	return isAgentId(id) ? id : undefined;
+	return isId<AgentId>(id) ? id : undefined;
 }
 
-/**
- * Where a link clicked in a terminal came from (`LinkTarget`): an Agent's
- * terminal is the Agent's, a Workspace's pane the Workspace's.
- */
-export function linkTargetOfSurface(
-	surfaceKey: string,
-):
-	| { readonly workspaceId: WorkspaceId }
-	| { readonly agentId: AgentId }
-	| undefined {
-	const agentId = agentOfSurface(surfaceKey);
-	if (agentId !== undefined) return { agentId };
-	const page = pageOfSurface(surfaceKey);
-	return page === undefined ? undefined : { workspaceId: page.workspaceId };
-}
-
-/** The surface key for an Agent, from its Agent id. */
 export function agentSurfaceKey(agentId: AgentId): string {
 	return `${AGENT_SURFACE_PREFIX}${agentId}`;
 }
 
 // --- What a page may say of a terminal --------------------------------------
 
-/** A surface's key, of the kinds above. */
 export const terminalSurface = such(
 	text,
 	(key) =>
@@ -278,7 +220,6 @@ export const terminalSurface = such(
 );
 
 const cells = between(1, MAX_CELLS);
-/** How large a terminal is: as it is attached, and as it is made after. */
 export const terminalCells = { cols: cells, rows: cells };
 const pixels = between(0, MAX_PIXEL);
 
@@ -295,18 +236,17 @@ const attachRequest: Take<TerminalAttachRequest> = exactly({
 
 const ATTACHMENT_ID_BYTES = 16;
 
-/** One attachment of a page to a surface: hex, of `random` bytes. */
+/** Hex, of `random` bytes. */
 export type AttachmentId = Brand<string, "AttachmentId">;
 
 const isAttachmentId = (raw: string): raw is AttachmentId =>
 	/^[0-9a-f]+$/u.test(raw) && raw.length === ATTACHMENT_ID_BYTES * 2;
 
-/** A new one; `attachmentIdentity` takes no other. */
 export const newAttachmentId = (
 	random: (size: number) => Iterable<number>,
 ): AttachmentId => hexText(random(ATTACHMENT_ID_BYTES)) as AttachmentId;
 
-/** Whose client it is: what every request but an attach names. */
+/** What every request but an attach names. */
 export const attachmentIdentity = {
 	surfaceKey: terminalSurface,
 	attachmentId: such(text, isAttachmentId, "an attachment's id"),
@@ -319,23 +259,18 @@ const detachRequest: Take<TerminalAttachReceipt> = exactly({
 });
 
 /**
- * What a terminal's page says to main: attach, detach, and what the page is
- * told of the pty host. The page has it as `DevhubTerminalApi`, which its
- * preload (`preload/terminal.ts`) makes of this and of the port.
+ * The page has it as `DevhubTerminalApi`, which its preload
+ * (`preload/terminal.ts`) makes of this and of the port.
  */
 export const TERMINAL_CALLS = family(
 	"terminal",
 	{
-		/**
-		 * The page that asks holds the client. That it cannot be attached is an
-		 * answer (`TerminalResult`), never a rejection.
-		 */
+		/** The page that asks holds the client. */
 		attach: call<
 			(channelId: string, request: TerminalAttachRequest) => TerminalAttachReply
 		>({
 			heard: takes(["channelId", named], ["request", attachRequest]),
 		}),
-		/** As `attach`: the client is the page's own, and a refusal is an answer. */
 		detach: call<
 			(
 				channelId: string,
@@ -344,10 +279,7 @@ export const TERMINAL_CALLS = family(
 		>({
 			heard: takes(["channelId", named], ["request", detachRequest]),
 		}),
-		/**
-		 * "Restart Terminals": the pty host is started afresh and every page is
-		 * told (`onRevived`); the tmux sessions are untouched.
-		 */
+		/** "Restart Terminals" (`main/terminal/service.ts`). */
 		restart: call<() => void>({ heard: nothing }),
 		/** The pty host of a generation ended; its clients are gone. */
 		onRestarted: push<{ readonly generation: number }>(),
@@ -363,10 +295,8 @@ export const TERMINAL_CALLS = family(
 );
 
 /**
- * The page's `MessagePort` to the pty host of a generation (`main/ptyHost/`),
- * with that generation (`{ generation }`): a control client the host runs
- * talks to its page there. A port is transferred with its message, so this is
- * no push of a family: the preload takes the port and keeps it.
+ * The page's `MessagePort` to the pty host (`preload/terminal.ts`), with that
+ * host's `{ generation }`.
  */
 export const TERMINAL_PORT_CHANNEL = "devhub:terminal:port";
 
@@ -376,10 +306,6 @@ export const TERMINAL_PORT_CHANNEL = "devhub:terminal:port";
  * Every call is addressed by `channelId`: the page's identity for one mounted
  * terminal surface. It is what lets one page hold several surfaces at once and
  * still have each request and each message belong to exactly one of them.
- *
- * A refusal comes back as a `TerminalResult`, not as a thrown error: a custom
- * error class does not survive the context bridge with its code intact, and the
- * code is the contract. The page's client is where a refusal becomes a throw.
  */
 export interface DevhubTerminalApi
 	extends Pick<Bridge<typeof TERMINAL_CALLS>, "restart" | "onRevived"> {
@@ -389,7 +315,6 @@ export interface DevhubTerminalApi
 		request: TerminalAttachRequest,
 		onMessage: (message: unknown) => void,
 	): Promise<TerminalResult<TerminalAttachReceipt>>;
-	/** A control client's request (`terminalControl.ts`). */
 	control(
 		channelId: string,
 		request: ViewRequest,
@@ -400,10 +325,6 @@ export interface DevhubTerminalApi
 	): Promise<TerminalResult<void>>;
 }
 
-/**
- * Whether an `onRevived` names this surface: with no key it is every surface
- * ("Restart Terminals"); with one, only the surface that key is.
- */
 export function revivesSurface(
 	only: string | undefined,
 	surfaceKey: string,

@@ -1,6 +1,6 @@
 /**
- * The one-shot runner against fake CLIs: Node itself, running a script that
- * behaves as the case needs.
+ * Against fake CLIs: Node itself, running a script that behaves as the case
+ * needs.
  */
 
 import { describe, expect, it } from "vitest";

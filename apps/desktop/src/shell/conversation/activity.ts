@@ -1,15 +1,17 @@
 /**
- * What the Agent is doing while a turn runs, for the composer's status line.
- * Derived from the Transcript alone: a thinking block streaming, text
- * streaming, a call running, a request waiting — nothing is added to the
- * adapters' events. Before any of them, the turn is waiting for the model's
- * first token, which reads as thinking. While DevHub still reads the
- * conversation's past (`isRestoring`) there is none: a turn it shows running
- * may be a past one, and what is said is the wait (`READING_CONVERSATION`).
+ * What the Agent is doing while a turn runs, for the activity line, derived
+ * from the Transcript alone. Before anything is written or called, the turn is
+ * waiting for the model's first token, which reads as thinking. While DevHub
+ * still reads the conversation's past (`isRestoring`) there is none: a turn it
+ * shows running may be a past one.
  */
 
-import { turnOf, isRunning, isTold } from "../../model/conversation";
-import type { Transcript } from "../../model/conversation";
+import {
+  turnOf,
+  isRunning,
+  isTold,
+  type Transcript,
+} from "../../model/conversation";
 import { ofThisTurn } from "../../model/conversationReadings";
 import { agentStatusWord } from "../../model/agentStatus";
 
@@ -36,11 +38,10 @@ export const READING_CONVERSATION = "会話を読み込み中…";
  */
 export function isRestoring(transcript: Transcript, partial: boolean): boolean {
   return (
-    (transcript.restoring || partial) && transcript.state.phase !== "broken"
+    (transcript.restoring || partial) && transcript.state.kind !== "broken"
   );
 }
 
-/** `undefined` when no turn is running, or the past is still being read. */
 export function deriveActivity(
   transcript: Transcript,
   partial: boolean,
@@ -88,8 +89,7 @@ export function activityLabel(activity: Activity): string {
       return "応答中…";
     case "tool":
       return `${activity.tool} を実行中…`;
-    // A permission or a question: the card says which. The same word as the
-    // Agent's status has in its row.
+    // The card says which of the two it is.
     case "asking":
       return agentStatusWord("waiting");
     case "compacting":

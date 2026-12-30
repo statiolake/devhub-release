@@ -1,7 +1,6 @@
 /*
- * A file's preview reaches the picker's edge: the aside that holds it keeps
- * no room for a scroll bar of its own, which the editor's ground (not the
- * picker's) would show as a stripe down its side.
+ * The aside that holds a file's preview keeps no room for a scroll bar of its
+ * own (`picker.css` says why).
  */
 
 import { readFileSync } from "node:fs";

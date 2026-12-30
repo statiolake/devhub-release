@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 
-/** What the Editor's listeners hear, and what they leave to a field in it. */
-
 import { expect, it, vi } from "vitest";
 import type { InsertPrimitives } from "../core/view";
 import { listenInput } from "./input";

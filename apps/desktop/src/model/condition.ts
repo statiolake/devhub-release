@@ -17,14 +17,8 @@ import type { AgentProfileKind } from "./agentProfile.js";
 import type { GitHubItemId, ItemState } from "./github.js";
 import { isOneOf } from "./oneOf.js";
 import type { EntryId, RequestId } from "./conversation.js";
-import type { AgentId } from "./ids.js";
-import {
-  taskMark,
-  type EscalationId,
-  type TaskId,
-} from "./orchestrationIds.js";
+import type { AgentId, EscalationId, TaskId } from "./ids.js";
 import type { WorkflowBreach, WorkflowPlacement } from "./projectWorkflow.js";
-import { escalationRef } from "./raised.js";
 import { taskSubject, sameSubject, type Subject } from "./subject.js";
 import type { SameCheckCause, WordsUnreadCause } from "./troubleSame.js";
 import type { Cause, StallMark } from "./wait.js";
@@ -69,11 +63,8 @@ export const ROW_KINDS = [
 
 /** The kinds put before the person at once: an escalation or a trouble, no row. */
 const PERSON_KINDS = [
-  /** A member's CLI asks for a permission. */
   "permission",
-  /** An agent on no task asks a question. */
   "question_untasked",
-  /** A member stands stopped by a failure. */
   "member_stopped",
   /** A member asks the person to act in its browser. */
   "browser_handover",
@@ -115,16 +106,13 @@ export interface AskOf {
   readonly request: RequestId;
 }
 
-/** Whether both are the one request of the one agent: another it makes later is not. */
 export function sameAsk(one: AskOf, other: AskOf): boolean {
   return one.agentId === other.agentId && one.request === other.request;
 }
 
 /** A member's stop at its CLI's usage limit (`usage_limit`). */
 export interface UsageLimitRef {
-  /** The agent that stopped. */
   readonly agentId: AgentId;
-  /** The CLI at its limit. */
   readonly cli: AgentProfileKind;
   /** The stop: its turn end in the agent's conversation. */
   readonly entry: EntryId;
@@ -150,7 +138,6 @@ export interface CredentialQuestionRef extends BrowserAskRef {
   readonly question: string;
 }
 
-/** A card and the state it is in. */
 export interface CardIn {
   readonly card: GitHubItemId;
   readonly state: ItemState;
@@ -172,11 +159,10 @@ export interface ForbiddenMove {
 export type SyncTrouble =
   /** GitHub does not give the field. */
   | { readonly kind: "refused" }
-  /** Issue `blocker`, which no task tracks, blocks task `before`. */
   | {
       readonly kind: "untracked";
       readonly blocker: GitHubItemId;
-      readonly before: TaskId;
+      readonly beforeId: TaskId;
     }
   /** A pair that would close a cycle in the plan; `line` says which. */
   | { readonly kind: "cycle"; readonly line: string };
@@ -212,13 +198,12 @@ export interface MarksOf {
   readonly direct_talk: number;
   readonly report_withdrawn: number;
   readonly card_held: number;
-  /** The escalation to be screened. */
   readonly screening: EscalationId;
   readonly question: AskOf;
   readonly untracked_issue: null;
   readonly shared_issue: {
     readonly issue: GitHubItemId;
-    readonly tasks: readonly TaskId[];
+    readonly taskIds: readonly TaskId[];
   };
   readonly dependency_sync: SyncTrouble;
   /** The digest of the agent's last words and calls. */
@@ -252,11 +237,9 @@ export interface MarksOf {
   readonly cards_closed: readonly CardIn[];
   readonly permission: AskOf;
   readonly question_untasked: RequestId;
-  /** The agent. */
   readonly member_stopped: AgentId;
   readonly browser_handover: BrowserAskRef;
   readonly credential_question: CredentialQuestionRef;
-  /** The agent. */
   readonly words_untaken: AgentId;
   readonly interrupt_failed: AgentId;
   readonly wait_again: AgentId;
@@ -267,7 +250,6 @@ export interface MarksOf {
   readonly trouble_same: SameCheckCause;
 }
 
-/** The kinds about one agent as a whole. */
 export type AgentMarkedKind =
   | "member_stopped"
   | "words_untaken"
@@ -275,10 +257,8 @@ export type AgentMarkedKind =
   | "wait_again"
   | "leader_wait";
 
-/** A condition, of kind `K`. */
 export type Condition<K extends ConditionKind = ConditionKind> = {
   readonly [Kind in K]: Marked<Kind> & {
-    /** What it is about. */
     readonly subject: Subject;
   };
 }[K];
@@ -287,12 +267,10 @@ export type Condition<K extends ConditionKind = ConditionKind> = {
 export type Marked<K extends ConditionKind = ConditionKind> = {
   readonly [Kind in K]: {
     readonly kind: Kind;
-    /** What tells it from another of its kind on its subject. */
     readonly marks: MarksOf[Kind];
   };
 }[K];
 
-/** The condition of `kind` with `marks` about `subject`. */
 export function conditionOn<K extends ConditionKind>(
   subject: Subject,
   kind: K,
@@ -362,19 +340,19 @@ export function marksText(one: Marked): string {
     case "gate_check":
       return `slot ${String(one.marks)}`;
     case "screening":
-      return escalationRef(one.marks);
+      return `escalation ${one.marks}`;
     case "question":
       return `member_question ${askText(one.marks)}`;
     case "permission":
       return askText(one.marks);
     case "shared_issue":
-      return [one.marks.issue, ...one.marks.tasks.map(String)].join(" ");
+      return [one.marks.issue, ...one.marks.taskIds].join(" ");
     case "dependency_sync":
       switch (one.marks.kind) {
         case "refused":
           return BLOCKED_BY_REFUSED;
         case "untracked":
-          return `untracked blocker ${one.marks.blocker} ${taskMark(one.marks.before)}`;
+          return `untracked blocker ${one.marks.blocker} ${one.marks.beforeId}`;
         case "cycle":
           return one.marks.line;
       }
@@ -436,13 +414,12 @@ export function waitText(mark: StallMark | Cause): string {
   }
 }
 
-/** What a condition is, whatever it is about: its kind, with its marks where it has any. */
+/** Its kind, with its marks where it has any. */
 export function conditionSaid(one: Marked): string {
   const marks = marksText(one);
   return marks === "" ? one.kind : `${one.kind} ${marks}`;
 }
 
-/** The same condition: one subject, kind and marks. */
 export function sameCondition(
   a: Condition | undefined,
   b: Condition | undefined,
@@ -456,7 +433,6 @@ export function sameCondition(
   );
 }
 
-/** Whether `one` is among `conditions`. */
 export function isAmong(
   conditions: readonly Condition[],
   one: Condition,
@@ -464,7 +440,6 @@ export function isAmong(
   return conditions.some((each) => sameCondition(each, one));
 }
 
-/** The agent `one`'s marks name; undefined: they name none. */
 export function agentMarked(one: Marked): AgentId | undefined {
   switch (one.kind) {
     case "member_stopped":
@@ -484,7 +459,6 @@ export function agentMarked(one: Marked): AgentId | undefined {
   }
 }
 
-/** Whether `one` is of card `card`, whatever else tells it apart. */
 export function isOfCard(one: Marked, card: GitHubItemId): boolean {
   switch (one.kind) {
     case "review_comments":
@@ -506,7 +480,6 @@ export function isOfCard(one: Marked, card: GitHubItemId): boolean {
   }
 }
 
-/** `kind` of task `taskId`. */
 export function taskCondition<Kind extends ConditionKind>(
   kind: Kind,
   taskId: TaskId,
@@ -515,7 +488,6 @@ export function taskCondition<Kind extends ConditionKind>(
   return conditionOn(taskSubject(taskId), kind, marks);
 }
 
-/** `kind` of task `taskId`'s member `agentId`. */
 export function memberCondition<Kind extends AgentMarkedKind>(
   kind: Kind,
   taskId: TaskId,
@@ -524,7 +496,6 @@ export function memberCondition<Kind extends AgentMarkedKind>(
   return taskCondition<Kind>(kind, taskId, agentId as MarksOf[Kind]);
 }
 
-/** `kind` of agent `agentId` itself, whatever task it is on. */
 export function agentCondition<Kind extends ConditionKind>(
   kind: Kind,
   agentId: AgentId,
@@ -533,7 +504,6 @@ export function agentCondition<Kind extends ConditionKind>(
   return conditionOn({ kind: "agent", id: agentId }, kind, marks);
 }
 
-/** The question a `credential_question` escalation was raised on; undefined of any other. */
 export function credentialQuestionOf(escalation: {
   readonly condition?: Condition | undefined;
 }): CredentialQuestionRef | undefined {

@@ -1,8 +1,3 @@
-/**
- * What the Settings window says of what is wrong with the file: what DevHub
- * runs on, why (`model/diagnosticReason.test.ts`), and what can be done.
- */
-
 import { RUNS_ON_LAST_READ } from "../model/configPermissions";
 import { SETTINGS_FILE_NAME } from "../model/workspaceSettings";
 import { describe, expect, it } from "vitest";

@@ -1,15 +1,3 @@
-/**
- * The container toolchain against a `docker` that is a script.
- *
- * The script stands where Docker would, on the machine: `ps` and `inspect`
- * answer what each test wrote, `start` clears a stopped container, and `exec
- * -i [-u <user>] <id> /bin/sh -c <script>` runs the script here, with the
- * container's own `$HOME`. So everything DevHub composes, the docker argv and
- * the script in it, runs for real, on this machine and through the fake ssh
- * (`fakeSsh.fixture.ts`), with no daemon. What Docker itself says was checked against
- * a live Engine 29.9.3 and is written into the script's sentences.
- */
-
 import { failureOf } from "../../model/failure.testKit.js";
 import { fakeRuntime, withFakeSsh } from "./sshRuntime.testKit.js";
 import { anExecResult, anExec } from "./runtime.testKit.js";
@@ -18,16 +6,14 @@ import { spawnSync } from "node:child_process";
 import {
 	chmod,
 	mkdir,
-	mkdtemp,
 	readFile,
 	realpath,
 	rm,
 	symlink,
 	writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { containerAttachment } from "../../model/container.js";
 import type { ContainerRef } from "../../../../../packages/extension-api/devhub.js";
 import { CancellationToken, PortFailure } from "../terminal/ports.js";
@@ -47,6 +33,7 @@ import {
 	type FakeContainer,
 	fakeDocker,
 } from "./fakeDocker.fixture.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const ID = "a".repeat(64);
 const REBUILT = "b".repeat(64);
@@ -92,14 +79,10 @@ for (const machineCase of MACHINES) {
 		let log: () => Promise<string>;
 
 		beforeEach(async () => {
-			state = await mkdtemp(join(tmpdir(), "devhub-fake-docker-"));
+			state = makeTempDir("devhub-fake-docker-");
 			({ docker, toolchains, log } = await fakeDocker(state));
 			machine = machineCase.make();
 		});
-		afterEach(async () => {
-			await rm(state, { recursive: true, force: true });
-		});
-
 		async function containers(
 			listed: readonly FakeContainer[],
 			all: readonly FakeContainer[] = listed,
@@ -223,7 +206,7 @@ for (const machineCase of MACHINES) {
 				cancel: new CancellationToken(),
 			});
 			for await (const _ of running.stdout) {
-				// nothing
+				// Read to its end.
 			}
 			const failure = await failureOf(running.ended);
 			expect(failure).toBeInstanceOf(PortFailure);
@@ -309,7 +292,7 @@ for (const machineCase of MACHINES) {
 					{ id: REBUILT, name: "api" },
 				],
 			);
-			// A wake: the next command asks which container this is first.
+			// This computer woke.
 			old.resumed();
 			const noticed = await failureOf(run(old, ["/bin/sh", "-c", "true"]));
 			expect(noticed).toBeInstanceOf(PortFailure);
@@ -331,15 +314,14 @@ for (const machineCase of MACHINES) {
 				run(toolchain, ["/bin/sh", "-c", "true"]),
 			);
 			expect(String(stopped)).toMatch(/has stopped/u);
-			// Still this container: a command refuses until something reconnects,
-			// and says the same, whichever of Docker's answers said it.
+			// Nothing has reconnected: the same is said, whichever of Docker's answers
+			// said it.
 			const still = String(
 				await failureOf(run(toolchain, ["/bin/sh", "-c", "true"])),
 			);
 			expect(still).toMatch(
 				/has stopped \(exited\); start it \(docker start api\)/u,
 			);
-			// Opening it again is a reconnect, which starts it.
 			expect(await open()).toBe(toolchain);
 			expect((await run(toolchain, ["/bin/sh", "-c", "true"])).code).toBe(0);
 		});
@@ -359,7 +341,7 @@ for (const machineCase of MACHINES) {
 			expect(reads()).toBe(false);
 			await open();
 			expect(reads()).toBe(true);
-			// Docker itself: nothing is asked again first, the next command tries.
+			// Docker itself is down.
 			await writeFile(join(state, "down"), "");
 			await failureOf(nothing());
 			expect(reads()).toBe(false);
@@ -368,7 +350,6 @@ for (const machineCase of MACHINES) {
 			expect(reads()).toBe(true);
 			await containers([{ id: REBUILT, name: "api" }]);
 			toolchain.resumed();
-			// As its machine: not until it has answered after the wake.
 			expect(reads()).toBe(false);
 			await failureOf(nothing());
 			expect(reads()).toBe(false);
@@ -381,12 +362,11 @@ for (const machineCase of MACHINES) {
 			toolchain.resumed();
 			const started: string[] = [];
 			toolchains.onStarted((one) => started.push(one.containerId));
-			// A poll's command comes first after the wake, then the person.
+			// A poll's command comes first, then the person.
 			const command = failureOf(run(toolchain, ["/bin/sh", "-c", "true"]));
 			expect(await open()).toBe(toolchain);
 			expect(String(await command)).toMatch(/exited/u);
 			expect(await log()).toContain(`start ${ID}`);
-			// Remembered as one DevHub started, for `shutdownAction`.
 			expect(started).toEqual([ID]);
 			expect((await run(toolchain, ["/bin/sh", "-c", "true"])).code).toBe(0);
 		});
@@ -456,7 +436,6 @@ describe("reading what docker says", () => {
 			"daemon",
 		);
 		expect(said("make: *** [all] Error 1")).toBeUndefined();
-		// The program wrote something: it ran.
 		expect(
 			said("Error response from daemon: No such container: x", 1, "out"),
 		).toBeUndefined();
@@ -470,7 +449,6 @@ describe("reading what docker says", () => {
 			"--filter",
 			"name=^/api$",
 		]);
-		// `a.b` is not `axb`.
 		expect(containerFilters({ by: "name", name: "a.b" }, "/f")).toEqual([
 			"--filter",
 			"name=^/a\\.b$",

@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
-"""How long each `devhub` command takes, and where the time goes.
-
-Runs each command `-n` times against the DevHub listening on
-`$DEVHUB_CONTROL_SOCKET` (a host's own socket, to ask as that host does)
-with `DEVHUB_TRACE=1`, and prints, per command, the wall time — the first
-run, the median and the fastest — and the median of each stage the command
-traces (`cli/trace.go`):
+"""How long each `devhub` command takes, and where the time goes
+(`docs/devhub-cli.md`, "Timing it").
 
   start    process start to `main` (exec, the Go runtime): wall minus exit
   dial     `main` to connected: arguments, environment, the socket's connect
@@ -21,9 +16,10 @@ traces (`cli/trace.go`):
     scripts/bench-cli.sh --as dhbench ...        each run as that user (a
                                                  host's pane, on this machine)
 
-Nothing here starts DevHub: start it, open what the commands should find,
-and point the socket at it. Every run is a real request — `open` opens the
-file, `stdin` a new spooled file each time — so use a throwaway profile.
+It asks the DevHub that listens on `$DEVHUB_CONTROL_SOCKET` and starts none:
+open what the commands should find first. Every run is a real request — `open`
+opens the file, `stdin` a new spooled file each time — so use a throwaway
+profile.
 """
 
 from __future__ import annotations
@@ -76,7 +72,6 @@ def parse_trace(stderr: str) -> dict[str, float]:
 
 
 def stages_of(wall_ms: float, marks: dict[str, float]) -> dict[str, float]:
-	"""The stages of one run, from its wall time and its trace."""
 	if "exit" not in marks:
 		return {}
 	stages = {"start": max(0.0, wall_ms - marks["exit"])}

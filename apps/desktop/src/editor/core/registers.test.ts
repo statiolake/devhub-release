@@ -1,16 +1,6 @@
-/**
- * The registers (`docs/editor.md` "Registers"): the system clipboard's,
- * the numbered ones shifting, small deletes in `"-`, `"0` keeping the last
- * yank, `"_` writing nothing, `"A-Z` appending. `y` and `p` are stand-ins
- * under their ids.
- */
-
-import { coded } from "../../model/vimErrors";
-import { yank } from "./yank.testKit";
 import { describe, expect, it } from "vitest";
-import { defineAction } from "./registry";
 import { Clipboard, RegisterStore, valueText } from "./registers";
-import { vim as harness } from "./vim.testKit";
+import { vim } from "./vim.testKit";
 import { line, char } from "./registers.testKit";
 
 function store(clipboard = { text: "" }, inserted?: string) {
@@ -132,69 +122,6 @@ describe("the system clipboard", () => {
     expect(valueText(line(["a"], ["b", "c"]))).toBe("a\nb\nc\n");
   });
 });
-
-// ---- through the keys ------------------------------------------------------------
-
-/** `p`, linewise below and characterwise after the cursor, spread over the cursors. */
-const put = defineAction({
-  title: "テスト",
-  english: "Test",
-  id: "put",
-  keys: ["p"],
-  repeatable: true,
-  run(ctx, count) {
-    const value = ctx.registers.get(ctx.register);
-    if (!value) {
-      ctx.error(coded("E353", `Nothing in register ${ctx.register ?? '"'}`));
-      return;
-    }
-    const each = ctx.registers.forPut(value, ctx.cursors.cursors.length);
-    ctx.cursors.cursors.forEach((c, i) => {
-      const lines = each[i].values[0];
-      const { lineNumber } = c.head;
-      if (each[i].type === "line") {
-        const text = Array.from({ length: count }, () =>
-          lines.map((l) => `\n${l}`).join(""),
-        ).join("");
-        const end = ctx.buffer.getLineMaxColumn(lineNumber);
-        const edit = ctx.edit(
-          {
-            startLineNumber: lineNumber,
-            startColumn: end,
-            endLineNumber: lineNumber,
-            endColumn: end,
-          },
-          text,
-        );
-        ctx.placeCursor(i, (after) => ({
-          lineNumber: after.rangeOf(edit).startLineNumber + 1,
-          column: 1,
-        }));
-      } else {
-        const at = Math.min(
-          c.head.column + 1,
-          ctx.buffer.getLineMaxColumn(lineNumber),
-        );
-        const edit = ctx.edit(
-          {
-            startLineNumber: lineNumber,
-            startColumn: at,
-            endLineNumber: lineNumber,
-            endColumn: at,
-          },
-          lines.join("\n").repeat(count),
-        );
-        ctx.placeCursor(i, (after) => {
-          const r = after.rangeOf(edit);
-          return { lineNumber: r.endLineNumber, column: r.endColumn - 1 };
-        });
-      }
-    });
-  },
-});
-
-const vim = (text: string, options: { clipboard?: string } = {}) =>
-  harness(text, { entries: [yank, put], ...options });
 
 describe("registers through the keys", () => {
   it("system clipboard register", () => {

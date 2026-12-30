@@ -1,9 +1,7 @@
-/* How near its end a measure of use is, in ink: every usage meter — this
-   column's rate-limit rows, the bars in their tooltip, the context under the
-   composer — sets `data-level` from the one threshold rule (`usageLevel.ts`)
-   and draws its bar and number in `--usage-ink`, falling back to its own quiet
-   ink while the measure is calm. Near the end is the warning's colour, at the
-   end the danger's; the two values are the usage meters' alone. */
+/*
+ * The ink of a usage meter, by its `data-level`. The two values are the usage
+ * meters' alone.
+ */
 [data-level="near"] {
   --usage-ink: var(--severity-warning);
 }
@@ -12,16 +10,7 @@
   --usage-ink: var(--severity-error);
 }
 
-/* Claude's and Codex's rate limits, at the foot of the column: a slim row per
-   CLI — name, bar, percentage, when it resets — in the column's quiet ink
-   until the share nears its limit, when the bar, the number and the caption
-   take the usage ink (above), and a caption under the bar
-   when another window than the shown one is the reason; the detail in the
-   tooltip. See `UsageLimits.tsx`. The rows are one grid, each row a subgrid of
-   it, so every bar has the same edges however wide the words beside it are.
-   One line whatever the width: the bar keeps a sliver and the reset is what
-   gives way, cut short before the percentage is. On the rail the words go and
-   the bars stay, centred in the glyph column. */
+/* The rate limits of `UsageLimits.tsx`: one grid, each row a subgrid of it. */
 .sidebar-usage {
   display: grid;
   flex: 0 0 auto;
@@ -60,7 +49,6 @@
   text-align: right;
 }
 
-/* In place of the bar, for a sign-in that has no limits to draw. */
 .sidebar-usage-note {
   overflow: hidden;
   grid-column: 2 / -1;
@@ -68,7 +56,6 @@
   white-space: nowrap;
 }
 
-/* Under the bar, from its left edge to the row's end. */
 .sidebar-usage-caption {
   overflow: hidden;
   color: var(--usage-ink, inherit);
@@ -78,11 +65,10 @@
   white-space: nowrap;
 }
 
-/* A number that is old (its reader has not managed to read for a while, or
-   its window has reset) is not the present one: the bar and the number are
-   in the ink of what is unavailable, whatever level it stood at, and the
-   tooltip says since when. Not faded: nothing that is still read is dimmed
-   (`docs/design-language.md`, "Out of date"). */
+/*
+ * An old number is not the present one, whatever level it stood at. Not faded
+ * (`docs/design-language.md`, "Out of date").
+ */
 .sidebar-usage-cli:is([data-outdated], [data-stale]) {
   --usage-ink: var(--tertiary);
 }
@@ -98,7 +84,6 @@
   grid-column: 1;
 }
 
-/* The rail draws bars only, and a sign-in with no limits has none. */
 .sidebar[data-collapsed="true"] .sidebar-usage-cli[data-planless] {
   display: none;
 }

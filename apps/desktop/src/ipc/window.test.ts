@@ -1,9 +1,3 @@
-/*
- * What the window's document says of itself is checked where it is declared
- * (`window.ts`, `commandLine.ts`): what is not that is refused before main
- * reads it.
- */
-
 import { describe, expect, it } from "vitest";
 import { COMMAND_LINE_CALLS, COMMAND_RUN_CALLS } from "./commandLine.js";
 import {
@@ -22,7 +16,7 @@ describe("where the document's focus went", () => {
 			{ kind: "tree" },
 			{ kind: "editor" },
 			{ kind: "picker" },
-			{ kind: "page", of: "terminal", terminal: true },
+			{ kind: "page", pageKind: "terminal", terminal: true },
 		];
 		for (const region of regions)
 			expect(heard([{ region, placed: false, more: 1 }])).toEqual([
@@ -37,9 +31,9 @@ describe("where the document's focus went", () => {
 			{ region: { kind: "sidebar" } },
 			{ region: { kind: "elsewhere" }, placed: true },
 			{ region: { kind: "toString" }, placed: true },
-			{ region: { kind: "page", of: "terminal" }, placed: true },
+			{ region: { kind: "page", pageKind: "terminal" }, placed: true },
 			{
-				region: { kind: "page", of: "nothing", terminal: false },
+				region: { kind: "page", pageKind: "nothing", terminal: false },
 				placed: true,
 			},
 		])
@@ -51,8 +45,15 @@ describe("a side button of the mouse", () => {
 	const { heard } = WINDOW_CALLS.walkHistory;
 
 	it("says which way, over what, and the tab of a browser pane", () => {
-		const browser = { kind: "page", of: "browser", terminal: false } as const;
-		const tab = { workspaceId: "550e8400-e29b-41d4-a716-4466554400b0", tab: 2 };
+		const browser = {
+			kind: "page",
+			pageKind: "browser",
+			terminal: false,
+		} as const;
+		const tab = {
+			workspaceId: "550e8400-e29b-41d4-a716-4466554400b0",
+			pageId: "550e8400-e29b-41d4-a716-4466554400c2",
+		};
 		expect(heard([{ direction: "back", region: browser, tab }])).toEqual([
 			{ direction: "back", region: browser, tab },
 		]);
@@ -66,7 +67,7 @@ describe("a side button of the mouse", () => {
 			undefined,
 			{ direction: "up", region: { kind: "tree" } },
 			{ direction: "back", region: { kind: "elsewhere" } },
-			{ direction: "back", region: browser, tab: { tab: 2 } },
+			{ direction: "back", region: browser, tab: { pageId: tab.pageId } },
 		])
 			expect(() => heard([wrong])).toThrow("nothing was done");
 	});

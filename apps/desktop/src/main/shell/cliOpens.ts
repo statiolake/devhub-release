@@ -1,18 +1,25 @@
 /**
  * What `devhub` opens: a folder, a file, an empty Editor, over the terminal it
- * was typed in or in the Workspace the rule names; the commands that wait for
- * what they opened to be closed; and the links of a terminal's output.
+ * was typed in or in the Workspace the rule names (`cli/route.ts`); the
+ * commands that wait for what they opened to be closed; and the links of a
+ * terminal's output.
  *
- * Which Workspace a file lands in is `cli/route.ts`'s rule. `openRouted`
- * carries its answer out for whoever asked it, and `handToEditor` is the one
- * place a file is given to an Editor: a link of a conversation, one of a page
- * and an extension's `editor.open` end in them too.
+ * `handToEditor` is the one place a file is given to an Editor: a link of a
+ * conversation, one of a page and an extension's `editor.open` end in it too.
  */
 
-import { locationWords } from "../../model/amounts.js";
-import type { SourceLocation } from "../../model/configError.js";
+import { locationWords, type SourceLocation } from "../../model/amounts.js";
 import type { FilePlace } from "../../model/editorFileAt.js";
-import type { PaneOfWorkspace, PageId } from "../../model/pageId.js";
+import {
+	type AgentId,
+	type PaneId,
+	type WorkspaceId,
+} from "../../model/ids.js";
+import {
+	type PaneOfWorkspace,
+	paneShown,
+	type WorkspaceLayout,
+} from "../../model/layoutShape.js";
 import {
 	paneOfAgent,
 	type PageEntry,
@@ -48,7 +55,6 @@ import {
 	type OpenDestination,
 	type OpenReason,
 } from "../cli/route.js";
-import { type AgentId, type WorkspaceId } from "../../model/ids.js";
 import type { Workspace } from "../../model/workspace.js";
 import {
 	requestedLocation,
@@ -58,9 +64,8 @@ import {
 import type { NavigationSelection } from "../../model/appModel.js";
 import { fileNotFound } from "../../model/failure.js";
 import { printedLink } from "../../model/outsideLinks.js";
-import type { WorkspaceLayout } from "../../model/layoutShape.js";
-import { linkTargetOfSurface, pageOfSurface } from "../../ipc/terminal.js";
-import { endWait, type PaneWait, PaneWaits } from "../pane/paneWaits.js";
+import { agentOfSurface, pageOfSurface } from "../../ipc/terminal.js";
+import { endWait, type PageWait, PageWaits } from "../pane/pageWaits.js";
 import { runtimeById } from "../runtime/registry.js";
 import type { EditorHost } from "../editorHost/editorHost.js";
 import type { TreeLayout } from "../pane/treeLayout.js";
@@ -72,6 +77,7 @@ import { PanesWait, type PanesWaitPorts } from "./panesWait.js";
 import type { Operations } from "./operations.js";
 import type { LinkedFiles } from "./linkedFiles.js";
 import type { OrchestratorHome } from "./orchestratorHome.js";
+import { contextOf } from "../pane/terminalPages.js";
 
 const WAIT_OVER = "待ちが終わりました。";
 
@@ -80,50 +86,38 @@ const CLOSING_GOES_BACK =
 
 export interface CliOpensPorts extends Omit<PanesWaitPorts, "layout"> {
 	readonly notices: Notices;
-	/** Every Workspace's tree of panes. */
 	readonly layout: () => Pick<
 		TreeLayout,
-		"busy" | "has" | "holder" | "push" | "settled"
+		"busy" | "has" | "holder" | "pages" | "push" | "settled"
 	>;
-	/** Whether the person trusts the Workspace's folder. */
 	readonly trusted: (workspace: Workspace) => Promise<boolean>;
-	/** The Editors; undefined before they run. */
 	readonly editors: () => Pick<EditorHost, "open">;
-	/** An intent, answered once everything it started has ended. */
 	readonly dispatch: Operations["dispatch"];
-	/** Put DevHub in front of whatever the person was looking at. */
 	readonly bringToFront: () => void;
 	/** A folder opened as the person's, and selected. */
 	readonly openFolder: (
 		location: RequestedWorkspaceLocation,
 	) => Promise<unknown>;
-	/** A web page or another scheme's link, opened as one clicked in `target`. */
 	readonly openLink: (
 		url: string,
 		target: LinkTarget | undefined,
 	) => Promise<void>;
-	/** A file link of an Agent's, opened as one of its conversation. */
 	readonly openFromConversation: LinkedFiles["openFromConversation"];
-	/** A linked file looked at on its machine: there or not. */
 	readonly checkLinked: LinkedFiles["checkLinked"];
-	/** Where a relative path of an Agent's words is looked for, in order. */
 	readonly conversationFolders: LinkedFiles["conversationFolders"];
 	readonly agentMachine: LinkedFiles["agentMachine"];
 	readonly isOrchestratorAgent: OrchestratorHome["isOrchestratorAgent"];
-	/** Show a Workspace's Editor, at its pane, for the person. */
 	readonly showWorkspacePage: PagesShown["showWorkspacePage"];
 }
 
-/** Whose surface a terminal's key names (`CliOpens.terminalSurface`). */
 interface TerminalSurface {
 	readonly workspace: Workspace;
 	readonly machine: MachineId;
-	readonly pane: PageId | undefined;
+	readonly pane: PaneId | undefined;
 	readonly cwd: string | undefined;
 	readonly agentId?: AgentId;
 }
 
-/** What `devhub` opens, and the one way a file is put in an Editor. */
 export class CliOpens {
 	readonly #ports: CliOpensPorts;
 
@@ -131,27 +125,16 @@ export class CliOpens {
 		this.#ports = ports;
 	}
 
-	/**
-	 * Where each `--wait` open came from, so closing it can go back there.
-	 * Empty except while a `devhub --wait` is in flight; see `waitReturn.ts`.
-	 */
 	readonly #waitReturns = new WaitSelectionReturns();
 
-	/** The `devhub <file>` commands waiting on a window opened over their terminal. */
-	readonly #paneWaits = new PaneWaits();
+	readonly #pageWaits = new PageWaits();
 
 	/**
 	 * `devhub`, with nothing after it.
 	 *
-	 * Typed in one of DevHub's terminals, an empty Editor over it — what
-	 * `devhub <file>` does with a file there (`overTerminal`), as an editor
-	 * run with no file opens an empty buffer.
-	 *
-	 * Anywhere else there is nothing to open and nothing to choose, so nothing
-	 * is chosen: the context the person left is the context they come back
-	 * to. Every other command on this socket finishes by bringing DevHub
-	 * forward, because a command that acts somewhere you cannot see has not
-	 * acted; this one is that finish with nothing in front of it.
+	 * Typed in one of DevHub's terminals, an empty Editor over it. Anywhere else
+	 * there is nothing to open: DevHub comes to the front, with the context the
+	 * person left.
 	 */
 	async activate(
 		request: ControlActivateRequest,
@@ -176,11 +159,9 @@ export class CliOpens {
 	}
 
 	/**
-	 * An Editor window over the DevHub terminal `tty` is, on `machine`, as an
-	 * editor run in a terminal takes its screen: what `devhub` asked for from
-	 * there. The command waits on `marker` until the window is closed
-	 * (`PaneWaits`); the terminal comes back then. Undefined: `tty` is no
-	 * terminal of DevHub's.
+	 * An Editor window over the DevHub terminal `tty` is, on `machine`: what
+	 * `devhub` asked for from there (`docs/panes.md`, "A stack: a page over a
+	 * pane's"). Undefined: `tty` is no terminal of DevHub's.
 	 */
 	async #overTerminal(
 		wait: PanesWait,
@@ -191,34 +172,25 @@ export class CliOpens {
 	): Promise<{ readonly waiting?: true } | undefined> {
 		const terminal = await this.#terminalPaneOf(wait, machine, tty);
 		if (terminal === undefined) return undefined;
-		const window = await this.#ports
-			.layout()
-			.push(terminal.workspaceId, terminal.pane, {
-				kind: "new",
-				of: "editor",
-				editor,
-			});
+		const layout = this.#ports.layout();
+		const paneId = await layout.push(terminal.workspaceId, terminal.paneId, {
+			kind: "new",
+			start: { kind: "editor", editor },
+		});
 		if (marker === undefined) return {};
-		this.#paneWaits.wait(terminal.workspaceId, window, { marker, machine });
+		const window = paneShown(
+			layout.pages(terminal.workspaceId).layout,
+			paneId,
+		)?.pageId;
+		if (window !== undefined)
+			this.#pageWaits.wait(terminal.workspaceId, window, { marker, machine });
 		return { waiting: true };
 	}
 
 	/**
-	 * `devhub <path>`.
-	 *
-	 * A folder is a Workspace: opening one that DevHub already knows selects
-	 * the entry it has rather than making a second, because `open_folder` keys
-	 * on the canonical root and that is the one rule for it.
-	 *
-	 * A file belongs to the open Workspace whose root is its nearest ancestor,
-	 * and to Scratch — today's daily folder — when no open Workspace contains
-	 * it. It is
-	 * deliberately never "the window you last looked at": the same command has
-	 * to mean the same thing from the same directory, whatever has the focus.
-	 *
-	 * Either way the thing that was opened is then *activated* — selected in
-	 * the sidebar, with the Editor activity showing and the window in front —
-	 * because a command that opens something you cannot see has not opened it.
+	 * `devhub <path>`. What was opened is then selected, shown and in front
+	 * (unless an Agent asked), because a command that opens something you cannot
+	 * see has not opened it.
 	 */
 	async open(
 		request: ControlOpenRequest,
@@ -232,9 +204,7 @@ export class CliOpens {
 		// goes back to when its editor is closed.
 		const before = this.#ports.model().selection;
 		// Resolved on the machine that owns the path, because that is where its
-		// symlinks are. Doing it here would answer about this disk — a refusal
-		// about a path that is fine over there, or a different folder that
-		// happens to exist here under the same name.
+		// symlinks are.
 		const target = await canonicalise(runtimeById(machine), path);
 		if (target.kind === "directory") {
 			if (position) {
@@ -242,10 +212,7 @@ export class CliOpens {
 					`${target.path} はフォルダです。行と列はファイルに付けてください。`,
 				);
 			}
-			// A folder has no editor to close, and DevHub has one window rather
-			// than one per folder, so there is nothing here that `--wait` could
-			// wait for. Saying so beats waiting forever on a tab that will
-			// never exist.
+			// Saying so beats waiting forever on a tab that will never exist.
 			if (waitMarkerPath) {
 				throw new Refusal(
 					`${target.path} はフォルダです。--wait はエディタが閉じるのを待つので、ファイルを渡してください。`,
@@ -258,8 +225,6 @@ export class CliOpens {
 			return { message: `${target.path} を DevHub で開きました。` };
 		}
 
-		// Typed in one of DevHub's terminals: an Editor window over that
-		// terminal (`overTerminal`), with or without `--wait`.
 		const wait = new PanesWait(this.#ports, `${target.path} を開く`, asker);
 		const over = await this.#overTerminal(
 			wait,
@@ -279,8 +244,6 @@ export class CliOpens {
 				...over,
 			};
 
-		// The rule itself is `routeOpen`, and it is the only thing that decides
-		// this. `openRouted` is the carrying out of its answer.
 		const destination = routeOpen(
 			target.path,
 			machine,
@@ -318,20 +281,17 @@ export class CliOpens {
 	}
 
 	/**
-	 * Whose surface a terminal's key names: the Workspace and machine it is
-	 * on, the pane showing it (or over it), and the directory a relative
-	 * path of its output is relative to. An Agent's terminal: the Agent's
-	 * folder. A shell in a container has no folder the machine can read, and
-	 * names none.
+	 * Whose surface a terminal's key names: the Workspace and machine it is on,
+	 * the pane showing it (or over it), and the directory a relative path of its
+	 * output is relative to. An Agent's terminal: the Agent's folder. A shell in a
+	 * container names none (`contextOf`).
 	 */
 	async terminalSurface(
 		surfaceKey: string,
 	): Promise<TerminalSurface | undefined> {
 		const model = this.#ports.model();
-		const target = linkTargetOfSurface(surfaceKey);
-		if (target === undefined) return undefined;
-		if ("agentId" in target) {
-			const agentId = target.agentId;
+		const agentId = agentOfSurface(surfaceKey);
+		if (agentId !== undefined) {
 			const workspace = model.workspaceForAgent(agentId);
 			if (workspace === undefined) return undefined;
 			return {
@@ -342,31 +302,35 @@ export class CliOpens {
 				agentId,
 			};
 		}
-		const page = pageOfSurface(surfaceKey);
-		const workspace =
-			page === undefined ? undefined : model.workspace(page.workspaceId);
-		if (page === undefined || workspace === undefined) return undefined;
+		const pageId = pageOfSurface(surfaceKey);
+		const workspace = pageId && model.workspaceWithPage(pageId);
+		if (workspace === undefined) return undefined;
 		let program: PaneProgram | undefined;
 		const pane = await this.#ports
 			.layout()
 			.holder(workspace.id, "terminal", (shown) => {
-				if (shown.id !== page.pane) return false;
+				if (shown.page.id !== pageId) return false;
 				program = shown.program;
 				return true;
 			});
-		if (program?.container === true) return undefined;
+		const at = contextOf({ program });
+		if (at.container === true) return undefined;
 		return {
 			workspace,
 			machine: workspace.machine,
 			pane,
-			cwd:
-				program?.cwd === undefined || program.cwd === ""
-					? workspace.root
-					: program.cwd,
+			cwd: at.cwd ?? workspace.root,
 		};
 	}
 
-	/** The file `path` of a terminal's output names, if it names one. */
+	#linkTarget(surfaceKey: string): LinkTarget | undefined {
+		const agentId = agentOfSurface(surfaceKey);
+		if (agentId !== undefined) return { agentId };
+		const pageId = pageOfSurface(surfaceKey);
+		const workspace = pageId && this.#ports.model().workspaceWithPage(pageId);
+		return workspace && { workspaceId: workspace.id };
+	}
+
 	async terminalFile(
 		surfaceKey: string,
 		path: string,
@@ -387,19 +351,12 @@ export class CliOpens {
 		return file === null || file === undefined ? undefined : { surface, file };
 	}
 
-	/**
-	 * A link of a terminal's output followed (`TerminalSurfaceBridge`): a
-	 * file by the ordinary opens rule, or, `over`, as a glance over the
-	 * terminal's own pane: an Editor window for a file, a browser view for
-	 * a web page. A URL is what `printedLink` lets a terminal's be.
-	 */
 	async openTerminalLink(
 		surfaceKey: string,
 		link: TerminalLinkWire,
 		over: boolean,
 	): Promise<void> {
 		if (link.kind === "url") {
-			// Text a program printed starts no other app, whatever the page asked.
 			const page = printedLink(link.url);
 			if (page.kind === "refused") throw new Refusal(page.reason);
 			const surface =
@@ -407,13 +364,12 @@ export class CliOpens {
 					? await this.terminalSurface(surfaceKey)
 					: undefined;
 			if (surface?.pane === undefined) {
-				await this.#ports.openLink(link.url, linkTargetOfSurface(surfaceKey));
+				await this.#ports.openLink(link.url, this.#linkTarget(surfaceKey));
 				return;
 			}
 			await this.#ports.layout().push(surface.workspace.id, surface.pane, {
 				kind: "new",
-				of: "browser",
-				browser: { url: link.url },
+				start: { kind: "browser", url: link.url },
 			});
 			return;
 		}
@@ -437,12 +393,9 @@ export class CliOpens {
 		if (over && surface.pane !== undefined) {
 			await this.#ports.layout().push(surface.workspace.id, surface.pane, {
 				kind: "new",
-				of: "editor",
-				editor: {
-					file: {
-						path: file,
-						...selection,
-					},
+				start: {
+					kind: "editor",
+					editor: { file: { path: file, ...selection } },
 				},
 			});
 			return;
@@ -464,9 +417,9 @@ export class CliOpens {
 	}
 
 	/**
-	 * The pane of the terminal `tty` is, on `machine`: the one showing it,
-	 * or the one it is under. The rule `pane … self` reads a caller by. Whose
-	 * it is is read first, so that only its own Workspace is waited for.
+	 * The pane of the terminal `tty` is, on `machine`: the one showing it, or the
+	 * one it is under. Whose it is is read first, so that only its own Workspace
+	 * is waited for.
 	 */
 	async #terminalPaneOf(
 		wait: PanesWait,
@@ -480,34 +433,28 @@ export class CliOpens {
 			const layout = this.#ports.layout();
 			if (!(await layout.has(workspace.id, "terminal", typedIn))) continue;
 			await wait.free(workspace.id);
-			const pane = await layout.holder(workspace.id, "terminal", typedIn);
-			if (pane !== undefined) return { workspaceId: workspace.id, pane };
+			const paneId = await layout.holder(workspace.id, "terminal", typedIn);
+			if (paneId !== undefined) return { workspaceId: workspace.id, paneId };
 		}
 		return undefined;
 	}
 
-	/** The commands whose pane is gone wait no longer: their markers are removed. */
-	endPaneWaits(
+	/** The commands whose window is gone wait no longer: their markers are removed. */
+	endPageWaits(
 		workspaceId: WorkspaceId,
 		layout: WorkspaceLayout | undefined,
 	): void {
-		for (const wait of this.#paneWaits.changed(workspaceId, layout))
+		for (const wait of this.#pageWaits.changed(workspaceId, layout))
 			endWait(wait).catch(
 				this.#ports.notices.sayFailure("エディタを待つコマンドの終了"),
 			);
 	}
 
-	/**
-	 * Carry out where an open was routed: select what it lands in — beside
-	 * the Agent that asked, when it was one — and hand the file to that
-	 * Workspace's Editor. The sentence it answers with says where, and
-	 * why.
-	 */
 	async openRouted(
 		destination: OpenDestination,
 		target: ResolvedPath,
 		position: FilePlace | undefined,
-		wait: PaneWait | undefined,
+		wait: PageWait | undefined,
 		before: NavigationSelection,
 		reason?: NavigationReason,
 		byAgent = false,
@@ -535,10 +482,8 @@ export class CliOpens {
 			this.#ports.model(),
 			destination.workspace,
 		);
-		// It lands in the Workspace's Editor, at its pane, with the keys in it
-		// (`showWorkspacePage`); an Agent of the Orchestrator row's Workspace
-		// asking has it there rather than on the board's Editor tab — not the
-		// orchestrator agent, nor one shown in its conversation.
+		// An Agent's asking is the person's own where the Agent has no pane:
+		// the orchestrator, and one shown in another's conversation.
 		const besideAgent =
 			destination.reason === "origin-agent" &&
 			!this.#ports.isOrchestratorAgent(destination.agentId) &&
@@ -557,19 +502,6 @@ export class CliOpens {
 			wait,
 		);
 		this.#rememberWaitReturn(wait, before);
-		// The Orchestrator row's Workspace shows its Editor in the board's
-		// Editor tab (`showWorkspacePage`), which is where `devhub <file>` in
-		// its folder — from the Terminal tab's shell, the orchestrator, a link
-		// on the board — lands: the screen stays the Orchestrator's. A
-		// helper's pane asking still gets the エディタ tab beside it.
-		if (
-			besideAgent === undefined &&
-			workspace.id === this.#ports.model().orchestratorWorkspaceId
-		)
-			return `${target.path}${at(position)} を Orchestrator のエディタのタブ (${root}) で開きました: ${because(destination.reason)}`;
-		// Named rather than left implicit: the page shown for it is a change
-		// to the person's window, and the terminal that caused it is the one
-		// place they will see why it happened.
 		return `${target.path}${at(position)} を ${root} のワークスペースのエディタで開きました: ${because(destination.reason)}`;
 	}
 
@@ -582,7 +514,7 @@ export class CliOpens {
 		target: ResolvedPath,
 		position: FilePlace | undefined,
 		how: Parameters<CliOpensPorts["showWorkspacePage"]>[2],
-		wait?: PaneWait,
+		wait?: PageWait,
 	): Promise<void> {
 		await this.#ports.showWorkspacePage(workspace.id, "editor", how);
 		this.handToEditor(workspace, target, position, wait, {
@@ -600,7 +532,7 @@ export class CliOpens {
 		workspace: Workspace,
 		target: ResolvedPath,
 		position: FilePlace | undefined,
-		wait: PaneWait | undefined,
+		wait: PageWait | undefined,
 		how: Pick<EditorOpenWire, "split"> & {
 			/** False: an Agent's open, which leaves the person's keys where they are. */
 			readonly focus?: boolean;
@@ -621,15 +553,13 @@ export class CliOpens {
 	}
 
 	/**
-	 * Record where a `--wait` open came from, and where it landed.
-	 *
-	 * Only for `--wait`: an open without one is not a modal session, and a
-	 * person who ran plain `devhub <file>` asked to be where the file is and to
-	 * stay there. The landing selection is read here, after the open, because
-	 * it is what the pop is checked against — see `waitReturn.ts`.
+	 * Only for `--wait`: a person who ran plain `devhub <file>` asked to be where
+	 * the file is and to stay there. The landing selection is read here, after the
+	 * open, because it is what the going back is checked against
+	 * (`waitReturn.ts`).
 	 */
 	#rememberWaitReturn(
-		wait: PaneWait | undefined,
+		wait: PageWait | undefined,
 		before: NavigationSelection,
 	): void {
 		if (wait === undefined) return;
@@ -637,19 +567,10 @@ export class CliOpens {
 	}
 
 	/**
-	 * The CLI says a `--wait` is over: go back to where its open came from.
-	 *
-	 * The rules are in `waitReturn.ts`; what is left here is the one thing the
-	 * model has to answer — whether the workspace or Agent being returned to
-	 * still exists. When it does not, nothing is restored, because the model
-	 * already moved the selection by its own rule when the thing went away.
-	 *
-	 * Restoring is the same select-and-reveal an open does, so the keyboard
-	 * lands where it lands for every other selection change (`reveal` ->
-	 * `focusSurface`). DevHub is deliberately *not* brought to the front: the
-	 * editor was closed by somebody already looking at it.
+	 * DevHub is deliberately *not* brought to the front: the editor was closed
+	 * by somebody already looking at it.
 	 */
-	async waitEnded(wait: PaneWait): Promise<string> {
+	async waitEnded(wait: PageWait): Promise<string> {
 		const back = this.#waitReturns.take(wait, this.#ports.model().selection);
 		if (back === undefined) {
 			return `${WAIT_OVER}DevHub はそのままです。`;
@@ -658,13 +579,12 @@ export class CliOpens {
 			return `${WAIT_OVER}前に選んでいたものはもうありません。`;
 		}
 		await this.#ports.dispatch({
-			type: "select_context",
+			kind: "select_context",
 			context: back.context,
 		});
 		return `${WAIT_OVER}DevHub は元の場所に戻りました。`;
 	}
 
-	/** Scratch: today's daily-folder Workspace. See `AppModel.scratchWorkspaceId`. */
 	#scratchWorkspace(): Workspace {
 		const model = this.#ports.model();
 		const scratch = model.workspace(model.scratchWorkspaceId);
@@ -674,13 +594,8 @@ export class CliOpens {
 	}
 
 	/**
-	 * The Agent `routeOpen` answered with, as the model holds it.
-	 *
-	 * It cannot miss: the rule answers with an id out of the very list this
-	 * class handed it a moment ago, and nothing runs in between. If it ever did
-	 * miss, the list asked and the list answered from would have to be two
-	 * lists — and going on from there would be splitting somebody's window for
-	 * an Agent that is not there.
+	 * The Agent `routeOpen` answered with. It cannot miss: the id is out of the
+	 * very list the rule was handed a moment ago, and nothing runs in between.
 	 */
 	#runningAgent(id: AgentId) {
 		const agent = this.#ports.model().agent(id);
@@ -692,8 +607,7 @@ export class CliOpens {
 }
 
 /**
- * Answers `TERMINAL_SURFACE_CALLS`: the links of a terminal's output, and
- * what an Issue reference in it is resolved against, as the repository status
+ * What an Issue reference in it is resolved against, as the repository status
  * last read it.
  */
 export function answerTerminalLinks(
@@ -721,12 +635,8 @@ export function answerTerminalLinks(
 }
 
 /**
- * Why an open landed where it did, as the end of the sentence the CLI prints.
- *
- * A misrouted open is only visible if the answer says which of the three
- * clauses answered — in the terminal that asked, where somebody is actually
- * looking. Written here, once, so that the same reason cannot come out in two
- * wordings depending on which branch produced it.
+ * Why an open landed where it did, as the end of the sentence the CLI prints
+ * (`OpenReason`).
  */
 function because(reason: OpenReason): string {
 	switch (reason) {
@@ -743,7 +653,6 @@ function because(reason: OpenReason): string {
 	}
 }
 
-/** How a `--goto` position reads back in the sentence the command prints. */
 function at(position: SourceLocation | undefined): string {
 	return position === undefined ? "" : ` (${locationWords(position)})`;
 }

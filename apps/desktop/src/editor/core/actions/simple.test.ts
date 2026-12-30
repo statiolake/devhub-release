@@ -1,8 +1,3 @@
-/**
- * Small changes: `x`, `r`, `.` and the aliases, with the real operators and
- * motions.
- */
-
 import { describe, it } from "vitest";
 import { vim } from "../vim.testKit";
 
@@ -140,5 +135,11 @@ describe("r", () => {
 
   it("is one undo step", () => {
     vim("|ab\n|cd").keys("rxu").is("|ab\n|cd");
+  });
+});
+
+describe("cursors nearer than the count", () => {
+  it("{N}r stops at the next cursor", () => {
+    vim("|a|bcde").keys("3rx").is("‖xxx|xe");
   });
 });

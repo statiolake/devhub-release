@@ -1,14 +1,5 @@
 import { command } from "../shell/gitRepository.testKit.js";
-import {
-	link,
-	mkdir,
-	mkdtemp,
-	realpath,
-	rm,
-	symlink,
-	writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { link, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { localRuntime } from "../runtime/registry.js";
@@ -21,12 +12,13 @@ import {
 import type { Runtime } from "../runtime/runtime.js";
 import { trustUnitOf } from "./folderTrust.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 describe("readFolderIdentity, against a real git", () => {
 	let parent: string;
 	let app: string;
 	beforeAll(async () => {
-		parent = await realpath(await mkdtemp(join(tmpdir(), "devhub-trust-")));
+		parent = makeTempDir("devhub-trust-");
 		app = join(parent, "app");
 		await mkdir(join(app, "sub", "deep"), { recursive: true });
 		await mkdir(join(app, "scratch"));

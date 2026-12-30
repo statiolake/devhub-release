@@ -1,10 +1,4 @@
-/**
- * Where the extensions' hosts are put together (`ExtensionHosts`,
- * `docs/extensions.md`), and handed over whole: over what runs a `ui`
- * part, what fetches a language server, and the settings and the trust they
- * run by, whose every change they are told.
- */
-
+import { serversRunOn } from "../extensionHosts/hostSettings.js";
 import { extensionOf } from "../../ipc/extensionBroker.js";
 import { join } from "node:path";
 import { reasonOf } from "../../model/failure.js";
@@ -42,10 +36,8 @@ import { type Notices } from "./notices.js";
 import type { RunningSettings } from "./runningSettings.js";
 import { STATE_FOLDERS } from "../storage/recordFiles.js";
 
-/** What the settings tree and the extensions' hosts are both made of. */
 export interface ExtensionGround {
 	readonly settings: RunningSettings;
-	/** What is set for this run, and what sets it: told each settings tree as it is read. */
 	readonly editorSettings: EditorSettings;
 	readonly extensions: EnabledExtensions;
 	readonly extensionWorkspaces: ExtensionWorkspaces;
@@ -53,12 +45,9 @@ export interface ExtensionGround {
 	readonly notices: Notices;
 }
 
-/** What the extensions' hosts are made of. */
 export interface ExtensionHostParts extends ExtensionGround {
-	/** Where DevHub's state is: `state.json`'s folder. */
 	readonly stateFolder: string;
 	readonly workspaceSettings: WorkspaceSettings;
-	/** What answers an extension that asks something of DevHub. */
 	readonly extensionServices: ExtensionServices;
 }
 
@@ -113,7 +102,6 @@ export function wireExtensionHosts(parts: ExtensionHostParts): ExtensionHosts {
 		now: () => Date.now(),
 		log: (line) => console.warn(`[ui part runner] ${line}`),
 	});
-	// Its page goes once the hosts have, whose parts it runs.
 	runs({
 		stopped: [
 			{ name: "end the ui parts' runner", run: () => uiRunner.dispose() },
@@ -131,8 +119,6 @@ export function wireExtensionHosts(parts: ExtensionHostParts): ExtensionHosts {
 		now: () => new Date(),
 		log: (line) => console.warn(`[language servers] ${line}`),
 	});
-	// mason-registry's latest release is asked for at start only when the
-	// settings name a package; otherwise at the first need.
 	if (
 		Object.values(settings.config.editor.language_servers).some(
 			(server) => server.package !== undefined,
@@ -188,18 +174,15 @@ export function wireExtensionHosts(parts: ExtensionHostParts): ExtensionHosts {
 				languageServerPackages,
 				installed,
 			),
-		// Said beside every server while it stands: the servers are those
-		// of what DevHub runs on instead.
 		settingsRefusal: () => settings.refusal,
 		now: () => Date.now(),
 		log: (line) => console.warn(`[extension hosts] ${line}`),
 		failed: (_workspace, message) =>
 			notices.sayFailure("拡張機能の処理")(new Error(message)),
-		// A standing notice per Workspace, not an error folded into another's.
 		settingsUnread: (workspace, unread) => {
 			notices.stands(`settings-unread:${workspace ?? ""}`, unread?.line, {
 				kind: "settings-unread",
-				summary: `${workspace === undefined ? "" : "ワークスペースの"}設定を読み取れなかったため、言語サーバーは${unread?.standsOnLast === true ? "前の設定のまま" : "設定なしで"}動いています。`,
+				summary: `${workspace === undefined ? "" : "ワークスペースの"}設定を読み取れなかったため、言語サーバーは${serversRunOn(unread?.standsOnLast === true)}動いています。`,
 				detail: "設定ファイルを直すと、読み直します。",
 			});
 		},
@@ -210,8 +193,6 @@ export function wireExtensionHosts(parts: ExtensionHostParts): ExtensionHosts {
 	workspaceSettings.onDidChangePerson((tree) =>
 		hosts.personSettingsChanged(tree),
 	);
-	// What a Workspace's own files may set, and which programs its
-	// servers may run, follow trust (`trustChain`).
 	folderTrust.onChanged(
 		trustChain({
 			hosts,

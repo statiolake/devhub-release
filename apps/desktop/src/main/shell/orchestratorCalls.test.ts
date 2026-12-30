@@ -1,12 +1,12 @@
-/**
- * What the pages ask of the Orchestrator (`orchestratorCalls.ts`): what is
- * refused before it is reached, and what reaches it, or the part beside it.
- */
-
-import { anAgentProfileId } from "../../model/ids.testKit.js";
+import {
+	anAgentId,
+	anAgentProfileId,
+	anEscalationId,
+	aTaskId,
+} from "../../model/ids.testKit.js";
 import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import type { GitHubStanding } from "../../model/githubHealth.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
+import { type TaskId } from "../../model/ids.js";
 import { anAct } from "../questions/questions.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ESCALATION_EMBED_CALLS } from "../../ipc/escalationEmbeds.js";
@@ -15,7 +15,6 @@ import {
 	EMPTY_BOARD,
 	ORCHESTRATOR_BOARD_CALLS,
 } from "../../ipc/orchestratorBoard.js";
-import { agentId } from "../../model/ids.js";
 import { toDomainProfile } from "./domainProfile.js";
 import { servicesWith } from "./lateServices.testKit.js";
 import type { BoardNotice } from "./noticeBoard.js";
@@ -28,7 +27,7 @@ import { fakeOf } from "../../model/fake.testKit.js";
 import { heardIpc } from "../pageIpc.testKit.js";
 import { modelWithAgent } from "../../model/state.testKit.js";
 
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -106,10 +105,10 @@ function world(ports: Partial<OrchestratorCallParts> = {}) {
 			...ports,
 		}),
 	);
-	/** A page's call, by its channel; a refusal rejects, whenever it is made. */
+	/** A page's call; a refusal rejects, whenever it is made. */
 	const ask = (call: { readonly channel: string }, ...given: unknown[]) =>
 		heard.ask(undefined, call, ...given);
-	/** What a page that begins to listen to a state is told. */
+	/** What a page that begins to listen is told. */
 	const stands = (state: "onOrchestratorBoard" | "onGitHubStatus"): unknown => {
 		const send = vi.fn();
 		heard.tell(
@@ -146,12 +145,21 @@ describe("the board", () => {
 describe("an act on the Orchestrator", () => {
 	it("reaches it as the page gave it, and is refused before it when it names nothing", async () => {
 		const { orchestrator, ask } = world();
-		await ask(ORCHESTRATOR_CALLS.moveOrchestratorTask, 4, { before: 7 });
+		await ask(ORCHESTRATOR_CALLS.moveOrchestratorTask, aTaskId(4), {
+			kind: "before",
+			taskId: aTaskId(7),
+		});
 		expect(
 			orchestrator.tasks.moveTaskFromGraph,
-		).toHaveBeenCalledExactlyOnceWith(4, { before: 7 });
+		).toHaveBeenCalledExactlyOnceWith(aTaskId(4), {
+			kind: "before",
+			taskId: aTaskId(7),
+		});
 		await expect(
-			ask(ORCHESTRATOR_CALLS.moveOrchestratorTask, 4, { before: "7" }),
+			ask(ORCHESTRATOR_CALLS.moveOrchestratorTask, aTaskId(4), {
+				kind: "before",
+				taskId: "7",
+			}),
 		).rejects.toThrow();
 		expect(orchestrator.tasks.moveTaskFromGraph).toHaveBeenCalledTimes(1);
 
@@ -177,27 +185,27 @@ describe("an act on the Orchestrator", () => {
 			return undefined;
 		});
 		orchestrator.flushStore.mockImplementation(() => order.push("written"));
-		await ask(ORCHESTRATOR_CALLS.answerEscalation, 3, "はい");
+		await ask(ORCHESTRATOR_CALLS.answerEscalation, anEscalationId(3), "はい");
 		expect(order).toEqual(["answered", "written"]);
-		// One that fails half way has written its part of it too.
+		// One that fails half way.
 		orchestrator.answers.give.mockRejectedValue(new Error("half way"));
 		await expect(
-			ask(ORCHESTRATOR_CALLS.answerEscalation, 3, "はい"),
+			ask(ORCHESTRATOR_CALLS.answerEscalation, anEscalationId(3), "はい"),
 		).rejects.toThrow("half way");
 		expect(order).toEqual(["answered", "written", "written"]);
 	});
 
 	it("answers an escalation with the person's words, a choice and pictures only when given", async () => {
 		const { orchestrator, ask } = world();
-		await ask(ORCHESTRATOR_CALLS.answerEscalation, 3, "はい");
+		await ask(ORCHESTRATOR_CALLS.answerEscalation, anEscalationId(3), "はい");
 		expect(orchestrator.answers.give).toHaveBeenCalledTimes(1);
 		expect(orchestrator.answers.give.mock.lastCall?.slice(0, 3)).toEqual([
-			3,
+			anEscalationId(3),
 			"はい",
 			undefined,
 		]);
 		await expect(
-			ask(ORCHESTRATOR_CALLS.answerEscalation, 3, undefined),
+			ask(ORCHESTRATOR_CALLS.answerEscalation, anEscalationId(3), undefined),
 		).rejects.toThrow();
 		expect(orchestrator.answers.give).toHaveBeenCalledTimes(1);
 	});
@@ -235,7 +243,7 @@ describe("direct talk ended from the board", () => {
 		await said[0]?.actions?.[0]?.run();
 		expect(dispatched).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({
-				type: "select_context",
+				kind: "select_context",
 				context: { kind: "agent", agentId: AGENT },
 			}),
 		);
@@ -264,7 +272,7 @@ describe("an Agent's access from the status bar", () => {
 		await ask(ORCHESTRATOR_CALLS.setAgentAccess, scratch, change());
 		expect(setGrant).toHaveBeenCalledExactlyOnceWith(AGENT, "private", true);
 
-		const gone = agentId("550e8400-e29b-41d4-a716-4466554400a9");
+		const gone = anAgentId("550e8400-e29b-41d4-a716-4466554400a9");
 		await expect(
 			ask(
 				ORCHESTRATOR_CALLS.setAgentAccess,

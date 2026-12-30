@@ -13,7 +13,7 @@ const FLAGS: Readonly<Record<StartName, string>> = {
 		"--worktree-name <folder> を付けてください: クローンの隣に作る worktree のフォルダ名で、あなたが決めます (DevHub は Issue やブランチから決めません)",
 };
 
-/** That the leader's side must name `what`; `where`: what makes it needed, when the line typed does not show it. */
+/** `where`: what makes it needed, when the line typed does not show it. */
 export function mustName(what: StartName, where = ""): string {
 	return `${where}リーダーの側からは ${FLAGS[what]}`;
 }

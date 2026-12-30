@@ -1,8 +1,6 @@
 /* ---- the file tree (`page/fileTree/`) --------------------------------------- */
 
-/* The page's ground, a section header and rows of the one list
-   (`.mac-list-row`, whose states are the primitive's). The indent says the
-   level: no guide, no ring, no side bar. */
+/* The indent says the level: no guide, no ring, no side bar. */
 .devhub-editor-tree {
   position: absolute;
   inset: 0;
@@ -47,8 +45,8 @@
 }
 
 .devhub-editor-tree-rows .devhub-editor-tree-row {
-  /* A level: one glyph and one gap (`docs/design-language.md`, "The row"), so
-     a child's twisty stands under its folder's glyph. */
+  /* One glyph and one gap (`docs/design-language.md`, "The row"), so a
+     child's twisty stands under its folder's glyph. */
   padding-left: calc(
     var(--space-2) + var(--depth) * (var(--icon-size) + var(--space-2))
   );
@@ -62,10 +60,8 @@
     opacity var(--motion-fast) var(--ease-standard);
 }
 
-/* A drag in the tree (`FileTree.tsx`), as the states say: the row dragged
-   is the Dragged state; the folder that would take the drop — a row,
-   or the rows' area for the root — wears the one drop mark
-   (`--selection-focused` with a 1px accent edge, as a pane's). */
+/* A drag in the tree (`FileTree.tsx`): the folder that would take the drop is
+   a row, or the rows' area for the root. */
 .devhub-editor-tree-row[data-dragged] {
   opacity: var(--dim-dragged);
 }
@@ -80,7 +76,7 @@
   min-width: 0;
 }
 
-/* In the ink of how git has it (`stateInks.css`). The word is the row's tooltip's. */
+/* In the ink of how git has it (`stateInks.css`). */
 .devhub-editor-tree-row[data-git] .devhub-editor-tree-label {
   color: var(--git-ink, inherit);
 }

@@ -18,7 +18,6 @@ const LADDER = [
   "asked",
   /** Its CLI is being started again or taken back. */
   "changing",
-  /** A turn runs. */
   "turn",
   /** A held message is on its way to start one. */
   "going",
@@ -28,7 +27,6 @@ const LADDER = [
   "written",
   /** Nothing but what the Agent left running apart from its turn. */
   "background",
-  /** Nothing at all. */
   "rest",
 ] as const;
 
@@ -37,8 +35,8 @@ export type Standing = (typeof LADDER)[number];
 /** How `transcript` stands: the one reading of it, the engine's, main's and the page's. */
 export function standingOf(transcript: Transcript): Standing {
   const { state, requests, pending, sending, backgroundTasks } = transcript;
-  if (state.phase === "connecting") return "unread";
-  if (state.phase === "broken") return "broken";
+  if (state.kind === "connecting") return "unread";
+  if (state.kind === "broken") return "broken";
   if (requests.length > 0) return "asked";
   if (state.turn === "rewinding") return "changing";
   if (turnOf(state) === "running") return "turn";
@@ -70,7 +68,6 @@ export function clearOf(rung: Standing, standing: Standing): boolean {
   return LADDER.indexOf(standing) > LADDER.indexOf(rung);
 }
 
-/** Whether a conversation that stands so has something to stop: a turn, a question, or a message on its way to start a turn. */
 export function mayStop(standing: Standing): boolean {
   return (
     standing === "asked" ||
@@ -80,7 +77,6 @@ export function mayStop(standing: Standing): boolean {
   );
 }
 
-/** Why what an Agent whose CLI is still being started does cannot be stopped. */
 export const NOT_STARTED_YET = "まだ起動していません。起動すると停止できます。";
 const NOTHING_RUNS = "いまは何も処理していません。";
 
@@ -90,12 +86,12 @@ export function whyNotStopped({
   standing,
 }: {
   readonly launch?: Pick<AgentLaunch, "kind"> | undefined;
-  readonly standing?: Pick<AgentStanding, "at"> | undefined;
+  readonly standing?: Pick<AgentStanding, "kind"> | undefined;
 }): string | undefined {
   if (launch !== undefined)
     return launch.kind === "failed" ? NOTHING_RUNS : NOT_STARTED_YET;
-  if (standing !== undefined && mayStop(standing.at)) return undefined;
-  switch (standing?.at) {
+  if (standing !== undefined && mayStop(standing.kind)) return undefined;
+  switch (standing?.kind) {
     case "changing":
       return "会話を巻き戻しています。終わるまで停止できません。";
     case "background":

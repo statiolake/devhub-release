@@ -1,5 +1,3 @@
-/** Each Agent's grants, and what it is told without one. */
-
 import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,7 +6,7 @@ import type { BrowserGrant, ProgramGrant } from "../../model/grants.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import { flushUnwrittenFiles } from "../storage/unwrittenFiles.js";
 import { BrowserFile } from "./browserFile.js";
-import { fakeBrowser, hostFor } from "./browserHost.testKit.js";
+import { fromHere, fakeBrowser, hostFor } from "./browserHost.testKit.js";
 
 vi.mock("../electron.js", () => ({ electron: {} }));
 
@@ -42,7 +40,6 @@ describe("each Agent's grants", () => {
 			agents: { a1: "w1", a2: "w1" },
 			settings,
 		});
-		// Off by default.
 		expect(host.agents.grants(anAgentId("a1"))).not.toContain(
 			"secrets_for_programs",
 		);
@@ -52,10 +49,9 @@ describe("each Agent's grants", () => {
 			"private",
 			"secrets_for_programs",
 		]);
-		// The person unchecks it for one Agent: only that is that Agent's own.
+		// The person unchecks it for one Agent.
 		host.agents.setGrant(anAgentId("a1"), "secrets_for_programs", false);
 		expect(host.agents.grants(anAgentId("a1"))).toEqual(["private"]);
-		// One the person has not set follows the settings as they are.
 		expect(host.agents.grants(anAgentId("a2"))).toEqual([
 			"private",
 			"secrets_for_programs",
@@ -180,6 +176,33 @@ describe("each Agent's grants", () => {
 		host.agents.endpoint.close();
 	});
 
+	it("leave no way in by an address from before they were taken, once given again", async () => {
+		const host = hostFor(makeTempDir("devhub-browser-host-"), {
+			settings: { browser: ["private"], programs: [] },
+		});
+		fakeBrowser(host, aWorkspaceId("w1"));
+		const agent = anAgentId("a1");
+		const comesIn = (url: string) =>
+			new Promise<boolean>((resolve) => {
+				const socket = new WebSocket(url);
+				socket.addEventListener("open", () => {
+					resolve(true);
+				});
+				socket.addEventListener("error", () => {
+					resolve(false);
+				});
+			});
+		const before = await host.agents.endpoint.endpointFor(agent);
+		expect(await comesIn(before)).toBe(true);
+		host.agents.setGrant(agent, "private", false);
+		host.agents.setGrant(agent, "private", true);
+		expect(await comesIn(before)).toBe(false);
+		expect(await comesIn(await host.agents.endpoint.endpointFor(agent))).toBe(
+			true,
+		);
+		host.agents.endpoint.close();
+	});
+
 	it("sets an unreadable browser.json aside and says so, and writes the next one whole", () => {
 		const userData = makeTempDir("devhub-browser-host-");
 		writeFileSync(join(userData, "browser.json"), "{ not json");
@@ -188,7 +211,6 @@ describe("each Agent's grants", () => {
 		expect(host.refused?.detail).toContain(
 			join(userData, "browser.json.corrupt"),
 		);
-		// The person's file is kept, not written over.
 		expect(readFileSync(join(userData, "browser.json.corrupt"), "utf8")).toBe(
 			"{ not json",
 		);
@@ -210,14 +232,7 @@ describe("each Agent's grants", () => {
 		fakeBrowser(host, aWorkspaceId("w1"));
 		expect(host.agents.grants(anAgentId("a1"))).toEqual([]);
 		await expect(
-			host.agents.run(
-				anAgentId("a1"),
-				{ verb: "cdp-endpoint" },
-				{
-					local: true,
-					cwd: "/",
-				},
-			),
+			host.agents.run(anAgentId("a1"), { verb: "cdp-endpoint" }, fromHere),
 		).rejects.toThrow(/許可されていません/u);
 		// The rest of the file is kept; `agentsOn` is not read back.
 		const file = new BrowserFile(userData);
@@ -247,29 +262,16 @@ describe("each Agent's grants", () => {
 		};
 		for (const other of ["a2", "a3"]) {
 			await expect(
-				host.agents.run(
-					anAgentId(other),
-					{ verb: "cdp-endpoint" },
-					{
-						local: true,
-						cwd: "/",
-					},
-				),
+				host.agents.run(anAgentId(other), { verb: "cdp-endpoint" }, fromHere),
 			).rejects.toThrow(/許可されていません/u);
 			await expect(
-				host.agents.run(anAgentId(other), clicks, {
-					local: true,
-					cwd: "/",
-				}),
+				host.agents.run(anAgentId(other), clicks, fromHere),
 			).rejects.toThrow(/許可されていません/u);
 		}
 		const url = await host.agents.run(
 			anAgentId("a1"),
 			{ verb: "cdp-endpoint" },
-			{
-				local: true,
-				cwd: "/",
-			},
+			fromHere,
 		);
 		expect(url.message).toContain("ws://127.0.0.1:");
 		host.agents.endpoint.close();
@@ -280,24 +282,10 @@ describe("each Agent's grants", () => {
 			agents: { a9: "gone" },
 		});
 		await expect(
-			host.agents.run(
-				anAgentId("nobody"),
-				{ verb: "status" },
-				{
-					local: true,
-					cwd: "/",
-				},
-			),
+			host.agents.run(anAgentId("nobody"), { verb: "status" }, fromHere),
 		).rejects.toThrow(/どのワークスペースにもいない/u);
 		await expect(
-			host.agents.run(
-				anAgentId("a9"),
-				{ verb: "status" },
-				{
-					local: true,
-					cwd: "/",
-				},
-			),
+			host.agents.run(anAgentId("a9"), { verb: "status" }, fromHere),
 		).rejects.toThrow(/もう閉じている/u);
 	});
 

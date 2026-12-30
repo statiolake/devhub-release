@@ -1,25 +1,10 @@
 /**
- * One phone's event stream, written with backpressure.
+ * One phone's event stream, written with backpressure (`docs/web-ui.md`, "How
+ * the page reaches DevHub").
  *
  * A phone that sleeps or walks out of Wi-Fi leaves its socket open until TCP
- * gives up, minutes later; everything written meanwhile waited in main's
- * heap. So each frame is written only while the socket's own buffer
- * (`writableLength`) is under `cap`. Past it the stream is congested, and
- * frames wait here instead, by what they are:
- *
- * - **Superseded.** What is the whole of something — a state
- *   (`ipc/calls.ts`), that the stream is alive — has a key; a newer one with
- *   the same key replaces the one waiting, so only the latest is sent when
- *   the socket drains.
- * - **Kept.** A frame with no key — a conversation's events, a restart, a
- *   sign-out — is a step nothing later repeats. It waits in order; but once
- *   what waits passes `cap` too, the stream is closed (`destroy`) rather than
- *   letting one of them go: the page opens it again by itself and attaches
- *   its conversations afresh (`web/link.ts`), which is how a phone gets what
- *   it missed.
- *
- * A stream congested for `stuckMs` with no drain is closed the same way. Each
- * close says why (`onClose`), for main's log.
+ * gives up, minutes later: what was written meanwhile would all wait in main's
+ * heap.
  */
 import { limitLength } from "../../model/amounts.js";
 
@@ -32,11 +17,11 @@ export interface SseSink {
 }
 
 export interface SseWriterOptions {
-	/** Bytes the socket may hold, and what may wait here, before congestion. */
+	/** Bytes the socket may hold, and as many again may wait here. */
 	readonly cap: number;
 	/** How long congestion may last with no drain before the stream is closed. */
 	readonly stuckMs: number;
-	/** The stream was closed for being stuck; why, in words. */
+	/** Why it was closed for being stuck, in words, for main's log. */
 	readonly onClose: (why: string) => void;
 }
 
@@ -69,14 +54,15 @@ export class SseWriter {
 	}
 
 	/**
-	 * Write `frame`, or hold it while congested. `key`: a newer frame with the
-	 * same key supersedes it; absent, it must be delivered.
+	 * Written, or held while congested. `key`: a newer frame with the same key
+	 * supersedes it. Absent, it is a step nothing later repeats (a conversation's
+	 * events, a sign-out), and must be delivered.
 	 */
 	send(frame: string, key?: string): void {
 		if (this.#closed) return;
 		if (!this.#congested()) {
 			this.#sink.write(frame);
-			if (this.#sink.writableLength > this.#options.cap) this.#congest();
+			if (this.#overCap()) this.#congest();
 			return;
 		}
 		if (key !== undefined) {
@@ -102,9 +88,11 @@ export class SseWriter {
 	}
 
 	#congested(): boolean {
-		return (
-			this.#waiting.length > 0 || this.#sink.writableLength > this.#options.cap
-		);
+		return this.#waiting.length > 0 || this.#overCap();
+	}
+
+	#overCap(): boolean {
+		return this.#sink.writableLength > this.#options.cap;
 	}
 
 	#congest(): void {

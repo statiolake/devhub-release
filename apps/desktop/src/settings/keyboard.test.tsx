@@ -1,17 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * The Keyboard screen.
- *
- * What is asserted is that the screen is *the registry*: a row per command,
- * with the keys the resolver says are in effect. Nothing here is a second
- * table, so a command added to DevHub appears here and one that is not in the
- * registry cannot be bound at all.
- *
- * And that a save writes the person's entries over the defaults. A file that
- * stated the whole table would delete whatever DevHub adds next — the bug
- * `agent_actions` had to be reshaped to fix — so an unbind is an entry with
- * `command = ""` rather than an absence.
+ * The Keyboard screen is the command registry drawn, with the keys the resolver
+ * says are in effect.
  */
 
 import { aKeybindingSpec } from "../model/keybindings.testKit";
@@ -33,7 +24,6 @@ import { openSettings, testClient, testConfig } from "./settings.testKit";
 
 afterEach(cleanup);
 
-/** One of the person's entries in `global`. */
 function bind(keys: string, command: string): KeybindingSpec {
   return aKeybindingSpec({ keys, in: ["global"], command });
 }
@@ -47,9 +37,9 @@ async function open(keybindings: readonly KeybindingSpec[] = []) {
 /**
  * The recorder button for one command, by the command's own label.
  *
- * Read off the attribute it is named by. A query by role or by label works
- * the names out of every element on the screen, a row per command: 0.15 s a
- * call, and ten times that on a loaded machine, most of a case's 5 s.
+ * Read off the attribute it is named by. A query by role or by label works the
+ * names out of every element on the screen, a row per command: 0.15 s a call,
+ * and ten times that on a loaded machine, most of a case's 5 s.
  */
 function recorder(label: string): HTMLElement {
   const found = recorders().filter(
@@ -67,7 +57,6 @@ function recorders(): readonly HTMLElement[] {
   ];
 }
 
-/** The button of the same row that says `words`. */
 function besideRecorder(label: string, words: string): HTMLElement {
   return within(recorder(label).parentElement!).getByText(words, {
     selector: "button",
@@ -75,10 +64,9 @@ function besideRecorder(label: string, words: string): HTMLElement {
 }
 
 describe("the keyboard screen", () => {
-  // The screen drawn once before the cases, for as long as that takes. The
-  // first draw in a worker is the code's first run (React's, the screen's,
-  // the queries'), several times a later one's, and on a loaded machine it
-  // took the first case past its 5 s alone (7.6 s, the others 2 s).
+  // The first draw in a worker is the code's first run (React's, the screen's,
+  // the queries'), several times a later one's, and on a loaded machine it took
+  // the first case past its 5 s alone (7.6 s, the others 2 s).
   beforeAll(async () => {
     await open();
     await screen.findByText("次のワークスペース");
@@ -207,7 +195,6 @@ describe("the keyboard screen", () => {
     expect(recorder("キーボードショートカット")).toHaveTextContent("?");
   });
 
-  /** The entry the last save gave `command` in `global`, by its keys. */
   function savedFor(
     harness: Awaited<ReturnType<typeof open>>,
     keys: string,
@@ -219,7 +206,6 @@ describe("the keyboard screen", () => {
       )?.command;
   }
 
-  /** Record `<D-q>` then `key` on a recorder, and confirm with Return. */
   function recordAfterPrefix(
     button: HTMLElement,
     key: {
@@ -229,7 +215,6 @@ describe("the keyboard screen", () => {
     },
   ) {
     fireEvent.click(button);
-    // Held, the Return that began it does not end it, and a key is one key.
     const held = { repeat: true };
     fireEvent.keyDown(button, { key: "Enter", code: "Enter", ...held });
     fireEvent.keyDown(button, { key: "q", code: "KeyQ", metaKey: true });
@@ -238,9 +223,8 @@ describe("the keyboard screen", () => {
     fireEvent.keyDown(button, { key: "Enter", code: "Enter" });
   }
 
-  // The same character from the two keys that make it: `}` is Shift and
-  // `BracketRight` on a US keyboard and Shift and `Backslash` on a JIS one.
-  // Both record the same binding, which is the whole point. A case each.
+  // `}` is Shift and `BracketRight` on a US keyboard and Shift and `Backslash`
+  // on a JIS one.
   it.each(["BracketRight", "Backslash"])(
     "records the character a keypress produced, not where the key sits (%s)",
     async (code) => {
@@ -262,8 +246,7 @@ describe("the keyboard screen", () => {
   it("says which command a recorded key is being taken from", async () => {
     const harness = await open();
     await screen.findByText("次のタブ、またはサイドバーの次の行");
-    // `f` is the workspace picker's. Taking it is allowed; being told is the
-    // point, and being told *before* the save is what makes it useful.
+    // `f` is the workspace picker's.
     recordAfterPrefix(recorder("次のタブ、またはサイドバーの次の行"), {
       key: "f",
       code: "KeyF",
@@ -292,7 +275,6 @@ describe("the keyboard screen", () => {
   });
 
   it("ignores a modifier pressed on its own while recording", async () => {
-    // The same rule main's layer follows: `Shift` is not a key.
     const harness = await open();
     await screen.findByText("次のタブ、またはサイドバーの次の行");
     const button = recorder("次のタブ、またはサイドバーの次の行");
@@ -326,7 +308,8 @@ describe("the keyboard screen", () => {
     const button = recorder("次のタブ、またはサイドバーの次の行");
     fireEvent.click(button);
     fireEvent.keyDown(button, { key: "x", code: "KeyX" });
-    fireEvent.keyDown(button, { key: "Escape", code: "Escape" });
+    // A key remapped to it, as Caps Lock often is.
+    fireEvent.keyDown(button, { key: "Escape", code: "CapsLock" });
     expect(harness.saves).toHaveLength(0);
   });
 

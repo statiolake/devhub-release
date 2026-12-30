@@ -1,21 +1,21 @@
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import { AgentProfile } from "../../model/agentProfile.js";
+import { processProfileOf } from "../secrets/secretLaunch.js";
 
-/** A configured profile as the model runs it. */
 export function toDomainProfile(
 	profile: ConfiguredAgentProfile,
-	/** The model the start chose over the profile's, already in `profile.args`. */
 	chosenModel?: string,
 ): AgentProfile {
+	const { id, displayName, args, env, secretEnv } = processProfileOf(profile);
 	return AgentProfile.create(
-		profile.id,
-		profile.display_name,
+		id,
+		displayName,
 		profile.kind,
 		profile.command,
-		profile.args,
-		new Map(Object.entries(profile.env)),
+		args,
+		env,
 		chosenModel,
-		new Map(Object.entries(profile.secret_env ?? {})),
+		secretEnv,
 		profile.bare === true,
 	);
 }

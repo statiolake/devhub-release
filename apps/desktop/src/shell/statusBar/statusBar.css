@@ -1,6 +1,3 @@
-/* The window's one status bar (`docs/design-language.md`, "Status bar"): a
-   line of the frame, on the chrome, with no ground, line or corners of its
-   own. The items start on the cards' left edge and end on their right. */
 .status-bar {
   position: absolute;
   z-index: var(--z-status-bar);
@@ -18,8 +15,7 @@
   animation: mac-fade-in var(--motion-move);
 }
 
-/* The page before: its items fade out under the new page's fading in. The
-   whole row turns at once under Reduce Motion. */
+/* The page before. The whole row turns at once under Reduce Motion. */
 .status-bar-items[data-leaving] {
   position: absolute;
   inset: 0 var(--inset);
@@ -31,15 +27,8 @@
   flex: 1 1 0;
 }
 
-/* An item: an icon, a short text, or both, as high as a small control,
-   2 inside the bar. One that is pressed is the one hit target
-   (`.mac-hit`); its focus is the one focus mark.
-
-   One centre line for every item and every part of one: the item is one
-   line box on the tight leading, and each part (the icon's box, the word,
-   the count) is a box of that leading with its content centred in it. No
-   part has a margin or a nudge of its own, so none can stand off the
-   line. */
+/* One centre line (`docs/design-language.md`, "Status bar"): no margin or
+   nudge here. */
 .status-bar-item {
   display: inline-flex;
   flex: none;
@@ -65,8 +54,6 @@
   line-height: var(--leading-tight);
 }
 
-/* A set of exclusive choices: the segmented control, each choice as high
-   as an item, so it stands on the items' centre line. */
 .status-bar-choices {
   padding: 0;
 }
@@ -75,8 +62,7 @@
   height: var(--control-height-small);
 }
 
-/* A set named by its glyph (a page that shows more than one): the glyph,
-   then the set at its own height, flush with the item's right edge. */
+/* A set led by its glyph, flush with the item's right edge. */
 .status-bar-set {
   padding-right: 0;
 }
@@ -85,14 +71,15 @@
   height: var(--control-height-small);
 }
 
-/* The page's mode: one slot, one look. */
 .status-bar-item[data-mode] {
   color: var(--primary);
   font-weight: var(--weight-medium);
 }
 
-/* The icon's box: the small icon's size, whatever draws in it (a glyph of
-   the icon font, an svg, the spinner, a status mark, a disc), centred. */
+/*
+ * Whatever draws in the icon's box: a glyph of the icon font, an svg, the
+ * spinner, a status mark, a disc.
+ */
 .status-bar-item > .status-bar-icon {
   justify-content: center;
   width: var(--icon-size-small);
@@ -112,17 +99,10 @@
   font-weight: var(--weight-semibold);
 }
 
-/* An item's own card: hung over its item, above the bar, from the item's
-   edge on its side of the bar (`placeOf`), its tail pointing down at the
-   item's middle. It is the one popover over the bar: a card DevHub draws
-   (GitHub's, an Agent's grants) and an extension's page
-   (`.status-page-card`) alike.
-
-   Whatever it holds, it is inside the window: never wider than a float
-   grows (`--float-width`) nor than the bar between its insets (a card
-   wider than the room on its item's side gives way along the bar,
-   `fittedPlace`), and never taller than the room over the bar
-   (`--status-card-room`). */
+/*
+ * An item's own card (`cardPlace`, `fittedPlace`; `docs/design-language.md`,
+ * "Status bar"): whatever it holds, it is inside the window.
+ */
 .status-bar-card {
   --status-card-room: calc(
     100vh - var(--titlebar-height) - var(--statusline-height) - 2 *
@@ -145,8 +125,6 @@
   pointer-events: none;
 }
 
-/* A float of the window's: its tier is in the float layer
-   (`window/floats.ts`), and nowhere else. */
 :where(#floats) .status-bar-card {
   z-index: var(--z-status-bar-popover);
 }
@@ -155,19 +133,17 @@
   outline: none;
 }
 
-/* What the card holds is laid out in the card's box, whatever size it
-   states for itself: it gives way to the card's width, and to the card's
-   height, where it scrolls under the card's corners. The card itself
-   clips nothing: its tail hangs outside it. (No specificity: what it
-   holds says its own overflow and corners where it has them.) */
+/*
+ * What the card holds gives way to the card's box, whatever size it states for
+ * itself, and scrolls there. (No specificity: what it holds says its own
+ * overflow and corners where it has them.)
+ */
 :where(.status-bar-card) > * {
   min-width: 0;
   border-radius: inherit;
   overflow-y: auto;
 }
 
-/* The tail: the card's ground, `--space-3` across and `--space-2` deep,
-   filling the gap down to the bar, its point over the item's middle. */
 .status-bar-card::after {
   position: absolute;
   top: 100%;
@@ -186,12 +162,9 @@
   left: calc(var(--status-card-tail) - var(--space-3) / 2);
 }
 
-/* An extension's page in the card (`StatusPageCard`, the manifest's
-   `statusPage`): one size for every page, since a page fills what it is
-   given and has no size of its own. `--float-width` across and
-   `--float-page-height` tall, never more than the card has room for (the
-   card's own limits, above); the page's own ground and corners are the
-   card's. */
+/*
+ * An extension's page in the card (`StatusPageCard`): one size for every page.
+ */
 .status-page-card {
   position: relative;
   display: flex;
@@ -202,7 +175,6 @@
   border-radius: inherit;
 }
 
-/* The page has the whole card. */
 .status-page-card > * {
   flex: 1 1 0;
   min-height: 0;
@@ -213,10 +185,6 @@
   height: var(--icon-size-small);
 }
 
-/* The hint: where the link under the pointer leads, in the room between
-   the two sides (the spacer), so no item moves and the bar keeps its
-   height. Its scheme and host and its end are whole; its middle gives way
-   with an ellipsis. */
 .status-bar-spacer {
   display: flex;
   overflow: hidden;

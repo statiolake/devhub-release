@@ -1,15 +1,12 @@
-/**
- * An extension's command run from where it is named (`extensionCommands.ts`):
- * the Workspace it goes to, and what is refused before the broker is asked.
- * What the broker does with one is `extensionHosts/hosts.test.ts`'s.
- */
+/** What the broker does with a command is `extensionHosts/hosts.test.ts`'s. */
 
-import { aWorkspaceId } from "../../model/ids.testKit.js";
-import { taskId } from "../../model/orchestrationIds.js";
+import { anExtension, aTaskId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import type { ExtensionCommand } from "../../model/keybindings.js";
-import { ExtensionCommands } from "./extensionCommands.js";
-import type { ExtensionCommandsPorts } from "./extensionCommands.js";
+import {
+	ExtensionCommands,
+	type ExtensionCommandsPorts,
+} from "./extensionCommands.js";
 import type { ChordHost } from "./keyboard.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
@@ -18,7 +15,7 @@ import { aBrokerExtension } from "../../ipc/extensionBroker.testKit.js";
 import type { ExtensionManifest } from "../../model/extensions/manifest.js";
 
 const W = aWorkspaceId("550e8400-e29b-41d4-a716-446655440001");
-const REVIEW = "alice/review-relay";
+const REVIEW = anExtension("alice/review-relay");
 function world() {
 	const said: BoardNotice[] = [];
 	const runCommand = vi.fn(async () => undefined);
@@ -77,23 +74,15 @@ function world() {
 
 describe("what an extension asks", () => {
 	it("is of the person's act while the command they ran is running and they pressed nothing since", async () => {
-		let end = (): void => undefined;
+		const run = Promise.withResolvers<undefined>();
 		const { commands, runCommand, press } = world();
-		runCommand.mockImplementation(
-			() =>
-				new Promise((resolve) => {
-					end = () => {
-						resolve(undefined);
-					};
-				}),
-		);
-		// By a timer of its own: nobody ran anything.
+		runCommand.mockReturnValue(run.promise);
 		expect(commands.actOf(REVIEW).theirs()).toBe(false);
 
 		press();
 		const ran = commands.runCommandFromEditor(W, `ext:${REVIEW}:diff`, []);
 		expect(commands.actOf(REVIEW).theirs()).toBe(true);
-		expect(commands.actOf("someone/else").theirs()).toBe(false);
+		expect(commands.actOf(anExtension("someone/else")).theirs()).toBe(false);
 		// They typed the answer: the next question is of that.
 		press();
 		commands.actOf(REVIEW).answered();
@@ -102,7 +91,7 @@ describe("what an extension asks", () => {
 		press();
 		expect(commands.actOf(REVIEW).theirs()).toBe(false);
 
-		end();
+		run.resolve(undefined);
 		await ran;
 		press();
 		commands.actOf(REVIEW).answered();
@@ -182,7 +171,7 @@ describe("an entry of a task", () => {
 	it("is refused for a task that is gone", async () => {
 		const { commands } = world();
 		await expect(
-			commands.runTaskCommand(taskId(7), REVIEW, "open"),
-		).rejects.toThrow("%7");
+			commands.runTaskCommand(aTaskId(7), REVIEW, "open"),
+		).rejects.toThrow(aTaskId(7));
 	});
 });

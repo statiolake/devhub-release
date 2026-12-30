@@ -1,9 +1,7 @@
 /**
- * What may be done in a tab of each kind of container, and which are in an
- * Agent's reach by its grants: every answer, by the road that gives it
- * (`docs/browser.md`, "The decisions, in one table"). A sign-in of the
- * person's is behind these: a change of one is a line of the table below in
- * the diff.
+ * Every answer about each kind of container, by the road that gives it
+ * (`docs/browser.md`, "Containers"). A sign-in of the person's
+ * is behind these: a change of one is a line of the table below in the diff.
  */
 
 import { aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
@@ -48,7 +46,7 @@ const GRANTS: Readonly<Record<string, readonly BrowserGrant[]>> = {
 	both: ["full_session", "private"],
 };
 
-/** A browser with one tab, in front, in a container of `kind`. */
+/** One tab, in front, in a container of `kind`. */
 async function oneTab(kind: Kind) {
 	const made = browser();
 	const { impl } = made;
@@ -72,7 +70,7 @@ async function oneTab(kind: Kind) {
 	return { ...made, tab };
 }
 
-/** A host whose one browser is `made`'s, its kept profile that one's. */
+/** Its one browser is `made`'s, its kept profile that one's. */
 function hostOf(made: Awaited<ReturnType<typeof oneTab>>) {
 	const host = hostFor(makeTempDir("devhub-container-"));
 	holding(host, made.impl);
@@ -198,7 +196,7 @@ async function answers(kind: Kind): Promise<Record<string, string>> {
 		);
 		host["keep"](aWorkspaceId("w1"));
 		said["it is made again at the next start"] = word(
-			(host["file"].tabs(aWorkspaceId("w1"))?.urls ?? []).length > 0,
+			(host["file"].tabs(aWorkspaceId("w1"))?.tabs ?? []).length > 0,
 		);
 	}
 	{

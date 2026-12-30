@@ -9,7 +9,6 @@
  * the page put in it, and a page kept whole goes on where it was.
  */
 
-import type { BrowserTabId } from "../../model/browserTabId.js";
 import { cookieHost } from "./cookieShapes.js";
 import { type DocumentGuard, siteAt, siteTouches } from "./documentGuard.js";
 import { EVERY_SITE, siteCalled } from "../../model/site.js";
@@ -22,7 +21,7 @@ const CLOSE_THE_TAB = "そのタブを閉じてから、もう一度消してく
 
 /** A loaded tab of the profile. */
 export interface SitePage {
-	readonly id: BrowserTabId;
+	readonly number: number;
 	readonly contents: Electron.WebContents;
 	readonly guard: DocumentGuard;
 	/** The origins of its frames now. */
@@ -146,7 +145,7 @@ async function gone(
 		const { left } = await page.guard.takeOff();
 		if (left.length > 0)
 			throw new Refusal(
-				`タブ ${String(page.id)} でエージェントが有効にしたものを外せません: ${left.join("、")}。${CLOSE_THE_TAB}`,
+				`タブ ${String(page.number)} でエージェントが有効にしたものを外せません: ${left.join("、")}。${CLOSE_THE_TAB}`,
 			);
 		await page.leave();
 	})();
@@ -155,12 +154,12 @@ async function gone(
 	} catch (error) {
 		if (error instanceof Refusal) throw error;
 		throw new Refusal(
-			`タブ ${String(page.id)} のページを離れられません (${failureText(error)})。${CLOSE_THE_TAB}`,
+			`タブ ${String(page.number)} のページを離れられません (${failureText(error)})。${CLOSE_THE_TAB}`,
 		);
 	}
 	if (page.origins().some(ofSite))
 		throw new Refusal(
-			`タブ ${String(page.id)} がこのサイトのページを離れません。${CLOSE_THE_TAB}`,
+			`タブ ${String(page.number)} がこのサイトのページを離れません。${CLOSE_THE_TAB}`,
 		);
 }
 

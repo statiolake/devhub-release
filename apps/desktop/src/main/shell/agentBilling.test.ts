@@ -1,33 +1,29 @@
 /**
- * What each Claude Agent runs on (`agentBilling.ts`): that an account with
- * room comes before the API key and the next key before the plan, what a start
- * of the CLI is given, and what is kept in files. Each rule alone is
+ * Which account and key are taken and in what order, what a start of the CLI is
+ * given, and what is kept in files. Each rule alone is
  * `agent/claudeAccounts.test.ts`'s, `agent/claudeBilling.test.ts`'s and
  * `agent/apiKeyPool.test.ts`'s.
  */
 
 import { hushed } from "../../model/console.testKit.js";
 import { entryId } from "../../model/conversation.js";
-import { anAgentProfileId, aSessionId } from "../../model/ids.testKit.js";
+import {
+	anAgentId,
+	anAgentProfileId,
+	aSessionId,
+} from "../../model/ids.testKit.js";
 import { anApiCredit } from "../../model/tokenUsage.testKit.js";
 import {
 	aClaudeRound,
 	type ClaudeRoundSaid,
 } from "../agent/claudeBilling.testKit.js";
 import { agentAs } from "../../model/agents.testKit.js";
-import {
-	existsSync,
-	mkdtempSync,
-	readFileSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClaudeConfig } from "../../model/configTables/claude.js";
 import { ORCHESTRATOR_LAUNCH_ID } from "../../model/agentProfile.js";
-import { agentId } from "../../model/ids.js";
 import type { ClaudeRound } from "../agent/claudeBilling.js";
 import { RETRY_LABEL } from "../../model/noticeWords.js";
 import { SecretMissing, SecretRefused } from "../secrets/resolver.js";
@@ -36,6 +32,7 @@ import type { AgentBillingPorts } from "./agentBilling.js";
 import { machineId, THIS_MACHINE } from "../../model/machineId.js";
 import type { Runtime } from "../runtime/runtime.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 
 const placed = vi.hoisted(() => vi.fn());
 vi.mock("../secrets/secretLaunch.js", async (original) => ({
@@ -47,7 +44,7 @@ const { billingIn, claudeProfile, PROFILE } = await import(
 	"./agentBilling.testKit.js"
 );
 
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400a0");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400a0");
 const WORK = "devhub://work/anthropic-api-key";
 const PERSONAL = "op://Private/Anthropic/credential";
 const KEYED: Partial<ClaudeConfig> = {
@@ -75,14 +72,13 @@ let dir: string;
 let agents: Set<string>;
 const here = () => ({ agentIds: () => agents });
 beforeEach(() => {
-	dir = mkdtempSync(join(tmpdir(), "devhub-billing-"));
+	dir = makeTempDir("devhub-billing-");
 	agents = new Set([AGENT]);
 	placed.mockReset().mockResolvedValue("/home/user/.devhub/secrets/key");
 	hushed("log");
 });
 afterEach(() => {
 	vi.restoreAllMocks();
-	rmSync(dir, { recursive: true, force: true });
 });
 
 /** One with the plan read as full, and the Agent started on the API. */
@@ -571,7 +567,7 @@ describe("a key an Agent stopped at the 5-hour limit waited for", () => {
 
 describe("a round's reading of an Agent on the API", () => {
 	it("moves one whose key has no credit to the next key, once", async () => {
-		let restarted: () => void = () => undefined;
+		const restart = Promise.withResolvers<void>();
 		const did: string[] = [];
 		const { billing, said } = onApi(
 			{ api_keys: [WORK, PERSONAL] },
@@ -579,9 +575,7 @@ describe("a round's reading of an Agent on the API", () => {
 				conversation: async () => ({
 					restart: async () => {
 						did.push("restart");
-						await new Promise<void>((resolve) => {
-							restarted = resolve;
-						});
+						await restart.promise;
 						await billing.claudeBackend({
 							agentId: AGENT,
 							machine: THIS_MACHINE,
@@ -602,7 +596,7 @@ describe("a round's reading of an Agent on the API", () => {
 		billing.observeBilling(
 			seen({ stopped: { kind: "credit", entry: entryId("t1") } }),
 		);
-		restarted();
+		restart.resolve();
 
 		await vi.waitFor(() => {
 			expect(said).toHaveLength(1);

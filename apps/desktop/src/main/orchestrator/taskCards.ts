@@ -1,13 +1,11 @@
 /**
- * What a task's cards say (`model/cardTree.ts`): its Issue and its pull
- * requests as GitHub was last read, their classes, and the task's standing and
- * workflow state from them. The one reading every rule uses.
+ * What a task's cards say (`model/cardTree.ts`): the one reading every rule
+ * uses.
  */
 
 import { offFor } from "../../model/taskMoment.js";
 import type { OrchestratorLoop } from "./orchestratorLoop.js";
-import type { MarksOf } from "../../model/condition.js";
-import { taskCondition } from "../../model/condition.js";
+import { type MarksOf, taskCondition } from "../../model/condition.js";
 import { onlyWordOf } from "../../model/replyWord.js";
 import { profilesFor } from "../../model/orchestratorPurposes.js";
 import {
@@ -25,7 +23,7 @@ import {
 	loginKey,
 	pullStands,
 } from "../../model/github.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
+import type { TaskId } from "../../model/ids.js";
 import type { WorkflowMoves } from "./workflowMoves.js";
 import { sameProject } from "../../model/projectRef.js";
 import {
@@ -57,17 +55,16 @@ import { OrchestratorModeControl } from "./mode.js";
 import { termWords, termUrls, type GateTerm } from "../../model/gateTerms.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 
-/** A task's cards as one reading gives them (`cardsOf`). */
 export interface CardsReading {
 	readonly tree: CardTree;
 	readonly classes: ReadonlyMap<GitHubItemId, CardClass | undefined>;
 	readonly state: CardsState;
-	/** Its open pull requests under a closed Issue. */
+	/** Open ones, under a closed Issue. */
 	readonly orphans: readonly MarksOf["pr_under_closed_issue"][];
 	readonly workflow: TaskWorkflow | undefined;
 }
 
-/** The cards a task was given that no reading has classed yet. */
+/** No reading has classed them yet. */
 export function unreadRoots({
 	tree,
 	classes,
@@ -84,7 +81,6 @@ export interface TaskWorkflow extends WorkflowRead {
 }
 
 export interface TaskCardsPorts extends Pick<OrchestratorLoop, "observe"> {
-	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
 		"settings" | "summarize" | "invariant"
@@ -94,34 +90,31 @@ export interface TaskCardsPorts extends Pick<OrchestratorLoop, "observe"> {
 	readonly moves: () => WorkflowMoves;
 }
 
-/** One reading of the items (`TaskCards.reading`). */
 export interface ItemsReading {
 	readonly byKey: ReadonlyMap<GitHubItemId, KnownItem> | undefined;
 	readonly memo: WeakMap<object, CardsReading>;
 }
 
-/** The last reading of GitHub, and each task's cards read off it. */
 export class TaskCards {
 	constructor(private readonly ports: TaskCardsPorts) {}
 
-	/** The items as last read (`ports.invariant`): a task's PR rows read them. */
 	#items: readonly KnownItem[] | undefined;
 
-	/** The cards read on demand (`readCards`), known before the first pass too. */
+	/** Known before the first pass too. */
 	#onDemandFacts: readonly KnownItem[] = [];
 
 	/**
-	 * Whether GitHub's first complete pass is in (`#items` known). Until it
-	 * is, the observe loop makes nothing from cards: no nag over them, no
-	 * `wait_unrecorded`, no completion, no task made or linked, no
-	 * unread-cards trouble; a task with cards reads as unknown. Operations that
-	 * need a card read it on demand meanwhile (`readCards`).
+	 * Whether GitHub's first complete pass is in. Until it is, the observe loop
+	 * makes nothing from cards: no nag over them, no `wait_unrecorded`, no
+	 * completion, no task made or linked, no unread-cards trouble; a task with
+	 * cards reads as unknown. Operations that need a card read it on demand
+	 * meanwhile (`CardReads.readCards`).
 	 */
 	ready(): boolean {
 		return this.#items !== undefined;
 	}
 
-	/** A task's cards' state as the loop and the views take it: unknown before the first pass. */
+	/** Unknown before the first pass. */
 	loopCards(task: Task): CardsState {
 		const cards = this.cardsOf(task);
 		return !this.ready() && cards.tree.roots.length > 0
@@ -130,8 +123,8 @@ export class TaskCards {
 	}
 
 	/**
-	 * What one reading of the items gives every task's cards: the items by key, and a memo of each task's cards, made again when
-	 * the items or the lane settings change.
+	 * The items by key, and a memo of each task's cards, made again when the items
+	 * or the lane settings change.
 	 */
 	reading(): ItemsReading {
 		const items =
@@ -165,10 +158,8 @@ export class TaskCards {
 		| undefined;
 
 	/**
-	 * Task `task`'s cards (`model/cardTree.ts`): its tree and lane set, each
-	 * card's class as last read (undefined: not read), and its standing
-	 * from them (`cardsStateOf`). The one reading every rule uses: the
-	 * task's state, the gate rule, the start-time lane refusal, the nudges.
+	 * The one reading every rule uses: the task's state, the gate rule, the
+	 * start-time lane refusal, the nudges.
 	 */
 	cardsOf(task: Task): CardsReading {
 		const reading = this.reading();
@@ -185,8 +176,8 @@ export class TaskCards {
 				key,
 				byKey === undefined ? undefined : cardClassOf(byKey.get(key)),
 			);
-		// A pull request under an Issue has no class, but an open one under a
-		// closed Issue is said (`pr_under_closed_issue`).
+		// Said (`pr_under_closed_issue`), though a pull request under an Issue has no
+		// class.
 		const orphans =
 			byKey === undefined
 				? []
@@ -209,8 +200,8 @@ export class TaskCards {
 	}
 
 	/**
-	 * The workflow Issue `issue` is in, with what task `task` holds of it
-	 * (its pull requests, approvals and met waits); no task: the Issue's alone.
+	 * With what task `task` holds of it (its pull requests, approvals and met
+	 * waits); no task: the Issue's alone.
 	 */
 	readWorkflow(
 		task: Task | undefined,
@@ -221,8 +212,7 @@ export class TaskCards {
 		const github = this.ports.host.settings().github;
 		const workflows = github.workflows;
 		if (workflows === undefined) return undefined;
-		// Its Project's workflow, else the configured default one (for an
-		// Issue on no Project with a workflow), else none: its work is free.
+		// Its work is free with none.
 		const onBoards = github.projects.filter(
 			(project) =>
 				Object.keys(workflows).some((key) => sameProject(key, project)) &&
@@ -275,10 +265,8 @@ export class TaskCards {
 					byKey,
 				),
 			};
-			// A state's `approval`: the step approved (「すすめてよい」 on its
-			// approval). Entering is gated; staying is
-			// not: what moves after (a new head) never sends it back. Leaving
-			// consumes it (`approvalsAfterReading`, in the pass).
+			// Entering is gated; staying is not: what moves after (a new head) never
+			// sends it back. Leaving consumes it (`approvalsAfterReading`, in the pass).
 			const approved = (step: string): boolean =>
 				task?.approvals?.[step] !== undefined;
 			const signature = JSON.stringify([
@@ -316,7 +304,6 @@ export class TaskCards {
 		return undefined;
 	}
 
-	/** The workflow's step `task`'s card is at, as last read. */
 	stateOf(task: Task) {
 		return stateIn(this.cardsOf(task).workflow?.reading);
 	}
@@ -330,10 +317,9 @@ export class TaskCards {
 	}
 
 	/**
-	 * Each ambiguous card's reading, by its id, as it stood when
-	 * `quick_text` was asked to choose (`signature`), and the step it chose
-	 * (`name`; absent: not answered yet). Asked once per reading; kept in
-	 * memory with its answer, so a restart asks again.
+	 * Each ambiguous card's reading, by its id, as it stood when `quick_text` was
+	 * asked to choose, and the step it chose (`name`; absent: not answered yet).
+	 * Asked once per reading; in memory, so a restart asks again.
 	 */
 	readonly #workflowChoices = new Map<
 		GitHubItemId,
@@ -369,13 +355,13 @@ export class TaskCards {
 		return candidates[Number(onlyWordOf(reply ?? "")) - 1]?.name;
 	}
 
-	/** What the source knows of the items now, on-demand reads included. */
+	/** On-demand reads included. */
 	takeCards(): void {
 		const { items, cards } = this.ports.host.invariant();
 		this.read(items, cards ?? []);
 	}
 
-	/** Every card's facts as known now: the last reading's and those read on demand. */
+	/** The last reading's and those read on demand. */
 	cardFacts(): ReadonlyMap<GitHubItemId, KnownItem> {
 		this.takeCards();
 		return itemsById([
@@ -384,11 +370,7 @@ export class TaskCards {
 		]);
 	}
 
-	/**
-	 * Task `task`'s linked pull request (the first explicitly linked, as the
-	 * workflow's `pull.*` facts read it), with its head as last read from
-	 * GitHub; undefined: it links none.
-	 */
+	/** Undefined: it links none. */
 	taskPull(
 		task: Task,
 	): { readonly key: GitHubItemId; readonly head?: string } | undefined {
@@ -399,9 +381,8 @@ export class TaskCards {
 	}
 
 	/**
-	 * Task `task`'s workflow, read now: its Project's, else the configured
-	 * default one ("Workflows"); undefined: it has none, and its work is
-	 * free.
+	 * Its Project's, else the configured default one; undefined: it has none, and
+	 * its work is free.
 	 */
 	taskWorkflow(
 		task: Task,
@@ -417,8 +398,8 @@ export class TaskCards {
 	}
 
 	/**
-	 * Whether task `task` has no workflow only because its Issue is not
-	 * read yet: an Issue not read may be on a Project with one.
+	 * No workflow only because its Issue is not read yet: an Issue not read may be
+	 * on a Project with one.
 	 */
 	issueUnread(task: Task): boolean {
 		return (
@@ -427,18 +408,17 @@ export class TaskCards {
 		);
 	}
 
-	/** `task`'s controlling Issue as last read; undefined: it has none, or it is not read. */
+	/** Undefined: it has none, or it is not read. */
 	controllingRead(task: Task): KnownItem | undefined {
 		const key = controllingIssue(task);
 		return key === undefined ? undefined : this.reading().byKey?.get(key);
 	}
 
 	/**
-	 * `task`'s pull request, when it was updated since approval
-	 * `one` was shown and `one` still waits for the person: its head as last
-	 * read is neither it had then (`CardHeads.shownHeads`). Said on the question, and
-	 * nothing else: it holds back no answer. A head not known, the pull
-	 * request's or the member's own, says nothing.
+	 * `task`'s pull request, when it was updated since approval `one` was shown
+	 * and `one` still waits for the person: its head as last read is neither it
+	 * had then (`Escalation.shownHeads`). A head not known, the pull request's or
+	 * the member's own, says nothing.
 	 */
 	pullMoved(task: Task, one: Escalation): GitHubItem | undefined {
 		const shown = one.shownHeads;
@@ -499,50 +479,38 @@ export class TaskCards {
 			if (!seen.has(key)) this.#workflowChoices.delete(key);
 	}
 
-	/**
-	 * Where a condition's target opens, a pull request named the short way
-	 * by its own URL once read (`termUrls`).
-	 */
+	/** A pull request named the short way opens by its own URL once read. */
 	termUrls(condition: GateTerm): readonly string[] {
 		if (condition.kind !== "changed") return termUrls(condition);
-		const { byKey } = this.reading();
-		return [
-			gitHubItemUrl(byKey?.get(itemId(condition.item)) ?? condition.item),
-		];
+		return [gitHubItemUrl(this.itemNow(condition.item))];
 	}
 
-	/**
-	 * A condition's Issue or pull request, with what was last read of it:
-	 * the popover names it by its title. None for a condition on no item.
-	 */
+	private itemNow(item: NamedItem): NamedItem {
+		return this.reading().byKey?.get(itemId(item)) ?? item;
+	}
+
+	/** With what was last read of it. None for a condition on no item. */
 	conditionItem(condition: GateTerm): { item?: NamedItem } {
 		if (!("item" in condition)) return {};
-		const { byKey } = this.reading();
-		return { item: byKey?.get(itemId(condition.item)) ?? condition.item };
+		return { item: this.itemNow(condition.item) };
 	}
 
 	/**
-	 * A condition as a met record and a delivered line say it: its words and
-	 * where its target opens, so the line can be followed (`gh`, a browser).
+	 * As a met record and a delivered line say it: its words and where its target
+	 * opens, so the line can be followed (`gh`, a browser).
 	 */
 	conditionRef(condition: GateTerm): string {
 		const urls = this.termUrls(condition);
 		return `${termWords(condition)}${urls.length === 0 ? "" : ` ${urls.join(" ")}`}`;
 	}
 
-	/**
-	 * The state of card `key` as DevHub last read it (the polled
-	 * items, or a read on demand: `readCards`); undefined when unread.
-	 */
+	/** Polled, or read on demand; undefined when unread. */
 	cardState(key: GitHubItemId): ItemState | undefined {
 		return itemsById([...(this.#items ?? []), ...this.#onDemandFacts]).get(key)
 			?.state;
 	}
 
-	/**
-	 * A task's controlling Issue (`cardsOf`), with what was last read of it;
-	 * undefined: a task with no Issue.
-	 */
+	/** With what was last read of it; undefined: a task with no Issue. */
 	issueOf(
 		task: Task,
 		read: ReadonlyMap<GitHubItemId, KnownItem>,
@@ -550,10 +518,7 @@ export class TaskCards {
 		return task.issue && (read.get(itemId(task.issue)) ?? task.issue);
 	}
 
-	/**
-	 * A task's pull requests (`pullKeysOf`), with what was last
-	 * read of each and what stops its `ci_failing`.
-	 */
+	/** With what was last read of each and what stops its `ci_failing`. */
 	pullsOf(
 		task: Task,
 		read: ReadonlyMap<GitHubItemId, KnownItem>,
@@ -570,7 +535,7 @@ export class TaskCards {
 		});
 	}
 
-	/** GitHub read again: the passes' items (undefined: not in full yet), and the cards read on demand. */
+	/** `items`: the passes' (undefined: not in full yet). */
 	read(
 		items: readonly KnownItem[] | undefined,
 		onDemand: readonly KnownItem[],
@@ -579,18 +544,17 @@ export class TaskCards {
 		this.#onDemandFacts = onDemand;
 	}
 
-	/** The items of the last reading; undefined before GitHub's first complete pass. */
+	/** Undefined before GitHub's first complete pass. */
 	get items(): readonly KnownItem[] | undefined {
 		return this.#items;
 	}
 
-	/** What it holds by card (`OrchestratorService.retainedCounts`). */
 	retained(): Readonly<Record<string, number>> {
 		return { workflowChoices: this.#workflowChoices.size };
 	}
 }
 
-/** The card under `key`: as read, else what its key says. */
+/** As read, else what its key says. */
 export function cardItem(
 	byKey: ReadonlyMap<GitHubItemId, KnownItem>,
 	key: GitHubItemId,
@@ -599,9 +563,7 @@ export function cardItem(
 }
 
 /**
- * The fact `cards.all_closed` (docs/orchestrator.md, "Workflows"): every
- * card of the task — its controlling Issue and each of its pull requests —
- * closed or merged as last read. `false` once one is read open; undefined
+ * The fact `cards.all_closed`: `false` once one is read open; undefined
  * (unread: the state stays unread, 「カード未読」) while one is not read and
  * none is open.
  */

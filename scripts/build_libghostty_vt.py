@@ -1,28 +1,8 @@
 #!/usr/bin/env python3
 """Build libghostty-vt for wasm32 from Ghostty's release tag, reproducibly.
 
-The control-mode terminal's pane engine (`apps/desktop/vendor/libghostty-vt/`,
-`docs/terminal-mode.md`) is this build: the `vt-1.0.0` tag at a pinned commit,
-compiled by the Zig its `build.zig.zon` requires (from PyPI's `ziglang`), for
-`wasm32-freestanding` with `ReleaseFast` (the build's default CPU for that
-target enables `simd128`), debug info stripped.
-
-What it does, so that nothing is taken on trust:
-
-1. `git clone --depth 1 --branch vt-1.0.0` into a work directory, and refuses
-   a checkout whose commit is not the pinned one.
-2. Installs `ziglang==ZIG_PYPI` into the work directory and refuses a Zig
-   whose `zig version` is not the one the checkout's `minimum_zig_version`
-   names.
-3. Downloads each package `deps/libghostty-vt.txt` lists, checks its sha256
-   against `deps/packages.json`, and unpacks it into a directory named by its
-   Zig package hash: the `--system` layout Ghostty documents for offline
-   builds (PACKAGING-LIBGHOSTTY.md). Zig's own fetcher is not used, so a proxy
-   it cannot speak through does not matter, and `--system` means the build
-   cannot reach anything else.
-4. Builds with a fresh, empty Zig cache and writes the module and
-   `BUILD.json` (the tag, commit, Zig version, flags and the module's sha256)
-   next to it.
+What it pins and checks, and why: `docs/terminal-mode.md`, "Where the wasm comes
+from".
 
 Usage:
     scripts/build_libghostty_vt.py [--work-dir DIR] [--keep-work-dir]
@@ -53,7 +33,7 @@ OUT_DIR = DESKTOP_DIR / "vendor" / "libghostty-vt"
 
 GHOSTTY_GIT = "https://github.com/ghostty-org/ghostty.git"
 TAG = "vt-1.0.0"
-# The commit the tag points at (`git ls-remote ... refs/tags/vt-1.0.0^{}`).
+# The commit the tag points at (`git ls-remote ... refs/tags/<TAG>^{}`).
 COMMIT = "0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec"
 # PyPI's `ziglang` for the Zig `minimum_zig_version` names. `0.17.0` itself
 # was yanked on PyPI (a partial upload); `.post0` is the same Zig, repackaged.

@@ -1,12 +1,3 @@
-/**
- * The zoom's arithmetic, which is the whole of what it decides.
- *
- * Everything else about the feature is plumbing: which key, which page, which
- * file. Which scale the pages end up at is decided here and nowhere else, so
- * the ladder, the ends and the reset are asserted against the one function
- * each.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   MAX_TERMINAL_FONT_SIZE,
@@ -20,7 +11,6 @@ import {
   terminalZoomFromOffset,
 } from "./terminalZoom.js";
 
-/** Zoom from none, one direction, n times. */
 function after(direction: "in" | "out" | "reset", times: number): number {
   let percent = TERMINAL_ZOOM_NONE;
   for (let i = 0; i < times; i += 1) {
@@ -42,7 +32,6 @@ describe("the Agent panes' zoom", () => {
     expect(after("out", 100)).toBe(67);
   });
 
-  /** An end is an index that stops, so the way back is one key away. */
   it("comes straight back from an end on the first step the other way", () => {
     expect(nextTerminalZoomPercent(after("in", 100), "out")).toBe(175);
     expect(nextTerminalZoomPercent(after("out", 100), "in")).toBe(75);
@@ -64,8 +53,8 @@ describe("the Agent panes' zoom", () => {
   });
 
   /**
-   * The ladder is the clamp, and it reaches past the 9–24 px the pixel
-   * offset allowed at the default 13 px.
+   * The ladder replaced an offset in pixels, which allowed 9–24 px at the
+   * default 13 px.
    */
   it("reaches at least the sizes the pixel offset could", () => {
     const smallest = (13 * (TERMINAL_ZOOM_STEPS[0] ?? 0)) / 100;

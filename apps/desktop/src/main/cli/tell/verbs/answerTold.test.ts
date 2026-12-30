@@ -1,8 +1,3 @@
-/**
- * What an Agent that reads an answered escalation learns, as data: the
- * person's answer, and whether it took the recommendation.
- */
-
 import { nextMoment } from "../../../../model/waiting.testKit.js";
 import { expect, it } from "vitest";
 
@@ -45,10 +40,10 @@ it("an answered escalation, and its task, say what the person answered and that 
 	}) as unknown;
 	const data = async (words: readonly string[]) =>
 		(await viaSocket(service, words, coordinator)).data;
-	expect(await data(["escalation", "show", String(raised.id)])).toEqual(
+	expect(await data(["escalation", "show", String(raised.number)])).toEqual(
 		answered,
 	);
-	expect(await data(["task", "show", String(task.id)])).toMatchObject({
+	expect(await data(["task", "show", String(task.number)])).toMatchObject({
 		escalations: [answered],
 	});
 	// A page draws the answer's words alone.

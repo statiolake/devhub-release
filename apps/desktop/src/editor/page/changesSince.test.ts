@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Range } from "../core/types";
 import { ChangesSince, type ChangingText } from "./changesSince";
-import { at } from "./ranges.testKit";
+import { at } from "../core/ranges.testKit";
 
 function model() {
   const listeners = new Set<
@@ -22,7 +22,6 @@ function model() {
   };
 }
 
-/** Whether an edit at `edit` is displaced once `change` was made. */
 function displaced(
   edit: Range,
   change: readonly [Range, string],

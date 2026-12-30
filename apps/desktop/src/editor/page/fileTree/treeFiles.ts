@@ -1,7 +1,6 @@
 /**
- * The file tree's commands on the disk (`docs/editor.md` "The file tree"):
- * create, rename, move and copy, trash, each sent to main and what could not
- * be done said, and the questions they ask; and the tree's own clipboard.
+ * The file tree's commands on the disk (`docs/editor.md` "Files: what the tree
+ * does with them"), the questions they ask, and the tree's own clipboard.
  */
 
 import { failureText } from "../../../model/failure";
@@ -31,8 +30,8 @@ import {
   renamed,
   reveal,
   rootAt,
-  treeRows,
   type TreeState,
+  rowAt,
 } from "./model";
 import { failureWords } from "../../../shell/failure";
 import {
@@ -43,16 +42,12 @@ import {
 } from "../../../model/pathWithin";
 import type { TreePorts, TreeEditor, FileTree } from "./tree";
 
-/** What the file commands need of the tree (`FileTree`). */
 export interface FilesOfTree {
   state: TreeState;
   readonly ports: TreePorts;
   readonly editor: TreeEditor;
-  /** Whether the tree has the keys. */
   readonly focused: boolean;
-  /** A step's state taken and its effects carried out. */
   readonly show: FileTree["show"];
-  /** Read a directory's listing again. */
   readonly list: FileTree["list"];
   changed(): void;
 }
@@ -60,7 +55,7 @@ export interface FilesOfTree {
 export class TreeFiles {
   /** A question is out in the quick pick: keys wait for its answer. */
   private askingNow = false;
-  /** What copy or cut kept for a paste: the tree's own clipboard. */
+  /** What copy or cut kept for a paste. */
   private clipboard:
     | Pick<
         Extract<EditorTreeOpWire, { readonly kind: "transfer" }>,
@@ -70,26 +65,20 @@ export class TreeFiles {
 
   constructor(private readonly tree: FilesOfTree) {}
 
-  /** Whether a question is out in the quick pick: keys wait for its answer. */
   get asking(): boolean {
     return this.askingNow;
   }
 
-  /** The row cut and not yet pasted. */
   get cut(): string | undefined {
     return this.clipboard?.way === "move" ? this.clipboard.paths[0] : undefined;
   }
 
-  /** Whether `path` is a folder: the root, or a folder row. */
   isFolder(path: string | undefined): boolean {
     if (path === undefined || path === this.tree.state.root) return true;
-    return (
-      treeRows(this.tree.state).find((row) => row.path === path)?.parent ===
-      true
-    );
+    return rowAt(this.tree.state, path)?.parent === true;
   }
 
-  /** Whether `id` can act on `path` (undefined: the root, below the rows). */
+  /** `path` undefined is the root, below the rows. */
   applies(id: FileTreeCommandId, path: string | undefined): boolean {
     switch (id) {
       case "newFile":
@@ -112,10 +101,6 @@ export class TreeFiles {
     }
   }
 
-  /**
-   * A file tree command (`files:<id>`, a key or a menu item) on `path`;
-   * undefined, the root.
-   */
   async run(id: FileTreeCommandId, path: string | undefined): Promise<void> {
     if (this.tree.editor.waitsForKey() || !this.applies(id, path)) return;
     const root = this.tree.state.root;
@@ -203,10 +188,8 @@ export class TreeFiles {
   }
 
   /**
-   * `paths` moved or copied into `folder` by main (`transfer`), each under a
-   * free name, but one that would move onto an unsaved buffer's path; the
-   * moved buffers follow, the folders are listed again and the last one
-   * landed is revealed. Whether anything went.
+   * Whether anything went. One that would move onto an unsaved buffer's path is
+   * not sent.
    */
   async transfer(
     paths: readonly string[],
@@ -244,19 +227,22 @@ export class TreeFiles {
       if (way === "move" && from !== undefined) {
         this.movedTo(from, path);
         const left = parentPath(from);
-        if (this.tree.state.listings.has(left)) this.tree.list(left);
+        this.relist(left);
       }
       last = path;
     }
     if (last !== undefined) {
-      if (this.tree.state.listings.has(folder)) this.tree.list(folder);
-      this.tree.show(reveal(this.tree.state, last));
+      this.relist(folder);
+      this.reveal(last);
     }
     this.said(`${TRANSFER_WORDS[way]}できなかったものがあります`, result);
     return result.done.length > 0;
   }
 
-  /** An operation sent to main; a refusal of the whole (a wire it did not take) as a failure of each path. */
+  /**
+   * A refusal of the whole (a wire main did not take) is a failure of each
+   * path.
+   */
   private async send(op: EditorTreeOpWire): Promise<EditorTreeDoneWire> {
     try {
       return await this.tree.ports.op(op);
@@ -274,7 +260,6 @@ export class TreeFiles {
     }
   }
 
-  /** What an operation could not do, said: each path with why. */
   private said(summary: string, result: EditorTreeDoneWire): void {
     if (result.failed.length === 0) return;
     this.tree.editor.report({
@@ -285,14 +270,14 @@ export class TreeFiles {
     });
   }
 
-  /** The cursor's path relative to the root, for a question's words. */
+  /** Relative to the root, for a question's words. */
   private shown(path: string): string {
     const root = this.tree.state.root;
     if (path === root) return baseName(root);
     return pathFrom(path, root);
   }
 
-  /** Ask in the quick pick, for the person's key or row; the keys wait meanwhile. */
+  /** For the person's key or row. */
   private async ask(request: QuickPickRequestWire): Promise<number | string> {
     this.askingNow = true;
     try {
@@ -304,9 +289,9 @@ export class TreeFiles {
   }
 
   /**
-   * Ask for a name until one can be taken or the person gives up. What is
-   * wrong with a name (`refused`) is the field's error the next time it
-   * asks, on the name as typed.
+   * Asks until a name can be taken or the person gives up. What is wrong with
+   * one (`refused`) is the field's error the next time it asks, on the name as
+   * typed.
    */
   private async askName(
     title: string,
@@ -344,8 +329,6 @@ export class TreeFiles {
     const where =
       directory === this.tree.state.root ? "" : `${this.shown(directory)}/`;
     const what = folder ? NEW_FOLDER : NEW_FILE;
-    // A name that cannot be taken is said by the dialog that asked, with
-    // what was typed still in its field: asked again, not a notice.
     const answer = await this.askName(
       where === "" ? what : `${where} に${what}`,
       "",
@@ -367,7 +350,7 @@ export class TreeFiles {
     this.said("作成できませんでした。", result);
     if (result.done.length === 0) return;
     this.relistUpTo(directory, path);
-    this.tree.show(reveal(this.tree.state, path));
+    this.reveal(path);
   }
 
   private async rename(path: string): Promise<void> {
@@ -398,15 +381,13 @@ export class TreeFiles {
     this.movedTo(path, to);
     this.tree.list(parent);
     this.relistUpTo(this.tree.state.root, to);
-    this.tree.show(reveal(this.tree.state, to));
+    this.reveal(to);
   }
 
   private async trash(path: string): Promise<void> {
     const title = `${this.shown(path)} をゴミ箱に入れますか？`;
     const answer = await this.ask({
       title,
-      // What is drawn is the question, its first line the heading. Out of
-      // the trash it comes back: nothing is destroyed.
       question: `${title}\n${
         this.isFolder(path) ? "フォルダとその中身" : "ファイル"
       }をゴミ箱に入れます。ゴミ箱から戻せます。`,
@@ -428,14 +409,25 @@ export class TreeFiles {
     this.tree.list(parentPath(path));
   }
 
-  /** List again `directory` and those between it and `path`'s parent (a create or rename landed there). */
+  private reveal(path: string): void {
+    this.tree.show(reveal(this.tree.state, path));
+  }
+
+  private relist(folder: string): void {
+    if (this.tree.state.listings.has(folder)) this.tree.list(folder);
+  }
+
+  /**
+   * A create or rename may have landed in any folder between `directory` and
+   * `path`'s parent.
+   */
   private relistUpTo(directory: string, path: string): void {
     for (
       let up = parentPath(path);
       isWithin(up, directory);
       up = parentPath(up)
     ) {
-      if (this.tree.state.listings.has(up)) this.tree.list(up);
+      this.relist(up);
       if (up === directory || up === "/") break;
     }
   }

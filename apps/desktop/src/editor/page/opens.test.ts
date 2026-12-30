@@ -1,5 +1,6 @@
 /** The files main opens in the Editor page, and the `--wait`s on them. */
 
+import type { PageId } from "../../model/ids";
 import { machineFile } from "../../model/workspaceFile";
 import { describe, expect, it } from "vitest";
 import type { EditorOpenWire } from "../../ipc/editor";
@@ -12,23 +13,24 @@ import {
   emptySession,
   type Session,
   type SessionStep,
+  ok,
 } from "../session/model";
-import { closeWindows, goToWindow, openWindow } from "../session/windows";
-import { oneWindow } from "../core/tree.testKit";
+import { closeWindows } from "../session/windows";
+import { oneWindow, madeWindow } from "../core/tree.testKit";
 import { followOpens, stillOpen, type OpenTarget } from "./opens";
 
 class FakeTarget implements OpenTarget {
   /** The pane commands sent, as their words. */
   readonly sent: string[][] = [];
   focused = 0;
-  jumps: number[] = [];
+  jumps: PageId[] = [];
   private readonly listeners = new Set<() => void>();
   constructor(public session: Session) {}
   /** No tab of the tree's here: the current window stands for the one last used. */
   textWindow(): undefined {
     return undefined;
   }
-  markJump(window: number): void {
+  markJump(window: PageId): void {
     this.jumps.push(window);
   }
   apply(step: SessionStep): Promise<void> {
@@ -51,8 +53,7 @@ class FakeTarget implements OpenTarget {
     const words = this.sent[this.sent.length - 1] ?? [];
     expect(words.slice(0, 2)).toEqual(["tab", "new"]);
     const buffer = Number(words[words.indexOf("--buffer") + 1]);
-    const made = openWindow(this.session, { buffer });
-    this.apply(goToWindow(made.step.session, made.window, { place: false }));
+    this.apply(ok(madeWindow(this.session, { buffer })));
   }
 }
 
@@ -194,7 +195,7 @@ describe("the Editor page's opens", () => {
     expect(closed).toEqual([]);
     target.tabMade();
     expect(closed).toEqual([]);
-    const shown = target.session.current ?? 0;
+    const shown = target.session.current!;
     target.apply(closeWindows(target.session, [shown], false));
     expect(closed).toEqual(["/work/COMMIT_EDITMSG"]);
     // Told once: a later change says nothing more.

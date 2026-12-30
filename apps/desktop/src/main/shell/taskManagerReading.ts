@@ -1,29 +1,11 @@
 /**
- * One Task Manager reading, taken from the running app.
+ * One Task Manager reading, taken from the running app
+ * (`docs/task-manager.md`): where each input of `buildTaskTree` is read, once
+ * per refresh.
  *
- * The join is `buildTaskTree`'s (`diagnostics/taskTree.ts`), a pure function;
- * this is only where each of its inputs is read, once per refresh:
- *
- * - two `ps` runs for every process's parent, resident set, CPU, executable,
- *   start and command line (`processTable.ts`);
- * - each process's footprint and what of it is in RAM: on macOS one
- *   `devhub-footprint` (`main/native/footprint.c`: `ri_phys_footprint` and
- *   `ri_resident_size`), on Linux each DevHub process's `/proc/<pid>/status`
- *   (`VmRSS + VmSwap`, `VmRSS`); `ps`'s resident set for both where neither
- *   can be read;
- * - `app.getAppMetrics()` for which processes are Electron's own, named by
- *   the `serviceName` each utility process was started with;
- * - one look at the PTY server for its pid, its clients' and every PTY's
- *   (`PtyServer.processes`);
- * - the system's memory (`systemMemory.ts`).
- *
- * Every process those commands are while they run is left out
- * (`TaskTreeInput.ignore`): a reading is not DevHub's cost. They are
- * the process host's children, or main's where that was given up on, and are
- * known by what they were asked (`runBy`).
- *
- * Only this Mac's processes: what a Workspace on an ssh host runs there is
- * not shown.
+ * Every process those commands are while they run is left out: they are the
+ * process host's children, or main's where that was given up on, and are known
+ * by what they were asked (`runBy`).
  */
 
 import { ranAsText } from "../runtime/runtime.js";
@@ -62,7 +44,6 @@ import { childEnvironmentMade } from "./loginEnvironment.js";
 
 const FOOTPRINT_HELPER = nativeHelperPath("footprint");
 
-/** How long one command of a reading may take. */
 const READING_TIMEOUT_MS = 10_000;
 
 type Output = (file: string, args: readonly string[]) => Promise<string>;
@@ -75,10 +56,9 @@ const output: Output = async (file, args) =>
 		timeoutMs: READING_TIMEOUT_MS,
 	});
 
-/** Readings follow each other closely: their failures are not said as often. */
 const failures = new FailureOnce();
 
-/** The footprints on macOS; nothing elsewhere, or when the helper fails. */
+/** Only on macOS; nothing when the helper fails. */
 async function readFootprints(
 	run: Output,
 ): Promise<Map<number, ProcessMemory> | undefined> {
@@ -100,8 +80,8 @@ async function readFootprints(
 }
 
 /**
- * Linux: each DevHub process's `/proc/<pid>/status` (`VmRSS`, `VmSwap`) —
- * only those under main and the tmux server, a few dozen small reads.
+ * Linux: only the processes under main and the tmux server, a few dozen small
+ * reads.
  */
 async function readProcStatuses(
 	processes: readonly ProcessRow[],
@@ -129,11 +109,8 @@ async function readProcStatuses(
 }
 
 export interface TaskReadingSources {
-	/** The model's Workspaces, in the Sidebar's order. */
 	workspaces(): readonly WorkspaceView[];
-	/** DevHub's own pages, by renderer pid. */
 	pages(): readonly DevHubPage[];
-	/** This Mac's PTY server, or nothing to say when it is not up. */
 	pty(): Promise<PtyProcesses>;
 }
 
@@ -146,7 +123,6 @@ const NO_PTY_SERVER: PtyProcesses = {
 export async function takeTaskReading(
 	sources: TaskReadingSources,
 ): Promise<TaskReading> {
-	/** The commands of this reading, as `ps` prints them. */
 	const asked: string[] = [SERVER_LOOK_RECORD];
 	const ask: Output = (file, args) => {
 		asked.push([file, ...args].join(" "));
@@ -167,7 +143,7 @@ export async function takeTaskReading(
 				return read;
 			},
 			(error: unknown) => {
-				// Every PTY is then shown under nobody, so the reason is said.
+				// Every PTY is then shown under nobody.
 				const reason = failureText(error);
 				if (failures.failed("ptys", reason)) {
 					console.warn(
@@ -219,7 +195,6 @@ export async function takeTaskReading(
 	return { table: { ...table, system }, endable };
 }
 
-/** The process a pid is now, or nothing when it is none's (`processRead`). */
 export async function processAt(
 	pid: number,
 ): Promise<RunningProcess | undefined> {

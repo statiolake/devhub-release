@@ -1,17 +1,9 @@
 /**
- * `devhub --tell`'s words, as the app receives them, made into a command.
+ * `devhub --tell`'s words, as the app receives them (`docs/devhub-cli.md`,
+ * "What the command does"), made into a command.
  *
- * The `devhub` command (`cli/`, Go) parses nothing after `--tell`: it sends
- * the words as typed, the directory they were typed in and that machine's
- * home, and — when this says a `-` stood for text — what was piped in. This
- * is the half of the old TypeScript command that read them: the parser, the
- * paths made absolute where they were typed, and the text put where `-`
- * stood. It runs here, beside the service that executes the verbs, so the
- * vocabulary has one reader (`docs/devhub-cli.md`).
- *
- * The paths are strings, never looked at on this disk: on a host they are
- * paths on the host, and the service resolves them on the machine the
- * request names.
+ * The paths are strings, never looked at on this disk: on a host they are paths
+ * on the host, and the service resolves them on the machine the request names.
  */
 
 import { isOneOf } from "../../../model/oneOf.js";
@@ -37,21 +29,13 @@ import { argumentField } from "./line.js";
 import { isHomePath } from "../../../model/homePath.js";
 
 export type TellWords =
-	/** A command, or a line DevHub refuses: printed with the hint, exit 2. */
 	| TellParse
-	/** `--tell help`: the usage, which is an answer rather than a command. */
 	| { readonly kind: "help"; readonly usage: string }
 	/**
-	 * A `-` stands for text and nothing piped in was sent: the command is to
-	 * read its stdin and ask again. Asked for rather than read whenever a `-`
-	 * appears, so a `devhub` whose stdin is a pipe nobody writes to never
-	 * blocks on it for a `-` that was not text.
+	 * The command is to read these and ask again (`docs/devhub-cli.md`,
+	 * "Protocol").
 	 */
 	| { readonly kind: "needs-stdin" }
-	/**
-	 * The words name files (`--attach PATH`, a script, a settings file): the
-	 * command is to read these, on its machine, and ask again with `files`.
-	 */
 	| { readonly kind: "needs-files"; readonly paths: readonly string[] };
 
 export function tellFromWords(
@@ -60,7 +44,6 @@ export function tellFromWords(
 	home: string,
 	stdin: string | undefined,
 	files?: Readonly<Record<string, string>>,
-	/** The asking `devhub`'s controlling terminal (`/dev/pts/3`). */
 	tty?: string,
 ): TellWords {
 	const parsed = parseTellArguments(argv);
@@ -78,7 +61,6 @@ export function tellFromWords(
 		try {
 			command = take(stdin);
 		} catch (failure) {
-			// What was piped in is not what the argument is.
 			if (!(failure instanceof Refusal)) throw failure;
 			return { kind: "invalid", message: failure.message };
 		}
@@ -112,21 +94,21 @@ function isPaneLine(
 	return isOneOf(PANE_VERBS, command.verb);
 }
 
-/** A command files may be attached to. */
+const ATTACHING_VERBS = [
+	"escalation-new",
+	"escalation-edit",
+	"task-done",
+] as const;
+
 type Attaching = Extract<
 	TellCommand,
-	{ verb: "escalation-new" | "escalation-edit" | "task-done" }
+	{ verb: (typeof ATTACHING_VERBS)[number] }
 >;
 
 function attaches(command: TellCommand): command is Attaching {
-	return (
-		command.verb === "escalation-new" ||
-		command.verb === "escalation-edit" ||
-		command.verb === "task-done"
-	);
+	return isOneOf(ATTACHING_VERBS, command.verb);
 }
 
-/** `command` with each file attached to it as `to` makes it. */
 function withEachAttached(
 	command: Attaching,
 	to: (one: TellAttachment) => TellAttachment,
@@ -136,17 +118,15 @@ function withEachAttached(
 		: { ...command, attachments: command.attachments.map(to) };
 }
 
-/** Whether it is one of `browser`'s. */
 function isBrowsers(
 	command: TellCommand,
 ): command is Extract<TellCommand, { verb: `browser-${string}` }> {
 	return Object.hasOwn(BROWSER_VERB_CARDS, command.verb);
 }
 
-/** The files the command names to be read, by absolute path, each once. */
 function attachedPaths(command: TellCommand): readonly string[] {
-	// A script and a settings file are read where the command ran, by whoever
-	// ran it: a host's own file there, and none of DevHub's machine's.
+	// Read by the `devhub` that asked, never by DevHub (`docs/devhub-cli.md`,
+	// "Files are read where the command runs").
 	if (command.verb === "settings-check")
 		return command.file === undefined ? [] : [command.file];
 	if (command.verb === "browser-run")
@@ -160,7 +140,6 @@ function attachedPaths(command: TellCommand): readonly string[] {
 	];
 }
 
-/** Each of those paths, with the bytes the command read of it. */
 function withAttachedFiles(
 	command: TellCommand,
 	files: Readonly<Record<string, string>>,
@@ -187,7 +166,6 @@ function withAttachedFiles(
 	}
 }
 
-/** The paths a `--tell` names, made absolute where the command was typed. */
 function expandTellPaths(
 	command: TellCommand,
 	cwd: string,
@@ -247,8 +225,8 @@ function expandTellPaths(
 }
 
 /**
- * A `<w>` spelled as a relative path (`.`, `./x`, `~/x`) made absolute
- * against the cwd it was typed in. Ids, names and absolute roots pass through.
+ * A `<w>` spelled as a relative path made absolute against the cwd it was typed
+ * in. Ids, names and absolute roots pass through.
  */
 export function expandWorkspacePath(
 	workspace: string,
@@ -264,16 +242,10 @@ export function expandWorkspacePath(
 		: workspace;
 }
 
-/** The flags of a verb that a `-` may stand for the text of, as its card says (`TellFlag.stdin`). */
 function pipedFlags(verb: TellVerb): readonly TellFlag[] {
 	return (ownTakes(verb).flags ?? []).filter((one) => one.stdin === true);
 }
 
-/**
- * The texts of this command that are `-`: what is piped in is read for them.
- * A verb that reads stdin on its own terms (`term`'s words, `browser run`'s script,
- * `secrets set`'s value) is in `stdinTaker`.
- */
 function pipedInto(command: TellCommand): readonly TellFlag[] {
 	const record = command as unknown as Readonly<Record<string, unknown>>;
 	return pipedFlags(command.verb).filter(
@@ -281,15 +253,10 @@ function pipedInto(command: TellCommand): readonly TellFlag[] {
 	);
 }
 
-/** A flag whose text is piped in, for a refusal that names what was typed. */
 function typedPiped(flag: TellFlag): string {
 	return `--${flag.name} -`;
 }
 
-/**
- * Why piped text cannot stand where `-` did, if it cannot: one stdin read
- * for two `-`, or nothing piped in. An empty report is never what was meant.
- */
 function stdinTextProblem(
 	command: TellCommand,
 	stdin: string | undefined,
@@ -303,13 +270,7 @@ function stdinTextProblem(
 	return undefined;
 }
 
-/**
- * What makes `command` of the text piped in; undefined: it reads none.
- *
- * Text given as `-` is what is piped in: a prompt or a message too long, or
- * too full of quotes, for a command line. One trailing newline is the pipe's,
- * not the text's.
- */
+/** What makes `command` of the text piped in; undefined: it reads none. */
 function stdinTaker(
 	command: TellCommand,
 ): ((stdin: string) => TellCommand) | undefined {
@@ -353,15 +314,7 @@ function stdinTaker(
 	}
 }
 
-/** `command` with what is piped in, where it reads it (`stdinTaker`). */
-export function withStdinText(
-	command: TellCommand,
-	stdin: string,
-): TellCommand {
-	return stdinTaker(command)?.(stdin) ?? command;
-}
-
-/** `term type <pane> -` and `term paste <pane> -`: the text is what is piped in. */
 function termReadsStdin(words: readonly string[]): boolean {
-	return "stdin" in readPaneArgs("term", words);
+	const read = readPaneArgs("term", words);
+	return read.kind === "request" && "stdin" in read.request;
 }

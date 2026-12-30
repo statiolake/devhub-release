@@ -1,18 +1,9 @@
 /**
  * A language-server package's archives, read and written in Node on this
- * machine: no `tar` or `unzip` is run here (`docs/bundled-binaries.md`).
- *
- * - **Read**: a tar (gzipped or not), a zip (`.zip`, `.vsix`), a lone
- *   gzipped file (`.gz`), or the file itself. Files, directories and
- *   symbolic links; a link must stay inside the package (relative, never
- *   leaving its root). `..`, an absolute path, a device or a zip64 archive
- *   refuses the whole archive, saying which. `.tar.xz`, `.tar.bz2` and
- *   `.tar.zst` are refused: Node reads none of them.
- * - **Written**: an unpacked package as one tar, the same bytes for the
- *   same tree (sorted, owner 0, time 0), gzipped: what is delivered, by
- *   its digest (`deliver.ts`).
+ * machine, never by `tar` or `unzip` (`docs/bundled-binaries.md`). A path or a
+ * link that leaves the package, a device or a zip64 archive refuses the whole
+ * archive.
  */
-
 import { leadsOut } from "../../model/pathWithin.js";
 import {
 	chmodSync,
@@ -67,7 +58,6 @@ function safeLink(path: string, target: string): string {
 
 // --- tar --------------------------------------------------------------------
 
-/** Every entry of a tar. */
 export function readTar(tar: Uint8Array): ArchiveEntry[] {
 	const entries: ArchiveEntry[] = [];
 	const files = new Map<string, Uint8Array>();
@@ -119,7 +109,6 @@ export function readTar(tar: Uint8Array): ArchiveEntry[] {
 
 // --- zip --------------------------------------------------------------------
 
-/** Every entry of a zip: stored or deflated, no zip64. */
 export function readZip(zip: Uint8Array): ArchiveEntry[] {
 	const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
 	let end = -1;
@@ -205,11 +194,7 @@ export function readZip(zip: Uint8Array): ArchiveEntry[] {
 
 // --- by name ----------------------------------------------------------------
 
-/**
- * What a downloaded file named `name` unpacks to (mason's `std.unpack`): a
- * tar's or a zip's entries, a `.gz`'s one file without the suffix, or the
- * file itself.
- */
+/** By the name alone, as mason's `std.unpack` does. */
 export function unpackDownload(
 	name: string,
 	bytes: Uint8Array,
@@ -236,7 +221,6 @@ export function unpackDownload(
 	return [{ kind: "file", path: base, bytes, executable: false }];
 }
 
-/** Why DevHub cannot unpack a download named `name`, or undefined when it can. */
 export function unreadableArchive(name: string): Reason | undefined {
 	const base = posix.basename(name);
 	return /\.(?:tar\.xz|txz|tar\.bz2|tbz2?|tar\.zst|xz|bz2|zst|7z)$/u.test(base)
@@ -247,13 +231,11 @@ export function unreadableArchive(name: string): Reason | undefined {
 		: undefined;
 }
 
-/** Write `entries` under `directory`. */
 export function writeEntries(
 	directory: string,
 	entries: readonly ArchiveEntry[],
 ): void {
 	mkdirSync(directory, { recursive: true });
-	/** Refuse a path that would be written through a link already there. */
 	const throughLink = (relative: string): void => {
 		const parts = relative.split("/");
 		for (let index = 1; index <= parts.length; index++) {
@@ -317,7 +299,6 @@ function paxHeader(records: Record<string, string>): Uint8Array[] {
 	];
 }
 
-/** `directory`'s tree as one tar, the same bytes for the same tree. */
 export function treeTar(directory: string): Uint8Array {
 	const parts: Uint8Array[] = [];
 	const visit = (relative: string): void => {
@@ -354,12 +335,10 @@ export function treeTar(directory: string): Uint8Array {
 	return new Uint8Array(Buffer.concat(parts));
 }
 
-/** A tar, gzipped. */
 export function gzip(bytes: Uint8Array): Uint8Array {
 	return new Uint8Array(gzipSync(bytes));
 }
 
-/** Make a file executable (a package's bin). */
 export function makeExecutable(path: string): void {
 	chmodSync(path, fileMode(true));
 }

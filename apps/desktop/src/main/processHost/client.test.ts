@@ -1,7 +1,6 @@
 /**
- * The process host's client, against a host that is this process: the same
- * `entry.ts` loop, with its messages passed by hand instead of by Electron.
- * Its commands (`runBounded`) and its streams (`openByteStream`).
+ * The host here is this process: the same `entry.ts` loop, its messages passed
+ * by hand instead of by Electron.
  */
 
 import type { EventPort } from "../../ipc/eventPort.js";
@@ -31,11 +30,9 @@ import {
 } from "./client.js";
 import { streamEndsOf, type FromHost, type ToHost } from "./protocol.js";
 
-/** A host in this process, which can be made to exit. */
 function inProcessHost(): HostProcess & {
 	readonly asked: ToHost[];
 	exit(code: number): void;
-	/** What the host says unasked. */
 	says(message: FromHost): void;
 } {
 	let onMessage: (message: FromHost) => void = () => undefined;
@@ -147,7 +144,6 @@ describe("commands started by the process host", () => {
 		await sh("true");
 		const [asked] = host.asked;
 		if (asked?.type !== "run") throw new Error("no run was asked for");
-		// Main's `process.env` is a host object Electron cannot clone.
 		expect(asked.request.env).not.toBe(process.env);
 		expect(Object.getPrototypeOf(asked.request.env)).toBe(Object.prototype);
 		expect(asked.request.env["PATH"]).toBe(process.env["PATH"]);
@@ -178,7 +174,6 @@ describe("commands started by the process host", () => {
 		await ran;
 		expect(said.join("").trim()).toBe(String(own!.pid));
 		expect(OWN_SSH.now()).toEqual([]);
-		// A program that is no ssh of DevHub's is none.
 		const other = sh("true");
 		expect(OWN_SSH.now()).toEqual([]);
 		await other;
@@ -270,7 +265,6 @@ async function readAll(stdout: AsyncIterable<Buffer>): Promise<string> {
 	return Buffer.concat(chunks).toString();
 }
 
-/** A port's sending end, keeping what was posted on it. */
 function sinkKept() {
 	const posted: (string | null)[] = [];
 	let closed = false;
@@ -409,7 +403,6 @@ describe("streams started by the process host", () => {
 });
 
 describe("a link's stream that ends inside a frame", () => {
-	/** A program that writes half a frame, then does `then`. */
 	function cutOff(
 		then: string,
 		cancel: CancellationToken,
@@ -477,7 +470,6 @@ describe("what the process host was told to kill", () => {
 		};
 	}
 
-	/** A command and a stream, both under way and then cancelled. */
 	async function cancelled(): Promise<void> {
 		const cancel = new CancellationToken();
 		const command = runBounded(
@@ -497,7 +489,6 @@ describe("what the process host was told to kill", () => {
 		runner = processHostRunner(() => slow.host);
 		setChildRunner(runner);
 		setStreamRunner(runner);
-		// Nothing to wait for before anything was.
 		await runner.killed();
 		await cancelled();
 		let done = false;
@@ -566,8 +557,7 @@ describe("a process host that ends", () => {
 		hosts[0]!.exit(9);
 		const failure: unknown = await held.catch((error: unknown) => error);
 		expect(failure).toMatchObject({ code: "failed" });
-		// Said in its own words: the toast that showed it read only
-		// "terminal runtime failed".
+		// The program's own reason, not only "terminal runtime failed".
 		expect(failureText(failure)).toContain(
 			"/bin/sh could not be started: the process host ended (exit code 9)",
 		);
@@ -600,7 +590,6 @@ describe("a process host that ends", () => {
 			hosts.at(-1)!.exit(1);
 		}
 		expect(told).toBe(1);
-		// Started here, and still running when the host is started again.
 		const here = stream("sleep 0.2; printf here");
 		expect((await sh("echo here")).stdout.toString()).toBe("here\n");
 		expect(hosts).toHaveLength(3);

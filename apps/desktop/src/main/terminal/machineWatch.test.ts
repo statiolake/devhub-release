@@ -1,8 +1,3 @@
-/**
- * Main's ear on each machine's PTYs (`machineWatch.ts`): what the end of a
- * machine's stream is read as, and by whom.
- */
-
 import { machineOfHost } from "../../model/machineId.js";
 import { PTY_SESSION } from "../pty/tmux/names.js";
 import { expect, it, vi } from "vitest";
@@ -16,7 +11,11 @@ const HOST = machineOfHost("example.com");
 
 function world() {
 	let ended: (stream: string, reason: string) => void = () => undefined;
+	let configRefused: (stream: string, line: string) => void = () => undefined;
 	const ptyHost = {
+		onConfigRefused: (listener: typeof configRefused) => {
+			configRefused = listener;
+		},
 		onPtyEvent: (_listener: (stream: string, event: MachinePtyEvent) => void) =>
 			undefined,
 		onMachineEnded: (listener: typeof ended) => {
@@ -33,9 +32,9 @@ function world() {
 			env: {},
 		}),
 		ptyPlan: () => ({ launch: {}, ended: planEnded }),
-		server: { streamLost: vi.fn(() => true) },
+		server: { streamLost: vi.fn(() => true), configRefused: vi.fn() },
 	};
-	/** The machine's adapter, while DevHub is on it. */
+	/** DevHub is on the machine. */
 	const on = { machine: true };
 	const runtime = fakeOf<TmuxTerminalRuntime>("TmuxTerminalRuntime", adapter);
 	const runtimeFor = vi.fn(() => Promise.resolve(runtime));
@@ -51,8 +50,28 @@ function world() {
 		},
 	});
 	const end = (reason: string) => ended(machineStreamKey(HOST), reason);
-	return { watch, end, on, runtimeFor, adapter, onServerLost, planEnded };
+	const refuse = (line: string) => configRefused(machineStreamKey(HOST), line);
+	return {
+		watch,
+		end,
+		refuse,
+		on,
+		runtimeFor,
+		adapter,
+		onServerLost,
+		planEnded,
+	};
 }
+
+it("has the machine's server say what tmux refused of a configuration, though only a view opened its stream", async () => {
+	const { refuse, adapter } = world();
+	refuse("a.conf:1: invalid option: nosuch");
+	await vi.waitFor(() => {
+		expect(adapter.server.configRefused).toHaveBeenCalledExactlyOnceWith(
+			"a.conf:1: invalid option: nosuch",
+		);
+	});
+});
 
 it("reads why a machine's stream ended, for the server's loss", async () => {
 	const { watch, end, onServerLost, planEnded } = world();

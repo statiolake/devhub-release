@@ -1,12 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * Run in Background: while the turn waits on a call's work that the CLI can
- * move (`Transcript.foregroundTasks`), its row offers it; Ctrl+B is left to
- * the composer. Moved, the call stands for
- * the work in the background and leaves the offer behind.
- */
-
 import { aRunningTask } from "../../model/conversation.testKit";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
@@ -34,13 +27,13 @@ function building(): Transcript {
 
 const waitingOn = (transcript: Transcript): Transcript =>
   applyEvents(transcript, [
-    { type: "foreground-tasks", tasks: [{ id: "b7", call: BUILD }] },
+    { kind: "foreground-tasks", tasks: [{ id: "b7", call: BUILD }] },
   ]);
 
 /** What the CLI says once it moved the command: its call returned, its task runs. */
 const moved = (transcript: Transcript): Transcript =>
   applyEvents(transcript, [
-    { type: "foreground-tasks", tasks: [] },
+    { kind: "foreground-tasks", tasks: [] },
     entryEvent(
       tool("tool:build", "Bash: npm run build", {
         input: { command: "npm run build" },
@@ -49,7 +42,7 @@ const moved = (transcript: Transcript): Transcript =>
       }),
     ),
     {
-      type: "background-tasks",
+      kind: "background-tasks",
       tasks: [
         aRunningTask({
           id: "b7",

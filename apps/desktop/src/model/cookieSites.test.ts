@@ -1,8 +1,3 @@
-/**
- * The import sheet's sites: cookies grouped by registrable domain, and
- * banking, mail and sign-in sites starting unchecked.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   importOffer,
@@ -71,7 +66,6 @@ describe("the sheet's rows", () => {
       host: "console.example.test",
       user: "alice",
     };
-    // One on a site with nothing else to bring in is there alone.
     const bob = { ref: "devhub://web/b", host: "example.org", user: "bob" };
     const rows = cookieSiteRows(
       ["example.test"],

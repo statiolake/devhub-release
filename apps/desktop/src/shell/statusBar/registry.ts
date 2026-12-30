@@ -1,18 +1,7 @@
 /**
- * The status bar's registry (`docs/design-language.md`, "Status bar"): the
- * one fact the window's bar is drawn from. A page registers its items under
- * its own key and replaces them as its state changes; it does not know
- * whether they are shown. The bar (`StatusBar.tsx`) shows the items of the
- * page that has the keys (`statusPage`, `model/windowLayout.ts`).
- *
- * Beside the pages' items the registry holds the one hint: where the link
- * under the pointer (or the link the keys are on) leads. It is the
- * pointer's, not a page's, so any surface sets it whichever pane has the
- * keys (`setStatusHint`; `linkHint.ts` sets it for every link of the
- * document).
- *
- * A page's key is its region's (`regionKey`): `page:<workspace>:<kind>:<page>`
- * for a page of a tree (a browser's: its pane, `regionPage`), `agents` for the Orchestrator row.
+ * The status bar's registry (`docs/design-language.md`, "Status bar"): each
+ * page's items, kept under its region's key (`regionKey`), and the one hint,
+ * which is the pointer's and not a page's.
  */
 
 import type { SegmentedProps } from "../components/Segmented";
@@ -31,39 +20,27 @@ export type StatusTone = "warning" | "error" | "accent";
 
 export interface StatusItem {
   readonly id: string;
-  /**
-   * `left`: what the page is (its mode, its name, what calls the person).
-   * `right`: where the caret is, what the content is, and the page's
-   * switches.
-   */
   readonly side: "left" | "right";
   /** Counted from the outer edge of its side. */
   readonly order: number;
   /** The page's mode: first on the left whatever its order. */
   readonly mode?: true;
-  /** A glyph (12), a status mark or a disc (8); the tone colours it alone. */
+  /** A glyph (12), a status mark or a disc (8). */
   readonly icon?: ReactNode;
   readonly text?: string;
   readonly count?: number;
   readonly tone?: StatusTone;
-  /** Required: its details, and its name for a screen reader. */
+  /** Its details, and its name for a screen reader. */
   readonly tooltip: string;
-  /** Runs the item's command. */
   readonly press?: () => void;
-  /** An item that is on or off: a switch. */
+  /** The item is a switch: on or off. */
   readonly on?: boolean;
-  /**
-   * The item's own card: pressing the item opens it, hung over the item
-   * above the bar, and pressing again, Escape or a press elsewhere closes
-   * it.
-   */
+  /** Opened and closed by a press on the item, hung over it. */
   readonly card?: ReactNode;
   /**
-   * A small set of exclusive choices, all of them shown: the segmented
-   * control at the bar's height, the one in force filled, one press to
-   * choose another. Such an item is its choices, led by its glyph where a
-   * page shows more than one set (no text, command, switch or card); the
-   * tooltip names the set.
+   * A small set of exclusive choices, all of them shown
+   * (`docs/design-language.md`, "Status bar"): such an item has no text,
+   * command, switch or card.
    */
   readonly choices?: Pick<
     SegmentedProps<string>,
@@ -78,7 +55,7 @@ function told(): void {
   listeners.tell();
 }
 
-/** `part`'s items of `page`, replacing what it registered before; none: the part is gone. */
+/** Replaces what `part` registered before; none: the part is gone. */
 export function registerStatus(
   page: string,
   own: readonly StatusItem[],
@@ -96,7 +73,6 @@ export function watchStatus(listener: () => void): () => void {
   return listeners.add(listener);
 }
 
-/** For tests: nothing registered. */
 export function resetStatus(): void {
   registered.clear();
   hints.clear();
@@ -104,14 +80,11 @@ export function resetStatus(): void {
 }
 
 /**
- * The hint: where a link leads, while the pointer or the keys are on it.
- * Each source (the document's links, a terminal, a browser tab) sets its
- * own and clears it (`undefined`) when the pointer leaves; the bar shows
- * the one set last. It is the destination itself, never the link's text.
- * By `hintKey`.
+ * By `hintKey`, what each source (the document's links, a terminal, a browser
+ * tab) set and has not cleared; the bar shows the one set last.
  */
 const hints = new Map<string, string>();
-/** The one reader of each source's hint as it changes (`linkRest.ts`). */
+/** One reader: `linkRest.ts`. */
 let hintMoved: (
   source: HintSource,
   destination: string | undefined,
@@ -130,7 +103,6 @@ export function setStatusHint(
   told();
 }
 
-/** Hear each source's hint as it changes. Returns the unwatching. */
 export function watchHint(
   listener: (source: HintSource, destination: string | undefined) => void,
 ): () => void {
@@ -146,16 +118,12 @@ export function statusHint(): string | undefined {
   return last;
 }
 
-/**
- * The key of the page a component is drawn in (`PageApp`, the Agents'
- * region): what its items are registered under.
- */
+/** The key of the page a component is drawn in (`PageApp`, the Agents' region). */
 export const StatusPage = createContext<string | undefined>(undefined);
 
 /**
- * The page's items while the component is mounted, under `part` (a page
- * drawn by several components registers each part; the bar sees them as
- * one page's). Outside a page (a test, a preview) nothing is registered.
+ * The items `part` of the page has while the component is mounted. Outside a
+ * page (a test, a preview) nothing is registered.
  */
 export function useStatusItems(
   part: string,
@@ -164,9 +132,8 @@ export function useStatusItems(
   const page = useContext(StatusPage);
   const latest = useRef(items);
   latest.current = items;
-  // What is drawn: everything but the callbacks, which are read as they
-  // are when pressed.
-  // A card is drawn from what the page gives each time it draws.
+  // What is drawn: everything but the callbacks. A card is drawn from what the
+  // page gives each time it draws.
   const draws = useRef(0);
   draws.current += 1;
   const drawn =

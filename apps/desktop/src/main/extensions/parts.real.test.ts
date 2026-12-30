@@ -7,20 +7,14 @@
  * (here the same program's core in this process), and is in its log.
  */
 
+import type { ExtensionKey } from "../../model/page.js";
 import type { EventPort } from "../../ipc/eventPort.js";
 import { git } from "../../model/git.testKit.js";
-import { aWorkspaceId } from "../../model/ids.testKit.js";
+import { anExtension } from "../../model/ids.testKit.js";
 import { aBrokerExtension } from "../../ipc/extensionBroker.testKit.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import { execFileSync } from "node:child_process";
-import {
-	mkdirSync,
-	mkdtempSync,
-	realpathSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -34,20 +28,27 @@ import { PartContext } from "../../extensionHost/parts/context.js";
 import type { BrokerExtension } from "../../ipc/extensionBroker.js";
 import { channelOfPort, RpcPeer } from "../../ipc/extensionHost.js";
 import { EXTENSION_API_VERSION } from "../../model/extensions/apiMembers.js";
-import { parseManifest } from "../../model/extensions/manifestCheck.js";
-import { deliverHostScript } from "../extensionHosts/delivery.js";
-import { ExtensionHosts } from "../extensionHosts/hosts.js";
+import { valid } from "../../model/extensions/manifest.testKit.js";
+import type { ExtensionHosts } from "../extensionHosts/hosts.js";
+import {
+	aWorkspaceInfo,
+	NO_EXTENSIONS,
+} from "../extensionHosts/hosts.testKit.js";
+import { THIS_MACHINE } from "../../model/machineId.js";
 import {
 	realHosts,
 	type RealHosts,
 	inProcessUiHost,
+	REAL_WORKSPACE,
+	STARTS_MS,
 	TestPage,
 } from "../extensionHosts/realHosts.fixture.js";
 import { LocalRuntime } from "../runtime/local.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
-import { asked } from "./approval.js";
+import { capabilitiesAsked } from "../../model/extensions/capabilities.js";
 import { deliverExtension } from "./deliver.js";
 import { sha256Hex } from "../../model/sha256.js";
+import { makeTempDir } from "../../model/temp.testKit.js";
 import { makeTgz } from "./tgz.fixture.js";
 
 const FAKE_SERVER = fileURLToPath(
@@ -71,7 +72,6 @@ const MANIFEST = {
 			main: "dist/toolchain.js",
 			node: { exec: ["pwd"], fs: { read: ["${root}"] } },
 			capabilities: ["languages"],
-			// The LSP client's fake server (a part talks to it).
 			servers: [
 				{
 					id: "fake",
@@ -156,7 +156,7 @@ export async function activate(ctx) {
 }
 `;
 
-const REPOSITORY = "me/sample.devhub";
+const REPOSITORY = anExtension("me/sample.devhub");
 
 let fixture: RealHosts;
 let scratch: string;
@@ -165,8 +165,7 @@ let folder: string;
 let tgz: Uint8Array;
 beforeAll(async () => {
 	fixture = await realHosts();
-	// Canonical: on a Mac tmpdir() is under /var, a symlink to /private/var.
-	scratch = realpathSync(mkdtempSync(join(tmpdir(), "devhub-parts-")));
+	scratch = makeTempDir("devhub-parts-");
 	extensionDirectory = join(scratch, "extension");
 	folder = join(scratch, "work");
 	mkdirSync(join(extensionDirectory, "dist"), { recursive: true });
@@ -195,7 +194,6 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => {
 	await fixture.dispose();
-	rmSync(scratch, { recursive: true, force: true });
 });
 
 interface Run {
@@ -205,7 +203,6 @@ interface Run {
 	/** The ui part's context, once the broker activated it. */
 	readonly ui: Promise<PartContext>;
 	grant(hostKey: string, capability: "clipboard.read"): void;
-	/** The extension disabled (`false`) or enabled again. */
 	enable(enabled: boolean): void;
 }
 
@@ -223,13 +220,12 @@ function run(
 ): Run {
 	let enabled = true;
 	let extension: BrokerExtension;
-	const manifest = parseManifest(JSON.stringify(MANIFEST));
-	if (!manifest.ok) throw new Error("the sample's manifest is refused");
+	const manifest = valid(MANIFEST);
 	extension = aBrokerExtension({
 		repository: REPOSITORY,
-		manifest: manifest.manifest,
-		tag: "v1.0.0", // Allowed in Settings ▸ Extensions: only an allowed one is configured.
-		approved: asked(manifest.manifest),
+		manifest,
+		tag: "v1.0.0",
+		approved: capabilitiesAsked(manifest),
 		directory: extensionDirectory,
 	});
 	const broker = new Broker({
@@ -244,8 +240,8 @@ function run(
 		inProcessUiHost(fixture.script.sha256, (peer, rpc, place) =>
 			broker.attach(peer, rpc, place),
 		);
-	/** The runner's Worker for the ui part (the runner's), here in this process. */
-	const runUi = (repository: string, port: EventPort): Promise<void> => {
+	/** The runner's Worker for the ui part, here in this process. */
+	const runUi = (repository: ExtensionKey, port: EventPort): Promise<void> => {
 		const rpc = new RpcPeer(channelOfPort(port), {
 			name: "the broker",
 			anomaly: () => undefined,
@@ -290,54 +286,35 @@ function run(
 		);
 		return Promise.resolve();
 	};
-	const local = new LocalRuntime().id;
-	const hosts = new ExtensionHosts({
-		channel: () => fixture.channel(),
-		launchUiHost,
-		hostDigest: () => Promise.resolve(fixture.script.sha256),
-		extensions: {
-			config: () => ({ extensions: enabled ? [extension] : [] }),
-			deliver: async (_repository, place) =>
-				place.id === local
-					? extensionDirectory
-					: (await deliverExtension(place, sha256Hex(tgz), tgz)).directory,
-			runUi,
-			service: () => Promise.resolve(null),
-			files: () => Promise.resolve([]),
-			uiHostGone: () => undefined,
+	const hosts = fixture.supervise(
+		{ machine, toolchain },
+		{
+			launchUiHost,
+			places: () =>
+				Promise.resolve({
+					info: aWorkspaceInfo({
+						id: REAL_WORKSPACE,
+						folder,
+						machine: where,
+					}),
+					machine,
+					toolchain,
+				}),
+			extensions: {
+				...NO_EXTENSIONS,
+				config: () => ({ extensions: enabled ? [extension] : [] }),
+				deliver: async (_repository, place) =>
+					place.id === THIS_MACHINE
+						? extensionDirectory
+						: (await deliverExtension(place, sha256Hex(tgz), tgz)).directory,
+				runUi,
+			},
+			uiNode: () => new LocalRuntime().nodeProgram(),
 		},
-		places: () =>
-			Promise.resolve({
-				info: { id: aWorkspaceId("w1"), label: "w1", folder, machine: where },
-				machine,
-				toolchain,
-			}),
-		agents: () => "",
-		uiNode: () => new LocalRuntime().nodeProgram(),
-		devhubVersion: "1.0.0",
-		hostProgram: (place) =>
-			place.id === local
-				? Promise.resolve(fixture.script.path)
-				: deliverHostScript(
-						place,
-						fixture.script,
-						".devhub-server/extension-host",
-					),
-		languageServers: () => Promise.resolve([]),
-		now: () => Date.now(),
-		log: () => undefined,
-		failed: () => undefined,
-		settingsUnread: () => undefined,
-		programsCovered: (_workspace, targets) =>
-			Promise.resolve(targets.map(() => undefined)),
-		whyUntrusted: () => Promise.resolve(undefined),
-		waitsForTrust: () => undefined,
-		serverProblems: () => undefined,
-	});
-	hosts.start();
+	);
 	running = hosts;
 	const page = new TestPage();
-	hosts.attachPage(aWorkspaceId("w1"), page);
+	hosts.attachPage(REAL_WORKSPACE, page);
 	return {
 		hosts,
 		broker,
@@ -353,8 +330,6 @@ function run(
 		},
 	};
 }
-
-const STARTS_MS = 30_000;
 
 async function call(
 	context: PartContext,
@@ -404,9 +379,7 @@ describe.each([
 		const roles =
 			machine === toolchain ? ["machine+toolchain"] : ["machine", "toolchain"];
 		for (const role of roles) {
-			await expect
-				.poll(() => page.stateOf(role), { timeout: STARTS_MS })
-				.toBe("running");
+			await page.toBe("running", role);
 		}
 		// `startup` from the page: the ui part with the others (already
 		// started by their hosts' startup); nothing asks the person.
@@ -427,12 +400,11 @@ describe.each([
 			root: folder,
 			api: EXTENSION_API_VERSION,
 			pwd: folder,
-			workspace: "w1",
+			workspace: REAL_WORKSPACE,
 		});
 		await expect(call(ui, "toolchain", "machine")).resolves.toBe(
 			"machine got toolchain",
 		);
-		// The seat belt: outside its fs.read, a read is denied.
 		await expect(call(ui, "machine", "outside")).resolves.toBe(
 			"ERR_ACCESS_DENIED",
 		);
@@ -466,7 +438,7 @@ describe.each([
 		const info = await page.peer("ui").request("ext/info", { name: "sample" });
 		const machineInfo = info.parts.find((part) => part.role === "machine");
 		expect(machineInfo?.instances).toEqual([
-			{ workspace: "w1", place: machinePlace, state: "running" },
+			{ workspace: REAL_WORKSPACE, place: machinePlace, state: "running" },
 		]);
 
 		// The log: every call, no secret, no text body.
@@ -533,15 +505,13 @@ function pids(broker: Broker): (OwnedProcess | undefined)[] {
 		.map((pid) => identify(Number(pid)));
 }
 
-describe("a part's own server (decision 14)", () => {
+describe("a part's own server", () => {
 	it("talks to it both ways through the broker, and reaches no other", async () => {
 		const machine = new LocalRuntime();
 		// Approved: its server is in the host's configuration from its start.
 		const setup = run(machine, machine, { kind: "local" });
 		const { page, broker } = setup;
-		await expect
-			.poll(() => page.stateOf("machine+toolchain"), { timeout: STARTS_MS })
-			.toBe("running");
+		await page.toBe("running");
 		await page.peer("ui").request("ext/activate", { event: "startup" }, 60_000);
 		const ui = await setup.ui;
 		// A document of its language starts it.
@@ -578,9 +548,7 @@ describe("stopping parts", () => {
 		const machine = new LocalRuntime();
 		const setup = run(machine, machine, { kind: "local" });
 		const { broker, hosts, page } = setup;
-		await expect
-			.poll(() => page.stateOf("machine+toolchain"), { timeout: STARTS_MS })
-			.toBe("running");
+		await page.toBe("running");
 		// `startup`: both parts started by their host's connection.
 		await expect
 			.poll(() => pids(broker).length, { timeout: STARTS_MS })
@@ -589,7 +557,7 @@ describe("stopping parts", () => {
 		expect(first.every(isRunning)).toBe(true);
 
 		// Disabled: machine's deactivate runs; toolchain's never ends, and it
-		// is killed 5 s after it was asked.
+		// is killed once its time to end is over.
 		setup.enable(false);
 		await expect
 			.poll(() => broker.logLines(REPOSITORY).join("\n"), {
@@ -598,7 +566,7 @@ describe("stopping parts", () => {
 			.toContain("machine@local info: deactivated");
 		await gone(first, broker);
 
-		// Enabled again, then the page goes: no part outlives its host.
+		// Enabled again, then the page goes.
 		setup.enable(true);
 		await expect
 			.poll(() => pids(broker).length, { timeout: STARTS_MS })

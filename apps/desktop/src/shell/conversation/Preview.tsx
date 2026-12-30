@@ -1,14 +1,12 @@
 /**
  * A block of an answer drawn as what it says: the one mechanism every
- * previewable kind (`previewKinds.ts`) is drawn through.
+ * previewable kind (`previewKinds.ts`) is drawn through (docs/agent-gui.md,
+ * "Previews: diagrams, documents and slides").
  *
- * `FencePreview` holds what all of them share — which of the drawing and its
- * source is shown, and the icon-only toggle between them — and hands the
- * drawing to the kind's own component (`PREVIEWS`). Each of those draws
- * itself inside a `PreviewFigure` (`PreviewFigure.tsx`). A kind
- * that cannot draw what it was given — still loading, or a source that does
- * not parse — draws its source instead, as code, with a line saying why when
- * it failed.
+ * `FencePreview` holds what all of them share, the toggle between the drawing
+ * and its source, and hands the drawing to the kind's own component
+ * (`PREVIEWS`), which draws itself inside a `PreviewFigure`, or its source
+ * where it cannot (`UndrawnPreview.tsx`).
  */
 
 import { memo, useState, type ComponentType, type ReactNode } from "react";
@@ -36,7 +34,6 @@ export interface PreviewProps {
   readonly code: string;
   /** The fence's info string, for the header; a file's name is passed as one. */
   readonly info: string | undefined;
-  /** The toggle to the source, for the header. */
   readonly toggle: ReactNode;
   /** How many Markdown previews this one is inside. */
   readonly depth: number;
@@ -75,7 +72,6 @@ export const FencePreview = memo(function FencePreview({
 }: Omit<PreviewProps, "toggle">) {
   const [showSource, setShowSource] = useState(kind.defaultView === "source");
   const Drawn = PREVIEWS[kind.id];
-  // Bytes (a PNG) have no source to show.
   if (kind.binary === true) {
     return (
       <Drawn

@@ -1,5 +1,3 @@
-/** The one spelling of a machine's id, and what is read out of it. */
-
 import { describe, expect, it } from "vitest";
 import {
   sshHostOf,

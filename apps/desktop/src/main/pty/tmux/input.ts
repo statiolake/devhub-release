@@ -1,16 +1,11 @@
 /**
- * What is written to a PTY (`PtyInput`), as the tmux commands that write
- * it: `send-keys` without `-K`, so no key table of tmux's ever runs and a
- * key is the program's. Pure, and the one encoding both halves of the port
- * use: main's commands (`terminal/tmux.ts`'s `ptySend`, which fills in the
- * window, `PTY_TARGET`, after it has read the window's id in the same
- * permit) and the pty host's stream (`machineStream.ts`, which names the
- * pane it routes by).
+ * What is written to a PTY (`PtyInput`), as the tmux commands that write it,
+ * for both halves of the port: `send-keys` without `-K`, so no key table of
+ * tmux's ever runs and a key is the program's.
  *
- * The server encodes, not the view, because tmux is the terminal the
- * program talks to: it knows how the program reads its cursor keys, and
- * whether it asked for bracketed paste (no format says so; `paste-buffer
- * -p` brackets exactly when it did).
+ * tmux knows how the program reads its cursor keys, and whether it asked for
+ * bracketed paste: no format says so, but `paste-buffer -p` brackets exactly
+ * when it did.
  */
 
 import { splitsPair } from "../../../model/splitsPair.js";
@@ -26,7 +21,19 @@ import { hasControlCharacter } from "../../../model/controlCharacters.js";
 /** What a command names its window by until it is filled in. */
 export const PTY_TARGET = "\u0000pty-target";
 
-/** A command's `words` with its window filled in: `target`, a pane's id. */
+/**
+ * Said before what is typed to a pane another tmux client put into a mode (copy
+ * mode): there a key is the mode's, not the program's, and one that opens tmux's
+ * prompt holds up every command after it on the client that sent it.
+ */
+export const outOfModes = (target: string): readonly string[] => [
+	"copy-mode",
+	"-q",
+	"-t",
+	target,
+];
+
+/** `target`: a pane's id. */
 export const filledIn = (
 	words: readonly string[],
 	target: string,
@@ -35,7 +42,7 @@ export const filledIn = (
 
 /**
  * How a word reaches tmux: `argv`, as a client's argument, where a
- * trailing `;` ends a command (`tmuxWord`); `line`, inside a control
+ * trailing `;` ends a command (`tmuxArgument`); `line`, inside a control
  * client's command line, which is quoted whole (`commandLine`).
  */
 export type WordForm = "argv" | "line";
@@ -46,21 +53,12 @@ function nulRefused(): Refusal {
 	);
 }
 
-/**
- * A word for tmux's argv (`tmuxArgument`). A NUL cannot pass.
- */
-export function tmuxWord(text: string): string {
-	if (text.includes("\0")) throw nulRefused();
-	return tmuxArgument(text);
-}
-
 function wordIn(form: WordForm, text: string): string {
-	if (form === "argv") return tmuxWord(text);
 	if (text.includes("\0")) throw nulRefused();
-	return text;
+	return form === "argv" ? tmuxArgument(text) : text;
 }
 
-/** DevHub's named keys (`model/vimKeys.ts`) by tmux's names. */
+/** `model/vimKeys.ts`'s names, by tmux's. */
 const NAMED: Readonly<Record<string, string>> = {
 	CR: "Enter",
 	Esc: "Escape",
@@ -84,7 +82,7 @@ const NAMED: Readonly<Record<string, string>> = {
 	),
 };
 
-/** One key as tmux's `send-keys` takes it: a key name, or literal text (`-l`). */
+/** A key name, or literal text (`-l`). */
 export function tmuxKey(
 	key: Key,
 ): { readonly name: string } | { readonly literal: string } {
@@ -109,7 +107,7 @@ export function tmuxKey(
 	return { name: `${mods}${shift ? "S-" : ""}${named}` };
 }
 
-/** One `set-buffer` at most: an argument is at most 128 KiB. */
+/** One `set-buffer` at most, well under `EXEC_ARGUMENT_LIMIT`. */
 export const PASTE_CHUNK = 64 * 1024;
 
 export function sendsFor(
@@ -122,31 +120,13 @@ export function sendsFor(
 			// a control character in it goes as its bytes.
 			if (form === "line" && hasControlCharacter(input.text))
 				return [hexSend(new TextEncoder().encode(input.text))];
-			return input.text.length === 0
-				? []
-				: [
-						[
-							"send-keys",
-							"-t",
-							PTY_TARGET,
-							"-l",
-							"--",
-							wordIn(form, input.text),
-						],
-					];
+			return input.text.length === 0 ? [] : [textSend(input.text, form)];
 		case "keys":
 			return input.keys.map((key) => {
 				const sent = tmuxKey(key);
 				return "name" in sent
 					? ["send-keys", "-t", PTY_TARGET, sent.name]
-					: [
-							"send-keys",
-							"-t",
-							PTY_TARGET,
-							"-l",
-							"--",
-							wordIn(form, sent.literal),
-						];
+					: textSend(sent.literal, form);
 			});
 		case "paste":
 			return pasteSends(input.text, form);
@@ -155,11 +135,7 @@ export function sendsFor(
 	}
 }
 
-/**
- * A paste through a buffer of its own: `paste-buffer -p` brackets it when
- * the program asked, and turns its newlines into the carriage returns a
- * terminal sends; `-d` deletes the buffer once pasted.
- */
+/** Through a buffer of its own: `docs/terminal-mode.md`, "Paste". */
 function pasteSends(text: string, form: WordForm): string[][] {
 	if (text.length === 0) return [];
 	if (text.includes("\0")) throw nulRefused();
@@ -181,6 +157,10 @@ function pasteSends(text: string, form: WordForm): string[][] {
 	}
 	sends.push(["paste-buffer", "-p", "-d", "-b", name, "-t", PTY_TARGET]);
 	return sends;
+}
+
+function textSend(text: string, form: WordForm): string[] {
+	return ["send-keys", "-t", PTY_TARGET, "-l", "--", wordIn(form, text)];
 }
 
 function hexSend(bytes: Uint8Array): string[] {

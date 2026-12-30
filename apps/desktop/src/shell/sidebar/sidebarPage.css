@@ -1,16 +1,7 @@
 /*
- * The Sidebar's own frame: its region of the window's document.
- *
- * `sidebar.css` describes the column as one pane in a row of them — a
- * fixed share of the window's width, beside a content area. In its region
- * there is no row: the region *is* the column, laid out at exactly the width
- * the same number decided (`model/windowLayout.ts`, `sidebarColumnWidth`),
- * and the pane simply fills it. So the width is not set here and must not be:
- * two places deciding how wide this column is, one of them a stylesheet main
- * cannot read, is the disagreement this whole redesign exists to end.
- *
- * What is left in `--sidebar-width` is still read — the resize handle reports
- * against it — but nothing lays anything out from it any more.
+ * The Sidebar's own frame. Its region is laid out at the column's width
+ * (`model/windowLayout.ts`, `sidebarColumnWidth`), and the pane fills it. Do
+ * not set the width here: a stylesheet is one main cannot read.
  */
 
 .sidebar-page {
@@ -18,68 +9,50 @@
   height: 100%;
 }
 
-/* The resize handle is the gap past the column's trailing edge (`sidebar.css`,
-   `.sidebar-resize-handle`), outside this page's box. A page clips what it
-   holds (`.app-shell`), which would cut it off, so a press on it would reach
-   nothing. This page does not clip; the Sidebar scrolls inside its own
-   region. */
+/*
+ * The resize handle is the gap past the column's trailing edge, outside this
+ * page's box: clipped, as a page clips what it holds (`.app-shell`), no press
+ * would reach it.
+ */
 .app-shell.sidebar-page {
   overflow: visible;
 }
 
-/*
- * One pane, filling the region. The trailing hairline stays: it is inside this
- * column's width — every pane is `border-box` — which is why the content area
- * begins at exactly the width the layout gave this region and not one pixel
- * later.
- */
+/* The trailing hairline is inside this width. */
 .sidebar-page > .sidebar {
   width: 100%;
   flex: 1 1 auto;
 }
 
 /*
- * Compact mode's floating Sidebar: the rail, grown to the full width over the
- * content while the pointer is on it (`useSidebarOverlay.ts`).
+ * Compact mode's floating Sidebar (`useSidebarOverlay.ts`;
+ * `docs/design-language.md`, "Sidebar"). As it grows nothing moves but the
+ * trailing edge, so when compact mode is turned off under it, it is already the
+ * docked column and stays.
  *
- * It is drawn as the docked column, and the docked column is the rail's own
- * arrangement with more of it shown (`tokens.css`): the same left edge and
- * top, every row at the height the rail gives it, every mark at the rail's x.
- * So as it grows nothing moves but the trailing edge — the words, the marks
- * and the controls appear as it passes them — and when compact mode is turned
- * off under it, it is already the docked column and stays.
+ * What of its region is not the card is transparent and shows the content under
+ * it. The card is opaque: translucent, the editor's text would show through the
+ * rows.
  *
- * Its region is widened to the card and its shadow for as long as it floats
- * (`windowLayout.sidebarRect`); everything in it that is not the card is
- * transparent and shows the content under it.
- *
- * The card is the Sidebar's own colour, opaque: translucent, the editor's
- * text would show through the rows.
- *
- * It is a float and takes the float's elevation (`--elevation-float`,
- * `tokens.css`), of which the window shows the trailing side: the others
- * fall outside its region. It is held inside `--sidebar-overlay-shadow`,
- * the room main leaves for it: each layer reaches its x offset plus its blur
- * plus its spread, and `sidebarOverlay.test.tsx` checks the sum against the
- * room. A shadow wider than the room is a shadow cut off in a straight line.
+ * Its shadow is held inside `--sidebar-overlay-shadow`, the room main leaves
+ * for it: one wider is cut off in a straight line.
  */
 
 .sidebar-page > .sidebar[data-overlay] {
   width: var(--sidebar-width);
   flex: 1 1 auto;
   align-self: flex-start;
-  /* Only the trailing side of the float is the window's to show: the card
-     stands against the title band, the window's leading edge and its foot.
-     Its region does not clip (the resize handle straddles its edge), so the
-     card does, for as long as it floats and not only while it grows: left to
-     the growth alone, the ring and the shadow over its top came when the
-     growth ended, a line across the band after everything else had arrived.
-
-     The trailing edge is where `--sidebar-fold` has it (`sidebarRail.css`, "The tree
-     growing in"): the rail's edge folded, past the card's to its shadow's
-     out. A clip and not a width, so nothing in the card is laid out
-     twice: the rows are already at their full width, and the edge uncovers
-     them. */
+  /*
+   * Only the trailing side of the float is the window's to show. Its region
+   * does not clip (the resize handle straddles its edge), so the card does, for
+   * as long as it floats and not only while it grows: left to the growth alone,
+   * the ring and the shadow over its top came when the growth ended, a line
+   * across the band after everything else had arrived.
+   *
+   * The trailing edge is where `--sidebar-fold` has it (`sidebarRail.css`): the
+   * rail's edge folded, past the card's to its shadow's out. A clip and not a
+   * width, so nothing in the card is laid out twice.
+   */
   clip-path: inset(
     0
       calc(
@@ -93,19 +66,11 @@
 .sidebar-page > .sidebar[data-overlay="open"],
 .sidebar-page > .sidebar[data-overlay="closing"] {
   border-right: 0;
-  /* Square at the top right as well as the left: its top stands against the
-     title band, and only its foot's trailing corner is rounded. */
   border-radius: 0 0 var(--radius-large) 0;
   background: var(--chrome);
   box-shadow: var(--elevation-float);
 }
 
-/*
- * Landing: compact mode was turned off under the card. The card is already
- * where the docked column goes, at its width, so it stays; main has moved the
- * content over once, and the shadow and the corner fade into the column's
- * edge before the region becomes a column.
- */
 .sidebar-page > .sidebar[data-overlay="landing"] {
   animation: sidebar-overlay-land var(--motion-base) var(--ease-standard);
 }
@@ -118,16 +83,7 @@
   }
 }
 
-/*
- * ------------------------------------------------------- the Orchestrator row
- *
- * Above Scratch. Its trailing mark is the board's count of escalations
- * waiting for the person, as the one filled badge in the Sidebar (it is the
- * one count here that is a request to you).
- */
 .orchestrator-row {
-  /* The gap between two rows, so the row reads as above the tree, not in
-     it. */
   margin-bottom: 2px;
 }
 
@@ -136,9 +92,10 @@
   padding-right: var(--space-1);
 }
 
-/* On the rail the badge rides the glyph's corner, as a Dock badge does:
-   inside the entry's square, whose row clips what it holds (`.sidebar-row`
-   is `overflow: hidden`). */
+/*
+ * On the rail the badge rides the glyph's corner, as a Dock badge does: inside
+ * the row, which clips what it holds.
+ */
 .orchestrator-row .mac-badge.is-rail {
   position: absolute;
   top: 0;
@@ -153,13 +110,10 @@
 /*
  * ------------------------------------------------- the Orchestrator's work
  *
- * Under the Orchestrator row: its helpers and Workspaces in one column, no
- * headings (`orchestratorLanes.ts`), one indent step in — the step every
- * Agent is indented by (`--sidebar-agent-indent`). Nothing here has a size of
- * its own: the row height and the glyph column are every row's.
+ * Under the Orchestrator row, in one column (`orchestratorLanes.ts`).
  */
 
-/* The hairline air under the row goes under its group instead. */
+/* The air under the row goes under its group instead. */
 [data-orchestrator="true"][data-open="true"] > .orchestrator-row {
   margin-bottom: 0;
 }
@@ -170,9 +124,10 @@
   list-style: none;
 }
 
-/* The items: a column in from the Orchestrator row, their marks where an
-   Agent's stand under its Workspace. A Workspace's Agents
-   are a step further in. */
+/*
+ * Where an Agent's marks stand under its Workspace; a Workspace's Agents are a
+ * step further in.
+ */
 .orchestrator-lanes .sidebar-row .row-glyph {
   margin-left: var(--sidebar-agent-indent);
 }
@@ -181,16 +136,6 @@
   margin-left: calc(2 * var(--sidebar-agent-indent));
 }
 
-/*
- * The group in the rail: the same rows at the same heights, so nothing moves
- * vertically as the rail grows into the Sidebar or folds back (the rail is
- * the Sidebar with its words taken off — `sidebarRail.css`, "the collapsed rail").
- * An item is its mark, in the rail's one column: an Agent's status mark, a
- * Workspace's icon, as a top-level row's are.
- */
-/* Every item's mark back in the rail's one column: the indents are the
-   expanded tree's, and the rail has one column (as `.agent-row .row-glyph`
-   in `sidebarRail.css`). */
 .sidebar[data-collapsed="true"] .orchestrator-lanes .row-glyph {
   margin-left: 0;
 }

@@ -25,13 +25,14 @@
 import type { SplitAxis } from "../../model/layoutShape";
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { isDrag } from "../../model/hand";
+import { hostPlatform } from "../../model/keyNotation";
 import { ownPixels } from "../cssZoom";
 
 /**
  * How a drag ended. `let-go`: the button came up. `lost`: the pointer is no
- * longer the drag's (`pointercancel`, its capture gone, a move with no
- * button held, a context menu, the page out of sight). `given-up`: Escape, or
- * its owner ended it (the element gone).
+ * longer the drag's (`pointercancel`, its capture gone, or a release never
+ * heard: the top). `given-up`: Escape, or its owner ended it (the element
+ * gone).
  */
 export type DragEnd = "let-go" | "lost" | "given-up";
 
@@ -41,6 +42,20 @@ export interface PointerDrag {
   readonly moved: (event: PointerEvent) => void;
   /** Once, however it ends; no more of the pointer is heard. */
   readonly ended: (how: DragEnd) => void;
+}
+
+/**
+ * Whether a press takes hold of what can be dragged: the main button of the
+ * pointer that leads, and not a Mac's Ctrl-click, which is its right-click.
+ */
+export function takesHold(
+  press: Pick<PointerEvent, "button" | "isPrimary" | "ctrlKey">,
+): boolean {
+  return (
+    press.button === 0 &&
+    press.isPrimary &&
+    !(press.ctrlKey && hostPlatform() === "mac")
+  );
 }
 
 /**
@@ -100,6 +115,8 @@ export function followPointer(
     [
       "keydown",
       (event) => {
+        // Whatever is held with it (not `isLeaving`): a drag has modifiers of
+        // its own, held down as it is given up.
         if ((event as KeyboardEvent).key !== "Escape") return;
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -177,12 +194,9 @@ function dropClick(): void {
 
 /**
  * Follow the pointer that took hold of a sash (`.mac-sash`: the shell's
- * `Divider`, a frame's `<dh-splitter>`), whose sides lie along `axis`. What
- * is dragged is told how far the pointer has gone from where it took hold,
- * in the sash's own pixels (`cssZoom.ts`), never where it is, and nothing
- * until it has moved; `ended` says whether it
- * had, and whether what is drawn stays or was given up. The body wears the
- * drag's mark while it lasts.
+ * `Divider`, whose header says what is told; a frame's `<dh-splitter>`),
+ * whose sides lie along `axis`. `moved` counts in the sash's own pixels
+ * (`cssZoom.ts`). The body wears the drag's mark while it lasts.
  */
 export function followSash(
   press: PointerEvent,

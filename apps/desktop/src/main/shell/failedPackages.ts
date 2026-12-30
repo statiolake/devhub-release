@@ -1,9 +1,10 @@
 /**
- * The language servers' packages that could not be installed, as one alert:
- * a package is DevHub's, installed once for every Workspace, so each open
- * Workspace meeting the same failure is not another one. It names the
- * servers and why, tries again from its button, and goes when every server
- * that wanted a package has it, or no open Workspace wants it.
+ * The language servers' packages that could not be installed, as one alert for
+ * every Workspace (`docs/language-servers.md`): a package is DevHub's,
+ * installed once for all of them.
+ *
+ * It goes when every server that wanted a package has it, or no open Workspace
+ * wants it.
  */
 
 import type { WorkspaceId } from "../../model/ids.js";
@@ -18,20 +19,18 @@ const KEY = "language-server-packages";
 
 interface FailedPackagesPorts {
 	readonly notices: Pick<Notices, "standing">;
-	/** Every host told its servers again, so a failed install is tried again (`ExtensionHosts.serversAgain`). */
 	installAgain(): Promise<void>;
 }
 
 export class FailedPackages {
 	readonly #ports: FailedPackagesPorts;
-	/** What each Workspace's servers wait for in vain, by the Workspace. */
 	readonly #failed = new Map<WorkspaceId, readonly SettingsProblem[]>();
 
 	constructor(ports: FailedPackagesPorts) {
 		this.#ports = ports;
 	}
 
-	/** The packages `workspace`'s servers could not have; none takes them back. */
+	/** None takes back what was said of `workspace`. */
 	of(workspace: WorkspaceId, problems: readonly SettingsProblem[]): void {
 		if (problems.length === 0) {
 			if (!this.#failed.delete(workspace)) return;

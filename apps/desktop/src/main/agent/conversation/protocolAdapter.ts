@@ -45,7 +45,6 @@ import type {
 } from "../../../model/conversation.js";
 import type { GoalRequest } from "../../../model/goal.js";
 
-/** A request, as the CLI's protocol has it. */
 export interface ProtocolCall {
 	readonly method: string;
 	readonly params: unknown;
@@ -53,11 +52,9 @@ export interface ProtocolCall {
 
 export type ConversationCommand =
 	/**
-	 * A user message: a person's words, an injection, the message DevHub
-	 * sends for the person once a usage limit reset, or a slash command typed
-	 * as text. Written while a turn runs, it is taken into that turn (Codex's
-	 * `turn/steer`, Claude's message queued for the turn's next step); written
-	 * while none runs, it starts one.
+	 * Written while a turn runs, it is taken into that turn (Codex's `turn/steer`,
+	 * Claude's message queued for the turn's next step); written while none runs,
+	 * it starts one.
 	 */
 	| (MessageWords & {
 			readonly kind: "send";
@@ -80,10 +77,9 @@ export type ConversationCommand =
 	 */
 	| { readonly kind: "stop-task"; readonly task: string }
 	/**
-	 * Move work the turn is waiting on to the background
-	 * (`Transcript.foregroundTasks`): that of one call, or, with no call, all
-	 * of it — Ctrl+B in Claude Code's own terminal. The call returns at once
-	 * and the turn goes on; a CLI that refuses says so in a notice.
+	 * Move what the turn waits on (`Transcript.foregroundTasks`) to the
+	 * background: the work of one call, or, with none named, all of it. A CLI that
+	 * refuses says so in a notice.
 	 */
 	| { readonly kind: "background"; readonly call: EntryId | undefined }
 	| {
@@ -99,9 +95,7 @@ export type ConversationCommand =
 	 */
 	| { readonly kind: "mcp"; readonly request: McpRequest }
 	/**
-	 * Ask the CLI to set, pause, resume or clear the Agent's goal
-	 * (`model/goal.ts`), only as `SessionFacts.goals` allows. Written at once,
-	 * whatever the turn is doing; what the CLI makes of it arrives as
+	 * Only as `SessionFacts.goals` allows. What the CLI makes of it arrives as
 	 * `Transcript.goal`, a refusal as a notice.
 	 */
 	| { readonly kind: "goal"; readonly request: GoalRequest }
@@ -139,9 +133,9 @@ export type RewindPlan =
 	| { readonly kind: "write"; readonly lines: readonly string[] }
 	| {
 			readonly kind: "restart";
-			/** The arguments that pick the session the CLI starts on (`withSession`); none, a new one. */
+			/** What `withSession` puts in the CLI's argv: none, for a new session. */
 			readonly session: readonly string[];
-			/** The lines, one at least, the host puts in the journal between the two CLIs. */
+			/** One line at least. */
 			readonly mark: readonly string[];
 	  };
 
@@ -166,18 +160,15 @@ export interface ProtocolAdapter {
 	readonly fold: TranscriptFold;
 	/** The lines to write right after the CLI starts (the handshake). Not for a replay: those are in `in.log`. */
 	opening(): readonly string[];
-	/** The lines that carry `command`. Changes nothing until they come back through `sent`. */
 	encode(command: ConversationCommand): readonly string[];
 	/**
 	 * A setting chosen: one of `SessionFacts[which].choices`.
 	 *
-	 * The one call that may change what the adapter holds without a line
-	 * coming back through `sent`, because a protocol may carry settings on the
-	 * next turn rather than set them (Codex): the choice is held, and its
-	 * session event is in the step. A protocol that does set them (Claude)
-	 * returns the lines that do as `replies`; the caller writes them and hands
-	 * them back through `sent`, like every other line, and the setting changes
-	 * when the CLI says it has.
+	 * The one call that may change what the adapter holds without a line coming
+	 * back through `sent`, because a protocol may carry settings on the next turn
+	 * rather than set them (Codex): the choice is held, and its session event is
+	 * in the step. A protocol that does set them (Claude) returns the lines that
+	 * do as `replies`.
 	 */
 	configure(which: SettingName, id: string): AdapterStep;
 	/**
@@ -192,26 +183,21 @@ export interface ProtocolAdapter {
 	rewind(message: EntryId): RewindPlan;
 	/**
 	 * How to go on with another session of the CLI instead of this one
-	 * (`/resume`), the way a restart is carried out: the CLI started again on
-	 * that session (Claude's `--resume`, Codex's handshake `thread/resume`),
-	 * so that no process holds on to the session left.
-	 * `history` is the session's past as `devhub_history` lines, for a protocol
-	 * whose CLI prints none of it (`sessionHistory`); a protocol that is handed
-	 * its past takes none. Changes nothing, like `encode`. The adapter emits
+	 * (`/resume`), the way a restart is carried out: the CLI started again on that
+	 * session, so that no process holds on to the session left. `history`: the
+	 * session's past, for a protocol whose CLI prints none of it
+	 * (`sessionHistory`). Changes nothing, like `encode`. The adapter emits
 	 * `session-switched` once the CLI has the other session, followed by that
-	 * session's past, and holds the turn `rewinding` in between. Throws while
-	 * a turn runs or a request is open.
+	 * session's past, and holds the turn `rewinding` in between. Throws while a
+	 * turn runs or a request is open.
 	 */
 	resumeSession(session: SessionId, history: readonly string[]): RewindPlan;
 	/**
-	 * How to stop the CLI and start it again on the session it is on
-	 * (Restart session): always the CLI started again by its host, on that
-	 * session — none yet, a new one — with `RESTART_MARK` between the two, so
-	 * that the new CLI connects afresh to what it is configured with (its MCP
-	 * servers, its plugins, its own new version). Changes nothing, like
-	 * `encode`. Taken whatever the conversation is doing: once the mark is
-	 * read the adapter emits `restarted` and the restart's notice (`NOTICE_WORDS.restarted`), and holds
-	 * the turn `rewinding` until the new CLI is ready.
+	 * How to stop the CLI and start it again on the session it is on (Restart
+	 * session): none yet, a new one. Changes nothing, like `encode`. Taken
+	 * whatever the conversation is doing: once `RESTART_MARK` is read the adapter
+	 * emits `restarted` and the restart's notice (`NOTICE_WORDS.restarted`), and
+	 * holds the turn `rewinding` until the new CLI is ready.
 	 */
 	restart(): RewindPlan & { readonly kind: "restart" };
 	/**
@@ -224,7 +210,6 @@ export interface ProtocolAdapter {
 	 * own time for the line if it gave one, else this, else none.
 	 */
 	sent(line: string, at?: number): AdapterStep;
-	/** A line the CLI printed on stdout. */
 	received(line: string, at?: number): AdapterStep;
 }
 
@@ -247,11 +232,18 @@ export class ProtocolMismatch extends Error {
 		this.name = "ProtocolMismatch";
 	}
 
-	/** Why a request failed whose answer this is of. */
 	get asRefusal(): string {
 		return `an answer DevHub cannot read (${this.message})`;
 	}
 }
+
+/** What is said once of something `program` sent that DevHub has no use for as it is, and went on without. */
+export const readPast = (
+	program: string,
+	path: Place,
+	expected: string,
+): string =>
+	`${program} sent something DevHub does not know at \`${path}\` (expected ${expected}); DevHub read past it.`;
 
 /**
  * A command this adapter has no line for: the conversation refuses it by what

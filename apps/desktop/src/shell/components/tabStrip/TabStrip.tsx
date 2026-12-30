@@ -1,19 +1,15 @@
 /**
- * The tab strip (`docs/design-language.md`, "Tab strip and tab"): the one
- * strip for everything that has tabs: a Workspace's layout tree
- * (`shell/pane/PaneApp.tsx`), whose tabs the Editor's are. To the pointer as VS Code's: a press goes to
- * the tab, the middle button or the close button (shown on the current
- * tab and under the pointer; a dot in its place when the tab holds
- * something modified) closes it, a drag along the strip moves it (a line
- * where it would go), and a double-click on the strip's empty part makes a
- * new tab. None of it takes the focus from what the tabs show.
+ * The tab strip (`docs/design-language.md`, "Tab strip and tab"): the one strip
+ * for everything that has tabs. The middle button closes a tab too, and a
+ * double-click on the strip's empty part makes a new one. None of it takes the
+ * focus from what the tabs show.
  *
  * What each gesture does is its owner's: the strip only says which tab.
  */
 
 import { UNSAVED } from "../../../model/editorSession";
 import { IconButton } from "../IconButton";
-import { followDrag } from "../../window/pointerDrag";
+import { followDrag, takesHold } from "../../window/pointerDrag";
 import { placeInGap } from "../../../model/workspaceOrder";
 import type { PageMark } from "../../pageMarks";
 import { useInnerWidth } from "../../onResize";
@@ -39,7 +35,6 @@ import { STANDING_TAB } from "./standingTab";
 import { countedWords } from "../../../model/amounts";
 
 export interface StripTab extends PageMark {
-  /** Its identity across renders. */
   readonly key: string;
   readonly icon: ReactNode;
   readonly label: string;
@@ -56,9 +51,8 @@ export interface StripTab extends PageMark {
     readonly label?: string;
   }[];
   readonly current: boolean;
-  /** Its tooltip. */
   readonly title: string;
-  /** Its close button's words; without them the tab has no close button. */
+  /** Without them the tab has no close button. */
   readonly close?: {
     readonly label: string;
     readonly title: string;
@@ -69,77 +63,70 @@ export interface StripTab extends PageMark {
    */
   readonly locked?: string;
   /**
-   * Its terminals take what is typed in any one of them: its mark, and
-   * the sentence the mark says. Drawn before the tab's close or lock.
+   * Its terminals take what is typed in any one of them: its mark, and the
+   * sentence the mark says.
    */
   readonly broadcast?: { readonly label: string; readonly glyph: ReactNode };
   /**
-   * What an Agent in it is doing, where that is to be seen (it works, it
-   * asks, it failed, it finished unseen): the Sidebar's mark for it
-   * (`StatusMark`) in the icon's place, so a state never changes what
-   * the tab measures. `word` is the state's, as its row says it; `whose`
-   * is the Agent's name, said with it.
+   * What an Agent in it is doing, where that is to be seen (it works, it asks,
+   * it failed, it finished unseen), in the icon's place. `whose` is the Agent's
+   * name.
    */
   readonly state?: SaidStatus & { readonly whose: string };
   /**
-   * An Agent is acting on it: a line in the Agent's colour (`colour`, a
-   * colour token's value) along its foot, with these words.
+   * An Agent is acting on it: the Agent's colour (a colour token's value), and
+   * the words for a reader.
    */
   readonly touched?: { readonly label: string; readonly colour: string };
 }
 
 /**
- * Which tabs stay when `dropped` of them leave for want of room: the ones
- * furthest from the current tab leave first (of two as far, the later), and
- * the current one never does.
+ * Which tabs stay when `dropped` of them leave for want of room
+ * (`docs/design-language.md`, "Tab strip and tab"): of two as far from the
+ * current one, the later leaves first.
  */
 export function kept(
   count: number,
   current: number,
   dropped: number,
 ): ReadonlySet<number> {
-  const leaving = Array.from({ length: count }, (_, index) => index)
+  const every = Array.from({ length: count }, (_, index) => index);
+  const leaving = every
     .filter((index) => index !== current)
     .sort((a, b) => Math.abs(b - current) - Math.abs(a - current) || b - a)
     .slice(0, dropped);
-  return new Set(
-    Array.from({ length: count }, (_, index) => index).filter(
-      (index) => !leaving.includes(index),
-    ),
-  );
+  return new Set(every.filter((index) => !leaving.includes(index)));
 }
 
 export interface TabStripProps {
   readonly tabs: readonly StripTab[];
-  /** What the tabs are, for a reader (`aria-label`). */
   readonly label: string;
   readonly style?: CSSProperties;
   readonly onSelect: (index: number) => void;
   readonly onClose?: (index: number) => void;
-  /** Move tab `from` to index `to`. */
   readonly onMove?: (from: number, to: number) => void;
   readonly onNew?: () => void;
-  /** A right-click on a tab, where it was pressed: its menu. */
   readonly onMenu?: (index: number, at: Point) => void;
-  /**
-   * How many times a locked tab refused a key or a press: each new
-   * count emphasises the lock marks for a moment.
-   */
+  /** How many times a locked tab refused a key or a press. */
   readonly lockRefused?: number;
   /**
-   * Where a pane being dragged would land on the strip: the tab of that
-   * index (the whole tab shows the drop mark), or the strip's end (a tab
-   * of its own).
+   * Where a pane being dragged would land: the tab of that index, or the
+   * strip's end (a tab of its own).
    */
-  readonly paneDrop?: number | "end" | undefined;
+  readonly paneDrop?:
+    | { readonly kind: "tab"; readonly index: number }
+    | { readonly kind: "end" }
+    | undefined;
   /**
    * A tab dragged out of the strip (below it): where the pointer is, each
-   * move; undefined when it is back on the strip, which is the reorder's.
+   * move, and whether Shift is held; undefined when it is back on the strip,
+   * which is the reorder's.
    */
-  readonly onDragOut?: (from: number, at: Point | undefined) => void;
-  /** It was let go out of the strip. */
+  readonly onDragOut?: (
+    from: number,
+    at: (Point & Pick<PointerEvent, "shiftKey">) | undefined,
+  ) => void;
   readonly onDropOut?: (from: number) => void;
-  /** The count of the tabs that left for want of room was pressed: the picker on the tabs. */
   readonly onOverflow?: () => void;
 }
 
@@ -182,9 +169,8 @@ export function TabStrip({
   onOverflow,
 }: TabStripProps) {
   const [drag, setDrag] = useState<TabDrag | undefined>(undefined);
-  // A tab that closes fades in its place and then the ones after it glide
-  // over it; one that opens arrives in its place. A strip that is as long
-  // as before lost no tab: one whose key changed is the same tab.
+  // A strip that is as long as before lost no tab: one whose key changed is the
+  // same tab.
   const strip = useRef<HTMLDivElement>(null);
   const count = useRef(tabs.length);
   const closed = tabs.length < count.current;
@@ -207,10 +193,6 @@ export function TabStrip({
     drawn.map((one) => one.item.key).join("\u0000"),
     { arrival: "scale" },
   );
-  // Overflow: once the tabs are as narrow as they go, the ones furthest
-  // from the current leave into a count at the strip's end, one more each
-  // time the row still does not fit; measured again when the tabs or the
-  // strip's width change.
   const width = useInnerWidth(strip);
   const current = tabs.findIndex((tab) => tab.current);
   const dropped = useDropped(
@@ -223,7 +205,7 @@ export function TabStrip({
     event: ReactPointerEvent<HTMLDivElement>,
     from: number,
   ) => {
-    if (event.button !== 0 || onMove === undefined) return;
+    if (!takesHold(event) || onMove === undefined) return;
     const tab = event.currentTarget;
     const strip = tab.parentElement;
     if (!strip) return;
@@ -243,7 +225,11 @@ export function TabStrip({
         out = true;
         slot = undefined;
         setDrag({ from, slot: from });
-        onDragOut?.(from, { x: e.clientX, y: e.clientY });
+        onDragOut?.(from, {
+          x: e.clientX,
+          y: e.clientY,
+          shiftKey: e.shiftKey,
+        });
         return;
       }
       if (out) {
@@ -278,7 +264,7 @@ export function TabStrip({
       ref={strip}
       className="devhub-tabs"
       role="tablist"
-      data-pane-drop={paneDrop === "end" ? "" : undefined}
+      data-pane-drop={paneDrop?.kind === "end" ? "" : undefined}
       aria-label={label}
       style={style}
       onMouseDown={keepFocus}
@@ -300,6 +286,7 @@ export function TabStrip({
                 ? "after"
                 : undefined;
         const close = tab.close;
+        const ownName = tab.label.slice(tab.lead ?? 0);
         if (!leaving && !staying.has(index)) return null;
         return (
           <div
@@ -326,7 +313,11 @@ export function TabStrip({
             }
             data-dragged={drag?.from === index ? "" : undefined}
             data-drop={drop}
-            data-pane-drop={paneDrop === index ? "" : undefined}
+            data-pane-drop={
+              paneDrop?.kind === "tab" && paneDrop.index === index
+                ? ""
+                : undefined
+            }
             onPointerDown={(event) => {
               startDrag(event, index);
             }}
@@ -360,11 +351,9 @@ export function TabStrip({
                 <CutLead text={tab.label.slice(0, tab.lead)} />
               )}
               {tab.file === true ? (
-                <CutName name={tab.label.slice(tab.lead ?? 0)} />
+                <CutName name={ownName} />
               ) : (
-                <span className="devhub-tab-tell">
-                  {tab.label.slice(tab.lead ?? 0)}
-                </span>
+                <span className="devhub-tab-tell">{ownName}</span>
               )}
             </span>
             {(tab.details ?? []).map((detail, at) => (
@@ -376,6 +365,9 @@ export function TabStrip({
                 {detail.text}
               </span>
             ))}
+            {tab.badge === undefined ? null : (
+              <span className="mac-badge devhub-tab-badge">{tab.badge}</span>
+            )}
             {tab.broadcast === undefined ? null : (
               <span
                 className="devhub-tab-broadcast"
@@ -420,7 +412,6 @@ export function TabStrip({
         );
       })}
       {onNew === undefined ? null : (
-        // New tab, directly after the last tab.
         <IconButton
           className="devhub-tabs-new"
           label="新しいタブ"

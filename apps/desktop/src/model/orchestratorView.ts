@@ -2,41 +2,31 @@
  * What the Orchestrator screen's left pane shows, as part of a place in Back
  * and Forward.
  *
- * The Orchestrator row is one selection, but the pane on it is a small stack
- * of its own — the plan's diagram, a task's full page pushed over it, or
- * the Terminal tab beside them — and opening one is going somewhere, the
- * way following a link is. So a history entry on the Orchestrator row is
- * the selection *and* this view (`AppModel`), and Back from a task's page
- * is the diagram it was opened from. A node's popover over the diagram is
- * in the entry, as its state, but not in the place (`placeView`).
+ * The Orchestrator row is one selection, but opening something in its pane is
+ * going somewhere, the way following a link is: so a history entry on the row
+ * is the selection *and* this view (`AppModel`).
  *
- * Only identity is here: which task, or the Terminal tab. How the place
- * looked —
- * the page's scroll, the tab — is per entry and kept by
- * the page (`shell/agents/orchestratorHistory.ts`), as a browser keeps scroll
- * per entry rather than in the URL.
+ * Only identity is here. How the place looked is per entry
+ * (`NavigationHistory`) and kept by the page
+ * (`shell/agents/orchestratorHistory.ts`).
  *
  * Pure: no DOM, no Node.
  */
 import { isRecord } from "./record.js";
-import { type TaskId, isNumbered, taskId } from "./orchestrationIds.js";
-import { isNodeText, type NodeText } from "./plan.js";
+import { type TaskId, readId } from "./ids.js";
+import { type NodeRef, nodeKey, readNodeRef } from "./plan.js";
 
 export type OrchestratorView =
-  /**
-   * The グラフ tab: the plan drawn as a diagram, with a node's popover open
-   * over it (`popover`: its ref, `t12` or `g3`) or none.
-   */
-  | { readonly kind: "graph"; readonly popover?: NodeText }
+  /** The グラフ tab. `popover`: the node whose popover is open over it. */
+  | { readonly kind: "graph"; readonly popover?: NodeRef }
   /** A task's full page, over the diagram (開く, a `devhub:` link). */
   | { readonly kind: "task"; readonly id: TaskId };
 
 export const GRAPH_VIEW: OrchestratorView = { kind: "graph" };
 
-/** The ref of the node whose popover is open over the diagram. */
 export function popoverOf(
   view: OrchestratorView | undefined,
-): NodeText | undefined {
+): NodeRef | undefined {
   return view?.kind === "graph" ? view.popover : undefined;
 }
 
@@ -46,26 +36,22 @@ export function sameOrchestratorView(
 ): boolean {
   switch (left.kind) {
     case "graph":
-      return right.kind === "graph" && right.popover === left.popover;
+      return (
+        right.kind === "graph" &&
+        (left.popover && nodeKey(left.popover)) ===
+          (right.popover && nodeKey(right.popover))
+      );
     case "task":
       return right.kind === "task" && right.id === left.id;
   }
 }
 
-/**
- * The page under a view pushed over one: the diagram under a task's page
- * and under a popover. A page under (the diagram, the Terminal and Editor
- * tabs) is its own parent.
- */
+/** The page under a view: the diagram under a task's page and under a popover, itself under any other. */
 export function parentView(view: OrchestratorView): OrchestratorView {
   return view.kind === "task" ? GRAPH_VIEW : placeView(view);
 }
 
-/**
- * The same page, whatever is open over it: the diagram with or without a
- * popover is one page. What an "up to the page" is Back to
- * (`AppModel.leaveOrchestratorView`).
- */
+/** The same page, whatever is open over it: what an "up to the page" is Back to. */
 export function samePage(
   left: OrchestratorView,
   right: OrchestratorView,
@@ -74,26 +60,18 @@ export function samePage(
 }
 
 /**
- * The view as a place in Back and Forward: what makes two entries the same
- * place (`samePlace`). A node's popover over the diagram is not part of it —
- * it is the state of the entry, kept with it as a browser keeps an entry's
- * scroll (`NavigationHistory.keep`). So opening, moving or closing one
- * writes the entry on screen and is never a visit that cuts Forward off,
- * and Back and Forward bring the entry back
- * with the popover it was left with.
+ * The view as a place in Back and Forward: a popover is how an entry was left,
+ * not a place.
  */
 export function placeView(view: OrchestratorView): OrchestratorView {
-  return view.kind === "graph" && view.popover !== undefined
-    ? GRAPH_VIEW
-    : view;
+  return popoverOf(view) === undefined ? view : GRAPH_VIEW;
 }
 
-/** A node's popover over the diagram, as a view. */
-export function popoverView(ref: NodeText | undefined): OrchestratorView {
+export function popoverView(ref: NodeRef | undefined): OrchestratorView {
   return ref === undefined ? GRAPH_VIEW : { kind: "graph", popover: ref };
 }
 
-/** A page's word for a view, checked; anything else is nothing. */
+/** Anything else than a view is nothing. */
 export function orchestratorPlace(
   value: unknown,
 ): OrchestratorView | undefined {
@@ -101,13 +79,11 @@ export function orchestratorPlace(
   const view = value as Record<string, unknown>;
   switch (view["kind"]) {
     case "graph":
-      return typeof view["popover"] === "string" && isNodeText(view["popover"])
-        ? { kind: "graph", popover: view["popover"] }
-        : GRAPH_VIEW;
-    case "task":
-      return isNumbered(view["id"])
-        ? { kind: "task", id: taskId(view["id"]) }
-        : undefined;
+      return popoverView(readNodeRef(view["popover"]));
+    case "task": {
+      const id = readId<TaskId>(view["id"]);
+      return id === undefined ? undefined : { kind: "task", id };
+    }
     default:
       return undefined;
   }

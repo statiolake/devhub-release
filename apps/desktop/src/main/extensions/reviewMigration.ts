@@ -1,24 +1,7 @@
 /**
- * The in-tree Review tab's `<userData>/review.json`, converted once into
- * the Review extension's Workspace storage (`docs/review.md`, "A review
- * kept by an earlier DevHub"). A loader's work: nothing after it reads the
- * old shape.
- *
- * - Each entry (`<machine>\n<folder>`, its machine `local` or `ssh:<host>`)
- *   becomes the extension's `ReviewState` v1 under `review` at the same
- *   Workspace's `workspaceKey`, and its viewed marks, per diff, a
- *   `ReviewImport` under `REVIEW_IMPORT_KEY`: what the extension's machine
- *   part hands to its core's import on that machine, where the snapshot
- *   blobs are (`refs/devhub-review/<id>` keeps them from `git gc`).
- * - The extension empties the import's `diffs` once its core has them.
- *   `settleReviewImports` then deletes the ref on that machine and the key:
- *   level-triggered, at startup and on each write of the key, so a crash or
- *   an unreachable host between leaves it to the next time.
- * - What cannot be taken (a malformed entry, comment or mark, an entry for
- *   a Workspace the extension already keeps a state for) is dropped and said
- *   with its content, in the log, and in one startup notice. `review.json`
- *   is deleted once every entry is written or dropped; a write that fails
- *   keeps it, to be converted again at the next start.
+ * The in-tree Review tab's `<userData>/review.json`, converted once into the
+ * Review extension's Workspace storage (`docs/review.md`, "A review kept by an
+ * earlier DevHub"). A loader's work: nothing after it reads the old shape.
  */
 
 import { REVIEW_EXTENSION } from "../../model/reviewExtension.js";
@@ -50,7 +33,6 @@ import { isAbsolutePath } from "../../model/pathNames.js";
 
 /** The extension's state key (its `STATE_KEY`). */
 export const REVIEW_STATE_KEY = "review";
-/** What DevHub hands the extension to import: `ReviewImport`. */
 export const REVIEW_IMPORT_KEY = "devhub-import";
 
 /** The extension's scope (`Scope` in its `protocol.ts`). */
@@ -100,7 +82,6 @@ export interface ReviewMigrationPorts {
 		folder: string,
 		args: readonly string[],
 	): Promise<string>;
-	/** One line for the log, loudly. */
 	log(line: string): void;
 	/** Once, for the person: what was dropped or could not be done. */
 	said(what: FileSaid): void;
@@ -117,12 +98,10 @@ const isReviewRef = (ref: string): boolean =>
 	ref.length === REVIEW_REFS.length + REVIEW_REF_ID &&
 	/^[0-9a-f]+$/u.test(ref.slice(REVIEW_REFS.length));
 
-/** The ref the Review tab kept a folder's snapshots under. */
 export function reviewSnapshotRef(entryKey: string): string {
 	return `${REVIEW_REFS}${sha256Hex(entryKey, REVIEW_REF_ID)}`;
 }
 
-/** `review.json`'s key as the storage's `workspaceKey`. */
 function storageKeyOf(entryKey: string): string {
 	const cut = entryKey.indexOf("\n");
 	const machine = entryKey.slice(0, cut);
@@ -168,8 +147,8 @@ function comment(value: unknown): Record<string, unknown> | undefined {
 }
 
 /**
- * One entry as the extension's state and import; `dropped` says each part
- * of it that could not be taken, with what it was.
+ * `dropped` says each part of the entry that could not be taken, with what it
+ * was.
  */
 export function convertReviewEntry(
 	entryKey: string,
@@ -290,10 +269,7 @@ export function convertReviewEntry(
 	};
 }
 
-/**
- * One entry into the storage, or dropped and said. Throws when a write
- * fails, so the entry stays in `review.json`.
- */
+/** Throws when a write fails, so the entry stays in `review.json`. */
 async function convertEntry(
 	ports: ReviewMigrationPorts,
 	entryKey: string,
@@ -352,16 +328,13 @@ function decodeReviews(value: unknown): Record<string, unknown> {
 	return reviews;
 }
 
-/** What becomes of a review left where it was. */
 export const MOVED_NEXT_START = "次の起動でもう一度移します。";
 
-/** Where the reviews were kept before the extension had them. */
 export const REVIEW_FILE = "review.json";
 
 /**
- * Converts `<userData>/review.json`, when there is one, and deletes it.
- * Run before the extension's parts start, so none reads the state while
- * it is written.
+ * Run before the extension's parts start, so none reads the state while it is
+ * written.
  */
 export async function convertReviewFile(
 	ports: ReviewMigrationPorts,
@@ -441,9 +414,9 @@ function parseImport(value: JsonValue): ReviewImport {
 }
 
 /**
- * Each Workspace whose import the extension has taken (`diffs` empty): its
- * snapshots' ref deleted on its machine, then the key. Only those of
- * `storageKey` when it is given. A failure is said and left for the next.
+ * Lets go of the snapshots of each Workspace whose import the extension has
+ * taken (`diffs` empty); only of `storageKey`'s when it is given. A failure is
+ * said and left for the next time.
  */
 export async function settleReviewImports(
 	ports: Pick<ReviewMigrationPorts, "storage" | "git" | "log">,

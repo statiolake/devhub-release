@@ -1,13 +1,11 @@
 /**
- * The folder a stopped Agent's session goes on in, and what of it stands in
- * the way: open in a Workspace, there, or gone and to be checked out again
- * from the one clone it was a worktree of. Read by the resume itself
- * (`devhub --tell agent resume`), once when a task's agent stops
- * (`folderObstacle`), and for the board's pills (`taskAgentObstacle`), so the
- * three cannot disagree.
+ * The folder a stopped Agent's session goes on in, and what of it stands in the
+ * way. Read by the resume itself (`devhub --tell agent resume`), once when a
+ * task's agent stops (`folderObstacle`), and for the board's pills
+ * (`taskAgentObstacle`), so the three cannot disagree.
  *
- * How a worktree is made again is `main/shell/sessionWorktree.ts`'s; the obstacles and
- * their words are `model/resumeObstacle.ts`'s.
+ * How a worktree is made again is `main/shell/sessionWorktree.ts`'s; the
+ * obstacles and their words are `model/resumeObstacle.ts`'s.
  */
 
 import type { pathKindOn } from "../shell/tellOpen.js";
@@ -31,11 +29,9 @@ import type { MachineFolder } from "../../model/machineId.js";
 
 export interface ResumeFoldersPorts {
 	readonly workspaces: TellPorts["workspaces"];
-	/** The configured profiles, by what they are called. */
 	profiles(): readonly Pick<AgentProfile, "id" | "displayName">[];
-	/** What is at `path` on `machine` now. */
 	readonly pathKind: typeof pathKindOn;
-	/** The worktree DevHub removed that `folder` was, or was in (`model/removedWorktrees.ts`). */
+	/** `folder` was it, or was in it (`model/removedWorktrees.ts`). */
 	removedWorktree(folder: MachineFolder): WorktreeOfClone | undefined;
 }
 
@@ -46,16 +42,13 @@ export class ResumeFolders {
 		this.#ports = ports;
 	}
 
-	/** The open workspace on this folder, if one is. */
 	openAt(folder: MachineFolder): TellWorkspace | undefined {
 		return workspaceAt(this.#ports.workspaces(), folder);
 	}
 
 	/**
-	 * The clones `folder` would be one of DevHub's worktrees of
-	 * (`worktreeSiblingPrefix`: `<clone>_<name>`), with the worktree's own
-	 * folder: open workspaces' repositories, and folders beside it that are
-	 * there and named like one.
+	 * With the worktree's own folder (`worktreeSiblingPrefix`): open workspaces'
+	 * repositories, and folders beside it that are there and named like one.
 	 */
 	async clonesFor(folder: MachineFolder): Promise<readonly WorktreeOfClone[]> {
 		const removed = this.#ports.removedWorktree(folder);
@@ -69,10 +62,7 @@ export class ResumeFolders {
 		return [...found].map(([clone, worktree]) => ({ clone, worktree }));
 	}
 
-	/**
-	 * The open workspaces' repositories the folder would be a worktree of, by
-	 * clone, with the worktree's folder: held in memory, nothing asked.
-	 */
+	/** Held in memory, nothing asked. */
 	#openClones({ machine, root }: MachineFolder): Map<string, string> {
 		const found = new Map<string, string>();
 		for (const workspace of this.#ports.workspaces()) {
@@ -85,22 +75,15 @@ export class ResumeFolders {
 	}
 
 	/**
-	 * What stands in the way of resuming a task's stopped agent, from its
-	 * record and what main holds in memory, never the filesystem or a CLI's
-	 * store: where it ran, its CLI, its profile, whether its CLI was found no
-	 * longer to keep the session (`sessionGone`) and what its folder was
-	 * found to be (`folderGone`) — each asked when it stopped and again when
-	 * its resume is asked for, which writes the record. A folder found gone
-	 * counts the clones known now too (an open workspace of one, a worktree
-	 * DevHub removed), so opening the clone is seen at once. Undefined:
-	 * nothing known is in the way. The checks `agent resume %T` makes before
-	 * it opens anything, as one answer: the board reads it for each stopped
-	 * agent (`TaskAgentWire.obstacle`), so a pill offers no resume known to
-	 * be refused.
+	 * From its record and what main holds in memory. A folder found gone counts
+	 * the clones known now too (an open workspace of one, a worktree DevHub
+	 * removed), so opening the clone is seen at once. Undefined: nothing known is
+	 * in the way.
 	 */
 	taskAgentObstacle(agent: TaskAgent): ResumeObstacle | undefined {
-		const { run, obstacle } = recordedRun(agent);
-		if (run === undefined) return obstacle;
+		const recorded = recordedRun(agent);
+		if (recorded.kind === "refused") return recorded.refusal;
+		const run = recorded.value;
 		const { session, machine } = run;
 		const profile = this.#ports
 			.profiles()
@@ -130,11 +113,9 @@ export class ResumeFolders {
 	}
 
 	/**
-	 * What `folder` is for a stopped task agent to go on in,
-	 * asked of the filesystem once, when it stops (`TaskAgent.folderGone`):
-	 * a file, or gone with no one clone to make it again; undefined when it
-	 * serves (open, there, or made again from the one clone). The checks of
-	 * the resume (`cli/tell/verbs/agentResume.ts`, `workPlace`), without `--workspace`.
+	 * Asked of the filesystem once, when it stops (`TaskAgent.folderGone`).
+	 * Undefined when it serves (open, there, or made again from the one clone).
+	 * The checks of the resume (`workPlace`), without `--workspace`.
 	 */
 	async folderObstacle(
 		folder: MachineFolder,

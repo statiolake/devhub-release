@@ -1,47 +1,13 @@
 /**
- * The extension hosts in DevHub's own Electron: what vitest cannot hold,
- * because it needs a utility process and `MessageChannelMain`.
- *
- * - The order of a port's last messages and its close (`docs/extensions.md`, "The duplex stream"): the
- *   messages posted on a `MessagePortMain` just before its `close()` reach
- *   the other end before its `close` event — with both ends in main, with
- *   the far end in a utility process that starts it late, and with the far
- *   end transferred only after its peer closed.
- * - The mesh of a Workspace on this machine with the real UI host
- *   (`electronUiHost`, the bundle `--ui` as a utility process) and a real
- *   machine+toolchain host (`LocalRuntime`'s Node and `spawnStream`): a
- *   message through every pair; the UI host killed and started again, with
- *   the Workspace's host and the page's ends made again.
- * - A part in that host: forked by the host on Electron's Node with
- *   `ELECTRON_RUN_AS_NODE` for itself alone, under `--permission`, given
- *   `@devhub/api` by the resolve hook, its log reaching the broker.
- * - The UI part runner (`main/extensions/uiRunner.ts`): a `ui` part in
- *   a Worker of the sandboxed renderer answering a call on its port;
- *   `fetch` (its own origin and the network) and `require` failing in it;
- *   WebAssembly from bytes; a hung Worker and a throwing one terminated
- *   alone and said to the broker before the port closes; a stopped one;
- *   the runner's renderer crashed and made again; and through the real UI
- *   host, a `ui` part activated by the page's event, and again after the
- *   UI host was made again.
- * - an extension's page alone in a document (`page.html`, drawn as the
- *   window's document draws a page page, built by
- *   `build-page-host-page.mjs`), its `ui` part in the runner through the real
- *   UI host drawing a side-by-side `diffView` with the Editor's Monaco, in
- *   the Editor's theme, its thread in a view zone in the UI font; and, on a
- *   broker of the test's own, a `codeView` and an inline `diffView`: the
- *   composer, a copy without numbers, the view's read-only keys and its
- *   `/` line.
- * - a web frame in that page, served by a machine part from its
- *   folder (`frames.serve`) through main's `devhub-frame:` handler: the
- *   theme's variables, messages both ways, `<CR>` into it and `<Esc><Esc>`
- *   out of it, and no network (a local server never reached by
- *   its fetch, image, beacon or navigation), no other frame's files, no
- *   parent document, no WebRTC.
+ * The extension hosts in DevHub's own Electron: what vitest cannot hold, because it needs a utility
+ * process, `MessageChannelMain`, a sandboxed renderer or a web frame. `docs/extensions.md` says
+ * what is held here ("Checked on Electron", "Checked in Electron").
  */
 
 import { pressing } from "../harness/onScreen.mjs";
 import { ownMain, runMain, suite } from "../harness/suite.mjs";
 import { sendKey, sendMouse, heldFor } from "../harness/input.mjs";
+import { listenOnLoopback } from "../../src/main/loopback.ts";
 import { until as untilTrue } from "../../src/model/waiting.testKit.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -65,7 +31,6 @@ const {
   webContents,
 } = require("electron");
 
-/** The fake language server the hosts here start. */
 const fake = new URL(
   "../../src/extensionHost/lsp/fixtures/fakeServer.mjs",
   import.meta.url,
@@ -80,6 +45,7 @@ const {
   electronUiHost,
   hostProgramOn,
   HOST_DIRECTORY,
+  installExtensionHostIpc,
 } = await import(new URL("main/extensionHosts/electron.js", OUT).href);
 const { LocalRuntime } = await import(
   new URL("main/runtime/local.js", OUT).href
@@ -87,9 +53,9 @@ const { LocalRuntime } = await import(
 const { establishChildEnvironment } = await import(
   new URL("main/shell/loginEnvironment.js", OUT).href
 );
-// As the app's start does, before anything starts a program: this process's own.
+// As the app's start does, before anything starts a program.
 establishChildEnvironment({ kind: "disabled" });
-const { RpcPeer, channelOfPort } = await import(
+const { EXTENSION_HOST_PORT_MESSAGE, RpcPeer, channelOfPort } = await import(
   new URL("ipc/extensionHost.js", OUT).href
 );
 const { buildExtensionHost } = await import(
@@ -104,9 +70,6 @@ const { buildFrameParts } = await import(
 const { UiRunner, electronRunnerPage, uiPartStart } = await import(
   new URL("main/extensions/uiRunner.js", OUT).href
 );
-const { installExtensionHostIpc } = await import(
-  new URL("main/extensionHosts/electron.js", OUT).href
-);
 const { registerShellPageProtocol, SHELL_ORIGIN } = await import(
   new URL("main/shell/shellPageProtocol.js", OUT).href
 );
@@ -118,10 +81,6 @@ const { RegionInstance } = await import(
   new URL("main/shell/regionInstances.js", OUT).href
 );
 
-/**
- * The window's regions, as main keeps them (`RegionInstances`): each
- * instance the page names is w1's, made once and kept while the page lives.
- */
 function regionsIn(win) {
   const made = new Map();
   return (id, kind) => {
@@ -141,8 +100,8 @@ const { FRAME_SCHEME_PRIVILEGES, installWebFrames } = await import(
 const { sendLinksToTheBrowser } = await import(
   new URL("main/shell/externalLinks.js", OUT).href
 );
-const { EXTENSION_HOST_PORT_MESSAGE } = await import(
-  new URL("ipc/extensionHost.js", OUT).href
+const { EXTENSION_API_VERSION } = await import(
+  new URL("model/extensions/apiMembers.js", OUT).href
 );
 const { editorTheme } = await import(
   new URL("model/themes/monacoTheme.js", OUT).href
@@ -151,7 +110,7 @@ const { DEVHUB_THEMES } = await import(
   new URL("model/themes/devhubThemes.js", OUT).href
 );
 
-// The frames' scheme too (`main.ts` registers both).
+// `main.ts` registers the frames' scheme too.
 const scratch = ownMain({ schemes: [FRAME_SCHEME_PRIVILEGES] });
 
 const { test, ended } = suite({ seconds: 60 });
@@ -159,7 +118,7 @@ const { test, ended } = suite({ seconds: 60 });
 const until = (what, check, withinMs = 30_000) =>
   untilTrue(what, check, withinMs);
 
-/** What the far end saw, in order: its messages, then "close". */
+/** Its messages in order, then "close". */
 function heard(port) {
   const seen = [];
   port.on("message", ({ data }) => seen.push(data));
@@ -167,7 +126,7 @@ function heard(port) {
   return seen;
 }
 
-/** A utility process that is handed a port, starts it after `delayMs`, and posts back what it saw. */
+/** Starts the port it is handed after `delayMs`, and posts back what it saw. */
 function lateStarter(delayMs) {
   const script = join(scratch, `late-${delayMs}.cjs`);
   writeFileSync(
@@ -195,7 +154,7 @@ function lateStarter(delayMs) {
   return { child, answer };
 }
 
-/** This machine's scratch folder as the Workspace `id`: every part of an extension runs here. */
+/** Every part of an extension runs on this machine. */
 const placeHere = (id, folder, local) => ({
   info: { id, label: id, folder, machine: { kind: "local" } },
   machine: local,
@@ -203,9 +162,8 @@ const placeHere = (id, folder, local) => ({
 });
 
 /**
- * The extensions' hosts over Electron, on `local`, with no Agent and no
- * language server of the settings; every program is trusted unless `own` says
- * otherwise: what is judged is `hosts.test.ts`'s.
+ * With no Agent and no language server of the settings; every program is
+ * trusted unless `own` says otherwise: what is judged is `hosts.test.ts`'s.
  */
 const hostsOn = (local, own) =>
   new ExtensionHosts({
@@ -225,17 +183,48 @@ const hostsOn = (local, own) =>
     ...own,
   });
 
-/** No extension of the person's own is delivered or drawn. */
+/** As main's configuration names it, with everything its `manifest` asks for approved. */
+const extensionOf = (name, directory, manifest) => ({
+  repository: `me/${name}`,
+  manifest: {
+    name,
+    version: "1.0.0",
+    apiVersion: EXTENSION_API_VERSION,
+    activation: [],
+    secrets: [],
+    settings: {},
+    ...manifest,
+  },
+  tag: "v1",
+  approved: Object.fromEntries(
+    Object.entries(manifest.parts).map(([role, part]) => [
+      role,
+      part.capabilities,
+    ]),
+  ),
+  grants: [],
+  directory,
+});
+
+const runningIn = (runner, extensions) => {
+  const named = (repository) =>
+    extensions.find((one) => one.repository === repository);
+  return {
+    config: () => ({ extensions }),
+    deliver: (repository) => Promise.resolve(named(repository).directory),
+    runUi: async (repository, port) =>
+      runner.run(await uiPartStart(named(repository)), port),
+    uiHostGone: (reason) => runner.endAll(reason),
+  };
+};
+
 const NOTHING_RUNS = {
   deliver: () => Promise.reject(new Error("not delivered here")),
   runUi: () => Promise.reject(new Error("no ui part runs here")),
   uiHostGone: () => undefined,
 };
 
-/**
- * A window for a page that draws an extension's regions (page.html), and
- * what fails in it: what the page says itself and its console's errors.
- */
+/** `failures` is what the page says itself and its console's errors. */
 function regionsPage() {
   const failures = [];
   ipcMain.removeAllListeners("side-test:failure");
@@ -254,10 +243,47 @@ function regionsPage() {
     if (event.level === "error") failures.push(event.message);
   });
   const page = (js) => win.webContents.executeJavaScript(js);
-  return { win, page, failures };
+  /** A wait that did not come true, with what the page shows instead. */
+  const showing = async (error) => {
+    throw new Error(
+      `${String(error)}: ${await page("document.body.innerText")} ${failures.join(" ")}`,
+    );
+  };
+  return { win, page, failures, showing };
 }
 
-/** The texts a page copied in this test. */
+async function neverReached() {
+  let count = 0;
+  const server = createServer((_request, response) => {
+    count += 1;
+    response.end("reached");
+  });
+  const port = await listenOnLoopback(server);
+  return { server, port, reached: () => count };
+}
+
+/**
+ * From the first character of `view` (a selector) on, the pointer's steps apart
+ * as a hand's are.
+ */
+async function dragTwoLines(win, view) {
+  const at = await win.webContents.executeJavaScript(`(() => {
+    const lines = document.querySelector("${view} .view-lines").getBoundingClientRect();
+    const row = document.querySelector("${view} .view-line").getBoundingClientRect().height;
+    return { x: lines.left + 1, y: lines.top + row / 2, right: lines.left + 300, row };
+  })()`);
+  const held = { modifiers: ["leftButtonDown"] };
+  const mouse = (type, x, y, more) =>
+    sendMouse(win.webContents, type, { x, y }, more);
+  mouse("mouseDown", at.x, at.y);
+  await sleep(50);
+  mouse("mouseMove", at.x + 40, at.y, held);
+  mouse("mouseMove", at.right, at.y + at.row, held);
+  await sleep(50);
+  mouse("mouseUp", at.right, at.y + at.row);
+  await sleep(100);
+}
+
 function clipboard() {
   const copied = [];
   ipcMain.removeHandler("side-test:clipboard");
@@ -267,7 +293,6 @@ function clipboard() {
   return copied;
 }
 
-/** DevHub's dark theme, as the pages of this test are told it. */
 function darkTheme() {
   const theme = editorTheme(
     DEVHUB_THEMES.find((one) => one.name === "DevHub Dark"),
@@ -316,11 +341,8 @@ async function main() {
     assert.deepEqual(await answer, ["before", "the close", "close"]);
   });
 
-  // --- the UI part runner ------------------------------------------
-
   const runnerDirectory = await buildUiRunner(join(scratch, "ui-runner"));
 
-  /** The runner of the extensions' ui parts, as the app makes it. */
   const uiRunner = () =>
     new UiRunner({
       open: () => electronRunnerPage(runnerDirectory),
@@ -365,24 +387,11 @@ export function deactivate() {
 }
 `,
   );
-  const uiConfig = {
-    repository: "me/ui",
-    manifest: {
-      name: "ui",
-      title: "UI",
-      version: "1.0.0",
-      apiVersion: 5,
-      activation: [],
-      command: { ex: "Ui", part: "ui", palette: [] },
-      parts: { ui: { main: "dist/ui.js", capabilities: [], servers: [] } },
-      secrets: [],
-      settings: {},
-    },
-    tag: "v1",
-    approved: { ui: [] },
-    grants: [],
-    directory: uiExtension,
-  };
+  const uiConfig = extensionOf("ui", uiExtension, {
+    title: "UI",
+    command: { ex: "Ui", part: "ui", palette: [] },
+    parts: { ui: { main: "dist/ui.js", capabilities: [], servers: [] } },
+  });
   const init = {
     extension: {
       repository: "me/ui",
@@ -394,6 +403,10 @@ export function deactivate() {
     main: join(uiExtension, "dist", "ui.js"),
     settings: {},
   };
+
+  const RUNNER_PAGE = "devhub-app://ui-runner/index.html";
+  const runnerContents = () =>
+    webContents.getAllWebContents().find((one) => one.getURL() === RUNNER_PAGE);
 
   /** The broker's end of a part's port, here in main. */
   function fakeBroker(port) {
@@ -433,13 +446,13 @@ export function deactivate() {
     const part = await startPart();
     assert.equal(await part.call("add", 2, 3), 5);
     await until("its log", () =>
-      part.seen.some((line) => line.includes("ui part up, api 5, function")),
+      part.seen.some((line) =>
+        line.includes(`ui part up, api ${EXTENSION_API_VERSION}, function`),
+      ),
     ).catch((failure) => {
       throw new Error(`${failure.message}: ${JSON.stringify(part.seen)}`);
     });
-    const contents = webContents
-      .getAllWebContents()
-      .find((one) => one.getURL() === "devhub-app://ui-runner/index.html");
+    const contents = runnerContents();
     assert.ok(contents, "the runner's page");
     const prefs = contents.getLastWebPreferences();
     assert.equal(prefs.sandbox, true);
@@ -450,24 +463,16 @@ export function deactivate() {
   });
 
   await test("fetch and require fail in a ui part; WebAssembly from bytes runs", async () => {
-    let reached = 0;
-    const server = createServer((_request, response) => {
-      reached += 1;
-      response.end("reached");
-    });
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { server, port, reached } = await neverReached();
     try {
       const part = await startPart();
       // Its own origin: only `connect-src 'none'` refuses this one.
+      assert.match(await part.call("fetch", RUNNER_PAGE), /TypeError/u);
       assert.match(
-        await part.call("fetch", "devhub-app://ui-runner/index.html"),
+        await part.call("fetch", `http://127.0.0.1:${port}/`),
         /TypeError/u,
       );
-      assert.match(
-        await part.call("fetch", `http://127.0.0.1:${server.address().port}/`),
-        /TypeError/u,
-      );
-      assert.equal(reached, 0);
+      assert.equal(reached(), 0);
       assert.deepEqual(await part.call("globals"), [
         "undefined",
         "undefined",
@@ -491,7 +496,6 @@ export function deactivate() {
       "exited: was terminated: it did not answer for 1 s",
       "close",
     ]);
-    // The other part, in the same runner, still answers.
     assert.equal(await other.call("add", 1, 1), 2);
     await other.call("throw");
     await until("the throwing part's port closed", () =>
@@ -527,10 +531,7 @@ export function deactivate() {
   await test("every Worker ends when the UI host went; a crashed runner is made again", async () => {
     const part = await startPart();
     const said = [];
-    webContents
-      .getAllWebContents()
-      .find((one) => one.getURL() === "devhub-app://ui-runner/index.html")
-      .on("console-message", (event) => said.push(event.message));
+    runnerContents().on("console-message", (event) => said.push(event.message));
     runner.endAll("the UI host exited with code 1");
     await until("the port closed", () => part.seen.includes("close"));
     await sleep(200);
@@ -546,10 +547,7 @@ export function deactivate() {
     );
 
     const doomed = await startPart();
-    webContents
-      .getAllWebContents()
-      .find((one) => one.getURL() === "devhub-app://ui-runner/index.html")
-      .forcefullyCrashRenderer();
+    runnerContents().forcefullyCrashRenderer();
     await until("the port closed with the runner", () =>
       doomed.seen.includes("close"),
     );
@@ -559,7 +557,6 @@ export function deactivate() {
     runner.dispose();
   });
 
-  /** The Editor page: an `RpcPeer` on each end, answering `host/ping`. */
   function testPage() {
     const peers = new Map();
     const states = [];
@@ -603,7 +600,6 @@ export function deactivate() {
   }
 
   const meshRunner = uiRunner();
-  /** The page's `ext/activate` of the ui part, through the real UI host. */
   async function uiPartThroughUiHost(page) {
     const ui = page.peers.get("ui").rpc;
     const { activated } = await ui.request(
@@ -618,7 +614,9 @@ export function deactivate() {
     ]);
     await until("the ui part's log line", async () => {
       const { lines } = await ui.request("ext/log", { name: "ui" });
-      return lines.some((line) => line.includes("ui part up, api 5"));
+      return lines.some((line) =>
+        line.includes(`ui part up, api ${EXTENSION_API_VERSION}`),
+      );
     });
   }
 
@@ -638,46 +636,26 @@ exports.activate = (ctx) => ctx.log.info(
 `,
     );
     const hosts = hostsOn(local, {
-      extensions: {
-        config: () => ({
-          extensions: [
-            {
-              repository: "me/sample",
-              manifest: {
-                name: "sample",
-                title: "Sample",
-                version: "1.0.0",
-                apiVersion: 5,
-                activation: ["startup"],
-                parts: {
-                  machine: {
-                    main: "dist/machine.js",
-                    capabilities: [],
-                    node: {
-                      fs: { read: [], write: [] },
-                      exec: [],
-                      worker: false,
-                      net: false,
-                    },
-                    servers: [],
-                  },
-                },
-                secrets: [],
-                settings: {},
+      extensions: runningIn(meshRunner, [
+        extensionOf("sample", extension, {
+          title: "Sample",
+          activation: ["startup"],
+          parts: {
+            machine: {
+              main: "dist/machine.js",
+              capabilities: [],
+              node: {
+                fs: { read: [], write: [] },
+                exec: [],
+                worker: false,
+                net: false,
               },
-              tag: "v1",
-              approved: { machine: [] },
-              grants: [],
-              directory: extension,
+              servers: [],
             },
-            uiConfig,
-          ],
+          },
         }),
-        deliver: () => Promise.resolve(extension),
-        runUi: async (_repository, port) =>
-          meshRunner.run(await uiPartStart(uiConfig), port),
-        uiHostGone: (reason) => meshRunner.endAll(reason),
-      },
+        uiConfig,
+      ]),
       places: () => Promise.resolve(placeHere("w1", scratch, local)),
     });
     hosts.start();
@@ -706,7 +684,6 @@ exports.activate = (ctx) => ctx.log.info(
         "page=answered",
       ]);
 
-      // The part, started by its host's `startup`.
       await until("the part's log line", async () => {
         const { lines } = await page.peers
           .get("ui")
@@ -715,16 +692,15 @@ exports.activate = (ctx) => ctx.log.info(
           .catch(() => ({ lines: [] }));
         return lines.some((line) =>
           line.includes(
-            `activated on Electron ${process.versions.electron}, ELECTRON_RUN_AS_NODE unset, permission true, api 5`,
+            `activated on Electron ${process.versions.electron}, ELECTRON_RUN_AS_NODE unset, permission true, api ${EXTENSION_API_VERSION}`,
           ),
         );
       });
 
-      // A ui part, activated by the page's event, in the runner.
       await uiPartThroughUiHost(page);
 
-      // The UI host dies: it is started again, and with it the Workspace's
-      // host (a link's ports are fixed) and the page's ends.
+      // The Workspace's host and the page's ends are made again with it: a
+      // link's ports are fixed.
       const before = page.peers.get("machine+toolchain").generation;
       assert.ok(
         signalProcess(uiHost, "SIGKILL"),
@@ -752,7 +728,6 @@ exports.activate = (ctx) => ctx.log.info(
         "host:machine+toolchain=answered",
         "page=answered",
       ]);
-      // The ui part in the runner, through the UI host made again.
       await uiPartThroughUiHost(page);
     } finally {
       hosts.dispose();
@@ -771,41 +746,28 @@ exports.activate = (ctx) => ctx.log.info(
       extensions: {
         config: () => ({
           extensions: [
-            {
-              repository: "me/ghost",
-              manifest: {
-                name: "ghost",
-                title: "Ghost",
-                version: "1.0.0",
-                apiVersion: 5,
-                activation: [],
-                parts: {
-                  ui: {
-                    main: "dist/ui.js",
-                    capabilities: [],
-                    servers: [
-                      {
-                        id: "ghost",
-                        command: ["${node}", fake, record],
-                        languages: ["*"],
-                        // Secrets the trace must not keep (its redaction rule).
-                        initializationOptions: {
-                          apiKey: "s3cret-api-key",
-                          proxy: "https://me:pw-in-url@proxy:8080",
-                        },
-                        settings: {},
+            extensionOf("ghost", scratch, {
+              title: "Ghost",
+              parts: {
+                ui: {
+                  main: "dist/ui.js",
+                  capabilities: [],
+                  servers: [
+                    {
+                      id: "ghost",
+                      command: ["${node}", fake, record],
+                      languages: ["*"],
+                      // Secrets the trace must not keep.
+                      initializationOptions: {
+                        apiKey: "s3cret-api-key",
+                        proxy: "https://me:pw-in-url@proxy:8080",
                       },
-                    ],
-                  },
+                      settings: {},
+                    },
+                  ],
                 },
-                secrets: [],
-                settings: {},
               },
-              tag: "v1",
-              approved: { ui: [] },
-              grants: [],
-              directory: scratch,
-            },
+            }),
           ],
         }),
         ...NOTHING_RUNS,
@@ -813,9 +775,9 @@ exports.activate = (ctx) => ctx.log.info(
       places: (workspace) =>
         Promise.resolve(placeHere(workspace, folders[workspace], local)),
       uiNode: () => local.nodeProgram(),
-      // What the UI host's spawn asks, judged for real: `${node}` is
-      // DevHub's own (delivered), the extension's file and the record are
-      // the person's, judged in full; anything else is refused.
+      // What the UI host's spawn asks, judged for real: `${node}` is DevHub's
+      // own (delivered), the extension's file and the record are the person's,
+      // judged in full; anything else is refused.
       programsCovered: (workspace, targets, where, delivered = []) => {
         judged.push({ workspace, targets, where, delivered });
         return Promise.resolve(
@@ -831,7 +793,6 @@ exports.activate = (ctx) => ctx.log.info(
       },
     });
     hosts.start();
-    /** A page that hears what its UI host end says, and complains of nothing. */
     const ghostPage = (trace = false) => {
       const page = testPage();
       page.heard = [];
@@ -908,8 +869,8 @@ exports.activate = (ctx) => ctx.log.info(
           "file:///home/someone/on-ssh/b.py",
         ],
       );
-      // Its workspace folder is the first Workspace's; the fake server does
-      // not take changes, so the second is its next start's.
+      // The first Workspace's folder; the fake server does not take changes, so
+      // the second is its next start's.
       assert.deepEqual(
         messages.find((m) => m.method === "initialize").params.workspaceFolders,
         [{ uri: `file://${folders.w1}`, name: "one" }],
@@ -919,9 +880,6 @@ exports.activate = (ctx) => ctx.log.info(
         .rpc.request("lsp/info", null, 30_000);
       assert.equal(instances.length, 1);
       assert.equal(instances[0].command[0], process.execPath);
-      // The trace: the page that wants it hears the conversation from the
-      // server's start, paired and summarized, with its secrets redacted;
-      // the page that does not hears nothing of it.
       const traced = () =>
         one.heard
           .filter((h) => h.method === "lsp/trace/entries")
@@ -966,7 +924,6 @@ exports.activate = (ctx) => ctx.log.info(
         two.heard.filter((h) => h.method === "lsp/trace/entries").length,
         0,
       );
-      // What the record holds is what a page reads, the same redacted.
       const { streams: kept } = await two.peers
         .get("ui")
         .rpc.request("lsp/trace/read", null, 30_000);
@@ -976,7 +933,7 @@ exports.activate = (ctx) => ctx.log.info(
           .find((stream) => stream.server === "ghost")
           .entries.some((e) => e.seq === asked.seq),
       );
-      // Its spawn was judged, as the UI host runs it, with no folder.
+      // Judged as the UI host runs it, with no folder.
       assert.deepEqual(
         judged.filter((one) => one.targets[0] === process.execPath),
         [
@@ -1128,10 +1085,7 @@ exports.activate = (ctx) => ctx.log.info(
         reason: `root_required: go.mod のどれも ${folder} とその上のフォルダにありません`,
       });
       assert.match(stood.get("untrusted").reason, /is not trusted/u);
-      // Nothing was spawned for the untrusted server.
       assert.equal(existsSync(untrusted), false);
-      // The Workspace's folder not trusted: no server of it runs, or is
-      // looked for, and each that would serve the document says it waits.
       folderUntrusted = "フォルダを信頼していないため";
       await hosts.trustChanged();
       await until("the servers wait", () =>
@@ -1144,7 +1098,6 @@ exports.activate = (ctx) => ctx.log.info(
       await until("main is told which", () =>
         ["missing", "untrusted"].every((name) => waits.includes(name)),
       );
-      // Trusted: each starts for the open document by itself.
       folderUntrusted = undefined;
       await hosts.trustChanged();
       await until(
@@ -1195,37 +1148,18 @@ exports.activate = (ctx) => ctx.log.info(
 }
 `,
     );
-    const reviewConfig = {
-      repository: "me/review",
-      manifest: {
-        name: "review",
-        title: "Review",
-        version: "1.0.0",
-        apiVersion: 5,
-        activation: [],
-        page: { title: "Review" },
-        parts: {
-          ui: { main: "dist/ui.js", capabilities: ["page"], servers: [] },
-        },
-        secrets: [],
-        settings: {},
+    const reviewConfig = extensionOf("review", review, {
+      title: "Review",
+      page: { title: "Review" },
+      parts: {
+        ui: { main: "dist/ui.js", capabilities: ["page"], servers: [] },
       },
-      tag: "v1",
-      approved: { ui: ["page"] },
-      grants: [],
-      directory: review,
-    };
+    });
     const theme = darkTheme();
     const sideRunner = uiRunner();
     const local = new LocalRuntime();
     const hosts = hostsOn(local, {
-      extensions: {
-        config: () => ({ extensions: [reviewConfig] }),
-        deliver: () => Promise.resolve(review),
-        runUi: async (_repository, port) =>
-          sideRunner.run(await uiPartStart(reviewConfig), port),
-        uiHostGone: (reason) => sideRunner.endAll(reason),
-      },
+      extensions: runningIn(sideRunner, [reviewConfig]),
       places: () => Promise.resolve(placeHere("w1", scratch, local)),
     });
     hosts.start();
@@ -1245,8 +1179,7 @@ exports.activate = (ctx) => ctx.log.info(
         portMessage: EXTENSION_HOST_PORT_MESSAGE,
       };
     });
-    const { win, page, failures } = regionsPage();
-    // The area's instance in the window (`RegionInstance`): one, for w1.
+    const { win, page, failures, showing } = regionsPage();
     installExtensionHostIpc(hosts, ipcMain, regionsIn(win));
     try {
       await win.loadURL(
@@ -1259,12 +1192,7 @@ exports.activate = (ctx) => ctx.log.info(
             `document.querySelectorAll(".page-host-page [data-layout='sideBySide'] .monaco-editor").length >= 2 && !!document.querySelector("[data-thread='t1']")`,
           ),
         40_000,
-      ).catch(async (error) => {
-        // What the tab shows instead says why.
-        throw new Error(
-          `${String(error)}: ${await page("document.body.innerText")} ${failures.join(" ")}`,
-        );
-      });
+      ).catch(showing);
       for (const view of ["[data-view='code']", "[data-layout='sideBySide']"]) {
         assert.equal(
           await sameColor(
@@ -1275,7 +1203,6 @@ exports.activate = (ctx) => ctx.log.info(
           true,
         );
       }
-      // The code's numbers from its range's first line, its mark in its column.
       assert.deepEqual(
         await page(
           `[...document.querySelectorAll("[data-view='code'] .line-numbers")].map((n) => n.textContent.trim()).sort()`,
@@ -1299,7 +1226,6 @@ exports.activate = (ctx) => ctx.log.info(
         ),
         true,
       );
-      // The thread in the new side, in the UI font; the mark in its column.
       assert.equal(
         await page(
           `!!document.querySelector(".modified-in-monaco-diff-editor [data-thread='t1']") && !!document.querySelector(".modified-in-monaco-diff-editor .devhub-view-mark")`,
@@ -1312,8 +1238,6 @@ exports.activate = (ctx) => ctx.log.info(
         ),
         true,
       );
-      // The sides stay aligned under the thread's zone: old line 3 and new
-      // line 3 at one height.
       const topOf = (side, line) =>
         page(
           `[...document.querySelectorAll(".${side}-in-monaco-diff-editor .line-numbers")].find((n) => n.textContent.trim() === "${line}")?.getBoundingClientRect().top`,
@@ -1321,30 +1245,15 @@ exports.activate = (ctx) => ctx.log.info(
       const oldTop = await topOf("original", 3);
       assert.equal(typeof oldTop, "number");
       assert.equal(oldTop, await topOf("modified", 3));
-      // The composer in the new side, given the keys as it came.
       await until("the composer focused", () =>
         page(
           `!!document.querySelector(".modified-in-monaco-diff-editor [data-composer='c1']") && document.activeElement?.classList.contains("devhub-view-composer-input")`,
         ),
       );
-      // A drag over the code's first two lines, then Cmd+C: the keys are the
-      // page's (taken before Monaco), the text the bridge's, no number in it.
-      const at = await page(`(() => {
-        const lines = document.querySelector("[data-view='code'] .view-lines").getBoundingClientRect();
-        const row = document.querySelector("[data-view='code'] .view-line").getBoundingClientRect().height;
-        return { x: lines.left + 1, y: lines.top + row / 2, right: lines.left + 300, row };
-      })()`);
-      const mouse = (type, x, y, modifiers = []) =>
-        sendMouse(win.webContents, type, { x, y }, { modifiers });
-      mouse("mouseDown", at.x, at.y);
-      await sleep(50);
-      mouse("mouseMove", at.x + 40, at.y, ["leftButtonDown"]);
-      mouse("mouseMove", at.right, at.y + at.row, ["leftButtonDown"]);
-      await sleep(50);
-      mouse("mouseUp", at.right, at.y + at.row);
-      await sleep(100);
-      // The Mac's <D-c>; off it the copy has no chord (Control's `c` is
-      // Vim's), and a yank is the view's copy (`viewKeys.ts`).
+      // The keys are the page's (taken before Monaco), the text the bridge's.
+      await dragTwoLines(win, "[data-view='code']");
+      // Off the Mac the copy has no chord (Control's `c` is Vim's), and a yank
+      // is the view's copy (`viewKeys.ts`).
       if (process.platform === "darwin")
         sendKey(win.webContents, "c", ["meta"]);
       else sendKey(win.webContents, "y");
@@ -1359,13 +1268,7 @@ exports.activate = (ctx) => ctx.log.info(
   });
 
   await test("a machine part's served directory in a page page's web frame: keys in and out, no network", async () => {
-    let reached = 0;
-    const server = createServer((_request, response) => {
-      reached += 1;
-      response.end("reached");
-    });
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const port = server.address().port;
+    const { server, port, reached } = await neverReached();
     const folder = join(scratch, "frame-folder");
     mkdirSync(join(folder, "vis"), { recursive: true });
     writeFileSync(join(folder, "secret.txt"), "not served");
@@ -1444,50 +1347,31 @@ window.addEventListener("load", async () => {
 }
 `,
     );
-    const visConfig = {
-      repository: "me/vis",
-      manifest: {
-        name: "vis",
-        title: "Visualizer",
-        version: "1.0.0",
-        apiVersion: 5,
-        activation: [],
-        page: { title: "Visualizer" },
-        parts: {
-          ui: { main: "dist/ui.js", capabilities: ["page"], servers: [] },
-          machine: {
-            main: "dist/machine.js",
-            capabilities: [],
-            node: {
-              fs: { read: ["${root}/vis"], write: [] },
-              exec: [],
-              worker: false,
-              net: false,
-            },
-            servers: [],
+    const visConfig = extensionOf("vis", vis, {
+      title: "Visualizer",
+      page: { title: "Visualizer" },
+      parts: {
+        ui: { main: "dist/ui.js", capabilities: ["page"], servers: [] },
+        machine: {
+          main: "dist/machine.js",
+          capabilities: [],
+          node: {
+            fs: { read: ["${root}/vis"], write: [] },
+            exec: [],
+            worker: false,
+            net: false,
           },
+          servers: [],
         },
-        secrets: [],
-        settings: {},
       },
-      tag: "v1",
-      approved: { ui: ["page"], machine: [] },
-      grants: [],
-      directory: vis,
-    };
+    });
     const visRunner = uiRunner();
     const local = new LocalRuntime();
     // The Workspace's host does not start until it is let.
     let starts = false;
     const program = hostProgramOn(local.id);
     const hosts = hostsOn(local, {
-      extensions: {
-        config: () => ({ extensions: [visConfig] }),
-        deliver: () => Promise.resolve(vis),
-        runUi: async (_repository, port) =>
-          visRunner.run(await uiPartStart(visConfig), port),
-        uiHostGone: (reason) => visRunner.endAll(reason),
-      },
+      extensions: runningIn(visRunner, [visConfig]),
       places: () => Promise.resolve(placeHere("w1", folder, local)),
       hostProgram: (place) =>
         starts
@@ -1507,8 +1391,7 @@ window.addEventListener("load", async () => {
     // The Workspace's host, as its Editor page would start it.
     const editor = testPage();
     hosts.attachPage("w1", editor);
-    const { win, page, failures } = regionsPage();
-    // The area's instance in the window (`RegionInstance`): one, for w1.
+    const { win, page, failures, showing } = regionsPage();
     installExtensionHostIpc(hosts, ipcMain, regionsIn(win));
     // DevHub's pages' own guard: a frame loads its registered token alone.
     sendLinksToTheBrowser(win.webContents);
@@ -1562,8 +1445,6 @@ window.addEventListener("load", async () => {
       await win.loadURL(
         `${SHELL_ORIGIN}/test/extensionHost/page.html?page=me/vis&title=Visualizer`,
       );
-      // Its machine part has no host: the page says why, and its 再試行
-      // opens it once there can be one.
       await until("the page saying why it did not open", async () => {
         const text = await page("document.body.innerText");
         return (
@@ -1577,11 +1458,7 @@ window.addEventListener("load", async () => {
         "the frame's first message",
         async () => (await said()).find((m) => m.hello),
         40_000,
-      ).catch(async (error) => {
-        throw new Error(
-          `${String(error)}: ${await page("document.body.innerText")} ${failures.join(" ")}`,
-        );
-      });
+      ).catch(showing);
       assert.deepEqual(hello, {
         hello: true,
         accent: "#3399ff",
@@ -1596,13 +1473,9 @@ window.addEventListener("load", async () => {
         otherFrame: "refused",
         network: "refused",
       });
-      // The part's `frame.post`, answered by the frame.
       await until("the seed back", async () =>
         (await said()).some((m) => m.got?.seed === 7),
       );
-      // What the frame threw and did not handle is said as the page's
-      // notice, in its own words and with its stack, not as "Script
-      // error."; what it handled is not.
       const notice = `[data-page-notice^="frame-thrown:"]`;
       const thrown = () =>
         page(
@@ -1644,7 +1517,7 @@ window.addEventListener("load", async () => {
       await until("the notice closed", async () =>
         (await thrown()) === null ? true : undefined,
       );
-      // The navigation (after 200 ms) was refused: the frame is still there.
+      // The navigation comes after 200 ms.
       await sleep(500);
       assert.equal(
         await page(
@@ -1653,7 +1526,6 @@ window.addEventListener("load", async () => {
         true,
       );
 
-      // `<CR>` on the frame's region gives it the keys.
       await until("the tab has the keys", () =>
         page(`document.activeElement?.classList.contains("page-host-page")`),
       );
@@ -1672,7 +1544,6 @@ window.addEventListener("load", async () => {
           `${String(error)}: ${JSON.stringify(await said())} ${failures.join(" ")}`,
         );
       });
-      // `<Esc><Esc>`: the first is the frame's, the second gives the keys back.
       await key("Escape");
       await key("Escape");
       await until("the tab has the keys again", () =>
@@ -1681,8 +1552,6 @@ window.addEventListener("load", async () => {
       await key("c");
       await sleep(300);
       assert.deepEqual(await lastTyped(), ["a", "b", "Escape"]);
-      // In again: `<C-w>` is the frame's, as every key but the second
-      // `<Esc>` is. It does not give the keys back.
       await key("Return");
       await until("the frame has the keys again", () =>
         page(`document.activeElement?.tagName === "IFRAME"`),
@@ -1697,7 +1566,7 @@ window.addEventListener("load", async () => {
       );
       assert.deepEqual(await lastTyped(), ["a", "b", "Escape", "d", "w"]);
 
-      assert.equal(reached, 0, "the frame reached the network");
+      assert.equal(reached(), 0, "the frame reached the network");
       assert.deepEqual(
         failures.filter(
           (one) =>
@@ -1716,8 +1585,7 @@ window.addEventListener("load", async () => {
   });
 
   await test("a page page's codeView and inline diffView: the theme, a thread and the composer placed, a copy without numbers, the view's keys and its / line", async () => {
-    // A broker of the test's own on the Workspace's port: it opens the page,
-    // hears its events and draws what the test renders.
+    // A broker of the test's own on the Workspace's port.
     for (const channel of [PAGE_HOST_HOST_CALLS.startPageHostPages.channel])
       ipcMain.removeAllListeners(channel);
     ipcMain.removeHandler("side-test:said");
@@ -1731,7 +1599,7 @@ window.addEventListener("load", async () => {
     const opened = [];
     const events = [];
     let broker;
-    const { win, page, failures } = regionsPage();
+    const { win, page, failures, showing } = regionsPage();
     ipcMain.on(
       PAGE_HOST_HOST_CALLS.startPageHostPages.channel,
       (_event, instance) => {
@@ -1759,9 +1627,6 @@ window.addEventListener("load", async () => {
     const type = async (text) => {
       for (const ch of text) await key(ch, heldFor(ch));
     };
-    const mouse = (type, at, modifiers = []) =>
-      sendMouse(win.webContents, type, at, { modifiers });
-    /** The one command line's state, as the window's document draws it. */
     const line = () =>
       page(`(() => {
         const field = document.querySelector(".devhub-command-line-layer .devhub-line-editor");
@@ -1775,13 +1640,7 @@ window.addEventListener("load", async () => {
       await win.loadURL(
         `${SHELL_ORIGIN}/test/extensionHost/page.html?page=me/pager&title=Pager`,
       );
-      await until("opened", () => opened.length > 0, 20_000).catch(
-        async (error) => {
-          throw new Error(
-            `${String(error)}: ${await page("document.body.innerText")} ${failures.join(" ")}`,
-          );
-        },
-      );
+      await until("opened", () => opened.length > 0, 20_000).catch(showing);
       const { surfacePage } = opened[0];
       assert.deepEqual(opened, [{ repository: "me/pager", surfacePage }]);
       await until("shown", () =>
@@ -1842,7 +1701,6 @@ window.addEventListener("load", async () => {
           ),
         40_000,
       );
-      // The theme: the Editor's ground, and the diff's grounds its roles.
       assert.equal(
         await sameColor(
           page,
@@ -1867,7 +1725,6 @@ window.addEventListener("load", async () => {
         ),
         true,
       );
-      // The numbers: a range's from its first line; a diff's both, each side's.
       const numbers = (layout) =>
         page(
           `[...document.querySelectorAll("[data-${layout}] .line-numbers")].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((n) => n.textContent.trim().replace(/\\s+/g, " "))`,
@@ -1886,8 +1743,7 @@ window.addEventListener("load", async () => {
         ),
         2,
       );
-      // The thread under the removed line (the merged model's line 2), the
-      // composer under the last, both in the UI font.
+      // The removed line is the merged model's line 2.
       const under = (zone, n) =>
         page(`(() => {
           const zone = document.querySelector(${JSON.stringify(zone)}).getBoundingClientRect();
@@ -1904,7 +1760,6 @@ window.addEventListener("load", async () => {
         ),
         true,
       );
-      // The new composer has the keys; leaving it reports its text.
       await until("the composer focused", () =>
         page(
           `document.activeElement?.classList.contains("devhub-view-composer-input")`,
@@ -1920,32 +1775,14 @@ window.addEventListener("load", async () => {
             e.item.field?.value === "looks fine",
         ),
       );
-      // A drag over the diff's first two lines, then the copy: their text,
-      // never the gutter's numbers.
       await key("Tab");
-      const at = await page(`(() => {
-        const lines = document.querySelector("[data-layout='inline'] .view-lines").getBoundingClientRect();
-        const row = document.querySelector("[data-layout='inline'] .view-line").getBoundingClientRect().height;
-        return { x: lines.left + 1, y: lines.top + row / 2, right: lines.left + 300, row };
-      })()`);
-      mouse("mouseDown", { x: at.x, y: at.y });
-      await sleep(50);
-      mouse("mouseMove", { x: at.x + 40, y: at.y }, ["leftButtonDown"]);
-      mouse("mouseMove", { x: at.right, y: at.y + at.row }, ["leftButtonDown"]);
-      await sleep(50);
-      mouse("mouseUp", { x: at.right, y: at.y + at.row });
-      await sleep(100);
-      // The Mac's <D-c>, the selection kept; off it the copy has no
-      // chord, and a yank is the view's copy (`viewKeys.ts`): `gv` gives
-      // the selection back.
+      await dragTwoLines(win, "[data-layout='inline']");
+      // `gv` gives back the selection the yank ended; <D-c> keeps it.
       if (process.platform === "darwin") await key("c", ["meta"]);
       else await type("y");
       await until("copied", () => copied.length > 0, 5_000);
       assert.deepEqual(copied, ["alpha\nbeta"]);
       if (process.platform !== "darwin") await type("gv");
-      // The drag is the diff's engine's visual selection and gives the
-      // diff the keys; `c` hands it over in the view's lines with both
-      // numbers, and `x` says under the view that it is read-only.
       const current = () =>
         page(
           `document.querySelector(".devhub-extension-page-region[data-current]")?.dataset.type ?? ""`,
@@ -1981,10 +1818,6 @@ window.addEventListener("load", async () => {
         await page(`document.querySelector(".devhub-view-message")`),
         null,
       );
-      // `/` in the view: the one command line (`CommandLine.tsx`) in the
-      // window's layer, in the Editor's font, its keys, what it finds
-      // counted as it is typed; <CR> moves the view's cursor there, <Esc>
-      // leaves it where it was. Either gives the page its keys.
       const cursorLine = async (n) => {
         const before = events.length;
         await type("c");
@@ -2025,7 +1858,7 @@ window.addEventListener("load", async () => {
       await until("the line again", async () => (await line()).focused);
       await type("delta");
       await until("delta found", async () => (await line()).count === "1/1");
-      // <Esc> is the line's normal mode, as in the Editor's; again, it cancels.
+      // The first <Esc> is the line's normal mode, as in the Editor's.
       await key("Escape");
       await key("Escape");
       await until("cancelled", async () => !(await line()).drawn);
@@ -2039,7 +1872,7 @@ window.addEventListener("load", async () => {
   return ended();
 }
 
-/** Whether `selector`'s ground in `page` is `hex`, or what it is instead. */
+/** `true`, or what the ground is instead. */
 const sameColor = (page, selector, hex) =>
   page(`(() => {
           const probe = document.createElement("div");

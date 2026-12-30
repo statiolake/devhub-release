@@ -1,12 +1,8 @@
 /**
  * What the file keeps of an Issue or a pull request, under the name GitHub
- * gives it now. A repository renamed, or an Issue transferred, leaves the
- * links written before under a name GitHub answers with another
- * (`GitHubItemId`): every one kept is written anew under that, so one item has one
- * name in the file, and a task found by either is the same task. The person's
- * and the agents' own words keep what they said.
- *
- * Pure.
+ * gives it now: a repository renamed, or an Issue transferred, leaves the links
+ * written before under a name GitHub answers with another (`GitHubItemId`). The
+ * person's and the agents' own words keep what they said.
  */
 
 import {
@@ -21,19 +17,18 @@ import { mapped } from "./mapped.js";
 import type { Condition } from "./condition.js";
 import type { SuppressedEvent, EventSuppression } from "./escalationKinds.js";
 import type { GateTerm } from "./gateTerms.js";
-import { taskMark } from "./orchestrationIds.js";
+import { taskTag } from "./orchestrationNumbers.js";
 import type { Task } from "./tasks.js";
 import { withConditions, type TasksFile, type ToldTasks } from "./tasksFile.js";
 
 /** Each name GitHub answered with another: the item by its name now. */
 export type ItemNames = ReadonlyMap<GitHubItemId, GitHubItem>;
 
-/** `item`, by the name GitHub gives it now, where it said one. */
 export function itemNow(names: ItemNames, item: GitHubItem): GitHubItem {
   return names.get(itemId(item)) ?? item;
 }
 
-/** The marks of `one` with each item in them as `now` names it: themselves when none changed. */
+/** `one.marks` itself when no item in it changed. */
 function marksNow(
   one: Condition,
   now: (id: GitHubItemId) => GitHubItemId,
@@ -82,7 +77,10 @@ function marksNow(
   }
 }
 
-/** `file` with every item `names` names written under its name now, and a line for each task's link that changed; itself when none did. */
+/**
+ * `said` has a line for each task's link that changed. `file` itself when none
+ * did.
+ */
 export function withItemsRenamed(file: TasksFile, names: ItemNames): ToldTasks {
   if (names.size === 0) return { file, said: [] };
   const present = (item: GitHubItem) => itemNow(names, item);
@@ -101,7 +99,7 @@ export function withItemsRenamed(file: TasksFile, names: ItemNames): ToldTasks {
       const now = present(item);
       if (now !== item)
         said.push(
-          `- ${taskMark(one.id)} 「${one.title}」: ${issueName(item)} は GitHub で ${issueName(now)} になっているので、リンクを ${gitHubItemUrl(now)} に書き換えた`,
+          `- ${taskTag(one)}: ${issueName(item)} は GitHub で ${issueName(now)} になっているので、リンクを ${gitHubItemUrl(now)} に書き換えた`,
         );
       return now;
     };

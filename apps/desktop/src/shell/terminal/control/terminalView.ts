@@ -22,6 +22,7 @@ import { fadedInto } from "../../grid/painter";
 import {
   initialGridState,
   NO_CHANGES,
+  WHOLE,
   type HlAttr,
   type GridChanges,
   type GridView,
@@ -71,10 +72,6 @@ export interface TerminalView extends GridView {
   cursor: VtCursor | undefined;
   /** The modes the page encodes input by; absent until the first frame. */
   modes: PaneModes | undefined;
-  /**
-   * What DevHub draws over the cells of its own: its selection
-   * (`selection.ts`) and the link under the pointer, underlined (`links.ts`).
-   */
   marks: ViewMarks | undefined;
   /** The cells' OSC 8 link ids (`VtRow.links`), row-major; 0 none. */
   linkIds: Uint32Array | undefined;
@@ -230,7 +227,7 @@ export function applyView(
     case "layout":
       view.cols = message.cols;
       view.rows = message.rows;
-      return { whole: true, scrolled: 0 };
+      return WHOLE;
     case "pane":
       applyFrame(view, message.frame);
       if (view.marks !== undefined) drawMarks(view);
@@ -245,13 +242,21 @@ export function applyView(
   }
 }
 
+/** The row of `cell` is drawn again. */
+function redrawn(
+  grid: NonNullable<TerminalView["state"]["grid"]>,
+  cell: number,
+): void {
+  grid.dirty.add(Math.floor(cell / grid.width));
+}
+
 /** The cells drawn over put back to their own look. */
 function undraw(view: TerminalView): void {
   const { grid } = view.state;
   if (grid === undefined) return;
   for (const [cell, hl] of view.overrides) {
     grid.hls[cell] = hl;
-    grid.dirty.add(Math.floor(cell / grid.width));
+    redrawn(grid, cell);
   }
   view.overrides.clear();
 }
@@ -337,6 +342,6 @@ function drawMarks(view: TerminalView): void {
       underlined.has(cell),
       inks.get(cell),
     );
-    grid.dirty.add(Math.floor(cell / grid.width));
+    redrawn(grid, cell);
   }
 }

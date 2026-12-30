@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""What DevHub tells macOS about itself.
-
-`CFBundleDocumentTypes` is the only reason DevHub appears in Finder's "Open
-With" for a Markdown file. These tests pin what the list must hold: the
-extensions, a rank that never steals somebody's default, one entry per
-extension, and DevHub's own icon. They need no Mac and no Electron.
-
-    python3 -m unittest discover -s scripts -p "*_test.py"
-"""
 
 from __future__ import annotations
 
@@ -22,9 +13,10 @@ from darwin_bundle import (
 	MICROPHONE_USAGE,
 	URL_SCHEME,
 	document_types,
+	hold_minimum_version,
 	url_types,
 )
-from product_metadata import DESKTOP_DIR
+from product_metadata import DARWIN_MINIMUM_VERSION, DESKTOP_DIR, REPO_ROOT
 
 
 class DocumentTypes(unittest.TestCase):
@@ -36,7 +28,6 @@ class DocumentTypes(unittest.TestCase):
 			self.assertIn(wanted, extensions)
 
 	def test_ranks_every_type_alternate(self) -> None:
-		"""Installing DevHub must never change what double-clicking a file does."""
 		self.assertEqual({entry["LSHandlerRank"] for entry in document_types()}, {"Alternate"})
 
 	def test_opens_rather_than_views(self) -> None:
@@ -56,9 +47,7 @@ class Identity(unittest.TestCase):
 		self.assertEqual(BUNDLE_IDENTIFIER, "net.statiolake.devhub")
 
 	def test_names_licenses_holder(self) -> None:
-		from pathlib import Path
-
-		license_text = (Path(__file__).resolve().parent.parent / "LICENSE").read_text()
+		license_text = (REPO_ROOT / "LICENSE").read_text()
 		holder = next(line for line in license_text.splitlines() if line.startswith("Copyright "))
 		self.assertEqual(COPYRIGHT, f"{holder}. MIT licensed.")
 
@@ -66,11 +55,19 @@ class Identity(unittest.TestCase):
 		self.assertIn("DevHub", MICROPHONE_USAGE)
 
 
+class MinimumVersion(unittest.TestCase):
+
+	def test_takes_the_electron_of_that_macos(self) -> None:
+		hold_minimum_version({"LSMinimumSystemVersion": DARWIN_MINIMUM_VERSION})
+
+	def test_refuses_another_and_says_what_to_set(self) -> None:
+		with self.assertRaisesRegex(SystemExit, r"product\.json to 99\.0"):
+			hold_minimum_version({"LSMinimumSystemVersion": "99.0"})
+
+
 class UrlScheme(unittest.TestCase):
-	"""`devhub:agent/<id>` pasted into Slack or a browser opens DevHub."""
 
 	def test_claims_the_devhub_scheme_once(self) -> None:
-		"""The scheme the app reads and writes its links in."""
 		link = (DESKTOP_DIR / "src" / "model" / "devhubLink.ts").read_text()
 		self.assertIn(f'export const DEVHUB_SCHEME = "{URL_SCHEME}:";', link)
 		self.assertEqual([scheme for entry in url_types() for scheme in entry["CFBundleURLSchemes"]], [URL_SCHEME])

@@ -15,7 +15,7 @@ import {
 import { devhubCommandIs } from "../../main/agent/devhubCommand";
 import { previewKindOfFence, previewKindsOfPath } from "./previewKinds";
 
-/** The `[text](target)` links the instructions give as examples, as Markdown reads their targets. */
+/** The targets of the instructions' example links, as Markdown reads them. */
 function exampleTargets(text: string): readonly string[] {
   return [...text.matchAll(/\]\((?:<([^>]*)>|([^)\s]*))\)/gu)].map((match) =>
     match[1] !== undefined ? encodeURI(match[1]) : (match[2] ?? ""),
@@ -110,11 +110,9 @@ describe("what GUI Agents are told about rich output", () => {
   });
 
   it("says which to use when, as the person asked", () => {
-    // A figure: inline SVG first, a file embedded once it is revised.
     expect(RICH_OUTPUT_INSTRUCTIONS).toMatch(
       /図: まずインラインの ```svg。直していくようになったら SVG をファイルに書いて埋め込む/,
     );
-    // A chart: inline Vega-Lite, or a script's output embedded.
     expect(RICH_OUTPUT_INSTRUCTIONS).toMatch(
       /グラフ: インラインの ```vega-lite か、スクリプトの出力/,
     );
@@ -172,7 +170,9 @@ describe("what GUI Agents are told about rich output", () => {
     expect(SECRETS_INSTRUCTIONS).toContain("devhub --tell secrets exec --env");
     expect(SECRETS_INSTRUCTIONS).toContain("--stdin");
     expect(SECRETS_INSTRUCTIONS).toContain("[secrets] for_agents");
-    expect(SECRETS_INSTRUCTIONS).toContain("引数に書いたりせず");
+    expect(SECRETS_INSTRUCTIONS).toContain(
+      "引数に書いたり、ファイルに書き出したりしない",
+    );
     expect(SECRETS_INSTRUCTIONS).toContain(
       "「コマンドにシークレットを渡す」や「SSH を使う」の許可がない",
     );
@@ -187,10 +187,12 @@ describe("what GUI Agents are told about rich output", () => {
     expect(SECRETS_INSTRUCTIONS).toContain(
       "変わったホスト鍵は誰も受け入れない",
     );
-    expect(SECRETS_INSTRUCTIONS).toContain("パスワードの承認は毎回");
-    expect(SECRETS_INSTRUCTIONS).toContain("誰にも渡さない");
+    expect(SECRETS_INSTRUCTIONS).toContain("パスワードの承認は覚えない");
     expect(SECRETS_INSTRUCTIONS).toContain(
-      "「SSH を使う」の許可がないあいだは何も渡されず",
+      "パスフレーズを ssh にも誰にも渡さない",
+    );
+    expect(SECRETS_INSTRUCTIONS).toContain(
+      "「SSH を使う」の許可がなければ、エージェントの ssh には何も渡さない",
     );
   });
 });

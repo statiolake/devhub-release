@@ -1,15 +1,10 @@
 // @vitest-environment jsdom
-/**
- * Invisible characters (`invisibles.ts`): the scan of a line, and the
- * decorations of a real Monaco editor under jsdom.
- */
 
 import { codeLabel } from "../../model/hexText";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { InvisibleMarks, scanLine } from "./invisibles";
-import { monacoUnderJsdom } from "./jsdom.testKit";
+import { editorUnderJsdom, monacoUnderJsdom } from "./jsdom.testKit";
 import { monaco } from "./load";
-import { editorOptions } from "./options";
 
 describe("scanLine", () => {
   it("marks NBSP by default", () => {
@@ -78,19 +73,10 @@ describe("InvisibleMarks on an editor", () => {
   });
 
   function marked(text: string) {
-    const host = document.createElement("div");
-    document.body.append(host);
-    const model = monaco.editor.createModel(text);
-    const editor = monaco.editor.create(host, {
-      ...editorOptions(model),
-      // jsdom measures no text: wrapped by Monaco's count.
-      wrappingStrategy: "simple",
-      wordWrap: "off",
-      model,
-      dimension: { width: 400, height: 100 },
-    });
-    const marks = new InvisibleMarks(editor);
-    made.push(marks, editor, model, { dispose: () => host.remove() });
+    const one = editorUnderJsdom(text);
+    const { model } = one;
+    const marks = new InvisibleMarks(one.editor);
+    made.push(marks, one);
     const classes = () =>
       model
         .getAllDecorations()

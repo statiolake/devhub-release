@@ -1,31 +1,22 @@
 /**
- * "Assign Issue": the four questions, as a wizard.
+ * "Assign Issue", as a wizard (`wizardFlow.ts`): which Issue and what to do
+ * with it, which clone, which branch, which agent.
  *
- * Which Issue and what to do with it, which clone, which branch, which agent —
- * and each answer decides the next question, which is why this is a chain of
- * steps rather than four sheets that open each other. The branch answer is
- * acted on before the agent is asked about: the folder is made or found, and
- * the agent question is then New Agent's about that folder by its path,
- * earlier sessions and all. Nothing is opened until an agent is chosen — the
- * folder becomes the selected Workspace in the same act that starts the agent,
- * so no editor starts behind the question and the keyboard stays in it. Escape
- * goes back one question the whole way down, because that is the runner's
- * rule and no step here had to be told about it.
- *
- * Two kinds of "that did not work" show up in the same place, the line under
- * the field, and they are different things. A URL that is not an Issue URL is
- * this file's business — the question simply has not been answered yet, so it
- * is asked again with what was typed still in the field. A clone git refused,
- * or a worktree whose directory is in the way, is main's, and the runner brings
- * it back to whichever step caused it.
+ * The branch answer is acted on before the agent is asked about: the folder is
+ * made or found, and the agent question is then New Agent's about that folder
+ * by its path, earlier sessions and all. A worktree that is made has its row in
+ * the Sidebar from then on, but nothing is selected until an agent is chosen:
+ * that act goes there and starts the agent, so no editor starts behind the
+ * question and the keyboard stays in it.
  */
 
 import { openingWait } from "../../model/workspaceOpeningWords";
-import type {
-  IssueAgentAssignment,
-  AssignmentBranchWire,
-  FoundClones,
-  FoundFolders,
+import {
+  type IssueAgentAssignment,
+  type AssignmentBranchWire,
+  type FoundClones,
+  type FoundFolders,
+  canBeHad,
 } from "../../ipc/workspaceOpening";
 import { ASSIGN_AN_ISSUE } from "../../model/noticeWords";
 import { placeKeys } from "../../editor/page/personKeymap";
@@ -74,9 +65,6 @@ export interface IssueAssignmentPickerProps {
   readonly onDismiss: () => void;
 }
 
-// Rows that do something rather than name something that already exists.
-
-/** The row that runs the search again after one that did not finish. */
 const LOOK_AGAIN = "devhub:look-again";
 const CLONE_ELSEWHERE = "devhub:clone-elsewhere";
 const ACCEPT_TYPED = "devhub:accept-typed";
@@ -136,11 +124,9 @@ type FlowServices = Pick<
 >;
 
 /**
- * Which Issue.
- *
- * The step keeps asking until the answer parses, with what was typed still in
- * the field: a mistyped URL is a question not yet answered, not a failure, and
- * clearing the field would make the person paste it all again.
+ * Which Issue. The step keeps asking until the answer parses, with what was
+ * typed still in the field: a mistyped URL is a question not yet answered, not
+ * a failure.
  */
 function issueUrlStep(services: FlowServices): WizardStep {
   const ask = async (
@@ -151,12 +137,9 @@ function issueUrlStep(services: FlowServices): WizardStep {
     // The actions are the rows here rather than a step of their own, because
     // "which Issue" and "to do what with it" are one thought: a person pastes a
     // URL because they have already decided whether they are implementing it or
-    // reviewing it. A single row that said "Use this Issue" was a keystroke
-    // asking them to confirm the only thing they could have meant.
-    // The Issue flow's own actions, and only those. The workspace buttons are
-    // in the same list and are not answers to this question: offering "Commit
-    // the changes" as a way to start an agent on an Issue was a row that could
-    // only produce a message about a working tree nobody has touched yet.
+    // reviewing it. Only the Issue flow's own actions: the workspace buttons
+    // are in the same list, and "Commit the changes" is about a working tree
+    // nobody has touched yet.
     const actions = (
       await input.working("設定を読み込み中…", () => services.agentActions())
     ).filter((action) => action.trigger === "issue");
@@ -173,10 +156,7 @@ function issueUrlStep(services: FlowServices): WizardStep {
       items: [] as ActionRow[],
       pinned:
         actions.length > 0
-          ? // No second line: "paste the URL, then take this row" was the
-            // heading again, once per row. What is left is the person's own
-            // names for the things they start agents to do, which is what the
-            // question is asking them to choose between.
+          ? // No second line: it would be the heading again, once per row.
             actions.map((action) => ({
               id: `devhub:action:${action.id}`,
               actionId: action.id,
@@ -204,18 +184,8 @@ function issueUrlStep(services: FlowServices): WizardStep {
 type Work = Pick<IssueAgentAssignment, "item" | "actionId">;
 
 /**
- * Which clone of the repository — asked only when there is more than one.
- *
- * A *repository*, not a directory. Its worktrees are the same repository in
- * several places, so they are one row here and the choice between them is the
- * next question. Asking somebody to pick a worktree and then asking whether
- * they wanted a different one was asking the same thing twice.
- *
- * One repository is not a choice, so it is taken and the flow moves on. None is
- * a real question with one answer — clone it — and that is where it goes.
- *
- * A step that asks nothing is not a place the stack remembers, so Escape from
- * the question after this one reaches the question before it. See `runWizard`.
+ * Which clone of the repository, asked only when there is more than one: one
+ * is taken, and with none the question is where to clone it.
  */
 function repositoryStep(services: FlowServices, work: Work): WizardStep {
   const { item } = work;
@@ -224,22 +194,14 @@ function repositoryStep(services: FlowServices, work: Work): WizardStep {
     try {
       found = await input.working(
         `${repositoryName(item)} を探しています…`,
-        // The signal is the wizard's: it fires when the person stops waiting,
-        // and carrying it into the call is what makes Escape reach the `gh` or
-        // `git` that is running rather than only the spinner drawn over it.
         (signal) => services.findIssueRepositories(item, signal),
       );
     } catch (error: unknown) {
-      // A lookup that failed cannot be answered by looking again on its own.
+      // A lookup that failed becomes a question, here and in the steps after.
       // The runner re-runs a step that failed, and this step *begins* with the
-      // lookup — so handing the failure back would start a second lookup
-      // immediately, and a third, and the person would watch a spinner that
-      // reports nothing no matter how long they wait.
-      //
-      // So the refusal becomes a question, which is the only thing a person
-      // can act on: here is what happened, and here is what you may do about
-      // it. Looking again is one of the answers rather than something DevHub
-      // decides on their behalf.
+      // lookup: handed the failure, it would look again at once, and again, and
+      // the person would watch a spinner that reports nothing. Looking again is
+      // the person's to choose.
       const answer = await input.ask({
         ...NOTHING_LISTED,
         title: `${repositoryName(item)} を探しています`,
@@ -331,15 +293,12 @@ function worktreeCount(places: number): string {
 }
 
 /**
- * Fetch the clone's `origin`, once, before anything about the branch is asked.
+ * Fetch the clone's `origin` before the branch question (`fetchOriginFirst`
+ * says why).
  *
- * Every answer the branch question offers depends on what `origin` has —
- * whether the work's branch exists there, a pull request's head, which branch
- * a new one starts from — so it is brought up to date first, and the result
- * goes with the flow: the branch reading and the folder step take it and do
- * not fetch again. A step of its own and one that asks nothing, so a branch
- * question re-asked after a folder that could not be made does not fetch a
- * second time, and Escape from it goes to the question before this.
+ * A step of its own, and one that asks nothing, so a branch question re-asked
+ * after a folder that could not be made does not fetch a second time, and
+ * Escape from it goes to the question before this.
  *
  * A fetch that fails is a question rather than the end: here is git's reason,
  * and the copy on this machine is the other answer.
@@ -365,11 +324,9 @@ function originStep(
 }
 
 /**
- * Which branch the agent works on, which is the same question as where — and,
- * once answered, that folder made or found.
- *
- * There are three answers and never a fourth, because an agent runs in the
- * repository's root checkout or in exactly one worktree of it:
+ * Which branch the agent works on, which is the same question as where, and,
+ * once answered, that folder made or found. An agent runs in the repository's
+ * root checkout or in one worktree of it, so the answers are:
  *
  * 1. **the branch this work already has** — a pull request's head, an Issue's
  *    linked branch, a branch named for the Issue — in its worktree: the one
@@ -384,32 +341,15 @@ function originStep(
  *    which branch to read is the agent's business.
  *
  * Each row says what choosing it does and where, in the folder names DevHub
- * will use (`worktreeDirectory`: `../widget_128`, named for the Issue whichever
- * branch it holds), because "a worktree of its own, beside the repository"
- * left a person to guess whether an existing folder was meant. A branch that
- * is already checked out is offered in the folder git says holds it, whatever
- * that folder is called.
- *
- * The rows that make a branch (2 and 4) are listed last, after the three that
- * do not, and are never the row the sheet opens on (`PickerItem.creates`), as
- * in the Open Workspace picker: Return on the default must not cut a branch.
- * They are still an arrow away — Up from the top reaches the last of them.
+ * will use (`worktreeDirectory`), because "a worktree of its own, beside the
+ * repository" would leave a person to guess whether an existing folder was
+ * meant. git gives one branch one worktree, so a branch that is already checked
+ * out is offered in the folder git says holds it, whatever that folder is
+ * called.
  *
  * The first is the default when there is one, because a person assigning a pull
- * request has already decided what to work on and it is not a new branch. It is
- * absent when there is no such branch — most Issues — and when there is one this
- * clone cannot reach, which is a pull request from a fork: the branch is in
- * somebody else's copy, DevHub will not add a remote to somebody's repository
- * on their behalf, and the note says so rather than the row failing later.
- *
- * A branch that is *already checked out* turns the first row into a different
- * offer: git gives one branch one worktree, so the honest answer is that the
- * work already has a folder and this is which one.
- *
- * The folder work happens here, after the answer, rather than at the end of
- * the flow: the agent question that follows is about this folder, and its
- * earlier sessions are the reason to ask it there. A failure — a directory in
- * the way — comes back to this question with the reason under it.
+ * request has already decided what to work on and it is not a new branch. The
+ * rows that make a branch (2 and 4) trail the rest (`PickerItem.creates`).
  */
 function branchStep(
   services: FlowServices,
@@ -420,12 +360,9 @@ function branchStep(
   const { item } = work;
   const root = place.path;
   return async (input) => {
-    // A refusal here loses the *plan* and not the question: the three answers
-    // below — an existing branch, a new one, the root checkout — are what this
-    // step is for, and two of the three need nothing GitHub knows. So the
-    // refusal joins the question and the row that depended on the plan is
-    // simply absent, rather than the flow ending or the step re-running the
-    // very reads that did not finish.
+    // A refusal here loses the *plan* and not the question: a new branch and
+    // the root checkout need nothing GitHub knows, and only the rows that
+    // depended on the plan are absent.
     let plan: AssignmentBranchWire = { reachable: false };
     let refusal: string | undefined;
     try {
@@ -438,9 +375,8 @@ function branchStep(
     // An Issue's branch that cannot be had (a link to one that was deleted or
     // lives in another copy, a name nobody pushed) is no branch at all: it is
     // nobody's work to protect, so the answer is to create one, not to report
-    // that it is missing. "Is on neither this machine…" is only ever said of a
-    // pull request's head.
-    if (!plan.reachable && plan.checkedOutAt === undefined) {
+    // that it is missing.
+    if (!canBeHad(plan)) {
       // A pull request is work on its head branch and nothing else: no
       // `feature/<n>-wip` is offered for one. A head that cannot be had stops
       // the flow here, before the branch question, with the reason under the
@@ -452,14 +388,12 @@ function branchStep(
     }
     const wip = wipBranchForIssue(item.number);
     const answer = await input.ask({
-      // Every answer is a pinned row, so "Nothing to choose from." would sit
-      // above a list that has rows in it. Only the no-match text applies.
       emptyNoMatch: NOTHING_LISTED.emptyNoMatch,
       title: `${issueName(item)} の作業場所`,
       question: `${baseName(root)} のどこでエージェントが作業するかを選んでください。エージェントは次に選びます。`,
       // Every row is an answer to the question rather than a name to search
-      // among, so they are all pinned and the field filters nothing: there is
-      // no list here that typing could narrow.
+      // among, so they are all pinned and typing narrows nothing: the list is
+      // never empty.
       items: [],
       pinned: folderRows(plan, place, item, wip),
       note: refusal,
@@ -482,6 +416,8 @@ interface FolderRow extends PickerItem {
   readonly folder: FolderChoice;
 }
 
+const FROM_THE_DEFAULT = "デフォルトブランチからの新しいブランチ";
+
 /**
  * The rows of the branch question, each saying what it does and where.
  *
@@ -500,15 +436,7 @@ function folderRows(
   const root = place.path;
   const branch = plan.branch;
   const checkedOutAt = plan.checkedOutAt;
-  // The branch this work already has, when it can be had: checked out
-  // somewhere already, or here or on a remote to check out.
-  const existing =
-    branch !== undefined && (checkedOutAt !== undefined || plan.reachable)
-      ? branch
-      : undefined;
-  // Once the work's branch *is* `feature/128-wip`, rows that would "create"
-  // it are not answers of their own.
-  // A pull request's branch is its head; a new one is never offered for it.
+  const existing = canBeHad(plan) ? branch : undefined;
   const offerNew = work.kind !== "pull" && branch !== wip;
   const shown = abbreviateHome(root, plan.home);
   const beside = (path: string) => besideRoot(root, path, plan.home);
@@ -551,7 +479,7 @@ function folderRows(
       id: "devhub:new-worktree",
       folder: on(wip, false),
       label: `${wip} を新しいワークツリーに作成`,
-      detail: `デフォルトブランチからの新しいブランチ、${beside(worktreeDirectory(root, work, wip))} に作成`,
+      detail: `${FROM_THE_DEFAULT}、${beside(worktreeDirectory(root, work, wip))} に作成`,
       names: searchNames(["new branch worktree", wip]),
       creates: true,
     });
@@ -580,7 +508,7 @@ function folderRows(
       id: "devhub:root-new-branch",
       folder: on(wip, true),
       label: `${wip} をルートのチェックアウトに作成`,
-      detail: `デフォルトブランチからの新しいブランチ、${shown} で切り替え`,
+      detail: `${FROM_THE_DEFAULT}、${shown} で切り替え`,
       names: searchNames(["new branch root switch", wip, root]),
       creates: true,
     });
@@ -620,14 +548,16 @@ function besideRoot(
 function unreachableHead(item: GitHubItem, plan: AssignmentBranchWire): string {
   const label = issueName(item);
   const branch = plan.branch ?? "";
+  const closed = (how: string): string =>
+    `${label} は${how}プルリクエストで、そのブランチ ${branch} はもう存在しません。`;
   if (plan.fork !== undefined) {
     return `${branch} は ${plan.fork} にあり、このクローンにはそのリモートがないため、${label} をここにチェックアウトできません。`;
   }
   if (plan.pullRequestState === "merged") {
-    return `${label} はマージ済みのプルリクエストで、そのブランチ ${branch} はもう存在しません。`;
+    return closed("マージ済みの");
   }
   if (plan.pullRequestState === "closed") {
-    return `${label} はクローズしたプルリクエストで、そのブランチ ${branch} はもう存在しません。`;
+    return closed("クローズした");
   }
   return `${label} のブランチ ${branchNowhere(branch)}`;
 }
@@ -650,16 +580,9 @@ function cloneDestinationStep(
 ): WizardStep {
   const { item } = work;
   return async (input) => {
-    // The folders this person already keeps projects in, and where they were
-    // last told new ones go. The same rows the "Clone Project…" sheet offers,
-    // built by the same function, because it is the same question.
-    //
     // A walk that did not finish loses the *rows* and not the question: the
-    // folder can still be typed, and the pinned row below has always been able
-    // to take it. So the refusal joins the question rather than replacing it,
-    // and the person is one keystroke from the same outcome. Re-running the
-    // step instead would start the walk again — and this step begins with the
-    // walk, which is how a bounded lookup turns back into an endless spinner.
+    // folder can still be typed. So the refusal joins the question rather than
+    // starting the walk again (`repositoryStep` says why).
     let parents: FoundFolders = { folders: [], unanswered: undefined };
     let refusal: string | undefined;
     try {
@@ -676,20 +599,12 @@ function cloneDestinationStep(
         refusal === undefined
           ? `${reason}${CHOOSE_THE_PARENT}`
           : `${refusal} ${TYPE_THE_PARENT}`,
-      // No starting value: the field is a filter over the rows now, and a path
-      // typed into it before anything is chosen would hide the list it is
-      // meant to search. Where projects go is a *row* — main puts it there when
-      // the sources imply no folders of their own.
+      // No starting value, as in the Clone sheet's own question
+      // (`ProjectSheets.tsx` says why).
       ...cloneParentList(parents.folders, item.repository),
       note: parents.unanswered?.shown ?? unanswered,
     });
-    // A row names its own folder; the typed row means the field. One or the
-    // other, decided here, so `cloneRepository` is only ever handed a path.
     const destination = cloneParentOf(answer);
-    // Built by the same rule as a repository somebody types into the Clone
-    // Project sheet, rather than composed here: a URL rather than the SSH form,
-    // because it is the one that works without the person's keys being set up
-    // and git rewrites it if their config says to.
     const target = githubCloneTarget(item);
     // The owner and name came out of an Issue URL that parsed, so a name GitHub
     // could not have is DevHub having got its own parsing wrong. It goes to the
@@ -703,10 +618,6 @@ function cloneDestinationStep(
       `${repositoryName(item)} をクローン中…`,
       (left) => services.cloneRepository(target.url, destination, left),
     );
-    // A repository that has just been cloned is checked out in exactly one
-    // place, so the location question is asked over that one place and a new
-    // worktree — which is the same question everybody else gets, from the same
-    // step, rather than a second arrangement of it.
     return originStep(services, work, {
       kind: "local",
       path: directory,
@@ -725,11 +636,8 @@ interface FolderChoice {
 }
 
 /**
- * Make or find the folder, then ask which agent — opening nothing.
- *
- * Run from inside the step that asked for it, so a failure re-asks that step
- * with the reason under it. `origin` is the fetch the flow began with, handed
- * on so the folder step does not fetch again (`originStep`).
+ * Make or find the folder, then ask which agent. Run from inside the step that
+ * asked for it, so a failure re-asks that step with the reason under it.
  */
 async function prepareFolder(
   services: FlowServices,
@@ -762,24 +670,13 @@ async function prepareFolder(
   return agentStep(services, work, folder);
 }
 
-/** The answer of "Just open the editor": the folder, and no agent. */
 const EDITOR_ONLY = Symbol("editor-only");
 
 /**
- * Which agent works on it, in the folder the branch question settled on.
- *
- * New Agent's question, word for word, with the Issue in the title: a new
- * session of one of the profiles, or one of the earlier sessions that ran in
- * that folder, read by its path on its machine — the reason the folder is made
- * first. A worktree just made has had no session, so it offers the New rows
- * only, the same as New Agent in it would. A session taken is resumed and then
- * told about the Issue.
- *
- * The answer is what opens the folder: `assignIssue` opens it as the selected
- * Workspace and starts the agent in one act, so the Workspace, its editor and
- * the keyboard move only once there is an agent to go to. Escape goes back to
- * the branch question and opens nothing; a worktree it made stays on disk,
- * where the branch question's "Existing worktree" row finds it next time.
+ * Which agent works on it, in the folder the branch question settled on. A
+ * session taken is resumed and then told about the Issue. Escape goes back to
+ * the branch question; a worktree it made stays, and that question then offers
+ * the branch in it.
  */
 function agentStep(
   services: FlowServices,
@@ -847,8 +744,6 @@ function staleOriginStep(
       ],
       problem: failureWords(failure),
     });
-    // Escape is the other answer, and it is the runner's: back to the
-    // question before. Going on fetches nothing more.
     return answer.row.id === USE_STALE_BASE
       ? branchStep(services, work, place, "on-disk")
       : undefined;

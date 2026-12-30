@@ -1,23 +1,18 @@
 /**
- * What a tmux server's and the PTY session's environments, and the length of
- * its PTYs' history, are made to be, as
- * the commands and the `source-file` text that make them so.
+ * What a tmux server's and the PTY session's environments are made to be, as
+ * commands and as `source-file` text.
  */
 
 import { PTY_SESSION_TARGET } from "../pty/tmux/names.js";
 import { quoteWord } from "../pty/tmux/tmuxControl.js";
 import { tmuxArgument } from "./tmuxWords.js";
 
-/** How much history every PTY of a server keeps, those that are open too. */
+/** For the PTYs that are open too. */
 export function historyLimitArgs(lines: number): readonly string[] {
 	return ["set-option", "-g", "history-limit", String(lines)];
 }
 
-/**
- * One client queue that states each variable in the server's global
- * environment. Values travel as argv, never through a config file, so nothing
- * in them is parsed by tmux but a trailing `;` (`tmuxArgument`).
- */
+/** Values travel as argv, never through a config file. */
 export function themeEnvironmentArgs(
 	environment: Readonly<Record<string, string>>,
 ): readonly string[] {
@@ -33,11 +28,10 @@ export function themeEnvironmentArgs(
 }
 
 /**
- * The names `show-environment` lists (`-g`, or `-t` a session's own): one
- * variable a line, `NAME=value`,
- * or `-NAME` for one marked to be removed from what a pane gets. tmux shows
- * a newline in a value as another character, so a line is never a value's
- * second line.
+ * The names `show-environment` lists: one variable a line, `NAME=value`, or
+ * `-NAME` for one marked to be removed from what a pane gets. tmux shows a
+ * newline in a value as another character, so a line is never a value's second
+ * line.
  */
 export function listedEnvironmentNames(listing: string): string[] {
 	const names: string[] = [];
@@ -52,12 +46,12 @@ export function listedEnvironmentNames(listing: string): string[] {
 
 /**
  * What `source-file -` reads to make a server's global environment
- * `environment`, whole: each variable set, and each of `present` (what the
- * server holds now, `listedEnvironmentNames`) that is not in it removed.
+ * `environment`, whole: `present` is what the server holds now, and what of it
+ * is not in `environment` is removed.
  *
- * Read from the client's stdin, never put on its argv: the environment is
- * the person's, tokens and all, and argv is what `ps` shows anyone on the
- * machine. Nor is it bounded there by `TMUX_COMMAND_LIMIT`.
+ * Read from the client's stdin, never put on its argv: the environment is the
+ * person's, tokens and all, and argv is what `ps` shows anyone on the machine.
+ * Nor is it bounded there by `TMUX_COMMAND_LIMIT`.
  */
 export function serverEnvironmentSource(
 	environment: Readonly<Record<string, string>>,
@@ -77,10 +71,6 @@ export function serverEnvironmentSource(
 	return [...removed, ...set].join("");
 }
 
-/**
- * What `source-file -` reads to take every variable of `names` off the PTY
- * session's own environment (`sessionEnvironmentRemoved`).
- */
 export function sessionEnvironmentSource(names: readonly string[]): string {
 	return [...new Set(names)]
 		.sort()

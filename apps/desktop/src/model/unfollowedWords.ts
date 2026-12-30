@@ -1,8 +1,6 @@
 /**
  * What is said of folders DevHub shows and cannot follow
- * (`main/runtime/followedFolder.ts`), in one wording wherever it is said:
- * main's notices and a language server's status. Pure: the extension host
- * shares it.
+ * (`main/runtime/followedFolder.ts`), in one wording wherever it is said.
  */
 
 import { limitLength } from "./amounts.js";
@@ -30,7 +28,10 @@ export function watchLimitAdvice(technical: string, platform: string): string {
   return `同時に監視できるフォルダの数の上限に達しています。${how}と、監視できるようになります。`;
 }
 
-/** Which folders are read by polling: `first`, of `count`; `shown`: after it, by what of DevHub's shows them. */
+/**
+ * Which folders are read by polling: `first`, of `count`; `shown`: by what of
+ * DevHub's shows them.
+ */
 export function unwatchedWords(
   first: string,
   count: number,
@@ -40,7 +41,6 @@ export function unwatchedWords(
   return `${first}${rest} の変更を監視できないため${shown}、約 ${limitLength(REREAD_EVERY_MS)}ごとに読み直しています。`;
 }
 
-/** Which folders, by what of DevHub's shows them; what still works, what helps, and that it resumes. */
 export function unfollowedWords(unfollowed: {
   readonly first: string;
   readonly count: number;

@@ -1,24 +1,15 @@
 /**
- * The column of subagents beside the conversation, as sizes and folds: how
- * wide the column is, how the open panes share its height, and which panes
- * are folded to their header. Drawn by `SubagentColumn`; every change to it
- * is one of the functions here, so a sash dragged, a key pressed on it and a
- * double-click all move the same numbers by the same rule.
- *
- * It lives as long as the conversation's surface does (a pane's own, in
- * memory), and says nothing about which subagents are listed: that is
- * `listedSubagents`. It
- * keeps sizes and folds only for the listed ones (`withPanesOf`): a pane that
- * leaves takes its own with it, and comes back at an ordinary size, open.
+ * The sizes and folds of the column of subagents beside the conversation, drawn
+ * by `SubagentColumn`; which subagents it lists is `listedSubagents`'. Every
+ * change is one of the functions here, so a sash dragged, a key pressed on it
+ * and a double-click all move the same numbers by the same rule.
  */
 
 import type { EntryId } from "../../model/conversation";
 
-/** The narrowest the column is dragged to. */
 export const MIN_COLUMN_PX = 280;
-/** The narrowest the conversation beside the column is left. */
 export const MIN_CONVERSATION_PX = 400;
-/** The lowest an open pane in the column is dragged to. */
+/** The least height of an open pane in the column. */
 export const MIN_PANE_PX = 96;
 
 export interface ColumnState {
@@ -39,10 +30,7 @@ export const INITIAL_COLUMN: ColumnState = {
   folded: new Set(),
 };
 
-/**
- * A width for the column, kept between its own least and the most that
- * leaves the conversation its least, in a row `across` px wide.
- */
+/** `across`: the width of the row the column and the conversation share. */
 export function clampColumnWidth(width: number, across: number): number {
   return Math.max(MIN_COLUMN_PX, Math.min(width, across - MIN_CONVERSATION_PX));
 }
@@ -112,7 +100,6 @@ export function withSashMoved(
   return { ...state, weights };
 }
 
-/** Every pane back to an equal share of the column's height. */
 export function withEqualHeights(state: ColumnState): ColumnState {
   return { ...state, weights: new Map() };
 }
@@ -129,9 +116,7 @@ export function withFold(
 }
 
 /**
- * The column holding only the panes `listed`: a pane that has left takes its
- * share and its fold with it, and the panes that stay keep theirs, so they
- * share the room it leaves in the proportions they had. The same state when
+ * Drops what is kept of the panes no longer `listed`. The same state when
  * nothing has left.
  */
 export function withPanesOf(
@@ -150,9 +135,9 @@ export function withPanesOf(
 }
 
 /**
- * The sashes of a column, given which of its panes are open: one between
- * each two open panes that follow one another, drawn on top of the lower.
- * A folded pane has no height to give, so it sits between them unmoved.
+ * One sash between each two open panes that follow one another, drawn on top of
+ * the lower. A folded pane has no height to give, so it sits between them
+ * unmoved.
  */
 export function sashesOf(open: readonly boolean[]): readonly Sash[] {
   const openAt = open.flatMap((isOpen, index) => (isOpen ? [index] : []));

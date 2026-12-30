@@ -10,7 +10,6 @@ import { Markdown } from "./Markdown";
 import { CheckIcon } from "./icons";
 import { type ReactNode, useState } from "react";
 
-/** Which of a request's questions one is, and how many it asks. */
 export interface QuestionPosition {
   readonly index: number;
   readonly count: number;
@@ -41,10 +40,6 @@ function keepIndentation(source: string): string {
     .join("\n");
 }
 
-/**
- * The preview of an option, in its monospace box: beside the options, on the
- * card and in the answered call's record.
- */
 function OptionPreview({ option }: { readonly option: QuestionOption }) {
   return (
     <div
@@ -61,7 +56,6 @@ function OptionPreview({ option }: { readonly option: QuestionOption }) {
   );
 }
 
-/** Whether a question lays its options out beside a preview: single-select, and some option has one. */
 function previewed(question: Question): boolean {
   return (
     !question.multiSelect &&
@@ -69,7 +63,6 @@ function previewed(question: Question): boolean {
   );
 }
 
-/** At a row's start: a ring where one is taken, a box where several are, with a check once it is. */
 export function PickedMark({ picked }: { readonly picked: boolean }) {
   return (
     <span className="conversation-question-mark" aria-hidden="true">
@@ -78,12 +71,20 @@ export function PickedMark({ picked }: { readonly picked: boolean }) {
   );
 }
 
+interface OptionRowProps extends Pick<QuestionOption, "label" | "description"> {
+  readonly multiple: boolean;
+  readonly digit?: number | undefined;
+  readonly picked: boolean;
+  readonly shown: boolean;
+  readonly point: (on: boolean) => void;
+  readonly control?: ReactNode;
+}
+
 /**
- * An option as the one row: its mark, its label, its description on a quiet
- * line under it, and at its end the digit that picks it (`digit`), drawn while
- * the keyboard is in its question (`requestKeys.ts`).
- * `control` is the card's radio or checkbox, there for the keyboard and
- * assistive technology; the answered record has none.
+ * An option as the one row. `digit` picks it, drawn while the keyboard is in
+ * its question (`requestKeys.ts`). `control` is the card's radio or checkbox,
+ * there for the keyboard and assistive technology; the answered record has
+ * none.
  */
 export function OptionRow({
   label,
@@ -94,14 +95,7 @@ export function OptionRow({
   control,
   multiple,
   digit,
-}: Pick<QuestionOption, "label" | "description"> & {
-  readonly multiple: boolean;
-  readonly digit?: number | undefined;
-  readonly picked: boolean;
-  readonly shown: boolean;
-  readonly point: (on: boolean) => void;
-  readonly control?: ReactNode;
-}) {
+}: OptionRowProps) {
   const Row = control === undefined ? "div" : "label";
   return (
     <Row
@@ -132,9 +126,8 @@ export function OptionRow({
 }
 
 /**
- * A question's header as a small caption over its words, its options as a
- * list, and — when it is laid out beside a preview — the preview of the
- * option pointed at, else `resting`'s, as the CLI shows it.
+ * A question laid out, its preview (when it has one) that of the option pointed
+ * at, else `resting`'s.
  */
 export function QuestionLayout({
   question,
@@ -147,8 +140,9 @@ export function QuestionLayout({
   readonly question: Question;
   readonly resting: string | undefined;
   readonly rows: (
-    shown: (label: string) => boolean,
-    point: (label: string, on: boolean) => void,
+    rowOf: (
+      option: QuestionOption,
+    ) => Omit<OptionRowProps, "picked" | "digit" | "control">,
   ) => ReactNode;
   readonly after?: ReactNode;
   readonly Frame: "fieldset" | "div";
@@ -181,13 +175,16 @@ export function QuestionLayout({
         data-previewed={beside || undefined}
       >
         <div className="conversation-question-options">
-          {rows(
-            (label) => beside && label === shown?.label,
-            (label, on) =>
+          {rows(({ label, description }) => ({
+            label,
+            description,
+            multiple: question.multiSelect,
+            shown: beside && label === shown?.label,
+            point: (on) =>
               setPointed((was) =>
                 on ? label : was === label ? undefined : was,
               ),
-          )}
+          }))}
           {after}
         </div>
         {beside && shown !== undefined ? (

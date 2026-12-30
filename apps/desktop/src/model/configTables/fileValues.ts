@@ -1,8 +1,6 @@
 /**
- * A document of `settings.toml` read, held to its rules and written, as what
- * is declared of each key says (`declare.ts`): the one walk of each kind.
- *
- * Pure.
+ * A document of `settings.toml` read, held to its rules and written, as what is
+ * declared of each key says (`declare.ts`): the one walk of each kind.
  */
 
 import { isRecord } from "../record.js";
@@ -21,7 +19,6 @@ import {
 } from "./declare.js";
 import { spelled, type TomlPath } from "../tomlPath.js";
 
-/** The refusal of the value at `path`. */
 export function refuseValue(refusal: ValueRefusal, path: TomlPath): never {
   throw new ConfigError({
     code: refusal.code,
@@ -38,15 +35,14 @@ export function requireTable(
   return value as Record<string, unknown>;
 }
 
-/** Watches every `checkKeys`: `configReference.test.ts` only, to see every key the parser takes. */
 let keyObserver:
   | ((prefix: string, allowed: readonly string[]) => void)
   | undefined;
 
 /**
- * Run `body` with `observer` told of each table the parser checks and the keys
- * it allows there. For the coverage test of `/devhub-config`
- * (`configReference.ts`): the parser's own lists, not a copy of them.
+ * Runs `body` with `observer` told of each table the parser checks and the keys
+ * it allows there: the parser's own lists, for the coverage test of
+ * `/devhub-config` (`configReference.test.ts`).
  */
 export function observeConfigKeys<T>(
   observer: (prefix: string, allowed: readonly string[]) => void,
@@ -61,7 +57,6 @@ export function observeConfigKeys<T>(
   }
 }
 
-/** Refuse a key of `table`, which is at `prefix`, that `one` does not declare. */
 function checkKeys(
   one: TableKeys,
   table: Record<string, unknown>,
@@ -75,7 +70,6 @@ function checkKeys(
   }
 }
 
-/** Whether `value` says no more than a key that is left out (`unsaid`: `false`, or a table with nothing in it). */
 function saysNothing(one: { readonly unsaid?: unknown }, value: unknown) {
   return (
     one.unsaid !== undefined &&
@@ -86,7 +80,6 @@ function saysNothing(one: { readonly unsaid?: unknown }, value: unknown) {
   );
 }
 
-/** `rule`'s refusal of `values`, which are at `path`. */
 function ruled(
   one: Pick<TableKeys, "rule">,
   values: unknown,
@@ -106,24 +99,23 @@ export function readValue(
   path: TomlPath,
   beside?: TableOfValues,
 ): unknown {
-  if ("schema" in one) return readSetting(one, written, path, beside);
-  if ("read" in one)
+  if (one.kind === "setting") return readSetting(one, written, path, beside);
+  if (one.kind === "own")
     return written === undefined ? undefined : one.read(written, path);
   if (isLeftOut(one, written)) return undefined;
   const values =
-    "keys" in one
+    one.kind === "table"
       ? readKeys(one, written, path)
-      : "each" in one
+      : one.kind === "named"
         ? readNamed(one, written, path)
         : readEntries(one, written, path);
   const refusal = ruled(one, values, path);
   if (refusal !== undefined) refuseValue(refusal, path);
-  return "each" in one && saysNothing(one, values) ? undefined : values;
+  return one.kind === "named" && saysNothing(one, values) ? undefined : values;
 }
 
-/** Whether `value` is the table `one` that is not there, and need not be. */
 function isLeftOut(one: DeclaredKey, value: unknown): boolean {
-  return value === undefined && "keys" in one && one.optional === true;
+  return value === undefined && one.kind === "table" && one.optional === true;
 }
 
 function readSetting(
@@ -139,7 +131,7 @@ function readSetting(
     return undefined;
   }
   const read = settledSetting(setting, written, path, beside);
-  if ("refusal" in read) refuseValue(read.refusal, path);
+  if (read.kind === "refused") refuseValue(read.refusal, path);
   return saysNothing(setting, read.value) ? undefined : read.value;
 }
 
@@ -193,16 +185,16 @@ export function wrongIn(
   path: TomlPath,
   beside?: TableOfValues,
 ): WrongAt | undefined {
-  if ("schema" in one) {
+  if (one.kind === "setting") {
     const refusal = settingValueRefusal(one, value, path, beside);
     return refusal === undefined ? undefined : { path, refusal };
   }
-  if ("read" in one)
+  if (one.kind === "own")
     return value === undefined ? undefined : one.wrong?.(value, path);
   if (isLeftOut(one, value)) return undefined;
   const inner = wrongInside(one, value, path);
   if (inner !== undefined) return inner;
-  const refusal = ruled(one, value ?? ("entry" in one ? [] : {}), path);
+  const refusal = ruled(one, value ?? (one.kind === "list" ? [] : {}), path);
   return refusal === undefined ? undefined : { path, refusal };
 }
 
@@ -214,7 +206,7 @@ function wrongInside(
   value: unknown,
   path: TomlPath,
 ): WrongAt | undefined {
-  if ("entry" in one) {
+  if (one.kind === "list") {
     for (const [index, entry] of ((value ?? []) as unknown[]).entries()) {
       const wrong = wrongIn(one.entry, entry, [...path, index]);
       if (wrong !== undefined) return wrong;
@@ -222,7 +214,7 @@ function wrongInside(
     return undefined;
   }
   const values = (value ?? {}) as Readonly<Record<string, unknown>>;
-  if ("each" in one) {
+  if (one.kind === "named") {
     for (const [name, inner] of Object.entries(values)) {
       const at = [...path, name];
       const refusal = one.named?.(name);
@@ -242,22 +234,22 @@ function wrongInside(
 
 /** `value` as the file says it: each key that has a value, a default too; undefined: it has none. */
 export function documentOf(one: DeclaredKey, value: unknown): unknown {
-  if ("schema" in one) {
+  if (one.kind === "setting") {
     const stated = value ?? one.unsaid;
     return one.alone === true && Array.isArray(stated) && stated.length === 1
       ? (stated as unknown[])[0]
       : stated;
   }
-  if ("read" in one)
+  if (one.kind === "own")
     return value === undefined ? undefined : one.document(value);
-  if ("entry" in one)
+  if (one.kind === "list")
     return (value as readonly unknown[]).map((entry) =>
       documentOf(one.entry, entry),
     );
   // A table none of whose keys has a value has none either.
-  if (value === undefined && "keys" in one) return undefined;
+  if (value === undefined && one.kind === "table") return undefined;
   const values = (value ?? {}) as Readonly<Record<string, unknown>>;
-  return "each" in one
+  return one.kind === "named"
     ? Object.fromEntries(
         Object.entries(values).map(([name, inner]) => [
           name,

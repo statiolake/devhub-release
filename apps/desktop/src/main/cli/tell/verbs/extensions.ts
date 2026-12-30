@@ -1,8 +1,5 @@
-/**
- * `extensions …`: the extensions installed, their updates, and what the person
- * approved of one forgotten.
- */
-
+import type { ExtensionKey } from "../../../../model/page.js";
+import { ASKED_AT_NEXT_INSTALL } from "../../../../model/verbCards.js";
 import type { UpdateAsk } from "../../../../ipc/extensions.js";
 import type { VerbTable } from "../call.js";
 import type { TellAnswer, TellPorts } from "../ports.js";
@@ -24,7 +21,6 @@ export function extensionsVerbs(
  * (`VerbCard.by`).
  */
 
-/** `extensions list`, and `update`, which looks for newer ones now. */
 async function list(ports: Ports, updates: UpdateAsk): Promise<TellAnswer> {
 	const rows = await ports.extensions.status(updates);
 	return {
@@ -54,12 +50,11 @@ async function list(ports: Ports, updates: UpdateAsk): Promise<TellAnswer> {
 	};
 }
 
-/** `extensions forget`: the approval and the pinned contents let go. */
-function forget(ports: Ports, repository: string): TellAnswer {
+function forget(ports: Ports, repository: ExtensionKey): TellAnswer {
 	const forgotten = ports.extensions.forget(repository);
 	return {
 		message: forgotten
-			? `${repository} を忘れました。承認と固定した中身を消したので、次のインストールでまた確認します。`
+			? `${repository} を忘れました。承認と固定した中身を消しました (${ASKED_AT_NEXT_INSTALL})。`
 			: `ロックに ${repository} はありません。`,
 		data: { repository, forgotten },
 	};

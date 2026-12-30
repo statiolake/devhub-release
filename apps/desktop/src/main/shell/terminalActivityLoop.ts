@@ -1,30 +1,19 @@
 /**
  * The loop that tells the Sidebar what each Workspace's terminals are doing.
  *
- * **Why a poll.** tmux pushes nothing when a PTY's foreground process
- * changes: there is no hook for "a command started" or "a command ended", and
- * "this pane has been quiet for five seconds" is not an event tmux has at all
- * (`monitor-silence` is per window, and fires once). Control mode (`tmux -C`) would
- * stream `%output` for every byte every pane prints — a busy build would be a
- * flood of notifications to learn one bit — and shell integration (OSC 133
- * prompt marks) would need DevHub to edit the person's shell config — and the
- * rule is about output going quiet, which no prompt mark says anyway. What tmux
- * *does* keep, for every PTY, is what is needed — the foreground command and
- * enough about its output to date it (see `terminal/paneActivity.ts`) — and
- * the one PTY listing reads all of it for every PTY on the server at once.
+ * **Why a poll.** tmux pushes nothing when a PTY's foreground process changes,
+ * and "this pane has been quiet for five seconds" is not an event it has
+ * (`monitor-silence` is per window, and fires once). Control mode (`tmux -C`)
+ * would stream `%output` for every byte every pane prints, a flood of
+ * notifications to learn one bit, and shell integration (OSC 133 prompt marks)
+ * would need DevHub to edit the person's shell config, and says nothing of
+ * output going quiet. What tmux does keep, for every PTY
+ * (`terminal/paneActivity.ts`), one PTY listing reads for every PTY on the
+ * server at once: one tmux invocation per machine per round.
  *
- * **What it costs.** One tmux invocation per machine per round, batched across
- * every Workspace on that machine, at most once a second
- * (`TERMINAL_ACTIVITY_INTERVAL_MS`) — slower when the machine's own cadence is
- * slower (a remote host's is derived from its round trip, `runtime/cadence.ts`).
- * The loop is `AgentReconciler`'s, one per machine with a Workspace on it, so
- * it never overlaps itself and stops with its machine.
- *
- * **When a machine cannot answer** — a host that dropped, a tmux that is not
- * there — the reading is skipped and the rows keep what they last showed. That
- * is the same graceful end a terminal itself has there: this is decoration on
- * a row, not a reason to raise a notice, and the failure is logged once per
- * distinct reason rather than once a second.
+ * **When a machine cannot answer** the reading is skipped and the rows keep
+ * what they last showed: this is decoration on a row, not a reason to raise a
+ * notice, and the failure is logged once per distinct reason.
  */
 
 import type { WorkspaceId } from "../../model/ids.js";
@@ -32,12 +21,10 @@ import type { WorkspaceTerminalObservation } from "../../model/terminalActivity.
 import type { PaneVerdict } from "../terminal/paneActivity.js";
 import type { ReconcileHost } from "./agentReconciler.js";
 
-/** The fastest the loop runs on any machine. */
 export const TERMINAL_ACTIVITY_INTERVAL_MS = 1_000;
 
 /**
- * A machine as the terminal loop sees it: the same id, and its own cadence
- * clamped to at most one round a second. A getter, because a remote runtime's
+ * A machine as the terminal loop sees it. A getter, because a remote runtime's
  * cadence moves with its measured round trips.
  */
 export function terminalActivityHost(runtime: ReconcileHost): ReconcileHost {
@@ -57,10 +44,9 @@ export function terminalActivityHost(runtime: ReconcileHost): ReconcileHost {
 }
 
 /**
- * One machine's terminals, grouped by Workspace, with every Workspace on the
- * machine present — an empty list is how a closed terminal's state is
- * cleared. A terminal whose Workspace DevHub does not have (one that closed
- * while the round was out) is not anybody's row and is dropped.
+ * One machine's terminals, by Workspace, with every Workspace on the machine
+ * present: an empty list is how a closed terminal's state is cleared. A
+ * terminal whose Workspace closed while the round was out is dropped.
  */
 export function terminalObservations(
 	panes: readonly PaneVerdict[],
@@ -73,7 +59,7 @@ export function terminalObservations(
 	for (const reading of panes) {
 		if (reading.workspaceId === undefined) continue;
 		grouped.get(reading.workspaceId)?.push({
-			id: reading.id,
+			ptyId: reading.ptyId,
 			running: reading.running,
 			...(reading.program === undefined ? {} : { program: reading.program }),
 		});

@@ -1,20 +1,24 @@
-import { edgeJson } from "../../plan.js";
-import { itemAt } from "../../github.testKit.js";
-import { anAgentId } from "../../ids.testKit.js";
-import { taskId, escalationId, type TaskId } from "../../orchestrationIds.js";
-import { describe, expect, it } from "vitest";
-import { createEscalation, escalationState } from "../../escalations.js";
-import { bindAgent } from "../../taskAgents.js";
-import { taskJson } from "../current/task.js";
-import { createTask, editTask } from "../../tasks.js";
-import { made } from "../../tasks.testKit.js";
-import { EMPTY_TASKS, type TasksFile } from "../../tasksFile.js";
-import { escalationFrom as readEscalation } from "../current/escalation.js";
+import { fileWith } from "../../tasks.testKit.js";
 import {
-  tasksFromJson,
-  tasksJson,
-  TASKS_FILE_VERSION,
-} from "../current/file.js";
+  reread,
+  written,
+  drawnEdges,
+  kitIdOf,
+  storedEscalation,
+  storedFile,
+  storedTask,
+} from "../stored.testKit.js";
+import { itemAt } from "../../github.testKit.js";
+import {
+  anEscalationId,
+  aTaskId,
+  aGateId,
+  aNumberedAgentId,
+} from "../../ids.testKit.js";
+import { describe, expect, it } from "vitest";
+import { escalationState } from "../../escalations.js";
+import { escalationFrom as readEscalation } from "../current/escalation.js";
+import { tasksFromJson } from "../current/file.js";
 import {
   KINDS_CHANGED_NOTE,
   migrateTasksV3,
@@ -22,11 +26,23 @@ import {
   migrateTasksV5,
 } from "./versions1to5.js";
 
-const ONE_TASK: TasksFile = {
-  ...EMPTY_TASKS,
-  nextTask: 2,
-  tasks: [createTask(taskId(1), { title: "task 1" }, 0)],
-};
+const W1 = aNumberedAgentId(1);
+
+/** Version-5 file `stored`, in today's form. */
+const fromV5 = (stored: Readonly<Record<string, unknown>>) =>
+  migrateTasksV5({ ...stored, version: 5 }, 0, kitIdOf).file;
+
+/** What a file of this version holds of one task. */
+const today = (more: Readonly<Record<string, unknown>> = {}) => ({
+  ...written(fileWith(1)),
+  ...more,
+});
+
+/** `record` under the names this version gives it: number `number`, on task 1. */
+const named = (
+  { id: _id, ...record }: Readonly<Record<string, unknown>>,
+  number: number,
+) => ({ ...record, id: anEscalationId(number), number, taskId: aTaskId(1) });
 
 describe("what was stored before the kinds (version 5 to 6)", () => {
   const base = {
@@ -37,81 +53,55 @@ describe("what was stored before the kinds (version 5 to 6)", () => {
     links: [],
     createdAt: 1,
   };
-  /** `stored` as version 6 has it: converted once, then read. */
-  const convertedFrom = (stored: Record<string, unknown>, _where: string) =>
-    migrateTasksV5(
-      JSON.parse(
-        JSON.stringify({
-          ...tasksJson(ONE_TASK),
-          version: 5,
-          escalations: [stored],
-        }),
-      ) as Record<string, unknown>,
-      0,
-    ).file.escalations[0]!;
+  const raised = (stored: Record<string, unknown>) =>
+    fromV5(storedFile(5, { escalations: [stored] }));
+  const convertedFrom = (stored: Record<string, unknown>) =>
+    raised(stored).escalations[0]!;
 
-  it("reads nothing from before the kinds at version 6: refused, never guessed", () => {
+  it("reads nothing from before the kinds at this version: refused, never guessed", () => {
     for (const stored of [
       { ...base, origin: "member", class: "approval" },
       { ...base, review: true },
       { ...base, title: "DevHub への要望: x" },
     ])
       expect(() =>
-        tasksFromJson({
-          ...JSON.parse(JSON.stringify(tasksJson(ONE_TASK))),
-          escalations: [stored],
-        }),
+        tasksFromJson(today({ escalations: [named(stored, 1)] })),
       ).toThrow(/origin|kind/u);
   });
 
   it("reads an approval as a proceed (a stepless one: a question now, its buttons kept), its 承認 (and older 完了) as すすめてよい", () => {
-    const one = convertedFrom(
-      {
-        ...base,
-        origin: "member",
-        class: "approval",
-        screened: { at: 2, by: "s", reason: "r" },
-      },
-      "e",
-    )!;
+    const one = convertedFrom({
+      ...base,
+      origin: "member",
+      class: "approval",
+      screened: { at: 2, by: "screener", reason: "r" },
+    });
     expect(one.kind).toBe("question");
     expect(one.question.options).toEqual(["すすめてよい", "直してほしい"]);
     expect(escalationState(one)).toBe("open");
-    const older = convertedFrom(
-      {
-        ...base,
-        review: true,
-        question: { markdown: "b", at: 1, options: ["完了", "直してほしい"] },
-      },
-      "e",
-    )!;
+    const older = convertedFrom({
+      ...base,
+      review: true,
+      question: { markdown: "b", at: 1, options: ["完了", "直してほしい"] },
+    });
     expect(older.kind).toBe("question");
     expect(older.question.options![0]).toBe("すすめてよい");
   });
 
   it("reads a secret as blocked_by_mechanism (a question now), a DevHub request as a trouble of the leader's (version 9)", () => {
     expect(
-      convertedFrom({ ...base, origin: "member", class: "secret" }, "e")!.kind,
+      convertedFrom({ ...base, origin: "member", class: "secret" }).kind,
     ).toBe("question");
     for (const stored of [
       { ...base, origin: "leader", class: "devhub_request" },
       { ...base, title: "DevHub への要望: x" },
     ]) {
-      const file = migrateTasksV5(
-        JSON.parse(
-          JSON.stringify({
-            ...tasksJson(ONE_TASK),
-            version: 5,
-            escalations: [stored],
-          }),
-        ) as Record<string, unknown>,
-        0,
-      ).file;
+      const file = raised(stored);
       expect(file.escalations, JSON.stringify(stored)).toEqual([]);
       expect(file.troubles, JSON.stringify(stored)).toEqual([
         expect.objectContaining({
-          id: 1,
-          taskId: 1,
+          number: 1,
+          taskId: aTaskId(1),
           blocking: true,
           origin: "leader",
           title: stored.title,
@@ -125,16 +115,13 @@ describe("what was stored before the kinds (version 5 to 6)", () => {
       ...base,
       origin: "member",
       kind: "devhub_bug",
-      agentId: "gone",
+      agentId: aNumberedAgentId(9),
     };
-    const { file } = migrateTasksV5(
-      { ...tasksJson(ONE_TASK), version: 5, escalations: [stored] },
-      0,
-    );
+    const file = raised(stored);
     expect(file.troubles).toEqual([
       expect.objectContaining({
         origin: "member",
-        raisedBy: "gone",
+        raisedBy: aNumberedAgentId(9),
         title: stored.title,
       }),
     ]);
@@ -146,7 +133,7 @@ describe("what was stored before the kinds (version 5 to 6)", () => {
         ...base,
         origin: "member",
         class: "question",
-        screened: { at: 2, by: "s", reason: "r" },
+        screened: { at: 2, by: "screener", reason: "r" },
       },
       { ...base, origin: "member", screening: { by: "w" } },
       {
@@ -155,7 +142,7 @@ describe("what was stored before the kinds (version 5 to 6)", () => {
         returned: { at: 2, by: "s", reason: "r", member: "w" },
       },
     ]) {
-      const one = convertedFrom(stored, "e")!;
+      const one = convertedFrom(stored);
       expect(escalationState(one)).toBe("withdrawn");
       expect(one.withdrawn?.note).toBe(KINDS_CHANGED_NOTE);
     }
@@ -198,34 +185,30 @@ describe("what was stored before the kinds (version 5 to 6)", () => {
     // Read as an escalation (a file of version 7), DevHub's own is one of
     // a kind it knows: a rule kind is none, never guessed.
     expect(() =>
-      readEscalation({ ...base, origin: "devhub", kind: "stalled" }, "e"),
+      readEscalation(
+        named({ ...base, origin: "devhub", kind: "stalled" }, 1),
+        "e",
+      ),
     ).toThrow(/kind "stalled" is not one/u);
     expect(() =>
-      readEscalation({ ...base, origin: "member", kind: "mystery" }, "e"),
+      readEscalation(
+        named({ ...base, origin: "member", kind: "mystery" }, 1),
+        "e",
+      ),
     ).toThrow(/kind "mystery" is not one/u);
   });
 
   it("keeps the file whole: what DevHub raised of its own leaves the escalations once, the rest reads", () => {
-    const file = {
-      ...tasksJson(ONE_TASK),
-      version: 3,
+    const file = storedFile(3, {
       nextEscalation: 3,
       escalations: [
         { ...base, origin: "devhub", kind: "stalled" },
         { ...base, id: 2, origin: "member", class: "approval" },
       ],
-    };
-    const read = migrateTasksV5(
-      migrateTasksV4(
-        migrateTasksV3(
-          JSON.parse(JSON.stringify(file)) as Record<string, unknown>,
-        ),
-        0,
-      ),
-      0,
-    ).file;
+    });
+    const read = fromV5(migrateTasksV4(migrateTasksV3(file), 0));
     // A stepless proceed then, read as what it is now: a question.
-    expect(read.escalations.map((one) => [one.id, one.kind])).toEqual([
+    expect(read.escalations.map((one) => [one.number, one.kind])).toEqual([
       [2, "question"],
     ]);
   });
@@ -243,57 +226,51 @@ describe("a rule of DevHub's kept as an escalation", () => {
     rule,
     ...(closed ? { withdrawn: { at: 60 } } : {}),
   });
-  const file = (escalation: unknown) => ({
-    version: TASKS_FILE_VERSION,
-    tasks: [bindAgent(made(), { agentId: anAgentId("w1"), name: "W" }, 10)],
-    escalations: [escalation],
-  });
-
-  /** `stored` as version 5 kept it, converted to version 6 (`migrateTasksV5`). */
-  const v6 = (stored: Record<string, unknown>) =>
-    migrateTasksV5(
-      JSON.parse(JSON.stringify({ ...stored, version: 5 })) as Record<
-        string,
-        unknown
-      >,
-      0,
-    ).file;
+  const file = (escalation: unknown) =>
+    storedFile(5, {
+      tasks: [
+        storedTask(1, {
+          agents: [{ agentId: W1, name: "W", sessions: [], boundAt: 10 }],
+        }),
+      ],
+      escalations: [escalation],
+    });
 
   it("migrates an open direct-mode escalation once (version 5 to 6): the agent's directTalk, no escalation", () => {
-    const read = v6(file(raw("direct-mode agent=w1")));
+    const read = fromV5(file(raw(`direct-mode agent=${W1}`)));
     expect(read.escalations).toEqual([]);
     expect(read.tasks[0]!.agents[0]!.directTalk).toBe(50);
-    // Version 7 reads no such escalation: refused, never taken for one.
-    expect(() => tasksFromJson(file(raw("direct-mode agent=w1")))).toThrow(
-      /has `rule`, which no escalation of this version has/u,
-    );
+    // This version reads no such escalation: refused, never taken for one.
+    expect(() =>
+      tasksFromJson(
+        today({ escalations: [named(raw(`direct-mode agent=${W1}`), 4)] }),
+      ),
+    ).toThrow(/has `rule`, which no escalation of this version has/u);
     // A closed one leaves nothing behind.
-    const closed = v6(file(raw("direct-mode agent=w1", true)));
+    const closed = fromV5(file(raw(`direct-mode agent=${W1}`, true)));
     expect(closed.escalations).toEqual([]);
     expect(closed.tasks[0]!.agents[0]).not.toHaveProperty("directTalk");
     // And it is kept on the agent through the file.
-    expect(tasksFromJson(JSON.parse(JSON.stringify(tasksJson(read))))).toEqual(
-      read,
-    );
+    expect(reread(read)).toEqual(read);
   });
 
   it("makes byDevhub and its rule its row of the ledger, once (version 3 to 4): DevHub raises no escalation", () => {
     const migrated = (escalation: unknown) =>
       migrateTasksV3({ ...file(escalation), version: 3 });
     const rows = (rule: string) => migrated(raw(rule))["standings"];
-    expect(rows("permission agent=w1 request=r9")).toEqual([
+    expect(rows(`permission agent=${W1} request=r9`)).toEqual([
       expect.objectContaining({
         subject: "task 1",
         kind: "permission",
-        marks: "agent=w1 request=r9",
+        marks: `agent=${W1} request=r9`,
         board: 4,
       }),
     ]);
-    expect(rows("question agent=w1 request=q1")).toEqual([
+    expect(rows(`question agent=${W1} request=q1`)).toEqual([
       expect.objectContaining({
         subject: "task 1",
         kind: "question",
-        marks: "member_question agent=w1 request=q1",
+        marks: `member_question agent=${W1} request=q1`,
         board: 4,
       }),
     ]);
@@ -304,14 +281,11 @@ describe("a rule of DevHub's kept as an escalation", () => {
         board: 4,
       }),
     ]);
-    // No usable profile is the fork pool's to say, a row of the ledger
-    // while it holds: an old one is dropped. The leader's rule kinds are
-    // notices now (a leader turn, never an escalation): dropped too.
     for (const rule of [
       "purposes-exhausted",
       "stalled %1",
       "task-needs-handling %1",
-      "unmanage agent=w1",
+      `unmanage agent=${W1}`,
       "",
     ]) {
       expect(migrated(raw(rule))["escalations"]).toEqual([]);
@@ -329,26 +303,23 @@ describe("a rule of DevHub's kept as an escalation", () => {
     );
     // The person's direct talk is version 5 to 6's (`directTalk`), untouched.
     expect(
-      migrateTasksV5(
-        migrateTasksV4(migrated(raw("direct-mode agent=w1")), 0),
-        0,
-      ).file.tasks[0]!.agents[0]!.directTalk,
+      fromV5(migrateTasksV4(migrated(raw(`direct-mode agent=${W1}`)), 0))
+        .tasks[0]!.agents[0]!.directTalk,
     ).toBe(50);
-    // A member's report, and the leader's DevHub request.
+    // A member's report.
     const { byDevhub: _b, rule: _r, ...report } = raw("x");
     void _b;
     void _r;
-    expect(v6(file(report)).escalations[0]!.origin).toBe("member");
-    // The leader's DevHub request was a devhub_bug escalation: version 8 to
-    // 9 makes it a trouble the leader raised, holding its task.
-    const request = v6(file({ ...report, class: "devhub_request" }));
+    expect(fromV5(file(report)).escalations[0]!.origin).toBe("member");
+    // The leader's DevHub request was a devhub_bug escalation then.
+    const request = fromV5(file({ ...report, class: "devhub_request" }));
     expect(request.escalations).toEqual([]);
     expect(request.troubles).toEqual([
       expect.objectContaining({ origin: "leader", blocking: true }),
     ]);
     // One from before its class: its title says it.
     expect(
-      v6(file({ ...report, title: "DevHub への要望: 何か" })).troubles,
+      fromV5(file({ ...report, title: "DevHub への要望: 何か" })).troubles,
     ).toEqual([
       expect.objectContaining({
         origin: "leader",
@@ -359,59 +330,45 @@ describe("a rule of DevHub's kept as an escalation", () => {
 });
 
 describe("a task and its question of a version-5 file", () => {
-  const task = editTask(
-    bindAgent(made(), { agentId: anAgentId("a1"), name: "x" }, 1),
-    { title: "m" },
-    3,
-  );
-  const file = {
-    ...EMPTY_TASKS,
-    nextTask: 2,
-    nextEscalation: 3,
-    tasks: [task],
-    escalations: [
-      createEscalation(
-        escalationId(2),
-        {
-          taskId: taskId(1),
-          title: "q",
-          markdown: "b",
-          agentId: anAgentId("a1"),
-          origin: "member",
-          kind: "question",
-        },
-        4,
-      ),
-    ],
-  };
-  const v5 = (more: Record<string, unknown>) =>
-    migrateTasksV5(
-      JSON.parse(
-        JSON.stringify({ ...tasksJson(file), version: 5, ...more }),
-      ) as Record<string, unknown>,
-      0,
-    ).file;
+  const task = (more: Readonly<Record<string, unknown>> = {}) =>
+    storedTask(1, {
+      agents: [{ agentId: W1, name: "x", sessions: [], boundAt: 1 }],
+      ...more,
+    });
+  const v5 = (one: Readonly<Record<string, unknown>>) =>
+    fromV5(
+      storedFile(5, {
+        nextEscalation: 3,
+        tasks: [one],
+        escalations: [storedEscalation(2, 1, { origin: "member" })],
+      }),
+    );
 
   it("gives a question with no contact agent its task's most recently active one", () => {
-    const { agentId: _agentId, ...older } = file.escalations[0]!;
-    expect(v5({ escalations: [older] }).escalations[0]?.agentId).toBe("a1");
-    const later = bindAgent(task, { agentId: anAgentId("a2"), name: "y" }, 9);
-    expect(
-      v5({ tasks: [taskJson(later)], escalations: [older] }).escalations[0]
-        ?.agentId,
-    ).toBe("a2");
+    expect(v5(task()).escalations[0]?.agentId).toBe(W1);
+    const later = aNumberedAgentId(2);
+    const agents = [
+      { agentId: W1, name: "x", sessions: [], boundAt: 1 },
+      { agentId: later, name: "y", sessions: [], boundAt: 9 },
+    ];
+    expect(v5(task({ agents })).escalations[0]?.agentId).toBe(later);
   });
 
   it("makes a word priority a number; this version reads none from a word", () => {
-    const tasks = [
-      { ...taskJson(task), priority: "high", priorityNote: "本番" },
-    ];
-    const { priority: _priority, ...rest } = v5({ tasks }).tasks[0]!;
-    expect(v5({ tasks }).tasks[0]!.priority).toBe(1);
-    expect(rest).toEqual(task);
+    const file = v5(task({ priority: "high", priorityNote: "本番" }));
+    expect(file.tasks[0]!.priority).toBe(1);
+    expect(file.tasks).toEqual(v5(task()).tasks);
+    const stored = written(file);
     expect(
-      tasksFromJson(JSON.parse(JSON.stringify({ ...tasksJson(file), tasks })))
-        .tasks[0],
+      tasksFromJson({
+        ...stored,
+        tasks: [
+          {
+            ...(stored["tasks"] as Record<string, unknown>[])[0],
+            priority: "high",
+          },
+        ],
+      }).tasks[0],
     ).not.toHaveProperty("priority");
   });
 });
@@ -428,17 +385,13 @@ describe("a version-5 file's run-queue list", () => {
   });
 
   it("is made the tasks' priorities and dropped", () => {
-    const read = migrateTasksV5(
-      {
-        version: 5,
-        nextTask: 9,
-        nextEscalation: 1,
-        tasks: [task(1), task(2), task(3)],
-        escalations: [],
-        queue: [3, 1],
-      },
-      0,
-    ).file;
+    const read = fromV5({
+      nextTask: 9,
+      nextEscalation: 1,
+      tasks: [task(1), task(2), task(3)],
+      escalations: [],
+      queue: [3, 1],
+    });
     expect(read.tasks.map((one) => one.priority)).toEqual([2, 1, 3]);
     expect(read).not.toHaveProperty("queue");
   });
@@ -446,76 +399,66 @@ describe("a version-5 file's run-queue list", () => {
 
 describe("a one-outcome gate of a version-5 file", () => {
   const PULL = "https://github.com/acme/app/pull/9";
-  const kept = {
-    ...tasksJson(EMPTY_TASKS),
-    nextTask: 2,
-    tasks: [createTask(taskId(1), { title: "後続" }, 0)],
-    gates: [
-      {
-        id: 1,
-        conditions: [{ kind: "pr-approved", item: PULL }],
-        by: { kind: "party", name: "human: review" },
-        createdAt: 1,
-      },
-    ],
-    nextGate: 2,
-    edges: [{ from: "g1", to: "t1" }],
+  const gate = {
+    conditions: [{ kind: "pr-approved", item: PULL }],
+    by: { kind: "party", name: "human: review" },
+    createdAt: 1,
   };
 
   it("is converted to `changed`; this version refuses one", () => {
-    const file = migrateTasksV5({ ...kept, version: 5 }, 0).file;
+    const file = fromV5(
+      storedFile(5, {
+        gates: [{ ...gate, id: 1 }],
+        nextGate: 2,
+        edges: [{ from: "g1", to: "t1" }],
+      }),
+    );
     expect(file.gates[0]!.conditions).toMatchObject([
       { kind: "changed", item: itemAt(PULL) },
     ]);
-    expect(() => tasksFromJson(kept)).toThrow(
-      /gate 1 of the tasks file does not read/u,
-    );
+    expect(() =>
+      tasksFromJson(today({ gates: [{ ...gate, id: aGateId(1), number: 1 }] })),
+    ).toThrow(/gate 1 of the tasks file does not read/u);
   });
 });
 
 describe("a gate a version-5 file kept met", () => {
   it("is deleted, its record moved to the tasks after it", () => {
-    const task = (id: TaskId) => ({
-      ...createTask(id, { title: `t${String(id)}` }, 100),
+    const task = (id: number) =>
+      storedTask(id, { createdAt: 100, updatedAt: 100 });
+    const file = fromV5({
+      nextTask: 3,
+      nextEscalation: 1,
+      tasks: [task(1), task(2)],
+      escalations: [],
+      gates: [
+        {
+          id: 5,
+          conditions: [{ kind: "external", what: "Bob の承認" }],
+          by: { kind: "party", name: "human: Bob" },
+          createdAt: 100,
+          satisfied: { at: 300, how: "passed by the orchestrator" },
+        },
+        {
+          id: 6,
+          conditions: [{ kind: "external", what: "まだ" }],
+          by: { kind: "party", name: "human: Bob" },
+          createdAt: 100,
+        },
+      ],
+      nextGate: 7,
+      edges: [
+        { from: "t1", to: "g5" },
+        { from: "g5", to: "t2" },
+        { from: "g6", to: "t2" },
+      ],
     });
-    const { file } = migrateTasksV5(
-      JSON.parse(
-        JSON.stringify({
-          version: 5,
-          nextTask: 3,
-          nextEscalation: 1,
-          tasks: [task(taskId(1)), task(taskId(2))],
-          escalations: [],
-          gates: [
-            {
-              id: 5,
-              conditions: [{ kind: "external", what: "Bob の承認" }],
-              by: { kind: "party", name: "human: Bob" },
-              createdAt: 100,
-              satisfied: { at: 300, how: "passed by the orchestrator" },
-            },
-            {
-              id: 6,
-              conditions: [{ kind: "external", what: "まだ" }],
-              by: { kind: "party", name: "human: Bob" },
-              createdAt: 100,
-            },
-          ],
-          nextGate: 7,
-          edges: [
-            { from: "t1", to: "g5" },
-            { from: "g5", to: "t2" },
-            { from: "g6", to: "t2" },
-          ],
-        }),
-      ) as Record<string, unknown>,
-      0,
-    );
-    expect(file.gates.map((one) => one.id)).toEqual([6]);
-    expect(file.edges.map(edgeJson)).toEqual([{ from: "g6", to: "t2" }]);
+    expect(file.gates.map((one) => one.number)).toEqual([6]);
+    expect(drawnEdges(file)).toEqual(["gate=6 → %2"]);
     expect(file.emptiedGates).toEqual([
       {
-        gate: 5,
+        gateId: aGateId(5),
+        number: 5,
         words: "「Bob の承認」",
         how: "passed by the orchestrator",
         at: 300,

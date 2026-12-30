@@ -1,29 +1,10 @@
 /**
- * `:!`, filters, `:r !` and `:w !` in the Workspace's toolchain, or on its
- * machine after `:machine` (`docs/editor.md` "The command line",
- * `docs/container-workspaces.md`; the page's half is
- * `editor/core/ex/commands/shell.ts`).
- *
- * Each request is `sh -c <command>` through the target's `exec`, in the
- * Workspace's folder as that target names it (`paths.toToolchain`; the
- * identity without a container), with the request's text as stdin. The
- * names `%` stands for (`ShellRequest.paths`) are arguments, each in
- * the variable the command has in its place (`model/shellPaths.ts`), so a
- * file's name is never read as shell text; the machine's absolute ones are
- * renamed the same way, a path the container does not see being an error
- * rather than the machine's spelling. The command runs in the
- * target's own environment (its login environment: `PATH` and the rest),
- * which its `exec` gives a request that names none. The user's command
- * is one argv word, never joined into a shell string by DevHub: the one
- * shell is the explicit `sh -c`, whose script only redirects stderr onto
- * stdout (so the output is in the order the command wrote it, as Vim's
- * 'shellredir'), sets those variables and evaluates the word. Nothing
- * secret goes in argv.
- *
- * A request is cancelled by its `CancellationToken` (CTRL-C, or the page
- * going away). Output past `OUTPUT_LIMIT` is an error, not a cut.
+ * `:!`, filters, `:r !` and `:w !` (`docs/editor.md` "Files on the Workspace's
+ * machine", `docs/container-workspaces.md`), each in its target's login
+ * environment, which `exec` gives a request that names none.
  */
 
+import { ok, refused } from "../../model/result.js";
 import { megabytes } from "../../model/amounts.js";
 import { machineScript } from "../runtime/machineScript.js";
 import { failureAnswer, reasonOf, saysItself } from "../../model/failure.js";
@@ -36,14 +17,16 @@ import { CancellationToken } from "../terminal/ports.js";
 import { HOUR_MS } from "../../model/clock.js";
 import { isAbsolutePath } from "../../model/pathNames.js";
 
-/** The most output of one command that is read: 16 MiB. */
+/** Past it a command is an error, not a cut. */
 export const OUTPUT_LIMIT = 16 * 1024 * 1024;
 /** How long a command may run: a filter or `make` is not a probe. */
 const BUDGET_MS = HOUR_MS;
 
 /**
- * `sh -c` of a script that evaluates its first argument with stderr on
- * stdout, each of `paths` in the variable the command names it by.
+ * The one shell is this explicit `sh -c`: its script puts stderr on stdout, in
+ * the order the command wrote it (Vim's 'shellredir'), sets each of `paths` in
+ * the variable the command names it by (`model/shellPaths.ts`), and evaluates
+ * `command`, one argv word. Nothing secret goes in argv.
  */
 export function shellArgv(
 	command: string,
@@ -59,14 +42,12 @@ export function shellArgv(
 	return machineScript(script, [command, ...paths], "devhub-shell");
 }
 
-/** Where a Workspace's commands run: its machine, and its toolchain (the machine, or its container). */
 export interface ShellTargets {
 	readonly machine: Runtime;
 	/** Asked only when a request is not `:machine`'s: a container may be down. */
 	toolchain(): Promise<ToolchainRuntime>;
 }
 
-/** `path` as the toolchain has it; refused where it does not. */
 function inToolchain(target: ToolchainRuntime, path: string): string {
 	const mapped = target.paths.toToolchain(path);
 	if (mapped === undefined)
@@ -77,7 +58,6 @@ function inToolchain(target: ToolchainRuntime, path: string): string {
 	return mapped;
 }
 
-/** The names `%` stands for in `request`'s command, the machine's absolute ones as `target` names them. */
 function pathsIn(
 	target: ToolchainRuntime,
 	request: ShellRequest,
@@ -132,18 +112,18 @@ export async function runShellRequests(
 				};
 			}),
 		);
-		return { results };
+		return ok(results);
 	} catch (error) {
-		if (cancel.isCancelled) return { error: "Interrupted" };
+		if (cancel.isCancelled) return refused("Interrupted");
 		// The person has this line and nothing else: what DevHub did not expect
 		// says what happened in it too.
-		return {
-			error: `${saysItself(error) ? reasonOf(error).shown : failureAnswer(error)}`,
-		};
+		return refused(
+			`${saysItself(error) ? reasonOf(error).shown : failureAnswer(error)}`,
+		);
 	}
 }
 
-/** The commands running for each page, by their ids there, to cancel them (`cancelShell`, page gone). */
+/** By page, then by the command's id there. */
 export class ShellJobs {
 	private readonly jobs = new Map<number, Map<number, CancellationToken>>();
 
@@ -169,12 +149,10 @@ export class ShellJobs {
 		this.jobs.get(page)?.get(id)?.cancel();
 	}
 
-	/** Whether a page has a command running (`:!`, `:make`): not one to discard. */
 	busy(page: number): boolean {
 		return this.jobs.has(page);
 	}
 
-	/** The page went away: everything it started stops. */
 	cancelPage(page: number): void {
 		for (const token of this.jobs.get(page)?.values() ?? []) token.cancel();
 	}

@@ -1,8 +1,3 @@
-/**
- * A tool call's title: the tool, and the one argument that says what this
- * call does.
- */
-
 import { callTitleText } from "../../../../model/conversation.js";
 import { describe, expect, it } from "vitest";
 import { claudeToolTitle } from "./tools.js";

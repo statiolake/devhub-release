@@ -2,8 +2,7 @@
  * What the one find bar (`FindBar.tsx`) asks of whatever searches a page's
  * text: the drawn document (`conversation/documentFind.ts`), a terminal's
  * history (`terminal/control/find.ts`), a browser tab's page
- * (`pageHost/browserFind.ts`). The bar is the same over each; only where
- * the text is and how a match is shown differs.
+ * (`pageHost/browserFind.ts`).
  */
 
 import type { FindOptions, FindStatus } from "../../model/find";
@@ -19,11 +18,10 @@ export interface FindEngine {
   status(): FindStatus;
   /** What is searched was drawn again: taken in before it is painted. */
   refresh?(): void;
-  /** The bar closed: nothing is marked any more. The page stays where it is. */
+  /** The bar closed: nothing is marked any more. */
   dispose(): void;
 }
 
-/** What the bar hears of its search. */
 export interface FindHears {
   /** The search's status may have changed. */
   readonly changed: () => void;
@@ -35,5 +33,4 @@ export interface FindHears {
   readonly shown: (at: DOMRect) => void;
 }
 
-/** Starts a search. */
 export type StartFind = (hears: FindHears) => FindEngine | undefined;

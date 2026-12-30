@@ -1,14 +1,11 @@
 // @vitest-environment jsdom
 
-/** A button a test left down is up again before the next one. */
-
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { releaseMouse } from "./reactMouse.js";
 
 afterEach(cleanup);
 
-/** Whether a field drawn now says where its caret is put. */
 const tells = () => {
   const heard = vi.fn();
   render(<textarea defaultValue="words" onSelect={heard} />);

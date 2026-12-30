@@ -1,27 +1,17 @@
 /**
- * A picture, page or deck of an answer, opened large: an overlay over the
- * Agents page, the rest dimmed behind it.
+ * A picture, page or deck of an answer, opened large (docs/agent-gui.md,
+ * "Opening a drawing large").
  *
- * What opens it is the drawing itself — a click on a picture (a diagram, a
- * chart, an SVG, an embedded image) or on a slide, or the header's enlarge
- * button for a page, whose frame takes its own clicks. A picture is fitted to
- * the window; a click on it shows it at its own size, scrolling inside the
- * overlay to pan, and a click again fits it. A page is the same sandboxed
- * frame, large; a deck is the slide viewer, large, ←/→ still flipping.
- *
- * It is above everything in the window's content area: in its own page over
- * the whole view, and — where another view is laid over this page's, as the
+ * It is above everything in the window's content area: in its own page over the
+ * whole view, and — where another view is laid over this page's, as the
  * conversation beside the Orchestrator's board is — with this page's view
  * stacked over that one while it is open (`lightboxLayer.ts`).
  *
- * Esc, the close button or a click outside the content closes it, and the
- * focus goes back where it was at once, while it fades. It arrives the way a
- * popover does (a fade and a small scale, `picker-popover-in` on the
- * motion tokens), and without motion when the person asks for less.
+ * However it is closed, the focus goes back where it was at once, while it
+ * fades.
  */
 
 import { IconButton } from "../components/IconButton";
-import { keepsTabWithin } from "../accessibility/tabStops";
 import { isNowhere, keysBack } from "../window/focusAt";
 import { useBackdropPress } from "../components/shell/backdropPress";
 import { wordsSelected } from "../selection";
@@ -34,7 +24,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { leavesBy } from "../components/shell/leavesBy";
+import { overKeys } from "../components/shell/overKeys";
 import { floatLayer } from "../window/floats";
 import { motionMs } from "../motion";
 import { CloseIcon } from "./icons";
@@ -129,12 +119,7 @@ export function Lightbox({
         aria-label={label}
         tabIndex={-1}
         onKeyDown={(event) => {
-          if (leavesBy(event)) {
-            leave();
-            return;
-          }
-          if (keepsTabWithin(event)) return;
-          onKeyDown?.(event);
+          overKeys(event, leave, onKeyDown);
         }}
       >
         {children}
@@ -153,10 +138,8 @@ export function Lightbox({
 }
 
 /**
- * A picture filling the window — enlarged past its own size when the window
- * is the larger (the person: 「拡大画像、100%以上になってもいいので画面全体
- * に」) — and a click shows it at its own pixels, scrolled to pan, and back.
- * Its size is the one given, else its own once it has loaded.
+ * A picture filling the window. Its size is the one given, else its own once it
+ * has loaded.
  */
 export function LightboxPicture({
   src,
@@ -166,7 +149,6 @@ export function LightboxPicture({
   onError,
 }: PictureSource &
   Partial<Size> & {
-    /** It did not load: what stands for it is the caller's to say. */
     readonly onError?: () => void;
   }) {
   const [actual, setActual] = useState(false);
@@ -183,8 +165,6 @@ export function LightboxPicture({
         alt={alt}
         width={width}
         height={height}
-        // Fitted: as large as the window lets it be, its own shape kept;
-        // at its own size, that size.
         style={
           !actual && size !== undefined && size.height > 0
             ? {
@@ -204,11 +184,7 @@ export function LightboxPicture({
   );
 }
 
-/**
- * A drawing that opens large: `enlarge` opens it, as a plain click on it does
- * (`onClick`), and it is `enlarged` until `close`. `can`: there is something
- * to open.
- */
+/** `can`: there is something to open. */
 export function useEnlarged(can = true) {
   const [enlarged, setEnlarged] = useState(false);
   const enlarge = () => {

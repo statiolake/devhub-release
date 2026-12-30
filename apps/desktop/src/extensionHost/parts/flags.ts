@@ -1,20 +1,7 @@
 /**
  * A `machine` or `toolchain` part's seat belt (`docs/extensions.md`,
- * "Permissions"): its `node` flags as Node's permission arguments.
- *
- * - `--permission`, always;
- * - `--allow-fs-read`: the extension's directory, the host program's
- *   directory (the part's process is the host program run with `--part`,
- *   so its entry point must be readable to start), and the part's `fs.read`,
- *   `${git}` there being `gitReadPaths` of the folder;
- * - `--allow-fs-write`: its `fs.write`;
- * - `--allow-child-process` when `exec` is not empty;
- * - `--allow-worker` when it declares `worker`.
- *
- * One flag per path: Node takes a flag repeated (checked on Node 22 and on
- * Electron 44's Node 24), and a comma inside a path cannot split it; a path
- * inside another granted one is left out (`outermost`). Never
- * `--allow-net`: Node 24 has none and ends on it (XN).
+ * "Permissions, capabilities, the broker"): its `node` flags as Node's
+ * permission arguments. Never `--allow-net`: Node 24 has none and ends on it.
  */
 
 import { gitdirLink } from "../../model/gitdirLink.js";
@@ -29,9 +16,11 @@ import {
 import { outermost } from "../../model/pathWithin.js";
 
 export interface PartPaths extends PlaceDirectories {
-  /** The directory of the host program (`host.js`). */
+  /**
+   * The host program's directory: a part runs it too, so it must be readable to
+   * start.
+   */
   readonly hostProgram: string;
-  /** What `${git}` grants: `gitReadPaths(root)`. */
   readonly git: readonly string[];
 }
 
@@ -46,10 +35,9 @@ export function permissionArguments(
       path === GIT_DIRECTORIES ? paths.git : [placeWord(path, paths)],
     ),
   ];
-  // The outermost alone: a path inside another adds nothing, and Node (checked
-  // on 22.23) denies a directory granted after a path inside it: with
-  // `--allow-fs-read=/a/.git/x` before `--allow-fs-read=/a/.git`, `/a/.git`
-  // itself cannot be listed.
+  // One flag per path, so a comma inside a path cannot split it, and the
+  // outermost paths alone: Node (checked on 22.23) denies a directory granted
+  // after a path inside it.
   return [
     "--permission",
     ...outermost(read).map((path) => `--allow-fs-read=${path}`),
@@ -62,12 +50,9 @@ export function permissionArguments(
 }
 
 /**
- * The git directories of the repository `folder` is in, as `${git}`
- * grants them: the `.git` found from the folder upwards (a directory, or a
- * linked worktree's file), the git directory that file names, and the
- * common directory (`commondir`) holding a linked worktree's branches and
- * packed refs. Read here, by the host, before the part starts: the part
- * could not read them without the grant. None outside a repository.
+ * The git directories of the repository `folder` is in, as `${git}` grants
+ * them (`docs/extensions.md`, "What an extension is"). Read here, by the host:
+ * the part could not read them without the grant.
  */
 export function gitReadPaths(folder: string): string[] {
   let directory = resolve(folder);

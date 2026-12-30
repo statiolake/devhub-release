@@ -1,5 +1,5 @@
+import { anAgentId, aWorkspaceId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
-import { agentId, workspaceId } from "../../model/ids.js";
 import type { NavigationSelection } from "../../model/appModel.js";
 import { WaitSelectionReturns } from "./waitReturn.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
@@ -7,19 +7,19 @@ import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 const A: NavigationSelection = {
 	context: {
 		kind: "workspace",
-		workspaceId: workspaceId("11111111-1111-4111-8111-111111111111"),
+		workspaceId: aWorkspaceId("11111111-1111-4111-8111-111111111111"),
 	},
 };
 const B: NavigationSelection = {
 	context: {
 		kind: "workspace",
-		workspaceId: workspaceId("22222222-2222-4222-8222-222222222222"),
+		workspaceId: aWorkspaceId("22222222-2222-4222-8222-222222222222"),
 	},
 };
 const AGENT: NavigationSelection = {
 	context: {
 		kind: "agent",
-		agentId: agentId("33333333-3333-4333-8333-333333333333"),
+		agentId: anAgentId("33333333-3333-4333-8333-333333333333"),
 	},
 };
 
@@ -32,17 +32,11 @@ describe("what a --wait open goes back to", () => {
 		expect(returns.take(MARKER, B)).toEqual(A);
 	});
 
-	/**
-	 * The exact-record rule: a person who navigated away during the edit chose
-	 * where they are, and closing the editor does not overrule that choice.
-	 */
 	it("stays put when the selection has moved on since the open", () => {
 		const returns = new WaitSelectionReturns();
 		returns.push(MARKER, A, B);
 		expect(returns.take(MARKER, AGENT)).toBeUndefined();
 	});
-
-	/** The presentation is part of the selection, so it is part of the record. */
 
 	it("goes back to an Agent", () => {
 		const returns = new WaitSelectionReturns();

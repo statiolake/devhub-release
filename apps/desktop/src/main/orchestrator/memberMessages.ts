@@ -22,11 +22,13 @@
  * text is the person's to replace by name (`model/injectedTexts.ts`).
  */
 
-import type { Escalation } from "../../model/escalations.js";
+import type { Escalation, PersonWords } from "../../model/escalations.js";
 import type { WorkflowState } from "../../model/configTables/workflows.js";
 import { pickedAnswer } from "../../model/leaderMemory.js";
-import type { TaskId, TitledTask } from "../../model/orchestrationIds.js";
-import type { PersonWords } from "../../model/escalations.js";
+import type {
+	TaskNumber,
+	TitledTask,
+} from "../../model/orchestrationNumbers.js";
 import { cliFacts } from "../../model/cliFacts.js";
 import { injected, withTroubleLine } from "../../model/injectedTexts.js";
 import { RUNG_WORDS } from "../../model/row.js";
@@ -34,11 +36,9 @@ import { RUNG_WORDS } from "../../model/row.js";
 export const MASTER = RUNG_WORDS.master;
 export const LEADER = RUNG_WORDS.leader;
 
-/** Every speaker a member-bound text may start with. */
 export const MEMBER_SPEAKERS = [MASTER, LEADER] as const;
 export type MemberSpeaker = (typeof MEMBER_SPEAKERS)[number];
 
-/** `text`, said by `speaker`. */
 export function spokenBy(speaker: MemberSpeaker, text: string): string {
 	return `${injected(speaker === MASTER ? "master_prefix" : "leader_prefix")}${text}`;
 }
@@ -63,13 +63,12 @@ export function leaderTo(
 }
 
 /**
- * DevHub's own notice `text`, as it goes: after 「システム: 」, then the one
- * line on 困りごと, on `task`, the member's own; for event `mute` (one
- * `escalation new --event` takes), how to ask the master to mute it.
+ * DevHub's own notice `text`, as it goes, on `task`, the member's own; `mute`:
+ * the event it can be muted for (one `escalation new --event` takes).
  */
 export function systemNotice(
 	text: string,
-	task: TaskId,
+	task: TaskNumber,
 	mute?: string,
 ): string {
 	return withTroubleLine(
@@ -110,9 +109,8 @@ export const VAGUE_FRAMINGS: readonly RegExp[] = [
  * Hearsay, gone from every text DevHub writes — to an agent or to the
  * person: DevHub states what it knows as a fact, in its own voice, never as
  * speech it passes on for someone ("DevHub が代わりに伝えています", "…との
- * ことです", "X が…と答えた"). What someone wrote is quoted and attributed
- * plainly (「マスターが答えた: 「…」」). `memberMessages.test.ts` holds the
- * sources to it.
+ * ことです", "X が…と答えた"). What someone wrote is quoted and attributed plainly
+ * (「マスターが答えた: 「…」」).
  */
 export const HEARSAY_FORMS: readonly RegExp[] = [
 	/代わりに(お?伝え|知らせ|添え)/u,
@@ -127,27 +125,25 @@ export const HEARSAY_FORMS: readonly RegExp[] = [
 	/\b(answered|says|said|reports|reported) that (it|they|he|she|the|this|a|an|no)\b/iu,
 ];
 
-/** Said as the person starts talking with the agent directly. */
-export function directEnterMessage(task: TaskId): string {
+export function directEnterMessage(task: TaskNumber): string {
 	return systemNotice(injected("direct_enter"), task);
 }
 
-/** Said as the person leaves direct talk. */
-export function directLeaveMessage(task: TaskId): string {
+export function directLeaveMessage(task: TaskNumber): string {
 	return systemNotice(injected("direct_leave"), task);
 }
 
 /** An escalation, as its member is told of it. */
-type AskedOfMember = Pick<Escalation, "id" | "title">;
+type AskedOfMember = Pick<Escalation, "number" | "title">;
 
 /** The leader's decision on the member's question (`escalation answer`), without the speaker: a leader's instruction. */
 export function decidedWords(
-	{ id, title }: AskedOfMember,
+	{ number, title }: AskedOfMember,
 	words: string,
 	reason: string,
 ): string {
 	return injected("decided", {
-		ID: String(id),
+		ID: String(number),
 		TITLE: title,
 		WORDS: words,
 		REASON: reason,
@@ -156,11 +152,11 @@ export function decidedWords(
 
 /** The master's answer to the member's own escalation, which no leader reads: the master's instruction. */
 export function answeredWords(
-	{ id, title }: AskedOfMember,
+	{ number, title }: AskedOfMember,
 	answers: readonly PersonWords[],
 ): string {
 	return injected("answered", {
-		ID: String(id),
+		ID: String(number),
 		TITLE: title,
 		ANSWER: answers
 			.map(({ option, text }) => pickedAnswer(option, text))
@@ -173,10 +169,10 @@ export function answeredWords(
  * DevHub's notice (`systemNotice`, via the task's words from DevHub).
  */
 export function returnedWords(
-	{ id, title }: AskedOfMember,
+	{ number, title }: AskedOfMember,
 	why: string,
 ): string {
-	return injected("sent_back", { ID: String(id), TITLE: title, WHY: why });
+	return injected("sent_back", { ID: String(number), TITLE: title, WHY: why });
 }
 
 /**
@@ -189,7 +185,7 @@ export function noProgressFact(
 	workflow?: Pick<WorkflowState, "name" | "instruction">,
 ): string {
 	return injected("no_progress", {
-		TASK: String(task.id),
+		TASK: String(task.number),
 		TITLE: task.title,
 		WORKFLOW:
 			workflow === undefined
@@ -214,14 +210,19 @@ export function eventMessage(
 		[
 			...(gated === undefined
 				? []
-				: [injected("not_your_turn", { TASK: String(task.id), WHY: gated })]),
+				: [
+						injected("not_your_turn", {
+							TASK: String(task.number),
+							WHY: gated,
+						}),
+					]),
 			injected("task_event", {
-				TASK: String(task.id),
+				TASK: String(task.number),
 				TITLE: task.title,
 				EVENT: fact,
 			}),
 		].join("\n"),
-		task.id,
+		task.number,
 		kind,
 	);
 }

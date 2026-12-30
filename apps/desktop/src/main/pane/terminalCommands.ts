@@ -1,11 +1,5 @@
-/**
- * What `term` does in a terminal: types, presses keys, pastes, reads its
- * screen, waits for it, runs a command in a tab of its own, sends a signal.
- */
-
 import { isOneOf } from "../../model/oneOf.js";
-import type { PageId } from "../../model/pageId.js";
-import type { WorkspaceId } from "../../model/ids.js";
+import { type PaneId, type WorkspaceId } from "../../model/ids.js";
 import { hasControlCharacter } from "../../model/controlCharacters.js";
 import { sleep, SYSTEM_CLOCK, type Clock } from "../../model/clock.js";
 import {
@@ -33,14 +27,20 @@ import {
 	personHand,
 } from "./paneCall.js";
 import type { PaneAct, PaneRights } from "./paneRights.js";
-import { endData, endText, paneProgram, visible } from "./paneWords.js";
+import {
+	endData,
+	endText,
+	paneProgram,
+	terminalIn,
+	visible,
+} from "./paneWords.js";
 import type { PanesNow } from "./panesNow.js";
 import type { NewTerminal, Pane, PaneLayout, PaneProgram } from "./ports.js";
 import type { PaneServicePorts } from "./paneService.js";
 
 const POLL_MS = 250;
 
-/** The commands that act in a terminal; each reads the pages first. */
+/** Those that act in a terminal; each reads the pages first. */
 const TERMINAL_COMMANDS = [
 	"type",
 	"keys",
@@ -149,12 +149,7 @@ export class TerminalCommands {
 				const pane = await one(request.pane);
 				paneProgram(pane);
 				this.#ports.rights.refuseUngranted(caller, pane, "read");
-				const text = await this.capture(
-					ws,
-					pane.id,
-					request.range,
-					request.ansi,
-				);
+				const text = await this.capture(ws, pane, request.range, request.ansi);
 				return { message: text, data: { pane: pane.id, text }, output: true };
 			}
 			case "signal": {
@@ -165,7 +160,9 @@ export class TerminalCommands {
 					pane,
 					`シグナル ${request.signal} を送る (${pane.program.command} へ)`,
 				);
-				await (await this.#ports.ptys(ws)).signal(pane.id, request.signal);
+				await (
+					await this.#ports.ptys(ws)
+				).signal(terminalIn(pane), request.signal);
 				return done(
 					`${pane.id} の前面で動くものに ${request.signal} を送りました。`,
 					pane.id,
@@ -179,9 +176,9 @@ export class TerminalCommands {
 	}
 
 	/**
-	 * `PaneRights.permit` for what reaches the program in front of a
-	 * terminal: where the person was asked, it is still the one they were
-	 * asked about, and the caller still has the grant.
+	 * `PaneRights.permit` for what reaches the program in front of a terminal:
+	 * where the person was asked, it is still the one they were asked about, and
+	 * the caller still has the grant.
 	 */
 	private async permit(
 		caller: PaneCaller,
@@ -196,7 +193,7 @@ export class TerminalCommands {
 		rights.refuseUngranted(caller, pane, act);
 	}
 
-	/** Input for a terminal: the one road `term`'s takes to its PTY. */
+	/** The one road `term`'s input takes to its PTY. */
 	private async send(
 		workspace: NamedWorkspace,
 		pane: Pane,
@@ -204,34 +201,31 @@ export class TerminalCommands {
 		input: PtyInput,
 	): Promise<void> {
 		const ptys = await this.#ports.ptys(workspace.id);
-		if (!personHand(caller)) this.#ports.rights.markUsed(workspace.id, pane.id);
-		await ptys.input(pane.id, input);
+		if (!personHand(caller))
+			this.#ports.rights.markUsed(workspace.id, pane.page.id);
+		await ptys.input(terminalIn(pane), input);
 	}
 
-	/**
-	 * What `term capture` shows of a pane: its PTY's text, each line's
-	 * trailing blanks and the blank lines at the end left off, and only the
-	 * last `lines` asked for.
-	 */
+	/** Each line's trailing blanks and the blank lines at the end left off. */
 	private async capture(
 		workspaceId: WorkspaceId,
-		id: PageId,
+		pane: Pane,
 		range: TextRange,
 		ansi: boolean,
 	): Promise<string> {
 		const { screen } = await (
 			await this.#ports.ptys(workspaceId)
-		).text(id, range, ansi);
+		).text(terminalIn(pane), range, ansi);
 		const lines = screen
 			.replace(/\n$/u, "")
 			.split("\n")
 			.map((line) => line.trimEnd());
 		while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
-		const kept = typeof range === "object" ? lines.slice(-range.lines) : lines;
+		const kept = range.kind === "lines" ? lines.slice(-range.lines) : lines;
 		return kept.join("\n");
 	}
 
-	/** A pane whose program runs: what `term` types into and signals. */
+	/** One whose program runs: what `term` types into and signals. */
 	private live(pane: Pane): Pane & { readonly program: PaneProgram } {
 		const program = paneProgram(pane);
 		if (program.ended !== undefined)
@@ -284,7 +278,12 @@ export class TerminalCommands {
 			} else {
 				if (pane === undefined)
 					throw new Refusal(`${first.id} は待っている間に閉じました。`);
-				const text = await this.capture(workspace.id, pane.id, "screen", false);
+				const text = await this.capture(
+					workspace.id,
+					pane,
+					{ kind: "screen" },
+					false,
+				);
 				if (pattern !== undefined) {
 					const found = pattern.exec(text);
 					if (found !== null)
@@ -354,12 +353,12 @@ export class TerminalCommands {
 			const program = paneProgram(pane);
 			if (program.ended !== undefined) {
 				const output = (
-					await this.capture(workspace.id, pane.id, "all", false)
+					await this.capture(workspace.id, pane, { kind: "all" }, false)
 				).trimEnd();
 				if (!request.keep) {
 					// Its command ended: nothing of it is lost.
 					await port.close(workspace.id, [id], false);
-					this.#ports.owners.forget(id);
+					this.#ports.owners.forget(pane.page.id);
 				}
 				return {
 					message: `${output}\n[${endText(program.ended)}${request.keep ? `。${id} として残しました` : ""}]`,
@@ -380,11 +379,14 @@ export class TerminalCommands {
 	}
 }
 
-/** What a caller does next with terminal `id`, whose command runs on. */
-const goOnWith = (id: PageId): string =>
+/** What a caller does next with it, whose command runs on. */
+const goOnWith = (id: PaneId): string =>
 	`term wait ${id} --exit、term capture ${id}、pane close ${id}`;
 
-/** Whether pressing it runs or stops nothing: a character, or a key that only edits or moves. */
+/**
+ * Whether pressing it runs or stops nothing: a character, or a key that only
+ * edits or moves.
+ */
 function harmless(key: Key): boolean {
 	const { modifiers, name, char } = keyParts(key);
 	if (modifiers.has("C") || modifiers.has("M")) return false;
@@ -393,7 +395,7 @@ function harmless(key: Key): boolean {
 		: !hasControlCharacter(char);
 }
 
-/** Vim's notation, read into keys; throws, saying which, on one that is none. */
+/** Throws, saying which, on one that is none. */
 export function parsedKeys(words: readonly string[]): readonly Key[] {
 	// A key's name without its brackets is letters here, and pressing them one
 	// by one looks done: said instead.

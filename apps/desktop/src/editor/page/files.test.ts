@@ -15,7 +15,6 @@ describe("a file's final line end, as Vim's 'eol' and 'fixeol'", () => {
       eol: true,
       empty: false,
     });
-    // A last empty line is a line: only the final line end comes off.
     expect(bufferText("a\n\n").text).toBe("a\n");
     expect(bufferText("a\r\nb\r\n").text).toBe("a\r\nb");
     expect(bufferText("\n")).toEqual({ text: "", eol: true, empty: false });

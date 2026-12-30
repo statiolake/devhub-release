@@ -1,3 +1,4 @@
+import { PAGE_OPENS } from "../extensions/manifest.js";
 import { SECRET_REF_FORMS } from "../secretRef.js";
 import { parseRepositoryName } from "../github.js";
 import { parseHostGrants, CONTAINERS } from "../extensions/capabilities.js";
@@ -12,12 +13,8 @@ import { secretReference } from "./names.js";
 
 const NOT_TAKEN = { code: "invalid_extension" } as const satisfies ValueRefusal;
 
-/**
- * `[extensions."owner/repo"]` (`docs/extensions.md` "Settings"). Main
- * checks `secrets` and `hosts` against the installed manifest;
- * the shape is checked here.
- */
 export const EXTENSIONS = {
+  kind: "named",
   name: "extensions",
   header: '[extensions."owner/repo"]',
   docs: "docs/extensions.md",
@@ -30,7 +27,7 @@ export const EXTENSIONS = {
         }
       : undefined,
   each: {
-    /** The keys and the capabilities' names; against the installed manifest, main's `checkHostGrants`. */
+    kind: "table",
     rule: ({
       hosts,
     }: {
@@ -49,7 +46,6 @@ export const EXTENSIONS = {
       return undefined;
     },
     keys: {
-      /** A release tag; required, there is no "latest". */
       version: setting(
         { type: "string" },
         {
@@ -70,8 +66,8 @@ export const EXTENSIONS = {
           example: false,
         },
       ),
-      /** Slot → the secret reference that fills it (`model/secretRef.ts`). */
       secrets: {
+        kind: "named",
         each: secretReference(({ path }) => ({
           kind: "extension",
           repository: String(path[1]),
@@ -85,8 +81,8 @@ export const EXTENSIONS = {
         means: `拡張機能が宣言する各スロットを、どのシークレットの参照で埋めるか: ${SECRET_REF_FORMS}。拡張機能が値を書けるのは devhub:// のスロットだけ。値はファイルには書かない。`,
         example: { token: "devhub://local/docker-hub-token" },
       },
-      /** Host → the host-sensitive capabilities granted a remote part there. */
       hosts: {
+        kind: "named",
         each: setting(
           { type: "list", of: { type: "string" } },
           { means: "", example: ["clipboard.read"] },
@@ -95,14 +91,13 @@ export const EXTENSIONS = {
         means: `リモートのホスト（\`local\` か SSH ホストの名前。コンテナには \`${CONTAINERS}\` を付ける）で拡張機能の部品に与える、ホストによって危うい capabilities。既定ではなし。`,
         example: { "build-box": ["clipboard.read"] },
       },
-      // An extension's settings are the settings tree's, as a server's are.
       settings: {
+        kind: "moved",
         moved: `拡張機能の設定は、このファイルの隣の \`${USER_SETTINGS}\` に、拡張機能の名前（マニフェストの \`name\`）の下に書きます（\`[<name>] <setting> = ...\`）。`,
       },
-      // An extension's page is a pane's page (docs/decisions/layout.md).
       page: {
-        removed:
-          "拡張機能のページは、残したり隠したりするタブではなく、ペーンになりました。`show_page:<owner/repo>` でフォーカス中のペーンの右に開き、そのペーンと一緒に閉じます。",
+        kind: "removed",
+        removed: `残したり隠したりするタブはなくなりました。${PAGE_OPENS}`,
       },
     },
   },

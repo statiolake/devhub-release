@@ -1,39 +1,11 @@
 /**
- * Settings ▸ Extensions: each extension `settings.toml` declares, its state
- * as main has it, and the presses that are the only way one is installed,
- * allowed, updated or started again (`docs/extensions.md`, "Packaging,
- * versions, updates"):
- *
- * - **Install** (or Update to the declared tag) fetches, verifies and locks
- *   it, then shows what it asks for, part by part, with **Allow**: nothing
- *   runs until that is pressed.
- * - **Update** of a newer release does the same, and once it is allowed
- *   `settings.toml` names the new `version`.
- * - **Retry** repeats a press that failed, or starts afresh a part that
- *   failed past the restart rule.
- *
- * A press asks main for one thing. Main runs its steps and tells how far it
- * is (`ExtensionsWire.pressed`), which is drawn on the row it was pressed on:
- * that it is working, then the new state or why not. The window holds none of
- * it, so it may be closed meanwhile and shows how it stands when it is opened.
- *
- * What does not match the settings (`extensionMismatch`: not installed,
- * another tag installed, not allowed) is listed first, with why, under one
- * **Install / update all**, which installs and allows each in turn, its
- * progress and result in place: DevHub's start opens this screen while there
- * is any. The block follows the rows, not the press: once a row matches it
- * leaves the block (when the press has finished), and once all match the
- * block is gone. Each extension is then one card (name, version, switch,
- * state, what it asks for). Installed extensions the
- * settings do not name are listed last.
- *
- * The first rows are what is on this Mac, so they come at once; GitHub is
- * asked for newer releases as the screen opens (`look`) and its answer only
- * adds "available". Until the first rows come the screen is already this one:
- * the same cards, each saying in its state line that its state and what it
- * asks for are being read, filled in place.
+ * Settings ▸ Extensions (`docs/extensions.md`, "Packaging, versions, updates").
+ * The window holds none of a press: main tells how far it is
+ * (`ExtensionsWire.pressed`), drawn on the row it was pressed on, so the window
+ * may be closed meanwhile.
  */
 
+import { byExtension, type ExtensionKey } from "../model/page";
 import { EXTENSIONS } from "../model/configTables/extensions";
 import { SETTINGS_FILE_NAME } from "../model/workspaceSettings";
 import { AskButton } from "../shell/components/AskButton";
@@ -73,11 +45,9 @@ import { failureLine } from "../model/failure";
 import type { Readout } from "../model/appError";
 import { failureWords } from "../shell/failure";
 
-/** How an extension comes to be here. */
 const DECLARED = `${SETTINGS_FILE_NAME} の ${EXTENSIONS.header} version = "…" で宣言する。`;
 
-/** `owner/` muted, `repo` stressed: the name never cut at its start. */
-function RepositoryName({ repository }: { readonly repository: string }) {
+function RepositoryName({ repository }: { readonly repository: ExtensionKey }) {
   const slash = repository.indexOf("/");
   return (
     <span className="sf-extension-repository" title={repository}>
@@ -91,13 +61,11 @@ function RepositoryName({ repository }: { readonly repository: string }) {
 
 /** A tag installed, waiting on its Allow. */
 interface Confirm extends Omit<ExtensionInstalledWire, "repository"> {
-  /** Newer than the settings name: once allowed, they name it. */
   readonly newer: boolean;
   /** Installed by a press now, so "Not now" can put it away. */
   readonly fresh: boolean;
 }
 
-/** What a press under way is doing. */
 function underWayWords(pressed: ExtensionPressedWire): string {
   const tag = "tag" in pressed.press ? pressed.press.tag : "";
   if (pressed.stands !== "working") return "前の操作が終わるのを待っています…";
@@ -112,9 +80,9 @@ function underWayWords(pressed: ExtensionPressedWire): string {
 }
 
 /**
- * What a version asks for, part by part, behind one disclosure
- * ("権限（ui 6・machine 3）"): the same in the block above the list, in an
- * extension's own card and above its Allow.
+ * What a version asks for, part by part, behind one disclosure ("権限（ui
+ * 6・machine 3）"). However much a manifest declares, it scrolls in a place of
+ * its own: the question and its answers stay beside it.
  */
 export function Asks({
   asks,
@@ -129,23 +97,34 @@ export function Asks({
   return (
     <details className="sf-extension-asks" open={open}>
       <Fold>{`権限（${counts}）`}</Fold>
-      {asks.map((ask) => (
-        <div key={ask.role} className="sf-extension-part">
-          <p className="sf-extension-role">{ask.role}</p>
-          <ul>
-            {ask.items.map((item) => (
-              <li key={item.text}>
-                {item.text}
-                {item.capability === undefined ? null : (
-                  <code className="sf-extension-capability">
-                    {item.capability}
-                  </code>
-                )}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
+      <div className="sf-extension-parts">
+        {asks.map((ask) => (
+          <div key={ask.role} className="sf-extension-part">
+            <p className="sf-extension-role">
+              {ask.role} <span className="mac-caption">{ask.runs}</span>
+            </p>
+            <ul>
+              {ask.items.map((item, index) => (
+                <li key={index}>
+                  {item.text}
+                  {item.capability === undefined ? null : (
+                    <code className="sf-extension-capability">
+                      {item.capability}
+                    </code>
+                  )}
+                  {item.details === undefined ? null : (
+                    <ul>
+                      {item.details.map((detail, at) => (
+                        <li key={at}>{detail}</li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
     </details>
   );
 }
@@ -160,8 +139,8 @@ export function ExtensionsGroup({
   const [heard, setHeard] = useState<ExtensionsWire>();
   const [listFailure, setListFailure] = useState<string>();
   const hear = useCallback((read: Readout<ExtensionsWire>) => {
-    if ("unread" in read) {
-      setListFailure(failureLine(read.unread));
+    if (read.kind === "refused") {
+      setListFailure(failureLine(read.refusal));
       return;
     }
     setHeard(read.value);
@@ -184,7 +163,7 @@ export function ExtensionsGroup({
   const rows = heard?.rows;
   const pressedOn = (name: string) => heard?.pressed[name];
   const press = (...presses: readonly PressOf[]) => said(api.press(presses));
-  const pressOne = (repository: string, one: ExtensionPress) =>
+  const pressOne = (repository: ExtensionKey, one: ExtensionPress) =>
     press({ repository, press: one });
 
   const status = (name: string) => rows?.find((row) => row.repository === name);
@@ -194,14 +173,12 @@ export function ExtensionsGroup({
       ? undefined
       : extensionMismatch(row);
   };
-  // What does not match the settings first, then the rest, each in the
-  // settings' order.
-  const configured = Object.entries(config.extensions).sort(
+  const configured = byExtension(config.extensions).toSorted(
     ([a], [b]) =>
       Number(mismatchOf(a) === undefined) - Number(mismatchOf(b) === undefined),
   );
-  // What does not match now: the block is level-triggered on this, so once
-  // everything matches (a press here, or the settings changed) it is gone.
+  // The block follows the rows, not the press: once everything matches (a press
+  // here, or the settings changed) it is gone.
   const pending = configured.flatMap(([name]) => {
     const row = status(name);
     return row === undefined || mismatchOf(name) === undefined
@@ -212,7 +189,6 @@ export function ExtensionsGroup({
     (row) => row.state === "not-in-settings",
   );
 
-  /** Install / update all, of what is listed under it. */
   const matchAll = () =>
     press(
       ...pending.map(({ repository, tag }) => ({
@@ -220,9 +196,8 @@ export function ExtensionsGroup({
         press: { kind: "match" as const, tag },
       })),
     );
-  // While it runs, what it was pressed on (each with how far it is, a
-  // finished one too); after it, only what still does not match, a failed
-  // one with why.
+  // While it runs, what it was pressed on (each with how far it is, a finished
+  // one too); after it, only what still does not match, a failed one with why.
   const matching = (name: string) => {
     const pressed = pressedOn(name);
     return pressed?.press.kind === "match" ? pressed : undefined;
@@ -326,6 +301,7 @@ export function ExtensionsGroup({
         // One pressed with the others is said in the block above.
         const own = pressed?.press.kind === "match" ? undefined : pressed;
         const title = row?.title ?? name;
+        const here = row?.version === extension.version ? row : undefined;
         // What waits on Allow: a tag just installed here, else the declared
         // version installed and not allowed.
         const waiting: Confirm | undefined =
@@ -337,23 +313,21 @@ export function ExtensionsGroup({
                 newer: pressed.press.newer === true,
                 fresh: true,
               }
-            : row !== undefined &&
-                extensionNeeds(row.state) === "allow" &&
-                row.version === extension.version &&
-                row.asks !== undefined
+            : here !== undefined &&
+                extensionNeeds(here.state) === "allow" &&
+                here.asks !== undefined
               ? {
-                  tag: row.version,
+                  tag: here.version,
                   title,
-                  asks: row.asks,
+                  asks: here.asks,
                   newer: false,
                   fresh: false,
                 }
               : undefined;
         const installable =
           waiting === undefined &&
-          row !== undefined &&
-          row.version === extension.version &&
-          extensionNeeds(row.state) === "install";
+          here !== undefined &&
+          extensionNeeds(here.state) === "install";
         return (
           <section
             key={name}
@@ -567,11 +541,6 @@ export function ExtensionsGroup({
   );
 }
 
-/**
- * Settings ▸ Extensions: each extension `settings.toml` declares, its state,
- * and the presses that install, allow, update and retry it. The file stays
- * the declaration; nothing is installed or allowed but here.
- */
 export function ExtensionsSection({
   config,
   change,

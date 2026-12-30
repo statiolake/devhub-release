@@ -1,17 +1,8 @@
 /**
  * mason-registry (https://github.com/mason-org/mason-registry, Apache-2.0),
- * read: a release's compiled `registry.json` (which release, and keeping it,
- * is `registryFeed.ts`'s), and a package's recipe for one
- * place (`planPackage`), as mason.nvim compiles it
- * (`mason-core/installer/compiler/`): `version_overrides`,
- * `supported_platforms`, the purl, the asset or download chosen by target,
- * `{{…}}` interpolated, `file:dir/` placements, and the bins.
- *
- * What DevHub installs: `pkg:github` release assets, `pkg:generic`
- * downloads, `pkg:npm`, `pkg:pypi` (wheels, on the Python DevHub
- * delivers: `pip.ts`) and `pkg:golang` (built on the place with the
- * place's own `go`: `golang.ts`). Everything else is refused with its
- * reason (`PackageRefused`), naming the package, the source and the target.
+ * read: a release's compiled `registry.json`, and a package's recipe for one
+ * place, as mason.nvim compiles it (`mason-core/installer/compiler/`;
+ * `docs/language-servers.md`, "The recipe").
  */
 
 import { LAST_LINES } from "../../model/restartBudget.js";
@@ -40,7 +31,7 @@ import { saidBy } from "../process/lineProcess.js";
 
 const FILE_UNNAMED = "のファイルの名前が、パッケージの一覧に書かれていません。";
 
-/** One package of `registry.json`, the fields DevHub reads. */
+/** The fields DevHub reads. */
 export interface RegistryPackage {
 	readonly name: string;
 	readonly licenses?: readonly string[];
@@ -63,19 +54,17 @@ export interface RegistrySource {
 }
 
 /**
- * How long installing one package may take, by pip, npm or the place's `go`.
- * The host waits for its servers only so long, so one that takes longer is
- * said before that.
+ * By pip, npm or the place's `go`. Under the host's wait for its servers, so
+ * one that takes longer is said before that ends.
  */
 export const SERVER_INSTALL_TIMEOUT_MS =
 	HOST_CONFIGURATION_TIMEOUT_MS - MINUTE_MS;
 
-/** An installer that ran to its end: how, and what it printed, its errors last. */
 interface InstallerEnd extends Pick<ProgramEnded, "code"> {
+	/** Its errors last. */
 	readonly output: string;
 }
 
-/** An installer, run to its end. */
 export async function runInstaller(
 	run: Pick<ProgramRun, "file" | "args"> &
 		Required<Pick<ProgramRun, "name" | "cwd" | "env">>,
@@ -91,12 +80,14 @@ export async function runInstaller(
 	};
 }
 
-/** A refusal: what DevHub will not install, said whole. */
+export const BUILDS_NOTHING = "DevHub はビルドしません。";
+
+const NOT_BUILT_HERE = `ソースからビルドするパッケージで、${BUILDS_NOTHING}`;
+
 export class PackageRefused extends Refusal {
 	override readonly name = "PackageRefused";
 }
 
-/** `path`, where the program `name` of a package is, from the package's folder: refused outside it. */
 export function withinPackage(
 	packageName: string,
 	name: string,
@@ -109,10 +100,7 @@ export function withinPackage(
 	return path;
 }
 
-/**
- * `why` DevHub cannot install a package, for the person, and what is left to
- * them: a server they installed themselves.
- */
+/** `why` is for the person. */
 export function cannotInstall(message: string, why: string): PackageRefused {
 	return new PackageRefused(message, `${why}${OWN_SERVER}`);
 }
@@ -160,7 +148,6 @@ export function parsePurl(id: string): Purl {
 	};
 }
 
-/** The registry, by package name. */
 export class MasonRegistry {
 	readonly #packages: ReadonlyMap<string, RegistryPackage>;
 	readonly tag: string;
@@ -181,7 +168,6 @@ export class MasonRegistry {
 		return found;
 	}
 
-	/** From the compiled `registry.json.zip`'s bytes. */
 	static fromZip(bytes: Uint8Array, tag: string): MasonRegistry {
 		const entry = readZip(bytes).find(
 			(one) => one.kind === "file" && one.path === "registry.json",
@@ -201,42 +187,32 @@ export class MasonRegistry {
 
 // --- one package, for one place ---------------------------------------------
 
-/** An asset or a download of the registry: its target, and the rest as it is. */
 type Candidate = Targeted & { readonly [key: string]: unknown };
 
-/** A file downloaded into the package: from `url`, at `out` (relative). */
 export interface PlannedDownload {
 	readonly url: string;
 	/** Where it goes in the package, as mason places it (`libexec/x.tar.gz`). */
 	readonly out: string;
 }
 
-/** What installing a package for one target means. */
 export interface PlannedPackage
 	extends Pick<PackageLockEntry, "package" | "version" | "source"> {
 	readonly target: string;
-	/**
-	 * Bin name → mason's bin expression, interpolated: `exec:libexec/bin/x`,
-	 * `pypi:<script>`, `pyvenv:<module>`, or `golang:<bin>` (the file
-	 * `go install` put in GOBIN).
-	 */
+	/** Bin name → mason's bin expression, interpolated (`exec:libexec/bin/x`). */
 	readonly bins: Readonly<Record<string, string>>;
 }
 
-/** One a registry's own program installs. */
 interface RegistryPlan<K extends "npm" | "pypi" | "golang">
 	extends PlannedPackage {
 	readonly kind: K;
 	/**
 	 * What its program is told to install: `name@version` for npm,
-	 * `name[extras]==version` for pip, `<module>[/<subpath>]@<version>`
-	 * for `go install` (built on the place with its own `go`,
-	 * `golang.ts`); then each extra package.
+	 * `name[extras]==version` for pip, `<module>[/<subpath>]@<version>` for `go
+	 * install`; then each extra package.
 	 */
 	readonly specs: readonly string[];
 }
 
-/** What a server's package is made of, and how: from files, or by a registry's own program. */
 export type PackagePlan =
 	| (PlannedPackage & {
 			readonly kind: "files";
@@ -263,7 +239,9 @@ function compare(a: SemVer, b: SemVer): number {
 	return 0;
 }
 
-/** The source for `version` (mason's `coalesce_source`): an override whose constraint holds, last first. */
+/**
+ * mason's `coalesce_source`: an override whose constraint holds, last first.
+ */
 export function sourceFor(
 	source: RegistrySource,
 	version: string | undefined,
@@ -303,10 +281,16 @@ function filesOf(value: unknown): string[] {
 	return [];
 }
 
+/** How the refusal of a bin of that kind starts. */
+export const binNamed = (
+	packageName: string,
+	name: string,
+	expression: string,
+): string =>
+	`${packageName} の実行ファイル ${name} は ${readBin(expression).kind} のプログラム (${expression}) `;
+
 /**
- * A bin expression of a recipe, read: what makes the program (`npm`,
- * `golang`, …; `exec`, the file itself, which a bare path is too), and what
- * is named there.
+ * mason's bin expression. `exec` is the file itself, which a bare path is too.
  */
 export function readBin(expression: string): {
 	readonly kind: string;
@@ -318,15 +302,13 @@ export function readBin(expression: string): {
 		: { kind: named[1]!, target: named[2]! };
 }
 
-/** A plan's source without its version: `pkg:npm/pyright`. */
-export function sourceName(plan: PackagePlan): string {
-	return plan.source.replace(/@[^@]*$/u, "");
-}
+/** A source's id without its version: `pkg:npm/pyright`. */
+const withoutVersion = (id: string): string => id.replace(/@[^@]*$/u, "");
 
-/**
- * A package's recipe for `place` at `version` (the registry's own when
- * absent), or a `PackageRefused` that says why there is none.
- */
+export const sourceName = (plan: PackagePlan): string =>
+	withoutVersion(plan.source);
+
+/** At the registry's own version when none is given. */
 export function planPackage(
 	spec: RegistryPackage,
 	version: string | undefined,
@@ -355,7 +337,7 @@ function recipe(
 	const source = sourceFor(spec.source, version);
 	const purl = parsePurl(source.id);
 	const resolved = version ?? purl.version;
-	const said = `${spec.name} ${resolved} (${source.id.replace(/@.*$/u, "")}) for ${target}`;
+	const said = `${spec.name} ${resolved} (${withoutVersion(source.id)}) for ${target}`;
 	const named = `${spec.name} ${resolved} `;
 	// Both name folders of the install's.
 	if (!isNamesOnly(spec.name) || !isNamesOnly(resolved))
@@ -375,8 +357,14 @@ function recipe(
 	const builtFromSource = (): PackageRefused =>
 		cannotInstall(
 			`${said}: it is built from source on the machine it runs on (a "build" recipe), which DevHub does not do`,
-			`${named}は、使うマシンでソースからビルドするパッケージで、DevHub はビルドしません。`,
+			`${named}は、使うマシンで${NOT_BUILT_HERE}`,
 		);
+	const planned = {
+		package: spec.name,
+		version: resolved,
+		source: source.id,
+		target,
+	};
 	const context = { version: resolved };
 	const bins = (
 		sourceContext: Record<string, unknown>,
@@ -438,10 +426,7 @@ function recipe(
 			};
 			return {
 				kind: "files",
-				package: spec.name,
-				version: resolved,
-				source: source.id,
-				target,
+				...planned,
 				downloads: placed.map((one) => ({
 					url: githubAssetUrl(repository, resolved, one.source),
 					out: one.out,
@@ -473,10 +458,7 @@ function recipe(
 				);
 			return {
 				kind: "files",
-				package: spec.name,
-				version: resolved,
-				source: source.id,
-				target,
+				...planned,
 				downloads: Object.entries(files as Record<string, string>).map(
 					([out, url]) => ({ url, out }),
 				),
@@ -490,10 +472,7 @@ function recipe(
 					: `${purl.namespace}/${purl.name}`;
 			return {
 				kind: "npm",
-				package: spec.name,
-				version: resolved,
-				source: source.id,
-				target,
+				...planned,
 				specs: [`${name}@${resolved}`, ...(source.extra_packages ?? [])],
 				bins: bins({ ...source }),
 			};
@@ -502,10 +481,8 @@ function recipe(
 			const extra = purl.qualifiers["extra"];
 			return {
 				kind: "pypi",
-				package: spec.name,
-				version: resolved,
+				...planned,
 				source: source.id.replace(/\?.*$/u, ""),
-				target,
 				specs: [
 					`${purl.name}${extra === undefined || extra === "" ? "" : `[${extra}]`}==${resolved}`,
 					...(source.extra_packages ?? []),
@@ -520,10 +497,8 @@ function recipe(
 				.join("/");
 			return {
 				kind: "golang",
-				package: spec.name,
-				version: resolved,
+				...planned,
 				source: source.id.replace(/#.*$/u, ""),
-				target,
 				specs: [
 					`${module}@${resolved}`,
 					...(source.extra_packages ?? []).map((one) => `${one}@latest`),
@@ -534,7 +509,7 @@ function recipe(
 		case "cargo":
 			throw cannotInstall(
 				`${said}: a ${purl.type} package is built from source with its toolchain, which DevHub does not do; set \`command\` to a ${purl.name} you built`,
-				`${named}は ${purl.type} でソースからビルドするパッケージで、DevHub はビルドしません。`,
+				`${named}は ${purl.type} で${NOT_BUILT_HERE}`,
 			);
 		default:
 			throw cannotInstall(
@@ -554,7 +529,6 @@ function libcNote(place: PlaceTarget): Reason {
 		: { message: "", shown: "" };
 }
 
-/** An installer that ran and failed: what it was asked for, and the last it said. */
 export function installFailed(
 	program: "npm" | "pip",
 	specs: readonly string[],

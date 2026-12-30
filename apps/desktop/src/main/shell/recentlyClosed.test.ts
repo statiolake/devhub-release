@@ -1,22 +1,18 @@
-/**
- * What was closed lately, brought back (`recentlyClosed.ts`): what an entry is
- * made of, the order of two quick presses, and what is said, kept or dropped
- * when something cannot come back. The stack's own rules are
- * `model/recentlyClosed.test.ts`'s; the folder's open is `folderOpens.test.ts`'s.
- */
-
 import { anOutcome } from "./operations.testKit.js";
 import { aTaskAgent } from "../../model/taskAgents.testKit.js";
 import { aConfiguredAgentProfile } from "../../model/configTables/agentProfiles.testKit.js";
 import { OWN_SESSION_KEY } from "../../model/ownSessions.js";
-import { anAgentId, anAgentProfileId } from "../../model/ids.testKit.js";
+import {
+	anAgentId,
+	anAgentProfileId,
+	aTaskId,
+} from "../../model/ids.testKit.js";
 import { freshState } from "../../model/stateRecord.js";
 import { savedStateOver } from "./savedState.testKit.js";
-import { taskId } from "../../model/orchestrationIds.js";
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppModel } from "../../model/appModel.js";
-import { agentId, type WorkspaceId, sessionId } from "../../model/ids.js";
+import { type WorkspaceId, sessionId } from "../../model/ids.js";
 import type { Agent } from "../../model/agent.js";
 import type { IntentOutcome, UserIntent } from "../../model/intents.js";
 import type { Task } from "../../model/tasks.js";
@@ -80,7 +76,6 @@ const configured: ConfiguredAgentProfile = aConfiguredAgentProfile({
 	command: "codex",
 });
 
-/** A model with its Scratch alone; what is opened or started goes into it. */
 function world(ports: Partial<RecentlyClosedPorts> = {}) {
 	const model: AppModel = scratchModel();
 	const state = freshState();
@@ -101,7 +96,7 @@ function world(ports: Partial<RecentlyClosedPorts> = {}) {
 	);
 	const pages: { page: ClosedPageRecord; tab: number | undefined }[] = [];
 	const addAgent = (workspaceId: WorkspaceId): Agent => {
-		const id = agentId(randomUUID());
+		const id = anAgentId(randomUUID());
 		addRunningAgent(model, workspaceId, id, codex);
 		return model.agent(id)!;
 	};
@@ -306,7 +301,7 @@ describe("an entry", () => {
 		expect(
 			await closed.closedWorkspaceEntry(model.scratchWorkspaceId),
 		).toBeUndefined();
-		expect(await closed.closedAgentEntry(agentId(randomUUID()))).toBe(
+		expect(await closed.closedAgentEntry(anAgentId(randomUUID()))).toBe(
 			undefined,
 		);
 	});
@@ -319,7 +314,7 @@ describe("where an Agent was", () => {
 			askForAgent: async (start) => {
 				at.push(start.at);
 				return {
-					id: agentId(randomUUID()),
+					id: anAgentId(randomUUID()),
 					started: Promise.resolve({} as IntentOutcome),
 				};
 			},
@@ -342,8 +337,8 @@ describe("a closed page", () => {
 		const { model, state, pages, dispatched, closed } = world();
 		const workspace = localWorkspace(FOLDER);
 		model.addWorkspace(workspace);
-		const file = { of: "editor", path: `${FOLDER}/a.ts` } as const;
-		const shell = { of: "terminal", cwd: `${FOLDER}/src` } as const;
+		const file = { kind: "editor", path: `${FOLDER}/a.ts` } as const;
+		const shell = { kind: "terminal", cwd: `${FOLDER}/src` } as const;
 		closed.rememberPages(workspace.id, [{ page: file, label: "a.ts", tab: 2 }]);
 		closed.rememberPages(workspace.id, [{ page: shell, label: "zsh", tab: 0 }]);
 		await closed.reopenClosed();
@@ -365,12 +360,12 @@ describe("a closed page", () => {
 		model.addWorkspace(workspace);
 		model.addWorkspace(other);
 		const web = (url: string) => ({
-			page: { of: "browser", url } as const,
+			page: { kind: "browser", url } as const,
 			label: "題",
 		});
 		closed.rememberPages(workspace.id, [
 			web("https://a.test/"),
-			{ page: { of: "terminal" }, label: "zsh" },
+			{ page: { kind: "terminal" }, label: "zsh" },
 		]);
 		closed.rememberPages(other.id, [web("https://b.test/")]);
 		expect(closed.webPages(workspace.id)).toEqual([
@@ -384,12 +379,12 @@ describe("a closed page", () => {
 		model.addWorkspace(workspace);
 		stat.mockResolvedValue("absent");
 		closed.rememberPages(workspace.id, [
-			{ page: { of: "terminal", cwd: "/gone" }, label: "zsh" },
-			{ page: { of: "editor", path: "/gone/a.ts" }, label: "a.ts" },
+			{ page: { kind: "terminal", cwd: "/gone" }, label: "zsh" },
+			{ page: { kind: "editor", path: "/gone/a.ts" }, label: "a.ts" },
 		]);
 		await closed.reopenClosed();
 		await closed.reopenClosed();
-		expect(pages).toEqual([{ page: { of: "terminal" }, tab: undefined }]);
+		expect(pages).toEqual([{ page: { kind: "terminal" }, tab: undefined }]);
 		expect(said()[0]?.detail).toContain(
 			"ファイルが削除されたか移動されています",
 		);
@@ -415,7 +410,7 @@ describe("a closed Workspace", () => {
 		const [first] = model.workspaces.flatMap((one) => one.agents);
 		expect(dispatched).toEqual([
 			{
-				type: "select_context",
+				kind: "select_context",
 				context: { kind: "agent", agentId: first!.id },
 			},
 		]);
@@ -436,7 +431,7 @@ describe("a closed Workspace", () => {
 		expect(started).toEqual([]);
 		expect(dispatched).toEqual([
 			{
-				type: "select_context",
+				kind: "select_context",
 				context: { kind: "workspace", workspaceId: workspace.id },
 			},
 		]);
@@ -565,11 +560,11 @@ describe("a closed Agent", () => {
 		const { state, tasks, started, closed } = world();
 		tasks.push(
 			{
-				id: taskId(3),
+				id: aTaskId(3),
 				agents: [aTaskAgent({ agentId: anAgentId("other"), name: "a" })],
 			},
 			{
-				id: taskId(4),
+				id: aTaskId(4),
 				agents: [
 					aTaskAgent({
 						agentId: anAgentId("before"),
@@ -585,7 +580,7 @@ describe("a closed Agent", () => {
 			{
 				session: "session-a",
 				name: undefined,
-				context: { role: "worker", task: 4 },
+				context: { role: "worker", task: aTaskId(4) },
 			},
 		]);
 	});
@@ -607,7 +602,6 @@ it("two quick presses bring back the newest and then the one before it", async (
 	await Promise.all([closed.reopenClosed(), closed.reopenClosed()]);
 	expect(opened).toEqual(["/one", "/two"]);
 	expect(state.recently_closed).toEqual([]);
-	// With nothing left the press does nothing.
 	await closed.reopenClosed();
 	expect(opened).toEqual(["/one", "/two"]);
 });

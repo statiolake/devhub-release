@@ -1,35 +1,17 @@
 /**
- * The pending-key parser (`docs/editor.md` "Keys and the pending-key
- * parser"): a pure reducer from keys to a resolved `Command`.
+ * The pending-key parser (`docs/editor.md` "Keys and the pending-key parser"):
+ * a pure reducer from keys to a resolved `Command`.
  *
- * ```
- * command    := ["x] [count] ( action | motion | operator [count] target )
- * target     := [forced] ( motion | ( i | a ) textobject | operator-again )
- * forced     := v | V | <C-v>
- * char-arg   := the next key (or the first character an IME commits)
- * ```
- *
- * The count and the register come in either order (`"a3dd`, `3"add`); two
- * counts multiply (`2d3w` is `d6w`). The parser owns only the grammar's own
- * keys, which no registry entry may claim (`RESERVED`): the digits (`0`
- * only inside a count), `"` before a command, and, while an operator waits,
- * `v` `V` `<C-v>` (forced motions) and `i` `a` (text objects; also in
- * visual mode). Everything else is looked up in the `Keymap` (built from
- * the registries, `registry.ts`), which is prefix-free in every mode, so no
- * timeout is ever needed. A key that matches nothing cancels what is
- * pending, as in Vim. `<Esc>` never reaches the parser: the engine cancels
- * with it (`engine.ts`).
- *
- * In insert and replace mode there are no counts or registers: a key is
- * looked up as it is, and a plain character no entry claims is given to the
- * entry of the pseudo-key `<Char>` (insert mode's typing).
+ * In insert and replace mode there are no counts or registers: a key is looked
+ * up as it is, and a plain character no entry claims is given to the entry of
+ * the pseudo-key `<Char>`.
  */
 
-import { graphemes } from "../../model/graphemes";
+import { graphemes, isOneCharacter } from "../../model/graphemes";
 import type { CmdlineKind } from "./cmdline";
 import type { EditorMode, FedPart } from "../../model/keybindings";
 import { absentKeys, type AbsentKey } from "./absentKeys";
-import { isTyping, type Key, type VisualMode } from "./types";
+import { isTyping, type Key, type Amount } from "./types";
 import {
   CHAR_KEY,
   COUNT_STARTS,
@@ -38,7 +20,7 @@ import {
   keyChar,
 } from "./keys";
 
-/** The keymap's tables: one per mode, plus the text objects after `i`/`a`. */
+/** One per mode, plus the text objects after `i`/`a`. */
 export type KeymapMode = EditorMode | "textObject";
 
 /** The table a mode of the engine reads (`modes.ts` `keymapMode`); the others are the parser's own, while a command waits. */
@@ -64,12 +46,10 @@ export type CharCount =
 /** A `CharCount` as the command began with it: whether a macro is recorded is settled then. */
 type CharsNeeded = number | ((got: readonly string[]) => number);
 
-/** How many character arguments `need` asks for once `got` were typed. */
 function charsNeeded(need: CharsNeeded, got: readonly string[]): number {
   return typeof need === "number" ? need : need(got);
 }
 
-/** What a complete key sequence is bound to. */
 export type BoundTo =
   | {
       readonly kind: "motion" | "action";
@@ -81,7 +61,6 @@ export type BoundTo =
   | {
       readonly kind: "operator";
       readonly id: string;
-      /** Character arguments after the target (vim-surround's `ys{motion}{char}`). */
       readonly charsAfterTarget: CharCount;
     }
   /** The waiting operator's own key again, a linewise target: `dd`, `gUU`, `gUgU`. */
@@ -91,23 +70,17 @@ export type BoundTo =
       readonly id: string;
       readonly chars: CharCount;
     }
-  /** The keys stand for other keys (`x` is `dl`): they are parsed in their place. */
   | {
       readonly kind: "alias";
       readonly id: string;
       readonly keys: readonly Key[];
     }
-  /**
-   * A binding of the person's (`model/keybindings.ts`): keys typed as if
-   * typed, commands of DevHub's run (`FeedPart`), by the engine.
-   */
+  /** A binding of the person's (`model/keybindings.ts`). */
   | { readonly kind: "feed"; readonly parts: readonly FeedPart[] };
 
 /**
- * What a `feed` binding does, in order: keys typed (`noremap`: looked up
- * in DevHub's defaults alone, not through the person's bindings, Vim's
- * `noremap`), or a command of DevHub's, an extension's or the person's
- * run (`CreateEngine.commands`), the next part waiting for it.
+ * What a `feed` binding does, in order, the next part waiting for a command
+ * before it.
  */
 export type FeedPart =
   | (Extract<FedPart, { kind: "keys" }> & { readonly noremap: boolean })
@@ -118,7 +91,6 @@ export type Lookup =
   | { readonly kind: "prefix" }
   | { readonly kind: "binding"; readonly binding: BoundTo };
 
-/** What a lookup may depend on besides the keys. */
 export interface LookupContext {
   /** The waiting operator's id, in `operator` and `textObject` lookups. */
   readonly operator?: string;
@@ -128,7 +100,7 @@ export interface LookupContext {
    * binding of theirs feeds (Vim's `noremap`), an alias's, `.`'s replay.
    */
   readonly noremap?: boolean;
-  /** The completion menu shows (in insert mode, the `completion` table is looked up first). */
+  /** The completion menu shows. */
   readonly menu?: boolean;
   /** An option's value, for entries bound only while an option is on (`editor.tilde_operator`). */
   option(name: string): unknown;
@@ -146,7 +118,6 @@ export interface Keymap {
 const FORCING = ["v", "V", "<C-v>"] as const;
 /** Before a text object: which of the two it is. */
 const OBJECT_KINDS = { i: "inner", a: "around" } as const;
-/** Before a command's count and keys: the next key names its register. */
 const REGISTER = '"';
 
 /** The keys the grammar owns in each mode, which no entry may claim. */
@@ -163,7 +134,6 @@ export const RESERVED: Readonly<Record<KeymapMode, readonly Key[]>> = {
 export type Forced = (typeof FORCING)[number];
 export type ObjectKind = (typeof OBJECT_KINDS)[keyof typeof OBJECT_KINDS];
 
-/** A motion as it was typed: with the characters or the line it reads. */
 interface TypedMotion {
   readonly kind: "motion";
   readonly id: string;
@@ -171,14 +141,12 @@ interface TypedMotion {
   readonly line?: string;
 }
 
-/** A text object as it was typed. */
 interface TypedObject {
   readonly kind: "textObject";
   readonly id: string;
   readonly objectKind: ObjectKind;
 }
 
-/** What an operator acts on. */
 export type Target =
   | (TypedMotion & { readonly forced?: Forced })
   | (TypedObject & { readonly forced?: Forced })
@@ -188,25 +156,15 @@ export type Target =
   | { readonly kind: "selection" }
   /**
    * `.` after an operator in visual mode: the same amount of text from each
-   * cursor (Vim's rule): `lines` lines more, and on the last line
-   * `columns` graphemes (characterwise, one line), up to that column
-   * (characterwise, several lines) or that many cells wide (a block).
+   * cursor (`amount.ts`).
    */
-  | {
-      readonly kind: "amount";
-      readonly mode: VisualMode;
-      readonly lines: number;
-      readonly columns: number;
-      /** A block that went to every line's end (`$`). */
-      readonly toEol?: boolean;
-    };
+  | ({ readonly kind: "amount" } & Amount);
 
 interface CommandBase {
   /** The keys typed for it, for the pending-keys display and messages. */
   readonly keys: readonly Key[];
-  /** `"x`, when given. */
   readonly register?: string;
-  /** The count, when one was typed (both counts multiplied); `undefined` is none. */
+  /** When one was typed; two (`2d3w`) multiplied. */
   readonly count?: number;
 }
 
@@ -233,7 +191,6 @@ export type Command = CommandBase &
         readonly id: string;
         readonly chars: readonly string[];
       }
-    /** A binding of the person's: what it does, in order (`FeedPart`). */
     | Extract<BoundTo, { readonly kind: "feed" }>
   );
 
@@ -280,15 +237,20 @@ export const INITIAL: ParserState = { typed: [], keys: [] };
 
 export interface StepResult {
   readonly state: ParserState;
-  /** The command the key completed. */
   readonly command?: Command;
   /** The key matched nothing (or was not a character where one was needed): what was pending is dropped. */
   readonly cancelled?: boolean;
-  /** It is a key of Neovim's that DevHub does not have: what to say of it (`absentKeys.ts`). */
+  /**
+   * What to say of a key of Neovim's that DevHub does not have
+   * (`absentKeys.ts`).
+   */
   readonly absent?: string;
 }
 
-/** Whether anything is pending (an action run by name may wait for its characters with no key typed). */
+export const goesOn = (result: StepResult): boolean =>
+  result.command === undefined && result.cancelled !== true;
+
+/** An action run by name may wait for its characters with no key typed. */
 export function isPending(state: ParserState): boolean {
   return (
     state.typed.length > 0 ||
@@ -316,7 +278,6 @@ const CANCELLED: StepResult = { state: INITIAL, cancelled: true };
 /** Stands for what an absent key would run, while its argument is typed: never run (`settled`). */
 const ABSENT_ID = "absent";
 
-/** An absent key, typed whole: it waits for what it takes, or says so at once. */
 function pressAbsent(
   state: ParserState,
   absent: AbsentKey,
@@ -354,8 +315,7 @@ function pressAbsent(
  */
 function settled(before: ParserState, result: StepResult): StepResult {
   const { absent } = before;
-  if (absent === undefined) return result;
-  if (result.command === undefined && result.cancelled !== true) return result;
+  if (absent === undefined || goesOn(result)) return result;
   if (
     absent.takes === "filter" &&
     before.filter !== true &&
@@ -365,7 +325,6 @@ function settled(before: ParserState, result: StepResult): StepResult {
   return { ...CANCELLED, absent: absent.say };
 }
 
-/** Counts typed in two places multiply (`2d3w`): none where neither was typed. */
 function multiply(a: number | undefined, b: number | undefined) {
   return a === undefined && b === undefined ? undefined : (a ?? 1) * (b ?? 1);
 }
@@ -395,7 +354,6 @@ function complete(state: ParserState, command: Command): StepResult {
   return { state: INITIAL, command };
 }
 
-/** Wait for `binding`'s characters or line, or complete it. */
 function needs(
   state: ParserState,
   command: Command,
@@ -449,11 +407,10 @@ function give(
   return { state: INITIAL, command: { ...command, ...given } };
 }
 
-/** One character argument: a key's character, or the first an IME committed. */
 function giveChar(state: ParserState, char: string | undefined): StepResult {
   const unfinished = state.unfinished;
   if (state.awaitingRegister) {
-    if (char === undefined || graphemes(char).length !== 1) return CANCELLED;
+    if (char === undefined || !isOneCharacter(char)) return CANCELLED;
     return { state: { ...state, awaitingRegister: false, register: char } };
   }
   if (unfinished?.kind !== "chars") {
@@ -468,9 +425,8 @@ function giveChar(state: ParserState, char: string | undefined): StepResult {
 }
 
 /**
- * The commit of an IME while the parser waits for a character: its first
- * grapheme is the argument (`f` then `あ`). With nothing awaited it is
- * dropped, and what was pending is cancelled.
+ * An IME's commit: its first grapheme is the character awaited
+ * (`docs/editor.md` "IME and Japanese input").
  */
 export function commit(state: ParserState, text: string): StepResult {
   if (!awaitsChar(state)) return CANCELLED;
@@ -497,10 +453,6 @@ export function submitLine(state: ParserState, line: string): StepResult {
 
 const MAX_ALIAS_DEPTH = 16;
 
-/**
- * One key. `mode` is the engine's keymap mode (`normal`, `visual`, `insert`
- * or `replace`; `operator` and `textObject` are the parser's own).
- */
 export function step(
   state: ParserState,
   key: Key,
@@ -531,7 +483,7 @@ function feed(
   context: Omit<LookupContext, "operator">,
   depth: number,
 ): StepResult {
-  if (state.unfinished?.kind === "line") {
+  if (awaitedLine(state) !== undefined) {
     throw new Error(
       "parser: a key while the command line is open; it is the command line's",
     );
@@ -647,7 +599,6 @@ export function press(
   );
 }
 
-/** What `binding`, which `state.keys` came to, does. */
 function bound(
   state: ParserState,
   binding: BoundTo,
@@ -693,7 +644,7 @@ function bound(
       }
       let next: StepResult = { state: { ...state, keys: [] } };
       for (const k of binding.keys) {
-        if (next.command !== undefined || next.cancelled) {
+        if (!goesOn(next)) {
           throw new Error(
             `parser: the alias ${keys.join("")} → ${binding.keys.join("")} completes before its last key`,
           );

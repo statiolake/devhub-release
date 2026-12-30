@@ -1,8 +1,7 @@
 /**
- * What a machine that does not answer is to the person: a condition, which
- * stands until it answers again; a sign-in it waits for; and reached again
- * because they asked for something on it. Whether it answers is its runtime's
- * alone to say (`Runtime.silence`): here is only when that is told.
+ * What a machine that does not answer is to the person, as notices. Whether it
+ * answers is its runtime's alone to say (`Runtime.silence`): here is only when
+ * that is told.
  */
 
 import { RETRY_LABEL, SIGN_IN_AGAIN_LABEL } from "../../model/noticeWords.js";
@@ -40,12 +39,10 @@ import { isThisMachine } from "../../model/machineId.js";
 import type { MachineRounds } from "./machineRounds.js";
 
 export interface MachineReachPorts {
-	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	readonly services: LateServices;
 	readonly notices: Notices;
 	readonly devhubCommands: Pick<DevhubCommands, "forget">;
-	/** The next round over a machine's Agents, now. */
 	readonly wakeAgents: MachineRounds["wake"];
 	readonly clock: Pick<Clock, "after">;
 }
@@ -58,7 +55,6 @@ export interface MachineReachPorts {
  */
 export const TROUBLE_STANDS_MS = 5_000;
 
-/** What each of ssh's own notices is, to the person. */
 const SSH_NOTICE_SUMMARIES: Readonly<Record<SshNotice["kind"], string>> = {
 	client: "DevHub の ssh クライアントを使用できません。",
 	sweep: "以前の DevHub が残した ssh の接続を終了できませんでした。",
@@ -66,23 +62,17 @@ const SSH_NOTICE_SUMMARIES: Readonly<Record<SshNotice["kind"], string>> = {
 		"ssh の設定に、DevHub の ssh が対応していないオプションがあります。",
 };
 
-/** How `machine` is silent; one DevHub has nothing to do with is not, and is not begun with to ask. */
 function silenceOn(machine: MachineId): MachineSilence | undefined {
 	return liveRuntime(machine)?.silence();
 }
 
-/** A machine's one place among the notices. */
 export function machineNoticeKey(machine: MachineId): string {
 	return `machine:${machine}`;
 }
 
-/**
- * What the person is told of a machine: it does not answer, or it does and
- * how its Agents are cannot be read there (its tmux is stuck, say).
- */
+/** `unread`: it answers, and how its Agents are cannot be read there. */
 type MachineTrouble = "silent" | "unread";
 
-/** What stands between DevHub and each machine, as conditions the person sees. */
 export class MachineReach {
 	readonly #ports: MachineReachPorts;
 	/** What is told of each machine now. `pressed`: because they pressed, waiting for nothing. */
@@ -90,11 +80,13 @@ export class MachineReach {
 		MachineId,
 		{ readonly trouble: MachineTrouble; readonly pressed: boolean }
 	>();
-	/** A machine whose trouble is not what is told, until that has settled: how to stop waiting. */
+	/**
+	 * A machine whose trouble is not yet what is told: how to stop waiting for it
+	 * to settle.
+	 */
 	readonly #settling = new Map<MachineId, () => void>();
 	/** The machines whose last round over their Agents failed, and why. */
 	readonly #unread = new Map<MachineId, string | undefined>();
-	/** Every machine's Tailscale sign-in, onto the notices. */
 	readonly #signIns = new TailscaleSignInNotices({
 		holders: liveRuntimes,
 		failed: (notices) => {
@@ -107,8 +99,7 @@ export class MachineReach {
 			this.#ports.notices.board.again(key);
 		},
 		openExternal: (url) => openOutside(url, "the Tailscale sign-in notice"),
-		// One notice per fact: the sign-in's says why the host is not
-		// answering, and says what to do.
+		// One notice a fact: the sign-in's says why the machine does not answer.
 		standing: (machine) => {
 			this.#tell(machine, undefined);
 		},
@@ -118,18 +109,12 @@ export class MachineReach {
 	});
 	readonly #stopHearingSignIns = onTailscaleSignInChanged((machine) => {
 		this.#signIns.reconcile();
-		// The panes of the Agents there say the sign-in as it moves: its link
-		// once there is one, its failure, and nothing once it is over.
+		// The panes of its Agents say how the sign-in stands.
 		this.#ports.wakeAgents(machine);
 	});
 	readonly #stopHearingHolds = onMachineUnheld(() => {
 		this.releaseIdle();
 	});
-	/**
-	 * What DevHub's own ssh has to say before any host (`sshClient.ts`): a
-	 * client that is not the pinned one, masters an earlier ssh left that
-	 * would not stop, an option in the person's config it was built without.
-	 */
 	readonly #stopHearingSsh = onSshNotice(({ kind, of = "", text }) => {
 		this.#ports.notices.stands(`ssh:${kind}:${of}`, text, {
 			kind: "ssh",
@@ -148,18 +133,16 @@ export class MachineReach {
 		this.moved(machine);
 	}
 
-	/** A round over `machine`'s Agents was answered. */
 	answered(machine: MachineId): void {
 		if (this.#unread.delete(machine)) this.moved(machine);
 	}
 
-	/** What `machine` is moved (`onMachineSilenceChanged`, a round): told once it has settled. */
+	/** What `machine` is may have moved: told once it has settled. */
 	moved(machine: MachineId): void {
 		const told = this.#told.get(machine);
 		const trouble = this.#troubleOf(machine);
 		if (trouble === told?.trouble) {
-			this.#settling.get(machine)?.();
-			this.#settling.delete(machine);
+			this.#settled(machine);
 			return;
 		}
 		// They are reading what came of their own press: the machine answering
@@ -178,10 +161,8 @@ export class MachineReach {
 	}
 
 	/**
-	 * What the person is to be told of `machine` as it is now. Of one with no
-	 * Agent on it nothing they did not ask for: its rows and panes say it. Of
-	 * one waiting on a Tailscale sign-in, or whose sign-in did not finish,
-	 * nothing here: that notice says why and what to do.
+	 * Of a machine with no Agent on it, nothing they did not ask for: its rows and
+	 * panes say it.
 	 */
 	#troubleOf(machine: MachineId): MachineTrouble | undefined {
 		if (this.#signIns.stands(machine)) return undefined;
@@ -193,14 +174,18 @@ export class MachineReach {
 		return followed && this.#unread.has(machine) ? "unread" : undefined;
 	}
 
-	/** Tell the person `trouble` of `machine`, or that it is over. */
+	#settled(machine: MachineId): void {
+		this.#settling.get(machine)?.();
+		this.#settling.delete(machine);
+	}
+
+	/** `undefined`: it is over. `pressed`: what the person's press failed on. */
 	#tell(
 		machine: MachineId,
 		trouble: MachineTrouble | undefined,
 		pressed?: string,
 	): void {
-		this.#settling.get(machine)?.();
-		this.#settling.delete(machine);
+		this.#settled(machine);
 		if (trouble === this.#told.get(machine)?.trouble) return;
 		if (trouble === undefined) {
 			this.#told.delete(machine);
@@ -234,7 +219,6 @@ export class MachineReach {
 		});
 	}
 
-	/** The person asked for `machine` (`doing`) and it was not reached: told at once, unless it is already. */
 	#pressFailed(machine: MachineId, failure: unknown, doing: string): void {
 		this.#tell(machine, "silent", failureLine(errorWire(failure, doing)));
 	}
@@ -242,8 +226,7 @@ export class MachineReach {
 	/**
 	 * The person asked for something on a machine that does not answer: it is
 	 * reached for them, which may ask them for a password or a sign-in
-	 * (`Runtime.reach`). False when it was not reached, which its condition
-	 * says.
+	 * (`Runtime.reach`). False: it was not reached, and its notice says so.
 	 */
 	async reach(machine: MachineId): Promise<boolean> {
 		const runtime = runtimeById(machine);
@@ -257,7 +240,6 @@ export class MachineReach {
 		}
 	}
 
-	/** What a Workspace's machine says of itself while it does not answer. */
 	silenceOf(workspace: WorkspaceId): {
 		readonly silence?: MachineSilence;
 	} {
@@ -266,27 +248,15 @@ export class MachineReach {
 		return silence === undefined ? {} : { silence };
 	}
 
-	/**
-	 * The person opened or chose a Workspace on this machine: a Tailscale
-	 * sign-in standing there is back on screen, though it was put away.
-	 */
 	wentTo(location: OnMachine): void {
 		this.#signIns.again(machineIdOf(location));
 	}
 
 	/**
-	 * Let go of a machine no Workspace is on any more, once nobody holds it
-	 * otherwise either (`machineHolds.ts`): somebody opening a folder there, or
-	 * DevHub on it for itself.
-	 *
-	 * Both halves together, because they are one machine: the connection and
-	 * the tmux adapter that speaks over it. Keeping either would be a
-	 * multiplexed ssh master held open for a host nothing is asking about, and
-	 * a `devhub --metrics` reading for a machine that has gone.
-	 *
-	 * The sessions over there are untouched. Reopening a Workspace on that host
-	 * builds both again and finds them by their markers, which is the same
-	 * thing a restart does.
+	 * Let go of each machine with no Workspace on it that nobody holds otherwise
+	 * (`machineHolds.ts`): an idle one is an ssh master held open for nothing. The
+	 * sessions there go on, and are found by their markers when a Workspace is
+	 * opened there again.
 	 */
 	releaseIdle(): void {
 		const live = new Set([
@@ -296,15 +266,13 @@ export class MachineReach {
 		for (const runtime of liveRuntimes()) {
 			if (isThisMachine(runtime.id) || live.has(runtime.id)) continue;
 			this.#ports.services.terminals.runtimes.forget(runtime.id);
-			// Nothing will ask this machine again: what is told of it goes with it.
 			this.#unread.delete(runtime.id);
 			this.#tell(runtime.id, undefined);
 			this.#ports.devhubCommands.forget(runtime.id);
-			// A machine DevHub could not let go of is a machine it may still have
-			// a connection and sessions on, which is worth more than a log line.
+			// What fails here is not swallowed: DevHub may still have a connection and
+			// sessions there.
 			void disposeRuntime(runtime.id);
 		}
-		// One whose last Agent went is asked by no round any more.
 		for (const machine of new Set([
 			...this.#told.keys(),
 			...this.#unread.keys(),
@@ -312,7 +280,6 @@ export class MachineReach {
 			this.moved(machine);
 	}
 
-	/** It hears of no machine any more. */
 	stop(): void {
 		for (const over of this.#settling.values()) over();
 		this.#settling.clear();

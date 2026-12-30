@@ -7,10 +7,8 @@
  * A browser's vertical tab bar (Edge, Arc, Firefox): the strip stays a strip,
  * and while the pointer is on it the bar slides out to its full width over the
  * page and back when the pointer leaves. The page under it never moves. Here
- * the strip is the rail, and the card is the rail *itself* growing to the
- * right: the same left edge, the same top, every row at the same height and
- * every mark where it was, the words appearing beside the marks as the
- * trailing edge passes them (`sidebarPage.css`).
+ * the strip is the rail, and the card is the rail *itself* growing to the right
+ * (`sidebarPage.css`).
  *
  * # Who does what
  *
@@ -18,9 +16,6 @@
  * overlay is up (`previewLayout({ sidebarOverlay })`), the document widens
  * the Sidebar's region to the card and its shadow, over the content, and
  * leaves every other region's rectangle alone (`windowLayout.sidebarRect`).
- * A leave is settled by where the pointer is in the window when the grace
- * is up (`sidebarPointer`): it may be on the tooltip a row raised, which is
- * not in this region, or out of a window that went to the back.
  *
  * # The rules
  *
@@ -47,10 +42,9 @@
  * - **It lands.** Compact mode turned off while the card is up: the card is
  *   already where the docked column goes, so it stays; the content moves
  *   over once, the shadow fades (`landMs`), and the region becomes a column.
- * - **Compact mode turned on does not open it** under a pointer that was
- *   already there: not until the pointer moves.
  */
 
+import { isLeaving } from "../shell/leavesBy";
 import { isWithin, staysIn } from "../../window/focusAt";
 import { useOutsidePress } from "../../window/outsidePress";
 import { type Point, samePoint } from "../../../model/geometry";
@@ -59,6 +53,7 @@ import { hideTooltip } from "../../tooltip/tooltipState";
 import { motionMs } from "../../motion";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SETTLED_MS } from "../../../model/hand";
+import { isModifierEvent } from "../../../model/vimKeys";
 
 /**
  * How long the cursor may be off the card before it goes.
@@ -70,19 +65,15 @@ import { SETTLED_MS } from "../../../model/hand";
  */
 export const CLOSE_GRACE_MS = SETTLED_MS;
 
-/** The card growing out of the rail (`sidebarRail.css`, `--sidebar-fold`). */
 const openMs = () => motionMs("--motion-base");
 
-/** The card retracting into the rail: leaving is quicker. */
 const closeMs = () => motionMs("--motion-exit");
 
-/** The shadow going when compact mode is turned off under the card (`sidebarPage.css`). */
 const landMs = () => motionMs("--motion-base");
 
 export type OverlayPhase =
   /** The rail, or the docked column: nothing floats. */
   | "closed"
-  /** The rail has grown to the full width over the content. */
   | "open"
   /** Retracting into the rail; the region is still the card's until it has. */
   | "closing"
@@ -106,12 +97,8 @@ type Suppression =
 
 /**
  * The Agents' tree as the Sidebar grows out of the rail and back
- * (`sidebarRail.css`, "The tree growing in"): the rail is one column with no
- * guides, the expanded Sidebar is indented with them, and in between the
- * indent and the guides grow in on the width's own duration and easing —
- * `growing` for as long as that lasts, `shrinking` while the overlay retracts.
- * Absent is a Sidebar that is simply there, which never moves: docked from the
- * start, or landing from the overlay, which is already indented.
+ * (`sidebarRail.css`, "The tree growing in"). Absent is a Sidebar that is
+ * simply there, which never moves.
  */
 export type TreeMotion = "growing" | "shrinking";
 
@@ -125,9 +112,7 @@ export interface SidebarOverlay {
    * beside the card is the rail's tooltip doubled up with the overlay.
    */
   readonly generation: () => number;
-  /** Close it now, and keep it closed under a pointer that has not left. */
   readonly dismiss: () => void;
-  /** The handlers the pane wears. */
   readonly paneHandlers: {
     readonly onPointerMove: (event: React.PointerEvent) => void;
     readonly onPointerEnter: () => void;
@@ -150,7 +135,6 @@ export function useSidebarOverlay(
   const treeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
-  /** The tree grows in, for as long as the width does. */
   const growTree = useCallback(() => {
     if (treeTimer.current !== undefined) clearTimeout(treeTimer.current);
     setTree("growing");
@@ -170,14 +154,11 @@ export function useSidebarOverlay(
   const holdingRef = useRef(holding);
   holdingRef.current = holding;
 
-  /** Where the pointer was last seen in the window. */
   const lastPointer = useRef<Point | undefined>(undefined);
-  /** Whether the pointer is on the card (the rail included) right now. */
   const pointerInside = useRef(false);
   /** Whether the last thing the person did here was a key rather than the pointer. */
   const keyboardMode = useRef(false);
   const suppression = useRef<Suppression | undefined>(undefined);
-  /** The grace, or the next question while the answer is "not yet". */
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
@@ -227,7 +208,6 @@ export function useSidebarOverlay(
     clearTimer(closeTimer);
   }, []);
 
-  /** Whether focus in the card is the keyboard's, which holds it open. */
   const keyboardInside = useCallback((): boolean => {
     const element = pane.current;
     return (
@@ -237,7 +217,6 @@ export function useSidebarOverlay(
     );
   }, [pane]);
 
-  /** Retract into the rail, then let the region go. */
   const retract = useCallback(() => {
     cancelClose();
     if (phaseRef.current !== "open") return;
@@ -249,7 +228,6 @@ export function useSidebarOverlay(
     }, closeMs());
   }, [cancelClose, setPhase]);
 
-  /** Gone this instant: a press outside the card, which must reach under it. */
   const closeNow = useCallback(() => {
     cancelClose();
     clearTimer(settleTimer);
@@ -258,12 +236,6 @@ export function useSidebarOverlay(
     }
   }, [cancelClose, setPhase]);
 
-  /**
-   * The grace is up: ask where the pointer is, and close only if it is
-   * off the card and its tooltip *and* the window is in front. Otherwise ask
-   * again after another grace — the pointer is on the tooltip, or DevHub is in
-   * the back and nothing is to be decided until it comes forward.
-   */
   const scheduleClose = useCallback(() => {
     if (phaseRef.current !== "open") return;
     cancelClose();
@@ -291,7 +263,6 @@ export function useSidebarOverlay(
     retract();
   }, [retract]);
 
-  // Compact mode moving, in either direction.
   useEffect(() => {
     const was = collapsedRef.current;
     collapsedRef.current = collapsed;
@@ -299,20 +270,16 @@ export function useSidebarOverlay(
     cancelClose();
     clearTimer(settleTimer);
     if (collapsed) {
-      // Turned on: the rail is under a pointer that has not asked for
-      // anything. Wait for it to move. A card still landing is a rail again.
+      // A card still landing is a rail again.
       const at = lastPointer.current;
       suppression.current =
         at === undefined ? undefined : { until: "move", ...at };
       if (phaseRef.current === "landing") setPhase("closed");
       return;
     }
-    // Turned off. A card that was up is already where the column goes: it
-    // stays, and lets its shadow go. One that was retracting simply goes.
     suppression.current = undefined;
     if (phaseRef.current === "closing") setPhase("closed");
-    // The docked column out of the rail with no overlay in between: its tree
-    // grows in as the column appears.
+    // The docked column out of the rail with no overlay in between.
     if (phaseRef.current === "closed") {
       growTree();
       return;
@@ -325,7 +292,6 @@ export function useSidebarOverlay(
     }, landMs());
   }, [cancelClose, collapsed, growTree, setPhase]);
 
-  // A drag that ended decides for itself whether the card stays.
   useEffect(() => {
     if (holding) {
       cancelClose();
@@ -367,12 +333,8 @@ export function useSidebarOverlay(
     scheduleClose();
   }, [scheduleClose]);
 
-  // A press in the room the shadow is drawn in: outside the card, inside
-  // this region. The card goes at once so the next click reaches what is
-  // under it; this one was already this region's.
   useOutsidePress(true, closeNow, [pane]);
 
-  // What happens outside the pane, or is not a pointer at all.
   useEffect(() => {
     const document = pane.current?.ownerDocument;
     if (!document) return;
@@ -380,25 +342,19 @@ export function useSidebarOverlay(
       keyboardMode.current = false;
     };
     const keyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") return;
+      if (isLeaving(event) || isModifierEvent(event)) return;
       keyboardMode.current = true;
       cancelClose();
     };
-    // The keyboard leaving the card, with the pointer not on it: it goes the
-    // way it would have gone for the pointer.
     const focusOut = (event: FocusEvent) => {
       const element = pane.current;
       if (!element) return;
       if (staysIn(element, event)) return;
       if (!pointerInside.current) scheduleClose();
     };
-    // During an HTML drag the pointer reports nothing; `dragover` is where
-    // it is.
     const dragOver = (event: DragEvent) => {
       pointerInside.current = isWithin(pane.current, event.target);
     };
-    // The window going to the back closes nothing: whatever the pointer does
-    // meanwhile is decided by the answer once DevHub is in front again.
     document.addEventListener("pointerdown", pointerDown, true);
     document.addEventListener("keydown", keyDown, true);
     document.addEventListener("focusout", focusOut);

@@ -1,13 +1,6 @@
 // @vitest-environment jsdom
 
-/**
- * The one failure a page could not report: the page itself.
- *
- * `window.error` catches a component that throws while rendering — React
- * rethrows it — but by then React has unmounted the whole tree, so the answer
- * is published to a page with nothing left on it. A blank window is the report
- * nobody can act on, and it is the report DevHub gave.
- */
+/** A component that throws while rendering (`PageBoundary.tsx`). */
 
 import { hushed } from "../model/console.testKit";
 import "@testing-library/jest-dom/vitest";
@@ -21,9 +14,6 @@ vi.mock("./pageReload", () => ({ reloadPage: vi.fn() }));
 
 const raiseFailure = vi.fn();
 
-// The boundary is on every page and so is `raiseFailure`, which is why the
-// boundary reads the bridge page-agnostically rather than through any one
-// page's client.
 window.devhub = shellBridgeOf({ raiseFailure });
 
 function Breaks(): never {
@@ -45,11 +35,10 @@ afterEach(() => {
 
 describe("a component that threw while rendering", () => {
   it("leaves the page saying what happened rather than saying nothing", () => {
-    // React logs the error itself; that is not what is under test.
+    // React logs the error itself.
     const heard = hushed("error");
     brokenPage();
-    // The page says the one sentence; the thrown words are what a bug report
-    // needs and go to the log (`SurfaceState.tsx`, `technical`).
+    // The thrown words go to the log alone.
     const logged = heard.mock.calls.map((call) => String(call[0])).join("\n");
 
     expect(screen.getByLabelText("エラー表示")).toHaveTextContent(
@@ -77,7 +66,7 @@ describe("a component that threw while rendering", () => {
       technical?: string;
     };
     expect(raised.detail).toContain("the sidebar could not be drawn");
-    // The component stack is the diagnosis, and React hands it over once.
+    // The component stack.
     expect(raised.technical).toContain("Breaks");
   });
   it("offers the way back: loading the page again, the same on every page", () => {

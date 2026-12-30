@@ -1,4 +1,7 @@
-/** The search's order, over rows and a clock of the test's own; what it finds in a real engine is `ptyView.test.ts`'s. */
+/**
+ * Rows and a clock of the test's own; what a search finds in a real engine is
+ * `ptyView.test.ts`'s.
+ */
 
 import { expect, it } from "vitest";
 import type { ControlToPage } from "../../ipc/terminalControl.js";

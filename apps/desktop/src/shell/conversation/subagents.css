@@ -1,10 +1,9 @@
-/* Subagents: the panes beside the transcript, the card a call leaves in it
-   (`SubagentCard.tsx`), and the words for one alone. */
+/* Subagents: the panes beside the transcript, and the card a call leaves in it
+   (`SubagentCard.tsx`). */
 
-/* The column: a third of the pane until its edge is dragged
-   (`subagentColumn.ts`), its subagents stacked and sharing its height, each
-   with its own scroll. However the pane is resized afterwards, it leaves the
-   conversation the least the sash would (MIN_CONVERSATION_PX). */
+/* A share of the pane until its edge is dragged (`subagentColumn.ts`). However
+   the pane is resized afterwards, it leaves the conversation the least the
+   sash would (MIN_CONVERSATION_PX). */
 
 .conversation-subagent-column {
   position: relative;
@@ -14,15 +13,13 @@
   max-width: calc(100% - var(--subagent-conversation-least));
   flex: none;
   flex-direction: column;
-  /* Its first header starts where the transcript beside it does: under the
-     pane's handle's line. */
   padding-top: var(--handle-line);
   border-left: var(--hairline) solid var(--line-soft);
   background: var(--surface);
 }
 
-/* An open pane takes its share of the column (a flex weight, set inline once
-   a sash has moved); a folded one is its header. */
+/* An open pane's share of the column is a flex weight, set inline once a sash
+   has moved. */
 .conversation-subagent-pane {
   display: flex;
   min-height: calc(2 * var(--row-height-double));
@@ -35,9 +32,8 @@
   flex: none;
 }
 
-/* A line that is dragged: the column's edge, or the line between two open
-   panes. Wider than the hairline it lights, and drawn over its neighbours'
-   edges rather than taking room between them. */
+/* Wider than the hairline it lights, and drawn over its neighbours' edges
+   rather than taking room between them. */
 .conversation-sash {
   position: relative;
   z-index: var(--z-raised);
@@ -57,13 +53,11 @@
   margin: calc(-1 * var(--space-1)) 0;
 }
 
-/* Filling the pane, it is the conversation's size and in its column. */
 .conversation-subagent-pane[data-place="maximized"] {
   min-width: 0;
 }
 
-/* An Agent shown here: its own conversation, under the pane's header, which
-   has the room the header leaves. */
+/* An Agent shown here: its own conversation has the room the header leaves. */
 .conversation-subagent-pane > .conversation-surface {
   height: auto;
   min-height: 0;
@@ -95,25 +89,21 @@
   padding: var(--space-3) var(--space-4) var(--space-5);
 }
 
-/* Filling the pane, its header is a bar over its transcript, and ends before
-   the pane's handle. */
+/* It ends before the pane's handle. */
 .conversation-subagent-pane[data-place="maximized"]
   .conversation-subagent-pane-header {
   padding-inline-end: var(--handle-room);
   border-bottom: var(--hairline) solid var(--line-soft);
 }
 
-/* In the column, the line between two panes is where one ends and the next
-   begins: over the lower one's header, open or folded, where the sash between
-   them lies. The first pane has none: the column's edge is its only line. */
+/* The line between two panes lies over the lower one's header, where the sash
+   between them is. */
 .conversation-subagent-pane[data-place="beside"]
   ~ .conversation-subagent-pane
   .conversation-subagent-pane-header {
   border-top: var(--hairline) solid var(--line-soft);
 }
 
-/* Where a subagent's work can go: at the trailing end of its head row,
-   the card's and the pane's alike. */
 .conversation-subagent-actions {
   display: flex;
   justify-content: flex-end;
@@ -130,8 +120,6 @@
   font-size: var(--text-small);
 }
 
-/* A subagent is a card of its own: its name, model and state on top (the
-   one row), its work inside. */
 .conversation-subagent {
   padding: var(--space-1);
   margin: var(--space-2) 0;
@@ -165,8 +153,8 @@
   margin-top: var(--space-1);
 }
 
-/* The indentation stops growing at the deepest level that indents
-   (`MAX_INDENT`, `EntryView.tsx`); deeper levels line up with it. The card's edge still says there is a level. */
+/* From the deepest level that indents (`MAX_INDENT`, `EntryView.tsx`) deeper
+   ones line up with it. */
 .conversation-subagent-entries[data-indented="full"]
   .conversation-subagent-entries {
   padding-right: 0;
@@ -185,7 +173,6 @@
   white-space: pre-wrap;
 }
 
-/* Under a subagent's work: words for it alone. */
 .conversation-subagent-message {
   display: flex;
   align-items: flex-end;
@@ -198,7 +185,6 @@
   margin-bottom: var(--space-3);
 }
 
-/* In a subagent's own pane, it stays under the scrolling transcript. */
 .conversation-subagent-pane > .conversation-subagent-message,
 .conversation-dock > .conversation-subagent-message {
   flex: none;
@@ -207,7 +193,6 @@
   border-top: var(--hairline) solid var(--line-soft);
 }
 
-/* Over the side questions' field: what the next one will cost. */
 .conversation-aside-cold {
   flex: none;
   padding: var(--space-1) var(--space-2) 0;
@@ -220,9 +205,8 @@
   margin: 0 auto;
 }
 
-/* Filling the pane, it lines up with the centred transcript and composer
-   rather than spanning the pane, and has no line over it, as they have none:
-   one no wider than itself would stop short of the pane's edges. */
+/* It lines up with the centred transcript and composer, and has no line over
+   it: one no wider than itself would stop short of the pane's edges. */
 .conversation-subagent-pane[data-place="maximized"]
   > .conversation-subagent-message,
 .conversation-subagent-pane[data-place="maximized"]
@@ -235,8 +219,8 @@
   margin: 0 auto;
 }
 
-/* The side questions have the page to themselves: nothing stands under their
-   field, unless something waits for the person. */
+/* Nothing stands under the side questions' field, unless something waits for
+   the person. */
 .conversation-subagent-pane[data-view="devhub:asides"][data-place="maximized"]
   > .conversation-subagent-message {
   padding-bottom: var(--space-3);

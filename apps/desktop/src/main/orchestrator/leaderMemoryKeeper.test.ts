@@ -1,16 +1,18 @@
+import { anEscalationId } from "../../model/ids.testKit.js";
+import { reread } from "../../model/tasksStorage/stored.testKit.js";
 import { sessionId } from "../../model/ids.js";
 import { loopTurn } from "../../model/waiting.testKit.js";
 import { describe, expect, it } from "vitest";
 import { MEMORY_LINES } from "../../model/leaderMemory.js";
-import {
-	tasksFromJson,
-	tasksJson,
-} from "../../model/tasksStorage/current/file.js";
 import { ORCH, world, aRaise } from "./orchestratorWorld.testKit.js";
 
 describe("the leader's memory", () => {
 	const HEAD = "■ リーダーの記憶";
-	const lesson = (text: string) => ({ text, at: 1, from: 1 });
+	const lesson = (text: string) => ({
+		text,
+		at: 1,
+		fromId: anEscalationId(1),
+	});
 
 	it("reads the master's answer with a quick_text step and keeps the one line it draws, read back after a restart", async () => {
 		const asked: string[] = [];
@@ -36,12 +38,10 @@ describe("the leader's memory", () => {
 		expect(asked[0]).toContain("リーダー自身がマスターに上げた");
 		const kept = {
 			text: "本番 DB に触る日取りはリーダーが決めず、マスターに聞く",
-			from: one.id,
+			fromId: one.id,
 		};
 		expect(run.store.lessons()).toEqual([expect.objectContaining(kept)]);
-		const read = tasksFromJson(
-			JSON.parse(JSON.stringify(tasksJson(run.store.file))),
-		);
+		const read = reread(run.store.file);
 		expect(read.lessons).toEqual([expect.objectContaining(kept)]);
 		expect(run.logs.some((line) => line.includes("learned (added)"))).toBe(
 			true,
@@ -67,7 +67,7 @@ describe("the leader's memory", () => {
 				true,
 			);
 			expect(run.service.board.wire().memory.failure).toEqual(
-				expect.objectContaining({ from: one.id }),
+				expect.objectContaining({ from: `!${String(one.number)}` }),
 			);
 		}
 	});
@@ -81,9 +81,8 @@ describe("the leader's memory", () => {
 			lesson(`教訓 ${String(at)}`),
 		);
 		run.store.setLessons(full);
-		// Each ask on a task of its own: once the first is answered, the
-		// leader's turn on its task's start ask (確認中) would keep a second
-		// draft there unshown.
+		// Each on a task of its own: once the first is answered, the leader's turn on
+		// its task's start ask (確認中) would keep a second draft there unshown.
 		const ask = () =>
 			run.service.escalations.raise(
 				aRaise(run.service.tasks.newTask({ title: "移行" }).id, {
@@ -96,7 +95,7 @@ describe("the leader's memory", () => {
 		await loopTurn();
 		expect(run.store.lessons()).toEqual(full);
 		const failure = run.service.board.wire().memory.failure;
-		expect(failure?.from).toBe(first.id);
+		expect(failure?.from).toBe(`!${String(first.number)}`);
 		expect(failure?.reason).toMatch(/満杯/u);
 		expect(run.service.troubles.all()).toEqual([]);
 		const second = ask();

@@ -1,17 +1,15 @@
 /**
- * What a machine's terminals do to the panes they are in: one ends, moves or
- * is named anew, a server is lost with all of its own; and what is kept of a
+ * What a machine's terminals do to the panes they are in, and what is kept of a
  * terminal, let go of with it.
  */
 
 import { workspacesOn } from "./workspaceMachines.js";
-import type { PageId } from "../../model/pageId.js";
+import type { PtyId, WorkspaceId } from "../../model/ids.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { AppModel } from "../../model/appModel.js";
-import type { WorkspaceId } from "../../model/ids.js";
 import type { TerminalGrant } from "../../model/grants.js";
 import type { GrantStore } from "../../model/grantStore.js";
-import { paneIds } from "../../model/layoutShape.js";
+import { pagesOfKind } from "../../model/workspacePages.js";
 import type { TerminalNames } from "../pane/terminalNames.js";
 import type { TerminalPlaces } from "../pane/terminalPlaces.js";
 import type { TreeLayout } from "../pane/treeLayout.js";
@@ -25,12 +23,9 @@ export interface PaneTerminalsPorts {
 		TreeLayout,
 		"exited" | "made" | "relabel" | "serverLost"
 	>;
-	/** Where each terminal is. */
 	readonly places: () => Pick<TerminalPlaces, "keepOnly" | "moved">;
-	/** What each terminal is called. */
 	readonly names: () => Pick<TerminalNames, "ended" | "label">;
-	/** What each terminal lets Agents do with it. */
-	readonly access: Pick<GrantStore<TerminalGrant, PageId>, "keepOnly">;
+	readonly access: Pick<GrantStore<TerminalGrant, PtyId>, "keepOnly">;
 	readonly notices: Pick<Notices, "sayFailure">;
 }
 
@@ -41,28 +36,23 @@ export class PaneTerminals {
 		this.#ports = ports;
 	}
 
-	/** A pane's terminal laid out before its PTY is made (`placed`). */
 	made(target: TerminalTarget): Promise<boolean> {
 		return target.kind === "page"
-			? this.#ports.layout().made(target.workspaceId, "terminal", target.pageId)
+			? this.#ports.layout().made(target.workspaceId, target.page)
 			: Promise.resolve(false);
 	}
 
-	/** The machine's tmux server died. */
 	serverLost(machine: MachineId): void {
 		this.#ports.layout().serverLost(this.#on(machine));
 	}
 
-	/** A PTY's program ended, or its program, title or folder changed. */
 	heard(machine: MachineId, event: MachinePtyEvent): void {
 		const { layout, places, names, notices } = this.#ports;
 		const onMachine = this.#on(machine);
 		if (event.kind === "changed") {
-			// Its program, title or folder changed: its pane is called anew.
 			places().moved(event.id, event.facts.cwd);
 			layout().relabel(
 				onMachine,
-				"terminal",
 				event.id,
 				names().label(event.id, event.facts),
 			);
@@ -70,16 +60,14 @@ export class PaneTerminals {
 		}
 		if (event.kind !== "exited") return;
 		names().ended(event.id);
-		// A pane's program ended: the layout that holds it takes it
-		// out at once (one kept after its program stays, ended).
-		layout().exited(onMachine, "terminal", event.id, (failure) => {
+		layout().exited(onMachine, event.id, (failure) => {
 			notices.sayFailure("終了したターミナルを閉じる処理")(failure);
 		});
 	}
 
 	/**
 	 * What the person chose for a terminal lasts while the terminal is in a
-	 * Workspace's tree, shown or under another page (`held`): the choices of
+	 * Workspace's pages, shown or under another page: the choices of
 	 * every other go, so a terminal that comes later, or comes back, starts
 	 * from the settings' default and inherits nothing.
 	 *
@@ -92,7 +80,9 @@ export class PaneTerminals {
 		const model = this.#ports.model();
 		const there = new Set(
 			model.workspaces.flatMap((workspace) =>
-				paneIds(model.terminalLayout(workspace.id)),
+				pagesOfKind(model.pages(workspace.id), "terminal").map(
+					({ content }) => content.ptyId,
+				),
 			),
 		);
 		this.#ports.access.keepOnly(there);

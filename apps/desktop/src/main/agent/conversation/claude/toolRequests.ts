@@ -1,15 +1,9 @@
 /**
  * A permission request about one of Claude's tools, as the model's
- * `RequestSubject`: a tool's name and input keys are known to this folder
- * alone (`tools.ts`), and past here nothing knows them.
+ * `RequestSubject`.
  *
- * Deciding on a request takes two things: what the call is for, in a
- * sentence, and exactly what it will do. So a known tool's request has a
- * heading (the call's own `description` when it has one, else what the tool
- * does), the command, change or one value it acts on, and a note for anything
- * else that changes what allowing it means. A tool this does not know, or an
- * input with a key it does not know, goes as its raw input: nothing the call
- * carries is ever left off the card unread.
+ * A tool this does not know, or an input with a key it does not know, goes as
+ * its raw input.
  */
 
 import type { JsonObject } from "../../../../model/jsonValue.js";
@@ -24,7 +18,6 @@ import { callTarget } from "../toolTitle.js";
 import { claudeToolTitle, SHAPES } from "./tools.js";
 import { toolInputDiff } from "./toolInputDiff.js";
 
-/** What a request to run `tool` with `input` asks, for `reason` when the CLI gives one. */
 export function toolRequestSubject(
 	tool: string,
 	input: JsonObject,

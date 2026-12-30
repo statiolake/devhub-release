@@ -1,9 +1,7 @@
 /**
  * Where the settings tree of the extensions and the language servers is put
- * together (`WorkspaceSettings`), and handed over whole: the person's
- * `editor-settings.toml` under each Workspace's own files, read on the
- * Workspace's machine when its folder is trusted. What each
- * Editor resolves its settings with follows it here.
+ * together: the person's `editor-settings.toml` under each Workspace's own
+ * files, read on the Workspace's machine when its folder is trusted.
  */
 
 import type { ExtensionGround } from "./extensionHostWiring.js";
@@ -30,12 +28,9 @@ import { type UntrustedFolders, untrustedWords } from "./untrustedFolders.js";
 import { heldSettingsFile } from "./settingsFilePending.js";
 import { drawnLine } from "../../model/notice.js";
 
-/** What the settings tree is made of. */
 export interface WorkspaceSettingsParts extends ExtensionGround {
 	readonly coordinator: AppCoordinator;
-	/** Told what each Workspace goes without for want of trust. */
 	readonly untrustedFolders: Pick<UntrustedFolders, "changed">;
-	/** Every host told its servers again (`ExtensionHosts.serversAgain`). */
 	serversAgain(): Promise<void>;
 }
 
@@ -65,11 +60,9 @@ export function wireWorkspaceSettings(
 		return workspace && extensionWorkspaces.info(workspace).folder;
 	};
 	const store = new WorkspaceSettings({
-		// async: a file that cannot be read is the store's to say.
 		user: async () => file.text(),
-		// `--persist` of an extension's setting: the file itself (through
-		// a link, its target), as an editor writes it; the text DevHub
-		// runs on from then.
+		// The file itself (through a link, its target), and the text DevHub runs on
+		// from then.
 		writeUser: (text) => file.write(text),
 		place: (workspaceId) => {
 			const workspace = coordinator.model.workspace(workspaceId);
@@ -78,8 +71,8 @@ export function wireWorkspaceSettings(
 			const machine = runtimeFor(workspace.location);
 			if (workspace.container === undefined)
 				return Promise.resolve({ folder, machine });
-			// Its servers run in the container: a program is that one's
-			// path. Looked up, never opened, by a settings read.
+			// Its servers run in the container, so a program is that one's path. A
+			// settings read looks the toolchain up and never opens it.
 			return heldToolchainFor(workspace).then((toolchain) => {
 				const there = toolchain?.paths.toToolchain(folder);
 				return {
@@ -123,8 +116,7 @@ export function wireWorkspaceSettings(
 		},
 		extensionRules: () => extensions.treeRules(),
 		log: (line) => console.warn(`[workspace settings] ${line}`),
-		// A standing condition per scope: up while it holds, down when mended.
-		// The packages not installed are one, whatever Workspace met them.
+		// The packages not installed are one condition, whatever Workspace met them.
 		said: (scope, problems) => {
 			if (scope !== null)
 				failedPackages.of(
@@ -132,8 +124,8 @@ export function wireWorkspaceSettings(
 					problems.filter((one) => one.kind === "package"),
 				);
 			const key = `settings-tree:${scope?.workspace ?? ""}`;
-			// The folder is the model's to name: the store knows it only once
-			// it has read, and a host's servers can be judged before that.
+			// The store knows the folder only once it has read, and a host's servers can
+			// be judged before that.
 			const words = settingsCondition(
 				scope === null
 					? undefined
@@ -150,15 +142,11 @@ export function wireWorkspaceSettings(
 				});
 		},
 	});
-	// What a Workspace goes without for want of trust: a fact of its own, no
-	// failure, said in its Editor and as a standing note.
 	store.onDidChangeUntrusted((workspaceId, untrusted) => {
 		parts.untrustedFolders.changed(workspaceId, untrusted);
 		const said = untrusted && untrustedWords(untrusted);
 		editorSettings.untrusted(workspaceId, said && drawnLine(said));
 	});
-	// The extensions' settings' file layer of every Editor page: each
-	// tree as read, a first read too.
 	store.onDidRead((workspaceId, tree) => {
 		editorSettings.read(workspaceId, tree);
 	});
@@ -166,10 +154,9 @@ export function wireWorkspaceSettings(
 }
 
 /**
- * Put to the person whether the folder of `workspaceId`, or another its
- * servers wait for (`folder`, as `untrusted` names it), which it goes without
- * something for want of, is trusted: the trust sheet's question. Where that
- * cannot be told there is nothing to ask, and Settings ▸ Trust says why.
+ * On the trust sheet. `folder`: another its servers wait for, as `untrusted`
+ * names it; null: the Workspace's own. Where the trust cannot be told there is
+ * nothing to ask, and Settings ▸ Trust says why.
  */
 export async function askFolderTrust(
 	store: Pick<WorkspaceSettings, "untrusted">,
@@ -186,12 +173,12 @@ export async function askFolderTrust(
 				(folder === null ? one.own : !one.own && one.folder === folder),
 		);
 	if (untrusted === undefined) return;
-	if ("unknown" in untrusted.trust) {
+	if (untrusted.trust.kind === "refused") {
 		openSettingsWindow("Trust");
 		return;
 	}
-	await folderTrust.askFolder(untrusted.trust, untrusted.folder, {
+	await folderTrust.askFolder(untrusted.trust.value, untrusted.folder, {
 		name: "エディタ（言語サーバーと拡張機能を動かすため）",
-		waits: "editor",
+		kind: "editor",
 	});
 }

@@ -1,24 +1,7 @@
 /**
  * A `machine` or `toolchain` part's own process: the host program run with
- * `--part` (`processes.ts` forks it), under the part's seat belt.
- *
- * - **`@devhub/api` and `std` are provided here** (`docs/extensions.md`,
- *   "The standard library"): a part's bundle marks them external, and a
- *   resolve hook (`module.registerHooks`, Node 22.15 and 24) answers each
- *   with the module bundled into the host program, for `import` and
- *   `require` alike: the std a part runs with is the DevHub it runs in.
- *   A std module this DevHub does not have is refused by name.
- * - **Its IPC channel is its host**: a channel that closes (the host ended
- *   or died) ends the part, so no part outlives its host on a machine.
- * - **`activate`** gets the context (`context.ts`); another part's call
- *   reaches its `handle`d methods; `deactivate` runs when it is stopped.
- *
- * **How a part's `.js` is read** is decided inside the extension's own
- * directory, never above it: by a `package.json` the extension ships, else
- * by its syntax (an `import` or `export` makes it an ES module, as Node's
- * own detection). Node would otherwise take the nearest `package.json`
- * above, which `--permission` does not stop it reading (checked: a
- * `~/package.json` saying `"module"` made a CommonJS bundle fail).
+ * `--part` (`processes.ts` forks it), given `@devhub/api` and `std` by a load
+ * hook (`docs/extensions.md`, "The standard library").
  */
 
 import { readFileSync } from "node:fs";
@@ -49,7 +32,6 @@ import {
 import { ipcChannel } from "./processes.js";
 import { isWithin } from "../../model/pathWithin.js";
 
-/** The modules a part may import from DevHub, by specifier. */
 export const PROVIDED_MODULES: Readonly<Record<string, object>> = {
   "@devhub/api": api,
   "@devhub/api/std/docker": stdDocker,
@@ -114,10 +96,8 @@ export function provideApi(directory: () => string | undefined): void {
 
 /**
  * The part's `main`, by `require` (which takes an ES module too, Node 22.12
- * and 24): an `import()` of a CommonJS file whose source a hook gave
- * resolves that file's own `require`s outside the hooks, through
- * `package.json` lookups `--permission` refuses (checked). An ES module
- * with a top-level `await` cannot be required, and is imported.
+ * and 24): `docs/extensions.md` says why not by `import()`. An ES module with
+ * a top-level `await` cannot be required, and is imported.
  */
 async function loadPart(main: string): Promise<Partial<PartModule>> {
   try {
@@ -139,7 +119,7 @@ export function runPart(): void {
     anomaly: (text) => process.stderr.write(`${text}\n`),
     timeoutMs: PART_CALL_TIMEOUT_MS,
   });
-  // The host let go, or died: nothing is left to serve.
+  // The host let go, or died: no part outlives its host on a machine.
   rpc.onClose(() => process.exit(0));
   const deactivate = servePart(
     rpc,

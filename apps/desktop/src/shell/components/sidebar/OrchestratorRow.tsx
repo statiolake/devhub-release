@@ -1,5 +1,3 @@
-/** The Orchestrator's row, first in the Sidebar, with its work under it. */
-
 import { standingOn } from "../../../ipc/boardReading";
 import { useContextOf } from "../../model/documentModel";
 import { ORCHESTRATOR_STOPPED } from "../../../model/orchestratorModes";
@@ -26,24 +24,13 @@ import { ORCHESTRATOR_NAME } from "../../../model/windowTitles";
 import { countedWords } from "../../../model/amounts";
 
 /**
- * The Orchestrator row, above Scratch: the board, and the agent that
- * coordinates the others (`docs/orchestrator.md`).
+ * The Orchestrator row, above Scratch: the board, the agent that coordinates
+ * the others, and its work under it (`docs/orchestrator.md`, "The row and the
+ * screen" and "The orchestrator's work in the Sidebar").
  *
- * It leads with its own mark and ends with what the board has for the person:
- * the number of escalations waiting for an answer, as the one filled badge in
- * the Sidebar. The orchestrator agent's own status mark sits before them, so
- * its row says what it is doing the way an Agent row does.
- *
- * It is also its Workspace's row — the orchestrator's folder, as Scratch's
- * row is Scratch's (`orchestratorWorkspaceId`): `+` starts an Agent there,
- * and its right-click shows the folder's editor (the Workspace selected, the
- * row still the one highlighted).
- *
- * Under it is the orchestrator's work (`orchestratorLanes.ts`): its helpers
- * and the Workspaces it opened, one column in the board's lane order, with no
- * headings: a row's mark and motion say its status. With
- * nothing there it is one row, as it always was. It does not fold: what the
- * orchestrator is doing is always in view.
+ * It is also its Workspace's row, the orchestrator's folder, as Scratch's row
+ * is Scratch's (`orchestratorWorkspaceId`): `+` starts an Agent there. It does
+ * not fold: what the orchestrator is doing is always in view.
  */
 export function OrchestratorRow({
   snapshot,
@@ -55,17 +42,15 @@ export function OrchestratorRow({
   readonly snapshot: AppSnapshotWire;
   /** The keys are in the Sidebar. */
   readonly keyed: boolean;
-  /** The Orchestrator row's Workspace, while one is open. */
+  /** While one is open. */
   readonly workspace: WorkspaceWire | undefined;
   readonly pointerHandlers: ReturnType<
     typeof useSettledArrangement
   >["pointerHandlers"];
-  /** The rows of its work, in the order drawn. */
   readonly items: readonly ReactElement[];
 }) {
   const { board, collapsed, reportFailure } = useRowContext();
   const context = useContextOf(snapshot);
-  // The board, or its Workspace's editor: both are this row's.
   const selected =
     context.kind === "orchestrator" ||
     (workspace !== undefined &&
@@ -73,9 +58,8 @@ export function OrchestratorRow({
       context.workspaceId === workspace.id);
   const closing = isClosing(workspace);
   const agent = agentById(snapshot, snapshot.orchestratorAgentId);
-  // What waits for the person's answer: what stands on each task for the
-  // master (`whatStands`): its one trouble, else its escalations shown — never
-  // both; a trouble on several tasks is one to answer.
+  // What waits for the person's answer (`standingOn`); a trouble on several
+  // tasks is one to answer.
   const standing = board.tasks
     .filter((task) => task.state.kind === "answer")
     .map(standingOn);
@@ -84,10 +68,6 @@ export function OrchestratorRow({
     new Set(standing.flatMap((one) => one.troubles.map((each) => each.id)))
       .size;
   const total = items.length;
-  // The rail draws the group as well, row for row, each item its mark, so
-  // that every row stands at the same height in the rail as in the Sidebar
-  // it grows into. A row the pointer was going for stays under it as it
-  // grows.
   const hasGroup = total > 0;
   const facts = [
     ORCHESTRATOR_NAME,
@@ -95,19 +75,20 @@ export function OrchestratorRow({
       ? ORCHESTRATOR_STOPPED
       : `${agent.name}: ${ownMark(agent).word}`,
     `${TASK_STATE_DISPLAY_WORDS.answer} ${String(waiting)} 件`,
-    // Each state's count is the graph's: 放置 is seen here with no graph
-    // open. 回答待ち is counted above, by what there is to answer.
+    // Each state's count is the graph's: 放置 is seen here with no graph open.
+    // 回答待ち is counted above, by what there is to answer.
     ...byState(board.tasks)
       .filter(({ state }) => state !== "answer")
       .map(
         ({ state, tasks }) =>
           `${TASK_STATE_DISPLAY_WORDS[state]} ${String(tasks.length)} 件${queuedWords(tasks)}`,
       ),
-    // The mode, always: off at every launch, so its absence would hide it.
+    // Always said: the mode is off at every launch, so its absence would hide
+    // it.
     `モード: ${modeWords(board.mode).label}${board.autoSaving === undefined ? "" : "（自動: 使用量が Saving のしきい値を超過）"}`,
     ...(total > 0 ? [countedWords("配下", total)] : []),
     // Every delivery is a fork of the leader, on its own model; the gate
-    // checker and members on their purposes' profiles.
+    // checker and members are on their purposes' profiles.
     "リーダー: 配信ごとにフォークし、Orchestrator のモデルで実行",
     ...(board.purposes === undefined || board.purposes.length === 0
       ? []
@@ -203,8 +184,6 @@ export function OrchestratorRow({
           role="group"
           aria-label="Orchestrator の作業"
         >
-          {/* One column, no headings: a row's icon and motion say its
-              status. The items stay in the order the board gave them. */}
           {items}
         </ul>
       ) : null}
@@ -212,10 +191,7 @@ export function OrchestratorRow({
   );
 }
 
-/**
- * Of these tasks, those held for a run slot (`TaskWire.queued`), as the
- * Orchestrator row's tooltip says them: `（1 件キュー待ち）`; none: nothing.
- */
+/** Those held for a run slot (`TaskWire.queued`): `（1 件キュー待ち）`. */
 function queuedWords(tasks: readonly { readonly queued?: true }[]): string {
   const queued = tasks.filter((one) => one.queued === true).length;
   return queued === 0 ? "" : `（${String(queued)} 件${QUEUED_WORDS}）`;

@@ -1,9 +1,4 @@
-/**
- * `ctx.language` and `'filetype'`, the `LanguageFeatures` port's fake,
- * the insert-mode ports `<Tab>` `<C-y>` `<C-e>` check first, and the LSP
- * keys that say there is no server until their tasks land.
- */
-
+import { settingsPath } from "../../model/menuPath";
 import { uncoded } from "../../model/vimErrors";
 import { VIM_DISPLACED_ENTRIES } from "./vimKeys.testKit";
 import { VIM_WINDOW_ENTRIES } from "./windowKeys.testKit";
@@ -17,6 +12,7 @@ import { builtinRegistry } from "./builtins";
 import { defineAction } from "./registry";
 import { StringBuffer } from "./stringBuffer";
 import {
+  firstWordEdit,
   FakeInline,
   FakeLanguageFeatures,
   FakeMenu,
@@ -244,7 +240,7 @@ describe("<C-y> and <C-e> and the completion menu", () => {
   });
 });
 
-describe("the LSP keys until their tasks land", () => {
+describe("the LSP keys with no server to answer them", () => {
   const said = (keys: string, features = new FakeLanguageFeatures()) => {
     const v = vim("|ab", {
       // `<C-w>]` as Vim has it: the Editor does not bind it.
@@ -286,8 +282,7 @@ describe("the LSP keys until their tasks land", () => {
       down: [],
       untrusted: ["rust-analyzer"],
     };
-    const says =
-      "フォルダを信頼していないため、言語サーバー rust-analyzer を起動していません。ステータスバーの「未信頼」を押して信頼すると、すぐに起動します";
+    const says = `フォルダを信頼していないため、言語サーバー rust-analyzer を起動していません。エディタのステータスバーの「未信頼」を押すか、${settingsPath("Trust")}で信頼すると、すぐに起動します`;
     for (const keys of ["K", "gd", "<C-]>"])
       expect(said(keys, features)).toBe(`${says}`);
   });
@@ -407,7 +402,7 @@ describe("the fake LanguageFeatures", () => {
 });
 
 describe("ctx.edits", () => {
-  /** `<F2>` waits for a WorkspaceEdit and gives it to the applier, as `gR` will. */
+  /** `<F2>` waits for a WorkspaceEdit and gives it to the applier, as `gR` does. */
   function editProbe(pending: FakePending<WorkspaceEdit>) {
     return defineAction({
       title: "テスト",
@@ -426,23 +421,6 @@ describe("ctx.edits", () => {
       },
     });
   }
-  const step = (path: string): WorkspaceEdit => [
-    {
-      file: { on: "machine", path },
-      edits: [
-        {
-          range: {
-            startLineNumber: 1,
-            startColumn: 1,
-            endLineNumber: 1,
-            endColumn: 4,
-          },
-          text: "bar",
-        },
-      ],
-    },
-  ];
-
   it("makes the command's buffer's edits through its context: one undo step with the command", async () => {
     const pending = new FakePending<WorkspaceEdit>();
     const edits = new FakeWorkspaceEdits("/w/a.rs");
@@ -451,7 +429,7 @@ describe("ctx.edits", () => {
       language: { edits },
     });
     v.keys("<F2>");
-    await pending.answer(step("/w/a.rs"));
+    await pending.answer(firstWordEdit("bar"));
     v.is("|bar foo");
     expect(edits.applied).toHaveLength(1);
     v.keys("u").is("fo|o foo");
@@ -461,7 +439,7 @@ describe("ctx.edits", () => {
     const pending = new FakePending<WorkspaceEdit>();
     const v = vim("fo|o", { entries: [editProbe(pending)] });
     v.keys("<F2>");
-    await pending.answer(step("/w/a.rs"));
+    await pending.answer(firstWordEdit("bar"));
     expect(v.engine.message?.text).toBe(
       "ここには言語サーバーの編集を適用する仕組みがありません",
     );

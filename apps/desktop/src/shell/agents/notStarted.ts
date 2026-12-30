@@ -7,7 +7,7 @@ import type { NotStarted } from "../conversation/ConversationSurface";
 
 const LAUNCH_FAILED: NotStarted = {};
 
-/** What an Agent's pane shows before it has started; undefined: it has. */
+/** Undefined: it has started. */
 export function notStartedOf(
   agent: AgentWire,
   snapshot: AppSnapshotWire,

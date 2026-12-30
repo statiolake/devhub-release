@@ -1,35 +1,10 @@
 /**
- * DevHub's own store of secrets (`docs/secrets.md`), addressed by reference:
- * `devhub://<namespace>/<name>` (`model/secretRef.ts`). The person puts a
- * value in on the Settings page (`secretDesk.ts`) or with the `devhub`
- * command (`devhub --tell secrets set <reference>`, reading it from what is
- * piped in), an extension in the slot it was given (`secrets.set`), all
- * through `storeSecret`, and a setting of the type "secret reference" names
- * it.
+ * DevHub's own store of secrets (`docs/secrets.md`, "DevHub's store"): the
+ * login Keychain on a Mac, files elsewhere.
  *
- * - **macOS**: the login Keychain, one generic password per secret, service
- *   the reference itself (`devhub://work/anthropic-api-key`), account
- *   `devhub`. It is written through `security -i`, the command on its stdin
- *   with the value hex-encoded (`-X`), so the value is never in an argv;
- *   read with `find-generic-password -g`, which says of what it prints
- *   whether it is the text or its bytes; probed with the same command
- *   without `-g` (the item's attributes only: no prompt and no value). Only
- *   its exit code for "no such item" is that; every other is refused, saying
- *   why (`keychainStatus.ts`).
- * - **Elsewhere** (Linux): `<state>/secrets/<namespace>/<name>`, each
- *   directory 0700 and each file written as every file of DevHub's own is:
- *   0600, at once, whole (`storage/jsonFile.ts`). A file whose mode lets
- *   anyone else read it is refused (`secretFile.ts`), and one that is refused
- *   is not written over either: the person repairs it or removes it.
- *
- * Every read is main's, for the resolver (`resolver.ts`), which hands the
- * value on as a `SecretValue`. No value is printed, logged or sent to a page.
- *
- * A store may still hold items that no reference names — Keychain items
- * `devhub.<name>`, files `<state>/secrets/<name>` — until `devhub --tell
- * secrets migrate` (`migrate.ts`) moves each to `devhub://local/<name>`. They
- * are the stores' own (`StoreToMove`): whoever reads a reference learns only
- * that nothing is there, and why (`whyAbsent`).
+ * It may still hold items that no reference names (`docs/secrets.md`, "Moving
+ * to references"). They are the stores' own (`StoreToMove`): whoever reads a
+ * reference learns only that nothing is there, and why (`whyAbsent`).
  */
 
 import { PROMPT_WAIT_MS } from "./promptWait.js";
@@ -39,7 +14,7 @@ import { byCodeUnit } from "../../model/nameOrder.js";
 import { isTaken } from "../whereReally.js";
 import { FILE_LEFT_ALONE } from "./secretRecords.js";
 import { withoutStop } from "../../model/cutText.js";
-import { programEnded } from "../../model/endedWords.js";
+import { programEnded, succeeded } from "../../model/endedWords.js";
 import {
 	chmodSync,
 	lstatSync,
@@ -52,7 +27,7 @@ import { failureText } from "../../model/failure.js";
 import { ProgramFailure, runToEnd } from "../terminal/programRun.js";
 
 import { MIN_MASKED } from "../../model/redactions.js";
-import { type Reason, Refusal } from "../../model/refusal.js";
+import { type Reason, Refusal, personDoes } from "../../model/refusal.js";
 import {
 	DEFAULT_NAMESPACE,
 	devhubRef,
@@ -85,25 +60,18 @@ const VALUE_LEFT_ALONE = "今ある値には手を付けていません。";
 
 /** The items no reference names, for `secrets migrate` to read and remove. */
 export interface LegacySecrets {
-	/** The old names held, sorted; never a value. */
 	list(): Promise<readonly string[]>;
-	/**
-	 * Whether the old item `name` is still there, asked without its value (no
-	 * prompt).
-	 */
+	/** Asked without its value (no prompt). */
 	has(name: string): Promise<boolean>;
 	get(name: string): Promise<string | undefined>;
 	delete(name: string): Promise<boolean>;
 }
 
 /**
- * Store a value given for `ref`: the one way one goes in (`secrets set`, the
- * Settings page, an extension's `secrets.set`). A reference that is nobody's
- * to fill is refused (`reservedRefProblem`), and so is a value too short to
- * be masked in what an Agent reads (`handedOut.ts`), which is a paste
- * cut off or one that would be read as it is. A login's password is taken as
- * it is: its length is its site's or host's. An empty value is the caller's
- * to refuse (each says where it read nothing from).
+ * The one way a value given goes in. One too short to be masked is a paste cut
+ * off, or would be read as it is by an Agent; a login's password is as long as
+ * its site or host has it. An empty value is the caller's to refuse: each says
+ * where it read nothing from.
  */
 export async function storeSecret(
 	store: Pick<SecretStore, "set">,
@@ -125,9 +93,8 @@ export async function storeSecret(
 }
 
 /**
- * `value` into the store at `ref`: where every value typed, piped in or
- * imported becomes the text a store writes. The store itself takes and gives
- * text, as the Keychain and a file have it.
+ * Where every value typed, piped in or imported becomes the text a store
+ * writes.
  */
 export async function putSecret(
 	store: Pick<SecretStore, "set">,
@@ -137,11 +104,9 @@ export async function putSecret(
 	await store.set(ref, value.reveal("store"));
 }
 
-/** Which store it is: the macOS Keychain, or files of DevHub's own. */
 export type StoreLabel = "Keychain" | "file";
 
 export interface SecretStore {
-	/** Which one, as messages name it. */
 	readonly label: StoreLabel;
 	/** Put `value` there, in place of the one that is: refused over one that cannot be read. */
 	set(ref: DevhubRef, value: string): Promise<void>;
@@ -155,7 +120,6 @@ export interface SecretStore {
 	has(ref: DevhubRef): Promise<boolean>;
 	/** Whether there was one to delete, one that cannot be read included. */
 	delete(ref: DevhubRef): Promise<boolean>;
-	/** The references held, of `namespace` or of all, sorted; never a value. */
 	list(namespace?: string): Promise<readonly DevhubRef[]>;
 	/**
 	 * What the store knows of why nothing is at `ref`, whole, with what to do;
@@ -165,30 +129,26 @@ export interface SecretStore {
 	whyAbsent(ref: DevhubRef): Promise<Reason | undefined>;
 }
 
-/** A store with what `secrets migrate` moves in it. */
 export interface StoreToMove extends SecretStore {
 	readonly legacy: LegacySecrets;
 }
 
-/** What a person need not fear of the migration. */
 const SAFE_TO_RUN = "値は表示されず、何度実行しても同じです";
 
-/** What a secret's file that DevHub refuses to read has to be. */
 const OWN_FILE = `このファイルを自分だけが読み書きできる（${modeSaid(PRIVATE_FILE)}）ふつうのファイル`;
 
-/**
- * Why a `devhub://local/<name>` has no value while the store before
- * references still holds `<name>`: it has not been moved yet.
- */
 function notMoved(ref: DevhubRef, label: StoreLabel): Reason {
 	const why = `${ref.uri} はまだ DevHub の保存先 (${label}) に移されていないため、使えませんでした。参照より前の項目 ${LEGACY_PREFIX}${ref.name} が残っています。`;
+	const asked = personDoes(
+		`DevHub のコマンドラインの「${MIGRATE_SECRETS}」を実行して`,
+	);
+	const then = `実行したあと、もう一度試してください (ターミナルからなら \`devhub --tell secrets migrate\`。${SAFE_TO_RUN})。`;
 	return {
-		message: `${why}マスターに、DevHub のコマンドラインの「${MIGRATE_SECRETS}」を実行してもらってください (ターミナルからなら \`devhub --tell secrets migrate\`。${SAFE_TO_RUN})。実行したあと、もう一度試してください。`,
-		shown: `${why}DevHub のコマンドラインの「${MIGRATE_SECRETS}」を実行したあと、もう一度試してください（${SAFE_TO_RUN}）。`,
+		message: `${why}${asked.message}${then}`,
+		shown: `${why}${asked.shown}${then}`,
 	};
 }
 
-/** `whyAbsent` of a store: the old item of the reference's name is still there. */
 async function whyAbsentFrom(
 	store: StoreToMove,
 	ref: DevhubRef,
@@ -199,7 +159,6 @@ async function whyAbsentFrom(
 		: undefined;
 }
 
-/** A value no store keeps: over what DevHub reads a secret from (`SECRET_FILE_BYTES`). */
 function checkValue(ref: DevhubRef, value: string): void {
 	const bytes = Buffer.byteLength(value, "utf8");
 	if (bytes > SECRET_FILE_BYTES)
@@ -223,10 +182,7 @@ function sorted(refs: Iterable<DevhubRef>): DevhubRef[] {
 	return [...refs].sort((a, b) => byCodeUnit(a.uri, b.uri));
 }
 
-// ---------------------------------------------------------------------------
-// The file store.
-
-/** The value in the file at `path`; `repair`: what to do about one that is there and cannot be read. */
+/** `repair`: what to do about one that is there and cannot be read. */
 async function readText(
 	path: string,
 	repair: string,
@@ -240,7 +196,6 @@ async function readText(
 	return read.text === "" ? undefined : read.text;
 }
 
-/** Whether there was a file at `path` to remove. */
 function removeFile(path: string): boolean {
 	try {
 		unlinkSync(path);
@@ -318,9 +273,7 @@ export class FileSecretStore implements StoreToMove {
 	}
 
 	/**
-	 * The names in `directory` of what is a `kind` there; none: it is not
-	 * there. A symlink where a file would be is one: reading it says it is
-	 * refused.
+	 * A symlink where a file would be is a file: reading it says it is refused.
 	 */
 	#entries(directory: string, kind: "file" | "directory"): string[] {
 		try {
@@ -373,10 +326,6 @@ export class FileSecretStore implements StoreToMove {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// The Keychain store.
-
-/** What the Keychain store runs: `security`, with an optional stdin. */
 export type SecurityRunner = (
 	args: readonly string[],
 	stdin?: string,
@@ -384,7 +333,6 @@ export type SecurityRunner = (
 
 export const SECURITY = "/usr/bin/security";
 const ACCOUNT = "devhub";
-/** The service of an item of the store before references. */
 export const LEGACY_PREFIX = "devhub.";
 
 /**
@@ -437,7 +385,6 @@ export async function runProgram(
 	}
 }
 
-/** What the person does about a Keychain that did not do it. */
 const UNLOCK =
 	"キーチェーンがロックされていないか確かめ、macOS が確認を出したら許可してから、もう一度試してください。";
 
@@ -457,7 +404,7 @@ export class KeychainSecretStore implements StoreToMove {
 			);
 		// `security -i` reads its command from stdin: the value is in no argv.
 		const end = await this.run(["-i"], `${command}${hex}\n`);
-		if (end.code !== 0)
+		if (!succeeded(end))
 			throw new Refusal(
 				`キーチェーンに ${service} を保存できませんでした（${whyRefused(end)}）。${UNLOCK}`,
 			);
@@ -465,8 +412,7 @@ export class KeychainSecretStore implements StoreToMove {
 
 	/**
 	 * How `find-generic-password` ended for the item at `service`; none: there
-	 * is no such item. With `-g` it printed its value too (`valueIn`); without,
-	 * its attributes only, which macOS asks nothing for.
+	 * is no such item.
 	 */
 	async #find(
 		service: string,
@@ -480,7 +426,7 @@ export class KeychainSecretStore implements StoreToMove {
 			ACCOUNT,
 			...value,
 		]);
-		if (end.code === 0) return end;
+		if (succeeded(end)) return end;
 		if (isNotThere(end)) return undefined;
 		throw new Refusal(
 			`キーチェーンから ${service} を読めませんでした（${whyRefused(end)}）。登録されていないとは限りません。${UNLOCK}`,
@@ -510,7 +456,7 @@ export class KeychainSecretStore implements StoreToMove {
 			"-a",
 			ACCOUNT,
 		]);
-		if (end.code === 0) return true;
+		if (succeeded(end)) return true;
 		if (isNotThere(end)) return false;
 		throw new Refusal(
 			`キーチェーンから ${service} を消せませんでした（${whyRefused(end)}）。${UNLOCK}`,
@@ -520,7 +466,7 @@ export class KeychainSecretStore implements StoreToMove {
 	/** The services of the Keychain's items, by `dump-keychain`'s attributes (without `-d`, never a value). */
 	async #services(): Promise<string[]> {
 		const end = await this.run(["dump-keychain"]);
-		if (end.code !== 0)
+		if (!succeeded(end))
 			throw new Refusal(
 				`キーチェーンに何があるかを読めませんでした（${whyRefused(end)}）。${UNLOCK}`,
 			);
@@ -550,9 +496,9 @@ export class KeychainSecretStore implements StoreToMove {
 		const refs = new Map<string, DevhubRef>();
 		for (const service of await this.#services()) {
 			const parsed = parseSecretRef(service);
-			if ("problem" in parsed || parsed.scheme !== "devhub") continue;
-			if (namespace === undefined || parsed.namespace === namespace)
-				refs.set(parsed.uri, parsed);
+			if (parsed.kind === "refused" || parsed.value.kind !== "devhub") continue;
+			if (namespace === undefined || parsed.value.namespace === namespace)
+				refs.set(parsed.value.uri, parsed.value);
 		}
 		return sorted(refs.values());
 	}
@@ -586,7 +532,6 @@ export class KeychainSecretStore implements StoreToMove {
 	};
 }
 
-/** This machine's store: the Keychain on macOS, 0600 files elsewhere. */
 export function platformSecretStore(
 	stateDirectory: string,
 	platform: NodeJS.Platform = process.platform,

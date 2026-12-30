@@ -1,24 +1,13 @@
-/**
- * The passphrases DevHub remembers: the value in the store under the key's
- * identity, the file it opens beside it, and neither without the other.
- */
-
 import { SecretValue } from "../secretValue.js";
-import {
-	mkdtempSync,
-	readFileSync,
-	rmSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { Refusal } from "../../../model/refusal.js";
 import type { DevhubRef } from "../../../model/secretRef.js";
 import { openKeyFile, PassphraseBook, passphraseRef } from "./passphrases.js";
 import { SshKeyRefused } from "./sshKeys.js";
 import { writeKey } from "./sshKeys.testKit.js";
+import { makeTempDir } from "../../../model/temp.testKit.js";
 
 /** A test value: no secret. */
 const TEXT = "passphrase-for-tests-only";
@@ -26,12 +15,8 @@ const PASSPHRASE = new SecretValue(TEXT);
 
 let state = "";
 beforeEach(() => {
-	state = mkdtempSync(join(tmpdir(), "devhub-passphrases-"));
+	state = makeTempDir("devhub-passphrases-");
 });
-afterEach(() => {
-	rmSync(state, { recursive: true, force: true });
-});
-
 function setup() {
 	const values = new Map<string, string>();
 	const store = {
@@ -130,6 +115,21 @@ describe("the remembered passphrases", () => {
 			book.remove(passphraseRef(openKeyFile(file, PASSPHRASE).blob)),
 		).rejects.toThrow("locked");
 		expect(book.list()).toEqual([kept]);
+	});
+
+	it("keep no value that no record names, when the record could not be written", async () => {
+		const { book, store, values } = setup();
+		const file = keyFile("id_a");
+		const { set } = store;
+		store.set = (ref, value) => {
+			// A folder stands where the record goes: it cannot be put there.
+			mkdirSync(join(state, "ssh-passphrases.json"));
+			return set(ref, value);
+		};
+		await expect(
+			book.keep(file, openKeyFile(file, PASSPHRASE), PASSPHRASE),
+		).rejects.toThrow();
+		expect([...values]).toEqual([]);
 	});
 
 	it("tell a key that has none from one whose passphrase is wrong", () => {

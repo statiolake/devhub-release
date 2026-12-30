@@ -1,18 +1,15 @@
 /**
- * The one canonical spelling of a path, on the machine the path is on.
+ * The one canonical spelling of a path.
  *
  * Every workspace root in the model is a `realpath`, so every path compared
- * against one has to be a `realpath` too — two spellings of one folder is how
- * a workspace gets opened twice, and how a file inside a workspace gets
- * decided to be outside it.
+ * against one has to be a `realpath` too: two spellings of one folder is how a
+ * workspace gets opened twice, and how a file inside a workspace gets decided
+ * to be outside it.
  *
  * **On the machine the path is on.** A host's `/srv/app/src` has a host's
  * symlinks in it, and resolving it here answers about this disk: either a
- * refusal about a path that is perfectly fine over there, or — worse — a
- * different folder that happens to exist here under the same name. So the
- * filesystem this reaches is a `Runtime` (`../runtime/runtime.ts`), which is
- * the one seam that means "this machine" or "that one" without any caller
- * having to ask which.
+ * refusal about a path that is perfectly fine over there, or, worse, a
+ * different folder that happens to exist here under the same name.
  */
 
 import { posix } from "node:path";
@@ -21,37 +18,34 @@ import { Refusal } from "../../model/refusal.js";
 import { selfAndAncestors, wholePath } from "../../model/pathNames.js";
 
 export interface ResolvedPath {
-	/** Canonical as far as the filesystem goes; see below for what that means. */
+	/** Canonical as far as the filesystem goes (`canonicalise`). */
 	readonly path: string;
 	readonly kind: FileKind;
 }
 
-/**
- * As much of a machine as canonicalising needs, so that a test can answer it
- * by hand. Every `Runtime` satisfies it by construction.
- */
+/** As much of a `Runtime` as a test can answer by hand. */
 export type CanonicalMachine = Pick<
 	Runtime,
 	"stat" | "realpath" | "linkAt" | "deepestExisting"
 >;
 
-/** How many links to nothing are followed one after another before they are a loop (Linux's own bound). */
+/**
+ * Links to nothing followed one after another before they are a loop (Linux's
+ * own bound).
+ */
 export const MAX_LINKS = 40;
 
 /**
  * Canonicalise a path that may not exist yet.
  *
  * `realpath` refuses a path with a missing component, and a path DevHub is
- * being asked to *create* is exactly that. So the deepest existing ancestor is
- * resolved — that is where the symlinks are — and the missing tail is appended
- * to it unchanged. A path that exists is a plain `realpath`, which is what
- * every workspace root in the model already is. A component that is a link to
- * nothing is where it points, which is where a file written through it would
- * be: it is followed as one that leads somewhere is.
+ * asked to *create* is exactly that. So the deepest existing ancestor is
+ * resolved, where the symlinks are, and the missing tail is appended to it
+ * unchanged. A component that is a link to nothing is where it points, which is
+ * where a file written through it would be.
  *
  * `posix` and not `path`: every path that reaches this is an absolute POSIX
- * path, on this Mac as much as on a host, and the platform-dependent spelling
- * was never the right one for the half that is not this machine.
+ * path, on this Mac as much as on a host.
  */
 export async function canonicalise(
 	machine: CanonicalMachine,
@@ -87,7 +81,6 @@ export async function canonicalise(
 	);
 }
 
-/** The first of `chain` (`selfAndAncestors`) that is there (`Runtime.deepestExisting`), whichever way the machine is asked. */
 export function deepestExisting(
 	machine: CanonicalMachine,
 	chain: readonly string[],
@@ -97,7 +90,7 @@ export function deepestExisting(
 		: machine.deepestExisting(chain);
 }
 
-/** `Runtime.deepestExisting` on a machine asked one thing at a time. */
+/** On a machine asked one thing at a time. */
 async function deepestByStep(
 	machine: CanonicalMachine,
 	chain: readonly string[],

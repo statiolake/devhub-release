@@ -1,14 +1,12 @@
-/**
- * What the CLIs keep of the sessions that ran in a folder
- * (`pastSessions.ts`): asked on its machine, of the profile a launch there
- * would run, and put together for a Workspace.
- */
-
-import { aWorkspaceId, anAgentProfileId } from "../../model/ids.testKit.js";
+import {
+	anAgentId,
+	anAgentProfileId,
+	aWorkspaceId,
+} from "../../model/ids.testKit.js";
 import { codex } from "../../model/agents.testKit.js";
 import type { PastSession } from "../../model/pastSession.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { agentId, type SessionId, sessionId } from "../../model/ids.js";
+import { type SessionId, sessionId } from "../../model/ids.js";
 import type { RequestedLocation } from "../../model/location.js";
 import {
 	localWorkspace,
@@ -56,16 +54,15 @@ function world() {
 	const workspace = localWorkspace("/projects/app");
 	model.addWorkspace(workspace);
 	const asked: { place: RequestedLocation; profileId: string }[] = [];
+	const listed = [
+		{ id: "claude", kind: "claude", displayName: "Claude" },
+		{ id: "codex", kind: "codex", displayName: "Codex" },
+		{ id: "shell", kind: "custom", displayName: "Shell" },
+	];
 	const past = new PastSessions({
 		model: () => model,
 		profiles: fakeOf<PastSessionsPorts["profiles"]>("AgentProfiles", {
-			wire: () => ({
-				profiles: [
-					{ id: "claude", kind: "claude", displayName: "Claude" },
-					{ id: "codex", kind: "codex", displayName: "Codex" },
-					{ id: "shell", kind: "custom", displayName: "Shell" },
-				],
-			}),
+			wire: () => ({ profiles: listed }),
 			forSessions: async (place: RequestedLocation, profileId: string) => {
 				asked.push({ place, profileId });
 				return { runtime: RUNTIME, profile: { kind: profileId } };
@@ -73,7 +70,7 @@ function world() {
 		}),
 		listing: async () => CONTEXT,
 	});
-	return { past, workspace, asked, model };
+	return { past, workspace, asked, model, listed };
 }
 
 describe("the sessions of a folder", () => {
@@ -163,7 +160,7 @@ describe("the sessions of a Workspace", () => {
 
 	it("are one row for an open Agent whose records two profiles share: its own profile's", async () => {
 		const { past, workspace, model } = world();
-		const agent = agentId("550e8400-e29b-41d4-a716-4466554400b1");
+		const agent = anAgentId("550e8400-e29b-41d4-a716-4466554400b1");
 		model.addAgent(workspace.id, agent, codex);
 		list.mockResolvedValue([
 			session(sessionId("open"), { updatedAt: 2, liveAgentId: agent }),
@@ -177,6 +174,21 @@ describe("the sessions of a Workspace", () => {
 			["codex", true, "open"],
 			["claude", false, "closed"],
 			["codex", false, "closed"],
+		]);
+	});
+
+	it("list a session no Agent runs once, though two profiles of one CLI have it: the first's", async () => {
+		const { past, workspace, listed } = world();
+		listed.splice(1, 1, {
+			id: "claude-other",
+			kind: "claude",
+			displayName: "Claude (other)",
+		});
+		// Each listing is a reading of its own.
+		list.mockImplementation(async () => [session(sessionId("closed"))]);
+		const { sessions } = await past.ofWorkspace(workspace.id);
+		expect(sessions.map(({ profile, row }) => [profile, row.session])).toEqual([
+			["claude", "closed"],
 		]);
 	});
 

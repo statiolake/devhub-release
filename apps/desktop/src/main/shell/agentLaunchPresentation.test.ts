@@ -1,12 +1,4 @@
-/**
- * Launching an Agent, by what its kind makes of it (`presentationOf`).
- *
- * The two differ at launch in one place: the session command. A CLI DevHub
- * draws the conversation of runs in structured mode under the host, with the
- * host's files in a directory made for it first; the person's own command (a
- * `custom` profile) runs as it is.
- */
-
+import { anAgentId, aWorkspaceId, aPtyId } from "../../model/ids.testKit.js";
 import { SCHEDULE_TOOLS } from "../agent/conversation/claude/tools.js";
 import { hushed } from "../../model/console.testKit.js";
 import { savesTexts } from "../runtime/textFile.testKit.js";
@@ -15,9 +7,7 @@ import { aPtySpec } from "../pty/ptyServer.testKit.js";
 import { withCommandEnvironment } from "../agent/conversation/codex/commandEnvironment.js";
 import {
 	type SessionId,
-	agentId,
 	agentProfileId,
-	workspaceId,
 	sessionId,
 	type AgentId,
 } from "../../model/ids.js";
@@ -66,8 +56,10 @@ vi.mock(
 	}),
 );
 
-const WORKSPACE = workspaceId("00000000-0000-4000-8000-0000000000d1");
-const AGENT = agentId("550e8400-e29b-41d4-a716-4466554400d0");
+const WORKSPACE = aWorkspaceId("00000000-0000-4000-8000-0000000000d1");
+const AGENT = anAgentId("550e8400-e29b-41d4-a716-4466554400d0");
+/** The PTY an Agent's program is in already. */
+const ptyOf = (agent: AgentId) => aPtyId(`pty-${agent}`);
 const HOME = "/home/testuser";
 
 /** A host with neither bash nor zsh, given DevHub's bash. */
@@ -99,7 +91,7 @@ function wired(
 	const server = new FakePtyServer(4242);
 	void server.spawn(
 		aPtySpec({
-			id: AGENT,
+			id: ptyOf(AGENT),
 			owner: { kind: "agent", agentId: AGENT },
 			workspaceId: WORKSPACE,
 			root: "/srv/api",
@@ -108,7 +100,7 @@ function wired(
 	for (const id of trust.earlier ?? [])
 		void server.spawn(
 			aPtySpec({
-				id,
+				id: ptyOf(id),
 				owner: { kind: "agent-host", agentId: id },
 				workspaceId: WORKSPACE,
 				root: "/srv/api",
@@ -166,7 +158,6 @@ function wired(
 					})),
 		},
 	});
-	/** An Agent asked for: the model has it, and its launch is answered. */
 	const launch = (profile: AgentProfile, name: string) => {
 		model.addAgent(WORKSPACE, AGENT, profile, undefined, name);
 		return wiring.adapter.launch(
@@ -213,7 +204,7 @@ describe("launching a Claude Agent", () => {
 		expect(makePrivateDirectory).toHaveBeenCalledWith(directory);
 		expect(spawn).toHaveBeenCalledWith(
 			expect.objectContaining({
-				id: AGENT,
+				owner: { kind: "agent-host", agentId: AGENT },
 				workspaceId: WORKSPACE,
 				root: "/srv/api",
 				command: {
@@ -245,7 +236,7 @@ describe("launching a Claude Agent", () => {
 });
 
 describe("resuming an Agent whose session under an earlier id still runs", () => {
-	const LEFT = agentId("550e8400-e29b-41d4-a716-4466554400d9");
+	const LEFT = anAgentId("550e8400-e29b-41d4-a716-4466554400d9");
 	const SESSION = "0199a213-81c0-7800-8aa1-bbab2a035a53";
 	const resuming = AgentProfile.create(
 		agentProfileId("codex"),
@@ -259,7 +250,7 @@ describe("resuming an Agent whose session under an earlier id still runs", () =>
 		const said = hushed("log");
 		const { launch, server, spawn } = wired(undefined, { earlier: [LEFT] });
 		spawn.mockImplementation(() => {
-			expect(server.killed).toEqual([LEFT]);
+			expect(server.killed).toEqual([ptyOf(LEFT)]);
 			return Promise.resolve();
 		});
 
@@ -602,7 +593,7 @@ describe("an Agent that runs the person's own command", () => {
 				new Map(),
 			),
 		);
-		setup.server.show(AGENT, "❯ ", " Building the site ");
+		setup.server.show(ptyOf(AGENT), "❯ ", " Building the site ");
 		const refused = () => {
 			try {
 				setup.wiring.adapter.queueInjection({
@@ -655,7 +646,7 @@ describe("an Agent that runs the person's own command", () => {
 		expect(spawn).not.toHaveBeenCalled();
 		expect(respawn).toHaveBeenCalledWith(
 			expect.objectContaining({
-				id: AGENT,
+				id: ptyOf(AGENT),
 				root: "/srv/api",
 				command: { file: "/opt/bin/mine", args: ["--fast"], env: {} },
 			}),
@@ -684,8 +675,8 @@ describe("an Agent that runs the person's own command", () => {
 });
 
 /**
- * An Agent of a CLI with a conversation view whose PTY an earlier DevHub
- * started as the CLI's own screen (`takeOver`): `wired`'s PTY is marked so.
+ * `wired`'s PTY is marked as the CLI's own screen, as an earlier DevHub started
+ * it.
  */
 describe("an Agent an earlier DevHub ran in a terminal", () => {
 	function restored(
@@ -696,7 +687,6 @@ describe("an Agent an earlier DevHub ran in a terminal", () => {
 		addRunningAgent(setup.model, WORKSPACE, AGENT, profile(kind));
 		return setup;
 	}
-	/** One round, and what it set going. */
 	const round = async (setup: ReturnType<typeof wired>) => {
 		const answer = await setup.wiring.adapter.reconcile(THIS_MACHINE);
 		for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
@@ -716,7 +706,7 @@ describe("an Agent an earlier DevHub ran in a terminal", () => {
 			expect(setup.respawn).toHaveBeenCalledTimes(1);
 		});
 		const [spec] = setup.respawn.mock.calls[0]!;
-		expect(spec.id).toBe(AGENT);
+		expect(spec.id).toBe(ptyOf(AGENT));
 		expect(spec.owner).toEqual({ kind: "agent-host", agentId: AGENT });
 		expect(spec.command?.args).toContain(HOST_NAME);
 		expect(setup.spawn).not.toHaveBeenCalled();
@@ -773,7 +763,7 @@ describe("an Agent an earlier DevHub ran in a terminal", () => {
 		expect(failure?.reason?.shown).toMatch(/引き継ぐ方法がありません/u);
 
 		await setup.wiring.adapter.close(AGENT);
-		expect(setup.server.killed).toEqual([AGENT]);
+		expect(setup.server.killed).toEqual([ptyOf(AGENT)]);
 	});
 
 	it("leaves a host's PTY from before PTYs said what they run as it is", async () => {
@@ -785,11 +775,6 @@ describe("an Agent an earlier DevHub ran in a terminal", () => {
 	});
 });
 
-/**
- * The shell Claude Code runs in (`runtime/agentShell.ts`): DevHub's bash,
- * asked of the Agent's machine, and what it answers goes into that Agent's
- * environment and nobody else's.
- */
 describe("a Claude Agent runs on DevHub's bash", () => {
 	// The host's environment is the session's, and survives the CLI being
 	// started again (`RESTART_SCRIPT`), so this is the one place it is set.
@@ -814,7 +799,6 @@ describe("a Claude Agent runs on DevHub's bash", () => {
 		);
 	});
 
-	// A profile that names its own shell has said which it wants.
 	it("leaves a shell the profile states itself alone", async () => {
 		const { launch, spawn } = wired(() => Promise.resolve(ON_DELIVERED_BASH));
 		const own = AgentProfile.create(
@@ -842,8 +826,8 @@ describe("a Claude Agent runs on DevHub's bash", () => {
 		);
 	});
 
-	// DevHub's sentence, not Claude Code's "No suitable shell found" from
-	// inside a session that then ends: nothing is launched at all.
+	// Not Claude Code's "No suitable shell found" from inside a session that then
+	// ends.
 	it("does not start, and says why in DevHub's words, when there is no shell to be had", async () => {
 		const refusal =
 			"Claude Code needs bash or zsh on nas, and nas has neither (busybox sh is not enough).";
@@ -862,7 +846,6 @@ describe("a Claude Agent runs on DevHub's bash", () => {
 		expect(spawn).not.toHaveBeenCalled();
 	});
 
-	// Only Claude Code asks for a particular shell.
 	it("does not ask about a shell for a Codex Agent", async () => {
 		const { launch, askedForShell } = wired(() =>
 			Promise.reject(new Error("not asked")),

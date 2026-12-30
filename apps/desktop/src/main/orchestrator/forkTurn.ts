@@ -1,7 +1,4 @@
-/**
- * What a fork's own conversation says of its turn: over or not, with its
- * last words (`forkTurnOf`), and what it is doing now (`forkActivity`).
- */
+/** What a fork's own conversation says of its turn. */
 
 import { cutTo, saidLines } from "../../model/cutText.js";
 import {
@@ -42,11 +39,7 @@ function cut(text: string): string {
 	return cutTo(text, ACTIVITY_MAX_CHARS);
 }
 
-/**
- * A fork's turn on its delivery, as its conversation says it: not over
- * (nothing ended since its last message — it has not run it yet, or is at
- * it), or over, with its last words after that message (undefined: none).
- */
+/** A fork's turn on its delivery, as its conversation says it (`forkTurnOf`). */
 export interface ForkTurn extends Omit<TurnWords, "outcome"> {
 	/** The message its turn is on: its entry's id (undefined: none yet). */
 	readonly asked?: EntryId;

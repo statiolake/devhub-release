@@ -1,30 +1,20 @@
 /**
- * GitHub's budget: what its answers said of one of its APIs, and every rule
- * on it — whether DevHub is held from asking, when what is left is low, how
- * much slower to go, and what a reading is worth. Made and kept in
- * `main/shell/githubHttp.ts`; the clients ask it before they send, the poller
- * paces itself by it, and the GitHub card and `orchestrator status` are sent
- * it as it is and judge it at the time they say it, never by a verdict made
- * when it was sent.
+ * GitHub's budget: what its answers said of one of its APIs, and every rule on
+ * it. Made and kept in `main/shell/githubHttp.ts`; the clients ask it before
+ * they send, the poller paces itself by it, and the GitHub card and
+ * `orchestrator status` judge it as they say it (`docs/orchestrator.md`,
+ * "What DevHub reads from GitHub").
  *
- * **A reading is only as good as the last request.** GitHub says where a
- * budget stands in the headers of each answer (`x-ratelimit-*`); a request
- * that got no answer (the network, a limit DevHub waits out before sending)
- * says nothing, and a reading kept from the last success is then old news.
- * So a reading is:
- * - **refused** while the API's last requests failed for a rate limit (and
- *   none succeeded since), or a limit is being waited out (`holdOn`):
- *   whatever the headers last said, there is no budget to claim;
- * - **stale** when its reset has gone by (the window it counted is over,
- *   and nothing has read the new one), or a request failed after it was
- *   read;
- * - **live** otherwise.
+ * **A reading is only as good as the last request.** GitHub says where a budget
+ * stands in the headers of each answer (`x-ratelimit-*`); a request that got no
+ * answer (the network, a limit waited out) says nothing, and a reading kept
+ * from the last success is then old news (`rateVerdict`).
  */
 
 import { grouped } from "./amounts.js";
+import { resetsAtWords } from "./clockTime.js";
 import type { Reason } from "./refusal.js";
 
-/** Which of GitHub's APIs a request went to: each has its own budget. */
 export type GitHubApi = "rest" | "graphql";
 
 export const GITHUB_API_NAMES: Readonly<Record<GitHubApi, string>> = {
@@ -52,7 +42,7 @@ export interface GitHubHold {
   readonly reason: Reason;
 }
 
-/** A request GitHub gave nothing for: why, and whether a rate limit said so. */
+/** A request GitHub gave nothing for. */
 export interface GitHubFailure {
   readonly reason: Reason;
   readonly rateLimited: boolean;
@@ -64,14 +54,12 @@ export interface GitHubBudget {
   readonly lastAt?: number;
   /** When one last got an answer DevHub could read. */
   readonly lastOkAt?: number;
-  /** The last request that did not: when, why, and whether a rate limit said so. */
   readonly lastFailure?: GitHubFailure & { readonly at: number };
   readonly rates: readonly GitHubRate[];
   /** The last limit GitHub said to wait out (`holdOn` says whether it still is). */
   readonly hold?: GitHubHold;
 }
 
-/** Each API's budget. */
 export type GitHubBudgets = Readonly<Record<GitHubApi, GitHubBudget>>;
 
 /** GraphQL's one resource. */
@@ -96,7 +84,6 @@ export function holdOn(
   return spent && usedUp("graphql", spent.resetAt);
 }
 
-/** Whether nothing of a rate is left until it resets. */
 export function rateSpent(
   { remaining, resetAt }: Pick<GitHubRate, "remaining" | "resetAt">,
   now: number,
@@ -104,7 +91,6 @@ export function rateSpent(
   return remaining === 0 && resetAt > now;
 }
 
-/** `api`'s budget is spent until `until`. */
 export function usedUp(api: GitHubApi, until: number): GitHubHold {
   const name = GITHUB_API_NAMES[api];
   return {
@@ -116,23 +102,21 @@ export function usedUp(api: GitHubApi, until: number): GitHubHold {
   };
 }
 
-/** So little is left that polling waits for the reset: a hundred, or twenty more of the last query. */
+/** So little is left that polling waits for the reset. */
 export function rateLow(rate: GitHubRate, now: number): boolean {
   return (
     rate.remaining <= Math.max(100, (rate.cost ?? 0) * 20) && rate.resetAt > now
   );
 }
 
-/** What is left of a rate, as a share of the whole. */
 export function rateShare(rate: GitHubRate): number {
   return rate.limit > 0 ? rate.remaining / rate.limit : 1;
 }
 
-/** The same as a whole percent, as it is read. */
 export const ratePercent = (rate: GitHubRate): string =>
   `${String(Math.round(rateShare(rate) * 100))}%`;
 
-/** How many times slower to poll as a rate runs down: 1 while at least half is left. */
+/** How many times slower to poll as a rate runs down. */
 export function slowdown(rate: GitHubRate): number {
   const share = rateShare(rate);
   return share < 0.1 ? 4 : share < 0.25 ? 2 : share < 0.5 ? 1.5 : 1;
@@ -151,14 +135,11 @@ export type RateVerdict =
   | { readonly kind: "live" }
   | {
       readonly kind: "stale";
-      /** The reset went by, or a request failed after the reading. */
       readonly why: "reset" | "failed";
-      /** The reset, or the failure. */
       readonly at: number;
     }
   | { readonly kind: "refused"; readonly limited: GitHubLimited };
 
-/** Whether `api` has no budget to claim now, and why. */
 export function apiLimited(
   api: GitHubBudget,
   now: number,
@@ -171,7 +152,6 @@ export function apiLimited(
   return undefined;
 }
 
-/** What one resource's reading is worth now. */
 export function rateVerdict(
   api: GitHubBudget,
   rate: GitHubRate,
@@ -187,10 +167,6 @@ export function rateVerdict(
   return { kind: "live" };
 }
 
-/**
- * Whether the API's requests are failing now: the last one that ended did
- * (its failure no older than its last success).
- */
 export function apiFailing(api: GitHubBudget): boolean {
   const failure = api.lastFailure;
   return (
@@ -199,11 +175,7 @@ export function apiFailing(api: GitHubBudget): boolean {
   );
 }
 
-/**
- * One resource's reading in words: `4,321 / 5,000 left, 679 used, resets
- * 14:05`, then why it is not to be believed when it is not. `time` says a
- * time (the card's clock, the CLI's ISO).
- */
+/** `time` says a time (the card's clock, the CLI's ISO). */
 export function rateWords(
   rate: GitHubRate,
   verdict: RateVerdict,
@@ -222,7 +194,6 @@ export function rateWords(
   }
 }
 
-/** Why there is no budget, and until when. */
 export function limitedWords(
   limited: GitHubLimited,
   time: (at: number) => string,
@@ -247,7 +218,7 @@ export function rateScreenWords(
   verdict: RateVerdict,
   time: (at: number) => string,
 ): string {
-  const reading = `残り ${grouped(rate.remaining)} / ${grouped(rate.limit)}、使用 ${grouped(rate.used)}、${time(rate.resetAt)} にリセット`;
+  const reading = `残り ${grouped(rate.remaining)} / ${grouped(rate.limit)}、使用 ${grouped(rate.used)}、${resetsAtWords(time(rate.resetAt))}`;
   switch (verdict.kind) {
     case "live":
       return reading;
@@ -260,7 +231,6 @@ export function rateScreenWords(
   }
 }
 
-/** `limitedWords` as the orchestrator screen says it, in Japanese. */
 export function limitedScreenWords(
   limited: GitHubLimited,
   time: (at: number) => string,
@@ -274,28 +244,26 @@ export function limitedScreenWords(
     .join(": ");
 }
 
-/**
- * What GitHub is asked for first, until its answer is in: the cards the tasks
- * link, with no Project registered (nothing is searched), else a page of the
- * search for the open items assigned to the viewer.
- */
+/** What GitHub is asked for first, until its answer is in. */
 export type GitHubFirstReading =
-  | { readonly of: "linked" }
-  | { readonly of: "assigned"; readonly page: number };
+  | { readonly kind: "linked" }
+  | { readonly kind: "assigned"; readonly page: number };
 
-/** `GitHubFirstReading` as `devhub --tell` says it. */
 export function firstReadingWords(reading: GitHubFirstReading): string {
-  return reading.of === "linked"
+  return reading.kind === "linked"
     ? "the cards the tasks link (no Project registered: nothing is searched; the first pass is not done: card events wait for it)"
     : `searching the open items assigned to me, page ${String(reading.page)} (the first full pass is not done: card events wait for it)`;
 }
 
-/** `firstReadingWords` as the orchestrator screen says it, in Japanese. */
+/** What is read with no Project registered. */
+export const LINKED_ARE_READ = "タスクがリンクするカードは読む";
+
 export function firstReadingScreenWords(reading: GitHubFirstReading): string {
-  return reading.of === "linked"
-    ? "タスクがリンクするカード（Project が登録されていないため検索はしない）。読み終わるまで、カードの変化は届かない"
-    : `自分に割り当てられたオープンな項目を検索中、${String(reading.page)} ページ目。読み終わるまで、カードの変化は届かない`;
+  const what =
+    reading.kind === "linked"
+      ? "タスクがリンクするカード（Project が登録されていないため検索はしない）"
+      : `自分に割り当てられたオープンな項目を検索中、${String(reading.page)} ページ目`;
+  return `${what}。読み終わるまで、カードの変化は届かない`;
 }
 
-/** How a request of a poll went: answered, failed, or still out. */
 export type GitHubPollOutcome = "ok" | "failed" | "in_flight";

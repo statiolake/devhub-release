@@ -1,4 +1,7 @@
-/** The person's comments on a page, under its toolbar. */
+/**
+ * The person's comments on a page, in the drawer under its toolbar
+ * (`docs/browser.md`, "Comments on a page").
+ */
 
 import { IconButton } from "../components/IconButton";
 import { answerKey } from "../components/shell/answerKey";
@@ -120,14 +123,6 @@ function CommentField({
 
 const nothing = () => undefined;
 
-/**
- * The person's comments on elements of the pages, under the toolbar
- * (`docs/browser.md`, "Comments on a page"): what picking says, each comment
- * numbered as its pin over the page with the element it is on and the
- * person's words, and Send. Main keeps the words with the comment as they are
- * written (`useDraftReport`). Esc stops picking;
- * `field:submit` in a field sends.
- */
 export function Comments({
   comments,
   act,
@@ -168,8 +163,6 @@ export function Comments({
       className="browser-comments"
       aria-label="ページへのコメント"
       onKeyDown={(event) => {
-        // The drawer's own Esc while picking, as a picker's: picking stops
-        // (`browser_stop`, what `Esc` over the page runs).
         if (comments.picking && leavesBy(event)) run("browser_stop");
       }}
     >

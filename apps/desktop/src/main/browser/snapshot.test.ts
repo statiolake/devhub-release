@@ -1,6 +1,6 @@
-/** The snapshot's format. */
-
 import { describe, expect, it } from "vitest";
+import { DocumentGuard } from "./documentGuard.js";
+import { pageSnapshot } from "./pageHands.js";
 import { formatSnapshot, type AxNode } from "./snapshot.js";
 
 describe("the snapshot", () => {
@@ -48,6 +48,50 @@ describe("the snapshot", () => {
 				"  - /url: /help",
 			].join("\n"),
 		);
+	});
+
+	it("says it when only the first links' addresses are in it", async () => {
+		const said = async (count: number) => {
+			const ids = Array.from({ length: count }, (_, at) => at + 1);
+			const nodes = [
+				{
+					nodeId: "0",
+					role: { value: "RootWebArea" },
+					childIds: ids.map(String),
+				},
+				...ids.map((id) => ({
+					nodeId: String(id),
+					role: { value: "link" },
+					backendDOMNodeId: id,
+				})),
+			];
+			const answers: Record<string, unknown> = {
+				"Accessibility.getFullAXTree": { nodes },
+				"DOM.resolveNode": { object: { objectId: "1.1.1" } },
+				"Runtime.callFunctionOn": { result: { value: "/help" } },
+			};
+			const drawn = await pageSnapshot(
+				{
+					send: (method) => Promise.resolve(answers[method] ?? {}),
+					close: () => undefined,
+				},
+				new DocumentGuard(),
+			);
+			return {
+				addresses: drawn.match(/\/url: \/help/gu)!.length,
+				last: drawn.split("\n").at(-1),
+			};
+		};
+		expect(await said(200)).toEqual({
+			addresses: 200,
+			last: "  - /url: /help",
+		});
+		expect(await said(201)).toEqual({
+			addresses: 200,
+			last: expect.stringMatching(
+				/^# DevHub: .*リンクは 201 個.*初めの 200 個/u,
+			),
+		});
 	});
 
 	it("leaves out what is ignored and structure with nothing of its own", () => {

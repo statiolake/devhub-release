@@ -2,7 +2,7 @@
  * The adapter in its Cursor flavor (`cursor-agent acp`). The handshake and
  * permission lines are shaped as a real `cursor-agent acp` printed them; the
  * `cursor/ask_question` and `cursor/create_plan` requests are written from
- * Cursor's documentation (https://cursor.com/docs/cli/acp), and say so.
+ * Cursor's documentation (https://cursor.com/docs/cli/acp).
  */
 
 import { describe, expect, it } from "vitest";
@@ -75,7 +75,7 @@ function ready(): AcpAdapter {
 describe("Cursor over ACP", () => {
 	it("authenticates with cursor_login before opening a session", () => {
 		const target = ready();
-		expect(target.transcript.state).toMatchObject({ phase: "ready" });
+		expect(target.transcript.state).toMatchObject({ kind: "ready" });
 		expect(target.transcript.session.mode.current).toBe("agent");
 	});
 
@@ -101,9 +101,9 @@ describe("Cursor over ACP", () => {
 				},
 			}),
 		);
-		const opened = step.events.find((event) => event.type === "request-opened");
+		const opened = step.events.find((event) => event.kind === "request-opened");
 		expect(opened).toBeDefined();
-		if (opened?.type !== "request-opened") return;
+		if (opened?.kind !== "request-opened") return;
 		const [reply] = parse(
 			written(
 				target,
@@ -141,14 +141,13 @@ describe("Cursor over ACP", () => {
 		expect(
 			ended.events.some(
 				(event) =>
-					event.type === "entry" &&
+					event.kind === "entry" &&
 					event.entry.kind === "turn-end" &&
 					event.entry.outcome === "interrupted",
 			),
 		).toBe(true);
 	});
 
-	// From Cursor's documentation, not a capture.
 	it("asks cursor/ask_question's questions and answers with option ids", () => {
 		const target = ready();
 		const step = target.received(
@@ -173,8 +172,8 @@ describe("Cursor over ACP", () => {
 				},
 			}),
 		);
-		const opened = step.events.find((event) => event.type === "request-opened");
-		if (opened?.type !== "request-opened") throw new Error("no request");
+		const opened = step.events.find((event) => event.kind === "request-opened");
+		if (opened?.kind !== "request-opened") throw new Error("no request");
 		expect(opened.request.subject).toMatchObject({ kind: "question" });
 		const [reply] = parse(
 			written(
@@ -197,7 +196,6 @@ describe("Cursor over ACP", () => {
 		});
 	});
 
-	// From Cursor's documentation, not a capture.
 	it("offers cursor/create_plan's plan to accept or reject", () => {
 		const target = ready();
 		const step = target.received(
@@ -213,8 +211,8 @@ describe("Cursor over ACP", () => {
 				},
 			}),
 		);
-		const opened = step.events.find((event) => event.type === "request-opened");
-		if (opened?.type !== "request-opened") throw new Error("no request");
+		const opened = step.events.find((event) => event.kind === "request-opened");
+		if (opened?.kind !== "request-opened") throw new Error("no request");
 		expect(opened.request.choices.map((choice) => choice.id)).toEqual([
 			"accept",
 			"reject",

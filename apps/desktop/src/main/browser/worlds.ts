@@ -1,60 +1,25 @@
 /**
- * Which of a page's JavaScript worlds an Agent may reach: the page's own,
- * and worlds it made itself — never Electron's (`docs/browser.md`,
- * "Worlds").
+ * Which of a page's JavaScript worlds an Agent may reach: the page's own, and
+ * worlds it made itself, never Electron's nor DevHub's (`docs/browser.md`,
+ * "Worlds", has what an Agent did there before this, and each rule). In
+ * Electron's `ipcRenderer` is in scope, so code there speaks to DevHub's
+ * `ipcMain`.
  *
- * Electron runs its own sandbox bundle, and a tab's one preload of
- * DevHub's (`preload/tabPage.ts`), in an isolated world of the page's
- * frame ("Electron Isolated Context") where `ipcRenderer` is in scope.
- * Measured on this Electron, before this module, when every tab had a
- * preload of DevHub's that used it: an Agent over the CDP endpoint saw that
- * world in `Runtime.executionContextCreated`, evaluated in it by `contextId`
- * and by `uniqueContextId`, resolved a node into it (`DOM.resolveNode` with
- * `executionContextId`) and called functions there, named a binding into it
- * (`Runtime.addBinding` with `executionContextName`) — and, with a
- * breakpoint in that world's script (`Debugger.setBreakpointByUrl`),
- * `Debugger.evaluateOnCallFrame` ran `ipcRenderer.send` and
- * `ipcRenderer.invoke`, which reached handlers on DevHub's `ipcMain`.
- *
- * So every command is read for the worlds it names, and the events of a
- * world that is not the Agent's are not told:
- *
- * - A context, by `contextId`, `executionContextId` or `uniqueContextId`,
- *   must be one the mux has heard of and the Agent may reach: a frame's
- *   main world (`auxData.isDefault`), a context with no frame (a worker's),
- *   or a world the Agent named (`Page.createIsolatedWorld`,
- *   `Page.addScriptToEvaluateOnNewDocument`'s `worldName`).
- * - A remote object (`objectId` and its kin) and a call frame
- *   (`callFrameId`) carry their context — V8 spells them
- *   `<isolate>.<context>.<n>` — and are held to the same rule, so an object
- *   that came from another world (`HeapProfiler.getObjectByHeapObjectId`, a
- *   listener's handler) is never acted on.
- * - A script is named (`scriptId`) once it was told to the Agent: one of a
- *   refused world, by its id or its URL (`Debugger.setBreakpointByUrl`), is
- *   not breakable, readable or editable, and a pause in one is resumed at
- *   once and never told.
- * - JavaScript goes only where its world is known. A breakpoint's
- *   `condition` is JavaScript: it is taken with the exact address or the id
- *   of a script of a reachable world, and refused with every other place.
- * - What a command may carry is a list (`WORLD_COMMANDS`): a parameter
- *   nobody has read is refused.
- * - A world name that is Electron's, DevHub's (`devhubWorlds.ts`), or another refused world's, is not the
- *   Agent's to create, to run scripts in, or to bind into.
- *
- * Pure: the mux asks it (`debuggerMux.ts`), and a test holds it.
+ * Every command is read for the worlds it names, and the events of a world that
+ * is not the Agent's are not told.
  */
 
 import { isWebUrl } from "../../model/outsideLinks.js";
 import { joined } from "../../model/japaneseSpacing.js";
 import { DEVHUB_WORLDS } from "./devhubWorlds.js";
 
-/** The name Electron gives the isolated world its preload and sandbox bundle run in. */
+/** The isolated world Electron runs its sandbox bundle and a preload in. */
 export const ELECTRON_WORLD = "Electron Isolated Context";
 
-/** V8's remote object and call frame ids: `<isolate>.<context>.<ordinal>`. */
+/** `<isolate>.<context>.<ordinal>`, of an object or a call frame. */
 const REMOTE_ID = /^-?\d+\.(\d+)\.\d+$/u;
 
-/** The keys whose value is a Runtime remote object id. */
+/** Those of a remote object. */
 const OBJECT_KEYS = new Set([
 	"objectId",
 	"prototypeObjectId",
@@ -62,23 +27,22 @@ const OBJECT_KEYS = new Set([
 	"errorObjectId",
 ]);
 
-/** The keys whose value names an execution context by its number. */
+/** Those of an execution context, by its number. */
 const CONTEXT_KEYS = new Set(["executionContextId", "contextId"]);
 
 /**
- * What each command that takes JavaScript, or names a world or a place in
- * one, may carry: every parameter of `Runtime`, `Debugger` and
- * `HeapProfiler`, read in the protocol, and of the other domains' commands
- * that take code or a context. **It allows; it does not forbid.** A
- * parameter that is not here is refused, and so is one of `IN_A_WORLD` on a
- * command that is not here: what Chromium adds is refused until somebody has
- * read which world it acts in.
+ * What each command that takes JavaScript, or names a world or a place in one,
+ * may carry: every parameter of `Runtime`, `Debugger` and `HeapProfiler`, read
+ * in the protocol, and of the other domains' commands that take code or a
+ * context. **It allows; it does not forbid.** A parameter that is not here is
+ * refused, and so is one of `IN_A_WORLD` on a command that is not here: what
+ * Chromium adds is refused until somebody has read which world it acts in.
  *
  * Read for: the world is the page's own when the command names none
- * (`Runtime.evaluate`), or is judged by what names it (`namedWorlds`, a
- * script told to the Agent). Left out: `includeCommandLineAPI`
- * (`COMMAND_LINE_API`), and a `condition` on a function's call, which runs
- * where the function is from and not where it was found.
+ * (`Runtime.evaluate`), or is judged by what names it (`namedWorlds`, a script
+ * told to the Agent). Left out: `includeCommandLineAPI` (`COMMAND_LINE_API`),
+ * and a `condition` on a function's call, which runs where the function is from
+ * and not where it was found.
  */
 export const WORLD_COMMANDS: Readonly<Record<string, readonly string[]>> = {
 	"DOM.resolveNode": [
@@ -289,31 +253,30 @@ interface Context {
 }
 
 interface SessionWorlds {
-	/** Every context heard of, and whether the Agent may reach it. */
+	/** Whether the Agent may reach each context heard of. */
 	readonly contexts: Map<number, boolean>;
 	readonly unique: Map<string, boolean>;
-	/** Every script heard of, by its id, and whether it is of a world the Agent may reach. */
+	/** By id: whether each script heard of is of a world the Agent may reach. */
 	readonly scripts: Map<string, boolean>;
-	/** The URLs of the scripts heard of: `false` once one of a refused world has it. */
+	/** `false` once a script of a refused world has it. */
 	readonly urls: Map<string, boolean>;
 	/** Pauses resumed here, whose `Debugger.resumed` is not told either. */
 	resumes: number;
 }
 
-/** What to do with an event: tell it, or keep it — and resume a pause it was. */
+/** `resume`: kept, and the mux resumes the pause it was. */
 export type EventVerdict = "tell" | "keep" | "resume";
 
-/** What a command needs before it is judged. */
 export interface CommandReading {
-	/** It names a context, so the contexts must be known (Runtime enabled). */
+	/** So the contexts must be known first (Runtime enabled). */
 	readonly namesContext: boolean;
 }
 
 export class PageWorlds {
 	private readonly sessions = new Map<string, SessionWorlds>();
-	/** World names an Agent created, on any session of this page. */
+	/** Those an Agent created, on any session of this page. */
 	private readonly agentWorlds = new Set<string>();
-	/** Names of worlds that are not the Agent's. */
+	/** Of worlds that are not the Agent's. */
 	private readonly refusedNames = new Set<string>([
 		ELECTRON_WORLD,
 		...DEVHUB_WORLDS,
@@ -334,22 +297,21 @@ export class PageWorlds {
 		return one;
 	}
 
-	/** Forget everything: the debugger let go, and every id is new from here. */
+	/** The debugger let go: every id is new from here. */
 	clear(): void {
 		this.sessions.clear();
 	}
 
-	/** Forget one child session (it detached). */
+	/** A child session detached. */
 	forget(key: string): void {
 		this.sessions.delete(key);
 	}
 
-	/** Whether the world called `name` is DevHub's own or another's, not one the Agent made. */
 	private refusedWorld(name: string): boolean {
 		return this.refusedNames.has(name) && !this.agentWorlds.has(name);
 	}
 
-	/** Whether an Agent may reach a context, as Chromium described it. */
+	/** As Chromium described the context. */
 	reachable(context: Context): boolean {
 		const name = typeof context.name === "string" ? context.name : "";
 		if (this.refusedWorld(name)) return false;
@@ -361,11 +323,7 @@ export class PageWorlds {
 		return this.agentWorlds.has(name);
 	}
 
-	/**
-	 * Read an event of session `key` (`""` the page's own) before anyone
-	 * hears it: `keep` for one of a world the Agent may not reach,
-	 * `resume` for a pause in one (kept, and the mux resumes it).
-	 */
+	/** Read an event of session `key` (`""` the page's own) before anyone hears it. */
 	event(
 		method: string,
 		params: Record<string, unknown>,
@@ -444,7 +402,6 @@ export class PageWorlds {
 		}
 	}
 
-	/** Whether a command names a context, and so needs the contexts known first. */
 	read(
 		method: string,
 		params: Readonly<Record<string, unknown>>,
@@ -467,7 +424,7 @@ export class PageWorlds {
 		if (unread !== undefined) return unread;
 		const world = (name: unknown): string | undefined =>
 			typeof name === "string" && this.refusedWorld(name)
-				? `${method} はワールド "${name}" には使えない。ページのものでも、自分で作ったものでもない (docs/browser.md の "Worlds")。`
+				? notInWorld(method, name, "ページのものでも、自分で作ったものでもない")
 				: undefined;
 		if (
 			method === "Page.createIsolatedWorld" ||
@@ -481,7 +438,11 @@ export class PageWorlds {
 		if (method === "Runtime.addBinding") {
 			const name = params["executionContextName"];
 			if (typeof name === "string" && !this.agentWorlds.has(name))
-				return `${method} はワールド "${name}" には使えない。使えるのはページ自身のワールドと、自分で作ったワールドだけ (docs/browser.md の "Worlds")。`;
+				return notInWorld(
+					method,
+					name,
+					"使えるのはページ自身のワールドと、自分で作ったワールドだけ",
+				);
 		}
 		if (method === "Debugger.setBreakpointByUrl") {
 			const { url } = params;
@@ -554,7 +515,7 @@ export class PageWorlds {
 		return typeof id === "number" && worlds.contexts.get(id) === false;
 	}
 
-	/** A remote id's context is one heard of and reachable. */
+	/** Its context is one heard of and reachable. */
 	private remoteIdReachable(worlds: SessionWorlds, id: unknown): boolean {
 		if (typeof id !== "string") return false;
 		const context = REMOTE_ID.exec(id)?.[1];
@@ -563,12 +524,11 @@ export class PageWorlds {
 	}
 }
 
-/** One thing a command names that belongs to one world. */
 type NamedWorld =
 	| { readonly by: "context"; readonly value: number }
 	| { readonly by: "unique" | "frame" | "object"; readonly value: string };
 
-/** What a command names that belongs to one world, wherever in its parameters. */
+/** Wherever in its parameters. */
 function namedWorlds(
 	method: string,
 	params: Readonly<Record<string, unknown>>,
@@ -592,7 +552,12 @@ function namedWorlds(
 	return named;
 }
 
-/** Why a parameter of a command is refused for not being one that was read (`WORLD_COMMANDS`). */
+const WORLDS_DOC = '(docs/browser.md の "Worlds")';
+
+const notInWorld = (method: string, name: string, why: string): string =>
+	`${method} はワールド "${name}" には使えない。${why} ${WORLDS_DOC}。`;
+
+/** Not one that was read (`WORLD_COMMANDS`). */
 function unreadParameter(
 	method: string,
 	params: Readonly<Record<string, unknown>>,
@@ -604,18 +569,18 @@ function unreadParameter(
 		if (value === undefined) continue;
 		if (name === COMMAND_LINE_API) {
 			if (value === false) continue;
-			return `${method} の ${name} は使えない。コンソールの補助関数は、ページのものでないワールドのオブジェクトまで渡すため (docs/browser.md の "Worlds")。付けずに送る。要素のリスナーは DOMDebugger.getEventListeners で読む。`;
+			return `${method} の ${name} は使えない。コンソールの補助関数は、${NOT_PAGE_OBJECT}まで渡すため ${WORLDS_DOC}。付けずに送る。要素のリスナーは DOMDebugger.getEventListeners で読む。`;
 		}
 		if (takes === undefined ? !IN_A_WORLD.has(name) : takes.includes(name))
 			continue;
 		if (name === "condition") return NO_CONDITION;
-		return `${method} の ${name} は使えない。どのワールドで働くかを DevHub が知らない引数は送らない (docs/browser.md の "Worlds")。付けずに送る。`;
+		return `${method} の ${name} は使えない。どのワールドで働くかを DevHub が知らない引数は送らない ${WORLDS_DOC}。付けずに送る。`;
 	}
 	return undefined;
 }
 
 function refusal(method: string, what: string): string {
-	return `${joined(method, "は", what, "には使えない")}。エージェントが届くのはページ自身の JavaScript のワールドと自分で作ったワールドだけで、Electron のワールドには届かない (docs/browser.md の "Worlds")。`;
+	return `${joined(method, "は", what, "には使えない")}。エージェントが届くのはページ自身の JavaScript のワールドと自分で作ったワールドだけで、Electron のワールドには届かない ${WORLDS_DOC}。`;
 }
 
 const NO_CONDITION =
@@ -623,7 +588,7 @@ const NO_CONDITION =
 const NOT_PAGE_SCRIPT = "ページのものでないワールドのスクリプト";
 const NOT_PAGE_OBJECT = "ページのものでないワールドのオブジェクト";
 
-/** Every key and value in a command's parameters, however deep. */
+/** However deep. */
 function walk(
 	value: unknown,
 	visit: (key: string, value: unknown) => void,

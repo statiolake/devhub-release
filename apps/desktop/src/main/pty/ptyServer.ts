@@ -1,31 +1,22 @@
 /**
- * The PTY server: the one port through which DevHub starts, reads, types
- * into, signals, sizes and ends every program it keeps running in a
- * terminal (`docs/decisions/layout.md`, record 1, step 2). Nothing above it
- * knows what holds the PTYs — today tmux (`tmux/`), which no file outside
- * `tmux/` and the runtime it drives may import or start
- * (`boundary.test.ts`). Callers name a PTY by DevHub's own id for it and
- * never see a session, a socket, a window or a pane.
+ * The PTY server: the one port through which DevHub starts, reads, types into,
+ * signals, sizes and ends every program it keeps running in a terminal
+ * (`docs/terminal-mode.md`). Nothing above it knows what
+ * holds the PTYs, today tmux (`tmux/`): callers name a PTY by DevHub's own id
+ * for it and never see a session, a socket, a window or a pane.
  *
- * One server per machine: a PTY runs where its Workspace is. Two halves of
- * one port, because two processes use it:
- *
- * - `PtyServer`, the commands (`spawn` … `text`): main's, a tmux client per
- *   call on the machine's socket.
- * - `PtyStream`, the stream (`subscribe`, and input and sizes on the same
- *   channel): the pty host's, where the views and their engines are — one
- *   control client per machine (`tmux/machineStream.ts`) carrying every
- *   PTY's output, so a key reaches its program without a round trip
- *   through main.
+ * One server per machine: a PTY runs where its Workspace is. Two halves of one
+ * port, because two processes use it: `PtyServer`, the commands, is main's;
+ * `PtyStream` is the pty host's, where the views and their engines are, so a
+ * key reaches its program without a round trip through main.
  */
 
 import type { ProgramEnded } from "../../model/endedWords.js";
-import type { PageId } from "../../model/pageId.js";
+import type { AgentId, PtyId, WorkspaceId } from "../../model/ids.js";
 import type { GridSize } from "../../model/geometry.js";
-import type { PtyId } from "../../model/ptyId.js";
-import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import type { PageFacts } from "../../model/pageLabel.js";
 import type { LayoutTab } from "../../model/layoutShape.js";
+import type { PageOf } from "../../model/page.js";
 import type {
 	AgentSessionCommand,
 	CancellationToken,
@@ -34,25 +25,23 @@ import type { ContainerTerminal } from "../terminal/containerTerminal.js";
 import type { Key } from "../../model/vimKeys.js";
 import type { TextRange, PaneSignal } from "../../model/paneCommands.js";
 
-/** Whose a PTY is: what DevHub's model accounts for it by. */
+/** As DevHub named a terminal before its ids were UUIDs. */
+export const OLDER_MARK = /^r[0-9a-z]+$/u;
+
 export type PtyOwner =
 	/** A terminal Agent's CLI, viewed as the Agent. */
 	| { readonly kind: "agent"; readonly agentId: AgentId }
 	/** A GUI Agent's host: its protocol runs over pipes, nothing views it. */
 	| { readonly kind: "agent-host"; readonly agentId: AgentId }
-	/**
-	 * A terminal pane of a Workspace's layout (`model/layoutTree.ts`), a
-	 * page of the same id: `pane` / `term`'s (`pane/`).
-	 */
+	/** A terminal's: a page of its Workspace shows it. */
 	| { readonly kind: "terminal" };
 
-/** A PTY to start. */
 export interface PtySpec {
-	/** DevHub's id for it (an Agent's PTY has its Agent's id). */
 	readonly id: PtyId;
+	/** An Agent has one at a time. */
 	readonly owner: PtyOwner;
 	readonly workspaceId: WorkspaceId;
-	/** The Workspace's folder on the PTY's machine: its first directory. */
+	/** On the PTY's machine: its first directory. */
 	readonly root: string;
 	/** Absent: the login shell. */
 	readonly command?: AgentSessionCommand;
@@ -73,44 +62,42 @@ export interface PtySpec {
 	 */
 	readonly title?: string;
 	/**
-	 * Where its program's things live when that is not the PTY's machine:
-	 * the Workspace's container, for a terminal whose shell runs in it, as
-	 * that terminal was made. Kept with the PTY, so what runs in it can be
-	 * asked, and a terminal opened from it starts there too
-	 * (`PtyInfo.context`).
+	 * The Workspace's container, for a terminal whose shell runs in it. Kept with
+	 * the PTY, so what runs in it can be asked, and a terminal opened from it
+	 * starts there too.
 	 */
 	readonly context?: ContainerTerminal;
 }
 
-/** A PTY watched: its picture now, and the end of the watching. */
 export interface PtyWatch {
 	readonly snapshot: PtySnapshot;
 	dispose(): void;
 }
 
 /**
- * Where a terminal pane was laid out before it was a PTY of this server
- * (a `ws-` session's window, `docs/decisions/layout.md`, step 3): one tab
- * of the terminal it came from, in order, and that tab's tree.
+ * Where a terminal pane was laid out before it was a PTY of this server (a
+ * `ws-` session's window, `docs/terminal-mode.md`): one tab of the
+ * terminal it came from.
  */
-export interface AdoptedTab
-	extends Pick<LayoutTab, "focused" | "zoomed" | "root"> {
+export interface AdoptedTab {
+	readonly tab: LayoutTab;
+	/** Those `tab` holds. */
+	readonly pages: readonly PageOf<"terminal">[];
 	/** Which terminal it came from: tabs of one group are one Workspace's. */
 	readonly group: string;
 	/** Its tab's place among the group's, from 0. */
 	readonly order: number;
-	/** That tab was the one on screen. */
+	/** The one on screen. */
 	readonly active: boolean;
 }
 
-/** What runs in front of a terminal, in its container where it is one's. */
+/** In its container, where it is one's. */
 export interface PtyFront {
-	/** Its command line, when the system said. */
+	/** When the system said. */
 	readonly argv?: string;
 	/**
-	 * The program that runs there, by name: what a close would end, as every
-	 * close decides it (`terminal/paneActivity.ts`, `programRunning`). Absent:
-	 * nothing, a shell at its prompt or an ended program.
+	 * What a close would end (`terminal/paneActivity.ts`, `programRunning`).
+	 * Absent: nothing, a shell at its prompt or an ended program.
 	 */
 	readonly running?: string;
 	/**
@@ -120,28 +107,31 @@ export interface PtyFront {
 	readonly stopped?: string;
 }
 
-/** A terminal's PTY, whose page has its id. */
-export type TerminalPty = PtyInfo & { readonly id: PageId };
-
-/** Whether a PTY is a terminal's, whose page has its id: not an Agent's. */
-export function isTerminal<T extends Pick<PtyInfo, "kind" | "id">>(
-	pty: T,
-): pty is T & { readonly id: PageId } {
-	return pty.kind === "terminal";
+export function isTerminal(pty: Pick<PtyInfo, "owner">): boolean {
+	return pty.owner.kind === "terminal";
 }
 
-/** Whether a PTY is a terminal of Workspace `workspaceId`: not an Agent's in it. */
-export function isTerminalOf<
-	T extends Pick<PtyInfo, "kind" | "id" | "workspaceId">,
->(pty: T, workspaceId: WorkspaceId): pty is T & { readonly id: PageId } {
+export function isTerminalOf(
+	pty: Pick<PtyInfo, "owner" | "workspaceId">,
+	workspaceId: WorkspaceId,
+): boolean {
 	return isTerminal(pty) && pty.workspaceId === workspaceId;
 }
 
-/** A PTY as the server has it. */
+/** The Agent whose it is, if one's. */
+export function agentOfPty({
+	owner,
+}: Pick<PtyInfo, "owner">): AgentId | undefined {
+	return owner.kind === "terminal" ? undefined : owner.agentId;
+}
+
+export function hasEnded(pty: Pick<PtyInfo, "exited">): boolean {
+	return pty.exited !== undefined;
+}
+
 export interface PtyInfo extends PageFacts, GridSize {
 	readonly id: PtyId;
-	/** Whose it is, by kind (`PtyOwner`). */
-	readonly kind: PtyOwner["kind"];
+	readonly owner: PtyOwner;
 	/** Undefined: what the server wrote of it names none. */
 	readonly workspaceId: WorkspaceId | undefined;
 	/** The process its program runs as; absent once that has ended (one kept after it), or where the server names none. */
@@ -163,25 +153,18 @@ export interface PtyInfo extends PageFacts, GridSize {
 	 * it is known to be there (`self`).
 	 */
 	readonly tty: string;
-	/**
-	 * A terminal, when the listing asked what runs in front of it
-	 * (`PtyServer.list`'s `front`).
-	 */
+	/** A terminal's, when the listing asked for it (`PtyServer.list`). */
 	readonly front?: PtyFront;
 	/** Present once its program has ended (one kept after it, or a terminal's that ended at once). */
 	readonly exited?: ProgramEnded;
-	/**
-	 * A terminal started as the person's shell: that shell's name
-	 * (`zsh`).
-	 */
+	/** Of a terminal started as the person's shell: that shell's name (`zsh`). */
 	readonly shell?: string;
-	/** A terminal pane from before step 3: the tab it was in (`AdoptedTab`). */
+	/** Of a terminal pane from before step 3. */
 	readonly adopted?: AdoptedTab;
-	/** Its shell runs in its Workspace's container (`PtySpec.context`). */
+	/** Its shell runs in its Workspace's container. */
 	readonly context?: "container";
 }
 
-/** A PTY's visible screen as text, and the title its program set. */
 export interface PtyText {
 	readonly screen: string;
 	readonly title: string;
@@ -195,8 +178,8 @@ export interface PtyText {
 export const SERVER_LOOK_RECORD = "server-look";
 
 /**
- * The server's own processes on its machine, and this DevHub's PTYs: what
- * the Task Manager attributes every process by (`diagnostics/taskTree.ts`).
+ * What the Task Manager attributes every process by
+ * (`diagnostics/taskTree.ts`).
  */
 export interface PtyProcesses {
 	/** The server; undefined when none runs. */
@@ -232,7 +215,7 @@ export interface PtySnapshot extends GridSize {
 	readonly history: number;
 	/** The most it keeps: what an engine fed from here keeps. */
 	readonly historyLimit: number;
-	/** Its title, program in front and folder, read with the screen. */
+	/** Read with the screen. */
 	readonly facts: PageFacts;
 }
 
@@ -259,7 +242,6 @@ export interface PtyServer {
 		cancel?: CancellationToken,
 		front?: boolean,
 	): Promise<readonly PtyInfo[]>;
-	/** The server's processes and every PTY of this DevHub's, in one look. */
 	processes(cancel?: CancellationToken): Promise<PtyProcesses>;
 	resize(id: PtyId, size: GridSize, cancel?: CancellationToken): Promise<void>;
 	input(id: PtyId, input: PtyInput, cancel?: CancellationToken): Promise<void>;

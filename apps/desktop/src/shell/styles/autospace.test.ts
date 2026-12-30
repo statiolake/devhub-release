@@ -1,13 +1,9 @@
 /**
- * The space between Japanese and Latin letters or digits is drawn where text
- * is read, and not where characters must stay where they are — laid out in
- * DevHub's own Electron (`layoutPage.testKit.ts`). Which rules set it is
- * `textSpacing.test.ts`'s.
+ * Laid out in DevHub's own Electron (`layoutPage.testKit.ts`); which rules set
+ * the space is `textSpacing.test.ts`'s.
  *
- * Each sample is drawn twice: as DevHub draws it, and inside a wrapper that
- * turns the spacing off (`text-autospace: no-autospace`). Where it is on, the
- * first is wider; where it is off — a code span — the
- * two are the same width.
+ * Each sample is drawn twice: as DevHub draws it, and with the spacing off
+ * (`text-autospace: no-autospace`).
  */
 import { needs } from "../../model/needs.testKit";
 import { describe, expect, it } from "vitest";
@@ -28,7 +24,6 @@ const SAMPLES: Record<string, (text: string) => string> = {
     `<div class="conversation-surface"><div class="conversation-composer-field"><textarea class="conversation-composer-input" data-measure wrap="off" style="width:20px;white-space:pre;overflow:hidden">${text}</textarea></div></div>`,
 };
 
-/** Where the spacing is drawn, and where it is not. */
 const SPACED = [
   "sidebar row",
   "transcript paragraph",
@@ -69,7 +64,6 @@ describe(
         const measured = samples!.find((one) => one.name === name)!.variants[
           variant
         ]!;
-        // A field's text is its scroll width; anything else, its box.
         return name === "composer field"
           ? measured.scrollWidth
           : measured.width;

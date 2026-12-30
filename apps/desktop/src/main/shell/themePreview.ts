@@ -1,17 +1,6 @@
 /**
- * Theme: Preview… — wearing colour themes for this session only.
- *
- * Opens a list of every theme DevHub can wear (`ShellTheme.available`), the
- * one worn now first. While it stands, the row under the cursor is worn at
- * once (`ShellTheme.wearTemporarily(…, "preview")`): the window and its pages,
- * DevHub's terminals and its Editor, and through the theme publication the
- * programs in the terminals. Choosing a row keeps it for the
- * session; Escape puts back exactly what was worn before the list opened,
- * temporary or not.
- *
- * Nothing is written. The settings stay what they were, and the configured
- * theme comes back the next time they are applied — a save, Reload in
- * Settings, a restart (`ShellTheme.configure`).
+ * Theme: Preview…: wearing colour themes for this session only ("テーマ:
+ * プレビュー…", `docs/window-and-pages.md`).
  */
 
 import type { AvailableTheme } from "../../model/themes/theme.js";
@@ -22,7 +11,6 @@ import { LIGHT_DARK } from "../../model/configTables/appearance.js";
 
 export interface ThemePreviewOptions {
 	readonly theme: () => ShellTheme | undefined;
-	/** Show the list; the index chosen, or -1. */
 	readonly choose: (
 		rows: readonly DetailedRow[],
 		current: number,
@@ -85,7 +73,6 @@ export class ThemePreview {
 		}
 	}
 
-	/** The cursor is on `name`: wear it, if the list is open. */
 	preview(name: string): void {
 		if (!this.#open) return;
 		try {

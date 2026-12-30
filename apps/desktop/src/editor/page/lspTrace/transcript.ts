@@ -1,30 +1,8 @@
 /**
- * The LSP trace copied for an assistant (`docs/language-servers.md` "The
- * LSP trace"): a compact, stable, line-oriented transcript, and the raw
- * JSON Lines. Both are made from the record as it is, already redacted by
- * the host, so a copy holds no secret the view does not.
- *
- * The transcript: a header per server (its name and version as its last
- * `initialize` answered, its capabilities, root, host, the client and the
- * keys of `initializationOptions`, DevHub's and Electron's versions: the
- * host's `LspTraceInit`, kept whatever the level), then one line per
- * message, oldest first:
- *
- * ```
- * +1.204 → textDocument/completion #7 main.go:5:3
- * +1.246 ← textDocument/completion #7 42ms 42 items, incomplete
- * +2.010 ! stderr: panic: runtime error
- * ```
- *
- * `→` is DevHub to the server, `←` the server to DevHub, `·` what DevHub
- * did, `!` stderr and anomalies; the time is seconds since the first line;
- * `#7` the JSON-RPC id. What the server says in words (`window/logMessage`,
- * `showMessage`, `showMessageRequest`, an error's message) and a system
- * line follow whole (as the host kept them, cut past `TRACE_STRING`) on
- * `    | ` lines when the line does not hold them (cut, or several lines).
- * An anomaly said again is one line, `× N, last +t`. A message expanded in
- * the view (or chosen to be copied whole) is followed by its payload,
- * indented, as JSON.
+ * The LSP trace copied for an assistant, as a transcript and as raw JSON Lines
+ * (`docs/language-servers.md` "The LSP trace" shows one). Both are made from
+ * the record as it is, already redacted by the host, so a copy holds no secret
+ * the view does not.
  */
 
 import { REDACTED } from "../../../model/secretShapes";
@@ -46,7 +24,7 @@ export interface TranscriptVersions {
   readonly electron?: string;
 }
 
-/** DevHub's and Electron's versions, as the page's user agent says them. */
+/** As the page's user agent says them. */
 export function versionsOf(userAgent: string): TranscriptVersions {
   // Electron puts the app's own `name/version` just before Chrome's.
   const devhub = /(?:^|\s)\S+?\/([^\s/]+) Chrome\//u.exec(userAgent)?.[1];
@@ -65,14 +43,14 @@ function idOf(entry: LspTraceEntry): string {
   return entry.id === undefined ? "" : ` #${String(entry.id)}`;
 }
 
-/** What the server said to the person, in words: kept whole, not only in the summary. */
+/** What the server said to the person. */
 const SAID: ReadonlySet<string> = new Set([
   "window/logMessage",
   "window/showMessage",
   "window/showMessageRequest",
 ]);
 
-/** The words a line is about, whole: a system line's text, a message said to the person, an error's message. */
+/** The words a line is about, whole. */
 export function wordsOf(entry: LspTraceEntry): string | undefined {
   if (entry.kind === "system") return entry.text;
   const message = asRecord(entry.payload)?.["message"];
@@ -83,7 +61,6 @@ export function wordsOf(entry: LspTraceEntry): string | undefined {
     : undefined;
 }
 
-/** The `    | ` lines that follow a line whose words it does not hold whole. */
 function wordLines(entry: LspTraceEntry, line: string): string[] {
   const words = wordsOf(entry);
   if (words === undefined || (!words.includes("\n") && line.includes(words)))
@@ -91,7 +68,7 @@ function wordLines(entry: LspTraceEntry, line: string): string[] {
   return words.split("\n").map((one) => `    | ${one.replace(/\r$/u, "")}`);
 }
 
-/** One message's line, after its time: `→ method #id 42ms summary`. */
+/** A line after its time. */
 export function lineOf(
   row: TraceRow,
   rows: ReadonlyMap<string, TraceRow>,
@@ -162,8 +139,8 @@ function headerOf(stream: TraceStream, versions: TranscriptVersions): string[] {
 }
 
 /**
- * The transcript of `rows` (as the view shows them), the payloads of
- * `whole` written out. `streams` are every record, for the pairs.
+ * `rows` as the view shows them, the payloads of `whole` written out; `streams`
+ * are every record, for the pairs.
  */
 export function transcript(
   rows: readonly TraceRow[],
@@ -200,7 +177,6 @@ export function transcript(
   return `${lines.join("\n")}\n`;
 }
 
-/** The raw record of `rows`, one JSON object per line, each with its server, root and host. */
 export function jsonLines(rows: readonly TraceRow[]): string {
   return rows
     .map((row) =>

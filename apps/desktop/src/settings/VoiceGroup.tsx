@@ -1,20 +1,14 @@
 /**
- * General → 音声入力: voice input turned on and off, its model chosen, and
- * the models on this Mac managed.
+ * General → 音声入力 (`docs/agent-gui.md`, "Voice input").
  *
- * Unlike every other value in this window, the switch is not applied where
- * it is clicked: turning voice input on downloads its model, and that is a
- * question (`VoiceConsentPicker`) — the switch stays off until the person
- * says ダウンロード, and キャンセル leaves it off. The download is main's; this
- * shows its progress, a failure with 再試行, and 中止. Turning it off asks
- * whether to delete the model as well, and deleting one asks first.
+ * Unlike every other value in this window, the switch is not applied where it
+ * is clicked: turning voice input on downloads its model, and that is a
+ * question. So main writes `[voice]` (`VoiceSetupApi`), and the snapshot that
+ * follows shows it.
  *
- * What is on and which model is `[voice]` in `settings.toml`; it is written
- * by main (`VoiceSetupApi`), and the snapshot that follows shows it. The model
- * popup is an ordinary value while voice input is off; while it is on,
- * choosing a model that is not here asks before downloading it. A DevHub
- * without a recogniser says that it cannot be used and offers nothing to set
- * up: only what was downloaded can be deleted, and what is on turned off.
+ * A DevHub without a recogniser says that it cannot be used and offers nothing
+ * to set up: only what was downloaded can be deleted, and what is on turned
+ * off.
  */
 
 import { AskButton } from "../shell/components/AskButton";
@@ -33,6 +27,7 @@ import {
   type VoiceModelId,
   type VoiceModel,
   type VoiceStanding,
+  RECOGNISED_HERE,
 } from "../model/voiceInput";
 import {
   VoiceConsentPicker,
@@ -87,7 +82,6 @@ export function VoiceGroup({
     );
 
   const model = chosenModel(setup);
-  /** Turn on (or switch to) `id`; main says what is asked before a download. */
   const choose = (id: VoiceModelId, turningOn: boolean, agreed = false) =>
     attempt(client.enable(id, agreed), (came) => {
       if (came !== true)
@@ -104,7 +98,7 @@ export function VoiceGroup({
       heading={SETTINGS_HEADINGS.voice}
       note={
         setup.recogniser
-          ? "認識はこのマシン上だけで行い、音声はどこにも送らない。"
+          ? RECOGNISED_HERE.note
           : `音声入力は使えません: ${NO_RECOGNISER}`
       }
     >
@@ -112,8 +106,6 @@ export function VoiceGroup({
         label={SETTINGS_HEADINGS.voice}
         setting="voice.enabled"
         checked={setup.enabled}
-        // Without a recogniser there is nothing to turn on; what is on can
-        // still be turned off.
         disabled={!setup.recogniser && !setup.enabled}
         onChange={(on) => {
           if (on) void choose(setup.model, true);
@@ -218,7 +210,6 @@ export function VoiceGroup({
   );
 }
 
-/** Where the chosen model is: here, downloading, failed, or not yet. */
 function ModelStatus({
   setup,
   model,

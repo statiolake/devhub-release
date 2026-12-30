@@ -1,34 +1,11 @@
 /**
- * The pickers: files, the buffers, live
- * grep, and the last picker again, opened by the Editor's entries in normal
- * mode (`core/actions/pickers.ts`: their keys by platform, the Mac's
- * `<D-e>` `<D-t>` `<D-f>` `<D-s>`) through the engine's pickers port
- * (`CommandContext.pickers`, set by `mount.tsx`). While a picker is open it
- * is the one picker (`shell/components/shell/Picker.tsx`), its keys the
- * `picker` place's of the one table: typing edits the query with the
- * command line's input keys, `<C-n> <C-p> <Down> <Up>` move, `<CR>` opens
- * in the current window, `picker:alternate` (`<D-CR>` on the Mac,
- * `<C-CR>` on Windows and Linux) in a split to the right (`:vs`),
- * `picker:split` in one below (`:sp`), `<Esc>` closes.
- *
- * The files come from main's search on the Workspace's machine
- * (`main/editorHost/search.ts`): one search per page, so events of another
- * search id are not this picker's. A closed picker is kept as it was
- * (query, items, the row it was on) for the resume.
- *
- * **Live grep**: each change of the query runs the grep
- * again once the typing has settled (the one picker's pause before
- * `onQueryChange`; the run before it cancelled);
- * the old rows stay until the new search answers. Its rows come as they are
- * found and stand in the order of their paths. What `.gitignore` and its like
- * leave out is not searched unless the picker's scope says so
- * (`setIgnored`, `picker:scope`), which starts off at each opening. `<CR>`
- * opens at the match. `picker:send` (`<D-l>`, `<C-l>`) sends the query as a whole grep to a result list: a
- * read-only buffer of its lines (`core/listLine.ts`) in a split below, in which
- * `<CR>` opens the line's match in the Editor window last used, as Vim's
- * quickfix (`resultKey`). The quickfix list itself is later.
+ * The Editor's pickers, opened by its entries (`core/actions/pickers.ts`) and
+ * drawn by `Picker.tsx`. What is searched, and in what order it is shown, is
+ * `docs/editor.md`, "Finding files and text". The quickfix list itself is
+ * later.
  */
 
+import type { LayoutDirection } from "../../../model/layoutPlaces";
 import { normalisePath } from "../../../model/pathNames";
 import { vimError } from "../../../model/vimErrors";
 import { machineFile } from "../../../model/workspaceFile";
@@ -52,14 +29,15 @@ import {
   currentWindowId,
   failed,
   isFailed,
+  machinePath,
   type Session,
   type SessionStep,
-  type WindowId,
   isModified,
 } from "../../session/model";
+import type { PageId } from "../../../model/ids";
 import { openPath } from "../../session/open";
 import { openOutside } from "../openOutside";
-import { splitWindow, type SplitSide, listBelow } from "../../session/windows";
+import { splitWindow, listBelow } from "../../session/windows";
 import type { EditorController } from "../controller";
 import {
   endedStatus,
@@ -81,11 +59,11 @@ import { cutShortWords } from "./fileRow";
 import type { ItemPreviewPorts, ItemPreviewTarget } from "./preview";
 import type { PickerChoice } from "../../../shell/components/shell/Picker";
 
-/** A `picker:send`'s whole grep: the query, where it was sent from, the matches so far. */
+/** A `picker:send`'s whole grep, sent from the window `from`. */
 interface SentGrep {
   readonly query: GrepQuery;
   readonly ignored: boolean;
-  readonly from: WindowId;
+  readonly from: PageId;
   readonly matches: EditorGrepMatchWire[];
 }
 
@@ -94,26 +72,23 @@ export interface PickerPorts extends Pick<ItemPreviewPorts, "readFile"> {
   cancelSearch(id: number): void;
 }
 
-/** Where a choice opens: this window, or a split on a side of it. */
-export type OpenIn = "window" | SplitSide;
+export type OpenIn = "window" | LayoutDirection;
 
-/** What a choice's modifiers open in: Command a split to the right (`:vs`), Command with Shift one below (`:sp`). */
 export function openIn(
   choice: Pick<PickerChoice, "split" | "alternate">,
 ): OpenIn {
-  return choice.alternate ? "right" : choice.split ? "below" : "window";
+  return choice.alternate ? "right" : choice.split ? "down" : "window";
 }
 
 /**
- * An open picker: its source's candidates and how its search stands, and
- * the query and the row as the one picker last said them (what the resume
- * opens again).
+ * The query and the row are as the one picker last said them: what the resume
+ * opens again.
  */
 export interface OpenPicker extends PickerStood {
   readonly source: PickerSource;
   readonly items: readonly FoundItem[];
   readonly status: PickerStatus;
-  /** grep: in what `.gitignore` and its like leave out too. */
+  /** A grep looks in what `.gitignore` and its like leave out too. */
   readonly ignored: boolean;
   /** Each opening's own: the one picker starts again from what is here. */
   readonly serial: number;
@@ -123,33 +98,30 @@ const LOADING: PickerStatus = { loading: true, capped: false };
 const DONE: PickerStatus = { loading: false, capped: false };
 
 export class Pickers {
-  /** The open picker, or `undefined`. */
   private now: OpenPicker | undefined;
   private last: OpenPicker | undefined;
   private serial = 0;
   /** The row the one picker is on, by `itemKey`. */
   private activeId: string | undefined;
-  /** The items by `itemKey`, for the list they were made from. */
+  /** By `itemKey`, for the list they were made from. */
   private byKey: {
     items: readonly FoundItem[];
     map: Map<string, FoundItem>;
   } = { items: [], map: new Map() };
-  /** The open picker's own search. */
+  /** The open picker's own search; events of another are not its. */
   private search: number | undefined;
   private nextId = 1;
   private readonly listeners = new Listeners<() => void>();
-  /** grep: the query's regex (a match's length), the debounce, and whether the rows await a new search. */
+  /** The grep's rows wait for the new search's first answer to replace them. */
   private grepRegex: RegExp | undefined;
   private replacing = false;
-  /** The greps sent (`picker:send`), by their search, while they run: whatever picker opens meanwhile, each comes to its list. */
+  /** The greps sent, by their search, while they run. */
   private readonly sent = new Map<number, SentGrep>();
 
   constructor(
     private readonly controller: EditorController,
     private readonly ports: PickerPorts,
   ) {}
-
-  // ---- what the view reads ---------------------------------------------------------
 
   get state(): OpenPicker | undefined {
     return this.now;
@@ -163,19 +135,15 @@ export class Pickers {
     return this.listeners.add(listener);
   }
 
-  /** The Workspace's folder: what the files' paths are relative to. */
   get root(): string {
     return this.controller.session.root;
   }
 
-  /** What the preview shows for the selected item. */
   previewTarget(): ItemPreviewTarget | undefined {
     const item =
       this.activeId === undefined ? undefined : this.item(this.activeId);
     return item && targetOf(this.controller.session, item);
   }
-
-  // ---- opening -------------------------------------------------------------------
 
   show(source: PickerSource): void {
     this.cancelSearch();
@@ -191,7 +159,6 @@ export class Pickers {
     this.startSearch({ kind: "files" });
   }
 
-  /** `gO`: the buffer's symbols (`symbols.ts`), the current window's. */
   showSymbols(symbols: readonly DocumentSymbol[]): void {
     this.cancelSearch();
     const here = currentBuffer(this.controller.session);
@@ -212,9 +179,8 @@ export class Pickers {
     this.opened("symbols", symbolItems(symbols, path));
   }
 
-  /** The resume (`pickResume`): the last picker as it was closed. */
+  /** The last picker as it was closed. */
   resume(): void {
-    // Nothing to resume: the key does nothing.
     if (this.last === undefined) return;
     this.activeId = this.last.active;
     this.set({ ...this.last, serial: ++this.serial });
@@ -237,42 +203,36 @@ export class Pickers {
     });
   }
 
-  // ---- in the picker ----------------------------------------------------------------
-
-  /** The one picker's query, after its pause: live grep searches it. */
+  /** The one picker's query, once the typing has settled. */
   queried(query: string): void {
     if (!this.now) return;
     this.now = { ...this.now, query };
     if (this.now.source === "grep") this.runGrep();
   }
 
-  /** grep: whether it looks in the ignored files too; the query is searched again. */
   setIgnored(ignored: boolean): void {
     if (this.now === undefined || this.now.ignored === ignored) return;
     this.set({ ...this.now, ignored });
     this.runGrep();
   }
 
-  /** The row the one picker is on: the preview follows it. */
   activeChanged(key: string | undefined): void {
     if (key === this.activeId) return;
     this.activeId = key;
     this.changed();
   }
 
-  /** The field of the one picker takes the keys again (`Picker.tsx` sets it). */
+  /** The one picker's field takes the keys again. Set by `Picker.tsx`. */
   focusQuery: () => void = () => undefined;
 
   /**
-   * A key that reached the page's listeners while a picker is open (its
-   * field had lost the focus): the field takes the focus back, and the
-   * next key is its.
+   * A key reached the page's listeners while a picker is open: its field had
+   * lost the focus. It takes the focus back, and the next key is its.
    */
   strayKey(): void {
     if (this.open) this.focusQuery();
   }
 
-  /** A row chosen: opened where its modifiers say, and the picker closed. */
   choose(choice: PickerChoice): void {
     const item = this.item(choice.row.id);
     if (!item) return;
@@ -284,7 +244,7 @@ export class Pickers {
     if (!isFailed(step)) this.controller.focus();
   }
 
-  /** Closed, with the query it had: kept as it was for the resume. */
+  /** `query`: what it had when it was closed. */
   close(query?: string): void {
     if (!this.now) return;
     this.replacing = false;
@@ -299,7 +259,7 @@ export class Pickers {
         : now.status,
     };
     this.now = undefined;
-    // The window's resume key reopens it too (`shell/picker/resume.ts`).
+    // The window's resume key reopens it too.
     pickerClosed(() => {
       this.resume();
     });
@@ -318,9 +278,6 @@ export class Pickers {
     return this.byKey.map.get(key);
   }
 
-  // ---- the search ---------------------------------------------------------------------
-
-  /** An event of a search of main's: one sent, or this picker's when its id is the one going. */
   searchEvent(event: EditorSearchEventWire): void {
     const sent = this.sent.get(event.id);
     if (sent !== undefined) {
@@ -363,7 +320,6 @@ export class Pickers {
     }
   }
 
-  /** grep: the query's search, the one before it cancelled; an empty pattern lists nothing. */
   private runGrep(): void {
     const now = this.now;
     if (now?.source !== "grep") return;
@@ -380,10 +336,7 @@ export class Pickers {
     this.startSearch({ kind: "grep", ...query, ignored: now.ignored });
   }
 
-  /**
-   * `picker:send`: the query as a whole grep, its matches to a result list. An
-   * empty query does nothing (`lib/grep.lua`'s `send_to_rg`).
-   */
+  /** An empty query does nothing. */
   send(typed: string): void {
     const now = this.now;
     if (now?.source !== "grep") return;
@@ -422,8 +375,8 @@ export class Pickers {
   }
 
   /**
-   * The result list: a read-only buffer in a split below the window it was
-   * sent from. A picker open by then keeps the window it opens in.
+   * Below the window it was sent from. A picker open by then keeps the window
+   * it opens in.
    */
   private showList(sent: SentGrep, capped: boolean): void {
     const { query, ignored } = sent;
@@ -451,13 +404,9 @@ export class Pickers {
   }
 
   /**
-   * A key in a window: `<CR>` in normal mode on a line of a result list
-   * shows its match as Vim's quickfix does, in the Editor window last used
-   * (`openOutside`), which switches its buffer — a jump there, `CTRL-O`
-   * comes back — even when another window shows that file (`switchbuf`'s
-   * `uselast`); the list itself is never replaced. With no Editor window
-   * in the tab, the window that shows the file, else a new one above the
-   * list. True when it was taken.
+   * `<CR>` in normal mode on a line of a result list shows its match in the
+   * Editor window last used, as Vim's quickfix does (`switchbuf`'s `uselast`);
+   * the list itself is never replaced. True when the key was taken.
    */
   resultKey(key: Key): boolean {
     if (key !== "<CR>" || !this.editorIdle()) return false;
@@ -475,7 +424,7 @@ export class Pickers {
         file: target.file,
         at: { lineNumber: target.line, column: target.column },
         beside: win.id,
-        side: "above",
+        side: "up",
       }),
     );
     return true;
@@ -501,8 +450,6 @@ export class Pickers {
     this.search = undefined;
   }
 
-  // ---- helpers ------------------------------------------------------------------------
-
   private editorIdle(): boolean {
     return !this.now && this.controller.current().engine.idle;
   }
@@ -518,9 +465,8 @@ export class Pickers {
 }
 
 /**
- * The buffers `pickBuffers` lists: the listed ones, the current window's
- * alternate first (so opening it and `<CR>` is `CTRL-^`), then the others by number,
- * the current buffer last.
+ * The current window's alternate first (so opening the picker and `<CR>` is
+ * `CTRL-^`), then the others by number, the current buffer last.
  */
 export function bufferItems(session: Session): FoundItem[] {
   const win = currentWindow(session);
@@ -529,17 +475,16 @@ export function bufferItems(session: Session): FoundItem[] {
     n === win.alternate ? 0 : n === win.buffer ? 2 : 1;
   return listed
     .sort((a, b) => rank(a.number) - rank(b.number))
-    .map((b) => ({
+    .map((b) => ({ b, path: machinePath(b) }))
+    .map(({ b, path }) => ({
       kind: "buffer",
       number: b.number,
       name: bufferName(session, b),
-      // A container file has no machine path to preview.
-      ...(b.file?.on === "machine" ? { path: b.file.path } : {}),
+      ...(path === undefined ? {} : { path }),
       modified: isModified(b),
     }));
 }
 
-/** The step that opens `item`: in the current window, or a split on `where`. */
 export function openItem(
   session: Session,
   item: FoundItem,
@@ -564,7 +509,7 @@ export function openItem(
   });
 }
 
-/** Where `item` is, to preview and to open; none: a buffer with no file on the machine. */
+/** Undefined for a buffer with no file on the machine. */
 function targetOf(
   session: Session,
   item: Exclude<FoundItem, { kind: "buffer" }>,

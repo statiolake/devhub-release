@@ -1,14 +1,18 @@
-import { aNode } from "../../model/ids.testKit.js";
+import {
+	storedFile,
+	storedTask,
+} from "../../model/tasksStorage/stored.testKit.js";
+import { nodeIn } from "./taskStore.testKit.js";
+import { aTaskNumber } from "../../model/ids.testKit.js";
 import { loopTurn, nextMoment } from "../../model/waiting.testKit.js";
 import { escalationsShown, taskWireOf } from "./boardWire.testKit.js";
-import { taskId } from "../../model/orchestrationIds.js";
 import { itemAt, knownItem } from "../../model/github.testKit.js";
 import { type KnownItem, gitHubItemUrl, linkId } from "../../model/github.js";
 import { describe, expect, it } from "vitest";
 import { CardGoneError } from "./cardGone.js";
 import { TaskStore } from "./taskStore.js";
 import { TASKS_FILE } from "../../model/tasksFile.js";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import { taskRef } from "../../model/plan.js";
@@ -36,21 +40,18 @@ describe("a migrated task's pull requests, once GitHub is read", () => {
 	/** A store loaded from a file whose tasks kept `links` the old way. */
 	function oldStore(links: readonly (readonly string[])[]): TaskStore {
 		const dir = makeTempDir("links-");
-		const first = TaskStore.load(dir).store;
-		for (const [at] of links.entries())
-			first.createTask({ title: `T${String(at + 1)}` }, 1);
-		first.flush();
-		const path = join(dir, TASKS_FILE);
-		const raw = JSON.parse(readFileSync(path, "utf8")) as {
-			version: number;
-			tasks: Record<string, unknown>[];
-		};
-		raw.version = 5;
-		raw.tasks = raw.tasks.map((one, at) => {
-			const { pulls: _pulls, ...old } = one;
-			return { ...old, links: links[at] };
-		});
-		writeFileSync(path, JSON.stringify(raw));
+		writeFileSync(
+			join(dir, TASKS_FILE),
+			JSON.stringify(
+				storedFile(5, {
+					nextTask: links.length + 1,
+					tasks: links.map((each, at) => {
+						const { pulls: _none, ...task } = storedTask(at + 1);
+						return { ...task, links: each };
+					}),
+				}),
+			),
+		);
 		return TaskStore.load(dir).store;
 	}
 	const item = (
@@ -69,10 +70,10 @@ describe("a migrated task's pull requests, once GitHub is read", () => {
 		const run = world({ store });
 		// Which Issue a PR-only task's pull request closes needs GitHub: the
 		// load drops it, and the task starts with none.
-		expect(store.task(taskId(1))).toMatchObject({ pulls: [] });
-		expect(store.task(taskId(1))?.issue).toBeUndefined();
+		expect(store.taskCalled(aTaskNumber(1))).toMatchObject({ pulls: [] });
+		expect(store.taskCalled(aTaskNumber(1)).issue).toBeUndefined();
 		// A task with an Issue keeps its pull requests meanwhile, read by URL.
-		expect(store.task(taskId(2))).toMatchObject({
+		expect(store.taskCalled(aTaskNumber(2))).toMatchObject({
 			issue: itemAt(I2),
 			pulls: [P1, P2].map(itemAt),
 		});
@@ -85,19 +86,19 @@ describe("a migrated task's pull requests, once GitHub is read", () => {
 			item(I2, []),
 		];
 		run.service.githubPolled();
-		expect(store.task(taskId(2))).toMatchObject({
+		expect(store.taskCalled(aTaskNumber(2))).toMatchObject({
 			pulls: [P1, P2].map(itemAt),
 		});
 		// Read in full, P1 related to the Issue on neither side: it stays —
 		// the record is the fact.
 		run.invariant.items = [item(P1, [I1]), item(I2, []), item(P2, [I2])];
 		run.service.githubPolled();
-		expect(store.task(taskId(2))).toMatchObject({
+		expect(store.taskCalled(aTaskNumber(2))).toMatchObject({
 			issue: itemAt(I2),
 			pulls: [P1, P2].map(itemAt),
 		});
-		expect(store.task(taskId(1))).toMatchObject({ pulls: [] });
-		expect(store.task(taskId(1))?.issue).toBeUndefined();
+		expect(store.taskCalled(aTaskNumber(1))).toMatchObject({ pulls: [] });
+		expect(store.taskCalled(aTaskNumber(1)).issue).toBeUndefined();
 		expect(run.logs.join("\n")).not.toContain("was detached");
 		// The conversion's drop is said.
 		const told = run.to
@@ -126,7 +127,7 @@ describe("a migrated task's pull requests, once GitHub is read", () => {
 		run.service.githubPolled();
 		await nextMoment();
 		await nextMoment();
-		expect(store.task(taskId(1))).toMatchObject({
+		expect(store.taskCalled(aTaskNumber(1))).toMatchObject({
 			issue: itemAt(I2),
 			pulls: [itemAt(P1)],
 		});
@@ -144,7 +145,9 @@ describe("a migrated task's pull requests, once GitHub is read", () => {
 		// this launch.
 		run.service.githubPolled();
 		await nextMoment();
-		expect(store.task(taskId(1))).toMatchObject({ pulls: [itemAt(P1)] });
+		expect(store.taskCalled(aTaskNumber(1))).toMatchObject({
+			pulls: [itemAt(P1)],
+		});
 		expect(run.logs.join("\n")).not.toContain(
 			`pull request ${P1} was detached`,
 		);
@@ -195,7 +198,7 @@ describe("cards read again before a refusal by state (readCards fresh)", () => {
 			run.sent.filter(
 				(one) =>
 					one.startsWith("[task.notice]") &&
-					one.includes(`%${String(task.id)}`),
+					one.includes(`%${String(task.number)}`),
 			);
 		// Someone else took the card on GitHub; the cache does not know yet.
 		mine = false;
@@ -234,7 +237,7 @@ describe("cards read again before a refusal by state (readCards fresh)", () => {
 			run.sent.filter(
 				(one) =>
 					one.startsWith("[task.notice]") &&
-					one.includes(`%${String(task.id)}`),
+					one.includes(`%${String(task.number)}`),
 			);
 		run.later(1_000);
 		expect(notices()).toEqual([]);
@@ -257,7 +260,6 @@ describe("cards read again before a refusal by state (readCards fresh)", () => {
 		});
 		const task = issueTask(run);
 		run.later(1_000);
-		// The pass's own re-read before telling aside.
 		await loopTurn();
 		const before = reads.length;
 		await run.service.cardReads.readCards({
@@ -299,7 +301,7 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		(words = "GitHub answered 502.") =>
 		(): Promise<unknown> =>
 			Promise.reject(new Error(words));
-	/** DevHub's own failures `github_unread` on the アプリ内通知, by key: a gate's cards alone. */
+	/** A gate's cards alone. */
 	const notices = (run: ReturnType<typeof world>) =>
 		[...run.notices.keys()].filter((key) =>
 			key.startsWith("orchestrator:github_unread:"),
@@ -414,7 +416,7 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		const wire = taskWireOf(run, task.id);
 		expect(wire.cardsHold).toBe("カード未読");
 		expect(wire.state.kind).toBe("unread");
-		// On the task itself: the read failed, and why — never a bare 未読込.
+		// The task itself says why.
 		expect(run.service.states.all().get(task.id)).toMatchObject({
 			kind: "unread",
 			on: {
@@ -544,7 +546,7 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 			store: readBack(first),
 			start: first.clock.now(),
 			readCard: failing(),
-			ports: { troubleRaised: (report) => alerts.push(report.id) },
+			ports: { troubleRaised: (report) => alerts.push(report.number) },
 		});
 		run.invariant.due = due();
 		for (let pass = 0; pass < 6; pass += 1) await sweep(run);
@@ -642,7 +644,9 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		run.invariant.items = [issue()];
 		run.invariant.due = due();
 		await sweep(run);
-		expect(run.sent.join("\n")).toContain(`[task.notice] %${String(task.id)}`);
+		expect(run.sent.join("\n")).toContain(
+			`[task.notice] %${String(task.number)}`,
+		);
 	});
 });
 
@@ -747,7 +751,7 @@ describe("a line about no task, its cards read again before it goes", () => {
 		const lines = text!.split("\n");
 		const at = lines.findIndex((line) => line.startsWith(ISSUE_URL));
 		// The task closed last, once; the Issue never tracked has none.
-		expect(lines[at + 1]).toContain(`%${String(task.id)} 「二度目」`);
+		expect(lines[at + 1]).toContain(`%${String(task.number)}「二度目」`);
 		expect(lines[at + 1]).toContain("外す で閉じました");
 		expect(text).not.toContain("一度目");
 		expect(text!.match(/前に追跡していたタスク/gu)).toHaveLength(1);
@@ -858,7 +862,7 @@ describe("a line about no task, its cards read again before it goes", () => {
 				},
 			],
 			by: { kind: "party", name: "upstream maintainer" },
-			before: [aNode("t1")],
+			before: [nodeIn(run.store)("t1")],
 			expect: { kind: "within", ms: H },
 		});
 		const rows = () =>
@@ -899,7 +903,7 @@ describe("a line about no task, its cards read again before it goes", () => {
 					},
 				],
 				by: { kind: "party", name: "upstream maintainer" },
-				before: [aNode("t1")],
+				before: [nodeIn(run.store)("t1")],
 				expect: { kind: "within", ms: H },
 			});
 			run.later(1_000);

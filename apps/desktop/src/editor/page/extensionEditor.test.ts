@@ -1,13 +1,13 @@
 /**
- * The Editor page's half of an extension's `editor`, on a real
- * session with fake models: documents and versions, an edit refused for
- * another version and for a buffer not modifiable (E21), decorations' hovers
- * and diagnostics joined, and a list buffer appended to and closed.
+ * The Editor page's half of an extension's `editor`, on a real session with
+ * fake models.
  */
 
+import { anExtension } from "../../model/ids.testKit";
+import { at } from "../core/ranges.testKit";
 import type { BufferId } from "../core/types";
 import { machineFile } from "../../model/workspaceFile";
-import { oneWindow } from "../core/tree.testKit";
+import { oneWindow, splitWords } from "../core/tree.testKit";
 import { describe, expect, it } from "vitest";
 import type { WorkspaceEdit } from "../../model/languageRequests";
 import { appendList } from "../session/buffers";
@@ -99,12 +99,7 @@ function listNamed(session: Session, title: string): BufferId {
   return entry.number;
 }
 
-const range = {
-  startLineNumber: 1,
-  startColumn: 1,
-  endLineNumber: 1,
-  endColumn: 3,
-};
+const range = at(1, 1, 3);
 
 describe("an extension's editor on the page", () => {
   it("lists the buffers the hosts have, with their versions, and reads one", () => {
@@ -159,10 +154,10 @@ describe("an extension's editor on the page", () => {
 
   it("keeps each extension's decorations apart and answers their hovers at a position", () => {
     const { editor } = world();
-    editor.setDecorations("me/one", "ns", "src/a.rs", [
+    editor.setDecorations(anExtension("me/one"), "ns", "src/a.rs", [
       { range, role: "added", hover: "new here" },
     ]);
-    editor.setDecorations("me/two", "ns", "/work/src/a.rs", [
+    editor.setDecorations(anExtension("me/two"), "ns", "/work/src/a.rs", [
       { range, role: "removed", after: "gone" },
     ]);
     expect(editor.decorationsOf("/work/src/a.rs")).toHaveLength(2);
@@ -173,7 +168,7 @@ describe("an extension's editor on the page", () => {
     expect(
       editor.hoversAt("/work/src/a.rs", { lineNumber: 2, column: 1 }),
     ).toEqual([]);
-    editor.setDecorations("me/one", "ns", "/work/src/a.rs", []);
+    editor.setDecorations(anExtension("me/one"), "ns", "/work/src/a.rs", []);
     expect(editor.decorationsOf("/work/src/a.rs")).toEqual([
       { range, role: "removed", after: "gone" },
     ]);
@@ -181,10 +176,10 @@ describe("an extension's editor on the page", () => {
 
   it("joins an extension's diagnostics with the servers', two extensions' same source apart", () => {
     const { editor, diagnostics } = world();
-    editor.setDiagnostics("me/one", "lint", "/work/src/a.rs", [
+    editor.setDiagnostics(anExtension("me/one"), "lint", "/work/src/a.rs", [
       { range, severity: "warning", message: "one" },
     ]);
-    editor.setDiagnostics("me/two", "lint", "/work/src/a.rs", [
+    editor.setDiagnostics(anExtension("me/two"), "lint", "/work/src/a.rs", [
       { range, severity: "error", message: "two" },
     ]);
     expect(
@@ -202,19 +197,7 @@ describe("an extension's editor on the page", () => {
       follow: true,
     });
     const shown = { buffer: listNamed(w.session, "Logs") };
-    expect(w.sent).toEqual([
-      [
-        "split",
-        "down",
-        "--of",
-        "editor:1",
-        "--kind",
-        "editor",
-        "--buffer",
-        String(shown.buffer),
-        "--focus",
-      ],
-    ]);
+    expect(w.sent).toEqual([splitWords("down", shown.buffer)]);
     const entry = w.session.buffers.get(shown.buffer);
     expect(entry?.list).toMatchObject({
       title: "Logs",

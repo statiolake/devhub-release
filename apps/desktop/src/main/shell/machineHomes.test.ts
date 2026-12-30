@@ -1,4 +1,4 @@
-/** Where home is on each machine (`machineHomes.ts`), over machines that answer when the test says. */
+/** Machines here answer when the test says. */
 
 import type { MachineId } from "../../model/machineId.js";
 import { homedir } from "node:os";
@@ -41,7 +41,7 @@ describe("a machine's home", () => {
 			known.homeOf(workspaceLocation({ kind: "local", path: "/projects/app" })),
 		).toBe(homedir());
 		expect(known.homeOf(THERE)).toBeUndefined();
-		// Asked once, however many rows are drawn meanwhile.
+		// Drawn again meanwhile.
 		expect(known.homeOf(THERE)).toBeUndefined();
 		await vi.waitFor(() => {
 			expect(learned).toHaveBeenCalledTimes(1);

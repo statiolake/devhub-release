@@ -1,9 +1,7 @@
 /**
- * Case operators (`:help case`): `gu` `gU` `g~` `g?` with their doubled
- * forms (`guu`, `gUU`, `g~~`, `g??`, and `gugu` etc., which the grammar
- * makes of an operator's own keys), `~` (`:help ~`), and `editor.tilde_operator`. Two
- * entries share `~`: the action while `editor.tilde_operator` is off, the operator while
- * it is on. In visual mode `~` is `g~` either way.
+ * Case operators (`:help case`). Two entries share `~`: the action while
+ * `editor.tilde_operator` is off, the operator while it is on; in visual mode
+ * `~` is `g~` either way.
  */
 
 import { rangeInLine } from "../../../model/rangeInLine";
@@ -23,26 +21,23 @@ import {
   toggleCase,
   upperOf,
 } from "../text";
-import { comparePos } from "../types";
+import { roomAt } from "../cursors";
 import { targetSpans } from "../targets";
 
-/** The ranges of one target, each within a single line. */
-
-function convertTarget(
+function convertTargets(
   ctx: ChangeContext,
-  target: OperatorTarget,
+  targets: readonly OperatorTarget[],
   fn: (s: string) => string,
 ): void {
-  for (const range of targetSpans(ctx, target)) {
+  for (const range of targetSpans(ctx, targets)) {
     if (range.startColumn >= range.endColumn) continue;
-    const text = ctx.buffer
-      .getLineContent(range.startLineNumber)
-      .slice(range.startColumn - 1, range.endColumn - 1);
+    const text = ctx.buffer.getValueInRange(range);
     const out = fn(text);
     if (out !== text) ctx.edit(range, out);
   }
   // Its column as it was: the edits replace the text it is in.
-  ctx.placeCursor(target.cursor, () => target.start);
+  for (const target of targets)
+    ctx.placeCursor(target.cursor, () => target.start);
 }
 
 function caseOperator(
@@ -56,7 +51,7 @@ function caseOperator(
     keys,
     ...extra,
     run(ctx, targets) {
-      for (const target of targets) convertTarget(ctx, target, fn);
+      convertTargets(ctx, targets, fn);
       ctx.markChanged(targets);
     },
   });
@@ -76,13 +71,11 @@ export const toggleCaseOperator = caseOperator(
 );
 export const rot13Operator = caseOperator("rot13", ["g?"], rot13);
 
-/** `~` with `editor.tilde_operator` on: `g~` under its other key (`~~` is the line). */
 export const tildeOperator = caseOperator("tildeOperator", ["~"], toggleCase, {
   when: { option: tildeop, is: true },
   modes: ["normal"],
 });
 
-/** `~` with `editor.tilde_operator` off: switch the case of `count` characters and move past them. */
 export const tildeAction = defineAction({
   id: "tilde",
   title: "文字の大文字と小文字を入れ替える",
@@ -91,21 +84,19 @@ export const tildeAction = defineAction({
   when: { option: tildeop, is: false },
   repeatable: true,
   run(ctx, count) {
-    const cursors = ctx.cursors.cursors;
-    // Cursors sharing a line must not make overlapping edits: each stops where the next starts.
-    const order = cursors
-      .map((c, index) => ({ c, index }))
-      .sort((a, b) => comparePos(a.c.head, b.c.head));
-    order.forEach(({ c, index }, i) => {
-      const { lineNumber, column } = c.head;
+    const { cursors } = ctx.cursors;
+    // On an empty line there is nothing to do: a macro stops there.
+    if (
+      cursors.every((c) => ctx.buffer.getLineContent(c.head.lineNumber) === "")
+    )
+      ctx.fail();
+    cursors.forEach(({ head }, index) => {
+      const { lineNumber, column } = head;
       const text = ctx.buffer.getLineContent(lineNumber);
+      const room = roomAt(ctx.buffer, ctx.cursors, index).end - 1;
       let end = column - 1;
-      for (let n = 0; n < count && end < text.length; n++)
+      for (let n = 0; n < count && end < room; n++)
         end = nextGrapheme(text, end);
-      const next = order[i + 1];
-      if (next !== undefined && next.c.head.lineNumber === lineNumber) {
-        end = Math.min(end, next.c.head.column - 1);
-      }
       if (end <= column - 1) return;
       const old = text.slice(column - 1, end);
       const out = toggleCase(old);
@@ -117,7 +108,6 @@ export const tildeAction = defineAction({
   },
 });
 
-/** `~` in visual mode: `g~` on the selection, whatever `editor.tilde_operator` says. */
 export const tildeVisual = defineAlias({
   id: "tildeVisual",
   title: "選択範囲の大文字と小文字を入れ替える",

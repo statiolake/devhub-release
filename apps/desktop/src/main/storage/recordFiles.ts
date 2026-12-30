@@ -1,10 +1,9 @@
 /**
- * The names of the files DevHub keeps for itself, each once: its owner's
- * store opens it by this, and `docs/state-files.md`, which says when each is
- * written and why, is held to them (`model/docs.test.ts`). The Orchestrator's
- * tasks (`TASKS_FILE`), their archive (`ARCHIVE_FILE`), the tmux server's
- * owner (`OWNER_FILE`) and what the person has not sent, which only its keeper
- * may name (`drafts.ts`), are named by what reads them.
+ * The names of the files DevHub keeps for itself, each once
+ * (`docs/state-files.md`, "Which file is written when"). The Orchestrator's
+ * tasks (`TASKS_FILE`), their archive (`ARCHIVE_FILE`), the tmux server's owner
+ * (`OWNER_FILE`) and what the person has not sent, which only its keeper may
+ * name (`drafts.ts`), are named by what reads them.
  */
 
 /** In `devhub/` of the user data folder. */
@@ -32,6 +31,8 @@ export const STATE_FILES = {
 export const STATE_FOLDERS = {
 	extensionStorage: "extensions/storage",
 	groupLogs: "groups",
+	agentPictures: "agent-pictures",
+	temporary: "temporary",
 	secrets: "secrets",
 	languageServers: "language-servers",
 	whisper: "whisper",

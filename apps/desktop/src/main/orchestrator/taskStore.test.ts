@@ -1,16 +1,23 @@
-import { aNode } from "../../model/ids.testKit.js";
+import type { Escalation } from "../../model/escalations.js";
+import { storedFile } from "../../model/tasksStorage/stored.testKit.js";
+import {
+	aNode,
+	aNumberedAgentId,
+	aTaskNumber,
+	aTroubleId,
+	aTroubleNumber,
+	anEscalationNumber,
+} from "../../model/ids.testKit.js";
+import type { AgentId, TaskId } from "../../model/ids.js";
+import { bindAgent, succeedAgent } from "../../model/taskAgents.js";
+import { made } from "../../model/tasks.testKit.js";
+import type { Trouble } from "../../model/troubles.js";
 import { linkId } from "../../model/github.js";
 import { taskCondition, conditionOn } from "../../model/condition.js";
 import type { Row } from "../../model/row.js";
 import { requestId } from "../../model/conversation.js";
-import { DEVHUB_SUBJECT } from "../../model/subject.js";
+import { DEVHUB_SUBJECT, taskSubject } from "../../model/subject.js";
 import { itemAt } from "../../model/github.testKit.js";
-import {
-	escalationId,
-	type TaskIdOrNone,
-	type EscalationId,
-	taskId,
-} from "../../model/orchestrationIds.js";
 import {
 	appendFileSync,
 	existsSync,
@@ -24,13 +31,53 @@ import { describe, expect, it } from "vitest";
 import { writeFileAtomic } from "../../model/atomicFile.js";
 import { keepAside } from "../storage/jsonFile.js";
 import { TaskStore } from "./taskStore.js";
-import { TASKS_FILE } from "../../model/tasksFile.js";
+import { EMPTY_TASKS, TASKS_FILE } from "../../model/tasksFile.js";
+import { tasksJson } from "../../model/tasksStorage/current/file.js";
 import type { TaskStoreIo } from "./tasksOnDisk.js";
-import { taskRef, nodeText } from "../../model/plan.js";
+import { taskRef, type PlanEdge } from "../../model/plan.js";
 import { CLOSED_ESCALATIONS_KEPT } from "../../model/escalationRules.js";
-import { folder, reloaded } from "./taskStore.testKit.js";
+import { folder, reloaded, idsIn, nodeIn } from "./taskStore.testKit.js";
 
 describe("the task store on disk", () => {
+	it("reads what names an agent by an id it had as naming the agent it is now", () => {
+		const dir = folder();
+		const [WAS, NOW] = [aNumberedAgentId(1), aNumberedAgentId(2)];
+		const agent = (agentId: AgentId) => ({ agentId, name: "Sora" });
+		const task = succeedAgent(
+			bindAgent(made(), agent(WAS), 1),
+			WAS,
+			agent(NOW),
+			2,
+		);
+		const trouble: Trouble = {
+			id: aTroubleId(1),
+			number: aTroubleNumber(1),
+			taskId: task.id,
+			origin: "member",
+			blocking: false,
+			title: "t",
+			markdown: "m",
+			at: 1,
+			raisedBy: WAS,
+		};
+		writeFileSync(
+			join(dir, TASKS_FILE),
+			JSON.stringify(
+				tasksJson({
+					...EMPTY_TASKS,
+					nextNumbers: {
+						...EMPTY_TASKS.nextNumbers,
+						task: aTaskNumber(9),
+						trouble: aTroubleNumber(9),
+					},
+					tasks: [task],
+					troubles: [trouble],
+				}),
+			),
+		);
+		expect(TaskStore.load(dir).store.file.troubles[0]?.raisedBy).toBe(NOW);
+	});
+
 	it("keeps the copy of an old file beside one kept earlier, never over it, and says which", () => {
 		const dir = folder();
 		const path = join(dir, TASKS_FILE);
@@ -53,28 +100,26 @@ describe("the task store on disk", () => {
 	});
 
 	it("deletes a stored lane gate (lane-left:) once (version 5 to 6), and says so", () => {
-		const dir = folder();
-		const { store } = TaskStore.load(dir);
-		const task = store.createTask({ title: "A" }, 1);
-		store.flush();
-		const file = JSON.parse(
-			readFileSync(join(dir, "orchestrator-tasks.json"), "utf8"),
-		) as Record<string, unknown>;
-		file["gates"] = [
-			{
-				id: 1,
-				conditions: [
-					{ kind: "lane-left", item: "https://github.com/acme/app/issues/1" },
-				],
-				by: { kind: "party", name: "human" },
-				createdAt: 1,
-			},
-		];
-		file["edges"] = [{ from: "g1", to: `t${String(task.id)}` }];
-		file["nextGate"] = 2;
 		// A lane gate is version 5's: version 6 has none.
-		file["version"] = 5;
-		writeFileSync(join(dir, "orchestrator-tasks.json"), JSON.stringify(file));
+		const dir = folder({
+			[TASKS_FILE]: storedFile(5, {
+				nextGate: 2,
+				gates: [
+					{
+						id: 1,
+						conditions: [
+							{
+								kind: "lane-left",
+								item: "https://github.com/acme/app/issues/1",
+							},
+						],
+						by: { kind: "party", name: "human" },
+						createdAt: 1,
+					},
+				],
+				edges: [{ from: "g1", to: "t1" }],
+			}),
+		});
 		const loaded = TaskStore.load(dir);
 		expect(loaded.migrated?.join(" ")).toMatch(
 			/gate=1 \(lane-left:\) deleted\./u,
@@ -96,13 +141,13 @@ describe("the task store on disk", () => {
 		const dropped = store.createTask({ title: "B" }, 1);
 		const open = store.createTask({ title: "C" }, 1);
 		const row = (
-			id: number,
+			id: TaskId,
 			kind: "ci_failing" | "no_progress",
 			told: number,
 		): Row => ({
 			...(kind === "ci_failing"
-				? taskCondition(kind, taskId(id), { card: linkId("c") })
-				: taskCondition(kind, taskId(id), "m")),
+				? taskCondition(kind, id, { card: linkId("c") })
+				: taskCondition(kind, id, "m")),
 			text: "t",
 			at: 1,
 			...(told === 0
@@ -130,14 +175,14 @@ describe("the task store on disk", () => {
 	it("says a stored row of the ledger that does not read, and writes the file without it", () => {
 		const dir = folder();
 		const { store } = TaskStore.load(dir);
-		store.createTask({ title: "A" }, 1);
+		const task = store.createTask({ title: "A" }, 1);
 		store.flush();
 		const file = JSON.parse(
 			readFileSync(join(dir, "orchestrator-tasks.json"), "utf8"),
 		) as Record<string, unknown>;
 		file["standings"] = [
 			{
-				subject: "task 1",
+				subject: `task ${task.id}`,
 				kind: "mystery",
 				marks: "m",
 				text: "t",
@@ -148,27 +193,21 @@ describe("the task store on disk", () => {
 		writeFileSync(join(dir, "orchestrator-tasks.json"), JSON.stringify(file));
 		const loaded = TaskStore.load(dir);
 		expect(loaded.migrated?.join(" ")).toContain(
-			'a stored row of the ledger does not read and was left out: {"subject":"task 1","kind":"mystery"',
+			`a stored row of the ledger does not read and was left out: {"subject":"task ${task.id}","kind":"mystery"`,
 		);
 		expect(loaded.store.rows()).toEqual([]);
 		expect(TaskStore.load(dir).migrated).toBeUndefined();
 	});
 
-	it("drops what only a conversion wrote from a file of this version, saying so, with the file as read copied aside", () => {
+	it("drops what only a conversion wrote from a file of version 11, saying so, with the file as read copied aside", () => {
 		const dir = folder();
-		const { store } = TaskStore.load(dir);
-		store.createTask({ title: "A" }, 1);
-		store.flush();
 		const path = join(dir, "orchestrator-tasks.json");
-		const file = JSON.parse(readFileSync(path, "utf8")) as Record<
-			string,
-			unknown
-		>;
-		const before = JSON.stringify({ ...file, linkChecks: [] });
+		const before = JSON.stringify(storedFile(11, { linkChecks: [] }));
 		writeFileSync(path, before);
 		const loaded = TaskStore.load(dir);
 		expect(loaded.migrated).toEqual([
 			"an empty list of link checks (linkChecks) was dropped: nothing waits on GitHub apart from the pull-request sync.",
+			expect.stringContaining("converted to version 12"),
 			`the tasks file as it was is kept as ${path}.v11.migrated.`,
 		]);
 		expect(readFileSync(`${path}.v11.migrated`, "utf8")).toBe(before);
@@ -207,7 +246,7 @@ describe("the task store on disk", () => {
 							},
 							{
 								kind: "question",
-								marks: "member_question agent=a request=r",
+								marks: `member_question agent=${aNumberedAgentId(1)} request=r`,
 								text: "質問",
 								at: 3,
 								turns: 1,
@@ -243,21 +282,21 @@ describe("the task store on disk", () => {
 		});
 		const { store, refused, migrated } = TaskStore.load(dir);
 		expect(refused).toBeUndefined();
-		expect(migrated?.join(" ")).toContain("version 11");
+		expect(migrated?.join(" ")).toContain("version 12");
 		expect(migrated?.join(" ")).toContain(
-			'a stored row of the ledger does not read and was left out: {"subject":"task 1","text":"鍵がない"',
+			`a stored row of the ledger does not read and was left out: {"subject":"task ${idsIn(store).task(1)}","text":"鍵がない"`,
 		);
 		expect(migrated?.join(" ")).toContain(
-			'a stored row of the ledger does not read and was left out: {"subject":"task 1","kind":"mystery"',
+			`a stored row of the ledger does not read and was left out: {"subject":"task ${idsIn(store).task(1)}","kind":"mystery"`,
 		);
 		// Version 9: stalled is no_progress, read again (dropped); what was
 		// said is its first responder's rung, told; the turn-end workflow
 		// check is gone (dropped).
 		expect(store.rows()).toEqual([
 			{
-				subject: { kind: "task", id: 1 },
+				subject: taskSubject(idsIn(store).task(1)),
 				kind: "question",
-				marks: { agentId: "a", request: "r" },
+				marks: { agentId: aNumberedAgentId(1), request: "r" },
 				text: "質問",
 				at: 3,
 				// Answered by the person (version 6's `answered`): version 7
@@ -265,7 +304,7 @@ describe("the task store on disk", () => {
 				// count starts again.
 			},
 			{
-				subject: { kind: "task", id: 1 },
+				subject: taskSubject(idsIn(store).task(1)),
 				kind: "review_comments",
 				marks: "acme/app#9",
 				text: "未解決 3",
@@ -280,8 +319,8 @@ describe("the task store on disk", () => {
 		expect(migrated?.join(" ")).toContain(
 			"a workflow_check row (task 1 acme/app#1) was dropped",
 		);
-		expect(store.task(taskId(1))).not.toHaveProperty("notices");
-		expect(store.task(taskId(1))).not.toHaveProperty("events");
+		expect(store.taskCalled(aTaskNumber(1))).not.toHaveProperty("notices");
+		expect(store.taskCalled(aTaskNumber(1))).not.toHaveProperty("events");
 		expect(existsSync(join(dir, `${TASKS_FILE}.v2.migrated`))).toBe(true);
 		const again = TaskStore.load(dir);
 		expect(again.migrated).toBeUndefined();
@@ -325,11 +364,11 @@ describe("the task store on disk", () => {
 					trouble(11, {
 						kind: "permission",
 						title: "権限の確認: W",
-						prompt: { agentId: "w1", requestId: "r1" },
+						prompt: { agentId: aNumberedAgentId(1), requestId: "r1" },
 					}),
 					trouble(12, {
 						kind: "member_question",
-						prompt: { agentId: "w1", requestId: "q1" },
+						prompt: { agentId: aNumberedAgentId(1), requestId: "q1" },
 					}),
 					trouble(13, { subject: "x", withdrawn: { at: 3 } }),
 				],
@@ -367,7 +406,7 @@ describe("the task store on disk", () => {
 		});
 		const { store, refused, migrated } = TaskStore.load(dir);
 		expect(refused).toBeUndefined();
-		expect(migrated?.join(" ")).toContain("converted to version 11");
+		expect(migrated?.join(" ")).toContain("converted to version 12");
 		// Version 7: one store. The member's report keeps the task, under its
 		// number; what DevHub had on the board about the task (a notice
 		// turned to the person, a card it could not read, a CLI's permission
@@ -376,55 +415,59 @@ describe("the task store on disk", () => {
 		// task are an escalation of their own. No usable profile is the
 		// fork pool's to say again; the closed one goes. Version 8: each
 		// open one about no task is on a tracking task of its own.
-		// Version 9: DevHub's bugs (!6, !8) are troubles, separate on
-		// their tracking tasks; the unread cards (!7) are DevHub's own
-		// failure on the アプリ内通知 now, read again: dropped (its tracking
-		// task, empty, closes on the first pass, `#closeTracking`).
-		expect(store.escalations().map((one) => one.id)).toEqual([10, 11, 12]);
-		const by = new Map(store.escalations().map((one) => [one.id, one]));
-		const tracking = (taskId: TaskIdOrNone) =>
-			taskId !== 0 && store.task(taskId)?.tracking === true
-				? taskId
-				: undefined;
-		expect(store.task(taskId(3))?.title).toBe(
+		// Version 9: !6 and !8 are troubles on their tracking tasks; !7 is
+		// dropped, its tracking task closed on the first pass
+		// (`TaskEndings.closeTracking`).
+		expect(store.escalations().map((one) => one.number)).toEqual([10, 11, 12]);
+		const by = new Map(store.escalations().map((one) => [one.number, one]));
+		const tracking = (taskId: TaskId | undefined) => {
+			const task = taskId === undefined ? undefined : store.task(taskId);
+			return task?.tracking === true ? task.number : undefined;
+		};
+		expect(store.taskCalled(aTaskNumber(3)).title).toBe(
 			"タスクがリンクする 1 枚のカードを GitHub から読めていない を追跡",
 		);
 		expect(migrated?.join(" ")).toContain(
 			"!7 「タスクがリンクする 1 枚のカードを GitHub から読めていない」 (github_unread) was dropped: an unread card is an in-app notice now",
 		);
-		expect(by.get(escalationId(10))).toMatchObject({
-			taskId: 1,
+		expect(by.get(anEscalationNumber(10))).toMatchObject({
+			taskId: idsIn(store).task(1),
 			origin: "member",
 			kind: "question",
 		});
-		expect(by.get(escalationId(10))).not.toHaveProperty("condition");
+		expect(by.get(anEscalationNumber(10))).not.toHaveProperty("condition");
 		expect(
 			[11, 12].map((id) => [
-				tracking(by.get(escalationId(id))!.taskId),
-				by.get(escalationId(id))?.condition,
+				tracking(by.get(anEscalationNumber(id))!.taskId),
+				by.get(anEscalationNumber(id))?.condition,
 			]),
 		).toEqual([
 			[
 				5,
 				{
-					subject: { kind: "task", id: 1 },
+					subject: taskSubject(idsIn(store).task(1)),
 					kind: "permission",
-					marks: { agentId: "w1", request: "r1" },
+					marks: { agentId: aNumberedAgentId(1), request: "r1" },
 				},
 			],
 			[
 				6,
 				{
-					subject: { kind: "task", id: 1 },
+					subject: taskSubject(idsIn(store).task(1)),
 					kind: "question",
-					marks: { agentId: "w1", request: "q1" },
+					marks: { agentId: aNumberedAgentId(1), request: "q1" },
 				},
 			],
 		]);
 		expect(
 			store
 				.troubles()
-				.map((one) => [one.id, tracking(one.taskId), one.blocking, one.origin]),
+				.map((one) => [
+					one.number,
+					tracking(one.taskId),
+					one.blocking,
+					one.origin,
+				]),
 		).toEqual([
 			[1, 2, false, "devhub"],
 			[2, 4, false, "devhub"],
@@ -440,16 +483,16 @@ describe("the task store on disk", () => {
 		// first responder's rung.
 		expect(store.rows()).toEqual([
 			{
-				subject: { kind: "task", id: 1 },
+				subject: taskSubject(idsIn(store).task(1)),
 				kind: "question",
-				marks: { agentId: "w1", request: "q1" },
+				marks: { agentId: aNumberedAgentId(1), request: "q1" },
 				text: "W が質問して待っている",
 				at: 2,
 				rungs: [{ to: "leader", at: 2, text: "W が質問して待っている" }],
 			},
 		]);
 		// The board's count goes on from where it was.
-		expect(store.nextEscalationId).toBe(14);
+		expect(store.nextNumbers.escalation).toBe(14);
 		expect(existsSync(join(dir, `${TASKS_FILE}.v3.migrated`))).toBe(true);
 		const again = TaskStore.load(dir);
 		expect(again.migrated).toBeUndefined();
@@ -497,7 +540,7 @@ describe("the task store on disk", () => {
 			}),
 		);
 		const { store, migrated } = TaskStore.load(dir, undefined, 50);
-		expect(migrated?.join(" ")).toContain("converted to version 11");
+		expect(migrated?.join(" ")).toContain("converted to version 12");
 		expect(store.file).not.toHaveProperty("gateNotices");
 		expect(store.file).not.toHaveProperty("linkNotices");
 		// Version 9: stalled is no_progress, read again (dropped); a row
@@ -530,7 +573,7 @@ describe("the task store on disk", () => {
 	it("numbers DevHub's escalations in the one number space, and keeps their numbers", () => {
 		const dir = folder();
 		const { store } = TaskStore.load(dir);
-		const first = store.nextEscalationId;
+		const first = anEscalationNumber(store.nextNumbers.escalation);
 		const raise = (marks: string) =>
 			store.raiseByDevhub(
 				{
@@ -546,19 +589,19 @@ describe("the task store on disk", () => {
 			);
 		const unread = raise("cards");
 		expect(unread.kind).toBe("raised");
-		expect(unread.escalation.id).toBe(first);
+		expect(unread.escalation.number).toBe(first);
 		// The same condition stands: nothing new, no number taken.
 		expect(raise("cards").kind).toBe("stands");
-		expect(store.nextEscalationId).toBe(first + 1);
-		expect(raise("other").escalation.id).toBe(first + 1);
+		expect(store.nextNumbers.escalation).toBe(first + 1);
+		expect(raise("other").escalation.number).toBe(first + 1);
 		store.flush();
 		const again = TaskStore.load(dir).store;
-		expect(again.escalation(first)?.condition).toEqual({
+		expect(again.escalationCalled(first).condition).toEqual({
 			subject: { kind: "devhub" },
 			kind: "question_untasked",
 			marks: "cards",
 		});
-		expect(again.nextEscalationId).toBe(first + 2);
+		expect(again.nextNumbers.escalation).toBe(first + 2);
 	});
 
 	it("starts empty with nothing there, and keeps every change", () => {
@@ -577,12 +620,12 @@ describe("the task store on disk", () => {
 			},
 			2,
 		);
-		// Written once the burst is over (`TASKS_WRITE_DELAY_MS`), or now.
+		// The burst over.
 		store.flush();
 		const again = TaskStore.load(dir).store;
 		expect(again.tasks().map((one) => one.title)).toEqual(["A"]);
 		expect(again.escalations()).toHaveLength(1);
-		expect(again.nextEscalationId).toBe(2);
+		expect(again.nextNumbers.escalation).toBe(2);
 	});
 
 	it("converts the files from before tasks once, and moves them aside", () => {
@@ -617,8 +660,8 @@ describe("the task store on disk", () => {
 		expect(migrated).toContain(
 			`${join(dir, "orchestrator-memos.json")} was not read (nothing reads it now) and was moved aside as ${join(dir, "orchestrator-memos.json.migrated")}.`,
 		);
-		expect(store.task(taskId(1))).toMatchObject({ title: "移行" });
-		expect(store.task(taskId(1))).not.toHaveProperty("memo");
+		expect(store.taskCalled(aTaskNumber(1))).toMatchObject({ title: "移行" });
+		expect(store.taskCalled(aTaskNumber(1))).not.toHaveProperty("memo");
 		expect(readdirSync(dir).toSorted()).toEqual([
 			"escalations.json.migrated",
 			"orchestrator-kept.json.migrated",
@@ -697,7 +740,7 @@ describe("the task store on disk", () => {
 			expect(refused?.detail).toContain("次の起動で、もう一度書き込みます");
 			// What the conversion did is said all the same; the copy aside
 			// is said as what precedes the write, not as done.
-			expect(migrated?.join(" ")).toContain("version 11");
+			expect(migrated?.join(" ")).toContain("version 12");
 			expect(migrated?.join(" ")).toContain(
 				"before the converted one is written",
 			);
@@ -705,28 +748,28 @@ describe("the task store on disk", () => {
 			// The session runs on what was read, a done task's rows gone.
 			expect(store.rows()).toEqual([
 				expect.objectContaining({
-					subject: { kind: "task", id: 1 },
+					subject: taskSubject(idsIn(store).task(1)),
 					kind: "ci_failing",
 				}),
 			]);
-			expect(store.tasks().map((one) => one.id)).toEqual([1]);
+			expect(store.tasks().map((one) => one.number)).toEqual([1]);
 			// Nothing changes, nothing is written: quitting leaves the old file.
 			store.flush();
 			expect(readFileSync(path, "utf8")).toBe(before);
 			// The next change is written, the old file copied aside first,
 			// whichever write had failed.
 			broken = false;
-			store.setPinned(taskId(1), true);
+			store.setPinned(idsIn(store).task(1), true);
 			store.flush();
 			expect(readFileSync(aside, "utf8")).toBe(before);
-			expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(11);
+			expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(12);
 			writeFileSync(path, before);
 		}
 		rmSync(aside, { force: true });
 		const next = TaskStore.load(dir);
 		expect(next.refused).toBeUndefined();
-		expect(next.migrated?.join(" ")).toContain("version 11");
-		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(11);
+		expect(next.migrated?.join(" ")).toContain("version 12");
+		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(12);
 		expect(readFileSync(aside, "utf8")).toBe(before);
 	});
 
@@ -747,7 +790,6 @@ describe("the task store on disk", () => {
 		expect(readFileSync(join(dir, `${TASKS_FILE}.corrupt`), "utf8")).toBe(
 			"{ not json",
 		);
-		// One that is only not there yet has lost nothing.
 		expect(TaskStore.load(folder({})).store.lost).toBe(false);
 	});
 
@@ -803,14 +845,13 @@ describe("the task store on disk", () => {
 		);
 		const { store, migrated } = TaskStore.load(dir, undefined, 10);
 		expect(migrated?.join(" ")).toMatch(
-			/converted to version 11: the plan and the ledger: no stored status, 1 gates and 2 edges/u,
+			/converted to version 12: the plan and the ledger: no stored status, 1 gates and 2 edges/u,
 		);
 		expect(existsSync(`${path}.v1.migrated`)).toBe(true);
-		// Version 9: stalled is no_progress, read again (dropped, said once);
-		// what was said is its member's rung, told.
+		// Version 9: `stalled` is dropped; what was said is its member's rung.
 		expect(store.rows()).toEqual([
 			{
-				subject: { kind: "task", id: 1 },
+				subject: taskSubject(idsIn(store).task(1)),
 				kind: "conflict",
 				marks: "acme/app#5",
 				text: "衝突",
@@ -824,12 +865,11 @@ describe("the task store on disk", () => {
 		expect(migrated?.join(" ")).toContain(
 			"a stalled row (task 1 f) was dropped",
 		);
-		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(11);
+		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(12);
 		expect(store.file.edges).toEqual([
-			{ from: aNode("t1"), to: aNode("t2") },
-			{ from: aNode("g1"), to: aNode("t2") },
+			{ from: nodeIn(store)("t1"), to: nodeIn(store)("t2") },
+			{ from: nodeIn(store)("g1"), to: nodeIn(store)("t2") },
 		]);
-		// Read again: as it is, nothing converted twice.
 		expect(TaskStore.load(dir).migrated).toBeUndefined();
 	});
 
@@ -837,14 +877,20 @@ describe("the task store on disk", () => {
 		const store = TaskStore.inMemory();
 		store.createTask({ title: "A" }, 1);
 		const b = store.createTask(
-			{ title: "B", after: [aNode("t1")], deadline: 10 * 3_600_000 },
+			{ title: "B", after: [nodeIn(store)("t1")], deadline: 10 * 3_600_000 },
 			2,
 		);
-		expect(store.file.edges).toEqual([{ from: aNode("t1"), to: aNode("t2") }]);
+		expect(store.file.edges).toEqual([
+			{ from: nodeIn(store)("t1"), to: nodeIn(store)("t2") },
+		]);
 		expect(b.deadline).toMatchObject({ setAt: 2, weight0: 4 * 3_600_000 });
 		expect(() =>
 			store.createTask(
-				{ title: "C", after: [aNode("t2")], before: [aNode("t1")] },
+				{
+					title: "C",
+					after: [nodeIn(store)("t2")],
+					before: [nodeIn(store)("t1")],
+				},
 				3,
 			),
 		).toThrow(/循環になります/u);
@@ -877,21 +923,21 @@ describe("the closed escalations kept: the last CLOSED_KEPT", () => {
 				n,
 			).escalation;
 		const standing = raise(0);
-		const closed: EscalationId[] = [];
+		const closed: Escalation[] = [];
 		for (let n = 1; n <= CLOSED_ESCALATIONS_KEPT + 2; n += 1) {
 			const one = raise(n);
 			store.withdraw(one.id, "済んだ", 1_000 + n);
-			closed.push(one.id);
+			closed.push(one);
 		}
 		const ids = store.escalations().map((one) => one.id);
 		expect(ids).toContain(standing.id);
-		expect(ids).not.toContain(closed[0]);
-		expect(ids).not.toContain(closed[1]);
-		for (const id of closed.slice(2)) expect(ids).toContain(id);
+		expect(ids).not.toContain(closed[0]!.id);
+		expect(ids).not.toContain(closed[1]!.id);
+		for (const { id } of closed.slice(2)) expect(ids).toContain(id);
 		// What left is in the archive: asked for, it is what it was.
-		expect(() => store.requireEscalation(closed[0]!)).toThrow(
+		expect(() => store.requireEscalation(closed[0]!.id)).toThrow(
 			new RegExp(
-				`^!${String(closed[0])} 「不具合 1」 \\(%\\d+\\): .+ に withdrawn で閉じました。閉じたものは読むだけで、何も変えていません`,
+				`^!${String(closed[0]!.number)}「不具合 1」 \\(%\\d+\\): .+ に withdrawn で閉じました。閉じたものは読むだけで、何も変えていません`,
 				"u",
 			),
 		);
@@ -973,7 +1019,7 @@ describe("one open task per item", () => {
 			expect(() =>
 				store.createTask({ title: "B", issue: itemAt(link) }, 2),
 			).toThrow(
-				new RegExp(`はもう %${String(first.id)} 「A」 のものです`, "u"),
+				new RegExp(`はもう %${String(first.number)}「A」 のものです`, "u"),
 			);
 		expect(store.tasks()).toHaveLength(1);
 		// Another Issue, or no Issue, is no duplicate.
@@ -1003,14 +1049,10 @@ describe("the graph edited as one change", () => {
 		const c = store.createTask({ title: "C" }, 1);
 		store.addEdges([{ from: taskRef(a.id), to: taskRef(c.id) }], 2);
 		let told = 0;
-		const seen: string[][] = [];
+		const seen: (readonly PlanEdge[])[] = [];
 		store.onChange(() => {
 			told += 1;
-			seen.push(
-				store.file.edges.map(
-					(one) => `${nodeText(one.from)}>${nodeText(one.to)}`,
-				),
-			);
+			seen.push(store.file.edges);
 		});
 		store.editEdges(
 			{
@@ -1021,7 +1063,7 @@ describe("the graph edited as one change", () => {
 		);
 		// Never a moment with %3 after nothing.
 		expect(told).toBe(1);
-		expect(seen).toEqual([["t2>t3"]]);
+		expect(seen).toEqual([[{ from: taskRef(b.id), to: taskRef(c.id) }]]);
 	});
 
 	it("is refused whole on a cycle in the result, changing nothing", () => {
@@ -1048,7 +1090,9 @@ describe("the graph edited as one change", () => {
 			},
 			4,
 		);
-		expect(store.file.edges).toEqual([{ from: aNode("t2"), to: aNode("t1") }]);
+		expect(store.file.edges).toEqual([
+			{ from: nodeIn(store)("t2"), to: nodeIn(store)("t1") },
+		]);
 	});
 
 	it("refuses a task not there", () => {

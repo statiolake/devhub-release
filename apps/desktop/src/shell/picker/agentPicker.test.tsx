@@ -1,16 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * New Agent, and how the Agent it starts is shown.
- *
- * A row launches its profile; it does not choose between a terminal and a GUI,
- * which DevHub decides from the profile's kind.
- * No modifier turns it, and no row names it.
- *
- * Under the New rows, the earlier sessions that ran in the Workspace's folder:
- * filled in once the sheet is up, previewed, and launched the same way.
- */
-
 import { COMMAND_HELD } from "../../model/keyPress.testKit";
 import { aWorkspaceId, aSessionId } from "../../model/ids.testKit";
 import { sessionId, agentProfileId } from "../../model/ids";
@@ -25,13 +14,16 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-/** The platform's chord for the alternate choice: Command on the Mac, Control off it. */
 import type { PickerValue } from "./PickerContext";
 import { PickerContext } from "./PickerContext";
 import { agentCliMissing } from "../../model/runtimeMissing";
 import { AgentPicker } from "./AgentPicker";
 import { Refusal } from "../../model/refusal";
-import { aPickerValue, pastSessions } from "./pickerValue.testKit";
+import {
+  aPickerValue,
+  oneWorkspaceOpen,
+  pastSessions,
+} from "./pickerValue.testKit";
 import { optionNames } from "./options.testKit";
 import { deferred } from "../../model/waiting.testKit";
 
@@ -77,19 +69,7 @@ function mount(
   const dispatch = vi.fn().mockResolvedValue(undefined);
   const value = aPickerValue({
     dispatch,
-    state: {
-      status: "ready",
-      snapshot: {
-        workspaces: [
-          {
-            id: WORKSPACE,
-            location: { kind: "local" },
-            root: ROOT,
-            agents: [],
-          },
-        ],
-      },
-    },
+    state: oneWorkspaceOpen(WORKSPACE, ROOT),
     listAgentSessions,
     previewAgentSession,
     missingAgentClis: vi.fn().mockResolvedValue(missing),
@@ -119,7 +99,7 @@ describe("launching from New Agent", () => {
     const { dispatch } = mount();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
     expect(dispatch).toHaveBeenCalledWith({
-      type: "create_agent",
+      kind: "create_agent",
       workspaceId: WORKSPACE,
       profileId: "claude",
     });
@@ -144,7 +124,7 @@ describe("launching from New Agent", () => {
       ...COMMAND_HELD,
     });
     expect(dispatch).toHaveBeenCalledWith({
-      type: "create_agent",
+      kind: "create_agent",
       workspaceId: WORKSPACE,
       profileId: "codex",
     });
@@ -206,7 +186,6 @@ describe("earlier sessions in the Workspace's folder", () => {
       [PLACE, "codex"],
     ]);
     expect(row(/^新しいエージェント: Claude/u)).toBeInTheDocument();
-    // What more is coming is the picker's one wait, not a row to stand on.
     const waits = () =>
       document.querySelector(".picker-search > .mac-wait")?.textContent;
     expect(waits()).toBe("以前のセッションを読み込み中…");
@@ -294,7 +273,7 @@ describe("earlier sessions in the Workspace's folder", () => {
     });
     fireEvent.click(session, { metaKey: true });
     expect(dispatch).toHaveBeenCalledWith({
-      type: "create_agent",
+      kind: "create_agent",
       workspaceId: WORKSPACE,
       profileId: "codex",
       resume: "thread-1",

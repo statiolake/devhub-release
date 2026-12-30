@@ -1,23 +1,13 @@
 /**
- * `:set`, `:setglobal`, `:setlanguage`, `:setwindow`, `:setbuffer` in the Editor
- * (`model/settingCommands.ts`, `docs/editor.md` "Settings"): each line is
- * read by the command line's grammar against the signatures derived from
- * the settings (`readLine`), so `:set editor.tab_width 2` is the same line
- * here as on DevHub's command line; the Editor runs it because a buffer's
- * and a window's values are its own.
+ * `:set`, `:setglobal`, `:setlanguage`, `:setwindow`, `:setbuffer` in the
+ * Editor (`model/settingCommands.ts`, `docs/editor.md` "Settings"): each line
+ * is read by the command line's grammar against the signatures derived from the
+ * settings (`readLine`), so `:set editor.tab_width 2` is the same line here as
+ * on DevHub's command line; the Editor runs it because a buffer's and a
+ * window's values are its own.
  *
- * - `:set key value`: at the narrowest scope the setting admits (the
- *   buffer's or the window's, else the run-time global), and it says which.
- *   `:setlanguage` sets it for the current buffer's language.
- * - `:set key`: the value in effect and where it comes from; `:set` alone:
- *   a table of the settings whose value is not their default.
- * - `--unset` drops the value at that scope; `--persist` writes the
- *   setting's file (`settings.toml`, or `editor-settings.toml` for an
- *   extension's): its plain key, or with `:setlanguage` the language's
- *   section, waited for as any result is.
- *
- * There are no Vim option forms (`ts=4`, `noname`, `name!`, `name?`,
- * `+=`, `:setlocal`): `docs/editor.md` lists each old option's key.
+ * There are no Vim option forms (`ts=4`, `noname`, `+=`, `:setlocal`):
+ * `docs/editor.md` lists each old option's key.
  */
 
 import { uncoded } from "../../../../model/vimErrors";
@@ -43,7 +33,7 @@ import type { ExContext } from "../../context";
 import { DEADLINE_MS, askLater } from "../../pending";
 import { defineEx, type ExEntry } from "../../registry";
 
-/** The five commands' declarations over the settings this page has (DevHub's and the extensions'). */
+/** Over the settings this page has (DevHub's and the extensions'). */
 function declarations(ctx: ExContext): readonly CommandDeclaration[] {
   return settingCommands(ctx.options.list());
 }
@@ -63,11 +53,12 @@ function run(name: SettingCommand, ctx: ExContext, args: string): void {
     ctx.output(helpText(read.command), `:${name} --help`);
     return;
   }
-  const request = settingRequest(read.invocation);
-  if ("error" in request) {
-    ctx.error(uncoded(request.error));
+  const asked = settingRequest(read.invocation);
+  if (asked.kind === "refused") {
+    ctx.error(uncoded(asked.refusal));
     return;
   }
+  const request = asked.value;
   if (request.kind === "list") {
     const rows: string[] = [];
     for (const info of ctx.options.list()) {
@@ -91,7 +82,6 @@ function run(name: SettingCommand, ctx: ExContext, args: string): void {
   const value =
     request.kind === "set" ? (request.value as SettingValue) : undefined;
   if (request.persist) {
-    // `:set` writes the global value; `:setlanguage` the language's.
     const written = name === "setlanguage" ? "language" : "global";
     const file = settingFile(info.key);
     ctx.awaitResult(

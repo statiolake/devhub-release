@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { vim as harness, type Vim } from "../vim.testKit";
+import { span } from "../ranges.testKit";
 import type { OptionRef, StateRef } from "../context";
 import {
   allMatches,
@@ -13,7 +14,6 @@ import {
   type HighlightHost,
 } from "./highlight";
 
-/** The host a page would hand the highlights: the harness's buffer, view, options and state. */
 function host(v: Vim): HighlightHost {
   const services = v.services;
   if (!services) throw new Error("no services");
@@ -26,7 +26,7 @@ function host(v: Vim): HighlightHost {
   };
 }
 
-/** The host with the engine's state writable, as the page's is. */
+/** With the engine's state writable, as the page's is. */
 function hostWithSet(v: Vim): HighlightHost {
   const services = v.services;
   if (!services) throw new Error("no services");
@@ -37,13 +37,6 @@ function hostWithSet(v: Vim): HighlightHost {
     },
   };
 }
-
-const r = (l: number, c: number, el: number, ec: number) => ({
-  startLineNumber: l,
-  startColumn: c,
-  endLineNumber: el,
-  endColumn: ec,
-});
 
 describe("allMatches", () => {
   it("lists non-overlapping, non-empty matches across lines", () => {
@@ -69,7 +62,10 @@ describe("'hlsearch'", () => {
       options: { "editor.highlight_search": true },
     });
     v.keys("/foo<CR>");
-    expect(searchHighlights(host(v))).toEqual([r(1, 1, 1, 4), r(1, 9, 1, 12)]);
+    expect(searchHighlights(host(v))).toEqual([
+      span(1, 1, 1, 4),
+      span(1, 9, 1, 12),
+    ]);
     refreshHighlights(host(v));
     expect(v.view.highlights.get("search")).toHaveLength(2);
     const off = harness("|foo bar foo");
@@ -88,7 +84,7 @@ describe("'hlsearch'", () => {
     v.keys("/foo<CR>");
     expect(searchHighlights(host(v))).toHaveLength(2);
     v.keys("/Foo<CR>");
-    expect(searchHighlights(host(v))).toEqual([r(1, 1, 1, 4)]);
+    expect(searchHighlights(host(v))).toEqual([span(1, 1, 1, 4)]);
   });
 
   it("draws the matches on screen and a window's height around it, and again when a scroll leaves them", () => {
@@ -176,13 +172,13 @@ describe("'incsearch'", () => {
       lineNumber: 1,
       column: 1,
     });
-    expect(p?.current).toEqual(r(2, 5, 2, 8));
+    expect(p?.current).toEqual(span(2, 5, 2, 8));
     expect(p?.all).toHaveLength(2);
     const back = incsearchPreview(host(v), "bar", "?", {
       lineNumber: 1,
       column: 1,
     });
-    expect(back?.current).toEqual(r(2, 1, 2, 4));
+    expect(back?.current).toEqual(span(2, 1, 2, 4));
   });
 
   it("previews nothing for an empty, invalid or unmatched pattern", () => {
@@ -199,7 +195,7 @@ describe("'incsearch'", () => {
       lineNumber: 1,
       column: 1,
     });
-    expect(p?.current).toEqual(r(1, 3, 1, 6));
+    expect(p?.current).toEqual(span(1, 3, 1, 6));
   });
 
   it("showIncsearch draws it, endIncsearch drops it; 'noincsearch' draws nothing", () => {
@@ -211,7 +207,7 @@ describe("'incsearch'", () => {
       lineNumber: 2,
       column: 5,
     });
-    expect(v.view.highlights.get("incsearch")).toEqual([r(2, 5, 2, 8)]);
+    expect(v.view.highlights.get("incsearch")).toEqual([span(2, 5, 2, 8)]);
     expect(v.view.highlights.get("search")).toHaveLength(2);
     endIncsearch(host(v));
     expect(v.view.highlights.get("incsearch")).toEqual([]);
@@ -231,13 +227,13 @@ describe("'hlsearch' is drawn after every input", () => {
       options: { "editor.highlight_search": true },
     });
     v.keys("/foo<CR>");
-    expect(drawn(v)).toEqual([r(1, 1, 1, 4), r(1, 9, 1, 12)]);
+    expect(drawn(v)).toEqual([span(1, 1, 1, 4), span(1, 9, 1, 12)]);
     v.keys(":noh<CR>");
     expect(drawn(v)).toEqual([]);
     v.keys("n");
     expect(drawn(v)).toHaveLength(2);
     v.keys("0dw");
-    expect(drawn(v)).toEqual([r(1, 5, 1, 8)]);
+    expect(drawn(v)).toEqual([span(1, 5, 1, 8)]);
     v.keys("u");
     expect(drawn(v)).toHaveLength(2);
     v.keys("Afoo");

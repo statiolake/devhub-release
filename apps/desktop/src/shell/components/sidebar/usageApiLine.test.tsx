@@ -1,11 +1,6 @@
 // @vitest-environment jsdom
 
-/**
- * The API part of the Usage popup's Claude section: absent with api_switch
- * off, a bar with a percentage and a short supplement below the 7-day bar
- * otherwise, the button that registers a missing key, read at once rather
- * than "not read yet", and never a key anywhere.
- */
+/** The API part of the Usage popup's Claude section. */
 
 import { tooltipLinesOf } from "../../tooltip/lines.testKit";
 import "@testing-library/jest-dom/vitest";
@@ -70,13 +65,12 @@ function limits(api: ApiUsageLineWire | undefined): UsageLimitsWire {
   };
 }
 
-/** The popup's lines for this API part, as the Sidebar composes them. */
 function popupLines(api: ApiUsageLineWire | undefined): readonly TooltipLine[] {
   const { container, unmount } = render(
     <UsageLimits limits={limits(api)} now={NOW} />,
   );
   const lines = tooltipLinesOf(container.querySelector(".sidebar-usage")!);
-  // The Sidebar column itself carries no API line any more.
+  // Nothing of the API stands in the column itself.
   expect(container.textContent).not.toContain("API");
   unmount();
   return lines;
@@ -109,7 +103,6 @@ afterEach(() => {
   delete window.devhub;
 });
 
-/** Draw the popup with these lines, in the real tooltip box. */
 function popup(lines: readonly TooltipLine[]) {
   const view = render(
     <TooltipApp windowSize={{ width: 1440, height: 900 }} column={248} />,

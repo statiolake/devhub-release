@@ -1,8 +1,7 @@
 /**
- * The key that goes to the question that waits here (`focus_question`), in a
- * question's own words: 「⌘Q ↩ で答える」, where the page has one
- * (`KeysHere`). When it is seen is the question's: while the keyboard is elsewhere
- * in its pane.
+ * The key that goes to the question that waits here, where the page has one.
+ * When it is seen is the question's: while the keyboard is elsewhere in its
+ * pane.
  */
 
 import { displayKeys } from "../../../model/keyNotation";

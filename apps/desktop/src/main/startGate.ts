@@ -1,14 +1,8 @@
 /**
- * What is asked while DevHub starts and has to wait, kept in the order it came
- * and carried out in that order as soon as a step of the start opens it: what
- * the pages ask at their door (`pageIpc.ts`) and what the model asks of the
- * world (`AppController.perform`). What each step opens is said on the step
+ * What is asked while DevHub starts and has to wait
+ * (`docs/window-and-pages.md`, "What starts a program waits for the login
+ * shell"). What each step opens is said on the step
  * (`shell/bootstrapShell.ts`), and nowhere else.
- *
- * So nothing behind either has to ask whether DevHub has started. A program
- * asked for by another way (a key's command, a new pane's terminal) starts in
- * the environment `childEnvironmentMade` hands over, and so once it is there:
- * nothing starts with the launcher's PATH.
  */
 
 import type { Family } from "../ipc/calls.js";
@@ -19,10 +13,8 @@ export type StartAsk =
 	| { readonly channel: string; readonly given: readonly unknown[] }
 	| { readonly effect: Effect["kind"] };
 
-/** What of the pages' asks and the model's effects a step opens. */
 export type Opened =
 	| { readonly effect: Effect["kind"] }
-	/** Each call of a family. */
 	| { readonly family: Family }
 	/** Some calls of one, where `when` takes what is given. */
 	| {
@@ -30,7 +22,6 @@ export type Opened =
 			readonly when: (given: readonly unknown[]) => boolean;
 	  };
 
-/** Calls of `family` by their names; `when`: only given what it takes. */
 export function callsOf<F extends Family>(
 	family: F,
 	names: readonly (keyof F & string)[],
@@ -55,12 +46,14 @@ export class StartGate {
 	#opened: Opened[] | undefined;
 	#held: { readonly asked: StartAsk; readonly run: () => void }[] = [];
 
-	/** DevHub starts: from now on what no step has opened waits. */
 	begin(): void {
 		this.#opened ??= [];
 	}
 
-	/** What waited for `opened` goes now, in its order; `"everything"`: the start is over. */
+	/**
+	 * What waited for `opened` goes now, in the order it came; `"everything"`: the
+	 * start is over.
+	 */
 	open(opened: readonly Opened[] | "everything"): void {
 		if (opened === "everything") this.#opened = undefined;
 		else this.#opened?.push(...opened);
@@ -81,5 +74,4 @@ export class StartGate {
 	}
 }
 
-/** This DevHub's start. */
 export const startGate = new StartGate();

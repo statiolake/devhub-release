@@ -1,11 +1,11 @@
 /**
  * What a `pane` line of an extension's would do, for the broker to judge
- * whether the part may (`extensionHost/broker/programs.ts`). The line is read
- * here, by the grammar that runs it (`model/paneCommands.ts`), and never there:
- * the extension host has no command grammar of its own.
+ * whether the part may (`extensionHost/broker/programs.ts`). It is read here,
+ * by the grammar that runs it: the extension host has none of its own.
  */
 
 import type { PaneLineWire } from "../../ipc/extensionBroker.js";
+import { Refusal } from "../../model/refusal.js";
 import { readArgs } from "../../model/commandLine.js";
 import {
 	PANE_COMMAND,
@@ -15,7 +15,6 @@ import {
 	type PaneRequest,
 } from "../../model/paneCommands.js";
 
-/** What a new pane of the line's starts: a command's program, an Agent (no program), or nothing of its own. */
 function startedBy(request: PaneRequest): PaneLineWire["starts"] {
 	if (request.kind !== "split" && request.kind !== "tab-new") return null;
 	const { page } = request;
@@ -37,8 +36,13 @@ function startedBy(request: PaneRequest): PaneLineWire["starts"] {
 export function readPaneLine(words: readonly string[]): PaneLineWire | null {
 	const read = readArgs(paneDeclaration(PANE_COMMAND), words);
 	if (read.kind !== "run") return null;
-	const request = paneRequest(read.invocation);
-	if ("error" in request) return null;
+	let request: PaneRequest;
+	try {
+		request = paneRequest(read.invocation);
+	} catch (failure) {
+		if (!(failure instanceof Refusal)) throw failure;
+		return null;
+	}
 	return {
 		workspace: workspaceOf(read.invocation) ?? null,
 		wholeWindow: request.kind === "asks" || request.kind === "answer",

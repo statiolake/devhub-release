@@ -1,13 +1,6 @@
-/**
- * `y` (`:help y`), with motions and counts. The registers are read directly,
- * with no put.
- */
-
 import { describe, expect, it } from "vitest";
-import { vim as harness } from "../vim.testKit";
+import { vim } from "../vim.testKit";
 import { line, char } from "../registers.testKit";
-
-const vim = (text: string) => harness(text);
 
 describe("y with motions and counts", () => {
   it("yw, y2w: the text stays, the cursor goes to the start", () => {
@@ -56,8 +49,8 @@ describe("y with motions and counts", () => {
   });
 
   it("of lines goes where the motion landed, or to the start of the object", () => {
-    harness("a\nbc\nd|e").keys("yip").is("|a\nbc\nde");
-    harness("  ab\nc|d").keys("y-").is("  |ab\ncd");
+    vim("a\nbc\nd|e").keys("yip").is("|a\nbc\nde");
+    vim("  ab\nc|d").keys("y-").is("  |ab\ncd");
   });
 
   it("text objects and visual y", () => {
@@ -117,11 +110,9 @@ describe("'[ and '] of an operator that leaves the text in place", () => {
 
 describe("'[ and '] after a linewise put", () => {
   it("are the lines put, first character to last", () => {
-    harness("a|b\nc").keys("yyp`[").is("ab\n|ab\nc");
-    harness("a|b\nc").keys("2yyp`]").is("ab\nab\n|c\nc");
-    harness("a\nb|c").keys("yyP`]").is("a\nb|c\nbc");
-    expect(harness("a|b\nc").keys("yyP`[v`]y").register("0")).toEqual(
-      char(["ab"]),
-    );
+    vim("a|b\nc").keys("yyp`[").is("ab\n|ab\nc");
+    vim("a|b\nc").keys("2yyp`]").is("ab\nab\n|c\nc");
+    vim("a\nb|c").keys("yyP`]").is("a\nb|c\nbc");
+    expect(vim("a|b\nc").keys("yyP`[v`]y").register("0")).toEqual(char(["ab"]));
   });
 });

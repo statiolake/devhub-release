@@ -1,17 +1,7 @@
 /**
- * The UI part runner's page (`docs/extensions.md`, "Hosts and the
- * one RPC"): a hidden, sandboxed renderer with no Node and no network
- * (`UI_RUNNER_CSP`), in which each `ui` part is a dedicated Worker.
- *
- * The page holds each part's port to the broker and relays it to the
- * part's Worker, so that it can say why a Worker ended: one that throws (an
- * uncaught error, an unhandled rejection) or stops answering pings for
- * `hangMs` is terminated alone, and the broker is told (`part/exited`, its
- * `stderr` the reason) before the port closes; the broker restarts the
- * part under the restart rule. A part the broker stopped (`part/stop`) ends
- * the same way with no `part/exited`: when its `deactivate` has ended, or
- * `DEACTIVATE_MS` after it was asked, as a part's process is killed
- * (`extensionHost/parts/processes.ts`).
+ * The UI part runner's page (`docs/extensions.md`, "The `ui` part runner"). It
+ * holds each part's port to the broker and relays it to the part's Worker, so
+ * that it can say why a Worker ended.
  */
 
 import { limitLength } from "../model/amounts.js";
@@ -35,7 +25,10 @@ class PartProcess {
   readonly #timer: ReturnType<typeof setInterval>;
   /** By the clock that stops while the machine sleeps: a Worker cannot answer then. */
   #answered = performance.now();
-  /** Set once the broker asked it to stop: what ends it if its `deactivate` does not. */
+  /**
+   * Runs from the broker's `part/stop` on: ends the Worker if its `deactivate`
+   * does not.
+   */
   #stopping: ReturnType<typeof setTimeout> | undefined;
   #ended = false;
 
@@ -98,10 +91,7 @@ class PartProcess {
     running.add(this);
   }
 
-  /**
-   * Ends the Worker. `reason`, when it did not end as it should, is logged,
-   * and said to the broker unless the broker is stopping it.
-   */
+  /** `reason`: why it did not end as it should. */
   end(reason: string | undefined): void {
     if (this.#ended) return;
     this.#ended = true;
@@ -130,7 +120,6 @@ class PartProcess {
   }
 }
 
-/** Whether what the broker sent a part is its `part/stop`. */
 function asksToStop(data: JsonValue): boolean {
   return (
     typeof data === "object" &&

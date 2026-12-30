@@ -1,27 +1,7 @@
 /**
- * The engine's read-only view mode (`docs/extensions.md` "Code
- * in a page"): the registry a page's `codeView` or `diffView` runs.
- *
- * - **Kept**: every motion (but git's `]c` `[c`) and text object (counts, `/ ? n N * #`, `gg G`,
- *   marks' `'` and `` ` ``), the scrolling, the visual modes and `y`, `m`,
- *   the jump list, `<Esc>`.
- * - **Changing** commands keep their keys and their shape (an operator still
- *   takes its motion, `r` its character) and only say
- *   `E21: 読み取り専用のため変更できません`. An alias that changes
- *   becomes such an action, never a re-fed key (`s` is not `cl`, which a page
- *   action on `c` would take). A key a page action takes is the action's:
- *   every changing binding equal to it, under it or over it goes.
- * - **Dropped** with no word: what is no change but has no place in a view
- *   (folds, windows, buffers, the language servers, git's changes, macros, `:`, the
- *   cursors after the first).
- * - **The page's actions** bind the keys this mode leaves free, or the view
- *   keys they name in `overrides` (`checkViewActions`). `g?` (Vim's rot13)
- *   is the page's list of keys.
- *
- * Every built-in action, alias and operator is in one of the lists below:
- * one that is not throws, so a new entry is classified when it is added.
- * The engine is also made `readOnly` (`CreateEngine.readOnly`), so a change
- * that got past the lists is refused all the same.
+ * The engine's read-only view mode (`docs/extensions.md` "A view's keys: the
+ * view mode"): the registry a page's `codeView` or `diffView` runs. An alias
+ * that changes becomes an action that says it cannot, never a re-fed key.
  */
 
 import type { Action } from "../../../../../../packages/extension-api/devhub";
@@ -217,14 +197,13 @@ const CHANGE_ALIASES = new Set([
   "tildeVisual",
 ]);
 
-/** The operators that change nothing; every other changes. */
+/** Every other operator changes. */
 const KEEP_OPERATORS = new Set([
   "yank",
   "visualSearch",
   "visualSearchBackward",
 ]);
 
-/** Vim's rot13, whose key is the page's list of keys here. */
 const HELP_OPERATOR = "rot13";
 export const VIEW_HELP_KEY = "g?";
 
@@ -233,34 +212,36 @@ const PAGE_KEYS: readonly Key[] = ["<Tab>"];
 
 // ---- what the page gives ----------------------------------------------------------
 
-/** A page action on a view: its name, its key (Vim notation), the view keys it takes over. */
+/** `key` is in Vim notation; `overrides` are the view keys it takes over. */
 export type ViewAction = Required<Pick<Action, "name" | "key">> &
   Pick<Action, "overrides">;
 
-/** An action as bound: its key canonical, and the modes it binds in. */
+/** Its key is canonical. */
 export interface BoundViewAction extends ViewAction {
   readonly modes: readonly ActionMode[];
 }
 
-/** The cursor and the visual range an action is given, in the buffer's positions. */
+/** In the buffer's positions; `range` is the visual one. */
 export interface BufferSelection {
   readonly cursor: Pos;
-  /** The visual range. */
   readonly range?: Covered;
 }
 
-/** What a view's engine calls back: an action taken, `g?`. */
+/** `help`: `VIEW_HELP_KEY` was pressed. */
 export interface ViewCallbacks {
   action(name: string, selection: BufferSelection): void;
   help(): void;
-  /** The Editor's copy (`guiCopy`'s keys): the view's selection as drawn, the mouse's or the visual one. */
+  /**
+   * `guiCopy`'s keys: copies the view's selection as drawn, the mouse's or the
+   * visual one.
+   */
   copy(): void;
 }
 
-/** The Editor's copy, which in a view copies what the page draws selected (`ViewCallbacks.copy`). */
+/** In a view it copies what the page draws selected (`ViewCallbacks.copy`). */
 const COPY_ACTION = "guiCopy";
 
-/** The engine's view port (`createViewEngine` sets it). */
+/** `createViewEngine` sets it. */
 export const viewPort = defineState<ViewCallbacks | undefined>({
   id: "view.port",
   scope: "engine",
@@ -277,9 +258,9 @@ function portOf(ctx: ChangeContext): ViewCallbacks {
 // ---- the free-key check ----------------------------------------------------------------
 
 export interface ViewActionCheck {
-  /** The actions bound, with their keys in canonical notation. */
+  /** Their keys in canonical notation. */
   readonly bound: readonly BoundViewAction[];
-  /** The actions refused, each with why: shown on the page, not bound. */
+  /** Not bound; each with why, shown on the page. */
   readonly refused: readonly RefusedViewAction[];
 }
 
@@ -298,7 +279,7 @@ function canonical(notation: string): Key[] | undefined {
   }
 }
 
-/** The view mode's own registry and its normal and visual keys, before any action. */
+/** Before any action is bound. */
 interface Base {
   readonly entries: readonly Entry[];
   readonly keys: Readonly<Record<ActionMode, readonly (readonly Key[])[]>>;
@@ -326,12 +307,10 @@ function baseOf(builtins: Registry): Base {
 }
 
 /**
- * Which of `actions` bind on a view: a key in canonical notation, not the
- * page's (`g?`, `<Tab>`), free of the view mode's keys unless the action
- * names each it takes in `overrides` (each a key the view mode binds), and
- * free of an earlier action's. It binds in normal and visual mode, or in
- * normal mode alone where its first key is the grammar's in visual mode
- * (`i`, `a`: the text objects; `parser.ts` `RESERVED`).
+ * Which of a page's actions bind, in which modes, and why each other is refused
+ * (`docs/extensions.md`, "A view's keys: the view mode"). The page's keys are
+ * `VIEW_HELP_KEY` and `PAGE_KEYS`; the grammar's in visual mode, `parser.ts`
+ * `RESERVED`.
  */
 export function checkViewActions(
   builtins: Registry,
@@ -415,7 +394,7 @@ function toClipboard<C extends ChangeContext, A extends unknown[]>(
   };
 }
 
-/** One built-in entry in the view mode: as it is, reshaped to refuse, or none. */
+/** As it is, reshaped to refuse, or none. */
 function classify(entry: Entry): Entry[] {
   const unclassified = (id: string) =>
     new Error(
@@ -499,10 +478,8 @@ function classify(entry: Entry): Entry[] {
 const registries = new WeakMap<Registry, Map<string, Registry>>();
 
 /**
- * The registry of a view with `actions` (checked by `checkViewActions`; the
- * refused are left out): the view mode over `builtins`, the keys the bound
- * actions take removed from the changing entries, the overridden from the
- * kept, and the actions and `g?` added. One per set of actions.
+ * `actions` are checked by `checkViewActions`, and the refused left out. One
+ * registry per set of actions.
  */
 export function viewRegistry(
   builtins: Registry,
@@ -575,7 +552,7 @@ export function viewRegistry(
   return registry;
 }
 
-/** The primary cursor, and the visual range as the mode selects it. */
+/** The visual range is as the mode selects it. */
 export function selectionOf(ctx: ChangeContext): BufferSelection {
   const c = primaryOf(ctx.cursors);
   const selection = primarySelection(ctx);

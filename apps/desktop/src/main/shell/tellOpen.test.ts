@@ -1,9 +1,3 @@
-/**
- * What `workspace open --worktree` and `agent new --branch` open: the place,
- * and the worktree asked for of the clone there. How that one is found or made
- * is `openedFolder.test.ts`'s.
- */
-
 import { requestedOnMachine } from "../../model/location.js";
 import { machineOfHost } from "../../model/machineId.js";
 import { describe, expect, it } from "vitest";

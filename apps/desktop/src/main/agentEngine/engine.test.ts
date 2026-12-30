@@ -1,14 +1,10 @@
 /**
- * The conversation engine and main's client of it, wired back to back as
- * the utility process wires them, with every message structured-cloned as
- * it would be crossing processes. The CLI is the permission fixture's,
- * scripted; its host is main's (an Agent on another machine), so the writes
- * cross too, and its journal is a stream main starts whose bytes come to the
- * engine on a port of their own.
+ * The conversation engine and main's client of it, wired back to back as the
+ * utility process wires them. The CLI is the permission fixture's, scripted, on
+ * another machine, so the writes and the journal's bytes cross too.
  */
 
 import { memoryRecords } from "../agent/conversation/limitResume.testKit.js";
-import { NO_FORK } from "../agent/conversation/ports.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	pendingId,
@@ -27,7 +23,6 @@ import {
 	FakeMachine,
 } from "../agent/conversation/fakeHost.testKit.js";
 import type { RestartedCli } from "../agent/conversation/hostLink.js";
-import { NO_GOAL_JUDGE } from "../agent/conversation/ports.testKit.js";
 import {
 	CONVERSATION_FAILURES,
 	ConversationRefused,
@@ -36,7 +31,7 @@ import { HostLinkFailure } from "../agent/conversation/hostFailure.js";
 import { portFailure } from "../terminal/ports.js";
 import type { ConversationServices } from "./engineAnswers.js";
 import { fakeChannel, launcher } from "./engine.testKit.js";
-import { HostStreams } from "./streamedHost.testKit.js";
+import { HostStreams, servicesElsewhere } from "./streamedHost.testKit.js";
 import type { EnginePort } from "./enginePages.js";
 import {
 	errorFromWire,
@@ -48,7 +43,6 @@ import { engineClient } from "./inMain.testKit.js";
 
 const AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1" as AgentId;
 
-/** The permission fixture's CLI behind main's host, whose journal is a stream on its machine. */
 function scriptedHost() {
 	const host = new FakeHost();
 	const streams = new HostStreams(host);
@@ -56,7 +50,6 @@ function scriptedHost() {
 	return Object.assign(host, { streams });
 }
 
-/** A page's port: what the engine sent it, and a way to say something to the engine. */
 function fakePort() {
 	const received: EngineToPage[] = [];
 	let listener: ((event: { data: unknown }) => void) | undefined;
@@ -78,7 +71,7 @@ function fakePort() {
 	return port;
 }
 
-/** `machine`: this one, where an Agent opened with `hostHere` is. */
+/** `machine`: this one, for an Agent opened with `hostHere`. */
 function wired(machine?: FakeMachine) {
 	const { engines, launch } = launcher(
 		undefined,
@@ -91,7 +84,7 @@ function wired(machine?: FakeMachine) {
 		channel: fakeChannel,
 	});
 	const hosts: ReturnType<typeof scriptedHost>[] = [];
-	// One CLI per open, as one host per Agent is: what main reaches of it.
+	// One CLI per open, as one host per Agent is.
 	const hostNow = () => {
 		const opened = hosts.at(-1);
 		if (opened !== undefined) return opened;
@@ -99,7 +92,6 @@ function wired(machine?: FakeMachine) {
 		hosts.push(host);
 		return host;
 	};
-	/** The held messages, as they are on disk. */
 	const disk = memoryRecords<readonly PendingMessage[]>();
 	const open = (here?: Partial<ConversationServices>) => {
 		const conversation = client.conversation(AGENT, disk, () => undefined);
@@ -111,19 +103,7 @@ function wired(machine?: FakeMachine) {
 				hostHere: here !== undefined,
 			},
 			{
-				prepareHost: () => Promise.reject(new Error("not on this machine")),
-				cli: () => Promise.reject(new Error("not on this machine")),
-				cliStarted: () => undefined,
-				mayWrite: async () => undefined,
-				replaceHost: () => Promise.reject(new Error("not on this machine")),
-				host: () => hostNow(),
-				journal: async () => ({
-					runtime: hostNow().streams,
-					directory: "/home/testuser/.devhub/agents/a",
-				}),
-				goalJudge: NO_GOAL_JUDGE,
-				codex: () => undefined,
-				asides: NO_FORK,
+				...servicesElsewhere(hostNow, () => hostNow().streams),
 				...here,
 			},
 		);
@@ -132,7 +112,6 @@ function wired(machine?: FakeMachine) {
 	return {
 		client,
 		engines,
-		/** The engine that runs in main. */
 		here: here.engines,
 		hosts,
 		open,
@@ -260,7 +239,7 @@ describe("a conversation in the engine", () => {
 		engines[0]!.die(9);
 		await settle();
 		expect(await line()).toEqual({ kind: "told" });
-		// Its task is closed: nobody goes on with it (`[agents] resume_after_limit` is off).
+		// Its task is closed, and (`[agents] resume_after_limit` is off.
 		client.membersAre(new Set());
 		await settle();
 		expect(await line()).toBeUndefined();
@@ -444,7 +423,7 @@ describe("a conversation in the engine", () => {
 			events.map((_, index) => from + 1 + index),
 		);
 		const types = events.map(
-			([, , event]) => (event as ConversationEvent).type,
+			([, , event]) => (event as ConversationEvent).kind,
 		);
 		expect(types).toContain("request-opened");
 	});

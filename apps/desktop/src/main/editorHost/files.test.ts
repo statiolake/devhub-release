@@ -1,8 +1,6 @@
 /**
- * The Editor's files (`files.ts`) on this machine's runtime and on the
- * runtime contract's fake ssh (`runtime/ssh.test.ts`: an `ssh` that runs the
- * remote command here), so the remote path (the poll, the writes through a
- * shell) is the one under test.
+ * On this machine and on the runtime contract's fake ssh
+ * (`runtime/ssh.test.ts`), an `ssh` that runs the remote command here.
  */
 
 import { anExecResult } from "../runtime/runtime.testKit.js";
@@ -27,17 +25,25 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LocalRuntime } from "../runtime/local.js";
 import { RuntimeFileError, type Runtime } from "../runtime/runtime.js";
 import { versionOf } from "../runtime/wholeFile.js";
+import { overriding } from "../../model/overriding.testKit.js";
 import { lookAtFollowed } from "../runtime/followedFolder.js";
 import type {
 	EditorDirectoryChangeWire,
 	EditorTreeOpWire,
 } from "../../ipc/editorFiles.js";
 import {
-	EditorFiles,
+	type EditorFiles,
 	DETECT,
 	MAX_FILE_BYTES,
 	type FileChange,
 } from "./files.js";
+import {
+	aWrite,
+	filesOn,
+	hashText,
+	readText,
+	utf8Read,
+} from "./files.testKit.js";
 import { FAKE_SSH } from "../runtime/fakeSsh.fixture.js";
 import {
 	fakeSsh,
@@ -48,9 +54,6 @@ import {
 } from "../runtime/sshRuntime.testKit.js";
 import { plainReason } from "../../model/failure.js";
 import { until } from "../../model/waiting.testKit.js";
-
-/** The hash of a file holding `text` as UTF-8: what its machine's `sha256sum` says. */
-const hashText = (text: string): string => versionOf(Buffer.from(text, "utf8"));
 
 withFakeSsh();
 
@@ -67,12 +70,11 @@ for (const [name, local, make] of runtimes) {
 		const listings: EditorDirectoryChangeWire[] = [];
 
 		const open = async () => {
-			// Its own path, which a Mac's temporary folder is not (`/var`).
 			dir = makeTempDir("devhub-editor-files-");
 			changes.length = 0;
 			listings.length = 0;
 			const runtime = make();
-			files = new EditorFiles(() => Promise.resolve(runtime), {
+			files = filesOn(runtime, {
 				local,
 				pollMs: 50,
 				onChange: (change) => changes.push(change),
@@ -89,7 +91,7 @@ for (const [name, local, make] of runtimes) {
 			await open();
 			const path = join(dir, "a.txt");
 			await writeFile(path, "﻿one\r\ntwo\r\n");
-			const read = await files.read(path);
+			const read = await readText(files, path);
 			expect(read).toEqual({
 				kind: "text",
 				text: "one\r\ntwo\r\n",
@@ -143,24 +145,18 @@ for (const [name, local, make] of runtimes) {
 
 		it("says a file past the confirmation limit is large, reads it when told to, and refuses one past 256 MB", async () => {
 			const runtime = make();
-			files = new EditorFiles(() => Promise.resolve(runtime), {
+			files = filesOn(runtime, {
 				local,
 				pollMs: 50,
 				confirmBytes: 8,
-				onChange: () => undefined,
 			});
 			dir = makeTempDir("devhub-editor-files-");
 			const path = join(dir, "big.txt");
 			await writeFile(path, "123456789\n");
 			expect(await files.read(path)).toEqual({ kind: "large", bytes: 10 });
-			expect(await files.read(path, DETECT, true)).toEqual({
-				kind: "text",
-				text: "123456789\n",
-				encoding: "utf-8" as const,
-				bom: false,
-				hash: hashText("123456789\n"),
-			});
-			// The picker's preview reads at most so much, said or not.
+			expect(await files.read(path, DETECT, true)).toEqual(
+				utf8Read("123456789\n"),
+			);
 			expect(await files.read(path, DETECT, true, 9)).toEqual({
 				kind: "large",
 				bytes: 10,
@@ -188,16 +184,10 @@ for (const [name, local, make] of runtimes) {
 			const path = join(dir, "run.sh");
 			await writeFile(path, "﻿echo one\n");
 			await chmod(path, 0o755);
-			const read = await files.read(path);
-			if (read.kind !== "text") throw new Error("not read");
-			const written = await files.write({
-				path,
-				text: "echo two\n",
-				encoding: "utf-8" as const,
-				bom: read.bom,
-				hash: read.hash,
-				force: false,
-			});
+			const read = await readText(files, path);
+			const written = await files.write(
+				aWrite(path, "echo two\n", read.hash, { bom: read.bom }),
+			);
 			expect(written).toEqual({
 				kind: "written",
 				hash: hashText("﻿echo two\n"),
@@ -216,7 +206,7 @@ for (const [name, local, make] of runtimes) {
 				0x93, 0xfa, 0x96, 0x7b, 0x8c, 0xea, 0x87, 0x40, 0x0d, 0x0a,
 			]);
 			await writeFile(path, bytes);
-			const read = await files.read(path);
+			const read = await readText(files, path);
 			expect(read).toEqual({
 				kind: "text",
 				text: "日本語①\r\n",
@@ -224,7 +214,6 @@ for (const [name, local, make] of runtimes) {
 				bom: false,
 				hash: versionOf(bytes),
 			});
-			if (read.kind !== "text") throw new Error("not read");
 			const request = {
 				path,
 				text: read.text,
@@ -256,17 +245,9 @@ for (const [name, local, make] of runtimes) {
 			await open();
 			const path = join(dir, "a.txt");
 			await writeFile(path, "one\n");
-			const read = await files.read(path);
-			if (read.kind !== "text") throw new Error("not read");
+			const read = await readText(files, path);
 			await writeFile(path, "changed by an Agent\n");
-			const request = {
-				path,
-				text: "mine\n",
-				encoding: "utf-8" as const,
-				bom: false,
-				hash: read.hash,
-				force: false,
-			};
+			const request = aWrite(path, "mine\n", read.hash);
 			expect(await files.write(request)).toEqual({ kind: "changed" });
 			expect(await readFile(path, "utf8")).toBe("changed by an Agent\n");
 			expect((await files.write({ ...request, force: true })).kind).toBe(
@@ -278,16 +259,7 @@ for (const [name, local, make] of runtimes) {
 		it("writes a new file, and refuses when one appeared meanwhile", async () => {
 			await open();
 			const path = join(dir, "new.txt");
-			expect(
-				await files.write({
-					path,
-					text: "x\n",
-					encoding: "utf-8" as const,
-					bom: false,
-					hash: null,
-					force: false,
-				}),
-			).toEqual({
+			expect(await files.write(aWrite(path, "x\n", null))).toEqual({
 				kind: "written",
 				hash: hashText("x\n"),
 				bytes: 2,
@@ -295,30 +267,16 @@ for (const [name, local, make] of runtimes) {
 			});
 			const other = join(dir, "other.txt");
 			await writeFile(other, "someone's\n");
-			expect(
-				await files.write({
-					path: other,
-					text: "x\n",
-					encoding: "utf-8" as const,
-					bom: false,
-					hash: null,
-					force: false,
-				}),
-			).toEqual({
+			expect(await files.write(aWrite(other, "x\n", null))).toEqual({
 				kind: "changed",
 			});
 		});
 
 		it("says why a write failed", async () => {
 			await open();
-			const written = await files.write({
-				path: join(dir, "no-such-dir", "a.txt"),
-				text: "x",
-				encoding: "utf-8" as const,
-				bom: false,
-				hash: null,
-				force: false,
-			});
+			const written = await files.write(
+				aWrite(join(dir, "no-such-dir", "a.txt"), "x", null),
+			);
 			expect(written.kind).toBe("failed");
 		});
 
@@ -326,17 +284,9 @@ for (const [name, local, make] of runtimes) {
 			await open();
 			const path = join(dir, "a.txt");
 			await writeFile(path, "one\n");
-			const read = await files.read(path);
-			if (read.kind !== "text") throw new Error("not read");
+			const read = await readText(files, path);
 			files.watch([path]);
-			const written = await files.write({
-				path,
-				text: "two\n",
-				encoding: "utf-8" as const,
-				bom: false,
-				hash: read.hash,
-				force: false,
-			});
+			const written = await files.write(aWrite(path, "two\n", read.hash));
 			expect(written.kind).toBe("written");
 			await new Promise((resolve) => setTimeout(resolve, 400));
 			expect(changes).toEqual([]);
@@ -348,13 +298,7 @@ for (const [name, local, make] of runtimes) {
 			await until("the change", () => changes.length > 0);
 			expect(changes[0]).toEqual({
 				path,
-				read: {
-					kind: "text",
-					text: "three\n",
-					encoding: "utf-8" as const,
-					bom: false,
-					hash: hashText("three\n"),
-				},
+				read: utf8Read("three\n"),
 			});
 			await unlink(path);
 			await until("the deletion", () => changes.length > 1);
@@ -465,7 +409,6 @@ for (const [name, local, make] of runtimes) {
 				failed: [],
 			});
 			expect(await readFile(join(dir, "d/src/deep/x.ts"), "utf8")).toBe("x\n");
-			// The name taken: Finder's next one, twice.
 			expect((await copy([join(dir, "a.txt")], dir)).done).toEqual([
 				{ from: join(dir, "a.txt"), path: join(dir, "a copy.txt") },
 			]);
@@ -473,7 +416,6 @@ for (const [name, local, make] of runtimes) {
 				{ from: join(dir, "a.txt"), path: join(dir, "a copy 2.txt") },
 			]);
 			expect(await readFile(join(dir, "a.txt"), "utf8")).toBe("one\n");
-			// The extension is what follows the last dot, but a first one.
 			for (const [name, next] of [
 				["src", "src copy"],
 				[".env", ".env copy"],
@@ -484,7 +426,6 @@ for (const [name, local, make] of runtimes) {
 					{ from: join(dir, name), path: join(dir, next) },
 				]);
 			}
-			// Never into itself.
 			expect(
 				(await copy([join(dir, "src")], join(dir, "src/deep"))).failed,
 			).toEqual([
@@ -493,7 +434,6 @@ for (const [name, local, make] of runtimes) {
 					reason: "src をそれ自身の中にコピーすることはできません",
 				},
 			]);
-			// A move into a folder that has the name: the free one, the old gone.
 			await writeFile(join(dir, "d/b.txt"), "mine\n");
 			await writeFile(join(dir, "b.txt"), "moved\n");
 			expect(
@@ -560,7 +500,6 @@ for (const [name, local, make] of runtimes) {
 			).toBe(1);
 			expect(await readFile(join(away, "secret.txt"), "utf8")).toBe("s\n");
 			expect(await readFile(join(root, "a.txt"), "utf8")).toBe("a\n");
-			// The link row itself is the tree's: renamed as a link.
 			expect(
 				(
 					await files.treeOp({
@@ -656,10 +595,9 @@ for (const [name, local, make] of runtimes) {
 			expect(result.failed[0]?.reason).toBe("no Trash there");
 			expect(await readFile(join(dir, "a.txt"), "utf8")).toBe("");
 			const trashed: string[] = [];
-			const withTrash = new EditorFiles(() => Promise.resolve(make()), {
+			const withTrash = filesOn(make(), {
 				local,
 				pollMs: 50,
-				onChange: () => undefined,
 				trash: (path) => {
 					trashed.push(path);
 					return Promise.resolve();
@@ -716,12 +654,9 @@ describe("what an act on a file costs its machine", () => {
 		it(`is one command, whatever is found (${name}: ${local ? "no child process at all" : "one round trip"})`, async () => {
 			const dir = makeTempDir("devhub-editor-files-");
 			const runtime = make();
-			const files = new EditorFiles(() => Promise.resolve(runtime), {
+			const files = filesOn(runtime, {
 				local,
-				pollMs: 60_000,
 				confirmBytes: 64,
-				onChange: () => undefined,
-				onListing: () => undefined,
 			});
 			try {
 				const path = join(dir, "a.txt");
@@ -739,14 +674,7 @@ describe("what an act on a file costs its machine", () => {
 					return runtime.reading().execsLastMinute - before;
 				};
 				const write = (text: string, hash: string | null) => () =>
-					files.write({
-						path,
-						text,
-						encoding: "utf-8",
-						bom: false,
-						hash,
-						force: false,
-					});
+					files.write(aWrite(path, text, hash));
 				const one = local ? 0 : 1;
 				expect({
 					open: await cost(() => files.read(path)),
@@ -769,7 +697,6 @@ describe("what an act on a file costs its machine", () => {
 				});
 				await writeFile(path, "theirs\n");
 				expect(await cost(() => files.check(path))).toBe(one);
-				// The tree's acts are the same one command on every machine.
 				const tree = (op: EditorTreeOpWire) => () => files.treeOp(op);
 				const moved = join(dir, "d/b/moved.txt");
 				const transfer = (way: "move" | "copy", paths: string[]) =>
@@ -826,9 +753,7 @@ describe("a round of the poll", () => {
 		for (const path of paths) await writeFile(path, "one\n");
 		await mkdir(join(dir, "d"));
 		const changes: string[] = [];
-		const files = new EditorFiles(() => Promise.resolve(runtime), {
-			local: false,
-			pollMs: 60_000,
+		const files = filesOn(runtime, {
 			onChange: ({ path }) => changes.push(path),
 			onListing: ({ directory }) => changes.push(directory),
 		});
@@ -881,12 +806,8 @@ describe("a round of the poll", () => {
 
 	it("looks at each by itself when the one command has no answer", async () => {
 		const local = new LocalRuntime();
-		const runtime = new Proxy(local, {
-			get(target, key) {
-				if (key === "exec") return () => Promise.reject(new Error("silent"));
-				const value: unknown = Reflect.get(target, key, target);
-				return typeof value === "function" ? value.bind(target) : value;
-			},
+		const runtime = overriding<Runtime>(local, {
+			exec: () => Promise.reject(new Error("silent")),
 		});
 		const { dir, files, changes } = await followed(runtime);
 		try {
@@ -934,24 +855,14 @@ describe("a connection cut in the middle of a save", () => {
 		it(`leaves the file as it was, and nothing aside${ended ? ", its command ended by the host" : ""}`, async () => {
 			const dir = makeTempDir("devhub-editor-cut-");
 			const runtime = await cutHost(dir, ended);
-			const files = new EditorFiles(() => Promise.resolve(runtime), {
-				local: false,
-				pollMs: 60_000,
-				onChange: () => undefined,
-			});
+			const files = filesOn(runtime);
 			try {
 				const path = join(dir, "a.txt");
 				await writeFile(path, "the old file\n");
-				const read = await files.read(path);
-				if (read.kind !== "text") throw new Error("not read");
-				const written = await files.write({
-					path,
-					text: "new ".repeat(100_000),
-					encoding: "utf-8",
-					bom: false,
-					hash: read.hash,
-					force: false,
-				});
+				const read = await readText(files, path);
+				const written = await files.write(
+					aWrite(path, "new ".repeat(100_000), read.hash),
+				);
 				if (written.kind !== "failed") throw new Error("not refused");
 				expect(written.reason).toContain("もう一度保存してください");
 				expect(await readFile(path, "utf8")).toBe("the old file\n");
@@ -982,11 +893,7 @@ describe("an act of the tree whose answer is lost", () => {
 					}),
 				),
 		};
-		const files = new EditorFiles(() => Promise.resolve(runtime), {
-			local: false,
-			pollMs: 60_000,
-			onChange: () => undefined,
-		});
+		const files = filesOn(runtime);
 		stdout = "begun\0\0done\0a.txt\0do";
 		const result = await files.treeOp({
 			kind: "transfer",
@@ -1022,43 +929,27 @@ describe("a look at a watched file that a write of DevHub's own overtakes", () =
 		const released = new Promise<void>((resolve) => {
 			release = resolve;
 		});
-		const runtime = new Proxy(local, {
-			get(target, key) {
-				if (key === "readFile")
-					return async (...asked: Parameters<Runtime["readFile"]>) => {
-						const held = holding;
-						holding = false;
-						const found = await target.readFile(...asked);
-						if (held) await released;
-						return found;
-					};
-				const value: unknown = Reflect.get(target, key, target);
-				return typeof value === "function" ? value.bind(target) : value;
+		const runtime = overriding<Runtime>(local, {
+			readFile: async (...asked) => {
+				const held = holding;
+				holding = false;
+				const found = await local.readFile(...asked);
+				if (held) await released;
+				return found;
 			},
 		});
 		const changes: FileChange[] = [];
-		const files = new EditorFiles(() => Promise.resolve(runtime), {
-			local: false,
-			pollMs: 60_000,
+		const files = filesOn(runtime, {
 			onChange: (change) => changes.push(change),
-			onListing: () => {},
 		});
 		try {
-			const read = await files.read(path);
-			if (read.kind !== "text") throw new Error("not read");
+			const read = await readText(files, path);
 			files.watch([path]);
 			holding = true;
 			const looking = files.check(path);
 			// The file is asked for (after the runtime is).
 			await until("the look", () => !holding);
-			const written = await files.write({
-				path,
-				text: "two\n",
-				encoding: "utf-8" as const,
-				bom: false,
-				hash: read.hash,
-				force: false,
-			});
+			const written = await files.write(aWrite(path, "two\n", read.hash));
 			expect(written.kind).toBe("written");
 			release();
 			await looking;
@@ -1077,10 +968,8 @@ describe("a followed folder that is replaced", () => {
 		await mkdir(dir);
 		const listings: EditorDirectoryChangeWire[] = [];
 		const local = new LocalRuntime();
-		const files = new EditorFiles(() => Promise.resolve(local), {
+		const files = filesOn(local, {
 			local: true,
-			pollMs: 60_000,
-			onChange: () => undefined,
 			onListing: (change) => listings.push(change),
 		});
 		const shows = (name: string) => {
@@ -1118,18 +1007,15 @@ describe("a machine that stops answering", () => {
 			cut ? Promise.reject(new Error("the connection is gone")) : act();
 		const changes: FileChange[] = [];
 		const listings: EditorDirectoryChangeWire[] = [];
-		const files = new EditorFiles(
-			() =>
-				Promise.resolve({
-					readFile: (path, ask) => answer(() => local.readFile(path, ask)),
-					saveFile: (path, bytes, over) =>
-						answer(() => local.saveFile(path, bytes, over)),
-					readdir: (path) => answer(() => local.readdir(path)),
-					exec: (request) => answer(() => local.exec(request)),
-				}),
+		const files = filesOn(
 			{
-				local: false,
-				pollMs: 60_000,
+				readFile: (path, ask) => answer(() => local.readFile(path, ask)),
+				saveFile: (path, bytes, over) =>
+					answer(() => local.saveFile(path, bytes, over)),
+				readdir: (path) => answer(() => local.readdir(path)),
+				exec: (request) => answer(() => local.exec(request)),
+			},
+			{
 				onChange: (change) => changes.push(change),
 				onListing: (change) => listings.push(change),
 			},
@@ -1162,7 +1048,6 @@ describe("a machine that stops answering", () => {
 			expect(changes.map((change) => change.path)).toEqual([other]);
 			expect(changes[0]?.read.kind).toBe("text");
 			expect(listings.at(-1)?.listing.kind).toBe("entries");
-			// A folder that is gone is an answer.
 			await rm(dir, { recursive: true });
 			await files.checkListing(dir);
 			expect(listings.at(-1)?.listing).toMatchObject({ kind: "failed" });
@@ -1180,21 +1065,18 @@ describe("a folder that could not be listed", () => {
 		const local = new LocalRuntime();
 		let answers = false;
 		const listings: EditorDirectoryChangeWire[] = [];
-		const files = new EditorFiles(
-			() =>
-				Promise.resolve({
-					readFile: (path, ask) => local.readFile(path, ask),
-					saveFile: (path, bytes, over) => local.saveFile(path, bytes, over),
-					readdir: (path) =>
-						answers
-							? local.readdir(path)
-							: Promise.reject(new RuntimeFileError(path, "ETIMEDOUT")),
-					exec: (request) => local.exec(request),
-				}),
+		const files = filesOn(
+			{
+				readFile: (path, ask) => local.readFile(path, ask),
+				saveFile: (path, bytes, over) => local.saveFile(path, bytes, over),
+				readdir: (path) =>
+					answers
+						? local.readdir(path)
+						: Promise.reject(new RuntimeFileError(path, "ETIMEDOUT")),
+				exec: (request) => local.exec(request),
+			},
 			{
 				local: true,
-				pollMs: 60_000,
-				onChange: () => undefined,
 				onListing: (change) => listings.push(change),
 			},
 		);

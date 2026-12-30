@@ -2,7 +2,8 @@
 
 import { asRecord, isRecord } from "../../record.js";
 import { conditionFrom } from "./condition.js";
-import { isNumbered, taskId, troubleId } from "../../orchestrationIds.js";
+import { isId, readId, type TaskId, type TroubleId } from "../../ids.js";
+import { isNumbered, type TroubleNumber } from "../../orchestrationNumbers.js";
 import {
   type Trouble,
   isTroubleHandling,
@@ -14,16 +15,22 @@ import { reasonFrom } from "./failure.js";
 import { reportActorWritten, isRaisedBy } from "../../screening.js";
 import { reportedFrom } from "./screening.js";
 
-/** A stored report read back; undefined when it does not read. */
+const reasonIn = (stored: Readonly<Record<string, unknown>>) =>
+  typeof stored["reason"] === "string" ? { reason: stored["reason"] } : {};
+
 export function troubleFrom(value: unknown): Trouble | undefined {
   if (!isRecord(value)) return undefined;
   const one = value as Record<string, unknown>;
-  const { id, taskId: task, about, blocking, title, markdown } = one;
+  const { number, blocking, title, markdown } = one;
+  const id = readId<TroubleId>(one["id"]);
+  const taskId = readId<TaskId>(one["taskId"]);
+  const aboutId = readId<TaskId>(one["aboutId"]);
   const origin = one["origin"];
   const at = one["at"];
   if (
-    !isNumbered(id) ||
-    (task !== 0 && !isNumbered(task)) ||
+    id === undefined ||
+    !isNumbered(number) ||
+    (one["taskId"] !== undefined && taskId === undefined) ||
     typeof blocking !== "boolean" ||
     !isRaisedBy(origin) ||
     typeof title !== "string" ||
@@ -71,19 +78,20 @@ export function troubleFrom(value: unknown): Trouble | undefined {
       })
     : [];
   const movedBy = reportActorWritten(moved?.["by"]);
-  const numbers = (key: "tasks" | "resting") => {
+  const ids = (key: "taskIds" | "restingIds") => {
     const list = one[key];
-    return Array.isArray(list) && list.every(isNumbered)
-      ? { [key]: list.map(taskId) }
+    return Array.isArray(list) && list.every(isId<TaskId>)
+      ? { [key]: list }
       : {};
   };
   return {
-    id: troubleId(id),
-    taskId: task === 0 ? 0 : taskId(task),
-    ...numbers("tasks"),
-    ...numbers("resting"),
+    id,
+    number: number as TroubleNumber,
+    ...(taskId === undefined ? {} : { taskId }),
+    ...ids("taskIds"),
+    ...ids("restingIds"),
     ...(typeof seen?.["at"] === "number" ? { seen: { at: seen["at"] } } : {}),
-    ...(isNumbered(about) ? { about: taskId(about) } : {}),
+    ...(aboutId === undefined ? {} : { aboutId }),
     blocking,
     origin,
     title,
@@ -99,9 +107,7 @@ export function troubleFrom(value: unknown): Trouble | undefined {
           moved: {
             at: moved["at"],
             by: movedBy,
-            ...(typeof moved["reason"] === "string"
-              ? { reason: moved["reason"] }
-              : {}),
+            ...reasonIn(moved),
           },
         }
       : {}),
@@ -111,9 +117,7 @@ export function troubleFrom(value: unknown): Trouble | undefined {
           handled: {
             at: handled["at"] as number,
             how: how as TroubleHandling,
-            ...(typeof handled["reason"] === "string"
-              ? { reason: handled["reason"] }
-              : {}),
+            ...reasonIn(handled),
           },
         }),
     ...reportedFrom(one),

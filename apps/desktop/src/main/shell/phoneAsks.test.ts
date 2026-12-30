@@ -1,8 +1,3 @@
-/**
- * A question put up while a phone's call is carried out is that phone's
- * (`phoneAsks.ts`); any other, and one that comes after, is the window's.
- */
-
 import { nextMoment } from "../../model/waiting.testKit.js";
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { expect, it, vi } from "vitest";

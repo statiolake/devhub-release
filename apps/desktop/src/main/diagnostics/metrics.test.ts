@@ -7,7 +7,9 @@ import {
 	type ViewIdentity,
 } from "./metrics.js";
 
-/** The report of a DevHub that has just started and measured nothing, but for what is `given`. */
+/**
+ * A DevHub that has just started and measured nothing, but for what is `given`.
+ */
 function reportOf(given: Partial<Parameters<typeof metricsReport>[0]> = {}) {
 	return metricsReport({
 		takenAt: 0,
@@ -29,10 +31,8 @@ function reportOf(given: Partial<Parameters<typeof metricsReport>[0]> = {}) {
 }
 
 const noCounters: CountersReading = { elapsedMs: 0, counters: [] };
-/** No loop has run a round, which is what a report with no runtimes means. */
 const noRounds = (): number => 0;
 const noCpu = { userMs: 0, systemMs: 0 };
-/** Nothing has been said for the application, which is the normal reading. */
 const noNotices = { lastMinute: {}, flickering: [] };
 
 function metric(
@@ -117,8 +117,6 @@ describe("metricsReport", () => {
 });
 
 describe("the tmux clients a reading carries", () => {
-	// The count is the whole point: one client per terminal on screen, and a
-	// reading that shows more is a client that outlived its terminal.
 	it("reports every attached client, so a leak has somewhere to show", () => {
 		const report = reportOf({
 			terminalClients: [
@@ -154,8 +152,6 @@ describe("what a round costs on each machine", () => {
 		const report = reportOf({ runtimes: [local], roundsLastMinute: () => 200 });
 
 		expect(report.runtimes[0]?.roundsPerMin).toBe(200);
-		// One command per round is what the batch is for. It was the Agent
-		// count plus one.
 		expect(report.runtimes[0]?.execPerRound).toBe(1);
 		expect(report.runtimes[0]?.medianRoundTripMs).toBe(2);
 	});
@@ -168,10 +164,6 @@ describe("what a round costs on each machine", () => {
 	});
 });
 
-// The docs said `--metrics` reported this before it did. A launcher that
-// could not be installed showed in one log line and in the terminal tab of
-// each window that wanted it, which is exactly where nobody was looking when
-// the packaged app opened every window without one.
 describe("whether each machine has a devhub command", () => {
 	it("says where it is, per machine, installed or not", () => {
 		const report = reportOf({
@@ -204,35 +196,12 @@ describe("whether each machine has a devhub command", () => {
 	});
 });
 
-// A machine DevHub still owes a session sweep is otherwise invisible: the
-// sessions are running on a host nothing here can reach, and the only record
-// of that is a line in a log nobody has open.
 describe("the machines a sweep could not finish with", () => {
 	it("names them, and reads empty when there are none", () => {
-		const input = {
-			takenAt: 0,
-			uptimeMs: 0,
-			titleBar: "shown",
-			mainProcessCpu: noCpu,
-			processMetrics: [],
-			views: [],
-			counters: noCounters,
-			terminalClients: [],
-			runtimes: [],
-			terminalLauncher: [],
-			repositoryRounds: [],
-			notices: noNotices,
-			roundsLastMinute: noRounds,
-		} as const;
-
+		expect(reportOf().pendingSweeps).toEqual([]);
 		expect(
-			metricsReport({ ...input, pendingSweeps: [] }).pendingSweeps,
-		).toEqual([]);
-		expect(
-			metricsReport({
-				...input,
-				pendingSweeps: [machineOfHost("build-box.example.com")],
-			}).pendingSweeps,
+			reportOf({ pendingSweeps: [machineOfHost("build-box.example.com")] })
+				.pendingSweeps,
 		).toEqual(["ssh:build-box.example.com"]);
 	});
 });

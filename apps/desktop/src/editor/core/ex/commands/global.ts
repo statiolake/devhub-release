@@ -1,27 +1,30 @@
 /**
- * `:global` and `:vglobal` (`:help :g`): mark the lines of the range
- * (default: the whole buffer) that match a pattern (`:g!` and `:v`: that do
- * not), then run an ex command on each marked line in turn, the cursor on
- * it. The marks follow the commands' edits (`followGlobalLines`): a line
- * they delete, or join to the one before, is not visited. The whole line is
- * one undo step (`runEx`); a command that fails stops it. The cursor stays
- * where the last command left it.
+ * `:global` and `:vglobal` (`:help :g`). The marked lines follow the commands'
+ * edits (`followGlobalLines`): one they delete, or join to the one before, is
+ * not visited. A command that says an error stops it (`:s` that finds nothing
+ * on a line says none here). The cursor stays where the last command left it:
+ * each begins at column 1 and knows of no other (Neovim's `:t` and `:m` go back
+ * to the column from before `:g`).
  *
- * `:g/pat/` and `:g/pat/p` show the matching lines (there is no `:print`
- * entry; `p` is `:g`'s default). With no match, that nothing was found is
- * a message, not an error, as in Vim. `:g` and `:v` make the pattern the last search and
- * substitute pattern.
+ * `:g/pat/` and `:g/pat/p` show the matching lines and move nothing (there is
+ * no `:print` entry; `p` is `:g`'s default). With no match, that nothing was
+ * found is a message, not an error, as in Vim.
  */
 
 import { withoutIndent } from "../../text";
 import { coded, vimError } from "../../../../model/vimErrors";
-import { spanHas, linesIn } from "../../lineSpans";
+import { linesTaken, spanHas, linesIn } from "../../lineSpans";
 import { lineEnd } from "../../buffer";
 import { deletedLines } from "../../actions/marks";
 import { LineReader, mayDelimit } from "../../../../model/lineHead";
 import { mapPos } from "../../cursors";
 import type { ExContext, Pos } from "../../context";
-import { primaryOf, type TextEdit } from "../../types";
+import {
+  isEmptyRange,
+  posEquals,
+  rangeStart,
+  type TextEdit,
+} from "../../types";
 import { defineEx, defineHook, defineState } from "../../registry";
 import {
   compiled,
@@ -31,6 +34,7 @@ import {
   takePattern,
   type Pattern,
 } from "../../search";
+import { exSpans } from "../dispatch";
 import { lastSubstitute, NO_FLAGS } from "../lastSubstitute";
 
 /** The lines still to visit, as the positions of their ends; `undefined` when no `:g` is running. */
@@ -40,7 +44,10 @@ const marked = defineState<readonly Pos[] | undefined>({
   init: () => undefined,
 });
 
-/** `/pat/cmd`: the pattern and the command (default `p`); `undefined` for a delimiter that is a letter or blank. */
+export const inGlobal = (ctx: Pick<ExContext, "get">): boolean =>
+  ctx.get(marked) !== undefined;
+
+/** `undefined` for a delimiter that is a letter or blank. */
 export function parseGlobal(
   args: string,
 ): (Pattern & { readonly command: string }) | undefined {
@@ -55,19 +62,19 @@ export function parseGlobal(
 /**
  * Whether `edit` leaves no line in place of line `lineNumber`: it deletes
  * it, or joins it to the one before (as many of the lines after the edit's
- * first go as it has fewer line breaks than it takes).
+ * first go as it has fewer line breaks than it takes). An empty line joined
+ * with the next is the same edit as that line deleted, and read as that: the
+ * joined line is still to come (`:g/^/j`; Neovim is past it).
  */
 function takesAway(edit: TextEdit, lineNumber: number): boolean {
   const whole = deletedLines(edit);
   if (whole) return spanHas(whole, lineNumber);
   const { range, text } = edit;
   const into = lineNumber - range.startLineNumber;
-  const wholeLines = range.startColumn === 1 && range.endColumn === 1;
-  const last = wholeLines ? range.endLineNumber - 1 : range.endLineNumber;
+  const last = linesTaken(range)?.end ?? range.endLineNumber;
   return into > 0 && lineNumber <= last && into > text.split("\n").length - 1;
 }
 
-/** The marked lines follow the edits: a line deleted or joined to the one before goes. */
 export const followGlobalLines = defineHook({
   id: "global.followLines",
   on: "bufferChange",
@@ -78,7 +85,14 @@ export const followGlobalLines = defineHook({
     const next: Pos[] = [];
     for (const pos of lines) {
       if (edits.some((e) => takesAway(e, pos.lineNumber))) continue;
-      next.push(mapPos(pos, edits, "left").pos);
+      // On an empty line its end is its start: lines put before it move it.
+      const pushed = edits.some(
+        ({ range, text }) =>
+          isEmptyRange(range) &&
+          posEquals(rangeStart(range), pos) &&
+          text.endsWith("\n"),
+      );
+      next.push(mapPos(pos, edits, pushed ? "right" : "left").pos);
     }
     ctx.set(marked, next);
   },
@@ -117,16 +131,8 @@ function run(
     flags: substitute?.flags ?? NO_FLAGS,
   });
 
-  // the lines of the range: where a match starts (one pass over the text)
-  const lineCount = ctx.buffer.getLineCount();
-  const spans = running
-    ? [
-        {
-          start: primaryOf(ctx.cursors).head.lineNumber,
-          end: primaryOf(ctx.cursors).head.lineNumber,
-        },
-      ]
-    : (ctx.command.spans ?? [{ start: 1, end: lineCount }]);
+  // Where a match starts: one pass over the text.
+  const spans = exSpans(ctx, ctx.command, running ? "." : "%");
   const text = joinedLines(ctx.buffer);
   const regex = compiled(casedFor(ctx, wanted));
   const hit = new Set<number>();
@@ -154,7 +160,7 @@ function run(
     ctx.message(lines.map((l) => ctx.buffer.getLineContent(l)).join("\n"));
     return;
   }
-  ctx.markJump();
+  ctx.markJump("always");
   const outer = ctx.get(marked);
   ctx.set(
     marked,
@@ -167,7 +173,7 @@ function run(
       const [line, ...rest] = todo;
       ctx.set(marked, rest);
       ctx.placeCursors([{ lineNumber: line.lineNumber, column: 1 }], 0);
-      if (!ctx.runEx(command)) break;
+      if (!ctx.runEx(command, { keepJumps: true }) && ctx.refused) break;
     }
   } finally {
     ctx.set(marked, outer);

@@ -1,17 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The one question the Settings window asks.
- *
- * Moving DevHub's terminals to another tmux socket closes every session that is
- * running now, so it is a decision rather than a value — and a decision is
- * asked the way every decision in DevHub is asked: a picker with as many rows
- * as there are answers and the safe one first (see `Picker`'s docstring). It
- * was an alert with the destructive button under Return, which is the opposite
- * arrangement, and the one place in this window where Return meant something
- * else than it means everywhere else.
- */
-
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -26,7 +14,6 @@ import { openSettings, testClient, testConfig } from "./settings.testKit";
 
 afterEach(cleanup);
 
-/** Settings, on the Terminal screen, with the socket field asking to move. */
 async function askToMove() {
   const harness = testClient(testConfig());
   const applied: string[] = [];
@@ -40,8 +27,6 @@ async function askToMove() {
   await openSettings(client, "ターミナル");
   const field = await screen.findByRole("textbox", { name: /ソケット/u });
   fireEvent.change(field, { target: { value: "devhub-other" } });
-  // The field commits on blur, not on every keystroke: what leaves this window
-  // is a name somebody finished typing.
   fireEvent.blur(field);
   fireEvent.click(await screen.findByRole("button", { name: "変更…" }));
   await screen.findByRole("alertdialog");
@@ -49,8 +34,8 @@ async function askToMove() {
 }
 
 /**
- * The sheet's rows, in the order the arrows and Return walk them. Only the
- * sheet's: the screen behind it has popups whose items are options too.
+ * In the order the arrows and Return walk them. Only the sheet's: the screen
+ * behind it has popups whose items are options too.
  */
 function sheetOptions(): HTMLElement[] {
   return within(screen.getByRole("alertdialog")).getAllByRole("button");
@@ -74,7 +59,7 @@ describe("changing the tmux socket", () => {
         /現在のセッションは閉じてそこに作り直すので、実行中のものは止まります。/,
       ),
     ).toBeInTheDocument();
-    // And what is already on the socket, which is the other half of the fact.
+    // What is already on the socket is the other half of what it costs.
     expect(
       screen.getByText("そこにある DevHub のセッション"),
     ).toBeInTheDocument();

@@ -1,24 +1,15 @@
-/**
- * The content rule of a transcript notice, guarded: every sentence an
- * adapter can say is this table's, in Japanese, with no program word, code
- * or JSON of DevHub's own in it; and the adapters say nothing else.
- */
+/** The content rule of a transcript notice (`docs/agent-gui.md`), guarded. */
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { NOTICE_WORDS, noticeDetail, type NoticeLine } from "./noticeWords.js";
 
-/** Stands for an argument: content, which is not the sentence's own text. */
 const ARGUMENT = "【内容】";
 
-/**
- * What a sentence may say in Latin letters: products and DevHub's own
- * features, and what the person types in the composer.
- */
+/** What a sentence may say in Latin letters. */
 const NAMES = ["DevHub", "API", "CLI", "Context", "Compact", "/goal", "/loop"];
 
-/** What the provider said, as a kind that carries it is given it. */
 const PROVIDER =
   "You've hit your usage limit. Try again at 3:00 PM.\n(code 429)";
 
@@ -33,8 +24,7 @@ describe("the sentences of a transcript notice", () => {
       for (const name of NAMES) own = own.replaceAll(name, "");
       expect(own).not.toMatch(/[A-Za-z0-9_`"'{}[\]<>$\\/=]/u);
       expect(said.text).toMatch(/[\u3040-\u30ff\u4e00-\u9fff]/u);
-      // A kind either carries the provider's words or it does not: one that
-      // does takes them last, and quotes exactly them, outside its sentence.
+      // One that carries the provider's words takes them last.
       if (said.quoted === undefined) return;
       const carried = (make as (...content: string[]) => NoticeLine)(
         ...Array.from({ length: make.length - 1 }, () => ARGUMENT),
@@ -85,7 +75,6 @@ describe("the sentences of a transcript notice", () => {
         "undoRefused",
       ].sort(),
     );
-    // With nothing said, nothing is quoted.
     expect(NOTICE_WORDS.apiRefused("  ").quoted).toBeUndefined();
   });
 
@@ -95,7 +84,6 @@ describe("the sentences of a transcript notice", () => {
         join(import.meta.dirname, "../main/agent/conversation", file),
         "utf8",
       );
-    // The one place an entry is made takes the table's type.
     const writer = "transcriptWriter.ts";
     expect(sourceOf(writer)).toMatch(/words: NoticeLine/u);
     const adapters = ["claude", "codex", "acp"].map(

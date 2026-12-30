@@ -1,30 +1,32 @@
 /**
  * A pane made because it was asked for (`pane split`, `pane tab new`, `term
- * run`): what it shows — what the words say, or what the person picks —,
- * whether that may run, and whose it is once it is there.
+ * run`): what it shows, whether that may run, and whose it is once it is there.
  */
 
 import { NEW_TAB_PLACE, tabNumber } from "../../model/tabNames.js";
-import type { PageId } from "../../model/pageId.js";
+import { type PaneId } from "../../model/ids.js";
 import { DIRECTION_WORDS } from "../../model/layoutPlaces.js";
 import { posix } from "node:path";
 import { allowed } from "../../model/layoutTree.js";
-import { pageKindWords, pageText, kindPage } from "../../model/pageKinds.js";
-import type { NewPage, PaneRequest } from "../../model/paneCommands.js";
+import { isPageOf, PAGE_KIND } from "../../model/page.js";
+import { type PageWanted, type PaneRequest } from "../../model/paneCommands.js";
 import { Refusal } from "../../model/refusal.js";
 import type { NamedWorkspace } from "../../model/workspaceNames.js";
 import { failureReason } from "../failureReason.js";
 import { ownerOf, type PaneOwners } from "./owners.js";
-import { type PaneAnswer, type PaneCaller } from "./paneCall.js";
+import { type PaneAnswer, type PaneCaller, askedOn } from "./paneCall.js";
 import type { AskRow, PaneQuestions } from "./paneQuestions.js";
-import { consented, type PaneRights } from "./paneRights.js";
-import { KIND_ENGLISH, paneName } from "./paneWords.js";
+import { commandOf, consented, type PaneRights } from "./paneRights.js";
+import { KIND_ENGLISH, kindTyped, pageTyped, paneName } from "./paneWords.js";
 import type { PanesNow } from "./panesNow.js";
 import { shellIn } from "./terminalPages.js";
 import {
 	type FreshWhat,
 	type LaidOut,
+	entryFace,
+	type NewPageStart,
 	type NewTerminal,
+	type PageEntry,
 	type Pane,
 	type PaneContext,
 	type PaneLayout,
@@ -44,12 +46,16 @@ export interface NewPanesPorts {
 	readonly panes: PanesNow;
 }
 
-/** The answer that a pane was made: its id and its tab, as it is typed. */
+/** As `pane` finds it (`PaneSelector`), and its row's word. */
+const wordOf = (one: PageEntry): string =>
+	`${kindTyped(one)}:${pageTyped(one)}`;
+
+/** Its tab, as it is typed. */
 type OpenedPane = PaneAnswer & {
-	readonly data: { readonly pane: PageId; readonly tab: number };
+	readonly data: { readonly pane: PaneId; readonly tab: number };
 };
 
-/** Nothing was made: what the person picked is open, and has the keyboard. */
+/** What the person picked is open, and has the keyboard. */
 const WENT: PaneAnswer = {
 	message:
 		"選んだものはもう開いているので、新しいペーンは作らず、そこへ移りました。",
@@ -64,7 +70,6 @@ export class NewPanes {
 		this.#ports = ports;
 	}
 
-	/** `pane split`. */
 	async split(
 		workspace: NamedWorkspace,
 		request: Extract<PaneRequest, { kind: "split" }>,
@@ -75,7 +80,7 @@ export class NewPanes {
 		const of = this.#ports.panes.find(request.of, panes, caller, workspace);
 		// Before anything is asked: a refused press shows no picker.
 		if (caller.own === true)
-			allowed(this.#ports.layout.current(ws), "add", [of.id]);
+			allowed(this.#ports.layout.pages(ws).layout, "add", [of.id]);
 		const made = await this.made(
 			workspace,
 			request.page,
@@ -94,7 +99,6 @@ export class NewPanes {
 		return this.opened(workspace, id, caller, "split", made.grant);
 	}
 
-	/** `pane tab new`. */
 	async tab(
 		workspace: NamedWorkspace,
 		request: Extract<PaneRequest, { kind: "tab-new" }>,
@@ -122,13 +126,12 @@ export class NewPanes {
 	}
 
 	/**
-	 * What a pane asked for shows, once that may run (`grant`: the caller may
-	 * have the pane), as the layout is told it (`shown`). Undefined: what
-	 * was picked is open already, and was gone to (`Variant.goes`).
+	 * `grant`: the caller may have the pane. Undefined: what was picked is open
+	 * already, and was gone to (`Variant.goes`).
 	 */
 	private async made(
 		workspace: NamedWorkspace,
-		page: NewPage,
+		page: PageWanted,
 		caller: PaneCaller,
 		from: Pane | undefined,
 		where: string,
@@ -173,13 +176,16 @@ export class NewPanes {
 		};
 	}
 
-	/** A tab of its own for `command` (`term run`), once it may run. */
+	/** `term run`: in a tab of its own. */
 	async run(
 		workspace: NamedWorkspace,
 		terminal: NewTerminal,
 		caller: PaneCaller,
-	): Promise<PageId> {
-		const what: PaneWhat = { kind: "new", of: "terminal", terminal };
+	): Promise<PaneId> {
+		const what: PaneWhat = {
+			kind: "new",
+			start: { kind: "terminal", terminal },
+		};
 		const grant = await this.#ports.rights.consentToRun(
 			caller,
 			workspace,
@@ -196,20 +202,15 @@ export class NewPanes {
 	}
 
 	/**
-	 * What goes in a new pane the person is asked to choose (`--choose`):
-	 * the one picker, a row for each thing that can be made (`variants`: a
-	 * terminal, an Agent of each profile, an Editor window, a browser tab),
-	 * each made at once when chosen, then the Workspace's things a pane may
-	 * show again (`showable`), and once something is typed the Workspace's
-	 * files, one opening in an Editor window. A row's word answers it from the CLI
-	 * (`new:terminal`, `new:agent:<profile>`, `browser:<id>`). Throws when no
-	 * row was picked (`picked`). Undefined: the row went to what is open
-	 * already (`Variant.goes`).
+	 * The one picker (`--choose`): what can be made (`variants`), the Workspace's
+	 * pages a pane may show again (`showable`), and once something is typed the
+	 * Workspace's files, one opening in an Editor window. Throws when no row was
+	 * picked. Undefined: `Variant.goes`.
 	 */
 	private async choose(
 		caller: PaneCaller,
 		workspace: NamedWorkspace,
-		pane: PageId | undefined,
+		pane: PaneId | undefined,
 		where: string,
 	): Promise<PaneWhat | undefined> {
 		const what = `${where}に開くものを選ぶ`;
@@ -217,9 +218,9 @@ export class NewPanes {
 		const shown = await this.#ports.layout.kinds.showable(workspace.id);
 		const row = (one: Variant): AskRow => ({
 			word: variantWord(one),
-			label: one.label ?? `新しい${pageKindWords(one.of)}`,
-			english: one.english ?? `New ${KIND_ENGLISH[one.of]}`,
-			of: one.look ?? one.of,
+			label: one.label ?? `新しい${PAGE_KIND[one.start.kind].word}`,
+			english: one.english ?? `New ${KIND_ENGLISH[one.start.kind]}`,
+			glyph: one.glyph ?? one.start.kind,
 			...(one.detail === undefined ? {} : { detail: one.detail }),
 			...(one.session === undefined ? {} : { session: one.session }),
 			...(one.unavailable === undefined
@@ -229,16 +230,17 @@ export class NewPanes {
 		const rows: readonly AskRow[] = readApart([
 			...made.map(row),
 			...shown.map((one) => {
-				const kind = pageKindWords(one.of);
+				const { kind: pageKind } = one.page.content;
+				const kind = PAGE_KIND[pageKind].word;
 				// The one page of its kind (the group) is named by the kind.
 				const only = one.label === kind;
 				return {
-					word: `${one.of}:${pageText(one.page)}`,
+					word: wordOf(one),
 					label: only ? kind : `${kind}: ${one.label}`,
 					english: only
-						? KIND_ENGLISH[one.of]
-						: `${KIND_ENGLISH[one.of]}: ${one.label}`,
-					of: one.of,
+						? KIND_ENGLISH[pageKind]
+						: `${KIND_ENGLISH[pageKind]}: ${one.label}`,
+					glyph: entryFace(one).glyph,
 					...(one.detail === undefined ? {} : { detail: one.detail }),
 				};
 			}),
@@ -278,19 +280,20 @@ export class NewPanes {
 		if (file !== undefined)
 			return {
 				kind: "new",
-				of: "editor",
-				editor: { file: { path: posix.join(workspace.root, file) } },
+				start: {
+					kind: "editor",
+					editor: { file: { path: posix.join(workspace.root, file) } },
+				},
 			};
 		const variant = made.find(
 			(one) => one.unavailable === undefined && variantWord(one) === word,
 		);
 		if (variant !== undefined)
-			return variant.goes?.() === true ? undefined : variant.what;
-		const one = shown.find(
-			(each) => `${each.of}:${pageText(each.page)}` === word,
-		);
-		if (one !== undefined)
-			return { kind: "existing", ...kindPage(one.of, one.page) };
+			return variant.goes?.() === true
+				? undefined
+				: { kind: "new", start: variant.start };
+		const one = shown.find((each) => wordOf(each) === word);
+		if (one !== undefined) return { kind: "existing", page: one.page };
 		// A row that says why it cannot be chosen, answered from the CLI.
 		const why = made.find((one) => variantWord(one) === word)?.unavailable;
 		throw new Refusal(
@@ -299,14 +302,12 @@ export class NewPanes {
 	}
 
 	/**
-	 * What a new pane shows (`split`, `tab new`): a terminal, by the one
-	 * rule — the shell, or the command given, in `--cwd`, else the asking
-	 * command's folder, else the folder of the pane it is made from (the
-	 * focused one's for a tab), else the Workspace's; a new one of the kind
-	 * `--kind` names; or, with `--choose`, what the person picks.
+	 * A terminal's folder: `--cwd`, else the asking command's (`terminalFolder`),
+	 * else that of the pane it is made from (the focused one's for a tab), else
+	 * the Workspace's.
 	 */
 	private async newWhat(
-		page: NewPage,
+		page: PageWanted,
 		caller: PaneCaller,
 		workspace: NamedWorkspace,
 		from: Pane | undefined,
@@ -320,50 +321,61 @@ export class NewPanes {
 			if (from === undefined)
 				return {
 					kind: "new",
-					of: "terminal",
-					terminal: shellIn({}),
+					start: { kind: "terminal", terminal: shellIn({}) },
 				};
 			return this.#ports.layout.kinds.same(workspace.id, from, tab);
 		}
-		if (page.kind !== "terminal") {
-			if (!this.#ports.layout.kinds.makeable().includes(page.kind))
-				throw new Refusal(
-					`--kind ${page.kind}: ${page.kind} は頼んで作るものではありません。--choose ならワークスペースのものから選べます。`,
-				);
-			return {
-				kind: "new",
-				of: page.kind,
-				...("start" in page && page.start !== undefined
-					? { agent: page.start }
-					: {}),
-				...(page.kind === "editor"
-					? {
-							editor: {
-								...(page.buffer === undefined ? {} : { buffer: page.buffer }),
-								// Split from an Editor window: the new one takes its cursors.
-								...(from?.of === "editor" ? { from: from.page } : {}),
-							},
-						}
-					: {}),
-			};
-		}
-		// The one rule (`PaneContext`): in the context of the pane it is
-		// opened from, its folder unless `--cwd` names one.
+		if (page.kind !== "terminal")
+			return { kind: "new", start: this.startOf(page, from) };
+		// In the context of the pane it is opened from, its folder unless `--cwd`
+		// names one.
 		return {
 			kind: "new",
-			of: "terminal",
-			terminal: this.terminalIn(
-				page,
-				from === undefined
-					? {}
-					: this.#ports.layout.kinds.context(workspace.id, from),
-			),
+			start: {
+				kind: "terminal",
+				terminal: this.terminalIn(
+					page,
+					from === undefined
+						? {}
+						: this.#ports.layout.kinds.context(workspace.id, from),
+				),
+			},
 		};
 	}
 
-	/** The terminal `page` asks for, started in `context` (`PaneContext`). */
+	/** Of a kind that is made on demand. */
+	private startOf(
+		page: Exclude<
+			PageWanted,
+			{ readonly kind: "choose" | "same" | "terminal" }
+		>,
+		from: Pane | undefined,
+	): NewPageStart {
+		switch (page.kind) {
+			case "agent":
+				return { kind: "agent", agent: page.start ?? {} };
+			case "editor":
+				return {
+					kind: "editor",
+					editor: {
+						...(page.buffer === undefined ? {} : { buffer: page.buffer }),
+						// Split from an Editor window: the new one takes its cursors.
+						...(from !== undefined && isPageOf(from.page, "editor")
+							? { fromId: from.page.id }
+							: {}),
+					},
+				};
+			case "browser":
+				return { kind: "browser" };
+			default:
+				throw new Refusal(
+					`--kind ${String(PAGE_KIND[page.kind].typed)}: ${PAGE_KIND[page.kind].word}は頼んで作るものではありません。--choose ならワークスペースのものから選べます。`,
+				);
+		}
+	}
+
 	private terminalIn(
-		page: Extract<NewPage, { readonly kind: "terminal" }>,
+		page: Extract<PageWanted, { readonly kind: "terminal" }>,
 		context: PaneContext,
 	): NewTerminal {
 		return {
@@ -375,18 +387,15 @@ export class NewPanes {
 	}
 
 	/**
-	 * `what`, said again once the panes are read (`FreshWhat`): it was
-	 * worked out from the tree as known so the pane could be laid out at
-	 * once, and where the new page starts is the folder its pane of origin
-	 * is in now. None for what is not worked out from that pane (what the
-	 * person chose, a kind that is not made in a pane's context): it is
-	 * what it was, and is made without waiting for that reading.
+	 * `what`, said again once the panes are read (`FreshWhat`). None for what is
+	 * not worked out from that pane (what the person chose, a kind that is not
+	 * made in a pane's context): it is made without waiting for that reading.
 	 */
 	private newAgain(
 		what: PaneWhat,
-		page: NewPage,
+		page: PageWanted,
 		workspace: NamedWorkspace,
-		from: PageId | undefined,
+		from: PaneId | undefined,
 		tab: boolean,
 	): FreshWhat | undefined {
 		if (from === undefined || what.kind !== "new") return undefined;
@@ -400,43 +409,48 @@ export class NewPanes {
 			return said((pane) =>
 				this.#ports.layout.kinds.same(workspace.id, pane, tab),
 			);
-		if (page.kind !== "terminal" || what.terminal === undefined)
-			return undefined;
+		if (page.kind !== "terminal") return undefined;
 		return said((pane) => ({
-			...what,
-			terminal: this.terminalIn(
-				page,
-				this.#ports.layout.kinds.context(workspace.id, pane),
-			),
+			kind: "new",
+			start: {
+				kind: "terminal",
+				terminal: this.terminalIn(
+					page,
+					this.#ports.layout.kinds.context(workspace.id, pane),
+				),
+			},
 		}));
 	}
 
 	/**
-	 * Records whose a new pane is, before its program starts (`LaidOut`), and
-	 * whose use it is (`PaneRights.startedWith`).
+	 * Whose a new pane is, before its program starts (`LaidOut`), and whose use
+	 * it is (`PaneRights.startedWith`).
 	 */
 	private recorded(
 		workspace: NamedWorkspace,
 		caller: PaneCaller,
 		what: PaneWhat,
 	): LaidOut {
-		const command =
-			(what.kind === "new" ? what.terminal?.command : undefined) ?? [];
-		return (pane) => {
+		return (page) => {
 			const owner = ownerOf(caller.actor);
 			if (owner !== undefined)
-				this.#ports.owners.setOwner(workspace.id, pane, owner);
-			this.#ports.rights.startedWith(workspace.id, pane, command, caller);
+				this.#ports.owners.setOwner(workspace.id, page.id, owner);
+			this.#ports.rights.startedWith(
+				workspace.id,
+				page.id,
+				commandOf(what),
+				caller,
+			);
 		};
 	}
 
-	/** A pane just opened: touched by the caller, and said by its id. */
+	/** Touched by the caller, and said by its id. */
 	private async opened(
 		workspace: NamedWorkspace,
-		id: PageId,
+		id: PaneId,
 		caller: PaneCaller,
 		how: "split" | "tab",
-		/** The person let the caller have it (`consentToRun`). */
+		/** `consentToRun`. */
 		grant: boolean,
 	): Promise<OpenedPane> {
 		const pane = (await this.#ports.panes.panesOf(workspace)).find(
@@ -447,25 +461,25 @@ export class NewPanes {
 				"新しいペーンは読む前に終わりました (コマンドがすぐ終了したかもしれません)。",
 			);
 		this.#ports.panes.touch(workspace, pane, caller);
-		if (grant) this.#ports.rights.grantOpened(caller, workspace, pane.id);
+		if (grant) this.#ports.rights.grantOpened(caller, workspace, pane.page.id);
 		return {
-			message: `${pane.id}: 新しい${how === "split" ? "ペーン" : "タブ"} (${pane.program?.command ?? pane.of})。`,
-			data: { pane: pane.id, tab: tabNumber(pane.tab) },
+			message: `${pane.id}: 新しい${how === "split" ? "ペーン" : "タブ"} (${pane.program?.command ?? kindTyped(pane)})。`,
+			data: { pane: pane.id, tab: tabNumber(pane.tabPlace) },
 			output: false,
 		};
 	}
 }
 
 /**
- * `what`, a new Agent in it recorded as `caller`'s start
+ * A new Agent in `what` recorded as `caller`'s start
  * (`PaneCaller.startRecord`), whose wait the asking command is told.
  */
 function startedBy(caller: PaneCaller, what: PaneWhat): PaneWhat {
-	if (what.kind !== "new" || what.of !== "agent") return what;
+	if (what.kind !== "new" || what.start.kind !== "agent") return what;
+	const { agent } = what.start;
 	const meta =
-		caller.startRecord?.(
-			what.agent?.resume === undefined ? "started" : "resumed",
-		) ?? {};
+		caller.startRecord?.(agent.resume === undefined ? "started" : "resumed") ??
+		{};
 	const held = caller.asker?.held;
 	const more = {
 		...(Object.keys(meta).length === 0 ? {} : { meta }),
@@ -473,12 +487,12 @@ function startedBy(caller: PaneCaller, what: PaneWhat): PaneWhat {
 	};
 	return Object.keys(more).length === 0
 		? what
-		: { ...what, agent: { ...what.agent, ...more } };
+		: { kind: "new", start: { kind: "agent", agent: { ...agent, ...more } } };
 }
 
 /**
- * `rows` with no two that read alike, nor one that reads as one of `above`
- * does (two blank web tabs, two shells of one place): the second of them is numbered, and so on.
+ * Two that read alike, or one that reads as one of `above` (two blank web tabs,
+ * two shells of one place): the second is numbered, and so on.
  */
 export function readApart(
 	rows: readonly AskRow[],
@@ -504,9 +518,9 @@ const asRead = (row: AskRow): string =>
 	JSON.stringify([row.label, row.detail ?? "", row.unavailable ?? ""]);
 
 /**
- * Where a new terminal starts: `--cwd`, read against the asking command's
- * folder when relative; else that folder, when the command ran on the
- * Workspace's machine; else the terminal's own default.
+ * `--cwd`, read against the asking command's folder when relative; else that
+ * folder, when the command ran on the Workspace's machine. Undefined: the
+ * terminal's own default.
  */
 export function terminalFolder(
 	requested: string | undefined,
@@ -514,8 +528,7 @@ export function terminalFolder(
 	workspace: NamedWorkspace,
 ): string | undefined {
 	const here =
-		caller.cwd !== undefined &&
-		(caller.machine === undefined || caller.machine === workspace.machine)
+		caller.cwd !== undefined && askedOn(caller, workspace.machine)
 			? caller.cwd
 			: undefined;
 	if (requested === undefined) return here;
@@ -532,22 +545,20 @@ export function withFolder<R extends PaneRequest>(
 	caller: PaneCaller,
 	workspace: NamedWorkspace,
 ): R {
+	/** None said when none is known. */
+	const placed = <T extends { readonly cwd?: string | undefined }>(one: T) => {
+		const { cwd: given, ...rest } = one;
+		const cwd = terminalFolder(given, caller, workspace);
+		return { ...rest, ...(cwd === undefined ? {} : { cwd }) };
+	};
 	switch (request.kind) {
 		case "split":
 		case "tab-new": {
 			if (request.page.kind !== "terminal") return request;
-			const cwd = terminalFolder(request.page.cwd, caller, workspace);
-			const { cwd: _given, ...rest } = request.page;
-			return {
-				...request,
-				page: { ...rest, ...(cwd === undefined ? {} : { cwd }) },
-			} as unknown as R;
+			return { ...request, page: placed(request.page) } as unknown as R;
 		}
-		case "run": {
-			const cwd = terminalFolder(request.cwd, caller, workspace);
-			const { cwd: _given, ...rest } = request;
-			return { ...rest, ...(cwd === undefined ? {} : { cwd }) } as unknown as R;
-		}
+		case "run":
+			return placed(request) as unknown as R;
 		default:
 			return request;
 	}

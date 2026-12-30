@@ -6,10 +6,13 @@
  * (`pointedLinks.ts`). Never a DOM selection.
  */
 
+import type { Key } from "../../../model/vimKeys";
 import {
   rowsOfRange,
   type CellRange,
   sameCell,
+  cellBelow,
+  rangeBelow,
 } from "../../../model/terminalSelection";
 import type { ControlToPage } from "../../../ipc/terminalControl";
 import { foundOnRows } from "../../../model/terminalFind";
@@ -44,16 +47,10 @@ export class TerminalMarks {
   readonly #setMode: TerminalSays["setMode"];
   readonly #openFind: TerminalSays["openFind"];
   readonly #offScrollMode: () => void;
-  /**
-   * DevHub's selection (`selection.ts`), in the engine's rows: a screen
-   * row plus `viewTop`, the screen's first (`VtFrame.top`). It stays on
-   * its text however the view moves, and is copied whole from the pty
-   * host (`copy`), what left the screen too.
-   */
+  /** In the engine's rows (`model/terminalSelection.ts`). */
   #selection: Selection | undefined;
   /** What of the selection is on the screen, as it was last drawn. */
   #selected = "";
-  /** The scrollback mode, while the terminal is in it. */
   #scrollMode: ScrollMode | undefined;
   /** What the find bar searches, while it does: what of it is on the screen is marked. */
   #finding:
@@ -63,7 +60,6 @@ export class TerminalMarks {
   #found: CellRange | undefined;
   /** A match just made current, until it is on screen. */
   #coming: CellRange | undefined;
-  /** The link under the pointer, underlined. */
   #hover: CellLink | undefined;
 
   constructor(
@@ -83,11 +79,10 @@ export class TerminalMarks {
       if (key !== surfaceKey || this.#scrollMode !== undefined) return;
       const r = display.screen();
       if (r === undefined) return;
-      // By rows from here: the display on the screen's first.
       display.scroll.toRow();
       display.scroll.requestTick();
       // What was being composed is let go: the program is not typed to now.
-      display.preedit.event({ type: "reset" });
+      display.preedit.event({ kind: "reset" });
       this.#scrollMode = startScrollMode(display.view.cursor, r);
       this.#showScrollMode();
     });
@@ -108,7 +103,7 @@ export class TerminalMarks {
 
   /** A cell of the screen in the engine's rows. */
   inEngine(at: Cell): Cell {
-    return { x: at.x, y: at.y + this.#display.scroll.viewTop };
+    return cellBelow(at, this.#display.scroll.viewTop);
   }
 
   #textOf(s: Selection): string {
@@ -202,23 +197,21 @@ export class TerminalMarks {
     const at = this.#coming;
     const r = this.#display.screen();
     if (at === undefined || r === undefined) return;
-    const { viewTop } = this.#display.scroll;
-    const { x } = at.start;
-    const y = at.start.y - viewTop;
+    const { start, end } = rangeBelow(at, -this.#display.scroll.viewTop);
     // The view is still on its way to it.
-    if (y < 0 || y >= r.height) return;
+    if (start.y < 0 || start.y >= r.height) return;
     this.#coming = undefined;
     this.#finding?.shown(
       // One that wraps is as wide as the terminal.
-      at.end.y === at.start.y
-        ? this.#display.rectOf({ x, y }, { x: at.end.x, y })
+      end.y === start.y
+        ? this.#display.rectOf(start, end)
         : this.#display.rectOf(
-            { x: 0, y },
-            { x: r.width - 1, y: at.end.y - viewTop },
+            { x: 0, y: start.y },
+            { x: r.width - 1, y: end.y },
           ),
     );
     if (this.#scrollMode === undefined) return;
-    this.#scrollMode = { ...this.#scrollMode, cursor: { x, y } };
+    this.#scrollMode = { ...this.#scrollMode, cursor: start };
     this.#showScrollMode();
   }
 
@@ -230,16 +223,10 @@ export class TerminalMarks {
 
   /** Cmd+C (Ctrl+Shift+C on Linux): DevHub's selection. */
   copySelection(): void {
-    // Read in the pty host from every row the engine keeps, so the rows
-    // the view scrolled past are copied as well; the text comes back as
-    // `clipboard`.
     if (this.#selection !== undefined)
       this.#port.send({ kind: "copy", selection: this.#selection });
   }
 
-  // The scrollback mode (`scrollMode.ts`, `terminal_scroll_mode`): its
-  // cursor and selection are DevHub's selection; leaving it shows the
-  // end of the history again.
   #showScrollMode(): void {
     const scrollMode = this.#scrollMode;
     // It takes keys, not text: an input method composes nothing in a
@@ -256,7 +243,6 @@ export class TerminalMarks {
   #scrollModeStep(step: ScrollStep): void {
     if (step.copy === true) this.copySelection();
     if (step.scroll !== undefined) {
-      // By lines: the display lands on the row the mode moved to.
       this.#display.scroll.toRow();
       this.#display.scroll.sendWheel(step.scroll);
     }
@@ -266,14 +252,14 @@ export class TerminalMarks {
   }
 
   /** A key in the scrollback mode. */
-  scrollModeKey(event: KeyboardEvent): void {
+  scrollModeKey(key: Key): void {
     const mode = this.#scrollMode;
     if (mode === undefined) return;
     const r = this.#display.screen();
     this.#scrollModeStep(
       r === undefined
         ? {}
-        : scrollModeKey(mode, event, r, this.#display.scroll.viewTop),
+        : scrollModeKey(mode, key, r, this.#display.scroll.viewTop),
     );
   }
 
@@ -289,11 +275,9 @@ export class TerminalMarks {
   }
 
   /**
-   * After a message: a selection stays on its text however the view
-   * moved, being in the engine's rows (`viewTop`); one whose text the
-   * program rewrote, or whose terminal changed size, is gone (a prompt
-   * redrawn with the same text keeps it). `dragging`: the person is making
-   * it, and it stays theirs.
+   * After a message: a selection whose text the program rewrote, or whose
+   * terminal changed size, is gone (a prompt redrawn with the same text keeps
+   * it). `dragging`: the person is making it, and it stays theirs.
    */
   selectionAfter(
     message: ControlToPage,

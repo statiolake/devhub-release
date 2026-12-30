@@ -1,9 +1,7 @@
 /**
- * Why an Agent does not go on, where it would be: the page's own state for as
- * long as it holds. Its page's notice (`model/agentFailureNotice.ts`) says the
- * same as it happens and goes; both are drawn from the same words, and an
- * answer is the same operation. One that only has not started has no
- * notice: this is where it is said.
+ * Why an Agent does not go on, where it would be, for as long as it holds. Its
+ * page's notice (`model/agentFailureNotice.ts`) says the same; one that only
+ * has not started has no notice, and is said here alone.
  */
 
 import type {
@@ -18,9 +16,8 @@ import {
   type SurfaceAnswers,
 } from "./SurfaceState";
 
-/** An Agent's failure as its page draws it. The same object while it says the same. */
+/** The same object while it says the same. */
 export interface Stopped extends AgentFailureNotice {
-  /** Carry out one of `remedies`. */
   readonly answer: (remedy: AgentFailureRemedy) => void;
 }
 
@@ -57,7 +54,6 @@ export function AgentStopped({
     label: one.label,
     run: () => answer(one.remedy),
   });
-  // Nothing failed where it is no error (`onlyNotStarted`): said quietly.
   const Said = noticeLevelOf(words) === "info" ? Unstarted : Failure;
   // The way on and the way out: the first, and the last where there is another.
   const [on, ...others] = remedies;

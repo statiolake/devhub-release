@@ -1,23 +1,20 @@
 /**
- * The windows and the places of the Workspace's layout tree that are theirs
- * (`docs/decisions/layout.md`): the tree as the page last heard it, which
- * window it makes current, the window a file from outside goes to, and what
- * the tree's port is told of the windows.
+ * The places of the Workspace's layout tree that are the Editor's windows
+ * (`docs/panes.md`).
  */
 
-import type { WindowId } from "../session/model";
+import type { PageId } from "../../model/ids";
 import { editorWindowOf } from "../session/open";
 import { NO_TABS, type TreeTabs, windowOfPane } from "../session/treeTabs";
 import { goToWindow, windowsTold } from "../session/windows";
 import type { EditorPagePorts } from "./controller";
 import type { EditorController } from "./controller";
-import { tabOnScreen } from "../../model/layoutShape";
 
-/** The Editor's windows in a tab of the tree: its editor panes' pages. */
-const windowsIn = (tab: TreeTabs["tabs"][number] | undefined): WindowId[] =>
+const tabOnScreen = ({ tabs, active }: TreeTabs) => tabs[active];
+
+const windowsIn = (tab: TreeTabs["tabs"][number] | undefined): PageId[] =>
   (tab?.panes ?? []).flatMap((one) => windowOfPane(one) ?? []);
 
-/** What this needs of the controller (`EditorController.placesTarget`). */
 export interface WindowPlacesTarget
   extends Pick<EditorController, "session" | "apply"> {
   readonly ports: Pick<EditorPagePorts, "tellWindows">;
@@ -25,31 +22,27 @@ export interface WindowPlacesTarget
 }
 
 export class WindowPlaces {
-  /** The Workspace's tree as the page last heard it (`SessionHost.tabs`). */
+  /** The layout tree as the page last heard it. */
   private tree: TreeTabs = NO_TABS;
   /**
-   * The last window current that showed a file or an untitled buffer:
-   * where a file opened from outside a window's commands goes
-   * (`openOutside`). `session.current` is the one fact of
-   * which window has the keys (none while a pane that is not an Editor
-   * window has them); this keeps only the one before, which the session
-   * forgets when the tree, a list or a preview becomes current.
+   * `session.current` is the one fact of which window has the keys; this keeps
+   * only the one before, which the session forgets when the tree, a list or a
+   * preview becomes current.
    */
-  private textCurrent: WindowId | undefined;
-  /** What the tree's port was last told of the windows (`report`). */
+  private textCurrent: PageId | undefined;
   private told = "";
 
   constructor(private readonly editor: WindowPlacesTarget) {}
 
   /**
-   * The tree read again: its tabs (`:tabs`, `gt`), and the window whose
-   * place has the keyboard in the tab on screen is current. A place of
-   * another kind with the keyboard leaves the current window as it was.
+   * The window whose place has the keyboard in the tab on screen becomes
+   * current. A place of another kind with the keyboard leaves the current
+   * window as it was.
    */
   set(tree: TreeTabs): void {
     this.tree = tree;
     const tab = tabOnScreen(tree);
-    const place = tab?.panes.find((one) => one.id === tab.focused);
+    const place = tab?.panes.find((one) => one.id === tab.focusedId);
     const s = this.editor.session;
     const window = windowOfPane(place);
     if (window !== undefined && s.windows.has(window) && s.current !== window) {
@@ -67,24 +60,15 @@ export class WindowPlaces {
     this.editor.changed();
   }
 
-  /** The tree's tabs as the page last heard them. */
   tabs(): TreeTabs {
     return this.tree;
   }
 
-  /**
-   * The Editor window last used, in the tab on screen
-   * (`TreeEditor.textWindow`): the one current last that shows a file or an
-   * untitled buffer — back past the tree, a list, a preview and any pane
-   * that is not an Editor window (a browser, a terminal) — else the tab's
-   * first such window. A file opened from outside a window's commands (the
-   * tree, a result list, a preview's link, a server, main's opens:
-   * `openOutside`) never opens in a tab the person is not looking at.
-   */
-  textWindow(): WindowId | undefined {
+  /** `docs/editor.md` "Where a file opened from outside goes". */
+  textWindow(): PageId | undefined {
     const s = this.editor.session;
     const here = new Set(windowsIn(tabOnScreen(this.tree)));
-    const text = (window: WindowId | undefined) =>
+    const text = (window: PageId | undefined) =>
       editorWindowOf(s, window) !== undefined;
     if (text(s.current)) this.textCurrent = s.current;
     const before = this.textCurrent;
@@ -93,17 +77,16 @@ export class WindowPlaces {
   }
 
   /**
-   * Whether `window`'s place is in the tab on screen. A place of a tab
-   * behind is still mounted, so the window is drawn there unseen; where the
-   * page has heard no tree, every window is on screen.
+   * A place of a tab behind is still mounted, so its window is drawn there
+   * unseen; where the page has heard no tree, every window is on screen.
    */
-  onScreen(window: WindowId): boolean {
+  onScreen(window: PageId): boolean {
     if (this.tree.tabs.length === 0) return true;
     return windowsIn(tabOnScreen(this.tree)).includes(window);
   }
 
-  /** The windows of the tree's places, the tab on screen's first. */
-  private windows(): WindowId[] {
+  /** The tab on screen's first. */
+  private windows(): PageId[] {
     const { tabs, active } = this.tree;
     const order = [
       tabOnScreen(this.tree),
@@ -112,7 +95,7 @@ export class WindowPlaces {
     return order.flatMap(windowsIn);
   }
 
-  /** The windows to the tree's port, whenever they or their labels changed. */
+  /** Told only when they or their labels changed. */
   report(): void {
     const windows = windowsTold(this.editor.session);
     const told = JSON.stringify(windows);

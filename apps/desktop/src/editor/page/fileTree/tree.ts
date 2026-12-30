@@ -1,88 +1,17 @@
 /**
- * The Editor page's file tree: drawn in the
- * window that shows the session's `files` buffer (`session/ownBuffers.ts`),
- * at its place in the Workspace's tree like any window, in VS Code's
- * Explorer look (`FileTree.tsx`), with nvim-tree's keys as a common
- * Neovim setup has them (`model.ts`).
- *
- * - **Opening and the keys.** The tree is a row of the new-page picker
- *   (`docs/editor.md`, "The file tree"); `q` in it closes it. The tree has the keys while its window is
- *   current: the page gives them to it before the engine (`mount.tsx`),
- *   all but `:`, which is the window's as in any window. Its width is
- *   its pane's (`<D-q><Left>` / `<D-q><Right>`, the seam).
- * - **Listing** is lazy, on the Workspace's machine (`EditorBridge`
- *   `listEditorDirectory`): a directory each time it comes to be shown,
- *   its last listing staying until the new one is there. The shown
- *   directories that have answered are followed (`watchEditorDirectories`,
- *   main's watcher), and a change lists them again; `R` lists every one
- *   again.
- * - **What it shows, kept** (`TreeState` and `scrollTop`, this object's,
- *   which outlives the tree's window: the Workspace's Editor page has it
- *   for its life, and a page discarded and made again is given it back,
- *   its folders listed again (`kept`, `EditorStartWire.fileTree`), as the
- *   windows' scroll is kept; not across a restart):
- *   each showing finds the tree as it was left, its folders open or closed
- *   and scrolled where it was. One rule changes that: shown while an Editor
- *   window shows a file under the root (the Editor window last used,
- *   `TreeEditor.textWindow`), the tree opens the folders down to that file
- *   and puts the cursor on it, brought into sight (`reveal`). With no such
- *   file nothing moves.
- * - **Into sight** goes the cursor's row whenever the cursor moves (a key,
- *   a click, the search, a reveal), and only then: a listing that comes or
- *   changes leaves the scroll where it is. A row still being listed is
- *   brought into sight when it comes (`sightWanted`).
- * - **Opening a file** is nvim-tree's (`OpenWay`, `openOutside`):
- *   `<CR>` `o` `l` and a click show it in the Editor window last used (the
- *   one current before the tree, back past a browser or any pane that is
- *   not an Editor window: `TreeEditor.textWindow`), which switches the
- *   buffer it shows, as `:e` does; `<C-v>` opens it in a new window right
- *   of that one, `<C-x>` below. With no Editor window in the tab, a new
- *   window right of the tree's. The keys go to that window, but for a
- *   click, which leaves them to the tree.
- * - **The file operations** are the commands of `model/fileTreeCommands.ts`
- *   (`files:<id>`): a key of the binding table's `files` place, looked up
- *   before the list keys above (`handleKey`), and an item of the
- *   right-click menu (`openMenu`) run the same `command`. They act on the
- *   cursor's row (a right-click puts the cursor there first; below the
- *   rows, the root). One row: the tree has one cursor, no selection of
- *   several.
- * - **In main, confined to the root.** Every operation is one
- *   `EditorTreeOpWire` (`ports.op`), carried out on the Workspace's
- *   machine under the tree's root (`files.ts` `treeOp`: symbolic links
- *   resolved, the root itself never renamed, moved or trashed). What it
- *   could not do is said, each path with why.
- * - **Create and rename** ask in DevHub's quick pick (`askEditor`): a line
- *   to type (a trailing `/` makes a folder; `a/b/c.txt` makes the folders
- *   on the way). A rename or a move moves the buffers of what it moved to
- *   the new path, so they stay the same buffers, still modified or not. A
- *   path an unsaved buffer has takes nothing (`TreeEditor.unsavedAt`): a
- *   file has one buffer.
- * - **Copy, cut, paste, duplicate, a drop** are one move or copy
- *   (`transfer`): into the folder of the row (a file row: its folder; below
- *   the rows: the root), under a free name when the folder has the name
- *   (`a copy.txt`, Finder's and VS Code's), never over anything. Copy and
- *   cut keep the row in the tree's own clipboard (a cut row is drawn
- *   dragged) until pasted; a cut pasted is moved, once. A drop behaves as
- *   Finder and VS Code's Explorer do, never as an open:
- *   a row dragged onto a folder is moved
- *   there, copied with the platform's copy modifier (Option on the Mac,
- *   Control on Windows and Linux: `copiesOnDrop`); files dragged from the
- *   OS are copied there, as a file manager copies across disks (this Mac's
- *   files: refused for a Workspace on another machine). The drop comes
- *   through the document's one router (`shell/pageDrops/router.ts`), as
- *   the tree window's page's handling (`editor/page/drops.ts`). The folder
- *   that would take it wears the drop mark; a folder a row cannot go into
- *   (itself, under itself) wears none.
- * - **Trash** puts the row in the Trash (`shell.trashItem`), after a
- *   question whose first row, the one Return takes, is the trash; nothing is
- *   deleted for good. A Workspace on another machine has no Trash: refused,
- *   and said.
- * - **The menu** is DevHub's native context menu (`showContextMenu`): the
- *   commands, each with its first single key from the table, then the
- *   enabled extensions' `command.fileTree` entries whose `when` holds for
- *   the row, run with the row's path (`runEntry`).
+ * The Editor page's file tree (`docs/editor.md` "The file tree").
+ * - **Listing** is lazy, on the Workspace's machine: a directory each time it
+ *   comes to be shown, its last listing staying until the new one is there. The
+ *   shown directories that have answered are followed (main's watcher), and a
+ *   change lists them again.
+ * - **What it shows, kept** is this object's (`TreeState` and the scroll),
+ *   which outlives the tree's window and, by `kept`, the page.
+ * - **A rename or a move** moves the buffers of what it moved to the new path,
+ *   so they stay the same buffers, still modified or not. A path an unsaved
+ *   buffer has takes nothing (`TreeEditor.unsavedAt`): a file has one buffer.
  */
 
+import type { ExtensionKey } from "../../../model/page";
 import { FILES_NAME } from "../../../model/editorSession";
 import { INDEXED_ROW, rowsInSight } from "../../../shell/scrollRoom";
 import type { EditorController, EditorPagePorts } from "../controller";
@@ -110,12 +39,7 @@ import { lookupPlace } from "../personKeymap";
 import { boundPageCommandId } from "../../../model/pagePlaces";
 import type { Key } from "../../core/types";
 import type { LineContext, LineNote } from "../CommandLine";
-import {
-  bufferOf,
-  machinePath,
-  windowOf,
-  type SessionStep,
-} from "../../session/model";
+import { machinePath, type SessionStep, bufferIn } from "../../session/model";
 import { openOutside, type OutsideOpener } from "../openOutside";
 import { closeWindow, goToWindow } from "../../session/windows";
 import { type OpenWay, editorWindowOf } from "../../session/open";
@@ -135,6 +59,7 @@ import {
   type FileTreeRow,
   type TreeState,
   type TreeStep,
+  rowAt,
 } from "./model";
 import { droppedElsewhere } from "../../../model/droppedPaths";
 import type {
@@ -148,10 +73,8 @@ import { TreeFiles } from "./treeFiles";
 import { TreeSearchLine } from "./treeSearchLine";
 import { treeMenuItems } from "./treeMenu";
 
-/** The tree's element (`FileTree.tsx`): what is dropped on it is the tree's. */
 export const TREE_ELEMENT_CLASS = "devhub-editor-tree";
 
-/** Whether `target` is in the tree: a drop there is the tree's, never the page's open. */
 export function overTree(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&
@@ -159,7 +82,7 @@ export function overTree(target: EventTarget | null): boolean {
   );
 }
 
-/** The row of the tree under `target` (its path), or undefined below the rows. */
+/** Undefined below the rows. */
 export function treeRowAt(target: Element): string | undefined {
   if (!overTree(target)) return undefined;
   return (
@@ -168,31 +91,28 @@ export function treeRowAt(target: Element): string | undefined {
   );
 }
 
-/** What the tree needs of main (`EditorBridge`). */
 export interface TreePorts
   extends Pick<EditorPagePorts, "writeClipboard" | "showMenu" | "ask"> {
   readonly list: EditorPagePorts["listDirectory"];
-  /** A file operation, carried out in main under the root (`EditorTreeOpWire`). */
   op(op: EditorTreeOpWire): Promise<EditorTreeDoneWire>;
-  /** Show a path in Finder (refused for a Workspace elsewhere). */
+  /** Refused for a Workspace elsewhere. */
   reveal(path: string): Promise<EditorPathDoneWire>;
-  /** A `pane` line of the Workspace's (`ターミナルで開く`). */
   runPane(words: readonly string[]): Promise<void>;
-  /** The enabled extensions' `command.fileTree` entries. */
   entries(): Promise<readonly FileTreeCommandsWire[]>;
-  /** An extension's file tree entry, run with these paths under `root`. */
   runEntry(
-    repository: string,
+    repository: ExtensionKey,
     id: string,
     root: string,
     paths: readonly string[],
   ): Promise<void>;
   watch(directories: readonly string[]): void;
-  /** The Workspace's machine when it is not this Mac: the OS's files cannot be copied there. */
+  /**
+   * The Workspace's machine when it is not this one: the OS's files cannot be
+   * copied there.
+   */
   readonly remote: string | undefined;
 }
 
-/** What the tree needs of the editor (`EditorController`). */
 export interface TreeEditor
   extends OutsideOpener,
     Pick<
@@ -209,36 +129,28 @@ export interface TreeEditor
       | "cmdlineEnv"
     > {
   apply(step: SessionStep): void;
-  /** A step carried out, or its error said. */
+  /** Its error is said. */
   runStep(step: SessionStep): void;
 }
 
-/** What the pane draws. */
 export interface TreeView {
   readonly open: boolean;
   readonly root: string;
   readonly rows: readonly FileTreeRow[];
-  /** The cursor's row, or -1 with none. */
+  /** -1 with none. */
   readonly cursor: number;
-  /** Whether the tree has the keys. */
   readonly focused: boolean;
-  /** The search line is open (`/` `?`). */
   readonly line: SearchKind | undefined;
-  /** What the line typed so far finds, at its end (`3/17`). */
   readonly lineNote: LineNote | undefined;
-  /** The root has not been listed yet: no rows is not an empty folder. */
+  /** No rows is not an empty folder then. */
   readonly listing: boolean;
-  /** The root could not be listed: why. */
   readonly failed?: string;
-  /** The row cut and not yet pasted (drawn as dragged). */
   readonly cut?: string;
-  /** The row being dragged (drawn as dragged). */
   readonly dragged?: string;
-  /** The folder a drag over the tree would land in now (it wears the drop mark). */
   readonly landing?: string;
   /**
-   * The cursor moved and its row is shown: bring it into sight now
-   * (`FileTree.sighted` says it was).
+   * The cursor moved and its row is shown: bring it into sight now, and tell
+   * `FileTree.sighted`.
    */
   readonly sight: boolean;
 }
@@ -251,26 +163,25 @@ export class FileTree {
   private viewNow: TreeView | undefined;
   private readonly listeners = new Listeners<() => void>();
   private followed = "";
-  /** The directories shown, each with whether it has answered since it came to be. */
-  private readonly answered = new Map<string, boolean>();
-  /** The rows' scrolling element (`FileTree.tsx`): its height is the page `<C-d>` halves. */
-  rowsElement: HTMLElement | null = null;
   /**
-   * How far the rows are scrolled, in pixels: what the view is put back to
-   * when the tree is shown again (`FileTree.tsx`).
+   * The directories shown, each with whether it has answered since it came to
+   * be.
    */
+  private readonly answered = new Map<string, boolean>();
+  /** Its height is the page `<C-d>` halves. */
+  rowsElement: HTMLElement | null = null;
   private scrollTopNow = 0;
-  /** The cursor moved and its row has not been brought into sight yet. */
+  /**
+   * The cursor moved and its row, still being listed perhaps, has not been
+   * brought into sight yet.
+   */
   private sightWanted = false;
-  /** The cursor when the tree last changed: a move wants sight. */
+  /** The cursor when the tree last changed. */
   private cursorBefore: string | undefined;
   /** Keys typed toward a binding of the `files` table, a prefix so far. */
   private typed: readonly Key[] = [];
-  /** What its file commands do on the disk, and ask. */
   private readonly files: TreeFiles;
-  /** Its search line. */
   private readonly searchLine: TreeSearchLine;
-  /** The row being dragged, and the folder a drag over the tree lands in now. */
   private draggedNow: string | undefined;
   private landingNow: string | undefined;
 
@@ -278,7 +189,7 @@ export class FileTree {
     root: string,
     private readonly ports: TreePorts,
     private readonly editor: TreeEditor,
-    /** The tree as the page this one replaces went (`kept`). */
+    /** As the page this one replaces left it. */
     restored?: EditorFileTreeViewWire,
   ) {
     this.state =
@@ -301,7 +212,7 @@ export class FileTree {
     this.follow();
   }
 
-  /** What its parts work on (`treeFiles.ts`, `treeSearchLine.ts`): the tree as it is at each moment. */
+  /** What its parts work on: the tree as it is at each moment. */
   private part() {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const tree = this;
@@ -332,7 +243,7 @@ export class FileTree {
     };
   }
 
-  /** Its window came, went, or became current or not: listed once shown, followed while it is. */
+  /** Its window came, went, or became current or not. */
   private follow(): void {
     const s = this.editor.session;
     const window = ownWindow(s, "files");
@@ -351,13 +262,10 @@ export class FileTree {
     this.changed();
   }
 
-  // ---- what the page reads ------------------------------------------------------
-
   get open(): boolean {
     return this.openNow;
   }
 
-  /** Whether the tree has the keys: its window is current, and the page has them. */
   get focused(): boolean {
     return this.focusedNow;
   }
@@ -371,7 +279,6 @@ export class FileTree {
     return this.listeners.add(listener);
   }
 
-  /** Make `directory` the root (listed now when the tree is open, else when it opens). */
   changeRoot(directory: string): void {
     const root = tidyPath(directory);
     if (this.openNow) this.show(setRoot(this.state, root, undefined));
@@ -382,9 +289,8 @@ export class FileTree {
   }
 
   /**
-   * What the page made again shows the tree from (`editorFlushed`): its
-   * root, its folders open, its cursor and its scroll. The listings are
-   * not carried: they are read again as each folder is shown.
+   * What the page made again is given (`editorFlushed`). The listings are not
+   * carried: they are read again as each folder is shown.
    */
   kept(): EditorFileTreeViewWire {
     return {
@@ -395,17 +301,14 @@ export class FileTree {
     };
   }
 
-  /** How far the rows are scrolled (`FileTree.tsx` puts a new view there). */
   get scrollTop(): number {
     return this.scrollTopNow;
   }
 
-  /** The rows were scrolled (the person, a key, a row brought into sight). */
   scrolled(top: number): void {
     this.scrollTopNow = top;
   }
 
-  /** The cursor's row was brought into sight (`TreeView.sight`). */
   sighted(top: number): void {
     this.scrollTopNow = top;
     if (!this.sightWanted) return;
@@ -413,16 +316,12 @@ export class FileTree {
     this.changed();
   }
 
-  // ---- opening, closing, the keys -----------------------------------------------
-
-  /** Close its window. */
   close(): void {
     const window = ownWindow(this.editor.session, "files");
     if (window === undefined) return;
     this.editor.apply(closeWindow(this.editor.session, { window }));
   }
 
-  /** The tree has the keys: its window is current, the page has them. */
   focus(): void {
     const s = this.editor.session;
     const window = ownWindow(s, "files");
@@ -433,10 +332,9 @@ export class FileTree {
   }
 
   /**
-   * A key while the tree has the keys: the `files` table's first (a file
-   * operation, `files:<id>`), then the tree's own list keys (`treeKey`);
-   * keys that only began a binding and went nowhere are the list's, in
-   * order (`g` then `g` is `gg`).
+   * The `files` table's keys first, then the list's (`treeKey`): keys that only
+   * began a binding and went nowhere are the list's, in order (`g` then `g` is
+   * `gg`).
    */
   handleKey(key: Key): void {
     if (this.files.asking) return;
@@ -461,24 +359,19 @@ export class FileTree {
     this.show(treeKey(this.state, key, halfPage(rows)));
   }
 
-  /** What the one command line is opened with here (`TreeSearchLine.lineContext`). */
   lineContext(kind: SearchKind): LineContext {
     return this.searchLine.lineContext(kind);
   }
 
-  /** What the status bar says of the search (`TreeSearchLine.searchCount`): none while the tree is closed. */
   searchCount(): SearchCount | undefined {
     return this.openNow ? this.searchLine.searchCount() : undefined;
   }
 
-  /**
-   * A row was clicked, as in VS Code's Explorer: the cursor there, a
-   * directory opens or closes, a file opens and the tree keeps the keys.
-   */
+  /** As in VS Code's Explorer: a file opens and the tree keeps the keys. */
   clickRow(path: string): void {
     if (this.editor.waitsForKey()) return;
     this.state = { ...this.state, cursor: path };
-    const row = treeRows(this.state).find((one) => one.path === path);
+    const row = rowAt(this.state, path);
     this.changed();
     this.focus();
     if (row === undefined) return;
@@ -486,36 +379,29 @@ export class FileTree {
     else this.openFile(path, "edit", false);
   }
 
-  /** 再試行, where a folder says it could not be listed: it is listed as at first. */
   listAgain(directory: string): void {
     this.show(listAnew(this.state, directory));
     this.focus();
   }
 
-  /**
-   * A row was double-clicked: a file opens (the click before opened it
-   * already: the same window) and its window has the keys.
-   */
+  /** The click before opened the file already; its window has the keys now. */
   openRow(path: string): void {
     if (this.editor.waitsForKey()) return;
-    const row = treeRows(this.state).find((one) => one.path === path);
+    const row = rowAt(this.state, path);
     if (row === undefined || row.parent) return;
     this.openFile(path, "edit");
     this.editor.focus();
   }
 
-  // ---- the file operations --------------------------------------------------------
-
-  /** The cursor's row's path, or undefined with none (the root). */
+  /** Undefined with none: the root. */
   private cursorPath(): string | undefined {
     const rows = treeRows(this.state);
     return rows[cursorIndex(this.state, rows)]?.path;
   }
 
   /**
-   * A file tree command from a command line opened over the tree
-   * (`files:<id>`): on the cursor's row, as its key runs it. Why it does
-   * not run now, or nothing.
+   * From a command line opened over the tree: why it does not run now, or
+   * nothing.
    */
   lineCommand(id: FileTreeCommandId): string | undefined {
     if (this.editor.waitsForKey()) return "コマンドの応答を待っています";
@@ -527,10 +413,7 @@ export class FileTree {
     return undefined;
   }
 
-  /**
-   * A file tree command (`files:<id>`, a key or a menu item) on `path`: the
-   * cursor's row by default; undefined, the root.
-   */
+  /** On the cursor's row by default; `path` undefined is the root. */
   command(
     id: FileTreeCommandId,
     path: string | undefined = this.cursorPath(),
@@ -539,10 +422,8 @@ export class FileTree {
   }
 
   /**
-   * The right-click menu on the row at `path` (undefined: below the rows,
-   * the root), at the window's point `at`: the cursor goes to the row, the
-   * file tree commands are listed with their keys, then the extensions'
-   * entries for the row, and the one chosen runs.
+   * At the window's point `at`, on the row at `path` (undefined: below the
+   * rows, the root).
    */
   async openMenu(path: string | undefined, at: Point): Promise<void> {
     if (this.editor.waitsForKey() || this.files.asking) return;
@@ -583,11 +464,7 @@ export class FileTree {
       }
   }
 
-  /**
-   * The folder a drop over the row at `path` lands in (below the rows:
-   * undefined), or undefined when the row dragged (`dragged`) cannot go
-   * there (itself, under itself): no folder is marked then.
-   */
+  /** Undefined when the row dragged (`dragged`) cannot go there. */
   dropFolder(path: string | undefined, dragged?: string): string | undefined {
     const folder = dropFolder(this.state, path);
     if (
@@ -598,7 +475,6 @@ export class FileTree {
     return folder;
   }
 
-  /** A row of the tree is dragged (drawn so), until `dragEnded`. */
   dragStarted(path: string): void {
     this.draggedNow = path;
     this.changed();
@@ -612,10 +488,8 @@ export class FileTree {
   }
 
   /**
-   * A drag over the row at `row` (below the rows: undefined): the folder it
-   * would land in wears the drop mark, and how it lands — a row of this
-   * tree moved, or copied with the copy modifier (`copy`); the OS's files
-   * copied. Undefined where nothing takes it (a row over itself).
+   * `row` undefined is below the rows. Undefined where nothing takes the drag
+   * (a row over itself).
    */
   dragOver(
     row: string | undefined,
@@ -634,18 +508,12 @@ export class FileTree {
     return { effect: source === "os" || copy ? "copy" : "move" };
   }
 
-  /** The drag left the tree: no folder wears the mark. */
   dragLeft(): void {
     if (this.landingNow === undefined) return;
     this.landingNow = undefined;
     this.changed();
   }
 
-  /**
-   * `paths` let go over the row at `row`: rows of a tree moved into its
-   * folder, or copied (`copy`); the OS's files copied there (this Mac's:
-   * refused for a Workspace elsewhere, with why).
-   */
   async dropped(
     row: string | undefined,
     source: DropSource,
@@ -669,15 +537,10 @@ export class FileTree {
     await this.files.transfer(paths, folder, "copy", true);
   }
 
-  // ---- main's answers ----------------------------------------------------------
-
-  /** A followed directory's entries changed on disk. */
   listingChanged(change: EditorDirectoryChangeWire): void {
     if (!this.state.listings.has(change.directory)) return;
     this.take(change.directory, change.listing);
   }
-
-  // ---- carrying out a key's effects ----------------------------------------------
 
   private carry(effect: TreeEffect): void {
     switch (effect.type) {
@@ -705,7 +568,6 @@ export class FileTree {
     }
   }
 
-  /** A step's state taken and its effects carried out. */
   private show(step: TreeStep): void {
     this.state = step.state;
     for (const effect of step.effects) this.carry(effect);
@@ -713,16 +575,11 @@ export class FileTree {
     this.changed();
   }
 
-  /**
-   * Shown while the Editor window last used shows a file under the root:
-   * the folders down to it opened, the cursor on it, brought into sight.
-   */
   private revealOpenFile(): void {
     const s = this.editor.session;
     const window = editorWindowOf(s, this.editor.textWindow());
     if (window === undefined) return;
-    const entry = bufferOf(s, windowOf(s, window).buffer);
-    // A container file's path is the container's, not the tree's machine.
+    const entry = bufferIn(s, window);
     const path = machinePath(entry);
     if (path === undefined) return;
     const step = reveal(this.state, path);
@@ -759,11 +616,10 @@ export class FileTree {
   }
 
   /**
-   * Keep up with the directories shown. One that comes to be shown (its
-   * folder opened, the tree back) is listed, again if it was before, since
-   * nothing followed it meanwhile; what was listed stays until the new
-   * listing comes. Only once it has answered is main told to follow it: on
-   * this machine that asks the disk on main's own thread.
+   * One that comes to be shown (its folder opened, the tree back) is listed,
+   * again if it was before, since nothing followed it meanwhile. Only once it
+   * has answered is main told to follow it: on this machine that asks the disk
+   * on main's own thread.
    */
   private followDirectories(): void {
     const shown = this.openNow ? shownDirectories(this.state) : [];
@@ -780,12 +636,6 @@ export class FileTree {
     this.ports.watch(directories);
   }
 
-  /**
-   * Open `path` the way the key asks (`openOutside`): in the Editor window
-   * last used, or a new window right of or below it; with none, a new
-   * window right of the tree's. That window has the keys after, unless
-   * `focus` is false.
-   */
   private openFile(path: string, way: OpenWay, focus = true): void {
     const beside = ownWindow(this.editor.session, "files");
     this.editor.runStep(
@@ -816,8 +666,8 @@ export class FileTree {
       root: this.state.root,
       rows,
       cursor,
-      // Only the cursor's own row: an opened folder above it still being
-      // listed is not where it goes.
+      // Only the cursor's own row: an opened folder above it still being listed
+      // is not where it goes.
       sight:
         this.sightWanted &&
         cursor >= 0 &&

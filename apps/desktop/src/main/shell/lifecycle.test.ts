@@ -1,13 +1,3 @@
-/**
- * The one shutdown every quit ends in (`lifecycle.ts`).
- *
- * Quitting DevHub while it was busy showed Electron's "A JavaScript error
- * occurred in the main process": the shutdown was over in milliseconds, the
- * exit came at once, and the work still in flight then reported to a window
- * that was gone. These are the shutdown's own rules; `test/app/quit-fuzz.mjs`
- * quits the real app at many moments.
- */
-
 import { hushed } from "../../model/console.testKit.js";
 import { loopTurn } from "../../model/waiting.testKit.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -119,16 +109,15 @@ describe("the shutdown", () => {
 	it("is joined, not started again, by a second quit while it runs", async () => {
 		const options = quiet();
 		let runs = 0;
-		let release: () => void = () => undefined;
+		const gate = Promise.withResolvers<void>();
 		const plan = {
 			stopping: [
 				{
 					name: "状態の書き込み",
-					run: () =>
-						new Promise<void>((resolve) => {
-							runs += 1;
-							release = resolve;
-						}),
+					run: () => {
+						runs += 1;
+						return gate.promise;
+					},
 				},
 			],
 			stopped: [],
@@ -137,7 +126,7 @@ describe("the shutdown", () => {
 		expect(isQuitting()).toBe(true);
 		const second = shutdown(plan, options);
 		expect(second).toBe(first);
-		release();
+		gate.resolve();
 		await Promise.all([first, second]);
 		expect(runs).toBe(1);
 	});
@@ -251,7 +240,7 @@ describe("the shutdown", () => {
 	});
 });
 
-/** DevHub's `app` as a quit is asked of it, answered by the one handler. */
+/** DevHub's `app`, as a quit is asked of it. */
 function quittable() {
 	const said: string[] = [];
 	const failed: string[] = [];
@@ -267,22 +256,16 @@ function quittable() {
 	let answer: (event: { preventDefault(): void }) => void = () => {
 		throw new Error("nobody answers a quit");
 	};
-	let exited: (code: number) => void = () => undefined;
-	const exit = new Promise<number>((resolve) => {
-		exited = resolve;
-	});
+	const { promise: exit, resolve: exited } = Promise.withResolvers<number>();
 	answerQuits({
 		on: (_event, listener) => {
 			answer = listener;
 		},
-		exit: (code) => {
-			exited(code);
-		},
+		exit: exited,
 	});
 	return {
 		said,
 		failed,
-		/** The exit's status, once there is one. */
 		exit,
 		/** Ask to quit; whether Electron's own quit was refused. */
 		quit: (): boolean => {
@@ -297,24 +280,13 @@ function quittable() {
 	};
 }
 
-/** A step of the start held until it is let go of. */
-function held<T>(value: T) {
-	let release: () => void = () => undefined;
-	const over = new Promise<T>((resolve) => {
-		release = () => {
-			resolve(value);
-		};
-	});
-	return { run: () => over, release: () => release() };
-}
-
 describe("a quit while DevHub starts", () => {
 	it("is answered before anything is made", async () => {
 		const app = quittable();
 		expect(app.quit()).toBe(true);
 		expect(await app.exit).toBe(0);
 		expect(app.failed).toEqual([]);
-		// And what the start would have done first is not done.
+		// What the start would have done first.
 		const first = vi.fn();
 		void startStep("read the settings", first);
 		await loopTurn();
@@ -330,10 +302,10 @@ describe("a quit while DevHub starts", () => {
 		});
 		runs({ stopped: [step("process host")] });
 		runs({ doors: [step("socket's door")] });
-		const controller = held("made");
+		const controller = Promise.withResolvers<string>();
 		const after = vi.fn();
 		void startStep("make the controller", async () => {
-			await controller.run();
+			await controller.promise;
 			ran.push("the controller is made");
 			runs({
 				stopping: [step("write the state")],
@@ -342,9 +314,8 @@ describe("a quit while DevHub starts", () => {
 		}).then(after);
 		app.quit();
 		await loopTurn();
-		// Nothing is stopped beside a step of the start.
 		expect(ran).toEqual([]);
-		controller.release();
+		controller.resolve("made");
 		expect(await app.exit).toBe(0);
 		expect(ran).toEqual([
 			"the controller is made",
@@ -438,24 +409,13 @@ describe("a test's reset", () => {
 		expect(lifecycleLeftForTests()).toBeUndefined();
 	});
 
-	// A held shutdown's real 60 s deadline fired a minute after its test had
-	// reset, in whichever file the shared worker ran by then, and left that
-	// file's DevHub `stopped`.
 	it("leaves nothing of a held shutdown that can move DevHub afterwards", async () => {
 		vi.useFakeTimers();
 		const options = quiet();
-		let release: () => void = () => undefined;
+		const gate = Promise.withResolvers<void>();
 		void shutdown(
 			{
-				stopping: [
-					{
-						name: "held",
-						run: () =>
-							new Promise<void>((resolve) => {
-								release = resolve;
-							}),
-					},
-				],
+				stopping: [{ name: "held", run: () => gate.promise }],
 				stopped: [],
 			},
 			{ ...options, deadlineMs: 60_000 },
@@ -463,9 +423,8 @@ describe("a test's reset", () => {
 		expect(lifecycleLeftForTests()).toBe("phase stopping, a shutdown begun");
 		resetLifecycleForTests();
 		expect(lifecycleLeftForTests()).toBeUndefined();
-		// Its deadline passes, and its step ends: neither moves DevHub.
 		await vi.advanceTimersByTimeAsync(60_000);
-		release();
+		gate.resolve();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(lifecyclePhase()).toBe("running");
 		expect(runtimesLetGo()).toBe(false);

@@ -1,14 +1,14 @@
+import { anExtension } from "../../model/ids.testKit.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import { describe, expect, it } from "vitest";
 import { PartContext } from "./context.js";
 
-/** A `ui` part's context over a transport that records what it is asked. */
 function uiPart() {
   const calls: [string, readonly JsonValue[], string | undefined][] = [];
   const context = new PartContext(
     {
       extension: {
-        repository: "me/sample",
+        repository: anExtension("me/sample"),
         name: "sample",
         version: "1.0.0",
         directory: "/ext",

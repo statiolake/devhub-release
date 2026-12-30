@@ -1,9 +1,9 @@
 /**
  * What a session DevHub started is for: its role and its subject. The
- * environment it is started with tells the session (`DEVHUB_CONTEXT`), what
- * its acts lead to is judged by it (`cli/tell/mayRun.ts`), and the records of
- * what a call did carry it (`contextWords`, the one reader). It never fills an argument a call left out: the CLI is strict, every argument
- * given (docs/devhub-cli.md).
+ * environment it is started with tells the session (`DEVHUB_CONTEXT`), what its
+ * acts lead to is judged by it (`cli/tell/mayRun.ts`), and the records of what
+ * a call did carry it (`contextWords`). It never fills an argument a call left
+ * out: the CLI is strict, every argument given (docs/devhub-cli.md).
  *
  * `DEVHUB_CONTEXT` is space-separated `key=value` words:
  *
@@ -13,23 +13,17 @@
  *     role=handler task=3 esc=5 screen=5 delivery=fork-4   (screening !5)
  *     role=router
  *
- * The variable is what the session itself is told at its start, and DevHub never
- * reads it back: who a caller is comes from the live state (the router's id, a
- * running leader turn's delivery, the open task an agent is bound to now:
- * `TellCall.sessionContext`), since a session may write its own environment.
+ * The variable is what the session itself is told at its start, and DevHub
+ * never reads it back (`docs/orchestrator.md`): who a caller is comes from the
+ * live state (`TellCall.sessionContext`).
  */
 
 import { type GitHubItem, gitHubItemUrl } from "../../model/github.js";
 import { deliveryPurpose } from "../../model/orchestratorPurposes.js";
 import type { Task } from "../../model/tasks.js";
-import {
-	gateMark,
-	taskMark,
-	type GateId,
-	type TaskId,
-	type EscalationId,
-} from "../../model/orchestrationIds.js";
-import { escalationRef } from "../../model/raised.js";
+import type { GateId, TaskId, EscalationId } from "../../model/ids.js";
+import { taskMark } from "../../model/orchestrationNumbers.js";
+import type { Marks } from "./taskStore.js";
 import {
 	gatesAsked,
 	isQuestion,
@@ -41,7 +35,6 @@ import {
 /** The handler key of the router itself, where a fork's is its delivery (`fork-3`). */
 export const ROUTER_KEY = "router";
 
-/** The role of a task's member. */
 export const MEMBER_ROLE = "worker";
 
 export type SessionRole =
@@ -67,33 +60,43 @@ export interface SessionContext {
 	/** The delivery a handler is handling (its fork key). */
 	readonly delivery?: string;
 	/**
-	 * The delivery is a custom timer's (`timer.elapsed`): `task new
-	 * --ephemeral` is its — a fork's, or the router's in the turn the timer
-	 * was sent to it itself.
+	 * The delivery is a custom timer's (`timer.elapsed`), where a throwaway task
+	 * may be made (`ephemeralRefusal`).
 	 */
 	readonly timer?: true;
 }
 
-/** All its gates, where it is about several: `gate` names the first alone. */
-function gatesPart({ gates }: SessionContext): readonly string[] {
-	return gates === undefined || gates.length < 2
-		? []
-		: [`gates=${gates.join(",")}`];
+/** `key=3,4`; nothing, for none. A subject closed and gone has no number to say. */
+function part(
+	key: string,
+	numbers: readonly (number | undefined)[],
+): readonly string[] {
+	const known = numbers.filter((one) => one !== undefined);
+	return known.length === 0 ? [] : [`${key}=${known.join(",")}`];
 }
 
+/** All its gates, where it is about several: `gate` names the first alone. */
+const gatesPart = ({ gates = [] }: SessionContext, marks: Marks) =>
+	gates.length < 2
+		? []
+		: part(
+				"gates",
+				gates.map((id) => marks.gateNumber(id)),
+			);
+
 /** The variable's value. */
-export function formatContext(context: SessionContext): string {
+export function formatContext(context: SessionContext, marks: Marks): string {
+	const { task, escalation, gate, screening = [] } = context;
 	return [
 		`role=${context.role}`,
-		...(context.task === undefined ? [] : [`task=${String(context.task)}`]),
-		...(context.escalation === undefined
-			? []
-			: [`esc=${String(context.escalation)}`]),
-		...(context.gate === undefined ? [] : [gateMark(context.gate)]),
-		...gatesPart(context),
-		...(context.screening === undefined || context.screening.length === 0
-			? []
-			: [`screen=${context.screening.join(",")}`]),
+		...part("task", [task && marks.taskNumber(task)]),
+		...part("esc", [escalation && marks.escalationNumber(escalation)]),
+		...part("gate", [gate && marks.gateNumber(gate)]),
+		...gatesPart(context, marks),
+		...part(
+			"screen",
+			screening.map((id) => marks.escalationNumber(id)),
+		),
 		...(context.item === undefined
 			? []
 			: [`item=${gitHubItemUrl(context.item)}`]),
@@ -110,10 +113,10 @@ export function formatContext(context: SessionContext): string {
  */
 export function ephemeralRefusal(
 	context: SessionContext | undefined,
-	inside: Pick<Task, "id" | "ephemeral"> | undefined,
+	inside: Pick<Task, "number" | "ephemeral"> | undefined,
 ): string | undefined {
 	if (inside?.ephemeral === true)
-		return `使い捨てのタスク ${taskMark(inside.id)} の中では task new --ephemeral は使えません。--ephemeral を外して普通のタスクを作ってください (見つけたことをマスターに届けるのは普通のタスクです)。`;
+		return `使い捨てのタスク ${taskMark(inside.number)} の中では task new --ephemeral は使えません。--ephemeral を外して普通のタスクを作ってください (見つけたことをマスターに届けるのは普通のタスクです)。`;
 	if (
 		(context?.role !== "handler" && context?.role !== "router") ||
 		context.timer !== true
@@ -142,7 +145,6 @@ export function memberContext(
 export interface ActedOn {
 	/** Another subject as well as its session's own. */
 	readonly also: boolean;
-	/** The tasks it names. */
 	readonly tasks: readonly TaskId[];
 }
 
@@ -152,14 +154,18 @@ export interface ActedOn {
  * and `, also acted on %7` when the act was about another subject
  * as well (a leader turn's subject is a focus, not a limit).
  */
-export function contextWords(context: SessionContext, about?: ActedOn): string {
+export function contextWords(
+	context: SessionContext,
+	marks: Marks,
+	about?: ActedOn,
+): string {
 	const subject = [
-		context.task === undefined ? undefined : taskMark(context.task),
+		context.task === undefined ? undefined : marks.taskMark(context.task),
 		context.escalation === undefined
 			? undefined
-			: escalationRef(context.escalation),
-		context.gate === undefined ? undefined : gateMark(context.gate),
-		...gatesPart(context),
+			: marks.escalationMark(context.escalation),
+		context.gate === undefined ? undefined : marks.gateMark(context.gate),
+		...gatesPart(context, marks),
 		context.item && gitHubItemUrl(context.item),
 	].filter((one) => one !== undefined);
 	const head = [context.role, ...subject].join(" ");
@@ -167,7 +173,7 @@ export function contextWords(context: SessionContext, about?: ActedOn): string {
 		context.delivery === undefined ? "" : ` (${context.delivery})`;
 	const also =
 		about?.also === true && about.tasks.length > 0
-			? `, also acted on ${about.tasks.map(taskMark).join(", ")}`
+			? `, also acted on ${about.tasks.map((id) => marks.taskMark(id)).join(", ")}`
 			: about?.also === true
 				? ", also acted on another subject"
 				: "";

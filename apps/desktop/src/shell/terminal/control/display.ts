@@ -5,8 +5,7 @@
  * under the pointer, the rows a selection or a link is read from.
  *
  * Every change waits for the next animation frame and is painted in it with
- * the others that came (`schedule`); a frame painted is acknowledged to the
- * pty host (`FrameAcks`). Where the display is in the history is
+ * the others that came (`schedule`). Where the display is in the history is
  * `historyScroll.ts`'s.
  */
 
@@ -24,7 +23,7 @@ import {
   movedUp,
 } from "../../grid/painter";
 import { cellFontOf } from "../../grid/cellFont";
-import { NO_CHANGES, type GridChanges } from "../../grid/state";
+import { NO_CHANGES, WHOLE, type GridChanges } from "../../grid/state";
 import { inkSpan, isWide } from "../../grid/cursorInk";
 import { MAX_CELLS, type TerminalSize, cellsHeld } from "../../../ipc/terminal";
 import type { ControlToPage } from "../../../ipc/terminalControl";
@@ -51,29 +50,19 @@ import type { TerminalSays } from "./terminalController";
 export interface LiveProps {
   readonly current: {
     readonly hidden: boolean;
-    /** Its machine does not answer (`TerminalSurfaceProps.silent`). */
     readonly silent: boolean;
     readonly appearance: TerminalSurfaceProps["appearance"];
     readonly colors: TerminalColors;
-    /** Its pane's items of the right-click menu (`TerminalSurfaceProps.menu`). */
     readonly menu?: TerminalSurfaceProps["menu"] | undefined;
   };
 }
-
-/** Every row painted again. */
-const WHOLE: GridChanges = { whole: true, scrolled: 0 };
 
 /** `cellsHeld`, within what a terminal may have. */
 const cellsIn = (room: number): number => Math.min(MAX_CELLS, cellsHeld(room));
 
 export class TerminalDisplay {
   readonly view: TerminalView;
-  /** The view's history under the wheel. */
   readonly scroll: HistoryScroll;
-  /**
-   * An IME's preedit and the textarea: at the cursor the terminal will
-   * have once the commits before it are echoed (`preedit.ts`).
-   */
   readonly preedit: TerminalPreedit;
   readonly #elements: TerminalElements;
   readonly #live: LiveProps;
@@ -101,7 +90,6 @@ export class TerminalDisplay {
     this.#live = live;
     this.#port = port;
     this.#setDrawFailure = setDrawFailure;
-    // The cell is the terminal font's (`cellFont.ts`).
     const view = newTerminalView(live.current.colors);
     this.view = view;
     const { appearance } = live.current;
@@ -181,16 +169,11 @@ export class TerminalDisplay {
     };
   }
 
-  /**
-   * A new view is being attached: it numbers its frames from 1
-   * (`FrameAcks`), and owes no wheel of the last.
-   */
   newView(): void {
     this.#acks.reset();
     this.scroll.newView();
   }
 
-  /** The size a view is attached at, which tells it the size. */
   attaching(): TerminalSize {
     return this.#gridFit.attaching();
   }
@@ -199,16 +182,13 @@ export class TerminalDisplay {
   attached(): void {
     // Frames it sent and this page drew while its answer was on the way.
     this.#ackDrawn();
-    // And the size, if it changed meanwhile (`gridFit.ts`).
     this.#gridFit.fit();
   }
 
   /**
-   * A density that moved — another screen, or the Agent panes' zoom, CSS
-   * `zoom` on their region and so part of their device pixels
-   * (`model/terminalZoom.ts`): the cell measured again on the new device
-   * pixels, the cells drawn again in it. Asked before every fit as well
-   * as on the change, so a fit never counts cells of the old density.
+   * A density that moved: another screen, or the zoom (`docs/terminal-mode.md`,
+   * "The font, once"). Asked before every fit as well as on the change, so a fit
+   * never counts cells of the old density.
    */
   #syncDensity(): void {
     if (!this.#painter.syncDevicePixelRatio()) return;
@@ -255,7 +235,6 @@ export class TerminalDisplay {
     this.schedule(applyView(this.view, message));
   }
 
-  /** What DevHub draws over the cells of its own (`marks.ts`). */
   mark(marks: ViewMarks): void {
     setMarks(this.view, marks);
     this.schedule(NO_CHANGES);
@@ -277,7 +256,6 @@ export class TerminalDisplay {
     });
   }
 
-  /** The frames drawn, acknowledged to the pty host (`FrameAcks`). */
   #ackDrawn(): void {
     const seq = this.#acks.drawn(this.#port.attached());
     if (seq !== undefined) this.#port.send({ kind: "ack", seq });
@@ -341,8 +319,6 @@ export class TerminalDisplay {
     cursor.dataset.shape = String(at.shape);
     const { grid } = view.state;
     const wide = grid !== undefined && isWide(grid, at.x, at.y);
-    // The program's colour (OSC 12) or the theme's; the character in a
-    // block in the theme's `cursor_text`.
     const { cursor: themeCursor, cursorText } = this.#live.current.colors;
     const color = at.color ?? themeCursor;
     cursor.style.setProperty("--control-cursor", cssColor(color));
@@ -364,8 +340,6 @@ export class TerminalDisplay {
       inkCanvas.style.display = span ? "" : "none";
     }
     this.#followDisplay();
-    // The textarea, and a preedit, on it: or past the commits it has
-    // not drawn yet (`preedit.ts`).
     this.preedit.cursorSeen({
       x: at.x,
       y: at.y,

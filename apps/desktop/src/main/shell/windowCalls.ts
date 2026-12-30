@@ -1,8 +1,4 @@
-/**
- * What the window's document asks about the window itself: how it is drawn and
- * where its keyboard is, its sheets and menus, the clipboard, files dropped on
- * a page, a deck saved, and what a page could not do.
- */
+/** What the window's document asks about the window itself. */
 
 import type { AppModel } from "../../model/appModel.js";
 import { access, writeFile } from "node:fs/promises";
@@ -41,7 +37,6 @@ import {
 } from "./slideExport.js";
 import { askWeb, readWebPicture } from "./webPicture.js";
 
-/** What the window's questions are answered from. */
 export interface WindowCallParts {
 	readonly projection: Projection;
 	readonly model: () => AppModel;
@@ -53,17 +48,14 @@ export interface WindowCallParts {
 
 export function answerWindowCalls(
 	ipc: PageAnswers,
-	/** The region's instance a request names; an ended one is refused. */
 	region: RegionInstances["get"],
 	parts: WindowCallParts,
 ): void {
 	const { projection, model, notices, questions, keyboard, editors } = parts;
 	answerCalls(ipc, PAGE_CALLS, {
-		// A failure that *began* on a page arrives here, and goes out on the
-		// same channel every failure main raises goes out on. One display site,
-		// one lifetime rule, whichever page the failure began on. One way, and
-		// received-is-never-raised on the page side, is what keeps this from
-		// being a loop — see `raiseFailure` in `ipc/page.ts`.
+		// One way: a page that is told a failure never raises it again
+		// (`raiseFailure`, `ipc/page.ts`), which is what keeps this from being a
+		// loop.
 		raiseFailure: (error) => {
 			notices.report(noticeOf(error));
 		},
@@ -83,7 +75,6 @@ export function answerWindowCalls(
 		},
 		shellDocument,
 	);
-	// The window, as the document draws it and says its focus of it.
 	answerCalls(
 		ipc,
 		WINDOW_CALLS,
@@ -92,8 +83,6 @@ export function answerWindowCalls(
 			onWindowTitle: () => shellWindow().window.getTitle(),
 			onWindowArrangement: () => shellWindow().arrangement(),
 			onPlaceKeyboard: () => shellWindow().keyboardAsked(),
-			// The keys' surface, and whether the person put them there
-			// (`ShellWindow.regionFocused`).
 			contentFocused: (focus) => {
 				shellWindow().regionFocused(focus);
 			},
@@ -112,9 +101,6 @@ export function answerWindowCalls(
 			compositionChanged: (composing) => {
 				shellWindow().modals.compositionChanged(composing);
 			},
-			// A landed placement that did not hold: logged with where the
-			// focus was, every time; one that missed again after the document
-			// placed it again is the person's to know, with 「もう一度」.
 			keyboardChecked: (check) => {
 				keyboard.checked(check);
 			},
@@ -125,19 +111,13 @@ export function answerWindowCalls(
 		shellDocument,
 	);
 	answerCalls(ipc, MODAL_CALLS, {
-		// One way in and one way out for every modal DevHub shows. Main owns the
-		// set that is open because the overlay view is a fact about the window,
-		// not about whichever page happened to ask.
 		openModal: (request) => {
 			const { modals } = shellWindow();
-			// A press in the document, just now.
 			const act = modals.act();
 			return modals.openModal(request, act);
 		},
 	});
 	answerCalls(ipc, CONTEXT_MENU_CALLS, {
-		// A row's context menu (or a diagram's), as a native menu over the
-		// window, at the point the document asked, in the window's coordinates.
 		showContextMenu: (request) =>
 			popupContextMenu(shellWindow().window, request),
 	});
@@ -155,8 +135,6 @@ export function answerWindowCalls(
 				new electron.ClipboardItem({ "text/plain": text, "text/html": html }),
 			]),
 	});
-	// Files from the OS dropped on an Agent's page: how they go in, asked
-	// in the quick pick, and a copy into the Workspace's folder made here.
 	answerCalls(
 		ipc,
 		PAGE_DROP_CALLS,
@@ -186,8 +164,6 @@ export function answerWindowCalls(
 		},
 		region,
 	);
-	// A deck from a GUI Agent's answer, saved where the person says, the
-	// dialog a sheet over the window (`slideExport.ts`).
 	const slideExport: SlideExportHost = {
 		showSaveDialog: (options) =>
 			electron.dialog.showSaveDialog(shellWindow().window, options),

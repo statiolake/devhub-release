@@ -1,10 +1,7 @@
 /**
- * The chord layer against the events Electron actually delivers.
- *
- * `keyRouter.test.ts` tests the decision; this tests the whole path from an
- * `Input` object to a command, including what only the real event shape can
- * show: that a completed chord is `preventDefault`ed, and that the character
- * Chromium reports — not the physical key — is what a chord is matched by.
+ * The chord layer against the events Electron actually delivers: the whole path
+ * from an `Input` object to a command, where `keyRouter.test.ts` tests the
+ * decision.
  */
 
 import { aBinding } from "../../model/keybindings.testKit.js";
@@ -43,14 +40,14 @@ type KeySurface = import("./keySurface.js").KeySurface;
 type ChordHost = Parameters<typeof handleInput>[0];
 
 const PREFIX = keyDown("q", "KeyQ", { meta: true });
-/** A page of somebody else's: a browser tab's, whose keys are its own. */
+/** A browser tab's page. */
 const PAGE: KeySurface = { url: "https://example.com/" };
 
 /**
- * On Scratch, a workspace with nothing in it. One more workspace with one
- * Agent, unread, so that every cycle — including the one narrowed to unread
- * Agents — has somewhere to go and a chord that was recognised is visibly
- * distinct from one that was not.
+ * On Scratch, a workspace with nothing in it, with one more workspace of one
+ * Agent, unread: every cycle, the one narrowed to unread Agents too, has
+ * somewhere to go, and a chord that was recognised is distinct from one that
+ * was not.
  */
 const opened = (id: string, path: string) =>
 	new Workspace(aWorkspaceId(id), workspaceLocation({ kind: "local", path }));
@@ -142,11 +139,8 @@ function type(
 }
 
 /**
- * What a command id looks like once it has run against this snapshot.
- *
- * The cycles all end in a selection, so they are one string; the pickers name
- * themselves. Written here rather than asserted inline so a layout matrix can
- * say only which *command* each key reached.
+ * What is recorded once a command has run against this snapshot: the cycles all
+ * end in a selection, the others name themselves.
  */
 function named(commandId: string): string {
 	switch (commandId) {
@@ -155,7 +149,6 @@ function named(commandId: string): string {
 		case "show_chord_help":
 			return commandId;
 		default:
-			// previous_workspace, next_workspace, the unread steps: selections.
 			return "select-context [object Object] undefined";
 	}
 }
@@ -165,11 +158,7 @@ describe("a chord, as Electron delivers it", () => {
 		resetChordRouterForTests();
 	});
 
-	/**
-	 * `Cmd+Q :` opens the command line on whichever layout made the colon:
-	 * Shift and the semicolon key on a US keyboard, the unshifted key beside L
-	 * (`Quote`) on a JIS one. The character is the stroke.
-	 */
+	/** The same character from two physical keys. */
 	it.each([
 		["US", keyDown(":", "Semicolon", { shift: true })],
 		["JIS", keyDown(":", "Quote")],
@@ -192,15 +181,7 @@ describe("a chord, as Electron delivers it", () => {
 		expect(calls).toEqual(["add_workspace"]);
 	});
 
-	/**
-	 * One queue for the application, not one per surface.
-	 *
-	 * The keyboard moving between a browser's page (a web contents of its
-	 * own) and the window's document is what using DevHub looks like. The
-	 * prefix is armed over a page here and completed in the document — a
-	 * different surface, which is all a focus move is to this layer — and it
-	 * is the same chord.
-	 */
+	/** The prefix over a page, the second stroke in the document. */
 	it("completes on one surface what was armed on another", () => {
 		const { calls, chordHost } = host();
 		expect(type(chordHost, [PREFIX], PAGE)).toEqual([true]);
@@ -210,12 +191,6 @@ describe("a chord, as Electron delivers it", () => {
 		expect(calls).toEqual(["add_workspace"]);
 	});
 
-	/**
-	 * And between the document's regions, which is the move that is routine:
-	 * clicking a Sidebar row and then typing into an Agent. Every pair is
-	 * asserted rather than one of them, because the thing being asserted is
-	 * that this layer does not care which region it is in.
-	 */
 	it("completes a chord across any two regions, or a page", () => {
 		const pages = [
 			region("shell"),
@@ -237,10 +212,6 @@ describe("a chord, as Electron delivers it", () => {
 		}
 	});
 
-	/**
-	 * Where `Cmd+Q Cmd+Shift+J` arrives is the model's to say — only the model
-	 * remembers the way back — so what travels to the host is the place.
-	 */
 	it("hands the jump to Scratch to the host", () => {
 		const { calls, chordHost } = host();
 		type(chordHost, [
@@ -257,8 +228,6 @@ describe("a chord, as Electron delivers it", () => {
 	});
 
 	it("keeps the chord through the Shift that arrives before the key", () => {
-		// The sequence the reporter typed. `ShiftLeft` is not taken, because a
-		// surface underneath is entitled to know Shift went down; the `P` is.
 		const { calls, chordHost } = host();
 		const taken = type(chordHost, [
 			PREFIX,
@@ -266,17 +235,10 @@ describe("a chord, as Electron delivers it", () => {
 			keyDown("P", "KeyP", { shift: true }),
 		]);
 		expect(taken).toEqual([true, false, true]);
-		// `Shift+P` moves the tab left.
 		expect(calls).toEqual(["runPaneCommand pane tab,move,prev"]);
 	});
 
-	/**
-	 * The same chord on two keyboards.
-	 *
-	 * A JIS keyboard does not put punctuation where a US one does, and matching
-	 * the physical key therefore selected the key one to the left of the one the
-	 * person was looking at. The character does not move.
-	 */
+	/** A JIS keyboard does not put punctuation where a US one does. */
 	describe.each([
 		{
 			layout: "US",
@@ -297,8 +259,7 @@ describe("a chord, as Electron delivers it", () => {
 				{ key: ")", code: "Digit9", reaches: "next_workspace" },
 				{ key: "{", code: "BracketRight", reaches: "previous_unread_agent" },
 				{ key: "}", code: "Backslash", reaches: "next_unread_agent" },
-				// The key a US keyboard reads as `{` is `@` here, and `@` is no
-				// chord: it cancels rather than firing the wrong command.
+				// The key a US keyboard reads as `{` is `@` here.
 				{ key: "@", code: "BracketLeft", reaches: undefined },
 				{ key: "<", code: "Comma", reaches: "open_settings" },
 				{ key: "?", code: "Slash", reaches: "show_chord_help" },
@@ -319,14 +280,9 @@ describe("a chord, as Electron delivers it", () => {
 	});
 
 	/**
-	 * A key that arrives with no character is no stroke, whatever key it was.
-	 *
-	 * On macOS a key an input method takes never arrives here at all, so these
-	 * are what is left: a dead key half-way through an accent, and the names
-	 * Chromium gives a key it cannot report. They are not read from their
-	 * physical key — that reading was a guess between two layouts — so they
-	 * complete nothing, and like any key that completes nothing they end the
-	 * chord and are swallowed.
+	 * What arrives with no character: a dead key half-way through an accent, and
+	 * the names Chromium gives a key it cannot report. (On macOS a key an input
+	 * method takes never arrives here at all.)
 	 */
 	it.each(["Process", "Dead", "Unidentified"])(
 		"cancels the chord on a key reported as %s",
@@ -374,9 +330,6 @@ describe("a chord, as Electron delivers it", () => {
 	});
 
 	it("still answers the Mac's editing keys on DevHub's own chrome", () => {
-		// The other half of this module, unchanged: a chord layer that wanted
-		// nothing from the key leaves it to `editingCommands`, and only for the
-		// surfaces that have no way to answer it themselves.
 		const { chordHost } = host();
 		const roles: string[] = [];
 		handleInput(
@@ -387,7 +340,7 @@ describe("a chord, as Electron delivers it", () => {
 			(role) => roles.push(role),
 		);
 		expect(roles).toEqual(["selectAll"]);
-		// Not while that page records keys: they are what is recorded.
+		// While that page records keys.
 		roles.length = 0;
 		handleInput(
 			chordHost,
@@ -397,7 +350,7 @@ describe("a chord, as Electron delivers it", () => {
 			(role) => roles.push(role),
 		);
 		expect(roles).toEqual([]);
-		// And not on a browser's page, which answers its own.
+		// On a browser's page.
 		roles.length = 0;
 		handleInput(
 			chordHost,
@@ -417,19 +370,11 @@ describe("a chord, as Electron delivers it", () => {
 			type(chordHost, [PREFIX, z], { ...settings, recordsKeys: true }),
 		).toEqual([false, false]);
 		expect(calls).toEqual([]);
-		// The page records no more: a plain key after it completes nothing.
+		// The page records no more.
 		expect(type(chordHost, [z], settings)).toEqual([false]);
 		expect(type(chordHost, [PREFIX, z], settings)).toEqual([true, true]);
 	});
 
-	/**
-	 * The Agent panes' zoom, through the same door and with the same rules.
-	 *
-	 * Asserted here as well as in `terminalZoom.test.ts` because only this end
-	 * shows the two things the matcher cannot: that the key is swallowed, so a
-	 * `-` never reaches the terminal, and that a zoom main declined is left
-	 * alone entirely.
-	 */
 	it("zooms the Agent panes, and swallows the key it acted on", () => {
 		const { calls, chordHost } = host();
 		const taken = type(
@@ -450,8 +395,7 @@ describe("a chord, as Electron delivers it", () => {
 	});
 
 	it("leaves the key alone when the zoom declines it", () => {
-		// What a question being up looks like from here: main knows one is,
-		// says so, and the key travels on as any unbound chord does.
+		// As with a question up.
 		const { calls, chordHost } = host(false);
 		const taken = type(
 			chordHost,
@@ -533,10 +477,6 @@ describe("a chord, as Electron delivers it", () => {
 		}
 	});
 
-	/**
-	 * Back and Forward: only after the prefix, from anywhere. Without it
-	 * their old keys are the page's, in every region.
-	 */
 	it("walks the app's history on Cmd+Q , and Cmd+Q .", () => {
 		for (const surface of [region("sidebar"), region("editor"), PAGE]) {
 			const { calls, chordHost } = host();
@@ -559,17 +499,16 @@ describe("a chord, as Electron delivers it", () => {
 		// A modifier alone is nobody doing anything yet.
 		type(chordHost, [keyDown("Shift", "ShiftLeft", { shift: true })]);
 		expect(interactions).toHaveLength(1);
-		// Neither stroke of a chord: passing on with Cmd+Q N records nothing.
+		// Neither stroke of a chord.
 		type(chordHost, [PREFIX, keyDown("n", "KeyN")]);
 		expect(interactions).toHaveLength(1);
-		// Cmd+[ is the page's own key now: typed in an Agent, it is being there.
 		type(
 			chordHost,
 			[keyDown("[", "BracketLeft", { meta: true })],
 			region("agents"),
 		);
 		expect(interactions).toEqual([PAGE, region("agents")]);
-		// So is Alt+Left, off the Mac as on it: a shell's word motion.
+		// Off the Mac too: a shell's word motion.
 		type(
 			chordHost,
 			[keyDown("ArrowLeft", "ArrowLeft", { alt: true })],
@@ -673,7 +612,7 @@ describe("a pointer input as somebody doing something", () => {
 		for (const type of ["mouseMove", "mouseUp", "mouseEnter", "keyDown"]) {
 			expect(isPointerInteraction({ type, button: "left" })).toBe(false);
 		}
-		// The side buttons are Back and Forward, not being somewhere.
+		// A side button.
 		expect(isPointerInteraction({ type: "mouseDown", button: "back" })).toBe(
 			false,
 		);
@@ -756,7 +695,7 @@ describe("why a selection was made", () => {
 		const { calls, chordHost } = host();
 		runCommand(chordHost, "next_workspace", [], "explicit");
 		runCommand(chordHost, "next_workspace");
-		// A digit names its place, whoever runs it.
+		// A digit, whoever runs it.
 		runCommand(chordHost, "select_entry_1");
 		expect(calls).toEqual([
 			"select-context [object Object] explicit",

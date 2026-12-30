@@ -9,7 +9,7 @@
  * drawn once that call is there.
  */
 
-import { entryParent, type TranscriptEntry } from "./conversation.js";
+import { type TranscriptEntry, isOwnEntry } from "./conversation.js";
 
 /** How many of the conversation's own entries the end is: more than a screen of the shortest. */
 export const END_ENTRIES = 50;
@@ -31,7 +31,7 @@ export function endBegins(
   let before = 0;
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!;
-    if (entryParent(entry) !== null) continue;
+    if (!isOwnEntry(entry)) continue;
     if (opened && wanted <= 0) {
       before += 1;
       if (before > END_ENTRIES) return begins;

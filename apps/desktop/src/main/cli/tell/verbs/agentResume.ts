@@ -1,11 +1,9 @@
-/**
- * `agent resume`: a past session running again, by its task, by the Agent it was
- * or by its own id (`../resume.ts`), as its caller asks for it.
- */
+/** `agent resume` (`../resume.ts`), as its caller asks for it. */
 
+import { SAME_CLI_ONLY } from "../../../../model/verbCards.js";
 import { sessionListed } from "../../../../model/pastSession.js";
 import { isOfDevhub } from "../caller.js";
-import { taskMark } from "../../../../model/orchestrationIds.js";
+import { taskMark } from "../../../../model/orchestrationNumbers.js";
 import { shortId } from "../../../../model/idNames.js";
 import { agentClosing } from "../../../pane/paneRights.js";
 import type { Plan } from "../../../../model/plan.js";
@@ -57,7 +55,6 @@ export function agentResumeVerbs(
 	};
 }
 
-/** Whose the Agent `call` goes on with is. */
 function resumedBy(
 	ports: Pick<TellPorts, "orchestrator" | "panes">,
 	call: TellCall,
@@ -71,7 +68,6 @@ function resumedBy(
 	};
 }
 
-/** `agent resume`: a task's Agent, or else a session by its id. */
 export async function agentResume(
 	ports: AgentResumePorts,
 	call: TellCall,
@@ -118,8 +114,6 @@ export async function agentResume(
 				: await goOnWithTaskAgent(
 						ports,
 						found,
-						// `--workspace` beside a task's Agent names the clone its
-						// folder is made again from.
 						command.workspace === undefined
 							? wanted
 							: {
@@ -129,8 +123,6 @@ export async function agentResume(
 						resumedBy(ports, call),
 					);
 	}
-	// Told what it was resumed with, once it is ready; one that ran already is
-	// told nothing.
 	if (resumed.kind === "resumed" && prompt !== undefined)
 		ports.queueText({
 			agentId: resumed.agentId,
@@ -139,7 +131,6 @@ export async function agentResume(
 	return resumedAnswer(resumed, command, ports.orchestrator.tasks.plan());
 }
 
-/** What came of it, for the command line that asked. */
 function resumedAnswer(
 	resumed: Resumed,
 	command: ResumeCommand,
@@ -174,12 +165,11 @@ function resumedAnswer(
 	if (was === undefined) return { message: goesOn, data };
 	const { pick, agent } = was.target;
 	return {
-		message: `${pickedWords(pick, "を再開")}${goesOn}\n${taskMark(was.task.id)} のエージェント ${agent.name} (前は ${agent.agentId}) として会話に戻りました。${command.prompt === undefined ? "" : `${PROMPT_WHEN_READY}。`}${waitingWords(plan, was.task)}`,
+		message: `${pickedWords(pick, "を再開")}${goesOn}\n${taskMark(was.task.number)} のエージェント ${agent.name} (前は ${agent.agentId}) として会話に戻りました。${command.prompt === undefined ? "" : `${PROMPT_WHEN_READY}。`}${waitingWords(plan, was.task)}`,
 		data: { ...data, task: was.task.id, was: agent.agentId },
 	};
 }
 
-/** The answer where an Agent runs the conversation already, and what to use instead. */
 function runningAlready(
 	{ agent, task, session }: AlreadyRunning,
 	command: ResumeCommand,
@@ -188,10 +178,10 @@ function runningAlready(
 	const of =
 		task === undefined
 			? ""
-			: `${pickedWords(task.pick, "は開いている")}${taskMark(task.task.id)} の`;
+			: `${pickedWords(task.pick, "は開いている")}${taskMark(task.task.number)} の`;
 	const unused = givenFlags(command, ["prompt", "name", "profile", "model"]);
 	return {
-		message: `${of}エージェント ${agent.name} (${handle}) は起動中で、再開するものはない。${unused.length === 0 ? "" : `付けた ${unused.join("、")} は使わず、何も伝えていない。`}話しかけるには ${sendLine(handle)} を使う。プロファイルを替えるには devhub --tell agent restart ${handle} --profile <プロファイル> (同じ会話のまま、同じ CLI のプロファイルに切り替わる: devhub --tell profile list)。モデルを替えるには devhub --tell agent stop ${handle} で止めてから、devhub --tell agent resume ${handle} --model <モデル> で再開する。`,
+		message: `${of}エージェント ${agent.name} (${handle}) は起動中で、再開するものはない。${unused.length === 0 ? "" : `付けた ${unused.join("、")} は使わず、何も伝えていない。`}話しかけるには ${sendLine(handle)} を使う。プロファイルを替えるには devhub --tell agent restart ${handle} --profile <プロファイル> (会話はそのままで、${SAME_CLI_ONLY}: devhub --tell profile list)。モデルを替えるには devhub --tell agent stop ${handle} で止めてから、devhub --tell agent resume ${handle} --model <モデル> で再開する。`,
 		data: {
 			agentId: agent.id,
 			...(task === undefined ? { session } : { task: task.task.id }),
@@ -202,8 +192,8 @@ function runningAlready(
 
 /**
  * The session `agent resume` names, and where it was listed: where
- * `--workspace` says, or the caller's workspace and then
- * every folder's sessions (`session list --all`).
+ * `--workspace` says, or the caller's workspace and then every folder's
+ * sessions.
  */
 async function sessionToResume(
 	ports: AgentResumePorts,
@@ -254,7 +244,6 @@ async function sessionToResume(
 	);
 }
 
-/** The folder `--workspace` names: an open Workspace's, or a path's. */
 async function namedRoot(
 	ports: AgentResumePorts,
 	call: TellCall,

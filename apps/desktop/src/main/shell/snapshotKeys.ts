@@ -1,8 +1,7 @@
 /**
  * What a start says of the keys earlier DevHubs kept in Agents' snapshots
- * (`startState`), and the store's names for them kept no longer than they
- * are named (`snapshotSecretsToSweep`). Never a key's value: only names,
- * places and reasons.
+ * (`model/snapshotKeys.ts`). Never a key's value: only names, places and
+ * reasons.
  */
 
 import type { AgentId } from "../../model/ids.js";
@@ -22,29 +21,24 @@ import {
 	type SnapshotKeysKept,
 } from "../../model/snapshotKeys.js";
 
-/** Where a start's words go: the notices, the standing ones, the log. */
 export interface SnapshotKeySink {
-	/** The one notice a start's migration has (`state_migrated`). */
+	/** One a start: the page draws one notice per code (`state_migrated`). */
 	migrated(text: string): void;
-	/** A standing notice by its source; `undefined` takes it down. */
 	condition(source: string, text: string | undefined): void;
 	log(level: NoticeLevel, text: string): void;
 }
 
-/** The standing notice's source for a held Agent (`heldSnapshot`). */
 export function heldSource(agentId: AgentId): string {
 	return `snapshot-key-held:${agentId}`;
 }
 
-/** The standing notice's source for a key nothing reads (`unreadKeyNotice`). */
 export function unreadSource(name: string): string {
 	return `snapshot-key-unread:${name}`;
 }
 
 /**
- * Say what `startState` did: what it moved, in the start's one migration
- * notice with the file's own `migrationNotes`, and each Agent it held as a
- * standing notice of its own; each in the log as well.
+ * Say what `startState` did: what it moved, with the file's own
+ * `migrationNotes`; each Agent it held on its own.
  */
 export function announceSnapshotKeys(
 	sink: SnapshotKeySink,
@@ -67,9 +61,8 @@ export function announceSnapshotKeys(
 }
 
 /**
- * Remove the store's snapshot names nothing names any more, and stand a
- * notice up for each kept that nothing reads (`snapshotSecretsToSweep`),
- * taking down the ones of `shown` that are gone. Returns what stands now.
+ * Remove what is no longer wanted, and stand a notice up for each kept that
+ * nothing reads. `shown` is what stood before; what stands now is returned.
  */
 export async function sweepSnapshotSecrets(
 	store: Pick<SecretStore, "list" | "delete">,

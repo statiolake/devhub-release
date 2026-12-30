@@ -28,7 +28,6 @@ afterEach(() => {
 	bound = undefined;
 });
 
-/** The socket is bound there by the DevHub `owner` of `machine`, which answers. */
 async function heldBy(owner: string, machine: string): Promise<void> {
 	bound?.close();
 	bound = createServer().listen(remote);
@@ -37,18 +36,20 @@ async function heldBy(owner: string, machine: string): Promise<void> {
 	writeFileSync(answers, "");
 }
 
-async function published(cancelled: () => void = () => undefined) {
+async function published(
+	cancelled: () => void = () => undefined,
+	masterPid = () => 1,
+) {
 	let prepared = 0;
 	forward = new ControlSocketForward({
 		host: "build-box",
-		masterPid: async () => 1,
+		masterPid: async () => masterPid(),
 		mux: async (operation) => {
 			if (operation === "cancel") cancelled();
 			else await heldBy("mine", "this-mac");
 			return ended(0);
 		},
 		sh: async (script, { args }) => {
-			// The event loop is let go of: the socket is this process's.
 			const ran = spawnSync("/bin/sh", ["-c", script, "sh", ...args]);
 			return ended(ran.status ?? 1, ran.stdout);
 		},
@@ -91,4 +92,11 @@ describe("a host's socket another DevHub bound", () => {
 		});
 		expect(unreachable).toBeUndefined();
 	});
+});
+
+it("a forward whose master was replaced while it was made is not taken for one", async () => {
+	// Asked for the cancel, before the forward and after it.
+	const pids = [1, 1, 2];
+	const { unreachable } = await published(undefined, () => pids.shift()!);
+	expect(unreachable?.message).toContain("ControlMaster changed");
 });

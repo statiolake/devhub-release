@@ -75,10 +75,8 @@ export function cutArgs(session: SessionId, cut: string): readonly string[] {
 }
 
 /**
- * Claude's arguments that fork `session` rather than resume it: a new session id
- * (`--fork-session`), the original's conversation. `--fork-session` comes
- * last, so nothing reading the argv takes the fork for a launch that resumed
- * the original (`resumedSession`).
+ * `--fork-session` comes last, so nothing reading the argv takes the fork for a
+ * launch that resumed the original (`resumedSession`).
  */
 export function forkArgs(session: SessionId): readonly string[] {
 	return [RESUME, session, FORK_SESSION];

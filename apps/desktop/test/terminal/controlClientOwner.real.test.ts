@@ -1,27 +1,14 @@
 /**
  * A tmux control client ends with the process that started it, however that
- * process ends: real processes, a real (bundled) tmux, the real helper.
+ * process ends (`ownedSpawnArgs`): a real (bundled) tmux, the real helper.
  *
- * The pty host starts every `tmux -C attach-session` on pipes, and its stdin
- * closing was what was to end it. tmux does not always let it go: a client
- * the server still has output queued for when its reader goes away is never
- * told to exit (`server_client_check_exit` waits for `control_all_done`), and
- * such clients stayed attached, at their size, after the pty host was gone.
- * So the clients are started through `devhub-exec-clean --die-with`
- * (`ownedSpawnArgs`), and the kernel ends them with their owner.
+ * The owner here starts the client the way the pty host does
+ * (`ptyHost/entry.ts`) and never reads its stdout, so the server has output
+ * queued for it, the case tmux gets wrong, before the owner is SIGKILLed.
  *
- * The owner here is a Node process that starts the client the way the pty
- * host does (`ptyHost/entry.ts`), on pipes, and never reads its stdout, so
- * the server has output queued for it — the case tmux gets wrong — before
- * the owner is SIGKILLed: nothing of the owner's runs at its end.
- *
- * A tmux call that fails (the server gone: "no server running") says what
- * it can of why: the server's pid and whether that process is still
- * running, the end of the server's own log (`tmux -v`, kept with the
- * scratch directory when the test fails), and what the run's harness
- * signalled meanwhile (`DEVHUB_KILL_LOG`). The server is a daemon, no child
- * of this process, so its exit status is not this test's to know; its log
- * says how it ended.
+ * A tmux call that fails (the server gone: "no server running") says what it
+ * can of why. The server is a daemon, no child of this process, so its exit
+ * status is not this test's to know; its log says how it ended.
  */
 
 import { tmuxServerLog } from "../tmuxServer";
@@ -33,8 +20,7 @@ import {
   spawnSync,
   type ChildProcess,
 } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -57,6 +43,7 @@ import {
   ownedSpawnArgs,
   setExecCleanHelper,
 } from "../../src/main/terminal/cleanSpawn";
+import { makeTempDir } from "../../src/model/temp.testKit";
 
 const SOURCE = fileURLToPath(
   new URL("../../src/main/native/execClean.c", import.meta.url),
@@ -66,8 +53,8 @@ const SOURCE = fileURLToPath(
 const BOUND_MS = 3_000;
 
 /**
- * The owner: told what to run on its stdin (one JSON line), it starts that on
- * pipes, says the child's pid, and then holds the pipes without reading.
+ * Starts what its stdin names (one JSON line), says the child's pid, and then
+ * holds the pipes without reading.
  */
 const OWNER = `
 const { spawn } = require("node:child_process");
@@ -85,7 +72,7 @@ process.stdin.on("data", (chunk) => {
 setInterval(() => undefined, 60_000);
 `;
 
-/** What the run's harness signalled since `since` (an ISO time), from its kill log. */
+/** From the harness's kill log, since an ISO time. */
 function signalledSince(since: string): string {
   const file = process.env.DEVHUB_KILL_LOG;
   if (file === undefined || file === "")
@@ -107,7 +94,7 @@ describe(
     const socket = `owner-${String(process.pid)}`;
     const owners: ChildProcess[] = [];
     const clients: OwnedProcess[] = [];
-    /** The server this test started, and when: what a failed call explains. */
+    /** For what a failed call explains. */
     let server:
       | { pid: number; owned: OwnedProcess | undefined; since: string }
       | undefined;
@@ -153,7 +140,7 @@ describe(
     };
 
     beforeAll(() => {
-      directory = mkdtempSync(join(tmpdir(), "devhub-owner-"));
+      directory = makeTempDir("devhub-owner-");
       const helper = join(directory, "devhub-exec-clean");
       const built = spawnSync("cc", [
         "-O2",
@@ -182,7 +169,6 @@ describe(
       else rmSync(directory, { recursive: true, force: true });
     });
 
-    /** An owner with one attached control client; the client's pid. */
     async function ownerWithClient(): Promise<{
       owner: ChildProcess;
       client: OwnedProcess | undefined;
@@ -236,8 +222,7 @@ describe(
       onTestFailed(() => {
         keep = true;
       });
-      // A pane that never stops writing: the server always has output for
-      // a client that has stopped reading.
+      // The server always has output for a client that has stopped reading.
       const since = new Date().toISOString();
       tmux(
         "-v",

@@ -1,36 +1,18 @@
 /**
- * Which sites' cookies and which sites' saved passwords to bring in from
- * the person's Chrome or Edge, in one dialog (`components/shell/Dialog`):
- * one row per site, and on each a checkbox for its cookies and one for its
- * passwords, each with how many it has (`main/browser/cookieImport.ts`,
- * `docs/browser.md`). A kind a site has none of has no box to check.
+ * The import's one sheet (`docs/browser.md`, "Importing cookies and passwords
+ * from Chrome or Edge"): which sites' cookies and which sites' saved passwords
+ * to bring in.
  *
- * **Banking, mail and sign-in sites start with neither**, and say which
- * they are; every other site starts with each kind it has
- * (`model/cookieSites.ts`). A field narrows the list, and each column's
- * header checkbox checks or clears that kind on every site it shows. The
- * import button counts each kind apart. What Agents may then do with them is
- * said above the buttons.
- *
- * **A password that would replace DevHub's is a row of its own**, naming the
- * user, and starts unchecked. Its own box is the only one that checks it: not
- * its site's, and not the column's header. One DevHub has already is not
- * listed; how many there are is said.
- *
- * **Where no saved password can be brought in** (DevHub's logins cannot be
- * read), the sheet is of cookies alone, and says how many passwords stay out,
- * why, and what to do.
- *
- * Keys: the field first; Down from it reaches the rows, whose checkboxes
- * are one tab stop (a roving tabindex): Up and Down move between sites in
- * the same column, Left and Right between a site's two boxes, Space
- * toggles, Return imports, Escape cancels. Everything the pointer does,
- * the keyboard does.
+ * Keys: the field first; Down from it reaches the rows, and Up from the first
+ * row comes back to it. The rows' checkboxes are one tab stop (a roving
+ * tabindex): Up and Down move between sites in the same column, Left and Right
+ * between a site's two boxes, Space toggles, Return imports, Escape cancels.
  */
 
+import { IMPORT_HEADING } from "../../model/secretRef";
 import { hasTypedWords } from "../../model/listFilter";
 import { isImeComposing } from "../../model/ime";
-import { isAlone } from "../../model/keyPress";
+import { arrowBy, isAlone } from "../../model/keyPress";
 import { clamp } from "../../model/clamp";
 import { toggled } from "../../model/toggled";
 import { grouped } from "../../model/amounts";
@@ -46,12 +28,12 @@ import {
   IMPORT_KINDS,
   type ImportChoice,
   type ImportKind,
-  IMPORT_HEADING,
   initiallyChecked,
   importOffer,
   PASSWORD_NOTE,
   cookieRowKey,
   SENSITIVE_LABELS,
+  PASSWORDS_BECOME,
 } from "../../model/cookieSites";
 import { useInitialFocus } from "./initialFocus";
 
@@ -62,7 +44,6 @@ const KEPT_APART = `${Object.values(SENSITIVE_LABELS).join("、")}のサイト�
 
 export interface CookieImportProps
   extends Omit<ModalShows<"cookie-import">, "importId"> {
-  /** What is checked: 「取り込む」. */
   readonly onImport: (choice: ImportChoice) => void;
   readonly onCancel: () => void;
 }
@@ -80,6 +61,8 @@ const AFTER_NO: Readonly<Record<ImportKind, string>> = {
 };
 
 const FILTER_SITES = "サイトを絞り込む";
+
+const CHOSEN_BY_SITE = "サイトごとに選んだ分だけ";
 
 export function CookieImport({
   source,
@@ -187,7 +170,7 @@ export function CookieImport({
       title={IMPORT_HEADING}
       question={
         keptOut === undefined
-          ? `${source} の Cookie と保存されたパスワードを、サイトごとに選んだ分だけ取り込みます。Cookie は DevHub のブラウザに、パスワードは DevHub のログイン情報になります。${KEPT_APART}どちらも最初は選ばれていません。${
+          ? `${source} の Cookie と保存されたパスワードを、${CHOSEN_BY_SITE}取り込みます。Cookie は DevHub のブラウザに、${PASSWORDS_BECOME}になります。${KEPT_APART}どちらも最初は選ばれていません。${
               offer.replace.length === 0
                 ? ""
                 : "DevHub にあるものと違うパスワードは、選んだものだけを置き換えます。"
@@ -196,7 +179,7 @@ export function CookieImport({
                 ? ""
                 : `DevHub にあるものと同じパスワード ${grouped(same)} 件は、一覧に出していません。`
             }`
-          : `${source} の Cookie を、サイトごとに選んだ分だけ DevHub のブラウザに取り込みます。${KEPT_APART}最初は選ばれていません。保存されたパスワード ${grouped(keptOut.count)} 件は取り込めません。${keptOut.reason.shown}`
+          : `${source} の Cookie を、${CHOSEN_BY_SITE} DevHub のブラウザに取り込みます。${KEPT_APART}最初は選ばれていません。保存されたパスワード ${grouped(keptOut.count)} 件は取り込めません。${keptOut.reason.shown}`
       }
       note={
         keptOut === undefined ? (
@@ -351,9 +334,6 @@ export function CookieImport({
                       );
                     }}
                     onKeyDown={(event) => {
-                      // A grid: over the columns to the row's other box,
-                      // and over the rows as in any list, out at the top to
-                      // the field.
                       if (!isAlone(event)) return;
                       const to = stepTo(event, index, shown.length);
                       if (event.key === "ArrowUp" && index === 0) {
@@ -363,8 +343,7 @@ export function CookieImport({
                         event.preventDefault();
                         move(to, active.kind);
                       } else if (
-                        event.key === "ArrowLeft" ||
-                        event.key === "ArrowRight"
+                        arrowBy(event.key, "horizontal") !== undefined
                       ) {
                         event.preventDefault();
                         const other = otherKind(kind);

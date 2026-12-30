@@ -1,5 +1,3 @@
-/** What the writer every adapter draws by does the same for all of them. */
-
 import { describe, expect, it } from "vitest";
 import { entryId, type TurnOutcome } from "../../../model/conversation.js";
 import { tool } from "../../../model/conversation.testKit.js";
@@ -16,7 +14,7 @@ function writer(onPlan = true): TranscriptWriter {
 		signIn: () => "Sign in.",
 		onPlan: () => onPlan,
 	});
-	it.setState({ phase: "ready", turn: "running" });
+	it.setState({ kind: "ready", turn: "running" });
 	return it;
 }
 
@@ -80,7 +78,7 @@ describe("why a turn stopped", () => {
 	it("is a missing sign-in, which stops the conversation and stays, by a signal or by the words of a failure", () => {
 		const phase = (it: TranscriptWriter) => {
 			it.turnNow(false);
-			return it.current.state.phase;
+			return it.current.state.kind;
 		};
 		const words = "Your refresh token has expired. Please sign in again.";
 		const broken = ended("failed", words);
@@ -125,7 +123,7 @@ describe("a call that was refused", () => {
 			it.emit(tool(id, { status: "running" }));
 			it.callRefused(entryId(id), { summary: "no", detail: undefined });
 			it.emit({
-				type: "entry",
+				kind: "entry",
 				entry: { ...it.tool(entryId(id))!, status: id },
 			});
 		}

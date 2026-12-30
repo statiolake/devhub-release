@@ -58,14 +58,12 @@ cores the streams saturate, not DevHub; a key now wakes one more process.
 
 ## 2. A child starts with nothing of its parent's open (2026-11)
 
-On Linux libuv forks and execs without closing what the parent has open, so every
-descriptor Electron opens without close-on-exec went to every child and to
+On Linux libuv forks and execs without closing what the parent has open, so
+every descriptor Electron opens without close-on-exec went to every child and to
 theirs. The tmux server, which lives for days, held main's
 `--remote-debugging-port` listener, and the next DevHub could not bind it.
-`devhub-exec-clean` (`main/native/execClean.c`) marks everything above 2
-close-on-exec and execs the program in place, so its pid, group, pipes and exit
-status are its own. node-pty does the same for its PTYs, and macOS's
-`posix_spawn` inherits nothing.
+`devhub-exec-clean` closes them (`main/terminal/cleanSpawn.ts`). node-pty does
+the same for its PTYs, and macOS's `posix_spawn` inherits nothing.
 
 **A control client ends with the pty host.** tmux reads a control client's stdin
 only once its attach is done, and never tells one to exit that has output queued
@@ -135,8 +133,7 @@ Every projection sent every page a snapshot, two rectangles and the window's nam
 drawn for each. Now:
 
 - what stands is said when it moves, and as it stands to a page that starts
-  listening (a `state` of `ipc/calls.ts`); a snapshot that says what the last one
-  said is not sent;
+  listening ([window-and-pages.md](../window-and-pages.md));
 - the document shares a new snapshot with the last one where equal
   (`shell/model/sharedStructure.ts`), so an unchanged part is the same object and
   a memoised row can see it. With 20 Workspaces and an Agent each, a snapshot in

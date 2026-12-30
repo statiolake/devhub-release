@@ -1,28 +1,12 @@
 /**
- * Settings ▸ Trust: every decision DevHub remembers about where a GUI Agent
- * may start and which MCP servers it may connect (`main/trust/folderTrust.ts`),
- * adding a parent grant, and taking any of them back.
+ * Settings ▸ Trust (`docs/agent-gui.md`; `main/trust/folderTrust.ts`): every
+ * decision DevHub remembers, adding a parent grant, and taking any of them
+ * back.
  *
- * First stand the open Workspaces whose own settings files are not read,
- * since nobody trusts their folder: each with what trusting it would trust,
- * and the button that does. Then the folders whose repository names programs
- * DevHub's git does not use for the same reason, each with the way to the
- * question of trust.
- *
- * A collection, like Workspaces and Agents, drawn as a shallow tree, one
- * group per machine: the parent grants ("everything under a folder") first,
- * each with the repositories and folders it also covers stepped in under it,
- * then the repositories and folders no parent covers. Each machine's MCP
- * servers follow in a group of their own, each with its identity: the
- * package spec and what it was pinned to, or the program's path and hash.
- * Last come the sites: each permission the person gave or refused one for
- * good in the browser's question.
- *
- * `+` adds a parent grant from here (a folder chosen on that machine, by
- * browsing its folders); `−` and the inspector's Revoke take the selected
- * one back. A filter above the list narrows it by anything shown. Revoking
- * applies at once; an Agent already running keeps running, and the next
- * open of an Agent's host it covered asks again.
+ * First stand the open Workspaces whose own settings files are not read, since
+ * nobody trusts their folder, then the folders whose repository names programs
+ * DevHub's git does not use for the same reason. Last come the sites: each
+ * permission the person gave or refused one for good in the browser's question.
  */
 
 import { AskButton } from "../shell/components/AskButton";
@@ -71,6 +55,7 @@ import {
   MACHINE_LABEL,
   FOUND_IN,
   belowWords,
+  TRUST_BELOW,
 } from "../shell/picker/trustWords";
 import { Collection, type CollectionEntry, useSelection } from "./Collection";
 import {
@@ -90,19 +75,16 @@ import { PathLabel } from "../shell/components/shell/PathLabel";
 import { baseName } from "../model/pathNames";
 import { joinPath } from "../model/pathNames.js";
 
-/** A listed folder as the page says it: none asked for is the machine's home. */
+/** None asked for is the machine's home. */
 function folderNamed(path: string | undefined): string {
   return path ?? "ホームフォルダ";
 }
-
-/** Trusting a folder and all below it. */
-const TRUST_BELOW = "フォルダ以下をすべて信頼";
 
 const UNTRUSTED_FOLDERS = "信頼していないフォルダ";
 const GIT_FOLDERS = "Git がプログラムを使っていないフォルダ";
 const SITES = "サイト";
 
-/** The lists of the page that have a title of their own; a machine's is its name. */
+/** A machine's list is titled by its name. */
 export const TRUST_LISTS = [
   UNTRUSTED_FOLDERS,
   GIT_FOLDERS,
@@ -110,7 +92,7 @@ export const TRUST_LISTS = [
   SITES,
 ] as const;
 
-/** What was said of a site: 「カメラの使用: いつも拒否」. */
+/** As 「カメラの使用: いつも拒否」. */
 function siteNote(grant: SiteDecisionWire): string {
   return `${sitePermissionWords([grant.permission])}: ${siteAnswer(grant)}`;
 }
@@ -125,14 +107,13 @@ function kindOf(grant: TrustGrantWire): string {
   return unitKind(grant.unit);
 }
 
-/** What it is known by, whole: a server's name, a folder's path. */
 function nameOf(grant: TrustGrantWire): string {
   if (grant.kind === "mcp-server") return grant.server.name;
   if (grant.kind === "site") return grant.site;
   return unitPath(grant.unit);
 }
 
-/** The one fact that tells two servers apart: what they run, pinned to what. */
+/** What tells two servers apart: what they run, pinned to what. */
 function serverNote(grant: TrustGrantWire & { kind: "mcp-server" }): string {
   const identity = grant.server.identity;
   if (identity.transport === "http") return identityTarget(identity);
@@ -146,7 +127,6 @@ function serverNote(grant: TrustGrantWire & { kind: "mcp-server" }): string {
   return identityTarget(identity);
 }
 
-/** Everything a filter can match. */
 function searchable(grant: TrustGrantWire): readonly string[] {
   if (grant.kind === "site")
     return [kindOf(grant), grant.site, siteNote(grant)];
@@ -166,35 +146,35 @@ function searchable(grant: TrustGrantWire): readonly string[] {
   return parts;
 }
 
-/** When, in the window's locale; a decision from before times were kept says so. */
 function grantedAtLabel(grantedAt: string | null): string {
   return grantedAt === null
     ? "DevHub が日時を記録する前"
     : recordedTime(grantedAt);
 }
 
-/** What is trusted on a machine, of all that is remembered: what is left is the sites'. */
+/**
+ * What is trusted on a machine, of all that is remembered: what is left is the
+ * sites'.
+ */
 function onMachines(all: readonly TrustGrantWire[]): readonly TrustGrant[] {
   return all.filter((grant) => grant.kind !== "site");
 }
 
-/** The nearest parent grant that covers `unit`; one that is a parent itself is under none. */
+/**
+ * The nearest parent grant that covers `unit`; one that is a parent itself is
+ * under none.
+ */
 function coveringParent(unit: TrustUnit, grants: readonly TrustGrant[]) {
   return unit.kind === "parent"
     ? undefined
     : coveringParents(grants, unit.machine, unitPath(unit))[0];
 }
 
-/** A grant, and the row of the list it is. */
 interface GrantRow {
   readonly grant: TrustGrantWire;
   readonly entry: CollectionEntry;
 }
 
-/**
- * The list as a tree: per machine, parent grants with what they cover under
- * them, then the rest; then that machine's servers. The sites after them all.
- */
 function treeOf(all: readonly TrustGrantWire[]): GrantRow[] {
   const grants = onMachines(all);
   const machines = [...new Set(grants.map(trustMachine))].sort((a, b) =>
@@ -294,7 +274,6 @@ function Glyph({ grant }: { readonly grant: TrustGrantWire }) {
   return <FolderGlyph />;
 }
 
-/** What could not be listed among the folders, in their place. */
 function Unlisted({
   what,
   unread: { failure, again },
@@ -312,7 +291,6 @@ function Unlisted({
   );
 }
 
-/** "Trust everything under a folder": a machine, and a folder on it, browsed. */
 function AddParent({
   trust,
   onDone,
@@ -325,7 +303,6 @@ function AddParent({
   const [listing, setListing] = useState<TrustFolderListingWire>();
   const [typed, setTyped] = useState("");
   const { failure, attempt, clear } = useAttempt();
-  /** The folder that could not be listed, and why. */
   const [unlisted, setUnlisted] = useState<
     Required<Unread> & { readonly path: string | undefined }
   >();
@@ -509,7 +486,7 @@ function AddParent({
   );
 }
 
-/** A row for each fact, as the trust question lists them. */
+/** As the trust question lists them. */
 function FactRows({
   facts,
 }: {
@@ -522,14 +499,12 @@ function FactRows({
   ));
 }
 
-/** The entry of a folder a Workspace goes without something for want of the trust of. */
 const untrustedEntry = ({
   workspace,
   folder,
 }: UntrustedFolder): CollectionEntry =>
   folderEntry(`untrusted\0${workspace}\0${folder}`, folder, UNTRUSTED_FOLDERS);
 
-/** A folder that goes without something, in the list under `kind`. */
 const folderEntry = (
   key: string,
   folder: string,
@@ -543,7 +518,6 @@ const folderEntry = (
   group: kind,
 });
 
-/** One such folder: what it goes without, why, and trusting it. */
 function UntrustedDetail({
   one,
   trust,
@@ -553,11 +527,12 @@ function UntrustedDetail({
 }) {
   const { failure, attempt } = useAttempt();
   const waits = one.trust;
+  const unit = waits.kind === "ok" ? waits.value.unit : undefined;
   return (
     <>
       <Group
         heading={UNTRUSTED_FOLDERS}
-        {...("unit" in waits ? { note: FOLDER_TRUST_COVERS.note } : {})}
+        {...(unit !== undefined ? { note: FOLDER_TRUST_COVERS.note } : {})}
       >
         <Row
           label={
@@ -579,31 +554,29 @@ function UntrustedDetail({
             </Row>
           ),
         )}
-        {"unit" in waits ? (
+        {unit !== undefined ? (
           <>
             <Row label={MACHINE_LABEL}>
-              <span className="sf-fact">
-                {machineLabel(waits.unit.machine)}
-              </span>
+              <span className="sf-fact">{machineLabel(unit.machine)}</span>
             </Row>
-            <Row label={`信頼していない${unitKind(waits.unit)}`}>
-              <span className="sf-fact">{unitPath(waits.unit)}</span>
+            <Row label={`信頼していない${unitKind(unit)}`}>
+              <span className="sf-fact">{unitPath(unit)}</span>
             </Row>
-            <FactRows facts={unitFacts(waits.unit)} />
+            <FactRows facts={unitFacts(unit)} />
           </>
         ) : (
           <Row label="信頼しているか判断できない理由">
-            <span>{waits.unknown}</span>
+            <span>{waits.kind === "refused" ? waits.refusal : undefined}</span>
           </Row>
         )}
       </Group>
-      {"unit" in waits ? (
+      {unit !== undefined ? (
         <div className="sf-trust-actions">
           <AskButton
             data-kind="primary"
-            ask={() => attempt(trust.trustWaiting(one.workspace, waits.unit))}
+            ask={() => attempt(trust.trustWaiting(one.workspace, unit))}
           >
-            {trustsUnit(waits.unit)}
+            {trustsUnit(unit)}
           </AskButton>
         </div>
       ) : null}
@@ -612,11 +585,9 @@ function UntrustedDetail({
   );
 }
 
-/** The entry of a folder whose repository's own programs git does not use. */
 const gitEntry = ({ machine, root }: GitFolderWire): CollectionEntry =>
   folderEntry(`git\0${machine}\0${root}`, root, GIT_FOLDERS);
 
-/** One such folder: what is not used, what comes of it, and the question of trust. */
 function GitFolder({
   one,
   trust,
@@ -774,7 +745,7 @@ export function TrustSection({ trust }: { readonly trust: TrustSettingsApi }) {
                 </Row>
               </>
             ) : (
-              /* The machine by its name; its id, as the list is searched by, small under the label. */
+              /* Its id, as the list is searched by, small under the label. */
               <Row
                 label={MACHINE_LABEL}
                 help={<code>{trustMachine(grant)}</code>}

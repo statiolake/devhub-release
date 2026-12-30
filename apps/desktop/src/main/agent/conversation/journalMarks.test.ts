@@ -1,7 +1,8 @@
 import { sessionId } from "../../../model/ids.js";
 import { describe, expect, it } from "vitest";
 import { entryId } from "../../../model/conversation.js";
-import { AcpAdapter } from "./acp/adapter.js";
+import { acpAdapter } from "./acp/adapter.testKit.js";
+import { OPTIONS } from "./codex/adapter.testKit.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import { CodexAdapter } from "./codex/adapter.js";
 import {
@@ -63,15 +64,10 @@ describe("a journal's marks", () => {
 	});
 
 	it("that do not say what they are to are skipped by every adapter, and said", () => {
-		const options = {
-			clientVersion: "0.1.0",
-			cwd: "/home/user/project",
-			resumeSessionId: undefined,
-		};
 		for (const adapter of [
 			new ClaudeAdapter("boot"),
-			new CodexAdapter({ ...options, resumeThreadId: undefined }),
-			new AcpAdapter({ ...options, kind: "acp" }),
+			new CodexAdapter(OPTIONS),
+			acpAdapter("acp"),
 		]) {
 			adapter.received('{"type":"devhub_resume"}');
 			expect(adapter.transcript.entries).toMatchObject([{ kind: "notice" }]);

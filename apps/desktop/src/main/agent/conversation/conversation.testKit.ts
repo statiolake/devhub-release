@@ -1,13 +1,18 @@
 import { Place } from "../../../model/place.js";
 import { recordedLines } from "./recorded.testKit.js";
 import { loopTurn, untilIs } from "../../../model/waiting.testKit.js";
-import type { Transcript } from "../../../model/conversation.js";
+import {
+	type Transcript,
+	type ConversationEvent,
+	requestId,
+	type PendingMessage,
+} from "../../../model/conversation.js";
 /**
  * What the tests of a conversation hold it with: the CLIs that answer on a
  * fake host (`fakeHost.testKit.ts`), and a clock.
  */
 
-import { conversationWith } from "./ports.testKit.js";
+import { claudeOn, conversationWith } from "./ports.testKit.js";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,11 +27,6 @@ import {
 } from "./claudeCli.testKit.js";
 import { FakeHost } from "./fakeHost.testKit.js";
 import { expect } from "vitest";
-import {
-	type ConversationEvent,
-	requestId,
-	type PendingMessage,
-} from "../../../model/conversation.js";
 import type { AgentConversation } from "./conversation.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import { ProtocolMismatch } from "./protocolAdapter.js";
@@ -44,10 +44,8 @@ const FIXTURE = recordedLines(
 	),
 );
 
-/** What a lost link's reading says after its reason, while the round follows it again. */
 export const TRIES_AGAIN =
 	"DevHub は毎回試し直し、できるようになれば止まったところから続けます。";
-/** What the person is told of a read of the host's files that failed. */
 export const NOT_READ =
 	"エージェントの CLI の記録を読めませんでした。エージェントのマシンにつながるか確かめてください。";
 /** A failure DevHub did not expect: its own words to whoever asked, one sentence to the person. */
@@ -103,6 +101,17 @@ export function recording(): {
 		events,
 		publish: (revision, event) => events.push({ revision, event }),
 	};
+}
+
+/** A Claude's conversation on `host`, started and at rest. */
+export async function claudeUpOn(
+	host: FakeHost,
+	boot?: string,
+): Promise<AgentConversation> {
+	const conversation = claudeOn(host, boot);
+	conversation.start();
+	await settle();
+	return conversation;
 }
 
 /** The permission fixture, lived through: greeted, asked, allowed. */
@@ -292,7 +301,6 @@ export async function drawnAs(settled: Promise<unknown>) {
 	);
 }
 
-/** The transcript, once it is as asked. */
 export const until = (
 	conversation: AgentConversation,
 	done: (transcript: Transcript) => boolean,
@@ -304,19 +312,17 @@ export const until = (
 	);
 
 export const idle = (transcript: Transcript) =>
-	transcript.state.phase === "ready" && transcript.state.turn === "none";
+	transcript.state.kind === "ready" && transcript.state.turn === "none";
 
 export const turnsEnded = (count: number) => (transcript: Transcript) =>
 	idle(transcript) &&
 	transcript.entries.filter((entry) => entry.kind === "turn-end").length ===
 		count;
 
-/** The words of every message the person's side has said, in order. */
 export const wordsSaid = (transcript: Transcript): readonly string[] =>
 	transcript.entries.flatMap((each) =>
 		each.kind === "user" ? [each.text] : [],
 	);
 
-/** The words of the messages that wait to be written, in order. */
 export const wordsWaiting = (transcript: Transcript): readonly string[] =>
 	transcript.pending.map((each) => each.text);

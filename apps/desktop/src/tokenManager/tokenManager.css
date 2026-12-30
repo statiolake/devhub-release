@@ -1,13 +1,7 @@
 /*
- * The Token Manager window.
- *
- * It wears the Task Manager's window chrome, toolbar and table
- * (`taskManager/taskManager.css`, imported ahead of this); what is here is
- * the token-specific part: the totals, the input bar, the trend and the
- * sorted column headings.
+ * The Token Manager window's own part: its chrome, toolbar and table are the
+ * Task Manager's (`taskManager/taskManager.css`, imported ahead of this).
  */
-
-/* -------------------------------------------------------------- tokens */
 
 /* The input's four parts: the reference categorical slots 1–4, validated
    for both modes against this window's ground (blue, orange, aqua, yellow).

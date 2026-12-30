@@ -32,9 +32,7 @@ export function PaneSeam({
     <Divider
       className="pane-border"
       axis={seam.axis}
-      // The two panes it lies between are bound: the tie across the gap.
       data-bound={seam.bound === true ? "" : undefined}
-      // The whole gap is the grab.
       style={placedAt(seam.line)}
       take={() => {
         const { sizes, index } = seam;

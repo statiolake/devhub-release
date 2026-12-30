@@ -15,7 +15,6 @@ export interface ViewOn extends Partial<IndentOptions> {
   readonly offSide?: boolean;
 }
 
-/** A view on `text`, and the text as it is now. */
 export type MakeView = (
   text: string,
   options: ViewOn,
@@ -24,9 +23,11 @@ export type MakeView = (
 type At = readonly [line: number, column: number];
 
 export function describeView(name: string, make: MakeView): void {
+  const on = (text: string, options: ViewOn) =>
+    make(text, { tabSize: 4, insertSpaces: true, ...options });
   /** `text` with a cursor at each of `at`, the insert keys pressed. */
   const inserting = (text: string, at: readonly At[], options: ViewOn = {}) => {
-    const made = make(text, { tabSize: 4, insertSpaces: true, ...options });
+    const made = on(text, options);
     made.view.showCursors(
       {
         cursors: at.map(([lineNumber, column]) => ({
@@ -48,7 +49,7 @@ export function describeView(name: string, make: MakeView): void {
     };
   };
   const folds = (text: string, options: ViewOn = {}) => {
-    const { view } = make(text, { tabSize: 4, insertSpaces: true, ...options });
+    const { view } = on(text, options);
     return view.folding.regions().map((one) => [one.start, one.end]);
   };
 

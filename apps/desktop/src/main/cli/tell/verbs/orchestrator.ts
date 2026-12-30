@@ -1,13 +1,7 @@
-/**
- * `orchestrator`: its start and stop, its mode, and what it has been told and is
- * doing.
- */
-
 import { turnReadable } from "../../../../model/turns.js";
 import { RECHECK_TAKES } from "../../../../model/ruleCards.js";
 import { byName } from "../../../../model/nameOrder.js";
 import { leaderRunningWords } from "../../../../model/orchestratorLaunch.js";
-import { escalationRef } from "../../../../model/raised.js";
 import type { Agent } from "../../../../model/agent.js";
 import { dateTime, timeOfDay } from "../../../../model/clockTime.js";
 import type { TellPorts, TellClock, TellAnswer } from "../ports.js";
@@ -98,7 +92,9 @@ export function orchestratorVerbs(
 				message: [
 					withdrawn.length === 0
 						? `開いているものに${RECHECK_TAKES}はないので、何も取り下げていません。`
-						: `取り下げ、上げたエージェントそれぞれに見直すよう伝えました: ${withdrawn.map((id) => escalationRef(id)).join(", ")}。`,
+						: `取り下げ、上げたエージェントそれぞれに見直すよう伝えました: ${withdrawn
+								.map((id) => ports.orchestrator.marks.escalationMark(id))
+								.join(", ")}。`,
 					reviewed
 						? "計画の見直しを送りました。"
 						: "開いているタスクがないので、計画の見直しは送っていません。",
@@ -109,8 +105,6 @@ export function orchestratorVerbs(
 		"orchestrator-events": (command) => orchestratorEvents(ports, command.last),
 		"orchestrator-forks": () => {
 			const forks = ports.orchestrator.leaderTurns.forkList();
-			// Named wrong turns chosen again and again: a sign the
-			// instructions need work (`docs/orchestrator.md`, "Named wrong turns").
 			const decoys = ports.orchestrator.decoys.counts;
 			const chosen = Object.entries(decoys).sort(
 				(a, b) => b[1] - a[1] || byName(a[0], b[0]),
@@ -122,7 +116,7 @@ export function orchestratorVerbs(
 						: forks
 								.map(
 									(one) =>
-										`${one.key} ${one.state}${one.person === true ? " (マスターの言葉)" : ""}${one.model === undefined ? "" : ` (model ${one.model})`} ${one.label}${one.state === "queued" ? ` — waiting: ${forkWaitEnglish(one.held)}` : one.state === "failed" ? ` — ${one.failure.message}` : ""}`,
+										`${one.key} ${one.kind}${one.person === true ? " (マスターの言葉)" : ""}${one.model === undefined ? "" : ` (model ${one.model})`} ${one.label}${one.kind === "queued" ? ` — waiting: ${forkWaitEnglish(one.held)}` : one.kind === "failed" ? ` — ${one.failure.message}` : ""}`,
 								)
 								.join("\n"),
 					...(chosen.length === 0
@@ -134,7 +128,7 @@ export function orchestratorVerbs(
 				data: {
 					forks: forks.map((one) =>
 						// Printed of a failed one: a routed one is not listed.
-						one.state === "failed" ? { ...one, routed: false } : one,
+						one.kind === "failed" ? { ...one, routed: false } : one,
 					),
 					decoys,
 				},

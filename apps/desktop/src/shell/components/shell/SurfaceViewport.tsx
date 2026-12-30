@@ -1,11 +1,7 @@
 /**
- * What the shell region draws in the content area: the three states in which
- * no region has anything to show there — starting up, a Workspace being
- * opened or closed, one whose folder has gone.
- *
- * The states are drawn *in place of* a region, in that region's rectangle
- * (`windowLayout.ts`); a region that existed only to say "there is nothing
- * here" would be an empty room.
+ * What the shell region draws in the content area while no region has anything
+ * to show there, in the workbench's rectangle: a region that existed only to
+ * say "there is nothing here" would be an empty room.
  */
 
 import { isClosing } from "../../../model/close";
@@ -40,7 +36,6 @@ import { type LayoutRect, placedAt } from "../../../model/geometry";
 import { surfaceRect } from "../../../model/windowLayout";
 import { isWorkspaceAvailable } from "../../../model/workspace";
 
-/** Where the workbench is drawn now, from the window's layout as drawn. */
 function useWorkbenchArea(): LayoutRect | undefined {
   return useWindowLayout(({ size, state }) =>
     state === undefined ? undefined : surfaceRect({ windowSize: size, state }),
@@ -48,9 +43,9 @@ function useWorkbenchArea(): LayoutRect | undefined {
 }
 
 /**
- * A Workspace being opened. While its machine does not answer, that is what is
- * waited for, in the words its row has; where nothing moves until the person
- * does something, it is no wait, and `connect` is the thing to do.
+ * While its machine does not answer, that is what is waited for, in the words
+ * its row has; where nothing moves until the person does something, it is no
+ * wait, and `connect` is the thing to do.
  */
 function Opening({
   workspace,
@@ -79,7 +74,6 @@ function Opening({
   );
 }
 
-/** Why this Workspace cannot be shown, in the Sidebar's own vocabulary. */
 export function Unavailable({
   workspace,
   actions,
@@ -87,7 +81,7 @@ export function Unavailable({
 }: {
   readonly workspace: WorkspaceWire | undefined;
   readonly actions: SurfaceAnswers | undefined;
-  /** Main's one close. Not an intent: see `closeWorkspace` in the client. */
+  /** Main's one close. */
   readonly onClose: () => void;
 }) {
   if (!workspace) {
@@ -119,9 +113,8 @@ export function Unavailable({
       />
     );
   }
-  // Two facts, not one: a folder that has gone missing and a close that
-  // stopped are independent. The close is the newer news, so it is what the
-  // pane leads with.
+  // A folder that has gone missing and a close that stopped are independent.
+  // The close is the newer news.
   const closeFailed = close.kind === "failed";
   const detail =
     close.kind === "failed"
@@ -137,10 +130,6 @@ export function Unavailable({
           : "このワークスペースは使用できません。"
       }
       detail={detail}
-      /**
-       * A failed close is answered where it is read: the pane a person is
-       * looking at offers the close again itself.
-       */
       actions={
         closeFailed
           ? { primary: { label: CLOSE_WORKSPACE, run: onClose } }
@@ -152,14 +141,8 @@ export function Unavailable({
   );
 }
 
-/**
- * The states no region has anything to show for, drawn in the rectangle the
- * workbench would be in (`surfaceRect`), and the dividers.
- */
 export function SurfaceViewport() {
   const { closeWorkspace } = useShellPage();
-  // The readiness, what the content area holds, and the Workspace selected
-  // when it cannot be shown: nothing else of the snapshot.
   const view = useModel(["snapshot", "preview"], ({ snapshot, preview }) => {
     if (snapshot === undefined) return undefined;
     const holds = boardAlone(snapshot)
@@ -180,14 +163,10 @@ export function SurfaceViewport() {
   if (view === undefined) return null;
   const { holds, workspace } = view;
 
-  // At most two answers (`SurfaceAnswers`): the way on, and the one way
-  // only this pane offers. Closing it is the Sidebar row's own close.
   const unavailableActions: SurfaceAnswers | undefined =
     workspace === undefined || isWorkspaceAvailable(workspace.state)
       ? undefined
       : {
-          // The commands (`retry_workspace`, `locate_workspace`) on the
-          // Workspace in view, which is this one.
           primary: {
             label: RETRY_LABEL,
             run: () => void shellBridge().runCommandLine("retry_workspace"),
@@ -205,8 +184,8 @@ export function SurfaceViewport() {
 
   let surfaceState: string;
   let body: ReactNode = null;
-  // Only the transient states announce themselves; a workbench speaks for
-  // itself, and `aria-live` on it would narrate every frame of output.
+  // A workbench speaks for itself, and `aria-live` on it would narrate every
+  // frame of output.
   let announce = true;
 
   if (view.readiness !== "ready") {
@@ -224,17 +203,15 @@ export function SurfaceViewport() {
       />
     );
   } else if (holds === "board") {
-    // The Agents' view covers this rectangle entirely, so there is nothing to
-    // draw under it. The workbenches stay built and running behind it: this
-    // is the board covering a workbench, not a workbench going away.
+    // The board covers this rectangle entirely. The workbenches stay built and
+    // running behind it.
     surfaceState = "agent";
   } else {
     surfaceState = "editor";
     announce = false;
   }
 
-  // Nothing at all until main has said what the window holds: one frame at
-  // launch.
+  // Until main has said what the window holds: one frame at launch.
   if (!area) return null;
 
   return (

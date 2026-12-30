@@ -1,5 +1,3 @@
-/** What a `pane` line of an extension's would do, as the broker is told it (`paneLine.ts`). */
-
 import { describe, expect, it } from "vitest";
 import { readPaneLine } from "./paneLine.js";
 
@@ -9,7 +7,7 @@ describe("a pane line, read for who may run it", () => {
 	it("starts nothing when it arranges, or opens a plain shell or a page", () => {
 		for (const words of [
 			["list"],
-			["zoom", "rpane0001"],
+			["zoom", "20000000-0000-4000-8000-000000000001"],
 			["split", "right", "--size", "40%", "--focus"],
 			["split", "down", "--kind", "editor"],
 		])
